@@ -156,6 +156,11 @@ public:
     // 새 판으로 사본을 다시 만들어야 하는데 아직 만들지 못했는가다(할당 실패 — 렌더러에 보내지
     // 않는다).
     bool IsRebuildPending(RuntimeMaterialId id) const noexcept;
+    // Find가 주는 사본이 저장소의 지금 값인가다. 화면은 텍스처를 읽는 동안 앞 텍스처를 계속 쓰므로,
+    // 지금 값으로 그린 것만 받는 쪽(지형 grass map)이 묻는다. 오류: 텍스처를 읽는 중이거나 사본을
+    // 아직 만들지 못했으면 NotReady, 정한 텍스처를 쓸 수 없어 앞 텍스처가 남았으면
+    // DependencyFailed, 모르는 번호는 NotFound.
+    Result<void> CheckLatest(RuntimeMaterialId id) const noexcept;
     // 렌더러가 옛 판을 빌린 사본을 아직 쓰는 머티리얼이 있는가다. 그동안 옛 판을 놓으면 안 된다.
     bool HasPendingRefresh() const noexcept;
 

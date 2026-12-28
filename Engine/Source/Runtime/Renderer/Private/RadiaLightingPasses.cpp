@@ -621,6 +621,12 @@ GraphTextureView GraphViews::Read(GraphTexture texture) noexcept {
     return Take(graph_->CreateTextureView(texture, graphics::TextureViewDesc{}));
 }
 
+GraphTextureView GraphViews::ReadArray(GraphTexture texture) noexcept {
+    graphics::TextureViewDesc desc;
+    desc.dimension = graphics::TextureViewDimension::Texture2DArray;
+    return Take(graph_->CreateTextureView(texture, desc));
+}
+
 GraphTextureView GraphViews::Write(GraphTexture texture) noexcept {
     return Take(StorageView(*graph_, texture));
 }

@@ -9,6 +9,7 @@
 #include "/Engine/Generated/RendererShaders/PolyteExportParameters.rsh"
 #include "/Engine/Private/BasePass/VelocityEncoding.rsh"
 #include "/Engine/Private/Polyte/PolyteBarycentrics.rsh"
+#include "/Engine/Private/Polyte/PolyteDeform.rsh"
 #include "/Engine/Private/Polyte/PolyteInstance.rsh"
 #include "/Engine/Private/Polyte/PolytePage.rsh"
 #include "/Engine/Private/Polyte/PolyteSkin.rsh"
@@ -24,18 +25,22 @@ float4x4 LoadPolyteExportClip(uint row) {
                     polyteExportCamera[row + 3u]);
 }
 
-// 삼각형의 세 정점의 local 위치다. bones는 PolyteSkinPose의 값이다.
+// 삼각형의 세 정점의 local 위치다. bones는 PolyteSkinPose의 값이고 deform은 곡선을 따라 휘는 값이다.
 struct PolyteExportTriangle {
     float3 first;
     float3 second;
     float3 third;
 };
 
-PolyteExportTriangle LoadPolyteExportTriangle(PolyteCluster cluster, uint3 corners, uint bones) {
+PolyteExportTriangle LoadPolyteExportTriangle(PolyteCluster cluster, uint3 corners, uint bones,
+                                              PolyteDeform deform) {
     PolyteExportTriangle result;
-    result.first = LoadPolytePosedPosition(polytePages, polyteSkin, cluster, corners.x, bones);
-    result.second = LoadPolytePosedPosition(polytePages, polyteSkin, cluster, corners.y, bones);
-    result.third = LoadPolytePosedPosition(polytePages, polyteSkin, cluster, corners.z, bones);
+    result.first = DeformPolytePosition(
+        deform, LoadPolytePosedPosition(polytePages, polyteSkin, cluster, corners.x, bones));
+    result.second = DeformPolytePosition(
+        deform, LoadPolytePosedPosition(polytePages, polyteSkin, cluster, corners.y, bones));
+    result.third = DeformPolytePosition(
+        deform, LoadPolytePosedPosition(polytePages, polyteSkin, cluster, corners.z, bones));
     return result;
 }
 
@@ -71,12 +76,12 @@ void PolyteVelocityExportPixel(float4 position : SV_Position, out float4 velocit
     const PolyteCluster cluster = LoadPolyteCluster(polytePages, draw.place);
     const uint3 corners = LoadPolyteTriangle(polytePages, cluster, surface.triangleIndex);
     const PolyteSkinPose pose = LoadPolyteSkinPose(polyteScene, polyteSkin, draw.row, cluster);
-    const PolyteExportTriangle posed = LoadPolyteExportTriangle(cluster, corners, pose.current);
+    const PolyteDeform deform = LoadPolyteDeform(draw.row, false);
+    const PolyteExportTriangle posed = LoadPolyteExportTriangle(cluster, corners, pose.current, deform);
     PolyteExportTriangle before = posed;
-    if (pose.previous != 0u) {
-        before = LoadPolyteExportTriangle(cluster, corners, pose.previous);
+    if (pose.previous != 0u || deform.bends) {
+        before = LoadPolyteExportTriangle(cluster, corners, pose.previous, LoadPolyteDeform(draw.row, true));
     }
-
     PolyteTransform current =
         MakePolyteTransform(draw.row, GpuSceneCurrentPositionFloat4, GpuSceneCurrentMatrixFloat4,
                             polyteExportCamera[PolyteExportCameraHigh].xyz,

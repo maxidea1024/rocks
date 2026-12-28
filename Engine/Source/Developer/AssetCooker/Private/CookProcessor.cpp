@@ -88,7 +88,35 @@ Result<void> CookProcessor::WriteCookedPackage(CookContext& context,
 
 CookProcessorTable::CookProcessorTable(Allocator& allocator, TypeRegistry& types,
                                        const CookProcessor& fallback) noexcept
-    : types_(&types), fallback_(&fallback), entries_(allocator), derivedGenerators_(allocator) {
+    : types_(&types), fallback_(&fallback), entries_(allocator), derivedGenerators_(allocator),
+      derivedFilters_(allocator) {
+}
+
+Result<void> CookProcessorTable::AddDerivedGenerator(const DerivedAssetGenerator& generator,
+                                                     DerivedCookFilter isCooked) noexcept {
+    if (isCooked != nullptr) {
+        if (auto reserved = derivedFilters_.TryReserve(derivedFilters_.Size() + 1); !reserved) {
+            return reserved;
+        }
+    }
+
+    if (auto added = derivedGenerators_.Add(generator); !added) {
+        return added;
+    }
+
+    return isCooked != nullptr ? derivedFilters_.TryPushBack(DerivedFilter{&generator, isCooked})
+                               : Result<void>::Success();
+}
+
+bool CookProcessorTable::CooksDerived(StringView generator,
+                                      const TargetProfile& profile) const noexcept {
+    for (const DerivedFilter& filter : derivedFilters_) {
+        if (filter.generator->Name() == generator) {
+            return filter.isCooked(profile);
+        }
+    }
+
+    return true;
 }
 
 Result<void> CookProcessorTable::Register(TypeId type, const CookProcessor& processor) noexcept {

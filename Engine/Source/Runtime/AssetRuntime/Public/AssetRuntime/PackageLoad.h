@@ -311,6 +311,8 @@ struct PackageUnresolvedImport {
     AssetId package{};
     AssetId target{};
     uint32 import = 0;
+    // import 테이블이 선언한 타입이다. null이 된 참조가 어느 필드의 것인지 가린다.
+    TypeId type{};
     // MissingDependency(대상 패키지·대표 에셋·객체 없음, outer import 미해결) 또는
     // TypeMismatch(대표 에셋이 Hard 의존 expectedType의 파생이 아님·객체가 import 선언 타입의
     // 파생이 아님).

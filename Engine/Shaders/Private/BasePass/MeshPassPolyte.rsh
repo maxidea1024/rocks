@@ -37,6 +37,11 @@ MeshPassPixelInput MeshPassStageVertex(MeshPassVertexInput input, uint instanceI
     return output;
 }
 
+#if MATERIAL_SUPPLY_LIGHTMAP
+// 이 픽셀의 GPU Scene 행이다. MeshPassPolyteStagePixel이 채우고 라이트맵 표본이 읽는다(Renderer 30.8.2절).
+static uint MeshPassPolyteRow;
+#endif
+
 // 삼각형 하나를 정적 메시의 정점 셰이더처럼 계산한 결과다.
 struct MeshPassTriangle {
     VertexInputVaryings vertices[3];
@@ -73,8 +78,7 @@ void MeshPassPolyteDisplace(inout MeshPassTriangle surface, float3 normals[3], f
 // pixel은 SV_Position의 xy, depth는 거기에 래스터가 남긴 깊이다. 변위 머티리얼만 쓴다.
 MeshPassTriangle MeshPassPolyteTriangle(PolyteDrawCluster draw, uint triangleIndex, float2 pixel, float depth) {
     const PolyteCluster cluster = LoadPolyteCluster(polytePages, draw.place);
-    const MeshPassPolyteAttributes attributes =
-        LoadMeshPassPolyteAttributes(draw.row, draw.place, cluster, triangleIndex);
+    const MeshPassPolyteAttributes attributes = LoadMeshPassPolyteAttributes(draw, cluster, triangleIndex);
     MeshPassTriangle result;
     [unroll]
     for (uint corner = 0u; corner < 3u; ++corner) {
@@ -89,11 +93,12 @@ MeshPassTriangle MeshPassPolyteTriangle(PolyteDrawCluster draw, uint triangleInd
     }
 
 #if MATERIAL_USES_DISPLACEMENT
-    const float3x3 toWorld = GpuSceneLocalToWorldLinear(LoadGpuSceneInstance(draw.row));
+    const GpuSceneInstance instance = LoadGpuSceneInstance(draw.row);
+    const float3x3 toWorld = GpuSceneLocalToWorldLinear(instance);
     float3 normals[3];
     [unroll]
     for (uint index = 0u; index < 3u; ++index) {
-        normals[index] = mul(attributes.corners[index].normal.xyz, toWorld);
+        normals[index] = mul(MeshPassPolyteLocalNormal(attributes.corners[index], instance), toWorld);
     }
 
     MeshPassPolyteDisplace(result, normals, ScreenToTranslatedWorld(pixel, depth));
@@ -114,6 +119,9 @@ MaterialInputs MeshPassPolyteInputs(VertexInputVaryings varyings, uint corner, b
     MaterialInputs inputs = VertexInputGetMaterialInputs(varyings, isFrontFace);
     inputs.derivativeCorner = corner;
     MaterialPassStoreTexCoords(corner);
+#if MATERIAL_SUPPLY_LIGHTMAP
+    MaterialPassCornerLightmapUvs[corner] = VertexInputGetLightmapUv(varyings);
+#endif
     return inputs;
 }
 
@@ -140,6 +148,9 @@ MeshPassPolytePixel MeshPassPolyteStagePixel(float2 pixel) {
     const PolyteSurface visible = DecodePolyteSurface(polyteVisibilityRead.Load(int3(int2(place), 0)));
     MeshPassPolytePixel result;
     result.draw = LoadPolyteDrawCluster(visible.visible);
+#if MATERIAL_SUPPLY_LIGHTMAP
+    MeshPassPolyteRow = result.draw.row;
+#endif
     result.depth = visible.depth;
     const MeshPassTriangle surface = MeshPassPolyteTriangle(result.draw, visible.triangleIndex, pixel, visible.depth);
     const float2 ndc = float2(place.x * invRenderSize.x * 2.0 - 1.0, 1.0 - place.y * invRenderSize.y * 2.0);

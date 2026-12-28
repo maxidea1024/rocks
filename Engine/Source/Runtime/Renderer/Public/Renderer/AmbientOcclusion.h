@@ -220,7 +220,7 @@ struct AmbientOcclusionPassParameters {
     float scaleToFullRes = 1.0f;
     float scaleRadiusInWorldSpace = 0.0f;
     float lerpFactor = 0.0f;
-    // [3]: TAA offset, InvTanHalfFov다(StaticFraction은 RS7e).
+    // [3]: TAA offset, InvTanHalfFov다(StaticFraction은 StaticAmbientOcclusionGpu.h가 쓴다).
     Vec2 temporalOffset;
     float invTanHalfFov = 1.0f;
     // 깊이 경계 시험의 device Z 하한(UE DepthFar = min(1, Far.z / Far.w))이다.

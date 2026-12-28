@@ -52,6 +52,8 @@ StringView RoleName(MaterialAssetReferenceRole role) noexcept {
         return "PhysicalMaterial";
     case MaterialAssetReferenceRole::SpecularProfile:
         return "SpecularProfile";
+    case MaterialAssetReferenceRole::Opaque:
+        return "Opaque";
     }
 
     return "Unknown";
@@ -775,8 +777,9 @@ Result<ContentHash> ComputeMaterialTranslationKey(const MaterialTranslationKeyDe
         case MaterialAssetReferenceRole::SubsurfaceProfile:
         case MaterialAssetReferenceRole::ToonProfile:
         case MaterialAssetReferenceRole::SpecularProfile:
-        // 물리 재질의 내용은 번역에 들지 않는다.
+        // 물리 재질과 모르는 에셋의 내용은 번역에 들지 않는다.
         case MaterialAssetReferenceRole::PhysicalMaterial:
+        case MaterialAssetReferenceRole::Opaque:
             break;
         }
     }

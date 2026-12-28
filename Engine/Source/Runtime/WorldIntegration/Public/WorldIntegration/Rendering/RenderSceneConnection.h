@@ -30,6 +30,7 @@ class RenderSceneSubsystem;
 class SceneMesh;
 struct SceneMeshRecord;
 class World;
+struct RenderVolumeLightmapHold;
 
 // 렌더 장면 연결이 한 프레임에 만든 값이다(프레임 arena 안).
 struct RenderSceneFrame {
@@ -219,6 +220,16 @@ public:
         return runtimeMaterials_;
     }
 
+    // 이번 packet까지 보내면 렌더러가 material을 저장한 내용 그대로 그리는가다. 옛 판이나 엔진 기본
+    // 머티리얼로 그린 것을 받으면 안 되는 쪽(지형 grass map — Renderer 55.7절)이 월드의 변경을
+    // 만든 뒤(RenderSceneSubsystem::BuildChanges) 묻는다. 참이 아니면 NotReady(셰이더, 텍스처나 새
+    // 판을 기다린다) 또는 DependencyFailed(머티리얼, 셰이더나 가장 나중의 새 판이 실패했다)다.
+    // null 머티리얼과 사용자가 없는 머티리얼은 DependencyFailed다.
+    Result<void> CheckMaterialIsLatest(const SceneMaterialRef& material) const noexcept;
+    // material의 에셋(런타임 머티리얼은 부모)이 보이는 값의 번호다(MaterialRenderInfo::revision).
+    // 사용자가 없으면 0이다.
+    uint64 MaterialRevision(const SceneMaterialRef& material) const noexcept;
+
     // --- 실행 중 만든 메시(SceneMesh — Docs/Design/UiToolkit 53.11.7절 UH6e2) ---
     // mesh 사용자를 하나 더하고 렌더 메시 id를 준다. 첫 사용자면 버퍼를 올린다. 다음 BuildFrame이
     // 추가를 싣는다(기다리는 자원이 없다). 다음 BuildFrame까지 사용자가 0이면 제거를 싣고,
@@ -275,6 +286,26 @@ public:
     void UnuseLightmapAtlas(const RenderLightmapAtlasKey& atlas) noexcept;
     RenderLightmapAtlasState LightmapAtlasState(const RenderLightmapAtlasKey& atlas) const noexcept;
 
+    // --- 볼륨 라이트맵(장면마다 따로 갖는다 — Renderer 30.6.11절 RS7e4) ---
+    // 렌더러 id를 하나 준다. 쓰고 나면 반드시 RetireVolumeLightmap으로 돌려준다. 오류: id 한도
+    // CapacityExceeded, 할당 실패.
+    //
+    // 사용 예(RenderSceneVolumeLightmaps):
+    //   auto id = connection.AllocateVolumeLightmap();
+    //   ... 추가 packet의 desc.status가 hold->status를 가리킨다 ...
+    //   ... 제거 packet이 받아들여진 뒤(Commit 안) ...
+    //   connection.RetireVolumeLightmap(id.Value(), Move(hold), true);
+    Result<render::RenderVolumeLightmapId> AllocateVolumeLightmap() noexcept;
+    // id와 hold를 돌려준다. wasSent가 참이면 렌더러가 받은 볼륨이다. 다음 Commit(true)의 lane
+    // 마커가 도달한 뒤에 hold를 놓고 id를 다시 쓴다. 거짓이면 바로 놓는다. 부르는 쪽은 그
+    // Commit까지의 packet이 볼륨이나 장면을 제거하게 한다.
+    void RetireVolumeLightmap(render::RenderVolumeLightmapId id,
+                              UniquePtr<RenderVolumeLightmapHold> hold, bool wasSent) noexcept;
+
+    uint32 LiveVolumeLightmaps() const noexcept {
+        return liveVolumeLightmaps_;
+    }
+
     // 구운 조명을 읽는가다(render::ProjectShaderSettings::allowStaticLighting과 같은 값). 거짓이면
     // 월드는 굽지 않은 것처럼 모든 광원을 동적으로 그린다. 월드를 붙이기 전에 정한다. 기본은
     // 참이다.
@@ -323,6 +354,8 @@ public:
     // 기본 머티리얼이 Ready이고 소스 실행이면 그 셰이더 묶음도 게시됐는가다(아니면 BuildFrame은 빈
     // 프레임).
     bool IsReady() const noexcept;
+    // 장치 한도로 장면 하나에 들어가는 인스턴스 수다(RenderSceneSubsystem::MaxSceneInstances).
+    uint32 MaxSceneInstances() const noexcept;
     // 모든 월드의 packet을 arena에 만든다(쌓인 변경을 싣는다 — Commit 전까지 지우지 않는다).
     // 오류: arena 할당 실패, 월드 변경 만들기 오류.
     Result<void> BuildFrame(FrameArena& arena, RenderSceneViewSource views, void* user,
@@ -330,6 +363,18 @@ public:
     // 마지막 BuildFrame의 packet이 받아들여졌는지다. 참이면 실은 변경을 지우고 Release 대기 항목에
     // lane 마커를 단다.
     void Commit(bool accepted) noexcept;
+
+    // --- 지형 grass map(Renderer 55.7절 TNR10) ---
+    // 이 프로세스에서 겹치지 않는 요청 번호다(0은 주지 않는다). 연결을 다시 만들어도 lane에 남은 옛
+    // 통지와 섞이지 않는다.
+    static uint32 NextTerrainGrassMapRequest() noexcept;
+    // 거둔 통지 가운데 grass map의 결과를 가져와 그것을 요청한 월드에 넘긴다. 호스트가 lane의
+    // 통지를 거둔 뒤 프레임마다 한 번 부른다(다른 통지는 보지 않는다).
+    //
+    // 사용 예(호스트 — 게임 lane, 프레임 처음):
+    //   lane.Notices().TakeAll(notices);
+    //   connection.DeliverTerrainGrassMaps(notices.View());
+    void DeliverTerrainGrassMaps(Span<const render::RenderNotice> notices) noexcept;
 
     uint32 WorldCount() const noexcept {
         return static_cast<uint32>(worlds_.Size());
@@ -358,6 +403,21 @@ public:
 
     uint32 LiveLightmapAtlases() const noexcept {
         return static_cast<uint32>(lightmapAtlases_.Count());
+    }
+
+    // 쥔 atlas가 늘거나 줄 때마다 커지는 번호다. 같으면 ForEachLightmapAtlas의 답이 같다.
+    uint64 LightmapAtlasRevision() const noexcept {
+        return lightmapAtlasRevision_;
+    }
+
+    // 쥔 atlas마다 visitor(const RenderLightmapAtlasKey&, render::RenderLightmapAtlasId)를 부른다.
+    // 순서는 정해져 있지 않다. visitor 안에서 atlas를 쥐거나 놓지 않는다.
+    template <class Visitor>
+    void ForEachLightmapAtlas(Visitor&& visitor) const noexcept {
+        lightmapAtlases_.ForEach(
+            [&visitor](const RenderLightmapAtlasKey& key, const Shared& shared) noexcept {
+                visitor(key, render::RenderLightmapAtlasId{shared.slot});
+            });
     }
 
     uint32 LiveSubsurfaceProfiles() const noexcept {
@@ -389,7 +449,12 @@ public:
 
     // Release를 기다리는 자원 수다(마커 대기).
     uint32 PendingReleases() const noexcept {
-        return static_cast<uint32>(releases_.Size());
+        return static_cast<uint32>(releases_.Size() + volumeReleases_.Size());
+    }
+
+    // PendingReleases 가운데 볼륨 라이트맵의 상태 칸 수다.
+    uint32 PendingVolumeReleases() const noexcept {
+        return static_cast<uint32>(volumeReleases_.Size());
     }
 
 private:
@@ -545,6 +610,14 @@ private:
         SharedPtr<SceneMeshRecord> sceneMesh;
     };
 
+    // 렌더러에서 뺀 볼륨 라이트맵이다. 제거는 이미 받아들여졌고 lane 마커만 기다린다.
+    struct VolumeRelease {
+        SlotHandle slot;
+        UniquePtr<RenderVolumeLightmapHold> hold;
+        render::LaneMarker marker;
+        bool markerSet = false;
+    };
+
     // index 할당기다(index는 제거가 받아들여진 뒤 다시 쓴다 — generation을 올린다).
     struct SlotPool {
         explicit SlotPool(Allocator& allocator) noexcept : generations(allocator), free(allocator) {
@@ -572,6 +645,10 @@ private:
     void OnLastUnuse(const RenderMeshKey& mesh, Retiring& entry) noexcept;
     void OnLastUnuse(const SceneMaterialRef& material, Retiring& entry) noexcept;
     void OnLastUnuse(const RenderLightmapAtlasKey& atlas, Retiring& entry) noexcept;
+    // 마커가 없는 볼륨에 마커를 단다(packet이 받아들여진 뒤).
+    void MarkVolumeReleases() noexcept;
+    // 마커가 도달한 볼륨을 놓는다. all이면 모두 놓는다(lane이 멈췄다).
+    void FreeVolumeReleases(bool all) noexcept;
     render::RenderLightmapAtlasDesc
     MakeLightmapAtlasDesc(const RenderLightmapAtlasKey& atlas) const noexcept;
     // 로그에 적을 에셋이다(런타임 머티리얼이면 부모).
@@ -663,6 +740,10 @@ private:
     // 준비된 새 판을 보이는 판으로 바꾸고, 다시 보낼 머티리얼·광원·SVT에 표시를 남긴다(BuildFrame
     // 시작 — 월드 Prepare 전).
     void PublishRefreshed() noexcept;
+    // info의 텍스처가 모두 저장한 내용 그대로 보이는가다(CheckMaterialIsLatest의 텍스처 몫). info는
+    // Ready다. 오류: 읽거나 올리는 중이면 NotReady, 실패한 텍스처나 읽지 못하는 칸이 있으면
+    // DependencyFailed.
+    Result<void> CheckMaterialTextures(const MaterialRenderInfo& info) const noexcept;
     // asset과 asset을 부모로 쓰는 런타임 머티리얼을 다시 보내게 표시한다. listsStale이면
     // profile·SVT 목록도 새로 잡는다. 쓰는 머티리얼이 있었으면 참이다.
     bool MarkMaterialRefreshed(AssetId asset, bool listsStale) noexcept;
@@ -708,7 +789,12 @@ private:
     SlotPool specularProfileSlots_;
     SlotPool sparseVolumeTextureSlots_;
     SlotPool lightmapAtlasSlots_;
+    uint64 lightmapAtlasRevision_ = 0;
+    SlotPool volumeLightmapSlots_;
     Array<Retiring> releases_;
+    // 용량은 늘 살아 있는 볼륨 수를 더 담는다(RetireVolumeLightmap이 실패하지 않는다).
+    Array<VolumeRelease> volumeReleases_;
+    uint32 liveVolumeLightmaps_ = 0;
     Array<render::RenderSceneId> removedScenes_;
     // 렌더 lane이 World마다 답을 적는 자리다. 보낸 packet이 가리키므로 연결이 사라질 때 놓고,
     // 떠난 World의 자리(world가 null)는 다음 World가 쓴다.
@@ -722,6 +808,8 @@ private:
     Array<PolyteReportSlot> polyteReports_;
     // PublishRefreshed가 다시 쓰는 목록이다.
     RenderResourceSwap swap_;
+    // DeliverTerrainGrassMaps가 본, lane이 메모리 부족으로 버린 통지 수다.
+    uint64 noticesDropped_ = 0;
     // 이번 PublishRefreshed에서 셰이더 묶음을 기다리느라 미룬 새 판이 있다.
     bool nextWaitsForShaders_ = false;
     // 이번 BuildFrame에 실은 사라진 장면 수다(Commit(true)가 앞에서 그만큼 지운다).

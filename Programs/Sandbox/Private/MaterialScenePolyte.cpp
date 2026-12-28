@@ -6,6 +6,7 @@
 #include <Core/Math/Vector3.h>
 #include <Platform/Memory.h>
 #include <Platform/PlatformMath.h>
+#include <RenderData/RenderInstanceSlotFlag.h>
 #include <RenderData/SceneChangeList.h>
 #include <Renderer/RendererGpu.h>
 #include <stdio.h>
@@ -35,6 +36,20 @@ constexpr double PoseLift = 25.0;
 static_assert(PoseLift < PolyteScenePoseReach, "the bounds of a skinned mesh hold every pose");
 // 한쪽만 velocity를 쓴 픽셀의 차이다.
 constexpr double MissingVelocity = 10.0;
+
+// 묶음 그림의 끝 거리와, 그 밖에 놓는 자리 1의 위치(cm)다. 화면 안의 빈 곳이라 버리지 않으면
+// 그림이 달라진다.
+constexpr float GroupEndDistance = 700.0f;
+constexpr double FarSlotAhead = 900.0;
+constexpr double FarSlotSide = 250.0;
+constexpr double FarSlotUp = 330.0;
+
+// 묶음 그림에서 자리 0의 변환이다. 배율이 고르므로 물체의 변환이 기울지 않는다.
+Mat4d PolyteSceneSlotLocal() noexcept {
+    return Mat4d::Scale(Vec3d::Splat(0.5)) *
+           MakeRotation(Quatd::FromUnitAxisAngle(Vec3d(0.6, 0.0, 0.8), 0.9)) *
+           Mat4d::Translation(Vec3d(30.0, -20.0, 10.0));
+}
 
 // 값 하나(또는 셋)의 견주는 방법이다.
 struct ValueRule {
@@ -73,6 +88,15 @@ constexpr ValueRule ValueRules[PolyteSceneValueCount] = {
 // 광원이 있는 그림에서 자체발광 대신 보는 값이다. 그림자의 경계에서만 크게 다를 수 있다.
 constexpr ValueRule ShadowedColorRule = {"scene PY Polyte casts the shadows of the ordinary mesh",
                                          0.15, 0.02, 0.03};
+constexpr ValueRule BakedColorRule = {
+    "scene PY Polyte adds the baked lighting of the ordinary mesh", 0.15, 0.02, 0.03};
+constexpr ValueRule IndirectIrradianceRule = {
+    "scene PY Polyte writes the indirect irradiance of the ordinary mesh", 0.03, 0.006};
+// GBufferShadingModel.rsh의 정적 조명 표지다: 라이트맵, 볼륨 라이트맵, 한 점 그림자.
+constexpr uint32 LightmapMark = 0x20;
+constexpr uint32 VolumeLightmapMark = 0x40;
+constexpr uint32 SingleSampleMark = 0x80;
+constexpr uint32 StaticLightingMarks = LightmapMark | VolumeLightmapMark | SingleSampleMark;
 // 편집 그림의 장치 깊이다. 큰 쪽에 대한 비로 견준다.
 constexpr ValueRule CustomDepthRule = {
     "scene PY Polyte writes the custom depth of the ordinary mesh", 0.002, 0.0005};
@@ -92,6 +116,15 @@ constexpr float CardDepthHalf = 45.0f;
 // 스텐실이 mask로 남기는 bit다.
 constexpr uint8 PolyteSceneStencils[PolyteSceneObjects] = {37, 255};
 constexpr uint8 PolyteSceneStencilKept[PolyteSceneObjects] = {37, 16};
+// 계수 atlas의 texel이다. 밝기는 알파에 있다(PolyteSceneLighting의 배율로 한 단계가 log2 0.47).
+// 작으면 GBuffer C의 알파(log2 / 16)에서 mip 차이가 평균 한도에 묻힌다.
+constexpr uint32 AtlasBrightness = 100;
+constexpr uint32 AtlasBrightnessPerMip = 15;
+constexpr uint32 AtlasChannelBase = 140;
+constexpr uint32 AtlasChannelRange = 96;
+constexpr uint8 AtlasDirection[4] = {80, 128, 180, 0};
+// 정적 그림자의 반그림자 폭의 역수다.
+constexpr float AtlasInvPenumbra = 2.0f;
 // 그림자가 이보다 많은 픽셀을 어둡게 해야 한다.
 constexpr double MinShadowRatio = 0.05;
 // 변위를 끄면 이보다 많은 픽셀의 법선이 크게 달라야 한다. 대조가 허용하는 OutlierRatio보다 크다.
@@ -170,10 +203,17 @@ bool IsCovered(const PolyteSceneImages& images, usize pixel) noexcept {
 }
 
 const ValueRule& RuleOf(PolyteSceneCase scene, uint32 value) noexcept {
-    return scene == PolyteSceneCase::Shadowed &&
-                   value == static_cast<uint32>(PolyteSceneValue::Emissive)
-               ? ShadowedColorRule
-               : ValueRules[value];
+    if (value == static_cast<uint32>(PolyteSceneValue::Emissive)) {
+        if (scene == PolyteSceneCase::Shadowed) {
+            return ShadowedColorRule;
+        }
+
+        if (PolyteSceneIsBaked(scene)) {
+            return BakedColorRule;
+        }
+    }
+
+    return ValueRules[value];
 }
 
 uint32 ProxyWordOf(const Array<uint8>& image, usize pixel) noexcept {
@@ -251,6 +291,111 @@ PolyteScenePose PolyteScenePoseOf(PolyteSceneCase scene, uint32 object, uint32 p
     }
 
     return pose;
+}
+
+bool FillPolyteSceneAtlas(Array<uint8>& bytes, PolyteSceneAtlasTexture texture) noexcept {
+    usize texels = 0;
+    for (uint32 mip = 0; mip < PolyteSceneAtlasMips; ++mip) {
+        const usize side = PolyteSceneAtlasSize >> mip;
+        texels += side * side;
+    }
+
+    bytes.Clear();
+    if (!bytes.TryReserve(texels * 4)) {
+        return false;
+    }
+
+    for (uint32 mip = 0; mip < PolyteSceneAtlasMips; ++mip) {
+        const uint32 side = PolyteSceneAtlasSize >> mip;
+        // 계수 atlas는 위 절반이 색과 밝기, 아래 절반이 방향이다.
+        const uint32 half = side / 2;
+        for (uint32 y = 0; y < side; ++y) {
+            for (uint32 x = 0; x < side; ++x) {
+                uint8 texel[4] = {};
+                if (texture == PolyteSceneAtlasTexture::StaticShadow) {
+                    const uint8 distance = static_cast<uint8>((x * 2 + 1) * 255 / (side * 2));
+                    platform::MemorySet(texel, distance, sizeof(texel));
+                } else if (y < half) {
+                    const uint32 across = (x * 2 + 1) * AtlasChannelRange / (side * 2);
+                    const uint32 down = (y * 2 + 1) * AtlasChannelRange / (half * 2);
+                    texel[0] = static_cast<uint8>(AtlasChannelBase + across);
+                    texel[1] = static_cast<uint8>(AtlasChannelBase + down);
+                    texel[2] = static_cast<uint8>(AtlasChannelBase + AtlasChannelRange - across);
+                    // 다른 atlas는 빨강과 초록을 바꾼다(엉뚱한 atlas를 읽으면 색이 다르다).
+                    if (texture == PolyteSceneAtlasTexture::OtherCoefficients) {
+                        const uint8 red = texel[0];
+                        texel[0] = texel[1];
+                        texel[1] = red;
+                    }
+
+                    texel[3] = static_cast<uint8>(AtlasBrightness + mip * AtlasBrightnessPerMip);
+                } else {
+                    platform::MemoryCopy(texel, AtlasDirection, sizeof(texel));
+                }
+
+                if (!bytes.TryAppend(Span<const uint8>(texel, sizeof(texel)))) {
+                    return false;
+                }
+            }
+        }
+    }
+
+    return true;
+}
+
+render::RenderStaticLightingDesc PolyteSceneLighting(uint32 object) noexcept {
+    render::RenderStaticLightingDesc lighting;
+    lighting.texCoordIndex = object == 0 ? 1u : 0u;
+    lighting.coordinateScaleBias = Vec4(0.8f, 0.8f, 0.1f, 0.1f);
+    lighting.scaleVectors[0] = Vec4(1.0f, 1.0f, 1.0f, 8.0f);
+    lighting.addVectors[0] = Vec4(0.0f, 0.0f, 0.0f, -4.0f);
+    lighting.scaleVectors[1] = Vec4(2.0f, 2.0f, 2.0f, 0.0f);
+    lighting.addVectors[1] = Vec4(-1.0f, -1.0f, -1.0f, 0.6f);
+    // 정적 그림자가 없는 atlas의 구는 채널이 없다. 태양은 완전히 가린 것이다.
+    lighting.shadowChannelMask = object == 0 ? 1u : 0u;
+    lighting.invUniformPenumbraSize =
+        Vec4(AtlasInvPenumbra, AtlasInvPenumbra, AtlasInvPenumbra, AtlasInvPenumbra);
+    return lighting;
+}
+
+Mat4d PolyteSceneGroupTransform(PolyteSceneCase scene, uint32 object, uint32 phase) noexcept {
+    return PolyteSceneSlotLocal().TryInverse().Value() * PolyteSceneTransform(scene, object, phase);
+}
+
+PolyteSceneGroups::PolyteSceneGroups(PolyteSceneCase scene) noexcept {
+    for (uint32 slot = 0; slot < PolyteSceneGroupSlots; ++slot) {
+        slots[slot] = slot;
+        flags[slot] = static_cast<uint8>(render::RenderInstanceSlotReset);
+        generations[slot] = 1;
+    }
+
+    for (uint32 object = 0; object < PolyteSceneMaxInstances; ++object) {
+        const Mat4d toGroup = PolyteSceneGroupTransform(scene, object, 0).TryInverse().Value();
+        const Mat4d culled =
+            Mat4d::Translation(
+                Vec3d(FarSlotAhead, object == 0 ? -FarSlotSide : FarSlotSide, FarSlotUp)) *
+            toGroup;
+        const Mat4d places[PolyteSceneGroupSlots] = {PolyteSceneSlotLocal(), culled};
+        for (uint32 slot = 0; slot < PolyteSceneGroupSlots; ++slot) {
+            for (int column = 0; column < 3; ++column) {
+                for (int row = 0; row < 4; ++row) {
+                    locals[object][slot].columns[column][row] =
+                        static_cast<float>(places[slot].At(row, column));
+                }
+            }
+        }
+
+        render::RenderInstanceGroupUpdate& update = updates[object];
+        update.id = render::RenderInstanceId{SlotHandle{object, 1}};
+        update.values.slotCount = PolyteSceneGroupSlots;
+        update.values.fadeEndDistance = GroupEndDistance;
+        update.transformSlots = slots;
+        update.transforms = locals[object];
+        update.transformFlags = flags;
+        update.generations = generations;
+        update.randomSlots = slots;
+        update.randoms = randoms;
+    }
 }
 
 render::RenderLightDesc PolyteSceneLight(uint32 index, bool shadows) noexcept {
@@ -631,6 +776,64 @@ void CheckPolyteSceneCards(const PolyteSceneImages& polyte, const PolyteSceneIma
                   sums[rule].outliers <= count * CardRules[rule].outlierRatio,
               CardRules[rule].what);
     }
+}
+
+void CheckPolyteSceneBaked(const PolyteSceneImages& polyte, const PolyteSceneImages& meshes,
+                           const PolyteSceneRun& run, PolyteSceneCheck check) noexcept {
+    const usize pixels =
+        static_cast<usize>(PolyteSceneSize.x) * static_cast<usize>(PolyteSceneSize.y);
+    if (!HasSize(polyte, pixels) || !HasSize(meshes, pixels)) {
+        check(false, "scene PY images have the view size");
+        return;
+    }
+
+    // 구마다의 표지다. 라이트맵이 볼륨보다 먼저이고, 한 점 그림자는 볼륨만 읽는 왼쪽 구에만 있다.
+    uint32 expected[PolyteSceneObjects] = {};
+    for (uint32 object = 0; object < PolyteSceneObjects; ++object) {
+        const bool lightmap = PolyteSceneHasLightmap(run.scene, object);
+        expected[object] = lightmap ? LightmapMark : VolumeLightmapMark;
+        expected[object] |= !lightmap && object == 0 ? SingleSampleMark : 0u;
+    }
+
+    uint32 covered = 0;
+    uint32 marked = 0;
+    // 표지가 다른 픽셀과, 물체의 표지가 아닌 픽셀이다.
+    uint32 different = 0;
+    uint32 wrong = 0;
+    ValueSum irradiance;
+    const usize width = static_cast<usize>(PolyteSceneSize.x);
+    for (usize pixel = 0; pixel < pixels; ++pixel) {
+        if (!IsCovered(polyte, pixel) || !IsCovered(meshes, pixel)) {
+            continue;
+        }
+
+        ++covered;
+        const uint32 marks = polyte.gbufferB[pixel * 4 + 3] & StaticLightingMarks;
+        const bool isLeft = pixel % width < width / 2;
+        different += marks != (meshes.gbufferB[pixel * 4 + 3] & StaticLightingMarks) ? 1u : 0u;
+        wrong += marks != expected[isLeft ? 0 : 1] ? 1u : 0u;
+        marked += (marks & SingleSampleMark) != 0 ? 1u : 0u;
+        const double difference = math::Abs(ByteOf(polyte.gbufferC, pixel * 4 + 3) -
+                                            ByteOf(meshes.gbufferC, pixel * 4 + 3));
+        const bool outlier = difference > IndirectIrradianceRule.outlier;
+        irradiance.total += outlier ? 0.0 : difference;
+        irradiance.largest = math::Max(irradiance.largest, difference);
+        irradiance.outliers += outlier ? 1u : 0u;
+    }
+
+    const double count = static_cast<double>(math::Max(covered, 1u));
+    printf("    scene PY %s: %u pixels, %u with a single sample shadow, %u marks differ, %u "
+           "wrong; irradiance mean %.5f, largest %.4f, outliers %u\n",
+           run.name, covered, marked, different, wrong, irradiance.total / count,
+           irradiance.largest, irradiance.outliers);
+    check(covered > pixels / 8 && different == 0 && wrong == 0,
+          "scene PY every baked pixel has the static lighting marks of its object");
+    check(PolyteSceneHasLightmap(run.scene, 0) ? marked == 0
+                                               : marked > pixels / 32 && marked < covered,
+          "scene PY only the marked object reads the single sample shadow");
+    check(irradiance.total / count <= IndirectIrradianceRule.mean &&
+              irradiance.outliers <= count * IndirectIrradianceRule.outlierRatio,
+          IndirectIrradianceRule.what);
 }
 
 void CheckPolyteSceneShadows(const PolyteSceneImages& shadowed, const PolyteSceneImages& unshadowed,

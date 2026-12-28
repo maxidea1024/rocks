@@ -4,7 +4,20 @@
 
 ## 20. 개정 이력
 
+- 개정 816(2026-12-28): 스킨 Polyte와 변위(개정 797·815)를 인스턴스 묶음·스플라인 메시와 합쳤다. 스플라인 메시의 Polyte 정점은 나누기와 변위에서도 휘고, 변위의 방향은 휜 법선이다(56.10.4절). 항목은 13 float4라 기본 용량의 버퍼도 그만큼 커진다(22.7절).
 - 개정 815(2026-12-28): 이름 붙은 버퍼 자리의 상한(`MaxPipelineNamedSlots`, `MaxDrawBufferViews`)을 16에서 24로 올린다(45.2.10절). skin 레코드의 자리 + 1은 GPU Scene 항목 9번의 w에서 12번의 y로 옮긴다(21.7절).
+- 개정 814(2026-12-28): 정적 조명 묶음(RS7e2b–e6, IG7g의 보기 모드)을 지형의 인스턴스 묶음·스플라인 메시와 합쳤다. 굽지 않은 물체의 채널·해상도·texel 상태는 라이트맵 행처럼 인스턴스의 다음 행에 두고 표시 `GpuSceneInstanceFlagUnbuiltLightmap`(256)으로 안다(30.6.3절). 항목 9번 w는 묶음과 스플라인의 연결만 담는다. 스플라인 메시도 라이트맵·볼륨 정책의 셰이더, Polyte의 라이트맵, 두 보기 모드를 정적 메시와 같이 쓴다(30.8절). 한 점 그림자 표시는 인스턴스 묶음도 받는다. GPU 행의 수는 장치 버퍼의 행에서 하나를 뺀 것까지다(끝 행이 볼륨 라이트맵 행이다). texel 상태 버퍼의 머티리얼 자리는 15로 옮겼다(13·14는 묶음의 버퍼다).
+- 개정 813(2026-12-27): RS7e2b–e6을 레이 트레이싱, 다층 표면 LS3–LS7, 지형 그리기와 합쳤다. 그리기는 고른 정책을 `MaterialPassShaderChoice`로, 정적 조명 텍스처를 `MaterialDrawOverrides::staticLighting`으로 넘긴다(30.6.4절). 광선 추적 그림자는 구운 mask와 합쳐지고, 그림자가 mask뿐인 광원은 광선을 쏘지 않는다(30.6.6절, RayScene 7장). 지형 base pass가 볼륨 라이트맵을 읽는다(30.7.7절). 다층 Forward+가 볼륨 라이트맵과 정적 그림자를 받는다(30.7.6절). View 표시 `VIEW_FLAG_BAKED_LIGHTING`은 bit 12로 옮겼다.
+- 개정 812(2026-12-26): Polyte 메시의 라이트맵 설계(30.8절 RS7e6, 결정 RL25–RL27). 셰이딩 bin의 키에 atlas를 더하고, 라이트맵 UV와 그 기울기를 page에서 되찾은 삼각형에서 구한다. 라이트맵을 가진 물체를 대체 메시로 그리던 조건을 없앤다.
+- 개정 811(2026-12-26): 볼륨 라이트맵 정책을 Polyte와 입자(sprite, ribbon, mesh)의 정점 입력에도 컴파일한다(30.7.13절 RS7e5f, 결정 RL24). 전에는 볼륨이 켜진 장면에서 이 표면들이 구운 간접광을 받지 못했다.
+- 개정 810(2026-12-26): RS7e2b–e5와 라이트맵 보기 모드를 Polyte·Radia와 합쳤다. 라이트맵이 없는 물체의 채널·해상도·texel 상태를 GPU Scene 항목 9번 w의 음수로, atlas 번호를 라이트맵 행 float4 7의 y로 옮겼다(앞의 셋은 개정 814에서 다음 행으로 옮겼다). 정적 조명 view 표시는 bit 10, 한 점 그림자 물체 표시는 GPU Scene 비트 7, 인스턴스 표시 셋은 bit 28–30이다(지형 브랜치가 비트 6과 bit 21–27을 쓴다). Radia view도 구운 안개 조명을 쓰지 않고, Polyte의 base pass는 정적 그림자 대상이 붙은 view에서 그 대상을 쓰지 않는다.
+- 개정 906(2026-12-27): 인스턴스 묶음의 voxel화(55.5절 RSI3a)를 두 층 clipmap과 삼각형 묶음 고르기(36.7절)에 합쳤다. 낱개 행은 `VoxelRowTracker`가, 인스턴스 묶음은 `VoxelGroupTracker`(전의 `VoxelMeshTracker`)가 맡는다. 묶음도 움직임 문턱, 머티리얼 값의 간격, 빠른 행 빼기(36.8절)를 따른다. `RenderInstancePolyteOnly`와 `RenderInstanceNoDistanceField`인 행은 낱개와 묶음 모두 넣지 않는다. 프레임 생성 장은 55장에서 57장으로 옮겼다.
+- 개정 905(2026-12-26): self-test의 화면 비교(engine host: world screen)가 Vulkan 장치 손실을 [NOT RUN]으로 감추던 것을 고쳤다. 자식 로그에 장치를 만든 줄이 있으면 그 뒤의 실패는 [FAIL]이고 자식 로그를 함께 찍는다. 장치를 만들지 못했을 때만 [NOT RUN]이다.
+- 개정 904(2026-12-26): 지형 브랜치의 인스턴스 묶음·스플라인 메시와 라이트맵(RS7e1)을 합쳤다(30.6.3절). 라이트맵 행은 인스턴스 행 바로 다음 행이고, 있다는 것은 인스턴스 표지 `GpuSceneInstanceFlagLightmap`(64)으로 안다. 항목 9번의 w는 묶음과 스플라인의 연결만 담는다. 휘어서 굽는 스플라인 메시도 라이트맵을 가진다(`CanHaveLightmap`, `HasLightmapPolicy`). 인스턴스 묶음은 가지지 않는다.
+- 개정 903(2026-12-26): `SceneChangeList::terrainPolyteUpdates`(지형 component를 대신 그리는 메시만 바꾼다)와 에디터 view의 `editorTerrain`(집기와 선택 외곽선의 지형 행)을 더했다(45.2.13절, 지형 16.6·16.7절).
+- 개정 902(2026-12-26): 지형 묶음을 heightmap과 Polyte 메시 가운데 하나로 그린다(지형 16.6절). `TerrainRenderDesc::polyteInstance`와 `TerrainPolyteChoice`를 더했다. view의 `visibleRows`와 `visibleTerrain`은 이 판정으로 거른 결과다. `RenderInstancePolyteOnly` 행은 거리장, Radia 카드, voxel, 물체별 그림자에 들어가지 않는다. 콘솔 변수 `terrain.render_polyte`를 더했다.
+- 개정 901(2026-12-26): `Polyte` 셰이더만 가진 머티리얼을 받는다(45.2.12절, 지형 16.5절). `polyteShaders`를 `meshReady`와 따로 판정하고, `RenderInstancePolyteOnly`(비트 27) 행은 그것으로 섹션 머티리얼을 고른다. 이유 `NoPolyteShaders`를 더했다.
+- 개정 900(2026-12-27): 지형 세션이 장면 IG와 SM을 장치에서 처음 돌려 찾은 것을 고쳤다. 인스턴스 묶음도 직교 view에서 그리기 거리로 자른다(55.5절 — 낱개 메시와 UE의 규칙이다. 묶음만 자르지 않아 같은 메시의 직교 화면이 달랐다). 카드 capture의 정점 셰이더는 거리 판정을 부르지 않는다. 휘어 쓰는 Polyte 메시의 `maxEdgeLengthFactor`를 적었다(56.10.6절). 그림자 캐시 대조의 허용을 텍셀의 기울기로 정했다(55.8절). 번호 900–919는 지형 세션 몫이다.
 - 개정 797(2026-12-27): skin 레코드의 헤더를 버퍼 앞에 모으고 행마다 고정된 자리를 준다(38.5a절). GPU Scene 항목 9번의 w는 스킨 메시에서 그 자리 + 1이다(21.7절). Polyte의 스킨 메시가 쓴다(Docs/Design/Polyte 8장, PY11c).
 - 개정 796(2026-12-27): custom depth를 켠 지형을 custom depth pass에 그린다(37.5s절 6, RD2d4). `TerrainRenderDesc`에 `customDepthStencilMask`를 더한다. 셰이더는 그대로라 다시 쿠킹하지 않는다.
 - 개정 795(2026-12-27): 가까운 Radia 추적, surface cache의 directional 그림자, 시각화가 지형 카드의 깊이를 따라간다(37.5s절 5, RD2d3). 설정은 `render.radia.trace.terrain_steps`, `render.radia.trace.terrain_bias`, `render.radia.direct_lighting.terrain_shadow_bias`다. RDD165의 규칙을 UE와 같게 고쳤다.
@@ -47,8 +60,8 @@
 - 개정 804(2026-12-26): SVOTI 시간 필터가 장면 velocity로 history 자리를 찾는다(36.8절). 카메라와 함께 움직이는 물체에 다른 자리의 빛이 섞여 얼룩지던 것을 고쳤다.
 - 개정 803(2026-12-26): 장면 전체의 Quad Overdraw와 Shader Complexity 보기 모드를 후속 단계 RN6d·RN6e로 계획에 올렸다(42.6절). 지금은 Polyte만 오버드로우를 볼 수 있다. Plume 입자를 데모에 넣기 전에 한다.
 - 개정 802(2026-12-26): DLSS Ray Reconstruction을 후속 단계 UP5로 계획에 올렸다(50.9절, 계획 12.1절 U5). RT 설계가 비워 둘 자리(디노이즈 전 신호, 반사 적중 거리, 독립 표본)와 켜는 조건을 정했다. 구현은 RT 반사·GI 뒤다.
-- 개정 801(2026-12-26): 55장에 Rendering의 설계 리뷰를 반영했다. wave 합·최소를 `WaveOperations.rsh`로 바꿔 wave 크기 제한을 없앴고, 표시 queue의 회수·순서·백버퍼 수·스레드가 만지는 상태를 정했다. 장면 사각형과 렌즈 왜곡의 방향(LUT `zw`)을 적고, 장면 바뀜은 FFX1이 이미 새 그림을 낸다는 것으로 고쳤다.
-- 개정 800(2026-12-26): 프레임 생성 장(55장)을 새로 썼다. FidelityFX SDK v1.1.4(MIT)의 optical flow와 보간을 들이고, UI는 보간 뒤에 합치며, 전용 표시 queue로 같은 간격에 내보낸다. 구현 전 초안이다. 733–799는 다른 묶음이 쓴다.
+- 개정 801(2026-12-26): 57장에 Rendering의 설계 리뷰를 반영했다. wave 합·최소를 `WaveOperations.rsh`로 바꿔 wave 크기 제한을 없앴고, 표시 queue의 회수·순서·백버퍼 수·스레드가 만지는 상태를 정했다. 장면 사각형과 렌즈 왜곡의 방향(LUT `zw`)을 적고, 장면 바뀜은 FFX1이 이미 새 그림을 낸다는 것으로 고쳤다.
+- 개정 800(2026-12-26): 프레임 생성 장(57장)을 새로 썼다. FidelityFX SDK v1.1.4(MIT)의 optical flow와 보간을 들이고, UI는 보간 뒤에 합치며, 전용 표시 queue로 같은 간격에 내보낸다. 구현 전 초안이다. 733–799는 다른 묶음이 쓴다.
 - 개정 732(2026-12-26): Radia 화면 probe의 중요도 샘플링을 UE와 맞췄다(37.5m절 4). 칸의 확률이 잘라 낸 cosine이라 수평인 면에서 지평선에 걸린 칸 16개(64개 가운데)가 늘 0이 되었고, 지난 프레임에 어두웠던 칸을 버려 그쪽의 빛을 다시 보지 못했다. 가림 없이 하늘만 받는 갑판의 밝기가 0.00039에서 0.00066이 되었다(sky light만 쓰면 0.00087).
 - 개정 731(2026-12-26): 공중 항모 데모를 Radia로 돌려 나온 것을 고쳤다. 처음 만든 거리장 atlas를 0으로 지운다(37.5b절 — 메시만 있고 객체가 없는 프레임에 전역 거리장이 쓰지 않은 atlas를 읽어 그래프가 실패했다). 머티리얼 값 갱신이 실패하면 빌린 파라미터 표를 놓고, 내용을 버린 머티리얼의 값 갱신은 다음 교체까지 조용히 넘긴다(RocksStrata 49.4절). Polyte 너겟 머리에 대체 메시의 삼각형 묶음 구간을 더했다(형식 2 — 적중한 쿠킹에서 묶음이 사라졌다).
 - 개정 755(2026-12-26): 지형 브랜치와 합치면서 라이트맵 그리기를 메시와 지형이 같이 쓰는 두 함수로 옮겼다(30.6.4절). `ChooseMaterialPassShaders`가 라이트맵 정책의 셰이더를 고르고 `BuildMaterialDraw`가 atlas 텍스처와 샘플러를 묶는다. 그림자 해상도 배율이 0인 광원은 정적 조명 규칙과 상관없이 동적 그림자가 없다.

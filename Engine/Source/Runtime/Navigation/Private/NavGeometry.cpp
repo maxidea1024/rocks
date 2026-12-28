@@ -1,11 +1,13 @@
 // 빌드 입력 형상과 area modifier 모양 도우미(Docs/Design/Navigation 2.4·2.6절 — UE
 // FAreaNavModifier 생성자·SetBox·FillConvexNavAreaData, NavigationModifier.cpp:337–620).
+#include "NavBoxCorners.h"
 #include "NavValidation.h"
 
 #include <Base/NumericLimits.h>
 #include <Core/Algorithms.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Rotator.h>
+#include <Core/Move.h>
 #include <Navigation/NavAreaTable.h>
 #include <Navigation/NavGeometry.h>
 #include <Navigation/NavigationAllocator.h>
@@ -23,8 +25,6 @@ constexpr double NavVerticalTolerance = 1.0e-4;
 constexpr double NavHullPointMinDistanceSquared = 16.0;
 // hull 꼭짓점 하한이다(UE MIN_NUM_POINTS — GrowConvexHull이 3점 이상을 요구한다).
 constexpr usize NavMinHullPoints = 3;
-// 상자 꼭짓점 수다.
-constexpr usize NavBoxCorners = 8;
 
 // 회전 각이 90° 배수에서 1° 안인지다(UE IsAngleMatching — Fmod(|각|, 90)).
 bool IsAxisAlignedAngle(double degrees) noexcept {
@@ -89,7 +89,8 @@ usize ConvexHull2D(Array<Vec2d>& points, Array<Vec2d>& hull) noexcept {
 NavGeometry::NavGeometry() noexcept
     : vertices(NavigationAllocator()), indices(NavigationAllocator()),
       modifiers(NavigationAllocator()), modifierPoints(NavigationAllocator()),
-      links(NavigationAllocator()) {
+      links(NavigationAllocator()), fillUnderneath(NavigationAllocator()),
+      heightfields(NavigationAllocator()), fillMasks(NavigationAllocator()) {
 }
 
 Result<void> NavGeometry::AddLink(const NavOffMeshLink& link) noexcept {
@@ -105,13 +106,16 @@ Result<void> NavGeometry::AddLink(const NavOffMeshLink& link) noexcept {
     return Result<void>::Success();
 }
 
-Result<void> NavGeometry::AddTriangle(const Vec3d& a, const Vec3d& b, const Vec3d& c) noexcept {
+Result<void> NavGeometry::AddTriangle(const Vec3d& a, const Vec3d& b, const Vec3d& c,
+                                      bool fills) noexcept {
     const usize base = vertices.Size();
     if (base > static_cast<usize>(NumericLimits<uint32>::Max()) - 3) {
         return Fail(ErrorCode::Overflow);
     }
 
-    if (!vertices.TryEnsureCapacity(base + 3) || !indices.TryEnsureCapacity(indices.Size() + 3)) {
+    const usize triangle = TriangleCount();
+    if (!vertices.TryEnsureCapacity(base + 3) || !indices.TryEnsureCapacity(indices.Size() + 3) ||
+        (fills && !fillUnderneath.TryEnsureCapacity(triangle + 1))) {
         return Fail(ErrorCode::OutOfMemory);
     }
 
@@ -123,6 +127,80 @@ Result<void> NavGeometry::AddTriangle(const Vec3d& a, const Vec3d& b, const Vec3
     (void)indices.TryPushBack(first);
     (void)indices.TryPushBack(first + 1);
     (void)indices.TryPushBack(first + 2);
+    if (fills) {
+        (void)fillUnderneath.TryResize(triangle + 1);
+        fillUnderneath[triangle] = 1;
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> NavGeometry::AddHeightfield(const SharedPtr<HeightfieldData>& samples,
+                                         const Transform& elementToComponent,
+                                         const Transform& toWorld, bool fills) noexcept {
+    if (!samples || samples->sampleCount < HeightfieldMinSampleCount ||
+        samples->sampleCount > HeightfieldMaxSampleCount) {
+        return Fail(ErrorCode::InvalidArgument);
+    }
+
+    const usize count = samples->sampleCount;
+    const Vec3d& scale = samples->sampleScale;
+    if (samples->heights.Size() != count * count ||
+        (!samples->cellMaterials.IsEmpty() &&
+         samples->cellMaterials.Size() != (count - 1) * (count - 1)) ||
+        !navigation::IsFiniteVector(scale) || scale.x <= 0.0 || scale.y <= 0.0 || scale.z <= 0.0 ||
+        !elementToComponent.IsValid() || !toWorld.IsValid()) {
+        return Fail(ErrorCode::InvalidArgument);
+    }
+
+    uint16 lowest = samples->heights[0];
+    uint16 highest = lowest;
+    for (const uint16 height : samples->heights) {
+        lowest = math::Min(lowest, height);
+        highest = math::Max(highest, height);
+    }
+
+    const double length = static_cast<double>(count - 1);
+    NavHeightfield field;
+    field.samples = samples;
+    field.elementToComponent = elementToComponent;
+    field.toWorld = toWorld;
+    field.localBounds = Box<double>(
+        Vec3d(0.0, 0.0, (static_cast<double>(lowest) - HeightfieldZeroHeight) * scale.z),
+        Vec3d(length * scale.x, length * scale.y,
+              (static_cast<double>(highest) - HeightfieldZeroHeight) * scale.z));
+    field.fillUnderneath = fills;
+    // 모든 샘플이 상자 안이므로 꼭짓점이 유한하면 샘플도 유한하다.
+    bool finite = true;
+    navigation::ForEachCorner(field.localBounds, [&](const Vec3d& corner) noexcept {
+        finite = finite && navigation::IsFiniteVector(field.ToWorld(corner));
+    });
+    if (!finite) {
+        return Fail(ErrorCode::InvalidArgument);
+    }
+
+    if (!heightfields.TryPushBack(Move(field))) {
+        return Fail(ErrorCode::OutOfMemory);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> NavGeometry::AddFillMask(const Box<double>& localBox,
+                                      const Transform& toWorld) noexcept {
+    const usize pointCount = modifierPoints.Size();
+    if (!fillMasks.TryEnsureCapacity(fillMasks.Size() + 1)) {
+        return Fail(ErrorCode::OutOfMemory);
+    }
+
+    // 모양 규칙이 area modifier와 같아 같은 함수로 만들고 옮긴다.
+    if (auto shaped = AddBoxModifier(localBox, toWorld, NavAreaDefault); !shaped) {
+        (void)modifierPoints.TryResize(pointCount);
+        return shaped;
+    }
+
+    (void)fillMasks.TryPushBack(modifiers.Last());
+    (void)modifiers.TryResize(modifiers.Size() - 1);
     return Result<void>::Success();
 }
 
@@ -141,8 +219,8 @@ Result<void> NavGeometry::AddBoxModifier(const Box<double>& localBox, const Tran
     // UE SetBox 꼭짓점 순서다(Dir = (i/4, i/2, i) 홀짝 → ±1).
     const Vec3d center = (localBox.min + localBox.max) * 0.5;
     const Vec3d extent = (localBox.max - localBox.min) * 0.5;
-    Vec3d corners[NavBoxCorners];
-    for (usize i = 0; i < NavBoxCorners; ++i) {
+    Vec3d corners[navigation::BoxCornerCount];
+    for (usize i = 0; i < navigation::BoxCornerCount; ++i) {
         const Vec3d direction((i / 4) % 2 != 0 ? 1.0 : -1.0, (i / 2) % 2 != 0 ? 1.0 : -1.0,
                               i % 2 != 0 ? 1.0 : -1.0);
         corners[i] = toWorld.TransformPoint(center + extent * direction);
@@ -154,7 +232,8 @@ Result<void> NavGeometry::AddBoxModifier(const Box<double>& localBox, const Tran
     const Rotator<double>& angles = rotation.Value();
     if (!IsAxisAlignedAngle(angles.pitch) || !IsAxisAlignedAngle(angles.yaw) ||
         !IsAxisAlignedAngle(angles.roll)) {
-        return AddWorldConvex(Span<const Vec3d>(corners, NavBoxCorners), area, replaceArea);
+        return AddWorldConvex(Span<const Vec3d>(corners, navigation::BoxCornerCount), area,
+                              replaceArea);
     }
 
     NavAreaModifier modifier;

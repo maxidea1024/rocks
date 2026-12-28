@@ -755,14 +755,15 @@ Result<void> BuildHeterogeneousVolumeShadowView(
             continue;
         }
 
-        // 이 view의 그 광원 그림자 view다. cascade는 먼 단부터(UE ShadowsToProject —
-        // ShadowSplitIndex 내림차순, 47.5e절 개정 516), 나머지는 view 번호 순서로 놓는다.
+        // 이 view의 그 광원 그림자 view다. 정적 물체의 타일은 같은 투영이라 뺀다. cascade는 먼
+        // 단부터(UE ShadowsToProject — ShadowSplitIndex 내림차순, 47.5e절 개정 516), 나머지는 view
+        // 번호 순서로 놓는다.
         const ShadowViewSetup* lightViews[HeterogeneousVolumeShadowMaxFaces] = {};
         usize lightViewCount = 0;
         for (const ShadowViewSetup& setup : shadowViews) {
             const bool mine =
                 setup.lightRow == row && setup.kind != ShadowViewKind::VoxelSun &&
-                setup.kind != ShadowViewKind::Object &&
+                setup.kind != ShadowViewKind::Object && setup.casters != ShadowCasterSet::Baked &&
                 (setup.kind != ShadowViewKind::Cascade || setup.viewIndex == viewIndex);
             if (!mine || lightViewCount == HeterogeneousVolumeShadowMaxFaces) {
                 continue;

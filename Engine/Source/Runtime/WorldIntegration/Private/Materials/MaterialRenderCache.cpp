@@ -145,6 +145,7 @@ Result<void> MaterialRenderCache::Acquire(AssetId material) noexcept {
 
     Entry entry;
     entry.users = 1;
+    entry.revision = nextRevision_++;
     entry.watch.Note(manager_, material);
     if (auto inserted = entries_.Insert(material, Move(entry)); !inserted) {
         return Result<void>::Failure(inserted.Error());
@@ -380,6 +381,7 @@ uint32 MaterialRenderCache::PublishNext(Span<const AssetId> changedTextures,
                     entry.current = Move(*entry.next);
                     entry.next.Reset();
                     entry.refreshFailed = false;
+                    entry.revision = nextRevision_++;
                     ++count;
                     // 자리는 부르는 쪽이 잡았다.
                     (void)published.TryPushBack(material);
@@ -394,6 +396,7 @@ uint32 MaterialRenderCache::PublishNext(Span<const AssetId> changedTextures,
         }
 
         if (filled) {
+            entry.revision = nextRevision_++;
             (void)refilled.TryPushBack(material);
         }
     });
@@ -615,16 +618,30 @@ uint32 MaterialRenderCache::NextCount() const noexcept {
     return count;
 }
 
+bool MaterialRenderCache::IsRefreshPending(AssetId material, const Entry& entry) const noexcept {
+    const bool failed = entry.nextFailed || entry.current.info.state == MaterialRenderState::Failed;
+    return entry.next || HasBlankTexture(entry) ||
+           entry.watch.NeedsRequest(manager_, material, failed) || manager_.PendingRefreshes() != 0;
+}
+
+bool MaterialRenderCache::HasBlankTexture(const Entry& entry) noexcept {
+    if (entry.current.info.state != MaterialRenderState::Ready) {
+        return false;
+    }
+
+    for (const TextureShape& shape : entry.current.storage->textureShapes) {
+        if (shape.waiting) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 bool MaterialRenderCache::HasBlankTextures() const noexcept {
     bool blank = false;
     entries_.ForEach([&blank](const AssetId&, const Entry& entry) noexcept {
-        if (blank || entry.current.info.state != MaterialRenderState::Ready) {
-            return;
-        }
-
-        for (const TextureShape& shape : entry.current.storage->textureShapes) {
-            blank = blank || shape.waiting;
-        }
+        blank = blank || HasBlankTexture(entry);
     });
     return blank;
 }
@@ -1161,6 +1178,8 @@ bool MaterialRenderCache::Find(AssetId material, MaterialRenderInfo& out) const 
     out = entry->current.info;
     out.version = entry->current.shown;
     out.refreshFailed = entry->refreshFailed;
+    out.refreshPending = IsRefreshPending(material, *entry);
+    out.revision = entry->revision;
     out.isRefreshing = static_cast<bool>(entry->next);
     return true;
 }

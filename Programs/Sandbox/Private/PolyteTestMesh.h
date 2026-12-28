@@ -8,6 +8,7 @@
 #include <Renderer/MemoryRenderStreamSource.h>
 
 #if SANDBOX_POLYTE_BUILD
+#include <PolyteBuild/PolyteDag.h>
 #include <PolyteBuild/PolyteEncode.h>
 
 #include "PolyteTestShape.h"
@@ -19,7 +20,7 @@ namespace sandbox {
 // 모양이고 나누는 방법만 다르다. 거짓이면 나누기나 할당이 실패했다.
 bool BakePolyteDisplacement(const PolyteTestShape& coarse, PolyteTestShape& out) noexcept;
 
-// 그 자리에서 Polyte로 빌드한 반지름 100 cm 구다.
+// 그 자리에서 Polyte로 빌드한 메시다. 따로 주지 않으면 반지름 100 cm 구다.
 //
 // 사용 예:
 //   PolyteTestMesh mesh(allocator);
@@ -37,6 +38,10 @@ public:
     // shape의 정점 값과 섹션을 모두 담는다(본이 있으면 영향도). explicitTangents가 거짓이면
     // tangent는 담지 않는다.
     bool Build(const PolyteTestShape& shape, bool explicitTangents) noexcept;
+
+    // 준 메시를 빌드한다. 섹션 번호는 sectionCount보다 작다.
+    bool Build(const rocks::PolyteDagInput& input, rocks::uint32 sectionCount,
+               const rocks::PolyteEncodeSettings& settings) noexcept;
 
     // 이 메시가 사는 동안만 쓴다.
     rocks::render::RenderMeshPolyteDesc Desc() noexcept;
@@ -56,8 +61,6 @@ public:
     }
 
 private:
-    bool Encode(const rocks::PolyteDagInput& input) noexcept;
-
     rocks::Allocator* allocator_;
     rocks::PolyteEncodedMesh encoded_;
     rocks::Array<rocks::uint32> tables_;

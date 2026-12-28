@@ -23,7 +23,7 @@ Result<void> TerrainSetupComponent(World& world, ObjectHandle component,
             value.subsectionSizeQuads = placement.subsectionSizeQuads;
             value.numSubsections = placement.numSubsections;
             if (auto placed = value.SetRelativeLocation(TerrainComponent::ExpectedRelativeLocation(
-                    placement.sectionBase, IntVec2{0, 0}));
+                    placement.sectionBase, placement.proxySectionBase));
                 !placed) {
                 return placed;
             }
@@ -32,13 +32,13 @@ Result<void> TerrainSetupComponent(World& world, ObjectHandle component,
         });
 }
 
-Result<void> TerrainSetupCollision(World& world, ObjectHandle component,
-                                   IntVec2 sectionBase) noexcept {
+Result<void> TerrainSetupCollision(World& world, ObjectHandle component, IntVec2 sectionBase,
+                                   IntVec2 proxySectionBase) noexcept {
     return world.With<TerrainCollisionComponent>(
         component, [&](TerrainCollisionComponent& value) noexcept {
             value.sectionBase = sectionBase;
             return value.SetRelativeLocation(
-                TerrainComponent::ExpectedRelativeLocation(sectionBase, IntVec2{0, 0}));
+                TerrainComponent::ExpectedRelativeLocation(sectionBase, proxySectionBase));
         });
 }
 

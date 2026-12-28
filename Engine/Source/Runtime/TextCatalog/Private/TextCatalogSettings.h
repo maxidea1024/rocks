@@ -10,6 +10,7 @@ class ConfigContext;
 namespace rocks::textcatalog {
 
 // TextCatalog 모듈의 RegisterSettings가 부른다.
-Result<void> RegisterTextCatalogSettings(config::ConfigContext& context) noexcept;
+ROCKS_TEXTCATALOG_API Result<void>
+RegisterTextCatalogSettings(config::ConfigContext& context) noexcept;
 
 } // namespace rocks::textcatalog

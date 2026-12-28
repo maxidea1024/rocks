@@ -60,7 +60,9 @@ void PolyteClusterCullCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_G
         const uint cluster = item.target & PolytePlaceClusterBits;
         const uint page = unit * PolyteRootPageWords * 4u;
         const uint header = page + (PolytePageHeaderWords + cluster * PolyteClusterWords) * 4u;
-        const float4 sphere = asfloat(polytePages.Load4(header + PolyteClusterLodSphere * 4u));
+        const PolyteCullBend bend = LoadPolyteCullBend(item.row & PolyteRowMask, false);
+        precise const float4 sphere =
+            BendPolyteSphere(bend, asfloat(polytePages.Load4(header + PolyteClusterLodSphere * 4u)));
         const uint4 center = polytePages.Load4(header + PolyteClusterBoxCenter * 4u);
         const float3 extent = asfloat(polytePages.Load3(header + PolyteClusterBoxExtent * 4u));
         const uint leafWord = polyteLeaves[unit * PolyteLeafWordsPerUnit + cluster / 32u];
@@ -70,17 +72,18 @@ void PolyteClusterCullCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_G
         const float3 axisScale = HzbAxisScale(object);
         const float largestAxis = max(axisScale.x, max(axisScale.y, axisScale.z));
         precise const float projected = PolyteProjectedScale(view, object, camera, largestAxis, sphere);
-        precise const float smallestAxis = max(min(axisScale.x, min(axisScale.y, axisScale.z)), PolyteMinAxisScale);
+        precise const float smallestAxis =
+            max(min(axisScale.x, min(axisScale.y, axisScale.z)) * bend.errorScale, PolyteMinAxisScale);
         precise const float threshold = view.lodScale * smallestAxis * f16tof32(center.w & 0xFFFFu);
         const bool leaf = ((leafWord >> (cluster % 32u)) & 1u) != 0u;
         if (projected > threshold || leaf) {
             const PolyteSkinnedBox posed =
                 PolyteClusterBox(item.row & PolyteRowMask, page, header, asfloat(center.xyz), extent);
-            const PolyteBoxTest box = TestPolyteBox(item, view, object, camera, posed.center, posed.extent);
+            const PolyteBoxTest box = TestPolyteBox(item, view, object, camera, bend, posed.center, posed.extent);
             if (box.visible && !box.occluded) {
-                // 뼈가 늘린 모서리도 소프트웨어 래스터의 한계를 넘지 않아야 한다.
-                const float edge = largestAxis * (f16tof32(center.w >> 16u) * posed.stretch + posed.spread) *
-                                   view.hardwareScale;
+                // 뼈나 곡선이 늘린 모서리도 소프트웨어 래스터의 한계를 넘지 않아야 한다.
+                const float edge = largestAxis * bend.maxStretch *
+                                   (f16tof32(center.w >> 16u) * posed.stretch + posed.spread) * view.hardwareScale;
                 const uint counts = polytePages.Load(header + PolyteClusterTriangleWord * 4u);
                 EmitPolyteCluster(item, box.crossesNear || projected < edge,
                                   ((counts >> PolyteTriangleCountShift) & PolyteTriangleCountMask) + 1u);

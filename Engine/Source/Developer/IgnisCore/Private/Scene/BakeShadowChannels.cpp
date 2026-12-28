@@ -19,15 +19,6 @@ struct Candidate {
     bool isDirectional = false;
 };
 
-bool Overlap(const BakeLight& left, const BakeLight& right) noexcept {
-    if (left.type == BakeLightType::Directional || right.type == BakeLightType::Directional) {
-        return true;
-    }
-
-    return ignis::DoesBakeLightReachSphere(left, ignis::BakeLightSphere(right)) &&
-           ignis::DoesBakeLightReachSphere(right, ignis::BakeLightSphere(left));
-}
-
 // directional 먼저, 겹침이 많은 순서, 광원 번호 순서다(번호가 달라 같은 자리는 없다).
 bool CandidateLess(const Candidate& left, const Candidate& right) noexcept {
     if (left.isDirectional != right.isDirectional) {
@@ -48,7 +39,7 @@ int32 FreeChannelOf(const BakeScene& scene, Span<const Candidate> assigned, uint
     for (const Candidate& other : assigned) {
         const int32 channel = channels[other.light];
         if (channel != NoShadowMapChannel &&
-            Overlap(scene.lights[light], scene.lights[other.light])) {
+            ignis::DoBakeLightsReachEachOther(scene.lights[light], scene.lights[other.light])) {
             used |= 1u << static_cast<uint32>(channel);
         }
     }
@@ -65,8 +56,8 @@ int32 FreeChannelOf(const BakeScene& scene, Span<const Candidate> assigned, uint
 void Assign(const BakeScene& scene, Array<Candidate>& candidates, Array<int32>& channels) noexcept {
     for (usize first = 0; first < candidates.Size(); ++first) {
         for (usize second = first + 1; second < candidates.Size(); ++second) {
-            if (Overlap(scene.lights[candidates[first].light],
-                        scene.lights[candidates[second].light])) {
+            if (ignis::DoBakeLightsReachEachOther(scene.lights[candidates[first].light],
+                                                  scene.lights[candidates[second].light])) {
                 ++candidates[first].overlaps;
                 ++candidates[second].overlaps;
             }
@@ -92,7 +83,7 @@ bool IsShadowChannelCandidate(const BakeLight& light) noexcept {
 bool DoBakeLightsOverlap(const BakeLight& left, const BakeLight& right) noexcept {
     bool result = false;
     ignis::RunDeterministicBody(
-        [&]() noexcept { result = BakeShadowChannels_cpp::Overlap(left, right); });
+        [&]() noexcept { result = ignis::DoBakeLightsReachEachOther(left, right); });
     return result;
 }
 

@@ -75,18 +75,21 @@ void PolyteNodeCullCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_Grou
             const HzbObject object = LoadPolyteObject(row, false);
             const float3 axisScale = HzbAxisScale(object);
             const uint4 center = polyteHierarchy[base + PolyteNodeBoxCenter / 4u + child];
-            const float4 sphere = asfloat(polyteHierarchy[base + PolyteNodeLodSphere / 4u + child]);
+            const PolyteCullBend bend = LoadPolyteCullBend(row, false);
+            precise const float4 sphere =
+                BendPolyteSphere(bend, asfloat(polyteHierarchy[base + PolyteNodeLodSphere / 4u + child]));
             precise const float projected = PolyteProjectedScale(
                 view, object, camera, max(axisScale.x, max(axisScale.y, axisScale.z)), sphere);
             precise const float smallestAxis =
-                max(min(axisScale.x, min(axisScale.y, axisScale.z)), PolyteMinAxisScale);
+                max(min(axisScale.x, min(axisScale.y, axisScale.z)) * bend.errorScale, PolyteMinAxisScale);
             // cluster가 자기 오차와 비교하는 식(PolyteClusterCull.rsf)과 같은 순서로 곱한다.
             precise const float threshold = view.lodScale * smallestAxis * f16tof32(center.w >> 16u);
             const bool detailed = (interior ? projected * PolyteInteriorScale : projected) <= threshold;
             if (detailed) {
                 const PolyteSkinnedBox posed =
                     PolyteNodeBox(row, infos.z, asfloat(center.xyz), asfloat(extent.xyz));
-                const PolyteBoxTest box = TestPolyteBox(item, view, object, camera, posed.center, posed.extent);
+                const PolyteBoxTest box =
+                    TestPolyteBox(item, view, object, camera, bend, posed.center, posed.extent);
                 if (box.visible && !box.occluded) {
                     if (interior) {
                         item.target = extent.w | (PolyteItemAllChildren << PolyteItemChildShift);

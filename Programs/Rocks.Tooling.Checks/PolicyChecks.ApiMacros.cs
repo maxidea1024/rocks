@@ -89,6 +89,15 @@ public static partial class PolicyChecks
         // 시험이 Send·Receive 채널 표를 직접 잡는다(AU10f7b — EngineModular 링크).
         "Engine/Source/Runtime/EngineAudio/Private/AudioGraphTransmitter.h",
         "Engine/Source/Runtime/EngineAudio/Private/StreamedBulkPayload.h",
+        // 시험이 감쇠 모양을 직접 구한다(EngineModular 링크).
+        "Engine/Source/Runtime/EngineAudio/Private/AttenuationArea.h",
+        // 시험이 문화권 CVar를 직접 등록한다(EngineModular 링크).
+        "Engine/Source/Runtime/TextCatalog/Private/TextCatalogSettings.h",
+        // 시험이 임포터의 읽기 함수를 직접 부른다(EngineModular 링크).
+        "Engine/Plugins/Importers/GltfImporter/Source/GltfImporter/Private/GltfDocument.h",
+        "Engine/Plugins/Importers/GltfImporter/Source/GltfImporter/Private/GltfMeshReader.h",
+        "Engine/Plugins/Importers/UnrealExchange/Source/UnrealExchange/Private/ExchangePhysicsAsset.h",
+        "Engine/Plugins/Importers/UsdImporter/Source/UsdImporter/Private/UsdMeshReader.h",
         // 시험이 콘솔 영역과 CVar를 직접 등록한다(StateTree SR6a — EngineModular 링크).
         "Engine/Source/Runtime/GameplayStateTree/Private/GameplayStateTreeSettings.h",
         // 시험이 게임플레이 디버거의 AI 항목을 모듈 로드 없이 만든다(AiRuntime 15.10절).
@@ -190,6 +199,46 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/IgnisCpu/Private/CpuRayScene.h",
         "Engine/Source/Developer/IgnisRunner/Private/BakeDenoiser.h",
         "Engine/Source/Developer/IgnisRunner/Private/BakeFinisher.h",
+        "Engine/Source/Developer/IgnisRunner/Private/BakeVolumeFinisher.h",
+        // 시험이 머티리얼 계산·표면·텍스처·지문·굽기 세션의 조각을 직접 돌린다(EngineModular 링크).
+        "Engine/Source/Developer/Ignis/Private/Extract/ExtractSurfaceNuggets.h",
+        "Engine/Source/Developer/Ignis/Private/Fingerprint/BakeFingerprints.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeCloudMedium.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeCloudProgram.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeCloudSupply.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeContextTable.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeMaterialConstantBlock.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeMaterialContextValues.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeMaterialEvalFunctions.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeMaterialEvaluator.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeMaterialNoise.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeMaterialOperations.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeMaterialScan.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeMaterialStageReach.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeMaterialSupply.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeMaterialValueBuild.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeSkyCamera.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeSkyEmission.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeSkyProgram.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeSkySupply.h",
+        "Engine/Source/Developer/Ignis/Private/Session/ApplyLightingData.h",
+        "Engine/Source/Developer/Ignis/Private/Session/BakeSessionProgress.h",
+        "Engine/Source/Developer/Ignis/Private/Surface/BakeGridGeometry.h",
+        "Engine/Source/Developer/Ignis/Private/Surface/BakeGridTriangle.h",
+        "Engine/Source/Developer/Ignis/Private/Surface/BakeSurfaceEvaluate.h",
+        "Engine/Source/Developer/Ignis/Private/Surface/BakeSurfaceGrid.h",
+        "Engine/Source/Developer/Ignis/Private/Surface/BakeSurfaceNeighbors.h",
+        "Engine/Source/Developer/Ignis/Private/Surface/BakeSurfacePlan.h",
+        "Engine/Source/Developer/Ignis/Private/Surface/BakeSurfaceTexel.h",
+        "Engine/Source/Developer/Ignis/Private/Surface/BakeSurfaceVertices.h",
+        "Engine/Source/Developer/Ignis/Private/Texture/BakeTextureBatches.h",
+        "Engine/Source/Developer/Ignis/Private/Texture/BakeTextureBuild.h",
+        "Engine/Source/Developer/Ignis/Private/Texture/BakeTextureInput.h",
+        "Engine/Source/Developer/Ignis/Private/Texture/BakeTextureSample.h",
+        "Engine/Source/Developer/Ignis/Private/Texture/BakeTextureSampler.h",
+        "Engine/Source/Developer/Ignis/Private/Texture/BakeTextureSource.h",
+        "Engine/Source/Developer/IgnisCommandlets/Private/BakeLightingArguments.h",
+        "Engine/Source/Developer/IgnisCommandlets/Private/BakeLightingReport.h",
         "Engine/Source/Developer/MeshTools/Private/MeshBuildInternal.h",
         // 시험이 천 매핑의 삼각형 격자와 Polyte 짓기를 직접 돌린다(EngineModular 링크).
         "Engine/Source/Developer/MeshTools/Private/Clothing/ClothTriangleGrid.h",
@@ -229,6 +278,8 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/ToolElements/Private/PropertyGrid/PropertyGridRow.h",
         // 시험이 Tryout 셀 공급자를 직접 만든다(WorldStreaming 4.12절).
         "Engine/Source/Editor/EditorBackend/Private/Tryout/TryoutCellSource.h",
+        // 시험이 라이트맵 항목의 깊은 복사를 직접 돌린다.
+        "Engine/Source/Runtime/StaticLightingWorld/Private/LevelLightingCopy.h",
         "Engine/Source/Runtime/UiFramework/Private/Text/Markdown/Md4cFaults.h",
         // 시험이 에셋을 만들지 않고 파일 해석과 메시 변환만 직접 본다(GltfDocumentTests·GltfGeometryTests·UsdGeometryTests).
         "Engine/Plugins/Importers/GltfImporter/Source/GltfImporter/Private/GltfDocument.h",

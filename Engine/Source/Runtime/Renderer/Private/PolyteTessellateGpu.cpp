@@ -52,6 +52,7 @@ graphics::PipelineBindingNames BindingNames() noexcept {
     names.bufferViews[6] = PolyteVisibleReadName;
     names.bufferViews[7] = PolyteBinRemapName;
     names.bufferViews[8] = PolyteDisplacementName;
+    names.bufferViews[9] = PolyteInstanceCustomDataName;
     names.writableBuffers[0] = PolyteTessellationName;
     names.writableBuffers[1] = PolyteArgumentsName;
     names.writableBuffers[2] = PolyteBinArgumentsName;
@@ -258,6 +259,7 @@ PolyteTessellateGpu::AddTessellation(const SceneGpuFrame& frame, const PolyteSet
     radia_lighting::GraphViews views(graph);
     read->polyteScene.view = culled.scene;
     read->polyteSkin.view = culled.skin;
+    read->polyteInstanceCustomData.view = culled.instanceCustomData;
     read->polyteViews.view = culled.views;
     read->polytePages.view = clusters.meshes->pages;
     read->polyteSections.view = clusters.sections;

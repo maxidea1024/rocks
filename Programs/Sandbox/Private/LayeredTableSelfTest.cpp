@@ -244,6 +244,18 @@ constexpr float ExpectedExports[][TableRecordWords] = {
     {0.0f, 0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f, 0.0f},
+    {2.0f, 1.0f, 1.0f, 0.0f},
+    {1.0f, 0.0f, 0.0f, 0.2f},
+    {0.0f, 0.0f, 1.0f, 1.0f},
+    {1.0f, 1.0f, 1.0f, 0.3f},
+    {0.0f, 0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f, 0.0f},
+    {0.8f, 0.4f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f, 0.0f},
+    {1.0f, 1.0f, 1.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f, 0.0f},
 };
 
 constexpr uint32 ExportRecords =
@@ -254,7 +266,8 @@ constexpr TableGroup ExportGroups[] = {
     {"three closures", 12},
     {"bottom only", 24},
     {"opaque coat only", 36},
-    {"nothing visible", ExportRecords},
+    {"nothing visible", 48},
+    {"clear coat over scattering", ExportRecords},
 };
 
 // LayeredDecals.rsh의 식(base color·metallic·specular로 바꿔 블렌드하고, 바꾸며 생긴 차이는 덮지

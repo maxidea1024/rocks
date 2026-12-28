@@ -14,6 +14,7 @@ namespace rocks::render {
 
 class RenderMaterialTable;
 class RenderTerrainTable;
+class TerrainPolyteChoice;
 
 // 그림자 캐시 서명에서 지형 caster 행에 켜는 bit다(Docs/Design/Renderer 45.2.9절 TNR1b3 — 캐시는
 // 서명을 같음으로만 비교하고 행 번호로 장면을 색인하지 않는다. 메시 행 번호와 겹치지 않게 한다).
@@ -24,30 +25,39 @@ inline constexpr uint32 TerrainShadowCasterRowBit = 0x8000'0000u;
 ROCKS_RENDERER_API uint64 TerrainShadowShapeFrame(uint64 revision, uint32 heightmapRevision,
                                                   uint32 lod) noexcept;
 
+// view가 지형을 그리는 방식이다. Surface는 머티리얼 표면이고, 나머지는 보기 모드 pass 하나로
+// 그린다(42.5c절 RN6c, Ignis 14.19.3절).
+enum class TerrainViewDrawMode : uint8 {
+    Surface = 0,
+    Wireframe = 1,
+    LightmapDensity = 2
+};
+
 // view 하나의 지형 그리기 항목을 만든다(45.2.9절 TNR1b3·45.2.12절 TNR1d2). visibleRows는
 // ComputeVisibleTerrain 결과, lodBlock은 그 view의 LOD 블록(table.LodCellCount() 칸)이다. 행의
 // 머티리얼에 따라 두 목록의 끝에 붙인다.
 //
 // - out(지형만 이어 그리는 항목): 불투명·마스크는 depth 항목(DepthPassVertexNeeded면 MaterialDepth,
-//   아니면 머티리얼 없는 PositionDepth)과 BasePass 항목이다. wireframe이면 Volume이 아닌 모든 행의
-//   Wireframe 항목이다(메시 WireframeItem과 같은 판정).
+//   아니면 머티리얼 없는 PositionDepth)과 BasePass 항목이다. Wireframe이면 Volume이 아닌 모든 행의
+//   Wireframe 항목이다(메시 WireframeItem과 같은 판정). LightmapDensity면 불투명·마스크 행의
+//   LightmapDensity 항목이고 머티리얼은 마스크나 WPO가 있을 때만 넣는다.
 // - batched(메시 묶음과 섞는 항목 — TerrainBatchSource): 투명은 Translucent(굴절이면 Distortion도),
-//   물은 SingleLayerWater, Volume 영역은 VolumetricFogVoxelize다. wireframe이면 없다.
+//   물은 SingleLayerWater, Volume 영역은 VolumetricFogVoxelize다. Surface에만 있다.
 //
 // velocity는 없다. 머티리얼이 Wait인 행은 빼고 센다(capture view 다시 찍기). editorView이고
-// wireframe이 아니면 편집 표시의 바탕 머티리얼(RenderTerrainEditorDisplays::ChooseBase)이 행의
+// Surface면 편집 표시의 바탕 머티리얼(RenderTerrainEditorDisplays::ChooseBase)이 행의
 // 머티리얼을 대신한다.
 // 반환: Wait로 뺀 행 수. 오류: 할당 실패.
 //
 // 사용 예:
 //   auto waiting = AppendTerrainViewDraws(scene.Terrains(), materials, visible.View(),
-//                                         block.View(), view.wireframe, result.terrainDraws,
-//                                         result.terrainBatchDraws);
+//                                         block.View(), TerrainViewDrawMode::Surface,
+//                                         result.terrainDraws, result.terrainBatchDraws);
 ROCKS_RENDERER_API Result<uint32>
 AppendTerrainViewDraws(const RenderTerrainTable& table, const RenderMaterialTable& materials,
-                       Span<const uint32> visibleRows, Span<const float> lodBlock, bool wireframe,
-                       Array<TerrainDrawItem>& out, Array<TerrainDrawItem>& batched,
-                       bool editorView = false) noexcept;
+                       Span<const uint32> visibleRows, Span<const float> lodBlock,
+                       TerrainViewDrawMode mode, Array<TerrainDrawItem>& out,
+                       Array<TerrainDrawItem>& batched, bool editorView = false) noexcept;
 
 // view 하나의 지형 편집 덧그리기 항목을 batched 끝에 붙인다(45.2.14절 TNR5). editor view에서만
 // AppendTerrainViewDraws 다음에 부른다. 행마다 표시 목록 순서로 Translucent 항목을 하나씩 만든다.
@@ -127,11 +137,12 @@ enum class TerrainEditorBatchKind : uint8 {
 // 하나이고 terrainRow·terrainLod·terrainLodBlock만 뜻이 있다(간추리지 않고 직접 그린다 —
 // RendererGpu::RecordTerrainDraw). 머티리얼은 화면과 같게 고르며, 기다리는 행과 Volume 영역은
 // 화면의 표면이 아니라 뺀다. HitProxyMaterialNeeded면 머티리얼 셰이더, 아니면 머티리얼 없는
-// 묶음(엔진 셰이더)이다. visibleRows·lodBlock은 AppendTerrainViewDraws와 같고 lodBlockIndex는 그
-// view의 LOD 블록 번호다. 오류: 할당 실패.
+// 묶음(엔진 셰이더)이다. visibleRows는 Polyte로 그리는 component도 든 목록이다(집기와 외곽선은 늘
+// heightmap으로 그린다 — Terrain 16.6절). lodBlock은 AppendTerrainViewDraws와 같고 lodBlockIndex는
+// 그 view의 LOD 블록 번호다. 오류: 할당 실패.
 //
 // 사용 예:
-//   auto added = AppendTerrainEditorBatches(table, materials, result.visibleTerrain.View(),
+//   auto added = AppendTerrainEditorBatches(table, materials, result.editorTerrain.View(),
 //                                           result.terrainLods.View(), viewIndex,
 //                                           TerrainEditorBatchKind::Selection, true,
 //                                           result.selectionBatches);
@@ -167,7 +178,7 @@ AppendTerrainCustomDepthBatches(const RenderTerrainTable& table,
 // - indices가 maxIndices를 넘으면 그 행의 항목을 모두 draws에서 뺀다(depth와 base 하나만 남으면
 //   깊이만 있거나 깊이 없이 그려진다).
 //
-// draws는 AppendTerrainViewDraws(visibleTerrain, wireframe = false) 결과여야 한다. cullRows는
+// draws는 AppendTerrainViewDraws(visibleTerrain, Surface) 결과여야 한다. cullRows는
 // 비우고 채운다. 반환: 뺀 항목 수. 오류: 할당 실패.
 //
 // 사용 예:
@@ -189,11 +200,12 @@ AppendTerrainCullEntries(const RenderTerrainTable& table, const RenderMaterialTa
 // split이면 그린 caster마다 ShadowStaticCaster{TerrainShadowCasterRowBit | 행, shapeFrame,
 // 고른 머티리얼의 shadowRevision}을
 // staticCasters 끝에 붙인다(Wait로 뺀 행은 붙이지 않는다 — 준비되면 서명이 바뀌어 다시 그린다).
+// polyte를 주면 메시가 대신 드리우는 행을 뺀다(지형 16.6절). null이면 모두 heightmap이다.
 // terrain.allow_shadows·VoxelSun 거르기는 부르는 쪽 몫이다. 오류: 할당 실패.
 ROCKS_RENDERER_API Result<void>
 AppendTerrainShadowDraws(const RenderTerrainTable& table, const RenderMaterialTable& materials,
                          const ShadowViewSetup& setup, Span<const float> lodBlock, bool split,
-                         Array<TerrainDrawItem>& out,
-                         Array<ShadowStaticCaster>& staticCasters) noexcept;
+                         Array<TerrainDrawItem>& out, Array<ShadowStaticCaster>& staticCasters,
+                         const TerrainPolyteChoice* polyte = nullptr) noexcept;
 
 } // namespace rocks::render

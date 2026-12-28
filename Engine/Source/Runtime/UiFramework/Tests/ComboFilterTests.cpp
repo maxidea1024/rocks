@@ -34,6 +34,7 @@ struct ComboFilterBench {
     SharedPtr<Overlay> root;
     SharedPtr<ComboBox> combo;
     int32 chosen = -1;
+    SelectionCause cause = SelectionCause::Direct;
 
     bool Build(ComboBox::MakeHeader&& header = {}) noexcept {
         auto made = SharedPtr<Overlay>::TryMake(allocator, allocator);
@@ -54,7 +55,10 @@ struct ComboFilterBench {
                      [memory](usize, bool) noexcept { return MakeComboFilterOption(*memory); }),
                  .makeHeader = Move(header),
                  .onSelectionChanged = Delegate<void(int32, SelectionCause)>::CreateLambda(
-                     [self](int32 index, SelectionCause) noexcept { self->chosen = index; })}) ||
+                     [self](int32 index, SelectionCause cause) noexcept {
+                         self->chosen = index;
+                         self->cause = cause;
+                     })}) ||
             !root->TryAddChild(canvas.Value()) ||
             !canvas.Value()->TryAddSlot(combo, {.offset = {10, 10, 120, 24}, .alignment = {}})) {
             return false;
@@ -163,6 +167,8 @@ TEST(UiFramework_ComboBoxOptionFilterMovesAndAcceptsVisibleRows) {
     REQUIRE(bench.Key(input::Key::Down));
     REQUIRE(bench.Key(input::Key::Enter));
     CHECK(combo.SelectedIndex() == 2 && bench.chosen == 2 && !combo.IsOpen());
+    // 확인 키로 고른 것은 사용자의 선택이다. Direct면 받는 쪽이 코드가 바꾼 것으로 본다.
+    CHECK(bench.cause == SelectionCause::Key);
     // 닫은 목록에는 강조를 두지 않는다(고를 것도 없다).
     combo.SetHighlighted(4);
     CHECK(combo.HighlightedIndex() == -1);

@@ -3,6 +3,7 @@
 #include "ShowcasePicture.h"
 #include "TerrainDisplayFacts.h"
 #include "TerrainDisplayProbe.h"
+#include "TerrainDisplayScreenMap.h"
 #include "TerrainDisplayStage.h"
 #include "TerrainMergedGrid.h"
 
@@ -57,12 +58,17 @@ private:
     bool ExpectBrush(const rocks::TerrainBrushDisplay& brush, const TerrainDisplayProbe& probe,
                      const rocks::LinearColor& base, rocks::LinearColor& out) const noexcept;
     bool AcceptPlain(const ShowcasePicture& plain) const noexcept;
+    // 지형 안쪽의 모든 픽셀이 지형 색인지 본다. LOD가 다른 component의 경계만 예외다(3.10.4절).
+    bool AcceptCoverage(const ShowcasePicture& plain) const noexcept;
+    // 자리가 LOD가 다른 component의 경계에서 margin(quad) 안쪽인지다.
+    bool IsLodBorder(double vertexX, double vertexY, double margin) const noexcept;
     bool AcceptWireframe(const ShowcasePicture& picture,
                          const ShowcasePicture& plain) const noexcept;
 
     const TerrainDisplayFacts& facts_;
     const TerrainMergedGrid& merged_;
     rocks::Array<TerrainDisplayProbe> probes_;
+    TerrainDisplayScreenMap map_;
     // 화면에서 quad 하나의 너비(픽셀)다.
     double pixelsPerQuad_ = 0.0;
 };

@@ -8,6 +8,7 @@
 #include <Terrain/Edit/TerrainEditLayerData.h>
 #include <Terrain/TerrainHeightCodec.h>
 #include <TerrainTools/Edit/TerrainChangeSwap.h>
+#include <TerrainTools/Edit/TerrainWeightPlaneRecord.h>
 
 namespace rocks {
 
@@ -226,6 +227,65 @@ Result<void> TerrainApplyLayerEntry(TerrainComponentEditData& data,
 
     auto inserted = data.TryInsertLayer(entry.position, Move(made.Value()));
     return inserted ? Result<void>::Success() : Result<void>::Failure(inserted.Error());
+}
+
+Result<void> TerrainApplyWeightPlane(TerrainComponentEditData& data,
+                                     const TerrainWeightPlaneRecord& record,
+                                     TerrainRecordDirection direction) noexcept {
+    if (record.layerInfo.IsNull() || record.layerInfo == record.replacement) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    TerrainEditLayerData* layer = data.FindLayer(record.layerGuid);
+    if (layer == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    const bool isUndo = direction == TerrainRecordDirection::Undo;
+    if (!record.replacement.IsNull()) {
+        const AssetId& wanted = isUndo ? record.layerInfo : record.replacement;
+        TerrainEditLayerWeights* plane =
+            layer->FindWeights(isUndo ? record.replacement : record.layerInfo);
+        const bool isThere = layer->FindWeights(wanted) != nullptr;
+        if ((plane != nullptr) == isThere) {
+            return Result<void>::Failure(ErrorCode::CorruptData);
+        }
+
+        if (plane != nullptr) {
+            plane->layerInfo = wanted;
+        }
+
+        return Result<void>::Success();
+    }
+
+    const usize index = layer->FindWeightsIndex(record.layerInfo);
+    const bool isThere = index < layer->weights.Size();
+    if (isThere == isUndo) {
+        return Result<void>::Success();
+    }
+
+    if (!isUndo) {
+        return layer->weights.TryRemoveAt(index);
+    }
+
+    const usize vertexCount = data.VertexCount();
+    if (record.removed == nullptr || record.planeIndex > layer->weights.Size() ||
+        record.removed->weights.Size() != vertexCount ||
+        (!record.removed->alpha.IsEmpty() && record.removed->alpha.Size() != vertexCount)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    TerrainEditLayerWeights revived;
+    revived.layerInfo = record.layerInfo;
+    if (auto copied = revived.weights.TryAppend(record.removed->weights); !copied) {
+        return copied;
+    }
+
+    if (auto copied = revived.alpha.TryAppend(record.removed->alpha); !copied) {
+        return copied;
+    }
+
+    return layer->weights.TryInsert(Move(revived), record.planeIndex);
 }
 
 } // namespace rocks

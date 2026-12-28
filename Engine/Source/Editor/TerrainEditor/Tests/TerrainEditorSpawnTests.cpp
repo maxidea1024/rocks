@@ -142,7 +142,8 @@ bool SpawnRegistered(TerrainWorldSubsystem& subsystem, const Guid& guid,
 // 처리기와 에디터 sink를 둔 만들기 장면이다(처리기는 attach일 때만 단다).
 struct SpawnScene {
     explicit SpawnScene(bool attach) noexcept
-        : merge(editor.GetWorld(), editor.History(), paint, TerrainTestCollision()) {
+        : merge(editor.GetWorld(), editor.History(), paint, TerrainTestCollision(),
+                TerrainTestSplineModulation(), TerrainTestSplineMeshes()) {
         ready = editor.ready && (!attach || merge.Attach().IsOk());
         SpawnHeights(params.sizing, heights);
     }
@@ -211,7 +212,7 @@ public:
     ObjectHandle spawned{};
 };
 
-// 에디터 sink에 넘기되 SpawnActor의 준비만 SpawnStealGuidPrepare로 감싸는 sink다(에디터 sink는
+// 에디터 sink에 넘기되 SpawnActors의 준비만 SpawnStealGuidPrepare로 감싸는 sink다(에디터 sink는
 // final이라 감싼다).
 class SpawnStealGuidSink final : public TerrainChangeSink {
 public:
@@ -226,15 +227,17 @@ public:
         return inner.RecordLayerEntry(entry);
     }
 
-    Result<ObjectHandle> SpawnActor(World& world, TypeId type, const SpawnParams& params,
-                                    TerrainSpawnPrepare& prepare) noexcept override {
-        steal.inner = &prepare;
-        return inner.SpawnActor(world, type, params, steal);
+    Result<void> SpawnActors(World& world, Span<const TerrainActorSpawn> spawns,
+                             Span<ObjectHandle> spawned) noexcept override {
+        CHECK(spawns.Size() == 1);
+        steal.inner = spawns[0].prepare;
+        const TerrainActorSpawn wrapped[] = {{spawns[0].type, spawns[0].params, &steal}};
+        return inner.SpawnActors(world, wrapped, spawned);
     }
 
-    Result<void> DestroyActor(World& world, ObjectHandle actor) noexcept override {
-        ++destroyed;
-        return inner.DestroyActor(world, actor);
+    Result<void> DestroyActors(World& world, Span<const ObjectHandle> actors) noexcept override {
+        destroyed += static_cast<uint32>(actors.Size());
+        return inner.DestroyActors(world, actors);
     }
 
     TerrainEditorChangeSink& inner;

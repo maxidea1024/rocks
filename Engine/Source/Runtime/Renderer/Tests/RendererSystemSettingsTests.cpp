@@ -26,6 +26,8 @@ bool SameShadows(const render::ShadowSettings& left, const render::ShadowSetting
            left.objectTransitionScale == right.objectTransitionScale &&
            left.objectCastDistanceScale == right.objectCastDistanceScale &&
            left.objectCastDistanceMin == right.objectCastDistanceMin &&
+           left.objectMaxStationaryDistance == right.objectMaxStationaryDistance &&
+           left.objectPreshadowResolutionFactor == right.objectPreshadowResolutionFactor &&
            left.unbuilt.distance == right.unbuilt.distance &&
            left.unbuilt.cascades == right.unbuilt.cascades &&
            left.unbuilt.previewInGame == right.unbuilt.previewInGame &&
@@ -104,6 +106,10 @@ TEST(RendererSystemSettings_DefaultsMatchTheDescs) {
     CHECK(system.lightDistance.minScreenRadius == render::LightDistanceSettings{}.minScreenRadius);
     CHECK(system.lightDistance.maxDrawDistanceScale == 1.0f);
     CHECK(system.viewDistanceScale == 1.0);
+    CHECK(system.volumeLightmapMaxUploadKib == gpuDesc.volumeLightmapMaxUploadKib);
+    CHECK(system.volumeLightmapSamples.radiusScale == gpuDesc.volumeLightmapSamples.radiusScale);
+    CHECK(system.volumeLightmapSamples.minScreenFraction ==
+          gpuDesc.volumeLightmapSamples.minScreenFraction);
     CHECK(system.polyte.enabled && system.polyte.allowMasked && system.polyte.allowSkinned);
     CHECK(system.polyte.streamingPoolMb == render::PolyteSettings{}.streamingPoolMb &&
           !system.polyte.loadAllPages && system.polyte.streamingQuality == 1.0f);
@@ -165,6 +171,8 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.shadow.per_object", "0"));
     REQUIRE(Assign(context, "render.shadow.object.depth_bias", "5"));
     REQUIRE(Assign(context, "render.shadow.object.max_count", "9"));
+    REQUIRE(Assign(context, "render.shadow.object.max_stationary_distance", "1234"));
+    REQUIRE(Assign(context, "render.shadow.object.preshadow_resolution_factor", "0.25"));
     REQUIRE(Assign(context, "render.shadow.unbuilt_distance", "5000"));
     REQUIRE(Assign(context, "render.shadow.unbuilt_cascades", "2"));
     REQUIRE(Assign(context, "render.shadow.unbuilt_preview_in_game", "0"));
@@ -198,6 +206,11 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.particles.ribbon.max_screen_error", "0.25"));
     REQUIRE(Assign(context, "render.particles.ribbon.min_error", "2"));
     REQUIRE(Assign(context, "render.graph.transient_aliasing", "0"));
+    REQUIRE(Assign(context, "render.volume_lightmap.max_upload_kib_per_frame", "64"));
+    REQUIRE(Assign(context, "render.volume_lightmap.sample_radius_scale", "0.02"));
+    REQUIRE(Assign(context, "render.volume_lightmap.sample_min_screen_fraction", "0.004"));
+    REQUIRE(Assign(context, "render.lightmap_density.ideal", "0.5"));
+    REQUIRE(Assign(context, "render.lightmap_density.max", "2"));
     REQUIRE(Assign(context, "render.light_function_atlas", "0"));
     REQUIRE(Assign(context, "render.light_function_atlas.max_light_count", "2"));
     REQUIRE(Assign(context, "render.contact_shadows", "0"));
@@ -432,6 +445,8 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
           system.particles.ribbonMinError == 2.0f);
     CHECK(system.particles.ribbonMinAngle > 1.57f && system.particles.ribbonMinAngle < 1.58f);
     CHECK(system.shadows.objectDepthBias == 5.0f && system.shadows.maxObjects == 9);
+    CHECK(system.shadows.objectMaxStationaryDistance == 1234.0f);
+    CHECK(system.shadows.objectPreshadowResolutionFactor == 0.25f);
     CHECK(system.shadows.unbuilt.distance == 5000.0f && system.shadows.unbuilt.cascades == 2 &&
           !system.shadows.unbuilt.previewInGame);
     CHECK(system.roughRefraction.blur && !system.roughRefraction.temporalAntiAliasing);
@@ -558,6 +573,10 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
         3.0f,  false, false, 0.5f,    false, 1500.0f, 1.5f, 32,    16,    64,   50,    5.0f};
     CHECK(system.radia == radia);
     CHECK(!system.transientAliasing);
+    CHECK(system.volumeLightmapMaxUploadKib == 64);
+    CHECK(system.volumeLightmapSamples.radiusScale == 0.02f);
+    CHECK(system.volumeLightmapSamples.minScreenFraction == 0.004f);
+    CHECK((system.lightmapDensity.ideal == 0.5f && system.lightmapDensity.max == 2.0f));
     CHECK(!system.lightAtlases.lightFunctions && system.lightAtlases.maxLightFunctionLights == 2);
 
     render::RendererStartupSettings startup = render::RendererStartupSettingsFromCVars();

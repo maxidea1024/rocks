@@ -92,6 +92,16 @@ inline render::RenderInstanceAdd InstanceAddOf(uint32 index, const Mat4d& localT
     return add;
 }
 
+// 같은 값의 인스턴스 묶음이다. 자리는 같은 변경 목록의 RenderInstanceGroupUpdate로 채운다.
+inline render::RenderInstanceAdd GroupAddOf(uint32 index, const Mat4d& localToWorld,
+                                            uint32 flags = PlainInstanceFlags,
+                                            uint32 generation = 1) noexcept {
+    render::RenderInstanceAdd add = InstanceAddOf(index, localToWorld, flags);
+    add.id = InstanceId(index, generation);
+    add.desc.kind = render::RenderInstanceKind::InstancedStaticMesh;
+    return add;
+}
+
 inline Mat4d TranslationOf(double x, double y = 0.0, double z = 0.0) noexcept {
     return Mat4d::Translation(Vec3d(x, y, z));
 }

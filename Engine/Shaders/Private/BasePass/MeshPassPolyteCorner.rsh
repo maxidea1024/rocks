@@ -103,13 +103,14 @@ MaterialInputs MeshPassPolyteDisplacementInputs(VertexInputVaryings vertex, floa
 // 값과 줄마다의 값으로만 정한다. 텍스처의 mip은 UV 밀도와 깊이로 정하므로(9.2절) 삼각형마다 다르지 않다.
 VertexInputVaryings MeshPassPolyteDisplacedVertex(MeshPassPolyteAttributes attributes, uint row, uint section,
                                                   float3 weights) {
-    const float3x3 toWorld = GpuSceneLocalToWorldLinear(LoadGpuSceneInstance(row));
+    const GpuSceneInstance instance = LoadGpuSceneInstance(row);
+    const float3x3 toWorld = GpuSceneLocalToWorldLinear(instance);
     VertexInputVaryings vertices[3];
     float3 normals[3];
     [unroll]
     for (uint corner = 0u; corner < 3u; ++corner) {
         vertices[corner] = MeshPassMaterialVertex(attributes.corners[corner], row);
-        normals[corner] = mul(attributes.corners[corner].normal.xyz, toWorld);
+        normals[corner] = mul(MeshPassPolyteLocalNormal(attributes.corners[corner], instance), toWorld);
     }
 
     VertexInputVaryings vertex = VertexInputInterpolate(vertices, weights);
@@ -188,15 +189,19 @@ MeshPassPolyteCorner LoadMeshPassPolyteCorner(uint vertexId, uint instanceId) {
         const uint section = LoadPolyteSection(polytePages, cluster, index);
         const uint state = MeshPassPolyteSectionState(draw.row, section);
         if (IsMeshPassPolyteSection(state, bin)) {
-            const bool flipped =
-                (GpuSceneInstanceFlags(draw.row) & GpuSceneInstanceFlagNegativeDeterminant) != 0u;
+            const GpuSceneInstance instance = LoadGpuSceneInstance(draw.row);
+            bool flipped = (instance.flags & GpuSceneInstanceFlagNegativeDeterminant) != 0u;
+            if (StaticMeshBends(instance)) {
+                flipped = flipped != (SplineMeshFacingSign(LoadSplineMesh(instance, false)) < 0.0);
+            }
+
             result.visible = true;
             result.row = draw.row;
             result.section = section;
             result.state = state;
             result.surface =
                 uint2(PolyteSurfaceCode(visible, index), PolyteCullSideOf(state, draw.flags, flipped));
-            result.input = LoadMeshPassPolyteAttributes(draw.row, draw.place, cluster, index).corners[vertexId % 3u];
+            result.input = LoadMeshPassPolyteAttributes(draw, cluster, index).corners[vertexId % 3u];
         }
     }
 

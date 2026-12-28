@@ -1,5 +1,7 @@
 #include "../Fingerprint/BakeFingerprints.h"
+#include "BakeTargetLevelLess.h"
 #include "ExtractState.h"
+#include "LightValues.h"
 
 #include <Base/NumericLimits.h>
 #include <Core/Algorithms.h>
@@ -8,6 +10,7 @@
 #include <Material/EngineMaterialIds.h>
 #include <StaticLighting/Lightmap/LightmapConstants.h>
 #include <World/World.h>
+#include <string.h>
 
 // 조립 단계다(Docs/Design/Ignis 14.8.3·14.8.4절): 장면 원점을 정하고, 14.8.3절 순서로 정렬해
 // 번호를 다시 매기고, 대상 Level 테이블·IGN001·IGN006을 더하고, 진단을 정렬해 EntityRef로 바꾼다.
@@ -86,11 +89,28 @@ bool AssetLess(const AssetId& left, const AssetId& right) noexcept {
     return GuidLess(left.value, right.value);
 }
 
+// 장면 메시의 순서다: 에셋, 곧은 모양 먼저, 휜 모양끼리는 모양 키 순. 모양 키가 같은 휜 모양은
+// 하나뿐이라 World에 넣은 순서와 관계없다.
+bool MeshShapeLess(const MeshAsset& left, const MeshAsset& right) noexcept {
+    if (!(left.asset == right.asset)) {
+        return AssetLess(left.asset, right.asset);
+    }
+
+    const bool leftBent = left.straightMesh != MeshAsset::NotBent;
+    const bool rightBent = right.straightMesh != MeshAsset::NotBent;
+    if (leftBent != rightBent) {
+        return rightBent;
+    }
+
+    return memcmp(left.shapeKey.bytes, right.shapeKey.bytes, ContentHash::Bytes) < 0;
+}
+
 // 굽기 LOD 빌드 결과를 BakeMesh로 옮긴다(라이트맵 UV는 제약 뒤 좌표 번호 채널 — 없으면 빈다).
-Result<void> FillMesh(const MeshAsset& asset, uint32 lod, BakeMesh& out) noexcept {
+Result<void> FillMesh(const MeshAsset& asset, uint32 variant, uint32 lod, BakeMesh& out) noexcept {
     const StaticMeshBuildResult& built = asset.lods[lod];
     const usize vertices = built.VertexCount();
     out.asset = asset.asset;
+    out.variant = variant;
     out.lod = lod;
     const bool hasLightmapUvs = asset.lightmapChannel < built.texCoordChannels;
     if (!out.positions.TryReserve(vertices) || !out.normals.TryReserve(vertices) ||
@@ -160,6 +180,51 @@ Result<void> AddAllocationObject(ExtractState& state, ObjectHandle component, ui
     return out.allocationObjects.TryPushBack(object);
 }
 
+// 순회한 Level에 번호를 준다: 주 Level이 0이고 나머지는 1부터 (에셋 id, 인스턴스 Guid) 순이다.
+// 결과를 게시할 번호를 scene.bakedLevels에 담는다.
+Result<void> NumberLevels(const ExtractState& state, BakeExtractResult& out) noexcept {
+    BakeTargetLevel main;
+    for (const TargetLevelRecord& record : state.levels) {
+        main = record.main ? record.target : main;
+    }
+
+    if (!out.levels.TryReserve(state.levels.Size() + 1)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    (void)out.levels.TryPushBack(main);
+    for (const TargetLevelRecord& record : state.levels) {
+        // 저장하지 않은 Level은 여럿이어도 대상이 같다.
+        if (!out.levels.Contains(record.target)) {
+            (void)out.levels.TryPushBack(record.target);
+        }
+    }
+
+    algo::Sort(out.levels.View().Slice(1, out.levels.Size() - 1), BakeTargetLevelLess);
+    for (uint32 number = 0; number < out.levels.Size(); ++number) {
+        bool isBaked = false;
+        for (const TargetLevelRecord& record : state.levels) {
+            isBaked = isBaked || (record.inBuildSet && record.target == out.levels[number]);
+        }
+
+        if (isBaked && !out.scene.bakedLevels.TryPushBack(number)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// NumberLevels가 준 번호다. 인스턴스는 순회한 Level의 것이므로 늘 있다.
+uint32 LevelNumberOf(const BakeExtractResult& out, const BakeTargetLevel& level) noexcept {
+    if (level == out.levels[0]) {
+        return 0;
+    }
+
+    const Span<const BakeTargetLevel> others = out.levels.View().Slice(1, out.levels.Size() - 1);
+    return static_cast<uint32>(algo::LowerBound(others, level, BakeTargetLevelLess)) + 1;
+}
+
 // 메시·인스턴스·할당·머티리얼 조합을 채운다.
 Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noexcept {
     BakeScene& scene = out.scene;
@@ -186,7 +251,7 @@ Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noex
         }
     }
 
-    // 쓰인 (메시 에셋, LOD)를 (AssetId, LOD) 순으로 번호 매긴다.
+    // 쓰인 (메시, LOD)를 (AssetId, 모양, LOD) 순으로 번호 매긴다.
     Array<usize> lodBase(allocator);
     usize lodTotal = 0;
     if (auto reserved = lodBase.TryReserve(state.meshes.Size()); !reserved) {
@@ -237,7 +302,7 @@ Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noex
         const uint32 leftMesh = meshOfSlot(left);
         const uint32 rightMesh = meshOfSlot(right);
         if (leftMesh != rightMesh) {
-            return AssetLess(state.meshes[leftMesh].asset, state.meshes[rightMesh].asset);
+            return MeshShapeLess(state.meshes[leftMesh], state.meshes[rightMesh]);
         }
 
         return left < right;
@@ -246,13 +311,24 @@ Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noex
         return reserved;
     }
 
+    // 앞 원소의 메시와 모양 번호다.
+    uint32 lastMesh = NoMesh;
+    uint32 variant = 0;
     for (uint32 number = 0; number < usedLods.Size(); ++number) {
         const uint32 slot = usedLods[number];
         const uint32 mesh = meshOfSlot(slot);
+        if (mesh != lastMesh) {
+            const bool isBent = state.meshes[mesh].straightMesh != MeshAsset::NotBent;
+            const bool sameAsset =
+                lastMesh != NoMesh && state.meshes[lastMesh].asset == state.meshes[mesh].asset;
+            variant = isBent ? (sameAsset ? variant + 1 : 1) : 0;
+            lastMesh = mesh;
+        }
+
         sceneMesh[slot] = number;
         BakeMesh& bakeMesh = *scene.meshes.TryEmplaceBack(scene.GetAllocator()).Value();
-        if (auto filled =
-                FillMesh(state.meshes[mesh], static_cast<uint32>(slot - lodBase[mesh]), bakeMesh);
+        if (auto filled = FillMesh(state.meshes[mesh], variant,
+                                   static_cast<uint32>(slot - lodBase[mesh]), bakeMesh);
             !filled) {
             return filled;
         }
@@ -307,6 +383,10 @@ Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noex
         instance.flags = record.flags;
         instance.diffuseBoost = component.diffuseBoost;
         instance.emissiveBoost = component.emissiveBoost;
+        // 저장할 에셋이 없는 Level(World가 만드는 영구 Level, 저장하지 않은 Level)의 볼륨 벽돌은 주
+        // Level이 맡는다. 그러지 않으면 어느 자료에도 들어가지 않는다(14.18.8절).
+        instance.level = component.level.level.IsNull() ? 0 : LevelNumberOf(out, component.level);
+        instance.lightmapResolution = record.receivableResolution;
         for (const MeshBuildSection& section : mesh.lods[record.lod].sections) {
             if (auto pushed = scene.instanceMaterials.TryPushBack(
                     comboOf(SectionMaterial(component, mesh, section.materialIndex)));
@@ -315,8 +395,13 @@ Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noex
             }
         }
 
+        // 라이트맵이 없어도 직접광을 가린 물체는 자료에 남는다(9.6절). 런타임이 그 물체의 그림자가
+        // 구운 mask에 이미 있는지를 묻는다.
+        constexpr uint32 ShadowBit = BakeInstanceFlagBit(BakeInstanceFlags::CastShadow);
+        const bool isBakedOccluder =
+            !component.instanced && !component.skyOnly && (record.flags & ShadowBit) != 0;
         uint64 fingerprint = 0;
-        if (record.resolution > 0) {
+        if (record.resolution > 0 || isBakedOccluder) {
             const InstanceFingerprintInput input{record.lod, component.world,
                                                  component.overridesResolution,
                                                  component.overriddenResolution, mesh.shapeKey};
@@ -326,6 +411,9 @@ Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noex
             }
 
             fingerprint = made.Value();
+        }
+
+        if (record.resolution > 0) {
             instance.allocation = static_cast<uint32>(scene.allocations.Size());
             const BakeAllocation allocation{static_cast<uint32>(scene.instances.Size()),
                                             record.resolution, mesh.lightmapChannel};
@@ -386,7 +474,7 @@ Result<void> AssembleLights(ExtractState& state, BakeExtractResult& out) noexcep
     }
 
     for (LightRecord& record : state.lights) {
-        record.light.position = ToFloat(record.worldPosition - scene.origin);
+        SetBakeLightPosition(record.light, record.worldPosition - scene.origin);
         (void)scene.lights.TryPushBack(Move(record.light));
         (void)out.lightLevels.TryPushBack(record.level);
         (void)out.lightFingerprints.TryPushBack(record.fingerprint);
@@ -395,7 +483,7 @@ Result<void> AssembleLights(ExtractState& state, BakeExtractResult& out) noexcep
     SortByKey(state.skyOnlyLights,
               [](const LightRecord& value) noexcept { return value.light.key; });
     for (LightRecord& record : state.skyOnlyLights) {
-        record.light.position = ToFloat(record.worldPosition - scene.origin);
+        SetBakeLightPosition(record.light, record.worldPosition - scene.origin);
     }
 
     if (auto channels = AssembleShadowChannels(state, scene); !channels) {
@@ -569,6 +657,10 @@ bool HasError(const ExtractState& state) noexcept {
 Result<void> AssembleScene(ExtractState& state, BakeExtractResult& out) noexcept {
     out.scene.settings = state.settings;
     out.scene.origin = extract_assemble::OriginOf(state);
+    if (auto levels = extract_assemble::NumberLevels(state, out); !levels) {
+        return levels;
+    }
+
     if (auto instances = extract_assemble::AssembleInstances(state, out); !instances) {
         return instances;
     }

@@ -8,6 +8,7 @@
 #include "PostLensCVars.h"
 #include "PostMotionBlurCVars.h"
 #include "CustomDepthCVars.h"
+#include "ReflectionMixingCVars.h"
 #include "RendererSystemCVars.h"
 #include "PostMaterialCVars.h"
 
@@ -28,7 +29,7 @@ namespace renderer_settings_detail {
 
 constinit cvar::BootCVar<int32> GpuSceneMaxInstancesVar =
     cvar::Boot("render.gpu_scene.max_instances", static_cast<int32>(DefaultGpuSceneMaxInstances))
-        .Help("Maximum GPU Scene instance rows per scene (11 float4 each). The device typed buffer "
+        .Help("Maximum GPU Scene instance rows per scene (12 float4 each). The device typed buffer "
               "limit can lower it further.")
         .Range(1, static_cast<int32>(MaxGpuSceneInstancesSetting));
 
@@ -1959,6 +1960,12 @@ constinit CVar<int32> TerrainAsyncLodComputationVar =
               "r.LandscapeUseAsyncTasksForLODComputation).")
         .Range(0, 1);
 
+constinit CVar<int32> TerrainRenderPolyteVar =
+    cvar::Var("terrain.render_polyte", 1)
+        .Help("Draw terrain regions that have a Polyte mesh with that mesh instead of the "
+              "heightmap (UE landscape.RenderNanite).")
+        .Range(0, 1);
+
 } // namespace renderer_settings_detail
 
 Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
@@ -1983,6 +1990,10 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
     }
 
     if (auto registered = RegisterCustomDepthCVars(context); !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterReflectionMixingCVars(context); !registered) {
         return registered;
     }
 
@@ -2300,7 +2311,8 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::SvtStreamingRequestSizeGranularityVar,
         renderer_settings_detail::TerrainForcedLodVar,
         renderer_settings_detail::TerrainAllowShadowsVar,
-        renderer_settings_detail::TerrainAsyncLodComputationVar);
+        renderer_settings_detail::TerrainAsyncLodComputationVar,
+        renderer_settings_detail::TerrainRenderPolyteVar);
 }
 
 ShadowCacheSettings ShadowCacheSettingsFromCVars() noexcept {
@@ -2318,6 +2330,7 @@ TerrainRenderSettings TerrainRenderSettingsFromCVars() noexcept {
     settings.forcedLod = TerrainForcedLodVar.Get();
     settings.allowShadows = TerrainAllowShadowsVar.Get() != 0;
     settings.asyncLodComputation = TerrainAsyncLodComputationVar.Get() != 0;
+    settings.renderPolyte = TerrainRenderPolyteVar.Get() != 0;
     return settings;
 }
 

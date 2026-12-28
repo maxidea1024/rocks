@@ -7,6 +7,7 @@
 #include <Core/Result.h>
 #include <Renderer/PolyteRowSource.h>
 #include <Renderer/ShadowSetup.h>
+#include <Renderer/VisibleInstances.h>
 
 namespace rocks::render {
 
@@ -21,7 +22,8 @@ struct ShadowViewBatches;
 //   (void)casters.Begin(split, polyteShadows);
 //   for (row : 이 view의 시전 물체) { (void)casters.Add(row, shadows.staticCasters); }
 //   ... casters.Meshes(false)와 casters.Meshes(true)로 묶음을 만든다 ...
-//   (void)casters.AppendPolyte(shadows, range);
+//   ... casters.Polyte(false)와 casters.Polyte(true)에서 그릴 chunk를 고른다 ...
+//   (void)casters.AppendPolyte(staticChunks, movingChunks, shadows, range);
 class ROCKS_RENDERER_API ShadowCasterLists {
 public:
     // scene과 polyte는 이 값보다 오래 살아야 한다.
@@ -32,7 +34,8 @@ public:
     // usePolyte가 거짓이면 모두 보통 메시다. 오류: 할당 실패.
     Result<void> Begin(bool split, bool usePolyte) noexcept;
 
-    // 물체를 넣는다. 나누는 view의 정적 물체면 서명을 signatures 뒤에 붙인다. 오류: 할당 실패.
+    // 물체를 넣는다. GPU Scene 행을 기다리는 물체는 움직이는 물체로 본다. 나누는 view의 정적 물체면
+    // 서명을 signatures 뒤에 붙인다. 오류: 할당 실패.
     Result<void> Add(uint32 row, Array<ShadowStaticCaster>& signatures) noexcept;
 
     // 보통 메시로 그리는 행이다. 나누지 않는 view는 모두 정적 몫에 있다.
@@ -40,15 +43,25 @@ public:
         return (moving ? movingMeshes_ : staticMeshes_).View();
     }
 
-    // Polyte 물체와 그 셰이딩 bin을 frame 뒤에 붙이고 range에 적는다. 오류: 할당 실패.
-    Result<void> AppendPolyte(ShadowFrame& frame, ShadowViewBatches& range) const noexcept;
+    // Polyte로 그리는 행이다. 나누는 규칙은 Meshes와 같다.
+    Span<const uint32> Polyte(bool moving) const noexcept {
+        return (moving ? movingPolyte_ : staticPolyte_).View();
+    }
+
+    // Polyte 행의 인스턴스와 그 셰이딩 bin을 frame 뒤에 붙이고 range에 적는다. 두 목록은
+    // Polyte(false)와 Polyte(true)에서 그리는 chunk다(SelectShadowInstances). 오류: 할당 실패.
+    Result<void> AppendPolyte(const VisibleInstances& staticInstances,
+                              const VisibleInstances& movingInstances, ShadowFrame& frame,
+                              ShadowViewBatches& range) const noexcept;
 
 private:
+    // rows의 인스턴스를 culling 후보의 플래그와 함께 붙인다.
+    Result<void> AppendInstances(const DrawRows& rows, Array<uint32>& out) const noexcept;
+
     const RenderScene* scene_;
     const PolyteRowSource* source_;
     Array<uint32> staticMeshes_;
     Array<uint32> movingMeshes_;
-    // GPU Scene 행 | culling 후보의 플래그다.
     Array<uint32> staticPolyte_;
     Array<uint32> movingPolyte_;
     PolyteBinSet bins_;

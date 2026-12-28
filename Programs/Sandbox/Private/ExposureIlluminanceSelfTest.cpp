@@ -1,5 +1,6 @@
 #include "ExposureIlluminanceSelfTest.h"
 
+#include "GBufferDTestDesc.h"
 #include "SandboxShaders.h"
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Vector2.h>
@@ -435,8 +436,10 @@ bool UploadScene(render::RenderGraph& graph, const IlluminanceScene& scene,
                "IlluminanceTestGBufferB", gbufferB, sizeof(gbufferB), surface.gbufferB) &&
         Upload(graph, SampledDesc(width, height, render::RendererGBufferCFormat),
                "IlluminanceTestGBufferC", gbufferC, sizeof(gbufferC), surface.gbufferC) &&
-        Upload(graph, SampledDesc(width, height, render::RendererGBufferDFormat),
-               "IlluminanceTestGBufferD", gbufferD, sizeof(gbufferD), surface.gbufferD) &&
+        Upload(
+            graph,
+            sandbox::GBufferDTestDesc(SampledDesc(width, height, render::RendererGBufferDFormat)),
+            "IlluminanceTestGBufferD", gbufferD, sizeof(gbufferD), surface.gbufferD) &&
         Upload(graph,
                SampledDesc(render::PreintegratedGfWidth, render::PreintegratedGfHeight,
                            graphics::PixelFormat::RGBA8Unorm),

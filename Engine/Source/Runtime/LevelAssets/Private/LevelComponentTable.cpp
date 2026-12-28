@@ -93,6 +93,11 @@ Result<void> CheckLevelComponentDataTable(Span<const LevelComponentData> rows,
             return LevelComponentTableCorrupt(level, index, row,
                                               "its data is larger than a level row may be");
         }
+
+        if (row.head.Size() > LevelComponentData::MaxHeadBytes || row.head.Size() > raw) {
+            return LevelComponentTableCorrupt(
+                level, index, row, "its copy of the first data bytes is longer than allowed");
+        }
     }
 
     return Result<void>::Success();

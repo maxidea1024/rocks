@@ -293,6 +293,8 @@ TEST(RaySceneSettings_DeformingSurfacesFromCVars) {
         {"render.ray_scene.skinned_meshes", "false"},
         {"render.ray_scene.wpo", "2"},
         {"render.ray_scene.wpo_radius", "250"},
+        {"render.ray_scene.instanced_meshes", "false"},
+        {"render.ray_scene.spline_meshes", "false"},
         {"render.ray_scene.terrain", "false"},
         {"render.ray_scene.terrain_lod_bias", "3"},
         {"render.ray_scene.terrain_wpo_lod", "-1"},
@@ -309,6 +311,7 @@ TEST(RaySceneSettings_DeformingSurfacesFromCVars) {
     const RaySceneSettings settings = RendererSystemSettingsFromCVars().rayScene;
     CHECK(!settings.skinnedMeshes && settings.worldOffset == RayWorldOffsetMode::Undeformed);
     CHECK(settings.worldOffsetRadius == 250.0);
+    CHECK(!settings.instancedMeshes && !settings.splineMeshes);
     CHECK(!settings.terrain && settings.terrainLodBias == 3 && settings.terrainWpoLastLod == -1);
     CHECK(!settings.opacity && settings.opacityMemoryMegabytes == 16 &&
           settings.opacityEvaluationsPerFrame == 5000);

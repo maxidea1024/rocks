@@ -217,6 +217,8 @@ private:
         // 실패한 새 판이 있은 뒤 아직 새 판을 보이지 못했다(다시 요청하는 동안에도 참이다 — 고칠
         // 때마다 안내가 깜박이지 않게).
         bool refreshFailed = false;
+        // 보이는 값의 번호다(MaterialRenderInfo::revision).
+        uint64 revision = 0;
         Version current;
         // 준비하는 새 판이다(없으면 null).
         UniquePtr<Version> next;
@@ -247,6 +249,10 @@ private:
                                     ObjectHandle material,
                                     Span<const material::MaterialParameterInfo> table,
                                     Storage& storage) noexcept;
+    // 지금 판보다 새로운 판이 있거나 있을 수 있는가다(MaterialRenderInfo::refreshPending).
+    bool IsRefreshPending(AssetId material, const Entry& entry) const noexcept;
+    // 텍스처의 새 판을 기다리며 비워 둔 칸이 지금 판에 있는지다.
+    static bool HasBlankTexture(const Entry& entry) noexcept;
     // 텍스처가 모두 정해졌으면 desc에 handle을 채우고 참이다. next는 이 판이 새 판인지다(새 판은
     // 텍스처의 새 판까지 기다린다).
     bool TexturesSettled(AssetId material, Version& version, bool next) noexcept;
@@ -271,6 +277,7 @@ private:
     AssetManager& manager_;
     TextureRenderCache& textures_;
     HashMap<AssetId, Entry, AssetIdHash> entries_;
+    uint64 nextRevision_ = 1;
     // 놓기를 기다리는 옛 판이다(바뀐 순서).
     Array<Version> retired_;
     // 저장하지 않은 수 기본값과, 그 가운데 값이 바뀌었거나(다음 PublishNext가 채운다) 더 주지 않는

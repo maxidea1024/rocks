@@ -124,17 +124,26 @@ void RenderSceneSubsystem::PrepareMeshLods() noexcept {
         const bool waiting = primitive.state == PrimitiveState::Pending;
         const bool owned =
             waiting || (primitive.state == PrimitiveState::Live && !primitive.superseded);
-        if (owned && primitive.kind == RenderMeshKind::Skinned) {
+        const bool isSkinned = primitive.kind == render::RenderInstanceKind::SkinnedMesh;
+        if (owned && isSkinned) {
             PrepareSkinnedLod(primitive);
         }
 
-        if (!owned || primitive.kind != RenderMeshKind::Static) {
+        if (!owned || isSkinned) {
             meshLods_.Remove(index);
             continue;
         }
 
         primitive.lodDirty = primitive.lodDirty || forcedChanged;
-        if (waiting || primitive.lodDirty || primitive.transformDirty ||
+        // 인스턴스 묶음은 묶음의 경계로 고르지 않는다: 가까운 인스턴스까지 거친 LOD가 된다
+        // (43.12절). 컴포넌트가 정한 LOD 하나를 쓴다.
+        if (primitive.kind == render::RenderInstanceKind::InstancedStaticMesh) {
+            meshLods_.Remove(index);
+            continue;
+        }
+
+        // 스플라인 메시는 곡선이 바뀌면 경계도 바뀐다.
+        if (waiting || primitive.lodDirty || primitive.transformDirty || primitive.splineDirty ||
             primitive.lodEntryMissing) {
             RefreshStaticLod(index);
         }

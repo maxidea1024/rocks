@@ -292,7 +292,8 @@ Result<void> RadiaSceneTables::UpdateInstances(const RadiaScene& radia,
         }
 
         const RadiaMeshCards& placed = radia.MeshCards(index);
-        return placed.terrain ? placed.terrainGpuRow : gpuScene.GpuRowOf(placed.sceneRow);
+        return placed.terrain ? placed.terrainGpuRow
+                              : SceneInstanceGpuRow(gpuScene, placed.instance);
     };
     for (uint32 index = 0; index < gpuRows_.Size(); ++index) {
         const uint32 written = gpuRows_[index];

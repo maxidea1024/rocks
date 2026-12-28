@@ -342,6 +342,7 @@ TEST(Environment_DefaultsMatchUe) {
     CHECK(post.lensFlareIntensity == 1.0f && post.vignetteIntensity == 0.4f &&
           post.filmGrainIntensity == 0.0f);
     CHECK(post.ambientOcclusionIntensity == 0.5f && post.ambientOcclusionRadius == 200.0f);
+    CHECK(post.ambientOcclusionStaticFraction == 1.0f);
     CHECK(post.depthOfFieldFocalDistance == 0.0f && post.depthOfFieldFstop == 4.0f &&
           post.depthOfFieldSensorWidth == 24.576f);
     CHECK(post.motionBlurAmount == 0.5f && post.motionBlurMax == 5.0f &&
@@ -510,6 +511,7 @@ TEST(Environment_SettersRejectOutOfRange) {
             CHECK(c.Settings() == PostProcessSettings{});
         };
         rejects([](PostProcessSettings& s) noexcept { s.ambientOcclusionIntensity = 1.5f; });
+        rejects([](PostProcessSettings& s) noexcept { s.ambientOcclusionStaticFraction = -0.5f; });
         rejects([](PostProcessSettings& s) noexcept { s.bloomThreshold = -2.0f; });
         rejects([](PostProcessSettings& s) noexcept { s.autoExposureLowPercent = 101.0f; });
         rejects([](PostProcessSettings& s) noexcept { s.autoExposureSpeedUp = 0.01f; });

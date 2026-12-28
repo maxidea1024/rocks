@@ -238,6 +238,39 @@ constinit CVar<int32> TransientAliasingVar =
               "that support it (UE r.RDG.TransientAllocator).")
         .Range(0, 1);
 
+constinit CVar<int32> VolumeLightmapMaxUploadVar =
+    cvar::Var("render.volume_lightmap.max_upload_kib_per_frame",
+              static_cast<int32>(DefaultVolumeLightmapMaxUploadKib))
+        .Help("KiB of volume lightmap bricks uploaded to the GPU in one frame. A volume lights "
+              "the scene once all of its bricks are uploaded.")
+        .Range(64, 262144);
+
+constinit CVar<float> VolumeLightmapSampleRadiusVar =
+    cvar::Var("render.volume_lightmap.sample_radius_scale",
+              VolumeLightmapSampleSettings{}.radiusScale)
+        .Help("Radius of the spheres that show volume lightmap samples as a fraction of the size "
+              "of their brick (UE r.VolumetricLightmap.VisualizationRadiusScale).")
+        .Range(0.0001f, 1.0f);
+
+constinit CVar<float> VolumeLightmapSampleMinScreenVar =
+    cvar::Var("render.volume_lightmap.sample_min_screen_fraction",
+              VolumeLightmapSampleSettings{}.minScreenFraction)
+        .Help("Minimum screen size of the spheres that show volume lightmap samples (UE "
+              "r.VolumetricLightmap.VisualizationMinScreenFraction).")
+        .Range(0.0f, 0.1f);
+
+constinit CVar<float> LightmapDensityIdealVar =
+    cvar::Var("render.lightmap_density.ideal", LightmapDensitySettings{}.ideal)
+        .Help("Lightmap texels per centimeter shown green in the Lightmap Density view mode (UE "
+              "IdealLightMapDensity). Must be less than render.lightmap_density.max.")
+        .Range(0.0f, 1000.0f);
+
+constinit CVar<float> LightmapDensityMaxVar =
+    cvar::Var("render.lightmap_density.max", LightmapDensitySettings{}.max)
+        .Help("Lightmap texels per centimeter shown red in the Lightmap Density view mode (UE "
+              "MaxLightMapDensity).")
+        .Range(0.0f, 1000.0f);
+
 constinit CVar<int32> ShadowQualityVar =
     cvar::Var("render.shadow.quality", 5)
         .Help("Shadow filter quality: 0 no dynamic shadows, 1 nearest texel, 2 bilinear, 3 3x3 "
@@ -246,8 +279,9 @@ constinit CVar<int32> ShadowQualityVar =
 
 constinit CVar<int32> PerObjectVar =
     cvar::Var("render.shadow.per_object", 1)
-        .Help("Render the separate shadows of objects that cast inset or self shadows from the "
-              "directional light (UE r.Shadow.PerObject).")
+        .Help("Render the separate shadows of single objects from the directional light: inset "
+              "shadows, self shadows, and objects without baked shadows under a stationary light "
+              "(UE r.Shadow.PerObject).")
         .Range(0, 1);
 
 constinit CVar<float> ObjectDepthBiasVar =
@@ -284,6 +318,19 @@ constinit CVar<int32> ObjectMaxCountVar =
     cvar::Var("render.shadow.object.max_count", 64)
         .Help("Largest number of per-object shadows in a frame; the largest on screen are kept.")
         .Range(0, 1024);
+
+constinit CVar<float> ObjectMaxStationaryDistanceVar =
+    cvar::Var("render.shadow.object.max_stationary_distance", 8000.0f)
+        .Help("Largest cascaded shadow distance in centimeters at which a stationary directional "
+              "light still gives each object without baked shadows its own shadow (UE "
+              "r.MaxCSMRadiusToAllowPerObjectShadows).")
+        .Range(0.0f, 10000000.0f);
+
+constinit CVar<float> ObjectPreshadowResolutionFactorVar =
+    cvar::Var("render.shadow.object.preshadow_resolution_factor", 0.5f)
+        .Help("Resolution of the static shadows an object receives, as a multiple of the "
+              "resolution of its own shadow (UE r.Shadow.PreShadowResolutionFactor).")
+        .Range(0.0f, 8.0f);
 
 constinit CVar<float> UnbuiltDistanceVar =
     cvar::Var("render.shadow.unbuilt_distance", 200000.0f)
@@ -592,6 +639,8 @@ ShadowSettings ShadowSettingsFromCVars() noexcept {
     settings.objectCastDistanceScale = cvars::ObjectCastDistanceScaleVar.Get();
     settings.objectCastDistanceMin = cvars::ObjectCastDistanceMinVar.Get();
     settings.maxObjects = static_cast<uint32>(cvars::ObjectMaxCountVar.Get());
+    settings.objectMaxStationaryDistance = cvars::ObjectMaxStationaryDistanceVar.Get();
+    settings.objectPreshadowResolutionFactor = cvars::ObjectPreshadowResolutionFactorVar.Get();
     settings.csmMaxCascades = static_cast<uint32>(cvars::CsmMaxCascadesVar.Get());
     settings.csmResolution = static_cast<uint32>(cvars::CsmMaxResolutionVar.Get());
     settings.maxResolution = static_cast<uint32>(cvars::MaxResolutionVar.Get());
@@ -672,14 +721,15 @@ Result<void> RegisterRendererSystemCVars(config::ConfigContext& context) noexcep
         cvars::OcclusionVar, cvars::ShadowQualityVar, cvars::PerObjectVar,
         cvars::ObjectDepthBiasVar, cvars::ObjectSlopeScaleDepthBiasVar,
         cvars::ObjectTransitionScaleVar, cvars::ObjectCastDistanceScaleVar,
-        cvars::ObjectCastDistanceMinVar, cvars::ObjectMaxCountVar, cvars::UnbuiltDistanceVar,
-        cvars::UnbuiltCascadesVar, cvars::UnbuiltPreviewInGameVar, cvars::CsmMaxCascadesVar,
-        cvars::CsmMaxResolutionVar, cvars::MaxResolutionVar, cvars::MinResolutionVar,
-        cvars::FadeResolutionVar, cvars::FadeExponentVar, cvars::DistanceScaleVar,
-        cvars::CsmTransitionScaleVar, cvars::TexelsPerPixelVar, cvars::TexelsPerPixelPointVar,
-        cvars::TexelsPerPixelSpotVar, cvars::CsmDepthBiasVar, cvars::CsmSlopeScaleDepthBiasVar,
-        cvars::CsmReceiverBiasVar, cvars::ShadowPolyteLodBiasVar, cvars::SpotDepthBiasVar,
-        cvars::SpotSlopeScaleDepthBiasVar, cvars::SpotReceiverBiasVar,
+        cvars::ObjectCastDistanceMinVar, cvars::ObjectMaxCountVar,
+        cvars::ObjectMaxStationaryDistanceVar, cvars::ObjectPreshadowResolutionFactorVar,
+        cvars::UnbuiltDistanceVar, cvars::UnbuiltCascadesVar, cvars::UnbuiltPreviewInGameVar,
+        cvars::CsmMaxCascadesVar, cvars::CsmMaxResolutionVar, cvars::MaxResolutionVar,
+        cvars::MinResolutionVar, cvars::FadeResolutionVar, cvars::FadeExponentVar,
+        cvars::DistanceScaleVar, cvars::CsmTransitionScaleVar, cvars::TexelsPerPixelVar,
+        cvars::TexelsPerPixelPointVar, cvars::TexelsPerPixelSpotVar, cvars::CsmDepthBiasVar,
+        cvars::CsmSlopeScaleDepthBiasVar, cvars::CsmReceiverBiasVar, cvars::ShadowPolyteLodBiasVar,
+        cvars::SpotDepthBiasVar, cvars::SpotSlopeScaleDepthBiasVar, cvars::SpotReceiverBiasVar,
         cvars::SpotTransitionScaleVar, cvars::PointDepthBiasVar, cvars::PointSlopeScaleDepthBiasVar,
         cvars::MaxSlopeScaleDepthBiasVar, cvars::MaxLocalLightsVar, cvars::AtlasMaxSizeVar,
         cvars::ReflectionCaptureMaxCountVar, cvars::ReflectionCaptureResolutionVar,
@@ -706,7 +756,10 @@ Result<void> RegisterRendererSystemCVars(config::ConfigContext& context) noexcep
         cvars::PolyteMaxNodesVar, cvars::PolyteMaxCandidateClustersVar,
         cvars::PolyteMaxVisibleClustersVar, cvars::PolyteMaxMaterialClustersVar,
         cvars::PolyteSkinnedVar, cvars::PolyteTessellationVar, cvars::PolyteDicingRateVar,
-        cvars::PolyteMaxPatchesVar, cvars::PolyteMaxMicroTrianglesVar, cvars::TransientAliasingVar);
+        cvars::PolyteMaxPatchesVar, cvars::PolyteMaxMicroTrianglesVar, cvars::TransientAliasingVar,
+        cvars::VolumeLightmapMaxUploadVar, cvars::VolumeLightmapSampleRadiusVar,
+        cvars::VolumeLightmapSampleMinScreenVar, cvars::LightmapDensityIdealVar,
+        cvars::LightmapDensityMaxVar);
 }
 
 RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
@@ -790,6 +843,13 @@ RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
     settings.rayTracedGi = RayTracedGiSettingsFromCVars();
     settings.pathTracing = PathTracingSystemSettingsFromCVars();
     settings.transientAliasing = cvars::TransientAliasingVar.Get() != 0;
+    settings.lightmapDensity.ideal = cvars::LightmapDensityIdealVar.Get();
+    settings.lightmapDensity.max = cvars::LightmapDensityMaxVar.Get();
+    settings.volumeLightmapMaxUploadKib =
+        static_cast<uint32>(cvars::VolumeLightmapMaxUploadVar.Get());
+    settings.volumeLightmapSamples.radiusScale = cvars::VolumeLightmapSampleRadiusVar.Get();
+    settings.volumeLightmapSamples.minScreenFraction =
+        cvars::VolumeLightmapSampleMinScreenVar.Get();
     return settings;
 }
 

@@ -948,6 +948,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::DirectionalLightComponent::useInsetShadowsForMovableObjects_",
+      "id": "5d170fe099bc4b7e99cba8cfdb340105",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::DirectionalLightComponent::shadowSourceAngleFactor_",
       "id": "5a4fe0b51c6347a69fc1f62eb1d28ea8",
       "aliases": [],
@@ -3174,6 +3181,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PostProcessSettings::ambientOcclusionStaticFraction",
+      "id": "196a63767cd44a99a3ae91d5cf7929b2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PostProcessSettings::ambientOcclusionTemporalBlendWeight",
       "id": "843f8b3752fe44c299b4c84f497bf0f3",
       "aliases": [],
@@ -4142,6 +4156,13 @@
       "kind": "field",
       "name": "rocks::PostProcessSettings::overrideAmbientOcclusionRadiusInWorldSpace",
       "id": "aceb2c48d92e49caaa03c7380711d885",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideAmbientOcclusionStaticFraction",
+      "id": "2b172ab2fad141b7844b5e64fde13fe0",
       "aliases": [],
       "retired": false
     },
@@ -6058,6 +6079,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PrimitiveComponent::fillCollisionUnderneathForNavigation_",
+      "id": "ab21558787244a5d9086f07d75942d40",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PrimitiveComponent::generateOverlapEvents_",
       "id": "fe66f2756dd7462fa13ae353dc287e74",
       "aliases": [],
@@ -6191,6 +6219,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PrimitiveComponent::selectable_",
+      "id": "23365bb67acd4d29a62cf0d3f3fe76ce",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PrimitiveComponent::selfShadowOnly_",
       "id": "b3c64d9fa5714f4399a0eced903b04be",
       "aliases": [],
@@ -6235,6 +6270,13 @@
       "kind": "field",
       "name": "rocks::PrimitiveComponent::useAsOccluder_",
       "id": "7b093e8b8f6849debb576cc3a6e75275",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrimitiveComponent::visibleInRayTracing_",
+      "id": "b786cf9574f047aba04a53865a761d4e",
       "aliases": [],
       "retired": false
     },

@@ -13,6 +13,7 @@
 #include "/Engine/Generated/RendererShaders/PolyteTessellateParameters.rsh"
 #include "/Engine/Private/Common/ComputeDispatch.rsh"
 #include "/Engine/Private/Polyte/PolyteAddedCluster.rsh"
+#include "/Engine/Private/Polyte/PolyteDeform.rsh"
 #include "/Engine/Private/Polyte/PolyteDisplacementTable.rsh"
 #include "/Engine/Private/Polyte/PolyteInstance.rsh"
 #include "/Engine/Private/Polyte/PolyteSkin.rsh"
@@ -42,7 +43,7 @@ struct PolyteBaseTriangle {
     uint surface;
     uint row;
     PolyteDisplacementUse use;
-    // 카메라 상대 위치(cm — 스킨 뒤, WPO와 변위 앞)다.
+    // 카메라 상대 위치(cm — 스킨과 곡선 변형 뒤, WPO와 변위 앞)다.
     float3 positions[3];
     // clip = (xyz, 1) × 이 행렬이다. w는 view 깊이(직교면 1)다.
     float4x4 toClip;
@@ -73,11 +74,13 @@ PolyteBaseTriangle LoadPolyteBaseTriangle(PolyteDrawCluster draw, PolyteCluster 
     base.always = (draw.flags & PolyteAlwaysVisible) != 0u;
     base.clipsNear = (viewFlags & (PolyteViewOrtho | PolyteViewNoNearClip)) == 0u;
     const PolyteSkinPose pose = LoadPolyteSkinPose(polyteScene, polyteSkin, draw.row, cluster);
+    const PolyteDeform deform = LoadPolyteDeform(draw.row, false);
     const uint3 corners = LoadPolyteTriangle(polytePages, cluster, surface & PolyteVisibilityTriangleMask);
     [unroll]
     for (uint corner = 0u; corner < 3u; ++corner) {
         base.positions[corner] = PolyteTranslatedPosition(
-            transform, LoadPolytePosedPosition(polytePages, polyteSkin, cluster, corners[corner], pose.current));
+            transform, DeformPolytePosition(deform, LoadPolytePosedPosition(polytePages, polyteSkin, cluster,
+                                                                            corners[corner], pose.current)));
     }
 
     return base;

@@ -8,6 +8,7 @@
 #include <Renderer/RenderScene.h>
 #include <Renderer/RenderTerrainTable.h>
 #include <Renderer/TerrainDraws.h>
+#include <Renderer/VisibleInstances.h>
 
 namespace rocks::render {
 
@@ -24,7 +25,7 @@ Result<void> AppendTerrainCardBatch(const RenderTerrainTable& table,
 
     TerrainDrawItem item;
     const TerrainMaterialOutcome outcome =
-        ChooseTerrainCardItem(table, *terrain.materials, row.sceneRow, item);
+        ChooseTerrainCardItem(table, *terrain.materials, row.instance.row, item);
     row.pending = outcome == TerrainMaterialOutcome::Wait;
     if (outcome != TerrainMaterialOutcome::Draw) {
         return Result<void>::Success();
@@ -83,19 +84,25 @@ Result<void> BuildRadiaCaptureDraws(const RadiaScene& radiaScene, const RenderSc
             return ownerB.terrain;
         }
 
-        return ownerA.sceneRow != ownerB.sceneRow ? ownerA.sceneRow < ownerB.sceneRow : a < b;
+        const SceneInstance& left = ownerA.instance;
+        const SceneInstance& right = ownerB.instance;
+        if (left.row != right.row) {
+            return left.row < right.row;
+        }
+
+        return left.slot != right.slot ? left.slot < right.slot : a < b;
     });
 
     for (uint32 index = 0; index < out.captures.Size(); ++index) {
         const RadiaMeshCards& owner = ownerOf(out.captures[index]);
-        if (!out.rows.IsEmpty() && out.rows.Last().sceneRow == owner.sceneRow &&
+        if (!out.rows.IsEmpty() && out.rows.Last().instance == owner.instance &&
             out.rows.Last().terrain == owner.terrain) {
             ++out.rows.Last().captureCount;
             continue;
         }
 
         RadiaCaptureRow row;
-        row.sceneRow = owner.sceneRow;
+        row.instance = owner.instance;
         row.terrain = owner.terrain;
         row.firstCapture = index;
         row.captureCount = 1;
@@ -106,6 +113,7 @@ Result<void> BuildRadiaCaptureDraws(const RadiaScene& radiaScene, const RenderSc
 
     PolyteBinSet bins(scratch);
     uint32 polytePages = 0;
+    VisibleInstances only(scratch);
     for (RadiaCaptureRow& row : out.rows) {
         if (row.terrain) {
             row.firstBatch = static_cast<uint32>(out.batches.Size());
@@ -117,17 +125,19 @@ Result<void> BuildRadiaCaptureDraws(const RadiaScene& radiaScene, const RenderSc
             continue;
         }
 
-        const uint32 polyteRow = polyte != nullptr ? polyte->GpuRowOf(row.sceneRow) : NoGpuSceneRow;
-        if (polyteRow != NoGpuSceneRow && row.captureCount <= maxPolytePages - polytePages) {
+        const uint32 gpuRow = SceneInstanceGpuRow(gpuScene, row.instance);
+        const bool usesPolyte =
+            polyte != nullptr && gpuRow != NoGpuSceneRow && polyte->Draws(row.instance.row);
+        if (usesPolyte && row.captureCount <= maxPolytePages - polytePages) {
             polytePages += row.captureCount;
             row.polyte = true;
-            row.gpuRow = polyteRow;
+            row.gpuRow = gpuRow;
             row.firstBin = static_cast<uint32>(out.bins.Size());
             if (auto reset = bins.Reset(polyte->Bins()); !reset) {
                 return reset;
             }
 
-            bins.Add(polyte->BinsOf(row.sceneRow));
+            bins.Add(polyte->BinsOf(row.instance.row));
             if (auto appended = bins.AppendTo(polyte->Bins(), out.bins); !appended) {
                 return appended;
             }
@@ -137,10 +147,15 @@ Result<void> BuildRadiaCaptureDraws(const RadiaScene& radiaScene, const RenderSc
         }
 
         row.firstBatch = static_cast<uint32>(out.batches.Size());
-        row.pending = gpuScene.GpuRowOf(row.sceneRow) == NoGpuSceneRow;
-        auto skipped = AppendInstanceBatches(scene, gpuScene, Span<const uint32>(&row.sceneRow, 1),
-                                             MeshPass::BasePass, DefaultMaxInstanceIndices, scratch,
-                                             out.indices, out.batches);
+        row.pending = gpuRow == NoGpuSceneRow;
+        // 묶음은 카드의 인스턴스만 그린다.
+        if (auto chosen = only.SetOnly(row.instance.row, row.instance.slot); !chosen) {
+            return chosen;
+        }
+
+        auto skipped = AppendInstanceBatches(
+            scene, gpuScene, DrawRows(Span<const uint32>(&row.instance.row, 1), &only),
+            MeshPass::BasePass, DefaultMaxInstanceIndices, scratch, out.indices, out.batches);
         if (!skipped) {
             return Result<void>::Failure(skipped.Error());
         }

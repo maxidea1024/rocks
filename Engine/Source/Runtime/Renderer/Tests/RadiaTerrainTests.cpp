@@ -113,7 +113,7 @@ TEST(RadiaTerrain_PlacesOneCardFromAbove) {
     CHECK(bench.radia.MeshCardsOf(3) == NoRadiaMeshCards);
     const RadiaMeshCards& placed = bench.radia.MeshCards(index);
     REQUIRE(placed.terrain && placed.cardCount == 1);
-    CHECK(placed.sceneRow == 3 && placed.terrainGpuRow == 43);
+    CHECK(placed.instance.row == 3 && placed.terrainGpuRow == 43);
     const RadiaCard& card = bench.radia.Card(placed.firstCard);
     const double margin = static_cast<double>(bench.settings.terrainMargin);
     CHECK(IsNear(card.axisZ.x, 0.0) && IsNear(card.axisZ.y, 0.0) && IsNear(card.axisZ.z, 1.0));

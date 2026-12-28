@@ -42,6 +42,9 @@ enum class PolyteRasterMode : uint8 {
     Hardware
 };
 
+// 인스턴스의 그리기 거리를 재는 카메라 수의 상한이다(MaxShadowCullCameras와 같다).
+inline constexpr usize PolyteCullCameraCount = 4;
+
 struct PolyteCullView {
     PolyteCullCamera current;
     PolyteCullCamera previous;
@@ -56,10 +59,14 @@ struct PolyteCullView {
     // 장면을 보는 view다. 그 page 요청은 그림자나 카드의 요청보다 먼저 올린다.
     bool primary = false;
     PolyteRasterMode raster = PolyteRasterMode::Auto;
+    // 인스턴스 묶음의 그리기 거리를 재는 카메라다. current 카메라에 상대적인 world 위치(xyz)이고,
+    // 어느 하나에서 거리 안이면 그린다. 0개면 거리로 빼지 않는다(Renderer 55.5절).
+    shader::ShaderFloat4 cullCameras[PolyteCullCameraCount] = {};
+    uint32 cullCameraCount = 0;
 };
 
 // 장면 view의 상수가 정한 카메라로 view를 만든다. forward는 보는 방향(단위 길이), size는 그리는
-// 대상의 크기다. HZB는 없고 가림을 보지 않는다.
+// 대상의 크기다. HZB는 없고 가림을 보지 않는다. 그리기 거리는 이 카메라에서 잰다.
 //
 // 사용 예: views.TryPushBack(MakePolyteCullView(constants, forward, renderSize));
 ROCKS_RENDERER_API PolyteCullView MakePolyteCullView(const ViewConstants& constants,
@@ -67,7 +74,7 @@ ROCKS_RENDERER_API PolyteCullView MakePolyteCullView(const ViewConstants& consta
                                                      IntVec2 size) noexcept;
 
 // 표 한 view의 float4 수다(PolyteViewFloat4Count).
-inline constexpr usize PolyteCullViewRows = 17;
+inline constexpr usize PolyteCullViewRows = 21;
 
 // view를 표의 행(out은 PolyteCullViewRows개)으로 적는다. 화면 높이와 투영, settings의 두 픽셀
 // 한계가 LOD 배율을 정한다. 이전 프레임과 투영 방식(직교인가)이 다르면 가림 시험을 끈다.

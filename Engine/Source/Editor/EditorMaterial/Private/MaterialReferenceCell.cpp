@@ -143,9 +143,17 @@ TypeId MaterialReferenceRoleType(MaterialAssetReferenceRole role) noexcept {
         return GeneratedType<PhysicalMaterial>::Id();
     case MaterialAssetReferenceRole::SpecularProfile:
         return GeneratedType<SpecularProfile>::Id();
+    case MaterialAssetReferenceRole::Opaque:
+        break;
     }
 
     return TypeId{};
+}
+
+TypeId MaterialReferenceAssetType(const MaterialAssetReferenceField& reference) noexcept {
+    return reference.role == MaterialAssetReferenceRole::Opaque
+               ? reference.assetType()
+               : MaterialReferenceRoleType(reference.role);
 }
 
 Optional<TypeId> MaterialReferenceType(const Guid& field) noexcept {
@@ -167,7 +175,7 @@ Optional<TypeId> MaterialReferenceType(const Guid& field) noexcept {
 
                 for (const MaterialAssetReferenceField& reference : definition.assetReferences) {
                     if (IsDeclaredField(definition.propertiesSchema(), reference, field)) {
-                        return Optional<TypeId>(MaterialReferenceRoleType(reference.role));
+                        return Optional<TypeId>(MaterialReferenceAssetType(reference));
                     }
                 }
             }

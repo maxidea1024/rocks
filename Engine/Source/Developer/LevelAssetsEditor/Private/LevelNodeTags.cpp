@@ -5,36 +5,13 @@
 #include <Core/Error.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <LevelAssetsEditor/LevelNodeTags.h>
-#include <Meta/TypeSchema.h>
 #include <Object/TypeLease.h>
-#include <Object/TypeRegistry.h>
 
 namespace rocks {
 
 namespace level_node_tags {
 
 constexpr LogCategory LogLevelNodeTags{"LevelAssets"};
-
-// start에서 base 사슬을 따라 가장 가까운 태그 hook이다(없으면 null).
-Result<const LevelNodeTagsHook*> FindNodeTagsHook(const AssetTypeHookTable& table,
-                                                  TypeRegistry& types, TypeId start) noexcept {
-    using Out = const LevelNodeTagsHook*;
-    TypeId current = start;
-    while (current != TypeId{}) {
-        if (const void* found = table.FindExtension(current, LevelNodeTagsExtension)) {
-            return Result<Out>::Success(static_cast<Out>(found));
-        }
-
-        auto lease = types.Acquire(current);
-        if (!lease) {
-            return Result<Out>::Failure(lease.Error());
-        }
-
-        current = lease.Value().Schema().baseType;
-    }
-
-    return Result<Out>::Success(nullptr);
-}
 
 // 레벨·패키지 저장이 스스로 내는 태그 키인지다.
 bool IsReservedNodeTagKey(StringView key) noexcept {
@@ -76,7 +53,7 @@ Result<void> CollectLevelNodeTags(Allocator& allocator, const AssetTypeHookTable
         if (const LevelNodeTagsHook* const* known = found.Find(id)) {
             hook = *known;
         } else {
-            auto nearest = level_node_tags::FindNodeTagsHook(table, registry.Types(), id);
+            auto nearest = table.FindNearestExtension(id, LevelNodeTagsExtension);
             if (!nearest) {
                 Log::Error(LogLevelNodeTags,
                            "The tag hook of level object type {Type} could not be found: {Error}",
@@ -84,7 +61,7 @@ Result<void> CollectLevelNodeTags(Allocator& allocator, const AssetTypeHookTable
                 return Result<void>::Failure(nearest.Error());
             }
 
-            hook = nearest.Value();
+            hook = static_cast<const LevelNodeTagsHook*>(nearest.Value());
             if (auto added = found.Insert(id, hook); !added) {
                 return Result<void>::Failure(added.Error());
             }

@@ -4,6 +4,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
+#include <Renderer/InstanceVisibility.h>
 #include <Renderer/PolyteListGpu.h>
 #include <Renderer/PolyteShadowView.h>
 #include <Renderer/Renderer.h>
@@ -16,8 +17,7 @@ namespace rocks::render {
 Result<void> RendererGpu::PreparePolyteShadows(const SceneGpuFrame& frame,
                                                const ShadowFrame& shadows, uint32 groupIndex,
                                                Span<const ShadowCacheMode> modes,
-                                               GraphBufferView scene, GraphBufferView skin,
-                                               GraphBufferView sections,
+                                               const PolyteSceneBuffers& scene,
                                                PolyteShadowPlan& plan) noexcept {
     const ShadowViewGroup& group = shadows.groups[groupIndex];
     for (Array<uint32>* const listViews : {&plan.atlasViews, &plan.cacheViews}) {
@@ -40,7 +40,10 @@ Result<void> RendererGpu::PreparePolyteShadows(const SceneGpuFrame& frame,
         }
 
         const uint32 view = static_cast<uint32>(views.Size());
-        if (auto pushed = views.TryPushBack(PolyteShadowViewOf(setup)); !pushed) {
+        // 거리는 보통 메시의 그림자와 같은 화면에서 잰다.
+        const Span<const RenderViewResult> cameras =
+            ShadowInstanceDistanceViews(ShadowDistanceViews(renderer_->Views(), group, setup));
+        if (auto pushed = views.TryPushBack(PolyteShadowViewOf(setup, cameras)); !pushed) {
             return pushed;
         }
 
@@ -99,9 +102,11 @@ Result<void> RendererGpu::PreparePolyteShadows(const SceneGpuFrame& frame,
 
     PolyteListInputs inputs;
     inputs.meshes = polyte_.Binding();
-    inputs.scene = scene;
-    inputs.skin = skin;
-    inputs.sections = sections;
+    inputs.scene = scene.instances;
+    inputs.skin = scene.skin;
+    inputs.instanceGroups = scene.instanceGroups;
+    inputs.instanceCustomData = scene.instanceCustomData;
+    inputs.sections = scene.sections;
     inputs.candidates = candidates.View();
     inputs.views = views.View();
     inputs.binColumns = plan.clusters.binColumns.View();

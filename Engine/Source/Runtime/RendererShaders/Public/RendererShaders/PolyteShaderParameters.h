@@ -32,6 +32,10 @@ struct alignas(16) PolyteCullParameters {
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderUint4>> polyteHierarchy;
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderUint4>> polyteMeshes;
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteLeaves;
+    // 인스턴스 묶음의 값이다(Shared/InstanceGroupLayout.h).
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteInstanceGroups;
+    // 스플라인 메시의 값이다(Shared/SplineMeshLayout.h).
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteInstanceCustomData;
     // Main은 이전 프레임의, Post는 현재의 furthest 피라미드다.
     GraphTextureSrvParameter<shader::ShaderTexture2D<float>> polyteHzb;
     // 카운터, 노드 목록, cluster 후보 목록, 보이는 cluster 목록, 보류한 인스턴스, 간접 dispatch
@@ -61,11 +65,12 @@ struct alignas(16) PolyteCullConstants {
 // 래스터 셰이더들의 자원이다(5.5절). 셰이더마다 저마다 일부만 쓴다.
 ROCKS_SHADER_PARAMETERS(Name = "PolyteRasterResources")
 struct alignas(16) PolyteRasterParameters {
-    // culling과 같은 GPU Scene 항목과 view 표다.
+    // culling과 같은 GPU Scene 항목, view 표, 스플라인 메시의 값이다.
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteScene;
     // skin 자료(RGBA32Float — Renderer SkinRecords.h)다. 스킨 메시가 없으면 0 하나다(8.5절).
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteSkin;
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteViews;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteInstanceCustomData;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polytePages;
     // 섹션의 상태다(6.3절).
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteSections;
@@ -111,9 +116,10 @@ struct alignas(16) PolyteMaterialClusterConstants {
 // 변위 섹션의 삼각형을 나누는 셰이더들의 자원이다(9.4절). 셰이더마다 저마다 일부만 쓴다.
 ROCKS_SHADER_PARAMETERS(Name = "PolyteTessellateResources")
 struct alignas(16) PolyteTessellateParameters {
-    // culling과 같은 GPU Scene 항목, skin 자료, view 표다.
+    // culling과 같은 GPU Scene 항목, skin 자료, 스플라인 메시 값, view 표다.
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteScene;
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteSkin;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteInstanceCustomData;
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteViews;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polytePages;
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteSections;
@@ -174,6 +180,8 @@ struct alignas(16) PolyteListDrawParameters {
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteScene;
     // skin 자료(RGBA32Float — Renderer SkinRecords.h)다. 스킨 메시가 없으면 0 하나다(8.5절).
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteSkin;
+    // 스플라인 메시의 값이다(Shared/SplineMeshLayout.h).
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteInstanceCustomData;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polytePages;
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteSections;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteVisibleRead;
@@ -194,6 +202,8 @@ struct alignas(16) PolyteExportParameters {
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteScene;
     // skin 자료(RGBA32Float — Renderer SkinRecords.h)다. 스킨 메시가 없으면 0 하나다(8.5절).
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteSkin;
+    // 스플라인 메시의 값이다(Shared/SplineMeshLayout.h).
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteInstanceCustomData;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polytePages;
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteSections;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteVisibleRead;

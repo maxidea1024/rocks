@@ -891,6 +891,19 @@ TEST(AssetAliasTable_ServiceResolves) {
           warnings[0].Text() == "/Game/Old/Hero");
     // 경고 목록이 없어도 푼다.
     REQUIRE(service.Info("/Game/Old/Hero", AssetInfoOptions{}, out));
+    // 패키지를 열지 않는 찾기도 같은 규칙이다: 색인이 먼저고, 없으면 별칭이다.
+    const auto idAt = [&](StringView text) noexcept -> Result<AssetId> {
+        auto path = ParseLogicalPath(env.allocator, text);
+        auto entry = path ? service.FindEntry(path.Value())
+                          : Result<const AssetIndexEntry*>::Failure(path.Error());
+        return entry ? Result<AssetId>::Success(entry.Value()->id)
+                     : Result<AssetId>::Failure(entry.Error());
+    };
+    auto moved = idAt("/Game/Old/Hero");
+    auto indexed = idAt("/Game/Hero");
+    REQUIRE(moved && indexed);
+    CHECK(moved.Value() == FixedId(HeroId) && indexed.Value() == FixedId(HeroId));
+    CHECK(idAt("/Game/Nowhere").Error() == ErrorCode::NotFound);
     // 색인에 같은 경로가 있으면 색인이 이긴다(경고 없음).
     warnings.Clear();
     REQUIRE(service.Info("/Game/Hero", AssetInfoOptions{}, out, &warnings));

@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 49. 편집 picking·선택 외곽선 설계(2026-12-19, 개정 494, 개정 512 — SP-RN2c 편집 요소 hit proxy, 개정 513 — 모든 길 결과·결과 텍스처 상한, 개정 519 — SP-RN2c4 GPU self-test, 개정 688 — SP-RN2d 섹션)
+## 49. 편집 picking·선택 외곽선 설계(2026-12-19, 개정 494, 개정 512 — SP-RN2c 편집 요소 hit proxy, 개정 513 — 모든 길 결과·결과 텍스처 상한, 개정 519 — SP-RN2c4 GPU self-test, 개정 688 — SP-RN2d 섹션, 개정 740 — 인스턴스 묶음의 자리, 개정 749 — 고르지 못하는 인스턴스, 개정 767 — 결과 형식 5)
 
 Strata 레벨 viewport의 클릭 선택·사각형 선택·선택 외곽선(Strata 42장 42.4절 계약 — SP-RN2a·SP-RN2b)을 렌더러에 들인다. UE 5.8의 hit proxy pass와 `PostProcessSelectionOutline`을 따른다. 클릭 결과가 다음 프레임에 오는 것(UE는 동기 렌더)만 다르다.
 
@@ -78,17 +78,17 @@ inline constexpr uint64 EditorPickReadbackTag = 0x4B434950u; // "PICK"
 
 - 대상: `EditorHitProxy` RGBA8Unorm(출력 크기, 0으로 지움 — 0 = 없음)과 `EditorHitProxyDepth`(장면 깊이 형식, 0으로 지움 — reversed-Z), 시험 GreaterEqual·쓰기, 블렌드 없음, 1표본(MSAA view도)이다.
 - view 상수: 출력 크기·jitter 없는 같은 카메라(편집 view 상수 `MakeEditorViewConstants` — 장면 view 상수와 따로 만든 블록 `SceneBuffers::editorViewConstants`, view 사각형 원점 0, 1표본)다.
-- 그리는 것: `MeshPass::HitProxy`(불투명·마스크·물 section)·`MeshPass::HitProxyTranslucent`(반투명 section) 항목 = 보이는(`RenderInstanceVisible`, 거리 cull 통과) 인스턴스의 모든 Draw section(정적·skinned). `HitProxyTranslucent`는 `ViewDesc::editorAllowSelectTranslucent`(기본 참 — UE 기본) ∨ 직교일 때만 묶는다. 숨긴 인스턴스는 그리지 않는다. 묶음은 간추리지 않은 후보 목록(`InstanceCandidateUnculledGroup`)이다.
+- 그리는 것: `MeshPass::HitProxy`(불투명·마스크·물 section)·`MeshPass::HitProxyTranslucent`(반투명 section) 항목 = 보이는(`RenderInstanceVisible`, 거리 cull 통과) 인스턴스의 모든 Draw section(정적·skinned). `HitProxyTranslucent`는 `ViewDesc::editorAllowSelectTranslucent`(기본 참 — UE 기본) ∨ 직교일 때만 묶는다. 숨긴 인스턴스는 그리지 않는다. `RenderInstanceEditorUnpickable`(UE `bSelectable` 거짓 — `PrimitiveComponent::SetSelectable`)인 행도 그리지 않는다. 깊이도 남기지 않으므로 뒤에 있는 것이 골라진다. 선택 외곽선에는 남는다(개정 749). 묶음은 간추리지 않은 후보 목록(`InstanceCandidateUnculledGroup`)이다.
 - 셰이더(UE `TryAddMeshBatch` 규칙 — `HitProxyMaterialNeeded`): 마스크·양면·WPO(PDO 포함) section은 항목에 머티리얼을 두고 머티리얼 셰이더 `HitProxyMaterialVertex`·`HitProxyMaterialPixel`(마스크 버림, 양면이면 cull 없음 — 그 머티리얼 묶음의 필수 pass), 나머지는 머티리얼 없는 항목으로 엔진 셰이더 `HitProxyVertex`·`HitProxyPixel`(위치만, 정점 입력 넷마다)이다. 엔진 셰이더가 없으면(옛 쿠킹) Error 한 번과 함께 엔진 셰이더 section을 빼고 그린다.
 - 값: 픽셀 색 = GPU Scene 행 + 1을 byte 넷(R = 하위 byte)으로 쓴다(`PackUintUnorm4`).
 - 지형: component마다 묶음 하나다(45.2.13절 TNR1e).
 
 **모음 CS**(요청마다, hit proxy pass 뒤).
 
-- 행 → 인스턴스 id 버퍼: Ok 요청이 있는 프레임에만 장면의 GPU Scene 행마다 (장면 행, generation)을 올린다. 지형 행은 지형 행 번호에 `EditorPickTerrainMarker`(bit 31)를 더한다(45.2.13절 TNR1e) (`Renderer::EditorPickInstanceIds` → `EditorPickInstanceIds` R32Uint 둘씩, 행 high water까지 — 렌더 장면 행 index가 곧 인스턴스 id index다).
-- 결과 텍스처: RGBA8Unorm `RenderTarget | Storage`, 폭 256, 높이 `ceil((16 + 3 × 용량) / 256)`이다. uint32 하나 = texel 하나(byte 순 R·G·B·A = little endian)다. 렌더러가 export해 PostEditorPickReadbacks까지 들고 있는다.
-- 헤더(texel 0–15): magic `0x4B434950`, 형식 4(`EditorPickFormatVersion`), 요청 번호 하위·상위, view index·generation, `kind | status << 8`, 원점 x·y, 크기 x·y, 항목 수, 깊이 유효, 장면 깊이(float bit), 0, 0.
-- 항목(texel 16부터, 항목마다 셋 — index, generation, 섹션 + 1(49.10절)): 빈 칸은 (0, 0, 0)(generation 0 = null id).
+- 행 → 인스턴스 id 버퍼: Ok 요청이 있는 프레임에만 장면의 GPU Scene 행마다 (장면 행, generation, 자리, 자리 세대)를 올린다. 자리는 인스턴스 묶음의 것이고 다른 행은 뒤의 둘이 0이다(55.5절 RSI3a). 지형 행은 지형 행 번호에 `EditorPickTerrainMarker`(bit 31)를 더한다(45.2.13절 TNR1e) (`Renderer::EditorPickInstanceIds` → `EditorPickInstanceIds` R32Uint 넷씩, 행 high water까지 — 렌더 장면 행 index가 곧 인스턴스 id index다).
+- 결과 텍스처: RGBA8Unorm `RenderTarget | Storage`, 폭 1024, 높이 `ceil((16 + 5 × 용량) / 1024)`이다. uint32 하나 = texel 하나(byte 순 R·G·B·A = little endian)다. 렌더러가 export해 PostEditorPickReadbacks까지 들고 있는다.
+- 헤더(texel 0–15): magic `0x4B434950`, 형식 5(`EditorPickFormatVersion`), 요청 번호 하위·상위, view index·generation, `kind | status << 8`, 원점 x·y, 크기 x·y, 항목 수, 깊이 유효, 장면 깊이(float bit), 0, 0.
+- 항목(texel 16부터, 항목마다 다섯 — index, generation, 자리, 자리 세대, 섹션 + 1(49.10절)): 빈 칸은 모두 0이다(generation 0 = null id). 자리 세대 0은 묶음의 인스턴스가 아니라는 뜻이다. 요소와 지형 항목은 뒤의 셋이 0이다.
 - CS는 `EditorPickCompute` 하나이고 단계가 permutation `EDITOR_PICK_STEP`(0–6 — Point, RectClear, RectMark, RectCount, RectScan, RectWrite, Reject)이다. 모두 1차원 64 스레드(감싼 dispatch — `ComputeDispatch.rsh`)다.
 - **점**(`Point`): 영역 픽셀마다 행 순서로 항목을 쓴다(항목 수 = 폭 × 높이, 최대 121). 클릭 픽셀에 인스턴스가 있으면 깊이 유효·장면 깊이 = 그 픽셀 hit proxy 깊이의 view 거리(cm — UE `ConvertFromDeviceZ`, 직교 포함)다. 영역에서 고르는 규칙은 Strata 몫이다(Strata 42.4절).
 - **사각형**(UE는 사각형 지도를 다 읽고 CPU가 모은다 — Rocks는 GPU에서 모아 readback을 줄인다):
@@ -115,7 +115,8 @@ struct EditorPickResult {
     EditorPickStatus status = EditorPickStatus::Ok;
     IntVec2 origin;            // 자른 영역의 왼쪽 위(출력 사각형 기준)
     IntVec2 size;              // 자른 영역 크기(사각형도 기록)
-    Array<RenderInstanceId> instances; // 점: 폭×높이 행 순(null = 빈 칸), 사각형: 중복 없는 집합
+    Array<RenderInstanceId> instances; // 점: 폭×높이 행 순(null = 빈 칸), 사각형: (인스턴스, 자리)의 집합
+    Array<EditorPickInstanceSlot> instanceSlots; // instances와 같은 칸 수(세대 0 = 묶음이 아님)
     bool depthValid = false;   // 점: 클릭 픽셀에 인스턴스가 있었다
     float sceneDepth = 0.0f;   // view 거리(cm)
 };
@@ -199,6 +200,7 @@ Optional<ObjectHandle> FindComponent(render::RenderInstanceId instance) const no
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 767 | 2026-12-27 | 섹션 결과(766)와 인스턴스 묶음의 자리(740)를 한 형식으로: 결과 형식 5(항목 texel 다섯). 두 브랜치가 형식 4를 다르게 썼으므로 번호를 올렸다. "GPU 행 → id" 버퍼는 행마다 넷(`EditorPickInstanceIdWords`)이다. |
 | 766 | 2026-12-26 | 섹션 결과(688)와 지형 결과(652)를 한 형식으로: 결과 형식 4(항목 texel 셋, `terrains`와 `sections`). 지형 칸에는 섹션이 없다. 섹션을 강조한 컴포넌트는 선택 표시가 없으면 자기 외곽선 묶음 번호를 쓴다(49.10절 12). |
 | 688 | 2026-12-24 | SP-RN2d 섹션(49.10절 — MeshEditor MXR15·MXR16·MXR6): hit proxy 섹션 대상과 결과 형식 3(항목 texel 셋), 인스턴스 섹션 상태(숨김·외곽선에서 빼기)와 쿠킹 `disabled` 건너뛰기, `RenderSceneSubsystem::SetEditorSections`, 장면 PK 섹션 확인·섹션 run. view가 직접 그린 Foreground 요소의 hit proxy는 메시 위에 덮는다(49.8절 2 `hitProxyOnTop`) |
 | 652 | 2026-12-23 | 지형 picking·선택 외곽선(45.2.13절 TNR1e): 결과 형식 3(`terrains`), 외곽선 고유 id를 소유 Actor·직접 고른 컴포넌트마다로(표시 비트 5개), `EditorSelectionMark::SelectedComponent`. |
@@ -208,7 +210,7 @@ Optional<ObjectHandle> FindComponent(render::RenderInstanceId instance) const no
 | 512 | 2026-12-20 | SP-RN2c 편집 요소 hit proxy(49.8절 — Strata ST9c1 요청: TriggerBox·Volume wire·화살표·billboard 고르기): 단순 요소 `hitProxy` id, 요소 색 bit 31, `SIMPLE_ELEMENT_HIT_PROXY` permutation, 모음 CS 가상 행, 결과 형식 2(packet 프레임·elements), WorldIntegration visualizer id·고리·`FindVisualizerComponent` |
 | 494 | 2026-12-19 | 장 신설: UE hit proxy·선택 외곽선 확인, SP-RN2a(요청·결과·hit proxy pass·모음 CS·readback tag)·SP-RN2b(flag·선택 깊이·외곽선 합성) 세부. 구현에서 정정: 깊이는 장면 깊이 형식·1표본, 사각형 모음은 원자 연산 없는 단계 다섯(`EditorPickCompute` permutation), 선택 깊이는 따로 된 셰이더 타입·hit proxy 항목 재묶음, 반투명은 `HitProxyTranslucent` pass, 게시 API에 executed, 결과 쓰기(`EncodeEditorPickResult`), 게임 쪽 선택·찾기 API |
 
-### 49.10 SP-RN2d 섹션 고르기·섹션 숨김·섹션 외곽선 세부(개정 688, 766)
+### 49.10 SP-RN2d 섹션 고르기·섹션 숨김·섹션 외곽선 세부(개정 688, 766, 767)
 
 요청: MeshEditor MXR15(picking 섹션 번호)·MXR16(인스턴스별 섹션 숨김·외곽선)·MXR6(쿠킹 섹션 `disabled`). 근거 코드는 묶음 575까지의 렌더러다. 구현은 MeshEditor 단계 MX5r이다.
 
@@ -218,14 +220,14 @@ Optional<ObjectHandle> FindComponent(render::RenderInstanceId instance) const no
 2. **섹션 번호 넘기기.** `MeshDrawConstants.drawFlags`의 상위 16 bit에 `섹션 + 1`을 싣는다(`MESH_DRAW_SECTION_SHIFT` 16). 플래그는 하위 16 bit만 쓴다(지금 1–16, 다음 빈 값 32 — 모든 플래그가 하위 16 bit 안인지 `static_assert`로 지킨다). 상위 bit는 hit proxy pass(`MeshPass::HitProxy`·`HitProxyTranslucent`) 드로우만 채우고 다른 pass는 0이다. 상수 크기는 그대로다. 묶음 key에 이미 섹션이 있어 한 드로우는 한 섹션이다.
 3. **셰이더.** `HitProxyPixel`·`HitProxyMaterialPixel`이 `SV_Target1`에 섹션 색을 쓴다. 선택 깊이 PS(`EditorSelectionPixel`·`EditorSelectionMaterialPixel`)는 바뀌지 않는다. 단순 요소의 `SIMPLE_ELEMENT_HIT_PROXY`는 `SV_Target1`에 0을 쓴다. 그래야 섹션 위에 그린 선이 뒤 섹션 번호를 남기지 않는다. 혼합은 두 대상 모두 끈다.
 4. **렌즈 왜곡.** `HitProxyDistortCompute`가 섹션 대상도 id와 같은 texel에서 `Load`하고 화면 밖은 0으로 쓴다. 섞지 않는다. 출력 `DistortedHitProxySection`(RGBA8Unorm)을 더하고 `DistortedHitProxies`에 `sections`를 둔다. `HitProxyDistortParameters`에 텍스처와 UAV를 하나씩 더하고 compute 바인딩 이름(`PipelineBindingNames`)에 새 UAV 이름을 더한다. id와 섹션이 늘 같은 자리에서 온다.
-5. **결과 형식 4.** `EditorPickFormatVersion` 4, `EditorPickEntryTexels` 3이다(형식 3은 지형 항목만 더한 것이다 — 45.2.13절). 셋째 texel이 `섹션 + 1`이다(0 = 빈 칸·편집 요소·지형·사각형 결과). 점 결과만 섹션을 준다. 사각형은 지금처럼 인스턴스 집합이다. 결과 텍스처 높이·용량 식은 `EditorPickEntryTexels`로 센다. `EditorPickResult`에 `Array<uint32> sections`를 더한다(점: 폭 × 높이, 없으면 `EditorPickNoSection` = 0xFFFF'FFFF, 사각형: 비움). 앞 형식 blob은 CorruptData다(49.8절 5와 같다).
+5. **결과 형식 5.** `EditorPickFormatVersion` 5, `EditorPickEntryTexels` 5다(형식 3은 지형 항목만 더한 것이고, 형식 5는 인스턴스 묶음의 자리 둘과 합친 것이다 — 45.2.13절, 55.5절). 다섯째 texel이 `섹션 + 1`이다(0 = 빈 칸·편집 요소·지형·사각형 결과). 점 결과만 섹션을 준다. 사각형은 지금처럼 인스턴스 집합이다. 결과 텍스처 높이·용량 식은 `EditorPickEntryTexels`로 센다. `EditorPickResult`에 `Array<uint32> sections`를 더한다(점: 폭 × 높이, 없으면 `EditorPickNoSection` = 0xFFFF'FFFF, 사각형: 비움). 앞 형식 blob은 CorruptData다(49.8절 5와 같다).
 6. **섹션 번호의 뜻.** 렌더 메시의 섹션 순서다. 렌더 메시는 LOD 하나라서 LOD 번호는 결과에 없다. 결과가 늦게 오는 사이 LOD가 바뀌면 인스턴스가 다시 추가돼 id generation이 다르므로 호스트가 옛 결과를 가려낸다.
 7. **섹션 상태.** 인스턴스마다 섹션 순 byte 배열이다: `RenderSectionHidden = 1`(그리지 않음), `RenderSectionNotOutlined = 2`(선택 외곽선에서 뺌).
    - `RenderInstanceDesc::sectionStates`(`Span<const uint8>`)와 `SceneChangeList::sectionStateUpdates`(`RenderInstanceSectionStates{id, states}`)로 준다. 추가와 함께 줄 수 있어 LOD가 바뀐 첫 프레임에 숨긴 섹션이 비치지 않는다. 적용 순서는 `flagUpdates` 다음, 머티리얼 배정 앞이다.
    - 비었으면 상태 없음이다. 아니면 수가 메시 섹션 수와 같아야 한다. 다르면 계약 위반(Error)이고 그 갱신을 버린다(추가면 추가를 거부한다 — `sectionMaterials`와 같다). 모르는 bit(메시가 끈 bit 7 포함)도 위반이다.
    - `HasSceneChanges`에 새 목록을 더한다.
 8. **저장.** 인스턴스 플래그와 행 배열은 늘리지 않는다. 행마다 있는 섹션 판정 `RenderScene::SectionState`(byte 셋)의 빈 넷째 byte `flags`에 둔다. 크기가 그대로라 게임에서도 비용이 없고, 행을 지우거나 다시 쓰면 함께 사라진다. 쿠킹 `disabled`는 같은 byte의 bit 7(`SectionDisabledByMesh`)이고 인스턴스를 추가할 때 메시에서 옮긴다. 갱신은 이 bit를 지우지 않는다.
-9. **숨김이 빠지는 자리.** `RebuildDrawItems`가 숨긴 섹션을 반복 맨 앞에서 건너뛴다. 항목이 하나도 생기지 않으므로 깊이·velocity·base·그림자·custom depth·wireframe·hit proxy·선택·반투명 그림자·voxel cone tracing에서 함께 빠진다(모두 `DrawItems(row)`만 읽는다). 셰이더는 바뀌지 않는다. 메시 섹션을 직접 읽는 새 경로는 `SectionState::IsDrawn`을 본다. 숨김은 GPU 행을 바꾸지 않아 `DirtyFrame`이 그대로이므로, voxel cone tracing은 숨김이 올리는 `ShapeFrame`도 보고 그 행의 값(변환·메시·section 해시)을 다시 견준다(`MakeVoxelRowPose`·`VoxelRowTracker` — 36.7.3절). 머티리얼 배정이 만든 depth 항목의 바뀜도 여기서 잡힌다. 배정은 그대로인데 머티리얼 자신의 상태가 바뀐 것(셰이더 컴파일이 끝남, 블렌드 바뀜)은 `RenderMaterialTable::Revision`으로 안다.
+9. **숨김이 빠지는 자리.** `RebuildDrawItems`가 숨긴 섹션을 반복 맨 앞에서 건너뛴다. 항목이 하나도 생기지 않으므로 깊이·velocity·base·그림자·custom depth·wireframe·hit proxy·선택·반투명 그림자·voxel cone tracing에서 함께 빠진다(모두 `DrawItems(row)`만 읽는다). 셰이더는 바뀌지 않는다. 메시 섹션을 직접 읽는 새 경로는 `SectionState::IsDrawn`을 본다. 숨김은 GPU 행을 바꾸지 않아 `DirtyFrame`이 그대로이므로, voxel cone tracing은 숨김이 올리는 `ShapeFrame`도 보고 그 행의 값(변환·메시·section 해시)을 다시 견준다(`MakeVoxelRowPose`·`VoxelRowTracker` — 36.7.3절, 인스턴스 묶음은 `VoxelGroupTracker` — 55.5절). 머티리얼 배정이 만든 depth 항목의 바뀜도 여기서 잡힌다. 배정은 그대로인데 머티리얼 자신의 상태가 바뀐 것(셰이더 컴파일이 끝남, 블렌드 바뀜)은 `RenderMaterialTable::Revision`으로 안다.
    - 숨긴 섹션은 WPO 최대 변위·하늘 섹션 수·빠진 기본 머티리얼 수·대기 수에 세지 않는다. 머티리얼 사용 수는 그대로다(다시 보이면 바로 쓴다). `SectionState`는 직전 값을 지켜 다시 보일 때 같은 로그를 되풀이하지 않는다.
    - 숨김이 바뀐 행은 `RebuildDrawItems` 뒤 `shapeFrame_[row] = frame`으로 그림자 캐시를 무효화한다. 최대 WPO 변위가 바뀌면 머티리얼 배정처럼 `MarkDirty`도 한다(그 값이 GPU Scene 항목에 있다 — 53.5절). 외곽선 bit만 바뀌면 둘 다 하지 않는다. 값이 같은 갱신은 아무것도 하지 않는다.
    - bounds는 줄이지 않는다(UE도 컴포넌트 bounds 그대로다).
@@ -254,7 +256,7 @@ Optional<ObjectHandle> FindComponent(render::RenderInstanceId instance) const no
 
 **시험.**
 
-- RenderData: 형식 4 왕복(점 — 섹션·빈 칸·요소·지형 섞임, 섹션 65534), 사각형의 `sections` 비움, 앞 형식 blob CorruptData, 지형 항목의 섹션 거부, `HasSceneChanges`.
+- RenderData: 형식 5 왕복(점 — 섹션·빈 칸·요소·지형 섞임, 섹션 65534), 사각형의 `sections` 비움, 앞 형식 blob CorruptData, 지형 항목의 섹션 거부, `HasSceneChanges`.
 - Renderer(`RenderScene`): 숨긴 섹션의 항목 없음과 나머지 섹션 번호 유지, 추가와 함께 준 상태, 수가 다르거나 모르는 bit면 거부, 같은 값은 재작성 없음, 숨김은 `ShapeFrame`을 올리고 외곽선 bit는 올리지 않음, 숨긴 WPO 섹션이 최대 변위에서 빠짐, 행 제거·재사용 뒤 상태 없음, `disabled` 섹션, 모든 섹션 숨김(항목 0). 묶음: 선택 묶음만 `NotOutlined`를 뺀다. `drawFlags` 상위 bit는 hit proxy pass에만 있다.
 - WorldIntegration: 네 값의 조합, 슬롯 격리·강조가 LOD 바뀜에 이어짐, 범위 밖 값, `SetEditorSelection`과 합침, 강조한 컴포넌트의 외곽선 번호, 지우기, 지운 컴포넌트, 다른 LOD의 섹션 번호, `FindInstanceLod`(기다리는 동안 앞 LOD, 빠진 인스턴스).
 - Polyte: 섹션 상태 표의 숨김과 외곽선 bit, 올릴 구간(`PolyteSectionTable_SectionStates`). Sandbox 장면 PY의 "hidden and not outlined sections" 그림이 보통 메시의 집기, 섹션, 선택과 대조한다.

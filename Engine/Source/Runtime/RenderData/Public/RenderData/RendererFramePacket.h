@@ -7,6 +7,7 @@
 #include <RenderData/RenderParticles.h>
 #include <RenderData/RenderPolyteReport.h>
 #include <RenderData/RenderSimpleElements.h>
+#include <RenderData/RenderTerrainGrassMap.h>
 #include <RenderData/SceneChangeList.h>
 #include <RenderData/ViewDesc.h>
 
@@ -28,6 +29,9 @@ struct RendererFramePacket {
     Span<const EditorPickRequest> editorPicks;
     // 렌더러가 이 장면의 답을 적는 자리다(Docs/Design/Polyte 8.1.1절). null이면 적지 않는다.
     RenderPolyteReport* polyteReport = nullptr;
+    // grass map을 그릴 지형 component다(55.7절 TNR10 — 결과는 요청마다 readback 통지 하나). view가
+    // 없는 packet도 싣는다.
+    Span<const RenderTerrainGrassMapRequest> terrainGrassMaps;
 };
 
 } // namespace rocks::render

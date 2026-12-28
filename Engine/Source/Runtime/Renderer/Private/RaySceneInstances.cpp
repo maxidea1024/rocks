@@ -1,7 +1,10 @@
 #include <Renderer/RaySceneInstances.h>
 
+#include <Base/InitializerList.h>
+#include <Core/Hash/TypeHash.h>
 #include <Core/Math/MathUtility.h>
 #include <Graphics/AccelerationStructure.h>
+#include <Platform/Memory.h>
 #include <RenderData/SceneChangeList.h>
 #include <Renderer/GpuScene.h>
 #include <Renderer/RaySceneCulling.h>
@@ -9,9 +12,12 @@
 #include <Renderer/RenderMaterialTable.h>
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/RenderScene.h>
+#include <Renderer/SplineMeshValues.h>
 #include <RendererShaders/RendererShaderTypes.h>
 #include <Shared/RaySceneLayout.h>
+#include <Shared/SplineMeshLayout.h>
 
+#include "RayGroupCulling.h"
 #include "RaySceneSections.h"
 
 namespace rocks::render {
@@ -37,26 +43,12 @@ uint32 SectionFlagsOf(const RenderScene& scene, const RenderMaterialTable& mater
                               pathTraced);
 }
 
-} // namespace
-
-RaySurfaceKind RaySurfaceOf(const RenderScene& scene, uint32 row,
-                            Span<const RaySceneViewDesc> views,
-                            const RaySceneSettings& settings) noexcept {
-    const RenderInstanceKind kind = scene.Kind(row);
-    if (kind == RenderInstanceKind::SkinnedMesh) {
-        return settings.skinnedMeshes ? RaySurfaceKind::Deformed : RaySurfaceKind::None;
-    }
-
-    if (kind != RenderInstanceKind::StaticMesh) {
-        return RaySurfaceKind::None;
-    }
-
-    if (!scene.WorldOffsetActive(row) || settings.worldOffset == RayWorldOffsetMode::Undeformed) {
-        return RaySurfaceKind::Shared;
-    }
-
-    if (settings.worldOffset == RayWorldOffsetMode::Exclude) {
-        return RaySurfaceKind::None;
+// 정적 메시나 스플라인 메시 행의 켜진 WPO를 평가하는가다: 설정이 평가이고 어느 view에서든 가깝다.
+bool EvaluatesRayWorldOffset(const RenderScene& scene, uint32 row,
+                             Span<const RaySceneViewDesc> views,
+                             const RaySceneSettings& settings) noexcept {
+    if (!scene.WorldOffsetActive(row) || settings.worldOffset != RayWorldOffsetMode::Evaluate) {
+        return false;
     }
 
     const BoxSphereBounds<double>& bounds = scene.WorldBounds(row);
@@ -66,12 +58,82 @@ RaySurfaceKind RaySurfaceOf(const RenderScene& scene, uint32 row,
         close = close || (bounds.origin - view.origin).LengthSquared() <= math::Square(reach);
     }
 
-    return close ? RaySurfaceKind::Deformed : RaySurfaceKind::Shared;
+    return close;
+}
+
+// 셰이더가 읽는 곡선 값의 해시다. 0이 아니다.
+uint64 SplineStampOf(const RenderSplineMeshDesc& spline) noexcept {
+    shader::ShaderFloat4 values[SplineMeshFloat4Count];
+    PackSplineMesh(spline, values);
+    uint64 hash = 0;
+    for (const shader::ShaderFloat4& value : values) {
+        for (const float component : {value.x, value.y, value.z, value.w}) {
+            hash = HashCombine(hash, platform::BitCast<uint32>(component));
+        }
+    }
+
+    return hash != 0 ? hash : 1;
+}
+
+// 움직이는 표면의 모양이다(4.7·4.10절).
+RayDeformShape DeformShapeOf(const RenderScene& scene, uint32 row,
+                             Span<const RaySceneViewDesc> views,
+                             const RaySceneSettings& settings) noexcept {
+    RayDeformShape shape;
+    const RenderSplineMeshDesc* const spline = scene.SplineMesh(row);
+    if (spline != nullptr) {
+        shape.mirrored = IsSplineMeshStartMirrored(*spline);
+        if (!EvaluatesRayWorldOffset(scene, row, views, settings)) {
+            shape.worldOffset = false;
+            shape.stamp = SplineStampOf(*spline);
+        }
+    }
+
+    return shape;
+}
+
+} // namespace
+
+RaySurfaceKind RaySurfaceOf(const RenderScene& scene, uint32 row,
+                            Span<const RaySceneViewDesc> views,
+                            const RaySceneSettings& settings) noexcept {
+    // 광선 추적에서 뺀 것과, 지형을 대신 그리는 Polyte 메시다(4.11절).
+    constexpr uint32 Untraced = RenderInstanceNoRayTracing | RenderInstancePolyteOnly;
+    if ((scene.Flags(row) & Untraced) != 0) {
+        return RaySurfaceKind::None;
+    }
+
+    const RenderInstanceKind kind = scene.Kind(row);
+    if (kind == RenderInstanceKind::SkinnedMesh) {
+        return settings.skinnedMeshes ? RaySurfaceKind::Deformed : RaySurfaceKind::None;
+    }
+
+    if (kind == RenderInstanceKind::InstancedStaticMesh) {
+        // 묶음의 WPO는 평가하지 않는다(RYD201).
+        return settings.instancedMeshes ? RaySurfaceKind::Shared : RaySurfaceKind::None;
+    }
+
+    const bool spline = kind == RenderInstanceKind::SplineMesh;
+    if (!spline && kind != RenderInstanceKind::StaticMesh) {
+        return RaySurfaceKind::None;
+    }
+
+    if (spline && !settings.splineMeshes) {
+        return RaySurfaceKind::None;
+    }
+
+    if (scene.WorldOffsetActive(row) && settings.worldOffset == RayWorldOffsetMode::Exclude) {
+        return RaySurfaceKind::None;
+    }
+
+    return spline || EvaluatesRayWorldOffset(scene, row, views, settings) ? RaySurfaceKind::Deformed
+                                                                          : RaySurfaceKind::Shared;
 }
 
 RaySceneInstances::RaySceneInstances(Allocator& allocator) noexcept
     : rows_(allocator), views_(allocator), candidates_(allocator), records_(allocator),
-      opacityRefs_(allocator), hitRefs_(allocator), maskedRecords_(allocator), terrain_(allocator) {
+      opacityRefs_(allocator), hitRefs_(allocator), maskedRecords_(allocator),
+      pickedRows_(allocator), terrain_(allocator) {
 }
 
 Result<void> RaySceneInstances::Update(const RenderScene& scene, const GpuScene& gpuScene,
@@ -136,24 +198,24 @@ Result<void> RaySceneInstances::Update(const RenderScene& scene, const GpuScene&
                 continue;
             }
 
-            const uint32 gpuRow = gpuScene.GpuRowOf(row);
-            if (gpuRow == NoGpuSceneRow || gpuRow > graphics::MaxRayInstanceValue) {
-                continue;
-            }
-
-            if (IsRayInstanceCulled(culling, scene.WorldBounds(row), scene.DrawDistance(row))) {
-                ++out.culled;
-                continue;
-            }
-
             const RenderMeshId meshId = scene.Mesh(row);
             const RenderMesh* mesh = meshes.Find(meshId);
             if (mesh == nullptr) {
                 continue;
             }
 
-            auto slot =
-                RequestGeometry(scene, meshId, *mesh, geometries, surface, row, gpuRow, frame);
+            if (auto picked = PickRows(scene, gpuScene, *mesh, culling, row, out.culled); !picked) {
+                return picked;
+            }
+
+            if (pickedRows_.IsEmpty()) {
+                continue;
+            }
+
+            const uint32 gpuRow = pickedRows_[0];
+            const RayDeformShape shape = DeformShapeOf(scene, row, views, settings);
+            auto slot = RequestGeometry(scene, meshId, *mesh, geometries, surface, shape, row,
+                                        gpuRow, frame);
             if (!slot) {
                 return Result<void>::Failure(slot.Error());
             }
@@ -190,13 +252,15 @@ Result<void> RaySceneInstances::Update(const RenderScene& scene, const GpuScene&
                 }
             }
 
-            graphics::RayInstance instance;
-            instance.SetId(gpuRow, static_cast<uint8>(entry.traits.mask));
-            instance.SetHitGroup(entry.records.first, RayInstanceFlagsOf(entry.traits));
-            const RayInstanceCandidate candidate{slot.Value(), instance.idAndMask,
-                                                 instance.hitGroupOffsetAndFlags};
-            if (auto pushed = candidates_.TryPushBack(candidate); !pushed) {
-                return pushed;
+            for (const uint32 instanceRow : pickedRows_) {
+                graphics::RayInstance instance;
+                instance.SetId(instanceRow, static_cast<uint8>(entry.traits.mask));
+                instance.SetHitGroup(entry.records.first, RayInstanceFlagsOf(entry.traits));
+                const RayInstanceCandidate candidate{slot.Value(), instance.idAndMask,
+                                                     instance.hitGroupOffsetAndFlags};
+                if (auto pushed = candidates_.TryPushBack(candidate); !pushed) {
+                    return pushed;
+                }
             }
         }
 
@@ -212,11 +276,43 @@ Result<void> RaySceneInstances::Update(const RenderScene& scene, const GpuScene&
     return records_.BuildRanges();
 }
 
+// 이 view의 장면에 넣을 GPU Scene 행을 pickedRows_에 담는다. 묶음이 아니면 하나 이하다.
+Result<void> RaySceneInstances::PickRows(const RenderScene& scene, const GpuScene& gpuScene,
+                                         const RenderMesh& mesh, const RayCullingView& culling,
+                                         uint32 row, uint32& culled) noexcept {
+    pickedRows_.Clear();
+    const BoxSphereBounds<double>& bounds = scene.WorldBounds(row);
+    const RenderInstanceGroup* const group = scene.InstanceGroup(row);
+    if (group != nullptr) {
+        if (!IsWithinDrawDistance(bounds.origin - culling.origin, scene.DrawDistance(row),
+                                  culling.drawDistanceScale)) {
+            culled += group->LiveCount();
+            return Result<void>::Success();
+        }
+
+        return PickRayGroupRows(*group, mesh.bounds, scene.LocalToWorld(row), culling,
+                                gpuScene.GroupRowsOf(row), pickedRows_, culled);
+    }
+
+    const uint32 gpuRow = gpuScene.GpuRowOf(row);
+    if (gpuRow == NoGpuSceneRow || gpuRow > graphics::MaxRayInstanceValue) {
+        return Result<void>::Success();
+    }
+
+    if (IsRayInstanceCulled(culling, bounds, scene.DrawDistance(row))) {
+        ++culled;
+        return Result<void>::Success();
+    }
+
+    return pickedRows_.TryPushBack(gpuRow);
+}
+
 Result<uint32> RaySceneInstances::RequestGeometry(const RenderScene& scene, RenderMeshId meshId,
                                                   const RenderMesh& mesh,
                                                   RayGeometryCache& geometries,
-                                                  RaySurfaceKind surface, uint32 row, uint32 gpuRow,
-                                                  uint64 frame) noexcept {
+                                                  RaySurfaceKind surface,
+                                                  const RayDeformShape& shape, uint32 row,
+                                                  uint32 gpuRow, uint64 frame) noexcept {
     if (surface != RaySurfaceKind::Deformed) {
         return geometries.Request(meshId, mesh, frame);
     }
@@ -228,7 +324,7 @@ Result<uint32> RaySceneInstances::RequestGeometry(const RenderScene& scene, Rend
         entry.deformedGeneration = scene.Generation(row);
     }
 
-    return geometries.RequestDeformed(entry.deformed, meshId, mesh, row, gpuRow, frame);
+    return geometries.RequestDeformed(entry.deformed, meshId, mesh, row, gpuRow, frame, shape);
 }
 
 Result<void> RaySceneInstances::RefreshRow(const RenderScene& scene, const RenderMeshTable& meshes,
@@ -249,6 +345,8 @@ Result<void> RaySceneInstances::RefreshRow(const RenderScene& scene, const Rende
     if (entry.records.count == geometry.sectionCount && entry.generation == generation &&
         entry.flags == flags && entry.materialStamp == stamp &&
         entry.geometrySerial == geometry.serial && entry.pathTraced == pathTraced_) {
+        // 곡선은 구획 기록을 바꾸지 않고도 거울상이 될 수 있다.
+        entry.traits.mirrored = geometry.mirrored;
         return Result<void>::Success();
     }
 
@@ -287,6 +385,7 @@ Result<void> RaySceneInstances::RefreshRow(const RenderScene& scene, const Rende
         ++record;
     }
 
+    traits.mirrored = geometry.mirrored;
     entry.traits = traits;
     entry.sectionFlags = combined;
     entry.pathTraced = pathTraced_;
@@ -362,6 +461,8 @@ Result<void> RaySceneInstances::RequestHits(const RenderScene& scene,
         key.scene = scene.Id();
         key.row = row;
     }
+
+    key.splineMesh = scene.Kind(row) == RenderInstanceKind::SplineMesh;
 
     for (uint32 index = 0; index < entry.records.count; ++index) {
         const uint32 record = entry.records.first + index;

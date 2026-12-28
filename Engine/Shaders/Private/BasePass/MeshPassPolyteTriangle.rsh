@@ -13,13 +13,13 @@ struct MeshPassPolyteAttributes {
 };
 
 // tangent를 담지 않은 cluster는 세 정점에서 tangent를 구한다. 그래서 한 정점만 필요해도 셋을 모두 읽는다. 스킨 메시는 뼈로
-// 옮긴 값이다(8.7절). tangent도 옮긴 위치에서 구한다. row는 GPU Scene 행이다.
-MeshPassPolyteAttributes LoadMeshPassPolyteAttributes(uint row, uint place, PolyteCluster cluster,
+// 옮긴 값이다(8.7절). tangent도 옮긴 위치에서 구한다. 스플라인 메시는 정점 입력이 휜다(StaticMeshVertexFetch.rsh).
+MeshPassPolyteAttributes LoadMeshPassPolyteAttributes(PolyteDrawCluster draw, PolyteCluster cluster,
                                                       uint triangleIndex) {
-    const PolyteAttributeLayout attributes = LoadPolyteAttributeLayout(polytePages, place);
+    const PolyteAttributeLayout attributes = LoadPolyteAttributeLayout(polytePages, draw.place);
     const uint3 corners = LoadPolyteTriangle(polytePages, cluster, triangleIndex);
     const PolyteSkinPose pose =
-        LoadPolyteSkinPose(sceneResources_instanceData, sceneResources_skinData, row, cluster);
+        LoadPolyteSkinPose(sceneResources_instanceData, sceneResources_skinData, draw.row, cluster);
     float3 positions[3];
     float3 previousPositions[3];
     float2 uvs[3];
@@ -51,6 +51,9 @@ MeshPassPolyteAttributes LoadMeshPassPolyteAttributes(uint row, uint place, Poly
         MakePolyteTangents(positions, uvs, frames);
     }
 
+#if STATIC_MESH_LIGHTMAP_TEXCOORD
+    const uint lightmapChannel = GpuSceneLightmapTexCoordIndex(draw.row);
+#endif
     MeshPassPolyteAttributes result;
     [unroll]
     for (corner = 0u; corner < 3u; ++corner) {
@@ -75,8 +78,27 @@ MeshPassPolyteAttributes LoadMeshPassPolyteAttributes(uint row, uint place, Poly
         input.texCoords3 = float4(LoadPolyteUv(polytePages, attributes, corners[corner], 6u),
                                   LoadPolyteUv(polytePages, attributes, corners[corner], 7u));
 #endif
+#if STATIC_MESH_LIGHTMAP_TEXCOORD
+        // 정적 메시는 채널이 든 쌍에서 홀짝으로 고른다(GetVertexInputLightmapMeshUv). 어느 쪽을 골라도 같은 값이다.
+        input.lightmapTexCoordPair =
+            LoadPolyteUv(polytePages, attributes, corners[corner], lightmapChannel).xyxy;
+#endif
         result.corners[corner] = input;
     }
 
     return result;
 }
+
+#if MATERIAL_USES_DISPLACEMENT
+// 변위가 미는 쪽인 정점 법선(local)이다. 래스터와 셰이딩이 같은 값을 써야 밀린 자리가 맞는다. 스플라인 메시는 위치처럼
+// 곡선을 따라 휜 법선이다.
+float3 MeshPassPolyteLocalNormal(VertexInputAttributes input, GpuSceneInstance instance) {
+    float3 normal = input.normal.xyz;
+    if (StaticMeshBends(instance)) {
+        const SplineMeshValues spline = LoadSplineMesh(instance, false);
+        normal = SplineMeshDeformDirection(spline, SplineMeshSliceAtPosition(spline, input.position), normal);
+    }
+
+    return normal;
+}
+#endif

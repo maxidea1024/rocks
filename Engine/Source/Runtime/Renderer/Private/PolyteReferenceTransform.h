@@ -1,10 +1,15 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Containers/Span.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Math/Vector3.h>
+#include <Core/Result.h>
 #include <Renderer/PolyteCullView.h>
+#include <Renderer/SplineMeshReference.h>
 #include <ShaderCore/ShaderParameterTypes.h>
 #include <Shared/GpuSceneLayout.h>
+#include <Shared/SplineMeshLayout.h>
 
 // Polyte CPU 기준들이 함께 쓰는 배정밀도 변환이다(셰이더는 GpuSceneRead.rsh·PolyteRaster.rsh).
 namespace rocks::render::polyte_reference {
@@ -37,6 +42,25 @@ inline Transform LoadTransform(const shader::ShaderFloat4* entry) noexcept {
     }
 
     return transform;
+}
+
+// 행이 휘는 메시면 그 값이고, 아니면 휘지 않는 값이다(PolyteDeform.rsh LoadPolyteDeform). 값이
+// 범위를 벗어나면 CorruptData다.
+inline Result<SplineMeshReference>
+LoadBend(const shader::ShaderFloat4* entry,
+         Span<const shader::ShaderFloat4> instanceCustomData) noexcept {
+    using Out = Result<SplineMeshReference>;
+    const uint32 link = static_cast<uint32>(math::Max(-entry[GpuSceneBoundsExtentFloat4].w, 0.0f));
+    if (link == 0) {
+        return Out::Success(SplineMeshReference());
+    }
+
+    const usize first = usize{link} - 1;
+    if (first + SplineMeshElementCount > instanceCustomData.Size()) {
+        return Out::Failure(ErrorCode::CorruptData);
+    }
+
+    return Out::Success(SplineMeshReference(instanceCustomData.Data() + first));
 }
 
 // 카메라에 상대적인 world 위치다.

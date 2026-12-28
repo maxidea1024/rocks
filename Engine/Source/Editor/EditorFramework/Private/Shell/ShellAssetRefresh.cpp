@@ -45,6 +45,17 @@ void ShellAssetRefresh::Start() noexcept {
     }
 }
 
+void ShellAssetRefresh::Update() noexcept {
+    if (subscription_ != 0 && index_.Revision() != seenRevision_) {
+        OnIndexChanged();
+    }
+}
+
+bool ShellAssetRefresh::IsPending() const noexcept {
+    return subscription_ != 0 &&
+           (index_.Revision() != seenRevision_ || compareFailed_ || !changed_.IsEmpty());
+}
+
 bool ShellAssetRefresh::HasSent(AssetId id, const PackageFingerprint& fingerprint) const noexcept {
     for (const AssetId& waiting : changed_) {
         if (waiting == id) {
@@ -57,6 +68,8 @@ bool ShellAssetRefresh::HasSent(AssetId id, const PackageFingerprint& fingerprin
 }
 
 Result<void> ShellAssetRefresh::Compare() noexcept {
+    seenRevision_ = index_.Revision();
+    compareFailed_ = true;
     for (usize at = 0; at < index_.Count(); ++at) {
         const AssetIndexEntry& entry = index_.At(at);
         // 같은 id의 파일이 둘이면 어느 쪽인지 정할 수 없다(원천도 거부한다).
@@ -78,6 +91,7 @@ Result<void> ShellAssetRefresh::Compare() noexcept {
         }
     }
 
+    compareFailed_ = false;
     return Result<void>::Success();
 }
 

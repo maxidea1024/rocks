@@ -8,25 +8,27 @@
 
 namespace rocks::navigation {
 
-namespace {
-
-// 고정 형상에서 한 요소의 삼각형을 geometry 뒤에 더한다.
-Result<void> AppendFrozenTriangles(const NavGeometry& source, const NavFrozenRange& range,
-                                   NavGeometry& geometry) noexcept {
+Result<void> AppendFrozenSurface(const NavGeometry& source, const NavFrozenRange& range,
+                                 NavGeometry& geometry) noexcept {
     const Array<Vec3d>& vertices = source.vertices;
     const Array<uint32>& indices = source.indices;
     for (usize i = range.firstIndex; i + 2 < range.indexEnd; i += 3) {
-        if (Result<void> added = geometry.AddTriangle(
-                vertices[indices[i]], vertices[indices[i + 1]], vertices[indices[i + 2]]);
+        if (Result<void> added =
+                geometry.AddTriangle(vertices[indices[i]], vertices[indices[i + 1]],
+                                     vertices[indices[i + 2]], source.FillsUnderneath(i / 3));
             !added) {
             return added;
         }
     }
 
+    for (usize i = range.firstHeightfield; i < range.heightfieldEnd; ++i) {
+        if (!geometry.heightfields.TryPushBack(source.heightfields[i])) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
     return Result<void>::Success();
 }
-
-} // namespace
 
 Result<void> CollectElementsInBox(World& world, const PhysicsSettings& physics,
                                   const NavAreaTable& areas, const NavDynamicState& state,
@@ -60,7 +62,7 @@ Result<void> CollectElementsInBox(World& world, const PhysicsSettings& physics,
                                        geometry, &warnings);
         } else if (const NavFrozenRange* frozen = state.frozenRanges.Find(handle);
                    frozen != nullptr) {
-            added = AppendFrozenTriangles(state.frozenGeometry, *frozen, geometry);
+            added = AppendFrozenSurface(state.frozenGeometry, *frozen, geometry);
         }
 
         if (!added) {

@@ -119,6 +119,7 @@ struct MaterialShaderTraitsFixed {
     bool usesMotionVectorOffset = false;
     bool frontLayerTranslucency = false;
     bool composesTransmittance = false;
+    bool usesTerrainGrass = false;
     bool usesDisplacement = false;
     bool castsRayTracedShadow = true;
 };

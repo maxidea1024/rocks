@@ -52,7 +52,9 @@ graphics::PipelineBindingNames PolyteCullNames() noexcept {
     names.bufferViews[4] = PolyteHierarchyName;
     names.bufferViews[5] = PolyteMeshesName;
     names.bufferViews[6] = PolyteLeavesName;
-    names.bufferViews[7] = PolyteSkinName;
+    names.bufferViews[7] = PolyteInstanceGroupsName;
+    names.bufferViews[8] = PolyteInstanceCustomDataName;
+    names.bufferViews[9] = PolyteSkinName;
     names.writableBuffers[0] = PolyteStateName;
     names.writableBuffers[1] = PolyteNodesName;
     names.writableBuffers[2] = PolyteClustersName;
@@ -180,11 +182,13 @@ Result<PolyteCullOutput> PolyteCullGpu::AddMain(const SceneGpuFrame& frame,
         return Out::Success(PolyteCullOutput{});
     }
 
-    if (!IsOpen() || !AreCandidatesValid(inputs)) {
+    if (!IsOpen() || inputs.instanceGroups.IsNull() || inputs.instanceCustomData.IsNull() ||
+        !AreCandidatesValid(inputs)) {
         Log::Error(LogRenderer,
                    "Polyte culling cannot run: {Views} views, {Candidates} instances, shaders open "
-                   "{Open}",
-                   inputs.views.Size(), inputs.candidates.Size(), IsOpen());
+                   "{Open}, instance group values {Groups}, custom data {Custom}",
+                   inputs.views.Size(), inputs.candidates.Size(), IsOpen(),
+                   !inputs.instanceGroups.IsNull(), !inputs.instanceCustomData.IsNull());
         return Out::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -204,6 +208,7 @@ Result<PolyteCullOutput> PolyteCullGpu::AddMain(const SceneGpuFrame& frame,
     output.visible = lists_.visible;
     output.scene = lists_.scene;
     output.skin = lists_.skin;
+    output.instanceCustomData = lists_.instanceCustomData;
     output.views = lists_.views;
     output.capacity = lists_.capacity;
     output.needsPost = lists_.needsPost;
@@ -296,6 +301,8 @@ Result<void> PolyteCullGpu::CreateLists(const SceneGpuFrame& frame, const Polyte
     }
 
     lists_.scene = inputs.scene;
+    lists_.instanceGroups = inputs.instanceGroups;
+    lists_.instanceCustomData = inputs.instanceCustomData;
     lists_.candidates = candidates.Value();
     lists_.views = views.Value();
     lists_.meshes = inputs.meshes;
@@ -329,6 +336,8 @@ Result<void> PolyteCullGpu::AddPhase(const SceneGpuFrame& frame, uint32 phase,
     parameters->polyteHierarchy.view = lists_.meshes->hierarchy;
     parameters->polyteMeshes.view = lists_.meshes->meshes;
     parameters->polyteLeaves.view = lists_.meshes->leaves;
+    parameters->polyteInstanceGroups.view = lists_.instanceGroups;
+    parameters->polyteInstanceCustomData.view = lists_.instanceCustomData;
     parameters->polyteHzb.view = hzb;
     parameters->polytePageRequests.view = lists_.meshes->requests.view;
     parameters->polyteState.view = views.Write(lists_.state);

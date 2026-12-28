@@ -2,6 +2,8 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
+#include <RenderData/SceneChangeList.h>
+#include <Renderer/GpuScene.h>
 #include <Renderer/PolytePageStreaming.h>
 #include <Renderer/RenderMaterialTable.h>
 #include <Renderer/RenderMeshTable.h>
@@ -16,7 +18,7 @@ namespace polyte_section_table_file {
 
 // 이 행이 가져야 할 줄 수다. 지금 대체 메시로 그리는 행도 줄을 가져서 자리가 바뀌지 않는다.
 uint32 WantedCount(const RenderScene& scene, uint32 row, const RenderMeshTable& meshes) noexcept {
-    if (!scene.IsRowAlive(row) || scene.Kind(row) == RenderInstanceKind::Particles) {
+    if (!scene.IsRowAlive(row) || !IsPolyteKind(scene.Kind(row))) {
         return 0;
     }
 
@@ -237,7 +239,7 @@ Result<void> PolyteSectionTable::WriteStates(const RenderScene& scene,
                 }
             }
 
-            const PolyteShadingKey key{item.material, drawState};
+            const PolyteShadingKey key{item.material, drawState, item.lightmapAtlas};
             if (auto assigned = AssignBin(row.first + shaded, &key, row); !assigned) {
                 return assigned;
             }

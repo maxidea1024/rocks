@@ -40,10 +40,18 @@ enum class ExchangeSettingKind : uint8 {
     // UE FPerPlatformFloat `{Default, PerPlatform}` → `{defaultValue}`(PerPlatform이 비지 않으면
     // UnsupportedSetting 경고).
     PerPlatformFloat,
+    // UE FPerQualityLevelFloat·Int `{Default, PerQuality: [{key, value}]}` → `{defaultValue,
+    // levels:
+    // [{quality, value}]}`(지형 TerrainPerQualityFloat). Rocks에 없는 수준(0–4 밖)은
+    // UnsupportedSetting 경고 뒤 버린다.
+    PerQualityFloat,
     // 객체 참조 `{objectPath}`·null → resolver 텍스트(objectPath) 또는 null(references에 없음).
     Reference,
     // 객체 참조 배열 → resolver 텍스트 배열(references에 없는 원소·null 원소는 뺀다).
     ReferenceArray,
+    // 객체 참조 배열이고 번호에 뜻이 있다(재질 칸): references에 없는 원소와 null 원소도 null로
+    // 남긴다.
+    ReferenceSlots,
     // 값 struct — members 표로 재귀한다.
     Struct,
     // 값 struct 배열 — 원소마다 members 표로 재귀한다.
@@ -118,11 +126,12 @@ struct ExchangeSettingInput {
 // 행은 최상위 키 뒤 묶음 객체 안에 쓴다.
 //
 // 오류: settings가 객체가 아님·행 종류와 맞지 않는 값(Guid가 int32 넷 객체가 아님, 참조가 null도
-// objectPath 객체도 아님, 배열·객체 종류 불일치, PerPlatformFloat의 Default가 없음, Flatten 값이
-// 객체가 아님 — 덤프 내용) CorruptData, 행 표의 결함(Unsupported 기본값 텍스트가 JSON이 아님,
-// 최상위 행의 group이 groups 수보다 큼, 멤버 표 행의 group이 0이 아님, Flatten 멤버가 Same·Enum·
-// EnumMap이 아니거나 group이 있음) InvalidArgument, writer 오류(중복 키·깊이 등 — writer는 실패
-// 상태), 할당 실패. 실패하면 writer·warnings 결과를 버린다.
+// objectPath 객체도 아님, 배열·객체 종류 불일치, PerPlatformFloat·PerQualityFloat의 Default가
+// 없거나 항목 모양이 다름, Flatten 값이 객체가 아님 — 덤프 내용) CorruptData, 행 표의
+// 결함(Unsupported 기본값 텍스트가 JSON이 아님, 최상위 행의 group이 groups 수보다 큼, 멤버 표 행의
+// group이 0이 아님, Flatten 멤버가 Same·Enum· EnumMap이 아니거나 group이 있음) InvalidArgument,
+// writer 오류(중복 키·깊이 등 — writer는 실패 상태), 할당 실패. 실패하면 writer·warnings 결과를
+// 버린다.
 ROCKS_UNREALEXCHANGE_API Result<void>
 TranslateExchangeSettings(const ExchangeSettingInput& input, JsonWriter& writer,
                           Array<ExchangeSettingWarning>& warnings) noexcept;

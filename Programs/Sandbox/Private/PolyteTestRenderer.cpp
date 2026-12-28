@@ -4,6 +4,7 @@
 #include "SandboxShaders.h"
 #include <Platform/Memory.h>
 #include <RenderGraph/GraphPassAccesses.h>
+#include <Renderer/InstanceCullingGpu.h>
 #include <Renderer/PolytePageStreaming.h>
 #include <Renderer/RenderView.h>
 #include <Shared/GpuSceneLayout.h>
@@ -115,6 +116,12 @@ bool AppendPolyteInstance(Array<ShaderFloat4>& scene, const Mat4d& linear, const
     entry[render::GpuSceneWorldOffsetFloat4] =
         ShaderFloat4{worldPad, 0.0f, static_cast<float>(meshRow), 0.0f};
     return true;
+}
+
+Result<render::GraphBufferView> UploadNoInstanceValues(render::RenderGraph& graph) noexcept {
+    const ShaderFloat4 zero{0.0f, 0.0f, 0.0f, 0.0f};
+    return render::UploadFloat4Buffer(graph, Span<const ShaderFloat4>(&zero, 1),
+                                      "PolyteTestNoValues");
 }
 
 Result<render::GraphTextureView> MakePolyteTestHzb(render::RenderGraph& graph,

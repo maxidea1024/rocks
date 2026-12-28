@@ -44,6 +44,8 @@ public:
     bool Finish(const screen::ScreenRenderer& renderer) noexcept override;
 
 private:
+    // 그림이 있는 두 붓을 facts_에 적는다.
+    rocks::Result<void> MakeImageBrushes() noexcept;
     rocks::Result<void> SpawnTerrain(rocks::World& world) noexcept;
     // component 안쪽에 칠 layer를 칠한다. 섞는 비율은 component마다 다르다.
     rocks::Result<void> PaintLayers(rocks::World& world) noexcept;

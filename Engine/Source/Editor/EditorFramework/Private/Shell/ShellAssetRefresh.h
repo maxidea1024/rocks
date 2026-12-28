@@ -50,6 +50,13 @@ public:
     // 저장해도 viewport가 바뀌지 않는다). 두 번째 호출은 무동작이다.
     void Start() noexcept;
 
+    // 색인이 마지막으로 본 뒤로 바뀌었으면 이벤트를 기다리지 않고 지금 알린다(프레임 밖에서 장면을
+    // 진행할 때 — 55.3.1절). Start 전에는 무동작이다.
+    void Update() noexcept;
+
+    // 바뀌었는데 아직 알리지 못한 것이 있는가다.
+    bool IsPending() const noexcept;
+
     // 파일이 fingerprint인 id가 viewport가 아는 판인가다. 색인이 아직 그 파일을 보지 않았거나
     // 알리기에 실패했으면 거짓이다(다음 바뀜에 다시 알린다). 시작하지 않았으면 언제나 거짓이다.
     bool HasSent(AssetId id, const PackageFingerprint& fingerprint) const noexcept;
@@ -73,6 +80,10 @@ private:
     // 아직 알리지 못한 바뀐 id다(알리기에 실패하면 다음 revision에 다시 알린다).
     Array<AssetId> changed_;
     uint64 subscription_ = 0;
+    // 마지막으로 비교한 색인 revision이다.
+    uint64 seenRevision_ = 0;
+    // 마지막 비교를 끝내지 못했다(할당 실패).
+    bool compareFailed_ = false;
 };
 
 } // namespace rocks::editor

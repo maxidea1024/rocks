@@ -6,6 +6,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Platform/Memory.h>
 #include <Terrain/EditLayers/TerrainEditLayer.generated.h>
+#include <Terrain/EditLayers/TerrainPatchLayer.h>
 #include <Terrain/EditLayers/TerrainProceduralLayer.h>
 #include <Terrain/EditLayers/TerrainSplineLayer.h>
 #include <Terrain/EditLayers/TerrainStandardLayer.h>
@@ -108,6 +109,22 @@ TEST(Terrain_EditLayerStandardCapabilitiesMatchUe) {
     CHECK(HasCapabilities(layer, Capabilities{true, true, true, true, true, true}));
     CHECK(layer.DefaultName() == "Layer");
     CHECK(layer.HeightBlendMode() == TerrainHeightBlendMode::Additive);
+    CHECK(layer.SupportsAlphaForTargetType(TerrainToolTargetType::Heightmap));
+    CHECK(layer.SupportsAlphaForTargetType(TerrainToolTargetType::Weightmap));
+    CHECK(!layer.SupportsAlphaForTargetType(TerrainToolTargetType::Visibility));
+}
+
+// 패치 layer: 대상 셋 모두와 여럿만 참, 데이터를 저장하지 않음, AlphaBlend, 높이·weight alpha 지원.
+TEST(Terrain_EditLayerPatchCapabilitiesMatchUe) {
+    SystemAllocator allocator;
+    TerrainPatchLayer layer(allocator);
+    for (TerrainToolTargetType type : AllTargetTypes) {
+        CHECK(layer.SupportsTargetType(type));
+    }
+
+    CHECK(HasCapabilities(layer, Capabilities{false, false, true, false, false, false}));
+    CHECK(layer.DefaultName() == "Patches");
+    CHECK(layer.HeightBlendMode() == TerrainHeightBlendMode::AlphaBlend);
     CHECK(layer.SupportsAlphaForTargetType(TerrainToolTargetType::Heightmap));
     CHECK(layer.SupportsAlphaForTargetType(TerrainToolTargetType::Weightmap));
     CHECK(!layer.SupportsAlphaForTargetType(TerrainToolTargetType::Visibility));

@@ -7,6 +7,7 @@
 #include <Core/Result.h>
 #include <Renderer/InstanceBatches.h>
 #include <Renderer/PolyteShadingBinTable.h>
+#include <Renderer/SceneInstance.h>
 
 namespace rocks::render {
 
@@ -32,8 +33,8 @@ struct RadiaCaptureTerrain {
 
 // 한 인스턴스나 지형 component의 카드들을 찍는 그리기 묶음이다.
 struct RadiaCaptureRow {
-    // 장면 행이다. terrain이면 RenderTerrainTable의 행이다.
-    uint32 sceneRow = 0;
+    // 카드를 놓은 인스턴스다. terrain이면 row는 RenderTerrainTable의 행이고 slot은 0이다.
+    SceneInstance instance;
     bool terrain = false;
     // RadiaCaptureDraws::captures와 batches의 구간이다.
     uint32 firstCapture = 0;

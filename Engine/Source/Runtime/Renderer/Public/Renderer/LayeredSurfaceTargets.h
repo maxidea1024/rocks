@@ -33,6 +33,11 @@ inline constexpr graphics::PixelFormat LayeredSurfaceFormat = graphics::PixelFor
 // base pass 색 타깃 수다: 장면 색, 단어 0–2, 최상층 데이터.
 inline constexpr uint32 LayeredBasePassTargets = 5;
 
+// 정적 그림자 채널 넷(배열의 마지막 장)을 쓰는 색 타깃과, 그것까지 붙인 view의 색 타깃 수다.
+// GBuffer 저장의 E와 같은 번호다(Docs/Design/Renderer 30.7.6절).
+inline constexpr uint32 LayeredStaticShadowTarget = 5;
+inline constexpr uint32 LayeredBasePassTargetsWithStaticShadow = 6;
+
 // shading model 비트 집합의 머티리얼이 쓰는 화소당 최대 단어 수다(전용 배치 — Cloth 4, 그 밖 3).
 ROCKS_RENDERER_API uint32 LayeredSurfaceWords(uint32 shadingModels) noexcept;
 
@@ -58,25 +63,32 @@ ROCKS_RENDERER_API LayeredMaterialUse GetLayeredMaterialUse(
     uint32 shadingModels, const material::MaterialSurfaceLayout& surface) noexcept;
 
 // 화소당 단어 수에 맞는 배열 텍스처의 장 수다: 단어 0–2, 산란 데이터 두 장, 넷째 단어부터 한
-// 장씩이다.
-ROCKS_RENDERER_API uint32 LayeredSurfaceSlices(uint32 words) noexcept;
+// 장씩이고, staticShadow면 정적 그림자 채널의 장이 끝에 하나 더 있다.
+ROCKS_RENDERER_API uint32 LayeredSurfaceSlices(uint32 words, bool staticShadow) noexcept;
 
-// 다층 저장 base pass 파이프라인의 색 타깃(수·형식)을 채운다. 다른 칸은 바꾸지 않는다.
-ROCKS_RENDERER_API void SetLayeredBasePassColorTargets(graphics::PipelineDesc& state) noexcept;
+// 다층 저장 base pass 파이프라인의 색 타깃(수·형식·쓰기 mask)을 채운다. 다른 칸은 바꾸지 않는다.
+// staticShadowAttached는 이 view에 정적 그림자 장이 있는가, staticShadowWritten은 이 파이프라인의
+// PS가 그 장을 쓰는가다(쓰지 않으면 쓰기 mask를 끈다).
+ROCKS_RENDERER_API void SetLayeredBasePassColorTargets(graphics::PipelineDesc& state,
+                                                       bool staticShadowAttached,
+                                                       bool staticShadowWritten) noexcept;
 
 // view 하나의 화소 데이터 텍스처다. surface는 R32Uint 배열(장 배치는
-// Shared/LayeredSurfaceLayout.h), topLayer는 R32Uint 한 장, storage는 장 3부터 끝까지의 쓰기
-// view다.
+// Shared/LayeredSurfaceLayout.h), topLayer는 R32Uint 한 장, storage는 장 3부터 마지막
+// 단어까지의 쓰기 view다. staticShadowSlice는 정적 그림자 채널의 장이고, 없으면 0이다.
 struct LayeredSurfaceTargets {
     GraphTexture surface;
     GraphTexture topLayer;
     GraphTextureView storage;
     uint32 sliceCount = 0;
+    uint32 staticShadowSlice = 0;
 };
 
 // 화소 데이터 텍스처를 만든다. extent는 장면 텍스처 크기, words는 그 view 머티리얼의 화소당 최대
-// 단어 수(LayeredSurfaceWords)다. 실패: 빈 크기 InvalidArgument, 그래프 자원 오류.
+// 단어 수(LayeredSurfaceWords), staticShadow는 정적 그림자 채널의 장을 둘지다. 실패: 빈 크기
+// InvalidArgument, 그래프 자원 오류.
 ROCKS_RENDERER_API Result<LayeredSurfaceTargets>
-CreateLayeredSurfaceTargets(RenderGraph& graph, IntVec2 extent, uint32 words) noexcept;
+CreateLayeredSurfaceTargets(RenderGraph& graph, IntVec2 extent, uint32 words,
+                            bool staticShadow) noexcept;
 
 } // namespace rocks::render
