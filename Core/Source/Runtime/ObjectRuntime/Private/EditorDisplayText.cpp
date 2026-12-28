@@ -136,6 +136,9 @@ Result<void> AssignDisplayText(StringView text, Out& out) noexcept {
     return Result<void>::Success();
 }
 
+// 이 값부터는 여러 byte UTF-8 글자의 조각이다.
+constexpr uint8 NameAsciiLimit = 0x80;
+
 // DefaultDisplayName의 본문이다(out은 String 또는 StringBuilder).
 template <typename Out>
 Result<void> BuildDefaultDisplayName(StringView toolName, Out& out) noexcept {
@@ -156,6 +159,27 @@ Result<void> BuildDefaultDisplayName(StringView toolName, Out& out) noexcept {
     const usize count = toolName.ByteCount();
     for (usize index = 0; index < count; ++index) {
         char character = chars[index];
+        // ASCII 밖의 글자는 대소문자·숫자가 아니라 그대로다. 이어진 byte를 통째로 붙인다(하나씩
+        // 붙이면 잘못된 UTF-8로 거절된다).
+        usize plain = index;
+        while (plain < count && static_cast<uint8>(chars[plain]) >= NameAsciiLimit) {
+            ++plain;
+        }
+
+        if (plain != index) {
+            if (auto added = out.TryAppend(StringView(chars + index, plain - index)); !added) {
+                out.Clear();
+                return added;
+            }
+
+            wasSpace = false;
+            wasOpenParen = false;
+            wasNumber = false;
+            wasMinusSign = false;
+            index = plain - 1;
+            continue;
+        }
+
         const bool lower = IsNameLower(character);
         const bool upper = IsNameUpper(character);
         const bool digit = IsNameDigit(character);

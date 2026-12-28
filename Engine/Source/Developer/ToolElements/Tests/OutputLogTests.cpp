@@ -139,6 +139,17 @@ TEST(ToolElements_OutputLogSplitsLinesLikeUnreal) {
     CHECK(bench.log->VisibleLineText(4) == "[Render] a    b");
 }
 
+// 여러 byte 글자가 든 줄도 그대로 보인다(탭 앞뒤·줄 처음과 끝·분류 이름).
+TEST(ToolElements_OutputLogShowsNonAsciiText) {
+    OutputLogBench bench;
+    REQUIRE(bench.Make());
+    REQUIRE(bench.Write(LogLevel::Info, "Asset", "C:/\uC791\uC5C5/\uB9F5.umap"));
+    REQUIRE(bench.Write(LogLevel::Info, "\uAC8C\uC784", "\uD55C\t\uAE00\t"));
+    REQUIRE(bench.log->VisibleLineCount() == 2);
+    CHECK(bench.log->VisibleLineText(0) == "[Asset] C:/\uC791\uC5C5/\uB9F5.umap");
+    CHECK(bench.log->VisibleLineText(1) == "[\uAC8C\uC784] \uD55C    \uAE00    ");
+}
+
 // 행 색은 수준별이다(경고 Warning·오류 Error·그 밖 글자색 — UE "Log.Warning"·"Log.Error").
 TEST(ToolElements_OutputLogColorsRowsByLevel) {
     OutputLogBench bench;
