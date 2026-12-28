@@ -736,6 +736,68 @@ TEST(ShellUnsavedEdits_HeldPreviewCanStop) {
     CHECK(rig.host.useCalls == 2);
 }
 
+// 따라가기를 끈 창은 고친 것을 검사한 뒤 스스로 미리보기를 맞춘다. 맞출 수 없으면 거짓이고, 다시
+// 물으면 맞춘다.
+TEST(ShellUnsavedEdits_UpdatesTheHeldPreviewOnRequest) {
+    EditsScene rig;
+    REQUIRE(rig.Prepare());
+    ShellUnsavedEdits edits(rig.env.allocator, rig.Packages(), platform::PhysicalFileSystem(),
+                            rig.SavedDirectory(), rig.host);
+    edits.Start();
+    const AssetId hero = FixedId(HeroEditId);
+    const auto updated = [&edits, hero]() noexcept {
+        auto result = edits.UpdatePreview(hero);
+        return result && result.Value();
+    };
+    const auto waits = [&edits, hero]() noexcept {
+        auto result = edits.UpdatePreview(hero);
+        return result && !result.Value();
+    };
+    CHECK(edits.UpdatePreview(hero).Error() == ErrorCode::NotFound);
+    REQUIRE(edits.Hold(hero, FixedId(PreviewEditId), false));
+    CHECK(rig.host.previewCalls == 1 && updated() && rig.host.previewCalls == 1);
+
+    REQUIRE(rig.Edit(HeroEditId, 5));
+    edits.Tick();
+    CHECK(rig.host.previewCalls == 1);
+    CHECK(updated() && rig.host.previewCalls == 2);
+    CHECK(updated() && rig.host.previewCalls == 2);
+    edits.Tick();
+    // 레벨에는 보이지 않는다.
+    CHECK(rig.host.previewCalls == 2 && rig.host.useCalls == 0 && edits.HasUnapplied(hero));
+
+    // 고치는 도중이나 앞의 모습이 나오는 중에는 기다린다. 청한 것을 기억하지 않는다.
+    REQUIRE(rig.Edit(HeroEditId, 6));
+    rig.host.isEditing = true;
+    CHECK(waits());
+    rig.host.isEditing = false;
+    rig.host.isUpdating = true;
+    CHECK(waits());
+    rig.host.isUpdating = false;
+    edits.Tick();
+    CHECK(rig.host.previewCalls == 2);
+    CHECK(updated() && rig.host.previewCalls == 3);
+
+    // 쓰지 못했으면 다시 부를 때 다시 쓴다.
+    REQUIRE(rig.Edit(HeroEditId, 7));
+    rig.host.previewError = ErrorCode::IoError;
+    CHECK(edits.UpdatePreview(hero).Error() == ErrorCode::IoError);
+    rig.host.previewError = ErrorCode::None;
+    CHECK(updated());
+
+    // 적용만 하면 미리보기는 그대로다.
+    REQUIRE(rig.Edit(HeroEditId, 8));
+    const uint32 previewCalls = rig.host.previewCalls;
+    REQUIRE(edits.ShowApplied(hero, editor::ApplyPreview::Keep));
+    edits.Tick();
+    CHECK(!edits.HasUnapplied(hero) && rig.host.useCalls == 1);
+    CHECK(rig.host.previewCalls == previewCalls);
+    CHECK(updated() && rig.host.previewCalls == previewCalls + 1);
+
+    REQUIRE(rig.Packages().MarkWriteProtected(hero));
+    CHECK(edits.UpdatePreview(hero).Error() == ErrorCode::DependencyFailed);
+}
+
 // 저장할 때 맞추는 일이 세대를 올려도 적용하지 않은 변경으로 보지 않는다. 적용한 상태로 되돌렸다고
 // 적으면 레벨을 다시 쓰지 않는다. 쓰지 못한 적용은 적용한 상태를 바꾸지 않는다.
 TEST(ShellUnsavedEdits_HeldKeepsAppliedState) {

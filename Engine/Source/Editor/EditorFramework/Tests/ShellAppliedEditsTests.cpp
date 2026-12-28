@@ -69,6 +69,57 @@ TEST(ShellAppliedEdits_ApplyMovesTheAppliedState) {
     CHECK(scene.rig.host.useCalls == 1);
 }
 
+// 미리보기를 두고 적용만 할 수 있다. 되돌릴 자리는 적용한 값이다.
+TEST(ShellAppliedEdits_AppliesWithoutTouchingThePreview) {
+    AppliedScene scene;
+    REQUIRE(scene.Prepare());
+    const int32 saved = scene.Hero()->level;
+    auto held = scene.applied->Hold(FixedId(HeroEditId), FixedId(PreviewEditId), false);
+    REQUIRE(held);
+    AppliedEditsHold hold = Move(held.Value());
+    REQUIRE(scene.SetLevel(saved + 1));
+    const uint32 shown = scene.rig.host.previewCalls;
+    REQUIRE(hold.Apply(editor::ApplyPreview::Keep));
+    CHECK(scene.rig.host.useCalls == 1 && scene.rig.host.previewCalls == shown);
+    CHECK(!hold.HasUnapplied());
+    auto updated = hold.UpdatePreview();
+    CHECK(updated && updated.Value() && scene.rig.host.previewCalls == shown + 1);
+    REQUIRE(scene.SetLevel(saved + 2));
+    REQUIRE(hold.Revert(DiscardTitle));
+    CHECK(scene.Hero()->level == saved + 1);
+    hold.Reset();
+    CHECK(hold.UpdatePreview().Error() == ErrorCode::NotReady);
+}
+
+// 다른 창은 StampApplied를 견주어 적용하거나 저장한 때를 안다. 고치기만 해서는 바뀌지 않는다.
+TEST(ShellAppliedEdits_StampChangesWhenApplied) {
+    AppliedScene scene;
+    REQUIRE(scene.Prepare());
+    const AssetId hero = FixedId(HeroEditId);
+    const int32 saved = scene.Hero()->level;
+    auto held = scene.applied->Hold(hero, FixedId(PreviewEditId), false);
+    REQUIRE(held);
+    EditorPackageStamp seen = scene.applied->StampApplied(hero);
+    const auto changed = [&scene, &seen, hero]() noexcept {
+        const EditorPackageStamp now = scene.applied->StampApplied(hero);
+        const bool differs = !SameEditorPackageContent(seen, now);
+        seen = now;
+        return differs;
+    };
+    REQUIRE(scene.SetLevel(saved + 1));
+    scene.Tick();
+    CHECK(!changed());
+    REQUIRE(held.Value().Apply(editor::ApplyPreview::Keep));
+    CHECK(changed() && !changed());
+    REQUIRE(scene.SetLevel(saved + 2));
+    CHECK(!changed());
+    REQUIRE(held.Value().Revert(DiscardTitle));
+    REQUIRE(scene.SetLevel(saved + 3));
+    REQUIRE(scene.rig.Save(HeroEditId));
+    scene.Tick();
+    CHECK(changed() && !changed());
+}
+
 // 저장은 적용이다. 레벨은 저장된 파일을 읽고, 되돌릴 자리는 저장한 값이다.
 TEST(ShellAppliedEdits_SaveCountsAsApply) {
     AppliedScene scene;

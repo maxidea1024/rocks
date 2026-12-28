@@ -68,8 +68,14 @@ bool AppliedEditsHold::IsUpdating() const noexcept {
     return owner_ != nullptr && owner_->edits_.IsUpdating();
 }
 
-Result<void> AppliedEditsHold::Apply() noexcept {
-    return owner_ != nullptr ? owner_->Apply(asset_) : Result<void>::Failure(ErrorCode::NotReady);
+Result<bool> AppliedEditsHold::UpdatePreview() noexcept {
+    return owner_ != nullptr ? owner_->edits_.UpdatePreview(asset_)
+                             : Result<bool>::Failure(ErrorCode::NotReady);
+}
+
+Result<void> AppliedEditsHold::Apply(ApplyPreview preview) noexcept {
+    return owner_ != nullptr ? owner_->Apply(asset_, preview)
+                             : Result<void>::Failure(ErrorCode::NotReady);
 }
 
 Result<void> AppliedEditsHold::Revert(StringView title) noexcept {
@@ -257,8 +263,8 @@ void ShellAppliedEdits::Tick() noexcept {
     }
 }
 
-Result<void> ShellAppliedEdits::Apply(AssetId asset) noexcept {
-    if (auto shown = edits_.ShowApplied(asset); !shown) {
+Result<void> ShellAppliedEdits::Apply(AssetId asset, ApplyPreview preview) noexcept {
+    if (auto shown = edits_.ShowApplied(asset, preview); !shown) {
         Log::Error(LogEditorFramework, "The changes to {Asset} could not be applied ({Error})",
                    asset, ErrorCodeName(shown.Error()));
         return shown;

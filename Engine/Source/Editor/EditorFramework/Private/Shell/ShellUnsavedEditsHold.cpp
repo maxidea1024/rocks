@@ -141,6 +141,32 @@ void ShellUnsavedEdits::RenewPreview(AssetId asset) noexcept {
     }
 }
 
+Result<bool> ShellUnsavedEdits::UpdatePreview(AssetId asset) noexcept {
+    using Updated = Result<bool>;
+    const usize at = FindHeld(asset);
+    const EditorPackageInfo* package = packages_.Find(asset);
+    if (at == held_.Size() || package == nullptr) {
+        return Updated::Failure(ErrorCode::NotFound);
+    }
+
+    Held& held = held_[at];
+    if (!CanPreview(held, *package)) {
+        return Updated::Failure(ErrorCode::DependencyFailed);
+    }
+
+    if (!held.isBehind && IsCurrent(held, *package)) {
+        return Updated::Success(true);
+    }
+
+    // 앞의 모습이 나온 다음 마지막 상태를 보낸다(STD319).
+    if (WaitsForEdit(asset) || (!held.preview.path.View().IsEmpty() && host_.IsUpdating())) {
+        return Updated::Success(false);
+    }
+
+    const Result<void> written = WritePreview(held);
+    return written ? Updated::Success(true) : Updated::Failure(written.Error());
+}
+
 Result<void> ShellUnsavedEdits::SetUse(AssetId asset, const AssetCopyUse& use) noexcept {
     const usize at = FindHeld(asset);
     if (at == held_.Size()) {
@@ -246,7 +272,7 @@ Result<void> ShellUnsavedEdits::ReusePreview(Held& held) noexcept {
     return refresh_.TryPushBack(preview.asset);
 }
 
-Result<void> ShellUnsavedEdits::ShowApplied(AssetId asset) noexcept {
+Result<void> ShellUnsavedEdits::ShowApplied(AssetId asset, ApplyPreview preview) noexcept {
     const usize at = FindHeld(asset);
     const EditorPackageInfo* package = packages_.Find(asset);
     if (at == held_.Size() || package == nullptr) {
@@ -303,7 +329,8 @@ Result<void> ShellUnsavedEdits::ShowApplied(AssetId asset) noexcept {
         return shown;
     }
 
-    const EditorPackageInfo* current = packages_.Find(asset);
+    const EditorPackageInfo* current =
+        preview == ApplyPreview::Update ? packages_.Find(asset) : nullptr;
     if (current != nullptr && CanPreview(held_[at], *current) && !IsCurrent(held_[at], *current)) {
         (void)WritePreview(held_[at]);
     }
