@@ -10,7 +10,7 @@ namespace rocks {
 
 // 이름이 같은 본에 원본의 pose를 그대로 복사한다(Docs/Design/PoseRetarget 4.3절 — UE
 // FIKRetargetCopyBasePoseOp).
-class CopySourcePoseStep final : public RetargetStep {
+class ROCKS_POSERETARGET_API CopySourcePoseStep final : public RetargetStep {
 public:
     // settings를 복사한 step이다. 오류: OutOfMemory.
     static Result<UniquePtr<RetargetStep>> Make(const CopySourcePoseSettings& settings,

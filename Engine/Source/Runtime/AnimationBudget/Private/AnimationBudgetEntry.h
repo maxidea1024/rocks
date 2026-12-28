@@ -15,7 +15,7 @@ namespace rocks {
 //   entry.BeginGather();
 //   entry.Gather(leader);
 //   entry.Gather(follower);
-struct AnimationBudgetEntry {
+struct ROCKS_ANIMATIONBUDGET_API AnimationBudgetEntry {
     // --- 입력 ---
     AnimationBudgetPriority priority;
     AnimationBudgetPresence presence = AnimationBudgetPresence::Absent;

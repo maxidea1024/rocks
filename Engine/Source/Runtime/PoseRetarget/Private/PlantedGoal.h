@@ -11,7 +11,7 @@ namespace rocks {
 // 고정하거나 풀리는 목표 하나의 기억이다(Docs/Design/PoseRetarget 4.2절 — UE
 // FSpeedPlantingGoalState). 자리는 모두 이번 프레임의 component 공간이다. 고정한 동안은 땅에 붙어
 // 있고, 놓은 뒤에는 목표처럼 메시와 함께 움직인다.
-class PlantedGoal {
+class ROCKS_POSERETARGET_API PlantedGoal {
 public:
     void Forget() noexcept {
         *this = {};

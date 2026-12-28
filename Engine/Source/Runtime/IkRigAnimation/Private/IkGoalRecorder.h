@@ -30,7 +30,7 @@ struct IkGoalRecord {
 // IK Rig 노드들이 푼 목표의 마지막 기록이다(Docs/Design/IkRig 5.3절). 디버그 표시를 켠
 // IkRigComponent가 갖고, IkGoalInput으로 노드에 준다. 노드는 World도 시각도 모르므로 시각은
 // 컴포넌트가 주기 전에 적는다.
-class IkGoalRecorder {
+class ROCKS_IKRIGANIMATION_API IkGoalRecorder {
 public:
     // 기록을 그리는 시간(게임 시간의 초)이다. 쉬는 노드와 없어진 메시의 기록이 이만큼 뒤에
     // 사라진다.

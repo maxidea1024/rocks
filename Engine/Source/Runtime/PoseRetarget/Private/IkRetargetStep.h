@@ -21,7 +21,7 @@ namespace rocks {
 
 // 원본의 손과 발의 자리를 목표로 삼아 대상의 IK rig를 푼다(Docs/Design/PoseRetarget 4.1절 — UE
 // FIKRetargetRunIKRigOp).
-class IkRetargetStep final : public RetargetStep {
+class ROCKS_POSERETARGET_API IkRetargetStep final : public RetargetStep {
 public:
     // 목표를 고치는 step 하나다. 차례대로 돈다.
     struct GoalStep {

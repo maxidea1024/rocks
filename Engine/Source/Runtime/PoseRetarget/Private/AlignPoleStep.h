@@ -14,7 +14,7 @@ namespace rocks {
 
 // 사슬을 시작에서 끝으로 그은 선 둘레로 돌려, 무릎과 팔꿈치가 원본과 같은 쪽을 보게 한다
 // (Docs/Design/PoseRetarget 4.3절 — UE FIKRetargetAlignPoleVectorOp).
-class AlignPoleStep final : public RetargetStep {
+class ROCKS_POSERETARGET_API AlignPoleStep final : public RetargetStep {
 public:
     // settings를 복사한 step이다. 오류: OutOfMemory.
     static Result<UniquePtr<RetargetStep>> Make(const AlignPoleStepSettings& settings,

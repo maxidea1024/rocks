@@ -13,7 +13,7 @@ namespace rocks {
 
 // 적어 둔 pose의 차이를 결과에 더한다(Docs/Design/PoseRetarget 4.3절 — UE
 // FIKRetargetAdditivePoseOp).
-class AdditivePoseStep final : public RetargetStep {
+class ROCKS_POSERETARGET_API AdditivePoseStep final : public RetargetStep {
 public:
     // pose는 settings.pose가 가리키는 것이다. 이름은 다시 찾지 않는다. 오류: OutOfMemory.
     static Result<UniquePtr<RetargetStep>> Make(const AdditivePoseSettings& settings,

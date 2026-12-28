@@ -19,9 +19,9 @@ struct PoseRetargetDebugView;
 // animation.pose_retarget.draw를 켜면 World의 모든 메시를, 컴포넌트의 drawsRetarget을 켜면 그
 // 컴포넌트가 값을 주는 메시를 그린다. 그릴 때 노드의 상태를 읽으므로 World가 멈춰도 보인다. 디버그
 // 그리기가 없는 빌드의 World에는 없다.
-class PoseRetargetDebugSubsystem final : public WorldSubsystem,
-                                         public DebugDrawSource,
-                                         public DebugTextSource {
+class ROCKS_POSERETARGETANIMATION_API PoseRetargetDebugSubsystem final : public WorldSubsystem,
+                                                                         public DebugDrawSource,
+                                                                         public DebugTextSource {
 public:
     explicit PoseRetargetDebugSubsystem(Allocator& allocator) noexcept;
 

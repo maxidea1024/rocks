@@ -9,7 +9,7 @@ namespace rocks {
 
 // 회전 하나의 필터다(Docs/Design/PoseRetarget 4.3절 — UE FOneEuroQuatFilter). 회전의 차이는 축에
 // 각의 절반을 곱한 벡터로 다룬다.
-class OneEuroRotationFilter {
+class ROCKS_POSERETARGET_API OneEuroRotationFilter {
 public:
     void Forget() noexcept {
         *this = {};

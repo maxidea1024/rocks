@@ -5,7 +5,7 @@
 namespace rocks {
 
 // 값 하나의 필터다(Docs/Design/PoseRetarget 4.2절 — UE FOneEuroScalarFilter).
-class OneEuroFilter {
+class ROCKS_POSERETARGET_API OneEuroFilter {
 public:
     void Forget() noexcept {
         *this = {};

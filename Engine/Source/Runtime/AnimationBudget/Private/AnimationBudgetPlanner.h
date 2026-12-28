@@ -19,7 +19,7 @@ namespace rocks {
 //   const AnimationBudgetStats stats =
 //       planner.Plan(entries.View(), {parameters.Clamped(), deltaSeconds, externalMs, frame});
 //   // entries[i].evaluatesPose, entries[i].blend, entries[i].reducedWork를 쓴다.
-class AnimationBudgetPlanner {
+class ROCKS_ANIMATIONBUDGET_API AnimationBudgetPlanner {
 public:
     // 배분 한 번의 입력이다. parameters는 Clamped()를 거친 것이어야 한다.
     struct Frame {

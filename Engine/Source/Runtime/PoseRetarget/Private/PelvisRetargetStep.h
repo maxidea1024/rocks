@@ -10,7 +10,7 @@ namespace rocks {
 
 // 원본 골반의 움직임을 키 비율로 줄여 대상의 골반에 준다(Docs/Design/PoseRetarget 3.1절 — UE
 // FIKRetargetPelvisMotionOp).
-class PelvisRetargetStep final : public RetargetStep {
+class ROCKS_POSERETARGET_API PelvisRetargetStep final : public RetargetStep {
 public:
     explicit PelvisRetargetStep(const PelvisRetargetSettings& settings) noexcept
         : settings_(settings) {

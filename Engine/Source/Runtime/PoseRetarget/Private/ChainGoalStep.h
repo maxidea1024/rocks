@@ -12,7 +12,7 @@ namespace rocks {
 
 // 사슬에서 목표를 처음부터 다시 구하며 원본과 섞고 옮긴다(Docs/Design/PoseRetarget 4.2절 — UE
 // FIKRetargetIKChainsOp).
-class ChainGoalStep final : public RetargetGoalStep {
+class ROCKS_POSERETARGET_API ChainGoalStep final : public RetargetGoalStep {
 public:
     // settings를 복사한 step이다. 오류: OutOfMemory.
     static Result<UniquePtr<RetargetGoalStep>> Make(const ChainGoalStepSettings& settings,

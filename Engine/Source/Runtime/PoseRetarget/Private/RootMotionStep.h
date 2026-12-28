@@ -15,7 +15,7 @@ namespace rocks {
 
 // 대상의 루트 본을 정하고, 골반과 사슬은 제자리에 둔다(Docs/Design/PoseRetarget 4.4절 — UE
 // FIKRetargetRootMotionOp).
-class RootMotionStep final : public RetargetStep {
+class ROCKS_POSERETARGET_API RootMotionStep final : public RetargetStep {
 public:
     RootMotionStep(const RootMotionStepSettings& settings, Allocator& allocator) noexcept
         : settings_(settings), held_(allocator) {

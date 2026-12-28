@@ -17,7 +17,7 @@ namespace rocks {
 
 // 목표를 캐릭터의 앞뒤와 옆으로 벌린다(Docs/Design/PoseRetarget 4.2절 — UE
 // FIKRetargetStrideWarpingOp).
-class StrideWarpGoalStep final : public RetargetGoalStep {
+class ROCKS_POSERETARGET_API StrideWarpGoalStep final : public RetargetGoalStep {
 public:
     // settings를 복사한 step이다. 오류: OutOfMemory.
     static Result<UniquePtr<RetargetGoalStep>> Make(const StrideWarpGoalStepSettings& settings,

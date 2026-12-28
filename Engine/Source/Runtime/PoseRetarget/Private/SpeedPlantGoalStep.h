@@ -12,7 +12,7 @@ namespace rocks {
 
 // 원본의 발이 멈춘 동안 목표를 땅의 그 자리에 붙든다(Docs/Design/PoseRetarget 4.2절 — UE
 // FIKRetargetSpeedPlantingOp).
-class SpeedPlantGoalStep final : public RetargetGoalStep {
+class ROCKS_POSERETARGET_API SpeedPlantGoalStep final : public RetargetGoalStep {
 public:
     // settings를 복사한 step이다. 오류: OutOfMemory.
     static Result<UniquePtr<RetargetGoalStep>> Make(const SpeedPlantGoalStepSettings& settings,

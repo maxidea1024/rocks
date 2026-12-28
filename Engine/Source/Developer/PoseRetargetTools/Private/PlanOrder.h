@@ -14,6 +14,7 @@ namespace rocks::clip_retarget {
 //
 // 줄의 원본은 서로 다르고, 줄이 쓰는 클립은 모두 items에 있어야 한다. 오류: OutOfMemory. 실패하면
 // items의 차례는 그대로이고 issue는 정하지 않는다.
-Result<void> OrderPlanItems(Array<ClipRetargetItem>& items, Allocator& allocator) noexcept;
+ROCKS_POSERETARGETTOOLS_API Result<void> OrderPlanItems(Array<ClipRetargetItem>& items,
+                                                        Allocator& allocator) noexcept;
 
 } // namespace rocks::clip_retarget

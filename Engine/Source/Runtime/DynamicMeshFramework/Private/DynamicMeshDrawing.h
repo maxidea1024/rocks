@@ -23,7 +23,7 @@ enum class DynamicMeshDrawChange : uint8 {
 //   if (!refreshed) { ... 그리지 않는다 ... }
 //   if (refreshed.Value() == DynamicMeshDrawChange::MeshReplaced) {
 //   MarkRenderStateDirtyIfPresent(); }
-class DynamicMeshDrawing {
+class ROCKS_DYNAMICMESHFRAMEWORK_API DynamicMeshDrawing {
 public:
     explicit DynamicMeshDrawing(Allocator& allocator) noexcept : layout_(allocator) {
     }

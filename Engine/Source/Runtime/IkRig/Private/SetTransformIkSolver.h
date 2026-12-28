@@ -7,7 +7,7 @@
 namespace rocks {
 
 // 본 하나를 목표의 자리로 바로 옮긴다(Docs/Design/IkRig 3.6절 — UE FIKRigSetTransform).
-class SetTransformIkSolver final : public IkSolver {
+class ROCKS_IKRIG_API SetTransformIkSolver final : public IkSolver {
 public:
     explicit SetTransformIkSolver(const SetTransformIkSettings& settings) noexcept
         : settings_(settings) {

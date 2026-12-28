@@ -11,7 +11,7 @@
 namespace rocks::detail {
 
 // 묶음 번호의 색이다. 0은 흰색이고, 나머지는 스물한 가지 색이 되풀이된다(UE SelectFColor).
-Color MeshGroupColor(uint32 group) noexcept;
+ROCKS_DYNAMICMESHFRAMEWORK_API Color MeshGroupColor(uint32 group) noexcept;
 
 // 편집 메시의 삼각형을 그릴 정점으로 바꾼다. 삼각형마다 정점 셋이고 서로 나눠 쓰지 않는다. 값이
 // 없는 자리는 채운다: 법선은 면의 법선, 접선은 법선에 수직인 방향, UV는 0, 색은 흰색이다.
@@ -21,7 +21,7 @@ Color MeshGroupColor(uint32 group) noexcept;
 //   if (auto prepared = drawn.Prepare(mesh, options, layout.UvChannels()); !prepared) { ... }
 //   if (auto made = drawn.Make(layout.Triangles()); !made) { ... }
 //   desc.vertices = drawn.Vertices();
-class DynamicMeshDrawVertices {
+class ROCKS_DYNAMICMESHFRAMEWORK_API DynamicMeshDrawVertices {
 public:
     explicit DynamicMeshDrawVertices(Allocator& allocator) noexcept;
 

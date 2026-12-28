@@ -10,7 +10,7 @@ namespace rocks {
 
 // 놓인 사슬을 처음과 끝을 잇는 선 둘레로 돌려 무릎이 목표를 보게 한다(Docs/Design/IkRig 3.4절 —
 // UE FIKRigPoleSolver).
-class PoleIkSolver final : public IkSolver {
+class ROCKS_IKRIG_API PoleIkSolver final : public IkSolver {
 public:
     PoleIkSolver(const PoleIkSettings& settings, Allocator& allocator) noexcept
         : settings_(settings), chain_(allocator) {

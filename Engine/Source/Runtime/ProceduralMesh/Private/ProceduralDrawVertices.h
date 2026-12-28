@@ -21,7 +21,7 @@ namespace rocks::detail {
 //       desc.vertices = drawn.Vertices();
 //       desc.extraUvs[0] = drawn.ExtraUvs(0);
 //   }
-class ProceduralDrawVertices {
+class ROCKS_PROCEDURALMESH_API ProceduralDrawVertices {
 public:
     explicit ProceduralDrawVertices(Allocator& allocator) noexcept;
 

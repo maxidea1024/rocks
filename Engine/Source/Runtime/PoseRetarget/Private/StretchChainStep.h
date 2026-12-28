@@ -12,7 +12,7 @@ namespace rocks {
 
 // 사슬의 뼈를 고르게 늘이거나 줄인다(Docs/Design/PoseRetarget 4.3절 — UE
 // FIKRetargetStretchChainOp).
-class StretchChainStep final : public RetargetStep {
+class ROCKS_POSERETARGET_API StretchChainStep final : public RetargetStep {
 public:
     // settings를 복사한 step이다. 오류: OutOfMemory.
     static Result<UniquePtr<RetargetStep>> Make(const StretchChainStepSettings& settings,
