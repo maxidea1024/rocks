@@ -88,9 +88,9 @@ struct PlayScene {
     PlayScene() noexcept
         : clips(PlayBoneCount), nodes(clips.allocator), t(clips.allocator), values(clips.allocator),
           curves(clips.allocator), nodeAssets(clips.allocator), boneCurves(clips.allocator),
-          masks(clips.allocator), slotGroups(clips.allocator), called(clips.allocator),
-          graphs(clips.allocator), calledData(clips.allocator), pose(clips.allocator),
-          poseCurves(clips.allocator) {
+          masks(clips.allocator), slotGroups(clips.allocator), curveNames(clips.allocator),
+          called(clips.allocator), graphs(clips.allocator), calledData(clips.allocator),
+          pose(clips.allocator), poseCurves(clips.allocator) {
         ready = clips.ready && RegisterBuiltInAnimationNodes(nodes).IsOk();
     }
 
@@ -250,6 +250,7 @@ struct PlayScene {
         mesh.boneCurves = boneCurves.View();
         mesh.masks = masks.View();
         mesh.slotGroups = slotGroups.View();
+        mesh.curveNames = curveNames.View();
         return BindAnimationGraph(Move(graphData), mesh, allocator);
     }
 
@@ -359,6 +360,8 @@ struct PlayScene {
     Array<AnimationBoneMask> masks;
     // 스켈레톤의 슬롯이다.
     Array<AnimationSlotGroupMember> slotGroups;
+    // 스켈레톤의 커브 이름이다.
+    Array<Name> curveNames;
     // 불린 그래프다. 뒤의 것이 앞의 것을 부를 수 있다. 주 그래프는 t에 있다.
     Array<CalledGraphTables> called;
     // t의 그래프가 부르는 그래프의 번호다.

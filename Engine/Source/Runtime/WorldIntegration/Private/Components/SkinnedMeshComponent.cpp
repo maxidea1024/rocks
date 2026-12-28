@@ -305,6 +305,10 @@ Result<void> ReadSkinnedMeshShared(const SkeletalMesh& mesh, const Skeleton& ske
     }
 
     for (const SkeletonCurveInfo& curve : skeleton.curves) {
+        if (auto added = out.curveNames.TryPushBack(curve.name); !added) {
+            return added;
+        }
+
         for (const Name boneName : curve.linkedBones) {
             const int32 bone = out.bones.FindBone(boneName);
             if (bone < 0) {

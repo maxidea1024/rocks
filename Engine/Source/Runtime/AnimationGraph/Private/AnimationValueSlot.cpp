@@ -1,8 +1,13 @@
 #include <AnimationGraph/AnimationGraphValue.h>
 #include <AnimationGraph/AnimationValueSlot.h>
+#include <Core/Text/NamePool.h>
 #include <Platform/PlatformMath.h>
 
 namespace rocks {
+
+Result<Name> AnimationValueSlot::FindName(const NamePool& names) const noexcept {
+    return names.TryFindIdentity(words_[0] | static_cast<uint64>(words_[1]) << 32, words_[2]);
+}
 
 AnimationValueSlot MakeAnimationValueSlot(AnimationValueType type,
                                           const AnimationGraphValue& value) noexcept {

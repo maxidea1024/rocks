@@ -219,6 +219,7 @@ SkeletalMeshGraphPlayback::FindBinding(const SharedPtr<const AnimationGraphShare
     target.boneCurves = mesh->linkedCurves.View();
     target.masks = mesh->boneMasks.View();
     target.slotGroups = mesh->slotGroups.View();
+    target.curveNames = mesh->curveNames.View();
     auto bound = BindAnimationGraph(data, target, allocator_);
     if (!bound) {
         return bound;

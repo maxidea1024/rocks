@@ -1,0 +1,180 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::AnimationControlRigProperties::controls",
+      "id": "a24e66030c1345668cc5886988be4e1b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationControlRigProperties::events",
+      "id": "1409336a26ee44349f17d5f5361a79b5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationControlRigProperties::inputBones",
+      "id": "a67f2139339b40219c3956f3c38b0f97",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationControlRigProperties::maxLod",
+      "id": "57df568e77c44c4c9924155b3122b39a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationControlRigProperties::outputBones",
+      "id": "738ce2f777f04ccc824cead5a8502c79",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationControlRigProperties::resetsToInitial",
+      "id": "219000cf1b64467f818dbd4dd6e7bea8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationControlRigProperties::rig",
+      "id": "f0fa82672cb045738435f557edb24617",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationControlRigProperties::transfersCurves",
+      "id": "ace5b4e3c6994977a2fb48e23628b573",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationControlRigProperties::transfersPose",
+      "id": "2fd2d3172c8942b6ab63d47a9aeff0e5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationControlRigProperties::usesMeshReferencePose",
+      "id": "191d1cdb2282436997e8ed6cdc032c5d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationControlRigProperties::variables",
+      "id": "637fc885fea142e78ccded6141af9a6d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationControlRigProperties::weight",
+      "id": "ddd78c9c2f4c4eb98e1a6ff189dd1840",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationRigControlPin::name",
+      "id": "1782b079dc5046c28b23d9b259c49d8b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationRigControlPin::type",
+      "id": "89caa34b3e494bfa98fabb4abbf8726e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationRigEventRow::event",
+      "id": "7bf695d311ea4e8fa6be13bd8abcb883",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationRigEventRow::name",
+      "id": "a2803e7dbe35488ea7bc4809d2d898c6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationRigVariablePin::name",
+      "id": "49749ccb4ac64da1a859091aafa2500c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationRigVariablePin::rebuildsRig",
+      "id": "ba2d687a8f444d84a5a319fefa7149d8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationRigVariablePin::type",
+      "id": "ff198f8f6deb48c7bd5ebfd63d079381",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationControlRigProperties",
+      "id": "831909631d4644d79d007b14a830c63b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationRigControlPin",
+      "id": "198cd5fcb00c4bbe8b4a07ff02fa4895",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationRigEventRow",
+      "id": "d2ee5c6033c84c279210d93bfb5ba9c3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationRigEventType",
+      "id": "e3c46b460d434877916572d31a9a51b8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationRigVariablePin",
+      "id": "476faed9d3814c96bc84a716e7d98e93",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationRigVariableType",
+      "id": "41b45f2dcd6a41f5bd819add0fb6fcec",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

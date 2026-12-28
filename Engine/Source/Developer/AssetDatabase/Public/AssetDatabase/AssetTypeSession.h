@@ -51,10 +51,11 @@ class ModuleLoader;
 // PoseRetarget은 리타깃 에셋이고 그 의존인 IK rig까지 더한다(Docs/Design/PoseRetarget 6.5절).
 // IkRigAnimation은 애니메이션 그래프의 IK Rig 노드다(Docs/Design/IkRig 5.2절).
 // PoseRetargetAnimation은 Pose Retarget 노드다(Docs/Design/PoseRetarget 5.3절).
-// MotionWarping은 애니메이션 이벤트가 싣는 구간 설정이고 MotionWarpingWorld는 프리팹과 레벨에 두는
-// 컴포넌트다(Docs/Design/MotionWarping 2.1, 4.3절). AnimationBudget도 프리팹과 레벨에 두는
-// 컴포넌트다(Docs/Design/AnimationBudget 3.2절).
-// 빠지면 그 형식의 패키지 열기·asset-new·asset-cook이 모르는 타입으로 실패한다(목록 호스트는
+// ControlRigAnimation은 Control Rig 노드고 그 의존인 Control Rig 에셋까지
+// 더한다(Docs/Design/ControlRig 11.7절). MotionWarping은 애니메이션 이벤트가 싣는 구간 설정이고
+// MotionWarpingWorld는 프리팹과 레벨에 두는 컴포넌트다(Docs/Design/MotionWarping 2.1, 4.3절).
+// AnimationBudget도 프리팹과 레벨에 두는 컴포넌트다(Docs/Design/AnimationBudget 3.2절). 빠지면 그
+// 형식의 패키지 열기·asset-new·asset-cook이 모르는 타입으로 실패한다(목록 호스트는
 // ProductAssetHooks를 거쳐 링크한다).
 inline constexpr StringView AssetTypeModules[] = {"Animation",
                                                   "Mesh",
@@ -83,6 +84,7 @@ inline constexpr StringView AssetTypeModules[] = {"Animation",
                                                   "PoseRetarget",
                                                   "IkRigAnimation",
                                                   "PoseRetargetAnimation",
+                                                  "ControlRigAnimation",
                                                   "MotionWarping",
                                                   "MotionWarpingWorld",
                                                   "AnimationBudget"};

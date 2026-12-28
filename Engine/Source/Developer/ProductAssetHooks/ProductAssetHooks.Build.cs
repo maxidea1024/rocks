@@ -29,10 +29,11 @@ public sealed class ProductAssetHooks : EngineModuleRules
     // holds (section 11.2.2). PoseRetarget: the pose retarget asset and, with its dependency, the IK rig (Docs/Design/PoseRetarget section 6.5).
     // IkRigAnimation: the IK rig node of animation graphs (Docs/Design/IkRig section 5.2).
     // PoseRetargetAnimation: the pose retarget node of animation graphs (Docs/Design/PoseRetarget section 5.3).
+    // ControlRigAnimation: the control rig node of animation graphs and, with its dependency, the control rig asset (Docs/Design/ControlRig section 11.7).
     // MotionWarping: the window settings that animation events hold and their cook rules (Docs/Design/MotionWarping section 2.1).
     // MotionWarpingWorld: the component of prefabs and levels that warps root motion (section 4.3).
     // AnimationBudget: the budgeted skeletal mesh component of prefabs and levels (Docs/Design/AnimationBudget.ko.md section 3.2).
     protected override string[] PrivateDependencies =>
         ["AbilitiesCook", "AnimationGraph", "AnimationGraphTools", "AnimationTools", "AudioAssets", "CurveAtlasTools", "LevelAssetsEditor", "Material", "MeshComponentCook", "MeshTools", "PrefabEditor", "SoundGraph", "StaticLightingCook", "Terrain", "TerrainMaterial", "TerrainTools", "PlumeSchema", "TextureTools",
-            "InputActions", "UiScreens", "UiWorld", "SubtitleUi", "Abilities", "AbilityCues", "AbilityFeatures", "AnimationBudget", "GameFeatures", "GameplayInteractions", "IkRigAnimation", "MotionWarping", "MotionWarpingWorld", "PoseRetarget", "PoseRetargetAnimation"];
+            "InputActions", "UiScreens", "UiWorld", "SubtitleUi", "Abilities", "AbilityCues", "AbilityFeatures", "AnimationBudget", "ControlRigAnimation", "GameFeatures", "GameplayInteractions", "IkRigAnimation", "MotionWarping", "MotionWarpingWorld", "PoseRetarget", "PoseRetargetAnimation"];
 }
