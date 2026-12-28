@@ -1028,6 +1028,13 @@ Result<void> PrimitiveComponent::CreateOwnBody() noexcept {
     }
 
     desc.triangleMaterials = triangleMaterials.View();
+    Array<SharedPtr<const TriangleMaterialMask>> triangleMasks(
+        overlappingComponents_.GetAllocator());
+    if (auto built = BuildTriangleMasks(triangleMasks); !built) {
+        return built;
+    }
+
+    desc.triangleMasks = triangleMasks.View();
     desc.motion = PhysicsBodyMotion();
     if (desc.motion == BodyMotion::Static && bodySettings_.simulatePhysics) {
         LogContextScope context("World", GetWorld().Name());
@@ -1286,6 +1293,12 @@ Result<void> PrimitiveComponent::BuildTriangleMaterials(Array<BodyMaterial>& out
     return Result<void>::Success();
 }
 
+Result<void> PrimitiveComponent::BuildTriangleMasks(
+    Array<SharedPtr<const TriangleMaterialMask>>& out) const noexcept {
+    (void)out;
+    return Result<void>::Success();
+}
+
 void PrimitiveComponent::PushTriangleMaterials() noexcept {
     const PhysicsBodyHandle body = PhysicsBody();
     if (body.IsNull() || !HasWorld()) {
@@ -1298,7 +1311,13 @@ void PrimitiveComponent::PushTriangleMaterials() noexcept {
     }
 
     Array<BodyMaterial> materials(overlappingComponents_.GetAllocator());
-    if (auto built = BuildTriangleMaterials(materials); !built) {
+    Array<SharedPtr<const TriangleMaterialMask>> masks(overlappingComponents_.GetAllocator());
+    Result<void> built = BuildTriangleMaterials(materials);
+    if (built) {
+        built = BuildTriangleMasks(masks);
+    }
+
+    if (!built) {
         LogContextScope context("World", GetWorld().Name());
         Log::Warning(LogWorld,
                      "Primitive component #{Slot} kept its previous triangle physical materials: "
@@ -1308,6 +1327,7 @@ void PrimitiveComponent::PushTriangleMaterials() noexcept {
     }
 
     scene->SetBodyTriangleMaterials(body, Handle(), materials.View());
+    scene->SetBodyTriangleMasks(body, Handle(), masks.View());
 }
 
 void PrimitiveComponent::UpdateBodyMaterialValue() noexcept {

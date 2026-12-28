@@ -60,6 +60,8 @@ struct RadiaHitLighting {
     // 모은 광원의 자료와 그 수다(RadiaLightUse::RayHits).
     GraphBufferView lights;
     uint32 lightCount = 0;
+    // 그 가운데 local 광원의 수다.
+    uint32 localLightCount = 0;
     GraphTexture lightProfileAtlas;
     GraphTexture rectLightAtlas;
     // 다음 광선의 무게를 정하는 표다. 여러 번 튕기는 반사가 있으면 필요하다.
@@ -81,8 +83,8 @@ ROCKS_RENDERER_API Result<void> OpenRadiaHitLighting(Allocator& allocator, Shade
                                                      const SharedConstantSlotTable& slots,
                                                      RadiaHitLightingShaders& out) noexcept;
 
-// 광원의 자료를 올려 out.lights와 out.lightCount에 둔다. 광원이 없어도 버퍼는 있다. 오류: 할당
-// 실패.
+// 광원의 자료를 올려 out.lights와 out.lightCount, out.localLightCount에 둔다. 광원이 없어도 버퍼는
+// 있다. 오류: 할당 실패.
 ROCKS_RENDERER_API Result<void> UploadRadiaHitLights(RenderGraph& graph, const RadiaLights& lights,
                                                      RadiaHitLighting& out) noexcept;
 

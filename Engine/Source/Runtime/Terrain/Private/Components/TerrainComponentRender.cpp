@@ -28,6 +28,13 @@ namespace rocks {
 
 namespace {
 
+// component와 렌더 데이터의 stencil 쓰는 방식은 같은 순서다(Renderer 51.9.5절).
+static_assert(static_cast<uint32>(RendererStencilMask::Default) ==
+                      static_cast<uint32>(render::RenderStencilMask::Default) &&
+                  static_cast<uint32>(RendererStencilMask::Mask128) ==
+                      static_cast<uint32>(render::RenderStencilMask::Mask128),
+              "RendererStencilMask and RenderStencilMask must have the same order");
+
 // LOD 그룹 키가 없는 지형의 렌더 그룹 키는 지형 GUID에서 만든다. 최상위 bit로 사용자 키(32 bit)와
 // 겹치지 않게 가른다.
 constexpr uint64 TerrainRenderGuidKeyBit = uint64{1} << 63;
@@ -141,14 +148,18 @@ Result<void> BuildTerrainComponentRenderValues(const TerrainComponent& component
     // 전체가 늘 있다.
     desc.lodBias = 0;
     desc.castShadow = component.CastsShadow() && component.CastsDynamicShadow();
+    desc.castShadowTwoSided = component.CastsShadowAsTwoSided();
     desc.castContactShadow = component.CastsContactShadow();
     desc.receivesDecals = component.ReceivesDecals();
+    desc.affectDistanceFieldLighting = component.AffectsDistanceFieldLighting();
     desc.holdout = component.IsHoldout();
     desc.castVolumetricTranslucentShadow =
         desc.castShadow && component.CastsVolumetricTranslucentShadow();
     desc.translucencySortPriority = component.TranslucencySortPriority();
     desc.renderCustomDepth = component.RendersCustomDepth();
     desc.customDepthStencilValue = static_cast<uint8>(component.CustomDepthStencilValue());
+    desc.customDepthStencilMask =
+        static_cast<render::RenderStencilMask>(component.CustomDepthStencilWriteMask());
     desc.visibleInMainPass = component.IsVisible();
     desc.visibleInRayTracing = component.IsVisibleInRayTracing();
     desc.maxDrawDistance = static_cast<double>(component.EffectiveMaxDrawDistance());

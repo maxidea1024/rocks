@@ -29,6 +29,7 @@
 namespace rocks::render {
 
 struct RenderView;
+class RenderHeterogeneousVolumeTable;
 
 // 빈 칸 번호(UE EMPTY_VOXEL_INDEX)와 top·indirection buffer 지우기 값((빈 칸 << 3) | 0)이다.
 inline constexpr uint32 HeterogeneousVolumeVoxelGridEmptyIndex = 0x1FFFFFFFu;
@@ -168,6 +169,18 @@ struct HeterogeneousVolumeVoxelGrid {
         return topResolution.x <= 0 || topResolution.y <= 0 || topResolution.z <= 0;
     }
 
+    // 볼륨과 만들기 view가 없는 빈 격자로 되돌린다. 설정(options)과 잡아 둔 메모리는 그대로다.
+    // view 결과는 프레임마다 다시 쓰므로, 격자를 만들지 않는 프레임에도 부른다.
+    void Clear() noexcept {
+        volumes.Clear();
+        views.Clear();
+        origin = Vec3d(0.0, 0.0, 0.0);
+        boundsMin = Vec3d(0.0, 0.0, 0.0);
+        boundsMax = Vec3d(0.0, 0.0, 0.0);
+        minimumVoxelSize = 0.0f;
+        topResolution = IntVec3(0, 0, 0);
+    }
+
     // top 칸 수 N이다(빈 격자 0).
     uint64 TopCellCount() const noexcept {
         return IsEmpty()
@@ -205,6 +218,21 @@ ROCKS_RENDERER_API Result<void>
 SetupHeterogeneousVolumeVoxelGrid(const HeterogeneousVolumeSettings& settings,
                                   Span<const HeterogeneousVolumeVoxelGridSource> sources,
                                   HeterogeneousVolumeVoxelGrid& out) noexcept;
+
+// 경로 추적 view의 격자다(Docs/Design/RayScene 13.8절 — UE BuildOrthoVoxelGrid의 PathTracing 방식).
+// 보이고 머티리얼이 있는 볼륨을 화면 밖의 것과 castShadow를 끈 것까지 모두 담는다. 가장 작은 칸은
+// 볼륨마다 max(voxelSize(cm), 볼륨의 최소 voxel)의 min이고 밖 최소 크기를 넘지 않는다. 거리로 칸을
+// 키우지 않도록 만들기 view의 픽셀 폭은 0이다. majorant를 언제나 만들고 jitter는 settings.jitter를
+// 따른다. settings.orthoGrid는 그림자의 설정이라 보지 않는다. 볼륨이 없으면 빈 격자다. 오류: 할당
+// 실패.
+ROCKS_RENDERER_API Result<void> SetupHeterogeneousVolumePathTracingGrid(
+    const HeterogeneousVolumeSettings& settings, const RenderHeterogeneousVolumeTable& table,
+    const RenderView& view, float voxelSize, HeterogeneousVolumeVoxelGrid& out) noexcept;
+
+// 격자의 모양과 칸을 나누는 설정의 지문이다. 이것이 같고 볼륨과 카메라가 그대로면 격자의 내용도
+// 같다.
+ROCKS_RENDERER_API uint64
+HeterogeneousVolumeVoxelGridContents(const HeterogeneousVolumeVoxelGrid& grid) noexcept;
 
 // top·indirection 칸 값이다(UE FTopLevelGridData): (번호 << 3) | 해상도(3 bit). 번호가
 // HeterogeneousVolumeVoxelGridEmptyIndex면 할당되지 않았고, 해상도 0이면 빈 칸이다.

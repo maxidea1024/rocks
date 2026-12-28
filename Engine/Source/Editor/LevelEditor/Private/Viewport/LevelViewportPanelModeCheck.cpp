@@ -122,13 +122,16 @@ bool LevelViewportPanel::CheckModes(const PanelSelfCheckContext& context) noexce
            "Shift+2 starts the mode after Selection");
     expect(context.drawFrames.Execute() && context.panels->IsOpen(EditorModesPanelId),
            "the Modes panel opens with the mode");
-    const SharedPtr<ui::Element> shown = content.Lock();
-    if (expect(static_cast<bool>(shown), "the Modes panel shows the panel of the mode")) {
-        const auto panel = shown->GetGeometry().WindowBounds();
-        const auto viewport = viewport_->GetGeometry().WindowBounds();
-        expect(panel && viewport && panel.Value().max.x > panel.Value().min.x &&
-                   panel.Value().max.x <= viewport.Value().min.x,
-               "the Modes panel is left of the level viewport");
+    // 패널의 화면을 잡은 참조는 여기서 놓는다. 아래에서 닫힌 패널이 화면을 놓았는지 본다.
+    {
+        const SharedPtr<ui::Element> shown = content.Lock();
+        if (expect(static_cast<bool>(shown), "the Modes panel shows the panel of the mode")) {
+            const auto panel = shown->GetGeometry().WindowBounds();
+            const auto viewport = viewport_->GetGeometry().WindowBounds();
+            expect(panel && viewport && panel.Value().max.x > panel.Value().min.x &&
+                       panel.Value().max.x <= viewport.Value().min.x,
+                   "the Modes panel is left of the level viewport");
+        }
     }
 
     if (context.capture.IsBound()) {

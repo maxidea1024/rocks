@@ -81,4 +81,21 @@ VolumeLightmapTexel EncodeVolumeLightmapTexel(const VolumeLightmapSample& sample
     return texel;
 }
 
+VolumeLightmapTexel QuantizeVolumeLightmapTexel(const VolumeLightmapFilteredTexel& texel) noexcept {
+    VolumeLightmapTexel out;
+    out.ambient = Float3Packed::FromVector(texel.ambient);
+    for (uint32 layer = 0; layer < VolumeLightmapShLayerCount; ++layer) {
+        const Vec4& value = texel.shCoefficients[layer];
+        out.shCoefficients[layer] =
+            Color(VolumeQuantizeRound(value.x), VolumeQuantizeRound(value.y),
+                  VolumeQuantizeRound(value.z), VolumeQuantizeRound(value.w));
+    }
+
+    out.skyBentNormal = Color(VolumeQuantizeRound(texel.skyBentNormal.x),
+                              VolumeQuantizeRound(texel.skyBentNormal.y),
+                              VolumeQuantizeRound(texel.skyBentNormal.z), VolumeEncodeFullByte);
+    out.directionalLightShadowing = VolumeRoundByte(texel.directionalLightShadowing);
+    return out;
+}
+
 } // namespace rocks::ignis

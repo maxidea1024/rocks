@@ -2,6 +2,7 @@
 
 #include "AmbientCubemapSelfTest.h"
 #include "SandboxShaders.h"
+#include "../../../Engine/Shaders/Shared/GpuSceneLayout.h"
 #include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/FrameArena.h>
@@ -13,6 +14,7 @@
 #include <RenderBase/SharedConstantBindings.h>
 #include <RenderGraph/GraphResourcePool.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/GpuScene.h>
 #include <Renderer/HeterogeneousVolume.h>
 #include <Renderer/HeterogeneousVolumeAvsm.h>
 #include <Renderer/HeterogeneousVolumeShadow.h>
@@ -1277,9 +1279,18 @@ bool MakeInjectFactorInputs(render::RenderGraph& graph, const InjectFactors& fac
         factors.enabled
             ? UploadInjectAvsm(graph, Span<const uint32>(factors.avsmBuffer, InjectAvsmBufferUints))
             : render::CreateHeterogeneousVolumeShadowAvsmEmpty(graph);
-    if (!atlas || !cloud0 || !cloud1 || !heterogeneous || !avsm) {
+    // 볼륨 라이트맵은 없다(구운 가림은 장면 BT가 본다).
+    const shader::ShaderFloat4 noVolumeRow[render::GpuSceneInstanceFloat4Count] = {};
+    auto volumeRow =
+        render::UploadFloat4Buffer(graph, noVolumeRow, "TranslucencyVolumeInjectNoLightmap");
+    auto emptyVolume = UploadInjectUniform(graph, graphics::TextureDimension::Texture3D, 1, 1,
+                                           black, "TranslucencyVolumeInjectEmptyLightmap");
+    if (!atlas || !cloud0 || !cloud1 || !heterogeneous || !avsm || !volumeRow || !emptyVolume) {
         return false;
     }
+
+    inputs.volumeLightmapConstants = volumeRow.Value();
+    inputs.volumeLightmapStack = emptyVolume.Value();
 
     inputs.lightProfileAtlas = atlas.Value();
     inputs.cloudShadowMaps[0] = cloud0.Value();

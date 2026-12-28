@@ -7,11 +7,12 @@
 #include <Inspector/InspectorSinglePropertyView.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Inspector/InspectorView.h>
+#include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/TextComboBox.h>
 
 // 갤러리 Inspector 쪽 시험이다(Docs/Design/RocksStrata 29장 ST6e3 — 창 없이): 쪽이 장면을 세워 한
 // 객체를 보이고 단일 속성 셋이 유효하며, 고르기로 두 객체(달리 둔 행 Multiple Values)와 한 객체를
-// 오가고, 범위 밖 수는 거부, self-test 검사(캡처 없이)가 통과한다.
+// 오가고, 범위 밖 수는 거부, self-test 검사(캡처 없이)가 통과한다. 쪽은 받은 크기를 기록한다.
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -28,6 +29,7 @@ using inspector_test_fixture::InspectorTestShaper;
 namespace {
 
 constexpr StringView CountRow = "InspectorGalleryComponent/Basic/count";
+constexpr Vec2 PageTestSize{1000.0f, 600.0f};
 
 } // namespace
 
@@ -78,6 +80,28 @@ TEST(InspectorGallery_PageSwitchesTargets) {
     // self-test 검사(캡처 없이)는 한 객체로 끝난다.
     CHECK(page.SelfCheck({}));
     CHECK(page.View()->TargetCount() == 1u);
+}
+
+// 쪽이 받은 크기를 자기 크기로 기록한다(좁은 폭 화면 검사가 이 폭으로 옆 열 폭을 정한다).
+TEST(InspectorGallery_PageKeepsItsSize) {
+    SystemAllocator allocator;
+    InspectorValueEditors editors(allocator);
+    REQUIRE(editor::RegisterDefaultValueEditors(editors));
+    InspectorClassLayouts layouts(allocator);
+    InspectorPreferences settings;
+    auto shaper = SharedPtr<InspectorTestShaper>::TryMake(allocator, allocator);
+    REQUIRE(shaper);
+    auto made = SharedPtr<InspectorGalleryPage>::TryMake(
+        allocator, allocator, shaper.Value(), ui::Platform{}, editors, layouts, settings);
+    REQUIRE(made && made.Value()->Initialize());
+
+    ui::Application app(allocator);
+    app.SetRoot(made.Value());
+    app.BeginFrame();
+    const bool laid = app.PrepareLayout(ui::Geometry::Root(PageTestSize, {}), 1).IsOk();
+    CHECK(laid);
+    CHECK(made.Value()->GetGeometry().size == PageTestSize);
+    app.Shutdown();
 }
 
 } // namespace inspector_gallery_page_tests_file

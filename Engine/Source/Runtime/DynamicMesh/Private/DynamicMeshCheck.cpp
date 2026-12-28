@@ -1,6 +1,5 @@
 #include "DynamicMeshAccess.h"
 
-#include <Core/Algorithms.h>
 #include <Core/Containers/Array.h>
 #include <DynamicMesh/DynamicMeshCheck.h>
 
@@ -9,12 +8,6 @@ namespace rocks {
 namespace {
 
 using MeshAccess = detail::DynamicMeshAccess;
-
-// 두 정점의 번호를 한 값으로 묶어 정렬한다.
-struct EdgeKey {
-    uint64 vertices = 0;
-    uint32 edge = InvalidMeshId;
-};
 
 bool Report(MeshCheckIssue& issue, MeshCheckRule rule, uint32 element) noexcept {
     issue.rule = rule;
@@ -81,6 +74,11 @@ bool CheckSides(const DynamicMesh& mesh, MeshCheckIssue& issue) noexcept {
     return true;
 }
 
+// vertex가 모서리의 첫째 정점이면 0, 둘째면 1이다.
+uint32 SideOf(const MeshIndexPair& vertices, uint32 vertex) noexcept {
+    return vertices[0] == vertex ? 0 : 1;
+}
+
 // 정점의 고리를 적힌 개수만큼 돌아 제자리로 오는지 본다. 끊긴 고리에서도 끝난다.
 bool IsRingSound(const DynamicMesh& mesh, uint32 vertex) noexcept {
     const auto& edges = MeshAccess::Edges(mesh);
@@ -96,9 +94,9 @@ bool IsRingSound(const DynamicMesh& mesh, uint32 vertex) noexcept {
         }
 
         const auto& edge = edges[current];
-        const uint32 next = edge.next[edge.vertices[0] == vertex ? 0 : 1];
+        const uint32 next = edge.next[SideOf(edge.vertices, vertex)];
         if (!mesh.IsEdge(next) || !edges[next].vertices.Contains(vertex) ||
-            edges[next].previous[edges[next].vertices[0] == vertex ? 0 : 1] != current ||
+            edges[next].previous[SideOf(edges[next].vertices, vertex)] != current ||
             (next == item.firstEdge && step + 1 != item.edgeCount)) {
             return false;
         }
@@ -107,6 +105,34 @@ bool IsRingSound(const DynamicMesh& mesh, uint32 vertex) noexcept {
     }
 
     return current == item.firstEdge;
+}
+
+// 두 정점 가운데 한쪽 고리에 들지 않은 모서리를 찾아 알린다. 고리마다 온전해야 한다.
+Result<bool> ReportMissingRingEdge(const DynamicMesh& mesh, MeshCheckIssue& issue) noexcept {
+    // 모서리마다 고리에서 만난 쪽의 비트다.
+    Array<uint8> sides(mesh.GetAllocator());
+    if (auto resized = sides.TryResize(mesh.EdgeIdLimit()); !resized) {
+        return Result<bool>::Failure(resized.Error());
+    }
+
+    for (const uint32 vertex : mesh.Vertices()) {
+        for (const uint32 edge : mesh.VertexEdges(vertex)) {
+            const uint32 side = SideOf(mesh.EdgeVertices(edge), vertex);
+            sides[edge] = static_cast<uint8>(sides[edge] | (1u << side));
+        }
+    }
+
+    for (const uint32 edge : mesh.Edges()) {
+        for (uint32 side = 0; side < 2; ++side) {
+            if ((sides[edge] & (1u << side)) == 0) {
+                return Result<bool>::Success(
+                    Report(issue, MeshCheckRule::EdgeRing, mesh.EdgeVertices(edge)[side]));
+            }
+        }
+    }
+
+    // 모두 만났으면 고리의 합이 맞으므로 여기 오지 않는다.
+    return Result<bool>::Success(true);
 }
 
 Result<bool> CheckVertices(const DynamicMesh& mesh, MeshCheckIssue& issue) noexcept {
@@ -139,44 +165,28 @@ Result<bool> CheckVertices(const DynamicMesh& mesh, MeshCheckIssue& issue) noexc
     }
 
     // 고리마다 맞아도, 두 정점 가운데 한쪽 고리에 들지 않은 모서리가 있을 수 있다.
-    if (ringEdges != uint64{mesh.EdgeCount()} * 2) {
-        for (const uint32 edge : mesh.Edges()) {
-            for (const uint32 vertex : mesh.EdgeVertices(edge).ids) {
-                bool found = false;
-                for (const uint32 other : mesh.VertexEdges(vertex)) {
-                    found = found || other == edge;
-                }
-
-                if (!found) {
-                    return Result<bool>::Success(Report(issue, MeshCheckRule::EdgeRing, vertex));
-                }
-            }
-        }
-    }
-
-    return Result<bool>::Success(true);
+    return ringEdges == uint64{mesh.EdgeCount()} * 2 ? Result<bool>::Success(true)
+                                                     : ReportMissingRingEdge(mesh, issue);
 }
 
+// 두 정점을 잇는 모서리가 하나뿐인지 본다. 고리가 모두 온전해야 한다.
 Result<bool> CheckDuplicateEdges(const DynamicMesh& mesh, MeshCheckIssue& issue) noexcept {
-    Array<EdgeKey> keys(mesh.GetAllocator());
-    if (auto reserved = keys.TryReserve(mesh.EdgeCount()); !reserved) {
-        return Result<bool>::Failure(reserved.Error());
+    // 정점마다, 그 정점으로 가는 모서리를 본 마지막 정점이다. 정점 번호는 1을 더해 담는다. 0은 아직
+    // 보지 않은 것이다.
+    Array<uint32> seenFrom(mesh.GetAllocator());
+    if (auto resized = seenFrom.TryResize(mesh.VertexIdLimit()); !resized) {
+        return Result<bool>::Failure(resized.Error());
     }
 
-    for (const uint32 edge : mesh.Edges()) {
-        const MeshIndexPair vertices = mesh.EdgeVertices(edge);
-        // 자리를 앞에서 잡았으므로 실패하지 않는다.
-        (void)keys.TryPushBack(EdgeKey{(uint64{vertices[0]} << 32) | vertices[1], edge});
-    }
+    for (const uint32 vertex : mesh.Vertices()) {
+        for (const uint32 edge : mesh.VertexEdges(vertex)) {
+            const MeshIndexPair vertices = mesh.EdgeVertices(edge);
+            uint32& seen = seenFrom[vertices[1 - SideOf(vertices, vertex)]];
+            if (seen == vertex + 1) {
+                return Result<bool>::Success(Report(issue, MeshCheckRule::DuplicateEdge, edge));
+            }
 
-    keys.Sort([](const EdgeKey& left, const EdgeKey& right) noexcept {
-        return left.vertices != right.vertices ? left.vertices < right.vertices
-                                               : left.edge < right.edge;
-    });
-    for (usize index = 1; index < keys.Size(); ++index) {
-        if (keys[index - 1].vertices == keys[index].vertices) {
-            return Result<bool>::Success(
-                Report(issue, MeshCheckRule::DuplicateEdge, keys[index].edge));
+            seen = vertex + 1;
         }
     }
 

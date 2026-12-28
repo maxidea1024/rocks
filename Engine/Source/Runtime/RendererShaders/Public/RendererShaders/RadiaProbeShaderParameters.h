@@ -61,7 +61,8 @@ struct alignas(16) RadiaProbeParameters {
     GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
     GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderFloat4>> gbufferA;
     GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderFloat4>> gbufferB;
-    GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderFloat4>> gbufferD;
+    // GBuffer D는 층이 있는 배열이다(30.6.7절 RS7e2b — 0번이 custom data).
+    GraphTextureSrvParameter<shader::ShaderTexture2DArray<shader::ShaderFloat4>> gbufferD;
     GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderFloat4>> sceneVelocity;
     GraphTextureSrvParameter<shader::ShaderTexture2D<float>> radiaClosestHzb;
     GraphTextureSrvParameter<shader::ShaderTexture2D<float>> radiaFurthestHzb;

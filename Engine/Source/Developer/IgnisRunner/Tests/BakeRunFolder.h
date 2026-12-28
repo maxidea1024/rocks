@@ -5,6 +5,7 @@
 #include <Core/Guid.h>
 #include <Core/Text/StringBuilder.h>
 #include <IgnisCore/Scene/BakeSceneFile.h>
+#include <IgnisCore/Worker/BakeWorkerFiles.h>
 #include <Platform/File.h>
 #include <Platform/Memory.h>
 #include <TestSupport/Test.h>
@@ -85,12 +86,12 @@ public:
         return FileCount("units");
     }
 
-    // out/final의 파일 수다.
+    // out/final의 할당 파일 수다. 볼륨 파일은 세지 않는다.
     usize AllocationFileCount() const noexcept {
-        return FileCount("final");
+        return FileCount("final", BakeAllocationFileExtension);
     }
 
-    // 두 폴더의 결과(단위 파일·할당 파일·result.rigr)가 byte까지 같은지다.
+    // 두 폴더의 결과(단위 파일·할당 파일·볼륨 파일·result.rigr)가 byte까지 같은지다.
     static bool SameResults(const BakeRunFolder& left, const BakeRunFolder& right,
                             uint32 unitCount) noexcept {
         if (!SameFile(left, right, "result.rigr")) {
@@ -102,6 +103,12 @@ public:
             if (!name || !SameFile(left, right, name.Value().View())) {
                 return false;
             }
+        }
+
+        constexpr StringView Volume = "final/volume.rigv";
+        if (left.Has(Volume) != right.Has(Volume) ||
+            (left.Has(Volume) && !SameFile(left, right, Volume))) {
+            return false;
         }
 
         const usize allocationCount = left.AllocationFileCount();
@@ -127,12 +134,12 @@ public:
 private:
     static constexpr StringView SceneName = "scene.bin";
 
-    usize FileCount(StringView folder) const noexcept {
+    usize FileCount(StringView folder, StringView suffix = {}) const noexcept {
         Array<String> paths(*allocator_);
         auto path = TryFormat(*allocator_, "{}/{}", out_.View(), folder);
         bool exists = false;
         CHECK(path);
-        CHECK(ListDirectoryFiles(platform::PhysicalFileSystem(), path.Value().View(), "", paths,
+        CHECK(ListDirectoryFiles(platform::PhysicalFileSystem(), path.Value().View(), suffix, paths,
                                  exists));
         return paths.Size();
     }

@@ -10,6 +10,10 @@ constexpr uint64 Millisecond = 1'000'000;
 bool Receive(NetReceiveHistory& history, uint64 number, uint64 timeNs = Millisecond,
              bool eliciting = true) noexcept {
     if (!history.TryBegin(number)) {
+        if (eliciting) {
+            history.CountLate();
+        }
+
         return false;
     }
 
@@ -78,6 +82,9 @@ TEST(NetAck_HistoryDropsLateNumbersAndCountsThem) {
     CHECK(!Receive(history, 10));
     CHECK(history.MakeAck(Millisecond).late == 2);
     history.MarkAcked();
+    CHECK(history.MakeAck(Millisecond).late == 0);
+    // 상대가 손실로 세지 않는 것은 알리지 않는다.
+    CHECK(!Receive(history, 4, Millisecond, false));
     CHECK(history.MakeAck(Millisecond).late == 0);
     for (uint32 count = 0; count < 40; ++count) {
         CHECK(!Receive(history, 3));

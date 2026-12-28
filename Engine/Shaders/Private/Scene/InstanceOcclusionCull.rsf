@@ -49,8 +49,8 @@ bool InstanceCullVisible(uint row) {
     camera.viewSize = InstanceCull.sizes.xy;
     camera.hzbSize = InstanceCull.sizes.zw;
     camera.hzbMips = InstanceCull.counts.w;
-    // 켜진 WPO의 최대 변위(cm)만큼 local 상자를 늘린다(Renderer 53.5절).
-    const float worldPad = InstanceCullSceneData[base + GpuSceneWorldOffsetFloat4].x;
+    // WPO와 머티리얼 변위가 옮기는 길이(cm)만큼 local 상자를 늘린다(Renderer 53.5절).
+    const float worldPad = InstanceCullSceneData[base + GpuSceneBoundsPadFloat4].x;
     const float3 center = InstanceCullSceneData[base + GpuSceneBoundsCenterFloat4].xyz;
     const float3 extent =
         InstanceCullSceneData[base + GpuSceneBoundsExtentFloat4].xyz + HzbLocalPad(HzbAxisScale(object), worldPad);

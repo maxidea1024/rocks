@@ -162,6 +162,11 @@ public:
     // 이 연결이 지금 올릴 레벨을 모두 보고했는지다.
     ROCKS_NETREPLICATION_API bool IsReady(uint32 connection) const noexcept;
 
+    // 이 연결에 보낼 메시지가 남았는지다. 거짓이면 번호를 보낼 수 있는 레벨은 모두 보냈고, 그
+    // 도착은 아직 모를 수 있다. 상대가 올렸지만 이쪽에 없는 레벨은 세지 않는다. SendMessages 뒤에
+    // 묻는다.
+    ROCKS_NETREPLICATION_API bool HasUnsent(uint32 connection) const noexcept;
+
     // null이 아니면 이 연결에는 더 보내지 않는다. 연결이 있는 동안 유효하다.
     ROCKS_NETREPLICATION_API const NetLevelMismatch* MismatchOf(uint32 connection) const noexcept;
 

@@ -204,6 +204,7 @@ Result<void> SettingsView::BuildParts() noexcept {
                                                .layouts = args_.layouts,
                                                .defaults = args_.session,
                                                .editGate = args_.session,
+                                               .notifications = args_.notifications,
                                                .instanceLayouts = instanceLayouts_});
     }
 

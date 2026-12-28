@@ -109,6 +109,15 @@ Result<void> AddSkirtLod(Allocator& allocator, Name mask, ClothingData& data) no
             added = lod.simMesh.normals.TryPushBack(made.normal);
         }
 
+        // 모든 정점이 usedBoneNames의 첫 본만 따른다. 본 정보가 없는 천은 쿠킹이 거부한다.
+        if (added) {
+            ClothVertexBones bones;
+            bones.influenceCount = 1;
+            bones.boneIndices[0] = 0;
+            bones.boneWeights[0] = 1.0f;
+            added = lod.simMesh.boneData.TryPushBack(bones);
+        }
+
         if (added) {
             added = map.values.TryPushBack(made.value);
         }
@@ -118,6 +127,7 @@ Result<void> AddSkirtLod(Allocator& allocator, Name mask, ClothingData& data) no
         }
     }
 
+    lod.simMesh.maxBoneWeights = 1;
     auto filled = AddSkirtTriangles(lod.simMesh.indices);
     if (filled) {
         filled = lod.weightMaps.TryPushBack(Move(map));
@@ -148,6 +158,10 @@ Result<uint32> AddSkirt(const ClothPaintSelfCheckArgs& args) noexcept {
         }
 
         SkeletalMesh& mesh = *resolved.Value();
+        if (mesh.bones.bones.IsEmpty()) {
+            return Result<void>::Failure(ErrorCode::NotReady);
+        }
+
         auto name = names->TryIntern(SkirtClothName);
         auto mask = names->TryIntern(SkirtMaskName);
         auto index = registry.AddElement(history.Access(), args.mesh, mesh.clothing);
@@ -160,7 +174,11 @@ Result<uint32> AddSkirt(const ClothPaintSelfCheckArgs& args) noexcept {
         ClothingData& data = mesh.clothing[index.Value()];
         cloth = static_cast<uint32>(index.Value());
         data.name = name.Value();
-        auto filled = AddSkirtLod(data.lods.GetAllocator(), mask.Value(), data);
+        auto filled = data.usedBoneNames.TryPushBack(mesh.bones.bones[0].name);
+        if (filled) {
+            filled = AddSkirtLod(data.lods.GetAllocator(), mask.Value(), data);
+        }
+
         for (usize lod = 0; filled && lod < mesh.sourceLods.Size(); ++lod) {
             filled = data.lodMap.TryPushBack(ClothNoLod);
         }

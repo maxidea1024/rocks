@@ -1,6 +1,6 @@
 #include <Mesh/StaticMesh/StaticMeshCardsValidation.h>
 #include <Mesh/StaticMesh/StaticMeshDistanceFieldValidation.h>
-#include <Mesh/StaticMesh/StaticMeshPolyteValidation.h>
+#include <Mesh/Common/MeshPolyteValidation.h>
 #include <Mesh/StaticMesh/StaticMeshValidation.h>
 
 #include <Mesh/Common/MeshCluster.h>
@@ -116,7 +116,7 @@ Result<void> ValidateStaticMesh(const StaticMesh& mesh, const Package& package, 
 
     const usize sections =
         mesh.renderData.lods.IsEmpty() ? 0 : mesh.renderData.lods[0].sections.Size();
-    return ValidateStaticMeshPolyte(mesh.polyte, sections, meshFailure);
+    return ValidateMeshPolyte(mesh.polyte, sections, 0, meshFailure);
 }
 
 MeshBounds StaticMeshExtendedBounds(const StaticMesh& mesh) noexcept {

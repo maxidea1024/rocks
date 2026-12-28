@@ -5,6 +5,7 @@
 #include <AssetRuntime/OutermostPackage.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMeshCollisionSource.h>
+#include <MeshTools/StaticMeshLodAdjustment.h>
 #include <MeshTools/StaticMeshVertexOrder.h>
 #include <Object/ObjectRegistry.h>
 
@@ -42,14 +43,57 @@ void ChooseChain(Span<const LodInput> inputs, uint32 selected, bool lightmapUvs,
 
 } // namespace
 
-Result<void> ReferencedMeshFail(const CookContext& context, AssetId target,
-                                AssetDiagnosticCode code, ErrorCode error, uint64 detail) noexcept {
+Result<void> ReferencedAssetFail(const CookContext& context, AssetId target,
+                                 AssetDiagnosticCode code, ErrorCode error,
+                                 uint64 detail) noexcept {
     auto failed = CookFail(context, code, error, detail);
     if (context.failure != nullptr) {
         context.failure->related = target;
     }
 
     return failed;
+}
+
+Result<ReferencedAsset> OpenReferencedAsset(CookContext& context, ObjectHandle other) noexcept {
+    using AssetResult = Result<ReferencedAsset>;
+    ObjectRegistry& registry = *context.registry;
+    const ObjectAccessContext& access = context.access;
+    auto id = OutermostPackageId(registry, access, other);
+    if (!id || id.Value().IsNull()) {
+        const ErrorCode error = id ? ErrorCode::InvalidArgument : id.Error();
+        (void)CookFail(context, AssetDiagnosticCode::MissingDependency, error);
+        return AssetResult::Failure(error);
+    }
+
+    ReferencedAsset out;
+    out.asset = id.Value();
+    const auto fail = [&](ErrorCode error) noexcept {
+        (void)ReferencedAssetFail(context, out.asset, AssetDiagnosticCode::MissingDependency,
+                                  error);
+        return AssetResult::Failure(error);
+    };
+    auto outermost = registry.GetOutermost(access, other);
+    if (!outermost) {
+        return fail(outermost.Error());
+    }
+
+    if (outermost.Value() == context.package) {
+        out.bulk = context.bulkSource;
+    } else if (context.dependencies == nullptr) {
+        return fail(ErrorCode::InvalidArgument);
+    } else {
+        out.bulk = context.dependencies->BulkSource(out.asset);
+        if (out.bulk == nullptr) {
+            AssetDiagnostic failure;
+            if (auto opened = context.dependencies->Open(out.asset, &failure); !opened) {
+                return fail(opened.Error());
+            }
+
+            out.bulk = context.dependencies->BulkSource(out.asset);
+        }
+    }
+
+    return out.bulk != nullptr ? AssetResult::Success(out) : fail(ErrorCode::NotFound);
 }
 
 Result<void> ResolveReferencedMesh(CookContext& context, NamePool& names, Name profileName,
@@ -61,80 +105,51 @@ Result<void> ResolveReferencedMesh(CookContext& context, NamePool& names, Name p
         return Result<void>::Success();
     }
 
+    auto opened = OpenReferencedAsset(context, other);
+    if (!opened) {
+        return Result<void>::Failure(opened.Error());
+    }
+
     ObjectRegistry& registry = *context.registry;
     const ObjectAccessContext& access = context.access;
-    auto id = OutermostPackageId(registry, access, other);
-    if (!id) {
-        return CookFail(context, AssetDiagnosticCode::MissingDependency, id.Error());
-    }
-
-    if (id.Value().IsNull()) {
-        return CookFail(context, AssetDiagnosticCode::MissingDependency,
-                        ErrorCode::InvalidArgument);
-    }
-
-    const AssetId target = id.Value();
-    auto outermost = registry.GetOutermost(access, other);
-    if (!outermost) {
-        return ReferencedMeshFail(context, target, AssetDiagnosticCode::MissingDependency,
-                                  outermost.Error());
-    }
-
-    PackageBulkSource* bulk = nullptr;
-    if (outermost.Value() == context.package) {
-        bulk = context.bulkSource;
-    } else if (context.dependencies == nullptr) {
-        return ReferencedMeshFail(context, target, AssetDiagnosticCode::MissingDependency,
-                                  ErrorCode::InvalidArgument);
-    } else {
-        bulk = context.dependencies->BulkSource(target);
-        if (bulk == nullptr) {
-            AssetDiagnostic failure;
-            if (auto opened = context.dependencies->Open(target, &failure); !opened) {
-                return ReferencedMeshFail(context, target, AssetDiagnosticCode::MissingDependency,
-                                          opened.Error());
-            }
-
-            bulk = context.dependencies->BulkSource(target);
-        }
-    }
-
-    if (bulk == nullptr) {
-        return ReferencedMeshFail(context, target, AssetDiagnosticCode::MissingDependency,
-                                  ErrorCode::NotFound);
-    }
-
+    const AssetId target = opened.Value().asset;
     auto type = registry.AcquireType(access, other);
     if (!type || type.Value().Id() != TypeIdOf<StaticMesh>()) {
-        return ReferencedMeshFail(context, target, AssetDiagnosticCode::MissingDependency,
-                                  type ? ErrorCode::TypeMismatch : type.Error());
+        return ReferencedAssetFail(context, target, AssetDiagnosticCode::MissingDependency,
+                                   type ? ErrorCode::TypeMismatch : type.Error());
     }
 
     auto borrowed = registry.Resolve<StaticMesh>(access, other);
     if (!borrowed) {
-        return ReferencedMeshFail(context, target, AssetDiagnosticCode::MissingDependency,
-                                  borrowed.Error());
+        return ReferencedAssetFail(context, target, AssetDiagnosticCode::MissingDependency,
+                                   borrowed.Error());
     }
 
     auto value = borrowed.Value().Get();
     if (!value) {
-        return ReferencedMeshFail(context, target, AssetDiagnosticCode::None, value.Error());
+        return ReferencedAssetFail(context, target, AssetDiagnosticCode::None, value.Error());
     }
 
     const StaticMesh& mesh = *value.Value();
     Array<LodInput> inputs(*context.allocator);
     if (mesh.sourceLods.Size() > StaticMeshMaxLods) {
-        return ReferencedMeshFail(context, target, AssetDiagnosticCode::InvalidSetting,
-                                  ErrorCode::InvalidArgument, mesh.sourceLods.Size());
+        return ReferencedAssetFail(context, target, AssetDiagnosticCode::InvalidSetting,
+                                   ErrorCode::InvalidArgument, mesh.sourceLods.Size());
     }
 
-    if (auto chosen = SelectLodInputs(mesh, profileName, inputs, nullptr); !chosen) {
-        return ReferencedMeshFail(context, target, AssetDiagnosticCode::None, chosen.Error());
+    auto adjustment = FindStaticMeshLodAdjustment(*context.profile, names, mesh);
+    if (!adjustment) {
+        return ReferencedAssetFail(context, target, AssetDiagnosticCode::None, adjustment.Error());
+    }
+
+    if (auto chosen = SelectLodInputs(mesh, profileName, adjustment.Value(), inputs, nullptr);
+        !chosen) {
+        return ReferencedAssetFail(context, target, AssetDiagnosticCode::None, chosen.Error());
     }
 
     if (inputs.IsEmpty()) {
-        return ReferencedMeshFail(context, target, AssetDiagnosticCode::InvalidSource,
-                                  ErrorCode::InvalidArgument);
+        return ReferencedAssetFail(context, target, AssetDiagnosticCode::InvalidSource,
+                                   ErrorCode::InvalidArgument);
     }
 
     const uint32 selected =
@@ -148,13 +163,13 @@ Result<void> ResolveReferencedMesh(CookContext& context, NamePool& names, Name p
         writer.WriteBool(input.baked);
         const MeshSourceData& data = InputData(mesh, input);
         if (auto written = WriteSourceKey(writer, names, data); !written) {
-            return ReferencedMeshFail(context, target, AssetDiagnosticCode::None, written.Error());
+            return ReferencedAssetFail(context, target, AssetDiagnosticCode::None, written.Error());
         }
 
         if (auto written = WriteBuildSettingsKey(*context.registry, context.access,
                                                  *context.allocator, writer, input.build);
             !written) {
-            return ReferencedMeshFail(context, target, AssetDiagnosticCode::None, written.Error());
+            return ReferencedAssetFail(context, target, AssetDiagnosticCode::None, written.Error());
         }
 
         WriteSectionKey(writer, mesh.sectionInfo.View(), input.sectionLod, data.polygonGroupCount);
@@ -164,12 +179,12 @@ Result<void> ResolveReferencedMesh(CookContext& context, NamePool& names, Name p
     writer.WriteI64(lod == ReferencedMeshLod::Collision ? mesh.lodForCollision : 0);
     auto key = writer.Finish();
     if (!key) {
-        return ReferencedMeshFail(context, target, AssetDiagnosticCode::None, key.Error());
+        return ReferencedAssetFail(context, target, AssetDiagnosticCode::None, key.Error());
     }
 
     out.mesh = other;
     out.asset = target;
-    out.bulk = bulk;
+    out.bulk = opened.Value().bulk;
     out.key = key.Value();
     return Result<void>::Success();
 }
@@ -188,14 +203,14 @@ Result<void> BuildReferencedLod(CookContext& context, NamePool& names,
     {
         auto borrowed = registry.Resolve<StaticMesh>(access, target.mesh);
         if (!borrowed) {
-            return ReferencedMeshFail(context, target.asset, AssetDiagnosticCode::MissingDependency,
-                                      borrowed.Error());
+            return ReferencedAssetFail(context, target.asset,
+                                       AssetDiagnosticCode::MissingDependency, borrowed.Error());
         }
 
         auto value = borrowed.Value().Get();
         if (!value) {
-            return ReferencedMeshFail(context, target.asset, AssetDiagnosticCode::None,
-                                      value.Error());
+            return ReferencedAssetFail(context, target.asset, AssetDiagnosticCode::None,
+                                       value.Error());
         }
 
         const StaticMesh& mesh = *value.Value();
@@ -203,8 +218,8 @@ Result<void> BuildReferencedLod(CookContext& context, NamePool& names,
         MeshDiagnostic failure;
         if (auto loaded = source.Load(InputData(mesh, chain[0]), *target.bulk, names, &failure);
             !loaded) {
-            return ReferencedMeshFail(context, target.asset, AssetDiagnosticCode::InvalidSource,
-                                      loaded.Error(), chain[0].sourceLod);
+            return ReferencedAssetFail(context, target.asset, AssetDiagnosticCode::InvalidSource,
+                                       loaded.Error(), chain[0].sourceLod);
         }
 
         if (auto acquired = AcquireSlotNames(names, mesh.materialSlots, leases, slots); !acquired) {
@@ -244,8 +259,8 @@ Result<void> BuildReferencedLod(CookContext& context, NamePool& names,
         StaticMeshBuildResult next(allocator);
         MeshDiagnostic failure;
         if (auto done = BuildLodInput(args, next, &failure); !done) {
-            return ReferencedMeshFail(context, target.asset, failure.code, done.Error(),
-                                      chain[index].sourceLod);
+            return ReferencedAssetFail(context, target.asset, failure.code, done.Error(),
+                                       chain[index].sourceLod);
         }
 
         built = Move(next);

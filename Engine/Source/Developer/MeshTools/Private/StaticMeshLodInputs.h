@@ -14,6 +14,12 @@
 // 정적 메시 쿠킹 LOD 입력 선택이다(Docs/Design/MeshAnimationAssets 5.5.2절 5·5.7.2절). 쿠킹
 // 처리기와 굽기 LOD 빌드(BuildStaticMeshBakeLods — Docs/Design/Ignis 14.8.4절)가 같은 선택을 써서
 // 쿠킹 LOD 번호가 같다.
+namespace rocks {
+
+struct StaticMeshLodAdjustment;
+
+} // namespace rocks
+
 namespace rocks::mesh_cook {
 
 // 원본 LOD 하나를 쿠킹할 때 읽는 원본이다(SelectLodInputs가 고르는 LodInput의 dataLod·baked와
@@ -88,8 +94,13 @@ bool IsReductionBase(Span<const LodInput> inputs, usize index) noexcept;
 // 쿠킹 LOD 입력을 고른다(5.5.2절 5·5.7.2절 — 생성 LOD이고 baked 원본이 있으면 그것, 아니면 축소
 // 설정의 기준 LOD를 줄인다. 줄일 기준이 없는 LOD는 뺀다). selection이 있으면 뺀 LOD의 경고를 쿠킹
 // LOD 번호로 더한다(다음 쿠킹 LOD, 마지막 LOD를 뺐으면 마지막 쿠킹 LOD). 입력이 비면 호출자가
-// InvalidSource로 다룬다. 오류: 할당 실패.
-Result<void> SelectLodInputs(const StaticMesh& mesh, Name profileName, Array<LodInput>& inputs,
+// InvalidSource로 다룬다.
+//
+// adjustment는 메시 LOD 그룹의 보정이다. 입력의 reduction은 보정을 적용한 값이다(5.8.3절). 어느
+// 원본을 읽고 어느 LOD를 줄일지는 보정하기 전의 설정으로 정한다. 보정만으로 줄게 된 LOD는 제 원본을
+// 줄이고, baked 원본에는 비율의 배수만 쓴다. 오류: 할당 실패.
+Result<void> SelectLodInputs(const StaticMesh& mesh, Name profileName,
+                             const StaticMeshLodAdjustment& adjustment, Array<LodInput>& inputs,
                              Array<MeshCookWarning>* selection) noexcept;
 
 // 입력의 축소 정보를 키에 쓴다(기준 입력 번호, 축소기 판, 결과를 바꾸는 축소 설정). 원본을 그대로

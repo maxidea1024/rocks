@@ -1,12 +1,12 @@
 #include "../AnimationStateMachine.h"
-#include "AnimationNodeEasing.h"
-#include "AnimationPoseNodeTable.h"
-#include "AnimationPropertyFields.h"
 #include "BuiltInAnimationNodes.h"
 #include "StateMachineAnimationNode.h"
 
 #include <AnimationGraph/AnimationGraphRole.h>
 #include <AnimationGraph/AnimationNodeKeys.h>
+#include <AnimationGraph/Nodes/AnimationNodeEasing.h>
+#include <AnimationGraph/Nodes/AnimationPoseNodeTable.h>
+#include <AnimationGraph/Nodes/AnimationPropertyFields.h>
 #include <AnimationGraph/Nodes/AnimationStateAliasProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationStateAliasProperties.h>
 #include <AnimationGraph/Nodes/AnimationStateJunctionProperties.generated.h>

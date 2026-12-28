@@ -1,4 +1,5 @@
 #include <TestSupport/Test.h>
+#include <Base/InitializerList.h>
 #include <Core/Text/String.h>
 #include <NetBase/NetMemory.h>
 #include <NetSession/NetAuthProvider.h>
@@ -65,6 +66,7 @@ TEST(NetSessionMessages_JoinRequestRoundTrip) {
     request.playerName = "가나다";
     request.schemaHash = HashOf(7);
     request.contentHash = HashOf(8);
+    request.content = {.assetCount = 0x01020304, .assetsHash = 0x1122334455667788};
     request.token = Span<const uint8>(token);
     request.resumeToken = Span<const uint8>(resume);
     REQUIRE(request.options.TryAdd("team", "blue"));
@@ -82,6 +84,7 @@ TEST(NetSessionMessages_JoinRequestRoundTrip) {
     REQUIRE(ReadJoinRequest(Span<const uint8>(buffer, written.Value()), read));
     CHECK(read.buildId == request.buildId && read.playerName == request.playerName);
     CHECK(read.schemaHash == request.schemaHash && read.contentHash == request.contentHash);
+    CHECK(read.content.assetCount == 0x01020304 && read.content.assetsHash == 0x1122334455667788);
     CHECK(SameBytes(read.token, request.token));
     CHECK(SameBytes(read.resumeToken, request.resumeToken));
     CHECK(read.options.View().Size() == 2 && read.options.Find("team") == StringView("blue"));
@@ -165,7 +168,20 @@ TEST(NetSessionMessages_RepliesRoundTrip) {
         [&](Span<const uint8> bytes) noexcept { return ReadJoinRejected(bytes, readRejected); });
     REQUIRE(ReadJoinRejected(Span<const uint8>(buffer, written.Value()), readRejected));
     CHECK(readRejected.reason == rejected.reason && readRejected.text == rejected.text);
-    CHECK(readRejected.detail == rejected.detail);
+    CHECK(readRejected.detail == rejected.detail && !readRejected.asksForTypes);
+    // 마지막 byte가 목록을 청하는 표시다. 타입이 다를 때만 쓴다.
+    buffer[written.Value() - 1] = 2;
+    CHECK(!ReadJoinRejected(Span<const uint8>(buffer, written.Value()), readRejected));
+    buffer[written.Value() - 1] = 1;
+    CHECK(ReadJoinRejected(Span<const uint8>(buffer, written.Value()), readRejected) &&
+          readRejected.asksForTypes);
+    buffer[1] = static_cast<uint8>(NetCloseReason::ContentMismatch);
+    CHECK(!ReadJoinRejected(Span<const uint8>(buffer, written.Value()), readRejected));
+    rejected.asksForTypes = true;
+    uint8 other[NetMaxSessionMessageBytes];
+    CHECK(TryWriteJoinRejected(rejected, Span<uint8>(other)));
+    rejected.reason = NetCloseReason::ContentMismatch;
+    CHECK(TryWriteJoinRejected(rejected, Span<uint8>(other)).Error() == ErrorCode::InvalidArgument);
     buffer[1] = 0;
     CHECK(!ReadJoinRejected(Span<const uint8>(buffer, written.Value()), readRejected));
     buffer[1] = NetCloseReasonCount;
@@ -219,17 +235,40 @@ TEST(NetSessionMessages_RepliesRoundTrip) {
 
 TEST(NetSessionMessages_WorldMessagesKeepTheirKind) {
     uint8 buffer[16];
-    auto written =
-        TryWriteWorldMessage(NetSessionMessageKind::WorldReady, 0x12345678, Span<uint8>(buffer));
+    auto written = TryWriteWorldReady(0x12345678, Span<uint8>(buffer));
     REQUIRE(written && written.Value() == 5);
     uint32 number = 0;
-    const Span<const uint8> message(buffer, 5);
-    CHECK(ReadWorldMessage(NetSessionMessageKind::WorldReady, message, number));
-    CHECK(number == 0x12345678);
-    CHECK(!ReadWorldMessage(NetSessionMessageKind::PlayerStart, message, number));
-    CHECK(
-        !ReadWorldMessage(NetSessionMessageKind::WorldReady, Span<const uint8>(buffer, 4), number));
-    CHECK(!TryWriteWorldMessage(NetSessionMessageKind::JoinRequest, 1, Span<uint8>(buffer)));
+    NetPlayerStart start;
+    CHECK(ReadWorldReady(Span<const uint8>(buffer, 5), number) && number == 0x12345678);
+    CHECK(!ReadPlayerStart(Span<const uint8>(buffer, 5), start));
+    CHECK(!ReadWorldReady(Span<const uint8>(buffer, 4), number));
+    CHECK(!ReadWorldReady(Span<const uint8>(buffer, 6), number));
+    CHECK(!TryWriteWorldReady(1, Span<uint8>(buffer, 4)));
+
+    // 종류만 바꾼 WorldReady는 PlayerStart가 아니다. 한 byte가 모자란다.
+    buffer[0] = static_cast<uint8>(NetSessionMessageKind::PlayerStart);
+    CHECK(!ReadPlayerStart(Span<const uint8>(buffer, 5), start));
+}
+
+TEST(NetSessionMessages_PlayerStartSaysWhetherThereIsAPlayerState) {
+    uint8 buffer[16];
+    for (const bool hasPlayerState : {false, true}) {
+        auto written = TryWritePlayerStart(
+            {.worldNumber = 0x12345678, .hasPlayerState = hasPlayerState}, Span<uint8>(buffer));
+        REQUIRE(written && written.Value() == 6);
+        NetPlayerStart start;
+        CHECK(ReadPlayerStart(Span<const uint8>(buffer, 6), start));
+        CHECK(start.worldNumber == 0x12345678 && start.hasPlayerState == hasPlayerState);
+        uint32 number = 0;
+        CHECK(!ReadWorldReady(Span<const uint8>(buffer, 6), number));
+        CHECK(!ReadPlayerStart(Span<const uint8>(buffer, 5), start));
+        CHECK(!ReadPlayerStart(Span<const uint8>(buffer, 7), start));
+    }
+
+    NetPlayerStart start;
+    buffer[5] = 2;
+    CHECK(!ReadPlayerStart(Span<const uint8>(buffer, 6), start));
+    CHECK(!TryWritePlayerStart({}, Span<uint8>(buffer, 5)));
 }
 
 TEST(NetServerStatus_RoundTripAndLimits) {

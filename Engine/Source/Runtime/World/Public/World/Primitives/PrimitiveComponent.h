@@ -28,6 +28,7 @@
 #include <World/Physics/QueryParams.h>
 #include <World/Pointer/PointerHit.h>
 #include <World/SceneComponent.h>
+#include <World/Physics/TriangleMaterialMask.h>
 #include <World/Primitives/PrimitiveTypes.h>
 #include <World/Primitives/LightBakePrimitiveSettings.h>
 #include <World/Primitives/LightmapType.h>
@@ -1770,6 +1771,12 @@ protected:
     // 모르는 컴포넌트 — 모든 삼각형이 부분 재질). 오류: 할당 실패.
     virtual Result<void> BuildTriangleMaterials(Array<BodyMaterial>& out) const noexcept;
 
+    // 슬롯별 물리 재질 마스크 표를 out 끝에 더한다(PhysicsModule 14.8절). 칸의 번호는
+    // BuildTriangleMaterials의 표와 같고 마스크가 없는 슬롯은 null이다. 어느 슬롯에도 없으면
+    // 비운다. 삼각형 재질 표와 같은 때에 부른다. 기본은 비움이다. 오류: 할당 실패.
+    virtual Result<void>
+    BuildTriangleMasks(Array<SharedPtr<const TriangleMaterialMask>>& out) const noexcept;
+
     // 물리 상태가 있거나 원하면 지금 값으로 body를 다시 만들고 풀린 자손을 합친다(편집 뒤 — 실패는
     // Warning SystemStateRecreateFailed).
     void RebuildBody() noexcept;
@@ -1865,7 +1872,7 @@ protected:
     // 여러 body를 가진 파생은 모든 body를 바꾼다(PhysicsModule 9.5절 PH9d3b).
     virtual void PushBodyCollision() noexcept;
 
-    // body가 있으면 삼각형 슬롯별 재질 표를 장면에 보낸다(접촉 값만 — 할당 실패는 Warning).
+    // body가 있으면 삼각형 슬롯별 재질 표와 마스크 표를 장면에 보낸다(할당 실패는 Warning).
     // RefreshBodyMaterial·RefreshBodyContactMaterial이 슬롯 0 재질과 상관없이 부른다(슬롯 0이 아닌
     // 슬롯만 바뀌어도). 기본은 자기 body(weld면 루트 body)다. 여러 body가 같은 표를 쓰는 파생이
     // 모든 body에 보낸다(InstancedStaticMeshComponent — EngineRuntime 43.10절 ERD166).

@@ -48,8 +48,9 @@ float4 LoadRayShadowCustomData(uint shadingModel, int2 pixel) {
     if (ShadingModelUsesCustomData(shadingModel)) {
         uint width = 0u;
         uint height = 0u;
-        gbufferD.GetDimensions(width, height);
-        customData = gbufferD.Load(int3(min(pixel, int2(width, height) - int2(1, 1)), 0));
+        uint layers = 0u;
+        gbufferD.GetDimensions(width, height, layers);
+        customData = gbufferD.Load(int4(min(pixel, int2(width, height) - int2(1, 1)), GBufferCustomDataLayer, 0));
     }
 
     return customData;

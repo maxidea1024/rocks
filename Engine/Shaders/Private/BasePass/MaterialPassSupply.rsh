@@ -73,7 +73,16 @@ static GpuSceneInstance MaterialPassInstanceSpace;
 #define MaterialPassInstanceSpace MaterialPassInstance
 #endif
 static float2 MaterialPassTexCoords[MATERIAL_MAX_TEXCOORDS];
+#if MATERIAL_SUPPLY_LIGHTMAP
 #if MATERIAL_ANALYTIC_DERIVATIVES
+// 이 픽셀, 오른쪽, 아래의 라이트맵 atlas UV다(Renderer 30.8.2절). MeshPassPolyteStagePixel이 채운다.
+static float2 MaterialPassCornerLightmapUvs[3];
+#else
+// 이 화소의 라이트맵 atlas UV다(Renderer 30.7.8절). MeshPassMaterialPixelInputs가 채운다.
+static float2 MaterialPassLightmapUv;
+#endif
+#endif
+#if MATERIAL_ANALYTIC_DERIVATIVES || MATERIAL_DISPLACEMENT_DERIVATIVES
 // 이 픽셀, 오른쪽, 아래의 UV다(MaterialSystem 7.9절). MaterialInputs::derivativeCorner로 고른다.
 static float2 MaterialPassCornerTexCoords[MATERIAL_MAX_TEXCOORDS * 3];
 #endif
@@ -254,7 +263,7 @@ float MaterialPassDepthOfFieldFunctionOf(float depth, uint mode) {
 
 // ---- VERTEX ----
 
-#if MATERIAL_ANALYTIC_DERIVATIVES
+#if MATERIAL_ANALYTIC_DERIVATIVES || MATERIAL_DISPLACEMENT_DERIVATIVES
 // 픽셀 문맥의 UV를 채운 뒤 그 자리의 것으로 옮겨 둔다.
 void MaterialPassStoreTexCoords(uint corner) {
     [unroll]
@@ -268,7 +277,13 @@ float2 MaterialPassTexCoordOf(MaterialVertexInputs c, uint channel) {
 }
 
 float2 MaterialPassTexCoordOf(MaterialInputs c, uint channel) {
-    return MaterialPassCornerTexCoords[c.derivativeCorner * MATERIAL_MAX_TEXCOORDS + channel];
+    const float2 stored = MaterialPassCornerTexCoords[c.derivativeCorner * MATERIAL_MAX_TEXCOORDS + channel];
+#if MATERIAL_ANALYTIC_DERIVATIVES
+    return stored;
+#else
+    // 변위만 이웃 자리를 채운다. 그 밖의 함수는 하드웨어 미분을 쓰므로 가운데는 옮겨 둔 값이 없다.
+    return c.derivativeCorner == 0u ? MaterialPassTexCoords[channel] : stored;
+#endif
 }
 
 #define MaterialPassTexCoord(c, a0) MaterialPassTexCoordOf((c), (uint)(a0))
@@ -283,6 +298,16 @@ float2 MaterialPassTexCoordOf(MaterialInputs c, uint channel) {
 #define MaterialPassTransformTangentNormalToWorld(c, a0) normalize(mul((a0), (c).tangentToWorld))
 #endif
 #define MaterialPassTransformWorldVectorToTangent(c, a0) mul((c).tangentToWorld, (a0))
+
+// ---- LIGHTMAP ----
+
+#if MATERIAL_SUPPLY_LIGHTMAP
+#if MATERIAL_ANALYTIC_DERIVATIVES
+#define MaterialPassLightmapUvs(c) MaterialPassCornerLightmapUvs[(c).derivativeCorner]
+#else
+#define MaterialPassLightmapUvs(c) MaterialPassLightmapUv
+#endif
+#endif
 
 // ---- PRIMITIVE ----
 

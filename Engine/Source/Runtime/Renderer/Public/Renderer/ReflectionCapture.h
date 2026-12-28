@@ -5,8 +5,10 @@
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Math/Vector4.h>
+#include <RenderData/RenderLightDesc.h>
 #include <RenderData/RenderReflectionCaptureDesc.h>
 #include <Renderer/ReflectionCaptureSlot.h>
+#include <Renderer/ReflectionMixing.h>
 
 // 반사 capture CPU 참조다(Docs/Design/Renderer 30.3절 RS7b — UE ReflectionEnvironmentComposite.ush·
 // ReflectionEnvironmentShared.ush·ReflectionEnvironmentCapture.cpp·BRDF.ush). 셰이더와 같은 식을
@@ -57,6 +59,11 @@ inline constexpr uint32 ReflectionCaptureFloat4Count = 7;
 // CalcCubeFaceViewRotationMatrix — face 0–5 = +X·−X·+Y·−Y·+Z·−Z, up은 +Y, ±Y면은 ∓Z, right = up ×
 // dir). face ≥ 6이면 단위 행렬이다.
 ROCKS_RENDERER_API Mat4d ReflectionCaptureFaceRotation(uint32 face) noexcept;
+
+// 반사 capture가 하늘을 빼고 sky light에 맡기는가다(UE CaptureSceneToScratchCubemap의
+// SkyLightCaptureParameters.x == 1). 확산까지 모두 구운 sky light(Static)는 실행 중에 바뀌지
+// 않으므로 capture가 하늘을 직접 찍는다(x == 2 — sky light가 없을 때와 같다).
+ROCKS_RENDERER_API bool ReflectionCaptureExcludesSky(const RenderSkyLightDesc& sky) noexcept;
 
 // capture cube에 쓰는 알파다(UE CopySceneColorToCubeFaceColorPS 갈래 x = 1·2): sky light가 있으면
 // 1 − smoothstep(0.8 D, D, distance)(distance가 무한이면 0), 없으면 1.
@@ -115,13 +122,40 @@ struct ReflectionCaptureSampleRequest {
     uint32 arraySlot = 0;
 };
 
-// UE CompositeReflectionCapturesAndSkylightTWS(동적 sky light·정적 조명 없음 갈래)다. captures는 셀
-// 순서(정렬 순서 — 먼저가 위)이고 sample(request)는 cube array 표본 RGBA(mip은 호출자가 정한다)를
-// 돌려준다. 결과 = Σ capture 기여 + 남은 알파 × skyReflection.
+// 구운 조명이 있는 view의 섞기 입력이다(30.6.8절 RS7e3).
+struct ReflectionCaptureMixInputs {
+    ReflectionMixing mixing;
+    // 수신점의 정적 간접 조도 휘도와 표면 roughness다.
+    double indirectIrradiance = 0.0;
+    double roughness = 0.0;
+    // capture slot마다의 평균 밝기다. 음수면 내용이 없는 slot이다.
+    Span<const float> slotBrightness;
+    // capture 합에 곱하는 간접 반사광 배율(precomputedIndirectSpecularColorScale)이다.
+    Vec3d indirectSpecularScale{1.0, 1.0, 1.0};
+    double indirectSpecularScaleLuminance = 1.0;
+    // sky light의 확산을 구울 수 있는가(Dynamic이 아님)와 그 평균 밝기(× 하늘 색 휘도)다. 참이면
+    // 하늘 반사도 배율을 받고, 거짓이면 배율 뒤에 더한다.
+    bool bakedSky = false;
+    double skyBrightness = 0.0;
+};
+
+// 옛 slot과 새 slot의 평균 밝기를 cube와 같은 비율로 섞는다. 한쪽이 비었으면 다른 쪽 값이고, 둘 다
+// 비었으면 음수다(셰이더 ReflectionCaptureBlendedBrightness).
+ROCKS_RENDERER_API double
+ReflectionCaptureBlendedBrightness(const ReflectionCaptureShading& capture,
+                                   Span<const float> slotBrightness) noexcept;
+
+// UE CompositeReflectionCapturesAndSkylightTWS다. captures는 셀 순서(정렬 순서 — 먼저가 위)이고
+// sample(request)는 cube array 표본 RGBA(mip은 호출자가 정한다)를 돌려준다. mix가 null이면(구운
+// 조명이 없는 view) 결과 = Σ capture 기여 + 남은 알파 × skyReflection이고, 있으면 capture 합과
+// 구울 수 있는 하늘 반사에 간접 조도로 정한 배율을 곱한다.
 template <typename SampleFunction>
 Vec3d CompositeReflectionCaptures(Span<const ReflectionCaptureShading> captures,
                                   const Vec3d& position, const Vec3d& ray, double startAlpha,
-                                  const Vec3d& skyReflection, SampleFunction&& sample) noexcept {
+                                  const Vec3d& skyReflection, SampleFunction&& sample,
+                                  const ReflectionCaptureMixInputs* mix = nullptr) noexcept {
+    double brightness = 0.0;
+    double brightnessLeft = 1.0;
     Vec3d result;
     double alpha = startAlpha;
     for (const ReflectionCaptureShading& capture : captures) {
@@ -154,6 +188,29 @@ Vec3d CompositeReflectionCaptures(Span<const ReflectionCaptureShading> captures,
         const double scale = distanceAlpha * capture.brightness * alpha;
         result += Vec3d(value.x, value.y, value.z) * scale;
         alpha *= 1.0 - value.w * distanceAlpha;
+        const double average =
+            mix != nullptr ? ReflectionCaptureBlendedBrightness(capture, mix->slotBrightness)
+                           : -1.0;
+        if (average >= 0.0) {
+            brightness += average * distanceAlpha * brightnessLeft;
+            brightnessLeft *= 1.0 - distanceAlpha;
+        }
+    }
+
+    if (mix != nullptr) {
+        result =
+            Vec3d(result.x * mix->indirectSpecularScale.x, result.y * mix->indirectSpecularScale.y,
+                  result.z * mix->indirectSpecularScale.z);
+        brightness *= mix->indirectSpecularScaleLuminance;
+        if (mix->bakedSky) {
+            result += skyReflection * alpha;
+            brightness += mix->skyBrightness * brightnessLeft;
+            alpha = 0.0;
+        }
+
+        result = result * static_cast<double>(ReflectionMixingWeight(
+                              mix->mixing, static_cast<float>(mix->indirectIrradiance),
+                              static_cast<float>(brightness), static_cast<float>(mix->roughness)));
     }
 
     return result + skyReflection * alpha;

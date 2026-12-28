@@ -136,9 +136,9 @@ enum class BakeScanRoots : uint8 {
 
 // module을 훑어 out을 채운다(앞 값을 비운다). traits는 그 번역의 유효 traits다(world 노멀
 // 공간 판정). table은 쓰는 용도로 채운 규칙이다. 오류: table이 비었음(InvalidArgument), 할당 실패.
-Result<void> ScanBakeMaterial(const material::IrModule& module,
-                              const material::MaterialTraitsDesc& traits,
-                              const BakeContextTable& table, BakeMaterialScan& out,
-                              BakeScanRoots roots = BakeScanRoots::All) noexcept;
+ROCKS_IGNIS_API Result<void> ScanBakeMaterial(const material::IrModule& module,
+                                              const material::MaterialTraitsDesc& traits,
+                                              const BakeContextTable& table, BakeMaterialScan& out,
+                                              BakeScanRoots roots = BakeScanRoots::All) noexcept;
 
 } // namespace rocks::bake_material

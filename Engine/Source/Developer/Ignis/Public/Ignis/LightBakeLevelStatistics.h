@@ -27,6 +27,10 @@ struct LightBakeLevelStatistics {
     // 표면이 덮은 texel 수와, 그 가운데 값을 쓸 수 없는 수다(IGN013).
     uint64 coveredTexels = 0;
     uint64 invalidTexels = 0;
+    // 이 Level 몫의 볼륨 라이트맵 벽돌 수와 byte다(색인 포함, 압축 전). 배치한 Level 인스턴스의
+    // 몫까지 더한다. 주 Level과 맞지 않아 저장하지 않은 몫(IGN043)도 센다.
+    uint32 volumeBricks = 0;
+    uint64 volumeBytes = 0;
 };
 
 } // namespace rocks

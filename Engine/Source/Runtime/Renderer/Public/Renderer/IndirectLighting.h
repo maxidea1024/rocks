@@ -110,8 +110,8 @@ DynamicGiReplacesBakedDiffuse(const IndirectLightingResolution& resolution) noex
 ROCKS_RENDERER_API void TurnOffBakedDiffuse(ViewConstants& constants) noexcept;
 
 // 동적 확산 GI를 그리는 view가 sky light 확산을 더하는 방식이다. 라이트맵을 끄면 거기 구운
-// 하늘빛도 사라지므로 모든 화소에 더한다. lightmapKeepsBaked(라이트맵 화소가 구운 간접광을
-// 유지하는 GLES Forward+)면 라이트맵 화소에는 더하지 않는다.
+// 하늘빛도 사라지므로 모든 화소에 더한다. lightmapKeepsBaked(라이트맵과 볼륨 화소가 구운
+// 간접광을 유지하는 GLES Forward+)면 바꾸지 않는다.
 ROCKS_RENDERER_API RenderSkyLightDiffuse
 SkyLightDiffuseWithDynamicGi(RenderSkyLightDiffuse baked, bool lightmapKeepsBaked) noexcept;
 

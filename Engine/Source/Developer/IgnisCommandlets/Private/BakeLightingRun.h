@@ -32,8 +32,6 @@ private:
     Result<int32> ReadProfile() noexcept;
     Result<int32> OpenLevels() noexcept;
     Result<int32> OpenLevel(StringView name, bool isMain) noexcept;
-    // 레벨 이름(논리 경로나 AssetId)의 id다. 실패하면 줄을 쓰고 code에 넣는다.
-    bool ResolveLevel(StringView name, AssetId& id, Result<int32>& code) noexcept;
 
     Result<int32> Bake() noexcept;
     Result<int32> BakeWithProgress(LightBakeSession& bake) noexcept;

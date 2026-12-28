@@ -253,6 +253,18 @@ bool IsUsableBentElement(const BodyShapeElement& element) noexcept {
            WithinBentLimit(element.halfHeight);
 }
 
+// first부터의 삼각형이 거울상이 되는 자리에 있는지다. 자리는 삼각형 중심이다.
+bool IsTriangleMirrored(const SplineMeshCurve& curve, const TriangleMeshData& mesh,
+                        usize first) noexcept {
+    double forward = 0.0;
+    for (usize corner = 0; corner < TriangleMeshIndicesPerTriangle; ++corner) {
+        forward +=
+            SplineForwardValue(mesh.vertices[mesh.indices[first + corner]], curve.ForwardAxis());
+    }
+
+    return curve.IsMirroredAt(forward / static_cast<double>(TriangleMeshIndicesPerTriangle));
+}
+
 } // namespace
 
 Result<void> BendCollisionElements(const SplineMeshCurve& curve,
@@ -349,15 +361,9 @@ Result<SharedPtr<TriangleMeshData>> BendTriangleMesh(const SplineMeshCurve& curv
         return MeshResult::Success(SharedPtr<TriangleMeshData>());
     }
 
-    const SplineMeshAxis axis = curve.ForwardAxis();
     for (usize first = 0; first + TriangleMeshIndicesPerTriangle <= bent.indices.Size();
          first += TriangleMeshIndicesPerTriangle) {
-        double forward = 0.0;
-        for (usize corner = 0; corner < TriangleMeshIndicesPerTriangle; ++corner) {
-            forward += SplineForwardValue(mesh.vertices[mesh.indices[first + corner]], axis);
-        }
-
-        if (curve.IsMirroredAt(forward / static_cast<double>(TriangleMeshIndicesPerTriangle))) {
+        if (IsTriangleMirrored(curve, mesh, first)) {
             const uint32 second = bent.indices[first + 1];
             bent.indices[first + 1] = bent.indices[first + 2];
             bent.indices[first + 2] = second;
@@ -365,6 +371,61 @@ Result<SharedPtr<TriangleMeshData>> BendTriangleMesh(const SplineMeshCurve& curv
     }
 
     return made;
+}
+
+Result<void> FindMirroredTriangles(const SplineMeshCurve& curve, const TriangleMeshData& mesh,
+                                   Array<uint32>& out) noexcept {
+    for (usize first = 0; first + TriangleMeshIndicesPerTriangle <= mesh.indices.Size();
+         first += TriangleMeshIndicesPerTriangle) {
+        if (!IsTriangleMirrored(curve, mesh, first)) {
+            continue;
+        }
+
+        if (auto added =
+                out.TryPushBack(static_cast<uint32>(first / TriangleMeshIndicesPerTriangle));
+            !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<SharedPtr<const TriangleUvData>>
+BendTriangleUvs(const SharedPtr<const TriangleUvData>& source, Span<const uint32> mirrored,
+                Allocator& allocator) noexcept {
+    using UvResult = Result<SharedPtr<const TriangleUvData>>;
+    if (!source || mirrored.IsEmpty()) {
+        return UvResult::Success(SharedPtr<const TriangleUvData>(source));
+    }
+
+    auto made = SharedPtr<TriangleUvData>::TryMake(allocator, allocator);
+    if (!made) {
+        return UvResult::Failure(made.Error());
+    }
+
+    TriangleUvData& bent = *made.Value();
+    bent.triangleCount = source->triangleCount;
+    bent.channelCount = source->channelCount;
+    if (auto copied = bent.uvs.TryAppend(source->uvs.View()); !copied) {
+        return UvResult::Failure(copied.Error());
+    }
+
+    for (const uint32 triangle : mirrored) {
+        if (triangle >= bent.triangleCount) {
+            return UvResult::Failure(ErrorCode::CorruptData);
+        }
+
+        for (uint32 channel = 0; channel < bent.channelCount; ++channel) {
+            const usize first = (static_cast<usize>(channel) * bent.triangleCount + triangle) *
+                                TriangleMeshIndicesPerTriangle;
+            const Vec2 second = bent.uvs[first + 1];
+            bent.uvs[first + 1] = bent.uvs[first + 2];
+            bent.uvs[first + 2] = second;
+        }
+    }
+
+    return UvResult::Success(SharedPtr<const TriangleUvData>(Move(made.Value())));
 }
 
 Result<SharedPtr<ClothEnvironmentGeometry>>

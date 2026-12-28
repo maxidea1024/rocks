@@ -14,6 +14,7 @@
 #include <RenderBase/PipelineStatePresets.h>
 #include <RenderGraph/GraphPassAccesses.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/InstanceCullingGpu.h>
 #include <Renderer/LightProfileAtlasGpu.h>
 #include <Renderer/PathTracingGlassEnergy.h>
 #include <Renderer/RadiaHitLightingGpu.h>
@@ -22,6 +23,7 @@
 #include <Renderer/RendererLog.h>
 #include <Renderer/SceneGpuFrame.h>
 #include <Renderer/SkyLightGpu.h>
+#include <Renderer/VolumetricCloud.h>
 #include <Renderer/VolumetricCloudGpu.h>
 #include <RendererShaders/PathTracingShaderParameters.h>
 #include <RendererShaders/PathTracingShaderParameters.shaderparams.h>
@@ -41,6 +43,7 @@ namespace {
 
 TraceScopeName PathTracingCameraRaysPassName("Renderer.PathTracingCameraRays");
 TraceScopeName PathTracingTracePassName("Renderer.PathTracingTrace");
+TraceScopeName PathTracingSegmentLightsPassName("Renderer.PathTracingSegmentLights");
 TraceScopeName PathTracingShadePassName("Renderer.PathTracingShade");
 TraceScopeName PathTracingSubsurfacePassName("Renderer.PathTracingSubsurface");
 TraceScopeName PathTracingAccumulatePassName("Renderer.PathTracingAccumulate");
@@ -57,7 +60,9 @@ constexpr uint32 PathTracingPathBytes =
     RayPathBytes + PathTracingMediumBytes + PathTracingWalkBytes;
 static_assert(RayHitRecordBytes <= PathTracingRayBytes && RayHitPlaceBytes <= PathTracingRayBytes &&
               PathTracingPathBytes <= PathTracingRayBytes &&
-              PathTracingLightBytes + PathTracingGuideBytes <= PathTracingRayBytes);
+              PathTracingLightBytes + PathTracingGuideBytes + PathCloudRays * PathCloudRayBytes +
+                      PathSegmentBytes + PathHoldoutBytes <=
+                  PathTracingRayBytes);
 
 using PathTracingRecorder = radia_probe::Recorder<PathTracingParameters, PathTracingConstants>;
 
@@ -87,6 +92,36 @@ graphics::PipelineBindingNames PathTracingNames() noexcept {
     return names;
 }
 
+// 추적하는 CS의 이름이다. 이 CS는 광선의 버퍼를 쓰기만 하므로 읽는 자리에 격자를 둔다.
+graphics::PipelineBindingNames PathTracingTraceNames() noexcept {
+    graphics::PipelineBindingNames names = PathTracingNames();
+    names.bufferViews[4] = PathTracingGridTopName;
+    names.bufferViews[5] = PathTracingGridIndirectionName;
+    names.bufferViews[6] = PathTracingGridDensestName;
+    names.bufferViews[8] = PathTracingGridExtinctionName;
+    names.bufferViews[9] = PathTracingGridScatteringName;
+    names.bufferViews[11] = PathTracingGridEmissionName;
+    return names;
+}
+
+// 비추는 CS의 이름이다. 그림자 광선이 격자를 지난다.
+graphics::PipelineBindingNames PathTracingShadeNames() noexcept {
+    graphics::PipelineBindingNames names = PathTracingNames();
+    names.bufferViews[9] = PathTracingGridTopName;
+    names.bufferViews[13] = PathTracingGridIndirectionName;
+    names.bufferViews[14] = PathTracingGridDensestName;
+    names.bufferViews[15] = PathTracingGridExtinctionName;
+    return names;
+}
+
+// 광선 위의 광원을 고르는 CS의 이름이다. 매질의 산란도 격자에서 읽는다.
+graphics::PipelineBindingNames PathTracingSegmentNames() noexcept {
+    graphics::PipelineBindingNames names = PathTracingShadeNames();
+    names.bufferViews[4] = PathTracingGridScatteringName;
+    names.bufferViews[5] = PathTracingGridEmissionName;
+    return names;
+}
+
 // 그림만 쓰는 CS 둘(누적, 통계 줄이기)의 이름이다. 광선의 버퍼를 쓰지 않으므로 그 자리에 통계와
 // 안내 그림을 둔다.
 graphics::PipelineBindingNames PathTracingImageNames() noexcept {
@@ -108,8 +143,22 @@ struct PathTracingStreams {
     GraphBuffer lights;
 };
 
+bool SamplesSegmentLights(const PathTracingInputs& inputs) noexcept {
+    return PathTracingSamplesSegmentLights(inputs.settings, inputs.volumes,
+                                           inputs.lighting->localLightCount);
+}
+
+// 광선마다의 빛이 차지하는 byte다. 안내 그림의 값과 구름에 가릴 수 있는 빛의 기록, 볼륨을 지나는
+// 구간, holdout이 가린 비율이 차례로 뒤에 붙는다.
+uint32 PathTracingLightStride(const PathTracingInputs& inputs) noexcept {
+    return PathTracingLightBytes + (inputs.guides ? PathTracingGuideBytes : 0u) +
+           (inputs.volumes.clouds ? PathCloudRays * PathCloudRayBytes : 0u) +
+           (SamplesSegmentLights(inputs) ? PathSegmentBytes : 0u) +
+           (inputs.settings.holdout.active ? PathHoldoutBytes : 0u);
+}
+
 Result<PathTracingStreams> CreatePathTracingStreams(RenderGraph& graph, uint64 rays,
-                                                    bool guides) noexcept {
+                                                    uint32 lightBytes) noexcept {
     struct Request {
         GraphBuffer* target;
         uint32 bytes;
@@ -120,9 +169,7 @@ Result<PathTracingStreams> CreatePathTracingStreams(RenderGraph& graph, uint64 r
     const Request requests[] = {{&streams.hits, RayHitRecordBytes, "PathTracingHits"},
                                 {&streams.places, RayHitPlaceBytes, "PathTracingHitPlaces"},
                                 {&streams.paths, PathTracingPathBytes, "PathTracingPaths"},
-                                {&streams.lights,
-                                 PathTracingLightBytes + (guides ? PathTracingGuideBytes : 0u),
-                                 "PathTracingLights"}};
+                                {&streams.lights, lightBytes, "PathTracingLights"}};
     for (const Request& request : requests) {
         auto made = radia_lighting::CreateRawBuffer(graph, rays * (request.bytes / sizeof(uint32)),
                                                     request.name);
@@ -136,6 +183,11 @@ Result<PathTracingStreams> CreatePathTracingStreams(RenderGraph& graph, uint64 r
     return Result<PathTracingStreams>::Success(streams);
 }
 
+bool HasPathTracingGrid(const PathTracingVoxelGrid& grid) noexcept {
+    return !grid.top.IsNull() && !grid.indirection.IsNull() && !grid.densest.IsNull() &&
+           !grid.extinction.IsNull() && !grid.scattering.IsNull() && !grid.emission.IsNull();
+}
+
 bool HasPathTracingInputs(const PathTracingInputs& inputs) noexcept {
     const bool stats = inputs.settings.adaptiveErrorThreshold > 0.0f;
     const bool history =
@@ -147,6 +199,9 @@ bool HasPathTracingInputs(const PathTracingInputs& inputs) noexcept {
            inputs.lighting->surfaces != nullptr && !inputs.skyCube.IsNull() &&
            (!PathTracingNeedsGlassEnergy(inputs.settings, inputs.scene) ||
             inputs.glassEnergy.Size() == PathGlassEnergyTexels) &&
+           (!inputs.volumes.heterogeneous || HasPathTracingGrid(inputs.grid)) &&
+           (!inputs.volumes.clouds || (inputs.clouds != nullptr &&
+                                       (inputs.sample == 0 || !inputs.historyCloudMap.IsNull()))) &&
            (inputs.sample == 0 || history);
 }
 
@@ -156,6 +211,29 @@ Result<GraphBufferView> ReadOrZeros(RenderGraph& graph, radia_lighting::GraphVie
     constexpr uint8 Zeros[PathTracingStartMediumBytes] = {};
     return source.IsNull() ? engine_compute::UploadRawBuffer(graph, Zeros, name)
                            : Result<GraphBufferView>::Success(views.Read(source));
+}
+
+// 격자를 묶는다. 격자가 없으면 읽히지 않는 버퍼 하나를 그 자리에 둔다.
+Result<void> FillPathTracingGrid(RenderGraph& graph, const PathTracingInputs& inputs,
+                                 PathTracingParameters& out) noexcept {
+    PathTracingVoxelGrid grid = inputs.grid;
+    if (!inputs.volumes.heterogeneous) {
+        auto none = UploadUintBuffer(graph, Span<const uint32>(), "PathTracingNoGrid");
+        if (!none) {
+            return Result<void>::Failure(none.Error());
+        }
+
+        const GraphBufferView unused = none.Value();
+        grid = PathTracingVoxelGrid{unused, unused, unused, unused, unused, unused};
+    }
+
+    out.pathTracingGridTop.view = grid.top;
+    out.pathTracingGridIndirection.view = grid.indirection;
+    out.pathTracingGridDensest.view = grid.densest;
+    out.pathTracingGridExtinction.view = grid.extinction;
+    out.pathTracingGridScattering.view = grid.scattering;
+    out.pathTracingGridEmission.view = grid.emission;
+    return Result<void>::Success();
 }
 
 // 표면만 빼고 모두 채운 자원이다. CS마다 제가 쓰는 것만 고르므로 읽는 칸과 쓰는 칸이 같은 버퍼여도
@@ -253,6 +331,10 @@ MakePathTracingParameters(RenderGraph& graph, const PathTracingInputs& inputs,
     parameters->pathTracingVolumes.view = volumes.Value();
     parameters->pathTracingStartMedium.view = medium.Value();
     parameters->pathTracingSkyTable.view = skyTable.Value();
+    if (auto filled = FillPathTracingGrid(graph, inputs, *parameters); !filled) {
+        return Out::Failure(filled.Error());
+    }
+
     auto made = views.Status();
     return made ? Out::Success(parameters) : Out::Failure(made.Error());
 }
@@ -459,8 +541,18 @@ uint32 PathTracingPartsOf(const PathTracingSettings& settings) noexcept {
 uint32 PathTracingVolumeFlagsOf(const PathTracingInputs& inputs) noexcept {
     return (inputs.volumes.fog ? PathTracingFog : 0u) |
            (inputs.volumes.atmosphere ? PathTracingAtmosphere : 0u) |
+           (inputs.volumes.heterogeneous ? PathTracingHeterogeneous : 0u) |
+           (inputs.volumes.clouds ? PathTracingClouds : 0u) |
            (inputs.settings.analyticTransmittance ? PathTracingAnalyticTransmittance : 0u) |
+           (SamplesSegmentLights(inputs) ? PathTracingSegments : 0u) |
            (inputs.settings.atmosphereGround ? PathTracingShowsGround : 0u);
+}
+
+uint32 PathTracingHoldoutFlagsOf(const PathTracingHoldoutSettings& holdout) noexcept {
+    return (holdout.active ? PathTracingHoldout : 0u) | (holdout.fog ? PathTracingHoldsFog : 0u) |
+           (holdout.atmosphere ? PathTracingHoldsAtmosphere : 0u) |
+           (holdout.heterogeneous ? PathTracingHoldsHeterogeneous : 0u) |
+           (holdout.clouds ? PathTracingHoldsClouds : 0u);
 }
 
 uint32 PathTracingFlagsOf(const PathTracingInputs& inputs, uint32 trace, uint32 count) noexcept {
@@ -470,14 +562,61 @@ uint32 PathTracingFlagsOf(const PathTracingInputs& inputs, uint32 trace, uint32 
            (inputs.settings.adaptiveErrorThreshold > 0.0f ? PathTracingAdaptive : 0u) |
            (inputs.guides ? PathTracingGuides : 0u) |
            (inputs.settings.energyConservation ? PathTracingConservesEnergy : 0u) |
-           PathTracingVolumeFlagsOf(inputs) | PathTracingPartsOf(inputs.settings);
+           PathTracingHoldoutFlagsOf(inputs.settings.holdout) | PathTracingVolumeFlagsOf(inputs) |
+           PathTracingPartsOf(inputs.settings);
+}
+
+// 구름 머티리얼의 CS는 root 상수를 MeshDraw로 쓴다. 볼륨을 걷는 데 읽는 값만 옮긴다.
+PathTracingCloudConstants
+PathTracingCloudConstantsOf(const PathTracingConstants& constants,
+                            const PathTracingSettings& settings) noexcept {
+    PathTracingCloudConstants cloud{};
+    cloud.pathTracingCloudControl = constants.pathTracingControl;
+    cloud.pathTracingCloudState = constants.pathTracingState;
+    cloud.pathTracingCloudScale = constants.pathTracingScale;
+    cloud.pathTracingCloudSky = constants.pathTracingSky;
+    cloud.pathTracingCloudAdaptive = constants.pathTracingAdaptive;
+    // 옥타브의 상한이 머티리얼의 것보다 커도 된다. 1이면 첫 산란만 한다.
+    cloud.pathTracingCloudMapping =
+        shader::ShaderUint4{math::Max(settings.cloudMapSamples, 1u),
+                            settings.cloudOctaves ? VolumetricCloudMaxOctaveCount : 1u, 0u, 0u};
+    return cloud;
+}
+
+// 구름 맵을 잰다(13.9절). 누적을 시작할 때 한 번이다.
+Result<GraphBuffer> AddPathTracingCloudMap(const SceneGpuFrame& frame,
+                                           const PathTracingInputs& inputs,
+                                           const PathTracingParameters& shared) noexcept {
+    using Out = Result<GraphBuffer>;
+    const uint64 bytes = PathTracingCloudMapBytes(inputs.settings.cloudMapResolution);
+    auto map =
+        radia_lighting::CreateRawBuffer(frame.graph, bytes / sizeof(uint32), "PathTracingCloudMap");
+    if (!map) {
+        return map;
+    }
+
+    radia_lighting::GraphViews views(frame.graph);
+    PathTracingCloudRequest request;
+    request.pass = PathTracingCloudPass::Map;
+    request.constants = PathTracingCloudConstantsOf(PathTracingConstants{}, inputs.settings);
+    request.parameters = &shared;
+    request.cloudMap = views.Write(map.Value());
+    request.groups =
+        WrapGroupCount(GroupsFor(static_cast<uint32>(bytes / PathCloudMapBytes), RayHitGroupSize));
+    if (auto made = views.Status(); !made) {
+        return Out::Failure(made.Error());
+    }
+
+    auto added = inputs.clouds->AddPass(frame, request);
+    return added ? Out::Success(map.Value()) : Out::Failure(added.Error());
 }
 
 // 띠 하나의 표본을 구해 이력에 섞는다(10.3절). shared는 표면이 빈 자원이다.
 Result<void> AddPathTracingBand(const SceneGpuFrame& frame, const PathTracingShaders& shaders,
                                 const PathTracingInputs& inputs,
-                                const PathTracingParameters& shared, uint32 skyLevels,
-                                uint32 firstRow, uint32 rows) noexcept {
+                                const PathTracingParameters& shared,
+                                const PathTracingTargets& targets, uint32 firstRow,
+                                uint32 rows) noexcept {
     const uint32 width = static_cast<uint32>(inputs.renderSize.x);
     const uint32 rays = width * rows;
     const PathTracingSettings& settings = inputs.settings;
@@ -493,7 +632,7 @@ Result<void> AddPathTracingBand(const SceneGpuFrame& frame, const PathTracingSha
         shader::ShaderFloat4{settings.filterWidth, settings.maxPathIntensity, PathTracingRayLength,
                              1.0f / (static_cast<float>(inputs.sample) + 1.0f)};
     constants.pathTracingSky =
-        shader::ShaderUint4{skyLevels, 0u, 0u, math::Max(settings.maxVolumeSteps, 1u)};
+        shader::ShaderUint4{targets.skyLevels, 0u, 0u, math::Max(settings.maxVolumeSteps, 1u)};
     const PathTracingLens& lens = settings.lens;
     constants.pathTracingLens = shader::ShaderFloat4{lens.radius[0], lens.radius[1],
                                                      lens.focusDistance, lens.petzvalBoxRadius};
@@ -506,14 +645,48 @@ Result<void> AddPathTracingBand(const SceneGpuFrame& frame, const PathTracingSha
                              settings.subsurfaceGuidingRatio, inputs.skyVolumetricScattering};
 
     const graphics::PipelineBindingNames names = PathTracingNames();
+    const graphics::PipelineBindingNames traceNames = PathTracingTraceNames();
+    const graphics::PipelineBindingNames segmentNames = PathTracingSegmentNames();
+    const graphics::PipelineBindingNames shadeNames = PathTracingShadeNames();
+    const bool segments = SamplesSegmentLights(inputs);
     const ComputeGroupCount groups = WrapGroupCount(GroupsFor(rays, RayHitGroupSize));
+    PathTracingCloudRequest clouds;
+    clouds.parameters = &shared;
+    clouds.groups = groups;
+    if (inputs.volumes.clouds) {
+        radia_lighting::GraphViews views(frame.graph);
+        clouds.cloudMap = views.Read(targets.cloudMap);
+        if (auto made = views.Status(); !made) {
+            return made;
+        }
+    }
+
+    // 구름을 보는 경로의 볼륨과 그림자는 구름 머티리얼의 CS가 걷는다(13.9절).
+    const auto addClouds = [&](PathTracingCloudPass pass) noexcept {
+        if (!inputs.volumes.clouds) {
+            return Result<void>::Success();
+        }
+
+        clouds.pass = pass;
+        clouds.constants = PathTracingCloudConstantsOf(constants, settings);
+        return inputs.clouds->AddPass(frame, clouds);
+    };
     PathTracingRecorder recorder(frame, &shared, constants, *inputs.bindings);
     recorder.Add(shaders.cameraRays, names, PathTracingCameraRaysPassName, groups);
     for (uint32 trace = 0; trace < traces; ++trace) {
         constants.pathTracingControl.w = trace;
         constants.pathTracingState.z = PathTracingFlagsOf(inputs, trace, traces);
         recorder.SetParameters(&shared);
-        recorder.Add(shaders.trace, names, PathTracingTracePassName, groups);
+        recorder.Add(shaders.trace, traceNames, PathTracingTracePassName, groups);
+        if (segments) {
+            recorder.Add(shaders.segmentLights, segmentNames, PathTracingSegmentLightsPassName,
+                         groups);
+        }
+
+        if (auto walked = addClouds(PathTracingCloudPass::Walk); !walked) {
+            return walked;
+        }
+
         // 카메라 광선에는 걷는 경로가 없다.
         if (walks && trace != 0) {
             recorder.Add(shaders.subsurface, names, PathTracingSubsurfacePassName, groups);
@@ -530,7 +703,10 @@ Result<void> AddPathTracingBand(const SceneGpuFrame& frame, const PathTracingSha
         }
 
         recorder.SetParameters(surfaces.Value());
-        recorder.Add(shaders.shade, names, PathTracingShadePassName, groups);
+        recorder.Add(shaders.shade, shadeNames, PathTracingShadePassName, groups);
+        if (auto shadowed = addClouds(PathTracingCloudPass::Shadow); !shadowed) {
+            return shadowed;
+        }
     }
 
     recorder.SetParameters(&shared);
@@ -640,7 +816,8 @@ void ExecutePathTracingComposite(GraphPassContext& pass,
     DrawFullscreenTriangle(commands);
 }
 
-// 색 + 배경의 투과(둘째 출력) × 장면 색이고, 덮은 만큼 장면 알파의 투명함을 없앤다. 깊이는 늘 쓴다.
+// 색 + 배경의 투과(둘째 출력) × 장면 색이고, 알파는 holdout이 가린 비율에 덮고 남은 장면
+// 알파를 더한다. 깊이는 늘 쓴다.
 Result<graphics::PipelineHandle>
 FindPathTracingCompositePipeline(const SceneGpuFrame& frame, const PathTracingShaders& shaders,
                                  graphics::PixelFormat depthFormat) noexcept {
@@ -657,8 +834,8 @@ FindPathTracingCompositePipeline(const SceneGpuFrame& frame, const PathTracingSh
     blend.enable = true;
     blend.sourceColor = graphics::BlendFactor::One;
     blend.destinationColor = graphics::BlendFactor::Source1Color;
-    blend.sourceAlpha = graphics::BlendFactor::Zero;
-    blend.destinationAlpha = graphics::BlendFactor::InverseSourceAlpha;
+    blend.sourceAlpha = graphics::BlendFactor::One;
+    blend.destinationAlpha = graphics::BlendFactor::Source1Alpha;
     blend.writeMask = graphics::ColorWriteMask::All;
     SetBlend(pipeline.state, blend);
     pipeline.state.depthFormat = depthFormat;
@@ -687,11 +864,16 @@ Result<void> OpenPathTracing(Allocator& allocator, ShaderSet& shaders,
 
     PathTracingShaders opened;
     const graphics::PipelineBindingNames names = PathTracingNames();
+    // 자원 지도의 이름은 그 CS를 기록할 때의 이름과 같아야 한다. 다르면 버퍼가 다른 자리로 간다.
+    const graphics::PipelineBindingNames traceNames = PathTracingTraceNames();
+    const graphics::PipelineBindingNames segmentNames = PathTracingSegmentNames();
+    const graphics::PipelineBindingNames shadeNames = PathTracingShadeNames();
     const graphics::PipelineBindingNames imageNames = PathTracingImageNames();
     const Request requests[] = {
         {PathTracingCameraRaysComputeType, opened.cameraRays, names},
-        {PathTracingTraceComputeType, opened.trace, names},
-        {PathTracingShadeComputeType, opened.shade, names},
+        {PathTracingTraceComputeType, opened.trace, traceNames},
+        {PathTracingSegmentLightsComputeType, opened.segmentLights, segmentNames},
+        {PathTracingShadeComputeType, opened.shade, shadeNames},
         {PathTracingSubsurfaceComputeType, opened.subsurface, names},
         {PathTracingAccumulateComputeType, opened.accumulate, imageNames},
         {PathTracingStartMediumTraceComputeType, opened.startMediumTrace, names},
@@ -739,6 +921,13 @@ bool PathTracingNeedsGlassEnergy(const PathTracingSettings& settings,
     return settings.energyConservation && (scene.translucents || scene.waters);
 }
 
+bool PathTracingSamplesSegmentLights(const PathTracingSettings& settings,
+                                     const PathTracingVolumes& volumes,
+                                     uint32 localLights) noexcept {
+    return settings.volumeLightSampling && localLights != 0 &&
+           (volumes.fog || volumes.atmosphere || volumes.heterogeneous || volumes.clouds);
+}
+
 uint32 PathTracingTraceCount(const PathTracingSettings& settings, bool translucents,
                              bool subsurfaces) noexcept {
     return settings.maxBounces + 1 + (translucents ? settings.maxTransparentLayers : 0u) +
@@ -784,6 +973,10 @@ uint32 PathTracingBandRows(IntVec2 renderSize, uint64 bufferBytes) noexcept {
     return static_cast<uint32>(math::Min(rays / width, static_cast<uint64>(renderSize.y)));
 }
 
+uint64 PathTracingCloudMapBytes(uint32 cells) noexcept {
+    return uint64{cells} * cells * PathCloudMapBytes;
+}
+
 uint32 PathTracingClosureSeed(uint32 sample, uint32 trace, uint32 firstRow) noexcept {
     const uint64 mixed = HashCombine(HashCombine(sample, trace), firstRow);
     return static_cast<uint32>(MixHash(mixed)) | 1u;
@@ -813,12 +1006,13 @@ Result<PathTracingTargets> AddPathTracingPasses(const SceneGpuFrame& frame,
         targets.medium = inputs.historyMedium;
         targets.skyTable = inputs.historySkyTable;
         targets.skyLevels = inputs.historySkyLevels;
+        targets.cloudMap = inputs.volumes.clouds ? inputs.historyCloudMap : GraphBuffer{};
     }
 
     const uint32 rows = static_cast<uint32>(inputs.renderSize.y);
     auto streams = CreatePathTracingStreams(
         graph, static_cast<uint64>(inputs.renderSize.x) * static_cast<uint64>(bandRows),
-        inputs.guides);
+        PathTracingLightStride(inputs));
     if (!streams) {
         return Out::Failure(streams.Error());
     }
@@ -832,9 +1026,18 @@ Result<PathTracingTargets> AddPathTracingPasses(const SceneGpuFrame& frame,
         return Out::Failure(filled.Error());
     }
 
+    if (inputs.volumes.clouds && targets.cloudMap.IsNull()) {
+        auto map = AddPathTracingCloudMap(frame, inputs, *shared.Value());
+        if (!map) {
+            return Out::Failure(map.Error());
+        }
+
+        targets.cloudMap = map.Value();
+    }
+
     for (uint32 first = 0; first < rows; first += bandRows) {
-        auto added = AddPathTracingBand(frame, shaders, inputs, *shared.Value(), targets.skyLevels,
-                                        first, math::Min(bandRows, rows - first));
+        auto added = AddPathTracingBand(frame, shaders, inputs, *shared.Value(), targets, first,
+                                        math::Min(bandRows, rows - first));
         if (!added) {
             return Out::Failure(added.Error());
         }

@@ -3,6 +3,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <Platform/Memory.h>
 #include <Renderer/RadiaRadiosityLayout.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/SkyLightGpu.h>
@@ -59,6 +60,7 @@ graphics::PipelineBindingNames RadiaVisualizeSceneNames() noexcept {
     names.bufferViews[9] = RadiaCardPagesName;
     names.bufferViews[10] = RadiaInstancesName;
     names.bufferViews[11] = RadiaPageUpdateListName;
+    names.bufferViews[12] = RadiaHeightfieldsName;
     names.writableTextures[0] = RadiaVisualizeOutputName;
     names.writableTextures[1] = RadiaFeedbackTargetName;
     return names;
@@ -116,6 +118,9 @@ MakeRadiaVisualizeConstants(const RadiaVisualizeInputs& inputs) noexcept {
         inputs.feedback.tileSize, static_cast<uint32>(inputs.feedback.jitter.x),
         static_cast<uint32>(inputs.feedback.jitter.y), inputs.feedback.firstRow};
     constants.visualizeFeedbackScale.x = inputs.settings.feedback.levelBias;
+    constants.visualizeTerrain =
+        shader::ShaderUint4{inputs.scene.heightfieldCount, inputs.settings.terrainTraceSteps,
+                            platform::BitCast<uint32>(inputs.settings.terrainTraceBias), 0u};
     return constants;
 }
 
@@ -137,6 +142,7 @@ MakeRadiaVisualizeParameters(RenderGraph& graph, const RadiaVisualizeInputs& inp
     parameters->radiaPages.view = inputs.scene.pages;
     parameters->radiaCardPages.view = inputs.scene.cardPages;
     parameters->radiaInstances.view = inputs.scene.instances;
+    parameters->radiaHeightfields.view = inputs.scene.heightfields;
     parameters->radiaSurfaceDepth.texture = inputs.surface.depth;
     parameters->radiaSurfaceDepth.sampler = radia_lighting::TexelSampler();
     parameters->radiaSurfaceValues.texture = RadiaVisualizeSource(inputs);

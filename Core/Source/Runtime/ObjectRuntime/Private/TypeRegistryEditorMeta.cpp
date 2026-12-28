@@ -470,6 +470,48 @@ Span<const Guid> CopyGuids(Span<const Guid> ids, Guid*& guids) noexcept {
     return copy;
 }
 
+// 버튼 목록이 규칙(EditorButtonMeta)을 지키는지다. 스크립트 타입의 함수는 host가 알고 있어
+// functions에서 찾지 않는다.
+bool ValidEditorButtons(Span<const EditorButtonMeta> buttons, Span<const FunctionSchema> functions,
+                        bool script) noexcept {
+    if (buttons.Size() > MaxTypeEditorButtons) {
+        return false;
+    }
+
+    for (usize index = 0; index < buttons.Size(); ++index) {
+        const EditorButtonMeta& button = buttons[index];
+        if (button.function == Guid{} || button.name.Size() == 0 ||
+            !IsDisplayText(button.name, MaxDisplayNameBytes, false) ||
+            !IsDisplayText(button.displayName, MaxDisplayNameBytes, false) ||
+            !IsCategoryPath(button.category) || !IsDisplayText(button.help, MaxHelpBytes, true)) {
+            return false;
+        }
+
+        for (usize earlier = 0; earlier < index; ++earlier) {
+            if (buttons[earlier].function == button.function ||
+                SameText(buttons[earlier].name, button.name)) {
+                return false;
+            }
+        }
+
+        if (script) {
+            continue;
+        }
+
+        const FunctionSchema* found = nullptr;
+        for (const FunctionSchema& function : functions) {
+            found = function.id == button.function ? &function : found;
+        }
+
+        if (found == nullptr || (found->flags & static_cast<uint32>(FunctionFlags::Static)) != 0 ||
+            found->parameters.Size() != 0 || found->result.value.kind != ValueKind::Opaque) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 } // namespace
 
 bool IsDisplayText(Span<const char> text, usize maxBytes, bool allowNewline) noexcept {
@@ -529,7 +571,9 @@ usize EditorMetaBlockLayout::Place(usize offset) noexcept {
     opOffset = AlignEditorMetaOffset(end, alignof(EditConditionOp));
     end = opOffset + ops * sizeof(EditConditionOp);
     viewOffset = AlignEditorMetaOffset(end, alignof(Span<const char>));
-    return viewOffset + views * sizeof(Span<const char>);
+    end = viewOffset + views * sizeof(Span<const char>);
+    buttonOffset = AlignEditorMetaOffset(end, alignof(EditorButtonMeta));
+    return buttonOffset + buttons * sizeof(EditorButtonMeta);
 }
 
 Result<EditorMetaBlockLayout> ValidateFieldEditorMetas(Span<const FieldSchema> fields) noexcept {
@@ -722,10 +766,10 @@ bool SameFieldEditorMeta(const FieldEditorMeta* left, const FieldEditorMeta* rig
            SameValues(left->excludedValues, right->excludedValues);
 }
 
-Result<EditorMetaBlockLayout> ValidateTypeEditorMeta(const TypeEditorMeta* meta,
-                                                     Span<const char> typeName, uint32 typeFlags,
-                                                     bool isStruct,
-                                                     Span<const FieldSchema> fields) noexcept {
+Result<EditorMetaBlockLayout>
+ValidateTypeEditorMeta(const TypeEditorMeta* meta, Span<const char> typeName, uint32 typeFlags,
+                       bool isStruct, Span<const FieldSchema> fields,
+                       Span<const FunctionSchema> functions) noexcept {
     EditorMetaBlockLayout layout;
     layout.metaSize = sizeof(TypeEditorMeta);
     layout.metaAlign = alignof(TypeEditorMeta);
@@ -742,7 +786,7 @@ Result<EditorMetaBlockLayout> ValidateTypeEditorMeta(const TypeEditorMeta* meta,
         meta->flags != 0 || meta->hideCategories.Size() != 0 || meta->showCategories.Size() != 0 ||
         meta->autoExpandCategories.Size() != 0 || meta->autoCollapseCategories.Size() != 0 ||
         meta->prioritizeCategories.Size() != 0 || meta->hiddenFields.Size() != 0 ||
-        meta->multiLineFields.Size() != 0;
+        meta->multiLineFields.Size() != 0 || meta->buttons.Size() != 0;
     if (isStruct && classOnly) {
         return reject("a struct has only DisplayName, Category and Help");
     }
@@ -790,7 +834,22 @@ Result<EditorMetaBlockLayout> ValidateTypeEditorMeta(const TypeEditorMeta* meta,
                       "a multi-line field that is not text, or too many fields");
     }
 
+    if (!ValidEditorButtons(meta->buttons, functions,
+                            (typeFlags & static_cast<uint32>(TypeFlags::Script)) != 0)) {
+        return reject("an editor button repeats an ID or a name, has invalid text, or names a "
+                      "function that is not a member of this class without parameters and result "
+                      "value");
+    }
+
     layout.metas = 1;
+    layout.buttons = meta->buttons.Size();
+    for (const EditorButtonMeta& button : meta->buttons) {
+        if (!AddText(layout, button.name) || !AddText(layout, button.displayName) ||
+            !AddText(layout, button.category) || !AddText(layout, button.help)) {
+            return Result<EditorMetaBlockLayout>::Failure(ErrorCode::Overflow);
+        }
+    }
+
     layout.guids =
         meta->fieldOrder.Size() + meta->hiddenFields.Size() + meta->multiLineFields.Size();
     if (!AddText(layout, meta->displayName) || !AddText(layout, meta->category) ||
@@ -823,6 +882,17 @@ const TypeEditorMeta* CopyTypeEditorMeta(const EditorMetaBlockLayout& layout, ui
     copy->fieldOrder = CopyGuids(meta->fieldOrder, guids);
     copy->hiddenFields = CopyGuids(meta->hiddenFields, guids);
     copy->multiLineFields = CopyGuids(meta->multiLineFields, guids);
+    auto* buttons = reinterpret_cast<EditorButtonMeta*>(block + layout.buttonOffset);
+    for (usize index = 0; index < meta->buttons.Size(); ++index) {
+        const EditorButtonMeta& button = meta->buttons[index];
+        auto* made = ::new (buttons + index) EditorButtonMeta(button);
+        made->name = CopyText(button.name, text);
+        made->displayName = CopyText(button.displayName, text);
+        made->category = CopyText(button.category, text);
+        made->help = CopyText(button.help, text);
+    }
+
+    copy->buttons = Span<const EditorButtonMeta>(buttons, meta->buttons.Size());
     return copy;
 }
 

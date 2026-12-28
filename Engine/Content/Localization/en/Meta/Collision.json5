@@ -204,6 +204,10 @@
       "source": "Collision",
       "context": "rocks::CollisionSettings DisplayName"
     },
+    "28bb05a6-d9f3-c6e2-1d81-f0b91f008d3c": {
+      "source": "Clamp",
+      "context": "rocks::MaterialMaskAddress::Clamp DisplayName"
+    },
     "298f8f9e-6be8-7ed2-1a78-300232c49b09": {
       "source": "Slerp",
       "context": "rocks::ConstraintDrives::slerp DisplayName"
@@ -303,6 +307,10 @@
     "3dfa04bb-4753-5a9a-c3be-9d199161ba19": {
       "source": "Constraint Limits",
       "context": "rocks::ConstraintLimits DisplayName"
+    },
+    "40ed3834-6d07-9ed2-3920-d5fcc78d9451": {
+      "source": "Wrap",
+      "context": "rocks::MaterialMaskAddress::Wrap DisplayName"
     },
     "418b8951-906f-541f-ecb5-687e113b517c": {
       "source": "Use a soft (spring) limit instead of a hard limit.",
@@ -920,6 +928,10 @@
       "source": "Game Trace Channel 5",
       "context": "rocks::CollisionChannel::GameTraceChannel5 DisplayName"
     },
+    "cfd4f511-b2de-f094-44ad-dbd914ceaa60": {
+      "source": "Material Mask Address",
+      "context": "rocks::MaterialMaskAddress DisplayName"
+    },
     "d0a03654-9a1c-3f8d-7239-94c7cf011c1b": {
       "source": "No Collision",
       "context": "rocks::CollisionEnabled::NoCollision DisplayName"
@@ -979,6 +991,10 @@
     "df1b1e68-2f53-7ee3-d666-26407f7d04da": {
       "source": "Angular Breakable",
       "context": "rocks::ConstraintBreakSettings::angularBreakable DisplayName"
+    },
+    "df8c1b98-520d-026b-805f-aac1a8a2d9b1": {
+      "source": "Mirror",
+      "context": "rocks::MaterialMaskAddress::Mirror DisplayName"
     },
     "e06ed112-b4ff-c59c-a2d0-12661cbe1402": {
       "source": "Collision Profile Setup",

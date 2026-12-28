@@ -1,0 +1,10 @@
+# '@editorButton' (3.13, ScriptRuntime 55.4): a class function that is not 'async', takes no parameters and returns nothing or
+# 'Result<void>'. An 'open' function may be a button, and its override needs no attribute. It is an execution context of its
+# own, so a second one on the same function is S0621.
+error S0621 15:5
+error S0621 19:5
+error S0621 23:5
+error S0621 27:5
+error S0621 31:19
+error S0621 40:1
+error S0621 44:5

@@ -1,4 +1,3 @@
-#include "AnimationPoseNodeTable.h"
 #include "BuiltInAnimationNodes.h"
 
 #include <AnimationGraph/AnimationBindContext.h>
@@ -8,6 +7,7 @@
 #include <AnimationGraph/AnimationUpdateContext.h>
 #include <AnimationGraph/Nodes/AnimationInertializeNodeProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationInertializeNodeProperties.h>
+#include <AnimationGraph/Nodes/AnimationPoseNodeTable.h>
 #include <AnimationRuntime/PoseInertializer.h>
 #include <AnimationRuntime/PoseInertializerFrame.h>
 #include <AnimationRuntime/PoseSkeleton.h>

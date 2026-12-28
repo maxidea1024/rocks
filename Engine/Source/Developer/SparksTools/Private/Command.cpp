@@ -5,8 +5,8 @@
 #include <SparksTestHost/TestRunner.h>
 #include "CommandInternal.h"
 
-// `sparks` 명령 실행이다(Docs/Design/SparksTools.ko.md 2절·7절·8절·9절 — check·dump·build·ids·fmt·
-// test).
+// `sparks` 명령 실행이다(Docs/Design/SparksTools/02-StagesStructure.ko.md 2절·7절·8절·9절 —
+// check·dump·build·ids·fmt· test).
 namespace rocks::sparks::tools {
 
 namespace detail {

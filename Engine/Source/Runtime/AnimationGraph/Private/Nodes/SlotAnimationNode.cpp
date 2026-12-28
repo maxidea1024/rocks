@@ -1,6 +1,4 @@
 #include "AnimationPoseMixer.h"
-#include "AnimationPoseNodeTable.h"
-#include "AnimationPropertyFields.h"
 #include "BuiltInAnimationNodes.h"
 
 #include <AnimationGraph/AnimationBindContext.h>
@@ -8,6 +6,8 @@
 #include <AnimationGraph/AnimationInertialRequest.h>
 #include <AnimationGraph/AnimationNodeKeys.h>
 #include <AnimationGraph/AnimationUpdateContext.h>
+#include <AnimationGraph/Nodes/AnimationPoseNodeTable.h>
+#include <AnimationGraph/Nodes/AnimationPropertyFields.h>
 #include <AnimationGraph/Nodes/AnimationSlotNodeProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationSlotNodeProperties.h>
 #include <AnimationRuntime/Blend/AnimationBlendWeight.h>

@@ -42,6 +42,9 @@ struct BakeLight {
     BakeLightType type = BakeLightType::Point;
     BakeLightMobility mobility = BakeLightMobility::Static;
     Vec3 position;
+    // position으로 반올림할 때 버린 나머지다(더하면 double 위치). 그림자 채널의 겹침 판정만 쓴다:
+    // 원점이 달라도 같은 답이어야 한다(Docs/Design/Ignis 14.11.2절).
+    Vec3 positionRemainder;
     // 광원 +X(빛이 나가는 방향)다(UE FLightData::Direction).
     Vec3 direction{1.0f, 0.0f, 0.0f};
     // 광원 +Z다(UE GPU Lightmass 광원의 Tangent — rect 면과 IES 방향).

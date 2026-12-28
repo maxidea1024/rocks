@@ -37,7 +37,7 @@ inline constexpr usize CollisionIndexBytes = sizeof(uint32);
 // 번호, Docs/Design/CollisionData.ko.md 2.2절). 컴포넌트 body와 같은 타입을 쓴다.
 
 // 단순·복잡 충돌의 쓰임이다(UE ECollisionTraceFlag — 4.6절).
-ROCKS_ENUM()
+ROCKS_ENUM(ScriptType)
 enum class CollisionComplexity : uint8 {
     Default = 0,
     SimpleAndComplex = 1,
@@ -286,6 +286,14 @@ MakeUnsupportedCollisionWarning(UnsupportedCollisionFeature feature, uint64 coun
 ROCKS_PHYSICSASSETS_API Result<void>
 ValidateSimpleCollision(const SimpleCollision& collision,
                         CollisionDiagnostic* failure = nullptr) noexcept;
+
+// 형상 하나가 위의 값 규칙을 지키는지다(크기 > 0, 길이 ≥ 0, 모든 값이 유한). 형상을 에셋이 아닌
+// 곳에 담는 쪽이 하나씩 가릴 때 쓴다.
+ROCKS_PHYSICSASSETS_API bool IsValidCollisionShape(const CollisionSphere& shape) noexcept;
+ROCKS_PHYSICSASSETS_API bool IsValidCollisionShape(const CollisionBox& shape) noexcept;
+ROCKS_PHYSICSASSETS_API bool IsValidCollisionShape(const CollisionCapsule& shape) noexcept;
+ROCKS_PHYSICSASSETS_API bool IsValidCollisionShape(const CollisionTaperedCapsule& shape) noexcept;
+ROCKS_PHYSICSASSETS_API bool IsValidCollisionShape(const CollisionCylinder& shape) noexcept;
 
 // geometry가 4.8절 3의 점·index 규칙을 지키는지 본다(점 수, 점 유한, index 수, 범위, 삼각형 수).
 // 오류: InvalidCollisionData·InvalidArgument(점 수 상한만 CapacityExceeded)와

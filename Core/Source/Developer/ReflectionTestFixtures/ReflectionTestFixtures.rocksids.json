@@ -1889,6 +1889,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::EditorButtonTarget::presses",
+      "id": "aeb1ae5d68654902b7b9af30e6be6ad2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::EditorMetaEntry::rank",
       "id": "eb7c420fb7db4ffe992f75247acbf12b",
       "aliases": [],
@@ -7356,6 +7363,69 @@
     },
     {
       "kind": "function",
+      "name": "rocks::reflection_fixture::EditorButtonChild::Apply",
+      "id": "1e30140937dd40f4b2ca29f22a200309",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::EditorButtonTarget::Clear",
+      "id": "6cae7c6ef9f145bcbc19fecf8fd44457",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::EditorButtonTarget::Inspect",
+      "id": "a5e8facba82d482fbaa74e9eed8340c8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::EditorButtonTarget::Nothing",
+      "id": "d51e7fa2d5a4438299134ae3c86ad75a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::EditorButtonTarget::Plain",
+      "id": "c66e5ea215dd4f9a87dcca4ac8654286",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::EditorButtonTarget::Rebuild",
+      "id": "efb0b445bffd49989660c8a38950345c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::EditorButtonTarget::Take",
+      "id": "9df5d24a08a64c4da76ec960fda8716d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::EditorButtonTarget::Total",
+      "id": "d17e7aef2b7b45cface313bef1fab3b9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::EditorButtonTarget::Validate",
+      "id": "7dce3650c5494a988593fe25afaa266e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::reflection_fixture::EditorMetaHolder::AlwaysShown",
       "id": "fc1367aea9574520b87b3a01c6dbab20",
       "aliases": [],
@@ -8480,6 +8550,20 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::EditTargetChild",
       "id": "b766a47b31f54861a4201d157186e0e6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::EditorButtonChild",
+      "id": "36eeaaa08bcd42d7a93c5177bd2d89ba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::EditorButtonTarget",
+      "id": "d196685dd7544ac8b2a5d83c75015674",
       "aliases": [],
       "retired": false
     },

@@ -11,6 +11,7 @@ namespace rocks::net {
 inline constexpr uint32 SessionByteBits = 8;
 inline constexpr uint32 SessionLengthBits = 16;
 inline constexpr uint32 SessionNumberBits = 32;
+inline constexpr uint32 SessionIdBits = 64;
 inline constexpr usize SessionLengthBytes = 2;
 
 inline Span<const uint8> SessionTextBytes(StringView text) noexcept {

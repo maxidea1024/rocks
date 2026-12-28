@@ -181,6 +181,8 @@ struct InstanceRecord {
     uint32 flags = 0;
     // 라이트맵 해상도다(0 = 할당 없음).
     uint32 resolution = 0;
+    // 굽기 집합에 들었을 때의 해상도다(BakeInstance::lightmapResolution).
+    uint32 receivableResolution = 0;
 };
 
 // 광원 하나다(위치는 world double — 원점이 정해진 뒤 뺀다).
