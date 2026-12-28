@@ -501,7 +501,11 @@ public:
         uint64 size = 0;
         uint8 firstByte = 0;
         uint8 lastByte = 0;
+        // 올린 byte의 CRC-32다. HashedUploadBytes보다 크면 0이다(큰 시험이 느려지지 않게).
+        uint32 crc = 0;
     };
+
+    static constexpr uint64 HashedUploadBytes = 65536;
 
     Span<const StagingUpload> StagingUploads() const noexcept {
         return stagingUploads_.View();

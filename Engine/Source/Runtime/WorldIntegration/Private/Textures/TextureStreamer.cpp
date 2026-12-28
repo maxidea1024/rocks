@@ -70,7 +70,13 @@ Result<StreamedTextureId> TextureStreamer::Add(const StreamedTextureDesc& desc) 
                             desc.fullDesc.mipLevels == desc.plan.mipCount &&
                             desc.residentMips >= desc.plan.residentTailMips &&
                             desc.residentMips <= desc.plan.mipCount;
-    if (!consistent) {
+    // 전송이 거칠 수 있는 mip 수는 모두 장치가 만들 수 있어야 한다.
+    bool resides = consistent;
+    for (uint32 mips = desc.plan.residentTailMips; resides && mips <= desc.plan.mipCount; ++mips) {
+        resides = streaming::MipTransferQueue::CanReside(desc.fullDesc, mips);
+    }
+
+    if (!resides) {
         return Added::Failure(ErrorCode::InvalidArgument);
     }
 

@@ -302,17 +302,17 @@ TEST(TextureStreamer_TurningOffLoadsEverything) {
     CHECK(rig.streamer.Stats().plan.useCount == 5);
 }
 
-// 고정 전송이 함께 만드는 텍스처는 임시 상한까지다. 상한보다 큰 것은 혼자 나간다.
+// 고정 전송은 옛 텍스처가 새것과 함께 있는 만큼만 임시 상한에 센다. 상한보다 큰 것은 혼자 나간다.
 TEST(TextureStreamer_FixedTransfersStayUnderTheTemporaryLimit) {
     StreamerRig rig;
     rig.mips.source.immediate = false;
-    // 9개 사슬은 349,524바이트다. 둘은 들어가고 셋은 넘는다.
-    rig.settings.temporaryBytes = 800'000;
+    // 상주하는 8개 사슬은 87,380바이트다. 둘은 들어가고 셋은 넘는다.
+    rig.settings.temporaryBytes = 200'000;
     rig.Configure();
-    const StreamedTextureId large = rig.Add(AssetOf(100), 11, 4);
+    const StreamedTextureId large = rig.Add(AssetOf(100), 11, 10);
     StreamedTextureId small[4];
     for (uint32 index = 0; index < 4; ++index) {
-        small[index] = rig.Add(AssetOf(index + 1), 9, 3);
+        small[index] = rig.Add(AssetOf(index + 1), 9, 8);
         rig.streamer.SetFixedMips(small[index], 9);
     }
 
@@ -337,6 +337,24 @@ TEST(TextureStreamer_FixedTransfersStayUnderTheTemporaryLimit) {
     for (const StreamedTextureId texture : small) {
         CHECK(rig.streamer.ResidentMips(texture) == 9);
     }
+}
+
+// 꼬리만 있는 텍스처를 전체로 올리는 일은 상한에 막히지 않는다. 새 텍스처는 어차피 남으므로 잠깐 더
+// 쓰는 메모리가 거의 없다. 레벨을 읽을 때 텍스처가 몇 개씩만 올라오지 않게 한다.
+TEST(TextureStreamer_FixedTransfersFromTheTailStartTogether) {
+    StreamerRig rig;
+    rig.mips.source.immediate = false;
+    rig.settings.temporaryBytes = 1'000;
+    rig.Configure();
+    for (uint32 index = 0; index < 8; ++index) {
+        rig.streamer.SetFixedMips(rig.Add(AssetOf(index + 1), 9, 3), 9);
+    }
+
+    rig.Tick();
+    CHECK(rig.streamer.Stats().transfers.active == 8);
+    rig.mips.source.CompleteAll();
+    rig.Settle();
+    CHECK(rig.streamer.Stats().fixedWaiting == 0);
 }
 
 // 새 mip들이 staging 예산보다 크면 들어가는 만큼 나눠 올린다.
@@ -590,6 +608,33 @@ TEST(TextureStreamer_SourcesThatCannotOpenFail) {
     rig.streamer.SetFixedMips(fixed, 8);
     rig.Settle();
     CHECK(rig.streamer.ResidentMips(fixed) == 8 && rig.streamer.ResidentMips(planned) == 4);
+}
+
+// 읽을 소스를 여는 메모리가 모자란 것은 실패로 적지 않고 다시 한다.
+TEST(TextureStreamer_OpeningWithoutMemoryIsTriedAgain) {
+    StreamerRig rig;
+    rig.mips.openError = ErrorCode::OutOfMemory;
+    const StreamedTextureId fixed = rig.Add(AssetOf(1), 8, 4);
+    rig.streamer.SetFixedMips(fixed, 8);
+    rig.Tick(4);
+    CHECK(rig.mips.attempts == 4);
+    CHECK(rig.streamer.ResidentMips(fixed) == 4 && !rig.streamer.HasFixedFailed(fixed));
+    rig.mips.openError = ErrorCode::None;
+    rig.Settle();
+    CHECK(rig.streamer.ResidentMips(fixed) == 8);
+}
+
+// 올리는 도중의 크기를 장치가 만들 수 없는 BC 텍스처는 등록하지 않는다. ASTC에는 그 규칙이 없다.
+TEST(TextureStreamer_RejectsUnalignedBlockTextures) {
+    StreamerRig rig;
+    StreamedTextureDesc desc = rig.Describe(AssetOf(1), 8, 4);
+    desc.fullDesc.format = graphics::PixelFormat::BC7Unorm;
+    // 132의 다음 mip은 66이다.
+    desc.fullDesc.width = 132;
+    desc.fullDesc.height = 132;
+    CHECK(rig.streamer.Add(desc).Error() == ErrorCode::InvalidArgument);
+    desc.fullDesc.format = graphics::PixelFormat::ASTC6x6Unorm;
+    CHECK(rig.streamer.Add(desc));
 }
 
 TEST(TextureStreamer_RejectsWrongInput) {

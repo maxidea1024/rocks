@@ -135,7 +135,8 @@ Result<void> MakePlatformTextureSource(const TexturePlatformData& data, Platform
 
     source.sampler.maxAnisotropy = data.sampler.maxAniso;
     const uint32 count = static_cast<uint32>(data.mips.Size());
-    if (count != data.numMips) {
+    // 꼬리가 없는 텍스처는 쿠킹하지 않는다.
+    if (count != data.numMips || data.residentTailMips == 0) {
         return Corrupt();
     }
 

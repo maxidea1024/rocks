@@ -923,8 +923,9 @@ public:
     virtual UploadStats UploadStatistics() const noexcept = 0;
 
     // 스트리밍 staging을 받는다(스레드 안전). 프레임 업로드 ring과 따로인 pool이며 IO 목적지로 바로
-    // 쓸 수 있는 CPU 가시 메모리다(TextureStreaming 5.4절). 실패: 0·예산 초과 크기 InvalidArgument,
-    // 예산이 찼으면 CapacityExceeded.
+    // 쓸 수 있는 CPU 가시 메모리다(TextureStreaming 5.4절). 예산보다 큰 것은 다른 staging이 하나도
+    // 없을 때 하나만 준다. 실패: 0 InvalidArgument, 예산이 찼으면 CapacityExceeded(다른 쪽이
+    // 돌려준 뒤 다시 부른다).
     virtual Result<StagingBuffer> AcquireStaging(uint64 bytes) noexcept = 0;
 
     // staging의 offset부터 텍스처 mip 하나(모든 slice·깊이 면, UpdateTexture와 같은 배치)를 올린다.

@@ -101,6 +101,12 @@ TextureStreamer::TransferStart TextureStreamer::StartTransfer(uint32 index, uint
             provider_.OpenMips(row.desc.asset, row.desc.handle, row.desc.plan.mipCount - targetMips,
                                targetMips - row.residentMips);
         if (!source) {
+            // 메모리가 모자란 것은 그 mip의 실패가 아니다.
+            if (source.Error() == ErrorCode::OutOfMemory) {
+                LogTransferFailure(source.Error());
+                return TransferStart::Later;
+            }
+
             return FailTransfer(index, targetMips, source.Error());
         }
 
@@ -142,7 +148,7 @@ TextureStreamer::TransferStart TextureStreamer::StartTransfer(uint32 index, uint
 
     ActiveTransfer& active = activeTransfers_[slot];
     active.texture = index;
-    active.fixedBytes = fixed ? row.desc.plan.BytesFor(desc.targetMips) : 0;
+    active.fixedBytes = fixed ? row.desc.plan.BytesFor(row.residentMips) : 0;
     fixedTransferBytes_ += active.fixedBytes;
     row.transfer = transfer;
     row.requestedMips = desc.targetMips;
@@ -176,8 +182,9 @@ bool TextureStreamer::StartFixedTransfers() noexcept {
         const uint32 target = FixedTarget(*row);
         bool waits = target != 0 && !row->fixedFailed && row->residentMips < target;
         if (waits && !row->transferring && roomLeft) {
-            // 하나도 없을 때는 상한보다 큰 것도 하나 시작한다.
-            const uint64 bytes = row->desc.plan.BytesFor(target);
+            // 새 텍스처는 어차피 남는다. 잠깐 더 쓰는 것은 그동안 함께 있는 옛 텍스처다. 하나도
+            // 없을 때는 상한보다 큰 것도 하나 시작한다.
+            const uint64 bytes = row->desc.plan.BytesFor(row->residentMips);
             roomLeft = fixedTransferBytes_ == 0 ||
                        (fixedTransferBytes_ < settings_.temporaryBytes &&
                         bytes <= settings_.temporaryBytes - fixedTransferBytes_);

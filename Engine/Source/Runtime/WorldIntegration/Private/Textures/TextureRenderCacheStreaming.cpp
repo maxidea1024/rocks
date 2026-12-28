@@ -211,6 +211,15 @@ void TextureRenderCache::CollectChanges() noexcept {
         }
 
         version.shownStreamed = IsStreamedReady(version);
+        // 새 판을 채우는 동안 옛 판이 올라갔으면 새 판도 그만큼 채운 뒤 바꾼다.
+        if (!next && entry->next && !entry->next->streamed.IsNull()) {
+            Version& filling = *entry->next;
+            const uint32 mips = FixedMipsOf(*entry, filling);
+            if (mips > filling.fixedMips) {
+                filling.fixedMips = mips;
+                streamer_.SetFixedMips(filling.streamed, mips);
+            }
+        }
     }
 }
 

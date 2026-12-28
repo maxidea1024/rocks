@@ -118,6 +118,11 @@ public:
         return static_cast<uint32>(retired_.Size());
     }
 
+    // 스트리밍하지 않는 장치 텍스처가 쓰는 바이트다(진단). streamer에 등록한 텍스처는 뺀다.
+    uint64 NonStreamingBytes() const noexcept {
+        return nonStreamingBytes_;
+    }
+
     // texture 항목의 표시 값을 out에 쓴다. 항목이 없으면 false다(out은 그대로). 상태는 kind의
     // 사용자가 볼 값이다.
     bool Find(AssetId texture, TextureRenderInfo& out,

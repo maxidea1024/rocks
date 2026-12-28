@@ -1279,6 +1279,9 @@ struct StagingStats {
     uint64 createdBytes = 0;
     uint64 created = 0;
     uint64 reused = 0;
+    // pool의 예산이다(GraphicsDeviceDesc::stagingBudgetBytes). 이보다 큰 요청은 다른 staging이
+    // 하나도 없을 때만 된다.
+    uint64 budgetBytes = 0;
 };
 
 // 비동기 readback handle이다(Device::RequestReadback).

@@ -174,8 +174,10 @@ Result<void> RecordingDevice::UploadTextureFromStaging(TextureHandle texture, ui
     }
 
     const uint8* data = memory.Value().data + offset;
+    const uint32 crc =
+        size <= HashedUploadBytes ? Crc32(Span<const uint8>(data, static_cast<usize>(size))) : 0u;
     auto pushed = stagingUploads_.TryPushBack(
-        StagingUpload{texture, mipLevel, offset, size, data[0], data[size - 1]});
+        StagingUpload{texture, mipLevel, offset, size, data[0], data[size - 1], crc});
     if (!pushed) {
         return Result<void>::Failure(pushed.Error());
     }

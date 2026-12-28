@@ -175,7 +175,7 @@ TEST(StagingPool_BudgetTrimsFreeStagingFirst) {
     CountingSource source(allocator);
     StagingPool pool(allocator, source, 8192);
     CHECK(pool.Acquire(0).Error() == ErrorCode::InvalidArgument);
-    CHECK(pool.Acquire(8193).Error() == ErrorCode::InvalidArgument);
+    CHECK(pool.Stats().budgetBytes == 8192);
     auto first = pool.Acquire(4096);
     auto second = pool.Acquire(4096);
     REQUIRE(first && second);
@@ -189,5 +189,33 @@ TEST(StagingPool_BudgetTrimsFreeStagingFirst) {
     CHECK(pool.Stats().createdBytes == 4096 + 1024);
     pool.Clear();
     CHECK(source.destroyed == 3);
+}
+
+// 예산보다 큰 요청은 다른 staging이 하나도 없을 때만 된다. 다 쓰면 바로 지운다.
+TEST(StagingPool_OversizedStagingIsAlone) {
+    SystemAllocator allocator;
+    CountingSource source(allocator);
+    StagingPool pool(allocator, source, 8192);
+    auto small = pool.Acquire(1024);
+    REQUIRE(small);
+    CHECK(pool.Acquire(10000).Error() == ErrorCode::CapacityExceeded);
+    pool.Release(small.Value().handle);
+    CHECK(pool.Acquire(10000).Error() == ErrorCode::CapacityExceeded);
+    pool.Reclaim(0);
+    auto large = pool.Acquire(10000);
+    REQUIRE(large);
+    CHECK(source.destroyed == 1);
+    CHECK(pool.Stats().createdBytes == 10000);
+    // 큰 것이 있는 동안에는 아무것도 더 주지 않는다.
+    CHECK(pool.Acquire(16).Error() == ErrorCode::CapacityExceeded);
+    REQUIRE(pool.MarkPending(large.Value().handle));
+    pool.AssignPending(3);
+    pool.Release(large.Value().handle);
+    pool.Reclaim(2);
+    CHECK(source.destroyed == 1);
+    pool.Reclaim(3);
+    CHECK(source.destroyed == 2);
+    CHECK(pool.Stats().createdBytes == 0 && pool.Stats().free == 0);
+    CHECK(pool.Acquire(16));
 }
 } // namespace upload_ring_tests_file

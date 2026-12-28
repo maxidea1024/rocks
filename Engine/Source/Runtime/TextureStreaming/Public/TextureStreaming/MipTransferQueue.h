@@ -137,12 +137,18 @@ public:
     MipTransferQueue(const MipTransferQueue&) = delete;
     MipTransferQueue& operator=(const MipTransferQueue&) = delete;
 
+    // fullDesc의 텍스처가 가장 작은 mip부터 mips개만 가질 수 있는지다. BC 텍스처는 가장 큰 mip의
+    // 폭과 높이가 블록의 배수일 때만 된다.
+    static bool CanReside(const graphics::TextureDesc& fullDesc, uint32 mips) noexcept;
+
     // 전송을 시작한다. 올림이면 staging을 받아 읽기를 낸다. 읽기의 즉시 실패는 여기서 돌려주지
     // 않고 Update의 결과로 준다.
     // 오류(아무것도 시작하지 않는다): staging 예산이 찼으면 CapacityExceeded(앞의 전송이 끝난 뒤
     // 다시 부른다), mip 수가 틀리거나(같음, 0, N 초과) 올림에 source가 없거나 fullDesc가 위 규칙에
-    // 맞지 않거나, 블록 압축 텍스처의 새 가장 큰 mip이 블록 크기의 배수가 아니거나, 새 mip이
-    // staging 예산보다 크면 InvalidArgument(다시 불러도 같다), 할당 실패 OutOfMemory.
+    // 맞지 않거나, BC 텍스처의 새 가장 큰 mip이 블록 크기의 배수가 아니거나, 새 mip 둘 이상의 합이
+    // staging 예산보다 크면 InvalidArgument(다시 불러도 같다. 뒤의 것은 mip 수를 줄이면 된다),
+    // 할당 실패 OutOfMemory. mip 하나가 예산보다 크면 다른 staging이 모두 돌아올 때까지
+    // CapacityExceeded다.
     Result<MipTransferHandle> Begin(const MipTransferDesc& desc) noexcept;
 
     // 취소를 요청한다. 결과는 Update로 받는다. 끝난 전송과 죽은 핸들은 무시한다.

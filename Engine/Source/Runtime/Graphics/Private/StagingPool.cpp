@@ -28,7 +28,7 @@ void StagingPool::TrimFreeLocked(uint64 needed) noexcept {
 }
 
 Result<StagingBuffer> StagingPool::Acquire(uint64 bytes) noexcept {
-    if (bytes == 0 || bytes > budgetBytes_) {
+    if (bytes == 0) {
         return Result<StagingBuffer>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -61,7 +61,8 @@ Result<StagingBuffer> StagingPool::Acquire(uint64 bytes) noexcept {
 
     if (createdBytes_ + bytes > budgetBytes_) {
         TrimFreeLocked(bytes);
-        if (createdBytes_ + bytes > budgetBytes_) {
+        // 예산보다 큰 것은 혼자일 때만 만든다.
+        if (createdBytes_ != 0 && createdBytes_ + bytes > budgetBytes_) {
             return Result<StagingBuffer>::Failure(ErrorCode::CapacityExceeded);
         }
     }
@@ -131,6 +132,9 @@ void StagingPool::Reclaim(uint64 completed) noexcept {
             entry.state = State::Free;
         }
     }
+
+    // 예산보다 큰 staging은 남겨 두지 않는다.
+    TrimFreeLocked(0);
 }
 
 void StagingPool::Clear() noexcept {
@@ -163,6 +167,7 @@ StagingStats StagingPool::Stats() const noexcept {
     stats.createdBytes = createdBytes_;
     stats.created = created_;
     stats.reused = reused_;
+    stats.budgetBytes = budgetBytes_;
     return stats;
 }
 

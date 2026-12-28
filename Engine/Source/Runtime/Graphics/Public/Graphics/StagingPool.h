@@ -43,6 +43,9 @@ protected:
 // - 재사용은 크기가 요청 이상이고 두 배 이하인 빈 staging을 고른다. 없으면 새로 만든다. 만든 전체
 // 크기는
 //   budgetBytes를 넘지 않는다(넘으면 빈 staging부터 지우고, 그래도 넘으면 CapacityExceeded).
+// - budgetBytes보다 큰 요청 하나는 다른 staging이 하나도 없을 때 받는다. mip 하나가 예산보다 큰
+//   텍스처(8K RGBA16F)도 올릴 수 있어야 하기 때문이다. 그런 staging은 다 쓰면 재사용 목록에 남기지
+//   않고 바로 지운다.
 // - 모든 함수가 스레드 안전이다(자체 잠금). StagingSource 호출은 잠금 안에서 한다.
 class ROCKS_GRAPHICS_API StagingPool {
 public:

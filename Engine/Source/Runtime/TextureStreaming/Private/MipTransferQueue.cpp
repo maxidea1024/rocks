@@ -100,10 +100,12 @@ graphics::TextureDesc ResidentDesc(const graphics::TextureDesc& fullDesc, uint32
     return desc;
 }
 
-// 블록 압축 텍스처의 가장 큰 mip은 폭과 높이가 블록 크기의 배수여야 한다(D3D의 규칙).
+// BC 텍스처의 가장 큰 mip은 폭과 높이가 블록 크기의 배수여야 한다(D3D의 규칙). ASTC와 ETC2에는 이
+// 규칙이 없다. ASTC 6×6은 2의 거듭제곱인 텍스처에서 배수가 되는 일이 없다.
 bool IsBlockAligned(const graphics::TextureDesc& desc) noexcept {
     const graphics::PixelFormatInfo& info = graphics::GetPixelFormatInfo(desc.format);
-    return desc.width % info.blockWidth == 0 && desc.height % info.blockHeight == 0;
+    return !info.topLevelBlockAligned ||
+           (desc.width % info.blockWidth == 0 && desc.height % info.blockHeight == 0);
 }
 
 bool IsTransferValid(const MipTransferDesc& desc) noexcept {
@@ -205,6 +207,10 @@ MipTransferQueue::~MipTransferQueue() noexcept {
     }
 }
 
+bool MipTransferQueue::CanReside(const graphics::TextureDesc& fullDesc, uint32 mips) noexcept {
+    return mips > 0 && mips <= fullDesc.mipLevels && IsBlockAligned(ResidentDesc(fullDesc, mips));
+}
+
 Result<MipTransferHandle> MipTransferQueue::Begin(const MipTransferDesc& desc) noexcept {
     using Outcome = Result<MipTransferHandle>;
     if (!IsTransferValid(desc)) {
@@ -232,6 +238,12 @@ Result<MipTransferHandle> MipTransferQueue::Begin(const MipTransferDesc& desc) n
             !TryAdd(offsets[index], sizes[index], stagingBytes)) {
             return Outcome::Failure(ErrorCode::InvalidArgument);
         }
+    }
+
+    // mip 여럿이 staging 예산보다 크면 부른 쪽이 나눠 올린다. 하나가 더 크면 나눌 수 없으므로
+    // pool이 혼자일 때 받아 준다.
+    if (transfer.readCount > 1 && stagingBytes > device_.StagingStatistics().budgetBytes) {
+        return Outcome::Failure(ErrorCode::InvalidArgument);
     }
 
     // 실패할 수 있는 자리 잡기를 staging보다 먼저 한다. 그 뒤로는 되돌릴 것이 없다.

@@ -83,6 +83,11 @@ Result<void> VisitTexturePlatformData(Allocator& allocator, AssetManager& manage
     // 막는 읽기는 패키지를 열어 둔 채로 하지 않는다.
     for (LoadedMip& mip : loaded) {
         if (auto read = ReadSidecarMip(manager, lease, mip); !read) {
+            // 메모리가 모자란 것은 그 mip의 문제가 아니다.
+            if (read.Error() == ErrorCode::OutOfMemory) {
+                return read;
+            }
+
             mip.error = read.Error();
         }
     }

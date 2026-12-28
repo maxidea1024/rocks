@@ -175,8 +175,10 @@ void TextureRenderCache::OnReady(AssetId texture, uint64 serial,
 }
 
 void TextureRenderCache::StartNext(AssetId texture, Entry& entry) noexcept {
-    const bool failed =
-        !entry.next && (entry.nextFailed || entry.current.info.state == TextureRenderState::Failed);
+    // 남은 mip을 올리지 못한 것도 실패다(그 상태는 streamer가 안다).
+    const bool currentFailed = entry.current.info.state == TextureRenderState::Failed ||
+                               streamer_.HasFixedFailed(entry.current.streamed);
+    const bool failed = !entry.next && (entry.nextFailed || currentFailed);
     if (!entry.watch.NeedsRequest(manager_, texture, failed)) {
         return;
     }
@@ -488,8 +490,11 @@ uint32 TextureRenderCache::HandleNotices(Span<const render::RenderNotice> notice
                 continue;
             }
 
-            // 남은 mip을 올릴 수 없다. 꼬리만으로 조용히 그리지 않는다.
+            // 남은 mip을 올릴 수 없다. 꼬리만으로 조용히 그리지 않는다. 꼬리는 handle을 회수할
+            // 때까지 메모리를 쓴다.
             error = registered.Error();
+        } else {
+            CountBytes(version, 0);
         }
 
         // 첫 판의 handle은 그대로 둔다(그리면 typed 대체 — 마지막 Release가 Retire한다). 새 판은

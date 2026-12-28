@@ -77,9 +77,10 @@ public:
 
     // ---- 텍스처 ----
 
-    // 텍스처를 등록한다. 오류: asset이나 handle이 null, mip 수가 앞뒤가 맞지 않음, plan이 틀림
-    // InvalidArgument, primary인데 같은 asset의 primary 등록이 이미 있음 AlreadyExists, Shutdown
-    // 뒤 ShuttingDown, 할당 실패 OutOfMemory.
+    // 텍스처를 등록한다. 오류: asset이나 handle이 null, mip 수가 앞뒤가 맞지 않음, plan이 틀림,
+    // 꼬리보다 큰 mip 가운데 BC 블록의 배수가 아닌 것이 있음 InvalidArgument, primary인데 같은
+    // asset의 primary 등록이 이미 있음 AlreadyExists, Shutdown 뒤 ShuttingDown, 할당 실패
+    // OutOfMemory.
     Result<StreamedTextureId> Add(const StreamedTextureDesc& desc) noexcept;
 
     // 등록을 지운다. 진행 중인 전송은 취소하고 결과는 버린다. 부른 뒤 바로 handle을 Retire해도
@@ -224,7 +225,8 @@ private:
     // 큐가 진행하는 전송 하나다. 등록을 지운 뒤에도 결과를 받을 때까지 남는다.
     struct ActiveTransfer {
         uint32 texture = NoIndex;
-        // 고정 목표의 전송이 만드는 텍스처의 바이트다. 계획의 전송이면 0이다.
+        // 고정 목표의 전송이 끝날 때까지 새 텍스처와 함께 있는 옛 텍스처의 바이트다. 계획의
+        // 전송이면 0이다.
         uint64 fixedBytes = 0;
     };
 
@@ -327,7 +329,7 @@ private:
     streaming::ResidencyStats planStats_;
     // 계획에 등록된 텍스처의 수다.
     usize plannedTextures_ = 0;
-    // 진행 중인 고정 전송이 만드는 텍스처의 바이트다(지운 등록의 것도 끝날 때까지 센다).
+    // ActiveTransfer::fixedBytes의 합이다(지운 등록의 것도 끝날 때까지 센다).
     uint64 fixedTransferBytes_ = 0;
     bool enabled_ = false;
     bool shutDown_ = false;

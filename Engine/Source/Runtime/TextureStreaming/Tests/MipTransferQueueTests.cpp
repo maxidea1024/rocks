@@ -541,8 +541,8 @@ TEST(MipTransfer_RejectsInvalidRequests) {
     graphics::TextureDesc chain = full;
     chain.mipLevels = 9;
     CHECK(rejects(TransferOf(handle, chain, 4, 5, &source)));
-    // staging 예산 전체보다 큰 mip은 기다려도 자리가 나지 않는다(16384² × 4 byte = 1 GiB).
-    CHECK(rejects(TransferOf(handle, TextureOf(16384, 16384, 15), 14, 15, &source)));
+    // 새 mip 둘의 합(8192², 4096² × 4 byte = 320 MiB)이 staging 예산보다 크다. 나눠 올려야 한다.
+    CHECK(rejects(TransferOf(handle, TextureOf(8192, 8192, 14), 12, 14, &source)));
     CHECK(source.reads == 0 && source.releases == 0);
     CHECK(rig.queue.Stats().active == 0);
 }
@@ -570,6 +570,50 @@ TEST(MipTransfer_BlockCompressedTopMipIsBlockAligned) {
     CHECK(rig.queue.Begin(TransferOf(second, wide, 5, 4, nullptr)));
     rig.Settle();
     CHECK(rig.results.Size() == 2);
+}
+
+// ASTC의 블록 6×6은 2의 거듭제곱과 맞지 않지만, 그 형식에는 블록 규칙이 없다.
+TEST(MipTransfer_AstcTopMipNeedsNoAlignment) {
+    TransferRig rig(RenderLaneMode::Inline);
+    graphics::TextureDesc desc = TextureOf(64, 64, 7);
+    desc.format = graphics::PixelFormat::ASTC6x6Unorm;
+    const RenderHandle handle = rig.AddTexture(desc, 3);
+    MipSource source(rig.allocator);
+    source.immediate = true;
+    REQUIRE(rig.queue.Begin(TransferOf(handle, desc, 3, 7, &source)));
+    rig.Settle();
+    REQUIRE(rig.results.Size() == 1);
+    CHECK(rig.results[0].error == ErrorCode::None && rig.results[0].residentMips == 7);
+
+    for (uint32 mips = 1; mips <= 7; ++mips) {
+        CHECK(MipTransferQueue::CanReside(desc, mips));
+    }
+
+    desc.format = graphics::PixelFormat::BC7Unorm;
+    CHECK(!MipTransferQueue::CanReside(desc, 0) && !MipTransferQueue::CanReside(desc, 2));
+    CHECK(MipTransferQueue::CanReside(desc, 3) && MipTransferQueue::CanReside(desc, 7));
+    CHECK(!MipTransferQueue::CanReside(desc, 8));
+}
+
+// staging 예산보다 큰 mip 하나는 다른 staging이 없을 때 올린다(16384 × 8192 × 4 byte = 512 MiB).
+TEST(MipTransfer_OversizedMipWaitsToBeAlone) {
+    TransferRig rig(RenderLaneMode::Inline);
+    const graphics::TextureDesc full = TextureOf(16384, 8192, 15);
+    const RenderHandle handle = rig.AddTexture(full, 14);
+    MipSource source(rig.allocator);
+    auto other = rig.device.AcquireStaging(64);
+    REQUIRE(other);
+    CHECK(rig.queue.Begin(TransferOf(handle, full, 14, 15, &source)).Error() ==
+          ErrorCode::CapacityExceeded);
+    rig.device.ReleaseStaging(other.Value().handle);
+    rig.device.ReclaimCompleted();
+    auto begun = rig.queue.Begin(TransferOf(handle, full, 14, 15, &source));
+    REQUIRE(begun);
+    CHECK(rig.queue.Stats().stagingBytes == 512ull << 20);
+    source.cancelCompletes = true;
+    rig.queue.Cancel(begun.Value());
+    rig.Settle();
+    CHECK(rig.results.Size() == 1);
 }
 
 // staging 예산이 차면 시작하지 않는다. 자리가 나면 같은 요청이 된다.
