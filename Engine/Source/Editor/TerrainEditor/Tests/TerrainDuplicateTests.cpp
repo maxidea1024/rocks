@@ -9,6 +9,7 @@
 #include <Terrain/Actors/TerrainRegion.generated.h>
 #include <Terrain/Brushes/TerrainBrush.generated.h>
 #include <Terrain/Patches/TerrainPatchComponent.generated.h>
+#include <Terrain/TerrainEngineAssetIds.h>
 #include <Terrain/World/TerrainInfo.h>
 #include <TerrainEditor/TerrainEditorMerge.h>
 #include <TerrainEditor/TerrainEditorPatchBindings.h>
@@ -352,6 +353,75 @@ TEST(TerrainDuplicate_MakesSeparateTerrain) {
         REQUIRE(restored.Size() == OpsLayerCount);
         CHECK(restored[OpsUpper] == layers[OpsUpper]);
     }
+}
+
+// 사본의 edit layer는 높이, 높이 alpha, weight, 구멍이 모두 원래와 같고 GUID만 다르다. 지운 layer를
+// 가리키는 낡은 brush 결과가 남아 있어도 복제한다.
+TEST(TerrainDuplicate_KeepsEveryPlane) {
+    DuplicateScene scene(false);
+    REQUIRE(scene.ready);
+    World& world = scene.GetWorld();
+    const ObjectHandle cells[] = {scene.editor.scene.component, scene.editor.scene.regionComponent};
+    for (const ObjectHandle cell : cells) {
+        OpsSetHeightAlpha(world, cell, OpsUpper, OpsUpperHeightAlpha);
+        REQUIRE(world.With<TerrainComponent>(cell, [](TerrainComponent& value) noexcept {
+            TerrainEditLayerData* const upper = value.EditData()->FindLayer(OpsLayerGuid(OpsUpper));
+            REQUIRE(upper != nullptr);
+            // 자리마다 다른 값이라 평면이 섞이거나 밀리면 드러난다.
+            for (usize index = 0; index < upper->heights.Size(); ++index) {
+                upper->heights[index] = static_cast<uint16>(OpsUpperHeight + index % 251);
+            }
+
+            for (TerrainEditLayerWeights& plane : upper->weights) {
+                for (usize index = 0; index < plane.weights.Size(); ++index) {
+                    plane.weights[index] = static_cast<uint8>(index % 253);
+                }
+            }
+
+            TerrainBrushStageData lost;
+            lost.layer = OpsMissingGuid();
+            lost.staleStates = TerrainMergeKind::Heightmap;
+            CHECK(value.EditData()->merged.brushStages.TryPushBack(Move(lost)));
+        }));
+    }
+
+    const ObjectHandle sources[] = {scene.Owner()};
+    REQUIRE(scene.Duplicate(sources));
+    Array<Guid> layers(TerrainAllocator());
+    scene.LayersOf(scene.copies[0], layers);
+    const TerrainInfo* const info = scene.InfoOf(scene.GuidOf(scene.copies[0]));
+    REQUIRE(info != nullptr && layers.Size() == OpsLayerCount);
+    for (usize cell = 0; cell < 2; ++cell) {
+        const ObjectHandle made = info->FindComponent(IntVec2{static_cast<int32>(cell), 0});
+        CHECK(world.With<TerrainComponent>(cells[cell], [&](TerrainComponent& source) noexcept {
+            CHECK(world.With<TerrainComponent>(made, [&](TerrainComponent& copy) noexcept {
+                CHECK(copy.EditData()->Validate());
+                for (usize index = 0; index < OpsLayerCount; ++index) {
+                    const TerrainEditLayerData* const original =
+                        source.EditData()->FindLayer(OpsLayerGuid(index));
+                    const TerrainEditLayerData* const entry =
+                        copy.EditData()->FindLayer(layers[index]);
+                    REQUIRE(original != nullptr && entry != nullptr);
+                    TerrainEditLayerData expected = OpsCloneEntry(*original);
+                    expected.layerGuid = layers[index];
+                    CHECK(SameEntry(*entry, expected));
+                }
+
+                const TerrainEditLayerData* const upper =
+                    copy.EditData()->FindLayer(layers[OpsUpper]);
+                CHECK(upper->FindWeights(EngineTerrainHoleLayerId) != nullptr);
+                CHECK(upper->heightAlpha.Size() == OpsVertices);
+
+                // 낡은 줄은 사본의 어느 layer도 가리키지 않는다. 다음 병합이 지운다.
+                REQUIRE(copy.EditData()->merged.brushStages.Size() == 1);
+                for (const Guid& layer : layers) {
+                    CHECK(copy.EditData()->merged.brushStages[0].layer != layer);
+                }
+            }));
+        }));
+    }
+
+    CHECK(scene.editor.EditorErrors() == 0);
 }
 
 // 돌리고 키운 지형을 소수의 자리에서 옮겨 복제해도 region의 자리가 주인과 정확히 맞는다. 남은

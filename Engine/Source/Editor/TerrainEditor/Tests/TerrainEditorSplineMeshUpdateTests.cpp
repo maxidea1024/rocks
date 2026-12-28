@@ -17,6 +17,8 @@
 #include <Object/TypeLease.h>
 #include <Terrain/Splines/TerrainSplineMeshesActor.generated.h>
 #include <Terrain/Splines/TerrainSplineMeshesActor.h>
+#include <Terrain/Splines/TerrainSplineNetwork.h>
+#include <Terrain/Splines/TerrainSplinesComponent.generated.h>
 #include <TerrainEditor/TerrainEditorMerge.h>
 #include <TerrainEditor/TerrainEditorSplineMeshUpdate.h>
 #include <TestSupport/Test.h>
@@ -247,6 +249,21 @@ TEST(TerrainEditor_SplineMeshesFollowDuplicate) {
         REQUIRE(editor::DuplicateActorsRecorded(history, world, sources,
                                                 {.offset = Vec3d(0.0, 100000.0, 0.0)}, copies));
     }
+
+    // 사본의 점과 segment는 값이 같은 다른 객체다.
+    TerrainSplineNetwork networks[2];
+    const ObjectHandle splines[] = {TerrainSplinesComponent::Find(world, sources[0]),
+                                    TerrainSplinesComponent::Find(world, copies[0])};
+    CHECK(!splines[1].IsNull() && !(splines[0] == splines[1]));
+    for (usize index = 0; index < 2; ++index) {
+        CHECK(world.With<TerrainSplinesComponent>(splines[index],
+                                                  [&](TerrainSplinesComponent& value) noexcept {
+                                                      return value.CopyNetwork(networks[index]);
+                                                  }));
+    }
+
+    CHECK(networks[1].points.Size() == 2 && networks[1].segments.Size() == 1);
+    CHECK(networks[0].IsSame(networks[1]));
 
     CHECK(MeshHolder(world) == holder && scene.Count() == MeshCount);
     scene.Tick();
