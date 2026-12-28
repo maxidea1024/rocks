@@ -18601,7 +18601,7 @@ void RunVolumeLightmapScene(graphics::Device& device, Allocator& allocator,
             packet.changes.skyLightChanged = true;
             packet.changes.skyLight = VolumeLightmapSceneSky(sceneFrame);
             packet.changes.fogChanged = true;
-            packet.changes.fog = VolumeLightmapSceneFog(sceneFrame);
+            packet.changes.fog = VolumeLightmapSceneFog(sceneFrame, origin);
         }
 
         const auto useVolume = [&packet, &use](render::RenderVolumeLightmapId id,

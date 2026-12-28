@@ -136,8 +136,9 @@ rocks::render::VolumeLightmapSampleSettings
 VolumeLightmapSceneSampleSettings(rocks::render::RenderPath path) noexcept;
 // 볼륨 안개 설정이다. jitter와 history가 없어 froxel 중심을 읽는다.
 rocks::render::VolumetricFogSettings VolumeLightmapSceneFogSettings() noexcept;
-// 안개 프레임이 아니면 안개가 없다.
-rocks::render::RenderHeightFogDesc VolumeLightmapSceneFog(VolumeLightmapSceneFrame frame) noexcept;
+// 안개 프레임이 아니면 안개가 없다. 안개의 높이는 장면의 원점이다.
+rocks::render::RenderHeightFogDesc VolumeLightmapSceneFog(VolumeLightmapSceneFrame frame,
+                                                          const rocks::Vec3d& origin) noexcept;
 // 판과 막는 상자(cube 메시)다.
 rocks::Mat4d VolumeLightmapScenePlateTransform(VolumeLightmapScenePlate plate,
                                                const rocks::Vec3d& origin) noexcept;

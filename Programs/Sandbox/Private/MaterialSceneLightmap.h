@@ -119,7 +119,7 @@ rocks::render::RenderReflectionCaptureDesc LightmapSceneCapture(rocks::uint32 si
                                                                 LightmapSceneFrame frame) noexcept;
 // 원본 cube의 색이다. 두 벽의 반사 배율이 모두 1에서 멀어지는 밝기다.
 rocks::Vec3 LightmapSceneCaptureColor(rocks::uint32 side) noexcept;
-// 왼쪽 벽에서 카메라 쪽으로 나온 얇은 선반(cube 메시)이다.
+// 왼쪽 벽에서 카메라 쪽으로 나온 선반(cube 메시)이다.
 rocks::Mat4d LightmapSceneShelf() noexcept;
 // 하늘 프레임이 아니면 sky light가 없다.
 rocks::render::RenderSkyLightDesc LightmapSceneSky(LightmapSceneFrame frame) noexcept;
@@ -149,14 +149,16 @@ rocks::Vec4 LightmapSceneDensityScaleBias() noexcept;
 // 비스듬히 보이게 돌린 오른쪽 벽이다.
 rocks::Mat4d LightmapSceneTurnedWall() noexcept;
 
-// 다층 저장이 확산색 diffuse를 되돌릴 때의 가장 큰 상대 오차다. 색은 감마 2의 7·7·6 bit이고,
-// 프레임과 화소마다 다른 잡음이 이웃한 두 값 가운데 하나를 고른다(LayeredSurfaceTypes.rsh).
-double LayeredDiffuseError(const rocks::Vec3d& diffuse) noexcept;
+// 다층 저장의 확산색으로 비춘 빛 lit을 저장하기 전의 색 diffuse로 비춘 값으로 되돌린다. 저장한 색은
+// 감마 2의 7·7·6 bit이고, 화소마다 다른 잡음이 이웃한 두 값 가운데 하나를 고른다
+// (LayeredSurfaceTypes.rsh). expected는 저장하기 전의 색으로 셈한 빛이고, 고른 값을 찾는 데만 쓴다.
+rocks::Vec3d RestoreLayeredDiffuse(const rocks::Vec3d& lit, const rocks::Vec3d& expected,
+                                   const rocks::Vec3d& diffuse) noexcept;
 
 // frames는 프레임마다의 장면 색(RGBA16F, SpecifiedCaptureSceneSize)이다. readsMasks는 그 view가
 // 구운 mask를 읽었는가다(RenderViewResult::readsStaticShadows). 읽지 못하는 형식에서는 태양이 동적
 // 그림자로 벽을 모두 비춘다. readsSkyOcclusion은 그 형식·경로의 셰이더가 하늘 가림을 읽는가다.
-// layered는 다층 저장으로 그렸는가다. 되돌린 확산색이 LayeredDiffuseError만큼 다를 수 있다.
+// layered는 다층 저장으로 그렸는가다. 저장한 확산색으로 비춘 빛은 RestoreLayeredDiffuse로 되돌린다.
 void CheckLightmapScene(const rocks::Array<rocks::Array<rocks::uint8>>& frames, bool deferred,
                         bool layered, bool readsMasks, bool readsSkyOcclusion,
                         LightmapSceneVoxelGi voxelGi, DecalCheck check) noexcept;

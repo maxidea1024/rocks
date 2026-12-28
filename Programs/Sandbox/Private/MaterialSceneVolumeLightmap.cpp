@@ -259,7 +259,7 @@ struct FogColumns {
 FogColumns IntegrateFog(Frame frame, const render::VolumetricFogView& volume, double depth,
                         const VolumeLightmapView& baked, const Vec3d& origin,
                         bool readsMasks) noexcept {
-    const render::RenderHeightFogDesc fog = VolumeLightmapSceneFog(frame);
+    const render::RenderHeightFogDesc fog = VolumeLightmapSceneFog(frame, origin);
     const render::RenderLightDesc sun = VolumeLightmapSceneLight(Frame::SunMasked, origin);
     const bool hasSun = frame == Frame::FogSunMasked || frame == Frame::FogSunOtherChannel;
     FogColumns columns;
@@ -669,11 +669,15 @@ render::VolumetricFogSettings VolumeLightmapSceneFogSettings() noexcept {
     return settings;
 }
 
-render::RenderHeightFogDesc VolumeLightmapSceneFog(VolumeLightmapSceneFrame frame) noexcept {
+render::RenderHeightFogDesc VolumeLightmapSceneFog(VolumeLightmapSceneFrame frame,
+                                                   const Vec3d& origin) noexcept {
     using namespace material_scene_volume_lightmap_cpp;
     render::RenderHeightFogDesc fog;
     fog.present = IsFogFrame(frame);
     fog.density[0] = FogDensity;
+    // 카메라가 안개 높이보다 655.36 m 넘게 위에 있으면 해석 안개가 그 차이만큼 광선을 늘려
+    // 불투명해진다(HeightFog.rsh, UE와 같다).
+    fog.height[0] = origin.z;
     fog.volumetricFog = true;
     fog.volumetricFogDistance = FogDistance;
     fog.volumetricFogScatteringDistribution = IsForwardFog(frame) ? FogForwardDistribution : 0.0f;
@@ -838,8 +842,6 @@ void CheckVolumeLightmapScene(const Array<Array<uint8>>& frames,
                               const VolumeLightmapSceneVolume& part, const Vec3d& origin,
                               bool layered, bool readsMasks, DecalCheck check) noexcept {
     using namespace material_scene_volume_lightmap_cpp;
-    // 프레임끼리 견줄 때는 두 프레임의 잡음이 같아 다층 저장의 오차가 나눠져 없어진다.
-    const double colorTolerance = layered ? LayeredDiffuseError(BaseColor * (1.0 - Metallic)) : 0.0;
     const auto at = [&frames](Frame frame, usize pixel) noexcept {
         return PixelAt(frames[static_cast<usize>(frame)], pixel);
     };
@@ -859,6 +861,7 @@ void CheckVolumeLightmapScene(const Array<Array<uint8>>& frames,
     double skyDynamic = 0.0;
     double skyLow = 0.0;
     double skyHigh = 0.0;
+    double skyReference = 0.0;
     double unmarkedSun = 0.0;
     double markedSun = 0.0;
     double otherChannel = 0.0;
@@ -907,13 +910,19 @@ void CheckVolumeLightmapScene(const Array<Array<uint8>>& frames,
                         expected(isCovered ? SampleVolumeLightmap(partView, position) : sample)));
                 partOff = math::Max(partOff, RelativeError(at(Frame::PartOff, pixel), on));
                 // 하늘 프레임은 SkyBaked를 뺀 차이라 볼륨 확산과 하늘 반사가 빠진다.
-                const Vec3d dynamic = at(Frame::SkyDynamic, pixel) - skyBase;
+                // 볼륨을 읽는 물체의 하늘빛은 base pass가 저장하기 전의 확산색으로 더한다.
+                const Vec3d stored = at(Frame::SkyDynamic, pixel) - skyBase;
+                const Vec3d dynamic =
+                    layered ? RestoreLayeredDiffuse(stored, skyDiffuse, diffuse) : stored;
                 const double skyRatio = VolumeLightmapSceneSkyRatio(sample, false);
                 skyDynamic = math::Max(skyDynamic, RelativeError(dynamic, skyDiffuse));
-                skyLow = math::Max(skyLow, RatioError(at(Frame::SkyLowQuality, pixel) - skyBase,
-                                                      dynamic, skyRatio));
-                skyHigh = math::Max(skyHigh, RatioError(at(Frame::SkyHighQuality, pixel) - skyBase,
-                                                        dynamic, skyRatio));
+                const Vec3d lowQuality = at(Frame::SkyLowQuality, pixel) - skyBase;
+                const Vec3d highQuality = at(Frame::SkyHighQuality, pixel) - skyBase;
+                skyLow = math::Max(skyLow, RatioError(lowQuality, dynamic, skyRatio));
+                skyHigh = math::Max(skyHigh, RatioError(highQuality, dynamic, skyRatio));
+                skyReference = math::Max(skyReference,
+                                         math::Max(RatioError(lowQuality, skyDiffuse, skyRatio),
+                                                   RatioError(highQuality, skyDiffuse, skyRatio)));
                 const Vec3d sun = at(Frame::SunFull, pixel) - on;
                 const double masked = plate == Plate::SingleSample && readsMasks
                                           ? static_cast<double>(sample.directionalLightShadowing)
@@ -946,8 +955,9 @@ void CheckVolumeLightmapScene(const Array<Array<uint8>>& frames,
     printf("    scene VL irradiance error %.5f, with a part %.5f (%u of %u pixels), part removed "
            "%.5f, dark %.5f, lightmap %.5f\n",
            irradiance, partIrradiance, covered, covered + uncovered, partOff, dark, lightmapKept);
-    printf("    scene VL sky: dynamic %.5f, low quality %.5f, high quality %.5f, lightmap %.5f\n",
-           skyDynamic, skyLow, skyHigh, lightmapSky);
+    printf("    scene VL sky: dynamic %.5f, low quality %.5f, high quality %.5f, reference %.5f, "
+           "lightmap %.5f\n",
+           skyDynamic, skyLow, skyHigh, skyReference, lightmapSky);
     printf("    scene VL sun: single sample %.5f, unmarked %.5f, other channel %.5f, unmarked only "
            "%.5f, mesh particle %.5f; spot at least %.4f, blocked %.5f\n",
            markedSun, unmarkedSun, otherChannel, unmarkedOnly, meshParticle, weakestSpot, blocked);
@@ -960,10 +970,12 @@ void CheckVolumeLightmapScene(const Array<Array<uint8>>& frames,
           "scene VL adds nothing while the volume lightmap is uploaded but not used");
     check(lightmapKept <= KeptTolerance,
           "scene VL objects with a lightmap do not read the volume lightmap");
-    check(skyDynamic <= SkyTolerance + colorTolerance,
+    check(skyDynamic <= SkyTolerance,
           "scene VL dynamic sky light matches the lower hemisphere irradiance");
     check(math::Max(skyLow, skyHigh) <= SkyRatioTolerance,
           "scene VL stationary sky light is multiplied by the occlusion of the volume lightmap");
+    check(skyReference <= SkyTolerance,
+          "scene VL stationary sky light matches the CPU irradiance and occlusion");
     check(lightmapSky <= KeptTolerance,
           "scene VL low quality lightmaps keep the sky light they were baked with");
     check(markedSun <= ShadowTolerance,
