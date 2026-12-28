@@ -8,6 +8,7 @@
 #include <WorldIntegration/Meshes/MeshRenderInfo.h>
 #include <WorldIntegration/Textures/SparseVolumeTextureRenderInfo.h>
 #include <WorldIntegration/Textures/TextureRenderInfo.h>
+#include <WorldIntegration/Textures/TextureUseRecorder.h>
 
 namespace rocks {
 
@@ -75,14 +76,19 @@ public:
     // 거리장 스트리밍 소스의 렌더러 참조다(37.5b절 — 렌더러는 받은 추가마다 소스를 한 번 놓는다).
     virtual void NoteMeshAddSent(const RenderMeshKey& mesh) noexcept = 0;
     virtual void NoteMeshAddUnsent(const RenderMeshKey& mesh) noexcept = 0;
-    virtual Result<void> AcquireMaterial(AssetId material) noexcept = 0;
-    virtual void ReleaseMaterial(AssetId material) noexcept = 0;
+    // kind는 쓰는 쪽이 텍스처의 크기를 TextureUses로 따로 알리는지다(MaterialUserKind). 두 함수에
+    // 같은 값을 준다.
+    virtual Result<void> AcquireMaterial(AssetId material, MaterialUserKind kind) noexcept = 0;
+    virtual void ReleaseMaterial(AssetId material, MaterialUserKind kind) noexcept = 0;
     virtual bool FindMaterial(AssetId material, MaterialRenderInfo& out) const noexcept = 0;
     // kind는 mip이 덜 올라온 텍스처를 쓸 수 있는지다(TextureUserKind). 세 함수에 같은 값을 준다.
     virtual Result<void> AcquireTexture(AssetId texture, TextureUserKind kind) noexcept = 0;
     virtual void ReleaseTexture(AssetId texture, TextureUserKind kind) noexcept = 0;
     virtual bool FindTexture(AssetId texture, TextureUserKind kind,
                              TextureRenderInfo& out) const noexcept = 0;
+    // 텍스처를 쓰는 크기를 적는 곳이다(Docs/Design/TextureStreaming 5.7.4절). 스트리밍하지 않는
+    // 자원이면 null이고, 그때 쓰는 쪽은 아무것도 적지 않는다. 수명은 이 자원과 같다.
+    virtual TextureUseRecorder* TextureUses() noexcept = 0;
     // sparse volume texture(Renderer 48.9절 10 — SVT3b)다. NoteSparseVolumeTextureAddSent는 그
     // desc를 실은 추가를 BuildFrame이 packet에 넣었을 때(제출 전) 한 번,
     // NoteSparseVolumeTextureAddUnsent는 그 packet이 거부됐을 때(Commit(false)) 한 번이다

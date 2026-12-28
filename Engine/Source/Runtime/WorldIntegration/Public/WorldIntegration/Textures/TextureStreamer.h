@@ -7,6 +7,7 @@
 #include <Task/WorkerScheduler.h>
 #include <TextureStreaming/ResidencyPlanner.h>
 #include <WorldIntegration/Textures/TextureStreamerTypes.h>
+#include <WorldIntegration/Textures/TextureUseRecorder.h>
 
 namespace rocks::graphics {
 class Device;
@@ -50,7 +51,7 @@ namespace rocks {
 // 스레드: 모든 함수는 게임 lane(RenderLane을 시작한 스레드)에서 부른다.
 // 수명: scheduler, lane, device, provider, allocator는 streamer보다 오래 산다. allocator는 다른
 // 스레드의 해제를 지원해야 한다. 파괴하기 전에 Shutdown을 부른다(파괴자도 부른다).
-class ROCKS_WORLDINTEGRATION_API TextureStreamer {
+class ROCKS_WORLDINTEGRATION_API TextureStreamer final : public TextureUseRecorder {
 public:
     // scheduler가 null이면 계산을 거두는 Tick에서 바로 한다.
     TextureStreamer(Allocator& allocator, WorkerScheduler* scheduler, render::RenderLane& lane,
@@ -113,26 +114,29 @@ public:
     // 실패한 전송을 모두 잊고 다시 시도하게 한다(장치를 다시 만든 뒤).
     void ClearFailures() noexcept;
 
-    // ---- 사용 기록 ----
+    // ---- 사용 기록(TextureUseRecorder) ----
 
     // 컴포넌트 하나를 더한다. bounds는 그 컴포넌트의 world bounds(cm)다. 같은 텍스처가 여러 번
     // 있으면 가장 큰 요구가 듣는다. 오류: bounds나 texelFactor가 틀리거나 texture가 null이면
     // InvalidArgument, Shutdown 뒤 ShuttingDown, 할당 실패 OutOfMemory.
-    Result<TextureUserId> AddUser(const Box<double>& bounds, Span<const TextureUse> uses) noexcept;
+    Result<TextureUserId> AddUser(const Box<double>& bounds,
+                                  Span<const TextureUse> uses) noexcept override;
     // 쓰는 텍스처의 목록을 바꾼다. 실패하면 전의 목록이 남는다. 오류는 AddUser와 같고, 죽은 id는
     // StaleHandle이다.
-    Result<void> SetUses(TextureUserId user, Span<const TextureUse> uses) noexcept;
+    Result<void> SetUses(TextureUserId user, Span<const TextureUse> uses) noexcept override;
     // bounds만 바꾼다. 오류: 틀린 bounds InvalidArgument, 죽은 id StaleHandle.
-    Result<void> MoveUser(TextureUserId user, const Box<double>& bounds) noexcept;
+    Result<void> MoveUser(TextureUserId user, const Box<double>& bounds) noexcept override;
     // 죽은 id는 무시한다.
-    void RemoveUser(TextureUserId user) noexcept;
+    void RemoveUser(TextureUserId user) noexcept override;
 
     // 크기를 재지 않는 사용자(데칼, 후처리, UI 머티리얼 등)를 하나 더하고 뺀다. 하나라도 있으면 그
     // 텍스처는 관찰 지점이 없어도 모든 mip을 요구한다. 오류: null InvalidArgument, Shutdown 뒤
     // ShuttingDown, 할당 실패 OutOfMemory.
     // 없는 것을 빼면 무시한다.
-    Result<void> AddUnmeasuredUser(AssetId texture) noexcept;
-    void RemoveUnmeasuredUser(AssetId texture) noexcept;
+    Result<void> AddUnmeasuredUser(AssetId texture) noexcept override;
+    void RemoveUnmeasuredUser(AssetId texture) noexcept override;
+    // 지금 그런 사용자의 수다(진단과 시험).
+    uint32 UnmeasuredUsersOf(AssetId texture) const noexcept;
 
     // ---- 진행 ----
 

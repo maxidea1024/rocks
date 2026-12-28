@@ -449,6 +449,12 @@ public:
     void Retire(graphics::ShaderHandle shader) noexcept override;
     void Retire(graphics::SwapChainHandle swapChain) noexcept override;
     void ReclaimCompleted() noexcept override;
+    // 다음 ReclaimCompleted가 거둔 직후 value까지의 제출을 끝낸다. 회수하는 도중에 끝난 fence를
+    // 흉내 낸다. 장치 소유 스레드가 회수하지 않는 동안 부른다.
+    void CompleteAfterNextReclaim(uint64 value) noexcept {
+        completeAfterReclaim_ = value;
+    }
+
     Result<void> WaitIdle() noexcept override;
     Result<void> UpdateBuffer(graphics::BufferHandle buffer, uint64 offset,
                               Span<const uint8> data) noexcept override;
@@ -896,6 +902,8 @@ private:
 
     graphics::FenceTimeline timeline_;
     graphics::FenceTimeline computeTimeline_;
+    // CompleteAfterNextReclaim의 값이다. 0이면 없다.
+    uint64 completeAfterReclaim_ = 0;
     graphics::DeviceCaps caps_;
     graphics::PixelFormatCaps pixelFormatCaps_ = graphics::PixelFormatCaps::None;
     graphics::PixelFormat overrideFormat_ = graphics::PixelFormat::Unknown;

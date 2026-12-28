@@ -2,6 +2,7 @@
 
 #include "MaterialTextureExtentOf.h"
 
+#include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
@@ -101,12 +102,15 @@ struct RuntimeMaterialRenderCache::Layout {
 
 struct RuntimeMaterialRenderCache::Entry {
     Entry(Allocator& allocator, RuntimeMaterialId ownId, AssetId parentAsset) noexcept
-        : id(ownId), parent(parentAsset), layout(allocator), reported(allocator) {
+        : id(ownId), parent(parentAsset), layout(allocator), reported(allocator),
+          unmeasuredTextures(allocator) {
     }
 
     RuntimeMaterialId id;
     AssetId parent;
     uint32 users = 1;
+    // users 가운데 텍스처의 크기를 재지 않는 사용자다.
+    uint32 unmeasuredUsers = 0;
     MaterialRenderInfo info;
     // 지금 부모 판의 배치다(부모 정보는 열린 뒤 부모 사용자를 놓을 때까지 유효하다).
     Layout layout;
@@ -131,6 +135,15 @@ struct RuntimeMaterialRenderCache::Entry {
     UniquePtr<Snapshot> accepted;
     UniquePtr<Snapshot> retired;
     bool currentSent = false;
+    // 부모를 MaterialUserKind::Unmeasured로 하나 더 잡았다.
+    bool parentUnmeasured = false;
+    // 재지 않는 사용자를 다시 맞춰야 한다(사용자나 사본의 텍스처가 바뀌었다).
+    bool unmeasuredDirty = false;
+    bool unmeasuredFailureReported = false;
+    // 쓰는 텍스처가 마지막으로 바뀐 때다(RuntimeMaterialRenderCache::textureChangeSerial_).
+    uint64 textureChangeSerial = 0;
+    // 재지 않는 사용자를 하나씩 더해 둔 자기 텍스처다(부모의 것은 부모가 센다).
+    Array<AssetId> unmeasuredTextures;
 };
 
 RuntimeMaterialRenderCache::RuntimeMaterialRenderCache(Allocator& allocator,
@@ -187,9 +200,14 @@ RuntimeMaterialRenderCache::FindEntry(RuntimeMaterialId id) const noexcept {
     return found != nullptr ? found->Get() : nullptr;
 }
 
-Result<void> RuntimeMaterialRenderCache::Acquire(RuntimeMaterialId id) noexcept {
+Result<void> RuntimeMaterialRenderCache::Acquire(RuntimeMaterialId id,
+                                                 MaterialUserKind kind) noexcept {
+    const uint32 unmeasured = kind == MaterialUserKind::Unmeasured ? 1u : 0u;
     if (Entry* existing = FindEntry(id)) {
         ++existing->users;
+        existing->unmeasuredUsers += unmeasured;
+        existing->unmeasuredDirty = existing->unmeasuredDirty || unmeasured != 0;
+        SyncUnmeasured(*existing);
         return Result<void>::Success();
     }
 
@@ -205,24 +223,40 @@ Result<void> RuntimeMaterialRenderCache::Acquire(RuntimeMaterialId id) noexcept 
         return Result<void>::Failure(entry.Error());
     }
 
-    if (auto acquired = resources_.AcquireMaterial(record->parent); !acquired) {
+    // 재지 않는 사용자가 있는 동안의 것은 SyncUnmeasured가 따로 잡는다.
+    if (auto acquired = resources_.AcquireMaterial(record->parent, MaterialUserKind::Measured);
+        !acquired) {
         return acquired;
     }
 
     Entry& made = *entry.Value();
+    made.unmeasuredUsers = unmeasured;
+    made.unmeasuredDirty = unmeasured != 0;
     if (auto inserted = entries_.Insert(id, Move(entry.Value())); !inserted) {
-        resources_.ReleaseMaterial(record->parent);
+        resources_.ReleaseMaterial(record->parent, MaterialUserKind::Measured);
         return Result<void>::Failure(inserted.Error());
     }
 
     // 부모가 이미 준비됐으면 이번 프레임에 바로 그릴 수 있게 한다.
     UpdateEntry(made);
+    SyncUnmeasured(made);
     return Result<void>::Success();
 }
 
-void RuntimeMaterialRenderCache::Release(RuntimeMaterialId id) noexcept {
+void RuntimeMaterialRenderCache::Release(RuntimeMaterialId id, MaterialUserKind kind) noexcept {
     Entry* entry = FindEntry(id);
-    if (entry == nullptr || --entry->users != 0) {
+    if (entry == nullptr) {
+        return;
+    }
+
+    if (kind == MaterialUserKind::Unmeasured) {
+        ROCKS_ASSERT(entry->unmeasuredUsers != 0);
+        --entry->unmeasuredUsers;
+        entry->unmeasuredDirty = true;
+    }
+
+    if (--entry->users != 0) {
+        SyncUnmeasured(*entry);
         return;
     }
 
@@ -231,6 +265,9 @@ void RuntimeMaterialRenderCache::Release(RuntimeMaterialId id) noexcept {
 }
 
 void RuntimeMaterialRenderCache::ReleaseEntry(Entry& entry) noexcept {
+    entry.unmeasuredUsers = 0;
+    entry.unmeasuredDirty = true;
+    SyncUnmeasured(entry);
     DropSnapshot(entry.current);
     DropSnapshot(entry.accepted);
     DropKept(entry);
@@ -243,10 +280,105 @@ void RuntimeMaterialRenderCache::ReleaseEntry(Entry& entry) noexcept {
     }
 
     DropCells(entry.layout.cells);
-    resources_.ReleaseMaterial(entry.parent);
+    resources_.ReleaseMaterial(entry.parent, MaterialUserKind::Measured);
+}
+
+void RuntimeMaterialRenderCache::SyncUnmeasured(Entry& entry) noexcept {
+    if (!entry.unmeasuredDirty) {
+        return;
+    }
+
+    if (auto counted = CountUnmeasured(entry); !counted) {
+        if (!entry.unmeasuredFailureReported) {
+            entry.unmeasuredFailureReported = true;
+            Log::Warning(LogRuntimeMaterial,
+                         "The textures of a runtime material of {Asset} could not be kept at full "
+                         "resolution: {Error}; this is tried again every frame",
+                         entry.parent, ErrorCodeName(counted.Error()));
+        }
+
+        return;
+    }
+
+    entry.unmeasuredDirty = false;
+    entry.unmeasuredFailureReported = false;
+}
+
+Result<void> RuntimeMaterialRenderCache::CountUnmeasured(Entry& entry) noexcept {
+    const bool wanted = entry.unmeasuredUsers != 0;
+    if (wanted && !entry.parentUnmeasured) {
+        if (auto acquired = resources_.AcquireMaterial(entry.parent, MaterialUserKind::Unmeasured);
+            !acquired) {
+            return acquired;
+        }
+
+        entry.parentUnmeasured = true;
+    } else if (!wanted && entry.parentUnmeasured) {
+        entry.parentUnmeasured = false;
+        resources_.ReleaseMaterial(entry.parent, MaterialUserKind::Unmeasured);
+    }
+
+    TextureUseRecorder* uses = resources_.TextureUses();
+    if (uses == nullptr) {
+        return Result<void>::Success();
+    }
+
+    // 렌더러가 그리는 사본과 곧 그릴 사본의 텍스처다. 새것을 먼저 더하고 옛것을 뺀다.
+    Array<AssetId> next(allocator_);
+    if (wanted) {
+        const Snapshot* const shown[] = {entry.current.Get(), entry.accepted.Get(),
+                                         entry.held.Get()};
+        for (const Snapshot* snapshot : shown) {
+            const usize count = snapshot != nullptr ? snapshot->held.Size() : 0;
+            if (auto reserved = next.TryEnsureCapacity(next.Size() + count); !reserved) {
+                return reserved;
+            }
+
+            for (usize index = 0; index < count; ++index) {
+                if (!snapshot->held[index].asset.IsNull()) {
+                    (void)next.TryPushBack(snapshot->held[index].asset);
+                }
+            }
+        }
+    }
+
+    for (usize index = 0; index < next.Size(); ++index) {
+        if (auto added = uses->AddUnmeasuredUser(next[index]); !added) {
+            for (usize taken = 0; taken < index; ++taken) {
+                uses->RemoveUnmeasuredUser(next[taken]);
+            }
+
+            return added;
+        }
+    }
+
+    for (const AssetId& texture : entry.unmeasuredTextures) {
+        uses->RemoveUnmeasuredUser(texture);
+    }
+
+    entry.unmeasuredTextures = Move(next);
+    return Result<void>::Success();
+}
+
+void RuntimeMaterialRenderCache::NoteTextureChange(Entry& entry) noexcept {
+    entry.textureChangeSerial = textureChangeSerial_;
+    hasTextureChanges_ = true;
+}
+
+bool RuntimeMaterialRenderCache::HaveTexturesChanged(RuntimeMaterialId id) const noexcept {
+    const UniquePtr<Entry>* entry = entries_.Find(id);
+    return entry != nullptr && (*entry)->textureChangeSerial == textureChangeSerial_;
+}
+
+void RuntimeMaterialRenderCache::ClearTextureChanges() noexcept {
+    if (hasTextureChanges_) {
+        ++textureChangeSerial_;
+        hasTextureChanges_ = false;
+    }
 }
 
 void RuntimeMaterialRenderCache::DropKept(Entry& entry) noexcept {
+    entry.unmeasuredDirty = true;
     DropSnapshot(entry.held);
     if (entry.kept) {
         DropCells(entry.kept->cells);
@@ -479,6 +611,7 @@ void RuntimeMaterialRenderCache::Update() noexcept {
     ApplyLaneContentChanges();
     entries_.ForEach([this](const RuntimeMaterialId&, UniquePtr<Entry>& entry) noexcept {
         UpdateEntry(*entry);
+        SyncUnmeasured(*entry);
     });
 }
 
@@ -1060,6 +1193,17 @@ RuntimeMaterialRenderCache::BuildCurrent(Entry& entry,
         return Result<void>::Failure(made.Error());
     }
 
+    const Array<AssetId>& textures = made.Value()->textureAssets;
+    bool changed = !entry.current || entry.current->textureAssets.Size() != textures.Size();
+    for (usize index = 0; !changed && index < textures.Size(); ++index) {
+        changed = !(entry.current->textureAssets[index] == textures[index]);
+    }
+
+    if (changed) {
+        NoteTextureChange(entry);
+        entry.unmeasuredDirty = true;
+    }
+
     // 받아들여진 사본은 새 것이 받아들여질 때까지 렌더러가 빌린다. 보낸 적 없는 사본은 바로 놓는다.
     if (entry.currentSent) {
         entry.accepted = Move(entry.current);
@@ -1115,6 +1259,7 @@ void RuntimeMaterialRenderCache::MarkSent(RuntimeMaterialId id) noexcept {
 
 void RuntimeMaterialRenderCache::RetireAccepted(Entry& entry) noexcept {
     if (entry.accepted) {
+        entry.unmeasuredDirty = true;
         entry.accepted->next = Move(entry.retired);
         entry.retired = Move(entry.accepted);
         ++unmarkedRetired_;
@@ -1150,6 +1295,7 @@ RuntimeMaterialRenderCache::PrepareHeldValues(RuntimeMaterialId id) noexcept {
 
         DropSnapshot(entry->held);
         entry->held = Move(made.Value());
+        entry->unmeasuredDirty = true;
         layout.dirty = false;
     }
 

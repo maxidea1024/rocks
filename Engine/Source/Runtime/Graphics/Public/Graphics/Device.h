@@ -944,6 +944,7 @@ public:
                                                  uint64 size) noexcept = 0;
 
     // staging을 돌려준다(스레드 안전). 그것을 읽는 업로드의 fence가 끝나면 pool이 다시 쓴다.
+    // 업로드에 쓴 적이 없으면 바로 다시 쓴다.
     virtual void ReleaseStaging(StagingHandle staging) noexcept = 0;
 
     // staging pool 진단이다(스레드 안전).

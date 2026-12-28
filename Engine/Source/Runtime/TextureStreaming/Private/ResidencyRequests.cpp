@@ -121,7 +121,8 @@ void ResidencyPlanner::BuildRequests() noexcept {
 
     // 한 방향의 요청을 담고, 자리가 없어 막힌 첫 전송의 크기를 돌려준다(없으면 0). 막히면 그 방향은
     // 거기서 멈춘다. 작은 것을 계속 먼저 보내면 큰 전송이 자리를 얻지 못하기 때문이다. 진행 중인
-    // 전송이 끝나면 다음 계산에서 나간다. 상한보다 큰 전송은 다른 것이 하나도 없을 때 혼자 나간다.
+    // 전송이 끝나면 다음 계산에서 나간다. 상한보다 큰 올림은 다른 올림이, 큰 내림은 다른
+    // 전송이 하나도 없을 때 나간다.
     const auto addRequests = [this](Array<MipTransferRequest>& requests, bool streamsOut,
                                     uint64 available) noexcept {
         uint64 blockedBytes = 0;

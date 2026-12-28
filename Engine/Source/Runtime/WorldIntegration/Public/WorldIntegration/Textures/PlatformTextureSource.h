@@ -64,9 +64,10 @@ GraphicsTextureDimension(TextureDimension dimension) noexcept;
 //   MakePlatformTextureSource(data, &ReadPackageBulk, &package, converted,
 //                             data.numMips - data.residentTailMips);
 //
-// 오류: 모르는 차원·PixelFormat 번호·샘플러 enum·swizzle 값, mip 배열 수 ≠ numMips, O > 스트리밍
-// mip 수, 남는 스트리밍 mip·꼬리의 빈 bulk ref는 CorruptData(CorruptEntry — RenderBase 6.6절),
-// reader의 오류는 그대로, 할당 실패. 실패해도 out은 일부 채워질 수 있으며 쓰지 않는다.
+// 오류: 모르는 차원·PixelFormat 번호·샘플러 enum·swizzle 값, mip 배열 수 ≠ numMips, 꼬리가 없음
+// (residentTailMips = 0), O > 스트리밍 mip 수, 남는 스트리밍 mip·꼬리의 빈 bulk ref는
+// CorruptData(CorruptEntry — RenderBase 6.6절), reader의 오류는 그대로, 할당 실패. 실패해도 out은
+// 일부 채워질 수 있으며 쓰지 않는다.
 ROCKS_WORLDINTEGRATION_API Result<void>
 MakePlatformTextureSource(const TexturePlatformData& data, PlatformBulkReader reader, void* context,
                           PlatformTextureSource& out, uint32 firstMip = 0) noexcept;

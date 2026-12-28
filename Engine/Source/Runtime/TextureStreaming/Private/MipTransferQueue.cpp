@@ -258,6 +258,7 @@ Result<MipTransferHandle> MipTransferQueue::Begin(const MipTransferDesc& desc) n
     if (stagingBytes != 0) {
         auto staging = device_.AcquireStaging(stagingBytes);
         if (!staging) {
+            stagingShort_ = staging.Error() == ErrorCode::CapacityExceeded;
             (void)transfers_.TryRemove(added.Value());
             return Outcome::Failure(staging.Error());
         }
@@ -496,8 +497,10 @@ Result<void> MipTransferQueue::Update(Array<MipTransferResult>& results) noexcep
     }
 
     // 넘긴 전송이 기록한 복사를 제출한다. 게시에 실패하면(메모리 부족, 종료 중) 다음 전송이나
-    // 프레임의 제출이 함께 낸다.
-    if (posted) {
+    // 프레임의 제출이 함께 낸다. staging이 모자랐으면 넘긴 것이 없어도 부른다: 끝난 업로드의
+    // staging을 거둘 다른 lane 작업이 없을 수 있다.
+    if (posted || stagingShort_) {
+        stagingShort_ = false;
         (void)lane_.SubmitUploads();
     }
 

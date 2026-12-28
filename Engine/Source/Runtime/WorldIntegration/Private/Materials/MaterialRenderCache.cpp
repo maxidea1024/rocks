@@ -129,7 +129,8 @@ MaterialRenderCache::~MaterialRenderCache() noexcept {
     Shutdown();
 }
 
-Result<void> MaterialRenderCache::Acquire(AssetId material) noexcept {
+Result<void> MaterialRenderCache::Acquire(AssetId material, MaterialUserKind kind) noexcept {
+    const uint32 unmeasured = kind == MaterialUserKind::Unmeasured ? 1u : 0u;
     if (material.IsNull()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -140,11 +141,14 @@ Result<void> MaterialRenderCache::Acquire(AssetId material) noexcept {
 
     if (Entry* existing = entries_.Find(material)) {
         ++existing->users;
+        existing->unmeasuredUsers += unmeasured;
+        SyncUnmeasured(material, *existing);
         return Result<void>::Success();
     }
 
     Entry entry;
     entry.users = 1;
+    entry.unmeasuredUsers = unmeasured;
     entry.revision = nextRevision_++;
     entry.watch.Note(manager_, material);
     if (auto inserted = entries_.Insert(material, Move(entry)); !inserted) {
@@ -184,13 +188,21 @@ Result<void> MaterialRenderCache::Request(AssetId material, Version& version) no
     return manager_.OnReady(version.ticket, TaskLane::Game, Move(callback.Value()));
 }
 
-Result<void> MaterialRenderCache::Release(AssetId material) noexcept {
+Result<void> MaterialRenderCache::Release(AssetId material, MaterialUserKind kind) noexcept {
     Entry* entry = entries_.Find(material);
     if (entry == nullptr) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    if (--entry->users != 0) {
+    const bool unmeasured = kind == MaterialUserKind::Unmeasured;
+    if ((unmeasured ? entry->unmeasuredUsers : entry->users - entry->unmeasuredUsers) == 0) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    --entry->users;
+    entry->unmeasuredUsers -= unmeasured ? 1u : 0u;
+    if (entry->users != 0) {
+        SyncUnmeasured(material, *entry);
         return Result<void>::Success();
     }
 
@@ -296,15 +308,15 @@ uint32 MaterialRenderCache::Update() noexcept {
     entries_.ForEach([this, &changed](const AssetId& material, Entry& entry) noexcept {
         StartNext(material, entry);
         changed += Advance(material, entry, entry.current);
-        if (!entry.next) {
-            return;
+        if (entry.next) {
+            changed += Advance(material, entry, *entry.next);
+            if (entry.next->info.state == MaterialRenderState::Failed) {
+                DropNext(entry);
+                NoteNextFailed(entry);
+            }
         }
 
-        changed += Advance(material, entry, *entry.next);
-        if (entry.next->info.state == MaterialRenderState::Failed) {
-            DropNext(entry);
-            NoteNextFailed(entry);
-        }
+        SyncUnmeasured(material, entry);
     });
     return changed;
 }
@@ -1159,6 +1171,7 @@ void MaterialRenderCache::ReleaseTextures(Version& version) noexcept {
         return;
     }
 
+    RemoveUnmeasured(version);
     for (const AssetId texture : version.storage->textureAssets) {
         if (!texture.IsNull()) {
             (void)textures_.Release(texture, TextureUserKind::Streamed);
@@ -1173,6 +1186,74 @@ void MaterialRenderCache::ReleaseTextures(Version& version) noexcept {
     version.storage->textureAssets.Clear();
     version.storage->textureErrors.Clear();
     version.storage->profiles.Clear();
+}
+
+void MaterialRenderCache::SyncUnmeasured(AssetId material, Entry& entry) noexcept {
+    const bool wanted = entry.unmeasuredUsers != 0;
+    SyncUnmeasured(material, wanted, entry.current);
+    if (entry.next) {
+        SyncUnmeasured(material, wanted, *entry.next);
+    }
+}
+
+void MaterialRenderCache::SyncUnmeasured(AssetId material, bool wanted, Version& version) noexcept {
+    // 풀기 전이거나 실패한 판에는 텍스처가 없다. 풀고 나면 Update가 다시 부른다.
+    const MaterialRenderState state = version.info.state;
+    const bool hasTextures =
+        state == MaterialRenderState::WaitingTextures || state == MaterialRenderState::Ready;
+    if (!hasTextures || version.unmeasuredCounted == wanted) {
+        return;
+    }
+
+    if (!wanted) {
+        RemoveUnmeasured(version);
+        return;
+    }
+
+    TextureStreamer& streamer = textures_.Streamer();
+    const Array<AssetId>& textures = version.storage->textureAssets;
+    for (usize index = 0; index < textures.Size(); ++index) {
+        if (textures[index].IsNull()) {
+            continue;
+        }
+
+        auto added = streamer.AddUnmeasuredUser(textures[index]);
+        if (added) {
+            continue;
+        }
+
+        for (usize taken = 0; taken < index; ++taken) {
+            if (!textures[taken].IsNull()) {
+                streamer.RemoveUnmeasuredUser(textures[taken]);
+            }
+        }
+
+        if (!unmeasuredFailureLogged_) {
+            unmeasuredFailureLogged_ = true;
+            Log::Warning(LogMaterialRenderCache,
+                         "The textures of material {Asset} could not be kept at full resolution: "
+                         "{Error}; this is tried again every frame",
+                         material, ErrorCodeName(added.Error()));
+        }
+
+        return;
+    }
+
+    version.unmeasuredCounted = true;
+    unmeasuredFailureLogged_ = false;
+}
+
+void MaterialRenderCache::RemoveUnmeasured(Version& version) noexcept {
+    if (!version.unmeasuredCounted) {
+        return;
+    }
+
+    version.unmeasuredCounted = false;
+    for (const AssetId& texture : version.storage->textureAssets) {
+        if (!texture.IsNull()) {
+            textures_.Streamer().RemoveUnmeasuredUser(texture);
+        }
+    }
 }
 
 bool MaterialRenderCache::Find(AssetId material, MaterialRenderInfo& out) const noexcept {
@@ -1215,6 +1296,11 @@ uint32 MaterialRenderCache::CountIn(MaterialRenderState state) const noexcept {
 uint32 MaterialRenderCache::UsersOf(AssetId material) const noexcept {
     const Entry* entry = entries_.Find(material);
     return entry != nullptr ? entry->users : 0u;
+}
+
+uint32 MaterialRenderCache::UnmeasuredUsersOf(AssetId material) const noexcept {
+    const Entry* entry = entries_.Find(material);
+    return entry != nullptr ? entry->unmeasuredUsers : 0u;
 }
 
 } // namespace rocks

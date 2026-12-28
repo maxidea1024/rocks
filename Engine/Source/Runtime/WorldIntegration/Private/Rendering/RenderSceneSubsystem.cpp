@@ -10,6 +10,7 @@
 #include <Engine/Engine.h>
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <EngineAssets/ComponentAssetSlots.h>
+#include <Material/EngineMaterialIds.h>
 #include <World/Component.generated.h>
 #include <World/Component.h>
 #include <World/Lights/LightComponentBase.generated.h>
@@ -102,14 +103,14 @@ RenderSceneSubsystem::RenderSceneSubsystem(Allocator& allocator) noexcept
       releasedMaterials_(allocator), instanceGenerations_(allocator),
       instancePrimitives_(allocator), freeInstances_(allocator), removes_(allocator),
       sparseVolumeTextureRequests_(allocator), streamingViews_(allocator), lodViews_(allocator),
-      lodViewIds_(allocator), lodViewsKept_(allocator), meshLods_(allocator),
-      lodPreloads_(allocator), polyteBlockers_(allocator), lodMembers_(allocator),
-      lights_(allocator), freeLights_(allocator), lightIdGenerations_(allocator),
-      freeLightIds_(allocator), lightRemoves_(allocator), captureRemoves_(allocator),
-      localFogVolumeRemoves_(allocator), heterogeneousVolumeRemoves_(allocator),
-      visualizers_(allocator), freeVisualizers_(allocator), visualizerLines_(allocator),
-      visualizerForegroundLines_(allocator), visualizerPoints_(allocator),
-      visualizerTriangles_(allocator), visualizerSprites_(allocator),
+      lodViewIds_(allocator), lodViewsKept_(allocator), textureViewpoints_(allocator),
+      textureUses_(allocator), meshLods_(allocator), lodPreloads_(allocator),
+      polyteBlockers_(allocator), lodMembers_(allocator), lights_(allocator),
+      freeLights_(allocator), lightIdGenerations_(allocator), freeLightIds_(allocator),
+      lightRemoves_(allocator), captureRemoves_(allocator), localFogVolumeRemoves_(allocator),
+      heterogeneousVolumeRemoves_(allocator), visualizers_(allocator), freeVisualizers_(allocator),
+      visualizerLines_(allocator), visualizerForegroundLines_(allocator),
+      visualizerPoints_(allocator), visualizerTriangles_(allocator), visualizerSprites_(allocator),
       visualizerShapeLines_(allocator), visualizerPickFrames_(allocator),
       visualizerBuiltComponents_(allocator), editorSelections_(allocator),
       editorOutlines_(allocator), editorSections_(allocator), stationaryLightOverlap_(allocator),
@@ -807,8 +808,11 @@ RenderSceneSubsystem::FindComponent(render::RenderInstanceId instance,
 void RenderSceneSubsystem::MarkTransformDirty(RenderPrimitiveId id) noexcept {
     if (Primitive* primitive = Find(id); primitive != nullptr) {
         primitive->transformDirty = true;
+        primitive->textureMoved = true;
         if (primitive->predecessor != NoPrimitive) {
-            primitives_[primitive->predecessor].transformDirty = true;
+            Primitive& drawn = primitives_[primitive->predecessor];
+            drawn.transformDirty = true;
+            drawn.textureMoved = true;
         }
     }
 }
@@ -816,8 +820,11 @@ void RenderSceneSubsystem::MarkTransformDirty(RenderPrimitiveId id) noexcept {
 void RenderSceneSubsystem::MarkSplineMeshDirty(RenderPrimitiveId id) noexcept {
     if (Primitive* primitive = Find(id); primitive != nullptr) {
         primitive->splineDirty = true;
+        primitive->textureMoved = true;
         if (primitive->predecessor != NoPrimitive) {
-            primitives_[primitive->predecessor].splineDirty = true;
+            Primitive& drawn = primitives_[primitive->predecessor];
+            drawn.splineDirty = true;
+            drawn.textureMoved = true;
         }
     }
 }
@@ -825,10 +832,12 @@ void RenderSceneSubsystem::MarkSplineMeshDirty(RenderPrimitiveId id) noexcept {
 void RenderSceneSubsystem::ResetSceneVelocity(RenderPrimitiveId id) noexcept {
     if (Primitive* primitive = Find(id); primitive != nullptr) {
         primitive->transformDirty = true;
+        primitive->textureMoved = true;
         primitive->velocityReset = true;
         if (primitive->predecessor != NoPrimitive) {
             Primitive& drawn = primitives_[primitive->predecessor];
             drawn.transformDirty = true;
+            drawn.textureMoved = true;
             drawn.velocityReset = true;
         }
     }
@@ -845,10 +854,11 @@ void RenderSceneSubsystem::ReleaseUses(Primitive& primitive) noexcept {
         return;
     }
 
+    ReleaseTextureUser(primitive);
     if (primitive.materialsUsed) {
         for (const SceneMaterialRef& material : primitive.materials) {
             if (!releasedMaterials_.TryPushBack(material)) {
-                connection_->UnuseMaterial(material);
+                connection_->UnuseMaterial(material, MaterialUserKind::Measured);
             }
         }
 
@@ -873,7 +883,7 @@ void RenderSceneSubsystem::ReleaseUses(Primitive& primitive) noexcept {
 
 void RenderSceneSubsystem::FlushReleasedUses() noexcept {
     for (const SceneMaterialRef& material : releasedMaterials_) {
-        connection_->UnuseMaterial(material);
+        connection_->UnuseMaterial(material, MaterialUserKind::Measured);
     }
 
     for (const RenderMeshKey& mesh : releasedMeshes_) {
@@ -1140,6 +1150,7 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
     }
 
     FlushReleasedUses();
+    RecordTextureUses();
 
     // 지형 component 머티리얼(Renderer 45.2.1절 TNR1 — 정적 메시와 같은 Ready 대기)이다.
     for (TerrainEntry& entry : terrains_) {
@@ -1185,6 +1196,23 @@ void RenderSceneSubsystem::NoteResourcesRefreshed(const RenderResourceSwap& swap
         if (primitive.state == PrimitiveState::Live && !primitive.superseded &&
             HasRecoveredSection(primitive, swap)) {
             RestartPrimitive(index, RestartReason::MaterialRecovered);
+        }
+    }
+
+    // 머티리얼의 새 판은 다른 텍스처를 쓸 수 있다. 다시 시작한 것도 옛 모습이 남아 있는 동안 센다.
+    for (Primitive& primitive : primitives_) {
+        if (primitive.state != PrimitiveState::Live || primitive.textureUsesDirty) {
+            continue;
+        }
+
+        for (usize section = 0; section < primitive.materials.Size(); ++section) {
+            const AssetId drawn = primitive.materialIds[section].IsNull()
+                                      ? EngineDefaultSurfaceMaterialId
+                                      : primitive.materials[section].asset;
+            if (listed(swap.materials, drawn) || listed(swap.refilledMaterials, drawn)) {
+                primitive.textureUsesDirty = true;
+                break;
+            }
         }
     }
 
@@ -1278,7 +1306,7 @@ bool RenderSceneSubsystem::PrepareSectionMaterials(MeshComponent& component, usi
         for (usize section = 0; section < sections; ++section) {
             const SceneMaterialRef material = component.RenderMaterial(
                 slots.IsEmpty() ? static_cast<uint32>(section) : slots[section]);
-            auto used = connection_->UseMaterial(material);
+            auto used = connection_->UseMaterial(material, MaterialUserKind::Measured);
             if (!used) {
                 Log::Warning(LogRenderScene,
                              "Material {Asset} could not be requested for rendering "

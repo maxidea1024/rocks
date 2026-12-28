@@ -280,6 +280,8 @@ UE 근거(`IDM.cpp` = `E/Private/InstancedStaticMesh/ISMInstanceDataManager.cpp`
 
 **상태.** `WantsSystemState(Render)`는 기반 조건에 "인스턴스가 하나 이상"을 더한다(UE `CreateSceneProxy` — `ISM.cpp:2611–2624`). 숨었거나 메시가 없는 컴포넌트도 상태는 있고 프리미티브만 없다(정적 메시와 같다). 0개에서 늘거나 0개로 줄면 렌더 상태를 만들거나 없앤다. 만들기가 실패하면(할당) 다음에 인스턴스 수가 바뀔 때 다시 만든다. 옮기기는 다시 만들지 않는다. 프리미티브는 지금처럼 하나이고, 종류가 `RenderInstanceKind::InstancedStaticMesh`다.
 
+**가장 큰 배율.** `LargestInstanceScale()`은 인스턴스 배율의 절댓값 가운데 가장 큰 값이다(인스턴스가 없으면 0). 텍스처 스트리밍이 쓴다([텍스처 스트리밍 5.7.4절](../TextureStreaming/05-MipTransfer.ko.md)). 인스턴스가 바뀌면 다음에 물을 때 다시 구한다.
+
 **보내는 값.** 추가와 함께 인스턴스 전체를, 그 뒤에는 바뀐 자리만 보낸다(`RenderInstanceGroupUpdate` — 렌더러 55.2절). 자리 번호는 43.11절 slot이다. 그래서 RemoveAt으로 뒤 인스턴스가 모두 당겨져도 변환은 다시 보내지 않는다. 지운 자리 하나와, 번호를 따라 바뀌는 random만 보낸다.
 
 - `InstancedRenderChanges`(`Public/WorldIntegration/Components/`)가 바뀐 slot을 모은다. 목록은 하나이고, 자리마다의 bit가 무엇이 바뀌었는지(변환, custom data, 비움, 표시)를 갖는다. 같은 slot은 한 번만 든다. random은 번호를 따라 바뀌므로 목록 대신 "이 번호부터 다시" 하나를 갖는다. 자리가 1024개 이상이고 바뀐 변환이 그 절반을 넘으면 모든 자리를 담아 보낸다(변환만 센다). 자리나 custom float의 배치가 바뀌었을 때도 그렇다. 담는 양만 바뀌고 뜻은 같다: 이전 변환은 그대로 이어진다.

@@ -40,7 +40,8 @@ enum class StreamingUseKind : uint8 {
 // 텍스처가 장면에서 쓰이는 한 곳이다.
 struct TextureUseDesc {
     StreamingUseKind kind = StreamingUseKind::Distance;
-    // 보이는 mip을 먼저 올린 뒤 모든 mip을 올린다. Distance에서만 쓴다.
+    // 화면 크기와 상관없이 모든 mip을 올린다. 요청은 하나다(보이는 mip을 먼저 올리는 나눔은
+    // Docs/Design/TextureStreaming 10절 TS4). Distance에서만 쓴다.
     bool loadFully = false;
     // Distance는 UV 밀도 × 객체 scale ÷ 머티리얼 표본 배율이고, FixedSize는 texel 크기다. 0 이상의
     // 유한 값이어야 한다.
@@ -71,8 +72,9 @@ struct ResidencySettings {
     uint64 poolBytes = 1000ull * 1024 * 1024;
     // 풀에서 늘 비워 두는 양이다.
     uint64 marginBytes = 5ull * 1024 * 1024;
-    // 진행 중인 전송이 새로 만드는 텍스처를 합친 크기의 상한이다. 0보다 커야 한다. 이보다 큰
-    // 전송은 진행 중인 것이 없을 때 하나씩 나간다.
+    // 진행 중인 전송이 새로 만드는 텍스처를 합친 크기의 상한이다. 0보다 커야 한다. 올림의 자리에서
+    // 내림은 빼지 않는다. 이보다 큰 올림은 다른 올림이, 큰 내림은 다른 전송이 없을 때 하나씩
+    // 나간다.
     uint64 temporaryBytes = 50ull * 1024 * 1024;
 
     // 숨은 것의 요구 크기에 곱하는 값이다(0 초과 1 이하). 0.5이면 숨은 것은 한 mip 낮게 둔다.

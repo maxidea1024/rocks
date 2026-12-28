@@ -93,15 +93,15 @@ RenderSceneConnection::RenderSceneConnection(Allocator& allocator, RenderSceneRe
                                              render::RenderLane& lane) noexcept
     : allocator_(allocator), resources_(resources), lane_(lane), worlds_(allocator),
       meshes_(allocator), runtimeMaterials_(allocator, resources), materials_(allocator),
-      sceneMeshes_(allocator), textures_(allocator), subsurfaceProfiles_(allocator),
-      toonProfiles_(allocator), specularProfiles_(allocator), sparseVolumeTextures_(allocator),
-      lightmapAtlases_(allocator), materialProfiles_(allocator), materialSparseVolumes_(allocator),
-      sentMaterialIds_(allocator), meshSlots_(allocator), materialSlots_(allocator),
-      subsurfaceProfileSlots_(allocator), toonProfileSlots_(allocator),
+      sceneMeshes_(allocator), textures_(allocator), fullTextureHolds_(allocator),
+      subsurfaceProfiles_(allocator), toonProfiles_(allocator), specularProfiles_(allocator),
+      sparseVolumeTextures_(allocator), lightmapAtlases_(allocator), materialProfiles_(allocator),
+      materialSparseVolumes_(allocator), sentMaterialIds_(allocator), meshSlots_(allocator),
+      materialSlots_(allocator), subsurfaceProfileSlots_(allocator), toonProfileSlots_(allocator),
       specularProfileSlots_(allocator), sparseVolumeTextureSlots_(allocator),
       lightmapAtlasSlots_(allocator), volumeLightmapSlots_(allocator), releases_(allocator),
-      volumeReleases_(allocator), removedScenes_(allocator), polyteReports_(allocator),
-      swap_(allocator) {
+      volumeReleases_(allocator), textureViewpoints_(allocator), removedScenes_(allocator),
+      polyteReports_(allocator), swap_(allocator) {
 }
 
 RenderSceneConnection::~RenderSceneConnection() noexcept {
@@ -113,6 +113,39 @@ RenderSceneConnection::~RenderSceneConnection() noexcept {
     }
 
     ReleaseAll();
+}
+
+Span<const streaming::StreamingViewpoint> RenderSceneConnection::TextureViewpoints() noexcept {
+    usize most = 0;
+    for (const RenderSceneSubsystem* world : worlds_) {
+        most += world->TextureViewpoints().Size();
+    }
+
+    if (auto reserved = textureViewpoints_.TryReserve(most); !reserved) {
+        if (!textureViewpointFailureReported_) {
+            textureViewpointFailureReported_ = true;
+            Log::Error(LogRenderSceneConnection,
+                       "Texture streaming viewpoints could not be updated ({Error}); the previous "
+                       "ones stay",
+                       ErrorCodeName(reserved.Error()));
+        }
+
+        return textureViewpoints_.View();
+    }
+
+    textureViewpointFailureReported_ = false;
+    textureViewpoints_.Clear();
+    for (const RenderSceneSubsystem* world : worlds_) {
+        for (const Optional<streaming::StreamingViewpoint>& viewpoint :
+             world->TextureViewpoints()) {
+            if (viewpoint.HasValue()) {
+                // 용량을 앞에서 잡았다.
+                (void)textureViewpoints_.TryPushBack(viewpoint.Value());
+            }
+        }
+    }
+
+    return textureViewpoints_.View();
 }
 
 void RenderSceneConnection::Shutdown() noexcept {
@@ -136,7 +169,7 @@ void RenderSceneConnection::ReleaseAll() noexcept {
     // 더 보낼 packet이 없으므로 렌더러의 제거를 기다리지 않는다(렌더 lane은 낸 프레임을 끝냈거나
     // Stop의 제거가 끝났다 — 호스트 종료 순서).
     if (started_ && !stopping_) {
-        UnuseMaterial(EngineDefaultSurfaceMaterialId);
+        UnuseMaterial(EngineDefaultSurfaceMaterialId, MaterialUserKind::Measured);
     }
 
     // 마지막 월드를 뗀 뒤 BuildFrame이 없었으면 사용자 없는 기록이 남아 있다.
@@ -150,8 +183,13 @@ void RenderSceneConnection::ReleaseAll() noexcept {
     ReleaseSceneMeshes();
     meshes_.ForEach(
         [this](const RenderMeshKey& mesh, Shared&) noexcept { resources_.ReleaseMesh(mesh); });
-    materials_.ForEach(
-        [this](const SceneMaterialRef& material, Shared&) noexcept { ReleaseShared(material); });
+    materials_.ForEach([this](const SceneMaterialRef& material, Shared& shared) noexcept {
+        if (shared.unmeasuredUsers != 0) {
+            ReleaseMaterialResource(material, MaterialUserKind::Unmeasured);
+        }
+
+        ReleaseShared(material);
+    });
     textures_.ForEach([this](const AssetId& asset, Shared&) noexcept {
         resources_.ReleaseTexture(asset, TextureUserKind::Full);
     });
@@ -163,6 +201,7 @@ void RenderSceneConnection::ReleaseAll() noexcept {
     meshes_.Clear();
     materials_.Clear();
     textures_.Clear();
+    fullTextureHolds_.Clear();
     sparseVolumeTextures_.Clear();
     lightmapAtlases_.Clear();
     stopping_ = true;
@@ -173,7 +212,8 @@ Result<void> RenderSceneConnection::Start() noexcept {
         return Result<void>::Success();
     }
 
-    auto used = UseMaterial(EngineDefaultSurfaceMaterialId);
+    // 이 머티리얼로 대신 그리는 프리미티브가 텍스처의 크기를 알린다.
+    auto used = UseMaterial(EngineDefaultSurfaceMaterialId, MaterialUserKind::Measured);
     if (!used) {
         return Result<void>::Failure(used.Error());
     }
@@ -195,7 +235,8 @@ void RenderSceneConnection::Stop() noexcept {
     }
 
     stopping_ = true;
-    UnuseMaterial(EngineDefaultSurfaceMaterialId);
+    ReleaseFullTextures(true);
+    UnuseMaterial(EngineDefaultSurfaceMaterialId, MaterialUserKind::Measured);
 }
 
 Result<render::RenderSceneId>
@@ -350,8 +391,23 @@ Result<void> RenderSceneConnection::AcquireShared(const RenderMeshKey& mesh,
 
 Result<void> RenderSceneConnection::AcquireShared(const SceneMaterialRef& material,
                                                   const AssetLease*) noexcept {
-    return material.IsRuntime() ? runtimeMaterials_.Acquire(material.runtime)
-                                : resources_.AcquireMaterial(material.asset);
+    // 재지 않는 사용자가 있는 동안의 것은 UseMaterial이 따로 잡는다.
+    return AcquireMaterialResource(material, MaterialUserKind::Measured);
+}
+
+Result<void> RenderSceneConnection::AcquireMaterialResource(const SceneMaterialRef& material,
+                                                            MaterialUserKind kind) noexcept {
+    return material.IsRuntime() ? runtimeMaterials_.Acquire(material.runtime, kind)
+                                : resources_.AcquireMaterial(material.asset, kind);
+}
+
+void RenderSceneConnection::ReleaseMaterialResource(const SceneMaterialRef& material,
+                                                    MaterialUserKind kind) noexcept {
+    if (material.IsRuntime()) {
+        runtimeMaterials_.Release(material.runtime, kind);
+    } else {
+        resources_.ReleaseMaterial(material.asset, kind);
+    }
 }
 
 Result<void> RenderSceneConnection::AcquireShared(const RenderLightmapAtlasKey& atlas,
@@ -393,11 +449,7 @@ void RenderSceneConnection::ReleaseShared(const RenderMeshKey& mesh) noexcept {
 }
 
 void RenderSceneConnection::ReleaseShared(const SceneMaterialRef& material) noexcept {
-    if (material.IsRuntime()) {
-        runtimeMaterials_.Release(material.runtime);
-    } else {
-        resources_.ReleaseMaterial(material.asset);
-    }
+    ReleaseMaterialResource(material, MaterialUserKind::Measured);
 }
 
 AssetId RenderSceneConnection::LoggedAssetOf(const SceneMaterialRef& material) const noexcept {
@@ -506,7 +558,8 @@ void RenderSceneConnection::UnuseMesh(const RenderMeshKey& mesh) noexcept {
 }
 
 Result<render::RenderMaterialId>
-RenderSceneConnection::UseMaterial(const SceneMaterialRef& material) noexcept {
+RenderSceneConnection::UseMaterial(const SceneMaterialRef& material,
+                                   MaterialUserKind kind) noexcept {
     if (material.IsNull()) {
         return Result<render::RenderMaterialId>::Success(render::RenderMaterialId{});
     }
@@ -516,13 +569,35 @@ RenderSceneConnection::UseMaterial(const SceneMaterialRef& material) noexcept {
         return Result<render::RenderMaterialId>::Failure(used.Error());
     }
 
+    if (kind == MaterialUserKind::Unmeasured) {
+        Shared& shared = *materials_.Find(material);
+        if (shared.unmeasuredUsers == 0) {
+            if (auto acquired = AcquireMaterialResource(material, kind); !acquired) {
+                Unuse(materials_, material);
+                return Result<render::RenderMaterialId>::Failure(acquired.Error());
+            }
+        }
+
+        ++shared.unmeasuredUsers;
+    }
+
     return Result<render::RenderMaterialId>::Success(render::RenderMaterialId{slot});
 }
 
-void RenderSceneConnection::UnuseMaterial(const SceneMaterialRef& material) noexcept {
-    if (!material.IsNull()) {
-        Unuse(materials_, material);
+void RenderSceneConnection::UnuseMaterial(const SceneMaterialRef& material,
+                                          MaterialUserKind kind) noexcept {
+    if (material.IsNull()) {
+        return;
     }
+
+    // 상주 목표만 바꾸므로 렌더러의 제거를 기다리지 않는다. 자원은 아래 사용자가 아직 잡고 있다.
+    Shared* shared = materials_.Find(material);
+    if (kind == MaterialUserKind::Unmeasured && shared != nullptr && shared->unmeasuredUsers != 0 &&
+        --shared->unmeasuredUsers == 0) {
+        ReleaseMaterialResource(material, kind);
+    }
+
+    Unuse(materials_, material);
 }
 
 Result<void> RenderSceneConnection::UseTexture(AssetId texture) noexcept {
@@ -1799,9 +1874,18 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
     }
 
     // 다시 저장한 에셋의 새 판으로 바꾼다. 이 뒤로 packet이 끝날 때까지 자원 값은 바뀌지 않는다.
+    ReleaseFullTextures(false);
     PublishRefreshed();
     // 런타임 머티리얼의 새 값과 준비를 반영한다(아래에서 이번 프레임에 실을 값이 정해진다).
     runtimeMaterials_.Update();
+    if (runtimeMaterials_.HasTextureChanges()) {
+        for (RenderSceneSubsystem* world : worlds_) {
+            world->NoteRuntimeTexturesChanged(runtimeMaterials_);
+        }
+
+        runtimeMaterials_.ClearTextureChanges();
+    }
+
     // 모든 월드의 대기 프리미티브를 먼저 본다 — 같은 프레임에 준비된 인스턴스의 메시·머티리얼이
     // 이번 전역 추가에 들어가야 한다(리뷰 반영).
     for (RenderSceneSubsystem* world : worlds_) {

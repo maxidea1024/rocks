@@ -449,7 +449,9 @@ void ShellSceneRendering::UpdateConnection() noexcept {
     (void)textures_->HandleNotices(notices_.View());
     (void)caches_->HandleNotices(notices_.View());
     connection_->DeliverTerrainGrassMaps(notices_.View());
-    (void)textures_->Update();
+    TextureStreamerInput streaming;
+    streaming.viewpoints = connection_->TextureViewpoints();
+    (void)textures_->Update(streaming);
     caches_->Update();
     connection_->Update();
 

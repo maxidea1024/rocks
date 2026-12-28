@@ -9,6 +9,7 @@
 #include <WorldIntegration/Components/StaticMeshComponent.h>
 #include <WorldIntegration/Materials/MaterialRenderInfo.h>
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
+#include <WorldIntegration/Textures/TextureViewpoint.h>
 
 #include "../RenderLodSettings.h"
 
@@ -63,6 +64,10 @@ Result<void> RenderSceneSubsystem::SetLodViews(Span<const render::ViewDesc> view
         return reserved;
     }
 
+    if (auto reserved = textureViewpoints_.TryReserve(most); !reserved) {
+        return reserved;
+    }
+
     const auto isDrawn = [views](render::ViewId id) noexcept {
         for (const render::ViewDesc& view : views) {
             if (view.id == id) {
@@ -78,6 +83,7 @@ Result<void> RenderSceneSubsystem::SetLodViews(Span<const render::ViewDesc> view
             lodViews_[kept] = lodViews_[index];
             lodViewIds_[kept] = lodViewIds_[index];
             lodViewsKept_[kept] = false;
+            textureViewpoints_[kept] = textureViewpoints_[index];
             ++kept;
         }
     }
@@ -86,12 +92,14 @@ Result<void> RenderSceneSubsystem::SetLodViews(Span<const render::ViewDesc> view
     (void)lodViews_.TryResize(kept);
     (void)lodViewIds_.TryResize(kept);
     (void)lodViewsKept_.TryResize(kept);
+    (void)textureViewpoints_.TryResize(kept);
     for (const render::ViewDesc& view : views) {
         MeshLodView made = MeshLodViewOf(view);
         made.drawsPolyte = DrawsPolyteViews(view);
         (void)lodViews_.TryPushBack(made);
         (void)lodViewIds_.TryPushBack(view.id);
         (void)lodViewsKept_.TryPushBack(false);
+        (void)textureViewpoints_.TryPushBack(TextureViewpointOf(view));
     }
 
     // view가 없으면 LOD를 고르지 않으므로 앞 값을 둔다.
@@ -109,6 +117,7 @@ void RenderSceneSubsystem::ClearLodViews() noexcept {
     lodViews_.Clear();
     lodViewIds_.Clear();
     lodViewsKept_.Clear();
+    textureViewpoints_.Clear();
     lodViewsDrawPolyte_ = true;
 }
 
@@ -504,7 +513,7 @@ void RenderSceneSubsystem::BlockSkinnedPolyte(ObjectHandle component, const Rend
     blocker.slot = slot;
     blocker.serial = lodSerial_;
     if (!material.IsNull()) {
-        if (auto used = connection_->UseMaterial(material); !used) {
+        if (auto used = connection_->UseMaterial(material, MaterialUserKind::Measured); !used) {
             ReportLodFailure(component, used.Error());
             return;
         }
@@ -642,7 +651,7 @@ bool RenderSceneSubsystem::UsePreloadMaterials(ObjectHandle component, const Mes
             }
 
             ReleasePreloadMaterial(held);
-            if (auto used = connection_->UseMaterial(material); !used) {
+            if (auto used = connection_->UseMaterial(material, MaterialUserKind::Measured); !used) {
                 error = used.Error();
                 continue;
             }
@@ -660,7 +669,7 @@ bool RenderSceneSubsystem::UsePreloadMaterials(ObjectHandle component, const Mes
 
 void RenderSceneSubsystem::ReleasePreloadMaterial(SceneMaterialRef& material) noexcept {
     if (!material.IsNull() && !releasedMaterials_.TryPushBack(material)) {
-        connection_->UnuseMaterial(material);
+        connection_->UnuseMaterial(material, MaterialUserKind::Measured);
     }
 
     material = SceneMaterialRef{};

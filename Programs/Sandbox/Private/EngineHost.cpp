@@ -673,7 +673,9 @@ public:
         RenderFrameAudio(engine);
         if (screen_ != nullptr) {
             if (textures_ != nullptr) {
-                textures_->Update();
+                textures_->Update(sceneConnection_ != nullptr
+                                      ? sceneConnection_->TextureViewpoints()
+                                      : Span<const streaming::StreamingViewpoint>());
             }
 
             if (brushes_ != nullptr) {

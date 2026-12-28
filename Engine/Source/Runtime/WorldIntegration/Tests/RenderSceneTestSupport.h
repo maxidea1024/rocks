@@ -58,6 +58,8 @@ public:
 
 // 가짜 렌더 자원이다: 메시 하나(section 하나 → slot 0), 머티리얼은 id마다 상태를 시험이 정한다.
 struct FakeResources final : public RenderSceneResources {
+    // 장면이 적은 텍스처 사용 기록이다. null이면 스트리밍하지 않는 자원이다.
+    TextureUseRecorder* textureUses = nullptr;
     // 항목 하나의 profile 칸 상한이다.
     static constexpr usize MaxProfileSlots = 4;
     // 머티리얼 항목 하나의 SVT 칸 상한이다.
@@ -70,12 +72,16 @@ struct FakeResources final : public RenderSceneResources {
         int32 users = 0;
         // users 가운데 Streamed 사용자의 수다. 텍스처에만 쓴다.
         int32 streamedUsers = 0;
+        // users 가운데 텍스처의 크기를 재지 않는 사용자의 수다. 머티리얼에만 쓴다.
+        int32 unmeasuredUsers = 0;
         int32 releases = 0;
         MaterialRenderState state = MaterialRenderState::Loading;
         TextureRenderState textureState = TextureRenderState::Loading;
         // 스트리밍 텍스처의 꼬리만 올라왔다. textureState가 Ready여도 Full 사용자는 Uploading을
         // 본다.
         bool textureTailOnly = false;
+        // 꼬리 위의 mip을 올리지 못했다. Full 사용자는 Failed를 본다(textureTailOnly일 때만).
+        bool textureTailFailed = false;
         // SVT 상태와 렌더러에 간·거부된 추가 수다(48.9절 10 — Ready면 svtDesc를 준다).
         SparseVolumeTextureRenderState svtState = SparseVolumeTextureRenderState::Loading;
         int32 svtAddsSent = 0;
@@ -223,17 +229,32 @@ struct FakeResources final : public RenderSceneResources {
                     !lodSectionSlots[mesh.lod].IsEmpty()
                 ? lodSectionSlots[mesh.lod]
                 : Span<const uint32>(sectionSlots, mesh.lod == twoSectionLod ? 2 : sectionCount);
+        out.sectionUvDensities = sectionUvDensities;
         out.lightmapTexCoordIndex = lightmapTexCoordIndex;
         out.lightmapLod = shareLightmapLods ? 0 : mesh.lod;
         return true;
     }
 
-    Result<void> AcquireMaterial(AssetId material) noexcept override {
-        return Acquire(material);
+    Result<void> AcquireMaterial(AssetId material, MaterialUserKind kind) noexcept override {
+        auto acquired = Acquire(material);
+        if (acquired) {
+            Ensure(material).unmeasuredUsers += kind == MaterialUserKind::Unmeasured ? 1 : 0;
+        }
+
+        return acquired;
     }
 
-    void ReleaseMaterial(AssetId material) noexcept override {
+    void ReleaseMaterial(AssetId material, MaterialUserKind kind) noexcept override {
+        // 잡을 때와 같은 종류로 놓아야 한다.
+        Entry& entry = Ensure(material);
+        const bool unmeasured = kind == MaterialUserKind::Unmeasured;
+        CHECK(unmeasured ? entry.unmeasuredUsers > 0 : entry.users > entry.unmeasuredUsers);
+        entry.unmeasuredUsers -= unmeasured ? 1 : 0;
         Release(material);
+    }
+
+    TextureUseRecorder* TextureUses() noexcept override {
+        return textureUses;
     }
 
     bool FindMaterial(AssetId material, MaterialRenderInfo& out) const noexcept override {
@@ -312,7 +333,8 @@ struct FakeResources final : public RenderSceneResources {
         }
 
         out.state = entry->textureTailOnly && kind == TextureUserKind::Full
-                        ? TextureRenderState::Uploading
+                        ? (entry->textureTailFailed ? TextureRenderState::Failed
+                                                    : TextureRenderState::Uploading)
                         : entry->textureState;
         out.refreshing = entry->textureRefreshing;
         out.refreshFailed = entry->textureRefreshFailed;
@@ -498,6 +520,8 @@ struct FakeResources final : public RenderSceneResources {
     static constexpr usize MaxSections = 4;
     uint32 sectionSlots[MaxSections] = {0, 1};
     usize sectionCount = 1;
+    // 섹션마다의 UV 밀도다(모든 메시와 LOD가 같다). 비면 재지 않은 메시다.
+    Span<const MeshUvDensity> sectionUvDensities;
     // 이 LOD만 아직 준비되지 않았다(waitingLodFailed면 실패, waitingLodEmpty면 데이터가 없다).
     uint32 waitingLod = NumericLimits<uint32>::Max();
     bool waitingLodFailed = false;
@@ -543,10 +567,17 @@ public:
             ++count;
         }
 
+        if (event.level == LogLevel::Error &&
+            event.category == StringView("WorldIntegration.TextureUses")) {
+            ++textureUseErrors;
+        }
+
         return Result<void>::Success();
     }
 
     uint32 count = 0;
+    // 텍스처 사용을 적지 못했다는 오류의 수다.
+    uint32 textureUseErrors = 0;
 };
 
 // world의 정적 메시 컴포넌트에 MeshAsset과 slot 0 머티리얼 material을 준다.

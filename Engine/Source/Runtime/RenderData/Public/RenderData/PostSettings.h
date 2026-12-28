@@ -465,6 +465,13 @@ struct PostSettings {
     uint32 userFlags = 0;
 };
 
+// jitter와 내장 TAA가 출력 해상도로 쌓는가다(Renderer 50.5절 3). temporalUpsampling이거나, 외부
+// 방식을 골랐거나, AA가 TemporalSuperResolution이다. AA가 temporal 방식일 때만 뜻이 있다.
+constexpr bool UsesTemporalUpsampling(const PostSettings& post) noexcept {
+    return post.temporalUpsampling || post.temporalUpscaler != TemporalUpscalerMethod::Builtin ||
+           post.antiAliasing == AntiAliasingMethod::TemporalSuperResolution;
+}
+
 // ambient cubemap 하나를 목록에 섞는다(52.9절 TLV4b — UE FFinalPostProcessSettings::UpdateEntry).
 // weight가 NaN이거나 0 이하면 바꾸지 않고(참), 1을 넘으면 1로 자른다. 앞에서부터 같은 cubemap이면
 // lerp(기존, 새, w), 다른 cubemap이면 × (1 − w)이고, 그 뒤 거의 검정(UE IsAlmostBlack — 세 성분

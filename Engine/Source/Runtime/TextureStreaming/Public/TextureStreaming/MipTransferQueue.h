@@ -125,7 +125,8 @@ inline constexpr uint64 StagingMipAlignment = 512;
 // - Begin이 성공한 전송마다 Update가 결과를 정확히 한 번 준다.
 // - 프레임의 기록이 그 텍스처의 lease를 쥐고 있으면 게시를 미루고 다음 Update가 다시 낸다.
 // - 렌더 lane에 넘긴 복사는 프레임을 기다리지 않고 Update마다 한 번 제출한다. 창을 최소화해
-//   프레임이 없는 동안에도 staging과 바꾼 옛 텍스처의 메모리가 돌아온다.
+//   프레임이 없는 동안에도 staging과 바꾼 옛 텍스처의 메모리가 돌아온다. staging이 모자라 시작하지
+//   못했으면 넘길 것이 없어도 한 번 거두게 한다.
 // - 취소는 요청이다. 읽기가 끝난 뒤에 정리하고, 렌더 lane 작업이 이미 시작했으면 성공으로 끝난다.
 //
 // 수명: lane, device, allocator는 큐보다 오래 산다. 결과를 넘기지 않은 전송이 남은 채 파괴하면
@@ -199,6 +200,8 @@ private:
     mutable platform::Mutex mutex_;
     platform::ConditionVariable readsChanged_;
     SlotArray<UniquePtr<detail::MipTransferState>> transfers_;
+    // staging이 모자라 시작하지 못한 전송이 있었다. 다음 Update가 장치에 거두게 한다.
+    bool stagingShort_ = false;
     MipTransferStats totals_;
 };
 

@@ -173,6 +173,12 @@ struct TransferRig {
         CHECK(lane.Drain(render::RenderDrainReason::Test));
     }
 
+    // 지금까지 낸 lane 작업이 끝날 때까지 기다린다. 장치를 비우거나 회수하지 않는다.
+    void PassLane() noexcept {
+        auto marker = lane.PostMarker();
+        CHECK(marker && lane.WaitMarker(marker.Value()));
+    }
+
     // 넘길 것을 넘기고, lane이 끝낸 뒤, 결과를 받는다.
     void Settle() noexcept {
         CHECK(queue.Update(results));

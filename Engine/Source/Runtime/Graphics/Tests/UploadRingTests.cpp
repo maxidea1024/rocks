@@ -202,9 +202,11 @@ TEST(StagingPool_OversizedStagingIsAlone) {
     auto small = pool.Acquire(1024);
     REQUIRE(small);
     CHECK(pool.Acquire(10000).Error() == ErrorCode::CapacityExceeded);
+    REQUIRE(pool.MarkPending(small.Value().handle));
+    pool.AssignPending(1);
     pool.Release(small.Value().handle);
     CHECK(pool.Acquire(10000).Error() == ErrorCode::CapacityExceeded);
-    pool.Reclaim(0);
+    pool.Reclaim(1);
     auto large = pool.Acquire(10000);
     REQUIRE(large);
     CHECK(source.destroyed == 1);
@@ -220,6 +222,47 @@ TEST(StagingPool_OversizedStagingIsAlone) {
     CHECK(source.destroyed == 2);
     CHECK(pool.Stats().createdBytes == 0 && pool.Stats().free == 0);
     CHECK(pool.Acquire(16));
+}
+
+// 기다릴 업로드가 없는 staging은 회수를 부르지 않아도 돌아온다. 제출이 더 없으면 회수도 없다.
+TEST(StagingPool_ReleaseWithoutAnUploadFreesAtOnce) {
+    SystemAllocator allocator;
+    CountingSource source(allocator);
+    StagingPool pool(allocator, source, 8192);
+    auto unused = pool.Acquire(4096);
+    auto finished = pool.Acquire(4096);
+    REQUIRE(unused && finished);
+    pool.Release(unused.Value().handle);
+    CHECK(pool.Stats().free == 1 && pool.Stats().waiting == 0);
+
+    // 쥐고 있는 동안 업로드가 끝났다.
+    REQUIRE(pool.MarkPending(finished.Value().handle));
+    pool.AssignPending(4);
+    pool.Reclaim(4);
+    CHECK(pool.Stats().acquired == 1);
+    pool.Release(finished.Value().handle);
+    CHECK(pool.Stats().free == 2 && pool.Stats().waiting == 0);
+
+    // 예산을 모두 쓰는 요청이 바로 된다. 예산보다 큰 것은 돌려받는 대로 지운다.
+    auto whole = pool.Acquire(8192);
+    REQUIRE(whole);
+    CHECK(source.destroyed == 2);
+    pool.Release(whole.Value().handle);
+    auto large = pool.Acquire(10000);
+    REQUIRE(large);
+    pool.Release(large.Value().handle);
+    CHECK(pool.Stats().createdBytes == 0 && pool.Stats().free == 0);
+
+    // 다시 쓴 staging은 옛 fence를 물려받지 않고, 새 업로드의 fence를 기다린다.
+    auto again = pool.Acquire(4096);
+    REQUIRE(again && pool.MarkPending(again.Value().handle));
+    pool.Release(again.Value().handle);
+    CHECK(pool.Stats().waiting == 1);
+    pool.AssignPending(9);
+    pool.Reclaim(8);
+    CHECK(pool.Stats().waiting == 1);
+    pool.Reclaim(9);
+    CHECK(pool.Stats().free == 1);
 }
 
 // 표시한 뒤 기록에 실패하면 표시만 지운다. 전에 받은 fence는 그대로 기다린다.

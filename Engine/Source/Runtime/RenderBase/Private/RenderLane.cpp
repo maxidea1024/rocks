@@ -769,7 +769,6 @@ void RenderLane::ProcessInbox() noexcept {
         return;
     }
 
-    bool reclaimed = false;
     for (;;) {
         InboxItem batch[InboxBatch];
         usize count = 0;
@@ -795,10 +794,8 @@ void RenderLane::ProcessInbox() noexcept {
         }
 
         // fence가 끝난 회수 대기 자원을 먼저 지운 뒤 통지한다(ResourceRetired는 해제 뒤다).
-        if (!reclaimed) {
-            device_.ReclaimCompleted();
-            reclaimed = true;
-        }
+        // 묶음마다 한다. 앞 묶음을 처리하는 동안 끝난 fence의 통지는 앞의 회수가 보지 못했다.
+        device_.ReclaimCompleted();
 
         for (usize index = 0; index < count; ++index) {
             const InboxItem& item = batch[index];

@@ -51,14 +51,17 @@ public:
         (void)mesh;
     }
 
-    rocks::Result<void> AcquireMaterial(rocks::AssetId material) noexcept override {
+    rocks::Result<void> AcquireMaterial(rocks::AssetId material,
+                                        rocks::MaterialUserKind kind) noexcept override {
+        (void)kind;
         return material == rocks::EngineDefaultSurfaceMaterialId
                    ? rocks::Result<void>::Success()
                    : rocks::Result<void>::Failure(rocks::ErrorCode::NotFound);
     }
 
-    void ReleaseMaterial(rocks::AssetId material) noexcept override {
+    void ReleaseMaterial(rocks::AssetId material, rocks::MaterialUserKind kind) noexcept override {
         (void)material;
+        (void)kind;
     }
 
     bool FindMaterial(rocks::AssetId material,
@@ -90,6 +93,10 @@ public:
         (void)texture;
         (void)out;
         return false;
+    }
+
+    rocks::TextureUseRecorder* TextureUses() noexcept override {
+        return nullptr;
     }
 
     rocks::Result<void> AcquireSparseVolumeTexture(rocks::AssetId svt) noexcept override {

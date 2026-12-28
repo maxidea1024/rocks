@@ -60,6 +60,11 @@ public:
         return customData_.View();
     }
 
+    // 인스턴스 scale의 절댓값 가운데 가장 큰 축이다(Assign이 구한다). 인스턴스가 없으면 0이다.
+    float LargestScale() const noexcept {
+        return largestScale_;
+    }
+
     // Prepare가 만든 렌더 배열이다. 없으면 빈 포인터다.
     const SharedPtr<const render::RenderInstancePayload>& Payload() const noexcept {
         return payload_;
@@ -76,6 +81,7 @@ private:
     Array<InstancedStaticMeshInstanceData> instances_;
     Array<float> customData_;
     int32 numCustomDataFloats_ = 0;
+    float largestScale_ = 0.0f;
     SharedPtr<const render::RenderInstancePayload> payload_;
     int32 preparedSeed_ = 0;
     // 메시 bounds와, 그 상자를 인스턴스마다 옮겨 합친 컴포넌트 공간 bounds다.

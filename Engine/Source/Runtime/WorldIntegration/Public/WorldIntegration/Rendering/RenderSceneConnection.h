@@ -198,9 +198,26 @@ public:
     // (머티리얼 없음 — 기본 머티리얼로 대체). 런타임 머티리얼의 값이 바뀌면 BuildFrame이 스스로
     // 값 교체(SceneChangeList::materialUpdates)를 싣는다 — 쓰는 쪽은 아무것도 다시 보내지 않는다.
     // 오류: 이 연결에 붙은 World의 것이 아닌 런타임 머티리얼 NotFound, 자원 요청 오류, id 한도
-    // CapacityExceeded, 할당 실패.
-    Result<render::RenderMaterialId> UseMaterial(const SceneMaterialRef& material) noexcept;
-    void UnuseMaterial(const SceneMaterialRef& material) noexcept;
+    // CapacityExceeded, 할당 실패. kind는 쓰는 쪽이 텍스처의 크기를 TextureUses로 따로 알리는지다
+    // (Docs/Design/TextureStreaming 5.7.4절). 놓을 때 같은 값을 준다.
+    Result<render::RenderMaterialId>
+    UseMaterial(const SceneMaterialRef& material,
+                MaterialUserKind kind = MaterialUserKind::Unmeasured) noexcept;
+    void UnuseMaterial(const SceneMaterialRef& material,
+                       MaterialUserKind kind = MaterialUserKind::Unmeasured) noexcept;
+    // 텍스처를 쓰는 크기를 적는 곳이다(RenderSceneResources::TextureUses — null 가능).
+    TextureUseRecorder* TextureUses() noexcept {
+        return resources_.TextureUses();
+    }
+
+    // 붙은 모든 World의 텍스처 관찰 지점이다(Docs/Design/TextureStreaming 5.7.4절). 호스트가
+    // TextureRenderCache::Update에 넣는다. 다음에 부를 때까지 유효하다. 메모리가 모자라면 앞의
+    // 목록을 준다(비우면 화면에 있는 텍스처가 흐려진다).
+    //
+    // 사용 예(호스트의 프레임마다):
+    //   (void)textures.Update({.viewpoints = connection.TextureViewpoints()});
+    Span<const streaming::StreamingViewpoint> TextureViewpoints() noexcept;
+
     bool FindMesh(const RenderMeshKey& mesh, MeshRenderInfo& out) const noexcept;
     // 메시·머티리얼 추가가 렌더러에 갔거나 이번 BuildFrame에 실렸는가다(인스턴스 추가 조건 — null
     // 머티리얼은 참).
@@ -226,6 +243,12 @@ public:
     // 판을 기다린다) 또는 DependencyFailed(머티리얼, 셰이더나 가장 나중의 새 판이 실패했다)다.
     // null 머티리얼과 사용자가 없는 머티리얼은 DependencyFailed다.
     Result<void> CheckMaterialIsLatest(const SceneMaterialRef& material) const noexcept;
+    // material이 읽는 텍스처의 모든 mip을 요구한다(지형 grass map — 가장 큰 mip을 읽는다).
+    // CheckMaterialIsLatest는 덜 올라온 텍스처에 NotReady를 주므로, 그 전에 부르지 않으면
+    // 스트리밍이 필요 없다고 본 텍스처에서 끝없이 기다린다. 요구는 마지막으로 부른 뒤 BuildFrame
+    // 120번 동안 남는다. 그래서 답을 받을 때까지 되풀이해 묻는 쪽은 물을 때마다 부르면 된다. 할당에
+    // 실패하면 다음 호출이 다시 한다.
+    void RequireFullTextures(const SceneMaterialRef& material) noexcept;
     // material의 에셋(런타임 머티리얼은 부모)이 보이는 값의 번호다(MaterialRenderInfo::revision).
     // 사용자가 없으면 0이다.
     uint64 MaterialRevision(const SceneMaterialRef& material) const noexcept;
@@ -474,6 +497,9 @@ private:
     struct Shared {
         SlotHandle slot;
         uint32 users = 0;
+        // users 가운데 텍스처의 크기를 재지 않는 머티리얼 사용자다. 하나라도 있는 동안 자원을
+        // MaterialUserKind::Unmeasured로 하나 더 잡는다.
+        uint32 unmeasuredUsers = 0;
         // 렌더러에 추가를 보냈다(받아들여짐).
         bool added = false;
         // 이번 BuildFrame에 추가를 실었다.
@@ -640,6 +666,10 @@ private:
     Result<void> AcquireShared(const RenderLightmapAtlasKey& atlas, const AssetLease*) noexcept;
     void ReleaseShared(const RenderMeshKey& mesh) noexcept;
     void ReleaseShared(const SceneMaterialRef& material) noexcept;
+    // 머티리얼 자원의 사용자를 하나 더하고 뺀다. 종류마다 따로 센다.
+    Result<void> AcquireMaterialResource(const SceneMaterialRef& material,
+                                         MaterialUserKind kind) noexcept;
+    void ReleaseMaterialResource(const SceneMaterialRef& material, MaterialUserKind kind) noexcept;
     void ReleaseShared(const RenderLightmapAtlasKey& atlas) noexcept;
     // 마지막 사용자를 놓을 때의 키별 일이다(머티리얼은 profile·SVT 사용자를 놓는다).
     void OnLastUnuse(const RenderMeshKey& mesh, Retiring& entry) noexcept;
@@ -740,13 +770,15 @@ private:
     // 준비된 새 판을 보이는 판으로 바꾸고, 다시 보낼 머티리얼·광원·SVT에 표시를 남긴다(BuildFrame
     // 시작 — 월드 Prepare 전).
     void PublishRefreshed() noexcept;
-    // info의 텍스처가 모두 저장한 내용 그대로 보이는가다(CheckMaterialIsLatest의 텍스처 몫). info는
-    // Ready다. 오류: 읽거나 올리는 중이면 NotReady, 실패한 텍스처나 읽지 못하는 칸이 있으면
-    // DependencyFailed.
+    // info의 텍스처가 모두 저장한 내용 그대로, 모든 mip과 함께 보이는가다(CheckMaterialIsLatest의
+    // 텍스처 몫). info는 Ready다. 오류: 읽거나 올리는 중이거나 아직 덜 올라왔으면 NotReady, 실패한
+    // 텍스처나 읽지 못하는 칸이 있으면 DependencyFailed.
     Result<void> CheckMaterialTextures(const MaterialRenderInfo& info) const noexcept;
     // asset과 asset을 부모로 쓰는 런타임 머티리얼을 다시 보내게 표시한다. listsStale이면
     // profile·SVT 목록도 새로 잡는다. 쓰는 머티리얼이 있었으면 참이다.
     bool MarkMaterialRefreshed(AssetId asset, bool listsStale) noexcept;
+    // RequireFullTextures의 요구를 하나씩 늙히고 오래된 것을 놓는다. all이면 모두 놓는다.
+    void ReleaseFullTextures(bool all) noexcept;
     // 새 판 머티리얼을 셰이더 묶음 판정으로 가른다(MaterialNextJudge).
     static MaterialNextVerdict JudgeNext(void* context, AssetId material,
                                          const MaterialRenderInfo& next) noexcept;
@@ -771,6 +803,12 @@ private:
     HashMap<const SceneMesh*, SharedPtr<SceneMeshRecord>, AddressHash> sceneMeshes_;
     // 텍스처 사용자 수다(Shared::users만 쓴다).
     HashMap<AssetId, Shared, AssetIdHash> textures_;
+    // RequireFullTextures가 UseTexture로 잡은 텍스처와, 마지막 요구 뒤의 BuildFrame 수다.
+    struct FullTextureHold {
+        AssetId texture;
+        uint32 idleBuilds = 0;
+    };
+    Array<FullTextureHold> fullTextureHolds_;
     SubsurfaceProfileTable subsurfaceProfiles_;
     ToonProfileTable toonProfiles_;
     SpecularProfileTable specularProfiles_;
@@ -795,6 +833,9 @@ private:
     // 용량은 늘 살아 있는 볼륨 수를 더 담는다(RetireVolumeLightmap이 실패하지 않는다).
     Array<VolumeRelease> volumeReleases_;
     uint32 liveVolumeLightmaps_ = 0;
+    // TextureViewpoints가 준 목록과, 만들지 못한 것을 이미 알렸는지다.
+    Array<streaming::StreamingViewpoint> textureViewpoints_;
+    bool textureViewpointFailureReported_ = false;
     Array<render::RenderSceneId> removedScenes_;
     // 렌더 lane이 World마다 답을 적는 자리다. 보낸 packet이 가리키므로 연결이 사라질 때 놓고,
     // 떠난 World의 자리(world가 null)는 다음 World가 쓴다.

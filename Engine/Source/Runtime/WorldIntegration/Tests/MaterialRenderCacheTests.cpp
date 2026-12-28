@@ -1371,6 +1371,50 @@ TEST(WorldIntegration_MaterialRenderCacheWaitsForStreamedTextures) {
     }
 }
 
+// 크기를 재지 않는 사용자가 있는 동안에만 텍스처마다 하나씩 센다. 새 판은 풀리면 세고, 놓기를
+// 기다리는 옛 판은 놓을 때까지 센다. 잡은 적 없는 종류로는 놓을 수 없다.
+TEST(WorldIntegration_MaterialRenderCacheUserKinds) {
+    MaterialCacheRig version;
+    REQUIRE(version.ready && version.AddTexture({TextureA}) && version.AddTexture({TextureB}) &&
+            version.AddTextureMaterial(TexturedMaterial, {TextureB}));
+    MaterialCacheRig rig;
+    REQUIRE(StartTextured(rig));
+    MaterialRenderCache& cache = *rig.materials;
+    const AssetId material = FixedId(TexturedMaterial);
+    const auto countOf = [&rig](uint64 texture) noexcept {
+        return rig.textures->Streamer().UnmeasuredUsersOf(FixedId(texture));
+    };
+    // StartTextured가 기본값(재지 않는다)으로 하나 잡았다.
+    CHECK(cache.UnmeasuredUsersOf(material) == 1 && countOf(TextureA) == 1);
+    REQUIRE(cache.Acquire(material) && cache.Acquire(material, MaterialUserKind::Measured));
+    CHECK(cache.UsersOf(material) == 3 && countOf(TextureA) == 1);
+
+    REQUIRE(rig.Save(version, {TexturedMaterial}));
+    (void)cache.Update();
+    REQUIRE(rig.RunFrame());
+    REQUIRE(rig.RunFrame());
+    REQUIRE(cache.HasReadyNext());
+    CHECK(countOf(TextureA) == 1 && countOf(TextureB) == 1);
+    CHECK(rig.PublishAll() == 1);
+    CHECK(countOf(TextureA) == 1 && countOf(TextureB) == 1);
+    rig.ReleaseRetired();
+    CHECK(countOf(TextureA) == 0 && countOf(TextureB) == 1);
+
+    REQUIRE(cache.Release(material));
+    CHECK(countOf(TextureB) == 1);
+    REQUIRE(cache.Release(material));
+    CHECK(cache.UsersOf(material) == 1 && countOf(TextureB) == 0);
+    CHECK(cache.Release(material).Error() == ErrorCode::NotFound);
+    CHECK(cache.UsersOf(material) == 1);
+    // 이미 그리는 머티리얼에 재지 않는 사용자가 다시 생기면 바로 센다.
+    REQUIRE(cache.Acquire(material));
+    CHECK(countOf(TextureB) == 1);
+    REQUIRE(cache.Release(material, MaterialUserKind::Measured));
+    CHECK(cache.Release(material, MaterialUserKind::Measured).Error() == ErrorCode::NotFound);
+    REQUIRE(cache.Release(material));
+    CHECK(countOf(TextureB) == 0 && rig.textures->Count() == 0);
+}
+
 // profile 텍스처는 켜져 있어도 모든 mip을 기다린다. 셰이더가 받는 크기와 mip 수가 원래 값이다.
 // 읽지 못한 텍스처가 뒤에 올라오면 그 값으로 다시 채운다.
 TEST(WorldIntegration_MaterialRenderCacheProfileTexturesLoadWhole) {

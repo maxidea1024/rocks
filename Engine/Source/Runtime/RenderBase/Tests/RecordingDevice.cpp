@@ -1682,6 +1682,12 @@ void RecordingDevice::ReclaimCompleted() noexcept {
             ++reclaimed_;
         }
     }
+
+    if (completeAfterReclaim_ != 0) {
+        const uint64 value = completeAfterReclaim_;
+        completeAfterReclaim_ = 0;
+        Complete(value);
+    }
 }
 
 Result<void> RecordingDevice::WaitIdle() noexcept {

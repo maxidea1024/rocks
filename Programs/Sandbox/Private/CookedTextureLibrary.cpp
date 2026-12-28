@@ -106,12 +106,14 @@ void CookedTextureLibrary::Show(Entry& entry, const TextureRenderInfo& info) noe
     ++uploaded_;
 }
 
-void CookedTextureLibrary::Update() noexcept {
+void CookedTextureLibrary::Update(Span<const streaming::StreamingViewpoint> viewpoints) noexcept {
     if (released_ || !screen_.IsRunning()) {
         return;
     }
 
-    (void)cache_.Update();
+    TextureStreamerInput streaming;
+    streaming.viewpoints = viewpoints;
+    (void)cache_.Update(streaming);
     for (Entry& entry : entries_) {
         TextureRenderInfo info;
         if (entry.state != State::Requested || !cache_.Find(entry.asset, info) ||

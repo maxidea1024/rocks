@@ -2425,8 +2425,10 @@ TEST(WorldIntegration_RenderSceneLightFunction) {
     rig.connection->Commit(true);
     REQUIRE(rig.Settle());
     REQUIRE(rig.Frame(frame));
+    // 텍스처의 크기를 재지 않는 쓰임이라 두 종류로 하나씩 잡았다.
     CHECK(rig.resources.Find(LightFunctionAsset)->users == 0 &&
-          rig.resources.Find(LightFunctionAsset)->releases == 1);
+          rig.resources.Find(LightFunctionAsset)->unmeasuredUsers == 0 &&
+          rig.resources.Find(LightFunctionAsset)->releases == 2);
     rig.connection->Commit(true);
 
     // 빼면 남은 머티리얼 사용자도 놓는다.

@@ -63,10 +63,6 @@ struct TemporalUpscalerResolution {
 // 때 SuperResolution, 그 밖은 Builtin이다. temporal AA가 아니면 Builtin이다.
 ROCKS_RENDERER_API TemporalUpscalerMethod WantedTemporalUpscaler(const PostSettings& post) noexcept;
 
-// jitter·내장 TAA가 upsampling 판인가다(50.5절 3): temporalUpsampling이거나, 외부 방식을 골랐거나,
-// AA가 TemporalSuperResolution이다.
-ROCKS_RENDERER_API bool UsesTemporalUpsampling(const PostSettings& post) noexcept;
-
 // DOF 뒤 별도 반투명을 렌더러가 합성하지 않고 이 방식에 넘기는가다(54.3절 TS3): 그 방식이
 // composesSeparateTranslucency이고 view가 1표본이다(MSAA view는 표본마다 합성한 뒤 resolve한다).
 // Builtin은 늘 거짓이다.

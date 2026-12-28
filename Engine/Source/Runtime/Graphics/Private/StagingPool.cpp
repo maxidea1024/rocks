@@ -123,13 +123,23 @@ void StagingPool::ClearPending() noexcept {
 void StagingPool::Release(StagingHandle handle) noexcept {
     platform::LockGuard lock(gate_);
     Entry* entry = entries_.Find(handle.slot);
-    if (entry != nullptr && entry->state == State::Acquired) {
-        entry->state = State::Released;
+    if (entry == nullptr || entry->state != State::Acquired) {
+        return;
     }
+
+    if (entry->pending || entry->fence > reclaimed_) {
+        entry->state = State::Released;
+        return;
+    }
+
+    // 끝나기를 기다릴 업로드가 없다. 예산보다 큰 것은 남겨 두지 않는다.
+    entry->state = State::Free;
+    TrimFreeLocked(0);
 }
 
 void StagingPool::Reclaim(uint64 completed) noexcept {
     platform::LockGuard lock(gate_);
+    reclaimed_ = completed > reclaimed_ ? completed : reclaimed_;
     for (Entry& entry : entries_) {
         if (entry.state == State::Released && !entry.pending && entry.fence <= completed) {
             entry.state = State::Free;

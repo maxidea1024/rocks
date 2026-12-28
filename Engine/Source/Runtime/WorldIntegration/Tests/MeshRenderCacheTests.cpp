@@ -76,7 +76,29 @@ struct MeshNode {
     FieldKind polyte = FieldKind::None;
     // LOD 수다. LOD l의 section 머티리얼 slot은 FirstLodMaterial + l이다.
     uint32 lods = 1;
+    // 머티리얼 슬롯 수다. 슬롯 s의 UV 0 밀도는 SlotDensity(s)다.
+    uint32 slots = 0;
 };
+
+float SlotDensity(uint32 slot) noexcept {
+    return 8.0f + static_cast<float>(slot);
+}
+
+// 슬롯마다 밀도가 다른 머티리얼 슬롯 count개를 더한다.
+bool AddSlots(ObjectRegistry& registry, ObjectHandle mesh, StructRefArray<MeshMaterialSlot>& slots,
+              uint32 count) noexcept {
+    for (uint32 slot = 0; slot < count; ++slot) {
+        auto added = registry.AddElement(registry.OwnerAccess(), mesh, slots);
+        if (!added) {
+            return false;
+        }
+
+        slots[added.Value()].uvDensity.initialized = true;
+        slots[added.Value()].uvDensity.localUvDensities[0] = SlotDensity(slot);
+    }
+
+    return true;
+}
 
 // 정적 메시 키다(Renderer 38.5d절 RS12d2).
 RenderMeshKey StaticKey(AssetId mesh, uint32 lod = 0) noexcept {
@@ -232,6 +254,10 @@ struct MeshRig {
                 return true;
             }
 
+            if (!AddSlots(registry, mesh, value.materialSlots, node.slots)) {
+                return false;
+            }
+
             for (uint32 index = 0; index < node.lods; ++index) {
                 auto added = value.renderData.lods.TryEmplaceBack(allocator);
                 if (!added) {
@@ -287,6 +313,10 @@ struct MeshRig {
         const auto fillSkinned = [&](SkeletalMesh& value) {
             if (node.noLods) {
                 return true;
+            }
+
+            if (!AddSlots(registry, mesh, value.materialSlots, node.slots)) {
+                return false;
             }
 
             for (uint32 index = 0; index < node.lods; ++index) {
@@ -681,6 +711,44 @@ TEST(WorldIntegration_MeshRenderCacheUploadsStaticLod) {
     }
 
     CHECK(cache.Count() == 0);
+}
+
+// 섹션마다 그 머티리얼 슬롯의 UV 밀도를 준다(Docs/Design/TextureStreaming 5.7.4절). 슬롯이 없는
+// 섹션은 재지 않은 밀도다. 정적 메시와 skinned 메시가 같다.
+TEST(WorldIntegration_MeshRenderCacheSectionUvDensities) {
+    MeshRig rig;
+    REQUIRE(rig.ready);
+    MeshNode still{MeshA};
+    still.lods = 2;
+    still.slots = FirstLodMaterial + 1;
+    MeshNode skinned = still;
+    skinned.id = MeshB;
+    skinned.skinned = true;
+    REQUIRE(rig.AddMesh(still) && rig.AddMesh(skinned));
+    REQUIRE(rig.Start());
+    MeshRenderCache& cache = *rig.cache;
+    const RenderMeshKey keys[] = {StaticKey(FixedId(MeshA)), StaticKey(FixedId(MeshA), 1),
+                                  RenderMeshKey{FixedId(MeshB), 0, RenderMeshKind::Skinned},
+                                  RenderMeshKey{FixedId(MeshB), 1, RenderMeshKind::Skinned}};
+    for (const RenderMeshKey& key : keys) {
+        REQUIRE(cache.Acquire(key));
+    }
+
+    REQUIRE(rig.Settle());
+    CHECK(cache.Update() == 4);
+    for (const RenderMeshKey& key : keys) {
+        MeshRenderInfo info;
+        REQUIRE(cache.Find(key, info) && info.desc != nullptr);
+        REQUIRE(info.sectionUvDensities.Size() == info.sectionMaterialIndices.Size());
+        const MeshUvDensity& density = info.sectionUvDensities[0];
+        CHECK(density.initialized == (key.lod == 0));
+        CHECK(density.localUvDensities[0] == (key.lod == 0 ? SlotDensity(FirstLodMaterial) : 0.0f));
+    }
+
+    CHECK(rig.DeliverNotices() == 4);
+    for (const RenderMeshKey& key : keys) {
+        REQUIRE(cache.Release(key));
+    }
 }
 
 TEST(WorldIntegration_MeshRenderCacheDeviceFailureAndShutdown) {

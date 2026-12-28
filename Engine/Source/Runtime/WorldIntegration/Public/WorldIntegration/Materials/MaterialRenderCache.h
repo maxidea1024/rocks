@@ -80,13 +80,17 @@ public:
     MaterialRenderCache& operator=(const MaterialRenderCache&) = delete;
 
     // material 사용자를 하나 더한다. 첫 사용자면 에셋을 요청한다(기대 타입 MaterialBase — 항목
-    // Loading). 오류: null id InvalidArgument, Shutdown 뒤 ShuttingDown, AssetManager 요청·등록
-    // 오류, 할당 실패.
-    Result<void> Acquire(AssetId material) noexcept;
+    // Loading). kind는 쓰는 쪽이 텍스처의 크기를 따로 알리는지다. Unmeasured인 사용자가 있는 동안
+    // 텍스처 표의 텍스처는 모든 mip을 요구한다(TextureStreamer::AddUnmeasuredUser). 오류: null id
+    // InvalidArgument, Shutdown 뒤 ShuttingDown, AssetManager 요청·등록 오류, 할당 실패.
+    Result<void> Acquire(AssetId material,
+                         MaterialUserKind kind = MaterialUserKind::Unmeasured) noexcept;
     // material 사용자를 하나 뺀다. 0이면 텍스처 사용자를 놓고 lease·티켓을 놓은 뒤 항목을 지운다.
-    // 렌더러에서 그 머티리얼을 지운 packet이 처리된 뒤에 부른다(desc가 빌린 artifact). 오류: 모르는
-    // id NotFound.
-    Result<void> Release(AssetId material) noexcept;
+    // 렌더러에서 그 머티리얼을 지운 packet이 처리된 뒤에 부른다(desc가 빌린 artifact). 다른
+    // 사용자가 남아 있으면 바로 불러도 된다. kind는 Acquire에 준 것이다. 오류: 모르는 id, 그 종류의
+    // 사용자가 없음 NotFound.
+    Result<void> Release(AssetId material,
+                         MaterialUserKind kind = MaterialUserKind::Unmeasured) noexcept;
     // lease가 온 Loading 항목을 풀어 WaitingTextures로, 텍스처가 모두 정해진 항목을 Ready로 바꾼다.
     // 해석 실패는 Failed(Warning)다. 판 번호가 바뀐 항목은 새 판을 요청해 같은 단계로 준비한다
     // (실패는 Error — 옛 판이 남는다). 바뀐 항목 수를 돌려준다.
@@ -143,6 +147,8 @@ public:
 
     uint32 CountIn(MaterialRenderState state) const noexcept;
     uint32 UsersOf(AssetId material) const noexcept;
+    // UsersOf 가운데 크기를 재지 않는 사용자의 수다.
+    uint32 UnmeasuredUsersOf(AssetId material) const noexcept;
 
 private:
     struct AssetIdHash {
@@ -206,10 +212,14 @@ private:
         AssetLease lease;
         MaterialRenderInfo info;
         UniquePtr<Storage> storage;
+        // 텍스처 표의 텍스처마다 재지 않는 사용자를 하나 더해 두었다.
+        bool unmeasuredCounted = false;
     };
 
     struct Entry {
         uint32 users = 0;
+        // users 가운데 텍스처의 크기를 재지 않는 사용자다.
+        uint32 unmeasuredUsers = 0;
         // 마지막으로 요청한 판이다.
         AssetVersionWatch watch;
         // 마지막으로 요청한 새 판이 실패해 버려졌다(다음 바꾸기가 끝나면 다시 요청한다).
@@ -272,6 +282,11 @@ private:
     // Failed로 바꾸고 알린다(첫 판은 Warning, 새 판은 Error).
     void Fail(AssetId material, const Entry& entry, Version& version, ErrorCode error) noexcept;
     void ReleaseTextures(Version& version) noexcept;
+    // 재지 않는 사용자가 있는지에 맞춰 두 판의 텍스처마다 streamer의 재지 않는 사용자를 더하거나
+    // 뺀다. 메모리가 모자라 더하지 못하면 다음 Update에서 다시 한다.
+    void SyncUnmeasured(AssetId material, Entry& entry) noexcept;
+    void SyncUnmeasured(AssetId material, bool wanted, Version& version) noexcept;
+    void RemoveUnmeasured(Version& version) noexcept;
 
     Allocator& allocator_;
     AssetManager& manager_;
@@ -286,6 +301,8 @@ private:
     Array<AssetId> draftChanges_;
     Array<AssetId> releasedDrafts_;
     uint64 nextSerial_ = 1;
+    // 재지 않는 사용자를 더하지 못했다고 알렸다(성공하면 지운다).
+    bool unmeasuredFailureLogged_ = false;
     bool shutDown_ = false;
 };
 

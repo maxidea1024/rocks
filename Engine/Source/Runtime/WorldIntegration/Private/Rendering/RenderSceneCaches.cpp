@@ -42,12 +42,12 @@ void RenderSceneCaches::NoteMeshAddUnsent(const RenderMeshKey& mesh) noexcept {
     meshes_.NoteAddUnsent(mesh);
 }
 
-Result<void> RenderSceneCaches::AcquireMaterial(AssetId material) noexcept {
-    return materials_.Acquire(material);
+Result<void> RenderSceneCaches::AcquireMaterial(AssetId material, MaterialUserKind kind) noexcept {
+    return materials_.Acquire(material, kind);
 }
 
-void RenderSceneCaches::ReleaseMaterial(AssetId material) noexcept {
-    (void)materials_.Release(material);
+void RenderSceneCaches::ReleaseMaterial(AssetId material, MaterialUserKind kind) noexcept {
+    (void)materials_.Release(material, kind);
 }
 
 bool RenderSceneCaches::FindMaterial(AssetId material, MaterialRenderInfo& out) const noexcept {
@@ -65,6 +65,10 @@ void RenderSceneCaches::ReleaseTexture(AssetId texture, TextureUserKind kind) no
 bool RenderSceneCaches::FindTexture(AssetId texture, TextureUserKind kind,
                                     TextureRenderInfo& out) const noexcept {
     return textures_.Find(texture, out, kind);
+}
+
+TextureUseRecorder* RenderSceneCaches::TextureUses() noexcept {
+    return &textures_.Streamer();
 }
 
 Result<void> RenderSceneCaches::AcquireSparseVolumeTexture(AssetId svt) noexcept {

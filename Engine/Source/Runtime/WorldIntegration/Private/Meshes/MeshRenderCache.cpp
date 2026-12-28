@@ -25,6 +25,22 @@ const char* MeshKindName(RenderMeshKind kind) noexcept {
     return kind == RenderMeshKind::Skinned ? "Skinned" : "Static";
 }
 
+// section마다 그 머티리얼 slot의 UV 밀도를 적는다. slot이 없는 번호는 재지 않은 밀도다.
+Result<void> SectionUvDensitiesOf(Span<const uint32> sectionMaterialIndices,
+                                  const StructRefArray<MeshMaterialSlot>& slots,
+                                  Array<MeshUvDensity>& out) noexcept {
+    out.Clear();
+    if (auto reserved = out.TryReserve(sectionMaterialIndices.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const uint32 slot : sectionMaterialIndices) {
+        (void)out.TryPushBack(slot < slots.Size() ? slots[slot].uvDensity : MeshUvDensity{});
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
 
 const char* MeshRenderStateName(MeshRenderState state) noexcept {
@@ -307,6 +323,14 @@ void MeshRenderCache::Upload(const RenderMeshKey& key, Entry& entry) noexcept {
                 return;
             }
 
+            if (auto made = SectionUvDensitiesOf(entry.staticStreams->sectionMaterialIndices.View(),
+                                                 asset.materialSlots,
+                                                 entry.staticStreams->sectionUvDensities);
+                !made) {
+                error = made.Error();
+                return;
+            }
+
             if (asset.distanceField.IsPresent()) {
                 auto coarsest =
                     packageValue.Value()->BulkBytes(asset.distanceField.mips.Last().data);
@@ -360,6 +384,7 @@ void MeshRenderCache::Upload(const RenderMeshKey& key, Entry& entry) noexcept {
                 entry.info.desc = &entry.staticStreams->desc;
                 entry.info.sectionMaterialIndices =
                     entry.staticStreams->sectionMaterialIndices.View();
+                entry.info.sectionUvDensities = entry.staticStreams->sectionUvDensities.View();
                 // 음수는 에셋 검사가 막는다. 그래도 들어오면 없는 채널로 보아 라이트맵을 끈다.
                 entry.info.lightmapTexCoordIndex =
                     static_cast<uint32>(asset.lightMapCoordinateIndex);
@@ -448,6 +473,14 @@ void MeshRenderCache::Upload(const RenderMeshKey& key, Entry& entry) noexcept {
             return;
         }
 
+        if (auto made =
+                SectionUvDensitiesOf(entry.skinnedStreams->sectionMaterialIndices.View(),
+                                     asset.materialSlots, entry.skinnedStreams->sectionUvDensities);
+            !made) {
+            error = made.Error();
+            return;
+        }
+
         // 스킨 메시의 Polyte는 LOD 0의 본 차례를 쓴다(Docs/Design/Polyte 8.1절). 다른 LOD는 보통
         // 경로로 그린다.
         if (key.lod == 0 && asset.polyte.IsPresent()) {
@@ -472,6 +505,7 @@ void MeshRenderCache::Upload(const RenderMeshKey& key, Entry& entry) noexcept {
         if (error == ErrorCode::None) {
             entry.info.desc = &entry.skinnedStreams->desc;
             entry.info.sectionMaterialIndices = entry.skinnedStreams->sectionMaterialIndices.View();
+            entry.info.sectionUvDensities = entry.skinnedStreams->sectionUvDensities.View();
         }
     });
     if (!opened) {
@@ -632,6 +666,7 @@ void MeshRenderCache::Fail(const RenderMeshKey& key, Entry& entry, ErrorCode err
     entry.info.error = error;
     entry.info.desc = nullptr;
     entry.info.sectionMaterialIndices = {};
+    entry.info.sectionUvDensities = {};
     Log::Warning(LogMeshRenderCache, "{Kind} mesh {Asset} LOD {Lod} could not be uploaded: {Error}",
                  MeshKindName(key.kind), key.asset, key.lod, ErrorCodeName(error));
 }

@@ -187,7 +187,7 @@ TEST(TextureStreaming_UseKinds) {
     CHECK(fixture.Get(fixed).visibleMips == 8);
     // 모든 mip: 숨었으면 숨은 요구만 최대다. 숨은 축소를 하지 않는다.
     CHECK(fixture.Get(full).visibleMips == 1 && fixture.Get(full).hiddenMips == 11);
-    // 보이는 만큼 먼저, 그 뒤 전부다.
+    // 보이는 요구는 화면 크기대로이고, 숨은 요구가 전부다.
     CHECK(fixture.Get(loaded).visibleMips == 5 && fixture.Get(loaded).hiddenMips == 11);
 
     REQUIRE(fixture.planner.ReportUseDrawn(fullUse, 1000));

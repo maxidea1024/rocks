@@ -44,7 +44,7 @@ public:
 
     // 캐시를 갱신하고(공개된 텍스처 업로드) Loading을 벗어난 항목을 표시 목록에 더한다(프레임마다).
     // 화면 lane이 시작 전이면 다음 Update로 미룬다.
-    void Update() noexcept;
+    void Update(Span<const streaming::StreamingViewpoint> viewpoints = {}) noexcept;
 
     // 사용을 모두 놓고 캐시를 Shutdown한다(엔진 종료 hook — 에셋 Subsystem 정리 전). 다시 부르면
     // 무동작이다.

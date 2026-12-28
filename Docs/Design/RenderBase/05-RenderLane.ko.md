@@ -84,7 +84,7 @@ RenderLane::Post(표면 작업) ──────────▶ 스왑체인 �
 
 - **프레임을 내지 않는 호스트의 손실 확인(개정 74).** `RenderLane::IsDeviceLost()`는 어느 스레드에서나 부를 수 있다(스레드 안전). 근거는 `graphics::Device::IsLost()`의 스레드 안전 계약이다 — 모든 backend 구현이 fence timeline의 손실 표지를 잠금 아래 읽는다(`FenceTimeline::IsLost`). slot 확보를 하지 않는 호스트(시작 화면·원격 이미지 대기처럼 업로드 완료만 기다리는 경우)가 이것으로 손실을 본다.
 - **프레임 없이 업로드를 이어 가는 쪽(개정 111).** 자원 작업이 쌓은 업로드는 다음 프레임이 제출한다. 프레임이 없으면(최소화한 창) 아무도 제출하지 않아 staging과 `Retire`한 자원이 돌아오지 않는다. 그래서 텍스처 스트리밍처럼 프레임과 상관없이 올리는 쪽은 `RenderLane::SubmitUploads()`를 부른다.
-  - lane 작업 하나가 장치 `SubmitUploads`를 부르고, 그 제출이 끝나면 통지함으로 lane을 깨워 회수(`ReclaimCompleted`)를 하게 한다. Inline 모드에서는 다음 lane 작업이 회수한다.
+  - lane 작업 하나가 장치 `SubmitUploads`를 부르고, 그 제출이 끝나면 통지함으로 lane을 깨워 회수(`ReclaimCompleted`)를 하게 한다. Inline 모드에서는 다음 lane 작업이 회수한다. 통지함을 처리하는 작업은 꺼낸 묶음마다 회수한다. 앞 묶음의 회수가 도는 동안 끝난 제출은 그 회수가 보지 못했기 때문이다.
   - 쌓인 것이 없으면 회수만 한다. 제출 실패는 lane 실패로 남는다. lane이 장치 소유권을 놓은 뒤(종료 중)의 작업은 아무것도 하지 않는다. 종료의 `WaitIdle`이 모두 끝낸다.
   - 부른 쪽이 한 번에 묶는다. 전송 큐는 `Update`마다 많아야 한 번 부른다.
 - **UI 렌더러의 대응(개정 74, UiCore `UiRenderer`).** `UiRenderer::IsDeviceLost()`는 렌더 lane의 위 함수를 그대로 돌려준다(lane 없는 `NullUiRenderer`는 false). `UiTextureDesc::trackInitialUpload`를 켠 Static 텍스처는 초기 픽셀 업로드의 GPU 완료를 `UiRenderer::IsInitialUploadComplete(texture)`로 물을 수 있다: handle Pending이면 false, Failed면 생성 오류, 장치 손실이면 Destroyed, Ready면 업로드를 담은 제출의 fence 완료 여부다. 추적하지 않은 텍스처를 물으면 InvalidArgument다.

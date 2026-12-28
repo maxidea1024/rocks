@@ -27,6 +27,16 @@ enum class MaterialRenderState : uint8 {
     Failed
 };
 
+// 머티리얼을 쓰는 쪽이 그 텍스처의 크기를 재는지다(Docs/Design/TextureStreaming 5.7.4절).
+// 머티리얼의 사용자를 더하고 빼는 함수가 받는다.
+enum class MaterialUserKind : uint8 {
+    // 재지 않는다(데칼, 후처리, UI, 광원 함수, 지형 등). 이 사용자가 있는 동안 그 머티리얼의
+    // 텍스처는 모든 mip을 요구한다.
+    Unmeasured,
+    // 잰다. 쓰는 쪽이 텍스처마다 화면에 보이는 크기를 TextureUseRecorder로 따로 알린다.
+    Measured
+};
+
 ROCKS_WORLDINTEGRATION_API const char* MaterialRenderStateName(MaterialRenderState state) noexcept;
 
 // desc는 Ready일 때만 있고 그 항목이 지워질 때까지(마지막 Release·Shutdown) 유효하다. desc의

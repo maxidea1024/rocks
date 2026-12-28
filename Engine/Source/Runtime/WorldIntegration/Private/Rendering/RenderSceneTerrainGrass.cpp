@@ -17,6 +17,10 @@ namespace rocks {
 namespace {
 
 inline constexpr LogCategory LogRenderSceneGrass{"WorldIntegration.RenderScene"};
+// 요구를 되풀이하지 않은 텍스처를 놓을 때까지의 BuildFrame 수다. 한 번에 component 몇 개만
+// 요청하므로, 같은 머티리얼의 다음 요청이 몇 프레임 뒤에 올 수 있다. 그때마다 내렸다 다시 읽지 않게
+// 넉넉히 잡는다.
+inline constexpr uint32 FullTextureHoldBuilds = 120;
 
 platform::Atomic<uint32> nextTerrainGrassMapRequest{1};
 
@@ -99,6 +103,8 @@ RenderSceneSubsystem::CheckGrassMapRequest(const TerrainGrassMapQueue::Entry& re
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
+    // 화면에 작게 보이거나 보이지 않아도 가장 큰 mip으로 그린다(Renderer 55.7절).
+    connection_->RequireFullTextures(GrassMapMaterial(*entry));
     return connection_->CheckMaterialIsLatest(GrassMapMaterial(*entry));
 }
 
@@ -218,8 +224,8 @@ RenderSceneConnection::CheckMaterialTextures(const MaterialRenderInfo& info) con
         }
 
         TextureRenderInfo texture;
-        if (!resources_.FindTexture(asset, TextureUserKind::Streamed, texture) ||
-            texture.refreshing || texture.state == TextureRenderState::Loading ||
+        if (!resources_.FindTexture(asset, TextureUserKind::Full, texture) || texture.refreshing ||
+            texture.state == TextureRenderState::Loading ||
             texture.state == TextureRenderState::Uploading) {
             return Result<void>::Failure(ErrorCode::NotReady);
         }
@@ -234,6 +240,48 @@ RenderSceneConnection::CheckMaterialTextures(const MaterialRenderInfo& info) con
     }
 
     return failed ? Result<void>::Failure(ErrorCode::DependencyFailed) : Result<void>::Success();
+}
+
+void RenderSceneConnection::RequireFullTextures(const SceneMaterialRef& material) noexcept {
+    MaterialRenderInfo info;
+    if (material.IsNull() || !FindMaterial(material, info) ||
+        info.state != MaterialRenderState::Ready) {
+        return;
+    }
+
+    for (const AssetId& asset : info.textureAssets) {
+        if (asset.IsNull()) {
+            continue;
+        }
+
+        FullTextureHold* held = nullptr;
+        for (FullTextureHold& hold : fullTextureHolds_) {
+            held = hold.texture == asset ? &hold : held;
+        }
+
+        if (held != nullptr) {
+            held->idleBuilds = 0;
+            continue;
+        }
+
+        // 자리를 먼저 잡는다. 잡지 못하면 다음 요구가 다시 한다.
+        if (fullTextureHolds_.TryEnsureCapacity(fullTextureHolds_.Size() + 1) &&
+            UseTexture(asset)) {
+            (void)fullTextureHolds_.TryPushBack({asset, 0});
+        }
+    }
+}
+
+void RenderSceneConnection::ReleaseFullTextures(bool all) noexcept {
+    for (usize index = fullTextureHolds_.Size(); index-- > 0;) {
+        FullTextureHold& hold = fullTextureHolds_[index];
+        if (!all && ++hold.idleBuilds <= FullTextureHoldBuilds) {
+            continue;
+        }
+
+        UnuseTexture(hold.texture);
+        (void)fullTextureHolds_.TryRemoveAtSwap(index);
+    }
 }
 
 uint64 RenderSceneConnection::MaterialRevision(const SceneMaterialRef& material) const noexcept {

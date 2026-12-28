@@ -508,6 +508,11 @@ void TextureStreamer::RemoveUnmeasuredUser(AssetId texture) noexcept {
     ReleaseAssetIfUnused(asset);
 }
 
+uint32 TextureStreamer::UnmeasuredUsersOf(AssetId texture) const noexcept {
+    const uint32* found = assetIndices_.Find(texture);
+    return found != nullptr ? assets_.ElementAt(*found).unmeasured : 0u;
+}
+
 // ---- 표시 ----
 
 void TextureStreamer::MarkTexture(uint32 index) noexcept {

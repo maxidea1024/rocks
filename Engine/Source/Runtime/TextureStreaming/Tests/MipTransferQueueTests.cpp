@@ -272,6 +272,116 @@ TEST(MipTransfer_SubmitsWithoutAFrame) {
     }
 }
 
+// 프레임도 다른 lane 작업도 없을 때, 실패하거나 취소한 전송의 staging이 바로 돌아와 예산 전체를
+// 쓰는 mip이 시작한다.
+TEST(MipTransfer_UnusedStagingReturnsWithoutAFrame) {
+    for (const RenderLaneMode mode : BothModes) {
+        for (const bool cancels : {false, true}) {
+            TransferRig rig(mode);
+            const graphics::TextureDesc small = TextureOf(1024, 1024, 11);
+            const graphics::TextureDesc whole = TextureOf(8192, 8192, 14);
+            const RenderHandle broken = rig.AddTexture(small, 10);
+            const RenderHandle large = rig.AddTexture(whole, 13);
+            MipSource source(rig.allocator);
+            source.failPart = cancels ? 100 : 0;
+            source.cancelCompletes = true;
+            auto begun = rig.queue.Begin(TransferOf(broken, small, 10, 11, &source));
+            REQUIRE(begun);
+            if (cancels) {
+                rig.queue.Cancel(begun.Value());
+            }
+
+            REQUIRE(rig.queue.Update(rig.results));
+            REQUIRE(rig.results.Size() == 1);
+            CHECK(rig.results[0].error == (cancels ? ErrorCode::Cancelled : ErrorCode::NotFound));
+            source.failPart = 100;
+            CHECK(graphics::TextureMipBytes(whole, 0) == graphics::DefaultStagingBudgetBytes);
+            auto next = rig.queue.Begin(TransferOf(large, whole, 13, 14, &source));
+            REQUIRE(next);
+            rig.queue.Cancel(next.Value());
+            rig.Settle();
+            CHECK(rig.results.Size() == 2);
+        }
+    }
+}
+
+// Inline 모드의 lane은 GPU가 끝난 것을 스스로 거두지 못한다. staging이 모자랐던 다음 Update가
+// 거두게 하므로, 다른 lane 작업이 없어도 다음 시도가 된다.
+TEST(MipTransfer_ShortStagingAsksForAReclaim) {
+    for (const RenderLaneMode mode : BothModes) {
+        TransferRig rig(mode);
+        rig.device.HoldCompletions(true);
+        const graphics::TextureDesc small = TextureOf(1024, 1024, 11);
+        const graphics::TextureDesc whole = TextureOf(8192, 8192, 14);
+        const RenderHandle first = rig.AddTexture(small, 10);
+        const RenderHandle large = rig.AddTexture(whole, 13);
+        MipSource source(rig.allocator);
+        source.immediate = true;
+        REQUIRE(rig.queue.Begin(TransferOf(first, small, 10, 11, &source)));
+        REQUIRE(rig.queue.Update(rig.results));
+        rig.PassLane();
+        REQUIRE(rig.queue.Update(rig.results));
+        REQUIRE(rig.results.Size() == 1 && rig.results[0].error == ErrorCode::None);
+
+        // GPU가 아직 읽고 있다.
+        source.immediate = false;
+        source.cancelCompletes = true;
+        const MipTransferDesc wanted = TransferOf(large, whole, 13, 14, &source);
+        CHECK(rig.queue.Begin(wanted).Error() == ErrorCode::CapacityExceeded);
+        rig.device.CompleteAll();
+        rig.device.HoldCompletions(false);
+        if (mode == RenderLaneMode::Inline) {
+            CHECK(rig.queue.Begin(wanted).Error() == ErrorCode::CapacityExceeded);
+        }
+
+        REQUIRE(rig.queue.Update(rig.results));
+        // 거두기를 요청한 작업과, 그 완료 통지를 처리한 작업이 끝난 뒤다. Inline 모드에서는 Update
+        // 안에서 끝나며, 다른 작업을 내면 그것이 거두므로 내지 않는다.
+        if (mode == RenderLaneMode::Thread) {
+            rig.PassLane();
+            rig.PassLane();
+        }
+
+        auto begun = rig.queue.Begin(wanted);
+        REQUIRE(begun);
+        rig.queue.Cancel(begun.Value());
+        rig.Settle();
+        CHECK(rig.results.Size() == 2);
+    }
+}
+
+// 회수가 도는 동안 다음 제출이 끝나도 그 staging과 옛 텍스처를 놓치지 않는다.
+TEST(MipTransfer_ReclaimsAnUploadThatEndsDuringAReclaim) {
+    TransferRig rig(RenderLaneMode::Thread);
+    const graphics::TextureDesc full = TextureOf(64, 64, 7);
+    const RenderHandle first = rig.AddTexture(full, 5);
+    const RenderHandle second = rig.AddTexture(full, 5);
+    rig.device.HoldCompletions(true);
+    MipSource source(rig.allocator);
+    source.immediate = true;
+    uint64 submitted[2] = {};
+    const RenderHandle textures[] = {first, second};
+    for (uint32 index = 0; index < 2; ++index) {
+        REQUIRE(rig.queue.Begin(TransferOf(textures[index], full, 5, 7, &source)));
+        REQUIRE(rig.queue.Update(rig.results));
+        rig.PassLane();
+        submitted[index] = rig.device.Submitted();
+    }
+
+    CHECK(submitted[1] == submitted[0] + 1);
+    CHECK(rig.device.StagingStatistics().waiting == 2);
+    const usize reclaimed = rig.device.Reclaimed();
+    rig.device.CompleteAfterNextReclaim(submitted[1]);
+    rig.device.Complete(submitted[0]);
+    rig.PassLane();
+    rig.PassLane();
+    CHECK(rig.device.StagingStatistics().waiting == 0);
+    CHECK(rig.device.Reclaimed() == reclaimed + 2);
+    rig.device.HoldCompletions(false);
+    REQUIRE(rig.queue.Update(rig.results));
+    CHECK(rig.results.Size() == 2);
+}
+
 // Read의 즉시 실패도 결과로 온다. 이미 낸 읽기는 취소하고, 뒤의 읽기는 내지 않는다.
 TEST(MipTransfer_ReadStartFailureIsReportedAsAResult) {
     TransferRig rig(RenderLaneMode::Inline);
@@ -675,7 +785,6 @@ TEST(MipTransfer_OversizedMipWaitsToBeAlone) {
     CHECK(rig.queue.Begin(TransferOf(handle, full, 14, 15, &source)).Error() ==
           ErrorCode::CapacityExceeded);
     rig.device.ReleaseStaging(other.Value().handle);
-    rig.device.ReclaimCompleted();
     auto begun = rig.queue.Begin(TransferOf(handle, full, 14, 15, &source));
     REQUIRE(begun);
     CHECK(rig.queue.Stats().stagingBytes == 512ull << 20);
@@ -697,7 +806,6 @@ TEST(MipTransfer_StagingBudgetDefersTheTransfer) {
           ErrorCode::CapacityExceeded);
     CHECK(rig.queue.Stats().active == 0 && source.reads == 0 && source.releases == 0);
     rig.device.ReleaseStaging(other.Value().handle);
-    rig.device.ReclaimCompleted();
     auto begun = rig.queue.Begin(TransferOf(handle, full, 12, 13, &source));
     REQUIRE(begun);
     source.cancelCompletes = true;

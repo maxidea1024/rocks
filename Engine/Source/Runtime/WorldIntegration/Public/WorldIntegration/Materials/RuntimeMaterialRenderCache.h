@@ -74,12 +74,24 @@ public:
     void DetachStore(const RuntimeMaterialStore& store) noexcept;
 
     // 사용자를 하나 더한다. 첫 사용자면 부모를 요청하고 이미 준비됐으면 바로 사본을 만든다. 오류:
-    // 이은 저장소에 없는 번호 NotFound, 부모 요청 오류, 할당 실패.
-    Result<void> Acquire(RuntimeMaterialId id) noexcept;
+    // 이은 저장소에 없는 번호 NotFound, 부모 요청 오류, 할당 실패. kind는
+    // MaterialRenderCache::Acquire와 같다. Unmeasured인 사용자가 있는 동안 부모도 그 종류로 하나 더
+    // 잡고, 이 머티리얼이 바꾼 텍스처의 모든 mip을 요구한다.
+    Result<void> Acquire(RuntimeMaterialId id,
+                         MaterialUserKind kind = MaterialUserKind::Unmeasured) noexcept;
     // 사용자를 하나 뺀다. 0이면 사본·텍스처·부모를 모두 놓는다. 그 머티리얼을 렌더러에서 지운
     // packet 뒤의 lane 마커가 도달한 다음에 부른다(보낸 적이 없으면 바로). 모르는 번호는
-    // 무동작이다.
-    void Release(RuntimeMaterialId id) noexcept;
+    // 무동작이다. kind는 Acquire에 준 것이다. 다른 사용자가 남아 있으면 바로 불러도 된다.
+    void Release(RuntimeMaterialId id,
+                 MaterialUserKind kind = MaterialUserKind::Unmeasured) noexcept;
+    // 마지막 ClearTextureChanges 뒤에 쓰는 텍스처(MaterialRenderInfo::textureAssets)가 바뀐
+    // 머티리얼이 있는지와, id가 그런지다. 처음 준비된 것도 바뀐 것이다. 장면이 텍스처의 사용 기록을
+    // 고치는 데 쓴다(Docs/Design/TextureStreaming 5.7.4절).
+    bool HasTextureChanges() const noexcept {
+        return hasTextureChanges_;
+    }
+    bool HaveTexturesChanged(RuntimeMaterialId id) const noexcept;
+    void ClearTextureChanges() noexcept;
 
     // 부모·텍스처 준비와 저장소의 새 값을 반영한다. packet을 만드는 중에는 부르지 않는다(desc가
     // 바뀐다).
@@ -228,6 +240,12 @@ private:
     void Drop(const RuntimeMaterialTexture& texture) noexcept;
     void DropSnapshot(UniquePtr<Snapshot>& snapshot) noexcept;
     void ReleaseEntry(Entry& entry) noexcept;
+    // 재지 않는 사용자가 있는지에 맞춰 부모의 사용자와 자기 텍스처의 재지 않는 사용자를 맞춘다.
+    // 메모리가 모자라면 다음 Update에서 다시 한다.
+    void SyncUnmeasured(Entry& entry) noexcept;
+    Result<void> CountUnmeasured(Entry& entry) noexcept;
+    // entry가 쓰는 텍스처가 바뀌었다고 적는다.
+    void NoteTextureChange(Entry& entry) noexcept;
 
     Allocator& allocator_;
     RenderSceneResources& resources_;
@@ -235,6 +253,9 @@ private:
     HashMap<RuntimeMaterialId, UniquePtr<Entry>> entries_;
     HashMap<SlotHandle, LaneTexture, SlotHandleHash> laneUsers_;
     bool laneContentChanged_ = false;
+    // Entry::textureChangeSerial이 이 값인 머티리얼의 텍스처가 바뀌었다.
+    uint64 textureChangeSerial_ = 1;
+    bool hasTextureChanges_ = false;
     uint32 unmarkedRetired_ = 0;
     // 놓을 목록에 있는 사본 수다.
     uint32 retiredCount_ = 0;
