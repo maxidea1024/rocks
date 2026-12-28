@@ -87,6 +87,16 @@ inline void ExecuteCount(RigExecutionContext& context, const void*, Span<const R
     outputs[1].Get<bool>() = context.IsFirstRun();
 }
 
+// ExecuteCount와 같지만 상태를 기억으로 쓴다. 기억이 없으면 Count가 -1이다.
+inline void ExecuteCacheCount(RigExecutionContext& context, const void*, Span<const RigValueView>,
+                              Span<const RigValueSlot> outputs) noexcept {
+    CountState* const state = context.Cache<CountState>();
+    CHECK(state != nullptr || context.IsFirstRun());
+    CHECK(state == nullptr || !context.IsFirstRun() || state->count == 0);
+    outputs[0].Get<double>() = state != nullptr ? ++state->count : -1;
+    outputs[1].Get<bool>() = context.IsFirstRun();
+}
+
 inline constexpr RigNodePin PlacePins[] = {
     RigExecuteInputPin(),
     RigInputPin("Item", RigValueType::Element),
@@ -320,6 +330,15 @@ inline void RegisterTestNodes(RigNodeRegistry& nodes) noexcept {
     count.stateSize = sizeof(CountState);
     count.stateAlign = alignof(CountState);
     add(count);
+    RigNodeType kept = count;
+    kept.key = "Test.KeptCount";
+    kept.stateUse = RigStateUse::Kept;
+    add(kept);
+    RigNodeType cache = count;
+    cache.key = "Test.CacheCount";
+    cache.stateUse = RigStateUse::Cache;
+    cache.execute = &ExecuteCacheCount;
+    add(cache);
     RigNodeType pass = PureNode("Test.Pass", PassPins, &EvaluatePass);
     pass.anyTypes = PassTypes;
     add(pass);

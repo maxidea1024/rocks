@@ -18,7 +18,7 @@ CTR4가 만드는 노드의 핀과 규칙이다. 이 장은 모두에 걸리는 
 
 ## 9.2 모두에 걸리는 규칙
 
-- **자리.** 노드는 `ControlRig` 모듈의 `Private/Nodes/`에 묶음마다 파일 하나로 둔다. `RegisterBuiltInRigNodes(registry)`가 모두 등록한다. 이미 있으면 그대로 성공하고, 중간에 실패하면 모두 되돌린다. 공용 등록표(`EngineRigNodes()`)는 처음 쓰일 때 이것을 부른다. 노드를 더하는 게임 모듈이 `ControlRig` 모듈보다 먼저 부를 수 있기 때문이다. 애니메이션 그래프와 같다.
+- **자리.** 노드는 `ControlRig` 모듈의 `Private/Nodes/`에 묶음마다 파일 하나로 둔다. `RegisterBuiltInRigNodes(registry)`가 모두 등록한다. 이미 있는 키는 그대로 두고, 중간에 실패하면 모두 되돌린다. 공용 등록표(`EngineRigNodes()`)는 처음 쓰일 때 이것을 부른다. 노드를 더하는 게임 모듈이 `ControlRig` 모듈보다 먼저 부를 수 있기 때문이다. 애니메이션 그래프와 같다.
 - **키.** 계층 노드는 `Rig.GetTransform`처럼, 값 노드는 `Rig.Math.Add`, `Rig.Logic.And`, `Rig.Array.Insert`, `Rig.Name.Concat`처럼 적는다. 저장하는 이름이라 나중에 바꾸지 않는다.
 - **노드 하나, 타입 여럿.** 같은 일을 하는 노드는 타입마다 두지 않고 `Any` 핀 하나로 둔다. 애니메이션 그래프는 타입마다 노드가 있다(13.4절). 그쪽은 값 노드의 핀을 고정해 파라미터와 상수를 명령 없이 넘기려는 것이고, 여기는 타입을 연결이 정하는 규칙(8.6절)이 이미 있다. UE도 배열, `If`, 비교는 하나이고 수학은 화면에서 하나로 묶어 보인다.
 - **타입을 고르는 노드.** 입력이 타입을 정하지 못하는 노드는 속성 `Type`을 갖고 핀이 그 타입으로 고정된다(CTRD21). 컨트롤 값, 메타데이터, `Random`, `Constant` 등이다. 표에 `[Type]`으로 적는다. 핀에 값을 바로 적을 수 있고 성분 핀도 있다. 핀에서 끌어 만들면 그 핀의 타입을 갖는다. `Any`로 두면 핀에 적은 값만으로는 타입을 알 수 없어, 컨트롤에 1을 쓰는 노드 하나도 컴파일되지 않는다.
@@ -58,10 +58,11 @@ struct RigExecuteInput {
 | `Spend(count)` | 명령의 수를 더한다. 한도를 넘으면 거짓이고, 노드가 끝나면 이벤트가 멈춘다 |
 | `Scratch<T>(count)` | 인스턴스가 빌려주는 임시 배열. 노드의 함수가 끝나거나 다시 부를 때까지 쓴다. 커질 때만 할당하고, 실패하면 `OutOfMemory`를 알리고 비어 있다 |
 | `ElementText(element)` | 요소 이름의 글자. 계층의 구조가 바뀐 뒤 처음 부를 때 한 번 만든다. 이름 풀의 잠금을 요소마다 지나지 않는다 |
-| `Names()`, `MakeName(text)` | 이름의 글자를 읽고 새 이름을 만든다(10.7절) |
+| `NameText(name)`, `MakeName(text)` | 이름의 글자를 읽고 새 이름을 만든다(10.7절) |
+| `Cache<T>()` | `stateUse`가 `Cache`인 노드의 기억. 메모리를 얻지 못했으면 `nullptr`이다(4.4절) |
 | `Fail(error, element)` | 요소의 키를 함께 적는다(4.6절) |
 
-이름 풀은 `RigProgramRunner::Create`가 받는다. `RigNodeType`에는 다음을 더한다: 찾는 말 `keywords`(UE의 이름을 넣는다. 예: `Pivot`에 "Null", `Lerp`에 "Interpolate"), 상태의 종류 `stateUse`(4.4절), 시간이나 World에 따라 결과가 달라지는지 `changesOverTime`(6.2절), 디버그 노드인지 `isDebug`. `RigNodePin`에는 `Any` 핀의 기본값이 성분마다 1인지를 더한다. `Multiply`의 `B`가 0이면 새로 놓은 노드가 늘 0을 낸다.
+이름 풀은 프로그램을 연결할 때 받은 것이다. 프로그램의 이름과 다른 풀을 쓸 수 없으므로 실행기가 따로 받지 않는다. 새로 만드는 이름의 수는 `RigNameBudget`이 세고, 엔진의 모든 rig가 `EngineRigNameBudget()`을 함께 쓴다. `RigProgramRunner::Create`에는 시험만 다른 것을 준다. `RigNodeType`에는 다음을 더한다: 찾는 말 `keywords`(UE의 이름을 넣는다. 예: `Pivot`에 "Null", `Lerp`에 "Interpolate"), 상태의 종류 `stateUse`(4.4절), 시간이나 World에 따라 결과가 달라지는지 `changesOverTime`(6.2절), 디버그 노드인지 `isDebug`. `RigNodePin`에는 `Any` 핀의 기본값이 성분마다 1인지를 더한다. `Multiply`의 `B`가 0이면 새로 놓은 노드가 늘 0을 낸다.
 
 노드가 핀에 쓰는 열거형은 `ROCKS_ENUM`이어야 한다. `RigSpace`가 지금은 아니므로 바꾼다. 새로 드는 것은 `RigElementFilter`, `RigTextMatch`(9.7절), `RigParentTarget`(9.5절), `RigAxis`, `RigClampShape`(10.5절), `RigEaseType`(10.8절)이다.
 

@@ -38,7 +38,8 @@ void WriteNumbers(RigNodeContext& context, const RigNumbers& numbers, bool isInv
 void WriteNumber(RigNodeContext& context, double number, bool isInvalid,
                  const RigValueSlot& target) noexcept;
 
-// 변환을 쓴다. 유한하지 않으면 기본값인 항등을 그대로 두고 NotFinite를 알린다.
+// 회전의 길이를 1로 맞춰 변환을 쓴다. 유한하지 않으면 기본값인 항등을 그대로 두고 NotFinite를,
+// 회전의 길이가 0이면 InvalidValue를 알린다.
 void WriteTransform(RigNodeContext& context, const Transform3d& value,
                     const RigValueSlot& target) noexcept;
 

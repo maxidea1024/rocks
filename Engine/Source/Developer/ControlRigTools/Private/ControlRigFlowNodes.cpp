@@ -4,7 +4,7 @@
 #include <ControlRigTools/ControlRigFlowNodeType.h>
 #include <ControlRigTools/ControlRigNodeKeys.h>
 #include <ControlRigTools/ControlRigNodePinList.h>
-#include <ControlRigTools/ControlRigPinCountProperties.generated.h>
+#include <ControlRig/RigPinCountProperties.generated.h>
 #include <ControlRigTools/ControlRigSwitchProperties.generated.h>
 #include <ControlRigTools/ControlRigVariableProperties.generated.h>
 #include <Core/Assert.h>
@@ -65,17 +65,6 @@ constexpr RigNodePin SelectPins[] = {
 };
 constexpr RigNodePin SetVariablePins[] = {RigExecuteInputPin(), RigExecuteOutputPin()};
 
-Result<uint32> ReadPinCount(nodegraph::NodePropertyReader& properties) noexcept {
-    auto count = properties.ReadInteger("count", ControlRigPinCountProperties::DefaultCount);
-    if (!count) {
-        return Result<uint32>::Failure(count.Error());
-    }
-
-    return count.Value() >= 1 && count.Value() <= ControlRigPinCountProperties::MaxCount
-               ? Result<uint32>::Success(static_cast<uint32>(count.Value()))
-               : Result<uint32>::Failure(ErrorCode::InvalidArgument);
-}
-
 // 0부터 count - 1까지 번호가 붙은 핀을 더한다. key가 pin의 이름이다.
 Result<void> AddNumberedPins(ControlRigNodePinList& pins, StringView key, StringView shown,
                              uint32 count, RigNodePin pin) noexcept {
@@ -123,14 +112,14 @@ RigNodePin ValuePin(StringView key, RigPinDirection direction, nodegraph::PinTyp
 
 Result<void> DescribeSequencePins(nodegraph::NodePropertyReader& properties,
                                   ControlRigNodePinList& pins) noexcept {
-    auto count = ReadPinCount(properties);
+    auto count = ReadRigPinCount(properties);
     return count ? AddNumberedPins(pins, "Then", "Then ", count.Value(), RigExecuteOutputPin())
                  : Result<void>::Failure(count.Error());
 }
 
 Result<void> DescribeSelectPins(nodegraph::NodePropertyReader& properties,
                                 ControlRigNodePinList& pins) noexcept {
-    auto count = ReadPinCount(properties);
+    auto count = ReadRigPinCount(properties);
     return count ? AddNumberedPins(pins, "Value", "", count.Value(),
                                    RigAnyPin("", RigPinDirection::Input))
                  : Result<void>::Failure(count.Error());
@@ -171,7 +160,7 @@ Result<void> DescribeSwitchPins(nodegraph::NodePropertyReader& properties,
     }
 
     if (!usesEnum) {
-        auto count = ReadPinCount(properties);
+        auto count = ReadRigPinCount(properties);
         if (!count) {
             return Result<void>::Failure(count.Error());
         }
@@ -236,8 +225,7 @@ Result<void> DescribeConstantPins(nodegraph::NodePropertyReader& properties,
 }
 
 constexpr RigPropertiesSchemaFn EventProperties = &GeneratedType<ControlRigEventProperties>::Schema;
-constexpr RigPropertiesSchemaFn CountProperties =
-    &GeneratedType<ControlRigPinCountProperties>::Schema;
+constexpr RigPropertiesSchemaFn CountProperties = &GeneratedType<RigPinCountProperties>::Schema;
 constexpr RigPropertiesSchemaFn SwitchProperties =
     &GeneratedType<ControlRigSwitchProperties>::Schema;
 constexpr RigPropertiesSchemaFn ConstantProperties =

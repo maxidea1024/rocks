@@ -51,10 +51,12 @@ constexpr RigNodePin AccumulatePins[] = {
 
 void EvaluateCombine(RigNodeContext& context, const void*, Inputs inputs,
                      Outputs outputs) noexcept {
-    WriteTransform(context,
-                   Transform3d::MultiplyDiscardShear(inputs[0].Get<Transform3d>(),
-                                                     inputs[1].Get<Transform3d>()),
-                   outputs[0]);
+    Transform3d first;
+    Transform3d then;
+    if (ReadTransform(context, inputs[0].Get<Transform3d>(), first) &&
+        ReadTransform(context, inputs[1].Get<Transform3d>(), then)) {
+        WriteTransform(context, Transform3d::MultiplyDiscardShear(first, then), outputs[0]);
+    }
 }
 
 void EvaluateInverse(RigNodeContext& context, const void*, Inputs inputs,
@@ -64,61 +66,75 @@ void EvaluateInverse(RigNodeContext& context, const void*, Inputs inputs,
         return;
     }
 
-    WriteTransform(context, inputs[0].Get<Transform3d>().InverseDiscardShear(), outputs[0]);
+    Transform3d value;
+    if (ReadTransform(context, inputs[0].Get<Transform3d>(), value)) {
+        WriteTransform(context, InverseOf(value), outputs[0]);
+    }
 }
 
 // 회전은 부모의 회전만 본다.
 void EvaluateMakeRelative(RigNodeContext& context, const void*, Inputs inputs,
                           Outputs outputs) noexcept {
-    const auto& parent = inputs[1].Get<Transform3d>();
+    Transform3d parent;
+    if (!ReadTransform(context, inputs[1].Get<Transform3d>(), parent)) {
+        return;
+    }
+
     if (inputs[0].Type() == Type::Vec3) {
         WriteVector(context, InverseTransformPoint(parent, inputs[0].Get<Vec3d>()), outputs[0]);
     } else if (inputs[0].Type() == Type::Quaternion) {
         WriteRotation(context, parent.rotation.Conjugate() * inputs[0].Get<Quatd>(), outputs[0]);
-    } else {
-        WriteTransform(context, inputs[0].Get<Transform3d>().RelativeToDiscardShear(parent),
-                       outputs[0]);
+    } else if (Transform3d value; ReadTransform(context, inputs[0].Get<Transform3d>(), value)) {
+        WriteTransform(context, RelativeTo(value, parent), outputs[0]);
     }
 }
 
 void EvaluateMakeAbsolute(RigNodeContext& context, const void*, Inputs inputs,
                           Outputs outputs) noexcept {
-    const auto& parent = inputs[1].Get<Transform3d>();
+    Transform3d parent;
+    if (!ReadTransform(context, inputs[1].Get<Transform3d>(), parent)) {
+        return;
+    }
+
     if (inputs[0].Type() == Type::Vec3) {
         WriteVector(context, parent.TransformPoint(inputs[0].Get<Vec3d>()), outputs[0]);
     } else if (inputs[0].Type() == Type::Quaternion) {
         WriteRotation(context, parent.rotation * inputs[0].Get<Quatd>(), outputs[0]);
-    } else {
-        WriteTransform(context,
-                       Transform3d::MultiplyDiscardShear(inputs[0].Get<Transform3d>(), parent),
-                       outputs[0]);
+    } else if (Transform3d value; ReadTransform(context, inputs[0].Get<Transform3d>(), value)) {
+        WriteTransform(context, Transform3d::MultiplyDiscardShear(value, parent), outputs[0]);
     }
 }
 
 void EvaluateTransformPoint(RigNodeContext& context, const void*, Inputs inputs,
                             Outputs outputs) noexcept {
-    WriteVector(context, inputs[1].Get<Transform3d>().TransformPoint(inputs[0].Get<Vec3d>()),
-                outputs[0]);
+    Transform3d transform;
+    if (ReadTransform(context, inputs[1].Get<Transform3d>(), transform)) {
+        WriteVector(context, transform.TransformPoint(inputs[0].Get<Vec3d>()), outputs[0]);
+    }
 }
 
 void EvaluateTransformVector(RigNodeContext& context, const void*, Inputs inputs,
                              Outputs outputs) noexcept {
-    WriteVector(context, inputs[1].Get<Transform3d>().TransformVector(inputs[0].Get<Vec3d>()),
-                outputs[0]);
+    Transform3d transform;
+    if (ReadTransform(context, inputs[1].Get<Transform3d>(), transform)) {
+        WriteVector(context, transform.TransformVector(inputs[0].Get<Vec3d>()), outputs[0]);
+    }
 }
 
 void EvaluateInversePoint(RigNodeContext& context, const void*, Inputs inputs,
                           Outputs outputs) noexcept {
-    WriteVector(context,
-                InverseTransformPoint(inputs[1].Get<Transform3d>(), inputs[0].Get<Vec3d>()),
-                outputs[0]);
+    Transform3d transform;
+    if (ReadTransform(context, inputs[1].Get<Transform3d>(), transform)) {
+        WriteVector(context, InverseTransformPoint(transform, inputs[0].Get<Vec3d>()), outputs[0]);
+    }
 }
 
 void EvaluateInverseVector(RigNodeContext& context, const void*, Inputs inputs,
                            Outputs outputs) noexcept {
-    WriteVector(context,
-                InverseTransformVector(inputs[1].Get<Transform3d>(), inputs[0].Get<Vec3d>()),
-                outputs[0]);
+    Transform3d transform;
+    if (ReadTransform(context, inputs[1].Get<Transform3d>(), transform)) {
+        WriteVector(context, InverseTransformVector(transform, inputs[0].Get<Vec3d>()), outputs[0]);
+    }
 }
 
 // 축의 번호다. 방향은 보지 않는다.
@@ -150,7 +166,11 @@ Quatd MirrorRotation(const Quatd& rotation, uint32 axis, uint32 flip) noexcept {
 void EvaluateMirror(RigNodeContext& context, const void*, Inputs inputs, Outputs outputs) noexcept {
     const uint32 axis = AxisIndex(inputs[1]);
     const uint32 flip = AxisIndex(inputs[2]);
-    const auto& center = inputs[3].Get<Transform3d>();
+    Transform3d center;
+    if (!ReadTransform(context, inputs[3].Get<Transform3d>(), center)) {
+        return;
+    }
+
     if (inputs[0].Type() == Type::Vec3) {
         const Vec3d local = InverseTransformPoint(center, inputs[0].Get<Vec3d>());
         WriteVector(context, center.TransformPoint(MirrorPoint(local, axis)), outputs[0]);
@@ -163,7 +183,12 @@ void EvaluateMirror(RigNodeContext& context, const void*, Inputs inputs, Outputs
         return;
     }
 
-    Transform3d local = inputs[0].Get<Transform3d>().RelativeToDiscardShear(center);
+    Transform3d value;
+    if (!ReadTransform(context, inputs[0].Get<Transform3d>(), value)) {
+        return;
+    }
+
+    Transform3d local = RelativeTo(value, center);
     local.translation = MirrorPoint(local.translation, axis);
     local.rotation = MirrorRotation(local.rotation, axis, flip);
     WriteTransform(context, Transform3d::MultiplyDiscardShear(local, center), outputs[0]);
@@ -173,15 +198,25 @@ void EvaluateAccumulate(RigNodeContext& context, const void*, Inputs inputs,
                         Outputs outputs) noexcept {
     const Span<const Transform3d> transforms = inputs[0].Values<Transform3d>();
     const Span<const int32> parents = inputs[1].Values<int32>();
-    const auto& root = inputs[2].Get<Transform3d>();
     const bool isToGlobal = inputs[3].Get<bool>();
+    Transform3d root;
     if (!parents.IsEmpty() && parents.Size() != transforms.Size()) {
         context.Fail(RigNodeError::InvalidValue);
         return;
     }
 
     const uint32 count = static_cast<uint32>(transforms.Size());
-    if (!context.Resize(outputs[0], count)) {
+    if (!ReadTransform(context, inputs[2].Get<Transform3d>(), root)) {
+        return;
+    }
+
+    // 쓸 수 없는 항목은 부모의 자리에 두므로 Root가 유한하지 않으면 모든 결과로 번진다.
+    if (!root.translation.IsFinite() || !root.scale.IsFinite()) {
+        context.Fail(RigNodeError::NotFinite);
+        return;
+    }
+
+    if (!context.Spend(count) || !context.Resize(outputs[0], count)) {
         return;
     }
 
@@ -197,18 +232,27 @@ void EvaluateAccumulate(RigNodeContext& context, const void*, Inputs inputs,
             context.Fail(RigNodeError::InvalidValue);
         }
 
-        const Transform3d& space = isKnown ? globals[parent] : root;
-        const Transform3d result = isToGlobal
-                                       ? Transform3d::MultiplyDiscardShear(transforms[index], space)
-                                       : transforms[index].RelativeToDiscardShear(space);
-        if (!result.rotation.IsFinite() || !result.translation.IsFinite() ||
-            !result.scale.IsFinite()) {
-            // 자리에는 항등이 들어 있다.
-            context.Fail(RigNodeError::NotFinite);
+        Transform3d space = root;
+        Transform3d value;
+        const bool isUsable = (!isKnown || ReadTransform(context, globals[parent], space)) &&
+                              ReadTransform(context, transforms[index], value);
+        const Transform3d result =
+            isToGlobal ? Transform3d::MultiplyDiscardShear(value, space) : RelativeTo(value, space);
+        const bool isFinite =
+            result.rotation.IsFinite() && result.translation.IsFinite() && result.scale.IsFinite();
+        if (isUsable && isFinite) {
+            results[index] = result;
             continue;
         }
 
-        results[index] = result;
+        // 쓸 수 없는 것은 부모와 같은 자리로 본다. global이 원점으로 튀면 자식도 모두 튄다.
+        if (isToGlobal) {
+            results[index] = space;
+        }
+
+        if (isUsable) {
+            context.Fail(RigNodeError::NotFinite);
+        }
     }
 }
 
@@ -221,7 +265,9 @@ constexpr RigNodeType Nodes[] = {
              "to Then to get the global transform."),
     PureAnyNode("Rig.Math.Inverse", "Inverse", Category, InversePins, InverseTypes,
                 &EvaluateInverse, "Invert Opposite Undo",
-                "Returns the rotation or transform that undoes the value."),
+                "Returns the rotation or transform that undoes the value. The result is not exact "
+                "when the transform is turned and its axes have different scales. Use Inverse "
+                "Transform Point for a position."),
     PureAnyNode("Rig.Math.MakeRelative", "Make Relative", Category, SpacePins, SpaceTypes,
                 &EvaluateMakeRelative, "To Local Relative Space",
                 "Converts a global value to a value relative to the parent."),

@@ -40,24 +40,31 @@ RigExecuteResult RigProgramRunner::Execute(uint32 event, const RigExecuteInput& 
     RigExecutionContext context(*hierarchy_);
     context.event_ = program_->events_[event].event;
     context.deltaSeconds_ = input.deltaSeconds;
-    Run run{context, RigExecuteResult(), input.maxInstructions};
+    context.runner_ = this;
+    context.remaining_ = input.maxInstructions;
+    if (context.event_ == RigEvent::Construction) {
+        newNameCount_ = 0;
+    }
+
+    Run run{context, RigExecuteResult()};
     run.result.isComplete = RunEvent(event, run);
     return run.result;
 }
 
-bool RigProgramRunner::Spend(Run& run, uint64 instructions) noexcept {
-    if (instructions > run.remaining) {
-        return false;
+void* RigProgramRunner::ScratchMemory(usize bytes) noexcept {
+    const usize blocks = (bytes - 1) / sizeof(Block) + 1;
+    if (blocks > scratch_.Size() &&
+        (!scratch_.TryEnsureCapacity(blocks) || !scratch_.TryResize(blocks))) {
+        return nullptr;
     }
 
-    run.remaining -= instructions;
-    return true;
+    return scratch_.Data();
 }
 
 bool RigProgramRunner::RunEvent(uint32 index, Run& run) noexcept {
     const RigProgram::Event& event = program_->events_[index];
     const uint64 eventRun = ++eventRuns_[index];
-    if (!Spend(run, event.endInstruction - event.firstInstruction)) {
+    if (!run.context.Spend(event.endInstruction - event.firstInstruction)) {
         return false;
     }
 
@@ -73,7 +80,11 @@ bool RigProgramRunner::RunEvent(uint32 index, Run& run) noexcept {
         case RigOpcode::End:
             return true;
         case RigOpcode::Call:
-            CallNode(instruction.first, depth == 0 ? 0 : frames[depth - 1].slice, eventRun, run);
+            if (!CallNode(instruction.first, depth == 0 ? 0 : frames[depth - 1].slice, eventRun,
+                          run)) {
+                return false;
+            }
+
             break;
         case RigOpcode::Copy:
             if (!RunCopy(copies_[instruction.first], run)) {
@@ -143,7 +154,7 @@ bool RigProgramRunner::RunEvent(uint32 index, Run& run) noexcept {
 }
 
 bool RigProgramRunner::StartIteration(Frame& frame, const Frame* outer, Run& run) noexcept {
-    if (!Spend(run, frame.end - frame.begin)) {
+    if (!run.context.Spend(frame.end - frame.begin)) {
         return false;
     }
 
@@ -191,19 +202,31 @@ uint32 RigProgramRunner::NestedSlice(SliceMap& slices, uint32 outer, uint32 iter
 
 bool RigProgramRunner::SelectState(uint32 index, uint32 slice, uint64 eventRun,
                                    RigExecutionContext& context) noexcept {
+    NodeState& state = states_[index];
+    const bool isCache = state.use == RigStateUse::Cache;
+    context.stateSize_ = program_->states_[index].size;
+    // 기억을 얻지 못한 노드는 늘 처음 도는 것과 같다.
+    context.isFirstRun_ = true;
     if (slice >= MaxStatesPerNode) {
+        if (isCache) {
+            return true;
+        }
+
         context.Fail(slice == SliceOutOfMemory ? RigNodeError::OutOfMemory
                                                : RigNodeError::LimitExceeded);
         return false;
     }
 
-    NodeState& state = states_[index];
     if (slice >= state.lastRuns.Size()) {
         const usize count = static_cast<usize>(slice) + 1;
         const usize blockCount = count * state.blockCount;
         // 회차의 표를 마지막에 늘린다. 상태의 수는 그 표가 정한다.
         if (!state.memory.TryEnsureCapacity(blockCount) || !state.memory.TryResize(blockCount) ||
             !state.lastRuns.TryEnsureCapacity(count) || !state.lastRuns.TryResize(count)) {
+            if (isCache) {
+                return true;
+            }
+
             context.Fail(RigNodeError::OutOfMemory);
             return false;
         }
@@ -211,18 +234,18 @@ bool RigProgramRunner::SelectState(uint32 index, uint32 slice, uint64 eventRun,
 
     Block* const memory = state.memory.Data() + static_cast<usize>(slice) * state.blockCount;
     uint64& lastRun = state.lastRuns[slice];
-    context.isFirstRun_ = lastRun + 1 != eventRun;
+    context.isFirstRun_ =
+        state.use == RigStateUse::Continuous ? lastRun + 1 != eventRun : lastRun == 0;
     if (context.isFirstRun_) {
         platform::MemoryZero(memory, static_cast<usize>(state.blockCount) * sizeof(Block));
     }
 
     lastRun = eventRun;
     context.state_ = memory;
-    context.stateSize_ = program_->states_[index].size;
     return true;
 }
 
-void RigProgramRunner::CallNode(uint32 index, uint32 slice, uint64 eventRun, Run& run) noexcept {
+bool RigProgramRunner::CallNode(uint32 index, uint32 slice, uint64 eventRun, Run& run) noexcept {
     const RigProgram::Node& node = program_->nodes_[index];
     const Span<const RigValueView> inputs(inputs_.Data() + node.firstInput, node.inputCount);
     const Span<const RigValueSlot> outputs(outputs_.Data() + node.firstOutput, node.outputCount);
@@ -256,6 +279,8 @@ void RigProgramRunner::CallNode(uint32 index, uint32 slice, uint64 eventRun, Run
     if (context.errors_ != 0) {
         Record(index, context.errors_, run.result);
     }
+
+    return !context.isOutOfInstructions_;
 }
 
 bool RigProgramRunner::RunCopy(const Copy& copy, Run& run) noexcept {
@@ -266,7 +291,7 @@ bool RigProgramRunner::RunCopy(const Copy& copy, Run& run) noexcept {
         break;
     case CopyMode::Array: {
         const RigArray& source = Read<RigArray>(copy.source);
-        if (!Spend(run, source.ByteCount() / ArrayBytesPerInstruction)) {
+        if (!run.context.Spend(source.ByteCount() / ArrayBytesPerInstruction)) {
             return false;
         }
 

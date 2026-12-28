@@ -2,6 +2,8 @@
 
 #include "RigTestProgram.h"
 
+#include <ControlRig/RigPinCountProperties.generated.h>
+#include <ControlRig/RigPinCountProperties.h>
 #include <TestSupport/NFailAllocator.h>
 
 namespace rocks::rig_test {
@@ -9,15 +11,23 @@ namespace rocks::rig_test {
 // 노드 하나의 입력과 출력을 모두 변수로 잇고 부른다. 연결은 한 번만 하고 값을 바꿔 여러 번 돌린다.
 // 상수로 적을 수 없는 NaN도 넣을 수 있다. 처음 입력은 핀의 기본값이다.
 struct RigNodeProbe : RigScene {
-    RigNodeProbe(StringView key, RigValueType any) noexcept
+    // valueCount는 핀의 수를 속성으로 정하는 노드(Make Array)의 것이다. 0이면 속성이 없다.
+    RigNodeProbe(StringView key, RigValueType any, uint32 valueCount = 0) noexcept
         : counting(allocator), tables(allocator), program(allocator), runner(counting),
           inputs(allocator), outputs(allocator) {
         const RegisteredRigNode* node = EngineRigNodes().Find(key);
         REQUIRE(node != nullptr);
-        const uint32 number = tables.Node(node->type.key, any);
+        const Array<uint8> properties = CountProperties(valueCount);
+        const uint32 number = tables.Node(node->type.key, any, properties.View());
+        RigNodePinList pins(allocator);
+        CHECK(CollectRigNodePins(node->type, properties.View(), allocator, pins));
         tables.Event(RigEvent::Forward);
         (void)tables.Emit(RigOpcode::Call, number, 0);
-        for (const RigNodePin& pin : node->type.pins) {
+        for (const RigNodePin& pin : pins.View()) {
+            if (pin.kind == RigPinKind::Execution) {
+                continue;
+            }
+
             const RigValueType type = pin.kind == RigPinKind::Any ? any : pin.type;
             const RigOperand place = AddVariable(pin, type);
             CHECK(tables.operands.TryPushBack(place));
@@ -133,6 +143,19 @@ struct RigNodeProbe : RigScene {
     Array<uint32> outputs;
 
 private:
+    Array<uint8> CountProperties(uint32 count) noexcept {
+        if (count == 0) {
+            return Array<uint8>(allocator);
+        }
+
+        nodegraph::NodePropertyWriter writer(allocator,
+                                             GeneratedType<RigPinCountProperties>::Schema());
+        CHECK(writer.WriteInteger("count", count));
+        auto bytes = writer.Finish();
+        CHECK(bytes);
+        return bytes ? Move(bytes.Value()) : Array<uint8>(allocator);
+    }
+
     RigOperand AddVariable(const RigNodePin& pin, RigValueType type) noexcept {
         const RigPinDefault initial = RigPinDefaultAs(pin, type);
         double numbers[RigPinDefault::MaxNumbers] = {};

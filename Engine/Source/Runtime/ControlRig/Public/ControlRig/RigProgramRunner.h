@@ -4,6 +4,7 @@
 #include <ControlRig/RigExecuteInput.h>
 #include <ControlRig/RigExecuteResult.h>
 #include <ControlRig/RigHierarchy.h>
+#include <ControlRig/RigNameBudget.h>
 #include <ControlRig/RigNodeFailure.h>
 #include <ControlRig/RigProgram.h>
 #include <ControlRig/RigValueSlot.h>
@@ -42,16 +43,22 @@ public:
     // 실패한다.
     static constexpr uint32 MaxStatesPerNode = 65536;
 
+    // 만들기가 아닌 이벤트에서 노드가 새로 만들 수 있는 이름의 수다(10.7절). 만들기를 실행하면 다시
+    // 센다. 넘으면 이름을 만드는 노드가 LimitExceeded로 실패한다.
+    static constexpr uint32 MaxNewNames = 1024;
+
     explicit RigProgramRunner(Allocator& allocator) noexcept;
 
     RigProgramRunner(const RigProgramRunner&) = delete;
     RigProgramRunner& operator=(const RigProgramRunner&) = delete;
 
     // program을 hierarchy에 대고 돌 준비를 한다. 전에 만든 것은 버린다. 변수는 기본값이고 상태는
-    // 없다. program은 연결된 것이어야 한다.
+    // 없다. program은 연결된 것이어야 한다. nameBudget은 노드가 만드는 이름을 세는 곳이다. 엔진의
+    // 것을 그대로 쓰고, 시험만 따로 준다.
     //
     // 오류: 할당 실패. 그때 실행기는 비어 있다.
-    Result<void> Create(const RigProgram& program, RigHierarchy& hierarchy) noexcept;
+    Result<void> Create(const RigProgram& program, RigHierarchy& hierarchy,
+                        RigNameBudget& nameBudget = EngineRigNameBudget()) noexcept;
 
     // 이벤트 하나를 끝까지 돈다. event는 RigProgram::FindEvent의 번호다.
     //
@@ -82,6 +89,8 @@ public:
     void ClearFailures() noexcept;
 
 private:
+    friend class RigNodeContext;
+
     using Block = RigProgram::Block;
     using CopyMode = RigProgram::CopyMode;
 
@@ -114,6 +123,7 @@ private:
         // 차례마다 마지막으로 실행한 회차다. 0이면 실행한 적이 없다.
         Array<uint64> lastRuns;
         uint32 blockCount = 0;
+        RigStateUse use = RigStateUse::Continuous;
     };
 
     // 도는 중인 반복이다.
@@ -130,7 +140,6 @@ private:
     struct Run {
         RigExecutionContext& context;
         RigExecuteResult result;
-        uint64 remaining = 0;
     };
 
     using SliceMap = HashMap<uint64, uint32>;
@@ -149,14 +158,17 @@ private:
     // 반복의 다음 차례를 준비한다. 거짓이면 명령의 한도를 넘었다.
     bool StartIteration(Frame& frame, const Frame* outer, Run& run) noexcept;
     uint32 NestedSlice(SliceMap& slices, uint32 outer, uint32 iteration) noexcept;
-    void CallNode(uint32 index, uint32 slice, uint64 eventRun, Run& run) noexcept;
+    // 거짓이면 명령의 한도를 넘었다.
+    bool CallNode(uint32 index, uint32 slice, uint64 eventRun, Run& run) noexcept;
+    // 거짓이면 상태를 얻지 못해 노드를 부르지 않는다. 오류를 알렸다.
     bool SelectState(uint32 index, uint32 slice, uint64 eventRun,
                      RigExecutionContext& context) noexcept;
     // 거짓이면 명령의 한도를 넘었다.
     bool RunCopy(const Copy& copy, Run& run) noexcept;
     uint32 FindJump(const RigInstruction& instruction, uint32 next) const noexcept;
     void Record(uint32 node, uint32 errors, RigExecuteResult& result) noexcept;
-    static bool Spend(Run& run, uint64 instructions) noexcept;
+    // 실행하는 노드 하나가 쓰는 메모리다. 할당하지 못하면 nullptr이다.
+    void* ScratchMemory(usize bytes) noexcept;
 
     Allocator& allocator_;
     const RigProgram* program_ = nullptr;
@@ -177,6 +189,9 @@ private:
     Array<RigNodeFailure> failures_;
     // 노드마다 failures_에 적은 오류의 bit이다. 마지막은 노드가 없는 오류의 것이다.
     Array<uint16> recordedErrors_;
+    Array<Block> scratch_;
+    RigNameBudget* nameBudget_ = nullptr;
+    uint32 newNameCount_ = 0;
 };
 
 } // namespace rocks

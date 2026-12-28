@@ -10,7 +10,7 @@
 #include <ControlRigTools/ControlRigDocumentNodeRegistry.h>
 #include <ControlRigTools/ControlRigEventProperties.generated.h>
 #include <ControlRigTools/ControlRigNodeKeys.h>
-#include <ControlRigTools/ControlRigPinCountProperties.generated.h>
+#include <ControlRig/RigPinCountProperties.generated.h>
 #include <ControlRigTools/ControlRigSwitchProperties.generated.h>
 #include <ControlRigTools/ControlRigValueRecord.h>
 #include <ControlRigTools/ControlRigVariableProperties.generated.h>
@@ -124,7 +124,7 @@ inline Result<void> ReadPickySettings(RigSettingsReader& reader, PickySettings&)
 
 inline RigNodeType PickyNode() noexcept {
     RigNodeType type = rig_test::PureNode("Test.Picky", ProbePins, &EvaluateProbe);
-    type.properties = &GeneratedType<ControlRigPinCountProperties>::Schema;
+    type.properties = &GeneratedType<RigPinCountProperties>::Schema;
     type.settingsSize = sizeof(PickySettings);
     type.settingsAlign = alignof(PickySettings);
     type.readSettings = &ReadRigSettings<PickySettings, &ReadPickySettings>;
@@ -194,7 +194,7 @@ struct ToolsEnv {
     }
 
     Array<uint8> PinCount(int64 count) noexcept {
-        return Properties<ControlRigPinCountProperties>(
+        return Properties<RigPinCountProperties>(
             [&](auto& writer) noexcept { CHECK(writer.WriteInteger("count", count)); });
     }
 

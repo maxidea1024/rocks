@@ -98,7 +98,11 @@ void EvaluateLogic(RigNodeContext&, const void*, Inputs inputs, Outputs outputs)
 // Expected를 찾으면 그 값이고, 끝까지 없으면 반대다. 빈 배열에서 Any True는 거짓, All True는
 // 참이다.
 template <bool Expected>
-void EvaluateArray(RigNodeContext&, const void*, Inputs inputs, Outputs outputs) noexcept {
+void EvaluateArray(RigNodeContext& context, const void*, Inputs inputs, Outputs outputs) noexcept {
+    if (!context.Spend(inputs[0].AsArray().Count())) {
+        return;
+    }
+
     bool isFound = false;
     for (const bool value : inputs[0].Values<bool>()) {
         isFound = isFound || value == Expected;

@@ -3,6 +3,7 @@
 #include <ControlRig/RigClampShape.h>
 #include <Core/Math/Rotator.h>
 #include <Platform/PlatformMath.h>
+#include <stdio.h>
 
 // 회전, 변환, 도형의 노드가 뜻을 지키는지 무작위 값으로 본다(Docs/Design/ControlRig 10.5절과
 // 10.11절).
@@ -64,8 +65,9 @@ double GapOf(const Vec3d& a, const Vec3d& b) noexcept {
 
 // 부호만 다른 사원수는 같은 회전이다.
 double GapOf(const Quatd& a, const Quatd& b) noexcept {
-    const double same = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
-    return 1.0 - math::Abs(same);
+    const double sign = Dot(a, b) < 0.0 ? -1.0 : 1.0;
+    return math::Max(math::Max(math::Abs(a.x - b.x * sign), math::Abs(a.y - b.y * sign)),
+                     math::Max(math::Abs(a.z - b.z * sign), math::Abs(a.w - b.w * sign)));
 }
 
 double GapOf(const Transform3d& a, const Transform3d& b) noexcept {
@@ -98,9 +100,12 @@ T Out(RigNodeProbe& probe, uint32 pin = 0) noexcept {
 // UE FRigVMMathLibrary::ClampSpatially를 배정밀도로 옮긴 것이다. local은 기준 안의 자리다.
 Vec3d ClampAsUnreal(Vec3d local, uint32 axis, RigClampShape shape, double minimum,
                     double maximum) noexcept {
-    const auto clamp = [minimum](double value, double most) noexcept {
+    // 일부러 다른 둘이다: 거리의 최소는 음수가 아니고, 평면은 최대가 0 이하여도 최대다.
+    const bool isPlane = shape == RigClampShape::Plane;
+    minimum = isPlane ? minimum : math::Max(minimum, 0.0);
+    const auto clamp = [minimum, isPlane](double value, double most) noexcept {
         const double raised = math::Max(value, minimum);
-        return most <= minimum || most < 1.0e-8 ? raised : math::Min(raised, most);
+        return most <= minimum || (!isPlane && most < 1.0e-8) ? raised : math::Min(raised, most);
     };
     const auto cylinder = [&](double most) noexcept {
         const Vec3d onAxis = Axis(axis) * Component(local, axis);
@@ -222,7 +227,7 @@ TEST(RigSpatialNodes_NearlyOppositeDirectionsStillTurn) {
         Give(between, from, to);
         const Quatd turn = Out<Quatd>(between);
         CHECK(math::Abs(turn.Length() - 1.0) < 1.0e-12);
-        CHECK(GapOf(turn.RotateVector(from) * (to.Length() / from.Length()), to) < 1.0e-2);
+        CHECK(GapOf(turn.RotateVector(from) * (to.Length() / from.Length()), to) < 1.0e-6);
     }
 }
 
@@ -376,8 +381,8 @@ TEST(RigSpatialNodes_ClampSpatiallyFollowsUnreal) {
         const uint32 axis = random.Index(3);
         const Transform3d space = random.Any();
         const Vec3d local = random.Vector();
-        const double minimum = random.Between(0.0, 8.0);
-        const double maximum = random.Between(0.0, 20.0);
+        const double minimum = random.Between(-8.0, 8.0);
+        const double maximum = random.Between(-6.0, 20.0);
         const Vec3d point = space.TransformPoint(local);
         Give(clamp, point, shape, static_cast<int32>(axis), minimum, maximum, space);
         const Vec3d expected = space.TransformPoint(
@@ -458,5 +463,144 @@ TEST(RigSpatialNodes_RaysAndBoxesFollowTheirMeaning) {
         Give(toBox, start, low, high);
         CHECK(Out<bool>(inside) == (closest == start));
         CHECK(math::Abs(Out<double>(toBox) - (closest - start).Length()) < 1.0e-9);
+    }
+}
+
+// 길이가 1이 아닌 사원수는 같은 방향의 단위 사원수와 같은 결과를 낸다.
+TEST(RigSpatialNodes_RotationsNeedNotBeUnit) {
+    struct Node {
+        StringView key;
+        Type type;
+    };
+
+    const Node nodes[] = {
+        {"Rig.Math.CombineRotations", Type::Float},
+        {"Rig.Math.RotationToAxisAngle", Type::Float},
+        {"Rig.Math.RotationToEuler", Type::Float},
+        {"Rig.Math.RotateVector", Type::Float},
+        {"Rig.Math.UnrotateVector", Type::Float},
+        {"Rig.Math.GetAxis", Type::Quaternion},
+        {"Rig.Math.GetAxis", Type::Transform},
+        {"Rig.Math.SwingTwist", Type::Float},
+        {"Rig.Math.ScaleRotation", Type::Float},
+        {"Rig.Math.Lerp", Type::Quaternion},
+        {"Rig.Math.Lerp", Type::Transform},
+        {"Rig.Math.CombineTransforms", Type::Float},
+        {"Rig.Math.Inverse", Type::Quaternion},
+        {"Rig.Math.Inverse", Type::Transform},
+        {"Rig.Math.MakeRelative", Type::Vec3},
+        {"Rig.Math.MakeRelative", Type::Quaternion},
+        {"Rig.Math.MakeRelative", Type::Transform},
+        {"Rig.Math.MakeAbsolute", Type::Vec3},
+        {"Rig.Math.MakeAbsolute", Type::Quaternion},
+        {"Rig.Math.MakeAbsolute", Type::Transform},
+        {"Rig.Math.TransformPoint", Type::Float},
+        {"Rig.Math.TransformVector", Type::Float},
+        {"Rig.Math.InverseTransformPoint", Type::Float},
+        {"Rig.Math.InverseTransformVector", Type::Float},
+        {"Rig.Math.Mirror", Type::Vec3},
+        {"Rig.Math.Mirror", Type::Quaternion},
+        {"Rig.Math.Mirror", Type::Transform},
+        {"Rig.Math.ClampSpatially", Type::Vec3},
+        {"Rig.Math.ClampSpatially", Type::Transform},
+        {"Rig.Math.TransformBounds", Type::Float},
+        {"Rig.Math.MakeTransform", Type::Float},
+    };
+    SpatialRandom random(29);
+    for (const Node& node : nodes) {
+        RigNodeProbe unit(node.key, node.type);
+        RigNodeProbe scaled(node.key, node.type);
+        for (uint32 round = 0; round < 50; ++round) {
+            for (uint32 pin = 0; pin < unit.inputs.Size(); ++pin) {
+                const RigValueSlot slot = unit.Input(pin);
+                const RigValueSlot other = scaled.Input(pin);
+                const double size = random.Between(0.2, 5.0);
+                const auto stretch = [size](const Quatd& value) noexcept {
+                    return Quatd(value.x * size, value.y * size, value.z * size, value.w * size);
+                };
+                if (slot.Type() == Type::Vec3) {
+                    slot.Get<Vec3d>() = other.Get<Vec3d>() = random.Vector();
+                } else if (slot.Type() == Type::Float) {
+                    slot.Get<double>() = other.Get<double>() = random.Between(0.0, 5.0);
+                } else if (slot.Type() == Type::Quaternion) {
+                    slot.Get<Quatd>() = random.Rotation();
+                    other.Get<Quatd>() = stretch(slot.Get<Quatd>());
+                } else if (slot.Type() == Type::Transform) {
+                    slot.Get<Transform3d>() = random.Any();
+                    other.Get<Transform3d>() = slot.Get<Transform3d>();
+                    other.Get<Transform3d>().rotation = stretch(slot.Get<Transform3d>().rotation);
+                }
+            }
+
+            CHECK(unit.Run().failureCount == 0 && scaled.Run().failureCount == 0);
+            bool isSame = true;
+            for (uint32 pin = 0; pin < unit.outputs.Size(); ++pin) {
+                double expected[RigPinDefault::MaxNumbers] = {};
+                double found[RigPinDefault::MaxNumbers] = {};
+                const uint32 count = RigNodeProbe::ReadValue(unit.Output(pin), expected);
+                (void)RigNodeProbe::ReadValue(scaled.Output(pin), found);
+                for (uint32 number = 0; number < count; ++number) {
+                    isSame = isSame && math::Abs(expected[number] - found[number]) <
+                                           1.0e-9 * math::Max(1.0, math::Abs(expected[number]));
+                }
+            }
+
+            CHECK(isSame);
+            if (!isSame) {
+                fprintf(stderr, "  node: %.*s\n", static_cast<int>(node.key.ByteCount()),
+                        node.key.Data());
+                break;
+            }
+        }
+    }
+}
+
+// 고치지 않은 자리는 기준 변환을 오가지 않아 비트까지 그대로다. 기준의 축이 눌려 있어도 같다.
+TEST(RigSpatialNodes_ClampSpatiallyLeavesInsidePointsAlone) {
+    SpatialRandom random(30);
+    RigNodeProbe clamp("Rig.Math.ClampSpatially", Type::Vec3);
+    for (uint32 round = 0; round < 4000; ++round) {
+        const auto shape = static_cast<int32>(round % 4);
+        const bool isPlane = shape == static_cast<int32>(RigClampShape::Plane);
+        Transform3d space = random.Any();
+        space.scale.y = round % 3 == 0 ? 0.0 : space.scale.y;
+        const Vec3d point = random.Vector();
+        const bool isCapsule = shape == static_cast<int32>(RigClampShape::Capsule);
+        // 캡슐은 반지름이 0이면 어디나 밖이다.
+        Give(clamp, point, shape, static_cast<int32>(random.Index(3)), isPlane ? -1000.0 : 0.0,
+             isCapsule ? 6.0 : 1000.0, space);
+        CHECK(Out<Vec3d>(clamp) == point);
+    }
+}
+
+// X가 -X축에 아주 가까워도 X는 그대로이고, 나란한 Y는 알린다.
+TEST(RigSpatialNodes_AxesToRotationKeepsXNearTheOppositeAxis) {
+    SpatialRandom random(35);
+    RigNodeProbe axes("Rig.Math.AxesToRotation", Type::Float);
+    for (uint32 round = 0; round < 500; ++round) {
+        const double noise = platform::PlatformMath::Pow(10.0, random.Between(-12.0, -2.0));
+        const Vec3d x(-1.0, random.Between(-noise, noise), random.Between(-noise, noise));
+        const Vec3d y = random.Vector();
+        Give(axes, x, y);
+        const Quatd placed = Out<Quatd>(axes);
+        CHECK(GapOf(placed.RotateVector(Axis(0)) * x.Length(), x) < 1.0e-7);
+        CHECK(Dot(placed.RotateVector(Axis(1)), y) > 0.0);
+        CHECK(math::Abs(Dot(placed.RotateVector(Axis(2)), y)) < 1.0e-5);
+
+        axes.Input(1).Get<Vec3d>() = x * random.Between(-3.0, -1.0);
+        const RigExecuteResult result = axes.Run();
+        CHECK(result.failureCount == 1 && result.firstFailure.error == RigNodeError::InvalidValue);
+        CHECK(GapOf(Out<Quatd>(axes).RotateVector(Axis(0)) * x.Length(), x) < 1.0e-7);
+    }
+}
+
+// 거의 나란한 반직선도 만나는 곳을 찾는다.
+TEST(RigSpatialNodes_NearlyParallelRaysMeet) {
+    RigNodeProbe rays("Rig.Math.ClosestPointsOnRays", Type::Float);
+    for (double slope = 1.0e-2; slope > 1.0e-7; slope *= 0.5) {
+        Give(rays, Vec3d::Zero(), Vec3d(1.0, 0.0, 0.0), Vec3d(0.0, 0.9, 0.0),
+             Vec3d(1.0, -slope, 0.0));
+        CHECK(Out<double>(rays, 2) < 1.0e-6);
+        CHECK(math::Abs(Out<Vec3d>(rays).x * slope - 0.9) < 1.0e-6);
     }
 }

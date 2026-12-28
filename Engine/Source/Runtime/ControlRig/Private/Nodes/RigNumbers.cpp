@@ -105,7 +105,13 @@ void WriteTransform(RigNodeContext& context, const Transform3d& value,
         return;
     }
 
-    target.Get<Transform3d>() = value;
+    const auto rotation = value.rotation.TryNormalize();
+    if (!rotation) {
+        context.Fail(RigNodeError::InvalidValue);
+        return;
+    }
+
+    target.Get<Transform3d>() = Transform3d(rotation.Value(), value.translation, value.scale);
 }
 
 double DotNumbers(const RigNumbers& left, const RigNumbers& right) noexcept {

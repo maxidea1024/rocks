@@ -19,6 +19,7 @@ Result<void> RigProgram::Link(const RigProgramTables& tables, const RigNodeRegis
     RigProgramLinker linker(tables, registry, names, *this);
     auto linked = linker.Link();
     isLinked_ = linked.IsOk();
+    names_ = &names;
     return linked;
 }
 

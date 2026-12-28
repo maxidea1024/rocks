@@ -79,7 +79,8 @@ TEST(ControlRigValueNodes_FractionsOnIntNodesAreExplained) {
     CompileScene scene(env);
     const Guid divide = AddWholeDivision(scene, 0.5);
     REQUIRE(scene.FailsWith(Code::InvalidPinValue, divide, "B"));
-    CHECK(scene.diagnostics.items[0].message.View().Contains("To Float"));
+    const StringView message = scene.diagnostics.items[0].message.View();
+    CHECK(message.Contains("To Float") && message.Contains("Round To Int"));
 }
 
 // 적지 않은 곱의 B는 1이다. 벡터면 성분마다 1이다.
@@ -271,4 +272,71 @@ TEST(ControlRigValueNodes_EveryEngineNodeIsInTheCatalog) {
         REQUIRE(found != nullptr);
         CHECK(found->descriptor.menu.keywords == node.type.keywords);
     }
+}
+
+// 이어진 것이 모두 Bool이면 표에서 앞인 Int로 계산한다. Float는 Float가 이어졌을 때만이다.
+TEST(ControlRigValueNodes_BoolsComputeWithInt) {
+    EngineNodesEnv env;
+    REQUIRE(env.ready);
+    CompileScene scene(env);
+    scene.AddVariable("flag", RigValueType::Bool, false, Span<const double>({1.0}));
+    scene.AddVariable("isPositive", RigValueType::Bool, false, Span<const double>({1.0}));
+    const Guid divide = scene.Add("Rig.Math.Divide");
+    scene.Connect(scene.Get("flag", RigValueType::Bool), "Value", divide, "A");
+    scene.SetNumber(divide, "B", 2.0);
+    const Guid less = scene.Add("Rig.Logic.Less");
+    scene.SetNumber(less, "A", 0.0);
+    scene.Connect(divide, "Result", less, "B");
+    scene.Connect(less, "Result", scene.Set("isPositive", RigValueType::Bool), "Value");
+    REQUIRE(scene.Start());
+    (void)scene.Run();
+    CHECK(!scene.Variable("isPositive").Get<bool>());
+}
+
+// 손가락의 이름을 반복으로 만들어 배열에 모은다.
+TEST(ControlRigValueNodes_LoopsCollectNumberedNames) {
+    EngineNodesEnv env;
+    REQUIRE(env.ready);
+    CompileScene scene(env);
+    scene.AddVariable("names", RigValueType::Name, true);
+    const Guid loop = scene.Step(ControlRigForLoopNodeKey);
+    scene.SetNumber(loop, "Count", 5.0);
+    scene.From(loop, "Body");
+    const Guid append = scene.Add("Rig.Name.AppendNumber");
+    const StringView finger = "finger";
+    scene.SetPin(append, "Name", {}, Span<const StringView>(&finger, 1));
+    scene.Connect(loop, "Index", append, "Number");
+    scene.SetNumber(append, "Digits", 2.0);
+    const Guid add = scene.Step("Rig.Array.Add");
+    scene.Connect(scene.Get("names", RigValueType::Name, true), "Value", add, "Values");
+    scene.Connect(append, "Result", add, "Value");
+    scene.From(loop, "Completed");
+    const Guid clear = scene.Step("Rig.Array.Reverse");
+    scene.Connect(scene.Get("names", RigValueType::Name, true), "Value", clear, "Values");
+    REQUIRE(scene.Start());
+    CHECK(scene.Run().failureCount == 0);
+    const Span<const Name> names = scene.Variable("names").AsArray().Values<Name>();
+    REQUIRE(names.Size() == 5);
+    CHECK(names[0] == env.N("finger04") && names[4] == env.N("finger00"));
+}
+
+// 원소의 수는 속성이 정하고, 원소의 핀에 이은 것이 타입을 정한다.
+TEST(ControlRigValueNodes_MakeArrayTakesItsPinsFromTheCount) {
+    EngineNodesEnv env;
+    REQUIRE(env.ready);
+    CompileScene scene(env);
+    scene.AddVariable("first", RigValueType::Float, false, Span<const double>({5.0}));
+    const Guid make = scene.Add("Rig.Array.Make", env.PinCount(3));
+    scene.Connect(scene.Get("first", RigValueType::Float), "Value", make, "Value0");
+    scene.SetNumber(make, "Value1", 6.0);
+    scene.SetNumber(make, "Value2", 7.0);
+    const Guid sum = scene.Add("Rig.Math.Sum");
+    scene.Connect(make, "Results", sum, "Values");
+    scene.Log(sum, "Result");
+    const Guid get = scene.Add("Rig.Array.GetAtIndex");
+    scene.Connect(make, "Results", get, "Values");
+    scene.SetNumber(get, "Index", -1.0);
+    scene.Log(get, "Result");
+    REQUIRE(scene.Start());
+    CHECK(scene.Logs(18.0, 7.0));
 }

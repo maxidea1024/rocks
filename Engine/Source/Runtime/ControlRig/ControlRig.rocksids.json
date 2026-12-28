@@ -324,6 +324,13 @@
       "retired": false
     },
     {
+      "kind": "field",
+      "name": "rocks::RigPinCountProperties::count",
+      "id": "7a18c1fa83c74d66a680992994402cb1",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::ControlRig",
       "id": "a854d77c5a2442cda00db35e0f3e410a",
@@ -430,8 +437,22 @@
     },
     {
       "kind": "type",
+      "name": "rocks::RigPinCountProperties",
+      "id": "92344cd3eac54ebc8ddd570769cdf717",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::RigRotationOrder",
       "id": "fae80427df77488eb03fe9442d4b6e82",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigTextMatch",
+      "id": "e987c6db6e8449c99e6bc1a6a8fdeac0",
       "aliases": [],
       "retired": false
     },

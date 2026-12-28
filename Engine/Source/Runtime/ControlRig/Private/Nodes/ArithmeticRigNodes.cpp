@@ -235,7 +235,7 @@ void EvaluateScale(RigNodeContext& context, const void*, Inputs inputs, Outputs 
 template <bool IsAverage>
 void EvaluateSum(RigNodeContext& context, const void*, Inputs inputs, Outputs outputs) noexcept {
     const RigArray& values = inputs[0].AsArray();
-    if (values.Count() == 0) {
+    if (values.Count() == 0 || !context.Spend(values.Count())) {
         return;
     }
 

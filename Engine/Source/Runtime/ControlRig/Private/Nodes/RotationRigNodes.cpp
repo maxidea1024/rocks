@@ -76,7 +76,12 @@ RigRotationOrder OrderOf(const RigValueView& value) noexcept {
 
 void EvaluateCombine(RigNodeContext& context, const void*, Inputs inputs,
                      Outputs outputs) noexcept {
-    WriteRotation(context, inputs[1].Get<Quatd>() * inputs[0].Get<Quatd>(), outputs[0]);
+    Quatd first;
+    Quatd then;
+    if (ReadRotation(context, inputs[0].Get<Quatd>(), first) &&
+        ReadRotation(context, inputs[1].Get<Quatd>(), then)) {
+        WriteRotation(context, then * first, outputs[0]);
+    }
 }
 
 void EvaluateFromAxis(RigNodeContext& context, const void*, Inputs inputs,
@@ -89,13 +94,10 @@ void EvaluateFromAxis(RigNodeContext& context, const void*, Inputs inputs,
 
 void EvaluateToAxis(RigNodeContext& context, const void*, Inputs inputs, Outputs outputs) noexcept {
     outputs[0].Get<Vec3d>() = UnitX;
-    const auto rotation = inputs[0].Get<Quatd>().TryNormalize();
-    if (!rotation) {
-        context.Fail(RigNodeError::InvalidValue);
-        return;
+    Quatd rotation;
+    if (ReadRotation(context, inputs[0].Get<Quatd>(), rotation)) {
+        SplitRotation(rotation, outputs[0].Get<Vec3d>(), outputs[1].Get<double>());
     }
-
-    SplitRotation(rotation.Value(), outputs[0].Get<Vec3d>(), outputs[1].Get<double>());
 }
 
 void EvaluateFromEuler(RigNodeContext& context, const void*, Inputs inputs,
@@ -107,14 +109,11 @@ void EvaluateFromEuler(RigNodeContext& context, const void*, Inputs inputs,
 
 void EvaluateToEuler(RigNodeContext& context, const void*, Inputs inputs,
                      Outputs outputs) noexcept {
-    const auto rotation = inputs[0].Get<Quatd>().TryNormalize();
-    if (!rotation) {
-        context.Fail(RigNodeError::InvalidValue);
-        return;
+    Quatd rotation;
+    if (ReadRotation(context, inputs[0].Get<Quatd>(), rotation)) {
+        outputs[0].Get<Rotator<double>>() =
+            RigAnglesFromRotation(rotation, OrderOf(inputs[1]), Rotator<double>());
     }
-
-    outputs[0].Get<Rotator<double>>() =
-        RigAnglesFromRotation(rotation.Value(), OrderOf(inputs[1]), Rotator<double>());
 }
 
 void EvaluateBetween(RigNodeContext& context, const void*, Inputs inputs,
@@ -135,30 +134,37 @@ void EvaluateLook(RigNodeContext& context, const void*, Inputs inputs, Outputs o
 }
 
 void EvaluateRotate(RigNodeContext& context, const void*, Inputs inputs, Outputs outputs) noexcept {
-    WriteVector(context, inputs[1].Get<Quatd>().RotateVector(inputs[0].Get<Vec3d>()), outputs[0]);
+    Quatd rotation;
+    if (ReadRotation(context, inputs[1].Get<Quatd>(), rotation)) {
+        WriteVector(context, rotation.RotateVector(inputs[0].Get<Vec3d>()), outputs[0]);
+    }
 }
 
 void EvaluateUnrotate(RigNodeContext& context, const void*, Inputs inputs,
                       Outputs outputs) noexcept {
-    WriteVector(context, inputs[1].Get<Quatd>().UnrotateVector(inputs[0].Get<Vec3d>()), outputs[0]);
+    Quatd rotation;
+    if (ReadRotation(context, inputs[1].Get<Quatd>(), rotation)) {
+        WriteVector(context, rotation.UnrotateVector(inputs[0].Get<Vec3d>()), outputs[0]);
+    }
 }
 
 void EvaluateGetAxis(RigNodeContext& context, const void*, Inputs inputs,
                      Outputs outputs) noexcept {
-    const Quatd& rotation = inputs[0].Type() == Type::Transform
-                                ? inputs[0].Get<Transform3d>().rotation
-                                : inputs[0].Get<Quatd>();
-    WriteVector(context,
-                rotation.RotateVector(AxisVector(static_cast<RigAxis>(inputs[1].Get<int32>()))),
-                outputs[0]);
+    const Quatd& value = inputs[0].Type() == Type::Transform ? inputs[0].Get<Transform3d>().rotation
+                                                             : inputs[0].Get<Quatd>();
+    const Vec3d axis = AxisVector(static_cast<RigAxis>(inputs[1].Get<int32>()));
+    Quatd rotation;
+    if (ReadRotation(context, value, rotation)) {
+        WriteVector(context, rotation.RotateVector(axis), outputs[0]);
+    }
 }
 
 // 축을 도는 것이 Twist이고 나머지가 Swing이다. Twist를 먼저, Swing을 나중에 하면 Value다.
 void EvaluateSwingTwist(RigNodeContext& context, const void*, Inputs inputs,
                         Outputs outputs) noexcept {
-    const Quatd& value = inputs[0].Get<Quatd>();
+    Quatd value;
     Vec3d axis = inputs[1].Get<Vec3d>();
-    if (!RequireDirection(context, axis)) {
+    if (!ReadRotation(context, inputs[0].Get<Quatd>(), value) || !RequireDirection(context, axis)) {
         return;
     }
 
@@ -173,13 +179,10 @@ void EvaluateSwingTwist(RigNodeContext& context, const void*, Inputs inputs,
 }
 
 void EvaluateScale(RigNodeContext& context, const void*, Inputs inputs, Outputs outputs) noexcept {
-    const auto rotation = inputs[0].Get<Quatd>().TryNormalize();
-    if (!rotation) {
-        context.Fail(RigNodeError::InvalidValue);
-        return;
+    Quatd rotation;
+    if (ReadRotation(context, inputs[0].Get<Quatd>(), rotation)) {
+        WriteRotation(context, ScaledRotation(rotation, inputs[1].Get<double>()), outputs[0]);
     }
-
-    WriteRotation(context, ScaledRotation(rotation.Value(), inputs[1].Get<double>()), outputs[0]);
 }
 
 void EvaluateFromAxes(RigNodeContext& context, const void*, Inputs inputs,
@@ -196,14 +199,15 @@ void EvaluateFromAxes(RigNodeContext& context, const void*, Inputs inputs,
         return;
     }
 
-    // X를 맞춘 뒤 X를 축으로 돌려 Y를 맞춘다.
-    const Vec3d local = turn.UnrotateVector(y);
-    if (local.y * local.y + local.z * local.z <= NearlyZeroLength * NearlyZeroLength) {
+    // 나란하면 Y를 어디에 둘지 정할 수 없다.
+    if (Cross(x, y).Length() <= NearlyZeroLength) {
         context.Fail(RigNodeError::InvalidValue);
         WriteRotation(context, turn, outputs[0]);
         return;
     }
 
+    // X를 맞춘 뒤 X를 축으로 돌려 Y를 맞춘다.
+    const Vec3d local = turn.UnrotateVector(y);
     const double half = math::Atan2(local.z, local.y) * 0.5;
     WriteRotation(context, turn * Quatd(math::Sin(half), 0.0, 0.0, math::Cos(half)), outputs[0]);
 }

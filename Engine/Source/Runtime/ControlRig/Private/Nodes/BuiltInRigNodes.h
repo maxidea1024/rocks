@@ -24,5 +24,11 @@ Span<const RigNodeType> RotationNodes() noexcept;
 Span<const RigNodeType> TransformNodes() noexcept;
 // 평면, 반직선, 상자다.
 Span<const RigNodeType> GeometryNodes() noexcept;
+// 배열에서 값을 얻거나 새 배열을 만들기다.
+Span<const RigNodeType> ArrayNodes() noexcept;
+// 변수의 배열을 제자리에서 고치기다.
+Span<const RigNodeType> ArrayEditNodes() noexcept;
+// 이름의 글을 다루기다.
+Span<const RigNodeType> NameNodes() noexcept;
 
 } // namespace rocks::rig_nodes

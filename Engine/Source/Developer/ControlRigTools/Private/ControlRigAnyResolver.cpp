@@ -278,7 +278,7 @@ private:
             // 반복의 번호를 나눠 비율을 만드는 일이 흔하다. Int로 계산하면 0과 1만 나온다.
             const bool isWider =
                 type == RigValueType::Float && RigPinValueType(out_.element) == RigValueType::Int;
-            const bool isBetter = isWider ? exact > 0 || best == 0 : exact > best;
+            const bool isBetter = isWider ? exact > 0 : exact > best;
             if (out_.status == ControlRigAnyStatus::Resolved && !isBetter) {
                 continue;
             }

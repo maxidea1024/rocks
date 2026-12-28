@@ -186,14 +186,24 @@ void EvaluateRemap(RigNodeContext& context, const void*, Inputs inputs, Outputs 
 void EvaluateLerp(RigNodeContext& context, const void*, Inputs inputs, Outputs outputs) noexcept {
     const double ratio = inputs[2].Get<double>();
     if (inputs[0].Type() == Type::Quaternion) {
-        WriteRotation(context, MixedRotation(inputs[0].Get<Quatd>(), inputs[1].Get<Quatd>(), ratio),
-                      outputs[0]);
+        Quatd from;
+        Quatd to;
+        if (ReadRotation(context, inputs[0].Get<Quatd>(), from) &&
+            ReadRotation(context, inputs[1].Get<Quatd>(), to)) {
+            WriteRotation(context, MixedRotation(from, to, ratio), outputs[0]);
+        }
+
         return;
     }
 
     if (inputs[0].Type() == Type::Transform) {
-        const auto& from = inputs[0].Get<Transform3d>();
-        const auto& to = inputs[1].Get<Transform3d>();
+        Transform3d from;
+        Transform3d to;
+        if (!ReadTransform(context, inputs[0].Get<Transform3d>(), from) ||
+            !ReadTransform(context, inputs[1].Get<Transform3d>(), to)) {
+            return;
+        }
+
         const auto mix = [ratio](const Vec3d& start, const Vec3d& end) noexcept {
             return Vec3d(math::Lerp(start.x, end.x, ratio), math::Lerp(start.y, end.y, ratio),
                          math::Lerp(start.z, end.z, ratio));

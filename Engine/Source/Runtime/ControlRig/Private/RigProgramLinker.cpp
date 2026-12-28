@@ -469,7 +469,7 @@ Result<void> RigProgramLinker::LinkCall(RigInstruction& instruction) noexcept {
         program_.loops_[openLoops_[loop].loop].needsSlice = true;
     }
 
-    return program_.states_.TryPushBack(RigProgram::State{type.stateSize});
+    return program_.states_.TryPushBack(RigProgram::State{type.stateSize, type.stateUse});
 }
 
 Result<void> RigProgramLinker::LinkCopies() noexcept {

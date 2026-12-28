@@ -9,6 +9,7 @@
 - **정수의 넘침**은 2의 보수로 감는다. 0으로 나누면 0이고, 최솟값을 −1로 나누면 최솟값이다.
 - **각도**는 수학 함수에서 라디안이고 `Rotator`에서 도다. UE와 같다. 핀의 화면 이름에 단위를 적는다(`Angle (Radians)`). 바꾸는 노드가 있다.
 - **비교**는 정확히 견준다. `-0`과 `0`은 같다. 가까운지는 `Nearly Equal`이 본다.
+- **회전의 길이.** 입력의 사원수는 길이를 1로 맞춰 읽는다. `Quaternion` 핀의 성분 하나에만 값을 이으면 길이가 1이 아니게 되는데, 그대로 쓰면 돌린 벡터의 길이가 바뀌고 부모 기준으로 바꿨다 되돌린 값이 어긋난다. 길이가 0이면 결과는 기본값이고 `InvalidValue`다. `Transform`의 회전도 같다. UE의 `Rotate Vector`와 `Get Axis`는 맞추지 않는다.
 - **차례가 있는 핀.** 회전과 변환을 잇는 노드의 핀은 `First`와 `Then`이다. 이름이 곧 차례다.
 
 ## 10.2 수와 벡터
@@ -82,17 +83,17 @@
 | 노드 | 규칙 |
 |---|---|
 | `Combine Rotations`, `Combine Transforms` | `First`를 먼저, `Then`을 나중에 한다. 9.3절의 `Offset`이 `First`다 |
-| `Inverse` | `Quaternion`, `Transform`. 크기가 0인 축은 0이다 |
-| `Make Relative`, `Make Absolute` | `Vec3`, `Quaternion`, `Transform`: 부모 기준으로, 부모에서 global로. 부모의 핀은 `Transform`이고, `Quaternion`은 부모의 회전만 본다. 크기가 0인 축은 0이다 |
+| `Inverse` | `Quaternion`, `Transform`. 크기가 0인 축은 0이다. UE는 세 축이 모두 0이면 항등을 낸다 |
+| `Make Relative`, `Make Absolute` | `Vec3`, `Quaternion`, `Transform`: 부모 기준으로, 부모에서 global로. 부모의 핀은 `Transform`이고, `Quaternion`은 부모의 회전만 본다. 크기가 0인 축은 0이다. UE의 `Transform`은 음수인 크기가 섞여 있으면 0인 축이 있는 부모를 무시한다 |
 | `Axis Angle To Rotation`(축 X), `Rotation To Axis Angle` | 라디안. 축의 길이가 0이면 항등이고 `InvalidValue`. 나오는 각은 −π보다 크고 π 이하다. 돌지 않으면 축 X와 0이다 |
 | `Euler To Rotation`, `Rotation To Euler` | `Rotator`와 `RigRotationOrder` |
-| `Rotation Between` | 벡터 둘의 가장 짧은 회전. 반대 방향이면 수직인 축 하나를 늘 같은 것으로 고른다. 길이가 0인 것이 있으면 항등이고 `InvalidValue` |
+| `Rotation Between` | 벡터 둘의 가장 짧은 회전. 반대 방향이면 수직인 축 하나를 늘 같은 것으로 고른다(UE와 같은 축). UE는 약 1.4e-4 라디안 안이면 반대 방향으로 보고, 여기는 1e-8까지 정확히 돌린다. 길이가 0인 것이 있으면 항등이고 `InvalidValue` |
 | `Look Rotation` | X축이 벡터를 보고 roll은 0이다. 벡터의 길이가 0이면 항등이고 `InvalidValue`(UE `FromXVector`) |
 | `Rotate Vector`, `Unrotate Vector` | `Vec3`와 `Quaternion` |
 | `Transform Point`, `Transform Vector`, `Inverse Transform Point`, `Inverse Transform Vector` | `Transform`. 축마다 크기가 다르고 돌아가 있으면 `Inverse`를 거친 것은 정확한 역이 아니다. 그래서 따로 둔다 |
 | `Get Axis` | `Quaternion`, `Transform`의 축 하나. `RigAxis`(X, Y, Z와 반대쪽) |
 | `Swing Twist`(축 X) | 축을 도는 `Twist`와 나머지인 `Swing`으로 나눈다. `Twist`를 먼저, `Swing`을 나중에 하면 원래 회전이다. 축과 직각으로 반 바퀴 돌아 몫을 정할 수 없으면 모두 `Swing`이다 |
-| `Scale Rotation`(1) | 짧은 쪽으로 잰 각(−π에서 π)을 배로 한다. 0이면 항등이고 −1이면 거꾸로다 |
+| `Scale Rotation`(1) | 짧은 쪽으로 잰 각(−π에서 π)을 배로 한다. 0이면 항등이고 −1이면 거꾸로다. UE는 `w`가 음수인 회전을 긴 쪽으로 재어, 같은 방향을 어떻게 적었는지에 따라 결과가 다르다 |
 | `Mirror` | `Vec3`, `Quaternion`, `Transform`. 거울 축(X), 뒤집을 축(Z), 기준 변환. `Vec3`는 자리로 본다. `Quaternion`은 기준의 회전만 본다. 축의 `Negative`는 같은 축이다 |
 | `Accumulate Transforms` | `Transforms[]`, `Parent Indices[]`, `Root`, `To Global`(참) → `Results[]` |
 | `Clamp Spatially` | `Vec3`, `Transform`. 모양(평면, 원통, 구, 캡슐), 축(X), 최소, 최대(100), 기준 변환. 아래에 적는다 |
@@ -105,10 +106,11 @@
 | `Axes To Rotation` | `X`, `Y` → 회전. `X`는 그대로, `Y`는 직각으로 맞춘다. 나란하면 `X`만 맞추고 `InvalidValue` |
 
 - **차례.** UE의 변환 곱(`A * B`)은 `A`가 먼저이고 사원수의 곱은 `B`가 먼저다. 그래서 `Multiply`라는 이름을 쓰지 않는다. UE rig를 가져올 때(CTR13) 사원수의 곱은 핀을 바꿔 잇는다.
-- **`Accumulate Transforms`**: 부모의 번호가 비면 바로 앞이 부모다. −1은 `Root`가 부모다. 자기나 뒤의 번호면 `Root`로 보고 `InvalidValue`를 알린다(UE는 알리지 않는다). 번호의 수가 변환의 수와 다르면 빈 배열을 내고 `InvalidValue`를 알린다. `To Global`이 거짓이면 global을 받아 local을 낸다.
+- **`Accumulate Transforms`**: 부모의 번호가 비면 바로 앞이 부모다. −1은 `Root`가 부모다. 자기나 뒤의 번호면 `Root`로 보고 `InvalidValue`를 알린다(UE는 알리지 않는다). 번호의 수가 변환의 수와 다르면 빈 배열을 내고 `InvalidValue`를 알린다. `To Global`이 거짓이면 global을 받아 local을 낸다. 쓸 수 없는 항목(유한하지 않거나 회전의 길이가 0)은 부모와 같은 자리로 본다. 원점으로 두면 그 자식이 모두 원점으로 튄다. local을 낼 때는 그 항목의 자식도 항등이다.
 - **상자와 반직선**은 값 타입을 두지 않는다. 상자는 최소와 최대, 반직선은 시작과 방향인 `Vec3` 둘이다. UE의 상자 노드 열한 개 가운데 나머지(밀기, 넓히기, 부피 등)는 벡터의 셈으로 된다.
-- **`Clamp Spatially`**: 평면은 축을 따라 잰 자리를, 원통은 축까지의 거리를, 구는 원점까지의 거리를 최소와 최대 사이로 한다. 최대가 최소 이하면 최대가 없다. 캡슐은 밖으로 밀어내기만 하고, 최소가 반지름, 최대가 끝에서 끝까지의 길이다. 길이가 지름보다 짧으면 구다. UE와 다른 것은 셋이다.
+- **`Clamp Spatially`**: 평면은 축을 따라 잰 자리를, 원통은 축까지의 거리를, 구는 원점까지의 거리를 최소와 최대 사이로 한다. 최대가 최소 이하면 최대가 없다. 캡슐은 밖으로 밀어내기만 하고, 최소가 반지름, 최대가 끝에서 끝까지의 길이다. 길이가 지름보다 짧으면 구다. UE와 다른 것은 넷이다.
   - 거리의 최소가 음수면 0으로 본다. UE는 최소와 최대가 모두 음수인 원통에서 자리를 반대쪽으로 넘긴다.
+  - 평면은 최대가 0 이하여도 최대다. UE는 최대가 없는 것으로 보아 축의 음수 쪽에 둔 한도가 듣지 않는다. 거리는 최대가 0 이하면 최소 이하이므로 최대가 없다.
   - 축이나 원점에 놓인 점도 정한 방향으로 밀어낸다. UE는 그대로 두어 물체 속에 남는다.
   - 고치지 않은 자리는 기준 변환을 오가지 않고 그대로 낸다.
 - **`Transform`의 `Clamp Spatially`**는 자리만 고친다.
@@ -124,21 +126,21 @@
 | `Array Length`, `Is Array Empty` | 값 | |
 | `Get At Index` | 값 | |
 | `Find In Array` | 값 | → `Index`, `Found`. 없으면 −1 |
-| `Slice` | 값 | `Start`, `Count`(1). 배열을 넘는 만큼은 자른다 |
+| `Slice` | 값 | `Start`, `Count`(1). 배열을 넘는 만큼은 자른다. `Start`가 길이와 같으면 빈 배열이고, 그보다 멀면 `IndexOutOfRange`다. `Count`가 0 이하면 빈 배열이다 |
 | `Reversed Copy`, `Join Arrays` | 값 | |
 | `Unique` | 값 | 처음 나온 것만 남긴다 |
 | `Intersection`, `Exclude` | 값 | `A`에서 `B`에 있는 것, 없는 것. 겹친 것은 한 번만 |
 | `Difference` | 값 | 한쪽에만 있는 것. `A`의 것, `B`의 것의 차례. 겹친 것은 한 번만 |
 | `Set At Index` | 실행 | |
-| `Add To Array` | 실행 | → `Index` |
+| `Add To Array` | 실행 | → `Index`. 더하지 못했으면 −1 |
 | `Insert Into Array` | 실행 | 그 번호의 앞에 넣는다. 음수는 뒤에서 세므로 −1은 마지막 원소의 앞이다. 밖이면 가까운 끝이다 |
 | `Remove From Array` | 실행 | 번호로 지운다 |
-| `Append`, `Set Array Length`, `Fill Array`, `Clear Array`, `Reverse Array` | 실행 | `Fill`은 길이와 값을 받는다 |
+| `Append`, `Set Array Length`, `Fill Array`, `Clear Array`, `Reverse Array` | 실행 | `Fill`은 길이와 값을 받는다. 길이가 음수면 `InvalidValue`이고 아무것도 하지 않는다. 늘어난 자리는 타입의 기본값이다 |
 
 - **받는 타입.** 모든 타입이다. 견주는 노드(`Find In Array`, `Unique`, `Intersection`, `Exclude`, `Difference`)는 `PoseItem`을 뺀다. 요소로 찾는 것은 `Find Pose Item`이다.
 - UE의 `Difference`도 양쪽을 모두 낸다. 이름만 보고 앞의 것에서 뒤의 것을 뺀 것으로 알기 쉬워 `Exclude`를 따로 둔다. `Union`은 `Join Arrays`와 `Unique`다. `Clone`은 필요하지 않다. 값 노드의 결과는 늘 새 배열이다.
-- **같은지**는 `Equal`과 같다. UE는 32비트 해시만 견주므로 드물게 다른 값을 같다고 본다. 원소가 64개를 넘으면 해시로 후보를 고른 뒤 `Equal`로 견준다. 해시는 성분마다 구하고 `-0`을 `0`으로 본다. `Element`는 키만 본다. NaN은 무엇과도 같지 않다. 표는 `context.Scratch`에 둔다. 원소의 수에 따라 결과가 달라지지 않는다.
-- **비용.** 값 노드는 배열을 복사한다. 큰 배열을 반복 안에서 고칠 때는 실행 노드를 쓴다.
+- **같은지**는 `Equal`과 같다. UE는 32비트 해시만 견주므로 드물게 다른 값을 같다고 본다. 여기서는 해시로 후보를 고른 뒤 `Equal`로 견준다(`RigValueSet`). 해시는 성분마다 구하고 `-0`을 `0`으로 본다. `Element`는 키만 본다. NaN이 든 값은 무엇과도 같지 않아 늘 새것이다. 표는 `context.Scratch`에 둔다. 원소의 수에 따라 길을 나누지 않는다. `Find In Array`는 하나만 찾으므로 앞에서부터 견준다.
+- **비용.** 값 노드는 배열을 복사한다. 큰 배열을 반복 안에서 고칠 때는 실행 노드를 쓴다. 배열 노드와 배열을 받는 셈(`Sum`, `Average`, `Any True`, `All True`, `Bounds Of Points`, `Accumulate Transforms`)은 다룬 만큼을 명령으로 센다(7.6절).
 
 ## 10.7 이름
 
@@ -148,8 +150,8 @@
 |---|---|
 | `Concat Names` | `A` 뒤에 `B` |
 | `Append Number` | `Name`, `Number`, `Digits`(1) → `Name`. 모자란 자리는 0으로 채운다. 예: `finger`, 3, 2 → `finger03`. 음수는 앞에 `-`를 붙인다. `Digits`는 0에서 10으로 자른다 |
-| `Replace In Name` | `Name`에서 `Old`를 `New`로. `Match`(9.7절): `Anywhere`면 모두, `Start`와 `End`면 그 자리만. `Old`가 비면 그대로다 |
-| `Truncate Name` | 앞이나 뒤에서 `Count` 글자를 뗀다 → 남은 것, 뗀 것 |
+| `Replace In Name` | `Name`에서 `Old`를 `New`로. `Match`(9.7절): `Anywhere`면 모두, `Start`와 `End`면 그 자리만. `Old`가 비면 그대로다. 넣은 글에서는 다시 찾지 않는다 |
+| `Truncate Name` | `Count`(1) 글자를 뗀다. `From End`(참)가 거짓이면 앞에서 뗀다 → `Result`, `Removed`. `Count`가 0 이하면 그대로다 |
 | `Name Starts With`, `Name Ends With`, `Name Contains` | 찾는 글이 비면 참이다 |
 | `Is Name Empty` | |
 | `Get Number Suffix` | 글의 끝에 이어진 숫자 → `Number`, `Found`. 예: `finger_12`와 `finger12`는 12, `finger03`은 3. `int32`를 넘으면 `Found`가 거짓이다 |
@@ -165,7 +167,7 @@
 | 인스턴스 하나가 만들기가 아닌 이벤트에서 새로 만드는 이름 | 만들기 한 번에 1,024개 |
 
 - 이미 있는 이름은 세지 않는다. 같은 rig의 둘째 캐릭터는 첫 캐릭터가 만든 이름을 쓰므로 캐릭터의 수만큼 늘지 않는다. 만들기 이벤트에 인스턴스의 한도를 걸지 않는 까닭도 이것이다. 걸면 깃털 5,000개를 만드는 rig의 첫 캐릭터만 실패한다.
-- **비용.** 이름 풀은 잠금 하나를 지난다. 캐릭터 수백이 매 프레임 이름을 만들면 서로 기다린다. 그래서 이름 노드는 앞의 입력과 결과를 상태에 기억하고(`Cache`, 4.4절), 입력이 같으면 풀에 가지 않는다.
+- **비용.** 이름 풀은 잠금 하나를 지난다. 캐릭터 수백이 매 프레임 이름을 만들면 서로 기다린다. 그래서 이름 노드는 앞의 입력과 결과를 상태에 기억하고(`Cache`, 4.4절), 입력이 같으면 풀에 가지 않는다. 실패한 결과는 기억하지 않으므로 고칠 때까지 매번 알린다.
 - 글자열 타입과 그 노드는 두지 않는다(3.1절). 숫자를 이름에 붙이는 일은 `Append Number`가 한다.
 
 ## 10.8 시간과 곡선
@@ -234,7 +236,7 @@
 - **UE와 견주기.** 수학 노드는 UE 함수의 식을 옮긴 참조 구현과 무작위 값으로 견준다. 일부러 다른 것은 표에 적힌 것뿐이다.
 - **계층.** 무작위 계층과 무작위 쓰기를 단순한 모형과 견준다. `Initial`, 컨트롤(읽은 값이 쓴 값인지), 가중, 자식을 두고 옮기기, 여럿을 함께 쓰기를 모두 섞는다.
 - **만들기.** 이벤트를 두 번 돌려 결과가 같은지, 정방향에서 거절하는지, 이름이 겹칠 때의 번호.
-- **배열.** 원소 64개의 앞뒤에서 결과가 같은지, `-0`과 NaN, 긴 배열을 도는 반복이 명령의 한도에 걸리는지.
+- **배열.** 노드마다 모든 타입을 번호의 목록으로 적은 단순한 모형과 무작위로 견준다. `-0`과 NaN, 길이의 한도, 할당 실패 뒤에 앞의 값이 남는지, 긴 배열을 도는 반복이 명령의 한도에 걸리는지.
 - **이름.** `Append Number`와 `Get Number Suffix`의 왕복, 빈 이름, 세 한도, 같은 입력에서 풀에 가지 않는지.
 - **할당.** 두 번째 실행부터 할당이 없는지를 노드마다 본다. 배열의 할당이 하나씩 실패할 때 앞의 값이 남는지.
 - **문서에서 끝까지.** 단계마다 문서 하나를 컴파일해 실행한다. 두 발의 FK와 IK 바꾸기, 손가락 반복, 거울 rig, 표정의 커브, 손에 붙는 무기를 만든다.

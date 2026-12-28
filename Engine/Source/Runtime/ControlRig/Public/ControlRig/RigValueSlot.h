@@ -48,6 +48,12 @@ public:
         return MutableArray().template Values<T>();
     }
 
+    // 배열의 원소 하나의 메모리다. 타입마다 나누지 않고 옮기는 노드가 쓴다. index는 길이보다 작아야
+    // 한다.
+    void* Item(uint32 index) const noexcept {
+        return MutableArray().At(index);
+    }
+
     const RigArray& AsArray() const noexcept {
         return MutableArray();
     }

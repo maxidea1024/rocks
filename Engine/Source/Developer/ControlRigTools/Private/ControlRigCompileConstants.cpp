@@ -145,7 +145,8 @@ Result<RigOperand> ControlRigCompilation::PinConstant(uint32 node, uint32 pin) n
             isFraction
                 ? Report(Code::InvalidPinValue, node, key.Value(),
                          "The node computes with Int because no connection is Float. Connect an "
-                         "input through To Float to use fractions")
+                         "input through To Float to use fractions, and connect the result to an "
+                         "Int pin through Round To Int or a similar node")
                 : ReportFormat(Code::InvalidPinValue, node, key.Value(),
                                "The value of the pin is not a valid {}", TypeName(type));
         return reported ? DefaultConstant(type) : Result<RigOperand>::Failure(reported.Error());

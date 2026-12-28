@@ -57,7 +57,8 @@ public:
     RigProgram& operator=(const RigProgram&) = delete;
 
     // tables를 검사하고 실행할 모양으로 바꾼다. 한 번만 부른다. tables는 이 호출 동안만 있으면
-    // 된다. 등록표의 노드는 복사하고 lease를 쥔다. 게임 스레드에서 부른다.
+    // 된다. 등록표의 노드는 복사하고 lease를 쥔다. 게임 스레드에서 부른다. names는
+    // 프로그램보다 오래 살아야 한다.
     //
     // 오류: 표가 규칙에 맞지 않음(7.3절) CorruptData, 등록되지 않은 노드 DependencyFailed, 버전이
     // 다른 노드 Unsupported, 할당 실패. 실패한 프로그램은 버린다.
@@ -95,6 +96,7 @@ public:
 private:
     friend class RigProgramLinker;
     friend class RigProgramRunner;
+    friend class RigNodeContext;
 
     struct alignas(MaxRigValueAlignment) Block {
         uint8 bytes[MaxRigValueAlignment];
@@ -174,6 +176,7 @@ private:
 
     struct State {
         uint32 size = 0;
+        RigStateUse use = RigStateUse::Continuous;
     };
 
     struct ArrayStart {
@@ -200,6 +203,8 @@ private:
     Array<Variable> variables_;
     Array<Event> events_;
     FrameArena settings_;
+    // 표의 이름이 든 풀이다. 노드가 이름의 글자를 읽고 새 이름을 만들 때 쓴다.
+    NamePool* names_ = nullptr;
     bool isLinked_ = false;
 };
 

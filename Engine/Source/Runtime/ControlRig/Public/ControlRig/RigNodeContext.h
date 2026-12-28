@@ -11,8 +11,14 @@
 #include <ControlRig/RigValueSlot.h>
 #include <ControlRig/RigValueView.h>
 #include <Core/Assert.h>
+#include <Core/Containers/Span.h>
+#include <Core/Result.h>
+#include <Core/Text/Name.h>
+#include <Core/Text/StringView.h>
 
 namespace rocks {
+
+class RigProgramRunner;
 
 // 노드의 함수가 받는 문맥이다(Docs/Design/ControlRig 7.2절). 값 노드는 이것으로 계층을 읽기만 한다.
 // 함수가 끝나면 쓰지 못한다.
@@ -30,6 +36,9 @@ class ROCKS_CONTROLRIG_API RigNodeContext {
 public:
     // 배열 하나의 길이의 상한이다.
     static constexpr uint32 MaxArrayCount = RigArray::MaxCount;
+
+    // 노드가 만드는 이름 하나의 길이(byte)의 상한이다.
+    static constexpr usize MaxNameBytes = 255;
 
     RigNodeContext(const RigNodeContext&) = delete;
     RigNodeContext& operator=(const RigNodeContext&) = delete;
@@ -66,6 +75,42 @@ public:
     // 배열의 내용을 옮긴다. 거짓이면 오류를 이미 알렸다.
     bool Copy(const RigArray& source, const RigValueSlot& target) noexcept;
 
+    // 많은 것을 다룬 만큼을 명령의 수에 더한다(7.6절). 옮긴 64바이트마다, 견주거나 훑은 원소마다
+    // 하나다. 거짓이면 이벤트의 한도를 넘은 것이다. 하던 일을 멈추고 돌아간다. 이벤트도 멈춘다.
+    //
+    // 배열을 다루는 노드가 부르지 않으면, 긴 배열을 반복 안에서 고치는 rig가 한도에 걸리지 않고
+    // 편집기를 멈춘다.
+    bool Spend(uint64 instructions) noexcept;
+
+    // 이 호출에서만 쓰는 메모리다. 내용은 정해지지 않는다. 노드의 함수가 끝나거나 다시 부를 때까지
+    // 쓴다. 인스턴스가 하나를 돌려쓰므로 전보다 클 때만 할당한다. 메모리가 모자라면 OutOfMemory를
+    // 알리고 비어 있다.
+    //
+    // 사용 예:
+    //   const Span<uint32> order = context.Scratch<uint32>(count);
+    //   if (order.Size() != count) { return; }
+    template <typename T>
+    Span<T> Scratch(usize count) noexcept {
+        static_assert(IsTriviallyCopyableV<T> && IsTriviallyDestructibleV<T> &&
+                          alignof(T) <= MaxRigValueAlignment,
+                      "Rig scratch memory is raw bytes");
+        void* const memory = ScratchBytes(count, sizeof(T));
+        return Span<T>(static_cast<T*>(memory), memory != nullptr ? count : 0);
+    }
+
+    // 이름의 글자다. 받은 것을 갖고 있는 동안 유효하다. 빈 이름의 글자는 비어 있다. 이름 풀의
+    // 잠금을 지나므로 매 프레임 많이 부르지 않는다. 오류: 다른 풀의 이름이면 StaleHandle.
+    Result<NameLease> NameText(Name name) noexcept;
+
+    // 글자로 이름을 만든다(10.7절). 비어 있으면 빈 이름이다. 실패하면 오류를 알리고 빈 이름이다:
+    // MaxNameBytes보다 길거나 새로 만들 수 있는 이름의 한도에 닿으면 LimitExceeded, UTF-8이
+    // 아니거나
+    // "_7"처럼 이름이 될 수 없는 글이면 InvalidValue.
+    //
+    // 이미 있는 이름은 한도에 세지 않는다. 이름은 지워지지 않으므로 프레임마다 다른 글을 만들지
+    // 않는다.
+    Name MakeName(StringView text) noexcept;
+
     // 노드가 일을 하지 못했음을 알린다. 실행은 이어진다. 한 번 부를 때 여러 번 알려도 된다.
     void Fail(RigNodeError error) noexcept;
 
@@ -80,7 +125,18 @@ public:
         return *static_cast<T*>(state_);
     }
 
-    // 상태를 방금 0으로 채웠는지다. 처음 실행했거나, 바로 앞 실행에서 이 노드를 건너뛰었다.
+    // stateUse가 Cache인 노드의 기억이다. 메모리를 얻지 못했으면 nullptr이고, 노드는 기억 없이
+    // 계산한다. IsFirstRun이 참이면 모든 바이트가 0이다.
+    template <typename T>
+    T* Cache() const noexcept {
+        static_assert(IsTriviallyCopyableV<T> && IsTriviallyDestructibleV<T>,
+                      "Rig node state is moved as bytes and never destroyed");
+        ROCKS_ASSERT(sizeof(T) == stateSize_);
+        return static_cast<T*>(state_);
+    }
+
+    // 상태를 방금 0으로 채웠는지다. 처음 실행했거나, Continuous인 상태를 갖고 바로 앞 실행에서 이
+    // 노드를 건너뛰었다.
     bool IsFirstRun() const noexcept {
         return isFirstRun_;
     }
@@ -94,6 +150,14 @@ protected:
 private:
     friend class RigProgramRunner;
 
+    // 넘치거나 할당하지 못하면 오류를 알리고 nullptr이다. count가 0이면 nullptr이다.
+    void* ScratchBytes(usize count, usize size) noexcept;
+
+    RigProgramRunner* runner_ = nullptr;
+    // 이벤트에 남은 명령의 수다.
+    uint64 remaining_ = 0;
+    // 명령의 한도를 넘어 이벤트를 멈춘다.
+    bool isOutOfInstructions_ = false;
     // 실행기가 노드를 부르기 전에 채운다. 한 번의 호출에서 난 오류의 bit이다.
     void* state_ = nullptr;
     double deltaSeconds_ = 0.0;

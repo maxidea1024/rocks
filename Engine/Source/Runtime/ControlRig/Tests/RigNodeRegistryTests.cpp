@@ -264,6 +264,38 @@ TEST(RigNodeRegistry_BuiltInNodesRegisterOnce) {
     CHECK(nodes.Nodes().Size() == count);
 }
 
+// 먼저 등록한 엔진 노드는 그대로 두고 나머지를 더한다. 대소문자만 다른 키는 다른 노드라 실패하고,
+// 그때 더하던 것은 모두 되돌린다.
+TEST(RigNodeRegistry_BuiltInNodesJoinTheEarlierOnes) {
+    SystemAllocator allocator;
+    const RegisteredRigNode* const add = EngineRigNodes().Find("Rig.Math.Add");
+    REQUIRE(add != nullptr);
+    RigNodeRegistry nodes(allocator);
+    CHECK(nodes.Register(add->type, ModuleLease()));
+    REQUIRE(RegisterBuiltInRigNodes(nodes));
+    CHECK(nodes.Nodes().Size() == EngineRigNodes().Nodes().Size());
+    CHECK(nodes.Nodes()[0].type.key == "Rig.Math.Add");
+
+    RigNodeRegistry clashing(allocator);
+    RigNodeType other = add->type;
+    other.key = "rig.math.divide";
+    CHECK(clashing.Register(other, ModuleLease()));
+    const auto registered = RegisterBuiltInRigNodes(clashing);
+    CHECK(!registered && registered.Error() == ErrorCode::AlreadyExists);
+    CHECK(clashing.Nodes().Size() == 1);
+}
+
+// 상태가 없는 노드에는 상태의 종류를 적을 수 없다.
+TEST(RigNodeRegistry_StateUseNeedsAState) {
+    SystemAllocator allocator;
+    RigNodeRegistry nodes(allocator);
+    RigNodeType type = AddNode();
+    type.stateUse = RigStateUse::Kept;
+    CHECK(nodes.Register(type, ModuleLease()).Error() == ErrorCode::InvalidArgument);
+    type.stateSize = 8;
+    CHECK(nodes.Register(type, ModuleLease()));
+}
+
 // 할당이 어디서 실패해도 엔진 노드가 일부만 남지 않고, 먼저 있던 노드는 그대로다.
 TEST(RigNodeRegistry_BuiltInRegistrationRollsBack) {
     SystemAllocator allocator;

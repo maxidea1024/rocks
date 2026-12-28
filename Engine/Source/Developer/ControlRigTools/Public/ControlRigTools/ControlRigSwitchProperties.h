@@ -1,7 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
-#include <ControlRigTools/ControlRigPinCountProperties.h>
+#include <ControlRig/RigPinCountProperties.h>
 #include <Core/Text/Name.h>
 #include <Meta/Annotations.h>
 
@@ -16,7 +16,7 @@ struct ControlRigSwitchProperties {
     // 열거형의 전체 이름이다. 예: "rocks::RigSpace"
     ROCKS_PROPERTY(Edit, Category = "Switch") Name enumType;
     ROCKS_PROPERTY(Edit, Category = "Switch", Min = 1, Max = 64)
-    int32 count = ControlRigPinCountProperties::DefaultCount;
+    int32 count = RigPinCountProperties::DefaultCount;
 };
 
 } // namespace rocks

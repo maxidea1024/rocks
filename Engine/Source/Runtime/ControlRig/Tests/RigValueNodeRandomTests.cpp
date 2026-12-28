@@ -71,12 +71,21 @@ bool IsClose(double found, double expected, double scale) noexcept {
     return math::Abs(found - expected) <= 1.0e-9 * math::Max(1.0, scale);
 }
 
+// 받은 값을 그대로 옮기는 노드다. NaN을 넣으면 NaN이 나온다. 계산하거나 요소에 쓰는 노드가 막는다.
+bool MovesValues(StringView key) noexcept {
+    return key.StartsWith("Rig.Array.");
+}
+
 } // namespace
 
-// 무엇을 넣어도 결과는 유한하다. 뒤의 노드와 본에 NaN이 번지지 않는다.
+// 무엇을 넣어도 계산한 결과는 유한하다. 뒤의 노드와 본에 NaN이 번지지 않는다.
 TEST(RigValueNodes_ResultsAreAlwaysFinite) {
     RandomStream random(20261228);
     for (const RegisteredRigNode& node : EngineRigNodes().Nodes()) {
+        if (MovesValues(node.type.key)) {
+            continue;
+        }
+
         const Type fixed[] = {Type::Float};
         const Span<const Type> types =
             node.type.anyTypes.IsEmpty() ? Span<const Type>(fixed) : node.type.anyTypes;
@@ -93,7 +102,7 @@ TEST(RigValueNodes_ResultsAreAlwaysFinite) {
                     const uint32 count = static_cast<uint32>(random.NextInt32InRange(0, 5));
                     CHECK(slot.Resize(count));
                     for (uint32 item = 0; item < count; ++item) {
-                        Randomize(probe, slot, random, const_cast<void*>(slot.AsArray().At(item)));
+                        Randomize(probe, slot, random, slot.Item(item));
                     }
                 }
 

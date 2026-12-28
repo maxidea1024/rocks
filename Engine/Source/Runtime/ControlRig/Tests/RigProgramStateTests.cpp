@@ -1,14 +1,16 @@
 #include "RigTestProgram.h"
 
+#include <TestSupport/NFailAllocator.h>
+
 using namespace rocks;
 using namespace rocks::rig_test;
 
 namespace {
 
 // Test.Count를 부르고 결과를 적는다.
-void AppendCount(RigProgramScene& scene) noexcept {
+void AppendCount(RigProgramScene& scene, StringView key = "Test.Count") noexcept {
     const RigOperand count = scene.tables.Work(RigValueType::Float);
-    (void)scene.tables.Call("Test.Count", count, scene.tables.Work(RigValueType::Bool));
+    (void)scene.tables.Call(key, count, scene.tables.Work(RigValueType::Bool));
     scene.Append(count);
 }
 
@@ -178,4 +180,89 @@ TEST(RigProgramState_LimitsStates) {
         CHECK(result.isComplete && result.failureCount == 2 &&
               result.firstFailure.error == RigNodeError::LimitExceeded);
     }
+}
+
+// Kept와 Cache는 노드를 건너뛰어도 이어지고, ResetState가 처음으로 돌린다.
+TEST(RigProgramState_KeptAndCachedStatesSurviveSkippedRuns) {
+    const StringView keys[] = {"Test.KeptCount", "Test.CacheCount"};
+    for (const StringView key : keys) {
+        RigProgramScene scene;
+        RigTestTables& t = scene.tables;
+        const RigOperand count = t.Variable(scene.Text("count"), t.Constant(RigValueType::Int, 2));
+        t.Event(RigEvent::Forward);
+        const uint32 loop = t.BeginLoop(count);
+        AppendCount(scene, key);
+        t.EndLoop(loop);
+        (void)t.Emit(RigOpcode::End);
+        scene.Start();
+        (void)scene.Run();
+        (void)scene.Run();
+        CHECK(scene.TakeLog(1, 1, 2, 2));
+        scene.Variable("count").Get<int32>() = 1;
+        (void)scene.Run();
+        scene.Variable("count").Get<int32>() = 0;
+        (void)scene.Run();
+        scene.Variable("count").Get<int32>() = 3;
+        (void)scene.Run();
+        CHECK(scene.TakeLog(3, 4, 3, 1));
+        scene.runner.ResetState();
+        (void)scene.Run();
+        CHECK(scene.TakeLog(1, 1, 1));
+        (void)scene.Run();
+        CHECK(scene.TakeLog(2, 2, 2));
+    }
+}
+
+// 기억은 얻지 못해도 오류가 아니다. 상태는 오류다.
+TEST(RigProgramState_CachesWorkWithoutMemory) {
+    const StringView keys[] = {"Test.KeptCount", "Test.CacheCount"};
+    for (const StringView key : keys) {
+        const bool isCache = key == "Test.CacheCount";
+        RigProgramScene scene;
+        RigTestTables& t = scene.tables;
+        test::NFailAllocator failing(scene.allocator);
+        const RigOperand count = t.Variable(scene.Text("count"), t.Constant(RigValueType::Int, 1));
+        t.Event(RigEvent::Forward);
+        const uint32 loop = t.BeginLoop(count);
+        AppendCount(scene, key);
+        t.EndLoop(loop);
+        (void)t.Emit(RigOpcode::End);
+        REQUIRE(scene.program.Link(t.View(), scene.nodes, scene.names));
+        RigProgramRunner runner(failing);
+        failing.DisableFailure();
+        REQUIRE(runner.Create(scene.program, scene.hierarchy));
+        const RigValueSlot log = runner.Variable(scene.log.Index());
+        CHECK(log.Resize(64));
+        log.Clear();
+        const uint32 event = scene.program.FindEvent(RigEvent::Forward);
+        CHECK(runner.Execute(event, RigExecuteInput()).failureCount == 0);
+        const auto written = [&log](uint32 index) noexcept { return log.Values<double>()[index]; };
+        runner.Variable(scene.program.FindVariable(scene.Text("count"))).Get<int32>() = 40;
+        log.Clear();
+        failing.FailFromAttempt(1);
+        const RigExecuteResult result = runner.Execute(event, RigExecuteInput());
+        failing.DisableFailure();
+        CHECK(result.isComplete && (result.failureCount == 0) == isCache);
+        REQUIRE(log.AsArray().Count() == 40);
+        CHECK(written(0) == 2.0 && written(39) == (isCache ? -1.0 : 0.0));
+        log.Clear();
+        CHECK(runner.Execute(event, RigExecuteInput()).failureCount == 0);
+        CHECK(written(0) == 3.0 && written(39) == 1.0);
+    }
+}
+
+// 상태의 수가 한도를 넘은 차례에서 기억은 없는 것과 같다.
+TEST(RigProgramState_CachesPastTheLimitAreEmpty) {
+    RigProgramScene scene;
+    RigTestTables& t = scene.tables;
+    const RigOperand last = t.Variable(scene.Text("last"), t.Number(0.0));
+    t.Event(RigEvent::Forward);
+    const uint32 loop =
+        t.BeginLoop(t.Constant(RigValueType::Int, RigProgramRunner::MaxStatesPerNode + 1));
+    (void)t.Call("Test.CacheCount", last, t.Work(RigValueType::Bool));
+    t.EndLoop(loop);
+    (void)t.Emit(RigOpcode::End);
+    scene.Start();
+    CHECK(scene.Run().failureCount == 0);
+    CHECK(scene.Variable("last").Get<double>() == -1.0);
 }

@@ -63,9 +63,7 @@ inline void GiveInputs(RigNodeProbe& probe, const Numbers& given) noexcept {
         const uint32 count = static_cast<uint32>(given.values[next++]);
         CHECK(slot.Resize(count));
         for (uint32 item = 0; item < count; ++item) {
-            // 배열은 원소의 타입을 알아야 쓸 자리를 준다. 시험은 타입을 모른 채 채운다.
-            next += probe.WriteValue(slot.Type(), given.values + next,
-                                     const_cast<void*>(slot.AsArray().At(item)));
+            next += probe.WriteValue(slot.Type(), given.values + next, slot.Item(item));
         }
     }
 
@@ -141,5 +139,9 @@ Span<const NodeCase> ValueNodeCases() noexcept;
 // Not Equal은 표의 결과를 뒤집어 시험한다.
 Span<const NodeCase> EqualNodeCases() noexcept;
 Span<const NodeCase> SpatialNodeCases() noexcept;
+// 모든 타입을 모형과 견주는 배열 노드다.
+Span<const StringView> ArrayModelNodes() noexcept;
+// 글로 적은 표가 있는 이름 노드인지다.
+bool HasNameNodeCase(StringView key) noexcept;
 
 } // namespace rocks::rig_test

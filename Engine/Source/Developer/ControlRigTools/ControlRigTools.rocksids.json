@@ -31,13 +31,6 @@
     },
     {
       "kind": "field",
-      "name": "rocks::ControlRigPinCountProperties::count",
-      "id": "724bae7867044fc9a67fccdfba2accfe",
-      "aliases": [],
-      "retired": false
-    },
-    {
-      "kind": "field",
       "name": "rocks::ControlRigSwitchProperties::count",
       "id": "c6688638ec4d4594be285e303f380977",
       "aliases": [],
@@ -89,13 +82,6 @@
       "kind": "type",
       "name": "rocks::ControlRigEventProperties",
       "id": "0a021e5ae5f04e68a3ae00b93d6064da",
-      "aliases": [],
-      "retired": false
-    },
-    {
-      "kind": "type",
-      "name": "rocks::ControlRigPinCountProperties",
-      "id": "52cbdce5665c4d5993afe7398ad3e268",
       "aliases": [],
       "retired": false
     },

@@ -103,15 +103,18 @@ double LengthOfVector(const Vec3d& value) noexcept {
     return LengthOf(ReadNumbers(Type::Vec3, &value));
 }
 
-// 길이를 범위 안으로 한다. 0벡터를 밀어낼 때는 outward로 민다.
-Vec3d ClampDistance(const Vec3d& value, const DistanceRange& range, const Vec3d& outward) noexcept {
-    const double length = LengthOfVector(value);
+// center까지의 거리를 범위 안으로 한 자리다. center에 놓인 점은 outward로 민다. 이미 범위 안이면
+// 반올림도 없이 그대로다.
+Vec3d ClampDistance(const Vec3d& point, const Vec3d& center, const DistanceRange& range,
+                    const Vec3d& outward) noexcept {
+    const Vec3d offset = point - center;
+    const double length = LengthOfVector(offset);
     const double clamped = range.Clamp(length);
-    if (length <= NearlyZeroLength) {
-        return clamped <= length ? value : outward * clamped;
+    if (clamped == length) {
+        return point;
     }
 
-    return value * (clamped / length);
+    return center + (length <= NearlyZeroLength ? outward * clamped : offset * (clamped / length));
 }
 
 Vec3d ClampInShape(const Vec3d& point, RigClampShape shape, uint32 axisIndex, double minimum,
@@ -124,18 +127,20 @@ Vec3d ClampInShape(const Vec3d& point, RigClampShape shape, uint32 axisIndex, do
     // 거리는 음수일 수 없다. 최대만 음수면 최대가 없는 것이 된다.
     const DistanceRange distances{math::Max(minimum, 0.0), maximum};
     switch (shape) {
-    case RigClampShape::Plane:
-        return point - onAxis + axis * DistanceRange{minimum, maximum}.Clamp(along);
+    case RigClampShape::Plane: {
+        const double clamped = DistanceRange{minimum, maximum}.Clamp(along);
+        return clamped == along ? point : point - onAxis + axis * clamped;
+    }
     case RigClampShape::Cylinder:
-        return onAxis + ClampDistance(point - onAxis, distances, side);
+        return ClampDistance(point, onAxis, distances, side);
     case RigClampShape::Sphere:
-        return ClampDistance(point, distances, axis);
+        return ClampDistance(point, Vec3d::Zero(), distances, axis);
     case RigClampShape::Capsule: {
         // 가운데 선분에서 가장 가까운 점까지의 거리가 반지름보다 짧으면 밀어낸다.
         const double radius = distances.minimum;
         const double half = math::Max(maximum * 0.5 - radius, 0.0);
         const Vec3d center = axis * math::Clamp(along, -half, half);
-        return center + ClampDistance(point - center, DistanceRange{radius, 0.0}, side);
+        return ClampDistance(point, center, DistanceRange{radius, 0.0}, side);
     }
     }
 
@@ -147,7 +152,11 @@ void EvaluateClampSpatially(RigNodeContext& context, const void*, Inputs inputs,
     const bool isTransform = inputs[0].Type() == Type::Transform;
     const Vec3d point =
         isTransform ? inputs[0].Get<Transform3d>().translation : inputs[0].Get<Vec3d>();
-    const auto& space = inputs[5].Get<Transform3d>();
+    Transform3d space;
+    if (!ReadTransform(context, inputs[5].Get<Transform3d>(), space)) {
+        return;
+    }
+
     const double minimum = inputs[3].Get<double>();
     const double maximum = inputs[4].Get<double>();
     const Vec3d local = InverseTransformPoint(space, point);
@@ -215,9 +224,11 @@ void EvaluateRayRay(RigNodeContext& context, const void*, Inputs inputs, Outputs
     const double cosine = Dot(directionA, directionB);
     const double fromA = Dot(directionA, offset);
     const double fromB = Dot(directionB, offset);
-    const double sineSquared = 1.0 - cosine * cosine;
+    // 1에서 코사인의 제곱을 빼면 작은 각이 반올림에 묻힌다.
+    const Vec3d across = Cross(directionA, directionB);
+    const double sineSquared = Dot(across, across);
     // 나란하면 A의 시작점에서 본다.
-    double alongA = sineSquared > NearlyZeroNumber
+    double alongA = sineSquared > NearlyZeroNumber * NearlyZeroNumber
                         ? math::Max((cosine * fromB - fromA) / sineSquared, 0.0)
                         : 0.0;
     double alongB = cosine * alongA + fromB;
@@ -264,7 +275,7 @@ Vec3d LargerOf(const Vec3d& a, const Vec3d& b) noexcept {
 
 void EvaluateBounds(RigNodeContext& context, const void*, Inputs inputs, Outputs outputs) noexcept {
     const Span<const Vec3d> points = inputs[0].Values<Vec3d>();
-    if (points.IsEmpty()) {
+    if (points.IsEmpty() || !context.Spend(points.Size())) {
         return;
     }
 
@@ -286,7 +297,11 @@ void EvaluateMoveBounds(RigNodeContext& context, const void*, Inputs inputs,
                         Outputs outputs) noexcept {
     const Vec3d minimum = SmallerOf(inputs[0].Get<Vec3d>(), inputs[1].Get<Vec3d>());
     const Vec3d maximum = LargerOf(inputs[0].Get<Vec3d>(), inputs[1].Get<Vec3d>());
-    const auto& transform = inputs[2].Get<Transform3d>();
+    Transform3d transform;
+    if (!ReadTransform(context, inputs[2].Get<Transform3d>(), transform)) {
+        return;
+    }
+
     const Vec3d center = transform.TransformPoint(minimum * 0.5 + maximum * 0.5);
     const Vec3d half = maximum * 0.5 - minimum * 0.5;
     // 상자의 세 모서리를 돌려 축마다 더한다.
@@ -321,7 +336,7 @@ constexpr RigNodeType Nodes[] = {
     PureAnyNode("Rig.Math.ClampSpatially", "Clamp Spatially", Category, ClampPins, ClampTypes,
                 &EvaluateClampSpatially, "Collide Limit Plane Cylinder Sphere Capsule",
                 "Keeps a position between the minimum and maximum distance of a shape. A maximum "
-                "that is not above the minimum means no limit. A capsule keeps the position "
+                "that is not above the minimum means no upper limit. A capsule keeps the position "
                 "outside; Minimum is its radius and Maximum is its length."),
     PureNode("Rig.Math.IntersectRayPlane", "Intersect Ray Plane", Category, RayPlanePins,
              &EvaluateRayPlane, "Hit Line Plane Intersection",

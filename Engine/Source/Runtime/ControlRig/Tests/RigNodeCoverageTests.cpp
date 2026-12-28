@@ -32,7 +32,13 @@ TEST(RigNodeCoverage_EveryNodeAndTypeHasACase) {
             }
         }
 
-        return false;
+        for (const StringView model : ArrayModelNodes()) {
+            if (model == key) {
+                return true;
+            }
+        }
+
+        return HasNameNodeCase(key);
     };
 
     for (const RegisteredRigNode& node : EngineRigNodes().Nodes()) {

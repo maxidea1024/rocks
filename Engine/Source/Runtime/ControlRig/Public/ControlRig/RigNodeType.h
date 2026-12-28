@@ -3,6 +3,7 @@
 #include <Base/TypeTraits.h>
 #include <Base/Types.h>
 #include <ControlRig/RigNodePin.h>
+#include <ControlRig/RigStateUse.h>
 #include <ControlRig/RigValueSlot.h>
 #include <ControlRig/RigValueType.h>
 #include <ControlRig/RigValueView.h>
@@ -104,6 +105,8 @@ struct RigNodeType {
     // 프레임을 넘는 상태의 크기다(RigNodeContext::State). 0으로 채워 만들고 소멸자를 부르지 않는다.
     uint32 stateSize = 0;
     uint32 stateAlign = 1;
+    // 상태를 어디에 쓰는지다. 상태가 없으면 기본값이어야 한다.
+    RigStateUse stateUse = RigStateUse::Continuous;
     // Pure에만 있고, 꼭 있어야 한다.
     RigEvaluateFn evaluate = nullptr;
     // Execution에만 있고, 꼭 있어야 한다.

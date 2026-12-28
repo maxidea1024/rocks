@@ -184,8 +184,11 @@ bool IsNodeTypeValid(const RigNodeType& type) noexcept {
            (hasProperties || (type.describePins == nullptr && type.readSettings == nullptr)) &&
            hasSettings == (type.readSettings != nullptr) &&
            IsNodeDataValid(type.settingsSize, type.settingsAlign) &&
-           IsNodeDataValid(type.stateSize, type.stateAlign) && AreAnyTypesValid(type.anyTypes) &&
-           isPure == (type.evaluate != nullptr) && !isPure == (type.execute != nullptr);
+           IsNodeDataValid(type.stateSize, type.stateAlign) &&
+           type.stateUse <= RigStateUse::Cache &&
+           (type.stateSize != 0 || type.stateUse == RigStateUse::Continuous) &&
+           AreAnyTypesValid(type.anyTypes) && isPure == (type.evaluate != nullptr) &&
+           !isPure == (type.execute != nullptr);
 }
 
 } // namespace
@@ -303,6 +306,7 @@ Result<void> RegisterBuiltInRigNodes(RigNodeRegistry& registry) noexcept {
         rig_nodes::ArithmeticNodes(), rig_nodes::RangeNodes(),     rig_nodes::TrigonometryNodes(),
         rig_nodes::VectorNodes(),     rig_nodes::LogicNodes(),     rig_nodes::MakeNodes(),
         rig_nodes::RotationNodes(),   rig_nodes::TransformNodes(), rig_nodes::GeometryNodes(),
+        rig_nodes::ArrayNodes(),      rig_nodes::ArrayEditNodes(), rig_nodes::NameNodes(),
     };
 
     const usize first = registry.nodes_.Size();

@@ -32,6 +32,27 @@ constexpr NodeCase Cases[] = {
     {"Rig.Math.CombineRotations", Type::Float, {Z90, X90}, {0.5, -0.5, 0.5, 0.5}},
     {"Rig.Math.CombineRotations", Type::Float, {0, 0, 0, 0, Z90}, {NO_TURN}, Invalid},
     {"Rig.Math.CombineRotations", Type::Float, {Inf, 0, 0, 1, Z90}, {NO_TURN}, NotFinite},
+    // 성분 하나만 이은 사원수처럼 길이가 1이 아니어도 방향만 본다.
+    {"Rig.Math.RotateVector", Type::Float, {0, 1, 0, 0.5, 0, 0, 1}, {0, 0.6, 0.8}},
+    {"Rig.Math.UnrotateVector", Type::Float, {0, 0.6, 0.8, 0.5, 0, 0, 1}, {0, 1, 0}},
+    {"Rig.Math.GetAxis", Type::Quaternion, {0, 0, 1, 1}, {0, 1, 0}},
+    {"Rig.Math.MakeRelative", Type::Vec3, {10, 2, 0, 0, 0, 2, 2, 10, 0, 0, 2, 2, 2}, {1, 0, 0}},
+    {"Rig.Math.MakeRelative",
+     Type::Transform,
+     {Z90, 10, 2, 0, 2, 2, 2, 0, 0, 2, 2, 10, 0, 0, 2, 2, 2},
+     {NO_TURN, 1, 0, 0, ONE}},
+    // 길이가 0이면 방향이 없다.
+    {"Rig.Math.RotateVector", Type::Float, {1, 2, 3, 0, 0, 0, 0}, {0, 0, 0}, Invalid},
+    {"Rig.Math.TransformPoint",
+     Type::Float,
+     {1, 2, 3, 0, 0, 0, 0, 0, 0, 0, ONE},
+     {0, 0, 0},
+     Invalid},
+    {"Rig.Math.CombineTransforms", Type::Float, {0, 0, 0, 0, 1, 2, 3, ONE}, {IDENTITY}, Invalid},
+    {"Rig.Math.Lerp", Type::Transform, {0, 0, 0, 0, 1, 2, 3, ONE}, {IDENTITY}, Invalid},
+    {"Rig.Math.RotationToAxisAngle", Type::Float, {NotNumber, 0, 0, 1}, {1, 0, 0, 0}, NotFinite},
+    {"Rig.Math.RotationToEuler", Type::Float, {Inf, 0, 0, 1}, {0, 0, 0}, NotFinite},
+    {"Rig.Math.ScaleRotation", Type::Float, {NotNumber, 0, 0, 1, 1}, {NO_TURN}, NotFinite},
 
     {"Rig.Math.AxisAngleToRotation", Type::Float, {}, {NO_TURN}},
     {"Rig.Math.AxisAngleToRotation", Type::Float, {0, 0, 5, Pi / 2}, {Z90}},
@@ -64,8 +85,9 @@ constexpr NodeCase Cases[] = {
 
     {"Rig.Math.RotationBetween", Type::Float, {2, 0, 0, 0, 3, 0}, {Z90}},
     {"Rig.Math.RotationBetween", Type::Float, {0, 1, 0, 0, 5, 0}, {NO_TURN}},
-    // 반대 방향이면 정해진 축으로 반 바퀴다.
-    {"Rig.Math.RotationBetween", Type::Float, {1, 0, 0, -1, 0, 0}, {Z180}},
+    // 반대 방향이면 정해진 축으로 반 바퀴다. 축은 UE와 같다.
+    {"Rig.Math.RotationBetween", Type::Float, {1, 0, 0, -1, 0, 0}, {0, -1, 0, 0}},
+    {"Rig.Math.RotationBetween", Type::Float, {0, 1, 0, 0, -1, 0}, {-1, 0, 0, 0}},
     {"Rig.Math.RotationBetween", Type::Float, {0, 0, 0, 0, 1, 0}, {NO_TURN}, Invalid},
     {"Rig.Math.RotationBetween", Type::Float, {0, 1, 0, 0, 0, 0}, {NO_TURN}, Invalid},
     {"Rig.Math.LookRotation", Type::Float, {0, 4, 0}, {Z90}},
@@ -125,6 +147,15 @@ constexpr NodeCase Cases[] = {
      Type::Transform,
      {NO_TURN, 4, 6, 8, 2, 0, 4},
      {NO_TURN, -2, 0, -2, 0.5, 0, 0.25}},
+    {"Rig.Math.Inverse",
+     Type::Transform,
+     {Z90, 10, 0, 0, 0, 0, 0},
+     {0, 0, -Half, Half, 0, 0, 0, 0, 0, 0}},
+    // 음수인 크기와 0인 크기가 섞여도 부모를 무시하지 않는다.
+    {"Rig.Math.MakeRelative",
+     Type::Transform,
+     {NO_TURN, 5, 6, 7, -1, 1, 1, NO_TURN, 1, 2, 3, 0, 1, 1},
+     {NO_TURN, 0, 4, 4, 0, 1, 1}},
     {"Rig.Math.MakeRelative", Type::Vec3, {10, 2, 0, Z90, 10, 0, 0, 2, 2, 2}, {1, 0, 0}},
     {"Rig.Math.MakeRelative", Type::Quaternion, {0.5, 0.5, 0.5, 0.5, Z90, 9, 9, 9, ONE}, {X90}},
     {"Rig.Math.MakeRelative",
@@ -181,6 +212,25 @@ constexpr NodeCase Cases[] = {
      {0},
      Invalid},
 
+    // 음수인 번호와 뒤의 번호도 Root가 부모다.
+    {"Rig.Math.AccumulateTransforms",
+     Type::Float,
+     {2, NO_TURN, 1, 0, 0, ONE, NO_TURN, 2, 0, 0, ONE, 2, -5, 5, NO_TURN, 10, 0, 0, ONE},
+     {2, NO_TURN, 11, 0, 0, ONE, NO_TURN, 12, 0, 0, ONE},
+     Invalid},
+    // 쓸 수 없는 항목은 부모와 같은 자리이고 뒤의 항목은 이어진다.
+    {"Rig.Math.AccumulateTransforms",
+     Type::Float,
+     {2, NotNumber, 0, 0, 1, 5, 0, 0, ONE, NO_TURN, 1, 0, 0, ONE, 0, NO_TURN, 10, 0, 0, ONE},
+     {2, NO_TURN, 10, 0, 0, ONE, NO_TURN, 11, 0, 0, ONE},
+     NotFinite},
+    // Root를 쓸 수 없으면 결과가 없다.
+    {"Rig.Math.AccumulateTransforms",
+     Type::Float,
+     {1, NO_TURN, 1, 0, 0, ONE, 0, NO_TURN, Inf, 0, 0, ONE},
+     {0},
+     NotFinite},
+
     // 평면: 안과 밖, 최대가 없을 때다.
     {"Rig.Math.ClampSpatially", Type::Vec3, {-5, 1, 2}, {0, 1, 2}},
     {"Rig.Math.ClampSpatially", Type::Vec3, {500, 1, 2}, {100, 1, 2}},
@@ -210,6 +260,7 @@ constexpr NodeCase Cases[] = {
 
     {"Rig.Math.IntersectRayPlane", Type::Float, {1, 2, 3, 0, 0, -2, 0, 0, 1}, {1, 2, 1, 2, 1}},
     {"Rig.Math.IntersectRayPlane", Type::Float, {1, 2, 3, 0, 0, 1}, {0, 0, 0, 0, 0}},
+    {"Rig.Math.IntersectRayPlane", Type::Float, {1, 2, 0, 0, 0, 1}, {1, 2, 0, 0, 1}},
     {"Rig.Math.IntersectRayPlane", Type::Float, {1, 2, 3, 1, 0, 0}, {0, 0, 0, 0, 0}},
     {"Rig.Math.IntersectRayPlane", Type::Float, {1, 2, 3, 0, 0, 0}, {0, 0, 0, 0, 0}, Invalid},
     {"Rig.Math.IntersectRayPlane",
@@ -231,6 +282,10 @@ constexpr NodeCase Cases[] = {
      Type::Float,
      {3, 0, 0, 1, 0, 0, 1, 2, 0, 1, 0, 0},
      {3, 0, 0, 3, 2, 0, 2}},
+    {"Rig.Math.ClosestPointsOnRays",
+     Type::Float,
+     {3, 0, 0, 1, 0, 0, 5, 2, 0, 1, 0, 0},
+     {5, 0, 0, 5, 2, 0, 2}},
     {"Rig.Math.ClosestPointsOnRays",
      Type::Float,
      {0, 0, 0, 0, 0, 0, 1, 2, 0, 1, 0, 0},

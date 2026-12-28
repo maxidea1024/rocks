@@ -18,7 +18,7 @@ RigProgramRunner::RigProgramRunner(Allocator& allocator) noexcept
     : allocator_(allocator), values_(allocator), arrays_(allocator), inputs_(allocator),
       outputs_(allocator), conditions_(allocator), copies_(allocator), loops_(allocator),
       slices_(allocator), states_(allocator), eventRuns_(allocator), failures_(allocator),
-      recordedErrors_(allocator) {
+      recordedErrors_(allocator), scratch_(allocator) {
 }
 
 void RigProgramRunner::Clear() noexcept {
@@ -36,9 +36,12 @@ void RigProgramRunner::Clear() noexcept {
     recordedErrors_.Clear();
     arrays_.Clear();
     values_.Clear();
+    nameBudget_ = nullptr;
+    newNameCount_ = 0;
 }
 
-Result<void> RigProgramRunner::Create(const RigProgram& program, RigHierarchy& hierarchy) noexcept {
+Result<void> RigProgramRunner::Create(const RigProgram& program, RigHierarchy& hierarchy,
+                                      RigNameBudget& nameBudget) noexcept {
     ROCKS_ASSERT(program.IsLinked());
     Clear();
     if (auto built = Build(program); !built) {
@@ -48,6 +51,7 @@ Result<void> RigProgramRunner::Create(const RigProgram& program, RigHierarchy& h
 
     program_ = &program;
     hierarchy_ = &hierarchy;
+    nameBudget_ = &nameBudget;
     return Result<void>::Success();
 }
 
@@ -195,6 +199,7 @@ Result<void> RigProgramRunner::BuildStates(const RigProgram& program) noexcept {
 
     for (const RigProgram::State& source : program.states_) {
         NodeState state(allocator_);
+        state.use = source.use;
         state.blockCount = static_cast<uint32>((source.size + sizeof(Block) - 1) / sizeof(Block));
         if (auto resized = state.memory.TryResize(state.blockCount); !resized) {
             return resized;
@@ -256,9 +261,16 @@ Result<void> RigProgramRunner::ResetVariables() noexcept {
 }
 
 void RigProgramRunner::ResetState() noexcept {
-    // 회차를 하나 건너뛰면 모든 상태가 이어지지 않은 것이 된다.
+    // 회차를 하나 건너뛰면 Continuous인 상태는 모두 이어지지 않은 것이 된다.
     for (uint64& run : eventRuns_) {
         ++run;
+    }
+
+    // 나머지는 실행한 적이 없는 것으로 한다. 겹친 반복의 번호도 새로 매기므로 기억도 버린다.
+    for (NodeState& state : states_) {
+        for (uint64& run : state.lastRuns) {
+            run = state.use == RigStateUse::Continuous ? run : 0;
+        }
     }
 
     for (SliceMap& slices : slices_) {
