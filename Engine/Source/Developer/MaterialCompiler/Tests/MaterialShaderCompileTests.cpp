@@ -487,6 +487,9 @@ struct CorpusMaterial {
     String supplied;
     // 정점 엔트리도 컴파일하는가(손 모음·정점 판 노드).
     bool vertex = false;
+    // 런타임 가상 텍스처를 읽는 원문인가. 쿠킹은 pixelStorage가 없는 형식에 이런 원문을 만들지
+    // 않는다(MakeMaterialTranslationTarget).
+    bool virtualTextures = false;
 };
 
 // 모음에 더한 결과다.
@@ -602,6 +605,7 @@ struct Corpus {
 
         CorpusMaterial& item = *material.Value();
         item.vertex = vertex;
+        item.virtualTextures = target.runtimeVirtualTextures;
         if (!WriteMaterialSource(env.allocator, out.module, traits, TestAssetId, MainGraphId,
                                  item.source)
                  .IsOk() ||
@@ -1761,6 +1765,11 @@ TEST(MaterialShaders_CompileCorpus) {
         REQUIRE(formatBegins.TryPushBack(jobs.Size()));
         for (usize index = 0; index < corpus.materials.Size(); ++index) {
             const CorpusMaterial& material = *corpus.materials[index];
+            if (material.virtualTextures &&
+                (snapshot->definition.features & shader::ShaderFeaturePixelStorage) == 0) {
+                continue;
+            }
+
             for (SupplyPermutation permutation : {SupplyPermutation::None, SupplyPermutation::All,
                                                   SupplyPermutation::AllWithoutNoiseTextures,
                                                   SupplyPermutation::AllWithDerivatives}) {
