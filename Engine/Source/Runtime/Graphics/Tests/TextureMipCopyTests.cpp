@@ -3,7 +3,7 @@
 #include <TestSupport/Test.h>
 
 // mip 구간 복사 규칙(CheckTextureMipCopy)과 초기 픽셀 없는 텍스처 판정(TextureStartsEmpty)
-// 시험이다(Docs/Design/TextureStreaming.ko.md 5.6절).
+// 시험이다(Docs/Design/TextureStreaming 5.6절).
 using namespace rocks;
 namespace texture_mip_copy_tests_file {
 

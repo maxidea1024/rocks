@@ -1,7 +1,7 @@
 using Rocks.Build;
 using Rocks.Build.Rules;
 
-// Texture streaming (Docs/Design/TextureStreaming.ko.md). ResidencyPlanner decides how many mips every streaming texture should keep on the
+// Texture streaming (Docs/Design/TextureStreaming). ResidencyPlanner decides how many mips every streaming texture should keep on the
 // device (section 4, stage TS1): needed mips from use records and viewpoints, the pool budget and the list of mip transfers. It knows no device,
 // World or asset object, so it runs on any host with plain values. MakeStreamingTextureDesc turns a cooked Texture asset into those values.
 // MipTransferQueue (section 5, stage TS2) carries one plan request out: it reads the new mips into staging and swaps the device texture behind

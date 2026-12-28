@@ -84,7 +84,7 @@ MeshRenderStream { uint32 vertexFormat;  // GraphicsTypes VertexFormat 번호, 0
 - 정점 색은 8비트 sRGB로 부호화한다(UE와 같다 — StaticMeshBuilder.cpp:1704-1708). 형식은 쿠킹 프로필에 따라 D3D·Vulkan은 `Bgra8Unorm`, OpenGL ES는 `UByte4Unorm`이다(VertexFormat.h:43 주석, RenderBase 10.4절).
 - UV 두 채널을 한 정점 속성에 묶는 이유: UV 8채널 + 영향 8개 + tangent·색·위치를 각자 속성으로 두면 정점 속성 상한 16(RenderBase 10절)을 채워 인스턴스 stream을 둘 자리가 없다. UE도 UV를 쌍으로 묶는다.
 - index 폭은 정점 수가 `MeshIndex16MaxVertices`(= 65535) 이하면 16비트다(0xFFFF는 OpenGL ES 고정 primitive restart index라 쓰지 않는다 — 5.5.2절 1).
-- LOD 하나가 mip 하나처럼 스트리밍 단위다(StreamableRenderAsset 기반). [텍스처 스트리밍](../TextureStreaming.ko.md) 4.9절대로 LOD의 정점 stream·index를 bulk 하나(`data`)로 잇고 stream 시작은 16 byte 정렬(사이는 0), 패키지 bulk 정렬은 4 KiB 하한이다(텍스처 덩어리와 같은 RenderBase 6.5절 계약). 상주 LOD 수는 런타임 TS5가 `numStreamedLods`로 정한다.
+- LOD 하나가 mip 하나처럼 스트리밍 단위다(StreamableRenderAsset 기반). [텍스처 스트리밍](../TextureStreaming/04-ResidencyPlan.ko.md) 4.9절대로 LOD의 정점 stream·index를 bulk 하나(`data`)로 잇고 stream 시작은 16 byte 정렬(사이는 0), 패키지 bulk 정렬은 4 KiB 하한이다(텍스처 덩어리와 같은 RenderBase 6.5절 계약). 상주 LOD 수는 런타임 TS5가 `numStreamedLods`로 정한다.
 - 렌더러에 넘기는 정점 입력 타입(stream 묶음의 이름·셰이더 입력 대응)은 RenderBase 10절 몫이다(요구 MR1).
 
 ### 5.4 구현에서 정한 점(MA2a)

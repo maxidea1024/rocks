@@ -69,7 +69,7 @@
   - 12.2절: 라이브러리 항목에 런타임 확인 기능 비트(RenderBase 9.2절이 대조), 형식 사실에 기능 등급 자리(머티리얼 시스템 MSR9).
 - 개정 18(2026-11-18): 12.1절 진척 두 항목(런타임 확인 기능 `vertexViewportLayerOutput`, `CommonLimits` 제거)을 SH2 전에 구현했다.
 - 개정 19(2026-11-18): [렌더 기반](../RenderBase/README.ko.md) SX2 반영. 7.2절 2항에 결정 R7 확정(루트 상수 배치는 선언 명시, 128 byte·16 byte 배수, 크기 기준 자동 배치는 버림)과 파이프라인 layout의 크기 선언(Graphics `drawConstantBytes`·`SetDrawConstants`)을 적었다. Graphics 고정 구조체 `DrawConstants`를 없앴으므로 7.2절 5항·6항과 13절의 해당 문구를 고쳤다(13절은 그리기별 상수도 파라미터 구조체 종류 표시로 선언).
-- 개정 20(2026-11-19): 5.2절에 텍스처 스트리밍 결정 T6(명시 LOD·`Load` helper와 진단)의 셰이더 요구를 더했다([텍스처 스트리밍](../TextureStreaming.ko.md) 개정 4).
+- 개정 20(2026-11-19): 5.2절에 텍스처 스트리밍 결정 T6(명시 LOD·`Load` helper와 진단)의 셰이더 요구를 더했다([텍스처 스트리밍](../TextureStreaming/README.ko.md) 개정 4).
 - 개정 21(2026-11-20): SH0 남은 측정 S10·S13·S14(Windows) 결과를 5.4절에 적고 규칙에 반영했다. 남은 측정을 5.4절 끝과 16절 SH0 행에 정리했다.
   - S10 → 8절 2항: `d3dcompiler_47.dll`은 SDK REDIST 목록에 있어 고치지 않은 파일을 데스크톱 응용과 함께만 재배포할 수 있다. Runtime에는 넣지 않고, 개발 도구 묶음에는 넣을 수 있으며, DLL만 따로 게시하지 않는다. 고정 버전 10.0.22621.2428은 그대로다.
   - S13 → 7.2절 4항: GLES typed buffer 모양이 예상대로이고 typed buffer SRV는 결합 sampler 목록에 없으므로 워커가 따로 유닛을 매긴다. 읽고 쓰는 ES image는 `r32f`·`r32i`·`r32ui`만이라는 워커 검사를 더했다. Metal typed buffer는 `texture_buffer_native`로 낸다.

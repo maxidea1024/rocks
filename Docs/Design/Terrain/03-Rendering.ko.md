@@ -75,7 +75,7 @@ TerrainComponent ─ TerrainRenderDesc(값) ─▶ RenderTerrainScene ───�
 ### 3.6 스트리밍
 
 - heightmap·weightmap은 텍스처 스트리밍의 "지형" 그룹이다(숨김 축소 없음). 렌더 데이터는 레벨 패키지 bulk라 에셋이 아니다.
-- **텍스처 스트리밍은 아직 없다.** [텍스처 스트리밍](../TextureStreaming.ko.md)은 설계만 있고 착수 전이며(`:15`), 스트리밍 상태가 에셋 객체 `StreamableRenderAsset`(`:409`)에 묶여 있다. 그 문서 3.1절에는 heightmap·weightmap 그룹을 나누지 않고 "Terrain" 하나만 있다(`:66·:162·:201`). 그래서 TN4·TN12는 **mip 전체 상주**로 간다(component LOD bias 0). 스트리밍 시스템이 생기면 에셋이 아닌 삽입 텍스처를 받는 접점과 그룹 둘(TNR3)로 스트리밍하고, 상주 mip이 LOD를 제한한다(3.1절 1의 `MinStreamedLOD`, 3.1절 4의 LOD bias).
+- **텍스처 스트리밍은 아직 없다.** [텍스처 스트리밍](../TextureStreaming/README.ko.md)은 설계만 있고 착수 전이며(`:15`), 스트리밍 상태가 에셋 객체 `StreamableRenderAsset`(`:409`)에 묶여 있다. 그 문서 3.1절에는 heightmap·weightmap 그룹을 나누지 않고 "Terrain" 하나만 있다(`:66·:162·:201`). 그래서 TN4·TN12는 **mip 전체 상주**로 간다(component LOD bias 0). 스트리밍 시스템이 생기면 에셋이 아닌 삽입 텍스처를 받는 접점과 그룹 둘(TNR3)로 스트리밍하고, 상주 mip이 LOD를 제한한다(3.1절 1의 `MinStreamedLOD`, 3.1절 4의 LOD bias).
 - 가장자리 높이·법선 일치는 쿠킹이 맞춘다(9.3절).
 
 ### 3.7 GL ES·모바일

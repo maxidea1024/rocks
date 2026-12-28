@@ -257,7 +257,7 @@
   - 요청은 (asset revision, device generation, 요청 generation)으로 식별하고, 늦게 온 결과는 대조해 버린다. 재임포트·장치 교체로 생긴 취소는 절대 게시하지 않는다.
   - 그리기는 논리 handle만 든다. descriptor를 제자리에서 덮어쓰지 않는다.
 
-근거 문서: [텍스처 스트리밍](../Design/TextureStreaming.ko.md), [렌더 기반](../Design/RenderBase/06-ResourceLifetime.ko.md) 6.5절(쿠킹 텍스처 데이터 계약).
+근거 문서: [텍스처 스트리밍](../Design/TextureStreaming/README.ko.md), [렌더 기반](../Design/RenderBase/06-ResourceLifetime.ko.md) 6.5절(쿠킹 텍스처 데이터 계약).
 
 ## 11. 시작과 종료
 
@@ -310,7 +310,7 @@
 | [엔진 런타임](../Design/EngineRuntime/README.ko.md) | 엔진 상태 기계·World·Tick·입력·Graphics 최소 경로 |
 | [렌더 기반](../Design/RenderBase/README.ko.md) | 렌더 lane·자원 수명·렌더 그래프·셰이더 런타임·정점 입력·화면 마일스톤 범위 |
 | [셰이더 시스템](../Design/ShaderSystem/README.ko.md) | 셰이더 언어·형식·바인딩 규약·도구·워커·키·라이브러리 |
-| [텍스처 스트리밍](../Design/TextureStreaming.ko.md) | 상주 계획·mip 전송 |
+| [텍스처 스트리밍](../Design/TextureStreaming/README.ko.md) | 상주 계획·mip 전송 |
 | [픽셀 형식](../Design/PixelFormat/README.ko.md) | 형식 번호표·정보 표·형식 능력·backend 형식 대응·sRGB·깊이/스텐실 |
 | [엔진 구현 계획](../Design/EngineImplementationPlan.ko.md) | 8절 실행 규약, 11절 렌더러·RHI·렌더 그래프, 14절 조명·GI |
 | [에셋 시스템](../Design/AssetSystem/README.ko.md) | 에셋·쿠킹·텍스처 설정 |
