@@ -163,6 +163,8 @@ sparse volume texture의 길(MaterialSystem 6.14절 1–3항)을 그대로 따�
 
 **적는 pass.** 불투명 base pass(Forward, GBuffer, layer 표면, Polyte, 지형), 물, 데칼(DBuffer와 deferred), 투명이다. 투명은 픽셀마다 조명하는 셰이더와 Deferred view에서 볼륨으로 조명하는 셰이더(`TranslucentVolumePixel`)가 모두 적는다. `MATERIAL_USES_VIRTUAL_TEXTURE`이고 pass가 `MATERIAL_PASS_VIRTUAL_TEXTURE_FEEDBACK`을 정의할 때만 판을 선언한다. 그래서 가상 텍스처를 읽지 않는 머티리얼의 셰이더는 한 byte도 달라지지 않는다. 이 셰이더에는 픽셀 단계 저장 이미지 기능이 필요하다고 `ShaderTypeDesc::materialFeatures`(VT0b)로 알린다. 피드백이 없는 permutation을 함께 두고 4.1절의 두 경우에 고른다. 구운 조명을 읽는 pass(Forward, GBuffer, layer 표면, 투명, 물)에는 정적 조명 방식마다 둘을 둔다. 번호는 방식 + 방식의 수 × 피드백(`StaticLightingFeedbackPermutation`)이다. 판이 없는 view에는 1×1의 판을 묶고 칸의 크기가 0이다.
 
+GLES의 한 단계 텍스처는 16개까지다([Renderer 7.4절](../Renderer/07-Deferred.ko.md)). 가상 텍스처 읽기 하나는 페이지 테이블과 그 content의 물리 텍스처를 더한다. `Surface` 방식으로 볼륨 조명을 받는 투명은 렌더러의 텍스처가 구운 조명을 읽을 때 이미 16개라, 가상 텍스처를 읽으면 GLES 쿠킹이 오류로 끝난다. 그 머티리얼은 `VolumetricNonDirectional`을 쓰거나 GLES를 쿠킹하지 않는다. 시험 장면의 `M_VtReadLevelVolume`도 `VolumetricNonDirectional`이다.
+
 Radia 카드도 적는다(UE와 같다). 카드의 임시 atlas를 view 하나로 보고 자기 자리를 판에 받는다. 적지 않으면 처음 찍힌 때의 거친 페이지가 카드에 남는다. 카드는 돌아가며 다시 찍히므로 페이지가 온 다음 바퀴에 자세해진다. 반사 capture는 찍는 순간이 한 번이라 적지 않고, 그때 있던 페이지로 읽는다.
 
 덧그림 칸을 고르는 key는 물체의 GPU Scene 행이다. 행이 없는 데칼은 데칼의 번호, 입자는 emitter의 그리기 번호다.
