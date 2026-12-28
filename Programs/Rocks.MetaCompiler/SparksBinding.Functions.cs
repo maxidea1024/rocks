@@ -26,9 +26,10 @@ internal static partial class SparksBinding
     private static void CheckFunction(SchemaModel schema, ClassModel owner, FunctionModel function, SparksNames names)
     {
         string symbol = owner.Name + "::" + function.Name;
-        if (owner.EditorOnly || function.Spec.EditorOnly)
+        bool hiddenOwner = IsHiddenEditorOnly(owner);
+        if (hiddenOwner || function.Spec.EditorOnly)
         {
-            throw new MetadataException($"{symbol}: an EditorOnly function{(owner.EditorOnly ? " of the EditorOnly type " + owner.Name : "")} cannot be called from Sparks", "RMC2607",
+            throw new MetadataException($"{symbol}: an EditorOnly function{(hiddenOwner ? " of the EditorOnly type " + owner.Name : "")} cannot be called from Sparks", "RMC2607",
                 "Editor-only functions are not in shipping builds; remove ScriptCallable (editor buttons come with @editorButton).").At(function.Site);
         }
 

@@ -6,10 +6,10 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../TerrainToolsLog.h"
+#include "../World/TerrainEditItems.h"
 #include "../World/TerrainEditLayerOpsShared.h"
 #include "../World/TerrainWorldNames.h"
 #include "TerrainPatchBase.h"
-#include "TerrainPatchEditItems.h"
 #include "TerrainPatchHeightRounding.h"
 #include "TerrainTexturePatchPlacement.h"
 
@@ -256,7 +256,7 @@ void PatchOpsReportTaken(World& world, ObjectHandle patch, const PatchOpsTarget&
 
 // items의 필드를 write(TerrainTexturePatch&)로 한 번에 고친다.
 template <class Write>
-Result<void> PatchOpsEdit(World& world, ObjectHandle patch, const TerrainPatchEditItems& items,
+Result<void> PatchOpsEdit(World& world, ObjectHandle patch, const TerrainEditItems& items,
                           Write& write) noexcept {
     struct Context {
         World& world;
@@ -527,7 +527,7 @@ TerrainTexturePatchOps::ReinitializeHeight(World& world, ObjectHandle patch,
         return PatchOpsFail(world, patch, Operation, data.Error());
     }
 
-    TerrainPatchEditItems items;
+    TerrainEditItems items;
     bool isKnown = true;
     for (const StringView name :
          {StringView("heightSource"), StringView("heightTexture"), StringView("heightData"),
@@ -623,7 +623,7 @@ TerrainTexturePatchOps::ReinitializeWeights(World& world, ObjectHandle patch,
         return PatchOpsRefuse(TerrainTexturePatchRefusal::NothingToStore);
     }
 
-    TerrainPatchEditItems items;
+    TerrainEditItems items;
     const bool hasPatches = items.Add<TerrainTexturePatch>("weightPatches");
     const bool isKnown = items.Add<TerrainTexturePatch>("weightAlpha") && hasPatches;
     auto write = [&](TerrainTexturePatch& value) noexcept -> Result<void> {
@@ -718,7 +718,7 @@ TerrainTexturePatchOps::SnapToTerrain(World& world, ObjectHandle patch) noexcept
         return PatchOpsRefuse(TerrainTexturePatchRefusal::ZeroSize);
     }
 
-    TerrainPatchEditItems items;
+    TerrainEditItems items;
     const bool hasCoverage = items.Add<TerrainTexturePatch>("unscaledCoverage");
     const bool isKnown = items.Add<SceneComponent>("relativeTransform") && hasCoverage;
     auto write = [&](TerrainTexturePatch& value) noexcept {

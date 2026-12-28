@@ -1,6 +1,5 @@
 #include "../../AiLog.h"
 #include "../../ScriptNodeValues.h"
-#include "../../ScriptOverridable.h"
 #include "BtScriptBinding.h"
 #include "BtScriptKeys.h"
 
@@ -9,6 +8,7 @@
 #include <Gameplay/Ai/AiController.generated.h>
 #include <Object/ObjectAccessContext.h>
 #include <Object/ObjectRegistry.h>
+#include <Object/ScriptOverridable.h>
 #include <Object/ScriptProxy.h>
 #include <Object/TypeRegistry.h>
 #include <World/ScriptObjectPrepare.h>

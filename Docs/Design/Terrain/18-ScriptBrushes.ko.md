@@ -15,7 +15,7 @@ class RaiseBrush : TerrainBrush {
     var InputTarget: RenderTarget? = null;
     var OutputTarget: RenderTarget? = null;
 
-    override fn RenderLayer(layer: TerrainBrushLayer) {
+    override fn ReceiveRenderLayer(layer: TerrainBrushLayer) {
         if (Material == null) {
             Material = World.Rendering.CreateMaterial(Asset("/Game/Terrain/M_RaiseBrush"));
         }
@@ -57,31 +57,34 @@ class RaiseBrush : TerrainBrush {
 | TND64 | 낡은 결과는 **임시 값**으로 쓰고 낡음을 표시한다. 쿠킹은 낡은 결과를 거절한다 | 붓을 누르는 동안 지형이 붓을 따라온다. 덜 끝난 땅이 게임에 들어가지 않는다 |
 | TND65 | 저장한 결과에 brush의 상태 해시와 입력의 해시를 함께 적어, 다시 그려야 하는지를 그것으로 판정한다 | 명령줄이나 다른 자리에서 바뀐 것도 안다. 레벨을 여는 것만으로 다시 그리지 않는다 |
 | TND66 | 보임을 저장한다 | 저장된 땅과 brush의 상태가 어긋나지 않는다 |
+| TND68 | brush가 바꾸는 종류의 기본은 높이 하나다. 다른 종류를 바꾸는 클래스는 처음 놓일 때 한 번 불리는 `ReceivePlaced`에서 정한다 | Sparks에는 물려받은 필드의 기본값을 다시 정하는 문법이 없다. UE의 기본(모두 끔)이면 놓을 수 있는 클래스를 만들 길이 없다 |
 | TND67 | weight 병합에 섞기 방식 `Replace`를 더한다 | 16 bit로 쌓은 앞 값을 8 bit로 읽고 돌려받는다. brush가 바꾸지 않은 정점의 아래 자리가 사라지면 brush를 놓기만 해도 값이 달라진다 |
 
 ## 18.4 `TerrainBrush`
 
-`Terrain` 모듈의 추상 Actor다. `ROCKS_CLASS(Abstract, EditorOnly, ScriptType, ScriptExtensible)`다.
+`Terrain` 모듈의 추상 Actor다. `ROCKS_CLASS(Abstract, EditorOnly, ScriptExtensible)`다.
 
 | 필드 | 기본 | 뜻 |
 | --- | --- | --- |
-| `affectHeight`, `affectWeights`, `affectVisibility` | 거짓 | 바꾸는 대상 종류. Sparks 클래스가 기본값을 다시 정한다 |
+| `affectHeight`, `affectWeights`, `affectVisibility` | 참, 거짓, 거짓 | 바꾸는 대상 종류(TND68) |
 | `affectedLayers` | 비어 있음 | `affectWeights`일 때 바꾸는 칠 layer의 이름 |
 | `updateOnPropertyChange` | 참 | 거짓이면 스크립트 필드를 고쳐도 다시 그리지 않는다. `RequestUpdate`를 불러야 한다 |
 | `isBrushVisible` | 참 | 거짓이면 지형을 바꾸지 않는다 |
 | `terrain`, `editLayer`, `order` | 비어 있음, 0, 0 | 붙은 지형(`SoftEntityId`), edit layer의 GUID, 그 layer 안의 순서 |
+| `isPlaced` | 거짓 | 놓을 때의 설정을 했다. 화면에 보이지 않는다 |
 
 | 함수 | Sparks | 뜻 |
 | --- | --- | --- |
-| `RenderLayer(layer)` | `ScriptOverridable`, 순수 가상 | 대상 종류 하나를 그린다. `Result<void>`를 돌려주므로 스크립트의 fault를 부른 쪽이 안다 |
-| `Initialize(area)` | `ScriptOverridable` | 영역이 바뀌면 `RenderLayer`보다 먼저 부른다. 기본은 아무 일도 하지 않는다 |
-| `EditorTick(seconds)` | `ScriptOverridable` | 편집 화면을 그리는 프레임마다 부른다. 기본은 아무 일도 하지 않는다 |
+| `RenderLayer(layer)` | `ReceiveRenderLayer` | 대상 종류 하나를 그린다 |
+| `Initialize(area)` | `ReceiveInitialize` | 영역이 바뀌면 `RenderLayer`보다 먼저 부른다. 기본은 아무 일도 하지 않는다 |
+| `EditorTick(seconds)` | `ReceiveEditorTick` | 편집 화면을 그리는 프레임마다 부른다. 기본은 아무 일도 하지 않는다 |
+| `OnPlaced()` | `ReceivePlaced` | 처음 놓일 때 한 번 부른다. 복사본에는 부르지 않는다. 기본은 아무 일도 하지 않는다 |
 | `RequestUpdate()` | `ScriptCallable` | 다음 프레임에 다시 그린다 |
 | `Input()`, `Output()` | host 함수(18.8절) | `RenderLayer` 안에서만 값이 있다. C++은 `InputTarget()`과 `OutputTarget()`이 `RenderTargetRef`를 준다 |
 
 `TerrainBrushArea`는 `toWorld`(정점 좌표 → world), `sizeX`, `sizeY`(정점 수)다. `TerrainBrushLayer`는 `area`, 대상 종류(`Height`, `Weight`, `Visibility`), 칠 layer 이름이다. 둘 다 `ScriptType` struct다.
 
-- **fault를 아는 법.** 본문이 있는 C++ 가상 함수를 Sparks가 재정의했을 때 fault가 나면 대리가 C++ 본문을 부르고 끝난다. 부른 쪽은 fault를 모른다. 그래서 `Initialize`와 `EditorTick`의 C++ 본문은 "기본이 불렸다"를 객체에 적고, 클래스가 그 함수를 재정의했는데도 적혔으면 fault로 본다.
+- **fault를 아는 법.** Sparks가 재정의한 함수에서 fault가 나면 대리가 C++ 본문을 부르고 끝난다. 그래서 Sparks용 함수(`Receive*`)를 C++용 가상 함수와 나누고, 재정의가 있을 때만 부른다(`QueryScriptOverride`). `Receive*`의 C++ 본문은 `DependencyFailed`를 돌려준다. 네 함수 모두 `Result<void>`다. `AbilityTargetActor`와 같은 방식이다.
 - **texel과 정점.** texel (i, j)의 가운데가 정점 `지형의 최소 정점 + (i, j)`다. render target의 변은 정점 수 그대로다. `toWorld`는 (i, j, 로컬 높이 cm / scale.Z)를 world로 옮긴다. 17.5절과 같은 방향이다.
 - **높이의 값** h(cm) = (v − 32768) / 128 · |scale.Z|이다. 되돌릴 때는 v = round(h · 128 / |scale.Z|) + 32768을 0–65535로 자른다. 음수 scale.Z도 크기만 쓴다. 로컬 위쪽이 늘 커지는 쪽이다. scale.Z가 0인 지형의 brush는 돌리지 않고 알린다.
 - **빈 칸**(component가 없는 정점)의 입력은 높이 0 cm, weight 0이다. 그 자리의 결과는 버린다.
@@ -166,7 +169,7 @@ class RaiseBrush : TerrainBrush {
 
 - `updateOnPropertyChange`가 거짓이어도 변환과 코드는 든다.
 - 프레임마다 견준다. 행의 상태와 다르면 그 종류가 낡았다. 옮기기, 필드 편집, 지우기, undo, 순서 바꾸기, 보임이 모두 이 판정으로 처리된다. 유효한 brush가 없어진 layer의 행은 병합이 지운다.
-- brush의 객체가 바뀌지 않았으면(변경 번호가 같다) 해시를 다시 내지 않는다.
+- 문서의 변경 번호가 같고 그 뒤에 스크립트가 돌지 않았으면 해시를 다시 내지 않는다.
 - **내용으로 알 수 없는 것**은 요청으로 한다: 스크립트의 `RequestUpdate()`, 목록 메뉴의 Update, 콘솔 명령 `terrain.update_brushes`. 요청은 저장하지 않는다. 결과가 같으면 레벨도 바뀌지 않는다.
 - **프로그램을 다시 불러오면** 코드의 해시가 달라진 brush만 낡는다. 실패한 단은 모두 다시 해 본다. `ScriptWorldSubsystem::Session()`과 `ScriptRuntime::ReloadCount()`를 견주어 안다. host를 새로 만들기도 하므로 번호만 보지 않는다.
 - brush가 읽는 머티리얼이나 텍스처를 고치면 저절로 알지 못한다(UE와 같다). Update를 쓴다.
@@ -186,9 +189,12 @@ class RaiseBrush : TerrainBrush {
 
 ## 18.9 붙이기와 검사
 
-- **놓을 때.** 새로 생긴 brush는 Transaction을 닫기 전에 붙인다(15.7절 "처음 붙이기"와 같은 자리). 지형 모드에서는 고른 edit layer, 그 밖에서는 지형의 첫 표준 layer다. 고른 layer가 brush를 받지 않으면 붙이지 않는다. `order`는 그 layer의 가장 큰 값 + 1이다.
+- **놓을 때.** 새로 생긴 brush는 Transaction을 닫기 전에 붙인다(15.7절 "처음 붙이기"와 같은 자리). 지형 모드에서는 고른 edit layer, 그 밖에서는 지형의 첫 표준 layer다. 지형을 고르지 않았으면 brush와 같은 레벨에서, 원점 아래에 component가 있는 지형을 먼저 고른다. 고른 layer가 brush를 받지 않으면 붙이지 않는다. `order`는 그 layer의 가장 큰 값 + 1이다. 붙이기 전에 `EditorScriptScope`를 열고 `OnPlaced`를 부른다. 스크립트가 바꾼 자기 필드는 따로 기록하지 않아도 놓은 Transaction에 든다: 만들기의 undo는 없애기 직전의 저장 필드를 담고 redo는 그 값으로 객체를 다시 만든다. 저장하지 않는 필드는 redo 뒤 처음 값이고 `OnPlaced`도 다시 부르지 않는다. 실패하면 Warning을 남기고 놓는다.
 - **목록의 Duplicate**는 지금 고른 layer의 끝에 붙인다(UE와 같다). 보통의 복제와 붙여넣기는 원본의 지형과 layer에 붙이고 맨 뒤에 둔다. 다른 레벨이면 놓을 때와 같다.
-- **떼기.** 메뉴의 Remove는 `terrain`과 `editLayer`를 비운다. Actor는 남는다.
+- **떼기.** 메뉴의 Remove는 `terrain`과 `editLayer`를 비운다. Actor는 남는다. 뗀 brush의 복사본도 떼인 채다.
+- **지형을 바꾸면**(Inspector) `editLayer`가 같은 편집에서 따라간다: 지금 layer가 새 지형에 있으면 그대로, 아니면 brush를 받는 첫 layer, 비우면 0이다.
+- **차례를 바꾸면** 그 layer의 `order`를 0부터 다시 매긴다. `order`가 같으면 `BrushKey` 순이다. 잠긴 layer에서는 거절한다(UE의 끌기와 같다).
+- **늘 로드한다.** brush는 가까울 때만 로드하는 Actor가 될 수 없다(UE `bIsSpatiallyLoaded = false`, `CanChangeIsSpatiallyLoadedFlag`).
 - **Collapse.** 위나 아래 layer에 붙은 brush가 있으면 거절한다. 글은 UE와 같다. 조작 함수도 거절한다.
 - **Collapse All.** 단의 값까지 합쳐 바닥에 굽고, 그 지형의 brush를 모두 뗀다. 낡은 단이 있으면 거절하고 까닭을 보인다. 숨긴 brush가 있으면 굽지 않고 뗀다는 것을 확인 창에서 알린다.
 - **Resize, component 더하기와 빼기, region 바꾸기.** brush는 새 지형의 같은 layer에 다시 붙는다(15.3절의 패치와 같다). 옛 행은 옮기지 않는다. 새 component는 행이 없으므로 brush가 다시 돌 때까지 입력 그대로다. 낡은 단이나 실패한 단이 있는 채 Resize하면 brush가 만든 모양을 잃을 수 있어 거절한다.
@@ -199,7 +205,7 @@ class RaiseBrush : TerrainBrush {
 | 붙지 않았다 | "This brush is not assigned to a terrain edit layer." |
 | 지형이나 layer가 없다, layer가 brush를 받지 않는다 | 까닭과 함께 |
 | 지형과 레벨이 다르다 | 지형의 레벨로 옮기라고 알린다 |
-| 바꾸는 종류가 없다 | 놓을 때 까닭을 보이고 거절한다. UE는 아무 말 없이 놓지 않는다. 뒤에 껐으면 알리지 않는다 |
+| 바꾸는 종류가 없다 | 도구(18.10절)는 까닭을 보이고 놓지 않는다. UE는 아무 말 없이 놓지 않는다. 다른 길로 놓으면 Warning을 남기고 붙인다. `ReceivePlaced` 뒤에 본다. 뒤에 껐으면 알리지 않는다 |
 | 지형에 없는 칠 layer 이름 | 그 이름만 건너뛰고 알린다 |
 | 스크립트 fault, 그리기 실패, 읽기 실패 | brush의 이름과 까닭. 앞 결과가 남아 있음을 함께 알린다 |
 | World Partition처럼 로드되지 않은 region이 있다 | 단을 돌리지 않는다. region을 로드하면 돈다 |

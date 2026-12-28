@@ -72,6 +72,7 @@
 #include <TerrainTools/Brush/TerrainBrushDirection.h>
 #include <TerrainTools/Brush/TerrainBrushImage.h>
 #include <TerrainTools/Brush/TerrainBrushKind.h>
+#include <TerrainTools/ScriptBrush/TerrainScriptBrushPlace.h>
 #include <TerrainTools/World/TerrainResize.h>
 #include <TerrainTools/World/TerrainResizeRefusal.h>
 #include <TerrainTools/World/TerrainSculptValues.h>
@@ -275,6 +276,10 @@ public:
     Text UnassignedPatchesText() const noexcept;
     // 그 패치들을 모두 붙인다(undo 하나). 편집할 수 없는 때면 아무 일도 없다.
     void FixPatchBindings() noexcept;
+
+    // 이 모드에서 놓은 스크립트 brush를 붙일 곳이다(18.9절): 고른 지형의 고른 edit layer다. 주인이
+    // 있는 지형을 고르지 않았으면 비었다.
+    TerrainScriptBrushPlace ScriptBrushPlace() const noexcept;
 
     // edit layer의 속성을 Inspector에 보인다. 없는 layer면 아무 일도 없다.
     void InspectEditLayer(const Guid& layer) noexcept;

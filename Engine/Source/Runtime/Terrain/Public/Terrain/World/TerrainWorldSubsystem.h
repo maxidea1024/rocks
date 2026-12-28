@@ -43,6 +43,7 @@ class TerrainRegion;
 struct TerrainMaterialParameterValue;
 struct SceneTerrainTarget;
 #if ROCKS_WITH_EDITOR_DATA
+class TerrainBrush;
 class TerrainPatchComponent;
 class TerrainPatchImageSource;
 class TerrainSplineMeshesActor;
@@ -329,6 +330,18 @@ public:
         patchesWantingLayer_.Clear();
     }
 
+    // World에 등록된 스크립트 brush 모두다(18.4절 — 등록 순). 붙지 않았거나 숨긴 것도 들어 있다.
+    // 저장하지 않는 Actor는 없다. 등록과 해제가 무효로 한다.
+    Span<const ObjectHandle> Brushes() const noexcept {
+        return brushes_.View();
+    }
+
+    // brush가 들고 나거나 붙은 곳, 순서, 바꾸는 종류가 바뀔 때마다 오르는 번호다. 자리와 Sparks
+    // 필드는 여기에 들지 않는다.
+    uint64 BrushSerial() const noexcept {
+        return brushSerial_;
+    }
+
     // 텍스처 패치에 텍스처의 값을 주는 곳이다(15.5절). null이면 텍스처를 읽는 패치를 병합하지
     // 못한다. images는 빌리기만 한다: 없애기 전에 null로 바꾼다.
     //
@@ -490,6 +503,7 @@ private:
     friend class TerrainGrassSystem;
     friend class TerrainPolyteSystem;
 #if ROCKS_WITH_EDITOR_DATA
+    friend class TerrainBrush;
     friend class TerrainPatchComponent;
     friend class TerrainSplineMeshesActor;
 
@@ -504,6 +518,14 @@ private:
 
     void NotePatchChanged() noexcept {
         ++patchSerial_;
+    }
+
+    // brush를 넣고 뺀다. 자리를 못 잡으면 Error 로그를 남기고 넣지 않는다.
+    void RegisterBrush(const TerrainBrush& brush) noexcept;
+    void UnregisterBrush(const TerrainBrush& brush) noexcept;
+
+    void NoteBrushChanged() noexcept {
+        ++brushSerial_;
     }
 #endif
 
@@ -669,6 +691,8 @@ private:
     Array<ObjectHandle> patchesWantingLayer_{TerrainAllocator()};
     uint64 patchSerial_ = 0;
     TerrainPatchImageSource* patchImages_ = nullptr;
+    Array<ObjectHandle> brushes_{TerrainAllocator()};
+    uint64 brushSerial_ = 0;
     uint64 restoredMergeSerial_ = 0;
     uint64 grassInputSerial_ = 0;
     // 마지막으로 준 병합 번호다(TerrainInfo::MergedRevision).

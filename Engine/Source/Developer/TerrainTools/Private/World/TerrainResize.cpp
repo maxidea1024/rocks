@@ -37,6 +37,7 @@
 #include <TerrainTools/Edit/TerrainChangeSink.h>
 #include <TerrainTools/Edit/TerrainSpawnPrepare.h>
 #include <TerrainTools/Patch/TerrainPatchBinding.h>
+#include <TerrainTools/ScriptBrush/TerrainScriptBrushBinding.h>
 #include <TerrainTools/World/TerrainRegionGrid.h>
 #include <TerrainTools/World/TerrainResize.h>
 #include <TerrainTools/World/TerrainResizeOps.h>
@@ -457,6 +458,12 @@ Result<ObjectHandle> ResizeTerrain(World& world, const Guid& terrainGuid,
             (void)ResizeFailed(terrainGuid, "move its patches back", rebound.Error());
         }
 
+        if (auto rebound = TerrainScriptBrushBinding::Rebind(
+                world, spawned.Value(), resized.layerGuids.View(), oldOwner, stack.guids.View());
+            !rebound) {
+            (void)ResizeFailed(terrainGuid, "move its script brushes back", rebound.Error());
+        }
+
         const TerrainInfo* made = subsystem->FindInfo(resized.terrainGuid);
         auto undone =
             made != nullptr ? TerrainDestroyActors(world, *made, sink) : Result<void>::Success();
@@ -478,11 +485,17 @@ Result<ObjectHandle> ResizeTerrain(World& world, const Guid& terrainGuid,
         return undo("copy its splines", copied.Error());
     }
 
-    // 패치의 지형 참조도 옛 지형이 있는 동안에만 풀린다.
+    // 패치와 스크립트 brush의 지형 참조도 옛 지형이 있는 동안에만 풀린다.
     if (auto rebound = TerrainPatchBinding::Rebind(world, oldOwner, stack.guids.View(),
                                                    spawned.Value(), resized.layerGuids.View());
         !rebound) {
         return undo("move its patches", rebound.Error());
+    }
+
+    if (auto rebound = TerrainScriptBrushBinding::Rebind(
+            world, oldOwner, stack.guids.View(), spawned.Value(), resized.layerGuids.View());
+        !rebound) {
+        return undo("move its script brushes", rebound.Error());
     }
 
     if (auto destroyed = TerrainDestroyActors(world, info, sink); !destroyed) {

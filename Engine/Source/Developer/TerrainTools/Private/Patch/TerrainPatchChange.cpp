@@ -3,8 +3,8 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../World/TerrainEditItems.h"
 #include "TerrainPatchChange.h"
-#include "TerrainPatchEditItems.h"
 
 #include <Core/Containers/Span.h>
 #include <Core/Error.h>
@@ -91,7 +91,7 @@ EditWrite PatchWriteOne(void* user, ObjectHandle object, uint32 objectIndex) noe
 
 // 지금 값과 다른 필드를 items에 더한다. 스키마에 없는 이름은 InvalidArgument다.
 Result<void> PatchListChanges(const TerrainPatchComponent& patch, const TerrainPatchChange& change,
-                              const EntityRef* terrain, TerrainPatchEditItems& items) noexcept {
+                              const EntityRef* terrain, TerrainEditItems& items) noexcept {
     bool isKnown = true;
     if (terrain != nullptr && (patch.TerrainRef().entity != terrain->entity ||
                                patch.TerrainRef().subPath.View() != terrain->subPath.View())) {
@@ -154,7 +154,7 @@ Result<void> WriteTerrainPatch(World& world, ObjectHandle patch,
         terrain = Move(made.Value());
     }
 
-    TerrainPatchEditItems items;
+    TerrainEditItems items;
     auto listed =
         world.With<TerrainPatchComponent>(patch, [&](TerrainPatchComponent& component) noexcept {
             return PatchListChanges(component, change, hasTerrain ? &terrain : nullptr, items);

@@ -271,6 +271,7 @@ Result<void> TerrainEditorWorldService::Started(void* context, World& world,
 
     merge.MarkModifiedProxies();
     merge.PatchBindings().ReportProblems();
+    merge.BrushBindings().ReportProblems();
     if (auto* subsystem = world.GetSubsystem<TerrainWorldSubsystem>()) {
         subsystem->Grass().SetTypeSource(&self.grassTypes_);
     }

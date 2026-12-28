@@ -16,6 +16,7 @@
 #include <Object/EditObjects.h>
 #include <Object/ObjectHandle.h>
 #include <Terrain/World/TerrainMergeKind.h>
+#include <TerrainEditor/TerrainEditorBrushBindings.h>
 #include <TerrainEditor/TerrainEditorComponentWatch.h>
 #include <TerrainEditor/TerrainEditorGroupWatch.h>
 #include <TerrainEditor/TerrainEditorPatchBindings.h>
@@ -310,6 +311,11 @@ public:
         return patchBindings_;
     }
 
+    // 스크립트 brush를 붙이고 검사하는 곳이다(18.9절).
+    TerrainEditorBrushBindings& BrushBindings() noexcept {
+        return brushBindings_;
+    }
+
     void ClearMissingPatchLevels() noexcept {
         missingPatchLevels_.Clear();
     }
@@ -477,6 +483,7 @@ private:
     // 병합에서 패치가 빠진 레벨이다(MissingPatchLevels).
     Array<AssetId> missingPatchLevels_{TerrainAllocator()};
     TerrainEditorPatchBindings patchBindings_;
+    TerrainEditorBrushBindings brushBindings_;
     // 메시가 바뀐 spline 점의 연결이다. splines_보다 먼저 맞춘다.
     TerrainEditorSplineSockets sockets_;
     TerrainEditorSplineUpdate splines_;

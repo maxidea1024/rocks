@@ -177,8 +177,9 @@ internal static partial class SparksBinding
 
     // 실효 노출을 정한다: 클래스·struct는 기반에서 상속되고 NotScriptType이 끊는다(UE IsScriptExposedClass·Struct), enum은 자기 것만 본다.
     // 확장 가능은 노출과 따로 기반에서 내려가고 NotScriptExtensible만 끊는다(UE Blueprintable — NotBlueprintType 아래에서도 이어진다).
-    // ScriptExtensible에는 그 확장 상속 값을 두고, schema는 노출된 타입에만 쓴다. EditorOnly 타입은 어느 쪽도 상속받지 않는다(직접 쓰면
-    // RMC2607).
+    // ScriptExtensible에는 그 확장 상속 값을 두고, schema는 노출된 타입에만 쓴다. EditorOnly 타입은 어느 쪽도 상속받지 않고,
+    // ScriptExtensible을 스스로 적은 클래스만 노출된다(인스턴스가 쿠킹에서 빠질 뿐 클래스는 게임 빌드에도 등록된다). 그 밖의 지정자를 쓰면
+    // RMC2607이다.
     private static void ResolveType(SchemaModel schema, ClassModel type, Dictionary<string, bool> visiting)
     {
         if (type.Imported || visiting.ContainsKey(type.Name))
@@ -189,10 +190,12 @@ internal static partial class SparksBinding
         visiting[type.Name] = true;
         ScriptTypeSpec script = type.Script;
         bool declared = script.Type || script.Extensible;
-        if ((declared || script.WorldAccess) && type.EditorOnly)
+        bool editorBase = type.EditorOnly && script.Extensible && !script.NotType && !script.NotExtensible;
+        if ((declared || script.WorldAccess) && type.EditorOnly && !editorBase)
         {
-            throw new MetadataException($"{type.Name}: an EditorOnly type cannot be visible to Sparks", "RMC2607",
-                "Editor-only types are not in shipping builds; remove ScriptType/ScriptExtensible/ScriptWorldAccess or EditorOnly.").At(type.Site);
+            throw new MetadataException($"{type.Name}: an EditorOnly type is visible to Sparks only as a class that Sparks classes extend", "RMC2607",
+                "Objects of EditorOnly types are not in cooked games. Write ScriptExtensible on the class if scripts derive editor-only classes from it; " +
+                "otherwise remove ScriptType/ScriptWorldAccess or EditorOnly.").At(type.Site);
         }
 
         if (declared && type.Binds.Length != 0)
@@ -218,7 +221,7 @@ internal static partial class SparksBinding
             baseExtensible = parent.ScriptExtensible;
         }
 
-        if (type.EditorOnly)
+        if (type.EditorOnly && !editorBase)
         {
             type.ScriptType = false;
             type.ScriptExtensible = false;
@@ -311,14 +314,17 @@ internal static partial class SparksBinding
         }
     }
 
+    // Sparks에 보이지 않는 EditorOnly 타입이다(ResolveType이 정한 뒤에 본다).
+    private static bool IsHiddenEditorOnly(ClassModel owner) => owner.EditorOnly && !owner.ScriptType;
+
     // 노출 필드 하나의 규칙이다: 노출 타입의 필드, EditorOnly 아님, 이름, hook 이름 충돌, 타입 표기.
     private static void CheckField(SchemaModel schema, ClassModel owner, FieldModel field, SparksNames names)
     {
         string symbol = owner.Name + "::" + field.Name;
-        if (owner.EditorOnly)
+        if (IsHiddenEditorOnly(owner))
         {
             throw new MetadataException($"{symbol}: a field of the EditorOnly type {owner.Name} cannot be visible to Sparks", "RMC2607",
-                "Editor-only types are not in shipping builds; remove ScriptReadOnly/ScriptWritable from the field.").At(field.Site);
+                "Only EditorOnly classes that declare ScriptExtensible are visible to Sparks; remove ScriptReadOnly/ScriptWritable from the field.").At(field.Site);
         }
 
         if (!owner.ScriptType)

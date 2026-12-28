@@ -34,7 +34,7 @@
 | [9. region·스트리밍·쿠킹](09-CookStreaming.ko.md) | World Partition region, 가장자리 일치, 쿠킹 산출, 스트리밍, HLOD |
 | [9.8 region과 월드 스트리밍](09-Regions.ko.md) | TN12b 세부: region 규칙, 격자 바꾸기, 셀마다의 조합 머티리얼, 화면, region마다의 파일 |
 | [10. 단계·선행·요청](10-StagesRequests.ko.md) | 단계 TN0–TN15, 선행, 요청 TNR1–TNR17, 다른 문서 개정 |
-| [11. 결정·UE와 다른 점](11-Decisions.ko.md) | 결정 TND1–TND67, UE와 다른 점 |
+| [11. 결정·UE와 다른 점](11-Decisions.ko.md) | 결정 TND1–TND68, UE와 다른 점 |
 | [12. 시험](12-Tests.ko.md) | 런타임·에디터 시험, UE 식 대조, 결정성·쿠킹, 측정 |
 | [13. 개정 기록](13-Revisions.ko.md) | 개정 이력, 리뷰 |
 | [13. 개정 기록(개정 0–199)](13-RevisionsEarly.ko.md) | 앞부분의 개정 이력 |

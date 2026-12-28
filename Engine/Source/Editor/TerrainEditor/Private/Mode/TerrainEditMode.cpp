@@ -52,6 +52,8 @@
 #include <Terrain/World/TerrainInfo.h>
 #include <Terrain/World/TerrainSelection.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
+#include <TerrainEditor/TerrainEditorBrushBindings.h>
+#include <TerrainEditor/TerrainEditorMerge.h>
 #include <TerrainEditor/TerrainEditorWorldService.h>
 #include <TerrainEditor/Tools/TerrainToolSettings.generated.h>
 #include <TerrainEditor/Tools/TerrainToolSettings.h>
@@ -292,6 +294,11 @@ Result<void> TerrainEditMode::Listen() noexcept {
         Delegate<void()>::CreateLambda([this]() noexcept { MarkStale(); }));
     service_.HoleMasks().SetOnDropped(
         Delegate<void()>::CreateLambda([this]() noexcept { MarkStale(); }));
+    if (TerrainEditorMerge* const merge = target_->Merge(); merge != nullptr) {
+        merge->BrushBindings().SetPlaceSource(Delegate<TerrainScriptBrushPlace()>::CreateLambda(
+            [this]() noexcept { return ScriptBrushPlace(); }));
+    }
+
     return Result<void>::Success();
 }
 
@@ -344,6 +351,10 @@ void TerrainEditMode::Stop() noexcept {
     if (target_) {
         if (TerrainWorldSubsystem* subsystem = target_->Subsystem()) {
             subsystem->Grass().SetPrioritized(false);
+        }
+
+        if (TerrainEditorMerge* const merge = target_->Merge(); merge != nullptr) {
+            merge->BrushBindings().SetPlaceSource({});
         }
 
         target_->ReleaseEditLayers(keptEditLayers_);

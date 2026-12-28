@@ -1139,9 +1139,9 @@ internal static class ModuleDescriptor
                 // 클래스의 병합한 타입 편집 메타다(descriptor 19 — 파생 모듈이 부모 목록으로 쓴다).
                 EffectiveEditor = isStruct ? TypeEditorSpec.None : ReadTypeEditor(type, Invalid)
             };
-            // EditorOnly 타입은 Sparks에 보이지 않는다(원본 규칙 RMC2607 — Docs/Design/SparksBinding.ko.md B1). ScriptExtensible은 확장 상속
+            // EditorOnly 타입은 Sparks 클래스가 파생하는 클래스일 때만 보인다(원본 규칙 RMC2607 — Docs/Design/SparksBinding.ko.md B1). ScriptExtensible은 확장 상속
             // 값이라 NotScriptType 타입에도 있을 수 있다(UE Blueprintable처럼 노출과 따로 내려간다 — B1).
-            if (model.EditorOnly && (model.ScriptType || model.ScriptExtensible))
+            if (model.EditorOnly && (model.ScriptType != model.ScriptExtensible || (model.ScriptType && isStruct)))
             {
                 throw Invalid("Sparks exposure on the EditorOnly type " + name);
             }

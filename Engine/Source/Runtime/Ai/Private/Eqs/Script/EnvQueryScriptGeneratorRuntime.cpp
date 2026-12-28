@@ -1,5 +1,4 @@
 #include "../../AiLog.h"
-#include "../../ScriptOverridable.h"
 #include "EnvQueryScriptGeneratorRuntime.h"
 #include "EnvQueryScriptInstance.h"
 
@@ -14,6 +13,7 @@
 #include <Ai/Eqs/Script/EnvQueryScriptGenerator.generated.h>
 #include <Core/Move.h>
 #include <Meta/GeneratedType.h>
+#include <Object/ScriptOverridable.h>
 #include <Object/ScriptProxy.h>
 
 // 스크립트 생성기 노드와 그 실행이다(Docs/Design/AiRuntime 14.15절).
