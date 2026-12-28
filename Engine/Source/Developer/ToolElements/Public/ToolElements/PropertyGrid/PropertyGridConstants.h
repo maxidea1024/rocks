@@ -53,6 +53,9 @@ inline constexpr TextLiteral PropertyGridAddElementToolTip =
     Loc("ToolElements.PropertyGrid.AddElement", "Add Element");
 inline constexpr TextLiteral PropertyGridClearElementsToolTip =
     Loc("ToolElements.PropertyGrid.ClearElements", "Remove All Elements");
+// 원소 메뉴의 끼워 넣기다(지우기·복제는 ui::CommonText).
+inline constexpr TextLiteral PropertyGridInsertElementLabel =
+    Loc("ToolElements.PropertyGrid.Insert", "Insert");
 inline constexpr TextLiteral PropertyGridIndexLabel =
     Loc("ToolElements.PropertyGrid.Index", "Index");
 // 컨테이너 머리의 원소 수다(UE SPropertyEditorArray "{0} Array element(s)" — Count는 원소 수).
