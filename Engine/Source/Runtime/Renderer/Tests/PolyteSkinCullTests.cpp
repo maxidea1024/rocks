@@ -7,6 +7,7 @@
 #include <Core/Math/Vector3.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <PolyteData/PolytePageView.h>
+#include <Platform/PlatformMath.h>
 #include <Renderer/PolyteCullReference.h>
 #include <Renderer/PolyteRasterReference.h>
 #include <Shared/GpuSceneLayout.h>
@@ -218,8 +219,14 @@ TEST(PolyteSkin_PosedVerticesStayInTheirBoxes) {
                             cluster.boneCount,
                             [&](uint32 index) noexcept { return page.Bone(cluster, index); });
                         REQUIRE(posed);
-                        const double longest = cluster.edgeLength * posed.Value().stretch +
-                                               2.0 * posed.Value().spread + 1.0e-2;
+                        // 적힌 길이는 정점을 위치 격자에 맞추기 전의 것이다. 양 끝이 축마다 간격의
+                        // 반까지 움직이므로 모서리는 격자 칸의 대각선만큼까지 길어질 수 있다.
+                        const double spacing = platform::PlatformMath::Pow(
+                            2.0, -static_cast<double>(cluster.positionPrecision));
+                        const double rounding = math::Sqrt(3.0) * spacing;
+                        const double longest =
+                            (cluster.edgeLength + rounding) * posed.Value().stretch +
+                            2.0 * posed.Value().spread + 1.0e-2;
                         for (uint32 triangle = 0; triangle < cluster.triangleCount; ++triangle) {
                             uint32 vertices[3] = {};
                             page.Triangle(cluster, triangle, vertices);

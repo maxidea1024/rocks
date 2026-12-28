@@ -100,8 +100,9 @@ TEST(SkeletalMeshCookPolyte_Conditions) {
     CHECK(cooksNone(server));
 }
 
-// 쿠킹한 표와 page를 로드한 패키지에서 읽는다. 정점마다 높이가 정한 두 본의 가중치가 나온다. LOD는
-// 그대로다.
+// 쿠킹한 표와 page를 로드한 패키지에서 읽는다. 줄이지 않은 cluster는 정점마다 높이가 정한 두 본의
+// 가중치가 나온다. 줄인 cluster의 정점은 합친 정점 하나의 영향을 그대로 받으므로 높이와 어긋날 수
+// 있다(본과 합만 본다). 0인 영향은 적지 않는다. LOD는 그대로다.
 TEST(SkeletalMeshCookPolyte_LoadsTheCookedData) {
     CookScene scene;
     REQUIRE(scene.ready && MakePolyteSphere(scene, 73));
@@ -134,6 +135,7 @@ TEST(SkeletalMeshCookPolyte_LoadsTheCookedData) {
     REQUIRE(ReadWords(*package, polyte.tables, tableWords));
     REQUIRE(PolyteTablesView::Open(tableWords.View(), polyte.TableCounts()));
     const float tolerance = 1.0f / 4095.0f + 1.0f / 255.0f + 1.0e-3f;
+    uint32 leaves = 0;
     uint32 wrong = 0;
     for (usize index = 0; index < polyte.pages.Size(); ++index) {
         Array<uint32> words(scene.allocator);
@@ -142,24 +144,31 @@ TEST(SkeletalMeshCookPolyte_LoadsTheCookedData) {
         REQUIRE(page);
         for (uint32 number = 0; number < page.Value().ClusterCount(); ++number) {
             const PolytePageCluster cluster = page.Value().Cluster(number);
-            CHECK(cluster.boneCount != 0 && cluster.influences == MeshCookedInfluencesLow);
+            const bool leaf = cluster.lodError == 0.0f;
+            leaves += leaf ? 1 : 0;
+            CHECK(cluster.boneCount == cluster.influences && cluster.influences <= 2 &&
+                  cluster.influences != 0);
             for (uint32 vertex = 0; vertex < cluster.vertexCount; ++vertex) {
                 float upper = 0.0f;
+                float total = 0.0f;
                 for (uint32 at = 0; at < cluster.influences; ++at) {
                     const PolytePageInfluence influence =
                         page.Value().Influence(cluster, vertex, at);
                     // boneMap은 본 0과 1이다.
                     upper += influence.bone == 1 ? influence.weight : 0.0f;
+                    total += influence.weight;
+                    wrong += influence.bone > 1 ? 1 : 0;
                 }
 
                 const Vec3 position = page.Value().Position(cluster, vertex);
                 const float expected = position.z / SphereRadius * 0.5f + 0.5f;
-                wrong += math::Abs(upper - expected) > tolerance ? 1 : 0;
+                wrong += leaf && math::Abs(upper - expected) > tolerance ? 1 : 0;
+                wrong += math::Abs(total - 1.0f) > tolerance ? 1 : 0;
             }
         }
     }
 
-    CHECK(wrong == 0);
+    CHECK(leaves != 0 && wrong == 0);
 }
 
 // Polyte는 LOD와 다른 너겟이다. Polyte 설정만 바꾸면 LOD 너겟은 적중하고, LOD 0을 다시 빌드해도

@@ -242,5 +242,5 @@ visibility buffer에는 바탕 삼각형의 번호와 밀린 표면의 깊이가
 | PY12d(끝) | 셰이딩, velocity |
 | PY12e(코드 끝, 실행 전) | 장면 PY의 변위 그림(9.9절), 시험 콘텐츠(`TestContent/Sources/Polyte`) |
 | PY12f1(코드 끝, 시험 통과) | 높이 지도와 적응형 나누기(`PolyteBuild`), 시험 |
-| PY12f2(코드 끝, 시험 실행 전) | `StaticMesh::displacementMaps`, 쿠킹과 키, 편집기 표시(배열을 그대로 보인다), UE 교환 임포트 |
+| PY12f2(코드 끝, 시험 실행 전) | `StaticMesh::displacementMaps`, 쿠킹과 키, 편집기 표시(메시 편집기의 Displacement Maps 묶음 — MeshEditor 18.7절 7), UE 교환 임포트 |
 | PY12f3(코드 끝, 실행 전) | 장면 PY에 구운 변위 그림(9.9절) |

@@ -376,24 +376,25 @@ bool MeshDetailsLayout::WriteLodGroup(Name name) noexcept {
         }
     }
 
-    // 그룹의 기본값이 LOD 설정을 모두 덮으므로 모은 값은 버린다. 쓰는 동안 오는 알림이 이를
-    // Warning으로 알리지 않게 한다. None은 이름만 바꾸므로 모은 값이 남는다.
+    // 그룹의 기본값이 LOD 설정을 모두 덮으므로 다 쓴 뒤 모은 값을 버린다(메시를 다시 읽기 전이라
+    // Warning이 없다). 쓰지 못했거나 None이면(이름만 바꾼다) 모은 값이 남는다.
     constexpr StringView Fields[] = {"lodGroup", "sourceLods", "sectionInfo", "lightMapResolution",
                                      "autoComputeLodScreenSize"};
     const Span<const StringView> all(Fields);
-    if (defaults != nullptr) {
-        applying_ = ApplyScope::Lods;
-    }
-
+    writing_ = true;
     const bool written =
         Edit(defaults != nullptr ? all : all.Slice(0, 1), SetGroupTitle,
              MeshVisitor::CreateLambda([&](const MeshView& view) noexcept {
                  auto set = SetStaticMeshLodGroup(*view.staticMesh, name, defaults);
                  return set ? Result<bool>::Success(true) : Result<bool>::Failure(set.Error());
              }));
-    applying_.Reset();
+    writing_ = false;
     if (written && defaults != nullptr) {
         ClearStagedLods();
+    }
+
+    ReadMesh(SlotEdit{});
+    if (written && defaults != nullptr) {
         SyncLodSettings();
     }
 

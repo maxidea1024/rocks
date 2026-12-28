@@ -187,7 +187,6 @@ bool MeshDetailsLayout::EditSkeletalLods(StringView title, const SkeletalLodWrit
 }
 
 bool MeshDetailsLayout::ApplySkeletalChanges() noexcept {
-    // 쓰는 동안 오는 문서 알림이 모은 값을 줄이므로(DropStaleSettings) 따로 복사해 쓴다.
     Array<SkeletalMeshLodChange> changes(allocator_);
     for (const StagedSettings& staged : stagedSettings_) {
         SkeletalMeshLodChange change;
@@ -204,7 +203,7 @@ bool MeshDetailsLayout::ApplySkeletalChanges() noexcept {
         lodCount = stagedLodCount_.Value().value;
     }
 
-    applying_ = ApplyScope::Lods;
+    writing_ = true;
     const bool applied = EditSkeletalLods(
         "Apply Changes",
         SkeletalLodWrite::CreateLambda([&](SkeletalMesh& mesh,
@@ -213,13 +212,17 @@ bool MeshDetailsLayout::ApplySkeletalChanges() noexcept {
             return ApplySkeletalMeshLodSettings(
                 mesh, {.lodCount = lodCount, .changes = changes.View(), .groups = groups}, lost);
         }));
-    applying_.Reset();
+    writing_ = false;
     if (!applied) {
+        // 편집이 메시를 되돌렸으므로 모은 값은 남는다.
+        ReadMesh(SlotEdit{});
         return false;
     }
 
-    // 문서 알림이 메시를 다시 읽지 못했어도 칸은 적용한 값을 보인다.
     ClearStagedLods();
+    ReadMesh(SlotEdit{});
+
+    // 메시를 다시 읽지 못했어도 칸은 적용한 값을 보인다.
     for (const SkeletalMeshLodChange& change : changes) {
         if (change.lod < shape_.lods.Size()) {
             shape_.lods[change.lod].settings.skeletalReduction = change.reduction;
