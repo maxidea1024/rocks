@@ -21,13 +21,15 @@ uint32 RandomBelow(LcgFractionStream& random, uint32 count) noexcept {
 }
 
 TEST(VirtualTextureRequestRoundTrips) {
-    const uint32 last = VirtualTextureMaxPagesPerAxis - 1;
+    const uint32 last = VirtualTextureMaxTableSide - 1;
     const VirtualTextureRequest requests[] = {
         {0, {0, 0, 0}},
         {0, {0, last, last}},
         {VirtualTextureSpaceCount - 1, {0, last, 0}},
-        {VirtualTextureSpaceCount - 1, {VirtualTextureMaxLevel, 0, 0}},
+        {VirtualTextureSpaceCount - 1, {VirtualTextureMaxTableMip, 0, 0}},
         {7, {5, 100, 27}},
+        {7, {0, 100, 27}, 1},
+        {7, {0, 100, 27}, VirtualTextureRequestLevelBias},
     };
     for (const VirtualTextureRequest& request : requests) {
         const uint32 value = EncodeVirtualTextureRequest(request);
@@ -36,13 +38,13 @@ TEST(VirtualTextureRequestRoundTrips) {
     }
 }
 
-TEST(VirtualTextureRequestFinerThanLevelZeroBecomesLevelZero) {
-    // 셰이더는 있는 것보다 자세한 level을 0보다 작은 값으로 적는다.
+TEST(VirtualTextureRequestBelowMipZeroCountsMissingLevels) {
+    // 셰이더는 있는 것보다 자세한 level을 mip 0보다 작은 값으로 적는다.
     for (uint32 stored = 0; stored < VirtualTextureRequestLevelBias; ++stored) {
         const uint32 value = 3u | (4u << VirtualTextureRequestCoordinateBits) |
                              (stored << VirtualTextureRequestLevelShift) |
                              (2u << VirtualTextureRequestSpaceShift);
-        const VirtualTextureRequest expected{2, {0, 3, 4}};
+        const VirtualTextureRequest expected{2, {0, 3, 4}, VirtualTextureRequestLevelBias - stored};
         CHECK((DecodeVirtualTextureRequest(value) == expected));
     }
 }
@@ -128,20 +130,20 @@ TEST(VirtualTexturePageMapHandlesParentAndChildLeavingTogether) {
 
 TEST(VirtualTexturePageMapEditsReachTheLargestPages) {
     SystemAllocator allocator;
-    VirtualTexturePageMap pages(allocator, VirtualTextureMaxLevel);
+    VirtualTexturePageMap pages(allocator, VirtualTextureMaxTableMip);
     VirtualTexturePageTableEdits edits(allocator);
-    const uint32 last = VirtualTextureMaxPagesPerAxis - 1;
-    REQUIRE(pages.Map({VirtualTextureMaxLevel, 0, 0}, 1).IsOk());
+    const uint32 last = VirtualTextureMaxTableSide - 1;
+    REQUIRE(pages.Map({VirtualTextureMaxTableMip, 0, 0}, 1).IsOk());
     REQUIRE(pages.Map({0, last, last}, 9).IsOk());
     REQUIRE(pages.BuildEdits(PoolColumns, edits).IsOk());
     REQUIRE(edits.edits.Size() == 2);
-    CHECK(edits.edits[0].page.level == VirtualTextureMaxLevel);
-    CHECK(edits.edits[0].entry == EncodeVirtualTextureEntry(1, 0, VirtualTextureMaxLevel));
-    CHECK(edits.edits[1].page.x == last);
+    CHECK(edits.edits[0].place.mip == VirtualTextureMaxTableMip);
+    CHECK(edits.edits[0].entry == EncodeVirtualTextureEntry(1, 0, VirtualTextureMaxTableMip));
+    CHECK(edits.edits[1].place.x == last);
     CHECK(edits.edits[1].entry == EncodeVirtualTextureEntry(1, 1, 0));
     CHECK(edits.CountForMip(0) == 2);
     CHECK(edits.CountForMip(1) == 1);
-    CHECK(edits.CountForMip(VirtualTextureMaxLevel) == 1);
+    CHECK(edits.CountForMip(VirtualTextureMaxTableMip) == 1);
 }
 
 TEST(VirtualTexturePageMapEditsMatchARebuiltTable) {

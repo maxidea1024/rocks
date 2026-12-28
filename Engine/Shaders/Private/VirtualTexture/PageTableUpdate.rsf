@@ -3,7 +3,7 @@
 // 순서대로 그리고 블렌드가 없으므로, 겹치는 자리에는 자세한 페이지가 남는다.
 //
 // pageTableEdits는 고치기마다 uint 둘이다(Renderer/VirtualTextureGpu가 채운다):
-//   - 페이지 키: x | y << 12 | level << 24(VirtualTexturePage::Key),
+//   - 테이블의 자리: x | y << 12 | mip << 24(VirtualTextureTablePlace::Key),
 //   - 항목 값(Shared/VirtualTextureLayout.h).
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/VirtualTexturePageTableConstants.rsh"

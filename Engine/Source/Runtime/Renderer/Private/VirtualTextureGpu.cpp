@@ -828,7 +828,7 @@ Result<void> VirtualTextureGpu::ProduceTiles(const SceneGpuFrame& frame,
 
 Result<void> VirtualTextureGpu::UpdatePageTable(const SceneGpuFrame& frame,
                                                 TextureState& texture) noexcept {
-    if (!texture.pageTable.IsNull() && !system_.Pages(texture.id)->HasChanges()) {
+    if (!texture.pageTable.IsNull() && !system_.HasTableChanges(texture.id)) {
         return Result<void>::Success();
     }
 
@@ -848,7 +848,7 @@ Result<void> VirtualTextureGpu::UpdatePageTable(const SceneGpuFrame& frame,
         }
 
         for (uint32 index = 0; index < count; ++index) {
-            editWords_[index * WordsPerEdit] = edits_.edits[index].page.Key();
+            editWords_[index * WordsPerEdit] = edits_.edits[index].place.Key();
             editWords_[index * WordsPerEdit + 1] = edits_.edits[index].entry;
         }
 
@@ -1089,7 +1089,7 @@ Result<VirtualTextureBinding> VirtualTextureGpu::Binding(const SceneGpuFrame& fr
     }
 
     // 이 프레임에 고치지 못한 테이블은 없거나, 이미 다른 페이지가 쓰는 타일을 가리킬 수 있다.
-    const bool stale = texture->pageTable.IsNull() || system_.Pages(id)->HasChanges();
+    const bool stale = texture->pageTable.IsNull() || system_.HasTableChanges(id);
     const UpdatedScene* const updated = FindUpdated(texture->desc.scene);
     if (updated == nullptr ? stale : updated->hasFailed) {
         return Out::Success(binding);

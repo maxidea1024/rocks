@@ -119,11 +119,9 @@ RuntimeVirtualTextureDamageRegion(const Transform& localToWorld,
         return {};
     }
 
-    // 좁히면서 범위를 잃지 않게 바깥으로 반올림한다.
-    const Box<float> rounded = local.ToFloatOutward();
     VirtualTextureRegion region;
-    region.min = Vec2(rounded.min.x, rounded.min.y);
-    region.max = Vec2(rounded.max.x, rounded.max.y);
+    region.min = Vec2d(local.min.x, local.min.y);
+    region.max = Vec2d(local.max.x, local.max.y);
     return region;
 }
 
@@ -131,14 +129,14 @@ Optional<VirtualTextureRegion> RuntimeVirtualTextureRegion(const Transform& loca
                                                            const Box<double>& world) noexcept {
     const Optional<VirtualTextureRegion> touched =
         RuntimeVirtualTextureDamageRegion(localToWorld, world);
-    if (!touched || touched->max.x < 0.0f || touched->max.y < 0.0f || touched->min.x > 1.0f ||
-        touched->min.y > 1.0f) {
+    if (!touched || touched->max.x < 0.0 || touched->max.y < 0.0 || touched->min.x > 1.0 ||
+        touched->min.y > 1.0) {
         return {};
     }
 
     VirtualTextureRegion region;
-    region.min = Vec2(math::Max(touched->min.x, 0.0f), math::Max(touched->min.y, 0.0f));
-    region.max = Vec2(math::Min(touched->max.x, 1.0f), math::Min(touched->max.y, 1.0f));
+    region.min = Vec2d(math::Max(touched->min.x, 0.0), math::Max(touched->min.y, 0.0));
+    region.max = Vec2d(math::Min(touched->max.x, 1.0), math::Min(touched->max.y, 1.0));
     return region;
 }
 

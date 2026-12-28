@@ -97,6 +97,8 @@ CVar의 앞은 모두 `render.virtual_texture.`다.
 | `max_locked_pages_per_frame` | 64 | 프레임마다 만드는 잠글 타일 |
 | `max_continuous_updates_per_frame` | 1 | 이어 고치기 |
 | `max_continuous_updates_per_frame_in_editor` | 8 | 에디터의 화면에서 쓰는 위의 값 |
+| `max_cell_changes_per_frame` | 4 | adaptive 가상 텍스처에서 프레임마다 키우는 칸(11.5절. UE의 `r.VT.AVT.MaxAllocPerFrame`) |
+| `max_cell_changes_per_frame_in_editor` | 32 | 에디터의 화면에서 쓰는 위의 값 |
 | `page_free_threshold` | 15 | 이 안에 쓴 타일은 빼지 않는다 |
 | `dirty_keep_mapped_frames` | 8 | 다시 그릴 타일을 옛 내용으로 두는 프레임 |
 | `pool_size_mb` | 64 | 풀 하나의 크기 |

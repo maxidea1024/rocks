@@ -253,7 +253,7 @@ public:
 private:
     graphics::Device& device_;
     graphics::PipelineHandle pipeline_;
-    HashMap<uint32, uint32> epochs_;
+    HashMap<uint64, uint32> epochs_;
 };
 
 // 가상 텍스처 하나를 프레임마다 그리고 화면을 CPU 계산과 견준다.
@@ -338,8 +338,8 @@ public:
         step_ = "after a change";
         producer_.epoch = 1;
         render::VirtualTextureRegion region;
-        region.min = Vec2{0.35f, 0.7f};
-        region.max = Vec2{0.4f, 0.8f};
+        region.min = Vec2d(0.35, 0.7);
+        region.max = Vec2d(0.4, 0.8);
         textures_.Invalidate(texture_, region, render::VirtualTextureDirty::Normal, frame_ + 1);
         Settle();
         Check(producer_.EpochOf({2, 1, 1}) == 1 && producer_.EpochOf({3, 0, 0}) == 1,
@@ -613,8 +613,8 @@ private:
         PixelUv(0, 0, minU, minV);
         PixelUv(ScreenWidth - 1, ScreenHeight - 1, maxU, maxV);
         render::VirtualTextureRegion region;
-        region.min = Vec2{static_cast<float>(minU), static_cast<float>(minV)};
-        region.max = Vec2{static_cast<float>(maxU), static_cast<float>(maxV)};
+        region.min = Vec2d(minU, minV);
+        region.max = Vec2d(maxU, maxV);
         Check(textures_.Preload(texture_, region, WantedLevel()).IsOk(),
               "the pages of the view are preloaded");
     }
@@ -699,7 +699,7 @@ private:
     // 화면이 원하는 페이지가 모두 있고, level보다 거칠지 않은 다른 페이지를 이 화면이 부르지
     // 않았는지 본다. 앞 화면의 페이지는 오래된 것부터 빠지므로 남아 있어도 된다.
     void ComparePages(uint32 level) noexcept {
-        HashSet<uint32> wanted(allocator_);
+        HashSet<uint64> wanted(allocator_);
         bool present = true;
         const render::VirtualTexturePageMap& pages = *textures_.System().Pages(texture_);
         for (uint32 y = 0; y < ScreenHeight; ++y) {

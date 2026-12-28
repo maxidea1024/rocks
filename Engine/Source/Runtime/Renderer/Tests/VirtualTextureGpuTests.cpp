@@ -321,7 +321,7 @@ TEST(VirtualTextureGpu_DrawsOnlyTheMipsThatChanged) {
     const VirtualTextureId id = bench.Add(producer);
     REQUIRE(bench.Frame(id));
     VirtualTextureRegion region;
-    region.max = Vec2{0.5f, 0.5f};
+    region.max = Vec2d(0.5, 0.5);
     REQUIRE(bench.textures.Preload(id, region, 1).IsOk());
     REQUIRE(bench.Frame(id));
     CHECK(producer.pages.Size() == 2);
@@ -355,7 +355,7 @@ TEST(VirtualTextureGpu_RedoesPagesOfAGraphThatDidNotRun) {
     REQUIRE(bench.Frame(id));
     REQUIRE(bench.Frame(id));
     VirtualTextureRegion region;
-    region.max = Vec2{0.25f, 0.25f};
+    region.max = Vec2d(0.25, 0.25);
     REQUIRE(bench.textures.Preload(id, region, 0).IsOk());
     const IntVec2 views[] = {IntVec2(64, 32)};
     CHECK(!bench.Frame(id, views, false));
@@ -382,7 +382,7 @@ TEST(VirtualTextureGpu_WritesTheTableAgainAfterAPassFails) {
     REQUIRE(bench.binding.ready);
 
     VirtualTextureRegion region;
-    region.max = Vec2{0.25f, 0.25f};
+    region.max = Vec2d(0.25, 0.25);
     REQUIRE(bench.textures.Preload(id, region, 0).IsOk());
     bench.graphs.device.SetDrawConstantFailure(0);
     (void)bench.Frame(id);
@@ -409,7 +409,7 @@ TEST(VirtualTextureGpu_UpdatesTheTableWithoutMemoryForPages) {
     settings.budget.lockedPages = 4096;
     bench.textures.SetSettings(settings);
     VirtualTextureRegion region;
-    region.max = Vec2{0.25f, 0.25f};
+    region.max = Vec2d(0.25, 0.25);
     REQUIRE(bench.textures.Preload(id, region, 0).IsOk());
     bench.textureMemory.FailOnAttempt(1);
     REQUIRE(bench.Frame(id, none));

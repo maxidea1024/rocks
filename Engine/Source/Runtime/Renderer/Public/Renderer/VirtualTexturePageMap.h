@@ -11,17 +11,19 @@
 
 namespace rocks::render {
 
-// 페이지 테이블 고치기 하나다. page의 자리를 mip 0부터 page.level까지 모두 entry로 채운다. mip m의
-// 사각형은 (x << (level − m), y << (level − m))에서 시작하고 한 변이 1 << (level − m)이다.
+class VirtualTextureCells;
+
+// 페이지 테이블 고치기 하나다. place의 자리를 mip 0부터 place.mip까지 모두 entry로 채운다. mip m의
+// 사각형은 (x << (mip − m), y << (mip − m))에서 시작하고 한 변이 1 << (mip − m)이다.
 // 정사각형이 아닌 가상 텍스처에서는 mip의 가장자리에서 잘린다.
 struct VirtualTexturePageTableEdit {
-    VirtualTexturePage page;
+    VirtualTextureTablePlace place;
     uint32 entry = 0;
 
     bool operator==(const VirtualTexturePageTableEdit&) const noexcept = default;
 };
 
-// 한 프레임의 페이지 테이블 고치기다. edits는 거친 level부터다. mip m에는 level이 m 이상인
+// 한 프레임의 페이지 테이블 고치기다. edits는 거친 mip부터다. mip m에는 place.mip이 m 이상인
 // 것(앞쪽 CountForMip(m)개)을 차례로 그린다. 뒤에 그린 것이 남는다.
 struct ROCKS_RENDERER_API VirtualTexturePageTableEdits {
     explicit VirtualTexturePageTableEdits(Allocator& allocator) noexcept : edits(allocator) {
@@ -97,8 +99,11 @@ public:
     void Clear() noexcept;
 
     // 바뀐 페이지의 고치기 목록을 만든다. poolColumns는 타일 번호를 (x, y)로 바꾸는 데 쓴다. 변화는
-    // ClearChanges까지 남는다. 오류: 할당 실패(out은 정해지지 않는다. 테이블을 읽지 않는다).
-    Result<void> BuildEdits(uint32 poolColumns, VirtualTexturePageTableEdits& out) noexcept;
+    // ClearChanges까지 남는다. cells는 칸으로 나누는 가상 텍스처의 배치다(없으면 null). 바뀐 칸도
+    // 함께 고치고 cells->MarkBuilt를 부른다. 오류: 할당 실패(out은 정해지지 않는다. 테이블을 읽지
+    // 않는다).
+    Result<void> BuildEdits(uint32 poolColumns, VirtualTexturePageTableEdits& out,
+                            VirtualTextureCells* cells = nullptr) noexcept;
 
     // 마지막으로 만든 목록이 GPU에 반영되었다. 그 뒤에 바뀐 것이 있으면 아무것도 지우지 않는다.
     // 다음 목록이 겹쳐 고쳐도 결과는 같다.
@@ -107,9 +112,15 @@ public:
 private:
     // 바뀐 조상이 있는 페이지인지다. 조상의 고치기가 이 페이지의 자리를 덮으므로 다시 그려야 한다.
     bool HasChangedAncestor(const VirtualTexturePage& page, uint32 changedLevels) const noexcept;
+    // page를 덮는 가장 가까운 이은 페이지의 항목 값이다. 없으면 0이다.
+    uint32 EntryAt(const VirtualTexturePage& page, uint32 poolColumns) const noexcept;
+    // 칸 전체를 다시 채우는 고치기와 간접 값이다.
+    Result<void> BuildCellEdits(uint32 poolColumns, uint32 changedLevels,
+                                const VirtualTextureCells& cells,
+                                VirtualTexturePageTableEdits& out) const noexcept;
 
-    HashMap<uint32, uint32> tiles_;
-    HashSet<uint32> changed_;
+    HashMap<uint64, uint32> tiles_;
+    HashSet<uint64> changed_;
     // 바뀔 때마다 느는 번호와, 마지막 목록이 담은 번호다.
     uint64 revision_ = 1;
     uint64 builtRevision_ = 0;

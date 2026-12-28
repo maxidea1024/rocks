@@ -15,6 +15,7 @@ constexpr VirtualTextureBudget DefaultBudget;
 // 에디터의 예산이다. 고치는 동안 결과가 바로 보여야 하므로 넉넉하다.
 constexpr int32 EditorPages = 32;
 constexpr int32 EditorContinuousUpdates = 8;
+constexpr int32 EditorCellChanges = 32;
 constexpr int32 MaxPages = 4096;
 
 constinit CVar<bool> EnabledVar =
@@ -63,6 +64,18 @@ constinit CVar<int32> EditorContinuousUpdatesVar =
         .Help("The same limit for the views of the editor (UE "
               "r.VT.MaxContinuousUpdatesPerFrameInEditor).")
         .Range(0, MaxPages);
+
+constinit CVar<int32> CellChangesVar =
+    cvar::Var("render.virtual_texture.max_cell_changes_per_frame",
+              static_cast<int32>(DefaultBudget.cellChanges))
+        .Help("Regions of adaptive virtual textures that get a larger page table in one frame, for "
+              "each scene (UE r.VT.AVT.MaxAllocPerFrame).")
+        .Range(1, MaxPages);
+
+constinit CVar<int32> EditorCellChangesVar =
+    cvar::Var("render.virtual_texture.max_cell_changes_per_frame_in_editor", EditorCellChanges)
+        .Help("The same limit for the views of the editor.")
+        .Range(1, MaxPages);
 
 constinit CVar<int32> PageFreeThresholdVar =
     cvar::Var("render.virtual_texture.page_free_threshold",
@@ -119,8 +132,9 @@ Result<void> RegisterVirtualTextureCVars(config::ConfigContext& context) noexcep
     return context.Register(
         cvars::EnabledVar, cvars::StatisticsVar, cvars::FeedbackTileSizeVar, cvars::PagesVar,
         cvars::EditorPagesVar, cvars::LockedPagesVar, cvars::ContinuousUpdatesVar,
-        cvars::EditorContinuousUpdatesVar, cvars::PageFreeThresholdVar, cvars::DirtyKeepFramesVar,
-        cvars::PoolSizeVar, cvars::MipBiasVar, cvars::MaxAnisotropyVar, cvars::TileCountBias0Var,
+        cvars::EditorContinuousUpdatesVar, cvars::CellChangesVar, cvars::EditorCellChangesVar,
+        cvars::PageFreeThresholdVar, cvars::DirtyKeepFramesVar, cvars::PoolSizeVar,
+        cvars::MipBiasVar, cvars::MaxAnisotropyVar, cvars::TileCountBias0Var,
         cvars::TileCountBias1Var, cvars::TileCountBias2Var);
 }
 
@@ -140,6 +154,7 @@ RuntimeVirtualTextureSettings VirtualTextureSettingsFromCVars() noexcept {
     textures.budget.pages = static_cast<uint32>(cvars::PagesVar.Get());
     textures.budget.lockedPages = static_cast<uint32>(cvars::LockedPagesVar.Get());
     textures.budget.continuousUpdates = static_cast<uint32>(cvars::ContinuousUpdatesVar.Get());
+    textures.budget.cellChanges = static_cast<uint32>(cvars::CellChangesVar.Get());
     textures.budget.pageFreeThreshold = static_cast<uint32>(cvars::PageFreeThresholdVar.Get());
     textures.budget.dirtyKeepFrames = static_cast<uint32>(cvars::DirtyKeepFramesVar.Get());
     return settings;
@@ -150,6 +165,7 @@ void UseEditorVirtualTextureBudget(RuntimeVirtualTextureSettings& settings) noex
     VirtualTextureBudget& budget = settings.textures.budget;
     budget.pages = static_cast<uint32>(cvars::EditorPagesVar.Get());
     budget.continuousUpdates = static_cast<uint32>(cvars::EditorContinuousUpdatesVar.Get());
+    budget.cellChanges = static_cast<uint32>(cvars::EditorCellChangesVar.Get());
 }
 
 } // namespace rocks::render

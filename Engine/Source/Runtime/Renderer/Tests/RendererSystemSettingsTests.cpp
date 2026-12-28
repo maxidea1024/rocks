@@ -765,8 +765,10 @@ TEST(RendererSystemSettings_VirtualTextureCVars) {
     CHECK(!read.showStatistics);
     CHECK(read.textures.poolSizeMegabytes == defaults.textures.poolSizeMegabytes);
     CHECK(read.textures.budget.pages == 2 && read.textures.budget.continuousUpdates == 1);
+    CHECK(read.textures.budget.cellChanges == 4);
     render::UseEditorVirtualTextureBudget(read);
     CHECK(read.textures.budget.pages == 32 && read.textures.budget.continuousUpdates == 8);
+    CHECK(read.textures.budget.cellChanges == 32);
     CHECK(read.textures.budget.lockedPages == defaults.textures.budget.lockedPages);
 
     REQUIRE(Assign(context, "render.virtual_texture.enabled", "false"));
@@ -778,6 +780,8 @@ TEST(RendererSystemSettings_VirtualTextureCVars) {
     REQUIRE(Assign(context, "render.virtual_texture.max_continuous_updates_per_frame", "9"));
     REQUIRE(
         Assign(context, "render.virtual_texture.max_continuous_updates_per_frame_in_editor", "11"));
+    REQUIRE(Assign(context, "render.virtual_texture.max_cell_changes_per_frame", "6"));
+    REQUIRE(Assign(context, "render.virtual_texture.max_cell_changes_per_frame_in_editor", "10"));
     REQUIRE(Assign(context, "render.virtual_texture.page_free_threshold", "13"));
     REQUIRE(Assign(context, "render.virtual_texture.dirty_keep_mapped_frames", "17"));
     REQUIRE(Assign(context, "render.virtual_texture.pool_size_mb", "128"));
@@ -792,7 +796,7 @@ TEST(RendererSystemSettings_VirtualTextureCVars) {
     CHECK(read.textures.feedbackTileSize == 8 && read.textures.poolSizeMegabytes == 128);
     CHECK(read.textures.mipBias == 1.5f && read.textures.maxAnisotropy == 4);
     CHECK(read.textures.budget.pages == 3 && read.textures.budget.lockedPages == 7);
-    CHECK(read.textures.budget.continuousUpdates == 9);
+    CHECK(read.textures.budget.continuousUpdates == 9 && read.textures.budget.cellChanges == 6);
     CHECK(read.textures.budget.pageFreeThreshold == 13);
     CHECK(read.textures.budget.dirtyKeepFrames == 17);
     CHECK(read.TileCountBias(0) == -1 && read.TileCountBias(1) == -2);
@@ -800,6 +804,7 @@ TEST(RendererSystemSettings_VirtualTextureCVars) {
     CHECK(read.TileCountBias(render::NoVirtualTextureScalabilityGroup) == 0);
     render::UseEditorVirtualTextureBudget(read);
     CHECK(read.textures.budget.pages == 5 && read.textures.budget.continuousUpdates == 11);
+    CHECK(read.textures.budget.cellChanges == 10);
 }
 
 // 두 품질 묶음은 서로 다른 값을 정한다. 기본 등급은 설정의 기본값과 같다.
