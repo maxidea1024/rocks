@@ -463,6 +463,7 @@
   - 단의 상태 해시와, 그것으로 저장된 결과를 견주는 `TerrainBrushStates`.
   - 해시를 내는 때, 장치를 잃었을 때 다시 하는 횟수, 끄는 동안의 규칙을 18장에 적었다.
 - 개정 303(2026-12-28): TN15s3 리뷰 반영(18.5–18.7절).
+- 개정 304(2026-12-29): TN15s4 — Sparks에서 그리는 지형 brush. 새 모듈 `ScriptTerrain`(`TerrainBrush.Input`, `Output`), `ScriptRenderingBridge::HoldTarget`, `ScriptRuntime::ClassCodeHash`, 에디터의 `TerrainBrushScripts`와 `EditorTick`(18.6–18.8절). `EditorTick`은 열린 편집이 있으면 미루고, 놓는 render target은 먼저 1×1로 줄인다.
   - 낡은 까닭 둘을 따로 저장한다. 합쳐서 저장하면 레벨을 다시 연 뒤 입력이 낡은 결과를 맞는 것으로 보았다.
   - 막힌 병합을 프레임마다 다시 예약하지 않는다. 두 종류를 바꾸며 스스로 바뀌는 brush가 끝없이 돌지 않는다.
   - 실패를 거두는 때, 다시 해 보는 때, 알리는 횟수를 정했다. 실패한 단도 render target을 놓는다.

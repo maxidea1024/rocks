@@ -5,6 +5,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 #include <Core/Error.h>
 #include <Core/Function.h>
+#include <Core/Math/Vector3.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Object/NativeClass.h>
 #include <Object/TypeRegistry.h>
@@ -25,6 +26,13 @@ public:
     uint32 placed = 0;
     uint32 initialized = 0;
     uint32 rendered = 0;
+    uint32 ticked = 0;
+    // EditorTick이 받은 시간의 합이다.
+    double tickedSeconds = 0.0;
+    // EditorTick이 돌려줄 오류다.
+    ErrorCode tickError = ErrorCode::None;
+    // EditorTick이 자리를 이만큼 옮긴다.
+    double tickMove = 0.0;
     // OnPlaced가 돌려줄 오류다.
     ErrorCode placedError = ErrorCode::None;
     // OnPlaced가 켤 값이다.
@@ -55,6 +63,17 @@ protected:
         seenInput = InputTarget();
         seenOutput = OutputTarget();
         return onRender ? onRender(*this, layer) : Result<void>::Success();
+    }
+
+    Result<void> EditorTick(double seconds) noexcept override {
+        ++ticked;
+        tickedSeconds += seconds;
+        if (tickError != ErrorCode::None) {
+            return Result<void>::Failure(tickError);
+        }
+
+        return tickMove == 0.0 ? Result<void>::Success()
+                               : SetActorLocation(ActorLocation() + Vec3d(tickMove, 0.0, 0.0));
     }
 };
 

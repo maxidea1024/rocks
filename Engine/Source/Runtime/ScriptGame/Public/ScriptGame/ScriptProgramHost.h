@@ -22,6 +22,7 @@ class ScriptPrefabBridge;
 class ScriptRenderingBridge;
 class ScriptSaveBridge;
 class ScriptStreamingBridge;
+class ScriptTerrainBridge;
 class SaveGameSubsystem;
 class WorldSaveEngineSubsystem;
 
@@ -246,6 +247,7 @@ private:
     UniquePtr<ScriptPrefabBridge> prefab_;
     UniquePtr<ScriptSaveBridge> saves_;
     UniquePtr<ScriptStreamingBridge> streaming_;
+    UniquePtr<ScriptTerrainBridge> terrain_;
     ScriptSession session_;
     String programFile_;
     // session 목록의 세대와 대기 reload 요청의 세대다(programs_ 안 — 없으면 null).

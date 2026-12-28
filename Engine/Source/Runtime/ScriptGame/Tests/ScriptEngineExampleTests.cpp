@@ -360,7 +360,7 @@ TEST(ScriptEngineExamples_HostDefinitionsAreDeclared) {
     for (const StringView module :
          {StringView("ScriptRuntime"), StringView("ScriptWorld"), StringView("ScriptPrefab"),
           StringView("ScriptAudio"), StringView("ScriptRendering"), StringView("ScriptInput"),
-          StringView("ScriptStreaming")}) {
+          StringView("ScriptStreaming"), StringView("ScriptTerrain")}) {
         StringBuilder<512> path(paths.allocator);
         path.AppendFormat("{}/{}.sparkbind.json5", paths.schemas.View(), module);
         platform::File file;

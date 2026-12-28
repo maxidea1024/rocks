@@ -12,6 +12,7 @@
 #include <ScriptRendering/ScriptRenderingBridge.h>
 #include <ScriptSave/ScriptSaveBridge.h>
 #include <ScriptStreaming/ScriptStreamingBridge.h>
+#include <ScriptTerrain/ScriptTerrainBridge.h>
 #include "ScriptGameLog.h"
 
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::ScriptProgramHost)
@@ -72,7 +73,10 @@ Result<void> ScriptProgramHost::InstallBridges(const ScriptProgramBridges& bridg
     auto saves =
         UniquePtr<ScriptSaveBridge>::TryMake(allocator_, bridges.saves, bridges.worldSaves);
     auto streaming = UniquePtr<ScriptStreamingBridge>::TryMake(allocator_, *assets_);
-    if (!input || !audio || !rendering || !prefab || !saves || !streaming) {
+    auto terrain = rendering
+                       ? UniquePtr<ScriptTerrainBridge>::TryMake(allocator_, *rendering.Value())
+                       : Result<UniquePtr<ScriptTerrainBridge>>::Failure(rendering.Error());
+    if (!input || !audio || !rendering || !prefab || !saves || !streaming || !terrain) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -82,9 +86,10 @@ Result<void> ScriptProgramHost::InstallBridges(const ScriptProgramBridges& bridg
     prefab_ = Move(prefab.Value());
     saves_ = Move(saves.Value());
     streaming_ = Move(streaming.Value());
+    terrain_ = Move(terrain.Value());
     const ScriptSessionExtension extensions[] = {
-        assets_->Extension(), input_->Extension(), audio_->Extension(),    rendering_->Extension(),
-        prefab_->Extension(), saves_->Extension(), streaming_->Extension()};
+        assets_->Extension(), input_->Extension(), audio_->Extension(),     rendering_->Extension(),
+        prefab_->Extension(), saves_->Extension(), streaming_->Extension(), terrain_->Extension()};
     for (const ScriptSessionExtension& extension : extensions) {
         if (auto added = session_.AddExtension(extension); !added) {
             return added;

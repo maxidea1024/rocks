@@ -40,6 +40,7 @@ class TerrainEditorSplineMeshUpdate;
 class TerrainGrassBuilder;
 class TerrainGrassMapRenderer;
 class TerrainGrassProgress;
+class TerrainBrushScripts;
 class TerrainSceneBrushRenderer;
 class TerrainWorldDisplay;
 class World;
@@ -154,6 +155,8 @@ public:
     // world의 표시가 보기 모드 콘솔 변수를 따르는지다. 렌더 연결이 있는 World만 따른다
     // (TerrainWorldSubsystem::IsTickable과 같은 까닭 — 그리지 않는 World에는 설정 문맥이 없을 수
     // 있다).
+    // 스크립트 brush의 프레임 일이다. 병합보다 먼저 부른다.
+    static void TickBrushes(Entry& entry) noexcept;
     static bool FollowsViewMode(const World& world) noexcept;
 
     // 보기 모드가 바뀌어 화면을 다시 그려야 할 때 부를 콜백이다. 콘솔, 메뉴, 편집 모드 어디에서
@@ -241,6 +244,7 @@ private:
         editor::TransactionHistory* history = nullptr;
         // merge가 빌리므로 먼저 둔다.
         UniquePtr<TerrainSceneBrushRenderer> brushRenderer;
+        UniquePtr<TerrainBrushScripts> brushScripts;
         UniquePtr<TerrainEditorMerge> merge;
         // splineMeshes가 빌리므로 먼저 두어 나중에 부순다.
         UniquePtr<TerrainSplineWorldMeshBoxes> splineMeshBoxes;
@@ -251,6 +255,8 @@ private:
         UniquePtr<TerrainGrassProgress> grassProgress;
         // 마지막으로 본 콘솔 명령 terrain.grass.map.rebuild의 횟수다.
         uint32 grassRebuilds = 0;
+        // 마지막 Ticked의 시각이다(ns). 0이면 지난 시간을 모른다.
+        uint64 tickedAt = 0;
     };
 
     // 서비스 콜백이다(context는 이 객체).

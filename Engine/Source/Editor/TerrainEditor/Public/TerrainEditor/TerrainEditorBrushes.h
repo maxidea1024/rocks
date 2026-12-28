@@ -85,9 +85,20 @@ public:
     // 콘솔 명령 terrain.update_brushes를 불렀으면 RequestAll을 부른다. 프레임마다 부른다.
     void RunCommands() noexcept;
 
-    // 실패한 단과, 상태를 읽지 못한 지형을 다시 해 보게 한다. 결과가 맞는 단은 그대로 둔다.
-    // 프로그램을 다시 불러온 뒤 부른다.
+    // 실패한 단과 EditorTick, 상태를 읽지 못한 지형을 다시 해 보게 한다. 결과가 맞는 단은 그대로
+    // 둔다.
     void RetryFailed() noexcept;
+
+    // 스크립트 프로그램을 다시 불러왔다. 저장하지 않는 필드는 처음 값일 수 있으므로 모든 brush의
+    // Initialize부터 다시 부르고, 실패한 것을 다시 해 본다(RetryFailed). 코드가 바뀐 단은 다음
+    // Check가 상태로 찾는다.
+    void NoteReloaded() noexcept;
+
+    // 모든 brush의 CallEditorTick을 부른다. seconds는 앞 부름부터 지난 시간이다. 열린
+    // Transaction이나 진행 중인 편집이 있으면 부르지 않고 지난 시간을 다음 부름에 더한다. 실패한
+    // brush는 Warning을 한 번 남기고, NoteReloaded나 RetryFailed까지 부르지 않는다. Check 앞에서
+    // 프레임마다 부른다.
+    void TickBrushes(double seconds) noexcept;
 
     // 도는 단을 버리고 render target을 놓는다. 그 단은 다음 Advance가 처음부터 다시 한다. 편집
     // World가 멈출 때(Tryout) 부른다.
@@ -163,6 +174,8 @@ private:
         ObjectHandle object{};
         uint32 served = 0;
         bool isInitialized = false;
+        // CallEditorTick이 실패했다.
+        bool isTickFailed = false;
         TerrainBrushArea area;
     };
 
@@ -254,6 +267,7 @@ private:
     Brush* FindBrush(ObjectHandle object) noexcept;
     Result<Brush*> FindOrAddBrush(ObjectHandle object) noexcept;
     void SetPending(bool isPending) noexcept;
+    void TickBrush(ObjectHandle object, double seconds) noexcept;
 
     World& world_;
     editor::TransactionHistory& history_;
@@ -272,6 +286,8 @@ private:
     uint64 brushSerial_ = 0;
     // 장치를 잃어 잇달아 버린 묶음의 수다.
     uint32 lostGroups_ = 0;
+    // brush에 아직 알리지 않은 시간이다.
+    double tickSeconds_ = 0.0;
     // 마지막으로 본 terrain.update_brushes의 횟수다.
     uint32 updateSerial_ = 0;
 };

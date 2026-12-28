@@ -89,6 +89,16 @@ public:
         return session_;
     }
 
+    // 이미 있는 target을 스크립트에 줄 `RenderTarget` 값으로 만든다. 값이 사용자 하나가 되고, 값이
+    // 끝나면 빠진다. host 함수가 자기 render target을 돌려줄 때 부른다. 스크립트는 만든 것과 똑같이
+    // 쓴다. 오류: 묶인 World에 렌더 장면이 없음 NotReady, 상한을 넘거나 할당에 실패하면
+    // CapacityExceeded·OutOfMemory, 그 밖은 RenderTargetScene::AddUser와 같다.
+    //
+    // 사용 예(host 함수의 구현):
+    //   auto value = rendering.HoldTarget(brush.OutputTarget());
+    //   call.Refs()[0] = value ? value.Value() : 0;
+    Result<uint64> HoldTarget(const RenderTargetRef& target) noexcept;
+
     // 스크립트가 쥔 render target과 머티리얼의 수다(시험·진단).
     usize RenderTargetCount() const noexcept {
         return targets_.Size();

@@ -1,0 +1,32 @@
+// 땅을 Strength cm만큼 올리는 지형 brush다(Docs/Design/Terrain 18.4절의 예).
+class RaiseBrush : TerrainBrush {
+    @edit var Strength: float = 500.0;
+    @edit var Shape: MaterialBase?;
+    var Material: DynamicMaterial? = null;
+    var InputTarget: RenderTarget? = null;
+    var OutputTarget: RenderTarget? = null;
+    var Moved: float = 0.0;
+
+    override fn ReceiveInitialize(area: TerrainBrushArea) {
+        let shape = Shape ?? return;
+        Material = World.Rendering.CreateMaterial(shape);
+        Material?.SetScalar("TexelSize", 1.0 / float(area.SizeX));
+    }
+
+    override fn ReceiveRenderLayer(layer: TerrainBrushLayer) {
+        InputTarget = Input();
+        OutputTarget = Output();
+        Material?.SetRenderTarget("Input", InputTarget);
+        Material?.SetScalar("Strength", layer.Target == TerrainBrushTarget.Height ? Strength : 0.0);
+        OutputTarget?.Draw(Material);
+    }
+
+    // 1초마다 다시 그린다.
+    override fn ReceiveEditorTick(seconds: float32) {
+        Moved += float(seconds);
+        if (Moved >= 1.0) {
+            Moved = 0.0;
+            RequestUpdate();
+        }
+    }
+}

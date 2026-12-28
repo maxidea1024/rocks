@@ -56,6 +56,15 @@ Result<RenderTargetRef> TerrainSceneBrushRenderer::Create(TerrainBrushTarget kin
 
 void TerrainSceneBrushRenderer::Release(const RenderTargetRef& target) noexcept {
     if (RenderSceneSubsystem* const scene = Scene()) {
+        // 스크립트의 필드와 머티리얼의 값이 사용자로 남을 수 있으므로 메모리부터 놓는다. 줄이지
+        // 못해도 사용자가 모두 빠지면 사라진다.
+        if (auto shape = scene->RenderTargets().FindShape(target)) {
+            RenderTargetShape small = shape.Value();
+            small.sizeX = 1;
+            small.sizeY = 1;
+            (void)scene->RenderTargets().Reshape(target, small);
+        }
+
         (void)scene->RenderTargets().Release(target);
     }
 }

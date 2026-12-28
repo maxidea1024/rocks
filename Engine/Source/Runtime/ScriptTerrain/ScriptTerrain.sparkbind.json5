@@ -1,0 +1,25 @@
+{
+    // C++ 함수 없이 ScriptTerrainBridge가 정의하는 Sparks 선언이다(Docs/Design/Terrain 18.8절). ID와
+    // 서술자는 ScriptTerrainBridge.h와 같아야 한다.
+    format: 1,
+    package: "Rocks",
+    module: "ScriptTerrain",
+    hostDefined: true,
+    types: [
+        {
+            extends: "TerrainBrush",
+            functions: [
+                // 지금 값이다. 읽기만 한다.
+                {
+                    name: "Input", id: "0000000053545242000000494e505401", effects: ["acquire"],
+                    returns: "RenderTarget?",
+                },
+                // 여기에 그린다. 이미 Input과 같은 값이 들어 있다.
+                {
+                    name: "Output", id: "00000000535452420000004f55545001", effects: ["acquire"],
+                    returns: "RenderTarget?",
+                },
+            ],
+        },
+    ],
+}

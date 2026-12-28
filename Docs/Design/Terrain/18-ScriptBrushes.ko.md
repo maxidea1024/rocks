@@ -162,7 +162,7 @@ class RaiseBrush : TerrainBrush {
 - **쿠킹**은 낡은 행이 있는 지형을 남은 병합처럼 거절한다(`TerrainComponentDataCooker`). 까닭에 "에디터에서 레벨을 열어 brush가 끝난 뒤 저장하라"와 layer의 GUID를 적는다. 쿠킹은 brush의 상태를 다시 계산하지 않는다. 스크립트가 돌아야 알 수 있는 값이 있어서다.
 - **GPU가 없으면**(명령줄, 셸이 떨어짐) 돌리지 않는다. 저장한 값과 임시 값으로 병합하고 낡음을 남긴다.
 - **높이의 형식.** 섞기를 받는 R32Float가 없는 장치에서는 단이 실패이고 까닭을 알린다. 지형의 한 변이 render target의 상한보다 커도 같다.
-- **render target의 메모리.** 8129² 높이 한 쌍은 529 MB다. 단이 도는 동안만 있다.
+- **render target의 메모리.** 8129² 높이 한 쌍은 529 MB다. 단이 도는 동안만 있다. 스크립트의 필드와 머티리얼의 값도 사용자로 남으므로, 놓기 전에 1×1로 줄인다. 그 뒤에 스크립트가 옛 값에 그려도 결과에 들지 않는다.
 
 ## 18.7 다시 그리는 때
 
@@ -174,12 +174,12 @@ class RaiseBrush : TerrainBrush {
 - 프레임마다 견준다. 행의 상태와 다르면 그 종류가 낡았다. 옮기기, 필드 편집, 지우기, undo, 순서 바꾸기, 보임이 모두 이 판정으로 처리된다. 유효한 brush가 없어진 layer의 행은 병합이 지운다.
 - 해시는 brush가 있는 지형에서만 프레임마다 낸다. component의 행은 해시나 지형, layer, 병합의 번호가 달라졌을 때만 견준다. 편집 기록에 남지 않는 변화(스크립트가 바꾼 값)가 있어 문서의 변경 번호로는 건너뛸 수 없다.
 - brush가 가진 컴포넌트의 저장되는 값도 필드의 값이다. brush의 자리와 이름은 빼고 따로 넣는다.
-- 코드의 해시는 `TerrainBrushCodeSource`가 준다. Sparks가 있는 쪽이 구현한다(s4). 없으면 코드가 바뀐 것을 모른다.
+- 코드의 해시는 `TerrainBrushCodeSource`가 준다. 에디터는 `TerrainBrushScripts`가 구현한다: 묶인 Sparks runtime의 `ScriptRuntime::ClassCodeHash`를 클래스마다 기억하고, 프로그램을 다시 불러오면 잊는다. import는 모듈의 문자열 표에 `<경로>:`로 적힌 이름으로 찾는다. 문장 안의 같은 글자도 import로 볼 수 있지만 그때는 한 번 더 그릴 뿐이다.
 - `RenderLayer` 안에서 부른 `RequestUpdate`는 그 결과에 든 것으로 본다. 아니면 부를 때마다 다시 돈다.
 - **내용으로 알 수 없는 것**은 요청으로 한다: 스크립트의 `RequestUpdate()`, 목록 메뉴의 Update, 콘솔 명령 `terrain.update_brushes`. 요청은 저장하지 않는다. 결과가 같으면 레벨도 바뀌지 않는다.
-- **프로그램을 다시 불러오면** 코드의 해시가 달라진 brush만 낡는다. 실패한 단은 모두 다시 해 본다. `ScriptWorldSubsystem::Session()`과 `ScriptRuntime::ReloadCount()`를 견주어 안다. host를 새로 만들기도 하므로 번호만 보지 않는다.
+- **프로그램을 다시 불러오면** 코드의 해시가 달라진 brush만 낡는다. 실패한 단은 모두 다시 해 본다. `ScriptWorldSubsystem::Session()`과 `ScriptRuntime::ReloadCount()`를 견주어 안다. host를 새로 만들기도 하므로 번호만 보지 않는다. 다시 불러오면 저장하지 않는 필드가 처음 값일 수 있으므로 모든 brush의 `Initialize`부터 다시 부른다.
 - brush가 읽는 머티리얼이나 텍스처를 고치면 저절로 알지 못한다(UE와 같다). Update를 쓴다.
-- **`EditorTick`**은 `EditorScriptScope` 안에서 편집 World가 그려지는 프레임마다 부른다. 다른 Actor를 따라가는 brush가 여기서 자리를 견주고 `RequestUpdate()`를 부른다. fault가 난 brush의 `EditorTick`은 프로그램을 다시 불러올 때까지 부르지 않는다.
+- **`EditorTick`**은 `EditorScriptScope` 안에서 편집 World가 그려지는 프레임마다 부른다. 다른 Actor를 따라가는 brush가 여기서 자리를 견주고 `RequestUpdate()`를 부른다. fault가 난 brush의 `EditorTick`은 프로그램을 다시 불러오거나 `terrain.update_brushes`를 부를 때까지 부르지 않는다. 열린 Transaction이나 진행 중인 편집이 있는 프레임에는 부르지 않는다. 그때는 단도 돌지 않으므로 놓은 뒤에 불러도 결과가 같다. 지나간 시간은 다음 부름이 받는다.
 - **스스로 바꾸는 brush.** 필드나 자리를 `RenderLayer`와 `EditorTick`이 바꾸면 편집 기록에 남지 않는다(EI13a 13a-D6). 상태 해시는 부른 뒤에 다시 내서 행에 적는다. 부른 뒤의 상태가 다음 판정의 기준이므로 한 번 바꾸고 마는 brush는 더 돌지 않는다. 부를 때마다 바꾸는 brush도 그 까닭으로는 돌지 않는다. 한 종류만 그린 부름이 다른 종류의 상태까지 바꾸면 다음에는 둘을 함께 그린다. 따로 그리면 서로를 번갈아 낡게 해 끝나지 않는다. 다만 도는 동안 사용자가 고친 것과 가르려고, 결과를 넣을 때 견주는 값은 부른 직후의 상태다.
 
 ## 18.8 Sparks

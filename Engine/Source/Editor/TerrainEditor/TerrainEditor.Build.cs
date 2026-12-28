@@ -48,6 +48,8 @@ public sealed class TerrainEditor : EngineModuleRules
     // materials of the paint layer thumbnails (section 8.10.5, stage TN8d3).
     // WorldIntegration, Graphics and GraphicsTypes: copying heights and weights between the terrain and render targets
     // through the texture cache of the shell scene (section 17.7, stage TN15r1), and drawing script brushes (section 18.6).
+    // ScriptRuntime and ScriptWorld: the code of the Sparks program bound to the edited World, whose change redraws script brushes
+    // (section 18.7).
     protected override string[] PrivateDependencies => ["Config", "AssetCooker", "AssetDatabase", "AssetRuntime", "ContentHashing", "DesktopDialogs", "PhysicsAssets", "ModuleLoader", "EditorShellApi",
-        "EditorFramework", "EditorViewport", "Engine", "EngineAssets", "Graphics", "GraphicsTypes", "Input", "Inspector", "LevelEditor", "Localization", "MaterialCook", "MaterialSchema", "PlatformWindow", "Progress", "ReflectionText", "Task", "TextureTools", "ToolElements", "UiCore", "UiFramework", "WorldIntegration"];
+        "EditorFramework", "EditorViewport", "Engine", "EngineAssets", "Graphics", "GraphicsTypes", "Input", "Inspector", "LevelEditor", "Localization", "MaterialCook", "MaterialSchema", "PlatformWindow", "Progress", "ReflectionText", "ScriptRuntime", "ScriptWorld", "Task", "TextureTools", "ToolElements", "UiCore", "UiFramework", "WorldIntegration"];
 }

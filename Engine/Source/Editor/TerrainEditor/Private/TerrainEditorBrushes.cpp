@@ -398,6 +398,18 @@ void TerrainEditorBrushes::RetryFailed() noexcept {
             stage.hold = stage.hold == Hold::Device ? Hold::Device : Hold::None;
         }
     }
+
+    for (Brush& brush : brushes_) {
+        brush.isTickFailed = false;
+    }
+}
+
+void TerrainEditorBrushes::NoteReloaded() noexcept {
+    for (Brush& brush : brushes_) {
+        brush.isInitialized = false;
+    }
+
+    RetryFailed();
 }
 
 void TerrainEditorBrushes::Cancel() noexcept {

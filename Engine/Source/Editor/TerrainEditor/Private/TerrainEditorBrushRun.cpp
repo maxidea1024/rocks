@@ -5,6 +5,7 @@
 
 #include "TerrainEditorLog.h"
 #include "TerrainEditorModifiedProxies.h"
+#include "TerrainEditorObjectName.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
@@ -47,15 +48,6 @@ bool IsSameBrushState(const TerrainBrushStageState& left, const TerrainBrushStag
             left.heights == right.heights) &&
            (!HasTerrainMergeKind(kinds, TerrainMergeKind::Weightmap) ||
             left.weights == right.weights);
-}
-
-String BrushRunObjectName(World& world, ObjectHandle object) noexcept {
-    String name(TerrainAllocator());
-    if (!world.Objects().GetName(world.Access(), object, name)) {
-        name.Clear();
-    }
-
-    return name;
 }
 
 } // namespace
@@ -464,7 +456,7 @@ void TerrainEditorBrushes::Fail(const TerrainBrushFailure& failure,
         Log::Warning(LogTerrainEditor,
                      "The terrain brush '{Brush}' could not be applied: {Reason}: {Error}. Its "
                      "last good result stays in the terrain",
-                     BrushRunObjectName(world_, failure.brush).View(),
+                     TerrainEditorObjectName(world_, failure.brush).View(),
                      TerrainBrushFailureText(failure.reason), ErrorCodeName(failure.error));
     } else {
         Log::Warning(LogTerrainEditor,
