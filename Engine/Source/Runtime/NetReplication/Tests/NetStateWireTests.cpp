@@ -82,6 +82,8 @@ void WriteCreate(NetBitWriter& bits, const NetSchemaTable& table, uint32 index, 
         WriteFieldMask(bits, NetFieldMask{},
                        static_cast<uint32>(table.At(schema)->Schema().Fields().Size()));
     }
+
+    bits.WriteBool(false); // 붙은 RPC가 없다
 }
 
 TEST(NetStateWire_FieldMasksRoundTrip) {

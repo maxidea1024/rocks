@@ -12,6 +12,13 @@
 //   call := part number(8) length(14) args(length bit)     // 비신뢰이거나 live일 때
 //   part := added(1) (serial(16) | base(8))
 //
+// State 레코드에 붙는 것은 객체와 회차를 레코드가 알려 주므로 싣지 않는다(8.15절).
+//
+//   rpcs   := (1 rpc)* 0
+//   rpc    := reliable(1) [seq(6) live(1)] [part number(8) length args(length bit)]
+//   part   := hasPart(1) [added(1) (serial(16) | base(8))]
+//   length := long(1) (14 | 7)
+//
 // live가 0이면 빈 순번이다. 보내는 쪽이 순번을 준 뒤에 보낼 수 없게 된 것이고, 받는 쪽은 받은
 // 것으로 치고 넘어간다.
 namespace rocks::net {
@@ -33,7 +40,16 @@ inline constexpr uint32 NetRpcMaxArgumentBits =
     NetRpcMaxItemBits - 1;
 static_assert(NetRpcMaxArgumentBits < uint32{1} << NetRpcLengthBits);
 
+// 레코드에 붙는 RPC의 인자의 상한이다. 뺀 것은 내용이 없는 갱신 레코드 하나와 인자를 뺀 항목
+// 하나(50 bit)다: State 머리, 레코드의 종류·번호·표식, 부분과 필드의 빈 mask, 합이 없는 tail, 끝의
+// 1 bit, byte 맞춤.
+inline constexpr uint32 NetStateRpcOverheadBits = 256;
+inline constexpr uint32 NetStateRpcMaxArgumentBits =
+    static_cast<uint32>(NetGuaranteedContentBytes * NetBitsPerByte) - NetStateRpcOverheadBits;
+static_assert(NetStateRpcMaxArgumentBits < uint32{1} << NetRpcLengthBits);
+
 struct NetRpcItem {
+    // 레코드에 붙는 것이면 비어 있다.
     NetObjectId object{};
     uint8 stream = 0;
     bool reliable = false;
@@ -68,6 +84,14 @@ ROCKS_NETREPLICATION_API void WriteRpcItem(NetBitWriter& writer, const NetRpcIte
 // 앞의 1 bit는 이미 읽었다. 인자 바로 앞까지 읽는다. 인자가 남은 bit보다 길면 틀린 것이다.
 ROCKS_NETREPLICATION_API NetRpcItem ReadRpcItem(NetBitReader& reader, uint32 indexBits,
                                                 uint32 maxObjects) noexcept;
+
+// 미리 직렬화한 인자의 앞 length bit를 쓴다.
+void WriteRpcBits(NetBitWriter& writer, Span<const uint8> bits, uint32 length) noexcept;
+
+// 레코드에 붙는 것을 앞의 1 bit부터 인자 바로 앞까지 쓴다. object와 stream은 보지 않는다.
+ROCKS_NETREPLICATION_API void WriteRecordRpc(NetBitWriter& writer, const NetRpcItem& item) noexcept;
+// 앞의 1 bit는 이미 읽었다. 나머지는 ReadRpcItem과 같다.
+ROCKS_NETREPLICATION_API NetRpcItem ReadRecordRpc(NetBitReader& reader) noexcept;
 
 // 받은 하위 bit가 다음에 기다리는 순번 expected에서 얼마나 떨어졌는지다. 음수면 이미 받은 것이다.
 constexpr int32 NetRpcSequenceOffset(uint16 expected, uint16 received) noexcept {

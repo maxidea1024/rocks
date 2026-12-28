@@ -74,12 +74,20 @@ ReplicationTypes::ReplicationTypes() noexcept
     REQUIRE(rpcChild);
     rpcChildToken = rpcChild.Value();
     REQUIRE(GeneratedType<RpcCommands>::Register(types));
-    const TypeId ids[] = {TypeIdOf<ReplicatedModel>(),       TypeIdOf<ReplicatedWriter>(),
-                          TypeIdOf<ReplicatedWriterChild>(), TypeIdOf<ReplicatedInventory>(),
-                          TypeIdOf<ReplicatedModelChild>(),  TypeIdOf<ReplicatedReferences>(),
-                          TypeIdOf<ReplicatedPlace>(),       TypeIdOf<ReplicatedLinks>(),
-                          TypeIdOf<ReplicatedListener>(),    TypeIdOf<RpcModel>(),
-                          TypeIdOf<RpcModelChild>(),         TypeIdOf<RpcCommands>()};
+    REQUIRE(GeneratedType<RpcEvents>::Register(types));
+    const TypeId ids[] = {TypeIdOf<ReplicatedModel>(),
+                          TypeIdOf<ReplicatedWriter>(),
+                          TypeIdOf<ReplicatedWriterChild>(),
+                          TypeIdOf<ReplicatedInventory>(),
+                          TypeIdOf<ReplicatedModelChild>(),
+                          TypeIdOf<ReplicatedReferences>(),
+                          TypeIdOf<ReplicatedPlace>(),
+                          TypeIdOf<ReplicatedLinks>(),
+                          TypeIdOf<ReplicatedListener>(),
+                          TypeIdOf<RpcModel>(),
+                          TypeIdOf<RpcModelChild>(),
+                          TypeIdOf<RpcCommands>(),
+                          TypeIdOf<RpcEvents>()};
     constexpr usize Count = sizeof(ids) / sizeof(ids[0]);
     SharedPtr<const NetTypeSchema> found[Count];
     for (usize index = 0; index < Count; ++index) {

@@ -18,6 +18,7 @@
 namespace rocks::net {
 
 class NetFieldReports;
+class NetRpcOutbox;
 class NetServerLevels;
 class NetServerReferences;
 class NetSumReferences;
@@ -440,6 +441,15 @@ public:
         return *levels_;
     }
 
+    // 클라이언트로 보내는 RPC다. TryInitialize가 성공한 뒤에 부른다.
+    NetRpcOutbox& Rpcs() noexcept {
+        return *rpcs_;
+    }
+
+    const NetRpcOutbox& Rpcs() const noexcept {
+        return *rpcs_;
+    }
+
     uint32 Revision() const noexcept {
         return revision_;
     }
@@ -569,6 +579,7 @@ public:
                                                           StringBuilderBase& out) const noexcept;
 
 private:
+    friend class NetRpcOutbox;
     friend class NetServerLevels;
 
     enum class SlotState : uint8 {
@@ -659,6 +670,8 @@ private:
         bool maybeUntouched = false;
         // 저장된 그대로다. revision이 0이고 어떤 레코드도 가지 않는다.
         bool untouched = false;
+        // 이 객체의 RPC를 어느 연결에든 보내기로 했다. 저장된 그대로여도 상태를 보낸다.
+        bool called = false;
     };
 
     // 연결 하나의 객체 하나다. 객체가 없어져도 남아 회차를 이어 센다.
@@ -693,6 +706,10 @@ private:
         // Destroying일 때 NetRecordEnd다. Binding일 때는 번호와 함께 알린 끝이고, 없으면
         // NotEnded다.
         uint8 end : 2 = 0;
+        // 지금 실을 수 있는 RPC가 있다. NetRpcOutbox만 바꾼다.
+        bool rpcs : 1 = false;
+        // 확정되지 않은 구성에 밀려 RPC가 빈 패킷에도 들어가지 않았다. 다음 결말까지 쉰다.
+        bool rpcsStalled : 1 = false;
     };
 
     static_assert(sizeof(Record) == 16);
@@ -792,6 +809,13 @@ private:
         usize fieldsEnd = 0;
     };
 
+    // 레코드 하나에 RPC를 싣는 자리다.
+    struct RpcSpace {
+        usize items = 0; // 패킷의 장부에 남은 항목이다. 레코드의 것은 뺐다
+        usize count = 0; // 실은 수
+        bool left = false;
+    };
+
     enum class WriteOutcome : uint8 {
         Written,
         Nothing,  // 이 연결에 보이는 변화가 없다
@@ -880,7 +904,7 @@ private:
     void BeginDestroy(Connection& connection, uint32 index, uint8 end) noexcept;
     void Forget(Connection& connection, uint32 index) noexcept;
     // 기록만 지운다. 자리는 이 연결이 아직 쥐고 있다.
-    static void ClearRecord(Connection& connection, uint32 index) noexcept;
+    void ClearRecord(Connection& connection, uint32 index) noexcept;
     // 연결 하나가 자리를 놓는다. 마지막이었으면 끝난 자리를 정리한다.
     void ReleaseKnown(uint32 index) noexcept;
     // Binding인 객체의 번호가 도착했다.
@@ -896,9 +920,9 @@ private:
     bool CanSend(const Record& record, uint32 index) const noexcept;
     void Refresh(Connection& connection, uint32 index) noexcept;
     void SetPending(Connection& connection, uint32 index, bool on) noexcept;
-    static void SetBlocked(Connection& connection, Record& record, bool on) noexcept;
+    void SetBlocked(Connection& connection, uint32 index, bool on) noexcept;
     // 범위에서 나간 객체를 받는 쪽에 둔 채 멈춘다.
-    static void Pause(Connection& connection, Record& record) noexcept;
+    void Pause(Connection& connection, uint32 index) noexcept;
 
     // 초기 집합이다(NetServerReplicationSync.cpp).
 
@@ -913,8 +937,10 @@ private:
                                const NetSchema& schema, bool first) const noexcept;
     bool WritePhase(uint32 number, Phase phase, NetPacketWriter& packet, bool roomy,
                     const NetValueContext& context) noexcept;
+    // rpcs가 null이면 RPC를 싣지 않는다(메시지).
     WriteOutcome WriteRecord(uint32 number, const Record& record, uint32 index,
-                             NetBitWriter& writer, const NetValueContext& context) noexcept;
+                             NetBitWriter& writer, RpcSpace* rpcs,
+                             const NetValueContext& context) noexcept;
     WriteOutcome WriteObject(uint32 number, const Record& record, const Slot& slot, bool create,
                              NetBitWriter& writer, const NetValueContext& context) noexcept;
     void WriteStructure(const Slot& slot, NetBitWriter& writer) const noexcept;
@@ -976,6 +1002,7 @@ private:
     UniquePtr<NetTrafficMeter> meter_;
     UniquePtr<NetFieldReports> missingTargets_;
     UniquePtr<NetServerLevels> levels_;
+    UniquePtr<NetRpcOutbox> rpcs_;
     // NetServerReplicationDesc::allowedMissing이다.
     Array<Guid> allowedMissing_;
     uint64 targetsSeenNs_ = 0;

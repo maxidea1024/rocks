@@ -37,6 +37,12 @@ constinit DropStat CallDrops[] = {
          "RPC calls dropped because the connection is closed or closing"),
     Drop(NetRpcDrop::WrongSide, "net.rpc.dropped_calls.wrong_side",
          "RPC calls dropped because this side cannot call them"),
+    Drop(NetRpcDrop::NoOwner, "net.rpc.dropped_calls.no_owner",
+         "Calls to the owning client of an object that no client owns"),
+    Drop(NetRpcDrop::NoRecipient, "net.rpc.dropped_calls.no_recipient",
+         "RPC calls that no connected client should receive"),
+    Drop(NetRpcDrop::NotRegistered, "net.rpc.dropped_calls.not_registered",
+         "RPC calls dropped because the object is not replicated"),
 };
 
 constinit DropStat SendDrops[] = {
@@ -50,6 +56,13 @@ constinit DropStat SendDrops[] = {
          "RPCs not sent because their object is gone"),
     Drop(NetRpcDrop::StaleEpoch, "net.rpc.dropped.stale_epoch",
          "RPCs not sent because the object was created again"),
+    Drop(NetRpcDrop::OutOfScope, "net.rpc.dropped.out_of_scope",
+         "RPCs not sent because the object left the scope of the connection"),
+    Drop(NetRpcDrop::WithObject, "net.rpc.dropped.with_object",
+         "RPCs not sent because the object was destroyed"),
+    Drop(NetRpcDrop::ObjectTooLarge, "net.rpc.dropped.object_too_large",
+         "RPCs not sent because the object is too large to be sent"),
+    Drop(NetRpcDrop::NoMemory, "net.rpc.dropped.no_memory", "RPCs not sent because memory ran out"),
     Drop(NetRpcDrop::Disconnected, "net.rpc.dropped.disconnected",
          "RPCs not confirmed when the connection closed"),
     Drop(NetRpcDrop::WorldEnded, "net.rpc.dropped.world_ended",
@@ -125,7 +138,7 @@ constinit NetStat StatRpcUnresolvedArg{
     NetStatScope::Host,
     NetStatAlways,
     NetStatUnit::Count,
-    "RPC object arguments sent as null because the other side does not have the object"};
+    "RPC arguments that are null for the other side, because it does not have the object"};
 
 constinit NetStat StatRpcReceived{"net.rpc.received", NetStatKind::Counter,
                                   NetStatScope::Host, NetStatAlways,
@@ -217,6 +230,18 @@ StringView NetRpcDropName(NetRpcDrop reason) noexcept {
         return "validation_failed";
     case NetRpcDrop::Violation:
         return "violation";
+    case NetRpcDrop::NoOwner:
+        return "no_owner";
+    case NetRpcDrop::NoRecipient:
+        return "no_recipient";
+    case NetRpcDrop::NotRegistered:
+        return "not_registered";
+    case NetRpcDrop::OutOfScope:
+        return "out_of_scope";
+    case NetRpcDrop::WithObject:
+        return "with_object";
+    case NetRpcDrop::ObjectTooLarge:
+        return "object_too_large";
     case NetRpcDrop::WorldEnded:
         return "world_ended";
     }

@@ -260,6 +260,10 @@ public:
     // part는 root의 부분이거나 root다. 부분은 자기가 시작했는지로 답한다.
     virtual NetObjectPhase PhaseOf(ObjectHandle root, ObjectHandle part) const noexcept = 0;
 
+    // PhaseOf가 BeforePlay인 것이 곧 시작할 것인지다. 그동안 그 객체의 RPC는 기다린다. 꺼진 채 첫
+    // 시작 처리를 지난 것은 켜질 때까지 시작하지 않으므로 거짓이고, RPC는 바로 돈다.
+    virtual bool WaitsToStart(ObjectHandle root, ObjectHandle part) const noexcept = 0;
+
 protected:
     ~NetObjectHost() = default;
 };

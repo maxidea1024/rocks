@@ -1,5 +1,6 @@
 #include "NetReplicationLog.h"
 #include "NetRpcArguments.h"
+#include "NetRpcNameCounts.h"
 #include "NetRpcRates.h"
 #include "NetRpcReferences.h"
 #include "NetRpcWire.h"
@@ -422,11 +423,7 @@ bool NetClientRpcs::TryWrite(NetPacketWriter& packet, const Stream& stream, cons
                             .number = call.number,
                             .length = call.length},
                  replication_->IndexBits());
-    const usize whole = call.length / NetBitsPerByte;
-    writer.WriteBytes(call.bits.View().Slice(0, whole));
-    if (const uint32 rest = call.length % NetBitsPerByte; rest != 0) {
-        writer.WriteBits(call.bits[whole], rest);
-    }
+    WriteRpcBits(writer, call.bits.View(), call.length);
 
     // 끝을 알리는 1 bit가 남아야 한다.
     if (writer.HasOverflowed() || writer.RemainingBits() == 0) {
@@ -610,43 +607,16 @@ usize NetClientRpcs::PendingCalls() const noexcept {
 }
 
 Result<void> NetClientRpcs::DescribePending(StringBuilderBase& out) const noexcept {
-    struct Entry {
-        StringView name;
-        uint32 count = 0;
-    };
-    Array<Entry> entries(NetAllocator());
-    uint32 unlisted = 0;
+    NetRpcNameCounts names;
     for (const UniquePtr<Stream>& stream : streams_) {
         for (const Call& call : stream->reliable) {
-            if (!call.live) {
-                continue;
-            }
-
-            const StringView name = call.type->Rpcs()[call.number].FullName();
-            usize at = 0;
-            while (at < entries.Size() && !(entries[at].name == name)) {
-                ++at;
-            }
-
-            if (at < entries.Size()) {
-                ++entries[at].count;
-            } else if (!entries.TryPushBack(Entry{.name = name, .count = 1})) {
-                ++unlisted;
+            if (call.live) {
+                names.Add(call.type->Rpcs()[call.number].FullName());
             }
         }
     }
 
-    StringView separator = "";
-    for (const Entry& entry : entries) {
-        out.AppendFormat("{}{} x{}", separator, entry.name, entry.count);
-        separator = ", ";
-    }
-
-    if (unlisted != 0) {
-        out.AppendFormat("{}{} more", separator, unlisted);
-    }
-
-    return out.Status();
+    return names.Write(out);
 }
 
 } // namespace rocks::net

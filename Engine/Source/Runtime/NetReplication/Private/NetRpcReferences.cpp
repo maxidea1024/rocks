@@ -1,5 +1,6 @@
 #include "NetRpcReferences.h"
 
+#include "NetClientReferences.h"
 #include "NetReferenceChecks.h"
 #include "NetReplicationLog.h"
 #include "NetStateWire.h"
@@ -15,19 +16,20 @@
 
 namespace rocks::net {
 
-NetRpcSendReferences::NetRpcSendReferences(const NetClientReplication& replication,
-                                           ObjectRegistry& registry,
-                                           const ObjectAccessContext& access,
-                                           NetPlacedDirectory* directory) noexcept
-    : NetPartialReferences(registry.Names()), replication_(&replication), registry_(&registry),
-      access_(access), directory_(directory), placed_(NetAllocator()), warned_(NetAllocator()) {
+NetRpcLiteralReferences::NetRpcLiteralReferences(ObjectRegistry& registry,
+                                                 const ObjectAccessContext& access,
+                                                 NetPlacedDirectory* directory,
+                                                 StringView receivers) noexcept
+    : NetPartialReferences(registry.Names()), registry_(&registry), access_(access),
+      directory_(directory), receivers_(receivers), placed_(NetAllocator()),
+      warned_(NetAllocator()) {
 }
 
-Result<NetObjectReference> NetRpcSendReferences::FindObject(ObjectHandle object,
-                                                            bool allowPlaced) noexcept {
+Result<NetObjectReference> NetRpcLiteralReferences::FindObject(ObjectHandle object,
+                                                               bool allowPlaced) noexcept {
     using Found = Result<NetObjectReference>;
-    if (const NetObjectReference live = replication_->FindLive(object); !live.IsNull()) {
-        return Found::Success(live);
+    if (const NetObjectReference numbered = NumberOf(object); !numbered.IsNull()) {
+        return Found::Success(numbered);
     }
 
     if (allowPlaced && directory_ != nullptr) {
@@ -49,7 +51,7 @@ Result<NetObjectReference> NetRpcSendReferences::FindObject(ObjectHandle object,
     return Found::Success(NetObjectReference{});
 }
 
-void NetRpcSendReferences::NoteMissing(ObjectHandle object) noexcept {
+void NetRpcLiteralReferences::NoteMissing(ObjectHandle object) noexcept {
     if (stats_ != nullptr) {
         stats_->Add(StatRpcUnresolvedArg);
     }
@@ -63,14 +65,13 @@ void NetRpcSendReferences::NoteMissing(ObjectHandle object) noexcept {
 
     (void)warned_.Add(type.Value().Id());
     Log::Warning(LogNetRepl,
-                 "An RPC argument refers to a {Type} that the server does not know. The server "
-                 "gets null",
-                 NetTypeName(type.Value()));
+                 "An RPC argument refers to a {Type} that is not replicated. {Receivers} null",
+                 NetTypeName(type.Value()), receivers_);
 }
 
-void NetRpcSendReferences::WriteObject(NetBitWriter& writer,
-                                       const NetObjectReference& reference) noexcept {
-    const uint32 indexBits = replication_->IndexBits();
+void NetRpcLiteralReferences::WriteObject(NetBitWriter& writer,
+                                          const NetObjectReference& reference) noexcept {
+    const uint32 indexBits = IndexBits();
     if (!reference.IsPlaced()) {
         WriteObjectReference(writer, reference, indexBits);
         return;
@@ -81,15 +82,15 @@ void NetRpcSendReferences::WriteObject(NetBitWriter& writer,
     WriteId(writer, NetToken::Of(PlacedNameOf(reference)));
 }
 
-NetPlacedName NetRpcSendReferences::PlacedNameOf(const NetObjectReference& reference) noexcept {
+NetPlacedName NetRpcLiteralReferences::PlacedNameOf(const NetObjectReference& reference) noexcept {
     return placed_[reference.part - 1];
 }
 
-Result<void> NetRpcSendReferences::CheckName(Name name) noexcept {
+Result<void> NetRpcLiteralReferences::CheckName(Name name) noexcept {
     return ValidateNameFieldToken(names_, name, NetAllocator());
 }
 
-void NetRpcSendReferences::WriteName(NetBitWriter& writer, Name name) noexcept {
+void NetRpcLiteralReferences::WriteName(NetBitWriter& writer, Name name) noexcept {
     const NetToken token = NetToken::Of(name);
     if (token.kind == NetTokenKind::None) {
         WriteLiteralToken(writer, token, {});
@@ -100,16 +101,48 @@ void NetRpcSendReferences::WriteName(NetBitWriter& writer, Name name) noexcept {
     WriteLiteralToken(writer, token, text.View());
 }
 
-void NetRpcSendReferences::WriteAsset(NetBitWriter& writer, AssetId asset) noexcept {
+void NetRpcLiteralReferences::WriteAsset(NetBitWriter& writer, AssetId asset) noexcept {
     WriteId(writer, NetToken::Of(NetTokenKind::Asset, asset.value));
 }
 
-void NetRpcSendReferences::WriteClass(NetBitWriter& writer, TypeId type) noexcept {
+void NetRpcLiteralReferences::WriteClass(NetBitWriter& writer, TypeId type) noexcept {
     WriteId(writer, NetToken::Of(NetTokenKind::Class, type));
 }
 
-void NetRpcSendReferences::WriteId(NetBitWriter& writer, const NetToken& token) noexcept {
+void NetRpcLiteralReferences::WriteId(NetBitWriter& writer, const NetToken& token) noexcept {
     WriteLiteralToken(writer, token, {});
+}
+
+NetRpcSendReferences::NetRpcSendReferences(const NetClientReplication& replication,
+                                           ObjectRegistry& registry,
+                                           const ObjectAccessContext& access,
+                                           NetPlacedDirectory* directory) noexcept
+    : NetRpcLiteralReferences(registry, access, directory, "The server gets"),
+      replication_(&replication) {
+}
+
+NetObjectReference NetRpcSendReferences::NumberOf(ObjectHandle object) const noexcept {
+    return replication_->FindLive(object);
+}
+
+uint32 NetRpcSendReferences::IndexBits() const noexcept {
+    return replication_->IndexBits();
+}
+
+NetRpcSharedReferences::NetRpcSharedReferences(const NetServerReplication& replication,
+                                               ObjectRegistry& registry,
+                                               const ObjectAccessContext& access,
+                                               NetPlacedDirectory* directory) noexcept
+    : NetRpcLiteralReferences(registry, access, directory, "Clients get"),
+      replication_(&replication) {
+}
+
+NetObjectReference NetRpcSharedReferences::NumberOf(ObjectHandle object) const noexcept {
+    return replication_->FindReference(object);
+}
+
+uint32 NetRpcSharedReferences::IndexBits() const noexcept {
+    return replication_->IndexBits();
 }
 
 NetRpcReceivedReferences::NetRpcReceivedReferences(const NetServerReplication& replication,
@@ -264,6 +297,99 @@ Result<TypeId> NetRpcReceivedReferences::ReadClass(NetBitReader& reader) noexcep
 }
 
 Result<void> NetRpcReceivedReferences::CheckClass(TypeId type, TypeId base) noexcept {
+    auto checked = CheckClassTarget(*registry_, access_, type, base);
+    if (checked || IsTransient(checked.Error())) {
+        return checked;
+    }
+
+    unresolved_ = true;
+    return Result<void>::Failure(ErrorCode::TypeMismatch);
+}
+
+NetRpcInboxReferences::NetRpcInboxReferences(const NetClientReplication& replication,
+                                             NetClientReferences& fields, ObjectRegistry& registry,
+                                             const ObjectAccessContext& access,
+                                             NetPlacedDirectory* directory,
+                                             uint32 maxObjects) noexcept
+    : NetPartialReferences(registry.Names()), replication_(&replication), fields_(&fields),
+      registry_(&registry), access_(access), directory_(directory), maxObjects_(maxObjects) {
+}
+
+Result<NetObjectReference> NetRpcInboxReferences::ReadObject(NetBitReader& reader) noexcept {
+    using Read = Result<NetObjectReference>;
+    bool placed = false;
+    const NetObjectReference numbered =
+        ReadObjectReference(reader, replication_->IndexBits(), maxObjects_, &placed);
+    if (reader.HasFailed() || !placed) {
+        return Read::Success(numbered);
+    }
+
+    const auto token = ReadLiteralToken(reader, NetTokenKind::Placed, names_);
+    if (!token) {
+        return Read::Failure(token.Error());
+    }
+
+    if (reader.HasFailed() || token.Value().token.kind == NetTokenKind::None) {
+        reader.MarkFailed(); // null은 앞의 bit로 온다
+        return Read::Success(NetObjectReference{});
+    }
+
+    if (auto added = placed_->TryPushBack(token.Value().token.Placed()); !added) {
+        return Read::Failure(added.Error());
+    }
+
+    return Read::Success(NetObjectReference{.part = static_cast<uint32>(placed_->Size())});
+}
+
+Result<ObjectHandle> NetRpcInboxReferences::ObjectOf(const NetObjectReference& reference,
+                                                     TypeId expected) noexcept {
+    using Found = Result<ObjectHandle>;
+    ObjectHandle object;
+    if (!reference.IsPlaced()) {
+        object = replication_->Find(reference);
+    } else if (directory_ != nullptr) {
+        const auto found = directory_->Find(PlacedNameOf(reference));
+        if (!found) {
+            return Found::Failure(ErrorCode::OutOfMemory);
+        }
+
+        // 구성이 다르면 다른 부분을 가리킬 수 있다.
+        object = found.Value().layoutDiffers ? ObjectHandle{} : found.Value().object;
+    }
+
+    const auto type = object.IsNull() ? Result<TypeLease>::Failure(ErrorCode::NotFound)
+                                      : registry_->AcquireType(access_, object);
+    const auto fits = type ? CheckObjectTarget(*registry_, access_, type.Value(), expected)
+                           : Result<void>::Failure(type.Error());
+    if (fits) {
+        return Found::Success(object);
+    }
+
+    if (IsTransient(fits.Error())) {
+        return Found::Failure(fits.Error());
+    }
+
+    unresolved_ = true;
+    return Found::Success(ObjectHandle{});
+}
+
+NetPlacedName NetRpcInboxReferences::PlacedNameOf(const NetObjectReference& reference) noexcept {
+    return (*placed_)[reference.part - 1];
+}
+
+Result<Name> NetRpcInboxReferences::ReadName(NetBitReader& reader) noexcept {
+    return fields_->ReadName(reader);
+}
+
+Result<AssetId> NetRpcInboxReferences::ReadAsset(NetBitReader& reader) noexcept {
+    return fields_->ReadAsset(reader);
+}
+
+Result<TypeId> NetRpcInboxReferences::ReadClass(NetBitReader& reader) noexcept {
+    return fields_->ReadClass(reader);
+}
+
+Result<void> NetRpcInboxReferences::CheckClass(TypeId type, TypeId base) noexcept {
     auto checked = CheckClassTarget(*registry_, access_, type, base);
     if (checked || IsTransient(checked.Error())) {
         return checked;

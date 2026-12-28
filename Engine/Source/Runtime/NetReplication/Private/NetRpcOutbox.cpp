@@ -1,0 +1,812 @@
+#include "NetReplicationLog.h"
+#include "NetRpcArguments.h"
+#include "NetRpcNameCounts.h"
+#include "NetRpcReferences.h"
+#include "NetRpcWire.h"
+
+#include <Core/Containers/HashMap.h>
+#include <NetBase/NetMemory.h>
+#include <NetReplication/NetReplicationMessages.h>
+#include <NetReplication/NetRpcOutbox.h>
+#include <NetReplication/NetRpcStats.h>
+#include <NetReplication/NetServerReplication.h>
+#include <NetTransport/NetPacketWriter.h>
+
+namespace rocks::net {
+namespace {
+
+constexpr uint32 EpochShift = 16;
+static_assert(NetObjectId::IndexBits <= NetPacketItem::IdBits);
+// 흐름 안의 두 RPC가 같은 순번을 갖지 않는다.
+static_assert(NetRpcOutbox::MaxStreamCalls < (uint32{1} << 16));
+
+NetPacketItem ItemOf(NetObjectId object, uint16 sequence, uint8 epoch) noexcept {
+    return NetPacketItem{.kind = NetRpcItemKind,
+                         .id = object.Index(),
+                         .first = uint32{sequence} | uint32{epoch} << EpochShift,
+                         .second = object.Generation()};
+}
+
+} // namespace
+
+// 호출 하나다. 받을 연결이 함께 쓰고 바뀌지 않는다.
+struct NetRpcOutbox::Call {
+    explicit Call(Allocator& allocator) noexcept : bits(allocator) {
+    }
+
+    StringView Name() const noexcept {
+        return type->Rpcs()[number].FullName();
+    }
+
+    SharedPtr<const NetTypeSchema> type;
+    Array<uint8> bits; // 인자의 bit다
+    uint32 length = 0;
+    uint32 part = 0; // NetObjectReference::part
+    uint8 number = 0;
+    bool reliable = false;
+    uint64 calledNs = 0;
+};
+
+struct NetRpcOutbox::Entry {
+    bool IsLive() const noexcept {
+        return static_cast<bool>(call);
+    }
+
+    SharedPtr<const Call> call; // null이면 빈 순번이다
+    uint16 sequence = 0;
+    bool waited = false; // 비신뢰 RPC가 송신 패스 하나를 지났다
+    bool inFlight = false;
+    bool sent = false; // 한 번이라도 실었다
+};
+
+// 회차는 복제의 기록에 있다(Record::stream).
+struct NetRpcOutbox::Stream {
+    explicit Stream(uint32 slot) noexcept
+        : index(slot), reliable(NetAllocator()), unreliable(NetAllocator()) {
+    }
+
+    bool IsEmpty() const noexcept {
+        return reliable.IsEmpty() && unreliable.IsEmpty();
+    }
+
+    // 창 안에 있고 가는 중이 아닌 것을 앞에서부터 본다. visit가 거짓을 내면 멈춘다.
+    template <class Visit>
+    void VisitReady(Visit&& visit) const noexcept {
+        for (uint32 at = 0; at < reliable.Size(); ++at) {
+            const auto ahead = static_cast<uint16>(reliable[at].sequence - reliable[0].sequence);
+            if (ahead >= NetRpcWindow) {
+                return; // 앞의 것이 확정돼야 간다
+            }
+
+            if (!reliable[at].inFlight && !visit(at)) {
+                return;
+            }
+        }
+    }
+
+    bool IsReady() const noexcept {
+        bool ready = !unreliable.IsEmpty();
+        VisitReady([&](uint32) noexcept {
+            ready = true;
+            return false;
+        });
+        return ready;
+    }
+
+    uint32 index; // 복제의 자리다
+    uint16 next = 0;
+    // 확정되지 않은 것이다. 순번 순서다.
+    Array<Entry> reliable;
+    Array<Entry> unreliable; // 부른 순서다
+    usize bytes = 0;         // reliable의 인자의 byte 수
+    bool warned = false;     // 상한의 절반을 넘은 것을 알렸다
+    bool listed = false;     // Peer::busy에 있다
+    bool ended = false;      // 상대가 이 흐름을 더 받지 않는다. 다시 쓰면 풀린다
+};
+
+struct NetRpcOutbox::Peer {
+    explicit Peer(uint32 connection) noexcept
+        : number(connection), streams(NetAllocator()), busy(NetAllocator()) {
+    }
+
+    uint32 number;
+    // 기록이 있는 동안 남는다. 다음 순번을 잊으면 받는 쪽이 새것을 중복으로 본다.
+    HashMap<uint32, UniquePtr<Stream>> streams;
+    // 내용이 있을 수 있는 흐름이다. BeginPass가 이것만 훑는다.
+    Array<Stream*> busy;
+    usize pendingBytes = 0;
+    bool warned = false;
+    NetRpcOutboxFailure failure = NetRpcOutboxFailure::None;
+};
+
+struct NetRpcOutbox::Target {
+    NetRpcDrop drop = NetRpcDrop::None;
+    NetObjectReference reference{};
+    SharedPtr<const NetTypeSchema> type;
+};
+
+// 연결 하나가 호출 하나를 받는지다.
+enum class NetRpcOutbox::Receiver : uint8 {
+    No,
+    Yes,
+    Blocked, // 받아야 하지만 객체가 너무 커서 가지 못한다
+};
+
+NetRpcOutbox::NetRpcOutbox(NetServerReplication& replication, ObjectRegistry& registry,
+                           const ObjectAccessContext& access, NetPlacedDirectory* placed) noexcept
+    : replication_(&replication), registry_(&registry), access_(access), placed_(placed),
+      peers_(NetAllocator()), written_(NetAllocator()) {
+}
+
+NetRpcOutbox::~NetRpcOutbox() {
+    End();
+}
+
+void NetRpcOutbox::End() noexcept {
+    replication_->RequireNotSending();
+    for (const UniquePtr<Peer>& peer : peers_) {
+        if (peer) {
+            peer->streams.ForEach([&](const uint32&, UniquePtr<Stream>& stream) noexcept {
+                Empty(*peer, *stream, NetRpcDrop::WorldEnded);
+                MarkReady(*peer, *stream);
+            });
+        }
+    }
+}
+
+Result<void> NetRpcOutbox::TryInitialize() noexcept {
+    auto made = UniquePtr<NetRpcSharedReferences>::TryMake(NetAllocator(), *replication_,
+                                                           *registry_, access_, placed_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    references_ = Move(made.Value());
+    return written_.TryReserve(NetMaxPacketItems);
+}
+
+void NetRpcOutbox::Configure(const NetRpcSettings& settings, NetStatBlock* stats) noexcept {
+    settings_ = settings;
+    stats_ = stats;
+}
+
+void NetRpcOutbox::CountDrop(NetRpcDrop why, uint64 count) const noexcept {
+    CountRpcDrop(stats_, NetRpcStage::Send, why, count);
+}
+
+NetRpcOutbox::Peer* NetRpcOutbox::FindPeer(uint32 connection) const noexcept {
+    return connection != 0 && connection <= peers_.Size() ? peers_[connection - 1].Get() : nullptr;
+}
+
+NetRpcOutbox::Stream* NetRpcOutbox::FindStream(uint32 connection, uint32 index) const noexcept {
+    Peer* peer = FindPeer(connection);
+    UniquePtr<Stream>* stream = peer != nullptr ? peer->streams.Find(index) : nullptr;
+    return stream != nullptr ? stream->Get() : nullptr;
+}
+
+Result<void> NetRpcOutbox::TryAddPeer(uint32 connection) noexcept {
+    if (connection > peers_.Size()) {
+        if (auto grown = peers_.TryResize(connection); !grown) {
+            return grown;
+        }
+    }
+
+    auto made = UniquePtr<Peer>::TryMake(NetAllocator(), connection);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    peers_[connection - 1] = Move(made.Value());
+    return Result<void>::Success();
+}
+
+void NetRpcOutbox::RemovePeer(uint32 connection) noexcept {
+    Peer& peer = *FindPeer(connection);
+    peer.streams.ForEach([&](const uint32&, UniquePtr<Stream>& stream) noexcept {
+        Empty(peer, *stream, NetRpcDrop::Disconnected);
+    });
+    peers_[connection - 1].Reset();
+}
+
+NetRpcOutbox::Target NetRpcOutbox::FindTarget(ObjectHandle object, uint32 rpc) const noexcept {
+    Target target;
+    target.reference = replication_->FindReference(object);
+    const NetObjectPart* part =
+        target.reference.IsNull() ? nullptr : replication_->PartOf(target.reference);
+    if (part == nullptr) {
+        target.drop = NetRpcDrop::NotRegistered;
+        return target;
+    }
+
+    target.type = replication_->Table().At(part->schema);
+    if (rpc >= target.type->Rpcs().Size()) {
+        // 받는 쪽도 이 타입으로 안다. 여기에 없는 것은 부를 수 없다.
+        target.drop = NetRpcDrop::NotRegistered;
+        return target;
+    }
+
+    const FunctionNetMeta& net = target.type->Rpcs()[rpc].Net();
+    const uint32 index = target.reference.object.Index();
+    if (net.target == RpcTarget::Server) {
+        target.drop = NetRpcDrop::WrongSide;
+        return target;
+    }
+
+    if (net.target == RpcTarget::OwnerClient && replication_->slots_[index].owner == 0) {
+        target.drop = NetRpcDrop::NoOwner;
+        return target;
+    }
+
+    target.drop = NetRpcDrop::NoRecipient;
+    for (uint32 number = 1; number <= peers_.Size(); ++number) {
+        if (ReceiverOf(number, index, net) != Receiver::No) {
+            target.drop = NetRpcDrop::None;
+            break;
+        }
+    }
+
+    return target;
+}
+
+NetRpcOutbox::Receiver NetRpcOutbox::ReceiverOf(uint32 connection, uint32 index,
+                                                const FunctionNetMeta& net) const noexcept {
+    const Peer* peer = FindPeer(connection);
+    const NetServerReplication::Connection* known = replication_->ConnectionOf(connection);
+    if (peer == nullptr || known == nullptr || peer->failure != NetRpcOutboxFailure::None) {
+        return Receiver::No;
+    }
+
+    const NetServerReplication::Slot& slot = replication_->slots_[index];
+    const bool owns = slot.owner == connection;
+    if (net.target == RpcTarget::OwnerClient ? !owns : owns && net.skipOwner) {
+        return Receiver::No;
+    }
+
+    const NetServerReplication::Record* record = NetServerReplication::FindRecord(*known, index);
+    if (record == nullptr || record->paused) {
+        return Receiver::No;
+    }
+
+    const bool binding = record->state == NetRecordState::Binding;
+    if (binding ? record->end != NetServerReplication::NotEnded ||
+                      !replication_->Reaches(slot, connection)
+                : record->state != NetRecordState::Creating &&
+                      record->state != NetRecordState::Present) {
+        return Receiver::No;
+    }
+
+    return record->blocked ? Receiver::Blocked : Receiver::Yes;
+}
+
+NetRpcDrop NetRpcOutbox::Check(ObjectHandle object, uint32 rpc) const noexcept {
+    return FindTarget(object, rpc).drop;
+}
+
+NetRpcSubmit NetRpcOutbox::Submit(ObjectHandle object, uint32 rpc,
+                                  Span<const void* const> arguments, uint64 nowNs) noexcept {
+    replication_->RequireNotSending();
+    const Target target = FindTarget(object, rpc);
+    if (target.drop != NetRpcDrop::None) {
+        return {.drop = target.drop};
+    }
+
+    const FunctionNetMeta& net = target.type->Rpcs()[rpc].Net();
+    SharedPtr<const Call> call;
+    if (const NetRpcSubmit encoded = Encode(target, rpc, arguments, nowNs, call);
+        encoded.drop != NetRpcDrop::None) {
+        if (encoded.drop == NetRpcDrop::NoMemory && net.reliable) {
+            FailReceivers(target, net);
+        }
+
+        return encoded;
+    }
+
+    const uint32 index = target.reference.object.Index();
+    bool added = false;
+    for (uint32 number = 1; number <= peers_.Size(); ++number) {
+        const Receiver receiver = ReceiverOf(number, index, net);
+        if (receiver == Receiver::No) {
+            continue;
+        }
+
+        if (stats_ != nullptr) {
+            stats_->Add(StatRpcEnqueued);
+        }
+
+        if (receiver == Receiver::Blocked) {
+            CountDrop(NetRpcDrop::ObjectTooLarge);
+            continue;
+        }
+
+        added = true;
+        Add(*FindPeer(number), index, call);
+    }
+
+    if (added) {
+        // 저장된 그대로라 보내지 않던 객체면 받는 쪽이 회차를 모른다. 이제 보낸다.
+        replication_->slots_[index].called = true;
+        replication_->NoteTouch(index, NetTouch::Rpc);
+    }
+
+    return {};
+}
+
+NetRpcSubmit NetRpcOutbox::Encode(const Target& target, uint32 rpc,
+                                  Span<const void* const> arguments, uint64 nowNs,
+                                  SharedPtr<const Call>& out) noexcept {
+    const NetRpcSchema& schema = target.type->Rpcs()[rpc];
+    references_->Begin(stats_);
+    const NetValueContext context{.references = references_.Get()};
+    NetRpcArguments values;
+    StringView failed;
+    if (auto taken = values.TryCapture(schema, arguments, context, failed); !taken) {
+        return taken.Error() == ErrorCode::OutOfMemory
+                   ? NetRpcSubmit{.drop = NetRpcDrop::NoMemory}
+                   : NetRpcSubmit{.drop = NetRpcDrop::BadArgument,
+                                  .parameter = failed,
+                                  .error = taken.Error()};
+    }
+
+    uint8 encoded[NetGuaranteedContentBytes];
+    NetBitWriter writer{Span<uint8>(encoded)};
+    values.Write(writer, context);
+    if (writer.HasOverflowed() || writer.BitPosition() > NetStateRpcMaxArgumentBits) {
+        return {.drop = NetRpcDrop::TooLarge};
+    }
+
+    Call call(NetAllocator());
+    call.type = target.type;
+    call.length = static_cast<uint32>(writer.BitPosition());
+    call.part = target.reference.part;
+    call.number = static_cast<uint8>(rpc);
+    call.reliable = schema.Net().reliable;
+    call.calledNs = nowNs;
+    if (!call.bits.TryAppend(writer.View())) {
+        return {.drop = NetRpcDrop::NoMemory};
+    }
+
+    auto made = SharedPtr<Call>::TryMake(NetAllocator(), Move(call));
+    if (!made) {
+        return {.drop = NetRpcDrop::NoMemory};
+    }
+
+    out = Move(made.Value());
+    return {};
+}
+
+void NetRpcOutbox::FailCall(ObjectHandle object, uint32 rpc) noexcept {
+    const Target target = FindTarget(object, rpc);
+    if (target.drop == NetRpcDrop::None && target.type->Rpcs()[rpc].Net().reliable) {
+        FailReceivers(target, target.type->Rpcs()[rpc].Net());
+    }
+}
+
+// 도착을 약속한 것을 조용히 잃지 않는다.
+void NetRpcOutbox::FailReceivers(const Target& target, const FunctionNetMeta& net) noexcept {
+    const uint32 index = target.reference.object.Index();
+    for (uint32 number = 1; number <= peers_.Size(); ++number) {
+        if (ReceiverOf(number, index, net) == Receiver::Yes) {
+            FailMemory(*FindPeer(number), {});
+        }
+    }
+}
+
+void NetRpcOutbox::FailMemory(Peer& peer, StringView name) noexcept {
+    peer.failure = NetRpcOutboxFailure::Memory;
+    Log::Error(LogNetRepl,
+               "There is no memory to keep the reliable RPC {Rpc} for connection {Connection}, and "
+               "the connection must close",
+               name, peer.number);
+}
+
+NetRpcOutbox::Stream* NetRpcOutbox::OpenStream(Peer& peer, uint32 index) noexcept {
+    Stream* stream = nullptr;
+    if (UniquePtr<Stream>* known = peer.streams.Find(index)) {
+        stream = known->Get();
+    } else {
+        auto made = UniquePtr<Stream>::TryMake(NetAllocator(), index);
+        if (!made) {
+            return nullptr;
+        }
+
+        stream = made.Value().Get();
+        if (!peer.streams.Insert(index, Move(made.Value()))) {
+            return nullptr;
+        }
+    }
+
+    if (!stream->listed) {
+        if (!peer.busy.TryPushBack(stream)) {
+            return nullptr;
+        }
+
+        stream->listed = true;
+    }
+
+    stream->ended = false;
+    return stream;
+}
+
+void NetRpcOutbox::Add(Peer& peer, uint32 index, const SharedPtr<const Call>& call) noexcept {
+    Stream* stream = OpenStream(peer, index);
+    NetRpcDrop drop = NetRpcDrop::NoMemory;
+    if (stream != nullptr) {
+        if (call->reliable) {
+            drop = AddReliable(peer, *stream, call);
+        } else if (stream->unreliable.TryPushBack(Entry{.call = call})) {
+            drop = NetRpcDrop::None;
+            if (stream->unreliable.Size() > MaxUnreliable) {
+                (void)stream->unreliable.TryRemoveAt(0);
+                CountDrop(NetRpcDrop::UnreliableExpired);
+            }
+        }
+    }
+
+    if (drop != NetRpcDrop::None) {
+        CountDrop(drop);
+        if (drop == NetRpcDrop::NoMemory && call->reliable) {
+            FailMemory(peer, call->Name());
+        }
+
+        return;
+    }
+
+    MarkReady(peer, *stream);
+    replication_->Refresh(*replication_->ConnectionOf(peer.number), index);
+}
+
+NetRpcDrop NetRpcOutbox::AddReliable(Peer& peer, Stream& stream,
+                                     const SharedPtr<const Call>& call) noexcept {
+    const usize bytes = call->bits.Size();
+    if (stream.reliable.Size() >= MaxStreamCalls || stream.bytes + bytes > MaxStreamBytes ||
+        peer.pendingBytes + bytes > settings_.maxPendingBytes) {
+        peer.failure = NetRpcOutboxFailure::Overflow;
+        StringBuilder<> pending(NetAllocator());
+        (void)DescribePending(peer.number, pending);
+        Log::Error(LogNetRepl,
+                   "Too many reliable RPCs wait for connection {Connection}. {Rpc} of object "
+                   "{Object} does not fit and the connection must close. Waiting: {Rpcs}",
+                   peer.number, call->Name(), stream.index, pending.View());
+        return NetRpcDrop::Disconnected;
+    }
+
+    if (!stream.reliable.TryPushBack(Entry{.call = call, .sequence = stream.next})) {
+        return NetRpcDrop::NoMemory;
+    }
+
+    ++stream.next;
+    stream.bytes += bytes;
+    peer.pendingBytes += bytes;
+    WarnHalfFull(peer, stream, call->Name());
+    return NetRpcDrop::None;
+}
+
+void NetRpcOutbox::WarnHalfFull(Peer& peer, Stream& stream, StringView name) noexcept {
+    const bool streamHalf = !stream.warned && (stream.reliable.Size() > MaxStreamCalls / 2 ||
+                                               stream.bytes > MaxStreamBytes / 2);
+    const bool wholeHalf = !peer.warned && peer.pendingBytes > settings_.maxPendingBytes / 2;
+    if (!streamHalf && !wholeHalf) {
+        return;
+    }
+
+    stream.warned = stream.warned || streamHalf;
+    peer.warned = peer.warned || wholeHalf;
+    StringBuilder<> pending(NetAllocator());
+    (void)DescribePending(peer.number, pending);
+    Log::Warning(
+        LogNetRepl,
+        "Reliable RPCs of {Scope} wait for connection {Connection} and fill more than half "
+        "of the limit; the connection closes when it is full. The last one is {Rpc} of "
+        "object {Object}. Waiting: {Rpcs}",
+        streamHalf ? "one object" : "all objects", peer.number, name, stream.index, pending.View());
+}
+
+void NetRpcOutbox::ReleaseBytes(Peer& peer, Stream& stream, const Entry& entry) noexcept {
+    const usize bytes = entry.IsLive() ? entry.call->bits.Size() : 0;
+    stream.bytes -= bytes;
+    peer.pendingBytes -= bytes;
+}
+
+void NetRpcOutbox::MarkReady(const Peer& peer, const Stream& stream) noexcept {
+    NetServerReplication::RecordOf(*replication_->ConnectionOf(peer.number), stream.index).rpcs =
+        stream.IsReady();
+}
+
+template <class Why>
+bool NetRpcOutbox::DropWaiting(Peer& peer, Stream& stream, Why&& why) noexcept {
+    bool changed = false;
+    for (Entry& entry : stream.reliable) {
+        // 가는 중인 것은 결말을 기다린다. 같은 순번이 두 내용으로 다니지 않는다.
+        const NetRpcDrop drop =
+            entry.inFlight || !entry.IsLive() ? NetRpcDrop::None : why(entry, *entry.call);
+        if (drop != NetRpcDrop::None) {
+            CountDrop(drop);
+            ReleaseBytes(peer, stream, entry);
+            entry.call = {};
+            changed = true;
+        }
+    }
+
+    for (usize at = 0; at < stream.unreliable.Size();) {
+        const NetRpcDrop drop = why(stream.unreliable[at], *stream.unreliable[at].call);
+        if (drop == NetRpcDrop::None) {
+            ++at;
+            continue;
+        }
+
+        CountDrop(drop);
+        (void)stream.unreliable.TryRemoveAt(at);
+        changed = true;
+    }
+
+    return changed;
+}
+
+void NetRpcOutbox::Empty(Peer& peer, Stream& stream, NetRpcDrop why) noexcept {
+    uint64 live = stream.unreliable.Size();
+    for (const Entry& entry : stream.reliable) {
+        live += entry.IsLive() ? 1 : 0;
+    }
+
+    if (live != 0) {
+        CountDrop(why, live);
+    }
+
+    peer.pendingBytes -= stream.bytes;
+    stream.bytes = 0;
+    stream.reliable.Clear();
+    stream.unreliable.Clear();
+}
+
+void NetRpcOutbox::Drop(uint32 connection, uint32 index, NetRpcDrop why) noexcept {
+    Stream* stream = FindStream(connection, index);
+    if (stream == nullptr) {
+        return;
+    }
+
+    Peer& peer = *FindPeer(connection);
+    Empty(peer, *stream, why);
+    MarkReady(peer, *stream);
+    stream->next = 0;
+    stream->warned = false;
+    stream->ended = true;
+    if (!stream->listed) {
+        (void)peer.streams.Erase(index); // 아니면 BeginPass가 지운다
+    }
+}
+
+void NetRpcOutbox::Suspend(uint32 connection, uint32 index, NetRpcDrop why) noexcept {
+    Stream* stream = FindStream(connection, index);
+    if (stream != nullptr) {
+        Peer& peer = *FindPeer(connection);
+        (void)DropWaiting(peer, *stream, [&](const Entry&, const Call&) noexcept { return why; });
+        MarkReady(peer, *stream);
+    }
+}
+
+bool NetRpcOutbox::HasCalls(uint32 connection, uint32 index) const noexcept {
+    const Stream* stream = FindStream(connection, index);
+    return stream != nullptr && !stream->IsEmpty();
+}
+
+void NetRpcOutbox::BeginPass(uint64 nowNs) noexcept {
+    replication_->RequireNotSending();
+    const uint64 lifeNs = uint64{settings_.unreliableLifeMs} * 1'000'000;
+    for (const UniquePtr<Peer>& entry : peers_) {
+        if (!entry) {
+            continue;
+        }
+
+        Peer& peer = *entry;
+        for (usize at = peer.busy.Size(); at-- != 0;) {
+            Stream& stream = *peer.busy[at];
+            if (stream.IsEmpty()) {
+                stream.listed = false;
+                (void)peer.busy.TryRemoveAtSwap(at);
+                if (stream.ended) {
+                    (void)peer.streams.Erase(stream.index);
+                }
+
+                continue;
+            }
+
+            NetServerReplication::Connection& connection = *replication_->ConnectionOf(peer.number);
+            const NetServerReplication::Slot& slot = replication_->slots_[stream.index];
+            // 끝내는 중인 객체의 부분은 등록에서 이미 빠졌지만 받는 쪽에는 있다.
+            const bool live = slot.state == NetServerReplication::SlotState::Live;
+            const NetObjectId id(stream.index, slot.generation);
+            const auto why = [&](const Entry& waiting, const Call& call) noexcept {
+                if (live && replication_->PartOf({.object = id, .part = call.part}) == nullptr) {
+                    return NetRpcDrop::PartGone;
+                }
+
+                return !call.reliable && waiting.waited && nowNs - call.calledNs >= lifeNs
+                           ? NetRpcDrop::UnreliableExpired
+                           : NetRpcDrop::None;
+            };
+            const bool changed = DropWaiting(peer, stream, why);
+            for (Entry& waiting : stream.unreliable) {
+                waiting.waited = true;
+            }
+
+            if (changed) {
+                MarkReady(peer, stream);
+                // 다 비었으면 끝내는 객체를 이제 놓는다.
+                replication_->Refresh(connection, stream.index);
+            }
+        }
+    }
+}
+
+NetRpcOutbox::Batch NetRpcOutbox::Write(uint32 connection, uint32 index, NetBitWriter& writer,
+                                        usize maxItems, uint32 tailBits) noexcept {
+    Batch batch;
+    Stream* stream = FindStream(connection, index);
+    if (stream == nullptr || stream->IsEmpty()) {
+        return batch;
+    }
+
+    const auto take = [&](const Entry& entry, uint32 at, bool reliable) noexcept {
+        if (written_.Size() == NetMaxPacketItems || (reliable && batch.count == maxItems)) {
+            batch.left = true;
+            return false;
+        }
+
+        const NetBitMark mark = writer.Mark();
+        NetRpcItem item{.reliable = reliable, .live = entry.IsLive(), .sequence = entry.sequence};
+        if (entry.IsLive()) {
+            item.part = entry.call->part;
+            item.number = entry.call->number;
+            item.length = entry.call->length;
+        }
+
+        WriteRecordRpc(writer, item);
+        if (entry.IsLive()) {
+            WriteRpcBits(writer, entry.call->bits.View(), item.length);
+        }
+
+        if (writer.HasOverflowed() || writer.RemainingBits() < tailBits) {
+            writer.RollBack(mark);
+            batch.left = true;
+            return false;
+        }
+
+        (void)written_.TryPushBack(Written{.stream = stream, .entry = at, .reliable = reliable});
+        ++batch.count;
+        return true;
+    };
+
+    stream->VisitReady([&](uint32 at) noexcept { return take(stream->reliable[at], at, true); });
+    // 신뢰 RPC가 들어가지 않은 자리에도 작은 비신뢰 RPC는 들어갈 수 있다.
+    for (uint32 at = 0; at < stream->unreliable.Size(); ++at) {
+        if (!take(stream->unreliable[at], at, false)) {
+            break;
+        }
+    }
+
+    return batch;
+}
+
+void NetRpcOutbox::Track(uint32 connection, NetPacketWriter& packet, usize first) const noexcept {
+    NetServerReplication::Connection& target = *replication_->ConnectionOf(connection);
+    for (usize at = first; at < written_.Size(); ++at) {
+        const Written& entry = written_[at];
+        if (entry.reliable) {
+            const uint32 index = entry.stream->index;
+            const NetObjectId id(index, replication_->slots_[index].generation);
+            packet.Track(ItemOf(id, entry.stream->reliable[entry.entry].sequence,
+                                NetServerReplication::RecordOf(target, index).stream));
+        }
+    }
+}
+
+void NetRpcOutbox::DropWritten(usize first) noexcept {
+    (void)written_.TryResize(first);
+}
+
+void NetRpcOutbox::CommitWritten(uint32 connection) noexcept {
+    uint64 resent = 0;
+    uint64 unreliable = 0;
+    for (const Written& written : written_) {
+        Stream& stream = *written.stream;
+        if (written.reliable) {
+            Entry& entry = stream.reliable[written.entry];
+            resent += entry.sent ? 1 : 0;
+            entry.sent = true;
+            entry.inFlight = true;
+        } else {
+            // 앞에서부터 실었다.
+            (void)stream.unreliable.TryRemoveAt(0);
+            ++unreliable;
+        }
+    }
+
+    // 한 흐름의 것은 이어져 있다.
+    const Stream* marked = nullptr;
+    for (const Written& written : written_) {
+        if (written.stream != marked) {
+            marked = written.stream;
+            MarkReady(*FindPeer(connection), *marked);
+        }
+    }
+
+    written_.Clear();
+    if (stats_ != nullptr) {
+        stats_->Add(StatRpcResent, resent);
+        stats_->Add(StatRpcUnreliableSent, unreliable);
+    }
+}
+
+void NetRpcOutbox::OnItem(uint32 connection, const NetPacketItem& item, bool delivered) noexcept {
+    const uint32 index = item.id;
+    Stream* stream = FindStream(connection, index);
+    if (stream == nullptr) {
+        return;
+    }
+
+    const NetServerReplication::Record& record =
+        NetServerReplication::RecordOf(*replication_->ConnectionOf(connection), index);
+    const NetObjectId id(index, replication_->slots_[index].generation);
+    Peer& peer = *FindPeer(connection);
+    for (usize at = 0; at < stream->reliable.Size(); ++at) {
+        Entry& entry = stream->reliable[at];
+        const NetPacketItem mine = ItemOf(id, entry.sequence, record.stream);
+        if (!entry.inFlight || mine.first != item.first || mine.second != item.second) {
+            continue;
+        }
+
+        entry.inFlight = false;
+        if (delivered) {
+            if (entry.IsLive() && stats_ != nullptr) {
+                stats_->Add(StatRpcConfirmed);
+            }
+
+            ReleaseBytes(peer, *stream, entry);
+            (void)stream->reliable.TryRemoveAt(at);
+        } else if (entry.IsLive() && (record.paused || record.blocked)) {
+            // 멈춘 동안 잃었다. 돌아와도 옛일이다.
+            CountDrop(record.paused ? NetRpcDrop::OutOfScope : NetRpcDrop::ObjectTooLarge);
+            ReleaseBytes(peer, *stream, entry);
+            entry.call = {};
+        }
+
+        break;
+    }
+
+    MarkReady(peer, *stream);
+}
+
+NetRpcOutboxFailure NetRpcOutbox::FailureOf(uint32 connection) const noexcept {
+    const Peer* peer = FindPeer(connection);
+    return peer != nullptr ? peer->failure : NetRpcOutboxFailure::None;
+}
+
+usize NetRpcOutbox::PendingCalls(uint32 connection) const noexcept {
+    const Peer* peer = FindPeer(connection);
+    usize count = 0;
+    for (usize at = 0; peer != nullptr && at < peer->busy.Size(); ++at) {
+        count += peer->busy[at]->unreliable.Size();
+        for (const Entry& entry : peer->busy[at]->reliable) {
+            count += entry.IsLive() ? 1 : 0;
+        }
+    }
+
+    return count;
+}
+
+Result<void> NetRpcOutbox::DescribePending(uint32 connection,
+                                           StringBuilderBase& out) const noexcept {
+    NetRpcNameCounts names;
+    const Peer* peer = FindPeer(connection);
+    for (usize at = 0; peer != nullptr && at < peer->busy.Size(); ++at) {
+        for (const Entry& entry : peer->busy[at]->reliable) {
+            if (entry.IsLive()) {
+                names.Add(entry.call->Name());
+            }
+        }
+    }
+
+    return names.Write(out);
+}
+
+} // namespace rocks::net

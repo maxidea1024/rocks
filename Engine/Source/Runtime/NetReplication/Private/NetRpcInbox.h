@@ -1,0 +1,129 @@
+#pragma once
+
+#include "NetRpcReferences.h"
+#include "NetRpcWire.h"
+
+#include <Core/Containers/Array.h>
+#include <Core/Containers/HashMap.h>
+#include <Core/Memory/UniquePtr.h>
+#include <NetReplication/NetClientReplication.h>
+#include <NetReplication/NetRpc.h>
+
+namespace rocks::net {
+
+class NetStatBlock;
+
+// 레코드에 붙어 온 RPC를 순서대로 모아 돌린다(Docs/Design/GameNetworking 8.15절).
+// NetClientReplication이 갖고 부른다. 객체의 자리(index)마다 흐름이 하나이고 대기열은 모두 함께
+// 쓴다.
+//
+// 레코드 하나는 두 걸음이다. Read는 다 읽고 자리를 잡아 두며 아무것도 받은 것으로 적지 않는다.
+// 레코드가 온전하면 Accept가 적는다. Accept는 실패하지 않는다.
+class NetRpcInbox {
+public:
+    // 루트 하나가 돌지 못하고 쌓을 수 있는 신뢰 RPC다. 이미 받았다고 알린 것이라 버릴 수 없으므로
+    // 넘으면 접속을 닫는다. byte는 풀어 놓은 인자의 메모리다.
+    static constexpr usize MaxQueuedCalls = 1024;
+    static constexpr usize MaxQueuedBytes = 256 * 1024;
+    // 루트 하나의 비신뢰 RPC다. NetStarted가 오지 않는 동안 쌓이지 않게 한다. 넘는 것은 버린다.
+    static constexpr usize MaxUnreliable = 64;
+
+    // owner의 references_가 있어야 한다. 모두 이것보다 오래 산다.
+    explicit NetRpcInbox(NetClientReplication& owner) noexcept;
+    ~NetRpcInbox();
+    NetRpcInbox(const NetRpcInbox&) = delete;
+    NetRpcInbox& operator=(const NetRpcInbox&) = delete;
+
+    // 다음 호출부터 셀 곳이다. null이면 세지 않는다.
+    void SetStats(NetStatBlock* stats) noexcept {
+        stats_ = stats;
+    }
+
+    // 레코드의 끝(rpcs)을 읽는다. 오류: OutOfMemory면 레코드를 받지 않은 것으로 하고 다시 받는다.
+    // 그 밖의 것은 상대의 잘못이다.
+    Result<void> Read(NetBitReader& reader, uint32 index, const NetClientReplication::Slot& slot,
+                      uint64 serverTick) noexcept;
+    // 방금 읽은 것을 받는다. 레코드가 틀렸으면 부르지 않는다.
+    void Accept(uint32 index) noexcept;
+
+    // 흐름의 회차가 바뀌었다. 순번이 처음으로 돌아가고, 앞을 기다리던 것은 버린다. 차례가 된 것은
+    // 그대로 돈다.
+    void Restart(uint32 index) noexcept;
+    // 이 자리의 객체가 없어졌다. 남은 것을 버린다.
+    void Remove(uint32 index, NetRpcDrop why) noexcept;
+    void Clear(NetRpcDrop why) noexcept;
+    // 남은 것을 버리고, 그 뒤에 오는 것도 이 까닭으로 버린다. Clear로 푼다. 본문 안에서 부르면 그
+    // 본문이 끝난 뒤부터다.
+    void Stop(NetRpcDrop why) noexcept;
+
+    // 돌릴 차례인 것이 남았는지다.
+    bool HasCalls(uint32 index) const noexcept;
+
+    // 받은 순서로 돌린다. 게임 코드가 돈다. 대상이 시작하기를 기다리는 것은 남는다. last면 이번
+    // 프레임의 마지막이라 비신뢰 RPC는 남기지 않는다.
+    void Run(bool last) noexcept;
+
+    // 상한을 넘었다. 이제 아무것도 돌리지 않는다(Stop). Clear로 푼다.
+    bool HasOverflowed() const noexcept {
+        return overflowed_;
+    }
+
+    usize QueuedCount() const noexcept {
+        return queue_.Size();
+    }
+
+    usize HeldCount() const noexcept {
+        return heldCount_;
+    }
+
+private:
+    struct Call;
+    struct Held;
+    struct Flow;
+    // 레코드에서 읽은 것 하나다.
+    struct Arrived {
+        uint16 sequence = 0;
+        bool reliable = false;
+        bool live = false;
+        NetRpcDrop drop = NetRpcDrop::None;
+        UniquePtr<Call> call{};
+    };
+
+    enum class Readiness : uint8;
+
+    Flow* FindFlow(uint32 index) const noexcept;
+    Result<void> ReadCall(NetBitReader& reader, const NetRpcItem& item, uint32 index,
+                          const NetClientReplication::Slot& slot, uint64 serverTick,
+                          Arrived& arrived) noexcept;
+    // Accept가 쓸 자리를 모두 잡는다.
+    Result<void> TryReserve(uint32 index) noexcept;
+    void AcceptOne(Flow* flow, Arrived& arrived) noexcept;
+    // 신뢰 RPC 하나를 흐름에 넣을 수 있는지다. 아니면 넘친 것으로 적고 알린다.
+    bool HasRoom(const Flow& flow, const Call& call) noexcept;
+    void Enqueue(Flow& flow, UniquePtr<Call> call) noexcept;
+    void DropHeld(Flow& flow, NetRpcDrop why) noexcept;
+    // 끝났으면 참이다. 거짓이면 대기열에 남는다.
+    bool TryRun(const Call& call, const Flow& flow, bool last) noexcept;
+    Readiness Ask(const Call& call, ObjectHandle& object) const noexcept;
+    // later면 메모리가 없어 본문을 부르지 못했다.
+    NetRpcDrop Invoke(const Call& call, ObjectHandle object, bool& later) noexcept;
+    void Count(const NetStat& stat) noexcept;
+    void CountDrop(NetRpcDrop why) noexcept;
+    void PublishGauges() noexcept;
+
+    NetClientReplication* owner_;
+    NetRpcInboxReferences references_;
+    NetStatBlock* stats_ = nullptr;
+    HashMap<uint32, UniquePtr<Flow>> flows_; // 객체의 자리로 찾는다
+    Array<UniquePtr<Call>> queue_;           // 받은 순서. 흐름이 언제나 있다
+    Array<Arrived> read_;                    // Read가 채우고 Accept가 비운다
+    // 적을 메모리도 없던 비신뢰 RPC다.
+    uint32 lost_ = 0;
+    usize heldCount_ = 0;
+    uint64 runs_ = 0;
+    NetRpcDrop stopped_ = NetRpcDrop::None; // None이 아니면 받지 않는다
+    bool overflowed_ = false;
+    bool running_ = false;
+};
+
+} // namespace rocks::net

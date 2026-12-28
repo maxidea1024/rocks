@@ -91,6 +91,9 @@ ROCKS_NETREPLICATION_API Result<uint32> SumFields(const NetSchema& schema, Span<
 // 잡는다.
 class ROCKS_NETREPLICATION_API NetRecordGuardWriter {
 public:
+    // Finish가 쓰는 bit 수다.
+    static constexpr uint32 TailBits = 8;
+
     NetRecordGuardWriter(NetBitWriter& writer, bool enabled) noexcept;
     void Finish() noexcept;
 

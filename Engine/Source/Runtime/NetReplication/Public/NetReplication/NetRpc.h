@@ -27,6 +27,12 @@ enum class NetRpcDrop : uint8 {
     CallerGone,        // 보낸 접속자가 떠났다
     ValidationFailed,  // 검증 함수가 거절했다
     Violation,         // 틀린 내용이다
+    NoOwner,           // 소유한 연결이 없는 객체의 OwnerClient다
+    NoRecipient,       // 받을 연결이 하나도 없다
+    NotRegistered,     // 복제하지 않는 객체다
+    OutOfScope,        // 보내기 전에 객체가 그 연결의 범위에서 나갔다
+    WithObject,        // 보내기 전에 객체가 없어졌다
+    ObjectTooLarge,    // 객체가 너무 커서 그 연결에 보내지 못하고 있다
     WorldEnded,
 };
 

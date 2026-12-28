@@ -216,7 +216,7 @@ void NetServerLevels::Close(uint32 connection, Peer& peer, Entry& entry) noexcep
             // 날아가던 레코드의 결말이 기록을 되살리지 못하게 한다.
             NetServerReplication::NextEpoch(NetServerReplication::RecordOf(target, index));
             owner_->SetPending(target, index, false);
-            NetServerReplication::ClearRecord(target, index);
+            owner_->ClearRecord(target, index);
         };
         for (const Member& member : levels_[entry.level - 1]->members) {
             if (NetServerReplication::RecordOf(target, member.index).state !=

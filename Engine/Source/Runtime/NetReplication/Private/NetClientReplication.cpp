@@ -4,6 +4,7 @@
 #include "NetCorruptRead.h"
 #include "NetFieldChange.h"
 #include "NetReplicationLog.h"
+#include "NetRpcInbox.h"
 #include "NetStateWire.h"
 #include "NetSumReferences.h"
 
@@ -222,6 +223,17 @@ uint32 NetClientReplication::PartNumber(const Slot& slot, usize part) noexcept {
                                  : NetObjectReference::AddedPart + slot.parts[part].serial;
 }
 
+const NetClientReplication::Part* NetClientReplication::FindPart(const Slot& slot,
+                                                                 uint32 number) noexcept {
+    for (usize part = 0; part < slot.parts.Size(); ++part) {
+        if (PartNumber(slot, part) == number) {
+            return &slot.parts[part];
+        }
+    }
+
+    return nullptr;
+}
+
 NetStateRef NetClientReplication::StateOf(NetObjectId id, usize part) const noexcept {
     const Slot* slot = FindSlot(id.Index());
     return slot != nullptr && slot->generation == id.Generation() && part < slot->parts.Size()
@@ -371,6 +383,7 @@ Result<bool> NetClientReplication::OpenState(NetBitReader& reader, uint32 oldest
         return Result<bool>::Failure(ready.Error());
     }
 
+    rpcs_->SetStats(context.stats);
     const NetStateHeader header = ReadStateHeader(reader);
     if (reader.HasFailed()) {
         return Result<bool>::Failure(ErrorCode::CorruptData);
@@ -390,6 +403,7 @@ Result<bool> NetClientReplication::OpenState(NetBitReader& reader, uint32 oldest
     indexBits_ = header.indexBits;
     references_->SetIndexBits(indexBits_);
     readRevision_ = header.revision;
+    readServerTick_ = header.serverTick;
     stepRevision_ = header.revision;
     if (header.revision >= lastRevision_) {
         lastRevision_ = header.revision;
@@ -427,6 +441,15 @@ Result<void> NetClientReplication::TryPrepare() noexcept {
         }
 
         compareReferences_ = Move(made.Value());
+    }
+
+    if (!rpcs_) {
+        auto made = UniquePtr<NetRpcInbox>::TryMake(NetAllocator(), *this);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        rpcs_ = Move(made.Value());
     }
 
     return Result<void>::Success();
@@ -471,6 +494,7 @@ Result<void> NetClientReplication::ReadMessage(Span<const uint8> message,
             return CloseRead(Move(ready), given);
         }
 
+        rpcs_->SetStats(given.stats);
         const NetValueContext context = WithReferences(given);
         return CloseRead(levels_.Read(kind, reader, context), context);
     }
@@ -745,8 +769,7 @@ Result<void> NetClientReplication::ReadCreate(NetBitReader& reader, uint32 index
     slot.createdIn = frame_;
     slot.generation = generation;
     slot.baseParts = static_cast<uint16>(baseParts);
-    slot.stream = stream;
-    slot.hasStream = true;
+    SetStream(index, slot, stream);
     slot.owned = owned;
     slot.controlling = controlling;
     auto read = ApplyStructure(reader, index, slot, structure);
@@ -760,10 +783,8 @@ Result<void> NetClientReplication::ReadCreate(NetBitReader& reader, uint32 index
         read = ReadSums(reader, index, slot, 0, context);
     }
 
-    if (read && !guard.Finish()) {
-        Log::Error(LogNetRepl, "The record of a new {Type} does not end where it should",
-                   table_->At(schemas[0])->Schema().Name());
-        read = Corrupt(reader);
+    if (read) {
+        read = CloseRecord(reader, index, slot, guard);
     }
 
     if (known) {
@@ -806,8 +827,7 @@ Result<void> NetClientReplication::ReadUpdate(NetBitReader& reader, uint32 index
 
     if (reader.ReadBool()) {
         if (reader.ReadBool()) {
-            slot.stream = static_cast<uint8>(reader.ReadBits(NetRpcStreamBits));
-            slot.hasStream = true;
+            SetStream(index, slot, static_cast<uint8>(reader.ReadBits(NetRpcStreamBits)));
             slot.owned = reader.ReadBool();
             slot.controlling = reader.ReadBool();
         }
@@ -858,6 +878,15 @@ Result<void> NetClientReplication::ReadUpdate(NetBitReader& reader, uint32 index
         }
     }
 
+    return CloseRecord(reader, index, slot, guard);
+}
+
+Result<void> NetClientReplication::CloseRecord(NetBitReader& reader, uint32 index, const Slot& slot,
+                                               NetRecordGuardReader& guard) noexcept {
+    if (auto read = rpcs_->Read(reader, index, slot, readServerTick_); !read) {
+        return read;
+    }
+
     if (!guard.Finish()) {
         Log::Error(LogNetRepl,
                    "The record of object {Index} of {Type} does not end where it should", index,
@@ -865,7 +894,17 @@ Result<void> NetClientReplication::ReadUpdate(NetBitReader& reader, uint32 index
         return Corrupt(reader);
     }
 
+    rpcs_->Accept(index);
     return Result<void>::Success();
+}
+
+void NetClientReplication::SetStream(uint32 index, Slot& slot, uint8 stream) noexcept {
+    if (!slot.hasStream || slot.stream != stream) {
+        rpcs_->Restart(index);
+    }
+
+    slot.stream = stream;
+    slot.hasStream = true;
 }
 
 Result<void> NetClientReplication::ReadStructure(NetBitReader& reader, uint32 baseParts,
@@ -1258,6 +1297,10 @@ void NetClientReplication::Loosen(uint32 index, Slot& slot, bool keepTypes) noex
     }
 
     const NetObjectId id(index, slot.generation);
+    if (rpcs_) {
+        rpcs_->Remove(index, NetRpcDrop::NoObject);
+    }
+
     UnwatchParts(slot);
     host_->Unbind(id, store_.Object(slot.parts[0].ref));
     NoteStep("unbound", id);
@@ -1324,6 +1367,10 @@ void NetClientReplication::DropState(NetStateRef ref) noexcept {
 
 // 상태를 버리고 빈 자리로 돌린다.
 void NetClientReplication::ResetSlot(uint32 index, Slot& slot) noexcept {
+    if (rpcs_) {
+        rpcs_->Remove(index, NetRpcDrop::NoObject);
+    }
+
     for (const Part& part : slot.parts) {
         if (part.ref.IsValid()) {
             DropState(part.ref);

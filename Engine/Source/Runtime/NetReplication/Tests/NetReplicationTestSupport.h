@@ -131,6 +131,10 @@ public:
     void OnRoleChanged(NetObjectId id, ObjectHandle root, NetRole role,
                        bool owned) noexcept override;
     NetObjectPhase PhaseOf(ObjectHandle root, ObjectHandle part) const noexcept override;
+    bool WaitsToStart(ObjectHandle, ObjectHandle) const noexcept override {
+        return waitsToStart;
+    }
+
     NetPlacementAnswer PlacementOf(NetObjectId id, ObjectHandle root) const noexcept override;
     bool Place(NetObjectId id, ObjectHandle root) noexcept override;
     bool Hold(NetObjectId id, ObjectHandle root) noexcept override;
@@ -210,6 +214,8 @@ public:
     NetFieldMask lost{};
     // 거짓이면 모든 객체가 아직 시작 전이다.
     bool playing = true;
+    // 시작 전인 것이 곧 시작할 것인지다.
+    bool waitsToStart = true;
     uint32 spawned = 0;
     uint32 finished = 0;
     uint32 destroyed = 0;

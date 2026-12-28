@@ -13,7 +13,7 @@
 // RPC 선언의 시험 대상이다(Docs/Design/GameNetworking 8.10–8.13절): 세 방향, 지정자와 매개변수의
 // 여러 형식, 검증 함수, RPC를 더하는 파생. 등록과 갈래(NetRpcTests), 인자의
 // schema(NetRpcSchemaTests), 실행 문맥(RpcContextTests), 주고받기(NetClientRpcsTests,
-// NetServerRpcsTests)가 쓴다. 본문은 받은 것을 적어 두고 hook을 부른다.
+// NetServerRpcsTests, NetRpcEvent*Tests)가 쓴다. 본문은 받은 것을 적어 두고 hook을 부른다.
 namespace rocks::reflection_fixture {
 
 ROCKS_CLASS()
@@ -162,6 +162,98 @@ public:
         Ran(static_cast<int32>(objects.Size()));
     }
     ROCKS_RPC_SENDER(SendGather, RpcCommands::Gather)
+
+    ROCKS_PROPERTY(Replicated) int32 score = 0;
+
+    // 본문이 받은 값이다. 온 순서다.
+    ROCKS_NATIVE() Array<int32> log;
+    ROCKS_NATIVE() ObjectHandle target;
+    ROCKS_NATIVE() Name label;
+    ROCKS_NATIVE() ClassRef<ReplicatedModel> kind;
+    ROCKS_NATIVE() Array<uint8> blob;
+    ROCKS_NATIVE() SoftObjectRef<> asset;
+    ROCKS_NATIVE() bool failed = false;
+    ROCKS_NATIVE() Hook hook = nullptr;
+    ROCKS_NATIVE() void* hookUser = nullptr;
+
+private:
+    void Ran(int32 value) noexcept {
+        failed = !log.TryPushBack(value) || failed;
+        if (hook != nullptr) {
+            hook(*this, value, hookUser);
+        }
+    }
+};
+
+// 클라이언트로 가는 흐름의 시험 대상이다. 받은 순서를 log에 적는다.
+ROCKS_CLASS()
+class RpcEvents final : public Object {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit RpcEvents(Allocator& allocator) noexcept
+        : log(allocator), blob(allocator), asset(allocator) {
+    }
+
+    using Hook = void (*)(RpcEvents& events, int32 value, void* user) noexcept;
+
+    ROCKS_FUNCTION(Rpc = "AllClients", Reliable)
+    void Tell(int32 value) noexcept {
+        Ran(value);
+    }
+    ROCKS_RPC_SENDER(SendTell, RpcEvents::Tell)
+
+    ROCKS_FUNCTION(Rpc = "AllClients", Reliable, SkipOwner)
+    void TellOthers(int32 value) noexcept {
+        Ran(value);
+    }
+    ROCKS_RPC_SENDER(SendTellOthers, RpcEvents::TellOthers)
+
+    ROCKS_FUNCTION(Rpc = "OwnerClient", Reliable)
+    void Answer(int32 value) noexcept {
+        Ran(value);
+    }
+    ROCKS_RPC_SENDER(SendAnswer, RpcEvents::Answer)
+
+    ROCKS_FUNCTION(Rpc = "AllClients", Unreliable)
+    void Flash(int32 value) noexcept {
+        Ran(value);
+    }
+    ROCKS_RPC_SENDER(SendFlash, RpcEvents::Flash)
+
+    ROCKS_FUNCTION(Rpc = "Server", Reliable)
+    void Ask(int32 value) noexcept {
+        Ran(value);
+    }
+    ROCKS_RPC_SENDER(SendAsk, RpcEvents::Ask)
+
+    ROCKS_FUNCTION(Rpc = "AllClients", Reliable)
+    void Show(WeakObjectRef<Object> other, Name text, ClassRef<ReplicatedModel> type,
+              const SoftObjectRef<>& icon) noexcept {
+        target = other.Handle();
+        label = text;
+        kind = type;
+        failed = !asset.TryAssign(icon);
+        Ran(0);
+    }
+    ROCKS_RPC_SENDER(SendShow, RpcEvents::Show)
+
+    // 레코드에 붙을 수 없는 크기까지 받는다.
+    ROCKS_FUNCTION(Rpc = "AllClients", Reliable)
+    void Load(ROCKS_PARAMETER(NetMaxCount = 2000) const Array<uint8>& bytes) noexcept {
+        blob.Clear();
+        failed = !blob.TryAppend(bytes.View());
+        Ran(static_cast<int32>(bytes.Size()));
+    }
+    ROCKS_RPC_SENDER(SendLoad, RpcEvents::Load)
+
+    // null은 몇 bit로 가지만 받는 쪽에서는 원소마다 자리를 차지한다.
+    ROCKS_FUNCTION(Rpc = "AllClients", Reliable)
+    void Gather(ROCKS_PARAMETER(NetMaxCount = 200)
+                    const Array<WeakObjectRef<Object>>& objects) noexcept {
+        Ran(static_cast<int32>(objects.Size()));
+    }
+    ROCKS_RPC_SENDER(SendGather, RpcEvents::Gather)
 
     ROCKS_PROPERTY(Replicated) int32 score = 0;
 

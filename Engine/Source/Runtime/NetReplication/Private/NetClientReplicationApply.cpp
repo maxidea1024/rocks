@@ -3,6 +3,7 @@
 #include "NetCompareReferences.h"
 #include "NetFieldChange.h"
 #include "NetReplicationLog.h"
+#include "NetRpcInbox.h"
 #include "NetStateWire.h"
 #include "NetSumReferences.h"
 
@@ -65,6 +66,10 @@ void NetClientReplication::ApplyGroup(Reach reach, const NetValueContext& contex
     TellChanges(reach);
     TellRoles(reach);
     if (reach == Reach::All) {
+        if (rpcs_) {
+            rpcs_->Run(false);
+        }
+
         SettleQueue(context);
     }
 
@@ -760,7 +765,8 @@ void NetClientReplication::ReleaseSettled(const NetValueContext& context) noexce
     for (usize entry = 0; entry < queue_.Size();) {
         const uint32 index = queue_[entry];
         Slot& slot = *FindSlot(index);
-        if (slot.detaching && !HasWork(slot)) {
+        // 남은 RPC는 객체가 시작한 뒤에 돈다.
+        if (slot.detaching && !HasWork(slot) && !(rpcs_ && rpcs_->HasCalls(index))) {
             Release(index, slot, context); // queue_에서도 빠진다
         } else {
             ++entry;
@@ -778,6 +784,10 @@ void NetClientReplication::Release(uint32 index, Slot& slot,
     }
 
     CountApplied(context, StatReplDetached);
+    if (rpcs_) {
+        rpcs_->Remove(index, NetRpcDrop::NoObject);
+    }
+
     UnwatchParts(slot); // 이제 이쪽의 객체다
     host_->Detach(NetObjectId(index, slot.generation), store_.Object(slot.parts[0].ref));
     NoteStep("released", NetObjectId(index, slot.generation));
@@ -917,6 +927,10 @@ void NetClientReplication::Clear(const NetValueContext& given) noexcept {
     ++progress_; // 지난번 뒤에 게임 코드가 돌았다
     stepRevision_ = 0;
     const NetValueContext context = WithReferences(given);
+    if (rpcs_) {
+        rpcs_->SetStats(given.stats);
+    }
+
     // 남기기로 한 객체를 먼저 놓는다. 그 값에는 아래에서 없앨 객체의 참조가 있을 수 있다.
     if (failure_ == ErrorCode::None) {
         ApplyGroup(Reach::Detaching, context);
@@ -934,6 +948,10 @@ void NetClientReplication::Clear(const NetValueContext& given) noexcept {
     }
 
     queue_.Clear();
+    if (rpcs_) {
+        rpcs_->Clear(NetRpcDrop::Disconnected);
+    }
+
     for (uint32 page = 0; page < pages_.Size(); ++page) {
         for (uint32 cell = 0; pages_[page] && cell < PageSlots; ++cell) {
             Slot& slot = pages_[page]->slots[cell];
@@ -972,6 +990,7 @@ void NetClientReplication::Clear(const NetValueContext& given) noexcept {
     lastRevision_ = 0;
     readRevision_ = 0;
     lastServerTick_ = 0;
+    readServerTick_ = 0;
     failure_ = ErrorCode::None;
     typeMismatch_ = false;
     if (context.stats != nullptr) {
@@ -990,12 +1009,45 @@ usize NetClientReplication::ApplyPending(const NetValueContext& given, uint64 no
 
     ++progress_; // 지난번 뒤에 게임 코드가 돌았다
     stepRevision_ = 0;
+    if (rpcs_) {
+        rpcs_->SetStats(given.stats);
+    }
+
     const NetValueContext context = WithReferences(given);
     ApplyGroup(Reach::All, context);
     NoteWaits(nowNs);
     levels_.NoteWaits(nowNs);
     ReleaseOverdue(nowNs, context);
     return queue_.Size();
+}
+
+void NetClientReplication::RunRpcs(const NetValueContext& given) noexcept {
+    const Working working(*this);
+    RequireOutsideNotifyGroup();
+    if (failure_ != ErrorCode::None || !rpcs_) {
+        return;
+    }
+
+    ++progress_; // 지난번 뒤에 게임 코드가 돌았다
+    stepRevision_ = 0;
+    rpcs_->SetStats(given.stats);
+    rpcs_->Run(true);
+    ReleaseSettled(WithReferences(given));
+}
+
+void NetClientReplication::EndRpcs(const NetValueContext& given, NetRpcDrop why) noexcept {
+    if (rpcs_) {
+        rpcs_->SetStats(given.stats);
+        rpcs_->Stop(why);
+    }
+}
+
+bool NetClientReplication::HasRpcOverflow() const noexcept {
+    return rpcs_ && rpcs_->HasOverflowed();
+}
+
+usize NetClientReplication::WaitingRpcCount() const noexcept {
+    return rpcs_ ? rpcs_->QueuedCount() + rpcs_->HeldCount() : 0;
 }
 
 } // namespace rocks::net
