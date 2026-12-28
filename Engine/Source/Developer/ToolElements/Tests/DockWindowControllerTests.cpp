@@ -445,6 +445,8 @@ TEST(ToolElements_DockWindowSkipsHiddenAreas) {
     CHECK(!home.area->IsOpen("Outliner"));
     CHECK(bench.docks->IsTabOpen(*home.window, "Outliner"));
 
+    // 새 창은 놓은 자리에 탭 머리가 온다. 옮기지 않으면 다음 끌기가 제자리라 끌기가 되지 않는다.
+    bench.desktop.last->Place(MovedOrigin, MovedWidth, MovedHeight);
     home.area->SetVisibility(Visibility::Visible);
     REQUIRE(bench.windows.Step());
     floating = bench.docks->FloatingWindow(*home.window, 0);
