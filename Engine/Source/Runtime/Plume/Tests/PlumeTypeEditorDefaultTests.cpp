@@ -9,8 +9,8 @@
 
 // PU8g2 타입 편집기 기본값 시험이다(Docs/Design/Plume/09-DataPorts/09.19-Pu8g2DebugDrawPort.ko.md
 // 9.19.9절 PUD340·9.19.11절 "등록·자산·기본값"): color (1,1,1,1), quat (0,0,0,1), matrix 단위,
-// 나머지 데이터셋 타입(float·half·vector·position·int·bool·id·double·enum)은 모든 byte 0, 그래프
-// 전용·객체·모르는 타입은 InvalidArgument(out 빔), IsZero 판정.
+// 나머지 데이터셋 타입(float·half·vector·position·int·bool·id·randInfo·enum)은 모든 byte 0, 그래프
+// 전용·double·객체·모르는 타입은 InvalidArgument(out 빔), IsZero 판정.
 namespace plume_type_editor_default_tests_file {
 
 using namespace rocks;
@@ -92,8 +92,7 @@ TEST(Plume_TypeEditorDefaultZero) {
     for (const PlumeTypeId type :
          {PlumeTypes::Float, PlumeTypes::Half, PlumeTypes::Vec2, PlumeTypes::Vec3, PlumeTypes::Vec4,
           PlumeTypes::HalfVec2, PlumeTypes::HalfVec3, PlumeTypes::HalfVec4, PlumeTypes::Position,
-          PlumeTypes::Int, PlumeTypes::Bool, PlumeTypes::Id, PlumeTypes::RandInfo,
-          PlumeTypes::Double}) {
+          PlumeTypes::Int, PlumeTypes::Bool, PlumeTypes::Id, PlumeTypes::RandInfo}) {
         CHECK(AllZero(type));
         CHECK(PlumeTypeEditorDefaultIsZero(type));
     }
@@ -106,10 +105,11 @@ TEST(Plume_TypeEditorDefaultZero) {
 }
 
 TEST(Plume_TypeEditorDefaultInvalid) {
-    // 데이터셋 타입이 아니면(그래프 전용·객체·포트·모르는 번호) InvalidArgument이고 out은 빈다.
+    // 데이터셋 타입이 아니면(그래프 전용·double·객체·포트·모르는 번호) InvalidArgument이고 out은
+    // 빈다(double은 Double 분류라 데이터셋 타입이 아니다).
     for (const PlumeTypeId type :
-         {PlumeTypes::ParameterMap, PlumeTypes::Wildcard, PlumeTypes::Object, PlumeTypes::DataPort,
-          PlumeTypeId{EditorUnknownType}}) {
+         {PlumeTypes::ParameterMap, PlumeTypes::Wildcard, PlumeTypes::Double, PlumeTypes::Object,
+          PlumeTypes::DataPort, PlumeTypeId{EditorUnknownType}}) {
         Array<uint8> bytes(EditorAllocator());
         REQUIRE(static_cast<bool>(bytes.TryPushBack(EditorStale)));
         auto made = PlumeTypeEditorDefaultBytes(type, bytes);
