@@ -88,6 +88,9 @@ TEST(GraphView_NestedIssuesReachEveryOwner) {
     CHECK(ShowsNested(test, MachineHost, 3, Error));
     CHECK(ShowsNested(test, SampleCollapsedNode, 0, Warning));
     const GraphNodeElement* host = test.Canvas().FindNodeElement(MachineHost);
+    String toolTip(allocator);
+    REQUIRE(NestedImage(*host) != nullptr && NestedImage(*host)->GetToolTipText(toolTip));
+    CHECK(toolTip.View() == "3 problems inside");
     CHECK(host->Content().marked && host->Content().markSeverity == Warning);
     CHECK(host->Layout().hasError);
 

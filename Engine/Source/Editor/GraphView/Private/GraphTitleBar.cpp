@@ -227,15 +227,14 @@ void GraphTitleBar::SetNavigator(GraphNavigator* navigator) noexcept {
 
 void GraphTitleBar::SetDocumentName(const Text& name) noexcept {
     documentName_ = name.Clone();
-    // 이름만 바뀌어도 첫 조각을 다시 만든다.
-    places_.Clear();
+    isTrailStale_ = true;
     seen_ = 0;
 }
 
 void GraphTitleBar::ApplyTextContext(const ui::UiHostServices& host) noexcept {
     Element::ApplyTextContext(host);
     // 첫 조각은 풀어 둔 글이다.
-    places_.Clear();
+    isTrailStale_ = true;
     seen_ = 0;
 }
 
@@ -258,7 +257,7 @@ Result<void> GraphTitleBar::RefreshTrail() noexcept {
         }
     }
 
-    if (SamePlaces(places.View(), places_.View())) {
+    if (!isTrailStale_ && SamePlaces(places.View(), places_.View())) {
         return Result<void>::Success();
     }
 
@@ -272,6 +271,7 @@ Result<void> GraphTitleBar::RefreshTrail() noexcept {
         }
     }
 
+    isTrailStale_ = false;
     return Result<void>::Success();
 }
 
@@ -282,7 +282,8 @@ void GraphTitleBar::Update() noexcept {
 
     // 실패해도 다음 변경까지 다시 하지 않는다(같은 까닭으로 프레임마다 실패한다).
     seen_ = navigator_->Revision();
-    if (auto refreshed = RefreshTrail(); !refreshed) {
+    // NotReady는 캔버스가 사라진 그래프를 곧 떠난다는 뜻이다. 그때까지 앞의 경로를 둔다.
+    if (auto refreshed = RefreshTrail(); !refreshed && refreshed.Error() != ErrorCode::NotReady) {
         Log::Warning(LogGraphView, "A graph title bar could not show its path ({Error})",
                      ErrorCodeName(refreshed.Error()));
     }
@@ -339,7 +340,8 @@ ui::Button* GraphTitleBar::ButtonFor(GraphHistoryDirection direction) const noex
     return direction == GraphHistoryDirection::Back ? back_.Get() : forward_.Get();
 }
 
-Result<void> GraphTitleBar::OpenHistoryMenu(GraphHistoryDirection direction, uint32 user) noexcept {
+Result<void> GraphTitleBar::OpenHistoryMenu(GraphHistoryDirection direction, uint32 user,
+                                            ui::FocusCause cause) noexcept {
     ui::AffineTransform2D inverse;
     if (!initialized_ || navigator_ == nullptr || !GetGeometry().render.TryInverse(inverse)) {
         return Result<void>::Failure(ErrorCode::NotReady);
@@ -349,7 +351,7 @@ Result<void> GraphTitleBar::OpenHistoryMenu(GraphHistoryDirection direction, uin
     const ui::Geometry& button = ButtonFor(direction)->GetGeometry();
     menuDirection_ = direction;
     return menu_->OpenAt(inverse.Apply(button.render.Apply(Vec2{0.0f, button.size.y})), user,
-                         ui::FocusCause::Pointer);
+                         cause);
 }
 
 Result<SharedPtr<ui::Element>> GraphTitleBar::MakeHistoryMenu() noexcept {
@@ -460,7 +462,8 @@ ui::KeyReply GraphTitleBar::OnKeyEvent(const ui::KeyEvent& key) noexcept {
         const SharedPtr<ui::Element> focus = app->GetFocus(key.user);
         for (const GraphHistoryDirection direction :
              {GraphHistoryDirection::Back, GraphHistoryDirection::Forward}) {
-            if (focus.Get() == ButtonFor(direction) && OpenHistoryMenu(direction, key.user)) {
+            if (focus.Get() == ButtonFor(direction) &&
+                OpenHistoryMenu(direction, key.user, ui::FocusCause::Navigation)) {
                 return ui::KeyReply::Handled();
             }
         }

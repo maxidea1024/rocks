@@ -72,9 +72,12 @@ void GraphCanvas::SyncNestedIssues() noexcept {
     HashMap<Guid, NestedIssues> next(allocator_);
     if (!diagnostics_.IsEmpty()) {
         auto read = model_->Read();
-        const Result<void> collected = read ? CollectNestedIssues(read.Value().Document(), next)
-                                            : Result<void>::Failure(read.Error());
-        if (!collected) {
+        if (!read) {
+            // 닫혔거나 읽지 못하는 모델에는 표시할 노드도 없다. 다시 읽을 수 있으면 센다.
+            return;
+        }
+
+        if (auto collected = CollectNestedIssues(read.Value().Document(), next); !collected) {
             // 앞의 표시를 둔 채 다음 배치에서 다시 센다.
             Log::Warning(LogGraphView,
                          "A graph canvas could not count the problems inside its nodes ({Error})",

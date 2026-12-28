@@ -19,7 +19,7 @@ enum class GraphSwitchCause : uint8 {
 // 캔버스가 보이는 그래프를 바꾼 일 하나다(Docs/Design/NodeGraph 11.4.20절 GD-V155,
 // GraphCanvas::SetOnGraphSwitched).
 struct GraphSwitch {
-    // 떠난 그래프다. 없었으면 0이다.
+    // 떠난 그래프다. 없었거나 모델을 바꿨으면 0이다.
     Guid from{};
     // 떠날 때의 보기다. 아직 맞추지 않았거나 사라진 그래프면 비었다.
     Optional<GraphViewTransform> fromView{};

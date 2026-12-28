@@ -144,6 +144,32 @@ TEST(GraphView_TitleBarHistory) {
     CHECK(MenuRowAt(title.bar->OpenedHistoryMenu(), 2) == nullptr);
 }
 
+// 보던 그래프가 사라진 프레임에도 경로가 비지 않는다. 떠난 뒤에 줄어든다.
+TEST(GraphView_TitleBarWhenTheGraphIsRemoved) {
+    TitleBarBench title;
+    REQUIRE(title.ok && title.test.navigator.Open(MachineGraphA) && title.Paint());
+    REQUIRE(title.bar->Trail()->CrumbCount() == 3u);
+    GraphCommandList commands(title.test.bench.env.allocator);
+    REQUIRE(commands.RemoveNodes(SampleMain, Span<const Guid>(&MachineHost, 1)));
+    REQUIRE(title.test.bench.model->Execute(commands, Text::FromValue("Remove")).IsSuccess());
+    title.bar->Update();
+    CHECK(title.bar->Trail()->CrumbCount() == 3u);
+    REQUIRE(title.test.bench.Paint());
+    title.bar->Update();
+    CHECK(title.bar->Trail()->CrumbCount() == 1u && title.CrumbIs(0, DocumentName));
+}
+
+// 문서의 이름과 모델을 한 프레임에 바꿔도 앞 문서의 경로가 남지 않는다.
+TEST(GraphView_TitleBarDropsTheOldDocument) {
+    TitleBarBench title;
+    REQUIRE(title.ok && title.test.navigator.Open(MachineGraph) && title.Paint());
+    title.bar->SetDocumentName(Text::FromValue("Other"));
+    REQUIRE(title.test.bench.canvas->SetModel({}) && title.Paint());
+    CHECK(title.bar->Trail()->CrumbCount() == 0u);
+    REQUIRE(title.test.bench.canvas->SetModel(title.test.bench.model) && title.Paint());
+    CHECK(title.bar->Trail()->CrumbCount() == 1u && title.CrumbIs(0, "Other"));
+}
+
 // 좁으면 경로만 줄고 단추는 그대로다.
 TEST(GraphView_TitleBarNarrow) {
     TitleBarBench title;

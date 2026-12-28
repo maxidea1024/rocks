@@ -14,16 +14,26 @@ void GraphCanvas::SetOnGraphSwitched(GraphSwitchedHandler&& handler) noexcept {
     onGraphSwitched_ = Move(handler);
 }
 
-void GraphCanvas::SetOnNavigate(NavigateHandler&& handler) noexcept {
+void GraphCanvas::SetOnNavigate(NavigateHandler&& handler,
+                                CanNavigateHandler&& canHandle) noexcept {
     onNavigate_ = Move(handler);
+    canNavigate_ = Move(canHandle);
 }
 
-bool GraphCanvas::CanNavigate() const noexcept {
+void GraphCanvas::SetOnPresentationChanged(Delegate<void()>&& handler) noexcept {
+    onPresentationChanged_ = Move(handler);
+}
+
+bool GraphCanvas::TakesNavigation() const noexcept {
     return onNavigate_.IsBound() && model_.Get() != nullptr && !EditBusy();
 }
 
+bool GraphCanvas::CanNavigate(GraphNavigation where) const noexcept {
+    return TakesNavigation() && (!canNavigate_.IsBound() || canNavigate_.Execute(where));
+}
+
 bool GraphCanvas::Navigate(GraphNavigation where) noexcept {
-    return CanNavigate() && onNavigate_.Execute(where);
+    return TakesNavigation() && onNavigate_.Execute(where);
 }
 
 Result<void> GraphCanvas::MapNavigationCommands(const ui::CommandSet& graphEditor,
@@ -47,7 +57,7 @@ Result<void> GraphCanvas::MapNavigationCommands(const ui::CommandSet& graphEdito
             {.execute = Delegate<void()>::CreateLambda(
                  [self, where = command.where]() noexcept { (void)self->Navigate(where); }),
              .canExecute = Delegate<bool()>::CreateLambda(
-                 [self]() noexcept { return self->CanNavigate(); })});
+                 [self, where = command.where]() noexcept { return self->CanNavigate(where); })});
         if (!mapped) {
             return mapped;
         }

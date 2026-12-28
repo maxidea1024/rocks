@@ -659,7 +659,7 @@ Optional<ui::PointerReply> GraphCanvas::HandleLeftPointer(const ui::PointerEvent
                 // 마우스 엄지 단추는 지나온 길이다(11.4.20절 GD-V157 — UE SGraphEditorImpl).
                 if ((event.button == input::MouseButton::X1 ||
                      event.button == input::MouseButton::X2) &&
-                    CanNavigate()) {
+                    TakesNavigation()) {
                     (void)Navigate(event.button == input::MouseButton::X1
                                        ? GraphNavigation::Back
                                        : GraphNavigation::Forward);

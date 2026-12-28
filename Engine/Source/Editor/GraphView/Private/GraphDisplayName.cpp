@@ -50,7 +50,7 @@ Result<void> ReadGraphDisplayName(const nodegraph::GraphReadView& view,
                                   const nodegraph::Graph& graph, const GraphPinPresenter* presenter,
                                   Allocator& allocator, String& out) noexcept {
     out.Clear();
-    if (graph.ownerNode == Guid{}) {
+    if (graph.id == view.Document().mainGraph) {
         return Result<void>::Success();
     }
 

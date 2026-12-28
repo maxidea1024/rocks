@@ -74,6 +74,8 @@ Result<void> GraphNavigator::Follow(const SharedPtr<GraphViewModel>& model) noex
         model_ = {};
     }
 
+    isModelClosed_ = false;
+
     if (!model) {
         return Result<void>::Success();
     }
@@ -110,7 +112,10 @@ Result<void> GraphNavigator::Start(const SharedPtr<GraphCanvas>& canvas) noexcep
     canvas->SetOnGraphSwitched(
         GraphCanvas::GraphSwitchedHandler::CreateRaw(this, &GraphNavigator::OnGraphSwitched));
     canvas->SetOnNavigate(
-        GraphCanvas::NavigateHandler::CreateRaw(this, &GraphNavigator::OnNavigate));
+        GraphCanvas::NavigateHandler::CreateRaw(this, &GraphNavigator::OnNavigate),
+        GraphCanvas::CanNavigateHandler::CreateRaw(this, &GraphNavigator::CanNavigate));
+    canvas->SetOnPresentationChanged(
+        Delegate<void()>::CreateLambda([this]() noexcept { ++revision_; }));
     isStarted_ = true;
     ++revision_;
     return Result<void>::Success();
@@ -125,6 +130,7 @@ void GraphNavigator::Stop() noexcept {
     if (const SharedPtr<GraphCanvas> canvas = canvas_.Lock()) {
         canvas->SetOnGraphSwitched({});
         canvas->SetOnNavigate({});
+        canvas->SetOnPresentationChanged({});
         if (isMenuOpen_) {
             canvas->ClosePopup();
         }
@@ -143,6 +149,7 @@ void GraphNavigator::OnModelChanged(const nodegraph::GraphChangeBatch&, bool) no
 }
 
 void GraphNavigator::OnModelClosed() noexcept {
+    isModelClosed_ = true;
     ++revision_;
 }
 
@@ -191,8 +198,27 @@ bool GraphNavigator::OnNavigate(GraphNavigation where) noexcept {
     return false;
 }
 
+bool GraphNavigator::CanNavigate(GraphNavigation where) const noexcept {
+    switch (where) {
+    case GraphNavigation::Back:
+        return CanGoBack();
+    case GraphNavigation::Forward:
+        return CanGoForward();
+    case GraphNavigation::Parent:
+        return CanGoToParent();
+    case GraphNavigation::Child:
+        return HasChildren();
+    }
+
+    return false;
+}
+
+bool GraphNavigator::HasModel() const noexcept {
+    return model_ && !isModelClosed_;
+}
+
 bool GraphNavigator::CanGo(GraphHistoryDirection direction) const noexcept {
-    if (!model_) {
+    if (!HasModel()) {
         return false;
     }
 
@@ -209,7 +235,7 @@ bool GraphNavigator::CanGoForward() const noexcept {
 }
 
 bool GraphNavigator::Go(GraphHistoryDirection direction) noexcept {
-    if (!model_) {
+    if (!HasModel()) {
         return false;
     }
 
@@ -242,7 +268,10 @@ bool GraphNavigator::GoTo(usize entry) noexcept {
     const GraphHistoryEntry target = history_.Entries()[entry];
     if (target.graph == canvas->Graph()) {
         // 그래프가 그대로면 알림이 오지 않는다. 떠나는 자리의 보기는 여기서 적는다.
-        history_.StoreView(target.graph, canvas->View());
+        if (canvas->IsViewSettled()) {
+            history_.StoreView(target.graph, canvas->View());
+        }
+
         (void)history_.MoveTo(entry);
         ++revision_;
     } else {
@@ -266,7 +295,7 @@ bool GraphNavigator::GoTo(usize entry) noexcept {
 
 bool GraphNavigator::Open(Guid graph) noexcept {
     const SharedPtr<GraphCanvas> canvas = canvas_.Lock();
-    if (!canvas) {
+    if (!canvas || !HasModel()) {
         return false;
     }
 
@@ -279,30 +308,53 @@ bool GraphNavigator::Open(Guid graph) noexcept {
     return shown.IsOk();
 }
 
-bool GraphNavigator::GoToParent() noexcept {
+Guid GraphNavigator::Parent() const noexcept {
     const SharedPtr<GraphCanvas> canvas = canvas_.Lock();
-    if (!canvas || !model_) {
+    if (!canvas || !HasModel()) {
+        return {};
+    }
+
+    const auto read = model_->Read();
+    const nodegraph::Graph* found =
+        read ? ParentGraph(read.Value().View(), canvas->Graph()) : nullptr;
+    return found != nullptr ? found->id : Guid{};
+}
+
+bool GraphNavigator::CanGoToParent() const noexcept {
+    return !(Parent() == Guid{});
+}
+
+bool GraphNavigator::GoToParent() noexcept {
+    const Guid parent = Parent();
+    return !(parent == Guid{}) && Open(parent);
+}
+
+bool GraphNavigator::HasChildren() const noexcept {
+    const SharedPtr<GraphCanvas> canvas = canvas_.Lock();
+    if (!canvas || !HasModel()) {
         return false;
     }
 
-    Guid parent;
-    {
-        const auto read = model_->Read();
-        const nodegraph::Graph* found =
-            read ? ParentGraph(read.Value().View(), canvas->Graph()) : nullptr;
-        if (found == nullptr) {
-            return false;
-        }
-
-        parent = found->id;
+    const auto read = model_->Read();
+    if (!read) {
+        return false;
     }
 
-    return Open(parent);
+    const nodegraph::GraphReadView view = read.Value().View();
+    const nodegraph::Graph* shown = view.FindGraph(canvas->Graph());
+    for (usize index = 0; shown != nullptr && index < view.Document().graphs.Size(); ++index) {
+        const Guid owner = view.Document().graphs[index].ownerNode;
+        if (!(owner == Guid{}) && view.FindNode(*shown, owner) != nullptr) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 bool GraphNavigator::Enter(Guid node) noexcept {
     const SharedPtr<GraphCanvas> canvas = canvas_.Lock();
-    if (!canvas || !model_) {
+    if (!canvas || !HasModel()) {
         return false;
     }
 
@@ -352,7 +404,7 @@ bool GraphNavigator::Enter(Guid node) noexcept {
 Result<void> GraphNavigator::CollectTrail(Array<GraphPlace>& out) const noexcept {
     out.Clear();
     const SharedPtr<GraphCanvas> canvas = canvas_.Lock();
-    if (!canvas || !model_) {
+    if (!canvas || !HasModel()) {
         return Result<void>::Success();
     }
 
@@ -364,6 +416,10 @@ Result<void> GraphNavigator::CollectTrail(Array<GraphPlace>& out) const noexcept
     const nodegraph::GraphReadView view = read.Value().View();
     Array<const nodegraph::Graph*> chain(allocator_);
     const nodegraph::Graph* at = view.FindGraph(canvas->Graph());
+    if (at == nullptr && !(canvas->Graph() == Guid{})) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
     // 문서의 그래프 수보다 깊은 사슬은 고리다(잘못된 문서).
     while (at != nullptr && chain.Size() < view.Document().graphs.Size()) {
         if (auto pushed = chain.TryPushBack(at); !pushed) {
@@ -388,7 +444,7 @@ Result<void> GraphNavigator::CollectHistory(GraphHistoryDirection direction,
                                             Array<GraphPlace>& out) const noexcept {
     out.Clear();
     const SharedPtr<GraphCanvas> canvas = canvas_.Lock();
-    if (!canvas || !model_) {
+    if (!canvas || !HasModel()) {
         return Result<void>::Success();
     }
 
@@ -423,7 +479,7 @@ Result<void> GraphNavigator::CollectHistory(GraphHistoryDirection direction,
 Result<void> GraphNavigator::CollectChildren(Array<GraphPlace>& out) const noexcept {
     out.Clear();
     const SharedPtr<GraphCanvas> canvas = canvas_.Lock();
-    if (!canvas || !model_) {
+    if (!canvas || !HasModel()) {
         return Result<void>::Success();
     }
 
@@ -482,11 +538,13 @@ bool GraphNavigator::OpenChildMenu() noexcept {
         return false;
     }
 
-    // 캔버스가 앞 팝업을 닫으며 알리므로 연 뒤에 표시한다. 열지 못한 까닭은 캔버스가 로그로 남긴다.
+    // 키로 연 것이다. 캔버스가 앞 팝업을 닫으며 알리므로 연 뒤에 표시한다. 열지 못한 까닭은
+    // 캔버스가 로그로 남긴다.
     const Result<void> opened = canvas->OpenMenu(
         canvas->PastePoint(),
         GraphCanvas::FillMenuHandler::CreateRaw(this, &GraphNavigator::FillChildMenu),
-        Delegate<void()>::CreateLambda([this]() noexcept { isMenuOpen_ = false; }));
+        Delegate<void()>::CreateLambda([this]() noexcept { isMenuOpen_ = false; }), 0,
+        ui::FocusCause::Navigation);
     isMenuOpen_ = opened.IsOk();
     return isMenuOpen_;
 }

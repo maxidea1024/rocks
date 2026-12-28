@@ -41,6 +41,7 @@
 #include <NodeGraphTools/GraphActions.h>
 #include <NodeGraphTools/GraphArrange.h>
 #include <UiCore/Element.h>
+#include <UiCore/FocusCause.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Application/Platform.h>
 #include <UiFramework/Popups/MenuAnchor.h>
@@ -160,6 +161,8 @@ public:
     using GraphSwitchedHandler = Delegate<void(const GraphSwitch&)>;
     // 이동 키와 단추다. 옮겼거나 목록을 열었으면 참이다.
     using NavigateHandler = Delegate<bool(GraphNavigation)>;
+    // 그 이동을 지금 할 수 있는지다.
+    using CanNavigateHandler = Delegate<bool(GraphNavigation)>;
     // 호스트 메뉴(OpenMenu)를 채운다.
     using FillMenuHandler = Delegate<Result<void>(ui::MenuBuilder&)>;
     // 연결 drag를 핀 밖(노드 몸통·빈 곳·연결선)에 놓았다(인자는 놓은 그래프 점과 시작 핀 목록 —
@@ -213,8 +216,13 @@ public:
     void SetOnGraphSwitched(GraphSwitchedHandler&& handler) noexcept;
     // 그래프 사이를 옮기는 키와 단추의 처리기다(GD-V157): Page Up·Page Down 명령, 고른 것이 없을
     // 때의 Backspace, 마우스 엄지 단추, 빈 곳 두 번 누르기. 처리기가 없으면 그 키와 단추는 캔버스가
+    // 받지 않는다. canHandle은 두 명령을 켤지 정한다(비면 언제나 켠다). 꺼진 명령의 키는 캔버스가
     // 받지 않는다. 캔버스가 쥔다. GraphNavigator가 쓴다.
-    void SetOnNavigate(NavigateHandler&& handler) noexcept;
+    void SetOnNavigate(NavigateHandler&& handler, CanNavigateHandler&& canHandle = {}) noexcept;
+    // 노드의 제목이 문서의 변경 없이 바뀌었을 때 부른다(핀 처리기를 바꾸거나 처리기의 답이
+    // 달라졌다). 노드 제목을 캔버스 밖에 보이는 쪽이 다시 읽는다. 배치 안에서도 부르므로 거기서
+    // 문서를 고치지 않는다. 캔버스가 쥔다. GraphNavigator가 쓴다.
+    void SetOnPresentationChanged(Delegate<void()>&& handler) noexcept;
     // 처리기에 이동을 부탁한다. 처리기가 없거나, 모델이 없거나, 편집 중이거나, 처리기가 하지
     // 않았으면 거짓이다.
     //
@@ -224,6 +232,12 @@ public:
 
     const GraphViewTransform& View() const noexcept {
         return view_;
+    }
+
+    // View가 지금 그래프의 것인지다. 그래프를 바꾼 뒤 첫 배치 전에는 앞 그래프의 보기가 남아
+    // 있다. 보기를 저장하기 전에 묻는다.
+    bool IsViewSettled() const noexcept {
+        return viewGraph_ == graph_;
     }
 
     // 보기를 바꾼다(OnViewChanged를 부른다). 대기 중인 첫 전체 보기는 취소된다.
@@ -310,8 +324,9 @@ public:
     //   (void)canvas->OpenMenu(canvas->PastePoint(),
     //                          GraphCanvas::FillMenuHandler::CreateRaw(this, &Editor::FillMenu),
     //                          {});
+    // cause는 메뉴를 연 입력이다. 키로 열었으면 Navigation을 준다(초점 테두리가 보인다).
     Result<void> OpenMenu(Vec2 graphPoint, FillMenuHandler&& fill, Delegate<void()>&& onClosed,
-                          uint32 user = 0) noexcept;
+                          uint32 user = 0, ui::FocusCause cause = ui::FocusCause::Pointer) noexcept;
     // 팝업이나 호스트 메뉴를 닫는다.
     void ClosePopup() noexcept;
     bool PopupOpen() const noexcept;
@@ -1600,13 +1615,15 @@ private:
     // GraphEditor 목록에 그래프 이동 명령을 매핑한다(셋에 없으면 Warning).
     Result<void> MapNavigationCommands(const ui::CommandSet& graphEditor,
                                        ui::CommandList& list) noexcept;
-    // 이동 처리기에 부탁할 수 있는지다.
-    bool CanNavigate() const noexcept;
+    // 이동 키와 단추를 캔버스가 받는지다. 갈 곳이 있는지는 보지 않는다.
+    bool TakesNavigation() const noexcept;
+    // where로 갈 수 있는지 처리기에 묻는다.
+    bool CanNavigate(GraphNavigation where) const noexcept;
     // 보일 그래프를 바꾸고 cause로 알린다(SetGraph의 본체).
     Result<void> SwitchGraph(Guid graph, GraphSwitchCause cause) noexcept;
     // 팝업 자리를 열어 준비한 내용(popupContent_나 popupFill_)을 보인다.
-    Result<void> OpenPopupAnchor(Vec2 graphPoint, Delegate<void()>&& onClosed,
-                                 uint32 user) noexcept;
+    Result<void> OpenPopupAnchor(Vec2 graphPoint, Delegate<void()>&& onClosed, uint32 user,
+                                 ui::FocusCause cause) noexcept;
     // GraphEditor 목록에 보기 북마크 명령을 매핑한다(셋에 없으면 Warning).
     Result<void> MapQuickJumpCommands(const ui::CommandSet& graphEditor,
                                       ui::CommandList& list) noexcept;
@@ -1821,6 +1838,8 @@ private:
     SharedPtr<GraphViewModel> model_;
     Guid graph_;
     GraphViewTransform view_;
+    // view_가 보이는 그래프다. 그래프를 바꾸고 아직 보기를 정하지 않았으면 graph_와 다르다.
+    Guid viewGraph_;
     GraphViewStates states_;
     GraphCanvasStyle style_;
     Array<GraphGridLine> gridLines_;
@@ -1857,6 +1876,8 @@ private:
     NodeDoubleClickedHandler onNodeDoubleClicked_;
     GraphSwitchedHandler onGraphSwitched_;
     NavigateHandler onNavigate_;
+    CanNavigateHandler canNavigate_;
+    Delegate<void()> onPresentationChanged_;
     // 왼쪽 버튼 몸짓 상태다: 누를 때 수식키, 누른 노드와 잡은 자리(그래프 점 − 노드 위치), 움직인
     // 창 거리 합(GD-V21), 직전 창 위치, marquee 두 끝(그래프 좌표), drag 노드와 적용한 차.
     LeftGesture leftGesture_ = LeftGesture::None;

@@ -270,6 +270,7 @@ Result<void> GraphCanvas::SetModel(const SharedPtr<GraphViewModel>& model) noexc
     unusedNodes_.Clear();
     graph_ = Guid{};
     view_ = GraphViewTransform{};
+    viewGraph_ = Guid{};
     fitPending_ = false;
     jumpPending_.Reset();
     fitSelectionPending_ = false;
@@ -294,17 +295,25 @@ Result<void> GraphCanvas::SetModel(const SharedPtr<GraphViewModel>& model) noexc
     }
 
     model_ = model;
-    auto read = model_->Read();
-    if (!read) {
+    // 알림을 받는 쪽이 문서를 볼 수 있게 읽기를 먼저 끝낸다.
+    Guid main;
+    Result<void> known = Result<void>::Success();
+    if (auto read = model_->Read(); read) {
+        main = read.Value().Document().mainGraph;
+    } else {
+        known = Result<void>::Failure(read.Error());
+    }
+
+    if (!known) {
         // 닫힌 모델·읽지 못하는 세션이다 — 빈 캔버스로 둔다(다시 읽을 수 있으면 배치가 맞춘다).
         Log::Warning(LogGraphView, "A graph canvas could not read its model ({Error})",
-                     ErrorCodeName(read.Error()));
+                     ErrorCodeName(known.Error()));
         graphCheckPending_ = true;
         onGraphSwitched_.ExecuteIfBound(GraphSwitch{.cause = GraphSwitchCause::ModelChanged});
         return Result<void>::Success();
     }
 
-    graph_ = read.Value().Document().mainGraph;
+    graph_ = main;
     fitPending_ = true;
     jumpPending_.Reset();
     fitSelectionPending_ = false;
@@ -361,7 +370,7 @@ Result<void> GraphCanvas::SwitchGraph(Guid graph, GraphSwitchCause cause) noexce
     if (cause == GraphSwitchCause::Removed) {
         // 사라진 그래프의 보기는 버린다(같은 id가 다시 생기면 처음처럼 전체 보기).
         states_.Remove(graph_);
-    } else if (!(graph_ == Guid{}) && !fitPending_) {
+    } else if (!(graph_ == Guid{}) && IsViewSettled()) {
         // 아직 맞추지 않은 보기는 저장하지 않는다(다시 오면 처음처럼 전체 보기).
         if (auto stored = states_.Store(graph_, view_); !stored) {
             return stored;
@@ -377,6 +386,7 @@ Result<void> GraphCanvas::SwitchGraph(Guid graph, GraphSwitchCause cause) noexce
     }
 
     graph_ = graph;
+    viewGraph_ = Guid{};
     if (Optional<GraphViewTransform> saved = states_.Find(graph)) {
         fitPending_ = false;
         SetView(*saved);
@@ -507,6 +517,7 @@ Result<void> GraphCanvas::Arrange(const ui::Geometry& geometry) noexcept {
     // 다시 배치를 요청하지 않고 보기만 바꾼 뒤 알린다.
     if (fitPending_ && geometry.size.x > 0.0f && geometry.size.y > 0.0f) {
         fitPending_ = false;
+        viewGraph_ = graph_;
         if (Optional<GraphViewTransform> fitted = ComputeFit(geometry.size)) {
             view_ = *fitted;
             InvalidatePaint();
@@ -520,6 +531,7 @@ Result<void> GraphCanvas::Arrange(const ui::Geometry& geometry) noexcept {
 
     if (fitSelectionPending_ && geometry.size.x > 0.0f && geometry.size.y > 0.0f) {
         fitSelectionPending_ = false;
+        viewGraph_ = graph_;
         if (Optional<GraphViewTransform> fitted = ComputeSelectionFit(geometry.size)) {
             view_ = *fitted;
             InvalidatePaint();
@@ -884,6 +896,8 @@ void GraphCanvas::OnModelClosed() noexcept {
     edgeOps_.Clear();
     nodeRebuildPending_ = false;
     commentsPending_ = false;
+    nestedIssues_.Clear();
+    nestedIssuesPending_ = false;
     InvalidateArrangement();
     InvalidatePaint();
 }
@@ -903,6 +917,7 @@ bool GraphCanvas::ControlDown(uint32 user) const noexcept {
 }
 
 void GraphCanvas::ViewChanged() noexcept {
+    viewGraph_ = graph_;
     // 값 편집기가 숨는 순간 초점 있는 칸을 지금(배치 전) 확정한다(GD-V52 — 배치 안에서 Execute·
     // 초점 이동을 하지 않는다. 반영 통지는 다음 배치의 SyncNodes가 받는다). 숨은 동안에는 초점을
     // 받을 칸이 없다.
@@ -1032,6 +1047,7 @@ void GraphCanvas::SetPinVisibility(GraphPinVisibility visibility) noexcept {
 void GraphCanvas::SetPinPresenter(const SharedPtr<GraphPinPresenter>& presenter) noexcept {
     pinPresenter_ = presenter;
     RequestNodeRebuild();
+    onPresentationChanged_.ExecuteIfBound();
 }
 
 void GraphCanvas::SetNodeBodySource(const SharedPtr<GraphNodeBodySource>& source) noexcept {
@@ -1634,8 +1650,13 @@ void GraphCanvas::SyncNodes() noexcept {
     }
 
     pinPresentationPending_ = false;
-    if (pinPresenter_ && pinPresenter_->Update(read.Value().View(), graph_) &&
-        !nodeRebuildPending_) {
+    const bool presentationChanged =
+        pinPresenter_ && pinPresenter_->Update(read.Value().View(), graph_);
+    if (presentationChanged) {
+        onPresentationChanged_.ExecuteIfBound();
+    }
+
+    if (presentationChanged && !nodeRebuildPending_) {
         MarkAllNodesDirty();
         // 끄는 연결의 시작 핀이 숨었을 수 있고, 떠 있는 툴팁의 글이 바뀌었을 수 있다.
         connectStale_ = connectStale_ || leftGesture_ == LeftGesture::Connect;

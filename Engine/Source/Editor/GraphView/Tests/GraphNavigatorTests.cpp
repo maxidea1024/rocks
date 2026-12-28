@@ -1,4 +1,6 @@
+#include "GraphForwardingModel.h"
 #include "GraphNavigationTestBench.h"
+#include "GraphViewTestLogs.h"
 
 #include <Base/InitializerList.h>
 #include <GraphView/GraphDisplayName.h>
@@ -29,6 +31,8 @@ using editor::test::NavigationBench;
 namespace {
 
 constexpr GraphViewTransform FirstView{{300, 200}, 8};
+constexpr GraphViewTransform SecondView{{-120, 60}, 10};
+constexpr Guid UnownedGraph = Id(9001);
 // 표본의 노드가 없는 곳을 보는 자리다.
 constexpr GraphViewTransform EmptyView{{90000, 90000}, 12};
 constexpr Vec2 EmptySpot{400, 300};
@@ -89,6 +93,33 @@ TEST(GraphView_NavigatorFollowsTheCanvas) {
     CHECK(test.IsAt(MachineFold));
     CHECK(!test.navigator.GoTo(3));
     CHECK(!test.navigator.Open(Id(9999)) && test.IsAt(MachineFold));
+}
+
+// 같은 그래프를 두 번 지나면 자리마다 그때의 보기다. 캔버스는 그래프마다 마지막 것만 안다.
+TEST(GraphView_NavigatorKeepsAViewPerPlace) {
+    NavigationBench test;
+    REQUIRE(test.ok);
+    test.Canvas().SetView(FirstView);
+    REQUIRE(test.navigator.Open(MachineGraph) && test.bench.Paint());
+    REQUIRE(test.navigator.GoToParent());
+    test.Canvas().SetView(SecondView);
+    REQUIRE(test.navigator.Open(MachineGraph) && test.bench.Paint());
+    REQUIRE(test.navigator.History().Entries().Size() == 4u);
+    REQUIRE(test.navigator.GoTo(0));
+    CHECK(test.Canvas().View() == FirstView);
+    REQUIRE(test.navigator.GoTo(2));
+    CHECK(test.Canvas().View() == SecondView);
+
+    // 배치 전에 떠난 그래프의 보기는 앞 그래프의 것이라 적지 않는다.
+    const Guid found[] = {MachineFoldAdd};
+    REQUIRE(test.Canvas().ShowNodes(MachineFold, found));
+    CHECK(!test.Canvas().IsViewSettled());
+    REQUIRE(test.navigator.Open(MachineGraph));
+    const Span<const editor::GraphHistoryEntry> entries = test.navigator.History().Entries();
+    REQUIRE(entries.Size() == 5u);
+    CHECK(entries[3].graph == MachineFold && !entries[3].view);
+    REQUIRE(test.bench.Paint());
+    CHECK(test.Canvas().IsViewSettled());
 }
 
 // 보던 그래프가 사라지면 지금 자리가 돌아간 그래프가 된다. 실행 취소로 돌아온 그래프에는 다시 간다.
@@ -172,6 +203,11 @@ TEST(GraphView_NavigatorKeys) {
     CHECK(test.Key(input::Key::Backspace) && test.IsAt(SampleMain));
     // 주 그래프에는 부모가 없다.
     CHECK(!test.Key(input::Key::Backspace) && test.IsAt(SampleMain));
+    // 갈 곳이 없는 명령은 꺼져 키를 위로 넘긴다.
+    CHECK(!test.navigator.CanGoToParent() && !test.Key(input::Key::PageUp));
+    CHECK(test.navigator.HasChildren());
+    REQUIRE(test.navigator.Open(MachineCondition) && test.bench.Paint());
+    CHECK(!test.navigator.HasChildren() && !test.Key(input::Key::PageDown));
 
     // Page Up은 고른 것과 상관없다.
     REQUIRE(test.navigator.Open(MachineGraph) && test.bench.Paint());
@@ -215,6 +251,39 @@ TEST(GraphView_NavigatorForgetsTheOldModel) {
     CHECK(test.navigator.History().Entries().Size() == 1u);
     REQUIRE(test.navigator.CollectTrail(trail));
     CHECK(trail.Size() == 1u && trail[0].graph == SampleMain && trail[0].name.IsEmpty());
+}
+
+// 닫힌 모델에는 갈 곳이 없다. 읽지 않으므로 경고도 없다.
+TEST(GraphView_NavigatorAfterTheModelCloses) {
+    editor::test::GraphViewTestLogs logs;
+    LogInstallScope installed(logs.logs);
+    NavigationBench test;
+    REQUIRE(test.ok);
+    Allocator& allocator = test.bench.env.allocator;
+    auto closing = SharedPtr<editor::test::GraphForwardingModel>::TryMake(allocator, allocator,
+                                                                          test.bench.model);
+    REQUIRE(closing && closing.Value()->Listen());
+    REQUIRE(test.Canvas().SetModel(SharedPtr<editor::GraphViewModel>(closing.Value())));
+    REQUIRE(test.navigator.Open(MachineGraph) && test.bench.Paint());
+    CHECK(test.navigator.CanGoBack());
+
+    closing.Value()->Close();
+    closing.Value()->failReads = true;
+    CHECK(!test.navigator.CanGoBack() && !test.navigator.CanGoToParent());
+    CHECK(!test.navigator.Open(SampleMain) && !test.navigator.GoBack());
+    Array<GraphPlace> trail(allocator);
+    CHECK(test.navigator.CollectTrail(trail) && trail.IsEmpty());
+    // 닫힌 뒤에 온 진단은 셀 문서가 없다.
+    GraphDiagnostic issue(allocator);
+    issue.graph = MachineFold;
+    issue.node = MachineFoldAdd;
+    issue.severity = GraphDiagnosticSeverity::Error;
+    REQUIRE(test.Canvas().SetDiagnostics(Span<const GraphDiagnostic>(&issue, 1)));
+    REQUIRE(test.bench.Paint() && test.bench.Paint());
+    CHECK(logs.Count(LogLevel::Warning,
+                     "A graph canvas could not count the problems inside its nodes ({Error})") ==
+          0);
+    REQUIRE(test.Canvas().SetModel({}));
 }
 
 TEST(GraphView_CanvasReportsGraphSwitches) {
@@ -266,6 +335,18 @@ TEST(GraphView_GraphDisplayNames) {
     Array<GraphPlace> back(test.bench.env.allocator);
     REQUIRE(test.navigator.CollectHistory(GraphHistoryDirection::Back, back));
     CHECK(NamesAre(back, {"Fold", ""}));
+
+    // 핀 처리기가 바뀌면 노드의 제목이 달라질 수 있다.
+    const uint64 named = test.navigator.Revision();
+    test.Canvas().SetPinPresenter({});
+    CHECK(test.navigator.Revision() != named);
+
+    // 주인이 없는 그래프도 자기 이름이 있다. 문서의 이름으로 보이는 것은 주 그래프뿐이다.
+    GraphCommandList added(test.bench.env.allocator);
+    REQUIRE(added.AddGraph(UnownedGraph, GraphRole::DomainDefined, 1, "Loose") &&
+            test.Execute(added));
+    REQUIRE(test.navigator.Open(UnownedGraph) && test.navigator.CollectTrail(trail));
+    CHECK(NamesAre(trail, {"Loose"}));
 }
 
 // 채운 항목이 없으면 메뉴를 열지 않는다.

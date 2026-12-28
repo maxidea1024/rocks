@@ -47,8 +47,9 @@ struct GraphPlace {
 //   ...
 //   navigator.Stop();   // 창을 내리기 전
 //
-// 수명: 캔버스는 약하게, 그 모델은 세게 쥔다. 캔버스의 SetOnGraphSwitched와 SetOnNavigate를 쓰므로
-// Start와 Stop 사이에 다른 쪽이 그 둘을 바꾸지 않는다. 스레드: UI 스레드 전용이다.
+// 수명: 캔버스는 약하게, 그 모델은 세게 쥔다. 캔버스의 SetOnGraphSwitched, SetOnNavigate,
+// SetOnPresentationChanged를 쓰므로 Start와 Stop 사이에 다른 쪽이 그것을 바꾸지 않는다. 스레드: UI
+// 스레드 전용이다.
 class ROCKS_GRAPHVIEW_API GraphNavigator final : private GraphViewModelListener {
 public:
     explicit GraphNavigator(Allocator& allocator) noexcept;
@@ -78,6 +79,9 @@ public:
 
     // 지금 그래프의 주인 노드가 있는 그래프로 간다. 주 그래프면 거짓이다.
     bool GoToParent() noexcept;
+    bool CanGoToParent() const noexcept;
+    // 지금 그래프의 노드 가운데 하위 그래프를 가진 것이 있는지다.
+    bool HasChildren() const noexcept;
     // 지금 그래프의 노드가 가진 하위 그래프의 목록을 포인터 자리에 연다. 하나여도 연다(UE
     // NavigateToChildGraph — 갈 곳을 보고 고른다). 없으면 거짓이다.
     bool OpenChildMenu() noexcept;
@@ -88,7 +92,8 @@ public:
     bool Open(Guid graph) noexcept;
 
     // 주 그래프부터 지금 그래프까지의 경로를 out에 담는다(먼저 비운다). 보이는 그래프가 없으면
-    // 비었다. 오류: 할당 실패, 문서 읽기 오류.
+    // 비었다(닫힌 모델도 그렇다). 오류: 할당 실패, 문서 읽기 오류, 보던 그래프가 문서에서
+    // 사라졌고 캔버스가 아직 옮기지 않았으면 NotReady(다음 배치 뒤에 Revision이 다시 커진다).
     Result<void> CollectTrail(Array<GraphPlace>& out) const noexcept;
     // direction 쪽의 지나온 자리를 가까운 것부터 담는다(먼저 비운다). 오류는 CollectTrail과 같다.
     Result<void> CollectHistory(GraphHistoryDirection direction,
@@ -112,6 +117,11 @@ private:
 
     void OnGraphSwitched(const GraphSwitch& change) noexcept;
     bool OnNavigate(GraphNavigation where) noexcept;
+    bool CanNavigate(GraphNavigation where) const noexcept;
+    // 읽을 수 있는 모델이 있는지다.
+    bool HasModel() const noexcept;
+    // 지금 그래프의 부모다. 없으면 0이다.
+    Guid Parent() const noexcept;
     // 캔버스의 지금 모델을 구독한다(앞의 것은 뗀다).
     Result<void> Follow(const SharedPtr<GraphViewModel>& model) noexcept;
     bool Go(GraphHistoryDirection direction) noexcept;
@@ -128,6 +138,8 @@ private:
     Optional<usize> moving_;
     uint64 revision_ = 1;
     bool isStarted_ = false;
+    // 모델이 닫혔다. 닫힌 모델은 다시 읽을 수 없다.
+    bool isModelClosed_ = false;
     // 하위 그래프 목록이 열려 있다. 목록의 항목이 이 객체를 가리킨다.
     bool isMenuOpen_ = false;
 };

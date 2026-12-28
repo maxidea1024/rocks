@@ -24,11 +24,12 @@ Result<void> GraphCanvas::OpenPopup(Vec2 graphPoint, SharedPtr<ui::Element> cont
     // 앞 팝업의 닫힘 알림이 끝난 뒤에 새 것을 둔다.
     ClosePopup();
     popupContent_ = Move(content);
-    return OpenPopupAnchor(graphPoint, Move(onClosed), user);
+    return OpenPopupAnchor(graphPoint, Move(onClosed), user, ui::FocusCause::Pointer);
 }
 
 Result<void> GraphCanvas::OpenMenu(Vec2 graphPoint, FillMenuHandler&& fill,
-                                   Delegate<void()>&& onClosed, uint32 user) noexcept {
+                                   Delegate<void()>&& onClosed, uint32 user,
+                                   ui::FocusCause cause) noexcept {
     if (!fill.IsBound()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -41,14 +42,13 @@ Result<void> GraphCanvas::OpenMenu(Vec2 graphPoint, FillMenuHandler&& fill,
     CloseContextMenu();
     ClosePopup();
     popupFill_ = Move(fill);
-    return OpenPopupAnchor(graphPoint, Move(onClosed), user);
+    return OpenPopupAnchor(graphPoint, Move(onClosed), user, cause);
 }
 
-Result<void> GraphCanvas::OpenPopupAnchor(Vec2 graphPoint, Delegate<void()>&& onClosed,
-                                          uint32 user) noexcept {
+Result<void> GraphCanvas::OpenPopupAnchor(Vec2 graphPoint, Delegate<void()>&& onClosed, uint32 user,
+                                          ui::FocusCause cause) noexcept {
     popupClosed_ = Move(onClosed);
-    Result<void> opened =
-        popupAnchor_->OpenAt(view_.GraphToPanel(graphPoint), user, ui::FocusCause::Pointer);
+    Result<void> opened = popupAnchor_->OpenAt(view_.GraphToPanel(graphPoint), user, cause);
     popupContent_ = {};
     popupFill_ = {};
     if (opened && !popupAnchor_->IsOpen()) {

@@ -1060,6 +1060,7 @@ bool GraphCanvas::ShowComment(Guid graph, Guid comment) noexcept {
 void GraphCanvas::ApplyPendingJump(Vec2 size) noexcept {
     const Guid target = *jumpPending_;
     jumpPending_.Reset();
+    viewGraph_ = graph_;
     Optional<Box2<float>> bounds = NodeBounds(target);
     if (!bounds) {
         bounds = CommentBounds(target);

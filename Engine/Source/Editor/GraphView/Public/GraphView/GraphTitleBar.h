@@ -7,6 +7,7 @@
 #include <GraphView/GraphNavigator.h>
 #include <Localization/Text.h>
 #include <UiCore/Element.h>
+#include <UiCore/FocusCause.h>
 #include <UiCore/VectorImageKey.h>
 
 namespace rocks::ui {
@@ -60,7 +61,9 @@ public:
 
     // direction 쪽의 지나온 길을 그 단추 아래에 연다. 오류: 연결 전 NotReady, 갈 곳이 없음
     // NotFound, 열기 오류.
-    Result<void> OpenHistoryMenu(GraphHistoryDirection direction, uint32 user = 0) noexcept;
+    // cause는 연 입력이다(키면 Navigation).
+    Result<void> OpenHistoryMenu(GraphHistoryDirection direction, uint32 user = 0,
+                                 ui::FocusCause cause = ui::FocusCause::Pointer) noexcept;
 
     // 부품이다(Initialize 전이면 null).
     ui::Button* BackButton() const noexcept;
@@ -107,6 +110,8 @@ private:
     Array<GraphPlace> places_;
     // 마지막으로 본 GraphNavigator::Revision이다(0이면 다시 본다).
     uint64 seen_ = 0;
+    // 조각의 글을 다시 풀어야 한다(문서의 이름이나 언어가 바뀌었다).
+    bool isTrailStale_ = false;
     bool initialized_ = false;
 };
 
