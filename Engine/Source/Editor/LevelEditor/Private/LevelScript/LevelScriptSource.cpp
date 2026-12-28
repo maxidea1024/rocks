@@ -1,6 +1,5 @@
 #include "LevelScriptSource.h"
 
-#include <Base/InitializerList.h>
 #include <Core/Move.h>
 #include <Localization/Loc.h>
 
@@ -32,8 +31,11 @@ bool IsSparksClass(const LevelScriptBase& base) noexcept {
     return !base.modulePath.IsEmpty();
 }
 
-Result<void> AppendAll(std::initializer_list<StringView> parts, String& out) noexcept {
-    for (const StringView part : parts) {
+// parts를 순서대로 out 끝에 붙인다.
+template <typename... Parts>
+Result<void> AppendAll(String& out, const Parts&... parts) noexcept {
+    const StringView values[] = {StringView(parts)...};
+    for (const StringView part : values) {
         if (auto added = out.TryAppend(part); !added) {
             return added;
         }
@@ -112,15 +114,13 @@ Result<void> MakeLevelScriptSource(const LevelScriptTarget& target, const LevelS
     if (IsSparksClass(base)) {
         // 같은 패키지의 모듈은 패키지 이름 없이 import한다(SparksLanguage 3.4절).
         const bool samePackage = base.packageName == target.packageName;
-        made = AppendAll({"import ", samePackage ? StringView() : base.packageName,
-                          samePackage ? "" : ".", base.modulePath, ";\n\n"},
-                         text);
+        made = AppendAll(text, "import ", samePackage ? StringView() : base.packageName,
+                         samePackage ? "" : ".", base.modulePath, ";\n\n");
     }
 
     if (made) {
-        made = AppendAll(
-            {"class ", target.className, " : ", base.className, " {\n    on Start() {\n    }\n}\n"},
-            text);
+        made = AppendAll(text, "class ", target.className, " : ", base.className,
+                         " {\n    on Start() {\n    }\n}\n");
     }
 
     if (made) {

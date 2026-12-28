@@ -439,6 +439,32 @@ TEST(ToolElements_CurveKeyFieldsShowAndSetKeys) {
     CHECK(!value->IsEnabled() && bench.TextOf(value).IsEmpty());
 }
 
+// 이름의 길이가 달라도 두 칸 모두 글자가 잘리지 않는다.
+TEST(ToolElements_CurveKeyFieldsFitTheWiderField) {
+    Bench bench;
+    REQUIRE(bench.Make());
+    auto shaper = SharedPtr<RichTestShaper>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(shaper);
+    auto fields = SharedPtr<CurveKeyFields>::TryMake(bench.allocator, bench.allocator,
+                                                     shaper.Value(), Platform{});
+    REQUIRE(fields);
+    REQUIRE(fields.Value()->Initialize(
+        bench.view, 8,
+        {.time = Text::FromValue("In"),
+         .value = Text::FromValue("A label that is far longer than the other one")}));
+    auto row = SharedPtr<StackPanel>::TryMake(bench.allocator, bench.allocator,
+                                              StackDirection::Horizontal);
+    REQUIRE(row && row.Value()->TryAddSlot(fields.Value(), {}));
+    REQUIRE(bench.view->Parent()->TryAddChild(row.Value()));
+    REQUIRE(SelectKey(bench, bench.first, 1));
+    REQUIRE(bench.Paint());
+    const NumericEntryBox* time = fields.Value()->TimeBox();
+    const NumericEntryBox* value = fields.Value()->ValueBox();
+    CHECK(value->GetDesiredSize().x > time->GetDesiredSize().x);
+    CHECK(value->GetGeometry().size.x >= value->GetDesiredSize().x);
+    CHECK(time->GetGeometry().size.x == value->GetGeometry().size.x);
+}
+
 TEST(ToolElements_CurveKeyFieldsKeepUntouchedValues) {
     FieldBench bench;
     REQUIRE(bench.MakeFields());

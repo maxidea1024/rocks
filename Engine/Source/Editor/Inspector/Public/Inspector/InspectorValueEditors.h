@@ -198,23 +198,34 @@ private:
 // 후보 수만큼 불린다. 실패는 그 오류다.
 using InspectorOptionLabeler = Delegate<Result<void>(StringView value, String& out)>;
 
+// 글자 붙은 후보 콤보의 글자다.
+struct InspectorOptionLabels {
+    // 목록 항목의 글자다(검색도 이 글자를 본다). 꼭 있어야 한다.
+    InspectorOptionLabeler item{};
+    // 고른 값이 콤보 머리에 보일 글자다(목록보다 짧은 글자를 보일 때 — UE SCulturePickerCombo는
+    // 목록에 "Korean [한국어]", 머리에 "Korean"이다). 비우면 item이다. 빈 글자를 주면 그 값은
+    // 항목 글자를 보인다.
+    InspectorOptionLabeler header{};
+};
+
 // 글자 붙은 후보 콤보에 빈 값 항목을 둘지다(Docs/Design/Localization 8.4절 "LZ5e5c 구현 규칙" —
 // UE SCulturePicker CanSelectNone).
 enum class InspectorEmptyOption : uint8 {
-    // 빈 값 항목이 없다. 지금 값이 비면 고름 없음이고 콤보 머리에는 labeler가 빈 값("")에 준
-    // 글자를 보인다(빈 값이 실제로 뜻하는 것 — 빈 글자를 주면 빈칸).
+    // 빈 값 항목이 없다. 지금 값이 비면 고름 없음이고 콤보 머리에는 머리 글자 labeler(없으면
+    // item)가 빈 값("")에 준 글자를 보인다(빈 값이 실제로 뜻하는 것 — 빈 글자를 주면 빈칸).
     Hidden,
     // 맨 앞에 빈 값 항목(글자 "None" — Inspector.Combo.None을 지금 UI 언어로 푼 것)을 둔다.
     // 지금 값이 비면 그 항목을 고르고, 그 항목을 고르면 빈 값(String 행은 빈 문자열, Name 행은
-    // None)을 쓴다. 빈 값이 "고르지 않음"이 아닌 뜻(예: 원문 언어)을 가질 때 쓴다.
+    // None)을 쓴다. 검색 글자와 무관하게 늘 보인다. 빈 값이 "고르지 않음"이 아닌 뜻(예: 원문
+    // 언어)을 가질 때 쓴다.
     Offered,
 };
 
-// 후보 함수(Options)가 있는 String·Name 행의 후보 콤보 칸을 항목 글자만 labeler로 바꿔 만든다
+// 후보 함수(Options)가 있는 String·Name 행의 후보 콤보 칸을 글자만 labels로 바꿔 만든다
 // (Docs/Design/Localization 8.4절 "LZ5e5b 구현 규칙" LZ5e5b3 — UE SCulturePicker가 culture 이름을
 // 보이는 것). 칸은 기본 후보 콤보와 같다: 검색 콤보, 후보는 펼칠 때마다 다시 읽음, 지금 값이 후보
 // 밖이면 후보 앞에 더함, 읽기 전용 행은 꺼짐, 대상 값이 다르면 고름 없음. 저장 값은 값이고 글자는
-// 항목을 지을 때마다(펼침·다시 보이기) labeler로 다시 짓는다. 검색은 보이는 글자만 본다.
+// 항목을 지을 때마다(펼침·다시 보이기) labels로 다시 짓는다. 검색은 항목 글자만 본다.
 //
 // empty가 Offered면 항목 순서는 빈 값 항목, 후보 밖의 지금 값, 후보다(후보 속 빈 값은 빈 값 항목
 // 하나로 친다). 빈 값 항목 글자는 Inspector가 기본 텍스트 공급자(DefaultTextContextProvider,
@@ -223,18 +234,18 @@ enum class InspectorEmptyOption : uint8 {
 // (InspectorValueEditors::RegisterField)이 부른다. labeler는 칸이 복사해 칸이 사는 동안 쥔다 —
 // 붙잡은 대상은 칸(Inspector 보기)보다 오래 살아야 한다.
 //
-// labeler가 실패하거나 대상이 사라지면 그 값은 값 글자 그대로이고 칸마다 Warning 한 번이다
-// (OutOfMemory는 칸 만들기 실패, 다시 보이기·펼침에서는 그 오류·Warning). 오류: labeler가
-// 비었음 InvalidArgument, 행이 String·Name·Guid가 아님 TypeMismatch, 할당 실패.
+// labeler가 실패하거나 대상이 사라지면 그 항목은 값 글자 그대로(머리 글자는 항목 글자)이고 칸마다
+// Warning 한 번이다(OutOfMemory는 칸 만들기 실패, 다시 보이기·펼침에서는 그 오류·Warning). 오류:
+// item이 비었음 InvalidArgument, 행이 String·Name·Guid가 아님 TypeMismatch, 할당 실패.
 //
 // 사용 예(필드 공장 안):
 //   return MakeLabeledOptionsCell(
-//       args, InspectorOptionLabeler::CreateLambda([](StringView value, String& out) noexcept {
-//           return out.TryAssign(LanguageLabel(value));
-//       }),
+//       args,
+//       {.item = InspectorOptionLabeler::CreateStatic(&LanguageOptionLabel),
+//        .header = InspectorOptionLabeler::CreateStatic(&LanguageHeaderLabel)},
 //       InspectorEmptyOption::Offered);
 ROCKS_INSPECTOR_API Result<InspectorValueCell>
-MakeLabeledOptionsCell(const InspectorValueArgs& args, InspectorOptionLabeler labeler,
+MakeLabeledOptionsCell(const InspectorValueArgs& args, InspectorOptionLabels labels,
                        InspectorEmptyOption empty) noexcept;
 
 // 입력하는 글을 검사한다. 쓸 수 없으면 까닭, 쓸 수 있으면 빈 Text다. text 뷰는 호출 동안만

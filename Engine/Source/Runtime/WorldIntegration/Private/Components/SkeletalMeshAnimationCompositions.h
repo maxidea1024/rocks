@@ -9,6 +9,7 @@
 #include <AnimationRuntime/Composition/AnimationCompositionPlaySettings.h>
 #include <AnimationRuntime/Composition/AnimationCompositionPlayer.h>
 #include <AnimationRuntime/Composition/AnimationCompositionRootMotionScope.h>
+#include <AnimationRuntime/Composition/AnimationCompositionRootMotionSourceList.h>
 #include <AnimationRuntime/Composition/AnimationSlotClipSettings.h>
 #include <AnimationRuntime/Composition/AnimationSlotPlayback.h>
 #include <Core/Containers/Array.h>
@@ -149,6 +150,12 @@ public:
     // 마지막 Advance의 움직임을 재생을 시작한 순서로 이어 붙인다. 가중은 곱하지 않는다.
     Optional<Transform3f> CombinedRootMotion() const noexcept {
         return player_.CombinedRootMotion();
+    }
+
+    // 마지막 Advance에서 움직임을 낸 재생을 out 뒤에 더한다(8.6절). 아래 함수들과
+    // CombinedRootMotion 앞에 부른다.
+    void CollectRootMotionSources(AnimationCompositionRootMotionSourceList& out) noexcept {
+        player_.CollectRootMotionSources(out);
     }
 
     // 마지막 Advance의 움직임을 화면에 보이는 비율로 motion에 섞고, 단일 클립에 남은 비율(0–1)을

@@ -115,7 +115,7 @@ struct GraphRig : BlendRig {
         event.name = N(name);
         event.time = time;
         event.duration = duration;
-        CHECK(EditClip(clip).events.TryPushBack(event));
+        CHECK(EditClip(clip).events.TryPushBack(Move(event)));
     }
 
     static AnimationValueRef Parameter(TableBuilder& t, Name name,

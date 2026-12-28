@@ -5,6 +5,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Hash/TypeHash.h>
+#include <Core/Text/NameOrder.h>
 #include <EditorBackend/WorldEditing/ActorAttachCheck.h>
 #include <Localization/TextContext.h>
 #include <Object/TypeLease.h>
@@ -378,7 +379,7 @@ bool OutlinerModel::Precedes(uint32 a, uint32 b) const noexcept {
     }
 
     if (compared == 0) {
-        compared = CompareIgnoringAsciiCase(left.label.View(), right.label.View());
+        compared = CompareNamesNaturally(left.label.View(), right.label.View());
     }
 
     if (compared != 0) {

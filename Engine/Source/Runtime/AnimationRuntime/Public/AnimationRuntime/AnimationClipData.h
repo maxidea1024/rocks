@@ -17,6 +17,7 @@ class Package;
 // 뒤 바꾸지 않는다.
 //
 // 수명: 할당기는 이 값보다 오래 살아야 한다. 스레드: 만든 뒤에는 여러 스레드가 동시에 읽어도 된다.
+// 이벤트의 설정은 자기 타입의 등록을 붙잡으므로 이 값은 그 TypeRegistry보다 먼저 사라져야 한다.
 struct AnimationClipData {
     explicit AnimationClipData(Allocator& allocator) noexcept
         : playback(allocator), events(allocator), syncMarkers(allocator),
@@ -26,6 +27,8 @@ struct AnimationClipData {
     // 푼 재생 데이터다(스켈레톤 대조 통과 — ValidateCookedAnimationClip).
     ClipPlayback playback;
     Array<ClipEvent> events;
+    // events에 설정이 있는 것이 있는지다(Docs/Design/AnimationComposition 8.8절).
+    bool hasEventSettings = false;
     // 동기 마커다. 시간 순서이고 [0, playLength] 안이다(ValidateAnimationClip).
     Array<ClipSyncMarker> syncMarkers;
     // 재생 길이(초 — UE GetPlayLength)다.

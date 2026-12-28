@@ -1,7 +1,5 @@
 #include "NamedAssetReader.h"
 
-#include "../ObjectValue.h"
-
 #include <Animation/AnimationClip.generated.h>
 #include <Animation/Composition/AnimationComposition.generated.h>
 #include <Animation/Composition/AnimationComposition.h>
@@ -13,6 +11,7 @@
 #include <Base/Types.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
+#include <EditorBackend/AssetEditing/ObjectValue.h>
 #include <Material/Material.generated.h>
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialScalarParameterNames.h>

@@ -531,7 +531,12 @@ Result<void> NumericEntryBox::RefreshText() noexcept {
 }
 
 Result<void> NumericEntryBox::RevertText() noexcept {
-    return text_ ? WriteShownText() : Result<void>::Failure(ErrorCode::NotReady);
+    if (!text_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    auto shown = WriteShownText();
+    return shown && spin_ ? spin_->RevertText() : Move(shown);
 }
 
 Result<void> NumericEntryBox::WriteShownText() noexcept {

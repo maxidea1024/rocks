@@ -556,6 +556,27 @@ TEST(OutlinerFolderActions_MoveCandidates) {
     CHECK(found.IsEmpty());
 }
 
+// 경로 속 숫자는 값이다(Docs/Design/Localization 5.11절 "이름 순서").
+TEST(OutlinerFolderActions_MoveCandidatesSortNumbersByValue) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const Guid tenth = fixture.CreateInside({});
+    const Guid second = fixture.CreateInside({});
+    const Guid lastPart = fixture.CreateInside(second);
+    const Guid firstPart = fixture.CreateInside(second);
+    REQUIRE(fixture.Rename(tenth, "Set10") && fixture.Rename(second, "Set2") &&
+            fixture.Rename(lastPart, "Part10") && fixture.Rename(firstPart, "Part9"));
+    ActorFolderTree tree(fixture.allocator);
+    REQUIRE(fixture.Read(tree));
+    Array<OutlinerFolderCandidate> found(fixture.allocator);
+    REQUIRE(OutlinerFolderActions::MoveCandidates(fixture.allocator, tree, {}, {}, found).IsOk());
+    REQUIRE(found.Size() == 4u);
+    CHECK(found[0].id == second);
+    CHECK(found[1].id == firstPart);
+    CHECK(found[2].id == lastPart);
+    CHECK(found[3].id == tenth);
+}
+
 } // namespace outliner_folder_actions_tests_file
 
 #endif

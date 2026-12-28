@@ -443,6 +443,31 @@ TEST(OutlinerModel_SortsByLabelAndType) {
     CHECK(RootLabel(model, lampFirst ? 2 : 1) == "gamma");
 }
 
+// 이름 속 숫자는 값이고 '_'는 건너뛴다(Docs/Design/Localization 5.11절 "이름 순서" — UE
+// FNumericStringWrapper). 값이 같은 이름(Wall3·wall_3)은 짧은 것이 앞이다.
+TEST(OutlinerModel_NumbersSortByValue) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const StringView spawned[] = {"Wall10_Left", "wall_3", "Wall2_Right", "Wall3", "Wall"};
+    for (const StringView label : spawned) {
+        REQUIRE(!fixture.Spawn(label).IsNull());
+    }
+
+    OutlinerModel model(fixture.allocator);
+    REQUIRE(model.Rebuild(*fixture.world, fixture.Level(), OutlinerTestLevelName).IsOk());
+    const StringView sorted[] = {"Wall", "Wall2_Right", "Wall3", "wall_3", "Wall10_Left"};
+    constexpr uint32 count = 5;
+    REQUIRE(model.RootCount() == count);
+    for (uint32 index = 0; index < count; ++index) {
+        CHECK(RootLabel(model, index) == sorted[index]);
+    }
+
+    REQUIRE(model.SetSort(OutlinerSortColumn::Label, false).IsOk());
+    for (uint32 index = 0; index < count; ++index) {
+        CHECK(RootLabel(model, index) == sorted[count - 1 - index]);
+    }
+}
+
 // 보이기 눈(Docs/Design/RocksStrata 44.4.2절 4): 숨김을 다시 읽고, 보임 정렬은 숨긴 것 먼저이며
 // 같은 값은 방향과 무관하게 이름 오름이다. World 줄은 뿌리 하나라도 보이면 보임이고, 자손 모으기는
 // 거르기에 든 것만 낸다.
