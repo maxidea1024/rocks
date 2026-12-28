@@ -394,6 +394,7 @@ void OpenJob(void* context) noexcept {
 
     {
         platform::LockGuard lock(system.mutex);
+        --system.opening;
         file->phase =
             failure == ErrorCode::None ? StreamedFilePhase::Open : StreamedFilePhase::Failed;
         file->failure = failure;
@@ -658,7 +659,7 @@ void StreamedBulkSystem::Dispatch() noexcept {
             for (StreamedBulkReadOp* op : queue) {
                 const StreamedFilePhase phase = op->file->phase;
                 const bool ready = phase == StreamedFilePhase::Failed ||
-                                   phase == StreamedFilePhase::Closed ||
+                                   (phase == StreamedFilePhase::Closed && opening < maxInFlight) ||
                                    (phase == StreamedFilePhase::Open && inFlight < maxInFlight);
                 if (ready && (best == nullptr || Before(*op, *best))) {
                     best = op;
@@ -671,8 +672,10 @@ void StreamedBulkSystem::Dispatch() noexcept {
 
             StreamedBulkFileRecord& file = *best->file;
             if (file.phase == StreamedFilePhase::Closed) {
-                // 열기 작업이 계수를 쥔다. 요청은 큐에 남아 열기를 기다린다.
+                // 열기 작업이 계수를 쥔다. 요청은 큐에 남아 열기를 기다린다. 상한 때문에 남은
+                // 파일은 열기 작업이 끝날 때 부르는 Dispatch가 잇는다.
                 file.phase = StreamedFilePhase::Opening;
+                ++opening;
                 ++file.refs;
                 ++outstanding;
                 open = &file;
@@ -705,6 +708,7 @@ void StreamedBulkSystem::Dispatch() noexcept {
                              ErrorCodeName(ran.Error()));
                 {
                     platform::LockGuard lock(mutex);
+                    --opening;
                     open->phase = StreamedFilePhase::Failed;
                     open->failure = ran.Error();
                 }

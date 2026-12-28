@@ -10,7 +10,11 @@ Result<void> WorkerSchedulerLoaderWorker::Run(Job job, void* context) noexcept {
         return Result<void>::Failure(body.Error());
     }
 
-    auto submitted = scheduler_.Submit(Move(body.Value()));
+    // 자리가 모자라도 받게 한다. 거부당하면 언제 다시 내야 하는지 알 수 없다(IO 완료 스레드에서도
+    // 불린다).
+    WorkerSubmitOptions options;
+    options.queueBeyondLimit = true;
+    auto submitted = scheduler_.Submit(Move(body.Value()), {}, options);
     if (!submitted) {
         return Result<void>::Failure(submitted.Error());
     }

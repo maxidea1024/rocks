@@ -182,6 +182,12 @@ struct WorkerSubmitOptions {
     // body와 capture 정리 동안 CurrentTaskLane()이 돌려줄 lane 표지다. TaskLane 범위 밖 값은
     // InvalidArgument다. TryRevoke로 호출 스레드가 capture를 정리할 때는 표지를 바꾸지 않는다.
     TaskLane lane = TaskLane::Worker;
+    // 참이면 maxInFlight가 찼어도 CapacityExceeded로 거부하지 않는다. 거부당한 뒤 언제 다시 해야
+    // 하는지 알 수 없는 쪽(다시 부를 프레임도, 기다릴 자기 작업도 없는 IO 완료 스레드 등)이 쓴다.
+    // 작업은 받은 순서대로 고르므로 먼저 받은 작업을 앞지르지 않는다. 수에 한도가 없으므로 한꺼번에
+    // 낼 수를 부르는 쪽이 정한다. 넘은 만큼 줄어들 때까지 보통 제출은 거부된다. 선행 수의 상한은
+    // 그대로 적용한다.
+    bool queueBeyondLimit = false;
 };
 
 enum class WorkerShutdownMode {
@@ -195,6 +201,8 @@ struct WorkerSchedulerStats {
     uint32 reservedSubmissions = 0;
     uint64 generation = 0;
     bool accepting = false;
+    // inFlight 가운데 maxInFlight를 넘은 수다(WorkerSubmitOptions::queueBeyondLimit).
+    uint32 beyondLimit = 0;
 };
 
 // 기준 구현은 mutex 보호 선형 ready 탐색이다. 우선순위/work stealing/lock-free는 제공하지 않는다.
@@ -202,7 +210,9 @@ struct WorkerSchedulerStats {
 // allocator의 MarkThreadIdle·MarkThreadActive를 부른다(Allocator.h — 스레드 캐시가 있는 allocator가
 // 쉬는 worker의 캐시를 TrimMemory로 비울 수 있게). MarkThreadIdle은 scheduler 내부 잠금을 쥔 채
 // 부르므로 그 구현은 오래 막히거나 이 scheduler를 다시 부르면 안 된다. worker<=64, inFlight<=65536,
-// deps<=64이며 inFlight 한도는 pending+running+capture cleanup+제출 예약의 합이다.
+// deps<=64이며 inFlight 한도는 pending+running+capture cleanup+제출 예약의 합이다. 한도가 차면
+// Submit은 CapacityExceeded이고, WorkerSubmitOptions::queueBeyondLimit인 제출만 받는다. worker는
+// 실행할 수 있는 작업 가운데 먼저 받은 것을 고른다.
 // Start/Shutdown은 생성 thread 전용이다. Submit/Stats와 별도 handle 호출은 병행 가능하다.
 // scheduler 파괴 전 모든 외부 API 호출을 종료한다. callback에서 scheduler 자체 파괴는 금지다.
 class ROCKS_TASK_API WorkerScheduler {

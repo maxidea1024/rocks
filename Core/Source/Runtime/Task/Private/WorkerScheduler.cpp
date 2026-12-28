@@ -27,7 +27,10 @@ struct WorkerState {
     bool starting = false;
     bool stopping = false;
     WorkerSlot* workers = nullptr;
-    WorkerRecord** records = nullptr;
+    // 받아서 아직 terminal이 아닌 작업의 목록이다(받은 순서, inFlight개). worker는 앞에서부터
+    // 고른다. queueBeyondLimit로 받은 작업도 여기에 이어지므로 inFlight가 capacity보다 클 수 있다.
+    WorkerRecord* first = nullptr;
+    WorkerRecord* last = nullptr;
 };
 
 struct WorkerRecord {
@@ -48,10 +51,10 @@ struct WorkerRecord {
     TaskLane lane = TaskLane::Worker;
     // 외부 완료 이벤트(WorkerTaskEvent)다. worker는 취소 요청이 있을 때만 꺼내 Cancelled로 끝낸다.
     bool external = false;
-    // 수락 뒤 terminal 전까지 들어 있는 state.records 칸이다(회수·이벤트 완료가 선형 탐색하지
-    // 않는다).
-    uint32 slot = 0;
-    // trace 신원과 만들 때 저장한 문맥이다. records에 공개하기 전에 채우고 그 뒤 바꾸지 않는다.
+    // 수락 뒤 terminal 전까지 들어 있는 state 목록의 앞뒤 작업이다.
+    WorkerRecord* previous = nullptr;
+    WorkerRecord* next = nullptr;
+    // trace 신원과 만들 때 저장한 문맥이다. 목록에 공개하기 전에 채우고 그 뒤 바꾸지 않는다.
     // task 채널이 꺼져 있으면 id가 0이고, 모든 사건 지점이 분기 하나로 끝난다.
     TraceTaskInfo trace;
 };
@@ -79,7 +82,7 @@ void ReleaseState(WorkerState* state) noexcept {
         last = --state->references == 0;
     }
     if (last) {
-        ROCKS_ASSERT(state->workers == nullptr && state->records == nullptr);
+        ROCKS_ASSERT(state->workers == nullptr && state->first == nullptr);
         Allocator* allocator = state->allocator;
         // 잠금·조건 변수는 파괴자가 없어(Docs/Design/Synchronization 8.1절) 상태는 trivially
         // destructible이다. 저장소를 돌려주면 수명이 끝난다.
@@ -146,24 +149,42 @@ bool IsSubmitting(WorkerState* state) noexcept {
     return false;
 }
 
+// gate 안에서 부른다. 예약 하나를 써서 record를 목록 끝에 넣는다.
+void LinkRecord(WorkerState& state, WorkerRecord& record) noexcept {
+    ROCKS_ASSERT(state.reservations != 0);
+    --state.reservations;
+    ++state.inFlight;
+    record.previous = state.last;
+    (state.last != nullptr ? state.last->next : state.first) = &record;
+    state.last = &record;
+}
+
+// gate 안에서 부른다. 끝난 작업을 목록에서 뺀다.
+void UnlinkRecord(WorkerState& state, WorkerRecord& record) noexcept {
+    ROCKS_ASSERT(state.inFlight != 0);
+    --state.inFlight;
+    (record.previous != nullptr ? record.previous->next : state.first) = record.next;
+    (record.next != nullptr ? record.next->previous : state.last) = record.previous;
+    record.previous = nullptr;
+    record.next = nullptr;
+}
+
 // gate 안에서 부른다. 실행(Running)·정리(Completing) 중인 작업이 없으면 취소 요청이 없는 외부
 // 이벤트에 취소를 요청하고 하나라도 바꿨으면 true다(호출자는 다시 고른다).
 // 순서 전용 선행을 기다리는 작업(취소 요청이 있어도)은 막힘이 아니다. 선행 사슬은 DAG라 끝을
 // 따라가면 실행 중인 작업, 고를 수 있는 작업, 또는 이 함수가 취소할 외부 이벤트에 닿는다. 그래서
 // 고를 작업이 없고 실행·정리 중인 작업도 없으면 남은 원인은 완료되지 않은 외부 이벤트뿐이다.
 bool CancelStalledEvents(WorkerState& state) noexcept {
-    for (uint32 index = 0; index < state.capacity; ++index) {
-        const WorkerRecord* record = state.records[index];
-        if (record != nullptr && (record->status.state == WorkerTaskState::Running ||
-                                  record->status.state == WorkerTaskState::Completing)) {
+    for (const WorkerRecord* record = state.first; record != nullptr; record = record->next) {
+        if (record->status.state == WorkerTaskState::Running ||
+            record->status.state == WorkerTaskState::Completing) {
             return false;
         }
     }
 
     bool changed = false;
-    for (uint32 index = 0; index < state.capacity; ++index) {
-        WorkerRecord* record = state.records[index];
-        if (record != nullptr && record->external && !record->status.cancellationRequested) {
+    for (WorkerRecord* record = state.first; record != nullptr; record = record->next) {
+        if (record->external && !record->status.cancellationRequested) {
             record->status.cancellationRequested = true;
             changed = true;
         }
@@ -201,9 +222,8 @@ void TraceDependentsReady(WorkerState& state, const WorkerRecord& completed) noe
         return;
     }
 
-    for (uint32 index = 0; index < state.capacity; ++index) {
-        const WorkerRecord* record = state.records[index];
-        if (record == nullptr || record == &completed || !record->trace.id.IsTraced() ||
+    for (const WorkerRecord* record = state.first; record != nullptr; record = record->next) {
+        if (record == &completed || !record->trace.id.IsTraced() ||
             record->status.state != WorkerTaskState::Pending) {
             continue;
         }
@@ -242,16 +262,12 @@ uint32 Remaining(uint32 timeoutMs, uint64 start) noexcept {
     return static_cast<uint32>(rest / 1000000 + (rest % 1000000 != 0));
 }
 
-void DestroyWorkerStorage(WorkerState& state, WorkerSlot* workers, uint32 count,
-                          WorkerRecord** records) noexcept {
+void DestroyWorkerStorage(WorkerState& state, WorkerSlot* workers, uint32 count) noexcept {
     for (uint32 index = 0; index < count; ++index) {
         DestroyAt(&workers[index]);
     }
     if (workers != nullptr) {
         ROCKS_ASSERT(state.allocator->Deallocate(workers));
-    }
-    if (records != nullptr) {
-        ROCKS_ASSERT(state.allocator->Deallocate(records));
     }
 }
 } // namespace
@@ -331,7 +347,6 @@ Result<bool> WorkerTaskHandle::TryRevoke() const noexcept {
     }
     WorkerState& state = *record_->state;
     Function<void(WorkerTaskContext&)> body;
-    uint32 slot = 0;
     {
         platform::LockGuard lock(state.gate);
         if (record_->status.state != WorkerTaskState::Pending) {
@@ -349,10 +364,8 @@ Result<bool> WorkerTaskHandle::TryRevoke() const noexcept {
             }
         }
 
-        // Pending 작업은 수락 뒤 terminal 전까지 records의 자기 칸에 있다. Completing으로 바꾸면
-        // worker가 꺼내지 않는다(worker는 Pending만 고른다).
-        slot = record_->slot;
-        ROCKS_ASSERT(slot < state.capacity && state.records[slot] == record_);
+        // Pending 작업은 수락 뒤 terminal 전까지 목록에 있다. Completing으로 바꾸면 worker가 꺼내지
+        // 않는다(worker는 Pending만 고른다).
         record_->status.cancellationRequested = true;
         record_->status.state = WorkerTaskState::Completing;
         body = Move(record_->body);
@@ -366,8 +379,7 @@ Result<bool> WorkerTaskHandle::TryRevoke() const noexcept {
         record_->status.state = WorkerTaskState::Cancelled;
         record_->status.error = ErrorCode::Cancelled;
         TraceTerminal(*record_);
-        state.records[slot] = nullptr;
-        --state.inFlight;
+        UnlinkRecord(state, *record_);
     }
     state.changed.NotifyAll();
     ReleaseRecord(record_); // scheduler의 실행 보존분을 반환한다.
@@ -420,15 +432,13 @@ Result<bool> CompleteEvent(WorkerRecord* record, ErrorCode error) noexcept {
         if (record->status.state != WorkerTaskState::Pending) {
             return Result<bool>::Success(false);
         }
-        const uint32 slot = record->slot;
-        ROCKS_ASSERT(record->external && slot < state.capacity && state.records[slot] == record);
+        ROCKS_ASSERT(record->external);
         record->status.state =
             error == ErrorCode::None ? WorkerTaskState::Succeeded : WorkerTaskState::Failed;
         record->status.error = error;
         TraceTerminal(*record);
         TraceDependentsReady(state, *record);
-        state.records[slot] = nullptr;
-        --state.inFlight;
+        UnlinkRecord(state, *record);
     }
     state.changed.NotifyAll();
     ReleaseRecord(record); // scheduler의 보존분을 반환한다.
@@ -534,9 +544,7 @@ Result<void> WorkerScheduler::Start(WorkerSchedulerConfig config) noexcept {
         return finish(validation);
     }
     usize workerBytes;
-    usize queueBytes;
-    if (!TryMultiply(config.workerCount, sizeof(WorkerSlot), workerBytes) ||
-        !TryMultiply(config.maxInFlight, sizeof(WorkerRecord*), queueBytes)) {
+    if (!TryMultiply(config.workerCount, sizeof(WorkerSlot), workerBytes)) {
         return finish(ErrorCode::Overflow);
     }
     auto workerMemory = allocator_.Allocate(workerBytes, alignof(WorkerSlot));
@@ -548,19 +556,9 @@ Result<void> WorkerScheduler::Start(WorkerSchedulerConfig config) noexcept {
         InitializeAt<WorkerSlot>(&workers[index]);
         workers[index].state = state;
     }
-    auto queueMemory = allocator_.Allocate(queueBytes, alignof(WorkerRecord*));
-    if (!queueMemory) {
-        DestroyWorkerStorage(*state, workers, config.workerCount, nullptr);
-        return finish(queueMemory.Error());
-    }
-    auto** records = static_cast<WorkerRecord**>(queueMemory.Value());
-    for (uint32 index = 0; index < config.maxInFlight; ++index) {
-        records[index] = nullptr;
-    }
     {
         platform::LockGuard lock(state->gate);
         state->workers = workers;
-        state->records = records;
         state->workerCount = config.workerCount;
         state->capacity = config.maxInFlight;
         state->maxDependencies = config.maxDependencies;
@@ -600,10 +598,9 @@ Result<void> WorkerScheduler::Start(WorkerSchedulerConfig config) noexcept {
         {
             platform::LockGuard lock(state->gate);
             state->workers = nullptr;
-            state->records = nullptr;
             state->workerCount = 0;
         }
-        DestroyWorkerStorage(*state, workers, config.workerCount, records);
+        DestroyWorkerStorage(*state, workers, config.workerCount);
         return finish(ErrorCode::DependencyFailed);
     }
     return finish(ErrorCode::None);
@@ -637,7 +634,7 @@ Result<WorkerTaskHandle> WorkerScheduler::Submit(Function<void(WorkerTaskContext
             orderDependencies.Size() > state->maxDependencies - dependencies.Size()) {
             return Result<WorkerTaskHandle>::Failure(ErrorCode::CapacityExceeded);
         }
-        if (state->inFlight + state->reservations >= state->capacity) {
+        if (!options.queueBeyondLimit && state->inFlight + state->reservations >= state->capacity) {
             return Result<WorkerTaskHandle>::Failure(ErrorCode::CapacityExceeded);
         }
         if (state->references == NumericLimits<uint64>::Max()) {
@@ -691,7 +688,7 @@ Result<WorkerTaskHandle> WorkerScheduler::Submit(Function<void(WorkerTaskContext
             record->orderOnlyMask |= uint64{1} << index;
         }
     }
-    // trace 신원은 worker가 볼 수 있게 되기(records 공개) 전에 정한다. 채널이 꺼져 있으면 분기
+    // trace 신원은 worker가 볼 수 있게 되기(목록에 넣기) 전에 정한다. 채널이 꺼져 있으면 분기
     // 하나다.
     record->trace = TraceCreateTask();
     if (record->trace.id.IsTraced()) {
@@ -703,20 +700,11 @@ Result<WorkerTaskHandle> WorkerScheduler::Submit(Function<void(WorkerTaskContext
     {
         platform::LockGuard lock(state->gate);
         if (state->accepting) {
-            for (uint32 index = 0; index < state->capacity; ++index) {
-                if (state->records[index] == nullptr) {
-                    record->generation = state->generation;
-                    record->body = Move(body); // 빈 목적지이며 capture 소멸자를 호출하지 않는다.
-                    record->slot = index;
-                    ++record->references;
-                    state->records[index] = record;
-                    ++state->inFlight;
-                    --state->reservations;
-                    accepted = true;
-                    break;
-                }
-            }
-            ROCKS_ASSERT(accepted); // 예약이 capacity를 이미 확보하였다.
+            accepted = true;
+            record->generation = state->generation;
+            record->body = Move(body); // 빈 목적지이며 capture 소멸자를 호출하지 않는다.
+            ++record->references;
+            LinkRecord(*state, *record);
             // 의존이 이미 모두 성공했으면 지금 실행 가능하다. gate 안에서 내야 worker의 Started보다
             // 앞선다.
             if (record->trace.id.IsTraced() && DependenciesSucceeded(*record)) {
@@ -771,19 +759,10 @@ Result<WorkerTaskEvent> WorkerScheduler::TryCreateEvent() noexcept {
     {
         platform::LockGuard lock(state->gate);
         if (state->accepting) {
-            for (uint32 index = 0; index < state->capacity; ++index) {
-                if (state->records[index] == nullptr) {
-                    record->generation = state->generation;
-                    record->slot = index;
-                    ++record->references;
-                    state->records[index] = record;
-                    ++state->inFlight;
-                    --state->reservations;
-                    accepted = true;
-                    break;
-                }
-            }
-            ROCKS_ASSERT(accepted); // 예약이 capacity를 이미 확보하였다.
+            accepted = true;
+            record->generation = state->generation;
+            ++record->references;
+            LinkRecord(*state, *record);
         }
     }
     state->changed.NotifyAll();
@@ -801,7 +780,6 @@ void WorkerScheduler::RunWorker(void* raw) noexcept {
     executingState = &state; // body뿐 아니라 모든 capture/dependency cleanup까지 포함한다.
     for (;;) {
         WorkerRecord* selected = nullptr;
-        uint32 selectedIndex = 0;
         bool run = false;
         ErrorCode error = ErrorCode::None;
         Function<void(WorkerTaskContext&)> body;
@@ -809,9 +787,9 @@ void WorkerScheduler::RunWorker(void* raw) noexcept {
             platform::LockGuard lock(state.gate);
             for (;;) {
                 if (!state.starting) {
-                    for (uint32 index = 0; index < state.capacity; ++index) {
-                        WorkerRecord* record = state.records[index];
-                        if (record == nullptr || record->status.state != WorkerTaskState::Pending) {
+                    for (WorkerRecord* record = state.first; record != nullptr;
+                         record = record->next) {
+                        if (record->status.state != WorkerTaskState::Pending) {
                             continue;
                         }
                         // 외부 이벤트는 TryTrigger·TryFail이 완료한다. 취소 요청만 worker가
@@ -850,7 +828,6 @@ void WorkerScheduler::RunWorker(void* raw) noexcept {
                             continue;
                         }
                         selected = record;
-                        selectedIndex = index;
                         run = !record->status.cancellationRequested && !failed;
                         error = failed ? ErrorCode::DependencyFailed : ErrorCode::None;
                         record->status.state =
@@ -924,8 +901,7 @@ void WorkerScheduler::RunWorker(void* raw) noexcept {
                 TraceTerminal(*selected);
                 TraceDependentsReady(state, *selected);
             }
-            state.records[selectedIndex] = nullptr;
-            --state.inFlight;
+            UnlinkRecord(state, *selected);
         }
         state.changed.NotifyAll();
         ReleaseRecord(selected); // scheduler의 실행 보존분을 반환한다.
@@ -950,21 +926,18 @@ Result<void> WorkerScheduler::Shutdown(WorkerShutdownMode mode) noexcept {
     }
     if (state != nullptr) {
         WorkerSlot* workers;
-        WorkerRecord** records;
         uint32 count;
         {
             platform::LockGuard lock(state->gate);
             state->accepting = false;
             state->stopping = true;
-            if (mode == WorkerShutdownMode::Cancel && state->records != nullptr) {
-                for (uint32 index = 0; index < state->capacity; ++index) {
-                    if (state->records[index] != nullptr) {
-                        state->records[index]->status.cancellationRequested = true;
-                    }
+            if (mode == WorkerShutdownMode::Cancel) {
+                for (WorkerRecord* record = state->first; record != nullptr;
+                     record = record->next) {
+                    record->status.cancellationRequested = true;
                 }
             }
             workers = state->workers;
-            records = state->records;
             count = state->workerCount;
         }
         state->changed.NotifyAll();
@@ -976,10 +949,9 @@ Result<void> WorkerScheduler::Shutdown(WorkerShutdownMode mode) noexcept {
             // worker가 없던 실패 Start에서도 예약은 없으며, 정상 drain은 이 합류 전에 끝난다.
             ROCKS_ASSERT(state->inFlight == 0 && state->reservations == 0);
             state->workers = nullptr;
-            state->records = nullptr;
             state->workerCount = 0;
         }
-        DestroyWorkerStorage(*state, workers, count, records);
+        DestroyWorkerStorage(*state, workers, count);
     }
     {
         platform::LockGuard lock(lifecycleGate_);
@@ -994,8 +966,10 @@ WorkerSchedulerStats WorkerScheduler::Stats() const noexcept {
         return {};
     }
     platform::LockGuard lock(state_->gate);
-    return {state_->workerCount, state_->inFlight, state_->reservations, state_->generation,
-            state_->accepting};
+    const uint32 beyondLimit =
+        state_->inFlight > state_->capacity ? state_->inFlight - state_->capacity : 0;
+    return {state_->workerCount, state_->inFlight,  state_->reservations,
+            state_->generation,  state_->accepting, beyondLimit};
 }
 
 bool WorkerScheduler::IsCurrentWorker() const noexcept {
