@@ -5,8 +5,13 @@
 #include "AnimationBlendRegistration.h"
 
 #include "../EditorAnimationLog.h"
+#include "../Preview/AnimationPreview.h"
+#include "../Preview/AnimationPreviewMeshBar.h"
+#include "../Preview/AnimationPreviewPanel.h"
+#include "AnimationBlendCommands.h"
 #include "AnimationBlendCreate.h"
 #include "AnimationBlendWindow.h"
+#include "Preview/AnimationBlendPreview.h"
 
 #include <Animation/Blend/AnimationBlend.generated.h>
 #include <Animation/Blend/AnimationBlend.h>
@@ -14,17 +19,21 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <EditorAnimation/AnimationBlendEditorIds.h>
+#include <EditorFramework/Commands/EditorCommands.h>
+#include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/Menus/MenuFillContext.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Shell/AssetCategory.h>
 #include <EditorFramework/Shell/AssetEditorMenuContext.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
+#include <EditorViewport/EditorPreviewViewport.h>
 #include <Localization/Loc.h>
 #include <Object/NativeClass.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <UiCore/ThemeColors.h>
 #include <UiCore/VectorImageKey.h>
+#include <UiFramework/Application/Commands.h>
 
 namespace rocks::editor {
 
@@ -36,7 +45,14 @@ constexpr TextLiteral OneAxisText = Loc("AssetKind.AnimationBlend1D", "Animation
 constexpr StringView MenuOwnerName = "EditorAnimation.AnimationBlendEditor";
 constexpr ui::VectorImageKey KindIcon = ui::VectorImageKey::FromPath("AssetBrowser/AnimationBlend");
 // 기본 배치를 바꾸면 올린다.
-constexpr uint32 LayoutVersion = 1;
+constexpr uint32 LayoutVersion = 2;
+// viewport 툴바에 더하는 LOD 묶음의 이름이다. 다른 편집기의 것과 달라야 한다.
+constexpr StringView LodSection = "AnimationBlendLod";
+constexpr AnimationPreviewMeshBarDesc MeshBar{
+    .toolBar = AnimationBlendEditorToolBarName,
+    .section = AnimationBlendPreviewMeshSection,
+    .insert = {.position = MenuInsertPosition::Before, .target = AnimationBlendStatusSection},
+    .applyCommand = AnimationBlendEditorApplyPreviewMeshCommand};
 
 } // namespace animation_blend_registration
 
@@ -56,7 +72,12 @@ Result<void> AnimationBlendRegistration::Register(const Shell& shell,
 
     extensions_ = &shell.extensions;
     platform_ = shell.platform;
+    viewports_ = shell.viewports;
     Result<void> ready = RegisterKinds(shell, lease);
+    if (ready) {
+        ready = RegisterCommands(shell.commands, lease);
+    }
+
     if (ready) {
         ready = RegisterToolBar(shell.menus, lease);
     }
@@ -77,10 +98,17 @@ Result<void> AnimationBlendRegistration::Register(const Shell& shell,
 void AnimationBlendRegistration::Release() noexcept {
     editor_.Reset();
     menuOwner_.Reset();
+    commandsToken_.Reset();
+    if (commandSet_) {
+        // 부모 셋은 셸의 것이다.
+        (void)commandSet_->SetParent(nullptr);
+    }
+
     twoAxes_.Reset();
     oneAxis_.Reset();
     kind_.Reset();
     windows_.Clear();
+    viewports_ = nullptr;
     extensions_ = nullptr;
 }
 
@@ -99,9 +127,9 @@ Result<void> AnimationBlendRegistration::RegisterKinds(const Shell& shell,
     }
 
     kind_ = Move(kind.Value());
-    const AnimationBlendCreateServices services{.allocator = allocator_,
-                                                .extensions = shell.extensions,
-                                                .notifications = shell.notifications};
+    const SkeletonAssetCreateServices services{.allocator = allocator_,
+                                               .extensions = shell.extensions,
+                                               .notifications = shell.notifications};
     struct Row {
         TextLiteral text;
         uint32 axisCount;
@@ -131,21 +159,63 @@ Result<void> AnimationBlendRegistration::RegisterKinds(const Shell& shell,
     return Result<void>::Success();
 }
 
+Result<void> AnimationBlendRegistration::RegisterCommands(EditorCommands& commands,
+                                                          const ModuleLease& lease) noexcept {
+    if (!commandSet_) {
+        auto made = SharedPtr<ui::CommandSet>::TryMake(allocator_, allocator_);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        if (auto defined = DefineAnimationBlendCommands(*made.Value(), allocator_); !defined) {
+            return defined;
+        }
+
+        commandSet_ = Move(made.Value());
+    }
+
+    // 부모는 단축키가 겹치는지 보는 범위다.
+    const ui::CommandSet* parent = commands.FindSet(GenericCommandSetName);
+    if (parent == nullptr) {
+        Log::Warning(LogEditorAnimation,
+                     "The blend editor commands have no generic command set to check shortcut "
+                     "clashes against");
+    }
+
+    if (auto parented = commandSet_->SetParent(parent); !parented) {
+        return parented;
+    }
+
+    auto token = commands.RegisterSet(AnimationBlendEditorCommandSetName, *commandSet_, lease);
+    if (!token) {
+        return Result<void>::Failure(token.Error());
+    }
+
+    commandsToken_ = Move(token.Value());
+    return Result<void>::Success();
+}
+
 Result<void> AnimationBlendRegistration::RegisterToolBar(MenuRegistry& menus,
                                                          const ModuleLease& lease) noexcept {
-    auto owner = menus.CreateOwner(animation_blend_registration::MenuOwnerName, lease);
+    using namespace animation_blend_registration;
+    auto owner = menus.CreateOwner(MenuOwnerName, lease);
     if (!owner) {
         return Result<void>::Failure(owner.Error());
     }
 
     // 툴바 자체는 host가 창을 열 때 등록한다.
     menuOwner_ = Move(owner.Value());
-    return menus.AddDynamicSection(
+    Result<void> added = menus.AddDynamicSection(
         menuOwner_, AnimationBlendEditorToolBarName, {.name = AnimationBlendStatusSection},
         {.toolBar = ToolBarDynamicFill::CreateLambda(
              [this](ui::ToolBarBuilder& bar, const MenuFillContext& context) noexcept {
                  return FillToolBar(bar, context);
              })});
+    if (added) {
+        added = AddAnimationPreviewMeshBar(menus, menuOwner_, MeshBar, *this, allocator_);
+    }
+
+    return added ? RegisterAnimationPreviewLod(menus, menuOwner_, LodSection, *this) : Move(added);
 }
 
 Result<void> AnimationBlendRegistration::RegisterEditor(const ModuleLease& lease) noexcept {
@@ -178,8 +248,11 @@ Result<AssetEditorContent> AnimationBlendRegistration::Make(const AssetEditorArg
     }
 
     const SharedPtr<AnimationBlendWindow>& window = made.Value();
-    Result<void> built =
-        window->Build({.editor = &args, .extensions = extensions_, .platform = platform_});
+    Result<void> built = window->Build({.editor = &args,
+                                        .extensions = extensions_,
+                                        .platform = platform_,
+                                        .commandSet = commandSet_,
+                                        .viewports = viewports_});
     if (built) {
         built = KeepWindow(window);
     }
@@ -193,6 +266,7 @@ Result<AssetEditorContent> AnimationBlendRegistration::Make(const AssetEditorArg
 
     return Made::Success(
         {.element = SharedPtr<ui::Element>(window->Docks()),
+         .commands = window->Commands(),
          .docks = window->Docks(),
          .release = Move(release),
          .confirmSave = Delegate<Result<void>(AssetEditorCloseReply&&)>::CreateLambda(
@@ -220,6 +294,31 @@ AnimationBlendRegistration::FindWindow(const ui::Element* docks) const noexcept 
         if (window && docks != nullptr &&
             static_cast<const ui::Element*>(window->Docks().Get()) == docks) {
             return window;
+        }
+    }
+
+    return {};
+}
+
+AnimationPreviewWindow
+AnimationBlendRegistration::FindPreviewWindow(const ui::Element* docks) const noexcept {
+    const SharedPtr<AnimationBlendWindow> window = FindWindow(docks);
+    if (!window || !window->Preview()) {
+        return {};
+    }
+
+    return {.panel = window->Preview()->Panel(), .commands = window->Commands()};
+}
+
+SharedPtr<AnimationPreviewControl>
+AnimationBlendRegistration::FindPreview(const ui::Element* viewport) const noexcept {
+    for (const WeakPtr<AnimationBlendWindow>& weak : windows_) {
+        const SharedPtr<AnimationBlendWindow> window = weak.Lock();
+        const AnimationPreview* const shown =
+            window && window->Preview() ? window->Preview()->Preview() : nullptr;
+        if (shown != nullptr && viewport != nullptr &&
+            static_cast<const ui::Element*>(shown->Viewport().Get()) == viewport) {
+            return SharedPtr<AnimationPreviewControl>(window->Preview());
         }
     }
 

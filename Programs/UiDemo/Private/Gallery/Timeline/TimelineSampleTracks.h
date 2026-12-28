@@ -46,7 +46,7 @@ public:
     // 표시, 막대, 키는 같은 종류끼리만 함께 옮긴다.
     bool CanMove(TrackItemId pressed, TrackItemId item, TrackItemPart part) noexcept override;
     bool CanMoveToLane(TrackItemId item, usize lane) noexcept override;
-    Result<void> ReadSnapTimes(Array<TrackSnapTime>& out) noexcept override;
+    Result<void> ReadSnapTimes(TrackItemId pressed, Array<TrackSnapTime>& out) noexcept override;
     void KeepRequired(Array<TrackItemId>& items) noexcept override;
     Result<void> PaintLane(usize lane, PaintList& list, const Geometry& area,
                            const Interval<double>& time, int32 layer) noexcept override;

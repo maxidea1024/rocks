@@ -1,8 +1,7 @@
 #include "AnimationBlendCells.h"
 
-#include "../EditorAnimationLog.h"
+#include "AnimationBlendCellParts.h"
 
-#include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <UiCore/Styles/CoreStyles.h>
@@ -11,6 +10,7 @@
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Controls/NumericEntryBox.h>
+#include <UiFramework/Controls/SpinBox.h>
 #include <UiFramework/Controls/TextComboBox.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/StackPanel.h>
@@ -25,28 +25,8 @@ namespace animation_blend_cells {
 
 using ElementResult = AnimationBlendCells::ElementResult;
 
-// 보이는 소수 자릿수의 상한과, 그 자릿수에서 같은 값이다.
-constexpr int32 NumberDigits = 6;
-constexpr double SameNumberTolerance = 1.0e-6;
 constexpr Vec2 IconSize{14.0f, 14.0f};
 constexpr float IconGap = 4.0f;
-
-// 값은 float로 저장한다. 저장하면 같아질 값도 같은 값이다.
-bool IsSame(double left, double right) noexcept {
-    return math::Abs(left - right) <= SameNumberTolerance ||
-           static_cast<float>(left) == static_cast<float>(right);
-}
-
-bool IsEnabled(const Delegate<bool()>& enabled) noexcept {
-    return !enabled.IsBound() || enabled.Execute();
-}
-
-void WarnNotShown(const Result<void>& shown) noexcept {
-    if (!shown) {
-        Log::Warning(LogEditorAnimation, "A blend property could not show its value: {Error}",
-                     ErrorCodeName(shown.Error()));
-    }
-}
 
 ElementResult MakeToolTipElement(Allocator& allocator, const SharedPtr<ui::TextShaper>& shaper,
                                  const ui::Element& target, const Text& text) noexcept {
@@ -71,6 +51,7 @@ struct NumberState {
     WeakPtr<ui::NumericEntryBox> box;
     // 마지막으로 보인 값이다.
     Optional<double> shown{};
+    DragSteps steps{};
     bool hasShown = false;
 
     Optional<double> Read() const noexcept {
@@ -107,6 +88,15 @@ struct NumberState {
         shown = next;
         auto done = entry->SetValue(next);
         WarnNotShown(done ? entry->RevertText() : Move(done));
+    }
+
+    // 끄는 중의 값이다. 칸이 이미 보이는 수이므로 다시 넣지 않는다.
+    void Change(double value) noexcept {
+        const Optional<double> now = Read();
+        if (now && IsEnabled(cell.enabled) && !IsSame(*now, value)) {
+            cell.write.ExecuteIfBound(value);
+            shown = Read();
+        }
     }
 
     void Commit(double value, ui::SpinCommitReason reason) noexcept {
@@ -287,7 +277,8 @@ AnimationBlendCells::AnimationBlendCells(Allocator& allocator) noexcept
 AnimationBlendCells::~AnimationBlendCells() noexcept = default;
 
 Result<void> AnimationBlendCells::Follow(const SharedPtr<ui::Element>& element,
-                                         Delegate<void()>&& refresh) noexcept {
+                                         Delegate<void()>&& refresh,
+                                         Delegate<void()>&& release) noexcept {
     // 사라진 칸을 여기서 뺀다. 화면을 다시 지을 때마다 불리므로 쌓이지 않는다.
     for (usize index = entries_.Size(); index-- > 0;) {
         if (entries_[index].element.IsExpired()) {
@@ -296,7 +287,8 @@ Result<void> AnimationBlendCells::Follow(const SharedPtr<ui::Element>& element,
     }
 
     refresh.ExecuteIfBound();
-    return entries_.TryPushBack({.element = element, .refresh = Move(refresh)});
+    return entries_.TryPushBack(
+        {.element = element, .refresh = Move(refresh), .release = Move(release)});
 }
 
 void AnimationBlendCells::Refresh() noexcept {
@@ -308,7 +300,13 @@ void AnimationBlendCells::Refresh() noexcept {
 }
 
 void AnimationBlendCells::Clear() noexcept {
-    entries_.Clear();
+    // release가 이 목록을 다시 볼 수 있어 먼저 비운다.
+    const Array<Entry> cleared = Move(entries_);
+    for (const Entry& entry : cleared) {
+        if (const SharedPtr<ui::Element> element = entry.element.Lock()) {
+            entry.release.ExecuteIfBound();
+        }
+    }
 }
 
 AnimationBlendCells::ElementResult
@@ -338,6 +336,15 @@ AnimationBlendCells::MakeNumber(Allocator& allocator, const InspectorRowUi& ui,
         ready = entry.SetSliderRange({}, {});
     }
 
+    if (ready && cell.minimum) {
+        ready = entry.SetValueRange(cell.minimum, {});
+    }
+
+    // 값이 없는 것은 여러 값이 섞인 것("---")이 아니라 보일 수 없는 것이다.
+    if (ready) {
+        ready = entry.SetUndeterminedText(ui::BlankIfEmpty(Text()));
+    }
+
     if (ready && cell.toolTip.IsBound()) {
         ready = SetToolTip(entry, allocator, ui, Move(cell.toolTip));
     }
@@ -354,6 +361,29 @@ AnimationBlendCells::MakeNumber(Allocator& allocator, const InspectorRowUi& ui,
                 self->Commit(value, reason);
             }
         }));
+    if (cell.isLive) {
+        entry.SetOnValueChanged(Delegate<void(double)>::CreateLambda([weak](double value) noexcept {
+            if (const SharedPtr<NumberState> self = weak.Lock()) {
+                self->Change(value);
+            }
+        }));
+        entry.SetOnDragBegin(Delegate<void()>::CreateLambda([weak]() noexcept {
+            if (const SharedPtr<NumberState> self = weak.Lock()) {
+                self->steps.Begin(self->cell.drag);
+            }
+        }));
+        entry.SetOnDragEnd(Delegate<void(double)>::CreateLambda([weak](double) noexcept {
+            if (const SharedPtr<NumberState> self = weak.Lock()) {
+                self->steps.End(self->cell.drag);
+            }
+        }));
+        entry.Spin()->SetOnDragCanceled(Delegate<void()>::CreateLambda([weak]() noexcept {
+            if (const SharedPtr<NumberState> self = weak.Lock()) {
+                self->steps.isCanceled = true;
+            }
+        }));
+    }
+
     state.Value()->cell = Move(cell);
     state.Value()->box = box.Value();
     auto followed = Follow(

@@ -2,6 +2,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Private/Blend/AnimationBlendCommands.h"
 #include "../Private/Blend/AnimationBlendWindow.h"
 #include "AnimationBlendEditorTestBench.h"
 
@@ -36,10 +37,13 @@ struct WindowBench : BlendEditorBench {
 
     bool Open() noexcept {
         auto made = SharedPtr<AnimationBlendWindow>::TryMake(screen.allocator, screen.allocator);
+        auto set = SharedPtr<ui::CommandSet>::TryMake(screen.allocator, screen.allocator);
         const AssetEditorArgs args = EditorArgs();
-        if (!made || !made.Value()->Build({.editor = &args,
-                                           .extensions = &extensions,
-                                           .platform = BlendWindowBench::Clipboard()})) {
+        if (!made || !set || !DefineAnimationBlendCommands(*set.Value(), screen.allocator) ||
+            !made.Value()->Build({.editor = &args,
+                                  .extensions = &extensions,
+                                  .platform = BlendWindowBench::Clipboard(),
+                                  .commandSet = set.Value()})) {
             return false;
         }
 
@@ -125,7 +129,11 @@ TEST(EditorAnimation_BlendWindowOpensTheGridAndDetails) {
     REQUIRE(bench.ready);
     const ui::DockManager& docks = *bench.editor->Docks();
     CHECK(docks.IsOpen(AnimationBlendGridTab) && docks.IsOpen(AnimationBlendDetailsTab));
+    CHECK(docks.IsOpen(AnimationBlendViewportTab) &&
+          docks.IsTabWellHidden(AnimationBlendViewportTab));
     CHECK(docks.IsTabWellHidden(AnimationBlendGridTab));
+    // 조명 설정을 맡은 모듈이 없으면 그 탭만 없다.
+    CHECK(!docks.IsOpen(AnimationBlendPreviewSceneTab));
     CHECK(!docks.IsTabWellHidden(AnimationBlendDetailsTab));
     CHECK(bench.View().GetGeometry().size.x > 0.0f);
     // 미리 보기 점은 축의 가운데에서 시작한다.

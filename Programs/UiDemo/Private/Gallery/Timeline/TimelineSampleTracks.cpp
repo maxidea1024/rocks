@@ -174,7 +174,7 @@ TrackItem TimelineSampleTracks::Read(const Item& item) noexcept {
     read.kind = item.kind;
     read.start = item.start;
     read.end = item.end;
-    read.color = item.color;
+    read.color = ColorRef::Specified(item.color);
     read.interp = item.interp;
     if (!item.name.IsEmpty()) {
         read.name = Text::FromValue(item.name);
@@ -291,7 +291,7 @@ bool TimelineSampleTracks::CanMoveToLane(TrackItemId item, usize lane) noexcept 
     return index != items_.Size() && isEventLane(items_[index].lane) && isEventLane(lane);
 }
 
-Result<void> TimelineSampleTracks::ReadSnapTimes(Array<TrackSnapTime>& out) noexcept {
+Result<void> TimelineSampleTracks::ReadSnapTimes(TrackItemId, Array<TrackSnapTime>& out) noexcept {
     for (const Item& item : items_) {
         for (const double time : {item.start, item.end}) {
             if (auto added = out.TryPushBack({time, item.id}); !added) {

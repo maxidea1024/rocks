@@ -1,7 +1,8 @@
 #pragma once
 
+#include "../AnimationClipProblem.h"
+#include "../AssetSources.h"
 #include "AnimationBlendClipFrames.h"
-#include "AnimationBlendClipProblem.h"
 #include "AnimationBlendGridSource.h"
 
 #include <Animation/AnimationClip.h>
@@ -71,6 +72,11 @@ public:
 
     bool CanEdit() const noexcept;
 
+    // 끄는 묶음이 열려 있는지다(BeginEdit). 그동안 읽는 값은 아직 에셋에 없다.
+    bool IsEditing() const noexcept {
+        return isEditing_;
+    }
+
     Allocator& GetAllocator() const noexcept {
         return allocator_;
     }
@@ -92,8 +98,7 @@ public:
 
     // 블렌드에 놓을 clip의 값을 out에 읽는다. 놓을 수 없으면 그 까닭이고 out은 그대로다. clip은
     // packages의 열린 에셋이어야 한다.
-    AnimationBlendClipProblem ReadClip(ObjectHandle clip,
-                                       AnimationBlendDraftClip& out) const noexcept;
+    AnimationClipProblem ReadClip(ObjectHandle clip, AnimationBlendDraftClip& out) const noexcept;
 
     // clip을 sample의 클립으로 고를 수 있어 보이는지다. 목록을 거를 때 쓰는 것이라 패키지를 열지
     // 않는다. 열려 있는 클립은 그 값을, 닫힌 클립은 색인을 본다. 색인만으로 알 수 없으면(가산 종류
@@ -103,6 +108,9 @@ public:
 
     // sample을 뺀(비어 있으면 모든) 표본들의 가산 종류다. 정하는 표본이 없으면 비어 있다.
     Optional<AdditiveType> FindAdditiveType(const Optional<uint32>& sample) const noexcept;
+
+    // 표본의 순서로 처음 나오는 가산 기준 클립이다. 없으면 빈 id다.
+    AssetId FindBaseClip() const noexcept;
 
     // 표본의 클립의 프레임이다. 없는 표본이나 길이를 모르는 클립이면 비어 있다.
     Optional<AnimationBlendClipFrames> SampleFrames(uint32 sample) const noexcept;
@@ -170,21 +178,13 @@ public:
     void EndEdit(bool apply) noexcept override;
 
 private:
-    // 값을 읽은 객체와 그때의 변경 표지다.
-    struct Source {
-        ObjectHandle object{};
-        uint64 stamp = 0;
-    };
-
     const AnimationBlendDraft& Current() const noexcept {
         return hasMoved_ ? moved_ : read_;
     }
 
-    // 읽은 뒤에 바뀐 객체가 있는지다. Registry가 바쁘면 거짓이다.
-    bool HasChanged() const noexcept;
-    Result<void> AddSource(ObjectHandle object) noexcept;
     Result<void> Read() noexcept;
-    // 다시 읽는다. 읽지 못하면 비우고 Warning을 남긴다. 옮기던 자리는 버린다.
+    // 다시 읽는다. 읽지 못하면 비우고 Warning을 남긴다. 그때는 다음에 읽을 때까지 고칠 수 없다.
+    // 묶음이 열린 동안에는 부르지 않는다.
     void Reload() noexcept;
     Result<void> CopyRead(AnimationBlendDraft& out) const noexcept;
     // 지금 고칠 수 있으면 다시 읽고 out에 초안을 뜬다.
@@ -204,15 +204,19 @@ private:
     uint64 revision_ = 0;
     // 색인의 번호다. 에셋 이름이 바뀐 것을 안다.
     uint64 indexRevision_ = 0;
-    Array<Source> sources_;
+    AssetSources sources_;
 
     // ---- 읽은 값 ----
 
     AnimationBlendDraft read_;
+    // 마지막 읽기가 되었는지다.
+    bool hasRead_ = false;
     ObjectHandle skeleton_{};
     AssetId skeletonAsset_{};
     // read_의 클립마다의 초당 프레임 수다.
     Array<double> frameRates_;
+    // read_의 클립마다의 가산 기준 클립이다. 없으면 null이다.
+    Array<ObjectHandle> baseClips_;
     Array<AnimationBlendDiagnostic> issues_;
     bool usesGrid_ = false;
     AnimationBlendDiagonal diagonal_ = AnimationBlendDiagonal::Tangential;

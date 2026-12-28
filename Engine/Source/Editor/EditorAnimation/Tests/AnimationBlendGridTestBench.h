@@ -187,6 +187,8 @@ struct GridBenchBase {
     ui::Application app{allocator};
     // 창의 배율이다. 배율이 1이 아니면 창 좌표는 요소 좌표에 이것을 곱한 것이다.
     float scale = 1.0f;
+    // 창의 크기다. 탭이 많은 창은 Paint 전에 키운다.
+    Vec2 size = Size;
 
     bool SetRoot(const SharedPtr<ui::Element>& content) noexcept {
         auto host = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
@@ -200,7 +202,7 @@ struct GridBenchBase {
 
     bool Paint() noexcept {
         return static_cast<bool>(
-            app.UpdatePaintCache(ui::Geometry::Root(Size, {.m00 = scale, .m11 = scale}), scale));
+            app.UpdatePaintCache(ui::Geometry::Root(size, {.m00 = scale, .m11 = scale}), scale));
     }
 
     bool Send(ui::PointerEventType type, Vec2 at,

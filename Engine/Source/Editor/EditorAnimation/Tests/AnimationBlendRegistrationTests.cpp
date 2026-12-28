@@ -3,6 +3,10 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Private/Blend/AnimationBlendRegistration.h"
+#include "../Private/Blend/Preview/AnimationBlendPreview.h"
+#include "../Private/Preview/AnimationPreviewCommands.h"
+#include "../Private/Preview/AnimationPreviewControl.h"
+#include "../Private/Preview/AnimationPreviewPanel.h"
 #include "AnimationBlendEditorTestBench.h"
 
 #include <EditorFramework/Menus/MenuFillContext.h>
@@ -26,6 +30,7 @@ namespace {
 AnimationBlendRegistration::Shell ShellOf(BlendEditorBench& bench) noexcept {
     return {.extensions = bench.extensions,
             .kinds = bench.kinds,
+            .commands = bench.shell.commands,
             .menus = bench.menus,
             .notifications = bench.notifications,
             .platform = BlendWindowBench::Clipboard()};
@@ -34,7 +39,8 @@ AnimationBlendRegistration::Shell ShellOf(BlendEditorBench& bench) noexcept {
 bool HasNothing(const BlendEditorBench& bench) noexcept {
     const TypeId type = ObjectTypeIdOf<AnimationBlend>();
     return bench.kinds.FindExact(type) == nullptr && bench.kinds.Creations().IsEmpty() &&
-           bench.extensions.AssetEditorName(type).IsEmpty();
+           bench.extensions.AssetEditorName(type).IsEmpty() &&
+           bench.shell.commands.FindSet(AnimationBlendEditorCommandSetName) == nullptr;
 }
 
 } // namespace
@@ -66,7 +72,26 @@ TEST(EditorAnimation_BlendRegistrationRegistersTheKindCreationsAndEditor) {
     }
 
     CHECK(bench.extensions.AssetEditorName(type) == AnimationBlendEditorName);
-    CHECK(bench.extensions.AssetEditorLayoutVersion(type) == 1);
+    CHECK(bench.extensions.AssetEditorLayoutVersion(type) == 2);
+
+    // 창의 단축키다. 단축키가 겹치는지는 공용 편집 셋과 함께 본다.
+    const ui::CommandSet* const set =
+        bench.shell.commands.FindSet(AnimationBlendEditorCommandSetName);
+    REQUIRE(set != nullptr);
+    CHECK(set->Parent() == &bench.shell.set);
+    CHECK(set->Find(AnimationBlendEditorApplyPreviewMeshCommand) != nullptr);
+    using Command = AnimationPreviewCommand;
+    const auto chordOf = [set](Command command) noexcept {
+        const ui::CommandInfo* const info =
+            set->Find(AnimationPreviewCommandId(AnimationBlendEditorCommandDomain, command));
+        return info != nullptr ? info->defaults.primary : ui::KeyChord{.key = input::Key::F12};
+    };
+    CHECK(chordOf(Command::PlayPause) == ui::KeyChord{.key = input::Key::Space});
+    CHECK(chordOf(Command::StepBackward) == ui::KeyChord{.key = input::Key::Left});
+    CHECK(chordOf(Command::StepForward) == ui::KeyChord{.key = input::Key::Right});
+    CHECK(chordOf(Command::ToStart) == ui::KeyChord{.key = input::Key::Home});
+    CHECK(chordOf(Command::ToEnd) == ui::KeyChord{.key = input::Key::End});
+    CHECK(chordOf(Command::PlayForward) == ui::KeyChord{});
 
     // 두 번 올리지 못하고, 다른 등록의 실패가 앞 등록을 건드리지 않는다.
     CHECK(registration.Register(ShellOf(bench), {}).Error() == ErrorCode::AlreadyExists);
@@ -119,9 +144,19 @@ TEST(EditorAnimation_BlendRegistrationMakesWindows) {
     CHECK(content.element.Get() == content.docks.Get());
     REQUIRE(bench.root->TryAddChild(content.element));
     REQUIRE(bench.screen.Paint());
-    CHECK(registration.FindWindow(content.docks.Get()));
+    const SharedPtr<AnimationBlendWindow> window = registration.FindWindow(content.docks.Get());
+    REQUIRE(window);
     CHECK(!registration.FindWindow(bench.root.Get()) && !registration.FindWindow(nullptr));
+    CHECK(content.commands && content.commands == window->Commands());
+    const AnimationPreviewWindow shown = registration.FindPreviewWindow(content.docks.Get());
+    CHECK(shown.panel && shown.commands == content.commands);
+    CHECK(!registration.FindPreviewWindow(bench.root.Get()).panel);
+    const SharedPtr<ui::Element> viewport = window->Preview()->Viewport();
+    REQUIRE(viewport);
+    CHECK(registration.FindPreview(viewport.Get()));
+    CHECK(!registration.FindPreview(bench.root.Get()) && !registration.FindPreview(nullptr));
 
+    // 이름이 있는 묶음만 센다.
     const auto blocks = [&](const ui::Element* docks) noexcept -> usize {
         AssetEditorMenuContext editor;
         editor.docks = content.docks.Get();
@@ -135,13 +170,27 @@ TEST(EditorAnimation_BlendRegistrationMakesWindows) {
         // 툴바는 창 host가 등록한다.
         CHECK(bench.menus.FillToolBar(AnimationBlendEditorToolBarName, bar, context));
         auto toolBar = bar.MakeToolBar();
-        return toolBar ? toolBar.Value()->BlockCount() : 0;
+        if (!toolBar || toolBar.Value()->BlockCount() == 0) {
+            return 0;
+        }
+
+        // 메시 콤보가 처음이고 상태가 끝이다.
+        const usize count = toolBar.Value()->BlockCount();
+        CHECK(ShowsAs(toolBar.Value()->BlockAt(0)->label, "Preview Mesh"));
+        CHECK(ShowsAs(toolBar.Value()->BlockAt(count - 1)->label, "Ready"));
+        usize named = 0;
+        for (usize index = 0; index < count; ++index) {
+            named += toolBar.Value()->BlockAt(index)->label.IsEmpty() ? 0 : 1;
+        }
+
+        return named;
     };
     auto host = bench.menus.CreateOwner("Test.Host", {});
     REQUIRE(host);
     REQUIRE(bench.menus.RegisterMenu(host.Value(), AnimationBlendEditorToolBarName,
                                      {.kind = MenuKind::ToolBar}));
-    CHECK(blocks(content.docks.Get()) == 1);
+    // Preview Mesh, Apply to Asset, 상태다.
+    CHECK(blocks(content.docks.Get()) == 3);
     CHECK(blocks(nullptr) == 0);
 
     content.release.Execute();
@@ -149,6 +198,7 @@ TEST(EditorAnimation_BlendRegistrationMakesWindows) {
     content.release = {};
     content.confirmSave = {};
     CHECK(!registration.FindWindow(content.docks.Get()));
+    CHECK(!registration.FindPreview(viewport.Get()));
     CHECK(blocks(content.docks.Get()) == 0);
     CHECK(bench.screen.Paint());
 

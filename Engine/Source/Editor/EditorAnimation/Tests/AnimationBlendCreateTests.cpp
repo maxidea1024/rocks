@@ -21,7 +21,7 @@ constexpr uint64 MissingId = 0x9299;
 constexpr StringView Folder = "/Game/Moves";
 
 struct CreateBench : BlendEditorBench {
-    AnimationBlendCreateServices Services() noexcept {
+    SkeletonAssetCreateServices Services() noexcept {
         return {.allocator = screen.allocator,
                 .extensions = extensions,
                 .notifications = notifications};

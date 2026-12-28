@@ -1,6 +1,8 @@
 #include "AnimationBlendDetailsTestBench.h"
 
 #include <Platform/PlatformMath.h>
+#include <UiFramework/Controls/EditableText.h>
+#include <UiFramework/Controls/EditableTextBox.h>
 
 // 블렌드의 값을 보이고 고치는 칸이다(Docs/Design/AnimationBlend 10.6.2절).
 namespace rocks::editor::animation_blend_cells_tests {
@@ -49,6 +51,60 @@ struct CellsBench : GridBenchBase {
         return Paint();
     }
 
+    // 끄는 동안에도 쓰는 숫자 칸이다.
+    bool MakeLiveNumber() noexcept {
+        auto made = cells.MakeNumber(
+            allocator, ui,
+            {.read =
+                 Delegate<Optional<double>()>::CreateLambda([this]() noexcept { return number; }),
+             .write = Delegate<void(double)>::CreateLambda([this](double value) noexcept {
+                 ++writes;
+                 number = value;
+             }),
+             .isLive = true,
+             .drag = Delegate<void(AnimationBlendDrag)>::CreateLambda(
+                 [this](AnimationBlendDrag step) noexcept { OnDrag(step); })});
+        return made && Place(made.Value());
+    }
+
+    // 축이 셋인 칸이다.
+    bool MakeVector() noexcept {
+        auto made = cells.MakeVector(
+            allocator, ui,
+            {.componentCount = AxisCount,
+             .read = Delegate<Optional<double>(uint32)>::CreateLambda(
+                 [this](uint32 axis) noexcept { return axes[axis]; }),
+             .write = Delegate<void(uint32, double)>::CreateLambda(
+                 [this](uint32 axis, double value) noexcept {
+                     ++writes;
+                     axes[axis] = value;
+                 }),
+             .enabled = Delegate<bool()>::CreateLambda([this]() noexcept { return isEnabled; }),
+             .drag = Delegate<void(AnimationBlendDrag)>::CreateLambda(
+                 [this](AnimationBlendDrag step) noexcept { OnDrag(step); })});
+        return made && Place(made.Value());
+    }
+
+    void OnDrag(AnimationBlendDrag step) noexcept {
+        began += step == AnimationBlendDrag::Began ? 1 : 0;
+        ended += step == AnimationBlendDrag::Ended ? 1 : 0;
+        canceled += step == AnimationBlendDrag::Canceled ? 1 : 0;
+        writesAtEnd = writes;
+    }
+
+    Vec2 SpinCenter(uint32 index = 0) noexcept {
+        const ui::Geometry& geometry =
+            Part<ui::NumericEntryBox>(cell, index)->Spin()->GetGeometry();
+        return geometry.render.Apply(geometry.size * 0.5f);
+    }
+
+    // 눌러 끌기를 시작하고 distance만큼 간다. 놓지 않는다. 처음 5px은 값을 바꾸지 않는다.
+    bool StartDrag(Vec2 at, float distance) noexcept {
+        constexpr float DragStart = 8.0f;
+        return Down(at) && MoveTo(at + Vec2{DragStart, 0}) &&
+               MoveTo(at + Vec2{DragStart + distance, 0});
+    }
+
     // 초점을 잃으면 친 글을 확정한다.
     bool Leave() noexcept {
         return app.SetFocus(0, SharedPtr<ui::Element>{}) && Paint();
@@ -58,7 +114,14 @@ struct CellsBench : GridBenchBase {
     InspectorRowUi ui;
     SharedPtr<ui::Element> cell;
     Optional<double> number{2.0};
+    static constexpr uint32 AxisCount = 3;
+    Optional<double> axes[AxisCount] = {1.0, 2.0, 3.0};
     int32 writes = 0;
+    int32 began = 0;
+    int32 ended = 0;
+    int32 canceled = 0;
+    // 마지막 끌기 알림이 왔을 때까지 쓴 횟수다.
+    int32 writesAtEnd = 0;
     bool accepts = true;
     bool isEnabled = true;
 };
@@ -127,6 +190,134 @@ TEST(EditorAnimation_BlendCellsNumberKeepsTypedText) {
     bench.cells.Refresh();
     REQUIRE(bench.Leave());
     CHECK(bench.writes == 1);
+}
+
+// 바로 쓰는 칸은 끄는 동안 쓰고, 취소하면 끌기 전의 값을 쓴 뒤에 취소를 알린다.
+TEST(EditorAnimation_BlendCellsLiveNumberDrags) {
+    constexpr float Distance = 40.0f;
+    CellsBench bench;
+    REQUIRE(bench.MakeLiveNumber());
+    const Vec2 at = bench.SpinCenter();
+    REQUIRE(bench.StartDrag(at, Distance));
+    CHECK(bench.began == 1 && bench.writes > 0 && *bench.number > 2.0);
+    // 끄는 중에 맞춰도 끌던 값이 남는다.
+    const double dragged = *bench.number;
+    bench.cells.Refresh();
+    CHECK(Number(bench.cell.Get()) == Optional<double>(dragged));
+    REQUIRE(bench.Send(ui::PointerEventType::Cancel, at));
+    CHECK(bench.number == Optional<double>(2.0) && bench.canceled == 1 && bench.ended == 0);
+    CHECK(bench.writesAtEnd == bench.writes);
+    CHECK(Number(bench.cell.Get()) == Optional<double>(2.0));
+
+    // 놓으면 끝을 알리고 값이 남는다. 앞의 취소는 다음 끌기에 남지 않는다.
+    REQUIRE(bench.StartDrag(at, Distance) && bench.Up(at + Vec2{Distance, 0}));
+    CHECK(bench.began == 2 && bench.ended == 1 && bench.canceled == 1);
+    CHECK(*bench.number > 2.0 && Number(bench.cell.Get()) == bench.number);
+}
+
+// 보통 숫자 칸은 놓을 때 한 번 쓴다.
+TEST(EditorAnimation_BlendCellsNumberDragWritesOnce) {
+    constexpr float Distance = 40.0f;
+    CellsBench bench;
+    REQUIRE(bench.MakeNumber());
+    const Vec2 at = bench.SpinCenter();
+    REQUIRE(bench.StartDrag(at, Distance));
+    CHECK(bench.writes == 0 && bench.number == Optional<double>(2.0));
+    REQUIRE(bench.Up(at + Vec2{Distance, 0}));
+    CHECK(bench.writes == 1 && *bench.number > 2.0);
+}
+
+TEST(EditorAnimation_BlendCellsVector) {
+    CellsBench bench;
+    REQUIRE(bench.MakeVector());
+    ui::Element* const cell = bench.cell.Get();
+    CHECK(Number(cell, 0) == Optional<double>(1.0) && Number(cell, 2) == Optional<double>(3.0));
+    REQUIRE(Enter(cell, 7.5, 1));
+    CHECK(bench.writes == 1 && bench.axes[1] == Optional<double>(7.5));
+    CHECK(bench.axes[0] == Optional<double>(1.0) && bench.axes[2] == Optional<double>(3.0));
+    REQUIRE(Enter(cell, 7.5, 1));
+    CHECK(bench.writes == 1);
+
+    // 밖에서 바뀐 축만 따라간다.
+    bench.axes[2] = -4.0;
+    bench.cells.Refresh();
+    CHECK(Number(cell, 1) == Optional<double>(7.5) && Number(cell, 2) == Optional<double>(-4.0));
+    // 모르는 축은 비고, 모두 모르면 꺼진다.
+    bench.axes[0].Reset();
+    bench.cells.Refresh();
+    CHECK(!Number(cell, 0) && cell->IsEnabled());
+    bench.axes[1].Reset();
+    bench.axes[2].Reset();
+    bench.cells.Refresh();
+    CHECK(!cell->IsEnabled() && bench.writes == 1);
+}
+
+// 벡터 칸은 정수로 붙지 않고, 끄는 축만 쓴다.
+TEST(EditorAnimation_BlendCellsVectorDrags) {
+    constexpr float ShortDistance = 3.0f;
+    CellsBench bench;
+    REQUIRE(bench.MakeVector());
+    const Vec2 at = bench.SpinCenter(1);
+    REQUIRE(bench.StartDrag(at, ShortDistance));
+    CHECK(bench.began == 1 && bench.writes > 0);
+    const double moved = *bench.axes[1];
+    CHECK(moved > 2.0 && moved != static_cast<double>(static_cast<int64>(moved)));
+    CHECK(bench.axes[0] == Optional<double>(1.0) && bench.axes[2] == Optional<double>(3.0));
+    REQUIRE(bench.Send(ui::PointerEventType::Cancel, at));
+    CHECK(bench.axes[1] == Optional<double>(2.0) && bench.canceled == 1 && bench.ended == 0);
+    CHECK(bench.writesAtEnd == bench.writes);
+    REQUIRE(bench.StartDrag(at, ShortDistance) && bench.Up(at + Vec2{ShortDistance, 0}));
+    CHECK(*bench.axes[1] > 2.0 && bench.ended == 1 && bench.canceled == 1);
+}
+
+TEST(EditorAnimation_BlendCellsTextBox) {
+    using ui::AccessibleAction;
+    CellsBench bench;
+    String text(bench.allocator);
+    REQUIRE(text.TryAssign("Walk"));
+    bool accepts = true;
+    auto made = bench.cells.MakeTextBox(
+        bench.allocator, bench.ui,
+        {.read = Delegate<Result<void>(String&)>::CreateLambda(
+             [&text](String& out) noexcept { return out.TryAssign(text.View()); }),
+         .write = Delegate<void(StringView)>::CreateLambda([&](StringView typed) noexcept {
+             ++bench.writes;
+             CHECK(!accepts || text.TryAssign(typed));
+         }),
+         .enabled =
+             Delegate<bool()>::CreateLambda([&bench]() noexcept { return bench.isEnabled; })});
+    REQUIRE(made && bench.Place(made.Value()));
+    ui::EditableTextBox* const box = Part<ui::EditableTextBox>(made.Value());
+    REQUIRE(box != nullptr);
+    ui::EditableText& editor = box->Editor();
+    CHECK(editor.GetText() == "Walk");
+    REQUIRE(editor.PerformAccessibleAction(AccessibleAction::SetText, {.text = "Run"}));
+    CHECK(text.View() == "Run" && bench.writes == 1);
+    // 받지 않은 글은 앞의 글로 돌아간다.
+    accepts = false;
+    REQUIRE(editor.PerformAccessibleAction(AccessibleAction::SetText, {.text = "Jump"}));
+    CHECK(editor.GetText() == "Run" && bench.writes == 2);
+
+    // 고치지 않고 떠나면 그 사이 밖에서 바뀐 글을 되쓰지 않는다.
+    accepts = true;
+    REQUIRE(bench.app.SetFocus(0, editor) && text.TryAssign("Idle"));
+    bench.cells.Refresh();
+    CHECK(editor.GetText() == "Idle");
+    REQUIRE(bench.Leave());
+    CHECK(text.View() == "Idle" && bench.writes == 2);
+
+    // 고치던 글은 덮지 않고, Esc는 지금 글로 돌아간다.
+    REQUIRE(bench.app.SetFocus(0, editor));
+    REQUIRE(editor.PerformAccessibleAction(AccessibleAction::SetText, {.text = "Crouch"}));
+    REQUIRE(text.TryAssign("Stand"));
+    bench.cells.Refresh();
+    CHECK(editor.GetText() == "Crouch");
+    REQUIRE(bench.Key(input::Key::Escape) && bench.Paint());
+    CHECK(editor.GetText() == "Stand" && bench.writes == 2);
+
+    bench.isEnabled = false;
+    bench.cells.Refresh();
+    CHECK(!box->IsEnabled());
 }
 
 TEST(EditorAnimation_BlendCellsCheckAndChoice) {

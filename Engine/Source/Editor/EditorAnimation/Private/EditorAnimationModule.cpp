@@ -5,10 +5,14 @@
 
 #include "Blend/AnimationBlendRegistration.h"
 #include "EditorAnimationLog.h"
+#include "Graph/AnimationGraphEditorRegistration.h"
 
+#include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <EditorAnimation/AnimationTimelineUserSettings.generated.h>
 #include <EditorShellApi/EditorShell.h>
+#include <EditorViewport/EditorViewportModuleApi.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <ModuleLoader/ModuleStartContext.h>
 #include <PlatformWindow/Clipboard.h>
@@ -20,7 +24,12 @@ namespace {
 // 애니메이션 편집기 모듈이다(Docs/Design/AnimationGraph 21.2절). 셸 뒤에 싣는다.
 class EditorAnimationModule final : public ModuleImplementation {
 public:
-    EditorAnimationModule() noexcept : blends_(allocator_) {
+    // 타임라인의 사용자 설정이다(Docs/Design/AnimationComposition 13.14.5절).
+    static Result<void> RegisterSettings(config::ConfigContext& context) noexcept {
+        return context.RegisterSettings<AnimationTimelineUserSettings>();
+    }
+
+    EditorAnimationModule() noexcept : blends_(allocator_), graphs_(allocator_) {
     }
 
     Result<void> Startup(ModuleStartContext& context) noexcept override {
@@ -31,22 +40,51 @@ public:
             return Result<void>::Failure(ErrorCode::NotFound);
         }
 
-        return blends_.Register({.extensions = shell->Extensions(),
-                                 .kinds = shell->AssetKinds(),
-                                 .menus = shell->Menus(),
-                                 .notifications = shell->Notifications(),
-                                 .platform = {.readClipboardText = &platform::ReadClipboardText,
-                                              .writeClipboardText = &platform::WriteClipboardText}},
-                                context.Lease());
+        auto* const viewports =
+            context.Loader().Find<EditorViewportModuleApi>(EditorViewportModuleApi::ModuleName);
+        if (viewports == nullptr) {
+            Log::Warning(LogEditorAnimation,
+                         "The animation editors have no viewport module; the preview scene "
+                         "settings tab stays off");
+        }
+
+        auto blends =
+            blends_.Register({.extensions = shell->Extensions(),
+                              .kinds = shell->AssetKinds(),
+                              .commands = shell->Commands(),
+                              .menus = shell->Menus(),
+                              .notifications = shell->Notifications(),
+                              .platform = {.readClipboardText = &platform::ReadClipboardText,
+                                           .writeClipboardText = &platform::WriteClipboardText},
+                              .viewports = viewports},
+                             context.Lease());
+        if (!blends) {
+            return blends;
+        }
+
+        auto graphs = graphs_.Register({.extensions = shell->Extensions(),
+                                        .kinds = shell->AssetKinds(),
+                                        .commands = shell->Commands(),
+                                        .menus = shell->Menus(),
+                                        .notifications = shell->Notifications(),
+                                        .viewports = viewports},
+                                       context.Lease());
+        if (!graphs) {
+            blends_.Release();
+        }
+
+        return graphs;
     }
 
     void Shutdown() noexcept override {
+        graphs_.Release();
         blends_.Release();
     }
 
 private:
     SystemAllocator allocator_;
     AnimationBlendRegistration blends_;
+    AnimationGraphEditorRegistration graphs_;
 };
 
 } // namespace

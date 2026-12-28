@@ -212,11 +212,13 @@ struct BlendEditorBench {
     AssetEditorArgs EditorArgs() noexcept {
         return {.details = {.allocator = &screen.allocator,
                             .document = assets.document,
+                            .commands = &assets.fieldEdits,
                             .object = assets.Asset(BlendId),
                             .assets = &assets.assets.session,
                             .browsing = &browsing,
                             .kinds = &kinds,
                             .shaper = screen.MakeShaper()},
+                .bindings = &shell.commands.Bindings(),
                 .window = &window,
                 .preview = {.commands = &shell.commands}};
     }

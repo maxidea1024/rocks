@@ -4,6 +4,7 @@
 
 #include "AnimationBlendWindow.h"
 
+#include "../AssetObject.h"
 #include "../EditorAnimationLog.h"
 #include "AnimationBlendDetails.h"
 #include "AnimationBlendDropTarget.h"
@@ -11,6 +12,7 @@
 #include "AnimationBlendGridCommands.h"
 #include "AnimationBlendIssueTexts.h"
 #include "AnimationBlendSampleCells.h"
+#include "Preview/AnimationBlendPreview.h"
 
 #include <Animation/AnimationClip.generated.h>
 #include <Animation/AnimationClip.h>
@@ -24,6 +26,7 @@
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
+#include <EditorViewport/PreviewSceneTab.h>
 #include <Localization/Loc.h>
 #include <Object/NativeClass.h>
 #include <ToolElements/Docking/DockManager.h>
@@ -40,11 +43,12 @@ namespace rocks::editor {
 
 namespace animation_blend_window {
 
-// 양옆 기둥의 몫이다(10.2절).
-constexpr float DetailsShare = 0.25f;
-constexpr float ClipsShare = 0.2f;
+// 양옆 기둥의 몫과 가운데 기둥에서 격자 화면의 몫이다(10.11.5절).
+constexpr float SideShare = 0.2f;
+constexpr float GridShare = 0.4f;
 // 까닭을 읽을 만큼 알림을 둔다(초).
 constexpr float NoticeSeconds = 5.0f;
+constexpr TextLiteral ViewportText = Loc("AnimationBlendEditor.Tab.Viewport", "Viewport");
 constexpr TextLiteral GridText = Loc("AnimationBlendEditor.Tab.Grid", "Blend Grid");
 constexpr TextLiteral DetailsText = Loc("AnimationBlendEditor.Tab.Details", "Asset Details");
 constexpr TextLiteral ClipsText = Loc("AnimationBlendEditor.Tab.AssetBrowser", "Asset Browser");
@@ -108,16 +112,6 @@ Text LabelOf(const AnimationBlendStatus& status) noexcept {
     return Text(EmptyText);
 }
 
-// 축마다 범위의 가운데다. UE도 미리 보기 점을 여기서 시작한다.
-Optional<Vec2d> CenterOf(Span<const AnimationBlendAxis> axes) noexcept {
-    const auto center = [axes](usize axis) noexcept {
-        return axis < axes.Size() ? 0.5 * (static_cast<double>(axes[axis].min) +
-                                           static_cast<double>(axes[axis].max))
-                                  : 0.0;
-    };
-    return axes.IsEmpty() ? Optional<Vec2d>() : Optional<Vec2d>(Vec2d{center(0), center(1)});
-}
-
 } // namespace animation_blend_window
 
 AnimationBlendWindow::AnimationBlendWindow(Allocator& allocator) noexcept
@@ -131,7 +125,8 @@ AnimationBlendWindow::~AnimationBlendWindow() noexcept {
 Result<void> AnimationBlendWindow::Build(const AnimationBlendWindowArgs& args) noexcept {
     if (args.editor == nullptr || args.extensions == nullptr ||
         args.editor->details.document == nullptr || args.editor->details.assets == nullptr ||
-        args.editor->details.object.IsNull() || !args.editor->details.shaper) {
+        args.editor->details.object.IsNull() || !args.editor->details.shaper ||
+        args.editor->bindings == nullptr || !args.commandSet) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -142,7 +137,18 @@ Result<void> AnimationBlendWindow::Build(const AnimationBlendWindowArgs& args) n
     kinds_ = details.kinds;
     session_ = details.assets;
     blend_ = details.object;
+    const auto asset = AssetOfObject(session_->Packages(), blend_);
+    if (!asset) {
+        Release();
+        return Result<void>::Failure(asset.Error());
+    }
+
+    asset_ = asset.Value();
     Result<void> built = BuildGrid(args);
+    if (built) {
+        built = BuildPreview(args);
+    }
+
     if (built) {
         AssetDetailsArgs shown;
         shown.allocator = details.allocator;
@@ -160,7 +166,7 @@ Result<void> AnimationBlendWindow::Build(const AnimationBlendWindowArgs& args) n
             details_ = Move(made.Value());
             built = BuildClips();
             if (built) {
-                built = BuildDocks();
+                built = BuildDocks(args);
             }
         } else {
             built = Result<void>::Failure(made.Error());
@@ -213,7 +219,6 @@ Result<void> AnimationBlendWindow::BuildGrid(const AnimationBlendWindowArgs& arg
         AnimationBlendGridFields::RefusedHandler::CreateLambda([this](ErrorCode error) noexcept {
             Notify(Text(EditFailedText), AnimationBlendEditErrorText(error), true);
         }));
-    grid_->View().SetPreview(CenterOf(edits_.Axes()), {});
 
     using AssetHandler = AnimationBlendGridCommands::AssetHandler;
     commands_ = Move(commands.Value());
@@ -317,8 +322,7 @@ Result<void> AnimationBlendWindow::BuildClips() noexcept {
     return Result<void>::Success();
 }
 
-Result<void> AnimationBlendWindow::BuildDocks() noexcept {
-    using namespace animation_blend_window;
+Result<void> AnimationBlendWindow::BuildDocks(const AnimationBlendWindowArgs& args) noexcept {
     auto made = SharedPtr<ui::DockManager>::TryMake(allocator_, allocator_);
     if (!made) {
         return Result<void>::Failure(made.Error());
@@ -326,19 +330,53 @@ Result<void> AnimationBlendWindow::BuildDocks() noexcept {
 
     ui::DockManager& area = *made.Value();
     area.SetTextShaper(shaper_);
-    auto grid =
-        ui::MakeDockTabSpawner(allocator_, shaper_, GridText, SharedPtr<ui::Element>(grid_));
+    Result<void> ready = RegisterTabs(area);
+    if (ready) {
+        ready = PlaceTabs(area);
+    }
+
+    if (ready) {
+        ready = BuildPreviewScene(args, area);
+    }
+
+    if (ready) {
+        docks_ = Move(made.Value());
+        ConnectPreviewScene();
+    }
+
+    return ready;
+}
+
+Result<void> AnimationBlendWindow::RegisterTabs(ui::DockManager& area) noexcept {
+    using namespace animation_blend_window;
+    auto content = MakeGridContent();
+    if (!content) {
+        return Result<void>::Failure(content.Error());
+    }
+
+    auto grid = ui::MakeDockTabSpawner(allocator_, shaper_, GridText, content.Value());
+    auto viewport = ui::MakeDockTabSpawner(allocator_, shaper_, ViewportText, preview_->Viewport());
     auto details =
         ui::MakeDockTabSpawner(allocator_, shaper_, DetailsText, details_.element, details_.lease);
     auto clips = ui::MakeDockTabSpawner(allocator_, shaper_, ClipsText, clips_);
-    if (!grid || !details || !clips) {
-        return Result<void>::Failure(!grid      ? grid.Error()
-                                     : !details ? details.Error()
-                                                : clips.Error());
+    if (!grid || !viewport || !details || !clips) {
+        return Result<void>::Failure(!grid       ? grid.Error()
+                                     : !viewport ? viewport.Error()
+                                     : !details  ? details.Error()
+                                                 : clips.Error());
     }
 
     Result<void> ready = area.RegisterSpawner(AnimationBlendGridTab, Text(GridText), {},
                                               ui::DockRole::Panel, true, true, Move(grid.Value()));
+    if (ready) {
+        ready = area.RegisterSpawner(AnimationBlendViewportTab, Text(ViewportText), {},
+                                     ui::DockRole::Panel, true, true, Move(viewport.Value()));
+    }
+
+    if (ready) {
+        ready = area.SetTabIcon(AnimationBlendViewportTab, panel_icons::Viewport);
+    }
+
     if (ready) {
         ready = area.RegisterSpawner(AnimationBlendDetailsTab, Text(DetailsText), {},
                                      ui::DockRole::Panel, true, true, Move(details.Value()));
@@ -357,29 +395,32 @@ Result<void> AnimationBlendWindow::BuildDocks() noexcept {
         ready = area.SetTabIcon(AnimationBlendAssetBrowserTab, ui::icons::BrowseContent);
     }
 
-    // 격자 화면이 남은 자리를 쓰고(탭 줄 숨김) 양옆이 Asset Details와 Asset Browser다. 나중에 붙인
-    // 것의 몫이 전체에 대한 것이다.
-    if (ready) {
-        ready = area.OpenTab(AnimationBlendGridTab);
-    }
-
-    if (ready) {
-        ready = area.DockAtEdge(AnimationBlendAssetBrowserTab, ui::DockSide::Right, ClipsShare);
-    }
-
-    if (ready) {
-        ready = area.DockAtEdge(AnimationBlendDetailsTab, ui::DockSide::Left, DetailsShare);
-    }
-
-    if (ready) {
-        ready = area.SetHideTabWell(AnimationBlendGridTab, true);
-    }
-
-    if (ready) {
-        docks_ = Move(made.Value());
-    }
-
     return ready;
+}
+
+Result<void> AnimationBlendWindow::PlaceTabs(ui::DockManager& area) noexcept {
+    using namespace animation_blend_window;
+    Result<void> ready = area.OpenTab(AnimationBlendViewportTab);
+    if (ready) {
+        ready = area.Dock(AnimationBlendGridTab, AnimationBlendViewportTab, ui::DockSide::Bottom,
+                          GridShare);
+    }
+
+    if (ready) {
+        // 비율은 창 전체의 것이다. 그다음에 붙는 왼쪽 기둥이 줄이는 만큼 미리 키운다.
+        ready = area.DockAtEdge(AnimationBlendAssetBrowserTab, ui::DockSide::Right,
+                                SideShare / (1.0f - SideShare));
+    }
+
+    if (ready) {
+        ready = area.DockAtEdge(AnimationBlendDetailsTab, ui::DockSide::Left, SideShare);
+    }
+
+    if (ready) {
+        ready = area.SetHideTabWell(AnimationBlendViewportTab, true);
+    }
+
+    return ready ? area.SetHideTabWell(AnimationBlendGridTab, true) : Move(ready);
 }
 
 void AnimationBlendWindow::Release() noexcept {
@@ -389,6 +430,8 @@ void AnimationBlendWindow::Release() noexcept {
 
     isReleased_ = true;
     watch_.Reset();
+    // World와 적용한 상태를 문서보다 먼저 놓는다.
+    ReleasePreview();
     // edits_를 쓰는 것부터 놓는다.
     if (commands_) {
         commands_->Release();
@@ -532,6 +575,7 @@ void AnimationBlendWindow::StartWatching() noexcept {
 
 void AnimationBlendWindow::Watch() noexcept {
     const uint64 revision = edits_.Revision();
+    UpdatePreview();
     if (const Optional<uint32>& selected = grid_->View().Selected();
         revision != followed_ || !(selected == followedSample_)) {
         followed_ = revision;

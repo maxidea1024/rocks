@@ -204,7 +204,7 @@ Text AnimationBlendDropTarget::FindTypeRefusal(const AssetDragOperation& drag) c
         const auto isClip = types.IsA(item.type, ObjectTypeIdOf<AnimationClip>());
         if (item.asset.IsNull() || !isClip || !isClip.Value()) {
             return NamedReason(drag.Items().Size(), NameOf(allocator_, item.path),
-                               AnimationBlendClipProblemText(AnimationBlendClipProblem::NotClip));
+                               AnimationBlendClipProblemText(AnimationClipProblem::NotClip));
         }
     }
 

@@ -1,6 +1,7 @@
 #include "AnimationBlendSampleText.h"
 
-#include <Base/NumericLimits.h>
+#include "../JsonFloat.h"
+
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/Json.h>
 #include <Core/Text/StringBuilder.h>
@@ -22,18 +23,6 @@ constexpr StringView FrameTimeKey = "singleFrameTime";
 constexpr StringView AnalyzeKey = "includeInAnalyzeAll";
 constexpr int64 TextVersion = 1;
 
-// float로 줄일 수 있는 수를 읽는다.
-bool ReadFloat(const JsonValue& value, float& out) noexcept {
-    const auto number = value.TryGetDouble();
-    if (!number ||
-        !(math::Abs(number.Value()) <= static_cast<double>(NumericLimits<float>::Max()))) {
-        return false;
-    }
-
-    out = static_cast<float>(number.Value());
-    return true;
-}
-
 Copied Read(const JsonValue& root) noexcept {
     const JsonValue version = root.Find(MarkerKey);
     if (!version.IsNumber()) {
@@ -53,8 +42,8 @@ Copied Read(const JsonValue& root) noexcept {
 
     const auto id = AssetId::TryParse(clip.GetString());
     AnimationBlendCopiedSample out;
-    if (!id || !ReadFloat(root.Find(RateKey), out.value.rateScale) ||
-        !ReadFloat(root.Find(FrameTimeKey), out.value.singleFrameTime)) {
+    if (!id || !ReadJsonFloat(root.Find(RateKey), out.value.rateScale) ||
+        !ReadJsonFloat(root.Find(FrameTimeKey), out.value.singleFrameTime)) {
         return Copied::Failure(ErrorCode::CorruptData);
     }
 

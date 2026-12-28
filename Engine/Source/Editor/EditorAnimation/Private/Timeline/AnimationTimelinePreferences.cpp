@@ -1,0 +1,98 @@
+#include "AnimationTimelinePreferences.h"
+
+#include <EditorAnimation/AnimationTimelineUserSettings.generated.h>
+
+namespace rocks::editor {
+
+namespace animation_timeline_preferences {
+
+// 설정 필드의 사용자 층 경로다(AnimationTimelineUserSettings의 Settings 지정자, 필드 이름과 같다).
+constexpr StringView TimeFormatTarget = "Editor.AnimationTimeline.timeFormat";
+constexpr StringView SnapToFramesTarget = "Editor.AnimationTimeline.snapToFrames";
+constexpr StringView SnapToSectionsTarget = "Editor.AnimationTimeline.snapToSections";
+constexpr StringView SnapToSegmentsTarget = "Editor.AnimationTimeline.snapToSegments";
+
+} // namespace animation_timeline_preferences
+
+AnimationTimelineOptions AnimationTimelinePreferences::Options() const noexcept {
+    const AnimationTimelineUserSettings& values = Values();
+    return {.display = values.timeFormat == AnimationTimelineTimeFormat::Seconds
+                           ? ui::TimeDisplay::Seconds
+                           : ui::TimeDisplay::Frames,
+            .snapsToFrames = values.snapToFrames,
+            .snapsToSections = values.snapToSections,
+            .snapsToSegments = values.snapToSegments};
+}
+
+Result<void> AnimationTimelinePreferences::SetDisplay(ui::TimeDisplay display) noexcept {
+    // 타임코드는 이 화면에서 고를 수 없다.
+    if (display == ui::TimeDisplay::Timecode) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const bool isSeconds = display == ui::TimeDisplay::Seconds;
+    const auto format =
+        isSeconds ? AnimationTimelineTimeFormat::Seconds : AnimationTimelineTimeFormat::Frames;
+    if (Values().timeFormat == format) {
+        return Result<void>::Success();
+    }
+
+    if (!writer_.IsAttached()) {
+        own_.timeFormat = format;
+        return Result<void>::Success();
+    }
+
+    return writer_.Write(animation_timeline_preferences::TimeFormatTarget,
+                         isSeconds ? StringView("Seconds") : StringView("Frames"));
+}
+
+Result<void> AnimationTimelinePreferences::SetFlag(bool AnimationTimelineUserSettings::* field,
+                                                   StringView target, bool value) noexcept {
+    if (Values().*field == value) {
+        return Result<void>::Success();
+    }
+
+    if (!writer_.IsAttached()) {
+        own_.*field = value;
+        return Result<void>::Success();
+    }
+
+    return writer_.Write(target, value ? StringView("true") : StringView("false"));
+}
+
+Result<void> AnimationTimelinePreferences::SetSnapsToFrames(bool snaps) noexcept {
+    return SetFlag(&AnimationTimelineUserSettings::snapToFrames,
+                   animation_timeline_preferences::SnapToFramesTarget, snaps);
+}
+
+Result<void> AnimationTimelinePreferences::SetSnapsToSections(bool snaps) noexcept {
+    return SetFlag(&AnimationTimelineUserSettings::snapToSections,
+                   animation_timeline_preferences::SnapToSectionsTarget, snaps);
+}
+
+Result<void> AnimationTimelinePreferences::SetSnapsToSegments(bool snaps) noexcept {
+    return SetFlag(&AnimationTimelineUserSettings::snapToSegments,
+                   animation_timeline_preferences::SnapToSegmentsTarget, snaps);
+}
+
+Result<void> AnimationTimelinePreferences::Attach(config::ConfigContext& config,
+                                                  platform::FileSystem& files) noexcept {
+    auto value = writer_.Attach(config, files, GeneratedType<AnimationTimelineUserSettings>::Id());
+    if (!value) {
+        return Result<void>::Failure(value.Error());
+    }
+
+    attached_ = static_cast<const AnimationTimelineUserSettings*>(value.Value());
+    return Result<void>::Success();
+}
+
+void AnimationTimelinePreferences::Detach() noexcept {
+    if (attached_ != nullptr) {
+        own_ = *attached_;
+    }
+
+    writer_.Detach();
+    attached_ = nullptr;
+}
+
+} // namespace rocks::editor

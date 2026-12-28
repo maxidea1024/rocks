@@ -6,6 +6,7 @@
 #include "../EditorAnimationLog.h"
 #include "AnimationBlendGrid.h"
 #include "AnimationBlendWindow.h"
+#include "Preview/AnimationBlendPreview.h"
 
 #include <Animation/AnimationClip.generated.h>
 #include <Animation/AnimationClip.h>
@@ -131,7 +132,7 @@ Result<void> AnimationBlendWindow::FillForSelfCheck() noexcept {
         }
 
         AnimationBlendDraftClip value;
-        if (edits_.ReadClip(clip.Value(), value) != AnimationBlendClipProblem::None) {
+        if (edits_.ReadClip(clip.Value(), value) != AnimationClipProblem::None) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
@@ -161,7 +162,11 @@ bool AnimationBlendWindow::SelfCheck(const PanelSelfCheckContext& context) noexc
     bool passed = true;
     Expect(docks_->IsOpen(AnimationBlendGridTab) && docks_->IsOpen(AnimationBlendDetailsTab),
            "the grid and Asset Details tabs are open", passed);
-    Expect(docks_->IsTabWellHidden(AnimationBlendGridTab), "the grid tab well is hidden", passed);
+    Expect(docks_->IsOpen(AnimationBlendViewportTab) &&
+               docks_->IsTabWellHidden(AnimationBlendViewportTab) &&
+               docks_->IsTabWellHidden(AnimationBlendGridTab),
+           "the viewport is open and the tab wells of the viewport and the grid are hidden",
+           passed);
     if (!context.scratchProject || !context.capture.IsBound() || !context.drawFrames.IsBound()) {
         return passed;
     }
@@ -175,12 +180,17 @@ bool AnimationBlendWindow::SelfCheck(const PanelSelfCheckContext& context) noexc
     }
 
     AnimationBlendGridView& view = grid_->View();
-    view.SetPreview(Optional<Vec2d>(Vec2d{MaxSpeed * 0.4, MaxDirection * 0.3}), {});
+    preview_->SetInput(Vec2d{MaxSpeed * 0.4, MaxDirection * 0.3});
     Expect(context.capture.Execute(FilledCapture), "the filled blend is captured", passed);
     Expect(edits_.Samples().Size() == SampleCount && view.TriangleCount() == TriangleCount &&
                Status().state == AnimationBlendState::Ready && shown_ == Status(),
            "nine samples make eight triangles and the tool bar shows that the blend is ready",
            passed);
+    // 장면을 만들 수 없는 셸에서는 viewport가 그 까닭을 보인다.
+    Expect(
+        view.Preview() == preview_->Input() &&
+            (!preview_->CanPlay() || preview_->Message() == AnimationBlendPreviewMessage::NoMesh),
+        "the grid shows the preview point and the preview asks for a mesh", passed);
 
     // 이름, 맞춘 비율, 고른 표본의 값 칸이다.
     const AnimationBlendGridOptions before = grid_->Options();
