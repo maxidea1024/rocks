@@ -1,0 +1,390 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBudgetParameters::aggressivePressure",
+      "id": "5b4dbc962918454ea3d9a722571a9c1d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBudgetParameters::allowEmergencyReduction",
+      "id": "08be65d2ac874a8aa1d81b6d0641487e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBudgetParameters::budgetMs",
+      "id": "df69fbece95a490896885bd4df44fdd6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBudgetParameters::emergencyPressure",
+      "id": "6e18bc432db54deb8897979c932906e1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBudgetParameters::fullRateFalloff",
+      "id": "0269330f2d9045a2bfe84fe91b0a4436",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBudgetParameters::initialWorkUnitMs",
+      "id": "025e033fc2d24ada8bd4721cd36735b3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBudgetParameters::interpolationCost",
+      "id": "1b967362337a4369bb9e0e807e07dbed",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBudgetParameters::interpolationFalloff",
+      "id": "7498764a159a42e788b08cd91e7e263c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBudgetParameters::interpolationMaxRate",
+      "id": "a4cee21f9c3d46bc9aee8c7ffccfbd79",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBudgetParameters::maxInterpolatedComponents",
+      "id": "7883fe705449459286603e0e8113db08",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBudgetParameters::maxOffScreenComponents",
+      "id": "2bae2d5d0ca34265a3078792f9106514",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBudgetParameters::maxSkipRate",
+      "id": "18a76ff56efd44f5b4712287608e1b8c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBudgetParameters::minQuality",
+      "id": "73ba834a88b44c39b2160736198d0aff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBudgetParameters::pressureSmoothingSpeed",
+      "id": "8226eec5904a44b4b23b1bf70919c770",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBudgetParameters::reducedWorkHysteresis",
+      "id": "d42f835ebfce4300a492bd24688119f7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBudgetParameters::reducedWorkMaxFrames",
+      "id": "e890e8c748864f18bcdce2b3f8dcb530",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBudgetParameters::reducedWorkMaxPerStep",
+      "id": "7c30cbee59684800be2f14b4e7dfa5e5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBudgetParameters::reducedWorkMinFrames",
+      "id": "348d0b17b00646fdb267b29e9a99eda8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBudgetParameters::reducedWorkPressure",
+      "id": "89b1024585364800a8248aa742654152",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBudgetParameters::stateChangeFrames",
+      "id": "a1379743d4864b67b90c96d21f4502e7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBudgetParameters::workUnitSmoothingSpeed",
+      "id": "e00450710279493bb25dde214ce53428",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBudgetPriority::allowReducedWork",
+      "id": "f3210aea5a4f44c88c68545c4421a0b1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBudgetPriority::neverSkip",
+      "id": "9f71d11bac7a4557828248ac0fde3245",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBudgetPriority::prefersInterpolation",
+      "id": "74662ef502a94e16b7ebb029bc4ff8d6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBudgetPriority::significance",
+      "id": "9c7d8be9c13344109284cb82e86e3eb9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBudgetPriority::updateOffScreen",
+      "id": "a89c3261cd2546878a7fd8f6f48283d9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBudgetStats::evaluated",
+      "id": "806f36e612034f2491102068392bcffe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBudgetStats::fullRate",
+      "id": "304d9a3d795f4c049baa7cd6ad7fecec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBudgetStats::interpolated",
+      "id": "73bb3aff7b8c4e92a983f6c015e89c1d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBudgetStats::isEmergency",
+      "id": "d401d08fd8bf4ff9abdac0027d1a41e1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBudgetStats::planned",
+      "id": "c860141291244d51a62fbf3595bec68e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBudgetStats::pressure",
+      "id": "c6b5484551bc4c5d9e5e8b065b1243e1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBudgetStats::reducedWork",
+      "id": "50abe44c0cbf44ed8ed6b6dac60604a2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBudgetStats::skipping",
+      "id": "fc946db3f97c4ee5a024787c34af7f38",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBudgetStats::spentMs",
+      "id": "031269288bf2420692aac629c7f5a125",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBudgetStats::workUnitBudget",
+      "id": "3a7b3e0d41434e6abf3c0dd5fb7126e5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBudgetStats::workUnitMs",
+      "id": "a13b6a6a52a64c64b1acc7e813095a25",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BudgetedSkeletalMeshComponent::autoCalculateSignificance",
+      "id": "8f5d18e1635c4204b24af1525da33983",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BudgetedSkeletalMeshComponent::autoRegister",
+      "id": "3e79ae22cf3b4137945bd14a14e42bb6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BudgetedSkeletalMeshComponent::useOwnerVisibility",
+      "id": "ddc8f05432f9426bb7086856177cac9d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BudgetedSkeletalMeshComponent::workReductionChanged",
+      "id": "b9cd0004d4a84d1b8b33ed5218383b86",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AnimationBudgetSystem::AddExternalTime",
+      "id": "2105c048c3d4467d9b8c45bf897a2e5a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AnimationBudgetSystem::IsEnabled",
+      "id": "08b0fb222f774cd1bd1e01b7b786e16b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AnimationBudgetSystem::ResetParameters",
+      "id": "fb907f8877c04a6681ac3d1462bfa9eb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AnimationBudgetSystem::SetEnabled",
+      "id": "136f36c4620a41e9bc14bf777d1f82d0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AnimationBudgetSystem::SetParameters",
+      "id": "7129a50b6d5347e6a1f89bce7808fd18",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AnimationBudgetSystem::Stats",
+      "id": "a2b0c982aa9947b78351ba22a05696a7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::BudgetedSkeletalMeshComponent::IsWorkReduced",
+      "id": "004c1f21d63249d38c448580d7552e27",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::BudgetedSkeletalMeshComponent::RequestPoseNow",
+      "id": "0fba7836e1b64b309355e1fd53e238e9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::BudgetedSkeletalMeshComponent::SetBudgetPriority",
+      "id": "7cddc8fa78444f47a8606c45a98ae311",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationBudgetParameters",
+      "id": "61b5db62537f4cdd8d939bfe35823ae5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationBudgetPriority",
+      "id": "ae6d66d3eaf14ec59552b2a7470f6ef2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationBudgetStats",
+      "id": "81d1f1de83c943188baa421ae3a1cc4a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationBudgetSystem",
+      "id": "e8fecbdcc1234c98bb2d2586c189df87",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BudgetedSkeletalMeshComponent",
+      "id": "a40b66819d3144dab9610665dd9d98ce",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

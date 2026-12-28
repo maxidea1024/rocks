@@ -75,8 +75,19 @@ AnimationBudgetStats AnimationBudgetPlanner::Plan(Span<AnimationBudgetEntry> ent
     AnimationBudgetStats stats;
     Collect(entries, frame);
     Distribute(entries, frame, stats);
+    if (frame.force.IsActive()) {
+        ForceRates(entries, frame.force);
+    }
+
     Schedule(entries, frame);
     UpdateReducedWork(entries, frame);
+    if (frame.force.IsActive()) {
+        for (AnimationBudgetEntry& entry : entries) {
+            entry.reducedWork =
+                frame.force.reducesWork && entry.canReduceWork && !entry.priority.neverSkip;
+            entry.reducedInEmergency = false;
+        }
+    }
 
     for (const AnimationBudgetEntry& entry : entries) {
         stats.evaluated += entry.evaluatesPose ? 1 : 0;
@@ -134,6 +145,7 @@ void AnimationBudgetPlanner::Collect(Span<AnimationBudgetEntry> entries,
     // 바꿀 수 있어야 한다.
     for (AnimationBudgetEntry& entry : entries) {
         entry.evaluatesPose = false;
+        entry.startsFresh = false;
         entry.blend = 1.0f;
         if (entry.presence != AnimationBudgetPresence::OnScreen) {
             entry.stateChangeWait = -1;
@@ -265,6 +277,7 @@ void AnimationBudgetPlanner::Schedule(Span<AnimationBudgetEntry> entries,
 
         // 화면에 막 들어온 것은 오래된 pose에서 옮겨 가지 않고 새 pose를 바로 보인다.
         const bool snaps = entry.poseRequested || (isOnScreen && !entry.wasOnScreen);
+        entry.startsFresh = snaps;
         entry.evaluatesPose = snaps || phaseOf() == 0;
         if (entry.evaluatesPose && entry.stateChangeWait < 0) {
             entry.rate = entry.desiredRate;
@@ -279,6 +292,19 @@ void AnimationBudgetPlanner::Schedule(Span<AnimationBudgetEntry> entries,
         if (entry.evaluatesPose) {
             entry.poseRequested = false;
         }
+    }
+}
+
+void AnimationBudgetPlanner::ForceRates(Span<AnimationBudgetEntry> entries,
+                                        const AnimationBudgetForce& force) noexcept {
+    for (uint32 rank = 0; rank < planned_; ++rank) {
+        AnimationBudgetEntry& entry = entries[order_[rank]];
+        entry.desiredRate = entry.priority.neverSkip ? 1 : force.rate;
+        entry.desiredInterpolates = force.interpolates && entry.desiredRate > 1;
+        entry.rate = entry.desiredRate;
+        entry.interpolates = entry.desiredInterpolates;
+        // 끄면 기다리지 않고 정한 간격으로 돌아간다.
+        entry.stateChangeWait = -1;
     }
 }
 

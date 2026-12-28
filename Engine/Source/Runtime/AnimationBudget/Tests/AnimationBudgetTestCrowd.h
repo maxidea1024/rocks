@@ -35,6 +35,7 @@ public:
     float deltaSeconds = 1.0f / 60.0f;
     float externalMs = 0.0f;
     uint64 frame = 100;
+    AnimationBudgetForce force;
 };
 
 } // namespace rocks::animation_budget_test

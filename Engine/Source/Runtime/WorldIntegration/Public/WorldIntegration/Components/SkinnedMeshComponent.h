@@ -481,10 +481,10 @@ public:
     }
 
     // 지금 그려질 수 있는지다. 거짓이면 VisibilityBasedPoseTick이 Tick에서 할 일을 정한다
-    // (Docs/Design/AnimationComposition 8.4절). 전용 서버에서만 거짓이다. 최근에 그렸는지를
-    // 렌더러가 알려 주게 되면 여기에 더한다.
+    // (Docs/Design/AnimationComposition 8.4절). 전용 서버에서는 거짓이다. 다른 곳에서는 파생
+    // 클래스가 SetPoseVisible로 정한 값이고, 기본은 참이다.
     bool IsPoseVisible() const noexcept {
-        return !IsOnDedicatedServer();
+        return isPoseVisible_ && !IsOnDedicatedServer();
     }
 
     // 이 값에 따라 보이지 않을 때 시간을 진행하고 pose를 계산한다.
@@ -657,6 +657,17 @@ protected:
     // morph 가중치를 채우는 쪽(CM7e)이 쓴다. 길이는 MorphWeights와 같다.
     Span<float> MutableMorphWeights() noexcept {
         return morphWeights_.View();
+    }
+
+    // 생성자에서 visibilityBasedPoseTick의 클래스 기본값을 정한다(통지 없이).
+    void InitializeVisibilityBasedPoseTick(rocks::VisibilityBasedPoseTick option) noexcept {
+        visibilityBasedPoseTick_ = option;
+    }
+
+    // 화면에 보일 수 있는지를 정한다(IsPoseVisible). 다음 Tick부터 쓴다. 화면에 있는지를 아는
+    // 파생 클래스가 부른다(Docs/Design/AnimationBudget 2.3절).
+    void SetPoseVisible(bool visible) noexcept {
+        isPoseVisible_ = visible;
     }
 
     // pose나 보이기 상태가 바뀐 뒤 부른다. skinning을 다시 계산하고(다음 Tick 두 번), 따르는
@@ -1112,6 +1123,8 @@ private:
     // 참조 필드를 쓴 뒤 다시 요청하지 않았는지다(38.15절).
     ROCKS_NATIVE() bool meshReloadWaits_ = false;
     ROCKS_NATIVE() bool physicsAssetReloadWaits_ = false;
+    // SetPoseVisible의 값이다.
+    ROCKS_NATIVE() bool isPoseVisible_ = true;
     // 편집이 bounds 필드를 써서 follower의 bounds도 버려야 하는지다(38.15절).
     ROCKS_NATIVE() bool followerBoundsWait_ = false;
 };

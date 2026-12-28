@@ -216,11 +216,13 @@ bool SkeletalMeshComponent::HasCompositionInertia() const noexcept {
            (animationCompositions_ && !animationCompositions_->InertialRequests().IsEmpty());
 }
 
+bool SkeletalMeshComponent::IsShowingAnimationCompositions() const noexcept {
+    return (animationCompositions_ && !animationCompositions_->IsIdle()) || HasCompositionInertia();
+}
+
 bool SkeletalMeshComponent::NeedsPoseEvaluation() const noexcept {
-    return hasClipBinding_ || IsAnimationGraphPlaying() ||
-           (animationCompositions_ && !animationCompositions_->IsIdle()) ||
-           (inertialPose_ && inertialPose_->IsActive()) || HasCompositionInertia() ||
-           RunsPostProcess();
+    return hasClipBinding_ || IsAnimationGraphPlaying() || IsShowingAnimationCompositions() ||
+           (inertialPose_ && inertialPose_->IsActive()) || RunsPostProcess();
 }
 
 } // namespace rocks

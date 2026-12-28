@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AnimationBudgetEntry.h"
+#include "AnimationBudgetForce.h"
 
 #include <AnimationBudget/AnimationBudgetParameters.h>
 #include <AnimationBudget/AnimationBudgetStats.h>
@@ -19,7 +20,7 @@ namespace rocks {
 //   const AnimationBudgetStats stats =
 //       planner.Plan(entries.View(), {parameters.Clamped(), deltaSeconds, externalMs, frame});
 //   // entries[i].evaluatesPose, entries[i].blend, entries[i].reducedWork를 쓴다.
-class AnimationBudgetPlanner {
+class ROCKS_ANIMATIONBUDGET_API AnimationBudgetPlanner {
 public:
     // 배분 한 번의 입력이다. parameters는 Clamped()를 거친 것이어야 한다.
     struct Frame {
@@ -28,6 +29,8 @@ public:
         // 배분기 밖에서 쓴 애니메이션 시간이다(ms). 예산에서 뺀다.
         float externalMs = 0.0f;
         uint64 index = 0;
+        // 켜져 있으면 정한 간격과 줄인 일 대신 이 값을 쓴다.
+        AnimationBudgetForce force = {};
     };
 
     explicit AnimationBudgetPlanner(Allocator& allocator) noexcept
@@ -53,6 +56,9 @@ private:
 
     // 이번 프레임에 계산할지와 보간 비율을 정한다.
     void Schedule(Span<AnimationBudgetEntry> entries, const Frame& frame) noexcept;
+
+    // frame.force가 정한 간격을 원하는 간격으로 한다. 바로 바뀐다.
+    void ForceRates(Span<AnimationBudgetEntry> entries, const AnimationBudgetForce& force) noexcept;
 
     // 일을 줄이거나 되돌린다.
     void UpdateReducedWork(Span<AnimationBudgetEntry> entries, const Frame& frame) noexcept;

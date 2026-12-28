@@ -181,6 +181,11 @@ public abstract class TestsModule : ModuleRules
         ["MotionWarpingWorld"] = ["Ai", "AnimationGraph", "AssetRuntime", "AssetTestFixtures", "Config", "ConfigTestFixtures", "ContentHashing",
             "CurveAssets", "Engine", "EngineAssets", "Gameplay", "Mesh", "Navigation", "ObjectSerialization", "Physics", "ReflectionTestFixtures", "ScriptRuntime", "ScriptWorld", "SparksCompiler",
             "SparksTestHost"],
+        // The world tests (Docs/Design/AnimationBudget section 5.1) move meshes with the scenes of the WorldIntegration tests, look at them with a
+        // player, set the parameters through the config test support and turn the budget on from a Sparks script.
+        ["AnimationBudget"] = ["AssetRuntime", "AssetTestFixtures", "Config", "ConfigTestFixtures", "ContentHashing", "CurveAssets", "EngineAssets",
+            "Gameplay", "Mesh", "ModuleLoader", "ObjectSerialization", "Physics", "ReflectionTestFixtures", "ScriptRuntime", "ScriptWorld",
+            "SparksCompiler", "SparksTestHost", "WorldIntegration", "WorldTestFixtures"],
         // The StateTree compile tests (Docs/Design/StateTree section 3.10) build trees from the fixture nodes and round trip the asset package.
         // The trace tests (section 14.9) read the recorded runs back with StateTreeDebug.
         ["StateTree"] = ["StateTreeTestFixtures", "AssetTestFixtures", "ContentHashing", "StateTreeDebug", "TraceAnalysis", "TraceCapture"],
@@ -795,6 +800,7 @@ public abstract class TestsModule : ModuleRules
         ["PoseRetargetCommandlets"] = ["AssetRuntime"],
         ["WorldIntegration"] = ["AssetRuntime"],
         ["MotionWarpingWorld"] = ["AssetRuntime"],
+        ["AnimationBudget"] = ["AssetRuntime"],
         ["ProceduralMesh"] = ["AssetRuntime", "Navigation"],
         ["DynamicMeshFramework"] = ["ProceduralMesh"],
         ["StaticLightingWorld"] = ["AssetRuntime"],
