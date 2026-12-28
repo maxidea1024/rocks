@@ -1,0 +1,57 @@
+// 가까운 가림을 하드웨어 광선 추적으로 찾는다(엔진 셰이더 타입 RadiaShortRangeRayOcclusionCompute — Docs/Design/RayScene
+// 5.4절, UE LumenShortRangeAOHardwareRayTracing.usf). RadiaShortRangeOcclusion.rsf와 같은 텍스처에 같은 뜻의 값을 적는다: rgb는
+// 열린 쪽의 방향(world) × 열린 비율이고 a는 표면이 있으면 1이다.
+//
+// root 상수: probeScreen = (픽셀마다의 광선 수, 시작을 법선 쪽으로 띄우는 거리(cm), 닿는 거리(픽셀), 0),
+// probePreviousColor는 RadiaOcclusionCommon.rsh에 있다.
+#include "/Engine/Private/Math/SampleWarping.rsh"
+#include "/Engine/Private/Math/ScreenNoise.rsh"
+#include "/Engine/Private/Math/VectorMath.rsh"
+#include "/Engine/Private/Radia/RadiaOcclusionCommon.rsh"
+#include "/Engine/Private/Radia/RadiaProbeSurface.rsh"
+#include "/Engine/Private/RayTracing/RaySceneCommon.rsh"
+
+// 표면의 깊이에서 픽셀 하나의 world 폭(cm)이다.
+float RadiaPixelWorldSize(float depth) {
+    const float halfWidth = (viewToClip[3][3] >= 1.0 ? 1.0 : depth) / viewToClip[0][0];
+    return 2.0 * halfWidth / renderSize.x;
+}
+
+float3 FindRadiaRayOcclusion(uint2 texel, RadiaProbeSurface surface) {
+    const uint rays = uint(RadiaProbeRoot.probeScreen.x);
+    const float reach = RadiaProbeRoot.probeScreen.z * RadiaPixelWorldSize(surface.depth);
+    const float3 start = surface.position + surface.normal * RadiaProbeRoot.probeScreen.y;
+    float3 tangent = float3(1.0, 0.0, 0.0);
+    float3 bitangent = float3(0.0, 1.0, 0.0);
+    BuildOrthonormalBasis(surface.normal, tangent, bitangent);
+    float3 open = float3(0.0, 0.0, 0.0);
+    float3 every = float3(0.0, 0.0, 0.0);
+    [loop]
+    for (uint index = 0u; index < rays; ++index) {
+        const uint sequence = RadiaProbeRoot.probeTrace.w * rays + index;
+        const float2 noise = float2(BlueNoiseScalar(radiaProbeNoise, texel, sequence),
+                                    BlueNoiseScalar(radiaProbeNoise, texel + uint2(64u, 64u), sequence));
+        const float3 local = CosineHemisphere(noise);
+        const float3 direction = tangent * local.x + bitangent * local.y + surface.normal * local.z;
+        const RaySceneHit hit = TraceRayScene(MakeRay(start, 0.0, direction, reach),
+                                              RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, RayMaskOpaque);
+        every += direction;
+        open += hit.found ? float3(0.0, 0.0, 0.0) : direction;
+    }
+
+    return open / max(length(every), 1.0e-4);
+}
+
+[numthreads(8, 8, 1)]
+void RadiaShortRangeRayOcclusionCompute(uint3 threadId : SV_DispatchThreadID) {
+    const int2 texel = int2(threadId.xy);
+    if (all(texel < RadiaOcclusionSize())) {
+        const RadiaProbeSurface surface = LoadRadiaProbeSurface(uint2(RadiaOcclusionPixel(texel)));
+        float4 occlusion = float4(0.0, 0.0, 0.0, 0.0);
+        if (surface.valid) {
+            occlusion = float4(FindRadiaRayOcclusion(threadId.xy, surface), 1.0);
+        }
+
+        radiaOcclusionTarget[texel] = occlusion;
+    }
+}

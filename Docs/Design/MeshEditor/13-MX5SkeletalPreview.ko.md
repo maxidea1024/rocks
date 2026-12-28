@@ -47,11 +47,11 @@ Rocks:
 
 정적 메시의 고정 LOD(MXR17)는 셰이더와 렌더러 모듈을 바꾸지 않으므로 MX5a에서 따로 한다.
 
-- 메시 로드 사본(`StaticMeshLoadInfo`)이 렌더 LOD 수를 갖는다. `StaticMeshComponent::RenderLod()`는 고정 값이 있으면 그 번호를 LOD 수 안으로 자르고, 자동이면 0이다(UE `FStaticMeshSceneProxy::GetLOD`의 `ForcedLodModel` 갈래).
+- 메시 로드 사본(`StaticMeshLoadInfo`)이 렌더 LOD 수를 갖는다. `StaticMeshComponent::RenderLod()`는 고정 값이 있으면 그 번호를 LOD 수 안으로 자르고, 자동이면 화면 크기로 고른 LOD다([EngineRuntime 30.9절](../EngineRuntime/30-MeshComponents.ko.md)).
 - 렌더 장면은 이 번호로 메시를 요청한다. 번호가 바뀌면 새 LOD의 메시와 섹션 머티리얼이 모두 준비될 때까지 앞 LOD를 그리고, 준비된 프레임에 한 번에 바꾼다. 새 LOD가 실패하면 앞 LOD로 가리지 않는다. 메시를 기다리던 중에 바뀌면 새 번호로 다시 요청한다. skinned도 같은 길이다(38.5d절은 바뀌는 순간 옛 인스턴스를 뺐다). skinned는 자세를 새 LOD로만 계산하므로, 새 LOD를 기다리는 동안 앞 LOD의 자세는 멈춘다. 두 LOD의 자세를 함께 계산하는 것은 후속이다.
 - 그래서 `SetForcedLodModel`은 렌더 상태를 다시 만들지 않고 렌더 장면에 알리기만 한다(`RenderSceneSubsystem::MarkLodDirty`). 렌더 장면은 알린 정적 메시만 다음 준비 때 `RenderLod()`로 다시 본다. 정적 메시는 수가 많고 LOD가 드물게 바뀌기 때문이다. 스킨 메시는 Tick이 LOD를 고르므로 프레임마다 본다.
 - 캐시는 그 번호의 LOD를 올린다. 번호가 범위를 벗어나면 `CorruptData`다. 다른 LOD로 조용히 바꾸지 않는다.
-- 화면 크기로 고르는 자동 선택, `minLod`, LOD 전환은 그대로 렌더러 후속이다. 그래서 정적 메시의 "LOD Auto"는 지금 LOD 0이다.
+- "LOD Auto"는 렌더 장면이 화면 크기로 고른 LOD를 그린다. 고르는 식과 최소 LOD, 스킨 메시의 미리 올리기는 [EngineRuntime 30.9절](../EngineRuntime/30-MeshComponents.ko.md)이 정한다.
 
 `RenderSceneSubsystem`에는 `SetEditorSections(component, view)`를 더한다. `view`는 13.1절 1의 네 값과 더 숨길 섹션 목록이다. 서브시스템이 지금 LOD의 섹션과 슬롯으로 상태를 만들므로, LOD가 바뀌어도 슬롯 강조·격리가 이어진다. 나머지는 `SetEditorSelection`과 같은 규칙이다(프리미티브를 다시 만들어도 이어지고, 받아들여지지 않은 packet이면 다시 싣는다).
 
@@ -60,7 +60,7 @@ Rocks:
 ### 13.4 MX5a — 미리보기와 LOD 메뉴
 
 1. **장면.** 스킨 메시는 `SkeletalMeshActor` 하나를 놓는다. 자세는 기준 자세다. World는 `BeginPlay`하지 않으므로 LOD·skinning 갱신은 미리보기가 프레임마다 컴포넌트를 직접 진행한다(48장 STD304). `MeshPreview`가 `PreviewWorldFrameClient`로 등록해, 그리기 전에 다음을 한다.
-   - 창 상태의 LOD를 컴포넌트에 준다. 자동은 0, LOD n은 n + 1이다. 값이 같으면 아무 일도 없다. 스킨 메시의 자동은 렌더가 고른 LOD로 0을 준다(`SetDesiredLodFromRender`). 주지 않으면 컴포넌트가 앞 고정 LOD에 머문다.
+   - 창 상태의 LOD를 컴포넌트에 준다. 자동은 0, LOD n은 n + 1이다. 값이 같으면 아무 일도 없다. 자동이면 렌더 장면이 화면 크기로 LOD를 고른다. 창은 그 LOD를 `MeshPreviewState::SetAutoLod`로 적는다. 카메라를 옮겨 자동 LOD가 바뀌어도 섹션 강조·격리는 지우지 않는다. 다른 LOD를 그리는 동안에는 보이지 않고, 돌아오면 다시 보인다. UE는 LOD와 상관없이 같은 번호의 섹션을 강조하는데, LOD마다 섹션이 다르면 엉뚱한 섹션이 된다. 그리고 있지 않은 LOD의 섹션을 강조하면 그 LOD로 고정한다(지금 규칙 그대로).
    - 스킨 메시는 `UpdateLodStatus`를 부르고, skinning 결과가 없거나 그 LOD가 지금 LOD와 다르면 `RefreshSkinning`을 부른다.
 2. **안내 글.** 지금의 자리 글을 없앤다. 스켈레톤이나 메시를 읽지 못하면 정적 메시와 같은 실패 글이다.
 3. **LOD 메뉴.** 두 메시 창의 미리보기 툴바(`AssetEditor.PreviewToolbar`)에 묶음 "LOD"를 더한다.

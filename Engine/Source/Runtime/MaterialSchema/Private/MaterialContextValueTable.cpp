@@ -1070,6 +1070,13 @@ constexpr MaterialContextValue ContextValues[] = {
                  MaterialContextValueForm::Function, 0, MaterialContextFeature::Light,
                  AllMaterialDomains, AllMaterialStages, MaterialCapabilityTier::Mobile,
                  MaterialDerivative::NotAware, {0.0f, 0.0f, 1.0f}, false),
+    // UE EvaluateSpecularProfile(profile, NoV, 1, 1, 1) — 인자: profile 값, NoV(대체값 흰색 —
+    // LayeredSurface 12.3절). 번역기가 slab의 profile을 F0·F90에 구울 때만 쓴다.
+    ContextValue("SpecularProfileReflectance", "", MaterialPinType::Float3,
+                 MaterialContextValueForm::Function, 2, MaterialContextFeature::Light,
+                 ToMask(MaterialDomain::Surface), MaterialPixelStage,
+                 MaterialCapabilityTier::Mobile, MaterialDerivative::NotAware, {1.0f, 1.0f, 1.0f},
+                 false),
     // UE PostVolumeUserFlagTest(bit)(MaterialTemplate.ush:1198).
     ContextValue("PostProcessVolumeFlagTest", "", MaterialPinType::Float1,
                  MaterialContextValueForm::Function, 1, MaterialContextFeature::View,

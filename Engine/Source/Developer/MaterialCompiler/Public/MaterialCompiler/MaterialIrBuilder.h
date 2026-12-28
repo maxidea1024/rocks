@@ -88,6 +88,9 @@ public:
     // toon profile 행 값이다(Float 스칼라, 빈도 Uniform — ToonShading 4.2절). profile이 null이면
     // 기본 행이다.
     Result<IrValueId> ToonProfile(Guid profile) noexcept;
+    // specular profile 행 값이다(Float 스칼라, 빈도 Uniform — LayeredSurface 12.3절). profile이
+    // null이면 기본 행(흰색)이다.
+    Result<IrValueId> SpecularProfile(Guid profile) noexcept;
 
     // 텍스처 값이다(6.10절 MS2c3). 같은 (출처, id)는 한 표 항목이다. samplerType은 객체 노드의 샘플
     // 종류다(TextureObject 입력으로 받은 샘플이 쓴다). 빈도 Uniform. 오류: 같은 (출처, id)의 종류가

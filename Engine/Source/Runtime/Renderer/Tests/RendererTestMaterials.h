@@ -82,6 +82,8 @@ struct TestMaterialOptions {
     // toon profile 칸 수다. 같은 배치로 벡터 1에 칸마다의 행과 기본 표지를 담는다(subsurface
     // profile 옵션과 함께 쓰지 않는다).
     uint32 toonProfiles = 0;
+    // specular profile 칸 수다(배치와 제한은 toonProfiles와 같다).
+    uint32 specularProfiles = 0;
     // 상수 첫 벡터가 텍스처 0의 크기(xyz)다(usesTexture와 함께 쓴다).
     bool textureSizeConstant = false;
 };
@@ -162,21 +164,31 @@ struct TestMaterial {
         artifact.floatVectors = 1;
         ready = ready && artifact.program.TryPushBack(constant).IsOk() &&
                 artifact.constants.TryPushBack(slot).IsOk();
-        const bool toon = options.toonProfiles != 0;
-        if (options.subsurfaceProfiles != 0 || options.subsurfaceDefaultOnly || toon) {
+        if (options.subsurfaceProfiles != 0 || options.subsurfaceDefaultOnly ||
+            options.toonProfiles != 0 || options.specularProfiles != 0) {
             artifact.floatVectors = 2;
             subsurfaceProfileCount = options.subsurfaceProfiles;
             toonProfileCount = options.toonProfiles;
-            const uint32 profileCount = toon ? options.toonProfiles : options.subsurfaceProfiles;
+            specularProfileCount = options.specularProfiles;
+            uint32 profileCount = options.subsurfaceProfiles;
+            material::MaterialConstantOp op = material::MaterialConstantOp::SubsurfaceProfile;
+            uint32 defaultReference = material::DefaultSubsurfaceProfileReference;
+            if (options.toonProfiles != 0) {
+                profileCount = options.toonProfiles;
+                op = material::MaterialConstantOp::ToonProfile;
+                defaultReference = material::DefaultToonProfileReference;
+            } else if (options.specularProfiles != 0) {
+                profileCount = options.specularProfiles;
+                op = material::MaterialConstantOp::SpecularProfile;
+                defaultReference = material::DefaultSpecularProfileReference;
+            }
+
             for (uint32 index = 0; index <= profileCount; ++index) {
                 material::MaterialConstantInstruction profile;
-                profile.op = toon ? material::MaterialConstantOp::ToonProfile
-                                  : material::MaterialConstantOp::SubsurfaceProfile;
+                profile.op = op;
                 profile.components = 1;
                 profile.immediates[material::MaterialConstantTableImmediate] =
-                    index < profileCount ? index
-                    : toon               ? material::DefaultToonProfileReference
-                                         : material::DefaultSubsurfaceProfileReference;
+                    index < profileCount ? index : defaultReference;
                 material::MaterialConstantSlot profileSlot;
                 profileSlot.vector = 1;
                 profileSlot.firstComponent = static_cast<uint8>(index);
@@ -220,6 +232,7 @@ struct TestMaterial {
         desc.textureExtents = textureExtents.View();
         desc.subsurfaceProfileCount = subsurfaceProfileCount;
         desc.toonProfileCount = toonProfileCount;
+        desc.specularProfileCount = specularProfileCount;
         desc.maxWorldPositionOffset = maxWorldPositionOffset;
         return desc;
     }
@@ -233,6 +246,7 @@ struct TestMaterial {
     uint32 collectionCount = 0;
     uint32 subsurfaceProfileCount = 0;
     uint32 toonProfileCount = 0;
+    uint32 specularProfileCount = 0;
     float maxWorldPositionOffset = 0.0f;
     bool ready = false;
 };

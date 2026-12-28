@@ -275,6 +275,10 @@ bool IsBufferShape(const ShaderParameterResource& resource) noexcept {
                resource.structureStride % sizeof(uint32) == 0;
     case ShaderResourceShape::RawBuffer:
         return resource.component == ShaderComponentType::None && resource.structureStride == 0;
+    case ShaderResourceShape::AccelerationStructure:
+        // 셰이더는 가속 구조를 읽기만 한다.
+        return resource.kind != ShaderParameterResourceKind::GraphBufferUav &&
+               resource.component == ShaderComponentType::None && resource.structureStride == 0;
     default:
         break;
     }

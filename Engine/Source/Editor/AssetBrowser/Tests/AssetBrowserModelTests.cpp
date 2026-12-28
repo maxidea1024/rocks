@@ -12,7 +12,7 @@
 
 // Asset Browser 화면 모델 시험이다(Docs/Design/RocksStrata/22-AssetBrowser.ko.md 22.5절 ST8a3·
 // ST8a4): 디스크 임시 프로젝트 세션(EditorAssetSessionTestSupport의 장면)에서 모델을 만든다. 마운트
-// 뿌리 순서(게임 위)·뿌리 이름, 대소문자만 다른 같은 폴더가 한 폴더, 자식 정렬(비교 키 순), 두 키
+// 뿌리 순서(게임 위)·뿌리 이름, 대소문자만 다른 같은 폴더가 한 폴더, 자식 정렬(이름 순), 두 키
 // 공간(폴더·에셋 — 0·All 아님·서로 다름·역조회), 폴더 목록(하위 폴더 먼저 + 바로 아래 에셋), 검색
 // (대소문자 무시·아래 전부·에셋만), 형식 필터(이름 OR), 정렬(Name 내림은 묶음마다 역순·Path),
 // Show Engine Content, 조상·경로, 모르는 번호 거부, 형식 등록부 이름·Type 정렬·같은 이름 2차
@@ -50,6 +50,9 @@ constexpr uint64 RockAId = 3306;
 constexpr uint64 StoneId = 3307;
 constexpr uint64 RockBId = 3308;
 constexpr uint64 EngineRockId = 3309;
+constexpr uint64 RockId = 3310;
+constexpr uint64 Rock2Id = 3311;
+constexpr uint64 Rock10Id = 3312;
 
 // type 패키지를 text에 만들어 저장한다(SessionScene::CreateSaved의 형식 지정판).
 bool CreateTyped(SessionScene& scene, StringView text, TypeId type, uint64 id) noexcept {
@@ -110,7 +113,7 @@ TEST(AssetBrowserModel_BuildsFolders) {
     CHECK(model.FindFolderByPath("/Game/Missing") == AssetBrowserNoFolder);
     CHECK(model.FindFolderByPath("/Engine") == model.RootAt(1));
 
-    // 자식은 비교 키 순이다.
+    // 자식은 이름 순이다.
     const AssetBrowserFolder* game = model.Folder(model.RootAt(0));
     REQUIRE(game != nullptr && game->children.Size() == 3);
     CHECK(model.Folder(game->children[0])->Name() == "Alpha" && game->children[1] == props &&
@@ -222,7 +225,7 @@ TEST(AssetBrowserModel_CollectQueries) {
     REQUIRE(shown.Size() == 3);
     CHECK(shown[0] == ascending[0] && shown[1] == ascending[2] && shown[2] == ascending[1]);
 
-    // Path 정렬: 아래 전부를 경로 순으로(Props/A, props/B, Props/Sub/E — 비교 키 순).
+    // Path 정렬: 아래 전부를 경로 순으로(Props/A, props/B, Props/Sub/E).
     REQUIRE(model.Collect(
         {.folder = props, .search = "", .types = unknown, .sort = AssetBrowserSortColumn::Path},
         shown));
@@ -233,6 +236,50 @@ TEST(AssetBrowserModel_CollectQueries) {
     // Show Engine Content를 끄면 /Engine 뿌리가 All에서 빠진다.
     REQUIRE(model.Collect({.showEngine = false}, shown));
     CHECK(shown.Size() == 1 && shown[0] == model.Folder(model.RootAt(0))->viewKey);
+}
+
+// 이름 끝의 숫자는 값이다(Docs/Design/Localization 5.11절 "이름 순서" — 폴더 트리, 이름 열·경로 열,
+// 내림).
+TEST(AssetBrowserModel_NumbersSortByValue) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SessionScene scene(env, "browser-numbers", "browser-numbers-engine");
+    REQUIRE(scene.Prepare(env, nullptr));
+    REQUIRE(scene.Open(env));
+    REQUIRE(scene.CreateSaved("/Game/Rock10", Rock10Id));
+    REQUIRE(scene.CreateSaved("/Game/rock2", Rock2Id));
+    REQUIRE(scene.CreateSaved("/Game/Rock", RockId));
+    REQUIRE(scene.session.AddFolder("/Game/Level10"));
+    REQUIRE(scene.session.AddFolder("/Game/Level2"));
+
+    AssetBrowserModel model(env.allocator);
+    REQUIRE(model.Rebuild(scene.session, nullptr));
+    const uint32 game = model.RootAt(0);
+    const AssetBrowserFolder* folder = model.Folder(game);
+    REQUIRE(folder != nullptr && folder->children.Size() == 2);
+    CHECK(model.Folder(folder->children[0])->Name() == "Level2");
+    CHECK(model.Folder(folder->children[1])->Name() == "Level10");
+
+    Array<uint64> shown(env.allocator);
+    const auto shows = [&](Span<const StringView> names) noexcept {
+        bool same = shown.Size() == names.Size();
+        for (usize index = 0; same && index < names.Size(); ++index) {
+            same = NameOf(model, shown[index]) == names[index];
+        }
+
+        return same;
+    };
+    const StringView ascending[] = {"Level2", "Level10", "Rock", "rock2", "Rock10"};
+    REQUIRE(model.Collect({.folder = game}, shown));
+    CHECK(shows(ascending));
+    const StringView descending[] = {"Level10", "Level2", "Rock10", "rock2", "Rock"};
+    REQUIRE(model.Collect({.folder = game, .ascending = false}, shown));
+    CHECK(shows(descending));
+    const StringView unknown[] = {UnknownAssetTypeName};
+    const StringView byPath[] = {"Rock", "rock2", "Rock10"};
+    REQUIRE(model.Collect({.folder = game, .types = unknown, .sort = AssetBrowserSortColumn::Path},
+                          shown));
+    CHECK(shows(byPath));
 }
 
 TEST(AssetBrowserModel_TypesAndEngine) {

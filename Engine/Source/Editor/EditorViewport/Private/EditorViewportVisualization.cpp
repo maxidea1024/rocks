@@ -119,10 +119,81 @@ constexpr EditorViewportVisualizationItem PolyteItems[] = {
          "Draws a color for the number of material ranges in each cluster")},
 };
 
+constexpr EditorViewportVisualizationItem LayeredItems[] = {
+    {EditorViewportVisualization::Of(render::LayeredVisualization::Properties),
+     Loc("EditorViewport.Visualization.LayeredProperties", "Surface Properties"),
+     Loc("EditorViewport.Visualization.LayeredPropertiesToolTip",
+         "Writes the stored values of the surface under the pointer")},
+    {EditorViewportVisualization::Of(render::LayeredVisualization::ClosureCount),
+     Loc("EditorViewport.Visualization.LayeredClosureCount", "Closure Count"),
+     Loc("EditorViewport.Visualization.LayeredClosureCountToolTip",
+         "Colors each pixel by the number of its closures")},
+    {EditorViewportVisualization::Of(render::LayeredVisualization::ByteCount),
+     Loc("EditorViewport.Visualization.LayeredByteCount", "Bytes per Pixel"),
+     Loc("EditorViewport.Visualization.LayeredByteCountToolTip",
+         "Colors each pixel by the bytes its surface uses")},
+    {EditorViewportVisualization::Of(render::LayeredVisualization::StorageKind),
+     Loc("EditorViewport.Visualization.LayeredStorageKind", "Storage"),
+     Loc("EditorViewport.Visualization.LayeredStorageKindToolTip",
+         "Draws a color for each way a surface is stored")},
+    {EditorViewportVisualization::Of(render::LayeredVisualization::Closures),
+     Loc("EditorViewport.Visualization.LayeredClosures", "Separate Closures"),
+     Loc("EditorViewport.Visualization.LayeredClosuresToolTip",
+         "Draws the share of each closure as a tile")},
+};
+
+constexpr EditorViewportVisualizationItem RaySceneItems[] = {
+    {EditorViewportVisualization::Of(render::RaySceneVisualization::Normals),
+     Loc("EditorViewport.Visualization.RaySceneNormals", "Normals"),
+     Loc("EditorViewport.Visualization.RaySceneNormalsToolTip",
+         "Draws the normals of the triangles the camera rays hit")},
+    {EditorViewportVisualization::Of(render::RaySceneVisualization::Instances),
+     Loc("EditorViewport.Visualization.RaySceneInstances", "Instances"),
+     Loc("EditorViewport.Visualization.RaySceneInstancesToolTip",
+         "Draws a color for each instance")},
+    {EditorViewportVisualization::Of(render::RaySceneVisualization::Triangles),
+     Loc("EditorViewport.Visualization.RaySceneTriangles", "Triangles"),
+     Loc("EditorViewport.Visualization.RaySceneTrianglesToolTip",
+         "Draws a color for each triangle")},
+    {EditorViewportVisualization::Of(render::RaySceneVisualization::Distance),
+     Loc("EditorViewport.Visualization.RaySceneDistance", "Distance"),
+     Loc("EditorViewport.Visualization.RaySceneDistanceToolTip",
+         "Shows how far the camera rays travel")},
+    {EditorViewportVisualization::Of(render::RaySceneVisualization::Masks),
+     Loc("EditorViewport.Visualization.RaySceneMasks", "Section Kinds"),
+     Loc("EditorViewport.Visualization.RaySceneMasksToolTip",
+         "Shows opaque sections in gray, masked in green and translucent in blue, with back faces "
+         "tinted red")},
+    {EditorViewportVisualization::Of(render::RaySceneVisualization::SurfaceDiffuse),
+     Loc("EditorViewport.Visualization.RaySceneSurfaceDiffuse", "Diffuse Color at Hits"),
+     Loc("EditorViewport.Visualization.RaySceneSurfaceDiffuseToolTip",
+         "Shows the diffuse color of the materials where the camera rays hit")},
+    {EditorViewportVisualization::Of(render::RaySceneVisualization::SurfaceSpecular),
+     Loc("EditorViewport.Visualization.RaySceneSurfaceSpecular", "Specular Color at Hits"),
+     Loc("EditorViewport.Visualization.RaySceneSurfaceSpecularToolTip",
+         "Shows the specular color of the materials where the camera rays hit")},
+    {EditorViewportVisualization::Of(render::RaySceneVisualization::SurfaceRoughness),
+     Loc("EditorViewport.Visualization.RaySceneSurfaceRoughness", "Roughness at Hits"),
+     Loc("EditorViewport.Visualization.RaySceneSurfaceRoughnessToolTip",
+         "Shows the roughness of the materials where the camera rays hit")},
+    {EditorViewportVisualization::Of(render::RaySceneVisualization::SurfaceNormal),
+     Loc("EditorViewport.Visualization.RaySceneSurfaceNormal", "Material Normals at Hits"),
+     Loc("EditorViewport.Visualization.RaySceneSurfaceNormalToolTip",
+         "Shows the normals the materials give where the camera rays hit")},
+    {EditorViewportVisualization::Of(render::RaySceneVisualization::SurfaceEmissive),
+     Loc("EditorViewport.Visualization.RaySceneSurfaceEmissive", "Emissive Color at Hits"),
+     Loc("EditorViewport.Visualization.RaySceneSurfaceEmissiveToolTip",
+         "Shows the light the materials give off where the camera rays hit")},
+};
+
 constexpr EditorViewportVisualizationMenu Menus[] = {
     {Kind::Polyte, Loc("EditorViewport.Visualization.Polyte", "Polyte Visualization"),
      Loc("EditorViewport.Visualization.PolyteToolTip", "Select a mode for Polyte visualization"),
      Span<const EditorViewportVisualizationItem>(PolyteItems)},
+    {Kind::Layered, Loc("EditorViewport.Visualization.Layered", "Layered Surface Visualization"),
+     Loc("EditorViewport.Visualization.LayeredToolTip",
+         "Select a mode for layered surface visualization"),
+     Span<const EditorViewportVisualizationItem>(LayeredItems)},
     {Kind::Radia, Loc("EditorViewport.Visualization.Radia", "Radia Visualization"),
      Loc("EditorViewport.Visualization.RadiaToolTip", "Select a mode for Radia visualization"),
      Span<const EditorViewportVisualizationItem>(RadiaItems)},
@@ -130,7 +201,11 @@ constexpr EditorViewportVisualizationMenu Menus[] = {
      Loc("EditorViewport.Visualization.DistanceField", "Distance Field Visualization"),
      Loc("EditorViewport.Visualization.DistanceFieldToolTip",
          "Select a mode for distance field visualization"),
-     Span<const EditorViewportVisualizationItem>(DistanceFieldItems)}};
+     Span<const EditorViewportVisualizationItem>(DistanceFieldItems)},
+    {Kind::RayScene, Loc("EditorViewport.Visualization.RayScene", "Ray Scene Visualization"),
+     Loc("EditorViewport.Visualization.RaySceneToolTip",
+         "Select a mode for ray tracing scene visualization"),
+     Span<const EditorViewportVisualizationItem>(RaySceneItems)}};
 
 } // namespace editor_viewport_visualization
 
@@ -162,6 +237,10 @@ void ApplyEditorViewportVisualization(const EditorViewportVisualization& visuali
         static_cast<render::RadiaVisualization>(valueOf(EditorViewportVisualizationKind::Radia));
     view.polyteVisualization =
         static_cast<render::PolyteVisualization>(valueOf(EditorViewportVisualizationKind::Polyte));
+    view.layeredVisualization = static_cast<render::LayeredVisualization>(
+        valueOf(EditorViewportVisualizationKind::Layered));
+    view.raySceneVisualization = static_cast<render::RaySceneVisualization>(
+        valueOf(EditorViewportVisualizationKind::RayScene));
 }
 
 } // namespace rocks::editor

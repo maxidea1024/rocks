@@ -7,6 +7,8 @@
 #include <ModuleLoader/ModuleLoader.h>
 #include <RenderBase/EngineShaderHost.h>
 #include <RenderBase/ShaderSet.h>
+#include <RendererShaders/RendererShaderParameters.h>
+#include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <ShaderCore/ShaderFormatFacts.h>
 #include <ShaderCore/ShaderParameterLayout.h>
 #include <ShaderCore/ShaderType.h>
@@ -126,6 +128,11 @@ constexpr ShaderTypeDesc DevelopmentOnly(ShaderTypeDesc desc) noexcept {
         Filtered(SandboxType("Sandbox" #Variable, "/Plugin/Sandbox/" File, Entry,                  \
                              ::rocks::shader::ShaderStageCompute),                                 \
                  Filter);
+#define SANDBOX_COMPUTE_REQUIRES(Variable, File, Entry, Features)                                  \
+    inline constexpr ::rocks::shader::ShaderTypeDesc Variable =                                    \
+        Requiring(SandboxType("Sandbox" #Variable, "/Plugin/Sandbox/" File, Entry,                 \
+                              ::rocks::shader::ShaderStageCompute),                                \
+                  Features);
 #define SANDBOX_PIXEL_DEV_IF(Variable, File, Entry, Filter)                                        \
     inline constexpr ::rocks::shader::ShaderTypeDesc Variable =                                    \
         DevelopmentOnly(Filtered(SandboxType("Sandbox" #Variable, "/Plugin/Sandbox/" File, Entry,  \
@@ -143,6 +150,7 @@ constexpr ShaderTypeDesc DevelopmentOnly(ShaderTypeDesc desc) noexcept {
 #undef SANDBOX_PIXEL_REQUIRES
 #undef SANDBOX_PIXEL_REQUIRES_IF
 #undef SANDBOX_COMPUTE_IF
+#undef SANDBOX_COMPUTE_REQUIRES
 
 // 생성 셰이더 파라미터 구조체 self-test 타입이다(Docs/Design/ShaderSystem 16.2절 SSD58 3). 두
 // 단계가 같은 원문을 include하므로 둘 다 표를 가진다(VS에는 쓰는 버퍼가 없어 대조하지 않는다).
@@ -188,6 +196,11 @@ inline constexpr rocks::shader::ShaderParameterMember ProbeConstantMembers[] = {
 inline constexpr rocks::uint32 ProbeConstantBytes = 96;
 inline constexpr rocks::shader::ShaderParameterLayout ProbeConstantLayouts[] = {
     {"ProbeConstants", true, ProbeConstantBytes, ProbeConstantMembers}};
+// Lighting/DirectLighting.rsh처럼 View 상수의 선언이 있어야 하는 원문을 include하는 probe의 것이다.
+// probe가 그 값을 읽지 않으므로 묶을 것은 ProbeConstants뿐이다.
+inline constexpr rocks::shader::ShaderParameterLayout ProbeViewLayouts[] = {
+    {"ProbeConstants", true, ProbeConstantBytes, ProbeConstantMembers},
+    rocks::shader::ShaderParameterLayoutOf<rocks::render::ViewConstants>()};
 
 constexpr ShaderTypeDesc EngineShaderProbeType(StringView name, StringView path,
                                                StringView entry) noexcept {
@@ -250,6 +263,53 @@ inline constexpr ShaderTypeDesc LayeredExportProbe =
 inline constexpr ShaderTypeDesc LayeredDecalProbe =
     EngineShaderComputeProbeType("EngineShaderLayeredDecalProbe", "LayeredDecalProbe",
                                  "/Plugin/EngineShaderTests/Layered/LayeredDecalProbes.rsf");
+inline constexpr ShaderTypeDesc LayeredScatterProbe =
+    EngineShaderComputeProbeType("EngineShaderLayeredScatterProbe", "LayeredScatterProbe",
+                                 "/Plugin/EngineShaderTests/Layered/LayeredScatterProbes.rsf");
+inline constexpr ShaderTypeDesc PathTracingGlassProbe = EngineShaderComputeProbeType(
+    "EngineShaderPathTracingGlassProbe", "PathTracingGlassProbe",
+    "/Plugin/EngineShaderTests/PathTracing/PathTracingGlassProbes.rsf");
+// 경로 추적이 셰이딩 모델마다 방향을 고르는 분포다(Docs/Design/RayScene 12.8절). 경로 추적이 도는
+// 형식만 컴파일한다.
+inline constexpr ShaderTypeDesc PathTracingModelProbe = [] {
+    ShaderTypeDesc desc = EngineShaderComputeProbeType(
+        "EngineShaderPathTracingModelProbe", "PathTracingModelProbe",
+        "/Plugin/EngineShaderTests/PathTracing/PathTracingModelProbes.rsf");
+    desc.requiredFeatures |= rocks::shader::ShaderFeatureRayQuery;
+    desc.parameterLayouts = ProbeViewLayouts;
+    return desc;
+}();
+// 경로 추적이 표면 아래를 걷는 계산이다. 평면 둘을 장면 대신 쓴다.
+inline constexpr ShaderTypeDesc PathTracingWalkProbe = [] {
+    ShaderTypeDesc desc = EngineShaderComputeProbeType(
+        "EngineShaderPathTracingWalkProbe", "PathTracingWalkProbe",
+        "/Plugin/EngineShaderTests/PathTracing/PathTracingWalkProbes.rsf");
+    desc.requiredFeatures |= rocks::shader::ShaderFeatureRayQuery;
+    return desc;
+}();
+// 경로 추적이 안개와 대기를 걷는 계산이다(Docs/Design/RayScene 13.6절).
+inline constexpr ShaderTypeDesc PathTracingVolumeProbe = [] {
+    ShaderTypeDesc desc = EngineShaderComputeProbeType(
+        "EngineShaderPathTracingVolumeProbe", "PathTracingVolumeProbe",
+        "/Plugin/EngineShaderTests/PathTracing/PathTracingVolumeProbes.rsf");
+    desc.requiredFeatures |= rocks::shader::ShaderFeatureRayQuery;
+    return desc;
+}();
+inline constexpr ShaderTypeDesc LayeredRoughRefractionProbe = EngineShaderComputeProbeType(
+    "EngineShaderLayeredRoughRefractionProbe", "LayeredRoughRefractionProbe",
+    "/Plugin/EngineShaderTests/Layered/LayeredRoughRefractionProbes.rsf");
+inline constexpr ShaderTypeDesc LayeredGlintPackingProbe =
+    EngineShaderComputeProbeType("EngineShaderLayeredGlintPackingProbe", "LayeredGlintPackingProbe",
+                                 "/Plugin/EngineShaderTests/Layered/LayeredGlintProbes.rsf");
+inline constexpr ShaderTypeDesc LayeredGlintDistributionProbe = EngineShaderComputeProbeType(
+    "EngineShaderLayeredGlintDistributionProbe", "LayeredGlintDistributionProbe",
+    "/Plugin/EngineShaderTests/Layered/LayeredGlintProbes.rsf");
+inline constexpr ShaderTypeDesc LayeredSpecularProfilePackingProbe = EngineShaderComputeProbeType(
+    "EngineShaderLayeredSpecularProfilePackingProbe", "LayeredSpecularProfilePackingProbe",
+    "/Plugin/EngineShaderTests/Layered/LayeredSpecularProfileProbes.rsf");
+inline constexpr ShaderTypeDesc LayeredSpecularProfileLookupProbe = EngineShaderComputeProbeType(
+    "EngineShaderLayeredSpecularProfileLookupProbe", "LayeredSpecularProfileLookupProbe",
+    "/Plugin/EngineShaderTests/Layered/LayeredSpecularProfileProbes.rsf");
 
 // sprite 입자의 기저·모서리 식 probe다(Docs/Design/Renderer 53.13절 FU13a).
 inline constexpr ShaderTypeDesc ParticleSpriteProbe =

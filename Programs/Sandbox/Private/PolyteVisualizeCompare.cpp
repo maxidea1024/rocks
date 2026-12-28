@@ -120,10 +120,19 @@ struct VisualizeCluster {
     bool hardware = false;
 };
 
-VisualizeCluster ClusterAt(const PolyteVisualizeImage& image, uint32 code) noexcept {
+// 그리기가 틀리면 code가 목록이나 page 밖을 가리킬 수 있다. 그때는 false다.
+bool FindCluster(const PolyteVisualizeImage& image, uint32 code,
+                 VisualizeCluster& cluster) noexcept {
+    if ((code >> layout::PolyteVisibilityTriangleBits) == 0) {
+        return false;
+    }
+
     const usize item =
         usize{(code >> layout::PolyteVisibilityTriangleBits) - 1} * layout::PolyteItemWords;
-    VisualizeCluster cluster;
+    if (item + layout::PolyteItemWords > image.visible.Size()) {
+        return false;
+    }
+
     cluster.row = image.visible[item] & layout::PolyteRowMask;
     cluster.place = image.visible[item + 1];
     cluster.hardware = (image.visible[item + 2] & layout::PolyteItemHardware) != 0;
@@ -131,8 +140,13 @@ VisualizeCluster ClusterAt(const PolyteVisualizeImage& image, uint32 code) noexc
         usize{cluster.place >> layout::PolytePlaceUnitShift} * layout::PolyteRootPageWords +
         layout::PolytePageHeaderWords +
         usize{cluster.place & layout::PolytePlaceClusterBits} * layout::PolyteClusterWords;
+    if (header + layout::PolyteClusterWords > image.pages.Size() ||
+        cluster.row >= image.bins.Size()) {
+        return false;
+    }
+
     cluster.group = image.pages[header + layout::PolyteClusterGroupWord];
-    return cluster;
+    return true;
 }
 
 // 정해진 색을 쓰는 종류의 색이다. 구분 색을 쓰는 종류는 null이다. 시험의 섹션은 모두 고정 raster다.
@@ -200,6 +214,8 @@ bool IsUnpaintedRight(const PolyteVisualizeImage& image, const VisualizePixel& p
 
 struct VisualizeCounts {
     uint32 painted = 0;
+    // visibility가 없는 cluster를 가리키는 픽셀 수다.
+    uint32 unknown = 0;
     uint32 tinted = 0;
     uint32 wrongRest = 0;
     uint32 wrongColor = 0;
@@ -275,11 +291,17 @@ bool CompareRow(const PolyteVisualizeImage& image, int32 y, HueTable& hues,
             continue;
         }
 
+        VisualizeCluster cluster;
+        if (!FindCluster(image, pixel.code, cluster)) {
+            ++counts.unknown;
+            hasPrevious = false;
+            continue;
+        }
+
         ++counts.painted;
         const Vec3d color(Decode(pixel.texel[0]), Decode(pixel.texel[1]), Decode(pixel.texel[2]));
         const double peak = PaintedPeakOf(color);
         const Vec3d hue = peak > 0.0 ? color * (1.0 / peak) : Vec3d(0.0, 0.0, 0.0);
-        const VisualizeCluster cluster = ClusterAt(image, pixel.code);
         double base = VisualizeDistinctPeak;
         if (const Vec3d* const fixed = FixedColorOf(image.mode, cluster)) {
             base = PaintedPeakOf(*fixed);
@@ -367,6 +389,12 @@ void ComparePolyteVisualization(PolyteTestLog& log, Allocator& allocator,
         if (!log.Check(CompareRow(image, y, hues, counts), "the colors fit in memory")) {
             return;
         }
+    }
+
+    if (!log.Check(counts.unknown == 0, "every pixel names a cluster in the lists")) {
+        printf("    %s Polyte visualization %u: %u pixels name no cluster\n", log.backend,
+               static_cast<uint32>(image.mode), counts.unknown);
+        return;
     }
 
     const double meanShade = counts.shaded > 0 ? counts.shadeError / counts.shaded : 1.0;

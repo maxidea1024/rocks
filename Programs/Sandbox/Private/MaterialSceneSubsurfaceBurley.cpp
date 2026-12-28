@@ -95,6 +95,8 @@ bool BurleySceneBuild(const ShadingModelSceneReadback& run,
                         static_cast<rocks::uint32>(rocks::ShadingModel::SubsurfaceProfile);
         texel.profileEncoded = texels.d[0] / 255.0;
         texel.opacity = texels.d[3] / 255.0;
+        texel.scatterCode =
+            rocks::Vec3d(texels.d[1] / 255.0, texels.d[2] / 255.0, texels.d[3] / 255.0);
         texel.color = lit[index];
         float deviceZ = 0.0f;
         rocks::platform::MemoryCopy(&deviceZ, burley.depth.Data() + index * sizeof(float),

@@ -24,6 +24,9 @@ struct RadiaReflectionLayout {
     IntVec2 tiles{0, 0};
     // 추적하는 거칠기의 상한(0–1)이다.
     float maxRoughness = 0.0f;
+    // 반사 광선이 튕기는 횟수(1 이상)다. 히트를 그 자리에서 비추는 반사만 쓴다(Docs/Design/RayScene
+    // 8.4.7절).
+    uint32 bounces = 1;
     // 이웃 모으기와 공간 필터의 표본 수와 가장 큰 반지름(픽셀)이다. 끄면 반지름이 0이다.
     uint32 gatherSamples = 0;
     float gatherRadius = 0.0f;

@@ -26,8 +26,9 @@ class ShellExtensions;
 
 inline constexpr StringView ControlPatchEditorName = "ControlPatchEditor";
 
-// patch(ControlPatch) 편집기의 셸 등록이다(Docs/Design/AudioSystem 3.65.4절). 창은 좌우로 나뉜다.
-// 왼쪽은 공용 Details, 오른쪽은 입력마다의 곡선이다. 소유 스레드 전용이다.
+// patch(ControlPatch) 편집기의 셸 등록이다(Docs/Design/AudioSystem 3.65.4·3.66절). 창은 좌우로
+// 나뉜다. 왼쪽은 공용 Details, 오른쪽은 입력마다의 곡선이다. Custom 곡선은 거기서 고친다. 소유
+// 스레드 전용이다.
 //
 // 사용 예:
 //   ControlPatchEditorRegistration editor(allocator);
@@ -80,7 +81,8 @@ private:
     SharedPtr<Window> FindWindow(const ui::Element& content) const noexcept;
     bool SelfCheck(const ui::Element& content, const PanelSelfCheckContext& context) noexcept;
     // self-test 에셋에 입력 셋을 더해 그 곡선을 캡처한다.
-    static bool CheckInputCurves(Window& window, const PanelSelfCheckContext& context) noexcept;
+    static bool CheckInputCurves(Window& window, const PanelSelfCheckContext& context,
+                                 Allocator& allocator) noexcept;
 
     Allocator& allocator_;
     ShellExtensions* extensions_ = nullptr;

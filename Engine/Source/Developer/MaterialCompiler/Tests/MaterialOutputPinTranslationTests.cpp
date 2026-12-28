@@ -8,8 +8,6 @@
 #include <MaterialSchema/Nodes/Math/OperatorProperties.h>
 #include <MaterialSchema/Nodes/Surface/SurfaceFromShadingModelProperties.generated.h>
 #include <MaterialSchema/Nodes/Surface/SurfaceFromShadingModelProperties.h>
-#include <MaterialSchema/Nodes/Surface/SurfaceSlabProperties.generated.h>
-#include <MaterialSchema/Nodes/Surface/SurfaceSlabProperties.h>
 
 #include "MaterialGraphFixture.h"
 
@@ -794,16 +792,14 @@ TEST(MaterialOutputPins_DomainNodeAndOperatorErrorsAreAllReported) {
     }
 }
 
-// 연산은 입력 하나가 실패해도 나머지 입력이 내는 오류를 잃지 않는다: 선행 없는 표면의 늦은 진단,
+// 연산은 입력 하나가 실패해도 나머지 입력이 내는 오류를 잃지 않는다: 모르는 노드의 늦은 진단,
 // 표면이 아닌 입력, 받지 않는 종류의 자식.
 TEST(MaterialOutputPins_OperatorKeepsOtherInputErrors) {
     TranslatorEnv env;
     REQUIRE(env.ready);
-    // specular profile이 선행이라 결과에 닿으면 PrerequisiteMissing인 slab이다.
-    const auto addPending = [&env](GraphFixture& fixture) noexcept {
-        SurfaceSlabProperties properties;
-        properties.specularProfile.assetId = AssetId{Guid{7, 7}};
-        return fixture.Add("Material.SurfaceSlab", env.Save(properties));
+    // 모르는 노드의 출력은 자리 값이라 결과에 닿아야 UnknownNode로 진단된다.
+    const auto addPending = [](GraphFixture& fixture) noexcept {
+        return fixture.Add("Material.DoesNotExist");
     };
     const auto addBroken = [](GraphFixture& fixture, Guid boolean) noexcept {
         const Guid slab = fixture.Add("Material.SurfaceSlab");
@@ -822,7 +818,7 @@ TEST(MaterialOutputPins_OperatorKeepsOtherInputErrors) {
     MaterialTranslation out(env.allocator);
     REQUIRE(Translate(mix, Traits(), out));
     CHECK(CountErrors(out) == 2);
-    CHECK(HasErrorAt(out, MaterialDiagnosticCode::PrerequisiteMissing, pending));
+    CHECK(HasErrorAt(out, MaterialDiagnosticCode::UnknownNode, pending));
     CHECK(HasErrorAt(out, MaterialDiagnosticCode::TypeMismatch, broken));
 
     MaterialTraitsDesc decalTraits = Traits();
@@ -838,7 +834,7 @@ TEST(MaterialOutputPins_OperatorKeepsOtherInputErrors) {
     MaterialTranslation decalOut(env.allocator);
     REQUIRE(Translate(decal, decalTraits, decalOut));
     CHECK(CountErrors(decalOut) == 2);
-    CHECK(HasErrorAt(decalOut, MaterialDiagnosticCode::PrerequisiteMissing, decalPending));
+    CHECK(HasErrorAt(decalOut, MaterialDiagnosticCode::UnknownNode, decalPending));
     CHECK(HasErrorAt(decalOut, MaterialDiagnosticCode::TypeMismatch, toDecal));
 
     // 첫 자식이 실패해도 둘째 자식이 표면이 아니라는 오류가 난다.

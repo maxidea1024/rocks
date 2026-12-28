@@ -84,7 +84,8 @@ constexpr NameEntry<uint32> FeatureNames[] = {
     {"debugPixelUav", ShaderFeatureDebugPixelUav},
     {"sampleRateShading", ShaderFeatureSampleRateShading},
     {"pixelStorage", ShaderFeaturePixelStorage},
-    {"adaptiveSurface", ShaderFeatureAdaptiveSurface}};
+    {"adaptiveSurface", ShaderFeatureAdaptiveSurface},
+    {"rayQuery", ShaderFeatureRayQuery}};
 
 // 플랫폼 분류("platformClass" — 16.5절 SSD89, UE DDSPI bIsMobile·bIsPC·bIsConsole)다.
 constexpr NameEntry<uint32> PlatformClassNames[] = {{"Mobile", ShaderPlatformClassMobile},
@@ -1102,6 +1103,7 @@ ShaderFormatFacts MakeShaderFormatFacts(const ShaderFormatDefinition& definition
     facts.renderPaths = definition.renderPaths;
     facts.dualSourceBlending = definition.dualSourceBlending;
     facts.staticLighting = definition.staticLighting;
+    facts.rayHitMaterials = definition.rayHitMaterials;
     return facts;
 }
 

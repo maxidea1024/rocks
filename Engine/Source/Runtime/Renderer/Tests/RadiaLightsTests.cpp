@@ -33,6 +33,12 @@ RenderLightDesc LocalLight(RenderLightKind kind, const Vec3d& position) noexcept
     desc.position = position;
     desc.color = Vec3d(1.0, 2.0, 4.0);
     desc.attenuationRadius = 500.0;
+    // 사각 광원의 반 크기다. 0이면 표가 받지 않는다.
+    if (kind == RenderLightKind::Rect) {
+        desc.sourceRadius = 20.0f;
+        desc.sourceLength = 10.0f;
+    }
+
     return desc;
 }
 
@@ -102,6 +108,61 @@ TEST(RadiaLights_GathersEveryLightThatReachesSurfaces) {
     CHECK(lights.data[2 * ForwardLightFloat4Count + 1].z == 4.0f);
 }
 
+// surface cache에는 확산광만 담긴다. 히트에서 평가한 표면은 정반사도 하므로 정반사만 하는 광원도
+// 비춘다(RayScene 8.4.4절).
+TEST(RadiaLights_RayHitsAlsoTakeLightsThatOnlyReflect) {
+    SystemAllocator allocator;
+    RenderLightTable table(allocator);
+    RenderLightDesc glossOnly = LocalLight(RenderLightKind::Point, Vec3d(100.0, 0.0, 0.0));
+    glossOnly.diffuseScale = 0.0f;
+    RenderLightDesc nothing = glossOnly;
+    nothing.specularScale = 0.0f;
+    RenderLightDesc directOnly = glossOnly;
+    directOnly.indirectLightingScale = 0.0f;
+    const RenderLightDesc descs[] = {nothing, glossOnly, directOnly,
+                                     LocalLight(RenderLightKind::Point, Vec3d(200.0, 0.0, 0.0))};
+    REQUIRE(AddLights(table, descs));
+
+    RadiaLights lights(allocator);
+    REQUIRE(BuildRadiaLights(table, ForwardLightAtlasSlots{}, {}, Vec3d(), Unlimited, lights));
+    REQUIRE(lights.count == 1);
+    CHECK(lights.local[0] == 3);
+    REQUIRE(BuildRadiaLights(table, ForwardLightAtlasSlots{}, {}, Vec3d(), Unlimited, lights,
+                             render::RadiaLightUse::RayHits));
+    REQUIRE(lights.count == 2 && lights.local.Size() == 2);
+    CHECK(lights.local[0] == 1 && lights.local[1] == 3);
+}
+
+// 경로 추적은 직접광도 같은 목록에서 고른다. 간접광 배율은 색에 곱하지 않고 따로 싣는다(RayScene
+// 10.6절).
+TEST(RadiaLights_PathTracingKeepsTheIndirectScaleApart) {
+    SystemAllocator allocator;
+    RenderLightTable table(allocator);
+    RenderLightDesc directOnly = LocalLight(RenderLightKind::Point, Vec3d(100.0, 0.0, 0.0));
+    directOnly.indirectLightingScale = 0.0f;
+    RenderLightDesc boosted = LocalLight(RenderLightKind::Rect, Vec3d(200.0, 0.0, 0.0));
+    boosted.indirectLightingScale = 3.0f;
+    boosted.diffuseScale = 0.0f;
+    RenderLightDesc nothing = boosted;
+    nothing.specularScale = 0.0f;
+    RenderLightDesc dark = directOnly;
+    dark.color = Vec3d();
+    const RenderLightDesc descs[] = {directOnly, boosted, nothing, dark};
+    REQUIRE(AddLights(table, descs));
+
+    RadiaLights lights(allocator);
+    REQUIRE(BuildRadiaLights(table, ForwardLightAtlasSlots{}, {}, Vec3d(), Unlimited, lights,
+                             render::RadiaLightUse::PathTracing));
+    REQUIRE(lights.count == 2 && lights.local.Size() == 2);
+    CHECK(lights.local[0] == 0 && lights.local[1] == 1);
+    const shader::ShaderFloat4* const first = lights.data.Data();
+    const shader::ShaderFloat4* const second = first + ForwardLightFloat4Count;
+    CHECK(first[1].x == 1.0f && first[1].y == 2.0f && first[1].z == 4.0f);
+    CHECK(second[1].x == 1.0f && second[1].y == 2.0f && second[1].z == 4.0f);
+    CHECK(first[render::PathTracingLightScaleCell].z == 0.0f);
+    CHECK(second[render::PathTracingLightScaleCell].z == 3.0f);
+}
+
 TEST(RadiaLights_KeepsTheDirectionalLightsWhenTheBufferIsSmall) {
     SystemAllocator allocator;
     RenderLightTable table(allocator);
@@ -158,6 +219,36 @@ TEST(RadiaLights_CarriesProfilesFunctionsAndTheAtmosphere) {
         BuildRadiaLights(table, slots, directional, Vec3d(), 2 * ForwardLightFloat4Count, lights));
     CHECK(lights.count == 2 && lights.data.Size() == 2 * ForwardLightFloat4Count);
     CHECK(lights.records.lightFunctions == 1 && lights.records.atmosphereTransmittance == 1);
+}
+
+// 대기를 지나는 경로의 해는 대기 밖의 색이고, 투과율의 기록이 없다(RayScene 13.4절).
+TEST(RadiaLights_TracedAtmospheresKeepTheColorOutside) {
+    SystemAllocator allocator;
+    RenderLightTable table(allocator);
+    RenderLightDesc sun = SunLight(0);
+    sun.perPixelAtmosphereTransmittance = true;
+    sun.indirectLightingScale = 0.5f;
+    render::SceneChangeList changes;
+    const RenderLightAdd adds[] = {{render::RenderLightId{SlotHandle{0, 1}}, sun}};
+    changes.lightAdds = adds;
+    changes.skyAtmosphereChanged = true;
+    changes.skyAtmosphere.present = true;
+    changes.skyAtmosphere.rayleighScattering = Vec3d(0.01, 0.02, 0.03);
+    REQUIRE(table.Reserve(changes));
+    table.Apply(changes);
+    REQUIRE(table.LightingColor(0).z < 7.0);
+
+    RadiaLights lights(allocator);
+    const uint32 directional[] = {0};
+    REQUIRE(BuildRadiaLights(table, ForwardLightAtlasSlots{}, directional, Vec3d(), Unlimited,
+                             lights, render::RadiaLightUse::PathTracingInAtmosphere));
+    REQUIRE(lights.count == 1 && lights.data.Size() == ForwardLightFloat4Count);
+    CHECK(lights.data[1].x == 8.0f && lights.data[1].z == 8.0f);
+    CHECK(lights.data[render::PathTracingLightScaleCell].z == 0.5f);
+
+    REQUIRE(BuildRadiaLights(table, ForwardLightAtlasSlots{}, directional, Vec3d(), Unlimited,
+                             lights, render::RadiaLightUse::PathTracing));
+    CHECK(lights.data[1].z < 7.0f && lights.data.Size() > ForwardLightFloat4Count);
 }
 
 TEST(RadiaLights_StaysEmptyAfterAllocationFailure) {

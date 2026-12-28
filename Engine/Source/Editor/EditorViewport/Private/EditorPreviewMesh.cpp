@@ -145,9 +145,8 @@ Result<void> EditorPreviewMesh::Update(int32 forcedLodModel) noexcept {
                 return forced;
             }
 
-            // 자동은 정적 메시처럼 LOD 0(Minimum LOD 아래면 그 LOD)이다. 렌더가 고른 값이
-            // 없으면 컴포넌트는 앞 LOD에 머문다.
-            value.SetDesiredLodFromRender(0);
+            // 자동이면 렌더 장면이 화면 크기로 고른 LOD다(EngineRuntime 30.9.4절). 렌더 장면이 아직
+            // 고르지 않았으면 앞 LOD에 머문다.
             (void)value.UpdateLodStatus();
             if (value.LoadedSkinnedMesh() == nullptr ||
                 (value.HasSkinningFrame() && value.SkinningLod() == value.RenderLod())) {

@@ -35,9 +35,9 @@ enum class RenderPath : uint8 {
     Deferred = 1
 };
 
-// view 렌더 모드다(Docs/Design/Renderer 12.3절·35.2절 RS11b — UE PathTracing show flag).
-// PathTracing은 path tracer(하드웨어 RT 또는 compute fallback — 계획 14.3절)가 생기기 전까지
-// Unsupported다(렌더러가 그 view를 그리지 않고 Error를 한 번 남긴다 — Raster로 몰래 바꾸지 않는다).
+// view 렌더 모드다(Docs/Design/Renderer 12.3절·35.2절 RS11b, RayScene 10장 — UE PathTracing show
+// flag). PathTracing은 ray query를 지원하고 히트의 머티리얼을 쿠킹한 곳에서만 그린다. 아니면
+// 렌더러가 그 view를 그리지 않고 Error를 한 번 남긴다(Raster로 몰래 바꾸지 않는다).
 enum class RenderMode : uint8 {
     Raster = 0,
     PathTracing = 1
@@ -106,6 +106,35 @@ enum class DistanceFieldVisualization : uint8 {
 inline constexpr uint8 LastDistanceFieldVisualization =
     static_cast<uint8>(DistanceFieldVisualization::Global);
 
+// 광선 추적 장면의 시각화다(Docs/Design/RayScene 4.6절). 카메라 광선이 맞은 자리의 값으로 장면 색을
+// 덮는다.
+enum class RaySceneVisualization : uint8 {
+    None = 0,
+    // 맞은 삼각형의 법선이다.
+    Normals = 1,
+    // 인스턴스마다, 삼각형마다의 색이다.
+    Instances = 2,
+    Triangles = 3,
+    Distance = 4,
+    // 구획의 종류다: 불투명 회색, 마스크 초록, 반투명 파랑. 뒷면은 빨강을 섞는다.
+    Masks = 5,
+    // 맞은 자리에서 머티리얼을 평가한 표면이다: 확산색, 정면 반사색, 거칠기, 셰이딩 법선, 자체발광.
+    // 표면을 구하지 못한 자리는 자홍색이다. 대상 프로필의 shaderSettings.rayHitMaterials로 쿠킹한
+    // 셰이더가 필요하다.
+    SurfaceDiffuse = 6,
+    SurfaceSpecular = 7,
+    SurfaceRoughness = 8,
+    SurfaceNormal = 9,
+    SurfaceEmissive = 10
+};
+inline constexpr uint8 LastRaySceneVisualization =
+    static_cast<uint8>(RaySceneVisualization::SurfaceEmissive);
+
+// 맞은 자리에서 머티리얼을 평가해야 그릴 수 있는 종류인가다.
+constexpr bool ShowsRaySurface(RaySceneVisualization mode) noexcept {
+    return mode >= RaySceneVisualization::SurfaceDiffuse;
+}
+
 // Radia 시각화다(Renderer 37.5f절 4.3·37.5j절 5 — UE r.Lumen.Visualize). CardPlacement는 메시마다
 // 놓은 surface cache 카드의 상자를 장면 위에 그린다. 나머지는 카메라 광선이 거리장에서 맞은 자리를
 // surface cache에서 읽어 장면 색을 덮는다.
@@ -163,6 +192,23 @@ enum class PolyteVisualization : uint8 {
     Fallback = 13
 };
 inline constexpr uint8 LastPolyteVisualization = static_cast<uint8>(PolyteVisualization::Fallback);
+
+// 표면 저장 시각화다(Docs/Design/LayeredSurface 13장 — UE Substrate 보기 메뉴). 표면이 없는 화소는
+// 어둡다.
+enum class LayeredVisualization : uint8 {
+    None = 0,
+    // ViewDesc::layeredVisualizationPixel의 저장 방식과 closure마다의 값을 글자로 쓴다.
+    Properties = 1,
+    // 화소의 closure 수와, 화소가 읽는 byte다.
+    ClosureCount = 2,
+    ByteCount = 3,
+    // 화소의 저장 배치다. 배치마다 색이 하나다.
+    StorageKind = 4,
+    // 원래 화면과 closure 하나씩만 남긴 화면을 칸마다 보인다.
+    Closures = 5
+};
+inline constexpr uint8 LastLayeredVisualization =
+    static_cast<uint8>(LayeredVisualization::Closures);
 
 // view 노출 설정이다(Renderer 51.4.6절 PP1f1·PP1f2 — UE r.EyeAdaptation.MethodOverride·
 // r.EyeAdaptationQuality·LensAttenuation·BlackHistogramBucketInfluence·ExponentialTransitionDistance·
@@ -371,12 +417,21 @@ struct ViewDesc {
     // 장면 색을 거리장 그림으로 덮는다(Renderer 37.5d절 RD2c — 에디터 보기 메뉴·시험). 켜면 필요한
     // 거리장을 만들고, 끄면 몇 초 뒤에 놓는다. 만들 수 없으면 한 번 알리고 장면을 그대로 그린다.
     DistanceFieldVisualization distanceFieldVisualization = DistanceFieldVisualization::None;
+    // 장면 색을 광선 추적 장면의 그림으로 덮는다(Docs/Design/RayScene 4.6절 — 에디터 보기
+    // 메뉴·시험). 켜면 그 장면을 만들고, 끄면 몇 초 뒤에 놓는다. 장치가 광선 추적을 지원하지 않으면
+    // 한 번 알리고 장면을 그대로 그린다.
+    RaySceneVisualization raySceneVisualization = RaySceneVisualization::None;
     // 장면 위에 Radia의 상태를 그린다(Renderer 37.5f절 4.3 — 에디터 보기 메뉴·시험). 켜면 Radia
     // 장면을 만들고, 끄면 몇 초 뒤에 놓는다. 만들 수 없으면 한 번 알리고 장면을 그대로 그린다.
     RadiaVisualization radiaVisualization = RadiaVisualization::None;
     // 톤 매핑한 화면을 Polyte의 상태로 덮는다(Docs/Design/Polyte 6.5절 — 에디터 보기 메뉴·시험).
     // 장치가 Polyte를 지원하지 않으면 한 번 알리고 화면을 그대로 둔다.
     PolyteVisualization polyteVisualization = PolyteVisualization::None;
+    // 톤 매핑한 화면을 표면 저장의 상태로 덮는다(Docs/Design/LayeredSurface 13장 — 에디터 보기
+    // 메뉴·시험). Deferred view만 그린다. Forward+ view면 한 번 알리고 화면을 그대로 둔다.
+    LayeredVisualization layeredVisualization = LayeredVisualization::None;
+    // Properties가 값을 읽는 자리다(출력 사각형 안의 픽셀). 밖이면 가운데를 읽는다.
+    IntVec2 layeredVisualizationPixel{-1, -1};
     // 카메라 움직임으로도 흐리는가(UE FSceneView::bCameraMotionBlur)다. 거짓이면 물체 움직임에서
     // 카메라 몫을 뺀다.
     bool cameraMotionBlur = true;

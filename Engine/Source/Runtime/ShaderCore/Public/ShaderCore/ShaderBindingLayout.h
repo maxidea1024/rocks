@@ -101,10 +101,12 @@ enum class ShaderResourceShape : uint8 {
     // StructuredBuffer<T>·RWStructuredBuffer<T>
     StructuredBuffer = 11,
     // ByteAddressBuffer·RWByteAddressBuffer
-    RawBuffer = 12
+    RawBuffer = 12,
+    // RaytracingAccelerationStructure(읽기만 — Docs/Design/RayScene 3장)
+    AccelerationStructure = 13
 };
 
-inline constexpr uint32 ShaderResourceShapeCount = 13;
+inline constexpr uint32 ShaderResourceShapeCount = 14;
 
 // typed 자원(텍스처·typed buffer·storage image)과 정점 입력의 원소 기본 타입이다(v3). unorm·snorm은
 // Float다. Uint64는 텍스처와 storage image만 쓴다.

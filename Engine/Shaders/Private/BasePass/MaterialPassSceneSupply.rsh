@@ -335,39 +335,30 @@ float4 MaterialPassDBufferTextureLookupAt(float2 bufferUv, uint dbufferIndex) {
     uint height = 0u;
     dbufferA.GetDimensions(width, height);
     const int3 texel = MaterialPassScenePointTexel(bufferUv, width, height);
-    const DBufferData data = DecodeDBufferData(dbufferA.Load(texel), dbufferB.Load(texel), dbufferC.Load(texel));
-    if (dbufferIndex == 0u) {
-        return float4(data.preMulColor, data.colorOpacity);
-    }
-
-    if (dbufferIndex == 1u) {
-        return float4(data.preMulWorldNormal, data.normalOpacity);
-    }
-
-    if (dbufferIndex == 2u) {
-        return float4(data.preMulRoughness, data.preMulMetallic, data.preMulSpecular, data.roughnessOpacity);
-    }
-
-    return MaterialPassDBufferNone;
+    return SelectDBufferValue(
+        DecodeDBufferData(dbufferA.Load(texel), dbufferB.Load(texel), dbufferC.Load(texel)), dbufferIndex);
 }
 #endif
 
 #define MaterialPassScreenAlignedUv(c) MaterialPassScreenAlignedUvOf((c).screenPosition)
 #define MaterialPassScreenUvFromOffsetFraction(c, a0) MaterialPassScreenUvFromOffsetFractionOf((c).screenPosition, (a0))
-#define MaterialPassBufferUvFromViewportUv(c, a0) MaterialPassClampToBufferBilinear(MaterialPassViewportUvToBufferUv((a0)))
+#define MaterialPassBufferUvFromViewportUv(c, a0) \
+    MaterialPassClampToBufferBilinear(MaterialPassViewportUvToBufferUv((a0)))
 #define MaterialPassSceneDepthAt(c, a0) MaterialPassSceneDepthAtUv((a0))
 #define MaterialPassSceneColorAt(c, a0) MaterialPassSceneColorAtUv((a0))
 // UE SceneDepthWithoutWater의 water 없는 갈래(fallback 깊이)다 — Rocks에는 single layer water가 없다.
 #define MaterialPassSceneDepthWithoutWaterAt(c, a0, a1) (a1)
 #define MaterialPassSceneTextureDefaultUv(c, a0) MaterialPassSceneTextureDefaultUvOf((c))
 // UE ClampSceneTextureUV(ViewportUVToSceneTextureUV(uv, id), id)다(비-PP 갈래는 id와 무관).
-#define MaterialPassSceneTextureUvFromViewportUv(c, a0, a1) MaterialPassClampToBufferBilinear(MaterialPassViewportUvToBufferUv((a0)))
+#define MaterialPassSceneTextureUvFromViewportUv(c, a0, a1) \
+    MaterialPassClampToBufferBilinear(MaterialPassViewportUvToBufferUv((a0)))
 #define MaterialPassSceneTextureClampUv(c, a0, a1) MaterialPassClampToBufferBilinear((a0))
 #define MaterialPassSceneTextureLookup(c, a0, a1, a2) MaterialPassSceneTextureLookupAt((a0), (uint)(a1), (a2))
 // UE GetSceneTextureViewSize(비-PP 갈래)다: (view 크기, 역수).
 #define MaterialPassSceneTextureViewSize(c, a0) float4(renderSize, invRenderSize)
 // UE ClampSceneTextureUV(ViewportUVToBufferUV(uv), 0)다(28.7.2절 — DBuffer 노드의 좌표 입력).
-#define MaterialPassDBufferUvFromViewportUv(c, a0) MaterialPassClampToBufferBilinear(MaterialPassViewportUvToBufferUv((a0)))
+#define MaterialPassDBufferUvFromViewportUv(c, a0) \
+    MaterialPassClampToBufferBilinear(MaterialPassViewportUvToBufferUv((a0)))
 #if MATERIAL_SUPPLY_DBUFFER
 #define MaterialPassDBufferTextureLookup(c, a0, a1) MaterialPassDBufferTextureLookupAt((a0), (uint)(a1))
 #else

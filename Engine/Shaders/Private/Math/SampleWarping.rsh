@@ -81,6 +81,21 @@ float UniformConePdf(float cosThetaMax) {
     return InverseTwoPi / (1.0 - cosThetaMax);
 }
 
+// Henyey-Greenstein 위상 함수에서 고른 방향이다. z 축이 빛이 나아가던 방향이고, g가 1에 가까우면 그대로 나아간다. pdf는 위상
+// 함수(Common/HenyeyGreenstein.rsh)와 같다.
+float3 HenyeyGreensteinDirection(float2 u, float g) {
+    // g가 작으면 나눗셈이 정밀도를 잃으므로 고르게 고른다.
+    float cosTheta = 1.0 - 2.0 * u.x;
+    if (abs(g) > 1.0e-3) {
+        const float s = (1.0 - g * g) / (1.0 + g - 2.0 * g * u.x);
+        cosTheta = clamp((1.0 + g * g - s * s) / (2.0 * g), -1.0, 1.0);
+    }
+
+    const float sinTheta = SafeSqrt(1.0 - cosTheta * cosTheta);
+    const float phi = TwoPi * u.y;
+    return float3(sinTheta * cos(phi), sinTheta * sin(phi), cosTheta);
+}
+
 // GGX 가시 법선 분포(VNDF)에서 미세면 법선을 고른다(Heitz 2018 Listing 1). view는 국소 좌표의 보는
 // 방향(표면에서 눈 쪽, view.z > 0), alpha = (αx, αy)다. 결과 h의 pdf는 GgxVisibleNormalPdf다.
 float3 SampleGgxVisibleNormal(float3 view, float2 alpha, float2 u) {

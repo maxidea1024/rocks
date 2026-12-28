@@ -249,19 +249,19 @@ private:
     // 텍스처가 모두 정해졌으면 desc에 handle을 채우고 참이다. next는 이 판이 새 판인지다(새 판은
     // 텍스처의 새 판까지 기다린다).
     bool TexturesSettled(AssetId material, Version& version, bool next) noexcept;
-    // changedTextures를 쓰는 칸과 toon 패턴의 handle을 새로 채운다. 하나라도 채웠으면 참이다.
+    // changedTextures를 쓰는 칸과 profile 텍스처의 handle을 새로 채운다. 하나라도 채웠으면 참이다.
     bool RefillTextures(AssetId material, Version& version,
                         Span<const AssetId> changedTextures) noexcept;
-    // storage의 toon profile 값마다 visit(ToonProfileRenderData&)를 부른다(칸 순, override는 끝).
+    // storage의 profile 텍스처(toon 패턴, specular profile 텍스처)마다
+    // visit(AssetId&, render::RenderProfileTexture&)를 부른다(null 에셋은 건너뛴다).
     template <class Visitor>
-    static void ForEachToonProfile(Storage& storage, Visitor visit) noexcept;
-    // toon 패턴 텍스처의 사용자를 잡는다(실패한 패턴은 없는 것으로 둔다).
-    void AcquireToonPatterns(AssetId material, Storage& storage) noexcept;
-    // 패턴 텍스처가 모두 정해졌으면 렌더 텍스처를 채우고 참이다.
-    bool ToonPatternsSettled(AssetId material, Storage& storage) noexcept;
-    // 패턴 텍스처 하나의 지금 렌더 텍스처다(없거나 2D가 아니면 빈 값 — 그 패턴 없이 그린다).
-    render::RenderToonProfileTexture ToonPatternTexture(AssetId material,
-                                                        AssetId texture) const noexcept;
+    static void ForEachProfileTexture(Storage& storage, Visitor visit) noexcept;
+    // profile 텍스처의 사용자를 잡는다(실패한 텍스처는 없는 것으로 둔다).
+    void AcquireProfileTextures(AssetId material, Storage& storage) noexcept;
+    // profile 텍스처가 모두 정해졌으면 렌더 텍스처를 채우고 참이다.
+    bool ProfileTexturesSettled(AssetId material, Storage& storage) noexcept;
+    // profile 텍스처 하나의 지금 렌더 텍스처다(없거나 2D가 아니면 빈 값 — 그 텍스처 없이 그린다).
+    render::RenderProfileTexture ProfileTexture(AssetId material, AssetId texture) const noexcept;
     // Failed로 바꾸고 알린다(첫 판은 Warning, 새 판은 Error).
     void Fail(AssetId material, const Entry& entry, Version& version, ErrorCode error) noexcept;
     void ReleaseTextures(Version& version) noexcept;

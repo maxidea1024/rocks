@@ -12,6 +12,7 @@
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
+#include <MeshTools/Clothing/ClothingEditing.h>
 #include <Localization/Text.h>
 #include <Mesh/SkeletalMesh/SkeletalMeshContent.h>
 
@@ -149,7 +150,7 @@ private:
     // 원본 bulk를 두고 실행 취소 기록 하나로 쓴다. 실패하면 메시와 bulk를 되돌린다.
     Result<void> WriteGeometry(const MeshFile& file, bool record,
                                Span<const StringView> previousGroups, Span<const Name> keptMorphs,
-                               Array<uint32>& unbound) noexcept;
+                               Array<LostClothBinding>& lost) noexcept;
     Result<void> WriteSkin(const MeshFile& file, bool record, ObjectHandle skeleton,
                            SkeletalSkinPlan& plan) noexcept;
     // 원본이 있는 모든 LOD를 plan에 읽는다.

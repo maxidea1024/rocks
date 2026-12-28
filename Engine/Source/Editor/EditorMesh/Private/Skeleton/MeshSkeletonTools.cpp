@@ -55,9 +55,11 @@ Result<void> MeshSkeletonTools::Start(StartArgs&& args) noexcept {
     auto bones = SharedPtr<SkeletonBonePose>::TryMake(allocator_, allocator_);
     auto editing = SharedPtr<SkeletonEditing>::TryMake(allocator_, allocator_);
     auto commands = SharedPtr<SkeletonCommands>::TryMake(allocator_, allocator_);
+    auto reduction = SharedPtr<SkeletonBoneReduction>::TryMake(allocator_, allocator_);
     auto tab = SharedPtr<SkeletonTreeTab>::TryMake(allocator_, allocator_);
     auto detailsTab = SharedPtr<SkeletonDetailsTab>::TryMake(allocator_, allocator_);
-    if (!state || !options || !bones || !editing || !commands || !tab || !detailsTab) {
+    if (!state || !options || !bones || !editing || !commands || !reduction || !tab ||
+        !detailsTab) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -93,10 +95,19 @@ Result<void> MeshSkeletonTools::Start(StartArgs&& args) noexcept {
     }
 
     if (started) {
+        started = reduction.Value()->Start({.document = args.document,
+                                            .commands = args.editCommands,
+                                            .mesh = args.mesh,
+                                            .state = state.Value(),
+                                            .window = args.window});
+    }
+
+    if (started) {
         started = tab.Value()->Start({.state = state.Value(),
                                       .options = options.Value(),
                                       .editing = editing.Value(),
                                       .commands = commands.Value(),
+                                      .reduction = reduction.Value(),
                                       .shaper = args.shaper,
                                       .platform = args.platform});
     }
@@ -114,6 +125,7 @@ Result<void> MeshSkeletonTools::Start(StartArgs&& args) noexcept {
 
     if (!started) {
         tab.Value()->Release();
+        reduction.Value()->Release();
         commands.Value()->Release();
         editing.Value()->Release();
         bones.Value()->Release();
@@ -128,6 +140,7 @@ Result<void> MeshSkeletonTools::Start(StartArgs&& args) noexcept {
     writer_ = Move(writer.Value());
     editing_ = Move(editing.Value());
     commands_ = Move(commands.Value());
+    reduction_ = Move(reduction.Value());
     tab_ = Move(tab.Value());
     detailsTab_ = Move(detailsTab.Value());
     window_ = args.window;
@@ -145,6 +158,10 @@ void MeshSkeletonTools::Release() noexcept {
 
     if (const SharedPtr<SkeletonTreeTab> tab = Move(tab_)) {
         tab->Release();
+    }
+
+    if (const SharedPtr<SkeletonBoneReduction> reduction = Move(reduction_)) {
+        reduction->Release();
     }
 
     if (const SharedPtr<SkeletonCommands> commands = Move(commands_)) {
@@ -206,6 +223,7 @@ void MeshSkeletonTools::ShowLod(const SkinnedMeshShared& mesh, uint32 lod) noexc
         return;
     }
 
+    reduction_->SetShownLod(lod);
     Array<Name> required(allocator_);
     Array<Name> weighted(allocator_);
     auto shown = AppendBoneNames(mesh, mesh.lods[lod].requiredBones.View(), required);

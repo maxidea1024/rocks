@@ -1,17 +1,9 @@
 #include "TextInputSession.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Input/TextInputMarker.h>
 
 namespace rocks::platform {
-
-namespace {
-
-// 번호 a가 b 이하인지다(번호가 한 바퀴 돌아도 맞다 — 남은 기록은 2^31개보다 훨씬 적다).
-bool SerialAtOrBefore(uint32 a, uint32 b) noexcept {
-    return static_cast<int32>(a - b) <= 0;
-}
-
-} // namespace
 
 TextInputClient* TextInputSession::Active() const noexcept {
     return active_;
@@ -149,7 +141,8 @@ TextInputRecordResult TextInputSession::RecordOverflow() noexcept {
 
 bool TextInputSession::Process(uint32 serial) noexcept {
     bool applied = false;
-    while (active_ && head_ < count_ && SerialAtOrBefore(entries_[head_].serial, serial)) {
+    while (active_ && head_ < count_ &&
+           input::IsTextInputRecordAtOrBefore(entries_[head_].serial, serial)) {
         const Entry entry = entries_[head_++];
         Apply(entry);
         applied = true;

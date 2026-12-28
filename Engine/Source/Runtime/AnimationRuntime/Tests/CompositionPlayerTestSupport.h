@@ -75,7 +75,7 @@ struct PlayerFixture {
         event.time = time;
         event.duration = duration;
         event.immediate = immediate;
-        return data.events.TryPushBack(event).IsOk();
+        return data.events.TryPushBack(Move(event)).IsOk();
     }
 
     // 섹션이 없는 자료다. 실패하면 비어 있다.
@@ -125,7 +125,7 @@ struct PlayerFixture {
         event.time = time;
         event.duration = duration;
         event.immediate = true;
-        return EditClip(data.clips[clip]).events.TryPushBack(event).IsOk();
+        return EditClip(data.clips[clip]).events.TryPushBack(Move(event)).IsOk();
     }
 
     AnimationCompositionHandle Play(const MutableData& data,

@@ -626,20 +626,26 @@
     "MeshEditor.Details.Lod.InlineReduced": {
       "source": "[inline reduced]"
     },
-    "MeshEditor.Details.Lod.Reduction": {
-      "source": "Reduction Settings"
-    },
     "MeshEditor.Details.Lod.Triangles": {
       "source": "Triangles: {Count}"
     },
     "MeshEditor.Details.Lod.Vertices": {
       "source": "Vertices: {Count}"
     },
+    "MeshEditor.Details.LodButtons.Name": {
+      "source": "LOD Actions"
+    },
+    "MeshEditor.Details.LodButtons.RemoveGeometry": {
+      "source": "Remove Geometry"
+    },
+    "MeshEditor.Details.LodButtons.RemoveGeometryToolTip": {
+      "source": "Remove the geometry stored on this LOD. The LOD will instead be automatically generated, based on another LOD."
+    },
+    "MeshEditor.Details.LodButtons.RemoveLod": {
+      "source": "Remove this LOD"
+    },
     "MeshEditor.Details.LodImport.BrowseToolTip": {
       "source": "Choose a source import file"
-    },
-    "MeshEditor.Details.LodImport.Buttons": {
-      "source": "Reimport LOD"
     },
     "MeshEditor.Details.LodImport.Import": {
       "source": "Import LOD Level {Lod}"
@@ -725,6 +731,9 @@
     "MeshEditor.Details.LodSettings.ReductionGroup": {
       "source": "Reduction Settings"
     },
+    "MeshEditor.Details.LodSettings.RemoveGeometryQuestion": {
+      "source": "Are you sure you want to remove all geometry from LOD {Lod} on {Name}?"
+    },
     "MeshEditor.Details.LodSettings.RemoveLod": {
       "source": "Remove LOD"
     },
@@ -736,6 +745,9 @@
     },
     "MeshEditor.Details.LodSettings.SizesNotReady": {
       "source": "The LOD distances are not known yet. Try again when the mesh has finished building."
+    },
+    "MeshEditor.Details.LodSettings.SkeletalLodCountToolTip": {
+      "source": "The number of LODs for this skeletal mesh. If auto mesh reduction is available, setting this number will determine the number of LOD levels to auto generate."
     },
     "MeshEditor.Details.MaterialSlots.Add": {
       "source": "Add Material Slot"
@@ -1798,6 +1810,9 @@
     "SkeletonTree.BonePicker.Search": {
       "source": "Search..."
     },
+    "SkeletonTree.BoneReductionHeading": {
+      "source": "LOD Bone Reduction"
+    },
     "SkeletonTree.Bones.All": {
       "source": "Show All Bones"
     },
@@ -1839,6 +1854,12 @@
     },
     "SkeletonTree.Bones.WeightedToolTip": {
       "source": "Show bones that have vertices weighted to them"
+    },
+    "SkeletonTree.ChildrenFromLodAndBelowToolTip": {
+      "source": "Remove children of the selected bones from current LOD {Lod} and all lower LODs"
+    },
+    "SkeletonTree.ChildrenFromLodOnlyToolTip": {
+      "source": "Remove children of the selected bones from current LOD {Lod} only"
     },
     "SkeletonTree.Column.BlendProfile": {
       "source": "Blend Profile"
@@ -1924,6 +1945,12 @@
     "SkeletonTree.Filter.Sockets": {
       "source": "Sockets"
     },
+    "SkeletonTree.FromLodAndBelow": {
+      "source": "From LOD {Lod} and below"
+    },
+    "SkeletonTree.FromLodOnly": {
+      "source": "From LOD {Lod} only"
+    },
     "SkeletonTree.ItemActionsHeading": {
       "source": "Selected Item Actions"
     },
@@ -1932,6 +1959,9 @@
     },
     "SkeletonTree.New.Create": {
       "source": "Create"
+    },
+    "SkeletonTree.NoUnusedBones": {
+      "source": "Every bone of the mesh is used."
     },
     "SkeletonTree.OpenTabFailed": {
       "source": "The Skeleton Tree tab could not be opened."
@@ -1965,6 +1995,21 @@
     },
     "SkeletonTree.PickTargetBone": {
       "source": "Pick Target Bone..."
+    },
+    "SkeletonTree.RemoveBonesFailed": {
+      "source": "The bones could not be removed from the LOD."
+    },
+    "SkeletonTree.RemoveChildBones": {
+      "source": "Remove Children..."
+    },
+    "SkeletonTree.RemoveSelectedBones": {
+      "source": "Remove Selected..."
+    },
+    "SkeletonTree.RemoveUnusedBones": {
+      "source": "Remove All Unused"
+    },
+    "SkeletonTree.RemoveUnusedBonesToolTip": {
+      "source": "Remove all bones that have no vertices weighted against them from LOD 0 and below. Parent bones, and parents of parents of needed bones will be kept."
     },
     "SkeletonTree.RenameSocket": {
       "source": "Rename Socket"
@@ -2016,6 +2061,12 @@
     },
     "SkeletonTree.SearchHint": {
       "source": "Search Skeleton Tree..."
+    },
+    "SkeletonTree.SelectedFromLodAndBelowToolTip": {
+      "source": "Remove selected bones from current LOD {Lod} and all lower LODs"
+    },
+    "SkeletonTree.SelectedFromLodOnlyToolTip": {
+      "source": "Remove selected bones from current LOD {Lod} only"
     },
     "SkeletonTree.Socket.CustomizedToolTip": {
       "source": "This socket is on the current mesh, customizing the socket of the same name on the skeleton"

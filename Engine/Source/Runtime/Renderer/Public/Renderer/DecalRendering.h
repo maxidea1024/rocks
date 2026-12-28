@@ -45,6 +45,11 @@ enum class DecalRenderStage : uint8 {
     AmbientOcclusion = 6
 };
 
+// DecalBlendDesc::renderStageMask에서 stage의 비트다.
+constexpr uint8 DecalStageBit(DecalRenderStage stage) noexcept {
+    return static_cast<uint8>(1u << static_cast<uint32>(stage));
+}
+
 // stage 비트 수(stage mask의 비트 위치 상한 — UE EDecalRenderStage::Num)다.
 inline constexpr uint32 DecalRenderStageBitCount = 7;
 
@@ -168,10 +173,18 @@ inline constexpr float DecalFadeScreenSizeMultiplier = 1.0f;
 
 struct RenderView;
 
+// view 밖의 decal을 빼는가다. 광선은 view 밖의 것도 만나므로 경로 추적은 빼지 않는다
+// (Docs/Design/RayScene 10.15.2절).
+enum class DecalCulling : uint8 {
+    Frustum,
+    None
+};
+
 // decal이 view에 보이는가와 fade alpha다. 표시 끔·frustum 밖(구 판정)·반지름 아주 작음·fade alpha
 // ≤ 0이면 visible 거짓이다.
-ROCKS_RENDERER_API DecalVisibility ComputeDecalVisibility(const RenderDecalDesc& decal,
-                                                          const RenderView& view) noexcept;
+ROCKS_RENDERER_API DecalVisibility
+ComputeDecalVisibility(const RenderDecalDesc& decal, const RenderView& view,
+                       DecalCulling culling = DecalCulling::Frustum) noexcept;
 
 // 화면 크기 fade alpha다(UE CalculateDecalFadeAlpha — DRS:438–455, float 계산 그대로).
 // viewToClip00은 view의 viewToClip[0][0], viewWidth는 render 폭(픽셀)이다.
@@ -202,8 +215,10 @@ struct DecalTransforms {
     // SvPosition(픽셀 xy·device z·1) → decal local 동차(UE SvPositionToDecal — DRS:257–275,
     // jitter가 든 clip → translated world 역행렬).
     Mat4d svPositionToDecal;
-    // decal local → translated world(법선 변환·object 위치 — UE DecalToWorld 상대 행렬).
+    // decal local → translated world(법선 변환·object 위치 — UE DecalToWorld 상대 행렬)와 그
+    // 역행렬이다.
     Mat4d decalToTranslatedWorld;
+    Mat4d translatedWorldToDecal;
     // 1 ÷ 축 scale(UE DecalToWorldInvScale)이다.
     Vec3d invScale;
     // decal X축 단위 벡터(UE DecalOrientation — object 방향)다. Rocks decal 변환은 행렬이라 scale
@@ -323,14 +338,18 @@ class RenderMaterialTable;
 // view에서 그릴 decal 목록을 만든다(30.5절 RS7d2 — 표시·frustum·fade로 거른 뒤 머티리얼·행렬을
 // 본다. 보이지 않는 decal은 out에도 skipped에도 없다). 순서는 표 행 순서다(stage마다 정렬은
 // SortStageDecals). path는 DecalPathOf로 정한 view의 decal 경로다. 오류: 할당 실패.
-ROCKS_RENDERER_API Result<void> BuildViewDecals(const RenderDecalTable& decals,
-                                                const RenderMaterialTable& materials,
-                                                const RenderView& view, DecalPath path,
-                                                bool viewReverseCulling, Array<ViewDecal>& out,
-                                                Array<DecalSkip>& skipped) noexcept;
+ROCKS_RENDERER_API Result<void>
+BuildViewDecals(const RenderDecalTable& decals, const RenderMaterialTable& materials,
+                const RenderView& view, DecalPath path, bool viewReverseCulling,
+                Array<ViewDecal>& out, Array<DecalSkip>& skipped,
+                DecalCulling culling = DecalCulling::Frustum) noexcept;
 
-// stage에 맞는 decal의 번호를 UE 정렬 순서로 order에 채운다(DecalSortsBefore — 머티리얼·decal
-// 비교는 slot index). 오류: 할당 실패.
+// stageMask(DecalStageBit의 합) 가운데 하나라도 있는 decal의 번호를 UE 정렬 순서로 order에
+// 채운다(DecalSortsBefore — 머티리얼·decal 비교는 slot index). 오류: 할당 실패.
+ROCKS_RENDERER_API Result<void> SortDecals(Span<const ViewDecal> decals, uint8 stageMask,
+                                           Array<uint32>& order) noexcept;
+
+// stage 하나의 decal만 정렬한다.
 ROCKS_RENDERER_API Result<void> SortStageDecals(Span<const ViewDecal> decals,
                                                 DecalRenderStage stage,
                                                 Array<uint32>& order) noexcept;

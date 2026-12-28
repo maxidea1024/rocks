@@ -155,7 +155,8 @@ TEST(BakeMaterialConstants_MemberValues) {
                                  f.Take(f.builder.CollectionValue(Guid{4, 1}, 2, 5)),
                                  f.Take(f.builder.SubsurfaceProfile(Guid{5, 1})),
                                  f.Take(f.builder.SubsurfaceProfile(Guid{})),
-                                 f.Take(f.builder.ToonProfile(Guid{5, 2}))};
+                                 f.Take(f.builder.ToonProfile(Guid{5, 2})),
+                                 f.Take(f.builder.SpecularProfile(Guid{5, 3}))};
     f.constantOptions.profileRow = ProfileRow;
     REQUIRE(f.Build(outputs));
     REQUIRE(f.Run(BakeMaterialLanes).IsOk());

@@ -151,8 +151,9 @@ public:
 
     // 자산 보기 목록(목록 부품 키)이다(22.5절 ST8a4 4). 검색어·형식 필터가 없으면 지금 폴더의 하위
     // 폴더(All이면 보이는 마운트 뿌리)와 바로 아래 에셋, 있으면 지금 폴더 아래(All이면 보이는 모든
-    // 마운트) 에셋 중 맞는 것만이다. 폴더가 먼저고 열·방향으로 정렬하며 같은 값은 경로 비교 키
-    // 오름이다. 오류: 모르는 폴더 InvalidArgument, 할당 실패(out은 빈 상태다).
+    // 마운트) 에셋 중 맞는 것만이다. 폴더가 먼저고 열·방향으로 정렬하며(이름·경로 끝의 숫자는
+    // 값이다 — CompareNamesByNumberSuffix) 같은 값은 경로 비교 키 오름이다. 오류: 모르는 폴더
+    // InvalidArgument, 할당 실패(out은 빈 상태다).
     Result<void> Collect(const AssetBrowserQuery& query, Array<uint64>& out) const noexcept;
 
 private:

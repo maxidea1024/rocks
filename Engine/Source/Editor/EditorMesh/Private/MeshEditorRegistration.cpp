@@ -366,20 +366,18 @@ Result<AssetEditorContent> MeshEditorRegistration::Make(MeshEditorKind kind,
                                    sockets != nullptr ? sockets->Commands() : nullptr,
                                .docks = docks,
                                .release = Move(release.Value())};
-    // 적용하지 않은 빌드 설정은 닫기 전에 묻는다(9.7절). 스킨 메시는 모으는 값이 없다.
-    if (kind == MeshEditorKind::Static) {
-        const WeakPtr<MeshEditorWindow> weak(window.Value());
-        content.hasUnapplied = Delegate<bool()>::CreateLambda([weak]() noexcept {
+    // 적용하지 않은 LOD 설정은 닫기 전에 묻는다(9.7절·19.1절 3).
+    const WeakPtr<MeshEditorWindow> weak(window.Value());
+    content.hasUnapplied = Delegate<bool()>::CreateLambda([weak]() noexcept {
+        const SharedPtr<MeshEditorWindow> live = weak.Lock();
+        return live && live->HasUnapplied();
+    });
+    content.confirmClose = Delegate<Result<void>(AssetEditorCloseReply&&)>::CreateLambda(
+        [weak](AssetEditorCloseReply&& reply) noexcept {
             const SharedPtr<MeshEditorWindow> live = weak.Lock();
-            return live && live->HasUnapplied();
+            return live ? live->AskBeforeClose(Move(reply))
+                        : Result<void>::Failure(ErrorCode::NotReady);
         });
-        content.confirmClose = Delegate<Result<void>(AssetEditorCloseReply&&)>::CreateLambda(
-            [weak](AssetEditorCloseReply&& reply) noexcept {
-                const SharedPtr<MeshEditorWindow> live = weak.Lock();
-                return live ? live->AskBeforeClose(Move(reply))
-                            : Result<void>::Failure(ErrorCode::NotReady);
-            });
-    }
 
     return Result<AssetEditorContent>::Success(Move(content));
 }

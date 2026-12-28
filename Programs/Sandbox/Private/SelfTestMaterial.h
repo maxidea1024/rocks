@@ -22,8 +22,17 @@ inline constexpr render::RenderMaterialId SelfTestSectionMaterials[1] = {SelfTes
 
 struct SelfTestMaterial {
     explicit SelfTestMaterial(Allocator& allocator) noexcept
-        : parameters(allocator), artifacts(allocator), formatArtifacts(allocator) {
+        : SelfTestMaterial(allocator, SelfTestMaterialId, BlendMode::Opaque, false) {
+    }
+
+    // 여러 머티리얼을 함께 쓰는 시험은 다른 번호를 준다.
+    SelfTestMaterial(Allocator& allocator, render::RenderMaterialId materialId, BlendMode blendMode,
+                     bool twoSided) noexcept
+        : id(materialId), parameters(allocator), artifacts(allocator), formatArtifacts(allocator) {
         material::MaterialShaderTraits traits(allocator);
+        traits.blendMode = blendMode;
+        traits.twoSided = twoSided;
+        traits.usesOpacityMask = blendMode == BlendMode::Masked;
         traits.shadingModels = 1u << static_cast<uint32>(ShadingModel::Unlit);
         ready = artifacts.TryEmplaceBack(allocator).IsOk() &&
                 material::WriteMaterialShaderTraits(traits, artifacts[0].traits).IsOk() &&
@@ -38,13 +47,14 @@ struct SelfTestMaterial {
 
     render::RenderMaterialAdd Add() const noexcept {
         render::RenderMaterialAdd add;
-        add.id = SelfTestMaterialId;
+        add.id = id;
         add.desc.parameters = parameters.View();
         add.desc.artifacts = artifacts.View();
         add.desc.formatArtifacts = formatArtifacts.View();
         return add;
     }
 
+    render::RenderMaterialId id;
     Array<material::MaterialParameterInfo> parameters;
     Array<material::MaterialArtifact> artifacts;
     Array<material::MaterialFormatArtifact> formatArtifacts;

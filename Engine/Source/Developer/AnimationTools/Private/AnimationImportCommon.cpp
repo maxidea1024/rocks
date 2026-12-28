@@ -2,6 +2,7 @@
 
 #include <Animation/AnimationClip.generated.h>
 #include <Base/Compiler.h>
+#include <Core/Move.h>
 #include <Object/ObjectRegistry.h>
 
 namespace rocks::animation_import {
@@ -108,7 +109,7 @@ Result<void> AppendEvents(AssetImportContext& context, NamePool& names,
         event.linkSlot = slot.Value();
 #endif
         dropped += source.droppedProperties;
-        if (!out.TryPushBack(event)) {
+        if (!out.TryPushBack(Move(event))) {
             return OutOfMemory(context);
         }
     }

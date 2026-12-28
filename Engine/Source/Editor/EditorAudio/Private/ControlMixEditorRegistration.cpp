@@ -7,6 +7,7 @@
 #include "EditorAssetRead.h"
 #include "EditorAudioLog.h"
 #include "EditorControlMixes.h"
+#include "EditorClipboard.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
 #include <AudioAssets/Modulation/ControlMix.generated.h>
@@ -24,7 +25,6 @@
 #include <Localization/Loc.h>
 #include <Object/NativeClass.h>
 #include <Object/ObjectRegistry.h>
-#include <PlatformWindow/Clipboard.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/VectorImageKey.h>
 #include <UiFramework/Application/Commands.h>
@@ -377,10 +377,8 @@ Result<SharedPtr<ui::SpinBox>>
 ControlMixEditorRegistration::MakeProfileBox(const SharedPtr<Window>& window,
                                              const SharedPtr<ui::TextShaper>& shaper) noexcept {
     using Made = Result<SharedPtr<ui::SpinBox>>;
-    auto made = SharedPtr<ui::SpinBox>::TryMake(
-        allocator_, allocator_, shaper,
-        ui::Platform{.readClipboardText = &platform::ReadClipboardText,
-                     .writeClipboardText = &platform::WriteClipboardText});
+    auto made =
+        SharedPtr<ui::SpinBox>::TryMake(allocator_, allocator_, shaper, EditorClipboardPlatform());
     if (!made) {
         return made;
     }

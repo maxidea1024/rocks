@@ -28,6 +28,13 @@ constinit CVar<float> MaxRoughnessVar =
               "of the view (UE r.Lumen.Reflections.MaxRoughnessToTrace).")
         .Range(-1.0f, 1.0f);
 
+constinit CVar<int32> MaxBouncesVar =
+    cvar::Var("render.radia.reflection.max_bounces", static_cast<int32>(Defaults.maxBounces))
+        .Help("How many times a reflection ray may bounce: 1 = no reflections inside "
+              "reflections, 0 = the value of the view. More than 1 needs hardware ray tracing "
+              "that lights its hits (UE r.Lumen.Reflections.MaxBounces).")
+        .Range(0, 64);
+
 constinit CVar<float> FoliageMaxRoughnessVar =
     cvar::Var("render.radia.reflection.foliage_max_roughness", Defaults.foliageMaxRoughness)
         .Help("The same limit for foliage and subsurface materials, where the lower of the "
@@ -176,7 +183,7 @@ constinit CVar<bool> FrontLayerAllowedVar =
 Result<void> RegisterRadiaReflectionCVars(config::ConfigContext& context) noexcept {
     namespace cvars = radia_reflection_cvars_detail;
     return context.Register(
-        cvars::EnabledVar, cvars::DownsampleVar, cvars::MaxRoughnessVar,
+        cvars::EnabledVar, cvars::DownsampleVar, cvars::MaxRoughnessVar, cvars::MaxBouncesVar,
         cvars::FoliageMaxRoughnessVar, cvars::RoughnessFadeVar, cvars::SamplingBiasVar,
         cvars::MaxRayIntensityVar, cvars::ScreenTracesVar, cvars::ScreenIterationsVar,
         cvars::ScreenThicknessVar, cvars::HistoryThicknessVar, cvars::SceneColorAtHitVar,
@@ -194,6 +201,7 @@ RadiaReflectionSettings RadiaReflectionSettingsFromCVars() noexcept {
     settings.enabled = cvars::EnabledVar.Get();
     settings.downsample = static_cast<uint32>(cvars::DownsampleVar.Get());
     settings.maxRoughness = cvars::MaxRoughnessVar.Get();
+    settings.maxBounces = static_cast<uint32>(cvars::MaxBouncesVar.Get());
     settings.foliageMaxRoughness = cvars::FoliageMaxRoughnessVar.Get();
     settings.roughnessFade = cvars::RoughnessFadeVar.Get();
     settings.samplingBias = cvars::SamplingBiasVar.Get();
