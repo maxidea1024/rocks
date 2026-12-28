@@ -135,6 +135,7 @@ inline constexpr uint64 LoadMeshThreeQuads = 41;
 inline constexpr uint64 LoadMeshOneQuad = 42;
 inline constexpr uint64 LoadMeshTwoQuads = 43;
 inline constexpr StringView LoadStaticMeshObjectName = "UserMesh";
+inline constexpr StringView LoadStaticMeshSecondObjectName = "UserMesh2";
 inline constexpr uint64 LoadMeshSourceContextHigh = 0x504c4c4d53524300ull;
 
 // 메시 id 아래 값의 사각형 수다(모르는 값은 0).

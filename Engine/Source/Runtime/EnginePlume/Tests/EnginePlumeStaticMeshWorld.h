@@ -83,6 +83,9 @@ inline constexpr uint64 MeshOneQuad = 43;
 inline constexpr uint64 MeshNoVertices = 44;
 inline constexpr uint64 MeshPolyteOnly = 45;
 inline constexpr uint64 MeshMissing = 46;
+// MeshNoVertices의 소켓 하나다(정점 창이 없어도 소켓 함수 값이 있다 — 9.20.13절 메시 검사).
+inline constexpr StringView NoVerticesSocketName = "Tip";
+inline constexpr double NoVerticesSocketX = 25.0;
 inline constexpr int32 ThreeLodCount = 3;
 
 // LOD lod(사각형 MaxQuads − lod개)의 정점 수다.
@@ -161,6 +164,14 @@ struct StaticMeshWorldRig {
             MeshRenderSection section;
             section.triangleCount = 2;
             section.maxVertex = QuadCorners - 1;
+            auto socketName = names.TryIntern(NoVerticesSocketName);
+            auto socket = mesh.sockets.TryEmplaceBack(mesh.sockets.GetAllocator());
+            if (!socketName || !socket) {
+                return false;
+            }
+
+            socket.Value()->name = socketName.Value();
+            socket.Value()->relativeLocation = Vec3d(NoVerticesSocketX, 0.0, 0.0);
             return lod.Value()->sections.TryPushBack(section).IsOk();
         }
         case MeshPolyteOnly: {

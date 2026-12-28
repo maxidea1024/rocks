@@ -683,8 +683,8 @@ bool SameMatrix(const Mat4& actual, const Transform& expected) noexcept {
     return true;
 }
 
-// SetInstanceIndex: 행 차례 비교([2, 5, 2] → 갱신·최종 2, [2, 2] → 갱신 없음), ISM 아닌
-// 컴포넌트·−1은 컴포넌트 변환(UE 시스템 변환과 다름).
+// SetInstanceIndex: 행 차례 비교([2, 5, 2] → 갱신·최종 2, [2, 2] → 갱신 없음), 같은 실행 뒤
+// 함수가 새 변환을 읽음, ISM 아닌 컴포넌트·−1은 컴포넌트 변환(UE 시스템 변환과 다름).
 TEST(EnginePlumeStaticMeshFunctions_SetInstanceIndex) {
     Scene scene;
     REQUIRE((scene.mesh.ready && scene.state.ready));
@@ -704,6 +704,16 @@ TEST(EnginePlumeStaticMeshFunctions_SetInstanceIndex) {
     REQUIRE(scene.RunRows(names::SetInstanceIndex, Span<const uint32>(changed), 3).ran);
     CHECK(state.instanceIndex == 2);
     CHECK(SameMatrix(state.transform, instances[2]));
+    // 그 뒤 함수(GetLocalToWorld)가 바뀐 변환을 읽는다.
+    const SceneVmResult read = scene.Run(names::GetLocalToWorld, {});
+    REQUIRE(read.ran);
+    const Mat4 readExpected(instances[2].ToMatrix());
+    bool readSame = true;
+    for (uint32 index = 0; index < 16; ++index) {
+        readSame = readSame && FloatBits(read.Float(0, index)) == FloatBits(readExpected.m[index]);
+    }
+
+    CHECK(readSame);
 
     state.transform = Mat4::Identity();
     const uint32 same[] = {I(2), I(2)};

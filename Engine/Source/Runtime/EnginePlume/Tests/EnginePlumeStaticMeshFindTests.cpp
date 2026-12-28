@@ -2,8 +2,11 @@
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Math/Quaternion.h>
 #include <Core/Math/Transform.h>
+#include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/String.h>
 #include <EnginePlume/PlumeStaticMeshSourceMode.h>
+#include <Mesh/StaticMesh/StaticMesh.generated.h>
+#include <Mesh/StaticMesh/StaticMesh.h>
 #include <Plume/PlumeCompiledSystemData.h>
 #include <Plume/PlumeLimits.h>
 #include <Plume/PlumeObjectSpace.h>
@@ -18,7 +21,9 @@
 #include <WorldIntegration/Components/InstancedStaticMeshComponent.h>
 
 #include "../Private/EnginePlumeVariables.h"
+#include "../Private/StaticMeshPortMeshData.h"
 #include "../Private/StaticMeshPortNames.h"
+#include "../Private/StaticMeshPortTransforms.h"
 #include "EnginePlumeStaticMeshWorld.h"
 
 // PU8g3b StaticMesh 포트 World 시험이다(Docs/Design/Plume/09-DataPorts/
@@ -199,8 +204,9 @@ TEST(EnginePlumeStaticMeshFind_UserValue) {
 }
 
 // 붙은 부모(차례 3b): 자기 포함 사슬에서 첫 정적 메시 컴포넌트(메시가 비어도 — 중간 비메시
-// 컴포넌트는 건너뜀), 사슬에 없으면 붙은 뿌리 Actor에서 찾는다. 메시가 빈 컴포넌트를 찾으면 기본
-// 메시(4)를 보지 않는다.
+// 컴포넌트는 건너뜀), 사슬에 없으면 붙은 뿌리 Actor(사슬 맨 위 컴포넌트의 Actor — 효과 컴포넌트의
+// Actor가 아님)에서 찾는다. 모드 Default에서 메시가 빈 컴포넌트를 찾으면 기본 메시(4)를 보지
+// 않는다.
 TEST(EnginePlumeStaticMeshFind_AttachParent) {
     StaticMeshWorldRig rig;
     REQUIRE(rig.ready);
@@ -208,12 +214,15 @@ TEST(EnginePlumeStaticMeshFind_AttachParent) {
     const ObjectHandle top = rig.AddMeshComponent(chainActor, 0);
     const ObjectHandle middle = rig.AddSceneComponent(chainActor, top);
     const ObjectHandle anchor = rig.AddSceneComponent(chainActor, middle);
-    // 사슬에 메시 컴포넌트가 없고 뿌리 Actor가 메시를 가진다.
+    // 사슬에 메시 컴포넌트가 없고 뿌리 Actor가 메시를 가진다. 효과 컴포넌트는 다른 Actor의 것이고
+    // 그 Actor에도 (사슬 밖) 메시 컴포넌트가 있다(효과 Actor에서 찾으면 그것이 나옴).
     const ObjectHandle rootActor = rig.SpawnActor();
     const ObjectHandle rootScene = rig.AddSceneComponent(rootActor);
     const ObjectHandle rootMesh = rig.AddMeshComponent(rootActor, MeshOneQuad);
-    const ObjectHandle lone = rig.AddSceneComponent(rootActor, rootScene);
-    REQUIRE((!anchor.IsNull() && !lone.IsNull() && !rootMesh.IsNull()));
+    const ObjectHandle effectActor = rig.SpawnActor();
+    const ObjectHandle decoy = rig.AddMeshComponent(effectActor, MeshThreeLods);
+    const ObjectHandle lone = rig.AddSceneComponent(effectActor, rootScene);
+    REQUIRE((!anchor.IsNull() && !lone.IsNull() && !rootMesh.IsNull() && !decoy.IsNull()));
     REQUIRE(rig.SettleAndTick());
 
     PlumeSystemInstance* chained = rig.AddEffect(anchor);
@@ -221,6 +230,12 @@ TEST(EnginePlumeStaticMeshFind_AttachParent) {
     REQUIRE((chained != nullptr && rooted != nullptr));
     {
         MeshPortInstance port(rig.allocator, MeshSettings(rig, Mode::AttachParent, MeshOneQuad),
+                              chained);
+        CHECK(Found(port, top, 0));
+    }
+
+    {
+        MeshPortInstance port(rig.allocator, MeshSettings(rig, Mode::Default, MeshOneQuad),
                               chained);
         CHECK(Found(port, top, 0));
     }
@@ -369,6 +384,8 @@ TEST(EnginePlumeStaticMeshFind_Rebuild) {
 }
 
 // ISM: instanceIndex −1·범위 밖은 컴포넌트 변환, 범위 안은 그 인스턴스 World 변환이다.
+// SetInstanceIndex가 바꾼 번호는 captureTransformsPerFrame 켠 다음 tick에도 그 인스턴스 변환이다
+// (UE는 다음 tick에 컴포넌트 변환으로 되돌아감 — PUD349).
 TEST(EnginePlumeStaticMeshFind_Instanced) {
     StaticMeshWorldRig rig;
     REQUIRE(rig.ready);
@@ -381,10 +398,11 @@ TEST(EnginePlumeStaticMeshFind_Instanced) {
     REQUIRE(rig.Place(ism, placed));
     const Transform first(Quatd::Identity(), Vec3d(0.0, 50.0, 0.0), Vec3d(1.0, 1.0, 1.0));
     const Transform second(Quatd::Identity(), Vec3d(0.0, 0.0, 70.0), Vec3d(2.0, 2.0, 2.0));
-    REQUIRE(rig.world->With<InstancedStaticMeshComponent>(
+    auto instanced = rig.world->With<InstancedStaticMeshComponent>(
         ism, [&](InstancedStaticMeshComponent& value) noexcept {
             return value.AddInstance(first).IsOk() && value.AddInstance(second).IsOk();
-        }));
+        });
+    REQUIRE((instanced && instanced.Value()));
     REQUIRE(rig.SettleAndTick());
     PlumeSystemInstance* instance = rig.AddEffect(ObjectHandle{});
     REQUIRE(instance != nullptr);
@@ -407,6 +425,21 @@ TEST(EnginePlumeStaticMeshFind_Instanced) {
         CHECK(matrix.m[13] == static_cast<float>(item.translation.y));
         CHECK(matrix.m[14] == static_cast<float>(item.translation.z));
     }
+
+    StaticMeshPortSettings settings = MeshSettings(rig, Mode::Source);
+    settings.sourceComponent = ism;
+    settings.captureTransformsPerFrame = true;
+    MeshPortInstance port(rig.allocator, Move(settings), instance);
+    REQUIRE(port.live);
+    CHECK(port.State().transform.m[13] == 0.0f);
+    // SetInstanceIndex의 몫(번호 바꾸고 변환 다시 채움)이다.
+    port.State().instanceIndex = 0;
+    StaticMeshPortApplyTransforms(port.State());
+    CHECK(port.State().transform.m[13] == 50.0f);
+    CHECK(!port.Tick());
+    CHECK(port.State().instanceIndex == 0);
+    CHECK(port.State().transform.m[12] == 100.0f);
+    CHECK(port.State().transform.m[13] == 50.0f);
 }
 
 // 변환: 메시 컴포넌트가 없어도 tile offset을 더하고(효과 tile (3, −1, 0) — UE와 다름, PUD349),
@@ -488,8 +521,45 @@ TEST(EnginePlumeStaticMeshFind_Lod) {
     }
 }
 
+// LOD 고르기 세부(StaticMeshPortSelectLod 직접): 하한이 정점 없는 LOD를 건너뛴다(FirstValidLod).
+// 하한 뒤에 정점 있는 LOD가 없으면(lo = −1) 범위 밖 요청은 메시 없음(−1), 범위 안 요청은 그대로다
+// (UE 같음). CVar 2는 allowSamplingFromStreamingLods 참·거짓이 지금(I = N) 같은 값이다.
+TEST(EnginePlumeStaticMeshFind_LodSelect) {
+    StaticMeshVariables variables;
+    SystemAllocator allocator;
+    StaticMesh skipped(allocator);
+    StaticMesh tail(allocator);
+    for (const uint32 vertices : {0u, 8u, 4u}) {
+        auto lod = skipped.renderData.lods.TryEmplaceBack(skipped.renderData.lods.GetAllocator());
+        REQUIRE(lod);
+        lod.Value()->vertexCount = vertices;
+    }
+
+    for (const uint32 vertices : {4u, 0u, 0u}) {
+        auto lod = tail.renderData.lods.TryEmplaceBack(tail.renderData.lods.GetAllocator());
+        REQUIRE(lod);
+        lod.Value()->vertexCount = vertices;
+    }
+
+    tail.minLod.defaultValue = 1;
+    int32 minLod = -1;
+    CHECK(StaticMeshPortSelectLod(skipped, 0, false, minLod) == 1);
+    CHECK(minLod == 0);
+    CHECK(StaticMeshPortSelectLod(skipped, 2, false, minLod) == 2);
+    CHECK(StaticMeshPortSelectLod(tail, -4, false, minLod) == -1);
+    CHECK(minLod == 1);
+    CHECK(StaticMeshPortSelectLod(tail, 2, false, minLod) == 2);
+
+    REQUIRE(variables.Run("plume.static_mesh.use_inline_lods_only 2"));
+    for (const bool streaming : {false, true}) {
+        CHECK(StaticMeshPortSelectLod(skipped, -3, streaming, minLod) == 1);
+        CHECK(StaticMeshPortSelectLod(tail, -1, streaming, minLod) == 2);
+        CHECK(minLod == 1);
+    }
+}
+
 // 메시 검사: 렌더 LOD 없는 Polyte 메시는 Warning·메시 없음. 정점 byte가 없는 LOD는 CPU 함수를
-// 결합한 시스템이면 Info·메시 없음, 아니면 메시 유효(정점 창 없음 — 수 0).
+// 결합한 시스템이면 Info·메시 없음, 아니면 메시 유효(정점 창 없음 — 수 0, 소켓 값은 있음).
 TEST(EnginePlumeStaticMeshFind_MeshChecks) {
     PlumeCompilerTestLogs logs;
     LogInstallScope installed(logs.logs);
@@ -515,6 +585,8 @@ TEST(EnginePlumeStaticMeshFind_MeshChecks) {
     loaded(plain);
     CHECK(plain.MeshValid());
     CHECK(plain.VertexCount() == 0);
+    REQUIRE(plain.State().sockets.Size() == 1);
+    CHECK(plain.State().sockets[0].location.x == static_cast<float>(NoVerticesSocketX));
 
     PlumeCompiledSystemData compiled;
     auto port = compiled.systemUpdate.ports.TryEmplaceBack(rig.allocator);

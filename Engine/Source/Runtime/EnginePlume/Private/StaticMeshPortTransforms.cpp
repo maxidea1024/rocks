@@ -1,7 +1,10 @@
 #include "StaticMeshPortTransforms.h"
 
+#include "EnginePlumeLog.h"
 #include "StaticMeshPortInstanceData.h"
 
+#include <Core/Diagnostics/Log.h>
+#include <Core/Error.h>
 #include <Core/Math/Quaternion.h>
 #include <Core/Math/Vector3.h>
 #include <Plume/PlumeLimits.h>
@@ -28,24 +31,44 @@ Vec3 ToFloat(const Vec3d& value) noexcept {
                 static_cast<float>(value.z));
 }
 
-// ISM이면 인스턴스마다 World 변환을 담는다(아니면 빔). 할당 실패면 빈 목록이다(인스턴스 번호가
-// 범위 밖과 같은 길 — 컴포넌트 변환).
+// ISM이면 인스턴스마다 World 변환을 담는다(아니면 빔). 할당이나 변환 읽기가 실패하면 빈
+// 목록(인스턴스 번호가 범위 밖과 같은 길 — 컴포넌트 변환)이고 인스턴스 데이터마다 Warning 한
+// 번이다.
 void ReadInstances(StaticMeshPortInstanceData& state, World& world) noexcept {
     state.ismTransforms.Clear();
+    Result<void> read = Result<void>::Success();
     (void)world.With<InstancedStaticMeshComponent>(
         state.sourceComponent, [&](InstancedStaticMeshComponent& instances) noexcept {
             const int32 count = instances.GetInstanceCount();
-            if (count <= 0 || !state.ismTransforms.TryReserve(static_cast<usize>(count))) {
+            if (count <= 0) {
+                return;
+            }
+
+            if (auto reserved = state.ismTransforms.TryReserve(static_cast<usize>(count));
+                !reserved) {
+                read = Result<void>::Failure(reserved.Error());
                 return;
             }
 
             for (int32 index = 0; index < count; ++index) {
                 auto transform = instances.GetInstanceTransform(index, true);
-                // 용량을 잡았으므로 실패하지 않는다. 읽지 못한 인스턴스는 컴포넌트 변환이다.
-                (void)state.ismTransforms.TryPushBack(transform ? transform.Value()
-                                                                : state.componentWorldTransform);
+                if (!transform) {
+                    state.ismTransforms.Clear();
+                    read = Result<void>::Failure(transform.Error());
+                    return;
+                }
+
+                // 용량을 잡았으므로 실패하지 않는다.
+                (void)state.ismTransforms.TryPushBack(transform.Value());
             }
         });
+    if (!read && !state.warnedInstanceReadFailed) {
+        state.warnedInstanceReadFailed = true;
+        Log::Warning(LogEnginePlume,
+                     "Plume port StaticMeshPort of system {System} could not read the instance "
+                     "transforms of its source component ({Error})",
+                     state.instance->SystemName(), ErrorCodeName(read.Error()));
+    }
 }
 
 } // namespace

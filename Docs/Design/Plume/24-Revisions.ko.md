@@ -263,3 +263,4 @@
 - [24.151 PU8g2 구현 중 정정](24-Revisions/24.151-Pu8g2ImplementationNotes.ko.md)
 - [24.152 PU8g3 StaticMesh 설계 리뷰 반영](24-Revisions/24.152-Pu8g3DesignReview.ko.md)
 - [24.153 PU8g3a·PU8g3b 구현 중 정정](24-Revisions/24.153-Pu8g3abImplementationNotes.ko.md)
+- [24.154 PU8g3b 구현 리뷰 반영·PU8g3c 기준값](24-Revisions/24.154-Pu8g3bImplementationReview.ko.md)

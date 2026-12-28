@@ -175,6 +175,9 @@ struct SystemCookShape {
     // 고른다. 기본 객체는 시험이 둔다. StaticMeshPort는 EnginePlume 포트라 EnginePlume 포트를 먼저
     // 등록한 장면에서만 고른다.
     bool userStaticMesh = false;
+    // userStaticMesh에 더해 두 번째 StaticMesh User 포트 User.SM2의 GetVertexCount를
+    // Particles.MeshCount2에 쓰는가다(같은 기본 메시를 둔 포트 둘의 로드 의존 중복 제거 시험).
+    bool secondUserStaticMesh = false;
     // ParticleRead 읽기 자리다(위 SystemCookParticleRead — None이 아니면 secondEmitter도 고른다).
     // 다듬기 끄기는 하지 않는다(다듬기 막기를 보는 모양이다).
     SystemCookParticleRead particleRead = SystemCookParticleRead::None;
@@ -228,10 +231,12 @@ inline constexpr float SystemCookDebugDrawColor[] = {1.0f, 0.0f, 0.0f, 1.0f};
 // PU8g3b StaticMesh 모양의 이름이다(9.20.2절 — 멤버 핀 StaticMesh). RandInfo는 Seed3 = −1(비결정 —
 // 행마다 다른 값)이다.
 inline constexpr StringView SystemCookStaticMeshUserName = "User.SM";
+inline constexpr StringView SystemCookStaticMeshSecondUserName = "User.SM2";
 inline constexpr StringView SystemCookStaticMeshTypeName = "StaticMeshPort";
 inline constexpr StringView SystemCookStaticMeshMemberPin = "StaticMesh";
 inline constexpr StringView SystemCookMeshCountName = "Particles.MeshCount";
 inline constexpr StringView SystemCookMeshPositionName = "Particles.MeshPos";
+inline constexpr StringView SystemCookMeshSecondCountName = "Particles.MeshCount2";
 inline constexpr int32 SystemCookStaticMeshSeed3 = -1;
 // PU8f5 ParticleRead 모양의 이름이다(9.16.1절 — 멤버 핀은 UE 첫 입력 이름).
 inline constexpr StringView SystemCookParticleReadTypeName = "ParticleReadPort";
@@ -622,6 +627,10 @@ struct SystemCookScene {
                 StaticMeshReads(emitterDoc.doc, emitterDoc.map, front, frontPin);
             }
 
+            if (shape.secondUserStaticMesh) {
+                SecondStaticMeshRead(emitterDoc.doc, emitterDoc.map, front, frontPin);
+            }
+
             if (shape.particleRead == SystemCookParticleRead::OtherInA) {
                 emitterReadNode = ParticleReadCall(emitterDoc.doc, SystemCookReadEmitterName,
                                                    SystemCookReadNumName, front, frontPin);
@@ -731,6 +740,12 @@ struct SystemCookScene {
                           SystemCookPortType(SystemCookStaticMeshTypeName));
         }
 
+        if (shape.secondUserStaticMesh) {
+            Need(shape.userStaticMesh, "second static mesh user needs the first");
+            AddObjectUser(SystemCookStaticMeshSecondUserName,
+                          SystemCookPortType(SystemCookStaticMeshTypeName));
+        }
+
         if (shape.systemPort || shape.emitterPort || shape.modulePort || shape.userPort ||
             shape.userCurvePort || shape.secondEmitter || shape.rendererInfoPort ||
             shape.userExportPort || shape.userDebugDraw || shape.userStaticMesh) {
@@ -780,6 +795,23 @@ struct SystemCookScene {
             {{SystemCookMeshCountName, "int"}, {SystemCookMeshPositionName, "position"}});
         doc.Connect(count, "Count", set, SystemCookMeshCountName);
         doc.Connect(surface, "Position", set, SystemCookMeshPositionName);
+        doc.Connect(front, frontPin, set, "Source");
+        front = set;
+        frontPin = "Dest";
+    }
+
+    // User.SM2(map에서 읽음)의 GetVertexCount를 Particles.MeshCount2에 쓰는 읽기를 front 사슬 끝에
+    // 잇는다(SystemCookShape::secondUserStaticMesh).
+    void SecondStaticMeshRead(ScriptDoc& doc, Guid map, Guid& front,
+                              StringView& frontPin) noexcept {
+        const Guid get =
+            doc.MapGet({{SystemCookStaticMeshSecondUserName, SystemCookStaticMeshTypeName}});
+        doc.Connect(map, "Output", get, "Source");
+        const Guid count =
+            PortCall(doc, SystemCookPortType(SystemCookStaticMeshTypeName), "GetVertexCount");
+        doc.Connect(get, SystemCookStaticMeshSecondUserName, count, SystemCookStaticMeshMemberPin);
+        const Guid set = doc.MapSet({{SystemCookMeshSecondCountName, "int"}});
+        doc.Connect(count, "Count", set, SystemCookMeshSecondCountName);
         doc.Connect(front, frontPin, set, "Source");
         front = set;
         frontPin = "Dest";

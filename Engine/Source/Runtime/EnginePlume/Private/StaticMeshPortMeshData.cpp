@@ -116,17 +116,27 @@ StaticMeshPortRuntime::OpenMesh(StaticMeshPortInstanceData& state,
     const int32 requested = RequestedLod(state);
     const StaticMeshPortSocketText text{PortLabel(context), state.meshAsset, state.sourceComponent};
     Result<void> filled = Result<void>::Success();
+    // 메시 객체를 열지 못한 오류다(경로의 객체 없음 NotFound·Resolve·바깥 패키지 — 9.20.5절 "열기
+    // 실패"). LOD 범위 밖 등 정해진 결과는 여기에 두지 않는다.
+    Result<void> objectOpened = Result<void>::Success();
     auto opened = manager.With(state.lease, [&](ObjectHandle representative) noexcept {
         (void)representative;
+        if (target.IsNull()) {
+            objectOpened = Result<void>::Failure(ErrorCode::NotFound);
+            return;
+        }
+
         ObjectRegistry& registry = manager.Registry();
         const ObjectAccessContext access = registry.OwnerAccess();
         auto borrowed = registry.Resolve<StaticMesh>(access, target);
         if (!borrowed) {
+            objectOpened = Result<void>::Failure(borrowed.Error());
             return;
         }
 
         auto mesh = borrowed.Value().Get();
         if (!mesh) {
+            objectOpened = Result<void>::Failure(mesh.Error());
             return;
         }
 
@@ -150,16 +160,19 @@ StaticMeshPortRuntime::OpenMesh(StaticMeshPortInstanceData& state,
         // 검사 4: 정점 창.
         auto outermost = registry.GetOutermost(access, target);
         if (!outermost) {
+            objectOpened = Result<void>::Failure(outermost.Error());
             return;
         }
 
         auto package = registry.Resolve<Package>(access, outermost.Value());
         if (!package) {
+            objectOpened = Result<void>::Failure(package.Error());
             return;
         }
 
         auto packageValue = package.Value().Get();
         if (!packageValue) {
+            objectOpened = Result<void>::Failure(packageValue.Error());
             return;
         }
 
@@ -198,12 +211,15 @@ StaticMeshPortRuntime::OpenMesh(StaticMeshPortInstanceData& state,
 
         StaticMeshPortFillBounds(state, value);
     });
-    if (!opened) {
+    if (!opened || !objectOpened) {
         Log::Warning(LogEnginePlume,
                      "Plume port StaticMeshPort of system {System} could not open mesh {Mesh} "
                      "({Error})",
                      context.instance->SystemName(), state.meshAsset,
-                     ErrorCodeName(opened.Error()));
+                     ErrorCodeName(!opened ? opened.Error() : objectOpened.Error()));
+        state.lod.Reset();
+        state.renderLod = nullptr;
+        state.lodIndex = -1;
         return Result<void>::Success();
     }
 

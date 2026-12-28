@@ -93,6 +93,17 @@ int32 CountRows(CookLoadRig& rig, ObjectHandle component, int32 count) noexcept 
     return IntRows(rig, component, SystemCookMeshCountName, count);
 }
 
+// 효과의 지금 입자 수다(효과가 없으면 −1).
+int32 ParticleRows(CookLoadRig& rig, ObjectHandle component) noexcept {
+    int32 rows = -1;
+    rig.On(component, [&](EffectComponent& effect) noexcept {
+        if (const PlumeSystemInstance* instance = effect.Instance()) {
+            rows = instance->Emitter(0).NumParticles();
+        }
+    });
+    return rows;
+}
+
 // MeshCount가 count인 행의 MeshPos를 toWorld 역변환으로 메시 공간에 옮겨 사각형 quads개(z = 0
 // 평면 — static_mesh_package_test::AddQuadLod) 위인지 본다. 본 행 수이고, 위가 아닌 행이 있으면
 // −1이다.
@@ -154,15 +165,21 @@ int32 SurfaceRows(CookLoadRig& rig, ObjectHandle component, int32 count, uint32 
 // 쿠킹 장면에 User.SM 기본 객체(모드 mode, 기본 메시 defaultLow·미리보기 메시 previewLow — 0이면
 // 비움)를 두고 의존 열기에 두 메시 패키지를 넣는다.
 void AddMeshPort(EnginePlumeCookScene& scene, SystemCookOpener& opener,
-                 RootRef<Package> (&packages)[2], Mode mode, uint64 defaultLow,
-                 uint64 previewLow) noexcept {
-    const ObjectHandle port =
-        scene.NewInner<StaticMeshPort>(scene.system, LoadStaticMeshObjectName);
-    StaticMeshPort& value = scene.At<StaticMeshPort>(port);
-    value.sourceMode = mode;
-    Need(value.defaultMesh.TryAssign(SystemCookId(defaultLow), StringView()).IsOk() &&
-             value.previewMesh.TryAssign(SystemCookId(previewLow), StringView()).IsOk(),
-         "port meshes were not set");
+                 RootRef<Package> (&packages)[2], Mode mode, uint64 defaultLow, uint64 previewLow,
+                 bool second = false) noexcept {
+    auto make = [&](StringView name, uint64 preview) noexcept {
+        const ObjectHandle made = scene.NewInner<StaticMeshPort>(scene.system, name);
+        StaticMeshPort& value = scene.At<StaticMeshPort>(made);
+        value.sourceMode = mode;
+        Need(value.defaultMesh.TryAssign(SystemCookId(defaultLow), StringView()).IsOk() &&
+                 value.previewMesh.TryAssign(SystemCookId(preview), StringView()).IsOk(),
+             "port meshes were not set");
+        return made;
+    };
+    const ObjectHandle port = make(LoadStaticMeshObjectName, previewLow);
+    // 두 번째 포트(User.SM2)는 같은 기본 메시를 둔다(미리보기도 같은 메시 — 새 대표 없음).
+    const ObjectHandle other =
+        second ? make(LoadStaticMeshSecondObjectName, defaultLow) : ObjectHandle{};
     const uint64 lows[2] = {defaultLow, previewLow};
     usize made = 0;
     for (usize index = 0; index < 2; ++index) {
@@ -177,10 +194,10 @@ void AddMeshPort(EnginePlumeCookScene& scene, SystemCookOpener& opener,
     }
 
     scene.WithOwner<PlumeSystem>(scene.system, [&](PlumeSystem& system) noexcept {
-        const ObjectHandle targets[1] = {port};
+        const ObjectHandle targets[2] = {port, other};
         return scene.Objects()
             .AssignReferences(scene.Access(), scene.system, system.userParameterObjects,
-                              Span<const ObjectHandle>(targets))
+                              Span<const ObjectHandle>(targets, second ? 2 : 1))
             .IsOk();
     });
 }
@@ -253,20 +270,23 @@ int32 OverrideInstanceIndex(CookLoadRig& rig, ObjectHandle component, StringView
 
 // 쿠킹 의존(9.20.4절·PUD347): 기본 메시는 모드 Default·DefaultMeshOnly에서만 쿠킹 시스템의 Hard
 // 의존이고 다른 세 모드면 빠진다. 미리보기 메시는 늘 빠지고, 기본 메시와 같은 메시여도 의존은
-// 하나다. 에디터 시스템은 되돌아온다(portLoadDependencies 빔).
+// 하나고, 같은 기본 메시를 둔 User 포트 둘도 의존 하나다(중복 제거). 에디터 시스템은 되돌아온다
+// (portLoadDependencies 빔).
 TEST(PlumeStaticMeshCook_LoadDependencies) {
     struct Case {
         Mode mode;
         bool samePreview;
         usize defaultCount;
+        bool secondPort;
     };
     const Case cases[] = {
-        {Mode::Default, false, 1},
-        {Mode::Source, false, 0},
-        {Mode::AttachParent, false, 0},
-        {Mode::DefaultMeshOnly, false, 1},
-        {Mode::MeshParameterBinding, false, 0},
-        {Mode::Default, true, 1},
+        {Mode::Default, false, 1, false},
+        {Mode::Source, false, 0, false},
+        {Mode::AttachParent, false, 0, false},
+        {Mode::DefaultMeshOnly, false, 1, false},
+        {Mode::MeshParameterBinding, false, 0, false},
+        {Mode::Default, true, 1, false},
+        {Mode::Default, false, 1, true},
     };
     const AssetId defaultMesh = SystemCookId(LoadMeshThreeQuads);
     const AssetId previewMesh = SystemCookId(LoadMeshOneQuad);
@@ -276,12 +296,13 @@ TEST(PlumeStaticMeshCook_LoadDependencies) {
         SystemCookShape shape;
         shape.callScript = false;
         shape.userStaticMesh = true;
+        shape.secondUserStaticMesh = item.secondPort;
         shape.spawnCount = LoadArraySpawnCount;
         scene.Build(shape);
         SystemCookOpener opener;
         RootRef<Package> packages[2];
         AddMeshPort(scene, opener, packages, item.mode, LoadMeshThreeQuads,
-                    item.samePreview ? LoadMeshThreeQuads : LoadMeshOneQuad);
+                    item.samePreview ? LoadMeshThreeQuads : LoadMeshOneQuad, item.secondPort);
         SystemCookOut out(scene.env.allocator);
         REQUIRE(scene.Cook(out, &opener));
         CHECK(out.warnings.IsEmpty());
@@ -306,7 +327,9 @@ TEST(PlumeStaticMeshCook_SurfaceDefaultMesh) {
     Run(rig);
     REQUIRE(rig.IsActive(component));
     CHECK(SurfaceRows(rig, component, ThreeQuadVertices, 3, at) > 0);
-    CHECK(CountRows(rig, component, 0) <= LoadArraySpawnCount);
+    // 나머지 행은 이번 프레임에 생겨 아직 갱신하지 않은 행(MeshCount 0)뿐이다.
+    CHECK(CountRows(rig, component, ThreeQuadVertices) + CountRows(rig, component, 0) ==
+          ParticleRows(rig, component));
 }
 
 // 끝에서 끝(붙은 부모): 모드 AttachParent 시스템의 효과 컴포넌트를 StaticMeshActor root(회전 X

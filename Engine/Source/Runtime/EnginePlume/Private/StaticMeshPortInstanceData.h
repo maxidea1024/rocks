@@ -95,6 +95,7 @@ struct StaticMeshPortInstanceData {
     Array<uint16> filteredAndUnfilteredSockets;
     int32 filteredSocketCount = 0;
     bool warnedLoadFailed = false;
+    bool warnedInstanceReadFailed = false;
 };
 
 } // namespace rocks
