@@ -13,12 +13,14 @@
 #include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Optional.h>
 #include <Core/Text/StringView.h>
 #include <EditorBackend/WorldEditing/EditorWorldSourceListener.h>
 #include <EditorFramework/Menus/LevelEditorMenuContext.h>
 #include <EditorFramework/Rendering/SceneViewProvider.h>
 #include <EditorFramework/Rendering/SceneViewRegistration.h>
 #include <EditorFramework/Shell/TryoutViewports.h>
+#include <EditorFramework/Worlds/EditorWorldView.h>
 #include <EditorViewport/EditorViewportToolbar.h>
 #include <EditorViewport/EditorViewportView.h>
 #include <EditorViewport/Modes/EditorModeListener.h>
@@ -54,6 +56,7 @@ namespace rocks::editor {
 class AssetKindRegistry;
 class EditorAssetSession;
 class EditorCommands;
+class EditorNotifications;
 class EditorViewportGizmoGuideView;
 class LevelViewportKeys;
 class LevelViewportLegendView;
@@ -118,8 +121,10 @@ struct LevelViewportPanelArgs {
     // 배치 메뉴다(끌어 놓은 에셋을 Recent에 넣는다 — 36.3절 25. null이면 넣지 않는다). 패널보다
     // 오래 산다.
     PlacementMenus* placement = nullptr;
-    // 보고 고칠 World다(54장 STD371 — null이면 편집 레벨이다). 패널보다 오래 산다.
-    EditorWorldSource* world = nullptr;
+    // 도는 게임의 World다(54장 STD371 — null이면 조종을 놓을 수 없다). 패널보다 오래 산다.
+    EditorWorldSource* tryoutWorld = nullptr;
+    // 셸 알림이다(54.7절 — null이면 값을 가져온 결과를 로그에만 남긴다). 패널보다 오래 산다.
+    EditorNotifications* notifications = nullptr;
 };
 
 // 레벨 viewport 패널이다(Docs/Design/RocksStrata 37.12절 5 — UE SLevelViewport). 세로로 툴바 줄
@@ -136,7 +141,8 @@ struct LevelViewportPanelArgs {
 // 자리에 저장한다.
 //
 // Tryout: 게임 화면의 자리다(53장). 도는 동안 게임용 툴바와 게임 화면만 보이고 편집 화면은 숨는다.
-// 끝나면 카메라·보기 모드가 그대로인 편집 화면으로 돌아온다.
+// 끝나면 카메라·보기 모드가 그대로인 편집 화면으로 돌아온다. 조종을 놓으면(54.5절) 편집 화면이 게임
+// World를 플레이어가 보던 자리에서 보인다. 다시 잡거나 끝나면 편집 카메라가 돌아온다.
 //
 // 사용 예(LevelEditor 패널 내용 함수):
 //   auto panel = SharedPtr<LevelViewportPanel>::TryMake(allocator, allocator, *context.levels,
@@ -144,7 +150,8 @@ struct LevelViewportPanelArgs {
 //   if (auto ready = panel.Value()->Initialize(); !ready) { return ...; }
 //
 // 편집 모드(51장 51.5절): 입력은 LevelViewportInteraction이 나눈다. 패널은 활성 모드의 표시를
-// 격자와 gizmo 사이에 그리고, 지금 viewport이면 모드가 바라는 동안 프레임마다 Tick을 부른다.
+// 격자와 gizmo 사이에 그리고, 지금 viewport이면 모드가 바라는 동안 프레임마다 Tick을 부른다. 조종을
+// 놓은 동안에는 Tick만 부르고 입력과 표시는 건너뛴다(54장 STD396).
 //
 // 수명: 소멸 순서는 관찰자 해제 → view 토큰 → 툴바 → 요소(렌더 타깃)다(37.12절 5). 셸 UI 스레드
 // 전용이다.
@@ -171,6 +178,16 @@ public:
 
     const EditorViewportView& Viewport() const noexcept {
         return *viewport_;
+    }
+
+    // 편집 World를 보는 카메라다(조종을 놓은 동안에는 돌아갈 카메라다 — 레벨 섬네일).
+    const EditorViewportCamera& EditCamera() const noexcept {
+        return editCamera_.HasValue() ? editCamera_.Value() : viewport_->Navigation().Camera();
+    }
+
+    // 조종을 놓아 편집 화면이 게임 World를 보이는지다(시험·self-test).
+    bool IsEjected() const noexcept {
+        return editCamera_.HasValue();
     }
 
     // 이 패널이 보이는 레벨 세션이다.
@@ -252,6 +269,11 @@ public:
         return levelCommands_.Get();
     }
 
+    // 셸 Generic 셋의 명령 목록이다(Delete·Select All·Undo·Redo — 셋이 없으면 null, 시험).
+    const ui::CommandList* GenericCommands() const noexcept {
+        return genericCommands_.Get();
+    }
+
     // 디버그 글자다(37.19절 — 시험).
     const LevelViewportDebugTexts& DebugTexts() const noexcept {
         return debugTexts_;
@@ -314,6 +336,14 @@ private:
     // 놓은 큐브 위에 에셋을 끌어 놓아 닿은 자리에 생기는지 본다(42.10절 8 — CheckPicking과 같은
     // 조건, 기록은 되돌린다).
     bool CheckAssetDrop(const PanelSelfCheckContext& context) noexcept;
+    // 조종을 놓은 화면에서 게임 Actor를 고르고 옮기는지 본다(54.5절 — 게임 World에 둔 큐브는
+    // 지운다).
+    bool CheckTryoutEditing(const PanelSelfCheckContext& context) noexcept;
+    // 놓은 화면의 Keep Simulation Changes 검사다(54.7절). 편집 레벨은 undo로 되돌린다.
+    bool CheckTryoutKeeping(const PanelSelfCheckContext& context) noexcept;
+    // 적용한 picking 결과가 target개가 될 때까지 셸 프레임을 돌린다. 상한 시간 안에 안 되거나 셸이
+    // 그리지 못하면 false다. self-check에서만 쓴다.
+    bool DrawUntilPickApplied(const PanelSelfCheckContext& context, uint64 target) noexcept;
     // pixel을 거듭 눌러 wanted 하나만 골라질 때까지 셸 프레임을 돌린다(메시가 올라와 그려진 뒤에야
     // 골라진다). 상한 시간 안에 안 되거나 셸이 그리지 못하면 false다. self-check에서만 쓴다.
     bool ClickUntilPicked(const PanelSelfCheckContext& context, IntVec2 pixel,
@@ -323,6 +353,7 @@ private:
     void OnWorldChanged(EditorWorldSource& source) noexcept override;
     void OnFrameRequested(EditorWorldSource& source,
                           Span<const ObjectHandle> objects) noexcept override;
+    void OnWorldAdvanced(EditorWorldSource& source, bool structureChanged) noexcept override;
     void OnActiveModeLeaving(EditorModeManager& modes, EditorMode* mode) noexcept override;
     void OnActiveModeChanged(EditorModeManager& modes, StringView previous) noexcept override;
     void OnUpdateRequested(EditorModeManager& modes) noexcept override;
@@ -339,6 +370,12 @@ private:
     void OnEditorPickResult(const render::EditorPickResult& result) noexcept override;
     void OnEditorPickResultLost() noexcept override;
 
+    // world를 보는 지금 viewport가 따로 있으면 거짓이다(그 viewport가 시점을 알린다).
+    bool SharesViewWith(const World& world) const noexcept;
+    // 이 화면에 그릴 활성 모드다(없거나 조종을 놓았으면 null — 54장 STD396).
+    EditorMode* ShownMode() const noexcept;
+    // 조종을 놓으면 모드를 건너뛰고, 편집 화면이 돌아오면 모드로 돌아간다(IsEjected가 정한다).
+    void UpdateSkippedModes() noexcept;
     // 활성 모드의 표시를 낸다. 실패는 모드가 바뀔 때까지 한 번만 Error로 남기고 나머지를 그린다.
     void DrawMode(SceneViewElements& out) noexcept;
     // 지금 viewport이고 활성 모드가 바라면 Tick 타이머를 걸고, 아니면 놓는다.
@@ -351,6 +388,20 @@ private:
     Result<void> ShowTryoutView(const SharedPtr<ui::Element>& view,
                                 const SharedPtr<ui::Element>& toolBarHint) noexcept override;
     void HideTryoutView() noexcept override;
+    bool CanEjectTryoutView() const noexcept override;
+    void EjectTryoutView(const Optional<TryoutViewPoint>& point) noexcept override;
+    TryoutViewPoint EjectedViewPoint() const noexcept override;
+    // 게임 화면과 그 툴바를 뗀다(없으면 툴바만 닫는다).
+    void RemoveTryoutView() noexcept;
+    // 조종을 놓은 화면이면 편집 World, 편집 카메라, 고른 Realtime으로 돌아간다.
+    void RestoreEditView() noexcept;
+    // 화면이 볼 World의 디버그 글자를 놓는다. 게임이 중단점에 멈춰 들어갈 수 없으면 앞 글자를 두고
+    // 다음 배치에서 다시 한다.
+    void ShowDebugTexts() noexcept;
+    // 카메라를 바꾼다(실패는 Warning).
+    void ShowCamera(const EditorViewportCamera& camera) noexcept;
+    // 편집 화면에 키보드 초점을 준다(창 밖이면 무동작, 실패는 Warning).
+    void FocusViewport() noexcept;
     void AdjustTryoutView(render::ViewDesc& view) noexcept override;
     // 편집 화면(viewport·글자·가이드)을 보이거나 숨긴다.
     void SetEditViewShown(bool shown) noexcept;
@@ -405,8 +456,10 @@ private:
     Allocator& allocator_;
     // 편집 레벨이다(배치·메뉴가 고치는 것).
     EditorLevelSession& session_;
-    // 화면이 보고 고치는 World다.
-    EditorWorldSource& worldSource_;
+    // 편집 World와 게임 World 가운데 보일 것을 고른다(args_.tryoutWorld가 없으면 null).
+    UniquePtr<EditorWorldView> worldView_;
+    // 화면이 보고 고치는 World다(worldView_, 없으면 session_).
+    EditorWorldSource* worldSource_;
     SharedPtr<ui::TextShaper> shaper_;
     LevelViewportPanelArgs args_;
     SceneViewRegistry* views_ = nullptr;
@@ -443,6 +496,8 @@ private:
     SharedPtr<LevelViewportTryoutBar> tryoutBar_;
     // 끼운 Tryout 게임 화면이다(없으면 null — 편집 화면이 보인다).
     SharedPtr<ui::Element> tryoutView_;
+    // 조종을 놓은 동안 돌아갈 편집 카메라다.
+    Optional<EditorViewportCamera> editCamera_;
     // 화면이 바뀐 것을 알리는 테두리다(53.5b절). 게임 화면보다 앞에 그린다.
     SharedPtr<LevelViewportTransition> transition_;
     SharedPtr<ui::TextLabel> hint_;

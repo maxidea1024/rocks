@@ -61,6 +61,22 @@ TEST(ToolElements_NoticeBoxLaysOutIconTextAndContent) {
     CHECK(notice.Value()->GetStyle() == wide);
     wide.outline = -1;
     CHECK(notice.Value()->SetStyle(wide).Error() == ErrorCode::InvalidArgument);
+
+    // 작은 아이콘과 앞 여백(UE 새 프로젝트 창 (8,4,4,4)·아이콘 16)은 상자 높이와 너비를 줄이고
+    // 늘린다.
+    NoticeBoxStyle compact = DefaultNoticeBoxStyle();
+    compact.padding = 4;
+    compact.iconSize = 16;
+    REQUIRE(notice.Value()->SetStyle(compact));
+    REQUIRE(bench.Frame());
+    const Vec2 narrow = notice.Value()->ComputeDesiredSize(1.0f);
+    CHECK(narrow.y < DefaultNoticeBoxStyle().padding * 2 + icons::Icon24.y);
+    compact.leadingInset = 4;
+    REQUIRE(notice.Value()->SetStyle(compact));
+    REQUIRE(bench.Frame());
+    CHECK(notice.Value()->ComputeDesiredSize(1.0f).x == narrow.x + 4);
+    compact.iconSize = -1;
+    CHECK(notice.Value()->SetStyle(compact).Error() == ErrorCode::InvalidArgument);
 }
 
 // 명시하지 않은 알림 상자는 활성 앱 스타일 "NoticeBox"를 받고(값이 바뀌면 다시), 명시 SetStyle은

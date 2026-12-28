@@ -204,8 +204,43 @@
     },
     {
       "kind": "field",
+      "name": "rocks::editor::TryoutPlaySettings::numberOfPlayers",
+      "id": "8ce1285717e0494f8835d6c626e1c99d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::TryoutPlaySettings::playerWindowHeight",
+      "id": "f49075dca99944978ef532c8eaa39fc5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::TryoutPlaySettings::playerWindowWidth",
+      "id": "b84559e27a564694ac7083439b26253a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::TryoutPlaySettings::routeGamepadToSecondPlayer",
+      "id": "e5d8b2f6eef645a79a059562ea8824cc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::TryoutPlaySettings::showMouseControlLabel",
       "id": "1f71af3ebf024a00be512959a23e3e9f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::TryoutPlaySettings::soloAudioInFirstPlayer",
+      "id": "8c711918117f420e945314ab876c2d1c",
       "aliases": [],
       "retired": false
     },

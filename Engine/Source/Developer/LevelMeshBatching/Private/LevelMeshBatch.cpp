@@ -131,6 +131,7 @@ Result<void> SaveLevelMeshBatch(Allocator& allocator, EditorPackageSet& packages
     if (prepared.batches.batches.IsEmpty()) {
         Log::Error(LogMeshBatch, "Level {Level} has no static meshes that can be batched",
                    input.sourceLevel.value);
+        out.hasNothingToBatch = true;
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

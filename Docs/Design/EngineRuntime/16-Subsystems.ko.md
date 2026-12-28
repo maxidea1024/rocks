@@ -143,3 +143,34 @@ Engine Subsystem 가운데에는 호스트가 만든 재료를 붙여야 일하�
 - 여러 프레임에 나눠 일하는 subsystem은 `WantsEditorFrame()`으로 남은 일을 알린다(16.5절, ERD250). `IsSettled`에는 들지 않으므로 저장을 막지 않는다.
 
 시험: `WorldSubsystem_EditorFrameTicksEditorSubsystems`(켠 것만 돎, 프레임 delta, 안팎에서 요청한 파괴의 정리, 남은 일 알리기).
+
+### 16.11 World를 끝내기 직전(RocksStrata ST10d1b, 2026-12-27)
+
+호스트가 게임 World의 객체를 쥐는 일이 있다. 편집기는 도는 게임의 Actor를 고치려고 World마다 편집 문서를 연다. 문서의 실행 취소 기록은 그 World의 객체 저장소와 타입을 쥐므로, World가 끝나기 전에 놓지 않으면 World가 끝나지 못한다. `OnWorldDestroyed`(16.7절)는 정리가 끝난 뒤라 늦다.
+
+- `EngineLoopHooks::OnWorldEnding(Engine&, World&)`를 World를 끝낼 때 `EndPlay`보다 먼저 부른다. World와 Actor가 모두 살아 있다. 기본 구현은 아무 일도 하지 않는다.
+- World를 스스로 끝내는 쪽은 `Engine::AnnounceWorldEnding(World&)`을 먼저 부른다. `GameInstance`가 그렇다. 맵을 옮길 때와 끝낼 때 자기가 플레이어를 내보내고 `EndPlay`를 부른 뒤에야 `DestroyWorld`에 온다. 거기서 알리면 Actor가 이미 없다. 게임 쪽 `OnWorldEnding`(44.9절)보다도 앞이다. `DestroyWorld`는 알리지 않은 World만 알린다.
+- `Engine::IsWorldEnding(World&)`은 알렸거나 파괴가 미뤄진 World면 참이다.
+- World마다 한 번이다. 밖에서 쥔 것이 있어 끝내지 못하고 다음 프레임에 다시 시도할 때는 부르지 않는다.
+- 맵을 옮길 때, `DestroyWorld`를 부를 때, 엔진을 끝낼 때 모두 온다. 만들다 실패한 World에는 오지 않는다.
+- 이 안에서 부른 `DestroyWorld`는 다른 정리 hook과 같이 미뤄진다.
+
+| 결정 | 내용 | 이유 |
+| --- | --- | --- |
+| ERD252 | World를 끝내기 직전의 알림을 `EngineLoopHooks`에 둔다 | 게임 Subsystem이 아니라 호스트가 쥔 것을 놓는 자리다. UE의 `FWorldDelegates::OnWorldBeginTearDown`과 같은 때다 |
+
+시험: `Engine_WorldEndingComesOnceBeforeEndPlay`(살아 있는 Actor, 다시 시도할 때 한 번, 미룬 World, 엔진 끝), `PlayerSession_HostHearsTheEndingBeforePlayersLeave`(맵 이동과 엔진 끝에서 Logout보다 먼저).
+
+### 16.12 World를 만든 직후(RocksStrata ST10d6, 2026-12-28)
+
+호스트가 게임 World마다 무엇을 등록해야 할 때가 있다. 편집기는 조종을 놓은 화면의 카메라를 스트리밍 소스로 등록한다. `BeginPlay` 앞에서 셀을 기다리므로(WorldStreaming 4.7.3절) 그보다 먼저여야 하고, 게임이 맵을 옮겨 만드는 World에도 등록해야 한다.
+
+- `EngineLoopHooks::OnWorldCreated(Engine&, World&)`를 `CreateWorld`가 World를 초기화한 뒤, `BeginPlay`를 부르기 전에 부른다. World마다 한 번이다. 기본 구현은 아무 일도 하지 않는다.
+- World Subsystem은 모두 초기화되었고 Actor와 플레이어는 아직 없다. World는 아직 엔진의 목록에 없으므로 `DestroyWorld`를 부르지 않는다.
+- 초기화에 실패한 World에는 오지 않는다. 온 뒤에 `BeginPlay`가 실패하면 `OnWorldEnding` 없이 사라진다. World에 등록만 한 것은 World와 함께 없어지므로 거두지 않아도 된다.
+
+| 결정 | 내용 | 이유 |
+| --- | --- | --- |
+| ERD255 | World를 만든 직후의 알림을 `EngineLoopHooks`에 둔다 | `OnWorldEnding`과 짝이다. UE의 `FWorldDelegates::OnPostWorldInitialization`과 같은 때다. `GameInstanceSubsystem::OnWorldOpening`은 게임이 고른 목록에서 만들어 호스트의 객체를 넘길 길이 없다 |
+
+시험: `Engine_WorldCreatedComesBeforeBeginPlay`(시작하기 전, World마다 한 번, 초기화 실패).

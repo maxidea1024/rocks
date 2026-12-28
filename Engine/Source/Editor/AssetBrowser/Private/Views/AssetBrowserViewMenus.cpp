@@ -128,6 +128,7 @@ AssetBrowserView::MakeRegisteredMenu(StringView name, ui::MenuAnchor& owner) noe
         if (filled && !menuAssets_.IsEmpty()) {
             menuSelection_.assets = menuAssets_.View();
             menuSelection_.browsing = browsing_;
+            menuSelection_.owner = contextMenu_;
             filled = fill.Add(menuSelection_);
         }
     }

@@ -2,6 +2,7 @@
 
 #include <EditorBackend/Commands/CommandTypes.h>
 #include <EditorBackend/Documents/EditDocument.h>
+#include <EditorBackend/Documents/EditDocumentGate.h>
 #include <EditorBackend/Documents/EditDocuments.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <Object/EditObjects.h>
@@ -23,12 +24,64 @@ void Fail(CommandResult& result, ErrorCode error) noexcept;
 // 명령 진입 거부 오류의 이유다(WrongThread·ShuttingDown·Busy).
 CommandIssue EntryIssue(ErrorCode error) noexcept;
 
+// 값 명령 하나가 도는 동안 쥔 문서다. CheckDocument가 채우고 문서의 문(EditDocumentGate)이 있으면
+// 연다. 소멸할 때 닫는다. 명령 함수의 지역 변수로만 쓴다.
+class DocumentEntry final {
+public:
+    DocumentEntry() = default;
+
+    ~DocumentEntry() {
+        if (gate_ != nullptr) {
+            gate_->Leave();
+        }
+    }
+
+    DocumentEntry(const DocumentEntry&) = delete;
+    DocumentEntry& operator=(const DocumentEntry&) = delete;
+
+    // document를 쥐고 문을 연다. 오류: 문의 오류(쥐지 않는다).
+    Result<void> Enter(EditDocument& document) noexcept {
+        if (EditDocumentGate* gate = document.Gate(); gate != nullptr) {
+            if (auto entered = gate->Enter(); !entered) {
+                return entered;
+            }
+
+            gate_ = gate;
+        }
+
+        document_ = &document;
+        return Result<void>::Success();
+    }
+
+    EditDocument* Get() const noexcept {
+        return document_;
+    }
+
+    EditDocument* operator->() const noexcept {
+        return document_;
+    }
+
+    EditDocument& operator*() const noexcept {
+        return *document_;
+    }
+
+private:
+    EditDocument* document_ = nullptr;
+    EditDocumentGate* gate_ = nullptr;
+};
+
 // 18.6절 1–4단계다. 통과하면 document에 문서를 둔다. mutates면 읽기 전용 문서를 거부한다.
 // allowInteractive면 진행 중인 끌기를 Busy로 보지 않는다(끌기 자신의 갱신). allowExclusive면 배타
 // 상호작용을 Busy로 보지 않는다(그래프 bracket 자신의 갱신 — Docs/Design/NodeGraph 8.7절).
 bool CheckDocument(const EditDocuments& documents, const CommandHeader& header, bool mutates,
                    EditDocument*& document, CommandResult& result, bool allowInteractive = false,
                    bool allowExclusive = false) noexcept;
+
+// 값 명령의 1–4단계다. 위와 같고, 끝으로 문서의 문을 연다(열지 못하면 그 이유로 거부한다). 위의
+// 것은 문이 있는 문서를 UnsupportedDocument로 거부한다.
+bool CheckDocument(const EditDocuments& documents, const CommandHeader& header, bool mutates,
+                   DocumentEntry& document, CommandResult& result,
+                   bool allowInteractive = false) noexcept;
 
 // 18.6절 5단계다(대상 없음·handle·생존·문서 소속).
 bool CheckTargets(const EditDocument& document, ObjectRegistry& registry,

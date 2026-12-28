@@ -1307,6 +1307,14 @@ TEST(EditorAssetSession_CreateAsset) {
     CHECK(top->steps[0].kind == editor::AssetOperationKind::Create &&
           top->steps[0].after.View() == "/Game/Created/Thing1");
 
+    // Exact는 쓰는 경로를 거부하고 기록하지 않는다.
+    CHECK(
+        session
+            .CreateAsset("/Game/Created/Thing", type, init, report, editor::AssetNameChoice::Exact)
+            .Error() == ErrorCode::AlreadyExists);
+    CHECK(report.diagnostic.code == AssetDiagnosticCode::DuplicatePath);
+    CHECK(calls == 2 && session.History().PeekUndo() == top);
+
     // init 실패는 그 오류이고 아무것도 남지 않는다.
     const usize openCount = set.Count();
     const auto broken = editor::AssetCreateInitializer::CreateLambda(
@@ -1329,6 +1337,24 @@ TEST(EditorAssetSession_CreateAsset) {
     CHECK(session.CreateAsset("/Engine/Created/Thing", type, init, report).Error() ==
           ErrorCode::InvalidArgument);
     CHECK(calls == 2);
+}
+
+// 숫자로만 된 이름은 복제 이름 규칙이 `_2`를 붙인다. 사용자가 고른 경로(Exact)는 그대로 쓴다.
+TEST(EditorAssetSession_CreateAssetExactNumericName) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SessionScene scene(env, "session-exact-name", "session-exact-name-engine");
+    REQUIRE(scene.Prepare(env, nullptr));
+    REQUIRE(scene.Open(env));
+    EditorAssetSession& session = scene.session;
+    AssetOperationReport report(env.allocator);
+    const TypeId type = GeneratedType<EditableAsset>::Id();
+    const editor::AssetCreateInitializer empty;
+    REQUIRE(session.CreateAsset("/Game/2024", type, empty, report));
+    CHECK(report.path.View() == "/Game/2024_2");
+    REQUIRE(session.CreateAsset("/Game/2024", type, empty, report, editor::AssetNameChoice::Exact));
+    CHECK(report.path.View() == "/Game/2024");
+    CHECK((&session.Types() == &env.types && &session.Names() == &env.names));
 }
 
 // CreateAssetFrom(Docs/Design/Terrain 8.10.4절): 사본은 원본의 값에서 시작하고, init이 고치고,

@@ -122,6 +122,9 @@ public:
     // 단추·키를 모두 놓는다(capture·초점을 잃음). 남은 비행 속도는 Tick에서 줄어든다.
     void ReleaseAll() noexcept;
 
+    // 단추·키를 모두 놓고 비행도 바로 멈춘다. 비행하며 바꾼 화각은 비행 전 값으로 돌아간다.
+    void StopFlight() noexcept;
+
     // 비행 입력 켜짐이다(원근, 단추 하나 이상 — 가운데는 Alt 없이, Ctrl·Alt·Shift 없음).
     bool IsFlightActive(EditorViewportModifiers modifiers) const noexcept;
     // 비행 물리를 seconds만큼 진행한다(1초로 자른다). 카메라가 바뀌면 참이다.

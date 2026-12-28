@@ -105,6 +105,7 @@
 | World를 한 번에 길게 Tick한 시험에서 재생이 덜 간다 | 7.26 |
 | 콘솔 명령이 성공했다는데 아무 일도 일어나지 않는다 | 7.27 |
 | 작은 메시의 편집기 미리보기 아래쪽에 어두운 띠가 보인다 | 7.28 |
+| 번호 순서대로 선언했는데 `declared after a higher TEXCOORD`로 쿠킹이 실패한다 | 7.29 |
 | 편집 World에서 Sparks 클래스를 만들 수 없다(`NotFound`) | 7.30 |
 | 시험 묶음 하나가 관련 없는 셰이더 시험에서 오래 걸린다 | 7.31 |
 | text-check가 고치지 않은 번역 파일을 틀렸다고 한다 | 7.32 |
@@ -701,6 +702,14 @@
 - **원인:** 맞춘 카메라가 바닥에서 몇 cm 위라, 앞쪽 바닥이 가까운 평면(기본 10 cm) 안에 들어왔다.
 - **고침:** `EditorPreviewViewportArgs::nearPlane`을 1로 준다(UE `OverrideNearClipPlane(1.0f)`). 정적 메시와 머티리얼 편집기는 이미 그렇다.
 
+### 7.29 번호 순서대로 선언했는데 `declared after a higher TEXCOORD`로 쿠킹이 실패한다
+
+- **증상:** D3D11_SM5만 `shader binding rules: pixel input TEXCOORD1 is declared after a higher TEXCOORD`로 실패한다. struct에는 0, 1, 2 순서로 적혀 있다.
+- **원인:** FXC는 `float2` 둘을 한 레지스터에 묶고, 리플렉션은 묶인 순서로 준다. `float2`, `float4`, `float2` 순서로 선언하면 번호가 0, 2, 1로 읽힌다.
+- **확인한 방법:** `UiRoundedImageVertex`와 `UiRoundedImagePixel`이 엔진 쿠킹에서 실패했다.
+- **고침:** `float2` 둘을 이어서 선언하고 이어지는 번호를 준다. 그러면 묶여도 번호가 오름차순이다.
+- **스펙:** [ShaderSystem 7.2절 7항](../Design/ShaderSystem/07-BindingConventions.ko.md)
+
 ### 7.30 편집 World에서 Sparks 클래스를 만들 수 없다(`NotFound`)
 
 - **증상:** 편집 World는 열리는데 Sparks 클래스의 객체를 만들면 `NotFound`다. Game World는 `Initialize`부터 `InvalidArgument`로 실패한다.
@@ -737,6 +746,14 @@
 - **확인한 방법:** 바뀐 묶음의 object는 모두 새 시각인데 `EngineTests.exe`만 옛 시각이라, 남은 단계인 링크로 판단했다. 디스크는 처리량이 초당 3 MB뿐인데 사용률은 100%를 넘었다.
 - **고침:** 링크의 제한을 20분으로 늘리고, 시간 초과 오류에 action 종류와 출력 파일, 제한 시간을 넣었다. 그래도 넘기면 같은 디스크를 쓰는 쿠킹이나 다른 빌드가 끝난 뒤 다시 빌드한다. 이미 컴파일한 것은 다시 쓴다. 오류가 `Compile action`이면 링크가 아니라 그 소스나 묶음이 오래 걸린 것이다.
 - **스펙:** [유니티 빌드·PCH 설계](../Design/UnityBuildPch.ko.md) 13.1절.
+
+### 7.37 머티리얼 소스를 고쳤는데 화면은 옛 설정으로 나온다
+
+- **증상:** `.rmaterial`에는 맞는 설정이 있는데 쿠킹한 머티리얼은 다르게 그려진다. 경로 추적의 유리가 꺾이지 않고 그림자에 색이 없던 일이 이것이다. 쿠킹 캐시를 지워도 그대로다.
+- **원인:** 쿠킹은 소스가 아니라 `.rasset`에 임포트된 내용을 읽는다. 소스를 고친 커밋과 임포트한 커밋이 다른 브랜치에서 와서 병합되면, 병합 충돌 없이 둘이 어긋난다.
+- **확인한 방법:** `RocksCommandlet asset-info /Game/Materials/<이름> --import --project=<프로젝트>`가 `SourceChanged`를 적으면 어긋난 것이다.
+- **고침:** `asset-reimport`로 다시 임포트하고 `.rasset`을 소스와 함께 커밋한 뒤 다시 쿠킹한다.
+- **스펙:** [경로 추적](../Design/RayScene/10-PathTracing.ko.md) 10.16절.
 
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 

@@ -800,7 +800,15 @@ Result<void> Actor::SetLabel(StringView label) noexcept {
         return Result<void>::Success();
     }
 
-    return label_.TryAssign(label);
+    if (auto assigned = label_.TryAssign(label); !assigned) {
+        return assigned;
+    }
+
+    if (HasWorld()) {
+        world_->NoticeAnnouncedActor(ActorNoticeKind::LabelChanged, Handle(), ObjectHandle{});
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> Actor::SetRuntimeGrid(Name grid) noexcept {

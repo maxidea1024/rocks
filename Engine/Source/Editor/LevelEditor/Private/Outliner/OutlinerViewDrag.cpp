@@ -27,6 +27,8 @@ constexpr TextLiteral DragFoldersText =
 constexpr TextLiteral DragMixedText = Loc(
     "Outliner.Drag.Mixed", "{Folders, plural, one {# folder} other {# folders}}, {Actors, plural, "
                            "one {# actor} other {# actors}}");
+constexpr TextLiteral DropInGameText =
+    Loc("Outliner.Drop.InGame", "Actors cannot be moved while the game is running");
 constexpr TextLiteral DropSelfText = Loc("Outliner.Drop.Self", "Cannot attach to itself");
 constexpr TextLiteral DropChildText = Loc("Outliner.Drop.Child", "Cannot attach to a child");
 constexpr TextLiteral DropNoRootText =
@@ -142,6 +144,11 @@ ui::DragOverReply OutlinerView::DragOverRow(uint64 key, const ui::DragEvent& eve
     World* world = worldSource_.GetWorld();
     if (world == nullptr || index == OutlinerNoItem) {
         operation->SetVerdict(ui::DragOverReply::Reject);
+        return ui::DragOverReply::Reject;
+    }
+
+    if (!AllowsStructure()) {
+        operation->SetVerdict(ui::DragOverReply::Reject, Text(DropInGameText));
         return ui::DragOverReply::Reject;
     }
 
@@ -293,6 +300,11 @@ ui::DragOverReply OutlinerView::MoveVerdict(OutlinerDragOperation& operation,
     World* world = worldSource_.GetWorld();
     if (world == nullptr) {
         operation.SetVerdict(ui::DragOverReply::Reject);
+        return ui::DragOverReply::Reject;
+    }
+
+    if (!AllowsStructure()) {
+        operation.SetVerdict(ui::DragOverReply::Reject, Text(DropInGameText));
         return ui::DragOverReply::Reject;
     }
 

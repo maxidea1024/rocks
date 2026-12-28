@@ -68,6 +68,10 @@ public:
         // 편집하지 않을 때 보이는 글의 typeface다. 편집 상자는 늘 Regular다.
         Typeface typeface = Typeface::Regular;
         bool readOnly = false;
+        // 이름을 여러 줄로 보인다(UE Content Browser 타일). 레이블이 받은 자리 전체를 쓰고 위에서
+        // 시작한다. 줄바꿈과 넘침은 Label()에 정한다. 편집 상자는 이때도 한 줄이고 자리의 위에
+        // 놓인다. 거짓이면 한 줄이고 세로 가운데다.
+        bool multiLine = false;
         // 코드 포인트 수 상한이다(0이면 없음 — UE MaximumLength).
         usize maximumLength = 0;
         double doubleSelectDelay = InlineEditDoubleSelectDelaySeconds;
@@ -138,6 +142,7 @@ private:
     Typeface typeface_ = Typeface::Regular;
     bool initialized_ = false;
     bool readOnly_ = false;
+    bool multiLine_ = false;
     bool editing_ = false;
     bool delayedLeftClick_ = true;
     usize maximumLength_ = 0;
