@@ -76,6 +76,7 @@
 | 옵션을 적용하는 순간 값이 잠깐 옛 값으로 보인다 | 6.9 |
 | `Fullscreen`으로 저장한 뒤 시작하자마자 화면이 멈추고 앱이 최소화된다 | 6.10 |
 | 간접광을 끄거나 SVOTI로 두면 반사가 디더처럼 깨진다. 간접광을 껐는데 반사가 Radia로 보인다 | 6.11 |
+| World Position Offset이 있는 스플라인 메시가 가만히 있어도 번지거나 잔상이 남는다. 장면 SM의 velocity만 실패한다 | 6.12 |
 | glTF 메시가 90도 돌아가 있거나 요철이 뒤집혔다 | 7.1 |
 | 쿠킹이나 셰이더 시험이 멈춘 듯하다 | 7.2 |
 | 빌드가 오류 없이 종료 코드 1로 끝난다 | 7.3 |
@@ -121,6 +122,7 @@
 | self-test는 통과하는데 메시 에디터 구간에 `InvalidSource` 오류가 나온다 | 8.12 |
 | 컴퓨터가 바쁠 때만 "Morph target self check failed"가 나온다 | 8.13 |
 | self-test에서 패널을 닫고 다시 여는 검사만 실패한다 | 8.14 |
+| 한글이나 기호가 든 글자만 빠지거나, 그 글자에서 출력이 끊긴다 | 8.15 |
 
 ### 2.1 구름이 눈꽃이나 거친 유리 같다
 
@@ -515,6 +517,16 @@
 - **교훈:** 품질을 정하는 값이 둘이면 둘 다 확인한다. 거울 같은 면에서는 High와 Ultra도 광선이 하나라 단계를 올리는 것으로는 점무늬가 없어지지 않는다.
 - **스펙:** [RS10 설계](../Design/Renderer/34-RS10Design.ko.md) 34.2절, [공중 항모 데모](../Design/SkyCarrierDemo.ko.md) "그래픽스 옵션".
 
+### 6.12 World Position Offset이 있는 스플라인 메시가 멈춰 있어도 번진다
+
+- **증상:** Polyte로 그린 스플라인 메시가 움직이지 않는데도 TAA와 motion blur에서 번진다. self-test 장면 SM이 `spline meshes write the same velocity as baked meshes`로 실패한다. 화면, 깊이, 그림자는 맞다.
+- **조건:** 머티리얼이 velocity를 바꾸는 것(World Position Offset 등)이고 메시가 Polyte일 때다. 장치와 상관없다. 정점 셰이더로 그리면 맞다.
+- **원인:** 머티리얼 pass의 이전 위치(`GetVertexInputPreviousLocalPosition`)가 Polyte에서는 이전 pose의 위치를 그대로 돌려주고, 이전 곡선으로 휘지 않았다. 스킨 메시와 스플라인 메시를 합칠 때 생겼다.
+- **확인한 방법:** 틀린 값의 수(약 1615)가 매 프레임 velocity를 쓰는 World Position Offset 조각의 화소 수(약 809)에 성분 둘을 곱한 것과 맞는다. 하드웨어 Vulkan과 WARP에서 값이 같다.
+- **고침:** 이전 pose의 위치도 이전 곡선으로 휜다(`StaticMeshVertexFetch.rsh`).
+- **교훈:** 기능 둘을 합친 뒤에는 두 기능의 장면 시험을 모두 돌린다. 장면 SM은 합친 묶음에서 돌리지 않았다.
+- **스펙:** [스플라인 메시](../Design/Renderer/56-SplineMeshDesign.ko.md) 56.10.4절.
+
 ### 7.1 glTF 메시가 90도 돌아가 있거나 요철이 뒤집혔다
 
 - **원인:** 임포터의 축 변환이 UE와 달랐고, 노멀 맵의 초록 채널을 뒤집지 않았다. 시험이 틀린 값을 기대값으로 고정하고 있어 통과했다.
@@ -791,6 +803,13 @@
   - 뒤의 것은 비교할 배치를 너무 일찍 읽었다. 그 뒤에 Modes 탭이 처음 열리면서 배치가 바뀌었고, 바뀐 배치를 옛 배치와 견주었다.
 - **고침:** 강한 참조를 따로 블록에 넣어 닫기 전에 놓는다(`LevelViewportPanelModeCheck.cpp`). 배치는 패널을 닫기 바로 전에 읽고, 다시 연 뒤의 것과 견준다(`ShellSelfTestScenes.cpp`).
 - **확인한 방법:** 고치기 전에는 self-test가 두 항목에서 실패해 종료 코드 9로 끝났다. 고친 뒤에는 실패 없이 종료 코드 0이다.
+
+### 8.15 한글이나 기호가 든 글자만 빠지거나, 그 글자에서 출력이 끊긴다
+
+- **증상:** `RocksCommandlet text-check --invariants`가 목록을 내다가 "Commandlet execution or output failed."로 끝난다.
+- **원인:** 원문을 byte 하나씩 `StringView(&c, 1)`로 `StringBuilder`에 붙였다. `StringBuilder`와 `String`은 붙이는 조각마다 UTF-8을 검사하므로 여러 byte 글자의 조각을 `InvalidArgument`로 거절한다. `Append`는 그 실패를 기억해 뒤의 출력도 멈추고, `TryAppend`의 결과를 버리면 그 글자만 조용히 빠진다.
+- **확인한 방법:** 목록이 `Invariant("•")`(가운뎃점 모양 기호) 바로 앞에서 끊긴다. 같은 꼴을 코드에서 찾아 함께 고쳤다(화면에서 본 증상은 아니다): `Json5SetMember`는 Settings에 저장하는 값의 한글을 빠뜨린다. 스크립트 디버거는 한글 Map key의 이름을 끊는다. Output Log는 한글이 든 줄을 보이지 않는다. 한글 행 이름이 든 커브 테이블 CSV는 가져오지 못한다. 콘솔 값 덤프는 값의 한글을 빠뜨린다. 에셋 별칭 정리는 Config에 `/Game/한글` 경로가 있으면 실패한다. 이 밖에 Plume 의존 이름, 프로젝트 manifest 경로, 지형 레이어 묶음 색, 기본 표시 이름이 같은 꼴이었다.
+- **고침:** 바꿀 글자 사이의 구간을 통째로 붙인다(예: `TextCheckCommandlet.cpp`의 `AppendEscaped`, `ConsoleInput.cpp`의 `AppendJsonString`). ASCII 소문자로만 바꾸면 `String::TryAssign` 뒤 `ToLowerAscii`를 쓴다. 연쇄로 붙일 때는 실패를 기억하는 `Append`를 쓰고 끝에서 `Status()`를 본다.
 
 ## 3. 항목을 더하는 방법
 
