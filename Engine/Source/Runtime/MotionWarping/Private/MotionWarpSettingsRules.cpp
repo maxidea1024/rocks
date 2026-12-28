@@ -3,6 +3,7 @@
 #include <Animation/Skeleton.h>
 #include <Core/Math/MathUtility.h>
 #include <MotionWarping/MotionWarpEventSettings.generated.h>
+#include <MotionWarping/MotionWarpSettingsProblem.h>
 #include <MotionWarping/MotionWarpingModule.h>
 #include <MotionWarping/RootMotionScaleEventSettings.generated.h>
 
@@ -120,20 +121,8 @@ const char* CheckLength(const ClipEvent& event) noexcept {
 
 const char* CheckWarp(const ClipEvent& event, const Skeleton* skeleton) noexcept {
     const MotionWarpEventSettings& settings = *event.settings.GetAs<MotionWarpEventSettings>();
-    if (settings.target.IsNone()) {
-        return "the warp target name is empty";
-    }
-
-    if (const char* issue = CheckLength(event)) {
-        return issue;
-    }
-
-    if (const char* issue = CheckPoint(settings, skeleton)) {
-        return issue;
-    }
-
-    const char* const translation = CheckTranslation(settings);
-    return translation != nullptr ? translation : CheckRotation(settings);
+    const char* const problem = FindMotionWarpSettingsProblem(settings, skeleton);
+    return problem != nullptr ? problem : CheckLength(event);
 }
 
 const char* CheckScale(const ClipEvent& event, const Skeleton* skeleton) noexcept {
@@ -142,12 +131,29 @@ const char* CheckScale(const ClipEvent& event, const Skeleton* skeleton) noexcep
         return issue;
     }
 
-    return event.settings.GetAs<RootMotionScaleEventSettings>()->scale.IsFinite()
-               ? nullptr
-               : "the root motion scale is not finite";
+    return FindMotionWarpSettingsProblem(*event.settings.GetAs<RootMotionScaleEventSettings>());
 }
 
 } // namespace motion_warp_settings_rules
+
+const char* FindMotionWarpSettingsProblem(const MotionWarpEventSettings& settings,
+                                          const Skeleton* skeleton) noexcept {
+    if (settings.target.IsNone()) {
+        return "the warp target name is empty";
+    }
+
+    if (const char* problem = motion_warp_settings_rules::CheckPoint(settings, skeleton)) {
+        return problem;
+    }
+
+    const char* const translation = motion_warp_settings_rules::CheckTranslation(settings);
+    return translation != nullptr ? translation
+                                  : motion_warp_settings_rules::CheckRotation(settings);
+}
+
+const char* FindMotionWarpSettingsProblem(const RootMotionScaleEventSettings& settings) noexcept {
+    return settings.scale.IsFinite() ? nullptr : "the root motion scale is not finite";
+}
 
 Result<void> RegisterMotionWarpSettingsRules() noexcept {
     if (auto added = RegisterClipEventSettingsRule(TypeIdOf<MotionWarpEventSettings>(),

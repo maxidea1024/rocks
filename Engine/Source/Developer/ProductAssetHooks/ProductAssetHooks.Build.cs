@@ -30,7 +30,8 @@ public sealed class ProductAssetHooks : EngineModuleRules
     // IkRigAnimation: the IK rig node of animation graphs (Docs/Design/IkRig section 5.2).
     // PoseRetargetAnimation: the pose retarget node of animation graphs (Docs/Design/PoseRetarget section 5.3).
     // MotionWarping: the window settings that animation events hold and their cook rules (Docs/Design/MotionWarping section 2.1).
+    // MotionWarpingWorld: the component of prefabs and levels that warps root motion (section 4.3).
     protected override string[] PrivateDependencies =>
         ["AbilitiesCook", "AnimationGraph", "AnimationGraphTools", "AnimationTools", "AudioAssets", "CurveAtlasTools", "LevelAssetsEditor", "Material", "MeshComponentCook", "MeshTools", "PrefabEditor", "SoundGraph", "StaticLightingCook", "Terrain", "TerrainMaterial", "TerrainTools", "PlumeSchema", "TextureTools",
-            "InputActions", "UiScreens", "UiWorld", "SubtitleUi", "Abilities", "AbilityCues", "AbilityFeatures", "GameFeatures", "GameplayInteractions", "IkRigAnimation", "MotionWarping", "PoseRetarget", "PoseRetargetAnimation"];
+            "InputActions", "UiScreens", "UiWorld", "SubtitleUi", "Abilities", "AbilityCues", "AbilityFeatures", "GameFeatures", "GameplayInteractions", "IkRigAnimation", "MotionWarping", "MotionWarpingWorld", "PoseRetarget", "PoseRetargetAnimation"];
 }

@@ -1388,6 +1388,18 @@ public:
     // 새로 시작해도 그대로다. 시간을 진행하는 동안에는 비어 있다.
     Span<const AnimationCompositionRootMotionSource> RootMotionSources() const noexcept;
 
+    // RootMotionSources를 내놓을 때마다 바뀌는 번호다. 앞서 본 목록인지 가릴 때 쓴다. 다른
+    // 메시의 번호와 견주는 데에는 뜻이 없다.
+    uint64 RootMotionSourcesSerial() const noexcept {
+        return rootMotionSourcesSerial_;
+    }
+
+    // 스스로 진행한 움직임을 갖고 있고 이동 쪽이 아직 가져가지 않았는지다. 참이면
+    // RootMotionSources에는 그 움직임의 재생이 아직 보이지 않는다.
+    bool HasPendingRootMotion() const noexcept {
+        return static_cast<bool>(keptRootMotion_);
+    }
+
     // 지금 시간의 애니메이션 pose에서 bones(BoneIndex의 번호)의 component 공간 변환을 out에
     // 계산한다(8.4절). 단일 클립 위에 컴포지션을 덮은 값이고 물리로 섞은 결과는 넣지 않는다. 그
     // 본과 조상만 계산하므로, pose를 계산하지 않는 전용 서버에서 무기 판정 등에 쓴다. 그래프에
@@ -3054,6 +3066,9 @@ private:
     // 위 움직임이 나온 재생이다(8.6절). 아직 내놓지 않은 것도 들어 있고, 내놓은 뒤에만 보인다.
     ROCKS_NATIVE() AnimationCompositionRootMotionSourceList rootMotionSources_;
     ROCKS_NATIVE() bool offersRootMotionSources_ = false;
+    ROCKS_NATIVE() uint64 rootMotionSourcesSerial_ = 0;
+    // 목록을 보이고 번호를 올린다.
+    void ShowRootMotionSources() noexcept;
     // 목록을 감춘다. 갖고 있는 움직임의 항목은 남긴다.
     void HideRootMotionSources() noexcept;
     void ForgetRootMotionSources() noexcept;

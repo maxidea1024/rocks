@@ -10,6 +10,19 @@ class ClipBinding;
 struct AdditiveClipInput;
 struct ClipPlayback;
 
+// 클립 시간 seconds에서 component가 따라가는 root의 변환이다. 스켈레톤 기준 root를 뺀 값이고,
+// ExtractRootMotionFromRange(a, b)는 b의 이 변환을 a의 이 변환 기준으로 본 것이다. 기준 root 뒤에
+// 이 변환을 이으면 root 본의 component 공간 변환이다.
+//
+// 사용 예(어떤 순간의 본이 root에서 얼마나 떨어져 있는지):
+//   const Transform3f root = ExtractRootTransform(binding, playback, seconds, context);
+//   const Transform3f handInRoot = hand.RelativeToDiscardShear(root);
+//
+// 인자와 rootMotion.enable을 보지 않는 것은 ExtractRootMotionFromRange와 같다. 할당하지 않는다.
+ROCKS_ANIMATIONRUNTIME_API Transform3f ExtractRootTransform(
+    const ClipBinding& binding, const ClipPlayback& playback, double seconds,
+    const ClipPoseContext& context, const AdditiveClipInput* additive = nullptr) noexcept;
+
 // 클립 시간 startSeconds → endSeconds 사이의 root 이동(component 공간)이다(Docs/Design/
 // AnimationRuntime 6.1절, UE UAnimSequence::ExtractRootMotionFromRange).
 //

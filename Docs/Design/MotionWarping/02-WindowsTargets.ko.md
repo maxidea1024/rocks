@@ -64,7 +64,7 @@ struct RootMotionScaleEventSettings : ClipEventSettings {
 - 배율 구간의 `scale`은 음수여도 된다. 그 축의 이동이 뒤집힌다(UE와 같다).
 - UE는 이름이 없을 때 편집기에 경고만 남기고, 실행하면 그 구간은 아무 일도 하지 않는다.
 
-다음은 틀린 설정이 아니어서 쿠킹이 막지 않는다. `FindMotionWarpWindowProblem`이 찾고, 컴포넌트가 재생마다 한 번 Warning을 낸다(MW4).
+다음은 틀린 설정이 아니어서 쿠킹이 막지 않는다. `FindMotionWarpWindowProblem`이 찾고, 컴포넌트가 재생의 움직임을 처음 볼 때 한 번 Warning을 낸다.
 
 - 구간을 지나는 첫 트랙의 클립에 root motion이 켜져 있지 않다. 움직임을 옮길 것이 없어 아무 일도 하지 않는다.
 - 움직임이 끝난 뒤에 구간이 끝난다. 목표에 닿지 않는다. 움직임이 끝나는 자리는 `FindMotionWarpMotionEnd`가 구한다. 자동 블렌드 아웃이 시작하는 타임라인 위치이고, 블렌드 아웃을 끄면 컴포지션의 길이다. 블렌드 시간은 실제 시간이라 재생 배율이 크면 앞당겨진다. 그래서 에셋만 보고 정할 수 없다. 섹션의 연결과 시간 늘이기는 보지 않는다.
@@ -76,7 +76,7 @@ struct RootMotionScaleEventSettings : ClipEventSettings {
 ## 2.2 목표
 
 ```cpp
-ROCKS_STRUCT()
+// MotionWarpingWorld/MotionWarpTarget.h
 struct MotionWarpTarget {
     Name name;
     Vec3d location;            // World 공간(cm)
@@ -113,7 +113,7 @@ struct MotionWarpTarget {
 | `World` | World의 축 | `WorldSpace` |
 
 - `TowardOwner`의 방향은 목표를 줄 때 한 번 정하고 그대로 쓴다. 워핑하는 동안 주인이 목표로 다가가면 방향이 뒤집힐 수 있기 때문이다. 이 방향과 마지막으로 읽은 자리는 목표 struct가 아니라 컴포넌트가 따로 갖는다. UE는 y나 z 차이가 양수로 함께 있을 때만 앞 방향을 기억하고, x만 있으면 매번 다시 구한다. 음수 차이는 이 판정에서 빠진다.
-- `TowardOwner`에서 주인이 목표와 수평으로 같은 자리면 y를 정할 수 없다. 목표의 앞 방향을 쓰고 Warning을 낸다.
+- `TowardOwner`에서 주인이 목표와 수평으로 같은 자리면 y를 정할 수 없다. 목표의 축을 쓰고 Warning을 낸다. 0.01cm보다 가까우면 같은 자리로 본다.
 - UE는 `WorldSpace`와 `VectorFromTargetToOwner`의 차이를 컴포넌트의 역변환으로 옮긴 뒤 본의 변환에 곱한다. 본의 방향이 컴포넌트와 다르면 차이가 엉뚱한 쪽을 향한다. Rocks는 World의 차이를 목표의 자리에 바로 더한다.
 - 목표의 scale은 쓰지 않는다.
 
@@ -121,9 +121,11 @@ struct MotionWarpTarget {
 
 움직이는 목표는 이번 프레임에 먼저 옮겨져 있어야 맞는다. 그래서 `follows`인 목표를 줄 때, 목표를 옮기는 것이 이 Actor를 옮기는 것보다 먼저 Tick하도록 간선을 건다. 목표를 바꾸거나 없앨 때 뗀다.
 
-- 목표를 옮기는 것: 목표 컴포넌트에서 부착 부모로 올라가며, 그 컴포넌트를 `updatedComponent`로 갖는 `MovementComponent`를 찾는다. 목표가 본이면 스켈레탈 메시도 넣는다. 캡슐이나 정적 메시는 스스로 Tick하지 않으므로 직접 걸 수 없다. 옮기는 것이 없으면(문, 고정된 소품) 간선도 없다.
+- 목표를 옮기는 것: 목표 컴포넌트에서 부착 부모로 올라가며, 그 컴포넌트를 `updatedComponent`로 갖는 `MovementComponent`를 찾는다. 목표가 본이면 스켈레탈 메시도 넣는다. 캡슐이나 정적 메시는 스스로 Tick하지 않으므로 직접 걸 수 없다. 이동 컴포넌트가 없고 그 컴포넌트가 Actor의 root면, root를 스스로 옮길 수 있는 스켈레탈 메시를 넣는다. 옮기는 것이 없으면(문, 고정된 소품) 간선도 없다.
 - 이 Actor를 옮기는 것: 이동 컴포넌트, 없으면 스스로 옮기는 메시다.
 - 순서는 다음 단계 경계부터 반영된다. 그래서 구간이 시작될 때가 아니라 목표를 줄 때 건다. 같은 프레임에 준 목표는 한 프레임 늦은 자리를 쓸 수 있다.
+- 같은 Actor의 컴포넌트를 목표로 하면 걸지 않는다. 그 순서는 이동과 메시가 정한다. 목표를 옮기는 것이 이 Actor보다 뒤의 Tick 단계에 있어도 걸지 않는다. 걸면 이 Actor의 이동이 그 단계로 밀린다.
+- 간선의 출처는 `TickEdgeSource::Target`이다(EngineRuntime 15.3절). 목표를 바꿀 때 프레임워크가 건 같은 간선을 떼지 않게 나눴다.
 - 두 캐릭터가 서로를 목표로 하면 순환이라 뒤에 건 간선이 걸리지 않는다. 그쪽은 한 프레임 늦은 자리를 쓴다. 마지막 조각에서 어긋나는 것은 상대가 한 프레임에 움직인 만큼이다.
 
 UE는 사용자가 직접 걸어야 한다.

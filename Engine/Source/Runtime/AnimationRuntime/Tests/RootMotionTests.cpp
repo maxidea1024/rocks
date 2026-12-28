@@ -130,6 +130,39 @@ TEST(RootMotion_RangeRootReference) {
     CHECK(SameRotation(moved.rotation, Yaw(90.0f)));
 }
 
+// 기준 root 뒤에 이으면 root 본의 자리이고, 두 시간의 차이가 구간의 움직임이다.
+TEST(RootMotion_RootTransform) {
+    for (const bool normalizesScale : {true, false}) {
+        RootAssets assets;
+        REQUIRE(assets.ready);
+        assets.skeleton.bones.referencePose[0] =
+            Transform(Quatd::FromUnitAxisAngle(Vec3d::Up(), math::Pi<double> / 2.0),
+                      Vec3d(3.0, 4.0, 5.0), Vec3d::One());
+        REQUIRE(assets.Bind());
+        ClipPoseContext context;
+        context.rootMotion.useNormalizedScale = normalizesScale;
+        const auto at = [&](double seconds) noexcept {
+            return ExtractRootTransform(assets.binding, assets.playback, seconds, context);
+        };
+        const Transform3f bone =
+            Transform3f::MultiplyDiscardShear(assets.binding.RootReference(), at(1.0));
+        CHECK(NearVector(bone.translation, Vec3(10.0f, 0.0f, 0.0f)) &&
+              SameRotation(bone.rotation, Yaw(90.0f)) &&
+              NearVector(bone.scale, normalizesScale ? Vec3::One() : Vec3::Splat(2.0f)));
+        CHECK(NearTransform(
+            at(2.0).RelativeToDiscardShear(at(0.5)),
+            ExtractRootMotionFromRange(assets.binding, assets.playback, 0.5, 2.0, context)));
+    }
+
+    // root 트랙이 없으면 움직이지 않은 자리다.
+    RootAssets still;
+    REQUIRE(still.ready);
+    still.playback.trackToBone[0] = 1;
+    REQUIRE(still.Bind());
+    CHECK(NearTransform(ExtractRootTransform(still.binding, still.playback, 1.5, ClipPoseContext()),
+                        Transform3f::Identity()));
+}
+
 // root 트랙이 없으면 이동이 없다.
 TEST(RootMotion_NoRootTrack) {
     RootAssets assets;

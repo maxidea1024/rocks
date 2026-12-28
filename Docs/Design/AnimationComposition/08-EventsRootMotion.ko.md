@@ -226,6 +226,10 @@ struct AnimationCompositionRootMotionSource {
 
 // SkeletalMeshComponent: 마지막으로 내놓은 움직임이 나온 재생이다.
 Span<const AnimationCompositionRootMotionSource> RootMotionSources() const noexcept;
+// 목록을 내놓을 때마다 바뀐다.
+uint64 RootMotionSourcesSerial() const noexcept;
+// 스스로 진행한 움직임을 이동이 아직 가져가지 않았다. 그 항목은 아직 보이지 않는다.
+bool HasPendingRootMotion() const noexcept;
 ```
 
 - "내놓은 움직임"은 `AdvanceRootMotion`이 돌려준 값이다. 메시가 스스로 옮기는 프레임(8.3.3절)에는 옮기는 데 쓰는 값이다. 서버가 옮기는 Actor나 물리로 움직이는 root처럼 옮기지 못해 버린 값도 목록에는 있다. 움직임을 내놓지 않았으면 목록도 비어 있다. 내놓은 값이 항등인 것은 다르다. root motion이 있는 재생의 위치가 움직였으면, 제자리에서 손만 뻗는 부분처럼 이동이 0이어도 항목과 `ranges`가 있다. 구간이 그런 부분에서 끝나면 남은 거리를 거기서 마저 옮겨야 하기 때문이다.
@@ -238,6 +242,7 @@ Span<const AnimationCompositionRootMotionSource> RootMotionSources() const noexc
 - 진행하는 동안 처리기가 컴포넌트의 등록을 해제했으면, 그때까지의 움직임을 돌려주더라도 목록은 비어 있다. 처리기 안의 파괴는 프레임 끝으로 미뤄지므로 보통은 생기지 않는 일이고, 놓은 자료를 가리키지 않게 막아 둔 것이다.
 - 목록과 `ranges`는 컴포넌트가 갖는다(`AnimationCompositionRootMotionSourceList`). 다음에 시간을 진행하거나, leader를 따르거나, 등록을 해제할 때까지 유효하다. 재생을 정지하거나 새로 시작하는 것만으로는 바뀌지 않는다. `data`와 `binding`은 소유 참조라 끝난 재생이 지워진 뒤에도 남는다.
 - 범위나 항목을 담을 메모리를 얻지 못하면 그 재생은 그 진행에서 움직임을 내지 않고 Warning을 남긴다. 시간과 이벤트는 그대로 흐른다. 움직임만 내고 목록에서 빼면 고쳐야 할 움직임이 그대로 나간다.
+- `RootMotionSourcesSerial`은 이미 반영한 목록인지 가리는 번호다. Motion Warping은 움직임을 고칠 때와 자기 Tick에서 목록을 두 번 볼 수 있다. 목록을 비우거나 앞선 진행을 이어받는 Tick에서는 바뀌지 않는다.
 - 움직임이 없는 재생에는 비용이 없다. 버퍼는 계속 쓰므로 재생 수와 범위 수가 늘 때만 할당한다.
 
 ## 8.7 한 순간의 본 변환

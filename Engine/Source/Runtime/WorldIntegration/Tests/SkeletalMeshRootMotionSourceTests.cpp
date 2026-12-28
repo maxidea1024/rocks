@@ -152,6 +152,48 @@ TEST(SkeletalMeshRootMotionSources_Mover) {
     CHECK(IsEntry(seen.entries[0], handle, 1.25f, 1.375f));
 }
 
+// 번호는 목록을 내놓을 때마다 바뀐다. 스스로 진행한 움직임은 가져갈 때까지 기다리는 중이다.
+TEST(SkeletalMeshRootMotionSources_Serial) {
+    struct Counts {
+        uint64 serial = 0;
+        bool isPending = false;
+    };
+
+    const auto read = [](MotionRig& rig) noexcept {
+        Counts counts;
+        CHECK(rig.With([&](SkeletalMeshComponent& c) noexcept {
+            counts.serial = c.RootMotionSourcesSerial();
+            counts.isPending = c.HasPendingRootMotion();
+            return true;
+        }));
+        return counts;
+    };
+    MotionRig own;
+    REQUIRE(own.ready && own.Apply(Attack, own.Moving()) && own.Tick(0.25));
+    const Counts idle = read(own);
+    REQUIRE(!own.Play(Attack).IsNull() && own.Tick(0.25));
+    const Counts first = read(own);
+    CHECK(first.serial != idle.serial && !first.isPending);
+    // 움직임이 없는 Tick은 목록을 비울 뿐이다.
+    REQUIRE(own.Tick(0.0));
+    CHECK(read(own).serial == first.serial);
+    REQUIRE(own.Tick(0.25));
+    CHECK(read(own).serial != first.serial);
+
+    MoverRig mover;
+    REQUIRE(mover.ready && mover.Apply(Attack, mover.Moving()) && !mover.Play(Attack).IsNull());
+    const Counts before = read(mover);
+    CHECK(!before.isPending);
+    REQUIRE(mover.Tick(0.25));
+    CHECK(read(mover).serial == before.serial && read(mover).isPending);
+    REQUIRE(mover.Advance(0.25) > 0.0f);
+    const Counts taken = read(mover);
+    CHECK(taken.serial != before.serial && !taken.isPending);
+    // 앞선 진행을 이어받는 Tick은 새로 진행하지 않는다.
+    REQUIRE(mover.Tick(0.25));
+    CHECK(read(mover).serial == taken.serial && !read(mover).isPending);
+}
+
 // 고정 tick으로 도는 예측처럼 컴포넌트의 Tick 없이 잇달아 진행하면 마지막 진행의 것만 있다. 앞
 // 진행의 이벤트 처리기가 재생을 멈추면 움직임도 목록도 없다.
 TEST(SkeletalMeshRootMotionSources_BackToBack) {

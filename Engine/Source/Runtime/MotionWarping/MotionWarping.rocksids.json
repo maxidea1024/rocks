@@ -157,6 +157,27 @@
     },
     {
       "kind": "type",
+      "name": "rocks::MotionWarpTargetMode",
+      "id": "0a2665e8495e40c9bdfa7b2cec569585",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MotionWarpWindowEnd",
+      "id": "b7e6109cb3ed457fb05cc27bebd388e2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MotionWarpWindowPhase",
+      "id": "e8efc19e2738415c90575165fbf2fbe2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::RootMotionScaleEventSettings",
       "id": "3e1c4f6ba29d49cda13e3523a5d2df05",
       "aliases": [],

@@ -79,6 +79,12 @@ public:
         return loaded_.Get();
     }
 
+    // 로드 사본의 공유 값이다(없으면 null). 사본을 오래 들고 있어야 하는 쪽(천 인스턴스 — Docs/
+    // Design/ClothSimulation 13.3.5절)과 게임의 처리기를 부른 뒤에도 읽는 쪽이 쓴다.
+    const SharedPtr<const SkinnedMeshShared>& LoadedSkinnedMeshShared() const noexcept {
+        return loaded_;
+    }
+
     // 메시 요청이 통지를 기다리는지다(IsReadyToStart가 본다 — 33.4절). World 밖·등록 전·loader
     // 없음이면 거짓이다.
     bool IsMeshLoadPending() const noexcept;
@@ -641,12 +647,6 @@ protected:
     bool WantsSystemState(SystemStateKind kind) const noexcept override;
     Result<void> CreateSystemState(SystemStateKind kind) noexcept override;
     void DestroySystemState(SystemStateKind kind) noexcept override;
-
-    // 로드 사본의 공유 값이다(없으면 null). 사본을 오래 들고 있어야 하는 쪽(천 인스턴스 — Docs/
-    // Design/ClothSimulation 13.3.5절)이 쓴다.
-    const SharedPtr<const SkinnedMeshShared>& LoadedSkinnedMeshShared() const noexcept {
-        return loaded_;
-    }
 
     // morph 가중치를 채우는 쪽(CM7e)이 쓴다. 길이는 MorphWeights와 같다.
     Span<float> MutableMorphWeights() noexcept {

@@ -73,28 +73,32 @@ struct AnimationCompositionRootMotionSource {
 Span<const AnimationCompositionRootMotionSource> RootMotionSources() const noexcept;
 ```
 
+- 같은 목록을 두 번 반영하지 않도록 메시가 번호를 준다. `RootMotionSourcesSerial()`은 목록을 내놓을 때마다 바뀌고, `HasPendingRootMotion()`은 스스로 진행한 움직임을 이동이 아직 가져가지 않았는지다(AnimationComposition 8.6절).
 - 목록과 `ranges`는 이 컴포넌트의 다음 진행까지만 유효하다. 재생을 멈추거나 새로 시작하는 것으로는 바뀌지 않는다. 자료와 연결은 소유 참조라 재생이 지워져도 남는다. `MotionWarpingComponent`는 처리기를 부르기 전에 목록을 자기 버퍼로 옮긴다.
 - 한 번의 진행이 조각 여럿으로 나뉘어도 범위를 모두 담는다. 블렌드 아웃을 시작한 뒤의 범위처럼 움직임을 내지 않은 부분은 뺀다. `ranges`에서 다시 뽑은 움직임이 `motion`과 같아야 한다.
 - 컴포넌트가 스스로 진행해 갖고 있던 움직임(8.3.2절의 `keptRootMotion_`)을 돌려줄 때는 그 진행의 항목이 앞에 온다. 그래서 같은 재생이 두 번 나올 수 있다. 재생이 둘이면 앞 진행의 A와 B, 이번 진행의 A와 B 차례다. 구간의 상태는 항목이 아니라 `handle`로 잇고, 항목은 목록의 차례대로 고친다. 재생마다 합치면 이어 붙이는 차례가 바뀌어 회전이 있을 때 결과가 달라진다.
 - 이번 진행의 이동이 0이어도 root motion이 켜진 재생이면 항목이 있다. 구간이 제자리 동작에서 끝날 때 남은 거리를 그 범위에서 옮긴다.
 - `rootMotionMode`가 `AnimationCompositionsOnly`면 재생들의 움직임을 이어 붙인 것이 전체 움직임이다. 재생마다 고쳐서 다시 이어 붙인다.
-- `Everything`이면 여러 움직임을 가중으로 섞은 값이다. 구간을 지나는 활성 재생이 있으면 그 재생을 고친 움직임이 전체를 대신하고, 없으면 섞은 값을 그대로 쓴다. 그런 재생이 여럿이면 가장 늦게 시작한 것을 쓴다. 레이어가 root를 덮지 않아 몫이 0인 재생도 구간을 지나면 쓴다. 구간을 둔 것은 그 움직임으로 목표에 닿으라는 뜻이고, UE도 슬롯을 보지 않는다. 블렌드 아웃 중인 재생은 보지 않는다. UE도 멈춘 montage는 보지 않는다. 애니메이션 그래프를 지나 나온 움직임도 이 경로다. 블렌드 인 중에 구간을 지나면 섞은 값에서 갑자기 바뀔 수 있으므로, 구간은 블렌드 인이 끝난 뒤에 두는 것이 좋다.
+- `Everything`이면 여러 움직임을 가중으로 섞은 값이다. 구간을 지나는 활성 재생이 있으면 그 재생을 고친 움직임이 전체를 대신하고, 없으면 섞은 값을 그대로 쓴다. 그 구간이 움직임을 바꾸지 않으면(목표가 없음, 목표의 모드가 `KeepAnimation`) 이때도 섞은 값을 그대로 쓴다. 목표를 주지 않은 구간이 블렌딩을 없애면 안 되기 때문이다. 그런 재생이 여럿이면 가장 늦게 시작한 것을 쓴다. 레이어가 root를 덮지 않아 몫이 0인 재생도 구간을 지나면 쓴다. 구간을 둔 것은 그 움직임으로 목표에 닿으라는 뜻이고, UE도 슬롯을 보지 않는다. 블렌드 아웃 중인 재생은 보지 않는다. UE도 멈춘 montage는 보지 않는다. 애니메이션 그래프를 지나 나온 움직임도 이 경로다. 블렌드 인 중에 구간을 지나면 섞은 값에서 갑자기 바뀔 수 있으므로, 구간은 블렌드 인이 끝난 뒤에 두는 것이 좋다.
+- `AnimationCompositionsOnly`에서 재생이 둘 이상이면, 뒤의 재생은 앞의 재생이 옮긴 만큼을 더한 자리에서 계산한다. 이 자리는 충돌을 모른다.
+- 계산이 보는 애니메이션은 `MotionWarpCompositionAnimation`(`MotionWarping` 모듈)이 재생 자료와 연결에서 만든다. `World`를 모르므로 예측 이동도 쓴다. `rootMotion.forceRootLock`인 클립은 자세의 root가 고정되어 있으므로, 본을 root에서 본 자리로 바꿔 움직인 root에 다시 놓는다.
+- 메시를 바꾼 프레임처럼 연결의 본 수가 지금 메시와 다르면 그 재생은 고치지 않는다.
 - 기준점이 본이면(2.3절) 타임라인의 한 순간에서 본 하나의 변환이 필요하다. `ExtractAnimationCompositionBoneTransform`(AnimationComposition 8.7절)이 재생 자료, 연결, 타임라인 위치, 본 번호를 받아 첫 트랙의 클립에서 본과 조상만 계산한다. 작업 버퍼(`AnimationCompositionBoneScratch`)는 컴포넌트가 하나를 계속 쓴다. 겹친 레이어와 단일 클립은 넣지 않는다(UE도 첫 트랙만 본다). 구간의 끝에서 읽으므로 `atSectionEnd`에 참을 준다. 시간이 섹션이나 세그먼트의 경계면 그 바로 앞의 자세가 나온다. root를 고정하지 않은 자세이고, 기준 자세의 root 회전이 들어 있다. 계산에 넘기는 `RootTransform`은 메시가 따라가는 변환이라 기준 자세의 root 회전을 뺀다(`애니메이션의 root × 기준 자세의 root⁻¹`). 둘을 섞으면 root 본이 돌아 있는 스켈레톤에서 기준점이 엉뚱한 쪽에 놓인다.
 
 ## 4.3 컴포넌트
 
 ```cpp
-// MotionWarping/MotionWarpingComponent.h
-ROCKS_CLASS(ScriptType)
+// MotionWarpingWorld/MotionWarpingComponent.h
+ROCKS_CLASS()
 class MotionWarpingComponent : public Component, public IRootMotionModifier;
 ```
 
 | 하는 일 | 함수 | UE |
 |---|---|---|
-| 목표를 주거나 바꾼다 | `SetTarget(MotionWarpTarget)`, `SetTargetTransform(name, location, rotation)`, `SetTargetComponent(name, component, options)` | `AddOrUpdateWarpTarget…` 다섯 |
+| 목표를 주거나 바꾼다 | `SetTarget(MotionWarpTarget)`, `SetTargetTransform(name, location, rotation)`, `SetTargetComponent(name, component, bone)` | `AddOrUpdateWarpTarget…` 다섯 |
 | 목표를 없앤다 | `RemoveTarget(name)`, `RemoveAllTargets()` | `RemoveWarpTarget`, `RemoveAllWarpTargets` |
 | 목표를 찾는다 | `FindTarget(name)`, `Targets()` | `FindWarpTarget`, `GetWarpTargets` |
-| 지나는 구간을 본다 | `ActiveWindows()` | `GetModifiers` |
+| 지나는 구간을 본다 | `CopyActiveWindows(out)`, `IsInWindow(name)` | `GetModifiers` |
 | 지나는 구간을 끈다. 벗어날 때까지 다시 켜지지 않는다 | `DisableActiveWindows()` | `DisableAllRootMotionModifiers` |
 | 코드로 구간을 더한다 | `AddWindow(handle, start, end, settings)` | `AddModifier`, `AddRootMotionModifierSkewWarp`, `AddRootMotionModifierScale` |
 
@@ -105,15 +109,20 @@ auto vault = mesh.PlayAnimationComposition(vaultAsset);
 ```
 
 - 이름이 비었거나 자리가 유한하지 않으면 `InvalidArgument`다. 없는 이름을 없애면 `NotFound`다.
-- `SetTargetComponent`에 등록되지 않은 컴포넌트를 주면 `InvalidArgument`다.
-- `AddWindow`로 더한 구간은 그 재생이 끝나면 없어진다. 재생이 없으면 `StaleHandle`이다.
+- `SetTargetComponent`는 따라가는 목표를 준다. 고정된 자리나 떨어진 자리는 `SetTarget`으로 준다. 등록되지 않은 컴포넌트를 주면 `InvalidArgument`다.
+- 목표가 있는 채로 레벨을 다시 만들면(액터 재생성) 새 컴포넌트를 가리키게 바꾼다. 목표는 저장하지 않는다.
+- `CopyActiveWindows`는 목록을 넘겨받은 배열 뒤에 덧붙인다. 처리기가 구간을 바꿔도 읽던 목록이 바뀌지 않는다. 끈 구간도 `Disabled`로 들어간다.
+- 컴포넌트를 끄면(`SetEnabled(false)`) 지나던 구간은 재생이 끊긴 것으로 끝나고, 코드로 더한 구간은 없어진다. 다시 켜면 남은 구간에서 맞춘다.
+- `AddWindow`로 더한 구간은 그 재생이 끝나면 없어진다. 재생이 없으면 `StaleHandle`이다. 시간이 `0 <= start < end`가 아니거나 설정이 규칙(2.1절)을 어기거나 컴포넌트가 꺼져 있으면 `InvalidArgument`다. 로드를 기다리는 재생에도 더할 수 있고, 언제 더해도 에셋의 구간 뒤에 적용한다.
 - 컴포넌트 하나가 Actor의 모든 재생을 본다. 둘을 붙이면 목록의 앞 하나만 일하고, 뒤의 것은 등록할 때 Warning을 낸다.
 
-알림은 셋이다. C++는 `Event`, Sparks는 같은 뜻의 이벤트로 받는다.
+**Sparks.** `MotionWarpTarget`(이름이 문자열이다), `SetTarget`, `RemoveTarget`, `HasTarget`, `RemoveAllTargets`, `IsInWindow`, `DisableActiveWindows`와 이벤트 `WindowBegan(window, target)`, `WindowEnded(window, target, reason)`를 쓴다. 목표의 컴포넌트는 `TargetComponent`다(`Component`는 예약된 이름이다). 구간의 목록과 `AddWindow`는 없다. 구간의 설정이 스크립트 형식이 아니고, 스크립트가 알아야 하는 것은 어느 목표의 구간인지다. `beforeUpdate`도 없다. Sparks의 처리기는 다음 스크립트 단계에 돌아서 이번 진행의 목표를 정할 수 없다. 찾기만 하는 함수는 이름을 이름 pool에 넣지 않는다.
+
+알림은 셋이다. C++는 `Event`로 받는다.
 
 | 알림 | 언제 | UE |
 |---|---|---|
-| `beforeUpdate` | 이번 진행이 지나는 구간을 찾은 뒤, 목표를 읽고 계산하기 전. 지나는 구간의 목록과 이번에 시작하는지를 준다. 지나는 구간이 없으면 내지 않는다 | `OnPreUpdate`(구간이 없어도 낸다) |
+| `beforeUpdate` | 이번 진행이 지나는 구간을 찾은 뒤, 목표를 읽고 계산하기 전. 지나는 구간은 `CopyActiveWindows`로 보고, 이번에 들어서는 구간은 `isStarting`이 참이다. 지나는 구간이 없으면 내지 않는다 | `OnPreUpdate`(구간이 없어도 낸다) |
 | `windowBegan` | 구간이 시작됨 | `OnWarpBegin` |
 | `windowEnded` | 구간이 끝남. 까닭(끝에 닿음, 벗어남, 재생이 끊김, 게임이 끔)을 함께 준다 | `OnWarpEnd` |
 
@@ -124,11 +133,13 @@ auto vault = mesh.PlayAnimationComposition(vaultAsset);
 3. 컴포넌트와 Actor가 남아 있는지 다시 보고, 목표를 읽어 계산한다.
 4. `windowBegan`과 `windowEnded`를 차례대로 부른다.
 
+`beforeUpdate`에서 끈 구간이 이번에 들어서는 것이면 시작과 끝을 알리지 않는다. 알림의 처리기가 구간을 더 끝내면 그 알림은 앞의 알림이 모두 나간 뒤에 나온다.
+
 처리기 안에서 이 컴포넌트의 움직임을 또 고치려 하면 고치지 않고 Warning을 낸다. UE의 `OnWarpUpdate`는 두지 않는다. 매 프레임 할 일은 `beforeUpdate`에서 한다.
 
 UE의 `OnWarpBegin`은 목표를 찾기 전에 불려서 그 안에서 준 목표를 같은 프레임에 쓴다. 여기서 `windowBegan`은 계산이 끝난 뒤라 한 진행 늦다. 시작할 때 목표를 정하는 게임은 `beforeUpdate`의 "이번에 시작함"을 본다.
 
-**끊긴 재생.** 상태가 있는 구간이 하나라도 있으면 컴포넌트가 Tick한다. 메시와 이동 컴포넌트 뒤에 Tick하도록 간선을 건다. Tick에서는 구간의 재생이 아직 활성인지와 위치가 구간 안인지를 본다. 맞아서 재생이 끊긴 프레임에 바로 `windowEnded`(재생이 끊김)가 나온다. 움직임을 버리는 동안 구간을 벗어난 것은 그 진행의 범위로 같은 규칙(3.1절)에 따라 끝난다. 상태가 모두 없어지면 Tick을 끈다.
+**끊긴 재생.** 움직임을 준 재생이 남아 있는 동안 컴포넌트가 Tick한다. 메시와 이동 컴포넌트 뒤에 Tick하도록 간선을 건다. Tick에서는 구간의 재생이 아직 활성인지와 위치가 구간 안인지를 본다. 맞아서 재생이 끊긴 프레임에 바로 `windowEnded`(재생이 끊김)가 나온다. 움직임을 버리는 동안 구간을 벗어난 것은 그 진행의 범위로 같은 규칙(3.1절)에 따라 끝난다. 그런 재생이 모두 없어지면 Tick을 끈다.
 
 ## 4.4 네트워크
 
@@ -166,6 +177,6 @@ UE의 `OnWarpBegin`은 목표를 찾기 전에 불려서 그 안에서 준 목�
 - 상태: 끊김, 벗어남, 다시 들어옴, 구간 안에서 뒤로 옮김, 게임이 끈 구간에 목표를 줌. 진행 도중의 상태를 복사해 되감고 다시 계산하면 비트까지 같다.
 - UE 비교: `WarpTranslation`과 `WarpRotation`(네 방법)을 옮긴 시험용 함수와 견준다. 의도적으로 다르게 한 입력(3장)은 따로 적은 기대값을 쓴다.
 - 접점(MW3): 수정자가 없을 때 결과가 앞서와 비트까지 같다. 목록의 앞 하나만 부른다. 넘기는 값(배율을 곱하지 않은 움직임, 높이의 방향, 이동 모드마다 `appliesHeight`). 부르지 않는 경우들. 수정자가 캐릭터나 메시를 없애거나, 재생을 멈추거나 다시 시작하거나, root를 바꾸거나 옮길 수 없게 하거나, 이동을 멈추게 하는 경우. 꺼졌거나 등록되지 않은 수정자는 건너뛴다. 먼저 Tick한 프레임과 갖고 있던 움직임은 옮기는 쪽이 한 번 부른다.
-- 컴포넌트(MW4): 이동 모드 넷에서 캐릭터가 담 위(`Flying`), 문 앞, 움직이는 상대 앞에 닿는다. 벽에 막혔을 때 남은 거리를 나눠 움직인다. 움직이는 목표의 Tick 간선, 서로를 목표로 한 두 캐릭터, 목표가 사라짐, 재생이 끊긴 프레임의 `windowEnded`, 블렌드 아웃과 버리는 동안의 끝, `beforeUpdate`에서 재생을 멈추거나 옮기거나 컴포넌트를 없앰, 회전만 맞추는 구간과 이동 배율, 목표의 모드 셋, 알림의 차례, Sparks 예제.
+- 컴포넌트(MW4): 이동 모드 넷에서 캐릭터가 담 위(`Flying`), 문 앞, 움직이는 상대 앞에 닿는다. 벽에 막혔을 때 남은 거리를 나눠 움직인다. 움직이는 목표의 Tick 간선, 서로를 목표로 한 두 캐릭터, 목표가 사라짐, 재생이 끊긴 프레임의 `windowEnded`, 블렌드 아웃과 버리는 동안의 끝, `beforeUpdate`에서 재생을 멈추거나 옮기거나 컴포넌트를 없앰, 회전만 맞추는 구간과 이동 배율, 목표의 모드 셋, 알림의 차례, Sparks 예제. 목표가 없으면 컴포넌트가 없을 때와 비트까지 같다. 재생 자료에서 읽은 root와 본이 뽑은 움직임과 맞는다(고정한 root, 반복의 경계).
 - 설정(MW2): 규칙마다 어긴 값과 지킨 값, 쓰지 않는 값은 보지 않는 것, 가상 본. 클립과 컴포지션의 쿠킹이 거부한다. 모르는 설정 형식의 로드가 실패한다. 쿠킹한 설정을 재생 자료에서 그대로 읽는다.
 - 구간 모으기(MW2): 섹션의 경계, 첫 트랙만, 세그먼트의 배율과 반복과 역재생, 쓰는 범위 밖, 같은 순간의 차례, 할당 실패. 클립 시간의 자리가 이벤트를 뽑은 결과와 비트까지 같다.

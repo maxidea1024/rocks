@@ -95,6 +95,11 @@ SkeletalMeshComponent::RootMotionSources() const noexcept {
                                     : Span<const AnimationCompositionRootMotionSource>();
 }
 
+void SkeletalMeshComponent::ShowRootMotionSources() noexcept {
+    offersRootMotionSources_ = true;
+    ++rootMotionSourcesSerial_;
+}
+
 void SkeletalMeshComponent::HideRootMotionSources() noexcept {
     offersRootMotionSources_ = false;
     if (!keptRootMotion_) {
@@ -114,7 +119,7 @@ SkeletalMeshComponent::OfferRootMotion(const Optional<Transform3f>& motion) noex
         return {};
     }
 
-    offersRootMotionSources_ = true;
+    ShowRootMotionSources();
     return motion;
 }
 
@@ -489,7 +494,7 @@ void SkeletalMeshComponent::ApplyOwnRootMotion(double deltaSeconds) noexcept {
         return;
     }
 
-    offersRootMotionSources_ = true;
+    ShowRootMotionSources();
     bool canMove = false;
     WithOwnerRoot([&](SceneComponent& root) noexcept { canMove = CanMoveOwnerRoot(root); });
     if (!canMove) {
