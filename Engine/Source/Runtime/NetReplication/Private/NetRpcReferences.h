@@ -49,6 +49,7 @@ public:
     Result<NetObjectReference> FindObject(ObjectHandle object, bool allowPlaced) noexcept override;
     void WriteObject(NetBitWriter& writer, const NetObjectReference& reference) noexcept override;
     NetPlacedName PlacedNameOf(const NetObjectReference& reference) noexcept override;
+    NetObjectReference CurrentOf(const NetObjectReference& reference) noexcept override;
     Result<void> CheckName(Name name) noexcept override;
     void WriteName(NetBitWriter& writer, Name name) noexcept override;
     void WriteAsset(NetBitWriter& writer, AssetId asset) noexcept override;
@@ -81,6 +82,10 @@ protected:
     }
 
 private:
+    ObjectHandle UnregisteredOf(const NetObjectReference& reference) const noexcept {
+        return literals_->unregistered[reference.part & ~UnregisteredPart];
+    }
+
     // part에서 이 bit가 서면 NetRpcLiterals::unregistered의 자리다.
     static constexpr uint32 UnregisteredPart = 0x8000'0000;
 

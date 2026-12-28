@@ -5,6 +5,7 @@
 #include <Core/Result.h>
 #include <NetReplication/NetObjectId.h>
 #include <NetReplication/NetRpc.h>
+#include <NetReplication/NetRpcLog.h>
 #include <NetTransport/NetConnection.h>
 #include <Object/ObjectAccessContext.h>
 #include <Object/ObjectHandle.h>
@@ -20,6 +21,7 @@ class NetPlacedDirectory;
 class NetRpcReceivedReferences;
 class NetServerReplication;
 class NetStatBlock;
+struct NetObjectTextOptions;
 struct NetRpcHeader;
 struct NetRpcItem;
 struct NetRpcPeer;
@@ -138,6 +140,16 @@ public:
         return heldCount_;
     }
 
+    // object에 온 흐름을 연결마다 한 줄로 쓴다(net.object): 회차, 기다리는 순번, 남은 것과 돌지
+    // 못한 까닭. 온 적이 없으면 쓰지 않는다. 오류: out의 것.
+    ROCKS_NETREPLICATION_API Result<void> DescribeStream(NetObjectId object,
+                                                         const NetObjectTextOptions& options,
+                                                         StringBuilderBase& out) const noexcept;
+    // 이 RPC(함수의 안정 ID)가 남은 흐름을 한 줄씩 쓴다. 오류: out의 것.
+    ROCKS_NETREPLICATION_API Result<void> DescribeWaiting(const Guid& rpc,
+                                                          const NetObjectTextOptions& options,
+                                                          StringBuilderBase& out) const noexcept;
+
 private:
     struct Call;
     struct Held;
@@ -172,6 +184,8 @@ private:
     bool TryAccept(Connection& from, Stream& stream, uint32 ahead, UniquePtr<Call>& call) noexcept;
     // 자리는 잡아 두었다. stream은 신뢰 RPC의 흐름이다. 비신뢰면 null이다.
     void Enqueue(Connection& from, Stream* stream, UniquePtr<Call> call) noexcept;
+    // 없는 객체나 RPC면 null이다.
+    const NetRpcSchema* SchemaOf(const NetRpcItem& item) const noexcept;
     // 로그에 쓸 이름이다. 모르면 비어 있다.
     StringView NameOf(const NetRpcItem& item) const noexcept;
     void WarnFull(Connection& from, StringView rpc) noexcept;
@@ -181,11 +195,20 @@ private:
     // later면 지금은 할 수 없었고 본문을 부르지 않았다.
     NetRpcDrop Invoke(Connection& from, const Call& call, const NetRpcSender& sender,
                       bool& later) noexcept;
+    // 이번 Run에서 돌지 못한 것이 맨 앞에서 오래 막혔으면 알린다.
+    void NoteStall(Connection& from, Call& call, uint64 nowNs) noexcept;
     // 없어진 객체와 지난 회차의 흐름을 연결 하나에서 지운다.
     void SweepStreams() noexcept;
     void EraseRemoved() noexcept;
     void EraseConnection(uint32 connection) noexcept;
-    void CountDrop(NetRpcDrop why) noexcept;
+    // rpc가 null이면 어떤 RPC인지 모르는 것이다. World의 합에만 든다.
+    // 통계와 RPC마다의 수와 로그에 함께 적는다. 어떤 RPC인지 모르면 rpc가 null이다.
+    void CountDrop(NetRpcDrop why, uint32 connection, const NetRpcItem& item,
+                   const NetRpcSchema* rpc) noexcept;
+    void CountDrop(NetRpcDrop why, const Call& call) noexcept;
+    void CountDrop(NetRpcDrop why, const NetRpcSchema* rpc, const NetRpcLogLine& line) noexcept;
+    NetRpcLogLine LineOf(const Call& call) const noexcept;
+    void CountReceived(const NetRpcSchema* rpc) noexcept;
     void PublishGauges() noexcept;
     void RequireIdle() const noexcept;
 

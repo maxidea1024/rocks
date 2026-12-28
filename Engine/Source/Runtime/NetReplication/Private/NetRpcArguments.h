@@ -42,6 +42,11 @@ public:
 
     void Write(NetBitWriter& writer, const NetValueContext& context) const noexcept;
 
+    // "(speed: 2.5, by: #12.3)"을 붙인다. 괄호 안은 maxBytes쯤에서 자른다. references는 이것을
+    // 담거나 읽은 것이다.
+    void Describe(NetReferenceCodec& references, usize maxBytes,
+                  StringBuilderBase& out) const noexcept;
+
     // 준비한 call의 칸에 푼다. 오류: NetSchema::Dequantize의 것. 다시 불러도 된다.
     Result<void> Store(FunctionCall& call, const NetValueContext& context) const noexcept;
 

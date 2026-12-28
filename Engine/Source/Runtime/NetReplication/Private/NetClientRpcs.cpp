@@ -3,6 +3,7 @@
 #include "NetRpcNameCounts.h"
 #include "NetRpcRates.h"
 #include "NetRpcReferences.h"
+#include "NetRpcWait.h"
 #include "NetRpcWire.h"
 
 #include <Core/Memory/SharedPtr.h>
@@ -43,7 +44,11 @@ struct NetClientRpcs::Call {
         return length > NetRpcMaxArgumentBits;
     }
 
-    SharedPtr<const NetTypeSchema> type;
+    const NetRpcSchema& Schema() const noexcept {
+        return type->Rpcs()[number];
+    }
+
+    SharedPtr<const NetTypeSchema> type; // 빈 순번이면 null이다
     // 인자의 bit다. 빈 순번이면 비어 있다.
     Array<uint8> bits;
     uint32 length = 0;
@@ -71,9 +76,10 @@ struct NetClientRpcs::Stream {
     uint16 next = 0;
     // 확정되지 않은 것이다. 순번 순서다.
     Array<Call> reliable;
-    Array<Call> unreliable; // 부른 순서다
-    usize bytes = 0;        // reliable의 인자의 byte 수. 큰 것은 빼고 센다
-    bool warned = false;    // 상한의 절반을 넘은 것을 알렸다
+    Array<Call> unreliable;  // 부른 순서다
+    usize bytes = 0;         // reliable의 인자의 byte 수. 큰 것은 빼고 센다
+    bool warned = false;     // 상한의 절반을 넘은 것을 알렸다
+    NetRpcHeadWatch watch{}; // 신뢰 RPC의 맨 앞이 막혔는지 본다
 };
 
 struct NetClientRpcs::Target {
@@ -93,6 +99,43 @@ NetClientRpcs::NetClientRpcs(const NetClientReplication& replication, ObjectRegi
 }
 
 NetClientRpcs::~NetClientRpcs() = default;
+
+void NetClientRpcs::CountDrop(NetRpcDrop why, const Stream& stream, const Call& call,
+                              NetStatBlock* stats) const noexcept {
+    CountRpcDrop(stats, NetRpcStage::Send, why);
+    const NetRpcSchema& rpc = call.Schema();
+    replication_->RpcMeter().AddDrop(rpc.function->id, NetRpcStage::Send, why);
+    replication_->RpcLog().WriteDrop("not sent", why,
+                                     {.rpc = rpc.FullName(),
+                                      .object = {.object = stream.object, .part = call.part},
+                                      .hasSequence = rpc.Net().reliable,
+                                      .sequence = call.sequence});
+}
+
+void NetClientRpcs::Count(const NetStat& stat, NetRpcTally what, const NetRpcSchema& rpc,
+                          NetStatBlock* stats) const noexcept {
+    if (stats != nullptr) {
+        stats->Add(stat);
+    }
+
+    replication_->RpcMeter().Add(rpc.function->id, what);
+}
+
+void NetClientRpcs::CountSent(const Call& call, NetStatBlock* stats) const noexcept {
+    if (!call.live) {
+        if (call.sent && stats != nullptr) {
+            stats->Add(StatRpcResent); // 빈 순번도 다시 실은 것이다
+        }
+
+        return;
+    }
+
+    const NetRpcSchema& rpc = call.Schema();
+    replication_->RpcMeter().Add(rpc.function->id, NetRpcTally::SentBytes, call.bits.Size());
+    if (call.sent) {
+        Count(StatRpcResent, NetRpcTally::Resent, rpc, stats);
+    }
+}
 
 void NetClientRpcs::SetSettings(const NetRpcSettings& settings) noexcept {
     settings_ = settings;
@@ -224,7 +267,10 @@ NetRpcSubmit NetClientRpcs::Submit(ObjectHandle object, uint32 rpc,
     }
 
     const uint32 cost = NetRpcCost(call.length);
-    if (!rates_->TryTake(rate.Value(), cost, nowNs)) {
+    const bool taken = rates_->TryTake(rate.Value(), cost, nowNs);
+    replication_->RpcMeter().NoteRate(schema.function->id,
+                                      taken ? rates_->UsedOf(rate.Value()) : 1.0);
+    if (!taken) {
         return {.drop = NetRpcDrop::Rate};
     }
 
@@ -237,10 +283,15 @@ NetRpcSubmit NetClientRpcs::Submit(ObjectHandle object, uint32 rpc,
         return {.drop = drop};
     }
 
-    if (stats != nullptr) {
-        stats->Add(StatRpcEnqueued);
-    }
-
+    Count(StatRpcEnqueued, NetRpcTally::Enqueued, schema, stats);
+    const bool reliable = schema.Net().reliable;
+    replication_->RpcLog().Write(
+        "called:", {.rpc = schema.FullName(),
+                    .object = target.reference,
+                    .hasSequence = reliable,
+                    .sequence = reliable ? stream->reliable.Last().sequence : uint16{0},
+                    .arguments = &values,
+                    .references = references_.Get()});
     return {};
 }
 
@@ -319,8 +370,8 @@ NetRpcDrop NetClientRpcs::AddUnreliable(Stream& stream, Call&& call, NetStatBloc
     }
 
     if (stream.unreliable.Size() > MaxUnreliable) {
+        CountDrop(NetRpcDrop::UnreliableExpired, stream, stream.unreliable[0], stats);
         (void)stream.unreliable.TryRemoveAt(0);
-        CountRpcDrop(stats, NetRpcStage::Send, NetRpcDrop::UnreliableExpired);
     }
 
     return NetRpcDrop::None;
@@ -337,13 +388,18 @@ void NetClientRpcs::ReportOverflow(NetObjectId object, StringView name) noexcept
 }
 
 void NetClientRpcs::DropCalls(Stream& stream, NetRpcDrop why, NetStatBlock* stats) noexcept {
-    usize live = stream.unreliable.Size();
     for (const Call& call : stream.reliable) {
-        live += call.live ? 1 : 0;
+        if (call.live) {
+            CountDrop(why, stream, call, stats);
+        }
+
         ReleaseBytes(stream, call);
     }
 
-    CountRpcDrop(stats, NetRpcStage::Send, why, live);
+    for (const Call& call : stream.unreliable) {
+        CountDrop(why, stream, call, stats);
+    }
+
     stream.reliable.Clear();
     stream.unreliable.Clear();
 }
@@ -384,11 +440,54 @@ void NetClientRpcs::BeginPass(uint64 nowNs, NetStatBlock* stats) noexcept {
             DropCalls(stream, NetRpcDrop::StaleEpoch, stats);
             stream.epoch = epoch.Value();
             stream.next = 0;
+            stream.watch.Reset();
         }
 
         if (!stream.IsEmpty()) {
             RefreshCalls(stream, nowNs, stats);
         }
+
+        NoteStall(stream, nowNs);
+    }
+
+    if (uint64 quiet = 0; stalls_.TryFlush(nowNs, quiet)) {
+        WarnNetRpcStalls(0, false, quiet);
+    }
+}
+
+NetRpcWait NetClientRpcs::WaitOf(const Stream& stream, usize at) const noexcept {
+    const Call& call = stream.reliable[at];
+    if (call.inFlight) {
+        return NetRpcWait::Confirm;
+    }
+
+    if (!started_) {
+        return NetRpcWait::PlayerStart;
+    }
+
+    const bool behind =
+        static_cast<uint16>(call.sequence - stream.reliable[0].sequence) >= NetRpcWindow ||
+        (at != 0 && call.IsLarge());
+    return behind ? NetRpcWait::Behind : call.IsLarge() ? NetRpcWait::LargeTurn : NetRpcWait::Send;
+}
+
+void NetClientRpcs::NoteStall(Stream& stream, uint64 nowNs) noexcept {
+    // 로딩 중에는 서버가 시작시킬 때까지 언제나 막혀 있다. 아무것도 오지 않는 연결도 그렇다. 그것은
+    // 접속의 상태가 알린다.
+    if (stream.reliable.IsEmpty() || silent_ || !started_ || closed_) {
+        stream.watch.Reset();
+        return;
+    }
+
+    const Call& head = stream.reliable[0];
+    uint64 quiet = 0;
+    if (stream.watch.Note(head.sequence, nowNs) && stalls_.TryTake(nowNs, quiet)) {
+        WarnNetRpcStall({.object = stream.object,
+                         .rpc = head.live ? head.Schema().FullName() : StringView(),
+                         .wait = WaitOf(stream, 0),
+                         .waitedNs = stream.watch.WaitedNs(nowNs),
+                         .count = stream.reliable.Size()},
+                        0, false, quiet);
     }
 }
 
@@ -408,7 +507,7 @@ void NetClientRpcs::RefreshCalls(Stream& stream, uint64 nowNs, NetStatBlock* sta
             continue;
         }
 
-        CountRpcDrop(stats, NetRpcStage::Send, why);
+        CountDrop(why, stream, call, stats);
         Empty(stream, call);
     }
 
@@ -425,7 +524,7 @@ void NetClientRpcs::RefreshCalls(Stream& stream, uint64 nowNs, NetStatBlock* sta
             continue;
         }
 
-        CountRpcDrop(stats, NetRpcStage::Send, why);
+        CountDrop(why, stream, call, stats);
         (void)stream.unreliable.TryRemoveAt(at);
     }
 }
@@ -497,7 +596,7 @@ bool NetClientRpcs::SendHead(Stream& stream, NetMessageSender& sender,
                    "net.rpc.max_large_bytes or raise net.reliable.max_message",
                    head.type->Rpcs()[head.number].FullName(), stream.object.Index(), message.Size(),
                    room.largest);
-        CountRpcDrop(stats, NetRpcStage::Send, NetRpcDrop::TooLarge);
+        CountDrop(NetRpcDrop::TooLarge, stream, head, stats);
         Empty(stream, head);
         return true;
     }
@@ -513,6 +612,7 @@ bool NetClientRpcs::SendHead(Stream& stream, NetMessageSender& sender,
 
     (void)messages_.TryPushBack(Message{
         .sequence = sequence.Value(), .item = ItemOf(stream.object, head.sequence, stream.epoch)});
+    CountSent(head, stats);
     head.inFlight = true;
     head.sent = true;
     if (stats != nullptr) {
@@ -643,23 +743,18 @@ bool NetClientRpcs::WriteFrames(NetPacketWriter& packet, NetStatBlock* stats) no
 }
 
 void NetClientRpcs::Commit(NetStatBlock* stats) noexcept {
-    uint64 resent = 0;
-    uint64 unreliable = 0;
     for (const Written& entry : written_) {
         if (entry.reliable) {
             Call& call = entry.stream->reliable[entry.call];
-            resent += call.sent ? 1 : 0;
+            CountSent(call, stats);
             call.sent = true;
             call.inFlight = true;
         } else {
+            const Call& call = entry.stream->unreliable[0];
+            CountSent(call, stats);
+            Count(StatRpcUnreliableSent, NetRpcTally::UnreliableSent, call.Schema(), stats);
             (void)entry.stream->unreliable.TryRemoveAt(0);
-            ++unreliable;
         }
-    }
-
-    if (stats != nullptr) {
-        stats->Add(StatRpcResent, resent);
-        stats->Add(StatRpcUnreliableSent, unreliable);
     }
 }
 
@@ -703,8 +798,8 @@ void NetClientRpcs::Settle(const NetPacketItem& item, bool delivered,
 
         call.inFlight = false;
         if (delivered) {
-            if (call.live && stats != nullptr) {
-                stats->Add(StatRpcConfirmed);
+            if (call.live) {
+                Count(StatRpcConfirmed, NetRpcTally::Confirmed, call.Schema(), stats);
             }
 
             ReleaseBytes(stream, call);
@@ -749,6 +844,57 @@ Result<void> NetClientRpcs::DescribePending(StringBuilderBase& out) const noexce
     }
 
     return names.Write(out);
+}
+
+Result<void> NetClientRpcs::DescribeStream(NetObjectId object, uint64 nowNs,
+                                           StringBuilderBase& out) const noexcept {
+    for (const UniquePtr<Stream>& stream : streams_) {
+        if (!(stream->object == object)) {
+            continue;
+        }
+
+        out.AppendFormat("  RPCs to the server: epoch {}, next {}, ", stream->epoch, stream->next);
+        NetRpcWaitList list(out);
+        for (usize at = 0; at < stream->reliable.Size(); ++at) {
+            const Call& call = stream->reliable[at];
+            list.Add(call.sequence, call.live ? call.Schema().FullName() : StringView(),
+                     WaitOf(*stream, at));
+        }
+
+        for (const Call& call : stream->unreliable) {
+            list.AddUnreliable(call.Schema().FullName());
+        }
+
+        list.Finish();
+        if (const uint64 waited = stream->watch.WaitedNs(nowNs); waited != 0) {
+            out.AppendFormat("; the first for {:.1f} s", static_cast<double>(waited) / 1e9);
+        }
+
+        out.Append("\n");
+    }
+
+    return out.Status();
+}
+
+Result<void> NetClientRpcs::DescribeWaiting(const Guid& rpc,
+                                            StringBuilderBase& out) const noexcept {
+    NetRpcWaitingStreams streams(out);
+    for (const UniquePtr<Stream>& stream : streams_) {
+        usize count = 0;
+        usize first = 0;
+        for (usize at = 0; at < stream->reliable.Size(); ++at) {
+            const Call& call = stream->reliable[at];
+            if (call.live && call.Schema().function->id == rpc) {
+                first = count++ == 0 ? at : first;
+            }
+        }
+
+        streams.Add(0, stream->object, count,
+                    count != 0 ? WaitOf(*stream, first) : NetRpcWait::Send);
+    }
+
+    streams.Finish();
+    return out.Status();
 }
 
 } // namespace rocks::net

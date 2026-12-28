@@ -26,6 +26,10 @@ NetClientCalls::~NetClientCalls() {
 }
 
 Result<void> NetClientCalls::TryAttach() noexcept {
+    if (auto ready = receiver_.Replication().TryPrepareRpcMeter(); !ready) {
+        return ready;
+    }
+
     return world_.Objects().SetNetRpcSink(world_.Access(), this);
 }
 
@@ -33,12 +37,24 @@ NetStatBlock& NetClientCalls::Stats() noexcept {
     return session_.Endpoint().Stats().Host();
 }
 
+NetRpcMeter& NetClientCalls::Meter() noexcept {
+    return receiver_.Replication().RpcMeter();
+}
+
 uint64 NetClientCalls::ServerTick() const noexcept {
     return tick_.value;
 }
 
-void NetClientCalls::BeginPass(const NetRpcSettings& settings) noexcept {
-    rpcs_.SetSettings(settings);
+void NetClientCalls::LogCall(const TypeLease& type, ObjectHandle object, uint32 rpc,
+                             NetRpcDrop drop) noexcept {
+    const NetClientReplication& replication = receiver_.Replication();
+    LogRpcCall(replication.RpcLog(), type, rpc, object, replication.FindLive(object), drop);
+}
+
+void NetClientCalls::BeginPass(const NetReplicationSettings& settings, bool silent) noexcept {
+    receiver_.Replication().RpcLog().BeginPass(settings.logRpc, session_.Endpoint().NowNs());
+    rpcs_.SetSilent(silent);
+    rpcs_.SetSettings(settings.rpc);
     rpcs_.BeginPass(session_.Endpoint().NowNs(), &Stats());
 }
 
@@ -80,7 +96,12 @@ RpcRoute NetClientCalls::Route(ObjectHandle object, uint32 rpc) noexcept {
     Stats().Add(StatRpcCalled);
     lastDrop_ = NetRpcDrop::None;
     const auto type = world_.Objects().AcquireType(world_.Access(), object);
-    const bool forOwner = type && type.Value().NetRpcAt(rpc).net->target == RpcTarget::OwnerClient;
+    const FunctionSchema* function = type ? &type.Value().NetRpcAt(rpc) : nullptr;
+    if (function != nullptr) {
+        Meter().Add(function->id, NetRpcTally::Called);
+    }
+
+    const bool forOwner = function != nullptr && function->net->target == RpcTarget::OwnerClient;
     const NetRpcDrop drop = forOwner ? CheckLocal(object) : rpcs_.Check(object, rpc);
     if (drop != NetRpcDrop::None) {
         Drop(object, rpc, {.drop = drop});
@@ -89,6 +110,8 @@ RpcRoute NetClientCalls::Route(ObjectHandle object, uint32 rpc) noexcept {
 
     if (forOwner) {
         Stats().Add(StatRpcLocal);
+        Meter().Add(function->id, NetRpcTally::Local);
+        LogCall(type.Value(), object, rpc, NetRpcDrop::None);
         return RpcRoute::Local;
     }
 
@@ -113,13 +136,18 @@ void NetClientCalls::Fail(ObjectHandle object, uint32 rpc, ErrorCode error) noex
 void NetClientCalls::Drop(ObjectHandle object, uint32 rpc, const NetRpcSubmit& drop) noexcept {
     lastDrop_ = drop.drop;
     CountRpcDrop(&Stats(), NetRpcStage::Call, drop.drop);
+    const auto type = world_.Objects().AcquireType(world_.Access(), object);
+    if (type) {
+        Meter().AddDrop(type.Value().NetRpcAt(rpc).id, NetRpcStage::Call, drop.drop);
+        LogCall(type.Value(), object, rpc, drop.drop);
+    }
+
     log_.Note(world_.Objects(), world_.Access(), object, rpc, drop, session_.Endpoint().NowNs());
     if (drop.drop != NetRpcDrop::NoMemory) {
         return;
     }
 
     // 닿는다고 약속한 호출을 잃었다. 이어 가면 게임의 상태가 조용히 어긋난다.
-    const auto type = world_.Objects().AcquireType(world_.Access(), object);
     lostReliable_ = lostReliable_ || !type || type.Value().NetRpcAt(rpc).net->reliable;
 }
 

@@ -88,6 +88,10 @@ public:
     NetSessionPlayer* PlayerOf(ObjectHandle controller) noexcept;
     // 세션 연결의 복제 연결 번호다. 없으면 0이다.
     uint32 ReplicationLinkOf(uint32 connectionId) const noexcept;
+    // 접속자에게서 받은 RPC다. Replication이 null이면 null이다.
+    const NetServerRpcs* ReceivedRpcs() const noexcept {
+        return rpcs_.Get();
+    }
     // 복제 연결 번호 - 1의 자리마다 세션 연결의 번호를 채운다. 없는 자리는 0이다. 오류:
     // OutOfMemory.
     Result<void> ListConnectionIds(Array<uint32>& ids) const noexcept;
@@ -115,6 +119,8 @@ private:
                                     NetSchemaDiff& diff) noexcept override;
     void OnPlayerReady(NetSessionPlayer& player) noexcept override;
     void OnPlayerLeft(NetSessionPlayer& player) noexcept override;
+    // 비정상으로 끝난 접속이 받았다고 알리지 않은 신뢰 RPC를 남긴다.
+    void ReportUnconfirmed(const Entry& entry, NetCloseReason reason) const noexcept;
     NetFrameOutcome OnFrame(NetSessionPlayer& player, NetFrameKind kind,
                             NetBitReader& reader) noexcept override;
     bool WriteFrames(NetSessionPlayer& player, NetPacketWriter& packet) noexcept override;

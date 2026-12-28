@@ -2,6 +2,7 @@
 #include "NetCompareReferences.h"
 #include "NetFieldChange.h"
 #include "NetOriginWire.h"
+#include "NetRpcInbox.h"
 #include "NetStateTextParts.h"
 #include "NetSumReferences.h"
 
@@ -176,7 +177,12 @@ Result<void> NetClientReplication::DescribeObject(NetObjectId id,
 
     out.AppendFormat(" client, pass {}\n", lastRevision_);
     if (slot.kept) {
-        return out.TryAppend("  the server stopped replicating it and left it here\n");
+        out.Append("  the server stopped replicating it and left it here\n");
+        if (rpcs_) {
+            rpcs_->DescribeStream(id, options.nowNs, out);
+        }
+
+        return out.Status();
     }
 
     if (slot.stale) {
@@ -227,6 +233,10 @@ Result<void> NetClientReplication::DescribeObject(NetObjectId id,
     }
 
     DescribeWait(slot, options.nowNs, out);
+    if (rpcs_) {
+        rpcs_->DescribeStream(id, options.nowNs, out);
+    }
+
     for (usize number = 0; number < slot.parts.Size() && !out.HasFailed(); ++number) {
         DescribePart(slot, number, out);
     }
@@ -251,6 +261,15 @@ bool NetClientReplication::IsAsPlaced(const Slot& slot) const noexcept {
     }
 
     return slot.level != 0;
+}
+
+Result<void> NetClientReplication::DescribeWaitingRpcs(const Guid& rpc,
+                                                       StringBuilderBase& out) const noexcept {
+    if (rpcs_) {
+        rpcs_->DescribeWaiting(rpc, out);
+    }
+
+    return out.Status();
 }
 
 Result<void> NetClientReplication::DescribeState(StringBuilderBase& out) const noexcept {

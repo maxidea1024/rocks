@@ -93,6 +93,8 @@ public:
     Result<uint32> Find(const NetRpcSchema& rpc) noexcept;
 
     bool TryTake(uint32 rpc, uint32 cost, uint64 nowNs) noexcept;
+    // 이 RPC의 bucket을 얼마나 썼는지다. 1이면 다 썼다. TryTake 바로 뒤에 묻는다.
+    double UsedOf(uint32 rpc) const noexcept;
     // TryTake로 쓴 것을 돌려준다.
     void Return(uint32 rpc, uint32 cost) noexcept;
 

@@ -61,6 +61,10 @@ constinit CVar<bool> SkipContentCheckVar =
         .Help("Let clients join whose levels and prefabs were cooked from other content, or whose "
               "content cannot be compared because it is not cooked. Objects placed in levels may "
               "then be missing or wrong. Applies to servers started afterwards.");
+constinit CVar<bool> LogRpcVar =
+    cvar::Var("net.debug.log_rpc", false)
+        .Help("Log every RPC this game calls, drops or runs, with its arguments. At most 200 lines "
+              "in a second; the rest are only counted.");
 #endif
 
 constexpr NetReplicationSettings Defaults{};
@@ -205,7 +209,7 @@ Result<void> RegisterNetGameSettings(config::ConfigContext& context) noexcept {
     }
 
 #if !ROCKS_BUILD_RELEASE
-    if (auto development = context.Register(SkipContentCheckVar); !development) {
+    if (auto development = context.Register(SkipContentCheckVar, LogRpcVar); !development) {
         return development;
     }
 #endif
@@ -265,6 +269,9 @@ NetReplicationSettings NetReplicationSetting() noexcept {
     settings.verifyDirty = static_cast<uint32>(VerifyDirtyVar.Get());
     settings.warnClientWrites = WarnClientWriteVar.Get();
     settings.logApply = LogApplyVar.Get();
+#if !ROCKS_BUILD_RELEASE
+    settings.logRpc = LogRpcVar.Get();
+#endif
     settings.fieldStats = FieldStatsVar.Get();
     settings.maxObjects = static_cast<uint32>(MaxObjectsVar.Get());
     settings.maxGroups = static_cast<uint32>(MaxGroupsVar.Get());

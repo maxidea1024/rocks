@@ -284,9 +284,14 @@ void ValueText::Write(const NetValueNode& node, const uint8* cell) noexcept {
         return;
     }
     case NetValueForm::Object: {
-        const auto reference = Load<NetObjectReference>(cell);
+        auto reference = Load<NetObjectReference>(cell);
+        const bool placed = reference.IsPlaced();
+        if (placed) {
+            reference = References().CurrentOf(reference);
+        }
+
         if (reference.IsNull()) {
-            Put("null");
+            Put(placed ? "not replicated yet" : "null");
         } else if (reference.IsPlaced()) {
             WritePlaced(reference);
         } else if (reference.part == 0) {

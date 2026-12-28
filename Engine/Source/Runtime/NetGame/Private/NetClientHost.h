@@ -104,6 +104,11 @@ public:
         return session_.Get();
     }
 
+    // 이쪽에서 부른 RPC다. World를 붙이지 않았으면 null이다.
+    const NetClientRpcs* CalledRpcs() const noexcept {
+        return calls_ ? &calls_->Rpcs() : nullptr;
+    }
+
     // IsDone이 참이 된 뒤에 부른다.
     NetHostEnd TakeEnd() noexcept;
     // 취소했을 때 아직 끝나지 않은 일이다. 없으면 null이다.
@@ -173,7 +178,9 @@ private:
     void ReturnToStandalone(GameInstance& game) noexcept;
     void CloseSession(NetCloseReason reason, StringView text) noexcept;
     // 닫히기 시작했거나 닫혔다. 두 방향의 RPC를 버리고 더 받지 않는다.
-    void EndCalls() noexcept;
+    void EndCalls(NetCloseReason reason) noexcept;
+    // 비정상으로 끝날 때 서버가 받았다고 알리지 않은 신뢰 RPC를 남긴다.
+    void ReportUnconfirmed() const noexcept;
     // 보낼 RPC를 고른다. 신뢰 RPC를 지킬 수 없게 됐으면 닫는다.
     void PrepareCalls() noexcept;
 

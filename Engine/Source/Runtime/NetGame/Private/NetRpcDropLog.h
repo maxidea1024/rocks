@@ -2,15 +2,24 @@
 
 #include <Base/Guid.h>
 #include <Core/Text/StringView.h>
+#include <NetReplication/NetObjectReference.h>
 #include <NetReplication/NetRpc.h>
 #include <Object/ObjectAccessContext.h>
 #include <Object/ObjectHandle.h>
 
 namespace rocks {
 class ObjectRegistry;
+class TypeLease;
 } // namespace rocks
 
 namespace rocks::net {
+
+class NetRpcLog;
+
+// 보내기에 이르지 못한 부름을 log에 한 줄로 적는다(net.debug.log_rpc). reference가 null이면 아직
+// 번호가 없는 객체다. drop이 None이면 이쪽에서 바로 도는 것이다.
+void LogRpcCall(NetRpcLog& log, const TypeLease& type, uint32 rpc, ObjectHandle object,
+                const NetObjectReference& reference, NetRpcDrop drop) noexcept;
 
 // 보내지 못한 RPC 호출을 알린다(Docs/Design/GameNetworking 8.11절). 매 frame 부르는 코드가 로그를
 // 채우지 않게 (RPC, 까닭)마다 처음 한 번과 그 뒤 10 s에 한 번만 쓰고, 그사이의 수를 적는다. 통계는

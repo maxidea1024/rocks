@@ -112,6 +112,14 @@ public:
     // 둘과 연결을 준 것은 net.stats.fields를 켠 뒤에 있다. 오류: 다른 view면 InvalidArgument.
     Result<void> DescribeTraffic(StringView view, uint32 connectionId,
                                  StringBuilderBase& out) noexcept;
+    // 이 World가 시작한 뒤 RPC마다 보낸 수, 돈 수, 버린 수와 까닭, byte를 많은 것부터
+    // 적는다(net.rpcs). name을 주면 이름이 그것으로 시작하는 RPC마다 까닭별 수와 지금 남아 있는
+    // 흐름, 기다리는 까닭까지 적는다.
+    //
+    // 사용 예:
+    //   host.DescribeRpcs("", text);
+    //   host.DescribeRpcs("Door::Open", text);
+    Result<void> DescribeRpcs(StringView name, StringBuilderBase& out) noexcept;
     // 받았거나 그 연결이 받았어야 할 상태를 NetHostDesc::stateDirectory에 파일로 쓰고 경로를 적는다
     // (net.dump_state). 서버와 클라이언트의 파일은 앞의 세 줄만 다르면 같은 상태다. 쓰지 못하면 그
     // 까닭을 적고 성공한다.

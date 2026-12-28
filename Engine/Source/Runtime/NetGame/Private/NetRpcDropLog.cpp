@@ -4,6 +4,8 @@
 
 #include <Core/Text/StringBuilder.h>
 #include <NetBase/NetMemory.h>
+#include <NetReplication/NetRpcLog.h>
+#include <NetReplication/NetTypeNames.h>
 #include <Object/ObjectRegistry.h>
 
 namespace rocks::net {
@@ -44,7 +46,29 @@ StringView WhyDropped(NetRpcDrop reason) noexcept {
     }
 }
 
+// NetRpcSchema::FullName과 같은 이름이다. 등록하지 않은 타입이라 표에 없을 수도 있다.
+void WriteRpcName(const TypeLease& type, uint32 rpc, StringBuilderBase& out) noexcept {
+    const FunctionSchema& function = type.NetRpcAt(rpc);
+    out.AppendFormat("{}::{}", NetTypeName(type), NetToolName(function.toolName, function.name));
+}
+
 } // namespace
+
+void LogRpcCall(NetRpcLog& log, const TypeLease& type, uint32 rpc, ObjectHandle object,
+                const NetObjectReference& reference, NetRpcDrop drop) noexcept {
+    if (!log.IsOn()) {
+        return;
+    }
+
+    StringBuilder<128> name(NetAllocator());
+    WriteRpcName(type, rpc, name);
+    const NetRpcLogLine line{.rpc = name.View(), .object = reference, .handle = object};
+    if (drop == NetRpcDrop::None) {
+        log.Write("runs here:", line);
+    } else {
+        log.WriteDrop("call dropped", drop, line);
+    }
+}
 
 void NetRpcDropLog::Note(ObjectRegistry& registry, const ObjectAccessContext& access,
                          ObjectHandle object, uint32 rpc, const NetRpcSubmit& drop,
@@ -56,8 +80,7 @@ void NetRpcDropLog::Note(ObjectRegistry& registry, const ObjectAccessContext& ac
 
     const FunctionSchema& function = type.Value().NetRpcAt(rpc);
     StringBuilder<128> name(NetAllocator());
-    name.AppendFormat("{}::{}", type.Value().Name(),
-                      StringView(function.name.Data(), function.name.Size()));
+    WriteRpcName(type.Value(), rpc, name);
     Note(function.id, name.View(), drop, nowNs);
 }
 

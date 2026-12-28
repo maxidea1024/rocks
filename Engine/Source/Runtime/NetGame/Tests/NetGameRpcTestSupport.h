@@ -4,7 +4,9 @@
 #include "NetWorldReplicationTestSupport.h"
 #include "NetWorldSessionTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <Gameplay/RpcContext.h>
+#include <NetReplication/NetRpcMeter.h>
 #include <NetReplication/NetRpcOutbox.h>
 #include <NetReplication/NetRpcStats.h>
 #include <WorldTestFixtures/RpcActorFixture.generated.h>
@@ -242,12 +244,13 @@ struct Games {
         return total;
     }
 
-    // 서버가 부른 것의 등식이다(8.19절). 접속자는 하나다.
+    // 서버가 부른 것의 등식이다(8.19절). 접속자는 하나다. RPC마다 센 것도 본다.
     bool IsBalanced() noexcept {
         const NetStatBlock& sent = ServerStats();
         const NetStatBlock& got = ClientStats();
         const NetRpcOutbox& outbox = server.Host().ServerReplication()->Rpcs();
-        return sent.Total(StatRpcEnqueued) ==
+        return MetersAgree() &&
+               sent.Total(StatRpcEnqueued) ==
                    sent.Total(StatRpcConfirmed) + sent.Total(StatRpcUnreliableSent) +
                        AllDrops(sent, NetRpcStage::Send) + outbox.PendingCalls(LinkAt(server, 0)) &&
                sent.Total(StatRpcCalled) == sent.Total(StatRpcLocal) + sent.Total(StatRpcQueued) +
@@ -257,6 +260,32 @@ struct Games {
                    got.Total(StatRpcExecuted) + got.Total(StatRpcEmpty) +
                        AllDrops(got, NetRpcStage::Receive) +
                        client.Host().ClientReplication()->WaitingRpcCount();
+    }
+
+    // RPC마다 센 것(NetRpcMeter)의 합이 통계와 같은지다. 통계는 World가 바뀌어도 이어지므로 첫
+    // World에서만 맞는다.
+    static bool MeterAgrees(const NetRpcMeter& meter, const NetStatBlock& stats) noexcept {
+        bool same = meter.Sum(NetRpcTally::Called) == stats.Total(StatRpcCalled) &&
+                    meter.Sum(NetRpcTally::Local) == stats.Total(StatRpcLocal) &&
+                    meter.Sum(NetRpcTally::Enqueued) == stats.Total(StatRpcEnqueued) &&
+                    meter.Sum(NetRpcTally::Confirmed) == stats.Total(StatRpcConfirmed) &&
+                    meter.Sum(NetRpcTally::UnreliableSent) == stats.Total(StatRpcUnreliableSent) &&
+                    meter.Sum(NetRpcTally::Executed) == stats.Total(StatRpcExecuted);
+        for (const NetRpcStage stage : {NetRpcStage::Call, NetRpcStage::Send}) {
+            for (uint32 why = 0; why <= static_cast<uint32>(NetRpcDrop::WorldEnded); ++why) {
+                const auto reason = static_cast<NetRpcDrop>(why);
+                const NetStat* stat = FindRpcDropStat(stage, reason);
+                same = same &&
+                       meter.SumDrops(stage, reason) == (stat != nullptr ? stats.Total(*stat) : 0);
+            }
+        }
+
+        return same;
+    }
+
+    bool MetersAgree() noexcept {
+        return MeterAgrees(server.Host().ServerReplication()->RpcMeter(), ServerStats()) &&
+               MeterAgrees(client.Host().ClientReplication()->RpcMeter(), ClientStats());
     }
 
     // 서버가 이 접속자를 이 까닭으로 내보내고 클라이언트가 그것을 안다.

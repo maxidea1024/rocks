@@ -8,10 +8,12 @@
 #include <Core/Memory/UniquePtr.h>
 #include <NetReplication/NetClientReplication.h>
 #include <NetReplication/NetRpc.h>
+#include <NetReplication/NetRpcStallLimit.h>
 
 namespace rocks::net {
 
 class NetStatBlock;
+enum class NetRpcWait : uint8;
 
 // 레코드에 붙어 온 RPC를 순서대로 모아 돌린다(Docs/Design/GameNetworking 8.15절).
 // NetClientReplication이 갖고 부른다. 객체의 자리(index)마다 흐름이 하나이고 대기열은 모두 함께
@@ -92,17 +94,27 @@ public:
         return heldCount_;
     }
 
+    // 돌지 못하고 맨 앞에 오래 남은 것을 알린다. 프레임마다 한 번 부른다. nowNs는 줄지 않는다.
+    void NoteStalls(uint64 nowNs) noexcept;
+    // object의 흐름을 한 줄로 쓴다(net.object). 온 적이 없으면 쓰지 않는다. nowNs는 NoteStalls의
+    // 것과 같은 시계다.
+    void DescribeStream(NetObjectId object, uint64 nowNs, StringBuilderBase& out) const noexcept;
+    // 이 RPC가 남은 흐름을 한 줄씩 쓴다.
+    void DescribeWaiting(const Guid& rpc, StringBuilderBase& out) const noexcept;
+
 private:
     struct Call;
     struct Held;
     struct Flow;
     // 레코드에서 읽은 것 하나다.
     struct Arrived {
+        NetObjectReference target{};
         uint16 sequence = 0;
         bool reliable = false;
         bool live = false;
         bool received = false; // 이미 받은 순번이다
         NetRpcDrop drop = NetRpcDrop::None;
+        const NetRpcSchema* rpc = nullptr; // 어떤 RPC인지 모르면 null이다
         UniquePtr<Call> call{};
     };
 
@@ -134,11 +146,18 @@ private:
     bool AnyKept(ObjectHandle root, Test&& test) const noexcept;
     // kept_[at]을 끝낸다. 같은 객체의 마지막이면 쥐고 있던 부분을 놓는다.
     void EndKept(usize at) noexcept;
+    // 마지막 Run에서 돌지 못한 까닭이다. isFirst면 이 흐름의 맨 앞이다.
+    NetRpcWait WaitOf(const Call& call, bool isFirst) const noexcept;
     Readiness AskHost(ObjectHandle root, ObjectHandle object) const noexcept;
     // later면 메모리가 없어 본문을 부르지 못했다.
     NetRpcDrop Invoke(const Call& call, ObjectHandle object, bool& later) noexcept;
     void Count(const NetStat& stat) noexcept;
-    void CountDrop(NetRpcDrop why) noexcept;
+    // rpc가 null이면 어떤 RPC인지 모르는 것이다. World의 합에만 든다.
+    // 통계와 RPC마다의 수와 로그에 함께 적는다. 어떤 RPC인지 모르면 rpc가 null이다.
+    void CountDrop(NetRpcDrop why, const NetRpcSchema* rpc, const NetRpcLogLine& line) noexcept;
+    void CountDrop(NetRpcDrop why, const Call& call) noexcept;
+    NetRpcLogLine LineOf(const Call& call) noexcept;
+    void CountReceived(const NetRpcSchema* rpc) noexcept;
     void PublishGauges() noexcept;
 
     NetClientReplication* owner_;
@@ -153,6 +172,8 @@ private:
     uint32 lost_ = 0;
     usize heldCount_ = 0;
     uint64 runs_ = 0;
+    uint64 stallPasses_ = 0;
+    NetRpcStallLimit stalls_{};
     bool known_ = false;                    // 방금 읽은 것이 이 자리의 객체의 것이다
     NetRpcDrop stopped_ = NetRpcDrop::None; // None이 아니면 받지 않는다
     bool overflowed_ = false;

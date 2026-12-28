@@ -110,6 +110,8 @@ struct NetReplicationSettings {
     // RPC의 빈도와 대기의 한도다(net.rpc.*). 서버와 클라이언트가 저마다 제 값을 쓰고, 도는 동안
     // 바꿔도 된다.
     NetRpcSettings rpc{};
+    // RPC의 부름과 버림과 실행을 한 줄씩 로그로 남긴다. 출시 빌드에서는 남기지 않는다.
+    bool logRpc = false;
 };
 
 // net.client.start_timeout_ms의 기본값이다.

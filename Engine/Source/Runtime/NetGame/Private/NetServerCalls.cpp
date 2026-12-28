@@ -38,6 +38,16 @@ NetStatBlock& NetServerCalls::Stats() noexcept {
     return endpoint_.Stats().Host();
 }
 
+NetRpcMeter& NetServerCalls::Meter() noexcept {
+    return replication_.Replication().RpcMeter();
+}
+
+void NetServerCalls::LogCall(const TypeLease& type, ObjectHandle object, uint32 rpc,
+                             NetRpcDrop drop) noexcept {
+    const NetServerReplication& replication = replication_.Replication();
+    LogRpcCall(replication.RpcLog(), type, rpc, object, replication.FindReference(object), drop);
+}
+
 uint64 NetServerCalls::ServerTick() const noexcept {
     return tick_.value;
 }
@@ -45,9 +55,15 @@ uint64 NetServerCalls::ServerTick() const noexcept {
 RpcRoute NetServerCalls::Route(ObjectHandle object, uint32 rpc) noexcept {
     Stats().Add(StatRpcCalled);
     const auto type = world_.Objects().AcquireType(world_.Access(), object);
-    if (type && type.Value().NetRpcAt(rpc).net->target == RpcTarget::Server) {
-        Stats().Add(StatRpcLocal);
-        return RpcRoute::Local;
+    if (type) {
+        const FunctionSchema& function = type.Value().NetRpcAt(rpc);
+        Meter().Add(function.id, NetRpcTally::Called);
+        if (function.net->target == RpcTarget::Server) {
+            Stats().Add(StatRpcLocal);
+            Meter().Add(function.id, NetRpcTally::Local);
+            LogCall(type.Value(), object, rpc, NetRpcDrop::None);
+            return RpcRoute::Local;
+        }
     }
 
     const NetRpcDrop drop =
@@ -76,6 +92,11 @@ void NetServerCalls::Fail(ObjectHandle object, uint32 rpc, ErrorCode error) noex
 }
 
 void NetServerCalls::Drop(ObjectHandle object, uint32 rpc, const NetRpcSubmit& drop) noexcept {
+    if (const auto type = world_.Objects().AcquireType(world_.Access(), object); type) {
+        Meter().AddDrop(type.Value().NetRpcAt(rpc).id, NetRpcStage::Call, drop.drop);
+        LogCall(type.Value(), object, rpc, drop.drop);
+    }
+
     if (CountDrop(drop.drop)) {
         log_.Note(world_.Objects(), world_.Access(), object, rpc, drop, endpoint_.NowNs());
     }
@@ -107,7 +128,16 @@ void NetServerCalls::OnHeldCall(ObjectHandle object, const NetRpcSchema& rpc,
                                 const NetRpcSubmit& result) noexcept {
     if (result.drop == NetRpcDrop::None) {
         Stats().Add(StatRpcQueued);
-    } else if (CountDrop(WithLevelOr(result.drop, object))) {
+        return;
+    }
+
+    const NetRpcDrop drop = WithLevelOr(result.drop, object);
+    Meter().AddDrop(rpc.function->id, NetRpcStage::Call, drop);
+    const NetServerReplication& replication = replication_.Replication();
+    replication.RpcLog().WriteDrop(
+        "call dropped", drop,
+        {.rpc = rpc.FullName(), .object = replication.FindReference(object), .handle = object});
+    if (CountDrop(drop)) {
         log_.Note(rpc.function->id, rpc.FullName(), result, endpoint_.NowNs());
     }
 }

@@ -451,8 +451,9 @@ void NetClientHost::PrepareCalls() noexcept {
         return;
     }
 
-    calls_->BeginPass(shared_.Replication().rpc);
-    if (NetConnection* connection = session_->Connection()) {
+    NetConnection* connection = session_->Connection();
+    calls_->BeginPass(shared_.Replication(), connection == nullptr || connection->IsUnstable());
+    if (connection != nullptr) {
         NetConnectionSender sender(*connection);
         calls_->SendMessages(sender);
     }
@@ -468,7 +469,7 @@ void NetClientHost::HandleSocketFailure(ErrorCode error) noexcept {
         (void)end_.text.TryAssign(closing_ ? closeText_.View()
                                            : StringView("The network connection failed"));
         sessionClosed_ = true;
-        EndCalls();
+        EndCalls(end_.reason);
     }
 }
 
@@ -630,9 +631,24 @@ Result<void> NetClientHost::SendServerLine(StringView line, StringBuilderBase& o
                : out.TryAppendFormat("not sent to the server ({})\n", NetRpcDropName(drop));
 }
 
-void NetClientHost::EndCalls() noexcept {
+void NetClientHost::ReportUnconfirmed() const noexcept {
+    StringBuilder<> names(NetAllocator());
+    (void)calls_->Rpcs().DescribePending(names);
+    if (!names.View().IsEmpty()) {
+        Log::Info(LogNetGame,
+                  "The session ended before the server confirmed these reliable RPCs, {Bytes} "
+                  "bytes: {Rpcs}",
+                  calls_->Rpcs().PendingBytes(), names.View());
+    }
+}
+
+void NetClientHost::EndCalls(NetCloseReason reason) noexcept {
     ForwardCheats(false);
     if (calls_) {
+        if (IsAbnormalClose(reason)) {
+            ReportUnconfirmed();
+        }
+
         calls_->Close();
     }
 
@@ -723,7 +739,7 @@ void NetClientHost::OnSessionClosed(const NetSessionEnd& end) noexcept {
     }
 
     sessionClosed_ = true;
-    EndCalls();
+    EndCalls(end.reason);
 
     // 응답이 없던 주소면 다음 주소로 간다. 답이 있었으면 다른 주소도 같은 서버다.
     retries_ = end.beforeJoin && end.reason == NetCloseReason::Timeout && !handshakeDone_ &&
@@ -855,6 +871,9 @@ Result<UniquePtr<NetWorldReceiver>> NetClientHost::AttachWorld(World& world) noe
         return Attached::Failure(calls.Error());
     }
 
+    // 첫 단계 앞의 부름도 남긴다.
+    receiver.Value()->Replication().RpcLog().BeginPass(settings.logRpc,
+                                                       session_->Endpoint().NowNs());
     if (auto listening = calls.Value()->TryAttach(); !listening) {
         return Attached::Failure(listening.Error());
     }
@@ -938,7 +957,7 @@ void NetClientHost::CloseSession(NetCloseReason reason, StringView text) noexcep
         closing_ = true;
         closeReason_ = reason;
         (void)closeText_.TryAssign(text);
-        EndCalls();
+        EndCalls(reason);
 
         session_->Disconnect(reason, text);
     }

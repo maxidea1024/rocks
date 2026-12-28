@@ -43,6 +43,9 @@ public:
 
 private:
     NetStatBlock& Stats() noexcept;
+    NetRpcMeter& Meter() noexcept;
+    // 보내기에 이르지 못한 부름이다. drop이 None이면 이쪽에서 돈다.
+    void LogCall(const TypeLease& type, ObjectHandle object, uint32 rpc, NetRpcDrop drop) noexcept;
     void Drop(ObjectHandle object, uint32 rpc, const NetRpcSubmit& drop) noexcept;
     // 레벨을 내리느라 등록을 끝낸 것이면 그 까닭으로 바꾼다.
     NetRpcDrop WithLevelOr(NetRpcDrop drop, ObjectHandle object) const noexcept;

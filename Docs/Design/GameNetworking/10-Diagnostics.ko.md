@@ -136,12 +136,12 @@ public:
 | `net.conn <번호>` | 연결 상세와 이벤트 이력 |
 | `net.stats [영역] [연결]` | 통계 값(초당·누적) |
 | `net.stats.reset` | 누적값 초기화 |
-| `net.top objects\|schemas\|fields\|rpcs [연결]` | byte 상위 목록(10.8절) |
+| `net.top objects\|schemas\|fields [연결]` | byte 상위 목록(10.8절) |
 | `net.object <번호\|이름> [연결]` | 객체 복제 상태(6.42절) |
 | `net.dump_state [연결]` | 저장소 전체를 글로 쓴 파일(6.44절) |
 | `net.why <객체> <연결>` | 범위·전송 판정의 이유(10.11절) |
 | `net.schema <타입>`·`net.schemas` | schema 내용·목록 |
-| `net.rpcs` | RPC별 호출·byte·버림 |
+| `net.rpcs [이름]` | RPC별 호출·byte·버림과 남아 있는 객체(8.19절) |
 | `net.grid [연결]` | 관심 격자 그리기 |
 | `net.sim …` | 조건 시뮬레이터(10.9절) |
 | `net.capture start\|stop\|dump [연결]` | 패킷 캡처(10.10절) |
@@ -174,7 +174,7 @@ public:
 
 - **단계 1**: 연결 작업이 레코드를 쓸 때 앞뒤 bit 위치의 차를 타입 블록에 더한다(`schema.<타입>.bytes`). RPC·frame 종류도 같다. 레코드당 뺄셈 두 번이다.
 - **단계 2**: `net.stats.fields 1`이면 `NetBitWriter`에 **주석 sink**가 붙는다. 직렬화기가 필드를 쓸 때마다 (bit 시작, 길이, 종류, 객체, 타입, 필드)를 남긴다. 필드별 통계와 캡처 주석이 여기서 나온다.
-- `net.top`: 지난 1 s의 bit 순으로 20줄(6.43절). `schemas`·`rpcs`는 단계 1, `objects`·`fields`와 연결별은 단계 2(`net.stats.fields`)다.
+- `net.top`: 지난 1 s의 bit 순으로 20줄(6.43절). RPC의 수는 `net.rpcs`(8.19절)가 보인다. `schemas`는 단계 1, `objects`·`fields`와 연결별은 단계 2(`net.stats.fields`)다.
 - 보고 항목: 타입별 `byte/s`, 레코드당 평균 bit, 헤더 비율(index·mask·tick), 재전송 비율, 공통 레코드 사용률, delta 절약. "필드 값보다 헤더가 큰 타입"을 바로 찾을 수 있다.
 - 정적 추정: `net.schema <타입>`은 필드마다 번호·이름·종류·최대 bit·조건·지정자와 줄이지 않은 벡터의 표시, 상태 크기, schema 해시를 보여 준다. 만들 수 없는 타입이면 필드 이름과 이유를 보여 준다. 연결이 없어도 된다(설계 단계에서 본다).
 
@@ -262,6 +262,7 @@ Door_12 (id 4821) -> conn 3
 | `net.debug.checksum N` | 양쪽 상태 불일치(delta 기준 오류, 적용 순서 오류) | 서버가 갱신마다 어느 순번 뒤의 변경인지(from)를 싣고, 레코드 N개마다 하나에 부분마다의 합을 싣는다. 아래 설명 |
 | `net.debug.warn_client_write 1` | 클라이언트가 권한 없는 필드를 씀 | 6.45절 |
 | `net.debug.log_apply 1` | 적용과 통지의 순서 | 6.46절 |
+| `net.debug.log_rpc 1` | RPC의 부름·버림·실행과 인자 | 8.19절 |
 
 `checksum`의 규칙:
 

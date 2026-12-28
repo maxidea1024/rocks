@@ -46,6 +46,8 @@ public:
     uint32 notes = 0;
     // 정하면 게임의 로그(LogGameplay)와 감사 기록(LogNetAudit)을 한 줄씩 더한다.
     String* transcript = nullptr;
+    // 정하면 NetGame과 NetReplication의 Info를 한 줄씩 더한다.
+    String* infos = nullptr;
     // 마지막 경고나 오류의 글이다. 길면 자른다.
     char last[320] = {};
 

@@ -177,6 +177,7 @@ Result<void> NetServerHost::TryOpenReplication(World& world) noexcept {
     }
 
     made.Value()->Replication().Rpcs().Configure(settings.rpc, &stats);
+    made.Value()->Replication().RpcLog().BeginPass(settings.logRpc, session_.Endpoint().NowNs());
     auto calls = UniquePtr<NetServerCalls>::TryMake(NetAllocator(), world, *made.Value(),
                                                     session_.Endpoint(), tick_);
     if (!calls) {
@@ -585,10 +586,19 @@ void NetServerHost::Replicate() noexcept {
     }
 
     const NetReplicationSettings settings = shared_.Replication();
+    replication_->Replication().RpcLog().BeginPass(settings.logRpc, session_.Endpoint().NowNs());
     rpcs_->SetSettings(settings.rpc);
     NetRpcOutbox& sent = replication_->Replication().Rpcs();
     sent.Configure(settings.rpc, &session_.Endpoint().Stats().Host());
     replication_->Capture(tick_.ToWire());
+    for (const Entry& entry : players_) {
+        if (entry.link != 0) {
+            NetSessionPlayer* player =
+                entry.left ? nullptr : session_.FindPlayer(entry.connectionId);
+            sent.SetSilent(entry.link, player == nullptr || player->Connection().IsUnstable());
+        }
+    }
+
     sent.BeginPass(session_.Endpoint().NowNs());
     replication_->VerifyDirty(settings.verifyDirty);
     replication_->Replication().SetTrafficDetail(settings.fieldStats);
@@ -922,11 +932,29 @@ void NetServerHost::RemoveEntry(ObjectHandle player) noexcept {
     }
 }
 
+void NetServerHost::ReportUnconfirmed(const Entry& entry, NetCloseReason reason) const noexcept {
+    if (entry.link == 0 || !replication_ || !IsAbnormalClose(reason)) {
+        return;
+    }
+
+    const NetRpcOutbox& sent = replication_->Replication().Rpcs();
+    StringBuilder<> names(NetAllocator());
+    (void)sent.DescribePending(entry.link, names);
+    if (!names.View().IsEmpty()) {
+        Log::Info(LogNetGame,
+                  "Connection {Id} ended ({Reason}) before it confirmed these reliable RPCs, "
+                  "{Bytes} bytes: {Rpcs}",
+                  entry.connectionId, NetCloseReasonName(reason), sent.PendingBytes(entry.link),
+                  names.View());
+    }
+}
+
 void NetServerHost::OnPlayerLeft(NetSessionPlayer& player) noexcept {
     // Send 중에도 온다. 그때는 게임 객체를 파괴할 수 없으므로 표시만 한다.
     for (Entry& entry : players_) {
         if (entry.connectionId == player.Id()) {
             entry.left = true;
+            ReportUnconfirmed(entry, player.Connection().CloseReason());
             auto marked = rocks::detail::WithEngineObject<NetPlayer>(
                 shared_.engine->Objects(), entry.player.Handle(),
                 [](NetPlayer& value) noexcept { value.connectionId_ = 0; });

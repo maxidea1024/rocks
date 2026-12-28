@@ -7,6 +7,8 @@
 #include <NetReplication/NetObjectOrigin.h>
 #include <NetReplication/NetObjectReference.h>
 #include <NetReplication/NetPlacedDirectory.h>
+#include <NetReplication/NetRpcLog.h>
+#include <NetReplication/NetRpcMeter.h>
 #include <NetReplication/NetSchemaTable.h>
 #include <NetReplication/NetStateCapture.h>
 #include <NetReplication/NetStateText.h>
@@ -456,6 +458,16 @@ public:
 
     const NetRpcOutbox& Rpcs() const noexcept {
         return *rpcs_;
+    }
+
+    // RPC마다 센 것이다. 부르기, 보내기와 받기가 함께 적는다. 세는 것은 복제를 바꾸지 않는다.
+    NetRpcMeter& RpcMeter() const noexcept {
+        return rpcMeter_;
+    }
+
+    // 부르기, 보내기와 받기가 한 줄씩 적는 로그다. 켜고 끄는 것은 host가 한다.
+    NetRpcLog& RpcLog() const noexcept {
+        return rpcLog_;
     }
 
     uint32 Revision() const noexcept {
@@ -1023,6 +1035,8 @@ private:
     UniquePtr<NetTrafficMeter> meter_;
     UniquePtr<NetFieldReports> missingTargets_;
     UniquePtr<NetServerLevels> levels_;
+    mutable NetRpcMeter rpcMeter_; // rpcs_가 끝날 때까지 센다
+    mutable NetRpcLog rpcLog_;     // 이것도 그렇다
     UniquePtr<NetRpcOutbox> rpcs_;
     // NetServerReplicationDesc::allowedMissing이다.
     Array<Guid> allowedMissing_;

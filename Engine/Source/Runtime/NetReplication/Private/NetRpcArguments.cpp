@@ -1,6 +1,7 @@
 #include "NetRpcArguments.h"
 
 #include <Core/Move.h>
+#include <Core/Text/StringBuilder.h>
 #include <NetBase/NetMemory.h>
 #include <NetTransport/NetPacketWriter.h>
 #include <Object/FunctionCall.h>
@@ -94,6 +95,25 @@ void NetRpcArguments::Write(NetBitWriter& writer, const NetValueContext& context
     for (usize field = 0; field < schema_->Fields().Size(); ++field) {
         schema_->Write(field, State(), writer, ArgumentAudience, context);
     }
+}
+
+void NetRpcArguments::Describe(NetReferenceCodec& references, usize maxBytes,
+                               StringBuilderBase& out) const noexcept {
+    out.Append("(");
+    const usize start = out.View().ByteCount();
+    for (usize field = 0; field < schema_->Fields().Size(); ++field) {
+        const usize used = out.View().ByteCount() - start;
+        if (used >= maxBytes) {
+            out.AppendFormat(", {} more", schema_->Fields().Size() - field);
+            break;
+        }
+
+        out.AppendFormat("{}{}: ", field == 0 ? "" : ", ", schema_->Fields()[field].name);
+        (void)schema_->DescribeValue(field, State(), ArgumentAudience, &references,
+                                     {.maxBytes = maxBytes - used}, out);
+    }
+
+    out.Append(")");
 }
 
 Result<void> NetRpcArguments::Store(FunctionCall& call,

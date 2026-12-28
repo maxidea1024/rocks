@@ -5,6 +5,7 @@
 #include "NetSumReferences.h"
 #include "NetTrafficMeter.h"
 
+#include <NetReplication/NetRpcOutbox.h>
 #include <NetReplication/NetServerLevels.h>
 #include <NetReplication/NetServerReplication.h>
 #include <Object/ObjectRegistry.h>
@@ -136,6 +137,7 @@ void NetServerReplication::DescribeConnection(uint32 number, uint32 index,
     }
 
     out.Append("\n");
+    rpcs_->DescribeStream(number, index, out);
 }
 
 void NetServerReplication::DescribePart(const Slot& slot, usize number,

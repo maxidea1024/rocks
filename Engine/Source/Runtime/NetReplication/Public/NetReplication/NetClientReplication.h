@@ -12,6 +12,8 @@
 #include <NetReplication/NetReferenceIndex.h>
 #include <NetReplication/NetRole.h>
 #include <NetReplication/NetRpc.h>
+#include <NetReplication/NetRpcLog.h>
+#include <NetReplication/NetRpcMeter.h>
 #include <NetReplication/NetSchemaTable.h>
 #include <NetReplication/NetStateText.h>
 #include <NetReplication/NetStateStore.h>
@@ -342,6 +344,26 @@ public:
     // prefab을 다 읽기를 기다려 아직 만들지 못한 객체의 수다(NetObjectHost::Spawn의 NotReady). 모든
     // 대기 객체를 훑으므로 진단에만 쓴다.
     ROCKS_NETREPLICATION_API usize CountWaitingFor(const Guid& prefab) const noexcept;
+
+    // RPC마다 세기 시작한다. 첫 상태를 읽을 때도 부르므로, 그 전에 부르는 RPC까지 세려면 먼저
+    // 부른다. 여러 번 불러도 된다. 오류: OutOfMemory.
+    Result<void> TryPrepareRpcMeter() const noexcept {
+        return rpcMeter_.TryInitialize(*table_);
+    }
+
+    // RPC마다 센 것이다. 부르기, 보내기와 받기가 함께 적는다. 세는 것은 복제를 바꾸지 않는다.
+    NetRpcMeter& RpcMeter() const noexcept {
+        return rpcMeter_;
+    }
+
+    // 부르기, 보내기와 받기가 한 줄씩 적는 로그다. 켜고 끄는 것은 host가 한다.
+    NetRpcLog& RpcLog() const noexcept {
+        return rpcLog_;
+    }
+
+    // 서버가 부른 이 RPC(함수의 안정 ID)가 아직 돌지 않고 남은 흐름을 한 줄씩 쓴다. 오류: out의 것.
+    ROCKS_NETREPLICATION_API Result<void>
+    DescribeWaitingRpcs(const Guid& rpc, StringBuilderBase& out) const noexcept;
 
     // 받은 상태를 모두 쓴다. NetServerReplication::DescribeState와 짝이다. 오류: out의 것.
     ROCKS_NETREPLICATION_API Result<void> DescribeState(StringBuilderBase& out) const noexcept;
@@ -955,6 +977,8 @@ private:
     UniquePtr<NetSumReferences> sumReferences_;
     UniquePtr<NetCompareReferences> compareReferences_;
     // references_ 뒤에 만들고 먼저 없앤다.
+    mutable NetRpcMeter rpcMeter_; // rpcs_가 끝날 때까지 센다
+    mutable NetRpcLog rpcLog_;     // 이것도 그렇다
     UniquePtr<NetRpcInbox> rpcs_;
     Array<UniquePtr<Page>> pages_;
     // Registry의 자리마다 그 객체를 마지막으로 가졌던 복제 자리다. 지우지 않으므로 찾은 뒤 견준다.

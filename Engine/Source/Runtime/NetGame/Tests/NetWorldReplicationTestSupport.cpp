@@ -64,6 +64,10 @@ Result<void> GameLogCounter::Write(const LogEvent& event) noexcept {
     warnings += ours && event.level == LogLevel::Warning;
     errors += ours && event.level == LogLevel::Error;
     const bool below = event.category == StringView("NetRepl");
+    if (infos != nullptr && (ours || below) && event.level == LogLevel::Info) {
+        CHECK((infos->TryAppend(event.message) && infos->TryAppend("\n")));
+    }
+
     replicationErrors += below && event.level == LogLevel::Error;
     replicationWarnings += below && event.level == LogLevel::Warning;
     replicationNotes += below && event.level == LogLevel::Info;

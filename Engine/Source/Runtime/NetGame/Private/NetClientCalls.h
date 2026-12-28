@@ -4,6 +4,7 @@
 
 #include <Core/Result.h>
 #include <NetBase/NetTick.h>
+#include <NetGame/NetHostTypes.h>
 #include <NetReplication/NetClientRpcs.h>
 #include <NetTransport/NetProtocol.h>
 #include <Object/NetRpcSink.h>
@@ -25,7 +26,7 @@ class NetWorldReceiver;
 //   desc); if (auto attached = calls.Value()->TryAttach(); !attached) { return attached; }
 //   ...
 //   calls->SetStarted();            // PlayerStart를 받으면
-//   calls->BeginPass(settings);     // 송신 단계마다, 세션의 송신 앞에
+//   calls->BeginPass(settings, false); // 송신 단계마다, 세션의 송신 앞에
 //   if (calls->Failure() != NetCloseReason::None) { /* 그 까닭으로 닫는다 */ }
 class NetClientCalls final : public NetRpcSink {
 public:
@@ -41,7 +42,8 @@ public:
         rpcs_.SetStarted();
     }
 
-    void BeginPass(const NetRpcSettings& settings) noexcept;
+    // silent면 서버에서 한동안 아무것도 오지 않는다(NetClientRpcs::SetSilent).
+    void BeginPass(const NetReplicationSettings& settings, bool silent) noexcept;
     // BeginPass 뒤에 한 번이다.
     void SendMessages(NetMessageSender& sender) noexcept;
     bool WriteFrames(NetPacketWriter& packet) noexcept;
@@ -71,6 +73,9 @@ public:
 
 private:
     NetStatBlock& Stats() noexcept;
+    NetRpcMeter& Meter() noexcept;
+    // 보내기에 이르지 못한 부름이다. drop이 None이면 이쪽에서 돈다.
+    void LogCall(const TypeLease& type, ObjectHandle object, uint32 rpc, NetRpcDrop drop) noexcept;
     void Drop(ObjectHandle object, uint32 rpc, const NetRpcSubmit& drop) noexcept;
     // 소유한 객체의 OwnerClient RPC는 이쪽에서 바로 돈다.
     NetRpcDrop CheckLocal(ObjectHandle object) const noexcept;

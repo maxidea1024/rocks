@@ -10,14 +10,20 @@
 #include <Base/Compiler.h>
 #include <Core/Text/NumberText.h>
 #include <Gameplay/GameplayWorldSubsystem.h>
+#include <Meta/TypeSchema.h>
+#include <NetReplication/NetClientRpcs.h>
+#include <NetReplication/NetRpcMeter.h>
+#include <NetReplication/NetServerRpcs.h>
 #include <NetReplication/NetTypeNames.h>
+#include <NetReplication/NetTypeSchema.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/Clock.h>
 #include <World/Actor.generated.h>
 #include <World/World.h>
 
 // 복제를 들여다보는 콘솔 명령의 본문이다(Docs/Design/GameNetworking 6.42–6.44절): net.object,
-// net.schemas, net.top, net.dump_state, net.levels(6.57절), net.assets(6.59절), net.player(6.65절).
+// net.schemas, net.top, net.dump_state, net.levels(6.57절), net.assets(6.59절), net.player(6.65절),
+// net.rpcs(8.19절).
 // 읽기만 하고 게임 코드를 부르지 않는다.
 namespace rocks::net {
 namespace {
@@ -233,9 +239,84 @@ Result<void> NetHost::DescribeObject(StringView target, uint32 connectionId,
     options.label = label.View();
     // NetWorldReceiver::Settle에 주는 것과 같은 시계다.
     options.nowNs = platform::MonotonicNanoseconds();
-    return side.server != nullptr
-               ? side.server->Replication().DescribeObject(id, options, NetValueContext{}, out)
-               : side.client->Replication().DescribeObject(id, options, out);
+    if (side.server != nullptr) {
+        if (auto written =
+                side.server->Replication().DescribeObject(id, options, NetValueContext{}, out);
+            !written) {
+            return written;
+        }
+
+        const NetServerRpcs* received = server_->ReceivedRpcs();
+        return received != nullptr ? received->DescribeStream(id, options, out) : out.Status();
+    }
+
+    if (auto written = side.client->Replication().DescribeObject(id, options, out); !written) {
+        return written;
+    }
+
+    const NetClientRpcs* called = client_ ? client_->CalledRpcs() : nullptr;
+    return called != nullptr
+               ? called->DescribeStream(id, client_->Session()->Endpoint().NowNs(), out)
+               : out.Status();
+}
+
+Result<void> NetHost::DescribeRpcs(StringView name, StringBuilderBase& out) noexcept {
+    NetWorldReplication* server = server_ ? server_->Replication() : nullptr;
+    if (world_ == nullptr || (server == nullptr && !receiver_)) {
+        return out.TryAppend(NoWorldText);
+    }
+
+    struct Queues {
+        NetObjectTextOptions options;
+        const NetServerReplication* sent = nullptr;
+        const NetServerRpcs* received = nullptr;
+        const NetClientReplication* client = nullptr;
+        const NetClientRpcs* called = nullptr;
+    } queues;
+    Array<uint32> shown(NetAllocator());
+    if (server != nullptr) {
+        if (auto listed = server_->ListConnectionIds(shown); !listed) {
+            return listed;
+        }
+
+        queues.options.shownConnections = shown.View();
+        queues.sent = &server->Replication();
+        queues.received = server_->ReceivedRpcs();
+    } else {
+        queues.client = &receiver_->Replication();
+        queues.called = client_ ? client_->CalledRpcs() : nullptr;
+    }
+
+    // 쓰지 못한 것은 out이 기억한다.
+    const auto waiting = [](const NetRpcSchema& rpc, StringBuilderBase& text, void* user) noexcept {
+        const auto& from = *static_cast<const Queues*>(user);
+        const Guid& id = rpc.function->id;
+        if (from.sent != nullptr) {
+            (void)from.sent->Rpcs().DescribeWaiting(id, from.options, text);
+        }
+
+        if (from.received != nullptr) {
+            (void)from.received->DescribeWaiting(id, from.options, text);
+        }
+
+        if (from.client != nullptr) {
+            (void)from.client->DescribeWaitingRpcs(id, text);
+        }
+
+        if (from.called != nullptr) {
+            (void)from.called->DescribeWaiting(id, text);
+        }
+    };
+    const NetRpcMeter& meter =
+        server != nullptr ? queues.sent->RpcMeter() : queues.client->RpcMeter();
+    auto described = meter.Describe(name, out, waiting, &queues);
+    if (!described && described.Error() == ErrorCode::NotFound) {
+        AppendQuoted(out.Append("no RPC of this world starts with "), name);
+        out.Append("\n");
+        return out.Status();
+    }
+
+    return described;
 }
 
 Result<void> NetHost::DescribeSchemas(StringBuilderBase& out) noexcept {

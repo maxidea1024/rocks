@@ -445,6 +445,10 @@ Result<void> NetClientReplication::TryPrepare() noexcept {
         compareReferences_ = Move(made.Value());
     }
 
+    if (auto ready = TryPrepareRpcMeter(); !ready) {
+        return ready;
+    }
+
     if (!rpcs_) {
         auto made = UniquePtr<NetRpcInbox>::TryMake(NetAllocator(), *this);
         if (!made) {

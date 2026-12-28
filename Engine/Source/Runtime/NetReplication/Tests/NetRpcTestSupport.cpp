@@ -1,5 +1,7 @@
 #include "NetRpcTestSupport.h"
 
+#include "NetRpcMeterChecks.h"
+
 namespace rocks::net::test {
 namespace {
 
@@ -36,6 +38,7 @@ RpcBed::RpcBed(ReplicationTypes& types, const RpcBedDesc& desc) noexcept
                {.settings = desc.settings, .placed = desc.serverPlaces, .stats = &server.stats}),
       sink(*this), player(server.Make<reflection_fixture::ReplicatedModel>()) {
     REQUIRE(receiver.AddConnection(connection, now));
+    REQUIRE(client.replication.TryPrepareRpcMeter());
     REQUIRE(client.registry.SetNetRpcSink(client.host.access, &sink));
     if (desc.started) {
         Start();
@@ -161,7 +164,9 @@ bool RpcBed::IsBalanced() const noexcept {
                                         sender.PendingCalls() &&
            Got(StatRpcReceived) == Got(StatRpcExecuted) + Got(StatRpcEmpty) +
                                        AllDropsAt(server.stats, NetRpcStage::Receive) +
-                                       receiver.QueuedCount() + receiver.HeldCount();
+                                       receiver.QueuedCount() + receiver.HeldCount() &&
+           SendsAgree(client.replication.RpcMeter(), client.stats) &&
+           ReceivesAgree(server.replication.RpcMeter(), server.stats);
 }
 
 bool RpcBed::FindSender(uint32 connection_, NetRpcSender& found) noexcept {

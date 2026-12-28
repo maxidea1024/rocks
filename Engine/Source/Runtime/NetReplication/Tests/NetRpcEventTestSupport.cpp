@@ -1,5 +1,7 @@
 #include "NetRpcEventTestSupport.h"
 
+#include "NetRpcMeterChecks.h"
+
 namespace rocks::net::test {
 namespace {
 
@@ -158,11 +160,13 @@ bool RpcEventBed::IsBalanced() const noexcept {
         const uint64 ended = Got(StatRpcExecuted, at) + Got(StatRpcEmpty, at) +
                              AllDropsAt(clients_[at]->stats, NetRpcStage::Receive) +
                              clients_[at]->replication.WaitingRpcCount();
-        balanced = balanced && Got(StatRpcReceived, at) == ended;
+        balanced = balanced && Got(StatRpcReceived, at) == ended &&
+                   ReceivesAgree(clients_[at]->replication.RpcMeter(), clients_[at]->stats);
     }
 
     const uint64 held = server.replication.Rpcs().HeldCalls();
-    return balanced && server.stats.Value(StatRpcHolding) == static_cast<double>(held) &&
+    return balanced && SendsAgree(server.replication.RpcMeter(), server.stats) &&
+           server.stats.Value(StatRpcHolding) == static_cast<double>(held) &&
            Sent(StatRpcCalled) ==
                Sent(StatRpcQueued) + AllDropsAt(server.stats, NetRpcStage::Call) + held &&
            Sent(StatRpcEnqueued) == Sent(StatRpcConfirmed) + Sent(StatRpcUnreliableSent) +

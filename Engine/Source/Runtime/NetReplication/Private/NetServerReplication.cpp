@@ -119,6 +119,10 @@ Result<void> NetServerReplication::TryInitialize(const NetServerReplicationDesc&
         }
     }
 
+    if (auto ready = rpcMeter_.TryInitialize(*table_); !ready) {
+        return ready;
+    }
+
     if (auto attached = capture_.TryAttach(); !attached) {
         return attached;
     }

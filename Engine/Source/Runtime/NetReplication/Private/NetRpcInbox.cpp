@@ -5,6 +5,8 @@
 #include "NetReplicationLog.h"
 #include "NetRpcArguments.h"
 #include "NetRpcNameCounts.h"
+#include "NetRpcWait.h"
+#include "NetStateTextParts.h"
 
 #include <Core/Text/StringBuilder.h>
 #include <NetBase/NetMemory.h>
@@ -31,10 +33,12 @@ struct NetRpcInbox::Call {
     NetObjectReference target{};
     Flow* flow = nullptr; // 대기열에 있는 동안 있다
     uint64 serverTick = 0;
-    usize bytes = 0; // 상한에 세는 크기
+    usize bytes = 0;     // 상한에 세는 크기
+    uint16 sequence = 0; // 신뢰 RPC만
     uint8 number = 0;
     bool reliable = false;
     bool large = false;
+    NetRpcHeadWatch watch{}; // 맨 앞이 된 때부터 본다
 };
 
 // 앞의 것보다 먼저 온 RPC 하나다.
@@ -94,6 +98,8 @@ struct NetRpcInbox::Flow {
     uint64 blockedRun = 0;
     // 그 까닭이 메모리면 같은 수다.
     uint64 starvedRun = 0;
+    // NoteStalls가 이 번째에 이 흐름의 맨 앞을 보았다.
+    uint64 stallPass = 0;
     // 다 돌면 parts를 host가 놓게 한다.
     bool dropsParts = false;
     // 번호를 비운 객체의 그 번호다(Keep). 아니면 null이다.
@@ -122,8 +128,40 @@ void NetRpcInbox::Count(const NetStat& stat) noexcept {
     }
 }
 
-void NetRpcInbox::CountDrop(NetRpcDrop why) noexcept {
+void NetRpcInbox::CountDrop(NetRpcDrop why, const NetRpcSchema* rpc,
+                            const NetRpcLogLine& line) noexcept {
     CountRpcDrop(stats_, NetRpcStage::Receive, why);
+    if (rpc != nullptr) {
+        owner_->RpcMeter().AddDrop(rpc->function->id, NetRpcStage::Receive, why);
+    }
+
+    owner_->RpcLog().WriteDrop("received and dropped", why, line);
+}
+
+NetRpcLogLine NetRpcInbox::LineOf(const Call& call) noexcept {
+    return {.rpc = call.Schema().FullName(),
+            .object = call.target,
+            .hasSequence = call.reliable,
+            .sequence = call.sequence,
+            .arguments = &call.arguments,
+            .references = &references_};
+}
+
+void NetRpcInbox::CountDrop(NetRpcDrop why, const Call& call) noexcept {
+    NetRpcLogLine line;
+    if (owner_->RpcLog().IsOn()) {
+        references_.Begin(const_cast<Array<NetPlacedName>&>(call.placed));
+        line = LineOf(call);
+    }
+
+    CountDrop(why, &call.Schema(), line);
+}
+
+void NetRpcInbox::CountReceived(const NetRpcSchema* rpc) noexcept {
+    Count(StatRpcReceived);
+    if (rpc != nullptr) {
+        owner_->RpcMeter().Add(rpc->function->id, NetRpcTally::Received);
+    }
 }
 
 void NetRpcInbox::PublishGauges() noexcept {
@@ -186,7 +224,12 @@ Result<void> NetRpcInbox::Read(NetBitReader& reader, uint32 index,
             return Corrupt(reader);
         }
 
-        Arrived arrived{.sequence = item.sequence, .reliable = item.reliable, .live = item.live};
+        Arrived arrived{
+            .target = {.object = NetObjectId(index, slot != nullptr ? slot->generation : uint8{0}),
+                       .part = item.part},
+            .sequence = item.sequence,
+            .reliable = item.reliable,
+            .live = item.live};
         arrived.received = item.reliable && known_ &&
                            (flow != nullptr ? flow->Ahead(item.sequence)
                                             : NetRpcSequenceOffset(0, item.sequence)) < 0;
@@ -230,8 +273,21 @@ Result<void> NetRpcInbox::ReadLarge(NetBitReader& reader, const NetRpcItem& item
                                    ? NetRpcDrop::StaleEpoch
                                    : NetRpcDrop::None;
     if (refused != NetRpcDrop::None) {
-        Count(StatRpcReceived);
-        CountDrop(refused);
+        // 자리를 이어받은 다른 객체의 RPC로 세지 않는다.
+        const auto* part = slot != nullptr && slot->generation == item.object.Generation()
+                               ? NetClientReplication::FindPart(*slot, item.part)
+                               : nullptr;
+        const NetTypeSchema* type =
+            part != nullptr && part->ref.IsValid() ? owner_->store_.Type(part->ref).Get() : nullptr;
+        const NetRpcSchema* rpc = type != nullptr && item.number < type->Rpcs().Size()
+                                      ? &type->Rpcs()[item.number]
+                                      : nullptr;
+        CountReceived(rpc);
+        CountDrop(refused, rpc,
+                  {.rpc = rpc != nullptr ? rpc->FullName() : StringView(),
+                   .object = {.object = item.object, .part = item.part},
+                   .hasSequence = true,
+                   .sequence = item.sequence});
         return Result<void>::Success();
     }
 
@@ -253,7 +309,10 @@ Result<void> NetRpcInbox::ReadLarge(NetBitReader& reader, const NetRpcItem& item
     read_.Clear();
     lost_ = 0;
     known_ = true;
-    Arrived arrived{.sequence = item.sequence, .reliable = true, .live = true};
+    Arrived arrived{.target = {.object = item.object, .part = item.part},
+                    .sequence = item.sequence,
+                    .reliable = true,
+                    .live = true};
     if (auto read = ReadCall(reader, item, index, *slot, serverTick, arrived); !read) {
         if (read.Error() == ErrorCode::OutOfMemory) {
             Count(StatRpcRetried);
@@ -301,6 +360,7 @@ Result<void> NetRpcInbox::ReadCall(NetBitReader& reader, const NetRpcItem& item,
         return Result<void>::Failure(ErrorCode::CorruptData);
     }
 
+    arrived.rpc = &schema;
     const auto refuse = [&]() noexcept {
         arrived.call.Reset();
         if (item.reliable) {
@@ -321,6 +381,7 @@ Result<void> NetRpcInbox::ReadCall(NetBitReader& reader, const NetRpcItem& item,
     call.type = type;
     call.target = {.object = NetObjectId(index, slot.generation), .part = item.part};
     call.serverTick = serverTick;
+    call.sequence = item.sequence;
     call.number = item.number;
     call.reliable = item.reliable;
     call.large = item.large;
@@ -411,8 +472,8 @@ void NetRpcInbox::Accept(uint32 index) noexcept {
 
     read_.Clear();
     for (; lost_ != 0; --lost_) {
-        Count(StatRpcReceived);
-        CountDrop(NetRpcDrop::NoMemory);
+        CountReceived(nullptr);
+        CountDrop(NetRpcDrop::NoMemory, nullptr, {});
     }
 
     if (overflowed_) {
@@ -432,7 +493,7 @@ void NetRpcInbox::AcceptOne(Flow* flow, Arrived& arrived) noexcept {
         return;
     }
 
-    Count(StatRpcReceived);
+    CountReceived(arrived.rpc);
     if (!arrived.live) {
         Count(StatRpcEmpty);
     }
@@ -449,7 +510,11 @@ void NetRpcInbox::AcceptOne(Flow* flow, Arrived& arrived) noexcept {
     }
 
     if (arrived.drop != NetRpcDrop::None) {
-        CountDrop(arrived.drop);
+        CountDrop(arrived.drop, arrived.rpc,
+                  {.rpc = arrived.rpc != nullptr ? arrived.rpc->FullName() : StringView(),
+                   .object = arrived.target,
+                   .hasSequence = arrived.reliable,
+                   .sequence = arrived.sequence});
     }
 
     if (flow == nullptr) {
@@ -545,7 +610,7 @@ void NetRpcInbox::DropHeld(Flow& flow, NetRpcDrop why) noexcept {
     for (const Held& held : flow.held) {
         flow.bytes -= held.call->bytes;
         --heldCount_;
-        CountDrop(why);
+        CountDrop(why, *held.call);
     }
 
     flow.held.Clear();
@@ -575,7 +640,7 @@ void NetRpcInbox::Remove(uint32 index, NetRpcDrop why) noexcept {
         usize kept = 0;
         for (usize at = 0; at < queue_.Size(); ++at) {
             if (queue_[at]->flow == flow) {
-                CountDrop(why);
+                CountDrop(why, *queue_[at]);
                 continue;
             }
 
@@ -665,7 +730,15 @@ void NetRpcInbox::Clear(NetRpcDrop why) noexcept {
         platform::Fatal("the RPCs from the server were cleared while one was running");
     }
 
-    CountRpcDrop(stats_, NetRpcStage::Receive, why, queue_.Size() + heldCount_);
+    for (const UniquePtr<Call>& call : queue_) {
+        CountDrop(why, *call);
+    }
+
+    flows_.ForEach([&](const uint32&, const UniquePtr<Flow>& flow) noexcept {
+        for (const Held& held : flow->held) {
+            CountDrop(why, *held.call);
+        }
+    });
     queue_.Clear();
     flows_.Clear();
     while (!kept_.IsEmpty()) {
@@ -705,7 +778,7 @@ void NetRpcInbox::Run(bool last) noexcept {
         UniquePtr<Call> call = Move(queue_[at]);
         Flow& flow = *call->flow;
         if (stopped_ != NetRpcDrop::None) {
-            CountDrop(stopped_); // 앞의 본문이 접속을 끝냈다
+            CountDrop(stopped_, *call); // 앞의 본문이 접속을 끝냈다
         } else if (!TryRun(*call, flow, last)) {
             if (call->reliable) {
                 flow.blockedRun = runs_;
@@ -732,6 +805,120 @@ void NetRpcInbox::Run(bool last) noexcept {
     }
 
     PublishGauges();
+}
+
+NetRpcWait NetRpcInbox::WaitOf(const Call& call, bool isFirst) const noexcept {
+    return !isFirst || IsBehindKept(call)                 ? NetRpcWait::Behind
+           : runs_ != 0 && call.flow->starvedRun == runs_ ? NetRpcWait::Memory
+                                                          : NetRpcWait::Start;
+}
+
+void NetRpcInbox::NoteStalls(uint64 nowNs) noexcept {
+    ++stallPasses_;
+    for (const UniquePtr<Call>& call : queue_) {
+        Flow& flow = *call->flow;
+        if (!call->reliable || flow.stallPass == stallPasses_) {
+            continue; // 앞의 것이 막혀 있으면 그것이 알린다
+        }
+
+        flow.stallPass = stallPasses_;
+        uint64 quiet = 0;
+        const NetRpcWait wait = WaitOf(*call, true);
+        if (wait != NetRpcWait::Behind && call->watch.Note(0, nowNs) &&
+            stalls_.TryTake(nowNs, quiet)) {
+            WarnNetRpcStall({.object = call->target.object,
+                             .rpc = call->Schema().FullName(),
+                             .wait = wait,
+                             .waitedNs = call->watch.WaitedNs(nowNs),
+                             .count = flow.reliable},
+                            0, true, quiet);
+        }
+    }
+
+    if (uint64 quiet = 0; stalls_.TryFlush(nowNs, quiet)) {
+        WarnNetRpcStalls(0, true, quiet);
+    }
+}
+
+void NetRpcInbox::DescribeStream(NetObjectId object, uint64 nowNs,
+                                 StringBuilderBase& out) const noexcept {
+    const Flow* current = FindFlow(object.Index());
+    const auto describe = [&](const Flow& flow) noexcept {
+        out.AppendFormat("  RPCs from the server: expects {}, ", flow.expected);
+        NetRpcWaitList list(out);
+        auto sequence = static_cast<uint16>(flow.expected - flow.reliable);
+        uint64 waited = 0;
+        bool first = true;
+        for (const UniquePtr<Call>& call : queue_) {
+            if (call->flow != &flow) {
+                continue;
+            }
+
+            if (!call->reliable) {
+                list.AddUnreliable(call->Schema().FullName());
+                continue;
+            }
+
+            list.Add(sequence++, call->Schema().FullName(), WaitOf(*call, first));
+            waited = first ? call->watch.WaitedNs(nowNs) : waited;
+            first = false;
+        }
+
+        for (const Held& held : flow.held) {
+            list.Add(held.sequence, held.call->Schema().FullName(), NetRpcWait::Earlier);
+        }
+
+        list.Finish();
+        if (waited != 0) {
+            out.AppendFormat("; the first for {:.1f} s", static_cast<double>(waited) / 1e9);
+        }
+
+        out.Append("\n");
+    };
+    for (const UniquePtr<Flow>& flow : kept_) {
+        if (flow->kept == object) {
+            describe(*flow);
+        }
+    }
+
+    if (const auto* slot = owner_->FindSlot(object.Index());
+        current != nullptr && slot != nullptr && slot->generation == object.Generation() &&
+        (current->expected != 0 || current->HasCalls() || !current->held.IsEmpty())) {
+        describe(*current);
+    }
+}
+
+void NetRpcInbox::DescribeWaiting(const Guid& rpc, StringBuilderBase& out) const noexcept {
+    NetRpcWaitingStreams streams(out);
+    const auto describe = [&](const Flow& flow, NetObjectId object) noexcept {
+        usize count = 0;
+        NetRpcWait wait = NetRpcWait::Earlier;
+        bool first = true;
+        for (const UniquePtr<Call>& call : queue_) {
+            if (call->flow == &flow && call->reliable) {
+                if (call->Schema().function->id == rpc) {
+                    wait = count++ == 0 ? WaitOf(*call, first) : wait;
+                }
+
+                first = false;
+            }
+        }
+
+        for (const Held& held : flow.held) {
+            count += held.call->Schema().function->id == rpc ? 1 : 0;
+        }
+
+        streams.Add(0, object, count, wait);
+    };
+    flows_.ForEach([&](const uint32& index, const UniquePtr<Flow>& flow) noexcept {
+        const auto* slot = owner_->FindSlot(index);
+        describe(*flow, NetObjectId(index, slot != nullptr ? slot->generation : uint8{0}));
+    });
+    for (const UniquePtr<Flow>& flow : kept_) {
+        describe(*flow, flow->kept);
+    }
+
+    streams.Finish();
 }
 
 ObjectHandle NetRpcInbox::RootOf(const Call& call) const noexcept {
@@ -762,14 +949,14 @@ bool NetRpcInbox::TryRun(const Call& call, Flow& flow, bool last) noexcept {
     ObjectHandle object;
     switch (Ask(call, object)) {
     case Readiness::Gone:
-        CountDrop(NetRpcDrop::NoObject);
+        CountDrop(NetRpcDrop::NoObject, call);
         return true;
     case Readiness::Waiting:
         if (call.reliable || !last) {
             return false;
         }
 
-        CountDrop(NetRpcDrop::NotStarted);
+        CountDrop(NetRpcDrop::NotStarted, call);
         return true;
     case Readiness::Ready:
         break;
@@ -783,9 +970,10 @@ bool NetRpcInbox::TryRun(const Call& call, Flow& flow, bool last) noexcept {
     }
 
     if (why != NetRpcDrop::None) {
-        CountDrop(why);
+        CountDrop(why, call);
     } else {
         Count(StatRpcExecuted);
+        owner_->RpcMeter().Add(call.Schema().function->id, NetRpcTally::Executed);
     }
 
     return true;
@@ -862,6 +1050,8 @@ NetRpcDrop NetRpcInbox::Invoke(const Call& call, ObjectHandle object, bool& late
         Count(StatRpcUnresolvedArg);
     }
 
+    // 본문이 부르는 것의 줄보다 앞에 온다.
+    owner_->RpcLog().Write("runs:", LineOf(call));
     owner_->NoteStep("ran", call.target.object, NetClientReplication::WholeObject,
                      call.Schema().FullName());
     const rocks::detail::RpcScope scope({.registry = owner_->registry_,

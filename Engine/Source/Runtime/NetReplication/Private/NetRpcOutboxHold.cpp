@@ -103,6 +103,16 @@ NetRpcSubmit NetRpcOutbox::Hold(const Target& target, ObjectHandle object, uint3
         call.large = large;
     }
 
+    if (made && replication_->RpcLog().IsOn()) {
+        NetHeldRpc& call = *made.Value();
+        references_->Begin(stats_, call.literals);
+        replication_->RpcLog().Write("held:", {.rpc = schema.FullName(),
+                                               .object = target.reference,
+                                               .handle = object,
+                                               .arguments = &call.values,
+                                               .references = references_.Get()});
+    }
+
     if (!made || !hold_->TryAdd(target.root, Move(made.Value()))) {
         if (target.ready && reliable) {
             FailReceivers(target, schema);

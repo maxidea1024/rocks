@@ -213,6 +213,7 @@ TEST(NetGameServerCommand_TheAccountDecidesWhatRuns) {
         {"NET.STATUS", false},      {"net.statusx", false},
         {"\"net.status\"", false},  {"net.status;net.kick 1", false},
         {"cheat.nothing", false},   {"obj.set x y z", true},
+        {"net.rpcs Rpc", true},
     };
     for (const uint32 flags : {uint32{0}, NetAuthDeveloper, NetAuthAdmin | NetAuthDeveloper}) {
         Desk desk(flags);

@@ -50,6 +50,11 @@ public:
     virtual Result<NetObjectReference> ReadObject(NetBitReader& reader) noexcept = 0;
     // 상태에 든 배치 참조의 이름이다. 두 쪽이 같다.
     virtual NetPlacedName PlacedNameOf(const NetObjectReference& reference) noexcept = 0;
+    // 배치 참조가 이 상태에서만 뜻이 있는 자리면 지금의 번호다. 아직 없으면 null이다. 다른 것은
+    // 그대로 준다. 상태를 글로 쓸 때만 부른다.
+    virtual NetObjectReference CurrentOf(const NetObjectReference& reference) noexcept {
+        return reference;
+    }
 
     // 보낼 수 있는 이름인지다. 아니면 그 이유다.
     virtual Result<void> CheckName(Name name) noexcept = 0;

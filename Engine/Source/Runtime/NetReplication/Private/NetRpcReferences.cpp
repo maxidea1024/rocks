@@ -92,8 +92,7 @@ void NetRpcLiteralReferences::WriteObject(NetBitWriter& writer,
 
     if (IsUnregistered(reference)) {
         // 그사이 번호를 얻었다. 아니면 null이다.
-        const ObjectHandle object = literals_->unregistered[reference.part & ~UnregisteredPart];
-        WriteNumber(writer, NumberOf(object));
+        WriteNumber(writer, NumberOf(UnregisteredOf(reference)));
         return;
     }
 
@@ -112,6 +111,11 @@ void NetRpcLiteralReferences::WriteNumber(NetBitWriter& writer,
 
 NetPlacedName NetRpcLiteralReferences::PlacedNameOf(const NetObjectReference& reference) noexcept {
     return literals_->placed[reference.part - 1];
+}
+
+NetObjectReference
+NetRpcLiteralReferences::CurrentOf(const NetObjectReference& reference) noexcept {
+    return IsUnregistered(reference) ? NumberOf(UnregisteredOf(reference)) : reference;
 }
 
 Result<void> NetRpcLiteralReferences::CheckName(Name name) noexcept {

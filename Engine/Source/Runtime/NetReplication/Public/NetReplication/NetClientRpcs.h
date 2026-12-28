@@ -6,6 +6,8 @@
 #include <Core/Memory/UniquePtr.h>
 #include <NetReplication/NetObjectReference.h>
 #include <NetReplication/NetRpc.h>
+#include <NetReplication/NetRpcMeter.h>
+#include <NetReplication/NetRpcStallLimit.h>
 #include <NetTransport/NetSendLedger.h>
 #include <Object/ObjectAccessContext.h>
 #include <Object/ObjectHandle.h>
@@ -26,6 +28,7 @@ class NetRpcSendReferences;
 class NetStatBlock;
 struct NetPacketFate;
 struct NetRpcSchema;
+enum class NetRpcWait : uint8;
 
 struct NetClientRpcsDesc {
     NetRpcSettings settings{};
@@ -92,6 +95,12 @@ public:
                                                  Span<const void* const> arguments, uint64 nowNs,
                                                  NetStatBlock* stats) noexcept;
 
+    // 서버에서 한동안 아무것도 오지 않는지다(NetConnection::IsUnstable). 그동안은 막힌 흐름을
+    // 경고하지 않는다. BeginPass 앞에 부른다.
+    void SetSilent(bool silent) noexcept {
+        silent_ = silent;
+    }
+
     // 송신 단계를 시작한다. 이제 보낼 수 없는 것을 버리고 오래 기다린 비신뢰 RPC를 버린다.
     ROCKS_NETREPLICATION_API void BeginPass(uint64 nowNs, NetStatBlock* stats) noexcept;
 
@@ -128,6 +137,14 @@ public:
     // 확정되지 않은 신뢰 RPC의 이름별 수를 한 줄로 쓴다("A::Fire x12, B::Use x3"). 오류: out의 것.
     ROCKS_NETREPLICATION_API Result<void> DescribePending(StringBuilderBase& out) const noexcept;
 
+    // object의 흐름을 한 줄로 쓴다(net.object): 회차, 다음 순번, 남은 것과 기다리는 까닭. 부른 적이
+    // 없으면 쓰지 않는다. nowNs는 BeginPass의 것과 같은 시계다. 오류: out의 것.
+    ROCKS_NETREPLICATION_API Result<void> DescribeStream(NetObjectId object, uint64 nowNs,
+                                                         StringBuilderBase& out) const noexcept;
+    // 이 RPC(함수의 안정 ID)가 남은 흐름을 한 줄씩 쓴다. 오류: out의 것.
+    ROCKS_NETREPLICATION_API Result<void> DescribeWaiting(const Guid& rpc,
+                                                          StringBuilderBase& out) const noexcept;
+
 private:
     struct Call;
     struct Stream;
@@ -157,7 +174,18 @@ private:
     void WarnHalfFull(Stream& stream, StringView name) noexcept;
     void RefreshCalls(Stream& stream, uint64 nowNs, NetStatBlock* stats) noexcept;
     void DropCalls(Stream& stream, NetRpcDrop why, NetStatBlock* stats) noexcept;
+    // 통계와 RPC마다의 수를 함께 센다. call은 빈 순번이 아니다.
+    // 통계와 RPC마다의 수와 로그에 함께 적는다.
+    void CountDrop(NetRpcDrop why, const Stream& stream, const Call& call,
+                   NetStatBlock* stats) const noexcept;
+    void Count(const NetStat& stat, NetRpcTally what, const NetRpcSchema& rpc,
+               NetStatBlock* stats) const noexcept;
+    // 인자를 실었다.
+    void CountSent(const Call& call, NetStatBlock* stats) const noexcept;
     void RemoveStream(usize position) noexcept;
+    NetRpcWait WaitOf(const Stream& stream, usize at) const noexcept;
+    // 신뢰 RPC의 맨 앞이 오래 그대로면 알린다.
+    void NoteStall(Stream& stream, uint64 nowNs) noexcept;
     // 신뢰 RPC의 크기를 상한에서 뺀다.
     void ReleaseBytes(Stream& stream, const Call& call) noexcept;
     // 빈 순번으로 바꾼다.
@@ -188,7 +216,9 @@ private:
     usize pendingBytes_ = 0;
     uint32 cursor_ = 0;
     uint32 nextMessage_ = 0; // SendMessages가 이 번호의 객체부터 본다
+    NetRpcStallLimit stalls_{};
     uint8 worldEpoch_;
+    bool silent_ = false;
     bool started_ = false;
     bool closed_ = false;
     bool overflowed_ = false;

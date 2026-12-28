@@ -194,6 +194,17 @@ Result<void> RunTop(cvar::CommandContext& context, StringView arguments) noexcep
     return Finish(context, Move(described), text);
 }
 
+// "[이름]": "Door::Open"의 앞부분이나 전체다.
+Result<void> RunRpcs(cvar::CommandContext& context, StringView arguments) noexcept {
+    NetHost* host = HostOf(context);
+    if (host == nullptr) {
+        return Result<void>::Success();
+    }
+
+    StringBuilder<> text(context.GetAllocator());
+    return Finish(context, host->DescribeRpcs(arguments.TrimAscii(), text), text);
+}
+
 // "[연결]"
 Result<void> RunDumpState(cvar::CommandContext& context, StringView arguments) noexcept {
     NetHost* host = HostOf(context);
@@ -298,6 +309,10 @@ constinit cvar::ConsoleCommand SchemasCommand =
 constinit cvar::ConsoleCommand TopCommand = cvar::Command<&RunTop>("net.top").Help(
     "Print what the server sent most in the last second: net.top schemas, or objects "
     "and fields while net.stats.fields is on");
+constinit cvar::ConsoleCommand RpcsCommand =
+    cvar::Command<&RunRpcs>("net.rpcs")
+        .Help("Count what happened to each RPC of this world and why some were dropped. With a "
+              "name, also list the objects where it is waiting and for what: net.rpcs Door::Open");
 constinit cvar::ConsoleCommand DumpStateCommand =
     cvar::Command<&RunDumpState>("net.dump_state")
         .Help("Write the whole replicated state to Saved/NetStates to compare a server with a "
@@ -324,16 +339,16 @@ constinit cvar::ConsoleCommand ServerExecCommand =
 
 Result<void> RegisterCommands(config::ConfigContext& context) noexcept {
     return context.Register(OpenCommand, DisconnectCommand, StatusCommand, KickCommand,
-                            SchemaCommand, ObjectCommand, SchemasCommand, TopCommand,
+                            SchemaCommand, ObjectCommand, SchemasCommand, TopCommand, RpcsCommand,
                             DumpStateCommand, LevelsCommand, AssetsCommand, PlayerCommand,
                             ServerExecCommand);
 }
 
 Span<const cvar::ConsoleCommand* const> Commands() noexcept {
     static const cvar::ConsoleCommand* const List[] = {
-        &OpenCommand,   &DisconnectCommand, &StatusCommand,    &KickCommand,      &SchemaCommand,
-        &ObjectCommand, &SchemasCommand,    &TopCommand,       &DumpStateCommand, &LevelsCommand,
-        &AssetsCommand, &PlayerCommand,     &ServerExecCommand};
+        &OpenCommand,   &DisconnectCommand, &StatusCommand, &KickCommand,      &SchemaCommand,
+        &ObjectCommand, &SchemasCommand,    &TopCommand,    &RpcsCommand,      &DumpStateCommand,
+        &LevelsCommand, &AssetsCommand,     &PlayerCommand, &ServerExecCommand};
     return Span<const cvar::ConsoleCommand* const>(List);
 }
 

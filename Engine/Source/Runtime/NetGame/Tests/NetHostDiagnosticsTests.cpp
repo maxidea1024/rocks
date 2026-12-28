@@ -8,7 +8,7 @@
 #include <WorldTestFixtures/ReplicatedActorFixture.generated.h>
 
 // 복제를 들여다보는 콘솔 명령의 시험이다(Docs/Design/GameNetworking 6.42–6.44절): net.object,
-// net.schemas, net.top, net.dump_state.
+// net.schemas, net.top, net.dump_state, net.rpcs.
 namespace rocks::net::test::net_host_diagnostics_tests_file {
 
 using namespace net_game;
@@ -110,6 +110,9 @@ TEST(NetHostDiagnostics_WithoutAWorldTheySaySo) {
     CHECK(Has(answer.Traffic(host, "schemas"), "only a server"));
     answer.text.Clear();
     CHECK(host.DescribeSchemas(answer.text));
+    CHECK(Has(answer.text.View(), "no replicated world is open"));
+    answer.text.Clear();
+    CHECK(host.DescribeRpcs({}, answer.text));
     CHECK(Has(answer.text.View(), "no replicated world is open"));
 }
 
@@ -412,7 +415,7 @@ TEST(NetHostDiagnostics_SurviveFailedAllocations) {
     table.Step();
     rocks::test::NFailAllocator failing(table.allocator);
     ScopedNetAllocatorOverride scope(failing);
-    for (uint32 kind = 0; kind < 3; ++kind) {
+    for (uint32 kind = 0; kind < 4; ++kind) {
         uint64 attempt = 1;
         for (;; ++attempt) {
             REQUIRE(attempt < 10'000);
@@ -420,6 +423,7 @@ TEST(NetHostDiagnostics_SurviveFailedAllocations) {
             failing.FailOnAttempt(attempt);
             const auto described = kind == 0   ? host.DescribeObject("ReplicatedActor", 0, text)
                                    : kind == 1 ? host.DescribeSchemas(text)
+                                   : kind == 2 ? host.DescribeRpcs({}, text)
                                                : host.DescribeTraffic("schemas", 0, text);
             const bool reached = failing.Attempts() >= attempt;
             failing.DisableFailure();
@@ -447,7 +451,7 @@ TEST(NetHostDiagnostics_CommandsReadTheirArguments) {
         return console->text.View();
     };
     for (const StringView line :
-         {"net.object 1", "net.schemas", "net.top", "net.dump_state", "net.player"}) {
+         {"net.object 1", "net.schemas", "net.top", "net.dump_state", "net.player", "net.rpcs"}) {
         CHECK(Has(run(line), "no game is running"));
     }
 
@@ -469,6 +473,9 @@ TEST(NetHostDiagnostics_CommandsReadTheirArguments) {
     CHECK(Has(run("net.object \"1\""), "the class \"1\""));
     CHECK(Has(run("net.object \"1\" 77"), "connection 77 does not receive"));
     CHECK(Has(run("net.schemas"), " classes, "));
+    CHECK(Has(run("net.rpcs"), "RPCs of this world were never used"));
+    CHECK(Has(run("net.rpcs  RpcActor::Use "), "RpcActor::Use\n  called 0"));
+    CHECK(run("net.rpcs Big Door") == "no RPC of this world starts with \"Big Door\"\n");
     CHECK(Has(run("net.top"), "nothing has been measured yet"));
     CHECK(Has(run("net.top fields 77"), "connection 77 does not receive"));
     CHECK(Has(run("net.top 77"), "connection 77 does not receive"));

@@ -7,6 +7,7 @@
 #include <Core/Text/StringBuilder.h>
 #include <NetReplication/NetObjectReference.h>
 #include <NetReplication/NetRpc.h>
+#include <NetReplication/NetRpcMeter.h>
 #include <Object/ObjectAccessContext.h>
 #include <Object/ObjectHandle.h>
 
@@ -27,7 +28,9 @@ class NetPlacedDirectory;
 class NetRpcSharedReferences;
 class NetServerReplication;
 class NetStatBlock;
+enum class NetRpcWait : uint8;
 struct NetHeldRpc;
+struct NetObjectTextOptions;
 struct NetPacketItem;
 struct NetRpcItem;
 struct NetRpcLiterals;
@@ -173,6 +176,17 @@ public:
     ROCKS_NETREPLICATION_API Result<void> DescribePending(uint32 connection,
                                                           StringBuilderBase& out) const noexcept;
 
+    // 이 연결에서 한동안 아무것도 오지 않는지다(NetConnection::IsUnstable). 그동안은 막힌 흐름을
+    // 경고하지 않는다. 부르지 않으면 언제나 오는 것으로 본다. BeginPass 앞에 부른다. 없는 연결이면
+    // 아무 일도 하지 않는다.
+    ROCKS_NETREPLICATION_API void SetSilent(uint32 connection, bool silent) noexcept;
+
+    // 이 RPC(함수의 안정 ID)가 남은 흐름을 한 줄씩 쓴다: 연결, 객체, 수와 맨 앞의 것이 기다리는
+    // 까닭. 오류: out의 것.
+    ROCKS_NETREPLICATION_API Result<void> DescribeWaiting(const Guid& rpc,
+                                                          const NetObjectTextOptions& options,
+                                                          StringBuilderBase& out) const noexcept;
+
 private:
     friend class NetServerReplication;
 
@@ -297,13 +311,30 @@ private:
     void ReleaseBytes(Peer& peer, Stream& stream, const Entry& entry) noexcept;
     // 상대가 본 적이 없는 끝의 빈 순번을 되돌린다.
     void TrimTail(Stream& stream) noexcept;
+    NetRpcWait WaitOf(const Peer& peer, const Stream& stream, usize at) const noexcept;
+    // 신뢰 RPC의 맨 앞이 오래 그대로면 알린다.
+    void NoteStall(Peer& peer, Stream& stream) noexcept;
+    // 이 연결로 가는 것을 한 줄로 쓴다. 부른 적이 없으면 쓰지 않는다(net.object).
+    void DescribeStream(uint32 connection, uint32 index, StringBuilderBase& out) const noexcept;
     // 흐름의 맨 앞이 큰 인자이고 지금 보낼 수 있는지다.
     bool IsHeadDue(const Peer& peer, const Stream& stream) const noexcept;
     // 거짓이면 자리나 메모리가 없다.
     bool SendHead(Peer& peer, Stream& stream, NetMessageSender& sender) noexcept;
     // 레코드에 "실을 것이 있음"을 적는다.
     void MarkReady(const Peer& peer, const Stream& stream) noexcept;
-    void CountDrop(NetRpcDrop why, uint64 count = 1) const noexcept;
+    // 통계와 RPC마다의 수와 로그에 함께 적는다. index는 흐름의 객체의 자리다. 순번을 주지 않았거나
+    // 비신뢰면 sequence가 null이다.
+    void CountDrop(NetRpcDrop why, const Peer& peer, uint32 index, const Call& call,
+                   const uint16* sequence) const noexcept;
+    void CountDrop(NetRpcDrop why, const Peer& peer, const Stream& stream,
+                   const Entry& entry) const noexcept;
+    // 방금 받을 연결마다 넣은 호출을 로그에 적는다.
+    void LogCall(const Target& target, const NetRpcSchema& schema, const Call& call,
+                 const NetRpcArguments& values, NetRpcLiterals& literals) const noexcept;
+    // 통계와 RPC마다의 수를 함께 센다. 둘이 어긋나지 않는다.
+    void Count(const NetStat& stat, NetRpcTally what, const NetRpcSchema& rpc) const noexcept;
+    // 인자를 실었다.
+    void CountSent(const Entry& entry) const noexcept;
     // 이번 단계에 부분과 함께 잃은 것을 1초에 한 번까지 알린다.
     void WarnPartCalls(const NetRpcNameCounts& names, uint64 count) noexcept;
 
