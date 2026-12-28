@@ -227,6 +227,14 @@ Result<void> CheckFunction(StringView port, const PlumePortClassDesc& desc, usiz
         }
     }
 
+    // 태그 생성 함수의 specifier는 하나다(접두 — Docs/Design/Plume/09-DataPorts/
+    // 09.19-Pu8g2DebugDrawPort.ko.md 9.19.3절, UE GenerateCompilerTagPrefix).
+    if (HasPlumePortFunctionFlag(function.flags, PlumePortFunctionFlags::CompileTagGenerator) &&
+        function.specifiers.Size() != 1) {
+        return Reject(port, function.name, StringView(),
+                      "a compile tag generator does not have exactly one specifier");
+    }
+
     uint32 inputComponents = 0;
     if (auto checked = CheckArguments(port, desc, function, function.inputs, true, inputComponents);
         !checked) {

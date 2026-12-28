@@ -25,8 +25,9 @@ namespace rocks {
 // 담은 PortBindings 구역(선택 — Docs/Design/Plume/09-DataPorts/09.8-Pu8bPortCompile.ko.md
 // 9.8.8절)을 둔다. 버전 9는 포트 원소 끝에 근원 번호 source를 더하고 근원 테이블 PortSources
 // 구역(PortBindings와 함께 — Docs/Design/Plume/09-DataPorts/09.9-Pu8cPortCook.ko.md 9.9.4절)을
-// 둔다.
-inline constexpr uint32 PlumeCompiledFormatVersion = 9;
+// 둔다. 버전 10은 스크립트마다 컴파일 태그를 담은 CompileTags 구역(선택 — Docs/Design/Plume/
+// 09-DataPorts/09.19-Pu8g2DebugDrawPort.ko.md 9.19.4절)을 둔다.
+inline constexpr uint32 PlumeCompiledFormatVersion = 10;
 
 // sections를 종류 순으로 out에 쓴다(out은 비우고 쓴다). 빈 구역은 테이블에 넣지 않는다. 같은 입력은
 // 같은 byte다(쿠킹 결정성).
