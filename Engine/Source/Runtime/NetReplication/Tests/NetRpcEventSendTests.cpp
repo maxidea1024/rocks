@@ -706,7 +706,7 @@ TEST(NetRpcEvents_TheEndOfTheWorldIsOneReason) {
     CHECK((bed.SendDrops(NetRpcDrop::WorldEnded) == 3 && bed.IsBalanced()));
     CHECK(bed.Rpcs().PendingCalls(bed.Connection()) == 0);
     bed.Resolve(packet, true);
-    REQUIRE(bed.server.replication.Unregister(object.root.Handle()));
+    bed.server.replication.Unregister(object.id);
     CHECK((bed.SendDrops(NetRpcDrop::WithObject) == 0 && bed.Sent(StatRpcConfirmed) == 0));
 }
 
