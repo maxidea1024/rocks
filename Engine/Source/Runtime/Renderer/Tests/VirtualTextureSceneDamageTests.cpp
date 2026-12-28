@@ -168,6 +168,24 @@ TEST(VirtualTextureSceneDamage_ReplacedRowsRedrawBoth) {
     CHECK(DamageBench::Matches(bench.Boxes()[1], -50.0, 50.0));
 }
 
+// 같은 그림이 돌아오면 다시 그리지 않지만, 뒷면을 그리는지가 바뀌면 다른 그림이다.
+TEST(VirtualTextureSceneDamage_BackFacesAreAnotherPicture) {
+    DamageBench bench;
+    REQUIRE(bench.ready);
+    REQUIRE(bench.Add(DamageBench::Painted(InstanceAddOf(0, TranslationOf(0.0)))));
+    RenderInstanceAdd add = DamageBench::Painted(InstanceAddOf(0, TranslationOf(0.0)));
+    for (const bool drawsBackFaces : {false, true}) {
+        const RenderInstanceId old = add.id;
+        add.id = InstanceId(0, drawsBackFaces ? 3 : 2);
+        add.desc.drawBackFaces = drawsBackFaces;
+        SceneChangeList changes;
+        changes.removes = Span<const RenderInstanceId>(&old, 1);
+        changes.adds = Span<const RenderInstanceAdd>(&add, 1);
+        REQUIRE(bench.Step(changes));
+        CHECK(bench.Boxes().IsEmpty() == !drawsBackFaces);
+    }
+}
+
 // 숨기고 보이는 것은 제거와 추가다. 선택은 그림을 바꾸지 않고, 고른 물체를 옮기면 먼저 그린다.
 TEST(VirtualTextureSceneDamage_FollowsGameVisibilityAndSelection) {
     DamageBench bench;

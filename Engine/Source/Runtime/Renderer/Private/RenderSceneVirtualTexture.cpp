@@ -160,9 +160,11 @@ uint64 RenderScene::VirtualTextureStamp(uint32 row,
                                         const RenderMaterialTable& materials) const noexcept {
     const VirtualTexturePrimitive& primitive = *virtualTextureRows_.Find(row);
     // 페이지마다 그릴지와 LOD, 순서를 정하는 값이다.
-    uint64 stamp = HashCombine((static_cast<uint64>(static_cast<uint8>(primitive.lodBias)) << 16) |
-                                   (uint64{primitive.cullMips} << 8) | primitive.minCoverage,
-                               static_cast<uint32>(sortPriority_[row]));
+    uint64 stamp =
+        HashCombine((uint64{drawsBackFaces_[row]} << 24) |
+                        (static_cast<uint64>(static_cast<uint8>(primitive.lodBias)) << 16) |
+                        (uint64{primitive.cullMips} << 8) | primitive.minCoverage,
+                    static_cast<uint32>(sortPriority_[row]));
     for (const double value : localToWorld_[row].m) {
         stamp = HashOf(stamp, value);
     }

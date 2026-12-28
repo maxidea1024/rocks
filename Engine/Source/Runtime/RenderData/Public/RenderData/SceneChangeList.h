@@ -213,6 +213,10 @@ struct RenderInstanceDesc {
     // 켜진 WPO가 있으면 서 있어도 velocity를 쓰는가다(UE bWorldPositionOffsetWritesVelocity).
     // 거짓이면 물체가 움직인 프레임에만 쓴다.
     bool worldPositionOffsetWritesVelocity = true;
+    // 모든 section의 뒷면도 그린다(UE FMeshBatch::bDisableBackfaceCulling — Renderer 53.3절). 양면
+    // 머티리얼과 달리 뒷면의 법선을 뒤집지 않는다. 입자에는 뜻이 없다. 바꾸려면 인스턴스를 다시
+    // 추가한다.
+    bool drawBackFaces = false;
     // 편집 보기 모드 Wireframe 색(sRGB 8bit — Renderer 42.5c절 RN6c, UE 프록시 WireframeColor)이다.
     // 기본은 흰색(UE 프록시 기본)이고 호스트가 UE 규칙(mobility·재정의)으로 채운다. 바꾸려면
     // 인스턴스를 다시 추가한다(UE 프록시 재생성과 같다).
@@ -271,8 +275,9 @@ struct RenderInstanceTransform {
     bool teleport = false;
 };
 
-// Particles 행의 local bounds 갱신이다(53.13절 — 효과 bounds는 프레임마다 바뀐다). 메시 행은 메시
-// bounds를 쓰므로 거부한다.
+// local bounds 갱신이다. Particles 행(Renderer 53.13절 — 효과 bounds는 프레임마다 바뀐다)과 정점이
+// 바뀌는 메시(RenderMeshDesc::hasDynamicVertices)의 행만 받는다. 메시 행은 정점이 바뀌었다는 뜻이라
+// bounds가 같아도 그림자 캐시를 다시 그린다.
 struct RenderInstanceBoundsUpdate {
     RenderInstanceId id;
     RenderLocalBounds localBounds;

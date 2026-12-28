@@ -82,10 +82,11 @@ public:
     // 뺄 본이 하나라도 있는지다. 뿌리 본과 메시에 없는 본은 뺄 수 없다.
     bool CanRemove(BoneReductionTarget target) const noexcept;
     // LOD lod(andBelow면 뒤 LOD 모두)에서 본을 뺀다. 이미 빠진 본뿐이면 기록하지 않는다. 오류:
-    // 꺼져 있거나 없는 LOD InvalidArgument, 쓰기의 오류.
+    // 꺼져 있거나 없는 LOD InvalidArgument, LOD 설정 에셋이 그 LOD의 본을 정함 PermissionDenied,
+    // 쓰기의 오류.
     Result<void> Remove(BoneReductionTarget target, uint32 lod, bool andBelow) noexcept;
     // 어느 LOD의 원본에서도 쓰지 않는 본을 모든 LOD에서 뺀다. 그런 본이 없으면 알린다. 오류: 고칠
-    // 수 없음 PermissionDenied, 원본 읽기·쓰기의 오류(메시는 그대로다).
+    // 수 없거나 LOD 설정 에셋이 있음 PermissionDenied, 원본 읽기·쓰기의 오류(메시는 그대로다).
     Result<void> RemoveUnused() noexcept;
 
 private:

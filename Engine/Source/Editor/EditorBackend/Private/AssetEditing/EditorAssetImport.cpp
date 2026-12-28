@@ -394,6 +394,21 @@ Result<void> EditorAssetSession::Reimport(StringView path, StringView newSource,
     return Result<void>::Success();
 }
 
+bool EditorAssetSession::CanImportInto(StringView path) const noexcept {
+    if (!CanImport()) {
+        return false;
+    }
+
+    auto parsed = layout_.ParsePath(path);
+    if (!parsed) {
+        return false;
+    }
+
+    auto entry = service_->Index().FindByPath(parsed.Value());
+    return entry && entry.Value()->importRecord.IsAbsent() && !entry.Value()->readOnly &&
+           !entry.Value()->duplicateId && importers_->FindFiller(entry.Value()->type) != nullptr;
+}
+
 Result<void> EditorAssetSession::CheckReimportable(const AssetIndexEntry& main,
                                                    StringView newSource,
                                                    AssetOperationReport& report) noexcept {
@@ -418,18 +433,23 @@ Result<void> EditorAssetSession::CheckReimportable(const AssetIndexEntry& main,
     }
 
     const AssetIndexImportSummary& summary = main.importRecord;
-    if (!summary.CanReimport(id)) {
-        return refuse(AssetDiagnosticCode::None, ErrorCode::InvalidArgument,
-                      summary.present ? summary.owner : AssetId{});
-    }
-
-    const AssetImporter* importer = importers_->FindById(summary.importerId);
+    // 기록 없는 에셋의 첫 임포트다(Docs/Design/AssetSystem 7.1절 32).
+    const AssetImporter* importer =
+        summary.IsAbsent() && !newSource.IsEmpty() ? importers_->FindFiller(main.type) : nullptr;
     if (importer == nullptr) {
-        return refuse(AssetDiagnosticCode::UnsupportedSourceFormat, ErrorCode::Unsupported);
-    }
+        if (!summary.CanReimport(id)) {
+            return refuse(AssetDiagnosticCode::None, ErrorCode::InvalidArgument,
+                          summary.present ? summary.owner : AssetId{});
+        }
 
-    if (summary.importerVersion > importer->Info().version) {
-        return refuse(AssetDiagnosticCode::NewerVersion, ErrorCode::Unsupported);
+        importer = importers_->FindById(summary.importerId);
+        if (importer == nullptr) {
+            return refuse(AssetDiagnosticCode::UnsupportedSourceFormat, ErrorCode::Unsupported);
+        }
+
+        if (summary.importerVersion > importer->Info().version) {
+            return refuse(AssetDiagnosticCode::NewerVersion, ErrorCode::Unsupported);
+        }
     }
 
     // 원본이 있는지 본다(내용은 서비스가 읽는다). 새 원본은 그 파일, 아니면 기록 원본이다.

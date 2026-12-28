@@ -44,7 +44,7 @@ class ScriptClassCookSource;
 struct PrefabCookedArchetype;
 
 // 프리팹 처리기 정체성이다(출력 의미가 바뀌면 버전 Guid를 바꾼다 — PrefabCookFlattenVersion과
-// 함께).
+// 함께). 판 4: 콘텐츠 해시를 준다(Docs/Design/GameNetworking 6.69절).
 inline constexpr NuggetProcessorId PrefabCookProcessorId{
     Guid{0x524f434b50524643ull, 0x0000000000000001ull},
     Guid{0x524f434b50524656ull, 0x0000000000000004ull}};
@@ -103,6 +103,11 @@ public:
     // spawn 한 번이 Hard 닫힘 전체를 상주시킨다(닫힘의 개수 경고 PrefabDependencyBudget과 따로,
     // 크기는 프로파일의 예산이 막는다).
     bool BudgetsHardDependencies() const noexcept override {
+        return true;
+    }
+
+    // 서버와 클라이언트가 같은 prefab을 쿠킹했는지 접속할 때 견준다(GameNetworking 6.69절).
+    bool HasContentHash() const noexcept override {
         return true;
     }
 

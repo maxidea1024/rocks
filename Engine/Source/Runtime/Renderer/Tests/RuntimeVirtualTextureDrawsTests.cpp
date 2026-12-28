@@ -249,6 +249,19 @@ TEST(RuntimeVirtualTextureDraws_MirroredVolumeFlipsFaces) {
     }
 }
 
+// 머티리얼이 단면이어도 인스턴스가 뒷면을 그리면 컬하지 않는다(Renderer 53.3절). 화면의 pass와
+// 같다.
+TEST(RuntimeVirtualTextureDraws_DrawsBackFaces) {
+    DrawsBench bench;
+    REQUIRE(bench.ready);
+    RenderInstanceAdd add = bench.Painted(0, Vec3d(200.0, 200.0, 0.0));
+    add.desc.drawBackFaces = true;
+    REQUIRE(bench.AddOne(add));
+    const Span<const InstanceBatch> page = bench.Page(VirtualTexturePage{2, 0, 0});
+    REQUIRE(page.Size() == 1);
+    CHECK(page[0].cull == graphics::CullMode::None);
+}
+
 TEST(RuntimeVirtualTextureDraws_GroupDrawsTouchedChunks) {
     DrawsBench bench;
     REQUIRE(bench.ready);

@@ -2117,6 +2117,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::IAnimationInputSource",
+      "id": "d6a5489e03c04a61ad06656aac71d3de",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::InstancedStaticMeshComponent",
       "id": "dc393c8952634b0daf16565c72c9e6f2",
       "aliases": [],

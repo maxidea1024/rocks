@@ -43,7 +43,8 @@ Result<void> AddExchangeTags(AssetImportContext& context,
 
 // 10.6절 8번: asset.settings를 rows로 번역해(TranslateExchangeSettings) output에
 // ImportJson·게시하고 번역 경고를 context.Warn으로 남긴다(텍스처·물리 재질). 참조 텍스트는
-// options.references의 AssetId로 열어 Hard로 건다. 실패: 번역의 CorruptData와 진단을 남긴
+// options.references의 AssetId로 열어 Hard로 건다. 소프트 참조 필드에는 열지 않고 AssetId만
+// 적는다. 실패: 번역의 CorruptData와 진단을 남긴
 // ImportJson 거부는 덤프 내용이라 InvalidSource / CorruptData, 행 표 결함·writer·Publish 오류와
 // 할당 실패는 진단 없이 그 오류다.
 Result<void> ApplyExchangeSettings(AssetImportContext& context, const ExchangeAsset& asset,
@@ -51,15 +52,26 @@ Result<void> ApplyExchangeSettings(AssetImportContext& context, const ExchangeAs
                                    Span<const ExchangeSettingRow> rows, ObjectHandle output,
                                    Allocator& allocator) noexcept;
 
-// output의 참조 필드 field 하나를 objectPath 대상에 Hard로 건다(19.3절): {field: objectPath}를
-// ImportJson하고 게시한다(참조는 ApplyExchangeSettings와 같은 resolver — options.references의
-// AssetId). objectPath가 비었거나(UE null) references에 없으면 필드를 비운다(재임포트가 옛 참조를
-// 남기지 않게 — 누락 진단은 계획이 냈다). 실패: 대상 클래스가 필드 타입이 아님 등 ImportJson 거부
-// InvalidSource / CorruptData, 그 밖은 진단 없이 그 오류다.
+// output의 참조 필드 field 하나를 덤프의 참조 값 reference({"objectPath": 경로})의 대상에 Hard로
+// 건다(19.3절): {field: 경로}를 ImportJson하고 게시한다(참조는 ApplyExchangeSettings와 같은
+// resolver — options.references의 AssetId). reference가 없거나 null이거나 references에 없으면
+// 필드를 비운다(재임포트가 옛 참조를 남기지 않게 — 누락 진단은 계획이 냈다). 실패: 참조 모양이
+// 아님, 대상 클래스가 필드 타입이 아님 등 ImportJson 거부 InvalidSource / CorruptData, 그 밖은 진단
+// 없이 그 오류다.
 Result<void> ImportReferenceField(AssetImportContext& context,
                                   const UnrealExchangeImportOptions& options, ObjectHandle output,
-                                  StringView field, StringView objectPath,
+                                  StringView field, JsonValue reference,
                                   Allocator& allocator) noexcept;
+
+// settings.PhysicalMaterialMap(UE 물리 재질 여덟 칸 — EPhysicalMaterialMaskColor 순)을 output의
+// physicalMaterialMap에 Hard로 건다(19.6절 1번 — Material·MaterialInstance). 빈 칸과 references에
+// 없는 재질은 비우고, 여덟 칸을 모두 쓴다(재임포트가 옛 참조를 남기지 않는다). 키가 없으면 모두
+// 비운다. 실패: 배열이 아니거나 칸이 여덟이 아니거나 참조 모양이 아님, 대상이 물리 재질이 아님
+// InvalidSource / CorruptData, 그 밖은 진단 없이 그 오류다.
+Result<void> ImportPhysicalMaterialMap(AssetImportContext& context,
+                                       const UnrealExchangeImportOptions& options,
+                                       JsonValue settings, ObjectHandle output,
+                                       Allocator& allocator) noexcept;
 
 // 변환 실패를 진단으로 옮긴다: code가 None이면(행 표 결함·할당 실패 등) 진단 없이 error,
 // 아니면 context.Fail(code, error, detail)이다.

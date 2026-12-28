@@ -100,7 +100,7 @@
 
 1. 적용이 실행 취소된다(9.10절 1과 같다).
 2. Max Deviation, Pixel Error, 중요도, Recompute Normals, Hard Edge Angle 행은 없다. UE도 기본 축소기에서는 숨긴다(Simplygon 전용).
-3. 메시 LOD 그룹이 없어 그룹이 축소 설정을 덮는 동작(S 4423행)이 없다.
+3. LOD 그룹을 고르면 그룹 기본값이 축소 설정을 덮는 동작(S 4423행)은 [MeshAnimationAssets 5.8.4절](../MeshAnimationAssets/05-StaticMesh.ko.md)이다.
 4. 섹션 하나를 고친 줄인 LOD는 그 뒤로 기준 LOD의 섹션 변경을 따르지 않는다. UE는 쿠킹 때 만든 LOD마다 항목을 가지므로 처음부터 따르지 않는다.
 
 ## 18.9 시험

@@ -33,6 +33,7 @@ struct CookRunRecord {
     Array<uint8> bytes;
     ContentHash hash{};
     ContentHash cookKey{};
+    ContentHash contentHash{};
     uint64 bulkRawBytes = 0;
     Array<uint8> sidecar;
     ContentHash sidecarHash{};
@@ -61,6 +62,7 @@ public:
         record.type = package.type;
         record.hash = package.hash;
         record.cookKey = package.cookKey;
+        record.contentHash = package.contentHash;
         record.bulkRawBytes = package.bulkRawBytes;
         record.sidecarHash = package.sidecarHash;
         record.optionalHash = package.optionalSidecarHash;

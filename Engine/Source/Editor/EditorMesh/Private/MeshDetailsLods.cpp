@@ -8,10 +8,18 @@
 
 #include <Inspector/InspectorLayoutBuilder.h>
 
+#include <AssetDatabase/AssetIndex.h>
+#include <AssetDatabase/AssetService.h>
+#include <AssetRuntime/OutermostPackage.h>
 #include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/StringBuilder.h>
+#include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorBackend/Documents/EditDocument.h>
+#include <EditorBackend/Transactions/TransactionHistory.h>
 #include <Localization/Loc.h>
+#include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
+#include <Mesh/SkeletalMesh/SkeletalMesh.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
 #include <UiFramework/Controls/CheckBox.h>
@@ -58,6 +66,10 @@ constexpr usize LodPickerFixedRows = 2;
 struct LodFieldRow {
     StringView tag;
     StringView member;
+    // 메시와 같은 스켈레톤의 클립만 받는다(UE P FilterOutBakePose).
+    bool ownClips = false;
+    // LOD 설정 에셋이 정하지 않는 값이다. 에셋을 써도 고칠 수 있다.
+    bool ownValue = false;
 };
 
 // 스킨 메시 LOD Info 묶음의 행 차례다(UE P 2801–2835행).
@@ -65,7 +77,10 @@ constexpr LodFieldRow LodInfoRows[] = {
     {"ScreenSize", "screenSize"},
     {"LodHysteresis", "lodHysteresis"},
     {"BonesToPrioritize", "bonesToPrioritize"},
+    {"SectionsToPrioritize", "sectionsToPrioritize"},
     {"WeightOfPrioritization", "weightOfPrioritization"},
+    {"BakePose", "bakePose", true},
+    {"BakePoseOverride", "bakePoseOverride", true, true},
     {"BonesToRemove", "bonesToRemove"},
 };
 constexpr usize LodInfoRowCount = sizeof(LodInfoRows) / sizeof(LodInfoRows[0]);
@@ -83,6 +98,49 @@ Result<void> WriteLodPath(uint32 lod, StringView member, String& out) noexcept {
 } // namespace
 
 // ---- 상태 ----
+
+bool MeshDetailsLayout::SharesSkeleton(AssetId clip) const noexcept {
+    if (!started_ || assets_.assets == nullptr) {
+        return false;
+    }
+
+    AssetId skeleton{};
+    const auto read = VisitMesh(
+        false, MeshVisitor::CreateLambda([this, &skeleton](const MeshView& view) noexcept {
+            const ObjectHandle used = view.skeletalMesh != nullptr
+                                          ? view.skeletalMesh->skeleton.Handle()
+                                          : ObjectHandle{};
+            if (used.IsNull()) {
+                return Result<bool>::Success(false);
+            }
+
+            const TransactionHistory& history = document_->History();
+            auto id = OutermostPackageId(history.Registry(), history.Access(), used);
+            if (!id) {
+                return Result<bool>::Failure(id.Error());
+            }
+
+            skeleton = id.Value();
+            return Result<bool>::Success(true);
+        }));
+    if (!read || skeleton.IsNull()) {
+        return false;
+    }
+
+    // 클립의 스켈레톤은 Hard 의존이다. 열지 않고 색인에서 본다.
+    const auto entry = assets_.assets->Service().Index().FindById(clip);
+    if (!entry) {
+        return false;
+    }
+
+    for (const PackageDependencyEntry& dependency : entry.Value()->dependencies) {
+        if (dependency.asset == skeleton && dependency.kind == PackageDependencyKind::Hard) {
+            return true;
+        }
+    }
+
+    return false;
+}
 
 bool MeshDetailsLayout::IsLodChecked(uint32 lod) const noexcept {
     return lod >= lodUnchecked_.Size() || !lodUnchecked_[lod];
@@ -465,6 +523,21 @@ Result<void> MeshDetailsLayout::AddLodSettings(InspectorLayoutBuilder& layout, S
         (void)paths.TryPushBack(Move(path));
         rows[index].tag = LodInfoRows[index].tag;
         rows[index].field = paths[index].View();
+        if (!LodInfoRows[index].ownValue) {
+            rows[index].enabled =
+                Delegate<bool()>::CreateLambda([weak = WeakFromThis(), lod]() noexcept {
+                    const SharedPtr<MeshDetailsLayout> self = weak.Lock();
+                    return self && !self->IsLodLocked(lod);
+                });
+        }
+
+        if (LodInfoRows[index].ownClips) {
+            rows[index].acceptsAsset = Delegate<bool(AssetId)>::CreateLambda(
+                [weak = WeakFromThis()](AssetId clip) noexcept {
+                    const SharedPtr<MeshDetailsLayout> self = weak.Lock();
+                    return self && self->SharesSkeleton(clip);
+                });
+        }
     }
 
     InspectorCustomGroup info;

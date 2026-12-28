@@ -50,7 +50,7 @@ SkeletalMeshComponent::SkeletalMeshComponent(Allocator& allocator) noexcept
       constraintValues_(allocator), boneBodies_(allocator), animationPose_(allocator),
       blendLocal_(allocator), blendWorld_(allocator), blendWorldReady_(allocator),
       perPolyBones_(allocator), perPolyMatrices_(allocator), perPolyVertices_(allocator),
-      clothData_(allocator), boneTransformsFinalized_(allocator) {
+      clothData_(allocator), boneTransformsFinalized_(allocator), followedBones_(allocator) {
     // UE SkeletalMeshComponent.cpp:449 SetGenerateOverlapEvents(false).
     generateOverlapEvents_ = false;
     // 천 항목 셋(UE ClothTickFunction·ClothEndTickFunction bCanEverTick — 13.3.3절·13.3.12절).

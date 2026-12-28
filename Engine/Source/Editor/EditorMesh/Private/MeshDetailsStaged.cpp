@@ -165,7 +165,7 @@ bool MeshDetailsLayout::StageSettings(uint32 target, const MeshSettingValues& va
     const StringView action =
         target == PolyteTarget ? "change the Polyte settings" : "change the reduction settings";
     const MeshSettingValues* stored = StoredSettings(shape_, target);
-    if (stored == nullptr || !CanEdit()) {
+    if (stored == nullptr || !CanEdit() || IsLodLocked(target)) {
         Warn(action, ErrorCode::InvalidArgument);
         return false;
     }
@@ -723,9 +723,9 @@ Result<void> MeshDetailsLayout::AppendSettingRows(uint32 target,
 
         const bool needsPolyte =
             group == MeshSettingGroup::Polyte && setting.field != PolyteEnabledField;
-        row.enabled = Delegate<bool()>::CreateLambda([weak, needsPolyte]() noexcept {
+        row.enabled = Delegate<bool()>::CreateLambda([weak, needsPolyte, target]() noexcept {
             const SharedPtr<MeshDetailsLayout> layout = weak.Lock();
-            if (!layout || !layout->CanEdit()) {
+            if (!layout || !layout->CanEdit() || layout->IsLodLocked(target)) {
                 return false;
             }
 

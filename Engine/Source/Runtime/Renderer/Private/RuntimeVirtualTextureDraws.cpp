@@ -444,7 +444,7 @@ private:
         }
 
         graphics::CullMode cull = graphics::CullMode::None;
-        if (!chosen.material->state.twoSided) {
+        if (!chosen.material->state.twoSided && !source_.scene.DrawsBackFaces(row)) {
             cull = source_.scene.ObjectCull(row);
             cull = space_.isMirrored ? FlippedCull(cull) : cull;
         }

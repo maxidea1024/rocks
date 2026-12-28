@@ -113,6 +113,9 @@ TEST(RenderMeshTable_PolyteAndEmptySections) {
     RenderMeshDesc mesh = box.desc;
     mesh.polyte = &desc;
     CHECK(ValidateRenderMeshDesc(mesh));
+    mesh.hasDynamicVertices = true;
+    CHECK(ValidateRenderMeshDesc(mesh).Error() == ErrorCode::InvalidArgument);
+    mesh.hasDynamicVertices = false;
     mesh.boneCount = 1;
     CHECK(ValidateRenderMeshDesc(mesh).Error() == ErrorCode::InvalidArgument);
     mesh.boneCount = 0;

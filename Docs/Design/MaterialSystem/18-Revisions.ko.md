@@ -5,6 +5,7 @@
 | 개정 | 날짜 | 내용 |
 |---|---|---|
 | 204 | 2026-12-28 | 런타임 가상 텍스처의 번역([VirtualTexture](../VirtualTexture/07-MaterialSampling.ko.md) 7.5·7.6절): 참조 역할 13, 텍스처 종류 8, 번역 대상 `runtimeVirtualTextures`, 연산 `VirtualTextureUv`·`Load`·`Sample`·`Unpack`, 진단 111, 셰이더 특성 `usesVirtualTexture`(버전 26), 번역 너겟의 값 버전 7 |
+| 203 | 2026-12-28 | 4장·19장(PhysicsModule PH15c): 물리 재질 마스크를 `ObjectRef<PhysicalMaterialMask>`, 색마다의 물리 재질을 색 이름의 필드를 가진 `MaskPhysicalMaterials`로 바꾸고 두 필드의 선행 검사를 없앰. 셰이더 번역 키는 그대로다. 198–202는 다른 브랜치의 몫이다 |
 | 202 | 2026-12-28 | 8.4절: render target에 그리는 사용 대상 `RenderTargetQuad`(RenderTargetTexture 7.3절). 유도하지 않고 직접 선언한다 |
 | 201 | 2026-12-28 | 셰이더 특성 `castsRayTracedShadow`(판 24)와 렌더 상태의 같은 칸(8.3절, 9.4절). 머티리얼의 `castRayTracedShadows`가 광선 추적 그림자와 경로 추적에 닿는다(RayScene 1.4절). 생성 원문은 바뀌지 않는다 |
 | 200 | 2026-12-28 | 7.9절: 변위 함수만 차분 기울기로 여는 `MATERIAL_DISPLACEMENT_DERIVATIVES`(Polyte PY12c). 아직 배포하지 않은 번역 너겟 0x11 안의 변경이라 번호는 그대로다 |

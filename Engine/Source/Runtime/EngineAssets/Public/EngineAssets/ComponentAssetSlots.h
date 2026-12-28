@@ -118,6 +118,10 @@ inline constexpr uint32 ComponentPostProcessLayerAssetSlotCount =
 inline constexpr uint32 ComponentVirtualTextureAssetSlot =
     ComponentPostProcessLayerAssetSlotFirst + ComponentPostProcessLayerAssetSlotCount;
 
+// 노드의 것 대신 쓸 리타깃 에셋 slot이다(PoseRetargetComponent — PoseRetarget 5.3절).
+inline constexpr uint32 ComponentPoseRetargetAssetSlot =
+    ComponentPostProcessLayerAssetSlotFirst + ComponentAnimationLayerAssetSlotCount;
+
 static_assert(ComponentMaterialSlotFirst > ComponentPreviewBaseClipAssetSlot,
               "material slots must not overlap the fixed component asset slots");
 
