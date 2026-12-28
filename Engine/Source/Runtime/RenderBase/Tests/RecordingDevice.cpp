@@ -22,7 +22,8 @@ RecordingDevice::RecordingDevice(Allocator& allocator) noexcept
       shaders_(allocator), bufferViews_(allocator), constantBuffers_(allocator),
       retired_(allocator), readbacks_(allocator),
       staging_(allocator, stagingSource_, graphics::DefaultStagingBudgetBytes),
-      mipCopies_(allocator), timestamps_(allocator), timestampPool_(allocator) {
+      mipCopies_(allocator), stagingUploads_(allocator), timestamps_(allocator),
+      timestampPool_(allocator) {
     stagingSource_.allocator = &allocator;
     tickSource_.pool = &timestampPool_;
     // compute 그룹 수 한도는 D3D12와 같은 축별 65535다(SetComputeGroupLimit로 바꾼다).
@@ -153,9 +154,24 @@ Result<StagingBuffer> RecordingDevice::AcquireStaging(uint64 bytes) noexcept {
 Result<void> RecordingDevice::UploadTextureFromStaging(TextureHandle texture, uint32 mipLevel,
                                                        StagingHandle staging,
                                                        uint64 offset) noexcept {
-    (void)offset;
-    if (!textures_.IsValid(texture.slot) || !staging_.Find(staging)) {
+    const TextureState* target = textures_.Find(texture.slot);
+    auto memory = staging_.Find(staging);
+    if (target == nullptr || !memory) {
         return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    // 실제 backend와 같은 범위 검사다.
+    const uint64 size = TextureMipBytes(target->desc, mipLevel);
+    if (mipLevel >= target->desc.mipLevels || size == 0 || offset > memory.Value().size ||
+        size > memory.Value().size - offset) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const uint8* data = memory.Value().data + offset;
+    auto pushed = stagingUploads_.TryPushBack(
+        StagingUpload{texture, mipLevel, offset, size, data[0], data[size - 1]});
+    if (!pushed) {
+        return Result<void>::Failure(pushed.Error());
     }
 
     auto marked = staging_.MarkPending(staging);

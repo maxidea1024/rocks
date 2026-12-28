@@ -1,0 +1,611 @@
+#include "MipTransferTestSupport.h"
+
+#include <Platform/Thread.h>
+#include <TestSupport/NFailAllocator.h>
+
+using namespace rocks;
+using namespace rocks::streaming;
+using namespace rocks::streaming::transfer_test;
+using render::RenderHandle;
+using render::RenderLaneMode;
+
+// 올림: 새 mip을 읽어 올리고, 옛 mip을 새 텍스처의 뒤쪽으로 복사하고, handle은 그대로 둔다.
+TEST(MipTransfer_GrowReadsNewMipsAndKeepsTheHandle) {
+    for (RenderLaneMode mode : BothModes) {
+        TransferRig rig(mode);
+        const graphics::TextureDesc full = TextureOf(64, 32, 7);
+        const RenderHandle handle = rig.AddTexture(full, 4);
+        const graphics::TextureHandle before = rig.Current(handle);
+        MipSource source(rig.allocator);
+        MipTransferDesc desc = TransferOf(handle, full, 4, 6, &source);
+        desc.critical = true;
+        auto begun = rig.queue.Begin(desc);
+        REQUIRE(begun);
+        REQUIRE(source.pending.Size() == 2);
+        CHECK(source.criticalReads == 2);
+        // 7개 사슬에서 6개로: 조각 1(32×16)과 2(16×8)를 읽는다.
+        CHECK(source.pending[0]->part == 1 && source.pending[1]->part == 2);
+        CHECK(source.pending[0]->destination.Size() == 32 * 16 * 4);
+        CHECK(source.pending[1]->destination.Size() == 16 * 8 * 4);
+        CHECK(rig.queue.Stats().active == 1 && rig.queue.Stats().reading == 1);
+        CHECK(rig.queue.Stats().stagingBytes == 2048 + 512);
+
+        // 읽기가 남은 동안에는 아무것도 바뀌지 않는다.
+        source.Complete();
+        rig.Settle();
+        CHECK(rig.results.IsEmpty());
+        CHECK(rig.Current(handle) == before);
+        source.Complete();
+        CHECK(rig.queue.Stats().reading == 0);
+        rig.Settle();
+
+        REQUIRE(rig.results.Size() == 1);
+        const MipTransferResult& result = rig.results[0];
+        CHECK(result.transfer == begun.Value() && result.texture == handle);
+        CHECK(result.error == ErrorCode::None);
+        CHECK(result.residentMips == 6 && result.targetMips == 6);
+        const graphics::TextureHandle after = rig.Current(handle);
+        CHECK(!(after == before));
+        CHECK(rig.device.TextureDescOf(before) == nullptr);
+        const graphics::TextureDesc* created = rig.device.TextureDescOf(after);
+        REQUIRE(created != nullptr);
+        CHECK(created->width == 32 && created->height == 16 && created->mipLevels == 6);
+
+        REQUIRE(rig.device.StagingUploads().Size() == 2);
+        for (uint32 index = 0; index < 2; ++index) {
+            const auto& upload = rig.device.StagingUploads()[index];
+            CHECK(upload.texture == after && upload.mipLevel == index);
+            CHECK(upload.offset % StagingMipAlignment == 0);
+            CHECK(upload.firstByte == MipSource::PartByte(1 + index));
+            CHECK(upload.lastByte == MipSource::PartByte(1 + index));
+        }
+
+        REQUIRE(rig.device.MipCopies().Size() == 1);
+        const auto& copy = rig.device.MipCopies()[0];
+        CHECK(copy.destination == after && copy.source == before);
+        CHECK(copy.destinationMip == 2 && copy.sourceMip == 0 && copy.mipCount == 4);
+        CHECK(source.releases == 1 && source.cancels == 0);
+        const MipTransferStats stats = rig.queue.Stats();
+        CHECK(stats.active == 0 && stats.stagingBytes == 0 && stats.completed == 1);
+        CHECK(stats.uploadedBytes == 2048 + 512);
+    }
+}
+
+// 내림: 읽기 없이 작은 mip만 옮긴다. 소스는 없어도 된다.
+TEST(MipTransfer_ShrinkCopiesTheSmallMipsWithoutReading) {
+    for (RenderLaneMode mode : BothModes) {
+        TransferRig rig(mode);
+        const graphics::TextureDesc full = TextureOf(64, 64, 7);
+        const RenderHandle handle = rig.AddTexture(full, 7);
+        const graphics::TextureHandle before = rig.Current(handle);
+        REQUIRE(rig.queue.Begin(TransferOf(handle, full, 7, 3, nullptr)));
+        CHECK(rig.queue.Stats().reading == 0 && rig.queue.Stats().stagingBytes == 0);
+        rig.Settle();
+        REQUIRE(rig.results.Size() == 1);
+        CHECK(rig.results[0].error == ErrorCode::None && rig.results[0].residentMips == 3);
+        const graphics::TextureDesc* created = rig.device.TextureDescOf(rig.Current(handle));
+        REQUIRE(created != nullptr);
+        CHECK(created->width == 4 && created->height == 4 && created->mipLevels == 3);
+        REQUIRE(rig.device.MipCopies().Size() == 1);
+        const auto& copy = rig.device.MipCopies()[0];
+        CHECK(copy.source == before && copy.destinationMip == 0);
+        CHECK(copy.sourceMip == 4 && copy.mipCount == 3);
+        CHECK(rig.device.StagingUploads().IsEmpty());
+        CHECK(rig.queue.Stats().uploadedBytes == 0);
+    }
+}
+
+// 내림에 소스를 주면 읽지 않고 한 번 돌려준다.
+TEST(MipTransfer_ShrinkReleasesAnUnusedSource) {
+    TransferRig rig(RenderLaneMode::Inline);
+    const graphics::TextureDesc full = TextureOf(16, 16, 5);
+    const RenderHandle handle = rig.AddTexture(full, 5);
+    MipSource source(rig.allocator);
+    REQUIRE(rig.queue.Begin(TransferOf(handle, full, 5, 1, &source)));
+    CHECK(source.releases == 0);
+    rig.Settle();
+    CHECK(rig.results.Size() == 1);
+    CHECK(source.reads == 0 && source.cancels == 0 && source.releases == 1);
+}
+
+// 읽기가 Read 안에서 끝나도 모든 mip을 낸 뒤에 다음 단계로 간다.
+TEST(MipTransfer_ReadsMayCompleteInsideRead) {
+    TransferRig rig(RenderLaneMode::Inline);
+    const graphics::TextureDesc full = TextureOf(64, 64, 7);
+    const RenderHandle handle = rig.AddTexture(full, 2);
+    MipSource source(rig.allocator);
+    source.immediate = true;
+    REQUIRE(rig.queue.Begin(TransferOf(handle, full, 2, 7, &source)));
+    CHECK(source.reads == 5);
+    CHECK(rig.queue.Stats().reading == 0);
+    // Begin은 lane에 아무것도 내지 않는다.
+    CHECK(rig.device.StagingUploads().IsEmpty());
+    // Inline lane은 Update 안에서 작업을 끝내므로 한 번에 결과까지 온다.
+    REQUIRE(rig.queue.Update(rig.results));
+    REQUIRE(rig.results.Size() == 1);
+    CHECK(rig.results[0].residentMips == 7);
+    REQUIRE(rig.device.StagingUploads().Size() == 5);
+    // 작은 mip(8×8은 256 byte) 뒤의 mip도 정렬한 자리에서 시작한다.
+    uint64 end = 0;
+    for (const auto& upload : rig.device.StagingUploads()) {
+        CHECK(upload.offset % StagingMipAlignment == 0 && upload.offset >= end);
+        CHECK(upload.firstByte == MipSource::PartByte(upload.mipLevel));
+        end = upload.offset + upload.size;
+    }
+}
+
+// 블록 압축, 3D, 배열, cube도 같은 규칙으로 줄이고 늘린다.
+TEST(MipTransfer_HandlesEveryStreamedShape) {
+    using graphics::PixelFormat;
+    using graphics::TextureDimension;
+    graphics::TextureDesc shapes[5];
+    for (graphics::TextureDesc& shape : shapes) {
+        shape = TextureOf(64, 64, 5);
+    }
+
+    shapes[0].format = PixelFormat::BC7UnormSrgb;
+    shapes[1].dimension = TextureDimension::Texture3D;
+    shapes[1].depth = 16;
+    shapes[2].dimension = TextureDimension::Texture2DArray;
+    shapes[2].arraySize = 3;
+    shapes[3].dimension = TextureDimension::TextureCube;
+    shapes[4].format = PixelFormat::BC1Unorm;
+    shapes[4].dimension = TextureDimension::TextureCube;
+    for (const graphics::TextureDesc& full : shapes) {
+        TransferRig rig(RenderLaneMode::Inline);
+        const RenderHandle handle = rig.AddTexture(full, 3);
+        MipSource source(rig.allocator);
+        source.immediate = true;
+        REQUIRE(rig.queue.Begin(TransferOf(handle, full, 3, 5, &source)));
+        rig.Settle();
+        REQUIRE(rig.results.Size() == 1);
+        CHECK(rig.results[0].error == ErrorCode::None);
+        const graphics::TextureDesc* grown = rig.device.TextureDescOf(rig.Current(handle));
+        REQUIRE(grown != nullptr);
+        CHECK(grown->width == 64 && grown->height == 64 && grown->depth == full.depth);
+        CHECK(grown->arraySize == full.arraySize && grown->format == full.format);
+        CHECK(rig.queue.Stats().uploadedBytes ==
+              graphics::TextureMipBytes(full, 0) + graphics::TextureMipBytes(full, 1));
+
+        REQUIRE(rig.queue.Begin(TransferOf(handle, full, 5, 3, nullptr)));
+        rig.Settle();
+        REQUIRE(rig.results.Size() == 2);
+        CHECK(rig.results[1].error == ErrorCode::None && rig.results[1].residentMips == 3);
+        const graphics::TextureDesc* shrunk = rig.device.TextureDescOf(rig.Current(handle));
+        REQUIRE(shrunk != nullptr);
+        CHECK(shrunk->width == 16 && shrunk->mipLevels == 3);
+        CHECK(shrunk->depth == graphics::MipExtent(full.depth, 2));
+    }
+}
+
+// 읽기 하나가 실패하면 나머지를 취소하고, 첫 오류로 끝내고, 텍스처를 그대로 둔다.
+TEST(MipTransfer_ReadFailureKeepsTheOldTexture) {
+    TransferRig rig(RenderLaneMode::Inline);
+    const graphics::TextureDesc full = TextureOf(64, 64, 7);
+    const RenderHandle handle = rig.AddTexture(full, 4);
+    const graphics::TextureHandle before = rig.Current(handle);
+    MipSource source(rig.allocator);
+    REQUIRE(rig.queue.Begin(TransferOf(handle, full, 4, 7, &source)));
+    source.Complete(ErrorCode::CorruptData);
+    // 나머지 읽기가 staging에 쓰는 중이다. 놓지 않는다.
+    rig.Settle();
+    CHECK(rig.results.IsEmpty());
+    CHECK(source.cancels == 2 && source.releases == 0);
+    CHECK(rig.device.StagingStatistics().acquired == 1);
+    source.Complete(ErrorCode::Cancelled);
+    source.Complete();
+    rig.Settle();
+    REQUIRE(rig.results.Size() == 1);
+    CHECK(rig.results[0].error == ErrorCode::CorruptData);
+    CHECK(rig.results[0].residentMips == 4 && rig.results[0].targetMips == 7);
+    CHECK(rig.Current(handle) == before);
+    CHECK(rig.device.StagingStatistics().acquired == 0);
+    CHECK(rig.device.StagingUploads().IsEmpty() && rig.device.LiveTextures() == 1);
+    CHECK(source.releases == 1);
+    CHECK(rig.queue.Stats().failed == 1 && rig.queue.Stats().uploadedBytes == 0);
+}
+
+// Read의 즉시 실패도 결과로 온다. 이미 낸 읽기는 취소하고, 뒤의 읽기는 내지 않는다.
+TEST(MipTransfer_ReadStartFailureIsReportedAsAResult) {
+    TransferRig rig(RenderLaneMode::Inline);
+    const graphics::TextureDesc full = TextureOf(64, 64, 7);
+    const RenderHandle handle = rig.AddTexture(full, 4);
+    MipSource source(rig.allocator);
+    source.failPart = 1;
+    source.cancelCompletes = true;
+    REQUIRE(rig.queue.Begin(TransferOf(handle, full, 4, 7, &source)));
+    CHECK(source.reads == 2 && source.cancels == 1);
+    rig.Settle();
+    REQUIRE(rig.results.Size() == 1);
+    CHECK(rig.results[0].error == ErrorCode::NotFound);
+    CHECK(source.releases == 1);
+
+    // 첫 읽기부터 실패하면 취소할 것이 없다.
+    source.failPart = 0;
+    REQUIRE(rig.queue.Begin(TransferOf(handle, full, 4, 7, &source)));
+    CHECK(source.reads == 3 && source.cancels == 1);
+    rig.Settle();
+    REQUIRE(rig.results.Size() == 2);
+    CHECK(rig.results[1].error == ErrorCode::NotFound);
+    CHECK(source.releases == 2);
+}
+
+// 취소는 읽기가 끝난 뒤에 정리한다. 그동안 staging을 돌려주지 않는다.
+TEST(MipTransfer_CancelWaitsForTheReads) {
+    TransferRig rig(RenderLaneMode::Inline);
+    const graphics::TextureDesc full = TextureOf(64, 64, 7);
+    const RenderHandle handle = rig.AddTexture(full, 5);
+    const graphics::TextureHandle before = rig.Current(handle);
+    MipSource source(rig.allocator);
+    auto begun = rig.queue.Begin(TransferOf(handle, full, 5, 7, &source));
+    REQUIRE(begun);
+    rig.queue.Cancel(begun.Value());
+    rig.queue.Cancel(begun.Value());
+    CHECK(source.cancels == 2);
+    rig.Settle();
+    CHECK(rig.results.IsEmpty() && source.cancels == 2);
+    CHECK(rig.device.StagingStatistics().acquired == 1);
+    // 취소보다 먼저 끝난 읽기는 성공으로, 다른 하나는 오류로 온다. 결과는 어느 쪽이든 취소다.
+    source.Complete();
+    source.Complete(ErrorCode::CorruptData);
+    rig.Settle();
+    REQUIRE(rig.results.Size() == 1);
+    CHECK(rig.results[0].error == ErrorCode::Cancelled && rig.results[0].residentMips == 5);
+    CHECK(rig.Current(handle) == before && rig.device.LiveTextures() == 1);
+    CHECK(rig.device.StagingStatistics().acquired == 0);
+    CHECK(source.releases == 1 && rig.queue.Stats().cancelled == 1);
+    // 끝난 전송의 핸들은 듣지 않는다.
+    rig.queue.Cancel(begun.Value());
+    rig.queue.Cancel(MipTransferHandle{});
+    CHECK(source.cancels == 2);
+}
+
+// 읽기가 끝난 뒤, 넘기기 전의 취소는 lane에 가지 않는다.
+TEST(MipTransfer_CancelBeforeSubmissionSkipsTheLane) {
+    TransferRig rig(RenderLaneMode::Inline);
+    const graphics::TextureDesc full = TextureOf(64, 64, 7);
+    const RenderHandle handle = rig.AddTexture(full, 5);
+    MipSource source(rig.allocator);
+    source.immediate = true;
+    auto begun = rig.queue.Begin(TransferOf(handle, full, 5, 7, &source));
+    REQUIRE(begun);
+    rig.queue.CancelAll();
+    CHECK(source.cancels == 0);
+    REQUIRE(rig.queue.Update(rig.results));
+    REQUIRE(rig.results.Size() == 1);
+    CHECK(rig.results[0].error == ErrorCode::Cancelled);
+    CHECK(rig.device.StagingUploads().IsEmpty());
+}
+
+// lane에 넘긴 뒤, 작업이 시작하기 전의 취소도 텍스처를 바꾸지 않는다. 시작한 뒤의 취소는 성공으로
+// 끝난다.
+TEST(MipTransfer_CancelAfterSubmission) {
+    TransferRig rig(RenderLaneMode::Thread);
+    const graphics::TextureDesc full = TextureOf(64, 64, 7);
+    const RenderHandle handle = rig.AddTexture(full, 5);
+    const graphics::TextureHandle before = rig.Current(handle);
+    MipSource source(rig.allocator);
+    source.immediate = true;
+    platform::ManualResetEvent entered;
+    platform::ManualResetEvent open;
+    REQUIRE(rig.lane.PostResource(LaneGate{&entered, &open}, &TransferRig::WaitOnLane));
+    CHECK(entered.Wait() == platform::WaitResult::Signaled);
+    auto begun = rig.queue.Begin(TransferOf(handle, full, 5, 7, &source));
+    CHECK(begun);
+    CHECK(rig.queue.Update(rig.results));
+    CHECK(rig.results.IsEmpty());
+    if (begun) {
+        rig.queue.Cancel(begun.Value());
+    }
+
+    open.Signal();
+    rig.Drain();
+    CHECK(rig.queue.Update(rig.results));
+    REQUIRE(rig.results.Size() == 1);
+    CHECK(rig.results[0].error == ErrorCode::Cancelled && rig.results[0].residentMips == 5);
+    CHECK(rig.Current(handle) == before);
+    CHECK(source.cancels == 0 && source.releases == 1);
+
+    auto second = rig.queue.Begin(TransferOf(handle, full, 5, 7, &source));
+    REQUIRE(second);
+    CHECK(rig.queue.Update(rig.results));
+    rig.Drain();
+    rig.queue.Cancel(second.Value());
+    CHECK(rig.queue.Update(rig.results));
+    REQUIRE(rig.results.Size() == 2);
+    CHECK(rig.results[1].error == ErrorCode::None && rig.results[1].residentMips == 7);
+}
+
+// 기록이 옛 텍스처를 쓰는 동안에는 장치 텍스처를 만들지 않고 기다린다.
+TEST(MipTransfer_WaitsForLeases) {
+    TransferRig rig(RenderLaneMode::Inline);
+    const graphics::TextureDesc full = TextureOf(64, 64, 7);
+    const RenderHandle handle = rig.AddTexture(full, 5);
+    const graphics::TextureHandle before = rig.Current(handle);
+    MipSource source(rig.allocator);
+    source.immediate = true;
+    auto lease = rig.lane.Handles().AcquireLease(handle, render::RenderResourceKind::Texture);
+    REQUIRE(lease);
+    auto first = rig.queue.Begin(TransferOf(handle, full, 5, 7, &source));
+    REQUIRE(first);
+    const usize callsBefore = rig.device.Calls().Size();
+    rig.Settle();
+    rig.Settle();
+    CHECK(rig.device.Calls().Size() == callsBefore);
+    CHECK(rig.results.IsEmpty());
+    CHECK(rig.Current(handle) == before && rig.device.LiveTextures() == 1);
+    CHECK(rig.device.StagingStatistics().acquired == 1);
+    rig.lane.Handles().ReleaseLease(lease.Value());
+    rig.Settle();
+    REQUIRE(rig.results.Size() == 1);
+    CHECK(rig.results[0].error == ErrorCode::None && !(rig.Current(handle) == before));
+
+    // 기다리는 동안 취소하면 lease가 풀리지 않아도 끝난다.
+    auto held = rig.lane.Handles().AcquireLease(handle, render::RenderResourceKind::Texture);
+    REQUIRE(held);
+    auto second = rig.queue.Begin(TransferOf(handle, full, 7, 5, nullptr));
+    REQUIRE(second);
+    rig.Settle();
+    CHECK(rig.results.Size() == 1);
+    rig.queue.Cancel(second.Value());
+    rig.Settle();
+    REQUIRE(rig.results.Size() == 2);
+    CHECK(rig.results[1].error == ErrorCode::Cancelled && rig.results[1].residentMips == 7);
+    rig.lane.Handles().ReleaseLease(held.Value());
+}
+
+// 전송 중에 회수된 텍스처는 오류로 끝나고 새 장치 텍스처를 남기지 않는다.
+TEST(MipTransfer_RetiredTextureFails) {
+    TransferRig rig(RenderLaneMode::Inline);
+    const graphics::TextureDesc full = TextureOf(64, 64, 7);
+    const RenderHandle handle = rig.AddTexture(full, 5);
+    MipSource source(rig.allocator);
+    source.immediate = true;
+    REQUIRE(rig.queue.Begin(TransferOf(handle, full, 5, 7, &source)));
+    REQUIRE(rig.lane.Retire(handle));
+    rig.Drain();
+    rig.handles.Clear();
+    rig.Settle();
+    REQUIRE(rig.results.Size() == 1);
+    CHECK(rig.results[0].error == ErrorCode::StaleHandle ||
+          rig.results[0].error == ErrorCode::NotFound);
+    CHECK(rig.results[0].residentMips == 5);
+    CHECK(rig.device.LiveTextures() == 0);
+    CHECK(source.releases == 1);
+}
+
+// 장치가 텍스처를 만들지 못하거나 mip을 복사하지 못하면 옛 텍스처를 지킨다.
+TEST(MipTransfer_DeviceFailureKeepsTheOldTexture) {
+    TransferRig rig(RenderLaneMode::Inline);
+    const graphics::TextureDesc full = TextureOf(64, 64, 7);
+    const RenderHandle handle = rig.AddTexture(full, 5);
+    const graphics::TextureHandle before = rig.Current(handle);
+    MipSource source(rig.allocator);
+    source.immediate = true;
+    rig.device.SetCreateTextureError(ErrorCode::OutOfMemory);
+    REQUIRE(rig.queue.Begin(TransferOf(handle, full, 5, 7, &source)));
+    rig.Settle();
+    rig.device.SetCreateTextureError(ErrorCode::None);
+    REQUIRE(rig.results.Size() == 1);
+    CHECK(rig.results[0].error == ErrorCode::OutOfMemory && rig.results[0].residentMips == 5);
+    CHECK(rig.Current(handle) == before);
+    CHECK(rig.device.StagingStatistics().acquired == 0);
+
+    // 상주 mip 수를 틀리게 준 전송이다. 만든 텍스처를 놓고 끝낸다.
+    REQUIRE(rig.queue.Begin(TransferOf(handle, full, 4, 7, &source)));
+    rig.Settle();
+    REQUIRE(rig.results.Size() == 2);
+    CHECK(rig.results[1].error == ErrorCode::InvalidArgument);
+    CHECK(rig.Current(handle) == before && rig.device.LiveTextures() == 1);
+    CHECK(rig.queue.Stats().failed == 2 && source.releases == 2);
+}
+
+// 규칙에 맞지 않는 입력은 시작하지 않고, 소스를 돌려주지도 않는다.
+TEST(MipTransfer_RejectsInvalidRequests) {
+    TransferRig rig(RenderLaneMode::Inline);
+    const graphics::TextureDesc full = TextureOf(64, 64, 7);
+    const RenderHandle handle = rig.AddTexture(full, 4);
+    MipSource source(rig.allocator);
+    auto rejects = [&](const MipTransferDesc& desc) noexcept {
+        return rig.queue.Begin(desc).Error() == ErrorCode::InvalidArgument;
+    };
+    CHECK(rejects(TransferOf(handle, full, 4, 4, &source)));
+    CHECK(rejects(TransferOf(handle, full, 0, 4, &source)));
+    CHECK(rejects(TransferOf(handle, full, 4, 0, &source)));
+    CHECK(rejects(TransferOf(handle, full, 4, 8, &source)));
+    CHECK(rejects(TransferOf(handle, full, 8, 4, &source)));
+    CHECK(rejects(TransferOf(handle, full, 4, 5, nullptr)));
+    CHECK(rejects(TransferOf(RenderHandle{}, full, 4, 5, &source)));
+    graphics::TextureDesc target = full;
+    target.usage = graphics::TextureUsage::RenderTarget;
+    CHECK(rejects(TransferOf(handle, target, 4, 5, &source)));
+    graphics::TextureDesc storage = full;
+    storage.usage = graphics::TextureUsage::Storage;
+    CHECK(rejects(TransferOf(handle, storage, 4, 5, &source)));
+    graphics::TextureDesc depth = full;
+    depth.format = graphics::PixelFormat::D32Float;
+    CHECK(rejects(TransferOf(handle, depth, 4, 5, &source)));
+    graphics::TextureDesc chain = full;
+    chain.mipLevels = 9;
+    CHECK(rejects(TransferOf(handle, chain, 4, 5, &source)));
+    CHECK(source.reads == 0 && source.releases == 0);
+    CHECK(rig.queue.Stats().active == 0);
+}
+
+// staging 예산이 차면 시작하지 않는다. 자리가 나면 같은 요청이 된다.
+TEST(MipTransfer_StagingBudgetDefersTheTransfer) {
+    TransferRig rig(RenderLaneMode::Inline);
+    const graphics::TextureDesc full = TextureOf(4096, 4096, 13);
+    const RenderHandle handle = rig.AddTexture(full, 12);
+    MipSource source(rig.allocator);
+    auto other = rig.device.AcquireStaging(graphics::DefaultStagingBudgetBytes - (32ull << 20));
+    REQUIRE(other);
+    CHECK(rig.queue.Begin(TransferOf(handle, full, 12, 13, &source)).Error() ==
+          ErrorCode::CapacityExceeded);
+    CHECK(rig.queue.Stats().active == 0 && source.reads == 0 && source.releases == 0);
+    rig.device.ReleaseStaging(other.Value().handle);
+    rig.device.ReclaimCompleted();
+    auto begun = rig.queue.Begin(TransferOf(handle, full, 12, 13, &source));
+    REQUIRE(begun);
+    source.cancelCompletes = true;
+    rig.queue.Cancel(begun.Value());
+    rig.Settle();
+    CHECK(rig.results.Size() == 1);
+}
+
+// 여러 전송이 함께 진행하고, 끝난 것부터 결과가 온다.
+TEST(MipTransfer_ManyTransfersFinishIndependently) {
+    TransferRig rig(RenderLaneMode::Thread);
+    const graphics::TextureDesc full = TextureOf(32, 32, 6);
+    constexpr uint32 Count = 9;
+    RenderHandle handles[Count];
+    MipTransferHandle transfers[Count];
+    MipSource slow(rig.allocator);
+    MipSource fast(rig.allocator);
+    fast.immediate = true;
+    for (uint32 index = 0; index < Count; ++index) {
+        handles[index] = rig.AddTexture(full, 3);
+        auto begun =
+            rig.queue.Begin(TransferOf(handles[index], full, 3, 6, index % 2 == 0 ? &slow : &fast));
+        REQUIRE(begun);
+        transfers[index] = begun.Value();
+    }
+
+    rig.Settle();
+    CHECK(rig.results.Size() == Count / 2);
+    for (const MipTransferResult& result : rig.results) {
+        CHECK(result.error == ErrorCode::None);
+        CHECK(result.transfer == transfers[1] || result.transfer == transfers[3] ||
+              result.transfer == transfers[5] || result.transfer == transfers[7]);
+    }
+
+    CHECK(rig.queue.Stats().active == Count - Count / 2);
+    CHECK(rig.queue.Stats().reading == Count - Count / 2);
+    slow.CompleteAll();
+    rig.Settle();
+    CHECK(rig.results.Size() == Count);
+    CHECK(slow.releases == Count - Count / 2 && fast.releases == Count / 2);
+    for (RenderHandle handle : handles) {
+        const graphics::TextureDesc* desc = rig.device.TextureDescOf(rig.Current(handle));
+        REQUIRE(desc != nullptr);
+        CHECK(desc->mipLevels == 6 && desc->width == 32);
+    }
+}
+
+// Begin의 어느 할당이 실패해도 남는 것이 없고, 결과의 할당이 실패하면 결과가 남는다.
+TEST(MipTransfer_AllocationFailuresLoseNothing) {
+    SystemAllocator system;
+    test::NFailAllocator failing(system);
+    TransferRig rig(RenderLaneMode::Inline, failing);
+    const graphics::TextureDesc full = TextureOf(32, 32, 6);
+    const RenderHandle handle = rig.AddTexture(full, 3);
+    MipSource source(rig.allocator);
+    source.immediate = true;
+    bool begun = false;
+    uint32 failures = 0;
+    for (uint64 attempt = 1; !begun && attempt < 16; ++attempt) {
+        failing.FailOnAttempt(attempt);
+        auto result = rig.queue.Begin(TransferOf(handle, full, 3, 6, &source));
+        failing.DisableFailure();
+        begun = result.IsOk();
+        if (!begun) {
+            ++failures;
+            CHECK(result.Error() == ErrorCode::OutOfMemory);
+            CHECK(rig.queue.Stats().active == 0 && source.reads == 0 && source.releases == 0);
+            CHECK(rig.device.StagingStatistics().acquired == 0);
+        }
+    }
+
+    REQUIRE(begun);
+    CHECK(failures == 2);
+    Array<MipTransferResult> results(failing);
+    failing.FailFromAttempt(1);
+    CHECK(rig.queue.Update(results).Error() == ErrorCode::OutOfMemory);
+    CHECK(rig.queue.Update(results).Error() == ErrorCode::OutOfMemory);
+    failing.DisableFailure();
+    CHECK(source.releases == 0 && results.IsEmpty());
+    REQUIRE(rig.queue.Update(results));
+    REQUIRE(results.Size() == 1);
+    CHECK(results[0].error == ErrorCode::None && results[0].residentMips == 6);
+    CHECK(source.releases == 1 && rig.queue.Stats().completed == 1);
+}
+
+namespace {
+
+// 다른 스레드에서 읽기를 끝낸다(IO worker 흉내).
+struct Completer {
+    static void Run(void* argument) noexcept {
+        static_cast<Completer*>(argument)->source->CompleteAll();
+    }
+
+    MipSource* source = nullptr;
+};
+
+} // namespace
+
+// 읽기는 다른 스레드에서 끝날 수 있고, WaitForReads는 그때까지 막는다.
+TEST(MipTransfer_WaitForReadsSeesOtherThreads) {
+    for (RenderLaneMode mode : BothModes) {
+        TransferRig rig(mode);
+        const graphics::TextureDesc full = TextureOf(64, 64, 7);
+        const RenderHandle handle = rig.AddTexture(full, 2);
+        MipSource source(rig.allocator);
+        rig.queue.WaitForReads();
+        REQUIRE(rig.queue.Begin(TransferOf(handle, full, 2, 7, &source)));
+        Completer completer;
+        completer.source = &source;
+        platform::Thread thread;
+        REQUIRE(thread.Start(&Completer::Run, &completer) == platform::ThreadStatus::Success);
+        rig.queue.WaitForReads();
+        CHECK(rig.queue.Stats().reading == 0);
+        rig.Settle();
+        REQUIRE(thread.Join() == platform::ThreadStatus::Success);
+        REQUIRE(rig.results.Size() == 1);
+        CHECK(rig.results[0].error == ErrorCode::None && rig.results[0].residentMips == 7);
+    }
+}
+
+// 문서에 적은 종료 순서는 어느 단계의 전송이든 결과를 받게 한다.
+TEST(MipTransfer_ShutdownOrderCollectsEverything) {
+    for (RenderLaneMode mode : BothModes) {
+        TransferRig rig(mode);
+        const graphics::TextureDesc full = TextureOf(64, 64, 7);
+        MipSource held(rig.allocator);
+        held.cancelCompletes = true;
+        MipSource finished(rig.allocator);
+        finished.immediate = true;
+        REQUIRE(rig.queue.Begin(TransferOf(rig.AddTexture(full, 3), full, 3, 7, &held)));
+        REQUIRE(rig.queue.Begin(TransferOf(rig.AddTexture(full, 3), full, 3, 7, &finished)));
+        rig.queue.CancelAll();
+        rig.queue.WaitForReads();
+        CHECK(rig.queue.Update(rig.results));
+        CHECK(rig.lane.Drain(render::RenderDrainReason::Shutdown));
+        CHECK(rig.queue.Update(rig.results));
+        CHECK(rig.results.Size() == 2);
+        CHECK(held.releases == 1 && finished.releases == 1);
+        CHECK(rig.queue.Stats().active == 0 && rig.queue.Stats().cancelled == 2);
+    }
+}
+
+// lane이 닫힌 뒤에 넘기려 한 전송은 오류로 끝난다.
+TEST(MipTransfer_ClosedLaneFailsTheTransfer) {
+    SystemAllocator allocator;
+    render::testing::RecordingDevice device(allocator);
+    render::RenderLane lane(allocator, device);
+    render::RenderLaneConfig config;
+    config.mode = RenderLaneMode::Thread;
+    config.hangTimeoutMs = 0;
+    REQUIRE(lane.Start(config));
+    MipTransferQueue queue(allocator, lane, device);
+    MipSource source(allocator);
+    source.immediate = true;
+    const graphics::TextureDesc full = TextureOf(16, 16, 5);
+    auto begun = queue.Begin(TransferOf(RenderHandle{SlotHandle{0, 1}}, full, 2, 5, &source));
+    CHECK(begun);
+    CHECK(lane.Shutdown());
+    Array<MipTransferResult> results(allocator);
+    CHECK(queue.Update(results));
+    REQUIRE(results.Size() == 1);
+    CHECK(results[0].error == ErrorCode::ShuttingDown && results[0].residentMips == 2);
+    CHECK(source.releases == 1 && device.StagingStatistics().acquired == 0);
+}

@@ -492,6 +492,32 @@ public:
         return mipCopies_.View();
     }
 
+    // 받아들인 UploadTextureFromStaging 하나다(부른 순서). 첫 byte와 마지막 byte로 무엇을 올렸는지
+    // 확인한다.
+    struct StagingUpload {
+        graphics::TextureHandle texture;
+        uint32 mipLevel = 0;
+        uint64 offset = 0;
+        uint64 size = 0;
+        uint8 firstByte = 0;
+        uint8 lastByte = 0;
+    };
+
+    Span<const StagingUpload> StagingUploads() const noexcept {
+        return stagingUploads_.View();
+    }
+
+    // 살아 있는(Retire하지 않은) 텍스처의 설정이다. 모르는 handle은 null이다.
+    const graphics::TextureDesc* TextureDescOf(graphics::TextureHandle texture) const noexcept {
+        const TextureState* state = textures_.Find(texture.slot);
+        return state != nullptr ? &state->desc : nullptr;
+    }
+
+    // 살아 있는 텍스처와 view의 수다(누수 시험).
+    usize LiveTextures() const noexcept {
+        return textures_.Size();
+    }
+
     // 마지막 UpdateTextureRegion의 사각형과 원본 행 간격이다(시험이 lane 전달을 확인한다).
     graphics::TextureRegion2D LastTextureRegion() const noexcept {
         return lastRegion_;
@@ -960,6 +986,7 @@ private:
     uint8 readbackFill_ = 0;
     graphics::TextureRegion2D lastRegion_{};
     Array<MipCopy> mipCopies_;
+    Array<StagingUpload> stagingUploads_;
     uint64 lastRegionPitch_ = 0;
     graphics::TimestampRing timestamps_;
     Array<uint64> timestampPool_;
