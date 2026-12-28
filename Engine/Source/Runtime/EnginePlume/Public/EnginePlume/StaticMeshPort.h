@@ -122,7 +122,8 @@ public:
     Array<Name> filteredSockets;
 
 private:
-    ObjectHandle sourceComponent_;
+    // 실행 중 원천 컴포넌트(저장하지 않는다 — SourceComponent 주석).
+    ROCKS_NATIVE() ObjectHandle sourceComponent_;
 };
 
 } // namespace rocks
