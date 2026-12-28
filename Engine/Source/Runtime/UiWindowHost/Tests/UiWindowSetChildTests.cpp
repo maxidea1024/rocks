@@ -88,6 +88,76 @@ struct CommandProbe {
     bool ready = false;
 };
 
+// 확정할 편집이 있는 창 내용이다. 팝업 닫기와 초점 잃음이 온 차례와 그때 창이 살아 있었는지를
+// 남긴다.
+class EditProbe final : public Element {
+    ROCKS_UI_ELEMENT(EditProbe, Element)
+
+public:
+    using Element::Element;
+
+    bool SupportsKeyboardFocus() const noexcept override {
+        return true;
+    }
+
+    void DismissHostedPopups() noexcept override {
+        dismissedFirst = dismissedFirst || losses == 0;
+    }
+
+    void OnFocusLost(uint32) noexcept override {
+        if (++losses == 1) {
+            wasOpen = windows != nullptr && windows->FindChildWindow(id) != nullptr;
+            lost.ExecuteIfBound();
+        }
+    }
+
+    Vec2 ComputeDesiredSize(float) const noexcept override {
+        return ModalContentSize;
+    }
+
+    UiWindowSet* windows = nullptr;
+    ChildWindowId id = 0;
+    Delegate<void()> lost;
+    int losses = 0;
+    bool dismissedFirst = false;
+    bool wasOpen = false;
+};
+
+// 창을 쥔 객체를 내용이 갖는다. 창을 부수면 그 객체도 사라진다.
+class HandleOwner final : public Element {
+    ROCKS_UI_ELEMENT(HandleOwner, Element)
+
+public:
+    explicit HandleOwner(Allocator& allocator) noexcept : Element(allocator), window(allocator) {
+    }
+
+    Vec2 ComputeDesiredSize(float) const noexcept override {
+        return ModalContentSize;
+    }
+
+    ChildWindow window;
+};
+
+// 초점을 둔 EditProbe를 내용으로 owner 위에 연다.
+bool OpenProbe(ChildBench& bench, UiWindow& owner, SharedPtr<EditProbe>& probe,
+               int* closed = nullptr) noexcept {
+    auto made = SharedPtr<EditProbe>::TryMake(bench.allocator, bench.allocator);
+    if (!made) {
+        return false;
+    }
+
+    probe = made.Value();
+    auto added = bench.windows.AddChildWindow(MakeRequest(closed), probe, owner);
+    if (!added) {
+        return false;
+    }
+
+    probe->windows = &bench.windows;
+    probe->id = added.Value();
+    return bench.Step() &&
+           bench.windows.FindChildWindow(probe->id)->App().SetFocus(0, *probe).IsOk();
+}
+
 bool PressUndo(Application& app) noexcept {
     return app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftControl)).IsOk() &&
            app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Z)).IsOk() &&
@@ -259,6 +329,91 @@ TEST(UiWindowHost_ChildWindowLeavesBeforeItsOwner) {
     bench.windows.RemoveListener(order);
 }
 
+// 닫기 단추와 Alt+F4는 초점을 옮기지 않는다. 창을 빼기 전에 팝업과 치던 값을 확정한다.
+TEST(UiWindowHost_ChildWindowConfirmsEditsBeforeItCloses) {
+    ChildBench bench;
+    REQUIRE(bench.Prepare());
+    SharedPtr<EditProbe> outer;
+    SharedPtr<EditProbe> inner;
+    REQUIRE(OpenProbe(bench, *bench.primary, outer));
+    UiWindow* child = bench.windows.FindChildWindow(outer->id);
+    REQUIRE(OpenProbe(bench, *child, inner));
+    FakeModalWindow& fake = *bench.made[0];
+    CHECK(outer->losses == 0 && inner->losses == 0);
+    fake.closeRequested = true;
+    REQUIRE(bench.Step());
+    CHECK(outer->dismissedFirst && outer->losses == 1 && outer->wasOpen);
+    // 함께 빠지는 자식의 자식도 같다.
+    CHECK(inner->dismissedFirst && inner->losses == 1 && inner->wasOpen);
+    CHECK(bench.Count() == 1);
+}
+
+// 확정이 물음 모달을 열면 창은 남는다.
+TEST(UiWindowHost_ChildWindowStaysWhenConfirmingOpensAModal) {
+    ChildBench bench;
+    REQUIRE(bench.Prepare());
+    SharedPtr<EditProbe> probe;
+    REQUIRE(OpenProbe(bench, *bench.primary, probe));
+    FakeModalWindow& fake = bench.Fake();
+    ModalContent question;
+    REQUIRE(question.Build(bench.allocator));
+    ModalWindowId modal = 0;
+    probe->lost = Delegate<void()>::CreateLambda([&bench, &question, &modal]() noexcept {
+        auto added = bench.windows.AddModalWindow({.title = Invariant("Ask"), .size = {180, 100}},
+                                                  question.root, *bench.primary);
+        modal = added ? added.Value() : 0;
+    });
+    fake.closeRequested = true;
+    REQUIRE(bench.Step());
+    REQUIRE(modal != 0);
+    CHECK(!fake.closeRequested && bench.windows.FindChildWindow(probe->id) != nullptr);
+    REQUIRE(bench.windows.CloseModalWindow(modal) && bench.Step());
+    fake.closeRequested = true;
+    REQUIRE(bench.Step());
+    CHECK(bench.windows.FindChildWindow(probe->id) == nullptr);
+}
+
+// 끝내기는 모든 창에 닫기를 요청한다. 주 창이 거둘 수 있으므로 자식 창은 확정만 하고 남는다.
+TEST(UiWindowHost_ChildWindowStaysWhileTheAppAsksToQuit) {
+    ChildBench bench;
+    REQUIRE(bench.Prepare());
+    int closed = 0;
+    SharedPtr<EditProbe> probe;
+    REQUIRE(OpenProbe(bench, *bench.primary, probe, &closed));
+    FakeModalWindow& fake = bench.Fake();
+    bench.primaryFake->closeRequested = true;
+    fake.closeRequested = true;
+    REQUIRE(bench.Step());
+    CHECK(probe->losses == 1 && closed == 0 && !fake.closeRequested);
+    CHECK(bench.windows.FindChildWindow(probe->id) != nullptr);
+
+    // 끝내기를 거둔 뒤에는 여느 때처럼 닫힌다.
+    bench.primaryFake->closeRequested = false;
+    fake.closeRequested = true;
+    REQUIRE(bench.Step());
+    CHECK(closed == 1 && bench.windows.FindChildWindow(probe->id) == nullptr);
+}
+
+// 창을 부수는 동안 창을 쥔 객체가 사라지면 닫힘 알림은 없다.
+TEST(UiWindowHost_ChildWindowContentMayOwnItsHandle) {
+    ChildBench bench;
+    REQUIRE(bench.Prepare());
+    int closed = 0;
+    {
+        auto content = SharedPtr<HandleOwner>::TryMake(bench.allocator, bench.allocator);
+        REQUIRE(content);
+        REQUIRE(content.Value()->window.Open(*bench.primaryContent.button, MakeRequest(&closed),
+                                             content.Value()));
+    }
+
+    REQUIRE(bench.Step());
+    bench.Fake().closeRequested = true;
+    REQUIRE(bench.Step());
+    CHECK(bench.Count() == 1 && closed == 0);
+    REQUIRE(bench.Step());
+    CHECK(closed == 0);
+}
+
 // 알림 안에서 새 창을 열어도 된다.
 TEST(UiWindowHost_ChildWindowReopensWhenTold) {
     ChildBench bench;
@@ -334,7 +489,8 @@ TEST(UiWindowHost_ChildWindowRefusesBadRequests) {
     CHECK(refused({.title = Invariant("Empty")}));
     CHECK(refused({.size = {platform::PlatformMath::Infinity<float>(), 10}}));
     CHECK(refused({.size = ChildSize, .minSize = {500, 10}}));
-    CHECK(refused({.size = ChildSize, .beside = Vec2{platform::PlatformMath::QuietNaN<float>(), 0}}));
+    CHECK(
+        refused({.size = ChildSize, .beside = Vec2{platform::PlatformMath::QuietNaN<float>(), 0}}));
     CHECK(bench.windows.AddChildWindow(MakeRequest(), {}, *bench.primary).Error() ==
           ErrorCode::InvalidArgument);
     // 이미 창에 있는 내용이다.

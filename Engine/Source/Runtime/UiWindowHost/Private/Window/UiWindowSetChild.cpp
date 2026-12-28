@@ -167,14 +167,19 @@ UiWindow* UiWindowSet::FindChildWindow(ChildWindowId id) noexcept {
 
 Result<void> UiWindowSet::CloseChildWindow(ChildWindowId id) noexcept {
     ChildEntry* entry = FindOpenChild(id);
-    auto* window = entry != nullptr ? windows_.Find(entry->window) : nullptr;
+    if (entry == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    // 창을 부수는 중이어도(내용이 창을 쥔 객체를 부순다) 사라질 객체를 부르지 않게 알림을 거둔다.
+    entry->onClosed = {};
+    auto* window = windows_.Find(entry->window);
     if (window == nullptr) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
     // 창 자신의 입력 콜백 안에서 부를 수 있으므로 다음 Step 앞에서 뺀다.
     entry->closing = true;
-    entry->onClosed = {};
     (*window)->removePending_ = true;
     return Result<void>::Success();
 }
@@ -207,13 +212,77 @@ void UiWindowSet::RemoveOwnedChildren(SlotHandle owner) noexcept {
     }
 }
 
-Delegate<void()> UiWindowSet::TakeChild(SlotHandle slot, SlotHandle& owner) noexcept {
+bool UiWindowSet::IsChildWindow(SlotHandle slot) const noexcept {
+    for (const ChildEntry& entry : children_) {
+        if (entry.window == slot) {
+            return !slot.IsNull();
+        }
+    }
+
+    return false;
+}
+
+void UiWindowSet::ConfirmChildEdits(SlotHandle slot) noexcept {
+    for (usize i = children_.Size(); i > 0; --i) {
+        // 확정하는 동안의 알림이 배열을 바꿀 수 있다.
+        if (i - 1 < children_.Size() && children_[i - 1].owner == slot) {
+            ConfirmChildEdits(children_[i - 1].window);
+        }
+    }
+
+    if (!IsChildWindow(slot)) {
+        return;
+    }
+
+    // 팝업의 편집이 먼저다. 팝업이 닫히며 초점을 돌려준 칸은 그다음에 확정한다.
+    if (auto* window = windows_.Find(slot)) {
+        (*window)->app_.DismissPopups();
+    }
+
+    if (auto* window = windows_.Find(slot)) {
+        (void)(*window)->app_.SetFocus(0, {});
+    }
+}
+
+bool UiWindowSet::PrepareChildClose(SlotHandle slot) noexcept {
+    ConfirmChildEdits(slot);
+    // 확정이 창을 닫았거나 물음 모달을 열었을 수 있다.
+    auto* window = windows_.Find(slot);
+    if (window == nullptr || (*window)->removePending_) {
+        return false;
+    }
+
+    // 끝내기는 모든 창에 닫기를 요청한다. 주 창의 물음이 끝내기를 거둘 수 있으므로 자식 창은 남겨
+    // 둔다. 정말 끝나면 집합과 함께 빠진다.
+    const UiWindow* const primary = Primary();
+    const bool quitting =
+        IsChildWindow(slot) && primary != nullptr && primary->window_->IsCloseRequested();
+    if (!quitting && !IsInputBlocked(**window)) {
+        return true;
+    }
+
+    (*window)->window_->ClearCloseRequest();
+    return false;
+}
+
+ChildWindowId UiWindowSet::StartChildRemoval(SlotHandle slot, SlotHandle& owner) noexcept {
+    for (ChildEntry& entry : children_) {
+        if (entry.window == slot) {
+            entry.window = {};
+            owner = entry.owner;
+            return entry.id;
+        }
+    }
+
+    return 0;
+}
+
+Delegate<void()> UiWindowSet::FinishChildRemoval(ChildWindowId id) noexcept {
     for (usize i = 0; i < children_.Size(); ++i) {
-        if (children_[i].window != slot) {
+        if (children_[i].id != id) {
             continue;
         }
 
-        owner = children_[i].owner;
         Delegate<void()> closed = Move(children_[i].onClosed);
         // 있는 자리라 실패하지 않는다.
         (void)children_.TryRemoveAt(i);

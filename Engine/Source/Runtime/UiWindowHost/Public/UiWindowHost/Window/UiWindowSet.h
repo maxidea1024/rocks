@@ -590,6 +590,7 @@ private:
 
     struct ChildEntry {
         ChildWindowId id = 0;
+        // 창을 부수는 중이면 비어 있다. 닫힘 알림을 부르기 직전에 항목을 뺀다.
         SlotHandle window{};
         // 연 창과 함께 빠지는 중이면 비어 있다.
         SlotHandle owner{};
@@ -612,8 +613,15 @@ private:
     ChildEntry* FindOpenChild(ChildWindowId id) noexcept;
     // owner의 자식 창을 먼저 뺀다(OS가 owner와 함께 부수기 전에).
     void RemoveOwnedChildren(SlotHandle owner) noexcept;
-    // slot이 자식 창이면 항목을 빼고 닫힘 알림과 연 창을 준다. 아니면 빈 값이다.
-    Delegate<void()> TakeChild(SlotHandle slot, SlotHandle& owner) noexcept;
+    bool IsChildWindow(SlotHandle slot) const noexcept;
+    // slot이 자식 창이면 열린 팝업과 치던 값의 편집을 확정한다. 그 위의 자식 창이 먼저다.
+    void ConfirmChildEdits(SlotHandle slot) noexcept;
+    // 사용자가 slot을 닫으려 한다. 편집을 확정한다. 닫지 않을 창이면 요청을 지우고 거짓이다.
+    bool PrepareChildClose(SlotHandle slot) noexcept;
+    // slot이 자식 창이면 창을 부수기 전에 항목에서 떼고 연 창과 번호를 준다. 아니면 0이다. 창을
+    // 부순 뒤 FinishChildRemoval이 항목을 빼고 닫힘 알림을 준다.
+    ChildWindowId StartChildRemoval(SlotHandle slot, SlotHandle& owner) noexcept;
+    Delegate<void()> FinishChildRemoval(ChildWindowId id) noexcept;
 
     // 창에 모달 서비스를 단다(Add).
     Result<void> AttachModalService(UiWindow& window) noexcept;

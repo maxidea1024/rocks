@@ -752,7 +752,7 @@ void UiWindowSet::RemoveAt(SlotHandle slot) noexcept {
     UiWindow& window = *windows_[slot];
     const bool wasActive = window.wasActive_;
     SlotHandle opener;
-    const Delegate<void()> childClosed = TakeChild(slot, opener);
+    const ChildWindowId child = StartChildRemoval(slot, opener);
     for (usize index = 0; index < listeners_.Size(); ++index) {
         listeners_[index]->OnWindowRemoved(window);
     }
@@ -791,7 +791,10 @@ void UiWindowSet::RemoveAt(SlotHandle slot) noexcept {
         RevealWindow(**next);
     }
 
-    childClosed.ExecuteIfBound();
+    if (child != 0) {
+        const Delegate<void()> closed = FinishChildRemoval(child);
+        closed.ExecuteIfBound();
+    }
 }
 
 void UiWindowSet::NotifyFrame(UiWindow& window, bool visible) noexcept {
@@ -1611,6 +1614,11 @@ Result<bool> UiWindowSet::Step() noexcept {
         // 이번 차례에 열린 모달이 막은 창이다. Update와 같이 요청을 지운다.
         if (requested && IsInputBlocked(window)) {
             window.window_->ClearCloseRequest();
+            continue;
+        }
+
+        if (requested && !PrepareChildClose(handle)) {
+            painted = true;
             continue;
         }
 
