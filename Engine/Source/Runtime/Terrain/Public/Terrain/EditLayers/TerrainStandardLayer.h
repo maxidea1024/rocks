@@ -13,7 +13,7 @@ namespace rocks {
 // brush — 모두 참.
 //
 // 사용 예: const bool editable = layer.SupportsEditingTools() && !layer.locked;
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Standard", Help = "Standard edit layer")
 class ROCKS_TERRAIN_API TerrainStandardLayer final : public TerrainEditLayer {
     ROCKS_GENERATED_BODY()
 

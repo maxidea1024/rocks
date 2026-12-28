@@ -35,6 +35,10 @@ struct RaySceneSettings {
     // 카메라에서 이 거리(cm)에 경계 구의 반지름을 더한 것보다 먼 WPO 메시는 변위가 없는 모양이다.
     // 0이면 거리로 가르지 않는다(r.RayTracing.Geometry.StaticMeshes.WPO.CullingRadius).
     double worldOffsetRadius = 12000.0;
+    // 인스턴스 묶음을 넣는다(r.RayTracing.Geometry.InstancedStaticMeshes — 4.9절).
+    bool instancedMeshes = true;
+    // 스플라인 메시를 넣는다(r.RayTracing.Geometry.SplineMeshes — 4.10절).
+    bool splineMeshes = true;
     // 지형을 넣는다(r.RayTracing.Geometry.Landscape).
     bool terrain = true;
     // 화면의 지형 LOD에 더하는 값이다(r.RayTracing.Geometry.Landscape.LODBias).

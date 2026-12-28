@@ -3,6 +3,7 @@
 // 에셋의 Warning, 잠깐 읽을 수 없는 에셋, 조명 자료 패키지에서 읽는 판정 테이블.
 #include "../Private/Fingerprint/BakeFingerprints.h"
 #include "IgnisExtractFixture.h"
+#include "IgnisSplineMeshFixture.h"
 
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
@@ -203,6 +204,40 @@ TEST(IgnisValidity_ComparesWithExtraction) {
     // 메시를 비우면 무효다.
     REQUIRE(SetPartMesh(fixture, CornellPart::Floor, AssetId{}));
     CHECK(!provider.IsInstanceValid(world, floorMesh, floor));
+}
+
+// 휘는 메시: 곡선을 바꾸면 무효이고 되돌리면 유효하다. 추출과 같은 키를 만든다는 뜻이다.
+TEST(IgnisValidity_SplineMesh) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    REQUIRE(fixture.Build());
+    const ObjectHandle spline = SpawnSplineMesh(fixture, fixture.scene, RampSpline(), 1);
+    REQUIRE(!spline.IsNull());
+    BakeExtractResult result;
+    REQUIRE(ExtractPrints(fixture, result));
+    const BakeInstance* instance = FindInstance(result, fixture.KeyOf(spline));
+    REQUIRE(instance != nullptr);
+    LightmapInstanceEntry entry(fixture.env.allocator);
+    entry.key = instance->key;
+    entry.inputFingerprint =
+        result.instanceFingerprints[static_cast<usize>(instance - result.scene.instances.Data())];
+    REQUIRE(entry.inputFingerprint != 0);
+
+    World& world = fixture.GetWorld();
+    IgnisValidityProvider provider(fixture.set);
+    CHECK(provider.IsInstanceValid(world, spline, entry));
+    provider.Update();
+    CHECK(provider.PendingCount() == 0u);
+    CHECK(provider.IsInstanceValid(world, spline, entry));
+
+    const auto setRoll = [&](double roll) noexcept {
+        return fixture.Edit<SplineMeshComponent>(
+            spline, [&](SplineMeshComponent& value) noexcept { return value.SetEndRoll(roll); });
+    };
+    REQUIRE(setRoll(1.0));
+    CHECK(!provider.IsInstanceValid(world, spline, entry));
+    REQUIRE(setRoll(RampSpline().endRoll));
+    CHECK(provider.IsInstanceValid(world, spline, entry));
 }
 
 // 닫힌 메시는 잠깐 열어 읽고 닫는다. 저장·열기·닫기만으로는 모양이 같으므로 답이 그대로이고, 열고

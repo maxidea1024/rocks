@@ -2,6 +2,7 @@
 #include <ReflectionTestFixtures/NotifyFixture.generated.h>
 #include <CoreTypeBindings/CoreValueTypes.generated.h>
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/OrderedMap.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -19,9 +20,9 @@
 // 짝 불변식(BeforeEdit 실패의 cancelled After), 부분 실패의 outcome, CanEdit 거부, 관찰자 발행 중
 // 추가·제거, hook 칸의 등록 상속(기반 private hook·이름 가림), EditField의 setter
 // 경유(Apply·통지)와 같은 값 제외, Interactive(Begin의 Before 한 번·갱신·Commit·Cancel의 setter
-// 없는 되쓰기·끝내지 않은 소멸·강한 참조 Unsupported·Discard된 객체 건너뛰기·진행 중 다른 편집
-// Busy). CN3b(CN-D28): undo 기록·적용(교환 — 같은 기록 재적용이 redo, 교환 → Apply → AfterUndo →
-// 관찰자 OnUndoApplied → 필드 통지, 대상별 원자 실패, 인자 거부, 적용 중 표시·중첩 Busy).
+// 없는 되쓰기·끝내지 않은 소멸·강한 참조 필드·Discard된 객체 건너뛰기·진행 중 다른 편집 Busy).
+// CN3b(CN-D28): undo 기록·적용(교환 — 같은 기록 재적용이 redo, 교환 → Apply → AfterUndo → 관찰자
+// OnUndoApplied → 필드 통지, 대상별 원자 실패, 인자 거부, 적용 중 표시·중첩 Busy).
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -264,6 +265,33 @@ EditWrite WriteLevel(void* user, ObjectHandle object, uint32 objectIndex) noexce
     if (auto written = PathWrite(write.fixture.registry, write.fixture.access, object,
                                  write.fixture.levelPath.View(), value);
         !written) {
+        return EditWrite{EditWriteState::NotWritten, false, written.Error()};
+    }
+
+    return EditWrite{EditWriteState::Written, true, ErrorCode::None};
+}
+
+// 쓰기 콜백 문맥이다: level과 partner를 함께 쓴다.
+struct PartnerWrite {
+    Fixture& fixture;
+    int64 level = 0;
+    ObjectHandle partner{};
+};
+
+EditWrite WritePartner(void* user, ObjectHandle object, uint32) noexcept {
+    auto& write = *static_cast<PartnerWrite*>(user);
+    Fixture& fixture = write.fixture;
+    FieldValue partner(fixture.allocator);
+    partner.kind = ValueKind::ObjectReference;
+    partner.reference = write.partner;
+    auto written = PathWrite(fixture.registry, fixture.access, object, fixture.levelPath.View(),
+                             fixture.Int(write.level));
+    if (written) {
+        written = PathWrite(fixture.registry, fixture.access, object, fixture.partnerPath.View(),
+                            partner);
+    }
+
+    if (!written) {
         return EditWrite{EditWriteState::NotWritten, false, written.Error()};
     }
 
@@ -799,8 +827,8 @@ TEST(InteractiveEdit_CancelRestoresStartValues) {
                       &WriteLevel, &write));
 }
 
-// Begin 실패: 강한 참조 필드는 시작 값을 둘 수 없어 Unsupported, 모두 같은 값이면 InvalidArgument —
-// 관찰자·BeforeEdit 없이 끝나고 Registry는 Busy가 아니다.
+// Begin 실패: 모두 같은 값이면 InvalidArgument — 관찰자·BeforeEdit 없이 끝나고 Registry는 Busy가
+// 아니다.
 TEST(InteractiveEdit_BeginRejections) {
     SystemAllocator allocator;
     Fixture fixture(allocator);
@@ -809,10 +837,6 @@ TEST(InteractiveEdit_BeginRejections) {
     REQUIRE(fixture.observers.Add(recorder));
     auto a = fixture.Make<EditTarget>(1);
     const ObjectHandle objects[] = {a.Handle()};
-    const EditItem strong[] = {{fixture.partnerPath.View(), EditChangeKind::Committed}};
-    CHECK(ErrorOf(InteractiveEdit::Begin(fixture.registry, fixture.access,
-                                         {objects, strong, EditOrigin::User})) ==
-          ErrorCode::Unsupported);
     const EditItem items[] = {{fixture.levelPath.View(), EditChangeKind::Committed}};
     const auto same = [](void*, ObjectHandle, uint32) noexcept { return false; };
     CHECK(ErrorOf(InteractiveEdit::Begin(fixture.registry, fixture.access,
@@ -822,6 +846,57 @@ TEST(InteractiveEdit_BeginRejections) {
     LevelWrite write{fixture, 2};
     CHECK(EditObjects(fixture.registry, fixture.access, {objects, items, EditOrigin::User},
                       &WriteLevel, &write));
+}
+
+// 강한 참조 필드도 끌 수 있다: Cancel이 값 필드와 함께 시작 대상으로 되돌린다. 끄는 동안 시작
+// 대상이 회수됐으면 그 객체의 되쓰기는 실패이고 아무 필드도 되돌리지 않는다(쓰인 채 Committed로
+// 알린다 — 사라진 객체를 건너뛰는 취소와 다르다).
+TEST(InteractiveEdit_CancelRestoresReference) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    Recorder recorder;
+    REQUIRE(fixture.observers.Add(recorder));
+    auto a = fixture.Make<EditTarget>(5);
+    auto start = fixture.Make<EditTarget>(1);
+    auto other = fixture.Make<EditTarget>(2);
+    const ObjectHandle objects[] = {a.Handle()};
+    const EditItem items[] = {{fixture.levelPath.View(), EditChangeKind::Committed},
+                              {fixture.partnerPath.View(), EditChangeKind::Committed}};
+    PartnerWrite write{fixture, 9, other.Handle()};
+    for (const bool losesStart : {false, true}) {
+        EditTarget* target = fixture.Get(objects[0]);
+        target->level = 5;
+        REQUIRE(fixture.registry.SetReference(fixture.access, objects[0], target->partner,
+                                              start.Handle()));
+        const ObjectHandle startHandle = start.Handle();
+        auto begun = InteractiveEdit::Begin(fixture.registry, fixture.access,
+                                            {objects, items, EditOrigin::User});
+        REQUIRE(begun);
+        InteractiveEdit edit = Move(begun.Value());
+        REQUIRE(edit.Update(&WritePartner, &write));
+        CHECK(target->level == 9 && target->partner.Handle() == other.Handle());
+        if (losesStart) {
+            start.Reset();
+        }
+
+        REQUIRE(fixture.registry.Collect(fixture.access));
+        recorder.count = 0;
+        const ErrorCode cancelled = ErrorOf(edit.Cancel());
+        CHECK(!edit.IsActive());
+        if (losesStart) {
+            CHECK(cancelled == ErrorCode::StaleHandle || cancelled == ErrorCode::Destroyed);
+            CHECK(target->level == 9 && target->partner.Handle() == other.Handle());
+            CHECK(recorder.Count(ObservedCall::After) == 1);
+        } else {
+            CHECK(cancelled == ErrorCode::None);
+            CHECK(target->level == 5 && target->partner.Handle() == startHandle);
+            CHECK(recorder.Count(ObservedCall::After) == 0);
+            CHECK(recorder.Count(ObservedCall::Cancelled) == 1);
+        }
+
+        REQUIRE(fixture.registry.Collect(fixture.access));
+    }
 }
 
 // EditField의 같은 값 판정은 getter 필드면 getter 값과 메모리 값 둘 다다(CN-D25): title의 getter

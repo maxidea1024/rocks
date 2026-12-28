@@ -252,6 +252,34 @@ private:
     Span<const StringView> paths_;
 };
 
+// 지형 grass 종류(24.3절 1번): 없는 grass 종류는 머티리얼에서, 없는 정적 메시는 grass 종류에서만
+// 경고이고 다른 에셋의 없는 정적 메시는 오류다.
+TEST(UnrealExchange_PlanMissingGrassDependencies) {
+    SystemAllocator allocator;
+    {
+        const SyntheticDependency onGrass[] = {{"/Game/Ext/GT.GT", "LandscapeGrassType"}};
+        const SyntheticDependency onMesh[] = {{"/Game/Ext/SM.SM", "StaticMesh"}};
+        const SyntheticAsset assets[] = {
+            {"/Game/A/GT.GT", "LandscapeGrassType", Span<const SyntheticDependency>(onMesh)},
+            {"/Game/A/M.M", "Material", Span<const SyntheticDependency>(onGrass)},
+            {"/Game/A/SM.SM", "StaticMesh", Span<const SyntheticDependency>(onMesh)},
+        };
+        ExchangeBundle bundle(allocator);
+        ExchangeImportPlan plan(allocator);
+        ExchangeDiagnostics diagnostics(allocator);
+        REQUIRE(PlanSynthetic(allocator, Span<const SyntheticAsset>(assets), {}, bundle, plan,
+                              diagnostics));
+        CHECK(diagnostics.Count(AssetDiagnosticCode::MissingUnrealDependency) == 2);
+        CHECK(CountIssues(diagnostics, AssetDiagnosticCode::MissingDependency,
+                          ExchangeIssue::MissingTarget) == 1);
+        CHECK(UnitOfAsset(plan, 0).state == ExchangeUnitState::Ready &&
+              UnitOfAsset(plan, 1).state == ExchangeUnitState::Ready &&
+              UnitOfAsset(plan, 2).state == ExchangeUnitState::Failed);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 // 묶음에 없는 Hard 대상: 텍스처·머티리얼 계열(인스턴스·함수 포함 — UnrealExchange 개정 36)·물리
 // 재질(개정 41)·물리 에셋(개정 80)은 경고, 그 밖(스켈레톤 등)은 오류(단위 실패와 전파), 범위 밖
 // 클래스·Soft는 무시, 기존 에셋 조회에 있으면(redirect를 푼 경로) 진단 없음.

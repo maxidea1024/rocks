@@ -3,8 +3,9 @@
 #include <Base/Types.h>
 
 // UE 5.8 FRandomStream과 같은 수열을 내는 32 bit LCG다(Docs/Design/RenderBase 11.5절 4항,
-// Renderer 28.8절). UE가 만든 표·표본(내장 noise 텍스처, 먼 하늘빛 LUT 표본 방향)을 UE와 같게
-// 재현하는 데에만 쓴다. 범용 난수는 Core RandomStream(PCG — 다른 수열)이다.
+// Renderer 28.8절). UE가 만든 테이블·샘플(내장 noise 텍스처, 먼 하늘빛 LUT 샘플 방향,
+// 인스턴스마다의 random)을 UE와 같게 재현하는 데에만 쓴다. 범용 난수는 Core RandomStream(PCG — 다른
+// 수열)이다.
 //
 // 사용 예(UE FRandomStream(0xDE4DC0DE).GetFraction() 두 번과 같다):
 //   render::LcgFractionStream stream(0xDE4DC0DEu);
@@ -30,6 +31,26 @@ public:
     constexpr float NextFraction() noexcept {
         seed_ = seed_ * LcgFractionMultiplier + LcgFractionIncrement;
         return static_cast<float>(seed_ >> LcgFractionShift) * LcgFractionScale;
+    }
+
+    // NextFraction을 count번 부른 것과 같은 상태로 건너뛴다(O(log count)).
+    //
+    // 사용 예(수열의 1000번째 값 하나만 구한다):
+    //   render::LcgFractionStream stream(seed);
+    //   stream.Skip(1000);
+    //   const float value = stream.NextFraction();
+    constexpr void Skip(uint32 count) noexcept {
+        // 한 번 진행은 x·a + c다. 이 식을 제곱해 가며 count의 켜진 bit만 적용한다.
+        uint32 multiplier = LcgFractionMultiplier;
+        uint32 increment = LcgFractionIncrement;
+        for (; count != 0; count >>= 1) {
+            if ((count & 1u) != 0) {
+                seed_ = seed_ * multiplier + increment;
+            }
+
+            increment = increment * multiplier + increment;
+            multiplier = multiplier * multiplier;
+        }
     }
 
     // 지금 상태다.

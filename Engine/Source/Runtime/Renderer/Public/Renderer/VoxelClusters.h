@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Math/Matrix4.h>
 #include <Core/Result.h>
 #include <RenderData/RenderMeshDesc.h>
 #include <Renderer/InstanceBatches.h>
@@ -23,6 +24,19 @@ namespace rocks::render {
 class RenderMeshTable;
 class RenderScene;
 struct RenderMesh;
+
+// 낱개 행의 VoxelBatchInstance::slot이다.
+inline constexpr uint32 NoVoxelBatchSlot = 0xFFFF'FFFFu;
+
+// 그리기 묶음의 인스턴스 하나다: 장면 행과, 인스턴스 묶음(55.5절)이면 그 안의 자리다.
+struct VoxelBatchInstance {
+    uint32 row = 0;
+    uint32 slot = NoVoxelBatchSlot;
+};
+
+// 인스턴스를 그리는 local → world 행렬이다.
+ROCKS_RENDERER_API Mat4d VoxelInstanceLocalToWorld(const RenderScene& scene,
+                                                   const VoxelBatchInstance& instance) noexcept;
 
 // 페이지와 겹친 상자가 걸치는 slice다(축 x·y·z마다 처음과 마지막 voxel 층 — 0–15).
 struct VoxelSliceRange {
@@ -85,13 +99,13 @@ struct VoxelSlicePlan {
 };
 
 // 갱신 페이지의 재질 slice 그리기를 정한다. batches는 이 페이지 행의 BasePass 묶음이고, rows는
-// 묶음의 인스턴스 목록과 나란한 장면 행(batch.offset부터 batch.count개)이다. 묶음이 여럿인
+// 묶음의 인스턴스 목록과 나란한 인스턴스(batch.offset부터 batch.count개)다. 묶음이 여럿인
 // section은 인스턴스마다 겹치는 구간만, 나머지와 위치를 바꾸는(WPO) 행의 section은 section 전체를
 // 인스턴스로 묶어 그린다. 오류: rows가 묶음 범위보다 짧으면 InvalidArgument, 할당 실패.
 ROCKS_RENDERER_API Result<void>
 BuildVoxelSlicePlan(const RenderScene& scene, const RenderMeshTable& meshes,
                     const VoxelConeTracingSettings& settings, const VoxelPageUpdate& update,
-                    Span<const InstanceBatch> batches, Span<const uint32> rows,
+                    Span<const InstanceBatch> batches, Span<const VoxelBatchInstance> rows,
                     VoxelSlicePlan& out) noexcept;
 
 } // namespace rocks::render

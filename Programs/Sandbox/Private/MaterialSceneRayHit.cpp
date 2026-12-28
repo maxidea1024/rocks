@@ -178,6 +178,9 @@ Mat4d RayHitSceneTransform(RayHitSceneObject object) noexcept {
         return PlaceRayHitPlane(scale, Rotator<double>(90.0, 155.0, 0.0), Vec3d(300.0, 0.0, 110.0));
     case RayHitSceneObject::Texture:
         return PlaceRayHitPlane(scale, Rotator<double>(65.0, 0.0, 0.0), Vec3d(300.0, 180.0, 110.0));
+    case RayHitSceneObject::MirroredTwoSided:
+        return PlaceRayHitPlane(Vec3d(-1.5, 1.5, 1.0), Rotator<double>(90.0, 155.0, 0.0),
+                                Vec3d(300.0, 245.0, -110.0));
     default:
         return PlaceRayHitPlane(scale, Rotator<double>(90.0, 0.0, 0.0),
                                 Vec3d(300.0, -100.0, -110.0));

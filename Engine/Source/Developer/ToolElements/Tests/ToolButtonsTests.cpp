@@ -34,7 +34,7 @@ TEST(ToolElements_NoticeBoxLaysOutIconTextAndContent) {
     REQUIRE(content.Value()->SetWidthOverride(30));
     REQUIRE(content.Value()->SetHeightOverride(20));
     REQUIRE(notice.Value()->Initialize({.kind = NoticeKind::Error,
-                                        .message = "Failed",
+                                        .message = Invariant("Failed"),
                                         .content = content.Value(),
                                         .autoWrap = false,
                                         .fontSize = ToolButtonFontSize}));
@@ -44,6 +44,10 @@ TEST(ToolElements_NoticeBoxLaysOutIconTextAndContent) {
     CHECK(box.size.y >= DefaultNoticeBoxStyle().padding * 2 + icons::Icon24.y);
     CHECK(placed.render.tx - box.render.tx == box.size.x - DefaultNoticeBoxStyle().padding - 30);
     CHECK(notice.Value()->Kind() == NoticeKind::Error && notice.Value()->Message() == "Failed");
+    REQUIRE(notice.Value()->SetMessage(Invariant("Saved")));
+    CHECK(notice.Value()->Message() == "Saved");
+    REQUIRE(notice.Value()->SetMessage(Text()));
+    CHECK(notice.Value()->Message().IsEmpty());
     REQUIRE(notice.Value()->SetKind(NoticeKind::Info));
     CHECK(notice.Value()->Kind() == NoticeKind::Info);
 
@@ -77,8 +81,10 @@ TEST(ToolElements_NoticeBoxUsesAppStyle) {
     REQUIRE(registry.Value()->Register(EditorStyleName, editor.Value()));
     bench.app.SetStyleRegistry(registry.Value());
     REQUIRE(bench.app.SetAppStyle(EditorStyleName));
-    REQUIRE(loose.Value()->Initialize({.message = "Free", .fontSize = ToolButtonFontSize}));
-    REQUIRE(pinned.Value()->Initialize({.message = "Pinned", .fontSize = ToolButtonFontSize}));
+    REQUIRE(
+        loose.Value()->Initialize({.message = Invariant("Free"), .fontSize = ToolButtonFontSize}));
+    REQUIRE(pinned.Value()->Initialize(
+        {.message = Invariant("Pinned"), .fontSize = ToolButtonFontSize}));
     NoticeBoxStyle own = DefaultNoticeBoxStyle();
     own.iconGap = 4;
     REQUIRE(pinned.Value()->SetStyle(own));

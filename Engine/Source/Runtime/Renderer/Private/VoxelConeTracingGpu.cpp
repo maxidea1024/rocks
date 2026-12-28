@@ -1,5 +1,7 @@
 #include <Renderer/VoxelConeTracingGpu.h>
 
+#include "EngineComputeDispatch.h"
+
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
@@ -63,13 +65,14 @@ constexpr const char* VoxelizeLabels[VoxelizeShaders::Count] = {"brick clear", "
 // 자원 이름(VoxelizeParameters 멤버 — HLSL 이름)이다.
 constexpr char VoxelPositionsName[] = "voxelPositions";
 constexpr char VoxelIndicesName[] = "voxelIndices";
+constexpr char VoxelInstancesName[] = "voxelInstances";
 constexpr char VoxelBrickAtlasName[] = "voxelBrickAtlas";
 
 // clear CS 그룹(4³ 스레드 — brick 16³)과 voxel화 CS 그룹 크기(삼각형 64개)다.
 constexpr uint32 VoxelClearGroupsPerAxis = VoxelBrickSize / 4;
 constexpr uint32 VoxelizeThreadsPerGroup = 64;
-// voxel화 dispatch 하나의 삼각형 상한(그룹 축 한도 × 그룹 크기)이다.
-constexpr uint64 VoxelizeTrianglesPerDispatch =
+// voxel화 dispatch 하나의 (인스턴스, 삼각형) 짝 상한(그룹 축 한도 × 그룹 크기)이다.
+constexpr uint64 VoxelizeWorkPerDispatch =
     static_cast<uint64>(MaxWrappedGroupsPerAxis) * VoxelizeThreadsPerGroup;
 // 위치 stream 최소 stride(float3)와 index 크기다.
 constexpr uint32 VoxelPositionBytes = 12;
@@ -84,6 +87,7 @@ graphics::PipelineBindingNames VoxelizeBindingNames(uint32 index) noexcept {
     if (index == VoxelOpacityIndex) {
         names.bufferViews[0] = VoxelPositionsName;
         names.bufferViews[1] = VoxelIndicesName;
+        names.bufferViews[2] = VoxelInstancesName;
     }
 
     return names;
@@ -147,14 +151,14 @@ void ExecuteVoxelize(GraphPassContext& pass, const VoxelizeRecord& record) noexc
     }
 }
 
-shader::ShaderFloat4 ToShaderFloat4(const Vec4d& row) noexcept {
-    return {static_cast<float>(row.x), static_cast<float>(row.y), static_cast<float>(row.z),
-            static_cast<float>(row.w)};
-}
-
 shader::ShaderUint4 BrickOriginConstant(const IntVec3& origin) noexcept {
     return {static_cast<uint32>(origin.x), static_cast<uint32>(origin.y),
             static_cast<uint32>(origin.z), 0u};
+}
+
+// section이 그리는 (인스턴스, 삼각형) 짝의 수다.
+uint64 VoxelizeWork(const VoxelizeSection& section) noexcept {
+    return static_cast<uint64>(section.triangleCount) * section.instanceCount;
 }
 
 // 같은 그래프 버퍼의 raw 읽기 view는 한 pass 안에서 한 번 만든다.
@@ -1523,25 +1527,27 @@ Result<void> AddVoxelClearBricksPass(RenderGraph& graph, PipelineCache& cache, S
 Result<void> AddVoxelizeOpacityPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
                                     const VoxelizeShaders& opened, GraphTexture atlas,
                                     Span<const VoxelizeSection> sections,
+                                    Span<const VoxelizeInstance> instances,
                                     uint32* bindFailures) noexcept {
     if (opened.entries[VoxelOpacityIndex] == NoShaderSetEntry || atlas.IsNull() ||
         sections.IsEmpty() || bindFailures == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // dispatch 수(삼각형 상한마다 하나 — 빈 section은 건너뛴다)를 먼저 센다.
+    // dispatch 수(짝의 상한마다 하나 — 빈 section은 건너뛴다)를 먼저 센다.
     usize commandCount = 0;
     for (const VoxelizeSection& section : sections) {
         if ((section.indexBytes != VoxelIndexBytes16 && section.indexBytes != VoxelIndexBytes32) ||
             section.positionStride < VoxelPositionBytes || section.vertices.IsNull() ||
             section.indices.IsNull() || section.positionOffset > VoxelMaxConstantOffset ||
-            section.indexOffset > VoxelMaxConstantOffset) {
+            section.indexOffset > VoxelMaxConstantOffset ||
+            section.firstInstance > instances.Size() ||
+            section.instanceCount > instances.Size() - section.firstInstance) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
-        commandCount += static_cast<usize>(
-            (static_cast<uint64>(section.triangleCount) + VoxelizeTrianglesPerDispatch - 1) /
-            VoxelizeTrianglesPerDispatch);
+        commandCount += static_cast<usize>((VoxelizeWork(section) + VoxelizeWorkPerDispatch - 1) /
+                                           VoxelizeWorkPerDispatch);
     }
 
     if (commandCount == 0) {
@@ -1558,24 +1564,30 @@ Result<void> AddVoxelizeOpacityPass(RenderGraph& graph, PipelineCache& cache, Sh
     auto write = graph.CreateTextureView(atlas, writeDesc);
     auto commands = graph.Arena().TryNewArray<VoxelizeCommand>(commandCount);
     auto views = graph.Arena().TryNewArray<VoxelRawView>(sections.Size() * 2);
-    if (!write || !commands || !views) {
-        return Result<void>::Failure(!write ? write.Error() : ErrorCode::OutOfMemory);
+    auto matrices = engine_compute::UploadRawBuffer(graph, engine_compute::BytesOf(instances),
+                                                    "VoxelInstances");
+    if (!write || !commands || !views || !matrices) {
+        return Result<void>::Failure(!write      ? write.Error()
+                                     : !matrices ? matrices.Error()
+                                                 : ErrorCode::OutOfMemory);
     }
 
     GraphPassAccesses accesses(graph);
-    accesses.TextureView(write.Value(), graphics::ResourceAccess::UavCompute);
+    accesses.TextureView(write.Value(), graphics::ResourceAccess::UavCompute)
+        .BufferView(matrices.Value(), graphics::ResourceAccess::SrvCompute);
     usize viewCount = 0;
     usize written = 0;
-    // 한 메시의 구간이 잇달아 오므로 버퍼가 같은 동안 자원 묶음을 함께 쓴다.
-    const VoxelizeSection* bound = nullptr;
+    const VoxelizeSection* previous = nullptr;
     VoxelizeParameters* parameters = nullptr;
     for (const VoxelizeSection& section : sections) {
-        if (section.triangleCount == 0) {
+        const uint64 work = VoxelizeWork(section);
+        if (work == 0) {
             continue;
         }
 
-        if (bound == nullptr || bound->vertices != section.vertices ||
-            bound->indices != section.indices) {
+        // 같은 메시의 section은 이어서 온다. 자원 묶음을 나눠 쓴다.
+        if (previous == nullptr || previous->vertices != section.vertices ||
+            previous->indices != section.indices) {
             auto positions = RawViewOnce(graph, views.Value(), viewCount, section.vertices);
             auto indices = RawViewOnce(graph, views.Value(), viewCount, section.indices);
             parameters = graph.AllocateParameters<VoxelizeParameters>();
@@ -1585,33 +1597,35 @@ Result<void> AddVoxelizeOpacityPass(RenderGraph& graph, PipelineCache& cache, Sh
                                                         : ErrorCode::OutOfMemory);
             }
 
-            accesses.BufferView(positions.Value(), graphics::ResourceAccess::SrvCompute)
-                .BufferView(indices.Value(), graphics::ResourceAccess::SrvCompute);
             parameters->voxelPositions.view = positions.Value();
             parameters->voxelIndices.view = indices.Value();
+            parameters->voxelInstances.view = matrices.Value();
             parameters->voxelBrickAtlas.view = write.Value();
-            bound = &section;
+            previous = &section;
         }
 
         VoxelizeConstants constants{};
-        constants.localToVoxel0 = ToShaderFloat4(section.localToVoxel.rows[0]);
-        constants.localToVoxel1 = ToShaderFloat4(section.localToVoxel.rows[1]);
-        constants.localToVoxel2 = ToShaderFloat4(section.localToVoxel.rows[2]);
         constants.mesh = {static_cast<uint32>(section.positionOffset), section.positionStride,
                           static_cast<uint32>(section.indexOffset), section.indexBytes};
         constants.brick = BrickOriginConstant(section.brickOrigin);
-        for (uint64 first = 0; first < section.triangleCount;
-             first += VoxelizeTrianglesPerDispatch) {
-            const uint32 count = static_cast<uint32>(
-                math::Min(VoxelizeTrianglesPerDispatch, section.triangleCount - first));
+        for (uint64 first = 0; first < work; first += VoxelizeWorkPerDispatch) {
+            const uint32 count =
+                static_cast<uint32>(math::Min(VoxelizeWorkPerDispatch, work - first));
             VoxelizeCommand& command = commands.Value()[written++];
             command.constants = constants;
-            command.constants.range = {section.firstIndex + static_cast<uint32>(first * 3), count,
-                                       0u, 0u};
+            command.constants.range = {section.firstIndex, section.triangleCount,
+                                       section.firstInstance +
+                                           static_cast<uint32>(first / section.triangleCount),
+                                       static_cast<uint32>(first % section.triangleCount)};
+            command.constants.brick.w = count;
             command.parameters = parameters;
             command.groups = ComputeGroupCount{
                 (count + VoxelizeThreadsPerGroup - 1) / VoxelizeThreadsPerGroup, 1u, 1u};
         }
+    }
+
+    for (usize index = 0; index < viewCount; ++index) {
+        accesses.BufferView(views.Value()[index].view, graphics::ResourceAccess::SrvCompute);
     }
 
     VoxelizeRecord record;

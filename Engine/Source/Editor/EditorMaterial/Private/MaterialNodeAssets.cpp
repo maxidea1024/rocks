@@ -351,7 +351,7 @@ Result<bool> MaterialNodeAssets::Fits(const MaterialNodeDefinition& definition,
         return Result<bool>::Failure(acquired.Error());
     }
 
-    if (!acquired.Value() || !acquired.Value()->IsA(MaterialReferenceRoleType(reference.role))) {
+    if (!acquired.Value() || !acquired.Value()->IsA(MaterialReferenceAssetType(reference))) {
         return Result<bool>::Success(false);
     }
 

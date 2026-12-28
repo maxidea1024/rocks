@@ -330,6 +330,16 @@ TEST(StaticMeshBuild_SanitizeWarningsUseSourceAttributes) {
     }
 
     CHECK(found == 3);
+    // UV를 float로 두면 큰 값도 정밀도를 잃지 않으므로 알리지 않는다.
+    StaticMeshBuildInput precise = WeldInputFor(mesh);
+    precise.settings.useFullPrecisionUVs = true;
+    StaticMeshBuildResult quiet(allocator);
+    REQUIRE(BuildStaticMeshLod(precise, quiet));
+    CHECK(quiet.warnings.Size() + 1 == built.warnings.Size());
+    for (const MeshDiagnostic& warning : quiet.warnings) {
+        CHECK(warning.issue != MeshIssue::UvOutOfRange);
+    }
+
     // 정리된 값이 빌드에 쓰인다(NaN UV → 0, 비유한 색 → 흰색).
     REQUIRE(built.colors.Size() == built.VertexCount());
     CHECK(built.colors[built.indices[0]].x == 1.0f);

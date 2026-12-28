@@ -44,5 +44,7 @@ ID는 이 문서가 부여한다(UX). 고정 구현 순서를 바꾸지 않으�
 | UX12b | Rocks | **구현(2026-12-24, 개정 80)** 물리 에셋 임포트(22.2절 — `unreal_physics_asset`, 정적 메시와 형상 코드 공유) | UX12a, 물리 PH9b |
 | UX12c | Rocks | **구현(2026-12-24, 개정 80)** 스킨 메시·천의 물리 에셋 참조(22.3절) | UX12b, MeshAnimationAssets 개정 43 |
 | AB7a–AB7d | 양쪽 | **구현(2026-12-25, 개정 77)** 애니메이션 블렌드 추출, 임포트 서비스, 임포터, golden 비교(23.1절) | AnimationBlend AB6 |
+| UX13a | UE | 지형 grass 종류 추출(24.1절 — `data.usesQualityLevels`, 자기 시험 `RocksExport.GrassTypeExtraction`, golden `GoldenGrass.rxbundle`) | UX9a |
+| UX13b | Rocks | 지형 grass 종류 임포트(24.2절 — `unreal_grass_type`, 값 종류 `PerQualityFloat`·`ReferenceSlots`, Soft 참조, 메시가 없는 grass 종류) | UX13a, 지형 TN11a |
 | UX14a | UE | **구현(2026-12-28)** 스킨 메시 LOD 설정 에셋 추출(27.1절)과 golden 묶음 `GoldenLods.rxbundle` | UX12a |
 | UX14b | Rocks | **구현(2026-12-28, 개정 94)** 스킨 메시 LOD 설정 에셋 임포트와 메시의 참조(27.2·27.3절 — `unreal_skeletal_mesh_lod_settings`). golden 시험은 UX14a의 묶음을 쓴다 | MeshAnimationAssets MA10c |

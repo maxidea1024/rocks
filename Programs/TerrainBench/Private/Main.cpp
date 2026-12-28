@@ -1,3 +1,5 @@
+#include "CookedBench.h"
+
 #include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
@@ -44,10 +46,16 @@
 // - ray: 8 × 8 component 지형의 RayCast(위에서 45도 비스듬히 / 기울기 2%로 거의 수평) ray 한 개
 // 시간. 구간마다 라운드 값의 중앙값을 찍는다.
 //
-// 사용: TerrainBench [--brush N] [--merge N] [--layout N] [--ray-rounds N] [--rays N]
+// - cooked: 쿠킹한 지형 텍스처의 크기와 레벨을 올릴 때 푸는 시간(CookedBench.h).
+//
+// 사용: TerrainBench [--brush N] [--merge N] [--layout N] [--ray-rounds N] [--rays N] [--cooked N]
+//                    [--cooked-heights <파일> [--cooked-weights <파일>]...]
 //   --brush: 붓 종류마다 적용 라운드 수(기본 200), --merge: 지형 전체 병합 라운드 수(기본 10),
 //   --layout: 배치 경우마다 라운드 수(기본 5), --ray-rounds: ray 종류마다 라운드 수(기본 5),
-//   --rays: 라운드마다 ray 수(기본 20000). 0이면 그 측정을 건너뛴다(최대 MaxRounds).
+//   --rays: 라운드마다 ray 수(기본 20000), --cooked: 푸는 라운드 수(기본 20). 0이면 그 측정을
+//   건너뛴다(최대 MaxRounds).
+//   --cooked-heights, --cooked-weights: 재는 지형의 높이(16 bit)와 칠 layer마다의 weight(8 bit)
+//   파일이다. 한 변 1009 정점, 행 우선이다. 주지 않으면 만든 언덕으로 잰다.
 namespace rocks::terrain_bench {
 
 namespace {
@@ -103,6 +111,8 @@ constexpr uint32 DefaultMergeRounds = 10;
 constexpr uint32 DefaultLayoutRounds = 5;
 constexpr uint32 DefaultRayRounds = 5;
 constexpr uint32 DefaultRaysPerRound = 20000;
+constexpr uint32 DefaultCookedRounds = 20;
+constexpr usize MaxCookedWeightFiles = 32;
 constexpr uint32 MaxRounds = 100000;
 constexpr double BrushBudgetMs = 4.0;
 constexpr double MergeBudgetMs = 200.0;
@@ -971,7 +981,23 @@ int RunMain(launch::ApplicationContext& context) noexcept {
     uint32 layoutRounds = DefaultLayoutRounds;
     uint32 rayRounds = DefaultRayRounds;
     uint32 raysPerRound = DefaultRaysPerRound;
+    CookedBenchOptions cooked;
+    cooked.rounds = DefaultCookedRounds;
+    StringView weightPaths[MaxCookedWeightFiles];
+    usize weightPathCount = 0;
     for (usize index = 0; index < arguments.Size(); index += 2) {
+        const bool hasValue = index + 1 < arguments.Size();
+        if (hasValue && arguments[index] == StringView("--cooked-heights")) {
+            cooked.heightsPath = arguments[index + 1];
+            continue;
+        }
+
+        if (hasValue && arguments[index] == StringView("--cooked-weights") &&
+            weightPathCount < MaxCookedWeightFiles) {
+            weightPaths[weightPathCount++] = arguments[index + 1];
+            continue;
+        }
+
         uint32* target = nullptr;
         if (arguments[index] == StringView("--brush")) {
             target = &brushRounds;
@@ -983,17 +1009,25 @@ int RunMain(launch::ApplicationContext& context) noexcept {
             target = &rayRounds;
         } else if (arguments[index] == StringView("--rays")) {
             target = &raysPerRound;
+        } else if (arguments[index] == StringView("--cooked")) {
+            target = &cooked.rounds;
         } else {
             printf("TerrainBench: unknown argument\n");
             return static_cast<int>(BenchStatus::Usage);
         }
 
-        if (index + 1 == arguments.Size() || !ParseCount(arguments[index + 1], *target)) {
+        if (!hasValue || !ParseCount(arguments[index + 1], *target)) {
             printf("TerrainBench: option needs a decimal count up to %u\n", MaxRounds);
             return static_cast<int>(BenchStatus::Usage);
         }
     }
 
+    if (weightPathCount != 0 && cooked.heightsPath.IsEmpty()) {
+        printf("TerrainBench: --cooked-weights needs --cooked-heights\n");
+        return static_cast<int>(BenchStatus::Usage);
+    }
+
+    cooked.weightPaths = Span<const StringView>(weightPaths, weightPathCount);
     BenchStatus status = BenchStatus::Ok;
     if (brushRounds != 0) {
         status = MeasureBrush(brushRounds, BrushKind::Sculpt);
@@ -1012,6 +1046,10 @@ int RunMain(launch::ApplicationContext& context) noexcept {
 
     if (status == BenchStatus::Ok && rayRounds != 0 && raysPerRound != 0) {
         status = MeasureRayCast(rayRounds, raysPerRound);
+    }
+
+    if (status == BenchStatus::Ok && cooked.rounds != 0 && !RunCookedBench(cooked)) {
+        status = BenchStatus::Failed;
     }
 
     if (status != BenchStatus::Ok) {

@@ -264,6 +264,17 @@ LoweringContext::FindStaticParameter(Guid id, MaterialStaticParameterKind kind) 
     return FindResult::Success(nullptr);
 }
 
+bool LoweringContext::GeneratedSwitch(Guid id) const noexcept {
+    for (const MaterialStaticParameterValue& value : translator_.Input().staticParameters) {
+        if (value.parameterId == id && value.kind == MaterialStaticParameterKind::Bool &&
+            !IsLayerStaticScope(value.scope)) {
+            return value.value;
+        }
+    }
+
+    return false;
+}
+
 bool LoweringContext::AllStaticBranches() const noexcept {
     return translator_.Input().allStaticBranches;
 }

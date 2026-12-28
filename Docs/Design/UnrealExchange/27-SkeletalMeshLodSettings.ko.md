@@ -25,7 +25,7 @@ UE `USkeletalMeshLODSettings`(여러 스킨 메시가 함께 쓰는 LOD 값)를 
    | `MinQualityLevelLod`, `DisableBelowMinLodStripping`, `bOverrideLODStreamingSettings`, `bSupportLODStreaming`, `MaxNumStreamedLODs`, `MaxNumOptionalLODs`, `NoRefStreamingLODBias` | 없음. UE 기본값이 아니면 `UnsupportedSetting` |
 
 3. **플랫폼별 값.** `ScreenSize`와 `MinLod`는 다른 표와 같이 기본값만 옮기고, 플랫폼별 값이 있으면 경고한다.
-4. **굽는 클립.** Rocks의 `bakePose`는 약한 참조다. 설정 표의 resolver가 약한 참조도 받아 옵션 `references`의 에셋 id를 적는다. 대상을 열지 않으므로 타입은 쿠킹이 확인한다.
+4. **굽는 클립.** Rocks의 `bakePose`는 약한 참조다. 공용 resolver가 대상을 열어 타입을 확인한 뒤 에셋 id만 적는다(24.2절 4번). 클립이 아니면 임포트가 실패한다.
 5. **거부.** `BoneFilterActionOption`의 `Invalid`(UE 화면에 없는 값), 모르는 enum 이름, 종류가 다른 값은 `InvalidSource`이고 에셋을 만들지 않는다.
 
 ### 27.3 스킨 메시의 참조

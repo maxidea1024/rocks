@@ -12,6 +12,7 @@
 #include <RenderBase/EngineShaderHost.h>
 #include <RenderBase/ShaderSet.h>
 #include <ShaderCore/ShaderFormatTypes.h>
+#include <RenderData/SceneBufferLimits.h>
 #include <World/World.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
@@ -1387,6 +1388,11 @@ bool RenderSceneConnection::IsWaitingForMaterialShaders() const noexcept {
     return waiting;
 }
 
+uint32 RenderSceneConnection::MaxSceneInstances() const noexcept {
+    const graphics::DeviceLimits& limits = lane_.Caps().limits;
+    return render::SceneInstanceLimit(limits.texelBufferElements, limits.bufferBytes);
+}
+
 uint64 RenderSceneConnection::ShaderLibraryRevision() const noexcept {
     const render::ShaderProvider* provider =
         shaderHost_ != nullptr ? shaderHost_->Provider() : nullptr;
@@ -2129,6 +2135,11 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
         }
 
         packet.scene = world.SceneId();
+        if (auto built = world.BuildTerrainGrassMaps(arena, packet); !built) {
+            ClearInFlight();
+            return built;
+        }
+
         if (index == 0) {
             carryAdds(packet.changes);
         }
@@ -2203,6 +2214,20 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
             }
 
             packet.views = Span<const render::ViewDesc>(slots.Value().Data(), filled);
+            // 카메라 둘레에 만들고 버리는 시스템이 다음 프레임에 본다(엔진 런타임 43.12절 ERD235).
+            // 그리지 않은 프레임은 마지막 값을 남긴다.
+            if (filled != 0) {
+                Vec3d locations[RenderSceneMaxViewsPerWorld];
+                for (uint32 index = 0; index < filled; ++index) {
+                    locations[index] = packet.views[index].cameraLocation;
+                }
+
+                if (auto noted = host->SetViewLocations(Span<const Vec3d>(locations, filled));
+                    !noted) {
+                    ClearInFlight();
+                    return noted;
+                }
+            }
         }
 
         // 다음 프레임 스트리밍 요청이 이번 view를 쓴다(Renderer 47.5g절 6).

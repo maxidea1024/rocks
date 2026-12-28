@@ -1,6 +1,7 @@
-// 지형 조합 머티리얼의 레벨 태그 시험이다(Docs/Design/Terrain 14.7.1절): component마다 쓰는 조합이
-// 레벨 패키지의 파생 에셋 태그와 원본의 Hard 의존이 되고, 쓰지 않는 머티리얼과 빈 칸은 내지 않으며,
-// 같은 조합은 하나다. 다시 열어 저장하거나 배치를 되돌려도 같은 태그다.
+// 지형 조합 머티리얼과 Polyte 메시의 레벨 태그 시험이다(Docs/Design/Terrain 14.7.1·16.2절):
+// component마다 쓰는 조합이 레벨 패키지의 파생 에셋 태그와 원본의 Hard 의존이 되고, 쓰지 않는
+// 머티리얼과 빈 칸은 내지 않으며, 같은 조합은 하나다. 다시 열어 저장하거나 배치를 되돌려도 같은
+// 태그다.
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -17,11 +18,19 @@
 #include <LevelAssets/LevelAssetsModule.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <LevelAssetsEditor/LevelEditing.h>
+#include <LevelAssetsEditor/LevelNodeTags.h>
+#include <Object/ObjectAccessContext.h>
+#include <Object/ObjectRegistry.h>
+#include <Terrain/Actors/TerrainRegion.generated.h>
+#include <Terrain/Components/TerrainComponent.generated.h>
+#include <Terrain/Polyte/TerrainPolyteGroup.h>
+#include <Terrain/Polyte/TerrainPolyteRecipe.h>
 #include <Terrain/Render/TerrainMaterialCombinationText.h>
 #include <Terrain/Render/TerrainPerLodMaterial.generated.h>
 #include <Terrain/TerrainEngineAssetIds.h>
 #include <Terrain/TerrainModule.h>
 #include <TerrainTools/World/TerrainLevelTags.h>
+#include <World/Actor.generated.h>
 
 namespace rocks::test::terrain_level_tags_tests_file {
 
@@ -315,6 +324,146 @@ TEST(TerrainLevelTags_SaveTagsCombinations) {
     CHECK(scene.TaggedAndHard(BaseId, "0:grass,0:rock"));
     CHECK(scene.TaggedAndHard(VillainId, "holes,0:hole,0:rock"));
     REQUIRE(scene.world->Shutdown());
+}
+
+// Polyte를 켠 proxy의 component는 heightmap의 조합에 더해 Polyte의 조합도 낸다. 끄면 낸 태그가
+// 없어진다(16.5절).
+TEST(TerrainLevelTags_SaveTagsPolyteCombinations) {
+    LevelTagsScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.SetMaterials({BaseId, DerivedId, VillainId, 0}));
+    const StringView layers[] = {"Rock", "Grass"};
+    REQUIRE(scene.Paint(scene.ownerComponent, layers, true));
+    REQUIRE(scene.Paint(scene.component, Span<const StringView>(layers, 1), false));
+    const auto enable = [&](bool enabled) noexcept {
+        return scene.world
+            ->With<TerrainProxy>(scene.owner,
+                                 [&](TerrainProxy& proxy) noexcept {
+                                     proxy.enablePolyte = enabled;
+                                     return Result<void>::Success();
+                                 })
+            .IsOk();
+    };
+    REQUIRE(scene.Save());
+    const usize heightmapTags = scene.TagCount();
+    CHECK(scene.TaggedAndHard(BaseId, "holes,0:grass,0:hole,0:rock"));
+    CHECK(scene.TaggedAndHard(DerivedId, "holes,0:grass,0:hole,0:rock"));
+    CHECK(scene.TaggedAndHard(VillainId, "0:rock"));
+
+    // LOD 0의 원본 하나뿐이고 구멍이 없다. 여기서는 주인의 값만 바꾸고 region으로 퍼뜨리지 않으므로
+    // region의 component는 내지 않는다.
+    REQUIRE(enable(true) && scene.Save());
+    CHECK(scene.TagCount() == heightmapTags + 1);
+    CHECK(scene.TaggedAndHard(BaseId, "polyte,0:grass,0:rock"));
+    CHECK(scene.TaggedAndHard(BaseId, "holes,0:grass,0:hole,0:rock"));
+    REQUIRE(enable(false) && scene.Save());
+    CHECK(scene.TagCount() == heightmapTags);
+    CHECK(!scene.TaggedAndHard(BaseId, "polyte,0:grass,0:rock"));
+    REQUIRE(scene.world->Shutdown());
+}
+
+// 쿠킹처럼 World가 없는 Registry의 component도 같은 조합을 낸다. 지형 밖의 component는 내지 않는다.
+TEST(TerrainLevelTags_ReadsWithoutAWorld) {
+    AssetEnv env;
+    REQUIRE(env.Ready() && RegisterWorldTypes(env.modules) && RegisterTerrainTypes(env.modules));
+    AssetTypeHookTable hooks(env.allocator, env.types);
+    Array<AssetTypeHookRegistration> tokens(env.allocator);
+    REQUIRE(RegisterTerrainLevelTags(hooks, tokens));
+    RegistryOptions options;
+    options.names = &env.names;
+    ObjectRegistry registry(env.allocator, env.types, ContextId{LevelTagsContextHigh, 1}, options);
+    const ObjectAccessContext access = registry.OwnerAccess();
+    ObjectAccessScope scope(access);
+    {
+        auto region = registry.NewObject<TerrainRegion>(access, GeneratedType<TerrainRegion>::Id(),
+                                                        ObjectHandle{}, "Region");
+        auto plain =
+            registry.NewObject<Actor>(access, GeneratedType<Actor>::Id(), ObjectHandle{}, "Plain");
+        REQUIRE(region && plain);
+        TerrainRegion* proxy = Pointer<TerrainRegion>(registry, region.Value().Handle());
+        REQUIRE(proxy != nullptr);
+        REQUIRE(proxy->terrainMaterial.TryAssign(FixedId(BaseId), StringView()));
+        const TypeId type = GeneratedType<TerrainComponent>::Id();
+        auto inside = registry.NewObject<TerrainComponent>(access, type, region.Value().Handle(),
+                                                           "Component");
+        auto outside =
+            registry.NewObject<TerrainComponent>(access, type, plain.Value().Handle(), "Component");
+        REQUIRE(inside && outside);
+        TerrainComponent* component = Pointer<TerrainComponent>(registry, inside.Value().Handle());
+        REQUIRE(component != nullptr && component->GetOwner().IsNull());
+        const ObjectHandle nodes[] = {region.Value().Handle(), inside.Value().Handle(),
+                                      outside.Value().Handle()};
+        LevelNodeTagSink sink(env.allocator);
+        REQUIRE(CollectLevelNodeTags(env.allocator, hooks, registry, access, nodes, sink));
+        REQUIRE(sink.Tags().Size() == 1);
+        CHECK(sink.Tags()[0].asset.asset == FixedId(BaseId));
+    }
+
+    CHECK(registry.Shutdown(access));
+}
+
+// Polyte를 켠 proxy는 저장된 묶음마다 메시 하나를 낸다. 끄면 목록이 남아 있어도 내지 않는다.
+// 레벨을 적지 않은 묶음은 저장을 막는다.
+TEST(TerrainLevelTags_PolyteGroups) {
+    AssetEnv env;
+    REQUIRE(env.Ready() && RegisterWorldTypes(env.modules) && RegisterTerrainTypes(env.modules));
+    AssetTypeHookTable hooks(env.allocator, env.types);
+    Array<AssetTypeHookRegistration> tokens(env.allocator);
+    REQUIRE(RegisterTerrainLevelTags(hooks, tokens));
+    RegistryOptions options;
+    options.names = &env.names;
+    ObjectRegistry registry(env.allocator, env.types, ContextId{LevelTagsContextHigh, 2}, options);
+    const ObjectAccessContext access = registry.OwnerAccess();
+    ObjectAccessScope scope(access);
+    {
+        auto region = registry.NewObject<TerrainRegion>(access, GeneratedType<TerrainRegion>::Id(),
+                                                        ObjectHandle{}, "Region");
+        REQUIRE(region);
+        TerrainRegion* proxy = Pointer<TerrainRegion>(registry, region.Value().Handle());
+        REQUIRE(proxy != nullptr);
+        proxy->terrainGuid = OpsTerrainGuid();
+        for (int32 index = 0; index < 2; ++index) {
+            TerrainPolyteGroup group(proxy->polyteGroups.GetAllocator());
+            group.firstCell = IntVec2(index * 8, -8);
+            REQUIRE(group.level.TryAssign(FixedId(LevelTagsMainId), StringView()));
+            REQUIRE(proxy->polyteGroups.TryPushBack(Move(group)));
+        }
+
+        const ObjectHandle nodes[] = {region.Value().Handle()};
+        const auto collect = [&](LevelNodeTagSink& sink) noexcept {
+            return CollectLevelNodeTags(env.allocator, hooks, registry, access, nodes, sink);
+        };
+        LevelNodeTagSink off(env.allocator);
+        REQUIRE(collect(off));
+        CHECK(off.Tags().IsEmpty());
+
+        proxy->enablePolyte = true;
+        LevelNodeTagSink on(env.allocator);
+        REQUIRE(collect(on));
+        REQUIRE(on.Tags().Size() == 2);
+        for (const TerrainPolyteGroup& group : proxy->polyteGroups) {
+            String value(env.allocator);
+            REQUIRE(TerrainPolyteRecipe::Of(OpsTerrainGuid(), group).Encode(env.allocator, value));
+            usize found = 0;
+            for (const LevelNodeTag& tag : on.Tags()) {
+                CHECK(tag.asset.asset == FixedId(LevelTagsMainId));
+                found += tag.value.View() == value.View() ? 1 : 0;
+            }
+
+            CHECK(found == 1);
+        }
+
+        // 모두 구멍인 묶음은 메시가 없다.
+        proxy->polyteGroups[0].isEmpty = true;
+        LevelNodeTagSink holes(env.allocator);
+        REQUIRE(collect(holes));
+        CHECK(holes.Tags().Size() == 1);
+        REQUIRE(proxy->polyteGroups[1].level.TryAssign(AssetId{}, StringView()));
+        LevelNodeTagSink unnamed(env.allocator);
+        CHECK(collect(unnamed).Error() == ErrorCode::InvalidArgument);
+    }
+
+    CHECK(registry.Shutdown(access));
 }
 
 } // namespace rocks::test::terrain_level_tags_tests_file

@@ -76,7 +76,17 @@ struct EditorViewportGizmoState {
     // 줄인다). 끌지 않으면 0이다.
     Vec3d scaleDrag{};
     float dpiScale = 1.0f;
+    // 그리지도 맞히지도 않을 부위다(EditorViewportGizmoPartBit의 합 — 대상이 쓰지 않는 부위).
+    uint32 hiddenParts = 0;
 };
+
+// 부위 하나의 비트다(EditorViewportGizmoState::hiddenParts).
+//
+// 사용 예:
+//   state.hiddenParts |= EditorViewportGizmoPartBit(EditorViewportGizmoPart::TranslateZ);
+constexpr uint32 EditorViewportGizmoPartBit(EditorViewportGizmoPart part) noexcept {
+    return uint32(1) << static_cast<uint32>(part);
+}
 
 // UE GetSizeCoefficient()다(요소 단위 → 논리 픽셀 배율).
 inline constexpr double EditorViewportGizmoSizeCoefficient = 1.5;

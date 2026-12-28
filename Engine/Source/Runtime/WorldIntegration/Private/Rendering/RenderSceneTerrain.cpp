@@ -5,6 +5,8 @@
 #include <Core/Move.h>
 #include <Graphics/DeviceTypes.h>
 #include <RenderData/RenderTerrainDesc.h>
+#include <WorldIntegration/Components/MeshComponent.h>
+#include <WorldIntegration/Components/MeshComponent.generated.h>
 #include <WorldIntegration/Materials/MaterialRenderInfo.h>
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
 
@@ -193,6 +195,7 @@ Result<void> RenderSceneSubsystem::UpdateTextureRegion(SlotHandle texture, uint3
         return updated;
     }
 
+    ++terrainTextureSerial_;
     // 내용 revision을 올리고 바뀐 texel을 읽는 살아 있는 component만 값 교체로 다시 보낸다(그림자
     // 캐시 서명·voxel 바뀜 추적이 읽는다 — Renderer 45.2.12절. 같은 텍스처를 여러 component가
     // 나누므로 한 component의 갱신이 이웃의 캐시를 버리지 않는다).
@@ -306,6 +309,7 @@ RenderSceneSubsystem::SetTerrainValues(TerrainEntry& entry, const render::Terrai
     entry.desc.heightmapSize =
         IntVec2{static_cast<int32>(heightmap->width), static_cast<int32>(heightmap->height)};
     entry.desc.heightmapRevision = heightmapRevision;
+    ++entry.valueSerial;
     entry.dirty = true;
     entry.waitFrames = 0;
     entry.waitReported = false;
@@ -420,6 +424,39 @@ RenderSceneSubsystem::SetEditorDisplay(SlotHandle component,
     return terrainEditorDisplays_.Set(component, baseMaterials, overlays, *connection_);
 }
 
+Result<void> RenderSceneSubsystem::SetPolyteMesh(SlotHandle component, ObjectHandle mesh) noexcept {
+    if (connection_ == nullptr) {
+        return Result<void>::Success();
+    }
+
+    TerrainEntry* entry = FindTerrain(component);
+    if (entry == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (connection_->IsBuildOpen()) {
+        Log::Fatal(LogRenderSceneTerrain,
+                   "A terrain Polyte mesh was set between BuildFrame and Commit");
+    }
+
+    return terrainPolyteLinks_.Set(entry->polyte, mesh);
+}
+
+render::RenderInstanceId RenderSceneSubsystem::PacketInstanceOf(ObjectHandle component) noexcept {
+    RenderPrimitiveId id;
+    if (world_ != nullptr) {
+        // 사라진 component는 찾지 못하고 id가 null로 남는다.
+        (void)world_->With<MeshComponent>(component, [&id](const MeshComponent& mesh) noexcept {
+            id.slot = mesh.RenderPrimitiveSlot();
+        });
+    }
+
+    const Primitive* primitive = Find(id);
+    const Primitive* drawn = primitive != nullptr ? PacketPrimitive(*primitive) : nullptr;
+    return drawn != nullptr && !HasFailedMaterial(*drawn) ? drawn->instance
+                                                          : render::RenderInstanceId{};
+}
+
 void RenderSceneSubsystem::RemoveComponent(SlotHandle component) noexcept {
     TerrainEntry* entry = connection_ != nullptr ? FindTerrain(component) : nullptr;
     if (entry == nullptr) {
@@ -440,6 +477,7 @@ void RenderSceneSubsystem::RemoveComponent(SlotHandle component) noexcept {
     // 지형 제거를 머티리얼 제거보다 먼저 적용한다).
     ReleaseTerrainMaterials(*entry);
     terrainEditorDisplays_.Remove(component, *connection_);
+    terrainPolyteLinks_.Remove(entry->polyte);
     entry->live = false;
     entry->addSent = false;
     entry->dirty = false;
@@ -606,9 +644,14 @@ Result<void> RenderSceneSubsystem::BuildTerrainChanges(FrameArena& arena,
                                                        render::SceneChangeList& out) noexcept {
     // 선택 표시가 바뀌었으면 보낸 component마다 다시 본다(메시와 같은 규칙 — 45.2.13절).
     const bool selectionScan = selectionSerial_ != selectionSerialSent_;
+    // 메시의 추가와 제거는 이미 정해졌다(BuildChanges가 먼저 싣는다).
+    terrainPolyteLinks_.Resolve(
+        [this](ObjectHandle mesh) noexcept { return PacketInstanceOf(mesh); });
+    const bool polyteScan = terrainPolyteLinks_.HasChanges();
     usize addCount = 0;
     usize updateCount = 0;
     usize flagCapacity = 0;
+    usize polyteCapacity = 0;
     for (const TerrainEntry& entry : terrains_) {
         if (entry.live && entry.dirty) {
             addCount += entry.addSent ? 0u : 1u;
@@ -616,11 +659,17 @@ Result<void> RenderSceneSubsystem::BuildTerrainChanges(FrameArena& arena,
         }
 
         flagCapacity += selectionScan && entry.live && entry.addSent ? 1u : 0u;
+        polyteCapacity += polyteScan && entry.live && entry.addSent ? 1u : 0u;
     }
 
     auto flags = arena.TryNewArray<render::RenderTerrainEditorFlagsUpdate>(flagCapacity);
     if (!flags) {
         return Result<void>::Failure(flags.Error());
+    }
+
+    auto polytes = arena.TryNewArray<render::RenderTerrainPolyteUpdate>(polyteCapacity);
+    if (!polytes) {
+        return Result<void>::Failure(polytes.Error());
     }
 
     auto adds = arena.TryNewArray<render::RenderTerrainAdd>(addCount);
@@ -632,6 +681,7 @@ Result<void> RenderSceneSubsystem::BuildTerrainChanges(FrameArena& arena,
     usize add = 0;
     usize update = 0;
     usize flagCount = 0;
+    usize polyteCount = 0;
     uint32 waiting = 0;
     for (usize index = 0; index < terrains_.Size(); ++index) {
         TerrainEntry& entry = terrains_[index];
@@ -647,6 +697,14 @@ Result<void> RenderSceneSubsystem::BuildTerrainChanges(FrameArena& arena,
                 flags.Value()[flagCount++] = render::RenderTerrainEditorFlagsUpdate{id, selection};
                 entry.selectionInFlight = selection;
                 entry.selectionLoaded = true;
+            }
+        }
+
+        if (polyteScan && entry.addSent) {
+            const render::RenderInstanceId instance = terrainPolyteLinks_.InstanceOf(entry.polyte);
+            if (!(instance == entry.polyte.sent)) {
+                polytes.Value()[polyteCount++] = render::RenderTerrainPolyteUpdate{id, instance};
+                TerrainPolyteLinks::Load(entry.polyte, instance);
             }
         }
 
@@ -690,6 +748,8 @@ Result<void> RenderSceneSubsystem::BuildTerrainChanges(FrameArena& arena,
         desc.heightBlocks = blocks.Value();
         desc.editorFlags = EditorSelectionFlagsOf(entry.owner);
         entry.selectionInFlight = desc.editorFlags;
+        desc.polyteInstance = terrainPolyteLinks_.InstanceOf(entry.polyte);
+        TerrainPolyteLinks::Load(entry.polyte, desc.polyteInstance);
         entry.selectionLoaded = true;
         if (entry.addSent) {
             updates.Value()[update++] = render::RenderTerrainUpdate{id, desc};
@@ -712,6 +772,8 @@ Result<void> RenderSceneSubsystem::BuildTerrainChanges(FrameArena& arena,
     out.terrainUpdates = Span<const render::RenderTerrainUpdate>(updates.Value().Data(), update);
     out.terrainEditorFlagUpdates =
         Span<const render::RenderTerrainEditorFlagsUpdate>(flags.Value().Data(), flagCount);
+    out.terrainPolyteUpdates =
+        Span<const render::RenderTerrainPolyteUpdate>(polytes.Value().Data(), polyteCount);
     out.pendingLoads += waiting;
     return BuildTerrainEditorDisplays(arena, out);
 }
@@ -754,6 +816,7 @@ void RenderSceneSubsystem::CommitTerrain(bool accepted) noexcept {
         }
 
         entry.selectionLoaded = false;
+        TerrainPolyteLinks::CommitLink(entry.polyte, accepted);
         if (!entry.inFlight) {
             continue;
         }
@@ -780,6 +843,8 @@ void RenderSceneSubsystem::CommitTerrain(bool accepted) noexcept {
         entry.dirty = false;
     }
 
+    terrainPolyteLinks_.Commit(accepted);
+    terrainGrassMaps_.Commit(accepted);
     if (connection_ != nullptr) {
         terrainEditorDisplays_.Commit(accepted, *connection_);
     }
@@ -888,6 +953,7 @@ void RenderSceneSubsystem::ClearTerrain() noexcept {
     for (TerrainEntry& entry : terrains_) {
         if (entry.live) {
             ReleaseTerrainMaterials(entry);
+            entry.polyte = TerrainPolyteLink{};
             entry.live = false;
             entry.addSent = false;
             entry.dirty = false;
@@ -902,6 +968,8 @@ void RenderSceneSubsystem::ClearTerrain() noexcept {
 
     terrainRemoves_.Clear();
     terrainRemovesInFlight_ = 0;
+    terrainPolyteLinks_.Clear();
+    terrainGrassMaps_.FinishAll(ErrorCode::NotReady);
     if (connection_ != nullptr) {
         terrainEditorDisplays_.Clear(*connection_);
     }

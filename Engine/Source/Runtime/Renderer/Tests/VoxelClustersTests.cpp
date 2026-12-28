@@ -1,3 +1,4 @@
+#include "InstanceGroupBench.h"
 #include "RendererTestMaterials.h"
 
 #include <Base/InitializerList.h>
@@ -197,7 +198,7 @@ TEST(VoxelClusters_SlicePlanDrawsOverlappingRanges) {
     REQUIRE(bench.ready && bench.Add(0, 0, Vec3d(1.0, 1.0, 1.0)));
     const render::VoxelConeTracingSettings settings = Settings();
     const InstanceBatch batches[] = {Batch(0, 0, 0, 1)};
-    const uint32 rows[] = {0};
+    const render::VoxelBatchInstance rows[] = {{0}};
     // 단계 0 페이지는 160 cm다: 페이지 (0, 0, 0)에는 묶음 0–15가 있다.
     render::VoxelPageUpdate update{0, IntVec3(0, 0, 0), 0};
     REQUIRE(render::BuildVoxelSlicePlan(bench.scene, bench.meshes, settings, update, batches, rows,
@@ -262,7 +263,7 @@ TEST(VoxelClusters_SlicePlanKeepsInstancing) {
             bench.Add(2, 1, Vec3d(1.0, 1.0, 201.0)) && bench.Add(3, 0, Vec3d(1.0, 1.0, 1.0)) &&
             bench.Add(4, 0, Vec3d(1.0, 1.0, 1.0)));
     const InstanceBatch batches[] = {Batch(1, 0, 0, 3), Batch(0, 0, 3, 2)};
-    const uint32 rows[] = {0, 1, 2, 3, 4};
+    const render::VoxelBatchInstance rows[] = {{0}, {1}, {2}, {3}, {4}};
     const render::VoxelPageUpdate update{0, IntVec3(0, 0, 0), 0};
     REQUIRE(render::BuildVoxelSlicePlan(bench.scene, bench.meshes, Settings(), update, batches,
                                         rows, bench.plan));
@@ -278,8 +279,54 @@ TEST(VoxelClusters_SlicePlanKeepsInstancing) {
     CHECK(layer[0].batch == 0 && layer[0].instance == 1 && layer[0].instanceCount == 1);
 
     CHECK(render::BuildVoxelSlicePlan(bench.scene, bench.meshes, Settings(), update, batches,
-                                      Span<const uint32>(rows, 4), bench.plan)
+                                      Span<const render::VoxelBatchInstance>(rows, 4), bench.plan)
               .Error() == ErrorCode::InvalidArgument);
+}
+
+// 인스턴스 묶음의 자리는 저마다의 행렬로 고른다(55.5절). 낱개 행과 같은 slice에 든다.
+TEST(VoxelClusters_SlicePlanPlacesGroupSlots) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    // 자리 0–2는 z 층 0·3·20이다(셋째는 페이지 밖). 묶음 하나는 삼각형 묶음이 없는 메시, 하나는
+    // 있는 메시다. primitive는 z로 10 cm(층 하나) 위에 있다.
+    const render::RenderMaterialId both[] = {renderer_test::DrawSectionMaterials[0],
+                                             renderer_test::DrawSectionMaterials[0]};
+    for (uint32 row = 0; row < 2; ++row) {
+        render::RenderInstanceAdd add{renderer_test::GroupId(row), {}};
+        add.desc.kind = render::RenderInstanceKind::InstancedStaticMesh;
+        add.desc.mesh = MeshId(1 - row);
+        add.desc.localToWorld = Mat4d::Translation(Vec3d(0.0, 0.0, 10.0));
+        add.desc.sectionMaterials = both;
+        renderer_test::GroupUpdate update(bench.allocator, renderer_test::GroupId(row),
+                                          renderer_test::GroupValues(3));
+        update.Spawn(0, renderer_test::GroupLocalAt(1.0, 1.0, 1.0));
+        update.Spawn(1, renderer_test::GroupLocalAt(1.0, 1.0, 31.0));
+        update.Spawn(2, renderer_test::GroupLocalAt(1.0, 1.0, 201.0));
+        REQUIRE(bench.scene.ApplyInstanceChanges(renderer_test::GroupChanges(update.View(), &add),
+                                                 bench.meshes, bench.materials, ++bench.frame));
+    }
+
+    CHECK(render::VoxelInstanceLocalToWorld(bench.scene, render::VoxelBatchInstance{1, 2})
+              .GetTranslation() == Vec3d(1.0, 1.0, 211.0));
+    CHECK(render::VoxelInstanceLocalToWorld(bench.scene, render::VoxelBatchInstance{1})
+              .GetTranslation() == Vec3d(0.0, 0.0, 10.0));
+    const InstanceBatch batches[] = {Batch(1, 0, 0, 3), Batch(0, 0, 3, 3)};
+    const render::VoxelBatchInstance rows[] = {{0, 0}, {0, 1}, {0, 2}, {1, 0}, {1, 1}, {1, 2}};
+    const render::VoxelPageUpdate update{0, IntVec3(0, 0, 0), 0};
+    REQUIRE(render::BuildVoxelSlicePlan(bench.scene, bench.meshes, Settings(), update, batches,
+                                        rows, bench.plan));
+    const Span<const render::VoxelSliceDraw> side = bench.plan.Tile(0, 0);
+    REQUIRE(side.Size() == 3);
+    CHECK(side[0].batch == 0 && side[0].instance == 0 && side[0].instanceCount == 2);
+    CHECK(side[1].batch == 1 && side[1].instance == 0 && side[1].instanceCount == 1);
+    CHECK(side[2].batch == 1 && side[2].instance == 1 && side[2].instanceCount == 1);
+    // z 층 1에는 자리 0, 층 4에는 자리 1만 있다.
+    for (uint32 slot = 0; slot < 2; ++slot) {
+        const Span<const render::VoxelSliceDraw> layer = bench.plan.Tile(2, 1 + slot * 3);
+        REQUIRE(layer.Size() == 2);
+        CHECK(layer[0].batch == 0 && layer[0].instance == slot && layer[0].instanceCount == 1);
+        CHECK(layer[1].batch == 1 && layer[1].instance == slot && layer[1].instanceCount == 1);
+    }
 }
 
 // 묶음 수가 section 묶음 수의 합과 다르거나 상자가 뒤집혔거나 유한하지 않으면 메시를 받지 않는다.

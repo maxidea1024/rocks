@@ -13,6 +13,7 @@
 #include "Engine/SkeletalMeshLODSettings.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/Texture.h"
+#include "LandscapeGrassType.h"
 #include "Misc/EngineVersion.h"
 #include "RocksAssetBody.h"
 #include "RocksBundleWriter.h"
@@ -25,6 +26,7 @@
 #include "RocksAnimSequenceExtractor.h"
 #include "RocksBlendSpaceExtractor.h"
 #include "RocksCurveFloatExtractor.h"
+#include "RocksGrassTypeExtractor.h"
 #include "RocksMaterialBaker.h"
 #include "RocksMaterialExtractor.h"
 #include "RocksPhysicalMaterialExtractor.h"
@@ -126,7 +128,7 @@ namespace RocksExporterPrivate
 		}
 	}
 
-	// 범위 안 종류의 본문을 만든다(UX2a 텍스처, UX3a 정적 메시, UX7a 스켈레톤·스킨 메시, UX8a 애니메이션, UX4a 머티리얼 계열, UX9a 물리 재질, UX12a 물리 에셋, ACM9b 커브, ACM9c montage, AB7a Blend Space, UX14a LOD 설정). 로드 실패는 에셋 수준
+	// 범위 안 종류의 본문을 만든다(UX2a 텍스처, UX3a 정적 메시, UX7a 스켈레톤·스킨 메시, UX8a 애니메이션, UX4a 머티리얼 계열, UX9a 물리 재질, UX12a 물리 에셋, ACM9b 커브, ACM9c montage, AB7a Blend Space, UX13a 지형 grass 종류, UX14a LOD 설정). 로드 실패는 에셋 수준
 	// error 진단이다. blob 쓰기 실패만 false다.
 	static bool ExtractBody(FRocksExportAsset& Asset, const TArray<FRocksExportRedirect>& Redirects, int32 BakeSize, FRocksBundleWriter& Bundle,
 		FRocksAssetBody& OutBody, FString& OutError)
@@ -134,7 +136,7 @@ namespace RocksExporterPrivate
 		const bool bTexture = FRocksTextureExtractor::IsTextureClass(Asset.ClassName);
 		const bool bKnown = bTexture || Asset.ClassName == TEXT("StaticMesh") || Asset.ClassName == TEXT("Skeleton") || Asset.ClassName == TEXT("SkeletalMesh")
 			|| Asset.ClassName == TEXT("AnimSequence") || FRocksMaterialExtractor::IsMaterialClass(Asset.ClassName) || Asset.ClassName == TEXT("PhysicalMaterial")
-			|| Asset.ClassName == TEXT("PhysicsAsset") || Asset.ClassName == TEXT("CurveFloat") || Asset.ClassName == MontageClass
+			|| Asset.ClassName == TEXT("PhysicsAsset") || Asset.ClassName == TEXT("CurveFloat") || Asset.ClassName == MontageClass || Asset.ClassName == TEXT("LandscapeGrassType")
 			|| FRocksBlendSpaceExtractor::IsBlendSpaceClass(Asset.ClassName) || Asset.ClassName == LodSettingsClass;
 		if (!Asset.bInScope || !bKnown)
 		{
@@ -174,6 +176,10 @@ namespace RocksExporterPrivate
 		else if (UPhysicsAsset* PhysicsAsset = Cast<UPhysicsAsset>(Object))
 		{
 			FRocksPhysicsAssetExtractor::Extract(*PhysicsAsset, OutBody);
+		}
+		else if (ULandscapeGrassType* GrassType = Cast<ULandscapeGrassType>(Object))
+		{
+			FRocksGrassTypeExtractor::Extract(*GrassType, OutBody);
 		}
 		else if (UCurveFloat* Curve = Cast<UCurveFloat>(Object))
 		{

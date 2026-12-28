@@ -1,5 +1,6 @@
 #include "TerrainDecodedCombination.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
 #include <Terrain/Render/TerrainMaterialCombinationText.h>
@@ -66,11 +67,19 @@ Result<void> ReadCombinationName(Allocator& allocator, StringView escaped, Strin
 
 Result<void> TerrainDecodedCombination::Read(Allocator& allocator, StringView value) noexcept {
     const usize count = value.ByteCount();
-    const usize markerBytes = TerrainCombinationHolesMarker.ByteCount();
-    maskHoles = count >= markerBytes &&
-                value.SliceBytes(0, markerBytes) == TerrainCombinationHolesMarker &&
-                (count == markerBytes || value.Data()[markerBytes] == ',');
-    for (usize begin = maskHoles ? markerBytes + 1 : 0; begin < count;) {
+    usize first = 0;
+    for (const TerrainCombinationKind marked :
+         {TerrainCombinationKind::HeightmapHoles, TerrainCombinationKind::Polyte}) {
+        const StringView marker = TerrainCombinationMarker(marked);
+        const usize markerBytes = marker.ByteCount();
+        if (count >= markerBytes && value.SliceBytes(0, markerBytes) == marker &&
+            (count == markerBytes || value.Data()[markerBytes] == ',')) {
+            kind = marked;
+            first = markerBytes + 1;
+        }
+    }
+
+    for (usize begin = first; begin < count;) {
         // 넘친 번호는 다시 쓴 글과 달라져 아래에서 거부된다.
         uint32 weightmap = 0;
         usize at = begin;
@@ -118,8 +127,7 @@ Result<void> TerrainDecodedCombination::Read(Allocator& allocator, StringView va
     }
 
     String canonical(allocator);
-    if (auto made =
-            EncodeTerrainMaterialCombination(allocator, layers.View(), maskHoles, canonical);
+    if (auto made = EncodeTerrainMaterialCombination(allocator, layers.View(), kind, canonical);
         !made) {
         return made;
     }

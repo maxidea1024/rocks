@@ -42,6 +42,16 @@ void EditorWorldSource::RequestFrameSelection() noexcept {
     }
 }
 
+void EditorWorldSource::RequestInspect(Span<const ObjectHandle> objects) noexcept {
+    if (!IsOpen()) {
+        return;
+    }
+
+    for (usize at = 0; at < worldListeners_.Size(); ++at) {
+        worldListeners_[at]->OnInspectRequested(*this, objects);
+    }
+}
+
 void EditorWorldSource::NotifyWorldReleasing() noexcept {
     for (usize at = 0; at < worldListeners_.Size(); ++at) {
         worldListeners_[at]->OnWorldReleasing(*this);

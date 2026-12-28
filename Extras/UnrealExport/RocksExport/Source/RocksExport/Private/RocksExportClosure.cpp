@@ -25,6 +25,7 @@ namespace RocksExportClosurePrivate
 		TEXT("MaterialParameterCollection"),
 		TEXT("PhysicalMaterial"),
 		TEXT("PhysicsAsset"),
+		TEXT("LandscapeGrassType"),
 		TEXT("CurveFloat"),
 		TEXT("AnimMontage"),
 		TEXT("BlendSpace"),

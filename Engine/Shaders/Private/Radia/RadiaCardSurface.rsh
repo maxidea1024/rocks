@@ -29,8 +29,9 @@ VertexInputVaryings RadiaCardVertex(VertexInputAttributes input, uint instanceId
     MaterialVertexResult result = (MaterialVertexResult)0;
     EvaluateMaterialVertex(inputs, result);
     const float3 translated = intermediates.translatedWorldPosition;
+    // 카드는 화면 카메라와 상관없이 찍으므로 그리기 거리로 버리지 않는다(Renderer 55.5절).
     return VertexInputGetVaryings(input, intermediates, result, translated,
-                                  MeshPassRasterClipPosition(intermediates, translated));
+                                  MeshPassClipPosition(VertexInputGetRasterPosition(intermediates, translated)));
 }
 
 // 카드에 남기는 확산 색이다. 반사는 방향과 상관없는 값으로 더하고, 뒤에서 온 빛이 비치는 모델은 그 색도 더한다.

@@ -3,7 +3,7 @@
 // its self tests; UX2a adds ImageCore (texture source mip images); UX3a adds MeshDescription, StaticMeshDescription and MeshBuilder
 // (static mesh source and the UE prepared copy); UX7a adds SkeletalMeshDescription (skin weights and morph targets); UX10a adds the
 // clothing modules and SkeletalMeshEditor (clothing section bindings, and the golden content helper that makes clothing data the
-// way the skeletal mesh editor does); AB8a adds Persona (the blend space analysis settings are defined there).
+// way the skeletal mesh editor does); UX13a adds Landscape (grass types); AB8a adds Persona (the blend space analysis settings are defined there).
 
 using UnrealBuildTool;
 
@@ -27,6 +27,7 @@ public class RocksExport : ModuleRules
 				"Engine",
 				"ImageCore",
 				"Json",
+				"Landscape",
 				"MaterialBaking",
 				"MeshBuilder",
 				"MeshDescription",

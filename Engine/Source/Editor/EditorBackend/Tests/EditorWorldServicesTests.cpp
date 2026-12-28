@@ -987,6 +987,7 @@ struct NoticeProbe {
     AssetId last[MaxNoticePackages] = {};
     usize lastCount = 0;
     uint32 ticks = 0;
+    uint32 suspends = 0;
     // started·ended 안에서 본 집합이다.
     EditorPackageSet* startedSet = nullptr;
     EditorPackageSet* endedSet = nullptr;
@@ -1073,6 +1074,12 @@ void NoticeTick(void* context, World& world) noexcept {
     }
 }
 
+void NoticeSuspended(void* context, World& world) noexcept {
+    auto& probe = *static_cast<NoticeProbe*>(context);
+    CHECK(&world == probe.service.world);
+    ++probe.suspends;
+}
+
 // withTick이 거짓이면 tick을 비운다(건너뛰기 확인).
 EditorWorldService MakeNoticeService(StringView name, NoticeProbe& probe, bool withTick) noexcept {
     return {.name = name,
@@ -1139,6 +1146,40 @@ TEST(EditorWorldServices_PackageNoticesAndTick) {
     CHECK(first.notices == 2 && second.notices == 2);
     CHECK(setup.log.Is({1, 2, 101, 102, 101, 102, 201, -2, -1}));
     CHECK(setup.services.AssetPackages() == nullptr);
+}
+
+// 40.19절 3(개정 48): Tick이 멈춘 뒤 첫 Suspend만 서비스에 간다. Tick이나 새 World 뒤에는 다시
+// 간다.
+TEST(EditorWorldServices_SuspendsOnce) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ServiceScene setup(env);
+    NoticeProbe first{.service = {.log = &setup.log, .id = 1}};
+    NoticeProbe plain{.service = {.log = &setup.log, .id = 2}};
+    EditorWorldService suspending = MakeNoticeService("First", first, true);
+    suspending.suspended = &NoticeSuspended;
+    auto firstToken = setup.services.Add(suspending);
+    auto plainToken = setup.services.Add(MakeNoticeService("Plain", plain, true));
+    REQUIRE(firstToken && plainToken);
+    REQUIRE(setup.Start(env));
+    EditorLevelSession& levels = *setup.scene.levels;
+    setup.services.Suspend();
+    CHECK(first.suspends == 0);
+
+    REQUIRE(levels.Open(FixedId(MainLevelId)));
+    setup.services.Suspend();
+    setup.services.Suspend();
+    CHECK(first.suspends == 1 && first.ticks == 0);
+    setup.services.Tick();
+    CHECK(first.ticks == 1 && plain.ticks == 1);
+    setup.services.Suspend();
+    CHECK(first.suspends == 2);
+
+    REQUIRE(levels.Close());
+    REQUIRE(levels.Open(FixedId(MainLevelId)));
+    setup.services.Suspend();
+    CHECK(first.suspends == 3);
+    REQUIRE(levels.Close());
 }
 
 // 40.19절 2·3·5(WA2): 콜백 안에서 온 알림은 그 바깥 호출이 콜백을 다 부른 뒤 전달된다 — tick 안

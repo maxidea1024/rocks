@@ -495,6 +495,7 @@ bool TextureRenderCache::Find(AssetId texture, TextureRenderInfo& out) const noe
 
     out = entry->current.info;
     out.refreshing = static_cast<bool>(entry->next);
+    out.refreshFailed = entry->nextFailed;
     return true;
 }
 

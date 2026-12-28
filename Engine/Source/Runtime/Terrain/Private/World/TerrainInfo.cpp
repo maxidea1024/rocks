@@ -149,10 +149,22 @@ void TerrainInfo::ComponentsChanged() noexcept {
 #endif
 }
 
+uint64 TerrainInfo::RenderRevision(ObjectHandle component) const noexcept {
+    const uint64* key = componentKeys_.Find(component);
+    const ComponentEntry* entry = key == nullptr ? nullptr : components_.Find(*key);
+    return entry == nullptr ? 0 : entry->renderRevision;
+}
+
 #if ROCKS_WITH_EDITOR_DATA
 uint64 TerrainInfo::EditRevision(ObjectHandle component) const noexcept {
     const uint64* own = editRevisions_.Find(component);
     return own != nullptr && *own > fullEditRevision_ ? *own : fullEditRevision_;
+}
+
+uint64 TerrainInfo::MergedRevision(ObjectHandle component) const noexcept {
+    const uint64* key = componentKeys_.Find(component);
+    const ComponentEntry* entry = key == nullptr ? nullptr : components_.Find(*key);
+    return entry == nullptr ? 0 : entry->mergedRevision;
 }
 
 void TerrainInfo::NoteEdited(ObjectHandle component) noexcept {

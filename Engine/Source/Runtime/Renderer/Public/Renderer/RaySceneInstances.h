@@ -18,6 +18,7 @@
 
 namespace rocks::render {
 
+struct RayCullingView;
 struct RaySceneSettings;
 class GpuScene;
 class RenderMaterialTable;
@@ -31,7 +32,7 @@ enum class RaySurfaceKind : uint8 {
     None,
     // 메시의 BLAS를 나눠 쓴다.
     Shared,
-    // 자기 BLAS에 프레임마다 정점을 다시 쓴다.
+    // 자기 BLAS에 정점을 쓴다. 모양이 그대로인 스플라인 메시가 아니면 프레임마다 다시 쓴다.
     Deformed
 };
 
@@ -54,8 +55,8 @@ struct RaySceneViewInstances {
 };
 
 // 장면 하나의 광선 추적 인스턴스와 구획 테이블이다(Docs/Design/RayScene 4.2·4.3절, UE
-// RayTracingInstanceCulling·RayTracingInstanceMask). 정적 메시와 skinned 메시 행을 넣는다. 지형은
-// RaySceneTerrain이 같은 테이블에 넣는다.
+// RayTracingInstanceCulling·RayTracingInstanceMask). 정적 메시와 skinned 메시, 스플라인 메시 행과
+// 인스턴스 묶음의 자리를 넣는다(4.9·4.10절). 지형은 RaySceneTerrain이 같은 테이블에 넣는다.
 //
 // 사용 예(장면 적용, GPU Scene 갱신 뒤):
 //   instances.Update(scene, gpuScene, meshes, materials, geometries, opacity, views, settings,
@@ -131,10 +132,13 @@ private:
     Result<void> RefreshRow(const RenderScene& scene, const RenderMeshTable& meshes,
                             const RenderMaterialTable& materials, const RayGeometry& geometry,
                             uint32 row) noexcept;
+    Result<void> PickRows(const RenderScene& scene, const GpuScene& gpuScene,
+                          const RenderMesh& mesh, const RayCullingView& culling, uint32 row,
+                          uint32& culled) noexcept;
     Result<uint32> RequestGeometry(const RenderScene& scene, RenderMeshId meshId,
                                    const RenderMesh& mesh, RayGeometryCache& geometries,
-                                   RaySurfaceKind surface, uint32 row, uint32 gpuRow,
-                                   uint64 frame) noexcept;
+                                   RaySurfaceKind surface, const RayDeformShape& shape, uint32 row,
+                                   uint32 gpuRow, uint64 frame) noexcept;
     Result<void> RequestOpacity(const RenderScene& scene, const RenderMeshTable& meshes,
                                 const RenderMaterialTable& materials,
                                 const RaySceneSettings& settings, RayOpacityCache& opacity,
@@ -153,6 +157,8 @@ private:
     Array<RayHitBinRef> hitRefs_;
     // 이번 Update가 고른, 테이블을 쓰는 구획이다(지형의 것도 든다).
     Array<RayMaskedRecord> maskedRecords_;
+    // 지금 보는 행에서 고른 GPU Scene 행이다.
+    Array<uint32> pickedRows_;
     uint64 update_ = 0;
     // 이번 Update에 경로 추적 view가 있다. 반투명 구획의 머티리얼은 그때만 평가하고, 물의 구획은
     // 그때만 넣는다.

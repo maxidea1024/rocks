@@ -61,6 +61,8 @@ struct TerrainLayerOpsFacts {
     bool visible = true;
     bool locked = false;
     bool editingTools = false;
+    // component마다 데이터를 저장하는지다(NeedsPersistentTextures).
+    bool storesData = true;
     bool collapsesTo = false;
     bool collapsedAway = false;
     bool heightAlpha = false;
@@ -91,12 +93,28 @@ Result<TerrainLayerOpsFacts> TerrainLayerOpsReadFacts(World& world, ObjectHandle
 Result<TerrainEditLayerRefusal>
 TerrainLayerOpsLockedRefusal(World& world, const TerrainLayerOpsStack& stack) noexcept;
 
+// 도구가 layer를 고칠 수 없는 까닭이다(UE CanEditLayer 순서 — 숨김, 잠김, spline 전용, 도구
+// 미지원). 정의는 TerrainToolLayer.cpp다.
+Result<TerrainEditLayerRefusal> TerrainLayerOpsToolRefusal(World& world,
+                                                           ObjectHandle layer) noexcept;
+
 // 이름 토큰의 표시 문자열이다(읽지 못하면 빈 문자열 — 로그에만 쓴다).
 StringView TerrainLayerOpsNameText(World& world, Name name, NameLease& holder) noexcept;
 
 // 거부를 알린다: Warning 하나(UE 이유 글)와 InvalidArgument.
 Result<bool> TerrainLayerOpsRefuse(const TerrainLayerOpsStack& stack, const Guid& layer,
                                    StringView reason) noexcept;
+
+// 도구가 layer를 고칠 수 없는 까닭(TerrainLayerOpsToolRefusal, NoLayerInfo)을 UE의 글로 알리고
+// InvalidArgument를 돌려준다.
+ErrorCode TerrainLayerOpsRefuseEdit(World& world, const TerrainLayerOpsStack& stack,
+                                    const Guid& layer, TerrainEditLayerRefusal refusal) noexcept;
+
+// layer를 찾고, 도구가 그 layer의 칠 layer layerInfo를 고칠 수 있는지 본다. 거부는
+// TerrainLayerOpsRefuseEdit다.
+Result<void> TerrainLayerOpsOpenPaintLayer(World& world, ObjectHandle terrain, const Guid& layer,
+                                           const AssetId& layerInfo,
+                                           TerrainLayerOpsStack& out) noexcept;
 
 // 형 조각이다(객체 이름·이유 글의 형 이름): 도구 이름, 없으면 C++ 이름이고 한정 이름
 // (`rocks::A`)·Sparks 이름(`A.B`)은 마지막 조각이다(World::ComposeComponentName — Component
@@ -107,6 +125,11 @@ StringView TerrainLayerOpsTypeBaseName(const TypeLease& type) noexcept;
 Result<void> TerrainLayerOpsRequestMerge(World& world, const TerrainLayerOpsStack& stack,
                                          StringView operation, TerrainMergeKind kinds) noexcept;
 
+// 패치 layer가 바꾼 component만 높이와 weight의 병합을 예약한다. layer를 목록에서 뺀 뒤에 부른다.
+// 실패는 원인을 적은 Error와 그 오류다.
+Result<void> TerrainLayerOpsRequestPatchMerge(World& world, const TerrainLayerOpsStack& stack,
+                                              StringView operation, const Guid& layer) noexcept;
+
 // 편집 결과를 정리한다: 쓰기 실패는 Error 로그와 그 오류, 바뀌었고 결과에 영향을 주면 지형 전체
 // 병합을 예약한다. 결과는 바뀌었는지다.
 Result<bool> TerrainLayerOpsFinish(World& world, const TerrainLayerOpsStack& stack,
@@ -115,6 +138,9 @@ Result<bool> TerrainLayerOpsFinish(World& world, const TerrainLayerOpsStack& sta
 
 // 항목이 쥔 평면 byte다(기록 예산 셈).
 usize TerrainLayerOpsEntryBytes(const TerrainEditLayerData& entry) noexcept;
+
+// component 편집 소스 전체가 쥔 평면 byte다(병합 결과와 모든 layer 항목).
+usize TerrainLayerOpsDataBytes(const TerrainComponentEditData& data) noexcept;
 
 // layer 항목 기록 하나를 sink에 넘긴다. 실패는 원인을 적은 Error와 그 오류다.
 Result<void> TerrainLayerOpsRecordEntry(TerrainChangeSink& sink, const TerrainLayerOpsStack& stack,
@@ -125,7 +151,7 @@ Result<void> TerrainLayerOpsRecordEntry(TerrainChangeSink& sink, const TerrainLa
 ErrorCode TerrainLayerOpsFailed(const Guid& terrain, StringView operation, StringView what,
                                 ErrorCode error) noexcept;
 
-// 편집 원천 묶음을 연다(실패는 원인을 적은 Error와 그 오류). 묶음의 layer 순서가 stack.guids와
+// 편집 소스 묶음을 연다(실패는 원인을 적은 Error와 그 오류). 묶음의 layer 순서가 stack.guids와
 // 다르면 불변식 위반 Error와 InvalidArgument다(layer 번호를 두 쪽에 같이 쓴다).
 Result<TerrainWorldEdit> TerrainLayerOpsOpenEdit(World& world, const TerrainLayerOpsStack& stack,
                                                  StringView operation,

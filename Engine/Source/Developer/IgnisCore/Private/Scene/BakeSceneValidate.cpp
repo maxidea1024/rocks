@@ -38,6 +38,10 @@ bool MeshLess(const BakeMesh& left, const BakeMesh& right) noexcept {
         return GuidLess(left.asset.value, right.asset.value);
     }
 
+    if (left.variant != right.variant) {
+        return left.variant < right.variant;
+    }
+
     return left.lod < right.lod;
 }
 

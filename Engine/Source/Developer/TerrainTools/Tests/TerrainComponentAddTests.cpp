@@ -10,6 +10,8 @@
 #include <Core/Math/Vector2.h>
 #include <Platform/PlatformMath.h>
 #include <TerrainTools/Edit/TerrainComponentPrepare.h>
+#include <TerrainTools/World/TerrainWorldEdit.h>
+#include <TerrainTools/Merge/TerrainAlphaCodec.h>
 #include <TerrainTools/World/TerrainComponentOps.h>
 #include <TestSupport/Test.h>
 
@@ -26,6 +28,7 @@ constexpr usize AddCount = 6;
 constexpr int32 AddLimit = TerrainSizing::MaxComponentsPerSide;
 // 편집 도구로 고치지 못하는 spline layer의 높이다(새 칸이 이어 받지 않아야 한다).
 constexpr uint16 AddSplineHeight = 40000;
+constexpr usize AddSide = static_cast<usize>(OpsSide);
 constexpr Guid AddMissingTerrain{0x6d697373696e6721ull, 2};
 
 struct AddScene {
@@ -42,8 +45,8 @@ struct AddScene {
     }
 };
 
-// 구조 함수를 세고, failAt번째 만들기(0부터)를 실패시키거나, steal이면 준비가 끝난 component를 이미
-// 찬 칸 (0, 0)으로 옮겨 색인이 거부하게 하는 sink다.
+// 더하기 호출을 세고, 목록의 failAt번째(0부터)를 실패시키거나, steal이면 준비가 끝난 component를
+// 이미 찬 칸 (0, 0)으로 옮겨 색인이 거부하게 하는 sink다.
 class AddProbeSink final : public TerrainChangeSink {
 public:
     // 안쪽 준비를 한 뒤 sectionBase를 바꾼다.
@@ -75,18 +78,37 @@ public:
         return Result<void>::Success();
     }
 
-    Result<ObjectHandle> AddComponent(World& world, ObjectHandle actor, TypeId type,
-                                      TerrainComponentPrepare& prepare) noexcept override {
-        if (calls++ == failAt) {
-            return Result<ObjectHandle>::Failure(ErrorCode::Cancelled);
+    // 정해진 번호의 component를 준비한 뒤에 실패한다.
+    class FailPrepare final : public TerrainComponentPrepare {
+    public:
+        Result<void> Prepare(World& world, ObjectHandle component) noexcept override {
+            CHECK(inner != nullptr && inner->Prepare(world, component));
+            return Result<void>::Failure(ErrorCode::Cancelled);
         }
 
-        if (steal && type == ObjectTypeIdOf<TerrainComponent>()) {
-            StealPrepare moved(prepare);
-            return TerrainChangeSink::AddComponent(world, actor, type, moved);
+        TerrainComponentPrepare* inner = nullptr;
+    };
+
+    Result<void> AddComponents(World& world, Span<const TerrainComponentAdd> adds,
+                               Span<ObjectHandle> added) noexcept override {
+        ++calls;
+        Array<TerrainComponentAdd> wrapped(TerrainAllocator());
+        Array<StealPrepare> moved(TerrainAllocator());
+        CHECK(wrapped.TryAppend(adds) && moved.TryReserve(adds.Size()));
+        for (TerrainComponentAdd& add : wrapped) {
+            if (steal && add.type == ObjectTypeIdOf<TerrainComponent>()) {
+                (void)moved.TryPushBack(StealPrepare(*add.prepare));
+                add.prepare = &moved.Last();
+            }
         }
 
-        return TerrainChangeSink::AddComponent(world, actor, type, prepare);
+        FailPrepare failing;
+        if (failAt < wrapped.Size()) {
+            failing.inner = wrapped[failAt].prepare;
+            wrapped[failAt].prepare = &failing;
+        }
+
+        return TerrainChangeSink::AddComponents(world, wrapped.View(), added);
     }
 
     usize calls = 0;
@@ -147,6 +169,23 @@ const PartsValues* AddFind(const Array<PartsValues>& values, IntVec2 key) noexce
     }
 
     return nullptr;
+}
+
+// layerInfo의 weight가 왼쪽 이웃과 겹치는 줄은 value이고 나머지는 0인지다.
+bool AddContinuesLeft(const TerrainEditLayerData& data, const AssetId& layerInfo,
+                      uint8 value) noexcept {
+    const TerrainEditLayerWeights* found = data.FindWeights(layerInfo);
+    if (found == nullptr || found->weights.Size() != OpsVertices) {
+        return false;
+    }
+
+    for (usize index = 0; index < OpsVertices; ++index) {
+        if (found->weights[index] != (index % AddSide == 0 ? value : uint8{0})) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 // 거부는 InvalidArgument와 Warning 하나이고, sink를 부르지 않고 지형과 예약도 그대로다.
@@ -291,7 +330,7 @@ TEST(TerrainComponentOps_AddNothing) {
 }
 
 // 새 칸은 주인의 layer마다 항목을 갖는다. 도구 layer는 이웃 높이를 잇고 spline layer는 중립이며,
-// 칠한 weight와 alpha는 옮기지 않는다.
+// 칠한 weight와 alpha는 겹치는 정점만 잇는다.
 TEST(TerrainComponentOps_AddLayers) {
     OpsScene scene(OpsLayerCount, true);
     REQUIRE(scene.ready);
@@ -317,8 +356,71 @@ TEST(TerrainComponentOps_AddLayers) {
         REQUIRE(entry.found);
         CHECK(entry.position == layer);
         CHECK(OpsAllHeights(entry.data, expected[layer]));
-        CHECK(entry.data.weights.IsEmpty());
-        CHECK(entry.data.heightAlpha.IsEmpty());
+    }
+
+    const OpsFoundEntry base = OpsEntryOf(world, added[0], OpsLayerGuid(OpsBase));
+    CHECK(base.data.weights.Size() == 1 && base.data.heightAlpha.IsEmpty());
+    CHECK(AddContinuesLeft(base.data, OpsGrass, OpsGrassWeight));
+    CHECK(OpsEntryOf(world, added[0], OpsLayerGuid(OpsSplines)).data.weights.IsEmpty());
+
+    const OpsFoundEntry upper = OpsEntryOf(world, added[0], OpsLayerGuid(OpsUpper));
+    CHECK(upper.data.weights.Size() == 3);
+    CHECK(AddContinuesLeft(upper.data, OpsGrass, OpsGrassWeight));
+    CHECK(AddContinuesLeft(upper.data, OpsRock, OpsRockWeight));
+    CHECK(AddContinuesLeft(upper.data, EngineTerrainHoleLayerId, OpsHoleWeight));
+    const TerrainEditLayerWeights* rock = upper.data.FindWeights(OpsRock);
+    REQUIRE(rock != nullptr && rock->alpha.Size() == OpsVertices);
+    REQUIRE(upper.data.heightAlpha.Size() == OpsVertices);
+    const uint16 blended = TerrainAlphaCodec::Pack(1.0f, TerrainAlphaCodec::FlagAlphaBlend);
+    for (usize index = 0; index < OpsVertices; ++index) {
+        const bool isShared = index % AddSide == 0;
+        CHECK(rock->alpha[index] == (isShared ? blended : TerrainAlphaCodec::PackedOpaqueAdditive));
+        CHECK(upper.data.heightAlpha[index] == (isShared ? OpsUpperHeightAlpha : uint16{0}));
+    }
+}
+
+// 정점마다 다른 칠이다(줄이나 칸을 잘못 읽으면 값이 다르다).
+uint8 AddVariedWeight(usize index) noexcept {
+    constexpr usize StepX = 7;
+    constexpr usize StepY = 13;
+    constexpr usize Period = 241;
+    return static_cast<uint8>(1 + (index % AddSide * StepX + index / AddSide * StepY) % Period);
+}
+
+// 여덟 방향 모두 이웃과 겹치는 정점의 weight가 같다. 레벨을 다시 열 때 맞출 값이 없다.
+TEST(TerrainComponentOps_AddContinuesPaint) {
+    OpsScene scene(OpsLayerCount, true);
+    REQUIRE(scene.ready);
+    World& world = scene.GetWorld();
+    CHECK(world.With<TerrainComponent>(scene.component, [&](TerrainComponent& value) noexcept {
+        REQUIRE(value.EditData() != nullptr);
+        for (TerrainEditLayerWeights& weights : value.EditData()->layers[OpsBase].weights) {
+            for (usize index = 0; index < weights.weights.Size(); ++index) {
+                weights.weights[index] = AddVariedWeight(index);
+            }
+        }
+    }));
+
+    const IntVec2 keys[] = {{-1, -1}, {0, -1}, {1, -1}, {-1, 0}, {1, 0}, {-1, 1}, {0, 1}, {1, 1}};
+    TerrainDiscardChangeSink sink;
+    Array<ObjectHandle> added(TerrainAllocator());
+    REQUIRE(AddTerrainComponents(world, OpsTerrainGuid(), keys, sink, added));
+    REQUIRE(added.Size() == 8);
+    auto edit = TerrainWorldEdit::Open(world, OpsTerrainGuid(), sink);
+    REQUIRE(edit);
+    auto fixed = edit.Value().Data().ReconcileSharedVertices("Terrain");
+    REQUIRE(fixed);
+    CHECK(fixed.Value() == 0);
+
+    // 안쪽은 비어 있고, 모서리 이웃은 정점 하나만 받는다.
+    const IntVec2 corner[] = {{1, 1}};
+    const ObjectHandle diagonal = PartsComponent(world, OpsTerrainGuid(), corner[0]);
+    const OpsFoundEntry entry = OpsEntryOf(world, diagonal, OpsLayerGuid(OpsBase));
+    REQUIRE(entry.found);
+    const TerrainEditLayerWeights* grass = entry.data.FindWeights(OpsGrass);
+    REQUIRE(grass != nullptr);
+    for (usize index = 0; index < OpsVertices; ++index) {
+        CHECK(grass->weights[index] == (index == 0 ? AddVariedWeight(OpsVertices - 1) : uint8{0}));
     }
 }
 
@@ -407,35 +509,33 @@ TEST(TerrainComponentOps_AddBesideMissingData) {
     CHECK(sink.calls == 0);
     CHECK(!scene.Subsystem().HasMergeRequests(guid));
     CHECK(scene.logs.ToolErrors() == 1);
-    CHECK(scene.logs.LastToolError().Contains(StringView("read the heights of a neighbor")));
+    CHECK(scene.logs.LastToolError().Contains(StringView("continue the layer data of a neighbor")));
 }
 
-// sink가 실패하면 그 오류와 Error 하나이고, 앞에 만든 것은 added에 남는다.
+// sink가 실패하면 그 오류와 Error 하나이고, 함께 더하던 것은 하나도 남지 않는다.
 TEST(TerrainComponentOps_AddSinkFailure) {
-    struct Case {
-        usize failAt;
-        usize added;
-    };
-
     // 첫 component, 첫 충돌 짝, 둘째 component 만들기에서 실패한다.
-    constexpr Case Cases[] = {{0, 0}, {1, 1}, {2, 1}};
-    for (const Case& step : Cases) {
+    for (const usize failAt : {usize{0}, usize{1}, usize{2}}) {
         AddScene scene;
         REQUIRE(scene.ready);
         World& world = scene.GetWorld();
         const Guid guid = PartsCreatePattern(world, AddCountX, AddCountY);
         REQUIRE(guid != Guid{});
         AddProbeSink sink;
-        sink.failAt = step.failAt;
+        sink.failAt = failAt;
         const IntVec2 keys[] = {{AddCountX, 0}, {AddCountX, 1}};
         Array<ObjectHandle> added(TerrainAllocator());
         const auto result = AddTerrainComponents(world, guid, keys, sink, added);
         REQUIRE(!result);
         CHECK(result.Error() == ErrorCode::Cancelled);
-        CHECK(added.Size() == step.added);
-        CHECK(PartsInfo(world, guid)->ComponentCount() == AddCount + step.added);
+        CHECK(added.IsEmpty() && sink.calls == 1);
+        REQUIRE(world.Settle());
+        CHECK(PartsInfo(world, guid)->ComponentCount() == AddCount);
         CHECK(!scene.Subsystem().HasMergeRequests(guid));
         CHECK(scene.logs.ToolErrors() == 1);
+        // 실패한 칸과 하던 일을 알린다.
+        CHECK(scene.logs.LastToolError().Contains(
+            StringView(failAt == 1 ? "create a collision component" : "create a component")));
     }
 }
 
