@@ -319,6 +319,8 @@ void MetalDevice::QueryCaps() noexcept {
     // 알리는 iOS 시뮬레이터 GPU에는 없다.
     features.textureCubeArray =
         [device supportsFamily:MTLGPUFamilyApple4] || [device supportsFamily:MTLGPUFamilyMac2];
+    // 블록 형식으로 바로 옮기는 blit은 없지만 버퍼를 거쳐 된다(CopyTextureRegion).
+    features.textureRegionCopyReinterpret = true;
     features.textureViewSwizzle = true;
     features.textureViewRanges = true;
     features.anisotropicPointFilter = true;
@@ -482,6 +484,46 @@ Result<void> MetalDevice::SetDefaultMaxAnisotropy(uint32 maxAnisotropy) noexcept
             auto sampler = SamplerFor(record.requestedSampler);
             ROCKS_ASSERT(sampler.IsOk());
             record.sampler = sampler.Value();
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> MetalDevice::SetTextureSampler(TextureHandle handle,
+                                            const SamplerDesc& requested) noexcept {
+    auto owner = ownership_.Check();
+    if (!owner) {
+        return owner;
+    }
+
+    platform::LockGuard lock(gate_);
+    TextureRecord* texture = textures_.Find(handle.slot);
+    if (texture == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (recording_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (texture->view || !IsValidSamplerDesc(requested) ||
+        requested.comparison != texture->comparison) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 옛 샘플러는 캐시에 남아 이미 기록한 명령이 그대로 유효하다.
+    auto sampler = SamplerFor(requested);
+    if (!sampler) {
+        return Result<void>::Failure(sampler.Error());
+    }
+
+    texture->sampler = sampler.Value();
+    texture->requestedSampler = requested;
+    for (TextureRecord& record : textures_) {
+        if (record.view && record.source == handle.slot) {
+            record.sampler = sampler.Value();
+            record.requestedSampler = requested;
         }
     }
 

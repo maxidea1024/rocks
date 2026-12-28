@@ -116,6 +116,26 @@ using ShaderMaterialShouldCompileFunction = bool (*)(Span<const uint8> materialT
                                                      uint32 permutationId,
                                                      const ShaderFormatFacts& format) noexcept;
 
+// 머티리얼 셰이더 타입이 조합 하나에 더 요구하는 형식 기능 비트를 정하는 함수다(16.5절 SSD105 —
+// 순수 함수, materialTraits는 거르기 함수와 같다). 타입의 requiredFeatures는 모든 조합의 요구라 그
+// 기능이 없는 형식에서 타입 전체가 빠진다. 머티리얼에 따라서만 필요한 기능(가상 텍스처 피드백의
+// PS storage image 쓰기 등)은 이 함수로 그 조합에만 더한다. 거르기를 통과한 조합에만 부른다. 돌려준
+// 비트는 형식의 기능(format.features) 안이어야 한다: 형식에 없으면 0을 돌려주고, 셰이더는
+// ROCKS_FEATURE_<이름>이 0인 갈래로 컴파일된다.
+//
+// 사용 예(RendererShaders):
+//   uint32 FeedbackFeatures(Span<const uint8> traitsBytes, VertexInputTypeId, uint32 permutation,
+//                           const ShaderFormatFacts& format) noexcept {
+//       MaterialShaderTraits traits;
+//       const bool feedback = ReadMaterialShaderTraits(traitsBytes, traits) &&
+//                             traits.virtualTextureFeedback && WritesFeedback(permutation);
+//       return feedback ? format.features & ShaderFeaturePixelStorage : 0u;
+//   }
+using ShaderMaterialFeaturesFunction = uint32 (*)(Span<const uint8> materialTraits,
+                                                  VertexInputTypeId vertexInputType,
+                                                  uint32 permutationId,
+                                                  const ShaderFormatFacts& format) noexcept;
+
 // 셰이더 타입 기술이다(읽기 전용 값, 정적 수명). MakeShaderTypeDesc로 만든다.
 struct ShaderTypeDesc {
     // 이름(ASCII [A-Za-z0-9_], 전역 유일)과 그 해시(ShaderTypeNameHash(name)과 같아야 한다)다.
@@ -143,6 +163,9 @@ struct ShaderTypeDesc {
     // 머티리얼 셰이더 거르기 함수다(null이면 늘 참 — 16.5절 SSD86). ShaderTypeMaterialShader 타입만
     // 쓴다.
     ShaderMaterialShouldCompileFunction materialShouldCompile = nullptr;
+    // 머티리얼에 따라 더 요구하는 기능이다(null이면 없음 — 16.5절 SSD105). ShaderTypeMaterialShader
+    // 타입만 쓴다.
+    ShaderMaterialFeaturesFunction materialFeatures = nullptr;
     // 손으로 쓴 파라미터 레이아웃 표 목록이다(7.2절 5항, SSD27 — 0개 이상). 서명이 job 키 8행과
     // 라이브러리 항목의 레이아웃 서명이다.
     Span<const ShaderParameterLayout> parameterLayouts;

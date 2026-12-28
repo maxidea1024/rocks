@@ -55,6 +55,8 @@ bool IsTextureLookup(const IrValue& value) noexcept {
     case IrOp::TextureSample:
     case IrOp::SparseVolumePageTable:
     case IrOp::SparseVolumeTileData:
+    case IrOp::VirtualTextureLoad:
+    case IrOp::VirtualTextureSample:
         return true;
     case IrOp::Extern:
         return ReadsSceneBuffer(value);
@@ -106,6 +108,8 @@ bool FindDoubleOperation(Span<const IrValue> values, const IrValue& value,
         out = DoubleOperationKind::Add;
         return true;
     case IrOp::Subtract:
+    // 가상 텍스처의 UV는 세계 위치에서 볼륨의 원점을 뺀다.
+    case IrOp::VirtualTextureUv:
         out = DoubleOperationKind::Subtract;
         return true;
     case IrOp::Divide:

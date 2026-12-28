@@ -1,4 +1,5 @@
 #include <Core/ScopeExit.h>
+#include <UiCore/Rendering/ContentRevision.h>
 #include <UiWorld/WorldWidgetPresenter.h>
 
 namespace rocks::ui {
@@ -70,9 +71,14 @@ Result<bool> WorldWidgetPresenter::Prepare(WorldWidgetComponent& component, uint
         return Result<bool>::Failure(cache.Error());
     }
 
-    if (!redraw_ && root_.Lock().Get() == root.Get() && size_ == size && clear_ == clear &&
-        revision_ == cache.Value()->Revision() && !prepared.Value() &&
+    // 위젯이 그대로여도 그리는 텍스처의 내용이 바뀌었으면 다시 그린다(render target, 장면 화면).
+    const uint64 textureContent = renderer_.TextureContentRevision();
+    const bool contentChanged = DrawsChangedContent(renderer_, batch_, textureContentSeen_,
+                                                    renderer_.HasPendingMaterialUpdates());
+    if (!redraw_ && !contentChanged && root_.Lock().Get() == root.Get() && size_ == size &&
+        clear_ == clear && revision_ == cache.Value()->Revision() && !prepared.Value() &&
         buffer.PendingPassCount() == pendingBefore) {
+        textureContentSeen_ = textureContent;
         statistics_.PublishFrame(component.WindowApplication(), &children_, batch_);
         published = true;
         return Result<bool>::Success(false);
@@ -109,6 +115,7 @@ Result<bool> WorldWidgetPresenter::Prepare(WorldWidgetComponent& component, uint
     clear_ = clear;
     revision_ = cache.Value()->Revision();
     redraw_ = false;
+    textureContentSeen_ = textureContent;
     statistics_.PublishFrame(component.WindowApplication(), &children_, batch_);
     published = true;
     return Result<bool>::Success(true);
@@ -125,6 +132,9 @@ bool WorldWidgetPresenter::NeedsRedraw() const noexcept {
 
 void WorldWidgetPresenter::AdvanceTextureContentSeen(uint64 beforeUpload) noexcept {
     children_.AdvanceTextureContentSeen(beforeUpload);
+    if (textureContentSeen_ >= beforeUpload) {
+        textureContentSeen_ = renderer_.TextureContentRevision();
+    }
 }
 
 void WorldWidgetPresenter::SkipFrame() noexcept {

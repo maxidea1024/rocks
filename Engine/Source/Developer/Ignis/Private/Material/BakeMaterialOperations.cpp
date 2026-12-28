@@ -132,6 +132,11 @@ constexpr OperationRow Operations[] = {
     {IrOp::SparseVolumeCombine, Unsupported, nullptr},
     {IrOp::ToonProfile, Exact, nullptr},
     {IrOp::SpecularProfile, Exact, nullptr},
+    // 굽기 번역은 런타임 가상 텍스처를 읽지 않는다(BakeTarget — VirtualTexture 7.7절).
+    {IrOp::VirtualTextureUv, Contract, bake_material::OpContract},
+    {IrOp::VirtualTextureLoad, Contract, bake_material::OpContract},
+    {IrOp::VirtualTextureSample, Contract, bake_material::OpContract},
+    {IrOp::VirtualTextureUnpack, Contract, bake_material::OpContract},
 };
 
 static_assert(sizeof(Operations) / sizeof(Operations[0]) == material::IrOpCount,

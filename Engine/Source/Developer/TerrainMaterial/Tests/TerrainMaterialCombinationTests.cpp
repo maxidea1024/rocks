@@ -120,7 +120,15 @@ TEST(TerrainMaterialCombination_BuildsMatchingInstance) {
                           names.TryIntern(material::TerrainVertexInputName).Value());
                 CHECK(traits.removedVertexInputs.Size() ==
                       Span<const StringView>(material::MeshVertexInputNames).Size() +
-                          Span<const StringView>(material::PlumeVertexInputNames).Size());
+                          Span<const StringView>(material::PlumeVertexInputNames).Size() + 1);
+                const Name quad =
+                    names.TryIntern(material::RenderTargetQuadVertexInputName).Value();
+                bool removesQuad = false;
+                for (const Name& removed : traits.removedVertexInputs) {
+                    removesQuad = removesQuad || removed == quad;
+                }
+
+                CHECK(removesQuad);
                 return true;
             });
         CHECK(matched);
@@ -165,7 +173,7 @@ TEST(TerrainMaterialCombination_BuildsPolyteInstance) {
                 CHECK(removesTerrain);
                 CHECK(traits.removedVertexInputs.Size() ==
                       Span<const StringView>(material::MeshVertexInputNames).Size() +
-                          Span<const StringView>(material::PlumeVertexInputNames).Size() + 1);
+                          Span<const StringView>(material::PlumeVertexInputNames).Size() + 2);
                 return true;
             }));
         REQUIRE(CheckEntryMatchesPackage(scene, id, package.Value(), instance.Value()));

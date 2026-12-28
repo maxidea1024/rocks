@@ -20,6 +20,7 @@ struct RaySceneSettings;
 class RaySceneRecords;
 class RenderMaterialTable;
 class RenderTerrainTable;
+class VirtualTexturePrimitives;
 
 // 살아 있는 행의 모양을 정하는 값의 해시다(Docs/Design/RayScene 4.8절). 같으면 정점이 같다. 0이면
 // 프레임마다 다르다고 본다(WPO가 움직이는 지형). lods는 그 view의 LOD 블록이고 pick은 그 LOD의
@@ -46,6 +47,8 @@ public:
     struct Input {
         RenderSceneId scene;
         const RenderTerrainTable& table;
+        // table의 행 가운데 가상 텍스처에 그리는 것이다.
+        const VirtualTexturePrimitives& virtualTextureRows;
         const RenderMaterialTable& materials;
         RayGeometryCache& geometries;
         RayOpacityCache& opacity;

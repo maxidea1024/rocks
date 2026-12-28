@@ -21,6 +21,7 @@
 #include <MaterialCook/MaterialParameterDefaultGroup.h>
 #include <MaterialCook/MaterialParameterGroupOrder.h>
 #include <MaterialCook/MaterialTranslationPrepared.h>
+#include <MaterialSchema/MaterialParameterReference.h>
 #include <MaterialSchema/Nodes/Texture/UserSceneTextureProperties.generated.h>
 #include <MaterialSchema/Nodes/Texture/UserSceneTextureProperties.h>
 #include <NodeGraph/GraphNameOrder.h>
@@ -165,7 +166,7 @@ Result<bool> FindInstanceOverride(ObjectRegistry& registry, const ObjectAccessCo
     case material::MaterialParameterType::TextureCollection:
         return reference(FindOverride(instance.textureCollectionOverrides, parameter, Match));
     case material::MaterialParameterType::RuntimeVirtualTexture:
-        return reference(FindOverride(instance.virtualTextureOverrides, parameter, Match));
+        return object(FindTextureOverride(instance.virtualTextureOverrides, parameter, Match));
     case material::MaterialParameterType::ParameterCollection:
         return reference(FindOverride(instance.collectionOverrides, parameter, Match));
     case material::MaterialParameterType::Font:
@@ -260,9 +261,7 @@ Result<void> ReadMaterialParameterValue(ObjectRegistry& registry, const ObjectAc
 
         // 텍스처를 None으로 덮으면 실행은 부모의 값을 쓴다(ApplyMaterialInstanceOverrides).
         const bool isEmptyTexture =
-            value.asset == Guid{} &&
-            (parameter.type == material::MaterialParameterType::Texture ||
-             parameter.type == material::MaterialParameterType::SparseVolumeTexture);
+            value.asset == Guid{} && material::HasReferenceValue(parameter.type);
         if (found.Value() && !isEmptyTexture) {
             out = value;
             return Result<void>::Success();

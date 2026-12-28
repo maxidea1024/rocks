@@ -26,6 +26,10 @@
 #define DIRECT_LIGHTING_ATMOSPHERE_TRANSMITTANCE 1
 // 머티리얼의 하늘 값을 LUT에서 준다(53.6절).
 #define MESH_PASS_SKY_VALUES 1
+// 가상 텍스처의 피드백을 불투명 칸에 적는다(Docs/Design/VirtualTexture 7.8절). 자르는 머티리얼의 깊이는 깊이 pass가 이미
+// 썼으므로 깊이를 내는 머티리얼만 이른 깊이 시험을 켤 수 없다.
+#define MATERIAL_PASS_VIRTUAL_TEXTURE_FEEDBACK 1
+#define MATERIAL_PASS_NEEDS_LATE_DEPTH MESH_PASS_WRITES_DEPTH
 #include "/Engine/Shared/StaticLightingPolicy.h"
 // 정적 조명 정책(퍼뮤테이션 — 30.6.4절 RS7e1)이다.
 #ifndef STATIC_LIGHTING_POLICY
@@ -107,6 +111,7 @@ VertexInputVaryings ForwardOpaqueVertex(VertexInputAttributes input, uint instan
     return MeshPassMaterialVertex(input, instanceId);
 }
 
+MATERIAL_PASS_FEEDBACK_DEPTH_TEST
 void ForwardOpaquePixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace,
                         out float4 sceneColor : SV_Target0
 #if MATERIAL_USES_PIXEL_DEPTH_OFFSET
@@ -194,8 +199,15 @@ void ForwardOpaquePixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFr
         sceneColor = float4((surface.emissive + ViewModeUnlitColor(giShading)) * preExposure, 0.0);
     }
 #endif
+    // 가상 텍스처 보기 모드(Docs/Design/VirtualTexture 9.1.5절)는 조명 대신 읽은 페이지의 색이다.
+    if (IsVirtualTextureViewMode()) {
+        sceneColor = float4(MaterialVirtualTextureViewColor() * preExposure, 0.0);
+    }
+
     // holdout(46.5절 HO2 — UE BasePassPixelShader.usf:2598–2630)은 장면 색 (0, 0, 0, 1)이다.
     if (MeshPassPrimitiveAlphaHoldout()) {
         sceneColor = float4(0.0, 0.0, 0.0, 1.0);
     }
+
+    WriteMaterialVirtualTextureFeedback(VertexInputGetInstanceIndex(varyings));
 }

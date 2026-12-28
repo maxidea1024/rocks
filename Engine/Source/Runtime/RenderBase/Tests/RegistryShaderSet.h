@@ -29,13 +29,15 @@ struct RegistryShaderSet {
     using LayoutFill = bool (*)(const shader::ShaderTypeDesc& type,
                                 shader::ShaderBindingLayout& layout) noexcept;
 
+    // features는 형식의 기능(shader::ShaderFeature*)이다. 기능을 요구하는 타입은 여기에 적어야
+    // 라이브러리에 담긴다.
     RegistryShaderSet(Allocator& allocator, graphics::Device& device,
-                      const shader::ShaderTypeRegistry& registry,
-                      LayoutFill fill = nullptr) noexcept
+                      const shader::ShaderTypeRegistry& registry, LayoutFill fill = nullptr,
+                      uint32 features = 0) noexcept
         : set(Desc(allocator, device, registry)) {
         Array<uint8> bytes(allocator);
         ready = BuildLibrary(allocator, registry, bytes, shader::ShaderLibraryKind::Engine, 0,
-                             false, fill) &&
+                             false, fill, features) &&
                 set.OpenCooked(Move(bytes));
     }
 
@@ -47,7 +49,7 @@ struct RegistryShaderSet {
                              Array<uint8>& out,
                              shader::ShaderLibraryKind kind = shader::ShaderLibraryKind::Engine,
                              uint64 materialBundle = 0, bool wrongTypeSet = false,
-                             LayoutFill fill = nullptr) noexcept {
+                             LayoutFill fill = nullptr, uint32 features = 0) noexcept {
         shader::ShaderLibraryBuildDesc build;
         build.kind = materialBundle != 0 ? shader::ShaderLibraryKind::Engine : kind;
         if (!shader::SetShaderFormatFactsId(build.facts, "D3D12_SM6")) {
@@ -55,6 +57,7 @@ struct RegistryShaderSet {
         }
 
         build.facts.backend = shader::ShaderBackend::D3D12;
+        build.facts.features = features;
         Array<shader::ShaderLibraryCombination> combinations(allocator);
         if (!shader::EnumerateShaderLibraryCombinations(registry.Types(), VertexInputs(registry),
                                                         build.facts, build.kind, false,

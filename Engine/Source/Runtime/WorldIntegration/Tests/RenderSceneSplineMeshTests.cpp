@@ -324,6 +324,30 @@ TEST(WorldIntegration_RenderSceneSplineMeshPolyteValues) {
     CHECK(rig.shown.polyteMaxStretch > stretch * 1.5f);
 }
 
+// 주 pass의 최대 거리는 따로 보낸다. 장면에 가상 텍스처가 있을 때만 렌더러가 지킨다
+// (Docs/Design/VirtualTexture 8.1절).
+TEST(WorldIntegration_RenderSceneSplineMeshVirtualTextureDrawDistance) {
+    SplineRig rig;
+    REQUIRE(rig.Show());
+    SystemAllocator allocator;
+    SoftObjectRef<Object> texture(allocator);
+    REQUIRE(texture.TryAssign(AssetId{Guid{0x5654, 1}}, StringView()));
+    REQUIRE(rig.Edit([](SplineMeshComponent& mesh) noexcept {
+        CHECK(!mesh.SetVirtualTextureMainPassMaxDrawDistance(-1.0f));
+        CHECK(mesh.VirtualTextureMainPassMaxDrawDistance() == 0.0f);
+        return mesh.SetVirtualTextureMainPassMaxDrawDistance(3000.0f).IsOk();
+    }));
+    REQUIRE(rig.Edit([&texture](SplineMeshComponent& mesh) noexcept {
+        return mesh.SetVirtualTextures(Span<const SoftObjectRef<Object>>(&texture, 1)).IsOk() &&
+               mesh.SetDesiredMaxDrawDistance(8000.0f).IsOk();
+    }));
+    REQUIRE(rig.Step() && rig.Changes().adds.Size() == 1);
+    const render::RenderInstanceDesc& sent = rig.Changes().adds[0].desc;
+    CHECK(sent.maxDrawDistance == 8000.0);
+    CHECK(sent.virtualTexture.textures.Size() == 1);
+    CHECK(sent.virtualTexture.mainPassMaxDrawDistance == 3000.0);
+}
+
 // 화면 크기로 LOD를 고른다. 카메라와 컴포넌트가 그대로여도 곡선이 길어지면 다시 고른다.
 TEST(WorldIntegration_RenderSceneSplineMeshSelectsLod) {
     constexpr float ScreenSizes[MeshLodCount] = {1.0f, 0.5f, 0.25f};

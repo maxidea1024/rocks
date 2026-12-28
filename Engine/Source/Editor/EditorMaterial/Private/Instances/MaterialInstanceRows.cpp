@@ -26,6 +26,7 @@
 #include <MaterialCook/MaterialInstanceParameterWrite.h>
 #include <MaterialCook/MaterialStaticVariant.h>
 #include <MaterialSchema/MaterialAssetReference.generated.h>
+#include <MaterialSchema/MaterialParameterReference.h>
 #include <MaterialSchema/Nodes/Parameters/CurveAtlasRowParameterProperties.generated.h>
 #include <MaterialSchema/VertexInputUsage.h>
 #include <NodeGraph/NodePropertyReader.h>
@@ -56,8 +57,7 @@ bool HasNodeType(NamePool& names, const MaterialInstanceParameter& parameter,
     return name && name.Value().View() == type;
 }
 
-// 종류의 칸이다. 에셋 클래스가 아직 없는 종류는 칸이 없다(텍스처 컬렉션, RVT, 파라미터 컬렉션,
-// 글꼴).
+// 종류의 칸이다. 에셋 클래스가 아직 없는 종류는 칸이 없다(텍스처 컬렉션, 파라미터 컬렉션, 글꼴).
 MaterialInstanceCell CellOf(MaterialParameterType type) noexcept {
     switch (type) {
     case MaterialParameterType::Scalar:
@@ -70,6 +70,8 @@ MaterialInstanceCell CellOf(MaterialParameterType type) noexcept {
         return MaterialInstanceCell::Texture;
     case MaterialParameterType::SparseVolumeTexture:
         return MaterialInstanceCell::SparseVolumeTexture;
+    case MaterialParameterType::RuntimeVirtualTexture:
+        return MaterialInstanceCell::VirtualTexture;
     case MaterialParameterType::StaticSwitch:
     case MaterialParameterType::DynamicBool:
         return MaterialInstanceCell::Toggle;
@@ -79,7 +81,6 @@ MaterialInstanceCell CellOf(MaterialParameterType type) noexcept {
         return MaterialInstanceCell::Number;
     case MaterialParameterType::TextureCollection:
     case MaterialParameterType::Font:
-    case MaterialParameterType::RuntimeVirtualTexture:
     case MaterialParameterType::ParameterCollection:
         return MaterialInstanceCell::None;
     }
@@ -621,10 +622,8 @@ StringView MaterialInstanceRowField(const MaterialInstanceRow& row) noexcept {
 Result<ObjectHandle> OpenMaterialParameterAsset(EditorPackageSet& packages,
                                                 MaterialParameterType type,
                                                 const MaterialParameterValue& value) noexcept {
-    const bool isObject = type == MaterialParameterType::Texture ||
-                          type == MaterialParameterType::SparseVolumeTexture;
-    return isObject ? OpenMaterialAsset(packages, AssetId{value.asset})
-                    : Result<ObjectHandle>::Success(ObjectHandle{});
+    return material::HasReferenceValue(type) ? OpenMaterialAsset(packages, AssetId{value.asset})
+                                             : Result<ObjectHandle>::Success(ObjectHandle{});
 }
 
 Result<ObjectHandle> OpenMaterialInstanceRowAsset(EditorPackageSet& packages,

@@ -47,7 +47,7 @@ ROCKS_MATERIAL_API Result<void>
 CollectUsedPrerequisites(const MaterialInstance& instance,
                          Array<MaterialPrerequisiteUse>& out) noexcept;
 
-// MaterialFunctionInstance의 TODO 종류 파라미터 override(텍스처 컬렉션·RVT·SVT·글꼴)를 본다.
+// MaterialFunctionInstance의 TODO 종류 파라미터 override(텍스처 컬렉션·글꼴)를 본다.
 ROCKS_MATERIAL_API Result<void>
 CollectUsedPrerequisites(const MaterialFunctionInstance& instance,
                          Array<MaterialPrerequisiteUse>& out) noexcept;

@@ -171,6 +171,7 @@ Result<void> MaterialFlatImage::MakeBrush(const MaterialFlatReading& reading) no
     desc.referencedTextureCount = source.referencedTextureCount;
     desc.parameterCollectionCount = source.parameterCollectionCount;
     desc.referencedSparseVolumeTextureCount = source.referencedSparseVolumeTextureCount;
+    desc.virtualTextureCount = static_cast<uint32>(source.virtualTextures.Size());
     desc.textures = textures.View();
     auto made = ui::MaterialBrush::TryCreate(renderer_, desc, allocator_);
     if (!made) {

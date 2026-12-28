@@ -405,12 +405,12 @@ void PatchOpsRewrite(const Guid& data, TerrainPatchBlendMode shared,
                      TerrainWeightPatch& weight) noexcept {
     weight.source = TerrainPatchSourceKind::Internal;
     weight.data = data;
-    weight.texture = SoftObjectRef<Texture2D>(TerrainAllocator());
+    weight.texture = SoftObjectRef<Texture>(TerrainAllocator());
     weight.transform = TerrainPatchTextureTransform{};
     weight.overrideAlpha = false;
     weight.alpha.source = TerrainPatchAlphaSourceKind::None;
     weight.alpha.data = Guid{};
-    weight.alpha.texture = SoftObjectRef<Texture2D>(TerrainAllocator());
+    weight.alpha.texture = SoftObjectRef<Texture>(TerrainAllocator());
     weight.overrideBlendMode = shared != TerrainPatchBlendMode::AlphaBlend;
     weight.blendMode = TerrainPatchBlendMode::AlphaBlend;
 }

@@ -30,6 +30,7 @@
 #include <Renderer/SpecularProfileAtlas.h>
 #include <Renderer/ToonProfileAtlas.h>
 #include <Renderer/TranslucencyLightingVolume.h>
+#include <Renderer/VirtualTextureSettings.h>
 #include <Renderer/VolumeLightmapSamples.h>
 #include <Renderer/VolumeLightmapUploadPlan.h>
 #include <Renderer/VolumetricFogGrid.h>
@@ -128,6 +129,8 @@ struct RendererSystemSettings {
     RayTracedGiSettings rayTracedGi;
     // render.path_tracing.*다(Docs/Design/RayScene 10.9절).
     PathTracingSystemSettings pathTracing;
+    // render.virtual_texture.*다(Docs/Design/VirtualTexture 3.7절).
+    RuntimeVirtualTextureSettings virtualTexture;
     // render.graph.transient_aliasing(UE r.RDG.TransientAllocator)이다. 그래프를 만드는 쪽이
     // GraphResourcePool::SetTransientAliasing으로 넘긴다.
     bool transientAliasing = true;

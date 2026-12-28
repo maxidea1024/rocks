@@ -144,6 +144,17 @@ public:
         return world_;
     }
 
+    // 열린 편집 World의 실행 취소 기록이다(없으면 nullptr). World마다 할 일이 없어 서비스를
+    // 등록하지 않는 모듈의 버튼이 쓴다. 포인터는 그 World가 열려 있는 동안 유효하다.
+    //
+    // 사용 예:
+    //   if (services.OpenWorld() == world && services.OpenHistory() != nullptr) {
+    //       TransactionScope scope(*services.OpenHistory(), "Set Bounds");
+    //   }
+    TransactionHistory* OpenHistory() const noexcept {
+        return history_;
+    }
+
     // 등록 수다.
     usize Count() const noexcept {
         return entries_.Size();

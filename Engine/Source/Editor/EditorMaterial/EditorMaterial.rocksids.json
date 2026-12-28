@@ -731,6 +731,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::editor::MaterialParameterObject::virtualTexture",
+      "id": "c0ac501ab66f42a7ba7012573fce36fd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::MaterialPlatformStatsSettings::derivedInstances",
       "id": "a84b6823529c467dba251fd5af827fdb",
       "aliases": [],

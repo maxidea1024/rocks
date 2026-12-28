@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <Core/Error.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <MaterialSchema/MaterialArtifact.h>
@@ -8,8 +9,8 @@
 #include <TestSupport/Test.h>
 
 // SVT4a 시험이다(Docs/Design/Renderer 48.10절 2): SVT slot 자원 이름(접미 여섯·번호 자리수·접미
-// 없는 판), SparseVolumeTexture 종류(7) 검증 — texture 번호는 sparseVolumeTextures 표 안, 종류 8
-// 거부.
+// 없는 판), SparseVolumeTexture 종류(7) 검증 — texture 번호는 sparseVolumeTextures 표 안, 종류 9
+// 거부. 런타임 가상 텍스처 slot(종류 8)의 이름과 검증도 본다(Docs/Design/VirtualTexture 7.2절).
 using namespace rocks;
 using namespace rocks::material;
 
@@ -74,7 +75,43 @@ TEST(MaterialSparseVolumeBinding_SlotValidation) {
     tables.sparseVolumeTextures = 0;
     CHECK(ValidateOneSlot(allocator, MaterialTextureKind::Texture3D, 0, tables));
     CHECK(!ValidateOneSlot(allocator, MaterialTextureKind::SparseVolumeTexture, 0, tables));
-    // 종류 범위 밖(8)은 손상이다.
+    // 종류 범위 밖(9)은 손상이다.
     tables.sparseVolumeTextures = 1;
-    CHECK(!ValidateOneSlot(allocator, static_cast<MaterialTextureKind>(8), 0, tables));
+    tables.virtualTextures = 1;
+    CHECK(!ValidateOneSlot(allocator, static_cast<MaterialTextureKind>(9), 0, tables));
+}
+
+TEST(MaterialVirtualTextureBinding_Names) {
+    char name[MaterialTextureNameBytes];
+    CHECK(MaterialTextureName(3, VirtualTextureLayerSuffixes[2], name) ==
+          StringView("MaterialTexture3Layer2"));
+    CHECK(MaterialTextureName(3, VirtualTextureUniformsSuffix, name) ==
+          StringView("MaterialTexture3Uniforms"));
+    // 가장 긴 번호도 잘리지 않는다.
+    CHECK(MaterialTextureName(4294967295u, VirtualTextureConstantsSuffix, name) ==
+          StringView("MaterialTexture4294967295Constants"));
+}
+
+TEST(MaterialVirtualTextureBinding_SlotValidation) {
+    SystemAllocator allocator;
+    MaterialArtifactTables tables;
+    tables.textures = 3;
+    tables.sparseVolumeTextures = 3;
+    tables.virtualTextures = 2;
+    // 가상 텍스처 slot은 virtualTextures 번호 공간이다.
+    CHECK(ValidateOneSlot(allocator, MaterialTextureKind::RuntimeVirtualTexture, 1, tables));
+    CHECK(!ValidateOneSlot(allocator, MaterialTextureKind::RuntimeVirtualTexture, 2, tables));
+    CHECK(ValidateOneSlot(allocator, MaterialTextureKind::Texture2D, 2, tables));
+
+    // 내용 종류는 열거 범위 안이다.
+    constexpr VirtualTextureContent Outside = static_cast<VirtualTextureContent>(8);
+    for (VirtualTextureContent content : {VirtualTextureContent::Displacement, Outside}) {
+        MaterialArtifact artifact(allocator);
+        MaterialTextureSlot slot;
+        slot.kind = MaterialTextureKind::RuntimeVirtualTexture;
+        slot.texture = 0;
+        slot.virtualTextureContent = content;
+        REQUIRE(artifact.textures.TryPushBack(slot));
+        CHECK(ValidateMaterialArtifact(artifact, tables).IsOk() == (content != Outside));
+    }
 }

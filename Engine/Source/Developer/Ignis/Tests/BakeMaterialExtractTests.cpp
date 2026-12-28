@@ -12,7 +12,11 @@
 #include <RenderData/MaterialEnums.h>
 #include <MaterialSchema/Nodes/Parameters/ScalarParameterProperties.generated.h>
 #include <MaterialSchema/Nodes/Parameters/ScalarParameterProperties.h>
+#include <MaterialSchema/Nodes/VirtualTexture/RuntimeVirtualTextureSampleProperties.generated.h>
+#include <MaterialSchema/Nodes/VirtualTexture/RuntimeVirtualTextureSampleProperties.h>
 #include <TestSupport/Test.h>
+#include <VirtualTextureTypes/RuntimeVirtualTexture.generated.h>
+#include <VirtualTextureTypes/RuntimeVirtualTexture.h>
 
 using namespace rocks;
 namespace bake_material_extract_tests_file {
@@ -330,6 +334,53 @@ TEST(BakeMaterialExtract_StatusScan) {
     CHECK(CountMaterialDiagnostics(passed) == 0);
 }
 
+// 런타임 가상 텍스처를 읽는 머티리얼은 상수로 굽고 Warning IGN021로 알린다(VirtualTexture 7.7절).
+// 구운 색이 보이는 색과 다르기 때문이다.
+TEST(BakeMaterialExtract_VirtualTexturesBakeAsConstants) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    REQUIRE(fixture.Build());
+    const AssetId ground{Guid{TestMaterialHigh, 0x5654}};
+    auto path = ParseLogicalPath(fixture.env.allocator, "/Game/Ignis/RVT_Ground");
+    REQUIRE(path);
+    REQUIRE(fixture.set.Create(path.Value(), GeneratedType<RuntimeVirtualTexture>::Id(), ground));
+    const AssetId id = TestMaterialId(22);
+    REQUIRE(MakeTestMaterial(
+        fixture.set, id, "/Game/Ignis/M_Ground", [&](TestMaterialGraph& graph, Material&) noexcept {
+            // 읽는 노드 둘이어도 진단은 번역마다 하나다.
+            material::RuntimeVirtualTextureSampleProperties sample;
+            sample.virtualTexture.assetId = ground;
+            sample.materialType = VirtualTextureContent::BaseColorNormalSpecular;
+            const Guid first = TestMaterialNode(1);
+            const Guid second = TestMaterialNode(2);
+            const Guid sum = TestMaterialNode(3);
+            const Result<void> steps[] = {
+                graph.Add(first, "Material.RuntimeVirtualTextureSample", sample),
+                graph.Add(second, "Material.RuntimeVirtualTextureSample", sample),
+                graph.Add(sum, "Material.Add"),
+                graph.Connect(first, "BaseColor", sum, "A"),
+                graph.Connect(second, "Roughness", sum, "B"),
+                graph.ToSurface(sum, "BaseColor")};
+            for (const Result<void>& step : steps) {
+                if (!step) {
+                    return Result<void>::Failure(step.Error());
+                }
+            }
+
+            return Result<void>::Success();
+        }));
+    BakeExtractResult result;
+    REQUIRE(ExtractWith(fixture, id, result));
+    PrintDiagnostics(result);
+    CHECK(result.status == BakeExtractStatus::Ok);
+    CHECK(CountMaterialDiagnostics(result) == 1);
+    const BakeDiagnostic* approximated =
+        FindMaterialDiagnostic(result, IgnisDiagnosticCode::MaterialApproximated, id);
+    REQUIRE(approximated != nullptr);
+    CHECK(approximated->severity == IgnisDiagnosticSeverity::Warning);
+    CHECK(approximated->detail == static_cast<uint64>(material::IrOp::VirtualTextureLoad));
+}
+
 // SubsurfaceProfile 모델이어도 저장 결과는 profile 행을 읽지 않으므로 인스턴스 profile override가
 // 있어도 근사 진단이 없다(결정 IGD53).
 TEST(BakeMaterialExtract_ProfileNotReached) {
@@ -500,8 +551,9 @@ TEST(BakeMaterialExtract_Domains) {
     }
 }
 
-// 연산 테이블: Custom 셋과 SparseVolume 넷만 미지원, 계약 위반 넷(자리 값 셋·WorldPositionTile),
-// Pending은 정확(형별 0), 미분은 정확(정점 평가만 근사 — 부르는 쪽), 범위 밖은 계약 위반.
+// 연산 테이블: Custom 셋과 SparseVolume 넷만 미지원, 계약 위반 여덟(자리 값 셋·WorldPositionTile·
+// 굽기 번역이 만들지 않는 가상 텍스처 넷), Pending은 정확(형별 0), 미분은 정확(정점 평가만 근사 —
+// 부르는 쪽), 범위 밖은 계약 위반.
 TEST(BakeMaterialExtract_OperationTable) {
     using bake_material::BakeMaterialStatus;
     usize unsupported = 0;
@@ -514,7 +566,7 @@ TEST(BakeMaterialExtract_OperationTable) {
     }
 
     CHECK(unsupported == 7);
-    CHECK(contract == 4);
+    CHECK(contract == 8);
     CHECK(bake_material::OperationStatus(material::IrOp::CustomCall) ==
           BakeMaterialStatus::Unsupported);
     CHECK(bake_material::OperationStatus(material::IrOp::Pending) == BakeMaterialStatus::Exact);

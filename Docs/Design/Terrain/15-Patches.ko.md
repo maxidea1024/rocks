@@ -250,7 +250,7 @@ static Result<void> Rebind(World& world, ObjectHandle oldTerrain, Span<const Gui
 
 | UE | 까닭 |
 | --- | --- |
-| texture-backed render target 소스 | Rocks에 render target 에셋이 없다. 생기면 소스 종류를 더한다 |
+| 패치가 가진 render target(texture-backed render target) 소스 | 텍스처 칸에 render target 에셋을 고르고, 저장하려면 소스를 Internal로 바꾼다([17.10절](17-RenderTargets.ko.md)) |
 | `RequestLandscapeUpdate`(Blueprint) | 값이 바뀌면 판정이 스스로 안다 |
 | 옛 `ALandscapePatchManager`와 옮기기 명령 | UE의 옛 저장 형식이다 |
 | 지형 proxy를 로드할 때 패치 Actor를 함께 로드하기 | 대신 빠진 패치를 행에 남기고 쿠킹이 거절한다(15.7절) |

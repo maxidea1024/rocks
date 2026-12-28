@@ -168,6 +168,66 @@ Result<void> PrimitiveComponent::SetCustomDepthStencilWriteMask(RendererStencilM
     return AssignCustomDepthStencilWriteMask(mask);
 }
 
+Result<void>
+PrimitiveComponent::SetVirtualTextures(Span<const SoftObjectRef<Object>> textures) noexcept {
+    if (textures.Size() > MaxVirtualTextures) {
+        return component_checks::Invalid();
+    }
+
+    Array<SoftObjectRef<Object>> copy(virtualTextures_.GetAllocator());
+    if (auto reserved = copy.TryReserve(textures.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const SoftObjectRef<Object>& texture : textures) {
+        if (auto valid = texture.Validate(); !valid) {
+            return valid;
+        }
+
+        SoftObjectRef<Object> value(copy.GetAllocator());
+        if (auto assigned = value.TryAssign(texture); !assigned) {
+            return assigned;
+        }
+
+        (void)copy.TryPushBack(Move(value));
+    }
+
+    return AssignVirtualTextures(copy);
+}
+
+Result<void> PrimitiveComponent::SetVirtualTextureLodBias(int32 bias) noexcept {
+    if (bias < MinVirtualTextureLodBias || bias > MaxVirtualTextureLodBias) {
+        return component_checks::Invalid();
+    }
+
+    return AssignVirtualTextureLodBias(bias);
+}
+
+Result<void> PrimitiveComponent::SetVirtualTextureCullMips(int32 mips) noexcept {
+    if (mips < 0 || mips > MaxVirtualTextureCullMips) {
+        return component_checks::Invalid();
+    }
+
+    return AssignVirtualTextureCullMips(mips);
+}
+
+Result<void> PrimitiveComponent::SetVirtualTextureMinCoverage(int32 coverage) noexcept {
+    if (coverage < 0 || coverage > MaxVirtualTextureMinCoverage) {
+        return component_checks::Invalid();
+    }
+
+    return AssignVirtualTextureMinCoverage(coverage);
+}
+
+Result<void>
+PrimitiveComponent::SetVirtualTextureMainPass(rocks::VirtualTextureMainPass pass) noexcept {
+    if (static_cast<uint8>(pass) > static_cast<uint8>(rocks::VirtualTextureMainPass::Always)) {
+        return component_checks::Invalid();
+    }
+
+    return AssignVirtualTextureMainPass(pass);
+}
+
 Result<void> PrimitiveComponent::SetTranslucencySortDistanceOffset(float offset) noexcept {
     if (!math::IsFinite(offset)) {
         return component_checks::Invalid();

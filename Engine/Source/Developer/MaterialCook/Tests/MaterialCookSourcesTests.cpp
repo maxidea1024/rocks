@@ -48,11 +48,17 @@
 #include <MaterialSchema/Nodes/Texture/TextureSampleParameter2DProperties.h>
 #include <MaterialSchema/Nodes/Texture/TextureSampleProperties.generated.h>
 #include <MaterialSchema/Nodes/Texture/TextureSampleProperties.h>
+#include <MaterialSchema/Nodes/VirtualTexture/RuntimeVirtualTextureSampleParameterProperties.generated.h>
+#include <MaterialSchema/Nodes/VirtualTexture/RuntimeVirtualTextureSampleParameterProperties.h>
+#include <MaterialSchema/Nodes/VirtualTexture/RuntimeVirtualTextureSampleProperties.generated.h>
+#include <MaterialSchema/Nodes/VirtualTexture/RuntimeVirtualTextureSampleProperties.h>
 #include <ObjectSerialization/StructRecord.h>
 #include <Texture/SparseVolumeTexture.generated.h>
 #include <Texture/SparseVolumeTexture.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
+#include <VirtualTextureTypes/RuntimeVirtualTexture.generated.h>
+#include <VirtualTextureTypes/RuntimeVirtualTexture.h>
 
 // 번역 입력 모으기·참조 동기화 시험이다(Docs/Design/MaterialSystem 12.8절 MS3c): 머티리얼 그래프 →
 // 함수 그래프의 참조 닫힘을 의존 열기로 열어 함수 snapshot·색 커브·atlas 행·텍스처 사실(종류·주소
@@ -1481,6 +1487,288 @@ TEST(MaterialCook_SparseVolumeTextureKeySites) {
     REQUIRE(object);
     REQUIRE(objectTwin);
     CHECK(!(object.Value() == objectTwin.Value()));
+}
+
+// VT5a(VirtualTexture 7.5절): 가상 텍스처 노드와 함수 인스턴스 override 대상은 VirtualTexture 역할
+// 참조로 모이고(다른 클래스면 object null이고 테이블에 들지 않는다), 사실은 에셋의 내용 종류다.
+// 번역 키가 내용 종류를 담는다. 동기화는 Material::referencedVirtualTextures를 AssetId 순으로
+// 채운다.
+TEST(MaterialCook_GatherVirtualTextureReferences) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterMaterialTypes(env.modules));
+    ObjectRegistry& source = *env.source;
+    const ObjectAccessContext access = source.OwnerAccess();
+    TestOpener opener(env.allocator);
+    constexpr uint64 BaseIdValue = 0xa50;
+    constexpr uint64 InstanceIdValue = 0xa51;
+    constexpr uint64 CallerIdValue = 0xa52;
+    constexpr uint64 NodeGroundIdValue = 0xa53;
+    constexpr uint64 OverrideGroundIdValue = 0xa54;
+    const Guid groundId{0x7a, 1};
+    const Guid emptyId{0x7a, 2};
+
+    RootRef<Package> packages[6];
+    const ObjectHandle base = MakeAsset<MaterialFunction>(env, BaseIdValue, packages[0], opener);
+    const ObjectHandle instance =
+        MakeAsset<MaterialFunctionInstance>(env, InstanceIdValue, packages[1], opener);
+    const ObjectHandle material = MakeAsset<Material>(env, CallerIdValue, packages[2], opener);
+    const ObjectHandle nodeGround =
+        MakeAsset<RuntimeVirtualTexture>(env, NodeGroundIdValue, packages[3], opener);
+    const ObjectHandle overrideGround =
+        MakeAsset<RuntimeVirtualTexture>(env, OverrideGroundIdValue, packages[4], opener);
+    const ObjectHandle brick = MakeAsset<Texture2D>(env, BrickIdValue, packages[5], opener);
+    REQUIRE(!base.IsNull() && !instance.IsNull() && !material.IsNull() && !nodeGround.IsNull() &&
+            !overrideGround.IsNull() && !brick.IsNull());
+    const auto setContent = [&](VirtualTextureContent content) noexcept {
+        return asset_test::WithBorrow<RuntimeVirtualTexture>(
+            source, nodeGround, [&](RuntimeVirtualTexture& value) noexcept {
+                value.content = content;
+                return true;
+            });
+    };
+    REQUIRE(setContent(VirtualTextureContent::WorldHeight));
+    REQUIRE(asset_test::WithBorrow<MaterialFunction>(
+        source, base, [&](MaterialFunction& value) noexcept {
+            value.graph.domain = source.Names()->TryIntern("MaterialFunction").Value();
+            return true;
+        }));
+    // 함수 인스턴스: override 하나와 값 없는 override 하나(건너뛴다).
+    REQUIRE(asset_test::WithBorrow<MaterialFunctionInstance>(
+        source, instance, [&](MaterialFunctionInstance& value) noexcept {
+            auto& overrides = value.virtualTextureOverrides;
+            auto first = source.AddElement(access, instance, overrides);
+            if (!first) {
+                return false;
+            }
+
+            overrides[first.Value()].key.parameterId = groundId;
+            if (!source.SetElementReference(access, instance, overrides, first.Value(),
+                                            overrides[first.Value()].value, overrideGround)) {
+                return false;
+            }
+
+            auto empty = source.AddElement(access, instance, overrides);
+            if (!empty) {
+                return false;
+            }
+
+            overrides[empty.Value()].key.parameterId = emptyId;
+            return source.SetReference(access, instance, value.parent, base).IsOk();
+        }));
+    // 머티리얼: 함수 인스턴스 호출, 가상 텍스처 노드, 텍스처 에셋을 가리키는 노드(클래스 불일치).
+    REQUIRE(asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
+        material::FunctionCallProperties call(source.ObjectAllocator());
+        call.materialFunction.assetId = asset_test::FixedId(InstanceIdValue);
+        material::RuntimeVirtualTextureSampleProperties ground;
+        ground.virtualTexture.assetId = asset_test::FixedId(NodeGroundIdValue);
+        material::RuntimeVirtualTextureSampleProperties wrong;
+        wrong.virtualTexture.assetId = asset_test::FixedId(BrickIdValue);
+        value.graph.domain = source.Names()->TryIntern("Material").Value();
+        return AddNode(env, value.graph, Guid{0x47, 1}, "Material.FunctionCall", call) &&
+               AddNode(env, value.graph, Guid{0x47, 2}, "Material.RuntimeVirtualTextureSample",
+                       ground) &&
+               AddNode(env, value.graph, Guid{0x47, 3}, "Material.RuntimeVirtualTextureSample",
+                       wrong);
+    }));
+
+    auto nodes = material::MaterialNodeLibrary::Get().Current();
+    REQUIRE(nodes);
+    const MaterialCookGatherContext gather{&source, access, &opener, nodes.Value().Get()};
+    MaterialCookSources sources(env.allocator);
+    REQUIRE(asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
+        return sources.Gather(gather, value.graph).IsOk();
+    }));
+    const material::MaterialGraphSnapshot* snapshot =
+        sources.FindFunction(asset_test::FixedId(InstanceIdValue).value);
+    REQUIRE(snapshot != nullptr);
+    const Span<const Guid> none;
+    const auto* groundOverride = material::FindMaterialFunctionParameterOverride(
+        snapshot->overrides, groundId, none,
+        material::MaterialParameterType::RuntimeVirtualTexture);
+    REQUIRE(groundOverride != nullptr);
+    CHECK(groundOverride->texture == asset_test::FixedId(OverrideGroundIdValue).value);
+    CHECK(snapshot->overrides.Size() == 1);
+
+    usize opened = 0;
+    bool wrongClosed = false;
+    for (const MaterialCookReference& reference : sources.References()) {
+        if (reference.role != material::MaterialAssetReferenceRole::VirtualTexture) {
+            continue;
+        }
+
+        if (reference.asset == asset_test::FixedId(BrickIdValue)) {
+            wrongClosed = reference.object.IsNull();
+        } else {
+            opened += reference.object.IsNull() ? 0 : 1;
+        }
+    }
+
+    CHECK(opened == 2);
+    CHECK(wrongClosed);
+    REQUIRE(sources.VirtualTextures().Size() == 2);
+    CHECK(sources.VirtualTextures()[0].asset == asset_test::FixedId(NodeGroundIdValue).value);
+    CHECK(sources.VirtualTextures()[0].content == VirtualTextureContent::WorldHeight);
+    CHECK(sources.VirtualTextures()[1].asset == asset_test::FixedId(OverrideGroundIdValue).value);
+    CHECK(sources.VirtualTextures()[1].content == VirtualTextureContent::BaseColorNormalSpecular);
+    CHECK(sources.FindVirtualTexture(asset_test::FixedId(BrickIdValue).value) == nullptr);
+
+    // 번역 키는 내용 종류를 담는다. 되돌리면 같은 키다.
+    MaterialCookCatalog catalog(env.allocator, *source.Names());
+    REQUIRE(catalog.Initialize());
+    const auto keyOf = [&]() noexcept {
+        auto result = Result<ContentHash>::Failure(ErrorCode::InvalidArgument);
+        (void)asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
+            if (!sources.Gather(gather, value.graph)) {
+                return false;
+            }
+
+            const material::MaterialTraitsDesc traits;
+            MaterialTranslationKeyDesc desc;
+            desc.catalog = &catalog;
+            desc.registry = &source;
+            desc.access = access;
+            desc.root = &value.graph;
+            desc.traits = &traits;
+            desc.sources = &sources;
+            result = ComputeMaterialTranslationKey(desc);
+            return true;
+        });
+        return result;
+    };
+    auto heightKey = keyOf();
+    REQUIRE(setContent(VirtualTextureContent::BaseColor));
+    auto colorKey = keyOf();
+    REQUIRE(setContent(VirtualTextureContent::WorldHeight));
+    auto restored = keyOf();
+    REQUIRE(heightKey);
+    REQUIRE(colorKey);
+    REQUIRE(restored);
+    CHECK(!(heightKey.Value() == colorKey.Value()));
+    CHECK(heightKey.Value() == restored.Value());
+
+    // 동기화: 가상 텍스처 테이블은 AssetId 순 둘이고 텍스처 테이블에는 들지 않는다. 두 번째는
+    // 바뀌지 않는다.
+    bool changed = false;
+    REQUIRE(SyncMaterialReferences(gather, material, changed));
+    CHECK(changed);
+    REQUIRE(SyncMaterialReferences(gather, material, changed));
+    CHECK(!changed);
+    REQUIRE(asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
+        return value.referencedVirtualTextures.Size() == 2 &&
+               value.referencedVirtualTextures[0] == nodeGround &&
+               value.referencedVirtualTextures[1] == overrideGround &&
+               value.referencedTextures.IsEmpty() && value.referencedSparseVolumeTextures.IsEmpty();
+    }));
+
+    // 저장된 테이블을 지워도 같은 테이블을 다시 만든다.
+    REQUIRE(asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
+        return source.ClearReferences(access, material, value.referencedVirtualTextures).IsOk();
+    }));
+    MaterialCookReferenceTables tables(env.allocator);
+    REQUIRE(CollectMaterialReferenceTables(gather, material, &sources, tables));
+    REQUIRE(tables.all.virtualTextures.Size() == 2);
+    CHECK(tables.all.virtualTextures[0] == nodeGround);
+    CHECK(tables.all.virtualTextures[1] == overrideGround);
+    CHECK(tables.all.textures.IsEmpty());
+}
+
+// 번역 키의 가상 텍스처 위치(VirtualTexture 7.6절): 이름 있는 파라미터의 기본값을 내용 종류가 같은
+// 다른 가상 텍스처로 바꾸면 키가 같고, 다르면 다르다. 이름 없는 파라미터와 파라미터가 아닌 노드의
+// 참조는 AssetId가 키에 든다.
+TEST(MaterialCook_VirtualTextureKeySites) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterMaterialTypes(env.modules));
+    ObjectRegistry& source = *env.source;
+    const ObjectAccessContext access = source.OwnerAccess();
+    TestOpener opener(env.allocator);
+    constexpr uint64 MaterialIdValue = 0xa60;
+    constexpr uint64 GroundIdValue = 0xa61;
+    constexpr uint64 TwinIdValue = 0xa62;
+    constexpr uint64 HeightIdValue = 0xa63;
+    constexpr Guid SampleNode{0x48, 1};
+    RootRef<Package> packages[4];
+    const ObjectHandle material = MakeAsset<Material>(env, MaterialIdValue, packages[0], opener);
+    const ObjectHandle ground =
+        MakeAsset<RuntimeVirtualTexture>(env, GroundIdValue, packages[1], opener);
+    const ObjectHandle twin =
+        MakeAsset<RuntimeVirtualTexture>(env, TwinIdValue, packages[2], opener);
+    const ObjectHandle height =
+        MakeAsset<RuntimeVirtualTexture>(env, HeightIdValue, packages[3], opener);
+    REQUIRE(!material.IsNull() && !ground.IsNull() && !twin.IsNull() && !height.IsNull());
+    REQUIRE(asset_test::WithBorrow<RuntimeVirtualTexture>(
+        source, height, [](RuntimeVirtualTexture& value) noexcept {
+            value.content = VirtualTextureContent::WorldHeight;
+            return true;
+        }));
+
+    auto nodes = material::MaterialNodeLibrary::Get().Current();
+    REQUIRE(nodes);
+    const MaterialCookGatherContext gather{&source, access, &opener, nodes.Value().Get()};
+    MaterialCookCatalog catalog(env.allocator, *source.Names());
+    REQUIRE(catalog.Initialize());
+    // 노드 하나인 그래프의 키다(그래프를 새로 만든다).
+    const auto keyWith = [&](StringView type, const auto& properties) noexcept {
+        auto result = Result<ContentHash>::Failure(ErrorCode::InvalidArgument);
+        (void)asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
+            value.graph.graphs.Clear();
+            value.graph.domain = source.Names()->TryIntern("Material").Value();
+            MaterialCookSources sources(env.allocator);
+            if (!AddNode(env, value.graph, SampleNode, type, properties) ||
+                !sources.Gather(gather, value.graph)) {
+                return false;
+            }
+
+            const material::MaterialTraitsDesc traits;
+            MaterialTranslationKeyDesc desc;
+            desc.catalog = &catalog;
+            desc.registry = &source;
+            desc.access = access;
+            desc.root = &value.graph;
+            desc.traits = &traits;
+            desc.sources = &sources;
+            result = ComputeMaterialTranslationKey(desc);
+            return true;
+        });
+        return result;
+    };
+    const auto parameterKey = [&](uint64 asset, StringView name) noexcept {
+        material::RuntimeVirtualTextureSampleParameterProperties properties;
+        properties.virtualTexture.assetId = asset_test::FixedId(asset);
+        properties.parameterId = Guid{0x7b, 1};
+        if (!name.IsEmpty()) {
+            properties.parameterName = source.Names()->TryIntern(name).Value();
+        }
+
+        return keyWith("Material.RuntimeVirtualTextureSampleParameter", properties);
+    };
+    const auto sampleKey = [&](uint64 asset) noexcept {
+        material::RuntimeVirtualTextureSampleProperties properties;
+        properties.virtualTexture.assetId = asset_test::FixedId(asset);
+        return keyWith("Material.RuntimeVirtualTextureSample", properties);
+    };
+
+    auto named = parameterKey(GroundIdValue, "Ground");
+    auto namedTwin = parameterKey(TwinIdValue, "Ground");
+    auto namedHeight = parameterKey(HeightIdValue, "Ground");
+    REQUIRE(named);
+    REQUIRE(namedTwin);
+    REQUIRE(namedHeight);
+    CHECK(named.Value() == namedTwin.Value());
+    CHECK(!(named.Value() == namedHeight.Value()));
+
+    auto unnamed = parameterKey(GroundIdValue, "");
+    auto unnamedTwin = parameterKey(TwinIdValue, "");
+    REQUIRE(unnamed);
+    REQUIRE(unnamedTwin);
+    CHECK(!(unnamed.Value() == unnamedTwin.Value()));
+
+    auto sample = sampleKey(GroundIdValue);
+    auto sampleTwin = sampleKey(TwinIdValue);
+    REQUIRE(sample);
+    REQUIRE(sampleTwin);
+    CHECK(!(sample.Value() == sampleTwin.Value()));
 }
 
 } // namespace material_cook_sources_tests_file
