@@ -1019,6 +1019,8 @@ void LevelViewportPanel::OnWorldReleasing(EditorWorldSource&) noexcept {
         ForgetEditorViewportView(*world);
     }
 
+    // 앞 World에 대한 물음이다.
+    deletion_.Close();
     assetDrop_.Clear();
     dropPreview_.End();
     gizmo_->Release();

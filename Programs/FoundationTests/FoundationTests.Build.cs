@@ -369,7 +369,7 @@ public abstract class TestsModule : ModuleRules
         // The level script reference test holds a value deeper than the path limit (Docs/Design/LevelScript section 11.10). The shared view
         // test reads the editor view of the effects World subsystem (EnginePlume — Docs/Design/RocksStrata section 37.21).
         ["LevelEditor"] = ["WorldTestFixtures", "AssetTestFixtures", "ConfigTestFixtures", "ReflectionTestFixtures", "EnginePlume", "Gameplay", "Navigation", "WorldIntegration", "Graphics", "RenderBase",
-            "UiRender", "SparksTools"],
+            "UiRender", "SparksTools", "SourceCodeAccess"],
         // The metadata gather tests read the editor metadata fixture types (Docs/Design/Localization section 7.3 "LZ5a2d1 implementation rules").
         // The text-fix-ids tests compute the expected new ids with DeriveDuplicatedTextId ("LZ5c3e2a implementation rules").
         ["LocalizationTools"] = ["ReflectionTestFixtures", "AssetRuntime"],
