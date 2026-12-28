@@ -92,8 +92,9 @@ public:
     // 다음 배치에서 child가 보이게 한다(키보드·게임패드로 옮긴 초점과 판독기의 ScrollIntoView
     // 부탁 — 가장 적게 옮긴다).
     bool RevealDescendant(const SharedPtr<Element>& child) noexcept override;
-    // 스크롤 축의 direction 쪽으로 더 스크롤할 수 있으면 참이다.
-    bool HasClippedContentToward(FocusDirection direction) const noexcept override;
+    // 내용이 넘치고 direction이 스크롤 축이면 참이다. 지금 위치는 보지 않는다(끝까지 스크롤한 뒤
+    // 가려진 초점에서 출발할 수도 있다).
+    bool ScrollsAlong(FocusDirection direction) const noexcept override;
     float GetMaxScrollOffset() const noexcept;
 
 private:

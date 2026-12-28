@@ -243,9 +243,20 @@ Result<bool> Application::NavigateInternal(uint32 userId, FocusDirection directi
         }
     }
 
+    const bool directional =
+        direction != FocusDirection::Next && direction != FocusDirection::Previous;
     Element* boundary = root.Get();
     NavigationBoundary policy;
     for (auto* node = walkStart; node; node = node->Parent()) {
+        // 스크롤 영역은 자기 안의 다음 대상을 먼저 찾는다. 찾으면 자기와 조상의 규칙은 보지 않는다
+        // (UE SScrollBox::OnNavigation이 Explicit로 답한다 — 53.20절). 완전히 잘린 요소는 hit
+        // grid에 없으므로 여기서만 찾을 수 있다.
+        if (directional && node->ScrollsAlong(direction)) {
+            if (const auto found = FindInScroller(*focus, *node, direction, targets)) {
+                return move(found);
+            }
+        }
+
         // 초점 경로의 OnNavigation이 경계 규칙을 정한다(UE AttemptNavigation — 20.7절).
         policy = node->OnNavigation(userId, direction);
         if (policy.rule != NavigationRule::Escape) {
@@ -289,7 +300,7 @@ Result<bool> Application::NavigateInternal(uint32 userId, FocusDirection directi
 
     const bool shouldWrap =
         policy.rule == NavigationRule::Wrap || (policy.rule == NavigationRule::Escape && wrap);
-    if (direction == FocusDirection::Next || direction == FocusDirection::Previous) {
+    if (!directional) {
         // 탐색 대상이 아닌 초점(비활성 보유자·Tab 멈춤 아님)은 Tab 순서 자리에 끼워 거기서
         // 출발한다(UE ToNextFocusedPath는 초점 위젯 자리에서 출발한다).
         bool listed = false;
@@ -341,18 +352,6 @@ Result<bool> Application::NavigateInternal(uint32 userId, FocusDirection directi
         }
 
         return shouldWrap ? move(first) : Result<bool>::Success(false);
-    }
-
-    // 초점이 스크롤 영역 안에 있고 그 방향으로 가려진 내용이 남았으면 그 안을 먼저 찾는다(완전히
-    // 잘린 요소는 hit grid에 없다 — 53.20절). 경계 규칙을 정한 요소까지만 올라간다.
-    const Element* limit = policy.rule == NavigationRule::Escape ? root.Get() : boundary;
-    for (const Element* node = focus.Get(); node && node != limit;) {
-        node = node->Parent();
-        if (node && node->HasClippedContentToward(direction)) {
-            if (const auto found = FindInScroller(*focus, *node, direction, targets)) {
-                return move(found);
-            }
-        }
     }
 
     // 방향은 hit grid를 훑는다(UE FindFocusableWidget — 20.9절). grid가 없으면(첫 프레임 전) 아래의

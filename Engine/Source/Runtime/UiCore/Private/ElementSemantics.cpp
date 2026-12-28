@@ -453,7 +453,7 @@ bool Element::RevealDescendant(const SharedPtr<Element>&) noexcept {
     return false;
 }
 
-bool Element::HasClippedContentToward(FocusDirection) const noexcept {
+bool Element::ScrollsAlong(FocusDirection) const noexcept {
     return false;
 }
 

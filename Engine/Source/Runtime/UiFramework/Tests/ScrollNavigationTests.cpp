@@ -179,16 +179,18 @@ TEST(UiFramework_ArrowsReachClippedElementsBeforeLeavingTheScrollView) {
     SystemAllocator allocator;
     ScrollBench bench(allocator);
     REQUIRE(bench.Make(4, {100, 20}));
-    // 영역(높이 40) 바로 아래에 바깥 칸이 있다.
+    // 영역(높이 40) 바로 아래에 바깥 칸이 있다. 둘을 감싼 요소는 Down을 바깥 칸으로 보내는
+    // 규칙이 있지만, 영역 안에 갈 곳이 있는 동안은 쓰이지 않는다.
     auto root = SharedPtr<StackPanel>::TryMake(allocator, allocator, StackDirection::Vertical);
-    auto holder = SharedPtr<Frame>::TryMake(allocator, allocator);
-    REQUIRE(root && holder);
-    holder.Value()->SetDesiredSize({100, 40});
+    REQUIRE(root);
     bench.app.SetRoot({});
-    REQUIRE(holder.Value()->TryAddChild(bench.scroll));
-    REQUIRE(root.Value()->TryAddChild(holder.Value()));
+    REQUIRE(root.Value()->TryAddSlot(bench.scroll, {.maxSize = 40}));
     const auto outside = AddCell(allocator, *root.Value(), {100, 20});
     REQUIRE(outside);
+    const Guid outsideId{7, 7};
+    outside->SetNavigationIdentity({}, outsideId);
+    REQUIRE(root.Value()->SetNavigationRule(FocusDirection::Down,
+                                            {NavigationRule::Explicit, outsideId}));
     bench.app.SetRoot(root.Value());
     const Vec2 view{100, 60};
     REQUIRE(bench.Layout(view));
@@ -201,7 +203,7 @@ TEST(UiFramework_ArrowsReachClippedElementsBeforeLeavingTheScrollView) {
     }
 
     CHECK(bench.scroll->GetScrollOffset() == 40);
-    // 끝까지 스크롤했으니 이제 밖으로 나간다.
+    // 영역 안에 더 갈 곳이 없으니 밖으로 나간다.
     REQUIRE(bench.Press(FocusDirection::Down));
     CHECK(bench.app.GetFocus(0).Get() == outside.Get());
     // 되돌아오면 보이는 마지막 칸이고, 거기서 가려진 위 칸까지 간다.
@@ -241,25 +243,44 @@ TEST(UiFramework_StopBoundaryHoldsBeforeTheScrollView) {
     CHECK(bench.app.GetFocus(0).Get() == bench.At(1).Get());
 }
 
+TEST(UiFramework_ArrowsStartFromAFocusScrolledOutOfView) {
+    SystemAllocator allocator;
+    ScrollBench bench(allocator);
+    REQUIRE(bench.Make(10, {100, 20}));
+    const Vec2 view{100, 40};
+    REQUIRE(bench.Layout(view));
+    // 첫 칸에 초점을 두고 끝까지 스크롤한다. 다음 칸은 보이는 여덟째가 아니라 둘째다.
+    REQUIRE(bench.app.SetFocus(0, bench.At(0)));
+    REQUIRE(bench.scroll->SetScrollOffset(160));
+    REQUIRE(bench.Layout(view));
+    REQUIRE(bench.Press(FocusDirection::Down));
+    REQUIRE(bench.Layout(view));
+    CHECK(bench.app.GetFocus(0).Get() == bench.At(1).Get());
+    CHECK(bench.scroll->GetScrollOffset() == 20);
+}
+
 TEST(UiFramework_NestedScrollViewsBothRevealTheFocus) {
     SystemAllocator allocator;
     ScrollBench outer(allocator);
-    REQUIRE(outer.Make(3, {100, 20}));
-    // 바깥 내용은 칸 셋(60) 뒤에 높이 40인 안쪽 영역이 온다. 안쪽 내용은 칸 넷(80)이다.
-    auto holder = SharedPtr<Frame>::TryMake(allocator, allocator);
+    REQUIRE(outer.Make(1, {100, 20}));
+    // 바깥 내용(높이 100): 칸 0(0-20), 빈 곳 20, 칸 1(40-60), 높이 40인 안쪽 영역(60-100).
+    // 안쪽 내용은 칸 넷(80)이다.
+    auto second = SharedPtr<Cell>::TryMake(allocator, allocator);
     auto inner = SharedPtr<ScrollView>::TryMake(allocator, allocator);
     auto stack = SharedPtr<StackPanel>::TryMake(allocator, allocator, StackDirection::Vertical);
-    REQUIRE(holder && inner && stack);
-    holder.Value()->SetDesiredSize({100, 40});
+    REQUIRE(second && inner && stack);
+    second.Value()->SetDesiredSize({100, 20});
+    REQUIRE(outer.stack->TryAddSlot(second.Value(), {.before = 20}));
     REQUIRE(inner.Value()->TryAddChild(stack.Value()));
-    REQUIRE(holder.Value()->TryAddChild(inner.Value()));
-    REQUIRE(outer.stack->TryAddChild(holder.Value()));
+    REQUIRE(outer.stack->TryAddSlot(inner.Value(), {.maxSize = 40}));
     for (int i = 0; i < 4; ++i) {
         REQUIRE(AddCell(allocator, *stack.Value(), {100, 20}));
     }
 
     const Vec2 view{100, 40};
     REQUIRE(outer.Layout(view));
+    REQUIRE(inner.Value()->GetMaxScrollOffset() == 40);
+    REQUIRE(outer.scroll->GetMaxScrollOffset() == 60);
     REQUIRE(outer.app.SetFocus(0, stack.Value()->ChildRefAt(2)));
     REQUIRE(outer.Tab());
     REQUIRE(outer.Layout(view));
@@ -267,16 +288,15 @@ TEST(UiFramework_NestedScrollViewsBothRevealTheFocus) {
     CHECK(inner.Value()->GetScrollOffset() == 40);
     CHECK(outer.scroll->GetScrollOffset() == 60);
 
-    // 안쪽을 끝까지 내린 채 바깥을 처음으로 되돌린다. 바깥 칸에서 내려가면 안쪽에 가려진 첫 칸이
-    // 아니라 다음 칸을 고른다.
+    // 안쪽을 끝까지 내린 채 바깥을 처음으로 되돌린다. 안쪽에서 밀려난 첫 칸은 바깥 좌표 20-40에
+    // 있어 칸 1보다 가깝지만, 가려져 있으므로 고르지 않는다.
     REQUIRE(outer.scroll->SetScrollOffset(0));
     REQUIRE(outer.Layout(view));
     REQUIRE(outer.app.SetFocus(0, outer.At(0)));
     REQUIRE(outer.Press(FocusDirection::Down));
-    CHECK(outer.app.GetFocus(0).Get() == outer.At(1).Get());
-    REQUIRE(outer.Press(FocusDirection::Down));
     REQUIRE(outer.Layout(view));
-    CHECK(outer.app.GetFocus(0).Get() == outer.At(2).Get());
+    CHECK(outer.app.GetFocus(0).Get() == second.Value().Get());
+    CHECK(outer.scroll->GetScrollOffset() == 20);
     REQUIRE(outer.Press(FocusDirection::Down));
     CHECK(outer.app.GetFocus(0).Get() == stack.Value()->ChildAt(2));
 }

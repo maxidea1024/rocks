@@ -145,6 +145,12 @@ bool ListView::PerformAccessibleChildAction(Element& child, AccessibleAction act
 }
 
 bool ListView::RevealDescendant(const SharedPtr<Element>& child) noexcept {
+    // 배치 중이면 목록이 스스로 초점을 옮기는 것이고(FinishArrangement) 그 행은 방금 맞췄다. 여기서
+    // 요청을 남기면 배치가 끝난 뒤에도 지워지지 않아 다음 방향키가 옛 행에서 출발한다.
+    if (arranging_) {
+        return false;
+    }
+
     for (usize row = 0; child && row < items_.Size(); ++row) {
         if (!child->IsWithin(*ChildAt(row))) {
             continue;

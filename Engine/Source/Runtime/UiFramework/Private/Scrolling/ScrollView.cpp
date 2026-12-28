@@ -520,14 +520,14 @@ bool ScrollView::RevealDescendant(const SharedPtr<Element>& child) noexcept {
     return true;
 }
 
-bool ScrollView::HasClippedContentToward(FocusDirection direction) const noexcept {
-    const bool vertical = direction_ == StackDirection::Vertical;
-    if (direction == (vertical ? FocusDirection::Up : FocusDirection::Left)) {
-        return offset_ > 0;
+bool ScrollView::ScrollsAlong(FocusDirection direction) const noexcept {
+    if (maxOffset_ <= 0) {
+        return false;
     }
 
-    return direction == (vertical ? FocusDirection::Down : FocusDirection::Right) &&
-           offset_ < maxOffset_;
+    return direction_ == StackDirection::Vertical
+               ? direction == FocusDirection::Up || direction == FocusDirection::Down
+               : direction == FocusDirection::Left || direction == FocusDirection::Right;
 }
 
 } // namespace rocks::ui
