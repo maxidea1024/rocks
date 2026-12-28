@@ -5,7 +5,7 @@
 #include "CurveCellRegistration.h"
 
 #include "CurveCell.h"
-#include "CurveCellPart.h"
+#include "CurveRow.h"
 #include "ExternalCurve.h"
 #include "ExternalCurveCell.h"
 
@@ -32,18 +32,18 @@ constexpr ui::PropertyGridValueWidth CurveCellWidth{.min = 200.0f, .max = 200.0f
 
 Result<InspectorValueCell> MakeCurveCell(const InspectorValueArgs& args) noexcept {
     using Cell = Result<InspectorValueCell>;
+    auto row = CurveRow::FindOrMake(args);
+    if (!row) {
+        return Cell::Failure(row.Error());
+    }
+
     auto cell = SharedPtr<CurveCell>::TryMake(args.allocator, args.allocator, args.ui.shaper,
-                                              CurveCellParts(args.handle.Type().type));
+                                              row.Value()->Binding());
     if (!cell) {
         return Cell::Failure(cell.Error());
     }
 
-    auto built = cell.Value()->Initialize(args.ui.fontSize);
-    if (built) {
-        built = cell.Value()->Show(args);
-    }
-
-    if (!built) {
+    if (auto built = cell.Value()->Initialize(args); !built) {
         return Cell::Failure(built.Error());
     }
 
