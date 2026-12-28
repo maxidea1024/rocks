@@ -49,7 +49,7 @@
 | WS1 | 편집 World subsystem(STD219·STD221): 세부는 40.5절(개정 3 — 시작 묶음은 이미 셸 앞, 40.2절 7) | EditorBackend 시험(catalog 형이 편집 World에 생김·게임 전용은 생략·생략 이유·설정 문맥), World 시험(공용 판정), self-test, Tryout 회귀 |
 | NP1 | native 부가 byte hook 표(STD220)와 구조 삭제 undo 스냅샷: 세부는 40.6절(개정 6) | 시험 fixture 형으로 삭제 → undo 왕복이 부가 byte 그대로, 읽기 실패 `CorruptData` |
 | NP2 | Tryout World 복제(`EncodeLevelForTryout`)의 부가 byte: 세부는 40.8절(개정 8 — TNR13 bulk를 기다리지 않는다, 저장하지 않은 편집도 가야 한다) | Tryout 복제 왕복·등록 전 읽기·EditorOnly 제외·읽기 실패 |
-| NP3 | Actor 복제·복사·붙여넣기 명령이 생길 때 같은 hook을 부른다 | 그 명령의 시험에 같이 |
+| NP3 | Actor 복제([59장](59-ActorDuplicate.ko.md))·복사·붙여넣기가 같은 hook을 부른다 | 그 명령의 시험에 같이 |
 | EF1 | 편집 동반 필드(TNR17): 세부는 40.9절(개정 10 — ChangeNotification CN-D31·15장 개정 6과 함께. CU5 담당 세션은 몫을 끝냈고 기록·undo가 EditorBackend 소관이라 Strata가 맡는다) | 동반 필드를 hook이 쓰는 편집 → undo가 둘 다 되돌림(`AfterUndo` fields 포함), Interactive(drag) 경로도 같음 |
 | SN1 | 공용 이름 pool(40.2절 11): 호스트 설정 문맥(`HostSettings`)과 셸 에셋 타입 세션이 이름 pool 하나를 나눈다 — 편집 World의 Navigation "different name pool" Warning을 없앤다(Tryout·게임 World 쪽은 엔진 pool과 설정 pool의 같은 문제라 함께 본다). Sparks S2 불변식(개정 16 — 모든 레벨 편집 World는 셸 TypeRegistry 하나·셸 태그 사전 하나, `ScriptSession::Rebind` 전제)도 확인·시험한다. 세부는 40.12절(개정 17 — SN1a pool, SN1b 태그 사전) | 셸 편집 World 열기에 그 Warning 없음(self-test 로그), 설정 Name과 World Name 직접 비교 |
 
