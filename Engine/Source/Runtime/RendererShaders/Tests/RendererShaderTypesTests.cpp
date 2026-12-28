@@ -182,7 +182,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // 거리장에 합치는 CS 셋(37.5s절 RD2d1), 미는 표면을 나누는 CS 여섯(Polyte 9.4절)이 더해졌다.
     // 지형 grass map VS·PS(Renderer 55.7절)와 볼륨 라이트맵·보기 모드의 타입 열셋(30.6.10절 RS7e4,
     // Ignis 14.19절)이 더해졌다.
-    REQUIRE(types.Size() == 528);
+    // 프레임 생성의 보간 CS 열하나(57.5절 FG2)와 optical flow CS 일곱(57.5절 FG1b)이 더해졌다.
+    REQUIRE(types.Size() == 546);
     CHECK(FindType("GlobalDistanceFieldTerrainPagesCompute") != nullptr);
     CHECK(FindType("GlobalDistanceFieldTerrainCompositeCompute") != nullptr);
     CHECK(FindType("GlobalDistanceFieldTerrainObjectsCompute") != nullptr);
