@@ -163,7 +163,7 @@ public:
         RuntimeVirtualTexturePageDraws draws;
         draws.firstBatch = static_cast<uint32>(out_.batches.Size());
         pageFirstBatch_ = draws.firstBatch;
-        isIncomplete_ = false;
+        firstWait_ = out_.waits.Size();
         for (const PaintedRow& painted : rows_) {
             if (!(halfWidth > 0.0) || !RuntimeVirtualTextureSpace::Overlaps(area, painted.box)) {
                 continue;
@@ -182,7 +182,8 @@ public:
         }
 
         draws.batchCount = static_cast<uint32>(out_.batches.Size()) - draws.firstBatch;
-        draws.isIncomplete = isIncomplete_;
+        draws.firstWait = static_cast<uint32>(firstWait_);
+        draws.waitCount = static_cast<uint32>(out_.waits.Size() - firstWait_);
         return out_.pages.TryPushBack(draws);
     }
 
@@ -226,7 +227,12 @@ private:
         const RenderScene& scene = source_.scene;
         // GPU Scene의 버퍼가 느는 동안 새 행은 아직 그려지지 않는다. 행을 받아도 그림이 바뀐 것으로
         // 치지 않으므로 여기서 적어야 한다.
-        isIncomplete_ = isIncomplete_ || !source_.gpuScene.HasAllRows(scene, row);
+        if (!source_.gpuScene.HasAllRows(scene, row)) {
+            if (auto waits = AddWait(RuntimeVirtualTextureWait{}); !waits) {
+                return waits;
+            }
+        }
+
         if (auto selected = SelectInstances(row, area); !selected) {
             return selected;
         }
@@ -329,8 +335,7 @@ private:
         const MeshSectionMaterial chosen = ChooseMeshSectionMaterial(source_.materials, own, false);
         if (chosen.choice == SectionMaterialChoice::Wait ||
             chosen.reason == RenderMaterialReason::Compiling) {
-            isIncomplete_ = true;
-            return Result<void>::Success();
+            return AddWait(RuntimeVirtualTextureWait::ForMaterial(own));
         }
 
         if (chosen.material == nullptr ||
@@ -348,7 +353,12 @@ private:
         for (const FacingPart& part : parts.View()) {
             const uint32 count = math::Min(part.count, IndexRoom(out_.indices, maxIndices_));
             out_.undrawn += part.count - count;
-            isIncomplete_ = isIncomplete_ || count != part.count;
+            if (count != part.count) {
+                if (auto waits = AddWait(RuntimeVirtualTextureWait{}); !waits) {
+                    return waits;
+                }
+            }
+
             if (count == 0) {
                 continue;
             }
@@ -376,6 +386,11 @@ private:
         }
 
         return Result<void>::Success();
+    }
+
+    // 지금 만드는 페이지에서 빠진 것이다.
+    Result<void> AddWait(const RuntimeVirtualTextureWait& wait) noexcept {
+        return AddRuntimeVirtualTextureWait(out_.waits, firstWait_, wait);
     }
 
     // 바로 앞의 묶음과 같은 것을 그리면 그 묶음을 늘린다. 인스턴스는 목록 순서로 그려지므로 덮는
@@ -409,8 +424,7 @@ private:
     // 지금 보는 묶음에서 그릴 chunk다.
     VisibleInstances visible_;
     uint32 pageFirstBatch_ = 0;
-    // 지금 만드는 페이지에 빠진 것이 있다.
-    bool isIncomplete_ = false;
+    usize firstWait_ = 0;
     RuntimeVirtualTextureDraws& out_;
 };
 

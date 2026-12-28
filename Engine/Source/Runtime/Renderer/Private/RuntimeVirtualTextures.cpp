@@ -11,6 +11,8 @@
 #include <Renderer/VirtualTextureDamage.h>
 #include <Renderer/VirtualTextureGpu.h>
 
+#include "PersistentError.h"
+
 // 볼륨에서 런타임 가상 텍스처를 만들고 바꾼다(Docs/Design/VirtualTexture 5.5절, UE
 // FRuntimeVirtualTextureSceneProxy).
 namespace rocks::render {
@@ -342,9 +344,22 @@ void RuntimeVirtualTextures::DropUnused(const RenderSceneId& scene,
     }
 }
 
+void RuntimeVirtualTextures::DropUnfillable(const SceneGpuFrame& frame,
+                                            UniquePtr<Instance>& instance,
+                                            VirtualTextureGpu& textures) noexcept {
+    if (!instance) {
+        return;
+    }
+
+    if (const auto opened = painter_->Open(frame, instance->surface.shape);
+        !opened && IsPersistentError(opened.Error())) {
+        Drop(instance, textures, frame.retired);
+    }
+}
+
 Result<void> RuntimeVirtualTextures::Create(const SceneGpuFrame& frame, Entry& entry,
                                             VirtualTextureGpu& textures) noexcept {
-    if (auto opened = painter_->Open(entry.wanted); !opened) {
+    if (auto opened = painter_->Open(frame, entry.wanted); !opened) {
         return opened;
     }
 
@@ -386,6 +401,8 @@ void RuntimeVirtualTextures::UpdateEntry(const SceneGpuFrame& frame, Entry& entr
     }
 
     entry.wanted = shape;
+    DropUnfillable(frame, entry.preparing, textures);
+    DropUnfillable(frame, entry.visible, textures);
     if (entry.visible && entry.visible->surface.shape == shape) {
         // 바꾸다가 되돌아왔으면 준비하던 것은 쓸 데가 없다.
         Drop(entry.preparing, textures, frame.retired);

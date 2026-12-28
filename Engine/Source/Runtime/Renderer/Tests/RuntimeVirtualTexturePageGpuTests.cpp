@@ -356,21 +356,21 @@ TEST(RuntimeVirtualTexturePageGpu_ReusesShaders) {
     const RuntimeVirtualTextureShape shape = bench.Shape(true);
     test::NFailAllocator memory(bench.graphs.allocator);
     RuntimeVirtualTexturePageGpu store(memory);
-    CHECK(store.Open(shape).Error() == ErrorCode::NotReady);
+    CHECK(store.Open(*bench.cache, shape).Error() == ErrorCode::NotReady);
     store.SetShaders(bench.shaders->set);
     // 할당 실패는 기억하지 않는다.
     memory.FailOnAttempt(1);
-    CHECK(store.Open(shape).Error() == ErrorCode::OutOfMemory);
+    CHECK(store.Open(*bench.cache, shape).Error() == ErrorCode::OutOfMemory);
     memory.DisableFailure();
-    REQUIRE(store.Open(shape).IsOk());
+    REQUIRE(store.Open(*bench.cache, shape).IsOk());
     const usize opened = memory.Attempts();
-    REQUIRE(store.Open(shape).IsOk());
+    REQUIRE(store.Open(*bench.cache, shape).IsOk());
     CHECK(memory.Attempts() == opened);
     store.SetShaders(bench.shaders->set);
-    REQUIRE(store.Open(shape).IsOk());
+    REQUIRE(store.Open(*bench.cache, shape).IsOk());
     CHECK(memory.Attempts() > opened);
     store.Close();
-    CHECK(store.Open(shape).Error() == ErrorCode::NotReady);
+    CHECK(store.Open(*bench.cache, shape).Error() == ErrorCode::NotReady);
 }
 
 // 엔진 셰이더에 없는 종류는 한 번만 알리고, 새 집합에서 다시 찾는다. 셰이더가 필요 없는 배치는
@@ -387,15 +387,39 @@ TEST(RuntimeVirtualTexturePageGpu_ReportsMissingShadersOnce) {
     bench.store.SetShaders(old.set);
     const RuntimeVirtualTextureShape shape = bench.Shape(true);
     const uint32 tiles[] = {0};
-    CHECK(bench.store.Open(shape).Error() == ErrorCode::NotFound);
-    CHECK(bench.store.Open(shape).Error() == ErrorCode::NotFound);
+    CHECK(bench.store.Open(*bench.cache, shape).Error() == ErrorCode::NotFound);
+    CHECK(bench.store.Open(*bench.cache, shape).Error() == ErrorCode::NotFound);
     CHECK(bench.Run(shape, tiles) == ErrorCode::NotFound);
     CHECK(captured.CountAll(LogLevel::Error) == 1);
-    CHECK(bench.store.Open(bench.Shape(false)).IsOk());
+    CHECK(bench.store.Open(*bench.cache, bench.Shape(false)).IsOk());
     bench.store.SetShaders(bench.shaders->set);
     CHECK(bench.Run(shape, tiles) == ErrorCode::None);
     CHECK(captured.CountAll(LogLevel::Error) == 1);
     old.set.Retire();
+}
+
+// 장치가 거부한 파이프라인은 페이지를 그리기 전에 알고, 다음 집합까지 다시 만들지 않는다.
+TEST(RuntimeVirtualTexturePageGpu_RemembersARejectedPipeline) {
+    StoreBench bench(VirtualTextureContent::BaseColor);
+    REQUIRE(bench.isReady);
+    CapturedLogs captured;
+    LogInstallScope installed(captured.logs);
+    const RuntimeVirtualTextureShape shape = bench.Shape(true);
+    test::NFailAllocator memory(bench.graphs.allocator);
+    PipelineCache poorCache(memory, bench.graphs.device);
+    memory.FailOnAttempt(1);
+    CHECK(bench.store.Open(poorCache, shape).Error() == ErrorCode::OutOfMemory);
+    CHECK(captured.CountAll(LogLevel::Error) == 0);
+    bench.graphs.device.SetPipelineFailure(true);
+    CHECK(bench.store.Open(*bench.cache, shape).Error() == ErrorCode::DependencyFailed);
+    bench.graphs.device.SetPipelineFailure(false);
+    CHECK(bench.store.Open(*bench.cache, shape).Error() == ErrorCode::DependencyFailed);
+    CHECK(captured.CountAll(LogLevel::Error) == 1);
+    CHECK(bench.store.Open(*bench.cache, bench.Shape(false)).IsOk());
+    bench.store.SetShaders(bench.shaders->set);
+    CHECK(bench.store.Open(*bench.cache, shape).IsOk());
+    const uint32 tiles[] = {0};
+    CHECK(bench.Run(shape, tiles) == ErrorCode::None && bench.store.TakeFailures() == 0);
 }
 
 TEST(RuntimeVirtualTexturePageGpu_RejectsWrongInputs) {

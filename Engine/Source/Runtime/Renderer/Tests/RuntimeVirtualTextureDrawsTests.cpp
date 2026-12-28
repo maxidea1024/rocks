@@ -408,9 +408,9 @@ TEST(RuntimeVirtualTextureDraws_CountsWhatTheLimitDrops) {
     const Span<const InstanceBatch> page = bench.Page(VirtualTexturePage{0, 0, 0}, 2);
     REQUIRE(page.Size() == 1);
     CHECK(page[0].count == 2 && bench.draws.indices.Size() == 2 && bench.draws.undrawn == 1);
-    CHECK(bench.draws.pages[0].isIncomplete);
+    CHECK(bench.draws.pages[0].waitCount == 1);
     CHECK(!bench.Page(VirtualTexturePage{0, 0, 0}, 3).IsEmpty() &&
-          !bench.draws.pages[0].isIncomplete);
+          bench.draws.pages[0].waitCount == 0);
 }
 
 TEST(RuntimeVirtualTextureDraws_ReportsAllocationFailure) {
@@ -474,25 +474,25 @@ TEST(RuntimeVirtualTextureDraws_WaitsForCompilingMaterial) {
         return bench.Page(VirtualTexturePage{0, 0, 0});
     };
     CHECK(judge(MaterialBundleState::Incomplete, MaterialBundleProvision::Pending).IsEmpty() &&
-          bench.draws.pages[0].isIncomplete);
+          bench.draws.pages[0].waitCount == 1);
     const Span<const InstanceBatch> failed =
         judge(MaterialBundleState::Incomplete, MaterialBundleProvision::Failed);
     REQUIRE(failed.Size() == 1);
-    CHECK(failed[0].material == DefaultId && !bench.draws.pages[0].isIncomplete);
+    CHECK(failed[0].material == DefaultId && bench.draws.pages[0].waitCount == 0);
 
     // 높이를 내지 않는 머티리얼이면 기다리지도 대신하지도 않는다.
     bench.surface.shape.values.content = VirtualTextureContent::WorldHeight;
     for (const MaterialBundleProvision provision :
          {MaterialBundleProvision::Pending, MaterialBundleProvision::Failed}) {
         CHECK(judge(MaterialBundleState::Incomplete, provision).IsEmpty() &&
-              !bench.draws.pages[0].isIncomplete);
+              bench.draws.pages[0].waitCount == 0);
     }
 
     bench.surface.shape.values.content = VirtualTextureContent::BaseColor;
     const Span<const InstanceBatch> compiled =
         judge(MaterialBundleState::Complete, MaterialBundleProvision::Ready);
     REQUIRE(compiled.Size() == 1);
-    CHECK(compiled[0].material == PaintedMaterial && !bench.draws.pages[0].isIncomplete);
+    CHECK(compiled[0].material == PaintedMaterial && bench.draws.pages[0].waitCount == 0);
 }
 
 // GPU Scene의 버퍼가 느는 동안 행을 받지 못한 인스턴스가 있으면 그 페이지를 다시 그려야 한다.
@@ -508,16 +508,16 @@ TEST(RuntimeVirtualTextureDraws_WaitsForGpuRows) {
     changes.instanceGroupUpdates = Span<const RenderInstanceGroupUpdate>(&update.View(), 1);
     REQUIRE(bench.Apply(changes));
     REQUIRE(bench.Apply(SceneChangeList{}) && bench.Apply(SceneChangeList{}));
-    CHECK(bench.Draws(VirtualTexturePage{0, 0, 0}) && !bench.draws.pages[0].isIncomplete);
+    CHECK(bench.Draws(VirtualTexturePage{0, 0, 0}) && bench.draws.pages[0].waitCount == 0);
 
     GroupUpdate grow(bench.allocator, GroupId(0), GroupValues(1000));
     grow.Spawn(999, GroupLocalAt(210.0, 200.0, 0.0));
     REQUIRE(bench.ApplyUpdate(grow.View()) && bench.gpu.GroupRowsOf(0).count < 1000);
     CHECK(bench.Draws(VirtualTexturePage{0, 0, 0}) && bench.draws.indices.Size() == 1);
-    CHECK(bench.draws.pages[0].isIncomplete);
+    CHECK(bench.draws.pages[0].waitCount == 1);
     REQUIRE(bench.Apply(SceneChangeList{}));
     CHECK(bench.Draws(VirtualTexturePage{0, 0, 0}) && bench.draws.indices.Size() == 2);
-    CHECK(!bench.draws.pages[0].isIncomplete);
+    CHECK(bench.draws.pages[0].waitCount == 0);
 }
 
 // 섹션이 둘인 메시는 물체마다 섹션 순서로 그린다. 인스턴스 묶음은 섹션마다 바로 선 자리, 뒤집힌
@@ -612,6 +612,8 @@ TEST(RuntimeVirtualTextureDraws_KeepsOrderWhenRowsMove) {
     adds[0].desc.mesh = LodMeshes[0];
     adds[1].desc.mesh = LodMeshes[1];
     REQUIRE(bench.AddAll(adds));
+    // 그림의 해시는 변경을 적용한 뒤에 정한다.
+    bench.scene.CollectVirtualTextureDamage(bench.materials.table);
     const Span<const InstanceBatch> before = bench.Page(VirtualTexturePage{0, 0, 0});
     REQUIRE(before.Size() == 2);
     const RenderMeshId first = before[0].mesh;
@@ -623,6 +625,7 @@ TEST(RuntimeVirtualTextureDraws_KeepsOrderWhenRowsMove) {
     changes.removes = Span<const RenderInstanceId>(&removed, 1);
     changes.adds = Span<const RenderInstanceAdd>(adds, 1);
     REQUIRE(bench.Apply(changes));
+    bench.scene.CollectVirtualTextureDamage(bench.materials.table);
     const Span<const InstanceBatch> after = bench.Page(VirtualTexturePage{0, 0, 0});
     REQUIRE(after.Size() == 2);
     CHECK(after[0].mesh == first && after[1].mesh != first);

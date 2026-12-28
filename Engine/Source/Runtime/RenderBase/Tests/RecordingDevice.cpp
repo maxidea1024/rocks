@@ -946,6 +946,10 @@ Result<PipelineHandle> RecordingDevice::CreatePipeline(const PipelineDesc& desc)
         return Result<PipelineHandle>::Failure(owner.Error());
     }
 
+    if (failsPipelines_) {
+        return Result<PipelineHandle>::Failure(ErrorCode::DependencyFailed);
+    }
+
     if (!graphics::IsValidDrawConstantBytes(desc.drawConstantBytes)) {
         return Result<PipelineHandle>::Failure(ErrorCode::InvalidArgument);
     }
@@ -1451,6 +1455,10 @@ RecordingDevice::CreateComputePipeline(const ComputePipelineDesc& desc) noexcept
     auto owner = ownership_.Check();
     if (!owner) {
         return Result<PipelineHandle>::Failure(owner.Error());
+    }
+
+    if (failsPipelines_) {
+        return Result<PipelineHandle>::Failure(ErrorCode::DependencyFailed);
     }
 
     if (!graphics::ValidateComputePipelineDesc(desc)) {

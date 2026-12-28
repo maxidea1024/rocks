@@ -63,9 +63,11 @@ struct RuntimeVirtualTextureSurface {
 // 스레드: 렌더 lane 전용이다.
 class RuntimeVirtualTexturePainter {
 public:
-    // 이 모양의 페이지를 그릴 준비를 한다(셰이더 열기). 가상 텍스처를 만들기 전에 부르고, 실패하면
-    // 만들지 않은 채 프레임마다 다시 부른다. 까닭은 구현이 한 번 알린다.
-    virtual Result<void> Open(const RuntimeVirtualTextureShape& shape) noexcept = 0;
+    // 이 모양의 페이지를 그릴 준비를 한다(셰이더와 파이프라인 열기). 가상 텍스처를 만들기 전과,
+    // 만든 뒤에도 프레임마다 부르므로 이미 연 것은 바로 성공해야 한다. OutOfMemory와 NotReady가
+    // 아닌 오류는 되풀이해도 같다는 뜻이고, 있던 가상 텍스처도 없앤다. 까닭은 구현이 한 번 알린다.
+    virtual Result<void> Open(const SceneGpuFrame& frame,
+                              const RuntimeVirtualTextureShape& shape) noexcept = 0;
 
     virtual bool Prepare(const RuntimeVirtualTextureSurface& surface,
                          const VirtualTexturePage& page) noexcept = 0;
@@ -222,6 +224,9 @@ private:
     // 끝났으면(실패와 취소도) 참이다.
     bool AdvancePreload(Preload& preload, const RenderVirtualTextureVolumeTable& volumes,
                         bool enabled, VirtualTextureGpu& textures) const noexcept;
+    // 엔진 셰이더를 바꾼 뒤처럼, 있지만 더는 채울 수 없는 것을 없앤다.
+    void DropUnfillable(const SceneGpuFrame& frame, UniquePtr<Instance>& instance,
+                        VirtualTextureGpu& textures) noexcept;
     // entry.wanted를 만들어 준비 중인 자리에 둔다.
     Result<void> Create(const SceneGpuFrame& frame, Entry& entry,
                         VirtualTextureGpu& textures) noexcept;

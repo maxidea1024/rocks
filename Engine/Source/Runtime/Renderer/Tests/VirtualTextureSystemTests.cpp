@@ -1272,3 +1272,21 @@ TEST(VirtualTextureSystemSurvivesEveryAllocationFailure) {
     CHECK(attempt > 20);
     CHECK(attempt < 2000);
 }
+
+// 이웃과 다른 level은 그대로 두고 그 페이지만 다시 그린다.
+TEST(VirtualTextureSystemInvalidatesASinglePage) {
+    Fixture fixture;
+    const VirtualTextureId texture = fixture.AddReady(DescOf(fixture.pool, 4, 4, 0));
+    const VirtualTexturePage page{0, 2, 1};
+    fixture.system.InvalidatePage(texture, page, VirtualTextureDirty::None, fixture.frame);
+    fixture.system.InvalidatePage(texture, VirtualTexturePage{0, 7, 7}, VirtualTextureDirty::Normal,
+                                  fixture.frame);
+    fixture.system.InvalidatePage(VirtualTextureId{SlotHandle{9, 1}}, page,
+                                  VirtualTextureDirty::Normal, fixture.frame);
+    fixture.Step();
+    CHECK(fixture.targets.IsEmpty());
+    fixture.system.InvalidatePage(texture, page, VirtualTextureDirty::Normal, fixture.frame);
+    CHECK(!fixture.system.IsSettled(SceneA, 0));
+    fixture.Step();
+    CHECK(fixture.targets.Size() == 1 && fixture.Targets(texture, page));
+}

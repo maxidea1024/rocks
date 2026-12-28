@@ -356,6 +356,15 @@ void VirtualTextureSystem::Invalidate(VirtualTextureId texture, const VirtualTex
     });
 }
 
+void VirtualTextureSystem::InvalidatePage(VirtualTextureId texture, const VirtualTexturePage& page,
+                                          VirtualTextureDirty dirty, uint64 frame) noexcept {
+    Texture* const entry = textures_.Find(texture.slot);
+    const uint32 tile = entry == nullptr ? VirtualTexturePageMap::NoTile : entry->pages.Find(page);
+    if (tile != VirtualTexturePageMap::NoTile && dirty != VirtualTextureDirty::None) {
+        PoolOf(*entry).MarkDirty(tile, dirty, frame);
+    }
+}
+
 Result<VirtualTexturePreloadId> VirtualTextureSystem::Preload(VirtualTextureId texture,
                                                               const VirtualTextureRegion& region,
                                                               uint32 level) noexcept {

@@ -9,6 +9,9 @@
 #include <RenderData/SceneChangeList.h>
 #include <RenderGraph/GraphPassAccesses.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Platform/Atomics.h>
+#include <Renderer/RenderMaterialTable.h>
+#include <Renderer/RenderMeshTable.h>
 #include <Renderer/RenderScene.h>
 #include <Renderer/RuntimeVirtualTextureGpu.h>
 #include <Renderer/RuntimeVirtualTexturePageGrid.h>
@@ -17,6 +20,7 @@
 #include <TestSupport/Test.h>
 
 #include "CapturedLogs.h"
+#include "RendererTestMaterials.h"
 
 // 렌더러가 쓰는 런타임 가상 텍스처의 한 프레임을 시험한다(Docs/Design/VirtualTexture 6.7절). 기록
 // 장치로 돌고, 페이지에는 물체 대신 삼각형 하나를 그린다. 머티리얼로 그린 색은 Sandbox self-test가
@@ -24,6 +28,7 @@
 using namespace rocks;
 using namespace rocks::render;
 using renderer_test::CapturedLogs;
+using renderer_test::TestMaterialContext;
 
 namespace runtime_virtual_texture_gpu_tests_file {
 
@@ -116,11 +121,21 @@ struct Bench {
                 return Result<void>::Failure(drawn.Error());
             }
 
+            for (const VirtualTexturePageTarget& page : paint.pages) {
+                if (auto kept = textures.SetMissing(paint, page, missing); !kept) {
+                    return kept;
+                }
+            }
+
             GraphPassAccesses accesses(frame.graph);
             drawn.Value().Declare(accesses, true);
-            auto pass = frame.graph.AddPass(
-                DrawName, GraphPassKind::Raster, GraphPassFlags::None, accesses,
-                [](GraphPassContext& context) noexcept { context.Commands().Draw(3); });
+            auto pass =
+                frame.graph.AddPass(DrawName, GraphPassKind::Raster, GraphPassFlags::None, accesses,
+                                    [failures = textures.DrawFailures(),
+                                     count = failedDraws](GraphPassContext& context) noexcept {
+                                        context.Commands().Draw(3);
+                                        platform::AtomicFetchAdd(failures, count);
+                                    });
             if (!pass) {
                 return Result<void>::Failure(pass.Error());
             }
@@ -140,13 +155,13 @@ struct Bench {
         painted = 0;
         RenderGraph graph(graphs.Next());
         const SceneGpuFrame frame = FrameOf(graph);
-        Result<void> drawn = textures.Update(frame, scene, canDraw);
+        Result<void> drawn = textures.Update(frame, scene, materials, meshes, canDraw);
         if (drawn) {
             drawn = DrawPaints(frame);
         }
 
         if (!drawn || fails) {
-            textures.Fail();
+            textures.Fail(scene.Id());
         }
 
         const bool executed = graph.Execute().IsOk();
@@ -165,7 +180,12 @@ struct Bench {
     PipelineCache cache{graphs.allocator, graphs.device};
     Array<RenderHandle> retired{graphs.allocator};
     RenderScene scene{graphs.allocator, OneScene};
+    RenderMaterialTable materials{graphs.allocator};
+    RenderMeshTable meshes{graphs.allocator};
     RuntimeVirtualTextureGpu textures{graphs.allocator};
+    // 페이지마다 빠졌다고 할 것과, pass마다 실행할 때 그리지 못했다고 할 수다.
+    Span<const RuntimeVirtualTextureWait> missing;
+    uint32 failedDraws = 0;
     usize painted = 0;
     bool isReady = false;
 };
@@ -275,7 +295,8 @@ TEST(RuntimeVirtualTextureGpu_SharesAFrameBetweenScenes) {
         RenderGraph graph(bench.graphs.Next());
         const SceneGpuFrame frame = bench.FrameOf(graph);
         for (RenderScene* const scene : {&bench.scene, &other}) {
-            REQUIRE(bench.textures.Update(frame, *scene, true).IsOk());
+            REQUIRE(
+                bench.textures.Update(frame, *scene, bench.materials, bench.meshes, true).IsOk());
             CHECK(bench.textures.Paints().Size() == (step == 0 ? 1u : 0u));
             for (const RuntimeVirtualTexturePaint& paint : bench.textures.Paints()) {
                 CHECK(paint.surface->scene == scene->Id());
@@ -294,4 +315,107 @@ TEST(RuntimeVirtualTextureGpu_SharesAFrameBetweenScenes) {
     CHECK(!bench.Visible(OneScene).IsNull() && bench.Visible(OtherScene).IsNull());
     REQUIRE(bench.Frame());
     CHECK(bench.painted == 0 && !bench.Visible(OneScene).IsNull());
+}
+
+// 덜 그린 페이지도 보인다. 기다리던 것이 끝나면 한 번 다시 그린다.
+TEST(RuntimeVirtualTextureGpu_RedrawsIncompletePagesWhenTheWaitEnds) {
+    Bench bench;
+    REQUIRE((bench.isReady && Bench::AddVolume(bench.scene, VolumeOf())));
+    // 판정할 문맥이 없는 동안은 모든 머티리얼을 기다린다.
+    const RuntimeVirtualTextureWait wait =
+        RuntimeVirtualTextureWait::ForMaterial(RenderMaterialId{});
+    bench.missing = Span<const RuntimeVirtualTextureWait>(&wait, 1);
+    REQUIRE((bench.Frame() && bench.painted == 1));
+    REQUIRE((bench.Frame() && bench.painted == 0));
+    CHECK(!bench.Visible().IsNull() && bench.textures.Waits().Count(OneScene) == 1);
+    CHECK(!bench.textures.IsSettled(OneScene, 0));
+
+    TestMaterialContext context;
+    bench.materials.SetContext(&context.context);
+    bench.missing = Span<const RuntimeVirtualTextureWait>();
+    REQUIRE(bench.Frame());
+    CHECK(bench.painted == 1 && bench.textures.IsSettled(OneScene, 0));
+    REQUIRE(bench.Frame());
+    CHECK(bench.painted == 0);
+}
+
+// 다시 그린 프레임이 실패하면 그 다음 프레임에 또 그린다.
+TEST(RuntimeVirtualTextureGpu_RedrawsAgainWhenTheRedrawFails) {
+    Bench bench;
+    REQUIRE((bench.isReady && Bench::AddVolume(bench.scene, VolumeOf())));
+    const RuntimeVirtualTextureWait retry;
+    bench.missing = Span<const RuntimeVirtualTextureWait>(&retry, 1);
+    REQUIRE((bench.Frame() && bench.painted == 1));
+    bench.missing = Span<const RuntimeVirtualTextureWait>();
+    (void)bench.Frame(true, true);
+    CHECK(bench.painted == 1 && !bench.textures.IsSettled(OneScene, 0));
+    REQUIRE(bench.Frame());
+    CHECK(bench.painted == 1 && bench.textures.IsSettled(OneScene, 0));
+}
+
+// 실행하다 그리지 못한 것은 기록할 때 모른다. 그 프레임의 페이지를 정한 횟수만 다시 그린다.
+TEST(RuntimeVirtualTextureGpu_RetriesPagesWhoseDrawsFail) {
+    Bench bench;
+    REQUIRE((bench.isReady && Bench::AddVolume(bench.scene, VolumeOf())));
+    bench.failedDraws = 3;
+    usize total = 0;
+    for (uint32 step = 0; step < RuntimeVirtualTextureWaits::MaxRetries + 4; ++step) {
+        REQUIRE(bench.Frame());
+        total += bench.painted;
+        // 가장 긴 간격보다 멀리 건너뛴다.
+        bench.graphs.frame += uint64{1} << RuntimeVirtualTextureWaits::MaxRetries;
+    }
+
+    CHECK(total == 1 + RuntimeVirtualTextureWaits::MaxRetries);
+    CHECK(bench.textures.IsSettled(OneScene, 0) && !bench.Visible().IsNull());
+}
+
+// 장치가 테이블을 고치는 파이프라인을 거부하면 가상 텍스처를 만들지 않는다. 엔진 셰이더를 바꾸면
+// 있던 것도 다시 살핀다.
+TEST(RuntimeVirtualTextureGpu_NeedsThePageTablePipeline) {
+    Bench bench;
+    CapturedLogs captured;
+    LogInstallScope installed(captured.logs);
+    REQUIRE((bench.isReady && Bench::AddVolume(bench.scene, VolumeOf())));
+    bench.graphs.device.SetPipelineFailure(true);
+    REQUIRE((bench.Frame() && bench.Frame()));
+    CHECK(bench.painted == 0 && !bench.textures.Textures().Exists(OneScene, Heights));
+    CHECK(bench.scene.VirtualTextureVolumes().FindDrawable(Heights) == nullptr);
+    CHECK(captured.CountAll(LogLevel::Error) == 2);
+
+    bench.graphs.device.SetPipelineFailure(false);
+    REQUIRE(bench.textures.Open(bench.shaders.set).IsOk());
+    REQUIRE((bench.Frame() && bench.Frame()));
+    CHECK(!bench.Visible().IsNull());
+    CHECK(bench.scene.VirtualTextureVolumes().FindDrawable(Heights) != nullptr);
+
+    bench.cache.Clear();
+    bench.graphs.device.SetPipelineFailure(true);
+    REQUIRE(bench.textures.Open(bench.shaders.set).IsOk());
+    REQUIRE(bench.Frame());
+    CHECK(!bench.textures.Textures().Exists(OneScene, Heights));
+    CHECK(bench.scene.VirtualTextureVolumes().FindDrawable(Heights) == nullptr);
+}
+
+// 이어지는 실패는 한 번만 알리고, 성공한 뒤의 실패는 다시 알린다.
+TEST(RuntimeVirtualTextureGpu_ReportsAStreakOfFailuresOnce) {
+    Bench bench;
+    REQUIRE((bench.isReady && Bench::AddVolume(bench.scene, VolumeOf())));
+    CapturedLogs captured;
+    LogInstallScope installed(captured.logs);
+    const auto fail = [&]() noexcept {
+        RenderGraph graph(bench.graphs.Next());
+        const SceneGpuFrame frame = bench.FrameOf(graph);
+        CHECK(bench.textures.Update(frame, bench.scene, bench.materials, bench.meshes, true));
+        bench.textures.FailPages(OneScene, ErrorCode::OutOfMemory);
+        bench.textures.FailPages(OtherScene, ErrorCode::OutOfMemory);
+        bench.textures.Complete(graph.Execute().IsOk());
+    };
+    fail();
+    fail();
+    CHECK(captured.CountAll(LogLevel::Error) == 1);
+    REQUIRE((bench.Frame() && bench.Frame()));
+    CHECK(!bench.Visible().IsNull());
+    fail();
+    CHECK(captured.CountAll(LogLevel::Error) == 2);
 }

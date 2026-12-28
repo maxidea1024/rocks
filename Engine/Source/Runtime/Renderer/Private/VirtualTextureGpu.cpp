@@ -18,6 +18,7 @@
 #include <RendererShaders/VirtualTextureShaderTypes.h>
 
 #include "OwnedBuffer.h"
+#include "PersistentError.h"
 #include "PowerOfTwo.h"
 
 namespace rocks::render {
@@ -138,6 +139,51 @@ Result<void> VirtualTextureGpu::Open(ShaderSet& shaders) noexcept {
     vertexEntry_ = vertex.Value();
     pixelEntry_ = pixel.Value();
     pageTableMap_ = Move(owned.Value());
+    hasPipeline_ = false;
+    pipelineError_ = ErrorCode::None;
+    return Result<void>::Success();
+}
+
+GraphicsPipelineRequest VirtualTextureGpu::PageTableRequest(ShaderSet& shaders) const noexcept {
+    GraphicsPipelineRequest request;
+    request.set = &shaders;
+    request.vertexEntry = vertexEntry_;
+    request.pixelEntry = pixelEntry_;
+    request.state.topology = graphics::PrimitiveTopology::TriangleList;
+    request.state.colorTargetCount = 1;
+    request.state.colorFormats[0] = PageTableFormat;
+    request.state.raster.cullMode = graphics::CullMode::None;
+    request.state.drawConstantBytes = sizeof(VirtualTexturePageTableConstants);
+    request.state.bindings = PageTableBindingNames();
+    return request;
+}
+
+Result<void> VirtualTextureGpu::OpenPipeline(const SceneGpuFrame& frame) noexcept {
+    if (!IsOpen()) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (hasPipeline_) {
+        return Result<void>::Success();
+    }
+
+    if (pipelineError_ != ErrorCode::None) {
+        return Result<void>::Failure(pipelineError_);
+    }
+
+    const auto pipeline = frame.cache.FindOrCreate(PageTableRequest(frame.shaders));
+    if (!pipeline) {
+        if (IsPersistentError(pipeline.Error())) {
+            pipelineError_ = pipeline.Error();
+            Log::Error(LogRenderer,
+                       "Virtual texture page table pipeline could not be created: {Error}",
+                       ErrorCodeName(pipeline.Error()));
+        }
+
+        return Result<void>::Failure(pipeline.Error());
+    }
+
+    hasPipeline_ = true;
     return Result<void>::Success();
 }
 
@@ -599,7 +645,7 @@ void VirtualTextureGpu::Update(const RenderSceneId& scene, uint64 frame) noexcep
 
     // 장면을 먼저 적는다. 새 타일을 고르지 못한 프레임에도 다른 장면에 빼앗긴 타일은 테이블에서
     // 지워야 한다.
-    Result<void> updated = updatedScenes_.TryPushBack(scene);
+    Result<void> updated = updatedScenes_.TryPushBack(UpdatedScene{scene});
     // 고른 뒤에 담을 자리가 없으면 그리지 않은 타일이 이어진 채 남으므로 먼저 잡는다.
     const VirtualTextureBudget& budget = settings_.budget;
     if (updated) {
@@ -815,17 +861,7 @@ Result<void> VirtualTextureGpu::UpdatePageTable(const SceneGpuFrame& frame,
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
-        GraphicsPipelineRequest request;
-        request.set = &frame.shaders;
-        request.vertexEntry = vertexEntry_;
-        request.pixelEntry = pixelEntry_;
-        request.state.topology = graphics::PrimitiveTopology::TriangleList;
-        request.state.colorTargetCount = 1;
-        request.state.colorFormats[0] = PageTableFormat;
-        request.state.raster.cullMode = graphics::CullMode::None;
-        request.state.drawConstantBytes = sizeof(VirtualTexturePageTableConstants);
-        request.state.bindings = PageTableBindingNames();
-        auto pipeline = frame.cache.FindOrCreate(request);
+        auto pipeline = frame.cache.FindOrCreate(PageTableRequest(frame.shaders));
         if (!pipeline) {
             Log::Error(LogRenderer,
                        "Virtual texture page table pipeline could not be created: {Error}",
@@ -882,7 +918,7 @@ Result<void> VirtualTextureGpu::UpdatePageTable(const SceneGpuFrame& frame,
 
 Result<void> VirtualTextureGpu::AddPasses(const SceneGpuFrame& frame,
                                           const RenderSceneId& scene) noexcept {
-    if (!updatedScenes_.Contains(scene)) {
+    if (FindUpdated(scene) == nullptr) {
         return Result<void>::Success();
     }
 
@@ -1013,7 +1049,8 @@ Result<VirtualTextureBinding> VirtualTextureGpu::Binding(const SceneGpuFrame& fr
 
     // 이 프레임에 고치지 못한 테이블은 없거나, 이미 다른 페이지가 쓰는 타일을 가리킬 수 있다.
     const bool stale = texture->pageTable.IsNull() || system_.Pages(id)->HasChanges();
-    if (stale && !updatedScenes_.Contains(texture->desc.scene)) {
+    const UpdatedScene* const updated = FindUpdated(texture->desc.scene);
+    if (updated == nullptr ? stale : updated->hasFailed) {
         return Out::Success(binding);
     }
 
@@ -1053,14 +1090,31 @@ VirtualTextureFeedbackBinding VirtualTextureGpu::Feedback(const RenderSceneId& s
     return binding;
 }
 
+VirtualTextureGpu::UpdatedScene*
+VirtualTextureGpu::FindUpdated(const RenderSceneId& scene) noexcept {
+    for (UpdatedScene& updated : updatedScenes_) {
+        if (updated.scene == scene) {
+            return &updated;
+        }
+    }
+
+    return nullptr;
+}
+
+void VirtualTextureGpu::Fail(const RenderSceneId& scene) noexcept {
+    if (UpdatedScene* const updated = FindUpdated(scene)) {
+        updated->hasFailed = true;
+    }
+}
+
 void VirtualTextureGpu::Complete(bool succeeded) noexcept {
     // 그래프는 pass 안의 실패를 모른다. 고치지 못한 테이블은 실패한 그래프처럼 처음부터 다시 쓴다.
     if (platform::AtomicExchange(&tableFailures_, 0u) != 0) {
         succeeded = false;
     }
 
-    for (const RenderSceneId& scene : updatedScenes_) {
-        system_.Complete(scene, succeeded);
+    for (const UpdatedScene& updated : updatedScenes_) {
+        system_.Complete(updated.scene, succeeded && !updated.hasFailed);
     }
 
     updatedScenes_.Clear();

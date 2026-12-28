@@ -6,6 +6,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <Renderer/InstanceBatches.h>
+#include <Renderer/RuntimeVirtualTextureWaits.h>
 #include <Renderer/VirtualTexturePage.h>
 
 namespace rocks::render {
@@ -20,15 +21,16 @@ struct RuntimeVirtualTextureSurface;
 struct RuntimeVirtualTexturePageDraws {
     uint32 firstBatch = 0;
     uint32 batchCount = 0;
-    // 빠진 것이 있어 이 그림을 그대로 두면 안 되는가다: GPU 행을 아직 받지 못한 인스턴스, 아직
-    // 준비되지 않은 머티리얼, 상한에 걸린 인스턴스다. 참이면 나중에 다시 그려야 한다.
-    bool isIncomplete = false;
+    // 빠진 것이다(RuntimeVirtualTextureDraws::waits의 구간). 아직 준비되지 않은 머티리얼이거나,
+    // GPU 행을 받지 못했거나 상한에 걸린 인스턴스(Retry)다. 있으면 나중에 다시 그려야 한다.
+    uint32 firstWait = 0;
+    uint32 waitCount = 0;
 };
 
 // 한 프레임에 그릴 런타임 가상 텍스처 페이지들의 묶음이다.
 struct RuntimeVirtualTextureDraws {
     explicit RuntimeVirtualTextureDraws(Allocator& allocator) noexcept
-        : indices(allocator), batches(allocator), pages(allocator) {
+        : indices(allocator), batches(allocator), pages(allocator), waits(allocator) {
     }
 
     // 용량은 남긴다.
@@ -36,6 +38,7 @@ struct RuntimeVirtualTextureDraws {
         indices.Clear();
         batches.Clear();
         pages.Clear();
+        waits.Clear();
         undrawn = 0;
     }
 
@@ -44,6 +47,7 @@ struct RuntimeVirtualTextureDraws {
     Array<InstanceBatch> batches;
     // 넘긴 페이지마다 하나씩, 넘긴 순서다.
     Array<RuntimeVirtualTexturePageDraws> pages;
+    Array<RuntimeVirtualTextureWait> waits;
     // indices의 상한 때문에 그리지 못한 인스턴스 수다.
     uint32 undrawn = 0;
 };
@@ -58,7 +62,7 @@ struct RuntimeVirtualTextureDrawSource {
 
 // surface의 페이지마다 그릴 물체와 그 LOD, 순서를 정해 out 끝에 붙인다(Docs/Design/VirtualTexture
 // 6.2절). 장면이 같으면 카메라와 상관없이 늘 같은 결과다. 이 가상 텍스처에 낼 값이 없는 머티리얼의
-// 섹션은 빠진다. 아직 컴파일하는 머티리얼의 섹션도 빠지고 그 페이지를 isIncomplete로 적는다.
+// 섹션은 빠진다. 아직 컴파일하는 머티리얼의 섹션도 빠지고 그 페이지의 waits에 적는다.
 // maxIndices는 out.indices 전체의 상한이다. 넘으면
 // 넘는 만큼 그리지 않고 out.undrawn에 센다.
 // 오류: 할당 실패. out의 내용은 쓰지 않는다.

@@ -106,6 +106,8 @@ Actor `VirtualTextureVolume`은 이 component 하나를 갖는다. 레벨 스트
 
 내용은 `RuntimeVirtualTexturePainter` 하나가 그린다. 3.5절의 생산자는 가상 텍스처마다 하나씩 있고, 받은 페이지에 모양을 붙여 이것에 넘긴다. `RuntimeVirtualTextureGpu`(6.7절)가 이것을 구현한다.
 
-가상 텍스처를 만들기 전에 `RuntimeVirtualTexturePainter::Open`이 이 모양에 쓸 셰이더를 연다. 열지 못하면 만들지 않고 6의 자리가 없는 때와 똑같이 다룬다. 채울 수 없는 가상 텍스처가 풀을 차지하고 검게 읽히는 일을 막는다.
+가상 텍스처를 만들기 전에 `RuntimeVirtualTexturePainter::Open`이 이 모양에 쓸 셰이더와 파이프라인을 연다. 열지 못하면 만들지 않고 6의 자리가 없는 때와 똑같이 다룬다. 채울 수 없는 가상 텍스처가 풀을 차지하고 검게 읽히는 일을 막는다.
+
+이미 있는 것도 프레임마다 `Open`으로 확인한다. 연 것은 바로 성공하므로 비용이 없다. 엔진 셰이더를 바꾼 뒤 그 종류의 셰이더가 없거나 장치가 거부하면 보이던 것과 준비하던 것을 없애고, 물체는 주 pass로 돌아간다. 메모리가 모자라거나 셰이더 집합이 아직 준비되지 않은 오류(`OutOfMemory`, `NotReady`)는 다음 프레임에 될 수 있으므로 있던 것을 남긴다.
 
 만들지 못한 가상 텍스처는 볼륨 표에 적는다(`RenderVirtualTextureVolumeTable::SetUnavailable`). 그리기에서는 이 장면에 없는 것과 같다. 물체는 주 pass에 남고(8.2절), 스플라인의 최대 거리도 줄지 않는다. 여기서 "만들었다"는 보이는 것이나 준비 중인 것이 하나라도 있다는 뜻이다.

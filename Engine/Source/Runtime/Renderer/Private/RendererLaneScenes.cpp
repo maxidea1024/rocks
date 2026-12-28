@@ -172,7 +172,7 @@ Result<void> RendererLaneScenes::Record(graphics::Device& device, RenderHandleTa
         }
 
         if (error != ErrorCode::None) {
-            gpu_.FailVirtualTextures();
+            gpu_.FailVirtualTextures(packet.scene);
             Log::Error(LogRenderer, "Render scene {Scene} frame {Frame} failed at {Stage}: {Error}",
                        static_cast<uint64>(packet.scene.index), frameNumber, stage,
                        ErrorCodeName(error));

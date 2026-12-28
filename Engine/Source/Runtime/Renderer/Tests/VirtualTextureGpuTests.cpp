@@ -1,6 +1,7 @@
 #include "../../RenderBase/Tests/RegistryShaderSet.h"
 #include "../../RenderGraph/Tests/GraphTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <RenderBase/EngineShaderTypes.h>
 #include <RenderBase/PipelineCache.h>
 #include <RenderGraph/GraphPassAccesses.h>
@@ -674,6 +675,85 @@ TEST(VirtualTextureGpu_DrawsScenesOneAfterAnother) {
         REQUIRE(graph.Execute().IsOk());
         bench.textures.Complete(true);
     }
+}
+
+// 장면 하나의 실패는 그 장면의 것만 버린다. 먼저 그렸든 나중에 그렸든 같다.
+TEST(VirtualTextureGpu_AFailedSceneKeepsTheOthers) {
+    for (const bool failsFirst : {true, false}) {
+        Bench bench;
+        REQUIRE(bench.opened);
+        RecordingProducer kept(bench.graphs.allocator);
+        RecordingProducer failed(bench.graphs.allocator);
+        const RenderSceneId scenes[2] = {GpuScene, GpuOtherScene};
+        const RenderSceneId& bad = scenes[failsFirst ? 0 : 1];
+        const VirtualTextureId good = bench.Add(kept, 4, 2, scenes[failsFirst ? 1 : 0]);
+        const VirtualTextureId spoiled = bench.Add(failed, 4, 2, bad);
+        bool isGoodShown = false;
+        bool isSpoiledShown = false;
+        const auto frame = [&](bool fails) noexcept {
+            RenderGraph graph(bench.graphs.Next());
+            const SceneGpuFrame gpu{bench.graphs.device, bench.graphs.handles, graph,
+                                    bench.cache,         bench.shaders.set,    bench.retired,
+                                    bench.graphs.frame};
+            bench.textures.BeginFrame(gpu);
+            for (const RenderSceneId& scene : scenes) {
+                bench.textures.Update(scene, gpu.number);
+                CHECK(bench.textures.AddPasses(gpu, scene).IsOk());
+                if (fails && scene == bad) {
+                    bench.textures.Fail(scene);
+                }
+            }
+
+            isGoodShown = bench.textures.Binding(gpu, good).Value().ready;
+            isSpoiledShown = bench.textures.Binding(gpu, spoiled).Value().ready;
+            const bool executed = graph.Execute().IsOk();
+            bench.textures.Complete(executed);
+            CHECK(executed);
+        };
+        frame(true);
+        CHECK(kept.calls == 1 && failed.calls == 1);
+        CHECK(bench.textures.System().IsReady(good) && !bench.textures.System().IsReady(spoiled));
+        frame(false);
+        CHECK(isGoodShown && !isSpoiledShown);
+        CHECK(kept.calls == 1 && failed.calls == 2);
+        // 준비된 뒤에 실패한 프레임에도 묶지 않는다. 고칠 것이 없었으므로 다시 그리지는 않는다.
+        frame(true);
+        CHECK(isGoodShown && !isSpoiledShown);
+        frame(false);
+        CHECK(isGoodShown && isSpoiledShown);
+        CHECK(kept.calls == 1 && failed.calls == 2);
+    }
+}
+
+// 장치가 거부한 파이프라인은 다시 만들지 않고 한 번만 알린다. 메모리가 모자랐던 것은 다시 해 본다.
+TEST(VirtualTextureGpu_RemembersARejectedPipeline) {
+    Bench bench;
+    REQUIRE(bench.opened);
+    renderer_test::CapturedLogs captured;
+    LogInstallScope installed(captured.logs);
+    RenderGraph graph(bench.graphs.Next());
+    const SceneGpuFrame frame{bench.graphs.device, bench.graphs.handles, graph,
+                              bench.cache,         bench.shaders.set,    bench.retired,
+                              bench.graphs.frame};
+    VirtualTextureGpu closed(bench.graphs.allocator);
+    CHECK(closed.OpenPipeline(frame).Error() == ErrorCode::NotReady);
+    test::NFailAllocator memory(bench.graphs.allocator);
+    PipelineCache poorCache(memory, bench.graphs.device);
+    const SceneGpuFrame poor{bench.graphs.device, bench.graphs.handles, graph,
+                             poorCache,           bench.shaders.set,    bench.retired,
+                             bench.graphs.frame};
+    memory.FailOnAttempt(1);
+    CHECK(bench.textures.OpenPipeline(poor).Error() == ErrorCode::OutOfMemory);
+    CHECK(captured.CountAll(LogLevel::Error) == 0);
+    bench.graphs.device.SetPipelineFailure(true);
+    CHECK(bench.textures.OpenPipeline(frame).Error() == ErrorCode::DependencyFailed);
+    bench.graphs.device.SetPipelineFailure(false);
+    CHECK(bench.textures.OpenPipeline(frame).Error() == ErrorCode::DependencyFailed);
+    CHECK(captured.CountAll(LogLevel::Error) == 1);
+    REQUIRE(bench.textures.Open(bench.shaders.set).IsOk());
+    CHECK(bench.textures.OpenPipeline(frame).IsOk());
+    bench.graphs.device.SetPipelineFailure(true);
+    CHECK(bench.textures.OpenPipeline(frame).IsOk());
 }
 
 TEST(VirtualTextureGpu_RemovesOnlyOneScene) {

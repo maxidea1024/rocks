@@ -855,10 +855,10 @@ public:
         return project_ != nullptr && virtualTextures_.IsSupported(device);
     }
 
-    // 이 프레임의 어떤 장면이 pass를 다 더하지 못했다. 그 프레임에 그린 가상 텍스처의 페이지를
-    // 버리고 다음 프레임에 다시 그린다.
-    void FailVirtualTextures() noexcept {
-        virtualTextures_.Fail();
+    // 이 프레임에 장면이 pass를 다 더하지 못했다. 그 장면에 그린 가상 텍스처의 페이지를 버리고 다음
+    // 프레임에 다시 그린다.
+    void FailVirtualTextures(const RenderSceneId& scene) noexcept {
+        virtualTextures_.Fail(scene);
     }
 
     // 그래프의 결과를 가상 텍스처에 알린다. 프레임마다 그래프가 끝난 뒤 한 번 부른다.

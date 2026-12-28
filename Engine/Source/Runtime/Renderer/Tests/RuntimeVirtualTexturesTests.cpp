@@ -1,6 +1,7 @@
 #include "../../RenderBase/Tests/RegistryShaderSet.h"
 #include "../../RenderGraph/Tests/GraphTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Quaternion.h>
 #include <RenderBase/EngineShaderTypes.h>
@@ -51,7 +52,7 @@ RenderVirtualTextureVolumeDesc VolumeDesc() noexcept {
 }
 
 struct RecordingPainter final : public RuntimeVirtualTexturePainter {
-    Result<void> Open(const RuntimeVirtualTextureShape&) noexcept override {
+    Result<void> Open(const SceneGpuFrame&, const RuntimeVirtualTextureShape&) noexcept override {
         return openError == ErrorCode::None ? Result<void>::Success()
                                             : Result<void>::Failure(openError);
     }
@@ -449,6 +450,33 @@ TEST(RuntimeVirtualTextures_WaitsForAPainterThatCannotOpen) {
     REQUIRE(bench.Change(desc) && bench.Frames(2));
     CHECK(!bench.runtimeTextures.Exists(FirstScene, Texture));
     CHECK(captured.CountAll(LogLevel::Error) == 2);
+}
+
+// 이미 있는 것도 더는 채울 수 없으면 없앤다. 보이던 것이든 준비하던 것이든 같다. 다음 프레임에 될
+// 수 있는 오류로는 없애지 않는다.
+TEST(RuntimeVirtualTextures_DropsWhatCanNoLongerBeFilled) {
+    Bench bench;
+    REQUIRE((bench.opened && bench.Add(VolumeDesc()) && bench.Frames(2)));
+    const VirtualTextureId first = bench.Visible();
+    REQUIRE(!first.IsNull());
+    for (const ErrorCode error : {ErrorCode::OutOfMemory, ErrorCode::NotReady}) {
+        bench.painter.openError = error;
+        REQUIRE(bench.Frame());
+        CHECK(bench.Visible() == first);
+    }
+
+    bench.painter.openError = ErrorCode::NotFound;
+    REQUIRE(bench.Frame());
+    CHECK(!bench.runtimeTextures.Exists(FirstScene, Texture));
+    CHECK(!bench.textures.System().Contains(first));
+
+    bench.painter.openError = ErrorCode::None;
+    bench.painter.ready = false;
+    REQUIRE(bench.Frames(2));
+    CHECK(bench.runtimeTextures.Exists(FirstScene, Texture) && bench.Visible().IsNull());
+    bench.painter.openError = ErrorCode::NotFound;
+    REQUIRE(bench.Frame());
+    CHECK(!bench.runtimeTextures.Exists(FirstScene, Texture));
 }
 
 TEST(RuntimeVirtualTextures_RemovesWhatHasNoVolume) {

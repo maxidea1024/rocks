@@ -1,8 +1,11 @@
 #include <Renderer/RuntimeVirtualTextureGpu.h>
 
+#include <Core/Diagnostics/Log.h>
 #include <Graphics/Device.h>
+#include <Platform/Atomics.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/RenderScene.h>
+#include <Renderer/RendererLog.h>
 #include <Renderer/SceneGpuFrame.h>
 
 // 렌더러가 쓰는 런타임 가상 텍스처의 한 프레임이다(Docs/Design/VirtualTexture 6.7절).
@@ -10,7 +13,7 @@ namespace rocks::render {
 
 RuntimeVirtualTextureGpu::RuntimeVirtualTextureGpu(Allocator& allocator) noexcept
     : textures_(allocator), pages_(allocator), runtimeTextures_(allocator, *this),
-      paints_(allocator) {
+      paints_(allocator), waits_(allocator), drawn_(allocator) {
 }
 
 Result<void> RuntimeVirtualTextureGpu::Open(ShaderSet& shaders) noexcept {
@@ -38,12 +41,15 @@ void RuntimeVirtualTextureGpu::BeginFrame(const SceneGpuFrame& frame) noexcept {
     // 앞 프레임의 결과를 받지 못했으면 textures_가 실패로 본다.
     frame_ = frame.number;
     isPending_ = true;
-    hasFailed_ = false;
+    drawn_.Clear();
+    drawFailures_ = 0;
     textures_.SetSettings(settings_.textures);
     textures_.BeginFrame(frame);
 }
 
 Result<void> RuntimeVirtualTextureGpu::Update(const SceneGpuFrame& frame, RenderScene& scene,
+                                              const RenderMaterialTable& materials,
+                                              const RenderMeshTable& meshes,
                                               bool canDraw) noexcept {
     paints_.Clear();
     BeginFrame(frame);
@@ -61,12 +67,31 @@ Result<void> RuntimeVirtualTextureGpu::Update(const SceneGpuFrame& frame, Render
     VirtualTextureDamage& damage = scene.PendingVirtualTextureDamage();
     runtimeTextures_.Invalidate(id, damage, textures_, frame.number);
     damage.Clear();
+    const RuntimeVirtualTextureWaitSource waited{materials, meshes, frame.handles};
+    for (const VirtualTexturePageRef& page :
+         waits_.Update(id, waited, textures_.System(), frame.number)) {
+        textures_.InvalidatePage(page.texture, page.page, VirtualTextureDirty::Normal,
+                                 frame.number);
+    }
+
     if (!settings.enabled || !canDraw) {
         return Result<void>::Success();
     }
 
     textures_.Update(id, frame.number);
     return textures_.AddPasses(frame, id);
+}
+
+Result<void>
+RuntimeVirtualTextureGpu::SetMissing(const RuntimeVirtualTexturePaint& paint,
+                                     const VirtualTexturePageTarget& page,
+                                     Span<const RuntimeVirtualTextureWait> missing) noexcept {
+    const DrawnPage drawn{paint.surface->scene, VirtualTexturePageRef{page.texture, page.page}};
+    if (auto pushed = drawn_.TryPushBack(drawn); !pushed) {
+        return pushed;
+    }
+
+    return waits_.Set(drawn.scene, drawn.page, missing, frame_);
 }
 
 Result<void>
@@ -82,6 +107,19 @@ RuntimeVirtualTextureGpu::AddStorePasses(const SceneGpuFrame& frame,
     return pages_.AddStorePasses(frame.cache, shape, context, textures, pages);
 }
 
+void RuntimeVirtualTextureGpu::FailPages(const RenderSceneId& scene, ErrorCode error) noexcept {
+    Fail(scene);
+    if (!hasFailedPages_ || frame_ - failedFrame_ > 1) {
+        Log::Error(LogRenderer,
+                   "Runtime virtual texture pages of scene {Scene} could not be drawn: {Error}. "
+                   "Its materials read no virtual texture until a frame succeeds",
+                   scene.index, ErrorCodeName(error));
+    }
+
+    hasFailedPages_ = true;
+    failedFrame_ = frame_;
+}
+
 void RuntimeVirtualTextureGpu::Complete(bool executed) noexcept {
     if (!isPending_) {
         return;
@@ -89,7 +127,19 @@ void RuntimeVirtualTextureGpu::Complete(bool executed) noexcept {
 
     isPending_ = false;
     paints_.Clear();
-    textures_.Complete(executed && !hasFailed_);
+    if (platform::AtomicExchange(&drawFailures_, 0u) != 0) {
+        // 어느 페이지의 것인지는 모른다. 기억하지 못한 장면의 것은 버린다.
+        for (const DrawnPage& drawn : drawn_) {
+            if (!waits_.Retry(drawn.scene, drawn.page, frame_)) {
+                textures_.Fail(drawn.scene);
+            }
+        }
+    }
+
+    drawn_.Clear();
+    // 압축하지 못한 타일에는 옛 내용이 복사됐다. 어느 장면의 것인지 모르므로 모두 버린다.
+    const bool isStored = pages_.TakeFailures() == 0;
+    textures_.Complete(executed && isStored);
 }
 
 void RuntimeVirtualTextureGpu::RemoveScene(graphics::Device& device, const RenderSceneId& scene,
@@ -97,6 +147,7 @@ void RuntimeVirtualTextureGpu::RemoveScene(graphics::Device& device, const Rende
     // 앞 프레임을 끝내지 않은 호스트에서도 없앨 수 있게 그 프레임을 실패로 닫는다.
     Complete(false);
     runtimeTextures_.RemoveScene(scene);
+    waits_.RemoveScene(scene);
     textures_.RemoveScene(device, scene, retired);
 }
 
@@ -104,19 +155,22 @@ void RuntimeVirtualTextureGpu::Release(graphics::Device& device,
                                        Array<RenderHandle>& retired) noexcept {
     Complete(false);
     runtimeTextures_.Clear();
+    waits_.Clear();
     textures_.Release(device, retired);
     pages_.Close();
     isOpen_ = false;
 }
 
-Result<void> RuntimeVirtualTextureGpu::Open(const RuntimeVirtualTextureShape& shape) noexcept {
-    return pages_.Open(shape);
+Result<void> RuntimeVirtualTextureGpu::Open(const SceneGpuFrame& frame,
+                                            const RuntimeVirtualTextureShape& shape) noexcept {
+    const Result<void> table = textures_.OpenPipeline(frame);
+    return table ? pages_.Open(frame.cache, shape) : Result<void>::Failure(table.Error());
 }
 
 bool RuntimeVirtualTextureGpu::Prepare(const RuntimeVirtualTextureSurface& surface,
                                        const VirtualTexturePage&) noexcept {
-    // 엔진 셰이더를 바꾼 뒤에는 만들어 둔 가상 텍스처의 셰이더도 다시 연다.
-    return pages_.Open(surface.shape).IsOk();
+    // 메모리가 모자라 아직 열지 못했으면 다음 프레임을 기다린다.
+    return textures_.HasPipeline() && pages_.IsOpen(surface.shape);
 }
 
 Result<void> RuntimeVirtualTextureGpu::Paint(const RuntimeVirtualTextureSurface& surface,

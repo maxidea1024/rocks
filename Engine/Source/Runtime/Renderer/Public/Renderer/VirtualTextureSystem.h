@@ -160,6 +160,10 @@ public:
     void Invalidate(VirtualTextureId texture, const VirtualTextureRegion& region,
                     VirtualTextureDirty dirty, uint64 frame) noexcept;
 
+    // 페이지 하나만 다시 그리게 한다. 풀에 없으면 아무것도 하지 않는다.
+    void InvalidatePage(VirtualTextureId texture, const VirtualTexturePage& page,
+                        VirtualTextureDirty dirty, uint64 frame) noexcept;
+
     // region을 덮는 level의 페이지를 미리 만든다. 페이지마다 한 번씩 만들면 끝난다. 만든 페이지는
     // 붙잡지 않으므로, 풀이 모자라면 끝날 때 이미 빠진 것이 있을 수 있다. 붙잡으면 뒤에 더한 가상
     // 텍스처의 잠글 페이지와 서로 막혀 둘 다 끝나지 않는다.

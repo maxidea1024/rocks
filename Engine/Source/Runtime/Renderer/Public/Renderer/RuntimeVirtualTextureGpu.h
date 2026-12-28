@@ -9,6 +9,7 @@
 #include <RenderData/RenderIds.h>
 #include <RenderGraph/GraphTypes.h>
 #include <Renderer/RuntimeVirtualTexturePageGpu.h>
+#include <Renderer/RuntimeVirtualTextureWaits.h>
 #include <Renderer/RuntimeVirtualTextures.h>
 #include <Renderer/VirtualTextureGpu.h>
 #include <Renderer/VirtualTextureProducer.h>
@@ -20,6 +21,8 @@ class Device;
 
 namespace rocks::render {
 
+class RenderMaterialTable;
+class RenderMeshTable;
 class RenderScene;
 class ShaderSet;
 struct SceneGpuFrame;
@@ -40,9 +43,9 @@ struct RuntimeVirtualTexturePaint {
 // 머티리얼 pass를 아는 RendererGpu가 한다. 렌더러 하나에 하나이고 모든 장면이 함께 쓴다.
 //
 // 사용 예(장면마다, 장면의 변경을 적용한 뒤):
-//   if (auto updated = virtualTextures.Update(frame, renderScene, canDraw); !updated) { ... }
+//   auto updated = virtualTextures.Update(frame, renderScene, materials, meshes, canDraw);
 //   for (const RuntimeVirtualTexturePaint& paint : virtualTextures.Paints()) {
-//       // 격자마다 CreateTextures → 그리는 pass →
+//       // 페이지마다 SetMissing, 격자마다 CreateTextures → 그리는 pass →
 //       virtualTextures.AddStorePasses(frame, paint, textures, pages);
 //   }
 //   ... // 장면을 그리는 pass
@@ -73,13 +76,29 @@ public:
     // 장면의 볼륨에 가상 텍스처를 맞추고, 바뀐 범위와 미리 부르기를 받고, 이 프레임의 페이지를
     // 고른다. 만들지 못한 가상 텍스처는 볼륨 표에 적는다. canDraw가 거짓이면(그릴 view나 머티리얼
     // 셰이더가 없음) 페이지는 고르지 않는다. 한 프레임의 장면들은 그래프 하나를 함께 쓰고, 장면
-    // 하나의 pass를 모두 더한 뒤 다음 장면의 Update를 부른다.
-    // 오류: 그래프와 할당의 오류. 이 장면을 더 그리지 않고 Fail을 부른다.
-    Result<void> Update(const SceneGpuFrame& frame, RenderScene& scene, bool canDraw) noexcept;
+    // 하나의 pass를 모두 더한 뒤 다음 장면의 Update를 부른다. materials와 meshes는 덜 그린 페이지가
+    // 기다리는 것이 끝났는지 보는 데만 쓴다.
+    // 오류: 그래프와 할당의 오류. Paints를 그리지 않고 FailPages를 부른다. 장면의 나머지는 그려도
+    // 된다.
+    Result<void> Update(const SceneGpuFrame& frame, RenderScene& scene,
+                        const RenderMaterialTable& materials, const RenderMeshTable& meshes,
+                        bool canDraw) noexcept;
 
     // 마지막 Update가 고른, 그려야 할 것이다.
     Span<const RuntimeVirtualTexturePaint> Paints() const noexcept {
         return paints_.View();
+    }
+
+    // paint의 page를 그리면서 missing이 빠졌다(6.6절). 그리는 페이지마다 한 번 부른다. 빠진 것이
+    // 없으면 빈 목록이다. 오류: 할당 실패.
+    Result<void> SetMissing(const RuntimeVirtualTexturePaint& paint,
+                            const VirtualTexturePageTarget& page,
+                            Span<const RuntimeVirtualTextureWait> missing) noexcept;
+
+    // 그래프를 실행하는 동안 페이지에 그리지 못한 것의 수를 더할 자리다(atomic). 0이 아니면 이
+    // 프레임의 페이지를 몇 번 다시 그려 본다.
+    uint32* DrawFailures() noexcept {
+        return &drawFailures_;
     }
 
     // textures에 그린 pages를 풀에 넣는다. pages는 paint.pages의 한 구간이고 칸의 순서다. 오류는
@@ -88,11 +107,15 @@ public:
                                 const RuntimeVirtualTexturePageTextures& textures,
                                 Span<const VirtualTexturePageTarget> pages) noexcept;
 
-    // 이 프레임의 어떤 장면이 pass를 다 더하지 못했다. 고른 페이지가 덜 그려졌을 수 있으므로
-    // 그래프가 성공해도 이 프레임의 것을 버린다.
-    void Fail() noexcept {
-        hasFailed_ = true;
+    // 이 프레임에 장면이 pass를 다 더하지 못했다. 고른 페이지가 덜 그려졌을 수 있으므로 그래프가
+    // 성공해도 그 장면의 것은 버리고, 이 프레임에는 묶지 않는다. 다른 장면은 그대로다.
+    void Fail(const RenderSceneId& scene) noexcept {
+        textures_.Fail(scene);
     }
+
+    // 장면의 페이지를 error로 그리지 못했다. Fail하고 Error를 남긴다. 프레임마다 이어지는 실패는
+    // 처음 한 번만 남긴다.
+    void FailPages(const RenderSceneId& scene, ErrorCode error) noexcept;
 
     // 그래프의 결과를 알린다. Update하지 않은 프레임에 불러도 된다.
     void Complete(bool executed) noexcept;
@@ -113,14 +136,31 @@ public:
         return textures_;
     }
 
+    // 덜 그린 채 보이는 페이지다.
+    const RuntimeVirtualTextureWaits& Waits() const noexcept {
+        return waits_;
+    }
+
+    // 장면의 가상 텍스처가 더 바뀔 일이 없는지다(4.6절). 덜 그린 페이지도 없어야 한다.
+    bool IsSettled(const RenderSceneId& scene, uint32 cleanBoards) const noexcept {
+        return waits_.Count(scene) == 0 && textures_.System().IsSettled(scene, cleanBoards);
+    }
+
 private:
-    Result<void> Open(const RuntimeVirtualTextureShape& shape) noexcept override;
+    Result<void> Open(const SceneGpuFrame& frame,
+                      const RuntimeVirtualTextureShape& shape) noexcept override;
     bool Prepare(const RuntimeVirtualTextureSurface& surface,
                  const VirtualTexturePage& page) noexcept override;
     // 그리지 않고 paints_에 적는다. 그리는 것은 이 Update를 부른 쪽이다.
     Result<void> Paint(const RuntimeVirtualTextureSurface& surface,
                        const VirtualTextureProduceContext& context,
                        Span<const VirtualTexturePageTarget> pages) noexcept override;
+
+    // SetMissing한 페이지다. 이 프레임의 것이다.
+    struct DrawnPage {
+        RenderSceneId scene;
+        VirtualTexturePageRef page;
+    };
 
     // 프레임에 한 번 돈다.
     void BeginFrame(const SceneGpuFrame& frame) noexcept;
@@ -130,11 +170,16 @@ private:
     RuntimeVirtualTexturePageGpu pages_;
     RuntimeVirtualTextures runtimeTextures_;
     Array<RuntimeVirtualTexturePaint> paints_;
+    RuntimeVirtualTextureWaits waits_;
+    Array<DrawnPage> drawn_;
+    uint32 drawFailures_ = 0;
     // BeginFrame을 부른 프레임이다.
     uint64 frame_ = 0;
     // BeginFrame 뒤 Complete를 기다린다.
     bool isPending_ = false;
-    bool hasFailed_ = false;
+    // FailPages를 부른 마지막 프레임이다. 없으면 hasFailedPages_가 거짓이다.
+    uint64 failedFrame_ = 0;
+    bool hasFailedPages_ = false;
     bool isOpen_ = false;
 };
 

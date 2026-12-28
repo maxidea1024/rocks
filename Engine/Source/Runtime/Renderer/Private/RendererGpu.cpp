@@ -7685,16 +7685,31 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // caster 서명이 그대로라 그 메시 그림자가 빠진 채 남는다. 셰이더 없음·Failed처럼 되풀이해도
     // 같은 것은 넣지 않는다(매 프레임 다시 굽지 않게).
     bool drawsRetryable = false;
-    const auto noteRetryable = [&drawsRetryable]() noexcept { drawsRetryable = true; };
+    // 가상 텍스처의 페이지를 기록하는 동안 그 페이지에서 빠진 것이다(Docs/Design/VirtualTexture
+    // 6.6절).
+    Array<RuntimeVirtualTextureWait>* pageMissing = nullptr;
+    bool pageMissingLost = false;
+    const auto notePageMissing = [&](const RuntimeVirtualTextureWait& wait) noexcept {
+        if (pageMissing != nullptr && !AddRuntimeVirtualTextureWait(*pageMissing, 0, wait)) {
+            pageMissingLost = true;
+        }
+    };
+    const auto noteRetryable = [&]() noexcept {
+        drawsRetryable = true;
+        notePageMissing(RuntimeVirtualTextureWait{});
+    };
     // Radia 카드를 기록하는 중인가와 그때 건너뛴 것이 있는가다(37.5g절 RDD45 — 그 카드를 다시
     // 찍는다).
     bool recordingRadiaCards = false;
     bool radiaDrawsPending = false;
     // 가상 텍스처의 페이지를 기록하는 동안 그 target이다(Docs/Design/VirtualTexture 6.3절).
     const RuntimeVirtualTexturePageTargets* pageTargets = nullptr;
-    const auto notePending = [&](RenderResourceState state) noexcept {
+    // mesh는 버퍼를 기다리는 메시다. 다른 것이면 null이다.
+    const auto notePending = [&](RenderResourceState state, RenderMeshId mesh = {}) noexcept {
         if (state == RenderResourceState::Pending) {
-            noteRetryable();
+            drawsRetryable = true;
+            notePageMissing(mesh.IsNull() ? RuntimeVirtualTextureWait{}
+                                          : RuntimeVirtualTextureWait::ForMesh(mesh));
             captureDrawsPending = captureDrawsPending || recordingCaptureView;
             radiaDrawsPending = radiaDrawsPending || recordingRadiaCards;
         }
@@ -8325,7 +8340,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             if (!streamsReady || state != RenderResourceState::Ready) {
-                notePending(state);
+                notePending(state, meshDraw ? meshId : RenderMeshId{});
                 if (!streamsReady) {
                     noteRetryable();
                 }
@@ -8508,18 +8523,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             Span<const DrawBatch>(draws.Value().Data(), drawCount));
     };
 
-    // 런타임 가상 텍스처의 페이지(Docs/Design/VirtualTexture 6.7절)다. 머티리얼이 읽는 첫 pass보다
-    // 앞이다. 페이지마다 물체를 다시 고르고, 격자 하나에 여럿을 그린 뒤 풀로 옮긴다.
-    if (auto updated = virtualTextures_.Update(sceneFrame, *renderer_->FindScene(scene),
-                                               materials && !views.IsEmpty());
-        !updated) {
-        return updated;
-    }
-
+    // 런타임 가상 텍스처의 페이지(Docs/Design/VirtualTexture 6.7절)다. render target 그리기와 지형
+    // 풀 지도의 뒤, 그림자의 앞이다. 페이지마다 물체를 다시 고르고, 격자 하나에 여럿을 그린 뒤 풀로
+    // 옮긴다.
     usize virtualTexturePageIndex = 0;
     RuntimeVirtualTextureDraws surfaceDraws(*allocator_);
     Array<VirtualTexturePage> surfacePages(*allocator_);
     Array<DrawBatch> surfaceBatches(*allocator_);
+    Array<RuntimeVirtualTextureWait> surfaceMissing(*allocator_);
     const auto addSurfacePages =
         [&](const RuntimeVirtualTexturePaint& paint, const RuntimeVirtualTexturePageGrid& grid,
             Span<const VirtualTexturePageTarget> pages) noexcept -> Result<void> {
@@ -8581,23 +8592,34 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         const uint32 sceneConstantSamples = viewConstantSamples;
         pageTargets = &textures.Value().targets;
+        pageMissing = &surfaceMissing;
         viewConstantSamples = 1;
         ROCKS_ON_SCOPE_EXIT {
             pageTargets = nullptr;
+            pageMissing = nullptr;
             viewConstantSamples = sceneConstantSamples;
         };
         surfaceBatches.Clear();
         for (uint32 cell = 0; cell < static_cast<uint32>(pages.Size()); ++cell) {
             const RuntimeVirtualTexturePageDraws& range = surfaceDraws.pages[cell];
-            if (range.batchCount == 0) {
-                continue;
-            }
-
+            surfaceMissing.Clear();
+            pageMissingLost = !surfaceMissing.TryAppend(
+                surfaceDraws.waits.View().Slice(range.firstWait, range.waitCount));
             auto recorded = recordMaterialDraws(
                 MeshPass::RuntimeVirtualTexture,
                 surfaceDraws.batches.View().Slice(range.firstBatch, range.batchCount), accesses);
             if (!recorded) {
                 return Result<void>::Failure(recorded.Error());
+            }
+
+            // 덜 그린 것을 기억하지 못하면 이 프레임의 페이지를 버린다.
+            if (pageMissingLost) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            if (auto kept = virtualTextures_.SetMissing(paint, pages[cell], surfaceMissing.View());
+                !kept) {
+                return kept;
             }
 
             if (recorded.Value().IsEmpty()) {
@@ -8648,34 +8670,50 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             "runtime virtual texture pass"};
         if (auto added = graph.AddPass(
                 VirtualTexturePagePassName, GraphPassKind::Raster, GraphPassFlags::None, accesses,
-                [record](GraphPassContext& pass) noexcept { ExecuteMeshPass(pass, record); });
+                [record,
+                 failures = virtualTextures_.DrawFailures()](GraphPassContext& pass) noexcept {
+                    ExecuteMeshPass(pass, record);
+                    platform::AtomicFetchAdd(failures, record.failures->bindFailures);
+                });
             !added) {
             return Result<void>::Failure(added.Error());
         }
 
         return virtualTextures_.AddStorePasses(sceneFrame, paint, textures.Value(), pages);
     };
-    for (const RuntimeVirtualTexturePaint& paint : virtualTextures_.Paints()) {
-        const uint32 tileSize = paint.surface->shape.layout.pool.PaddedTileSize();
-        const usize capacity =
-            RuntimeVirtualTexturePageGrid::Capacity(device.Caps().limits, tileSize);
-        if (capacity == 0) {
-            // 이런 타일의 풀은 만들어지지 않는다.
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
+    const auto addVirtualTexturePages = [&]() noexcept -> Result<void> {
+        if (auto updated = virtualTextures_.Update(sceneFrame, *renderer_->FindScene(scene),
+                                                   renderer_->Materials(), renderer_->Meshes(),
+                                                   materials && !views.IsEmpty());
+            !updated) {
+            return updated;
         }
 
-        for (usize first = 0; first < paint.pages.Size(); first += capacity) {
-            const Span<const VirtualTexturePageTarget> pages =
-                paint.pages.Slice(first, math::Min(capacity, paint.pages.Size() - first));
-            const auto grid = RuntimeVirtualTexturePageGrid::Make(
-                device.Caps().limits, tileSize, static_cast<uint32>(pages.Size()));
-            if (auto added = addSurfacePages(paint, grid, pages); !added) {
-                Log::Error(LogRenderer,
-                           "Pages of runtime virtual texture {Asset} could not be drawn: {Error}",
-                           paint.surface->texture.asset, ErrorCodeName(added.Error()));
-                return added;
+        for (const RuntimeVirtualTexturePaint& paint : virtualTextures_.Paints()) {
+            const uint32 tileSize = paint.surface->shape.layout.pool.PaddedTileSize();
+            const usize capacity =
+                RuntimeVirtualTexturePageGrid::Capacity(device.Caps().limits, tileSize);
+            if (capacity == 0) {
+                // 이런 타일의 풀은 만들어지지 않는다.
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            for (usize first = 0; first < paint.pages.Size(); first += capacity) {
+                const Span<const VirtualTexturePageTarget> pages =
+                    paint.pages.Slice(first, math::Min(capacity, paint.pages.Size() - first));
+                const auto grid = RuntimeVirtualTexturePageGrid::Make(
+                    device.Caps().limits, tileSize, static_cast<uint32>(pages.Size()));
+                if (auto added = addSurfacePages(paint, grid, pages); !added) {
+                    return added;
+                }
             }
         }
+
+        return Result<void>::Success();
+    };
+    // 가상 텍스처만의 실패로 화면을 잃지 않는다. 이 프레임에는 묶지 않을 뿐이다.
+    if (auto added = addVirtualTexturePages(); !added) {
+        virtualTextures_.FailPages(scene, added.Error());
     }
 
     // 물체별 반투명 그림자 atlas(52.12절 TLV6c2 — Fourier 계수 두 면을 한 2D 배열에, 층 = 2 × atlas

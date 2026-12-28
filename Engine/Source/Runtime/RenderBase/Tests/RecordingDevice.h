@@ -591,6 +591,11 @@ public:
         failsDrawConstants_ = true;
     }
 
+    // 파이프라인 만들기를 실제 backend가 셰이더를 거부할 때처럼 DependencyFailed로 실패하게 한다.
+    void SetPipelineFailure(bool fails) noexcept {
+        failsPipelines_ = fails;
+    }
+
     // CreateShader를 arrivals번째 호출이 들어올 때까지 붙잡는다(명시 gate — 경쟁하는 생성이 모두
     // 장치 생성까지 간 뒤에 게시하게 한다). 0이면 끈다.
     void HoldShaderCreation(uint32 arrivals) noexcept;
@@ -954,6 +959,7 @@ private:
     // SetDrawConstants 실패 주입이다(SetDrawConstantFailure).
     uint32 drawConstantSuccesses_ = 0;
     bool failsDrawConstants_ = false;
+    bool failsPipelines_ = false;
     // BeginFrame 실패 주입이다(SetBeginFrameFailure).
     uint32 beginFrameSuccesses_ = 0;
     ErrorCode beginFrameError_ = ErrorCode::None;

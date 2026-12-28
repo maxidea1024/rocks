@@ -25,6 +25,7 @@ class Device;
 
 namespace rocks::render {
 
+struct GraphicsPipelineRequest;
 struct SceneGpuFrame;
 
 // 셰이더에 묶을 것이다. ready가 거짓이면 나머지는 비었고, 부르는 쪽이 대체 자원과 0인 상수를
@@ -89,6 +90,15 @@ public:
         return pageTableMap_ != nullptr;
     }
 
+    // 페이지 테이블을 고치는 파이프라인을 만든다. 만들었으면 바로 성공한다. 장치가 거부하면 Error를
+    // 한 번 남기고 다음 Open까지 같은 오류를 돌려준다. 그런 장치에서는 가상 텍스처를 더하지 않는다.
+    // 오류: Open 전 NotReady, 파이프라인의 오류.
+    Result<void> OpenPipeline(const SceneGpuFrame& frame) noexcept;
+
+    bool HasPipeline() const noexcept {
+        return hasPipeline_;
+    }
+
     // 다음 BeginFrame부터 쓴다. 풀의 크기가 바뀌면 그때 풀을 비운다.
     void SetSettings(const VirtualTextureSettings& settings) noexcept;
 
@@ -131,7 +141,7 @@ public:
 
     // 이 장면에 고른 타일을 생산자에게 그리게 하고 페이지 테이블을 고친다. 이 프레임에 Update하지
     // 않은 장면이면 아무것도 하지 않는다. 오류: 생산자의 오류, 그래프와 할당 오류. 반쯤 그린 타일이
-    // 이어져 있으므로 이 장면을 더 그리지 말고, 그래프가 끝나면 Complete(false)를 부른다.
+    // 이어져 있으므로 Fail을 부른다.
     Result<void> AddPasses(const SceneGpuFrame& frame, const RenderSceneId& scene) noexcept;
 
     // 장면의 피드백 판을 만들고 비운다. renderSizes는 view마다의 렌더 크기이고 줄을 차례로 나눠
@@ -139,7 +149,13 @@ public:
     Result<void> PrepareFeedback(const SceneGpuFrame& frame, const RenderSceneId& scene,
                                  Span<const IntVec2> renderSizes) noexcept;
 
-    // 이 프레임에 묶을 것이다. AddPasses 뒤에 부른다. 없거나 준비되지 않았으면 ready가 거짓이다.
+    // 이 장면의 이 프레임 타일을 믿을 수 없다. 이 프레임에는 이 장면의 것을 묶지 않고, Complete가
+    // 그래프의 결과와 상관없이 실패로 다룬다. 다른 장면은 그대로다. Update하지 않은 장면이면
+    // 아무것도 하지 않는다.
+    void Fail(const RenderSceneId& scene) noexcept;
+
+    // 이 프레임에 묶을 것이다. AddPasses 뒤에 부른다. 없거나 준비되지 않았거나 Fail한 장면의 것이면
+    // ready가 거짓이다.
     // 오류: 그래프 오류.
     Result<VirtualTextureBinding> Binding(const SceneGpuFrame& frame,
                                           VirtualTextureId texture) noexcept;
@@ -153,6 +169,11 @@ public:
     void Invalidate(VirtualTextureId texture, const VirtualTextureRegion& region,
                     VirtualTextureDirty dirty, uint64 frame) noexcept {
         system_.Invalidate(texture, region, dirty, frame);
+    }
+
+    void InvalidatePage(VirtualTextureId texture, const VirtualTexturePage& page,
+                        VirtualTextureDirty dirty, uint64 frame) noexcept {
+        system_.InvalidatePage(texture, page, dirty, frame);
     }
 
     Result<VirtualTexturePreloadId>
@@ -228,6 +249,14 @@ private:
         Array<uint32> cells;
     };
 
+    // Update했고 Complete를 기다리는 장면이다.
+    struct UpdatedScene {
+        RenderSceneId scene;
+        bool hasFailed = false;
+    };
+
+    UpdatedScene* FindUpdated(const RenderSceneId& scene) noexcept;
+    GraphicsPipelineRequest PageTableRequest(ShaderSet& shaders) const noexcept;
     TextureState* FindTexture(VirtualTextureId texture) noexcept;
     PoolState* FindPool(VirtualTexturePoolId pool) noexcept;
     const SceneFeedback* FindFeedback(const RenderSceneId& scene) const noexcept;
@@ -254,8 +283,8 @@ private:
     Array<PoolState> pools_;
     Array<TextureState> textures_;
     Array<SceneFeedback> feedback_;
-    // Update했고 Complete를 기다리는 장면과 그 타일이다.
-    Array<RenderSceneId> updatedScenes_;
+    Array<UpdatedScene> updatedScenes_;
+    // updatedScenes_의 타일이다.
     Array<VirtualTexturePageTarget> targets_;
     // 아래는 프레임마다 다시 쓰는 작업 자리다.
     Array<VirtualTexturePageTarget> sceneTargets_;
@@ -265,6 +294,9 @@ private:
     uint32 vertexEntry_ = NoShaderSetEntry;
     uint32 pixelEntry_ = NoShaderSetEntry;
     UniquePtr<ShaderResourceMap> pageTableMap_;
+    bool hasPipeline_ = false;
+    // 파이프라인을 만들지 못한 까닭이다. 되풀이해도 같은 것만 적는다.
+    ErrorCode pipelineError_ = ErrorCode::None;
     // 마지막 BeginFrame의 번호다.
     uint64 frame_ = 0;
     // 이 프레임의 그래프에서 페이지 테이블을 고치지 못한 pass의 수다. pass가 더하고 Complete가
