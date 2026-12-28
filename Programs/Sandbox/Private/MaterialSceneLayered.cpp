@@ -118,6 +118,10 @@ struct Difference {
     double mean = 0.0;
     double worst = 0.0;
     double brightness = 0.0;
+    // 채널마다 두 화면의 평균과, 화소마다의 차이가 그 평균에서 흩어진 표준편차다.
+    double actualMean[3] = {};
+    double expectedMean[3] = {};
+    double deviation[3] = {};
     uint32 pixels = 0;
 };
 
@@ -221,6 +225,13 @@ Difference CompareRegion(const Region& region, const Actual& actual,
             // NaN도 실패로 남도록 뒤집어 비교한다.
             result.worst = relative <= result.worst ? result.worst : relative;
             result.brightness += math::Max(want.r, math::Max(want.g, want.b));
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                const double difference = gotChannels[channel] - wantChannels[channel];
+                result.actualMean[channel] += gotChannels[channel];
+                result.expectedMean[channel] += wantChannels[channel];
+                result.deviation[channel] += difference * difference;
+            }
+
             ++result.pixels;
         }
     }
@@ -228,6 +239,13 @@ Difference CompareRegion(const Region& region, const Actual& actual,
     if (result.pixels != 0) {
         result.mean /= result.pixels;
         result.brightness /= result.pixels;
+        for (uint32 channel = 0; channel < 3; ++channel) {
+            result.actualMean[channel] /= result.pixels;
+            result.expectedMean[channel] /= result.pixels;
+            const double shift = result.actualMean[channel] - result.expectedMean[channel];
+            const double variance = result.deviation[channel] / result.pixels - shift * shift;
+            result.deviation[channel] = math::Sqrt(math::Max(variance, 0.0));
+        }
     }
 
     return result;
@@ -291,6 +309,17 @@ auto WeightedWalls(const LayeredSceneImages& images, LayeredSceneWall a, Layered
     return [&imageA = images.At(a), &imageB = images.At(b), weightB](usize texel) noexcept {
         return MixColors(MsaaSceneColor(imageA, texel), MsaaSceneColor(imageB, texel), weightB);
     };
+}
+
+// 어느 채널이 어느 쪽으로 다른지, 화소마다 흩어진 차이인지 고르게 치우친 차이인지를 낸다.
+void PrintChannels(const Difference& difference) noexcept {
+    const double* actual = difference.actualMean;
+    const double* expected = difference.expectedMean;
+    const double* deviation = difference.deviation;
+    printf("        channel means (%.5f, %.5f, %.5f), expected (%.5f, %.5f, %.5f), deviation of "
+           "the difference (%.5f, %.5f, %.5f)\n",
+           actual[0], actual[1], actual[2], expected[0], expected[1], expected[2], deviation[0],
+           deviation[1], deviation[2]);
 }
 
 // 겉층 c가 불투명하면 아래층의 직접광은 (1 − c)², 하늘빛과 발광, 구운 확산은 1 − c가 남는다.
@@ -830,10 +859,12 @@ void CheckLayeredScene(const LayeredSceneImages& gbuffer, const LayeredSceneImag
             // GBuffer 저장의 decal은 base pass 뒤에 GBuffer를 바꾸므로 구운 확산에는 들어가지
             // 않는다. 다층 저장의 DBuffer decal은 들어간다.
             if (bare || (single.everywhere && !baked)) {
-                Expect(single.name, region,
-                       CompareRegion(region, layered.At(single.wall),
-                                     ColorsOf(gbuffer.At(single.wall))),
-                       MeanTolerance, PixelTolerance, check);
+                const Difference difference = CompareRegion(region, layered.At(single.wall),
+                                                            ColorsOf(gbuffer.At(single.wall)));
+                Expect(single.name, region, difference, MeanTolerance, PixelTolerance, check);
+                if (bare) {
+                    PrintChannels(difference);
+                }
             }
         }
 

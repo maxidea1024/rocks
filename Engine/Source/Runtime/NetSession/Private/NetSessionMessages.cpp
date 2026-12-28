@@ -7,8 +7,9 @@
 namespace rocks::net {
 namespace {
 
-// 가장 긴 접속 요청도 참가 전 상한 안에 든다. 앞의 상수는 종류, 옵션 수, rate, 플랫폼이다.
-static_assert(7 + SessionLengthBytes + NetMaxBuildIdBytes + SessionLengthBytes +
+// 가장 긴 접속 요청도 참가 전 상한 안에 든다. 앞의 상수는 종류, 콘텐츠 요약, 옵션 수, rate,
+// 플랫폼이다.
+static_assert(19 + SessionLengthBytes + NetMaxBuildIdBytes + SessionLengthBytes +
                   NetMaxPlayerNameBytes + 2 * NetSessionHashBytes + SessionLengthBytes +
                   NetMaxJoinTokenBytes + SessionLengthBytes + NetResumeTokenBytes +
                   NetMaxSessionOptions * 2 * SessionLengthBytes + NetMaxSessionOptionsBytes <=
@@ -30,10 +31,6 @@ NetBitReader Begin(Span<const uint8> message, NetSessionMessageKind kind) noexce
     }
 
     return reader;
-}
-
-bool IsWorldMessage(NetSessionMessageKind kind) noexcept {
-    return kind == NetSessionMessageKind::WorldReady || kind == NetSessionMessageKind::PlayerStart;
 }
 
 } // namespace
@@ -123,6 +120,8 @@ Result<usize> TryWriteJoinRequest(const NetJoinRequest& message, Span<uint8> buf
     WriteSessionText(writer, message.playerName);
     writer.WriteBytes(Span<const uint8>(message.schemaHash.bytes));
     writer.WriteBytes(Span<const uint8>(message.contentHash.bytes));
+    writer.WriteBits(message.content.assetCount, SessionNumberBits);
+    writer.WriteBits(message.content.assetsHash, SessionIdBits);
     WriteSessionBlock(writer, message.token);
     WriteSessionBlock(writer, message.resumeToken);
     WriteSessionOptions(writer, message.options);
@@ -134,6 +133,7 @@ Result<usize> TryWriteJoinRequest(const NetJoinRequest& message, Span<uint8> buf
 Result<usize> TryWriteJoinRejected(const NetJoinRejected& message, Span<uint8> buffer) noexcept {
     const uint8 reason = static_cast<uint8>(message.reason);
     if (reason == 0 || reason >= NetCloseReasonCount ||
+        (message.asksForTypes && message.reason != NetCloseReason::SchemaMismatch) ||
         !IsNetSessionText(message.text, NetMaxRejectTextBytes) ||
         !IsNetSessionText(message.detail, NetMaxRejectDetailBytes)) {
         return Invalid();
@@ -144,6 +144,7 @@ Result<usize> TryWriteJoinRejected(const NetJoinRejected& message, Span<uint8> b
     writer.WriteBits(reason, SessionByteBits);
     WriteSessionText(writer, message.text);
     WriteSessionText(writer, message.detail);
+    writer.WriteBits(message.asksForTypes ? 1 : 0, SessionByteBits);
     return FinishSessionWrite(writer);
 }
 
@@ -172,15 +173,18 @@ Result<usize> TryWriteJoinAccepted(const NetJoinAccepted& message, Span<uint8> b
     return FinishSessionWrite(writer);
 }
 
-Result<usize> TryWriteWorldMessage(NetSessionMessageKind kind, uint32 worldNumber,
-                                   Span<uint8> buffer) noexcept {
-    if (!IsWorldMessage(kind)) {
-        return Invalid();
-    }
-
+Result<usize> TryWriteWorldReady(uint32 worldNumber, Span<uint8> buffer) noexcept {
     NetBitWriter writer(buffer);
-    WriteKind(writer, kind);
+    WriteKind(writer, NetSessionMessageKind::WorldReady);
     writer.WriteBits(worldNumber, SessionNumberBits);
+    return FinishSessionWrite(writer);
+}
+
+Result<usize> TryWritePlayerStart(const NetPlayerStart& message, Span<uint8> buffer) noexcept {
+    NetBitWriter writer(buffer);
+    WriteKind(writer, NetSessionMessageKind::PlayerStart);
+    writer.WriteBits(message.worldNumber, SessionNumberBits);
+    writer.WriteBits(message.hasPlayerState ? 1 : 0, SessionByteBits);
     return FinishSessionWrite(writer);
 }
 
@@ -190,6 +194,8 @@ bool ReadJoinRequest(Span<const uint8> message, NetJoinRequest& target) noexcept
     target.playerName = ReadSessionText(reader, NetMaxPlayerNameBytes);
     reader.ReadBytes(Span<uint8>(target.schemaHash.bytes));
     reader.ReadBytes(Span<uint8>(target.contentHash.bytes));
+    target.content.assetCount = static_cast<uint32>(reader.ReadBits(SessionNumberBits));
+    target.content.assetsHash = reader.ReadBits(SessionIdBits);
     target.token = ReadSessionBlock(reader, NetMaxJoinTokenBytes);
     target.resumeToken = ReadSessionBlock(reader, NetResumeTokenBytes);
     if (!target.resumeToken.IsEmpty() && target.resumeToken.Size() != NetResumeTokenBytes) {
@@ -220,7 +226,10 @@ bool ReadJoinRejected(Span<const uint8> message, NetJoinRejected& target) noexce
     target.reason = static_cast<NetCloseReason>(reason);
     target.text = ReadSessionText(reader, NetMaxRejectTextBytes);
     target.detail = ReadSessionText(reader, NetMaxRejectDetailBytes);
-    return IsSessionReadComplete(reader);
+    const uint64 asksForTypes = reader.ReadBits(SessionByteBits);
+    target.asksForTypes = asksForTypes == 1;
+    return IsSessionReadComplete(reader) && asksForTypes <= 1 &&
+           (asksForTypes == 0 || target.reason == NetCloseReason::SchemaMismatch);
 }
 
 bool ReadJoinAccepted(Span<const uint8> message, NetJoinAccepted& target) noexcept {
@@ -242,11 +251,18 @@ bool ReadJoinAccepted(Span<const uint8> message, NetJoinAccepted& target) noexce
            resumed <= 1;
 }
 
-bool ReadWorldMessage(NetSessionMessageKind kind, Span<const uint8> message,
-                      uint32& worldNumber) noexcept {
-    NetBitReader reader = Begin(message, kind);
+bool ReadWorldReady(Span<const uint8> message, uint32& worldNumber) noexcept {
+    NetBitReader reader = Begin(message, NetSessionMessageKind::WorldReady);
     worldNumber = static_cast<uint32>(reader.ReadBits(SessionNumberBits));
-    return IsWorldMessage(kind) && IsSessionReadComplete(reader);
+    return IsSessionReadComplete(reader);
+}
+
+bool ReadPlayerStart(Span<const uint8> message, NetPlayerStart& target) noexcept {
+    NetBitReader reader = Begin(message, NetSessionMessageKind::PlayerStart);
+    target.worldNumber = static_cast<uint32>(reader.ReadBits(SessionNumberBits));
+    const uint64 hasPlayerState = reader.ReadBits(SessionByteBits);
+    target.hasPlayerState = hasPlayerState == 1;
+    return IsSessionReadComplete(reader) && hasPlayerState <= 1;
 }
 
 } // namespace rocks::net

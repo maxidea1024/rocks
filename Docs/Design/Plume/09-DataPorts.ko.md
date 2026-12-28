@@ -139,3 +139,4 @@ UE 5.8 DI를 모두 대응한다. **등급**은 단계 배치다: A = PU8(첫 �
 - [9.16 PU8f5 ParticleRead 포트](09-DataPorts/09.16-Pu8f5ParticleRead.ko.md)
 - [9.17 PU8g 엔진 객체 포트](09-DataPorts/09.17-Pu8gEngineObjectPorts.ko.md)
 - [9.18 PU8g1 Camera 포트](09-DataPorts/09.18-Pu8g1CameraPort.ko.md)
+- [9.19 PU8g2 DebugDraw 포트](09-DataPorts/09.19-Pu8g2DebugDrawPort.ko.md)

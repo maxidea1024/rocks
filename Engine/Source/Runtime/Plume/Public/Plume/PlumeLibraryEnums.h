@@ -109,5 +109,8 @@ inline constexpr StringView PlumeInfiniteLoopDurationTypeName = "PlumeInfiniteLo
 // UE ENiagaraSystemInactiveMode: CompleteLetEmittersFinishThenKillTheSystem,
 // KillSystemAndEmittersDieImmediately(System State Inactive Response — 06.12.25절).
 inline constexpr StringView PlumeSystemInactiveModeTypeName = "PlumeSystemInactiveMode";
+// UE ENiagaraOrientationAxis: XAxis, YAxis, ZAxis(DebugDraw 지속 원기둥 축 — Docs/Design/Plume/
+// 09-DataPorts/09.19-Pu8g2DebugDrawPort.ko.md 9.19.9절).
+inline constexpr StringView PlumeOrientationAxisTypeName = "PlumeOrientationAxis";
 
 } // namespace rocks

@@ -4,10 +4,12 @@
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/Vector3.h>
+#include <Core/Math/Vector4.h>
 #include <Core/Memory/Allocator.h>
 #include <RenderData/RenderLightDesc.h>
 #include <RenderData/RenderVolumeLightmapDesc.h>
 #include <RenderData/ViewDesc.h>
+#include <Renderer/SkyLight.h>
 #include <Renderer/VolumeLightmapSamples.h>
 #include <Renderer/VolumetricFog.h>
 #include <Renderer/VolumetricFogGrid.h>
@@ -136,8 +138,9 @@ rocks::render::VolumeLightmapSampleSettings
 VolumeLightmapSceneSampleSettings(rocks::render::RenderPath path) noexcept;
 // 볼륨 안개 설정이다. jitter와 history가 없어 froxel 중심을 읽는다.
 rocks::render::VolumetricFogSettings VolumeLightmapSceneFogSettings() noexcept;
-// 안개 프레임이 아니면 안개가 없다.
-rocks::render::RenderHeightFogDesc VolumeLightmapSceneFog(VolumeLightmapSceneFrame frame) noexcept;
+// 안개 프레임이 아니면 안개가 없다. 안개의 높이는 장면의 원점이다.
+rocks::render::RenderHeightFogDesc VolumeLightmapSceneFog(VolumeLightmapSceneFrame frame,
+                                                          const rocks::Vec3d& origin) noexcept;
 // 판과 막는 상자(cube 메시)다.
 rocks::Mat4d VolumeLightmapScenePlateTransform(VolumeLightmapScenePlate plate,
                                                const rocks::Vec3d& origin) noexcept;
@@ -168,8 +171,15 @@ rocks::Vec3d VolumeLightmapScenePlatePoint(VolumeLightmapScenePlate plate,
 // 볼륨 표본이 판(법선 −X)에 주는 조도 ÷ π다. SH의 앞 bandCount개 band(1–3)만 푼다.
 rocks::Vec3d VolumeLightmapSceneIrradiance(const rocks::VolumeLightmapSample& sample,
                                            rocks::uint32 bandCount) noexcept;
+// 장면이 읽어 온 하늘 조도 SH다(RendererGpu::LatestSkyLight). capture를 거르는 pass가 아래 반구의
+// 경계를 흐려, 비스듬한 방향의 값이 이상적인 반구의 식과 몇 %까지 다르다.
+struct VolumeLightmapSceneSkySh {
+    rocks::Vec4d packed[rocks::render::SkyIrradianceElementCount];
+};
+
 // 하늘 가림을 곱한 확산 ÷ 곱하지 않은 확산이다. ignoresNormal이면 bent normal로만 조회한다.
 double VolumeLightmapSceneSkyRatio(const rocks::VolumeLightmapSample& sample,
+                                   const VolumeLightmapSceneSkySh& sky,
                                    bool ignoresNormal) noexcept;
 // 가림 없는 하늘이 판에 주는 조도 ÷ π와, 반사 섞기가 나누는 하늘의 평균 밝기다.
 rocks::Vec3d VolumeLightmapSceneSkyIrradiance() noexcept;
@@ -177,10 +187,11 @@ double VolumeLightmapSceneSkyBrightness() noexcept;
 
 // frames는 프레임마다의 장면 색(RGBA16F, SpecifiedCaptureSceneSize)이다. readsMasks는 그 view가
 // 구운 mask를 읽었는가다(RenderViewResult::readsStaticShadows). layered는 다층 저장으로 그렸는가다.
-// base color를 두 번 양자화해 GBuffer에서 되돌린 색이 덜 정확하다.
+// base color를 두 번 양자화해 GBuffer에서 되돌린 색이 덜 정확하다. sky는 하늘 프레임의 조도다.
 void CheckVolumeLightmapScene(const rocks::Array<rocks::Array<rocks::uint8>>& frames,
                               const VolumeLightmapSceneVolume& base,
-                              const VolumeLightmapSceneVolume& part, const rocks::Vec3d& origin,
+                              const VolumeLightmapSceneVolume& part,
+                              const VolumeLightmapSceneSkySh& sky, const rocks::Vec3d& origin,
                               bool layered, bool readsMasks, DecalCheck check) noexcept;
 
 // 표본 구 프레임의 모든 화소를 CPU로 그린 구와 대조한다. 구가 없는 화소는 구를 그리지 않은

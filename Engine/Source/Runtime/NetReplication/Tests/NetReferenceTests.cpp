@@ -83,6 +83,8 @@ TEST(NetReference_TargetsMayComeLaterAndLeave) {
     (void)Deliver(server, client, connection);
     // 아직 복제하지 않는 객체는 null로 간다. 기다릴 대상도 아니다.
     CHECK((PointsNowhere(client, id) && client.replication.UnresolvedReferences() == 0));
+    const Guid field = server.FieldId(from.Handle(), "target");
+    CHECK(!client.replication.IsUnresolved(id, field));
 
     // 등록하면 가리키던 필드가 따라간다. 다만 이 연결에는 아직 보이지 않는다.
     const NetObjectId target =
@@ -91,6 +93,11 @@ TEST(NetReference_TargetsMayComeLaterAndLeave) {
     (void)Deliver(server, client, connection);
     CHECK((PointsNowhere(client, id) && client.replication.UnresolvedReferences() == 1));
     CHECK(client.stats.Value(StatReplUnresolvedRefs) == 1.0);
+    CHECK(client.replication.IsUnresolved(id, field));
+    CHECK(!client.replication.IsUnresolved(id, server.FieldId(from.Handle(), "members")));
+    CHECK((!client.replication.IsUnresolved(id, Guid{}) &&
+           !client.replication.IsUnresolved(target, field) &&
+           !client.replication.IsUnresolved(NetObjectId{}, field)));
 
     // 대상이 범위에 들고 나는 동안 가리키는 쪽은 다시 보내지 않는다.
     const uint64 records = RecordsOf(server, types, TypeIdOf<ReplicatedReferences>());
@@ -100,11 +107,13 @@ TEST(NetReference_TargetsMayComeLaterAndLeave) {
         (void)Deliver(server, client, connection);
         CHECK(PointsTo(client, id, {.object = target}));
         CHECK(client.replication.UnresolvedReferences() == 0);
+        CHECK(!client.replication.IsUnresolved(id, field));
         CHECK(!(client.replication.Find(target) == first));
         first = client.replication.Find(target);
         REQUIRE(server.replication.SetOwner(target, 0));
         (void)Deliver(server, client, connection);
         CHECK((PointsNowhere(client, id) && client.replication.UnresolvedReferences() == 1));
+        CHECK(client.replication.IsUnresolved(id, field));
     }
 
     CHECK(RecordsOf(server, types, TypeIdOf<ReplicatedReferences>()) == records);
@@ -114,6 +123,7 @@ TEST(NetReference_TargetsMayComeLaterAndLeave) {
     server.Pass();
     (void)Deliver(server, client, connection);
     CHECK((PointsNowhere(client, id) && client.replication.UnresolvedReferences() == 0));
+    CHECK(!client.replication.IsUnresolved(id, field));
     auto next = server.Make<ReplicatedWriter>();
     const NetObjectId reused = Register(server, {.root = next.Handle()});
     CHECK((reused.Index() == target.Index() && !(reused == target)));
@@ -130,6 +140,37 @@ TEST(NetReference_TargetsMayComeLaterAndLeave) {
     server.Pass();
     (void)Deliver(server, client, connection);
     CHECK(PointsNowhere(client, id));
+}
+
+// 배열과 맵의 필드는 원소 하나라도 대상을 기다리면 풀리지 않은 것이다.
+TEST(NetReference_FieldsKnowTheirMissingTargets) {
+    ReplicationTypes types;
+    ServerSide server(types);
+    ClientSide client(types);
+    const uint32 connection = Connect(server);
+    auto from = server.Make<ReplicatedReferences>();
+    auto shown = server.Make<ReplicatedWriter>();
+    auto hidden = server.Make<ReplicatedWriter>();
+    (void)Register(server, {.root = shown.Handle()});
+    const NetObjectId later =
+        Register(server, {.root = hidden.Handle(), .filter = NetObjectFilter::OwnerOnly});
+    Point(server, from, shown.Handle());
+    ReplicatedReferences& root = server.Get(from);
+    REQUIRE(root.members.TryPushBack(WeakObjectRef<Object>(shown.Handle())));
+    REQUIRE(root.members.TryPushBack(WeakObjectRef<Object>(hidden.Handle())));
+    REQUIRE(root.named.InsertOrAssign(int32{1}, WeakObjectRef<Object>(shown.Handle())));
+    server.Mark(from.Handle(), "members");
+    server.Mark(from.Handle(), "named");
+    const NetObjectId id = Register(server, {.root = from.Handle()});
+    server.Pass();
+    (void)Deliver(server, client, connection);
+    const auto unresolved = [&](StringView field) noexcept {
+        return client.replication.IsUnresolved(id, server.FieldId(from.Handle(), field));
+    };
+    CHECK((unresolved("members") && !unresolved("named") && !unresolved("target")));
+    REQUIRE(server.replication.SetOwner(later, connection));
+    (void)Deliver(server, client, connection);
+    CHECK((!unresolved("members") && !unresolved("named") && !unresolved("target")));
 }
 
 TEST(NetReference_LostTargetsAreWaitedFor) {

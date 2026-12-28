@@ -128,6 +128,16 @@ struct NetSchemaTraffic {
     uint64 large = 0;  // 한 패킷에 들어가지 않아 메시지로 보낸 레코드
 };
 
+// 연결 하나의 초기 집합이 어디까지 갔는지다(NetServerReplication::BeginInitialSync).
+struct NetInitialSync {
+    // 찍을 때 세기 시작한 객체다.
+    uint32 objects = 0;
+    // 그 가운데 상대가 받았는지 아직 모르는 것이다.
+    uint32 remaining = 0;
+    // 지금 메시지 하나에도 들어가지 않아 상대가 한 번도 받지 못한 객체다. 기다리지 않는다.
+    uint32 blocked = 0;
+};
+
 // 권한 쪽의 복제다(Docs/Design/GameNetworking 6·7장). 등록한 객체의 상태를 연결마다 필요한 만큼
 // State frame에 싣고, 패킷의 결말로 연결이 가진 상태를 따라간다. 세션과 World를 모른다.
 //
@@ -442,6 +452,30 @@ public:
     // 거짓이다.
     ROCKS_NETREPLICATION_API bool IsSettled(uint32 connection) const noexcept;
 
+    // 지금 이 연결에 가야 하지만 아직 받았는지 모르는 객체를 초기 집합으로 찍는다(6.68절). 이
+    // 뒤에 범위에 든 것은 세지 않는다. 그래서 객체가 계속 생겨도 끝난다. 레벨의 번호를 보낸
+    // 뒤(NetServerLevels::HasUnsent가 거짓일 때) 부른다. 그 전에는 셀 레코드가 없다. 다시 부르면
+    // 새로 찍는다. 없는 연결이면 아무것도 하지 않는다.
+    //
+    // 사용 예:
+    //   replication.BeginInitialSync(connection);
+    //   ...
+    //   // 결말을 받은 뒤마다
+    //   if (replication.InitialSyncOf(connection).remaining == 0) { /* 처음 상태를 다 받았다 */ }
+    ROCKS_NETREPLICATION_API void BeginInitialSync(uint32 connection) noexcept;
+
+    // 찍은 적이 없으면 objects와 remaining이 0이고, 없는 연결이면 모두 0이다.
+    ROCKS_NETREPLICATION_API NetInitialSync InitialSyncOf(uint32 connection) const noexcept;
+
+    // 이 연결이 객체를 이미 갖고 있거나 곧 받는지다. 범위 밖이거나 멈췄거나 너무 커서 갈 수 없으면
+    // 거짓이다. 받는 쪽에 "올 것이니 기다리라"고 말하기 전에 본다.
+    ROCKS_NETREPLICATION_API bool HasOrAwaits(uint32 connection, NetObjectId id) const noexcept;
+
+    // 남은 객체를 타입마다 센 글을 덧붙인다: "3 Door, 1 PlayerController". 타입은 셋까지다. 남은
+    // 것이 없으면 아무것도 쓰지 않는다. 오류: out의 것.
+    ROCKS_NETREPLICATION_API Result<void>
+    DescribeInitialSync(uint32 connection, StringBuilderBase& out) const noexcept;
+
     const NetStateStore& Store() const noexcept {
         return store_;
     }
@@ -596,7 +630,9 @@ private:
         uint16 inFlight = 0;    // 지금 회차의, 결말을 모르는 레코드
         uint16 outstanding = 0; // 모든 회차의
         NetRecordState state = NetRecordState::None;
-        uint8 epoch = 0;
+        uint8 epoch : 4 = 0; // EpochCount보다 작다
+        // 초기 집합에 들고, 상대가 받았는지 아직 모른다. EndInitial만 끈다.
+        bool initial : 1 = false;
         // outstanding이 마지막으로 0이던 뒤에 지나간 회차다.
         uint8 epochsUsed = 0;
         bool everSent : 1 = false;
@@ -702,6 +738,8 @@ private:
         // 결말을 모르는 레코드의 수다.
         uint32 outstanding = 0;
         uint32 blocked = 0;
+        // remaining은 Record::initial이 켜진 레코드의 수다.
+        NetInitialSync initial;
     };
 
     struct Written {
@@ -809,6 +847,16 @@ private:
     void Refresh(Connection& connection, uint32 index) noexcept;
     void SetPending(Connection& connection, uint32 index, bool on) noexcept;
     static void SetBlocked(Connection& connection, Record& record, bool on) noexcept;
+    // 범위에서 나간 객체를 받는 쪽에 둔 채 멈춘다.
+    static void Pause(Connection& connection, Record& record) noexcept;
+
+    // 초기 집합이다(NetServerReplicationSync.cpp).
+
+    // 찍을 때 기다려야 하는 레코드인지다.
+    static bool NeedsInitial(const Record& record, const Slot& slot) noexcept;
+    // 이 레코드를 더 기다리지 않는다. 받았거나, 갈 까닭이 없어졌다. 레코드의 상태를 바꾸는 가장
+    // 안쪽 함수가 부른다. 빠뜨리면 접속이 끝나지 않는다.
+    static void EndInitial(Connection& connection, Record& record) noexcept;
 
     NetStateRef StateOf(const NetObjectPart& part) const noexcept;
     NetFieldMask VisibleFields(uint32 number, const Slot& slot, const NetObjectPart& part,

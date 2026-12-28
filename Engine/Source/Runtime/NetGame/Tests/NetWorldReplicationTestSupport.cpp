@@ -41,6 +41,8 @@ Result<void> GameLogCounter::Write(const LogEvent& event) noexcept {
         return Result<void>::Success();
     }
 
+    notes += ours && event.level == LogLevel::Info && !noteText.IsEmpty() &&
+             event.message.Contains(noteText, StringComparison::CaseSensitive);
     warnings += ours && event.level == LogLevel::Warning;
     errors += ours && event.level == LogLevel::Error;
     const bool below = event.category == StringView("NetRepl");
