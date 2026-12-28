@@ -1182,6 +1182,44 @@ TEST(ActorDuplicate_RegisterFailureLeavesNothing) {
     CHECK(fixture.Duplicate(sources, copies));
 }
 
+// 편집 데이터를 쓰지 못하거나 읽지 못하면 사본이 남지 않는다.
+TEST(ActorDuplicate_NativeDataFailureLeavesNothing) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    const ObjectHandle first = fixture.Spawn("First", Vec3d::Zero());
+    const ObjectHandle second = fixture.Spawn("Second", Vec3d::Zero());
+    REQUIRE(world.AddComponent<NativePayloadComponent>(first));
+    auto part = world.AddComponent<NativePayloadComponent>(second);
+    REQUIRE(part);
+    const usize count = fixture.ActorCount();
+    const ObjectHandle sources[] = {first, second};
+    const auto prepare = [&](ErrorCode failWrite, uint8 firstByte) noexcept {
+        CHECK(world.With<NativePayloadComponent>(part.Value(),
+                                                 [&](NativePayloadComponent& value) noexcept {
+                                                     value.failWrite = failWrite;
+                                                     value.payload.Clear();
+                                                     return value.payload.TryPushBack(firstByte);
+                                                 }));
+    };
+    const auto refuses = [&](ErrorCode error) noexcept {
+        ObjectHandle copies[2];
+        CHECK(ErrorOf(fixture.Duplicate(sources, copies)) == error);
+        CHECK(world.Settle());
+        CHECK(copies[0].IsNull() && copies[1].IsNull());
+        CHECK(fixture.ActorCount() == count);
+        CHECK(fixture.History().UndoCount() == 0);
+    };
+    prepare(ErrorCode::TypeMismatch, 1);
+    refuses(ErrorCode::TypeMismatch);
+    prepare(ErrorCode::None, world_fixture::NativePayloadPoison);
+    refuses(ErrorCode::CorruptData);
+
+    prepare(ErrorCode::None, 1);
+    ObjectHandle copies[2];
+    CHECK(fixture.Duplicate(sources, copies));
+}
+
 // 편집 기반의 할당이 어느 자리에서 실패해도 사본이 남지 않는다.
 TEST(ActorDuplicate_AllocationFailuresLeaveNothing) {
     Fixture fixture;

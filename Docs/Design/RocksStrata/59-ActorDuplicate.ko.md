@@ -6,7 +6,7 @@
 
 편집 World의 Actor 여럿을 한 번에 복제하고 기록하는 함수 `DuplicateActorsRecorded`다. Duplicate 명령(Strata)과 지형의 script brush 목록이 쓴다. [40장](40-PeerRequests.ko.md) NP3(편집 데이터 hook의 용도 `Duplicate`)을 여기서 쓴다.
 
-상태: 개정 4(2026-12-29 — 일부와 등록 전 hook, Terrain AD3b). 개정 3은 AD1 구현이다. 바뀐 것은 59.10절에 있다.
+상태: 개정 5(2026-12-29 — `Terrain`을 복제할 수 있음, AD3b 리뷰 반영). 개정 4는 일부와 등록 전 hook(Terrain AD3b)이다. 개정 3은 AD1 구현이다. 바뀐 것은 59.10절에 있다.
 
 ### 59.1 확인한 UE 5.8 사실
 
@@ -68,7 +68,7 @@ Result<void> DuplicateActorsRecorded(TransactionHistory& history, World& world,
 
 - Transaction은 부르는 쪽이 연다. 이 함수는 구조 단계 하나를 더한다. 열린 Transaction이 없을 때의 동작과 진입 검사는 `SpawnActorsRecorded`와 같다.
 - 선택은 바꾸지 않는다. 지형의 규칙(사본을 edit layer의 끝에 더하기)도 부르는 쪽이 같은 Transaction에서 한다.
-- `Actor::CanBeDuplicated() const`는 에디터 전용 가상 함수다. 기본값은 "Outliner에 보이고(`IsListedInOutliner`) 레벨 스크립트가 아니다"이다. `TerrainProxy`가 거짓으로 재정의하므로 `Terrain`과 `TerrainRegion`을 복제하지 않는다. `LevelMeshBatchActor`는 보통 Actor처럼 복제한다.
+- `Actor::CanBeDuplicated() const`는 에디터 전용 가상 함수다. 기본값은 "Outliner에 보이고(`IsListedInOutliner`) 레벨 스크립트가 아니다"이다. `TerrainRegion`은 거짓으로 재정의한다. `Terrain`을 복제하면 region도 함께 복제한다([Terrain 19장](../Terrain/19-Duplicate.ko.md)). `LevelMeshBatchActor`는 보통 Actor처럼 복제한다.
 
 ### 59.4 순서
 
@@ -77,13 +77,13 @@ Result<void> DuplicateActorsRecorded(TransactionHistory& history, World& world,
 1. 진입 검사(`EnterStructural`), 목록 검사, Actor마다 `CheckActorDuplicate`. 기록 자리를 확보한다.
 2. 옮길 자리: offset이 0이 아니면 옮길 루트마다 소스에서 새 상대 위치를 계산한다. 부모의 크기가 0이라 계산할 수 없으면 여기서 실패한다. 옮길 루트는 부모가 사본이 아니거나 없는 것, 또는 위치가 절대(`absoluteLocation`)인 것이다. 함께 복제하는 부모를 따라가는 루트는 계산하지 않는다.
 3. 노드 모으기: 소스마다 `World::CollectSubtree`다. 저장하지 않는 객체(`IsUnsaveableObject`)와 그 아래는 뺀다.
-4. 저장: `SaveObjectGraphSet`. `UnsaveablePolicy::Exclude`, 집합 밖은 강한 것과 weak 모두 import, 한도는 레벨 본문과 같은 크기다(기본값 4096개는 Actor 천여 개면 넘는다). `DuplicateTransient`와 `NonTryoutDuplicateTransient` 필드는 뺀다. 편집 데이터는 `AppendNativeEditData(..., Duplicate)`로 함께 적는다.
+4. 저장: `SaveObjectGraphSet`. `UnsaveablePolicy::Exclude`, 집합 밖은 강한 것과 weak 모두 import, 한도는 레벨 본문과 같은 크기다(기본값 4096개는 Actor 천여 개면 넘는다). `DuplicateTransient`와 `NonTryoutDuplicateTransient` 필드는 뺀다.
 5. Entity ID: 소스마다 새 Guid를 먼저 낸다.
-6. 되살리기: World의 바깥 생성 허가로 만든 문맥에서 `ObjectGraphStage`로 객체를 만들고 필드를 채운다. 이미 없어진 weak 대상(타입이 빈 import)에는 null을 준다. `RemapStagedEntities`는 Level마다 부른다(`entityGuid`는 Level 안에서만 유일하다). `deriveExpanded`가 다른 Level에 있는 소스의 World ID에서 그 사본의 World ID로 가는 대응을 더한다. `PrepareActorCluster` 뒤 Commit하고 편집 데이터를 읽는다.
+6. 되살리기: World의 바깥 생성 허가로 만든 문맥에서 `ObjectGraphStage`로 객체를 만들고 필드를 채운다. 이미 없어진 weak 대상(타입이 빈 import)에는 null을 준다. `RemapStagedEntities`는 Level마다 부른다(`entityGuid`는 Level 안에서만 유일하다). `deriveExpanded`가 다른 Level에 있는 소스의 World ID에서 그 사본의 World ID로 가는 대응을 더한다. `PrepareActorCluster` 뒤 Commit하고, 편집 데이터를 노드 하나씩 소스에서 사본으로 옮긴다(용도 `Duplicate`).
 7. 넣기: Level마다 `World::AdoptActors`(`Placed`, `deferred`, 구간 하나)다. 같은 Level의 사본끼리의 부착은 여기서 이어진다.
 8. 부착: 소스의 부모와 socket을 읽어 사본의 부모와 다르면 `AttachTo(부모, KeepRelativeTransform, socket)`다. 부모가 사본이면 그 사본, 아니면 소스의 부모 그대로다. 저장하지 않는 component에 붙어 있던 것은 복사된 가장 가까운 조상에 World의 자리를 지켜 붙인다.
 9. 옮기기와 이름: 2에서 계산한 상대 위치를 쓴다. 회전과 크기는 쓰지 않는다. 이름은 59.6절이다.
-10. 이벤트 잇기(`BindEvents`, 함수를 찾지 못한 연결은 남긴다).
+10. 사본마다 `OnDuplicated`를 부르고 이벤트를 잇는다(`BindEvents`, 함수를 찾지 못한 연결은 남긴다).
 11. 부모부터 `FinishSpawning`을 부른다.
 12. 기록: 사본 전부와 루트를 넘는 부착을 생성 기록 하나로 남긴다. 사본끼리의 강한 참조 가운데 끊을 수 없는 것(Required 필드, 되쓸 수 없는 모양)이 있으면 undo할 수 없으므로 `Unsupported`로 실패한다. 삭제의 규칙과 같다. 되쓸 수 없는 모양이라도 자기 Actor 안만 가리키면 끊을 일이 없으므로 받는다. 소스의 부모가 다른 Level에 있으면 부착의 기록이 그 Level의 package도 바뀐 것으로 표시한다.
 
@@ -98,6 +98,7 @@ undo는 부착을 떼고, 사본끼리의 강한 참조를 끊고, 스냅샷을 
 - `CollectDuplicateEntries`가 받은 목록 뒤에 일부를 더하고 묶음의 번호를 정한다. `copies`는 받은 목록의 사본만 돌려준다.
 - `Finish`가 이벤트를 잇기 전에 사본마다 `Actor::OnDuplicated`, `Component::OnDuplicated`를 부른다. 문맥은 `ActorDuplicateContext`다.
 - 편집 데이터는 사본을 만든 뒤 노드 하나씩 옮긴다. 모든 노드의 byte를 한꺼번에 들지 않는다.
+- `Terrain`과 region, 패치, brush가 이 함수를 쓴다(AD3).
 - 삭제와 생성의 스냅샷도 복제와 같은 그래프 한도(`MakeStructuralGraphLimits`)를 쓴다.
 
 ### 59.5 값의 규칙
@@ -130,6 +131,10 @@ undo는 부착을 떼고, 사본끼리의 강한 참조를 끊고, 스냅샷을 
 | 이 World의 Actor가 아님 | `GetActorState`의 오류 |
 | `CheckActorDuplicate`가 `None`이 아님 | `Unsupported`와 까닭을 적은 Warning |
 | 편집 World가 아님, Tick이나 hook 안, 다른 편집 진행 중 | `SpawnActorsRecorded`와 같다 |
+| 둘이 같은 Actor를 일부라고 함, 한 Actor가 같은 일부를 두 번 줌, 자기의 일부임 | `InvalidArgument`와 Warning |
+| 일부가 prefab 인스턴스의 것이거나 저장하지 않는 것 | `Unsupported`와 Warning |
+| 일부가 이 World의 살아 있는 Actor가 아님, `AppendDuplicateParts`의 실패 | 그 오류와 Warning |
+| `OnDuplicated`의 실패, 편집 데이터를 쓰거나 읽지 못함 | 그 오류. 사본을 모두 지운다 |
 | 옮긴 자리를 부모 기준으로 나타낼 수 없음 | `InvalidArgument`와 Warning. 아무것도 만들지 않는다 |
 | 사본끼리의 강한 참조를 끊을 수 없음(기록할 때만) | `Unsupported`와 Warning |
 | 그래프 한도 초과 | `CapacityExceeded` |
@@ -144,7 +149,6 @@ undo는 부착을 떼고, 사본끼리의 강한 참조를 끊고, 스냅샷을 
 | 코드 | 내용 |
 |---|---|
 | AD2 | prefab 인스턴스의 복제(배치 기록을 새 `instanceGuid`로 만들고 펼친다) |
-| AD3 | `Terrain`의 복제. 설계는 [Terrain 19장](../Terrain/19-Duplicate.ko.md)이다. 이 장의 함수에 일부(`AppendDuplicateParts`), 등록 전 hook(`OnDuplicated`), 구조 기록의 한도를 더한다 |
 | AD4 | 다른 Level에 만들기와 클립보드(문구 id 재발급 — LZ5c2c) |
 
 ### 59.9 시험
@@ -163,7 +167,7 @@ EditorTests의 `ActorDuplicate_*`.
 | 거부 | 까닭마다 하나와 아무것도 남지 않음 |
 | undo와 redo | 구조 단계 하나, 같은 handle, 부착과 자식 차례, 서로 가리키는 강한 참조, 값, redo 뒤 다시 undo. `SpawnActorsRecorded`로 만든 서로 가리키는 둘 |
 | 한도 | 노드가 4096개를 넘는 복제 |
-| 실패 | 등록 실패, 할당 실패를 자리마다 |
+| 실패 | 등록 실패, 편집 데이터의 쓰기와 읽기 실패, 할당 실패를 자리마다 |
 | 일부 | 일부의 일부, 목록에도 있는 일부, 까닭마다 거부, undo와 redo |
 | 등록 전 hook | 때와 차례, 묶음마다 다른 새 Guid, hook의 실패, redo에서 부르지 않음 |
 

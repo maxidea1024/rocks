@@ -37,6 +37,7 @@ namespace {
 constexpr usize MaxLinks = 8;
 constexpr usize MaxCalls = 32;
 constexpr Guid OldGuid{0x11, 0x22};
+constexpr StringView HookLabel = "Named by the hook";
 
 // part가 owner의 일부다.
 struct PartLink {
@@ -66,6 +67,8 @@ struct PartsWatch {
     usize callCount = 0;
     // 0이 아니면 그 차례의 hook이 실패한다(1부터).
     usize failAt = 0;
+    // 참이면 Actor의 hook이 이름을 HookLabel로 바꾼다.
+    bool relabel = false;
     // 사본이 아닌 Actor다.
     ObjectHandle stranger{};
 };
@@ -119,6 +122,12 @@ Result<void> RecordActorHook(ActorDuplicateContext& context, Actor& actor) noexc
                                                         });
     if (!placed) {
         return placed;
+    }
+
+    if (g_parts.relabel) {
+        if (auto labeled = actor.SetLabel(HookLabel); !labeled) {
+            return labeled;
+        }
     }
 
     return RecordHook(context, actor.Handle(), call);
@@ -337,6 +346,7 @@ TEST(ActorDuplicate_PartsComeAlong) {
     const usize count = fixture.ActorCount();
     const ObjectHandle sources[] = {board};
     ObjectHandle copies[1];
+    g_parts.relabel = true;
     REQUIRE(fixture.Duplicate(sources, copies, Vec3d(0.0, 5.0, 0.0)));
     CHECK(fixture.ActorCount() == count + 3);
     CHECK(g_parts.callCount == 3);
@@ -351,6 +361,19 @@ TEST(ActorDuplicate_PartsComeAlong) {
     // 한 묶음은 같은 옛 값에 같은 새 값을 받는다.
     CHECK(boardCall->fresh == pieceCall->fresh);
     CHECK(boardCall->fresh == innerCall->fresh);
+    // hook이 저장하는 값을 바꾸면 기록에도 든다.
+    const ObjectHandle made[] = {boardCall->copy, pieceCall->copy, innerCall->copy};
+    const auto hookLabelsKept = [&]() noexcept {
+        bool kept = true;
+        for (const ObjectHandle copy : made) {
+            auto same = fixture.world->With<Actor>(
+                copy, [](Actor& actor) noexcept { return actor.Label() == HookLabel; });
+            kept = kept && same && same.Value();
+        }
+
+        return kept;
+    };
+    CHECK(hookLabelsKept());
 
     TransactionHistory& history = fixture.editing->History();
     CHECK(history.UndoCount() == 1);
@@ -360,6 +383,7 @@ TEST(ActorDuplicate_PartsComeAlong) {
     CHECK(fixture.ActorCount() == count + 3);
     // 되돌리기는 hook을 부르지 않는다.
     CHECK(g_parts.callCount == 3);
+    CHECK(hookLabelsKept());
 }
 
 // 목록에도 있는 일부는 한 번만 복제하고 그 자리에 사본을 준다. 차례는 상관없다.
@@ -412,6 +436,12 @@ TEST(ActorDuplicate_PartsRefusals) {
     fixture.Link(other, piece);
     const ObjectHandle both[] = {board, other};
     CHECK(fixture.Refuses(both, ErrorCode::InvalidArgument));
+
+    // 같은 일부를 두 번 준다.
+    g_parts.linkCount = 0;
+    fixture.Link(board, piece);
+    fixture.Link(board, piece);
+    CHECK(fixture.Refuses(one, ErrorCode::InvalidArgument));
 
     // 자기의 일부다.
     g_parts.linkCount = 0;

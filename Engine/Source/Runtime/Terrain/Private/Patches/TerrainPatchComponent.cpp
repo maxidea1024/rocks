@@ -13,6 +13,8 @@
 #include <World/Actor.generated.h>
 #include <World/World.h>
 
+#include "../TerrainDuplicateLayer.h"
+
 namespace rocks {
 
 namespace {
@@ -24,6 +26,17 @@ constexpr StringView PatchKeyDomain = "rocks.terrain.patch";
 TerrainPatchComponent::TerrainPatchComponent(Allocator& allocator) noexcept
     : SceneComponent(allocator), terrain_(allocator) {
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> TerrainPatchComponent::OnDuplicated(ActorDuplicateContext& context) noexcept {
+    if (auto done = SceneComponent::OnDuplicated(context); !done) {
+        return done;
+    }
+
+    // 아직 등록하지 않아 바뀐 것을 알릴 곳이 없다.
+    return FollowDuplicatedTerrain(GetWorld(), context, GetOwner(), terrain_, editLayer_);
+}
+#endif
 
 Result<void> TerrainPatchComponent::SetPatchEnabled(bool enabled) noexcept {
     return patchEnabled_ == enabled ? Result<void>::Success() : AssignPatchEnabled(enabled);

@@ -500,7 +500,8 @@ public:
 #if ROCKS_WITH_EDITOR_DATA
     // 이 Actor를 복제할 때 반드시 함께 복제할, 이 Actor의 일부인 Actor를 out 끝에 더한다(지형의
     // region — Docs/Design/Terrain 19.3절). 부착한 자식은 일부가 아니다. World를 바꾸지 않는다.
-    // 둘이 같은 Actor를 일부라고 하면 복제가 실패한다. 오류면 복제가 실패한다.
+    // 둘이 같은 Actor를 일부라고 하거나 같은 것을 두 번 더하면 복제가 실패한다. 오류를 돌려주면
+    // 복제가 실패한다.
     //
     // 사용 예:
     //   Result<void> Board::AppendDuplicateParts(Array<ObjectHandle>& out) const noexcept {

@@ -94,6 +94,12 @@ public:
         return nullptr;
     }
 
+#if ROCKS_WITH_EDITOR_DATA
+    // 지형도 함께 복제했으면 editLayer를 사본의 layer로 바꾼다(Docs/Design/Terrain 19.5절). 아니면
+    // 원래 지형에 그대로 붙는다.
+    Result<void> OnDuplicated(ActorDuplicateContext& context) noexcept override;
+#endif
+
 protected:
     Result<void> OnRegister() noexcept override;
     void OnUnregister() noexcept override;

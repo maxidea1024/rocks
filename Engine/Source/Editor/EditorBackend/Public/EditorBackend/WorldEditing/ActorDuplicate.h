@@ -74,13 +74,14 @@ struct ActorDuplicateOptions {
 // 오류(어느 것이든 만든 것을 남기지 않는다):
 // - InvalidArgument: 빈 sources, 크기가 다른 copies, 같은 Actor 둘, 파괴 대기 Actor, 유한하지 않은
 //   offset, 옮긴 자리를 부모 기준으로 나타낼 수 없음(부모의 크기가 0), 두 Actor가 같은 Actor를
-//   일부라고 함.
+//   일부라고 함, 한 Actor가 같은 일부를 두 번 줌, Actor가 자기의 일부임(다른 일부를 거쳐서도).
 // - Unsupported: CheckActorDuplicate가 None이 아님(sources에 있는 다른 Actor의 일부면
 //   ClassRefuses는 받는다), 일부가 prefab 인스턴스의 것이거나 저장하지 않는 것임, 편집 World가
 //   아님, 사본끼리의 Required 참조라 undo가 끊을 수 없음(기록할 때만).
 // - Busy: Tick이나 hook 안, 다른 편집 진행 중.
 // - CapacityExceeded: 레벨 하나의 한도를 넘는 객체 수.
-// - 그 밖: OnDuplicated의 오류, Actor의 등록 실패(World::FinishSpawning의 오류), 할당 실패.
+// - 그 밖: AppendDuplicateParts와 OnDuplicated의 오류, 편집 데이터 hook의 오류, Actor의 등록
+// 실패(World::FinishSpawning의 오류), 할당 실패.
 //
 // 스레드: World 게임 스레드 전용이다.
 ROCKS_EDITORBACKEND_API Result<void>

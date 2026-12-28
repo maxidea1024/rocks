@@ -71,6 +71,10 @@ public:
     // brush를 받는 첫 layer, 지형을 비우면 0이다.
     Result<void> CollectEditCompanions(EditCompanions& out) const noexcept;
     void AfterEdit(const EditChange& change) noexcept;
+
+    // 지형도 함께 복제했으면 editLayer를 사본의 layer로 바꾼다(Docs/Design/Terrain 19.5절). 아니면
+    // 원래 지형에 그대로 붙는다.
+    Result<void> OnDuplicated(ActorDuplicateContext& context) noexcept override;
 #endif
 
     // --- 값 ---

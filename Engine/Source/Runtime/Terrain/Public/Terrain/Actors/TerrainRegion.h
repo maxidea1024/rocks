@@ -58,6 +58,15 @@ public:
     // 실패하면 거짓과 Error 로그다. 예: const bool isOwn = region.IsOverridden("castShadow");
     bool IsOverridden(StringView name) const noexcept;
 
+    // region은 지형의 일부라 혼자 복제하지 않는다(UE ALandscapeStreamingProxy::ShouldExport).
+    // 지형을 복제하면 함께 복제된다(Docs/Design/Terrain 19장).
+    bool CanBeDuplicated() const noexcept override {
+        return false;
+    }
+
+    // TerrainProxy의 것에 더해, 도구가 지은 이름이면 새 주인의 이름으로 다시 짓는다.
+    Result<void> OnDuplicated(ActorDuplicateContext& context) noexcept override;
+
     // 등록된 지형의 주인이다(UE ALandscapeStreamingProxy::GetSceneOutlinerParent). 없으면 null이다.
     ObjectHandle OutlinerParent() const noexcept override;
 #endif

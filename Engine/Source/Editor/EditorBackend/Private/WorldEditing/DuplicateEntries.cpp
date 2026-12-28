@@ -73,6 +73,14 @@ Result<void> CheckDuplicateEntry(World& world, DuplicateGathering& state,
     const ObjectHandle actor = out[index].actor;
     auto refusal = CheckActorDuplicate(world, actor);
     if (!refusal) {
+        if (state.owners[index] != NoDuplicateOwner) {
+            Log::Warning(LogEditorBackend,
+                         "Actor #{Slot} cannot be duplicated: its part, actor #{Part}, is not a "
+                         "live actor of this world ({Error})",
+                         out[state.owners[index]].actor.slot, actor.slot,
+                         ErrorCodeName(refusal.Error()));
+        }
+
         return Result<void>::Failure(refusal.Error());
     }
 
@@ -111,6 +119,14 @@ Result<void> AddDuplicateParts(DuplicateGathering& state, Array<DuplicateEntry>&
             }
 
             continue;
+        }
+
+        if (state.owners[*place] == owner) {
+            Log::Warning(LogEditorBackend,
+                         "Actor #{Slot} lists its part, actor #{Part}, twice; no actor is "
+                         "duplicated",
+                         out[owner].actor.slot, part.slot);
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
         if (state.owners[*place] != NoDuplicateOwner) {
@@ -189,6 +205,10 @@ Result<void> CollectDuplicateEntries(Allocator& allocator, World& world,
             return actor.AppendDuplicateParts(parts);
         });
         if (!collected) {
+            Log::Warning(LogEditorBackend,
+                         "Actor #{Slot} cannot be duplicated: its parts could not be listed "
+                         "({Error})",
+                         out[index].actor.slot, ErrorCodeName(collected.Error()));
             return collected;
         }
 

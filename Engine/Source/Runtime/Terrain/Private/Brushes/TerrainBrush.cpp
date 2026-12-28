@@ -13,6 +13,8 @@
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
 
+#include "../TerrainDuplicateLayer.h"
+
 namespace rocks {
 
 namespace {
@@ -38,6 +40,17 @@ Result<void> TerrainBrush::InitSubobjectDefaults(SubobjectDefaultsContext& conte
         return Result<void>::Success();
     });
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> TerrainBrush::OnDuplicated(ActorDuplicateContext& context) noexcept {
+    if (auto done = Actor::OnDuplicated(context); !done) {
+        return done;
+    }
+
+    // 아직 등록하지 않아 바뀐 것을 알릴 곳이 없다.
+    return FollowDuplicatedTerrain(GetWorld(), context, Handle(), terrain_, editLayer_);
+}
+#endif
 
 Result<void> TerrainBrush::SetAffectsHeight(bool affects) noexcept {
     return affectHeight_ == affects ? Result<void>::Success() : AssignAffectHeight(affects);

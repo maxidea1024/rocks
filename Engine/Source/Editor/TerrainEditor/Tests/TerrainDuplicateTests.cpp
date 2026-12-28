@@ -1,0 +1,495 @@
+// 지형의 복제 시험이다(Docs/Design/Terrain 19장 — 에디터 데이터 빌드): 새 GUID와 region, 편집
+// 데이터, region의 이름, 함께 고른 것과 고르지 않은 패치와 brush, undo와 redo.
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+#include <Base/InitializerList.h>
+#include <EditorBackend/Transactions/TransactionScope.h>
+#include <EditorBackend/WorldEditing/ActorDuplicate.h>
+#include <Terrain/Actors/TerrainRegion.generated.h>
+#include <Terrain/Brushes/TerrainBrush.generated.h>
+#include <Terrain/Patches/TerrainPatchComponent.generated.h>
+#include <Terrain/World/TerrainInfo.h>
+#include <TerrainEditor/TerrainEditorMerge.h>
+#include <TerrainEditor/TerrainEditorPatchBindings.h>
+#include <TestSupport/Test.h>
+
+#include "../../../Developer/TerrainTools/Tests/TerrainPatchTestSupport.h"
+#include "../../../Runtime/Terrain/Tests/TerrainBrushTestSupport.h"
+#include "TerrainEditorTestSupport.h"
+
+namespace rocks::test::terrain_editor::duplicate_tests_file {
+
+using editor::ActorDuplicateRefusal;
+using editor::CheckActorDuplicate;
+using editor::TransactionScope;
+
+namespace {
+
+constexpr Vec3d DuplicateOffset(0.0, 200000.0, 0.0);
+constexpr usize DuplicateMaxSources = 4;
+constexpr Guid DuplicateNeighborGuid{0x6e656967ull, 1};
+
+// 주인과 region 하나가 있는 지형이다. 처리기는 필요한 시험만 단다.
+struct DuplicateScene {
+    explicit DuplicateScene(bool withMerge) noexcept
+        : editor(OpsLayerCount, true, true),
+          types(editor.scene.fixture.types, editor.scene.fixture.world),
+          merge(editor.GetWorld(), editor.History(), paint, TerrainTestCollision(),
+                TerrainTestSplineModulation(), TerrainTestSplineMeshes()),
+          placer(editor.scene) {
+        if (!editor.ready || !LinkRegion()) {
+            return;
+        }
+
+        auto unrecorded = editor.History().BeginUnrecorded();
+        if (!unrecorded) {
+            return;
+        }
+
+        placer.Process(TerrainMergeKind::Heightmap | TerrainMergeKind::Weightmap);
+        attached = withMerge && merge.Attach().IsOk();
+        ready = attached == withMerge;
+    }
+
+    ~DuplicateScene() {
+        if (attached) {
+            merge.Detach();
+        }
+
+        // 편집 객체가 World를 빌린다. 형을 풀기 전에 World가 사라지므로 먼저 없앤다.
+        editor.editing.Reset();
+    }
+
+    World& GetWorld() noexcept {
+        return editor.GetWorld();
+    }
+
+    ObjectHandle Owner() const noexcept {
+        return editor.scene.owner;
+    }
+
+    ObjectHandle Region() const noexcept {
+        return editor.scene.region;
+    }
+
+    // region이 주인을 가리키게 한다. 격자는 component 하나다.
+    bool LinkRegion() noexcept {
+        World& world = GetWorld();
+        auto ref = world.MakeEntityRef(TerrainAllocator(), Owner());
+        return ref &&
+               world
+                   .With<TerrainRegion>(Region(),
+                                        [&](TerrainRegion& region) noexcept {
+                                            return region.terrain.Assign(ref.Value());
+                                        })
+                   .IsOk() &&
+               world
+                   .With<Terrain>(
+                       Owner(), [](Terrain& terrain) noexcept { terrain.gridSizeInComponents = 1; })
+                   .IsOk();
+    }
+
+    bool SetLabel(ObjectHandle actor, StringView label) noexcept {
+        return GetWorld()
+            .With<Actor>(actor, [&](Actor& value) noexcept { return value.SetLabel(label); })
+            .IsOk();
+    }
+
+    bool LabelIs(ObjectHandle actor, StringView label) noexcept {
+        auto same = GetWorld().With<Actor>(
+            actor, [&](Actor& value) noexcept { return value.Label() == label; });
+        return same && same.Value();
+    }
+
+    // sources를 Transaction 하나에서 복제한다. 실패하면 거짓이다.
+    bool Duplicate(Span<const ObjectHandle> sources,
+                   const Vec3d& offset = DuplicateOffset) noexcept {
+        TransactionScope scope(editor.History(), "Duplicate Terrain");
+        return editor::DuplicateActorsRecorded(editor.History(), GetWorld(), sources,
+                                               {.offset = offset},
+                                               Span<ObjectHandle>(copies, sources.Size()))
+            .IsOk();
+    }
+
+    Guid GuidOf(ObjectHandle proxy) noexcept {
+        auto guid = GetWorld().With<TerrainProxy>(
+            proxy, [](TerrainProxy& value) noexcept { return value.terrainGuid; });
+        CHECK(guid);
+        return guid ? guid.Value() : Guid{};
+    }
+
+    // terrain의 edit layer GUID를 차례로 담는다.
+    void LayersOf(ObjectHandle terrain, Array<Guid>& out) noexcept {
+        out.Clear();
+        CHECK(GetWorld().With<Terrain>(terrain, [&](Terrain& value) noexcept {
+            for (const ObjectHandle layer : value.editLayers.View()) {
+                CHECK(
+                    GetWorld().With<TerrainEditLayer>(layer, [&](TerrainEditLayer& item) noexcept {
+                        CHECK(out.TryPushBack(item.guid));
+                    }));
+            }
+        }));
+    }
+
+    const TerrainInfo* InfoOf(const Guid& guid) noexcept {
+        return editor.scene.Subsystem().FindInfo(guid);
+    }
+
+    // 두 칸의 병합된 높이다.
+    void Heights(const Guid& guid, Array<uint16>& out) noexcept {
+        REQUIRE(out.TryResize(PatchBothCount));
+        TerrainDiscardChangeSink sink;
+        auto edit = TerrainWorldEdit::Open(GetWorld(), guid, sink);
+        REQUIRE(edit);
+        REQUIRE(edit.Value().Data().ReadMergedHeights(PatchBoth, out.View()));
+    }
+
+    // brush나 패치가 가리키는 지형이다.
+    template <class T>
+    ObjectHandle TerrainOf(ObjectHandle object) noexcept {
+        EntityRef ref(TerrainAllocator());
+        CHECK(GetWorld().With<T>(object, [&](T& value) noexcept {
+            auto made = value.TerrainRef().ToRef(TerrainAllocator());
+            CHECK(made);
+            if (made) {
+                ref = Move(made.Value());
+            }
+        }));
+        return GetWorld().Resolve(ref);
+    }
+
+    template <class T>
+    Guid LayerOf(ObjectHandle object) noexcept {
+        auto layer =
+            GetWorld().With<T>(object, [](T& value) noexcept { return value.EditLayer(); });
+        CHECK(layer);
+        return layer ? layer.Value() : Guid{};
+    }
+
+    // Actor의 패치다.
+    ObjectHandle PatchOf(ObjectHandle actor) noexcept {
+        Array<ObjectHandle> parts(TerrainAllocator());
+        CHECK(GetWorld().With<Actor>(
+            actor, [&](Actor& value) noexcept { CHECK(parts.TryAppend(value.Components())); }));
+        for (const ObjectHandle part : parts) {
+            if (GetWorld().With<TerrainPatchComponent>(part,
+                                                       [](TerrainPatchComponent&) noexcept {})) {
+                return part;
+            }
+        }
+
+        return {};
+    }
+
+    EditorScene editor;
+    TerrainBrushTypes types;
+    OpsPaintTable paint;
+    TerrainEditorMerge merge;
+    PatchPlacer placer;
+    // 마지막 복제의 사본이다.
+    ObjectHandle copies[DuplicateMaxSources] = {};
+    bool attached = false;
+    bool ready = false;
+};
+
+bool DuplicateNearHeights(const Array<uint16>& left, const Array<uint16>& right) noexcept {
+    bool near_ = left.Size() == right.Size() && !left.IsEmpty();
+    for (usize index = 0; near_ && index < left.Size(); ++index) {
+        near_ = PatchNear(left[index], right[index]);
+    }
+
+    return near_;
+}
+
+} // namespace
+
+// 사본은 자기 GUID, region, layer를 갖는다. 편집 데이터는 같고 새 layer를 가리킨다. 원래 지형은
+// 그대로다.
+TEST(TerrainDuplicate_MakesSeparateTerrain) {
+    DuplicateScene scene(false);
+    REQUIRE(scene.ready);
+    World& world = scene.GetWorld();
+    REQUIRE(scene.SetLabel(scene.Owner(), "Alps"));
+    REQUIRE(scene.SetLabel(scene.Region(), "Alps_Region_X1_Y0"));
+    REQUIRE(world.With<Terrain>(scene.Owner(), [&](Terrain& terrain) noexcept {
+        TerrainPolyteGroup group(world.Objects().ObjectAllocator());
+        return terrain.polyteGroups.TryPushBack(Move(group));
+    }));
+    REQUIRE(world.With<TerrainComponent>(
+        scene.editor.scene.component, [](TerrainComponent& value) noexcept {
+            TerrainComponentEditData& data = *value.EditData();
+            data.neighborEdges.directions[0].terrainGuid = DuplicateNeighborGuid;
+            CHECK(data.neighborEdges.directions[0].heights.TryPushBack(uint16{1}));
+            TerrainBrushStageData base;
+            base.layer = OpsLayerGuid(OpsBase);
+            base.staleStates = TerrainMergeKind::Heightmap;
+            TerrainBrushStageData upper;
+            upper.layer = OpsLayerGuid(OpsUpper);
+            upper.staleStates = TerrainMergeKind::Weightmap;
+            CHECK(data.merged.brushStages.TryPushBack(Move(base)));
+            CHECK(data.merged.brushStages.TryPushBack(Move(upper)));
+        }));
+
+    auto refusal = CheckActorDuplicate(world, scene.Region());
+    CHECK(refusal && refusal.Value() == ActorDuplicateRefusal::ClassRefuses);
+    const ObjectHandle alone[] = {scene.Region()};
+    CHECK(!scene.Duplicate(alone));
+
+    const ObjectHandle sources[] = {scene.Owner()};
+    REQUIRE(scene.Duplicate(sources));
+    const ObjectHandle copy = scene.copies[0];
+    const Guid guid = scene.GuidOf(copy);
+    CHECK(guid != Guid{} && guid != OpsTerrainGuid());
+    CHECK(scene.GuidOf(scene.Owner()) == OpsTerrainGuid());
+    CHECK(scene.LabelIs(copy, "Alps2"));
+
+    const TerrainInfo* const info = scene.InfoOf(guid);
+    REQUIRE(info != nullptr);
+    CHECK(info->Owner() == copy);
+    REQUIRE(info->RegionCount() == 1);
+    const ObjectHandle region = info->RegionAt(0);
+    CHECK(region != scene.Region());
+    CHECK(scene.LabelIs(region, "Alps2_Region_X1_Y0"));
+    CHECK(world.With<TerrainRegion>(region, [&](TerrainRegion& value) noexcept {
+        auto ref = value.terrain.ToRef(TerrainAllocator());
+        REQUIRE(ref);
+        CHECK(world.Resolve(ref.Value()) == copy);
+        CHECK((value.sectionBase == IntVec2{OpsQuads, 0}));
+    }));
+    const TerrainInfo* const original = scene.InfoOf(OpsTerrainGuid());
+    REQUIRE(original != nullptr);
+    CHECK(original->Owner() == scene.Owner());
+    CHECK(original->RegionCount() == 1 && original->RegionAt(0) == scene.Region());
+    // region의 자리가 주인과 이미 맞아 다시 맞출 것이 없다.
+    CHECK(scene.editor.EditorWarnings() == 0 && scene.editor.EditorErrors() == 0);
+
+    Array<Guid> layers(TerrainAllocator());
+    scene.LayersOf(copy, layers);
+    REQUIRE(layers.Size() == OpsLayerCount);
+    Array<Guid> kept(TerrainAllocator());
+    scene.LayersOf(scene.Owner(), kept);
+    for (usize index = 0; index < OpsLayerCount; ++index) {
+        CHECK(kept[index] == OpsLayerGuid(index));
+        CHECK(layers[index] != OpsLayerGuid(index) && layers[index] != Guid{});
+    }
+
+    const uint16 expected[OpsLayerCount] = {OpsBaseHeight, TerrainHeightCodec::DefaultHeight,
+                                            OpsUpperHeight};
+    for (const IntVec2 cell : {IntVec2{0, 0}, IntVec2{1, 0}}) {
+        CHECK(world.With<TerrainComponent>(
+            info->FindComponent(cell), [&](TerrainComponent& value) noexcept {
+                TerrainComponentEditData* const data = value.EditData();
+                REQUIRE(data != nullptr);
+                CHECK(data->Validate());
+                CHECK(data->layers.Size() == OpsLayerCount);
+                for (usize index = 0; index < OpsLayerCount; ++index) {
+                    CHECK(data->FindLayer(OpsLayerGuid(index)) == nullptr);
+                    TerrainEditLayerData* const layer = data->FindLayer(layers[index]);
+                    REQUIRE(layer != nullptr);
+                    CHECK(layer->heights[0] == expected[index]);
+                    // 사본을 고쳐도 원래 지형은 그대로다.
+                    layer->heights[0] = 1;
+                }
+
+                for (const TerrainNeighborEdge& edge : data->neighborEdges.directions) {
+                    CHECK(edge.IsEmpty());
+                }
+
+                const Array<TerrainBrushStageData>& stages = data->merged.brushStages;
+                CHECK(stages.Size() == (cell.x == 0 ? 2u : 0u));
+                for (const TerrainBrushStageData& stage : stages) {
+                    CHECK(stage.layer ==
+                          layers[stage.staleStates == TerrainMergeKind::Heightmap ? OpsBase
+                                                                                  : OpsUpper]);
+                }
+            }));
+    }
+
+    CHECK(world.With<TerrainComponent>(scene.editor.scene.component,
+                                       [&](TerrainComponent& value) noexcept {
+                                           const TerrainEditLayerData* const layer =
+                                               value.EditData()->FindLayer(OpsLayerGuid(OpsBase));
+                                           REQUIRE(layer != nullptr);
+                                           CHECK(layer->heights[0] == OpsBaseHeight);
+                                       }));
+    CHECK(world.With<Terrain>(
+        copy, [](Terrain& terrain) noexcept { CHECK(terrain.polyteGroups.IsEmpty()); }));
+    CHECK(world.With<Terrain>(
+        scene.Owner(), [](Terrain& terrain) noexcept { CHECK(terrain.polyteGroups.Size() == 1); }));
+
+    // undo 하나가 region까지 없애고, redo는 같은 GUID로 되살린다.
+    editor::TransactionHistory& history = scene.editor.History();
+    for (uint32 round = 0; round < 2; ++round) {
+        REQUIRE(history.Undo());
+        CHECK(scene.InfoOf(guid) == nullptr);
+        CHECK(original->RegionCount() == 1);
+        REQUIRE(history.Redo());
+        const TerrainInfo* const again = scene.InfoOf(guid);
+        REQUIRE(again != nullptr);
+        CHECK(again->Owner() == copy && again->RegionCount() == 1);
+        Array<Guid> restored(TerrainAllocator());
+        scene.LayersOf(copy, restored);
+        REQUIRE(restored.Size() == OpsLayerCount);
+        CHECK(restored[OpsUpper] == layers[OpsUpper]);
+    }
+}
+
+// 사용자가 지은 region의 이름은 Actor 복제의 규칙대로다. 주인을 가리키지 않는 region은 함께
+// 복제하지 않는다. 사본을 다시 복제할 수 있다.
+TEST(TerrainDuplicate_RegionNamesAndOwners) {
+    DuplicateScene scene(false);
+    REQUIRE(scene.ready);
+    REQUIRE(scene.SetLabel(scene.Owner(), "Alps"));
+    REQUIRE(scene.SetLabel(scene.Region(), "North"));
+    // region도 함께 골랐다. 한 번만 복제한다.
+    const ObjectHandle both[] = {scene.Region(), scene.Owner()};
+    REQUIRE(scene.Duplicate(both));
+    CHECK(scene.LabelIs(scene.copies[0], "North2"));
+    CHECK(scene.LabelIs(scene.copies[1], "Alps2"));
+    const ObjectHandle first = scene.copies[1];
+    const Guid firstGuid = scene.GuidOf(first);
+    REQUIRE(scene.InfoOf(firstGuid) != nullptr);
+    CHECK(scene.InfoOf(firstGuid)->RegionCount() == 1);
+    CHECK(scene.GuidOf(scene.copies[0]) == firstGuid);
+
+    const ObjectHandle again[] = {first};
+    REQUIRE(scene.Duplicate(again));
+    const Guid secondGuid = scene.GuidOf(scene.copies[0]);
+    CHECK(secondGuid != firstGuid && secondGuid != OpsTerrainGuid());
+    REQUIRE(scene.InfoOf(secondGuid) != nullptr);
+    CHECK(scene.InfoOf(secondGuid)->RegionCount() == 1);
+
+    REQUIRE(
+        scene.GetWorld().With<TerrainRegion>(scene.Region(), [](TerrainRegion& region) noexcept {
+            return region.terrain.Assign(EntityRef(TerrainAllocator()));
+        }));
+    const ObjectHandle owner[] = {scene.Owner()};
+    REQUIRE(scene.Duplicate(owner));
+    const TerrainInfo* const lone = scene.InfoOf(scene.GuidOf(scene.copies[0]));
+    REQUIRE(lone != nullptr);
+    CHECK(lone->RegionCount() == 0);
+    CHECK(scene.editor.EditorErrors() == 0);
+}
+
+// 함께 고른 패치는 사본에 붙고 앞뒤가 그대로라 땅의 모양이 같다. 고르지 않은 패치는 원래 지형에
+// 남고, 사본에서는 그 결과가 지워진다.
+TEST(TerrainDuplicate_Patches) {
+    DuplicateScene scene(true);
+    REQUIRE(scene.ready);
+    World& world = scene.GetWorld();
+    editor::TransactionHistory& history = scene.editor.History();
+    Array<uint16> bare(TerrainAllocator());
+    scene.Heights(OpsTerrainGuid(), bare);
+    ObjectHandle patches[2];
+    {
+        auto unrecorded = history.BeginUnrecorded();
+        REQUIRE(unrecorded);
+        REQUIRE(scene.placer.Prepare());
+        // 앞의 것이 위다. 다시 정하면 뒤의 것(AcquireHighest)이 위로 온다.
+        patches[0] = scene.placer.Add({.height = PatchLow, .priority = 1005.0});
+        patches[1] = scene.placer.Add({.height = PatchHigh, .radius = 12.0, .priority = 1003.0});
+        REQUIRE(!patches[0].IsNull() && !patches[1].IsNull());
+        for (usize index = 0; index < 2; ++index) {
+            REQUIRE(world.With<TerrainPatchComponent>(
+                patches[index], [index](TerrainPatchComponent& patch) noexcept {
+                    CHECK(patch.SetPriorityInitialization(
+                        index == 0 ? TerrainPatchPriorityInitialization::KeepOriginal
+                                   : TerrainPatchPriorityInitialization::AcquireHighest));
+                    return patch.MarkPlaced();
+                }));
+        }
+
+        scene.placer.Process(TerrainMergeKind::Heightmap | TerrainMergeKind::Weightmap);
+    }
+
+    Array<uint16> shaped(TerrainAllocator());
+    scene.Heights(OpsTerrainGuid(), shaped);
+    REQUIRE(!OpsSameHeights(shaped, bare));
+
+    const ObjectHandle all[] = {scene.Owner(), world.GetOwningActor(patches[0]),
+                                world.GetOwningActor(patches[1])};
+    REQUIRE(scene.Duplicate(all));
+    const ObjectHandle copy = scene.copies[0];
+    Array<Guid> layers(TerrainAllocator());
+    scene.LayersOf(copy, layers);
+    const double priorities[] = {1005.0, 1003.0};
+    for (usize index = 0; index < 2; ++index) {
+        const ObjectHandle made = scene.PatchOf(scene.copies[index + 1]);
+        REQUIRE(!made.IsNull());
+        CHECK(scene.TerrainOf<TerrainPatchComponent>(made) == copy);
+        CHECK(scene.TerrainOf<TerrainPatchComponent>(patches[index]) == scene.Owner());
+        CHECK(scene.LayerOf<TerrainPatchComponent>(patches[index]) == scene.placer.layer);
+        bool isOwn = false;
+        for (const Guid& layer : layers) {
+            isOwn = isOwn || layer == scene.LayerOf<TerrainPatchComponent>(made);
+        }
+
+        CHECK(isOwn);
+        CHECK(world.With<TerrainPatchComponent>(made, [&](TerrainPatchComponent& patch) noexcept {
+            CHECK(patch.Priority() == priorities[index]);
+        }));
+    }
+
+    CHECK(scene.merge.PatchBindings().ProblemCount() == 0);
+    Array<uint16> heights(TerrainAllocator());
+    scene.Heights(scene.GuidOf(copy), heights);
+    CHECK(DuplicateNearHeights(heights, shaped));
+    scene.Heights(OpsTerrainGuid(), heights);
+    CHECK(OpsSameHeights(heights, shaped));
+
+    // 지형만 고르면 패치는 따라오지 않는다.
+    const ObjectHandle only[] = {scene.Owner()};
+    REQUIRE(scene.Duplicate(only, DuplicateOffset * 2.0));
+    scene.Heights(scene.GuidOf(scene.copies[0]), heights);
+    CHECK(DuplicateNearHeights(heights, bare));
+    scene.Heights(OpsTerrainGuid(), heights);
+    CHECK(OpsSameHeights(heights, shaped));
+    for (const ObjectHandle patch : patches) {
+        CHECK(scene.TerrainOf<TerrainPatchComponent>(patch) == scene.Owner());
+    }
+
+    // 패치만 복제하면 원래 지형에 붙고 우선순위를 다시 정한다.
+    const ObjectHandle patch[] = {world.GetOwningActor(patches[1])};
+    REQUIRE(scene.Duplicate(patch, Vec3d::Zero()));
+    const ObjectHandle lone = scene.PatchOf(scene.copies[0]);
+    CHECK(scene.TerrainOf<TerrainPatchComponent>(lone) == scene.Owner());
+    CHECK(scene.LayerOf<TerrainPatchComponent>(lone) == scene.placer.layer);
+    CHECK(world.With<TerrainPatchComponent>(
+        lone, [](TerrainPatchComponent& value) noexcept { CHECK(value.Priority() > 1005.0); }));
+    CHECK(scene.editor.EditorErrors() == 0);
+}
+
+// 함께 고른 brush는 사본의 같은 layer에 붙는다. 혼자 복제한 brush는 원래 지형에 남는다.
+TEST(TerrainDuplicate_Brushes) {
+    DuplicateScene scene(false);
+    REQUIRE(scene.ready);
+    World& world = scene.GetWorld();
+    auto brush = world.SpawnActor<TestTerrainBrush>();
+    auto ref = world.MakeEntityRef(TerrainAllocator(), scene.Owner());
+    REQUIRE(brush && ref);
+    REQUIRE(world.With<TestTerrainBrush>(brush.Value(), [&](TestTerrainBrush& value) noexcept {
+        CHECK(value.SetTerrain(ref.Value()));
+        CHECK(value.SetEditLayer(OpsLayerGuid(OpsUpper)));
+        return value.MarkPlaced();
+    }));
+
+    const ObjectHandle both[] = {brush.Value(), scene.Owner()};
+    REQUIRE(scene.Duplicate(both));
+    Array<Guid> layers(TerrainAllocator());
+    scene.LayersOf(scene.copies[1], layers);
+    REQUIRE(layers.Size() == OpsLayerCount);
+    CHECK(scene.TerrainOf<TerrainBrush>(scene.copies[0]) == scene.copies[1]);
+    CHECK(scene.LayerOf<TerrainBrush>(scene.copies[0]) == layers[OpsUpper]);
+    CHECK(scene.TerrainOf<TerrainBrush>(brush.Value()) == scene.Owner());
+    CHECK(scene.LayerOf<TerrainBrush>(brush.Value()) == OpsLayerGuid(OpsUpper));
+
+    const ObjectHandle alone[] = {brush.Value()};
+    REQUIRE(scene.Duplicate(alone));
+    CHECK(scene.TerrainOf<TerrainBrush>(scene.copies[0]) == scene.Owner());
+    CHECK(scene.LayerOf<TerrainBrush>(scene.copies[0]) == OpsLayerGuid(OpsUpper));
+}
+
+} // namespace rocks::test::terrain_editor::duplicate_tests_file
+
+#endif // ROCKS_WITH_EDITOR_DATA

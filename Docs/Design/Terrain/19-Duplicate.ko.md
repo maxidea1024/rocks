@@ -6,7 +6,7 @@
 
 지형을 고르고 Duplicate하면 땅, 칠, edit layer, spline, region이 모두 같은 새 지형이 생긴다. 두 지형은 서로 독립이다. 바탕은 Actor 복제([RocksStrata 59장](../RocksStrata/59-ActorDuplicate.ko.md))다. 이 장은 지형이 거기에 더하는 것만 정한다.
 
-상태: 확정(교차 검증 반영 — 19.9절). 구현 전이다.
+상태: 구현(AD3a–AD3c, 개정 310). 교차 검증에서 바뀐 것은 19.9절이다. 측정이 남았다.
 
 ### 19.1 확인한 UE 5.8 사실
 
@@ -67,6 +67,8 @@ class ActorDuplicateContext {
 이미 있던 결함이다. 삭제와 undo의 스냅샷(`SubtreeRecord::Snapshot`)과 되살리기(`World::RestoreActor`, `RestoreComponent`)가 그래프의 기본 한도를 쓴다. 기본값은 객체 4096개, 64 MiB다. 63칸 component로 만든 4033² 지형은 region이 없으면 한 Actor가 객체 8천 개를 넘어서, 지우거나 만들기를 되돌리면 `CapacityExceeded`로 실패한다.
 
 레벨 본문과 같은 한도(`MakeLevelGraphLimits`, 외부 참조는 복제와 같은 수)를 쓴다. World 모듈은 레벨의 한도를 모르므로 되살리는 쪽이 `WorldRestoreLoaded::limits`로 준다. null이면 지금의 기본값이다.
+
+한도를 올리면 큰 지형의 삭제가 기록부의 스냅샷 예산에 걸린다. 예산을 넘은 삭제는 바로 되돌릴 수 있지만 다음 편집을 시작할 때 버려진다. 예산을 64 MiB에서 256 MiB로 올린다(UE `UndoBufferSize`와 같다). 그래도 혼자서 예산을 넘은 것을 버리면 이름과 크기를 Warning으로 남긴다([RocksStrata 17.8절](../RocksStrata/17-StructuralChanges.ko.md)).
 
 ### 19.5 지형이 하는 일
 
