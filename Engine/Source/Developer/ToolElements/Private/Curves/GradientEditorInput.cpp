@@ -42,6 +42,11 @@ Optional<GradientStopKind> GradientEditor::StripAt(Vec2 local) const noexcept {
                : Optional<GradientStopKind>{};
 }
 
+bool GradientEditor::IsStopAt(Vec2 position) const noexcept {
+    const Optional<Vec2> local = LocalPoint(*this, position);
+    return local && StopAt(*local) != nullptr;
+}
+
 const GradientStopMark* GradientEditor::StopAt(Vec2 local) const noexcept {
     const Optional<GradientStopKind> strip = StripAt(local);
     if (!strip) {

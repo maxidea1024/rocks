@@ -23,6 +23,7 @@
 #include <ToolElements/Time/TimeTick.h>
 #include <ToolElements/Time/TimeFormat.h>
 #include <UiCore/Element.h>
+#include <UiFramework/Menus/MenuBuilder.h>
 
 namespace rocks::ui {
 
@@ -35,7 +36,6 @@ class CurveKeyDrag;
 class CurveKeyInsertion;
 class LabelPool;
 class MenuAnchor;
-class MenuBuilder;
 class TextLabel;
 class TextShaper;
 class TimeScale;
@@ -221,6 +221,16 @@ public:
     const CommandList& Commands() const noexcept;
     // 열린 오른쪽 클릭 메뉴의 내용이다. 닫혀 있으면 null이다.
     Element* ContextMenuContent() const noexcept;
+    // 오른쪽 클릭 메뉴 끝에 항목을 더하는 함수다. 메뉴를 열 때마다 부른다. 구획은 함수가 연다. 빈
+    // 값이면 더하지 않는다.
+    //
+    // 사용 예:
+    //   view->SetMenuExtension(MenuFill::CreateLambda([this](MenuBuilder& menu) noexcept {
+    //       menu.BeginSection(DisplayText);
+    //       menu.AddEntry(ShowGradientText, {.execute = ...});
+    //       return Result<void>::Success();
+    //   }));
+    void SetMenuExtension(MenuFill&& fill) noexcept;
 
     // 소스가 바뀌었는지 지금 확인한다(보통은 프레임마다 스스로 한다).
     void Refresh() noexcept;
@@ -389,6 +399,7 @@ private:
     CurveSelection selection_;
     CurveTangentVisibility tangentVisibility_ = CurveTangentVisibility::Selected;
     ChangedHandler onViewChanged_;
+    MenuFill menuExtension_;
     ChangedHandler onSelectionChanged_;
     MulticastDelegate<void()> onKeysChanged_;
     mutable CurveSelectionInfo info_;

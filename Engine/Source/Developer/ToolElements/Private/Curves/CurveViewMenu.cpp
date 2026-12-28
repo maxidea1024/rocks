@@ -107,6 +107,10 @@ void CurveView::BuildExtrapolationMenu(MenuBuilder& menu, CurveSide side, CurveI
     }
 }
 
+void CurveView::SetMenuExtension(MenuFill&& fill) noexcept {
+    menuExtension_ = Move(fill);
+}
+
 Result<SharedPtr<Element>> CurveView::MakeContextMenu() noexcept {
     using Made = Result<SharedPtr<Element>>;
     auto context = MenuContext::ForElement(allocator_, *this, shaper_, *menu_);
@@ -183,6 +187,12 @@ Result<SharedPtr<Element>> CurveView::MakeContextMenu() noexcept {
                         sub.AddCommand(CurveViewStackedCommand, commands, MenuCheckKind::Radio);
                         return Result<void>::Success();
                     }));
+    if (menuExtension_.IsBound()) {
+        if (auto added = menuExtension_.Execute(menu); !added) {
+            return Made::Failure(added.Error());
+        }
+    }
+
     auto panel = menu.MakePanel();
     return panel ? Made::Success(panel.Value()) : Made::Failure(panel.Error());
 }
