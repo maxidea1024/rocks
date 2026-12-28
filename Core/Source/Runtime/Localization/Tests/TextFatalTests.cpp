@@ -51,7 +51,7 @@ int FatalProbe(int argc, const char* const* argv) noexcept {
 
     if (scenario == "default-contract") {
         // 구성의 기본 처리다(override 없음).
-        (void)Loc("FatalTest.Missing", "{Name}").Format({});
+        (void)Loc("FatalTest.Default", "{Name}").Format({});
         return 0;
     }
 
@@ -311,7 +311,7 @@ TEST(TextContractOverrideEndsWithItsScope) {
 
 // override가 없으면 Release만 계속한다.
 TEST(TextContractDefaultFollowsTheConfiguration) {
-    constexpr const char* Message = "source of 'FatalTest.Missing': missing Name";
+    constexpr const char* Message = "source of 'FatalTest.Default': missing Name";
     if (IsReleaseBuild) {
         CheckReported("default-contract", Message);
     } else {
