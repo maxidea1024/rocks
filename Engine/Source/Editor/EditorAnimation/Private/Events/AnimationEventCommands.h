@@ -96,11 +96,19 @@ public:
 
     void Rename(Span<const uint32> numbers, StringView name) noexcept;
     void SetWeightThreshold(Span<const uint32> numbers, double threshold) noexcept;
+    // 종류의 이름이다. 빈 글이면 비운다.
+    void SetType(Span<const uint32> numbers, StringView type) noexcept;
     void SetImmediate(Span<const uint32> numbers, bool isImmediate) noexcept;
-    // 시작을 seconds로 옮긴다. 0초와 길이 안으로 자른다.
-    void SetTime(uint32 number, double seconds) noexcept;
+    // 모두의 시작을 seconds로 옮긴다. 0초와 길이 안으로 자른다.
+    void SetTime(Span<const uint32> numbers, double seconds) noexcept;
     // 구간의 길이다. 한 프레임과 타임라인의 끝으로 자른다. 시점 이벤트에는 쓰지 않는다.
-    void SetDuration(uint32 number, double seconds) noexcept;
+    void SetDuration(Span<const uint32> numbers, double seconds) noexcept;
+
+    using EventChange = Delegate<void(ClipEvent&)>;
+    // numbers의 이벤트마다 change를 한 단계로 한다. 위에 없는 값을 쓸 때다. title은 실행 취소
+    // 목록에 보이는 이름이고 여럿이면 manyTitle이다.
+    void Change(StringView title, StringView manyTitle, Span<const uint32> numbers,
+                const EventChange& change) noexcept;
 
     // ---- 트랙 ----
 
@@ -121,7 +129,6 @@ public:
     void FillTrackMenu(ui::MenuBuilder& menu, const Optional<uint32>& track) noexcept;
 
 private:
-    using EventChange = Delegate<void(ClipEvent&)>;
     using NamePicked = Delegate<void(StringView)>;
 
     // 다시 읽는다. 놓았으면 거짓이다.
@@ -136,9 +143,6 @@ private:
     void SelectEvents(Span<const uint32> numbers) noexcept;
 
     bool RemoveSelected(StringView title, StringView manyTitle) noexcept;
-    // numbers의 이벤트마다 change를 한 단계로 한다.
-    void Change(StringView title, StringView manyTitle, Span<const uint32> numbers,
-                const EventChange& change) noexcept;
     // 클립보드의 이벤트를 읽는다. 읽지 못하면 까닭을 알리고 거짓이다.
     bool ReadClipboard(AnimationCopiedEvents& out) noexcept;
     // 이 에셋에서 쓸 수 없는 값을 비운다. 즉시 표시를 껐으면 참이다.
@@ -154,7 +158,8 @@ private:
     // seconds와 한도는 초다. isFrame이면 프레임 번호로 보이고 고친 값을 초로 바꿔 set에 준다.
     void AddTimeField(ui::MenuBuilder& menu, const Text& label, uint32 number, double seconds,
                       double first, double last, bool isFrame,
-                      void (AnimationEventCommands::*set)(uint32, double) noexcept) noexcept;
+                      void (AnimationEventCommands::*set)(Span<const uint32>,
+                                                          double) noexcept) noexcept;
     void AddWeight(ui::MenuBuilder& menu) noexcept;
     void AddImmediate(ui::MenuBuilder& menu) noexcept;
 

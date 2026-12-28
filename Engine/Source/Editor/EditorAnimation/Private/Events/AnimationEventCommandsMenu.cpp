@@ -268,7 +268,7 @@ void AnimationEventCommands::AddTimes(ui::MenuBuilder& menu, uint32 number,
 void AnimationEventCommands::AddTimeField(
     ui::MenuBuilder& menu, const Text& label, uint32 number, double seconds, double first,
     double last, bool isFrame,
-    void (AnimationEventCommands::*set)(uint32, double) noexcept) noexcept {
+    void (AnimationEventCommands::*set)(Span<const uint32>, double) noexcept) noexcept {
     using namespace animation_event_commands_menu;
     const double rate = workspace_.editing->TimelineRate().AsDecimal();
     const double unit = isFrame ? rate : 1.0;
@@ -283,7 +283,7 @@ void AnimationEventCommands::AddTimeField(
          .onTyped = Delegate<void(double)>::CreateLambda(
              [weak = WeakFromThis(), set, number, unit](double typed) noexcept {
                  if (const SharedPtr<AnimationEventCommands> self = weak.Lock()) {
-                     (self.Get()->*set)(number, typed / unit);
+                     (self.Get()->*set)(Span<const uint32>(&number, 1), typed / unit);
                  }
              })});
     if (!added) {

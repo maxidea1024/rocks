@@ -133,8 +133,11 @@ Result<void> FillAnimationMenu(ui::MenuBuilder& menu, const ui::CommandList& com
     }
 
     menu.BeginSection(Text(AnimationHeading));
-    menu.AddCommand(AnimationPreviewCommandId(domain, Command::PostProcess), commands,
-                    ui::MenuCheckKind::Check);
+    for (const Command command : {Command::PostProcess, Command::Events}) {
+        menu.AddCommand(AnimationPreviewCommandId(domain, command), commands,
+                        ui::MenuCheckKind::Check);
+    }
+
     return Result<void>::Success();
 }
 

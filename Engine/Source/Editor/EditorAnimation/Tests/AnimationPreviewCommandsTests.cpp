@@ -234,7 +234,10 @@ TEST(EditorAnimation_PreviewCommandsByKind) {
         }
 
         CHECK(bench.Has(Command::Restart) == !isTimeline);
-        CHECK(bench.Has(Command::PlayPause) && bench.Has(Command::StepForward));
+        CHECK(bench.Has(Command::PlayPause) && bench.Has(Command::StepForward) &&
+              bench.Has(Command::Events));
+        // 놓은 미리 보기에는 보일 이벤트가 없다.
+        CHECK(!bench.IsEnabled(Command::Events) && !bench.IsChecked(Command::Events));
         for (const Command command :
              {Command::PlayForward, Command::PlayReverse, Command::StepBackward, Command::ToStart,
               Command::ToEnd, Command::Loop, Command::RootMotionLoopAndReset}) {

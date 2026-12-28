@@ -296,6 +296,7 @@ private:
 
         void ShowError(const Text& errorTitle, const Text& message) noexcept override;
         void Notify(ui::NotificationInfo&& notice, bool showLog) noexcept override;
+        void SetStatusMessage(const Text& message) noexcept override;
 
         // 창 목록의 주인이다(항목보다 오래 산다).
         ShellAssetEditors& owner;

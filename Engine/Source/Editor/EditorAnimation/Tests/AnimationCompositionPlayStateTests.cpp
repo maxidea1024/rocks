@@ -452,6 +452,61 @@ TEST(EditorAnimation_CompositionPlayStateWaitsThroughALoop) {
     CHECK(bench.IsPlaced(3, 4.0f));
 }
 
+// 적어 둔 자리로 돌아가면 길, 재생 여부, 모두 보기도 돌아온다.
+TEST(EditorAnimation_CompositionPlayStateRestores) {
+    StateBench bench;
+    // 사슬이 둘이다: 10 → 11, 12 → 11.
+    REQUIRE(bench.Give({1, None, 1}, {10, 11, 12}));
+    bench.state.GoToSection(11, Optional<uint32>(12u));
+    (void)bench.TakeStart();
+    (void)bench.state.See({1, 1.5f});
+    const AnimationCompositionPlayState::Moment before = bench.state.Capture();
+    bench.state.Seek(0.25);
+    (void)bench.TakeStart();
+    CHECK(!bench.state.IsPlaying() && IsSamePlay(bench.state.Path().Steps(), {0, 1}));
+    bench.state.Restore(before);
+    CHECK(bench.IsPlaced(1, 1.5f) && bench.state.IsPlaying() && bench.TakeStart());
+    CHECK(IsSamePlay(bench.state.Path().Steps(), {2, 1}) && !bench.state.IsPreviewingAll());
+
+    // 그 사이 번호의 자리가 바뀌어도 같은 섹션이다. 짧아진 판에서는 섹션 안으로 온다.
+    bench.state.PreviewAll();
+    const AnimationCompositionPlayState::Moment all = bench.state.Capture();
+    bench.state.Seek(2.5);
+    REQUIRE(bench.Give({1, None}, {12, 10}));
+    bench.state.Restore(all);
+    CHECK(bench.state.IsPreviewingAll() && bench.IsPlaced(1, 1.0f));
+
+    // 판이 없으면 할 일이 없다.
+    StateBench empty;
+    empty.state.Restore(before);
+    CHECK(!empty.state.HasContent() && !empty.state.NeedsStart());
+}
+
+// 기다리던 시간과 섹션도 돌아온다. 그 사이 온 판에 있으면 바로 간다.
+TEST(EditorAnimation_CompositionPlayStateRestoresWhatItWaitsFor) {
+    StateBench bench;
+    REQUIRE(bench.GiveThree());
+    bench.state.Seek(3.5);
+    const AnimationCompositionPlayState::Moment later = bench.state.Capture();
+    bench.state.Seek(0.5);
+    bench.state.Restore(later);
+    CHECK(bench.IsPlaced(2, 3.0f) && bench.state.ShownTime() == 3.5f);
+    bench.state.Seek(0.5);
+    REQUIRE(bench.Give({1, 2, 3, None}, {10, 11, 12, 13}));
+    CHECK(bench.IsPlaced(0, 0.5f));
+    bench.state.Restore(later);
+    CHECK(bench.IsPlaced(3, 3.5f));
+
+    StateBench second;
+    REQUIRE(second.GiveThree());
+    second.state.GoToSection(13);
+    const AnimationCompositionPlayState::Moment waiting = second.state.Capture();
+    second.state.Seek(0.5);
+    second.state.Restore(waiting);
+    REQUIRE(second.Give({1, 2, 3, None}, {10, 11, 12, 13}));
+    CHECK(second.IsPlaced(3, 3.0f) && second.state.IsPlaying());
+}
+
 // 옮긴 뒤 새로 시작하기 전에 온 자리는 앞 재생의 것이다.
 TEST(EditorAnimation_CompositionPlayStateIgnoresTheOldPlayback) {
     StateBench bench;

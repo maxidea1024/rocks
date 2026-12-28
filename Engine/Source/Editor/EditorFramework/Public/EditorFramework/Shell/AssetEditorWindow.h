@@ -36,6 +36,13 @@ public:
     // 남는다.
     virtual void Notify(ui::NotificationInfo&& notice, bool showLog) noexcept = 0;
 
+    // 이 창의 상태 표시줄에 보일 글을 바꾼다. 끄는 동안 쓸 수 있는 키처럼 잠깐 보일 글이다. 빈
+    // 글이면 "Ready"로 돌아간다. 마지막 글만 남으므로 일이 끝나면 빈 글을 준다. 상태 표시줄이 없는
+    // host면 아무 일도 없다.
+    virtual void SetStatusMessage(const Text& message) noexcept {
+        (void)message;
+    }
+
 protected:
     ~AssetEditorWindow() = default;
 };

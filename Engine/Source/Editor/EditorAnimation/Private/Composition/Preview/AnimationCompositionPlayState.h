@@ -44,6 +44,26 @@ struct AnimationCompositionPlayContent {
 // 스레드: UI 스레드 전용이다.
 class AnimationCompositionPlayState final {
 public:
+    // 새 판을 기다리는 섹션이다.
+    struct Waiting {
+        uint32 number = 0;
+        Optional<uint32> head;
+        // 섹션으로는 이미 옮겼고 head의 사슬만 기다린다.
+        bool hasMoved = false;
+    };
+
+    // 한 순간의 자리와 길과 재생이다. 섹션은 항목 번호로 적어 그 사이 판이 바뀌어도 쓸 수 있다.
+    struct Moment {
+        uint32 section = AnimationCompositionNoSection;
+        // 길의 첫 섹션이다.
+        uint32 head = AnimationCompositionNoSection;
+        float time = 0.0f;
+        Optional<Waiting> waiting;
+        Optional<float> wantedTime;
+        bool isAll = false;
+        bool isPlaying = false;
+    };
+
     explicit AnimationCompositionPlayState(Allocator& allocator) noexcept
         : sections_(allocator), numbers_(allocator), chains_(allocator), path_(allocator) {
     }
@@ -142,6 +162,17 @@ public:
     // 시작이다.
     void PreviewAll() noexcept;
 
+    // 지금 순간을 적는다. 잠시 다른 자리를 보이고 돌아올 때 쓴다.
+    //
+    // 사용 예:
+    //   const AnimationCompositionPlayState::Moment before = state.Capture();
+    //   state.Seek(1.5);
+    //   state.Restore(before);   // 재생하던 중이었으면 이어서 재생한다
+    Moment Capture() const noexcept;
+    // moment로 돌아간다. 그 섹션이 없어졌으면 그 시간이다. 판이 없으면 아무 일도 하지 않는다.
+    // 방향과 반복과 빠르기는 지금 것이다.
+    void Restore(const Moment& moment) noexcept;
+
     bool IsPreviewingAll() const noexcept {
         return isAll_;
     }
@@ -200,6 +231,8 @@ private:
                            uint32 head) const noexcept;
     // section이 head(섹션의 번호)에서 시작하는 사슬에 들었는지다.
     bool IsInChain(uint32 section, uint32 head) const noexcept;
+    // 기다리던 섹션과 사슬이 지금 판에 있는지다.
+    bool IsReady(const Waiting& waiting) const noexcept;
     // 새 판에서 기다리던 섹션으로 옮긴다.
     void ResumeWaiting(bool isLatest) noexcept;
     // 부르는 쪽이 옮긴 것이다. 기다리던 섹션과 시간을 버린다.
@@ -212,14 +245,6 @@ private:
     AnimationCompositionPlace EntryOf(uint32 section) const noexcept;
     // 길의 첫 섹션이다. 판이 없으면 AnimationCompositionNoSection이다.
     uint32 Head() const noexcept;
-
-    // 새 판을 기다리는 섹션이다.
-    struct Waiting {
-        uint32 number = 0;
-        Optional<uint32> head;
-        // 섹션으로는 이미 옮겼고 head의 사슬만 기다린다.
-        bool hasMoved = false;
-    };
 
     Array<AnimationCompositionTimelineSection> sections_;
     Array<uint32> numbers_;

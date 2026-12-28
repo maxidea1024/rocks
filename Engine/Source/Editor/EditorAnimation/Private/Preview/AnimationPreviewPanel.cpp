@@ -175,7 +175,7 @@ void AnimationPreviewPanel::Release() noexcept {
 Result<void> AnimationPreviewPanel::Advance(SkeletalMeshComponent& mesh,
                                             const AnimationPreviewStep& step) noexcept {
     events_.Advance(step.shownSeconds);
-    names_ = step.showsEvents ? NamesOf(mesh) : nullptr;
+    names_ = step.showsEvents && preview_->AreEventsShown() ? NamesOf(mesh) : nullptr;
     Result<void> advanced = mesh.AdvanceInEditor(step.seconds);
     names_ = nullptr;
     return advanced;
@@ -220,6 +220,10 @@ void AnimationPreviewPanel::Update() noexcept {
     seenRevision_ = assets_->Revision();
     picker_.Update(read_.skeleton, read_.mesh);
     KeepLod();
+    if (HidesEvents()) {
+        events_.Clear();
+    }
+
     ShowNotice();
     ShowMeshName();
 }
@@ -228,8 +232,12 @@ bool AnimationPreviewPanel::NeedsUpdate() const noexcept {
     return preview_ &&
            (isStale_ || !readGeneration_ || *readGeneration_ != Generation() ||
             seenRevision_ != assets_->Revision() || !shownEvents_ ||
-            *shownEvents_ != events_.Revision() ||
+            *shownEvents_ != events_.Revision() || HidesEvents() ||
             isFailureShown_ != (preview_->Failure() != ErrorCode::None) || IsLodMissing());
+}
+
+bool AnimationPreviewPanel::HidesEvents() const noexcept {
+    return !preview_->AreEventsShown() && !events_.IsEmpty();
 }
 
 uint64 AnimationPreviewPanel::Generation() const noexcept {

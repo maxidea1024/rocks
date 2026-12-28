@@ -116,6 +116,15 @@ public:
     // 멈추고 seconds로 간다. 아직 재생할 것이 없으면 처음 재생할 때 그 시간에서 시작한다.
     void SeekTime(double seconds) noexcept;
 
+    // 지금 자리와 재생을 적고 돌아간다. 끄는 동안 잠시 다른 자리를 보일 때 쓴다.
+    AnimationCompositionPlayState::Moment CapturePlay() const noexcept {
+        return state_.Capture();
+    }
+
+    void RestorePlay(const AnimationCompositionPlayState::Moment& moment) noexcept {
+        state_.Restore(moment);
+    }
+
     // --- 섹션과 줄. number는 AnimationCompositionEdits의 항목 번호다 ---
     // 지금 보는 길과 사슬이다. 재생하는 판의 것이라 고치는 중인 문서와 다를 수 있다.
     const AnimationCompositionPlayState& State() const noexcept {

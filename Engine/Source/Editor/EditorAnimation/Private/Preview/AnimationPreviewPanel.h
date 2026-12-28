@@ -176,6 +176,8 @@ private:
     // 패키지가 바뀌었으면 스켈레톤과 적어 둔 메시를 읽는다.
     void ReadAsset() noexcept;
     uint64 Generation() const noexcept;
+    // 이벤트를 껐는데 앞에 난 것이 남아 있는지다. Build 뒤에만 부른다.
+    bool HidesEvents() const noexcept;
     void KeepLod() noexcept;
     // 고른 LOD가 지금 메시에 없는지다.
     bool IsLodMissing() const noexcept;

@@ -48,7 +48,11 @@ constexpr StringView ImmediateManyTitle = "Make Events Immediate";
 constexpr StringView NotImmediateTitle = "Make Event Not Immediate";
 constexpr StringView NotImmediateManyTitle = "Make Events Not Immediate";
 constexpr StringView MoveTitle = "Move Event";
+constexpr StringView MoveManyTitle = "Move Events";
 constexpr StringView DurationTitle = "Set Event Duration";
+constexpr StringView DurationManyTitle = "Set Event Durations";
+constexpr StringView TypeTitle = "Set Event Type";
+constexpr StringView TypeManyTitle = "Set Event Types";
 constexpr StringView InsertTrackTitle = "Insert Event Track";
 constexpr StringView AddTrackTitle = "Add Event Track";
 constexpr StringView RemoveTrackTitle = "Remove Event Track";
@@ -621,41 +625,81 @@ void AnimationEventCommands::SetImmediate(Span<const uint32> numbers, bool isImm
                [isImmediate](ClipEvent& event) noexcept { event.immediate = isImmediate; }));
 }
 
-void AnimationEventCommands::SetTime(uint32 number, double seconds) noexcept {
-    const Optional<uint32> event =
-        Refresh() ? workspace_.editing->FindEvent(number) : Optional<uint32>();
-    if (!event) {
+void AnimationEventCommands::SetType(Span<const uint32> numbers, StringView type) noexcept {
+    using namespace animation_event_commands;
+    NamePool* const names = workspace_.IsReady() ? workspace_.editing->Names() : nullptr;
+    if (names == nullptr) {
         return;
     }
 
-    const double length = workspace_.editing->Length();
-    (void)workspace_.editing->Edit(
-        animation_event_commands::MoveTitle,
-        AnimationEventEdit::CreateLambda(
-            [index = *event, seconds, length](AnimationEventDraft& draft) noexcept {
-                const AnimationEventMove move{
-                    .event = index,
-                    .track = static_cast<int32>(*ShownAnimationEventTrack(draft, index))};
-                return draft.MoveEvents(Span<const AnimationEventMove>(&move, 1),
-                                        seconds - static_cast<double>(draft.Events()[index].time),
-                                        length);
-            }));
+    const auto interned = names->TryIntern(type);
+    if (!interned) {
+        Notify(Text(BadNameText));
+        return;
+    }
+
+    Change(TypeTitle, TypeManyTitle, numbers,
+           EventChange::CreateLambda(
+               [wanted = interned.Value()](ClipEvent& event) noexcept { event.type = wanted; }));
 }
 
-void AnimationEventCommands::SetDuration(uint32 number, double seconds) noexcept {
-    const Optional<uint32> event =
-        Refresh() ? workspace_.editing->FindEvent(number) : Optional<uint32>();
-    if (!event || !(workspace_.editing->Draft().Events()[*event].duration > 0.0f)) {
+void AnimationEventCommands::SetTime(Span<const uint32> numbers, double seconds) noexcept {
+    using namespace animation_event_commands;
+    if (!Refresh()) {
         return;
     }
 
+    const AnimationEventEditing& editing = *workspace_.editing;
+    const double length = editing.Length();
+    (void)workspace_.editing->Edit(
+        numbers.Size() > 1 ? MoveManyTitle : MoveTitle,
+        AnimationEventEdit::CreateLambda([&](AnimationEventDraft& draft) noexcept {
+            for (const uint32 number : numbers) {
+                const Optional<uint32> index = editing.FindEvent(number);
+                const Optional<uint32> track =
+                    index ? ShownAnimationEventTrack(draft, *index) : Optional<uint32>();
+                if (!track) {
+                    continue;
+                }
+
+                // 하나씩 옮겨야 모두 같은 시간에 온다.
+                const AnimationEventMove move{.event = *index, .track = static_cast<int32>(*track)};
+                const double offset = seconds - static_cast<double>(draft.Events()[*index].time);
+                if (auto moved =
+                        draft.MoveEvents(Span<const AnimationEventMove>(&move, 1), offset, length);
+                    !moved) {
+                    return moved;
+                }
+            }
+
+            return Result<void>::Success();
+        }));
+}
+
+void AnimationEventCommands::SetDuration(Span<const uint32> numbers, double seconds) noexcept {
+    using namespace animation_event_commands;
+    if (!Refresh()) {
+        return;
+    }
+
+    const AnimationEventEditing& editing = *workspace_.editing;
     const AnimationEventLimits limits = Limits();
     (void)workspace_.editing->Edit(
-        animation_event_commands::DurationTitle,
-        AnimationEventEdit::CreateLambda(
-            [index = *event, seconds, &limits](AnimationEventDraft& draft) noexcept {
-                return draft.SetDuration(index, seconds, limits);
-            }));
+        numbers.Size() > 1 ? DurationManyTitle : DurationTitle,
+        AnimationEventEdit::CreateLambda([&](AnimationEventDraft& draft) noexcept {
+            for (const uint32 number : numbers) {
+                const Optional<uint32> index = editing.FindEvent(number);
+                if (!index || !(draft.Events()[*index].duration > 0.0f)) {
+                    continue;
+                }
+
+                if (auto set = draft.SetDuration(*index, seconds, limits); !set) {
+                    return set;
+                }
+            }
+
+            return Result<void>::Success();
+        }));
 }
 
 // ---- 트랙 ----

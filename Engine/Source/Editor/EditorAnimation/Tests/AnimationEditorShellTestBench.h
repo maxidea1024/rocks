@@ -47,9 +47,16 @@ public:
         state = info.defaultState;
     }
 
+    void SetStatusMessage(const Text& message) noexcept override {
+        ++statusChanges;
+        status = message.Clone();
+    }
+
     int32 rebuilds = 0;
     int32 errors = 0;
     int32 notices = 0;
+    int32 statusChanges = 0;
+    Text status;
     Text notice;
     Text detail;
     ui::NotificationCompletionState state = ui::NotificationCompletionState::None;

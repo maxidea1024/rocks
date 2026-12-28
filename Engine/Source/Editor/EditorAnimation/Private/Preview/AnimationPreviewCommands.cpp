@@ -83,7 +83,10 @@ constexpr CommandRow CommandRows[] = {
      Loc("AnimationPreview.Commands.RootMotionLoopAndReset", "Loop and Reset"),
      Loc("AnimationPreview.Commands.RootMotionLoopAndResetToolTip",
          "Preview mesh will consume root motion and return to the origin each time the animation "
-         "loops")}};
+         "loops")},
+    {Command::Events, Loc("AnimationPreview.Commands.Events", "Events"),
+     Loc("AnimationPreview.Commands.EventsToolTip",
+         "Show the names of the events that fire while the preview plays")}};
 
 // 자리가 있는 재생에서 앞으로 한 프레임의 키다. 뒤로 한 프레임(왼쪽 화살표)과 짝이다. 자리가 없는
 // 창에서는 화살표를 다른 곳이 쓴다.
@@ -269,6 +272,23 @@ ui::CommandAction RootMotionAction(const ControlRef& weak,
             })};
 }
 
+ui::CommandAction EventsAction(const ControlRef& weak) noexcept {
+    return {.execute = Do(weak,
+                          [](AnimationPreviewControl& control) noexcept {
+                              if (AnimationPreview* const preview = control.Preview()) {
+                                  preview->ShowEvents(!preview->AreEventsShown());
+                              }
+                          }),
+            .canExecute = Ask(weak,
+                              [](const AnimationPreviewControl& control) noexcept {
+                                  return control.Preview() != nullptr;
+                              }),
+            .isChecked = Ask(weak, [](const AnimationPreviewControl& control) noexcept {
+                const AnimationPreview* const preview = control.Preview();
+                return preview != nullptr && preview->AreEventsShown();
+            })};
+}
+
 ui::CommandAction ActionOf(const ControlRef& weak, Command command) noexcept {
     switch (command) {
     case Command::PlayPause:
@@ -326,6 +346,8 @@ ui::CommandAction ActionOf(const ControlRef& weak, Command command) noexcept {
         return LoopAction(weak);
     case Command::RootMotionLoopAndReset:
         return RootMotionAction(weak, AnimationPreviewRootMotion::LoopAndReset);
+    case Command::Events:
+        return EventsAction(weak);
     default:
         break;
     }
@@ -344,7 +366,9 @@ bool HasAnimationPreviewCommand(AnimationPreviewKind kind,
         return kind == AnimationPreviewKind::Live;
     }
 
-    return command < AnimationPreviewCommand::PlayForward || kind == AnimationPreviewKind::Timeline;
+    const bool needsTimeline = command >= AnimationPreviewCommand::PlayForward &&
+                               command <= AnimationPreviewCommand::RootMotionLoopAndReset;
+    return !needsTimeline || kind == AnimationPreviewKind::Timeline;
 }
 
 Result<void> DefineAnimationPreviewCommands(ui::CommandSet& set, uint64 domain,

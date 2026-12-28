@@ -64,7 +64,7 @@ public:
     ROCKS_PROPERTY() Array<AnimationCompositionSection> sections;
     // 컴포지션 자체의 이벤트다((시간, track) 순). 시간은 타임라인 기준 초다. 즉시 이벤트
     // (ClipEvent::immediate)는 여기에서만 쓴다.
-    ROCKS_PROPERTY() Array<ClipEvent> events;
+    ROCKS_PROPERTY(Edit, Category = "Events") Array<ClipEvent> events;
     // 컴포지션 자체의 커브다.
     ROCKS_PROPERTY() Array<ClipCurve> curves;
     ROCKS_PROPERTY(Edit, Category = "Blend Option") AnimationCompositionBlend blendIn;

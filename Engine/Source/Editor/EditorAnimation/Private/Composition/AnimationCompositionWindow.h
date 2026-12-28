@@ -8,6 +8,7 @@
 #include "AnimationCompositionEventEditing.h"
 #include "AnimationCompositionStatus.h"
 #include "AnimationCompositionTracks.h"
+#include "Preview/AnimationCompositionDragFollower.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
@@ -184,7 +185,7 @@ private:
     // 타임라인의 명령, 메뉴, 끌어 놓기다.
     Result<void> BuildCommands(const AnimationCompositionWindowArgs& args) noexcept;
     AnimationCompositionWorkspace MakeWorkspace(const ui::Platform& platform) noexcept;
-    // 에셋의 속성 화면과, 고른 섹션과 세그먼트의 속성 화면이다.
+    // 에셋의 속성 화면과, 고른 섹션과 세그먼트와 이벤트의 속성 화면이다.
     Result<void> BuildDetails(const AnimationCompositionWindowArgs& args) noexcept;
     // 고른 것과 바뀐 값을 두 속성 화면에 맞춘다.
     void UpdateDetails(bool isChanged) noexcept;
@@ -228,6 +229,8 @@ private:
     AnimationEventTracks eventTracks_;
     // 화면이 보이는 소스다.
     AnimationTimelineRowStack rows_;
+    // 화면이 편집 묶음을 알리는 곳이다. rows_에 전한다.
+    AnimationCompositionDragFollower follower_;
     SharedPtr<AnimationTimelineView> timeline_;
     SharedPtr<AnimationCompositionPreview> preview_;
     SharedPtr<PreviewSceneTab> previewScene_;

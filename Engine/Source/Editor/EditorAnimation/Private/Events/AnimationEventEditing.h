@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AnimationTools/AnimationEventDraft.h>
+#include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
 #include <Core/Math/Interval.h>
 #include <Core/Memory/Allocator.h>
@@ -57,6 +58,9 @@ public:
     // 이벤트가 세그먼트를 따라가고(ClipEvent::linkMethod, linkSlot) 즉시 이벤트일 수 있는지다.
     // 클립이면 거짓이다.
     virtual bool UsesLinks() const noexcept = 0;
+    // 이벤트가 따라갈 수 있는 슬롯(ClipEvent::linkSlot)의 이름을 놓인 순서로 out에 더한다.
+    // UsesLinks가 거짓이면 없다. 오류: 할당 실패.
+    virtual Result<void> ReadLinkSlots(Array<Name>& out) const noexcept = 0;
 
     // ---- 읽기 ----
 

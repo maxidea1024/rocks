@@ -189,4 +189,14 @@ Result<ShellStatusBar> BuildShellStatusBar(Allocator& allocator, const PanelLabe
                                             .progress = Move(progress.Value())});
 }
 
+Result<void> ShowShellStatusText(const ShellStatusBar& bar, const Text& text,
+                                 const SharedPtr<ui::TextShaper>& shaper) noexcept {
+    if (!bar.statusText) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    return bar.statusText->BindText(text.IsEmpty() ? Text(StatusReadyText) : text.Clone(), shaper,
+                                    ui::FontStyle{});
+}
+
 } // namespace rocks::editor

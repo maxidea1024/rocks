@@ -2371,6 +2371,12 @@ TEST(AssetEditorHost_StatusBar) {
     REQUIRE(graph != nullptr && plain != nullptr);
     REQUIRE(graph->statusText != nullptr && graph->progress != nullptr);
     CHECK(graph->statusText->GetText() == "Ready");
+    // 편집기가 바꾼 글은 자기 창에만 보이고, 빈 글이면 돌아온다.
+    REQUIRE(bench.editorLog.window != nullptr);
+    bench.editorLog.window->SetStatusMessage(Invariant("Hold Shift"));
+    CHECK(graph->statusText->GetText() == "Hold Shift" && plain->statusText->GetText() == "Ready");
+    bench.editorLog.window->SetStatusMessage(Text());
+    CHECK(graph->statusText->GetText() == "Ready");
     editor::ShellMenuToolBar* statusToolBar = host.FindStatusToolBar(FixedId(GraphHostId));
     REQUIRE(statusToolBar != nullptr && statusToolBar->Current() != nullptr);
     CHECK(statusToolBar->Current()->BlockCount() == 1);

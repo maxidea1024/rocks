@@ -148,6 +148,16 @@ public:
         return rootMotion_;
     }
 
+    // 재생하는 동안 난 이벤트의 이름을 보일지다(Docs/Design/AnimationComposition 13.16.8절). 화면에
+    // 쓰는 일은 AnimationPreviewPanel이 한다.
+    void ShowEvents(bool isShown) noexcept {
+        areEventsShown_ = isShown;
+    }
+
+    bool AreEventsShown() const noexcept {
+        return areEventsShown_;
+    }
+
     // 캐릭터를 원점에 처음 방향으로 돌려놓는다. 재생을 처음부터 다시 시작할 때 부른다. 장면이
     // 없으면 할 일이 없다. 오류: 캐릭터를 옮기는 오류.
     Result<void> ResetCharacter() noexcept;
@@ -217,6 +227,7 @@ private:
     ErrorCode failure_ = ErrorCode::None;
     // 경계가 빈 메시를 맞췄다. 경계가 생기면 한 번 다시 맞춘다.
     bool isFramedEmpty_ = false;
+    bool areEventsShown_ = true;
 };
 
 } // namespace rocks::editor

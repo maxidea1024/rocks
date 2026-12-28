@@ -296,6 +296,16 @@ TEST(EditorAnimation_CompositionPreviewShowsEventsWhilePlaying) {
     // step은 0.3초에 있다.
     REQUIRE(bench.SeekTo(0.29) && RunAndStep(bench, Command::PlayPause, PlayFrame));
     CHECK(!events.IsEmpty() && HasText(&bench.Viewport(), "step"));
+
+    // 끄면 떠 있던 것도 바로 사라지고 새로 나지 않는다. 켜면 다시 보인다.
+    CHECK(bench.content.commands->IsChecked(CompositionPreviewBench::CommandId(Command::Events)));
+    REQUIRE(RunAndStep(bench, Command::Events, PlayFrame));
+    CHECK(events.IsEmpty() && !HasText(&bench.Viewport(), "step"));
+    REQUIRE(bench.SeekTo(0.29) && RunAndStep(bench, Command::PlayPause, PlayFrame));
+    CHECK(events.IsEmpty());
+    REQUIRE(bench.Run(Command::Events) && bench.SeekTo(0.29) &&
+            RunAndStep(bench, Command::PlayPause, PlayFrame));
+    CHECK(!events.IsEmpty() && HasText(&bench.Viewport(), "step"));
 }
 
 // 눈금을 긁으면 멈추고 따라온다. 가운데 단추는 자세를 그대로 두고 눈금만 옮긴다.

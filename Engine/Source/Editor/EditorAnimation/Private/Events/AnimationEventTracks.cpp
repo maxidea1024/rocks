@@ -3,6 +3,7 @@
 #include "../Timeline/AnimationTimelineItem.h"
 #include "../Timeline/AnimationTimelineTimeText.h"
 #include "AnimationEventEditing.h"
+#include "AnimationEventLabel.h"
 #include "AnimationEventShownTrack.h"
 
 #include <Base/InitializerList.h>
@@ -44,9 +45,6 @@ constexpr TextLiteral NoNameText =
     Loc("AnimationEvents.Track.NoName", "Enter a name for the track.");
 constexpr TextLiteral BadNameText =
     Loc("AnimationEvents.Track.BadName", "This name cannot be used.");
-constexpr TextLiteral NoneText =
-    Loc("AnimationEvents.Event.None", "None",
-        {.note = "Shown for an animation event that has neither a name nor a type."});
 constexpr TextLiteral TypeText = Loc("AnimationEvents.Event.ToolTip.Type", "Type: {Type}");
 constexpr TextLiteral TimeText = Loc("AnimationEvents.Event.ToolTip.Time", "Time: {Time}");
 constexpr TextLiteral RangeText =
@@ -260,11 +258,7 @@ ui::TrackItem AnimationEventTracks::EventItem(uint32 event) const noexcept {
     item.start = time.min;
     item.end = time.max;
     item.color = ui::ColorRef::FromTheme(ui::ThemeSlot::AccentPurple);
-    item.name = editing_.NameText(!value.name.IsNone() ? value.name : value.type);
-    if (item.name.IsEmpty()) {
-        item.name = Text(NoneText);
-    }
-
+    item.name = AnimationEventLabel(editing_, event);
     if (Text issue = editing_.IssueText(event); !issue.IsEmpty()) {
         item.icon = ui::icons::Error;
         item.iconColor = ui::ColorRef::FromTheme(ui::ThemeSlot::Error);

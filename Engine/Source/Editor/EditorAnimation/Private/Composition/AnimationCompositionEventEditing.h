@@ -22,6 +22,7 @@ public:
     AssetId Asset() const noexcept override;
     ObjectHandle Skeleton() const noexcept override;
     bool UsesLinks() const noexcept override;
+    Result<void> ReadLinkSlots(Array<Name>& out) const noexcept override;
 
     const AnimationEventDraft& Draft() const noexcept override;
     const AnimationEventDraft& Stored() const noexcept override;

@@ -66,7 +66,7 @@ constexpr TextLiteral AssetDetailsText =
 constexpr TextLiteral DetailsText = Loc("AnimationCompositionEditor.Tab.Details", "Details");
 constexpr TextLiteral NothingSelectedText =
     Loc("AnimationCompositionEditor.Details.NothingSelected",
-        "Select a section or a segment to see its details");
+        "Select a section, a segment or an event to see its details");
 constexpr TextLiteral SectionsText =
     Loc("AnimationCompositionEditor.Tab.Sections", "Composition Sections");
 constexpr TextLiteral ClipsText =
@@ -152,7 +152,7 @@ bool IsFixedByEditing(AnimationCompositionIssue issue) noexcept {
 
 AnimationCompositionWindow::AnimationCompositionWindow(Allocator& allocator) noexcept
     : allocator_(allocator), edits_(allocator), tracks_(edits_), eventEditing_(edits_),
-      eventTracks_(eventEditing_), rows_(allocator), cells_(allocator) {
+      eventTracks_(eventEditing_), rows_(allocator), follower_(rows_), cells_(allocator) {
 }
 
 AnimationCompositionWindow::~AnimationCompositionWindow() noexcept {
@@ -247,7 +247,7 @@ AnimationCompositionWindow::BuildTimeline(const AnimationCompositionWindowArgs& 
     }
 
     return timeline_->Initialize({.source = &rows_,
-                                  .listener = &rows_,
+                                  .listener = &follower_,
                                   .shaper = shaper_,
                                   .platform = args.platform,
                                   .preferences = args.preferences});
@@ -321,16 +321,22 @@ AnimationCompositionWindow::BuildDetails(const AnimationCompositionWindowArgs& a
     // 명령은 Release에서 이 배치보다 늦게 놓는다.
     AnimationCompositionSectionCommands& sections = commands_->Sections();
     AnimationCompositionSegmentCommands& segments = commands_->Segments();
-    itemLayout_->Start({.edits = &edits_,
-                        .cells = &cells_,
-                        .renameSection = Delegate<void(uint32, StringView)>::CreateRaw(
-                            &sections, &AnimationCompositionSectionCommands::Rename),
-                        .setSectionTime = Delegate<void(uint32, double)>::CreateRaw(
-                            &sections, &AnimationCompositionSectionCommands::SetTime),
-                        .replaceClip = Delegate<void(uint32, AssetId)>::CreateRaw(
-                            &segments, &AnimationCompositionSegmentCommands::ReplaceClip),
-                        .couldReplace = Delegate<bool(uint32, AssetId)>::CreateRaw(
-                            &segments, &AnimationCompositionSegmentCommands::CouldReplace)});
+    auto started =
+        itemLayout_->Start({.edits = &edits_,
+                            .cells = &cells_,
+                            .eventEditing = &eventEditing_,
+                            .eventCommands = commands_->Events(),
+                            .renameSection = Delegate<void(uint32, StringView)>::CreateRaw(
+                                &sections, &AnimationCompositionSectionCommands::Rename),
+                            .setSectionTime = Delegate<void(uint32, double)>::CreateRaw(
+                                &sections, &AnimationCompositionSectionCommands::SetTime),
+                            .replaceClip = Delegate<void(uint32, AssetId)>::CreateRaw(
+                                &segments, &AnimationCompositionSegmentCommands::ReplaceClip),
+                            .couldReplace = Delegate<bool(uint32, AssetId)>::CreateRaw(
+                                &segments, &AnimationCompositionSegmentCommands::CouldReplace)});
+    if (!started) {
+        return started;
+    }
 
     shown.instanceLayouts = layout_->Layouts();
     auto made = args.extensions->MakeAssetDetails(shown);

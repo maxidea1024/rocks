@@ -84,6 +84,7 @@ AnimationCompositionWindow::BuildPreview(const AnimationCompositionWindowArgs& a
         [this](const ui::PointerEvent&, double, const ui::TrackHit& hit) noexcept {
             OnItemClicked(hit);
         }));
+    follower_.Connect(*timeline_, *preview_, window_);
     return timeline_->SetFooter(preview_->PlaybackBar());
 }
 
@@ -179,6 +180,7 @@ void AnimationCompositionWindow::UpdateTimeline() noexcept {
 }
 
 void AnimationCompositionWindow::DisconnectPreview() noexcept {
+    follower_.Disconnect();
     // 만들다 실패한 창에는 앞의 것만 있다.
     if (timeline_) {
         timeline_->SetOnTimeChanged({});

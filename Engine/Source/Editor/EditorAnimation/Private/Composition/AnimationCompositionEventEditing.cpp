@@ -37,6 +37,17 @@ bool AnimationCompositionEventEditing::UsesLinks() const noexcept {
     return true;
 }
 
+Result<void> AnimationCompositionEventEditing::ReadLinkSlots(Array<Name>& out) const noexcept {
+    const AnimationCompositionDraft& draft = edits_.Draft();
+    for (uint32 track = 0; track < draft.TrackCount(); ++track) {
+        if (auto added = out.TryPushBack(draft.TrackSlot(track)); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 // ---- 읽기 ----
 
 const AnimationEventDraft& AnimationCompositionEventEditing::Draft() const noexcept {

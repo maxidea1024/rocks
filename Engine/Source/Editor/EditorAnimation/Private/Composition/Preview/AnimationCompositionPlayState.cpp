@@ -66,6 +66,12 @@ AnimationCompositionPlayState::SetContent(const AnimationCompositionPlayContent&
     return Result<void>::Success();
 }
 
+bool AnimationCompositionPlayState::IsReady(const Waiting& waiting) const noexcept {
+    const uint32 section = FindNumber(waiting.number);
+    return section != AnimationCompositionNoSection &&
+           (!waiting.head || IsInChain(section, *waiting.head));
+}
+
 void AnimationCompositionPlayState::ResumeWaiting(bool isLatest) noexcept {
     if (!waiting_) {
         return;
@@ -73,8 +79,7 @@ void AnimationCompositionPlayState::ResumeWaiting(bool isLatest) noexcept {
 
     const Waiting waiting = *waiting_;
     const uint32 section = FindNumber(waiting.number);
-    const bool isReady = section != AnimationCompositionNoSection &&
-                         (!waiting.head || IsInChain(section, *waiting.head));
+    const bool isReady = IsReady(waiting);
     if (!isReady && !isLatest) {
         return;
     }
@@ -202,6 +207,40 @@ void AnimationCompositionPlayState::PreviewAll() noexcept {
 
     ChoosePath(0, AnimationCompositionNoSection);
     MoveTo(PathEntry());
+}
+
+AnimationCompositionPlayState::Moment AnimationCompositionPlayState::Capture() const noexcept {
+    return {.section = NumberOf(place_.section),
+            .head = NumberOf(Head()),
+            .time = place_.time,
+            .waiting = waiting_,
+            .wantedTime = wantedTime_,
+            .isAll = isAll_,
+            .isPlaying = isPlaying_};
+}
+
+void AnimationCompositionPlayState::Restore(const Moment& moment) noexcept {
+    if (!HasContent()) {
+        return;
+    }
+
+    isAll_ = moment.isAll;
+    isPlaying_ = moment.isPlaying;
+    // 기다리던 시간이 그 사이 온 판에 있으면 그 시간이다.
+    const bool isWantedHere = moment.wantedTime && *moment.wantedTime <= Length();
+    const float time = isWantedHere ? *moment.wantedTime : math::Clamp(moment.time, 0.0f, Length());
+    const uint32 own = isWantedHere ? AnimationCompositionNoSection : FindNumber(moment.section);
+    const uint32 section = own == AnimationCompositionNoSection ? SectionAt(time) : own;
+    ChoosePath(section, FindNumber(moment.head));
+    MoveTo({.section = section,
+            .time = math::Clamp(time, sections_[section].start, sections_[section].end)});
+    if (!isWantedHere) {
+        wantedTime_ = moment.wantedTime;
+    }
+
+    if (moment.waiting && !IsReady(*moment.waiting)) {
+        waiting_ = moment.waiting;
+    }
 }
 
 void AnimationCompositionPlayState::Play(AnimationPreviewDirection direction) noexcept {

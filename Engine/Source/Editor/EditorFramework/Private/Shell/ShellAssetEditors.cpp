@@ -1522,6 +1522,14 @@ void ShellAssetEditors::Entry::Notify(ui::NotificationInfo&& notice, bool showLo
     (void)notifications->Add(Move(notice));
 }
 
+void ShellAssetEditors::Entry::SetStatusMessage(const Text& message) noexcept {
+    if (auto shown = ShowShellStatusText(status, message, owner.shaper_); !shown) {
+        Log::Warning(LogEditorFramework,
+                     "The status text of an asset window could not be changed ({Error})",
+                     ErrorCodeName(shown.Error()));
+    }
+}
+
 void ShellAssetEditors::ShowErrorOn(const ui::Element& from, const Text& title,
                                     const Text& message) noexcept {
     if (message_ && message_->IsOpen()) {

@@ -589,13 +589,6 @@ AnimationCompositionItemDetails::MakeNameCell(Allocator& allocator) noexcept {
         {.read = Delegate<Result<void>(String&)>::CreateLambda(
              [weak, items = shape_.items](String& out) noexcept {
                  const SharedPtr<AnimationCompositionItemDetails> self = weak.Lock();
-                 if (items->sections.Size() > 1) {
-                     const auto shown =
-                         ResolveText(Text(ui::PropertyGridMultipleValues), CurrentTextContext());
-                     return shown ? out.TryAssign(shown.Value().value.View())
-                                  : Result<void>::Failure(shown.Error());
-                 }
-
                  if (!self || self->args_.edits == nullptr || items->sections.Size() != 1) {
                      return Result<void>::Success();
                  }
@@ -612,6 +605,9 @@ AnimationCompositionItemDetails::MakeNameCell(Allocator& allocator) noexcept {
                  return name ? out.TryAssign(name.Value().value.View())
                              : Result<void>::Failure(name.Error());
              }),
+         // 이름은 겹치지 않는다. 여럿이면 꺼져 있다.
+         .mixed = Delegate<bool()>::CreateLambda(
+             [items = shape_.items]() noexcept { return items->sections.Size() > 1; }),
          .write = Delegate<void(StringView)>::CreateLambda(
              [weak, items = shape_.items](StringView text) noexcept {
                  if (const SharedPtr<AnimationCompositionItemDetails> self = weak.Lock()) {
