@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 55. 프레임 생성 설계(2026-12-26, 개정 800 — 장 신설, 개정 801 — Rendering 설계 리뷰 반영, 개정 809 — 반입 자리·패치 목록 확정, 개정 810 — optical flow host)
+## 55. 프레임 생성 설계(2026-12-26, 개정 800 — 장 신설, 개정 801 — Rendering 설계 리뷰 반영, 개정 809 — 반입 자리·패치 목록 확정, 개정 810 — optical flow host, 개정 811 — 보간 host)
 
 그린 프레임 두 장 사이에 프레임 한 장을 만들어 끼운다. 화면에 나가는 프레임 수가 두 배가 된다. 엔진 계획 U4(P3 선택 기능)를 사용자 결정(2026-12-26)으로 앞당긴다. 첫 목표 장치는 RTX 3070 Ti이고, 방식은 FSR 3 프레임 생성이다(DLSS 프레임 생성은 RTX 40부터라 이 장치에서 쓰지 못한다).
 
@@ -103,6 +103,17 @@
   - 창의 두 변은 64 픽셀 이상이어야 한다(pyramid 7단). 작으면 `InvalidArgument`이고, FG4가 부르기 전에 거른다.
   - storage image 형식 태그 `ShaderImageR8ui`·`ShaderImageRg16i`를 더한다(ShaderSystem 개정 106).
 - **pass(FG2 보간).** 준비(`reconstruct_and_dilate`) → 초기화 → 가운데 깊이 → 게임 움직임 field → field pyramid → optical flow field → 가림 마스크 → 보간 → 채움 pyramid → 채움. FFX1의 debug view와 tear line은 들이지 않고, 대신 `render.frame_generation.visualize`(0 끔 · 1 생성 프레임만 표시 · 2 움직임 · 3 가림 마스크)를 둔다.
+- **보간 host(FG2, 개정 811).** 셰이더의 계산은 FFX1과 같다. 자원과 dispatch는 아래 일곱 가지가 다르다.
+  1. **렌더 크기의 텍스처.** 넓힌 깊이·motion, 앞 깊이, 가운데 깊이, 움직임 field, 가림 마스크는 이번 렌더 크기로 그래프 임시 텍스처를 만든다. FFX1은 최대 크기로 만들고 왼쪽 위만 쓴다. 그래서 `maxRenderSize`는 `renderSize`와 같다. 장면 깊이·velocity의 view 자리(`rect`)는 준비 pass의 콜백이 더한다.
+  2. **motion.** `FsrPrepareMotion`이 이미 (이전 − 현재) UV를 내므로 `motionVectorScale`은 1이고 jitter를 빼지 않는다.
+  3. **pyramid 두 번.** 움직임 field와 채움 색의 pyramid(`RGBA16Float`, 반 크기부터 최대 12단)는 SPD를 6단까지만 돌려 두 dispatch로 만든다. 첫 번이 1–6단을, 둘째 번이 6단을 읽어 7–12단을 쓴다. FFX1은 한 dispatch의 마지막 묶음이 다른 묶음이 쓴 6단을 UAV로 읽는다. 나누면 원자 카운터, 묶음 사이의 순서, `RGBA16Float`의 UAV 읽기 능력이 필요 없다. 크기가 6단 이하이면 둘째는 돌리지 않는다. 만들지 않은 단계는 셰이더가 크기 0으로 보아 읽지 않는다.
+  4. **보간 결과와 최종 출력.** FFX1의 채움 pass는 출력 텍스처를 UAV로 읽고 고쳐 쓴다. Rocks는 보간 결과(alpha = 채울 정도)를 읽고 다른 텍스처에 모든 픽셀을 쓴다. 출력의 alpha는 1이다.
+  5. **색 공간.** SDR 창에서는 콜백이 두 장면 층을 읽을 때 sRGB로 부호화하고, 최종 출력에 쓸 때 선형으로 되돌린다. 보간 결과와 채움 pyramid는 부호화한 값이다. scRGB 창은 바꾸지 않는다. 읽은 색은 optical flow와 같은 범위로 자른다.
+  6. **채울 색이 없음.** 화면 전체가 빈 곳이면 FFX1의 채움은 0 ÷ 0이다. 최종 출력을 쓰는 콜백이 유한하지 않은 색을 새 그림의 색으로 바꾼다.
+  7. **다시 시작한 프레임.** FFX1은 준비 field를 건너뛰고 새 그림을 그대로 낸다. Rocks는 D9에 따라 생성 프레임을 내지 않으므로 보간 pass를 하나도 넣지 않고, 이력 세는 값만 0으로 지우고 새 장면 층을 이력에 복사한다. GPU만 아는 장면 바뀜은 FFX1과 같이 초기화 pass가 처리한다.
+  - optical flow의 크기는 FFX1과 같이 `창 크기 ÷ 8`의 버림이다. 창이 8로 나누어떨어지지 않으면 마지막 줄의 블록은 읽지 않는다.
+  - 이력은 앞 장면 층과 세는 값(`R32Uint` 1×1)이다. `OpticalFlowHistory`와 함께 `FrameGenerationHistory`가 갖는다. 장면 층은 호출자가 들인 텍스처일 수 있으므로 그대로 내보내지 않고 복사한다.
+  - 필요한 장치 능력은 optical flow와 같다. compute CS는 준비, 초기화, 가운데 깊이, 움직임 field, field pyramid, optical flow field, 가림 마스크, 보간, 채움 pyramid, 채움의 열이고, `FsrPrepareMotion`은 있는 것을 쓴다.
 - **wave 연산.** 검색 pass의 `BlockSad64`·`SadMapMinReduction256`(`ffx_opticalflow_compute_optical_flow_v5.h`)은 wave가 32나 64라고 가정하고 16 이하에서는 답이 조용히 틀린다. 두 함수의 몸을 `/Engine/Private/Common/WaveOperations.rsh`의 `GroupSumUint`·`GroupMinUint`로 바꾸고, 쓰지 않게 되는 `sWaveSad`·`sWaveMin`을 지운다(`Rocks.patch`). 패치한 헤더는 `/Engine` 파일을 include하지 않는다. Rocks 진입점이 `GROUP_OPERATION_THREADS` 64를 정의하고 `WaveOperations.rsh`를 먼저 include한다. 두 함수는 그룹의 모든 스레드가 같은 순서로 부르므로 그 API의 조건에 맞는다. 이 pass는 `numthreads(64, 1, 1)`이라 1차원 조건에 맞는다. 결과가 wave 크기와 무관하므로 새 장치 능력이 필요 없고 Intel GPU와 WARP에서도 돈다. wave 형식 기능이 없는 Vulkan은 groupshared 경로를 쓴다. SPD는 50장처럼 `FFX_SPD_NO_WAVE_OPERATIONS`다.
 - **입력 규약.** 깊이는 역 깊이·무한 far다. motion은 현재 → 이전, 렌더 해상도, jitter 없음으로 바꿔 준다. velocity가 없는 픽셀과 반투명이 "쓰지 않음"으로 표시한 픽셀(54.6절)은 깊이와 `clipToPrevClip`으로 채운다(FSR UP2d의 `FsrPrepareMotion`을 함께 쓴다). 길이 단위는 cm이므로 `viewSpaceToMetersFactor`는 0.01이다.
 - **수명.** 창마다 `FrameGenerationHistory` 하나가 앞 장면 층, optical flow pyramid와 히스토그램 두 벌을 갖는다. 나머지는 그래프의 임시 텍스처다. 끄거나 창 크기가 바뀌거나 창을 닫으면 놓는다.
