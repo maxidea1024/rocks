@@ -96,6 +96,13 @@ public:
 - 거리 규칙은 게임과 편집 World가 같다. 링크는 시작점의 tile이 쥐고 끝점은 이웃 tile까지 가므로, 선 거리보다 tile 둘만큼 먼 tile의 링크도 꺼내 도막마다 거리를 본다.
 - 스트리밍 셀의 붙지 않은 tile은 그릴 것이 없다. `draw_tile_bounds`가 켜지면 거리 안의 미상주 좌표(5.7절)를 회색 네 변으로 그린다. 높이는 navmesh 경계의 가운데다.
 
+게임플레이 디버거의 `Navmesh` 항목([게임플레이 디버거](../GameplayDebugger/04-SystemCategories.ko.md) 4.5절)도 같은 길로 꺼내고 같은 색을 쓴다(`NavDebugColors.h`). `navigation.draw`와 따로 켜고, 다음 CVar를 읽는다.
+
+| CVar | 기본 | 뜻 |
+|---|---|---|
+| `navigation.debugger_tiles` | 3 | 대상의 둘레에서 한 변에 보일 tile의 수. 1부터 9까지고 짝수는 하나 올린다 |
+| `navigation.debugger_forbidden` | false | 기본 filter가 지나지 못하는 다각형과 링크를 검게 |
+
 ## 9.6 나머지 자료(NV8b)
 
 | CVar | 기본 | 뜻 | UE |
@@ -117,7 +124,7 @@ public:
 
 **지은 시간.** tile 하나의 rasterize부터 Detour 데이터까지 걸린 시간(ns)이다. worker마다 단조 시계로 재고, tile을 붙일 때 navmesh가 좌표마다 적는다. `ROCKS_DEBUG_DRAWING`이 0이면 재지 않는다. 레벨 데이터에서 붙은 tile은 시간이 없어 area 색이다. 단계는 그 navmesh에 있는 tile의 최솟값과 최댓값 사이를 다섯으로 나눈 것이다. 둘이 같으면 모두 첫 단계다.
 
-**입력 형상(ND80).** 색인에서 view 둘레의 요소를 찾아 tile 빌드와 같은 길로 모은다. DynamicModifiersOnly의 고정 형상도 같다. 모은 것은 색인이 바뀌거나 view가 여유(면 거리의 1/4)를 벗어날 때까지 다시 쓴다. 그래서 가만히 있는 장면은 매 프레임 다시 모으지 않는다. `NavElementIndex::Revision`이 넣기, 빼기, 켜기, 끄기마다 오른다. 면 거리 밖의 삼각형은 그리지 않는다. 올리지 않고 제자리에 그린다(UE와 같다). agent와 상관없이 한 번, navmesh 뒤에 그린다. 상한에 닿으면 navmesh가 남는다.
+**입력 형상(ND80).** 색인에서 view 둘레의 요소를 찾아 tile 빌드와 같은 길로 모은다. DynamicModifiersOnly의 고정 형상도 같다. 모은 것은 색인이 바뀌거나 view가 여유(면 거리의 1/4)를 벗어날 때까지 다시 쓴다. 그래서 가만히 있는 장면은 매 프레임 다시 모으지 않는다. `NavElementIndex::Revision`이 넣기, 빼기, 켜기, 끄기마다 오른다. 면 거리 밖의 삼각형은 그리지 않는다. heightfield(10장)는 삼각형으로 펴 두지 않으므로 그릴 때 view 둘레의 칸만 만든다. 구멍 칸은 뺀다. 상한에 닿으면 남은 칸을 보지 않는다. 올리지 않고 제자리에 그린다(UE와 같다). agent와 상관없이 한 번, navmesh 뒤에 그린다. 상한에 닿으면 navmesh가 남는다.
 
 **요소 상자.** 선 거리(`draw_distance`)를 쓰되, 상자에서 가장 가까운 점까지의 수평 거리로 본다. 상자는 자르지 않고 통째로 그린다.
 

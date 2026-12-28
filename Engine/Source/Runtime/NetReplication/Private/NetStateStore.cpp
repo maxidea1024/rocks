@@ -230,6 +230,11 @@ void NetStateStore::KeepDirty(NetStateRef ref, const NetFieldMask& remaining) no
     }
 }
 
+usize NetStateStore::CountOf(const NetTypeSchema& type) const noexcept {
+    const uint32* pool = poolOf_.Find(&type);
+    return pool != nullptr ? pools_[*pool]->live : 0;
+}
+
 usize NetStateStore::DirtyCount() const noexcept {
     usize dirty = 0;
     for (const UniquePtr<Pool>& pool : pools_) {

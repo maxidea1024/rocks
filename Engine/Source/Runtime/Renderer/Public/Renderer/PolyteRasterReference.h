@@ -16,8 +16,11 @@ struct PolyteRasterReferenceInputs {
     // page 버퍼 전체와, 한 메시가 쓰는 섹션 수의 상한이다.
     Span<const uint32> pages;
     uint32 sectionCount = 1;
-    // GPU Scene 항목(행마다 GpuSceneInstanceFloat4Count개)과 섹션 상태 표다.
+    // GPU Scene 항목(행마다 GpuSceneInstanceFloat4Count개)이다.
     Span<const shader::ShaderFloat4> scene;
+    // 스플라인 메시의 값이다(Shared/SplineMeshLayout.h). 휘는 행이 없으면 비어도 된다.
+    Span<const shader::ShaderFloat4> instanceCustomData;
+    // 섹션 상태 표다.
     Span<const uint32> sections;
     const PolyteCullView* view = nullptr;
     // 보이는 cluster 목록 전체(용량 × PolyteItemWords)와 양 끝에 적힌 수다.

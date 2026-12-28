@@ -19,10 +19,10 @@
 // 구현은 NetReplicationTestSupport.cpp에 있다.
 namespace rocks::net::test {
 
-// 살아 있는 동안 남은 NetRepl 로그의 수를 센다.
+// 살아 있는 동안 남은 NetRepl 로그의 수를 센다. text를 주면 글도 한 줄씩 모은다.
 class LogCounter final : public RuntimeLogSink {
 public:
-    explicit LogCounter(Allocator& allocator) noexcept;
+    explicit LogCounter(Allocator& allocator, String* text = nullptr) noexcept;
 
     Result<void> Write(const LogEvent& event) noexcept override;
 
@@ -34,6 +34,7 @@ public:
     uint32 errors = 0;
 
 private:
+    String* text_;
     LogSystem logs_;
     LogInstallScope installed_{logs_};
 };
@@ -48,6 +49,8 @@ struct ReplicationTypes {
     ModuleRegistration bindings;
     TypeRegistrationToken childToken{};      // ReplicatedWriterChild
     TypeRegistrationToken modelChildToken{}; // ReplicatedModelChild
+    // 등록했지만 표에는 없다. 복제 필드를 더하지 않은 ReplicatedLinksChild다.
+    TypeRegistrationToken linksChildToken{};
     NetSchemaCache schemas;
     NetSchemaTable table;
 };
@@ -61,11 +64,46 @@ enum class HostCall : uint8 {
     FinishSubobject,
     DestroySubobject,
     Detach,
+    Bind,
+    Unbind,
     SetRole,
     RoleChanged,
 };
 
-// Registry만으로 객체를 만든다. subobject는 언제나 ReplicatedWriter다.
+// 배치를 받는 시험이 host의 배치 함수를 대신 답한다.
+class PlacementAnswers {
+public:
+    virtual NetPlacementAnswer PlacementOf(NetObjectId id) noexcept = 0;
+    virtual bool Place(NetObjectId id) noexcept = 0;
+    virtual bool Hold(NetObjectId id) noexcept = 0;
+    virtual bool UseFinalPlace(NetObjectId id) noexcept = 0;
+
+    // 배치 부분을 쓰는 시험만 답한다.
+    virtual NetPartsPlaced PlaceParts(NetObjectId, const NetFieldMask& parts) noexcept {
+        CHECK(false);
+        return NetPartsPlaced{.done = parts};
+    }
+
+    virtual bool HasPlace(ObjectHandle) noexcept {
+        CHECK(false);
+        return false;
+    }
+
+    virtual NetPlacementAnswer PartPlacementOf(NetObjectId, ObjectHandle) noexcept {
+        CHECK(false);
+        return NetPlacementAnswer{};
+    }
+
+    virtual bool HoldParts(NetObjectId, const NetFieldMask&) noexcept {
+        CHECK(false);
+        return false;
+    }
+
+protected:
+    ~PlacementAnswers() = default;
+};
+
+// Registry만으로 객체를 만든다. 기본 subobject는 firstPart와 otherParts다.
 class RegistryHost final : public NetObjectHost {
 public:
     RegistryHost(ObjectRegistry& registry, Allocator& allocator) noexcept;
@@ -79,10 +117,38 @@ public:
                                  ObjectHandle object) noexcept override;
     void DestroySubobject(NetObjectId id, ObjectHandle root, ObjectHandle object) noexcept override;
     void Detach(NetObjectId id, ObjectHandle root) noexcept override;
+    ObjectHandle FindPlaced(const NetPlacedObject& placed) const noexcept override;
+    Result<void> Bind(NetObjectId id, const NetPlacedObject& placed, uint64 partsHash,
+                      Span<ObjectHandle> parts) noexcept override;
+    void Unbind(NetObjectId id, ObjectHandle root) noexcept override;
     void SetRole(NetObjectId id, ObjectHandle root, NetRole role, bool owned) noexcept override;
     void OnRoleChanged(NetObjectId id, ObjectHandle root, NetRole role,
                        bool owned) noexcept override;
     NetObjectPhase PhaseOf(ObjectHandle root, ObjectHandle part) const noexcept override;
+    NetPlacementAnswer PlacementOf(NetObjectId id, ObjectHandle root) const noexcept override;
+    bool Place(NetObjectId id, ObjectHandle root) noexcept override;
+    bool Hold(NetObjectId id, ObjectHandle root) noexcept override;
+    bool UseFinalPlace(NetObjectId id, ObjectHandle root) noexcept override;
+    NetPartsPlaced PlaceParts(NetObjectId id, ObjectHandle root,
+                              const NetFieldMask& parts) noexcept override;
+    bool HasPlace(ObjectHandle object) const noexcept override;
+    NetPlacementAnswer PartPlacementOf(NetObjectId id, ObjectHandle root,
+                                       ObjectHandle object) const noexcept override;
+    bool HoldParts(NetObjectId id, ObjectHandle root, const NetFieldMask& parts) noexcept override;
+    bool TakeSavedReference(ObjectHandle object, const Guid& field) noexcept override {
+        const bool taken = object == savedObject && field == savedField;
+        savedObject = taken ? ObjectHandle{} : savedObject;
+        return taken;
+    }
+
+    // 레벨에 놓인 객체를 만든다. 루트를 돌려준다.
+    ObjectHandle MakePlaced(const NetPlacedObject& placed, Span<const TypeId> parts) noexcept;
+
+    // 레벨을 내린다. 그 레벨의 객체가 모두 없어진다.
+    void DropLevel(uint32 level) noexcept;
+
+    // 번호에 이은 객체인지다.
+    bool IsBound(ObjectHandle root) const noexcept;
 
     // 이 루트에 대해 들은 것이 이것과 같은지다. parts는 루트까지 센 객체 수다.
     bool Knows(ObjectHandle root, NetRole role, bool owned, usize parts) const noexcept;
@@ -93,12 +159,36 @@ public:
     // 게임이 스스로 없앤 것처럼 한다. 객체를 빌린 동안이면 다음 회수까지 남는다.
     void Lose(ObjectHandle root) noexcept;
     void LosePart(ObjectHandle root, ObjectHandle part) noexcept;
+    // 레벨에 놓인 객체가 base번째 기본 부분을 스스로 없앤다. 없으면 거짓이다.
+    bool LoseBasePart(ObjectHandle root, usize base) noexcept;
 
     ObjectRegistry& registry;
     ObjectAccessContext access;
+    // null이면 배치 함수가 오지 않아야 한다.
+    PlacementAnswers* placement = nullptr;
+    // 부분 1의 타입이다.
+    TypeId firstPart;
+    // 부분 2부터의 타입이다.
+    TypeId otherParts;
     // Spawn의 답이다. None이 아니면 이 오류로 실패한다.
     ErrorCode spawnError = ErrorCode::None;
+    // 이 prefab의 Spawn은 NotReady로 실패한다.
+    Guid loadingPrefab{};
+    // 마지막 Spawn이 받은 출처다. 출처가 없었으면 null이다.
+    UniquePtr<NetKeptOrigin> lastOrigin;
+    uint32 spawnCalls = 0;
     ErrorCode subobjectError = ErrorCode::None;
+    // TakeSavedReference가 한 번 참이라고 할 자리다.
+    ObjectHandle savedObject;
+    Guid savedField{};
+    // Bind의 답이다.
+    ErrorCode bindError = ErrorCode::None;
+    // 이 타입의 SpawnSubobject는 NotFound로 실패한다.
+    TypeId refusedType{};
+    // null이 아니면 SpawnSubobject가 이 타입을 대신 만든다.
+    TypeId wrongType{};
+    // 이 타입의 FinishSubobject는 InvalidArgument로 실패한다.
+    TypeId unstartableType{};
     // FinishSpawn과 FinishSubobject의 답이다. onCall 뒤에 읽으므로 그 안에서 정해도 된다.
     ErrorCode finishError = ErrorCode::None;
     ErrorCode finishSubobjectError = ErrorCode::None;
@@ -117,20 +207,31 @@ public:
     uint32 subobjectsFinished = 0;
     uint32 subobjectsDestroyed = 0;
     uint32 detached = 0;
+    uint32 bound = 0;
+    uint32 unbound = 0;
+    uint64 lastPartsHash = 0;
+    // Bind가 받은 순서대로 NetPlacedObject::asSaved다. 첫째가 bit 0이다.
+    uint64 boundAsSaved = 0;
     ObjectHandle lastDetached{};
     ObjectHandle lastMade{};     // 마지막에 만든 루트나 subobject다
     ObjectHandle lastFinished{}; // 마지막에 끝낸 것이다
+    ObjectHandle lastDropped{};  // DestroySubobject가 마지막에 없앤 것이다
     // 그 함수의 끝에 부른다. Destroy면 까닭은 lastReason이다.
     void (*onCall)(void* user, HostCall call, NetObjectId id) noexcept = nullptr;
     void* onCallUser = nullptr;
 
 private:
     struct Made {
-        explicit Made(Allocator& allocator) noexcept : parts(allocator) {
+        explicit Made(Allocator& allocator) noexcept : parts(allocator), base(allocator) {
         }
 
         ObjectHandle root{};
         Array<RootRef<Object>> parts;
+        // 레벨에 놓인 것이면 level이 0이 아니고, base는 그때의 부분이다.
+        NetPlacedObject placed{};
+        Array<ObjectHandle> base;
+        // 이은 번호다.
+        NetObjectId id{};
         NetRole role = NetRole::None;
         bool owned = false;
         bool finished = false;
@@ -165,7 +266,8 @@ struct ServerSide {
         return *borrow.Value().Get().Value();
     }
 
-    void Pass() noexcept;
+    // mayFail이면 메모리가 없어 실패해도 된다. 다음 패스가 이어서 한다.
+    void Pass(bool mayFail = false) noexcept;
     // setter가 없는 필드를 쓴 뒤에 부른다.
     void Mark(ObjectHandle object, StringView field) noexcept;
     Guid FieldId(ObjectHandle object, StringView field) noexcept;
@@ -308,5 +410,10 @@ struct TestScope {
 // objects와 나란하고, 비었으면 모두 처음 값이다.
 bool HasConverged(ServerSide& server, ClientSide& client, uint32 connection,
                   Span<const NetObjectId> objects, Span<const TestScope> scopes = {}) noexcept;
+
+// net.dump_state가 쓰는 두 글이 같은 상태를 말하는지다. 이 연결이 확인한 모든 줄이 받는 쪽에 같은
+// 차례로 있어야 한다. 받는 쪽에는 멈춘 객체와 더 보내지 않는 필드의 줄이 더 있을 수 있다. 다르면
+// 받는 쪽에 없는 첫 줄을 로그로 남긴다.
+bool IsDumpReceived(ServerSide& server, const ClientSide& client, uint32 connection) noexcept;
 
 } // namespace rocks::net::test

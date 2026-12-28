@@ -1,0 +1,98 @@
+// 시간 누적을 마친 확산 간접광을 같은 표면의 이웃과 섞는다(엔진 셰이더 타입 RayTracedGiFilterCompute — Docs/Design/RayScene 9.3.4절,
+// UE LumenReSTIRGather.usf BilateralFilter). 배치는 그대로다. 짧은 거리 AO의 칸은 옮기기만 한다. 이력에는 이 앞의 것을 넘긴다.
+//
+// root 상수: probeScreen = (섞는 반경(픽셀), 0, 0, 0), probeGrid.w = 이웃의 수다.
+#include "/Engine/Private/RayTracing/RayTracedGiCommon.rsh"
+
+// 평면에서 떨어진 이웃의 무게를 줄이는 엄격함과, 법선이 이만큼(라디안) 벌어지면 섞지 않는 각이다.
+static const float RayTracedGiFilterPlaneScale = 10000.0;
+static const float RayTracedGiFilterAngle = 0.2;
+// 둘레의 편차 ÷ 평균이 이 값을 넘거나 센 프레임이 이보다 적으면 두 배로 넓게, 두 배 많이 섞는다.
+static const float RayTracedGiFilterDeviation = 0.5;
+static const float RayTracedGiFilterFrames = 4.0;
+
+float3 ReadRayTracedGiRow(int2 pixel, uint row) {
+    return radiaGather.Load(int3(pixel + int2(0, int(row) * int(renderSize.y)), 0)).rgb;
+}
+
+// 3 × 3 이웃의 밝기의 편차 ÷ 평균이다. 빛을 구하지 않은 픽셀(a가 음수)은 뺀다.
+float RayTracedGiDeviation(int2 pixel) {
+    float sum = 0.0;
+    float squares = 0.0;
+    float count = 0.0;
+    [unroll]
+    for (int y = -1; y <= 1; ++y) {
+        [unroll]
+        for (int x = -1; x <= 1; ++x) {
+            const int2 other = clamp(pixel + int2(x, y), int2(0, 0), int2(renderSize) - 1);
+            const float4 value = radiaGather.Load(int3(other, 0));
+            if (value.a >= 0.0) {
+                const float brightness = Luminance(value.rgb);
+                sum += brightness;
+                squares += brightness * brightness;
+                count += 1.0;
+            }
+        }
+    }
+
+    const float mean = sum / max(count, 1.0);
+    return sqrt(max(squares / max(count, 1.0) - mean * mean, 0.0)) / max(mean, 1.0e-6);
+}
+
+[numthreads(8, 8, 1)]
+void RayTracedGiFilterCompute(uint3 threadId : SV_DispatchThreadID) {
+    const uint2 pixel = threadId.xy;
+    const uint2 size = uint2(renderSize);
+    if (all(pixel < size)) {
+        const bool hasRough = RadiaProbeHas(RadiaProbeFlagGBuffer);
+        const float4 center = radiaGather.Load(int3(int2(pixel), 0));
+        float3 front = center.rgb;
+        float3 back = ReadRayTracedGiRow(int2(pixel), RadiaGatherBackRow);
+        float3 rough = hasRough ? ReadRayTracedGiRow(int2(pixel), RadiaGatherRoughRow) : float3(0.0, 0.0, 0.0);
+        const RadiaProbeSurface surface = LoadRadiaProbeSurface(pixel);
+        if (surface.valid && center.a >= 0.0) {
+            const bool wide = center.a < RayTracedGiFilterFrames ||
+                              RayTracedGiDeviation(int2(pixel)) > RayTracedGiFilterDeviation;
+            const uint count = RadiaProbeRoot.probeGrid.w * (wide ? 2u : 1u);
+            const float radius = RadiaProbeRoot.probeScreen.x * (wide ? 2.0 : 1.0);
+            const float turn = SobolOwen2D(RayTracedGiFrame(), RayTracedGiSeed(pixel, 4u)).x * TwoPi;
+            float sum = 1.0;
+            [loop]
+            for (uint number = 0u; number < count; ++number) {
+                const int2 other = int2(pixel) + int2(round(RayTracedGiSpiral(number, count, turn) * radius));
+                if (all(other >= 0) && all(other < int2(size)) && any(other != int2(pixel))) {
+                    const float4 value = radiaGather.Load(int3(other, 0));
+                    const RadiaProbeSurface neighbor = LoadRadiaProbeSurface(uint2(other));
+                    if (neighbor.valid && value.a >= 0.0 && neighbor.foliage == surface.foliage) {
+                        const float away = RayTracedGiPlaneDistance(surface, neighbor.position);
+                        const float angle = AngleBetweenUnitVectors(surface.normal, neighbor.normal);
+                        const float weight = exp2(-RayTracedGiFilterPlaneScale * away * away) *
+                                             saturate(1.0 - angle / RayTracedGiFilterAngle);
+                        front += value.rgb * weight;
+                        back += ReadRayTracedGiRow(other, RadiaGatherBackRow) * weight;
+                        if (hasRough) {
+                            rough += ReadRayTracedGiRow(other, RadiaGatherRoughRow) * weight;
+                        }
+
+                        sum += weight;
+                    }
+                }
+            }
+
+            front /= sum;
+            back /= sum;
+            rough /= sum;
+        }
+
+        radiaGatherTarget[pixel] = float4(front, center.a);
+        radiaGatherTarget[pixel + uint2(0u, size.y * RadiaGatherBackRow)] = float4(back, 0.0);
+        if (hasRough) {
+            radiaGatherTarget[pixel + uint2(0u, size.y * RadiaGatherRoughRow)] = float4(rough, 0.0);
+        }
+
+        if (RayTracedGiHas(RayTracedGiOcclusionRow)) {
+            const uint2 texel = pixel + uint2(0u, size.y * RadiaGatherOcclusionRow());
+            radiaGatherTarget[texel] = radiaGather.Load(int3(int2(texel), 0));
+        }
+    }
+}

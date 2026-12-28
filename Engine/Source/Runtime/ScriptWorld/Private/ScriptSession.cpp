@@ -5,6 +5,7 @@
 #include "ScriptWorldLog.h"
 #include "ScriptWorldRegeneration.h"
 
+#include <Base/Compiler.h>
 #include <Core/ScopeExit.h>
 #include <Platform/Fatal.h>
 #include <ScriptWorld/ScriptSession.h>
@@ -20,8 +21,12 @@ namespace rocks {
 ScriptSession::ScriptSession(Allocator& allocator, ScriptTypeShare* share) noexcept
     : allocator_(&allocator), share_(share), modules_(allocator), groupEnds_(allocator),
       pendingReload_(allocator), reloadReason_(allocator), reloadPairs_(allocator),
-      reloadEnded_(allocator), reloadRevised_(allocator), editPairs_(allocator),
-      editEnded_(allocator), editRevised_(allocator) {
+      reloadEnded_(allocator), reloadRevised_(allocator)
+#if ROCKS_WITH_EDITOR_DATA
+      ,
+      editPairs_(allocator), editEnded_(allocator), editRevised_(allocator)
+#endif
+{
 }
 
 ScriptSession::~ScriptSession() noexcept {
@@ -218,14 +223,22 @@ Result<void> ScriptSession::BindWorld(World& world, StringBuilderBase& reason) n
         binding_ = nullptr;
     };
 
-    // 묶기 전에 기다리는 reload를 적용한다(28장 32.4절 a-D6 — 실패는 LastReload·로그, 묶기는
-    // 이어진다). 설정 World가 있어 바뀐 모듈의 `@cvar` 변수를 등록할 수 있다(32.29절).
-    static_cast<void>(ApplyPendingReload());
-
-    // travel 뒤 남은 runtime은 다시 묶는다(g1-D4).
+    // travel 뒤 남은 runtime은 다시 묶는다(g1-D4). 기다리는 reload는 묶은 뒤에 적용한다: 더하는
+    // 모듈을 이 World에 바로 등록하므로, 등록할 수 없는 모듈은 프레임 끝의 reload처럼 거부되고
+    // 이전 프로그램으로 World를 연다(Docs/Design/SparksRelease.ko.md 7.4절). 실패는
+    // LastReload·로그다.
     if (runtime_) {
-        return Rebind(world, reason);
+        auto rebound = Rebind(world, reason);
+        if (rebound) {
+            static_cast<void>(ApplyPendingReload());
+            NotifyBound(world);
+        }
+
+        return rebound;
     }
+
+    // 첫 묶기 전에는 목록만 바꾼다(28장 32.4절 a-D6). 바꾼 목록 전체를 아래에서 등록한다.
+    static_cast<void>(ApplyPendingReload());
 
     // CVar 변경 관찰은 묶지 못하고 끝나면 푼다(MakeRuntime이 걸었다).
     ROCKS_ON_SCOPE_EXIT {
@@ -251,7 +264,24 @@ Result<void> ScriptSession::BindWorld(World& world, StringBuilderBase& reason) n
     registered_ = modules_.Size();
     SetWorldCallbacks(&world);
     world_ = &world;
+    NotifyBound(world);
     return Result<void>::Success();
+}
+
+void ScriptSession::SetModuleStandingSource(const ScriptModuleStandingSource& source) noexcept {
+    standing_ = source;
+    if (runtime_) {
+        runtime_->SetModuleStandingSource(source);
+    }
+}
+
+void ScriptSession::NotifyBound(World& world) noexcept {
+    for (usize index = 0; index < extensionCount_; ++index) {
+        const ScriptSessionExtension& extension = extensions_[index];
+        if (extension.bound != nullptr) {
+            extension.bound(extension.context, *this, world);
+        }
+    }
 }
 
 Result<void> ScriptSession::MakeRuntime(ObjectRegistry& registry, const ObjectAccessContext& access,
@@ -286,7 +316,10 @@ Result<void> ScriptSession::MakeRuntime(ObjectRegistry& registry, const ObjectAc
     runtime_ = Move(created.Value());
     // 레벨 편집 World·임시 Registry면 편집 모드다(35장 32.106절·32.129절 b2-D1 — 묶기가 어디서
     // 실패해 묶인 채 남아도 모드가 맞다).
-    runtime_->SetEditMode(editMode);
+    runtime_->SetEditMode(!editMode          ? ScriptEditMode::None
+                          : watch != nullptr ? ScriptEditMode::World
+                                             : ScriptEditMode::Detached);
+    runtime_->SetModuleStandingSource(standing_);
     // 태그 사전(18-EI5a 22절 a-D6)도 링크가 본다 — 모듈 등록 전이라 실패하지 않는다.
     if (auto tagged = runtime_->SetTagDictionary(tags); !tagged) {
         runtime_.Reset();
@@ -536,7 +569,8 @@ void ScriptSession::SetWorldCallbacks(World* world) noexcept {
 
 Result<void> ScriptSession::Rebind(World& world, StringBuilderBase& reason) noexcept {
     // 편집 모드는 묶는 World 종류다(32.106절 — 편집 World 뒤 Game World면 풀린다).
-    runtime_->SetEditMode(world.Kind() == WorldKind::Editor);
+    runtime_->SetEditMode(world.Kind() == WorldKind::Editor ? ScriptEditMode::World
+                                                            : ScriptEditMode::None);
     // 링크된 Tag 값은 처음 사전의 번호다(18-EI5a 22절 a-D6 — 다른 사전의 World로는 가지 않는다).
     if (auto tagged = runtime_->SetTagDictionary(world.Tags()); !tagged) {
         reason.Append("the World uses another tag dictionary than the kept script runtime");
@@ -628,6 +662,21 @@ Result<void> ScriptSession::AddExtension(const ScriptSessionExtension& extension
 
     extensions_[extensionCount_++] = extension;
     return Result<void>::Success();
+}
+
+void ScriptSession::RemoveExtension(StringView name) noexcept {
+    usize kept = 0;
+    for (usize index = 0; index < extensionCount_; ++index) {
+        if (extensions_[index].name != name) {
+            extensions_[kept++] = extensions_[index];
+        }
+    }
+
+    for (usize index = kept; index < extensionCount_; ++index) {
+        extensions_[index] = ScriptSessionExtension();
+    }
+
+    extensionCount_ = kept;
 }
 
 Result<void> ScriptSession::DefineActorEvents() noexcept {

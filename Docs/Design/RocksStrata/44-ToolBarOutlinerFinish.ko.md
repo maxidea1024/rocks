@@ -162,9 +162,9 @@ StatusBar (EditorFramework 셸 — 주 창·에셋 에디터 창)
 #### 44.4.1 UD1 세부(개정 4)
 
 **1. 칸별 스타일(UI 툴킷 — STD267).**
-- 블록마다 칸 스타일 이름(복제해 쥔 문자열, 비면 툴바 스타일)을 둔다. 들여쓰기 표지(`noIndent`)처럼 빌더·툴바가 블록과 같은 길이의 목록으로 쥔다(`ToolBar::InitArgs::styleNames`). `ToolBarBuilder::SetNextBlockStyle(StringView)`는 다음에 더하는 블록 하나에 이름을 준다(버튼·토글·콤보·위젯 — 구분선은 받지 않고 이름을 그대로 다음 블록에 넘긴다, UE 구분선은 툴바 스타일).
+- 블록마다 칸 스타일 이름(복제해 쥔 문자열, 비면 툴바 스타일)을 둔다. 들여쓰기 마커(`noIndent`)처럼 빌더·툴바가 블록과 같은 길이의 목록으로 쥔다(`ToolBar::InitArgs::styleNames`). `ToolBarBuilder::SetNextBlockStyle(StringView)`는 다음에 더하는 블록 하나에 이름을 준다(버튼·토글·콤보·위젯 — 구분선은 받지 않고 이름을 그대로 다음 블록에 넘긴다, UE 구분선은 툴바 스타일).
 - `ToolBar`는 칸마다 쓰는 스타일을 칸 정보(`BlockCell`)에 쥔다. 이름이 있으면 활성 스타일 집합에서 `ToolBarStyle`을 찾는다. 못 찾으면 블록 번호·이름을 적은 Warning 한 번(같은 이름은 다음 스타일 바뀜까지 다시 남기지 않는다) 뒤 툴바 스타일로 짓는다.
-- 칸 스타일에서 읽는 것: 단추 스타일·토글 스타일·콤보 스타일, 칸 여백(버튼 `buttonPadding` 좌우, 콤보 `comboButtonPadding`), 아이콘 크기·여백, 라벨 스타일·여백, 라벨 보임(`showLabels` — 툴바의 라벨 보임 덮어쓰기가 있으면 그것이 먼저다, UE `bShowLabels`·`LabelVisibility` 순서). 넘침 메뉴 항목은 칸 스타일을 쓰지 않는다(UE 메뉴 항목과 같다).
+- 칸 스타일에서 읽는 것: 단추 스타일·토글 스타일·콤보 스타일, 칸 여백(버튼 `buttonPadding` 좌우, 콤보 `comboButtonPadding`), 아이콘 크기·여백, 라벨 스타일·여백, 라벨 보임(`showLabels` — 칸의 덮어쓰기(`SetNextBlockLabelVisibility`, 51.6절), 툴바의 덮어쓰기, 이 값의 차례다, UE `bShowLabels`·`LabelVisibility` 순서). 넘침 메뉴 항목은 칸 스타일을 쓰지 않는다(UE 메뉴 항목과 같다).
 - `ApplyStyles`는 툴바 스타일과 함께 칸 이름도 다시 찾고, 어느 하나라도 바뀌면 다음 프레임에 그 블록들을 다시 짓는다(테마·밀도 바뀜 — 명시 스타일 툴바도 칸 이름은 다시 찾는다).
 - 메뉴 등록부: `MenuEntryDesc::styleName`(Action·Command·SubMenu, 비면 없음)을 툴바 채우기가 `SetNextBlockStyle`로 넘긴다. 메뉴 채우기는 무시한다.
 - `MenuEntryDesc::settingsCombo`(SubMenu 전용, 기본 false)를 주면 툴바 채우기가 `AddComboButton` 대신 `AddSettingsComboButton`을 부른다(UE `FToolMenuEntry::InitComboButton`의 `bSimpleComboBox` — `SToolBarComboButtonBlock.cpp` 105·210·255행). 앞 단추에 맞닿은 세로 말줄임만 보이고, 글은 접근 이름과 넘침 메뉴의 하위 메뉴 이름이다. 켜짐은 아래와 같다. SubMenu가 아닌 항목에 주면 `AddEntry`가 InvalidArgument다. 메뉴 채우기는 무시한다. 메시 편집기의 재임포트 펼침이 쓴다(MeshEditor 10.13절 7).
@@ -314,7 +314,7 @@ UE 확인(개정 11):
 
 **6. 배치 저장(UD4b).** JSON 형식을 2로 올린다. 1도 읽는다. 사용자가 저장한 배치를 버리지 않는다.
 - 묶음에 `sidebar` 배열을 둔다. 칸은 `tab`·`side`(`left`·`right`)·`order`(줄 안 순서)·`index`(옛 순번)·`fraction`·`pinned`다. 없으면 쓰지 않는다.
-- 보이는 탭이 없는 묶음은 `tabs`가 비고 `activeTab`이 null이다. 이때 `sidebar`는 비면 안 된다.
+- 보이는 탭이 없는 묶음은 `tabs`가 비고 `activeTab`이 null이다. 이때 `sidebar`는 비면 안 된다. 형식 3부터는 닫힌 탭(`closed`)만 있어도 된다(UiToolkit 33.19절 1).
 - 손상 판정: 모르는 쪽 이름, 유한하지 않거나 0 이하·1 이상인 비율, 65535를 넘는 `order`·`index`, 같은 탭이 두 번, 한 쪽에 고정 둘이다. 등록하지 않은 탭은 다른 탭처럼 빼고 알린다. 접을 수 없게 된 탭(영역 방식이나 역할이 바뀜)은 Warning 뒤 자기 묶음의 탭 줄에 둔다(개정 13).
 - 고정한 탭은 복원 뒤 첫 배치에서 애니메이션 없이 편다. 고정하지 않은 서랍은 접힌 채다.
 

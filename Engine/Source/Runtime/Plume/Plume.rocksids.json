@@ -10,6 +10,202 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ArrayPortBase::gpuSyncMode",
+      "id": "fe52de2d41f547339a1fad6db5f37e03",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ArrayPortBase::maxElements",
+      "id": "23a08bbfa7944fd5897a3f893c77a029",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BoolArrayPort::values",
+      "id": "0e299fc532b941fd958bb8bc52caa4a4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ColorArrayPort::values",
+      "id": "20d08bbd56ae456d9fcd7524300502e2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ColorCurvePort::alphaCurve",
+      "id": "07fb5c4ffca94ce5a45cb350b63c7c3c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ColorCurvePort::blueCurve",
+      "id": "e68dd93647694824b415ae2f2df5b3b7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ColorCurvePort::greenCurve",
+      "id": "d44f4ea4b80d4784bfa7e7678bd91aff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ColorCurvePort::redCurve",
+      "id": "7dbe940aede2472baf840cf286301a4a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CurlNoisePort::seed",
+      "id": "29e313848d6f40d78e6a2589d1d25637",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CurvePort::curve",
+      "id": "905ae91f0fcd43d5949b18a86387e36a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CurvePortBase::exposeCurve",
+      "id": "8ed05d24bd984545936a2389c10f761b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CurvePortBase::exposedName",
+      "id": "621336178b6146c0a3e3d26d75b4fe66",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CurvePortBase::lut",
+      "id": "5e5b0b71596b4bbda60afeaf31e13d8f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CurvePortBase::optimizeLut",
+      "id": "11ca9c7dc0874930a05ce20aa17324f4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CurvePortBase::optimizeThreshold",
+      "id": "9cfdfa722e9d49869f7a43a6e6fd4cf0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CurvePortBase::overrideOptimizeThreshold",
+      "id": "c6dda3ddf1fc41038ff78992e0757e08",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CurvePortBase::useLut",
+      "id": "e03d3763104443d3a648b06992c6db23",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EmitterPropertiesPort::emitterBinding",
+      "id": "f54c64dd856f41b2acd521d3163797d7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ExportPort::callbackHandlerParameter",
+      "id": "f1ee3d1491a0480782af5889504d1350",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ExportPort::gpuAllocationFixedSize",
+      "id": "3cf67baccacf4bffa76dd089e4e3a279",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ExportPort::gpuAllocationMode",
+      "id": "8e3554eed4754e8e822655989bc27230",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ExportPort::gpuAllocationPerParticleSize",
+      "id": "8a60eeddc9034927ba1b0f14d9c9a8f6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FloatArrayPort::values",
+      "id": "10664c63e680418eacfa6fbb4e29c1c1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::IdArrayPort::values",
+      "id": "d35fa2ab236e41aea9897b5d4557354b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Int32ArrayPort::values",
+      "id": "926229d59b5f4cfca570000e26035c27",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MatrixArrayPort::values",
+      "id": "a4c41ca685774b7495f83890cc36d9c6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshRendererInfoPort::meshRenderer",
+      "id": "dca73132166147ec879b5ebf8eee79df",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ParticleReadPort::emitterBinding",
+      "id": "7d7a2159cc9e4960b839e9d855dc5649",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeAssetVersion::id",
       "id": "5a802ccfd76946e1970876f5e1847bcc",
       "aliases": [],
@@ -54,6 +250,27 @@
       "kind": "field",
       "name": "rocks::PlumeAttributeBinding::type",
       "id": "13678643defe4910b97a6bc1cd320dbc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeBasicParticleData::position",
+      "id": "6162be7b636c410fbb45cee1e753d066",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeBasicParticleData::size",
+      "id": "c54b53b743144d8f82ed46e0b40c220b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeBasicParticleData::velocity",
+      "id": "af0a55723b184ed19a2a96a8bd349556",
       "aliases": [],
       "retired": false
     },
@@ -164,6 +381,48 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlumeCurveLut::invTimeRange",
+      "id": "ec46a67f3e614402b29591835d91b0a4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeCurveLut::maxTime",
+      "id": "c46b3887ae5b40ccbe91074d7cc10315",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeCurveLut::minTime",
+      "id": "45a3440ad99a404a93f918ceef0f5e46",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeCurveLut::samplesMinusOne",
+      "id": "c18f7add4e1945c9b061f7854394919f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeCurveLut::sourceHash",
+      "id": "054f6887698840d0ae387cfb1bf14b40",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeCurveLut::values",
+      "id": "3b031ada6fe24517aeba79419b7afcf9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeEmitter::category",
       "id": "e59610d8dd764f21a1c031e56a3d8e6d",
       "aliases": [],
@@ -208,6 +467,20 @@
       "kind": "field",
       "name": "rocks::PlumeEmitter::versions",
       "id": "6141a1cf4d5e482892ac779c208b5722",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitterBinding::emitterName",
+      "id": "5b3e7d9f8aba4aad93e5273119ce4b0a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitterBinding::mode",
+      "id": "6af9483d53234222b86b2e5460aa7c2c",
       "aliases": [],
       "retired": false
     },
@@ -430,6 +703,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlumeEmitterVersion::portDefaults",
+      "id": "effefcf53bf048d8b787d8437a53d4a6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeEmitterVersion::preAllocationCount",
       "id": "c95073189fe14f2bb20ad22bbb167a96",
       "aliases": [],
@@ -537,6 +817,20 @@
       "kind": "field",
       "name": "rocks::PlumeEventHandler::updateInitialValues",
       "id": "9328907a41f84a5eafbdd7e4455b6fac",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeGraphPortDefault::node",
+      "id": "9645c3bf08c84a81857c9c26d2beb8f9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeGraphPortDefault::port",
+      "id": "4270acf33b3b4ee783b16acbd300d9ac",
       "aliases": [],
       "retired": false
     },
@@ -1417,6 +1711,34 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlumeParticleId::acquireTag",
+      "id": "8cace26b424b42e9abfd31e9edc6581a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeParticleId::index",
+      "id": "a5e5db44b7784bbab409187b71d89b31",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumePortSpecifierValue::key",
+      "id": "37b7032065bf4f2baf02531a14ec8310",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumePortSpecifierValue::value",
+      "id": "938e3516550744129e71b2b16e6fa725",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeRecording::attributeCaptureMode",
       "id": "cf72ef298710453e8949783ea878cc57",
       "aliases": [],
@@ -2180,6 +2502,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlumeScriptVersion::portDefaults",
+      "id": "03fd3cfa1dc7461b8f63837ce902d3a4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeScriptVersion::providedDependencies",
       "id": "113b09d7e1ce478aa7d6cc32dd59e79c",
       "aliases": [],
@@ -2691,6 +3020,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlumeSystem::portDefaults",
+      "id": "9635f9dad7204d1eac8a2e428d9723f0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSystem::portObjects",
+      "id": "06812b0bfc3e420bb6beedd3818e3acc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeSystem::randomSeed",
       "id": "818ef393deed42a490bd10f1c1cf824d",
       "aliases": [],
@@ -2802,6 +3145,125 @@
       "retired": false
     },
     {
+      "kind": "field",
+      "name": "rocks::PositionArrayPort::values",
+      "id": "8530ce6292a94d8cabf6fc5080286c12",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::QuatArrayPort::values",
+      "id": "5d0336b753d54b2e9df3984f33c7ae31",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SpriteRendererInfoPort::spriteRenderer",
+      "id": "9dc2f39f1d7a427498b91fa0502ce38a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::UInt8ArrayPort::values",
+      "id": "9e2c8aa7830449fba1540298ec77a194",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Vector2ArrayPort::values",
+      "id": "89046306cedb4bd8b8a18c9b8489dabd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Vector2CurvePort::xCurve",
+      "id": "18934eec7f7a44d388619d2616ff8c54",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Vector2CurvePort::yCurve",
+      "id": "3ffd8f46f0b04f4d88a341005acdce16",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Vector4ArrayPort::values",
+      "id": "e48f34492ce74bbcbfeb9402664fccc7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Vector4CurvePort::wCurve",
+      "id": "87cb030d20b9453db95a4ba57e6fb10e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Vector4CurvePort::xCurve",
+      "id": "719eb187c3ae4b4d8fadbc0a903253f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Vector4CurvePort::yCurve",
+      "id": "78bee06ea04848889f183babaccd2266",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Vector4CurvePort::zCurve",
+      "id": "e7a877f85b7c4cc190c17760bfd3b061",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VectorArrayPort::values",
+      "id": "a7ad51c2f08d43699571626693cdb5cc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VectorCurvePort::xCurve",
+      "id": "ac335f354f2d475698e2e0ce4dca8bdd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VectorCurvePort::yCurve",
+      "id": "7ac586d9686c4ad28c95e3c5c668913d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VectorCurvePort::zCurve",
+      "id": "d4e9b7ba738c4e0b80d51d299cfced90",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::IPlumeParticleCallbackHandler::ReceiveParticleData",
+      "id": "81e260580eff4b568d53d4dedd0e1c10",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::AnalyticEmitterTemplate",
       "id": "b06b2c5749a048f9a2d4a5b3e2890c72",
@@ -2810,8 +3272,120 @@
     },
     {
       "kind": "type",
+      "name": "rocks::ArrayPortBase",
+      "id": "49c65d707dc24e9b9b9faf1c961866f3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BoolArrayPort",
+      "id": "21860c2c0ef24b849b7af9d464900899",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ColorArrayPort",
+      "id": "c5d64d3f75c44b4cb852f2d6b0442015",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ColorCurvePort",
+      "id": "051b7b81a87042e5b3f832e70f5c75d9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::CurlNoisePort",
+      "id": "d16ba1422a674d048a8a23149842178d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::CurvePort",
+      "id": "aec236765168491b9372f9c5b0a45cf3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::CurvePortBase",
+      "id": "d7a676a000cb4e4292c12487f0088772",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EmitterPropertiesPort",
+      "id": "c24b02a0ef494ea586588243ac5e9979",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ExportPort",
+      "id": "19a687605a8f48288ee454f3b29c8a8a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FloatArrayPort",
+      "id": "11636717f81f42818859d7c414d03750",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::IPlumeParticleCallbackHandler",
+      "id": "66cf15e9aafc433db0f730a12aa77b2f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::IdArrayPort",
+      "id": "6a2fe18f9b76478aaf63751ff4198565",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::Int32ArrayPort",
+      "id": "e14d63d8c85c4f68ab47d2e33debc08d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MatrixArrayPort",
+      "id": "7d10a8f8c2ae4244a8437b22a38b92a2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MeshRendererInfoPort",
+      "id": "0d9e7fcf2c8d4b13803fdc10582efc2b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::ParticleAllocationMode",
       "id": "ffc2d36983cc4db9aacc208652589788",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ParticleReadPort",
+      "id": "530ed0097a3c42418a90ddb79610041a",
       "aliases": [],
       "retired": false
     },
@@ -2833,6 +3407,13 @@
       "kind": "type",
       "name": "rocks::PlumeAttributeBinding",
       "id": "53a27745b8cc4c9ab69a925f33496d39",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeBasicParticleData",
+      "id": "e8aa1f6e35434286bcfa4b1fb0fec497",
       "aliases": [],
       "retired": false
     },
@@ -2880,6 +3461,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::PlumeCurveLut",
+      "id": "f140748ca0e1416e9871422d12726acd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::PlumeCutoutOpacitySource",
       "id": "c66bdf86323e45caaf70b4241f23d767",
       "aliases": [],
@@ -2894,6 +3482,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::PlumeDataPort",
+      "id": "5ea94e08522a42f683d0c7ddd6555a49",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::PlumeDefaultMode",
       "id": "9657e7cbddd3428a9ad2eb3278da184c",
       "aliases": [],
@@ -2903,6 +3498,20 @@
       "kind": "type",
       "name": "rocks::PlumeEmitter",
       "id": "2ee268beeff9435dab4718c1b0cdb93a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeEmitterBinding",
+      "id": "94900d30dd074489b185db8cd65d9262",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeEmitterBindingMode",
+      "id": "6df26467cc4e45ed94acaca2fd82424f",
       "aliases": [],
       "retired": false
     },
@@ -2936,8 +3545,29 @@
     },
     {
       "kind": "type",
+      "name": "rocks::PlumeExportGpuAllocationMode",
+      "id": "60de7accb7e84bb99c50f02f51efc155",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeGpuSyncMode",
+      "id": "c97c0227b54a471984e0bd61b8760673",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::PlumeGpuTranslucentLatency",
       "id": "eec115055b67472188be9096fa5e6180",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeGraphPortDefault",
+      "id": "1765dfb55e3c4938bb2da8b83d483bf5",
       "aliases": [],
       "retired": false
     },
@@ -3139,8 +3769,29 @@
     },
     {
       "kind": "type",
+      "name": "rocks::PlumeParticleId",
+      "id": "82b061bc09804042aa2b3a52690b73cd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::PlumePixelCoverageMode",
       "id": "21c1aaea0c1840f59494a488cd49fc65",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumePortDefaultObjects",
+      "id": "eef23234ea9c4b61b682e38a718b9a50",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumePortSpecifierValue",
+      "id": "f416bc8aa8ff4c298b39421f33d898ea",
       "aliases": [],
       "retired": false
     },
@@ -3400,6 +4051,83 @@
       "kind": "type",
       "name": "rocks::PlumeWarmup",
       "id": "1cd98edaaec246eb9aadc7b15174b986",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PositionArrayPort",
+      "id": "71bc06951f16496d9135bf3728fcfca8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::QuatArrayPort",
+      "id": "4e48c83137c74d328108d852369bb8e4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RendererInfoPortBase",
+      "id": "afb80a95cff64d41b1f418d380be4db3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SpriteRendererInfoPort",
+      "id": "bb7b45805cdc480bbbebce1b190bcdcd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::UInt8ArrayPort",
+      "id": "b2d8d48f875449a788015c1da1de1dd2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::Vector2ArrayPort",
+      "id": "1fd5529b37f94e4aa04343f48c03e518",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::Vector2CurvePort",
+      "id": "12c452246aa64e719b182f598a267c9f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::Vector4ArrayPort",
+      "id": "372b6a5af95547099e26db421d083ab2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::Vector4CurvePort",
+      "id": "87230be9eb8b4c07ad52f784af5ccc00",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::VectorArrayPort",
+      "id": "12fcc6257ac34ce0a30ec4ef61723e90",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::VectorCurvePort",
+      "id": "f065f1f95c9d48118126ae6809d71b4a",
       "aliases": [],
       "retired": false
     }

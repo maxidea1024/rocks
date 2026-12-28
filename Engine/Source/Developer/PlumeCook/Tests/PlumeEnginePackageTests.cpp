@@ -18,6 +18,8 @@
 #include <Object/ModuleRegistration.h>
 #include <Plume/PlumeAssetVersion.generated.h>
 #include <Plume/PlumeAssetVersion.h>
+#include <Plume/PlumeDataPort.generated.h>
+#include <Plume/PlumeDataPort.h>
 #include <Plume/PlumeInputRename.generated.h>
 #include <Plume/PlumeInputRename.h>
 #include <Plume/PlumeLibraryVisibility.h>
@@ -29,6 +31,8 @@
 #include <Plume/PlumeScriptVersion.generated.h>
 #include <Plume/PlumeScriptVersion.h>
 #include <TestSupport/Test.h>
+
+#include <stdio.h>
 
 // PU4f1c2 엔진 패키지 검사다(Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.13-BasicModules.ko.md
 // "자리와 고정 id", 시험 목록 06.12.14절): 커밋한 저장소 패키지(Engine/Content/Plume/...rasset)가
@@ -116,7 +120,7 @@ bool EnginePackageGraphText(Allocator& allocator, NamePool& names, ObjectRegistr
 
 // 비교하는 칸 수다(스키마 필드 수 — 칸이 늘면 시험이 실패해 비교를 더하게 한다).
 constexpr usize EnginePackageScriptFields = 5;
-constexpr usize EnginePackageVersionFields = 19;
+constexpr usize EnginePackageVersionFields = 20;
 constexpr usize EnginePackageAssetVersionFields = 4;
 constexpr usize EnginePackageDependencyFields = 6;
 constexpr usize EnginePackageRenameFields = 2;
@@ -197,9 +201,33 @@ void EnginePackageVersionsCurrent(TypeRegistry& types, const PackageContents& co
     CHECK(contents.summary.customVersions.IsEmpty());
 }
 
-// 패키지 버전 객체 stored의 그래프 밖 칸이 새로 가져온 fresh와 같다(Text는 형태·id·원문까지).
+// 포트 객체 둘(서로 다른 Registry)이 같은 class이고 값이 같은가(Equals — LUT를 뺀 모든 칸, PUD275).
+bool EnginePackagePortSame(ObjectRegistry& storedObjects, ObjectHandle stored,
+                           ObjectRegistry& freshObjects, ObjectHandle fresh) noexcept {
+    const ObjectAccessContext storedAccess = storedObjects.OwnerAccess();
+    const ObjectAccessContext freshAccess = freshObjects.OwnerAccess();
+    auto storedType = storedObjects.AcquireType(storedAccess, stored);
+    auto freshType = freshObjects.AcquireType(freshAccess, fresh);
+    if (!storedType || !freshType || storedType.Value().Id() != freshType.Value().Id()) {
+        return false;
+    }
+
+    auto left = storedObjects.Resolve<PlumeDataPort>(storedAccess, stored);
+    auto right = freshObjects.Resolve<PlumeDataPort>(freshAccess, fresh);
+    if (!left || !right) {
+        return false;
+    }
+
+    auto leftValue = left.Value().Get();
+    auto rightValue = right.Value().Get();
+    return leftValue && rightValue && leftValue.Value()->Equals(*rightValue.Value());
+}
+
+// 패키지 버전 객체 stored의 그래프 밖 칸이 새로 가져온 fresh와 같다(Text는 형태·id·원문까지, 포트
+// 기본값은 노드 차례·객체 class·값).
 void EnginePackageVersionSame(const PlumeScriptVersion& stored, NamePool& storedNames,
-                              const PlumeScriptVersion& fresh, NamePool& freshNames) noexcept {
+                              ObjectRegistry& storedObjects, const PlumeScriptVersion& fresh,
+                              NamePool& freshNames, ObjectRegistry& freshObjects) noexcept {
     CHECK(stored.version.major == fresh.version.major);
     CHECK(stored.version.minor == fresh.version.minor);
     CHECK(stored.version.id == fresh.version.id);
@@ -257,6 +285,46 @@ void EnginePackageVersionSame(const PlumeScriptVersion& stored, NamePool& stored
         CHECK(EnginePackageNameSame(storedNames, left.defaultBinding, freshNames,
                                     right.defaultBinding));
     }
+
+    // 포트 기본값 표: 원소 수, 노드 차례, 포트 객체 class·값이다(PU8e3 — 09.11.12절).
+    REQUIRE(stored.portDefaults.Size() == fresh.portDefaults.Size());
+    for (usize index = 0; index < stored.portDefaults.Size(); ++index) {
+        CHECK(stored.portDefaults[index].node == fresh.portDefaults[index].node);
+        CHECK(EnginePackagePortSame(storedObjects, stored.portDefaults[index].port.Handle(),
+                                    freshObjects, fresh.portDefaults[index].port.Handle()));
+    }
+}
+
+// 낡은 패키지를 찾게 그래프 dump의 처음 다른 줄(저장·새로 가져옴)을 stderr에 남긴다.
+void EnginePackagePrintDifference(StringView package, StringView stored,
+                                  StringView fresh) noexcept {
+    const usize shorter =
+        stored.ByteCount() < fresh.ByteCount() ? stored.ByteCount() : fresh.ByteCount();
+    usize at = 0;
+    while (at < shorter && stored.Data()[at] == fresh.Data()[at]) {
+        ++at;
+    }
+
+    usize lineStart = at;
+    while (lineStart > 0 && stored.Data()[lineStart - 1] != '\n') {
+        --lineStart;
+    }
+
+    const auto lineEnd = [lineStart](StringView text) noexcept {
+        usize end = lineStart;
+        while (end < text.ByteCount() && text.Data()[end] != '\n') {
+            ++end;
+        }
+
+        return end;
+    };
+
+    const usize storedEnd = lineEnd(stored);
+    const usize freshEnd = lineEnd(fresh);
+    fprintf(stderr, "%.*s graph differs at byte %u\n  stored: %.*s\n  fresh:  %.*s\n",
+            static_cast<int>(package.ByteCount()), package.Data(), static_cast<uint32>(at),
+            static_cast<int>(storedEnd - lineStart), stored.Data() + lineStart,
+            static_cast<int>(freshEnd - lineStart), fresh.Data() + lineStart);
 }
 
 // 커밋한 패키지 하나를 열어 표의 줄 entry·새로 가져온 버전 fresh와 대조한다.
@@ -338,13 +406,18 @@ void EnginePackageCheck(const PlumeEngineScriptEntry& entry, ModuleBench& bench,
     auto loaded = version.Value().Get();
     REQUIRE(static_cast<bool>(loaded));
     CHECK(loaded.Value()->version.id == entry.versionId);
-    EnginePackageVersionSame(*loaded.Value(), env.names, bench.Version(index), bench.env.names);
+    EnginePackageVersionSame(*loaded.Value(), env.names, *env.registry, bench.Version(index),
+                             bench.env.names, bench.env.objects);
     String stored(env.allocator);
     String fresh(env.allocator);
     REQUIRE(
         EnginePackageGraphText(env.allocator, env.names, *env.registry, *loaded.Value(), stored));
     REQUIRE(EnginePackageGraphText(bench.env.allocator, bench.env.names, bench.env.objects,
                                    bench.Version(index), fresh));
+    if (stored.View() != fresh.View()) {
+        EnginePackagePrintDifference(entry.packagePath, stored.View(), fresh.View());
+    }
+
     CHECK(stored.View() == fresh.View());
 }
 

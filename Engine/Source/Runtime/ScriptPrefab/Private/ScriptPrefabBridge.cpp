@@ -81,6 +81,7 @@ Result<void> ScriptPrefabBridge::Install(void* context, ScriptSession& session,
     desc.context = &bridge;
     desc.bind = &ScriptPrefabBridge::BindSpawn;
     desc.call = &ScriptPrefabBridge::CallSpawn;
+    desc.access = ScriptAccess::World;
     if (auto defined = runtime.DefineHostFunction(desc); !defined) {
         reason.AppendFormat("the host function '{}' could not be defined ({})", SpawnName,
                             ErrorCodeName(defined.Error()));

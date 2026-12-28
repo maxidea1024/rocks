@@ -37,6 +37,11 @@ struct LayeredNode {
     float3 transmittance;
     // 이 마디를 지나 올라오는 빛의 퍼짐(lobe 분산)이다.
     float variance;
+    // 거친 굴절(11.2절)의 입력이다: 아래층까지의 두께(cm), 맨 위 겉층의 coverage와 거칠기. 맨 아래 closure는 셋 다
+    // 0이다.
+    float thickness;
+    float topCoverage;
+    float topRoughness;
 };
 
 // closure 하나가 전체에서 차지하는 자리다.
@@ -104,6 +109,18 @@ LayeredNode LayeredSlabNode(LayeredSlab slab, float coverage, float NoV, float s
     const bool haze = HasLayeredState(slab.state, LayeredStateHaze) && !slab.simpleClearCoat;
     const float roughness = haze ? lerp(slab.roughness, slab.hazeRoughness, slab.hazeWeight) : slab.roughness;
     node.variance = LobeRoughnessToVariance(roughness) * coverage;
+    node.thickness = max(slab.thickness, 0.0);
+    node.topCoverage = coverage;
+    node.topRoughness = roughness;
+    return node;
+}
+
+// 맨 아래 closure의 마디다. 그 아래에 층이 없으므로 거친 굴절의 겉층이 아니다.
+LayeredNode BottomNode(LayeredNode slab) {
+    LayeredNode node = slab;
+    node.thickness = 0.0;
+    node.topCoverage = 0.0;
+    node.topRoughness = 0.0;
     return node;
 }
 
@@ -111,6 +128,8 @@ LayeredNode WeightNode(LayeredNode child, float weight) {
     LayeredNode node = child;
     node.coverage *= saturate(weight);
     node.variance *= saturate(weight);
+    node.thickness *= saturate(weight);
+    node.topCoverage *= saturate(weight);
     return node;
 }
 
@@ -135,6 +154,9 @@ LayeredNode VerticalNode(LayeredNode top, LayeredNode bottom) {
     node.transmittance =
         CombineLayeredTransmittance(top.coverage, top.transmittance, bottom.coverage, bottom.transmittance);
     node.variance = top.variance + bottom.variance;
+    node.thickness = top.thickness + bottom.thickness;
+    node.topCoverage = top.topCoverage;
+    node.topRoughness = top.topRoughness;
     return node;
 }
 
@@ -149,6 +171,9 @@ LayeredNode HorizontalNode(LayeredNode a, LayeredNode b, float mix) {
     node.throughput = throughput / max(node.coverage, LayeredEpsilon);
     node.transmittance = transmittance / max(node.coverage, LayeredEpsilon);
     node.variance = lerp(a.variance, b.variance, shareB);
+    node.thickness = lerp(a.thickness, b.thickness, shareB);
+    node.topCoverage = lerp(a.topCoverage, b.topCoverage, shareB);
+    node.topRoughness = lerp(a.topRoughness, b.topRoughness, shareB);
     return node;
 }
 
@@ -159,6 +184,9 @@ LayeredNode AddNode(LayeredNode a, LayeredNode b) {
     node.throughput = lerp(b.throughput, a.throughput, shareA);
     node.transmittance = lerp(b.transmittance, a.transmittance, shareA);
     node.variance = lerp(a.variance, b.variance, 0.5);
+    node.thickness = lerp(a.thickness, b.thickness, 0.5);
+    node.topCoverage = lerp(a.topCoverage, b.topCoverage, 0.5);
+    node.topRoughness = lerp(a.topRoughness, b.topRoughness, 0.5);
     return node;
 }
 

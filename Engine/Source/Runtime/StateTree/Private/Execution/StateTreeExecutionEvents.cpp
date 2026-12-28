@@ -50,12 +50,25 @@ bool StateTreeExecutionContext::SendEvent(tags::Tag tag, InstancedStruct<> paylo
         return false;
     }
 
+    if (StateTreeDebugEnabled && root.debugObserver_ != nullptr) {
+        // 방금 넣은 것이다(대기열의 마지막).
+        const uint64 last = root.events_.LastSequence();
+        uint64 sequence = last - 1;
+        const StateTreeEvent& sent = **root.events_.Next(sequence, last);
+        if (core_ != nullptr) {
+            core_->ReportEvent(StateTreeDebugEventKind::EventSent, sent);
+        } else {
+            StateTreeExecutionCore(*this).ReportEvent(StateTreeDebugEventKind::EventSent, sent);
+        }
+    }
+
     root.WakeFor(StateTreeTickReason::Event);
     return true;
 }
 
 bool StateTreeExecutionContext::ConsumeEvent(const StateTreeSharedEvent& event) noexcept {
-    return data_.Root().events_.Consume(event);
+    return core_ != nullptr ? core_->ConsumeEvent(event)
+                            : StateTreeExecutionCore(*this).ConsumeEvent(event);
 }
 
 uint64 StateTreeExecutionContext::LastEventSequence() const noexcept {
@@ -88,8 +101,7 @@ bool StateTreeExecutionCore::CheckRequirements(const StateTreeTemplate& templ) c
     }
 
     if (context_.objects_ == nullptr) {
-        Log::Error(LogStateTree,
-                   "State Tree ({Asset}) needs object access to test objects ({Code})",
+        Log::Error(LogStateTree, "State Tree ({Asset}) needs object access ({Code})",
                    templ.AssetName(), ErrorCodeName(ErrorCode::NotReady));
         return false;
     }
@@ -194,7 +206,8 @@ bool StateTreeExecutionCore::TestTransitionConditions(StateTreeStateHandle owner
                                                       const StateTreeSharedEvent& event) noexcept {
     StateTreeSharedEvent previous = Move(transitionEvent_);
     transitionEvent_ = event;
-    const bool passed = TestConditions(owner, transition.conditionsBegin, transition.conditionsNum);
+    const bool passed = TestConditions(owner, transition.conditionsBegin, transition.conditionsNum,
+                                       StateTreeDebugPhase::TransitionConditions);
     transitionEvent_ = Move(previous);
     return passed;
 }
@@ -229,12 +242,12 @@ void StateTreeExecutionCore::ConsumeSelectedEvents(
     for (uint32 index = 0; index < selection.states.Num(); ++index) {
         const StateTreeSharedEvent& event = selection.events[index];
         if (event.Get() != nullptr && StateAt(selection.states, index).consumeEventOnSelect) {
-            static_cast<void>(data_.Root().events_.Consume(event));
+            static_cast<void>(ConsumeEvent(event));
         }
     }
 
     for (const StateTreeSharedEvent& event : droppedEvents_) {
-        static_cast<void>(data_.Root().events_.Consume(event));
+        static_cast<void>(ConsumeEvent(event));
     }
 
     droppedEvents_.Empty();

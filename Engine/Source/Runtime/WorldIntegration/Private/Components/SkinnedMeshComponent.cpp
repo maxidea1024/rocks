@@ -1,3 +1,6 @@
+#include <Animation/AnimationGraphBase.generated.h>
+#include <Animation/AnimationGraphBase.h>
+#include <Base/Compiler.h>
 #include <Animation/Skeleton.generated.h>
 #include <Animation/Skeleton.h>
 #include <AnimationRuntime/MorphTargetWeights.h>
@@ -20,6 +23,7 @@
 #include <World/Actor.generated.h>
 #include <World/Actor.h>
 #include <World/Component.generated.h>
+#include <World/ComponentAssetBoundsSource.h>
 #include <World/ComponentValueChecks.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/SceneComponent.generated.h>
@@ -64,6 +68,27 @@ Result<void> ReadSkinnedSlotMaterials(ObjectRegistry* registry, const SkeletalMe
     }
 
     return Result<void>::Success();
+}
+
+// 메시가 가리키는 후처리 그래프의 에셋 id다. 메시에 없거나 풀 수 없으면 null이다. 풀 수 없으면
+// Warning을 낸다.
+AssetId ReadPostProcessGraph(ObjectRegistry* registry, const SkeletalMesh& mesh) noexcept {
+    const ObjectHandle handle = mesh.postProcessGraph.Handle();
+    if (registry == nullptr || handle.IsNull()) {
+        return AssetId{};
+    }
+
+    auto resolved = registry->Resolve<AnimationGraphBase>(registry->OwnerAccess(), handle);
+    auto graph =
+        resolved ? resolved.Value().Get() : Result<AnimationGraphBase*>::Failure(resolved.Error());
+    if (!graph) {
+        Log::Warning(LogSkinnedMeshLoad,
+                     "Skinned mesh {Mesh} post process animation graph is not used: {Error}",
+                     mesh.Id(), ErrorCodeName(graph.Error()));
+        return AssetId{};
+    }
+
+    return graph.Value()->Id();
 }
 
 // 슬롯 머티리얼마다 물리 재질 값을 읽는다(PhysicsModule 9.9.12절 PH9e13a — 정적 메시 슬롯 재질과
@@ -156,6 +181,10 @@ Result<void> ReadSkinnedRenderData(const SkeletalMesh& mesh, const Package* pack
         return reserved;
     }
 
+    if (auto reserved = out.lodThresholds.TryReserve(render.lods.Size()); !reserved) {
+        return reserved;
+    }
+
     for (const SkinnedRenderLod& source : render.lods) {
         SkinnedMeshLodInfo lod(out.lods.GetAllocator());
         if (!lod.requiredBones.TryAppend(source.requiredBones.View()) ||
@@ -171,9 +200,63 @@ Result<void> ReadSkinnedRenderData(const SkeletalMesh& mesh, const Package* pack
                                lod.morphDriven.View());
         // 용량을 앞에서 잡았다.
         (void)out.lods.TryPushBack(Move(lod));
+        (void)out.lodThresholds.TryPushBack(
+            SkinnedMeshLodThreshold{source.screenSize, source.lodHysteresis});
     }
 
     return Result<void>::Success();
+}
+
+// 빈 메시(본도 렌더 LOD도 없음 — MeshAnimationAssets 6.7.2절)인지다. 막 만든 메시는 스켈레톤도
+// 없으므로 스켈레톤에 묶지 않고 읽는다.
+bool IsEmptySkinnedMesh(const SkeletalMesh& mesh) noexcept {
+    return mesh.bones.bones.IsEmpty() && mesh.renderData.lods.IsEmpty();
+}
+
+// 스켈레톤 없이 읽는 값(bounds·최소 LOD·머티리얼 슬롯)이다.
+Result<void> ReadSkinnedMeshValues(const SkeletalMesh& mesh, ObjectRegistry* registry,
+                                   SkinnedMeshShared& out) noexcept {
+    const MeshBounds bounds = SkeletalMeshExtendedBounds(mesh);
+    out.bounds.origin = (bounds.box.min + bounds.box.max) * 0.5;
+    out.bounds.boxExtent = (bounds.box.max - bounds.box.min) * 0.5;
+    out.bounds.sphereRadius = bounds.sphereRadius;
+    out.meshMinLod = mesh.minLod.defaultValue;
+    out.materialSlotCount = mesh.materialSlots.Size();
+    return ReadSkinnedSlotMaterials(registry, mesh, out);
+}
+
+// 읽기의 끝이다: per-poly 충돌 원천(PhysicsModule 9.9.1절 — 렌더 몫을 읽은 뒤, Release에서도),
+// 슬롯 물리 재질, 세대 번호, 이름 pool, 스켈레톤 id.
+Result<void> FinishSkinnedMeshShared(const SkeletalMesh& mesh, AssetId skeleton,
+                                     const Package* package, ObjectRegistry* registry,
+                                     SkinnedMeshShared& out) noexcept {
+    if (auto perPoly = ReadSkinnedPerPolySource(mesh, package, out); !perPoly) {
+        return perPoly;
+    }
+
+    if (auto slots = ReadSkinnedSlotBodyMaterials(registry, mesh, out); !slots) {
+        return slots;
+    }
+
+    out.generation = platform::AtomicFetchAdd(&skinnedMeshSharedGenerations, uint64{1}) + 1;
+    out.names = registry != nullptr ? registry->Names() : nullptr;
+    out.skeleton = skeleton;
+    return Result<void>::Success();
+}
+
+// curve에 morph 표시가 있고 out에 없으면 이름을 더한다.
+Result<void> AddMorphCurve(const SkeletonCurveInfo& curve, Array<Name>& out) noexcept {
+    if (!curve.isMorphTarget) {
+        return Result<void>::Success();
+    }
+
+    for (const Name known : out) {
+        if (known == curve.name) {
+            return Result<void>::Success();
+        }
+    }
+
+    return out.TryPushBack(curve.name);
 }
 
 } // namespace
@@ -228,10 +311,36 @@ Result<void> ReadSkinnedMeshShared(const SkeletalMesh& mesh, const Skeleton& ske
                 continue;
             }
 
-            const SkinnedMeshLinkedCurve linked{curve.name, static_cast<uint16>(bone)};
+            const AnimationBoneCurve linked{curve.name, static_cast<uint16>(bone)};
             if (auto added = out.linkedCurves.TryPushBack(linked); !added) {
                 return added;
             }
+        }
+    }
+
+    for (const BoneBlendProfile& profile : skeleton.blendProfiles) {
+        if (profile.mode != BoneBlendProfileMode::BlendMask) {
+            continue;
+        }
+
+        AnimationBoneMask mask(out.boneMasks.GetAllocator());
+        mask.name = profile.name;
+        for (const BoneBlendScale& bone : profile.bones) {
+            if (auto added = mask.entries.TryPushBack({bone.boneName, bone.scale}); !added) {
+                return added;
+            }
+        }
+
+        if (auto added = out.boneMasks.TryPushBack(Move(mask)); !added) {
+            return added;
+        }
+    }
+
+    // 기본 그룹의 이름을 pool에 넣어야 한다.
+    if (registry != nullptr && registry->Names() != nullptr) {
+        if (auto read = ReadAnimationSlotGroups(skeleton, *registry->Names(), out.slotGroups);
+            !read) {
+            return read;
         }
     }
 
@@ -242,22 +351,20 @@ Result<void> ReadSkinnedMeshShared(const SkeletalMesh& mesh, const Skeleton& ske
                      static_cast<uint64>(warning.related));
     }
 
-    const MeshBounds bounds = SkeletalMeshExtendedBounds(mesh);
-    out.bounds.origin = (bounds.box.min + bounds.box.max) * 0.5;
-    out.bounds.boxExtent = (bounds.box.max - bounds.box.min) * 0.5;
-    out.bounds.sphereRadius = bounds.sphereRadius;
-    out.meshMinLod = mesh.minLod.defaultValue;
-    out.materialSlotCount = mesh.materialSlots.Size();
-    if (auto slots = ReadSkinnedSlotMaterials(registry, mesh, out); !slots) {
-        return slots;
+    if (auto values = ReadSkinnedMeshValues(mesh, registry, out); !values) {
+        return values;
     }
-    // morph 커브: 스켈레톤 커브 정보의 isMorphTarget(메시 커브 정보는 Rocks 메시에 없다 —
-    // 38.5절).
+
+    // morph 커브: 스켈레톤과 메시의 커브 정보에서 isMorphTarget인 것을 합친다(38.5절).
     for (const SkeletonCurveInfo& curve : skeleton.curves) {
-        if (curve.isMorphTarget) {
-            if (auto added = out.morphCurves.TryPushBack(curve.name); !added) {
-                return added;
-            }
+        if (auto added = AddMorphCurve(curve, out.morphCurves); !added) {
+            return added;
+        }
+    }
+
+    for (const SkeletonCurveInfo& curve : mesh.curves) {
+        if (auto added = AddMorphCurve(curve, out.morphCurves); !added) {
+            return added;
         }
     }
 
@@ -280,26 +387,33 @@ Result<void> ReadSkinnedMeshShared(const SkeletalMesh& mesh, const Skeleton& ske
         return cloth;
     }
 
-    // per-poly 충돌 원천(PhysicsModule 9.9.1절 — 렌더 몫을 읽은 뒤, Release에서도)이다.
-    if (auto perPoly = ReadSkinnedPerPolySource(mesh, package, out); !perPoly) {
-        return perPoly;
-    }
-
-    if (auto slots = ReadSkinnedSlotBodyMaterials(registry, mesh, out); !slots) {
-        return slots;
-    }
-
-    out.generation = platform::AtomicFetchAdd(&skinnedMeshSharedGenerations, uint64{1}) + 1;
-    out.names = registry != nullptr ? registry->Names() : nullptr;
-    out.skeleton = skeleton.Id();
-    return Result<void>::Success();
+    out.postProcessGraph = ReadPostProcessGraph(registry, mesh);
+    out.postProcessMaxLod = mesh.postProcessMaxLod;
+    return FinishSkinnedMeshShared(mesh, skeleton.Id(), package, registry, out);
 }
 
 namespace {
 
+// 객체의 outermost Package다(렌더 몫 bulk를 읽는다 — 33.5절, 이미 상주). 풀지 못하면 null이다.
+const Package* OutermostPackage(ObjectRegistry& registry, ObjectHandle object) noexcept {
+    const auto access = registry.OwnerAccess();
+    auto outermost = registry.GetOutermost(access, object);
+    if (!outermost) {
+        return nullptr;
+    }
+
+    auto package = registry.Resolve<Package>(access, outermost.Value());
+    if (!package) {
+        return nullptr;
+    }
+
+    auto value = package.Value().Get();
+    return value ? value.Value() : nullptr;
+}
+
 // 로드 통지에서 공유 사본을 읽는다(에셋 범위 안 — 33.4절). 오류: 메시가 SkeletalMesh가 아님
-// (TypeMismatch), 스켈레톤·패키지 열기 오류, 읽기 오류. 공유 값 넣기 실패는 Warning 뒤 읽은
-// 사본을 돌려준다.
+// (TypeMismatch), 스켈레톤 열기 오류, 읽기 오류. 빈 메시는 본 없는 사본으로 성공한다. 공유 값 넣기
+// 실패는 Warning 뒤 읽은 사본을 돌려준다.
 Result<SharedPtr<const SkinnedMeshShared>>
 ReadSharedSkinnedMesh(const ComponentAssetReady& ready) noexcept {
     using ReadResult = Result<SharedPtr<const SkinnedMeshShared>>;
@@ -324,6 +438,21 @@ ReadSharedSkinnedMesh(const ComponentAssetReady& ready) noexcept {
             return;
         }
 
+        // 패키지를 풀지 못하면 null로 넘겨 렌더 몫만 비운다(pose 몫은 남는다 —
+        // ReadSkinnedMeshShared가 Warning).
+        const Package* package = OutermostPackage(registry, object);
+        if (IsEmptySkinnedMesh(*meshValue.Value())) {
+            // 본이 없으므로 physics asset도 읽지 않는다(body가 붙을 뼈가 없다).
+            Result<void> read = ReadSkinnedMeshValues(*meshValue.Value(), &registry, *made.Value());
+            if (read) {
+                read = FinishSkinnedMeshShared(*meshValue.Value(), AssetId{}, package, &registry,
+                                               *made.Value());
+            }
+
+            error = read ? ErrorCode::None : read.Error();
+            return;
+        }
+
         auto skeleton = registry.Resolve<Skeleton>(access, meshValue.Value()->skeleton.Handle());
         if (!skeleton) {
             error = skeleton.Error();
@@ -336,19 +465,8 @@ ReadSharedSkinnedMesh(const ComponentAssetReady& ready) noexcept {
             return;
         }
 
-        // 렌더 몫 bulk를 읽을 outermost Package다(33.5절 — 이미 상주). 풀지 못하면 null로 넘겨
-        // 렌더 몫만 비운다(pose 몫은 남는다 — ReadSkinnedMeshShared가 Warning).
-        const Package* packagePointer = nullptr;
-        if (auto outermost = registry.GetOutermost(access, object)) {
-            if (auto package = registry.Resolve<Package>(access, outermost.Value())) {
-                if (auto packageValue = package.Value().Get()) {
-                    packagePointer = packageValue.Value();
-                }
-            }
-        }
-
-        if (auto read = ReadSkinnedMeshShared(*meshValue.Value(), *skeletonValue.Value(),
-                                              packagePointer, &registry, *made.Value());
+        if (auto read = ReadSkinnedMeshShared(*meshValue.Value(), *skeletonValue.Value(), package,
+                                              &registry, *made.Value());
             !read) {
             error = read.Error();
             return;
@@ -412,15 +530,28 @@ SkinnedMeshComponent::SetSkinnedAsset(const SoftObjectRef<SkinnedAsset>& asset) 
         return valid;
     }
 
-    if (skinnedAsset_ == asset) {
+    if (skinnedAsset_ == asset && !meshReloadWaits_) {
         return Result<void>::Success();
     }
 
-    if (auto assigned = skinnedAsset_.TryAssign(asset); !assigned) {
-        return assigned;
+    // 통지를 낼 수 없으면 아무것도 바꾸지 않는다. 쓴 뒤의 통지 오류는 다시 요청한 다음 돌려준다.
+    if (auto ready = CheckNotifyAccess(); !ready) {
+        return ready;
     }
 
-    // 옛 요청을 놓고 사본을 지운 뒤 새 메시를 요청한다(33.3절 3 — 등록된 동안만).
+    HoldEditEffect(EditEffect::Rebuild);
+    auto assigned = AssignSkinnedAsset(asset);
+    ReleaseEditEffect(EditEffect::Rebuild);
+
+    if (meshReloadWaits_) {
+        RestartMeshLoad();
+    }
+
+    return assigned;
+}
+
+void SkinnedMeshComponent::RestartMeshLoad() noexcept {
+    meshReloadWaits_ = false;
     ReleaseMeshLoad();
     (void)DropLoadedSkinnedMesh();
     MarkRenderStateDirtyIfPresent();
@@ -429,8 +560,133 @@ SkinnedMeshComponent::SetSkinnedAsset(const SoftObjectRef<SkinnedAsset>& asset) 
     }
 
     OnSkinnedAssetReferenceChanged();
-    return Result<void>::Success();
 }
+
+void SkinnedMeshComponent::OnSkinnedAssetAssigned() noexcept {
+    meshReloadWaits_ = true;
+    // 미룬 효과 전에 끝난 옛 로드가 새 참조에 들어오지 않게 한다.
+    ReleaseMeshLoad();
+    MarkRenderStateDirtyIfPresent();
+    DeferEditEffect(EditEffect::Rebuild);
+}
+
+void SkinnedMeshComponent::OnPhysicsAssetOverrideAssigned() noexcept {
+    physicsAssetReloadWaits_ = true;
+    ReleasePhysicsAssetLoad();
+    DeferEditEffect(EditEffect::Rebuild);
+}
+
+void SkinnedMeshComponent::OnLodFieldAssigned() noexcept {
+    MarkRenderStateDirtyIfPresent();
+    DeferEditEffect(EditEffect::Rebuild);
+}
+
+void SkinnedMeshComponent::OnForcedLodAssigned() noexcept {
+    // 렌더 장면이 프레임마다 RenderLod를 본다. 렌더 상태를 다시 만들면 새 LOD가 준비될 때까지
+    // 메시가 사라진다.
+    DeferEditEffect(EditEffect::Rebuild);
+}
+
+void SkinnedMeshComponent::OnBoundsFieldAssigned() noexcept {
+    InvalidateBounds();
+    MarkRenderStateDirtyIfPresent();
+    if (!followers_.IsEmpty()) {
+        // follower는 leader의 bounds 필드를 읽는다(TryLeaderBounds).
+        followerBoundsWait_ = true;
+        DeferEditEffect(EditEffect::Rebuild);
+    }
+}
+
+void SkinnedMeshComponent::UpdateLodAfterEdit() noexcept {
+    if (leader_.IsNull() || ignoreLeaderPoseComponentLod_ || !HasWorld()) {
+        (void)UpdateLodStatus();
+        return;
+    }
+
+    auto lod = GetWorld().With<SkinnedMeshComponent>(
+        leader_, [](SkinnedMeshComponent& leader) noexcept { return leader.PredictedLod(); });
+    if (lod) {
+        (void)UpdateLodStatusInternal(lod.Value(), true);
+    }
+}
+
+void SkinnedMeshComponent::OnRenderStaticAssigned() noexcept {
+    // 참조 pose와 지금 pose 사이를 오간다.
+    MarkSkinningDirty();
+    MarkRenderStateDirtyIfPresent();
+}
+
+void SkinnedMeshComponent::ApplyEditEffects(uint16 effects) noexcept {
+    if ((effects & EditEffectBit(EditEffect::Rebuild)) != 0) {
+        // 물리 상태는 기반이 다시 만든다. 그 전에 새 메시와 physics asset을 요청한다.
+        if (meshReloadWaits_) {
+            RestartMeshLoad();
+        }
+
+        if (physicsAssetReloadWaits_) {
+            RestartPhysicsAssetLoad();
+            OnPhysicsAssetChanged();
+        }
+
+        UpdateLodAfterEdit();
+        if (followerBoundsWait_) {
+            followerBoundsWait_ = false;
+            for (const ObjectHandle follower : followers_) {
+                (void)GetWorld().With<SkinnedMeshComponent>(
+                    follower,
+                    [](SkinnedMeshComponent& component) noexcept { component.InvalidateBounds(); });
+            }
+        }
+    }
+
+    MeshComponent::ApplyEditEffects(effects);
+}
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> SkinnedMeshComponent::SettleEditedField(Guid field) noexcept {
+    using Type = GeneratedType<SkinnedMeshComponent>;
+    if (field == Type::NotifyId<&SkinnedMeshComponent::skinCacheUsage_>() &&
+        skinCacheUsage_.Size() > SkeletalMeshMaxLods) {
+        // 메시가 가질 수 있는 LOD 뒤의 항목은 쓸 곳이 없다.
+        if (auto removed = skinCacheUsage_.TryRemoveAt(
+                SkeletalMeshMaxLods, skinCacheUsage_.Size() - SkeletalMeshMaxLods);
+            !removed) {
+            return removed;
+        }
+
+        return NotifyChanged<&SkinnedMeshComponent::skinCacheUsage_>();
+    }
+
+    if (field == Type::NotifyId<&SkinnedMeshComponent::forcedLodModel_>()) {
+        return AssignForcedLodModel(math::Max(forcedLodModel_, 0));
+    }
+
+    if (field == Type::NotifyId<&SkinnedMeshComponent::minLodModel_>()) {
+        return AssignMinLodModel(math::Max(minLodModel_, 0));
+    }
+
+    if (field == Type::NotifyId<&SkinnedMeshComponent::streamingDistanceMultiplier_>()) {
+        return AssignStreamingDistanceMultiplier(math::Max(streamingDistanceMultiplier_, 0.0f));
+    }
+
+    if (field == Type::NotifyId<&SkinnedMeshComponent::worldPositionOffsetDisableDistance_>()) {
+        return AssignWorldPositionOffsetDisableDistance(
+            math::Max(worldPositionOffsetDisableDistance_, 0));
+    }
+
+    if (field == Type::NotifyId<&SkinnedMeshComponent::nanitePixelProgrammableDistance_>()) {
+        return AssignNanitePixelProgrammableDistance(
+            math::Max(nanitePixelProgrammableDistance_, 0.0f));
+    }
+
+    if (field == Type::NotifyId<&SkinnedMeshComponent::capsuleIndirectShadowMinVisibility_>()) {
+        return AssignCapsuleIndirectShadowMinVisibility(
+            math::Clamp(capsuleIndirectShadowMinVisibility_, 0.0f, 1.0f));
+    }
+
+    return MeshComponent::SettleEditedField(field);
+}
+#endif
 
 Result<void>
 SkinnedMeshComponent::ApplyLoadedSkinnedMesh(AssetId requested,
@@ -575,6 +831,39 @@ int32 SkinnedMeshComponent::ComputeMinLod() const noexcept {
     return ClampLodIndex(first < count ? first : -1, 0, count - 1);
 }
 
+int32 SkinnedMeshComponent::ChooseLod(int32 desiredFromRender, int32 leaderLod) const noexcept {
+    const int32 count = NumLods();
+    if (count == 0) {
+        return 0;
+    }
+
+    const int32 minLod = ComputeMinLod();
+    const int32 maxLod = MaxLodIndex(count - 1, minLod);
+    if (forcedLodModel_ > 0) {
+        return ClampLodIndex(forcedLodModel_ - 1, minLod, maxLod);
+    }
+
+    // LOD streaming이 없어 부착 트리 첫 LOD 최대값은 0이다(38.7절 3).
+    constexpr int32 maxFirstLodInAttachmentTree = 0;
+    const int32 parentLod = syncAttachParentLod_ ? AttachParentPredictedLod() : -1;
+    int32 next = 0;
+    if (leaderLod != NoLeaderLod && !ignoreLeaderPoseComponentLod_) {
+        next = ClampLodIndex(leaderLod, 0, maxLod);
+    } else if (parentLod >= 0) {
+        next = MinLodIndex(MaxLodIndex(parentLod, maxFirstLodInAttachmentTree), maxLod);
+    } else if (desiredFromRender != NoRenderLod) {
+        next = ClampLodIndex(desiredFromRender + skinned_mesh_settings::LodBias(), 0, maxLod);
+    } else {
+        next = ClampLodIndex(predictedLod_, minLod, maxLod);
+    }
+
+    if (minLod > 0) {
+        next = minLod <= maxLod ? ClampLodIndex(next, minLod, maxLod) : maxLod;
+    }
+
+    return next;
+}
+
 bool SkinnedMeshComponent::UpdateLodStatus() noexcept {
     return UpdateLodStatusInternal(NoLeaderLod, false);
 }
@@ -588,39 +877,18 @@ bool SkinnedMeshComponent::UpdateLodStatusInternal(int32 leaderLod,
     }
 
     const int32 old = predictedLod_;
-    int32 next = 0;
-    const int32 count = NumLods();
-    if (count > 0) {
-        const int32 minLod = ComputeMinLod();
-        const int32 maxLod = MaxLodIndex(count - 1, minLod);
-        if (forcedLodModel_ > 0) {
-            next = ClampLodIndex(forcedLodModel_ - 1, minLod, maxLod);
-        } else {
-            // LOD streaming이 없어 부착 트리 첫 LOD 최대값은 0이다(38.7절 3).
-            constexpr int32 maxFirstLodInAttachmentTree = 0;
-            const int32 parentLod = syncAttachParentLod_ ? AttachParentPredictedLod() : -1;
-            if (leaderLod != NoLeaderLod && !ignoreLeaderPoseComponentLod_) {
-                next = ClampLodIndex(leaderLod, 0, maxLod);
-            } else if (parentLod >= 0) {
-                next = MinLodIndex(MaxLodIndex(parentLod, maxFirstLodInAttachmentTree), maxLod);
-            } else if (desiredLodFromRender_ != NoRenderLod) {
-                next = ClampLodIndex(
-                    desiredLodFromRender_ + skinned_mesh_settings::LodBiasVar.Get(), 0, maxLod);
-            } else {
-                next = ClampLodIndex(old, minLod, maxLod);
-            }
-
-            if (minLod > 0) {
-                next = minLod <= maxLod ? ClampLodIndex(next, minLod, maxLod) : maxLod;
-            }
-        }
-    }
-
+    const int32 next = ChooseLod(desiredLodFromRender_, leaderLod);
     predictedLod_ = next;
     bool changed = next != old;
     if (changed) {
         RemapMorphWeights(old);
         MarkSkinningDirty();
+    }
+
+    // 스스로 LOD를 바꾼 follower는 leader에게 알린다(leader가 부르면 아래에서 leader가 센다).
+    if (changed && !requestedByLeader && !leader_.IsNull() && HasWorld()) {
+        (void)GetWorld().With<SkinnedMeshComponent>(
+            leader_, [](SkinnedMeshComponent& leader) noexcept { ++leader.followerRevision_; });
     }
 
     // follower도 이 값으로 다시 고른다(UE :4846–4852).
@@ -629,7 +897,10 @@ bool SkinnedMeshComponent::UpdateLodStatusInternal(int32 leaderLod,
             follower, [next](SkinnedMeshComponent& component) noexcept {
                 return component.UpdateLodStatusInternal(next, true);
             });
-        changed = (followed && followed.Value()) || changed;
+        if (followed && followed.Value()) {
+            ++followerRevision_;
+            changed = true;
+        }
     }
 
     return changed;
@@ -652,11 +923,20 @@ int32 SkinnedMeshComponent::DesiredSyncLod() const noexcept {
         return -1;
     }
 
-    return desiredLodFromRender_ + skinned_mesh_settings::LodBiasVar.Get();
+    return desiredLodFromRender_ + skinned_mesh_settings::LodBias();
 }
 
 void SkinnedMeshComponent::SetSyncLod(int32 lod) noexcept {
-    forcedLodModel_ = ClampLodIndex(lod + 1, 0, NumLods());
+    // LOD는 다음 갱신이 고른다. Render 상태를 다시 만들 값이 아니라 setter의 Apply를 지나지 않는다.
+    const int32 model = ClampLodIndex(lod + 1, 0, NumLods());
+    if (forcedLodModel_ == model) {
+        return;
+    }
+
+    forcedLodModel_ = model;
+    if (auto notified = NotifyChanged<&SkinnedMeshComponent::forcedLodModel_>(); !notified) {
+        WarnFieldNotify(notified.Error());
+    }
 }
 
 void SkinnedMeshComponent::SetSyncStreamedLod(int32 lod) noexcept {
@@ -738,11 +1018,6 @@ void SkinnedMeshComponent::DestroySystemState(SystemStateKind kind) noexcept {
     }
 
     DestroyRenderPrimitive();
-}
-
-void SkinnedMeshComponent::OnTransformUpdated() noexcept {
-    MeshComponent::OnTransformUpdated();
-    MarkRenderPrimitiveTransformDirty();
 }
 
 Result<void> SkinnedMeshComponent::RefreshSkinning(uint64 frame) noexcept {
@@ -1104,48 +1379,94 @@ usize SkinnedMeshComponent::SlotOverlayLimit() const noexcept {
     return loaded_ ? loaded_->materialSlotCount : static_cast<usize>(MaxMaterialSlots);
 }
 
-AssetId SkinnedMeshComponent::RenderMaterialAsset(uint32 slot) const noexcept {
-    if (const SoftObjectRef<MaterialBase>* material = OverrideMaterial(static_cast<int32>(slot));
-        material != nullptr && !material->asset.IsNull()) {
-        return material->asset;
-    }
-
-    if (loaded_ && slot < loaded_->renderSlotMaterials.Size()) {
-        return loaded_->renderSlotMaterials[slot];
-    }
-
-    return AssetId{};
+AssetId SkinnedMeshComponent::MeshSlotMaterial(uint32 slot) const noexcept {
+    return loaded_ && slot < loaded_->renderSlotMaterials.Size()
+               ? loaded_->renderSlotMaterials[slot]
+               : AssetId{};
 }
 
 bool SkinnedMeshComponent::TryLocalBounds(ComponentBounds& local) const noexcept {
-    // follower는 leader 갈래가 월드 변환으로 계산하므로 CalcBounds로 넘긴다.
-    if (!loaded_ || includeComponentLocationIntoBounds_ || !leader_.IsNull()) {
+    if (!loaded_ || !UsesLocalMeshBounds()) {
         return false;
     }
 
-    // UE는 TransformBy 뒤 extent·반지름에 BoundsScale을 곱한다. 두 변환이 extent에 선형이므로 지역
-    // 값에 먼저 곱해도 같다(30.3절).
-    const double scale = static_cast<double>(boundsScale_);
-    local = loaded_->bounds;
-    local.boxExtent = local.boxExtent * scale;
-    local.sphereRadius = local.sphereRadius * scale;
+    local = ScaledMeshBounds(loaded_->bounds);
     return true;
 }
 
+bool SkinnedMeshComponent::TryLocalBoundsFromAssets(ComponentAssetBoundsSource& source,
+                                                    ComponentBounds& local) const noexcept {
+    ComponentBounds mesh;
+    if (loaded_ || !UsesLocalMeshBounds() || !FindMeshBounds(&source, mesh)) {
+        return false;
+    }
+
+    local = ScaledMeshBounds(mesh);
+    return true;
+}
+
+bool SkinnedMeshComponent::UsesLocalMeshBounds() const noexcept {
+    // follower는 leader 갈래가 월드 변환으로 계산하므로 CalcBounds로 넘긴다.
+    return !includeComponentLocationIntoBounds_ && leader_.IsNull();
+}
+
+ComponentBounds SkinnedMeshComponent::ScaledMeshBounds(const ComponentBounds& mesh) const noexcept {
+    // UE는 TransformBy 뒤 extent·반지름에 BoundsScale을 곱한다. 두 변환이 extent에 선형이므로 지역
+    // 값에 먼저 곱해도 같다(30.3절).
+    const double scale = static_cast<double>(boundsScale_);
+    ComponentBounds scaled = mesh;
+    scaled.boxExtent = scaled.boxExtent * scale;
+    scaled.sphereRadius = scaled.sphereRadius * scale;
+    return scaled;
+}
+
 ComponentBounds SkinnedMeshComponent::CalcBounds(const Transform& world) const noexcept {
+    return CalcSkinnedBounds(world, nullptr);
+}
+
+bool SkinnedMeshComponent::TryBoundsFromAssets(const Transform& world,
+                                               ComponentAssetBoundsSource& source,
+                                               ComponentBounds& bounds) const noexcept {
+    bool waits = WaitsForMesh();
+    if (!waits && !leader_.IsNull() && HasWorld()) {
+        auto leaderWaits = GetWorld().With<SkinnedMeshComponent>(
+            leader_, [](SkinnedMeshComponent& leader) noexcept { return leader.WaitsForMesh(); });
+        waits = leaderWaits && leaderWaits.Value();
+    }
+
+    if (!waits) {
+        return false;
+    }
+
+    bounds = CalcSkinnedBounds(world, &source);
+    return true;
+}
+
+bool SkinnedMeshComponent::WaitsForMesh() const noexcept {
+    return !loaded_ && !skinnedAsset_.asset.IsNull();
+}
+
+bool SkinnedMeshComponent::FindMeshBounds(ComponentAssetBoundsSource* source,
+                                          ComponentBounds& out) const noexcept {
+    if (loaded_) {
+        out = loaded_->bounds;
+        return true;
+    }
+
+    return source != nullptr && WaitsForMesh() && source->Find(skinnedAsset_.asset, out);
+}
+
+ComponentBounds
+SkinnedMeshComponent::CalcSkinnedBounds(const Transform& world,
+                                        ComponentAssetBoundsSource* source) const noexcept {
     // 사본이 없으면 위치의 점이다(UE CalcMeshBound 끝 — 그 뒤 위치 상자 합치기는 같다).
     ComponentBounds mesh = MeshComponent::CalcBounds(world);
-    if (TryLeaderBounds(world, mesh)) {
+    ComponentBounds local;
+    if (TryLeaderBounds(world, source, mesh)) {
         // UE CalcMeshBound 끝의 BoundsScale은 leader 갈래에도 곱한다.
-        const double scale = static_cast<double>(boundsScale_);
-        mesh.boxExtent = mesh.boxExtent * scale;
-        mesh.sphereRadius = mesh.sphereRadius * scale;
-    } else if (loaded_) {
-        const double scale = static_cast<double>(boundsScale_);
-        ComponentBounds local = loaded_->bounds;
-        local.boxExtent = local.boxExtent * scale;
-        local.sphereRadius = local.sphereRadius * scale;
-        mesh = TransformComponentBounds(local, world.ToMatrix());
+        mesh = ScaledMeshBounds(mesh);
+    } else if (FindMeshBounds(source, local)) {
+        mesh = TransformComponentBounds(ScaledMeshBounds(local), world.ToMatrix());
     }
 
     if (!includeComponentLocationIntoBounds_) {
@@ -1164,6 +1485,9 @@ Result<void> SkinnedMeshComponent::OnRegister() noexcept {
         return registered;
     }
 
+    // 등록 전 편집이 남긴 표지는 지금 요청이 대신한다.
+    meshReloadWaits_ = false;
+    physicsAssetReloadWaits_ = false;
     RequestMeshLoad();
     RequestPhysicsAssetLoad();
     return Result<void>::Success();
@@ -1291,8 +1615,13 @@ Result<void> SkinnedMeshComponent::SetSkinCacheUsage(int32 lod,
 
     const usize index = static_cast<usize>(lod);
     if (index < skinCacheUsage_.Size()) {
-        Change(skinCacheUsage_[index], usage);
-        return Result<void>::Success();
+        if (skinCacheUsage_[index] == usage) {
+            return Result<void>::Success();
+        }
+
+        skinCacheUsage_[index] = usage;
+        MarkRenderStateDirtyIfPresent();
+        return NotifyChanged<&SkinnedMeshComponent::skinCacheUsage_>();
     }
 
     // 늘리기(UE 편집 배열 — 새 원소는 Auto). 할당 실패면 값 그대로다.
@@ -1302,7 +1631,7 @@ Result<void> SkinnedMeshComponent::SetSkinCacheUsage(int32 lod,
 
     skinCacheUsage_[index] = usage;
     MarkRenderStateDirtyIfPresent();
-    return Result<void>::Success();
+    return NotifyChanged<&SkinnedMeshComponent::skinCacheUsage_>();
 }
 
 Result<void> SkinnedMeshComponent::SetForcedLodModel(int32 model) noexcept {
@@ -1310,9 +1639,7 @@ Result<void> SkinnedMeshComponent::SetForcedLodModel(int32 model) noexcept {
         return component_checks::Invalid();
     }
 
-    // 렌더 장면이 프레임마다 RenderLod를 본다. 렌더 상태를 다시 만들면 새 LOD가 준비될 때까지
-    // 메시가 사라진다.
-    forcedLodModel_ = model;
+    ChangeFieldNow(EditEffect::Rebuild, &SkinnedMeshComponent::AssignForcedLodModel, model);
     return Result<void>::Success();
 }
 
@@ -1321,7 +1648,7 @@ Result<void> SkinnedMeshComponent::SetMinLodModel(int32 lod) noexcept {
         return component_checks::Invalid();
     }
 
-    Change(minLodModel_, lod);
+    ChangeFieldNow(EditEffect::Rebuild, &SkinnedMeshComponent::AssignMinLodModel, lod);
     return Result<void>::Success();
 }
 
@@ -1330,7 +1657,7 @@ Result<void> SkinnedMeshComponent::SetStreamingDistanceMultiplier(float multipli
         return component_checks::Invalid();
     }
 
-    Change(streamingDistanceMultiplier_, multiplier);
+    ChangeField(&SkinnedMeshComponent::AssignStreamingDistanceMultiplier, multiplier);
     return Result<void>::Success();
 }
 
@@ -1339,7 +1666,7 @@ Result<void> SkinnedMeshComponent::SetWorldPositionOffsetDisableDistance(int32 d
         return component_checks::Invalid();
     }
 
-    Change(worldPositionOffsetDisableDistance_, distance);
+    ChangeField(&SkinnedMeshComponent::AssignWorldPositionOffsetDisableDistance, distance);
     return Result<void>::Success();
 }
 
@@ -1348,7 +1675,7 @@ Result<void> SkinnedMeshComponent::SetNanitePixelProgrammableDistance(float dist
         return component_checks::Invalid();
     }
 
-    Change(nanitePixelProgrammableDistance_, distance);
+    ChangeField(&SkinnedMeshComponent::AssignNanitePixelProgrammableDistance, distance);
     return Result<void>::Success();
 }
 
@@ -1358,7 +1685,7 @@ SkinnedMeshComponent::SetCapsuleIndirectShadowMinVisibility(float visibility) no
         return component_checks::Invalid();
     }
 
-    Change(capsuleIndirectShadowMinVisibility_, visibility);
+    ChangeField(&SkinnedMeshComponent::AssignCapsuleIndirectShadowMinVisibility, visibility);
     return Result<void>::Success();
 }
 

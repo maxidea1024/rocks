@@ -3,7 +3,6 @@
 #include <Core/Containers/Array.h>
 #include <NetBase/NetMemory.h>
 #include <NetReplication/NetServerReplication.h>
-#include <NetReplication/NetReplicationMessages.h>
 #include <Object/ObjectRefs.h>
 #include <Object/PropertyPath.h>
 #include <World/ActorReplication.generated.h>
@@ -19,45 +18,10 @@ using world_fixture::ReplicatedItem;
 
 namespace {
 
-ObjectHandle SpawnReplicated(Table& table, ObjectHandle owner = {}) noexcept {
-    SpawnParams params;
-    params.owner = owner;
-    auto made = table.Current()->SpawnActor<ReplicatedActor>(params);
-    CHECK(made);
-    CHECK(made && table.Current()->With<Actor>(made.Value(), [](Actor& value) noexcept {
-        return value.SetReplicated(true);
-    }));
-    return made ? made.Value() : ObjectHandle{};
-}
-
 uint32 OwnerOf(Table& table, ObjectHandle actor) noexcept {
     NetServerReplication* replication = table.Host().ServerReplication();
     CHECK(replication != nullptr);
     return replication != nullptr ? replication->OwnerOf(replication->Find(actor)) : 0;
-}
-
-// index번째 접속자의 복제 연결이다.
-uint32 LinkAt(Table& table, uint32 index) noexcept {
-    uint32 link = 0;
-    table.WithNetPlayer(index, [&](NetPlayer& player) noexcept {
-        link = table.Host().ReplicationLinkOf(player.ConnectionId());
-    });
-    return link;
-}
-
-ObjectHandle ControllerAt(Table& table, uint32 index) noexcept {
-    ObjectHandle controller;
-    table.WithNetPlayer(
-        index, [&](NetPlayer& player) noexcept { controller = player.PlayerControllerHandle(); });
-    return controller;
-}
-
-// 지금까지 바뀐 것을 담은 뒤 그것이 모두 도착할 때까지 돈다.
-bool RunUntilSettled(Table& table, uint32 link) noexcept {
-    table.Step();
-    return link != 0 && table.RunUntil([&]() noexcept {
-        return table.Host().ServerReplication()->IsSettled(link);
-    });
 }
 
 } // namespace
@@ -182,6 +146,57 @@ TEST(NetGame_FailedLoginsLeaveNoReplicationLink) {
     REQUIRE(table.RunUntil([&]() noexcept { return peer.started == 1; }));
     // 번호는 빈 가장 작은 것이다.
     CHECK(LinkAt(table, 0) == 1);
+}
+
+// 그룹을 쓰는 Actor는 그 그룹에 든 사람에게만 간다. 게임은 NetHost로 바꾼다.
+TEST(NetGame_GroupsChooseWhoReceives) {
+    Table table(NetMode::DedicatedServer);
+    REQUIRE(table.Start());
+    NetHost& host = table.Host();
+    PeerClient& first = table.Join(0);
+    REQUIRE(table.RunUntil([&]() noexcept { return first.started == 1; }));
+    PeerClient& second = table.Join(1);
+    REQUIRE(table.RunUntil([&]() noexcept { return second.started == 1; }));
+    NetServerReplication& replication = *host.ServerReplication();
+    auto red = replication.AddGroup("Red");
+    REQUIRE(red);
+    const uint32 in = LinkAt(table, 0);
+    const uint32 out = LinkAt(table, 1);
+    REQUIRE(replication.SetGroupMember(red.Value(), in, true));
+
+    const ObjectHandle flag = SpawnReplicated(table);
+    REQUIRE(host.SetActorGroup(flag, red.Value()));
+    table.Step();
+    REQUIRE(RunUntilSettled(table, in));
+    REQUIRE(RunUntilSettled(table, out));
+    const auto reaches = [&](uint32 link) noexcept {
+        return replication.RecordState(link, replication.Find(flag)) != NetRecordState::None;
+    };
+    CHECK(reaches(in) && !reaches(out));
+
+    // 쓰는 것이 있는 동안에는 없앨 수 없다.
+    auto busy = host.RemoveGroup(red.Value());
+    CHECK((!busy && busy.Error() == ErrorCode::Busy));
+    REQUIRE(host.SetActorGroup(flag, {}));
+    REQUIRE(host.RemoveGroup(red.Value()));
+    auto gone = host.RemoveGroup(red.Value());
+    CHECK((!gone && gone.Error() == ErrorCode::InvalidArgument));
+    auto unknown = host.SetActorGroup(flag, red.Value());
+    CHECK((!unknown && unknown.Error() == ErrorCode::InvalidArgument));
+    table.Step();
+    REQUIRE(RunUntilSettled(table, out));
+    CHECK(reaches(in) && reaches(out));
+
+    REQUIRE(table.Current()->DestroyActor(flag));
+    auto missing = host.SetActorGroup(flag, {});
+    CHECK((!missing && missing.Error() == ErrorCode::NotFound));
+
+    // 복제하는 World가 없다.
+    REQUIRE(table.engine->DestroyWorld(table.Current(), EndPlayReason::Quit));
+    auto early = host.SetActorGroup(flag, {});
+    CHECK((!early && early.Error() == ErrorCode::NotReady));
+    early = host.RemoveGroup(red.Value());
+    CHECK((!early && early.Error() == ErrorCode::NotReady));
 }
 
 // World가 바뀌면 복제도 새것이다. 옛 World의 정리와 로그아웃은 복제하지 않는다.
@@ -352,30 +367,6 @@ TEST(NetGame_WorldsThatCannotReplicateDoNotOpen) {
     PeerClient& peer = table.Join(0);
     REQUIRE(table.RunUntil([&]() noexcept { return peer.started == 1; }));
     REQUIRE(RunUntilSettled(table, LinkAt(table, 0)));
-}
-
-// 상태를 읽을 줄 모르는 동안에도 서버가 보낸 상태 때문에 끊기지 않는다. 모르는 것은 위반이다.
-TEST(NetGame_ClientKeepsTheSessionWhenStateArrives) {
-    Table table(NetMode::Standalone);
-    table.Serve("Arena");
-    REQUIRE(table.Start());
-    REQUIRE(table.Host().TryConnect(table.connect));
-    REQUIRE(table.RunUntilState(NetHostState::Playing));
-    NetSessionPlayer* player = nullptr;
-    for (uint32 id = 0; id < 64 && player == nullptr; ++id) {
-        player = table.server.session.FindPlayer(id);
-    }
-
-    REQUIRE(player != nullptr);
-    table.server.stateFrames = 200;
-    const uint8 large[] = {NetLargeRecordMessageKind, 1, 2, 3};
-    REQUIRE(player->Connection().TrySendMessage(large));
-    REQUIRE(table.RunUntil([&]() noexcept { return table.server.stateFrames == 0; }, 10 * Second));
-    table.Run(Second);
-    CHECK(table.Host().State() == NetHostState::Playing);
-    const uint8 unknown[] = {200, 1};
-    REQUIRE(player->Connection().TrySendMessage(unknown));
-    CHECK(table.RunUntil([&]() noexcept { return table.Host().State() != NetHostState::Playing; }));
 }
 
 } // namespace rocks::net::test::net_game_replication_tests_file

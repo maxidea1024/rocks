@@ -60,7 +60,7 @@ struct PinDescriptor {
     bool advanced = false;
     PinValuePolicy valuePolicy = PinValuePolicy::Editable;
     // 영어 표시 이름이다. 가리키는 data는 핀 목록보다 오래 살아야 한다(서술 모듈 data 또는 노드
-    // 속성 바이트).
+    // 속성 바이트). 이어 붙인 이름은 PinList::AddWithName으로 더한다.
     StringView displayName;
 };
 
@@ -104,11 +104,14 @@ enum class NodeCapabilities : uint32 {
     // 문서에 하나만 둘 수 있다(예: 머티리얼 출력 노드).
     SinglePerDocument = 1u << 2,
     // NodeEnableState::Disabled를 쓸 수 있다(GI13).
-    AllowDisable = 1u << 3
+    AllowDisable = 1u << 3,
+    // 입력과 출력에 간선이 하나씩은 있어야 한다(예: 상태 기계의 전이 — 10.2절). 이어진 노드를 지워
+    // 한쪽 간선이 모두 없어지면 이 노드도 함께 지운다.
+    RequiresBothEnds = 1u << 4
 };
 
 // 정의된 capability 비트 전체다(등록 검사가 그 밖의 비트를 거부한다).
-inline constexpr uint32 NodeCapabilityMask = (1u << 4) - 1;
+inline constexpr uint32 NodeCapabilityMask = (1u << 5) - 1;
 
 constexpr NodeCapabilities operator|(NodeCapabilities left, NodeCapabilities right) noexcept {
     return static_cast<NodeCapabilities>(static_cast<uint32>(left) | static_cast<uint32>(right));
@@ -122,6 +125,18 @@ constexpr bool HasCapability(NodeCapabilities set, NodeCapabilities flag) noexce
 inline constexpr NodeCapabilities DefaultNodeCapabilities =
     NodeCapabilities::CanDuplicate | NodeCapabilities::CanDelete;
 
+// 노드 종류가 가질 수 있는 하위 그래프의 역할 하나다(10.2절). 그래프의 Graph::ownerNode가 그 노드를
+// 가리킨다. 한 노드가 같은 역할의 그래프를 둘 가질 수 없다.
+struct OwnedGraphRole {
+    // 도메인이 정한 역할 번호다(Graph::domainRole).
+    uint32 domainRole = 0;
+    // 새 그래프의 제목이다(영어, 서술 모듈 data).
+    StringView title;
+    // 노드를 새로 만들 때 그래프도 함께 만든다(AppendOwnedGraphs). 거짓이면 도메인 명령이 필요할 때
+    // 만든다.
+    bool createWithNode = true;
+};
+
 // 메뉴·palette 정보다(영어). 검사 한도는 화면 단계(NG5)에서 UiToolkit UD14·UD16 상수로 정한다.
 struct NodeMenuInfo {
     StringView displayName;
@@ -133,16 +148,28 @@ struct NodeMenuInfo {
 
 // 노드 하나의 핀 목록이다(정적 핀 + 동적 핀). NodeTypeRegistry::CollectPins가 채운다.
 //
-// 수명: 핀의 displayName은 원래 data를 가리킨다(복사하지 않는다). allocator는 목록보다 오래 살아야
+// 수명: 핀의 displayName은 원래 data를 가리킨다(복사하지 않는다). AddWithName으로 더한 핀만 목록이
+// 가진 글자를 가리키므로, 목록보다 오래 쓰는 쪽은 글자를 복사한다. allocator는 목록보다 오래 살아야
 // 한다.
 class ROCKS_NODEGRAPH_API PinList {
 public:
-    explicit PinList(Allocator& allocator) noexcept : pins_(allocator) {
+    explicit PinList(Allocator& allocator) noexcept
+        : allocator_(&allocator), pins_(allocator), ownedNames_(allocator) {
     }
 
     // 핀을 끝에 더한다. key가 None이거나 이미 있으면 InvalidArgument, MaxPinsPerNode를 넘으면
     // CapacityExceeded, 할당 실패는 그 오류다. 실패하면 목록은 그대로다.
     Result<void> Add(const PinDescriptor& pin) noexcept;
+
+    // 표시 이름이 nameParts를 이은 글자인 핀을 끝에 더한다. 글자는 목록이 가지며 Clear나 목록의
+    // 소멸까지 유효하다(목록을 옮겨도 그대로다). pin.displayName은 무시한다. 오류는 Add와 같다.
+    //
+    // 사용 예(속성의 layer 이름 앞에 말을 붙인 핀):
+    //   const StringView parts[] = {"Layer ", layerName};
+    //   if (auto added = out.AddWithName(InputPin(key, type, StringView()), parts); !added) {
+    //       return added;
+    //   }
+    Result<void> AddWithName(PinDescriptor pin, Span<const StringView> nameParts) noexcept;
 
     // key인 핀이다(Name 비교 규칙). 없으면 nullptr이다. 포인터는 다음 Add·Clear까지 유효하다.
     const PinDescriptor* Find(Name key) const noexcept;
@@ -171,10 +198,15 @@ public:
 
     void Clear() noexcept {
         pins_.Clear();
+        ownedNames_.Clear();
     }
 
 private:
+    Allocator* allocator_;
     Array<PinDescriptor> pins_;
+    // AddWithName의 글자다. 핀은 안쪽 배열의 저장소를 가리키고, 바깥 배열이 자라거나 목록이 옮겨도
+    // 그 저장소는 그대로다.
+    Array<Array<char>> ownedNames_;
 };
 
 // 동적 핀 함수의 입력이다. 문서 읽기 view다(CollapsedGraph가 하위 그래프 경계에서 핀을 유도한다 —
@@ -184,6 +216,8 @@ struct DynamicPinsInput {
     const Graph& graph;
     const GraphNode& node;
     NamePool& names;
+    // 서술의 dynamicPinsContext다. 함수 하나를 여러 종류가 함께 쓸 때 어느 종류인지 안다.
+    const void* context = nullptr;
 };
 
 // 노드 속성(과 문서)에서 정적 핀 뒤에 붙을 동적 핀을 out에 더한다. 상태 없이 같은 입력에 같은
@@ -240,12 +274,20 @@ struct NodeTypeDescriptor {
     Span<const PinDescriptor> staticPins;
     // 선택이다.
     DynamicPinsFn dynamicPins = nullptr;
+    // dynamicPins에 DynamicPinsInput::context로 넘긴다. 등록을 푼 뒤까지 살아 있어야 한다. 게임
+    // 모듈이 등록한 종류를 도구가 문서 종류로 옮길 때 원래 서술을 가리킨다. dynamicPins가 없으면
+    // null이어야 한다.
+    const void* dynamicPinsContext = nullptr;
     // 선택이다. 입력은 정적 입력 핀, 출력은 정적 출력 핀이고 출력마다 한 번이다.
     Span<const PassThroughPair> passThrough;
     NodeMenuInfo menu;
     NodeCapabilities capabilities = DefaultNodeCapabilities;
+    // 이 종류의 노드가 가질 수 있는 하위 그래프다(10.2절). 역할이 겹치지 않는다.
+    Span<const OwnedGraphRole> ownedGraphs;
     // 옛 버전 노드를 옮기는 함수다(GD13). schemaVersion이 1이면 선택이다.
     MigrateFn migrate = nullptr;
+    // 새 노드의 본문을 펼친 채 만든다(NodeLayout::collapsed의 첫 값 — 11.4.17절 GD-V142).
+    bool bodyExpanded = false;
 };
 
 } // namespace rocks::nodegraph

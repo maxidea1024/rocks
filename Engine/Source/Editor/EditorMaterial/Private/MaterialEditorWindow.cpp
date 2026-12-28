@@ -7,20 +7,48 @@
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/MessageLog/MessageLogListView.h>
 #include <EditorFramework/Panels/PanelIcons.h>
+#include <EditorFramework/Shell/ShellAppliedEdits.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorMaterial/MaterialEditorIds.h>
 
 #include "Apply/MaterialApplyFlow.h"
+#include "Apply/MaterialDraftValues.h"
+#include "Code/MaterialCodeTab.h"
 #include "EditorMaterialLog.h"
+#include "Functions/MaterialCallGuard.h"
+#include "Functions/MaterialFunctionDeleteQuestion.h"
+#include "Functions/MaterialFunctionStandIn.h"
+#include "GraphTools/MaterialAssetDropTarget.h"
+#include "GraphTools/MaterialConvertEntries.h"
+#include "GraphTools/MaterialInnerPins.h"
+#include "GraphTools/MaterialNodeControls.h"
+#include "GraphTools/MaterialGraphTools.h"
+#include "GraphTools/MaterialNodeActions.h"
+#include "GraphTools/MaterialNodeOpener.h"
+#include "GraphTools/MaterialReroutes.h"
+#include "MaterialCallPins.h"
 #include "MaterialDiagnosis.h"
 #include "MaterialEditorCommands.h"
 #include "MaterialFindWords.h"
+#include "MaterialGraphBinding.h"
 #include "MaterialNodeAssets.h"
 #include "MaterialPalette.h"
 #include "MaterialPaletteFeed.h"
 #include "MaterialPinPresenter.h"
 #include "MaterialStatsListing.h"
+#include "NodePreviews/MaterialNodePreviews.h"
+#include "NodePreviews/MaterialNodeViewing.h"
+#include "NodeTitles/MaterialAssetTitles.h"
+#include "Overview/MaterialOverviewTab.h"
+#include "Parameters/MaterialParameterGroups.h"
+#include "Parameters/MaterialParametersTab.h"
+#include "PlatformStats/MaterialPlatformCode.h"
+#include "PlatformStats/MaterialPlatformStatsPanel.h"
+#include "Preview/MaterialFlatServices.h"
 #include "Preview/MaterialPreview.h"
+#include "Layers/MaterialLayersTab.h"
+#include "PrimitiveData/MaterialPrimitiveDataTab.h"
+#include "Reroutes/MaterialRerouteTab.h"
 
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/AssetService.h>
@@ -37,8 +65,10 @@
 #include <EditorBackend/GraphEditing/GraphEditing.h>
 #include <EditorBackend/GraphEditing/GraphNodeEditing.h>
 #include <EditorViewport/EditorPreviewViewport.h>
+#include <EditorViewport/PreviewSceneTab.h>
 #include <GraphView/GraphActionMenu.h>
 #include <GraphView/GraphCanvas.h>
+#include <GraphView/GraphDetails.h>
 #include <GraphView/GraphEditorCommandIds.h>
 #include <GraphView/GraphFindResults.h>
 #include <GraphView/GraphSessionModel.h>
@@ -46,6 +76,8 @@
 #include <Localization/Loc.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
+#include <Material/MaterialFunction.generated.h>
+#include <Material/MaterialFunction.h>
 #include <MaterialSchema/MaterialGraphTypes.h>
 #include <NodeGraph/GraphDocument.h>
 #include <NodeGraph/NodeTypeRegistry.h>
@@ -62,9 +94,6 @@ namespace rocks::editor {
 
 namespace {
 
-// 머티리얼 그래프 결합 필드 이름이다(Material::graph·layout — 5.8절).
-constexpr StringView MaterialGraphField = "graph";
-constexpr StringView MaterialLayoutField = "layout";
 // 기본 배치다(5.8절 — 왼쪽 기둥 0.25, 그 안 위·아래 1:1, UE v17 두 stack에 계수가 없다 — 1.1절).
 // UE는 0.2지만 우리 기본 창 폭에서는 Details 이름이 두세 글자만 남아 SoundGraph와 같은 폭으로 둔다.
 constexpr float MaterialEditorLeftColumnShare = 0.25f;
@@ -146,8 +175,8 @@ MaterialEditorWindow::~MaterialEditorWindow() noexcept {
 
 Result<void> MaterialEditorWindow::Build(const MaterialEditorWindowArgs& args) noexcept {
     if (args.editor == nullptr || !args.commandSet || args.extensions == nullptr ||
-        args.registry == nullptr || args.nodes == nullptr || !args.visuals ||
-        args.preferences == nullptr) {
+        args.registry == nullptr || args.nodes == nullptr || args.catalog == nullptr ||
+        !args.visuals || args.preferences == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -175,6 +204,10 @@ Result<void> MaterialEditorWindow::Build(const MaterialEditorWindowArgs& args) n
     details_ = Move(details.Value());
     Result<void> built = BuildGraph(args);
     if (built) {
+        built = BuildCallPins(args);
+    }
+
+    if (built) {
         built = BuildPalette(args);
     }
 
@@ -187,11 +220,52 @@ Result<void> MaterialEditorWindow::Build(const MaterialEditorWindowArgs& args) n
     }
 
     if (built) {
+        built = BuildCode(args);
+    }
+
+    // 함수에는 플랫폼마다 만드는 셰이더가 없다(15.6절 "창" 2항).
+    if (built && !IsFunctionWindow()) {
+        built = BuildPlatformStats(args);
+    }
+
+    if (built) {
         built = BuildApply(args);
     }
 
     if (built) {
+        built = BuildDraftValues(args);
+    }
+
+    if (built) {
+        built = BuildNodePreviews(args);
+    }
+
+    if (built) {
+        built = BuildParameters(args);
+    }
+
+    if (built) {
+        built = BuildPrimitiveData(args);
+    }
+
+    if (built) {
+        built = BuildLayers(args);
+    }
+
+    if (built) {
+        built = BuildOverview(args);
+    }
+
+    if (built) {
+        built = BuildReroutes(args);
+    }
+
+    if (built) {
         built = BuildDocks(args);
+    }
+
+    if (built) {
+        built = BuildNodeViewing(args);
     }
 
     if (built) {
@@ -208,9 +282,10 @@ Result<void> MaterialEditorWindow::Build(const MaterialEditorWindowArgs& args) n
     }
 
     // 결과 노드가 없는 그래프도 연다(MED12 — Home은 원점으로 간다). 한 번 Warning이다.
+    // 출력이 없는 함수는 Stats가 알린다.
     usize nodes = 0;
     usize results = 0;
-    if (CountNodes(nodes, results) && results == 0) {
+    if (!IsFunctionWindow() && CountNodes(nodes, results) && results == 0) {
         auto entry = editor.details.assets->Service().Index().FindById(asset_);
         if (entry) {
             Log::Warning(LogEditorMaterial, "The material {Asset} has no result node",
@@ -223,10 +298,28 @@ Result<void> MaterialEditorWindow::Build(const MaterialEditorWindowArgs& args) n
     return Result<void>::Success();
 }
 
+Result<void> MaterialEditorWindow::ReadSubjectKind(EditorPackageSet& packages,
+                                                   ObjectHandle object) noexcept {
+    // 그래프 세션이 객체를 열기 전에 빌림을 놓는다.
+    const auto subject = MaterialSubject::Read(packages.Registry(), packages.Access(), object);
+    if (!subject) {
+        return Result<void>::Failure(subject.Error());
+    }
+
+    subjectKind_ = subject.Value().Kind();
+    return Result<void>::Success();
+}
+
 Result<void> MaterialEditorWindow::BuildGraph(const MaterialEditorWindowArgs& args) noexcept {
     const AssetEditorArgs& editor = *args.editor;
-    const GraphBinding binding = MakeGraphBinding<Material, &Material::graph, &Material::layout>(
-        *args.registry, MaterialGraphField, MaterialLayoutField);
+    EditorPackageSet& packages = editor.details.assets->Packages();
+    if (auto read = ReadSubjectKind(packages, editor.details.object); !read) {
+        return read;
+    }
+
+    const GraphBinding binding = IsFunctionWindow()
+                                     ? MakeMaterialFunctionGraphBinding(*args.registry)
+                                     : MakeMaterialGraphBinding(*args.registry);
     if (!binding.IsValid()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -264,7 +357,6 @@ Result<void> MaterialEditorWindow::BuildGraph(const MaterialEditorWindowArgs& ar
 
     // 클립보드 조각 문맥이다(ME1c2b 세부 6 — 에셋 Registry의 Name pool·Registry·접근 문맥, OS
     // 클립보드). 그래프 세션 Open이 같은 Name pool을 요구하므로 catalog와 같은 pool이다.
-    EditorPackageSet& packages = editor.details.assets->Packages();
     NamePool* names = packages.Registry().Names();
     if (names == nullptr) {
         (void)canvas.Value()->SetModel({});
@@ -279,6 +371,21 @@ Result<void> MaterialEditorWindow::BuildGraph(const MaterialEditorWindowArgs& ar
     }
 
     asset_ = session.Value()->GetAssetId();
+    if (IsFunctionWindow()) {
+        auto standIn = UniquePtr<MaterialFunctionStandIn>::TryMake(
+            allocator_, MaterialFunctionStandIn::Sources{.packages = packages,
+                                                         .catalog = *args.catalog,
+                                                         .function = editor.details.object,
+                                                         .asset = asset_,
+                                                         .applied = editor.appliedEdits});
+        if (!standIn) {
+            (void)canvas.Value()->SetModel({});
+            return Result<void>::Failure(standIn.Error());
+        }
+
+        standIn_ = Move(standIn.Value());
+    }
+
     clipboardAsset_ = asset_.value;
     canvas.Value()->SetClipboard({.text = text.Value().Get(), .sourceAsset = clipboardAsset_});
     clipboardText_ = Move(text.Value());
@@ -289,6 +396,20 @@ Result<void> MaterialEditorWindow::BuildGraph(const MaterialEditorWindowArgs& ar
         return Result<void>::Failure(pins.Error());
     }
 
+    auto titles = SharedPtr<MaterialAssetTitles>::TryMake(
+        allocator_, allocator_,
+        MaterialAssetTitles::Sources{.index = editor.details.assets->Service().Index(),
+                                     .packages = packages,
+                                     .catalog = *args.nodes,
+                                     .material = asset_});
+    if (!titles) {
+        (void)canvas.Value()->SetModel({});
+        return Result<void>::Failure(titles.Error());
+    }
+
+    titles_ = Move(titles.Value());
+    pins.Value()->SetNodeCatalog(*args.nodes);
+    pins.Value()->SetAssetTitles(titles_);
     Result<void> started = pins.Value()->Initialize(args.registry->Names());
     if (started) {
         started =
@@ -300,12 +421,15 @@ Result<void> MaterialEditorWindow::BuildGraph(const MaterialEditorWindowArgs& ar
         return started;
     }
 
+    nodeCatalog_ = args.nodes;
     auto nodeAssets = UniquePtr<MaterialNodeAssets>::TryMake(
         allocator_, allocator_,
         MaterialNodeAssets::Sources{.packages = packages,
                                     .index = editor.details.assets->Service().Index(),
                                     .browsing = editor.details.browsing,
-                                    .catalog = *args.nodes});
+                                    .catalog = *args.nodes,
+                                    .applied = editor.appliedEdits,
+                                    .edited = asset_});
     if (!nodeAssets) {
         pins.Value()->Stop();
         (void)canvas.Value()->SetModel({});
@@ -313,10 +437,44 @@ Result<void> MaterialEditorWindow::BuildGraph(const MaterialEditorWindowArgs& ar
     }
 
     nodeAssets_ = Move(nodeAssets.Value());
-    // 새 노드에 항목의 함수나 Asset Browser에서 고른 에셋을 넣는다.
+    if (auto followed =
+            pins.Value()->SetFunctionSources({.assets = *nodeAssets_,
+                                              .packages = packages,
+                                              .index = editor.details.assets->Service().Index(),
+                                              .catalog = *args.nodes,
+                                              .registry = *args.registry,
+                                              .applied = editor.appliedEdits});
+        !followed) {
+        pins.Value()->Stop();
+        (void)canvas.Value()->SetModel({});
+        return followed;
+    }
+
+    // 새 노드에 항목의 재경유 선언이나 Convert의 핀, 함수, Asset Browser에서 고른 에셋을 넣는다.
     canvas.Value()->SetNodePrepare(nodegraph::GraphNodePrepare::CreateLambda(
         [this](const nodegraph::GraphNodePrepareArgs& prepare, Array<uint8>& properties) noexcept {
-            return nodeAssets_->FillNew(prepare, properties);
+            Result<bool> filled = Result<bool>::Success(false);
+            {
+                auto read = model_->Read();
+                filled = read ? FillNewRerouteUsage(read.Value().View(), allocator_, *nodeCatalog_,
+                                                    prepare, properties)
+                              : Result<bool>::Failure(read.Error());
+            }
+
+            if (filled && !filled.Value()) {
+                filled = FillNewConvert(allocator_, *nodeCatalog_, prepare, properties);
+            }
+
+            if (!filled || filled.Value()) {
+                return filled ? Result<void>::Success() : Result<void>::Failure(filled.Error());
+            }
+
+            Result<void> assigned = nodeAssets_->FillNew(prepare, properties);
+            if (!assigned && !prepare.checking) {
+                (void)NotifyRefusedCall();
+            }
+
+            return assigned;
         }));
 
     pins_ = Move(pins.Value());
@@ -325,9 +483,24 @@ Result<void> MaterialEditorWindow::BuildGraph(const MaterialEditorWindowArgs& ar
     assets_ = editor.details.assets;
     material_ = editor.details.object;
     canvas.Value()->SetPinPresenter(SharedPtr<GraphPinPresenter>(pins_));
+    auto controls = SharedPtr<MaterialNodeControls>::TryMake(allocator_, allocator_, *nodeCatalog_,
+                                                             WeakPtr<GraphCanvas>(canvas.Value()));
+    if (!controls) {
+        return Result<void>::Failure(controls.Error());
+    }
+
+    canvas.Value()->SetNodeControls(SharedPtr<GraphNodeControls>(controls.Value()));
+    auto innerPins = SharedPtr<MaterialInnerPins>::TryMake(allocator_, allocator_, *nodeCatalog_,
+                                                           WeakPtr<GraphCanvas>(canvas.Value()));
+    if (!innerPins) {
+        return Result<void>::Failure(innerPins.Error());
+    }
+
+    canvas.Value()->SetNodeInnerPins(SharedPtr<GraphNodeInnerPins>(innerPins.Value()));
     model_ = Move(model.Value());
     canvas_ = Move(canvas.Value());
-    return Result<void>::Success();
+    const Result<void> guarded = BuildCallGuard(args);
+    return guarded ? BuildDrop(args) : Result<void>::Failure(guarded.Error());
 }
 
 MaterialPalette* MaterialEditorWindow::Palette() const noexcept {
@@ -346,7 +519,9 @@ Result<void> MaterialEditorWindow::BuildPalette(const MaterialEditorWindowArgs& 
                                 .index = args.editor->details.assets->Service().Index(),
                                 .events = args.editor->assetEvents,
                                 .nodeCommands = args.nodeCommands,
-                                .bindings = args.bindings},
+                                .bindings = args.bindings,
+                                .favorites = args.favorites,
+                                .editedFunction = IsFunctionWindow() ? asset_ : AssetId{}},
                                *canvas_, args.editor->details.shaper);
 }
 
@@ -358,7 +533,14 @@ Result<void> MaterialEditorWindow::BuildDocks(const MaterialEditorWindowArgs& ar
         return Result<void>::Failure(!docks ? docks.Error() : preview.Error());
     }
 
-    if (auto built = preview.Value()->Build(*args.editor, *args.preferences, apply_.Get());
+    auto flat = MakeShellFlatServices(allocator_, args.editor->preview, args.openSettings, asset_);
+    if (!flat) {
+        return Result<void>::Failure(flat.Error());
+    }
+
+    if (auto built = preview.Value()->Build(
+            *args.editor, *args.preferences,
+            {.applying = apply_.Get(), .viewports = args.viewports, .flat = Move(flat.Value())});
         !built) {
         return built;
     }
@@ -441,9 +623,44 @@ Result<void> MaterialEditorWindow::BuildDocks(const MaterialEditorWindowArgs& ar
         ready = area.SetTabIcon(MaterialEditorFindResultsTab, panel_icons::FindResults);
     }
 
-    // 기본 배치: 가운데 Graph, 왼쪽 기둥(위 Viewport·아래 Details), 오른쪽 옆줄에 접은 Palette,
-    // Graph 아래 Stats, Viewport·Graph 탭 줄 숨김(UE). Stats와 Find Results는 같은 자리를 선언해 한
-    // 묶음이 된다.
+    if (ready) {
+        ready = RegisterCode(shaper, area);
+    }
+
+    if (ready && platformStats_) {
+        // 창의 docks_는 배치가 끝나야 찬다.
+        ready = platformStats_->Register(docks.Value(), MaterialEditorPlatformStatsTab);
+    }
+
+    if (ready) {
+        ready = RegisterPreviewScene(args, area);
+    }
+
+    if (ready) {
+        ready = RegisterParameters(shaper, area);
+    }
+
+    if (ready) {
+        ready = RegisterPrimitiveData(shaper, area);
+    }
+
+    if (ready) {
+        ready = RegisterLayers(shaper, area);
+    }
+
+    if (ready) {
+        ready = RegisterOverview(shaper, area);
+    }
+
+    if (ready) {
+        ready = RegisterReroutes(shaper, area);
+    }
+
+    // 기본 배치: 가운데 Graph, 왼쪽 기둥(위 Viewport·아래 Details), 오른쪽 옆줄에 접은 Palette와
+    // Named Reroutes, Graph 아래 Stats, Viewport·Graph 탭 줄 숨김(UE). Stats와 Find Results는 같은
+    // 자리를 선언해 한 묶음이 된다. 닫아 둔 HLSL Code와 Platform Stats도 그 묶음이다. Parameters,
+    // Nodes Overview, 닫아 둔 Preview Scene Settings와 Custom Primitive Data와 Layer Parameters는
+    // Details와 같은 묶음이다(UE).
     if (ready) {
         ready = area.OpenTab(MaterialEditorGraphTab);
     }
@@ -468,6 +685,15 @@ Result<void> MaterialEditorWindow::BuildDocks(const MaterialEditorWindowArgs& ar
     }
 
     if (ready) {
+        ready = area.DockAtEdge(MaterialEditorNamedReroutesTab, ui::DockSide::Right,
+                                MaterialEditorPaletteShare);
+    }
+
+    if (ready) {
+        ready = area.DockToSidebar(MaterialEditorNamedReroutesTab);
+    }
+
+    if (ready) {
         ready = area.SetClosedPlace(MaterialEditorStatsTab, MaterialEditorGraphTab,
                                     ui::DockSide::Bottom, MaterialEditorBottomShare);
     }
@@ -479,6 +705,53 @@ Result<void> MaterialEditorWindow::BuildDocks(const MaterialEditorWindowArgs& ar
     if (ready) {
         ready = area.SetClosedPlace(MaterialEditorFindResultsTab, MaterialEditorGraphTab,
                                     ui::DockSide::Bottom, MaterialEditorBottomShare);
+    }
+
+    if (ready) {
+        ready = area.SetClosedPlace(MaterialEditorHlslCodeTab, MaterialEditorGraphTab,
+                                    ui::DockSide::Bottom, MaterialEditorBottomShare);
+    }
+
+    if (ready && platformStats_) {
+        ready = area.SetClosedPlace(MaterialEditorPlatformStatsTab, MaterialEditorGraphTab,
+                                    ui::DockSide::Bottom, MaterialEditorBottomShare);
+    }
+
+    if (ready && previewScene_) {
+        ready = area.SetClosedPlace(MaterialEditorPreviewSceneTab, MaterialEditorDetailsTab,
+                                    ui::DockSide::Center);
+    }
+
+    if (ready && parameters_) {
+        ready = area.SetClosedPlace(MaterialEditorParametersTab, MaterialEditorDetailsTab,
+                                    ui::DockSide::Center);
+        if (ready) {
+            ready = area.OpenTab(MaterialEditorParametersTab);
+        }
+    }
+
+    if (ready) {
+        ready = area.SetClosedPlace(MaterialEditorCustomPrimitiveDataTab, MaterialEditorDetailsTab,
+                                    ui::DockSide::Center);
+    }
+
+    if (ready && layers_) {
+        ready = area.SetClosedPlace(MaterialEditorLayersTab, MaterialEditorDetailsTab,
+                                    ui::DockSide::Center);
+    }
+
+    if (ready) {
+        ready = area.SetClosedPlace(MaterialEditorOverviewTab, MaterialEditorDetailsTab,
+                                    ui::DockSide::Center);
+    }
+
+    if (ready) {
+        ready = area.OpenTab(MaterialEditorOverviewTab);
+    }
+
+    // Details가 앞에 선다(UE SetForegroundTab).
+    if (ready) {
+        ready = area.ActivateTab(MaterialEditorDetailsTab);
     }
 
     if (ready) {
@@ -494,6 +767,11 @@ Result<void> MaterialEditorWindow::BuildDocks(const MaterialEditorWindowArgs& ar
     }
 
     docks_ = Move(docks.Value());
+    code_->SetDocks(docks_);
+    if (previewScene_) {
+        ConnectPreviewSceneTab(*preview_->Viewport(), docks_, MaterialEditorPreviewSceneTab);
+    }
+
     return Result<void>::Success();
 }
 
@@ -509,19 +787,27 @@ Result<void> MaterialEditorWindow::BuildCommands(const MaterialEditorWindowArgs&
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
+    outputType_ = output.Value();
+    if (auto started = BuildGraphTools(args); !started) {
+        return started;
+    }
+
     auto commands =
         MakeMaterialEditorCommandList(allocator_, args.commandSet, *args.editor->bindings,
                                       {.canvas = WeakPtr<GraphCanvas>(canvas_),
                                        .docks = WeakPtr<ui::DockManager>(docks_),
                                        .find = WeakPtr<GraphFindResults>(find_),
-                                       .apply = WeakPtr<MaterialApplyFlow>(apply_)},
-                                      output.Value());
+                                       .apply = WeakPtr<MaterialApplyFlow>(apply_),
+                                       .previews = WeakPtr<MaterialNodePreviews>(nodePreviews_),
+                                       .viewing = WeakPtr<MaterialNodeViewing>(viewing_),
+                                       .tools = WeakPtr<MaterialGraphTools>(tools_),
+                                       .actions = WeakPtr<MaterialNodeActions>(actions_)},
+                                      outputType_);
     if (!commands) {
         return Result<void>::Failure(commands.Error());
     }
 
     commands_ = Move(commands.Value());
-    outputType_ = output.Value();
     return Result<void>::Success();
 }
 
@@ -683,6 +969,36 @@ Optional<GraphPinRef> MaterialEditorWindow::ResultFirstInput() const noexcept {
         return {};
     }
 
+    Guid result{};
+    {
+        auto read = canvas_->Model()->Read();
+        if (!read) {
+            return {};
+        }
+
+        const Guid shown = canvas_->Graph();
+        for (const nodegraph::Graph& graph : read.Value().Document().graphs) {
+            if (!(graph.id == shown)) {
+                continue;
+            }
+
+            for (const nodegraph::GraphNode& node : graph.nodes) {
+                if (node.type == outputType_) {
+                    result = node.id;
+                    break;
+                }
+            }
+        }
+    }
+
+    return result == Guid{} ? Optional<GraphPinRef>() : FirstInputOf(result);
+}
+
+Optional<GraphPinRef> MaterialEditorWindow::FirstInputOf(Guid wanted) const noexcept {
+    if (!HasModel()) {
+        return {};
+    }
+
     auto read = canvas_->Model()->Read();
     if (!read) {
         return {};
@@ -696,7 +1012,7 @@ Optional<GraphPinRef> MaterialEditorWindow::ResultFirstInput() const noexcept {
         }
 
         for (const nodegraph::GraphNode& node : graph.nodes) {
-            if (node.type != outputType_) {
+            if (!(node.id == wanted)) {
                 continue;
             }
 
@@ -869,7 +1185,14 @@ bool MaterialEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexc
         return false;
     }
 
+    if (IsFunctionWindow()) {
+        return SelfCheckFunction(context);
+    }
+
     expect(preview_ && preview_->SelfCheck(context), "the preview shows the material");
+    if (!SelfCheckPreviewScene(context)) {
+        passed = false;
+    }
 
     // Home(세부 5): 결과 노드 하나가 골라지고 그 가운데가 보기 가운데이며 배율은 그대로다.
     const ui::CommandList& commands = *commands_;
@@ -973,6 +1296,69 @@ bool MaterialEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexc
         passed = false;
     }
 
+    // 노드 그림(12.5b절): 결과와 경고가 노드 안에 보인다.
+    if (!SelfCheckNodePreviews(context)) {
+        passed = false;
+    }
+
+    // 노드 보기(12.5b절): 고른 노드가 뷰포트의 메시에 보이고 멈추면 돌아온다.
+    if (!SelfCheckNodeViewing(context)) {
+        passed = false;
+    }
+
+    // 평면 화면(12.5c절): UI 도메인으로 바꾸면 3D 대신 보인다.
+    if (!SelfCheckFlatPreview(context)) {
+        passed = false;
+    }
+
+    // 그래프 정리(13.3절): 관련 없는 노드가 흐려지고, 쓰이지 않는 노드가 지워진다.
+    if (!SelfCheckGraphTools(context)) {
+        passed = false;
+    }
+
+    // 끌어 놓기(15.9절): 텍스처가 노드가 되고, 노드에 놓으면 그 텍스처가 된다.
+    if (!SelfCheckAssetDrop(context)) {
+        passed = false;
+    }
+
+    // 조건별 보기(14.3절): 고른 품질에서 쓰이지 않는 노드가 흐려진다.
+    if (!SelfCheckPreviewState(context)) {
+        passed = false;
+    }
+
+    // 노드 명령(13.4절): 상수를 파라미터로 바꾸고, 두 번 눌러 색을 고친다.
+    if (!SelfCheckNodeActions(context)) {
+        passed = false;
+    }
+
+    // 노드의 단추(15.9절): 핀을 더하고 연산과 타입의 메뉴를 연다.
+    if (!SelfCheckNodeControls(context)) {
+        passed = false;
+    }
+
+    // 파라미터 목록(13.5절): 더한 파라미터가 탭에 모이고 텍스처를 센다.
+    if (!SelfCheckParameterTabs(context)) {
+        passed = false;
+    }
+
+    if (!SelfCheckCalledParameters(context)) {
+        passed = false;
+    }
+
+    if (!SelfCheckReroutes(context)) {
+        passed = false;
+    }
+
+    // custom primitive data(13.6절): 번호의 목록과 미리보기 값.
+    if (!SelfCheckPrimitiveData(context)) {
+        passed = false;
+    }
+
+    // 레이어(15.8절): 새 레이어 노드의 배경과, 탭이 노드에 쓴 레이어.
+    if (!SelfCheckLayers(context)) {
+        passed = false;
+    }
+
     // 적용(12.4절): 바꾼 뒤에만 Apply가 켜지고, Live Update를 끄면 미리보기가 멈춘다.
     if (!SelfCheckApply(context)) {
         passed = false;
@@ -988,8 +1374,21 @@ void MaterialEditorWindow::Release() noexcept {
 
     released_ = true;
     StopDetails();
+    ReleaseDraftValues();
     if (paletteFeed_) {
         paletteFeed_->Stop();
+    }
+
+    ReleaseDrop();
+    ReleaseParameters();
+    ReleasePrimitiveData();
+    ReleaseLayers();
+    ReleaseOverview();
+    ReleaseReroutes();
+    ReleaseGraphTools();
+    ReleaseNodeViewing();
+    if (previewScene_) {
+        previewScene_->Release();
     }
 
     if (preview_) {
@@ -1001,13 +1400,24 @@ void MaterialEditorWindow::Release() noexcept {
         apply_->Stop();
     }
 
+    ReleaseNodePreviews();
     ReleaseFind();
+    ReleaseCode();
+    if (platformStats_) {
+        platformStats_->Release();
+    }
+
     ReleaseStats();
+    // 진단과 노드 그림이 놓은 뒤 임시 패키지를 버린다.
+    standIn_.Reset();
     // 캔버스가 클립보드 문맥과 세션 모델에서 손을 뗀 뒤 문맥·모델을 놓는다(캔버스는 탭 생성기가
     // 쥐어 더 오래 살 수 있다 — 갤러리 쪽과 같은 순서).
     if (canvas_) {
         canvas_->SetPinPresenter({});
+        canvas_->SetNodeControls({});
+        canvas_->SetNodeInnerPins({});
         canvas_->SetNodePrepare({});
+        canvas_->SetOnPreparePaste({});
         canvas_->SetClipboard({});
         (void)canvas_->SetModel({});
     }
@@ -1017,21 +1427,29 @@ void MaterialEditorWindow::Release() noexcept {
         pins_.Reset();
     }
 
+    titles_.Reset();
+
     document_ = nullptr;
     edits_ = nullptr;
     assets_ = nullptr;
     material_ = {};
     clipboardText_.Reset();
-    model_.Reset();
+    // 세부 내용이 놓이며 적던 값을 쓸 수 있고, 그 편집을 맞추는 데 모델의 id 발급이 든다.
     if (details_.release.IsBound()) {
         Delegate<void()> release = Move(details_.release);
         release.Execute();
     }
 
+    model_.Reset();
     // 세부 내용이 대리 문서에서 손을 뗀 뒤 부순다.
     details_.retarget = {};
-    nodes_ = nullptr;
+    nodeDetails_ = nullptr;
+    parameterGroups_ = nullptr;
+    callPins_ = nullptr;
+    drop_ = nullptr;
     nodeAssets_ = nullptr;
+    callGuard_ = nullptr;
+    hostWindow_ = nullptr;
     // 노드 메뉴가 닫힌 뒤(모델을 뗀 뒤) 글을 놓는다.
     paletteFeed_ = nullptr;
 }

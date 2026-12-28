@@ -8,6 +8,7 @@
 #include <RenderBase/ShaderSet.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/DisplayOutput.h>
+#include <Renderer/RenderView.h>
 #include <Renderer/SimpleElementVertices.h>
 
 #include "RendererMaterialDraw.h"
@@ -43,6 +44,8 @@ struct SimpleElementPassInputs {
     // vertices는 BuildSimpleElementHitProxyVertices 정점이고, sceneColor는 RGBA8Unorm hit proxy
     // 대상(1표본), depth는 그 깊이다. SIMPLE_ELEMENT_HIT_PROXY permutation이 id byte를 그대로 쓴다.
     bool hitProxy = false;
+    // hitProxy일 때 섹션 대상(RGBA8Unorm — 49.10절 SP-RN2d)이다. 요소 자리는 0이 된다.
+    GraphTexture hitProxySections;
 };
 
 // vertices의 collectionMask 수집을 그리는 pass를 더한다(hitProxy면 편집 hit proxy 대상에). 그
@@ -68,13 +71,29 @@ struct SimpleElementCompositeInputs {
     Vec2 sceneDepthJitter;
     // 가려진 World 조각을 어둡게 dither로 그린다(PC9a), 아니면 버린다(PC9b).
     bool occludedDither = false;
+    // 가리는 삼각형 위에 얹는 요소의 그룹 깊이 여유(SimpleElementGroupMargin)다.
+    Vec2 groupMargin;
     SimpleElementTextureSource textures;
 };
 
+// 그룹을 가리는 면 위에 얹는 선·점의 깊이 여유다(39.5f절): 그 자리에서 보이는 폭의 1/500(화면 두
+// 픽셀쯤)을 장치 깊이로 옮긴 것이다. 조각 깊이 z마다 여유는 z × x + y다(원근은 y가 0, 직교는 x가
+// 0).
+Vec2 SimpleElementGroupMargin(const RenderView& view) noexcept;
+
+// AddSimpleElementComposite가 더한 pass 수다.
+struct SimpleElementCompositePasses {
+    uint32 composites = 0;
+    // 그룹 깊이 pass다(39.5f절 — 그룹을 가리는 집합이 있을 때만).
+    uint32 groupDepths = 0;
+};
+
 // collection의 정점을 표시 대상의 출력 사각형에 그리는 합성 pass를 더한다(World는 장면 깊이 판정,
-// Foreground는 판정 없음). 그 수집에 정점이 없으면 pass가 없다(false). 오류: 셰이더 없음 NotFound,
-// 파이프라인·그래프 실패.
-Result<bool> AddSimpleElementComposite(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
-                                       const SimpleElementCompositeInputs& inputs) noexcept;
+// Foreground는 판정 없음). Foreground에 그룹을 가리는 삼각형(SimpleElementBatch::occluders)이
+// 있으면 앞에 그 삼각형의 깊이 pass를 더하고 Foreground 요소를 그 깊이와 견준다(39.5f절). 그 수집에
+// 정점이 없으면 pass가 없다(수 0). 오류: 셰이더 없음 NotFound, 파이프라인·그래프 실패.
+Result<SimpleElementCompositePasses>
+AddSimpleElementComposite(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                          const SimpleElementCompositeInputs& inputs) noexcept;
 
 } // namespace rocks::render

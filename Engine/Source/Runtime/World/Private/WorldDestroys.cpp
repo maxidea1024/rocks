@@ -24,6 +24,9 @@ void World::ClearComponentFields(ObjectHandle actor, Actor& owner,
     Result<void> cleared = Result<void>::Success();
     if (owner.rootComponent_.Handle() == component) {
         cleared = objects_.SetReference(Access(), actor, owner.rootComponent_, ObjectHandle{});
+        if (cleared) {
+            OnActorRootChanged(actor, component, {});
+        }
     }
 
     if (cleared) {
@@ -41,6 +44,88 @@ void World::ClearComponentFields(ObjectHandle actor, Actor& owner,
     }
 }
 
+void World::CloseToChildren(ObjectHandle component) noexcept {
+    (void)With<SceneComponent>(
+        component, [](SceneComponent& scene) noexcept { scene.closedToChildren_ = true; });
+}
+
+ObjectHandle World::SurvivingAncestor(ObjectHandle component) noexcept {
+    ObjectHandle current = component;
+    for (;;) {
+        // 순환은 LinkParent가 막는다.
+        auto parent = With<SceneComponent>(
+            current, [](SceneComponent& scene) noexcept { return scene.Parent(); });
+        if (!parent || parent.Value().IsNull()) {
+            return ObjectHandle{};
+        }
+
+        current = parent.Value();
+        auto survives = With<SceneComponent>(current, [this](SceneComponent& scene) noexcept {
+            const ActorRecord* owner = FindActorRecord(scene.GetOwner());
+            return !scene.closedToChildren_ && scene.GetState() != ComponentState::PendingDestroy &&
+                   owner != nullptr && owner->state != ActorState::PendingDestroy;
+        });
+        if (survives && survives.Value()) {
+            return current;
+        }
+    }
+}
+
+void World::RehomeChildren(ObjectHandle component, ObjectHandle actor) noexcept {
+    // World를 닫을 때는 모두 없어진다.
+    if (state_ == WorldState::TearingDown) {
+        return;
+    }
+
+    CloseToChildren(component);
+    ObjectHandle newParent;
+    bool searched = false;
+    // 하나를 옮기면 목록이 줄고, 이동 통지를 받은 코드가 다른 자식도 떼거나 없앨 수 있다. 새로
+    // 붙지는 못하므로 옮길 것이 없을 때까지 다시 훑으면 반드시 끝난다.
+    for (usize index = 0;;) {
+        auto next = With<SceneComponent>(component, [index](SceneComponent& scene) noexcept {
+            return index < scene.Children().Size() ? scene.Children()[index] : ObjectHandle{};
+        });
+        if (!next || next.Value().IsNull()) {
+            return;
+        }
+
+        const ObjectHandle child = next.Value();
+        auto owner =
+            With<Component>(child, [](Component& value) noexcept { return value.GetOwner(); });
+        // World API 밖에서 파괴돼 빌릴 수 없으면 옮길 것도 없다.
+        if (!owner || owner.Value() == actor) {
+            ++index;
+            continue;
+        }
+
+        if (!searched) {
+            searched = true;
+            newParent = SurvivingAncestor(component);
+        }
+
+        // 옮긴 자식은 목록에서 반드시 빠진다. 자식의 부모가 이 component가 아니면(장부 어긋남)
+        // 그대로 두고 지나간다.
+        bool placed = false;
+        auto left = With<SceneComponent>(
+            child, [component, newParent, &placed](SceneComponent& scene) noexcept {
+                const bool mine = scene.Parent() == component;
+                placed = scene.partMovedByServer_;
+                if (mine) {
+                    scene.LeaveDestroyedParent(newParent);
+                }
+
+                return mine;
+            });
+        // 받은 Actor의 루트나 배치를 받는 component면 받은 배치를 다시 써야 한다.
+        if (left && left.Value() && (placed || RootOf(owner.Value()) == child)) {
+            NoteRerooted(owner.Value());
+        }
+
+        index = left && left.Value() ? 0 : index + 1;
+    }
+}
+
 void World::DestroyComponentNow(ObjectHandle actor, ObjectHandle component,
                                 bool ownerDestroyed) noexcept {
     if (!ownerDestroyed) {
@@ -48,6 +133,8 @@ void World::DestroyComponentNow(ObjectHandle actor, ObjectHandle component,
         EnableComponent(component, false);
         // 외부 통로 Destroy(파생) → C++ OnDestroy(기반) 순이다(EI3b1a).
         RunComponentDestroyHooks(component);
+        // 등록을 풀기 전에 옮긴다. socket의 자리는 등록된 동안만 맞다.
+        RehomeChildren(component, ObjectHandle{});
     }
 
     UnregisterTickFunctions(component);
@@ -123,10 +210,12 @@ void World::DestroyActorNow(ObjectHandle actor) noexcept {
     }
 
     const EndPlayReason reason = record->endReason;
+    NotePlacedNetActorEnding(*record);
     // Actor 관찰자에 끝을 알린다(44.13절). 표지를 먼저 내려 그 뒤의 정리(Component 하나하나)는 따로
     // 알리지 않는다.
-    if (record->startAnnounced) {
+    if (record->startAnnounced || record->placementAnnounced) {
         record->startAnnounced = false;
+        record->placementAnnounced = false;
         NotifyActorObservers(ActorNotice{ActorNoticeKind::Ending, actor, ObjectHandle{}});
         record = FindActorRecord(actor);
         if (record == nullptr) {
@@ -198,6 +287,19 @@ void World::DestroyActorNow(ObjectHandle actor) noexcept {
         (void)called;
     }
 
+    // 여기 붙어 있던 다른 Actor를 월드 자리에 남긴다(ERD210). 끝 hook을 모두 부른 뒤라 그 hook은
+    // 붙은 것을 찾을 수 있다. component를 하나라도 정리하면 그 아래의 월드 자리를 알 수 없으므로
+    // 먼저 한다.
+    for (usize index = recordedCount(); index > 0; --index) {
+        CloseToChildren(recordedAt(index - 1));
+    }
+
+    for (usize index = recordedCount(); index > 0; --index) {
+        if (const ObjectHandle component = recordedAt(index - 1); !component.IsNull()) {
+            RehomeChildren(component, actor);
+        }
+    }
+
     // Component 등록 해제 hook(17.8절 — UE UnregisterAllComponents의 Super 전 부분). 등록 hook을
     // 받은 Actor만.
     record = FindActorRecord(actor);
@@ -266,8 +368,17 @@ void World::DestroyActorNow(ObjectHandle actor) noexcept {
 
     // 파괴 요청을 거치지 않은 정리(World API 밖 파괴·종료)도 Entity 색인에서 뺀다.
     if (ActorRecord* forgotten = FindActorRecord(actor)) {
+        placedRevision_ += forgotten->fromLevel ? 1 : 0;
         ForgetEntityId(*forgotten);
+        LeavePrefabInstance(*forgotten);
         KeepReplicationForRegeneration(*forgotten);
+        DropPlacedNetActor(*forgotten);
+        // 재생성 중이면 RemapEntityLinks가 새 Actor로 옮긴다.
+        if (!IsActorBeingRegenerated(actor)) {
+            entityLinks_.RemoveOf(actor);
+            ForgetStandIns(actor);
+        }
+
         // 열린 재생성 자리를 채운 새 Actor가 지워지면(버림·생성 끝 실패) 그 Actor는 목록에서 다시
         // 빠진다 — 자리를 채우지 않음으로 되돌려 끼울 번호·기준 번호가 빠진 자리로
         // 센다(ScriptRuntime 32장 32.77절 c6a3-D1).

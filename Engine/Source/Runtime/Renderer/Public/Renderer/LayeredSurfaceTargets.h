@@ -55,6 +55,8 @@ struct LayeredMaterialUse {
     bool writesStorage = false;
     // 여러 겹 화소를 낼 수 있다.
     bool closures = false;
+    // 화소 하나가 가질 수 있는 closure 수다.
+    uint32 closureCount = 1;
 };
 
 ROCKS_RENDERER_API LayeredMaterialUse GetLayeredMaterialUse(

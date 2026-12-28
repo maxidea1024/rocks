@@ -60,7 +60,8 @@ public:
 
     // 메시를 바꾼다(같은 값이면 아무것도 하지 않는다). 바뀌면 로드 사본을 지우고, 등록된 동안이면
     // 옛 요청을 놓고 새 메시를 요청한다(33.3절 — null이면 놓기만). 오류: 잘못된 soft 참조 값, 할당
-    // 실패. 요청 실패는 오류가 아니다(Warning 뒤 사본 없이 둔다 — 33.4절).
+    // 실패. 요청 실패는 오류가 아니다(Warning 뒤 사본 없이 둔다 — 33.4절). 바뀜 통지는 옛 사본을
+    // 지우기 전에 온다. 통지를 받는 쪽은 LoadedSkinnedMesh가 아니라 참조를 본다.
     Result<void> SetSkinnedAsset(const SoftObjectRef<SkinnedAsset>& asset) noexcept;
 
     // 로드 사본(공유 값)을 넣는다(38.5절). 로드 통지가 요청한 에셋(requested)과 함께 부른다.
@@ -125,14 +126,14 @@ public:
     // 로드 사본이 있으면 메시 슬롯 수, 없으면 0이다(UE GetNumMaterials).
     usize NumMaterials() const noexcept override;
 
-    // 메시 슬롯 slot을 그리는 머티리얼 에셋이다(30.3절 StaticMesh와 같은 순서): 비어 있지 않은
-    // override, 아니면 로드 사본의 메시 슬롯 머티리얼, 둘 다 없으면 null.
-    AssetId RenderMaterialAsset(uint32 slot) const noexcept;
-
     // UE CalcBounds(SkinnedMeshComponent.cpp:2169 — physics asset 없는 CalcMeshBound): 메시 확장
     // bounds를 옮기고 extent·반지름에 boundsScale을 곱한다. includeComponentLocationIntoBounds면
     // 컴포넌트 위치 상자(extent 1, 반지름 1)와 합친다. 사본이 없으면 위치의 점(과 그 합치기)이다.
     ComponentBounds CalcBounds(const Transform& world) const noexcept override;
+
+    // 자기나 leader의 메시 정보가 없으면 그 메시의 지역 bounds를 source에 묻는다.
+    bool TryBoundsFromAssets(const Transform& world, ComponentAssetBoundsSource& source,
+                             ComponentBounds& bounds) const noexcept override;
 
     // --- pose(38.6절) ---
 
@@ -197,6 +198,26 @@ public:
     // 렌더가 화면 크기로 고른 LOD다(RS12 — UE MeshObject MinDesiredLODLevel). 음수면 값 없음이다.
     void SetDesiredLodFromRender(int32 lod) noexcept {
         desiredLodFromRender_ = lod < 0 ? NoRenderLod : lod;
+    }
+
+    int32 DesiredLodFromRender() const noexcept {
+        return desiredLodFromRender_;
+    }
+
+    // SetDesiredLodFromRender(desired) 뒤의 UpdateLodStatus가 고를 LOD다. 렌더 장면이 그 LOD를 먼저
+    // 올린다(30.9.4절). 바꾸지 않는다.
+    int32 LodForDesired(int32 desired) const noexcept {
+        return ChooseLod(desired < 0 ? NoRenderLod : desired, NoLeaderLod);
+    }
+
+    // leader가 leaderLod로 바꾸면 이 follower가 고를 LOD다.
+    int32 LodForLeader(int32 leaderLod) const noexcept {
+        return ChooseLod(desiredLodFromRender_, leaderLod);
+    }
+
+    // LOD를 스스로 고르지 않고 leader를 따르는 follower인지다.
+    bool FollowsLeaderLod() const noexcept {
+        return !leader_.IsNull() && !ignoreLeaderPoseComponentLod_;
     }
 
     // LodSync 자리(UE ILODSyncInterface — CM7g): 렌더 값 + bias, 값이 없거나 사본이 없으면 −1.
@@ -363,7 +384,7 @@ public:
     }
 
     void SetOverrideMinLod(bool enabled) noexcept {
-        Change(overrideMinLod_, enabled);
+        ChangeFieldNow(EditEffect::Rebuild, &SkinnedMeshComponent::AssignOverrideMinLod, enabled);
     }
 
     bool SyncsAttachParentLod() const noexcept {
@@ -371,7 +392,7 @@ public:
     }
 
     void SetSyncAttachParentLod(bool sync) noexcept {
-        Change(syncAttachParentLod_, sync);
+        ChangeFieldNow(EditEffect::Rebuild, &SkinnedMeshComponent::AssignSyncAttachParentLod, sync);
     }
 
     bool IgnoresLeaderPoseComponentLod() const noexcept {
@@ -379,7 +400,8 @@ public:
     }
 
     void SetIgnoreLeaderPoseComponentLod(bool ignore) noexcept {
-        Change(ignoreLeaderPoseComponentLod_, ignore);
+        ChangeFieldNow(EditEffect::Rebuild,
+                       &SkinnedMeshComponent::AssignIgnoreLeaderPoseComponentLod, ignore);
     }
 
     // --- 메시 동작 ---
@@ -389,7 +411,7 @@ public:
     }
 
     void SetSkinWeightProfileOnRenderThread(bool renderThread) noexcept {
-        Change(skinWeightProfileOnRenderThread_, renderThread);
+        ChangeField(&SkinnedMeshComponent::AssignSkinWeightProfileOnRenderThread, renderThread);
     }
 
     bool UsesBoundsFromLeaderPoseComponent() const noexcept {
@@ -397,7 +419,7 @@ public:
     }
 
     void SetUseBoundsFromLeaderPoseComponent(bool use) noexcept {
-        Change(useBoundsFromLeaderPoseComponent_, use);
+        ChangeField(&SkinnedMeshComponent::AssignUseBoundsFromLeaderPoseComponent, use);
     }
 
     bool IncludesComponentLocationIntoBounds() const noexcept {
@@ -406,11 +428,7 @@ public:
 
     // bounds를 다시 계산하게 한다(위치 상자 합치기가 바뀐다).
     void SetIncludeComponentLocationIntoBounds(bool include) noexcept {
-        if (includeComponentLocationIntoBounds_ != include) {
-            includeComponentLocationIntoBounds_ = include;
-            InvalidateBounds();
-            MarkRenderStateDirtyIfPresent();
-        }
+        ChangeField(&SkinnedMeshComponent::AssignIncludeComponentLocationIntoBounds, include);
     }
 
     bool DisablesMorphTarget() const noexcept {
@@ -418,7 +436,7 @@ public:
     }
 
     void SetDisableMorphTarget(bool disable) noexcept {
-        Change(disableMorphTarget_, disable);
+        ChangeField(&SkinnedMeshComponent::AssignDisableMorphTarget, disable);
     }
 
     bool HidesSkin() const noexcept {
@@ -426,7 +444,7 @@ public:
     }
 
     void SetHideSkin(bool hide) noexcept {
-        Change(hideSkin_, hide);
+        ChangeField(&SkinnedMeshComponent::AssignHideSkin, hide);
     }
 
     bool PerBoneMotionBlur() const noexcept {
@@ -434,7 +452,7 @@ public:
     }
 
     void SetPerBoneMotionBlur(bool perBone) noexcept {
-        Change(perBoneMotionBlur_, perBone);
+        ChangeField(&SkinnedMeshComponent::AssignPerBoneMotionBlur, perBone);
     }
 
     float StreamingDistanceMultiplier() const noexcept {
@@ -459,7 +477,7 @@ public:
 
     // 이 값에 따라 보이지 않을 때 시간을 진행하고 pose를 계산한다.
     void SetVisibilityBasedPoseTick(rocks::VisibilityBasedPoseTick option) noexcept {
-        Change(visibilityBasedPoseTick_, option);
+        ChangeField(&SkinnedMeshComponent::AssignVisibilityBasedPoseTick, option);
     }
 
     bool ComponentUsesFixedSkeletonBounds() const noexcept {
@@ -467,7 +485,7 @@ public:
     }
 
     void SetComponentUseFixedSkeletonBounds(bool fixed) noexcept {
-        Change(componentUseFixedSkeletonBounds_, fixed);
+        ChangeField(&SkinnedMeshComponent::AssignComponentUseFixedSkeletonBounds, fixed);
     }
 
     bool ConsidersAllBodiesForBounds() const noexcept {
@@ -475,7 +493,7 @@ public:
     }
 
     void SetConsiderAllBodiesForBounds(bool consider) noexcept {
-        Change(considerAllBodiesForBounds_, consider);
+        ChangeField(&SkinnedMeshComponent::AssignConsiderAllBodiesForBounds, consider);
     }
 
     bool UsesScreenRenderStateForUpdate() const noexcept {
@@ -483,7 +501,7 @@ public:
     }
 
     void SetUseScreenRenderStateForUpdate(bool use) noexcept {
-        Change(useScreenRenderStateForUpdate_, use);
+        ChangeField(&SkinnedMeshComponent::AssignUseScreenRenderStateForUpdate, use);
     }
 
     bool EnablesUpdateRateOptimizations() const noexcept {
@@ -491,7 +509,7 @@ public:
     }
 
     void SetEnableUpdateRateOptimizations(bool enable) noexcept {
-        Change(enableUpdateRateOptimizations_, enable);
+        ChangeField(&SkinnedMeshComponent::AssignEnableUpdateRateOptimizations, enable);
     }
 
     bool DisplaysDebugUpdateRateOptimizations() const noexcept {
@@ -499,7 +517,7 @@ public:
     }
 
     void SetDisplayDebugUpdateRateOptimizations(bool display) noexcept {
-        Change(displayDebugUpdateRateOptimizations_, display);
+        ChangeField(&SkinnedMeshComponent::AssignDisplayDebugUpdateRateOptimizations, display);
     }
 
     bool RendersStatic() const noexcept {
@@ -508,11 +526,7 @@ public:
 
     // 바뀌면 skinning 갱신을 표시한다(참조 pose ↔ pose).
     void SetRenderStatic(bool renderStatic) noexcept {
-        if (renderStatic_ != renderStatic) {
-            MarkSkinningDirty();
-        }
-
-        Change(renderStatic_, renderStatic);
+        ChangeField(&SkinnedMeshComponent::AssignRenderStatic, renderStatic);
     }
 
     // --- 그리기 ---
@@ -529,7 +543,7 @@ public:
     }
 
     void SetEvaluateWorldPositionOffset(bool evaluate) noexcept {
-        Change(evaluateWorldPositionOffset_, evaluate);
+        ChangeField(&SkinnedMeshComponent::AssignEvaluateWorldPositionOffset, evaluate);
     }
 
     bool DisallowsNanite() const noexcept {
@@ -537,7 +551,7 @@ public:
     }
 
     void SetDisallowNanite(bool disallow) noexcept {
-        Change(disallowNanite_, disallow);
+        ChangeField(&SkinnedMeshComponent::AssignDisallowNanite, disallow);
     }
 
     bool ForcesDisableNanite() const noexcept {
@@ -545,7 +559,7 @@ public:
     }
 
     void SetForceDisableNanite(bool disable) noexcept {
-        Change(forceDisableNanite_, disable);
+        ChangeField(&SkinnedMeshComponent::AssignForceDisableNanite, disable);
     }
 
     float NanitePixelProgrammableDistance() const noexcept {
@@ -560,7 +574,7 @@ public:
     }
 
     void SetForceWireframe(bool force) noexcept {
-        Change(forceWireframe_, force);
+        ChangeField(&SkinnedMeshComponent::AssignForceWireframe, force);
     }
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -570,7 +584,7 @@ public:
     }
 
     void SetDisplayBones(bool display) noexcept {
-        Change(displayBones_, display);
+        ChangeField(&SkinnedMeshComponent::AssignDisplayBones, display);
     }
 #endif
 
@@ -581,7 +595,7 @@ public:
     }
 
     void SetCastCapsuleDirectShadow(bool cast) noexcept {
-        Change(castCapsuleDirectShadow_, cast);
+        ChangeField(&SkinnedMeshComponent::AssignCastCapsuleDirectShadow, cast);
     }
 
     bool CastsCapsuleIndirectShadow() const noexcept {
@@ -589,7 +603,7 @@ public:
     }
 
     void SetCastCapsuleIndirectShadow(bool cast) noexcept {
-        Change(castCapsuleIndirectShadow_, cast);
+        ChangeField(&SkinnedMeshComponent::AssignCastCapsuleIndirectShadow, cast);
     }
 
     float CapsuleIndirectShadowMinVisibility() const noexcept {
@@ -604,7 +618,7 @@ public:
     }
 
     void SetSortTriangles(bool sort) noexcept {
-        Change(sortTriangles_, sort);
+        ChangeField(&SkinnedMeshComponent::AssignSortTriangles, sort);
     }
 
     // 렌더 값 없음 표지다.
@@ -620,12 +634,13 @@ public:
     static constexpr uint64 SkinningLayoutLodMask = (uint64{1} << SkinningLayoutLodBits) - 1;
 
 protected:
+    AssetId MeshSlotMaterial(uint32 slot) const noexcept override;
+
     // Render 상태(Renderer 38.5d절 RS12d2 — 정적 메시 컴포넌트와 같다): 렌더 몫이 있는 skinned
     // 에셋이면 월드 렌더 장면에 프리미티브로 넣고(인스턴스 SkinnedMesh), 변환은 표지만 세운다.
     bool WantsSystemState(SystemStateKind kind) const noexcept override;
     Result<void> CreateSystemState(SystemStateKind kind) noexcept override;
     void DestroySystemState(SystemStateKind kind) noexcept override;
-    void OnTransformUpdated() noexcept override;
 
     // 로드 사본의 공유 값이다(없으면 null). 사본을 오래 들고 있어야 하는 쪽(천 인스턴스 — Docs/
     // Design/ClothSimulation 13.3.5절)이 쓴다.
@@ -649,6 +664,8 @@ protected:
     // 사본의 확장 bounds × boundsScale이다. 사본이 없거나 includeComponentLocationIntoBounds면
     // 거짓(CalcBounds가 계산한다).
     bool TryLocalBounds(ComponentBounds& local) const noexcept override;
+    bool TryLocalBoundsFromAssets(ComponentAssetBoundsSource& source,
+                                  ComponentBounds& local) const noexcept override;
 
     // skinnedAsset 참조가 다른 값으로 바뀐 뒤(SetSkinnedAsset — 옛 사본을 놓고 새 요청 뒤) 부른다.
     // 파생이 메시에 딸린 실행 상태를 비운다(SkeletalMeshComponent morph override·단일 노드 재시작 —
@@ -685,6 +702,11 @@ protected:
     // leader pose를 걸거나 뗀 뒤 부른다(뗀 때는 자기 참조 pose로 돌아간 뒤). 파생이 자기 pose
     // 상태를 다시 잡는다(PoseableMeshComponent local — UE AllocateTransformData). 기본은 무동작.
     virtual void OnLeaderPoseChanged() noexcept {
+    }
+
+    // SetLeaderPoseComponent가 할 일을 다 마친 뒤 부른다. OnLeaderPoseChanged와 달리 게임 코드를
+    // 불러도 된다. 처리기가 leader를 다시 바꾸거나 등록을 해제해도 그 상태가 남는다. 기본은 무동작.
+    virtual void OnLeaderPoseSettled() noexcept {
     }
 
     // 참이면 Tick이 pose 평가 뒤 skinning을 하지 않고 대기로 둔다(UE PostAnimEvaluation이 물리
@@ -733,8 +755,34 @@ protected:
     virtual void OnPhysicsAssetChanged() noexcept {
     }
 
+    // 이 컴포넌트가 leader의 pose에서 더 필요로 하는 본을 leader의 본 번호로 bones에 더한다(UE
+    // GetAdditionalRequiredBonesForLeader). leader의 LOD에서 뺀 본도 이 목록에 있으면 leader가
+    // 계산한다(Docs/Design/MeshAnimationAssets 6.8.6절). leader에 붙어 LOD와 본 표를 맞춘 뒤
+    // 부른다. 겹치거나 순서가 없어도 된다. 기본은 더하지 않는다. 오류: 할당 실패(더하다 만
+    // bones는 버린다).
+    virtual Result<void> AppendRequiredBonesForLeader(Array<uint16>& bones) const noexcept {
+        (void)bones;
+        return Result<void>::Success();
+    }
+
+    // 이 컴포넌트를 따르는 모든 컴포넌트가 필요로 하는 본을 더한다. 오류: 할당 실패.
+    Result<void> AppendFollowerRequiredBones(Array<uint16>& bones) const noexcept;
+
+    // AppendFollowerRequiredBones의 결과가 달라질 수 있을 때마다 늘어나는 번호다(follower가
+    // 붙거나 떨어지거나 메시나 LOD를 바꿀 때).
+    uint32 FollowerRevision() const noexcept {
+        return followerRevision_;
+    }
+
     // GetPhysicsAsset과 같은 사본의 공유 포인터다(바뀜 대조와 수명 — 9.9.12절 PH9e13b).
     SharedPtr<const PhysicsAssetShared> PhysicsAssetSource() const noexcept;
+
+    // 편집과 undo가 바꾼 메시·physics asset을 다시 요청하고 LOD를 다시 고른다(38.15절).
+    void ApplyEditEffects(uint16 effects) noexcept override;
+
+#if ROCKS_WITH_EDITOR_DATA
+    Result<void> SettleEditedField(Guid field) noexcept override;
+#endif
 
     // 등록 때 메시를 요청한다(33.3절 1). 기반 등록이 먼저다.
     Result<void> OnRegister() noexcept override;
@@ -742,6 +790,19 @@ protected:
     void OnUnregister() noexcept override;
 
 private:
+    // 필드 Apply다(38.15절). 다른 객체를 부르는 일은 편집 효과로 미룬다.
+    void OnSkinnedAssetAssigned() noexcept;
+    void OnPhysicsAssetOverrideAssigned() noexcept;
+    void OnLodFieldAssigned() noexcept;
+    void OnForcedLodAssigned() noexcept;
+    void OnBoundsFieldAssigned() noexcept;
+    // leader가 있으면 leader의 LOD로, 없으면 스스로 고른다.
+    void UpdateLodAfterEdit() noexcept;
+    void OnRenderStaticAssigned() noexcept;
+    // 옛 메시 요청·사본을 놓고 지금 참조를 요청한다(33.3절 3 — 등록된 동안만).
+    void RestartMeshLoad() noexcept;
+    // physics asset override도 같다. 물리 상태는 다시 만들지 않는다.
+    void RestartPhysicsAssetLoad() noexcept;
     // 메시 로드 통지 함수다(33.4절 — 에셋 범위에서 공유 사본, World 범위에서 넣기).
     static void OnMeshReady(const ComponentAssetReady& ready) noexcept;
     // skinnedAsset을 요청한다(null이면 요청 없음). 실패는 Warning이고 대기하지 않는다(33.4절).
@@ -781,6 +842,8 @@ private:
     // UE UpdateLODStatus_Internal이다: follower는 leader가 부를 때(requestedByLeader)만 고르고,
     // 고른 뒤 follower마다 그 값으로 다시 고르게 한다(결과를 OR).
     bool UpdateLodStatusInternal(int32 leaderLod, bool requestedByLeader) noexcept;
+    // 우선순위(38.7절)로 고른 LOD다. 바꾸지 않는다.
+    int32 ChooseLod(int32 desiredFromRender, int32 leaderLod) const noexcept;
 
     // leader pose 도우미(SkinnedMeshLeaderPose.cpp)다.
     // 가장 위 leader를 찾는다. 오류: 자기 자신·고리·skinned 메시가 아님(InvalidArgument).
@@ -792,7 +855,8 @@ private:
     void ApplyLeaderChange() noexcept;
     // leader로 본 표를 다시 만들고 pose·LOD를 따른다.
     void SyncWithLeader(const SkinnedMeshComponent& leader) noexcept;
-    // leader_를 빌려 SyncWithLeader를 부른다. leader가 사라졌으면 끊고(Warning) 거짓이다.
+    // leader_를 빌려 SyncWithLeader를 부르고 leader의 followerRevision_을 올린다. leader가
+    // 사라졌으면 끊고(Warning) 거짓이다.
     bool SyncWithLeaderHandle() noexcept;
     // leader 바뀜 뒤 물리 상태를 다시 만든다(실패는 Warning — UE RecreatePhysicsState).
     void RecreateLeaderPhysics() noexcept;
@@ -810,110 +874,182 @@ private:
     // 해제 때 양쪽 연결을 모두 놓는다(follower는 참조 pose로).
     void ReleaseLeaderLinks() noexcept;
     // follower의 leader bounds 갈래(UE CalcMeshBound — 38.8절)면 out에 쓰고 참이다(boundsScale 전).
-    bool TryLeaderBounds(const Transform& world, ComponentBounds& out) const noexcept;
+    // source는 메시 정보가 없는 쪽의 bounds를 물을 곳이다(null이면 묻지 않는다).
+    bool TryLeaderBounds(const Transform& world, ComponentAssetBoundsSource* source,
+                         ComponentBounds& out) const noexcept;
+    // CalcBounds의 본문이다. source는 TryLeaderBounds와 같다.
+    ComponentBounds CalcSkinnedBounds(const Transform& world,
+                                      ComponentAssetBoundsSource* source) const noexcept;
+    // 메시의 지역 bounds를 out에 쓰고 참이다. 메시 정보가 있으면 그 값, 없으면 source의 값이다.
+    bool FindMeshBounds(ComponentAssetBoundsSource* source, ComponentBounds& out) const noexcept;
+    // 메시 bounds 하나를 지역 bounds로 쓰는지다. leader를 따르거나 위치 상자를 합치면 CalcBounds가
+    // 월드에서 계산한다.
+    bool UsesLocalMeshBounds() const noexcept;
+    // 크기에 boundsScale을 곱한 값이다.
+    ComponentBounds ScaledMeshBounds(const ComponentBounds& mesh) const noexcept;
+    // 메시를 골랐는데 메시 정보가 아직 없는지다.
+    bool WaitsForMesh() const noexcept;
 
-    ROCKS_PROPERTY(ReadOnly, Name = "skinnedAsset", Edit, Category = "Mesh")
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnSkinnedAssetAssigned", Name = "skinnedAsset", Edit,
+                   Category = "Mesh")
     SoftObjectRef<SkinnedAsset> skinnedAsset_;
-    ROCKS_PROPERTY(ReadOnly, Name = "skinCacheUsage", Edit, Category = "Mesh",
+    ROCKS_SETTER(AssignSkinnedAsset, skinnedAsset_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "skinCacheUsage", Edit, Category = "Mesh",
                    Help = "GPU skin cache use per LOD. Missing entries mean Auto.")
     Array<rocks::SkinCacheUsage> skinCacheUsage_;
-    ROCKS_PROPERTY(ReadOnly, Name = "forcedLodModel", Edit, Advanced, Category = "LOD", Min = 0,
+    ROCKS_SETTER(AssignSkinCacheUsage, skinCacheUsage_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnForcedLodAssigned", Name = "forcedLodModel", Edit,
+                   Advanced, Category = "LOD", Min = 0,
                    Help = "LOD to draw plus one. Zero picks the LOD by screen size.")
     int32 forcedLodModel_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "minLodModel", Edit, Advanced, Category = "LOD", Min = 0,
-                   EnableIf = "overrideMinLod", DisplayName = "Min LOD Model")
+    ROCKS_SETTER(AssignForcedLodModel, forcedLodModel_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnLodFieldAssigned", Name = "minLodModel", Edit,
+                   Advanced, Category = "LOD", Min = 0, EnableIf = "overrideMinLod",
+                   DisplayName = "Min LOD Model")
     int32 minLodModel_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "overrideMinLod", Edit, Advanced, Category = "LOD",
-                   DisplayName = "Override Min LOD")
+    ROCKS_SETTER(AssignMinLodModel, minLodModel_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnLodFieldAssigned", Name = "overrideMinLod", Edit,
+                   Advanced, Category = "LOD", DisplayName = "Override Min LOD")
     bool overrideMinLod_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "streamingDistanceMultiplier", Edit, Advanced,
-                   Category = "Skeletal Mesh", Min = 0,
+    ROCKS_SETTER(AssignOverrideMinLod, overrideMinLod_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "streamingDistanceMultiplier", Edit, Advanced, Category = "Skeletal Mesh",
+                   Min = 0,
                    Help = "Scale of the texture streaming distance. Higher values stream more "
                           "detail.")
     float streamingDistanceMultiplier_ = 1.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "nanitePixelProgrammableDistance", Edit, Advanced,
+    ROCKS_SETTER(AssignStreamingDistanceMultiplier, streamingDistanceMultiplier_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "nanitePixelProgrammableDistance", Edit, Advanced,
                    DisplayName = "Polyte Pixel Programmable Distance", Category = "Rendering",
                    Min = 0, Units = "Centimeters")
     float nanitePixelProgrammableDistance_ = 0.0f;
+    ROCKS_SETTER(AssignNanitePixelProgrammableDistance, nanitePixelProgrammableDistance_)
     ROCKS_PROPERTY(
-        ReadOnly, Name = "worldPositionOffsetDisableDistance", Edit, Advanced,
-        Category = "Rendering", Min = 0, Units = "Centimeters",
+        ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+        Name = "worldPositionOffsetDisableDistance", Edit, Advanced, Category = "Rendering",
+        Min = 0, Units = "Centimeters",
         Help = "Distance beyond which world position offset is off. Zero means no limit.")
     int32 worldPositionOffsetDisableDistance_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "evaluateWorldPositionOffset", Edit, Advanced,
-                   Category = "Rendering")
+    ROCKS_SETTER(AssignWorldPositionOffsetDisableDistance, worldPositionOffsetDisableDistance_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "evaluateWorldPositionOffset", Edit, Advanced, Category = "Rendering")
     bool evaluateWorldPositionOffset_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "disallowNanite", Edit, Advanced, Category = "Rendering",
+    ROCKS_SETTER(AssignEvaluateWorldPositionOffset, evaluateWorldPositionOffset_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "disallowNanite", Edit, Advanced, Category = "Rendering",
                    DisplayName = "Disallow Polyte")
     bool disallowNanite_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "forceDisableNanite", DisplayName = "Force Disable Polyte")
+    ROCKS_SETTER(AssignDisallowNanite, disallowNanite_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "forceDisableNanite", DisplayName = "Force Disable Polyte")
     bool forceDisableNanite_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "visibilityBasedPoseTick", Edit, Advanced,
-                   Category = "Optimization",
+    ROCKS_SETTER(AssignForceDisableNanite, forceDisableNanite_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "visibilityBasedPoseTick", Edit, Advanced, Category = "Optimization",
                    Help = "How the pose ticks and bones refresh when the mesh is not rendered.")
     rocks::VisibilityBasedPoseTick visibilityBasedPoseTick_ =
         rocks::VisibilityBasedPoseTick::AlwaysTickPoseAndRefreshBones;
-    ROCKS_PROPERTY(ReadOnly, Name = "skinWeightProfileOnRenderThread", Edit, Advanced,
+    ROCKS_SETTER(AssignVisibilityBasedPoseTick, visibilityBasedPoseTick_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "skinWeightProfileOnRenderThread", Edit, Advanced,
                    Category = "Skeletal Mesh")
     bool skinWeightProfileOnRenderThread_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "useBoundsFromLeaderPoseComponent", Edit, Advanced,
+    ROCKS_SETTER(AssignSkinWeightProfileOnRenderThread, skinWeightProfileOnRenderThread_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnBoundsFieldAssigned",
+                   Name = "useBoundsFromLeaderPoseComponent", Edit, Advanced,
                    Category = "Skeletal Mesh")
     bool useBoundsFromLeaderPoseComponent_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "includeComponentLocationIntoBounds", Edit, Advanced,
+    ROCKS_SETTER(AssignUseBoundsFromLeaderPoseComponent, useBoundsFromLeaderPoseComponent_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnBoundsFieldAssigned",
+                   Name = "includeComponentLocationIntoBounds", Edit, Advanced,
                    Category = "Skeletal Mesh")
     bool includeComponentLocationIntoBounds_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "forceWireframe") bool forceWireframe_ = false;
+    ROCKS_SETTER(AssignIncludeComponentLocationIntoBounds, includeComponentLocationIntoBounds_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "forceWireframe")
+    bool forceWireframe_ = false;
+    ROCKS_SETTER(AssignForceWireframe, forceWireframe_)
 #if ROCKS_WITH_EDITOR_DATA
     ROCKS_PROPERTY(ReadOnly, EditorOnly, Name = "displayBones", Edit, Advanced,
                    Category = "Rendering")
     bool displayBones_ = false;
+    ROCKS_SETTER(AssignDisplayBones, displayBones_)
 #endif
-    ROCKS_PROPERTY(ReadOnly, Name = "disableMorphTarget", Edit, Advanced,
-                   Category = "Skeletal Mesh")
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "disableMorphTarget", Edit, Advanced, Category = "Skeletal Mesh")
     bool disableMorphTarget_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "hideSkin") bool hideSkin_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "perBoneMotionBlur", Edit, Advanced, Category = "Skeletal Mesh")
+    ROCKS_SETTER(AssignDisableMorphTarget, disableMorphTarget_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent", Name = "hideSkin")
+    bool hideSkin_ = false;
+    ROCKS_SETTER(AssignHideSkin, hideSkin_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "perBoneMotionBlur", Edit, Advanced, Category = "Skeletal Mesh")
     bool perBoneMotionBlur_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "componentUseFixedSkeletonBounds", Edit, Advanced,
+    ROCKS_SETTER(AssignPerBoneMotionBlur, perBoneMotionBlur_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnBoundsFieldAssigned",
+                   Name = "componentUseFixedSkeletonBounds", Edit, Advanced,
                    Category = "Optimization")
     bool componentUseFixedSkeletonBounds_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "considerAllBodiesForBounds", Edit, Advanced,
-                   Category = "Optimization")
+    ROCKS_SETTER(AssignComponentUseFixedSkeletonBounds, componentUseFixedSkeletonBounds_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnBoundsFieldAssigned",
+                   Name = "considerAllBodiesForBounds", Edit, Advanced, Category = "Optimization")
     bool considerAllBodiesForBounds_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "syncAttachParentLod", Edit, Advanced, Category = "Rendering",
-                   DisplayName = "Sync Attach Parent LOD")
+    ROCKS_SETTER(AssignConsiderAllBodiesForBounds, considerAllBodiesForBounds_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnLodFieldAssigned", Name = "syncAttachParentLod",
+                   Edit, Advanced, Category = "Rendering", DisplayName = "Sync Attach Parent LOD")
     bool syncAttachParentLod_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "castCapsuleDirectShadow", Edit, Advanced,
-                   Category = "Lighting", EnableIf = "castShadow",
-                   DisplayName = "Capsule Direct Shadow")
+    ROCKS_SETTER(AssignSyncAttachParentLod, syncAttachParentLod_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "castCapsuleDirectShadow", Edit, Advanced, Category = "Lighting",
+                   EnableIf = "castShadow", DisplayName = "Capsule Direct Shadow")
     bool castCapsuleDirectShadow_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "castCapsuleIndirectShadow", Edit, Advanced,
-                   Category = "Lighting", EnableIf = "castShadow",
-                   DisplayName = "Capsule Indirect Shadow")
+    ROCKS_SETTER(AssignCastCapsuleDirectShadow, castCapsuleDirectShadow_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "castCapsuleIndirectShadow", Edit, Advanced, Category = "Lighting",
+                   EnableIf = "castShadow", DisplayName = "Capsule Indirect Shadow")
     bool castCapsuleIndirectShadow_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "capsuleIndirectShadowMinVisibility", Edit, Advanced,
+    ROCKS_SETTER(AssignCastCapsuleIndirectShadow, castCapsuleIndirectShadow_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "capsuleIndirectShadowMinVisibility", Edit, Advanced,
                    Category = "Lighting", Min = 0, Max = 1, EnableIf = "castCapsuleIndirectShadow",
                    DisplayName = "Capsule Indirect Shadow Min Visibility")
     float capsuleIndirectShadowMinVisibility_ = DefaultCapsuleIndirectShadowMinVisibility;
-    ROCKS_PROPERTY(ReadOnly, Name = "useScreenRenderStateForUpdate", Edit, Advanced,
+    ROCKS_SETTER(AssignCapsuleIndirectShadowMinVisibility, capsuleIndirectShadowMinVisibility_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "useScreenRenderStateForUpdate", Edit, Advanced,
                    Category = "Optimization")
     bool useScreenRenderStateForUpdate_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "enableUpdateRateOptimizations", Edit, Advanced,
+    ROCKS_SETTER(AssignUseScreenRenderStateForUpdate, useScreenRenderStateForUpdate_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "enableUpdateRateOptimizations", Edit, Advanced,
                    Category = "Optimization")
     bool enableUpdateRateOptimizations_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "displayDebugUpdateRateOptimizations", Edit, Advanced,
+    ROCKS_SETTER(AssignEnableUpdateRateOptimizations, enableUpdateRateOptimizations_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "displayDebugUpdateRateOptimizations", Edit, Advanced,
                    Category = "Optimization")
     bool displayDebugUpdateRateOptimizations_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "renderStatic", Edit, Advanced, Category = "Optimization")
+    ROCKS_SETTER(AssignDisplayDebugUpdateRateOptimizations, displayDebugUpdateRateOptimizations_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnRenderStaticAssigned", Name = "renderStatic", Edit,
+                   Advanced, Category = "Optimization")
     bool renderStatic_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "ignoreLeaderPoseComponentLod", Edit, Advanced,
-                   Category = "LOD", DisplayName = "Ignore Leader Pose Component LOD")
+    ROCKS_SETTER(AssignRenderStatic, renderStatic_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnLodFieldAssigned",
+                   Name = "ignoreLeaderPoseComponentLod", Edit, Advanced, Category = "LOD",
+                   DisplayName = "Ignore Leader Pose Component LOD")
     bool ignoreLeaderPoseComponentLod_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "sortTriangles", Edit, Advanced, Category = "Lighting")
+    ROCKS_SETTER(AssignIgnoreLeaderPoseComponentLod, ignoreLeaderPoseComponentLod_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "sortTriangles", Edit, Advanced, Category = "Lighting")
     bool sortTriangles_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "physicsAssetOverride", Edit, Category = "Physics",
+    ROCKS_SETTER(AssignSortTriangles, sortTriangles_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnPhysicsAssetOverrideAssigned",
+                   Name = "physicsAssetOverride", Edit, Category = "Physics",
                    Help = "Physics asset used instead of the physics asset of the mesh.")
     SoftObjectRef<PhysicsAsset> physicsAssetOverride_;
+    ROCKS_SETTER(AssignPhysicsAssetOverride, physicsAssetOverride_)
 
     // 로드 사본(공유 값 — 저장하지 않는다, ERD106).
     ROCKS_NATIVE() SharedPtr<const SkinnedMeshShared> loaded_;
@@ -940,11 +1076,17 @@ private:
     // 숨김을 옮긴 보이기 상태(메시 본 수), follower pose Tick 여부, follower 숨김 Warning 표지다.
     ROCKS_NATIVE() ObjectHandle leader_;
     ROCKS_NATIVE() Array<ObjectHandle> followers_;
+    ROCKS_NATIVE() uint32 followerRevision_ = 0;
     ROCKS_NATIVE() Array<int32> leaderBoneMap_;
     ROCKS_NATIVE() Array<BoneVisibility> followerVisibility_;
     ROCKS_NATIVE() bool followerShouldTickPose_ = false;
     ROCKS_NATIVE() bool followerHideWarned_ = false;
     ROCKS_NATIVE() uint32 boneVisibilityVersion_ = 0;
+    // 참조 필드를 쓴 뒤 다시 요청하지 않았는지다(38.15절).
+    ROCKS_NATIVE() bool meshReloadWaits_ = false;
+    ROCKS_NATIVE() bool physicsAssetReloadWaits_ = false;
+    // 편집이 bounds 필드를 써서 follower의 bounds도 버려야 하는지다(38.15절).
+    ROCKS_NATIVE() bool followerBoundsWait_ = false;
 };
 
 } // namespace rocks

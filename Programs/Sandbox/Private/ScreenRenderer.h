@@ -1,5 +1,8 @@
 #pragma once
 
+#include "ScreenTerrainRows.h"
+#include "ScreenTerrainShadowDraws.h"
+
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/UniquePtr.h>
@@ -8,12 +11,16 @@
 #include <RenderBase/BuiltinResources.h>
 #include <RenderBase/EngineShaderHost.h>
 #include <RenderBase/EngineShaderTypes.h>
+#include <RenderBase/GpuTrace.h>
 #include <RenderBase/PipelineCache.h>
 #include <RenderBase/RenderLane.h>
 #include <Meta/LaneTransfer.h>
+#include <Platform/Atomics.h>
+#include <Platform/File.h>
 #include <RenderGraph/GraphResourcePool.h>
 #include <RenderData/RendererFramePacket.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/PathTracingDenoiserRegistry.h>
 #include <Renderer/RendererLaneScenes.h>
 #include <Renderer/TemporalUpscalerRegistry.h>
 #include <Task/WorkerScheduler.h>
@@ -84,7 +91,7 @@ inline constexpr float InspectorHdrColor[3] = {2.0f, 1.0f, 0.5f};
 
 // lane이 남길 수 있는 capture 자리 수다(self-test가 프레임마다 다른 표시를 읽는다 — 쿠킹
 // 텍스처 시험이 텍스처마다 두 자리를 쓰므로 TestContent 텍스처가 늘면 함께 늘린다).
-inline constexpr uint32 MaxCaptureSlots = 128;
+inline constexpr uint32 MaxCaptureSlots = 256;
 
 // 표시하는 텍스처의 셰이더 성분 계열이다(PixelFormatInfo::shaderType — 정수 형식은 Load 엔트리).
 enum class InspectorComponent : uint8 {
@@ -128,6 +135,9 @@ struct ScreenPacket {
     // 장면 위에 그릴 UI 프레임이다(LaneUiRenderer::RecordWindows — 대상이 없으면 UI 없음). 대상의
     // 창은 window여야 한다.
     ui::UiFramePacket ui;
+    // 장면이 읽는 UI 표면이다(월드 위젯의 보관 타깃 — Docs/Design/UiToolkit 53.11.7절 UH6e4). 창
+    // 대상이 없는 표면만이고, 장면 그래프보다 먼저 자기 그래프로 그린다.
+    ui::UiFramePacket surfaces;
     Span<const ScreenItem> items;
     // 게임 lane 렌더 장면 연결의 packet이다(Docs/Design/Renderer 23.7절 RS0b4d — 월드 순, 사라진
     // 장면은 먼저 적용한다). 비어 있지 않고 장면 색이 나오면 내장 items 대신 Renderer 장면을 tone
@@ -150,6 +160,9 @@ struct ScreenPacket {
     // 후처리 사슬 설정이다(Renderer 41.6c절 개정 606 — 게임 lane이 PostChainSettingsFromCVars()로
     // 싣는다).
     render::PostChainSettings postChain;
+    // 볼륨 구름 설정이다(Renderer 44.5f절 VC6h2 — 게임 lane이 VolumetricCloudSettingsFromCVars()로
+    // 싣는다).
+    render::VolumetricCloudSettings volumetricCloud;
     // 그 밖의 실행 중 렌더러 설정이다(Renderer 53.1절 FU1 — 게임 lane이
     // RendererSystemSettingsFromCVars()로 만든다).
     render::RendererSystemSettings system;
@@ -159,6 +172,8 @@ struct ScreenPacket {
     // 스왑체인과 같은 크기)에 복사하고 lane이 captureSlot 자리에 읽어 둔다(self-test).
     render::RenderHandle capture;
     uint32 captureSlot = 0;
+    // 이 프레임의 번호다(ScreenHost::FramesSubmitted — 1부터).
+    uint64 number = 0;
     // 참이면 장면 대신 텍스처 표시를 그린다(SM6·SM7). 층·mip은 게임 lane이 범위 안으로 맞춘다.
     bool inspecting = false;
     InspectorTexture inspector;
@@ -231,6 +246,25 @@ struct ScreenRendererStats {
     uint64 inspectorFallbacks = 0;
 };
 
+// 외부 업스케일러를 이 실행에서 쓸 수 있는가다.
+enum class ScreenUpscalerSupport : uint8 {
+    // 이 빌드나 폴더에 없다(SDK·DLL 없음).
+    Missing,
+    // 이 그래픽 카드나 드라이버가 지원하지 않는다.
+    Unsupported,
+    Supported
+};
+
+// 옵션창이 고를 수 있는지 묻는 렌더러 기능이다. 값은 비트 번호다.
+enum class ScreenFeature : uint8 {
+    // 장치가 Radia를 돌릴 수 있다.
+    Radia,
+    // 쿠킹이 메시 거리장을 담았다(Radia가 쓴다).
+    MeshDistanceFields,
+    // 장치가 Polyte를 그릴 수 있다.
+    Polyte
+};
+
 // 렌더 lane 처리기다. 엔진 렌더 자원·파이프라인 캐시·그래프 풀·UI 렌더러를 lane에서 만들고 lane에서
 // 정리한다. allocator와 host는 이 객체보다 오래 산다. upscalers는 플러그인 업스케일러 공장
 // 등록부(호스트 서비스 — Renderer 50.7절 UP3c, null이면 엔진 FSR만)이고 이 객체보다 오래 산다.
@@ -239,7 +273,8 @@ class ScreenRenderer final : public render::RenderLaneProcessor {
 public:
     ScreenRenderer(Allocator& allocator, const render::EngineShaderHost& host,
                    const render::RendererStartupSettings& startup,
-                   const render::TemporalUpscalerRegistry* upscalers = nullptr) noexcept;
+                   const render::TemporalUpscalerRegistry* upscalers = nullptr,
+                   const render::PathTracingDenoiserRegistry* denoisers = nullptr) noexcept;
     ~ScreenRenderer() noexcept;
     ScreenRenderer(const ScreenRenderer&) = delete;
     ScreenRenderer& operator=(const ScreenRenderer&) = delete;
@@ -250,6 +285,11 @@ public:
         return ui_;
     }
 
+    // 창 그래프의 GPU 계측 장부다(RenderBase 13절). 게임 lane이 거둔 통지를 Consume에 넘긴다.
+    render::GpuTrace& GpuTimes() noexcept {
+        return gpuTimes_;
+    }
+
     Result<void> OnLaneStart(render::RenderLaneContext& context) noexcept override;
     void OnLaneStop(render::RenderLaneContext& context) noexcept override;
 
@@ -258,9 +298,43 @@ public:
         return stats_;
     }
 
+    // 업스케일러 method(render::TemporalUpscalerMethod의 값 1–4)를 쓸 수 있는가다. lane 시작이
+    // 정한다: 그 전에는 Missing이다. 아무 스레드에서나 부른다.
+    ScreenUpscalerSupport UpscalerSupport(uint32 method) const noexcept;
+    // 기능 feature를 이 실행에서 쓸 수 있는가다. 정하는 때와 스레드 규칙은 UpscalerSupport와 같다.
+    bool Supports(ScreenFeature feature) const noexcept;
+
+    // 머티리얼을 기다리는 지형이나 지형 편집 표시가 없이 장면을 그린 마지막 프레임의 번호다(없으면
+    // 0). lane이 도는 동안에도 게임 lane에서 읽을 수 있다.
+    uint64 LastCompleteTerrainFrame() const noexcept {
+        return lastCompleteTerrainFrame_.Load<platform::MemoryOrder::Relaxed>();
+    }
+
+    // LastCompleteTerrainFrame과 같되 화면에 지형이 하나라도 보인 프레임만 센다. 지형이 아직
+    // 장면에 오지 않은 프레임을 다 그린 것으로 치지 않는다.
+    uint64 LastDrawnTerrainFrame() const noexcept {
+        return lastDrawnTerrainFrame_.Load<platform::MemoryOrder::Relaxed>();
+    }
+
     // capture 자리의 마지막 픽셀(RGBA8, 첫 행이 위)이다(비었으면 그 자리에 capture가 없었다).
     const Array<uint8>& CapturedPixels(uint32 slot = 0) const noexcept {
         return captured_[slot < captured_.Size() ? slot : 0];
+    }
+
+    // 그 자리의 마지막 capture 프레임이 지형을 그림자에 그린 수다(capture가 없었으면 모두 0).
+    const ScreenTerrainShadowDraws& CapturedTerrainShadowDraws(uint32 slot) const noexcept {
+        return capturedTerrainShadows_[slot < MaxCaptureSlots ? slot : 0];
+    }
+
+    // 그 자리의 마지막 capture 프레임에 첫 장면의 볼륨 라이트맵이 쓰던 수다(capture가 없었으면 모두
+    // 0).
+    const render::VolumeLightmapStats& CapturedVolumeLightmap(uint32 slot) const noexcept {
+        return capturedVolumeLightmaps_[slot < MaxCaptureSlots ? slot : 0];
+    }
+
+    // 그 자리의 마지막 capture 프레임이 지형을 그린 길이다(capture가 없었으면 모두 0).
+    const ScreenTerrainRows& CapturedTerrainRows(uint32 slot) const noexcept {
+        return capturedTerrainRows_[slot < MaxCaptureSlots ? slot : 0];
     }
 
     uint32 CaptureWidth() const noexcept {
@@ -269,6 +343,15 @@ public:
 
     uint32 CaptureHeight() const noexcept {
         return captureHeight_;
+    }
+
+    // capture하는 프레임마다 픽셀을 path에 이어 쓴다(`--capture-video`). 첫 capture를 요청하기 전에
+    // 게임 lane이 부른다. 경로를 열지 못하면 InvalidArgument다.
+    Result<void> OpenVideo(const char* path) noexcept;
+
+    // 이어 쓴 프레임 수다. 하나라도 쓰지 못했으면 0이다(lane이 끝난 뒤 읽는다).
+    uint64 VideoFrames() const noexcept {
+        return videoFailed_ ? 0 : videoFrames_;
     }
 
     // lane 시작이 엔진 렌더 자원을 열었는가(lane이 끝난 뒤 읽는다).
@@ -343,6 +426,9 @@ private:
                      graphics::TextureHandle capture, uint32 slot,
                      Span<const render::RendererFramePacket> scenes) noexcept;
 
+    // 읽은 capture를 영상 파일에 이어 쓴다. 실패하면 Error 로그 한 번 뒤 더 쓰지 않는다.
+    void WriteVideoFrame(const Array<uint8>& pixels) noexcept;
+
     Allocator& allocator_;
     const render::EngineShaderHost& host_;
     // 이번 프레임 크기(스왑체인 크기)다.
@@ -355,6 +441,7 @@ private:
     ui::UiLaneRenderer ui_;
     UniquePtr<render::PipelineCache> cache_;
     UniquePtr<render::GraphResourcePool> pool_;
+    render::GpuTrace gpuTimes_;
     render::GraphicsPipelineRequest meshRequests_[2];
     render::GraphicsPipelineRequest tonemapRequest_;
     // 차원·성분 계열마다의 텍스처 표시 요청이다(ScreenRenderer.cpp InspectorKinds 순서).
@@ -364,14 +451,33 @@ private:
     uint32 tonemapTextureSlot_ = graphics::MaxResourceSlots;
     uint32 inspectorTextureSlots_[InspectorKindCount] = {};
     Array<Array<uint8>> captured_;
+    // capture 자리마다의 지형 그림자 그리기 수와, 지금까지 캐시에 그린 수의 합이다.
+    ScreenTerrainShadowDraws capturedTerrainShadows_[MaxCaptureSlots];
+    // capture 자리마다의 지형을 그린 길과, 지금 그리는 프레임의 것이다(렌더 lane).
+    ScreenTerrainRows capturedTerrainRows_[MaxCaptureSlots];
+    ScreenTerrainRows frameTerrainRows_;
+    uint64 terrainShadowCacheDraws_ = 0;
+    // capture 자리마다의 볼륨 라이트맵 수다.
+    render::VolumeLightmapStats capturedVolumeLightmaps_[MaxCaptureSlots];
     uint32 captureWidth_ = 0;
     uint32 captureHeight_ = 0;
+    platform::File video_;
+    uint32 videoWidth_ = 0;
+    uint32 videoHeight_ = 0;
+    uint64 videoFrames_ = 0;
+    bool videoFailed_ = false;
     ScreenRendererStats stats_;
     // Renderer 장면 도우미(RS0b4d)다. 열지 못하면 장면 packet을 무시하고 내장 장면을 그린다.
+    // 업스케일러마다 두 비트(등록됨, 지원함)다. lane 시작이 쓰고 게임 lane이 읽는다.
+    platform::Atomic<uint32> upscalerSupport_{0};
+    // ScreenFeature마다 한 비트다. 위와 같은 규칙이다.
+    platform::Atomic<uint32> features_{0};
     WorkerScheduler scheduler_;
     render::RendererLaneScenes scenes_;
     Array<render::RenderHandle> sceneRetired_;
     Array<render::RendererSceneOutput> sceneOutputs_;
+    platform::Atomic<uint64> lastCompleteTerrainFrame_{0};
+    platform::Atomic<uint64> lastDrawnTerrainFrame_{0};
     bool scenesWarned_ = false;
     bool opened_ = false;
     // UI를 뺀 프레임의 Warning을 이미 남겼다.

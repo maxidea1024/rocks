@@ -2,11 +2,14 @@
 
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Matrix4.h>
 #include <Core/Memory/Allocator.h>
 #include <RenderData/RenderCustomDepth.h>
 #include <RenderData/RenderIds.h>
+#include <RenderData/RenderInstanceGroupUpdate.h>
+#include <RenderData/RenderInstanceMatrix.h>
 #include <RenderData/RenderLightDesc.h>
 #include <RenderData/RenderStaticLightingDesc.h>
 #include <RenderData/ViewDesc.h>
@@ -19,7 +22,8 @@
 // Polyte로 그려 GBuffer, 장면 색, velocity를 대조한다. 왼쪽 구는 tangent를 담았고, 오른쪽 구는
 // tangent를 UV에서 만들며 뒤집힌 변환이다. 그림자를 보는 그림에만 광원이 있다(5.8.2절). 편집
 // 그림은 custom depth와 스텐실, hit proxy, 선택 코드도 대조한다(5.8.3절). 카드 그림은 두 구의
-// Radia 카드를 찍은 atlas도 대조한다(5.8.4절). 구운 그림은 정적 조명 표지와 간접 조도도 대조한다.
+// Radia 카드를 찍은 atlas도 대조한다(5.8.4절). 묶음 그림은 물체마다 인스턴스 묶음으로 놓는다. 구운
+// 그림은 정적 조명 표지와 간접 조도도 대조한다.
 namespace sandbox {
 
 inline constexpr rocks::render::RenderSceneId PolyteSceneId{76, 1, 0};
@@ -65,6 +69,11 @@ struct PolyteSceneRun {
     const char* name = "";
     // 참이면 셰이더가 요청한 page만 올린다. 가려진 뒤쪽은 거친 채로 남는다.
     bool streamed = false;
+    // 참이면 물체마다 인스턴스 묶음이다(두 그림 모두 — 5.1.1절). 자리 0이 물체이고, 자리 1은 끝
+    // 거리 밖이라 Polyte의 거리 판정이 버려야 한다.
+    bool groups = false;
+    // 참이면 Editor 그림에서 섹션을 숨기고 외곽선에서 뺀다(PolyteSceneSectionStates).
+    bool sectionStates = false;
 };
 
 inline constexpr PolyteSceneRun PolyteSceneRuns[] = {
@@ -75,14 +84,24 @@ inline constexpr PolyteSceneRun PolyteSceneRuns[] = {
     {PolyteSceneCase::Moving, true, true, "moving, layered storage"},
     {PolyteSceneCase::Shadowed, false, true, "with shadows"},
     {PolyteSceneCase::Editor, false, true, "custom depth, picking and selection"},
+    {PolyteSceneCase::Editor, false, true, "hidden and not outlined sections", false, false, true},
     {PolyteSceneCase::Cards, false, true, "Radia cards"},
     {PolyteSceneCase::Still, false, true, "still, pages on request", true},
+    {PolyteSceneCase::Moving, false, true, "moving, instance groups", false, true},
+    {PolyteSceneCase::Shadowed, false, true, "with shadows, instance groups", false, true},
+    {PolyteSceneCase::Editor, false, true, "custom depth, picking and selection, instance groups",
+     false, true},
+    {PolyteSceneCase::Cards, false, true, "Radia cards, instance groups", false, true},
     {PolyteSceneCase::Baked, false, true, "volume lightmap, GBuffer storage"},
     {PolyteSceneCase::Baked, true, true, "volume lightmap, layered storage"},
+    {PolyteSceneCase::Baked, false, true, "volume lightmap, instance groups", false, true},
     {PolyteSceneCase::Lightmapped, false, true, "lightmap and volume lightmap, GBuffer storage"},
     {PolyteSceneCase::Lightmapped, true, true, "lightmap and volume lightmap, layered storage"},
     {PolyteSceneCase::LightmapOnly, false, true, "lightmaps only, GBuffer storage"},
     {PolyteSceneCase::LightmapOnly, true, true, "lightmaps only, layered storage"}};
+
+// 묶음 그림에서 묶음 하나의 자리 수다.
+inline constexpr rocks::uint32 PolyteSceneGroupSlots = 2;
 
 // 라이트맵을 가진 구마다 atlas가 하나다. 계수 텍스처는 함께 쓰고 정적 그림자는 atlas 0에만 있다.
 inline constexpr rocks::uint32 PolyteSceneAtlasSize = 1024;
@@ -117,9 +136,12 @@ constexpr bool PolyteSceneIsBaked(PolyteSceneCase scene) noexcept {
     return PolyteSceneHasVolume(scene) || PolyteSceneHasLightmap(scene, 0);
 }
 
-// view에 쓰인 셰이딩 bin의 수다. 머티리얼과 라이트맵 atlas의 쌍마다 하나다.
-constexpr rocks::uint32 PolyteSceneBinCount(PolyteSceneCase scene) noexcept {
-    return scene == PolyteSceneCase::Still || scene == PolyteSceneCase::Baked ? 2 : 4;
+// view에 쓰인 셰이딩 bin의 수다. 머티리얼과 라이트맵 atlas의 쌍마다 하나이고, 숨긴 섹션 하나의
+// 머티리얼은 그리지 않는다.
+constexpr rocks::uint32 PolyteSceneBinCount(const PolyteSceneRun& run) noexcept {
+    const rocks::uint32 count =
+        run.scene == PolyteSceneCase::Still || run.scene == PolyteSceneCase::Baked ? 2 : 4;
+    return run.sectionStates ? count - 1 : count;
 }
 
 // atlas의 텍스처(RGBA8, mip을 큰 것부터 이은 것)를 만든다. 값은 부드럽게 변하고, 계수의 밝기는
@@ -135,9 +157,31 @@ rocks::render::RenderCustomDepthDesc PolyteSceneCustomDepth(PolyteSceneCase scen
                                                             rocks::uint32 object) noexcept;
 // 편집 그림에서 구의 선택 표시(RenderInstanceFlagBits)다.
 rocks::uint32 PolyteSceneEditorFlags(PolyteSceneCase scene, rocks::uint32 object) noexcept;
+// run.sectionStates인 그림에서 구의 섹션 상태(RenderSectionStateFlag)다. 다른 그림은 비어 있다.
+rocks::Span<const rocks::uint8> PolyteSceneSectionStates(const PolyteSceneRun& run,
+                                                         rocks::uint32 object) noexcept;
 // phase는 PolyteScenePhases보다 작다.
 rocks::Mat4d PolyteSceneTransform(PolyteSceneCase scene, rocks::uint32 object,
                                   rocks::uint32 phase) noexcept;
+// 묶음 그림에서 object의 묶음을 놓는 변환이다. 자리 0을 이 변환에 놓으면 PolyteSceneTransform이다.
+rocks::Mat4d PolyteSceneGroupTransform(PolyteSceneCase scene, rocks::uint32 object,
+                                       rocks::uint32 phase) noexcept;
+
+// 묶음 그림의 묶음마다의 자리와 값이다. updates가 이 객체의 칸을 가리킨다.
+struct PolyteSceneGroups {
+    explicit PolyteSceneGroups(PolyteSceneCase scene) noexcept;
+    PolyteSceneGroups(const PolyteSceneGroups&) = delete;
+    PolyteSceneGroups& operator=(const PolyteSceneGroups&) = delete;
+
+    rocks::uint32 slots[PolyteSceneGroupSlots] = {};
+    rocks::uint8 flags[PolyteSceneGroupSlots] = {};
+    rocks::uint32 generations[PolyteSceneGroupSlots] = {};
+    float randoms[PolyteSceneGroupSlots] = {};
+    rocks::render::RenderInstanceMatrix locals[PolyteSceneMaxInstances][PolyteSceneGroupSlots];
+    // 번호는 물체의 번호다.
+    rocks::render::RenderInstanceGroupUpdate updates[PolyteSceneMaxInstances];
+};
+
 rocks::render::ViewDesc MakePolyteSceneView(PolyteSceneCase scene, rocks::uint32 phase) noexcept;
 // polyte가 거짓이면 보통 메시로 그린다. 참이면 원래 삼각형을 그대로 고른다.
 rocks::render::RendererSystemSettings PolyteSceneSettings(const PolyteSceneRun& run,
@@ -152,7 +196,7 @@ struct PolyteSceneImages {
     explicit PolyteSceneImages(rocks::Allocator& allocator) noexcept
         : gbufferA(allocator), gbufferB(allocator), gbufferC(allocator), sceneColor(allocator),
           velocity(allocator), customDepth(allocator), customStencil(allocator),
-          hitProxy(allocator), selection(allocator), cards(allocator) {
+          hitProxy(allocator), hitProxySection(allocator), selection(allocator), cards(allocator) {
     }
 
     rocks::Array<rocks::uint8> gbufferA;
@@ -160,10 +204,12 @@ struct PolyteSceneImages {
     rocks::Array<rocks::uint8> gbufferC;
     rocks::Array<rocks::uint8> sceneColor;
     rocks::Array<rocks::uint8> velocity;
-    // 편집 그림에만 있다: 장치 깊이, 스텐실, GPU Scene 행 + 1(RGBA8), 선택 코드(R8)다.
+    // 편집 그림에만 있다: 장치 깊이, 스텐실, GPU Scene 행 + 1(RGBA8), 섹션 + 1(RGBA8), 선택
+    // 코드(R8)다.
     rocks::Array<float> customDepth;
     rocks::Array<rocks::uint8> customStencil;
     rocks::Array<rocks::uint8> hitProxy;
+    rocks::Array<rocks::uint8> hitProxySection;
     rocks::Array<rocks::uint8> selection;
     // 카드 그림에만 있다: 두 구의 카드, 페이지, texel 차례다(atlas의 자리와 상관없다).
     rocks::Array<RadiaCardTexelValue> cards;
@@ -173,9 +219,9 @@ using PolyteSceneCheck = void (*)(bool, const char*) noexcept;
 
 void CheckPolyteScene(const PolyteSceneImages& polyte, const PolyteSceneImages& meshes,
                       const PolyteSceneRun& run, PolyteSceneCheck check) noexcept;
-// 편집 그림의 custom depth, 스텐실, hit proxy, 선택 코드를 대조한다.
+// 편집 그림의 custom depth, 스텐실, hit proxy의 물체와 섹션, 선택 코드를 대조한다.
 void CheckPolyteSceneEditor(const PolyteSceneImages& polyte, const PolyteSceneImages& meshes,
-                            PolyteSceneCheck check) noexcept;
+                            const PolyteSceneRun& run, PolyteSceneCheck check) noexcept;
 // 찍은 카드의 texel을 cards에 모은다. 찍지 않은 카드가 있거나 할당하지 못하면 거짓이다.
 bool CollectPolyteSceneCards(const rocks::render::RadiaScene& radia,
                              const RadiaCardSceneReadback& read,

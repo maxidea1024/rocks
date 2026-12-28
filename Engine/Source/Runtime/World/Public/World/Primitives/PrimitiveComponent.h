@@ -4,9 +4,12 @@
 #include <Collision/BodySettings.h>
 #include <Collision/CollisionProfileTable.h>
 #include <Collision/CollisionTypes.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/String.h>
 #include <Meta/Annotations.h>
+#include <Object/AssetId.h>
 #include <Object/Event.h>
 #include <World/Lights/LightingChannels.h>
 #include <World/MovementOverlap.h>
@@ -23,6 +26,7 @@
 #include <World/Physics/PhysicsBodyHandle.h>
 #include <World/Physics/PhysicsContactHit.h>
 #include <World/Physics/QueryParams.h>
+#include <World/Pointer/PointerHit.h>
 #include <World/SceneComponent.h>
 #include <World/Primitives/PrimitiveTypes.h>
 #include <World/Primitives/LightBakePrimitiveSettings.h>
@@ -36,6 +40,7 @@ struct BodyKinematics;
 struct CollisionShape;
 
 class Actor;
+class RenderVisualizerLines;
 
 // 그리거나 충돌하는 Component의 기반이다(UE UPrimitiveComponent —
 // Docs/Design/EngineRuntime 24.3절). 데이터만 있다: 렌더 proxy(RS1)·충돌(CR16) 연결 전에는 아무것도
@@ -58,6 +63,8 @@ class ROCKS_WORLD_API PrimitiveComponent : public SceneComponent {
 public:
     // custom depth stencil 값 상한(UE SetCustomDepthStencilValue clamp 255)이다.
     static constexpr int32 MaxCustomDepthStencilValue = 255;
+    // custom primitive data의 float 수 상한(UE NumCustomPrimitiveDataFloats)이다.
+    static constexpr usize MaxCustomPrimitiveDataFloats = 36;
     // 클래스 기본 충돌 profile(UE PrimitiveComponent.cpp:361)이다.
     static constexpr const char* PrimitiveCollisionProfileName = "BlockAll";
 
@@ -65,7 +72,10 @@ public:
         : SceneComponent(allocator), componentHit(allocator), componentOverlapBegan(allocator),
           componentOverlapEnded(allocator), componentContactBegan(allocator),
           componentContactEnded(allocator), componentWake(allocator), componentSleep(allocator),
-          componentPhysicsStateChanged(allocator), collisionProfileName_(allocator),
+          componentPhysicsStateChanged(allocator), componentPointerPressed(allocator),
+          componentPointerReleased(allocator), componentPointerEntered(allocator),
+          componentPointerLeft(allocator), customPrimitiveData_(allocator),
+          customPrimitiveDataOverride_(allocator), collisionProfileName_(allocator),
           bodySettings_(allocator), moveIgnoreActors_(allocator), moveIgnoreComponents_(allocator),
           overlappingComponents_(allocator), scopedOverlaps_(allocator), scopedHits_(allocator),
           moveHits_(allocator), moveOverlaps_(allocator) {
@@ -99,7 +109,7 @@ public:
     }
 
     void SetNeverDistanceCull(bool never) noexcept {
-        Change(neverDistanceCull_, never);
+        ChangeField(&PrimitiveComponent::AssignNeverDistanceCull, never);
     }
 
     bool AllowsCullDistanceVolume() const noexcept {
@@ -107,7 +117,7 @@ public:
     }
 
     void SetAllowCullDistanceVolume(bool allow) noexcept {
-        Change(allowCullDistanceVolume_, allow);
+        ChangeField(&PrimitiveComponent::AssignAllowCullDistanceVolume, allow);
     }
 
     // --- 그림자 ---
@@ -117,7 +127,7 @@ public:
     }
 
     void SetCastShadow(bool cast) noexcept {
-        Change(castShadow_, cast);
+        ChangeField(&PrimitiveComponent::AssignCastShadow, cast);
     }
 
     bool CastsDynamicShadow() const noexcept {
@@ -125,7 +135,7 @@ public:
     }
 
     void SetCastDynamicShadow(bool cast) noexcept {
-        Change(castDynamicShadow_, cast);
+        ChangeField(&PrimitiveComponent::AssignCastDynamicShadow, cast);
     }
 
     bool CastsStaticShadow() const noexcept {
@@ -133,7 +143,7 @@ public:
     }
 
     void SetCastStaticShadow(bool cast) noexcept {
-        Change(castStaticShadow_, cast);
+        ChangeField(&PrimitiveComponent::AssignCastStaticShadow, cast);
     }
 
     bool CastsContactShadow() const noexcept {
@@ -141,7 +151,7 @@ public:
     }
 
     void SetCastContactShadow(bool cast) noexcept {
-        Change(castContactShadow_, cast);
+        ChangeField(&PrimitiveComponent::AssignCastContactShadow, cast);
     }
 
     bool CastsFarShadow() const noexcept {
@@ -149,7 +159,7 @@ public:
     }
 
     void SetCastFarShadow(bool cast) noexcept {
-        Change(castFarShadow_, cast);
+        ChangeField(&PrimitiveComponent::AssignCastFarShadow, cast);
     }
 
     bool CastsInsetShadow() const noexcept {
@@ -157,7 +167,7 @@ public:
     }
 
     void SetCastInsetShadow(bool cast) noexcept {
-        Change(castInsetShadow_, cast);
+        ChangeField(&PrimitiveComponent::AssignCastInsetShadow, cast);
     }
 
     bool CastsHiddenShadow() const noexcept {
@@ -165,7 +175,7 @@ public:
     }
 
     void SetCastHiddenShadow(bool cast) noexcept {
-        Change(castHiddenShadow_, cast);
+        ChangeField(&PrimitiveComponent::AssignCastHiddenShadow, cast);
     }
 
     // cinematic 전용 광원에만 그림자를 드리운다(UE bCastCinematicShadow — 편집기는 Movable일 때만
@@ -175,7 +185,7 @@ public:
     }
 
     void SetCastCinematicShadow(bool cast) noexcept {
-        Change(castCinematicShadow_, cast);
+        ChangeField(&PrimitiveComponent::AssignCastCinematicShadow, cast);
     }
 
     bool CastsShadowAsTwoSided() const noexcept {
@@ -183,7 +193,7 @@ public:
     }
 
     void SetCastShadowAsTwoSided(bool twoSided) noexcept {
-        Change(castShadowAsTwoSided_, twoSided);
+        ChangeField(&PrimitiveComponent::AssignCastShadowAsTwoSided, twoSided);
     }
 
     bool IsSelfShadowOnly() const noexcept {
@@ -191,7 +201,7 @@ public:
     }
 
     void SetSelfShadowOnly(bool selfOnly) noexcept {
-        Change(selfShadowOnly_, selfOnly);
+        ChangeField(&PrimitiveComponent::AssignSelfShadowOnly, selfOnly);
     }
 
     bool CastsVolumetricTranslucentShadow() const noexcept {
@@ -199,7 +209,7 @@ public:
     }
 
     void SetCastVolumetricTranslucentShadow(bool cast) noexcept {
-        Change(castVolumetricTranslucentShadow_, cast);
+        ChangeField(&PrimitiveComponent::AssignCastVolumetricTranslucentShadow, cast);
     }
 
     bool ReceivesMobileCsmShadows() const noexcept {
@@ -207,7 +217,7 @@ public:
     }
 
     void SetReceiveMobileCsmShadows(bool receive) noexcept {
-        Change(receiveMobileCsmShadows_, receive);
+        ChangeField(&PrimitiveComponent::AssignReceiveMobileCsmShadows, receive);
     }
 
     bool UsesSingleSampleShadowFromStationaryLights() const noexcept {
@@ -215,7 +225,7 @@ public:
     }
 
     void SetSingleSampleShadowFromStationaryLights(bool single) noexcept {
-        Change(singleSampleShadowFromStationaryLights_, single);
+        ChangeField(&PrimitiveComponent::AssignSingleSampleShadowFromStationaryLights, single);
     }
 
     // --- 조명·렌더 pass ---
@@ -225,7 +235,7 @@ public:
     }
 
     void SetAffectDynamicIndirectLighting(bool affects) noexcept {
-        Change(affectDynamicIndirectLighting_, affects);
+        ChangeField(&PrimitiveComponent::AssignAffectDynamicIndirectLighting, affects);
     }
 
     // 숨어도 동적 간접 조명에 기여하는지다. affectDynamicIndirectLighting이 켜졌을 때만 쓴다.
@@ -234,7 +244,7 @@ public:
     }
 
     void SetAffectIndirectLightingWhileHidden(bool affects) noexcept {
-        Change(affectIndirectLightingWhileHidden_, affects);
+        ChangeField(&PrimitiveComponent::AssignAffectIndirectLightingWhileHidden, affects);
     }
 
     // 발광 표면이 광원 구실을 하는지다(UE bEmissiveLightSource). 간접 조명 장면이 작거나 멀어도 이
@@ -244,7 +254,7 @@ public:
     }
 
     void SetEmissiveLightSource(bool isLightSource) noexcept {
-        Change(emissiveLightSource_, isLightSource);
+        ChangeField(&PrimitiveComponent::AssignEmissiveLightSource, isLightSource);
     }
 
     bool AffectsDistanceFieldLighting() const noexcept {
@@ -252,7 +262,7 @@ public:
     }
 
     void SetAffectDistanceFieldLighting(bool affects) noexcept {
-        Change(affectDistanceFieldLighting_, affects);
+        ChangeField(&PrimitiveComponent::AssignAffectDistanceFieldLighting, affects);
     }
 
     bool ReceivesDecals() const noexcept {
@@ -260,7 +270,7 @@ public:
     }
 
     void SetReceivesDecals(bool receives) noexcept {
-        Change(receivesDecals_, receives);
+        ChangeField(&PrimitiveComponent::AssignReceivesDecals, receives);
     }
 
     bool RendersInMainPass() const noexcept {
@@ -268,7 +278,7 @@ public:
     }
 
     void SetRenderInMainPass(bool render) noexcept {
-        Change(renderInMainPass_, render);
+        ChangeField(&PrimitiveComponent::AssignRenderInMainPass, render);
     }
 
     bool RendersInDepthPass() const noexcept {
@@ -276,7 +286,7 @@ public:
     }
 
     void SetRenderInDepthPass(bool render) noexcept {
-        Change(renderInDepthPass_, render);
+        ChangeField(&PrimitiveComponent::AssignRenderInDepthPass, render);
     }
 
     bool IsVisibleInReflectionCaptures() const noexcept {
@@ -284,7 +294,7 @@ public:
     }
 
     void SetVisibleInReflectionCaptures(bool visible) noexcept {
-        Change(visibleInReflectionCaptures_, visible);
+        ChangeField(&PrimitiveComponent::AssignVisibleInReflectionCaptures, visible);
     }
 
     bool IsVisibleInRealTimeSkyCaptures() const noexcept {
@@ -292,7 +302,17 @@ public:
     }
 
     void SetVisibleInRealTimeSkyCaptures(bool visible) noexcept {
-        Change(visibleInRealTimeSkyCaptures_, visible);
+        ChangeField(&PrimitiveComponent::AssignVisibleInRealTimeSkyCaptures, visible);
+    }
+
+    // 광선 추적 장면에 있는지다(UE bVisibleInRayTracing). 끄면 광선 추적 반사와 그림자, 간접광,
+    // 경로 추적에 보이지 않는다.
+    bool IsVisibleInRayTracing() const noexcept {
+        return visibleInRayTracing_;
+    }
+
+    void SetVisibleInRayTracing(bool visible) noexcept {
+        ChangeField(&PrimitiveComponent::AssignVisibleInRayTracing, visible);
     }
 
     bool IsVisibleInSceneCaptureOnly() const noexcept {
@@ -300,7 +320,7 @@ public:
     }
 
     void SetVisibleInSceneCaptureOnly(bool only) noexcept {
-        Change(visibleInSceneCaptureOnly_, only);
+        ChangeField(&PrimitiveComponent::AssignVisibleInSceneCaptureOnly, only);
     }
 
     bool IsHiddenInSceneCapture() const noexcept {
@@ -308,7 +328,7 @@ public:
     }
 
     void SetHiddenInSceneCapture(bool hidden) noexcept {
-        Change(hiddenInSceneCapture_, hidden);
+        ChangeField(&PrimitiveComponent::AssignHiddenInSceneCapture, hidden);
     }
 
     // 소유자 시점에서 숨긴다(UE bOwnerNoSee).
@@ -317,7 +337,7 @@ public:
     }
 
     void SetOwnerNoSee(bool noSee) noexcept {
-        Change(ownerNoSee_, noSee);
+        ChangeField(&PrimitiveComponent::AssignOwnerNoSee, noSee);
     }
 
     // 소유자 시점에서만 보인다(UE bOnlyOwnerSee).
@@ -326,7 +346,7 @@ public:
     }
 
     void SetOnlyOwnerSee(bool onlyOwner) noexcept {
-        Change(onlyOwnerSee_, onlyOwner);
+        ChangeField(&PrimitiveComponent::AssignOnlyOwnerSee, onlyOwner);
     }
 
     bool IsHoldout() const noexcept {
@@ -334,7 +354,7 @@ public:
     }
 
     void SetHoldout(bool holdout) noexcept {
-        Change(holdout_, holdout);
+        ChangeField(&PrimitiveComponent::AssignHoldout, holdout);
     }
 
     bool TreatsAsBackgroundForOcclusion() const noexcept {
@@ -342,7 +362,7 @@ public:
     }
 
     void SetTreatAsBackgroundForOcclusion(bool background) noexcept {
-        Change(treatAsBackgroundForOcclusion_, background);
+        ChangeField(&PrimitiveComponent::AssignTreatAsBackgroundForOcclusion, background);
     }
 
     bool UsesAsOccluder() const noexcept {
@@ -350,7 +370,17 @@ public:
     }
 
     void SetUseAsOccluder(bool occluder) noexcept {
-        Change(useAsOccluder_, occluder);
+        ChangeField(&PrimitiveComponent::AssignUseAsOccluder, occluder);
+    }
+
+    // 에디터 viewport에서 골라지는지다(UE bSelectable, 기본 참). 거짓이면 picking이 이 컴포넌트를
+    // 지나쳐 뒤에 있는 것을 고른다.
+    bool IsSelectable() const noexcept {
+        return selectable_;
+    }
+
+    void SetSelectable(bool selectable) noexcept {
+        ChangeField(&PrimitiveComponent::AssignSelectable, selectable);
     }
 
     // --- custom depth·반투명 정렬·채널 ---
@@ -360,7 +390,7 @@ public:
     }
 
     void SetRenderCustomDepth(bool render) noexcept {
-        Change(renderCustomDepth_, render);
+        ChangeField(&PrimitiveComponent::AssignRenderCustomDepth, render);
     }
 
     int32 CustomDepthStencilValue() const noexcept {
@@ -377,12 +407,53 @@ public:
     // 오류: 범위 밖 enum.
     Result<void> SetCustomDepthStencilWriteMask(RendererStencilMask mask) noexcept;
 
+    // --- custom primitive data (24.3.11절) ---
+
+    // 머티리얼이 번호로 읽는 값이다(UE CustomPrimitiveData): Scalar·Vector Parameter가 "Use Custom
+    // Primitive Data"를 켜면 파라미터 대신 이 값을 읽는다. 같은 머티리얼을 쓰는 컴포넌트마다 색이나
+    // 수를 다르게 줄 때 쓴다(머티리얼 인스턴스를 만들지 않는다). 모자란 번호는 0이다. 실행 중에
+    // 정한 값이 있으면 그 값, 없으면 저장한 기본값이다. 다음 setter까지 유효하다.
+    //
+    // 사용 예(머티리얼의 Tint가 번호 0–3을 읽는다):
+    //   const float tint[] = {1.0f, 0.2f, 0.1f, 1.0f};
+    //   if (auto set = mesh.SetCustomPrimitiveData(0, Span<const float>(tint, 4)); !set) {
+    //       return set;
+    //   }
+    Span<const float> CustomPrimitiveData() const noexcept {
+        return (hasCustomPrimitiveDataOverride_ ? customPrimitiveDataOverride_
+                                                : customPrimitiveData_)
+            .View()
+            .Left(MaxCustomPrimitiveDataFloats);
+    }
+
+    // 저장하는 기본값이다(UE GetDefaultCustomPrimitiveData).
+    Span<const float> DefaultCustomPrimitiveData() const noexcept {
+        return customPrimitiveData_.View().Left(MaxCustomPrimitiveDataFloats);
+    }
+
+    // index번부터 values를 실행 중 값으로 넣는다(UE SetCustomPrimitiveDataFloatArray — 저장하지
+    // 않는다). 처음 부르면 기본값에서 시작한다. 오류: 상한을 넘는 번호와 비유한 값은
+    // InvalidArgument이고 값을 바꾸지 않는다. 할당 실패.
+    Result<void> SetCustomPrimitiveData(usize index, Span<const float> values) noexcept;
+
+    // 값 하나를 넣는다(UE SetCustomPrimitiveDataFloat).
+    Result<void> SetCustomPrimitiveDataFloat(usize index, float value) noexcept {
+        return SetCustomPrimitiveData(index, Span<const float>(&value, 1));
+    }
+
+    // 저장하는 기본값을 넣는다(UE SetDefaultCustomPrimitiveDataFloatArray). 값이 바뀌면 실행 중
+    // 값을 버린다. 오류는 SetCustomPrimitiveData와 같다.
+    Result<void> SetDefaultCustomPrimitiveData(usize index, Span<const float> values) noexcept;
+
+    // 실행 중 값을 버리고 기본값으로 돌아간다(UE ResetCustomPrimitiveData).
+    void ResetCustomPrimitiveData() noexcept;
+
     int32 TranslucencySortPriority() const noexcept {
         return translucencySortPriority_;
     }
 
     void SetTranslucencySortPriority(int32 priority) noexcept {
-        Change(translucencySortPriority_, priority);
+        ChangeField(&PrimitiveComponent::AssignTranslucencySortPriority, priority);
     }
 
     float TranslucencySortDistanceOffset() const noexcept {
@@ -397,7 +468,7 @@ public:
     }
 
     void SetLightingChannels(const rocks::LightingChannels& channels) noexcept {
-        Change(lightingChannels_, channels);
+        ChangeField(&PrimitiveComponent::AssignLightingChannels, channels);
     }
 
     // 미리 계산한 조명을 받는 방식이다(UE LightmapType — Docs/Design/Ignis 4.2·11.4절). 렌더러
@@ -408,7 +479,7 @@ public:
     }
 
     void SetLightmapType(rocks::LightmapType type) noexcept {
-        Change(lightmapType_, type);
+        ChangeField(&PrimitiveComponent::AssignLightmapType, type);
     }
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -429,6 +500,9 @@ public:
     // --- bounds·충돌 ---
 
     // bounds 배율이다(메시 계열 CalcBounds가 곱한다 — Shape는 쓰지 않는다, UE와 같다).
+    // 편집한 배율의 하한이다(0 이하는 bounds가 사라진다).
+    static constexpr float MinBoundsScale = 1.0e-4f;
+
     float BoundsScale() const noexcept {
         return boundsScale_;
     }
@@ -441,7 +515,8 @@ public:
     }
 
     void SetGenerateOverlapEvents(bool generate) noexcept {
-        Change(generateOverlapEvents_, generate);
+        ChangeFieldNow(EditEffect::Rebuild, &PrimitiveComponent::AssignGenerateOverlapEvents,
+                       generate);
     }
 
     // overlap 결과를 physics asset body마다 낼지다(UE bMultiBodyOverlap — PhysicsModule 9.4절).
@@ -452,7 +527,7 @@ public:
     }
 
     void SetMultiBodyOverlap(bool multiBody) noexcept {
-        Change(multiBodyOverlap_, multiBody);
+        ChangeFieldNow(EditEffect::Rebuild, &PrimitiveComponent::AssignMultiBodyOverlap, multiBody);
     }
 
     // 충돌 켬이 NoCollision이어도 물리 상태(body)를 만들지다(UE bAlwaysCreatePhysicsState —
@@ -490,7 +565,24 @@ public:
     // 알린다(UE SetCanEverAffectNavigation → UpdateNavigationData).
     void SetCanEverAffectNavigation(bool affect) noexcept {
         if (canEverAffectNavigation_ != affect) {
-            canEverAffectNavigation_ = affect;
+            ChangeFieldNow(EditEffect::Navigation,
+                           &PrimitiveComponent::AssignCanEverAffectNavigation, affect);
+            NotifyNavigationDataChanged();
+        }
+    }
+
+    // 표면 아래에 navmesh가 생기지 않게 채울지다(UE bFillCollisionUnderneathForNavmesh —
+    // Docs/Design/Navigation 11.3절). 지형처럼 속이 찬 것으로 볼 표면에 켠다. 기본 거짓. 뚫린
+    // 자리는 NavModifierVolume의 maskFillCollisionUnderneath로 뺀다.
+    bool FillsCollisionUnderneathForNavigation() const noexcept {
+        return fillCollisionUnderneathForNavigation_;
+    }
+
+    // 바뀌면 navigation system에 DataChanged를 알린다.
+    void SetFillCollisionUnderneathForNavigation(bool fill) noexcept {
+        if (fillCollisionUnderneathForNavigation_ != fill) {
+            ChangeFieldNow(EditEffect::Navigation,
+                           &PrimitiveComponent::AssignFillCollisionUnderneathForNavigation, fill);
             NotifyNavigationDataChanged();
         }
     }
@@ -533,6 +625,18 @@ public:
     // 거짓이다.
     virtual bool IsNavigationObstacle() const noexcept {
         return false;
+    }
+
+    // 화면에 그릴 시각화 선과 점을 out에 담는다(Docs/Design/Renderer 39.5e절 RS13d2d — UE proxy의
+    // GetDynamicMeshElements에서 PDI로 그리는 몫). RenderVisualizerKind::Lines로 렌더 장면에 들어간
+    // 컴포넌트만 보이는 프레임마다 불린다. 기본은 아무것도 담지 않는다. 오류: 할당 실패(그 프레임의
+    // 시각화 전체가 실패한다).
+    virtual Result<void> CollectVisualizerLines(RenderVisualizerLines& out) const noexcept;
+
+    // CollectVisualizerLines가 담는 그림(RenderVisualizerLines::AddSprite)의 텍스처다. 컴포넌트마다
+    // 하나다. 렌더 장면이 그 컴포넌트가 있는 동안 텍스처를 잡아 둔다. 기본은 null(그림 없음)이다.
+    virtual AssetId VisualizerSprite() const noexcept {
+        return {};
     }
 
     // 실효 충돌 profile 이름이다(저장 값이 비면 클래스 기본 — 24.3.4절).
@@ -608,6 +712,12 @@ public:
     // (Box·Sphere·Capsule)이 원소를 더한다. 기본은 형상 없음(원소 0개 — body를 만들지 않는다).
     // 오류: 할당 실패(geometry는 더하던 중일 수 있다).
     virtual Result<void> BuildBodyGeometry(BodyGeometry& geometry) const noexcept;
+
+    // navmesh에 넣을 형상을 geometry 끝에 더한다(UE DoCustomNavigableGeometryExport —
+    // Docs/Design/Navigation 11.2절). 기본은 BuildBodyGeometry다. 물리 body를 쿠킹한 byte로 만드는
+    // 파생이 샘플을 따로 낼 때 재정의한다. heightfield 원소의 샘플은 여러 스레드가 함께 읽으므로
+    // 넘긴 뒤 바꾸지 않는다. 오류: BuildBodyGeometry와 같다.
+    virtual Result<void> BuildNavigationGeometry(BodyGeometry& geometry) const noexcept;
 
     // 형상 크기가 0인지다(UE IsZeroExtent — 기본 거짓, Box·Sphere·Capsule이 재정의). 컴포넌트
     // sweep이 line trace로 바뀐다(UE ComponentSweepMultiByChannel).
@@ -737,8 +847,17 @@ public:
     }
 
     // body 운동 종류다(2.5절): Mobility가 Movable이 아니면 Static, Movable이고 simulatePhysics면
-    // Dynamic, 그 밖은 Kinematic.
+    // Dynamic, 그 밖은 Kinematic. 서버가 위치를 정하면(IsMovedByServer — Actor의 루트이거나 배치를
+    // 받는 component) Dynamic이 되지 않는다.
     BodyMotion PhysicsBodyMotion() const noexcept;
+
+    // 이 component가 지금 스스로 시뮬레이션해야 하는지다: simulatePhysics이고, 서버가 위치를 정하지
+    // 않고(IsMovedByServer), 서버에서 용접됐는데 합칠 body를 기다리는 것도 아니다.
+    // simulatePhysics만 보면 클라이언트에서 받은 물건이 떨어지거나 부모에서 떼인다.
+    bool WantsSimulation() const noexcept {
+        return bodySettings_.simulatePhysics && !IsMovedByServer() &&
+               weldAuthority_ != WeldAuthority::Welded;
+    }
 
     // body가 있고 시뮬레이션하는지다(UE IsSimulatingPhysics — body가 있고 운동 종류가 Dynamic).
     // 이동 컴포넌트는 시뮬레이션하는 대상을 움직이지 않는다(Docs/Design/EngineRuntime 34.3절).
@@ -952,7 +1071,7 @@ public:
     }
 
     void SetIgnoreRadialImpulse(bool ignore) noexcept {
-        ignoreRadialImpulse_ = ignore;
+        ChangeField(&PrimitiveComponent::AssignIgnoreRadialImpulse, ignore);
     }
 
     bool GetIgnoreRadialForce() const noexcept {
@@ -960,7 +1079,7 @@ public:
     }
 
     void SetIgnoreRadialForce(bool ignore) noexcept {
-        ignoreRadialForce_ = ignore;
+        ChangeField(&PrimitiveComponent::AssignIgnoreRadialForce, ignore);
     }
 
     // MoveComponent sweep hit에 물리 재질을 실을지다(UE bReturnMaterialOnMove — 기본 거짓,
@@ -970,7 +1089,7 @@ public:
     }
 
     void SetReturnMaterialOnMove(bool value) noexcept {
-        returnMaterialOnMove_ = value;
+        ChangeField(&PrimitiveComponent::AssignReturnMaterialOnMove, value);
     }
 
     // MoveComponent sweep이 complex 충돌(메시 삼각형 등)로 쓸지다(UE bTraceComplexOnMove — 기본
@@ -980,7 +1099,7 @@ public:
     }
 
     void SetTraceComplexOnMove(bool value) noexcept {
-        traceComplexOnMove_ = value;
+        ChangeField(&PrimitiveComponent::AssignTraceComplexOnMove, value);
     }
 
     // 이 컴포넌트를 delta만큼 옮기고 rotation으로 돌린다(UE MoveComponent —
@@ -1215,6 +1334,19 @@ public:
     Event<WeakObjectRef<PrimitiveComponent>, ComponentPhysicsStateChange>
         componentPhysicsStateChanged;
 
+    // 마우스나 손가락이 화면에서 이 컴포넌트를 누르고, 놓고, 가리키기 시작하고, 그만 가리킬 때의
+    // 이벤트다(UE OnClicked·OnReleased·OnBeginCursorOver·OnEndCursorOver와 OnInputTouch* —
+    // Docs/Design/TouchInput.ko.md 5.5절). 켜는 설정은 Actor의 같은 이벤트와 같다. 누름·놓음·
+    // 들어옴은 Actor 뒤에, 나감은 Actor 앞에 온다. 리플렉션 바인딩은 저장한다.
+    ROCKS_PROPERTY(Category = "Input", Params = "touchedComponent,pointer")
+    Event<WeakObjectRef<PrimitiveComponent>, const PointerHit&> componentPointerPressed;
+    ROCKS_PROPERTY(Category = "Input", Params = "touchedComponent,pointer")
+    Event<WeakObjectRef<PrimitiveComponent>, const PointerHit&> componentPointerReleased;
+    ROCKS_PROPERTY(Category = "Input", Params = "touchedComponent,pointer")
+    Event<WeakObjectRef<PrimitiveComponent>, const PointerHit&> componentPointerEntered;
+    ROCKS_PROPERTY(Category = "Input", Params = "touchedComponent,pointer")
+    Event<WeakObjectRef<PrimitiveComponent>, const PointerHit&> componentPointerLeft;
+
     // 시뮬레이션 접촉 hit 하나를 발행한다(UE AActor::DispatchPhysicsCollisionHit — PhysicsModule
     // 7.1.12절, Physics의 PhysicsResults만 부른다). hit.myComponent나 그 소유 Actor가 사라졌거나
     // 파괴 대기면 하지 않는다. 소유 Actor의 OnHit(myComponent, otherActor, otherComponent,
@@ -1269,7 +1401,35 @@ protected:
     // 재생성 뒤 native handle 옮기기(ScriptRuntime 31장 32.65절 c5d2-D2 표).
     uint32 RemapRegenerationHandles(ActorRegenerationRemap remap, void* user) noexcept override;
 
-    // 바뀌면 대입하고 Render 다시 보내기를 표시한다.
+    // 물리·내비게이션 필드의 Apply다(효과를 미룬다 — Docs/Design/EngineRuntime 24.3.10절).
+    void OnPhysicsFieldAssigned() noexcept;
+    void OnNavigationFieldAssigned() noexcept;
+    void ApplyEditEffects(uint16 effects) noexcept override;
+    // 편집된 물리 값으로 body를 다시 만들고 겹침과 내비게이션을 맞춘다. 등록 전이면 하지 않는다.
+    void RebuildEditedBody() noexcept;
+
+    // 실효 충돌 값이 body 자기 값인지다(profile이 Custom이거나 표에 없다). 거짓이면 채널과 응답을
+    // 편집할 수 없다.
+    virtual bool UsesOwnCollision() const noexcept;
+    // 편집 뒤 body 자기 값을 실효 출처에 맞추고 통지한다. 기반은 표에 있는 profile의 값을 옮긴다.
+    // body는 바꾸지 않는다(편집 효과가 다시 만든다).
+    virtual Result<void> AlignOwnCollision() noexcept;
+    // 에셋 기본 충돌 값을 자기 값에 옮기고 통지한다. body는 바꾸지 않는다. 오류:
+    // UseExternalCollision과 같다.
+    Result<void> CopyExternalCollision(const BodyCollisionDefaults& defaults) noexcept;
+
+#if ROCKS_WITH_EDITOR_DATA
+    bool CanEditField(const EditQuery& query) const noexcept override;
+    Result<void> AddLinkedFields(Guid field, EditCompanions& out) const noexcept override;
+    Result<void> SettleEditedField(Guid field) noexcept override;
+    // 파생이 충돌 출처를 함께 바꿀 때 쓴다: 충돌 값 필드 둘을 함께 바뀌는 필드로 더하고, field가
+    // profile 이름인지 본다.
+    static Result<void> AddCollisionFields(EditCompanions& out) noexcept;
+    static bool IsCollisionProfileField(Guid field) noexcept;
+    static Guid BodySettingsField() noexcept;
+#endif
+
+    // 바뀌면 대입하고 Render 다시 보내기를 표시한다(setter가 없는 파생 필드용).
     template <typename T>
     void Change(T& field, const T& value) noexcept {
         if (!(field == value)) {
@@ -1279,177 +1439,289 @@ protected:
     }
 
     // 파생 생성자가 기본값을 바꾼다(UE 파생 생성자처럼 — Shape castDynamicShadow 등).
-    ROCKS_PROPERTY(ReadOnly, Name = "minDrawDistance", Edit, Advanced, Category = "LOD", Min = 0,
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "minDrawDistance", Edit, Advanced, Category = "LOD", Min = 0,
                    Units = "Centimeters", Help = "Distance below which the primitive is not drawn.")
     float minDrawDistance_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "desiredMaxDrawDistance", Edit, Advanced, Category = "LOD",
-                   Min = 0, Units = "Centimeters",
+    ROCKS_SETTER(AssignMinDrawDistance, minDrawDistance_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "desiredMaxDrawDistance", Edit, Advanced, Category = "LOD", Min = 0,
+                   Units = "Centimeters",
                    Help = "Distance beyond which the primitive is not drawn. Zero means no limit.")
     float desiredMaxDrawDistance_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "neverDistanceCull", Edit, Advanced, Category = "LOD",
+    ROCKS_SETTER(AssignDesiredMaxDrawDistance, desiredMaxDrawDistance_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "neverDistanceCull", Edit, Advanced, Category = "LOD",
                    Help = "Ignore distance culling, including cull distance volumes.")
     bool neverDistanceCull_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "allowCullDistanceVolume", Edit, Advanced, Category = "LOD",
+    ROCKS_SETTER(AssignNeverDistanceCull, neverDistanceCull_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "allowCullDistanceVolume", Edit, Advanced, Category = "LOD",
                    Help = "Let cull distance volumes set the draw distance.")
     bool allowCullDistanceVolume_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "castShadow", Edit, Category = "Lighting",
-                   Help = "Whether the primitive casts shadows.")
+    ROCKS_SETTER(AssignAllowCullDistanceVolume, allowCullDistanceVolume_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent", Name = "castShadow",
+                   Edit, Category = "Lighting", Help = "Whether the primitive casts shadows.")
     bool castShadow_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "castDynamicShadow", Edit, Advanced, Category = "Lighting",
+    ROCKS_SETTER(AssignCastShadow, castShadow_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "castDynamicShadow", Edit, Advanced, Category = "Lighting",
                    EnableIf = "castShadow", DisplayName = "Dynamic Shadow",
                    Help = "Cast shadows from movable lights.")
     bool castDynamicShadow_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "castStaticShadow", Edit, Advanced, Category = "Lighting",
+    ROCKS_SETTER(AssignCastDynamicShadow, castDynamicShadow_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "castStaticShadow", Edit, Advanced, Category = "Lighting",
                    EnableIf = "castShadow", DisplayName = "Static Shadow",
                    Help = "Cast shadows into baked lighting.")
     bool castStaticShadow_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "castContactShadow", Edit, Advanced, Category = "Lighting",
+    ROCKS_SETTER(AssignCastStaticShadow, castStaticShadow_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "castContactShadow", Edit, Advanced, Category = "Lighting",
                    EnableIf = "castShadow", DisplayName = "Contact Shadow",
                    Help = "Cast screen-space contact shadows.")
     bool castContactShadow_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "castFarShadow", Edit, Advanced, Category = "Lighting",
+    ROCKS_SETTER(AssignCastContactShadow, castContactShadow_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "castFarShadow", Edit, Advanced, Category = "Lighting",
                    EnableIf = "castShadow", DisplayName = "Far Shadow",
                    Help = "Cast shadows in the far cascades of directional lights.")
     bool castFarShadow_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "castInsetShadow", Edit, Advanced, Category = "Lighting",
+    ROCKS_SETTER(AssignCastFarShadow, castFarShadow_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "castInsetShadow", Edit, Advanced, Category = "Lighting",
                    EnableIf = "castShadow && !selfShadowOnly", DisplayName = "Dynamic Inset Shadow",
                    Help = "Use a per-object shadow for higher shadow resolution.")
     bool castInsetShadow_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "castHiddenShadow", Edit, Advanced, Category = "Lighting",
+    ROCKS_SETTER(AssignCastInsetShadow, castInsetShadow_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "castHiddenShadow", Edit, Advanced, Category = "Lighting",
                    EnableIf = "castShadow", DisplayName = "Hidden Shadow",
                    Help = "Cast shadows even when the primitive is hidden.")
     bool castHiddenShadow_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "castCinematicShadow", Edit, Advanced, Category = "Lighting",
+    ROCKS_SETTER(AssignCastHiddenShadow, castHiddenShadow_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "castCinematicShadow", Edit, Advanced, Category = "Lighting",
                    EnableIf = "castShadow && mobility == ComponentMobility::Movable",
                    Help = "Cast shadows only from lights that allow cinematic shadows.")
     bool castCinematicShadow_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "castShadowAsTwoSided", Edit, Advanced, Category = "Lighting",
+    ROCKS_SETTER(AssignCastCinematicShadow, castCinematicShadow_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "castShadowAsTwoSided", Edit, Advanced, Category = "Lighting",
                    EnableIf = "castShadow", DisplayName = "Shadow Two Sided",
                    Help = "Cast shadows from both faces of each triangle.")
     bool castShadowAsTwoSided_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "selfShadowOnly", Edit, Advanced, Category = "Lighting",
+    ROCKS_SETTER(AssignCastShadowAsTwoSided, castShadowAsTwoSided_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "selfShadowOnly", Edit, Advanced, Category = "Lighting",
                    EnableIf = "castShadow", Help = "Shadow only the primitive itself.")
     bool selfShadowOnly_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "castVolumetricTranslucentShadow", Edit, Advanced,
-                   Category = "Lighting", EnableIf = "castShadow",
-                   DisplayName = "Volumetric Translucent Shadow",
+    ROCKS_SETTER(AssignSelfShadowOnly, selfShadowOnly_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "castVolumetricTranslucentShadow", Edit, Advanced, Category = "Lighting",
+                   EnableIf = "castShadow", DisplayName = "Volumetric Translucent Shadow",
                    Help = "Cast shadows from translucent materials using volume lighting.")
     bool castVolumetricTranslucentShadow_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "receiveMobileCsmShadows", Edit, Advanced, Category = "Mobile",
+    ROCKS_SETTER(AssignCastVolumetricTranslucentShadow, castVolumetricTranslucentShadow_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "receiveMobileCsmShadows", Edit, Advanced, Category = "Mobile",
                    DisplayName = "Receive CSM Shadows",
                    Help = "Receive cascaded shadows from the directional light on mobile.")
     bool receiveMobileCsmShadows_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "singleSampleShadowFromStationaryLights", Edit, Advanced,
+    ROCKS_SETTER(AssignReceiveMobileCsmShadows, receiveMobileCsmShadows_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "singleSampleShadowFromStationaryLights", Edit, Advanced,
                    Category = "Lighting", EnableIf = "mobility != ComponentMobility::Static",
                    Help = "Use a single shadow sample per primitive for stationary lights.")
     bool singleSampleShadowFromStationaryLights_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "affectDynamicIndirectLighting", Edit, Advanced,
-                   Category = "Lighting", Help = "Contribute to dynamic indirect lighting.")
+    ROCKS_SETTER(AssignSingleSampleShadowFromStationaryLights,
+                 singleSampleShadowFromStationaryLights_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "affectDynamicIndirectLighting", Edit, Advanced, Category = "Lighting",
+                   Help = "Contribute to dynamic indirect lighting.")
     bool affectDynamicIndirectLighting_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "affectIndirectLightingWhileHidden", Edit, Advanced,
+    ROCKS_SETTER(AssignAffectDynamicIndirectLighting, affectDynamicIndirectLighting_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "affectIndirectLightingWhileHidden", Edit, Advanced,
                    Category = "Lighting", EnableIf = "affectDynamicIndirectLighting",
                    DisplayName = "Affect Indirect Lighting While Hidden",
                    Help = "Keep contributing to indirect lighting while hidden.")
     bool affectIndirectLightingWhileHidden_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "emissiveLightSource", Edit, Advanced, Category = "Lighting",
+    ROCKS_SETTER(AssignAffectIndirectLightingWhileHidden, affectIndirectLightingWhileHidden_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "emissiveLightSource", Edit, Advanced, Category = "Lighting",
                    DisplayName = "Emissive Light Source",
                    Help = "Treat the emissive surface as a light source: indirect lighting keeps "
                           "it even when it is small or far away.")
     bool emissiveLightSource_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "affectDistanceFieldLighting", Edit, Advanced,
-                   Category = "Lighting",
+    ROCKS_SETTER(AssignEmissiveLightSource, emissiveLightSource_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "affectDistanceFieldLighting", Edit, Advanced, Category = "Lighting",
                    Help = "Contribute to distance field lighting and shadows.")
     bool affectDistanceFieldLighting_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "receivesDecals", Edit, Advanced, Category = "Rendering")
+    ROCKS_SETTER(AssignAffectDistanceFieldLighting, affectDistanceFieldLighting_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "receivesDecals", Edit, Advanced, Category = "Rendering")
     bool receivesDecals_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "renderInMainPass", Edit, Advanced, Category = "Rendering",
+    ROCKS_SETTER(AssignReceivesDecals, receivesDecals_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "renderInMainPass", Edit, Advanced, Category = "Rendering",
                    Help = "Draw the primitive in the main pass.")
     bool renderInMainPass_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "renderInDepthPass", Edit, Advanced, Category = "Rendering",
+    ROCKS_SETTER(AssignRenderInMainPass, renderInMainPass_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "renderInDepthPass", Edit, Advanced, Category = "Rendering",
                    EnableIf = "!renderInMainPass",
                    Help = "Draw the primitive in the depth pass when it is not in the main pass.")
     bool renderInDepthPass_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "visibleInReflectionCaptures", Edit, Advanced,
-                   Category = "Rendering")
+    ROCKS_SETTER(AssignRenderInDepthPass, renderInDepthPass_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "visibleInReflectionCaptures", Edit, Advanced, Category = "Rendering")
     bool visibleInReflectionCaptures_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "visibleInRealTimeSkyCaptures", Edit, Advanced,
-                   Category = "Rendering")
+    ROCKS_SETTER(AssignVisibleInReflectionCaptures, visibleInReflectionCaptures_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "visibleInRealTimeSkyCaptures", Edit, Advanced, Category = "Rendering")
     bool visibleInRealTimeSkyCaptures_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "visibleInSceneCaptureOnly", Edit, Advanced,
-                   Category = "Rendering", Help = "Visible only in scene captures.")
+    ROCKS_SETTER(AssignVisibleInRealTimeSkyCaptures, visibleInRealTimeSkyCaptures_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "visibleInRayTracing", Edit, Advanced, Category = "Rendering",
+                   Help = "Visible in ray tracing effects. Turning it off removes the primitive "
+                          "from ray traced reflections, shadows and indirect lighting and from "
+                          "path tracing.")
+    bool visibleInRayTracing_ = true;
+    ROCKS_SETTER(AssignVisibleInRayTracing, visibleInRayTracing_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "visibleInSceneCaptureOnly", Edit, Advanced, Category = "Rendering",
+                   Help = "Visible only in scene captures.")
     bool visibleInSceneCaptureOnly_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "hiddenInSceneCapture", Edit, Advanced, Category = "Rendering",
+    ROCKS_SETTER(AssignVisibleInSceneCaptureOnly, visibleInSceneCaptureOnly_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "hiddenInSceneCapture", Edit, Advanced, Category = "Rendering",
                    Help = "Not drawn in scene captures.")
     bool hiddenInSceneCapture_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "ownerNoSee", Edit, Advanced, Category = "Rendering",
+    ROCKS_SETTER(AssignHiddenInSceneCapture, hiddenInSceneCapture_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent", Name = "ownerNoSee",
+                   Edit, Advanced, Category = "Rendering",
                    Help = "Hide the primitive from the view of its owner.")
     bool ownerNoSee_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "onlyOwnerSee", Edit, Advanced, Category = "Rendering",
+    ROCKS_SETTER(AssignOwnerNoSee, ownerNoSee_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent", Name = "onlyOwnerSee",
+                   Edit, Advanced, Category = "Rendering",
                    Help = "Show the primitive only in the view of its owner.")
     bool onlyOwnerSee_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "holdout", Edit, Advanced, Category = "Rendering",
+    ROCKS_SETTER(AssignOnlyOwnerSee, onlyOwnerSee_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent", Name = "holdout",
+                   Edit, Advanced, Category = "Rendering",
                    Help = "Render as a holdout that cuts out the image alpha.")
     bool holdout_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "treatAsBackgroundForOcclusion", Edit, Advanced,
-                   Category = "Rendering",
+    ROCKS_SETTER(AssignHoldout, holdout_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "treatAsBackgroundForOcclusion", Edit, Advanced, Category = "Rendering",
                    Help = "Treat the primitive as background when testing occlusion.")
     bool treatAsBackgroundForOcclusion_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "useAsOccluder", Edit, Advanced, Category = "Rendering",
+    ROCKS_SETTER(AssignTreatAsBackgroundForOcclusion, treatAsBackgroundForOcclusion_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "useAsOccluder", Edit, Advanced, Category = "Rendering",
                    Help = "Use the primitive to occlude others.")
     bool useAsOccluder_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "renderCustomDepth", Edit, Advanced, Category = "Rendering",
+    ROCKS_SETTER(AssignUseAsOccluder, useAsOccluder_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent", Name = "selectable")
+    bool selectable_ = true;
+    ROCKS_SETTER(AssignSelectable, selectable_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "renderCustomDepth", Edit, Advanced, Category = "Rendering",
                    DisplayName = "Render CustomDepth Pass",
                    Help = "Draw the primitive into the custom depth buffer.")
     bool renderCustomDepth_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "customDepthStencilValue", Edit, Advanced,
-                   Category = "Rendering", EnableIf = "renderCustomDepth", Min = 0, Max = 255,
+    ROCKS_SETTER(AssignRenderCustomDepth, renderCustomDepth_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "customDepthStencilValue", Edit, Advanced, Category = "Rendering",
+                   EnableIf = "renderCustomDepth", Min = 0, Max = 255,
                    DisplayName = "CustomDepth Stencil Value",
                    Help = "Stencil value written with custom depth.")
     int32 customDepthStencilValue_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "customDepthStencilWriteMask", Edit, Advanced,
-                   Category = "Rendering", EnableIf = "renderCustomDepth",
-                   Help = "Stencil bits written with custom depth.")
+    ROCKS_SETTER(AssignCustomDepthStencilValue, customDepthStencilValue_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "customDepthStencilWriteMask", Edit, Advanced, Category = "Rendering",
+                   EnableIf = "renderCustomDepth", Help = "Stencil bits written with custom depth.")
     RendererStencilMask customDepthStencilWriteMask_ = RendererStencilMask::Default;
-    ROCKS_PROPERTY(ReadOnly, Name = "translucencySortPriority", Edit, Advanced,
-                   Category = "Rendering",
+    ROCKS_SETTER(AssignCustomDepthStencilWriteMask, customDepthStencilWriteMask_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnCustomPrimitiveDataAssigned",
+                   Name = "customPrimitiveData", Edit, Advanced, Category = "Rendering",
+                   MaxElements = 36, DisplayName = "Custom Primitive Data Defaults",
+                   Help = "Values that material parameters using custom primitive data read by "
+                          "index.")
+    Array<float> customPrimitiveData_;
+    ROCKS_SETTER(AssignCustomPrimitiveData, customPrimitiveData_)
+    // 실행 중에 정한 값이다(hasCustomPrimitiveDataOverride_가 참일 때만 뜻이 있다 — 저장하지
+    // 않는다).
+    ROCKS_NATIVE() Array<float> customPrimitiveDataOverride_;
+    ROCKS_NATIVE() bool hasCustomPrimitiveDataOverride_ = false;
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "translucencySortPriority", Edit, Advanced, Category = "Rendering",
                    Help = "Sort order among translucent primitives. Higher values draw later.")
     int32 translucencySortPriority_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "translucencySortDistanceOffset", Edit, Advanced,
-                   Category = "Rendering", Units = "Centimeters",
+    ROCKS_SETTER(AssignTranslucencySortPriority, translucencySortPriority_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "translucencySortDistanceOffset", Edit, Advanced, Category = "Rendering",
+                   Units = "Centimeters",
                    Help = "Offset added to the camera distance used to sort translucency.")
     float translucencySortDistanceOffset_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "lightingChannels", Edit, Advanced, Category = "Lighting",
+    ROCKS_SETTER(AssignTranslucencySortDistanceOffset, translucencySortDistanceOffset_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "lightingChannels", Edit, Advanced, Category = "Lighting",
                    Help = "Lighting channels that affect the primitive.")
     rocks::LightingChannels lightingChannels_;
-    ROCKS_PROPERTY(ReadOnly, Name = "lightmapType", Edit, Advanced, Category = "Lighting",
+    ROCKS_SETTER(AssignLightingChannels, lightingChannels_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent", Name = "lightmapType",
+                   Edit, Advanced, Category = "Lighting",
                    Help = "How the primitive receives precomputed lighting.")
     rocks::LightmapType lightmapType_ = rocks::LightmapType::Default;
+    ROCKS_SETTER(AssignLightmapType, lightmapType_)
 #if ROCKS_WITH_EDITOR_DATA
     ROCKS_PROPERTY(EditorOnly, ReadOnly, Name = "lightBakeSettings", Edit, Advanced,
-                   Category = "Lighting", Help = "Settings of the light bake.")
+                   Category = "Lighting",
+                   EnableIf = "mobility != ComponentMobility::Movable || lightmapType == "
+                              "LightmapType::ForceSurface",
+                   Help = "Settings of the light bake.")
     LightBakePrimitiveSettings lightBakeSettings_;
+    ROCKS_SETTER(AssignLightBakeSettings, lightBakeSettings_)
 #endif
-    ROCKS_PROPERTY(ReadOnly, Name = "boundsScale", Edit, Advanced, Category = "Rendering", Min = 0,
-                   ExclusiveMin, SliderMin = 1, SliderMax = 10,
-                   Help = "Scale applied to the bounds used for culling.")
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnBoundsScaleAssigned", Name = "boundsScale", Edit,
+                   Advanced, Category = "Rendering", Min = 0, ExclusiveMin, SliderMin = 1,
+                   SliderMax = 10, Help = "Scale applied to the bounds used for culling.")
     float boundsScale_ = 1.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "generateOverlapEvents", Edit, Category = "Collision",
+    ROCKS_SETTER(AssignBoundsScale, boundsScale_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnPhysicsFieldAssigned",
+                   Name = "generateOverlapEvents", Edit, Category = "Collision",
                    Help = "Generate overlap events with other primitives.")
     bool generateOverlapEvents_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "multiBodyOverlap", Edit, Advanced, Category = "Collision",
+    ROCKS_SETTER(AssignGenerateOverlapEvents, generateOverlapEvents_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnPhysicsFieldAssigned", Name = "multiBodyOverlap",
+                   Edit, Advanced, Category = "Collision",
                    Help = "Report overlaps per physics body instead of once per component.")
     bool multiBodyOverlap_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "alwaysCreatePhysicsState", Edit, Advanced,
-                   Category = "Collision",
+    ROCKS_SETTER(AssignMultiBodyOverlap, multiBodyOverlap_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnPhysicsFieldAssigned",
+                   Name = "alwaysCreatePhysicsState", Edit, Advanced, Category = "Collision",
                    Help = "Create the physics state even when collision is disabled.")
     bool alwaysCreatePhysicsState_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "canCharacterStepUpOn", Edit, Category = "Collision",
+    ROCKS_SETTER(AssignAlwaysCreatePhysicsState, alwaysCreatePhysicsState_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "canCharacterStepUpOn", Edit, Category = "Collision",
                    Help = "Whether characters can step up onto the primitive.")
     rocks::CanBeCharacterBase canCharacterStepUpOn_ = rocks::CanBeCharacterBase::Yes;
-    ROCKS_PROPERTY(ReadOnly, Name = "canEverAffectNavigation", Edit, Advanced,
-                   Category = "Navigation",
+    ROCKS_SETTER(AssignCanCharacterStepUpOn, canCharacterStepUpOn_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnNavigationFieldAssigned",
+                   Name = "canEverAffectNavigation", Edit, Advanced, Category = "Navigation",
                    Help = "Whether the primitive can ever affect navigation mesh generation.")
     bool canEverAffectNavigation_ = false;
+    ROCKS_SETTER(AssignCanEverAffectNavigation, canEverAffectNavigation_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnNavigationFieldAssigned",
+                   Name = "fillCollisionUnderneathForNavigation", Edit, Category = "Navigation",
+                   Help = "Prevent the navigation mesh from being generated under the surface of "
+                          "the primitive.")
+    bool fillCollisionUnderneathForNavigation_ = false;
+    ROCKS_SETTER(AssignFillCollisionUnderneathForNavigation, fillCollisionUnderneathForNavigation_)
 
 protected:
     // SetCollisionProfileName이 성공한 뒤 부른다(파생이 profile에 딸린 자기 상태를 고친다 — UE
@@ -1457,6 +1729,13 @@ protected:
     // 30.3절). 기본은 아무것도 하지 않는다.
     virtual void OnCollisionProfileNameSet() noexcept {
     }
+
+    // customPrimitiveData 편집과 실행 취소의 Apply다. 실행 중 값을 버리고 Render 다시 보내기를
+    // 미룬다(EngineRuntime 24.3.10절).
+    void OnCustomPrimitiveDataAssigned() noexcept;
+
+    // 실행 중 값을 버린다. Render 다시 보내기는 부르는 쪽이 표시한다.
+    void DropCustomPrimitiveDataOverride() noexcept;
 
     // 등록 때 이름을 해석한다: profile 값이면 body에 옮기고, 표에 없으면 경고를 한 번 남긴다
     // (CollisionProfileMissing — CollisionData 9절 CD2). 파생이 재정의하면 이것을 먼저 부른다.
@@ -1490,6 +1769,10 @@ protected:
     // body를 만들 때·weld할 때와 재질이 바뀔 때 부른다. 기본은 비움(삼각형이 없거나 슬롯 재질을
     // 모르는 컴포넌트 — 모든 삼각형이 부분 재질). 오류: 할당 실패.
     virtual Result<void> BuildTriangleMaterials(Array<BodyMaterial>& out) const noexcept;
+
+    // 물리 상태가 있거나 원하면 지금 값으로 body를 다시 만들고 풀린 자손을 합친다(편집 뒤 — 실패는
+    // Warning SystemStateRecreateFailed).
+    void RebuildBody() noexcept;
 
     // 재질을 기다리느라 만들지 않은 body를 만든다(등록돼 있고 상태가 없으며 이제 원할 때 — 실패는
     // Warning SystemStateRecreateFailed). 만들면 루트로서 자손을 합친다(UE ApplyWeldOnChildren).
@@ -1535,6 +1818,15 @@ protected:
     // weldSimulatedBodies 부착이면 weld한다(UE AttachToComponent — 7.1.23절).
     void OnAttachedToParent(const AttachmentRules& rules) noexcept override;
 
+    // body의 운동 종류를 다시 정한다. 다시 이쪽이 옮기게 됐고 용접되지 않은 채 붙어 있으면 켤 때와
+    // 같이 뗀다. 뼈마다 body를 가진 파생은 따로 재정의한다.
+    void OnMovedByServerChanged() noexcept override;
+    // 서버와 같게 용접하거나 푼다. 자기나 부모의 body가 아직 없으면 기억했다가 body가 생길 때 한다.
+    // 떼면 잊는다.
+    void ApplyReceivedWeld(bool welded) noexcept override;
+    // 다시 이쪽이 옮긴다. 서버의 용접을 따르던 것을 잊는다. 아직 하지 못한 용접은 남긴다.
+    void ReleaseReceivedWeld() noexcept;
+
     // 소유 Actor 충돌 표지가 바뀌면 body 필터만 갱신한다(UE OnActorEnableCollisionChanged —
     // UpdatePhysicsFilterData). body를 만들거나 지우지 않고 overlap도 갱신하지 않는다(Actor가 한
     // 번). 파생이 재정의하면 이것을 부른다.
@@ -1544,8 +1836,17 @@ protected:
     // 형상으로 다시 weld한다(7.1.23절). body가
     // 있으면 BuildBodyGeometry의 새 값으로 형상을 바꾼다. 실패하면 이전 형상을 두고 Warning
     // BodyShapeUpdateFailed다. 그다음 overlap을 갱신한다(UE 형상 setter의 bUpdateOverlaps —
-    // 7.1.11절).
-    void UpdateBodyGeometry() noexcept;
+    // 7.1.11절). 이전 형상을 둔 채 끝났으면 false다.
+    bool UpdateBodyGeometry() noexcept;
+
+    // UpdateBodyGeometry와 같되, 원소가 생기거나 모두 없어지는 변경까지 맞춘다: 물리 상태가 새로
+    // 필요하면 만들고(weld할 자손도 다시 합친다) 필요 없어지면 지운다. 등록 전이면 아무것도 하지
+    // 않는다. body를 만들지 못했거나 이전 형상을 두었으면 false다(원인은 Warning으로 남는다).
+    //
+    // 사용 예(실행 중에 원소 수가 바뀌는 파생):
+    //   convexes_.Clear();
+    //   (void)RefreshBodyGeometry();
+    bool RefreshBodyGeometry() noexcept;
 
     // bodySettings.simulatePhysics 값만 바꾼다(떼기·body 변경 없음 — SetSimulatePhysics를
     // 재정의하는 파생이 쓴다, PhysicsModule 9.5절 PH9d2).
@@ -1612,6 +1913,12 @@ protected:
     // null이다. 뼈마다 body를 가진 파생(SkeletalMeshComponent)은 그 뼈 body 실행 값을 돌려준다.
     virtual BodySettings* WeldBodySettings(PhysicsBodyHandle body) noexcept {
         return !body.IsNull() && body == bodyHandle_ ? &bodySettings_ : nullptr;
+    }
+
+    // 서버가 옮기는 동안 이 component가 가진 body의 시뮬레이션도 멈추는지다. 뼈마다 body를 가진
+    // 파생은 루트일 때만 멈춘다(SceneComponent::IsRootMovedByServer).
+    virtual bool ServerHoldsBodies() const noexcept {
+        return IsMovedByServer();
     }
 
     virtual const BodySettings* WeldBodySettings(PhysicsBodyHandle body) const noexcept {
@@ -1700,6 +2007,17 @@ private:
     // 자기 body가 있고 Dynamic이면 weld됐거나 autoWeld인 자식을 따라 물리 충돌이 있는 자손을 합친다
     // (UE ApplyWeldOnChildren — 대상을 먼저 모은다).
     void ApplyWeldOnChildren() noexcept;
+    // body를 다시 만든 뒤 풀렸던 자손을 합친다(자기가 weld 부분이면 그 루트가 합친다).
+    void WeldChildrenAfterRecreate() noexcept;
+    // 용접할 때 Dynamic으로 칠 루트인지다. 서버가 위치를 정하는 루트의 body는 이쪽에서만
+    // Kinematic이므로 설정값으로 본다. 그래야 용접된 모양이 서버와 같고, 다시 이쪽이 옮길 때 body의
+    // 운동 종류만 바꾸면 된다.
+    bool WeldsLikeDynamic() const noexcept;
+    // 자기 body의 운동 종류를 지금 설정과 상태에 맞춘다. 용접됐거나 Static이면 하지 않는다.
+    void RefreshBodyMotion() noexcept;
+    // 서버의 용접을 기다리는 자손을 합친다. body가 생긴 뒤에 부른다.
+    void WeldReceivedDescendants() noexcept;
+    static void WeldReceivedBelow(World& world, ObjectHandle node) noexcept;
     // weld됐거나 autoWeld인 자식을 따라 내려가며 targets 끝에 더한다(UE GetWeldedBodies(…, true)).
     void CollectWeldTargets(Array<ObjectHandle>& targets) noexcept;
     // 자기 body를 다시 만들어도 되는지다(등록·물리 상태 있음, 파괴 대기·World 정리 아님).
@@ -1766,37 +2084,61 @@ private:
     Result<void> EditCustomCollision(Edit&& edit) noexcept;
 
     // 빈 값 = 클래스 기본(DefaultCollisionProfileName).
-    ROCKS_PROPERTY(ReadOnly, Name = "collisionProfileName", Edit, Category = "Collision",
+    void OnBoundsScaleAssigned() noexcept;
+    // 직접 바꾼 충돌 필드 둘을 통지한다(실행 중 API — 값은 이미 썼다).
+    Result<void> NotifyCollisionFields() noexcept;
+
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnPhysicsFieldAssigned",
+                   Name = "collisionProfileName", Edit, Category = "Collision",
                    DisplayName = "Collision Presets",
                    Help = "Collision profile name. Empty uses the class default profile.")
     String collisionProfileName_;
-    ROCKS_PROPERTY(ReadOnly, Name = "bodySettings", Edit, Category = "Collision", FlattenStruct)
+    ROCKS_SETTER(AssignCollisionProfileName, collisionProfileName_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnPhysicsFieldAssigned", Name = "bodySettings", Edit,
+                   Category = "Collision", FlattenStruct)
     BodySettings bodySettings_;
+    ROCKS_SETTER(AssignBodySettings, bodySettings_)
     // 실효 body 물리 재질 값이다(실행 상태 — 원천은 재질 에셋 참조, PH7a2).
     ROCKS_NATIVE() BodyMaterial bodyMaterial_;
     // 해석 접점이 넣은 override 재질 값이다(실행 상태 — hasOverrideMaterial_이 참일 때만 뜻이
     // 있다).
     ROCKS_NATIVE() BodyMaterial overrideMaterial_;
     ROCKS_NATIVE() bool hasOverrideMaterial_ = false;
+    // 지금 요청해 둔 override 재질이다(놓으면 null).
+    ROCKS_NATIVE() AssetId requestedMaterial_;
     // body(또는 weld 부분)에 들어간 재질 값이다(접촉 값만 바꿀 때 질량 값을 두려고 쥔다).
     ROCKS_NATIVE() BodyMaterial sceneMaterial_;
-    ROCKS_PROPERTY(ReadOnly, Name = "ignoreRadialImpulse", Edit, Category = "Physics",
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "ignoreRadialImpulse", Edit, Category = "Physics",
                    Help = "Ignore radial impulses.")
     bool ignoreRadialImpulse_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "ignoreRadialForce", Edit, Category = "Physics",
+    ROCKS_SETTER(AssignIgnoreRadialImpulse, ignoreRadialImpulse_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "ignoreRadialForce", Edit, Category = "Physics",
                    Help = "Ignore radial forces.")
     bool ignoreRadialForce_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "returnMaterialOnMove", Edit, Advanced, Category = "Collision",
+    ROCKS_SETTER(AssignIgnoreRadialForce, ignoreRadialForce_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "returnMaterialOnMove", Edit, Advanced,
+                   Category = "Collision",
                    Help = "Return the physical material in sweep hits when moving.")
     bool returnMaterialOnMove_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "traceComplexOnMove", Edit, Advanced, Category = "Collision",
-                   Help = "Sweep against complex collision when moving.")
+    ROCKS_SETTER(AssignReturnMaterialOnMove, returnMaterialOnMove_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "traceComplexOnMove", Edit, Advanced,
+                   Category = "Collision", Help = "Sweep against complex collision when moving.")
     bool traceComplexOnMove_ = false;
+    ROCKS_SETTER(AssignTraceComplexOnMove, traceComplexOnMove_)
     // 물리 body다(실행 상태 — 저장하지 않는다).
     ROCKS_NATIVE() PhysicsBodyHandle bodyHandle_;
     // weld 루트 컴포넌트와 그 body다(7.1.23절 — 실행 상태).
     ROCKS_NATIVE() ObjectHandle weldRoot_;
     ROCKS_NATIVE() PhysicsBodyHandle weldBody_;
+    // 서버에서 받은 용접 여부다(ApplyReceivedWeld). Local이면 이쪽 설정이 정한다.
+    enum class WeldAuthority : uint8 {
+        Local,
+        Welded,
+        Separate
+    };
+    ROCKS_NATIVE() WeldAuthority weldAuthority_ = WeldAuthority::Local;
+    // weldAuthority_를 바꾸고 World의 받은 용접 수를 맞춘다.
+    void SetWeldAuthority(WeldAuthority authority) noexcept;
     // weld 자식이 API를 전달하는 동안 루트 API가 쓸 weld body다(ForwardToWeldRoot가 호출 동안만
     // 둔다 — PhysicsModule 9.9.7절 PH9e8b, 실행 상태).
     ROCKS_NATIVE() PhysicsBodyHandle forwardedWeldBody_;

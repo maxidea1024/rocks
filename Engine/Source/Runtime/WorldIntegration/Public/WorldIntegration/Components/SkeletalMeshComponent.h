@@ -3,19 +3,26 @@
 #include <Animation/AnimationClip.h>
 #include <Animation/Composition/AnimationCompositionHandle.h>
 #include <Animation/RootMotionMode.h>
+#include <AnimationGraph/AnimationGraph.h>
+#include <AnimationGraph/AnimationStateChange.h>
+#include <AnimationGraph/AnimationTransitionRequestOptions.h>
+#include <AnimationGraph/AnimationValueRef.h>
+#include <AnimationGraph/AnimationValueSlot.h>
+#include <AnimationRuntime/Blend/AnimationBlendEventHit.h>
 #include <AnimationRuntime/ClipBinding.h>
 #include <AnimationRuntime/ClipBindingReport.h>
-#include <AnimationRuntime/ClipEventDispatch.h>
 #include <AnimationRuntime/ClipEventHit.h>
-#include <AnimationRuntime/ClipEventStateTracker.h>
 #include <AnimationRuntime/Composition/AnimationCompositionLink.h>
+#include <AnimationRuntime/Composition/AnimationCompositionRootMotionSource.h>
+#include <AnimationRuntime/Composition/AnimationCompositionRootMotionSourceList.h>
 #include <AnimationRuntime/CurveSet.h>
-#include <AnimationRuntime/QueuedClipEvent.h>
+#include <Base/Compiler.h>
 #include <Base/NumericLimits.h>
 #include <Cloth/ClothCollisionData.h>
 #include <Cloth/ClothSimResult.h>
 #include <Cloth/ClothTeleportMode.h>
 #include <Core/Delegate.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/RandomStream.h>
 #include <Core/Optional.h>
@@ -36,15 +43,24 @@
 #include <WorldIntegration/Components/AnimationCompositionScriptStatus.h>
 #include <WorldIntegration/Components/AnimationCompositionShared.h>
 #include <WorldIntegration/Components/AnimationCompositionStatus.h>
+#include <WorldIntegration/Components/AnimationGraphParameterValue.h>
+#include <WorldIntegration/Components/AnimationGraphShared.h>
+#include <WorldIntegration/Components/AnimationLayerChoice.h>
 #include <WorldIntegration/Components/AnimationSlotClipShared.h>
 #include <WorldIntegration/Components/AnimationMode.h>
 #include <WorldIntegration/Components/AnimationSlotLayer.h>
 #include <WorldIntegration/Components/ClipEventPhase.h>
 #include <WorldIntegration/Components/ClipInSlotOptions.h>
 #include <WorldIntegration/Components/SkeletalMeshAnimationAdvance.h>
+#include <WorldIntegration/Components/SkeletalMeshAnimationDescription.h>
+#include <WorldIntegration/Components/SkeletalMeshAnimationLine.h>
 #include <WorldIntegration/Components/SkeletalMeshClipEvent.h>
+#include <WorldIntegration/Components/SkeletalMeshClipEventChannel.h>
+#include <WorldIntegration/Components/SkeletalMeshGraphRole.h>
 #include <WorldIntegration/Components/KinematicBonesUpdateToPhysics.h>
 #include <WorldIntegration/Components/PhysicsTransformUpdateMode.h>
+#include <WorldIntegration/Components/PreviewBaseClipState.h>
+#include <WorldIntegration/Components/PreviewBoneOffset.h>
 #include <World/Movement/IRootMotionProvider.h>
 #include <World/Physics/BodyForce.h>
 #include <World/Physics/BodyKinematics.h>
@@ -57,12 +73,26 @@ namespace rocks {
 
 class AnimationComposition;
 class ClothSimulationInteractor;
+class NamePool;
 class SkeletalMeshAnimationCompositions;
+class SkeletalMeshAnimationText;
+class SkeletalMeshBlendPlayback;
 class SkeletalMeshClothInstance;
+class SkeletalMeshGraphPlayback;
+class SkeletalMeshInertialPose;
+struct AnimationGraphEvaluation;
+struct AnimationGraphTrace;
+struct AnimationBlendSamplePlayback;
+struct AnimationBlendShared;
+struct AnimationInertialRequest;
 struct ClothEnvironmentBody;
+struct SkeletalMeshAnimationSource;
 struct SkeletalMeshBoneQuery;
 struct ClothSimulationUpdate;
 struct SkeletalMeshClothSources;
+struct SkeletalMeshPostProcess;
+struct SkeletalMeshPreviewBase;
+struct SkeletalMeshPreviewPose;
 
 // 스켈레탈 메시를 애니메이션하는 컴포넌트다(UE USkeletalMeshComponent — Docs/Design/EngineRuntime
 // 38장). SkinnedMeshComponent의 구체 타입이다. 애니메이션·물리 데이터 필드와 morph override
@@ -112,7 +142,7 @@ public:
     }
 
     // 모드를 바꾼다(UE SetAnimationMode). enableAnimation 거짓이면 Warning 뒤 무동작이다. 같은
-    // 모드면 무동작이고, 등록된 동안 단일 노드 조건이 바뀌면 시작·끝낸다(38.10절).
+    // 모드면 무동작이고, 등록된 동안이면 앞 모드의 재생을 끝내고 새 모드의 것을 시작한다.
     void SetAnimationMode(rocks::AnimationMode mode) noexcept;
 
     // 단일 클립 모드가 재생할 애니메이션이다(UE AnimationData.AnimToPlay).
@@ -129,7 +159,7 @@ public:
     }
 
     void SetInitialLooping(bool looping) noexcept {
-        Change(initialLooping_, looping);
+        StoreOnly(&SkeletalMeshComponent::AssignInitialLooping, looping);
     }
 
     bool InitialPlaying() const noexcept {
@@ -137,10 +167,11 @@ public:
     }
 
     void SetInitialPlaying(bool playing) noexcept {
-        Change(initialPlaying_, playing);
+        StoreOnly(&SkeletalMeshComponent::AssignInitialPlaying, playing);
     }
 
-    // 시작 위치(초)다. 오류: 비유한(길이로 자르기는 재생 시작 때 — UE ValidatePosition).
+    // 시작 위치다. 단위는 Position과 같다. 오류: 비유한(길이로 자르기는 재생 시작 때 — UE
+    // ValidatePosition).
     float InitialPosition() const noexcept {
         return initialPosition_;
     }
@@ -154,6 +185,13 @@ public:
 
     Result<void> SetInitialPlayRate(float rate) noexcept;
 
+    // animationToPlay가 애니메이션 블렌드일 때의 시작 입력이다. 오류: 비유한.
+    Vec2 InitialBlendInput() const noexcept {
+        return initialBlendInput_;
+    }
+
+    Result<void> SetInitialBlendInput(Vec2 input) noexcept;
+
     // 모든 애니메이션 속도 배율이다. 오류: 음수·비유한(Rocks 결정 — UE는 검증이 없다).
     float GlobalAnimRateScale() const noexcept {
         return globalAnimRateScale_;
@@ -166,14 +204,14 @@ public:
     }
 
     void SetPauseAnims(bool value) noexcept {
-        Change(pauseAnims_, value);
+        ChangeField(&SkeletalMeshComponent::AssignPauseAnims, value);
     }
 
     bool EnablesAnimation() const noexcept {
         return enableAnimation_;
     }
 
-    // 켜면 등록된 단일 노드 모드에서 단일 노드를 시작한다(이미 있으면 그대로). 꺼도 단일 노드
+    // 켜면 모드에 맞는 단일 노드나 애니메이션 그래프를 시작한다(이미 있으면 그대로). 꺼도 재생
     // 상태는 남고 Tick이 pose를 진행하지 않는다(UE SetEnableAnimation — 38.10절).
     void SetEnableAnimation(bool value) noexcept;
 
@@ -182,7 +220,7 @@ public:
     }
 
     void SetUseRefPoseOnInitAnim(bool value) noexcept {
-        Change(useRefPoseOnInitAnim_, value);
+        ChangeField(&SkeletalMeshComponent::AssignUseRefPoseOnInitAnim, value);
     }
 
     bool AllowsAnimCurveEvaluation() const noexcept {
@@ -190,7 +228,7 @@ public:
     }
 
     void SetAllowAnimCurveEvaluation(bool value) noexcept {
-        Change(allowAnimCurveEvaluation_, value);
+        ChangeField(&SkeletalMeshComponent::AssignAllowAnimCurveEvaluation, value);
     }
 
     bool PropagatesCurvesToFollowers() const noexcept {
@@ -198,7 +236,7 @@ public:
     }
 
     void SetPropagateCurvesToFollowers(bool value) noexcept {
-        Change(propagateCurvesToFollowers_, value);
+        ChangeField(&SkeletalMeshComponent::AssignPropagateCurvesToFollowers, value);
     }
 
     bool SuppressesNotifyEventDispatch() const noexcept {
@@ -206,7 +244,7 @@ public:
     }
 
     void SetSuppressNotifyEventDispatch(bool value) noexcept {
-        Change(suppressNotifyEventDispatch_, value);
+        ChangeField(&SkeletalMeshComponent::AssignSuppressNotifyEventDispatch, value);
     }
 
     bool SkipsSkeletonUpdate() const noexcept {
@@ -214,7 +252,7 @@ public:
     }
 
     void SetNoSkeletonUpdate(bool value) noexcept {
-        Change(noSkeletonUpdate_, value);
+        ChangeField(&SkeletalMeshComponent::AssignNoSkeletonUpdate, value);
     }
 
     bool ForcesRefPose() const noexcept {
@@ -222,7 +260,7 @@ public:
     }
 
     void SetForceRefPose(bool value) noexcept {
-        Change(forceRefPose_, value);
+        ChangeField(&SkeletalMeshComponent::AssignForceRefPose, value);
     }
 
     // --- 물리(38.9절 — 데이터만, 적용 CR16) ---
@@ -232,7 +270,7 @@ public:
     }
 
     void SetKinematicBonesUpdateType(rocks::KinematicBonesUpdateToPhysics type) noexcept {
-        Change(kinematicBonesUpdateType_, type);
+        ChangeField(&SkeletalMeshComponent::AssignKinematicBonesUpdateType, type);
     }
 
     rocks::PhysicsTransformUpdateMode PhysicsTransformUpdateMode() const noexcept {
@@ -240,7 +278,7 @@ public:
     }
 
     void SetPhysicsTransformUpdateMode(rocks::PhysicsTransformUpdateMode mode) noexcept {
-        Change(physicsTransformUpdateMode_, mode);
+        ChangeField(&SkeletalMeshComponent::AssignPhysicsTransformUpdateMode, mode);
     }
 
     bool UpdatesOverlapsOnAnimationFinalize() const noexcept {
@@ -248,7 +286,7 @@ public:
     }
 
     void SetUpdateOverlapsOnAnimationFinalize(bool value) noexcept {
-        Change(updateOverlapsOnAnimationFinalize_, value);
+        ChangeField(&SkeletalMeshComponent::AssignUpdateOverlapsOnAnimationFinalize, value);
     }
 
     bool EnablesPhysicsOnDedicatedServer() const noexcept {
@@ -256,7 +294,7 @@ public:
     }
 
     void SetEnablePhysicsOnDedicatedServer(bool value) noexcept {
-        Change(enablePhysicsOnDedicatedServer_, value);
+        ChangeField(&SkeletalMeshComponent::AssignEnablePhysicsOnDedicatedServer, value);
     }
 
     bool UpdatesMeshWhenKinematic() const noexcept {
@@ -264,7 +302,7 @@ public:
     }
 
     void SetUpdateMeshWhenKinematic(bool value) noexcept {
-        Change(updateMeshWhenKinematic_, value);
+        ChangeField(&SkeletalMeshComponent::AssignUpdateMeshWhenKinematic, value);
     }
 
     bool UpdatesJointsFromAnimation() const noexcept {
@@ -272,7 +310,7 @@ public:
     }
 
     void SetUpdateJointsFromAnimation(bool value) noexcept {
-        Change(updateJointsFromAnimation_, value);
+        ChangeField(&SkeletalMeshComponent::AssignUpdateJointsFromAnimation, value);
     }
 
     bool DisablesRigidBodyAnimNode() const noexcept {
@@ -280,7 +318,7 @@ public:
     }
 
     void SetDisableRigidBodyAnimNode(bool value) noexcept {
-        Change(disableRigidBodyAnimNode_, value);
+        ChangeField(&SkeletalMeshComponent::AssignDisableRigidBodyAnimNode, value);
     }
 
     bool DisablesAnimDynamicsAnimNode() const noexcept {
@@ -288,7 +326,7 @@ public:
     }
 
     void SetDisableAnimDynamicsAnimNode(bool value) noexcept {
-        Change(disableAnimDynamicsAnimNode_, value);
+        ChangeField(&SkeletalMeshComponent::AssignDisableAnimDynamicsAnimNode, value);
     }
 
     bool DefersKinematicBoneUpdate() const noexcept {
@@ -296,7 +334,7 @@ public:
     }
 
     void SetDeferKinematicBoneUpdate(bool value) noexcept {
-        Change(deferKinematicBoneUpdate_, value);
+        ChangeField(&SkeletalMeshComponent::AssignDeferKinematicBoneUpdate, value);
     }
 
     bool EnablesPerPolyCollision() const noexcept {
@@ -316,7 +354,7 @@ public:
     }
 
     void SetSkipKinematicUpdateWhenInterpolating(bool value) noexcept {
-        Change(skipKinematicUpdateWhenInterpolating_, value);
+        ChangeField(&SkeletalMeshComponent::AssignSkipKinematicUpdateWhenInterpolating, value);
     }
 
     bool SkipsBoundsUpdateWhenInterpolating() const noexcept {
@@ -324,7 +362,7 @@ public:
     }
 
     void SetSkipBoundsUpdateWhenInterpolating(bool value) noexcept {
-        Change(skipBoundsUpdateWhenInterpolating_, value);
+        ChangeField(&SkeletalMeshComponent::AssignSkipBoundsUpdateWhenInterpolating, value);
     }
 
     // --- 천(Docs/Design/ClothSimulation 4장·13.3절 — CX7b1b1) ---
@@ -336,7 +374,7 @@ public:
     }
 
     void SetAllowClothActors(bool allow) noexcept {
-        Change(allowClothActors_, allow);
+        StoreOnly(&SkeletalMeshComponent::AssignAllowClothActors, allow);
     }
 
     // 천 진행을 끈다(UE bDisableClothSimulation — 천 항목은 돌지만 진행하지 않는다).
@@ -345,7 +383,7 @@ public:
     }
 
     void SetDisableClothSimulation(bool value) noexcept {
-        Change(disableClothSimulation_, value);
+        ChangeField(&SkeletalMeshComponent::AssignDisableClothSimulation, value);
     }
 
     // 주변 정적 충돌을 천 외부 충돌로 모은다(UE bCollideWithEnvironment — 모으기는 CX7c).
@@ -354,7 +392,7 @@ public:
     }
 
     void SetCollideWithEnvironment(bool value) noexcept {
-        Change(collideWithEnvironment_, value);
+        ChangeField(&SkeletalMeshComponent::AssignCollideWithEnvironment, value);
     }
 
     // 외부 충돌을 프레임마다 다시 모은다(UE bForceCollisionUpdate — CX7c).
@@ -363,7 +401,7 @@ public:
     }
 
     void SetForceCollisionUpdate(bool value) noexcept {
-        Change(forceCollisionUpdate_, value);
+        ChangeField(&SkeletalMeshComponent::AssignForceCollisionUpdate, value);
     }
 
     // 컴포넌트 이동 속도를 천에 넘기는 비율이다(UE ClothVelocityScale, 0–1). 오류: 비유한·범위 밖
@@ -380,7 +418,7 @@ public:
     }
 
     void SetResetAfterTeleport(bool value) noexcept {
-        Change(resetAfterTeleport_, value);
+        ChangeField(&SkeletalMeshComponent::AssignResetAfterTeleport, value);
     }
 
     // 렌더 섞기 무게다(UE ClothBlendWeight — 1 = 시뮬레이션만, 0 = skin만). 오류: 비유한.
@@ -396,7 +434,7 @@ public:
     }
 
     void SetWaitForParallelClothTask(bool value) noexcept {
-        Change(waitForParallelClothTask_, value);
+        ChangeField(&SkeletalMeshComponent::AssignWaitForParallelClothTask, value);
     }
 
     // 최대 거리 배율이다(UE ClothMaxDistanceScale — 저장하지 않는 실행 값, 0–MaxClothScale).
@@ -497,9 +535,10 @@ public:
     Mat4d RootBoneWorldMatrix() const noexcept;
 
     // 천 인스턴스를 지우고 다시 만든다(UE RecreateClothingActors — 13.3.5절). 등록된 컴포넌트가
-    // 물리 장면이 있는 Game·Tryout World에 있고 allowClothActors ∧ CVar physics.cloth.enabled이고
-    // 메시에 쓰이는 천이 있을 때만 만든다(아니면 지우기만 하고 성공이다). 만든 직후 결과는 비어
-    // 있고 첫 천 진행 뒤에 생긴다(13.3.5절 8). 등록·메시 교체는 이 함수를 스스로 부른다.
+    // 물리 장면이 있는 World(Editor World 제외 — Preview는 된다)에 있고 allowClothActors ∧ CVar
+    // physics.cloth.enabled이고 메시에 쓰이는 천이 있을 때만 만든다(아니면 지우기만 하고 성공이다).
+    // 만든 직후 결과는 비어 있고 첫 천 진행 뒤에 생긴다(13.3.5절 8). 등록·메시 교체는 이 함수를
+    // 스스로 부른다.
     //
     // 사용 예:
     //   mesh.SetAllowClothActors(true);
@@ -579,7 +618,8 @@ public:
 
     // 렌더에 넘길 천 값을 out에 채운다(UE GetUpdateClothSimulationData_AnyThread — 13.5.4절, 게임
     // 스레드). 묶인 follower는 leader 결과·자기 섞기 무게, 묶이지 않고 진행이 켜진 컴포넌트는 자기
-    // 결과·섞기 무게다. 그 밖이거나 결과가 없으면 results가 비고 blendWeight는 0이다.
+    // 결과·섞기 무게다. 그 밖이거나 결과가 없거나 결과 주인에 천 인스턴스가 없으면(천을 지움, 천
+    // 없는 메시) results가 비고 blendWeight는 0이다.
     // componentToWorld는 늘 컴포넌트 → 월드(scale 포함)다. out의 이전 내용은 지운다.
     // 오류: 할당 실패(OutOfMemory — results를 비우고 blendWeight 0).
     //
@@ -650,6 +690,8 @@ public:
     // 메시 bounds(기반)에 천 인스턴스 bounds를 더한다(UE CalcBounds·AddClothingBounds —
     // 13.3.10절). 천 결과를 되돌리면 bounds를 다시 잰다.
     ComponentBounds CalcBounds(const Transform& world) const noexcept override;
+    bool TryBoundsFromAssets(const Transform& world, ComponentAssetBoundsSource& source,
+                             ComponentBounds& bounds) const noexcept override;
 
     // 기반 지역 bounds가 있으면 천 인스턴스 bounds를 지역 공간에서 더한다(UE
     // a.CacheLocalSpaceBounds 기본 1 — 지역 bounds에 AddClothingBounds(Identity)).
@@ -658,7 +700,7 @@ public:
     // --- morph override(38.9절 — UE SetMorphTarget) ---
 
     // 이름 target의 override 값을 넣거나 바꾼다. removeZeroWeight이고 |value| ≤
-    // MorphOverrideZeroWeight면 뺀다. 적용은 다음 Tick(RefreshMorphTargets)이다. 오류: None 이름·
+    // MorphOverrideZeroWeight면 뺀다. 적용은 다음 Tick(ApplyMorphTargets)이다. 오류: None 이름·
     // 비유한 값(InvalidArgument), 할당 실패(값 유지).
     // target은 메시를 읽은 Registry 이름 pool의 Name이어야 한다(본·소켓 Name API와 같은 계약 —
     // Name 비교는 pool을 구별하므로 다른 pool의 같은 원문은 어떤 target과도 맞지 않는다).
@@ -680,13 +722,25 @@ public:
     }
 
     // morph 가중치를 0으로 하고 override를 예측 LOD target에 쓴다(follower는 leader override 뒤
-    // 자기 override — 38.9절). disableMorphTarget면 0으로 둔다.
-    void RefreshMorphTargets() noexcept;
+    // 자기 override — 38.9절). disableMorphTarget면 0으로 둔다. 가중치가 달라졌으면 skinning을 다시
+    // 쓰게 표시하고 참이다.
+    bool RefreshMorphTargets() noexcept;
+
+    // RefreshMorphTargets를 부르고, 가중치가 달라졌으면 skinning을 다시 쓰게 해 렌더러가 새 값을
+    // 받게 한다(38.9절). Tick이 부른다. World가 멈춘 동안 값을 보여야 하는 쪽은 프레임마다 직접
+    // 부른다. frame은 World의 지금 프레임 번호다. 같은 프레임에 이미 쓴 skinning은 다시 쓰지
+    // 않는다.
+    //
+    // 사용 예(멈춘 미리보기 World):
+    //   (void)mesh.SetMorphTarget(smileName, 0.8f);
+    //   mesh.ApplyMorphTargets(world.LastStep().frameIndex);
+    void ApplyMorphTargets(uint64 frame) noexcept;
 
     // 기반 Tick(LOD·follower pose·skinning) 뒤 morph를 다시 쓴다(UE RefreshBoneTransforms 순서).
     void OnTick(const TickContext& context) noexcept override;
 
-    // --- 단일 클립(38.10절 — CM7e1) ---
+    // --- 단일 재생(38.10절 — CM7e1, 애니메이션 블렌드는 Docs/Design/AnimationBlend 6.6절) ---
+    // 재생하는 애니메이션은 클립이거나 애니메이션 블렌드다. 이름의 Clip은 둘 다를 뜻한다.
 
     // 단일 노드가 활성인지다(UE single node instance가 있음 — 등록된 AnimationSingleNode에서
     // enableAnimation일 때 시작하고, 해제·모드 바꿈이 끝낸다).
@@ -694,18 +748,25 @@ public:
         return singleNodeActive_;
     }
 
-    // 지금 단일 클립이다(UE single node CurrentAsset — 저장하지 않는다). 단일 노드가 시작할 때
+    // 지금 애니메이션이다(UE single node CurrentAsset — 저장하지 않는다). 단일 노드가 시작할 때
     // animationToPlay로 잡고, 끝나면 null이다.
     const SoftObjectRef<AnimationAsset>& CurrentClip() const noexcept {
         return currentClip_;
     }
 
-    // 로드된 클립 사본이다(없으면 nullptr).
+    // 로드된 클립 사본이다. 로드 전이거나 블렌드를 재생하면 nullptr이다.
     const AnimationClipShared* LoadedClip() const noexcept {
         return loadedClip_.Get();
     }
 
-    // 메시·클립 사본이 묶였는지다(같은 스켈레톤·가산 아님·binding 성공 — 38.10절 CM7e1 4·5).
+    // 로드된 블렌드 사본이다. 로드 전이거나 클립을 재생하면 nullptr이다.
+    const AnimationBlendShared* LoadedAnimationBlend() const noexcept;
+
+    // Position의 범위다. 클립이면 길이(초), 블렌드면 1이고, 로드 전이면 비어 있다(UE GetLength).
+    Optional<float> AnimationLength() const noexcept;
+
+    // 메시·애니메이션 사본이 묶였는지다(같은 스켈레톤·binding 성공, 가산 클립은 아님 — 38.10절
+    // CM7e1 4·5).
     bool HasClipBinding() const noexcept {
         return hasClipBinding_;
     }
@@ -714,8 +775,9 @@ public:
     bool IsClipLoadPending() const noexcept;
 
     bool IsReadyToStart() const noexcept override {
-        return !IsClipLoadPending() && !IsBodyOverrideLoadPending() &&
-               SkinnedMeshComponent::IsReadyToStart();
+        return !IsClipLoadPending() && !IsAnimationGraphLoadPending() &&
+               !HasPendingAnimationLayers() && !IsPostProcessLoadPending() &&
+               !IsBodyOverrideLoadPending() && SkinnedMeshComponent::IsReadyToStart();
     }
 
     // --- physics asset body override 물리 재질(PhysicsModule 9.9.12절 PH9e13b) ---
@@ -734,9 +796,10 @@ public:
     // --- 단일 클립 재생 API(38.10절 CM7e2 — UE USkeletalMeshComponent 같은 이름) ---
     // enableAnimation 거짓이거나 단일 노드가 아니면 Warning 뒤 무동작이다(질의는 0·거짓).
 
-    // 지금 클립을 바꾸고 멈춘다(위치 0·rate 1·loop 거짓 — UE SetAnimationAsset(asset, false) 뒤
-    // SetPlaying(false)). 저장 필드 animationToPlay는 바꾸지 않는다. 오류: 잘못된 soft 참조, 할당
-    // 실패(지금 클립 그대로).
+    // 지금 애니메이션을 클립이나 애니메이션 블렌드로 바꾸고 멈춘다(위치 0·rate 1·loop 거짓 — UE
+    // SetAnimationAsset(asset, false) 뒤 SetPlaying(false)). 블렌드의 입력도 0으로 되돌리므로
+    // 입력은 그 뒤에 준다. 저장 필드 animationToPlay는 바꾸지 않는다. 오류: 잘못된 soft 참조,
+    // 할당 실패(지금 애니메이션 그대로).
     Result<void> SetAnimation(const SoftObjectRef<AnimationAsset>& clip) noexcept;
 
     // 단일 노드로 바꾸고 clip을 재생한다(UE PlayAnimation = SetAnimationMode·SetAnimation·Play).
@@ -752,14 +815,16 @@ public:
     // 지금 loop인지다(Rocks 질의 — UE는 instance에서 읽는다).
     bool IsLooping() const noexcept;
 
-    // 위치(초)를 [0, 길이]로 잘라 둔다(클립 사본이 아직 없으면 붙을 때 자른다). fireEvents는 이전 →
-    // 새 위치 구간 이벤트를 보낸다(CM7e3). 오류: 비유한(InvalidArgument).
+    // 위치를 [0, AnimationLength()]로 잘라 둔다(사본이 아직 없으면 붙을 때 자른다). 단위는 클립이면
+    // 초, 블렌드면 0에서 1이다. fireEvents는 이전 → 새 위치 구간 이벤트를 보낸다(CM7e3). 오류:
+    // 비유한(InvalidArgument).
     Result<void> SetPosition(float seconds, bool fireEvents = true) noexcept;
     float Position() const noexcept;
 
     // 지금 재생 위치의 pose와 morph 가중치를 바로 평가한다(UE RefreshBoneTransforms). Tick하지 않는
     // World(에셋 썸네일)가 SetPosition 뒤에 부른다. 이어서 RefreshSkinning을 불러야 화면에 나온다.
-    // 단일 노드가 아니거나 follower면 무동작이다.
+    // 애니메이션 그래프면 마지막 갱신의 자세다. 단일 노드도 그래프도 재생하지 않거나 follower면
+    // 무동작이다.
     //
     // 사용 예:
     //   (void)mesh.SetPosition(clip->playLength * 0.5f, false);
@@ -771,9 +836,32 @@ public:
     Result<void> SetPlayRate(float rate) noexcept;
     float PlayRate() const noexcept;
 
-    // 저장 필드 다섯을 쓰고 단일 노드로 바꾼 뒤 진행 0으로 pose를 평가한다(UE
-    // OverrideAnimationData — 이미 단일 노드면 실행 상태는 그대로). 오류: 비유한 위치·rate,
-    // 잘못된 soft 참조, 할당 실패(필드 그대로).
+    // 애니메이션 블렌드의 입력이다(UE SetBlendSpacePosition). 다음 시간 진행부터 쓰고, 블렌드의
+    // 완화 설정에 따라 옮겨 간다. 재생을 시작하고 아직 시간이 흐르지 않았으면 이 입력에서 바로
+    // 시작한다. 축이 하나면 y는 쓰지 않는다. 클립을 재생하거나 로드 중이어도 값을 기억한다. 오류:
+    // 비유한(InvalidArgument).
+    //
+    // 사용 예:
+    //   (void)mesh.PlayAnimation(moveBlend, true);          // 한 번
+    //   (void)mesh.SetAnimationBlendInput(Vec2(speed, 0));  // 프레임마다
+    ROCKS_FUNCTION(ScriptCallable) Result<void> SetAnimationBlendInput(Vec2 input) noexcept;
+    // 마지막에 준 입력이다(UE GetBlendSpaceState). 단일 노드가 아니면 0이다.
+    ROCKS_FUNCTION(Pure, ScriptCallable) Vec2 AnimationBlendInput() const noexcept;
+    // 지금 자세가 쓰는 완화한 입력이다. 축 범위 밖일 수 있다. 블렌드를 로드하지 않았으면 0이다.
+    ROCKS_FUNCTION(Pure, ScriptCallable) Vec2 SmoothedAnimationBlendInput() const noexcept;
+    // 재생 배율 1로 한 바퀴를 도는 시간(초)이다. 입력에 따라 바뀐다. 마커로 맞추면 이끄는 표본의
+    // 길이이고, matchMarkerPhases가 켜져 있으면 가중 평균이다. 블렌드를 재생하지 않거나 모든 표본이
+    // 한 장이면 0이다(UE GetBlendSpaceLength).
+    double AnimationBlendLength() const noexcept;
+    // 블렌드가 시작한 뒤 돈 바퀴 수다. 거꾸로 돌면 줄어든다. SetAnimation과 단일 노드의 시작이
+    // 0으로 되돌리고, 위치를 옮기는 것은 바꾸지 않는다. 블렌드를 재생하지 않으면 0이다.
+    int64 AnimationBlendLoops() const noexcept {
+        return blendLoops_;
+    }
+
+    // 저장 필드 다섯을 쓰고 initialBlendInput을 0으로 되돌린다. 단일 노드로 바꾼 뒤 진행 0으로
+    // pose를 평가한다(UE OverrideAnimationData — 이미 단일 노드면 실행 상태는 그대로). 오류: 비유한
+    // 위치·rate, 잘못된 soft 참조, 할당 실패(필드 그대로).
     Result<void> OverrideAnimationData(const SoftObjectRef<AnimationAsset>& clip,
                                        bool looping = true, bool playing = true,
                                        float position = 0.0f, float rate = 1.0f) noexcept;
@@ -794,6 +882,338 @@ public:
     // 넣지 않고 성공이다(정상 경합).
     Result<void> ApplyLoadedClip(AssetId requested,
                                  SharedPtr<const AnimationClipShared> shared) noexcept;
+    // 애니메이션 블렌드의 사본을 넣는다. 나머지는 ApplyLoadedClip과 같다. 할당 실패도 오류다(재생
+    // 자료 없음).
+    Result<void> ApplyLoadedAnimationBlend(AssetId requested,
+                                           SharedPtr<const AnimationBlendShared> shared) noexcept;
+
+    // --- 애니메이션 그래프(Docs/Design/AnimationGraph 9·15장 — UE Animation Blueprint) ---
+    // animationMode가 AnimationGraph인 동안 animationGraph를 재생한다. 그래프는 게임이 준
+    // 파라미터로 자세를 만들고, 컴포지션은 그래프의 Slot 노드에 보인다. 그래프를 로드하는 동안이나
+    // 재생하지 못할 때는 참조 pose이고 컴포지션은 slotLayers로 덮는다.
+
+    // 재생할 그래프다. 로드하지 않았을 수 있다.
+    const SoftObjectRef<AnimationGraph>& GetAnimationGraph() const noexcept {
+        return animationGraph_;
+    }
+
+    // 그래프를 넣고 animationMode를 AnimationGraph로 바꾼다(UE SetAnimInstanceClass).
+    // enableAnimation이 꺼져 있어도 바꾼다. 둘 다 이미 같으면 무동작이다. 다른 그래프를 넣으면
+    // SetAnimationParameter로 준 값과 SetAnimationLayer로 고른 레이어를 버린다. 도는 컴포지션은
+    // 이어진다. 빈 참조면 그래프를 멈추고 참조 pose를 보인다.
+    //
+    // 사용 예:
+    //   (void)mesh.SetAnimationGraph(heroGraph);               // 한 번
+    //   (void)mesh.SetAnimationParameter(speedName, speed);    // 프레임마다
+    //
+    // 오류: 잘못된 soft 참조 InvalidArgument, 할당 실패. 실패하면 그대로다.
+    ROCKS_FUNCTION(ScriptCallable)
+    Result<void> SetAnimationGraph(const SoftObjectRef<AnimationGraph>& graph) noexcept;
+
+    // 그래프를 재생하고 있는지다. 로드를 기다리거나 재생하지 못했으면 거짓이다.
+    ROCKS_FUNCTION(Pure, ScriptCallable)
+    bool IsAnimationGraphPlaying() const noexcept;
+
+    // 그래프 요청이 통지를 기다리는지다(IsReadyToStart가 본다).
+    bool IsAnimationGraphLoadPending() const noexcept;
+
+    // 로드된 그래프 사본이다. 로드 전이거나 다른 모드면 nullptr이다.
+    const AnimationGraphShared* LoadedAnimationGraph() const noexcept;
+
+    // 그래프를 시작할 때 쓸 파라미터 값이다. 레벨에 저장한다.
+    Span<const AnimationGraphParameterValue> InitialAnimationParameters() const noexcept {
+        return initialParameters_.View();
+    }
+
+    // 다음에 그래프를 시작할 때부터 쓴다. 그래프의 선언과 이름이나 타입이 다른 값은 그때 Warning을
+    // 내고 쓰지 않는다. 오류: 빈 이름, 유한하지 않은 수, 같은 이름 둘은 InvalidArgument, 할당 실패.
+    // 실패하면 그대로다.
+    Result<void>
+    SetInitialAnimationParameters(Span<const AnimationGraphParameterValue> values) noexcept;
+
+    // 그래프의 무작위 재생이 쓰는 시드다. 0이면 컴포넌트마다 다르다. 같은 시드의 두 캐릭터는 같은
+    // 순서로 재생한다. 바꾼 값은 다음에 그래프를 시작할 때부터 쓴다.
+    uint32 AnimationRandomSeed() const noexcept {
+        return animationRandomSeed_;
+    }
+
+    void SetAnimationRandomSeed(uint32 seed) noexcept {
+        StoreOnly(&SkeletalMeshComponent::AssignAnimationRandomSeed, seed);
+    }
+
+    // 그래프의 파라미터 값을 준다. 다음 갱신부터 쓴다. 값의 타입은 그래프의 선언과 같아야 한다.
+    // 정수를 Float 파라미터에 주면 저절로 바꾸지 않고 TypeMismatch다.
+    //
+    // 그래프를 로드하기 전에도 줄 수 있다. 그때는 적어 두었다가 로드한 뒤 확인하고, 맞지 않으면
+    // Warning을 내고 버린다. 준 값은 메시나 모드를 바꾸거나 등록을 해제해도 남고, 다른 그래프를
+    // 넣으면 사라진다.
+    //
+    // 부르는 그래프의 파라미터는 부르는 노드의 이름을 "/"로 이은 경로로 준다("Upper/Recoil").
+    // 레이어를 지나는 경로는 지금 레이어에 없어도 기억해 두고, 그런 파라미터가 있는 레이어로 바꾸면
+    // 넣는다.
+    //
+    // "PostProcess/"로 시작하면 후처리 그래프의 것이다(SetPostProcessGraph). 재생 방식과 상관없다.
+    //
+    // 오류: 빈 이름과 유한하지 않은 수 InvalidArgument, 그래프를 넣지 않았음 NotReady, 로드한
+    // 그래프에 없는 이름 NotFound, 다른 타입 TypeMismatch, 부르는 노드의 핀이 정하는 파라미터
+    // Unsupported, 할당 실패. 실패하면 앞의 값이 그대로다.
+    Result<void> SetAnimationParameter(Name name, bool value) noexcept;
+    Result<void> SetAnimationParameter(Name name, int32 value) noexcept;
+    Result<void> SetAnimationParameter(Name name, float value) noexcept;
+    Result<void> SetAnimationParameter(Name name, Vec2 value) noexcept;
+    Result<void> SetAnimationParameter(Name name, Vec3 value) noexcept;
+    Result<void> SetAnimationParameter(Name name, Name value) noexcept;
+    // 문자열 상수가 bool로 바뀌어 참이 되는 것을 막는다. 이름은 Name으로 준다.
+    template <class T>
+    Result<void> SetAnimationParameter(Name name, const T* value) noexcept = delete;
+
+    // 다음 갱신에 쓸 파라미터 값이다. SetAnimationParameter로 준 값, 저장된 시작 값, 그래프가
+    // 선언한 기본값 가운데 앞의 것이다. 로드하기 전에는 기본값을 모르므로 앞의 둘만 본다. 그런
+    // 이름이 없거나 타입이 다르면 비어 있다. 부르는 노드의 핀이 정하는 파라미터는 마지막 갱신의
+    // 값이고, 재생하기 전이거나 Name이면 비어 있다.
+    Optional<bool> AnimationParameterBool(Name name) const noexcept;
+    Optional<int32> AnimationParameterInt(Name name) const noexcept;
+    Optional<float> AnimationParameterFloat(Name name) const noexcept;
+    Optional<Vec2> AnimationParameterVec2(Name name) const noexcept;
+    Optional<Vec3> AnimationParameterVec3(Name name) const noexcept;
+    Optional<Name> AnimationParameterName(Name name) const noexcept;
+
+    // 그래프에 있는 Layer 노드가 재생할 그래프를 바꾼다(UE LinkAnimClassLayers). layer는 노드의
+    // 이름이고, 다른 그래프 안의 것이면 부르는 노드를 이은 경로다("Upper/Aim"). 로드가 끝날 때까지
+    // 옛 레이어를 재생하고, 보이던 레이어는 노드의 blendDuration 동안 이어서 바뀐다. 이미 그
+    // 그래프면 다시 시작하지 않는다. 빈 참조는 ResetAnimationLayer와 같다.
+    //
+    // 그래프를 로드하기 전에도 부를 수 있다. 그때는 고른 레이어까지 로드한 뒤에 재생을 시작한다.
+    // 고른 것은 메시나 모드를 바꾸거나 등록을 해제해도 남고, 다른 그래프를 넣으면 사라진다. 레이어
+    // 안의 레이어는 지금 없어도 기억해 두고 바깥 레이어가 바뀌어 생기면 넣는다.
+    //
+    // 사용 예:
+    //   (void)mesh.SetAnimationLayer(upper, rifleLayer);
+    //   (void)mesh.SetAnimationParameter(recoil, 0.6f);          // "Upper/Recoil"
+    //   (void)mesh.ResetAnimationLayer(upper);
+    //
+    // 로드한 그래프가 노드의 입력이나 파라미터와 맞지 않거나, 스켈레톤이 다르거나, 자기를 다시
+    // 부르거나, 로드하지 못하면 Warning을 내고 옛 레이어를 계속 재생한다.
+    //
+    // "PostProcess/"로 시작하면 후처리 그래프의 레이어다.
+    //
+    // 오류: 빈 이름, 잘못된 참조, 하위 객체 경로가 있는 참조 InvalidArgument, 그래프를 넣지 않았음
+    // NotReady, 로드한 그래프에 그런 레이어가 있을 수 없음 NotFound, 고른 레이어가 너무 많음
+    // CapacityExceeded, 할당 실패. 실패하면 그대로다.
+    Result<void> SetAnimationLayer(Name layer, const SoftObjectRef<AnimationGraph>& graph) noexcept;
+    // 여러 레이어를 함께 바꾼다. 모두 로드된 뒤 같은 갱신에 바뀐다. 로드하지 못하거나 맞지 않는
+    // 것은 옛 레이어로 두고 나머지를 바꾼다. 오류: SetAnimationLayer와 같다. 같은 레이어가 둘이면
+    // InvalidArgument다. 후처리의 것과 섞어도 그렇다. 실패하면 하나도 바꾸지 않는다. 사용 예:
+    // AnimationLayerChoice.h.
+    Result<void> SetAnimationLayers(Span<const AnimationLayerChoice> choices) noexcept;
+    // 노드의 기본 그래프로 되돌린다(UE UnlinkAnimClassLayers). 오류: SetAnimationLayer와 같다.
+    Result<void> ResetAnimationLayer(Name layer) noexcept;
+
+    // 고른 레이어가 로드를 기다리는지다. 함께 바꾸는 것과 바깥 레이어의 로드도 센다. 바깥 레이어를
+    // 로드하는 동안에는 그 안의 것도 바뀌지 않는다. 후처리 그래프를 정할 메시를 기다리는 동안에도
+    // 참이다.
+    bool IsAnimationLayerLoadPending(Name layer) const noexcept;
+
+    // 마지막으로 고른 그래프다. 로드를 기다리는 것도 준다. 기본 그래프면 null이다.
+    AssetId AnimationLayer(Name layer) const noexcept;
+
+    // 그래프에 있는 상태 기계의 지금 상태다(UE GetCurrentStateName). 부르는 그래프의 것은 부르는
+    // 노드의 이름을 이은 경로로 읽는다("Upper/Aim"). 후처리 그래프의 것은 "PostProcess/"로
+    // 시작한다. 이름은 그래프에서 준 상태 기계의 이름이다. 아직 갱신하지 않았거나 분기점에 머물면
+    // 빈 이름이다. 그래프를 재생하지 않거나 그런 상태 기계가 없으면 비어 있다.
+    //
+    // 사용 예:
+    //   const Optional<Name> state = mesh.CurrentAnimationState(locomotion);
+    //   const bool isLanding = state && *state == landing;
+    Optional<Name> CurrentAnimationState(Name machine) const noexcept;
+    // 마지막 갱신에서 상태가 상태 기계 안에서 차지한 비율이다(0–1, UE GetInstanceStateWeight).
+    // 섞이는 동안에는 여러 상태가 0보다 크다. 그런 상태 기계나 상태가 없으면 비어 있다.
+    Optional<float> AnimationStateWeight(Name machine, Name state) const noexcept;
+    // 지금 상태에 머문 시간(초)이다(UE GetInstanceCurrentStateElapsedTime). 그런 상태 기계가 없으면
+    // 비어 있다.
+    Optional<double> AnimationStateSeconds(Name machine) const noexcept;
+
+    // 상태 기계의 지금 상태가 바뀌었다. 그 프레임의 clipEvent보다 먼저 온다. 첫 상태에 들어간 것도
+    // 오고, 한 프레임에 여러 상태를 지나면 지난 순서로 모두 온다. suppressNotifyEventDispatch와
+    // 상관없다. 처리기는 같은 컴포넌트 API를 불러도 된다.
+    //
+    // 사용 예: AnimationStateChange.h.
+    ROCKS_PROPERTY(Category = "Animation", Params = "mesh,change")
+    Event<WeakObjectRef<SkeletalMeshComponent>, const AnimationStateChange&> animationStateChanged;
+
+    // 상태 기계에 전이를 부탁한다(UE RequestTransitionEvent). 조건 그래프의 Transition Requested
+    // 노드가 읽고, 전이가 일어나면 사라진다. 점프 버튼처럼 한순간의 일을 놓치지 않고 두 번 쓰지도
+    // 않게 한다. 요청은 options.lifetime 동안 월드 시간으로 남는다.
+    //
+    // 그래프를 로드하기 전에도 부를 수 있다. 그때는 적어 두었다가 재생을 시작할 때 넣고, 유지
+    // 시간도 그때부터 잰다. 다른 그래프를 넣거나 모드를 바꾸면 사라진다.
+    //
+    // 사용 예:
+    //   (void)mesh.RequestAnimationTransition(jumpName);       // 버튼을 누른 순간 한 번
+    //
+    // 후처리 그래프에는 "PostProcess/Jump"처럼 부탁한다. 앞을 붙이지 않으면 주 그래프에만 간다.
+    //
+    // 오류: 빈 이름, 0 이하이거나 유한하지 않은 lifetime은 InvalidArgument, 그래프를 넣지 않았거나
+    // 모드가 AnimationGraph가 아니면 NotReady, 할당 실패. 후처리는 모드와 상관없고, 그래프가 없거나
+    // 껐거나 다른 pose를 따르는 중이면 NotReady다. 그런 이름을 읽는 조건이 없는 것은 오류가
+    // 아니다.
+    Result<void>
+    RequestAnimationTransition(Name name,
+                               const AnimationTransitionRequestOptions& options = {}) noexcept;
+
+    // 아직 쓰지 않은 그 이름의 요청을 모두 지운다. 빈 이름이면 주 그래프의 것 전부이고,
+    // "PostProcess"면 후처리 그래프의 것 전부다(UE ClearTransitionEvents,
+    // ClearAllTransitionEvents).
+    void ClearAnimationTransitionRequests(Name name = Name()) noexcept;
+
+    // 그래프 로드 통지가 사본을 넣는다(시험과 AssetManager 없는 호스트도 부른다). 앞 사본의 구간
+    // 이벤트를 끝내고, 메시가 있으면 바로 시작한다. 재생하지 못하면 Error 로그를 내고 참조 pose로
+    // 둔다. 오류: 등록되지 않았거나, 모드가 AnimationGraph가 아니거나, requested가 지금 그래프
+    // 참조와 다르거나, shared가 null이면 InvalidArgument, 할당 실패. 그때는 그대로다.
+    Result<void> ApplyLoadedAnimationGraph(AssetId requested,
+                                           SharedPtr<const AnimationGraphShared> shared) noexcept;
+
+    // 레이어 로드 통지가 사본을 넣는다(시험과 AssetManager 없는 호스트도 부른다). 묶음의 로드가
+    // 모두 끝났으면 바꾼다. 오류: 등록되지 않았거나, 모드가 AnimationGraph가 아니거나, layer에 고른
+    // 그래프가 requested가 아니거나, shared가 null이면 InvalidArgument. 그때는 그대로다.
+    Result<void> ApplyLoadedAnimationLayer(Name layer, AssetId requested,
+                                           SharedPtr<const AnimationGraphShared> shared) noexcept;
+
+    // --- 진단 ---
+
+    // 지금 재생하는 것을 사람이 읽을 여러 줄의 영어로 out에 붙인다: 그래프, 파라미터, 레이어, 상태
+    // 기계, 재생, 노드, 컴포지션, 후처리. 컴포넌트를 바꾸지 않으므로 이벤트 처리기 안에서도 부를 수
+    // 있다. 오류: 할당 실패, 이름 pool의 오류. 그때까지 붙인 글은 남는다. 길이가 정해진 builder면
+    // 넘친 글을 버리고 성공한다. 잘렸는지는 out.Truncated()로 안다.
+    //
+    // 사용 예:
+    //   StringBuilder<4096> text(allocator);
+    //   if (auto described = mesh.DescribeAnimation(text); !described) { return described; }
+    //   Log::Info(LogGame, "{Animation}", text.View());
+    //
+    // lines를 주면 쓴 줄마다 out 안의 자리와 종류를 끝에 붙인다. 오류가 나면 그때까지의 줄이다.
+    Result<void>
+    DescribeAnimation(StringBuilderBase& out, const SkeletalMeshAnimationDescription& parts = {},
+                      Array<SkeletalMeshAnimationLine>* lines = nullptr) const noexcept;
+
+    // role의 그래프가 마지막 갱신에 한 일을 out에 모은다(AnimationGraphInstance::CollectTrace).
+    // 편집기의 실행 표시와 도구가 프레임마다 부른다. out에는 연결의 포인터가 있으므로 컴포넌트를
+    // 다시 진행하거나 바꾸기 전까지만 읽는다. 오류: 그 그래프가 돌지 않음 NotReady(후처리가 LOD
+    // 때문에 쉬는 동안도 같다), 할당 실패. 그때 out은 비어 있다.
+    //
+    // 사용 예(배열을 다시 쓰도록 trace를 들고 있는다):
+    //   if (mesh.CollectAnimationTrace(SkeletalMeshGraphRole::Main, trace_)) { ... }
+    Result<void> CollectAnimationTrace(SkeletalMeshGraphRole role,
+                                       AnimationGraphTrace& out) const noexcept;
+
+    // 마지막 갱신에 그래프의 값이 가졌던 값이다(AnimationGraphInstance::TracedValue). graph는
+    // CollectAnimationTrace가 준 graphs의 번호다. role의 그래프가 돌지 않거나, 그 갱신에 계산하지
+    // 않은 값이면 비어 있다.
+    Optional<AnimationValueSlot> TracedAnimationValue(SkeletalMeshGraphRole role, uint32 graph,
+                                                      AnimationValueRef value) const noexcept;
+
+#if ROCKS_WITH_EDITOR_DATA
+    // --- 편집기의 진행과 디버그(Docs/Design/AnimationGraph 21.5.2절, 21.7.4절) ---
+
+    // 편집 World의 미리 보기 캐릭터를 deltaSeconds만큼 진행하고 자세를 만든다. OnTick이 하는 일을
+    // 같은 순서로 한다: LOD, 진행, 평가, 이벤트, skinning, morph. 물리 섞기와 천은 하지 않는다.
+    //
+    // World::UpdateEditorFrame 뒤에 프레임마다 한 번 부른다. deltaSeconds가 0이면 시간은 멈춘 채
+    // 지금 파라미터로 자세만 다시 만든다. 편집 World에서 그래프가 보는 시계는 World의 것이 아니라
+    // 컴포넌트가 진행한 시간의 합이다. 그래서 멈춘 동안 전이 요청의 유지 시간도 멈춘다.
+    //
+    // 사용 예:
+    //   (void)world.With<SkeletalMeshComponent>(preview, [&](SkeletalMeshComponent& mesh) noexcept
+    //   {
+    //       advanced = mesh.AdvanceInEditor(isPaused ? 0.0 : frameSeconds * speed);
+    //   });
+    //
+    // 오류: World에 등록하지 않음 NotReady, World의 종류가 Editor나 Preview가 아님 Unsupported,
+    // 유한하지 않거나 음수인 시간 InvalidArgument, 애니메이션 이벤트나 pose 확정 알림의 처리기
+    // 안에서 부름 Busy.
+    Result<void> AdvanceInEditor(double deltaSeconds) noexcept;
+
+    // 다음 갱신에 상태 기계가 섞지 않고 state로 들어간다(UE Set Active State). 도는 전이는 버리고,
+    // 조건은 그다음 갱신부터 본다. 상태의 알림과 이벤트는 보통 전이와 같다. machine은
+    // CurrentAnimationState의 것과 같은 경로다. 다음 갱신 전에 두 번 부르면 뒤의 것만 남고, 그
+    // 사이에 새 그래프나 레이어가 들어오면 버린다. 게임과 Tryout의 캐릭터에도 쓴다.
+    //
+    // 오류: 그런 상태 기계나 상태가 없거나 state가 분기점임 NotFound, 경로가 가리키는 주 그래프나
+    // 후처리가 돌지 않거나(후처리가 없거나 LOD 때문에 쉬는 것도 같다) 마지막 갱신에 그 상태 기계가
+    // 돌지 않음 NotReady.
+    Result<void> DebugSetAnimationState(Name machine, Name state) noexcept;
+
+    // 다음 갱신에 클립 재생 노드를 position(초)으로 옮기고 거기서부터 진행한다. 건너뛴 구간의
+    // 이벤트는 내지 않는다. 동기 그룹에 있으면 나머지가 이 재생을 따른다. 범위를 넘은 위치는 끝으로
+    // 자른다. graph는 그래프의 경로이고(주 그래프면 빈 이름, 후처리면 "PostProcess"), program과
+    // node는 그 그래프를 컴파일한 해시(AnimationGraphData::programHash)와 pose 노드의 번호다.
+    //
+    // 오류: 유한하지 않은 위치 InvalidArgument, 그런 그래프나 노드가 없거나 클립 재생이 아님
+    // NotFound, 주 그래프나 후처리가 돌지 않거나(DebugSetAnimationState와 같다) 노드가 마지막
+    // 갱신에 돌지 않았거나 다른 프로그램이 돎 NotReady, 컴포지션이 이끄는 동기 그룹에 있음
+    // Unsupported.
+    Result<void> DebugSetPlaybackPosition(Name graph, const ContentHash& program, uint32 node,
+                                          double position) noexcept;
+#endif
+
+    // --- 후처리 그래프(Docs/Design/AnimationGraph 19.9절 — UE Post Process Animation Blueprint)
+    // --- 재생이 끝난 pose를 받아 고치는 그래프다. 재생 방식과 상관없이, 컴포지션과 관성 블렌드
+    // 뒤에 돈다. 메시에 있으면 그 메시를 쓰는 모든 컴포넌트에서 돌고, 컴포넌트에 넣으면 메시의 것
+    // 대신 그것을 쓴다. 다른 컴포넌트의 pose를 따르는 동안과 forceRefPose인 동안에는 돌지 않는다.
+    //
+    // 그래프에는 입력 pose 노드가 하나 있어야 하고 스켈레톤이 메시와 같아야 한다. 아니면 Error를
+    // 내고 돌리지 않는다. 주 그래프와 같은 그래프면 돌리지 않는다. 그래프의 root motion은 쓰지
+    // 않고, 컴포지션은 보이지 않는다. 이벤트는 주 재생의 것 다음에 clipEvent로 온다.
+    //
+    // 파라미터, 레이어, 상태 기계, 전이 요청은 주 그래프와 같은 함수에 "PostProcess/"로 시작하는
+    // 경로를 준다.
+    //
+    // 사용 예:
+    //   (void)mesh.SetPostProcessGraph(lookAtGraph);
+    //   (void)mesh.SetAnimationParameter(lookAtAlpha, 1.0f);   // "PostProcess/LookAtAlpha"
+    //   mesh.SetPostProcessEnabled(false);                     // 멈춘다
+
+    // 메시의 것 대신 쓰는 그래프다. 비어 있으면 메시의 것을 쓴다.
+    const SoftObjectRef<AnimationGraph>& GetPostProcessGraph() const noexcept {
+        return postProcessGraph_;
+    }
+
+    // 쓰는 그래프가 바뀌면 그 그래프에 준 파라미터 값과 레이어를 버린다. 새 그래프의 pose는 로드한
+    // 뒤에 보인다. 오류: 잘못된 soft 참조 InvalidArgument, 할당 실패. 실패하면 그대로다.
+    ROCKS_FUNCTION(ScriptCallable)
+    Result<void> SetPostProcessGraph(const SoftObjectRef<AnimationGraph>& graph) noexcept;
+
+    bool IsPostProcessEnabled() const noexcept {
+        return postProcessEnabled_;
+    }
+
+    // 끄면 다음에 pose를 계산할 때부터 고치기 전의 pose가 보인다. 켜면 처음부터 시작한다. 준 값과
+    // 레이어는 남는다.
+    ROCKS_FUNCTION(ScriptCallable)
+    void SetPostProcessEnabled(bool isEnabled) noexcept;
+
+    int32 PostProcessMaxLod() const noexcept {
+        return postProcessMaxLod_;
+    }
+
+    // 예측 LOD가 이보다 크면 멈추고, 돌아오면 이어 간다. −1이면 늘 돈다. 메시에도 같은 값이 있고
+    // 둘 다 지켜야 돈다. 오류: −1보다 작음 InvalidArgument.
+    Result<void> SetPostProcessMaxLod(int32 lod) noexcept;
+
+    // 후처리 그래프를 시작했는지다. LOD 때문에 멈춘 동안에도 참이다.
+    bool IsPostProcessPlaying() const noexcept;
+
+    // 후처리 그래프나 그 레이어가 로드를 기다리는지다(IsReadyToStart가 본다).
+    bool IsPostProcessLoadPending() const noexcept;
+
+    // 로드한 후처리 그래프다. 로드 전이거나 쓰는 것이 없으면 nullptr이다.
+    const AnimationGraphShared* LoadedPostProcessGraph() const noexcept;
+
+    // 후처리 그래프의 로드 통지가 사본을 넣는다(시험과 AssetManager 없는 호스트도 부른다). 메시가
+    // 있으면 바로 시작한다. 오류: 지금 쓸 후처리 그래프가 requested가 아니거나 shared가 null이면
+    // InvalidArgument. 그때는 그대로다.
+    Result<void> ApplyLoadedPostProcessGraph(AssetId requested,
+                                             SharedPtr<const AnimationGraphShared> shared) noexcept;
 
     // --- 애니메이션 컴포지션(Docs/Design/AnimationComposition 6.1·6.9절 — UE Montage_*) ---
     // 단일 클립과 상관없이 재생한다. 시간은 단일 클립과 같은 조건에서 흐른다(pauseAnims·
@@ -894,11 +1314,13 @@ public:
     Result<void>
     CopyAnimationCompositionLinkOverrides(AnimationCompositionHandle handle,
                                           Array<AnimationCompositionLink>& out) const noexcept;
-    // slotGroup에서 활성인 재생 가운데 가장 나중에 시작한 것이다. 없으면 null이다.
+    // slotGroup에서 활성인 재생 가운데 가장 나중에 시작한 것이다. slotGroup이 None이면 모든 슬롯
+    // 그룹에서 찾는다. 없으면 null이다.
     AnimationCompositionHandle ActiveAnimationComposition(Name slotGroup) const noexcept;
 
     // 컴포지션의 슬롯을 pose에 덮는 순서와 본이다(Docs/Design/AnimationComposition 7.2절). 비어
-    // 있으면 온몸을 덮는 DefaultSlot 하나로 본다.
+    // 있으면 온몸을 덮는 DefaultSlot 하나로 본다. 애니메이션 그래프를 재생하는 동안에는 그래프의
+    // Slot 노드가 대신한다.
     Span<const AnimationSlotLayer> SlotLayers() const noexcept {
         return slotLayers_.View();
     }
@@ -923,7 +1345,7 @@ public:
 
     // 다음 시간 진행과 pose 평가부터 쓴다.
     void SetRootMotionMode(rocks::RootMotionMode mode) noexcept {
-        Change(rootMotionMode_, mode);
+        ChangeField(&SkeletalMeshComponent::AssignRootMotionMode, mode);
     }
 
     // 지금 Actor를 움직이는 root motion을 재생하는지다(UE IsPlayingRootMotion).
@@ -937,6 +1359,23 @@ public:
     // 곱해진다. 컴포넌트가 앞서 스스로 진행한 움직임이 남아 있으면 그 앞에 이어 붙인다. 이
     // 프레임에 컴포넌트가 먼저 Tick했으면 시간을 다시 진행하지 않고 그 Tick의 움직임을 준다.
     Optional<Transform3f> AdvanceRootMotion(double deltaSeconds) noexcept override;
+
+    // 마지막으로 내놓은 움직임이 나온 컴포지션 재생이다(8.6절). 내놓은 움직임은 AdvanceRootMotion이
+    // 돌려준 값이거나, 컴포넌트가 스스로 Actor를 옮기는 데 쓴 값이다. 움직임을 고쳐 쓰는 쪽(Motion
+    // Warping)이 지나온 범위를 읽는다.
+    //
+    // 진행한 차례이고, 한 진행 안에서는 재생을 시작한 차례다. AdvanceRootMotion이 앞서 갖고 있던
+    // 움직임을 함께 주면 같은 재생이 두 번 나올 수 있다. AnimationCompositionsOnly에서는 motion을
+    // 순서대로 이어 붙인 값이 내놓은 움직임이다. 단일 클립과 그래프의 움직임은 항목이 없다.
+    //
+    // 사용 예:
+    //   if (const auto motion = mesh.AdvanceRootMotion(delta); motion) {
+    //       for (const auto& source : mesh.RootMotionSources()) { ... }
+    //   }
+    //
+    // 수명: 다음에 시간을 진행하거나, leader를 따르거나, 등록을 해제할 때까지다. 재생을 정지하거나
+    // 새로 시작해도 그대로다. 시간을 진행하는 동안에는 비어 있다.
+    Span<const AnimationCompositionRootMotionSource> RootMotionSources() const noexcept;
 
     // 지금 시간의 애니메이션 pose에서 bones(BoneIndex의 번호)의 component 공간 변환을 out에
     // 계산한다(8.4절). 단일 클립 위에 컴포지션을 덮은 값이고 물리로 섞은 결과는 넣지 않는다. 그
@@ -952,6 +1391,76 @@ public:
     // 다른 pose를 따르는 중이면 Unsupported(따르는 pose는 leader에 묻는다), 메시를 로드하지
     // 않았으면 NotReady, 할당 실패. 실패하면 out은 그대로다.
     Result<void> EvaluateAnimationBones(Span<const uint16> bones, Span<Transform3f> out) noexcept;
+
+#if ROCKS_WITH_EDITOR_DATA
+    // --- 편집 미리 보기의 본 옮기기(38.16절 — UE UAnimPreviewInstance) ---
+    //
+    // 재생 중인 자세에서 고른 본만 더 옮긴다. 자식 본은 함께 움직이고 나머지는 애니메이션을 그대로
+    // 따른다. skinning, 소켓, 물리 body, 천이 모두 옮긴 자세를 쓴다. 저장하지 않으며, 본 이름으로
+    // 기억하므로 메시나 클립을 바꿔도 남는다(UE는 클립을 바꾸면 비운다). 메시에 없는 본의 값은
+    // 기억만 한다. forceRefPose를 켜거나 leader의 자세를 따르는 동안에는 보이지 않는다.
+    // enableAnimation이 꺼졌거나 noSkeletonUpdate를 켠 동안에는 자세가 멈춰 있어, 다시 켠 뒤에
+    // 바뀐 목록을 따른다. EvaluateAnimationBones의 결과에는 들지 않는다.
+
+    // 본의 값을 넣거나 바꾸고 자세를 바로 다시 계산한다(UE ModifyBone). 애니메이션 이벤트의 처리기
+    // 안에서 바꾸면 그 진행이 끝난 뒤의 계산이 따른다. offset은 재생 중인 본의
+    // 좌표계에서 더하는 변환이다: 새 local = offset × 재생 중인 local. bone은 World의 이름 풀에
+    // 있는 이름이다.
+    //
+    // 사용 예(머리를 z축으로 30도 돌린다):
+    //   const Quatd turn =
+    //       Quatd::FromUnitAxisAngle(Vec3d(0.0, 0.0, 1.0), math::DegreesToRadians(30.0));
+    //   const Transform offset(turn, Vec3d::Zero(), Vec3d::One());
+    //   if (auto set = mesh.SetPreviewBoneOffset(headName, offset); !set) { return set; }
+    //
+    // 오류: 이름이 비었거나 offset이 유한한 단위 회전 변환이 아니면 InvalidArgument, 할당 실패.
+    // 실패하면 그대로다. 자세를 계산할 버퍼를 잡지 못한 것은 오류가 아니다. Warning을 남기고 다음
+    // Tick이 다시 계산한다.
+    Result<void> SetPreviewBoneOffset(Name bone, const Transform& offset) noexcept;
+    // 목록을 통째로 바꾼다. 여러 본을 함께 끌거나 실행 취소로 되돌릴 때 자세를 한 번만 계산한다.
+    // 오류: SetPreviewBoneOffset과 같고, 같은 본이 두 번 있으면 InvalidArgument다.
+    Result<void> SetPreviewBoneOffsets(Span<const PreviewBoneOffset> offsets) noexcept;
+    // 지금 목록이다(넣은 순서). 목록을 바꾸면 무효다.
+    Span<const PreviewBoneOffset> PreviewBoneOffsets() const noexcept;
+    // 본의 값이다. 넣지 않았으면 비었다(UE FindModifiedBone).
+    Optional<Transform> FindPreviewBoneOffset(Name bone) const noexcept;
+    // 옮기지 않았을 때의 본 자리다(component 공간). 부모를 옮겼으면 그것은 들어 있다. gizmo와 숫자
+    // 칸이 새 offset을 셈하는 기준이다: 본의 변환 = offset × 기준. 메시를 로드하지 않았거나 메시에
+    // 없는 본이면 비었다.
+    //
+    // 사용 예(본을 component 공간의 wanted로 옮기는 값):
+    //   const Optional<Transform> base = mesh.FindPreviewBoneBase(headName);
+    //   if (base) { offset = wanted.RelativeToDiscardShear(*base); }
+    Optional<Transform> FindPreviewBoneBase(Name bone) const noexcept;
+    // 본의 값을 빼고 자세를 다시 계산한다(UE RemoveBoneModification). 있었으면 참이다.
+    bool RemovePreviewBoneOffset(Name bone) noexcept;
+    // 모두 뺀다(UE ResetModifiedBone).
+    void ClearPreviewBoneOffsets() noexcept;
+
+    // --- 가산 블렌드의 미리 보기 바탕(Docs/Design/AnimationBlend 10.7절 — UE PreviewBasePose) ---
+
+    // 단일 재생이 가산 블렌드이면 참조 pose 대신 clip의 자세에 더해 보인다. 비어 있는 참조를 주면
+    // 참조 pose로 돌아간다. 바탕은 재생 배율로 반복하고, 이벤트와 root motion은 내지 않는다. 단일
+    // 재생의 에셋을 바꿔도 남고, 가산 블렌드가 아니면 쓰지 않는다. 저장하지 않는다. 로드하는
+    // 동안에는 전의 바탕을 그대로 쓴다. 로드하지 못했거나 메시와 스켈레톤이 다르거나 가산인
+    // 클립이면 Warning을 내고 참조 pose를 쓴다.
+    //
+    // 사용 예:
+    //   if (auto set = mesh.SetPreviewBaseClip(blend.previewBaseClip); !set) { return set; }
+    //   // 프레임마다
+    //   if (mesh.PreviewBaseState() == PreviewBaseClipState::Failed) { ShowBaseWarning(); }
+    //
+    // 오류: 잘못된 soft 참조 InvalidArgument, 할당 실패. 실패하면 그대로다. 참조를 받은 뒤에 로드를
+    // 요청하지 못하면 오류가 아니라 Failed다. 같은 클립을 다시 주면 다시 해 본다.
+    Result<void> SetPreviewBaseClip(const SoftObjectRef<AnimationClip>& clip) noexcept;
+    PreviewBaseClipState PreviewBaseState() const noexcept;
+    // 지금 쓰는 바탕의 사본이다. 없으면 null이다. 새 클립을 로드하는 동안에는 전의 것이다.
+    const AnimationClipShared* LoadedPreviewBaseClip() const noexcept;
+    // 로드 통지가 바탕의 사본을 넣는다(시험도 부른다). 오류: requested가 마지막에 준 참조가
+    // 아니거나 shared가 null이면 InvalidArgument. 그때 그대로다.
+    Result<void> ApplyLoadedPreviewBaseClip(AssetId requested,
+                                            SharedPtr<const AnimationClipShared> shared) noexcept;
+#endif
 
     // 컴포지션 재생의 상태가 바뀌었다(UE OnMontageStarted·OnMontageEnded 등). 이벤트는 clipEvent로
     // 온다.
@@ -974,6 +1483,12 @@ public:
     ROCKS_PROPERTY(ScriptAssignable, ScriptName = "AnimationCompositionChanged",
                    Category = "Animation", Params = "change,section")
     Event<const AnimationCompositionChange&, const String&> scriptAnimationCompositionChanged;
+
+    // Sparks의 AnimationStateChanged다(Docs/Design/AnimationGraph 20.2절). animationStateChanged를
+    // 낸 바로 뒤에 이름을 문자열로 바꿔 낸다. 규칙은 위의 두 이벤트와 같다.
+    ROCKS_PROPERTY(ScriptAssignable, ScriptName = "AnimationStateChanged", Category = "Animation",
+                   Params = "machine,previous,next")
+    Event<const String&, const String&, const String&> scriptAnimationStateChanged;
 
     // --- 래그돌 물리 상태(Docs/Design/PhysicsModule 9.5절 — UE InitArticulated·Bodies) ---
     // GetPhysicsAsset() 사본의 body마다 장면 body를, constraint마다 장면 constraint를 만든다.
@@ -1026,7 +1541,8 @@ public:
     }
 
     // body가 시뮬레이션하는지와 섞기 무게다(UE FBodyInstance IsInstanceSimulatingPhysics·
-    // PhysicsBlendWeight — 9.1절 생성 규칙). 범위 밖이면 거짓·0이다.
+    // PhysicsBlendWeight — 9.1절 생성 규칙). 범위 밖이면 거짓·0이다. 이 컴포넌트가 서버가 위치를
+    // 정하는 루트면(IsRootMovedByServer) 켜 두었어도 시뮬레이션하지 않는다.
     bool IsBodySimulating(int32 body) const noexcept;
     float BodyBlendWeight(int32 body) const noexcept;
 
@@ -1444,14 +1960,29 @@ protected:
     // 주 Tick을 끄면 천 항목을 해제한다(UE SetComponentTickEnabled — SMC:748–758). 켜면 다음 주
     // Tick이 다시 판정한다.
     void OnTickEnabledChanged(bool enabled) noexcept override;
-    // physics asset이 바뀌면 body override 요청을 맞춘다(9.9.12절 PH9e13b).
+    // physics asset이 바뀌면 body override 요청을 맞추고(9.9.12절 PH9e13b) 필요 본을 다시 만들게
+    // 한다.
     void OnPhysicsAssetChanged() noexcept override;
+    // 지금 LOD에 천이 있으면 그 LOD의 필요 본과 천 충돌체의 본이다(UE UChaosClothComponent::
+    // GetAdditionalRequiredBonesForLeader).
+    Result<void> AppendRequiredBonesForLeader(Array<uint16>& bones) const noexcept override;
+    // 편집과 undo 뒤 단일 노드·천을 지금 값으로 맞춘다(38.15절).
+    void ApplyEditEffects(uint16 effects) noexcept override;
+
+#if ROCKS_WITH_EDITOR_DATA
+    Result<void> SettleEditedField(Guid field) noexcept override;
+#endif
+
+    // OnTick 가운데 물리 섞기와 천을 뺀 것이다: LOD, 진행, 평가, 이벤트, skinning.
+    // AdvanceInEditor도 쓴다.
+    void TickSkeletalPose(const TickContext& context) noexcept;
     // 단일 노드면 시간을 진행하고 pose·커브를 평가한다(38.10절 CM7e2).
     void OnPoseTick(const TickContext& context) noexcept override;
     // 이동이 시간을 진행한 뒤에 leader를 따르게 됐으면 그때 남은 이벤트와 통지를 낸다.
     void OnFollowerTick() noexcept override;
     // 걸거나 떼면 앞서 계산한 자기 pose는 보이는 pose가 아니다.
     void OnLeaderPoseChanged() noexcept override;
+    void OnLeaderPoseSettled() noexcept override;
     // 메시 참조가 바뀌면 morph override를 비우고, enableAnimation이면 단일 노드를 저장 값으로 다시
     // 시작한다.
     void OnSkinnedAssetReferenceChanged() noexcept override;
@@ -1496,8 +2027,9 @@ protected:
                                          usize index) const noexcept;
     // body override 요청(SkeletalMeshBodyOverrides.cpp — 9.9.12절 PH9e13b)이다. Sync는 등록 중
     // 지금 physics asset 사본이 요청한 사본과 다르면 옛 요청을 놓고 새로 요청한다(등록 밖이면
-    // 놓기만). BodyOverrideMaterial은 body index의 받은 값이다(없거나 대기·실패면 nullptr).
-    void SyncBodyOverrides() noexcept;
+    // 놓기만). OnRegister는 isRegistering으로 부른다. BodyOverrideMaterial은 body index의 받은
+    // 값이다(없거나 대기·실패면 nullptr).
+    void SyncBodyOverrides(bool isRegistering = false) noexcept;
     void ReleaseBodyOverrides() noexcept;
     const BodyMaterial* BodyOverrideMaterial(usize body) const noexcept;
     static void OnBodyOverrideReady(const ComponentAssetReady& ready) noexcept;
@@ -1513,6 +2045,11 @@ protected:
     // null이다.
     BodySettings* WeldBodySettings(PhysicsBodyHandle body) noexcept override;
     const BodySettings* WeldBodySettings(PhysicsBodyHandle body) const noexcept override;
+    // 루트가 아닌 mesh의 래그돌은 배치를 서버에서 받아도 돈다.
+    bool ServerHoldsBodies() const noexcept override {
+        return IsRootMovedByServer();
+    }
+
     // per-poly 모드(SkeletalMeshPerPolyPhysics.cpp — 9.9.1절 PH9e2b2)의 body 형상(쉬는 자세
     // deformable 삼각형 원소 하나, complex-as-simple — UE GetBodySetup), 삼각형 재질(슬롯 물리
     // 재질 — UE GetComplexPhysicalMaterials), 대체 재질(슬롯 0 — UE GetSimplePhysicalMaterial)이다.
@@ -1526,6 +2063,8 @@ protected:
     // per-poly 모드면 transform 따라가기로 body를 옮기지 않고(UE SkipPhysicsUpdate) body 결과를
     // 컴포넌트에 되돌리지 않는다(UE GetBodyInstance null).
     bool CouplesTransformWithBody() const noexcept override;
+    // 뼈 body마다 운동 종류를 다시 정한다. SetSimulatePhysics처럼 부모에서 떼지 않는다.
+    void OnMovedByServerChanged() noexcept override;
 
 private:
     // 이벤트를 내고 로드 통지를 받는다(Docs/Design/AnimationComposition 6.9절).
@@ -1544,6 +2083,8 @@ private:
     bool IsBodyBelow(const BodiesBelow& below, usize body) const noexcept;
     // body 하나를 전환한다(UE SetInstanceSimulatePhysics(b, false, true) — 표지·무게·운동 종류).
     void SetBodySimulate(usize body, bool simulate) noexcept;
+    // 켜 둔 값이다. 서버가 위치를 정하는 동안에도 남는다. body가 없으면 거짓이다.
+    bool IsBodySetToSimulate(int32 body) const noexcept;
     // body 전환을 해도 되는지다. Movable이 아닌 컴포넌트에서 켜기는 Warning
     // SimulateOnStaticBody 뒤 거짓이다(9.8절 — 전환 함수마다 한 번).
     bool AllowsBodySimulation(bool simulate) const noexcept;
@@ -1690,6 +2231,8 @@ private:
     // inverse bind·pose 길이가 메시 본 수와 다름(NotReady), 영향 뼈가 범위 밖(CorruptData),
     // 할당 실패.
     Result<void> SkinPerPolyVertices(const SkinnedMeshShared& mesh) noexcept;
+    // 컴포넌트가 시뮬레이션하는 루트 body를 따라가는지다.
+    bool FollowsRootBody() const noexcept;
     // 루트 body 자세로 컴포넌트를 옮긴다(UE SyncComponentToRBPhysics).
     void SyncComponentToRootBody() noexcept;
     // 지금 월드 위치·회전을 뼈 body 기준 자세로 적는다(11.3.3절 — body와 맞춘 곳이 부른다).
@@ -1773,6 +2316,54 @@ private:
     // 내고 내지 않는다. 처리기를 불러도 되는지는 부르는 쪽이 본다.
     void BroadcastScriptClipEvent(const SkeletalMeshClipEvent& event) noexcept;
     void BroadcastScriptCompositionChange(const AnimationCompositionChange& change) noexcept;
+    void BroadcastScriptStateChange(const AnimationStateChange& change) noexcept;
+
+    // --- Sparks가 부르는 애니메이션 그래프 함수(Docs/Design/AnimationGraph 20.2절) ---
+    // 같은 이름의 C++ 함수를 부른다. 이름은 문자열로 받는다. 값을 넣는 함수의 오류는 C++ 함수와
+    // 같고, World에 이름 pool이 없으면 Unsupported, 이름을 만들지 못하면 그 오류다. 읽는 함수는
+    // 모르는 이름을 만들지 않는다. 그런 이름이면 비어 있다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetAnimationParameterBool")
+    Result<void> ScriptSetAnimationParameterBool(StringView name, bool value) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetAnimationParameterInt")
+    Result<void> ScriptSetAnimationParameterInt(StringView name, int32 value) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetAnimationParameterFloat")
+    Result<void> ScriptSetAnimationParameterFloat(StringView name, float value) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetAnimationParameterVec2")
+    Result<void> ScriptSetAnimationParameterVec2(StringView name, Vec2 value) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetAnimationParameterVec3")
+    Result<void> ScriptSetAnimationParameterVec3(StringView name, Vec3 value) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetAnimationParameterName")
+    Result<void> ScriptSetAnimationParameterName(StringView name, StringView value) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "AnimationParameterBool")
+    Optional<bool> ScriptAnimationParameterBool(StringView name) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "AnimationParameterInt")
+    Optional<int32> ScriptAnimationParameterInt(StringView name) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "AnimationParameterFloat")
+    Optional<float> ScriptAnimationParameterFloat(StringView name) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "AnimationParameterVec2")
+    Optional<Vec2> ScriptAnimationParameterVec2(StringView name) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "AnimationParameterVec3")
+    Optional<Vec3> ScriptAnimationParameterVec3(StringView name) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "AnimationParameterName")
+    Optional<String> ScriptAnimationParameterName(StringView name) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetAnimationLayer")
+    Result<void> ScriptSetAnimationLayer(StringView layer,
+                                         const SoftObjectRef<AnimationGraph>& graph) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "ResetAnimationLayer")
+    Result<void> ScriptResetAnimationLayer(StringView layer) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "IsAnimationLayerLoadPending")
+    bool ScriptIsAnimationLayerLoadPending(StringView layer) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "CurrentAnimationState")
+    Optional<String> ScriptCurrentAnimationState(StringView machine) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "AnimationStateWeight")
+    Optional<float> ScriptAnimationStateWeight(StringView machine, StringView state) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "AnimationStateSeconds")
+    Optional<float> ScriptAnimationStateSeconds(StringView machine) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "RequestAnimationTransition")
+    Result<void> ScriptRequestAnimationTransition(StringView name, float lifetime) noexcept;
+    // 빈 문자열이면 주 그래프의 요청 전부다. 모르는 이름이면 아무것도 하지 않는다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "ClearAnimationTransitionRequests")
+    void ScriptClearAnimationTransitionRequests(StringView name) noexcept;
     // 루트 body 번호를 찾는다(메시 뼈 순서로 처음 body가 있는 뼈).
     int32 FindRootBodyIndex(const PhysicsAssetShared& asset) const noexcept;
     // 래그돌 body·constraint·쌍을 만든다(실패하면 만든 것을 지운다).
@@ -1787,10 +2378,181 @@ private:
 
     // 클립 로드 통지 함수다(33.4절 — 에셋 범위에서 공유 사본, World 범위에서 넣기).
     static void OnClipReady(const ComponentAssetReady& ready) noexcept;
+    // 등록된 동안 모드에 맞는 재생만 있게 한다. 앞 모드의 것을 먼저 끝낸다. 상태를 바꾼 뒤 부르면
+    // 되고, 이벤트 처리기가 그 사이 또 바꿨으면 마지막 상태에 맞춘다.
+    void RefreshMainPlayback() noexcept;
+    // 단일 재생과 그래프가 모두 없는 pose를 보인다. 남은 컴포지션과 관성 블렌드는 참조 pose 위에
+    // 이어진다.
+    void ShowRemainingPose() noexcept;
+
+    // --- 애니메이션 그래프(SkeletalMeshAnimationGraph.cpp) ---
+    Result<void> EnsureGraphPlayback() noexcept;
+    Result<void> SetParameterValue(const AnimationGraphParameterValue& value) noexcept;
+    Optional<AnimationGraphValue> FindParameterValue(Name name,
+                                                     AnimationValueType type) const noexcept;
+    // 로드 자리를 쥐고, 조건이 맞으면 시작한다. 이미 쥐었으면 시작만 본다.
+    void OpenAnimationGraph() noexcept;
+    // animationGraph가 바뀌었다. 앞 그래프에 준 값과 레이어, 요청을 버리고 앞 그래프를 닫는다. 지금
+    // 보이는 pose와 관성은 남아 새 그래프의 첫 pose가 이어받는다.
+    void DropAnimationGraph() noexcept;
+    // 그래프를 비웠으면 남은 것으로 pose를 다시 만든다.
+    void ShowPoseWithoutGraph() noexcept;
+    // 재생을 멈추고 자료와 로드 자리를 놓는다. pose는 그대로 둔다. broadcastEnded면 진행 중인 구간
+    // 이벤트의 끝을 낸다.
+    void CloseAnimationGraph(bool broadcastEnded) noexcept;
+    // 로드 자리를 쥐었고 enableAnimation이 켜져 있고 자료와 메시가 있으면 인스턴스를 만들어 시간
+    // 0으로 갱신한다. 이미 재생 중이거나 이 메시와 자료로 실패한 적이 있으면 무동작이다.
+    void StartAnimationGraph() noexcept;
+    // 그래프를 로드하는 중이거나, 자료가 있고 아직 시작하지 않았는지다. 시작에 실패했으면 거짓이다.
+    bool WaitsForAnimationGraph() const noexcept;
+    // 메시가 바뀌어 인스턴스를 지운 그래프의 구간 이벤트를 끝낸다.
+    void EndStoppedGraphEvents() noexcept;
+    // deltaSeconds에 globalAnimRateScale을 곱한 만큼 갱신한다. isStarting이면 root motion을
+    // 뽑지 않는다. 오류: 할당 실패.
+    Result<void> UpdateAnimationGraph(double deltaSeconds, bool isStarting) noexcept;
+    // 마지막 갱신에서 상태가 바뀐 것을 내고, sendsClipEvents면 이벤트를 낸다.
+    void SendAnimationGraphEvents(bool sendsClipEvents) noexcept;
+    // playback의 것을 channel로 낸다. 주 그래프와 후처리 그래프가 같이 쓴다.
+    void SendGraphEvents(SkeletalMeshGraphPlayback& playback, SkeletalMeshClipEventChannel& channel,
+                         bool sendsClipEvents) noexcept;
+    void BroadcastStateChanges(Span<const AnimationStateChange> changes) noexcept;
+    // 그래프의 pose를 local의 required 평가 목록 칸에 쓴다. isQuery면 관성을 뺀 자세이고 다음
+    // 평가를 바꾸지 않는다. 오류: AnimationGraphInstance::Evaluate와 같다.
+    Result<void> EvaluateAnimationGraph(const SkinnedMeshShared& mesh,
+                                        const RequiredBones& required, bool isQuery,
+                                        Span<Transform3f> local, CurveSet& curves) noexcept;
+    // 그래프의 평가에 주는 이 컴포넌트의 설정과 위치다.
+    AnimationGraphEvaluation MakeGraphEvaluation(const SkinnedMeshShared& mesh,
+                                                 const RequiredBones& required,
+                                                 bool isQuery) const noexcept;
+    // Everything일 때 그래프와 그 슬롯에 보이는 컴포지션의 움직임을 합친 것이다.
+    Optional<Transform3f> CollectGraphRootMotion(bool compositionsAdvanced) noexcept;
+    static void OnGraphReady(const ComponentAssetReady& ready) noexcept;
+    // 새 그래프를 로드하지 못했다. 미룬 슬롯 확인을 한다.
+    void OnAnimationGraphLoadFailed() noexcept;
+    void RequestGraphLoad() noexcept;
+    void ReleaseGraphLoad() noexcept;
+    // asset을 slot으로 부탁한다. 부탁하지 못하면 Warning을 낸다.
+    void RequestGraphAsset(AssetId asset, uint32 slot) noexcept;
+    // 이름의 글자를 읽을 pool이다. 메시와 World에 모두 없으면 nullptr이다.
+    NamePool* AnimationNames() const noexcept;
+
+    // --- 후처리 그래프(SkeletalMeshPostProcess.cpp) ---
+    // 이 컴포넌트가 쓸 그래프다. 쓸 것이 없으면 null id이고, 메시를 로드하지 않아 아직 모르면 비어
+    // 있다.
+    Optional<AssetId> ChosenPostProcessGraph() const noexcept;
+    // 등록만 하면 후처리가 돌 수 있는지다: 켜져 있고, 다른 pose를 따르지 않고, 그래프가 주 그래프와
+    // 다르다. 쓸 그래프를 아직 모르면 참이다.
+    bool AllowsPostProcess() const noexcept;
+    bool AllowsPostProcessLod() const noexcept;
+    // 지금 pose를 고치는지다. 성공한 갱신이 없거나 마지막 갱신이 실패했으면 거짓이다.
+    bool RunsPostProcess() const noexcept;
+    Result<void> EnsurePostProcess() noexcept;
+    // 게임이 준 값을 적을 곳이다. 오류: 쓸 후처리 그래프가 없음 NotReady, 할당 실패.
+    Result<void> OpenPostProcessValues() noexcept;
+    // 쓸 그래프가 바뀌었으면 앞의 그래프에 준 값을 버린다.
+    void SyncPostProcessValues() noexcept;
+    void ForgetPostProcessValues() noexcept;
+    // 지금 상태에 맞게 앞의 그래프를 닫고 새 그래프를 로드하거나 시작한다. 상태를 바꾼 뒤 부르면
+    // 되고, 이벤트 처리기가 그 사이 또 바꿨으면 마지막 상태에 맞춘다. isRegistering은 OnRegister
+    // 안인지다.
+    void RefreshPostProcess(bool isRegistering = false) noexcept;
+    // 재생을 멈추고 자료와 로드 자리를 놓는다. 준 값과 고른 레이어는 남는다.
+    void ClosePostProcess(bool broadcastEnded) noexcept;
+    bool CanStartPostProcess() const noexcept;
+    // 조건이 맞으면 인스턴스를 만들어 시간 0으로 갱신한다.
+    void StartPostProcess() noexcept;
+    // 메시가 바뀌었다. 인스턴스를 지운다.
+    void StopPostProcess() noexcept;
+    void EndStoppedPostProcessEvents() noexcept;
+    // 쓸 후처리 그래프가 없는데 시작 값에 후처리의 것이 있으면 Warning을 낸다.
+    void ReportUnusedPostProcessParameters() const noexcept;
+    void AdvancePostProcess(double deltaSeconds) noexcept;
+    Result<void> UpdatePostProcess(double deltaSeconds, bool isStarting) noexcept;
+    // 새로 계산한 clipLocal_과 clipCurves_를 고친다. 실패하면 Warning을 내고 그대로 둔다.
+    void ApplyPostProcess(const SkinnedMeshShared& mesh) noexcept;
+    // 물어보기만 하는 local을 고친다. 오류: AnimationGraphInstance::Evaluate와 같다.
+    Result<void> QueryPostProcess(const SkinnedMeshShared& mesh, const RequiredBones& required,
+                                  Span<Transform3f> local, CurveSet& curves) noexcept;
+    // endsActive면 진행 중인 구간만 끝낸다.
+    void SendPostProcessEvents(bool sendsClipEvents, bool endsActive) noexcept;
+    // path가 후처리 그래프의 것인지다.
+    bool IsPostProcessPath(Name path) const noexcept;
+    // 단일 재생의 제목이다(SkeletalMeshAnimationText.cpp).
+    void DescribeSingleAnimation(SkeletalMeshAnimationText& text,
+                                 StringBuilderBase& out) const noexcept;
+    // 따르는 컴포넌트의 경로다. 오류: 할당 실패.
+    Result<void> DescribeLeader(SkeletalMeshAnimationText& text, ObjectHandle leader,
+                                StringBuilderBase& out) const noexcept;
+    // 후처리를 쓰면 제목과 켠 부분을 쓴다. 오류: DescribeAnimation과 같다.
+    Result<void> DescribePostProcess(SkeletalMeshAnimationText& text,
+                                     const SkeletalMeshAnimationDescription& parts) const noexcept;
+    // role의 재생이다. 돌고 있지 않으면 nullptr이다.
+    const SkeletalMeshGraphPlayback* FindRunning(SkeletalMeshGraphRole role) const noexcept;
+    // path의 상태 기계나 레이어가 있을 재생이다. 없으면 nullptr이다.
+    SkeletalMeshGraphPlayback* FindPlayback(Name path) const noexcept;
+    // 위와 같지만 재생 중일 때만 준다.
+    const SkeletalMeshGraphPlayback* FindPlaying(Name path) const noexcept;
+#if ROCKS_WITH_EDITOR_DATA
+    // path의 재생이 지금 돌 때만 준다. LOD 때문에 쉬는 후처리는 돌지 않는 것이다.
+    SkeletalMeshGraphPlayback* FindDebugged(Name path) const noexcept;
+#endif
+
+    // --- 애니메이션 레이어(SkeletalMeshAnimationLayerApi.cpp) ---
+    Result<void> ChooseAnimationLayers(Span<const AnimationLayerChoice> choices) noexcept;
+    bool HasPendingAnimationLayers() const noexcept;
+    // 쓰지 않게 된 로드 자리를 놓고, 새로 고른 것을 부탁한다. 그래프의 로드 자리를 쥐고 있지 않으면
+    // 부탁하지 않는다.
+    void RefreshAnimationLayerLoads() noexcept;
+    void RefreshPostProcessLayerLoads() noexcept;
+    // playback의 레이어를 firstSlot부터의 자리로 로드한다. holdsLoads가 거짓이면 놓기만 한다.
+    void RefreshLayerLoads(SkeletalMeshGraphPlayback& playback, uint32 firstSlot,
+                           bool holdsLoads) noexcept;
+    // 로드가 끝난 레이어를 넣는다. 레이어를 기다리던 그래프면 시작한다.
+    void PlaceAnimationLayers() noexcept;
+    void PlacePostProcessLayers() noexcept;
+    // 바꾼 레이어를 끼운 갱신이 성공했다.
+    void OnAnimationLayersPlaced() noexcept;
+    static void OnAnimationLayerReady(const ComponentAssetReady& ready) noexcept;
+
     // 시작 조건(enableAnimation·AnimationSingleNode)이다.
     bool WantsSingleNode() const noexcept;
     // 등록된 동안 조건에 맞게 단일 노드를 시작·끝낸다(enableAnimation 끄기는 끝내지 않는다).
     void RefreshSingleNode() noexcept;
+    // 필드 Apply다(38.15절). 재생·천·물리를 부르는 일은 편집 효과로 미룬다.
+    void OnAnimationFieldAssigned() noexcept;
+    void OnStartValueAssigned() noexcept;
+    void OnInitialPositionAssigned() noexcept;
+    void OnAnimationGraphAssigned() noexcept;
+    void OnGraphStartValueAssigned() noexcept;
+    void OnPostProcessFieldAssigned() noexcept;
+    void OnSlotLayersAssigned() noexcept;
+    void OnClothFieldAssigned() noexcept;
+    // 편집한 시작 값으로 돌고 있는 재생을 다시 시작한다.
+    void ApplyEditedStartValues() noexcept;
+    // 위에서 단일 노드의 몫과, 주 그래프와 후처리 그래프의 몫이다.
+    void ApplyEditedSingleNodeValues() noexcept;
+    void ApplyEditedGraphStartValues() noexcept;
+    // 단일 노드를 끝내고 저장 값으로 다시 시작한다. Ended 처리기가 모드를 바꿨으면 끝난 채로 둔다.
+    void RestartSingleNode() noexcept;
+
+    // 저장 값만 쓴다. 효과를 쥐고 쓰므로 Apply가 다시 맞출 표지를 세우지 않는다.
+    template <typename Param, typename Value>
+    void StoreOnly(Result<void> (SkeletalMeshComponent::*assign)(Param) noexcept,
+                   const Value& value) noexcept {
+        ChangeFieldNow(EditEffect::Rebuild, assign, value);
+    }
+
+    // 위와 같고, 실패를 돌려준다. 값을 쓴 뒤의 통지 오류일 수도 있다.
+    template <typename Param, typename Value>
+    Result<void> TryStoreOnly(Result<void> (SkeletalMeshComponent::*assign)(Param) noexcept,
+                              const Value& value) noexcept {
+        HoldEditEffect(EditEffect::Rebuild);
+        auto assigned = (this->*assign)(value);
+        ReleaseEditEffect(EditEffect::Rebuild);
+        return assigned;
+    }
+
     // currentClip = animationToPlay로 잡고 클립을 요청한다.
     void StartSingleNode() noexcept;
     // 클립 요청·사본·binding을 놓고 currentClip을 비운다.
@@ -1799,30 +2561,91 @@ private:
     void StopSingleNode(bool broadcastEnded, bool keepsCompositions = true) noexcept;
     void RequestClipLoad() noexcept;
     void ReleaseClipLoad() noexcept;
-    // 메시·클립 사본으로 binding을 다시 만든다(실패는 Warning 뒤 binding 없음).
+    // requested의 사본(주소 data)을 넣기 전에 앞 사본의 이벤트를 끝낸다. 처리기가 클립을 바꿔 이
+    // 사본이 낡았으면 거짓이다. 오류: 지금 클립의 사본이 아니면 InvalidArgument.
+    Result<bool> BeginLoadedAnimation(AssetId requested, const void* data) noexcept;
+    // 클립과 블렌드의 사본, binding을 놓는다.
+    void ReleaseLoadedAnimation() noexcept;
+    // 지금 재생 자료다. 그래프의 자료를 쥐고 있으면 그것이다. 로드 전이면 비어 있다.
+    SkeletalMeshAnimationSource AnimationSource() const noexcept;
+    // 메시·애니메이션 사본으로 binding을 다시 만든다(실패는 Warning 뒤 binding 없음).
     void RebuildClipBinding() noexcept;
+    bool BindLoadedClip(const SkinnedMeshShared& mesh) noexcept;
+    bool BindLoadedBlend(const SkinnedMeshShared& mesh) noexcept;
+    // skeleton이 메시의 스켈레톤인지다. 아니면 Warning을 낸다.
+    bool MatchesMeshSkeleton(const SkinnedMeshShared& mesh, AssetId skeleton) const noexcept;
+    // 블렌드를 재생하면 지금 입력과 위치에서 처음부터 다시 시작한다.
+    void RestartBlend() noexcept;
+    // 단일 재생을 처음부터 할 때 바퀴 수와 미리 보기 바탕의 시간을 되돌린다.
+    void ResetBlendClock() noexcept;
     // 단일 노드 API를 쓸 수 있는지다(아니면 Warning — api는 로그 이름).
     bool CanUseSingleNodeApi(const char* api) const noexcept;
-    // 위치를 클립 길이로 자른다(사본이 없으면 그대로).
+    // 위치를 AnimationLength로 자른다(사본이 없으면 그대로).
     void ClampClipTime() noexcept;
-    // 시간을 delta(초 — 배율 적용 전)만큼 진행한다(UE AdvanceTime·끝 정지). 클립 시간 진행량을
-    // 돌려준다(이벤트 구간 — 사본이 없으면 0).
-    float AdvanceClip(float deltaSeconds) noexcept;
-    // 구간(startTime에서 move, loop) 이벤트를 queue·tracker를 거쳐 바로 낸다(pose
-    // Tick·SetPosition). 발행 중(처리기 안)이면 구간을 모아 두고 바깥 발행이 끝난 뒤 이어 낸다.
-    void DispatchClipEvents(float startTime, float move, bool loop) noexcept;
+    // 단일 재생의 시간을 deltaSeconds(globalAnimRateScale을 곱한 값)만큼 진행한다(UE
+    // AdvanceTime·끝 정지). 클립이 지나간 구간을 돌려준다. 블렌드면 표본의 구간이
+    // SkeletalMeshBlendPlayback에 남고 결과는 뜻이 없다. 재생 자료가 있을 때만 부른다.
+    ClipTravel AdvanceSingleNode(double deltaSeconds) noexcept;
+    // 지나간 구간의 이벤트를 queue·tracker를 거쳐 바로 낸다(pose Tick·SetPosition). 클립은
+    // travel을, 블렌드는 samples를 쓴다. 발행 중(처리기 안)이면 구간을 모아 두고 바깥 발행이 끝난
+    // 뒤 이어 낸다.
+    void DispatchClipEvents(const ClipTravel& travel,
+                            Span<const AnimationBlendSamplePlayback> samples) noexcept;
+    // 모아 둔 구간의 이벤트다.
+    bool HasClipEventHits() const noexcept;
+    void ClearClipEventHits() noexcept;
     // 모은 구간으로 발행 차례를 돌고, 처리기가 요청한 끝(EndClipEvents)을 맨 뒤에 낸다.
-    void RunClipEventRounds(const AnimationClipShared& clip) noexcept;
+    void RunClipEventRounds(const SkeletalMeshAnimationSource& source) noexcept;
+    // channel의 queue로 활성 구간을 고치고 이번 프레임의 목록을 낸다(발행 중 표지 안에서). 할당에
+    // 실패하면 Warning을 내고 거짓이다.
+    bool BroadcastQueuedEvents(const SkeletalMeshAnimationSource& source,
+                               SkeletalMeshClipEventChannel& channel) noexcept;
     // 활성 구간을 EndAll로 끝내고 Ended를 낸다(발행 중 표지 안에서).
-    void EndActiveClipEvents(const AnimationClipShared& clip) noexcept;
+    void EndActiveClipEvents(const SkeletalMeshAnimationSource& source,
+                             SkeletalMeshClipEventChannel& channel) noexcept;
     // 활성 구간 이벤트를 끝낸다(broadcast면 Ended를 낸다, 아니면 비우기만). 발행 중이면 바깥
     // 발행이 끝난 뒤로 미룬다(UE는 처리기 안 클립 교체를 다음 TriggerAnimNotifies에서 끝낸다).
     void EndClipEvents(bool broadcast) noexcept;
+    // 위와 같다. source는 channel의 활성 구간을 낸 재생 자료다. 이미 놓은 자료의 끝을 낼 때 쓴다.
+    void EndClipEvents(const SkeletalMeshAnimationSource& source,
+                       SkeletalMeshClipEventChannel& channel, bool broadcast) noexcept;
     // events를 phase로 clipEvent에 낸다(파괴 대기면 Ended만 낸다 — 정리 기회).
     void BroadcastClipEvents(ClipEventPhase phase, Span<const DispatchedClipEvent> events,
-                             const AnimationClipShared& clip) noexcept;
-    // 지금 시간의 pose와 커브를 평가한다. 단일 클립(없으면 참조 pose) 위에 컴포지션을 덮는다.
+                             const SkeletalMeshAnimationSource& source) noexcept;
+    // 지금 시간의 pose와 커브를 평가한다. 애니메이션 그래프를 재생하면 그 결과이고, 아니면 단일
+    // 클립(없으면 참조 pose) 위에 컴포지션을 덮는다.
     void EvaluateAnimationPose() noexcept;
+    // 편집 미리 보기가 옮긴 본이 있거나, 방금 모두 빼서 자세를 한 번 더 계산해야 하는지다.
+    bool HasPreviewPose() const noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+        return static_cast<bool>(previewPose_);
+#else
+        return false;
+#endif
+    }
+
+    // clipLocal_로 component 공간을 채운다. 편집 미리 보기가 옮긴 본을 더한다.
+    void FillAnimationPose(const SkinnedMeshShared& mesh, Span<Transform3f> component) noexcept;
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 목록이 없으면 만든다. 오류: 할당 실패.
+    Result<void> MakePreviewPose() noexcept;
+    // 목록이 바뀐 뒤 자세를 다시 계산한다. 시간을 진행하는 중이면 그 뒤의 평가에 맡긴다.
+    void RefreshPreviewPose() noexcept;
+
+    // 바탕의 클립을 요청한다. 요청하지 못하면 실패로 친다. 등록하는 중이거나 등록한 뒤에 부른다.
+    void RequestPreviewBaseLoad() noexcept;
+    void ReleasePreviewBaseLoad() noexcept;
+    // 바탕을 로드하지 못했다. 참조 pose로 돌아간다.
+    void FailPreviewBaseLoad() noexcept;
+    // 바탕을 지금 메시의 본과 연결한다. 쓸 수 없는 클립이면 Warning을 낸다.
+    void BindPreviewBase() noexcept;
+    // 가산 블렌드를 바탕에 더할 수 있는지다.
+    bool ShowsPreviewBase() const noexcept;
+    // 바탕이 바뀐 뒤 가산 블렌드의 자세를 다시 계산한다.
+    void RefreshPreviewBasePose() noexcept;
+#endif
+
     // 단일 클립(없으면 참조 pose) 위에 컴포지션을 덮은 local pose를 required의 평가 목록 칸에 쓴다.
     // component는 작업 버퍼로 쓴다. curves에는 컴포지션까지 합친 커브를 쓴다. usesBaseCurves가
     // 거짓이면 단일 클립의 커브는 넣지 않는다. 오류: 할당 실패. 그래도 pose는 정해져 있다
@@ -1838,137 +2661,288 @@ private:
     void EvaluateBaseCurves(CurveSet& curves) noexcept;
     // 예측 LOD의 필요 본과 local pose 버퍼를 맞춘다. 오류: 할당 실패.
     Result<void> EnsureClipRequiredBones() noexcept;
+    // LOD가 뺐어도 계산할 본을 clipExtraBones_에 모은다: physics asset body, 이 LOD의 천 충돌체,
+    // follower(Docs/Design/MeshAnimationAssets 6.8.6절). 오류: 할당 실패.
+    Result<void> CollectClipExtraBones(int32 lod) noexcept;
     // 참조 pose로 되돌린다(애니메이션 pose를 썼을 때만).
     void RestoreReferencePose() noexcept;
+    // 참조 pose가 아닌 pose를 계산할 까닭이 있는지다: 단일 클립, 그래프, 컴포지션, 남은 관성
+    // 블렌드, 후처리 그래프.
+    bool NeedsPoseEvaluation() const noexcept;
 
+    // 컴포넌트의 관성 블렌드다(SkeletalMeshInertialPose.cpp — AnimationGraph 15.8절). 처음 쓸 때
+    // 만들고, 만든 뒤로는 평가할 때마다 pose를 기억한다. 오류: 할당 실패.
+    Result<void> EnsureInertialPose() noexcept;
+    // 다음 평가에서 시작할 관성 블렌드를 넣는다. 실패는 Warning이고 섞지 않고 바뀐다.
+    void RequestInertialBlend(const AnimationInertialRequest& request) noexcept;
+    // 컴포지션이 부탁한 것을 넣고 비운다.
+    void TakeCompositionInertialRequests() noexcept;
+    // pose를 새로 계산하기 전에, 기억한 것이 없으면 지금 보이는 pose를 넣는다.
+    void SeedInertialPose(const SkinnedMeshShared& mesh, Span<const Transform3f> local,
+                          const CurveSet& curves) noexcept;
+    // 새로 계산한 clipLocal_과 clipCurves_에 적용한다.
+    void ApplyInertialPose(const SkinnedMeshShared& mesh) noexcept;
+    // 보이던 pose가 애니메이션의 것이 아니게 됐을 때 모두 버린다(메시 교체, 참조 pose).
+    void ForgetInertialPose() noexcept;
+    // 기억한 pose와 진행 중인 것만 버린다(leader pose). 기다리던 요청은 다음 평가에서 시작한다.
+    void ForgetInertialPoseHistory() noexcept;
+    // 컴포지션이 부탁한 관성 블렌드가 컴포넌트나 그래프의 노드에 남아 있는지다.
+    bool HasCompositionInertia() const noexcept;
+
+    // 가중치를 0으로 하고 커브와 override를 차례로 쓴다.
+    void WriteMorphWeights(Span<float> weights) noexcept;
     // names·values override를 weights(targets 순)에 쓴다. maxWeight는 처음 쓸 때 읽는다.
     static void ApplyMorphOverrides(Span<const Name> names, Span<const float> values,
                                     Span<const SkinnedMorphTarget> targets, Span<float> weights,
                                     float& maxWeight, bool& hasMaxWeight) noexcept;
 
-    ROCKS_PROPERTY(ReadOnly, Name = "animationMode", Edit, Category = "Animation")
-    rocks::AnimationMode animationMode_ = rocks::AnimationMode::AnimationBlueprint;
-    ROCKS_PROPERTY(ReadOnly, Name = "animationToPlay", Edit, Category = "Animation")
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnAnimationFieldAssigned", Name = "animationMode",
+                   Edit, Category = "Animation", EnableIf = "enableAnimation")
+    rocks::AnimationMode animationMode_ = rocks::AnimationMode::AnimationGraph;
+    ROCKS_SETTER(AssignAnimationMode, animationMode_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnAnimationGraphAssigned", Name = "animationGraph",
+                   Edit, Category = "Animation", EnableIf = "enableAnimation",
+                   Help = "Animation graph played when the animation mode is Animation Graph.")
+    SoftObjectRef<AnimationGraph> animationGraph_;
+    ROCKS_SETTER(AssignAnimationGraph, animationGraph_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnGraphStartValueAssigned",
+                   Name = "initialParameters", Edit, Category = "Animation",
+                   EnableIf = "enableAnimation",
+                   Help = "Parameter values the animation graph starts with. Parameters that are "
+                          "not listed start with the default declared by the graph. Names that "
+                          "start with PostProcess/ belong to the post process graph.")
+    Array<AnimationGraphParameterValue> initialParameters_;
+    ROCKS_SETTER(AssignInitialParameters, initialParameters_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnGraphStartValueAssigned",
+                   Name = "animationRandomSeed", Edit, Advanced, Category = "Animation",
+                   EnableIf = "enableAnimation",
+                   Help = "Seed for random players in the animation graph. 0 gives every component "
+                          "its own seed.")
+    uint32 animationRandomSeed_ = 0;
+    ROCKS_SETTER(AssignAnimationRandomSeed, animationRandomSeed_)
+    ROCKS_PROPERTY(
+        ReadOnly, Notify, Apply = "OnPostProcessFieldAssigned", Name = "postProcessGraph", Edit,
+        Category = "Animation", EnableIf = "enableAnimation",
+        Help = "Animation graph that adjusts the final pose. When it is empty, the graph "
+               "set on the mesh is used.")
+    SoftObjectRef<AnimationGraph> postProcessGraph_;
+    ROCKS_SETTER(AssignPostProcessGraph, postProcessGraph_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnPostProcessFieldAssigned",
+                   Name = "postProcessEnabled", Edit, Category = "Animation",
+                   EnableIf = "enableAnimation",
+                   Help = "Runs the post process graph of this component or its mesh.")
+    bool postProcessEnabled_ = true;
+    ROCKS_SETTER(AssignPostProcessEnabled, postProcessEnabled_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "postProcessMaxLod", Edit, Advanced, Category = "Animation",
+                   EnableIf = "enableAnimation", DisplayName = "Post Process Maximum LOD", Min = -1,
+                   Help = "Last LOD at which the post process graph runs. -1 runs it at every LOD. "
+                          "The limit set on the mesh applies as well.")
+    int32 postProcessMaxLod_ = -1;
+    ROCKS_SETTER(AssignPostProcessMaxLod, postProcessMaxLod_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnStartValueAssigned", Name = "animationToPlay", Edit,
+                   Category = "Animation", EnableIf = "enableAnimation")
     SoftObjectRef<AnimationAsset> animationToPlay_;
-    ROCKS_PROPERTY(ReadOnly, Name = "initialLooping", Edit, Category = "Animation")
+    ROCKS_SETTER(AssignAnimationToPlay, animationToPlay_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnStartValueAssigned", Name = "initialLooping", Edit,
+                   Category = "Animation", EnableIf = "enableAnimation")
     bool initialLooping_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "initialPlaying", Edit, Category = "Animation")
+    ROCKS_SETTER(AssignInitialLooping, initialLooping_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnStartValueAssigned", Name = "initialPlaying", Edit,
+                   Category = "Animation", EnableIf = "enableAnimation")
     bool initialPlaying_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "initialPosition", Edit, Category = "Animation",
-                   Units = "Seconds")
+    ROCKS_SETTER(AssignInitialPlaying, initialPlaying_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnInitialPositionAssigned", Name = "initialPosition",
+                   Edit, Category = "Animation", EnableIf = "enableAnimation",
+                   Help = "Start position in seconds. For an animation blend, 0 is the start and "
+                          "1 is the end.")
     float initialPosition_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "initialPlayRate", Edit, Advanced, Category = "Animation")
+    ROCKS_SETTER(AssignInitialPosition, initialPosition_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnStartValueAssigned", Name = "initialPlayRate", Edit,
+                   Advanced, Category = "Animation", EnableIf = "enableAnimation")
     float initialPlayRate_ = 1.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "globalAnimRateScale", Edit, Advanced, Category = "Animation",
-                   Min = 0, Help = "Speed scale of every animation on this mesh.")
+    ROCKS_SETTER(AssignInitialPlayRate, initialPlayRate_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnStartValueAssigned", Name = "initialBlendInput",
+                   Edit, Category = "Animation", EnableIf = "enableAnimation",
+                   Help = "Axis values an animation blend starts with. Clips ignore it.")
+    Vec2 initialBlendInput_;
+    ROCKS_SETTER(AssignInitialBlendInput, initialBlendInput_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "globalAnimRateScale", Edit, Advanced, Category = "Animation",
+                   EnableIf = "enableAnimation", Min = 0,
+                   Help = "Speed scale of every animation on this mesh.")
     float globalAnimRateScale_ = 1.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "slotLayers", Edit, Category = "Animation",
+    ROCKS_SETTER(AssignGlobalAnimRateScale, globalAnimRateScale_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnSlotLayersAssigned", Name = "slotLayers", Edit,
+                   Category = "Animation", EnableIf = "enableAnimation",
                    Help =
                        "Animation slots applied over the pose, in order. Leave it empty to apply "
                        "DefaultSlot to the whole body.")
     Array<AnimationSlotLayer> slotLayers_;
-    ROCKS_PROPERTY(ReadOnly, Name = "rootMotionMode", Edit, Category = "Animation",
+    ROCKS_SETTER(AssignSlotLayers, slotLayers_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "rootMotionMode", Edit, Category = "Animation",
+                   EnableIf = "enableAnimation",
                    Help = "What to do with movement of the root bone. By default only animation "
                           "compositions move the actor.")
     rocks::RootMotionMode rootMotionMode_ = rocks::RootMotionMode::AnimationCompositionsOnly;
-    ROCKS_PROPERTY(ReadOnly, Name = "pauseAnims", Edit, Advanced, Category = "Animation")
+    ROCKS_SETTER(AssignRootMotionMode, rootMotionMode_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent", Name = "pauseAnims",
+                   Edit, Advanced, Category = "Animation", EnableIf = "enableAnimation")
     bool pauseAnims_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "enableAnimation", Edit, Advanced, Category = "Animation",
+    ROCKS_SETTER(AssignPauseAnims, pauseAnims_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnAnimationFieldAssigned", Name = "enableAnimation",
+                   Edit, Advanced, Category = "Animation",
                    Help = "Runs the built-in animation when the component ticks. Off means another "
                           "system poses the mesh.")
     bool enableAnimation_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "useRefPoseOnInitAnim", Edit, Advanced, Category = "Animation")
+    ROCKS_SETTER(AssignEnableAnimation, enableAnimation_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "useRefPoseOnInitAnim", Edit, Advanced, Category = "Animation",
+                   EnableIf = "enableAnimation")
     bool useRefPoseOnInitAnim_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "allowAnimCurveEvaluation", Edit, Advanced,
-                   Category = "Skeletal Mesh")
+    ROCKS_SETTER(AssignUseRefPoseOnInitAnim, useRefPoseOnInitAnim_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "allowAnimCurveEvaluation", Edit, Advanced, Category = "Skeletal Mesh")
     bool allowAnimCurveEvaluation_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "propagateCurvesToFollowers", Edit,
-                   Category = "Leader Pose Component")
+    ROCKS_SETTER(AssignAllowAnimCurveEvaluation, allowAnimCurveEvaluation_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "propagateCurvesToFollowers", Edit, Category = "Leader Pose Component")
     bool propagateCurvesToFollowers_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "suppressNotifyEventDispatch", Edit, Category = "Skeletal Mesh")
+    ROCKS_SETTER(AssignPropagateCurvesToFollowers, propagateCurvesToFollowers_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "suppressNotifyEventDispatch", Edit, Category = "Skeletal Mesh")
     bool suppressNotifyEventDispatch_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "noSkeletonUpdate", Edit, Advanced, Category = "Skeletal Mesh",
+    ROCKS_SETTER(AssignSuppressNotifyEventDispatch, suppressNotifyEventDispatch_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "noSkeletonUpdate", Edit, Advanced, Category = "Skeletal Mesh",
                    Help = "Skips ticking and bone refresh.")
     bool noSkeletonUpdate_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "forceRefPose")
+    ROCKS_SETTER(AssignNoSkeletonUpdate, noSkeletonUpdate_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent", Name = "forceRefPose")
     bool forceRefPose_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "kinematicBonesUpdateType", Edit, Advanced,
-                   Category = "Skeletal Mesh")
+    ROCKS_SETTER(AssignForceRefPose, forceRefPose_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "kinematicBonesUpdateType", Edit, Advanced, Category = "Skeletal Mesh")
     rocks::KinematicBonesUpdateToPhysics kinematicBonesUpdateType_ =
         rocks::KinematicBonesUpdateToPhysics::SkipSimulatingBones;
-    ROCKS_PROPERTY(ReadOnly, Name = "physicsTransformUpdateMode", Edit, Category = "Physics")
+    ROCKS_SETTER(AssignKinematicBonesUpdateType, kinematicBonesUpdateType_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "physicsTransformUpdateMode", Edit, Category = "Physics")
     rocks::PhysicsTransformUpdateMode physicsTransformUpdateMode_ =
         rocks::PhysicsTransformUpdateMode::SimulationUpdatesComponentTransform;
-    ROCKS_PROPERTY(ReadOnly, Name = "updateOverlapsOnAnimationFinalize", Edit, Advanced,
-                   Category = "Physics")
+    ROCKS_SETTER(AssignPhysicsTransformUpdateMode, physicsTransformUpdateMode_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "updateOverlapsOnAnimationFinalize", Edit, Advanced, Category = "Physics")
     bool updateOverlapsOnAnimationFinalize_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "enablePhysicsOnDedicatedServer", Edit, Advanced,
+    ROCKS_SETTER(AssignUpdateOverlapsOnAnimationFinalize, updateOverlapsOnAnimationFinalize_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "enablePhysicsOnDedicatedServer", Edit, Advanced,
                    Category = "Skeletal Mesh")
     bool enablePhysicsOnDedicatedServer_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "updateMeshWhenKinematic", Edit, Advanced,
-                   Category = "Skeletal Mesh")
+    ROCKS_SETTER(AssignEnablePhysicsOnDedicatedServer, enablePhysicsOnDedicatedServer_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "updateMeshWhenKinematic", Edit, Advanced, Category = "Skeletal Mesh")
     bool updateMeshWhenKinematic_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "updateJointsFromAnimation", Edit, Advanced,
-                   Category = "Skeletal Mesh")
+    ROCKS_SETTER(AssignUpdateMeshWhenKinematic, updateMeshWhenKinematic_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "updateJointsFromAnimation", Edit, Advanced, Category = "Skeletal Mesh")
     bool updateJointsFromAnimation_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "disableRigidBodyAnimNode", Edit, Category = "Physics")
+    ROCKS_SETTER(AssignUpdateJointsFromAnimation, updateJointsFromAnimation_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "disableRigidBodyAnimNode", Edit, Category = "Physics")
     bool disableRigidBodyAnimNode_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "disableAnimDynamicsAnimNode", Edit, Category = "Physics")
+    ROCKS_SETTER(AssignDisableRigidBodyAnimNode, disableRigidBodyAnimNode_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "disableAnimDynamicsAnimNode", Edit, Category = "Physics")
     bool disableAnimDynamicsAnimNode_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "deferKinematicBoneUpdate", Edit, Advanced,
-                   Category = "Skeletal Mesh")
+    ROCKS_SETTER(AssignDisableAnimDynamicsAnimNode, disableAnimDynamicsAnimNode_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "deferKinematicBoneUpdate", Edit, Advanced, Category = "Skeletal Mesh")
     bool deferKinematicBoneUpdate_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "enablePerPolyCollision", Edit, Advanced,
-                   Category = "Skeletal Mesh")
+    ROCKS_SETTER(AssignDeferKinematicBoneUpdate, deferKinematicBoneUpdate_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnPhysicsFieldAssigned",
+                   Name = "enablePerPolyCollision", Edit, Advanced, Category = "Skeletal Mesh")
     bool enablePerPolyCollision_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "skipKinematicUpdateWhenInterpolating", Edit, Advanced,
+    ROCKS_SETTER(AssignEnablePerPolyCollision, enablePerPolyCollision_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "skipKinematicUpdateWhenInterpolating", Edit, Advanced,
                    Category = "Optimization")
     bool skipKinematicUpdateWhenInterpolating_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "skipBoundsUpdateWhenInterpolating", Edit, Advanced,
+    ROCKS_SETTER(AssignSkipKinematicUpdateWhenInterpolating, skipKinematicUpdateWhenInterpolating_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "skipBoundsUpdateWhenInterpolating", Edit, Advanced,
                    Category = "Optimization")
     bool skipBoundsUpdateWhenInterpolating_ = false;
+    ROCKS_SETTER(AssignSkipBoundsUpdateWhenInterpolating, skipBoundsUpdateWhenInterpolating_)
 
-    ROCKS_PROPERTY(ReadOnly, Name = "allowClothActors", Edit, Category = "Clothing",
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnClothFieldAssigned", Name = "allowClothActors",
+                   Edit, Category = "Clothing",
                    Help = "Creates cloth simulation for the mesh clothing.")
     bool allowClothActors_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "disableClothSimulation", Edit, Category = "Clothing",
+    ROCKS_SETTER(AssignAllowClothActors, allowClothActors_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "disableClothSimulation", Edit, Category = "Clothing",
                    Help = "Keeps the cloth at its skinned pose without simulating.")
     bool disableClothSimulation_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "collideWithEnvironment", Edit, Category = "Clothing",
+    ROCKS_SETTER(AssignDisableClothSimulation, disableClothSimulation_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "collideWithEnvironment", Edit, Category = "Clothing",
                    Help = "Collides the cloth with nearby static geometry.")
     bool collideWithEnvironment_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "forceCollisionUpdate", Edit, Category = "Clothing",
+    ROCKS_SETTER(AssignCollideWithEnvironment, collideWithEnvironment_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "forceCollisionUpdate", Edit, Category = "Clothing",
                    Help = "Gathers external cloth collision every frame.")
     bool forceCollisionUpdate_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "clothVelocityScale", Edit, Category = "Clothing", Min = 0,
-                   Max = 1, Help = "Share of the component velocity the cloth inherits.")
+    ROCKS_SETTER(AssignForceCollisionUpdate, forceCollisionUpdate_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "clothVelocityScale", Edit, Category = "Clothing", Min = 0, Max = 1,
+                   Help = "Share of the component velocity the cloth inherits.")
     float clothVelocityScale_ = 1.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "resetAfterTeleport", Edit, Category = "Clothing",
+    ROCKS_SETTER(AssignClothVelocityScale, clothVelocityScale_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "resetAfterTeleport", Edit, Category = "Clothing",
                    Help = "Resets the cloth when a teleport threshold is crossed.")
     bool resetAfterTeleport_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "clothBlendWeight", Edit, Category = "Clothing",
+    ROCKS_SETTER(AssignResetAfterTeleport, resetAfterTeleport_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "clothBlendWeight", Edit, Category = "Clothing",
                    Help = "Render blend between simulated (1) and skinned (0) cloth.")
     float clothBlendWeight_ = 1.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "waitForParallelClothTask", Edit, Category = "Clothing",
+    ROCKS_SETTER(AssignClothBlendWeight, clothBlendWeight_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "waitForParallelClothTask", Edit, Category = "Clothing",
                    Help = "Waits for the cloth task in PostPhysics so game code sees current "
                           "cloth data.")
     bool waitForParallelClothTask_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "clothGeometryScale", Edit, Category = "Clothing", Min = 0,
-                   Max = 10000,
+    ROCKS_SETTER(AssignWaitForParallelClothTask, waitForParallelClothTask_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnClothFieldAssigned", Name = "clothGeometryScale",
+                   Edit, Category = "Clothing", Min = 0, Max = 10000,
                    Help = "Scale applied to the cloth mesh and collision when the "
                           "cloth is created.")
     float clothGeometryScale_ = 1.0f;
+    ROCKS_SETTER(AssignClothGeometryScale, clothGeometryScale_)
     ROCKS_PROPERTY(
-        ReadOnly, Name = "teleportDistanceThreshold", Edit, Category = "Clothing",
-        Units = "Centimeters",
+        ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+        Name = "teleportDistanceThreshold", Edit, Category = "Clothing", Units = "Centimeters",
         Help = "Root bone move that counts as a cloth teleport. Zero or less disables it.")
     float teleportDistanceThreshold_ = 300.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "teleportRotationThreshold", Edit, Category = "Clothing",
+    ROCKS_SETTER(AssignTeleportDistanceThreshold, teleportDistanceThreshold_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "teleportRotationThreshold", Edit, Category = "Clothing",
                    Units = "Degrees",
                    Help = "Root bone rotation that counts as a cloth teleport. Zero or less "
                           "disables it.")
     float teleportRotationThreshold_ = 0.0f;
+    ROCKS_SETTER(AssignTeleportRotationThreshold, teleportRotationThreshold_)
 
+    // 편집이 쓴 뒤 아직 맞추지 않은 값이다(38.15절): 단일 재생의 시작 값(클립·반복·재생·속도·
+    // 블렌드 입력), 시작 위치, 주 그래프, 그래프의 시작 값(파라미터·시드), 천 만들기 값.
+    ROCKS_NATIVE() bool startValuesWait_ = false;
+    ROCKS_NATIVE() bool initialPositionWaits_ = false;
+    ROCKS_NATIVE() bool graphEditWaits_ = false;
+    ROCKS_NATIVE() bool graphStartValuesWait_ = false;
+    ROCKS_NATIVE() bool clothRecreateWaits_ = false;
     // 단일 노드 실행 상태(38.10절 — 저장하지 않는다)다.
     ROCKS_NATIVE() SoftObjectRef<AnimationAsset> currentClip_;
     ROCKS_NATIVE() SharedPtr<const AnimationClipShared> loadedClip_;
@@ -1976,7 +2950,12 @@ private:
     ROCKS_NATIVE() ClipBindingReport clipBindingReport_;
     ROCKS_NATIVE() bool hasClipBinding_ = false;
     ROCKS_NATIVE() bool singleNodeActive_ = false;
-    // UE proxy CurrentTime·PlayRate·bPlaying·bLooping이다.
+    // 블렌드를 처음 재생할 때 만든다. 자료가 있으면 loadedClip_은 비어 있다.
+    ROCKS_NATIVE() UniquePtr<SkeletalMeshBlendPlayback> blendPlayback_;
+    // 마지막에 준 블렌드 입력이다.
+    ROCKS_NATIVE() Vec2 blendInput_;
+    ROCKS_NATIVE() int64 blendLoops_ = 0;
+    // UE proxy CurrentTime·PlayRate·bPlaying·bLooping이다. 위치의 단위는 Position과 같다.
     ROCKS_NATIVE() float clipTime_ = 0.0f;
     ROCKS_NATIVE() float clipPlayRate_ = 1.0f;
     ROCKS_NATIVE() bool clipPlaying_ = false;
@@ -1991,18 +2970,16 @@ private:
     rocks::VisibilityBasedPoseTick clipRequiredPoseTick_ =
         rocks::VisibilityBasedPoseTick::AlwaysTickPoseAndRefreshBones;
     ROCKS_NATIVE() Array<uint16> clipExcludedBones_;
-    // 이벤트(38.10절 CM7e3): 모은 구간 hit, queue, 활성 구간, 프레임 목록·끝 목록, 확률 난수열.
+    // 필요 본을 만들 때의 FollowerRevision과, LOD 필요 본에 더한 본이다.
+    ROCKS_NATIVE() uint32 clipRequiredFollowers_ = 0;
+    ROCKS_NATIVE() Array<uint16> clipExtraBones_;
+    // 단일 재생이 모은 구간과, 주 재생의 이벤트를 내는 상태다(38.10절 CM7e3).
     ROCKS_NATIVE() Array<ClipEventHit> clipEventHits_;
-    ROCKS_NATIVE() Array<QueuedClipEvent> clipEventQueue_;
-    ROCKS_NATIVE() ClipEventStateTracker clipEventTracker_;
-    ROCKS_NATIVE() ClipEventDispatch clipEventDispatch_;
-    ROCKS_NATIVE() ClipEventDispatch clipEventEndDispatch_;
-    // 발행 중 표지, 발행 중 요청된 끝, 발행 중인 클립 사본(처리기 안 SetPosition 대조)이다.
-    ROCKS_NATIVE() bool clipEventsDispatching_ = false;
-    // 지금 클립 참조를 바꿀 때마다 늘어난다(Ended 처리기가 바꿨는지 대조).
+    ROCKS_NATIVE() Array<AnimationBlendEventHit> blendEventHits_;
+    ROCKS_NATIVE() SkeletalMeshClipEventChannel clipEvents_;
+    // 지금 클립의 참조나 사본을 바꿀 때마다 늘어난다(Ended 처리기가 바꿨는지, 진행한 구간이 지금
+    // 사본의 것인지 대조).
     ROCKS_NATIVE() uint32 clipChangeSerial_ = 0;
-    ROCKS_NATIVE() bool clipEventEndPending_ = false;
-    ROCKS_NATIVE() const AnimationClipShared* clipEventSource_ = nullptr;
     ROCKS_NATIVE() RandomStream clipEventRandom_ { ClipEventRandomSeed };
     // 렌더 몫 없는 메시의 필요 본(모든 본)이다.
     ROCKS_NATIVE() Array<uint16> clipAllBones_;
@@ -2015,25 +2992,61 @@ private:
     // 관성 블렌드를 시작한다(Docs/Design/AnimationComposition 7.4절).
     ROCKS_NATIVE() bool clipLocalShown_ = false;
 
+    // 애니메이션 그래프 재생 상태다(처음 쓸 때 만든다 — Docs/Design/AnimationGraph 15.5절).
+    ROCKS_NATIVE() UniquePtr<SkeletalMeshGraphPlayback> graphPlayback_;
+    // 그래프의 로드 자리를 쥐고 있는지다: 등록되어 있고 모드가 AnimationGraph인 동안.
+    ROCKS_NATIVE() bool holdsGraph_ = false;
+    // 후처리 그래프의 상태다(처음 쓸 때 만들고 없애지 않는다 — Docs/Design/AnimationGraph 19.9절).
+    ROCKS_NATIVE() UniquePtr<SkeletalMeshPostProcess> postProcess_;
+
     // 컴포지션 재생 상태다(처음 재생할 때 만든다 — Docs/Design/AnimationComposition 6.9절).
     ROCKS_NATIVE() UniquePtr<SkeletalMeshAnimationCompositions> animationCompositions_;
+    // 관성 블렌드를 처음 쓸 때 만든다. 마지막으로 pose를 평가한 뒤 흐른 시간(초)은 그 전에도 센다.
+    ROCKS_NATIVE() UniquePtr<SkeletalMeshInertialPose> inertialPose_;
+    ROCKS_NATIVE() double secondsSincePose_ = 0.0;
     // 마지막 시간 진행의 결과와, 스스로 진행한 Tick의 움직임이다. 뒤의 것은 다음
     // AdvanceRootMotion이 가져가거나 다음에 스스로 진행할 때 버린다.
     ROCKS_NATIVE() SkeletalMeshAnimationAdvance animationAdvance_;
     ROCKS_NATIVE() Optional<Transform3f> keptRootMotion_;
+    // 위 움직임이 나온 재생이다(8.6절). 아직 내놓지 않은 것도 들어 있고, 내놓은 뒤에만 보인다.
+    ROCKS_NATIVE() AnimationCompositionRootMotionSourceList rootMotionSources_;
+    ROCKS_NATIVE() bool offersRootMotionSources_ = false;
+    // 목록을 감춘다. 갖고 있는 움직임의 항목은 남긴다.
+    void HideRootMotionSources() noexcept;
+    void ForgetRootMotionSources() noexcept;
+    // 내놓을 움직임에 맞춰 목록을 보이거나 비우고 그대로 돌려준다.
+    Optional<Transform3f> OfferRootMotion(const Optional<Transform3f>& motion) noexcept;
+    // 시간을 진행하거나 그 이벤트를 내는 중이어서 시간을 다시 진행할 수 없는지다.
+    bool IsAdvancingAnimation() const noexcept;
+    // 그래프의 조건과 전이 요청이 보는 시계(초)다. 편집 World에서는 컴포넌트가 진행한 시간의
+    // 합이다. 계약: World에 있다.
+    double AnimationClockSeconds() const noexcept;
+    // 이 컴포넌트가 진행한 시간의 합이다. 되돌리면 남은 전이 요청의 시각이 미래가 되므로 늘기만
+    // 한다.
+    ROCKS_NATIVE() double tickedSeconds_ = 0.0;
+
     // 마지막으로 스스로 시간을 진행한 Tick의 World 프레임이다.
     static constexpr uint64 NoTickFrame = NumericLimits<uint64>::Max();
     ROCKS_NATIVE() uint64 tickAdvancedFrame_ = NoTickFrame;
     // 시간을 진행하거나 그 이벤트를 내는 중이다. 처리기가 시간을 다시 진행하지 못하게 한다.
     ROCKS_NATIVE() bool isAnimationBusy_ = false;
+    // AdvanceInEditor가 도는 중이다.
+    ROCKS_NATIVE() bool isAdvancingInEditor_ = false;
     // root motion으로 옮길 수 없는 Actor라는 Warning을 이미 남겼는지다(컴포넌트마다 한 번).
     ROCKS_NATIVE() bool rootMotionBlockedReported_ = false;
     // EvaluateAnimationBones의 작업 버퍼다(처음 부를 때 만든다).
     ROCKS_NATIVE() UniquePtr<SkeletalMeshBoneQuery> boneQuery_;
 
+    // 편집 미리 보기가 옮긴 본이다. 비면 다음 평가가 없앤다. 에디터 데이터가 없는 빌드에서는 늘
+    // null이다.
+    ROCKS_NATIVE() UniquePtr<SkeletalMeshPreviewPose> previewPose_;
+    // 가산 블렌드의 미리 보기 바탕이다. 주지 않았거나 에디터 데이터가 없는 빌드면 null이다.
+    ROCKS_NATIVE() UniquePtr<SkeletalMeshPreviewBase> previewBase_;
     // morph override(UE transient MorphTargetCurves — 저장하지 않는다)다. 같은 순서의 이름·값이다.
     ROCKS_NATIVE() Array<Name> morphOverrideNames_;
     ROCKS_NATIVE() Array<float> morphOverrideValues_;
+    // RefreshMorphTargets가 앞의 가중치와 견줄 때 쓰는 임시 배열이다.
+    ROCKS_NATIVE() Array<float> previousMorphWeights_;
     // 래그돌 물리 상태(9.5절 상태 표)다: body handle·뼈 번호·무게·시뮬레이션 표지·생성
     // scale(physics asset body 순), constraint handle, 생성 때 선형 한계 scale, 루트 body와 그 기준
     // 컴포넌트 transform(UE RootBodyData), bBlendPhysics다. body 값은 GetPhysicsAsset() 사본에서

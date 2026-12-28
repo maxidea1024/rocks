@@ -10,6 +10,7 @@
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
+#include <MeshTools/Clothing/ClothingEditing.h>
 #include <Localization/Text.h>
 #include <Object/AssetId.h>
 
@@ -179,7 +180,8 @@ private:
     Outcome Perform(uint32 lod, StringView path) noexcept;
     // 원본 bulk를 두고 편집 명령 하나로 쓴다. 실패하면 메시와 bulk를 되돌린다.
     Result<void> Write(uint32 lod, const MeshFile& file, Span<const StringView> groups,
-                       Span<const StringView> previousGroups, Array<uint32>& unbound) noexcept;
+                       Span<const StringView> previousGroups, Span<const Name> keptMorphs,
+                       Array<LostClothBinding>& lost) noexcept;
     // 본의 까닭을 Error 로그로 남긴다(창이 없어도 까닭이 남는다).
     void LogBoneProblem(StringView subject, const SkeletalLodDiagnostic& problem) const noexcept;
     Text BoneReason(const SkeletalLodDiagnostic& problem) const noexcept;

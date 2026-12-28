@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AssetRuntime/AssetTypeHooks.h>
+#include <Base/Guid.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/Color.h>
 #include <Core/Memory/Allocator.h>
@@ -22,7 +23,8 @@ struct TryoutLevelStreaming {
     };
 
     explicit TryoutLevelStreaming(Allocator& allocator) noexcept
-        : descriptors(allocator), layers(allocator), navigation(allocator) {
+        : descriptors(allocator), layers(allocator), navigation(allocator),
+          embeddedInstances(allocator) {
     }
 
     void Clear() noexcept {
@@ -30,6 +32,7 @@ struct TryoutLevelStreaming {
         descriptors.Clear();
         layers.Clear();
         navigation.Clear();
+        embeddedInstances.Clear();
         hooks = nullptr;
     }
 
@@ -42,6 +45,10 @@ struct TryoutLevelStreaming {
     // 셀에 나눌 navigation 데이터다(NavLevelDataKind::Whole — Docs/Design/Navigation 8.2절 ND70).
     // 편집 World의 navmesh나 레벨 에셋이 저장한 데이터이고, 비면 레벨에 데이터가 없다.
     Array<uint8> navigation;
+    // 본문에 합친 레벨 인스턴스의 Guid다(중첩 포함, World::GetLevelInstanceGuid의 값). 구운 볼륨은
+    // 레벨의 조명 자료에 이 Guid로 있다(Docs/Design/Ignis 14.17.7절 —
+    // LevelLightingRegistry::SetEmbeddedInstances).
+    Array<Guid> embeddedInstances;
     // 배치 원소를 읽는 hook 표다. 빌린 것이고 Tryout이 끝날 때까지 산다.
     const AssetTypeHookTable* hooks = nullptr;
 };

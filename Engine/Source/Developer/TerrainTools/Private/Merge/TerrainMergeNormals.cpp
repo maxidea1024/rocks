@@ -76,9 +76,11 @@ NormalSample ReadNormalSample(const TerrainNormalGrid& grid, int32 x, int32 y) n
     const usize index =
         static_cast<usize>(y) * static_cast<usize>(grid.width) + static_cast<usize>(x);
     sample.valid = grid.valid.IsEmpty() || grid.valid[index] != 0;
-    const float scaleX = static_cast<float>(grid.scale.x);
-    const float scaleY = static_cast<float>(grid.scale.y);
-    const float scaleZ = static_cast<float>(grid.scale.z);
+    // 법선은 local 공간의 위쪽 법선이다. 음수 scale의 뒤집기는 그릴 때 local → world 축이 하므로
+    // 여기서는 크기만 쓴다(5.3절 4).
+    const float scaleX = math::Abs(static_cast<float>(grid.scale.x));
+    const float scaleY = math::Abs(static_cast<float>(grid.scale.y));
+    const float scaleZ = math::Abs(static_cast<float>(grid.scale.z));
     // UE ScaleHeight: (h − MID) * LandscapeGridScale.z * TERRAIN_ZSCALE.
     const float height = (static_cast<float>(grid.heights[index]) - TerrainHeightCodec::MidValue) *
                          scaleZ * TerrainHeightCodec::HeightScale;
@@ -96,7 +98,7 @@ bool IsUsableNormalScale(const Vec3d& scale) noexcept {
     const float scaleY = static_cast<float>(scale.y);
     const float scaleZ = static_cast<float>(scale.z);
     return math::IsFinite(scaleX) && math::IsFinite(scaleY) && math::IsFinite(scaleZ) &&
-           scaleX > 0.0f && scaleY > 0.0f;
+           scaleX != 0.0f && scaleY != 0.0f;
 }
 
 // 격자 안 정점(0 – width − 1)에 원점을 더해도 int32 안인지 본다. 격자 밖 표본은 원점을 더하기

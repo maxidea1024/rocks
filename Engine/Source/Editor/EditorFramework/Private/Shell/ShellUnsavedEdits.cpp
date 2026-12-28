@@ -9,6 +9,7 @@
 #include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
 #include <EditorFramework/EditorFrameworkLog.h>
+#include <EditorFramework/Shell/ShellAppliedEdits.h>
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssets/LevelAsset.h>
 #include <Object/ObjectRegistry.h>
@@ -28,8 +29,8 @@ ShellUnsavedEdits::ShellUnsavedEdits(Allocator& allocator, EditorPackageSet& pac
                                      platform::FileSystem& files, StringView savedDirectory,
                                      ShellUnsavedEditsHost& host) noexcept
     : allocator_(allocator), packages_(packages), files_(files), savedDirectory_(savedDirectory),
-      host_(host), directory_(allocator), edits_(allocator), held_(allocator), retired_(allocator),
-      refresh_(allocator) {
+      host_(host), directory_(allocator), edits_(allocator), held_(allocator),
+      shownWhileEditing_(allocator), retired_(allocator), refresh_(allocator) {
 }
 
 ShellUnsavedEdits::~ShellUnsavedEdits() noexcept {
@@ -111,14 +112,81 @@ uint64 ShellUnsavedEdits::VersionOf(AssetId asset) const noexcept {
     return 0;
 }
 
+Result<void> ShellUnsavedEdits::SetShownWhileEditing(AssetId asset, bool isShown) noexcept {
+    for (usize at = 0; at < shownWhileEditing_.Size(); ++at) {
+        if (shownWhileEditing_[at] == asset) {
+            if (!isShown) {
+                (void)shownWhileEditing_.TryRemoveAt(at);
+            }
+
+            return Result<void>::Success();
+        }
+    }
+
+    return isShown ? shownWhileEditing_.TryPushBack(asset) : Result<void>::Success();
+}
+
+bool ShellUnsavedEdits::WaitsForEdit(AssetId asset) const noexcept {
+    return host_.IsEditing() && !shownWhileEditing_.Contains(asset);
+}
+
+AssetShownState ShellUnsavedEdits::ShownState(AssetId asset) const noexcept {
+    const EditorPackageInfo* const package = packages_.Find(asset);
+    if (!started_ || package == nullptr) {
+        return AssetShownState::SavedOnly;
+    }
+
+    const usize at = FindEdit(asset);
+    const bool hasCopy = at < edits_.Size() && !edits_[at].path.View().IsEmpty();
+    if (hasCopy) {
+        const Edit& edit = edits_[at];
+        // dirty가 아니면 곧 저장된 모습으로 돌아간다. 맞추지 않은 사본은 고치기가 끝나면 다시 쓴다.
+        if (!edit.isCurrent || edit.isUnprepared || edit.package != package->package ||
+            edit.generation != package->generation || (!package->dirty && !IsFrozen(*package))) {
+            return AssetShownState::Outdated;
+        }
+    } else if (package->dirty) {
+        // 첫 편집본을 쓰지 못했으면 다음 변경까지 저장된 모습이다.
+        const bool isRefused = at < edits_.Size() && edits_[at].package == package->package &&
+                               edits_[at].generation == package->generation;
+        return isRefused || !CanCopy(*package) ? AssetShownState::SavedOnly
+                                               : AssetShownState::Outdated;
+    } else if (!host_.HasShownSaved(asset, package->fingerprint)) {
+        // 방금 저장한 파일을 viewport에 아직 알리지 못했다.
+        return AssetShownState::Outdated;
+    }
+
+    // 이 에셋의 새 모습만 따로 셀 수 없다(50.3절). 남은 일이 모두 끝나야 화면에 나온 것이다.
+    return refresh_.IsEmpty() && !host_.IsUpdating() ? AssetShownState::Current
+                                                     : AssetShownState::Outdated;
+}
+
 bool ShellUnsavedEdits::IsShowable(const EditorPackageInfo& package) const noexcept {
     return package.dirty && CanCopy(package);
 }
 
-bool ShellUnsavedEdits::CanCopy(const EditorPackageInfo& package) const noexcept {
+UnshownEditsReason ShellUnsavedEdits::CopyProblemOf(const EditorPackageInfo& package) noexcept {
     // 원천 색인에 파일이 없거나(새 패키지·사라진 파일) 저장할 수 없는 패키지는 사본도 쓸 수 없다.
-    if (package.unsaved || package.missing || package.readOnly || package.writeProtected ||
-        !package.unresolved.IsEmpty()) {
+    if (package.unsaved || package.missing) {
+        return UnshownEditsReason::NoFile;
+    }
+
+    if (package.readOnly || package.writeProtected) {
+        return UnshownEditsReason::ReadOnly;
+    }
+
+    return package.unresolved.IsEmpty() ? UnshownEditsReason::None
+                                        : UnshownEditsReason::MissingReference;
+}
+
+UnshownEditsReason ShellUnsavedEdits::WhyUnshown(AssetId asset) const noexcept {
+    const EditorPackageInfo* package = packages_.Find(asset);
+    return package != nullptr && package->dirty ? CopyProblemOf(*package)
+                                                : UnshownEditsReason::None;
+}
+
+bool ShellUnsavedEdits::CanCopy(const EditorPackageInfo& package) const noexcept {
+    if (CopyProblemOf(package) != UnshownEditsReason::None) {
         return false;
     }
 
@@ -141,7 +209,9 @@ bool ShellUnsavedEdits::NeedsCopy(const EditorPackageInfo& package) const noexce
     const usize at = FindEdit(package.id);
     if (at < edits_.Size()) {
         const Edit& edit = edits_[at];
-        if (edit.package == package.package && edit.generation == package.generation) {
+        const bool isWritten =
+            edit.package == package.package && edit.generation == package.generation;
+        if (isWritten && (!edit.isUnprepared || host_.IsEditing())) {
             return false;
         }
 
@@ -161,16 +231,27 @@ void ShellUnsavedEdits::Tick() noexcept {
 
     DeleteUnread();
     DropFinished();
-    if (!host_.IsEditing()) {
-        WriteChanged();
-        WritePreviews();
-    }
-
+    WriteChanged();
+    WritePreviews();
     SendRefresh();
 }
 
 bool ShellUnsavedEdits::IsEditing() const noexcept {
     return started_ && host_.IsEditing();
+}
+
+bool ShellUnsavedEdits::IsUpdating() const noexcept {
+    if (!refresh_.IsEmpty() || host_.IsUpdating()) {
+        return true;
+    }
+
+    for (const Held& held : held_) {
+        if (OwesPreview(held)) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 bool ShellUnsavedEdits::HasPendingWork() const noexcept {
@@ -190,19 +271,15 @@ bool ShellUnsavedEdits::HasPendingWork() const noexcept {
         }
     }
 
-    if (host_.IsEditing()) {
-        return false;
-    }
-
     for (usize at = 0; at < packages_.Count(); ++at) {
         const EditorPackageInfo& package = packages_.At(at);
-        if (package.dirty && NeedsCopy(package)) {
+        if (package.dirty && !WaitsForEdit(package.id) && NeedsCopy(package)) {
             return true;
         }
     }
 
     for (const Held& held : held_) {
-        if (NeedsPreview(held)) {
+        if (!WaitsForEdit(held.asset) && NeedsPreview(held)) {
             return true;
         }
     }
@@ -289,7 +366,7 @@ void ShellUnsavedEdits::ForgetSaved(Span<const AssetId> changed) noexcept {
 void ShellUnsavedEdits::WriteChanged() noexcept {
     for (usize at = 0; at < packages_.Count(); ++at) {
         const EditorPackageInfo& package = packages_.At(at);
-        if (!package.dirty || !NeedsCopy(package)) {
+        if (!package.dirty || WaitsForEdit(package.id) || !NeedsCopy(package)) {
             continue;
         }
 
@@ -309,7 +386,7 @@ void ShellUnsavedEdits::WriteChanged() noexcept {
         }
 
         reportedAdd_ = ErrorCode::None;
-        if (auto written = WriteCopyOf(asset, edits_[edit]); !written) {
+        if (auto written = WriteCopyOf(asset, edits_[edit], nullptr); !written) {
             Log::Warning(LogEditorFramework,
                          "The unsaved changes of {Asset} could not be shown ({Error}); the next "
                          "change tries again",
@@ -329,14 +406,16 @@ Result<void> ShellUnsavedEdits::FindOrAddEdit(AssetId asset, usize& out) noexcep
     return edits_.TryPushBack(Move(added));
 }
 
-Result<void> ShellUnsavedEdits::WriteCopyOf(AssetId asset, Edit& edit) noexcept {
-    const bool isPreview = !(edit.asset == asset);
+Result<void> ShellUnsavedEdits::WriteCopyOf(AssetId asset, Edit& edit, Held* held) noexcept {
     const EditorPackageInfo* package = packages_.Find(asset);
     // 연 뒤로 바뀐 적이 없으면 파일 그대로라 맞출 것이 없다. undo로 깨끗해진 패키지는 맞춘다:
     // 맞춘 값은 실행 취소에 들지 않아 앞의 편집에 맞춘 채로 남아 있다.
     const bool isUntouched =
         package != nullptr && !package->dirty && package->generation == package->openGeneration;
-    const Result<void> prepared = isUntouched ? Result<void>::Success() : Prepare(asset);
+    // 열린 Transaction 안에서는 맞출 수 없다. 끝난 뒤의 사본이 맞춘다.
+    const bool isEditing = host_.IsEditing();
+    const Result<void> prepared =
+        isUntouched || isEditing ? Result<void>::Success() : Prepare(asset);
     package = packages_.Find(asset);
     if (package == nullptr) {
         return Result<void>::Failure(ErrorCode::NotFound);
@@ -345,10 +424,16 @@ Result<void> ShellUnsavedEdits::WriteCopyOf(AssetId asset, Edit& edit) noexcept 
     // 실패해도 이 세대는 다시 하지 않는다.
     edit.package = package->package;
     edit.generation = package->generation;
+    edit.isUnprepared = isEditing;
+    edit.isCurrent = false;
     if (!prepared) {
         return Result<void>::Failure(prepared.Error());
     }
 
+    return ReplaceCopy(asset, edit, held);
+}
+
+Result<void> ShellUnsavedEdits::ReplaceCopy(AssetId asset, Edit& edit, const Held* held) noexcept {
     StringBuilder name(allocator_);
     if (auto made = name.TryAppendFormat("{}/{}.{}{}", directory_.View(), edit.asset, nextNumber_,
                                          EditorPackageExtension);
@@ -371,14 +456,24 @@ Result<void> ShellUnsavedEdits::WriteCopyOf(AssetId asset, Edit& edit) noexcept 
         return reserved;
     }
 
-    if (auto copied = isPreview ? packages_.WriteAliasCopy(asset, edit.asset, path.View())
-                                : packages_.WriteCopy(asset, path.View());
-        !copied) {
+    Result<void> copied = Result<void>::Success();
+    if (held == nullptr) {
+        copied = packages_.WriteCopy(asset, path.View());
+    } else if (const AssetPreviewWriter& writer =
+                   &edit == &held->base ? held->baseWriter : held->writer;
+               writer.IsBound()) {
+        copied = writer.Execute(packages_, asset, edit.asset, path.View());
+    } else {
+        copied = packages_.WriteAliasCopy(asset, edit.asset, path.View());
+    }
+
+    if (!copied) {
         return copied;
     }
 
-    if (auto used = isPreview ? host_.UsePreviewCopy(edit.asset, asset, path.View())
-                              : host_.UseCopy(asset, path.View());
+    if (auto used = held != nullptr
+                        ? host_.UsePreviewCopy(edit.asset, asset, path.View(), held->use)
+                        : host_.UseCopy(asset, path.View());
         !used) {
         DeleteFile(path.View());
         return used;
@@ -390,6 +485,7 @@ Result<void> ShellUnsavedEdits::WriteCopyOf(AssetId asset, Edit& edit) noexcept 
 
     edit.path = Move(path);
     edit.version = version;
+    edit.isCurrent = true;
     ++revision_;
     (void)refresh_.TryPushBack(edit.asset);
     return Result<void>::Success();

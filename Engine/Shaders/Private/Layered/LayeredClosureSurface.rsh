@@ -38,6 +38,12 @@ void LayeredMetallicFromSlab(float3 diffuse, float3 f0, inout SurfaceAttributes 
     }
 }
 
+// 확산 몫이 화면 공간 산란을 거치는 slab인가다. 맨 아래 closure만 이 종류를 갖는다.
+bool LayeredScattersOnScreen(LayeredSlab slab) {
+    const uint scatter = LayeredScatterKind(slab.state);
+    return scatter == LayeredScatterProfile || scatter == LayeredScatterDiffusion;
+}
+
 bool LayeredSlabIsClearCoat(LayeredSlab slab) {
     return HasLayeredState(slab.state, LayeredStateHaze) && slab.simpleClearCoat;
 }

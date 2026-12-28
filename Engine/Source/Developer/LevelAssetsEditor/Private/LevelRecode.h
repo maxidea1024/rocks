@@ -7,7 +7,6 @@
 #include <Object/SoftObjectRef.h>
 #include <LevelAssets/LevelBody.h>
 #include <LevelAssets/LevelEntityLookup.h>
-#include <LevelAssetsEditor/LevelScriptHooks.h>
 #include <World/EntityRef.h>
 #include <World/Level.h>
 #include <World/LevelStrip.h>
@@ -34,15 +33,19 @@ struct LevelRecodePlacements {
     Result<void> (*cook)(Array<InstancedStruct<>>& placements, void* user) noexcept = nullptr;
     void* user = nullptr;
     // 배치 값 hook 표다(Soft 값·Entity 값 hook을 같이 찾는다). 주면 고친 배치 원소 payload 안 Soft
-    // 값을 이 표의 배치 Soft 값 hook으로 softValues 끝에 모은다
+    // 쓰임을 이 표의 배치 Soft 값 hook으로 softUses(정렬·같은 값 하나)에 합친다
     // (Docs/Design/Prefab/28-Pf7gOverrideMigration.ko.md 16.36.3절 N3 — 표에 hook이 없는 원소
     // 타입은 Warning).
     const AssetTypeHookTable* hooks = nullptr;
-    Array<SoftObjectRef<>>* softValues = nullptr;
+    Array<WorldBodySoftUse>* softUses = nullptr;
     // 주면 고친 배치 원소 payload 안 Entity 값(LevelPlacementEntityValue::value)을 hooks 표의
     // 배치 Entity 값 hook으로 entityValues 끝에 모은다(순서·중복 자유 — 쿠킹이 남길 entityLevels
     // 행을 고른다, Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절 PA1f3c4).
     Array<Guid>* entityValues = nullptr;
+    // 주면 고친 배치 원소가 더하는 노드 타입과 그 값이 고른 클래스를 hooks 표의 배치 타입 hook으로
+    // 채운다(TypeId 순·중복 없음 — 본문마다 스크립트 에셋을 상주시킬 클래스, Docs/Design/
+    // SparksRelease.ko.md 4.1.1절).
+    Array<TypeId>* classTypes = nullptr;
 };
 
 // 다시 쓴 본문에 노드가 실리는지 본다(Docs/Design/RocksStrata/40-PeerRequests.ko.md 40.8절 4 —
@@ -74,12 +77,14 @@ struct LevelRecodeComponentData {
 // 나눈 본문 하나다(LevelRecodeCells).
 struct LevelRecodePart {
     explicit LevelRecodePart(Allocator& allocator) noexcept
-        : body(allocator), placementSoft(allocator) {
+        : body(allocator), placementSoft(allocator), placementTypes(allocator) {
     }
 
     LevelBodyEncodeResult body;
-    // 이 본문의 배치 원소 payload 안 Soft 값이다(LevelRecodePlacements::softValues를 줄 때만).
-    Array<SoftObjectRef<>> placementSoft;
+    // 이 본문의 배치 원소 payload 안 Soft 쓰임이다(LevelRecodePlacements::softUses를 줄 때만).
+    Array<WorldBodySoftUse> placementSoft;
+    // 이 본문의 배치가 만들 수 있는 타입이다(LevelRecodePlacements::classTypes를 줄 때만).
+    Array<TypeId> placementTypes;
 };
 
 // 쿠킹이 레벨 본문을 여러 본문으로 나누는 자리다(Docs/Design/WorldStreaming 3.6절 — 스트리밍 셀).
@@ -104,8 +109,14 @@ struct LevelRecodeCells {
     LevelSaveConfig config = LevelSaveConfig::Cooked;
     // split을 주고 splitOnly가 아니면 null이 아니다.
     Array<LevelRecodePart>* parts = nullptr;
+    // 인코딩한 본문마다 한 번 부른다(null이면 건너뛴다): 주 본문이 먼저이고 셀은 parts 순서다.
+    // 나누지 않아도 주 본문으로 한 번 불린다. nodes는 그 본문에 실린 노드이고 임시 Registry의
+    // 것이라 부른 동안만 유효하다. 실패하면 다시 쓰기가 그 오류로 실패한다.
+    Result<void> (*visitNodes)(ObjectRegistry& registry, const ObjectAccessContext& access,
+                               Span<const ObjectHandle> nodes, void* user) noexcept = nullptr;
+    void* visitUser = nullptr;
     // 참이면 split까지만 하고 어떤 본문도 인코딩하지 않는다(셀 번호만 알고 싶을 때). out은
-    // 그대로이고 nodeCheck·componentData->cook도 부르지 않는다.
+    // 그대로이고 visitNodes·nodeCheck·componentData->cook도 부르지 않는다.
     bool splitOnly = false;
 };
 
@@ -134,11 +145,13 @@ Result<void> CookRecodedPlacements(Allocator& allocator, ObjectRegistry& registr
 // 배치 기록 꺼내기·고치기(cook)·Soft 값·Entity 값 모으기 오류(Error 로그), nodeCheck 노드가 본문에
 // 없음 InvalidArgument(Error 로그), componentData->locate·cook의 오류, 임시 Registry 닫기 오류,
 // 할당 실패.
-Result<void> RecodeLevelBodyCooked(
-    Allocator& allocator, ObjectRegistry& registry, AssetId asset, Span<const uint8> editorBytes,
-    const WorldBodyTables& tables, ContextId context, StringView use, LevelBodyEncodeResult& out,
-    LevelRecodeReport& report, const LevelRecodePlacements* placements,
-    const LevelRecodeNodeCheck* nodeCheck, const LevelRecodeComponentData* componentData,
-    const LevelRecodeCells* cells, const LevelScriptRegistryBinder* binder) noexcept;
+Result<void> RecodeLevelBodyCooked(Allocator& allocator, ObjectRegistry& registry, AssetId asset,
+                                   Span<const uint8> editorBytes, const WorldBodyTables& tables,
+                                   ContextId context, StringView use, LevelBodyEncodeResult& out,
+                                   LevelRecodeReport& report,
+                                   const LevelRecodePlacements* placements,
+                                   const LevelRecodeNodeCheck* nodeCheck,
+                                   const LevelRecodeComponentData* componentData,
+                                   const LevelRecodeCells* cells) noexcept;
 
 } // namespace rocks::level_detail

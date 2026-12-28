@@ -255,7 +255,8 @@ Result<Span<const T>> CopySpan(FrameArena& arena, Span<const T> source) noexcept
 LaneUiRenderer::LaneUiRenderer(Allocator& allocator, render::RenderLane& lane,
                                UiLaneRenderer& laneRenderer) noexcept
     : UiRenderer(allocator), allocator_(allocator), lane_(lane), laneRenderer_(laneRenderer),
-      textures_(allocator), windows_(allocator), materials_(allocator), captures_(allocator) {
+      textures_(allocator), windows_(allocator), materials_(allocator), captures_(allocator),
+      valueRequests_(allocator) {
     if (auto queue = SharedPtr<UiUploadQueue>::TryMake(allocator, allocator); queue) {
         uploadQueue_ = Move(queue.Value());
     }
@@ -264,6 +265,7 @@ LaneUiRenderer::LaneUiRenderer(Allocator& allocator, render::RenderLane& lane,
 LaneUiRenderer::~LaneUiRenderer() noexcept {
     // 렌더러보다 오래 사는 MaterialBrush가 더는 해제를 부르지 않게 표지를 먼저 놓는다.
     lifetime_.Reset();
+    CancelAllValues();
     ClearMaterials();
     // 대기 중인 추적 업로드를 handle Retire보다 먼저 제출한다(lane FIFO — 장치 Retire의 마지막
     // 사용은 그때까지 제출한 fence다, Device.h Retire 계약).
@@ -499,7 +501,7 @@ Result<void> LaneUiRenderer::ResizeRenderTarget(UiTextureId texture, uint32 widt
     entry->handle = handle.Value();
     entry->desc = desc;
     // 머티리얼 칸 갱신(새 handle·크기)을 옛 handle Retire보다 먼저 낸다(41.11절 4항).
-    PostMaterialTextureUpdates(texture);
+    (void)PostMaterialTextureUpdates(texture);
     PostUploadSubmit();
     (void)lane_.Retire(old);
     // 새 타깃은 내용이 정해지지 않았다 — 그리는 창이 새 handle로 다시 제출한다(41.18절).
@@ -548,7 +550,7 @@ void LaneUiRenderer::ReleaseTexture(UiTextureId texture) noexcept {
         // 41.15절 b7b1 7항).
         FlushMaterialUpdatesUsing(texture);
         // 그래도 그 텍스처를 쓰는 머티리얼은 칸이 해제(Missing)가 된다 — Retire보다 먼저 낸다.
-        PostMaterialTextureUpdates(texture);
+        (void)PostMaterialTextureUpdates(texture);
         // 바깥 텍스처는 id만 치운다 — handle은 주인이 Retire한다(41.16절 5항).
         if (external) {
             return;
@@ -625,35 +627,44 @@ render::RenderHandle LaneUiRenderer::HandleOf(UiTextureId texture) const noexcep
     return entry ? entry->handle : render::RenderHandle{};
 }
 
-Result<UiTextureId> LaneUiRenderer::RegisterExternalTexture(render::RenderHandle handle,
-                                                            uint32 width, uint32 height) noexcept {
+Result<void> LaneUiRenderer::CheckExternalTexture(render::RenderHandle handle, uint32 width,
+                                                  uint32 height) const noexcept {
     if (handle.IsNull() || width == 0 || height == 0) {
-        return Result<UiTextureId>::Failure(ErrorCode::InvalidArgument);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     // 장치 자원이 이어진(Ready) 텍스처만 받는다. 아직 잇지 않은 handle은 나중에 실패해도 그리기가
     // 조용히 빠지므로 받지 않는다(주인 TextureRenderCache는 Ready 뒤에 등록한다).
     auto state = lane_.Handles().State(handle);
     if (!state) {
-        return Result<UiTextureId>::Failure(state.Error());
+        return Result<void>::Failure(state.Error());
     }
 
     switch (state.Value()) {
     case render::RenderResourceState::Ready:
         break;
     case render::RenderResourceState::Pending:
-        return Result<UiTextureId>::Failure(ErrorCode::NotReady);
+        return Result<void>::Failure(ErrorCode::NotReady);
     case render::RenderResourceState::Failed:
-        return Result<UiTextureId>::Failure(ErrorCode::InvalidArgument);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     default:
-        return Result<UiTextureId>::Failure(ErrorCode::StaleHandle);
+        return Result<void>::Failure(ErrorCode::StaleHandle);
     }
 
     // 텍스처가 아닌 handle(버퍼·파이프라인)은 받지 않는다.
     if (auto texture = lane_.Handles().Texture(handle); !texture) {
-        return Result<UiTextureId>::Failure(texture.Error() == ErrorCode::TypeMismatch
-                                                ? ErrorCode::InvalidArgument
-                                                : texture.Error());
+        return Result<void>::Failure(texture.Error() == ErrorCode::TypeMismatch
+                                         ? ErrorCode::InvalidArgument
+                                         : texture.Error());
+    }
+
+    return Result<void>::Success();
+}
+
+Result<UiTextureId> LaneUiRenderer::RegisterExternalTexture(render::RenderHandle handle,
+                                                            uint32 width, uint32 height) noexcept {
+    if (auto checked = CheckExternalTexture(handle, width, height); !checked) {
+        return Result<UiTextureId>::Failure(checked.Error());
     }
 
     UiTextureDesc desc;
@@ -663,6 +674,35 @@ Result<UiTextureId> LaneUiRenderer::RegisterExternalTexture(render::RenderHandle
     desc.usage = UiTextureUsage::Static;
     desc.sampling = UiTextureSampling::Image;
     return textures_.TryAdd({handle, desc, {}});
+}
+
+Result<void> LaneUiRenderer::UpdateExternalTexture(UiTextureId texture, render::RenderHandle handle,
+                                                   uint32 width, uint32 height) noexcept {
+    TextureEntry* entry = textures_.Find(texture);
+    if (entry == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (entry->desc.format != UiTextureFormat::External) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto checked = CheckExternalTexture(handle, width, height); !checked) {
+        return checked;
+    }
+
+    if (entry->handle == handle && entry->desc.width == width && entry->desc.height == height) {
+        return Result<void>::Success();
+    }
+
+    entry->handle = handle;
+    entry->desc.width = width;
+    entry->desc.height = height;
+    // 머티리얼 칸 갱신을 주인이 옛 handle을 Retire하기 전에 낸다(ResizeRenderTarget과 같은 순서).
+    // 창은 머티리얼이 읽는 텍스처를 모르므로 보류 갱신처럼 다시 그리기를 요청한다.
+    materialTexturesReplaced_ = PostMaterialTextureUpdates(texture) || materialTexturesReplaced_;
+    NoteTextureContentChanged(texture);
+    return Result<void>::Success();
 }
 
 Result<UiFrameBatch> LaneUiRenderer::CopyBatch(FrameArena& arena, const DrawBatch& batch) noexcept {
@@ -705,9 +745,12 @@ Result<UiFramePacket> LaneUiRenderer::RecordWindows(FrameArena& arena,
     using ResultType = Result<UiFramePacket>;
     // 보류한 머티리얼 갱신을 프레임보다 먼저 보낸다(lane FIFO — 41.12절 4항).
     FlushMaterialUpdates();
+    // 거둔 값 읽기의 결과가 lane에 남지 않게 끝난 것을 버린다.
+    DropCancelledValues();
     // 프레임마다 대기 중인 추적 업로드의 완료 지점을 정한다(완료를 묻지 않는 호스트도 한 프레임
     // 안에 정해진다).
     PostUploadSubmit();
+    materialTime_ = buffer.MaterialTime();
     const Span<const UiDrawTarget> sources = buffer.Targets();
     auto targets = arena.TryNewArray<UiFrameTarget>(sources.Size());
     if (!targets) {
@@ -724,7 +767,8 @@ Result<UiFramePacket> LaneUiRenderer::RecordWindows(FrameArena& arena,
         }
 
         target.window = source.window;
-        if (source.window.IsNull()) {
+        target.surfacesOnly = source.IsSurfacesOnly();
+        if (source.window.IsNull() && !source.IsSurfacesOnly()) {
             const TextureEntry* entry = textures_.Find(source.renderTarget);
             if (!entry) {
                 return ResultType::Failure(ErrorCode::NotFound);
@@ -744,7 +788,8 @@ Result<UiFramePacket> LaneUiRenderer::RecordWindows(FrameArena& arena,
         target.height = source.height;
         target.clear = source.clear;
         target.materialTime = buffer.MaterialTime();
-        auto batch = CopyBatch(arena, *source.batch);
+        auto batch = source.IsSurfacesOnly() ? Result<UiFrameBatch>::Success(UiFrameBatch{})
+                                             : CopyBatch(arena, *source.batch);
         auto passes = arena.TryNewArray<UiFramePass>(source.passCount);
         if (!batch || !passes) {
             return ResultType::Failure(!batch ? batch.Error() : passes.Error());

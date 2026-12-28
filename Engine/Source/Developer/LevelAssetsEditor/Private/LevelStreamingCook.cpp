@@ -91,9 +91,15 @@ Result<void> MakeStreamingCellRecords(LevelStreamingCookState& state, Array<Leve
             return LevelCookFail(context, AssetDiagnosticCode::None, described.Error());
         }
 
-        if (auto merged = AddWorldBodyPlainSoftUses(part.placementSoft.View(), part.body.softUses);
+        if (auto merged = MergeWorldBodySoftUses(part.placementSoft.View(), part.body.softUses);
             !merged) {
             return LevelCookFail(context, AssetDiagnosticCode::None, merged.Error());
+        }
+
+        if (auto added =
+                reader.AddScriptAssets(state.scripts, part.placementTypes.View(), part.body);
+            !added) {
+            return added;
         }
 
         if (auto read = reader.Read(part.body.softUses.View(), references); !read) {

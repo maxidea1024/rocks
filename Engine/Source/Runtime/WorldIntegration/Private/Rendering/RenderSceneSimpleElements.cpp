@@ -16,6 +16,8 @@
 #include <World/Primitives/CapsuleComponent.generated.h>
 #include <World/Primitives/CapsuleComponent.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
+#include <World/Primitives/PrimitiveComponent.h>
+#include <World/Primitives/RenderVisualizerLines.h>
 #include <World/Primitives/ShapeLineList.h>
 #include <World/Primitives/ShapeComponent.generated.h>
 #include <World/Primitives/SphereComponent.generated.h>
@@ -76,7 +78,7 @@ struct VisualizerSelectionColors {
 // 하위 선택이면 하위 선택색이다.
 Color VisualizerShapeColor(Color base, EditorSelectionMark mark,
                            const VisualizerSelectionColors& colors) noexcept {
-    if (mark == EditorSelectionMark::Selected) {
+    if (mark == EditorSelectionMark::Selected || mark == EditorSelectionMark::SelectedComponent) {
         return colors.selected.ToSRGB();
     }
 
@@ -143,7 +145,8 @@ Result<void> VisualizerAppendArrow(const VisualizerArrow& arrow, const Mat4d& to
     }
 
     const auto push = [&](const Vec3d& a, const Vec3d& b, const Vec3d& c) noexcept {
-        (void)out.TryPushBack(render::RenderSimpleTriangle{world(a), world(b), world(c), color});
+        (void)out.TryPushBack(
+            render::RenderSimpleTriangle::Solid(world(a), world(b), world(c), color));
     };
     // 머리: 꼭짓점 (totalLength, 0, 0), 단위 원뿔 × (−headLength) + offset.
     const Vec3d apex(totalLength, 0.0, 0.0);
@@ -303,6 +306,71 @@ render::RenderSimpleSprite VisualizerEditorSprite(const Vec3d& origin, Color tin
 }
 #endif
 
+// 컴포넌트가 담는 요소를 받을 목록이다.
+struct VisualizerElementLists {
+    Array<render::RenderSimpleLine>& lines;
+    Array<render::RenderSimplePoint>& points;
+    Array<render::RenderSimpleTriangle>& triangles;
+    Array<render::RenderSimpleSprite>& sprites;
+};
+
+// 컴포넌트가 담는 요소를 단순 요소로 받는다(39.5e절 RS13d2d, RS13d2e). texture는 준비된 그림
+// 텍스처고, null이면 그림을 버린다.
+class VisualizerLineSink final : public RenderVisualizerLines {
+public:
+    VisualizerLineSink(const VisualizerElementLists& lists, const TextureRenderInfo* texture,
+                       Color selection) noexcept
+        : lines_(lists.lines), points_(lists.points), triangles_(lists.triangles),
+          sprites_(lists.sprites), texture_(texture), selection_(selection) {
+    }
+
+    Result<void> AddLine(const Vec3d& start, const Vec3d& end, Color color, float thickness,
+                         float depthBias) noexcept override {
+        render::RenderSimpleLine line{start, end, VisualizerPacked(color), thickness};
+        line.depthBias = depthBias;
+        return lines_.TryPushBack(line);
+    }
+
+    Result<void> AddPoint(const Vec3d& position, Color color, float size) noexcept override {
+        return points_.TryPushBack(
+            render::RenderSimplePoint{position, VisualizerPacked(color), size});
+    }
+
+    Result<void> AddTriangle(const Vec3d& a, const Vec3d& b, const Vec3d& c,
+                             Color color) noexcept override {
+        return triangles_.TryPushBack(
+            render::RenderSimpleTriangle::Solid(a, b, c, VisualizerPacked(color)));
+    }
+
+    Result<void> AddSprite(const Vec3d& position, double halfSize, Color color,
+                           float maskReference) noexcept override {
+        if (texture_ == nullptr) {
+            return Result<void>::Success();
+        }
+
+        render::RenderSimpleSprite sprite;
+        sprite.position = position;
+        sprite.texture = render::RenderTextureRef{texture_->handle.slot};
+        sprite.sizeX = static_cast<float>(halfSize);
+        sprite.sizeY = static_cast<float>(halfSize);
+        sprite.color = VisualizerPacked(color);
+        sprite.maskReference = maskReference;
+        return sprites_.TryPushBack(sprite);
+    }
+
+    Color SelectionColor() const noexcept override {
+        return selection_;
+    }
+
+private:
+    Array<render::RenderSimpleLine>& lines_;
+    Array<render::RenderSimplePoint>& points_;
+    Array<render::RenderSimpleTriangle>& triangles_;
+    Array<render::RenderSimpleSprite>& sprites_;
+    const TextureRenderInfo* texture_;
+    Color selection_;
+};
+
 Vec3d VisualizerUnitAxis(const Mat4d& matrix, int axis) noexcept {
     return matrix.GetScaledAxis(axis).NormalizedOr(Vec3d());
 }
@@ -353,9 +421,9 @@ void VisualizerAppendShape(World& world, ObjectHandle component, RenderVisualize
     }
 }
 
-// 모은 선을 렌더 장면의 선으로 옮긴다. 오류: 할당 실패.
-Result<void> VisualizerMoveLines(const ShapeLineList& lines,
-                                 Array<render::RenderSimpleLine>& out) noexcept {
+// 모은 선을 렌더 장면의 선으로 옮긴다. 가리지 않는 선은 foreground에 간다. 오류: 할당 실패.
+Result<void> VisualizerMoveLines(const ShapeLineList& lines, Array<render::RenderSimpleLine>& out,
+                                 Array<render::RenderSimpleLine>& foreground) noexcept {
     if (lines.HasFailed()) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
@@ -363,7 +431,7 @@ Result<void> VisualizerMoveLines(const ShapeLineList& lines,
     for (const ShapeLine& line : lines.Lines()) {
         const render::RenderSimpleLine moved{line.start, line.end, VisualizerPacked(line.color),
                                              line.thickness};
-        if (auto pushed = out.TryPushBack(moved); !pushed) {
+        if (auto pushed = (line.isForeground ? foreground : out).TryPushBack(moved); !pushed) {
             return pushed;
         }
     }
@@ -396,6 +464,7 @@ Result<SlotHandle> RenderSceneSubsystem::AddVisualizer(ObjectHandle component,
     visualizer.kind = kind;
     visualizer.live = true;
     ++visualizer.generation;
+    visualizersChanged_ = true;
     return Result<SlotHandle>::Success(SlotHandle{index, visualizer.generation});
 }
 
@@ -412,6 +481,7 @@ void RenderSceneSubsystem::RemoveVisualizer(SlotHandle visualizer) noexcept {
     UpdateVisualizerTexture(entry, AssetId{});
     entry.live = false;
     entry.component = ObjectHandle{};
+    visualizersChanged_ = true;
     // 빈 칸 목록 할당이 실패하면 그 칸은 다시 쓰지 않는다(새 칸을 늘린다 — 동작은 같다).
     (void)freeVisualizers_.TryPushBack(visualizer.index);
 }
@@ -509,6 +579,8 @@ void RenderSceneSubsystem::ReleaseVisualizers() noexcept {
 
 Result<void> RenderSceneSubsystem::BuildVisualizerElements(const render::ViewDesc* view) noexcept {
     visualizerLines_.Clear();
+    visualizerForegroundLines_.Clear();
+    visualizerPoints_.Clear();
     visualizerTriangles_.Clear();
     visualizerSprites_.Clear();
     visualizerBuiltComponents_.Clear();
@@ -536,6 +608,7 @@ Result<void> RenderSceneSubsystem::BuildVisualizerElements(const render::ViewDes
         }
 
         const usize firstLine = visualizerLines_.Size();
+        const usize firstPoint = visualizerPoints_.Size();
         const usize firstTriangle = visualizerTriangles_.Size();
         const usize firstSprite = visualizerSprites_.Size();
 
@@ -571,7 +644,22 @@ Result<void> RenderSceneSubsystem::BuildVisualizerElements(const render::ViewDes
             VisualizerAppendShape(*world_, visualizer.component, visualizer.kind,
                                   EditorSelectionOf(visualizer.component), selectionColors,
                                   visualizerShapeLines_);
-            result = VisualizerMoveLines(visualizerShapeLines_, visualizerLines_);
+            result = VisualizerMoveLines(visualizerShapeLines_, visualizerLines_,
+                                         visualizerForegroundLines_);
+        } else if (visualizer.kind == RenderVisualizerKind::Lines) {
+            (void)world_->With<PrimitiveComponent>(
+                visualizer.component, [&](PrimitiveComponent& component) noexcept {
+                    TextureRenderInfo info;
+                    const bool hasTexture = ResolveVisualizerSprite(
+                        visualizer, component.VisualizerSprite(), component.IsVisible(), info);
+                    if (component.IsVisible()) {
+                        VisualizerLineSink sink({visualizerLines_, visualizerPoints_,
+                                                 visualizerTriangles_, visualizerSprites_},
+                                                hasTexture ? &info : nullptr,
+                                                selectionColors.selected.ToSRGB());
+                        result = component.CollectVisualizerLines(sink);
+                    }
+                });
         } else if (visualizer.kind == RenderVisualizerKind::Billboard) {
             (void)world_->With<BillboardComponent>(
                 visualizer.component, [&](BillboardComponent& billboard) noexcept {
@@ -618,10 +706,20 @@ Result<void> RenderSceneSubsystem::BuildVisualizerElements(const render::ViewDes
 
         // 이 칸이 만든 요소의 편집 hit proxy id(칸 + 1 — 49.8절 SP-RN2c)다.
         const bool appended = visualizerLines_.Size() != firstLine ||
+                              visualizerPoints_.Size() != firstPoint ||
                               visualizerTriangles_.Size() != firstTriangle ||
                               visualizerSprites_.Size() != firstSprite;
         uint32 id = slot + 1;
-        if (id > render::EditorPickMaxElementProxies) {
+#if ROCKS_WITH_EDITOR_DATA
+        // 끌어 놓기의 미리보기는 고르지 않는다(RocksStrata 42.10절 6).
+        const bool pickable =
+            !world_->IsEditorPreviewActor(world_->GetOwningActor(visualizer.component));
+#else
+        constexpr bool pickable = true;
+#endif
+        if (!pickable) {
+            id = 0;
+        } else if (id > render::EditorPickMaxElementProxies) {
             id = 0;
             if (appended && !visualizerIdLimitReported_) {
                 visualizerIdLimitReported_ = true;
@@ -638,6 +736,10 @@ Result<void> RenderSceneSubsystem::BuildVisualizerElements(const render::ViewDes
 
         for (usize index = firstLine; index < visualizerLines_.Size(); ++index) {
             visualizerLines_[index].hitProxy = id;
+        }
+
+        for (usize index = firstPoint; index < visualizerPoints_.Size(); ++index) {
+            visualizerPoints_[index].hitProxy = id;
         }
 
         for (usize index = firstTriangle; index < visualizerTriangles_.Size(); ++index) {
@@ -660,7 +762,8 @@ Result<void> RenderSceneSubsystem::BuildVisualizerElements(const render::ViewDes
                         component.AppendEditorSelectionLines(visualizerShapeLines_);
                     }
                 });
-            result = VisualizerMoveLines(visualizerShapeLines_, visualizerLines_);
+            result = VisualizerMoveLines(visualizerShapeLines_, visualizerLines_,
+                                         visualizerForegroundLines_);
         }
 #endif
     }
@@ -740,9 +843,9 @@ Result<void> RenderSceneSubsystem::BuildSimpleElements(
 
     const bool hasLines =
         lines != nullptr && (!lines->IsEmpty() || !lines->SourceBatcher().IsEmpty());
-    const bool hasVisualizers = !visualizerLines_.IsEmpty() || !visualizerTriangles_.IsEmpty() ||
-                                !visualizerSprites_.IsEmpty();
-    if (!hasLines && !hasVisualizers) {
+    const bool hasVisualizers = !visualizerLines_.IsEmpty() || !visualizerPoints_.IsEmpty() ||
+                                !visualizerTriangles_.IsEmpty() || !visualizerSprites_.IsEmpty();
+    if (!hasLines && !hasVisualizers && visualizerForegroundLines_.IsEmpty()) {
         return Result<void>::Success();
     }
 
@@ -779,8 +882,9 @@ Result<void> RenderSceneSubsystem::BuildSimpleElements(
         }
     }
 
-    // 깊이 그룹마다 디버그 그리기 집합 하나와 시각화 집합 하나다.
-    auto sets = arena.TryNewArray<render::RenderSimpleElementSet>(groupCount + 1);
+    // 깊이 그룹마다 디버그 그리기 집합 하나, 시각화 집합 하나, 시각화의 가리지 않는 선 집합
+    // 하나다.
+    auto sets = arena.TryNewArray<render::RenderSimpleElementSet>(groupCount + 2);
     if (!sets) {
         return Result<void>::Failure(sets.Error());
     }
@@ -821,8 +925,8 @@ Result<void> RenderSceneSubsystem::BuildSimpleElements(
 
         for (const BatchedTriangle& triangle : batcher.Triangles()) {
             const uint32 group = groupOf(triangle.depthGroup);
-            triangleItems[group][triangleFill[group]++] = render::RenderSimpleTriangle{
-                triangle.a, triangle.b, triangle.c, packed(triangle.color)};
+            triangleItems[group][triangleFill[group]++] = render::RenderSimpleTriangle::Solid(
+                triangle.a, triangle.b, triangle.c, packed(triangle.color));
         }
     }
 
@@ -847,16 +951,20 @@ Result<void> RenderSceneSubsystem::BuildSimpleElements(
 
     if (hasVisualizers) {
         auto visualizerLines = arena.TryNewArray<render::RenderSimpleLine>(visualizerLines_.Size());
+        auto visualizerPoints =
+            arena.TryNewArray<render::RenderSimplePoint>(visualizerPoints_.Size());
         auto visualizerTriangles =
             arena.TryNewArray<render::RenderSimpleTriangle>(visualizerTriangles_.Size());
         auto visualizerSprites =
             arena.TryNewArray<render::RenderSimpleSprite>(visualizerSprites_.Size());
-        if (!visualizerLines || !visualizerTriangles || !visualizerSprites) {
+        if (!visualizerLines || !visualizerPoints || !visualizerTriangles || !visualizerSprites) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
         platform::MemoryCopy(visualizerLines.Value().Data(), visualizerLines_.Data(),
                              visualizerLines_.Size() * sizeof(render::RenderSimpleLine));
+        platform::MemoryCopy(visualizerPoints.Value().Data(), visualizerPoints_.Data(),
+                             visualizerPoints_.Size() * sizeof(render::RenderSimplePoint));
         platform::MemoryCopy(visualizerTriangles.Value().Data(), visualizerTriangles_.Data(),
                              visualizerTriangles_.Size() * sizeof(render::RenderSimpleTriangle));
         platform::MemoryCopy(visualizerSprites.Value().Data(), visualizerSprites_.Data(),
@@ -865,8 +973,24 @@ Result<void> RenderSceneSubsystem::BuildSimpleElements(
         set.collection = VisualizerCollection();
         set.group = render::RenderDepthGroup::World;
         set.lines = visualizerLines.Value();
+        set.points = visualizerPoints.Value();
         set.triangles = visualizerTriangles.Value();
         set.sprites = visualizerSprites.Value();
+    }
+
+    if (!visualizerForegroundLines_.IsEmpty()) {
+        auto foregroundLines =
+            arena.TryNewArray<render::RenderSimpleLine>(visualizerForegroundLines_.Size());
+        if (!foregroundLines) {
+            return Result<void>::Failure(foregroundLines.Error());
+        }
+
+        platform::MemoryCopy(foregroundLines.Value().Data(), visualizerForegroundLines_.Data(),
+                             visualizerForegroundLines_.Size() * sizeof(render::RenderSimpleLine));
+        render::RenderSimpleElementSet& set = sets.Value()[setCount++];
+        set.collection = VisualizerCollection();
+        set.group = render::RenderDepthGroup::Foreground;
+        set.lines = foregroundLines.Value();
     }
 
     out = Span<const render::RenderSimpleElementSet>(sets.Value().Data(), setCount);

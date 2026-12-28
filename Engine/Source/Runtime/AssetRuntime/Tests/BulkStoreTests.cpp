@@ -15,63 +15,6 @@ namespace bulk_store_tests_file {
 
 using namespace rocks::asset_test;
 
-namespace {
-
-constexpr StringView ScenePath = "Content/Scene.rasset";
-
-// 파일의 BulkIndex·Bulk 섹션 offset·지문이다.
-struct FileBulk {
-    explicit FileBulk(Allocator& allocator) noexcept : entries(allocator) {
-    }
-
-    Array<PackageBulkEntry> entries;
-    uint64 bulkOffset = 0;
-    PackageFingerprint fingerprint{};
-    AssetId asset{};
-};
-
-bool ReadFileBulk(Allocator& allocator, Span<const uint8> file, FileBulk& out) noexcept {
-    auto contents = ReadPackage(allocator, file, EditorReadOptions());
-    if (!contents) {
-        return false;
-    }
-
-    for (const PackageSectionEntry& entry : contents.Value().sections) {
-        out.bulkOffset = entry.kind == PackageSectionKind::Bulk ? entry.offset : out.bulkOffset;
-    }
-
-    out.fingerprint = contents.Value().fingerprint;
-    out.asset = contents.Value().header.assetId;
-    return static_cast<bool>(out.entries.TryAppend(contents.Value().bulkEntries.View()));
-}
-
-BulkDataRef RefOf(const PackageBulkEntry& entry) noexcept {
-    BulkDataRef ref;
-    ref.bulkId = entry.bulkId;
-    ref.rawBytes = entry.rawBytes;
-    ref.hash = entry.hash;
-    return ref;
-}
-
-// 장면 파일에 이은 저장소다.
-struct AttachedStore {
-    AttachedStore(AssetEnv& env, Span<const uint8> file) noexcept
-        : files(env.allocator), cache(env.allocator, files), store(env.allocator, cache),
-          bulk(env.allocator) {
-        ready = files.Set(ScenePath, file) && ReadFileBulk(env.allocator, file, bulk) &&
-                store.Attach(ScenePath, bulk.fingerprint, bulk.asset, bulk.bulkOffset,
-                             bulk.entries.View());
-    }
-
-    MemoryPackageFiles files;
-    PackageFileCache cache;
-    FilePackageBulkStore store;
-    FileBulk bulk;
-    bool ready = false;
-};
-
-} // namespace
-
 // 지연 읽기(7.1절 15): 이은 뒤 처음 읽을 때만 파일을 열고(핸들은 캐시에 남는다) 같은 ref는 같은
 // span이다. 내용은 장면 원본과 같다(Zstd·None). 판정: 빈 ref InvalidArgument, 없는 id NotFound,
 // 크기·SHA-256 다른 ref TypeMismatch. 다시 Attach·빈 경로 Attach는 InvalidArgument. 메모리 id와
@@ -945,6 +888,44 @@ TEST(PackageFileCache_CloseOnStoreDestructionAndUnder) {
     CHECK(cache.OpenCount() == 1);
     cache.CloseUnder("Content");
     CHECK(cache.OpenCount() == 0);
+}
+
+// 파일 놓기(AssetSystem 7.1절 30): 놓은 저장소는 뒤에 부서져도 같은 파일을 다시 연 저장소의 핸들을
+// 닫지 않는다. 읽어 둔 span은 그대로이고 읽지 않은 bulk는 읽지 못한다.
+TEST(FilePackageBulkStore_ReleaseFile) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    StoreScene scene(env.allocator);
+    REQUIRE(MakeStoreScene(env, scene, 2511));
+    MemoryPackageFiles files(env.allocator);
+    constexpr StringView path = "Content/Released.rasset";
+    REQUIRE(files.Set(path, scene.zstd.View()));
+    FileBulk bulk(env.allocator);
+    REQUIRE(ReadFileBulk(env.allocator, scene.zstd.View(), bulk));
+    REQUIRE(bulk.entries.Size() > 1);
+    PackageFileCache cache(env.allocator, files);
+    auto closed = UniquePtr<FilePackageBulkStore>::TryMake(env.allocator, env.allocator, cache);
+    REQUIRE(closed);
+    FilePackageBulkStore& old = *closed.Value();
+    REQUIRE(old.Attach(path, bulk.fingerprint, bulk.asset, bulk.bulkOffset, bulk.entries.View()));
+    auto kept = old.Read(RefOf(bulk.entries[0]));
+    REQUIRE(kept);
+    old.ReleaseFile();
+    CHECK(cache.OpenCount() == 0);
+    CHECK(!old.IsAttached());
+    CHECK(!old.Read(RefOf(bulk.entries[1])));
+    auto again = old.Read(RefOf(bulk.entries[0]));
+    REQUIRE(again);
+    CHECK(again.Value().Data() == kept.Value().Data());
+    old.ReleaseFile();
+
+    FilePackageBulkStore reopened(env.allocator, cache);
+    REQUIRE(
+        reopened.Attach(path, bulk.fingerprint, bulk.asset, bulk.bulkOffset, bulk.entries.View()));
+    REQUIRE(reopened.Read(RefOf(bulk.entries[0])));
+    CHECK(cache.OpenCount() == 1);
+    closed.Value().Reset();
+    CHECK(cache.OpenCount() == 1);
 }
 
 // 손상된 표의 큰 할당(A2c1 리뷰 권장): Zstd entry의 rawBytes가 컨테이너와 다르면(아주 큼) raw를

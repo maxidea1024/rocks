@@ -65,6 +65,9 @@ public:
     // 렌즈의 최소 초점 거리(cm)다.
     static double MinimumFocusDistance(const CameraLensSettings& lens) noexcept;
 
+    // Validate가 거부하는 유한 값을 가까운 값으로 옮긴다(편집한 값에 쓴다 — UE ClampMin·ClampMax).
+    static void ClampToValidRange(CinematicLensSetup& setup) noexcept;
+
     // 값을 렌즈 한계에 맞춘다(UE RecalcDerivedData의 검사): 최대 초점 거리 ≥ 최소, 초점 거리·조리개
     // 자르기(UE Clamp 식 — 최소 > 최대면 값 < 최소일 때 최소, 아니면 최대), 수동 초점 거리 ≥ 최소
     // 초점 거리.

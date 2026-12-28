@@ -55,6 +55,10 @@ public:
     // 모델 값을 반영한다(형식으로 반올림·값 범위로 자른다, 알리지 않는다). 유한하지 않으면
     // InvalidArgument다.
     Result<void> SetValue(double value) noexcept;
+    // 치던 글자를 버리고 지금 값을 보인다(글자 모드와 초점은 그대로이고 전체를 선택한다). 고치던
+    // 값이 밖에서 바뀌었을 때 SetValue 뒤에 부른다 — 부르지 않으면 초점을 잃을 때 옛 글자가
+    // 확정된다. 값·확정 알림은 보내지 않는다. Initialize 전이면 NotReady다.
+    Result<void> RevertText() noexcept;
     double Value() const noexcept;
     // 숫자 형식이다. 값 범위·슬라이더 범위와 실효 범위가 뒤집히면(예: UInt8에 최대 -10)
     // InvalidArgument이고 형식은 그대로다.
@@ -117,6 +121,9 @@ public:
     void SetOnCommitted(Delegate<void(double, SpinCommitReason)>&& callback) noexcept;
     void SetOnDragBegin(Delegate<void()>&& callback) noexcept;
     void SetOnDragEnd(Delegate<void(double)>&& callback) noexcept;
+    // 끌기를 그만둘 때(Esc·capture 잃음) 부른다. 되돌린 값의 확정(Spin)과 끌기 끝은 이 뒤에 온다:
+    // 놓은 것과 그만둔 것을 가려야 하는 쪽이 쓴다.
+    void SetOnDragCanceled(Delegate<void()>&& callback) noexcept;
     // 동적 슬라이더 범위다(24.8a절 — UE SupportDynamicSliderMaxValue·MinValue, 기본 끔). 켠 쪽
     // 끝은 값이 넘으면 넓어지고, 값이 그 끝에 있을 때 Alt+끌기로 옮길 수 있다. 그쪽 슬라이더 범위가
     // 정해져 있을 때만 움직인다.
@@ -183,6 +190,9 @@ private:
     // UE CommitValue: 범위로 자르고, Spin·ArrowKey(·AlwaysUsesDeltaSnap)는 Delta에 맞춘다.
     void CommitValue(double value, double spinValue, CommitMethod method,
                      Optional<SpinCommitReason> committed) noexcept;
+    // 지금 모드에서 보일 글을 text에 쓴다.
+    // 지금 모드에서 value를 보이는 글이다.
+    Result<void> WriteText(double value, String& text) const noexcept;
     Result<void> RefreshText() noexcept;
     void EnterTextMode(uint32 user, FocusCause cause) noexcept;
     void ExitTextMode() noexcept;
@@ -249,6 +259,7 @@ private:
     Delegate<void(double, SpinCommitReason)> committed_;
     Delegate<void()> beginDrag_;
     Delegate<void(double)> endDrag_;
+    Delegate<void()> cancelDrag_;
     bool dynamicMax_ = false;
     bool dynamicMin_ = false;
     Delegate<void(double, bool)> dynamicChanged_;
@@ -257,6 +268,8 @@ private:
     bool tracking_ = false;
     bool dragging_ = false;
     bool editing_ = false;
+    // 글자 모드에서 휠을 처음 돌리기 전의 값이다. 확정하거나 되돌리면 빈다.
+    Optional<double> wheelBase_{};
     bool filtering_ = false;
     // 편집기에서 초점을 되찾는 중이다(OnFocusReceived가 글자 모드로 들어가지 않는다).
     bool reclaimingFocus_ = false;

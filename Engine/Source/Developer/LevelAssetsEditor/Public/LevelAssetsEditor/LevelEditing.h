@@ -15,10 +15,10 @@
 // SoftEntityId의 대상 레벨 표(entityLevels — 4.4절)와 함께 LevelAsset에 쓴 뒤 패키지를 저장한다.
 // 인코딩 전에 안전 지점(06-World 6.3절 — World::IsSettled가 거짓이면 Busy, 편집기가
 // Settle 뒤 다시 부른다)과 레벨 저장 검증(6.4절 — ValidateLevelForSave(EditorSave), 위반이면
-// 위반마다 Error 로그와 같은 이름의 AssetDiagnosticCode)을 본다. 안전 지점 뒤·검증 앞에
+// 위반마다 Error 로그와 같은 이름의 AssetDiagnosticCode)을 본다. 안전 지점 뒤·검증 앞에 World를
+// 두 번 바꾼다. 먼저 World::NotifyLevelSaving으로 Component가 저장할 필드를 채우게 하고, 그다음
 // World::SyncLevelPlacements로 배치 기록을 펼친 인스턴스에서 다시 만든다(Docs/Design/Prefab/
-// 11-Pf5Placement.ko.md 14.7절 — 저장이 World에서 바꾸는 유일한 값, 변경 통지·dirty 없음). 그
-// 밖에는 World를 바꾸지 않는다.
+// 11-Pf5Placement.ko.md 14.7절 — 변경 통지·dirty 없음). 그 밖에는 World를 바꾸지 않는다.
 //
 // 열기: 패키지를 열어 본문을 Editor 구성으로 해석하고 모르는 타입은 건너뛰어(2.5절 LP9) 편집
 // World에 편입한다(레벨 패키지 AssetId를 Level 레코드에 둔다 — World::GetLevelAsset). 읽기 전용
@@ -55,15 +55,16 @@ struct LevelSaveResult {
 
 // level(world의 편입한 Level)을 asset 레벨 패키지로 저장한다(asset이 열려 있지 않으면 연다). lock은
 // 쥔 에셋 DB 잠금이다. 오류(진단은 failure): set에 색인·hook 표 없음 InvalidArgument, 안전 지점
-// 밖(미룬 편집 효과·파괴 대기·Tick 안) Busy, 배치 동기화 오류(World::SyncLevelPlacements — 그
-// 오류), 저장 검증 위반 InvalidArgument(진단 = 첫 위반의 CrossLevelReference·EditorOnlyRoot 등,
-// detail = 위반 수), 인코딩 오류(외부 참조 InvalidArgument·한도 CapacityExceeded 등), Required Soft
-// 대상 없음 MissingDependency, 대상 패키지 열기 오류, 패키지가 LevelAsset이 아님 TypeMismatch,
-// componentData 행 오류(07-ComponentData.ko.md 7.3절 — native 편집 데이터 hook이 있는 객체가 Actor
-// 아래가 아님·같은 키 둘 InvalidArgument, 행 byte 상한 CapacityExceeded, hook 쓰기 오류 — 모두
-// Error 로그, 저장하지 않고 dirty도 켜지 않는다), 월드 층 칸이 가리키는 에셋이 WorldLayerAsset이
-// 아님 TypeMismatch(Error 로그), 저장 오류(읽기 전용 NewerVersion 등), 할당 실패.
-// 배치가 펼친 객체의 native 편집 데이터는 저장되지 않는다(객체마다 Warning — 저장은 막지 않는다).
+// 밖(미룬 편집 효과·파괴 대기·Tick 안) Busy, World::NotifyLevelSaving의 오류, 배치 동기화
+// 오류(World::SyncLevelPlacements — 그 오류), 저장 검증 위반 InvalidArgument(진단 = 첫 위반의
+// CrossLevelReference·EditorOnlyRoot 등, detail = 위반 수), 인코딩 오류(외부 참조
+// InvalidArgument·한도 CapacityExceeded 등), Required Soft 대상 없음 MissingDependency, 대상 패키지
+// 열기 오류, 패키지가 LevelAsset이 아님 TypeMismatch, componentData 행
+// 오류(07-ComponentData.ko.md 7.3절 — native 편집 데이터 hook이 있는 객체가 Actor 아래가 아님·같은
+// 키 둘 InvalidArgument, 행 byte 상한 CapacityExceeded, hook 쓰기 오류 — 모두 Error 로그, 저장하지
+// 않고 dirty도 켜지 않는다), 월드 층 칸이 가리키는 에셋이 WorldLayerAsset이 아님 TypeMismatch(Error
+// 로그), 저장 오류(읽기 전용 NewerVersion 등), 할당 실패. 배치가 펼친 객체의 native 편집 데이터는
+// 저장되지 않는다(객체마다 Warning — 저장은 막지 않는다).
 ROCKS_LEVELASSETSEDITOR_API Result<LevelSaveResult>
 SaveLevel(Allocator& allocator, EditorPackageSet& set, const AssetDatabaseLock& lock, World& world,
           ObjectHandle level, AssetId asset, AssetDiagnostic* failure = nullptr) noexcept;
@@ -127,6 +128,34 @@ struct LevelOpenResult {
 ROCKS_LEVELASSETSEDITOR_API Result<LevelOpenResult>
 OpenLevel(Allocator& allocator, EditorPackageSet& set, World& world, AssetId asset,
           AssetDiagnostic* failure = nullptr, bool main = true) noexcept;
+
+// OpenLevelInstance 입력이다.
+struct LevelInstanceOpen {
+    // 레벨 Transform이다(LevelAdoptOptions::levelTransform — 그 Actor들이 이만큼 옮겨진다).
+    Transform transform{};
+    // 레벨 인스턴스 Guid다. 같은 레벨을 여러 번 열어도 Entity ID가 겹치지 않게 한다. 레벨
+    // 인스턴스 Actor의 안쪽이면 LevelInstanceSubsystem::DeriveLevelInstanceGuid(그 Actor의 Entity
+    // ID)를 준다.
+    Guid instance;
+};
+
+// asset 레벨을 편집하지 않고 읽기만 하려고 world에 편입한다(Docs/Design/Prefab/35-Pf9cMeshBatch
+// .ko.md 16.43.2절 MB5 — 레벨 안의 레벨 인스턴스를 도구가 펼칠 때). OpenLevel과 다른 점: 주
+// Level이 되지 않고, WorldSettings를 수리하지 않으며, 패키지를 읽기 전용이나 dirty로 바꾸지 않는다.
+// 내용이 온전하지 않으면 Warning을 남기고 결과의 readOnly·failedPlacements·orphanedReferences로
+// 알린다(부르는 쪽이 계속할지 정한다).
+//
+// 사용 예(같은 집 레벨을 두 자리에):
+//   auto first = OpenLevelInstance(allocator, set, world, house, {left, leftGuid}, &failure);
+//   auto second = OpenLevelInstance(allocator, set, world, house, {right, rightGuid}, &failure);
+//
+// 오류(진단은 failure): 빈 instance InvalidArgument(Error 로그), 받을 수 없는 transform
+// InvalidArgument(IsAcceptableLevelTransform), WorldSettings가 둘 이상인 레벨
+// InvalidArgument(OpenLevel은 고쳐서 열지만 여기서는 고치지 않는다), 그 밖은 OpenLevel과 같다(수리
+// 오류 빼고).
+ROCKS_LEVELASSETSEDITOR_API Result<LevelOpenResult>
+OpenLevelInstance(Allocator& allocator, EditorPackageSet& set, World& world, AssetId asset,
+                  const LevelInstanceOpen& instance, AssetDiagnostic* failure) noexcept;
 
 // Tryout 복제 전에 편집 World의 Level마다 배치 기록을 펼친 인스턴스에서 다시 만든다(Docs/Design/
 // Prefab/11-Pf5Placement.ko.md 14.9절 PF5g2 — 저장 길의 World::SyncLevelPlacements와 같다). 미룬

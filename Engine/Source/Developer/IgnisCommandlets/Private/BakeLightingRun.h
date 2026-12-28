@@ -1,13 +1,13 @@
 #pragma once
 
 #include "BakeLightingArguments.h"
-#include "BakeLightingWorld.h"
 
 #include <AssetCommandlets/AssetCommandletSupport.h>
 #include <AssetCommandlets/CommandNuggetCache.h>
 #include <Core/Text/String.h>
 #include <Ignis/LightBakeSession.h>
 #include <IgnisCommandlets/BakeLightingCommandlet.h>
+#include <PrefabEditor/EditorLevelWorld.h>
 #include <ShaderCore/ShaderFormatFacts.h>
 #include <TargetProfiles/TargetProfile.h>
 
@@ -32,8 +32,6 @@ private:
     Result<int32> ReadProfile() noexcept;
     Result<int32> OpenLevels() noexcept;
     Result<int32> OpenLevel(StringView name, bool isMain) noexcept;
-    // 레벨 이름(논리 경로나 AssetId)의 id다. 실패하면 줄을 쓰고 code에 넣는다.
-    bool ResolveLevel(StringView name, AssetId& id, Result<int32>& code) noexcept;
 
     Result<int32> Bake() noexcept;
     Result<int32> BakeWithProgress(LightBakeSession& bake) noexcept;
@@ -57,7 +55,7 @@ private:
     Array<shader::ShaderFormatFacts> formats_;
     CommandNuggetCache nuggets_;
     CookWorkScheduler scheduler_;
-    BakeLightingWorld world_;
+    EditorLevelWorld world_;
     Array<ObjectHandle> buildLevels_;
 };
 

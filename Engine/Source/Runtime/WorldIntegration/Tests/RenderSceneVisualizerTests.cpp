@@ -1,10 +1,14 @@
 #include "RenderSceneTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <Core/Math/MathUtility.h>
+#include <World/Tests/ComponentEditTestSupport.h>
 #include <World/Primitives/BoxComponent.generated.h>
 #include <World/Primitives/BoxComponent.h>
 #include <World/Primitives/CapsuleComponent.generated.h>
 #include <World/Primitives/CapsuleComponent.h>
+#include <World/Primitives/RenderVisualizerLines.h>
+#include <World/Primitives/RenderVisualizerSlot.h>
 #include <World/Primitives/ShapeComponent.generated.h>
 #include <World/Primitives/SphereComponent.generated.h>
 #include <World/Primitives/SphereComponent.h>
@@ -53,6 +57,9 @@ TEST(WorldIntegration_RenderSceneSendsVisualizers) {
     auto frustum = world.AddComponent<DrawFrustumComponent>(actor.Value());
     REQUIRE(arrow && frustum);
     REQUIRE(rig.scene->LiveVisualizers() == 2);
+    // 들고 난 것은 한 번만 알려 준다.
+    CHECK(rig.scene->TakeVisualizersChanged());
+    CHECK(!rig.scene->TakeVisualizersChanged());
 
     // 기본은 게임에서 숨는다.
     RenderSceneFrame frame;
@@ -74,7 +81,7 @@ TEST(WorldIntegration_RenderSceneSendsVisualizers) {
     REQUIRE(set.triangles.Size() == ArrowTriangles && set.lines.Size() == FrustumLines);
     // 화살표 끝은 크기 1 × 길이 80, 색은 기본 빨강이다.
     CHECK(math::Abs(MaxTriangleX(set) - ArrowComponent::DefaultArrowLength) <= VisualizerTolerance);
-    CHECK(set.triangles[0].color == render::RenderSimpleColor(255, 0, 0));
+    CHECK(set.triangles[0].colors[0] == render::RenderSimpleColor(255, 0, 0));
     // 원평면 모서리: x 1000, |y| 1000 × tan 45°, |z| 그 / 1.333333.
     double maxY = 0.0;
     double maxZ = 0.0;
@@ -89,6 +96,29 @@ TEST(WorldIntegration_RenderSceneSendsVisualizers) {
     CHECK(math::Abs(maxY - 1000.0) <= VisualizerTolerance);
     CHECK(math::Abs(maxZ - 1000.0 / DrawFrustumComponent::DefaultFrustumAspectRatio) <= 1.0e-2);
     rig.connection->Commit(true);
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 편집과 undo는 다음 프레임에 보인다.
+    {
+        using namespace component_edit_test_support;
+        ComponentEditTarget target{&world, &world.Objects().Types(),
+                                   &world.Objects().ObjectAllocator(), arrow.Value(),
+                                   GeneratedType<ArrowComponent>::Id()};
+        EditRecorder recorder(target);
+        REQUIRE(target.Edit("arrowLength", ArrowComponent::DefaultArrowLength * 0.5f));
+        REQUIRE(rig.Frame(frame));
+        REQUIRE(frame.packets[0].simpleElements.Size() == 1);
+        CHECK(math::Abs(MaxTriangleX(frame.packets[0].simpleElements[0]) -
+                        ArrowComponent::DefaultArrowLength * 0.5) <= VisualizerTolerance);
+        rig.connection->Commit(true);
+        REQUIRE(recorder.ready && recorder.Undo());
+        REQUIRE(rig.Frame(frame));
+        REQUIRE(frame.packets[0].simpleElements.Size() == 1);
+        CHECK(math::Abs(MaxTriangleX(frame.packets[0].simpleElements[0]) -
+                        ArrowComponent::DefaultArrowLength) <= VisualizerTolerance);
+        rig.connection->Commit(true);
+    }
+#endif
 
     // 화면 크기 배율: W = 100, Radius = 100 × 0.0025 / 1 = 0.25 → 화살표 길이 20.
     REQUIRE(world.With<ArrowComponent>(
@@ -111,6 +141,14 @@ TEST(WorldIntegration_RenderSceneSendsVisualizers) {
     CHECK(frame.packets[0].simpleElements.IsEmpty());
     CHECK(rig.scene->LiveVisualizers() == 1);
     rig.connection->Commit(true);
+    CHECK(rig.scene->TakeVisualizersChanged());
+    CHECK(!rig.scene->TakeVisualizersChanged());
+    REQUIRE(rig.connection->WorldCount() == 1);
+    CHECK(&rig.connection->WorldAt(0) == rig.scene);
+    // 그림만 달라졌다는 알림도 같다.
+    rig.scene->NotifyVisualizersChanged();
+    CHECK(rig.scene->TakeVisualizersChanged());
+    CHECK(!rig.scene->TakeVisualizersChanged());
 }
 
 // Billboard(39.5e절 RS13d2b): sprite 텍스처를 연결 사용자로 잡고 Ready일 때만 sprite 하나(반 크기
@@ -398,6 +436,138 @@ TEST(WorldIntegration_RenderSceneEditorVisualizers) {
     }
 
     REQUIRE(scene->AttachConnection(nullptr));
+}
+
+// 요소를 스스로 담는 컴포넌트(39.5e절 RS13d2d, RS13d2e)다. sprite가 있으면 면과 그림도 담는다.
+class LineDrawingComponent final : public PrimitiveComponent {
+    ROCKS_NATIVE_TYPE(LineDrawingComponent, PrimitiveComponent, 0x6e2b9d40c7f1835aull,
+                      0xb4083fd52a9e671cull)
+
+public:
+    explicit LineDrawingComponent(Allocator& allocator) noexcept : PrimitiveComponent(allocator) {
+    }
+
+    Result<void> CollectVisualizerLines(RenderVisualizerLines& out) const noexcept override {
+        const Color green(0, 192, 48);
+        if (auto line = out.AddLine(Vec3d(1.0, 2.0, 3.0), Vec3d(4.0, 5.0, 6.0), green, 2.0f, 0.5f);
+            !line) {
+            return line;
+        }
+
+        if (auto point = out.AddPoint(Vec3d(7.0, 8.0, 9.0), green, 6.0f); !point) {
+            return point;
+        }
+
+        if (sprite.IsNull()) {
+            return Result<void>::Success();
+        }
+
+        if (auto face = out.AddTriangle(Vec3d(), Vec3d(1.0, 0.0, 0.0), Vec3d(0.0, 1.0, 0.0),
+                                        Color(0, 192, 48, 64));
+            !face) {
+            return face;
+        }
+
+        return out.AddSprite(Vec3d(0.0, 0.0, 100.0), 125.0, out.SelectionColor());
+    }
+
+    AssetId VisualizerSprite() const noexcept override {
+        return sprite;
+    }
+
+    AssetId sprite;
+
+protected:
+    bool WantsSystemState(SystemStateKind kind) const noexcept override {
+        return kind == SystemStateKind::Render || PrimitiveComponent::WantsSystemState(kind);
+    }
+
+    Result<void> CreateSystemState(SystemStateKind kind) noexcept override {
+        return kind == SystemStateKind::Render
+                   ? visualizer_.Create(GetWorld(), Handle(), RenderVisualizerKind::Lines)
+                   : PrimitiveComponent::CreateSystemState(kind);
+    }
+
+    void DestroySystemState(SystemStateKind kind) noexcept override {
+        if (kind == SystemStateKind::Render) {
+            visualizer_.Destroy(HasWorld() ? &GetWorld() : nullptr);
+            return;
+        }
+
+        PrimitiveComponent::DestroySystemState(kind);
+    }
+
+private:
+    RenderVisualizerSlot visualizer_;
+};
+
+TEST(WorldIntegration_RenderSceneSendsComponentLines) {
+    SceneRig rig;
+    auto token = RegisterNativeClass<LineDrawingComponent>(rig.types);
+    REQUIRE(token);
+    REQUIRE(rig.Begin());
+    World& world = *rig.world;
+    auto actor = world.SpawnActor<SceneActor>();
+    REQUIRE(actor);
+    // 선을 담지 않는 종류가 앞 칸을 차지해 hit proxy가 1과 다르다.
+    auto arrow = world.AddComponent<ArrowComponent>(actor.Value());
+    auto drawing = world.AddComponent<LineDrawingComponent>(actor.Value());
+    REQUIRE(arrow && drawing);
+
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].simpleElements.Size() == 1);
+    const render::RenderSimpleElementSet& set = frame.packets[0].simpleElements[0];
+    REQUIRE(set.lines.Size() == 1 && set.points.Size() == 1);
+    CHECK(set.triangles.IsEmpty() && set.sprites.IsEmpty());
+    const render::RenderSimpleLine& line = set.lines[0];
+    CHECK(line.start == Vec3d(1.0, 2.0, 3.0) && line.end == Vec3d(4.0, 5.0, 6.0));
+    CHECK(line.color == render::RenderSimpleColor(0, 192, 48));
+    CHECK(line.thickness == 2.0f && line.depthBias == 0.5f && line.hitProxy == 2);
+    const render::RenderSimplePoint& point = set.points[0];
+    CHECK(point.position == Vec3d(7.0, 8.0, 9.0) && point.size == 6.0f);
+    CHECK(point.color == render::RenderSimpleColor(0, 192, 48) && point.hitProxy == 2);
+    rig.connection->Commit(true);
+
+    // 텍스처가 준비되기 전에는 면만 보내고, 준비되면 그림도 보낸다. 색은 화면의 선택색이다.
+    FakeResources::Entry& icon = rig.resources.Ensure(IconAsset);
+    icon.textureState = TextureRenderState::Uploading;
+    icon.dimension = graphics::TextureDimension::Texture2D;
+    icon.textureWidth = IconWidth;
+    icon.textureHeight = IconHeight;
+    REQUIRE(world.With<LineDrawingComponent>(
+        drawing.Value(), [](LineDrawingComponent& value) noexcept { value.sprite = IconAsset; }));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].simpleElements.Size() == 1);
+    CHECK(frame.packets[0].simpleElements[0].sprites.IsEmpty() && icon.users == 1);
+    rig.connection->Commit(true);
+    icon.textureState = TextureRenderState::Ready;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].simpleElements.Size() == 1);
+    const render::RenderSimpleElementSet& drawn = frame.packets[0].simpleElements[0];
+    REQUIRE(drawn.triangles.Size() == 1 && drawn.sprites.Size() == 1);
+    CHECK(drawn.triangles[0].b == Vec3d(1.0, 0.0, 0.0) && drawn.triangles[0].hitProxy == 2);
+    for (const uint32 color : drawn.triangles[0].colors) {
+        CHECK(color == render::RenderSimpleColor(0, 192, 48, 64));
+    }
+
+    const render::RenderSimpleSprite& sprite = drawn.sprites[0];
+    const Color selection = render::ViewDesc().editorSelectionColor.ToSRGB();
+    CHECK(sprite.position == Vec3d(0.0, 0.0, 100.0) && sprite.hitProxy == 2);
+    CHECK(sprite.sizeX == 125.0f && sprite.sizeY == 125.0f && sprite.maskReference == 0.5f);
+    CHECK(sprite.texture.slot == rig.resources.TextureSlot(IconAsset));
+    CHECK(sprite.color ==
+          render::RenderSimpleColor(selection.r, selection.g, selection.b, selection.a));
+    rig.connection->Commit(true);
+
+    // 숨기면 묻지 않는다.
+    REQUIRE(world.With<LineDrawingComponent>(
+        drawing.Value(), [](LineDrawingComponent& value) noexcept { value.SetVisibility(false); }));
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].simpleElements.IsEmpty());
+    rig.connection->Commit(true);
+    rig.world.Reset();
+    CHECK(rig.types.Unregister(token.Value()).IsOk());
 }
 
 } // namespace rocks::test::render_scene_visualizer_tests_file

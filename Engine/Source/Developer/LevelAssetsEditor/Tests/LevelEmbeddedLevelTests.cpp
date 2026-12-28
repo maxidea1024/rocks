@@ -11,7 +11,6 @@
 #include <LevelAssets/LevelInstanceActor.generated.h>
 #include <LevelAssets/LevelInstanceActor.h>
 #include <LevelAssetsEditor/LevelCook.h>
-#include <LevelAssetsEditor/LevelScriptHooks.h>
 #include <TargetProfiles/TargetProfile.h>
 #include <WorldTestFixtures/CookedComponentFixture.generated.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
@@ -154,6 +153,15 @@ public:
         return Result<void>::Success();
     }
 
+    // 굽는 레벨의 의존을 읽는 쿠커를 흉내 낸다(값은 revision).
+    Result<void> WriteEmbeddedLevelKey(NuggetKeyWriter& writer, const AssetIndexEntry& embedded,
+                                       const AssetIndex&) const noexcept override {
+        writer.WriteU32(revision);
+        embeddedMain += embedded.id == FixedId(MainId) ? 1 : 0;
+        ++embeddedCalls;
+        return Result<void>::Success();
+    }
+
     Result<void> WriteComponentKey(NuggetKeyWriter&,
                                    const LevelComponentCookInput&) const noexcept override {
         return Result<void>::Success();
@@ -164,6 +172,9 @@ public:
         return Result<void>::Success();
     }
 
+    uint32 revision = 1;
+    mutable uint32 embeddedCalls = 0;
+    mutable uint32 embeddedMain = 0;
     mutable uint32 main = 0;
     mutable uint32 inner = 0;
     mutable uint32 nested = 0;
@@ -187,7 +198,7 @@ public:
 };
 
 // SaveActor를 Sparks 클래스인 양 다룬다(값은 revision).
-class SaveActorClassKeys final : public LevelScriptClassKeySource {
+class SaveActorClassKeys final : public ScriptClassCookSource {
 public:
     Result<bool> WriteClassKey(NuggetKeyWriter& writer, TypeId type) const noexcept override {
         if (!(type == GeneratedType<SaveActor>::Id())) {
@@ -196,6 +207,10 @@ public:
 
         writer.WriteU32(revision);
         return Result<bool>::Success(true);
+    }
+
+    Result<void> AppendClassAssets(TypeId, Array<AssetId>&) const noexcept override {
+        return Result<void>::Success();
     }
 
     uint32 revision = 1;
@@ -639,6 +654,30 @@ TEST(LevelEmbedded_KeyVisitsEachLevelOnce) {
     REQUIRE(DeriveMain(scene, rig.processor));
     CHECK(components.main == 1 && components.inner == 1 && components.nested == 1);
     CHECK(placements.calls == 3);
+    CHECK(components.embeddedCalls == 2 && components.embeddedMain == 0);
+}
+
+// 쿠커가 굽는 레벨의 의존을 읽어 쓴 값도 바깥 레벨의 키에 든다. 굽지 않는 레벨에는 묻지 않는다.
+TEST(LevelEmbedded_KeyFollowsEmbeddedInputs) {
+    DescriptorScene scene("level-embedded-inputs");
+    REQUIRE(scene.ready);
+    const InnerLevel inner = NewInner(scene, InnerId, "/Game/Maps/Inner");
+    REQUIRE(!inner.level.IsNull() && SaveInner(scene, inner));
+    REQUIRE(Embed(scene, scene.level, InnerId) && scene.Save());
+    KeyRig rig(scene.env);
+    RecordingKeyCooker cooker;
+    REQUIRE(rig.ready && rig.processor.AddComponentDataCooker(
+                             GeneratedType<CookedPayloadComponent>::Id(), cooker));
+    REQUIRE(DeriveMain(scene, rig.processor));
+    CHECK(cooker.embeddedCalls == 0);
+
+    REQUIRE(EnableStreaming(scene));
+    REQUIRE(scene.Save());
+    const auto before = DeriveMain(scene, rig.processor);
+    cooker.revision = 2;
+    const auto after = DeriveMain(scene, rig.processor);
+    REQUIRE(before && after);
+    CHECK(before.Value() != after.Value());
 }
 
 // 안쪽 레벨에만 있는 타입의 기본값과 Sparks 클래스도 바깥 레벨의 키에 든다(바깥 쿠킹이 안쪽 본문을
@@ -676,7 +715,7 @@ TEST(LevelEmbedded_KeyIncludesInnerTypes) {
     KeyRig rig(scene.env);
     REQUIRE(rig.ready);
     SaveActorClassKeys classes;
-    rig.processor.SetScriptClassKeySource(&classes);
+    rig.processor.SetScriptClassCookSource(&classes);
     const auto before = DeriveMain(scene, rig.processor);
     classes.revision = 2;
     const auto after = DeriveMain(scene, rig.processor);

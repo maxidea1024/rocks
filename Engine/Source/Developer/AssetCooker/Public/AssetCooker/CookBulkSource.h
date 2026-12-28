@@ -40,6 +40,8 @@ public:
 
     // 새 bulk는 이 객체가, 그 밖은 next가 준다(next가 없으면 NotFound).
     Result<Span<const uint8>> ReadBulk(const BulkDataRef& ref) noexcept override;
+    Result<Span<const uint8>> ReadTransientBulk(const BulkDataRef& ref,
+                                                Array<uint8>& scratch) noexcept override;
 
     // 새 bulk는 저장 byte가 없다(writer가 raw를 부호화한다 — NotFound). 그 밖은 next다.
     Result<PackageStoredBulk> ReadStoredBulk(const BulkDataRef& ref) noexcept override;

@@ -36,7 +36,8 @@ constexpr StringView ReservedProperties[] = {"graph",
                                              "referencedSparseVolumeTextures",
                                              "parameterCollections",
                                              "subsurfaceProfiles",
-                                             "toonProfiles"};
+                                             "toonProfiles",
+                                             "specularProfiles"};
 
 // 경로의 첫 조각(`.`·`[` 앞)이 예약 칸인가.
 bool IsReserved(StringView path) noexcept {
@@ -302,7 +303,7 @@ Result<void> MaterialSourceImporter::Import(AssetImportContext& context) noexcep
 
     // 참조 필드 동기화다(그래프 쓰기 borrow를 놓은 뒤 — 동기화가 참조를 쓴다).
     MaterialImportDependencyOpener opener(context);
-    const MaterialCookGatherContext gather{&registry, context.Access(), &opener};
+    const MaterialCookGatherContext gather{&registry, context.Access(), &opener, &catalog.Nodes()};
     bool changed = false;
     if (auto synced = SyncMaterialReferences(gather, asset, changed); !synced) {
         return synced;

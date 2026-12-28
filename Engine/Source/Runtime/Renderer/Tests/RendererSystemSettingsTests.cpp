@@ -80,6 +80,9 @@ TEST(RendererSystemSettings_DefaultsMatchTheDescs) {
     CHECK(system.roughRefraction.temporalAntiAliasing == desc.roughRefraction.temporalAntiAliasing);
     CHECK(system.roughRefraction.maxLuminance == desc.roughRefraction.maxLuminance);
     CHECK(system.roughRefraction.dithering == desc.roughRefraction.dithering);
+    CHECK(system.layeredRoughRefraction.enabled == desc.layeredRoughRefraction.enabled);
+    CHECK(system.layeredRoughRefraction.blurScale == desc.layeredRoughRefraction.blurScale);
+    CHECK(system.roughDiffuse == desc.roughDiffuse);
     CHECK(system.heterogeneousVolume.enabled == desc.heterogeneousVolume.enabled);
     CHECK(system.translucencyLightingVolume.dim == desc.translucencyLightingVolume.dim);
     CHECK(system.debugPrint.maxCharacters == desc.debugPrint.maxCharacters);
@@ -142,6 +145,7 @@ TEST(RendererSystemSettings_DefaultsMatchTheDescs) {
     CHECK(appliedGpu.dbufferDecals == gpuDesc.dbufferDecals);
     CHECK(appliedGpu.layeredSurfaceStorage == gpuDesc.layeredSurfaceStorage);
     CHECK(appliedGpu.toonProfileResolution == gpuDesc.toonProfileResolution);
+    CHECK(appliedGpu.specularProfileResolution == gpuDesc.specularProfileResolution);
     CHECK(appliedGpu.toonUnifiedDiffuse == gpuDesc.toonUnifiedDiffuse);
     CHECK(appliedGpu.toonReflectionQuantization == gpuDesc.toonReflectionQuantization);
     CHECK(appliedGpu.msaaSampleCount == gpuDesc.msaaSampleCount);
@@ -173,6 +177,9 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.refraction.blur_temporal_aa", "0"));
     REQUIRE(Assign(context, "render.refraction.blur_max_luminance", "4"));
     REQUIRE(Assign(context, "render.refraction.blur_dithering", "0"));
+    REQUIRE(Assign(context, "render.layered_surface.rough_refraction", "true"));
+    REQUIRE(Assign(context, "render.layered_surface.rough_refraction.blur_scale", "2"));
+    REQUIRE(Assign(context, "render.material.rough_diffuse", "true"));
     REQUIRE(Assign(context, "render.ssr.quality", "1"));
     REQUIRE(Assign(context, "render.ssr.temporal", "1"));
     REQUIRE(Assign(context, "render.ssr.forward_intensity", "0"));
@@ -276,6 +283,7 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.radia.lighting.frustum_distance", "-1"));
     REQUIRE(Assign(context, "render.radia.lighting.update_all", "true"));
     REQUIRE(Assign(context, "render.radia.trace_distance_scale", "0.5"));
+    REQUIRE(Assign(context, "render.radia.layered_closures", "2"));
     REQUIRE(Assign(context, "render.radia.radiosity", "false"));
     REQUIRE(Assign(context, "render.radia.radiosity.update_factor", "16"));
     REQUIRE(Assign(context, "render.radia.radiosity.probe_spacing", "2"));
@@ -339,6 +347,7 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.radia.reflection.enabled", "false"));
     REQUIRE(Assign(context, "render.radia.reflection.downsample", "2"));
     REQUIRE(Assign(context, "render.radia.reflection.max_roughness", "0.3"));
+    REQUIRE(Assign(context, "render.radia.reflection.max_bounces", "3"));
     REQUIRE(Assign(context, "render.radia.reflection.foliage_max_roughness", "0.2"));
     REQUIRE(Assign(context, "render.radia.reflection.roughness_fade", "0.2"));
     REQUIRE(Assign(context, "render.radia.reflection.sampling_bias", "0.3"));
@@ -387,6 +396,21 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.radia.translucency.world_probe.atlas_resolution", "64"));
     REQUIRE(Assign(context, "render.radia.translucency.world_probe.trace_budget", "50"));
     REQUIRE(Assign(context, "render.radia.translucency.world_probe.reprojection_radius", "5"));
+    REQUIRE(Assign(context, "render.radia.hardware_ray_tracing", "false"));
+    REQUIRE(Assign(context, "render.radia.hardware_ray_tracing.probes", "false"));
+    REQUIRE(Assign(context, "render.radia.hardware_ray_tracing.reflections", "false"));
+    REQUIRE(Assign(context, "render.radia.hardware_ray_tracing.direct_shadows", "false"));
+    REQUIRE(Assign(context, "render.radia.hardware_ray_tracing.radiosity", "false"));
+    REQUIRE(Assign(context, "render.radia.hardware_ray_tracing.world_probes", "false"));
+    REQUIRE(Assign(context, "render.radia.hardware_ray_tracing.translucency_volume", "false"));
+    REQUIRE(Assign(context, "render.radia.hardware_ray_tracing.short_range_occlusion", "true"));
+    REQUIRE(Assign(context, "render.radia.hardware_ray_tracing.bias", "0.5"));
+    REQUIRE(Assign(context, "render.radia.hardware_ray_tracing.normal_bias", "0.25"));
+    REQUIRE(Assign(context, "render.radia.hardware_ray_tracing.pullback", "4"));
+    REQUIRE(Assign(context, "render.radia.hardware_ray_tracing.shadow_bias", "2"));
+    REQUIRE(Assign(context, "render.radia.hardware_ray_tracing.shadow_end_bias", "3"));
+    REQUIRE(Assign(context, "render.radia.hardware_ray_tracing.lighting_mode", "2"));
+    REQUIRE(Assign(context, "render.radia.hardware_ray_tracing.hit_lighting.shadow_mode", "1"));
     REQUIRE(Assign(context, "render.radia.visualize.card_distance", "750"));
     REQUIRE(Assign(context, "render.radia.visualize.card_index", "4"));
     REQUIRE(Assign(context, "render.radia.visualize.card_direction", "2"));
@@ -414,6 +438,9 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     CHECK(system.roughRefraction.maxScreenPercent == 10.0f);
     CHECK(system.roughRefraction.maxLuminance == 4.0f);
     CHECK(system.roughRefraction.dithering == 0.0f);
+    CHECK(system.layeredRoughRefraction.enabled);
+    CHECK(system.layeredRoughRefraction.blurScale == 2.0f);
+    CHECK(system.roughDiffuse);
     CHECK(system.screenSpaceReflectionQuality == 1 && system.screenSpaceReflectionTemporal);
     CHECK(system.forwardScreenSpaceReflectionIntensity == 0.0f);
     CHECK(system.reflectionCapturesPerFrame == 0);
@@ -487,6 +514,7 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     radia.dilation = render::RadiaDilation::MostlyTwoSided;
     radia.cachedExposure = 3.0f;
     radia.traceDistanceScale = 0.5f;
+    radia.layeredClosures = 2;
     radia.lighting =
         render::RadiaLightingSettings{false, 8.0f, 2.0f, false, 3.0f, 400.0f, 64, -1.0f, true};
     radia.radiosity = render::RadiaRadiositySettings{false, 16.0f, 2,    8,     2, false, 50.0f,
@@ -499,8 +527,25 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
         false, 3, 1000.0f, 1.5f, 32, 64, 16, 50, 4, 2.0f, 3000.0f, false, 15.0f, true};
     radia.occlusion = render::RadiaOcclusionSettings{false, 1, 4, 5, 0.5f, 2.0f, 3.0f};
     radia.reflection = render::RadiaReflectionSettings{
-        false, 2, 0.3f, 0.2f,  0.2f, 0.3f, 20.0f, false, 30,   0.01f, 0.02f, false, false, 1000.0f,
-        false, 6, 4.0f, false, 8,    2.0f, 0.05f, false, 6.0f, 7,     false, true,  false};
+        false, 2,     0.3f,  3,     0.2f,    0.2f,  0.3f, 20.0f, false, 30,
+        0.01f, 0.02f, false, false, 1000.0f, false, 6,    4.0f,  false, 8,
+        2.0f,  0.05f, false, 6.0f,  7,       false, true, false};
+    radia.rayTracing =
+        render::RadiaRayTracingSettings{false,
+                                        false,
+                                        false,
+                                        false,
+                                        false,
+                                        false,
+                                        false,
+                                        true,
+                                        0.5f,
+                                        0.25f,
+                                        4.0f,
+                                        2.0f,
+                                        3.0f,
+                                        render::RadiaRayLighting::HitLightingForReflections,
+                                        render::RadiaHitShadows::Center};
     radia.translucency = render::RadiaTranslucencySettings{
         false, false, 16,    4000.0f, false, 2,       4,    10.0f, -1.0f, 2.0f, false, 2,
         3.0f,  false, false, 0.5f,    false, 1500.0f, 1.5f, 32,    16,    64,   50,    5.0f};
@@ -705,6 +750,7 @@ TEST(RendererSystemSettings_IndirectQualityGroups) {
         const render::RendererSystemSettings system = render::RendererSystemSettingsFromCVars();
         CHECK(system.radia == expected);
         CHECK(system.screenSpaceReflectionQuality == screenSpaceQuality[reflections]);
+        CHECK(system.rayTracedGi.enabled == (level > 0));
     }
 
     render::RadiaSettings epic;

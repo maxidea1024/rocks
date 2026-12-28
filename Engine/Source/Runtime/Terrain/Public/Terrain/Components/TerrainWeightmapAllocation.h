@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Text/Name.h>
 #include <Meta/Annotations.h>
 #include <Object/SoftObjectRef.h>
 #include <Terrain/Layers/TerrainLayerInfo.h>
@@ -13,6 +14,8 @@ namespace rocks {
 // TerrainComponent::weightmapLayerAllocations의 원소다.
 //
 // - layerInfo: 칠 layer 정의 대표 에셋.
+// - layerName: 병합할 때의 layerInfo 이름. 조합 머티리얼의 키라서 에셋을 열지 않고 읽게 여기에 둔다
+//   (14.7.1절).
 // - textureIndex: component 자기 weightmap 텍스처 목록의 번호.
 // - channel: 0 – 3(R·G·B·A).
 //
@@ -30,6 +33,10 @@ struct TerrainWeightmapAllocation {
     ROCKS_PROPERTY(DisplayOnly, Category = "Weightmap",
                    Help = "Paint layer definition stored in this channel.")
     SoftObjectRef<TerrainLayerInfo> layerInfo;
+
+    ROCKS_PROPERTY(DisplayOnly, Category = "Weightmap",
+                   Help = "Name of the paint layer when it was merged into this channel.")
+    Name layerName;
 
     ROCKS_PROPERTY(DisplayOnly, Category = "Weightmap",
                    Help = "Index into the component's own weightmap texture list.")

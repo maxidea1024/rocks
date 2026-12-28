@@ -245,6 +245,7 @@ Result<void> LaneUiRenderer::UpdateMaterial(UiMaterialId material,
 }
 
 void LaneUiRenderer::FlushMaterialUpdates() noexcept {
+    materialTexturesReplaced_ = false;
     for (usize index = 0; pendingMaterials_ > 0 && index < materials_.SlotCount(); ++index) {
         FlushMaterialEntry(index);
     }
@@ -321,7 +322,7 @@ void LaneUiRenderer::FlushMaterialEntry(usize index) noexcept {
 }
 
 bool LaneUiRenderer::HasPendingMaterialUpdates() const noexcept {
-    return pendingMaterials_ > retryingMaterials_;
+    return pendingMaterials_ > retryingMaterials_ || materialTexturesReplaced_;
 }
 
 WeakPtr<UiRendererLifetime> LaneUiRenderer::LifetimeToken() const noexcept {
@@ -371,11 +372,12 @@ Result<void> LaneUiRenderer::SetMaterialQuality(material::MaterialQualityLevel q
 
 void LaneUiRenderer::ClearMaterials() noexcept {
     // 렌더 lane 표는 이 발급자의 id·allocator로 만든 행을 쥔다 — 남김없이 지운다(새 발급자가
-    // generation 1부터 쓴다). 게시 실패는 lane이 이미 멈춘 경우다(표는 UiLaneRenderer와 함께
-    // 사라진다 — 그때까지 이 allocator가 살아 있어야 한다, LaneUiRenderer 수명 계약).
+    // generation 1부터 쓴다). lane이 이미 멈췄으면(ShuttingDown) 지울 것이 없다. 표는
+    // UiLaneRenderer와 함께 사라진다(그때까지 이 allocator가 살아 있어야 한다 — LaneUiRenderer 수명
+    // 계약).
     if (auto posted =
             lane_.PostResource(detail::UiMaterialClearTask{&laneRenderer_}, &ClearMaterialsOnLane);
-        !posted) {
+        !posted && posted.Error() != ErrorCode::ShuttingDown) {
         Log::Warning(LogUiLaneMaterial,
                      "UI materials could not be cleared on the render lane ({Error})",
                      ErrorCodeName(posted.Error()));
@@ -390,7 +392,8 @@ usize LaneUiRenderer::LiveMaterials() const noexcept {
     return materials_.Size();
 }
 
-void LaneUiRenderer::PostMaterialTextureUpdates(UiTextureId texture) noexcept {
+bool LaneUiRenderer::PostMaterialTextureUpdates(UiTextureId texture) noexcept {
+    bool used = false;
     // 머티리얼 수가 작아 역색인 없이 훑는다(41.11절 4항).
     for (usize index = 0; index < materials_.SlotCount(); ++index) {
         const MaterialEntry* entry = materials_.FindAt(index);
@@ -407,6 +410,7 @@ void LaneUiRenderer::PostMaterialTextureUpdates(UiTextureId texture) noexcept {
             continue;
         }
 
+        used = true;
         const UiMaterialId material = materials_.HandleAt(index);
         detail::UiMaterialUpdateTask task{&laneRenderer_, material, false,
                                           Array<material::MaterialParameterValue>(allocator_),
@@ -426,6 +430,8 @@ void LaneUiRenderer::PostMaterialTextureUpdates(UiTextureId texture) noexcept {
                 material.index, material.generation, ErrorCodeName(error));
         }
     }
+
+    return used;
 }
 
 } // namespace rocks::ui

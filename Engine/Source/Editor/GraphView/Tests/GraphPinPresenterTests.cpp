@@ -9,6 +9,7 @@
 #include <GraphView/GraphPreviewWire.h>
 #include <GraphView/GraphWireLook.h>
 #include <Localization/Text.h>
+#include <NodeGraph/GraphNodeTitle.h>
 #include <TestSupport/Test.h>
 #include <UiCore/PaintList.h>
 #include <UiFramework/Menus/MenuPanel.h>
@@ -41,6 +42,7 @@ namespace {
 
 constexpr StringView RenamedPin = "Renamed";
 constexpr StringView PinHint = "What this pin does";
+constexpr LinearColor PresentedTitle{0.0f, 1.0f, 1.0f, 1.0f};
 
 // Add 종류 노드의 핀 하나를 정한 모양으로 보인다.
 class OnePinPresenter final : public editor::GraphPinPresenter {
@@ -66,12 +68,34 @@ public:
         }
     }
 
+    Optional<LinearColor> TitleColor(const GraphNode& node) const noexcept override {
+        return node.type == type_ ? title : Optional<LinearColor>();
+    }
+
+    Result<void> AdjustTitle(const GraphReadView&, const GraphNode& node,
+                             GraphNodeTitle& out) const noexcept override {
+        if (node.type != type_ || titleName.IsEmpty()) {
+            return Result<void>::Success();
+        }
+
+        if (auto named = out.name.TryAssign(titleName); !named) {
+            return named;
+        }
+
+        return out.details.TryAssign(titleDetails);
+    }
+
     bool hidden = false;
     bool inactive = false;
     bool changed = false;
     bool unnamed = false;
     StringView name{};
     StringView toolTip{};
+    // 비면 등록부의 색이다.
+    Optional<LinearColor> title;
+    // titleName이 비면 도메인의 제목 그대로다.
+    StringView titleName{};
+    StringView titleDetails{};
     uint32 updates = 0;
 
 private:
@@ -145,6 +169,58 @@ bool Same(LinearColor left, LinearColor right) noexcept {
 }
 
 } // namespace
+
+// 처리기가 정한 노드만 제목색이 바뀐다. 비우면 등록부의 색으로 돌아온다.
+TEST(GraphView_PresenterTitleColor) {
+    PresenterBench bench;
+    OnePinPresenter look(bench.env.typeAdd, bench.env.pinA);
+    REQUIRE(bench.Start(look));
+    const auto title = [&](Guid node) noexcept {
+        const GraphNodeElement* element = bench.canvas->FindNodeElement(node);
+        CHECK(element != nullptr);
+        return element != nullptr ? element->Content().titleColor : LinearColor{};
+    };
+    const LinearColor add = title(SampleAdd);
+    const LinearColor other = title(SampleParamA);
+    CHECK(!Same(add, PresentedTitle));
+
+    bench.presenter->title = PresentedTitle;
+    REQUIRE(bench.Refresh(true));
+    CHECK(Same(title(SampleAdd), PresentedTitle));
+    CHECK(Same(title(SampleParamA), other));
+
+    bench.presenter->title.Reset();
+    REQUIRE(bench.Refresh(true));
+    CHECK(Same(title(SampleAdd), add));
+}
+
+// 처리기가 고친 제목은 그 종류의 노드에만 보이고, 설명 줄이 생기면 핀이 내려간다. 다시 채우라고
+// 할 때까지는 앞의 제목이 남는다.
+TEST(GraphView_PresenterAdjustsTitle) {
+    PresenterBench bench;
+    OnePinPresenter look(bench.env.typeAdd, bench.env.pinA);
+    REQUIRE(bench.Start(look));
+    const auto element = [&](Guid node) noexcept { return bench.canvas->FindNodeElement(node); };
+    REQUIRE(element(SampleAdd) != nullptr && element(SampleParamA) != nullptr);
+    const float titleHeight = element(SampleAdd)->Layout().title.Size().y;
+    CHECK(element(SampleAdd)->Content().titleDetails.IsEmpty());
+
+    bench.presenter->titleName = "MF_Blend";
+    bench.presenter->titleDetails = "Library";
+    REQUIRE(bench.Refresh(false));
+    CHECK(!TextIs(element(SampleAdd)->Content().title, "MF_Blend"));
+
+    REQUIRE(bench.Refresh(true));
+    CHECK(TextIs(element(SampleAdd)->Content().title, "MF_Blend"));
+    CHECK(TextIs(element(SampleAdd)->Content().titleDetails, "Library"));
+    CHECK(element(SampleAdd)->Layout().title.Size().y > titleHeight);
+    CHECK(!TextIs(element(SampleParamA)->Content().title, "MF_Blend"));
+
+    bench.presenter->titleName = {};
+    REQUIRE(bench.Refresh(true));
+    CHECK(element(SampleAdd)->Content().titleDetails.IsEmpty());
+    CHECK(element(SampleAdd)->Layout().title.Size().y == titleHeight);
+}
 
 // 숨은 핀은 연결이 있어도 줄이 없고 선도 경고도 없다. 연결은 문서에 남아, 다시 보이면 그대로
 // 돌아온다(UE SGraphNodeMaterialResult::CreatePinWidgets).

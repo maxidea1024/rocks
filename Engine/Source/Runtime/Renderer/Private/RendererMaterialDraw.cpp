@@ -1,7 +1,9 @@
 #include "RendererMaterialDraw.h"
 
 #include <Graphics/Device.h>
+#include <GraphicsTypes/PixelFormat.h>
 #include <MaterialSchema/MaterialBindingNames.h>
+#include <MaterialSchema/MaterialTextureFit.h>
 #include <RenderBase/ShaderSet.h>
 #include <Renderer/RendererSettings.h>
 #include <RendererShaders/PolyteShaderParameters.h>
@@ -27,6 +29,8 @@ graphics::PipelineBindingNames MeshPassBindingNames() noexcept {
     names.bufferViews[RadiaTranslucencySlot] = "forwardLight_radiaTranslucency";
     names.bufferViews[RadiaTranslucencyProbeTableSlot] = "forwardLight_radiaWorldProbeTable";
     names.bufferViews[RadiaTranslucencyProbeCellsSlot] = "forwardLight_radiaWorldProbeCells";
+    names.bufferViews[InstanceGroupsSlot] = "sceneResources_instanceGroups";
+    names.bufferViews[InstanceCustomDataSlot] = "sceneResources_instanceCustomData";
     names.bufferViews[LightmapTexelMarksSlot] = "lightmapTexelMarks";
     return names;
 }
@@ -257,18 +261,21 @@ Result<SettingTexture> ImportSettingTexture(graphics::Device& device,
     return ResultType::Success(result);
 }
 
-Result<GraphTexture> ImportTextureOnce(graphics::Device& device, const RenderHandleTable& handles,
-                                       RenderGraph& graph, Array<ImportedTexture>& imported,
-                                       RenderHandle handle) noexcept {
-    for (const ImportedTexture& entry : imported) {
-        if (entry.handle == handle) {
-            return Result<GraphTexture>::Success(entry.texture);
+namespace {
+
+// handle을 import한 줄을 찾거나 새로 더해 그 번호를 낸다.
+Result<usize> FindOrImportTexture(graphics::Device& device, const RenderHandleTable& handles,
+                                  RenderGraph& graph, Array<ImportedTexture>& imported,
+                                  RenderHandle handle) noexcept {
+    for (usize index = 0; index < imported.Size(); ++index) {
+        if (imported[index].handle == handle) {
+            return Result<usize>::Success(index);
         }
     }
 
     auto resource = handles.Texture(handle);
     if (!resource) {
-        return Result<GraphTexture>::Failure(resource.Error());
+        return Result<usize>::Failure(resource.Error());
     }
 
     GraphImportOptions options;
@@ -277,19 +284,93 @@ Result<GraphTexture> ImportTextureOnce(graphics::Device& device, const RenderHan
         options.mipLevels = shape.Value().mipLevels;
         options.slices = shape.Value().slices;
     } else if (shape.Error() != ErrorCode::Unsupported) {
-        return Result<GraphTexture>::Failure(shape.Error());
+        return Result<usize>::Failure(shape.Error());
     }
 
     auto texture = graph.ImportTexture(handle, "MaterialTexture", options);
     if (!texture) {
-        return texture;
+        return Result<usize>::Failure(texture.Error());
     }
 
-    if (auto pushed = imported.TryPushBack(ImportedTexture{handle, texture.Value()}); !pushed) {
-        return Result<GraphTexture>::Failure(pushed.Error());
+    ImportedTexture row;
+    row.handle = handle;
+    row.texture = texture.Value();
+    if (auto pushed = imported.TryPushBack(row); !pushed) {
+        return Result<usize>::Failure(pushed.Error());
     }
 
-    return texture;
+    return Result<usize>::Success(imported.Size() - 1);
+}
+
+// 머티리얼 자리 kind에 묶을 수 없는 까닭이다(묶을 수 있으면 null).
+const char* MaterialTextureRejection(const graphics::TextureViewInfo& view,
+                                     material::MaterialTextureKind kind) noexcept {
+    if (!material::MaterialTextureFits(kind, view.dimension)) {
+        return "its dimension differs from the texture kind of the shader";
+    }
+
+    if (view.sampleCount != 1) {
+        return "it is multisampled";
+    }
+
+    if (!view.sampled || view.access != graphics::ViewAccess::Read) {
+        return "it has no shader resource view";
+    }
+
+    if (graphics::SampledShaderType(view.format) != graphics::PixelShaderType::Float) {
+        return "its format does not read as float values";
+    }
+
+    if (view.comparison) {
+        return "its sampler is a comparison sampler";
+    }
+
+    return nullptr;
+}
+
+} // namespace
+
+Result<GraphTexture> ImportTextureOnce(graphics::Device& device, const RenderHandleTable& handles,
+                                       RenderGraph& graph, Array<ImportedTexture>& imported,
+                                       RenderHandle handle) noexcept {
+    auto row = FindOrImportTexture(device, handles, graph, imported, handle);
+    return row ? Result<GraphTexture>::Success(imported[row.Value()].texture)
+               : Result<GraphTexture>::Failure(row.Error());
+}
+
+Result<MaterialTextureImport>
+ImportTextureForMaterial(graphics::Device& device, const RenderHandleTable& handles,
+                         RenderGraph& graph, Array<ImportedTexture>& imported, RenderHandle handle,
+                         material::MaterialTextureKind kind) noexcept {
+    using ResultType = Result<MaterialTextureImport>;
+    auto row = FindOrImportTexture(device, handles, graph, imported, handle);
+    if (!row) {
+        return ResultType::Failure(row.Error());
+    }
+
+    ImportedTexture& found = imported[row.Value()];
+    if (!found.viewKnown) {
+        auto resource = handles.Texture(handle);
+        if (!resource) {
+            return ResultType::Failure(resource.Error());
+        }
+
+        auto view = device.GetTextureViewInfo(resource.Value());
+        if (!view) {
+            return ResultType::Failure(view.Error());
+        }
+
+        found.view = view.Value();
+        found.viewKnown = true;
+    }
+
+    MaterialTextureImport result;
+    result.rejected = MaterialTextureRejection(found.view, kind);
+    if (result.rejected == nullptr) {
+        result.texture = found.texture;
+    }
+
+    return ResultType::Success(result);
 }
 
 } // namespace rocks::render

@@ -67,6 +67,9 @@ public:
     void SetSelectAllTextOnCommit(bool enabled) noexcept;
     // 초점 시점의 내용을 Escape로 복원한다. 비밀번호의 원문은 편집 이력에 남기지 않는다.
     void SetRevertTextOnEscape(bool enabled) noexcept;
+    // 지금 글자를 Escape가 복원할 내용으로 바꾼다. 초점이 있는 동안 SetText로 새 값을 보인 뒤
+    // 부른다. 부르지 않으면 Escape가 옛 값으로 되돌린다. 초점이 없으면 하는 일이 없다.
+    void MarkRevertText() noexcept;
     void SelectAllText() noexcept;
     // 비밀번호면 비어 있다.
     StringView SelectedText() const noexcept;
@@ -102,6 +105,7 @@ public:
     const EditableTextStyle& GetStyle() const noexcept;
     // 초점·읽기 전용이 바뀌면 부른다(상자가 바탕·전경을 다시 고른다).
     void SetOnStateChanged(Delegate<void()>&& callback) noexcept;
+    // 두 통지는 빈 delegate로 끊는다. 통지 안에서 끊어도 된다(받는 쪽이 통지 안에서 사라질 때).
     void SetOnTextChanged(Delegate<void(StringView)>&& callback) noexcept;
     void SetOnTextCommitted(Delegate<void(StringView, TextCommitReason)>&& callback) noexcept;
     // 편집기가 키를 보기 전에 부른다(UE SEditableText OnKeyDownHandler — 31.2절). Handled를

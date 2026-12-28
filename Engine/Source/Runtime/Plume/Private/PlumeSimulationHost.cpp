@@ -11,15 +11,24 @@ namespace rocks {
 
 PlumeSimulationHost::PlumeSimulationHost(const PlumeSimulationHostSettings& settings) noexcept
     : settings_(settings), random_(settings.seed, PlumeHostRandomStream),
-      batches_(detail::PlumeAllocator()), soloBatches_(detail::PlumeAllocator()),
-      frameGroups_(detail::PlumeAllocator()) {
+      deferredCalls_(detail::PlumeAllocator()), batches_(detail::PlumeAllocator()),
+      soloBatches_(detail::PlumeAllocator()), frameGroups_(detail::PlumeAllocator()) {
 }
 
 PlumeSimulationHost::~PlumeSimulationHost() noexcept = default;
 
+PlumePortDeferredCalls& PlumeSimulationHost::DeferredCalls() noexcept {
+    return deferredCalls_;
+}
+
 Result<PlumeSystemBatch*>
 PlumeSimulationHost::AddSystem(const PlumeSystemSimSettings& settings) noexcept {
     using BatchResult = Result<PlumeSystemBatch*>;
+    // 호스트 묶음은 호스트 보관함을 쓴다(다른 곳에 넣는 길을 막는다 — 9.15.5절).
+    if (settings.deferredCalls != nullptr) {
+        return BatchResult::Failure(ErrorCode::InvalidArgument);
+    }
+
     if (auto reserved = batches_.TryReserve(batches_.Size() + 1); !reserved) {
         return BatchResult::Failure(reserved.Error());
     }
@@ -544,6 +553,14 @@ Result<void> PlumeSimulationHost::MoveInstance(PlumeSystemInstance& instance,
     for (usize index = 0; index < source.emitterScripts_.Size(); ++index) {
         if ((source.EmitterScripts(index) == nullptr) !=
             (target.EmitterScripts(index) == nullptr)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    // 포트 데이터·결합은 인스턴스가 가지고 옮겨 가므로 포트 실행 객체 테이블도 같아야 한다
+    // (09-DataPorts/09.10-Pu8dPortRuntime.ko.md 9.10.3절).
+    for (usize index = 0; index < source.ports_.Size(); ++index) {
+        if (source.ports_[index] != target.ports_[index]) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
     }

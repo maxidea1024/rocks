@@ -3,12 +3,16 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Private/Clothing/ClothingState.h"
+#include "../Private/Clothing/ClothingTab.h"
 #include "../Private/MeshEditorRegistration.h"
 #include "../Private/MeshEditorWindow.h"
 #include "../Private/Preview/MeshPreview.h"
 #include "../Private/Preview/MeshPreviewState.h"
+#include "MeshClothTestSupport.h"
 #include "MeshDetailsTestSupport.h"
 #include "MeshEditorWindowTestSupport.h"
+#include "MeshPreviewTestSupport.h"
 
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Menus/MenuFillContext.h>
@@ -17,14 +21,12 @@
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorViewport/EditorPreviewViewport.h>
+#include <EditorViewport/EditorViewportView.h>
 
-#include <Config/ConfigContext.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
-#include <Core/Text/NamePool.h>
 #include <Localization/Loc.h>
 #include <Object/ModuleRegistration.h>
-#include <Object/ObjectRegistry.h>
 #include <ToolElements/ToolBars/ToolBar.h>
 #include <ToolElements/ToolBars/ToolBarBlock.h>
 #include <ToolElements/ToolBars/ToolBarBuilder.h>
@@ -42,6 +44,7 @@
 #include <WorldIntegration/Components/SkinnedMeshShared.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.h>
+#include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 #include <WorldIntegration/WorldIntegrationSettings.h>
 #include <WorldIntegration/WorldIntegrationTypes.h>
 
@@ -52,153 +55,15 @@ namespace mesh_preview_tests_file {
 
 using namespace rocks;
 using namespace mesh_details_test;
-using editor::EditorPreviewViewport;
+using namespace mesh_preview_test;
 using editor::MeshEditorRegistration;
-using editor::MeshEditorWindow;
 using editor::MeshPreviewState;
-using mesh_editor_window_test::EmptyDetails;
+using editor::MeshSectionRef;
 
 namespace {
 
-// 타입을 등록하고 미리보기 World를 만드는 가짜 셸 서비스다. 갱신은 더한 차례로 부른다.
-struct PreviewWorlds final : editor::PreviewWorldHost {
-    PreviewWorlds() noexcept : types(allocator), modules(types, allocator), clients(allocator) {
-        registered =
-            RegisterWorldTypes(modules).IsOk() && RegisterWorldIntegrationTypes(modules).IsOk();
-    }
-
-    ~PreviewWorlds() {
-        CHECK(clients.IsEmpty());
-        CHECK(modules.Unregister().IsOk());
-    }
-
-    bool IsReady() const noexcept override {
-        return ready;
-    }
-
-    Result<UniquePtr<World>> MakeWorld(StringView name) noexcept override {
-        WorldDesc desc;
-        desc.name = name;
-        desc.kind = WorldKind::Preview;
-        desc.context = {0x4D45534850524556ull, ++made};
-        auto world = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
-        if (world) {
-            if (auto initialized = world.Value()->Initialize(); !initialized) {
-                return Result<UniquePtr<World>>::Failure(initialized.Error());
-            }
-
-            last = world.Value().Get();
-        }
-
-        return world;
-    }
-
-    Result<void> AddFrameClient(editor::PreviewWorldFrameClient& added) noexcept override {
-        return clients.Size() == clientLimit ? Result<void>::Failure(ErrorCode::OutOfMemory)
-                                             : clients.TryPushBack(&added);
-    }
-
-    void RemoveFrameClient(editor::PreviewWorldFrameClient& removed) noexcept override {
-        for (usize index = 0; index < clients.Size(); ++index) {
-            if (clients[index] == &removed) {
-                CHECK(clients.TryRemoveAt(index));
-                return;
-            }
-        }
-    }
-
-    void Frame() noexcept {
-        for (editor::PreviewWorldFrameClient* client : clients) {
-            client->UpdateFrame(0.1);
-        }
-    }
-
-    SystemAllocator allocator;
-    TypeRegistry types;
-    ModuleRegistration modules;
-    Array<editor::PreviewWorldFrameClient*> clients;
-    // 마지막으로 만든 World다(장면이 쥔다).
-    World* last = nullptr;
-    uint64 made = 0;
-    usize clientLimit = 8;
-    bool registered = false;
-    bool ready = true;
-};
-
-// 스킨 메시가 LOD를 고를 때 읽는 CVar의 설정 문맥이다.
-struct PreviewConfig {
-    explicit PreviewConfig(PreviewWorlds& worlds) noexcept
-        : names(worlds.allocator),
-          objects(worlds.allocator, worlds.types, {0x4D45534843464721ull, 1}, Named(names)) {
-        ready = names.Initialize(NamePoolConfig{}).IsOk();
-        config::ConfigContextOptions options;
-        options.releaseRules = false;
-        auto created = UniquePtr<config::ConfigContext>::TryMake(worlds.allocator, worlds.allocator,
-                                                                 objects, options);
-        ready = ready && created.IsOk();
-        if (created) {
-            context = Move(created.Value());
-            ready = ready && context->Initialize().IsOk() &&
-                    RegisterWorldIntegrationSettings(*context).IsOk() && context->Sync().IsOk();
-        }
-    }
-
-    ~PreviewConfig() {
-        context.Reset();
-        CHECK(objects.Shutdown(objects.OwnerAccess()));
-    }
-
-    static RegistryOptions Named(NamePool& pool) noexcept {
-        RegistryOptions options;
-        options.names = &pool;
-        return options;
-    }
-
-    NamePool names;
-    ObjectRegistry objects;
-    UniquePtr<config::ConfigContext> context;
-    bool ready = false;
-};
-
-// 창 하나다(세부는 빈 요소).
-struct PreviewWindow {
-    PreviewWindow(Scene& scene, MeshEditorKind kind, editor::PreviewWorldHost* worlds) noexcept
-        : extensions(scene.allocator) {
-        auto details = extensions.RegisterAssetDetails(EmptyDetails(scene.allocator));
-        auto made = SharedPtr<MeshEditorWindow>::TryMake(scene.allocator, scene.allocator);
-        if (!details || !made) {
-            return;
-        }
-
-        token = Move(details.Value());
-        const bool skeletal = kind == MeshEditorKind::Skeletal;
-        editor::AssetEditorArgs args;
-        args.details.allocator = &scene.allocator;
-        args.details.document = skeletal ? scene.bodyDoc : scene.boxDoc;
-        args.details.commands = &scene.commands;
-        args.details.object = skeletal ? scene.body : scene.box;
-        args.details.shaper = scene.shaper;
-        args.details.assets = &scene.assets.session;
-        args.preview.worlds = worlds;
-        if (made.Value()->Build({.kind = kind, .editor = &args, .extensions = &extensions})) {
-            window = Move(made.Value());
-        }
-    }
-
-    ~PreviewWindow() noexcept {
-        if (window) {
-            window->Release();
-        }
-    }
-
-    EditorPreviewViewport* Viewport() noexcept {
-        return ui::ElementCast<EditorPreviewViewport>(window->Viewport().Get());
-    }
-
-    editor::ShellExtensions extensions;
-    editor::ShellExtensionToken token;
-    SharedPtr<MeshEditorWindow> window;
-};
+// 시험 메시의 LOD 0에서 천에 묶는 섹션이다.
+constexpr uint32 BoundSections[] = {1, 2, 3};
 
 // 미리보기 메시 컴포넌트가 가리키는 메시와 고정 LOD다.
 struct ShownMesh {
@@ -240,40 +105,6 @@ ShownMesh ReadShownMesh(World& world, MeshEditorKind kind) noexcept {
         }
     });
     return shown;
-}
-
-// 스킨 메시 미리보기에 LOD가 count개인 로드 사본을 넣는다(본 없음 — LOD 고르기만 본다).
-bool GiveSkinnedLods(World& world, Allocator& allocator, uint32 count) noexcept {
-    auto made = SharedPtr<SkinnedMeshShared>::TryMake(allocator, allocator);
-    if (!made) {
-        return false;
-    }
-
-    made.Value()->generation = 1;
-    for (uint32 lod = 0; lod < count; ++lod) {
-        SkinnedMeshLodInfo info(allocator);
-        info.hasData = true;
-        if (!made.Value()->lods.TryPushBack(Move(info))) {
-            return false;
-        }
-    }
-
-    const SharedPtr<const SkinnedMeshShared> shared(Move(made.Value()));
-    uint32 given = 0;
-    world.ForEachActor([&](ObjectHandle actor) noexcept {
-        auto component =
-            world.With<SkeletalMeshActor>(actor, [](SkeletalMeshActor& value) noexcept {
-                return value.SkeletalMeshComponentHandle();
-            });
-        if (component) {
-            CHECK(world.With<SkeletalMeshComponent>(
-                component.Value(), [&](SkeletalMeshComponent& value) noexcept {
-                    return value.ApplyLoadedSkinnedMesh(value.GetSkinnedAsset().asset, shared);
-                }));
-            ++given;
-        }
-    });
-    return given == 1;
 }
 
 // 툴바의 LOD 콤보다. Show 단추 바로 뒤, Options 단추 앞에 있을 때만 준다(구분선은 건너뛴다).
@@ -342,6 +173,169 @@ TEST(MeshPreviewState_Lod) {
     CHECK(state.Lod() == 0 && changes == 2u);
 }
 
+// 강조와 격리는 섹션끼리·슬롯끼리만 함께 있고, 둘 다 있으면 같은 것이다. 끄기는 그 값만 지운다(UE
+// PersonaMeshDetails 6112–6250행).
+TEST(MeshPreviewState_MarksExcludeEachOther) {
+    SystemAllocator allocator;
+    MeshPreviewState state(allocator);
+    uint32 changes = 0;
+    auto handle = state.OnChanged().TryAddLambda([&changes]() noexcept { ++changes; });
+    REQUIRE(handle);
+    const MeshSectionRef first{0, 0};
+    const MeshSectionRef second{0, 1};
+
+    state.HighlightSection(first);
+    state.HighlightSection(first);
+    CHECK(state.HighlightedSection() == first && changes == 1u);
+    state.IsolateSection(first);
+    CHECK(state.HighlightedSection() == first && state.IsolatedSection() == first);
+    state.HighlightSection(second);
+    CHECK(state.HighlightedSection() == second && !state.IsolatedSection().HasValue());
+    state.IsolateSection(first);
+    CHECK(state.IsolatedSection() == first && !state.HighlightedSection().HasValue());
+    CHECK(changes == 4u);
+
+    state.HighlightSlot(2);
+    CHECK(state.HighlightedSlot() == 2u && !state.IsolatedSection().HasValue());
+    state.IsolateSlot(2);
+    CHECK(state.HighlightedSlot() == 2u && state.IsolatedSlot() == 2u);
+    state.IsolateSlot(1);
+    CHECK(state.IsolatedSlot() == 1u && !state.HighlightedSlot().HasValue());
+    state.HighlightSlot(1);
+    state.ClearHighlight();
+    CHECK(state.IsolatedSlot() == 1u && !state.HighlightedSlot().HasValue());
+    state.ClearIsolate();
+    CHECK(!state.IsolatedSlot().HasValue());
+    changes = 0;
+    state.ClearIsolate();
+    state.ClearMarks();
+    CHECK(changes == 0u);
+
+    state.HighlightSection(first);
+    state.IsolateSection(first);
+    state.HighlightSlot(0);
+    CHECK(!state.HighlightedSection().HasValue() && !state.IsolatedSection().HasValue());
+    state.ClearMarks();
+    CHECK(!state.HighlightedSlot().HasValue());
+    state.OnChanged().Remove(handle.Value());
+}
+
+// 다른 LOD의 섹션을 표시하면 미리보기 LOD가 따라가고, 그리는 LOD가 바뀌면 섹션 표시가 풀린다.
+// 자동과 LOD 0은 같은 LOD를 그린다. 슬롯 표시는 LOD와 상관없다.
+TEST(MeshPreviewState_MarksFollowLod) {
+    SystemAllocator allocator;
+    MeshPreviewState state(allocator);
+    uint32 changes = 0;
+    auto handle = state.OnChanged().TryAddLambda([&changes]() noexcept { ++changes; });
+    REQUIRE(handle);
+    const MeshSectionRef base{0, 1};
+    const MeshSectionRef distant{2, 1};
+    state.HighlightSection(base);
+    CHECK(state.Lod() == MeshPreviewState::AutoLod);
+    state.SetLod(0);
+    CHECK(state.HighlightedSection() == base);
+    state.IsolateSection(distant);
+    CHECK(state.Lod() == 2 && state.DrawnLod() == 2u && state.IsolatedSection() == distant);
+    CHECK(changes == 3u);
+    state.SetLod(1);
+    CHECK(!state.IsolatedSection().HasValue() && changes == 4u);
+
+    state.HighlightSlot(3);
+    state.SetLod(2);
+    CHECK(state.HighlightedSlot() == 3u);
+    // 메시가 바뀌면 없어진 번호를 지운다.
+    const uint32 sections[] = {2, 1, 2};
+    state.KeepMarksWithin(sections, 4);
+    CHECK(state.HighlightedSlot() == 3u);
+    state.KeepMarksWithin(sections, 3);
+    CHECK(!state.HighlightedSlot().HasValue());
+    state.HighlightSection(distant);
+    state.KeepMarksWithin(sections, 3);
+    CHECK(state.HighlightedSection() == distant);
+    state.KeepMarksWithin(Span<const uint32>(sections, 2), 3);
+    CHECK(!state.HighlightedSection().HasValue());
+    state.HighlightSection({1, 1});
+    state.KeepMarksWithin(sections, 3);
+    CHECK(!state.HighlightedSection().HasValue());
+    state.OnChanged().Remove(handle.Value());
+}
+
+// 그릴 수 있는 가장 낮은 LOD가 바뀌면 자동과 그 아래 번호가 그 LOD를 그린다. 그 아래 LOD의 섹션은
+// 표시하지 못한다.
+TEST(MeshPreviewState_MinimumLod) {
+    SystemAllocator allocator;
+    MeshPreviewState state(allocator);
+    uint32 changes = 0;
+    auto handle = state.OnChanged().TryAddLambda([&changes]() noexcept { ++changes; });
+    REQUIRE(handle);
+    const MeshSectionRef base{0, 1};
+    const MeshSectionRef second{1, 1};
+    state.HighlightSection(base);
+    state.SetMinimumLod(1);
+    CHECK(changes == 2u && state.DrawnLod() == 1u && !state.HighlightedSection().HasValue());
+    state.SetMinimumLod(1);
+    state.HighlightSection(base);
+    state.IsolateSection(base);
+    state.PickSection(base);
+    CHECK(changes == 2u);
+    state.IsolateSection(second);
+    CHECK(state.Lod() == MeshPreviewState::AutoLod);
+    // LOD 0을 골라도 그리는 LOD는 같다.
+    state.SetLod(0);
+    CHECK(state.DrawnLod() == 1u && state.IsolatedSection() == second);
+    state.SetMinimumLod(0);
+    CHECK(state.DrawnLod() == 0u && !state.IsolatedSection().HasValue());
+    state.OnChanged().Remove(handle.Value());
+}
+
+// 자동이 고른 LOD가 바뀌어도 섹션 표시를 남긴다. 그 LOD의 섹션을 누르면 자동 그대로이고, 다른 LOD의
+// 섹션을 강조하면 그 LOD로 고정한다.
+TEST(MeshPreviewState_AutoLod) {
+    SystemAllocator allocator;
+    MeshPreviewState state(allocator);
+    uint32 changes = 0;
+    auto handle = state.OnChanged().TryAddLambda([&changes]() noexcept { ++changes; });
+    REQUIRE(handle);
+    const MeshSectionRef base{0, 1};
+    const MeshSectionRef distant{2, 1};
+    state.HighlightSection(base);
+    state.SetAutoLod(2);
+    CHECK(state.DrawnLod() == 2u && state.HighlightedSection() == base && changes == 1u);
+    state.PickSection(distant);
+    CHECK(state.Lod() == MeshPreviewState::AutoLod && state.HighlightedSection() == distant);
+    state.HighlightSection(base);
+    CHECK(state.Lod() == 0 && state.DrawnLod() == 0u && state.HighlightedSection() == base);
+
+    // 자동으로 돌아가면 마지막으로 고른 LOD를 그린다. 최소 LOD보다 낮지 않다.
+    state.SetLod(MeshPreviewState::AutoLod);
+    CHECK(state.DrawnLod() == 2u && !state.HighlightedSection().HasValue());
+    state.SetAutoLod(0);
+    state.SetMinimumLod(1);
+    CHECK(state.DrawnLod() == 1u);
+    state.OnChanged().Remove(handle.Value());
+}
+
+// viewport에서 누른 섹션의 강조는 슬롯 강조만 지우고 슬롯 격리와 같은 섹션의 격리는 남긴다.
+TEST(MeshPreviewState_PickKeepsIsolation) {
+    SystemAllocator allocator;
+    MeshPreviewState state(allocator);
+    const MeshSectionRef first{0, 0};
+    const MeshSectionRef second{0, 1};
+    state.HighlightSlot(2);
+    state.IsolateSlot(2);
+    state.PickSection(first);
+    CHECK(state.HighlightedSection() == first && !state.HighlightedSlot().HasValue());
+    CHECK(state.IsolatedSlot() == 2u);
+    // Details의 체크는 지금처럼 다른 종류의 값을 지운다.
+    state.HighlightSection(second);
+    CHECK(!state.IsolatedSlot().HasValue());
+    state.IsolateSection(second);
+    state.PickSection(second);
+    CHECK(state.IsolatedSection() == second);
+    state.PickSection(first);
+    CHECK(!state.IsolatedSection().HasValue() && state.HighlightedSection() == first);
+}
+
 // 셸 렌더가 없으면 두 종류 모두 안내 글만 있는 viewport다. LOD를 바꾸고 놓아도 된다.
 TEST(MeshPreview_HintWithoutWorlds) {
     Scene scene;
@@ -397,9 +391,9 @@ TEST(MeshPreview_ShowsMeshAndFollowsLod) {
     CHECK(worlds.made == 2u);
 }
 
-// 스킨 메시가 그리는 LOD는 고른 LOD를 따르고, 자동으로 돌아오면 LOD 0이다(앞 LOD에 머물지 않는다).
+// 스킨 메시가 그리는 LOD는 고른 LOD를 따르고, 자동으로 돌아오면 화면 크기로 고른 LOD다.
 // skinning 결과도 그 LOD의 것이다.
-TEST(MeshPreview_SkeletalAutoReturnsToFirstLod) {
+TEST(MeshPreview_SkeletalAutoFollowsScreenSize) {
     constexpr uint32 LodCount = 3;
     Scene scene;
     REQUIRE(scene.ready);
@@ -417,9 +411,109 @@ TEST(MeshPreview_SkeletalAutoReturnsToFirstLod) {
         return drawn.HasValue() && drawn.Value() == expected;
     };
     CHECK(shows(MeshPreviewState::AutoLod, 0));
+    REQUIRE(SelectSkinnedLod(*worlds.last, 1));
+    CHECK(shows(MeshPreviewState::AutoLod, 1));
+    // 고정한 동안에는 화면 크기를 따르지 않는다.
+    CHECK(shows(2, 2));
+    REQUIRE(SelectSkinnedLod(*worlds.last, 0));
     CHECK(shows(2, 2));
     CHECK(shows(MeshPreviewState::AutoLod, 0));
     CHECK(shows(1, 1));
+}
+
+// 크기가 없는 빈 메시에 화면을 맞춘 뒤 메시에 크기가 생기면 한 번만 다시 맞춘다.
+TEST(MeshPreview_FramesAgainWhenEmptyMeshFills) {
+    constexpr double FilledRadius = 100.0;
+    Scene scene;
+    REQUIRE(scene.ready);
+    PreviewWorlds worlds;
+    REQUIRE(worlds.registered);
+    PreviewConfig settings(worlds);
+    REQUIRE(settings.ready);
+    PreviewWindow bench(scene, MeshEditorKind::Skeletal, &worlds);
+    REQUIRE(bench.window && bench.window->Preview()->HasScene());
+    REQUIRE(GiveSkinnedLods(*worlds.last, worlds.allocator, 0));
+    MenuBench shown(scene.allocator, SharedPtr<ui::Element>(bench.window->Docks()));
+    EditorPreviewViewport& viewport = *bench.Viewport();
+    const auto draw = [&]() noexcept {
+        worlds.Frame();
+        render::ViewDesc view;
+        (void)viewport.FillSceneView(view, render::ViewId{});
+        return !viewport.IsFramePending();
+    };
+    CHECK(viewport.IsFramePending());
+    CHECK(draw() && draw());
+    CHECK(viewport.Hint() != editor::EditorPreviewHint::Problem);
+
+    REQUIRE(GiveSkinnedLods(*worlds.last, worlds.allocator, 1, 0, FilledRadius));
+    worlds.Frame();
+    CHECK(viewport.IsFramePending());
+    CHECK(draw());
+    worlds.Frame();
+    CHECK(!viewport.IsFramePending());
+}
+
+// 칠하는 동안 고른 천에 묶인 섹션이 그리는 LOD에서 빠지고, 끄거나 다른 천을 고르면 돌아온다.
+TEST(MeshPreview_HidesPaintedClothSections) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(mesh_cloth_test::AddCloths(scene, true));
+    REQUIRE(scene.EditBody(mesh_cloth_test::ClothFields, [](SkeletalMesh& mesh) noexcept {
+        for (const uint32 section : BoundSections) {
+            SkeletalMeshClothBinding binding;
+            binding.section = section;
+            // 섹션 2만 다른 천(Belt)이다.
+            binding.dataIndex = section == 2 ? 1 : 0;
+            CHECK(mesh.sourceLods[0].clothBindings.TryPushBack(binding));
+        }
+    }));
+    PreviewWorlds worlds;
+    REQUIRE(worlds.registered);
+    PreviewConfig settings(worlds);
+    REQUIRE(settings.ready);
+    PreviewWindow bench(scene, MeshEditorKind::Skeletal, &worlds);
+    REQUIRE(bench.window && bench.window->Preview()->HasScene());
+    REQUIRE(GiveSkinnedLods(*worlds.last, worlds.allocator, 2));
+    REQUIRE(SelectSkinnedLod(*worlds.last, 0));
+    auto* const render = worlds.last->GetSubsystem<RenderSceneSubsystem>();
+    REQUIRE(render != nullptr);
+    ObjectHandle component;
+    worlds.last->ForEachActor([&](ObjectHandle actor) noexcept {
+        auto found =
+            worlds.last->With<SkeletalMeshActor>(actor, [](SkeletalMeshActor& value) noexcept {
+                return value.SkeletalMeshComponentHandle();
+            });
+        if (found) {
+            component = found.Value();
+        }
+    });
+    // 숨은 섹션 수다(first는 첫 번호 — 없으면 지금 값 그대로).
+    const auto hidden = [&](uint32 first) noexcept {
+        worlds.Frame();
+        const Span<const uint32> sections = render->GetEditorSections(component).hiddenSections;
+        return sections.IsEmpty() || sections[0] == first ? sections.Size() : ~usize{0};
+    };
+    CHECK(hidden(0) == 0u);
+    bench.window->SetClothPaintActive(true);
+    // 천을 고르기 전에는 모두 보인다.
+    CHECK(hidden(0) == 0u);
+    bench.window->Clothing()->State()->SelectCloth(0);
+    const uint64 redraws = bench.Viewport()->View().RedrawChanges();
+    CHECK(hidden(1) == 2u && bench.Viewport()->View().RedrawChanges() > redraws);
+
+    // 다른 LOD에는 묶인 섹션이 없다.
+    bench.window->PreviewState().SetLod(1);
+    CHECK(hidden(0) == 0u);
+    bench.window->PreviewState().SetLod(MeshPreviewState::AutoLod);
+    CHECK(hidden(1) == 2u);
+
+    // Belt에는 마스크가 없어 칠할 것이 없다. 원래 모습이 보인다.
+    bench.window->Clothing()->State()->SelectCloth(1);
+    CHECK(hidden(0) == 0u);
+    bench.window->Clothing()->State()->SelectCloth(0);
+    CHECK(hidden(1) == 2u);
+    bench.window->SetClothPaintActive(false);
+    CHECK(hidden(0) == 0u);
 }
 
 // 미리보기가 프레임 갱신을 받지 못하면 장면을 놓고 실패 글을 보인다. 창은 열린다.
@@ -482,7 +576,7 @@ TEST(MeshPreview_ToolBarLodMenu) {
     args.details.assets = &scene.assets.session;
     auto content = extensions.MakeAssetEditor(ObjectTypeIdOf<SkeletalMesh>(), args);
     REQUIRE(content);
-    const SharedPtr<MeshEditorWindow> window = registration.FindWindow(content.Value().docks);
+    const SharedPtr<MeshEditorWindow> window = registration.FindWindow(content.Value().docks.Get());
     REQUIRE(window);
     auto* viewport = ui::ElementCast<EditorPreviewViewport>(window->Viewport().Get());
     REQUIRE(viewport != nullptr);

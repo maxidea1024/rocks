@@ -23,5 +23,6 @@ public sealed class Gameplay : EngineModuleRules
 
     // LevelAssets: BuildGameStartConfig reads MapsSettings (Docs/Design/EngineRuntime section 40, ERD136). LevelAssets does not depend
     // on Gameplay, so there is no cycle.
-    protected override string[] PrivateDependencies => ["LevelAssets"];
+    // Tags: FindTagOwner finds the object that keeps the tags of an actor (Docs/Design/Abilities section 2.7).
+    protected override string[] PrivateDependencies => ["LevelAssets", "Tags"];
 }

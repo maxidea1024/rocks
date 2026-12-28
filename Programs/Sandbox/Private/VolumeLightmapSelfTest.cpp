@@ -52,6 +52,9 @@ constexpr uint32 BricksPerKib = 4;
 // 조각은 처음 자리 1024개(32 × 32 × 1)를 넘겨 텍스처를 늘린다.
 constexpr uint32 PartFirstCell = 300;
 constexpr uint32 PartBricks = 1500;
+// 색인의 반보다 작아 바뀐 칸만 올리는 조각이다. 큰 조각과 바탕에 걸친다.
+constexpr uint32 SmallPartFirstCell = 250;
+constexpr uint32 SmallPartBricks = 150;
 constexpr uint32 UnlimitedKib = render::DefaultVolumeLightmapMaxUploadKib;
 constexpr usize StackTexelBytes = 4;
 constexpr usize HalfTexelBytes = 8;
@@ -247,15 +250,18 @@ struct FormatRun {
         table.Apply(changes);
     }
 
-    void Add(RenderVolumeLightmapId id, VolumeLightmapTestVolume& volume) noexcept {
-        const render::RenderVolumeLightmapAdd add{id, volume.Desc()};
+    // isCell이면 스트리밍 셀의 조각으로 더한다.
+    void Add(RenderVolumeLightmapId id, VolumeLightmapTestVolume& volume,
+             bool isCell = false) noexcept {
+        render::RenderVolumeLightmapAdd add{id, volume.Desc()};
+        add.desc.isCell = isCell;
         SceneChangeList changes;
         changes.volumeLightmapAdds = Span<const render::RenderVolumeLightmapAdd>(&add, 1);
         Apply(changes);
     }
 
-    void Use(RenderVolumeLightmapId id) noexcept {
-        const render::RenderVolumeLightmapUse use{id, true};
+    void Use(RenderVolumeLightmapId id, bool isUsed = true) noexcept {
+        const render::RenderVolumeLightmapUse use{id, isUsed};
         SceneChangeList changes;
         changes.volumeLightmapUses = Span<const render::RenderVolumeLightmapUse>(&use, 1);
         Apply(changes);
@@ -295,9 +301,11 @@ void RunFormat(FormatRun& run, VolumeLightmapAmbientFormat expected) noexcept {
     Allocator& allocator = run.frames.allocator;
     VolumeLightmapTestVolume base(allocator);
     VolumeLightmapTestVolume part(allocator);
+    VolumeLightmapTestVolume small(allocator);
     VolumeLightmapTestVolume coarse(allocator);
     if (!base.BuildBase(1, GridCells, SmallBrickSize) ||
         !part.BuildPart(2, GridCells, SmallBrickSize, PartFirstCell, PartBricks) ||
+        !small.BuildPart(5, GridCells, SmallBrickSize, SmallPartFirstCell, SmallPartBricks) ||
         !coarse.BuildBase(3, IntVec3(6, 4, 4), 4)) {
         Check(false, "the test volumes fit in memory");
         return;
@@ -340,13 +348,31 @@ void RunFormat(FormatRun& run, VolumeLightmapAmbientFormat expected) noexcept {
     Check(part.Status().State() == RenderVolumeLightmapState::Ready, "the part is ready");
     run.Use(Id(1));
     run.Frame();
-    CompareTextures(run.frames, run.gpu, order);
+    CompareTextures(run.frames, run.gpu, Span<const VolumeLightmapTestVolume* const>(order, 2));
+
+    // 작은 조각을 켜고 끄면 바뀐 칸만 올린다. 실패한 프레임의 칸은 다음 프레임에 다시 올린다.
+    // 스트리밍 셀의 조각이라 나중에 켜도 먼저 켠 조각의 아래에 놓인다(둘은 겹친다).
+    const VolumeLightmapTestVolume* const cellOrder[] = {&base, &small, &part};
+    run.Add(Id(3), small, true);
+    run.Frame();
+    run.Use(Id(3));
+    run.Frame(UnlimitedKib, true);
+    CompareTextures(run.frames, run.gpu, Span<const VolumeLightmapTestVolume* const>(order, 2));
+    run.Frame();
+    CompareTextures(run.frames, run.gpu, cellOrder);
+    run.Use(Id(3), false);
+    run.Frame();
+    CompareTextures(run.frames, run.gpu, Span<const VolumeLightmapTestVolume* const>(order, 2));
+    run.Use(Id(3));
+    run.Frame();
+    CompareTextures(run.frames, run.gpu, cellOrder);
     const render::VolumeLightmapStats stats = run.gpu.Stats(run.table);
-    Check(stats.bricks == base.BrickCount() + PartBricks && stats.pendingBricks == 0,
-          "the statistics count the bricks");
+    Check(stats.bricks == base.BrickCount() + PartBricks + SmallPartBricks &&
+              stats.pendingBricks == 0 && stats.usedParts == 2 && stats.usedCellParts == 1,
+          "the statistics count the bricks and the used parts");
 
     // 모두 빼면 텍스처를 놓고, 벽돌 크기가 다른 바탕을 새로 받는다.
-    const RenderVolumeLightmapId removes[] = {Id(0), Id(1)};
+    const RenderVolumeLightmapId removes[] = {Id(0), Id(1), Id(3)};
     SceneChangeList removal;
     removal.volumeLightmapRemoves = removes;
     run.Apply(removal);

@@ -1,7 +1,9 @@
 #pragma once
 
+#include "MeshDialog.h"
 #include "MeshEditTarget.h"
 #include "MeshEditorWindow.h"
+#include "MeshStagedSettings.h"
 #include "Preview/MeshPreviewState.h"
 
 #include <EditorBackend/Documents/DocumentListener.h>
@@ -14,6 +16,7 @@
 #include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Localization/Text.h>
@@ -32,8 +35,10 @@ class SkeletalMesh;
 class StaticMesh;
 struct MeshMaterialSlot;
 struct MeshSectionInfoEntry;
+struct LostClothBinding;
 struct MeshSourceData;
 struct SectionSlot;
+struct SkeletalLodGroupNames;
 template <class S>
 class StructRefArray;
 
@@ -48,8 +53,11 @@ class EditableTextBox;
 class Element;
 class MessageDialog;
 class NumericEntryBox;
+class StackPanel;
+class TextComboBox;
 class TextLabel;
 class VectorInputBox;
+class WrapStack;
 enum class AppReturnType : uint8;
 enum class CheckState : uint8;
 
@@ -68,7 +76,8 @@ class InspectorObjectEntryBox;
 // FStaticMeshDetails + FMeshMaterialsLayout). 창이 만들어 쥐고, 세부 공장에 인스턴스 배치
 // (AssetDetailsArgs::instanceLayouts — 메시 타입, Customize)로 건다. Material Slots 범주(머리 행·
 // 슬롯 행 — 8.3절), 범주 순서(8.4절), LOD Picker 범주(8.7절), 보이는 LOD마다 "LOD n" 범주와 섹션
-// 행(8.6절)·LOD 설정 행(8.7절), 정적 메시의 LOD Settings 범주와 빌드 묶음(9장)이다.
+// 행(8.6절)·LOD 설정 행(8.7절), LOD Settings 범주와 축소 묶음(9장·18장·19장), 정적 메시의 빌드
+// 묶음과 Polyte Settings 범주(9장·18장)다.
 //
 // 값 맞추기: 문서 revision마다 지금 모양을 다시 구한다. 행 구성(슬롯 수·덧씌움 줄 보임·LOD마다
 // 머리 글·섹션 수·꺼진 섹션)이 바뀌면 보기 다시 짓기를 요청하고, 그대로면 살아 있는 행 요소의
@@ -94,7 +103,7 @@ class MeshDetailsLayout final : public EnableSharedFromThis<MeshDetailsLayout>,
                                 private DocumentListener {
 public:
     // 지우기 경고의 답이다(참이면 지운다).
-    using ConfirmReply = Delegate<void(bool)>;
+    using ConfirmReply = MeshDialogReply;
     // 지우기 경고를 묻는 hook이다(시험 — 비었으면 MessageDialog OkCancel).
     using ConfirmHook = Delegate<void(ConfirmReply&&)>;
     // 닫기 물음의 답이다(참이면 닫아도 된다 — 셸 AssetEditorCloseReply와 같은 모양).
@@ -111,8 +120,8 @@ public:
         EditDocument* document = nullptr;
         EditCommands* commands = nullptr;
         ObjectHandle mesh{};
-        // 메시 축소기가 있는지다(MeshTools IsMeshReductionAvailable — 거짓이면 축소 묶음이
-        // 없다, 9.2절 1).
+        // 이 종류의 메시 축소기가 있는지다(MeshTools IsStaticMeshReductionAvailable·
+        // IsSkeletalMeshReductionAvailable — 거짓이면 축소 묶음이 없다, 9.2절 1).
         bool reductionAvailable = false;
         // LOD를 파일에서 가져오는 길이다(창이 쥔다 — Release까지 산다). null이면 그 행들이 꺼진다.
         MeshLodImport* lodImport = nullptr;
@@ -229,11 +238,13 @@ public:
     // LOD lod 범주가 보이는지다(Custom이면 체크한 LOD, 아니면 고른 LOD).
     bool IsLodShown(uint32 lod) const noexcept;
 
-    // ---- 정적 메시 LOD 설정(MeshDetailsBuild.cpp — 9.4–9.6절, 시험도 부른다) ----
+    // ---- LOD 설정(MeshDetailsBuild.cpp·MeshDetailsStaged.cpp — 9.4–9.6·19.5절, 시험도 부른다)
+    // ----
     //
-    // 빌드 설정은 고칠 때마다 메시에 쓰지 않고 LOD마다 모았다가 ApplyChanges가 한 번에 쓴다(UE
-    // FLevelOfDetailSettingsLayout). 모은 값은 창 수명 동안 살고 실행 취소 대상이 아니다. 메시의
-    // 그 값이 밖에서 바뀌면 버린다(Warning).
+    // 정적 메시의 빌드·축소·Polyte 설정, 스킨 메시의 축소 설정, LOD 수는 고칠 때마다 메시에 쓰지
+    // 않고 모았다가 ApplyChanges가 한 번에 쓴다(UE FLevelOfDetailSettingsLayout·
+    // FNaniteSettingsLayout). 모은 값은 창 수명 동안 살고 실행 취소 대상이 아니다. 메시의 그 값이
+    // 밖에서 바뀌면 버린다(Warning). 스킨 메시의 빌드 설정은 경로 행이 바로 쓴다.
 
     // LOD lod의 빌드 칸이 보일 값이다(모은 값, 없으면 메시 값). 빌드 설정이 없는 LOD(원본 없음·
     // 스킨 메시)면 null이다. 다음 문서 변경·다시 짓기·모으기까지 유효하다.
@@ -243,11 +254,59 @@ public:
     // 빌드 설정이 없는 LOD·읽기 전용 문서(Warning), 빌드가 받지 않는 buildScale 성분(로그 없음 —
     // 칸이 앞 값으로 돌아간다).
     bool StageBuild(uint32 lod, const MeshBuildSettings& value) noexcept;
+
+    // 정적 메시 LOD lod의 축소 칸이 보일 값이다(모은 값, 없으면 메시 값). 축소 설정이 없는
+    // LOD·스킨 메시면 null이다. 유효한 동안은 FindBuild와 같다.
+    const MeshReductionSettings* FindReduction(uint32 lod) const noexcept;
+    // 스킨 메시의 FindReduction이다(정적 메시면 null).
+    const SkeletalMeshReductionSettings* FindSkeletalReduction(uint32 lod) const noexcept;
+    bool IsReductionStaged(uint32 lod) const noexcept;
+    // LOD lod의 축소 설정을 모은다(규칙은 StageBuild와 같다 — 거절은 Warning).
+    bool StageReduction(uint32 lod, const MeshReductionSettings& value) noexcept;
+    bool StageSkeletalReduction(uint32 lod, const SkeletalMeshReductionSettings& value) noexcept;
+    // Polyte 칸이 보일 값이다. 스킨 메시면 null이다.
+    const VirtualGeometrySettings* FindPolyte() const noexcept;
+    bool IsPolyteStaged() const noexcept;
+    bool StagePolyte(const VirtualGeometrySettings& value) noexcept;
+    // Number of LODs 칸이 보일 수다(모은 수, 없으면 메시의 LOD 수).
+    uint32 ShownLodCount() const noexcept;
+    bool IsLodCountStaged() const noexcept;
+    // LOD 수를 모은다(1–MaxLods()로 자른다. 지금 수와 같으면 모은 것을 지운다). LOD가 없는 메시·
+    // 축소기가 없는 스킨 메시·읽기 전용 문서면 Warning 뒤 거짓이다.
+    bool StageLodCount(uint32 count) noexcept;
+    // 이 종류의 메시가 가질 수 있는 LOD 수다(StaticMeshMaxLods·SkeletalMeshMaxLods).
+    uint32 MaxLods() const noexcept;
+
+    // 적용할 것의 갈래다. LOD Settings·빌드·축소의 단추는 Lods, Polyte 범주의 단추는 Polyte를 쓴다.
+    enum class ApplyScope : uint8 {
+        // 빌드·축소 설정과 LOD 수다.
+        Lods,
+        Polyte,
+        All,
+    };
+
     // 적용할 것이 있는지다(UE IsApplyNeeded).
-    bool IsApplyNeeded() const noexcept;
-    // 모은 값을 메시에 쓴다(실행 취소 하나). 쓸 것이 없으면 참이다. 실패하면 Warning 뒤 거짓이고
-    // 모은 값은 그대로다.
-    bool ApplyChanges() noexcept;
+    bool IsApplyNeeded(ApplyScope scope = ApplyScope::All) const noexcept;
+    // scope의 모은 값을 메시에 쓴다(실행 취소 하나). 쓸 것이 없으면 참이다. 실패하면 Warning 뒤
+    // 거짓이고 모은 값은 그대로다.
+    bool ApplyChanges(ApplyScope scope = ApplyScope::All) noexcept;
+
+    // 미리보기가 그리는 쿠킹 결과의 LOD 하나다.
+    struct BuiltLod {
+        uint32 triangles = 0;
+        uint32 vertices = 0;
+        float screenSize = 0.0f;
+    };
+
+    // 새로 그리기 시작한 쿠킹 결과를 알린다(창이 부른다 — 18.6절 2). LOD 머리의 수와 화면 크기 자동
+    // 계산을 끌 때의 값이 이것이다. LOD 수가 지금 메시와 다르면 쓰지 않는다.
+    void SetBuiltLods(Span<const BuiltLod> lods) noexcept;
+    // 그 결과가 지금 메시의 것인지 답한다. 거짓이면 화면 크기를 옮기지 않는다(LOD 머리의 수는 앞
+    // 결과의 것이어도 보인다). 걸지 않으면 LOD 수만 본다.
+    using BuiltLodsCurrent = Delegate<bool()>;
+    void SetBuiltLodsCurrent(BuiltLodsCurrent&& current) noexcept;
+    // LOD 머리에 보일 쿠킹 결과다. 결과의 LOD 수가 다르면 null이다.
+    const BuiltLod* FindBuiltLod(uint32 lod) const noexcept;
     // 닫기 전에 물을 것이 있는지다(적용할 것이 있고 문서를 고칠 수 있다 — 9.7절 2).
     bool HasUnapplied() const noexcept;
     // 모은 값을 적용할지 from이 붙은 창 위에 묻는다(MeshDetailsClose.cpp — 9.7절). reply는 답이
@@ -256,18 +315,31 @@ public:
     // 닫고 부르지 않는다. 오류(reply를 부르지 않는다): 시작하지 않음 NotReady, 다른 물음이 열려
     // 있음 Busy, 에셋 이름 읽기·대화상자 오류.
     Result<void> AskBeforeClose(const ui::Element& from, CloseReply&& reply) noexcept;
-    // 원본 LOD lod를 지울지 묻고 Yes면 지운다(정적 메시 — MeshDetailsRemoveLod.cpp, 9.8절). LOD
-    // 0이거나 없는 번호면 Warning이다. 답하기 전에 문서가 바뀌었으면 Warning 뒤 지우지 않는다. 다른
-    // 물음이 열려 있으면 아무 일도 하지 않는다.
+    // 원본 LOD lod를 지울지 묻고 Yes면 지운다(MeshDetailsRemoveLod.cpp, 9.8·19.6절). LOD 0이거나
+    // 없는 번호면 Warning이다. 답하기 전에 문서가 바뀌었으면 Warning 뒤 지우지 않는다. 다른 물음이
+    // 열려 있으면 아무 일도 하지 않는다.
     void RemoveLod(uint32 lod) noexcept;
-    // 빈 원본을 가진 LOD를 끝에 더한다(self-test — LOD를 가져오는 화면은 MX2d다).
+    // 스킨 메시 LOD lod가 가진 형상을 지울지 묻고 Yes면 지운다(그 뒤 다른 LOD를 줄여 만든다). 지울
+    // 형상이 없거나 축소기가 없으면 Warning이다. 그 밖의 규칙은 RemoveLod와 같다.
+    void RemoveLodGeometry(uint32 lod) noexcept;
+    // 빈 원본을 가진 LOD를 끝에 더한다(self-test가 쓴다).
     bool AddSourceLod() noexcept;
-    // 화면 크기 자동 계산을 켜거나 끈다(끄면 자동 값을 각 LOD에 옮긴다).
+    // 화면 크기 자동 계산을 켜거나 끈다(끄면 쿠킹 결과의 값을 각 LOD에 옮긴다). 줄인 LOD가 있는데
+    // 결과가 아직 없으면 Warning과 알림 뒤 그대로다.
     void SetAutoScreenSize(bool automatic) noexcept;
     // 문서를 고칠 수 있는지다(읽기 전용이 아니다).
     bool CanEdit() const noexcept;
 
     // ---- 읽기(행·시험) ----
+
+    // 마지막 짓기에서 받은 행 재료다(짓기 전에는 빈 값). 다음 짓기까지 유효하다.
+    const InspectorRowUi& RowUi() const noexcept {
+        return rowUi_;
+    }
+
+    // asset 대표 객체의 에셋 이름(논리 경로 끝)을 out에 쓴다. 오류: 세부를 짓기 전 NotReady, 열린
+    // 패키지의 객체가 아님 NotFound, 할당의 오류.
+    Result<void> AssetNameOf(ObjectHandle asset, String& out) const noexcept;
 
     // 섹션 슬롯을 모르는 값이다(원본을 읽지 못한 LOD의 이름 대응 섹션).
     static constexpr uint32 UnknownSlot = NumericLimits<uint32>::Max();
@@ -346,15 +418,19 @@ private:
         // 생성 LOD인지다(Mesh 모듈 IsStaticMeshLodGenerated·IsSkeletalMeshLodGenerated).
         bool generated = false;
         bool hasSource = false;
+        // LOD가 가진 형상(원본이나 baked 원본)이 있는지다(Remove Geometry가 켜진다).
+        bool hasGeometry = false;
         // 섹션이 읽는 원본 자료가 있는지·그 자료를 읽었는지다.
         bool hasData = false;
         bool readable = false;
-        // 축소·빌드 설정 행이 있는지다(8.7절 4 — 정적 메시는 축소가 늘 거짓이고, 빌드는 원본이
-        // 있으면 참이다).
+        // 축소·빌드 설정 행이 있는지다(8.7절 4 — 정적 메시의 축소는 18.3절 1, 빌드는 원본이 있으면
+        // 참이다).
         bool showsReduction = false;
         bool showsBuild = false;
         // 정적 메시의 빌드 설정이다(스킨 메시는 경로 행이 직접 읽으므로 기본값 그대로다).
         MeshBuildSettings build{};
+        // 축소 설정이다(메시 종류의 것만 찬다).
+        MeshSettingValues settings{};
         // 섹션이 읽는 원본의 삼각형 수다.
         uint32 triangles = 0;
         // 기록된 원본 파일이다(MeshLodImportFile — 파일 이름 칸과 Reimport 단추가 보인다).
@@ -399,6 +475,8 @@ private:
         int32 collisionLod = 0;
         // 화면 크기를 자동으로 정하는지다(정적 메시).
         bool autoScreenSize = false;
+        // 정적 메시의 Polyte 설정이다.
+        MeshSettingValues polyte{};
         Array<bool> used;
         Array<bool> overlay;
         Array<LodState> lods;
@@ -406,8 +484,22 @@ private:
         Array<ClothState> cloths;
     };
 
+    // Highlight·Isolate 체크가 가리키는 섹션이나 슬롯이다(slot이면 lod는 쓰지 않는다).
+    struct MarkTarget {
+        uint32 lod = 0;
+        uint32 index = 0;
+        bool slot = false;
+    };
+
+    // 행 하나의 살아 있는 Highlight·Isolate 체크다(약한 참조).
+    struct MarkWidgets {
+        WeakPtr<ui::CheckBox> highlight;
+        WeakPtr<ui::CheckBox> isolate;
+    };
+
     // 슬롯 행의 살아 있는 요소다(마지막으로 만든 것 — 약한 참조).
     struct SlotWidgets {
+        MarkWidgets marks;
         WeakPtr<InspectorObjectEntryBox> material;
         WeakPtr<InspectorObjectEntryBox> overlay;
         WeakPtr<ui::EditableTextBox> name;
@@ -425,6 +517,7 @@ private:
 
     // 섹션 행의 살아 있는 요소다(마지막으로 만든 것 — 약한 참조, 그 종류에 없는 칸은 빈다).
     struct SectionWidgets {
+        MarkWidgets marks;
         WeakPtr<InspectorObjectEntryBox> material;
         WeakPtr<ui::ComboButton> slot;
         WeakPtr<ui::TextLabel> slotText;
@@ -458,11 +551,105 @@ private:
         WeakPtr<ui::NumericEntryBox> numbers[BuildRowCount];
         WeakPtr<ui::VectorInputBox> scale;
         WeakPtr<ui::Button> apply;
-        // Remove LOD 단추다(빌드 묶음 밖 — LOD 범주 끝).
+        // LOD를 지우는 단추와 스킨 메시의 형상을 지우는 단추다(빌드 묶음 밖 — LOD 범주 끝).
         WeakPtr<ui::Button> removeLod;
+        WeakPtr<ui::Button> removeGeometry;
         // 마지막으로 맞춘 값이다(치던 글이 이것과 같으면 아직 고치지 않은 글이다).
         MeshBuildSettings shown{};
     };
+
+    // ---- 축소·Polyte 설정(MeshDetailsStaged.cpp — 18.3–18.7·19.5절) ----
+    //
+    // 묶음들은 행 테이블(MeshStagedSettings.h)만 다르다. target은 축소 설정의 LOD 번호이거나
+    // PolyteTarget이다.
+
+    // LOD가 될 수 없는 번호다.
+    static constexpr uint32 PolyteTarget = NumericLimits<uint32>::Max() - 1;
+    // 묶음이 없는 번호다(모으기가 거절한다).
+    static constexpr uint32 NoTarget = NumericLimits<uint32>::Max();
+
+    // 모은 묶음 하나다. base는 모으기 시작할 때의 메시 값이다.
+    struct StagedSettings {
+        uint32 target = 0;
+        MeshSettingValues base{};
+        MeshSettingValues value{};
+    };
+
+    struct StagedCount {
+        uint32 base = 0;
+        uint32 value = 0;
+    };
+
+    // 묶음 하나의 살아 있는 요소다(마지막으로 만든 것 — 약한 참조, 행마다 그 종류의 칸만 찬다).
+    struct SettingWidgets {
+        WeakPtr<ui::CheckBox> checks[MeshSettingMaxRows];
+        WeakPtr<ui::NumericEntryBox> numbers[MeshSettingMaxRows];
+        WeakPtr<ui::TextComboBox> choices[MeshSettingMaxRows];
+        WeakPtr<ui::Button> apply;
+        // 마지막으로 맞춘 값이다.
+        MeshSettingValues shown{};
+        // 마지막 짓기가 본 행 구성이다(SettingLayoutOf). 값이 이것을 바꾸면 다시 짓는다.
+        uint32 layout = 0;
+        bool built = false;
+    };
+
+    // LOD 범주 머리의 살아 있는 글이다.
+    struct HeaderWidgets {
+        WeakPtr<ui::TextLabel> triangles;
+        WeakPtr<ui::TextLabel> vertices;
+    };
+
+    MeshSettingGroup GroupOf(uint32 target) const noexcept;
+    // 묶음 끝에 Apply Changes 행이 있는지다(스킨 메시의 축소 묶음은 LOD 단추 행에 있다).
+    bool HasApplyRow(uint32 target) const noexcept;
+
+    // shape에서 target의 저장된 값이다(그 묶음이 없으면 null).
+    const MeshSettingValues* StoredSettings(const Shape& shape, uint32 target) const noexcept;
+    // 칸이 보일 값이다(모은 값, 없으면 저장된 값).
+    const MeshSettingValues* FindSettings(uint32 target) const noexcept;
+    bool IsSettingsStaged(uint32 target) const noexcept;
+    bool StageSettings(uint32 target, const MeshSettingValues& value) noexcept;
+    SettingWidgets* FindSettingWidgets(uint32 target) noexcept;
+    void SyncSettings(uint32 target) noexcept;
+    // 칸의 수 범위다(필드 메타데이터에 칸의 배율을 곱한 값 — Base LOD의 위는 LOD가 정한다).
+    struct SettingRange {
+        Optional<double> low;
+        Optional<double> high;
+    };
+    SettingRange RangeOf(uint32 target, const MeshSettingRow& row) const noexcept;
+    // 칸이 보일 수다(저장된 값이 범위 밖이면 칸처럼 자른다).
+    double BoxSetting(uint32 target, const MeshSettingRow& row,
+                      const MeshSettingValues& values) const noexcept;
+    // target의 보이는 행을 rows에 더하고 widgets에 행 구성을 적는다(있으면 Apply Changes 행까지).
+    Result<void> AppendSettingRows(uint32 target, Array<InspectorCustomRow>& rows) noexcept;
+    // AppendSettingRows가 더할 행 수다.
+    usize SettingRowCount(uint32 target) const noexcept;
+    Result<void> AddReductionGroup(InspectorLayoutBuilder& layout, StringView category,
+                                   uint32 lod) noexcept;
+    // Polyte Settings 범주다(정적 메시). 행 자리가 모자라면 Warning 뒤 기본 필드 행이 남는다.
+    Result<void> AddPolyteCategory(InspectorLayoutBuilder& layout, usize& rowsLeft) noexcept;
+    Result<SharedPtr<ui::Element>> MakeSettingCell(Allocator& allocator, uint32 target,
+                                                   usize row) noexcept;
+    Result<SharedPtr<ui::Element>> MakeSettingCheck(Allocator& allocator, uint32 target,
+                                                    usize row) noexcept;
+    Result<SharedPtr<ui::Element>> MakeSettingNumber(Allocator& allocator, uint32 target,
+                                                     usize row) noexcept;
+    Result<SharedPtr<ui::Element>> MakeSettingChoice(Allocator& allocator, uint32 target,
+                                                     usize row) noexcept;
+    // 행 row의 칸 값 shown을 모은다. 받지 않으면 칸을 지금 값으로 되돌린다.
+    void CommitSetting(uint32 target, usize row, double shown) noexcept;
+    void CommitSettingNumber(uint32 target, usize row, const WeakPtr<ui::NumericEntryBox>& box,
+                             double value) noexcept;
+    // 콤보의 index번 항목을 모은다(값에 맞춘 고름이면 아무 일도 없다).
+    void CommitSettingChoice(uint32 target, usize row, int32 index) noexcept;
+    void CommitLodCount(const WeakPtr<ui::NumericEntryBox>& box, double value) noexcept;
+    // 새 모양 next와 어긋난 모은 값을 버린다(9.6절 5·18.5절 2 — shape_를 바꾸기 전에 부른다). 지금
+    // 적용하는 갈래는 조용히 버린다.
+    void DropStaleSettings(const Shape& next) noexcept;
+    // LOD 머리의 글이다(보일 수가 없으면 빈 글).
+    Text HeaderTrianglesText(uint32 lod) const noexcept;
+    Text HeaderVerticesText(uint32 lod) const noexcept;
+    void SyncHeaders() noexcept;
 
     void OnRevisionChanged(const EditDocument& document, uint64 revision) noexcept override;
 
@@ -524,6 +711,23 @@ private:
     Result<SharedPtr<ui::Element>> MakeNoMaterials(Allocator& allocator,
                                                    const InspectorRowUi& ui) noexcept;
 
+    // ---- 강조·격리(MeshDetailsMarks.cpp — 13.5절 2) ----
+
+    // 이름 줄 아래에 Highlight·Isolate 체크를 더하고 widgets에 적는다.
+    Result<void> AddMarkChecks(Allocator& allocator, ui::StackPanel& column,
+                               const MarkTarget& target, MarkWidgets& widgets) noexcept;
+    // 슬롯 행의 이름 칸이다(name과 체크 둘).
+    Result<SharedPtr<ui::Element>> MakeSlotName(Allocator& allocator, uint32 slot,
+                                                const Text& name) noexcept;
+    // 미리보기가 그릴 수 있는 대상인지다(Minimum LOD 아래 LOD의 섹션이면 체크가 꺼진다).
+    bool CanMark(const MarkTarget& target) const noexcept;
+    bool IsMarked(const MarkTarget& target, bool isolate) const noexcept;
+    void SetMarked(const MarkTarget& target, bool isolate, bool on) noexcept;
+    // 살아 있는 체크를 창 상태에 맞춘다.
+    void SyncMarks() noexcept;
+    // 지금 모양에 없는 섹션·슬롯의 강조·격리를 지운다.
+    Result<void> DropMissingMarks() noexcept;
+
     // LOD 범주·섹션 행 공장이다(MeshDetailsSections.cpp — 8.6절 1–4).
     // rowsLeft는 이 짓기에 더 넣을 수 있는 사용자 정의 행 수다(쓴 만큼 줄인다). reserved는 뒤에 올
     // LOD들의 최소 행 수다. 섹션이 남은 자리보다 많으면 섹션 행 대신 알림 행 하나와 Warning이다
@@ -578,8 +782,8 @@ private:
     Result<SharedPtr<ui::Element>>
     MakeLodCheck(Allocator& allocator, bool checked, const Text& toolTip,
                  Delegate<void(ui::CheckState)>&& onChanged) noexcept;
-    // 섹션 묶음 뒤의 설정 행이다: 스킨 메시는 LOD 1부터 Reimport 단추, LOD Info 묶음·축소·빌드,
-    // 정적 메시는 Screen Size, LOD 1부터 Source Import Filename, 빌드 묶음, LOD 1부터 Remove LOD다.
+    // 섹션 묶음 뒤의 설정 행이다: 스킨 메시는 LOD Info 묶음·축소·빌드·LOD 단추, 정적 메시는 Screen
+    // Size, LOD 1부터 Source Import Filename, 빌드 묶음, 축소 묶음, LOD 1부터 Remove LOD다.
     Result<void> AddLodSettings(InspectorLayoutBuilder& layout, StringView category,
                                 uint32 lod) noexcept;
     // AddLodSettings가 쓰는 행 수다.
@@ -594,8 +798,17 @@ private:
     // LOD lod의 Build Settings 묶음이다(정적 메시 — 9.5절).
     Result<void> AddBuildGroup(InspectorLayoutBuilder& layout, StringView category,
                                uint32 lod) noexcept;
-    // Apply Changes 행이다(lod의 뜻은 MakeApplyCell과 같다).
-    InspectorCustomRow MakeApplyRow(uint32 lod) noexcept;
+    // Number of LODs 행이다.
+    InspectorCustomRow MakeLodCountRow() noexcept;
+    // Apply Changes 단추의 자리다.
+    enum class ApplyPlace : uint8 {
+        LodSettings,
+        Build,
+        Reduction,
+        Polyte,
+    };
+    // Apply Changes 행이다(lod는 Build·Reduction만 본다).
+    InspectorCustomRow MakeApplyRow(ApplyPlace place, uint32 lod) noexcept;
     // 이름 칸을 비우고 값 칸에 단추를 두는 행이다(UE — 단추에 글이 있다). 행 이름은 검색과
     // 접근성이 쓴다. enabled는 부르는 쪽이 정한다.
     static InspectorCustomRow MakeButtonRow(StringView tag, Text&& name) noexcept;
@@ -609,10 +822,52 @@ private:
     // Remove LOD 행이다(LOD 1부터).
     InspectorCustomRow MakeRemoveLodRow(uint32 lod) noexcept;
     Result<SharedPtr<ui::Element>> MakeRemoveLodCell(Allocator& allocator, uint32 lod) noexcept;
+    // LOD에서 지울 것이다.
+    enum class LodRemoval : uint8 {
+        Lod,
+        // 스킨 메시 LOD가 가진 형상이다(LOD는 남는다).
+        Geometry,
+    };
+    // 지우기 단추 칸이다. 만든 단추를 buildWidgets_에 적는다.
+    Result<ButtonCell> MakeRemovalButton(Allocator& allocator, LodRemoval what, uint32 lod,
+                                         const TextLiteral& label,
+                                         const TextLiteral* toolTip) noexcept;
+    // what의 살아 있는 단추 자리다(계약: lod < buildWidgets_.Size()).
+    WeakPtr<ui::Button>& RemovalButton(LodRemoval what, uint32 lod) noexcept;
     // 단추 pressed를 눌렀다. 살아 있는 단추가 아니면(다시 짓기 전 — 번호가 다른 LOD일 수 있다)
     // 묻지 않는다.
-    void PressRemoveLod(uint32 lod, const ui::Button* pressed) noexcept;
-    void AnswerRemoveLod(uint32 lod, uint64 revision, bool accepted) noexcept;
+    void PressRemoval(LodRemoval what, uint32 lod, const ui::Button* pressed) noexcept;
+    void AskRemoval(LodRemoval what, uint32 lod) noexcept;
+    void AnswerRemoval(LodRemoval what, uint32 lod, uint64 revision, bool accepted) noexcept;
+
+    // ---- 스킨 메시의 LOD(MeshDetailsSkeletalLods.cpp — 19.5·19.6절) ----
+
+    // 원본 LOD마다의 묶음 이름이다. 읽지 못한 원본은 비어 있다.
+    struct StoredGroupNames;
+    // 메시의 모든 원본·baked 원본의 묶음 이름을 읽는다(원본 열기는 Borrow 밖이어야 하므로 쓰기
+    // 전에 부른다). 이미 기억한 원본은 다시 열지 않는다. 오류: 할당 실패, 준비 안 됨.
+    Result<void> ReadStoredGroupNames(StoredGroupNames& out) noexcept;
+    // 원본 data를 열어 묶음 이름을 out에 적는다. 오류: 원본 읽기·할당의 오류.
+    Result<void> LoadGroupNames(const MeshSourceData& data, Array<String>& out) noexcept;
+    // 스킨 메시의 LOD를 write로 고친다(실행 취소 하나). 떨어진 천은 Warning으로 남긴다. 실패하면
+    // Warning 뒤 거짓이다.
+    using SkeletalLodWrite =
+        Delegate<Result<bool>(SkeletalMesh& mesh, Span<const SkeletalLodGroupNames> groups,
+                              Array<LostClothBinding>& lost)>;
+    bool EditSkeletalLods(StringView title, const SkeletalLodWrite& write) noexcept;
+    // 스킨 메시의 ApplyChanges다.
+    bool ApplySkeletalChanges() noexcept;
+    // 모은 LOD 설정을 쓴 뒤에 모두 지운다(Polyte 설정은 남긴다).
+    void ClearStagedLods() noexcept;
+    // LOD Settings 범주에 LOD Import, Number of LODs, Apply Changes 행을 더한다. 행 자리가 모자라면
+    // Warning 뒤 빠진다.
+    Result<void> AddSkeletalLodSettings(InspectorLayoutBuilder& layout, usize& rowsLeft) noexcept;
+    // LOD 범주 끝의 단추 행이 있는지다.
+    bool HasLodButtons(uint32 lod) const noexcept;
+    // Apply Changes, Remove this LOD, Remove Geometry, Reimport, Reimport (New File) 단추의 행이다.
+    InspectorCustomRow MakeLodButtonsRow(uint32 lod) noexcept;
+    Result<SharedPtr<ui::Element>> MakeLodButtonsCell(Allocator& allocator, uint32 lod) noexcept;
+
     // ---- LOD 임포트 행(MeshDetailsLodImport.cpp — 10.14절 6) ----
 
     // 지금 LOD를 가져올 수 있는지다(행의 켜짐).
@@ -620,8 +875,6 @@ private:
     // 메뉴·단추가 부른다. generation이 지금 행 구성이 아니면 아무것도 하지 않는다.
     void ImportLod(uint32 generation, uint32 lod, MeshLodImportMode mode) noexcept;
     InspectorCustomRow MakeLodImportRow() noexcept;
-    // 스킨 메시 LOD Settings 범주에 LOD Import 행을 더한다(행 자리가 없으면 Warning 뒤 빠진다).
-    Result<void> AddSkeletalLodImport(InspectorLayoutBuilder& layout, usize& rowsLeft) noexcept;
     Result<SharedPtr<ui::Element>> MakeLodImportCombo(Allocator& allocator) noexcept;
     Result<SharedPtr<ui::Element>> MakeLodImportMenu(ui::ComboButton& combo) noexcept;
     // 정적 메시 LOD의 Source Import Filename 행이다.
@@ -632,9 +885,8 @@ private:
     // 파일 이름 칸 box의 확정이다. 쓰지 못하면 칸을 기록된 값으로 돌린다.
     void CommitSourceFile(uint32 generation, uint32 lod, const WeakPtr<ui::EditableTextBox>& box,
                           StringView text) noexcept;
-    // 스킨 메시 LOD의 Reimport·Reimport (New File) 행이다.
-    InspectorCustomRow MakeLodButtonsRow(uint32 lod) noexcept;
-    Result<SharedPtr<ui::Element>> MakeLodButtonsCell(Allocator& allocator, uint32 lod) noexcept;
+    // 스킨 메시 LOD의 Reimport·Reimport (New File) 단추를 line에 더한다.
+    Result<void> AddReimportButtons(Allocator& allocator, ui::WrapStack& line, uint32 lod) noexcept;
 
     // 메시가 Polyte로 그려지는지다(지금 메시 값 — 읽지 못하면 Warning 뒤 거짓).
     bool UsesPolyte() const noexcept;
@@ -645,23 +897,22 @@ private:
     Result<SharedPtr<ui::Element>> MakeBuildScale(Allocator& allocator, uint32 lod) noexcept;
     Result<SharedPtr<ui::Element>> MakeLodCountBox(Allocator& allocator) noexcept;
     Result<SharedPtr<ui::Element>> MakeAutoScreenSizeCheck(Allocator& allocator) noexcept;
-    // Apply Changes 단추 칸이다. lod가 LOD 수 이상이면 LOD Settings 범주의 단추다.
-    Result<SharedPtr<ui::Element>> MakeApplyCell(Allocator& allocator, uint32 lod) noexcept;
+    Result<SharedPtr<ui::Element>> MakeApplyCell(Allocator& allocator, ApplyPlace place,
+                                                 uint32 lod) noexcept;
     // 숫자·벡터 칸의 확정이다. box가 살아 있는 칸이 아니면(다시 짓기 전의 칸) 모으지 않는다.
     void CommitBuildNumber(uint32 lod, usize row, const WeakPtr<ui::NumericEntryBox>& box,
                            double value) noexcept;
     void CommitBuildScale(uint32 lod, const WeakPtr<ui::VectorInputBox>& box, uint32 axis,
                           double value) noexcept;
-    // 새 모양 next와 어긋난 모은 값을 버린다(9.6절 5 — shape_를 바꾸기 전에 부른다).
-    void DropStaleBuilds(const Shape& next) noexcept;
     // LOD Settings·빌드 묶음의 살아 있는 요소를 지금 값에 맞춘다.
     void SyncLodSettings() noexcept;
     void SyncBuild(uint32 lod) noexcept;
     // 살아 있는 Apply Changes 단추를 모두 켜거나 끈다.
     void SyncApplyButtons() noexcept;
 
-    // 고른 LOD가 없어졌으면 AutoLod로 돌린다(shape_를 바꾼 뒤 부른다).
-    void DropMissingLod() noexcept;
+    // 고른 LOD가 없어졌으면 AutoLod로 돌리고, 없어진 섹션·슬롯의 강조·격리를 지운다(shape_를 바꾼
+    // 뒤 부른다). 오류: 할당 실패.
+    Result<void> DropMissing() noexcept;
     // 미리보기 값이 바뀌었다(이 배치·viewport 툴바·다른 쓰는 쪽) — 보이는 LOD를 다시 짓는다.
     void OnPreviewChanged() noexcept;
 
@@ -705,10 +956,14 @@ private:
 
     // 메시 값을 읽는다(읽기 Borrow 동안 fn(view) — 실패는 그 오류).
     Result<bool> VisitMesh(bool write, const MeshVisitor& visit) const noexcept;
-    // 메시의 섹션 정보 표다.
-    static Array<MeshSectionInfoEntry>& SectionTable(const MeshView& view) noexcept;
-    // 섹션 정보 하나를 info로 쓴다(바꿨으면 참). 스킨 메시 LOD 0이면 그 값을 물려받던 다른 LOD는
-    // 지금 값을 항목으로 남긴다(UE 스킨 메시는 섹션 값이 LOD마다 따로다 — 8.6절 5).
+    // 섹션 값을 읽을 LOD가 메시에 있는지다. 메시를 읽지 못해 옛 모양이 남았으면 거짓일 수 있다.
+    static bool HasSectionLod(const MeshView& view, uint32 lod) noexcept;
+    // 섹션 값 편집의 시작 값이다(앞 LOD를 줄인 LOD는 이어받은 값 — 18.6절 1·19.7절).
+    static MeshSectionInfo ReadSectionInfo(const MeshView& view, uint32 lod,
+                                           uint32 section) noexcept;
+    // 섹션 정보 하나를 info로 쓴다(바꿨으면 참). 스킨 메시 LOD 0이면 항목이 없어 그 값으로 보이던
+    // 다른 LOD는 지금 값을 항목으로 남긴다(UE 스킨 메시는 섹션 값이 LOD마다 따로다 — 8.6절 5).
+    // LOD 0을 줄여 만들며 이어받는 LOD는 함께 바뀐다(19.7절 2).
     Result<bool> WriteSectionInfo(const MeshView& view, uint32 lod, uint32 section,
                                   const MeshSectionInfo& info) const noexcept;
     // 섹션 슬롯을 쓴다(SetSectionSlot 규칙 — 바꿨으면 참).
@@ -719,8 +974,6 @@ private:
     bool Edit(Span<const StringView> fields, StringView title, const MeshVisitor& apply) noexcept;
     // 종류별 UE 제목이다.
     StringView Title(StringView skeletal, StringView staticMesh) const noexcept;
-    // asset 대표 객체의 에셋 이름(논리 경로 끝)을 out에 쓴다.
-    Result<void> AssetNameOf(ObjectHandle asset, String& out) const noexcept;
     void AnswerClose(ui::AppReturnType answer) noexcept;
     // 슬롯 하나의 JSON 객체를 쓴다.
     Result<void> WriteSlotJson(JsonWriter& writer, const MeshMaterialSlot& slot) noexcept;
@@ -761,13 +1014,29 @@ private:
     WeakPtr<ui::Button> applyButton_;
     WeakPtr<ui::CheckBox> autoScreenSizeCheck_;
     WeakPtr<ui::NumericEntryBox> lodCountBox_;
+    // LOD마다 축소 묶음 요소다(Customize가 모양대로 잡는다).
+    Array<SettingWidgets> reductionWidgets_;
+    SettingWidgets polyteWidgets_{};
+    Array<HeaderWidgets> headerWidgets_;
     // 모은 빌드 설정이다(LOD마다 많아야 하나, 순서 없음).
     Array<StagedBuild> stagedBuilds_;
+    // 모은 축소·Polyte 설정이다(target마다 많아야 하나, 순서 없음).
+    Array<StagedSettings> stagedSettings_;
+    Optional<StagedCount> stagedLodCount_;
+    // Number of LODs 칸에 마지막으로 맞춘 수다.
+    uint32 shownLodCount_ = 0;
+    // 미리보기가 그리는 쿠킹 결과다(SetBuiltLods).
+    Array<BuiltLod> builtLods_;
+    BuiltLodsCurrent builtLodsCurrent_{};
+    // ApplyChanges가 쓰는 동안의 갈래다(이 갈래의 모은 값은 Warning 없이 버린다).
+    Optional<ApplyScope> applying_;
     // 고른 LOD를 가진 창의 미리보기 값이다.
     MeshPreviewState* preview_ = nullptr;
     DelegateHandle previewChanged_{};
-    // DropMissingLod가 값을 되돌리는 동안이다(모양을 이미 바꿨으므로 다시 짓기를 청하지 않는다).
-    bool droppingLod_ = false;
+    // 마지막 짓기가 본 미리보기 LOD다(이것이 달라질 때만 다시 짓는다).
+    int32 shownPreviewLod_ = AutoLod;
+    // DropMissing이 값을 되돌리는 동안이다(모양을 이미 바꿨으므로 다시 짓기를 청하지 않는다).
+    bool droppingMissing_ = false;
     bool customLods_ = false;
     // Custom에서 끈 LOD다(번호 차례 — 크기 밖은 켜짐).
     Array<bool> lodUnchecked_;

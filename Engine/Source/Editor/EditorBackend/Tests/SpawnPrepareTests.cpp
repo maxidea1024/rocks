@@ -17,6 +17,8 @@
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Level.generated.h>
+#include <World/SceneComponent.generated.h>
+#include <World/SceneComponent.h>
 #include <World/World.h>
 #include <WorldTestFixtures/EditorOnlyFixture.generated.h>
 #include <WorldTestFixtures/NativeEditDataFixture.generated.h>
@@ -27,18 +29,24 @@
 // 준비 단계가 있는 기록 Spawn 시험이다(Docs/Design/RocksStrata/40-PeerRequests.ko.md 40.15절 DS1 —
 // 지형 TNR22): prepare가 만든 Component·Actor Outer 일반 하위 객체·필드·부가 byte가 생성 기록
 // 하나로 undo·redo 왕복, prepare·FinishSpawning 실패의 정리, 준비 구간의 기록 진입 Busy와 값 편집
-// 위반, null function, 열린 Transaction 밖, 준비 구간 이중 열기.
+// 위반, null function, 열린 Transaction 밖, 준비 구간 이중 열기. ComponentPrepare_*는 준비 단계가
+// 있는 기록 Component 추가다(Docs/Design/Terrain 7.9.3절 TNR24).
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
 
 namespace spawn_prepare_tests_file {
 
+using editor::ActorSpawn;
 using editor::AddComponentRecorded;
+using editor::AddComponentsRecorded;
+using editor::ComponentAdd;
+using editor::ComponentPrepare;
 using editor::NewSubobjectRecorded;
 using editor::ObjectRemapTable;
 using editor::RegistryEditing;
 using editor::SpawnActorRecorded;
+using editor::SpawnActorsRecorded;
 using editor::SpawnPrepare;
 using editor::StructuralStep;
 using editor::TransactionEvent;
@@ -73,6 +81,39 @@ public:
     }
 };
 
+// prepare가 Component에 쓰는 부모 기준 위치(cm)다.
+constexpr Vec3d PreparedLocation(100.0, 200.0, 300.0);
+
+// PrepareHostComponent가 등록될 때 본 것이다.
+struct PrepareRegisterWatch {
+    uint32 count = 0;
+    Vec3d location{};
+};
+
+PrepareRegisterWatch g_prepareRegister;
+
+// Component 추가 준비의 대상이다. 등록 때 위치를 남기고 잘못된 Tick 설정을 prepare가 쓸 수 있게
+// 연다.
+class PrepareHostComponent final : public SceneComponent {
+    ROCKS_NATIVE_TYPE(PrepareHostComponent, SceneComponent, 0x5a90c7e213fb4d68ull,
+                      0xb1e84f6d2097ca35ull)
+
+public:
+    explicit PrepareHostComponent(Allocator& allocator) noexcept : SceneComponent(allocator) {
+    }
+
+    Result<void> OnRegister() noexcept override {
+        ++g_prepareRegister.count;
+        g_prepareRegister.location = RelativeLocation();
+        return SceneComponent::OnRegister();
+    }
+
+    void BreakTick() noexcept {
+        PrimaryTick().tick = true;
+        PrimaryTick().intervalSeconds = -1.0;
+    }
+};
+
 template <class T>
 ErrorCode PrepareErrorOf(const Result<T>& result) noexcept {
     return result ? ErrorCode::None : result.Error();
@@ -89,6 +130,13 @@ struct PrepareFixture {
         if (token) {
             actorToken = token.Value();
             hasToken = true;
+        }
+
+        auto componentTypeToken = RegisterNativeClass<PrepareHostComponent>(types);
+        registered = registered && componentTypeToken.IsOk();
+        if (componentTypeToken) {
+            componentToken = componentTypeToken.Value();
+            hasComponentToken = true;
         }
 
         WorldDesc desc;
@@ -112,6 +160,10 @@ struct PrepareFixture {
     ~PrepareFixture() {
         editing.Reset();
         world.Reset();
+        if (hasComponentToken) {
+            CHECK(types.Unregister(componentToken).IsOk());
+        }
+
         if (hasToken) {
             CHECK(types.Unregister(actorToken).IsOk());
         }
@@ -186,6 +238,30 @@ struct PrepareFixture {
         return found && found.Value();
     }
 
+    usize ComponentCount(ObjectHandle actor) noexcept {
+        auto count = world->With<Actor>(
+            actor, [](Actor& value) noexcept { return value.Components().Size(); });
+        return count ? count.Value() : 0;
+    }
+
+    ObjectHandle RootOf(ObjectHandle actor) noexcept {
+        auto root =
+            world->With<Actor>(actor, [](Actor& value) noexcept { return value.RootComponent(); });
+        return root ? root.Value() : ObjectHandle{};
+    }
+
+    bool IsRegistered(ObjectHandle component) noexcept {
+        auto read = world->With<Component>(
+            component, [](Component& value) noexcept { return value.IsRegistered(); });
+        return read && read.Value();
+    }
+
+    Vec3d LocationOf(ObjectHandle component) noexcept {
+        auto read = world->With<SceneComponent>(
+            component, [](SceneComponent& value) noexcept { return value.RelativeLocation(); });
+        return read ? read.Value() : Vec3d(-1.0, -1.0, -1.0);
+    }
+
     bool PayloadIs(ObjectHandle object, int32 level, Span<const uint8> bytes) noexcept {
         auto same =
             world->With<NativePayloadObject>(object, [&](NativePayloadObject& value) noexcept {
@@ -229,6 +305,8 @@ struct PrepareFixture {
     ModuleRegistration modules;
     TypeRegistrationToken actorToken;
     bool hasToken = false;
+    TypeRegistrationToken componentToken;
+    bool hasComponentToken = false;
     bool registered = false;
     UniquePtr<World> world;
     UniquePtr<RegistryEditing> editing;
@@ -385,6 +463,44 @@ Result<void> PrepareLayer(World& world, ObjectHandle actor, void* user) noexcept
     return Result<void>::Success();
 }
 
+// Component 추가 준비의 입력과 결과다. fail이 None이 아니면 쓴 뒤 그 오류로 실패한다.
+struct PrepareSceneState {
+    PrepareFixture* fixture = nullptr;
+    ErrorCode fail = ErrorCode::None;
+    bool breakTick = false;
+    bool editOutside = false;
+    uint32 calls = 0;
+    bool wasRegistered = false;
+    ObjectHandle component{};
+};
+
+// 등록 전 Component에 위치를 직접 쓴다.
+Result<void> PrepareScene(World& world, ObjectHandle component, void* user) noexcept {
+    PrepareSceneState& state = *static_cast<PrepareSceneState*>(user);
+    ++state.calls;
+    state.component = component;
+    state.wasRegistered = state.fixture->IsRegistered(component);
+    auto placed =
+        world.With<PrepareHostComponent>(component, [&](PrepareHostComponent& value) noexcept {
+            if (state.breakTick) {
+                value.BreakTick();
+            }
+
+            return value.SetRelativeLocation(PreparedLocation);
+        });
+    if (!placed) {
+        return Result<void>::Failure(placed.Error());
+    }
+
+    if (state.editOutside &&
+        !state.fixture->EditPoint(state.fixture->otherProbe, state.fixture->other)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return state.fail == ErrorCode::None ? Result<void>::Success()
+                                         : Result<void>::Failure(state.fail);
+}
+
 // 기록 없는 변경 통지 수와 watched 패키지가 그 목록에 든 수를 센다. world·actor가 있으면
 // HistoryChanged(비우기 통지) 때 actor가 FinishSpawning을 마쳤는지 본다.
 class PrepareUnrecordedProbe final : public TransactionListener {
@@ -430,10 +546,16 @@ public:
                           : 0u;
         outsideSpawns += event.level == LogLevel::Warning &&
                                  event.messageTemplate ==
-                                     StringView("Actor #{Slot} was spawned outside a transaction; "
-                                                "it cannot be undone")
+                                     StringView("{Count} actor(s) starting at #{Slot} were spawned "
+                                                "outside a transaction; they cannot be undone")
                              ? 1u
                              : 0u;
+        outsideAdds += event.level == LogLevel::Warning &&
+                               event.messageTemplate ==
+                                   StringView("Component #{Slot} was added outside a transaction; "
+                                              "it cannot be undone")
+                           ? 1u
+                           : 0u;
         return Result<void>::Success();
     }
 
@@ -443,6 +565,7 @@ public:
 
     uint32 violations = 0;
     uint32 outsideSpawns = 0;
+    uint32 outsideAdds = 0;
 };
 
 // 위반 로그를 잡는 Manual LogSystem이다(시험 하나 동안 설치).
@@ -772,6 +895,294 @@ TEST(SpawnPrepare_SectionOpenClose) {
     CHECK(!history.IsPreparingSpawn());
     capture.logs.Pump();
     CHECK(capture.sink.violations == 1);
+}
+
+// 준비 단계가 있는 Component 추가다(Docs/Design/Terrain 7.9.3절 TNR24): prepare는 등록 전에 돌고
+// 등록 hook은 prepare가 쓴 값을 본다. undo가 없애고 redo가 prepare 없이 같은 handle·위치·값으로
+// 되살린다.
+TEST(ComponentPrepare_RegistersAfterPrepareAndRoundTrips) {
+    PrepareFixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    g_prepareRegister = PrepareRegisterWatch{};
+    PrepareSceneState state;
+    state.fixture = &fixture;
+    ObjectHandle component;
+    {
+        TransactionScope scope(history, "Add Tile");
+        auto added = AddComponentRecorded<PrepareHostComponent>(
+            history, world, fixture.other, ComponentPrepare{&PrepareScene, &state});
+        REQUIRE(added);
+        component = added.Value();
+        Array<ObjectHandle> created(fixture.allocator);
+        REQUIRE(history.AppendCreated(created));
+        CHECK(created.Contains(component) && !created.Contains(fixture.other));
+    }
+
+    Array<ObjectHandle> none(fixture.allocator);
+    REQUIRE(history.AppendCreated(none));
+    CHECK(none.IsEmpty());
+    REQUIRE(history.UndoCount() == 1);
+    CHECK(!history.IsPreparingSpawn());
+    CHECK(component == state.component);
+    CHECK(state.calls == 1 && !state.wasRegistered);
+    CHECK(g_prepareRegister.count == 1 && g_prepareRegister.location == PreparedLocation);
+    CHECK(fixture.HasComponent(fixture.other, component));
+    CHECK(fixture.IsRegistered(component));
+    // 루트 없던 Actor라 루트가 된다(준비 단계 없는 추가와 같다).
+    CHECK(fixture.RootOf(fixture.other) == component);
+    for (uint32 round = 0; round < 2; ++round) {
+        auto undone = history.Undo();
+        REQUIRE(undone);
+        CHECK(undone.Value().structuralFailed == 0);
+        REQUIRE(fixture.SettleAndCollect());
+        CHECK(!fixture.IsAlive(component));
+        CHECK(fixture.RootOf(fixture.other).IsNull());
+        auto redone = history.Redo();
+        REQUIRE(redone);
+        CHECK(redone.Value().structuralFailed == 0);
+        CHECK(fixture.IsAlive(component) && fixture.IsRegistered(component));
+        CHECK(fixture.HasComponent(fixture.other, component));
+        CHECK(fixture.RootOf(fixture.other) == component);
+        CHECK(fixture.LocationOf(component) == PreparedLocation);
+        CHECK(state.calls == 1);
+    }
+}
+
+// prepare 실패와 등록 실패(잘못된 Tick 설정): 그 오류를 돌려주고 Component가 끝나며 기록이 없고
+// 바뀜을 한 번 알린다. Actor와 원래 Component는 남는다.
+TEST(ComponentPrepare_FailureDeletesComponent) {
+    for (uint32 round = 0; round < 2; ++round) {
+        PrepareFixture fixture;
+        REQUIRE(fixture.Start());
+        World& world = *fixture.world;
+        TransactionHistory& history = fixture.History();
+        PrepareUnrecordedProbe probe;
+        REQUIRE(history.AddListener(probe));
+        g_prepareRegister = PrepareRegisterWatch{};
+        PrepareSceneState state;
+        state.fixture = &fixture;
+        state.fail = round == 0 ? ErrorCode::Unsupported : ErrorCode::None;
+        state.breakTick = round == 1;
+        {
+            TransactionScope scope(history, "Add Tile");
+            auto added = AddComponentRecorded<PrepareHostComponent>(
+                history, world, fixture.other, ComponentPrepare{&PrepareScene, &state});
+            CHECK(PrepareErrorOf(added) ==
+                  (round == 0 ? ErrorCode::Unsupported : ErrorCode::InvalidArgument));
+        }
+
+        CHECK(history.UndoCount() == 0);
+        CHECK(probe.unrecorded == 1);
+        CHECK(!history.IsPreparingSpawn());
+        // prepare가 실패하면 등록하지 않는다.
+        CHECK(g_prepareRegister.count == round);
+        REQUIRE(fixture.SettleAndCollect());
+        CHECK(!state.component.IsNull() && !fixture.IsAlive(state.component));
+        CHECK(fixture.RootOf(fixture.other).IsNull());
+        CHECK(fixture.IsAlive(fixture.other) && fixture.IsAlive(fixture.otherProbe));
+        history.RemoveListener(probe);
+    }
+}
+
+// prepare 안의 기록되는 값 편집은 Error로 알려지고 추가가 Busy로 실패해 정리된다.
+TEST(ComponentPrepare_EditInsidePrepareFailsAdd) {
+    PrepareLogs capture;
+    REQUIRE(capture.Start());
+    LogInstallScope installed(capture.logs);
+
+    PrepareFixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    PrepareSceneState state;
+    state.fixture = &fixture;
+    state.editOutside = true;
+    {
+        TransactionScope scope(history, "Add Tile");
+        auto added = AddComponentRecorded<PrepareHostComponent>(
+            history, world, fixture.other, ComponentPrepare{&PrepareScene, &state});
+        CHECK(PrepareErrorOf(added) == ErrorCode::Busy);
+    }
+
+    capture.logs.Pump();
+    CHECK(capture.sink.violations == 1);
+    CHECK(history.UndoCount() == 0);
+    CHECK(!history.IsPreparingSpawn());
+    REQUIRE(fixture.SettleAndCollect());
+    CHECK(!state.component.IsNull() && !fixture.IsAlive(state.component));
+}
+
+// null function은 InvalidArgument이고 아무것도 바꾸지 않는다. 열린 Transaction 밖에서는 같은
+// 순서로 기록 없이 더하고 Warning과 함께 바뀜을 알린다.
+TEST(ComponentPrepare_NullFunctionAndNoTransaction) {
+    PrepareLogs capture;
+    REQUIRE(capture.Start());
+    LogInstallScope installed(capture.logs);
+
+    PrepareFixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    PrepareUnrecordedProbe probe;
+    REQUIRE(history.AddListener(probe));
+    const usize before = fixture.ComponentCount(fixture.other);
+    {
+        TransactionScope scope(history, "Add Tile");
+        CHECK(PrepareErrorOf(AddComponentRecorded<PrepareHostComponent>(
+                  history, world, fixture.other, ComponentPrepare{})) ==
+              ErrorCode::InvalidArgument);
+    }
+
+    CHECK(fixture.ComponentCount(fixture.other) == before);
+    CHECK(history.UndoCount() == 0 && probe.unrecorded == 0);
+
+    g_prepareRegister = PrepareRegisterWatch{};
+    PrepareSceneState state;
+    state.fixture = &fixture;
+    auto added = AddComponentRecorded<PrepareHostComponent>(
+        history, world, fixture.other, ComponentPrepare{&PrepareScene, &state});
+    REQUIRE(added);
+    capture.logs.Pump();
+    CHECK(capture.sink.outsideAdds == 1);
+    CHECK(history.UndoCount() == 0 && probe.unrecorded == 1);
+    CHECK(!state.wasRegistered && g_prepareRegister.count == 1);
+    CHECK(fixture.IsRegistered(added.Value()));
+    CHECK(fixture.LocationOf(added.Value()) == PreparedLocation);
+    CHECK(fixture.RootOf(fixture.other) == added.Value());
+    history.RemoveListener(probe);
+}
+
+// 여럿을 만들어도 단계는 하나다. undo와 redo가 모두를 함께 없애고 같은 handle로 되살린다. 하나라도
+// 실패하면 앞에 만든 것도 없애고 기록하지 않는다(40.15절 8).
+TEST(SpawnPrepare_ManyActorsRecordOneStep) {
+    PrepareFixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    PrepareState states[3];
+    const SpawnParams params;
+    Array<ActorSpawn> spawns(fixture.allocator);
+    for (PrepareState& state : states) {
+        state.fixture = &fixture;
+        REQUIRE(spawns.TryPushBack(ActorSpawn{ObjectTypeIdOf<PrepareHostActor>(), &params,
+                                              SpawnPrepare{&PrepareLayer, &state}}));
+    }
+
+    ObjectHandle spawned[3];
+    {
+        TransactionScope scope(history, "New Regions");
+        REQUIRE(SpawnActorsRecorded(history, world, spawns.View(), spawned));
+        // 이 Transaction이 만든 것은 Actor와 그 아래 객체까지 물을 수 있다.
+        Array<ObjectHandle> created(fixture.allocator);
+        REQUIRE(history.AppendCreated(created));
+        for (usize index = 0; index < 3; ++index) {
+            CHECK(created.Contains(spawned[index]));
+            CHECK(created.Contains(states[index].component));
+        }
+
+        REQUIRE(history.LastOpenStep() != nullptr);
+        CHECK(history.LastOpenStep()->Objects().Size() >= 3);
+    }
+
+    REQUIRE(history.UndoCount() == 1);
+    for (uint32 round = 0; round < 2; ++round) {
+        auto undone = history.Undo();
+        REQUIRE(undone && undone.Value().structuralFailed == 0);
+        for (usize index = 0; index < 3; ++index) {
+            CHECK(!fixture.IsAlive(spawned[index]) && !fixture.IsAlive(states[index].layer));
+        }
+
+        auto redone = history.Redo();
+        REQUIRE(redone && redone.Value().structuralFailed == 0);
+        for (usize index = 0; index < 3; ++index) {
+            CHECK(fixture.IsAlive(spawned[index]));
+            CHECK(fixture.HasComponent(spawned[index], states[index].component));
+            CHECK(fixture.PayloadIs(states[index].layer, PreparedLevel, PreparedBytes));
+        }
+    }
+
+    PrepareState failing[2];
+    failing[0].fixture = &fixture;
+    failing[1].fixture = &fixture;
+    failing[1].fail = ErrorCode::Unsupported;
+    const ActorSpawn refused[] = {
+        {ObjectTypeIdOf<PrepareHostActor>(), &params, SpawnPrepare{&PrepareLayer, &failing[0]}},
+        {ObjectTypeIdOf<PrepareHostActor>(), &params, SpawnPrepare{&PrepareLayer, &failing[1]}}};
+    ObjectHandle none[2];
+    {
+        TransactionScope scope(history, "New Regions");
+        CHECK(PrepareErrorOf(SpawnActorsRecorded(history, world, refused, none)) ==
+              ErrorCode::Unsupported);
+        // 크기가 다르거나 비면 아무것도 하지 않는다.
+        CHECK(PrepareErrorOf(
+                  SpawnActorsRecorded(history, world, refused, Span<ObjectHandle>(none, 1))) ==
+              ErrorCode::InvalidArgument);
+        CHECK(PrepareErrorOf(SpawnActorsRecorded(history, world, {}, {})) ==
+              ErrorCode::InvalidArgument);
+    }
+
+    CHECK(history.UndoCount() == 1 && none[0].IsNull() && none[1].IsNull());
+    REQUIRE(fixture.SettleAndCollect());
+    CHECK(!failing[0].actor.IsNull() && !fixture.IsAlive(failing[0].actor));
+    CHECK(!fixture.IsAlive(failing[1].actor));
+}
+
+// Component 여럿도 같다. 루트가 없는 Actor는 받지 않는다.
+TEST(ComponentPrepare_ManyComponentsRecordOneStep) {
+    PrepareFixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    PrepareSceneState states[2];
+    states[0].fixture = &fixture;
+    states[1].fixture = &fixture;
+    const ComponentAdd adds[] = {{fixture.other, ObjectTypeIdOf<PrepareHostComponent>(),
+                                  ComponentPrepare{&PrepareScene, &states[0]}},
+                                 {fixture.other, ObjectTypeIdOf<PrepareHostComponent>(),
+                                  ComponentPrepare{&PrepareScene, &states[1]}}};
+    const usize before = fixture.ComponentCount(fixture.other);
+    ObjectHandle added[2];
+    {
+        TransactionScope scope(history, "Add Tiles");
+        CHECK(PrepareErrorOf(AddComponentsRecorded(history, world, adds, added)) ==
+              ErrorCode::InvalidArgument);
+        CHECK(fixture.ComponentCount(fixture.other) == before);
+        REQUIRE(AddComponentRecorded<SceneComponent>(history, world, fixture.other));
+    }
+
+    const usize undoBefore = history.UndoCount();
+    {
+        TransactionScope scope(history, "Add Tiles");
+        REQUIRE(AddComponentsRecorded(history, world, adds, added));
+    }
+
+    REQUIRE(history.UndoCount() == undoBefore + 1);
+    CHECK(added[0] != added[1] && fixture.ComponentCount(fixture.other) == before + 3);
+    for (uint32 round = 0; round < 2; ++round) {
+        auto undone = history.Undo();
+        REQUIRE(undone && undone.Value().structuralFailed == 0);
+        CHECK(!fixture.IsAlive(added[0]) && !fixture.IsAlive(added[1]));
+        CHECK(fixture.ComponentCount(fixture.other) == before + 1);
+        auto redone = history.Redo();
+        REQUIRE(redone && redone.Value().structuralFailed == 0);
+        CHECK(fixture.IsRegistered(added[0]) && fixture.IsRegistered(added[1]));
+        CHECK(fixture.LocationOf(added[1]) == PreparedLocation);
+        CHECK(fixture.ComponentCount(fixture.other) == before + 3);
+    }
+
+    states[1].fail = ErrorCode::Unsupported;
+    ObjectHandle none[2];
+    {
+        TransactionScope scope(history, "Add Tiles");
+        CHECK(PrepareErrorOf(AddComponentsRecorded(history, world, adds, none)) ==
+              ErrorCode::Unsupported);
+    }
+
+    CHECK(history.UndoCount() == undoBefore + 1 && none[0].IsNull() && none[1].IsNull());
+    REQUIRE(fixture.SettleAndCollect());
+    CHECK(fixture.ComponentCount(fixture.other) == before + 3);
 }
 
 } // namespace spawn_prepare_tests_file

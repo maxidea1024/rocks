@@ -47,6 +47,7 @@
 #include <MaterialCook/MaterialSourceImporter.h>
 #include <MaterialCook/MaterialStaticVariant.h>
 #include <MaterialCook/MaterialUsageDerivation.h>
+#include <MaterialSchema/MaterialNodeLibrary.h>
 #include <Mesh/MeshBuildSettings.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
@@ -73,8 +74,12 @@
 #include <MaterialSchema/MaterialConstantProgram.h>
 #include <MaterialSchema/Nodes/Surface/SurfaceFromShadingModelProperties.generated.h>
 #include <MaterialSchema/Nodes/Surface/SurfaceFromShadingModelProperties.h>
+#include <MaterialSchema/Nodes/Surface/SurfaceSlabProperties.generated.h>
+#include <MaterialSchema/Nodes/Surface/SurfaceSlabProperties.h>
 #include <MaterialSchema/Nodes/Surface/SurfaceToonProperties.generated.h>
 #include <MaterialSchema/Nodes/Surface/SurfaceToonProperties.h>
+#include <Material/SpecularProfile.generated.h>
+#include <Material/SpecularProfile.h>
 #include <Material/SubsurfaceProfile.generated.h>
 #include <Material/SubsurfaceProfile.h>
 #include <Material/ToonProfile.generated.h>
@@ -243,15 +248,19 @@ struct ProcessorScene {
 
     template <typename T>
     ObjectHandle MakeAsset(uint64 id, usize slot) noexcept {
+        return MakeAsset<T>(asset_test::FixedId(id), slot);
+    }
+
+    template <typename T>
+    ObjectHandle MakeAsset(AssetId id, usize slot) noexcept {
         ObjectRegistry& registry = *env.source;
-        auto made = NewPackage(registry, registry.OwnerAccess(), asset_test::FixedId(id),
-                               PackageKind::Editor);
+        auto made = NewPackage(registry, registry.OwnerAccess(), id, PackageKind::Editor);
         if (!made) {
             return ObjectHandle{};
         }
 
         packages[slot] = Move(made.Value());
-        if (!opener.Add(asset_test::FixedId(id), packages[slot].Handle())) {
+        if (!opener.Add(id, packages[slot].Handle())) {
             return ObjectHandle{};
         }
 
@@ -505,8 +514,13 @@ struct ProcessorScene {
     }
 
     bool Sync() noexcept {
-        const MaterialCookGatherContext gather{env.source.Get(), env.source->OwnerAccess(),
-                                               &opener};
+        auto nodes = material::MaterialNodeLibrary::Get().Current();
+        if (!nodes) {
+            return false;
+        }
+
+        const MaterialCookGatherContext gather{env.source.Get(), env.source->OwnerAccess(), &opener,
+                                               nodes.Value().Get()};
         bool changed = false;
         return static_cast<bool>(SyncMaterialReferences(gather, material, changed));
     }
@@ -519,7 +533,12 @@ struct ProcessorScene {
         context.access = env.source->OwnerAccess();
         context.package = package;
         context.entry = &entry;
-        context.cookKey = ContentHasher::Hash(Span<const uint8>());
+        // 보는 노드는 쿠킹 키에 든다(MaterialCookProcessor::WriteDerivedKey).
+        const Guid viewed = entry.copyUse.previewNode;
+        context.cookKey = ContentHasher::Hash(
+            viewed == Guid{}
+                ? Span<const uint8>()
+                : Span<const uint8>(reinterpret_cast<const uint8*>(&viewed), sizeof(viewed)));
         context.profile = &profile;
         context.cookerVersion = 1;
         context.bulkSource = &bulk;
@@ -601,7 +620,7 @@ struct NuggetScene {
     bool ready = false;
 };
 
-// 원천 sink다(넘긴 묶음의 형식·집합 id와 Report 코드를 모은다).
+// 소스 sink다(넘긴 묶음의 형식·집합 id와 Report 코드를 모은다).
 class TestBundleSink final : public shader::MaterialShaderBundleSink {
 public:
     explicit TestBundleSink(Allocator& allocator) noexcept
@@ -635,13 +654,13 @@ public:
     Array<bool> warnings;
 };
 
-// 넘긴 묶음을 그대로 모은다(가리키는 값은 실행 안 표·프로필이 쥔다).
+// 넘긴 묶음을 그대로 모은다(가리키는 값은 실행 안 테이블·프로필이 쥔다).
 class KeepBundleSink final : public shader::MaterialShaderBundleSink {
 public:
     explicit KeepBundleSink(Allocator& allocator) noexcept : bundles(allocator), inputs(allocator) {
     }
 
-    // 정점 입력은 Add 동안만 빌린 값이라 복사한다(계약 — 원문·traits는 실행 안 표가 쥔다).
+    // 정점 입력은 Add 동안만 빌린 값이라 복사한다(계약 — 원문·traits는 실행 안 테이블이 쥔다).
     Result<void> Add(const shader::MaterialShaderBundle& bundle) noexcept override {
         if (auto copied = inputs.TryAppend(bundle.vertexInputTypes); !copied) {
             return copied;
@@ -685,8 +704,13 @@ public:
         return Result<bool>::Success(true);
     }
 
+    uint64 NodeRevision() const noexcept override {
+        return nodeRevision;
+    }
+
     bool differ = false;
     uint32 calls = 0;
+    uint64 nodeRevision = 1;
 
 private:
     const MaterialShaderBundleRecord* source_;

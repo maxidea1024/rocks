@@ -19,6 +19,7 @@
 #include <Gameplay/GameplayClassesSettings.generated.h>
 #include <Gameplay/GameplayClassesSettings.h>
 #include <Gameplay/GameplayWorldSubsystem.h>
+#include <Gameplay/LevelPackageMap.h>
 #include <Gameplay/LocalPlayer.generated.h>
 #include <Gameplay/LocalPlayerSubsystemCatalog.h>
 #include <HostConfig/HostSettings.h>
@@ -366,8 +367,12 @@ constexpr const char* EngineOfferedWorldSubsystems[] = {"Physics",
                                                         "DebugText",
                                                         "AiSystem",
                                                         "AiPerceptionSystem",
+                                                        "EnvQueryManager",
+                                                        "EqsTest",
+                                                        "BehaviorTreeDebug",
                                                         "LevelLoader",
-                                                        "Prefab"};
+                                                        "Prefab",
+                                                        "StateTreeDebug"};
 
 template <class Types>
 uint32 CountName(const Types& types, StringView name) noexcept {
@@ -520,7 +525,7 @@ public:
     uint64 failAt = 0;
 };
 
-// 시험이 주는 populate다(호출 수를 센다 — populate는 BuildGameStartConfig가 아니라 호출자 몫).
+// 시험이 주는 populate다(호출 수를 센다).
 Result<void> CountingPopulate(World&, PreparedLevel*, void* context) noexcept {
     ++*static_cast<uint32*>(context);
     return Result<void>::Success();
@@ -660,7 +665,7 @@ TEST(GameStart_HostSettingsReadsGameSections) {
     CHECK(classes.localPlayerClass.View() == StringView("ArenaPlayer"));
 }
 
-// 시험 모듈 로더의 엔진 묶음이 시작하면 World catalog에 엔진 모듈의 World Subsystem 열한 개와
+// 시험 모듈 로더의 엔진 묶음이 시작하면 World catalog에 엔진 모듈의 World Subsystem(위 목록)과
 // Script가 있다(Script는 바깥 ScriptSession이 있는 World에만 생긴다 — 40.3절 표 개정 2,
 // ScriptRuntime 32.93절 f-D1).
 TEST(GameStart_EngineModulesOfferWorldSubsystems) {
@@ -888,7 +893,10 @@ TEST(GameStart_BuildFromSettings) {
         CHECK(game.gameInstanceType == TypeId{});
         CHECK(game.localPlayerType == TypeId{});
         CHECK(game.defaultDirectorType == TypeId{});
-        CHECK(game.defaultMap.populate == nullptr);
+        // 이름이 차 있으면 레벨 패키지를 여는 맵이다(ERD230).
+        const MapDesc level = LevelPackageMap("/Game/Maps/Arena");
+        CHECK(game.defaultMap.prepare == level.prepare && level.prepare != nullptr);
+        CHECK(game.defaultMap.populate == level.populate && level.populate != nullptr);
         CHECK(game.actionNameFiles == nullptr);
         CHECK(SameViews(game.actionNameDirectories, Span<const StringView>(expectedFolders)));
     }
@@ -897,6 +905,8 @@ TEST(GameStart_BuildFromSettings) {
     engineOnly.engineDirectory = "EngineRoot";
     REQUIRE(BuildGameStartConfig(engineOnly, start));
     CHECK(start.Game().defaultMap.name.IsEmpty());
+    CHECK(start.Game().defaultMap.prepare == nullptr);
+    CHECK(start.Game().defaultMap.populate == nullptr);
     CHECK(start.Game().defaultDirectorClass.IsEmpty());
     CHECK(start.Game().gameInstanceClass.IsEmpty());
     CHECK(start.Game().localPlayerClass.IsEmpty());
@@ -1059,6 +1069,10 @@ TEST(GameStart_BuiltConfigStartsEngine) {
     }
 
     uint32 populated = 0;
+    // 설정의 맵 이름을 쓰되 코드로 채운다.
+    const StringView mapName = start.Game().defaultMap.name;
+    start.Game().defaultMap = MapDesc{};
+    start.Game().defaultMap.name = mapName;
     start.Game().defaultMap.populate = &CountingPopulate;
     start.Game().defaultMap.populateContext = &populated;
     StartFixture fixture;

@@ -111,6 +111,18 @@ TEST(GraphView_CanvasDropSpots) {
     canvas.OnDragLeave(DragAt(*body));
     CHECK(log.leaves == 2);
 
+    // 노드를 받는 처리기에는 그 노드를 준다.
+    editor::GraphDropHandler takesNodes = log.Handler();
+    takesNodes.takesNodes = true;
+    canvas.SetDropHandler(Move(takesNodes));
+    CHECK(canvas.OnDragOver(DragAt(*body)) == ui::DragOverReply::Accept);
+    CHECK(log.spot.node == Optional<Guid>(canvas.HitTestGraph(*body).node) && !log.spot.pin);
+    CHECK(canvas.OnDrop(DragAt(*body)) && log.drops == 2);
+    CHECK(canvas.OnDragOver(DragAt(*end)) == ui::DragOverReply::Accept);
+    CHECK(log.spot.pin && !log.spot.node);
+    log.overs = overs;
+    log.drops = 1;
+
     canvas.SetDropHandler({});
     CHECK(canvas.OnDragOver(DragAt(EmptyPoint)) == ui::DragOverReply::Unhandled);
     CHECK(!canvas.OnDrop(DragAt(EmptyPoint)));

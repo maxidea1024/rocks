@@ -3,6 +3,7 @@
 #include "OutlinerDragOperation.h"
 #include "OutlinerViewWarnings.h"
 
+#include <EditorBackend/WorldEditing/ActorAttachCheck.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <Localization/Loc.h>
@@ -38,6 +39,8 @@ constexpr TextLiteral DropOntoText = Loc("Outliner.Drop.Onto", "{Target}. {Reaso
 constexpr TextLiteral DropRootText = Loc("Outliner.Drop.Root", "Move to root");
 constexpr TextLiteral DropAtRootText =
     Loc("Outliner.Drop.AtRoot", "{Name} is already assigned to root");
+constexpr TextLiteral DropStaysText =
+    Loc("Outliner.Drop.Stays", "{Name} always stays under {Parent}");
 constexpr TextLiteral DropIntoText = Loc("Outliner.Drop.Into", "Move into \"{Folder}\"");
 constexpr TextLiteral DropAtFolderText =
     Loc("Outliner.Drop.AtFolder", "{Name} is already assigned to {Folder}");
@@ -70,7 +73,7 @@ Optional<Text> OutlinerAttachReason(ActorAttachCheck check) noexcept {
 
 ui::PointerReply OutlinerView::BeginRowDrag(uint64 key, const ui::PointerEvent&) noexcept {
     const uint32 pressed = model_.FindByKey(key);
-    if (!tree_ || pressed == OutlinerNoItem || session_.Document() == nullptr) {
+    if (!tree_ || pressed == OutlinerNoItem || worldSource_.Document() == nullptr) {
         return {};
     }
 
@@ -136,7 +139,7 @@ ui::DragOverReply OutlinerView::DragOverRow(uint64 key, const ui::DragEvent& eve
         return MoveVerdict(*operation, model_.Item(index).folder);
     }
 
-    World* world = session_.GetWorld();
+    World* world = worldSource_.GetWorld();
     if (world == nullptr || index == OutlinerNoItem) {
         operation->SetVerdict(ui::DragOverReply::Reject);
         return ui::DragOverReply::Reject;
@@ -174,7 +177,7 @@ bool OutlinerView::DropOnRow(uint64 key, const ui::DragEvent& event) noexcept {
     }
 
     // 놓을 때 다시 판정한다. 거부여도 받은 것으로 한다(빈 자리 떼기로 올라가지 않는다).
-    WorldDocument* document = session_.Document();
+    WorldDocument* document = worldSource_.Document();
     const bool accepted = DragOverRow(key, event) == ui::DragOverReply::Accept;
     WatchHoverExpand(OutlinerNoItem);
     if (!accepted || document == nullptr) {
@@ -269,9 +272,25 @@ ui::DragOverReply OutlinerView::DragOverArea(const ui::DragEvent& event) noexcep
     return MoveVerdict(*operation, Guid{});
 }
 
+uint32 OutlinerView::StayingItem(World& world,
+                                 const OutlinerDragOperation& operation) const noexcept {
+    uint32 first = OutlinerNoItem;
+    for (const ObjectHandle actor : operation.Actors()) {
+        const uint32 index = model_.FindByActor(actor);
+        if (index == OutlinerNoItem || !model_.IsActor(model_.Item(index).parent) ||
+            !AttachParentActor(world, actor).IsNull()) {
+            return OutlinerNoItem;
+        }
+
+        first = first == OutlinerNoItem ? index : first;
+    }
+
+    return operation.Folders().IsEmpty() ? first : OutlinerNoItem;
+}
+
 ui::DragOverReply OutlinerView::MoveVerdict(OutlinerDragOperation& operation,
                                             const Guid& folder) noexcept {
-    World* world = session_.GetWorld();
+    World* world = worldSource_.GetWorld();
     if (world == nullptr) {
         operation.SetVerdict(ui::DragOverReply::Reject);
         return ui::DragOverReply::Reject;
@@ -281,6 +300,16 @@ ui::DragOverReply OutlinerView::MoveVerdict(OutlinerDragOperation& operation,
     const auto folderName = [target]() noexcept {
         return target != nullptr ? Text::FromValue(target->label.View()) : Text();
     };
+    if (const uint32 stays = StayingItem(*world, operation); stays != OutlinerNoItem) {
+        const OutlinerItem& item = model_.Item(stays);
+        operation.SetVerdict(
+            ui::DragOverReply::Reject,
+            Text::Format(DropStaysText,
+                         {{"Name", Text::FromValue(item.label.View())},
+                          {"Parent", Text::FromValue(model_.Item(item.parent).label.View())}}));
+        return ui::DragOverReply::Reject;
+    }
+
     const OutlinerFolderDropCheck check = OutlinerFolderActions::CheckDrop(
         allocator_, *world, model_.Folders(), folder, operation.Actors(), operation.Folders());
     if (check.Allowed()) {

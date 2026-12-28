@@ -23,13 +23,15 @@ public sealed class WorldIntegration : EngineModuleRules
     // static mesh and delivers its load copy. CurveAssets: the timeline track curves (inline values and curve asset soft references — Docs/Design/EngineRuntime chapter 32).
     // PhysicsAssets: PhysicalMaterial, read by the body material resolver (BodyMaterialResolverSubsystem) and the mesh load copy
     // (Docs/Design/PhysicsModule section 7.1.31, PH7a2). Animation and AnimationRuntime: the skeleton, the PoseSkeleton binding and the
-    // skinning outputs of the skinned mesh components (Docs/Design/EngineRuntime chapter 38). Cloth: the cloth collision data the skinned
+    // skinning outputs of the skinned mesh components (Docs/Design/EngineRuntime chapter 38). AnimationGraph: the graph a skeletal mesh
+    // component plays (Docs/Design/AnimationGraph chapter 15). Cloth: the cloth collision data the skinned
     // mesh load copy carries (Docs/Design/ClothSimulation section 13.3.14) and the runtime settings and solver iteration types the
-    // public cloth interactors expose (section 13.6).
-    protected override string[] PublicDependencies => ["World", "Mesh", "Material", "Texture", "RenderBase", "RenderData", "CurveAssets", "EngineAssets", "PhysicsAssets", "Animation", "AnimationRuntime", "Cloth"];
+    // public cloth interactors expose (section 13.6). StaticLightingWorld: the per-World baked lighting registry the render scene reads its
+    // lightmaps from (Docs/Design/Renderer section 30.6.11); the volume lightmap header keeps VolumeLightmapKey values.
+    protected override string[] PublicDependencies => ["World", "Mesh", "Material", "Texture", "RenderBase", "RenderData", "CurveAssets", "EngineAssets", "PhysicsAssets", "Animation", "AnimationRuntime", "AnimationGraph", "Cloth", "StaticLightingWorld"];
 
     // MaterialRuntime: the shared material artifact selection the render scene connection uses to find the engine default material bundle
     // while the project shaders come from the provider (Docs/Design/MaterialSystem section 11.6, MDS-3c). Not used by the public headers.
-    // StaticLightingWorld: the per-World baked lighting registry the render scene reads its lightmaps from (Docs/Design/Renderer section 30.6.11).
-    protected override string[] PrivateDependencies => ["MaterialRuntime", "StaticLightingWorld", "Task"];
+    // ContentHashing: the key that matches cooked spline mesh collision to its curve (Docs/Design/EngineRuntime section 46.6).
+    protected override string[] PrivateDependencies => ["ContentHashing", "MaterialRuntime", "Task"];
 }

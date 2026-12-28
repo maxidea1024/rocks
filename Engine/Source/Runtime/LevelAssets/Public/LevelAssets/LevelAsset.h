@@ -7,6 +7,7 @@
 #include <Core/Containers/Array.h>
 #include <LevelAssets/LevelInstanceRow.h>
 #include <LevelAssets/LevelComponentData.h>
+#include <LevelAssets/LevelNodeTag.h>
 #include <LevelAssets/StreamingActorDescriptor.h>
 #include <LevelAssets/StreamingCellRecord.h>
 #include <LevelAssets/WorldLayerType.h>
@@ -49,7 +50,7 @@ public:
     explicit LevelAsset(Allocator& allocator) noexcept
         : bodyTypes(allocator), bodySubobjects(allocator), assetReferences(allocator),
 #if ROCKS_WITH_EDITOR_DATA
-          editorAssetReferences(allocator), placementTypes(allocator),
+          editorAssetReferences(allocator), placementTypes(allocator), nodeTags(allocator),
           streamingDescriptors(allocator), embeddedLevels(allocator), standaloneLevels(allocator),
 #endif
           softReferences(allocator), entityLevels(allocator), componentData(allocator),
@@ -73,10 +74,15 @@ public:
 #if ROCKS_WITH_EDITOR_DATA
     // EditorOnly 쓰임만 있는 대상(2.4절) — EditorOnly 의존(쿠킹 폐포에 들어가지 않는다).
     ROCKS_PROPERTY(ReadOnly, EditorOnly) ObjectRefArray<Object> editorAssetReferences;
-    // 배치 기록 원소가 펼칠 때 더하는 노드 타입이다(TypeId 순·중복 없음 — 저장이 배치 원소 타입
-    // hook으로 채운다, Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.3절 B5). 색인 태그
-    // Level.BodyType이 bodyTypes에 없는 것을 함께 내 레벨 쿠킹 키가 그 타입 기본값을 본다.
+    // 본문 노드 밖에서 생기는 타입이다: 배치 기록 원소가 펼칠 때 더하는 노드 타입(저장이 배치 원소
+    // 타입 hook으로 채운다, Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.3절 B5)과 본문·배치의
+    // ClassRef 값이 고른 클래스(Docs/Design/SparksRelease.ko.md 4.1.1절). TypeId 순·중복 없음이다.
+    // 색인 태그 Level.BodyType이 bodyTypes에 없는 것을 함께 내 레벨 쿠킹 키가 그 타입 기본값을
+    // 본다.
     ROCKS_PROPERTY(ReadOnly, EditorOnly) Array<Guid> placementTypes;
+    // 본문 노드가 낸 색인 태그다(저장이 노드 타입의 태그 hook으로 채운다 — LevelNodeTags.h). 레벨
+    // 태그 hook이 그대로 낸다.
+    ROCKS_PROPERTY(ReadOnly, EditorOnly) Array<LevelNodeTag> nodeTags;
     // 저장 Actor·배치마다의 스트리밍 기술자다(Docs/Design/WorldStreaming 2.5절 —
     // StreamingDescriptorLess 순·중복 없음). 스트리밍을 켜지 않은 레벨도 적는다(다른 스트리밍
     // 레벨의 셀에 구워질 수 있다 — 3.8절). 쿠킹 패키지에는 없다. 상한은 Level::actors와 같다.
@@ -126,14 +132,14 @@ public:
     ROCKS_PROPERTY(ReadOnly) SoftObjectRef<LevelLightingData> lightingData;
     // 스트리밍 레벨의 셀 표다(Docs/Design/WorldStreaming 3.6절 — (격자, 공간 셀 먼저, 단계, 칸, 층)
     // 순). 쿠킹 패키지에만 있다. 셀이 있으면 위 본문 필드와 componentData는 늘 읽는 Actor의 것이다.
-    // 셀은 Actor보다 많을 수 없어 상한이 Level::actors와 같다.
+    // 공간 자료(navigation 묶음, 볼륨 벽돌)만 든 셀도 있다. 상한은 Level::actors와 같다.
     ROCKS_PROPERTY(ReadOnly, MaxElements = 1048576) Array<StreamingCellRecord> streamingCells;
     // WorldStreamingSettings::layers와 같은 순서의 층 종류다. 스트리밍 레벨의 쿠킹 패키지에만 있다.
     // 런타임은 층 에셋을 읽지 않으므로 쿠킹이 옮겨 적는다.
     ROCKS_PROPERTY(ReadOnly) Array<WorldLayerType> streamingLayerTypes;
-    // 늘 읽는 Actor의 구운 조명과 레벨 전체의 광원·볼륨이다(LightingPart byte — Docs/Design/Ignis
-    // 14.17.4절). 스트리밍 레벨의 쿠킹 패키지에만 있다. 뜻은 StreamingCellRecord의 같은 이름 칸과
-    // 같다.
+    // 늘 읽는 Actor의 구운 조명과 레벨 전체의 광원·거친 볼륨이다(LightingPart byte —
+    // Docs/Design/Ignis 14.17.4절). 고운 벽돌은 StreamingCellRecord::lightingVolume에 있다.
+    // 스트리밍 레벨의 쿠킹 패키지에만 있다. 뜻은 StreamingCellRecord의 같은 이름 칸과 같다.
     ROCKS_PROPERTY(ReadOnly) BulkDataRef lightingPart;
     ROCKS_PROPERTY(ReadOnly) WorldBodyCodec lightingCodec = WorldBodyCodec::None;
     ROCKS_PROPERTY(ReadOnly) uint64 lightingRawBytes = 0;

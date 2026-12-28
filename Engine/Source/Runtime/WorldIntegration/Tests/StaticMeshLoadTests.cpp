@@ -1,3 +1,4 @@
+#include "RenderSceneTestSupport.h"
 #include <AssetRuntime/Tests/LoaderTestSupport.h>
 #include <AssetRuntime/Tests/SavedEntriesPreparer.h>
 
@@ -43,6 +44,7 @@
 #include <World/Physics/QueryFilter.h>
 #include <World/Physics/QueryParams.h>
 #include <World/Physics/WorldCollision.h>
+#include <World/Tests/ComponentEditTestSupport.h>
 #include <World/World.h>
 #include <WorldIntegration/Components/MeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
@@ -57,6 +59,9 @@
 namespace static_mesh_load_tests_file {
 
 using namespace rocks;
+#if ROCKS_WITH_EDITOR_DATA
+using namespace component_edit_test_support;
+#endif
 using namespace rocks::asset_test;
 
 constexpr double FrameSeconds = 1.0 / 60.0;
@@ -1023,7 +1028,12 @@ struct LoadRig {
         desc.kind = WorldKind::Game;
         desc.outerSubsystems = outer;
         if (withLoader) {
-            desc.subsystems = Span<const WorldSubsystemType>(subsystemTypes, withPhysics ? 3 : 1);
+            usize count = withPhysics ? 3 : 1;
+            if (connection != nullptr) {
+                subsystemTypes[count++] = RenderSceneSubsystem::Type();
+            }
+
+            desc.subsystems = Span<const WorldSubsystemType>(subsystemTypes, count);
         }
 
         auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
@@ -1037,6 +1047,11 @@ struct LoadRig {
         }
 
         if (withLoader && bind && !Loader()->BindManager(*manager)) {
+            return false;
+        }
+
+        if (connection != nullptr &&
+            !world->GetSubsystem<RenderSceneSubsystem>()->AttachConnection(connection)) {
             return false;
         }
 
@@ -1317,8 +1332,10 @@ struct LoadRig {
     TestLoaderWorker worker;
     AssetManagerConfig managerConfig;
     UniquePtr<AssetManager> manager;
-    // [0] loader, [1] 물리 장면, [2] 재질 해석 접점(StartWorld의 withPhysics).
-    WorldSubsystemType subsystemTypes[3];
+    // [0] loader, [1] 물리 장면, [2] 재질 해석 접점(StartWorld의 withPhysics), 그 뒤 렌더 장면.
+    WorldSubsystemType subsystemTypes[4];
+    // StartWorld가 렌더 장면을 만들어 붙일 연결이다(null이면 렌더 장면 없음). World보다 오래 산다.
+    RenderSceneConnection* connection = nullptr;
     // StartWorld가 World 바깥 조회 창으로 넘긴다(빈 값이면 바깥 없음 — 37.13절 3 시험).
     OuterSubsystemLookup outer{};
     UniquePtr<World> world;
@@ -1356,6 +1373,71 @@ TEST(MeshLoad_RequestAppliesCopyAndDelaysStart) {
     REQUIRE(rig.world->Tick(FrameSeconds));
     CHECK(rig.Playing(actor) && rig.world->Stats().waitingToStart == 0);
     CHECK(rig.ResidentUnits() > 0);
+}
+
+// 렌더 캐시가 다른 AssetManager를 쓰는 연결(에디터의 Tryout — 게임은 자기 manager로 로드하고 셸
+// 캐시로 그린다)에서도 메시가 그려진다: 그때는 lease 없이 에셋 id로 잡는다. 같은 manager면
+// 컴포넌트가 쥔 판을 잡는다.
+TEST(MeshLoad_DrawsThroughCachesOfAnotherManager) {
+    using namespace rocks::test::render_scene_test_support;
+    for (const bool sameManager : {true, false}) {
+        SystemAllocator allocator;
+        rocks::render::testing::RecordingDevice device(allocator);
+        rocks::render::RenderLane lane(allocator, device);
+        rocks::render::RenderLaneConfig laneConfig;
+        laneConfig.mode = rocks::render::RenderLaneMode::Inline;
+        laneConfig.hangTimeoutMs = 0;
+        REQUIRE(lane.Start(laneConfig));
+        {
+            FakeResources resources;
+            RenderSceneConnection connection(allocator, resources, lane);
+            REQUIRE(connection.Start());
+            LoadRig editor;
+            REQUIRE(editor.StartAssets());
+            LoadRig game;
+            REQUIRE(game.StartAssets());
+            resources.assetManager = sameManager ? game.manager.Get() : editor.manager.Get();
+            game.connection = &connection;
+            REQUIRE(game.StartWorld());
+            ObjectHandle actor;
+            ObjectHandle mesh;
+            REQUIRE(game.Spawn(MeshA, actor, mesh));
+            REQUIRE(game.Settle());
+            const AssetLease* lease =
+                game.Loader()->FindLease(mesh, StaticMeshComponent::StaticMeshAssetSlot);
+            REQUIRE(lease != nullptr);
+
+            FrameArena arena(allocator);
+            usize adds = 0;
+            constexpr int32 FrameCount = 4;
+            for (int32 round = 0; round < FrameCount; ++round) {
+                (void)arena.Reset();
+                REQUIRE(game.world->Tick(FrameSeconds));
+                connection.Update();
+                RenderSceneFrame frame;
+                REQUIRE(connection.BuildFrame(arena, nullptr, nullptr, frame));
+                for (const auto& packet : frame.packets) {
+                    adds += packet.changes.adds.Size();
+                }
+
+                connection.Commit(true);
+                // 메시 뒤에 요청한 머티리얼을 준비시킨다.
+                for (usize entry = 0; entry < resources.count; ++entry) {
+                    resources.entries[entry].state = MaterialRenderState::Ready;
+                }
+            }
+
+            CHECK(adds == 1);
+            CHECK(resources.lastMeshKey.asset == FixedId(MeshA));
+            CHECK(resources.lastMeshKey.version ==
+                  (sameManager ? lease->Object() : ObjectHandle{}));
+            auto* scene = game.world->GetSubsystem<RenderSceneSubsystem>();
+            CHECK(scene->PendingPrimitives() == 0 && scene->LivePrimitives() == 1);
+            game.CloseWorld();
+        }
+
+        CHECK(lane.Shutdown());
+    }
 }
 
 // 33.7절 2: A 대기 중 B로 바꾸면 A 통지를 버리고 B만, B 준비 뒤 C로 바꾸면 사본을 지우고 C 통지에서
@@ -2803,8 +2885,9 @@ TEST(MeshCooked_HullAndTrianglesInEveryBuild) {
         const uint32 before = logs.Warnings();
         REQUIRE(rig.Settle());
         REQUIRE(rig.View(mesh).loaded && rig.HasBody(mesh));
-        // 렌더 LOD가 없는 Default 메시라 삼각형 미룸 Warning 하나뿐이다.
-        CHECK(logs.Warnings() == before + NoRenderLodWarnings);
+        // 쿠킹됐고 렌더 LOD가 없는 빈 메시다. 삼각형이 원래 없으니 미룸 Warning도 없다
+        // (MeshAnimationAssets 5.5.2절 5).
+        CHECK(logs.Warnings() == before);
         BodyShapeElement first;
         REQUIRE(rig.Elements(mesh, first) == 1);
         CHECK(first.kind == BodyGeometryKind::Convex && first.cooked);
@@ -3130,6 +3213,160 @@ TEST(MeshMaterial_OverrideMaterialSlotZero) {
     REQUIRE(rig.SetSurface(mesh, 0, 0));
     CHECK(IsIce(rig.Material(mesh).material));
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+// 24.3.10절: override 머티리얼 편집은 바뀐 슬롯만 다시 요청하고 물리 재질을 바꾼다. 메시 슬롯보다
+// 많은 override는 지운다. undo는 옛 머티리얼을 다시 요청한다.
+TEST(MeshMaterial_EditedOverrideIsRequestedAgain) {
+    LoadRig rig;
+    REQUIRE(rig.StartAssets() && rig.StartWorld(true, true, true));
+    ObjectHandle actor;
+    ObjectHandle mesh;
+    REQUIRE(rig.Spawn(MeshA, actor, mesh));
+    REQUIRE(rig.SetSurface(mesh, 0, MaterialSurfaceIce) && rig.Settle());
+    REQUIRE(IsIce(rig.Material(mesh).material));
+    REQUIRE(rig.SetSurface(mesh, static_cast<int32>(SlotsA), 0));
+    const auto overrides = [&]() noexcept {
+        auto count = rig.world->With<MeshComponent>(
+            mesh, [](MeshComponent& target) noexcept { return target.NumOverrideMaterials(); });
+        return count ? count.Value() : usize{0};
+    };
+    REQUIRE(overrides() == SlotsA + 1);
+
+    ComponentEditTarget target{rig.world.Get(), &rig.types, &rig.allocator, mesh,
+                               ObjectTypeIdOf<StaticMeshComponent>()};
+    EditRecorder recorder(target);
+    REQUIRE(target.EditAsset("overrideMaterials[0]", FixedId(MaterialSurfacePlain)));
+    CHECK(overrides() == SlotsA);
+    rig.world->FlushDeferredEditEffects();
+    REQUIRE(rig.Settle());
+    CHECK(rig.HasBody(mesh) && rig.Material(mesh).material == BodyMaterial{});
+
+    // 다른 필드의 편집은 머티리얼을 다시 요청하지 않는다.
+    const auto requests = rig.Loader()->Stats().requests;
+    REQUIRE(recorder.ready && recorder.Undo());
+    rig.world->FlushDeferredEditEffects();
+    REQUIRE(rig.Settle());
+    CHECK(IsIce(rig.Material(mesh).material));
+    CHECK(rig.Loader()->Stats().requests == requests + 1);
+    REQUIRE(target.Edit("multiBodyOverlap", true));
+    rig.world->FlushDeferredEditEffects();
+    CHECK(rig.Loader()->Stats().requests == requests + 1);
+}
+
+// 24.3.10절: 편집하고 효과를 내기 전에 옛 요청이 끝나도 그 결과를 받는다. 참조를 되돌리면 다시
+// 요청하지 않고 준비를 마친다.
+TEST(MeshMaterial_EditDuringLoadStillSettles) {
+    LoadRig rig;
+    REQUIRE(rig.StartAssets() && rig.StartWorld(true, true, true));
+    ObjectHandle actor;
+    ObjectHandle mesh;
+    REQUIRE(rig.Spawn(MeshA, actor, mesh) && rig.Settle());
+    REQUIRE(rig.SetSurface(mesh, 0, MaterialSurfaceIce));
+    ComponentEditTarget target{rig.world.Get(), &rig.types, &rig.allocator, mesh,
+                               ObjectTypeIdOf<StaticMeshComponent>()};
+    const auto pending = [](const MeshComponent& value) noexcept {
+        return value.IsMaterialLoadPending();
+    };
+    REQUIRE(target.Of<MeshComponent>(pending));
+    REQUIRE(target.EditAsset("overrideMaterials[0]", FixedId(MaterialSurfacePlain)));
+    REQUIRE(rig.Settle());
+    REQUIRE(target.EditAsset("overrideMaterials[0]", FixedId(MaterialSurfaceIce)));
+    rig.world->FlushDeferredEditEffects();
+    REQUIRE(rig.Settle());
+    CHECK(!target.Of<MeshComponent>(pending));
+    CHECK(rig.HasBody(mesh) && IsIce(rig.Material(mesh).material));
+}
+
+// 24.3.10절: 편집한 override의 재질이 오면 body를 다시 만들어 밀도도 바뀐다(실행 중 SetMaterial은
+// 질량을 둔다 — MeshMaterial_OverrideMaterialSlotZero).
+TEST(MeshMaterial_EditedOverrideUpdatesTheMass) {
+    LoadRig rig;
+    REQUIRE(rig.StartAssets() && rig.StartWorld(true, true, true));
+    auto spawned = rig.world->SpawnActorDeferred<EmptyActor>();
+    REQUIRE(spawned);
+    auto added = rig.world->AddComponent<StaticMeshComponent>(spawned.Value());
+    REQUIRE(added);
+    const ObjectHandle mesh = added.Value();
+    REQUIRE(rig.SetMesh(mesh, MeshA) && rig.SetSurface(mesh, 0, MaterialSurfaceIce));
+    REQUIRE(rig.world->With<StaticMeshComponent>(mesh, [](StaticMeshComponent& target) noexcept {
+        target.SetMobility(ComponentMobility::Movable);
+        target.SetSimulatePhysics(true);
+        return Result<void>::Success();
+    }));
+    REQUIRE(rig.world->FinishSpawning(spawned.Value()) && rig.Settle());
+    const double iceMass = rig.BodyMass(mesh);
+    REQUIRE(iceMass > 0.0);
+
+    ComponentEditTarget target{rig.world.Get(), &rig.types, &rig.allocator, mesh,
+                               ObjectTypeIdOf<StaticMeshComponent>()};
+    REQUIRE(target.EditAsset("overrideMaterials[0]", FixedId(MaterialSurfacePlain)));
+    rig.world->FlushDeferredEditEffects();
+    CHECK(rig.BodyMass(mesh) == iceMass);
+    REQUIRE(rig.Settle());
+    CHECK(rig.Material(mesh).material == BodyMaterial{});
+    CHECK(rig.BodyMass(mesh) > 0.0 && rig.BodyMass(mesh) < iceMass);
+}
+
+// 24.3.10절: 메시의 bounds 배율 편집·undo는 bounds를 바꾼다.
+TEST(StaticMeshEdit_BoundsScaleMovesTheBounds) {
+    LoadRig rig;
+    REQUIRE(rig.StartAssets() && rig.StartWorld(true, true, true));
+    ObjectHandle actor;
+    ObjectHandle mesh;
+    REQUIRE(rig.Spawn(MeshA, actor, mesh) && rig.Settle());
+    ComponentEditTarget target{rig.world.Get(), &rig.types, &rig.allocator, mesh,
+                               ObjectTypeIdOf<StaticMeshComponent>()};
+    const auto radius = [](StaticMeshComponent& value) noexcept {
+        return value.Bounds().sphereRadius;
+    };
+    const double initial = target.Of<StaticMeshComponent>(radius);
+    REQUIRE(initial > 0.0);
+    EditRecorder recorder(target);
+    REQUIRE(target.Edit("boundsScale", 2.0f));
+    CHECK(target.Of<StaticMeshComponent>(radius) == initial * 2.0);
+    REQUIRE(recorder.ready && recorder.Undo());
+    CHECK(target.Of<StaticMeshComponent>(radius) == initial);
+}
+
+// 24.3.10절: 메시 기본 충돌을 켜는 편집은 메시 값을 바로 들이고, undo는 이름과 값을 같이 되돌린다.
+// 켜져 있는 동안 채널은 편집할 수 없고, profile을 고르면 꺼진다.
+TEST(MeshCollision_EditedUseDefaultCollision) {
+    LoadRig rig;
+    REQUIRE(rig.StartAssets() && rig.StartWorld(true, true, true));
+    ObjectHandle actor;
+    ObjectHandle mesh;
+    REQUIRE(rig.Spawn(MeshF, actor, mesh) && rig.Settle());
+    ComponentEditTarget target{rig.world.Get(), &rig.types, &rig.allocator, mesh,
+                               ObjectTypeIdOf<StaticMeshComponent>()};
+    const auto enabled = [](const StaticMeshComponent& value) noexcept {
+        return value.GetBodySettings().collisionEnabled;
+    };
+    const auto usesDefault = [](const StaticMeshComponent& value) noexcept {
+        return value.UsesDefaultCollision();
+    };
+    const CollisionEnabled initial = target.Of<StaticMeshComponent>(enabled);
+    REQUIRE(initial != CollisionEnabled::QueryOnly);
+    EditRecorder recorder(target);
+    REQUIRE(target.Edit("useDefaultCollision", true));
+    CHECK(recorder.ready && recorder.count == 3);
+    CHECK(target.Of<StaticMeshComponent>(enabled) == CollisionEnabled::QueryOnly);
+    CHECK(!target.CanEdit("bodySettings.objectType"));
+    rig.world->FlushDeferredEditEffects();
+    CHECK(rig.HasBody(mesh));
+    REQUIRE(recorder.Undo());
+    CHECK(target.Of<StaticMeshComponent>(enabled) == initial);
+    CHECK(!target.Of<StaticMeshComponent>(usesDefault));
+
+    REQUIRE(target.Edit("useDefaultCollision", true));
+    REQUIRE(target.EditText("collisionProfileName", "Pawn"));
+    CHECK(recorder.ready && recorder.count == 3);
+    CHECK(!target.Of<StaticMeshComponent>(usesDefault));
+    REQUIRE(recorder.Undo());
+    CHECK(target.Of<StaticMeshComponent>(usesDefault));
+    CHECK(target.Of<StaticMeshComponent>(enabled) == CollisionEnabled::QueryOnly);
+}
+#endif
 
 // PhysicsModule 7.1.32절 PH7b1b override 수 상한: override가 ComponentMaterialSlotCount를 넘으면
 // 등록을 거부한다(오류 로그 — 조용히 자르지 않는다). 등록된 동안 상한 밖 슬롯을 정하면

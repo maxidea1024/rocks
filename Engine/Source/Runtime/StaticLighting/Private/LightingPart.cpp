@@ -7,6 +7,7 @@
 #include <Core/Move.h>
 #include <Serialization/StickyArchiveReader.h>
 #include <Serialization/StickyArchiveWriter.h>
+#include <StaticLighting/Volume/PackedVolumeLayers.h>
 
 #include "LightingTables.h"
 
@@ -33,8 +34,8 @@ using BulkNumbers = HashMap<uint32, uint32>;
 
 class PartWriter {
 public:
-    PartWriter(Allocator& allocator, const BulkNumbers& numbers) noexcept
-        : archive(allocator), numbers_(numbers) {
+    PartWriter(Allocator& allocator, const BulkNumbers& numbers, bool isVolumePacked) noexcept
+        : archive(allocator), numbers_(numbers), isVolumePacked_(isVolumePacked) {
     }
 
     void Vector(const Vec4& value) noexcept {
@@ -80,8 +81,14 @@ public:
         archive.U32(number != nullptr ? *number : NoBulk);
     }
 
+    // 이은 볼륨이면 번호 대신 층이 있는지만 적는다.
     void Layer(const VolumeLightmapLayer& layer) noexcept {
         archive.U8(layer.pixelFormat);
+        if (isVolumePacked_) {
+            archive.U8(layer.IsEmpty() ? uint8{0} : uint8{1});
+            return;
+        }
+
         Bulk(layer.data);
     }
 
@@ -90,6 +97,7 @@ public:
 
 private:
     const BulkNumbers& numbers_;
+    bool isVolumePacked_;
 };
 
 class PartReader {
@@ -147,9 +155,23 @@ public:
         ref = bulk_[number];
     }
 
-    void Layer(VolumeLightmapLayer& layer) noexcept {
+    // dimensions는 이은 볼륨에서 층의 크기를 정한다. 크기의 합은 PackedVolumeValid가 본다.
+    void Layer(VolumeLightmapLayer& layer, const IntVec3& dimensions) noexcept {
         layer.pixelFormat = archive.U8();
-        Bulk(layer.data);
+        if (packedVolume.IsEmpty()) {
+            Bulk(layer.data);
+            return;
+        }
+
+        const uint8 exists = archive.U8();
+        corrupt = corrupt || exists > 1;
+        if (exists == 0) {
+            return;
+        }
+
+        layer.data.bulkId = packedVolume.bulkId;
+        corrupt = corrupt || !static_lighting::VolumeLayerBytes(dimensions, layer.Format(),
+                                                                layer.data.rawBytes);
     }
 
     bool Broken() const noexcept {
@@ -157,6 +179,8 @@ public:
     }
 
     StickyArchiveReader archive;
+    // 볼륨의 벽돌 층을 이은 bulk다(LightingPart::packedVolume).
+    BulkDataRef packedVolume;
     bool corrupt = false;
 
 private:
@@ -250,13 +274,10 @@ void WriteVolume(PartWriter& writer, const VolumeLightmapEntry& entry) noexcept 
     writer.Layer(data.indirection);
     writer.archive.I32(data.brickSize);
     writer.Vector(data.brickDataDimensions);
-    writer.Layer(data.ambientVector);
-    for (const VolumeLightmapLayer& layer : data.shCoefficients) {
-        writer.Layer(layer);
+    for (usize index = 0; index < PackedVolumeLayerCount; ++index) {
+        writer.Layer(PackedVolumeLayer(data, index));
     }
 
-    writer.Layer(data.skyBentNormal);
-    writer.Layer(data.directionalLightShadowing);
     writer.Count(data.subLevelBrickPositions.Size());
     for (const IntVec3& position : data.subLevelBrickPositions) {
         writer.Vector(position);
@@ -274,16 +295,13 @@ Result<void> ReadVolume(PartReader& reader, VolumeLightmapEntry& entry) noexcept
     reader.Vector(data.bounds.min);
     reader.Vector(data.bounds.max);
     reader.Vector(data.indirectionDimensions);
-    reader.Layer(data.indirection);
+    reader.Layer(data.indirection, data.indirectionDimensions);
     data.brickSize = reader.archive.I32();
     reader.Vector(data.brickDataDimensions);
-    reader.Layer(data.ambientVector);
-    for (VolumeLightmapLayer& layer : data.shCoefficients) {
-        reader.Layer(layer);
+    for (usize index = 0; index < PackedVolumeLayerCount; ++index) {
+        reader.Layer(PackedVolumeLayer(data, index), data.brickDataDimensions);
     }
 
-    reader.Layer(data.skyBentNormal);
-    reader.Layer(data.directionalLightShadowing);
     const uint32 positions = reader.Count(IntVectorBytes);
     if (auto sized = data.subLevelBrickPositions.TryResize(positions); !sized) {
         return sized;
@@ -303,6 +321,34 @@ Result<void> ReadVolume(PartReader& reader, VolumeLightmapEntry& entry) noexcept
     }
 
     return Result<void>::Success();
+}
+
+// packedVolume이 비었거나, 볼륨이 색인 없는 항목 하나이고 그 층들이 bulk를 꼭 채우는지다.
+bool PackedVolumeValid(const LightingPart& part) noexcept {
+    const BulkDataRef& packed = part.packedVolume;
+    if (packed.IsEmpty()) {
+        return true;
+    }
+
+    if (part.volumes.Size() != 1 || !part.volumes[0].data.indirection.IsEmpty()) {
+        return false;
+    }
+
+    uint64 rest = packed.rawBytes;
+    for (usize index = 0; index < PackedVolumeLayerCount; ++index) {
+        const BulkDataRef& layer = PackedVolumeLayer(part.volumes[0].data, index).data;
+        if (layer.IsEmpty()) {
+            continue;
+        }
+
+        if (layer.bulkId != packed.bulkId || layer.rawBytes > rest) {
+            return false;
+        }
+
+        rest -= layer.rawBytes;
+    }
+
+    return rest == 0;
 }
 
 Result<void> Corrupt() noexcept {
@@ -375,12 +421,15 @@ Result<void> Read(Span<const uint8> bytes, Span<const BulkDataRef> bulk,
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
+    reader.Bulk(reader.packedVolume);
+    out.packedVolume = reader.packedVolume;
     if (auto read = ReadSections(reader, out); !read) {
         return read;
     }
 
     return static_lighting::LightingTablesValid(out.atlases.Size(), out.instances.View(),
-                                                out.lights.View(), out.volumes.View())
+                                                out.lights.View(), out.volumes.View()) &&
+                   PackedVolumeValid(out)
                ? Result<void>::Success()
                : Corrupt();
 }
@@ -390,6 +439,7 @@ void Clear(LightingPart& part) noexcept {
     part.instances.Clear();
     part.lights.Clear();
     part.volumes.Clear();
+    part.packedVolume = BulkDataRef{};
 }
 
 } // namespace lighting_part
@@ -400,7 +450,7 @@ Result<void> WriteLightingPart(const LightingPart& part, Span<const BulkDataRef>
     out.Clear();
     if (!static_lighting::LightingTablesValid(part.atlases.Size(), part.instances.View(),
                                               part.lights.View(), part.volumes.View()) ||
-        bulk.Size() >= NoBulk) {
+        !PackedVolumeValid(part) || bulk.Size() >= NoBulk) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -412,9 +462,10 @@ Result<void> WriteLightingPart(const LightingPart& part, Span<const BulkDataRef>
         }
     }
 
-    PartWriter writer(out.GetAllocator(), numbers);
+    PartWriter writer(out.GetAllocator(), numbers, !part.packedVolume.IsEmpty());
     writer.archive.U32(Magic);
     writer.archive.U32(LightingPartFormatVersion);
+    writer.Bulk(part.packedVolume);
     writer.Count(part.atlases.Size());
     for (const LightingAtlasTextures& atlas : part.atlases) {
         writer.archive.Id(atlas.hqCoefficients.value);

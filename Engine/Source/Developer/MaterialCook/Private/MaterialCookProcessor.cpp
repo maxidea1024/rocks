@@ -3,6 +3,7 @@
 
 #include <Base/Compiler.h>
 
+#include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
@@ -14,6 +15,8 @@
 #include <AssetRuntime/Package.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
+#include <Material/MaterialBase.generated.h>
+#include <Material/MaterialFunctionBase.generated.h>
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
 #include <MaterialCompiler/MaterialConstants.h>
@@ -30,6 +33,7 @@
 #include <MaterialCook/MaterialUsageDerivation.h>
 #include <MaterialCook/MaterialCookSources.h>
 #include <MaterialCook/MaterialCookTarget.h>
+#include <MaterialCook/MaterialNodePreview.h>
 #include <MaterialCook/MaterialReferenceSync.h>
 #include <MaterialCook/MaterialShaderBundleRecord.h>
 #include <MaterialCook/MaterialStaticVariant.h>
@@ -38,7 +42,15 @@
 #include <MaterialCook/MaterialTranslationNugget.h>
 #include <MaterialSchema/MaterialArtifact.generated.h>
 #include <MaterialSchema/MaterialConstantProgram.h>
+#include <MaterialSchema/MaterialNodeLibrary.h>
 #include <MaterialSchema/MaterialSchemaModule.h>
+#include <Material/ParameterCollection.generated.h>
+#include <Material/SubsurfaceProfile.generated.h>
+#include <Material/SpecularProfile.generated.h>
+#include <Material/ToonProfile.generated.h>
+#include <Texture/SparseVolumeTexture.generated.h>
+#include <Texture/Texture.generated.h>
+#include <Base/InitializerList.h>
 #include <ShaderCore/ShaderType.h>
 
 // Material 쿠킹 처리기다(Docs/Design/MaterialSystem 12.8절 MS3d3).
@@ -125,7 +137,7 @@ void LogDiagnostic(AssetId target, const MaterialTranslationDiagnostic& diagnost
 }
 
 #if ROCKS_WITH_EDITOR_DATA
-// Cook 한 번의 상태다(12.8절 MS3d3 2–9단계). 읽기 borrow 동안 Build가 모으기·번역·파라미터 표·
+// Cook 한 번의 상태다(12.8절 MS3d3 2–9단계). 읽기 borrow 동안 Build가 모으기·번역·파라미터 테이블·
 // artifact·셰이더 묶음 Record를 만들고, Cook이 쓰기 사본으로 넣는다.
 class MaterialCookRun {
 public:
@@ -138,7 +150,7 @@ public:
           assetId_(context.entry != nullptr ? context.entry->id : AssetId{}), graphAsset_(assetId_),
           sources_(*context.allocator), values_(*context.allocator), targets_(*context.allocator),
           artifactRecords_(*context.allocator), seen_(*context.allocator),
-          statics_(*context.allocator), tables_(*context.allocator) {
+          statics_(*context.allocator), references_(*context.allocator) {
     }
 
     // static 변형 인스턴스의 실행으로 바꾼다(12.9절 MS6b 8항 — 그래프·참조·선언 사용 대상은 루트
@@ -159,6 +171,12 @@ public:
                                  : Span<const material::MaterialLayerOverride>();
     }
 
+    // 변형의 유효 칠 layer weight다(지형 14.6.2절).
+    Span<const material::MaterialStaticLayerWeight> LayerWeights() const noexcept {
+        return variant_ != nullptr ? variant_->layerWeights.View()
+                                   : Span<const material::MaterialStaticLayerWeight>();
+    }
+
     bool OverridesLayers() const noexcept {
         return variant_ != nullptr && variant_->overridesLayers;
     }
@@ -168,7 +186,37 @@ public:
         return variant_ != nullptr ? variant_->traits : material.traits;
     }
 
-    // 번역 대상이 있는가(형식이 하나도 없는 프로필 — 전용 서버·형식이 빈 backend — 는 빈 표다).
+    // 머티리얼 전체 대신 노드 하나를 보이는 사본이면 그 노드로 바꾼다(MaterialEditor 12.5b절
+    // MED49). 변형이면 루트의 노드다: 함수 인스턴스의 미리보기(15.7절)다. 노드를 지운 편집이 사본에
+    // 먼저 닿을 수 있어, 없는 노드면 전체를 쿠킹한다.
+    void SelectViewedNode(const Material& material) noexcept {
+        viewedNode_ = {};
+        const Guid wanted =
+            context_.entry != nullptr ? context_.entry->copyUse.previewNode : Guid{};
+        if (wanted == Guid{}) {
+            return;
+        }
+
+        for (const nodegraph::Graph& graph : material.graph.graphs) {
+            for (const nodegraph::GraphNode& node : graph.nodes) {
+                if (node.id == wanted) {
+                    viewedNode_ = wanted;
+                    return;
+                }
+            }
+        }
+
+        Log::Info(LogMaterialCook,
+                  "Material {Asset} has no node {Node} to preview; the whole material is cooked",
+                  assetId_, wanted);
+    }
+
+    bool IsViewingNode() const noexcept {
+        return !(viewedNode_ == Guid{});
+    }
+
+    // 번역 대상이 있는가(형식이 하나도 없는 프로필 — 전용 서버·형식이 빈 backend — 는 빈
+    // 테이블이다).
     bool HasTargets() const noexcept {
         return !targets_.IsEmpty();
     }
@@ -181,50 +229,33 @@ public:
         return targets_.TryPushBack(entry);
     }
 
-    // 모으기와 참조 동기화 대조다(2단계).
+    // 모으기다(2단계). artifact의 텍스처·컬렉션·profile 번호 공간도 함께 만든다(Material은 자기 표,
+    // 변형은 루트 표 ++ 사슬 레이어 표).
     Result<void> Gather(ObjectHandle asset, const Material& material) noexcept {
-        const MaterialCookGatherContext gather{context_.registry, context_.access,
-                                               context_.dependencies};
-        // 모으기·참조 동기화 대조·변형 static 값 거르기는 조명 굽기와 같은 함수다(12.10절 끝 개정
-        // 145).
+        const MaterialCookGatherContext gather = GatherContext();
+        // 모으기·참조 표·변형 static 값 거르기는 조명 굽기와 같은 함수다(12.10절 끝 개정 145).
         const detail::MaterialTranslationGatherInputs inputs{
             &gather,  &catalog_,   variant_ != nullptr ? instance_ : asset,
             variant_, graphAsset_, &material};
-        AssetId missing{};
-        auto inSync =
-            detail::GatherMaterialTranslation(allocator_, inputs, sources_, statics_, missing);
-        if (!inSync) {
-            return CookFail(context_, AssetDiagnosticCode::None, inSync.Error());
+        if (auto gathered = detail::GatherMaterialTranslation(allocator_, inputs, sources_,
+                                                              statics_, references_);
+            !gathered) {
+            return CookFail(context_, AssetDiagnosticCode::None, gathered.Error());
         }
 
-        if (!inSync.Value()) {
-            if (variant_ != nullptr) {
-                Log::Error(LogMaterialCook,
-                           "Material instance {Asset} references {Missing} that is not in the root "
-                           "material {Root} or the instance layer references; save the instance "
-                           "again",
-                           assetId_, missing, graphAsset_);
-            } else {
-                Log::Error(LogMaterialCook,
-                           "Material {Asset} references {Missing} that is not in its reference "
-                           "fields; save the material again",
-                           graphAsset_, missing);
-            }
-
-            return CookFail(context_, AssetDiagnosticCode::MaterialReferencesOutOfSync,
-                            ErrorCode::InvalidArgument, missing);
-        }
-
-        // artifact 텍스처·컬렉션·profile 번호 공간이다(Material은 자기 표, 변형은 루트 표 ++ 사슬
-        // 레이어 표).
-        if (auto tables =
-                ResolveMaterialReferenceTables(*context_.registry, context_.access,
-                                               variant_ != nullptr ? instance_ : asset, tables_);
-            !tables) {
-            return CookFail(context_, AssetDiagnosticCode::None, tables.Error());
-        }
-
+        hasReferences_ = true;
         return Result<void>::Success();
+    }
+
+    // 다시 만든 참조 테이블을 asset의 필드와 맞바꾼다(12.8절 개정 184 — 쓰기 앞뒤에 한 번씩
+    // 부른다). 번역하지 않았으면(대상 없음, 변형이 아닌 인스턴스) 저장된 필드를 그대로 둔다.
+    Result<void> ExchangeReferences(ObjectHandle asset) noexcept {
+        if (!hasReferences_) {
+            return Result<void>::Success();
+        }
+
+        bool changed = false;
+        return ExchangeMaterialReferences(GatherContext(), asset, references_.own, changed);
     }
 
     // 대상마다 값을 정한다(4–6단계 — 공유·너겟·번역·verify·진단 재생·의존 대조).
@@ -238,15 +269,17 @@ public:
         return Result<void>::Success();
     }
 
-    // 파라미터 표·artifact·(형식, 품질) 표·셰이더 묶음 Record다(7–9단계).
+    // 파라미터 테이블·artifact·(형식, 품질) 테이블·셰이더 묶음 Record다(7–9단계).
     Result<void> Assemble(const Material& material) noexcept {
         MaterialTranslationLinkInputs inputs;
         inputs.catalog = &catalog_.Catalog();
         inputs.root = &material.graph;
         inputs.rootAsset = graphAsset_;
         inputs.sources = &sources_;
-        inputs.references = &tables_;
+        inputs.references = &references_.all;
         inputs.asset = assetId_;
+        // 보이지 않는 파라미터는 표에 넣지 않는다.
+        inputs.translatedOnly = IsViewingNode();
         MaterialTranslationLinker linker(allocator_, inputs);
         for (const UniquePtr<MaterialTranslationValue>& value : values_) {
             if (auto added = linker.AddOrigins(value->origins.View()); !added) {
@@ -303,7 +336,7 @@ public:
         return Result<void>::Success();
     }
 
-    // 셰이더 묶음 Record를 Put한다(9단계 — 너겟이 없으면 MS3d4의 실행 안 표가 대신한다).
+    // 셰이더 묶음 Record를 Put한다(9단계 — 너겟이 없으면 MS3d4의 실행 안 테이블이 대신한다).
     Result<void> PutBundles() noexcept {
         NuggetCache* nuggets = context_.nuggets;
         if (nuggets == nullptr || targets_.IsEmpty()) {
@@ -361,43 +394,21 @@ public:
     MaterialShaderBundleRecord bundles;
 
 private:
+    MaterialCookGatherContext GatherContext() const noexcept {
+        return {context_.registry, context_.access, context_.dependencies, &catalog_.Nodes()};
+    }
+
     // 사용 대상 정점 입력 이름을 셰이더 타입 id(ShaderTypeNameHash)로 Record에 담는다(12.8절
     // MSR20 — 등록 전인 타입 이름도 담는다: 셰이더 컴파일이 등록된 타입만 짝짓는다).
     Result<void> RecordVertexInputs(const Material& material) noexcept {
+        // 선언 다음에 색인 역방향 Hard 참조자의 정점 입력 태그다(12.8절 MS3g). 변형은 자기 AssetId
+        // 아래만 유도한다(12.9절 MS6b 3항).
         NamePool& names = *context_.registry->Names();
-        bundles.vertexInputTypes.Clear();
-        for (const Name& input : material.usage.vertexInputs) {
-            auto lease = names.Acquire(input);
-            if (!lease) {
-                return Result<void>::Failure(lease.Error());
-            }
-
-            const uint64 id = shader::ShaderTypeNameHash(lease.Value().View());
-            if (auto pushed = bundles.vertexInputTypes.TryPushBack(id); !pushed) {
-                return pushed;
-            }
-        }
-
-        // 색인 역방향 Hard 참조자의 정점 입력 태그를 더한다(12.8절 MS3g — 선언 다음, 같은 id는 한
-        // 번). 변형은 자기 AssetId 아래만 유도한다(12.9절 MS6b 3항).
         Array<uint64> derivedIds(allocator_);
-        if (context_.index != nullptr) {
-            Array<String> derived(allocator_);
-            if (auto listed = DeriveMaterialVertexInputs(*context_.index, assetId_, derived);
-                !listed) {
-                return listed;
-            }
-
-            for (const String& name : derived) {
-                const uint64 id = shader::ShaderTypeNameHash(name.View());
-                if (auto added = AddVertexInput(id); !added) {
-                    return added;
-                }
-
-                if (auto pushed = derivedIds.TryPushBack(id); !pushed) {
-                    return pushed;
-                }
-            }
+        if (auto collected = CollectMaterialVertexInputs(names, material, context_.index, assetId_,
+                                                         bundles.vertexInputTypes, &derivedIds);
+            !collected) {
+            return collected;
         }
 
         if (variant_ != nullptr) {
@@ -406,50 +417,9 @@ private:
             }
         }
 
-        if (auto added = AddImpliedStaticMeshInput(); !added) {
-            return added;
-        }
-
-        return AddImpliedPolyteInput();
-    }
-
-    // Polyte를 켠 대상은 정적 메시에 쓰는 머티리얼마다 Polyte 판을
-    // 더한다(Docs/Design/Polyte 6.2.3절). 어느 메시가 Polyte인지는 메시 설정이라, 머티리얼은 메시를
-    // 묻지 않고 늘 준비한다.
-    Result<void> AddImpliedPolyteInput() noexcept {
-        if (context_.profile == nullptr || !context_.profile->polyte) {
-            return Result<void>::Success();
-        }
-
-        const uint64 staticMesh = shader::ShaderTypeNameHash(material::StaticMeshVertexInputName);
-        for (const uint64 id : bundles.vertexInputTypes) {
-            if (id == staticMesh) {
-                return AddVertexInput(shader::ShaderTypeNameHash(material::PolyteVertexInputName));
-            }
-        }
-
-        return Result<void>::Success();
-    }
-
-    // 스킨이나 입자 입력이 있으면 기본 StaticMesh 입력을 더한다(8.4절 개정 126·167 — UE
-    // LocalVertexFactory skin cache passthrough, 렌더러가 그 pass를 열기 전에 기본 pass 완전성을
-    // 본다). 최종 목록에서 판정한다.
-    Result<void> AddImpliedStaticMeshInput() noexcept {
-        const uint64 skinned = shader::ShaderTypeNameHash(material::SkinnedMeshVertexInputName);
-        const uint64 morph = shader::ShaderTypeNameHash(material::SkinnedMeshMorphVertexInputName);
-        const uint64 cloth = shader::ShaderTypeNameHash(material::SkinnedMeshClothVertexInputName);
-        const uint64 sprite = shader::ShaderTypeNameHash(material::PlumeSpriteVertexInputName);
-        const uint64 ribbon = shader::ShaderTypeNameHash(material::PlumeRibbonVertexInputName);
-        const uint64 mesh = shader::ShaderTypeNameHash(material::PlumeMeshVertexInputName);
-        for (const uint64 id : bundles.vertexInputTypes) {
-            if (id == skinned || id == morph || id == cloth || id == sprite || id == ribbon ||
-                id == mesh) {
-                return AddVertexInput(
-                    shader::ShaderTypeNameHash(material::StaticMeshVertexInputName));
-            }
-        }
-
-        return Result<void>::Success();
+        // 최종 목록에서 판정한다.
+        return AddImpliedVertexInputs(bundles.vertexInputTypes,
+                                      context_.profile != nullptr && context_.profile->polyte);
     }
 
     // 변형 사용 대상 override를 적용한다(derivedIds는 경고에 쓰는 유도 입력이다).
@@ -474,14 +444,8 @@ private:
                 }
             }
 
-            for (usize index = 0; index < bundles.vertexInputTypes.Size(); ++index) {
-                if (bundles.vertexInputTypes[index] == id) {
-                    if (auto removed = bundles.vertexInputTypes.TryRemoveAt(index); !removed) {
-                        return removed;
-                    }
-
-                    break;
-                }
+            if (auto removed = RemoveVertexInput(id); !removed) {
+                return removed;
             }
         }
 
@@ -491,7 +455,8 @@ private:
                 return Result<void>::Failure(lease.Error());
             }
 
-            if (auto added = AddVertexInput(shader::ShaderTypeNameHash(lease.Value().View()));
+            if (auto added = AddVertexInputOnce(bundles.vertexInputTypes,
+                                                shader::ShaderTypeNameHash(lease.Value().View()));
                 !added) {
                 return added;
             }
@@ -500,15 +465,15 @@ private:
         return Result<void>::Success();
     }
 
-    // 정점 입력 id를 Record에 더한다(이미 있으면 그대로).
-    Result<void> AddVertexInput(uint64 id) noexcept {
-        for (const uint64 existing : bundles.vertexInputTypes) {
-            if (existing == id) {
-                return Result<void>::Success();
+    // 정점 입력 id를 Record에서 뺀다(없으면 그대로).
+    Result<void> RemoveVertexInput(uint64 id) noexcept {
+        for (usize index = 0; index < bundles.vertexInputTypes.Size(); ++index) {
+            if (bundles.vertexInputTypes[index] == id) {
+                return bundles.vertexInputTypes.TryRemoveAt(index);
             }
         }
 
-        return bundles.vertexInputTypes.TryPushBack(id);
+        return Result<void>::Success();
     }
 
     Result<void> TranslateTarget(const Material& material, usize index) noexcept {
@@ -524,7 +489,9 @@ private:
         desc.statics = statics_.View();
         desc.layers = Layers();
         desc.overridesLayers = OverridesLayers();
+        desc.layerWeights = LayerWeights();
         desc.target = target.target;
+        desc.previewNode = viewedNode_;
         desc.sources = &sources_;
         desc.attributes = attributes_;
         NuggetCache* nuggets = context_.nuggets;
@@ -688,12 +655,13 @@ private:
     }
 
     // 번역 → 생성 원문 → 상수 → traits → 값이다. 번역 오류면 MaterialTranslationFailed,
-    // 번역 의존이 모은 참조 밖이면 MaterialDependencyUndeclared다.
+    // 번역 의존이 모은 참조 밖이면 MaterialDependencyUndeclared다. 노드를 보이는 사본이면 그 노드의
+    // 색을 Unlit으로 번역하고, 속성 집합이나 표면이면 조명을 받게 한 번 더 번역한다.
     Result<void> TranslateValue(const Material& material,
                                 const material::MaterialTranslationTarget& target,
                                 MaterialTranslationValue& out) noexcept {
         NamePool& names = *context_.registry->Names();
-        const material::MaterialTraitsDesc& traitsDesc = Traits(material);
+        material::MaterialTraitsDesc traitsDesc = Traits(material);
         material::MaterialTranslationInput input{material.graph,
                                                  catalog_.Catalog(),
                                                  names,
@@ -707,10 +675,16 @@ private:
                                                  &sources_};
         input.layers = Layers();
         input.overridesLayers = OverridesLayers();
+        input.layerWeights = LayerWeights();
         input.sparseVolumeTextures = sources_.SparseVolumeTextures();
+        input.previewNode = viewedNode_;
+        input.nodes = &catalog_.Nodes();
         material::MaterialTranslation translation(allocator_);
-        if (auto translated = material::TranslateMaterial(allocator_, input, translation);
-            !translated) {
+        const Result<void> translated =
+            IsViewingNode()
+                ? TranslateNodeView(allocator_, Traits(material), input, traitsDesc, translation)
+                : material::TranslateMaterial(allocator_, input, translation);
+        if (!translated) {
             return CookFail(context_, AssetDiagnosticCode::None, translated.Error());
         }
 
@@ -958,40 +932,181 @@ private:
     ObjectHandle instance_{};
     Array<material::MaterialStaticParameterValue> statics_;
     // artifact 번호 공간이다(Gather가 채운다).
-    MaterialReferenceTables tables_;
+    MaterialCookReferenceTables references_;
+    bool hasReferences_ = false;
+    // 머티리얼 전체 대신 보일 노드다(없으면 0).
+    Guid viewedNode_{};
 };
 #endif
+
+} // namespace
+
+namespace {
+
+// 노드 정의 서명(종류·schema·lowering 버전)이다. 엔진 노드는 정의 순, 등록한 노드는 그 뒤에 종류
+// 이름 순이다(모듈을 올리는 순서가 키를 바꾸지 않게). 등록이 없으면 엔진 노드만 쓴 것과 같다.
+Result<void> WriteNodeDefinitions(NuggetKeyWriter& writer,
+                                  const material::MaterialNodeSnapshot& nodes,
+                                  Allocator& allocator) noexcept {
+    Array<const material::MaterialNodeDefinition*> registered(allocator);
+    for (const material::MaterialNodeGroup& group : nodes.RegisteredGroups()) {
+        for (const Span<const material::MaterialNodeDefinition> list : group.definitions) {
+            for (const material::MaterialNodeDefinition& definition : list) {
+                if (auto pushed = registered.TryPushBack(&definition); !pushed) {
+                    return pushed;
+                }
+            }
+        }
+    }
+
+    algo::Sort(registered.View(), [](const material::MaterialNodeDefinition* left,
+                                     const material::MaterialNodeDefinition* right) noexcept {
+        return CompareIgnoringAsciiCase(left->type, right->type) < 0;
+    });
+
+    const Span<const Span<const material::MaterialNodeDefinition>> builtin =
+        nodes.Groups()[0].definitions;
+    uint64 count = registered.Size();
+    for (const Span<const material::MaterialNodeDefinition> list : builtin) {
+        count += list.Size();
+    }
+
+    writer.WriteList(count);
+    for (const Span<const material::MaterialNodeDefinition> list : builtin) {
+        for (const material::MaterialNodeDefinition& definition : list) {
+            WriteMaterialNodeSignature(writer, nodes, definition);
+        }
+    }
+
+    for (const material::MaterialNodeDefinition* definition : registered) {
+        WriteMaterialNodeSignature(writer, nodes, *definition);
+    }
+
+    return Result<void>::Success();
+}
 
 } // namespace
 
 MaterialCookProcessor::MaterialCookProcessor(
     Allocator& allocator, Span<const shader::ShaderFormatFacts> formats,
     const material::MaterialAttributeTable* attributes) noexcept
-    : allocator_(&allocator), formats_(formats), attributes_(attributes) {
+    : allocator_(&allocator), formats_(formats), attributes_(attributes),
+      nodesListener_(material::MaterialNodeLibrary::Get(), this,
+                     &MaterialCookProcessor::OnNodesChanged) {
 }
 
 MaterialCookProcessor::~MaterialCookProcessor() = default;
 
-Result<const MaterialCookCatalog*>
-MaterialCookProcessor::CatalogFor(NamePool& names) const noexcept {
-    if (catalog_ && catalogNames_ == &names) {
-        return Result<const MaterialCookCatalog*>::Success(catalog_.Get());
+Result<void> MaterialCookProcessor::BeginPass() const noexcept {
+    auto current = material::MaterialNodeLibrary::Get().Current();
+    if (!current) {
+        return Result<void>::Failure(current.Error());
     }
 
-    catalog_.Reset();
-    catalogNames_ = nullptr;
-    auto made = UniquePtr<MaterialCookCatalog>::TryMake(*allocator_, *allocator_, names);
+    // 놓는 catalog는 lock 밖에서 없앤다(lease를 돌려주는 콜백이 lock 안에서 돌지 않게 한다).
+    SharedPtr<const MaterialCookCatalog> dropped;
+    platform::LockGuard lock(nodesMutex_);
+    if (pinCount_ == 0) {
+        pinned_ = Move(current.Value());
+        if (catalog_ && catalog_->Nodes().Revision() != pinned_->Revision()) {
+            dropped = Move(catalog_);
+            catalog_.Reset();
+        }
+    }
+
+    ++pinCount_;
+    return Result<void>::Success();
+}
+
+void MaterialCookProcessor::EndPass() const noexcept {
+    SharedPtr<const material::MaterialNodeSnapshot> unpinned;
+    SharedPtr<const MaterialCookCatalog> dropped;
+    platform::LockGuard lock(nodesMutex_);
+    if (pinCount_ == 0 || --pinCount_ != 0) {
+        return;
+    }
+
+    unpinned = Move(pinned_);
+    pinned_.Reset();
+    // pass 도중 등록이 바뀌었으면 알림이 catalog를 남겨 두었다. 여기서 놓는다.
+    if (catalog_ &&
+        catalog_->Nodes().Revision() != material::MaterialNodeLibrary::Get().Revision()) {
+        dropped = Move(catalog_);
+        catalog_.Reset();
+    }
+}
+
+uint64 MaterialCookProcessor::NodeRevision() const noexcept {
+    platform::LockGuard lock(nodesMutex_);
+    return pinned_ ? pinned_->Revision() : material::MaterialNodeLibrary::Get().Revision();
+}
+
+bool MaterialCookProcessor::HoldsNodesForTest() const noexcept {
+    platform::LockGuard lock(nodesMutex_);
+    return pinned_ || catalog_;
+}
+
+void MaterialCookProcessor::OnNodesChanged(void* context) noexcept {
+    const auto* self = static_cast<const MaterialCookProcessor*>(context);
+    SharedPtr<const MaterialCookCatalog> dropped;
+    platform::LockGuard lock(self->nodesMutex_);
+    if (self->pinCount_ == 0) {
+        dropped = Move(self->catalog_);
+        self->catalog_.Reset();
+    }
+}
+
+Result<SharedPtr<const material::MaterialNodeSnapshot>>
+MaterialCookProcessor::Nodes() const noexcept {
+    {
+        platform::LockGuard lock(nodesMutex_);
+        if (pinned_) {
+            return Result<SharedPtr<const material::MaterialNodeSnapshot>>::Success(pinned_);
+        }
+    }
+
+    return material::MaterialNodeLibrary::Get().Current();
+}
+
+Result<SharedPtr<const MaterialCookCatalog>>
+MaterialCookProcessor::CatalogFor(NamePool& names) const noexcept {
+    using Out = Result<SharedPtr<const MaterialCookCatalog>>;
+    auto nodes = Nodes();
+    if (!nodes) {
+        return Out::Failure(nodes.Error());
+    }
+
+    const uint64 revision = nodes.Value()->Revision();
+    {
+        platform::LockGuard lock(nodesMutex_);
+        if (catalog_ && catalogNames_ == &names && catalog_->Nodes().Revision() == revision) {
+            return Out::Success(catalog_);
+        }
+    }
+
+    auto made = SharedPtr<MaterialCookCatalog>::TryMake(*allocator_, *allocator_, names,
+                                                        Move(nodes.Value()));
     if (!made) {
-        return Result<const MaterialCookCatalog*>::Failure(made.Error());
+        return Out::Failure(made.Error());
     }
 
     if (auto initialized = made.Value()->Initialize(); !initialized) {
-        return Result<const MaterialCookCatalog*>::Failure(initialized.Error());
+        return Out::Failure(initialized.Error());
     }
 
-    catalog_ = Move(made.Value());
-    catalogNames_ = &names;
-    return Result<const MaterialCookCatalog*>::Success(catalog_.Get());
+    SharedPtr<const MaterialCookCatalog> catalog(Move(made.Value()));
+    SharedPtr<const MaterialCookCatalog> dropped;
+    platform::LockGuard lock(nodesMutex_);
+    // 만드는 사이 등록이 바뀌었으면 이 호출만 쓰고 남기지 않는다(알림은 이미 지나갔다).
+    const uint64 kept =
+        pinned_ ? pinned_->Revision() : material::MaterialNodeLibrary::Get().Revision();
+    if (kept == revision) {
+        dropped = Move(catalog_);
+        catalog_ = catalog;
+        catalogNames_ = &names;
+    }
+
+    return Out::Success(Move(catalog));
 }
 
 Result<bool> MaterialCookProcessor::WriteDerivedKey(NuggetKeyWriter& writer,
@@ -1003,13 +1118,18 @@ Result<bool> MaterialCookProcessor::WriteDerivedKey(NuggetKeyWriter& writer,
     }
 
     // 유도가 없으면 쓰지 않는다(cookKey가 사용 대상 없는 머티리얼에서 바뀌지 않는다).
-    if (inputs.IsEmpty()) {
+    const Guid viewed = entry.copyUse.previewNode;
+    if (inputs.IsEmpty() && viewed == Guid{}) {
         return Result<bool>::Success(false);
     }
 
     writer.WriteList(inputs.Size());
     for (const String& name : inputs) {
         writer.WriteString(name.View());
+    }
+
+    if (!(viewed == Guid{})) {
+        writer.WriteGuid(viewed);
     }
 
     return Result<bool>::Success(true);
@@ -1029,24 +1149,15 @@ void MaterialCookProcessor::WriteSettingsKey(NuggetKeyWriter& writer,
     writer.WriteU32(MaterialTranslationValueVersion);
     writer.WriteU32(MaterialShaderSetFormatVersion);
     writer.WriteU32(MaterialShaderBundleRecordVersion);
-    // 엔진 노드 정의 서명(종류·schema·lowering 버전 — 정의 순)이다.
-    uint64 definitions = 0;
-    for (const Span<const material::MaterialNodeDefinition> group :
-         material::BuiltinMaterialNodeGroups()) {
-        definitions += group.Size();
+    if (auto nodes = Nodes(); !nodes) {
+        writer.Fail(nodes.Error());
+        return;
+    } else if (auto written = WriteNodeDefinitions(writer, *nodes.Value(), *allocator_); !written) {
+        writer.Fail(written.Error());
+        return;
     }
 
-    writer.WriteList(definitions);
-    for (const Span<const material::MaterialNodeDefinition> group :
-         material::BuiltinMaterialNodeGroups()) {
-        for (const material::MaterialNodeDefinition& definition : group) {
-            writer.WriteString(definition.type);
-            writer.WriteU32(definition.schemaVersion);
-            writer.WriteU32(definition.loweringVersion);
-        }
-    }
-
-    // custom 속성 표 서명이다.
+    // custom 속성 테이블 서명이다.
     if (auto signature = WriteMaterialAttributeSignature(writer, attributes_); !signature) {
         writer.Fail(signature.Error());
         return;
@@ -1063,6 +1174,39 @@ void MaterialCookProcessor::WriteSettingsKey(NuggetKeyWriter& writer,
         writer.WriteBool((shader::ShaderRenderPathsForFormat(renderPaths_, facts.features) &
                           shader::ShaderRenderPathDeferredLayered) != 0);
     }
+}
+
+CookDependencyRule
+MaterialCookProcessor::ClassifyBuildDependency(const AssetIndexEntry& entry,
+                                               const TargetProfile& profile,
+                                               const AssetIndexEntry& target) const noexcept {
+    (void)entry;
+    (void)profile;
+    if (types_ == nullptr || target.type == TypeId{}) {
+        return CookDependencyRule::Default;
+    }
+
+    // 이 프로세스에 없는 타입은 따라가지 않는다.
+    auto type = types_->Acquire(target.type);
+    if (!type) {
+        return CookDependencyRule::Default;
+    }
+
+    for (const TypeId expanded : {TypeIdOf<MaterialFunctionBase>(), TypeIdOf<MaterialBase>()}) {
+        if (type.Value().IsA(expanded)) {
+            return CookDependencyRule::Through;
+        }
+    }
+
+    for (const TypeId referenced :
+         {TypeIdOf<Texture>(), TypeIdOf<SparseVolumeTexture>(), TypeIdOf<ParameterCollection>(),
+          TypeIdOf<SubsurfaceProfile>(), TypeIdOf<ToonProfile>(), TypeIdOf<SpecularProfile>()}) {
+        if (type.Value().IsA(referenced)) {
+            return CookDependencyRule::Follow;
+        }
+    }
+
+    return CookDependencyRule::Default;
 }
 
 Result<void> MaterialCookProcessor::Cook(CookContext& context) const noexcept {
@@ -1118,8 +1262,8 @@ Result<void> AddProfileTargets(CookContext& context, Span<const shader::ShaderFo
     return Result<void>::Success();
 }
 
-// 9. 셰이더 묶음 Record다(너겟과 실행 안 표 — 표는 너겟이 꺼졌거나 밀려도 이번 실행의 묶음을
-// 준다).
+// 9. 셰이더 묶음 Record다(너겟과 실행 안 테이블 — 테이블은 너겟이 꺼졌거나 밀려도 이번 실행의
+// 묶음을 준다).
 Result<void> StoreBundles(CookContext& context, MaterialCookRun& run,
                           MaterialShaderBundleTable* table) noexcept {
     if (auto put = run.PutBundles(); !put) {
@@ -1188,8 +1332,8 @@ MaterialCookProcessor::RunInstance(CookContext& context, ObjectHandle asset,
         return added;
     }
 
-    // 2·4–8. 변형이면 루트 Material의 읽기 borrow 동안 모으기·번역·파라미터 표·artifact다(아니면
-    // 빈 Record — 12.9절 MS6b 4항).
+    // 2·4–8. 변형이면 루트 Material의 읽기 borrow 동안 모으기·번역·파라미터
+    // 테이블·artifact다(아니면 빈 Record — 12.9절 MS6b 4항).
     if (variant && run.HasTargets()) {
         if (auto resolved = ResolveMaterialStaticVariantInputs(registry, access, asset, inputs);
             !resolved) {
@@ -1216,6 +1360,7 @@ MaterialCookProcessor::RunInstance(CookContext& context, ObjectHandle asset,
         }
 
         const Material& root = *pointer.Value();
+        run.SelectViewedNode(root);
         if (auto gathered = run.Gather(inputs.root, root); !gathered) {
             return gathered;
         }
@@ -1263,22 +1408,30 @@ MaterialCookProcessor::RunInstance(CookContext& context, ObjectHandle asset,
         return Result<void>::Success();
     };
 
+    if (auto exchanged = run.ExchangeReferences(asset); !exchanged) {
+        return CookFail(context, AssetDiagnosticCode::None, exchanged.Error());
+    }
+
     if (auto swapped = swap(); !swapped) {
+        // 객체에 쿠킹의 표를 남기지 않는다. 되돌리지 못해도 쿠킹은 이미 실패다.
+        (void)run.ExchangeReferences(asset);
         return CookFail(context, AssetDiagnosticCode::None, swapped.Error());
     }
 
     const Result<void> written = WriteCookedPackage(context, 0);
-    const Result<void> restored = swap();
+    const Result<void> swappedBack = swap();
+    const Result<void> exchangedBack = run.ExchangeReferences(asset);
     if (!written) {
         return Result<void>::Failure(written.Error());
     }
 
-    if (!restored) {
+    if (!swappedBack || !exchangedBack) {
+        const ErrorCode restored = swappedBack ? exchangedBack.Error() : swappedBack.Error();
         Log::Error(LogMaterialCook,
                    "Material instance {Asset}: restoring the editor values after writing the "
                    "cooked package failed ({Error}); the object keeps the cooked tables",
-                   self, restored.Error());
-        return CookFail(context, AssetDiagnosticCode::None, restored.Error());
+                   self, restored);
+        return CookFail(context, AssetDiagnosticCode::None, restored);
     }
 
     return Result<void>::Success();
@@ -1357,7 +1510,7 @@ Result<void> MaterialCookProcessor::Run(CookContext& context,
         return added;
     }
 
-    // 2·4–8. 읽기 borrow 동안 모으기·번역·파라미터 표·artifact다.
+    // 2·4–8. 읽기 borrow 동안 모으기·번역·파라미터 테이블·artifact다.
     {
         auto borrowed = registry.Resolve<Material>(access, asset.Value());
         if (!borrowed) {
@@ -1370,6 +1523,7 @@ Result<void> MaterialCookProcessor::Run(CookContext& context,
         }
 
         const Material& material = *pointer.Value();
+        run.SelectViewedNode(material);
         if (run.HasTargets()) {
             if (auto gathered = run.Gather(asset.Value(), material); !gathered) {
                 return gathered;
@@ -1385,7 +1539,7 @@ Result<void> MaterialCookProcessor::Run(CookContext& context,
         }
     }
 
-    // 묶음만 만드는 길(다시 만들기 hook — 너겟·실행 안 표·패키지 쓰기 없음, 12.8절 MS3d4b)이다.
+    // 묶음만 만드는 길(다시 만들기 hook — 너겟·실행 안 테이블·패키지 쓰기 없음, 12.8절 MS3d4b)이다.
     if (bundlesOut != nullptr) {
         *bundlesOut = Move(run.bundles);
         return Result<void>::Success();
@@ -1421,22 +1575,30 @@ Result<void> MaterialCookProcessor::Run(CookContext& context,
         return Result<void>::Success();
     };
 
+    if (auto exchanged = run.ExchangeReferences(asset.Value()); !exchanged) {
+        return CookFail(context, AssetDiagnosticCode::None, exchanged.Error());
+    }
+
     if (auto swapped = swap(); !swapped) {
+        // 객체에 쿠킹의 표를 남기지 않는다. 되돌리지 못해도 쿠킹은 이미 실패다.
+        (void)run.ExchangeReferences(asset.Value());
         return CookFail(context, AssetDiagnosticCode::None, swapped.Error());
     }
 
     const Result<void> written = WriteCookedPackage(context, 0);
-    const Result<void> restored = swap();
+    const Result<void> swappedBack = swap();
+    const Result<void> exchangedBack = run.ExchangeReferences(asset.Value());
     if (!written) {
         return Result<void>::Failure(written.Error());
     }
 
-    if (!restored) {
+    if (!swappedBack || !exchangedBack) {
+        const ErrorCode restored = swappedBack ? exchangedBack.Error() : swappedBack.Error();
         Log::Error(LogMaterialCook,
                    "Material {Asset}: restoring the editor values after writing the cooked package "
                    "failed ({Error}); the object keeps the cooked tables",
-                   context.entry != nullptr ? context.entry->id : AssetId{}, restored.Error());
-        return CookFail(context, AssetDiagnosticCode::None, restored.Error());
+                   context.entry != nullptr ? context.entry->id : AssetId{}, restored);
+        return CookFail(context, AssetDiagnosticCode::None, restored);
     }
 
     return Result<void>::Success();
@@ -1449,6 +1611,7 @@ Result<void> RegisterMaterialCookProcessor(void* state, CookProcessorTable& tabl
     }
 
     MaterialCookProcessor& processor = *static_cast<MaterialCookProcessor*>(state);
+    processor.SetTypes(table.Types());
     if (table.Settings() != nullptr) {
         uint32 renderPaths = 0;
         uint32 failedIndex = 0;

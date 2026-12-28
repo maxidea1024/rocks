@@ -14,16 +14,33 @@
 
 // 내장 Text 공급자다(Docs/Design/ScriptRuntime/19-EI5b.ko.md 23.2절 b-D5–b-D8): `Loc(...)` 리터럴
 // (bind는 글자 `키\n원문`과 인자 표를 현지화 규칙으로 다시 대조하고 패턴 Text를 만든다, make는
-// `Text::Format`), `Text.Find`(스크립트 `Loc` 표 → C++ 코드 문구), VM Text 버퍼의 host 값(host
-// allocator의 엔진 Text — 해제 hook이 놓는다).
+// `Text::Format`), `Text.Find`(스크립트 `Loc` 표 → C++ 코드 문구),
+// `Text.ToUpper`·`ToLower`(23.15절), VM Text 버퍼의 host 값(host allocator의 엔진 Text — 해제
+// hook이 놓는다).
 namespace rocks {
 
 namespace {
 
 constexpr LogCategory LogScriptHostTexts{"ScriptHost"};
 constexpr uint8 LocBufBank = static_cast<uint8>(sparks::BytecodeBank::Buf);
-// `Text.Find`의 서술자다(SparksVm 6a절 — `s` string, `?<zb1>` `Text?`).
-constexpr StringView TextFindDescriptor = "s>?<zb1>";
+
+// 내장 Text 함수다. 번호가 묶음 값이다. 서술자는 SparksVm 6a절의 글자다(`s` string, `zb1` `Text`,
+// `?<zb1>` `Text?`).
+constexpr uint64 TextFindFunction = 0;
+constexpr uint64 TextUpperFunction = 1;
+constexpr uint64 TextLowerFunction = 2;
+
+struct TextFunctionShape {
+    StringView name;
+    StringView descriptor;
+    uint64 function;
+};
+
+constexpr TextFunctionShape TextFunctionShapes[] = {
+    {"Text.Find", "s>?<zb1>", TextFindFunction},
+    {"Text.ToUpper", "zb1>zb1", TextUpperFunction},
+    {"Text.ToLower", "zb1>zb1", TextLowerFunction},
+};
 
 // 인자 표 항목의 쓰임 글자(SparksBytecode NEWLIT — bank 글자 뒤)다.
 struct LocKindCode {
@@ -56,8 +73,25 @@ bool LocKindFits(TextArgumentUse use, uint8 kind) noexcept {
         return kind == LocString || kind == LocText;
     }
 
-    // 날짜·시각 자리에 넘길 스크립트 값 타입이 없다(현지화 5.7절).
-    return use != TextArgumentUse::DateTime;
+    // 날짜·시각·기간·금액 자리에 넘길 스크립트 값 타입이 없다(현지화 5.7절·5.8절).
+    return use == TextArgumentUse::Any;
+}
+
+// 함수의 결과 문구를 창의 첫 Buf 자리에 놓는다(빈 Text는 null). 할당 실패는 call의 오류다.
+sparks::VmFaultKind PutTextResult(ScriptHost& host, sparks::VmHostCall& call,
+                                  const Text& text) noexcept {
+    auto made = host.TextBufferOf(call.Execution(), text);
+    if (!made) {
+        if (made.Error() == ErrorCode::OutOfMemory) {
+            call.Fail(ErrorCode::OutOfMemory);
+            return sparks::VmFaultKind::None;
+        }
+
+        return sparks::VmFaultKind::ContractViolation;
+    }
+
+    return call.PutBuffer(0, made.Value()) ? sparks::VmFaultKind::None
+                                           : sparks::VmFaultKind::ContractViolation;
 }
 
 } // namespace
@@ -416,40 +450,56 @@ sparks::VmFaultKind ScriptHost::MakeLocLiteral(void* context, uint64 value,
         }
     }
 
-    auto made = host.TextBufferOf(call.Execution(), result);
-    if (!made) {
-        if (made.Error() == ErrorCode::OutOfMemory) {
-            call.Fail(ErrorCode::OutOfMemory);
-            return sparks::VmFaultKind::None;
-        }
+    return PutTextResult(host, call, result);
+}
 
-        return sparks::VmFaultKind::ContractViolation;
+bool ScriptHost::IsTextFunction(StringView name) noexcept {
+    for (const TextFunctionShape& shape : TextFunctionShapes) {
+        if (shape.name == name) {
+            return true;
+        }
     }
 
-    return call.PutBuffer(0, made.Value()) ? sparks::VmFaultKind::None
-                                           : sparks::VmFaultKind::ContractViolation;
+    return false;
 }
 
 Result<uint64> ScriptHost::BindTextFunction(void*, StringView name, StringView descriptor, TypeId,
                                             StringBuilderBase& reason) noexcept {
-    if (name != "Text.Find" || descriptor != TextFindDescriptor) {
-        reason.AppendFormat("unknown Text function shape '{}'", descriptor);
-        return Result<uint64>::Failure(ErrorCode::InvalidArgument);
+    for (const TextFunctionShape& shape : TextFunctionShapes) {
+        if (shape.name == name && shape.descriptor == descriptor) {
+            return Result<uint64>::Success(shape.function);
+        }
     }
 
-    return Result<uint64>::Success(0);
+    reason.AppendFormat("unknown Text function shape '{}'", descriptor);
+    return Result<uint64>::Failure(ErrorCode::InvalidArgument);
 }
 
-sparks::VmFaultKind ScriptHost::CallTextFunction(void* context, uint64,
+sparks::VmFaultKind ScriptHost::CallTextFunction(void* context, uint64 function,
                                                  sparks::VmHostCall& call) noexcept {
-    // `Text.Find(key): Text?` — 스크립트 `Loc` 표의 최신 패턴, 없으면 C++ 코드 문구(b-D8). 키 문법
-    // 밖·없는 키는 없음(null)이다(Warning 없이 — 실행 중 문자열 조회).
     ScriptHost& host = *static_cast<ScriptHost*>(context);
     if (call.Buffers().Size() < 1) {
         return sparks::VmFaultKind::ContractViolation;
     }
 
     const sparks::VmBuffer* argument = call.Buffers()[0];
+    if (function == TextUpperFunction || function == TextLowerFunction) {
+        // `text.ToUpper()`·`text.ToLower()`: 글자로 풀지 않고 바꾸어 보이는 문구를 만든다(b-D10).
+        const Text* text = nullptr;
+        if (!TextOfBuffer(argument, text)) {
+            return sparks::VmFaultKind::ContractViolation;
+        }
+
+        if (text == nullptr) {
+            return PutTextResult(host, call, Text());
+        }
+
+        return PutTextResult(host, call,
+                             function == TextUpperFunction ? text->ToUpper() : text->ToLower());
+    }
+
+    // `Text.Find(key): Text?` — 스크립트 `Loc` 표의 최신 패턴, 없으면 C++ 코드 문구(b-D8). 키 문법
+    // 밖·없는 키는 없음(null)이다(Warning 없이 — 실행 중 문자열 조회).
     if (argument != nullptr && argument->kind != sparks::VmBufferKind::String) {
         return sparks::VmFaultKind::ContractViolation;
     }
@@ -465,18 +515,7 @@ sparks::VmFaultKind ScriptHost::CallTextFunction(void* context, uint64,
         return sparks::VmFaultKind::None;
     }
 
-    auto made = host.TextBufferOf(call.Execution(), found);
-    if (!made) {
-        if (made.Error() == ErrorCode::OutOfMemory) {
-            call.Fail(ErrorCode::OutOfMemory);
-            return sparks::VmFaultKind::None;
-        }
-
-        return sparks::VmFaultKind::ContractViolation;
-    }
-
-    return call.PutBuffer(0, made.Value()) ? sparks::VmFaultKind::None
-                                           : sparks::VmFaultKind::ContractViolation;
+    return PutTextResult(host, call, found);
 }
 
 } // namespace rocks

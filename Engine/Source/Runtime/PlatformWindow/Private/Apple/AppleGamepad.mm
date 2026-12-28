@@ -101,9 +101,10 @@ public:
                 current = Snapshot(pad);
             }
 
-            if (!SameSnapshot(current, slot.last)) {
+            // 큐가 가득 차 넣지 못한 변화는 기억하지 않는다. 다음 Poll이 다시 알린다.
+            if (!SameSnapshot(current, slot.last) &&
+                queue.Push(input::InputEvent::Gamepad(static_cast<uint8>(index), current))) {
                 slot.last = current;
-                (void)queue.Push(input::InputEvent::Gamepad(static_cast<uint8>(index), current));
             }
         }
     }

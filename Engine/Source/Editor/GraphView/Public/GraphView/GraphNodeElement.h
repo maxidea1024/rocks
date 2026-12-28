@@ -6,6 +6,7 @@
 #include <GraphView/GraphAdvancedArrowState.h>
 #include <GraphView/GraphHit.h>
 #include <GraphView/GraphNodeContent.h>
+#include <GraphView/GraphNodeButton.h>
 #include <GraphView/GraphNodeLayout.h>
 #include <GraphView/GraphNodeStyle.h>
 #include <GraphView/GraphZoomLevels.h>
@@ -21,6 +22,8 @@ class TextShaper;
 
 namespace rocks::editor {
 
+class GraphInnerPinHost;
+class GraphInnerPinsElement;
 class GraphNodeBoundsSink;
 class GraphPinValueEditor;
 class GraphPinValueSink;
@@ -88,7 +91,30 @@ public:
     void SetAdvancedArrowState(GraphAdvancedArrowState state) noexcept;
 
     GraphAdvancedArrowState AdvancedArrowState() const noexcept {
-        return arrowState_;
+        return ButtonState(GraphNodeButton::AdvancedPins);
+    }
+
+    // button의 바탕이다(규칙은 SetAdvancedArrowState와 같다).
+    void SetButtonState(GraphNodeButton button, GraphAdvancedArrowState state) noexcept;
+    GraphAdvancedArrowState ButtonState(GraphNodeButton button) const noexcept;
+
+    // 편집기의 미리보기로 이 노드를 보고 있는가다(GD-V144). 켜면 제목이 강조색이다. 크기는
+    // 그대로다. 내용을 다시 채워도 남는다.
+    void SetPreviewed(bool previewed) noexcept;
+
+    bool IsPreviewed() const noexcept {
+        return previewed_;
+    }
+
+    // 본문 Element를 넣는다(null이면 뗀다). 내용의 bodyShown이 참일 때 Layout().body 자리에 놓는다.
+    // 내용을 다시 채워도 남는다. 오류: 자식으로 넣지 못함(본문 없이 남는다).
+    //
+    // 사용 예:
+    //   (void)element->SetBody(source->MakeBody(node).Value());
+    Result<void> SetBody(const SharedPtr<ui::Element>& body) noexcept;
+
+    ui::Element* Body() const noexcept {
+        return body_.Get();
     }
 
     // 핀 하나를 흐리게 그린다(연결 drag의 이을 수 없는 핀 — GD-V29, 핀 색에
@@ -140,6 +166,12 @@ public:
     // 핀 값 편집기의 반영 곳(캔버스 — null이면 편집기를 끈다)과 글 칸 clipboard다. 다음
     // SetContent부터 쓴다. sink는 이 Element보다 오래 살아야 한다.
     void SetPinValueHost(GraphPinValueSink* sink, ui::Platform platform) noexcept;
+    // 안쪽 핀의 편집을 받을 곳이다(캔버스 — null이면 고칠 수 없다). 다음 SetContent부터 쓴다.
+    void SetInnerPinHost(GraphInnerPinHost* host) noexcept;
+    // 안쪽 핀 그림의 상자다(노드 로컬 — 없으면 비었다).
+    Optional<Box2<float>> InnerPinBox(const GraphInnerPinRef& pin) const noexcept;
+    // 안쪽 핀의 보이는 값 칸이다(없으면 null — 시험·진단).
+    ui::Element* InnerPinValueEditor(const GraphInnerPinRef& pin) const noexcept;
     // 값 편집기를 보이거나 숨긴다(크기는 그대로다 — 11.4.16절 GD-V135). 숨은 편집기는 초점을 받지
     // 않는다. 초점 있는 칸은 숨기기 전에 FlushPinValueEdits로 확정한다. 내용을 다시 채워도 남는다.
     void SetEditorsShown(bool shown) noexcept;
@@ -192,7 +224,21 @@ private:
     // 편집기를 내용에 맞춘다(같은 핀·kind는 다시 쓰고, 나머지는 끊고 뗀다).
     Result<void> ReconcileEditors() noexcept;
     void RemoveEditor(GraphPinValueEditor& editor) noexcept;
+    // 안쪽 핀을 내용에 맞춘다(없으면 뗀다).
+    Result<void> ReconcileInnerPins() noexcept;
     void ApplyDetail() noexcept;
+    Result<void> MakeAddPinLabels() noexcept;
+    LinearColor AddPinTextColor(GraphNodeButton button) const noexcept;
+    // 핀을 더하는 단추 하나다(글자는 자식 레이블이다).
+    Result<void> PaintAddPin(ui::PaintList& list, int32 layer, const ui::Geometry& geometry,
+                             const GraphAddPinLayout& button,
+                             GraphAdvancedArrowState state) const noexcept;
+    Result<void> PaintButtonFill(ui::PaintList& list, int32 layer, const ui::Geometry& geometry,
+                                 const Box2<float>& box,
+                                 GraphAdvancedArrowState state) const noexcept;
+    Result<void> PaintButtonIcon(ui::PaintList& list, int32 layer, const ui::Geometry& geometry,
+                                 const Box2<float>& box, const ui::VectorImageKey& icon, bool lit,
+                                 GraphAdvancedArrowState state) const noexcept;
     void ApplyEditorsShown() noexcept;
     // 말풍선이 켜져 있는지다(상세 등급은 보지 않는다).
     bool HasBubble() const noexcept;
@@ -218,6 +264,16 @@ private:
     // 오류 줄 바탕과 앞 아이콘이다(글자는 자식 레이블이다).
     Result<void> PaintIssueRow(ui::PaintList& list, int32 layer,
                                const ui::Geometry& geometry) const noexcept;
+    LinearColor TitleTextColor() const noexcept;
+    LinearColor TitleDetailsColor() const noexcept;
+    // 단추 하나다(바탕과 아이콘). 바탕이 있거나 lit이면 아이콘이 흰색이다.
+    Result<void> PaintButton(ui::PaintList& list, int32 layer, const ui::Geometry& geometry,
+                             const Box2<float>& box, const ui::VectorImageKey& icon, bool lit,
+                             GraphAdvancedArrowState state) const noexcept;
+    // 화살표 단추다(open이면 chevron이 위를 가리킨다).
+    Result<void> PaintArrowButton(ui::PaintList& list, int32 layer, const ui::Geometry& geometry,
+                                  const Box2<float>& box, bool open,
+                                  GraphAdvancedArrowState state) const noexcept;
     // 흐림 표의 칸 번호다(입력 다음 출력 — 범위 밖이면 비었다).
     Optional<usize> PinDimSlot(nodegraph::PinDirection direction, usize index) const noexcept;
 
@@ -228,7 +284,9 @@ private:
     GraphDetail detail_ = GraphDetail::Default;
     bool selected_ = false;
     bool hovered_ = false;
-    GraphAdvancedArrowState arrowState_ = GraphAdvancedArrowState::Normal;
+    // GraphNodeButton 차례다.
+    GraphAdvancedArrowState buttonStates_[GraphNodeButtonCount] = {};
+    bool previewed_ = false;
     // 흐린 핀 표다(입력 다음 출력 — 처음 흐릴 때 핀 수만큼 늘린다).
     Array<bool> pinDims_;
     Optional<GraphPinRef> hoveredPinCue_;
@@ -241,13 +299,21 @@ private:
     mutable GraphNodeLayout layout_;
     // 레이블이다(핀 레이블은 입력 다음 출력 순, 이름 없는 핀은 빈 칸).
     SharedPtr<ui::TextLabel> titleLabel_;
+    SharedPtr<ui::TextLabel> titleDetailsLabel_;
     Array<SharedPtr<ui::TextLabel>> pinLabels_;
+    SharedPtr<ui::TextLabel> addInputLabel_;
+    SharedPtr<ui::TextLabel> addOutputLabel_;
     SharedPtr<ui::TextLabel> bannerLabel_;
     SharedPtr<ui::TextLabel> errorLabel_;
     SharedPtr<ui::TextLabel> bubbleLabel_;
     // 입력 핀 줄마다의 값 편집기다(없으면 빈 칸 — 입력 핀 수만큼).
     Array<SharedPtr<GraphPinValueEditor>> editors_;
     bool editorsShown_ = true;
+    // 안쪽 핀이다(없는 노드면 비었다).
+    SharedPtr<GraphInnerPinsElement> innerPins_;
+    GraphInnerPinHost* innerPinHost_ = nullptr;
+    // 도메인 본문이다(펼치지 않았거나 만들지 못했으면 비었다).
+    SharedPtr<ui::Element> body_;
     GraphPinValueSink* pinValueSink_ = nullptr;
     ui::Platform platform_{};
     GraphNodeBoundsSink* boundsSink_ = nullptr;

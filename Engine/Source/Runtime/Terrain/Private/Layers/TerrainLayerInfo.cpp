@@ -28,9 +28,11 @@ bool TerrainLayerUnitRange(float value) noexcept {
            value <= TerrainLayerUnitMaximum;
 }
 
+#if ROCKS_WITH_EDITOR_DATA
 bool TerrainLayerAtLeast(float value, float minimum) noexcept {
     return math::IsFinite(value) && value >= minimum;
 }
+#endif
 
 } // namespace
 
@@ -67,6 +69,7 @@ Result<void> TerrainLayerInfo::MakePaintLayerBlend(TerrainPaintLayerBlend& out) 
     }
 
     out.layerInfo = id;
+    out.layerName = layerName;
     out.blendMethod = blendMethod;
     // UE GetBlendGroup(LandscapeLayerInfoObject.cpp:56–59): 묶음은 Premultiplied 방식에서만 뜻이
     // 있다.

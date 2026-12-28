@@ -11,7 +11,7 @@
 #include <MaterialCook/MaterialTranslationValue.h>
 
 // 번역 너겟 값의 부호화와 셰이더 집합 id다(Docs/Design/MaterialSystem 12.8절 MS3c "값"·"셰이더 집합
-// id", 8.6절). 값은 part 0(머리 — 형식 버전·part 수·진단 수)과 part 1–12(MaterialTranslationValue
+// id", 8.6절). 값은 part 0(헤더 — 형식 버전·part 수·진단 수)과 part 1–12(MaterialTranslationValue
 // 순서)이고 각 part는 little-endian 고정 배치다. 해석은 형식 버전·part 수·크기·열거 범위가 맞지
 // 않으면 손상(CorruptData — 처리기는 적중을 미적중으로 다룬다).
 //
@@ -24,8 +24,8 @@
 namespace rocks {
 
 // 값 형식 버전이다(배치가 바뀌면 올린다 — MaterialTranslationNuggetId 버전도 바꾼다).
-inline constexpr uint32 MaterialTranslationValueVersion = 4;
-// 값 part 수다(머리 포함).
+inline constexpr uint32 MaterialTranslationValueVersion = 6;
+// 값 part 수다(헤더 포함).
 inline constexpr uint32 MaterialTranslationValueParts = 15;
 // 셰이더 집합 형식 버전이다(8.6절 — 바꾸면 모든 셰이더 집합 id가 바뀐다).
 inline constexpr uint32 MaterialShaderSetFormatVersion = 3;
@@ -64,7 +64,7 @@ ROCKS_MATERIALCOOK_API Result<ContentHash>
 MaterialLayoutSignature(const MaterialTranslationValue& value) noexcept;
 
 // (생성 원문, layout 서명, traits 정규 바이트)의 셰이더 집합 id다(MaterialShaderSetId와 같은 식 —
-// 셰이더 묶음 원천이 Record를 대조할 때 쓴다).
+// 셰이더 묶음 소스가 Record를 대조할 때 쓴다).
 ROCKS_MATERIALCOOK_API ContentHash MaterialShaderSetIdOf(StringView source,
                                                          const ContentHash& layoutSignature,
                                                          Span<const uint8> traits) noexcept;

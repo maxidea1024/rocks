@@ -56,13 +56,23 @@ public:
     // 토글). toolTip이 비면 action의 툴팁 문구를 쓴다.
     void AddButton(const Text& label, VectorImageKey icon, MenuAction action,
                    const Text& toolTip = {}) noexcept;
-    // 토글이다. isChecked가 상태를 정하고 누르면 onChanged(새 값)를 부른다.
+    // 토글이다. isChecked가 상태를 정하고 누르면 onChanged(새 값)를 부른다. isVisible이 묶였으면
+    // 거짓인 동안 칸이 없고 넘침 메뉴에도 없다(다른 토글이나 고름에 딸린 선택지).
     void AddToggle(const Text& label, VectorImageKey icon, Delegate<bool()> isChecked,
-                   Delegate<void(bool)> onChanged, const Text& toolTip = {}) noexcept;
-    // 콤보 버튼이다(누르면 fill로 메뉴를 짓는다). canExecute가 묶였으면 그 값이 켜짐이다(UE 콤보
+                   Delegate<void(bool)> onChanged, const Text& toolTip = {},
+                   Delegate<bool()> isVisible = {}) noexcept;
+    // 콤보 버튼이다(누르면 fill로 메뉴를 짓는다). 아이콘만 두려면 AddIconComboButton을 쓴다(label이
+    // 비면 넘침 메뉴에 이름 없는 줄이 생긴다). canExecute가 묶였으면 그 값이 켜짐이다(UE 콤보
     // 블록의 FUIAction CanExecute — 넘침 메뉴의 하위 메뉴 항목도 같다).
     void AddComboButton(const Text& label, VectorImageKey icon, MenuFill fill,
                         const Text& toolTip = {}, Delegate<bool()> canExecute = {}) noexcept;
+    // 툴바에는 아이콘만 두는 콤보다. menuLabel은 넘침 메뉴의 하위 메뉴 이름이다. menuLabel이 비면
+    // 원인 로그와 함께 뺀다. 나머지는 AddComboButton과 같다.
+    //
+    // 사용 예:
+    //   bar.AddIconComboButton(Loc("View.Show", "Show"), icons::Eye, fillShow, showToolTip);
+    void AddIconComboButton(const Text& menuLabel, VectorImageKey icon, MenuFill fill,
+                            const Text& toolTip = {}, Delegate<bool()> canExecute = {}) noexcept;
     // 바로 앞 단추의 선택지를 여는 좁은 콤보다(UE split button의 오른쪽 — settingsComboButton).
     // 툴바에서는 앞 단추에 맞닿은 세로 말줄임만 보이고, label은 접근 이름과 넘침 메뉴의 하위 메뉴
     // 이름이다. Slim 툴바 전용이다. label이 비었거나 다른 툴바면 원인 로그와 함께 뺀다.
@@ -93,6 +103,15 @@ public:
     // 다음에 더하는 블록 하나의 겹침 아이콘이다(UE FSlateIcon overlay — 44.4.1 5). 아이콘 위에 같은
     // 크기로 color 색을 겹쳐 그린다. 빈 키면 겹침이 없다.
     void SetNextBlockOverlay(VectorImageKey icon, ColorRef color) noexcept;
+    // 다음에 더하는 블록 하나의 글자 보이기다(SetLabelVisibility보다 먼저다 — UE 콤보 블록
+    // SetLabelVisibility). 비우면 툴바의 값을 따른다. 아이콘만 보이는 툴바에서 지금 고른 이름을
+    // 보이는 콤보 하나에 쓴다.
+    //
+    // 사용 예:
+    //   bar.SetLabelVisibility(false);
+    //   bar.SetNextBlockLabelVisibility(true);
+    //   bar.AddComboButton(modeName, modeIcon, fillModes);
+    void SetNextBlockLabelVisibility(Optional<bool> visible) noexcept;
     // 다음에 더하는 콤보 하나가 아래 화살표를 보이는가다(처음 보인다). 톱니처럼 그림만으로 메뉴임을
     // 아는 단추가 끈다(Docs/Design/RocksStrata 44.4.5절). 콤보가 아닌 블록은 무시한다.
     void SetNextBlockDownArrow(bool shown) noexcept;
@@ -111,12 +130,13 @@ private:
                         const Text& toolTip) noexcept;
     // 콤보 블록을 만들어 넣는다(settings면 선택지 콤보).
     void AddComboBlock(const Text& label, VectorImageKey icon, MenuFill fill, const Text& toolTip,
-                       Delegate<bool()> canExecute, bool settings) noexcept;
+                       Delegate<bool()> canExecute, bool settings,
+                       const Text& menuLabel = {}) noexcept;
     // 새 블록을 만든다(실패하면 상태에 남기고 null).
     SharedPtr<ToolBarBlock> NewBlock(ToolBarBlockKind kind, const Text& label, VectorImageKey icon,
                                      const Text& toolTip) noexcept;
     void Push(SharedPtr<ToolBarBlock> block, bool noIndent = false) noexcept;
-    // 뺀 블록의 칸 스타일·겹침을 버린다(다음 블록에 넘어가지 않게).
+    // 뺀 블록의 칸 스타일·겹침·글자 보이기를 버린다(다음 블록에 넘어가지 않게).
     void DropNextBlockLook() noexcept;
 
     Allocator& allocator_;
@@ -136,6 +156,7 @@ private:
     String nextStyle_;
     VectorImageKey nextOverlay_{};
     ColorRef nextOverlayColor_{ColorSource::Foreground};
+    Optional<bool> nextLabelVisibility_{};
     bool nextDownArrow_ = true;
     // BeginSection 뒤 첫 블록 앞에 구분선을 넣을지다(UE bSectionNeedsToBeApplied).
     bool sectionPending_ = false;

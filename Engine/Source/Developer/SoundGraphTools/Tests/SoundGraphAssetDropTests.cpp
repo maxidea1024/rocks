@@ -29,7 +29,7 @@ SoundGraphDroppedAssets Dropped(SoundPinType type, usize count = 1) noexcept {
 
 template <class Struct>
 Guid AssetOf(SoundPinType type, const Struct& value) noexcept {
-    return type == SoundPinType::Clip ? value.clipAsset : value.waveTableBankAsset;
+    return type == SoundPinType::Clip ? value.clipAsset.value : value.waveTableBankAsset.value;
 }
 
 struct DropScene : MemberScene {

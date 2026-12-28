@@ -27,8 +27,9 @@ public sealed class LevelEditor : EngineModuleRules
     // EditorViewport and RenderData: the level viewport panel (viewport element, its commands and the scene view it fills - section 37.12).
     // PlatformWindow also answers the remote session check for the initial Realtime value (section 37.12 item 7).
     // WorldIntegration: viewport picking maps render instance ids to components and the selection outline marks components (section 42.9 items 4-5).
+    // UiWorld: the debug text element drawn over the level viewport (section 37.19).
     protected override string[] PrivateDependencies =>
         ["EditorFramework", "EditorShellApi", "EditorBackend", "World", "UiFramework", "UiCore", "ModuleLoader", "Localization", "ToolElements",
          "PlatformWindow", "Config", "ReflectionText", "Gameplay", "LevelAssets", "SettingsEditor", "EditorViewport", "RenderData",
-         "Renderer", "WorldIntegration"];
+         "Renderer", "WorldIntegration", "UiWorld"];
 }

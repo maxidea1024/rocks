@@ -4,7 +4,7 @@
 #include <LevelAssets/LevelBody.h>
 #include <LevelAssetsEditor/LevelComponentDataCooker.h>
 #include <LevelAssetsEditor/LevelPlacementCook.h>
-#include <LevelAssetsEditor/LevelScriptHooks.h>
+#include <AssetNugget/ScriptClassCookSource.h>
 #include <Base/NumericLimits.h>
 #include <Core/Move.h>
 #include <Navigation/NavSettingsFingerprint.h>
@@ -50,24 +50,25 @@ namespace config {
 class ConfigContext;
 } // namespace config
 
-// 처리기 id와 판이다. 판 2: EditorOnly Component를 Outer 사슬 규칙으로 뺀다(Docs/Design/Prefab/
-// 29-Pf8Cook.ko.md 16.37.2절 C5 3). 판 3: 배치 쿠커가 배치 원소를 고치고 payload Soft 값이 의존에
-// 든다(16.37.3절 B2 — 쿠킹 출력 의미가 바뀌면 판을 올린다). 판 4: componentData 행을 component
-// 쿠커로 쿠킹해 싣는다(Docs/Design/LevelPackage/07-ComponentData.ko.md 7.4절). 판 5: 스트리밍
-// 레벨을 셀로 나눠 싣는다(Docs/Design/WorldStreaming 3장). 판 6: 스트리밍 레벨에 층 종류를 싣는다
-// (Docs/Design/WorldStreaming 3장 streamingLayerTypes). componentData 쿠킹 실패 진단의 detail 값
-// — 실패가 행 하나에 매이지 않을 때다(표 위반·Actor 표 만들기·할당 실패 등 —
-// Docs/Design/LevelPackage/07-ComponentData.ko.md 7.4절). 행 실패의 detail은 그 행의 에디터 표
-// 색인이다.
+// componentData 쿠킹 실패 진단의 detail 값이다. 실패가 행 하나에 매이지 않을 때 쓴다(테이블 위반,
+// Actor 테이블 만들기, 할당 실패 등 — Docs/Design/LevelPackage/07-ComponentData.ko.md 7.4절). 행
+// 실패의 detail은 그 행의 에디터 테이블 색인이다.
 inline constexpr uint64 LevelComponentDataNoRow = NumericLimits<uint64>::Max();
 
 // componentData 행 너겟의 bucket이다(Docs/Design/LevelPackage/07-ComponentData.ko.md 7.5절 — 키는
 // 처리기 머리·노드 형·쿠커 형·프로필 설정·쿠커의 WriteComponentKey, 값은 id 0 하나 = 쿠킹 byte).
 inline constexpr char LevelComponentDataNuggetBucket[] = "level_component";
 
+// 처리기 id와 판이다. 판 2: EditorOnly Component를 Outer 사슬 규칙으로 뺀다(Docs/Design/Prefab/
+// 29-Pf8Cook.ko.md 16.37.2절 C5 3). 판 3: 배치 쿠커가 배치 원소를 고치고 payload Soft 값이 의존에
+// 든다(16.37.3절 B2 — 쿠킹 출력 의미가 바뀌면 판을 올린다). 판 4: componentData 행을 component
+// 쿠커로 쿠킹해 싣는다(Docs/Design/LevelPackage/07-ComponentData.ko.md 7.4절). 판 5: 스트리밍
+// 레벨을 셀로 나눠 싣는다(Docs/Design/WorldStreaming 3장). 판 6: 스트리밍 레벨에 층 종류를 싣는다
+// (Docs/Design/WorldStreaming 3장 streamingLayerTypes). 판 10: 셀의 노드만 쓰는 파생 에셋을 셀의
+// assets에 싣는다(3.6절 규칙 1).
 inline constexpr NuggetProcessorId LevelCookProcessorId{
     Guid{0x524f434b4c455643ull, 0x0000000000000001ull},
-    Guid{0x524f434b4c455656ull, 0x0000000000000009ull}};
+    Guid{0x524f434b4c455656ull, 0x000000000000000aull}};
 
 // GeneratedType<LevelAsset>에 등록한다. 한 스레드에서 쓴다(쿠킹 실행기와 같다 — 지문 기억이
 // 바뀐다). 등록이 건 TypeRegistry는 처리기보다 오래 산다. Cook 오류(진단은 context.failure):
@@ -125,6 +126,12 @@ public:
     ClassifyCookDependency(const AssetIndexEntry& entry, const TargetProfile& profile,
                            const PackageDependencyEntry& dependency) const noexcept override;
 
+    // 본문 형(Level.BodyType 태그)의 Sparks 클래스가 함수에서 쓰는 하드 에셋이다(공급이 없으면
+    // 없다 — Docs/Design/SparksRelease.ko.md 4.1절). 쿠킹은 본문·셀마다 자기 클래스의 것만
+    // 상주 의존에 넣는다.
+    Result<void> AppendCookDependencies(const AssetIndexEntry& entry,
+                                        Array<AssetId>& out) const noexcept override;
+
     // elementType 배치 원소의 쿠커를 건다(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.3절 B1 —
     // PrefabEditor RegisterPrefabPlacementCooker가 부른다). 쿠커는 처리기보다 오래 산다. 오류: 0
     // 타입 InvalidArgument, 이미 건 타입 AlreadyExists, 할당 실패.
@@ -143,9 +150,11 @@ public:
 
     // 레벨 cookKey의 Sparks 클래스 입력 공급을 건다(쿠킹 commandlet의 Sparks 쪽이 건다, null이면
     // 뗀다 — Docs/Design/LevelPackage/03-SaveLoad.ko.md 3.7절 LP8a). 공급은 처리기보다 오래 산다.
-    // 공급이 없거나 본문에 Sparks 클래스가 없으면 cookKey는 공급이 없을 때와 같다.
-    void SetScriptClassKeySource(const LevelScriptClassKeySource* source) noexcept {
-        scriptClassKeys_ = source;
+    // 공급이 없거나 본문에 Sparks 클래스가 없으면 cookKey는 공급이 없을 때와 같다. 공급은 클래스가
+    // 쓰는 에셋도 답한다(AppendCookDependencies).
+    void SetScriptClassCookSource(const ScriptClassCookSource* source) noexcept {
+        scriptClasses_ = source;
+        rows_.Clear(); // 앞 프로그램의 클래스 지문이다
     }
 
     // 프로젝트 agent 지문 표를 둔다(Docs/Design/Navigation 5.6절 NV5b2 —
@@ -183,7 +192,7 @@ private:
     // 노드 형별 componentData 쿠커다(TypeId 순).
     Array<LevelComponentDataCookerRow> componentCookers_;
     // Sparks 클래스 cookKey 입력 공급이다(없으면 null).
-    const LevelScriptClassKeySource* scriptClassKeys_ = nullptr;
+    const ScriptClassCookSource* scriptClasses_ = nullptr;
 };
 
 // 쿠킹 처리기 등록이다(state = LevelCookProcessor*, 명령 동안 산다). table의 TypeRegistry를

@@ -1,4 +1,7 @@
+#include "GraphGestureRules.h"
+
 #include <Core/Math/MathUtility.h>
+#include <GraphView/GraphNodeBodySide.h>
 #include <GraphView/GraphNodeLayout.h>
 #include <NodeGraph/NodeTypeDescriptor.h>
 
@@ -12,7 +15,7 @@ bool ValidSize(Vec2 size) noexcept {
 
 bool ValidRows(Span<const GraphPinRowInput> rows) noexcept {
     for (const GraphPinRowInput& row : rows) {
-        if (!ValidSize(row.labelSize) || !ValidSize(row.editorSize)) {
+        if (!ValidSize(row.labelSize) || !ValidSize(row.editorSize) || !ValidSize(row.innerSize)) {
             return false;
         }
     }
@@ -60,7 +63,9 @@ Vec2 RowContent(const GraphNodeStyle& style, const GraphPinRowInput& row) noexce
 
 float SlotWidth(const GraphNodeStyle& style, const GraphMargin& padding,
                 const GraphPinRowInput& row) noexcept {
-    return padding.left + style.pinWidgetInset * 2.0f + RowContent(style, row).x + padding.right;
+    // 안쪽 핀은 열의 경계에 붙으므로 그쪽 여백이 핀 위젯과의 간격이 된다.
+    return padding.left + style.pinWidgetInset * 2.0f + RowContent(style, row).x + padding.right +
+           row.innerSize.x;
 }
 
 // 줄 내용이 바라는 높이다(최소 높이 전).
@@ -72,11 +77,42 @@ float NaturalSlotHeight(const GraphNodeStyle& style, const GraphMargin& padding,
 // 줄 높이다(MEG4 — 최소 높이 pinRowMinHeight).
 float SlotHeight(const GraphNodeStyle& style, const GraphMargin& padding,
                  const GraphPinRowInput& row) noexcept {
-    return math::Max(style.pinRowMinHeight, NaturalSlotHeight(style, padding, row));
+    return math::Max(style.pinRowMinHeight,
+                     math::Max(NaturalSlotHeight(style, padding, row),
+                               padding.top + row.innerSize.y + padding.bottom));
 }
 
 Box2<float> BoxAt(Vec2 origin, Vec2 size) noexcept {
     return Box2<float>(origin, {origin.x + size.x, origin.y + size.y});
+}
+
+// 핀을 더하는 단추의 상자 크기다(그림·간격·글자와 핀 위젯과 같은 안쪽 여백).
+Vec2 AddPinBoxSize(const GraphNodeStyle& style, Vec2 label) noexcept {
+    return {style.pinWidgetInset * 2.0f + style.addPinIconSize + style.pinLabelGap + label.x,
+            style.pinWidgetInset * 2.0f + math::Max(style.addPinIconSize, label.y)};
+}
+
+float AddPinRowHeight(const GraphNodeStyle& style, Vec2 label) noexcept {
+    return math::Max(style.pinRowMinHeight, AddPinBoxSize(style, label).y);
+}
+
+// 핀을 더하는 단추를 y에서 시작하는 줄에 놓는다. 그림은 핀 그림처럼 바깥쪽이다.
+GraphAddPinLayout PlaceAddPin(const GraphNodeStyle& style, Vec2 label, bool input, float y,
+                              float nodeWidth) noexcept {
+    const Vec2 size = AddPinBoxSize(style, label);
+    const Vec2 icon{style.addPinIconSize, style.addPinIconSize};
+    const float left =
+        input ? style.inputPinPadding.left : nodeWidth - style.outputPinPadding.right - size.x;
+    const float middle = y + AddPinRowHeight(style, label) * 0.5f;
+    const float start = left + style.pinWidgetInset;
+    GraphAddPinLayout placed;
+    placed.isShown = true;
+    placed.box = BoxAt({left, middle - size.y * 0.5f}, size);
+    placed.icon =
+        BoxAt({input ? start : start + label.x + style.pinLabelGap, middle - icon.y * 0.5f}, icon);
+    placed.label =
+        BoxAt({input ? start + icon.x + style.pinLabelGap : start, middle - label.y * 0.5f}, label);
+    return placed;
 }
 
 // 한쪽 열의 줄을 위에서부터 놓는다. input이면 왼쪽 가장자리 기준, 아니면 nodeWidth 오른쪽 기준이다.
@@ -159,6 +195,16 @@ Result<void> PlaceColumn(const GraphNodeStyle& style, Span<const GraphPinRowInpu
     return Result<void>::Success();
 }
 
+// 안쪽 핀을 열의 경계 split에 붙이고 줄 세로 가운데에 놓는다.
+void PlaceInnerPins(Span<const GraphPinRowInput> rows, bool input, float split,
+                    Array<GraphPinRowLayout>& out) noexcept {
+    for (usize index = 0; index < rows.Size(); ++index) {
+        const Vec2 size = rows[index].innerSize;
+        const float left = input ? split - size.x : split;
+        out[index].inner = BoxAt({left, out[index].slot.Center().y - size.y * 0.5f}, size);
+    }
+}
+
 // 재경유 점의 핀 줄을 가운데에 모은다(GD-V121).
 Result<void> PlaceReroutePins(const GraphNodeStyle& style, Span<const GraphPinRowInput> rows,
                               Array<GraphPinRowLayout>& out) noexcept {
@@ -198,6 +244,7 @@ Result<void> ComputeRerouteLayout(const GraphNodeStyle& style, const GraphNodeLa
     out.size = size;
     out.title = BoxAt({}, {});
     out.titleText = BoxAt({}, {});
+    out.titleDetails = BoxAt({}, {});
     out.pinArea = BoxAt({}, size);
     out.columnSplit = size.x;
     if (HasSize(input.errorSize)) {
@@ -217,8 +264,16 @@ Result<void> ComputeGraphNodeLayout(const GraphNodeStyle& style, const GraphNode
     out.hasBanner = false;
     out.hasError = false;
     out.hasAdvancedArrow = false;
-    if (!ValidSize(input.titleSize) || !ValidSize(input.bannerSize) ||
-        !ValidSize(input.errorSize) || !ValidRows(input.inputs) || !ValidRows(input.outputs)) {
+    out.hasBodyArrow = false;
+    out.hasPreviewButton = false;
+    out.hasMenuButton = false;
+    out.addInput = {};
+    out.addOutput = {};
+    out.hasBody = false;
+    if (!ValidSize(input.titleSize) || !ValidSize(input.titleDetailsSize) ||
+        !ValidSize(input.bannerSize) || !ValidSize(input.errorSize) || !ValidSize(input.bodySize) ||
+        !ValidSize(input.addInputSize) || !ValidSize(input.addOutputSize) ||
+        !ValidRows(input.inputs) || !ValidRows(input.outputs)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -232,8 +287,20 @@ Result<void> ComputeGraphNodeLayout(const GraphNodeStyle& style, const GraphNode
     }
 
     const GraphMargin& title = style.titlePadding;
-    const float titleHeight = title.top + input.titleSize.y + title.bottom;
-    float width = title.left + input.titleSize.x + title.right;
+    // 설명 줄이 있어도 핀이 격자에 맞게, 그 높이는 격자 간격의 배수로 올린다(UE
+    // SGraphNode::GetTitleBottomHeight의 여러 줄 제목과 같다).
+    const float detailsHeight =
+        math::Ceil(input.titleDetailsSize.y / GraphSnapGridSize) * GraphSnapGridSize;
+    const float titleHeight = title.top + input.titleSize.y + detailsHeight + title.bottom;
+    const float titleWidth = math::Max(input.titleSize.x, input.titleDetailsSize.x);
+    float width = title.left + titleWidth + title.right;
+    const bool hasEye = input.bodyArrow && input.previewButton;
+    const uint32 buttonCount =
+        (input.bodyArrow ? 1u : 0u) + (hasEye ? 1u : 0u) + (input.menuButton ? 1u : 0u);
+    if (buttonCount > 0) {
+        width = title.left + titleWidth + style.titleButtonGap +
+                style.titleButtonSize * static_cast<float>(buttonCount) + style.titleButtonMargin;
+    }
 
     // 열 폭과 높이다.
     float inputWidth = 0.0f;
@@ -248,6 +315,39 @@ Result<void> ComputeGraphNodeLayout(const GraphNodeStyle& style, const GraphNode
     for (const GraphPinRowInput& row : input.outputs) {
         outputWidth = math::Max(outputWidth, SlotWidth(style, style.outputPinPadding, row));
         outputHeight += SlotHeight(style, style.outputPinPadding, row);
+    }
+
+    const bool addsInput = HasSize(input.addInputSize);
+    const bool addsOutput = HasSize(input.addOutputSize);
+    const float inputRowsHeight = inputHeight;
+    const float outputRowsHeight = outputHeight;
+    if (addsInput) {
+        inputWidth = math::Max(inputWidth, style.inputPinPadding.left +
+                                               AddPinBoxSize(style, input.addInputSize).x +
+                                               style.inputPinPadding.right);
+        inputHeight += AddPinRowHeight(style, input.addInputSize);
+    }
+
+    if (addsOutput) {
+        outputWidth = math::Max(outputWidth, style.outputPinPadding.left +
+                                                 AddPinBoxSize(style, input.addOutputSize).x +
+                                                 style.outputPinPadding.right);
+        outputHeight += AddPinRowHeight(style, input.addOutputSize);
+    }
+
+    const float inputPinsHeight = inputHeight;
+    const float outputPinsHeight = outputHeight;
+    const bool body = HasSize(input.bodySize);
+    const GraphNodeBodySide side =
+        ChooseGraphNodeBodySide(input.inputs.Size(), input.outputs.Size());
+    if (body && side == GraphNodeBodySide::Left) {
+        inputWidth = math::Max(inputWidth, input.bodySize.x);
+        inputHeight += input.bodySize.y;
+    } else if (body && side == GraphNodeBodySide::Right) {
+        outputWidth = math::Max(outputWidth, input.bodySize.x);
+        outputHeight += input.bodySize.y;
+    } else if (body) {
+        width = math::Max(width, input.bodySize.x);
     }
 
     width = math::Max(width, math::Max(style.minNodeWidth, inputWidth + outputWidth));
@@ -268,6 +368,20 @@ Result<void> ComputeGraphNodeLayout(const GraphNodeStyle& style, const GraphNode
 
     out.title = BoxAt({0.0f, 0.0f}, {width, titleHeight});
     out.titleText = BoxAt({title.left, title.top}, input.titleSize);
+    out.titleDetails = BoxAt({title.left, title.top + input.titleSize.y}, input.titleDetailsSize);
+    // 오른쪽 끝부터 화살표, 눈, 메뉴다.
+    float buttonRight = width - style.titleButtonMargin;
+    const auto placeButton = [&](bool shows, bool& has, Box2<float>& box) noexcept {
+        has = shows;
+        if (shows) {
+            buttonRight -= style.titleButtonSize;
+            box = BoxAt({buttonRight, (titleHeight - style.titleButtonSize) * 0.5f},
+                        {style.titleButtonSize, style.titleButtonSize});
+        }
+    };
+    placeButton(input.bodyArrow, out.hasBodyArrow, out.bodyArrow);
+    placeButton(hasEye, out.hasPreviewButton, out.previewButton);
+    placeButton(input.menuButton, out.hasMenuButton, out.menuButton);
 
     const float pinTop = titleHeight + style.pinAreaVerticalPadding;
     if (auto placed = PlaceColumn(style, input.inputs, true, pinTop, width, out.inputs); !placed) {
@@ -279,14 +393,40 @@ Result<void> ComputeGraphNodeLayout(const GraphNodeStyle& style, const GraphNode
         return placed;
     }
 
+    if (addsInput) {
+        out.addInput =
+            PlaceAddPin(style, input.addInputSize, true, pinTop + inputRowsHeight, width);
+    }
+
+    if (addsOutput) {
+        out.addOutput =
+            PlaceAddPin(style, input.addOutputSize, false, pinTop + outputRowsHeight, width);
+    }
+
     float y = pinTop + math::Max(inputHeight, outputHeight) + style.pinAreaVerticalPadding;
     out.pinArea = Box2<float>({0.0f, titleHeight}, {width, y});
-    if (input.outputs.IsEmpty()) {
+    const bool leftBody = body && side == GraphNodeBodySide::Left;
+    if (input.outputs.IsEmpty() && !addsOutput) {
         out.columnSplit = width;
-    } else if (input.inputs.IsEmpty()) {
+    } else if (input.inputs.IsEmpty() && !addsInput && !leftBody) {
         out.columnSplit = 0.0f;
     } else {
         out.columnSplit = width - outputWidth;
+    }
+
+    PlaceInnerPins(input.inputs, true, out.columnSplit, out.inputs);
+    PlaceInnerPins(input.outputs, false, out.columnSplit, out.outputs);
+
+    if (body) {
+        out.hasBody = true;
+        if (side == GraphNodeBodySide::Left) {
+            out.body = BoxAt({0.0f, pinTop + inputPinsHeight}, input.bodySize);
+        } else if (side == GraphNodeBodySide::Right) {
+            out.body = BoxAt({width - input.bodySize.x, pinTop + outputPinsHeight}, input.bodySize);
+        } else {
+            out.body = BoxAt({(width - input.bodySize.x) * 0.5f, y}, input.bodySize);
+            y += input.bodySize.y;
+        }
     }
 
     if (banner) {

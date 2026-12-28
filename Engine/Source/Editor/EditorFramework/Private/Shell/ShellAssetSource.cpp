@@ -8,6 +8,7 @@
 #include <Core/Move.h>
 #include <EditorAssetSourceHost/EditorAssetSourceHostDesc.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorBackend/ProjectBuild/SparksProgramFile.h>
 #include <Localization/Loc.h>
 #include <ModuleLoader/HostServices.h>
 #include <ModuleLoader/ModuleLoader.h>
@@ -31,10 +32,29 @@ ShellAssetSource::ShellAssetSource(Allocator& allocator, ModuleLoader& modules,
                                    EditorAssetSession& session, TypeRegistry& types,
                                    NamePool& names, EditorNotifications& notifications) noexcept
     : allocator_(allocator), modules_(modules), session_(session), types_(types), names_(names),
-      notifications_(notifications) {
+      notifications_(notifications), scriptProgram_(allocator) {
 }
 
-void ShellAssetSource::Start(config::ConfigContext* settings, graphics::Backend backend) noexcept {
+void ShellAssetSource::NameScriptProgram(const ShellTryoutScripts& scripts) noexcept {
+    scriptProgram_.Clear();
+    if (scripts.projectDirectory.IsEmpty()) {
+        return;
+    }
+
+    if (auto named = SparksProgramFile(scripts.projectDirectory, scripts.projectName,
+                                       scripts.configuration, scriptProgram_);
+        !named) {
+        Log::Error(LogEditorFramework,
+                   "The Sparks program path for the editor asset source could not be made "
+                   "({Error}); assets with Sparks classes do not cook in the editor",
+                   ErrorCodeName(named.Error()));
+        scriptProgram_.Clear();
+    }
+}
+
+void ShellAssetSource::Start(config::ConfigContext* settings, graphics::Backend backend,
+                             const ProjectPluginSet& plugins,
+                             const ShellTryoutScripts& scripts) noexcept {
     if (!session_.IsOpen() || !session_.Layout().HasMount(AssetMount::Game)) {
         Log::Info(LogEditorFramework, "The editor asset source is off: {Reason}",
                   StringView("there is no project"));
@@ -47,6 +67,7 @@ void ShellAssetSource::Start(config::ConfigContext* settings, graphics::Backend 
         return;
     }
 
+    NameScriptProgram(scripts);
     EditorAssetSourceHostDesc desc;
     desc.modules = &modules_;
     desc.types = &types_;
@@ -56,6 +77,8 @@ void ShellAssetSource::Start(config::ConfigContext* settings, graphics::Backend 
     desc.configRegistry = &session_.Packages().Registry();
     desc.configAccess = session_.Packages().Access();
     desc.settings = settings;
+    desc.scriptProgram = scriptProgram_.View();
+    desc.plugins = &plugins;
     desc.deviceBackend = StringView(graphics::BackendName(backend));
     desc.deviceShaderFormat = render::EngineShaderFormat(backend);
     // 셸 엔진 셰이더 호스트의 등록부다(37.13절 2 — Main이 셸 실행 전에 Freeze했고 장면 렌더러는

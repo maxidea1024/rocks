@@ -27,6 +27,20 @@ inline constexpr StringView SkinnedMeshMorphVertexInputName = "SkinnedMeshMorph"
 // 천 섹션이 있는 skinned 메시의 천 정점 입력 타입 이름이다(UE bUsedWithClothing — 천 정점 팩토리,
 // Docs/Design/Renderer 38.5e절 RS12e). 천 섹션이 있는 메시는 이 이름도 VertexInputType 태그로 낸다.
 inline constexpr StringView SkinnedMeshClothVertexInputName = "SkinnedMeshCloth";
+// 스플라인 메시 정점 입력 타입 이름이다(UE bUsedWithSplineMeshes, Docs/Design/Renderer 56.8절).
+// 메시 에셋은 자기가 휘어 그려질지 모르므로, 메시를 놓은 레벨과 prefab이 아래 두 태그로 알린다.
+inline constexpr StringView SplineMeshVertexInputName = "SplineMesh";
+// 레벨이 스플라인 메시로 놓은 에셋마다 내는 패키지 태그 키다(값 = 메시나 바꾼 머티리얼의 에셋 id).
+// 그 머티리얼, 또는 그 메시가 쓰는 머티리얼이 SplineMeshVertexInputName의 사용 대상이 된다.
+inline constexpr StringView SplineMeshAssetTagKey = "VertexInputAsset.SplineMesh";
+// 메시를 다른 정점 입력으로 그리는 컴포넌트를 가진 prefab이 내는 패키지 태그 키다(값 = 정점 입력
+// 타입 이름). 그 prefab이 참조하는 메시와 머티리얼 모두가 사용 대상이 된다.
+inline constexpr StringView MeshVertexInputTypeTagKey = "MeshVertexInputType";
+// 메시가 쓰는 정점 입력 타입 이름 전부다. 메시에 쓰지 않는 머티리얼 변형(지형 조합)이 사용 대상에서
+// 뺄 때 쓴다. 메시 정점 입력을 더하면 여기에도 더한다.
+inline constexpr StringView MeshVertexInputNames[] = {
+    StaticMeshVertexInputName, SkinnedMeshVertexInputName, SkinnedMeshMorphVertexInputName,
+    SkinnedMeshClothVertexInputName, SplineMeshVertexInputName};
 // 지형 정점 입력 타입 이름이다(UE bIsUsedWithLandscape — 지형 정점 팩토리,
 // Docs/Design/MaterialSystem 8.4절 개정 143·Renderer 45장). 렌더러가 같은 이름으로 정점 입력 타입을
 // 등록한다(TNR1b).
@@ -41,14 +55,13 @@ inline constexpr StringView PlumeRibbonVertexInputName = "PlumeRibbon";
 // 입자 mesh 정점 입력 타입 이름이다(UE bUsedWithNiagaraMeshParticles·bUsedWithMeshParticles — mesh
 // 입자 정점 팩토리, Docs/Design/Renderer 53.13c절 FU13c).
 inline constexpr StringView PlumeMeshVertexInputName = "PlumeMesh";
+// 입자가 쓰는 정점 입력 타입 이름 전부다. 쓰임은 MeshVertexInputNames와 같다.
+inline constexpr StringView PlumeVertexInputNames[] = {
+    PlumeSpriteVertexInputName, PlumeRibbonVertexInputName, PlumeMeshVertexInputName};
 // Polyte 정점 입력 타입 이름이다(UE bUsedWithNanite, Docs/Design/Polyte 6.2.3절). 사람이 고르지
-// 않는다: 대상 profile이 Polyte를 켜면 쿠커가 StaticMesh를 쓰는 머티리얼에 더한다.
+// 않는다: 대상 profile이 Polyte를 켜면 쿠커가 StaticMesh를 쓰는 머티리얼에 더하고, 끄면 지형의
+// Polyte 조합(Docs/Design/Terrain 16.5절)처럼 이름을 직접 담은 머티리얼에서도 뺀다.
 inline constexpr StringView PolyteVertexInputName = "Polyte";
-// 지형 component가 쓰는 머티리얼마다 레벨 패키지가 내는 태그 키다(값 = 그 머티리얼·instance의
-// AssetId 36자 소문자 텍스트 — 한 패키지에 여럿). VertexInputType과 달리 참조자 전체가 아니라 값이
-// 가리키는 머티리얼 하나만 Terrain을 얻는다(12.8절 TNR4a — 레벨 패키지는 지형 밖 머티리얼도
-// 참조한다).
-inline constexpr StringView TerrainMaterialTagKey = "TerrainMaterial";
 
 ROCKS_STRUCT()
 struct VertexInputUsage {

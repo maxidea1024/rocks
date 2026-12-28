@@ -29,6 +29,7 @@
 #include <UiWorld/BoundActionButtonWidget.generated.h>
 #include <UiWorld/BoundActionButtonWidget.h>
 #include <UiWidget/Animation/WidgetAnimation.generated.h>
+#include <UiWorld/DebugTextLayer.h>
 #include <UiWorld/GameInputFilter.h>
 #include <UiWorld/GameUiClock.h>
 #include <UiWorld/GameViewportDpiScale.h>
@@ -845,6 +846,54 @@ TEST(UiWorld_GameViewportGivesViewModelCollection) {
         REQUIRE(subsystem->AddWidget(mine, slot));
         CHECK(fixture.ViewModelCollectionOf(plain.Value().Handle()) == collection);
         CHECK(fixture.ViewModelCollectionOf(mine) == plain.Value().Handle());
+        subsystem->Detach();
+    }
+
+    REQUIRE(fixture.engine->DestroyWorld(world.Value()));
+}
+
+// 붙는 화면의 트리에 글꼴 서비스가 없으면 창의 것을 준다(Docs/Design/AudioSystem 3.59.4절). 스스로
+// 정한 화면은 그대로 둔다.
+TEST(UiWorld_GameViewportGivesTextShaper) {
+    ViewportFixture fixture;
+    REQUIRE(fixture.Start());
+    auto* subsystem = fixture.Subsystem();
+    REQUIRE(subsystem->Attach(fixture.viewport));
+    auto shared = SharedPtr<ui::FixedTextShaper>::TryMake(fixture.allocator, fixture.allocator);
+    auto mine = SharedPtr<ui::FixedTextShaper>::TryMake(fixture.allocator, fixture.allocator);
+    REQUIRE(shared && mine);
+    subsystem->SetTextShaper(shared.Value());
+    auto world = fixture.engine->CreateWorld(HudWorldDesc());
+    REQUIRE(world);
+    GameViewportWidgetSlot slot;
+    slot.world = world.Value();
+    {
+        auto plain = fixture.NewScreen();
+        auto own = fixture.NewScreen();
+        REQUIRE(plain && own);
+        ObjectRegistry& objects = fixture.engine->Objects();
+        const auto access = objects.OwnerAccess();
+        const auto treeOf = [&objects, &access](ObjectHandle widget) noexcept {
+            auto screen = objects.ResolveForWrite<ui::UserWidget>(access, widget);
+            CHECK(screen && screen.Value().Get().Value()->Initialize(objects));
+            return screen ? screen.Value().Get().Value()->Tree() : ObjectHandle{};
+        };
+        const auto shaperOf = [&objects, &access](ObjectHandle tree) noexcept {
+            auto widgets = objects.Resolve<ui::WidgetTree>(access, tree);
+            return widgets ? widgets.Value().Get().Value()->GetTextShaper().Get() : nullptr;
+        };
+        ObjectAccessScope scope(access);
+        const ObjectHandle ownTree = treeOf(own.Value().Handle());
+        {
+            auto widgets = objects.ResolveForWrite<ui::WidgetTree>(access, ownTree);
+            REQUIRE(widgets);
+            widgets.Value().Get().Value()->SetTextShaper(mine.Value());
+        }
+
+        REQUIRE(subsystem->AddWidget(plain.Value().Handle(), slot));
+        REQUIRE(subsystem->AddWidget(own.Value().Handle(), slot));
+        CHECK(shaperOf(treeOf(plain.Value().Handle())) == shared.Value().Get());
+        CHECK(shaperOf(ownTree) == mine.Value().Get());
         subsystem->Detach();
     }
 
@@ -1841,6 +1890,64 @@ TEST(UiWorld_PlayerScreensSeparatePlayers) {
     CHECK(secondScreens->ActiveRouter() == nullptr);
 }
 
+// PC가 게임 UI를 숨기면 그 플레이어의 층이 숨고, 전체 화면 층은 하나라도 숨긴 동안 숨는다. 나중에
+// 만든 월드 위젯 층도 따르고 디버그 글자는 남는다.
+TEST(UiWorld_PlayerScreensHideGameUi) {
+    ViewportFixture fixture;
+    REQUIRE(fixture.Start());
+    auto* subsystem = fixture.Subsystem();
+    REQUIRE(subsystem->Attach(fixture.viewport));
+    auto& viewport = fixture.viewport;
+    const ObjectHandle first = fixture.Player(0);
+    auto second = fixture.AddPlayer(1);
+    REQUIRE(second);
+    PlayerScreenUi* firstScreens = fixture.ScreenUi(first);
+    PlayerScreenUi* secondScreens = fixture.ScreenUi(second.Value());
+    REQUIRE(firstScreens != nullptr && secondScreens != nullptr);
+    PlayerController firstController(fixture.allocator);
+    PlayerController secondController(fixture.allocator);
+    const auto sync = [&]() noexcept {
+        firstScreens->Sync(FirstControllerHandle, &firstController);
+        secondScreens->Sync(SecondControllerHandle, &secondController);
+    };
+    const auto isHidden = [](const SharedPtr<ui::AnchorCanvas>& layer) noexcept {
+        return layer->GetVisibility() == ui::Visibility::Hidden;
+    };
+    auto texts = viewport.EnsureDebugTextLayer(0);
+    REQUIRE(texts);
+    sync();
+    CHECK(!firstController.IsGameUiHidden());
+    CHECK(!isHidden(viewport.PlayerLayer(first)) && !isHidden(viewport.FullScreenLayer()));
+
+    firstController.SetGameUiHidden(true);
+    sync();
+    CHECK(isHidden(viewport.PlayerLayer(first)) && isHidden(viewport.FullScreenLayer()));
+    CHECK(!isHidden(viewport.PlayerLayer(second.Value())));
+    CHECK(texts.Value()->GetVisibility() != ui::Visibility::Hidden);
+    auto late = viewport.EnsureWorldWidgetLayer(0);
+    auto other = viewport.EnsureWorldWidgetLayer(1);
+    REQUIRE(late && other);
+    CHECK(isHidden(late.Value()) && !isHidden(other.Value()));
+
+    // 둘 다 숨겼다가 하나만 보이면 전체 화면 층은 아직 숨는다. 숨긴 플레이어가 나가면 보인다.
+    secondController.SetGameUiHidden(true);
+    sync();
+    CHECK(isHidden(other.Value()));
+    firstController.SetGameUiHidden(false);
+    sync();
+    CHECK(!isHidden(viewport.PlayerLayer(first)) && !isHidden(late.Value()));
+    CHECK(isHidden(viewport.FullScreenLayer()));
+    REQUIRE(fixture.RemovePlayer(second.Value()));
+    CHECK(!isHidden(viewport.FullScreenLayer()));
+
+    // PC가 없어지면 보인다. 새 PC의 값을 따른다.
+    firstController.SetGameUiHidden(true);
+    firstScreens->Sync(FirstControllerHandle, &firstController);
+    CHECK(isHidden(viewport.PlayerLayer(first)));
+    firstScreens->Sync(ObjectHandle{}, nullptr);
+    CHECK(!isHidden(viewport.PlayerLayer(first)));
+}
+
 // UG2b: 게임 입력 거르기 — UI가 받은 사건은 게임에 가지 않고, 누름의 반복·놓음은 그 누름을 받은
 // 쪽을 따른다. focus 상실은 주인 기록을 비운다.
 TEST(UiWorld_GameInputFilterFollowsPressOwners) {
@@ -1977,6 +2084,33 @@ TEST(UiWorld_GameInputFilterSyncsWithoutEvents) {
     CHECK(fixture.viewport.InputState().captureMode == ui::MouseCaptureMode::NoCapture);
     CHECK(!fixture.viewport.IsCaptured());
     CHECK(fixture.ScreenUi(player)->ShowMouseCursor());
+    CHECK(fixture.Unplace(player, stack.Value()));
+}
+
+// 이벤트마다 Route만 부르는 호스트(에디터 패널)에서는 화면 설정이 프레임의 SyncPlayers에서만
+// 적용된다.
+TEST(UiWorld_GameInputFilterRoutesWithoutSyncing) {
+    ViewportFixture fixture;
+    REQUIRE(fixture.Start());
+    auto* subsystem = fixture.Subsystem();
+    REQUIRE(subsystem->Attach(fixture.viewport));
+    const ObjectHandle player = fixture.Player(0);
+    auto stack = fixture.PlaceStack(player, 0);
+    REQUIRE(stack);
+    REQUIRE(fixture.PushScreen(stack.Value(), GameConfig()));
+    GameInputFilter filter;
+    Array<input::InputEvent> toGame(fixture.allocator);
+    REQUIRE(filter.SyncPlayers(*fixture.client, fixture.viewport, toGame));
+
+    fixture.ScreenUi(player)->SetShowMouseCursor(true);
+    CHECK(fixture.ScreenUi(player)->ShowMouseCursor());
+    REQUIRE(fixture.PushScreen(stack.Value(), MenuConfig(true)));
+    const auto down = input::InputEvent::KeyDown(input::Key::W);
+    REQUIRE(filter.Route(*fixture.client, fixture.viewport, Span<const input::InputEvent>(&down, 1),
+                         toGame));
+    CHECK(!fixture.ControllerIgnoresMove(player));
+    REQUIRE(filter.SyncPlayers(*fixture.client, fixture.viewport, toGame));
+    CHECK(fixture.ControllerIgnoresMove(player));
     CHECK(fixture.Unplace(player, stack.Value()));
 }
 
@@ -2344,7 +2478,78 @@ TEST(UiWorld_GameInputFilterTouchFollowsOwner) {
     CHECK(pass(InputEvent::TouchBegan(1, OutsideTarget, OutsideTarget)));
     CHECK(pass(InputEvent::TouchMoved(1, InsideTarget, InsideTarget)));
     CHECK(pass(InputEvent::TouchEnded(1, InsideTarget, InsideTarget)));
+
+    // UI가 가진 손가락은 게임의 제스처에 들지 않는다(TouchInput 5.2절): 두 손가락이 닿아도 게임이
+    // 보는 손가락은 하나라 Pinch가 없다.
+    const InputEvent both[] = {InputEvent::TouchBegan(0, InsideTarget, InsideTarget),
+                               InputEvent::TouchBegan(1, OutsideTarget, OutsideTarget)};
+    toGame.Clear();
+    CHECK(
+        filter.Filter(*fixture.client, fixture.viewport, Span<const InputEvent>(both, 2), toGame));
+    input::InputState game;
+    game.BeginFrame(toGame.View());
+    input::TouchGestureRecognizer recognizer;
+    constexpr float GestureFrameSeconds = 0.05f;
+    recognizer.Update(game, GestureFrameSeconds);
+    CHECK(game.TouchCount() == 1 && !recognizer.Gesture(input::TouchGesture::Pinch).active);
+    CHECK(!pass(InputEvent::TouchEnded(0, InsideTarget, InsideTarget)));
+    CHECK(pass(InputEvent::TouchEnded(1, OutsideTarget, OutsideTarget)));
     CHECK(fixture.viewport.PlayerLayer(player)->RemoveChild(*target.Value()));
+}
+
+// 커서가 World 위에 있는지다(TouchInput 5.5절): 자리를 모름, 화면 UI, 창 나감, 손가락과 섞임, 커서
+// 숨김, 숨기고 끄는 동안.
+TEST(UiWorld_GameViewportTellsWhetherTheCursorIsOverTheWorld) {
+    ViewportFixture fixture;
+    REQUIRE(fixture.Start());
+    auto* subsystem = fixture.Subsystem();
+    REQUIRE(subsystem->Attach(fixture.viewport));
+    auto& viewport = fixture.viewport;
+    const ObjectHandle player = fixture.Player(0);
+    REQUIRE(fixture.SetMode(player, InputModeGameAndUi{}));
+    REQUIRE(viewport.SetPlayerCursor(player, true, true));
+    auto target = fixture.PlaceTarget(player);
+    REQUIRE(target);
+    using input::InputEvent;
+    const auto route = [&](const InputEvent& event) noexcept {
+        (void)RouteOf(viewport, player, event);
+    };
+    InputEvent leave;
+    leave.type = input::InputEventType::MouseLeave;
+
+    CHECK(!viewport.IsCursorOverWorld());
+    route(InputEvent::MouseMove(OutsideTarget, OutsideTarget));
+    CHECK(viewport.IsCursorOverWorld());
+    route(InputEvent::MouseMove(InsideTarget, InsideTarget));
+    CHECK(!viewport.IsCursorOverWorld());
+
+    // 손가락은 마우스 커서의 자리를 바꾸지 않는다.
+    route(InputEvent::TouchBegan(0, OutsideTarget, OutsideTarget));
+    CHECK(!viewport.IsCursorOverWorld());
+    route(InputEvent::TouchEnded(0, OutsideTarget, OutsideTarget));
+    route(InputEvent::MouseMove(OutsideTarget, OutsideTarget));
+    route(InputEvent::TouchBegan(0, InsideTarget, InsideTarget));
+    CHECK(viewport.IsCursorOverWorld());
+    route(InputEvent::TouchEnded(0, InsideTarget, InsideTarget));
+
+    CHECK(viewport.NoteWindowEvent(player, leave));
+    CHECK(!viewport.IsCursorOverWorld());
+    route(InputEvent::MouseMove(OutsideTarget, OutsideTarget));
+    CHECK(viewport.IsCursorOverWorld());
+
+    // 눌러 끄느라 커서를 숨긴 동안은 누른 자리로 답한다.
+    route(MouseEvent(input::InputEventType::MouseDown, OutsideTarget, input::MouseButton::Left));
+    REQUIRE(viewport.IsCaptured());
+    CHECK(viewport.IsCursorOverWorld());
+    route(MouseEvent(input::InputEventType::MouseUp, OutsideTarget, input::MouseButton::Left));
+    CHECK(viewport.IsCursorOverWorld());
+
+    // PlayerController가 커서를 숨기면 가리키는 것이 없다.
+    // UI focus가 남아 있으면 커서가 보이므로(CursorShown) 비운다.
+    REQUIRE(viewport.SetPlayerCursor(player, true, false));
+    REQUIRE(viewport.ClearUserFocus(player));
+    CHECK(!viewport.IsCursorOverWorld());
+    CHECK(viewport.PlayerLayer(player)->RemoveChild(*target.Value()));
 }
 
 // UG2b 리뷰 M1: UI 처리기가 다른 플레이어를 지워도 거르기는 플레이어를 다시 모아 지운 플레이어의
@@ -2512,7 +2717,7 @@ bool ScreenActionSetContext(ViewportFixture& fixture, ObjectHandle player, Span<
             auto changed = input.HasContext(ScreenActionContextId)
                                ? input.UpdateContext(Move(bundle))
                                : input.AddContext(Move(bundle), 0);
-            applied = changed && input.ApplyPendingChanges(input::InputState{}, 0);
+            applied = changed && input.ApplyPendingChanges(input::InputState{}, 0, nullptr);
         });
     });
     return applied;
@@ -2747,7 +2952,7 @@ bool ScreenInfoSetContext(ViewportFixture& fixture, ObjectHandle player,
         input::PlayerActionInput& input = pc.ActionInput();
         auto changed = input.HasContext(ScreenInfoContextId) ? input.UpdateContext(Move(bundle))
                                                              : input.AddContext(Move(bundle), 0);
-        return changed && input.ApplyPendingChanges(input::InputState{}, 0);
+        return changed && input.ApplyPendingChanges(input::InputState{}, 0, nullptr);
     });
 }
 
@@ -4353,8 +4558,8 @@ bool ScreenMappingRebuild(ViewportFixture& fixture, ObjectHandle player) noexcep
         }
 
         (void)world->With<PlayerController>(controller, [&](PlayerController& pc) noexcept {
-            rebuilt =
-                static_cast<bool>(pc.ActionInput().ApplyPendingChanges(input::InputState{}, 0));
+            rebuilt = static_cast<bool>(
+                pc.ActionInput().ApplyPendingChanges(input::InputState{}, 0, nullptr));
         });
     });
     return rebuilt;

@@ -20,11 +20,18 @@ const StageRetriesWithoutServer = 3;
 
 const OpenSettings = "Open Settings";
 
+// 디스크에서 바뀌면 서버가 다시 분석할 파일이다(12.3절 — 서버의 작업 공간·schema 폴더 읽기와 같은 이름).
+const WorkspaceFilePatterns = ["**/*.spark", "**/SparksPackage.json5", "**/*.rocksids.json"];
+const SchemaFilePattern = "{*.sparkbind.json,*.sparkbind.json5,*.sparkdict.json}";
+
 export class ServerController implements vscode.Disposable {
     private client: LanguageClient | undefined;
     private running: ServerSlot | undefined;
+    // 마지막으로 만든 칸이다. 언어 서버가 시작하지 못해도 디버그 어댑터는 이것으로 띄운다.
+    private staged: ServerSlot | undefined;
     private source: string | undefined;
     private watcher: vscode.FileSystemWatcher | undefined;
+    private fileWatchers: vscode.FileSystemWatcher[] = [];
     private rebuildTimer: NodeJS.Timeout | undefined;
     private queue: Promise<void> = Promise.resolve();
     private reportedError: string | undefined;
@@ -39,12 +46,22 @@ export class ServerController implements vscode.Disposable {
         return this.enqueue(() => this.restartNow());
     }
 
+    // 디버그 어댑터로 띄울 실행 파일이다. 없으면 까닭을 던진다.
+    async debugAdapter(): Promise<string> {
+        await this.queue;
+        if (this.staged === undefined) {
+            throw new Error(this.reportedError ?? "The Sparks language server is not ready yet.");
+        }
+
+        return this.staged.executable;
+    }
+
     async dispose(): Promise<void> {
         this.disposed = true;
         this.clearWatch();
         await this.queue;
         await this.stopClient();
-        await cleanSlots(this.storage, undefined);
+        await cleanSlots(this.storage, []);
         await removeOwnServerDirectory(this.storage);
     }
 
@@ -67,6 +84,7 @@ export class ServerController implements vscode.Disposable {
             this.clearWatch();
             await this.stopClient();
             this.source = undefined;
+            this.staged = undefined;
             this.reportError(lookup.error);
             return;
         }
@@ -107,6 +125,8 @@ export class ServerController implements vscode.Disposable {
         }
 
         this.stageRetries = 0;
+        const previous = this.staged?.name;
+        this.staged = staged.slot;
         const updated = this.client !== undefined && this.running?.name !== staged.slot.name;
         if (!always && this.running?.name === staged.slot.name) {
             return;
@@ -117,7 +137,8 @@ export class ServerController implements vscode.Disposable {
             return;
         }
 
-        await cleanSlots(this.storage, staged.slot.name);
+        // 디버그 어댑터가 막 앞 칸으로 뜨는 중일 수 있으므로 하나는 남긴다. 다음 칸을 만들 때 지운다.
+        await cleanSlots(this.storage, previous === undefined ? [staged.slot.name] : [staged.slot.name, previous]);
         if (updated) {
             vscode.window.setStatusBarMessage("Sparks language server updated", UpdatedMessageMilliseconds);
         }
@@ -131,12 +152,15 @@ export class ServerController implements vscode.Disposable {
             transport: TransportKind.stdio,
             options: folders.length > 0 && folders[0].uri.scheme === "file" ? { cwd: folders[0].uri.fsPath } : {},
         };
+        const schemas = vscode.workspace.getConfiguration("sparks").get<string[]>("server.schemas", []);
+        this.fileWatchers = this.watchFiles(schemas, folders);
         const clientOptions: LanguageClientOptions = {
             documentSelector: [
                 { scheme: "file", language: "sparks" },
                 { scheme: "file", pattern: "**/SparksPackage.json5" },
             ],
-            initializationOptions: { schemas: vscode.workspace.getConfiguration("sparks").get<string[]>("server.schemas", []) },
+            initializationOptions: { schemas },
+            synchronize: { fileEvents: this.fileWatchers },
             outputChannel: this.output,
         };
         const client = new LanguageClient("sparks", "Sparks", serverOptions, clientOptions);
@@ -167,6 +191,8 @@ export class ServerController implements vscode.Disposable {
         this.client = undefined;
         this.running = undefined;
         this.started = false;
+        this.fileWatchers.forEach((watcher) => watcher.dispose());
+        this.fileWatchers = [];
         if (client !== undefined) {
             // 시작하지 못한 클라이언트도 stop을 불러야 서버 프로세스가 끝난다(그때의 거부는 예상한 것이라 남기지 않는다).
             try {
@@ -177,6 +203,17 @@ export class ServerController implements vscode.Disposable {
                 }
             }
         }
+    }
+
+    // 클라이언트가 서버에 알릴 파일 감시다. schema 폴더는 서버처럼 첫 작업 공간 폴더 기준으로 푼다.
+    private watchFiles(schemas: string[], folders: readonly vscode.WorkspaceFolder[]): vscode.FileSystemWatcher[] {
+        const base = folders.find((folder) => folder.uri.scheme === "file")?.uri.fsPath ?? "";
+        const patterns: vscode.GlobPattern[] = [...WorkspaceFilePatterns];
+        for (const schema of schemas) {
+            patterns.push(new vscode.RelativePattern(vscode.Uri.file(path.resolve(base, schema)), SchemaFilePattern));
+        }
+
+        return patterns.map((pattern) => vscode.workspace.createFileSystemWatcher(pattern));
     }
 
     // 원본 실행 파일과 기호 파일을 감시한다(작업 공간 밖도 RelativePattern으로 — 12.3.1절).

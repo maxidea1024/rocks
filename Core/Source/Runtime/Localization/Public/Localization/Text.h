@@ -2,6 +2,7 @@
 
 #include <Base/TypeTraits.h>
 #include <Localization/Catalog.h>
+#include <Localization/TextCurrency.h>
 #include <Localization/TextPattern.h>
 
 namespace rocks {
@@ -17,6 +18,7 @@ class TextHistoryCodec;
 class DateTime;
 class Text;
 class TextLiteral;
+class TimeSpan;
 struct TextWallClock;
 
 // Text 하나가 받을 수 있는 원문 byte의 상한이다. FromValue·Format의 내부 한도이고, Localized는
@@ -39,7 +41,8 @@ inline constexpr bool IsTextIntegerArgument =
 } // namespace detail
 
 // 서식 인자 값 하나다. Text·코드 문구(TextLiteral)·정수·실수·날짜와 시각(DateTime·
-// TextWallClock)을 받는다(Docs/Design/Localization 4.6절·5.7절). Text·TextLiteral은 Format 호출
+// TextWallClock)·기간(TimeSpan)·금액(TextCurrency)을 받는다(Docs/Design/Localization 4.6절·5.7절·
+// 5.8절). Text·TextLiteral은 Format 호출
 // 동안만 빌리고, Format이 이력 노드로 보존한다. 숫자는 숫자 그대로 넘긴다 — 문자열로 바꿔 넘기면
 // 언어를 바꿀 때 복수형·숫자 표기가 다시 계산되지 않는다.
 //
@@ -79,6 +82,14 @@ public:
     // 바꾸지 않고 그대로 보일 벽시계 시각이다(Localization/TextWallClock.h).
     ROCKS_LOCALIZATION_API TextArgumentValue(const TextWallClock& wall) noexcept;
 
+    // 기간이다({Elapsed, duration} — "1:02:03").
+    ROCKS_LOCALIZATION_API TextArgumentValue(const TimeSpan& span) noexcept;
+
+    // 통화가 붙은 금액이다({Price, number, currency} — Localization/TextCurrency.h).
+    TextArgumentValue(const TextCurrency& amount) noexcept
+        : kind_(Kind::Currency), currency_(amount) {
+    }
+
 private:
     enum class Kind : uint8 {
         Text,
@@ -87,7 +98,9 @@ private:
         UnsignedInteger,
         Real,
         UtcTime,
-        WallTime
+        WallTime,
+        Duration,
+        Currency
     };
 
     Kind kind_ = Kind::Text;
@@ -95,10 +108,11 @@ private:
     // 코드 문구 인자의 키(Invariant이면 데이터가 null)와 원문이다(정적 저장소의 리터럴).
     StringView literalKey_{};
     StringView literalSource_{};
-    // 부호 있는 정수이거나, 날짜·시각의 tick이다.
+    // 부호 있는 정수이거나, 날짜·시각·기간의 tick이다.
     int64 signed_ = 0;
     uint64 unsigned_ = 0;
     double real_ = 0.0;
+    TextCurrency currency_{};
 
     friend class Text;
 };
@@ -121,7 +135,7 @@ struct TextResolveLimits {
 };
 
 // 저장할 수 있는 Text 형태다(리플렉션 B9l — Docs/Design/ReflectionExtensions.ko.md 13절). 비어
-// 있음·Invariant·Localized·CodeLiteral인 잎 문구이고, 조합 문구(Format·숫자 이력)는
+// 있음·Invariant·Localized·CodeLiteral인 잎 문구이고, 조합 문구(Format·숫자·대소문자 이력)는
 // Localization/TextHistory.h가 이력째 싣는다. 값은 Serialization TextWireForm의 형태 byte와
 // 같다(ObjectRuntime codec이 옮긴다).
 enum class TextPersistentForm : uint8 {
@@ -240,15 +254,14 @@ public:
     // arguments를 넣은 Text다. pattern과 Text 인자는 공유 보존한다(복사 없음). 이름은 PascalCase
     // [A-Z][A-Za-z0-9]*, MaxTextArgumentNameBytes 이하, 중복 금지다. 인자 이름 집합은 pattern
     // 원문의 인자 이름 집합과 같아야 하고, 숫자 자리(number·plural·selectordinal)에는 숫자를,
-    // date·time에는 DateTime(UTC)이나 TextWallClock을, select에는 Text를 넘긴다
-    // (Docs/Design/Localization 4.6절). 언어가 바뀌면 같은 이력을 다시
-    // 푼다. pattern은 원문을 가진 Text여야 한다(Loc·Localized는 늘 서식으로, Invariant·FromValue는
-    // pattern으로 쓸 때만 서식으로 읽는다).
-    // Fatal(계약 위반 — 모든 구성): pattern이 비어 있거나 원문 Text가 아님, 인자 이름 규칙
-    // 위반·중복, Text 인자가 비어 있음, 인자가 MaxTextArguments를 넘음, 그리고 pattern이 코드
-    // 문구(Loc· Invariant·FromValue)일 때의 문법 오류·인자 불일치. pattern이 데이터(에셋 문구 —
-    // Localized)이면 문법 오류·인자 불일치는 Error 로그와 pattern 그대로의 Text다(화면에 {Name}이
-    // 보여 문제가 숨지 않는다).
+    // date·time에는 DateTime(UTC)이나 TextWallClock을, duration에는 TimeSpan을, number의
+    // currency에는 TextCurrency를, select에는 Text를 넘긴다(Docs/Design/Localization 4.6절). 언어가
+    // 바뀌면 같은 이력을 다시 푼다. pattern은 원문을 가진 Text여야 한다(Loc·Localized는 늘
+    // 서식으로, Invariant·FromValue는 pattern으로 쓸 때만 서식으로 읽는다). Fatal(계약 위반 — 모든
+    // 구성): pattern이 비어 있거나 원문 Text가 아님, 인자 이름 규칙 위반·중복, Text 인자가 비어
+    // 있음, 인자가 MaxTextArguments를 넘음, 그리고 pattern이 코드 문구(Loc· Invariant·FromValue)일
+    // 때의 문법 오류·인자 불일치. pattern이 데이터(에셋 문구 — Localized)이면 문법 오류·인자
+    // 불일치는 Error 로그와 pattern 그대로의 Text다(화면에 {Name}이 보여 문제가 숨지 않는다).
     //
     // 사용 예:
     //   Text line = Text::Format(pattern, {{"Name", playerName}, {"Score", 120}});
@@ -261,6 +274,19 @@ public:
         return Format(pattern, Span<const TextArgument>(arguments, Count));
     }
 
+    // 이 문구를 대문자·소문자로 보이는 Text다(Docs/Design/Localization 5.10절 — UE FText::ToUpper·
+    // ToLower). 언어가 바뀌면 원본을 다시 풀고 그 언어의 규칙으로 바꾼다(tr의 i → İ). 원본 노드를
+    // 공유한다. 평문에만 쓴다: 푼 결과 전체를 바꾸므로 리치 텍스트 태그도 바뀐다. 레이블의 양식이면
+    // 문구를 바꾸지 말고 ui::TextTransformPolicy를 쓴다. Format의 인자로 쓸 수 있고 pattern으로
+    // 쓰면 Fatal이다. 빈 Text와 원문이 빈 Invariant는 그 사본이다. 실패하지 않는다(할당 실패는
+    // Fatal).
+    //
+    // 사용 예:
+    //   const Text quests = Loc("Hud.Quests", "Quests");
+    //   Text heading = quests.ToUpper();  // en "QUESTS"
+    Text ToUpper() const noexcept;
+    Text ToLower() const noexcept;
+
     // 같은 노드를 공유하는 사본이다(할당 없음). 비어 있는 Text의 사본은 비어 있다. 참조 수(64비트)
     // 넘침은 Fatal이다. 노드가 프로세스 수명 문구 allocator에 있으므로 사본이 원본보다 오래 살아도
     // 된다(지금 없어진 DeepClone 자리 — Docs/Design/Localization 4.7절).
@@ -270,8 +296,8 @@ public:
 
     // 저장할 수 있는 형태와 내용을 out에 둔다(리플렉션 B9l). 비어 있음(기본 생성·Reset)은 Empty,
     // Invariant·Localized는 그 형태와 원문·id·sourceRevision이다. 코드 문구(Loc과 CodeLiteral로
-    // 읽은 값)는 CodeLiteral과 키·지금 원문·파생 id·revision이다. 조합 문구(Format·숫자 이력 —
-    // Localization/TextHistory.h의 WriteTextHistory로 싣는다)와 메타데이터 문구(Metadata —
+    // 읽은 값)는 CodeLiteral과 키·지금 원문·파생 id·revision이다. 조합 문구(Format·숫자·대소문자
+    // 이력 — Localization/TextHistory.h의 WriteTextHistory로 싣는다)와 메타데이터 문구(Metadata —
     // 저장하지 않는다)는 Unsupported이고 out은 그대로다. 할당하지 않는다.
     // out.source는 이 Text의 노드를 빌린다(이 Text를 바꾸거나 해제하기 전까지 유효).
     //
@@ -282,8 +308,8 @@ public:
 
     // 해석하지 않은 바깥 노드의 원문 패턴이다(Docs/Design/Localization 9.2a절 — 해석이 실패한
     // 레이블이 `{Count}`가 보이는 원문을 셰이핑한다). Invariant·Localized·코드 문구는 그 원문,
-    // Format은 그 pattern의 원문, 숫자 이력과 빈 Text는 빈 값이다. 할당하지 않는다. 이 Text를
-    // 바꾸거나 해제하기 전까지 유효하다.
+    // Format은 그 pattern의 원문, 대소문자를 바꾼 문구는 그 원본의 것(바꾸지 않은 글자), 숫자
+    // 이력과 빈 Text는 빈 값이다. 할당하지 않는다. 이 Text를 바꾸거나 해제하기 전까지 유효하다.
     //
     // 사용 예:
     //   auto shown = ResolveText(text, context);
@@ -293,7 +319,7 @@ public:
     // 보일 글자가 없는 Text인지 본다(빈 제목·라벨을 두지 않는 UI가 쓴다 — Docs/Design/
     // Localization 9.2b절 LZ2b3). 빈 Text(기본 생성·Reset)와 원문이 빈 Invariant(FromValue("")
     // 포함)는 참이다. 번역 대상(Localized·코드 문구)은 번역이 있을 수 있어, Format·숫자 이력은 푼
-    // 결과를 모르므로 거짓이다. 할당하지 않는다.
+    // 결과를 모르므로 거짓이다. 대소문자를 바꾼 문구는 그 원본을 본다. 할당하지 않는다.
     //
     // 사용 예:
     //   if (!heading.IsEmpty()) { /* 묶음 제목을 둔다 */ }
@@ -320,6 +346,9 @@ private:
     // 코드 문구 보통 노드(코드 문구·패턴 표지, 키에서 파생한 id·revision)다. key·source는 검사를
     // 마친 값이다. 실패는 할당 오류다.
     static Result<Text> NewCodeText(StringView key, StringView source) noexcept;
+
+    // 이 문구를 원본으로 가진 대소문자 노드다.
+    Text MapCase(bool upperCase) const noexcept;
 
     detail::TextNode* node_ = nullptr;
     friend class detail::TextResolver;

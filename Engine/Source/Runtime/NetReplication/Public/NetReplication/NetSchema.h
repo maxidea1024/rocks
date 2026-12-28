@@ -4,6 +4,7 @@
 #include <Core/Hash/ContentHash.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/String.h>
+#include <Core/Text/StringBuilder.h>
 #include <NetBase/NetStatBlock.h>
 #include <NetReplication/NetComparedValue.h>
 #include <NetReplication/NetReferenceCodec.h>
@@ -12,6 +13,8 @@
 namespace rocks::net {
 
 inline constexpr usize NetMaxSchemaFields = 256;
+// 복제 객체 하나에 딸린 부분(루트 포함)의 상한이다. 그래서 부분 번호의 집합도 NetFieldMask에 든다.
+inline constexpr uint32 NetMaxObjectParts = 256;
 inline constexpr usize NetMaxSchemaGroups = 8;
 inline constexpr usize NetMaxStateBytes = 64 * 1024;
 // 컨테이너 필드 하나가 가장 클 때의 bit 수 상한이다(2 KiB). 원소가 하나인 Optional에는 걸지 않는다.
@@ -90,6 +93,9 @@ struct NetSchemaSource {
     StringView name{};
     // 기반의 필드가 앞, 자기 필드가 선언 순서로 뒤다. 이 순서가 필드 번호다.
     Span<const NetValueShape> fields{};
+    // 이 타입의 객체 참조는 복제하는 객체만 가리킨다. 복제하지 않는 것은 레벨에 저장된 것이어도
+    // null이다. 붙은 부모처럼, 대상의 자리가 두 쪽에서 같아야 뜻이 있는 필드에 쓴다.
+    bool numberedObjects = false;
 };
 
 // 양자화하거나 객체에 쓴 값이 가리킨 대상 하나다(NetReferenceIndex).
@@ -103,9 +109,16 @@ struct NetReferenceTarget {
         return reference.object.value | uint64{reference.part} << 32;
     }
 
+    // KeyOf(NetObjectReference)에 준 part다.
+    static uint32 PartOf(uint64 key) noexcept {
+        return static_cast<uint32>(key >> 32);
+    }
+
     uint64 key = 0;
-    // 아직 번호가 없거나(권한 쪽) 객체가 없어(받는 쪽) null이 되었다.
+    // 아직 가리킬 수 없거나(권한 쪽) 객체가 없어(받는 쪽) null이 되었다.
     bool missing = false;
+    // 받는 쪽에서, 번호가 아니라 레벨에 저장된 이름으로 가리켰다.
+    bool placed = false;
 
     friend constexpr bool operator==(const NetReferenceTarget&,
                                      const NetReferenceTarget&) noexcept = default;
@@ -129,6 +142,13 @@ struct NetValueContext {
     // 강한 참조가 있는 필드를 Dequantize할 때 그 값을 가진 객체다(없으면 Fatal). 호출자가 객체의
     // Borrow를 쥔다.
     const RuntimeReferenceOwner* owner = nullptr;
+};
+
+struct NetValueTextOptions {
+    // 이만큼까지 쓰고 자른 자리에 "..."을 적는다. 글자와 escape의 중간에서 자르지 않는다.
+    usize maxBytes = 1024;
+    // 자른 값에는 자르지 않은 글의 해시 앞 16자를 붙인다. 잘린 뒤만 다른 두 값을 가린다.
+    bool hashWhole = false;
 };
 
 // 한 타입의 복제 schema다(Docs/Design/GameNetworking 6.2·6.16절). 필드 표와, 게임 값 ↔ 양자화 상태
@@ -312,6 +332,19 @@ public:
     DiffElements(usize field, const NetComparedValue& before, const void* previous,
                  const NetComparedValue& after, const void* current, NetElementDiff& out,
                  const NetValueContext& context) const noexcept;
+
+    // 상태에 든 필드 하나를 사람이 읽는 한 줄로 out에 붙인다(6.41절). 같은 상태를 가진 두 쪽에서
+    // 같은 글이 된다. Predicted 값은 audience가 받는 정밀도로 쓴다. 상대가 보낸 글의 줄바꿈과 제어
+    // 문자는 escape한다. 이름이 있는 schema면 references가 필요하다(없으면 Fatal). 오류: out의 것.
+    //
+    // 사용 예:
+    //   schema.DescribeValue(field, store.State(ref), NetAudience::Observer, codec, {}, text);
+    //   // open → true, location → (1, 2.5, 0), owner → #12.3, tags → ['Red', 'Blue']
+    ROCKS_NETREPLICATION_API Result<void> DescribeValue(usize field, Span<const uint8> state,
+                                                        NetAudience audience,
+                                                        NetReferenceCodec* references,
+                                                        const NetValueTextOptions& options,
+                                                        StringBuilderBase& out) const noexcept;
 
     // 표시 없이 바뀐 것을 하나 세고 그 전까지의 수를 돌려준다.
     uint64 CountMissed(usize field) const noexcept;

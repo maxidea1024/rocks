@@ -5,6 +5,7 @@
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/Documents/EditDocuments.h>
 #include <EditorBackend/GraphEditing/GraphNodeObject.h>
+#include <EditorBackend/GraphEditing/GraphNodePlace.h>
 #include <EditorBackend/RegistryEditing.h>
 #include <NodeGraph/GraphDocument.h>
 #include <Object/InstancedStruct.h>
@@ -15,15 +16,16 @@ namespace rocks::editor::detail {
 
 // 그래프 문서에서 읽은 노드 하나의 보일 값이다(글자·바이트는 읽기 잡기 동안 빌린다).
 struct GraphNodeValue {
-    Guid node;
+    GraphNodePlace place;
     // 노드 종류 이름이다(진단용).
     Name nodeType;
     // 속성 struct다(속성이 없거나 등록되지 않은 종류면 0).
     TypeId type{};
     Span<const uint8> properties{};
     StringView description{};
-    // 주석 상자다: 속성은 CommentBox Record이고 설명은 없다(node는 주석 id, nodeType은 빈 이름).
-    bool isComment = false;
+    // 설명 행을 보이는지다. 주석 상자(place.node는 주석 id, nodeType은 빈 이름, 속성은 CommentBox
+    // Record)와 속성만 보이는 노드는 거짓이다.
+    bool hasDescription = true;
 };
 
 // 그래프 노드 대리 문서다(Docs/Design/MaterialEditor 7.3절 2). 자기 Registry 위에 있고 노드마다
@@ -41,7 +43,7 @@ public:
               identity(allocator), held(allocator) {
         }
 
-        Guid node;
+        GraphNodePlace place;
         Name nodeType;
         TypeId type{};
         RootRef<GraphNodeObject> root;
@@ -81,6 +83,14 @@ public:
     EditScope TargetScope(ObjectHandle object) const noexcept override {
         (void)object;
         return EditScope::Archetype;
+    }
+
+    const FieldSuggestions* Suggestions() const noexcept override {
+        return suggestions_;
+    }
+
+    void SetSuggestions(const FieldSuggestions* suggestions) noexcept {
+        suggestions_ = suggestions;
     }
 
     // owner 문서가 읽기 전용이거나 닫혔다.
@@ -157,6 +167,7 @@ private:
     RegistryEditing editing_;
     Array<Entry> entries_;
     Array<ObjectHandle> handles_;
+    const FieldSuggestions* suggestions_ = nullptr;
 };
 
 // 바이트가 같은지다.

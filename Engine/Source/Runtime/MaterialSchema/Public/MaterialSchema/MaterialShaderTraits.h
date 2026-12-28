@@ -27,7 +27,7 @@
 namespace rocks::material {
 
 // 정규 바이트 형식 버전이다(배치가 바뀌면 올린다 — 셰이더 집합 id가 바뀐다).
-inline constexpr uint32 MaterialShaderTraitsVersion = 20;
+inline constexpr uint32 MaterialShaderTraitsVersion = 22;
 
 struct MaterialShaderTraits {
     explicit MaterialShaderTraits(Allocator& allocator) noexcept : customOutputs(allocator) {
@@ -131,6 +131,13 @@ struct MaterialShaderTraits {
     // Radia의 앞층 반사를 받는 반투명이다(Renderer 37.5r절 RD9c — UE bAllowFrontLayerTranslucency,
     // 버전 20). 다른 블렌드는 false다.
     bool frontLayerTranslucency = false;
+    // 표면 뒤의 빛을 색으로 통과시키는 합성을 쓴다(LayeredSurface 10.3절 — 생성 정의
+    // MATERIAL_COMPOSES_TRANSMITTANCE, 버전 21). 렌더러가 블렌드 상태를 고를 때 읽는다. 반투명 밖은
+    // false다.
+    bool composesTransmittance = false;
+    // 지형 grass map이 읽을 것이 있다(GrassWeight나 PhysicalMaterial 결과, World Position Offset —
+    // Renderer 55.7절, 버전 22). 에디터가 component마다 grass map을 그리는 셰이더를 컴파일한다.
+    bool usesTerrainGrass = false;
 };
 
 // traits의 정규 바이트를 out 끝에 덧붙인다(8.3절 배치 — little-endian). 오류: 이름이 u32 길이를

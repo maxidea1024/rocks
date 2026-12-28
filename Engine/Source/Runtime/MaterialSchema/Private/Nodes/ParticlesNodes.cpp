@@ -1,6 +1,7 @@
 #include "MaterialBuiltinNodes.h"
 
 #include "MaterialDynamicPins.h"
+#include "MaterialNodeTitles.h"
 #include <MaterialSchema/Nodes/Particles/DynamicParameterProperties.generated.h>
 #include <MaterialSchema/Nodes/Particles/DynamicParameterProperties.h>
 #include <MaterialSchema/Nodes/Particles/ParticlePositionProperties.generated.h>
@@ -77,6 +78,7 @@ constexpr MaterialPinDefinition SphericalParticleOpacityPins[] = {
 
 constexpr MaterialNodeDefinition ParticlesDefinitions[] = {
     MaterialNode("Material.DynamicParameter")
+        .Preview(MaterialNodePreviewMode::Hidden)
         .Properties(&GeneratedType<DynamicParameterProperties>::Schema)
         .DynamicPins(&DynamicParameterOutputPins)
         .Menu("Dynamic Parameter", "Particles", "Particles Parameters", "Dynamic Parameter.")
@@ -103,6 +105,7 @@ constexpr MaterialNodeDefinition ParticlesDefinitions[] = {
               "Particle Motion Blur Fade.")
         .Features(ToMask(MaterialContextFeature::Particle)),
     MaterialNode("Material.ParticlePosition")
+        .Title(&OriginPositionTitle)
         .Properties(&GeneratedType<ParticlePositionProperties>::Schema)
         .Pins(ParticlePositionPins)
         .Menu("Particle Position", "Particles", "Particles Coordinates Vectors ParticlePositionWS",
@@ -140,6 +143,7 @@ constexpr MaterialNodeDefinition ParticlesDefinitions[] = {
               "Particles Coordinates ParticleSubUVProperties", "Particle SubUV Properties.")
         .Features(ToMask(MaterialContextFeature::Particle)),
     MaterialNode("Material.SphericalParticleOpacity")
+        .Preview(MaterialNodePreviewMode::Expanded)
         .Pins(SphericalParticleOpacityPins)
         .Menu("Spherical Particle Opacity", "Particles", "Particles", "Spherical Particle Opacity.")
         .Features(ToMask(MaterialContextFeature::Particle)),

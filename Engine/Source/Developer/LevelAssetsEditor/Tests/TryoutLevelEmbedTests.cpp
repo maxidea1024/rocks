@@ -113,8 +113,8 @@ TEST(TryoutLevelEmbed_MatchesTheCook) {
     REQUIRE(!PointIn<Actor>(scene, nested.level, InnerPoint).IsNull() && SaveInner(scene, nested));
     const ObjectHandle actor = PointIn<SaveActor>(scene, inner.level, InnerPoint);
     const ObjectHandle always = SpawnIn<SaveActor>(scene, inner.level);
-    REQUIRE(!actor.IsNull() && !always.IsNull() &&
-            !EmbedAt(scene, inner.level, NestedId, MoveTo(1000.0)).IsNull() &&
+    const ObjectHandle innerInstance = EmbedAt(scene, inner.level, NestedId, MoveTo(1000.0));
+    REQUIRE(!actor.IsNull() && !always.IsNull() && !innerInstance.IsNull() &&
             SaveInner(scene, inner));
     const ObjectHandle own = PointActor<Actor>(scene, InnerPoint);
     const ObjectHandle first = EmbedAt(scene, scene.level, InnerId, MoveTo(3000.0));
@@ -122,6 +122,16 @@ TEST(TryoutLevelEmbed_MatchesTheCook) {
     REQUIRE(!own.IsNull() && !first.IsNull() && !second.IsNull());
 
     REQUIRE(tryout.Encode());
+    // 합친 인스턴스는 중첩까지 넷이다. 구운 볼륨을 이 Guid로 찾는다.
+    const Array<Guid>& embedded = tryout.body.streaming.embeddedInstances;
+    CHECK(embedded.Size() == 4);
+    for (const ObjectHandle instance : {first, second}) {
+        const Guid entity = scene.world->GetEntityId(instance);
+        const Guid nestedEntity = Wrapped(entity, scene.world->GetEntityId(innerInstance));
+        CHECK(embedded.Contains(LevelInstanceSubsystem::DeriveLevelInstanceGuid(entity)));
+        CHECK(embedded.Contains(LevelInstanceSubsystem::DeriveLevelInstanceGuid(nestedEntity)));
+    }
+
     REQUIRE(tryout.OpenMap());
     REQUIRE(scene.Save());
     CellCook cooked(scene.env.allocator);
@@ -221,12 +231,11 @@ TEST(TryoutLevelEmbed_UsesSavedInnerLevel) {
         CHECK(ScoreOf(world, Embedded(tryout, instance, actor)) == SavedScore);
         REQUIRE(world.DestroyLevel(level));
         REQUIRE(world.Settle());
-        REQUIRE(
-            RefreshTryoutCells(tryout.host.allocator, world, tryout.body, nullptr, tryout.cells));
+        REQUIRE(RefreshTryoutCells(tryout.host.allocator, world, tryout.body, tryout.cells));
     }
 
     REQUIRE(tryout.Encode());
-    REQUIRE(RefreshTryoutCells(tryout.host.allocator, world, tryout.body, nullptr, tryout.cells));
+    REQUIRE(RefreshTryoutCells(tryout.host.allocator, world, tryout.body, tryout.cells));
     REQUIRE(!tryout.OpenCell(0).IsNull());
     CHECK(ScoreOf(world, Embedded(tryout, instance, actor)) == LaterScore);
 }
@@ -378,14 +387,13 @@ TEST(TryoutLevelEmbed_RefusalsAndOtherLevels) {
     REQUIRE(!instance.IsNull());
     REQUIRE(tryout.Encode());
     CHECK(!tryout.body.streaming.enabled);
-    REQUIRE(
-        AdoptTryoutLevel(tryout.host.allocator, *tryout.host.world, tryout.body, nullptr, nullptr));
+    REQUIRE(AdoptTryoutLevel(tryout.host.allocator, *tryout.host.world, tryout.body, nullptr));
     CHECK(!tryout.Copied(instance).IsNull());
 
     REQUIRE(EnableStreaming(scene));
     TryoutLevelBody plain(scene.env.allocator);
     REQUIRE(SyncLevelsForTryout(*scene.world));
-    REQUIRE(EncodeLevelForTryout(scene.env.allocator, *scene.world, scene.level, nullptr, plain));
+    REQUIRE(EncodeLevelForTryout(scene.env.allocator, *scene.world, scene.level, plain));
     CHECK(tryout.Encode().Error() == ErrorCode::InvalidArgument);
     CHECK(!tryout.body.streaming.enabled && tryout.body.streaming.descriptors.IsEmpty());
     REQUIRE(tryout.body.bytes.Size() == plain.bytes.Size());

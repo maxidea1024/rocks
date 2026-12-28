@@ -17,8 +17,10 @@ public sealed class EditorBackend : EngineModuleRules
     // LevelAssetsEditor: the World document saves its level packages and returns the level save result (section 19.5).
     // Engine, Gameplay: the Tryout session owns an Engine and a GameInstanceClient (Docs/Design/RocksStrata section 35.4).
     // NodeGraph: graph edit sessions run a GraphMutator over an asset object's graph fields and record its patches (Docs/Design/NodeGraph section 8.7).
+    // LevelMeshBatching, WorldIntegration: rebuilding a placed mesh batch reads the source level and makes instanced components
+    // (Docs/Design/Prefab section 16.43.9).
     // StaticLightingTypes: the lighting build user settings name the bake quality (Docs/Design/Ignis section 14.16.7, IG7f).
-    protected override string[] PublicDependencies => ["ObjectRuntime", "World", "AssetDatabase", "LevelAssetsEditor", "Engine", "Gameplay", "NodeGraph", "StaticLightingTypes"];
+    protected override string[] PublicDependencies => ["ObjectRuntime", "World", "AssetDatabase", "LevelAssetsEditor", "Engine", "Gameplay", "NodeGraph", "StaticLightingTypes", "LevelMeshBatching", "WorldIntegration"];
 
     // LevelAssets: asset documents refuse level packages, which only the World document edits (section 19.4).
     // HostConfig: the asset session finds the engine folder when the host gives none (section 22.3).
@@ -30,5 +32,7 @@ public sealed class EditorBackend : EngineModuleRules
     // Localization: the preview game language options start with the source culture tag (Docs/Design/Localization section 8.4 "LZ5e
     // implementation rules").
     // WorldStreaming: a Tryout of a streaming level feeds its cells from memory (Docs/Design/WorldStreaming section 4.12).
-    protected override string[] PrivateDependencies => ["ObjectSerialization", "LevelAssets", "HostConfig", "EngineAssets", "ContentHashing", "ReflectionText", "ScriptLevelHooks", "Localization", "WorldStreaming"];
+    // StaticLightingWorld: a Tryout tells the lighting registry which level instances it merged into the level (Docs/Design/Ignis section
+    // 14.17.7).
+    protected override string[] PrivateDependencies => ["ObjectSerialization", "LevelAssets", "HostConfig", "EngineAssets", "ContentHashing", "ReflectionText", "ScriptGame", "Localization", "WorldStreaming", "StaticLightingWorld"];
 }

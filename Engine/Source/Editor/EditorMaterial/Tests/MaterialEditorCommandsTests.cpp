@@ -3,6 +3,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../../GraphView/Tests/GraphCanvasTestBench.h"
+#include "../Private/GraphTools/MaterialNodeActions.h"
 #include "../Private/MaterialEditorCommands.h"
 
 #include <EditorMaterial/MaterialEditorIds.h>
@@ -35,6 +36,22 @@ constexpr Guid MaterialCommandIds[] = {editor::MaterialEditorHomeCommand,
                                        editor::MaterialEditorCurveWiresCommand,
                                        editor::MaterialEditorLineWiresCommand};
 
+constexpr Guid GraphToolCommandIds[] = {editor::MaterialEditorCleanUpCommand,
+                                        editor::MaterialEditorHideUnconnectedPinsCommand,
+                                        editor::MaterialEditorFixSamplersCommand,
+                                        editor::MaterialEditorHideUnrelatedCommand,
+                                        editor::MaterialEditorLockNodeStateCommand,
+                                        editor::MaterialEditorFocusWholeChainCommand,
+                                        editor::MaterialEditorSelectFocusedNodesCommand};
+
+// 미리 볼 품질과 기능 등급을 고르는 명령이다.
+constexpr Guid PreviewStateCommandIds[] = {
+    editor::MaterialEditorQualityAllCommand,  editor::MaterialEditorQualityEpicCommand,
+    editor::MaterialEditorQualityHighCommand, editor::MaterialEditorQualityMediumCommand,
+    editor::MaterialEditorQualityLowCommand,  editor::MaterialEditorTierAllCommand,
+    editor::MaterialEditorTierMobileCommand,  editor::MaterialEditorTierSm5Command,
+    editor::MaterialEditorTierSm6Command,     editor::MaterialEditorHideDisabledCommand};
+
 bool DefineMaterialTestCommands(ui::CommandSet& set) noexcept {
     for (const Guid id : MaterialCommandIds) {
         if (!set.Add(id, Text(Invariant("Material command")), {})) {
@@ -42,11 +59,42 @@ bool DefineMaterialTestCommands(ui::CommandSet& set) noexcept {
         }
     }
 
+    for (const Guid id : GraphToolCommandIds) {
+        if (!set.Add(id, Text(Invariant("Graph tool")), {})) {
+            return false;
+        }
+    }
+
+    for (const Guid id : PreviewStateCommandIds) {
+        if (!set.Add(id, Text(Invariant("Preview state")), {})) {
+            return false;
+        }
+    }
+
+    for (usize index = 0; index < static_cast<usize>(editor::MaterialNodeAction::Count); ++index) {
+        const Guid id =
+            editor::MaterialNodeActionInfoOf(static_cast<editor::MaterialNodeAction>(index))
+                .command;
+        if (!set.Add(id, Text(Invariant("Node action")), {})) {
+            return false;
+        }
+    }
+
     return set.Add(editor::MaterialEditorSearchCommand, Text(Invariant("Search")), {}) &&
            set.Add(editor::MaterialEditorStatsCommand, Text(Invariant("Stats")), {}) &&
+           set.Add(editor::MaterialEditorPlatformStatsCommand, Text(Invariant("Platform Stats")),
+                   {}) &&
            set.Add(editor::MaterialEditorApplyCommand, Text(Invariant("Apply")), {}) &&
            set.Add(editor::MaterialEditorLivePreviewCommand, Text(Invariant("Preview Material")),
-                   {});
+                   {}) &&
+           set.Add(editor::MaterialEditorRealtimeNodesCommand, Text(Invariant("Realtime Nodes")),
+                   {}) &&
+           set.Add(editor::MaterialEditorAllNodePreviewsCommand,
+                   Text(Invariant("All Node Previews")), {}) &&
+           set.Add(editor::MaterialEditorRefreshPreviewsCommand,
+                   Text(Invariant("Force Refresh Previews")), {}) &&
+           set.Add(editor::MaterialEditorPreviewHoveredNodeCommand,
+                   Text(Invariant("Preview Hovered Node")), {});
 }
 
 TEST(MaterialEditor_WindowCommandsOutliveTheWindow) {
@@ -87,6 +135,15 @@ TEST(MaterialEditor_WindowCommandsOutliveTheWindow) {
     CHECK(!list->IsEnabled(editor::MaterialEditorApplyCommand));
     CHECK(!list->IsEnabled(editor::MaterialEditorLivePreviewCommand) &&
           !list->IsChecked(editor::MaterialEditorLivePreviewCommand));
+    // 노드 그림이 없으면 그 명령도 꺼져 있다.
+    CHECK(!list->IsEnabled(editor::MaterialEditorRealtimeNodesCommand) &&
+          !list->IsEnabled(editor::MaterialEditorAllNodePreviewsCommand) &&
+          !list->IsEnabled(editor::MaterialEditorRefreshPreviewsCommand));
+    CHECK(!list->IsEnabled(editor::MaterialEditorPreviewHoveredNodeCommand));
+    // 정리 도구가 없으면 그 명령도 꺼져 있다.
+    for (const Guid id : GraphToolCommandIds) {
+        CHECK(!list->IsEnabled(id) && !list->IsChecked(id));
+    }
 
     const int32 zoom = bench.canvas->View().zoomLevel;
     REQUIRE(list->Execute(editor::MaterialEditorHomeCommand));

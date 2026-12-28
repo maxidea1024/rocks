@@ -1,10 +1,10 @@
 #include "StateTreeExecutionCore.h"
 #include "StateTreeParallelRun.h"
 #include "../StateTreeLog.h"
-#include "../StateTreeParameterOverrides.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Move.h>
+#include <PropertyBinding/PropertyBagOverrides.h>
 
 // 나란히 도는 tree다(UE StateTreeRunParallelStateTreeTask.cpp — Docs/Design/StateTree 11.17절).
 namespace rocks {
@@ -54,7 +54,7 @@ StateTreeRunStatus StateTreeParallelRun::Start(StateTreeExecutionContext& parent
         status = run.Begin(parent, request, item->parameters);
     } else {
         Array<Guid> skipped(allocator);
-        auto parameters = StateTreeParameterOverrides::Merge(
+        auto parameters = PropertyBagOverrides::Merge(
             request.parameters, templ->DefaultParameters(), skipped, allocator);
         if (!parameters) {
             ReportFailure(parent, request, *templ, parameters.Error());

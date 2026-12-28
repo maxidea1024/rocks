@@ -4,6 +4,7 @@
 
 #include <AssetRuntime/AssetDuplicateGroup.h>
 #include <AssetRuntime/Package.generated.h>
+#include <Base/Compiler.h>
 #include <ContentHashing/DeriveGuid.h>
 #include <Core/Algorithms.h>
 #include <Core/Containers/HashMap.h>
@@ -21,7 +22,9 @@
 #include <Prefab/PrefabSpawn.h>
 #include <PrefabEditor/PrefabAssetHooks.h>
 #include <PrefabEditor/PrefabDuplicateRecord.h>
+#include <PrefabEditor/PrefabNodeTag.h>
 #include <World/EntityRemap.h>
+#include <WorldBody/WorldBodyRegistryBinding.h>
 
 // PrefabAsset 에셋 hook이다(Docs/Design/Prefab/08-Pf2ArchetypeData.ko.md 11.4절, 복제는
 // 26-Pf7fDuplicate.ko.md 16.34절).
@@ -55,6 +58,7 @@ Result<void> PrefabTags(const AssetTypeHookContext& context, AssetTagSink& sink)
     }
 
     const PrefabAsset& prefab = *value.Value();
+    // 노드 타입마다 본문 타입 태그와, 그 타입이 등록한 태그(PrefabNodeTag)를 낸다.
     auto tag = [&](const TypeId& type) noexcept {
         char storage[GuidTextBytes];
         FixedStringBuilder text{Span<char>(storage)};
@@ -62,7 +66,17 @@ Result<void> PrefabTags(const AssetTypeHookContext& context, AssetTagSink& sink)
             return formatted;
         }
 
-        return sink.Add(PrefabBodyTypeTagKey, text.View());
+        if (auto added = sink.Add(PrefabBodyTypeTagKey, text.View()); !added) {
+            return added;
+        }
+
+        auto extension = context.table.FindNearestExtension(type, PrefabNodeTagExtension);
+        if (!extension) {
+            return Result<void>::Failure(extension.Error());
+        }
+
+        const auto* own = static_cast<const PrefabNodeTag*>(extension.Value());
+        return own != nullptr ? sink.Add(own->key, own->value) : Result<void>::Success();
     };
     for (const WorldBodyType& row : prefab.bodyTypes) {
         if (auto added = tag(row.type); !added) {
@@ -76,6 +90,22 @@ Result<void> PrefabTags(const AssetTypeHookContext& context, AssetTagSink& sink)
         !collected) {
         return collected;
     }
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 값이 고른 클래스도 실행 중에 만들 수 있는 타입이다.
+    for (const Guid& type : prefab.classTypes) {
+        bool listed = false;
+        for (const TypeId& added : addedTypes) {
+            listed = listed || added == type;
+        }
+
+        if (!listed) {
+            if (auto pushed = addedTypes.TryPushBack(type); !pushed) {
+                return pushed;
+            }
+        }
+    }
+#endif
 
     for (const TypeId& type : addedTypes) {
         bool listed = false;
@@ -91,6 +121,18 @@ Result<void> PrefabTags(const AssetTypeHookContext& context, AssetTagSink& sink)
             return added;
         }
     }
+
+#if ROCKS_WITH_EDITOR_DATA
+    if (!prefab.meshBatchSource.IsNull()) {
+        char storage[GuidTextBytes];
+        FixedStringBuilder text{Span<char>(storage)};
+        if (auto formatted = text.TryAppendFormat("{}", prefab.meshBatchSource.value); !formatted) {
+            return formatted;
+        }
+
+        return sink.Add(PrefabMeshBatchSourceTagKey, text.View());
+    }
+#endif
 
     return Result<void>::Success();
 }
@@ -135,6 +177,8 @@ public:
     Array<PrefabPlacement> nested;
     Array<PrefabNodeAlias> aliases;
     Array<PrefabCrossReference> crossReferences;
+    // 레벨 메시 묶음의 원본 레벨이다(35-Pf9cMeshBatch 16.43.4절).
+    AssetId meshBatchSource{};
 
 private:
     // 칸을 asset과 맞바꾼다. asset을 쓰기로 얻지 못하면 아무것도 바꾸지 않는다.
@@ -157,6 +201,9 @@ private:
         SwapPrefabCopyValue(prefab.nested, nested);
         SwapPrefabCopyValue(prefab.aliases, aliases);
         SwapPrefabCopyValue(prefab.crossReferences, crossReferences);
+#if ROCKS_WITH_EDITOR_DATA
+        SwapPrefabCopyValue(prefab.meshBatchSource, meshBatchSource);
+#endif
         return Result<void>::Success();
     }
 };
@@ -829,6 +876,12 @@ Result<void> PreparePrefabCopy(const AssetTypeHookContext& context, PrefabCopyBu
         revision = prefab.contentRevision;
         objectCount = prefab.objectCount;
         base = prefab.base.asset;
+#if ROCKS_WITH_EDITOR_DATA
+        // 원본 레벨을 함께 복제하면 사본 본문의 sourceLevel처럼 사본 레벨을 가리킨다.
+        copy.meshBatchSource = context.group != nullptr
+                                   ? GroupCopyOrSelf(*context.group, prefab.meshBatchSource)
+                                   : prefab.meshBatchSource;
+#endif
         bool copied = info.TryAppend(prefab.nodeInfo.View()) &&
                       types.TryAppend(prefab.bodyTypes.View()) &&
                       subobjects.TryAppend(prefab.bodySubobjects.View()) &&
@@ -1201,7 +1254,17 @@ Result<void> PreparePrefabCopy(const AssetTypeHookContext& context, PrefabCopyBu
         options.names = registry.Names();
         ObjectRegistry temporary(allocator, context.types, PrefabDuplicateRegistryContext, options);
         const ObjectAccessContext access = temporary.OwnerAccess();
-        {
+        WorldBodyRegistryBinding binding("Prefab", original.value, "duplicating");
+        if (WorldBodyNeedsBinding(context.types, types.View())) {
+            step = "binding the Sparks program";
+            if (auto bound = binding.Bind(temporary); !bound) {
+                error = bound.Error();
+            } else {
+                step = "loading the body";
+            }
+        }
+
+        if (error == ErrorCode::None) {
             WorldBodyLoadOptions load;
             load.limits = MakePrefabGraphLimits();
             load.configuration = ClassDefaultsConfiguration::Editor;
@@ -1336,7 +1399,9 @@ Result<void> PreparePrefabCopy(const AssetTypeHookContext& context, PrefabCopyBu
             }
         }
 
-        if (auto closed = temporary.Shutdown(access); !closed && error == ErrorCode::None) {
+        const auto closed = temporary.Shutdown(access);
+        binding.Release(closed.IsOk());
+        if (!closed && error == ErrorCode::None) {
             error = closed.Error();
             step = "closing the temporary registry";
         }

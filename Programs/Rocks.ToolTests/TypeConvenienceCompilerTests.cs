@@ -44,7 +44,7 @@ internal static class TypeConvenienceCompilerTests
 
             generate.AddRange(MetaCompilerArguments.FrontEndArguments());
             var generated = await ProcessRunner.RunAsync(new(executable, generate, options.Root, environment,
-                Timeout: TimeSpan.FromSeconds(60)));
+                Timeout: MetaTests.ProbeTimeout));
             Verify.Equal(0, generated.ExitCode, "metadata generation: " + generated.StdOut + generated.StdErr);
 
             // 생성 헤더는 inline 부분(Id·형질)만 정의한다: 두 번역 단위가 그 헤더만으로 링크되고 같은 ID를 본다. 스키마 본문은 타입별 생성
@@ -77,7 +77,7 @@ internal static class TypeConvenienceCompilerTests
                 arguments.AddRange(options.ClangArguments);
                 arguments.AddRange(TargetMacroArguments.Of());
                 var compiled = await ProcessRunner.RunAsync(new(compiler, arguments, options.Root, environment,
-                    Timeout: TimeSpan.FromSeconds(60)));
+                    Timeout: MetaTests.ProbeTimeout));
                 Verify.Equal(0, compiled.ExitCode, name + " compile: " + compiled.StdOut + compiled.StdErr);
                 return output;
             }
@@ -91,7 +91,7 @@ internal static class TypeConvenienceCompilerTests
             {
                 List<string> link = clangCl ? ["/nologo", .. objects, "/Fe" + program] : [.. objects, "-o", program];
                 link.AddRange(options.ClangArguments);
-                return await ProcessRunner.RunAsync(new(compiler, link, options.Root, environment, Timeout: TimeSpan.FromSeconds(60)));
+                return await ProcessRunner.RunAsync(new(compiler, link, options.Root, environment, Timeout: MetaTests.ProbeTimeout));
             }
 
             var unresolved = await Link(first, second, schema);
@@ -99,7 +99,7 @@ internal static class TypeConvenienceCompilerTests
                 "the generated header must only declare Schema (its definition is in the generated source): " + unresolved.StdOut + unresolved.StdErr);
             var linked = await Link(first, second);
             Verify.Equal(0, linked.ExitCode, "two translation-unit link: " + linked.StdOut + linked.StdErr);
-            var ran = await ProcessRunner.RunAsync(new(program, [], options.Root, environment, Timeout: TimeSpan.FromSeconds(20)));
+            var ran = await ProcessRunner.RunAsync(new(program, [], options.Root, environment, Timeout: MetaTests.ProbeTimeout));
             Verify.Equal(0, ran.ExitCode, "generated ID mismatch across translation units: " + ran.StdOut + ran.StdErr);
         });
 
@@ -127,7 +127,7 @@ internal static class TypeConvenienceCompilerTests
                 arguments.AddRange(options.ClangArguments);
                 arguments.AddRange(TargetMacroArguments.Of());
                 return await ProcessRunner.RunAsync(new(compiler, arguments, options.Root, environment,
-                    Timeout: TimeSpan.FromSeconds(60)));
+                    Timeout: MetaTests.ProbeTimeout));
             }
 
             var valid = await Compile("valid", "int main() { return 0; }");

@@ -133,7 +133,11 @@ Result<void> CollectShaderMember(GraphPassAccesses& out, GraphPassKind kind,
         out.TextureView(MemberAt<GraphTextureUavValue>(parameters, resource.offset).view, write);
         break;
     case ShaderParameterResourceKind::GraphBufferSrv:
-        out.BufferView(MemberAt<GraphBufferSrvValue>(parameters, resource.offset).view, srv);
+        // 가속 구조는 pass 종류와 무관하게 자기 읽기 접근 하나다(RayScene 3장).
+        out.BufferView(MemberAt<GraphBufferSrvValue>(parameters, resource.offset).view,
+                       resource.shape == shader::ShaderResourceShape::AccelerationStructure
+                           ? graphics::ResourceAccess::AccelerationStructureRead
+                           : srv);
         break;
     case ShaderParameterResourceKind::GraphBufferUav:
         out.BufferView(MemberAt<GraphBufferUavValue>(parameters, resource.offset).view, write);

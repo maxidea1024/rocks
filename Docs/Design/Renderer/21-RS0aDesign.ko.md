@@ -162,16 +162,16 @@ UE 정의(`BaseMaterialExpressions.ini:1038–1140`, `MaterialTemplate.ush`, `Sc
 | `ObjectBounds` | world 경계 반 크기 = Σ\|extent_i × M 행 i\| | 같음 | `ObjectBoundsX/Y/Z` = world BoxExtent(Builder:196–198) |
 | `ObjectRadius` | min(local 구 반지름 × √max(열 길이²), \|world 반 크기\|) | 같음 | `FBoxSphereBounds::TransformBy`(`BoxSphereBounds.h:529–537`) |
 | `ObjectOrientation` | normalize(M 행 2)(local Z축) | 같음 | `ObjectOrientation` |
-| `ObjectLocalBounds*`·`InstanceLocalBounds*`·`PreSkinnedLocalBounds*` | local 경계(중심 ± 반 크기, Full = 2 × 반). 정적 메시 단일 인스턴스는 셋이 같다 | 같음 | ini 1115–1126 |
+| `ObjectLocalBounds*`·`InstanceLocalBounds*`·`PreSkinnedLocalBounds*` | local 경계(중심 ± 반 크기, Full = 2 × 반). 정적 메시 단일 인스턴스는 셋이 같다. 인스턴스 묶음의 Object 값은 묶음 전체다(55.4절) | 같음 | ini 1115–1126 |
 | `ActorPosition`·`ActorTranslatedPosition`(이전) | 항목 actor 상대 위치 + h. 이전 = actor의 local 좌표를 이전 변환으로(UE와 같은 식) | 같음 | `MaterialTemplate.ush:1460–1462` |
 | `PerInstanceRandom` | 항목 칸(RS0 CPU는 0 — UE 비인스턴스 `RandomID` 0) | 인스턴스 번호로 같은 칸 | `:1982–1990` |
-| `PerInstanceFadeAmount` | 1(UE 비인스턴스 `PerInstanceParams.x` = 1 — ISM 단계에서 칸) | 같음 | `:1994–2010` |
-| `PerInstanceCustomData*(i, 기본값)` | 기본값 인자(custom data 없음 — UE 범위 밖이면 기본값) | 같음 | `:1501–1593` |
+| `PerInstanceFadeAmount` | 1(UE 비인스턴스 `PerInstanceParams.x` = 1). 인스턴스 묶음은 55.4절 | 같음 | `:1994–2010` |
+| `PerInstanceCustomData*(i, 기본값)` | 기본값 인자(custom data 없음 — UE 범위 밖이면 기본값). 인스턴스 묶음은 55.4절 | 같음 | `:1501–1593` |
 | `CustomPrimitiveData1·4` | 0(UE custom data 없는 primitive) — MS4·RS 후속에서 칸 | 같음 | |
 | `DistanceCullFade` | 1 | 1(UE fade 없는 primitive는 `FadeTimeScaleBias` (0, 1)) — fade 단계에서 칸 | `:2013–2020` |
 
 - **양면 픽셀 노멀.** UE는 tangent 공간 노멀 머티리얼의 world 노멀을 `TwoSidedSign`으로 뒤집는다(`MaterialTemplate.ush:4378–4381`). 뒤집을지는 머티리얼 속성(`tangentSpaceNormal`)이 정하므로 생성 원문 `EvaluateMaterialNormal`이 뒤집어야 한다(MSR21, 21.9절). pass는 `EvaluateMaterialNormal` 결과를 그대로 `pixelNormal`에 넣고 그 뒤 `ReflectionVector`를 채운다. MSR21 전에는 양면 머티리얼의 뒷면 노멀이 뒤집히지 않는다(RS0 Unlit에서 노멀은 PixelNormal·ReflectionVector 노드만 읽는다).
-- **단일 인스턴스 가정.** RS0 GPU Scene 항목은 primitive 하나 = 인스턴스 하나다(UE 비 ISM 정적 메시와 같다). ISM(인스턴스 여럿)이 오면 primitive 값(Object·Actor·local 경계)을 별도 표로 나누고 이 표를 고친다.
+- **단일 인스턴스 가정.** RS0 GPU Scene 항목은 primitive 하나 = 인스턴스 하나다(UE 비 ISM 정적 메시와 같다). 인스턴스 여럿(ISM)은 primitive 값을 묶음 테이블로 나눈다: [55.4절](55-InstancedMeshDesign.ko.md).
 
 ### 21.7 GPU Scene 인스턴스 항목(MRD7 확정)
 
@@ -179,12 +179,12 @@ UE 정의(`BaseMaterialExpressions.ini:1038–1140`, `MaterialTemplate.ush`, `Sc
 
 | float4 | 내용 |
 |---|---|
-| 0 | 현재 위치 상위(DF high) xyz, w = 표시 비트를 정수값 float로(`uint(w)` — 비트 0 행렬식 음수, 1 해제된 행, 2·3 편집 선택·하위 선택, 4 WPO 끔(53.5절), 5 Masked Polyte(Polyte 4.1절), 나머지 예약, 2^24 미만). 비트 패턴(`asuint`)으로 담지 않는다: 작은 정수 비트는 float denormal이라 typed·texel buffer fetch(GLES·모바일)가 0으로 내릴 수 있다(개정 20 리뷰) |
+| 0 | 현재 위치 상위(DF high) xyz, w = 표시 비트를 정수값 float로(`uint(w)` — 비트 0 행렬식 음수, 1 해제된 행, 2·3 편집 선택·하위 선택, 4 WPO 끔(53.5절), 5 Masked Polyte(Polyte 4.1절), 7 한 점 정적 그림자(30.6.10절), 나머지 예약, 2^24 미만). 비트 패턴(`asuint`)으로 담지 않는다: 작은 정수 비트는 float denormal이라 typed·texel buffer fetch(GLES·모바일)가 0으로 내릴 수 있다(개정 20 리뷰) |
 | 1–3 | 현재 local → 상대 world 행렬의 열 셋(행 벡터 `p·M`의 열 — `dot(float4(p, 1), 열 j)` = world j − 상위 j) |
 | 4 | 이전 위치 상위 xyz, w = local 경계 구 반지름(메시 에셋 bounds — `ObjectRadius`, 21.6.1절) |
 | 5–7 | 이전 local → 상대 world 행렬의 열 셋 |
 | 8 | local bounds 중심 xyz, w = per-instance random(RS0 CPU는 0) |
-| 9 | local bounds 반 크기(half extent) xyz, w = 라이트맵 행 번호 + 1(0이면 라이트맵 없음, 30.6.3절) |
+| 9 | local bounds 반 크기(half extent) xyz, w = 인스턴스 묶음 행이나 스플라인 행의 번호 + 1(0이면 없음, 55·56장). 라이트맵 행은 인스턴스 표지로 안다(30.6.3절) |
 | 10 | actor world 위치 − 현재 위치 상위 xyz(UE `ActorWorldPosition`), w = 편집 Wireframe 색(42.5c절) |
 | 11 | WPO 한도(53.5절 FU5): x = 최대 변위(cm, 0이면 제한 없음), y = 끄기 거리의 제곱(cm², 0이면 없음), z = Polyte 메시 행 + 1(0이면 Polyte로 그리지 않음), w = Polyte 머티리얼 표의 시작(Polyte 4.1절) |
 
@@ -269,3 +269,28 @@ RenderBase 11.5절이 만든 noise 시스템 텍스처 둘(`BuiltinTexture::Perl
 - 메시 pass 묶음을 만드는 두 곳(`recordDraws`·`recordMaterialDraws` — depth·base·velocity·투명·굴절·그림자·capture)과 decal pass가 두 텍스처를 `SrvGraphics`로 선언한다.
 - 선언하지 않은 그래프 자원 멤버를 셰이더가 쓰면 `GraphPassContext::SetParameters`가 원인을 Error로 찍고 `InvalidArgument`로 실패한다(RenderBase 9.6절 개정 80). 같은 종류의 누락이 다시 조용히 지나가지 않는다.
 - 시험: EngineTests `RenderGraph_SetParametersRejectsUndeclaredGraphResource`(선언 없음 거부, null 멤버·선언한 멤버 받음), RenderGraph 92·Renderer 127·Ui 804 통과, renderer self-test PASS(선언 누락 Error 없음). 셰이더 쪽 값 확인은 머티리얼 세션의 noise LUT 장면이다.
+
+#### 21.13.1 머티리얼 텍스처 자리의 종류 검사와 기본값(개정 774)
+
+머티리얼 텍스처 자리는 파라미터 구조체 밖에서 따로 묶으므로 `ParameterBatch::Validate`의 차원 검사를 지나지 않는다. 그래서 두 결함이 있었다.
+
+- 텍스처가 없는(null) 자리는 묶지 않았고, 장치가 셰이더의 모양과 상관없이 흰 2D 텍스처로 대신했다. cube·배열·볼륨 자리에는 차원이 다른 SRV가 묶였다.
+- 종류가 다른 텍스처를 넘기면 그대로 묶었다. GPU가 형식 예외(TEX FORMAT)를 낼 수 있는 상태다.
+
+**규칙(UE `FUniformExpressionSet::FillUniformBuffer`와 같다).** 텍스처가 없거나 자리의 종류와 맞지 않으면 그 종류의 기본 텍스처를 묶고 그린다.
+
+| 종류 | 기본 텍스처 | UE |
+| --- | --- | --- |
+| Texture2D·External | `White2D` | `GWhiteTexture` |
+| TextureCube | `WhiteCube` | `GWhiteTextureCube` |
+| Texture2DArray | `Black2DArray`(0,0,0,0) | `GBlackArrayTexture` |
+| TextureCubeArray | `BlackCubeArray`(0,0,0,0) | `GBlackCubeArrayTexture` |
+| Texture3D | `Black3D`(0,0,0,0) | `GBlackVolumeTexture` |
+
+- 맞는다는 것은 차원이 같고(`material::MaterialTextureFits`), 표본이 하나이고, SRV가 있고, float 값으로 읽히고, 기본 샘플러가 비교 샘플러가 아니라는 뜻이다. 차원 함수는 MaterialSchema에 두고 WorldIntegration의 실행 중 머티리얼도 같은 함수를 쓴다.
+- UE는 종류가 달라도 말없이 바꾼다. Rocks는 까닭을 머티리얼마다 값이나 구조가 바뀔 때 한 번 Error로 남긴다(조용한 대체 금지).
+- 기본 텍스처 handle은 noise 시스템 텍스처와 함께 `SystemTextureHandles`에 있다. cube 배열은 장치에 능력이 없으면 null이고, 그 장치에서는 그런 셰이더도 만들 수 없으므로 `Unsupported`다.
+- 모든 머티리얼 pass가 `RendererGpu::ImportMaterialTexture` 하나를 지난다: 메시 pass, 그림자, 후처리, light function atlas, 볼륨 구름·안개, heterogeneous volume, Polyte, 광선 히트. primitive마다 바꾼 텍스처(override)도 같다.
+- 시험.
+  - EngineTests: 종류와 차원의 짝(`MaterialTextureFit_…`), 맞지 않는 텍스처마다의 거절 까닭(`MaterialTextureImport_…`), 내장 팩의 새 텍스처 셋.
+  - Sandbox self-test: 새 텍스처 셋의 값 readback, 문맥이 종류마다 기본 텍스처를 이었는가.

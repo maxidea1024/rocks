@@ -174,7 +174,7 @@ TEST(ScriptSession_BindRegistryCreatesObjects) {
         CHECK(session.BoundRegistry() == &registry);
         CHECK(session.BoundWorld() == nullptr);
         REQUIRE(session.Runtime() != nullptr);
-        CHECK(session.Runtime()->EditMode());
+        CHECK(session.Runtime()->CurrentEditMode() == ScriptEditMode::Detached);
         CHECK(session.TypeShare() == &session.Runtime()->TypeShare());
         CHECK(fixture.types.Stats().registeredTypes == before + 1);
 

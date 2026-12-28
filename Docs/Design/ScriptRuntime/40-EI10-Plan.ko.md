@@ -172,7 +172,7 @@
   - Sparks 노드는 Game lane 전용이다. worker 스레드에서 도는 실행(UE Mass StateTree 같은 것)은 33.4절 첫 행에 걸린다. AI7·SR7 알림에 넣는다.
 - **e10-D15 편집 모드.**
   - 편집 모드(편집 World·임시 Registry)에서 스크립트는 Construct hook만 실행한다(35장 f3c). 그래서 dispatch는 VM이 이미 실행 중일 때만 VM을 부른다. 즉 Sparks hook 실행 안에서 C++을 거쳐 온 중첩 호출이다. UE construction script가 BP 함수를 부르는 것과 같다.
-  - VM 밖에서 온 호출(편집기 C++이 객체의 가상 함수를 부름)은 VM을 부르지 않는다(33.4절 행).
+  - VM 밖에서 온 호출(편집기 C++이 객체의 가상 함수를 부름)은 VM을 부르지 않는다(33.4절 행). 부르는 쪽이 구간을 열어 허용하는 길은 EI13a다([55장](55-EI13.ko.md) — 구현 전).
 
 ### 33.4 대리 함수 본문과 결과 규칙
 
@@ -231,7 +231,7 @@ Result<bool> ScriptProxy<BtDecoratorScriptBase>::Evaluate(const BtConditionConte
 | instance가 붙지 않음(Attach 전·Attach 실패) 또는 뗌(Detach 뒤 — 수명 끝의 C++ 가상 호출) | NotReady | 없음 | C++ 구현 | 아무것도 안 함 | NotReady |
 | runtime·session 없음(EndWorld 뒤, 묶이지 않음) | NotReady | 없음 | C++ 구현 | 아무것도 안 함 | NotReady |
 | 다른 접근 문맥(다른 World 범위의 호출) | WrongContext | Error(계약 위반 — 지금 접근 검사 문구) | C++ 구현 | 아무것도 안 함 | WrongContext |
-| 편집 모드이고 VM 밖에서 온 호출(e10-D15) | WrongContext | 없음(정의된 편집 계약) | C++ 구현 | 아무것도 안 함 | WrongContext |
+| 편집 모드이고 VM 밖에서 온 호출(e10-D15 — 레벨 편집 World의 `EditorScriptScope` 안은 제외, [55장](55-EI13.ko.md)) | WrongContext | 없음(정의된 편집 계약) | C++ 구현 | 아무것도 안 함 | WrongContext |
 | 스레드 동기 진입 깊이 초과(e10-D8 (d)) | CapacityExceeded | Error 한 번(클래스·함수마다) | C++ 구현 | 아무것도 안 함 | CapacityExceeded |
 | reload 재생성 종료 중(`ending_`) | Busy | 없음 | C++ 구현 | 아무것도 안 함 | Busy |
 | 격리된 instance(`skipped`) | DependencyFailed | 격리 때 이미 남김 | C++ 구현 | 아무것도 안 함 | DependencyFailed |

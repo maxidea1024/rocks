@@ -7,7 +7,6 @@
 #include <Navigation/NavLevelData.h>
 #include <Navigation/NavTileChunk.h>
 #include <Object/AssetId.h>
-#include <WorldStreamingEditor/StreamingCellPlan.h>
 #include <WorldStreamingEditor/StreamingRegion.h>
 
 namespace rocks::level_detail {
@@ -29,7 +28,7 @@ public:
     // 남기고 데이터를 버린다(navmesh 때문에 레벨을 막지 않는다). 오류: 할당 실패.
     Result<void> BuildRegions(AssetId level, double chunkSize) noexcept;
 
-    // 묶음마다의 자리다. 번호가 StreamingCellPlan::regions의 값이다.
+    // 묶음마다의 자리다. 셀 나누기의 입력에서 다른 공간 자료보다 앞에 온다.
     Span<const StreamingRegion> Regions() const noexcept {
         return regions_.View();
     }
@@ -47,8 +46,9 @@ public:
     // 주 Level의 데이터다. 오류: 나누지 않음 InvalidArgument, WriteNavMainData의 오류.
     Result<Array<uint8>> MainData() const noexcept;
 
-    // 셀 하나의 데이터다. 묶음이 없는 셀은 빈 byte다. 오류: WriteNavCellData의 오류.
-    Result<Array<uint8>> CellData(const StreamingCellPlan& cell) const noexcept;
+    // 셀 하나의 데이터다. regions는 그 셀에 든 Regions의 번호다(다른 기능의 공간 자료는 없다 —
+    // LevelStreamingSplitState::NavigationRegions). 비면 빈 byte다. 오류: WriteNavCellData의 오류.
+    Result<Array<uint8>> CellData(Span<const uint32> regions) const noexcept;
 
 private:
     Span<const uint8> source_;

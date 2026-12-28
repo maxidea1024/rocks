@@ -3,12 +3,16 @@
 #include "ShellSparksReload.h"
 #include "ShellTryoutExtensions.h"
 #include "ShellTryoutPlayRequests.h"
+#include "ShellTryoutPreferences.h"
 #include "ShellTryoutSettings.h"
 #include "ShellTryoutSparks.h"
+#include "../Tryout/TryoutGameScreen.h"
+#include "../Tryout/TryoutGameWindow.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
 #include <EditorBackend/Tryout/TryoutSession.h>
 #include <EditorBackend/WorldEditing/EditorLevelSessionListener.h>
@@ -16,11 +20,13 @@
 #include <EditorFramework/Shell/ShellTryoutState.h>
 #include <Gameplay/GameStartConfig.h>
 #include <UiFramework/Application/Commands.h>
+#include <UiWindowHost/Window/UiWindowSetListener.h>
 
 namespace rocks {
 
 class ModuleLoader;
 class ProjectLayout;
+class ProjectPluginSet;
 class TextLiteral;
 class TextService;
 
@@ -36,6 +42,7 @@ namespace rocks::ui {
 
 class Application;
 class NotificationItem;
+class UiWindowSet;
 
 } // namespace rocks::ui
 
@@ -45,7 +52,11 @@ class EditorNotifications;
 class ShellAssetSource;
 class ShellExtensions;
 class ShellLevels;
+class ShellSceneConnection;
+class ShellSceneRendering;
+class ShellSparksDebug;
 class ShellSparksSave;
+class TryoutViewports;
 
 // 셸 Tryout 재료다(Docs/Design/RocksStrata 35.13절 — ST10b3, UE PlayLevel.cpp
 // RequestPlaySession·StartQueuedPlaySessionRequest·RequestEndPlayMap). Tryout 세션 하나(ST10d 전)와
@@ -63,7 +74,7 @@ class ShellSparksSave;
 //
 // 사용(셸 RunWindows):
 //   ShellTryout tryout(allocator, *args.modules, levels, notifications, args.settings, layout,
-//                      &assetSource, {args.bootTryoutSettings, args.bootTryoutState},
+//                      plugins, &assetSource, {args.bootTryoutSettings, args.bootTryoutState},
 //                      extensions);
 //   extensions.AttachTryout(&tryout);
 //   (void)tryout.Initialize(shellCommands.PlayWorld(), commands.Bindings());
@@ -75,10 +86,12 @@ class ShellSparksSave;
 // 전용이다.
 class ShellTryout final : public EditorLevelSessionListener,
                           public ShellTryoutState,
-                          public ShellTryoutHost {
+                          public ShellTryoutHost,
+                          private ui::UiWindowSetListener {
 public:
     // settings는 게임 시작 설명을 읽는 셸 설정 문맥이고(없으면 null — 기본 클래스·설정 없는 맵),
-    // layout은 액션 이름 폴더의 엔진·프로젝트 뿌리다(35장 35.15절 ST10f — BuildGameStartConfig).
+    // layout과 plugins(켜진 플러그인)는 액션 이름 폴더의 뿌리다(35장 35.15절 ST10f —
+    // BuildGameStartConfig).
     // preview는 게임 미리보기 번역 서비스다(없으면 null — Tryout 게임 글은 에디터 UI 언어). 있으면
     // 시작 때 settings의 RegionAndLanguageSettings 미리보기 게임 언어로 언어를 고르고(settings가
     // 없거나 그 절이 등록되지 않았으면 원문 언어 — RunShell은 preview가 있으면 settings도 준다)
@@ -89,9 +102,10 @@ public:
     // 35장 32.93절 f-D1 — 비면 스크립트 없음). 모두 이 객체보다 오래 산다.
     ShellTryout(Allocator& allocator, ModuleLoader& modules, ShellLevels& levels,
                 EditorNotifications& notifications, const config::ConfigContext* settings,
-                const ProjectLayout& layout, const ShellAssetSource* assetSource,
-                ShellTryoutSettingsBoot settingsBoot, ShellExtensions& extensions,
-                ShellTryoutScripts scripts = {}, TextService* preview = nullptr) noexcept;
+                const ProjectLayout& layout, const ProjectPluginSet& plugins,
+                const ShellAssetSource* assetSource, ShellTryoutSettingsBoot settingsBoot,
+                ShellExtensions& extensions, ShellTryoutScripts scripts = {},
+                TextService* preview = nullptr) noexcept;
     ~ShellTryout() noexcept;
 
     ShellTryout(const ShellTryout&) = delete;
@@ -100,6 +114,50 @@ public:
     // Sparks 저장 compile을 단다(없으면 null — Play가 원천을 훑는다). 이 객체보다 오래 살거나 먼저
     // null로 뗀다(ScriptRuntime 35장 32.97절 b-D8·b-D9, 32.98절 — compile 결과 반영·Play 대기).
     void SetSparksSave(ShellSparksSave* save) noexcept;
+
+    // 다음 세션부터 쓸 게임 화면 재료를 단다(53.3절): scenes는 장면을 그리는 셸 서비스, viewports는
+    // 화면을 끼울 자리다. 둘 다 이 객체보다 오래 산다. 달지 않으면 Tryout이 화면 없이 돈다.
+    void SetScreen(ShellSceneRendering* scenes, TryoutViewports* viewports) noexcept;
+
+    // 다음 세션부터 쓸 게임 UI의 재료를 단다(53.5a절). args.assets는 쓰지 않는다: 셸 장면 연결이
+    // 레벨 재료보다 나중에 서므로 세션을 시작할 때 connection의 것을 쓴다(null이면 에셋 없이
+    // 그린다). 모두 이 객체보다 오래 산다.
+    void SetGameUi(const TryoutGameUiArgs& args, const ShellSceneConnection* connection) noexcept;
+
+    // 게임 UI를 그릴 창 집합에 붙는다. 게임 화면이 든 창의 배치가 끝날 때마다 게임 UI를 그린다.
+    // null로 떼고 나서 창 집합을 부순다. 오류: UiWindowSet::AddListener의 오류.
+    Result<void> SetWindows(ui::UiWindowSet* windows) noexcept;
+
+    // Play 방식과 새 창의 크기·자리를 저장할 곳을 단다. 달지 않으면(시험, 사람 없는 실행) 셸이
+    // 끝날 때까지만 기억한다. 둘 다 이 객체보다 오래 산다.
+    void AttachPreferences(config::ConfigContext& settings, platform::FileSystem& files) noexcept {
+        preferences_.Attach(settings, files);
+    }
+
+    // 새 게임 창의 제목에 넣을 프로젝트 이름과 그래픽 backend 이름이다. 오류: 할당 실패.
+    Result<void> SetWindowNames(StringView project, StringView backend) noexcept;
+
+    // 새 게임 창이다(self-test·시험).
+    TryoutGameWindow& GameWindow() noexcept {
+        return gameWindow_;
+    }
+
+    // 지금 세션의 게임 화면이다(없으면 null — self-test).
+    TryoutGameScreen* Screen() const noexcept {
+        return screen_.Get();
+    }
+
+    // Sparks 디버거 채널을 단다(없으면 null). 스크립트가 멈춰 있는 동안 Resume·Stop이 멈춘 실행에
+    // 닿고, 채널 알림의 Stop이 이 Stop이다(Docs/Design/SparksDebugger.ko.md 7절 DB-D18). 이
+    // 객체보다 오래 산다.
+    void SetSparksDebug(ShellSparksDebug* debug) noexcept;
+    // 단 채널이다(없으면 null — self-test).
+    ShellSparksDebug* SparksDebug() const noexcept {
+        return sparksDebug_;
+    }
+
+    // 세션의 스크립트가 디버거에 멈춰 있는지다. 이 사이 셸 프레임은 돌지 않고 Resume·Stop만 눌린다.
+    bool IsScriptStopped() const noexcept;
 
     // 재시작이다(ScriptRuntime 35장 32.98절 c-D4 — Sparks 재시작 알림의 단추): 세션이 있으면
     // Stop하고 세션을 놓은 다음 Tick에 Play를 요청한다. 없으면 바로 Play다. 열린 재시작 알림은
@@ -115,9 +173,22 @@ public:
     // Initialize 전이면 NotReady, 그 밖은 Application 오류다.
     Result<void> AttachCommands(ui::Application& app) noexcept;
 
-    // Play다: 다음 Tick에 열린 레벨로 세션을 시작한다(UE RequestPlaySession). CanPlay가 거짓이면
-    // Info를 남기고 무시한다.
+    // Play다: 다음 Tick에 열린 레벨로, 마지막으로 고른 방식대로 세션을 시작한다(UE RepeatLastPlay).
+    // CanPlay가 거짓이면 Info를 남기고 무시한다.
     void RequestPlay() noexcept;
+    // 방식을 골라 Play한다(UE PlayInViewport_Clicked·PlayInEditorFloating_Clicked). mode를 마지막
+    // 방식으로 기억하고 시작한다. 이미 돌고 있으면 기억만 하고 세션을 끝낸다.
+    void PlayIn(TryoutPlayMode mode) noexcept;
+    // 시작하지 않고 방식만 바꾼다.
+    void SetPlayMode(TryoutPlayMode mode) noexcept {
+        preferences_.SetPlayMode(mode);
+    }
+
+    // 마지막으로 고른 방식이다.
+    TryoutPlayMode PlayMode() const noexcept {
+        return preferences_.Read().lastPlayMode;
+    }
+
     // Stop이다: 세션에 끝내기를 표시한다(다음 Tick이 끝낸다 — UE RequestEndPlayMap).
     void RequestStop() noexcept;
 
@@ -126,9 +197,9 @@ public:
     // 세션이 Running일 때 참이다.
     bool CanStop() const noexcept;
     // Stop 명령이 켜지는지다: 세션이 Running이거나 Play가 저장 compile을 기다린다(32.101절 S1 —
-    // 기다림도 Stop으로 끝낸다).
+    // 기다림도 Stop으로 끝낸다). 스크립트가 멈춰 있으면 시작하는 중에도 켜진다(첫 Awake의 정지).
     bool CanStopOrCancelWait() const noexcept {
-        return CanStop() || playRequests_.IsWaiting();
+        return CanStop() || playRequests_.IsWaiting() || IsScriptStopped();
     }
     // 세션이 Running이고 pause인지다.
     bool IsPaused() const noexcept;
@@ -161,8 +232,14 @@ public:
         return NeedsFrames();
     }
 
+    MulticastDelegate<void()>* OnChanged() const noexcept override {
+        return &changed_;
+    }
+
     // ShellTryoutHost다.
     Result<void> RunInSession(const Delegate<void(Engine&)>& run) noexcept override;
+    // 창 집합의 입력 단계나 프레임 갱신에서 부른다. 창의 그리기 목록을 만드는 동안 부르면 이미 쌓은
+    // 게임 UI의 텍스처가 제출 전에 사라진다.
     bool EndSessionOf(uint64 extension) noexcept override;
 
     // 지금 세션이다(없으면 null — self-test).
@@ -188,7 +265,14 @@ public:
     void OnLevelChanged(EditorLevelSession& session) noexcept override;
 
 private:
-    // Tick 본문이다(재진입 표지 안).
+    // ui::UiWindowSetListener
+    void OnWindowArranged(ui::UiWindow& window, ui::UiDrawBuffer& buffer) noexcept override;
+    void OnTexturesUploaded(uint64 beforeUpload) noexcept override;
+    bool ShouldCloseWindow(ui::UiWindow& window) noexcept override;
+    Result<void> OnWindowClosing(ui::UiWindow& window, bool closeRequested) noexcept override;
+    void OnWindowRemoved(ui::UiWindow& window) noexcept override;
+
+    // Tick 본문이다(재진입 마커 안).
     void TickSession() noexcept;
     // 세션이 없는 셸 프레임의 PendingWork 결과 적용이다(35.6절 — Engine이 없으면 셸 몫).
     void ApplyPendingWork() noexcept;
@@ -214,6 +298,12 @@ private:
     void FinishSession() noexcept;
     // 세션 Engine의 EngineSubsystem 목록을 채운다(셸의 것 뒤에 Tryout 확장).
     Result<void> CollectSubsystems(const ShellTryoutSparks& sparks) noexcept;
+    // 새 게임 창의 제목이다(UE GeneratePIEViewportWindowTitle).
+    Text MakeWindowTitle() const noexcept;
+    // 게임 화면을 닫는다(Engine을 끝내기 전 — 없으면 무동작).
+    void CloseScreen() noexcept;
+    // 새 게임 창을 닫고 마지막 크기와 자리를 기억한다(열리지 않았으면 무동작).
+    void CloseGameWindow() noexcept;
     // 세션·게임 시작 설명·Tryout 설정 문맥을 이 순서로 놓는다(Engine이 문맥을 빌린다).
     void ReleaseSession() noexcept;
     // pause를 바꾼다(Pause·Resume 공용).
@@ -226,6 +316,7 @@ private:
     TextService* preview_ = nullptr;
     const config::ConfigContext* settings_ = nullptr;
     const ProjectLayout& layout_;
+    const ProjectPluginSet& plugins_;
     const ShellAssetSource* assetSource_ = nullptr;
     SharedPtr<ui::CommandList> commands_;
     WeakPtr<ui::Application*> app_;
@@ -236,6 +327,8 @@ private:
     ShellTryoutScripts scripts_;
     // Sparks 저장 compile이다(없으면 null — b-D8).
     ShellSparksSave* sparksSave_ = nullptr;
+    // Sparks 디버거 채널이다(없으면 null).
+    ShellSparksDebug* sparksDebug_ = nullptr;
     // 저장 compile 반영·표시다(32.98절 — 세션 ScriptSession의 관찰자가 가리키므로 session_보다
     // 먼저 선언해 나중에 부순다).
     ShellSparksReload sparksReload_;
@@ -254,6 +347,19 @@ private:
     // 세션의 게임 시작 설명이다(35.15절 — GameInstanceClient가 그 문자열을 가리키므로 session_보다
     // 먼저 선언해 나중에 부순다. 시작마다 세션이 없을 때 새로 만든다).
     UniquePtr<GameStartConfig> start_;
+    ShellTryoutPreferences preferences_;
+    // 새 창에서 Play할 때의 창이다(게임 화면이 이 자리를 가리키므로 screen_보다 먼저 선언해 나중에
+    // 부순다).
+    TryoutGameWindow gameWindow_;
+    String projectName_;
+    String backendName_;
+    // 세션의 게임 화면이다(Engine이 hook을 가리키므로 session_보다 먼저 선언해 나중에 부순다).
+    UniquePtr<TryoutGameScreen> screen_;
+    TryoutGameScreenArgs screenArgs_{};
+    const ShellSceneConnection* sceneConnection_ = nullptr;
+    ui::UiWindowSet* windows_ = nullptr;
+    // 게임 UI에 반영한 글리프 그림의 판이다.
+    uint64 fontContentSeen_ = 0;
     UniquePtr<TryoutSession> session_;
     double fixedFrameDeltaSeconds_ = 0.0;
     uint32 nextSessionId_ = 1;
@@ -267,6 +373,10 @@ private:
     bool inSession_ = false;
     bool reentryReported_ = false;
     bool pendingWorkFailing_ = false;
+    // 마지막으로 알린 IsTryoutInProgress 값이다.
+    bool reportedInProgress_ = false;
+    // 듣는 쪽은 상태를 const로 받는다(ShellTryoutState).
+    mutable MulticastDelegate<void()> changed_;
 };
 
 } // namespace rocks::editor

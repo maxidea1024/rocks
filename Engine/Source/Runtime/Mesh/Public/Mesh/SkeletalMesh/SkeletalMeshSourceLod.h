@@ -6,6 +6,7 @@
 #include <Mesh/Common/MeshLodImportFile.h>
 #include <Mesh/MeshBuildSettings.h>
 #include <Mesh/SkeletalMesh/SkeletalMeshClothBinding.h>
+#include <Mesh/SkeletalMesh/SkeletalMeshMorphFile.h>
 #include <Mesh/SkeletalMesh/SkeletalMeshReductionSettings.h>
 #include <MeshSource/MeshSourceData.h>
 
@@ -18,8 +19,7 @@ namespace rocks {
 inline constexpr int32 SkeletalMeshNoMaterialRemap = -1;
 
 // 원본 메시·스킨 빌드 설정·축소 설정·화면 크기·LOD 전환 여유·섹션 머티리얼 덮어쓰기·본 제거
-// 설정이다. hasSource·hasBakedSource는 정적 메시와 같다(5.5.1절 6). 축소·본 제거는 보존
-// 설정이다(6.3절 — 빌드가 아직 쓰지 않는다).
+// 설정이다. hasSource·hasBakedSource는 정적 메시와 같다(5.5.1절 6). 축소와 본 제거는 6.8절이다.
 //
 // 사용 예:
 //   SkeletalMeshSourceLod lod(allocator);
@@ -38,9 +38,9 @@ struct SkeletalMeshSourceLod {
     static constexpr float DefaultWeightOfPrioritization = 1.0f;
 
     explicit SkeletalMeshSourceLod(Allocator& allocator) noexcept
-        : source(allocator), bakedSource(allocator), importFile(allocator), screenSize(allocator),
-          lodMaterialMap(allocator), clothBindings(allocator), bonesToRemove(allocator),
-          bonesToPrioritize(allocator) {
+        : source(allocator), bakedSource(allocator), importFile(allocator), morphFiles(allocator),
+          screenSize(allocator), lodMaterialMap(allocator), clothBindings(allocator),
+          bonesToRemove(allocator), bonesToPrioritize(allocator) {
         screenSize.defaultValue = DefaultScreenSize;
     }
 
@@ -54,6 +54,9 @@ struct SkeletalMeshSourceLod {
     ROCKS_PROPERTY() bool importedWithBase = false;
     // 이 LOD만 따로 임포트한 원본 파일이다(UE SourceImportFilename). 쿠킹 키에 넣지 않는다.
     ROCKS_PROPERTY() MeshLodImportFile importFile;
+    // 이 LOD에 따로 넣은 morph target들이다(Docs/Design/MeshEditor 17.10절 MX9f3). 재임포트는 이
+    // morph들을 새 원본으로 옮긴다. 쿠킹 키에 넣지 않는다.
+    ROCKS_PROPERTY() Array<SkeletalMeshMorphFile> morphFiles;
     ROCKS_PROPERTY(Edit, Category = "Build Settings") SkinnedMeshBuildSettings build;
     ROCKS_PROPERTY(Edit, Category = "Reduction Settings") SkeletalMeshReductionSettings reduction;
     // LOD 화면 크기다(UE ScreenSize — 스킨 메시는 자동 계산이 없다).
@@ -67,8 +70,8 @@ struct SkeletalMeshSourceLod {
     // 섹션별 천 바인딩이다(section 엄격 증가, 천 하나는 LOD마다 한 번 — Docs/Design/ClothSimulation
     // 7.7절, UE FSkelMeshSourceSectionUserData::ClothingData). 쿠킹이 clothSections로 굽는다.
     ROCKS_PROPERTY() Array<SkeletalMeshClothBinding> clothBindings;
-    // 보존(축소 단계): 뺄 본·우선할 본과 우선 가중치(UE BonesToRemove·BonesToPrioritize·
-    // WeightOfPrioritization).
+    // 이 LOD에서 뺄 본(자식도 빠진다 — 6.8.2절)과, 줄일 때 늦게 없앨 본과 그 가중치(cm — 6.8.1절
+    // 5)다(UE BonesToRemove·BonesToPrioritize·WeightOfPrioritization). 메시에 없는 이름은 건너뛴다.
     ROCKS_PROPERTY(Edit, Category = "LOD Info") Array<Name> bonesToRemove;
     ROCKS_PROPERTY(Edit, Category = "LOD Info") Array<Name> bonesToPrioritize;
     ROCKS_PROPERTY(Edit, Category = "LOD Info", Min = 0)

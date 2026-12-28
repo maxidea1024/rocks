@@ -252,10 +252,8 @@ TEST(TextFixIdsCommand_NoSharedIdsPrintsTheEndLine) {
     CommandScratch scratch;
     MakeFixRepository(scratch);
     const FakeAsset assets[] = {
-        {TextSyncAssetMount::Engine, "/Engine/UI/Menu", MenuId, MenuFile,
-         Span<const FakeText>(MenuTexts)},
-        {TextSyncAssetMount::Game, "/Game/Shop", ShopId, ShopFile,
-         Span<const FakeText>(OwnShopTexts)},
+        {"/Engine", "/Engine/UI/Menu", MenuId, MenuFile, Span<const FakeText>(MenuTexts)},
+        {"/Game", "/Game/Shop", ShopId, ShopFile, Span<const FakeText>(OwnShopTexts)},
     };
     FakeAssetSource source(scratch, Span<const FakeAsset>(assets));
     const FixArgs args(scratch);
@@ -274,12 +272,9 @@ TEST(TextFixIdsCommand_SharedIdKeepsTheFirstAsset) {
     CommandScratch scratch;
     MakeFixRepository(scratch);
     const FakeAsset assets[] = {
-        {TextSyncAssetMount::Game, "/Game/Shop", ShopId, ShopFile,
-         Span<const FakeText>(SharedShopTexts)},
-        {TextSyncAssetMount::Engine, "/Engine/UI/MenuCopy", CopyId, CopyFile,
-         Span<const FakeText>(CopyTexts)},
-        {TextSyncAssetMount::Engine, "/Engine/UI/Menu", MenuId, MenuFile,
-         Span<const FakeText>(MenuTexts)},
+        {"/Game", "/Game/Shop", ShopId, ShopFile, Span<const FakeText>(SharedShopTexts)},
+        {"/Engine", "/Engine/UI/MenuCopy", CopyId, CopyFile, Span<const FakeText>(CopyTexts)},
+        {"/Engine", "/Engine/UI/Menu", MenuId, MenuFile, Span<const FakeText>(MenuTexts)},
     };
     FakeAssetSource source(scratch, Span<const FakeAsset>(assets));
     const FixArgs args(scratch);
@@ -318,12 +313,9 @@ TEST(TextFixIdsCommand_GroupsFollowTheIdOrder) {
     constexpr FakeText menuTexts[] = {{TextB, "Shop", "caption"}};
     constexpr FakeText copyTexts[] = {{TextB, "Shop", "caption"}, {TextA, "Welcome", "title"}};
     const FakeAsset assets[] = {
-        {TextSyncAssetMount::Engine, "/Engine/UI/Menu", MenuId, MenuFile,
-         Span<const FakeText>(menuTexts)},
-        {TextSyncAssetMount::Engine, "/Engine/UI/MenuCopy", CopyId, CopyFile,
-         Span<const FakeText>(copyTexts)},
-        {TextSyncAssetMount::Game, "/Game/Shop", ShopId, ShopFile,
-         Span<const FakeText>(SharedShopTexts)},
+        {"/Engine", "/Engine/UI/Menu", MenuId, MenuFile, Span<const FakeText>(menuTexts)},
+        {"/Engine", "/Engine/UI/MenuCopy", CopyId, CopyFile, Span<const FakeText>(copyTexts)},
+        {"/Game", "/Game/Shop", ShopId, ShopFile, Span<const FakeText>(SharedShopTexts)},
     };
     FakeAssetSource source(scratch, Span<const FakeAsset>(assets));
     const FixArgs args(scratch);
@@ -351,12 +343,9 @@ TEST(TextFixIdsCommand_KeepChoosesTheAsset) {
     CommandScratch scratch;
     MakeFixRepository(scratch);
     const FakeAsset assets[] = {
-        {TextSyncAssetMount::Engine, "/Engine/UI/Menu", MenuId, MenuFile,
-         Span<const FakeText>(MenuTexts)},
-        {TextSyncAssetMount::Engine, "/Engine/UI/MenuCopy", CopyId, CopyFile,
-         Span<const FakeText>(CopyTexts)},
-        {TextSyncAssetMount::Game, "/Game/Shop", ShopId, ShopFile,
-         Span<const FakeText>(SharedShopTexts)},
+        {"/Engine", "/Engine/UI/Menu", MenuId, MenuFile, Span<const FakeText>(MenuTexts)},
+        {"/Engine", "/Engine/UI/MenuCopy", CopyId, CopyFile, Span<const FakeText>(CopyTexts)},
+        {"/Game", "/Game/Shop", ShopId, ShopFile, Span<const FakeText>(SharedShopTexts)},
     };
     FakeAssetSource source(scratch, Span<const FakeAsset>(assets));
     const FixArgs args(scratch);
@@ -385,12 +374,9 @@ TEST(TextFixIdsCommand_KeepErrorsAreUsage) {
     CommandScratch scratch;
     MakeFixRepository(scratch);
     const FakeAsset assets[] = {
-        {TextSyncAssetMount::Engine, "/Engine/UI/Menu", MenuId, MenuFile,
-         Span<const FakeText>(MenuTexts)},
-        {TextSyncAssetMount::Engine, "/Engine/UI/MenuCopy", CopyId, CopyFile,
-         Span<const FakeText>(CopyTexts)},
-        {TextSyncAssetMount::Game, "/Game/Shop", ShopId, ShopFile,
-         Span<const FakeText>(OwnShopTexts)},
+        {"/Engine", "/Engine/UI/Menu", MenuId, MenuFile, Span<const FakeText>(MenuTexts)},
+        {"/Engine", "/Engine/UI/MenuCopy", CopyId, CopyFile, Span<const FakeText>(CopyTexts)},
+        {"/Game", "/Game/Shop", ShopId, ShopFile, Span<const FakeText>(OwnShopTexts)},
     };
     FakeAssetSource source(scratch, Span<const FakeAsset>(assets));
     const FixArgs args(scratch);
@@ -464,9 +450,8 @@ TEST(TextFixIdsCommand_MetadataOverlapChangesEveryAsset) {
     const String metadataId = FirstMetadataId(registry.types);
     const FakeText texts[] = {{metadataId.View(), "Mode", "label"}};
     const FakeAsset assets[] = {
-        {TextSyncAssetMount::Engine, "/Engine/UI/Menu", MenuId, MenuFile,
-         Span<const FakeText>(texts)},
-        {TextSyncAssetMount::Game, "/Game/Shop", ShopId, ShopFile, Span<const FakeText>(texts)},
+        {"/Engine", "/Engine/UI/Menu", MenuId, MenuFile, Span<const FakeText>(texts)},
+        {"/Game", "/Game/Shop", ShopId, ShopFile, Span<const FakeText>(texts)},
     };
     FakeAssetSource source(scratch, Span<const FakeAsset>(assets));
     const FixArgs args(scratch);
@@ -527,10 +512,8 @@ TEST(TextFixIdsCommand_MetadataOverlapWithOneAsset) {
     const String metadataId = FirstMetadataId(registry.types);
     const FakeText texts[] = {{metadataId.View(), "Mode", "label"}};
     const FakeAsset assets[] = {
-        {TextSyncAssetMount::Engine, "/Engine/UI/Menu", MenuId, MenuFile,
-         Span<const FakeText>(texts)},
-        {TextSyncAssetMount::Game, "/Game/Shop", ShopId, ShopFile,
-         Span<const FakeText>(OwnShopTexts)},
+        {"/Engine", "/Engine/UI/Menu", MenuId, MenuFile, Span<const FakeText>(texts)},
+        {"/Game", "/Game/Shop", ShopId, ShopFile, Span<const FakeText>(OwnShopTexts)},
     };
     FakeAssetSource source(scratch, Span<const FakeAsset>(assets));
     const FixArgs args(scratch);
@@ -568,11 +551,9 @@ TEST(TextFixIdsCommand_BadIdsMakeNoPlan) {
     constexpr FakeText bad[] = {{"Not.An.Id", "Welcome", "title"}};
     constexpr FakeText zero[] = {{ZeroId, "Welcome", "title"}};
     const FakeAsset assets[] = {
-        {TextSyncAssetMount::Engine, "/Engine/UI/Menu", MenuId, MenuFile,
-         Span<const FakeText>(bad)},
-        {TextSyncAssetMount::Engine, "/Engine/UI/MenuCopy", CopyId, CopyFile,
-         Span<const FakeText>(zero)},
-        {TextSyncAssetMount::Game, "/Game/Shop", ShopId, ShopFile, Span<const FakeText>(bad)},
+        {"/Engine", "/Engine/UI/Menu", MenuId, MenuFile, Span<const FakeText>(bad)},
+        {"/Engine", "/Engine/UI/MenuCopy", CopyId, CopyFile, Span<const FakeText>(zero)},
+        {"/Game", "/Game/Shop", ShopId, ShopFile, Span<const FakeText>(bad)},
     };
     FakeAssetSource source(scratch, Span<const FakeAsset>(assets));
     const FixArgs args(scratch);
@@ -602,12 +583,9 @@ TEST(TextFixIdsCommand_SameAssetIdMakesNoPlan) {
     CommandScratch scratch;
     MakeFixRepository(scratch);
     const FakeAsset copies[] = {
-        {TextSyncAssetMount::Engine, "/Engine/UI/Menu", MenuId, MenuFile,
-         Span<const FakeText>(MenuTexts)},
-        {TextSyncAssetMount::Engine, "/Engine/UI/MenuCopy", CopyId, CopyFile,
-         Span<const FakeText>(CopyTexts)},
-        {TextSyncAssetMount::Game, "/Game/Shop", CopyId, ShopFile,
-         Span<const FakeText>(SharedShopTexts)},
+        {"/Engine", "/Engine/UI/Menu", MenuId, MenuFile, Span<const FakeText>(MenuTexts)},
+        {"/Engine", "/Engine/UI/MenuCopy", CopyId, CopyFile, Span<const FakeText>(CopyTexts)},
+        {"/Game", "/Game/Shop", CopyId, ShopFile, Span<const FakeText>(SharedShopTexts)},
     };
     FakeAssetSource source(scratch, Span<const FakeAsset>(copies));
     const FixArgs args(scratch);
@@ -627,10 +605,8 @@ TEST(TextFixIdsCommand_SameAssetIdMakesNoPlan) {
 
     // 남는 /Engine/UI/Menu와 같은 AssetId인 복사본은 계획에 든다.
     const FakeAsset keptCopy[] = {
-        {TextSyncAssetMount::Engine, "/Engine/UI/Menu", MenuId, MenuFile,
-         Span<const FakeText>(MenuTexts)},
-        {TextSyncAssetMount::Engine, "/Engine/UI/MenuCopy", MenuId, CopyFile,
-         Span<const FakeText>(CopyTexts)},
+        {"/Engine", "/Engine/UI/Menu", MenuId, MenuFile, Span<const FakeText>(MenuTexts)},
+        {"/Engine", "/Engine/UI/MenuCopy", MenuId, CopyFile, Span<const FakeText>(CopyTexts)},
     };
     FakeAssetSource keptSource(scratch, Span<const FakeAsset>(keptCopy));
     const String copy = ChangeLine(ShownCopyFile, TextA, "/Engine/UI/MenuCopy", MenuId,
@@ -677,10 +653,9 @@ TEST(TextFixIdsCommand_FailuresMakeNoPlan) {
     CommandScratch scratch;
     MakeFixRepository(scratch);
     const FakeAsset broken[] = {
-        {TextSyncAssetMount::Engine, "/Engine/UI/Menu", MenuId, MenuFile,
-         Span<const FakeText>(MenuTexts)},
-        {TextSyncAssetMount::Engine, "/Engine/UI/MenuCopy", CopyId, CopyFile,
-         Span<const FakeText>(CopyTexts), ErrorCode::CorruptData, "bad body"},
+        {"/Engine", "/Engine/UI/Menu", MenuId, MenuFile, Span<const FakeText>(MenuTexts)},
+        {"/Engine", "/Engine/UI/MenuCopy", CopyId, CopyFile, Span<const FakeText>(CopyTexts),
+         ErrorCode::CorruptData, "bad body"},
     };
     FakeAssetSource failing(scratch, Span<const FakeAsset>(broken));
     const FixArgs args(scratch);
@@ -740,12 +715,9 @@ constexpr FakeText ApplyCopyTexts[] = {{TextB, "Shop", "caption"}, {TextA, "Welc
 
 struct ApplyAssets {
     const FakeAsset assets[3] = {
-        {TextSyncAssetMount::Engine, "/Engine/UI/Menu", MenuId, MenuFile,
-         Span<const FakeText>(ApplyMenuTexts)},
-        {TextSyncAssetMount::Engine, "/Engine/UI/MenuCopy", CopyId, CopyFile,
-         Span<const FakeText>(ApplyCopyTexts)},
-        {TextSyncAssetMount::Game, "/Game/Shop", ShopId, ShopFile,
-         Span<const FakeText>(SharedShopTexts)},
+        {"/Engine", "/Engine/UI/Menu", MenuId, MenuFile, Span<const FakeText>(ApplyMenuTexts)},
+        {"/Engine", "/Engine/UI/MenuCopy", CopyId, CopyFile, Span<const FakeText>(ApplyCopyTexts)},
+        {"/Game", "/Game/Shop", ShopId, ShopFile, Span<const FakeText>(SharedShopTexts)},
     };
 };
 
@@ -849,8 +821,7 @@ TEST(TextFixIdsCommand_ApplyWithoutChanges) {
     CommandScratch scratch;
     MakeFixRepository(scratch);
     const FakeAsset assets[] = {
-        {TextSyncAssetMount::Engine, "/Engine/UI/Menu", MenuId, MenuFile,
-         Span<const FakeText>(MenuTexts)},
+        {"/Engine", "/Engine/UI/Menu", MenuId, MenuFile, Span<const FakeText>(MenuTexts)},
     };
     FakeAssetSource source(scratch, Span<const FakeAsset>(assets));
     const FixArgs args(scratch);
@@ -959,9 +930,8 @@ TEST(TextFixIdsCommand_ApplyNeedsACleanPlan) {
     MakeFixRepository(scratch);
     constexpr FakeText bad[] = {{"Not.An.Id", "Welcome", "title"}};
     const FakeAsset broken[] = {
-        {TextSyncAssetMount::Engine, "/Engine/UI/Menu", MenuId, MenuFile,
-         Span<const FakeText>(bad)},
-        {TextSyncAssetMount::Game, "/Game/Shop", ShopId, ShopFile, Span<const FakeText>(bad)},
+        {"/Engine", "/Engine/UI/Menu", MenuId, MenuFile, Span<const FakeText>(bad)},
+        {"/Game", "/Game/Shop", ShopId, ShopFile, Span<const FakeText>(bad)},
     };
     FakeAssetSource brokenSource(scratch, Span<const FakeAsset>(broken));
     const FixArgs args(scratch);

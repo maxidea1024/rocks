@@ -7,6 +7,10 @@
 #include <Terrain/Actors/TerrainSharedProperties.h>
 #include <Terrain/Components/TerrainCollisionComponent.generated.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
+#include <Terrain/Patches/TerrainPatchComponent.h>
+#include <Terrain/Splines/TerrainSplinesComponent.generated.h>
+#include <Terrain/Splines/TerrainSplinesComponent.h>
+#include <Terrain/Splines/TerrainSplineMeshesActor.h>
 #include <Terrain/TerrainEngineAssetIds.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
 
@@ -21,6 +25,7 @@
 #include <Core/Text/NamePool.h>
 #include <Core/Text/String.h>
 #include <Object/Object.h>
+#include <World/Terrain/RenderTerrainScene.h>
 #include <World/World.h>
 
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::TerrainWorldSubsystem)
@@ -88,14 +93,64 @@ WorldSubsystemType TerrainWorldSubsystem::Type() noexcept {
 }
 
 Result<void> TerrainWorldSubsystem::Initialize(World& world) noexcept {
+    if (auto started = grass_.Initialize(); !started) {
+        return started;
+    }
+
+    if (auto started = polyte_.Initialize(); !started) {
+        grass_.Deinitialize(world);
+        return started;
+    }
+
     world_ = &world;
     return Result<void>::Success();
 }
 
+void TerrainWorldSubsystem::OnTick(World& world, const TickContext& context) noexcept {
+    const RenderTerrainScene* scene = world.GetRenderTerrainScene();
+    if (scene == nullptr || scene->ConnectionSerial() == 0) {
+        grass_.Idle();
+        polyte_.Idle();
+        return;
+    }
+
+    RefreshLodConsole(world);
+    // 게임 시간이 멈추거나 느려져도 화면의 grass는 실제 시간으로 유지한다.
+    grass_.Tick(world, *this, context.unscaledDeltaSeconds);
+    polyte_.Tick(world, *this, renderInputSerial_);
+}
+
+void TerrainWorldSubsystem::RefreshLodConsole(World& world) noexcept {
+    const TerrainLodConsoleValues console = TerrainLodConsoleValues::Current();
+    if (console == lodConsole_) {
+        return;
+    }
+
+    lodConsole_ = console;
+    // 색인에 들지 못한 지형(크기가 다르거나 GUID 없음)도 그려지므로 Actor를 모두 본다.
+    world.ForEachActor([&](ObjectHandle actor) noexcept {
+        auto resent = world.With<TerrainProxy>(
+            actor, [](TerrainProxy& proxy) noexcept { return proxy.ResendRenderValues(); });
+        if (!resent && resent.Error() == ErrorCode::OutOfMemory) {
+            Log::Error(terrain::LogTerrain,
+                       "Terrain actor (slot {Slot}) kept its previous LOD render values after a "
+                       "console variable changed: {Error}",
+                       actor.slot, ErrorCodeName(resent.Error()));
+        }
+    });
+}
+
 void TerrainWorldSubsystem::Deinitialize(World& world) noexcept {
-    (void)world;
+    polyte_.Deinitialize();
+    grass_.Deinitialize(world);
     infos_.Clear();
     proxies_.Clear();
+    lodGroups_.Clear();
+#if ROCKS_WITH_EDITOR_DATA
+    splineMeshActors_.Clear();
+    patches_.Clear();
+    patchesWantingLayer_.Clear();
+#endif
     world_ = nullptr;
 }
 
@@ -107,6 +162,14 @@ const TerrainInfo* TerrainWorldSubsystem::FindInfo(const Guid& guid) const noexc
 
     return nullptr;
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+TerrainSelection* TerrainWorldSubsystem::FindSelection(const Guid& guid) noexcept {
+    const usize at = TerrainWorldLowerBound(infos_, guid);
+    const bool found = at < infos_.Size() && infos_[at]->TerrainGuid() == guid;
+    return found ? &infos_[at]->selection_ : nullptr;
+}
+#endif
 
 Result<void> TerrainWorldSubsystem::LodGroupMembers(uint32 key, Array<Guid>& out) const noexcept {
     out.Clear();
@@ -144,6 +207,9 @@ Result<TerrainInfo*> TerrainWorldSubsystem::FindOrCreateInfo(const Guid& guid) n
     }
 
     TerrainInfo* info = made.Value().Get();
+#if ROCKS_WITH_EDITOR_DATA
+    info->serial_ = ++lastInfoSerial_;
+#endif
     if (auto inserted = infos_.TryInsert(Move(made.Value()), at); !inserted) {
         return Result<TerrainInfo*>::Failure(inserted.Error());
     }
@@ -202,6 +268,9 @@ void TerrainWorldSubsystem::RegisterProxy(TerrainProxy& proxy) noexcept {
         info.subsectionSizeQuads_ = proxy.subsectionSizeQuads;
         info.numSubsections_ = proxy.numSubsections;
         info.lodGroupKey_ = proxy.lodGroupKey;
+#if ROCKS_WITH_EDITOR_DATA
+        info.selection_.Reset(proxy.componentSizeQuads);
+#endif
     } else if (info.componentSizeQuads_ != proxy.componentSizeQuads ||
                info.subsectionSizeQuads_ != proxy.subsectionSizeQuads ||
                info.numSubsections_ != proxy.numSubsections) {
@@ -313,6 +382,12 @@ void TerrainWorldSubsystem::RegisterProxy(TerrainProxy& proxy) noexcept {
         // 등록되지 않은 component(등록 거부로 파괴 대기)는 넣지 않는다.
         if (placement.Value().registered) {
             AddComponent(info, handle, component, placement.Value().sectionBase);
+#if ROCKS_WITH_EDITOR_DATA
+            (void)world.With<TerrainComponent>(component,
+                                               [this, &info](TerrainComponent& value) noexcept {
+                                                   TakeSavedPendingMerge(info, value);
+                                               });
+#endif
         }
     }
 
@@ -353,6 +428,12 @@ void TerrainWorldSubsystem::RegisterProxy(TerrainProxy& proxy) noexcept {
     // 주인과 region이 둘 다 등록되는 순간 region을 맞춘다(편집 World만 — UE FixupSharedData·
     // FixupProxiesTransform). 주인이 늦게 오면 그때까지 등록된 region 모두다.
     if (world.Kind() == WorldKind::Editor) {
+        // spline component는 지형보다 먼저 등록되어 스스로 요청하지 못했다(놓기, 복제, 붙여넣기,
+        // 삭제의 undo — 8.12.3절).
+        if (becameOwner && !TerrainSplinesComponent::Find(world, handle).IsNull()) {
+            (void)RequestSplineUpdate(guid);
+        }
+
         if (becameOwner) {
             for (usize index = 0; index < info.regions_.Size(); ++index) {
                 SyncRegion(info, owner, handle, nullptr, info.regions_[index].proxy);
@@ -390,6 +471,21 @@ void TerrainWorldSubsystem::UnregisterProxy(TerrainProxy& proxy) noexcept {
 }
 
 void TerrainWorldSubsystem::DropProxy(TerrainInfo& info, ObjectHandle proxy) noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    // 남은 예약을 component에 되돌린다. 파괴된 component는 빌릴 수 없고 예약도 함께 사라진다.
+    if (info.fullMerge_ != TerrainMergeKind::None || info.mergeRequests_.Count() != 0) {
+        info.components_.ForEach(
+            [&](const uint64, const TerrainInfo::ComponentEntry& value) noexcept {
+                if (value.proxy == proxy) {
+                    (void)world_->With<TerrainComponent>(
+                        value.component, [this, &info](TerrainComponent& component) noexcept {
+                            KeepPendingMerge(info, component);
+                        });
+                }
+            });
+    }
+#endif
+
     // 그 proxy가 가진 칸을 모두 뺀다. 해제 hook 때 World는 component를 이미 파괴 대기로 두어
     // TerrainComponents가 비므로 칸 테이블의 proxy로 찾는다.
     auto erased = info.components_.EraseIf(
@@ -401,6 +497,10 @@ void TerrainWorldSubsystem::DropProxy(TerrainInfo& info, ObjectHandle proxy) noe
             (void)info.componentKeys_.Erase(value.component);
 #if ROCKS_WITH_EDITOR_DATA
             (void)info.mergeRequests_.Erase(value.component);
+            (void)info.editRevisions_.Erase(value.component);
+            (void)info.renderComponents_.Erase(value.component);
+            (void)info.renderWeights_.Erase(value.component);
+            info.selection_.RemoveComponents(Span<const ObjectHandle>(&value.component, 1));
 #endif
             return true;
         });
@@ -418,6 +518,11 @@ void TerrainWorldSubsystem::DropProxy(TerrainInfo& info, ObjectHandle proxy) noe
             (void)info.collisionKeys_.Erase(value.component);
             return true;
         });
+
+    ++renderInputSerial_;
+#if ROCKS_WITH_EDITOR_DATA
+    ++grassInputSerial_;
+#endif
 
     (void)proxies_.Erase(proxy);
     for (usize index = 0; index < info.proxies_.Size(); ++index) {
@@ -442,6 +547,13 @@ void TerrainWorldSubsystem::DropProxy(TerrainInfo& info, ObjectHandle proxy) noe
     }
 
 #if ROCKS_WITH_EDITOR_DATA
+    for (usize index = 0; index < info.renderProxies_.Size(); ++index) {
+        if (info.renderProxies_[index] == proxy) {
+            (void)info.renderProxies_.TryRemoveAt(index);
+            break;
+        }
+    }
+
     for (usize index = 0; index < info.modifiedProxies_.Size(); ++index) {
         if (info.modifiedProxies_[index] == proxy) {
             (void)info.modifiedProxies_.TryRemoveAt(index);
@@ -489,6 +601,14 @@ bool TerrainWorldSubsystem::PurgeGone(TerrainInfo& info) noexcept {
             (void)info.componentKeys_.Erase(value.component);
 #if ROCKS_WITH_EDITOR_DATA
             (void)info.mergeRequests_.Erase(value.component);
+            (void)info.editRevisions_.Erase(value.component);
+            (void)info.renderComponents_.Erase(value.component);
+            (void)info.renderWeights_.Erase(value.component);
+            info.selection_.RemoveComponents(Span<const ObjectHandle>(&value.component, 1));
+            // 남은 component의 배치를 다시 정한다(빠진 자리의 텍스처를 놓는다).
+            if (info.IsRegistered(value.proxy)) {
+                ReserveRenderData(info, value.proxy);
+            }
 #endif
             if (ProxyEntry* entry = proxies_.Find(value.proxy);
                 entry != nullptr && entry->components != 0) {
@@ -501,6 +621,10 @@ bool TerrainWorldSubsystem::PurgeGone(TerrainInfo& info) noexcept {
         info.RecomputeBounds();
         info.ComponentsChanged();
         purged = true;
+        ++renderInputSerial_;
+#if ROCKS_WITH_EDITOR_DATA
+        ++grassInputSerial_;
+#endif
     }
 
     auto erasedCollision = info.collisionComponents_.EraseIf(
@@ -532,6 +656,9 @@ void TerrainWorldSubsystem::RegisterComponent(TerrainComponent& component) noexc
 
     if (TerrainInfo* info = FindMutableInfo(entry->guid)) {
         AddComponent(*info, owner, component.Handle(), component.sectionBase);
+#if ROCKS_WITH_EDITOR_DATA
+        TakeSavedPendingMerge(*info, component);
+#endif
     }
 }
 
@@ -542,6 +669,9 @@ void TerrainWorldSubsystem::UnregisterComponent(TerrainComponent& component) noe
     }
 
     if (TerrainInfo* info = FindMutableInfo(entry->guid)) {
+#if ROCKS_WITH_EDITOR_DATA
+        KeepPendingMerge(*info, component);
+#endif
         RemoveComponent(*info, component.Handle());
     }
 }
@@ -663,6 +793,13 @@ void TerrainWorldSubsystem::AddComponent(TerrainInfo& info, ObjectHandle proxy,
     }
 
     info.ComponentsChanged();
+    info.components_.Find(packed)->renderRevision = ++renderInputSerial_;
+    grass_.NoteComponent(info.TerrainGuid(), key);
+#if ROCKS_WITH_EDITOR_DATA
+    NoteMerged(info, component);
+    // 새 component는 그 proxy의 heightmap 배치에 자리가 있어야 한다.
+    ReserveRenderData(info, proxy);
+#endif
     if (!info.hasBounds_) {
         info.boundsMin_ = key;
         info.boundsMax_ = key;
@@ -674,6 +811,39 @@ void TerrainWorldSubsystem::AddComponent(TerrainInfo& info, ObjectHandle proxy,
     info.boundsMin_.y = key.y < info.boundsMin_.y ? key.y : info.boundsMin_.y;
     info.boundsMax_.x = key.x > info.boundsMax_.x ? key.x : info.boundsMax_.x;
     info.boundsMax_.y = key.y > info.boundsMax_.y ? key.y : info.boundsMax_.y;
+}
+
+void TerrainWorldSubsystem::ComponentGrassChanged(const TerrainComponent& component) noexcept {
+    const ProxyEntry* entry = proxies_.Find(component.GetOwner());
+    const TerrainInfo* info = entry == nullptr ? nullptr : FindInfo(entry->guid);
+    if (info == nullptr) {
+        return;
+    }
+
+    if (const Optional<IntVec2> key = info->ComponentKey(component.Handle()); key.HasValue()) {
+        grass_.NoteComponent(entry->guid, *key);
+    }
+}
+
+void TerrainWorldSubsystem::ComponentRenderStateChanged(
+    const TerrainComponent& component) noexcept {
+    const ProxyEntry* entry = proxies_.Find(component.GetOwner());
+    TerrainInfo* info = entry == nullptr ? nullptr : FindMutableInfo(entry->guid);
+    const uint64* key = info == nullptr ? nullptr : info->componentKeys_.Find(component.Handle());
+    if (TerrainInfo::ComponentEntry* found =
+            key == nullptr ? nullptr : info->components_.Find(*key)) {
+        found->renderRevision = ++renderInputSerial_;
+    }
+}
+
+void TerrainWorldSubsystem::ProxyMaterialParameterChanged(
+    ObjectHandle proxy, const TerrainMaterialParameterValue& value, bool canApply,
+    uint64 previousRevision, uint64 revision) noexcept {
+    if (canApply && world_ != nullptr) {
+        polyte_.ApplyMaterialParameter(*world_, proxy, value, previousRevision, revision);
+    } else {
+        ++renderInputSerial_;
+    }
 }
 
 void TerrainWorldSubsystem::RemoveComponent(TerrainInfo& info, ObjectHandle component) noexcept {
@@ -698,8 +868,17 @@ void TerrainWorldSubsystem::RemoveComponent(TerrainInfo& info, ObjectHandle comp
         --entry->components;
     }
 
+    ++renderInputSerial_;
+
 #if ROCKS_WITH_EDITOR_DATA
     (void)info.mergeRequests_.Erase(component);
+    (void)info.editRevisions_.Erase(component);
+    (void)info.renderComponents_.Erase(component);
+    (void)info.renderWeights_.Erase(component);
+    info.selection_.RemoveComponents(Span<const ObjectHandle>(&component, 1));
+    ++grassInputSerial_;
+    // 남은 component의 배치를 다시 만든다(빈 텍스처와 자리를 돌려준다).
+    ReserveRenderData(info, proxy);
 #endif
 
     // 칸을 빼면 범위를 다시 구한다(UE와 같다).
@@ -804,6 +983,62 @@ void TerrainWorldSubsystem::RemoveCollisionComponent(TerrainInfo& info,
 }
 
 #if ROCKS_WITH_EDITOR_DATA
+TerrainMergeKind
+TerrainWorldSubsystem::PendingMergeOf(const TerrainComponent& component) const noexcept {
+    const ProxyEntry* entry = proxies_.Find(component.GetOwner());
+    const TerrainInfo* info = entry != nullptr ? FindInfo(entry->guid) : nullptr;
+    if (info == nullptr || info->componentKeys_.Find(component.Handle()) == nullptr) {
+        return TerrainMergeKind::None;
+    }
+
+    const TerrainMergeKind* own = info->mergeRequests_.Find(component.Handle());
+    return own != nullptr ? info->fullMerge_ | *own : info->fullMerge_;
+}
+
+void TerrainWorldSubsystem::TakeSavedPendingMerge(TerrainInfo& info,
+                                                  TerrainComponent& component) noexcept {
+    TerrainComponentEditData* data = component.EditData();
+    if (data == nullptr || data->merged.pending == TerrainMergeKind::None ||
+        info.componentKeys_.Find(component.Handle()) == nullptr) {
+        return;
+    }
+
+    if (auto requested = RequestMerge(info.TerrainGuid(), component.Handle(), data->merged.pending);
+        !requested) {
+        Log::Error(terrain::LogTerrain,
+                   "Terrain component at section ({X}, {Y}) was saved with an unfinished merge "
+                   "that could not be requested again: {Error}",
+                   component.sectionBase.x, component.sectionBase.y,
+                   ErrorCodeName(requested.Error()));
+        return;
+    }
+
+    data->merged.pending = TerrainMergeKind::None;
+    ++restoredMergeSerial_;
+    // 병합한 결과가 저장되게 한다.
+    if (auto noted = NoteProxyModified(info.TerrainGuid(), component.GetOwner()); !noted) {
+        Log::Warning(terrain::LogTerrain,
+                     "Terrain component at section ({X}, {Y}) finishes a saved merge, but its "
+                     "actor could not be marked for saving: {Error}",
+                     component.sectionBase.x, component.sectionBase.y,
+                     ErrorCodeName(noted.Error()));
+    }
+}
+
+void TerrainWorldSubsystem::KeepPendingMerge(const TerrainInfo& info,
+                                             TerrainComponent& component) noexcept {
+    TerrainComponentEditData* data = component.EditData();
+    if (data == nullptr || info.componentKeys_.Find(component.Handle()) == nullptr) {
+        return;
+    }
+
+    if (const TerrainMergeKind* own = info.mergeRequests_.Find(component.Handle())) {
+        data->merged.pending = data->merged.pending | *own;
+    }
+
+    data->merged.pending = data->merged.pending | info.fullMerge_;
+}
+
 Result<void> TerrainWorldSubsystem::RequestMerge(const Guid& terrainGuid, ObjectHandle component,
                                                  TerrainMergeKind kind) noexcept {
     if (!IsValidTerrainMergeKind(kind)) {
@@ -826,6 +1061,8 @@ Result<void> TerrainWorldSubsystem::RequestMerge(const Guid& terrainGuid, Object
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
+    // 예약이 실패해도 편집 소스는 이미 바뀌었다.
+    info->NoteEdited(component);
     if (TerrainMergeKind* existing = info->mergeRequests_.Find(component)) {
         *existing = *existing | kind;
         return Result<void>::Success();
@@ -849,6 +1086,7 @@ Result<void> TerrainWorldSubsystem::RequestFullMerge(const Guid& terrainGuid,
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
+    info->NoteAllEdited();
     info->fullMerge_ = info->fullMerge_ | kind;
     return Result<void>::Success();
 }
@@ -901,6 +1139,11 @@ Result<void> TerrainWorldSubsystem::TakeMergeRequests(const Guid& terrainGuid,
     }
 
     out.full = info->fullMerge_;
+    if (!out.IsEmpty()) {
+        // 바꾼 것이 없는 병합도 끝난 것을 알려야 한다: 병합을 기다리던 Polyte 묶음이 다시 본다.
+        ++renderInputSerial_;
+    }
+
     info->fullMerge_ = TerrainMergeKind::None;
     info->mergeRequests_.Clear();
     return Result<void>::Success();
@@ -910,6 +1153,20 @@ bool TerrainWorldSubsystem::HasMergeRequests(const Guid& terrainGuid) const noex
     const TerrainInfo* info = FindInfo(terrainGuid);
     return info != nullptr &&
            (info->fullMerge_ != TerrainMergeKind::None || info->mergeRequests_.Count() != 0);
+}
+
+bool TerrainWorldSubsystem::HasMergeRequests(const Guid& terrainGuid,
+                                             TerrainMergeKind kinds) const noexcept {
+    const TerrainInfo* info = FindInfo(terrainGuid);
+    if (info == nullptr) {
+        return false;
+    }
+
+    bool isFound = HasTerrainMergeKind(info->fullMerge_, kinds);
+    info->mergeRequests_.ForEach([&](const ObjectHandle&, TerrainMergeKind kind) noexcept {
+        isFound = isFound || HasTerrainMergeKind(kind, kinds);
+    });
+    return isFound;
 }
 
 Result<void> TerrainWorldSubsystem::ClearModifiedProxies(const Guid& terrainGuid) noexcept {
@@ -922,20 +1179,162 @@ Result<void> TerrainWorldSubsystem::ClearModifiedProxies(const Guid& terrainGuid
     return Result<void>::Success();
 }
 
-void TerrainWorldSubsystem::RebuildLayers(TerrainInfo& info, const TerrainProxy* owner) noexcept {
-    info.layers_.Clear();
-    if (owner == nullptr) {
+Result<void> TerrainWorldSubsystem::NoteProxyModified(const Guid& terrainGuid,
+                                                      ObjectHandle proxy) noexcept {
+    TerrainInfo* info = FindMutableInfo(terrainGuid);
+    if (info == nullptr || !info->proxies_.Contains(proxy)) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return info->modifiedProxies_.Contains(proxy) ? Result<void>::Success()
+                                                  : info->modifiedProxies_.TryPushBack(proxy);
+}
+
+Result<void> TerrainWorldSubsystem::RequestSplineUpdate(const Guid& terrainGuid) noexcept {
+    TerrainInfo* info = FindMutableInfo(terrainGuid);
+    if (info == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    ++splineRequestSerial_;
+    info->splineRequest_ = splineRequestSerial_;
+    info->splineMeshRequest_ = splineRequestSerial_;
+    return Result<void>::Success();
+}
+
+void TerrainWorldSubsystem::RequestAllSplineUpdates() noexcept {
+    for (usize index = 0; index < InfoCount(); ++index) {
+        (void)RequestSplineUpdate(InfoAt(index).TerrainGuid());
+    }
+}
+
+uint64 TerrainWorldSubsystem::SplineRequest(const Guid& terrainGuid) const noexcept {
+    const TerrainInfo* info = FindInfo(terrainGuid);
+    return info != nullptr ? info->splineRequest_ : 0;
+}
+
+void TerrainWorldSubsystem::FinishSplineUpdate(const Guid& terrainGuid) noexcept {
+    if (TerrainInfo* info = FindMutableInfo(terrainGuid)) {
+        info->splineRequest_ = 0;
+    }
+}
+
+Result<void> TerrainWorldSubsystem::RequestSplineMeshUpdate(const Guid& terrainGuid) noexcept {
+    TerrainInfo* info = FindMutableInfo(terrainGuid);
+    if (info == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    ++splineRequestSerial_;
+    info->splineMeshRequest_ = splineRequestSerial_;
+    return Result<void>::Success();
+}
+
+void TerrainWorldSubsystem::RequestAllSplineMeshUpdates() noexcept {
+    for (usize index = 0; index < InfoCount(); ++index) {
+        (void)RequestSplineMeshUpdate(InfoAt(index).TerrainGuid());
+    }
+}
+
+uint64 TerrainWorldSubsystem::SplineMeshRequest(const Guid& terrainGuid) const noexcept {
+    const TerrainInfo* info = FindInfo(terrainGuid);
+    return info != nullptr ? info->splineMeshRequest_ : 0;
+}
+
+void TerrainWorldSubsystem::FinishSplineMeshUpdate(const Guid& terrainGuid) noexcept {
+    if (TerrainInfo* info = FindMutableInfo(terrainGuid)) {
+        info->splineMeshRequest_ = 0;
+    }
+}
+
+void TerrainWorldSubsystem::RegisterSplineMeshes(const TerrainSplineMeshesActor& actor) noexcept {
+    const ObjectHandle handle = actor.Handle();
+    if (world_ == nullptr || splineMeshActors_.Contains(handle)) {
         return;
     }
 
+    if (auto added = splineMeshActors_.TryPushBack(handle); !added) {
+        Log::Error(terrain::LogTerrain,
+                   "The terrain spline meshes of actor '{Name}' (slot {Slot}) will not be updated: "
+                   "{Error}",
+                   TerrainWorldObjectName(*world_, handle).View(), handle.slot,
+                   ErrorCodeName(added.Error()));
+    }
+}
+
+void TerrainWorldSubsystem::UnregisterSplineMeshes(const TerrainSplineMeshesActor& actor) noexcept {
+    for (usize index = splineMeshActors_.Size(); index > 0; --index) {
+        if (splineMeshActors_[index - 1] == actor.Handle()) {
+            (void)splineMeshActors_.TryRemoveAt(index - 1, 1);
+        }
+    }
+}
+
+void TerrainWorldSubsystem::RegisterPatch(const TerrainPatchComponent& patch) noexcept {
+    const ObjectHandle handle = patch.Handle();
+    if (world_ == nullptr || patches_.Contains(handle) ||
+        world_->IsTransientActor(patch.GetOwner())) {
+        return;
+    }
+
+    if (auto added = patches_.TryPushBack(handle); !added) {
+        Log::Error(terrain::LogTerrain,
+                   "The terrain patch '{Name}' (slot {Slot}) will not change the terrain: {Error}",
+                   TerrainWorldObjectName(*world_, handle).View(), handle.slot,
+                   ErrorCodeName(added.Error()));
+        return;
+    }
+
+    NotePatchChanged();
+}
+
+void TerrainWorldSubsystem::UnregisterPatch(const TerrainPatchComponent& patch) noexcept {
+    for (usize index = patches_.Size(); index > 0; --index) {
+        if (patches_[index - 1] == patch.Handle()) {
+            (void)patches_.TryRemoveAt(index - 1, 1);
+            NotePatchChanged();
+        }
+    }
+}
+
+void TerrainWorldSubsystem::NotePatchWantsLayer(const TerrainPatchComponent& patch) noexcept {
+    if (patchesWantingLayer_.Contains(patch.Handle())) {
+        return;
+    }
+
+    if (auto added = patchesWantingLayer_.TryPushBack(patch.Handle()); !added) {
+        Log::Error(terrain::LogTerrain,
+                   "The terrain patch '{Name}' will not get an edit layer in its new terrain: "
+                   "{Error}",
+                   TerrainWorldObjectName(*world_, patch.Handle()).View(),
+                   ErrorCodeName(added.Error()));
+    }
+}
+
+void TerrainWorldSubsystem::RebuildLayers(TerrainInfo& info, const TerrainProxy* owner) noexcept {
+    const Array<TerrainInfoLayer> previous = Move(info.layers_);
+    info.layers_ = Array<TerrainInfoLayer>(TerrainAllocator());
+    if (owner != nullptr) {
+        FillLayers(info, *owner);
+    }
+
+    bool isSame = previous.Size() == info.layers_.Size();
+    for (usize index = 0; isSame && index < previous.Size(); ++index) {
+        isSame = previous[index] == info.layers_[index];
+    }
+
+    info.layersRevision_ += isSame ? 0 : 1;
+}
+
+void TerrainWorldSubsystem::FillLayers(TerrainInfo& info, const TerrainProxy& owner) noexcept {
     // 구멍 layer 이름이 pool에 없으면 그 이름의 칠 layer도 없다(NotFound만 — 다른 실패는 Error).
     Name holeName{};
     const NamePool* pool = world_->Objects().Names();
-    if (pool == nullptr && !owner->targetLayers.IsEmpty()) {
+    if (pool == nullptr && !owner.targetLayers.IsEmpty()) {
         Log::Error(terrain::LogTerrain,
                    "The terrain hole layer slot of terrain '{Terrain}' (slot {Slot}) was not "
                    "filled: the world has no name pool",
-                   TerrainWorldObjectName(*world_, owner->Handle()).View(), owner->Handle().slot);
+                   TerrainWorldObjectName(*world_, owner.Handle()).View(), owner.Handle().slot);
     }
 
     if (pool != nullptr) {
@@ -946,13 +1345,13 @@ void TerrainWorldSubsystem::RebuildLayers(TerrainInfo& info, const TerrainProxy*
             Log::Error(terrain::LogTerrain,
                        "The terrain hole layer name could not be looked up while listing the "
                        "paint layers of terrain '{Terrain}' (slot {Slot}): {Error}",
-                       TerrainWorldObjectName(*world_, owner->Handle()).View(),
-                       owner->Handle().slot, ErrorCodeName(found.Error()));
+                       TerrainWorldObjectName(*world_, owner.Handle()).View(), owner.Handle().slot,
+                       ErrorCodeName(found.Error()));
         }
     }
 
     Result<void> listed = Result<void>::Success();
-    owner->targetLayers.ForEach(
+    owner.targetLayers.ForEach(
         [&](const Name& name, const TerrainTargetLayerSettings& settings) noexcept {
             if (!listed) {
                 return;
@@ -970,7 +1369,7 @@ void TerrainWorldSubsystem::RebuildLayers(TerrainInfo& info, const TerrainProxy*
         Log::Error(terrain::LogTerrain,
                    "The paint layer list of terrain '{Terrain}' (slot {Slot}) could not be built "
                    "and is empty: {Error}",
-                   TerrainWorldObjectName(*world_, owner->Handle()).View(), owner->Handle().slot,
+                   TerrainWorldObjectName(*world_, owner.Handle()).View(), owner.Handle().slot,
                    ErrorCodeName(listed.Error()));
     }
 }

@@ -189,6 +189,8 @@ bool BuildScene(const ShadingModelSceneReadback& run, const SubsurfaceTileReadba
         // GPU는 GBuffer D(RGBA8Unorm)를 해독 없이 읽는다(r = profile, a = opacity).
         texel.profileEncoded = texels.d[0] / 255.0;
         texel.opacity = texels.d[3] / 255.0;
+        texel.scatterCode =
+            rocks::Vec3d(texels.d[1] / 255.0, texels.d[2] / 255.0, texels.d[3] / 255.0);
         double color[4] = {};
         for (rocks::usize channel = 0; channel < 4; ++channel) {
             rocks::uint16 value = 0;
@@ -423,7 +425,7 @@ void CheckSeparableFrame(const char* label, const ShadingModelSceneReadback& run
             }
 
             const rocks::render::SubsurfaceRecombineProfile profile =
-                rocks::render::SubsurfaceRecombineProfileOf(atlas, texel.profileEncoded);
+                rocks::render::SubsurfaceRecombineProfileOf(atlas, texel);
             maximumRadius = rocks::math::Max(
                 maximumRadius,
                 rocks::render::SubsurfacePixelSizeRadius(profile.radiusScale, settings.sssScaleX,

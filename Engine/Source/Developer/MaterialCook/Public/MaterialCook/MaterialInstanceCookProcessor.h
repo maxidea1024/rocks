@@ -16,17 +16,27 @@ namespace rocks {
 
 inline constexpr NuggetProcessorId MaterialInstanceCookProcessorId{
     Guid{0x524f434b4d494e43ull, 0x0000000000000001ull},
-    Guid{0x524f434b4d494e56ull, 0x0000000000000004ull}};
+    Guid{0x524f434b4d494e56ull, 0x0000000000000005ull}};
 
 class ROCKS_MATERIALCOOK_API MaterialInstanceCookProcessor final : public CookProcessor {
 public:
-    // materials는 형식 사실·셰이더 묶음 표를 쥔 Material 처리기다(빌린다 — 처리기보다 오래 산다).
+    // materials는 형식 사실·셰이더 묶음 테이블을 쥔 Material 처리기다(빌린다 — 처리기보다 오래
+    // 산다).
     explicit MaterialInstanceCookProcessor(const MaterialCookProcessor& materials) noexcept
         : materials_(&materials) {
     }
 
     NuggetProcessorId Identity() const noexcept override {
         return MaterialInstanceCookProcessorId;
+    }
+
+    // 노드는 Material 처리기가 고정한다.
+    Result<void> BeginPass() const noexcept override {
+        return materials_->BeginPass();
+    }
+
+    void EndPass() const noexcept override {
+        materials_->EndPass();
     }
 
     // 변형 번역이 읽는 설정이라 Material 처리기와 같다.
@@ -39,6 +49,13 @@ public:
     Result<bool> WriteDerivedKey(NuggetKeyWriter& writer, const AssetIndexEntry& entry,
                                  const AssetIndex& index) const noexcept override {
         return materials_->WriteDerivedKey(writer, entry, index);
+    }
+
+    // 레이어 함수와 부모의 판정이다(Material 처리기와 같다).
+    CookDependencyRule
+    ClassifyBuildDependency(const AssetIndexEntry& entry, const TargetProfile& profile,
+                            const AssetIndexEntry& target) const noexcept override {
+        return materials_->ClassifyBuildDependency(entry, profile, target);
     }
 
     // 오류: MaterialCookProcessor::CookInstance와 같다.

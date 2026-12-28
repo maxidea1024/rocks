@@ -13,6 +13,7 @@ namespace detail {
 
 struct UiUploadFence;
 struct UiUploadQueue;
+struct UiMaterialReadState;
 
 } // namespace detail
 
@@ -80,6 +81,12 @@ public:
     Result<void> WaitCapture(uint64 capture) noexcept override;
     Result<void> TakeCapture(uint64 capture, Array<uint8>& rgba) noexcept override;
     Result<void> Flush() noexcept override;
+    // 머티리얼 값 읽기(LaneUiRendererValues.cpp — 41.11절 12항): 렌더 lane 작업이 그리고 비동기
+    // readback을 건다. 어느 lane도 기다리지 않는다.
+    Result<uint64> RequestMaterialValues(UiMaterialId material, uint32 width,
+                                         uint32 height) noexcept override;
+    Result<void> TakeMaterialValues(uint64 request, Array<LinearColor>& values) noexcept override;
+    void CancelMaterialValues(uint64 request) noexcept override;
     // 머티리얼(41.11절 b3a): 기술을 부르는 동안 깊게 복사해 렌더 lane
     // 표(UiLaneRenderer::Materials)로 넘긴다. 텍스처 칸은 id마다 없음·해제·살아 있음(렌더
     // handle·크기)으로 바꿔 넘긴다. UpdateMaterial은 검사 뒤 값만 보류하고
@@ -135,6 +142,14 @@ public:
     //   renderer.ReleaseTexture(id.Value());   // 그 뒤 주인이 handle을 Retire한다
     Result<UiTextureId> RegisterExternalTexture(render::RenderHandle handle, uint32 width,
                                                 uint32 height) noexcept;
+    // 바깥 텍스처 id가 가리키는 handle과 논리 크기를 바꾼다(에셋이 다시 저장되어 새 판의 장치
+    // 텍스처로 옮길 때). id는 그대로라 그것을 담은 brush와 머티리얼(동적 인스턴스 포함)이 새
+    // 텍스처를 따라간다. 이 텍스처를 그리는 창은 목록이 같아도 다음 프레임에 다시 제출한다. 옛
+    // handle은 주인이 이 호출 뒤에 Retire한다. handle과 크기가 그대로면 무동작이다.
+    // 오류: 모르는 id는 NotFound, 바깥 텍스처가 아니면 InvalidArgument, 그 밖은
+    // RegisterExternalTexture의 handle 오류와 같다. 실패하면 옛 텍스처가 남는다.
+    Result<void> UpdateExternalTexture(UiTextureId texture, render::RenderHandle handle,
+                                       uint32 width, uint32 height) noexcept;
 
     // buffer를 frame arena로 복사한 packet을 만든다(처리기가 프레임을 직접 잡는 경우 — Sandbox).
     // buffer의 장면 packet은 arena로 옮겨진다.
@@ -161,6 +176,16 @@ private:
     struct WindowEntry {
         uint32 width = 0;
         uint32 height = 0;
+    };
+
+    // 끝나지 않은 머티리얼 값 요청이다.
+    struct ValueRequest {
+        uint64 id = 0;
+        SharedPtr<detail::UiMaterialReadState> state;
+        uint32 width = 0;
+        uint32 height = 0;
+        // 거두었다. readback이 끝나면 결과를 버린다.
+        bool cancelled = false;
     };
 
     // 게임 lane 머티리얼 기록이다(갱신 검사·텍스처 변경 재게시 — 41.11절 4항, 보류 갱신 — 41.12절
@@ -197,15 +222,24 @@ private:
     // 텍스처 id들을 렌더 lane 칸 값으로 바꾼다(없음·해제·살아 있음).
     Result<void> MakeTextureInputs(Span<const UiTextureId> ids,
                                    Array<UiMaterialTextureInput>& inputs) const noexcept;
+    // 바깥 텍스처로 쓸 수 있는 handle과 크기인지다(RegisterExternalTexture의 오류).
+    Result<void> CheckExternalTexture(render::RenderHandle handle, uint32 width,
+                                      uint32 height) const noexcept;
     // texture를 쓰는 머티리얼마다 텍스처 칸 갱신 작업을 낸다(크기 변경·해제 — 같은 호출에서
-    // 텍스처 Retire보다 먼저 부른다).
-    void PostMaterialTextureUpdates(UiTextureId texture) noexcept;
+    // 텍스처 Retire보다 먼저 부른다). 쓰는 머티리얼이 있으면 참이다.
+    bool PostMaterialTextureUpdates(UiTextureId texture) noexcept;
     // 보류 갱신 하나를 렌더 lane에 보낸다(FlushMaterialUpdates의 한 칸 — 실패하면 보류로 남는다).
     void FlushMaterialEntry(usize index) noexcept;
     // 마지막으로 보낸 텍스처 목록에 texture가 있는 머티리얼의 보류 갱신만 먼저 보낸다(해제 직전 —
     // Docs/Design/UiToolkit 41.15절 b7b1 7항). 다른 머티리얼의 보류는 그대로 둬서 다음 프레임의
     // 다시 그리기 요청(HasPendingMaterialUpdates — 41.12절 4항)이 빠지지 않는다.
     void FlushMaterialUpdatesUsing(UiTextureId texture) noexcept;
+    // 요청의 결과를 렌더 lane에서 꺼낸다. 아직이면 NotReady다.
+    Result<render::RenderBlob> TakeValueBlob(const ValueRequest& request) noexcept;
+    // 거둔 요청 가운데 끝난 것을 버린다.
+    void DropCancelledValues() noexcept;
+    // 모든 요청을 거둔다(소멸자).
+    void CancelAllValues() noexcept;
     // 렌더 lane 머티리얼 표를 비운다(소멸자 — 41.11절 b3a 리뷰 2항).
     void ClearMaterials() noexcept;
 
@@ -218,12 +252,18 @@ private:
     // 보류 갱신이 있는 머티리얼 수와 그중 재시도 중인 수다.
     usize pendingMaterials_ = 0;
     usize retryingMaterials_ = 0;
+    // 머티리얼이 읽는 바깥 텍스처가 바뀌었다. 다음 프레임 기록까지 다시 그리기를 요청한다.
+    bool materialTexturesReplaced_ = false;
     // 렌더러 생존 표지다(첫 CreateMaterial 때 만든다 — 41.12절 6항).
     SharedPtr<UiRendererLifetime> lifetime_;
     // 요청했고 아직 가져가지 않은 화면 읽기 번호다(모르는 번호 NotFound와 대기 중 NotReady를
     // 가른다).
     Array<uint64> captures_;
     uint64 nextCapture_ = 0;
+    Array<ValueRequest> valueRequests_;
+    uint64 nextValueRequest_ = 0;
+    // 마지막으로 기록한 프레임의 머티리얼 시간이다.
+    UiMaterialTime materialTime_{};
     uint64 framesSubmitted_ = 0;
     // 텍스처 내용 바뀜 수다(41.18절 — 창이 마지막으로 본 값과 비교한다).
     uint64 textureContentRevision_ = 0;

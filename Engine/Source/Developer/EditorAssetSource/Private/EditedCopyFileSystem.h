@@ -1,9 +1,12 @@
 #pragma once
 
+#include <AssetDatabase/AssetCopyUse.h>
+#include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/ProjectLayout.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
@@ -11,8 +14,6 @@
 #include <Platform/File.h>
 
 namespace rocks {
-
-class AssetIndex;
 
 // 저장하지 않은 편집본 하나다: asset의 쿠킹이 저장된 파일 대신 path를 읽는다. original이 있으면
 // asset은 셸 색인에 없는 미리보기 사본이다(EPS19 — original의 내용을 asset의 이름으로 쿠킹한다).
@@ -22,11 +23,20 @@ struct EditedCopy {
 
     AssetId asset{};
     AssetId original{};
+    // 미리보기 사본을 어떻게 보이는가다.
+    AssetCopyUse use{};
     // EditorPackageSet::WriteCopy·WriteAliasCopy가 쓴 asset id 사본의 절대 경로다.
     String path;
     // 미리보기 사본의 논리 경로다(편집본이면 빈다).
     String previewPath;
+    // path에서 읽은 항목이다. 준비할 폐포를 고를 때 저장된 파일의 타입과 의존 대신 쓴다. 읽지
+    // 못했으면 비고, 그때는 저장된 파일(원본)의 것으로 고른다 — 그 사본의 준비는 어차피 실패한다.
+    Optional<AssetIndexEntry> entry;
 };
+
+// 미리보기 사본의 논리 경로 previewPath에 맞는 Content 상대 파일 이름을 out에 둔다. 오류: 할당
+// 실패.
+Result<void> MakePreviewCopyFileName(StringView previewPath, String& out) noexcept;
 
 // 미리보기 사본 asset의 논리 경로를 out에 둔다("/Game/EditorPreview_<id 32자리>"). 그 파일은 없다.
 // 쿠킹 쪽 색인과 패키지 집합이 사본을 부르는 이름이다. 오류: 할당 실패.

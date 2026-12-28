@@ -5,6 +5,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Object/ConstructionContext.h>
 #include <World/Actor.generated.h>
+#include <World/Component.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/ScriptObjectHost.h>
 #include <World/World.h>
@@ -95,8 +96,7 @@ void World::NotifyPrefabSpawned(const SpawnedPrefabInstance& spawned) noexcept {
     }
 
     for (const ObjectHandle actor : spawned.actors) {
-        auto saves =
-            With<Actor>(actor, [](Actor& value) noexcept { return value.SavesWithWorld(); });
+        auto saves = SavesActor(actor);
         if (saves && saves.Value()) {
             SpawnedPrefabInstance told = spawned;
             told.byMapCode = !CreatesRuntimeObjects() && !saveSource_->IsRespawning();
@@ -106,10 +106,38 @@ void World::NotifyPrefabSpawned(const SpawnedPrefabInstance& spawned) noexcept {
     }
 }
 
+Result<bool> World::SavesActor(ObjectHandle actor) noexcept {
+    auto saves = With<Actor>(actor, [](Actor& value) noexcept { return value.SavesWithWorld(); });
+    if (saves && saves.Value() && scriptObjectHost_ != nullptr) {
+        return Result<bool>::Success(scriptObjectHost_->MaySaveWithWorld(actor));
+    }
+
+    return saves;
+}
+
 void World::NotifySavedValuesRestored(ObjectHandle object) noexcept {
     if (scriptObjectHost_ != nullptr) {
         scriptObjectHost_->OnSavedValuesRestored(object);
     }
+}
+
+bool World::SavesField(ObjectHandle object, const Guid& field) noexcept {
+    // Actor면 TypeMismatch다.
+    const auto saves = With<Component>(
+        object, [&](Component& component) noexcept { return component.SavesField(field); });
+    return !saves || saves.Value();
+}
+
+Result<void> World::NotifySavingState(ObjectHandle object) noexcept {
+    Result<void> filled = Result<void>::Success();
+    (void)With<Component>(
+        object, [&](Component& component) noexcept { filled = component.OnSavingWorldState(); });
+    return filled;
+}
+
+void World::NotifyStateSaved(ObjectHandle object) noexcept {
+    (void)With<Component>(object,
+                          [](Component& component) noexcept { component.OnWorldStateSaved(); });
 }
 
 bool World::IsActorFromLevel(ObjectHandle actor) const noexcept {
@@ -125,6 +153,10 @@ void World::ReceiveSavedActorState(detail::ActorBatch& batch) noexcept {
     for (const detail::BatchActor& actor : batch.actors) {
         const SavedActorArrival arrival =
             saveSource_->OnActorArriving(*this, actor.handle, actor.entityId);
+        if (const ActorRecord* record = FindActorRecord(actor.handle); record != nullptr) {
+            NoteSavedNetActor(*record, arrival);
+        }
+
         // WorldSettings와 레벨 스크립트는 레벨과 수명이 같다. 게임이 지울 수 없으므로 기록도 없다.
         if (arrival.removed && !actor.levelScript && !IsProtectedWorldSettings(actor.handle)) {
             if (auto destroyed = DestroyActorFor(actor.handle, EndPlayReason::RemovedFromWorld);

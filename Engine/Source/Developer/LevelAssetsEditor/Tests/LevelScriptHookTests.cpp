@@ -1,31 +1,36 @@
 #include "../../AssetDatabase/Tests/AssetDatabaseTestSupport.h"
 #include "../../AssetDatabase/Tests/EditorPackageSetTestSupport.h"
-#include "RecordingLevelScriptBinder.h"
+#include "RecordingRegistryBinder.h"
 
 #include <AssetCooker/EditorDependencyOpener.h>
+#include <Base/InitializerList.h>
 #include <AssetDatabase/AssetDatabaseLock.h>
 #include <AssetNugget/NuggetKey.h>
+#include <AssetRuntime/PackageReader.h>
 #include <AssetRuntime/Package.generated.h>
+#include <AssetTestFixtures/ScriptSoftAssets.generated.h>
+#include <AssetTestFixtures/ScriptSoftAssets.h>
 #include <Core/Memory/UniquePtr.h>
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssets/LevelAssetsModule.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <LevelAssetsEditor/LevelCook.h>
 #include <LevelAssetsEditor/LevelEditing.h>
-#include <LevelAssetsEditor/LevelScriptHooks.h>
+#include <AssetNugget/ScriptClassCookSource.h>
 #include <Object/ClassRef.h>
 #include <World/Component.generated.h>
 #include <World/LevelScript.generated.h>
 #include <World/LevelScript.h>
 #include <World/World.h>
+#include <World/WorldSettings.generated.h>
 #include <WorldTestFixtures/LevelScriptFixture.generated.h>
 #include <WorldTestFixtures/LevelScriptFixture.h>
 #include <WorldTestFixtures/NativeEditDataFixture.generated.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
-// 레벨 본문 Sparks 클래스 연결 칸 시험이다(Docs/Design/LevelPackage/03-SaveLoad.ko.md 3.7절 LP8a).
-// 시험 binder를 LevelAsset hook 표 확장으로 걸면 쿠킹·복제 hook·데이터 버리기 검사가 임시
+// 레벨 본문 Sparks 클래스 연결 칸 시험이다(Docs/Design/LevelPackage/03-SaveLoad.ko.md 3.7절 LP8a,
+// ScriptRuntime 54.3절). 시험 binder를 TypeRegistry에 걸면 쿠킹·복제 hook·데이터 버리기 검사가 임시
 // Registry를 만든 직후 Bind하고 Shutdown 뒤(객체 0) Release한다. Bind 실패는 그 작업의 실패이고
 // Release가 없다. binder가 없으면 부르지 않는다. 시험 키 공급은 레벨 cookKey에 Sparks 클래스 입력을
 // 넣는다: 참인 형이 없으면 공급이 없을 때와 같은 키, 공급 byte가 바뀌면 다른 키, 공급 오류는 키
@@ -33,7 +38,8 @@
 // Sparks EI6f3b2 뒤다.
 using namespace rocks;
 using namespace rocks::editor_set_test;
-using level_script_test::RecordingLevelScriptBinder;
+using registry_binder_test::HungRegistryBinder;
+using registry_binder_test::RecordingRegistryBinder;
 using world_fixture::NativePayloadComponent;
 using world_fixture::PlainLevelScript;
 using world_fixture::SaveActor;
@@ -44,6 +50,8 @@ namespace {
 
 constexpr uint64 ScriptLevelId = 5407;
 constexpr uint64 ScriptCopyId = 5408;
+// 클래스가 쓰는 에셋이다.
+constexpr uint64 ScriptUsedId = 5409;
 // binder가 Bind에서 돌려줄 오류다.
 constexpr ErrorCode BindError = ErrorCode::Busy;
 // 키 공급이 돌려줄 오류다.
@@ -52,7 +60,7 @@ constexpr uint8 Payload[] = {0x31, 0x32};
 
 // target 형(기본 SaveActor)을 Sparks 클래스로 보는 시험 키 공급이다(salt를 쓴다). 그 형으로
 // 불렸는지 기록한다.
-class SaltKeySource final : public LevelScriptClassKeySource {
+class SaltKeySource final : public ScriptClassCookSource {
 public:
     Result<bool> WriteClassKey(NuggetKeyWriter& writer, TypeId type) const noexcept override {
         ++calls;
@@ -70,6 +78,17 @@ public:
         return Result<bool>::Success(true);
     }
 
+    Result<void> AppendClassAssets(TypeId type, Array<AssetId>& out) const noexcept override {
+        if (error != ErrorCode::None) {
+            return Result<void>::Failure(error);
+        }
+
+        return type == target && asset != AssetId{} ? out.TryPushBack(asset)
+                                                    : Result<void>::Success();
+    }
+
+    // target 클래스가 함수에서 쓰는 에셋이다(없으면 빈 id).
+    AssetId asset{};
     uint32 salt = 1;
     bool scripted = true;
     TypeId target = GeneratedType<SaveActor>::Id();
@@ -128,7 +147,7 @@ private:
 struct ScriptHookScene {
     explicit ScriptHookScene(const char* tag) noexcept
         : root(tag), project(env.allocator, root.Root()), hooks(env.allocator, env.types),
-          profile(env.allocator) {
+          profile(env.allocator), hardDependencies(env.allocator) {
     }
 
     bool Start() noexcept {
@@ -215,28 +234,28 @@ struct ScriptHookScene {
             return false;
         }
 
+        if (!(director == TypeId{}) &&
+            !world.With<WorldSettings>(world.LevelWorldSettings(opened.Value().level),
+                                       [this](WorldSettings& value) noexcept {
+                                           value.directorOverride = ClassRef<Actor>(director);
+                                       })) {
+            return false;
+        }
+
         return written.IsOk() && world.FinishSpawning(holder.Value()) &&
                SaveLevel(env.allocator, *set, lock, world, opened.Value().level,
                          FixedId(ScriptLevelId))
                    .IsOk();
     }
 
-    // 시험 binder를 LevelAsset hook 표 확장으로 건다.
-    bool Attach(const RecordingLevelScriptBinder& binder) noexcept {
-        AssetTypeHooks extension;
-        extension.extension = &binder;
-        extension.extensionKind = LevelScriptRegistryBinderExtension;
-        auto added = hooks.Register(GeneratedType<LevelAsset>::Id(), extension);
-        if (!added) {
-            return false;
-        }
-
-        binderRegistration = Move(added.Value());
-        return FindLevelScriptRegistryBinder(&hooks) == &binder;
-    }
-
-    void Detach() noexcept {
-        binderRegistration = AssetTypeHookRegistration();
+    // 클래스가 쓰는 에셋을 만든다(레벨이 아닌 것 — 다른 레벨은 상주 의존이 되지 않는다).
+    bool SaveUsedAsset() noexcept {
+        auto path = ParseLogicalPath(env.allocator, "/Game/Packs/Used");
+        return path &&
+               set->Create(path.Value(), GeneratedType<asset_fixture::ScriptPack>::Id(),
+                           FixedId(ScriptUsedId))
+                   .IsOk() &&
+               set->Save(FixedId(ScriptUsedId), lock, EditorSaveOptions{}).IsOk();
     }
 
     Result<void> Cook(const LevelCookProcessor& processor) noexcept {
@@ -247,6 +266,7 @@ struct ScriptHookScene {
 
         MemoryPackageSink sink(env.allocator);
         MemoryPackageSink sidecar(env.allocator);
+        hardDependencies.Clear();
         Array<CookDiagnostic> warnings(env.allocator);
         failure = AssetDiagnostic{};
         uint64 opens = 0;
@@ -267,7 +287,26 @@ struct ScriptHookScene {
         context.failure = &failure;
         context.dependencies = &opener;
         context.warnings = &warnings;
-        return processor.Cook(context);
+        if (auto done = processor.Cook(context); !done) {
+            return done;
+        }
+
+        auto contents = ReadPackage(env.allocator, sink.Bytes(), {});
+        if (!contents) {
+            return Result<void>::Failure(contents.Error());
+        }
+
+        for (const PackageDependencyEntry& dependency : contents.Value().dependencies) {
+            if (dependency.kind != PackageDependencyKind::Hard) {
+                continue;
+            }
+
+            if (auto pushed = hardDependencies.TryPushBack(dependency.asset); !pushed) {
+                return pushed;
+            }
+        }
+
+        return Result<void>::Success();
     }
 
     Result<void> Duplicate() noexcept {
@@ -310,7 +349,6 @@ struct ScriptHookScene {
     Project project;
     AssetTypeHookTable hooks;
     AssetTypeHookRegistration registration;
-    AssetTypeHookRegistration binderRegistration;
     TargetProfile profile;
     AssetDatabaseLock lock;
     UniquePtr<EditorPackageSet> set;
@@ -318,8 +356,12 @@ struct ScriptHookScene {
     ObjectHandle asset{};
     PackageBulkSource* store = nullptr;
     AssetDiagnostic failure;
+    // 마지막 성공한 Cook의 패키지가 상주시키는 에셋이다.
+    Array<AssetId> hardDependencies;
     // 참이면 SaveShape가 레벨 스크립트(PlainLevelScript)를 둔다(Start 전에 정한다).
     bool withScript = false;
+    // 0이 아니면 SaveShape가 WorldSettings의 GameDirector 클래스로 둔다(Start 전에 정한다).
+    TypeId director{};
 };
 
 // 처리기를 장면의 TypeRegistry에 등록한다(WriteDerivedKey가 그 등록소를 쓴다).
@@ -344,25 +386,25 @@ TEST(LevelScriptHooks_BindsTemporaryRegistries) {
     REQUIRE(scene.Start());
     ScriptHookCook cook(scene);
     REQUIRE(cook.ready);
-    REQUIRE(FindLevelScriptRegistryBinder(&scene.hooks) == nullptr);
-    REQUIRE(FindLevelScriptRegistryBinder(nullptr) == nullptr);
-    RecordingLevelScriptBinder binder;
-    REQUIRE(scene.Attach(binder));
+    REQUIRE(scene.env.types.GetTemporaryRegistryBinder() == nullptr);
+    RecordingRegistryBinder binder;
+    {
+        HungRegistryBinder hung(scene.env.types, binder);
+        REQUIRE(hung.ready);
+        REQUIRE(scene.Cook(cook.processor));
+        CHECK(binder.binds == 1u && binder.releases == 1u);
+        CHECK(binder.bindRegistry != &scene.set->Registry());
 
-    REQUIRE(scene.Cook(cook.processor));
-    CHECK(binder.binds == 1u && binder.releases == 1u);
-    CHECK(binder.bindRegistry != &scene.set->Registry());
+        REQUIRE(scene.Duplicate());
+        CHECK(binder.binds == 2u && binder.releases == 2u);
 
-    REQUIRE(scene.Duplicate());
-    CHECK(binder.binds == 2u && binder.releases == 2u);
+        REQUIRE(scene.CheckComponentData());
+        CHECK(binder.binds == 3u && binder.releases == 3u);
+        CHECK(binder.bindLiveObjects == 0u && binder.releaseLiveObjects == 0u);
+        CHECK(binder.releaseMatches && !binder.nested && !binder.bound);
+    }
 
-    REQUIRE(scene.CheckComponentData());
-    CHECK(binder.binds == 3u && binder.releases == 3u);
-    CHECK(binder.bindLiveObjects == 0u && binder.releaseLiveObjects == 0u);
-    CHECK(binder.releaseMatches && !binder.nested && !binder.bound);
-
-    scene.Detach();
-    REQUIRE(FindLevelScriptRegistryBinder(&scene.hooks) == nullptr);
+    REQUIRE(scene.env.types.GetTemporaryRegistryBinder() == nullptr);
     REQUIRE(scene.Cook(cook.processor));
     REQUIRE(scene.Duplicate());
     REQUIRE(scene.CheckComponentData());
@@ -375,9 +417,10 @@ TEST(LevelScriptHooks_BindFailureFailsTheWork) {
     REQUIRE(scene.Start());
     ScriptHookCook cook(scene);
     REQUIRE(cook.ready);
-    RecordingLevelScriptBinder binder;
+    RecordingRegistryBinder binder;
     binder.bindError = BindError;
-    REQUIRE(scene.Attach(binder));
+    HungRegistryBinder hung(scene.env.types, binder);
+    REQUIRE(hung.ready);
 
     CHECK(scene.Cook(cook.processor).Error() == BindError);
     CHECK(scene.failure.error == BindError);
@@ -403,8 +446,9 @@ TEST(LevelScriptHooks_ReleasesAfterFailedWork) {
     UnusedComponentCooker cooker;
     REQUIRE(
         cook.processor.AddComponentDataCooker(GeneratedType<NativePayloadComponent>::Id(), cooker));
-    RecordingLevelScriptBinder binder;
-    REQUIRE(scene.Attach(binder));
+    RecordingRegistryBinder binder;
+    HungRegistryBinder hung(scene.env.types, binder);
+    REQUIRE(hung.ready);
 
     CHECK(scene.Cook(cook.processor).Error() == ErrorCode::Unsupported);
     CHECK(binder.binds == 1u && binder.releases == 1u);
@@ -423,7 +467,7 @@ TEST(LevelScriptHooks_ClassKeySourceEntersCookKey) {
 
     SaltKeySource source;
     source.scripted = false;
-    cook.processor.SetScriptClassKeySource(&source);
+    cook.processor.SetScriptClassCookSource(&source);
     auto none = scene.DerivedKey(cook.processor);
     REQUIRE(none);
     CHECK(none.Value() == plain.Value());
@@ -451,10 +495,78 @@ TEST(LevelScriptHooks_ClassKeySourceEntersCookKey) {
     source.error = KeyError;
     CHECK(scene.DerivedKey(cook.processor).Error() == KeyError);
 
-    cook.processor.SetScriptClassKeySource(nullptr);
+    cook.processor.SetScriptClassCookSource(nullptr);
     auto detached = scene.DerivedKey(cook.processor);
     REQUIRE(detached);
     CHECK(detached.Value() == plain.Value());
+}
+
+// 본문 값이 고른 클래스(Docs/Design/SparksRelease.ko.md 4.1.1절): 노드로는 없고 WorldSettings의
+// ClassRef 값만 가리키는 클래스도, 저장이 태그에 남겨 cookKey와 의존에 들고 쿠킹한 레벨이 그
+// 클래스의 에셋을 Hard 의존으로 쥔다. 값을 두지 않은 레벨은 그 클래스를 묻지도 않는다.
+TEST(LevelScriptHooks_PickedClassAssetsBecomeDependencies) {
+    for (const bool picked : {false, true}) {
+        ScriptHookScene scene(picked ? "level-script-hooks-picked" : "level-script-hooks-unpicked");
+        scene.director = picked ? GeneratedType<PlainLevelScript>::Id() : TypeId{};
+        REQUIRE(scene.Start());
+        ScriptHookCook cook(scene);
+        REQUIRE(cook.ready);
+        REQUIRE(scene.SaveUsedAsset());
+        SaltKeySource source;
+        source.asset = FixedId(ScriptUsedId);
+        source.target = GeneratedType<PlainLevelScript>::Id();
+        cook.processor.SetScriptClassCookSource(&source);
+        REQUIRE(scene.DerivedKey(cook.processor));
+        CHECK(source.sawTarget == picked);
+
+        auto entry = scene.project.index.FindById(FixedId(ScriptLevelId));
+        REQUIRE(entry);
+        Array<AssetId> added(scene.env.allocator);
+        REQUIRE(cook.processor.AppendCookDependencies(*entry.Value(), added));
+        CHECK(added.Size() == (picked ? 1u : 0u));
+        REQUIRE(scene.Cook(cook.processor));
+        REQUIRE(scene.hardDependencies.Size() == (picked ? 1u : 0u));
+        CHECK(!picked || scene.hardDependencies[0] == FixedId(ScriptUsedId));
+        cook.processor.SetScriptClassCookSource(nullptr);
+    }
+}
+
+// 본문에 든 클래스가 함수에서 쓰는 에셋(Docs/Design/SparksRelease.ko.md 4.1절): 레벨을 다시
+// 저장하지 않아도 처리기가 쿠커에 의존으로 알리고, 쿠킹한 레벨의 Hard 의존이 된다. 공급이 없거나
+// 본문에 없는 클래스면 없다. 공급의 오류는 둘 다 실패다.
+TEST(LevelScriptHooks_ClassAssetsBecomeDependencies) {
+    ScriptHookScene scene("level-script-hooks-assets");
+    REQUIRE(scene.Start());
+    ScriptHookCook cook(scene);
+    REQUIRE(cook.ready);
+    REQUIRE(scene.SaveUsedAsset());
+    auto entry = scene.project.index.FindById(FixedId(ScriptLevelId));
+    REQUIRE(entry);
+    Array<AssetId> added(scene.env.allocator);
+    REQUIRE(cook.processor.AppendCookDependencies(*entry.Value(), added));
+    CHECK(added.IsEmpty());
+    REQUIRE(scene.Cook(cook.processor));
+    CHECK(scene.hardDependencies.IsEmpty());
+
+    SaltKeySource source;
+    source.asset = FixedId(ScriptUsedId);
+    cook.processor.SetScriptClassCookSource(&source);
+    REQUIRE(cook.processor.AppendCookDependencies(*entry.Value(), added));
+    CHECK(added.Size() == 1 && added[0] == FixedId(ScriptUsedId));
+    REQUIRE(scene.Cook(cook.processor));
+    CHECK(scene.hardDependencies.Size() == 1 && scene.hardDependencies[0] == FixedId(ScriptUsedId));
+
+    source.target = GeneratedType<PlainLevelScript>::Id();
+    added.Clear();
+    REQUIRE(cook.processor.AppendCookDependencies(*entry.Value(), added));
+    CHECK(added.IsEmpty());
+    REQUIRE(scene.Cook(cook.processor));
+    CHECK(scene.hardDependencies.IsEmpty());
+
+    source.error = KeyError;
+    CHECK(cook.processor.AppendCookDependencies(*entry.Value(), added).Error() == KeyError);
+    CHECK(scene.Cook(cook.processor).Error() == KeyError);
+    cook.processor.SetScriptClassCookSource(nullptr);
 }
 
 // 레벨 스크립트 클래스도 키에 든다(Docs/Design/LevelScript 11.8절): 레벨 스크립트가 든 레벨이면 키
@@ -471,7 +583,7 @@ TEST(LevelScriptHooks_LevelScriptClassEntersCookKey) {
     SaltKeySource source;
     source.target = GeneratedType<PlainLevelScript>::Id();
     source.scripted = false;
-    cook.processor.SetScriptClassKeySource(&source);
+    cook.processor.SetScriptClassCookSource(&source);
     auto none = scene.DerivedKey(cook.processor);
     REQUIRE(none);
     CHECK(none.Value() == plain.Value());
@@ -481,7 +593,7 @@ TEST(LevelScriptHooks_LevelScriptClassEntersCookKey) {
     auto scripted = scene.DerivedKey(cook.processor);
     REQUIRE(scripted);
     CHECK(!(scripted.Value() == plain.Value()));
-    cook.processor.SetScriptClassKeySource(nullptr);
+    cook.processor.SetScriptClassCookSource(nullptr);
 }
 
 } // namespace level_script_hook_tests_file

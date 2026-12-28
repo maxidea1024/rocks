@@ -4,6 +4,9 @@
 #include <Core/Containers/HashMap.h>
 #include <Core/Containers/HashSet.h>
 #include <Core/Diagnostics/Log.h>
+#include <LevelAssets/LevelAsset.generated.h>
+#include <LevelAssets/LevelMeshBatchActor.generated.h>
+#include <LevelAssets/LevelMeshBatchActor.h>
 #include <Platform/Fatal.h>
 #include <Prefab/PrefabAlias.h>
 #include <Prefab/PrefabArchetypeCache.h>
@@ -16,9 +19,12 @@
 #include <Prefab/PrefabSpawn.h>
 #include <PrefabEditor/PrefabEditing.h>
 #include <PrefabEditor/PrefabEditorArchetypes.h>
+#include <WorldBodyEditor/WorldBodyClassUses.h>
 #include <World/Actor.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
+
+#include "PrefabOverrideSoftUses.h"
 
 // 편집기 프리팹 저장이다(Docs/Design/Prefab/08-Pf2ArchetypeData.ko.md 11.4절 PF2c,
 // 13-Pf6eEditor.ko.md 15.29.3절 PF6e1).
@@ -72,6 +78,9 @@ struct PrefabSaveFields {
     Span<const PrefabCrossReference> crossReferences;
     Span<const PrefabNodeAlias> aliases;
     Span<const PrefabPathAlias> pathAliases;
+    // 레벨 메시 묶음의 원본 레벨이다(아니면 0).
+    AssetId meshBatchSource{};
+    Span<const TypeId> classTypes;
 };
 
 // source의 깊은 사본을 out 끝에 붙인다(리플렉션 값 복사). 오류: 할당 실패.
@@ -111,6 +120,13 @@ Result<void> WritePrefabSaveFields(ObjectRegistry& registry, const ObjectAccessC
     Array<PrefabCrossReference> crossReferences(allocator);
     Array<PrefabNodeAlias> aliases(allocator);
     Array<PrefabPathAlias> pathAliases(allocator);
+#if ROCKS_WITH_EDITOR_DATA
+    Array<Guid> classTypes(allocator);
+    if (auto copied = classTypes.TryAppend(fields.classTypes); !copied) {
+        return copied;
+    }
+#endif
+
     if (fields.encoded != nullptr &&
         (!nodeInfo.TryAppend(fields.encoded->nodeInfo.View()) ||
          !types.TryAppend(fields.encoded->description.types.View()) ||
@@ -201,7 +217,35 @@ Result<void> WritePrefabSaveFields(ObjectRegistry& registry, const ObjectAccessC
     prefab.crossReferences = Move(crossReferences);
     prefab.aliases = Move(aliases);
     prefab.pathAliases = Move(pathAliases);
+#if ROCKS_WITH_EDITOR_DATA
+    prefab.meshBatchSource = fields.meshBatchSource;
+    prefab.classTypes = Move(classTypes);
+#endif
     return Result<void>::Success();
+}
+
+// 본문 root가 LevelMeshBatchActor 하나면 그 원본 레벨이다(35-Pf9cMeshBatch 16.43.4절 — 아니면 0).
+// 오류: World 조회 오류.
+Result<AssetId> FindMeshBatchSource(World& world, Span<const ObjectHandle> roots) noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    if (roots.Size() == 1) {
+        auto type = world.Objects().AcquireType(world.Access(), roots[0]);
+        if (!type) {
+            return Result<AssetId>::Failure(type.Error());
+        }
+
+        if (type.Value().Schema().id == GeneratedType<LevelMeshBatchActor>::Id()) {
+            return world.With<LevelMeshBatchActor>(
+                roots[0], [](LevelMeshBatchActor& actor) noexcept {
+                    return Result<AssetId>::Success(actor.sourceLevel.asset);
+                });
+        }
+    }
+#else
+    (void)world;
+    (void)roots;
+#endif
+    return Result<AssetId>::Success(AssetId{});
 }
 
 // id 패키지의 Package handle이다(열려 있지 않으면 연다).
@@ -785,8 +829,36 @@ Result<void> AddCompositionUse(Array<WorldBodySoftUse>& uses, AssetId prefab) no
     return uses.TryPushBack(Move(use));
 }
 
+// 본문 값과 override payload(인코딩이 보지 못한다)가 고른 클래스를 out에 모은다(TypeId 순·중복
+// 없음 — Docs/Design/ScriptRuntime/54-EI11.ko.md 54.4절). 오류: payload 손상, 할당 실패.
+Result<void> CollectClassTypes(TypeRegistry& types, const PrefabBodyEncodeResult& encoded,
+                               const PrefabCompositionView& composition,
+                               Array<TypeId>& out) noexcept {
+    Allocator& allocator = out.GetAllocator();
+    Array<Guid> values(allocator);
+    if (composition.overrides != nullptr) {
+        if (auto collected = CollectPrefabOverrideGuids(allocator, *composition.overrides, values);
+            !collected) {
+            return collected;
+        }
+    }
+
+    for (const PrefabPlacement& placement : composition.nested) {
+        if (auto collected = CollectPrefabOverrideGuids(allocator, placement.overrides, values);
+            !collected) {
+            return collected;
+        }
+    }
+
+    if (auto added = out.TryAppend(encoded.classUses.View()); !added) {
+        return added;
+    }
+
+    return AddRegisteredClasses(types, values, out);
+}
+
 // 본문 쓰임과 구성 쓰임(중첩 prefab, 중첩 override의 추가 중첩 prefab, 기준)을 out에 담는다.
-Result<void> CollectUses(Span<const WorldBodySoftUse> body,
+Result<void> CollectUses(TypeRegistry& types, Span<const WorldBodySoftUse> body,
                          const PrefabCompositionView& composition,
                          Array<WorldBodySoftUse>& out) noexcept {
     if (!out.TryReserve(body.Size())) {
@@ -806,28 +878,21 @@ Result<void> CollectUses(Span<const WorldBodySoftUse> body,
         (void)out.TryPushBack(Move(copy));
     }
 
-    // override payload byte 안 Soft 값(인코딩이 보지 못한다)을 plain 쓰임으로 합친다(Docs/Design/
-    // Prefab/28-Pf7gOverrideMigration.ko.md 16.36.3절 N5). out은 아직 본문 쓰임뿐이라 정렬이다.
-    {
-        Array<SoftObjectRef<>> values(out.GetAllocator());
-        if (composition.overrides != nullptr) {
-            if (auto collected = CollectPrefabOverrideSoftValues(out.GetAllocator(),
-                                                                 *composition.overrides, values);
-                !collected) {
-                return collected;
-            }
+    // override payload byte 안 Soft 쓰임(인코딩이 보지 못한다)을 합친다(Docs/Design/Prefab/
+    // 28-Pf7gOverrideMigration.ko.md 16.36.3절 N5). out은 아직 본문 쓰임뿐이라 정렬이다.
+    if (composition.overrides != nullptr) {
+        if (auto collected = prefab_editor_detail::CollectPrefabOverrideSoftUses(
+                out.GetAllocator(), types, *composition.overrides, out);
+            !collected) {
+            return collected;
         }
+    }
 
-        for (const PrefabPlacement& placement : composition.nested) {
-            if (auto collected = CollectPrefabOverrideSoftValues(out.GetAllocator(),
-                                                                 placement.overrides, values);
-                !collected) {
-                return collected;
-            }
-        }
-
-        if (auto merged = AddWorldBodyPlainSoftUses(values.View(), out); !merged) {
-            return merged;
+    for (const PrefabPlacement& placement : composition.nested) {
+        if (auto collected = prefab_editor_detail::CollectPrefabOverrideSoftUses(
+                out.GetAllocator(), types, placement.overrides, out);
+            !collected) {
+            return collected;
         }
     }
 
@@ -1519,7 +1584,8 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
 
     // 의존 표(11.4절 — 공용 분류, 자기 자신은 None, 구성 대상은 Hard).
     Array<WorldBodySoftUse> uses(allocator);
-    if (auto collected = CollectUses(encoded.softUses.View(), composition, uses); !collected) {
+    if (auto collected = CollectUses(types, encoded.softUses.View(), composition, uses);
+        !collected) {
         return PrefabEditFail<Out>(failure, AssetDiagnosticCode::None, collected.Error(), asset);
     }
 
@@ -1528,6 +1594,11 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
             allocator, set, asset, uses.View(), PrefabReferenceRules(asset), dependencies, failure);
         !classified) {
         return PrefabEditForward<Out>(failure, classified.Error(), asset);
+    }
+
+    Array<TypeId> classTypes(allocator);
+    if (auto collected = CollectClassTypes(types, encoded, composition, classTypes); !collected) {
+        return PrefabEditFail<Out>(failure, AssetDiagnosticCode::None, collected.Error(), asset);
     }
 
     PrefabSaveResult result;
@@ -1573,6 +1644,12 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
         return PrefabEditFail<Out>(failure, AssetDiagnosticCode::None, warned.Error(), asset);
     }
 
+    auto meshBatchSource = FindMeshBatchSource(world, input.roots);
+    if (!meshBatchSource) {
+        return PrefabEditFail<Out>(failure, AssetDiagnosticCode::None, meshBatchSource.Error(),
+                                   asset);
+    }
+
     BulkDataRef body{};
     if (hasBody) {
         auto staged = set.StageBulk(asset, Move(encoded.bytes));
@@ -1596,6 +1673,8 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
     fields.crossReferences = encoded.crossReferences.View();
     fields.aliases = aliases.View();
     fields.pathAliases = pathAliases.View();
+    fields.meshBatchSource = meshBatchSource.Value();
+    fields.classTypes = classTypes.View();
     if (auto written = set.WriteSaveFields(asset, &WritePrefabSaveFields, &fields); !written) {
         // 칸을 바꾸지 못했으면 둔 본문 bulk도 뗀다(패키지 그대로).
         if (hasBody) {
@@ -1621,7 +1700,9 @@ Guid PrefabVariantEditGuid(AssetId asset) noexcept {
 }
 
 WorldBodyReferenceRules PrefabReferenceRules(AssetId asset) noexcept {
+    static const TypeId representatives[] = {GeneratedType<LevelAsset>::Id()};
     WorldBodyReferenceRules rules;
+    rules.editorOnlyIgnored = representatives;
     rules.self = asset;
     return rules;
 }

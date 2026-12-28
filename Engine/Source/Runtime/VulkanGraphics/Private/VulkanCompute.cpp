@@ -154,7 +154,13 @@ bool VulkanDevice::PrepareDraw(bool indexed) noexcept {
         }
     }
 
-    return PrepareDescriptors(VK_PIPELINE_BIND_POINT_GRAPHICS);
+    if (!PrepareDescriptors(VK_PIPELINE_BIND_POINT_GRAPHICS)) {
+        return false;
+    }
+
+    // 전이·dispatch·복사가 닫은 render pass는 이어서 그릴 때만 다시 연다.
+    ResumeRenderPass();
+    return insideRenderPass_;
 }
 
 bool VulkanDevice::PrepareDispatch() noexcept {
@@ -179,7 +185,7 @@ bool VulkanDevice::PrepareDispatch() noexcept {
         }
     }
 
-    // dispatch는 render pass 밖에서만 기록할 수 있다. 뒤 그리기를 위해 LOAD로 다시 연다.
+    // dispatch는 render pass 밖에서만 기록할 수 있다. 뒤에 그리기가 오면 그때 LOAD로 다시 연다.
     SuspendRenderPass();
     BeforeBufferWrite(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
     return true;
@@ -230,7 +236,6 @@ void VulkanDevice::Dispatch(uint32 groupCountX, uint32 groupCountY, uint32 group
 
     functions_.vkCmdDispatch(frame_, groupCountX, groupCountY, groupCountZ);
     AfterBufferWrite(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
-    ResumeRenderPass();
 }
 
 void VulkanDevice::DispatchIndirect(BufferHandle arguments, uint64 offset) noexcept {
@@ -243,7 +248,6 @@ void VulkanDevice::DispatchIndirect(BufferHandle arguments, uint64 offset) noexc
 
     functions_.vkCmdDispatchIndirect(frame_, buffer, offset);
     AfterBufferWrite(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
-    ResumeRenderPass();
 }
 
 void VulkanDevice::DrawIndirect(BufferHandle arguments, uint64 offset) noexcept {
@@ -323,10 +327,13 @@ Result<void> VulkanDevice::CopyBuffer(BufferHandle destination, uint64 destinati
     }
 
     if (size == 0 || destination == source || destinationOffset % 4 != 0 || sourceOffset % 4 != 0 ||
-        size % 4 != 0 || destinationOffset > to->size || to->size - destinationOffset < size ||
-        sourceOffset > from->size || from->size - sourceOffset < size) {
+        size % 4 != 0 || !AllowsBufferTransfer(to->desc.usage) ||
+        !AllowsBufferTransfer(from->desc.usage) || destinationOffset > to->size ||
+        to->size - destinationOffset < size || sourceOffset > from->size ||
+        from->size - sourceOffset < size) {
         return FailCode("CopyBuffer", ErrorCode::InvalidArgument,
-                        "buffer copy range is empty, out of range, unaligned or within one buffer");
+                        "buffer copy range is empty, out of range, unaligned, within one buffer "
+                        "or touches acceleration structure storage");
     }
 
     SuspendRenderPass();
@@ -337,7 +344,6 @@ Result<void> VulkanDevice::CopyBuffer(BufferHandle destination, uint64 destinati
     region.size = size;
     functions_.vkCmdCopyBuffer(frame_, from->buffer, to->buffer, 1, &region);
     AfterBufferWrite(VK_PIPELINE_STAGE_TRANSFER_BIT);
-    ResumeRenderPass();
     return Result<void>::Success();
 }
 
@@ -375,7 +381,6 @@ Result<void> VulkanDevice::CopyTexture(TextureHandle destination, TextureHandle 
     region.extent = {from->width, from->height, 1};
     functions_.vkCmdCopyImage(frame_, from->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, to->image,
                               VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
-    ResumeRenderPass();
     return Result<void>::Success();
 }
 
@@ -409,7 +414,6 @@ Result<void> VulkanDevice::ClearWritableBufferView(BufferViewHandle view, uint32
     BeforeBufferWrite(VK_PIPELINE_STAGE_TRANSFER_BIT);
     functions_.vkCmdFillBuffer(frame_, record->buffer, record->offset, record->range, value);
     AfterBufferWrite(VK_PIPELINE_STAGE_TRANSFER_BIT);
-    ResumeRenderPass();
     return Result<void>::Success();
 }
 

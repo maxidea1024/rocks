@@ -5,6 +5,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Object/ModuleRegistration.h>
+#include <Object/ObjectAccessContext.h>
 #include <Object/PropertyBag.h>
 #include <Object/PropertyPath.h>
 #include <Object/ScriptProxy.h>
@@ -48,8 +49,8 @@ constexpr StringView SchemaText =
   { "name": "Call", "id": @{ScriptObjectProbe:Call}, "parameters": [ { "name": "code", "type": "int32" } ] },
   { "name": "Signal", "id": @{ScriptObjectProbe:Signal}, "static": true, "parameters": [ { "name": "code", "type": "int32" } ] } ] },
 { "name": "WorldService", "id": @{WorldService}, "kind": "object", "scriptExtensible": true },
-{ "name": "World", "id": @{ScriptWorldContext}, "kind": "object", "events": [
-  { "name": "GameStarted", "id": @{ScriptWorldContext.gameStarted} } ] }
+{ "name": "World", "id": @{World}, "kind": "object", "events": [
+  { "name": "GameStarted", "id": @{World.gameStarted} } ] }
 ] })";
 
 // Probe 파생(hook 없음)과 WorldService 파생(hook·handler)이다. Keeper의 Trace는 hook 순서의 십진
@@ -683,6 +684,29 @@ TEST(ScriptObjects_CreateAndDestroy) {
     world.DestroyScriptObject(node);
     CHECK(logs.Contains("not a live script object"));
     CHECK(host.ScriptObjectCount() == 1);
+}
+
+// 다른 Registry의 문맥 안(엔진 프레임, 에셋 객체를 다루는 코드)에서도 만들고 취소하고 파괴한다.
+TEST(ScriptObjects_InsideAnotherContext) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    ObjectRegistry assets(fixture.allocator, fixture.types, AssetContext);
+    ObjectAccessScope scope(assets.OwnerAccess());
+    const ObjectHandle keeper = fixture.Create(KeeperType);
+    REQUIRE(!keeper.IsNull());
+    CHECK(fixture.Host().ScriptObjectCount() == 1);
+    world.CancelPendingScriptCalls(keeper);
+    world.DestroyScriptObject(keeper);
+    CHECK(fixture.Host().ScriptObjectCount() == 0);
+    CHECK(fixture.FaultsAt("Keeper.TripEnd") == 1);
+    CHECK(!logs.Contains("script object"));
+    // 부른 쪽의 문맥은 그대로다.
+    const auto current = ObjectAccessScope::Current();
+    REQUIRE(current);
+    CHECK(current.Value().context == assets.OwnerAccess().context);
 }
 
 // so-D4 거부: Tick·Start hook 클래스는 Unsupported, Sparks 클래스가 아닌 타입은 InvalidArgument —

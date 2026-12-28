@@ -1,14 +1,17 @@
 #pragma once
 
 #include <EditorFramework/Rendering/SceneViewRegistry.h>
+#include <EditorFramework/Rendering/ShellSceneContent.h>
 #include <EditorFramework/Rendering/ShellSceneTestFrame.h>
 
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Delegate.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
+#include <Object/AssetId.h>
 #include <RenderBase/RenderHandle.h>
 #include <RenderBase/RenderLane.h>
 #include <RenderBase/RenderNotices.h>
@@ -18,6 +21,7 @@
 namespace rocks {
 
 class MaterialRenderCache;
+struct MaterialDraftDefault;
 class RenderSceneCaches;
 class RenderSceneConnection;
 class TextureRenderCache;
@@ -65,6 +69,11 @@ inline constexpr uint64 ShellSceneTestSession = NumericLimits<uint64>::Max();
 // (STD201). 프레임 함수(Frame) 밖에서만 자원을 놓는다.
 class ROCKS_EDITORFRAMEWORK_API ShellSceneRendering {
 public:
+    // Advance가 먼저 부르는 에셋 갱신이다(SetAssetUpdate).
+    using AssetUpdate = Delegate<void()>;
+    // 장면의 에셋이 저장된 내용과 맞는지 답한다(SetAssetUpdate).
+    using ContentQuery = Delegate<ShellSceneContent()>;
+
     // device는 lane의 장치다(재료의 텍스처 캐시가 쓴다 — Device()).
     ShellSceneRendering(Allocator& allocator, render::RenderLane& lane,
                         const graphics::Device& device, render::SceneLaneRenderer& laneRenderer,
@@ -100,6 +109,12 @@ public:
     // 같아도 다음 프레임에 다시 제출하게 한다. 이 서비스가 만들지 않은 id는 무동작이다.
     void NoteTargetDrawn(ui::UiTextureId target) noexcept;
 
+    // 장치에 올라간 텍스처를 UI 텍스처 id로 잇는다(LaneUiRenderer::RegisterExternalTexture와 같은
+    // 규칙·오류). 화소를 복사하지 않는다. 주인은 handle을 놓기 전에 ReleaseSharedTexture를 부른다.
+    Result<ui::UiTextureId> ShareTexture(render::RenderHandle handle, uint32 width,
+                                         uint32 height) noexcept;
+    void ReleaseSharedTexture(ui::UiTextureId texture) noexcept;
+
     usize LiveRenderTargets() const noexcept {
         return targets_.Size();
     }
@@ -124,6 +139,36 @@ public:
     // 실패는 원인 Error 뒤 그 프레임을 버린다(대기한 시험 프레임도 버린다). 같은 오류가 이어지면
     // 처음 한 번만 남긴다.
     void Frame() noexcept;
+    // World 프레임을 갱신하기 직전에 프레임마다 부른다(37.19절 STD377 — view 공급자에게 알린다).
+    void BeginWorldFrame() noexcept;
+
+    // Advance가 부를 에셋 갱신과 Content가 물을 곳을 건다(빈 delegate면 뗀다). 갱신은 프레임
+    // 갱신이 하는 것과 같은 일이다: 저장으로 바뀐 에셋을 알리고, 에셋 소스가 준비한 것을 거두고,
+    // AssetManager를 한 번 돌린다. 소유자가 자기 수명 안에 뗀다.
+    void SetAssetUpdate(AssetUpdate update, ContentQuery content) noexcept;
+
+    // 장면의 에셋이 저장된 내용과 맞는가다. 묻는 곳을 걸지 않았으면 Current다(에셋이 바뀌지 않는
+    // 명령).
+    ShellSceneContent Content() const noexcept;
+
+    // 프레임 루프 밖에서 장면을 한 걸음 진행한다(Docs/Design/RocksStrata 55.3.1절). 그리기의 결과를
+    // 기다리는 쪽(저장 직전의 지형 grass map, 창 없는 명령)이 결과가 올 때까지 되풀이해 부른다.
+    // 에셋을 갱신하고, view 없는 장면 프레임을 보내 GPU가 끝낼 때까지 기다리고, 도착한 통지를
+    // 나눈다. 셰이더를 기다리는 동안에는 빈 프레임이라도 보내 렌더 lane이 컴파일이 끝난 셰이더를
+    // 채택하게 한다. 아직 읽거나 컴파일하는 것이 있으면 1 ms를 쉰다. 창의 배치와 입력은 돌지 않고,
+    // viewport picking의 답과 대기한 시험 프레임은 다음 Frame()까지 그대로 둔다. 연결이 없으면
+    // 무동작이다.
+    //
+    // World의 변경은 부르기 전에 World::UpdateEditorFrame(0)으로 처리해 둔다. World Tick이나 hook
+    // 안에서 부르지 않는다. Frame이나 Advance 안에서 다시 부르면 Error 뒤 무동작이다.
+    //
+    // 사용 예:
+    //   while (!done) {
+    //       (void)world.UpdateEditorFrame(0.0);
+    //       scenes.Advance();
+    //       done = TakeResults();
+    //   }
+    void Advance() noexcept;
 
     // 붙은 연결을 멈추고(RenderSceneConnection::Stop) 남은 일(사라진 World의 장면 제거·기본
     // 머티리얼까지 모든 자원 제거)을 보낸 뒤 렌더 lane이 끝낼 때까지 기다린다(37.13절 5). 재료가
@@ -195,6 +240,10 @@ public:
         return connection_ != nullptr;
     }
 
+    // 장면을 그릴 수 있는가다: 연결이 있고, 렌더 장치를 잃지 않았고, 엔진 기본 머티리얼의 셰이더를
+    // 만들 수 있다(만들지 못하면 연결은 프레임을 내지 않는다). 아직 컴파일하는 중이면 참이다.
+    bool CanRender() const noexcept;
+
     // 붙은 텍스처 캐시다(없으면 null — 텍스처 미리보기가 장면과 GPU 텍스처를 나눠 쓴다,
     // Docs/Design/TextureEditor.ko.md 7.2절).
     TextureRenderCache* Textures() const noexcept {
@@ -205,10 +254,38 @@ public:
     // Docs/Design/MaterialEditor 6.3절 4).
     const MaterialRenderCache* Materials() const noexcept;
 
+    // material을 장면 없이 쓴다고 캐시에 알린다(MaterialRenderCache::Acquire). UI 머티리얼
+    // 미리보기가 레벨과 같은 판을 얻는다. 오류: 연결이 없음 NotReady, 캐시의 오류.
+    //
+    // 사용 예:
+    //   (void)scenes.AcquireMaterial(id);
+    //   MaterialRenderInfo info;
+    //   if (scenes.Materials()->Find(id, info) && info.desc != nullptr) { ... }
+    //   scenes.ReleaseMaterial(id);
+    Result<void> AcquireMaterial(AssetId material) noexcept;
+    // 사용을 그친다. 연결이 이미 없으면(셸 종료) 무동작이다.
+    void ReleaseMaterial(AssetId material) noexcept;
+    // owner(머티리얼이나 함수)의 아직 적용하지 않은 수 기본값을 모든 장면과 미리보기에 보인다
+    // (MaterialRenderCache::SetDraftDefaults). 오류: 연결이 없음 NotReady, 캐시의 오류.
+    Result<void> SetDraftDefaults(AssetId owner, Span<const MaterialDraftDefault> drafts) noexcept;
+    // 값을 더 주지 않는다(MaterialRenderCache::ReleaseDraftDefaults). 연결이 이미 없으면
+    // 무동작이다.
+    void ReleaseDraftDefaults(AssetId owner) noexcept;
+
     // 장면이 쓰는 메시·머티리얼·텍스처의 로드나 업로드, 머티리얼 셰이더 컴파일이 남았는가다(연결이
     // 없으면 거짓). 컴파일이 실패한 머티리얼은 기다리지 않는다.
     // self-test가 다 갖춘 그림을 기다리는 gate다.
     bool IsContentLoading() const noexcept;
+
+    // 셸 UI 렌더러다(재료가 쿠킹 텍스처와 머티리얼을 UI에 잇는다).
+    ui::LaneUiRenderer& UiRenderer() const noexcept {
+        return ui_;
+    }
+
+    // Advance를 되풀이하면 끝나는 일의 남은 수다: 연결의 준비, 로드와 업로드, 셰이더를 기다리는
+    // 머티리얼, 저장한 새 내용 읽기. 0이면 장면은 지금 내용을 그대로 그린다. 수가 바뀌면 일이
+    // 나아가는 것이다.
+    uint64 PendingContentCount() const noexcept;
 
     // 셸 렌더 lane과 그 장치다(재료가 캐시·연결을 만든다).
     render::RenderLane& Lane() const noexcept {
@@ -221,7 +298,8 @@ public:
 
 private:
     bool IsOwnTarget(ui::UiTextureId target) const noexcept;
-    // lane 통지를 모두 notices_로 거둔다(실패는 같은 오류가 이어지면 한 번 Error).
+    // lane 통지를 모두 notices_로 거둔다(실패는 같은 오류가 이어지면 한 번 Error). picking의 답은
+    // heldPicks_로 옮긴다.
     void TakeNotices() noexcept;
     // 거둔 통지를 캐시에 나누고 텍스처 캐시 → 장면 캐시 → 연결 순으로 올린다(연결이 없으면
     // 무동작).
@@ -229,9 +307,13 @@ private:
     // 이번 프레임에 연결 packet을 만들 일이 있는가다(World가 있거나 남은 제거·놓기가 있다 — 준비된
     // 연결만).
     bool HasConnectionWork() const noexcept;
-    // 연결 일·시험 일을 한 프레임으로 보내고 결과를 남긴다(Frame·StopConnection 공통).
-    void SendFrame() noexcept;
-    Result<void> SubmitPending(bool connectionWork) noexcept;
+    // 연결 일·시험 일을 한 프레임으로 보내고 결과를 남긴다(Frame·StopConnection·Advance 공통).
+    // withViews가 거짓이면 등록부의 view를 싣지 않는다. adoption이 참이면 실을 것이 없어도 보낸다:
+    // 렌더 lane은 프레임을 그리기 전에만 컴파일이 끝난 셰이더 묶음을 채택하기 때문이다.
+    void SendFrame(bool withViews) noexcept;
+    Result<void> SubmitPending(bool connectionWork, bool withViews, bool adoption) noexcept;
+    // 연결이나 머티리얼이 렌더 lane의 셰이더 묶음 채택을 기다리는가다.
+    bool IsWaitingForShaders() const noexcept;
     // 연결 packet 만들기 오류를 남긴다(같은 오류가 이어지면 처음 한 번).
     void ReportConnectionError(ErrorCode error) noexcept;
     // 시험 packet을 arena에 만든다(packets 뒤에 붙인다).
@@ -250,10 +332,11 @@ private:
     Result<Span<const render::RendererFramePacket>>
     AppendViewPicks(FrameArena& arena, Span<const render::RendererFramePacket> packets,
                     uint64 frameNumber) noexcept;
-    // 거둔 통지 가운데 picking readback(ReadbackReady·EditorPickReadbackTag)을 꺼내 풀어 view
-    // 공급자에 넘긴다(42.9절 3 — 통지 순서에 기대지 않는다). 다른 tag의 readback은 건드리지
-    // 않는다. 꺼내기·풀기 실패는 그 결과를 잃고 Warning 한 번이며 공급자에 잃음을 알린다.
+    // 거둔 picking 답(heldPicks_)을 꺼내 풀어 view 공급자에 넘긴다(42.9절 3 — 통지 순서에 기대지
+    // 않는다). 꺼내기·풀기 실패는 그 결과를 잃고 Warning 한 번이며 공급자에 잃음을 알린다.
     void DeliverPickResults() noexcept;
+    // picking 답 하나를 잃었다고 공급자에 알린다(같은 오류가 이어지면 Warning은 한 번).
+    void LosePickResult(ErrorCode error) noexcept;
     // 받아들여진 프레임 뒤 공급자에 그려짐·장면 바뀜을 알린다.
     void NotifyAccepted(Span<const render::RendererFramePacket> packets) noexcept;
     // view 등록부의 레벨 내용 로드 질의다(37.16절 STD236 — user는 이 서비스). 연결이 없으면
@@ -269,14 +352,22 @@ private:
     TextureRenderCache* textures_ = nullptr;
     // lane 통지를 거두는 칸이다(프레임마다 비우고 다시 쓴다).
     Array<render::RenderNotice> notices_;
+    // 거뒀지만 아직 공급자에 넘기지 않은 picking readback 통지다(ReadbackReady·
+    // EditorPickReadbackTag). Advance가 거둔 것은 다음 Frame이 넘긴다.
+    Array<render::RenderNotice> heldPicks_;
+    AssetUpdate assetUpdate_;
+    ContentQuery contentQuery_;
+    // Frame이나 Advance가 도는 중이다.
+    bool inFrame_ = false;
     // 마지막으로 받아들여진 연결 프레임의 World 수다(0이 되는 프레임 — 장면 제거 — 를 한 번 더
     // 보낸다).
     uint32 committedWorlds_ = 0;
     // 마지막으로 남긴 오류다(같은 오류가 이어지면 다시 남기지 않는다 — 성공하면 지운다). 통지
-    // 거두기·연결 packet 만들기·프레임 보내기가 따로 센다.
+    // 거두기·연결 packet 만들기·프레임 보내기·끝나기를 기다리기가 따로 센다.
     ErrorCode reportedNoticeError_ = ErrorCode::None;
     ErrorCode reportedConnectionError_ = ErrorCode::None;
     ErrorCode reportedFrameError_ = ErrorCode::None;
+    ErrorCode reportedIdleError_ = ErrorCode::None;
     // 이 서비스가 만든 렌더 타깃이다(만든 순서).
     Array<ui::UiTextureId> targets_;
     SceneViewRegistry views_;
@@ -308,6 +399,8 @@ private:
     bool testRemovePending_ = false;
     // 앞 프레임에 머티리얼 셰이더 묶음을 기다렸는가다(기다림이 끝난 프레임에 한 번 더 그린다).
     bool shadersWaiting_ = false;
+    // 마지막으로 보낸 프레임이 채택하게 한 셰이더 라이브러리의 순번이다(37.16절 STD391).
+    uint64 sentShaderRevision_ = 0;
     // 시험 장면이 렌더러에 들어가 있다(보낸 뒤·빼기 전).
     bool testSceneLive_ = false;
     uint64 framesSubmitted_ = 0;

@@ -9,6 +9,8 @@
 #include <Mesh/SkeletalMesh/Clothing/ClothingData.generated.h>
 #include <Mesh/SkeletalMesh/Clothing/SkeletalMeshClothingValidation.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
+#include <MeshTools/Import/InterchangeMesh.h>
+#include <MeshTools/Import/MorphShapeImport.h>
 #include <MeshTools/SkeletalMeshImport.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
@@ -325,6 +327,16 @@ SkeletalMeshImportSpec Basic(const SkeletalMeshImportLod& lod, const TestBoneLis
     return spec;
 }
 
+// Interchange 임포트 시험의 reader다: 본 둘에 붙은 스킨 사각형.
+Result<void> ReadSkinnedQuad(Span<const AssetImportSource>,
+                             mesh_import::InterchangeMesh& mesh) noexcept {
+    mesh.skinned = true;
+    const bool built =
+        mesh_source_test::BuildQuad(mesh.source) && mesh.AddBone("Root", NoParentBone, Mat4d{}) &&
+        mesh.AddBone("Tip", 0, Mat4d{}) && RigidWeights(mesh.source, 1) != MeshNoAttribute;
+    return built ? Result<void>::Success() : Result<void>::Failure(ErrorCode::OutOfMemory);
+}
+
 // 시험 천의 칠한 MaxDistance 값이다(정점 0은 고정).
 constexpr float ImportClothMaxDistance = 5.0f;
 
@@ -404,9 +416,15 @@ TEST(SkeletalMeshImport_FillsFields) {
     spec.slots = slots;
     spec.sockets = sockets;
     spec.skinWeightProfiles = profiles;
+    // 스켈레톤에 없는 연결 본도 그대로 남긴다.
+    const StringView linked[] = {"bb", "Missing"};
+    const SkeletonImportCurve curves[] = {
+        {.name = "Glow", .isMaterial = true, .linkedBones = linked, .maxLod = 1},
+        {.name = "Smile", .isMorphTarget = true}};
     spec.minLod = 0;
     spec.minLodPerPlatform = minLods;
     spec.positiveBoundsExtension = Vec3d(0.0, 0.0, 5.0);
+    spec.curves = curves;
     REQUIRE(ImportSkeletalMesh(context, scene.mesh, spec));
     CHECK(context.failCount == 0 && context.skeletonOutputs == 1 && context.edits == 0 &&
           context.addedBulks > 0);
@@ -442,6 +460,35 @@ TEST(SkeletalMeshImport_FillsFields) {
           mesh->skinWeightProfiles[0].defaultProfileFromLod.defaultValue == 1);
     CHECK(mesh->minLod.perPlatform.Count() == 1 && mesh->positiveBoundsExtension.z == 5.0 &&
           mesh->renderData.lods.IsEmpty());
+    REQUIRE(mesh->curves.Size() == 2 && mesh->curves[0].linkedBones.Size() == 2);
+    CHECK(mesh->curves[0].name == scene.Intern("Glow") && mesh->curves[0].isMaterial &&
+          !mesh->curves[0].isMorphTarget && mesh->curves[0].maxLod == 1 &&
+          mesh->curves[0].linkedBones[1] == scene.Intern("Missing"));
+    CHECK(mesh->curves[1].name == scene.Intern("Smile") && mesh->curves[1].isMorphTarget &&
+          mesh->curves[1].maxLod == 255 && skeleton->curves.IsEmpty());
+}
+
+// 파일에서 넣은 LOD 0은 줄이지 않는다(축소 설정의 기본값은 절반으로 줄이는 것이다 — UE
+// InterchangeSkeletalMeshFactory.cpp AddLodInfo). 재임포트는 사용자가 정한 축소를 지킨다.
+TEST(SkeletalMeshImport_InterchangeDoesNotReduce) {
+    ImportScene scene;
+    REQUIRE(scene.ready);
+    FakeContext first(*scene.registry, scene.mesh, scene.auxiliary, scene.allocator);
+    REQUIRE(mesh_import::ImportInterchange(first, TypeIdOf<SkeletalMesh>(), ReadSkinnedQuad));
+    SkeletalMesh* mesh = scene.Mesh();
+    REQUIRE(mesh != nullptr && mesh->sourceLods.Size() == 1);
+    SkeletalMeshSourceLod& lod = mesh->sourceLods[0];
+    CHECK(!IsSkeletalMeshLodGenerated(lod, 0) && lod.reduction.percentTriangles == 1.0f &&
+          lod.reduction.percentVertices == 1.0f && lod.reduction.baseLod == 0 &&
+          lod.lodHysteresis == 0.02f);
+    lod.reduction.percentTriangles = 0.3f;
+
+    FakeContext again(*scene.registry, scene.mesh, scene.auxiliary, scene.allocator, true);
+    again.previous = &first.bulk;
+    REQUIRE(mesh_import::ImportInterchange(again, TypeIdOf<SkeletalMesh>(), ReadSkinnedQuad));
+    mesh = scene.Mesh();
+    REQUIRE(mesh != nullptr && mesh->sourceLods.Size() == 1);
+    CHECK(mesh->sourceLods[0].reduction.percentTriangles == 0.3f);
 }
 
 // 기존 스켈레톤: 메시 본이 모두 있으면 참조만(EditAsset 없음), 모자라면 EditAsset으로 고쳐 본을
@@ -580,7 +627,7 @@ TEST(SkeletalMeshImport_NewImportReplacesAndSections) {
 }
 
 // 재임포트의 본 변화: 보조 스켈레톤은 새 본을 병합해 더하고, 본이 빠진 메시는 그 본의 옛 소켓을
-// 버린다(UE 소켓 복원과 같다 — 남은 본의 소켓은 둔다).
+// 버린다(UE 소켓 복원과 같다 — 남은 본과 스켈레톤의 가상 본에 붙은 소켓은 둔다).
 TEST(SkeletalMeshImport_ReimportBoneChanges) {
     ImportScene scene;
     REQUIRE(scene.ready);
@@ -619,7 +666,19 @@ TEST(SkeletalMeshImport_ReimportBoneChanges) {
     CHECK(skeleton->bones.bones.Size() == 3 && scene.Mesh()->bones.bones.Size() == 3 &&
           scene.Mesh()->sockets.Size() == 2);
 
-    // 본 하나(ba)뿐인 메시(정점은 본 0): Hand(bb) 소켓은 버리고 Root는 둔다.
+    // 본 하나(ba)뿐인 메시(정점은 본 0): Hand(bb) 소켓은 버리고 Root와 가상 본의 소켓은 둔다.
+    Skeleton* shared = scene.Get<Skeleton>(scene.auxiliary);
+    SkeletalMesh* edited = scene.Get<SkeletalMesh>(scene.mesh);
+    REQUIRE(shared != nullptr && edited != nullptr);
+    VirtualBone virtualBone;
+    virtualBone.sourceBone = scene.Intern("ba");
+    virtualBone.targetBone = scene.Intern("bb");
+    virtualBone.name = scene.Intern("VB bb");
+    REQUIRE(shared->virtualBones.TryPushBack(virtualBone));
+    BoneSocket onVirtual;
+    onVirtual.name = scene.Intern("OnVirtual");
+    onVirtual.boneName = virtualBone.name;
+    REQUIRE(edited->sockets.TryPushBack(onVirtual));
     MeshSource rigid(scene.allocator);
     REQUIRE(mesh_source_test::BuildQuad(rigid) && RigidWeights(rigid, 0) != MeshNoAttribute);
     SkeletalMeshImportLod single;
@@ -633,8 +692,9 @@ TEST(SkeletalMeshImport_ReimportBoneChanges) {
     }
 
     const SkeletalMesh* mesh = scene.Mesh();
-    REQUIRE(mesh != nullptr && mesh->sockets.Size() == 1);
-    CHECK(mesh->sockets[0].name == scene.Intern("Root") && mesh->bones.bones.Size() == 1);
+    REQUIRE(mesh != nullptr && mesh->sockets.Size() == 2);
+    CHECK(mesh->sockets[0].name == scene.Intern("Root") &&
+          mesh->sockets[1].name == scene.Intern("OnVirtual") && mesh->bones.bones.Size() == 1);
 }
 
 // 재임포트는 형상·스킨 가중치를 따로 읽은 파일의 기록을 지키고 마지막 내용만 전체로 되돌린다
@@ -664,6 +724,111 @@ TEST(SkeletalMeshImport_ReimportKeepsContentSources) {
     CHECK(sources.geometry.path.View() == "Art/Body.glb" &&
           sources.skinWeights.path.View() == "Art/Skin.glb" &&
           sources.last == SkeletalMeshContent::All);
+}
+
+// 재임포트는 파일로 넣은 morph target을 새 원본으로 옮긴다(Docs/Design/MeshEditor 17.10절 MX9f3 4).
+// 토폴로지가 다르면 기록과 함께 빠지고 경고한다. 설정까지 바꾸는 재임포트는 남기지 않는다.
+TEST(SkeletalMeshImport_ReimportCarriesMorphs) {
+    ImportScene scene;
+    REQUIRE(scene.ready);
+    TestBoneList list;
+    SkeletalMeshImportLod lod;
+    lod.source = &scene.source;
+    SkeletalMeshImportSpec spec = Basic(lod, list);
+    FakeContext first(*scene.registry, scene.mesh, scene.auxiliary, scene.allocator);
+    scene.AddReferences(first);
+    REQUIRE(ImportSkeletalMesh(first, scene.mesh, spec));
+
+    // 편집기가 넣은 것처럼 morph와 기록을 둔다.
+    MeshSource edited(scene.allocator);
+    MeshSource shape(scene.allocator);
+    REQUIRE(edited.CopyFrom(scene.source) && shape.CopyFrom(scene.source));
+    shape.Positions()[2].z += 3.0f;
+    REQUIRE(WriteMorphShape(shape, "Smile", MorphShapeNormals::Ignore, edited));
+    const Name smile = scene.Intern("Smile");
+    {
+        SkeletalMeshSourceLod& target = scene.Mesh()->sourceLods[0];
+        MeshSourceData data(scene.allocator);
+        REQUIRE(edited.Store(first.bulk, scene.names, data));
+        target.source = Move(data);
+        SkeletalMeshMorphFile file(scene.allocator);
+        file.morph = smile;
+        REQUIRE(file.file.path.TryAssign("Art/Smile.glb") &&
+                target.morphFiles.TryPushBack(Move(file)));
+    }
+
+    const auto holdsSmile = [&](FakeContext& context) noexcept {
+        MeshSource read(scene.allocator);
+        CHECK(read.Load(scene.Mesh()->sourceLods[0].source, context.bulk, scene.names));
+        return HasMorphShape(read, "Smile");
+    };
+    FakeContext second(*scene.registry, scene.mesh, scene.auxiliary, scene.allocator, true);
+    second.previous = &first.bulk;
+    scene.AddReferences(second);
+    REQUIRE(ImportSkeletalMesh(second, scene.mesh, spec));
+    {
+        const auto& files = scene.Mesh()->sourceLods[0].morphFiles;
+        REQUIRE(files.Size() == 1u);
+        CHECK(files[0].morph == smile && files[0].file.path.View() == "Art/Smile.glb" &&
+              second.warnCount == 0 && holdsSmile(second));
+    }
+
+    // 정점이 하나 많은 파일이다.
+    MeshSource larger(scene.allocator);
+    REQUIRE(mesh_source_test::BuildQuad(larger) && larger.AddVertex(Vec3(1.0f, 1.0f, 1.0f)) &&
+            RigidWeights(larger, 1) != MeshNoAttribute);
+    SkeletalMeshImportLod changed;
+    changed.source = &larger;
+    const SkeletalMeshImportSpec other = Basic(changed, list);
+    FakeContext third(*scene.registry, scene.mesh, scene.auxiliary, scene.allocator, true);
+    third.previous = &second.bulk;
+    scene.AddReferences(third);
+    REQUIRE(ImportSkeletalMesh(third, scene.mesh, other));
+    CHECK(third.warnCount == 1 && third.warnCode == AssetDiagnosticCode::ImportedMorphDropped &&
+          third.warnDetail == 0 && scene.Mesh()->sourceLods[0].morphFiles.IsEmpty() &&
+          !holdsSmile(third));
+
+    // 설정까지 바꾸면 옛 기록을 보지 않는다.
+    SkeletalMeshMorphFile file(scene.allocator);
+    file.morph = smile;
+    REQUIRE(scene.Mesh()->sourceLods[0].morphFiles.TryPushBack(Move(file)));
+    spec.replaceSettingsOnReimport = true;
+    FakeContext fourth(*scene.registry, scene.mesh, scene.auxiliary, scene.allocator, true);
+    fourth.previous = &third.bulk;
+    scene.AddReferences(fourth);
+    REQUIRE(ImportSkeletalMesh(fourth, scene.mesh, spec));
+    CHECK(fourth.warnCount == 0 && fourth.bulkReads == 0 &&
+          scene.Mesh()->sourceLods[0].morphFiles.IsEmpty());
+}
+
+// 새 파일에 없는 LOD는 빠지므로 그 LOD에 파일로 넣은 morph마다 경고한다. 따로 넣은 LOD는 남는다.
+TEST(SkeletalMeshImport_ReimportWithFewerLodsDropsMorphs) {
+    ImportScene scene;
+    REQUIRE(scene.ready);
+    TestBoneList list;
+    SkeletalMeshImportLod lods[2];
+    lods[0].source = &scene.source;
+    lods[1].source = &scene.source;
+    SkeletalMeshImportSpec spec = Basic(lods[0], list);
+    spec.lods = lods;
+    FakeContext first(*scene.registry, scene.mesh, scene.auxiliary, scene.allocator);
+    scene.AddReferences(first);
+    REQUIRE(ImportSkeletalMesh(first, scene.mesh, spec));
+    REQUIRE(scene.Mesh()->sourceLods.Size() == 2u && scene.Mesh()->sourceLods[1].importedWithBase);
+    const auto record = [&]() noexcept {
+        SkeletalMeshMorphFile file(scene.allocator);
+        file.morph = scene.Intern("Smile");
+        return scene.Mesh()->sourceLods[1].morphFiles.TryPushBack(Move(file)).IsOk();
+    };
+    REQUIRE(record());
+
+    const SkeletalMeshImportSpec fewer = Basic(lods[0], list);
+    FakeContext second(*scene.registry, scene.mesh, scene.auxiliary, scene.allocator, true);
+    second.previous = &first.bulk;
+    scene.AddReferences(second);
+    REQUIRE(ImportSkeletalMesh(second, scene.mesh, fewer));
+    CHECK(second.warnCount == 1 && second.warnCode == AssetDiagnosticCode::ImportedMorphDropped &&
+          second.warnDetail == 1 && scene.Mesh()->sourceLods.Size() == 1u);
 }
 
 // 재임포트는 따로 넣은 LOD를 남기고 본 번호를 이름으로 다시 맞춘다(Docs/Design/MeshEditor 10장
@@ -908,6 +1073,15 @@ TEST(SkeletalMeshImport_Rejects) {
     profileSpec.skinWeightProfiles = twice;
     CHECK(rejects(profileSpec, AssetDiagnosticCode::InvalidSetting, 1));
 
+    // 커브 이름은 대소문자를 무시하고 겹칠 수 없고 비울 수 없다.
+    const SkeletonImportCurve sameCurves[] = {{.name = "Smile"}, {.name = "smile"}};
+    SkeletalMeshImportSpec curveSpec = Basic(lod, list);
+    curveSpec.curves = sameCurves;
+    CHECK(rejects(curveSpec, AssetDiagnosticCode::InvalidSetting, 1));
+    const SkeletonImportCurve noName[] = {{.name = ""}};
+    curveSpec.curves = noName;
+    CHECK(rejects(curveSpec, AssetDiagnosticCode::InvalidSetting, 0));
+
     const StaticMeshImportSlot slots[] = {{"Body", "Body", {}, {}, {}}};
     SkeletalMeshImportSpec wrong = Basic(lod, list);
     wrong.slots = slots;
@@ -955,6 +1129,11 @@ TEST(SkeletalMeshImport_ReimportPreservesEdits) {
         mesh->skinWeightProfiles[0].defaultProfile.defaultValue = true;
         mesh->sockets[0].relativeLocation = Vec3d(9.0, 0.0, 0.0);
         mesh->positiveBoundsExtension = Vec3d(0.0, 0.0, 7.0);
+        SkeletonCurveInfo curve(scene.allocator);
+        curve.name = scene.Intern("Smile");
+        curve.maxLod = 3;
+        REQUIRE(curve.linkedBones.TryPushBack(scene.Intern("bb")) &&
+                mesh->curves.TryPushBack(Move(curve)));
     }
 
     SkeletonImportSocket foot;
@@ -967,6 +1146,9 @@ TEST(SkeletalMeshImport_ReimportPreservesEdits) {
     next.slots = slots;
     next.sockets = moreSockets;
     next.skinWeightProfiles = profiles;
+    const SkeletonImportCurve curves[] = {{.name = "Smile", .isMorphTarget = true},
+                                          {.name = "Glow", .isMaterial = true}};
+    next.curves = curves;
     {
         FakeContext context(*scene.registry, scene.mesh, scene.auxiliary, scene.allocator, true);
         scene.AddReferences(context);
@@ -984,6 +1166,11 @@ TEST(SkeletalMeshImport_ReimportPreservesEdits) {
         REQUIRE(mesh->sockets.Size() == 2);
         CHECK(mesh->sockets[0].relativeLocation.x == 9.0 &&
               mesh->sockets[1].name == scene.Intern("Foot"));
+        // 커브 정보는 스켈레톤처럼 합친다: 표시만 더하고 연결 본과 Max LOD는 둔다.
+        REQUIRE(mesh->curves.Size() == 2);
+        CHECK(mesh->curves[0].name == scene.Intern("Smile") && mesh->curves[0].isMorphTarget &&
+              mesh->curves[0].maxLod == 3 && mesh->curves[0].linkedBones.Size() == 1);
+        CHECK(mesh->curves[1].name == scene.Intern("Glow") && mesh->curves[1].isMaterial);
     }
 
     next.replaceSettingsOnReimport = true;
@@ -1000,6 +1187,8 @@ TEST(SkeletalMeshImport_ReimportPreservesEdits) {
           !mesh->skinWeightProfiles[0].defaultProfile.defaultValue &&
           mesh->positiveBoundsExtension.z == 0.0 && mesh->sockets.Size() == 2 &&
           mesh->sockets[0].relativeLocation.x == 0.0);
+    REQUIRE(mesh->curves.Size() == 2);
+    CHECK(mesh->curves[0].maxLod == 255 && mesh->curves[0].linkedBones.IsEmpty());
 }
 
 // 천 쓰기(6.7.3절 6): 천 둘의 이름·설정·LOD·칠한 map(EditorOnly도 복사), physics asset 참조(둘째는

@@ -1,3 +1,4 @@
+#include "CapturedLogs.h"
 #include "RendererTestMaterials.h"
 
 #include <Core/Diagnostics/LogSystem.h>
@@ -54,72 +55,7 @@ using render::SkinRecordBoneElements;
 using render::SkinRecordElementFloats;
 using render::SkinRecordHeaderElements;
 
-// 로그 템플릿을 남기는 sink다(Manual 모드에서 Pump로 받는다).
-class TemplateCapture final : public RuntimeLogSink {
-public:
-    static constexpr uint32 MaxRecords = 64;
-    static constexpr usize TextBytes = 160;
-
-    Result<void> Write(const LogEvent& event) noexcept override {
-        if (count < MaxRecords) {
-            levels[count] = event.level;
-            const usize bytes = event.messageTemplate.ByteCount() < TextBytes - 1
-                                    ? event.messageTemplate.ByteCount()
-                                    : TextBytes - 1;
-            memcpy(templates[count], event.messageTemplate.Data(), bytes);
-            templates[count][bytes] = 0;
-            ++count;
-        }
-
-        return Result<void>::Success();
-    }
-
-    uint32 Count(LogLevel level, const char* text) const noexcept {
-        uint32 matches = 0;
-        for (uint32 index = 0; index < count; ++index) {
-            if (levels[index] == level && strcmp(templates[index], text) == 0) {
-                ++matches;
-            }
-        }
-
-        return matches;
-    }
-
-    LogLevel levels[MaxRecords]{};
-    char templates[MaxRecords][TextBytes]{};
-    uint32 count = 0;
-};
-
-// 시험 동안 Manual LogSystem에 capture를 붙여 설치한다.
-struct CapturedLogs {
-    CapturedLogs() noexcept : logs(allocator, MakeConfig()) {
-        {
-            LogSystem reset(allocator, LogSystemConfig::ForTool());
-            (void)reset.Start();
-            LogInstallScope drained(reset);
-        }
-
-        if (!logs.Start() || !logs.AddSink(capture)) {
-            platform::Fatal("Manual log system did not start");
-        }
-    }
-
-    static LogSystemConfig MakeConfig() noexcept {
-        LogSystemConfig config;
-        config.mode = LogMode::Manual;
-        config.globalMinimum = LogLevel::Debug;
-        return config;
-    }
-
-    uint32 Count(LogLevel level, const char* text) noexcept {
-        (void)logs.Pump();
-        return capture.Count(level, text);
-    }
-
-    SystemAllocator allocator;
-    TemplateCapture capture;
-    LogSystem logs;
-};
+using renderer_test::CapturedLogs;
 
 constexpr const char* SceneViolationTemplate =
     "Render scene {Command} ignored for instance {Index}:{Generation}: {Reason}";
@@ -988,8 +924,7 @@ TEST(Renderer_FrameNumberIsLaneFrame) {
 }
 
 // 그림자 캐시의 정적·움직임 분류(43.5c절 BW3a — UE often moving)다: 플래그 없는 정적 메시만
-// 정적이고, RenderInstanceMovable과 skinned 인스턴스는 자주 움직이는 물체다. 머티리얼 revision은
-// 머티리얼을 바꾼 packet에서만 오른다.
+// 정적이고, RenderInstanceMovable과 skinned 인스턴스는 자주 움직이는 물체다.
 TEST(RenderScene_ShadowCasterOftenMoving) {
     SystemAllocator allocator;
     WorkerScheduler scheduler(allocator);
@@ -1008,9 +943,7 @@ TEST(RenderScene_ShadowCasterOftenMoving) {
     RendererFramePacket added = Packet(SceneA);
     added.changes.meshAdds = meshAdds;
     added.changes.adds = adds;
-    const uint64 revision = renderer.MaterialRevision();
     REQUIRE(renderer.ApplyFrame(added, renderer.FrameNumber() + 1));
-    CHECK(renderer.MaterialRevision() == revision);
     const RenderScene* scene = renderer.FindScene(SceneA);
     REQUIRE(scene != nullptr);
     REQUIRE(scene->IsRowAlive(0) && scene->IsRowAlive(1) && scene->IsRowAlive(2));

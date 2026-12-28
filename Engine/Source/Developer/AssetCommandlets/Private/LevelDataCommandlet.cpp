@@ -1,9 +1,7 @@
 #include <AssetCommandlets/LevelDataCommandlet.h>
 
 #include <AssetCommandlets/AssetCommandletSupport.h>
-#include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/AssetService.h>
-#include <AssetDatabase/LogicalPath.h>
 #include <Core/Guid.h>
 #include <Core/Text/StringBuilder.h>
 #include <LevelAssets/LevelAsset.generated.h>
@@ -113,44 +111,6 @@ bool ParseLevelDataDrop(Span<const StringView> args, LevelDataDropArgs& out) noe
     return out.hasEntity && out.hasPath && !out.entity.IsEmpty();
 }
 
-// level 인수(논리 경로 또는 AssetId)의 패키지 id다. 실패하면 실패 줄을 쓰고 failure에 둔다.
-bool ResolveLevelDataTarget(CommandletOutput& output, Allocator& allocator, EditSession& session,
-                            StringView level, AssetId& id, Result<int32>& failure) noexcept {
-    if (!level.StartsWith("/", StringComparison::CaseSensitive)) {
-        auto parsed = AssetId::TryParse(level);
-        if (!parsed || parsed.Value().IsNull()) {
-            failure = Fail(output, allocator, LevelDataDropName, 1,
-                           "InvalidPath: {}: not a path or AssetId", level);
-            return false;
-        }
-
-        id = parsed.Value();
-        return true;
-    }
-
-    auto path = ParseLogicalPath(allocator, level);
-    if (!path) {
-        if (path.Error() == ErrorCode::OutOfMemory) {
-            failure = Result<int32>::Failure(path.Error());
-            return false;
-        }
-
-        failure =
-            Fail(output, allocator, LevelDataDropName, 1, "InvalidPath: {}: not a path", level);
-        return false;
-    }
-
-    auto entry = session.service->Index().FindByPath(path.Value());
-    if (!entry) {
-        failure = Fail(output, allocator, LevelDataDropName, 1, "{}: {}: no package",
-                       ErrorCodeName(entry.Error()), level);
-        return false;
-    }
-
-    id = entry.Value()->id;
-    return true;
-}
-
 } // namespace
 
 Result<int32> RunLevelDataDropCommand(void* context, Span<const StringView> args,
@@ -192,7 +152,8 @@ Result<int32> RunLevelDataDropCommand(void* context, Span<const StringView> args
     }
 
     AssetId id{};
-    if (!ResolveLevelDataTarget(output, allocator, session, parsed.level, id, failure)) {
+    if (!ResolveAssetArgument(output, allocator, LevelDataDropName, session, parsed.level, id,
+                              failure)) {
         return failure;
     }
 

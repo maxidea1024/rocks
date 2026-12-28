@@ -1,14 +1,10 @@
 #include "ToonProfileAtlasSelfTest.h"
 
+#include "RenderGraphTestRig.h"
 #include "SandboxShaders.h"
 #include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
-#include <Core/Memory/FrameArena.h>
 #include <Platform/PlatformMath.h>
-#include <RenderBase/PipelineCache.h>
-#include <RenderBase/RenderHandle.h>
-#include <RenderBase/RenderLane.h>
-#include <RenderGraph/GraphResourcePool.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/RenderToonProfileTable.h>
 #include <Renderer/ToonProfileAtlas.h>
@@ -21,152 +17,36 @@ namespace {
 
 using namespace rocks;
 
-uint32 failures = 0;
-const char* backendName = "";
-
-void Check(bool condition, const char* what) noexcept {
-    if (!condition) {
-        ++failures;
-        printf("  [FAIL] %s toon profile atlas: %s\n", backendName, what);
-    }
-}
-
 constexpr uint32 Resolution = 64;
 // 테두리를 뺀 타일 폭이다. 이 크기의 texture는 타일 texel 가운데가 원본 texel 가운데와 같다.
 constexpr uint32 PatternSize = Resolution - 2;
 constexpr uint32 SliceCount = 3;
 // 원본과 타일의 허용 차다(8 bit 원본, 필터 자리의 반올림).
 constexpr float PatternTolerance = 0.01f;
-constexpr uint64 FirstFrame = 1;
-
-// 이웃 texel끼리 이어지지 않는 [0, 255] 값이다.
-uint8 PatternByte(uint32 seed, uint32 x, uint32 y, uint32 channel) noexcept {
-    const uint32 mixed = (x * 73u + y * 151u + channel * 29u + seed * 97u) * 2654435761u;
-    return static_cast<uint8>(mixed >> 24);
-}
-
-struct Rig {
-    Rig(graphics::Device& device, Allocator& allocator) noexcept
-        : device(device), allocator(allocator), handles(allocator), pool(allocator, device),
-          arena(allocator), cache(allocator, device) {
-    }
-
-    render::RenderGraphDesc Desc() noexcept {
-        render::RenderGraphDesc desc;
-        desc.device = &device;
-        desc.handles = &handles;
-        desc.pool = &pool;
-        desc.arena = &arena;
-        desc.frame = frame++;
-        return desc;
-    }
-
-    void Retire(render::RenderHandle handle) noexcept {
-        if (handle.IsNull()) {
-            return;
-        }
-
-        auto begun = handles.BeginRetire(handle);
-        if (begun) {
-            render::ReleaseRetiredResource(device, handle, begun.Value());
-            Check(device.WaitIdle().IsOk(), "the device finishes the cleanup");
-            Check(handles.Remove(handle).IsOk(), "the exported texture is removed");
-        }
-    }
-
-    graphics::Device& device;
-    Allocator& allocator;
-    render::RenderHandleTable handles;
-    render::GraphResourcePool pool;
-    FrameArena arena;
-    render::PipelineCache cache;
-    uint64 frame = FirstFrame;
-};
-
-bool Execute(render::RenderGraph& graph, bool built, const char* what) noexcept {
-    auto executed = built ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
-    Check(executed.IsOk(), what);
-    if (!executed) {
-        printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
-               graph.LastError().Data());
-    }
-
-    return executed.IsOk();
-}
-
-// 마지막 밉이 PatternSize인 패턴 texture를 만들어 내보낸다. 그 앞 밉은 0이라 다른 밉을 읽으면
-// 드러난다.
-render::RenderHandle MakePattern(Rig& rig, uint32 seed, uint32 mips) noexcept {
-    render::RenderHandle exported;
-    {
-        render::RenderGraph graph(rig.Desc());
-        graphics::TextureDesc desc;
-        desc.width = PatternSize << (mips - 1);
-        desc.height = desc.width;
-        desc.mipLevels = mips;
-        desc.format = graphics::PixelFormat::RGBA8Unorm;
-        desc.usage = graphics::TextureUsage::Sampled;
-        auto texture = graph.CreateTexture(desc, "ToonTestPattern");
-        bool built = texture.IsOk();
-        for (uint32 mip = 0; built && mip < mips; ++mip) {
-            const uint32 size = desc.width >> mip;
-            Array<uint8> bytes(rig.allocator);
-            built = bytes.TryResize(usize{size} * size * 4).IsOk();
-            for (usize index = 0; built && index < bytes.Size(); ++index) {
-                const uint32 texel = static_cast<uint32>(index / 4);
-                bytes[index] = mip + 1 == mips ? PatternByte(seed, texel % size, texel / size,
-                                                             static_cast<uint32>(index % 4))
-                                               : uint8{0};
-            }
-
-            built = built && graph.UploadTexture(texture.Value(), mip, bytes.View()).IsOk();
-        }
-
-        auto handle = built ? graph.ExportTexture(texture.Value())
-                            : Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument);
-        exported = handle ? handle.Value() : render::RenderHandle{};
-        Execute(graph, handle.IsOk(), "the pattern texture is uploaded");
-    }
-
-    Check(rig.device.WaitIdle().IsOk(), "the device finishes the pattern upload");
-    return exported;
-}
 
 // atlas를 만들어 모든 slice를 이어 읽는다.
-bool BuildAtlas(Rig& rig, render::ShaderSet& set, const render::ToonProfileAtlasShaders& opened,
+bool BuildAtlas(RenderGraphTestRig& rig, render::ShaderSet& set,
+                const render::ToonProfileAtlasShaders& opened,
                 const render::RenderToonProfileTable& table,
                 Span<const render::ToonProfileAtlasSource> sources, Array<uint16>& out) noexcept {
     render::RenderHandle exported;
-    bool ok = false;
     {
         render::RenderGraph graph(rig.Desc());
         // 수가 맞지 않는 입력은 pass를 넣지 않고 거부한다.
         auto rejected =
             render::AddToonProfileAtlas(graph, rig.cache, set, &opened, table, {}, Resolution);
-        Check(!rejected && rejected.Error() == ErrorCode::InvalidArgument,
-              "a source list of another size is rejected with InvalidArgument");
+        rig.Check(!rejected && rejected.Error() == ErrorCode::InvalidArgument,
+                  "a source list of another size is rejected with InvalidArgument");
         auto atlas =
             render::AddToonProfileAtlas(graph, rig.cache, set, &opened, table, sources, Resolution);
-        Check(atlas.IsOk(), "the atlas passes are added");
+        rig.Check(atlas.IsOk(), "the atlas passes are added");
         auto handle = atlas ? graph.ExportTexture(atlas.Value())
                             : Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument);
-        exported = handle ? handle.Value() : render::RenderHandle{};
-        ok = Execute(graph, handle.IsOk(), "the atlas graph executes");
+        const bool executed = rig.Execute(graph, handle.IsOk(), "the atlas graph executes");
+        exported = executed ? handle.Value() : render::RenderHandle{};
     }
 
-    Check(rig.device.WaitIdle().IsOk(), "the device finishes the atlas graph");
-    auto texture = ok ? rig.handles.Texture(exported)
-                      : Result<graphics::TextureHandle>::Failure(ErrorCode::InvalidArgument);
-    ok = texture && out.TryResize(render::ToonProfileSliceValues(Resolution) * SliceCount) &&
-         rig.device
-             .ReadTexture(
-                 texture.Value(), 0, 0,
-                 Span<uint8>(reinterpret_cast<uint8*>(out.Data()), out.Size() * sizeof(uint16)))
-             .IsOk();
-
-    Check(ok, "the atlas slices read back");
-    rig.Retire(exported);
-    return ok;
+    return rig.ReadAtlas(exported, render::ToonProfileSliceValues(Resolution) * SliceCount, out);
 }
 
 Span<const uint16> SliceOf(const Array<uint16>& atlas, uint32 slice) noexcept {
@@ -210,9 +90,10 @@ bool TileMatches(Span<const uint16> slice, uint32 tile, uint32 channel, int32 se
             const uint32 sourceX = (x + PatternSize - 1) % PatternSize;
             const uint32 sourceY = (y + PatternSize - 1) % PatternSize;
             const float expected =
-                seed < 0
-                    ? 0.0f
-                    : PatternByte(static_cast<uint32>(seed), sourceX, sourceY, channel) / 255.0f;
+                seed < 0 ? 0.0f
+                         : RenderGraphTestRig::PatternByte(static_cast<uint32>(seed), sourceX,
+                                                           sourceY, channel) /
+                               255.0f;
             const float actual = TileValue(slice, tile, x, y, channel);
             // NaN도 어긋난 것이다.
             if (!(math::Abs(actual - expected) <= PatternTolerance)) {
@@ -264,85 +145,75 @@ bool FillTable(render::RenderToonProfileTable& table, Allocator& allocator) noex
 
 uint32 RunToonProfileAtlasChecks(const char* name, graphics::Device& device,
                                  Allocator& allocator) noexcept {
-    failures = 0;
-    backendName = name;
+    RenderGraphTestRig rig(device, allocator, name, "toon profile atlas");
     render::ShaderSet* set = shaders::ActiveSet();
     if (set == nullptr) {
-        Check(false, "the active engine shader set is ready");
-        return failures;
+        rig.Check(false, "the active engine shader set is ready");
+        return rig.Finish();
     }
 
     render::ToonProfileAtlasShaders opened;
-    Check(render::OpenToonProfileAtlas(allocator, *set, opened).IsOk(), "the atlas shader opens");
+    rig.Check(render::OpenToonProfileAtlas(allocator, *set, opened).IsOk(),
+              "the atlas shader opens");
     render::RenderToonProfileTable table(allocator);
     const bool filled = FillTable(table, allocator);
-    Check(filled, "the profile table is filled");
+    rig.Check(filled, "the profile table is filled");
     if (opened.fillMap == nullptr || !filled) {
-        return failures;
+        return rig.Finish();
     }
 
-    const uint64 validationBefore = device.ValidationErrorCount();
     constexpr int32 DiffuseSeed = 1;
     constexpr int32 SpecularSeed = 2;
     constexpr int32 HatchingSeed = 3;
-    {
-        Rig rig(device, allocator);
-        const render::RenderHandle diffuse = MakePattern(rig, DiffuseSeed, 1);
-        const render::RenderHandle specular = MakePattern(rig, SpecularSeed, 1);
-        const render::RenderHandle hatching = MakePattern(rig, HatchingSeed, 2);
-        render::ToonProfileAtlasSource sources[SliceCount];
-        sources[1].diffuseOffset = render::RenderTextureRef{diffuse.slot};
-        sources[1].specularOffset = render::RenderTextureRef{specular.slot};
-        sources[1].hatching = render::RenderTextureRef{hatching.slot};
-        sources[2].hatching = render::RenderTextureRef{hatching.slot};
-        const render::ToonPatternAvailability patterns[SliceCount] = {
-            {}, {true, true, true}, {false, false, true}};
-        Array<uint16> atlas(allocator);
-        const bool ready = !diffuse.IsNull() && !specular.IsNull() && !hatching.IsNull();
-        if (ready &&
-            BuildAtlas(rig, *set, opened, table,
-                       Span<const render::ToonProfileAtlasSource>(sources, SliceCount), atlas)) {
-            for (uint32 slice = 0; slice < SliceCount; ++slice) {
-                const Span<const uint16> values = SliceOf(atlas, slice);
-                Check(RowsMatch(values, table.Row(slice), patterns[slice], allocator),
+    const render::RenderHandle diffuse = rig.MakePattern(DiffuseSeed, PatternSize, 1);
+    const render::RenderHandle specular = rig.MakePattern(SpecularSeed, PatternSize, 1);
+    const render::RenderHandle hatching = rig.MakePattern(HatchingSeed, PatternSize, 2);
+    render::ToonProfileAtlasSource sources[SliceCount];
+    sources[1].diffuseOffset = render::RenderTextureRef{diffuse.slot};
+    sources[1].specularOffset = render::RenderTextureRef{specular.slot};
+    sources[1].hatching = render::RenderTextureRef{hatching.slot};
+    sources[2].hatching = render::RenderTextureRef{hatching.slot};
+    const render::ToonPatternAvailability patterns[SliceCount] = {
+        {}, {true, true, true}, {false, false, true}};
+    Array<uint16> atlas(allocator);
+    const bool ready = !diffuse.IsNull() && !specular.IsNull() && !hatching.IsNull();
+    if (ready &&
+        BuildAtlas(rig, *set, opened, table,
+                   Span<const render::ToonProfileAtlasSource>(sources, SliceCount), atlas)) {
+        for (uint32 slice = 0; slice < SliceCount; ++slice) {
+            const Span<const uint16> values = SliceOf(atlas, slice);
+            rig.Check(RowsMatch(values, table.Row(slice), patterns[slice], allocator),
                       "the ramp and number rows equal the CPU rows");
-                const bool offsets = slice == 1;
-                Check(TileMatches(values, 0, 0, offsets ? DiffuseSeed : -1),
+            const bool offsets = slice == 1;
+            rig.Check(TileMatches(values, 0, 0, offsets ? DiffuseSeed : -1),
                       "the diffuse offset tile repeats its texture");
-                Check(TileMatches(values, 0, 1, offsets ? SpecularSeed : -1),
+            rig.Check(TileMatches(values, 0, 1, offsets ? SpecularSeed : -1),
                       "the specular offset tile repeats its texture");
-                for (uint32 channel = 0; channel < 4; ++channel) {
-                    // 텍스처가 없는 자리의 검정 1 × 1도 알파가 0이다.
-                    Check(TileMatches(values, 1, channel, slice == 0 ? -1 : HatchingSeed),
+            for (uint32 channel = 0; channel < 4; ++channel) {
+                // 텍스처가 없는 자리의 검정 1 × 1도 알파가 0이다.
+                rig.Check(TileMatches(values, 1, channel, slice == 0 ? -1 : HatchingSeed),
                           "the hatching tile repeats the mip that fits the tile");
-                }
             }
         }
-
-        // 패턴이 하나도 없으면 셰이더 없이 올린 atlas다.
-        const render::ToonProfileAtlasSource none[SliceCount];
-        if (BuildAtlas(rig, *set, opened, table,
-                       Span<const render::ToonProfileAtlasSource>(none, SliceCount), atlas)) {
-            for (uint32 slice = 0; slice < SliceCount; ++slice) {
-                const Span<const uint16> values = SliceOf(atlas, slice);
-                Check(RowsMatch(values, table.Row(slice), {}, allocator),
-                      "the uploaded rows equal the CPU rows");
-                Check(TileMatches(values, 0, 0, -1) && TileMatches(values, 1, 3, -1),
-                      "the uploaded atlas has empty pattern tiles");
-            }
-        }
-
-        rig.Retire(diffuse);
-        rig.Retire(specular);
-        rig.Retire(hatching);
-        Check(rig.handles.Count() == 0, "the handle table is empty after the atlas graphs");
     }
 
-    Check(device.WaitIdle().IsOk(), "the device idles after the atlas test");
-    Check(device.ValidationErrorCount() == validationBefore,
-          "the atlas test leaves no validation errors");
-    printf("  [%s] %s toon profile atlas\n", failures == 0 ? "PASS" : "FAIL", name);
-    return failures;
+    // 패턴이 하나도 없으면 셰이더 없이 올린 atlas다.
+    const render::ToonProfileAtlasSource none[SliceCount];
+    if (BuildAtlas(rig, *set, opened, table,
+                   Span<const render::ToonProfileAtlasSource>(none, SliceCount), atlas)) {
+        for (uint32 slice = 0; slice < SliceCount; ++slice) {
+            const Span<const uint16> values = SliceOf(atlas, slice);
+            rig.Check(RowsMatch(values, table.Row(slice), {}, allocator),
+                      "the uploaded rows equal the CPU rows");
+            rig.Check(TileMatches(values, 0, 0, -1) && TileMatches(values, 1, 3, -1),
+                      "the uploaded atlas has empty pattern tiles");
+        }
+    }
+
+    rig.Retire(diffuse);
+    rig.Retire(specular);
+    rig.Retire(hatching);
+    return rig.Finish();
 }
 
 } // namespace sandbox

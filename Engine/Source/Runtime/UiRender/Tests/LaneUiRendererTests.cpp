@@ -819,8 +819,9 @@ TEST(UiRender_LaneRendererRegistersExternalTextures) {
         LaneUiRenderer owner(bench.allocator, bench.lane, bench.laneRenderer);
         const uint8 pixels[2 * 2 * 4]{};
         auto made = owner.CreateTexture({.width = 2, .height = 2}, pixels);
+        auto second = owner.CreateTexture({.width = 2, .height = 2}, pixels);
         auto target = owner.CreateRenderTarget(16, 8, UiTextureSampling::Image);
-        REQUIRE(made && target);
+        REQUIRE(made && second && target);
         REQUIRE(bench.Settle());
         const render::RenderHandle handle = owner.HandleOf(made.Value());
         REQUIRE(!handle.IsNull());
@@ -904,6 +905,39 @@ TEST(UiRender_LaneRendererRegistersExternalTextures) {
             CHECK(copied.textures[0].handle == handle);
             CHECK(copied.textures[0].sampling == UiTextureSampling::Image);
 
+            // 새 판의 handle로 바꾸면 id는 그대로고, 머티리얼 칸과 그리기 명령이 새 handle을
+            // 읽는다. 창은 목록이 같아도 다시 그린다(내용 revision과 머티리얼 보류).
+            const uint64 seen = user.TextureContentRevision();
+            CHECK(!user.HasPendingMaterialUpdates());
+            REQUIRE(user.UpdateExternalTexture(external.Value(), handle, 64, 32));
+            CHECK(user.TextureContentRevision() == seen && !user.HasPendingMaterialUpdates());
+            const render::RenderHandle fresh = owner.HandleOf(second.Value());
+            REQUIRE(user.UpdateExternalTexture(external.Value(), fresh, 8, 4));
+            CHECK(user.HandleOf(external.Value()) == fresh);
+            CHECK(user.TextureContentRevision(external.Value()) > seen);
+            CHECK(user.HasPendingMaterialUpdates());
+            REQUIRE(bench.Settle());
+            CHECK(row->textures[0].kind == UiMaterialTextureKind::Live);
+            CHECK(row->textures[0].handle == fresh);
+            CHECK(row->textures[0].extent.x == 8 && row->textures[0].extent.y == 4);
+            FrameArena freshArena(bench.allocator);
+            UiDrawBuffer freshBuffer(bench.allocator);
+            REQUIRE(freshBuffer.AddOffscreen(userTarget.Value(), 16, 8, {0, 0, 0, 1}, batch));
+            auto freshPacket = user.RecordWindows(freshArena, freshBuffer);
+            REQUIRE(freshPacket);
+            CHECK(freshPacket.Value().Targets()[0].batch.textures[0].handle == fresh);
+            CHECK(!user.HasPendingMaterialUpdates());
+
+            // 바꿀 수 없으면 앞의 텍스처가 남는다.
+            CHECK(user.UpdateExternalTexture(external.Value(), {}, 2, 2).Error() ==
+                  ErrorCode::InvalidArgument);
+            CHECK(user.UpdateExternalTexture(external.Value(), handle, 0, 2).Error() ==
+                  ErrorCode::InvalidArgument);
+            CHECK(user.UpdateExternalTexture(userTarget.Value(), handle, 2, 2).Error() ==
+                  ErrorCode::InvalidArgument);
+            CHECK(user.UpdateExternalTexture({}, handle, 2, 2).Error() == ErrorCode::NotFound);
+            CHECK(user.HandleOf(external.Value()) == fresh);
+
             // 해제는 id만 치운다 — handle은 살아 있다. 머티리얼 칸은 Missing이다.
             user.ReleaseTexture(external.Value());
             CHECK(user.HandleOf(external.Value()).IsNull());
@@ -932,6 +966,7 @@ TEST(UiRender_LaneRendererRegistersExternalTextures) {
             CHECK(retired.Error() == ErrorCode::StaleHandle);
         }
 
+        owner.ReleaseTexture(second.Value());
         owner.ReleaseTexture(target.Value());
         CHECK(owner.LiveTextures() == 0);
     }
@@ -980,6 +1015,68 @@ TEST(UiRender_LaneRendererBuildsGammaAndLinearSets) {
     CHECK(device.LivePipelines() == testing::UiOpenPipelineCount);
     gamma.Close(device);
     CHECK(device.LivePipelines() == 0);
+}
+
+// 창 없이 표면만 담은 대상은 자기 그래프로 표면을 모두 그리고, 끝나면 뒤의 그래프가 읽을 수 있는
+// 상태로 둔다(53.11.7절 UH6e4).
+TEST(UiRender_LaneRendererDrawsSurfacesWithoutAWindow) {
+    testing::LaneBench bench;
+    testing::UiShaderRegistry types(bench.allocator);
+    REQUIRE(types.ready);
+    render::testing::RegistryShaderSet shaders(bench.allocator, bench.device, types.registry,
+                                               &testing::FillUiLayout);
+    REQUIRE(shaders.ready);
+    REQUIRE(bench.Start());
+    REQUIRE(bench.laneRenderer.Open(bench.device, shaders.set, testing::LinearWindow));
+    {
+        LaneUiRenderer renderer(bench.allocator, bench.lane, bench.laneRenderer);
+        auto first = renderer.CreateRenderTarget(16, 8, UiTextureSampling::Premultiplied);
+        auto second = renderer.CreateRenderTarget(16, 8, UiTextureSampling::Premultiplied);
+        auto target = renderer.CreateRenderTarget(16, 8, UiTextureSampling::Image);
+        REQUIRE(first && second && target);
+        REQUIRE(bench.Settle());
+
+        DrawBatch content(bench.allocator);
+        REQUIRE(BuildBoxes(content, bench.allocator, {}, 1));
+        DrawBatch reader(bench.allocator);
+        REQUIRE(BuildBoxes(reader, bench.allocator, second.Value(), 1));
+        UiDrawBuffer buffer(bench.allocator);
+        REQUIRE(buffer.AddRetainedPass(first.Value(), 16, 8, {}, content));
+        REQUIRE(buffer.AddRetainedPass(second.Value(), 16, 8, {}, content));
+        REQUIRE(buffer.AddSurfaces());
+        {
+            FrameArena arena(bench.allocator);
+            auto packet = renderer.RecordWindows(arena, buffer);
+            REQUIRE(packet);
+            REQUIRE(packet.Value().Targets().Size() == 1);
+            const UiFrameTarget& copy = packet.Value().Targets()[0];
+            CHECK(copy.surfacesOnly && copy.window.IsNull() && copy.renderTarget.IsNull());
+            CHECK(copy.batch.commands.IsEmpty());
+            REQUIRE(copy.passes.Size() == 2);
+            CHECK(copy.passes[0].target == renderer.HandleOf(first.Value()));
+            CHECK(copy.passes[1].target == renderer.HandleOf(second.Value()));
+        }
+
+        // 뒤의 대상은 표면을 그래프 밖 자원으로 읽는다. 표면만 그린 그래프가 읽기 상태로 돌려
+        // 두지 않으면 검증 오류가 난다.
+        REQUIRE(buffer.AddOffscreen(target.Value(), 16, 8, {0, 0, 0, 1}, reader));
+        REQUIRE(renderer.DrawWindows(buffer));
+        REQUIRE(bench.Settle());
+        CHECK(bench.laneRenderer.Statistics().graphsExecuted == 2);
+        CHECK(bench.laneRenderer.Statistics().targetsFailed == 0);
+        CHECK(renderer.DroppedTargetCount() == 0);
+        CHECK(bench.device.ValidationErrorCount() == 0);
+        // 표면 둘과 오프스크린 대상 모두 실제로 그렸다.
+        CHECK(bench.device.BoundPipelineFormats().Size() >= 3);
+
+        renderer.ReleaseTexture(first.Value());
+        renderer.ReleaseTexture(second.Value());
+        renderer.ReleaseTexture(target.Value());
+    }
+
+    REQUIRE(bench.Settle());
+    bench.laneRenderer.Close(bench.device);
+    REQUIRE(bench.lane.Shutdown());
 }
 
 // 선형 창으로 연 렌더러는 감마 표면의 보관 pass·표면 흐림 pass·오프스크린 대상 pass를 감마

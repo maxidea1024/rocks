@@ -49,6 +49,8 @@ inline constexpr double CreateQuarterTurn = math::HalfPi<double>;
 inline constexpr double CreateScaleX = 50.0;
 inline constexpr double CreateScaleY = 200.0;
 inline constexpr double CreateScaleZ = 3.0;
+// 시험 지형 머티리얼이다(있는 에셋이 아니어도 된다 — 참조만 적는다).
+inline constexpr AssetId CreateMaterial{Guid{0x7465727261696e4dull, 1}};
 
 // 시험 장면이다: 로그를 먼저 설치하고 이름 pool과 지형 색인이 있는 편집 World를 둔다.
 struct CreateScene {
@@ -193,6 +195,14 @@ TEST(Terrain_CreateTerrainRefusals) {
     params.targetLayers = Span<const TerrainCreateTargetLayer>(twice);
     CreateRefused(scene, params, {},
                   "Cannot create a terrain: paint layers 0 and 2 have the same name");
+    // layer info가 없는 것은 여럿이어도 된다.
+    const TerrainCreateTargetLayer shared[] = {{scene.fixture.Intern("Grass"), AssetId{}},
+                                               {scene.fixture.Intern("Rock"), OpsRock},
+                                               {scene.fixture.Intern("Sand"), AssetId{}},
+                                               {scene.fixture.Intern("Stone"), OpsRock}};
+    params.targetLayers = Span<const TerrainCreateTargetLayer>(shared);
+    CreateRefused(scene, params, {},
+                  "Cannot create a terrain: paint layers 1 and 3 share a layer info");
 }
 
 // 만든 지형(3 × 2 component): 색인 등록(주인·component 수·칸 범위·크기), proxy 값, 칠 layer 순서와
@@ -210,6 +220,7 @@ TEST(Terrain_CreateTerrain) {
                                                {scene.fixture.Intern("Grass"), OpsGrass},
                                                {scene.fixture.Intern("Sand"), AssetId{}}};
     params.targetLayers = Span<const TerrainCreateTargetLayer>(layers);
+    params.material = CreateMaterial;
     Array<uint16> heights(TerrainAllocator());
     CreateHeights(params.sizing, heights);
 
@@ -225,6 +236,7 @@ TEST(Terrain_CreateTerrain) {
         CHECK(owner.componentSizeQuads == CreateSubsectionQuads);
         CHECK(owner.subsectionSizeQuads == CreateSubsectionQuads);
         CHECK(owner.numSubsections == 1);
+        CHECK(owner.terrainMaterial.asset == CreateMaterial);
         REQUIRE(owner.targetLayers.Count() == 3);
         usize index = 0;
         for (const auto& entry : owner.targetLayers) {
@@ -399,7 +411,7 @@ TEST(Terrain_CreateTerrainDefaultHeightsAndPlacement) {
 }
 
 // 준비 뒤 지형 GUID를 stolen(크기가 다른 지형의 것)으로 바꿔 등록이 거부되게 하는 sink다(기본
-// SpawnActor·DestroyActor — 부른 수를 센다).
+// SpawnActors·DestroyActors — 없앤 수를 센다).
 class CreateStealGuidSink final : public TerrainChangeSink {
 public:
     Guid stolen;
@@ -416,17 +428,19 @@ public:
         return Result<void>::Success();
     }
 
-    Result<ObjectHandle> SpawnActor(World& world, TypeId type, const SpawnParams& params,
-                                    TerrainSpawnPrepare& prepare) noexcept override {
+    Result<void> SpawnActors(World& world, Span<const TerrainActorSpawn> spawns,
+                             Span<ObjectHandle> spawned) noexcept override {
+        CHECK(spawns.Size() == 1);
         Stealing stealing;
-        stealing.inner = &prepare;
+        stealing.inner = spawns[0].prepare;
         stealing.owner = this;
-        return TerrainChangeSink::SpawnActor(world, type, params, stealing);
+        const TerrainActorSpawn wrapped[] = {{spawns[0].type, spawns[0].params, &stealing}};
+        return TerrainChangeSink::SpawnActors(world, wrapped, spawned);
     }
 
-    Result<void> DestroyActor(World& world, ObjectHandle target) noexcept override {
-        ++destroyed;
-        return TerrainChangeSink::DestroyActor(world, target);
+    Result<void> DestroyActors(World& world, Span<const ObjectHandle> targets) noexcept override {
+        destroyed += static_cast<uint32>(targets.Size());
+        return TerrainChangeSink::DestroyActors(world, targets);
     }
 
 private:
@@ -447,7 +461,7 @@ private:
     };
 };
 
-// 준비 뒤 실패를 주입하는 sink다(기본 SpawnActor에 실패하는 준비를 넘긴다).
+// 준비 뒤 실패를 주입하는 sink다(기본 SpawnActors에 실패하는 준비를 넘긴다).
 class CreateFailingSink final : public TerrainChangeSink {
 public:
     ObjectHandle actor{};
@@ -463,12 +477,14 @@ public:
         return Result<void>::Success();
     }
 
-    Result<ObjectHandle> SpawnActor(World& world, TypeId type, const SpawnParams& params,
-                                    TerrainSpawnPrepare& prepare) noexcept override {
+    Result<void> SpawnActors(World& world, Span<const TerrainActorSpawn> spawns,
+                             Span<ObjectHandle> spawned) noexcept override {
+        CHECK(spawns.Size() == 1);
         Failing failing;
-        failing.inner = &prepare;
+        failing.inner = spawns[0].prepare;
         failing.owner = this;
-        return TerrainChangeSink::SpawnActor(world, type, params, failing);
+        const TerrainActorSpawn wrapped[] = {{spawns[0].type, spawns[0].params, &failing}};
+        return TerrainChangeSink::SpawnActors(world, wrapped, spawned);
     }
 
 private:

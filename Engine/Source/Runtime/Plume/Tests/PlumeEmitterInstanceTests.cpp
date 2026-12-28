@@ -506,7 +506,8 @@ TEST(Plume_EmitterExecutionFailureDisablesEmitter) {
 }
 
 // 입자 스크립트 계약: 생성이 입력 행을 읽으면·갱신 입력 열 수가 다르면·매개변수 열이 있으면·
-// 열을 다 쓰지 않으면·ID 명령이 layout과 어긋나면 CorruptData, 외부 함수는 Unsupported. 꺼진
+// 열을 다 쓰지 않으면·ID 명령이 layout과 어긋나면·외부 함수 선언이 컴파일 결과 externals와
+// 어긋나면(PU8d1 결합 대조) CorruptData. 꺼진
 // 이미터의 스크립트는 읽지 않는다.
 TEST(Plume_EmitterScriptContract) {
     const struct {
@@ -519,7 +520,7 @@ TEST(Plume_EmitterScriptContract) {
                  {ParticleFault::UpdateSkipsColumn, false, ErrorCode::CorruptData},
                  {ParticleFault::UpdateWithoutId, true, ErrorCode::CorruptData},
                  {ParticleFault::UpdateStrayId, false, ErrorCode::CorruptData},
-                 {ParticleFault::UpdateExternal, false, ErrorCode::Unsupported}};
+                 {ParticleFault::UpdateExternal, false, ErrorCode::CorruptData}};
     for (const auto& item : cases) {
         PlumeCompiledSystemData data;
         HandOptions options = SpawningOptions();

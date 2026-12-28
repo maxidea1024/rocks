@@ -229,6 +229,32 @@ TEST(UiFramework_EditableTextCommitsOnEnterAndFocusLoss) {
     CHECK(bench.commits.Size() == 2);
 }
 
+// 통지 안에서 그 통지를 끊을 수 있다: 확정을 받은 쪽이 그 자리에서 사라지는 대화상자다.
+TEST(UiFramework_EditableTextCallbacksCanBeClearedWhileRunning) {
+    SystemAllocator allocator;
+    EditBench bench(allocator);
+    REQUIRE(MakeEditor(allocator, bench));
+    auto& editor = *bench.editor;
+    REQUIRE(editor.Initialize("", EditFontSize));
+    int changes = 0;
+    int commits = 0;
+    editor.SetOnTextChanged(Delegate<void(StringView)>::CreateLambda([&](StringView) noexcept {
+        ++changes;
+        editor.SetOnTextChanged({});
+    }));
+    editor.SetOnTextCommitted(Delegate<void(StringView, TextCommitReason)>::CreateLambda(
+        [&](StringView, TextCommitReason) noexcept {
+            ++commits;
+            editor.SetOnTextCommitted({});
+        }));
+    editor.OnFocusReceived(EditUser);
+    Type(editor, 'x');
+    Type(editor, 'y');
+    Press(editor, input::Key::Enter);
+    editor.OnFocusLost(EditUser);
+    CHECK(changes == 1 && commits == 1 && editor.GetText() == "xy");
+}
+
 TEST(UiFramework_EditableTextPasswordAndHintBeforeInitialize) {
     SystemAllocator allocator;
     EditBench bench(allocator);
@@ -1475,9 +1501,14 @@ public:
 
     void Process(uint32) noexcept override {
         ++processed;
+        if (commitOnProcess && active) {
+            active->EndComposition();
+        }
     }
 
     TextInputContext* active = nullptr;
+    // 켜면 기록을 처리할 때 만들던 글자를 확정한다.
+    bool commitOnProcess = false;
     uint32 activations = 0;
     uint32 deactivations = 0;
     uint32 cancels = 0;
@@ -1582,6 +1613,44 @@ TEST(UiFramework_EditableTextDisabledHolderStopsTextInput) {
     REQUIRE(app.PrepareLayout(area, 1));
     CHECK(service.Value()->active == &editor && service.Value()->activations == 2);
     CHECK(app.GetFocus(EditUser) == bench.editor);
+    app.Shutdown();
+}
+
+// 확정 알림의 처리기가 입력란을 트리에서 떼고 마지막 참조를 놓아도 된다(전송 뒤 채팅 칸을 닫는
+// 화면). 입력란은 실행 중인 알림이 끝난 뒤에 지워진다.
+TEST(UiFramework_EditableTextCommitHandlerMayReleaseTheEditor) {
+    SystemAllocator allocator;
+    EditBench bench(allocator);
+    REQUIRE(MakeEditor(allocator, bench));
+    REQUIRE(bench.editor->Initialize("ab", EditFontSize));
+    auto service = SharedPtr<CompletingTextInput>::TryMake(allocator);
+    REQUIRE(service);
+    service.Value()->commitOnProcess = true;
+    Application app(allocator);
+    REQUIRE(app.SetTextInputService(service.Value()));
+    app.SetRoot(bench.editor);
+    REQUIRE(app.PrepareLayout(Geometry::Root({400, 40}, {}), 1));
+    REQUIRE(app.SetFocus(EditUser, bench.editor));
+    REQUIRE(service.Value()->active == bench.editor.Get());
+    const WeakPtr<EditableText> watched(bench.editor);
+    uint32 changes = 0;
+    bool aliveInHandler = false;
+    bench.editor->SetOnTextChanged(Delegate<void(StringView)>::CreateLambda(
+        [&app, &bench, &watched, &changes, &aliveInHandler](StringView) noexcept {
+            ++changes;
+            app.SetRoot({});
+            bench.editor = {};
+            aliveInHandler = static_cast<bool>(watched.Lock());
+        }));
+    const char16_t composing[] = {u'x'};
+    bench.editor->BeginComposition();
+    bench.editor->SetText(2, 0, composing);
+    bench.editor->UpdateCompositionRange(2, 1);
+    REQUIRE(bench.editor->IsComposing());
+    REQUIRE(app.ProcessTextInput(1));
+    CHECK(changes == 1 && aliveInHandler);
+    CHECK(!watched.Lock());
+    CHECK(service.Value()->active == nullptr);
     app.Shutdown();
 }
 

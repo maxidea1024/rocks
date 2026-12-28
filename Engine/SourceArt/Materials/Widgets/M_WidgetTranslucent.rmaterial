@@ -1,0 +1,52 @@
+// World widget surface (Docs/Design/UiToolkit 53.11.7, UH6e3): Unlit, AlphaComposite.
+// Emissive = premultiplied WidgetTexture.rgb * TintColorAndOpacity.rgb * TintColorAndOpacity.a.
+// Opacity = lerp(1, alpha, OpacityFromTexture) * TintColorAndOpacity.a.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "traits.blendMode": "AlphaComposite",
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-0e6e-0003-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-0e6e-0003-000000000000",
+        "role": "Main",
+        "nodes": [
+          {"id": "00000000-0000-0e6e-0003-000000000001", "type": "Material.Output", "typeVersion": 1, "layout": {"x": 0.0, "y": 0.0}},
+          {"id": "00000000-0000-0e6e-0003-000000000002", "type": "Material.SurfaceFromShadingModel", "typeVersion": 1, "layout": {"x": -300.0, "y": 0.0}, "properties": {"type": "SurfaceFromShadingModelProperties", "value": {"shadingModelOverride": "Unlit"}}},
+          {"id": "00000000-0000-0e6e-0003-000000000003", "type": "Material.TextureSampleParameter2D", "typeVersion": 1, "layout": {"x": -1500.0, "y": 0.0}, "properties": {"type": "TextureSampleParameter2DProperties", "value": {"texture": {"assetId": "7ba7dc79-8f64-45c1-ac27-682afdfe55ad", "expectedClass": "Texture2D"}, "samplerType": "LinearColor", "samplerSource": "ClampWorldGroupSettings", "parameterName": "WidgetTexture", "parameterId": "62b8f4c6-9c46-4ed4-9173-f5b8201117eb"}}},
+          {"id": "00000000-0000-0e6e-0003-000000000004", "type": "Material.VectorParameter", "typeVersion": 1, "layout": {"x": -1500.0, "y": 300.0}, "properties": {"type": "VectorParameterProperties", "value": {"parameterName": "TintColorAndOpacity", "parameterId": "01a5dbbc-735e-4b01-9054-f04cd32ea6db", "defaultValue": {"r": 1.0, "g": 1.0, "b": 1.0, "a": 1.0}}}},
+          {"id": "00000000-0000-0e6e-0003-000000000005", "type": "Material.Multiply", "typeVersion": 1, "layout": {"x": -560.0, "y": 0.0}},
+          {"id": "00000000-0000-0e6e-0003-000000000013", "type": "Material.Multiply", "typeVersion": 1, "layout": {"x": -430.0, "y": 60.0}},
+          {"id": "00000000-0000-0e6e-0003-000000000009", "type": "Material.ScalarParameter", "typeVersion": 1, "layout": {"x": -1500.0, "y": 520.0}, "properties": {"type": "ScalarParameterProperties", "value": {"parameterName": "OpacityFromTexture", "parameterId": "24f75a6e-003d-4c67-aaa7-c302f131f352", "defaultValue": 1.0}}},
+          {"id": "00000000-0000-0e6e-0003-000000000010", "type": "Material.Constant", "typeVersion": 1, "layout": {"x": -1040.0, "y": 400.0}, "properties": {"type": "ConstantProperties", "value": {"r": 1.0}}},
+          {"id": "00000000-0000-0e6e-0003-000000000011", "type": "Material.LinearInterpolate", "typeVersion": 1, "layout": {"x": -820.0, "y": 420.0}},
+          {"id": "00000000-0000-0e6e-0003-000000000012", "type": "Material.Multiply", "typeVersion": 1, "layout": {"x": -560.0, "y": 420.0}}
+        ],
+        "edges": [
+          {"from": ["00000000-0000-0e6e-0003-000000000002", "Result"], "to": ["00000000-0000-0e6e-0003-000000000001", "Surface"]},
+          {"from": ["00000000-0000-0e6e-0003-000000000003", "RGB"], "to": ["00000000-0000-0e6e-0003-000000000005", "A"]},
+          {"from": ["00000000-0000-0e6e-0003-000000000004", "RGB"], "to": ["00000000-0000-0e6e-0003-000000000005", "B"]},
+          {"from": ["00000000-0000-0e6e-0003-000000000005", "Result"], "to": ["00000000-0000-0e6e-0003-000000000013", "A"]},
+          {"from": ["00000000-0000-0e6e-0003-000000000004", "A"], "to": ["00000000-0000-0e6e-0003-000000000013", "B"]},
+          {"from": ["00000000-0000-0e6e-0003-000000000013", "Result"], "to": ["00000000-0000-0e6e-0003-000000000002", "EmissiveColor"]},
+          {"from": ["00000000-0000-0e6e-0003-000000000010", "Result"], "to": ["00000000-0000-0e6e-0003-000000000011", "A"]},
+          {"from": ["00000000-0000-0e6e-0003-000000000003", "A"], "to": ["00000000-0000-0e6e-0003-000000000011", "B"]},
+          {"from": ["00000000-0000-0e6e-0003-000000000009", "Result"], "to": ["00000000-0000-0e6e-0003-000000000011", "Alpha"]},
+          {"from": ["00000000-0000-0e6e-0003-000000000011", "Result"], "to": ["00000000-0000-0e6e-0003-000000000012", "A"]},
+          {"from": ["00000000-0000-0e6e-0003-000000000004", "A"], "to": ["00000000-0000-0e6e-0003-000000000012", "B"]},
+          {"from": ["00000000-0000-0e6e-0003-000000000012", "Result"], "to": ["00000000-0000-0e6e-0003-000000000001", "Opacity"]}
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

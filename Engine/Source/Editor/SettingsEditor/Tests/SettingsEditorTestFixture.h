@@ -26,6 +26,10 @@ inline RegistryOptions MakeRegistryOptions(NamePool& pool) noexcept {
     return options;
 }
 
+// WorldTestFixtures와 SettingsEditor의 형식을 등록한다(SettingsEditorTestFixture.cpp).
+Result<void> RegisterFixtureTypes(ModuleRegistration& fixtures,
+                                  ModuleRegistration& editor) noexcept;
+
 struct SettingsFixture {
     explicit SettingsFixture(const config::ConfigContextOptions& options = {}) noexcept;
     ~SettingsFixture() noexcept;

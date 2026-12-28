@@ -67,6 +67,8 @@ Transform3f ExtractAnimationCompositionRootMotion(
 
 **root 고정.** 움직임을 뽑은 클립의 root를 pose에서 고정하지 않으면 같은 움직임이 두 번 보인다. `None`이 아니면 `rootMotion.enable`을 켠 클립의 root를 고정한다. 단일 클립은 `AnimationCompositionsOnly`에서 움직임을 쓰지 않아도 root를 고정한다. UE의 단일 노드 재생과 같다. UE의 단일 노드는 `NoRootMotionExtraction`에서도 고정하지만 Rocks의 `None`은 단일 클립의 root도 풀어 준다.
 
+이 장의 "단일 클립"은 단일 재생이 쓰는 클립이나 [애니메이션 블렌드](../AnimationBlend/06-Playback.ko.md)다. 블렌드의 움직임은 표본의 움직임을 가중대로 합친 것이다.
+
 **`Everything`의 가중.** 화면에 보이는 비율대로 섞는다.
 
 - 온몸 레이어를 지나면 앞 결과의 몫은 그 슬롯의 바탕 가중(7.1절)만큼 남고, 재생의 몫은 그 슬롯에서의 가중이다. 가산 재생의 몫도 더한다.
@@ -203,5 +205,79 @@ if (auto done = mesh.EvaluateAnimationBones(bones, transforms); !done) { return 
 - 재생 기록은 재생 중에 바꾼 섹션 연결을 8개까지 담는다. 이 제한도 네트워크로 보내는 재생에만 있다.
 - 예측 이동은 고정 tick마다 root motion을 한 번씩 뽑는다.
 - 시간 늘이기(5.5절)는 배율과 에셋만으로 정해지므로 따로 보내지 않는다. 위치를 시간으로 구하는 쪽은 받은 배율로 `AnimationCompositionStretch`를 만들어 `AnimationCompositionStart::stretch`에 넣는다. 넣지 않으면 재생기와 위치가 달라진다.
-- 재생 기록은 마지막으로 시작한 블렌드의 종류(블렌드 인, 자동 블렌드 아웃, 끊김), 시작 tick, 그때의 가중, 실제로 걸리는 시간, 곡선 종류, 본별 블렌드 프로필의 이름(7.3절)을 담는다. 늦게 접속한 쪽은 이 값을 `resume`으로 넘겨 같은 가중을 얻는다. 기록에는 커브 에셋이 없으므로, 곡선이 Custom인데 커브가 비어 있으면 컴포지션 에셋의 같은 방향 블렌드에 있는 커브를 쓴다. 에셋의 곡선도 Custom일 때만이고, 아니면 오류다. 재생할 때 따로 넘긴 커브는 네트워크로 보내지 않는다.
+- 재생 기록은 마지막으로 시작한 블렌드의 종류(블렌드 인, 자동 블렌드 아웃, 끊김), 시작 tick, 그때의 가중, 실제로 걸리는 시간, 곡선 종류, 본별 블렌드 프로필의 이름(7.3절)을 담는다. 늦게 접속한 쪽은 이 값을 `resume`으로 넘겨 같은 가중을 얻는다. 기록에는 커브 에셋이 없으므로, 곡선이 Custom인데 커브가 비어 있으면 컴포지션 에셋의 같은 방향 블렌드에 있는 커브를 쓴다. 에셋의 곡선도 Custom일 때만이고, 아니면 오류다. 재생할 때 따로 넘긴 커브는 네트워크로 보내지 않는다. `autoBlendOut`을 덮어썼으면 그 값도 기록한다.
 - 가중은 시작 가중, 지난 시간, 블렌드 시간, 곡선만으로 정해진다. 서버와 클라이언트가 같은 값을 얻도록 양쪽 모두 전송용으로 줄인 시작 가중(16비트)으로 계산한다.
+
+## 8.6 움직임이 나온 재생 읽기
+
+root motion을 고쳐 쓰는 쪽(Motion Warping)은 움직임의 값만으로는 부족하다. 어느 재생의 어느 범위에서 나왔는지 알아야 지나는 구간을 찾는다. 다음을 더한다.
+
+```cpp
+// AnimationRuntime/Composition/AnimationCompositionRootMotionSource.h
+struct AnimationCompositionRootMotionSource {
+    AnimationCompositionHandle handle;
+    SharedRef<const AnimationCompositionData> data;
+    SharedRef<const AnimationCompositionBinding> binding;
+    Span<const AnimationCompositionRange> ranges;   // 지나간 순서
+    bool isActive = true;                           // 거짓이면 블렌드 아웃 중이다
+    Transform3f motion;                             // component 공간. 가중을 곱하지 않았다
+};
+
+// SkeletalMeshComponent: 마지막으로 내놓은 움직임이 나온 재생이다.
+Span<const AnimationCompositionRootMotionSource> RootMotionSources() const noexcept;
+```
+
+- "내놓은 움직임"은 `AdvanceRootMotion`이 돌려준 값이다. 메시가 스스로 옮기는 프레임(8.3.3절)에는 옮기는 데 쓰는 값이다. 서버가 옮기는 Actor나 물리로 움직이는 root처럼 옮기지 못해 버린 값도 목록에는 있다. 움직임을 내놓지 않았으면 목록도 비어 있다. 내놓은 값이 항등인 것은 다르다. root motion이 있는 재생의 위치가 움직였으면, 제자리에서 손만 뻗는 부분처럼 이동이 0이어도 항목과 `ranges`가 있다. 구간이 그런 부분에서 끝나면 남은 거리를 거기서 마저 옮겨야 하기 때문이다.
+- 순서는 진행한 차례이고, 한 진행 안에서는 재생을 시작한 차례다. 컴포넌트가 스스로 진행해 갖고 있던 움직임(8.3.2절)을 함께 돌려주면 그 진행의 항목이 먼저 온다. 그래서 **같은 재생이 두 번 나올 수 있다.** 재생이 둘이면 앞 진행의 A와 B, 이번 진행의 A와 B 순서로 이어 붙인 것이 전체 움직임이다. 재생마다 하나로 합치면 이 순서가 바뀌고, 회전이 있으면 결과가 달라진다.
+- `AnimationCompositionsOnly`에서는 항목의 `motion`을 순서대로 이어 붙인 값이 내놓은 움직임이다. `Everything`에서는 가중으로 섞은 값이므로 같지 않다. 슬롯을 덮는 레이어가 없거나 레이어가 root를 덮지 않는 재생은 몫이 0이어도 항목이 있다. 다만 다른 것이 움직임을 내놓은 때에만 그렇다. 모두의 몫이 0이면 내놓은 움직임이 없으므로 목록도 비어 있다.
+- `ranges`에는 한 진행에서 지나간 범위를 모두 담는다. 즉시 이벤트 때문에 진행이 여러 조각으로 나뉘어도 그렇다. 움직임을 내지 않은 범위(블렌드 아웃을 시작한 뒤, 길이가 0인 범위)는 뺀다. 첫 트랙에 클립이 없거나 `rootMotion.enable`이 꺼진 부분은 남긴다. 그 부분의 움직임은 항등이다. 읽는 쪽은 범위의 `section`, `begin`, `end`만 쓴다. 경과 시간 필드(`elapsedAtBegin`, `enteredAt`, `leavesAt`)는 진행이 즉시 이벤트로 나뉘면 범위마다 기준이 다르다.
+- 그래서 `ranges`에서 다시 뽑은 움직임(8.3절)은 `motion`과 반올림 오차 안에서 같다.
+- `isActive`는 진행이 끝난 때의 상태다. 한 진행 도중에 블렌드 아웃을 시작했으면 거짓이고, `ranges`에는 그 전까지의 범위가 있다.
+- 목록은 움직임을 내놓을 때 함께 보인다. 시간을 진행하는 동안(즉시 이벤트의 처리기 안)과, 스스로 진행한 움직임을 이동이 가져가기 전에는 비어 있다. `AdvanceRootMotion`이 움직임 없이 돌아와도 비운다. 이벤트 처리기 안이라 거절한 호출은 목록을 바꾸지 않는다.
+- 진행하는 동안 처리기가 컴포넌트의 등록을 해제했으면, 그때까지의 움직임을 돌려주더라도 목록은 비어 있다. 처리기 안의 파괴는 프레임 끝으로 미뤄지므로 보통은 생기지 않는 일이고, 놓은 자료를 가리키지 않게 막아 둔 것이다.
+- 목록과 `ranges`는 컴포넌트가 갖는다(`AnimationCompositionRootMotionSourceList`). 다음에 시간을 진행하거나, leader를 따르거나, 등록을 해제할 때까지 유효하다. 재생을 정지하거나 새로 시작하는 것만으로는 바뀌지 않는다. `data`와 `binding`은 소유 참조라 끝난 재생이 지워진 뒤에도 남는다.
+- 범위나 항목을 담을 메모리를 얻지 못하면 그 재생은 그 진행에서 움직임을 내지 않고 Warning을 남긴다. 시간과 이벤트는 그대로 흐른다. 움직임만 내고 목록에서 빼면 고쳐야 할 움직임이 그대로 나간다.
+- 움직임이 없는 재생에는 비용이 없다. 버퍼는 계속 쓰므로 재생 수와 범위 수가 늘 때만 할당한다.
+
+## 8.7 한 순간의 본 변환
+
+Motion Warping은 "이 구간이 끝나는 순간 오른손이 root에서 얼마나 떨어져 있는가"를 묻는다. 재생 중인 자세가 아니라 앞으로 올 순간의 자세이므로 `EvaluateAnimationBones`(8.4절)로는 구할 수 없다.
+
+```cpp
+// AnimationRuntime/Composition/AnimationCompositionExtraction.h
+// 타임라인 position에서 첫 트랙의 자세만 볼 때 본 bone의 component 공간 변환이다.
+Result<Transform3f> ExtractAnimationCompositionBoneTransform(
+    const PoseSkeleton& skeleton, const AnimationCompositionData& composition,
+    const AnimationCompositionBinding& binding, float position, bool atSectionEnd, uint32 bone,
+    AnimationCompositionBoneScratch& scratch) noexcept;
+```
+
+- 첫 트랙만 본다. root motion이 그 트랙에서만 나오기 때문이다. 슬롯의 가중, 겹친 레이어, 단일 클립, 다른 트랙은 넣지 않는다. UE `UMotionWarpingUtilities::ExtractLocalSpacePose`도 `SlotAnimTracks[0]`만 읽는다.
+- `atSectionEnd`는 `FindAnimationCompositionClip`(7.1절)과 뜻이 같다. 두 세그먼트가 만나는 순간에 참이면 앞의 것, 거짓이면 뒤의 것이다. 구간의 끝을 읽을 때는 참을 준다. 이때 구간의 끝이 세그먼트의 경계와 마지막 자리에서 어긋나도 앞의 것을 읽는다. 트랙이 끝난 뒤에는 마지막 세그먼트의 끝 자세이고, 트랙이나 세그먼트가 없으면 기준 자세다. `position`이 0보다 작으면 0과 같고 트랙보다 길면 트랙의 끝과 같다.
+- root를 고정하지 않는다. 클립의 `rootMotion.forceRootLock`이 켜져 있으면 클립의 설정대로 고정한다. 기준 자세의 root 회전도 들어 있다.
+- 클립의 평가는 `EvaluateClipPose`를 그대로 쓴다. 리타깃과 가상 본이 화면의 자세와 같게 나온다. 그 본과 조상만 계산하고, 가상 본이면 가리키는 본도 계산한다. 가산 클립은 기준 자세에 얹은 자세를 준다. UE는 차이값을 자세처럼 돌려준다.
+- `AnimationCompositionBoneScratch`는 자세의 작업 버퍼다. 하나를 계속 쓰면 본 수가 늘 때만 할당한다. 계산할 본의 목록은 부를 때마다 다시 만들며, 이때 작은 할당이 있다. `PoseSkeleton`에는 바뀐 것을 알릴 번호가 없어서, 목록을 남겨 두면 메시를 바꾼 뒤 앞 메시의 목록으로 계산할 수 있다. Motion Warping은 구간을 시작할 때 한 번만 부르므로 비용은 문제가 되지 않는다.
+- 오류: `bone`이 범위 밖이거나 `position`이 유한하지 않으면 `InvalidArgument`, 할당 실패.
+
+## 8.8 이벤트의 설정
+
+지금 이벤트는 이름과 종류만 갖는다. "이 구간에서 목표 A에 맞춘다"처럼 값이 필요한 이벤트를 위해 자리를 더한다(UE에서는 notify 객체의 속성이다).
+
+```cpp
+// Animation/ClipEventSettings.h: 이벤트에 싣는 설정의 바탕이다. 파생 struct가 필드를 더한다.
+ROCKS_STRUCT()
+struct ClipEventSettings { ROCKS_GENERATED_BODY() };
+
+// ClipEvent에 더하는 필드다. 비어 있으면 설정이 없는 이벤트다.
+ROCKS_PROPERTY(Edit, Category = "Anim Notify Event")
+InstancedStruct<ClipEventSettings> settings;
+```
+
+- 클립과 컴포지션의 이벤트에 모두 쓴다. 파생 struct는 기능을 가진 모듈에 둔다. `Animation` 모듈은 바탕만 안다.
+- 담을 수 있는 필드는 `InstancedStruct`의 규칙을 따른다. 에셋은 `ObjectRef`로 담을 수 없으므로 `SoftObjectRef`를 쓴다.
+- 컴포넌트의 처리기는 `SkeletalMeshClipEvent::settings`로 읽는다(`event.settings ? event.settings->Get<MotionWarpEventSettings>() : nullptr`). 재생 자료 안의 값을 가리키는 포인터이고, 설정이 없는 이벤트와 상태 기계의 알림이면 null이다. 복사하지 않으므로 처리기가 도는 동안만 유효하다. 앞 처리기가 에셋을 바꿔도 그 이벤트를 다 낼 때까지는 유효하다. 재생기의 `AnimationCompositionEvent::event`에서도 읽는다. Sparks 이벤트에는 아직 내놓지 않는다.
+- **복사.** `InstancedStruct`는 이동 전용이라 `ClipEvent`도 이동 전용이 된다. 깊은 복사는 `Result<ClipEvent> CloneClipEvent(const ClipEvent&, Allocator&)`가 한다. 목록은 `CopyClipEvents`가 뒤에 덧붙이고, 새 값은 받는 배열의 할당기로 만든다. 재생 자료를 만드는 곳과 편집 초안(`AnimationEventDraft`, `AnimationCompositionDraft`)이 이것을 쓴다. 임포트와 정렬은 옮긴다. 그래서 초안의 `SetEvent`도 메모리가 모자라 실패할 수 있고, 그때 초안은 그대로다. 편집 초안의 되돌리기와 붙여넣기도 설정을 지킨다.
+- **재생 자료의 수명.** 설정은 자기 타입의 등록을 붙잡는다. 설정이 든 재생 자료가 남아 있으면 그 타입을 가진 플러그인은 내릴 수 없다(`Busy`). 재생 자료는 만든 `TypeRegistry`보다 먼저 사라져야 한다. 지금도 World와 컴포넌트가 갖고 있어 이 순서를 지킨다. 재생 자료를 마지막으로 놓는 스레드가 소유 스레드가 아니어도 된다. `TypeRegistry`는 등록을 붙잡고 놓는 것을 잠금 안에서 센다.
+- **모르는 타입.** 저장된 설정의 타입이 등록되어 있지 않으면 에셋의 로드가 실패한다. 설정만 버리고 재생하면 목표에 닿지 않는 애니메이션이 조용히 나온다.
+- **빠른 확인.** `AnimationCompositionData`와 `AnimationClipData`는 `hasEventSettings`를 갖는다. 설정이 없는 재생에서 구간을 찾으려고 이벤트를 훑지 않게 한다. 컴포지션의 값은 자체 이벤트만 센다.
+- **임포트.** UE notify의 속성은 지금처럼 버리고 `EventPropertiesDropped`로 알린다. 종류마다 옮기는 것은 그 기능의 단계에서 한다. 다시 임포트할 때 Rocks에서 넣은 설정은 이벤트의 다른 편집 값과 같은 규칙으로 지키거나 바꾼다.

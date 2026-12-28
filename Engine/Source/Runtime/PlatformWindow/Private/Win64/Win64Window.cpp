@@ -11,6 +11,8 @@
 #include <PlatformWindow/Window.h>
 #include <PlatformWindow/MouseLockArea.h>
 
+#include "../Common/DisplayFocus.h"
+#include "../Common/DisplayMode.h"
 #include "../Common/GamepadMotorMapping.h"
 #include "../Common/ModifierLatch.h"
 #include "../Common/PointerLock.h"
@@ -20,6 +22,7 @@
 #include "../Common/TextInputSession.h"
 #include "Win64Accessibility.h"
 #include "Win64FileDropTarget.h"
+#include "Win64FrontWindow.h"
 #include "Win64TextServices.h"
 
 #include <Platform/Win64/WindowsHeadersBegin.h>
@@ -387,6 +390,7 @@ public:
         Unlink();
         StopRawInput();
         ReleaseMouseClip();
+        RestoreDisplay();
         DisableOsFileDrag();
         // TSF 문서를 창보다 먼저 뗀다(창 문서 연결을 되돌린다).
         textServices_.Shutdown();
@@ -740,6 +744,7 @@ public:
         // 키를 누르지 않고 마우스만 써도 놓친 modifier 뗌이 풀린다(23.5a절).
         for (Win64Window* window = threadWindows; window; window = window->next_) {
             window->ReconcileModifiers();
+            window->SettleDisplay();
         }
     }
 
@@ -812,10 +817,16 @@ public:
             AdjustWindowRectEx(&rectangle, style, FALSE, 0);
         }
 
-        int x = desc.useDesktopPosition
+        // 저장해 둔 자리가 화면 밖이면(모니터를 뺐다) 자리를 버린다(UE SWindow::Construct).
+        const RECT screens = VirtualScreen();
+        const bool useDesktopPosition =
+            desc.useDesktopPosition &&
+            (!desc.requireOnScreen ||
+             PtInRect(&screens, {desc.desktopPosition.x, desc.desktopPosition.y}));
+        int x = useDesktopPosition
                     ? desc.desktopPosition.x + (desc.positionClientOrigin ? rectangle.left : 0)
                     : CW_USEDEFAULT;
-        int y = desc.useDesktopPosition
+        int y = useDesktopPosition
                     ? desc.desktopPosition.y + (desc.positionClientOrigin ? rectangle.top : 0)
                     : CW_USEDEFAULT;
         LONG createWidth = rectangle.right - rectangle.left;
@@ -826,7 +837,7 @@ public:
             desc.owner ? static_cast<HWND>(desc.owner->NativeHandle().window) : nullptr;
         // owner 가운데면 처음부터 owner 모니터의 DPI 크기로 그 자리에 만든다(숨긴 창은 다른
         // 모니터로 옮겨도 WM_DPICHANGED를 받지 않는다).
-        const bool centerOwner = desc.centerOnOwner && owner && !desc.useDesktopPosition;
+        const bool centerOwner = desc.centerOnOwner && owner && !useDesktopPosition;
         if (centerOwner) {
             const UINT ownerDpi =
                 GetDpiForWindow(owner) != 0 ? GetDpiForWindow(owner) : USER_DEFAULT_SCREEN_DPI;
@@ -875,14 +886,14 @@ public:
         const UINT dpi = windowDpi != 0 ? windowDpi : USER_DEFAULT_SCREEN_DPI;
         dpiScale_ = static_cast<float>(dpi) / static_cast<float>(USER_DEFAULT_SCREEN_DPI);
         ApplyIcons(desc.icons, dpi);
-        const bool center = desc.centerInWorkArea && !desc.useDesktopPosition && !centerOwner;
+        const bool center = desc.centerInWorkArea && !useDesktopPosition && !centerOwner;
         if (centerOwner) {
             RECT client{};
             if (GetClientRect(window_, &client)) {
                 width_ = static_cast<uint32>(client.right - client.left);
                 height_ = static_cast<uint32>(client.bottom - client.top);
             }
-        } else if (center || dpi != USER_DEFAULT_SCREEN_DPI) {
+        } else if (center || dpi != USER_DEFAULT_SCREEN_DPI || desc.requireOnScreen) {
             RECT scaled = {0, 0, MulDiv(static_cast<int>(desc.width), dpi, USER_DEFAULT_SCREEN_DPI),
                            MulDiv(static_cast<int>(desc.height), dpi, USER_DEFAULT_SCREEN_DPI)};
             if (!customFrame_) {
@@ -894,6 +905,11 @@ public:
             int top = 0;
             LONG width = scaled.right - scaled.left;
             LONG height = scaled.bottom - scaled.top;
+            if (desc.requireOnScreen) {
+                width = math::Min(width, screens.right - screens.left);
+                height = math::Min(height, screens.bottom - screens.top);
+            }
+
             if (center) {
                 MONITORINFO monitor{};
                 monitor.cbSize = sizeof(monitor);
@@ -909,7 +925,7 @@ public:
                 height = height < workHeight ? height : workHeight;
                 left = work.left + (workWidth - width) / 2;
                 top = work.top + (workHeight - height) / 2;
-            } else if (desc.useDesktopPosition && desc.positionClientOrigin) {
+            } else if (useDesktopPosition && desc.positionClientOrigin) {
                 // client 원점이 desktopPosition에 오도록 비client 두께만큼 옮긴다.
                 left = desc.desktopPosition.x + scaled.left;
                 top = desc.desktopPosition.y + scaled.top;
@@ -1459,17 +1475,147 @@ public:
 
     Result<void> SetWindowMode(WindowMode mode) noexcept override {
         AssertOwnerThread();
-        // 독점 전체 화면은 렌더러 스왑 체인 몫이라 Fullscreen도 테두리 없는 전체 화면이다(19.2절).
-        const bool fullscreen = mode != WindowMode::Windowed;
-        if (fullscreen != (fullscreenStyle_ != 0)) {
+        if (mode == GetWindowMode()) {
+            return Result<void>::Success();
+        }
+
+        // 창의 자리는 원래 해상도에서 기억하고 되돌린다: 들어갈 때는 테두리를 먼저 없애고, 나올
+        // 때는 해상도를 먼저 되돌린다(19.2절).
+        RestoreDisplay();
+        ownsDisplay_ = false;
+        const bool covered = fullscreenStyle_ != 0;
+        if ((mode != WindowMode::Windowed) != covered) {
             ToggleBorderlessFullscreen();
         }
 
+        if (mode == WindowMode::Fullscreen) {
+            if (auto taken = TakeDisplay(fullscreenSize_); !taken) {
+                if (!covered) {
+                    ToggleBorderlessFullscreen();
+                }
+
+                return taken;
+            }
+
+            ownsDisplay_ = true;
+        }
+
+        CoverMonitor();
         return Result<void>::Success();
     }
 
     WindowMode GetWindowMode() const noexcept override {
-        return fullscreenStyle_ != 0 ? WindowMode::WindowedFullscreen : WindowMode::Windowed;
+        if (fullscreenStyle_ == 0) {
+            return WindowMode::Windowed;
+        }
+
+        return ownsDisplay_ ? WindowMode::Fullscreen : WindowMode::WindowedFullscreen;
+    }
+
+    Result<void> SetFullscreenSize(IntVec2 size) noexcept override {
+        AssertOwnerThread();
+        if (size == fullscreenSize_) {
+            return Result<void>::Success();
+        }
+
+        if (GetWindowMode() == WindowMode::Fullscreen) {
+            if (auto taken = TakeDisplay(size); !taken) {
+                return taken;
+            }
+
+            CoverMonitor();
+        } else if (size != IntVec2() && !SupportsFullscreenSize(size, CurrentMonitor)) {
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
+
+        fullscreenSize_ = size;
+        return Result<void>::Success();
+    }
+
+    bool SupportsFullscreenSize(IntVec2 size, uint32 index) const noexcept override {
+        AssertOwnerThread();
+        const MonitorList& monitors = KnownMonitors();
+        const uint32 place = index != CurrentMonitor ? index : MonitorIndex();
+        if (place >= monitors.count) {
+            return false;
+        }
+
+        DisplaySizes& sizes = knownSizes_[place];
+        if (!sizes.read) {
+            ReadDisplaySizes(monitors.items[place].szDevice, sizes);
+        }
+
+        for (uint32 known = 0; known < sizes.count; ++known) {
+            if (sizes.items[known] == size) {
+                return true;
+            }
+        }
+
+        DEVMODEW mode{};
+        return sizes.more && FindDisplayMode(monitors.items[place].szDevice, size, mode);
+    }
+
+    uint32 MonitorCount() const noexcept override {
+        AssertOwnerThread();
+        return math::Max(KnownMonitors().count, 1u);
+    }
+
+    uint32 MonitorIndex() const noexcept override {
+        AssertOwnerThread();
+        MONITORINFOEXW monitor{};
+        const MonitorList& monitors = KnownMonitors();
+        if (monitors.count == 0) {
+            return 0;
+        }
+
+        return FindMonitor(monitor) ? math::Min(monitors.Find(monitor.szDevice), monitors.count - 1)
+                                    : 0;
+    }
+
+    Result<void> MoveToMonitor(uint32 index) noexcept override {
+        AssertOwnerThread();
+        MonitorList monitors = ListMonitors();
+        if (index >= monitors.count) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (index == MonitorIndex()) {
+            return Result<void>::Success();
+        }
+
+        const bool owned = ownsDisplay_;
+        if (owned && fullscreenSize_ != IntVec2() &&
+            !SupportsFullscreenSize(fullscreenSize_, index)) {
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
+
+        // 해상도를 되돌리면 옆 모니터의 자리도 바뀌므로 다시 읽는다.
+        const MONITORINFOEXW chosen = monitors.items[index];
+        RestoreDisplay();
+        monitors = ListMonitors();
+        const uint32 found = monitors.Find(chosen.szDevice);
+        if (found >= monitors.count) {
+            return Result<void>::Failure(ErrorCode::DependencyFailed);
+        }
+
+        const MONITORINFOEXW& target = monitors.items[found];
+        if (fullscreenStyle_ == 0) {
+            MoveWindowed(target);
+            return Result<void>::Success();
+        }
+
+        const RECT& bounds = target.rcMonitor;
+        SetWindowPos(window_, nullptr, bounds.left, bounds.top, bounds.right - bounds.left,
+                     bounds.bottom - bounds.top, SWP_NOZORDER | SWP_NOACTIVATE);
+        MovePlacement(target);
+        Result<void> taken = Result<void>::Success();
+        if (owned) {
+            taken = TakeDisplay(fullscreenSize_);
+            ownsDisplay_ = static_cast<bool>(taken);
+        }
+
+        CoverMonitor();
+        return taken;
     }
 
     // 최대화된 client 사각형에서 자동 숨김 작업 표시줄이 붙은 가장자리를 1 px 남긴다. 창이 화면을
@@ -1522,6 +1668,56 @@ public:
         return IsZoomed(window_) != FALSE;
     }
 
+    Result<WindowPlacement> RestoredPlacement() const noexcept override {
+        const bool fullscreen = fullscreenStyle_ != 0;
+        if (!fullscreen && !IsZoomed(window_) && !IsIconic(window_)) {
+            return Window::RestoredPlacement();
+        }
+
+        WINDOWPLACEMENT placement{};
+        placement.length = sizeof(placement);
+        MONITORINFO monitor{};
+        monitor.cbSize = sizeof(monitor);
+        if (fullscreen) {
+            placement = windowedPlacement_;
+        } else if (!GetWindowPlacement(window_, &placement)) {
+            return Result<WindowPlacement>::Failure(ErrorCode::DependencyFailed);
+        }
+
+        // rcNormalPosition은 작업 영역 기준이다(도구 창이 아닌 창). 화면 좌표로 바꾼다.
+        if (!GetMonitorInfoW(MonitorFromWindow(window_, MONITOR_DEFAULTTONEAREST), &monitor)) {
+            return Result<WindowPlacement>::Failure(ErrorCode::DependencyFailed);
+        }
+
+        RECT client = placement.rcNormalPosition;
+        OffsetRect(&client, monitor.rcWork.left - monitor.rcMonitor.left,
+                   monitor.rcWork.top - monitor.rcMonitor.top);
+        if (!customFrame_) {
+            RECT frame{};
+            const auto style = static_cast<DWORD>(
+                fullscreen ? fullscreenStyle_ : GetWindowLongPtrW(window_, GWL_STYLE));
+            if (!AdjustWindowRectExForDpi(&frame, style, FALSE, 0, GetDpiForWindow(window_))) {
+                return Result<WindowPlacement>::Failure(ErrorCode::DependencyFailed);
+            }
+
+            client = {client.left - frame.left, client.top - frame.top, client.right - frame.right,
+                      client.bottom - frame.bottom};
+        }
+
+        return Result<WindowPlacement>::Success(
+            {.desktopPosition = {static_cast<int32>(client.left), static_cast<int32>(client.top)},
+             .size = Vec2(static_cast<float>(client.right - client.left),
+                          static_cast<float>(client.bottom - client.top)) /
+                     DpiScale(),
+             .maximized = placement.showCmd == SW_SHOWMAXIMIZED ||
+                          (placement.showCmd == SW_SHOWMINIMIZED &&
+                           (placement.flags & WPF_RESTORETOMAXIMIZED) != 0)});
+    }
+
+    bool IsShown() const noexcept override {
+        return IsWindowVisible(window_) != FALSE;
+    }
+
     bool IsActive() const noexcept override {
         return active_;
     }
@@ -1571,10 +1767,26 @@ public:
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
-        // 논리 크기를 창 DPI로 바꾸고 OS 테두리 두께를 더한다(직접 그린 창은 client와 같다).
-        const UINT windowDpi = GetDpiForWindow(window_);
-        const UINT dpi = windowDpi != 0 ? windowDpi : USER_DEFAULT_SCREEN_DPI;
-        RECT scaled = {0, 0, ScaleUpForDpi(width, dpi), ScaleUpForDpi(height, dpi)};
+        // 논리 크기를 창 DPI로 바꾸고 OS 테두리 두께를 더한다(직접 그린 창은 client와 같다). DPI는
+        // DpiScale()과 같은 값이다: 부르는 쪽이 픽셀을 논리 크기로 바꿀 때 쓴 값이 그것이다.
+        const UINT dpi =
+            static_cast<UINT>(math::Round(dpiScale_ * static_cast<float>(USER_DEFAULT_SCREEN_DPI)));
+        return ResizeClient(ScaleUpForDpi(width, dpi), ScaleUpForDpi(height, dpi), dpi);
+    }
+
+    Result<void> SetClientPixels(IntVec2 size) noexcept override {
+        if (size.x <= 0 || size.y <= 0) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        return ResizeClient(size.x, size.y,
+                            static_cast<UINT>(math::Round(
+                                dpiScale_ * static_cast<float>(USER_DEFAULT_SCREEN_DPI))));
+    }
+
+    // client를 픽셀 크기로 바꾼다. OS 테두리의 두께는 dpi로 정한다.
+    Result<void> ResizeClient(LONG width, LONG height, UINT dpi) noexcept {
+        RECT scaled = {0, 0, width, height};
         if (!customFrame_) {
             const DWORD style = static_cast<DWORD>(GetWindowLongPtrW(window_, GWL_STYLE));
             if (!AdjustWindowRectExForDpi(&scaled, style, FALSE, 0, dpi)) {
@@ -1584,6 +1796,35 @@ public:
 
         if (!SetWindowPos(window_, nullptr, 0, 0, scaled.right - scaled.left,
                           scaled.bottom - scaled.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE)) {
+            return Result<void>::Failure(ErrorCode::DependencyFailed);
+        }
+
+        // 전체 화면에서 막 돌아온 창은 배율이 돌아올 때 기억한 자리를 다시 쓴다. 새 크기를
+        // 기억한다.
+        if (placementPending_) {
+            (void)GetWindowPlacement(window_, &windowedPlacement_);
+        }
+
+        return Result<void>::Success();
+    }
+
+    Result<void> SetClientArea(const IntRect& area) noexcept override {
+        if (area.max.x <= area.min.x || area.max.y <= area.min.y) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        RECT placed = {area.min.x, area.min.y, area.max.x, area.max.y};
+        if (!customFrame_) {
+            const UINT windowDpi = GetDpiForWindow(window_);
+            const DWORD style = static_cast<DWORD>(GetWindowLongPtrW(window_, GWL_STYLE));
+            if (!AdjustWindowRectExForDpi(&placed, style, FALSE, 0,
+                                          windowDpi != 0 ? windowDpi : USER_DEFAULT_SCREEN_DPI)) {
+                return Result<void>::Failure(ErrorCode::DependencyFailed);
+            }
+        }
+
+        if (!SetWindowPos(window_, nullptr, placed.left, placed.top, placed.right - placed.left,
+                          placed.bottom - placed.top, SWP_NOZORDER | SWP_NOACTIVATE)) {
             return Result<void>::Failure(ErrorCode::DependencyFailed);
         }
 
@@ -1625,6 +1866,18 @@ public:
         ShowWindow(window_, TakeFirstShowCommand(IsIconic(window_) ? SW_RESTORE : SW_SHOW));
         UpdateWindow(window_);
         (void)SetForegroundWindow(window_);
+        // 숨은 동안 이미 활성 창이었으면 WM_ACTIVATE가 다시 오지 않는다.
+        if (IsInFront()) {
+            HandleActivation();
+        }
+    }
+
+    // 모든 모니터를 감싼 사각형이다(화면 좌표).
+    static RECT VirtualScreen() noexcept {
+        const int left = GetSystemMetrics(SM_XVIRTUALSCREEN);
+        const int top = GetSystemMetrics(SM_YVIRTUALSCREEN);
+        return {left, top, left + GetSystemMetrics(SM_CXVIRTUALSCREEN),
+                top + GetSystemMetrics(SM_CYVIRTUALSCREEN)};
     }
 
     // 처음 보이는 명령이다: 처음 최대화가 남았으면 SW_SHOWMAXIMIZED로 한 번만 바꾼다
@@ -2024,12 +2277,399 @@ private:
         return regionMap_.inputBlocked;
     }
 
+    // 데스크톱의 모니터다. OS가 붙인 장치 번호의 순서다(\\.\DISPLAY2가 \\.\DISPLAY10보다 앞).
+    struct MonitorList {
+        static constexpr uint32 MaxCount = 16;
+
+        // 그 장치의 자리다. 없으면 count다.
+        uint32 Find(const wchar_t* device) const noexcept {
+            uint32 index = 0;
+            while (index < count && CompareStringOrdinal(items[index].szDevice, -1, device, -1,
+                                                         TRUE) != CSTR_EQUAL) {
+                ++index;
+            }
+
+            return index;
+        }
+
+        MONITORINFOEXW items[MaxCount];
+        uint32 count = 0;
+    };
+
+    static bool IsDeviceBefore(const wchar_t* left, const wchar_t* right) noexcept {
+        const int leftLength = lstrlenW(left);
+        const int rightLength = lstrlenW(right);
+        return leftLength != rightLength
+                   ? leftLength < rightLength
+                   : CompareStringOrdinal(left, -1, right, -1, TRUE) == CSTR_LESS_THAN;
+    }
+
+    static BOOL CALLBACK CollectMonitor(HMONITOR handle, HDC, LPRECT, LPARAM context) noexcept {
+        auto& list = *reinterpret_cast<MonitorList*>(context);
+        MONITORINFOEXW monitor{};
+        monitor.cbSize = sizeof(monitor);
+        if (GetMonitorInfoW(handle, &monitor) == FALSE) {
+            return TRUE;
+        }
+
+        uint32 place = list.count;
+        while (place > 0 && IsDeviceBefore(monitor.szDevice, list.items[place - 1].szDevice)) {
+            list.items[place] = list.items[place - 1];
+            --place;
+        }
+
+        list.items[place] = monitor;
+        ++list.count;
+        return list.count < MonitorList::MaxCount ? TRUE : FALSE;
+    }
+
+    static MonitorList ListMonitors() noexcept {
+        MonitorList list;
+        (void)EnumDisplayMonitors(nullptr, nullptr, &CollectMonitor,
+                                  reinterpret_cast<LPARAM>(&list));
+        return list;
+    }
+
+    // 모니터 하나의 해상도다. OS에 모드를 하나씩 묻는 데 모니터에 따라 수십 ms가 걸리므로 한 번
+    // 읽어 둔다.
+    struct DisplaySizes {
+        static constexpr uint32 MaxCount = 96;
+
+        IntVec2 items[MaxCount];
+        uint32 count = 0;
+        bool read = false;
+        // 자리가 모자라 다 담지 못했다.
+        bool more = false;
+    };
+
+    // 물어볼 때 쓰는 모니터 목록이다. 구성이 바뀌면(WM_DISPLAYCHANGE) 다시 읽는다. 해상도를 바꾸는
+    // 도중의 코드는 OS에 바로 묻는다(ListMonitors).
+    const MonitorList& KnownMonitors() const noexcept {
+        if (!monitorsKnown_) {
+            knownMonitors_ = ListMonitors();
+            for (DisplaySizes& sizes : knownSizes_) {
+                sizes = DisplaySizes{};
+            }
+
+            monitorsKnown_ = true;
+        }
+
+        return knownMonitors_;
+    }
+
+    static void ReadDisplaySizes(const wchar_t* device, DisplaySizes& sizes) noexcept {
+        sizes.read = true;
+        DEVMODEW chosen{};
+        if (!ReadChosenMode(device, chosen)) {
+            return;
+        }
+
+        DEVMODEW mode{};
+        mode.dmSize = sizeof(mode);
+        for (DWORD index = 0; EnumDisplaySettingsExW(device, index, &mode, 0) != FALSE; ++index) {
+            const IntVec2 size(static_cast<int32>(mode.dmPelsWidth),
+                               static_cast<int32>(mode.dmPelsHeight));
+            // 같은 해상도의 주사율은 이어서 온다.
+            if (mode.dmBitsPerPel != chosen.dmBitsPerPel ||
+                (sizes.count > 0 && sizes.items[sizes.count - 1] == size)) {
+                continue;
+            }
+
+            if (sizes.count == DisplaySizes::MaxCount) {
+                sizes.more = true;
+                return;
+            }
+
+            sizes.items[sizes.count++] = size;
+        }
+    }
+
+    // 사용자가 정해 둔 표시 모드다. 없으면 지금 모드다.
+    static bool ReadChosenMode(const wchar_t* device, DEVMODEW& chosen) noexcept {
+        chosen.dmSize = sizeof(chosen);
+        return EnumDisplaySettingsExW(device, ENUM_REGISTRY_SETTINGS, &chosen, 0) != FALSE ||
+               EnumDisplaySettingsExW(device, ENUM_CURRENT_SETTINGS, &chosen, 0) != FALSE;
+    }
+
+    // 보통 창을 모니터의 작업 영역 가운데로 옮긴다. 최대화한 창은 거기서 다시 최대화한다.
+    void MoveWindowed(const MONITORINFOEXW& target) noexcept {
+        const bool maximized = IsZoomed(window_) != FALSE;
+        if (maximized || IsIconic(window_)) {
+            ShowWindow(window_, SW_RESTORE);
+        }
+
+        placementPending_ = false;
+        // 옮기는 동안 배율이 바뀌면 크기도 바뀌므로(WM_DPICHANGED) 한 번 더 가운데에 놓는다.
+        for (int32 pass = 0; pass < 2; ++pass) {
+            RECT own{};
+            if (!GetWindowRect(window_, &own)) {
+                break;
+            }
+
+            const RECT& work = target.rcWork;
+            const LONG left =
+                math::Max(work.left, (work.left + work.right - (own.right - own.left)) / 2);
+            const LONG top =
+                math::Max(work.top, (work.top + work.bottom - (own.bottom - own.top)) / 2);
+            SetWindowPos(window_, nullptr, left, top, 0, 0,
+                         SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+
+        if (maximized) {
+            ShowWindow(window_, SW_MAXIMIZE);
+        }
+    }
+
+    // 전체 화면에서 돌아올 자리를 창을 옮긴 모니터의 가운데로 옮긴다. 크기는 그 배율로 바꾼다.
+    void MovePlacement(const MONITORINFOEXW& target) noexcept {
+        RECT& normal = windowedPlacement_.rcNormalPosition;
+        const float ratio = dpiScale_ / placementScale_;
+        const LONG width =
+            static_cast<LONG>(math::Round(static_cast<float>(normal.right - normal.left) * ratio));
+        const LONG height =
+            static_cast<LONG>(math::Round(static_cast<float>(normal.bottom - normal.top) * ratio));
+        // rcNormalPosition은 작업 영역이 모니터의 왼쪽 위에서 시작한다고 본 좌표다.
+        const LONG workWidth = target.rcWork.right - target.rcWork.left;
+        const LONG workHeight = target.rcWork.bottom - target.rcWork.top;
+        normal.left = target.rcMonitor.left + math::Max<LONG>(0, (workWidth - width) / 2);
+        normal.top = target.rcMonitor.top + math::Max<LONG>(0, (workHeight - height) / 2);
+        normal.right = normal.left + width;
+        normal.bottom = normal.top + height;
+        placementScale_ = dpiScale_;
+        placementPending_ = false;
+    }
+
+    static DisplayMode ToDisplayMode(const DEVMODEW& mode) noexcept {
+        return {{static_cast<int32>(mode.dmPelsWidth), static_cast<int32>(mode.dmPelsHeight)},
+                static_cast<uint32>(mode.dmBitsPerPel),
+                static_cast<uint32>(mode.dmDisplayFrequency)};
+    }
+
+    // 창의 모니터다. 해상도를 바꾼 동안은 바꾼 모니터다: 해상도가 줄면 창의 옛 사각형이 옆 모니터에
+    // 더 많이 걸쳐, 창의 자리로 찾으면 엉뚱한 모니터를 덮는다.
+    bool FindMonitor(MONITORINFOEXW& monitor) const noexcept {
+        if (changedDisplay_[0] != L'\0') {
+            const MonitorList monitors = ListMonitors();
+            const uint32 changed = monitors.Find(changedDisplay_);
+            if (changed < monitors.count) {
+                monitor = monitors.items[changed];
+                return true;
+            }
+        }
+
+        monitor.cbSize = sizeof(monitor);
+        return GetMonitorInfoW(MonitorFromWindow(window_, MONITOR_DEFAULTTONEAREST), &monitor) !=
+               FALSE;
+    }
+
+    // 모니터가 가진 해상도 size의 표시 모드다. 주사율은 사용자가 정해 둔 값이 있으면 그것, 없으면
+    // 가장 높은 값이다. 지금 값은 이 창이 낮춘 것일 수 있어 보지 않는다.
+    static bool FindDisplayMode(const wchar_t* device, IntVec2 size, DEVMODEW& found) noexcept {
+        DEVMODEW chosen{};
+        if (!ReadChosenMode(device, chosen)) {
+            return false;
+        }
+
+        bool any = false;
+        DEVMODEW mode{};
+        mode.dmSize = sizeof(mode);
+        for (DWORD index = 0; EnumDisplaySettingsExW(device, index, &mode, 0) != FALSE; ++index) {
+            if (static_cast<int32>(mode.dmPelsWidth) != size.x ||
+                static_cast<int32>(mode.dmPelsHeight) != size.y ||
+                mode.dmBitsPerPel != chosen.dmBitsPerPel) {
+                continue;
+            }
+
+            const bool same = mode.dmDisplayFrequency == chosen.dmDisplayFrequency;
+            if (!any || same || mode.dmDisplayFrequency > found.dmDisplayFrequency) {
+                found = mode;
+                any = true;
+            }
+
+            if (same) {
+                break;
+            }
+        }
+
+        return any;
+    }
+
+    // 이 프로세스가 앞에 있고 창이 보이는지다.
+    bool IsInFront() const noexcept {
+        DWORD process = 0;
+        const HWND front = GetForegroundWindow();
+        return front != nullptr && IsWindowVisible(window_) != FALSE &&
+               GetWindowThreadProcessId(front, &process) != 0 && process == GetCurrentProcessId();
+    }
+
+    // Fullscreen의 해상도를 잡는다. 아직 앞에 나오지 않은 창(숨긴 채 만든 창)은 쓸 수 있는
+    // 해상도인지만 보고, 앞에 나올 때 바꾼다(HandleActivation): 사용자가 다른 일을 하는 동안
+    // 모니터를 바꾸지 않는다.
+    Result<void> TakeDisplay(IntVec2 size) noexcept {
+        if (size == IntVec2() || IsInFront()) {
+            return ChangeDisplay(size);
+        }
+
+        return SupportsFullscreenSize(size, CurrentMonitor)
+                   ? Result<void>::Success()
+                   : Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    // 창이 놓인 모니터의 해상도를 바꾼다. (0, 0)은 원래 해상도다. 프로세스가 죽으면 OS가 되돌린다.
+    Result<void> ChangeDisplay(IntVec2 size) noexcept {
+        if (size == IntVec2()) {
+            RestoreDisplay();
+            return Result<void>::Success();
+        }
+
+        MONITORINFOEXW monitor{};
+        DEVMODEW mode{};
+        if (!FindMonitor(monitor)) {
+            return Result<void>::Failure(ErrorCode::DependencyFailed);
+        }
+
+        if (!FindDisplayMode(monitor.szDevice, size, mode)) {
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
+
+        // 사용자가 정해 둔 해상도면 이 창이 바꾼 것부터 되돌린다. 되돌린 것도 모니터를 바꾼 것이다.
+        DEVMODEW chosen{};
+        (void)ReadChosenMode(monitor.szDevice, chosen);
+        if (changedDisplay_[0] != L'\0' &&
+            IsSameDisplaySize(ToDisplayMode(mode), ToDisplayMode(chosen))) {
+            RestoreDisplay();
+            displayFocus_.NoteChanged(MonotonicNanoseconds());
+        }
+
+        // 이미 그 모드면 바꾸지 않는다. 같은 모드로 바꾸라고 하면 화면은 그대로인데 렌더 lane이
+        // 전체 화면을 벗어날 때까지 멈추는 컴퓨터가 있다(RTX 3070 Ti — Troubleshooting 6.10).
+        DEVMODEW now{};
+        now.dmSize = sizeof(now);
+        if (EnumDisplaySettingsExW(monitor.szDevice, ENUM_CURRENT_SETTINGS, &now, 0) != FALSE &&
+            IsDisplayReady(ToDisplayMode(mode), ToDisplayMode(now), ToDisplayMode(chosen))) {
+            displayTaken_ = true;
+            Log::Info(LogPlatformWindow, "The monitor already runs at {Width}x{Height}, {Rate} Hz",
+                      size.x, size.y, static_cast<uint32>(now.dmDisplayFrequency));
+            return Result<void>::Success();
+        }
+
+        mode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL | DM_DISPLAYFREQUENCY;
+        // 바꾸는 동안 OS가 창 프로시저를 부른다. 그 안에서 다시 바꾸지 않는다.
+        changingDisplay_ = true;
+        const LONG changed =
+            ChangeDisplaySettingsExW(monitor.szDevice, &mode, nullptr, CDS_FULLSCREEN, nullptr);
+        changingDisplay_ = false;
+        displayFocus_.NoteChanged(MonotonicNanoseconds());
+        if (changed != DISP_CHANGE_SUCCESSFUL) {
+            Log::Warning(LogPlatformWindow,
+                         "The monitor could not change to {Width}x{Height} (result {Result})",
+                         size.x, size.y, static_cast<int32>(changed));
+            return Result<void>::Failure(ErrorCode::DependencyFailed);
+        }
+
+        static_assert(sizeof(changedDisplay_) == sizeof(monitor.szDevice));
+        MemoryCopy(changedDisplay_, monitor.szDevice, sizeof(changedDisplay_));
+        displayTaken_ = true;
+        Log::Info(LogPlatformWindow, "The monitor changed to {Width}x{Height} at {Rate} Hz", size.x,
+                  size.y, static_cast<uint32>(mode.dmDisplayFrequency));
+        return Result<void>::Success();
+    }
+
+    // 바꾼 해상도를 사용자가 정해 둔 값으로 되돌린다. 바꾸지 않았으면 아무것도 하지 않는다.
+    void RestoreDisplay() noexcept {
+        displayTaken_ = false;
+        if (changedDisplay_[0] == L'\0') {
+            return;
+        }
+
+        changingDisplay_ = true;
+        (void)ChangeDisplaySettingsExW(changedDisplay_, nullptr, nullptr, 0, nullptr);
+        changingDisplay_ = false;
+        changedDisplay_[0] = L'\0';
+        Log::Info(LogPlatformWindow, "The monitor returned to its own resolution");
+    }
+
+    // 전체 화면 창을 지금 모니터 크기에 맞춘다. 내려진 창은 올라올 때 맞춘다(WM_SIZE).
+    void CoverMonitor() noexcept {
+        MONITORINFOEXW monitor{};
+        RECT now{};
+        if (fullscreenStyle_ == 0 || IsIconic(window_) || !FindMonitor(monitor) ||
+            !GetWindowRect(window_, &now) || EqualRect(&now, &monitor.rcMonitor)) {
+            return;
+        }
+
+        const RECT& bounds = monitor.rcMonitor;
+        SetWindowPos(window_, nullptr, bounds.left, bounds.top, bounds.right - bounds.left,
+                     bounds.bottom - bounds.top, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+
+    // Fullscreen 창이 앞에 나오면 모니터를 고른 해상도로 바꾼다. 바꾸지 못하면 테두리 없는 창으로
+    // 남는다(GetWindowMode가 알린다 — 다시 고를 수 있다).
+    void HandleActivation() noexcept {
+        if (GetWindowMode() != WindowMode::Fullscreen || fullscreenSize_ == IntVec2() ||
+            displayTaken_ || changingDisplay_) {
+            return;
+        }
+
+        if (!ChangeDisplay(fullscreenSize_)) {
+            ownsDisplay_ = false;
+        }
+
+        CoverMonitor();
+    }
+
+    // Fullscreen 모드에서 앱을 떠나면 모니터를 돌려주고 창을 내린다. 다른 창을 앞으로 밀지 않는다.
+    // 떠났는지는 메시지를 모두 처리한 뒤 앞에 있는 창으로 정한다(DisplayFocus).
+    void SettleDisplay() noexcept {
+        if (!ownsDisplay_) {
+            return;
+        }
+
+        const Win64FrontWindow front = Win64FrontWindow::Current();
+        // 해상도를 바꾸는 동안 놓친 활성화다. 창이 이미 앞에 있으면 WM_ACTIVATE가 다시 오지 않는다.
+        if (front.window == window_ && !IsIconic(window_)) {
+            HandleActivation();
+        }
+
+        if (!displayFocus_.HasLeft()) {
+            return;
+        }
+
+        DisplayFocus::Front place = DisplayFocus::Front::Nobody;
+        if (front.process == GetCurrentProcessId()) {
+            place = DisplayFocus::Front::Ours;
+        } else if (front.process != 0 && !front.IsTransition()) {
+            place = front.IsSeen() ? DisplayFocus::Front::Other : DisplayFocus::Front::Hidden;
+        }
+
+        switch (displayFocus_.Settle(place, MonotonicNanoseconds())) {
+        case DisplayFocus::Action::None:
+            break;
+        case DisplayFocus::Action::Reclaim:
+            front.Report("The full screen window comes back to the front");
+            (void)SetForegroundWindow(window_);
+            break;
+        case DisplayFocus::Action::Leave:
+            // 바꾸지 않은 모니터는 돌려줄 것이 없다. 창은 뒤에 남는다.
+            if (changedDisplay_[0] == L'\0') {
+                break;
+            }
+
+            front.Report("The full screen window is minimized for another program");
+            RestoreDisplay();
+            ShowWindow(window_, SW_SHOWMINNOACTIVE);
+            break;
+        }
+    }
+
     void ToggleBorderlessFullscreen() noexcept {
         if (fullscreenStyle_) {
             // 표지를 먼저 지운다 — 아래 SWP_FRAMECHANGED의 WM_NCCALCSIZE가 직접 그린 창 규칙(OS
             // 테두리 없음)을 따라야 한다.
             const LONG_PTR windowedStyle = fullscreenStyle_;
             fullscreenStyle_ = 0;
+            // 해상도를 바꾸며 배율도 바뀌었으면 되돌아가는 배율의 WM_DPICHANGED가 뒤에 온다.
+            placementPending_ = dpiScale_ != placementScale_;
             SetWindowLongPtrW(window_, GWL_STYLE, windowedStyle);
             SetWindowPlacement(window_, &windowedPlacement_);
             SetWindowPos(window_, nullptr, 0, 0, 0, 0,
@@ -2045,13 +2685,17 @@ private:
             return;
         }
 
+        placementScale_ = dpiScale_;
+        placementPending_ = false;
         fullscreenStyle_ = GetWindowLongPtrW(window_, GWL_STYLE);
         SetWindowLongPtrW(window_, GWL_STYLE,
                           (fullscreenStyle_ & ~static_cast<LONG_PTR>(WS_OVERLAPPEDWINDOW)) |
                               WS_POPUP);
         const RECT bounds = monitor.rcMonitor;
         SetWindowPos(window_, nullptr, bounds.left, bounds.top, bounds.right - bounds.left,
-                     bounds.bottom - bounds.top, SWP_NOZORDER | SWP_FRAMECHANGED);
+                     bounds.bottom - bounds.top,
+                     SWP_NOZORDER | SWP_FRAMECHANGED |
+                         (IsWindowVisible(window_) != FALSE ? 0u : SWP_NOACTIVATE));
     }
 
     WindowZone HitZone(IntVec2 clientPoint) const noexcept override {
@@ -2323,8 +2967,16 @@ private:
                 SetMouseCursor(shape);
             }
 
+            // 전체 화면 창은 제안과 상관없이 모니터를 덮는다.
             const auto* suggested = reinterpret_cast<const RECT*>(lParam);
-            if (suggested != nullptr) {
+            if (fullscreenStyle_ != 0) {
+                CoverMonitor();
+            } else if (placementPending_ && dpiScale_ == placementScale_) {
+                // 전체 화면에서 막 돌아온 창이다. 기억한 자리는 이 배율의 것이라 제안한 사각형(다른
+                // 배율에서 늘리거나 줄인 것) 대신 그대로 쓴다.
+                placementPending_ = false;
+                SetWindowPlacement(window_, &windowedPlacement_);
+            } else if (suggested != nullptr) {
                 SetWindowPos(window_, nullptr, suggested->left, suggested->top,
                              suggested->right - suggested->left, suggested->bottom - suggested->top,
                              SWP_NOZORDER | SWP_NOACTIVATE);
@@ -2380,6 +3032,7 @@ private:
             break;
         case WM_ENTERSIZEMOVE:
             sizeMoveLoop_ = true;
+            placementPending_ = false;
             PushNonClientPressed();
             return 0;
         case WM_EXITSIZEMOVE:
@@ -2391,6 +3044,11 @@ private:
             width_ = LOWORD(lParam);
             height_ = HIWORD(lParam);
             resized_ = true;
+            // 내려져 있던 전체 화면 창은 그동안 모니터가 바뀌었을 수 있다.
+            if (!minimized_) {
+                CoverMonitor();
+            }
+
             ApplyMouseClip();
             // modal 루프 안에서는 호스트 루프가 멈춰 있으므로 여기서 바로 그리게 한다(UW7a).
             if (sizeMoveLoop_ && !minimized_ && !liveResizing_ && liveResize_.IsBound()) {
@@ -2400,7 +3058,29 @@ private:
             }
 
             return 0;
+        case WM_DISPLAYCHANGE:
+            monitorsKnown_ = false;
+            // 바꾸지 않고 쓰던 모니터를 다른 프로그램이 바꿨을 수 있다. 펌프 끝에서 다시 본다.
+            if (!changingDisplay_ && changedDisplay_[0] == L'\0') {
+                displayTaken_ = false;
+            }
+
+            CoverMonitor();
+            break;
+        case WM_ACTIVATE:
+            // 같은 앱의 다른 창(스플래시)에서 넘어오면 WM_ACTIVATEAPP이 오지 않는다.
+            if (LOWORD(wParam) != WA_INACTIVE) {
+                HandleActivation();
+            }
+
+            break;
         case WM_ACTIVATEAPP:
+            if (wParam == FALSE) {
+                displayFocus_.NoteLeft();
+                // 바꾸지 않고 쓰던 모니터는 떠난 사이에 달라질 수 있다. 돌아오면 다시 본다.
+                displayTaken_ = displayTaken_ && changedDisplay_[0] != L'\0';
+            }
+
             // 앱의 모든 창에 온다. 같은 상태는 큐가 거른다.
             PostAppLifecycleEvent(wParam != FALSE ? AppLifecycleEvent::Activated
                                                   : AppLifecycleEvent::Deactivated);
@@ -2842,6 +3522,22 @@ private:
     float dpiScale_ = 1.0f;
     bool dpiChanged_ = false;
     WINDOWPLACEMENT windowedPlacement_{};
+    // windowedPlacement_를 기억할 때의 배율과, 그 배율로 돌아오면 자리를 다시 맞출지다.
+    float placementScale_ = 1.0f;
+    bool placementPending_ = false;
+    // Fullscreen 모드인지와 그 해상도, 해상도를 바꾼 모니터의 장치 이름(비었으면 바꾸지 않음)이다.
+    bool ownsDisplay_ = false;
+    IntVec2 fullscreenSize_;
+    wchar_t changedDisplay_[CCHDEVICENAME] = {};
+    // 모니터가 고른 해상도인지다. 원래 그 해상도였으면 changedDisplay_는 비어 있다.
+    bool displayTaken_ = false;
+    // 해상도를 바꾸는 OS 호출 안인지와, 앱을 떠났는지의 판정이다.
+    bool changingDisplay_ = false;
+    DisplayFocus displayFocus_;
+    // 물어볼 때 채운다(KnownMonitors).
+    mutable MonitorList knownMonitors_;
+    mutable DisplaySizes knownSizes_[MonitorList::MaxCount];
+    mutable bool monitorsKnown_ = false;
     bool trackingMouse_ = false;
     // 최대화 버튼 위 비클라이언트 이동을 추적 중인지다(WM_NCMOUSELEAVE).
     bool trackingNonClient_ = false;
@@ -3032,9 +3728,10 @@ public:
             const DWORD result = getState_(index, &state);
             if (result != ERROR_SUCCESS) {
                 slot.lastProbe = now;
-                if (slot.connected) {
+                // 큐가 가득 차 넣지 못한 변화는 기억하지 않는다. 다음 Poll이 다시 알린다.
+                if (slot.connected &&
+                    queue.Push(input::InputEvent::Gamepad(static_cast<uint8>(index), {}))) {
                     slot.connected = false;
-                    queue.Push(input::InputEvent::Gamepad(static_cast<uint8>(index), {}));
                 }
 
                 continue;
@@ -3046,8 +3743,6 @@ public:
                 slot.motors = {};
             }
 
-            slot.connected = true;
-            slot.packet = state.dwPacketNumber;
             if (!changed) {
                 continue;
             }
@@ -3067,7 +3762,10 @@ public:
                 static_cast<float>(state.Gamepad.bLeftTrigger) / 255.0f;
             snapshot.axes[static_cast<uint32>(input::GamepadAxis::RightTrigger)] =
                 static_cast<float>(state.Gamepad.bRightTrigger) / 255.0f;
-            queue.Push(input::InputEvent::Gamepad(static_cast<uint8>(index), snapshot));
+            if (queue.Push(input::InputEvent::Gamepad(static_cast<uint8>(index), snapshot))) {
+                slot.connected = true;
+                slot.packet = state.dwPacketNumber;
+            }
         }
     }
 

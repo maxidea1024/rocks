@@ -5,12 +5,18 @@
 #include <Core/Math/Vector3.h>
 #include <Gameplay/Camera/CameraDirector.h>
 #include <Gameplay/Controller.h>
+#include <Gameplay/PlayerInputInterceptor.h>
+#include <Gameplay/PlayerSceneView.h>
 #include <Input/InputState.h>
 #include <Input/TouchGestureRecognizer.h>
 #include <Input/MotorValues.h>
 #include <InputActions/Haptics/HapticPlayer.h>
 #include <InputActions/InputActionBindings.h>
 #include <InputActions/PlayerActionInput.h>
+#include <World/Physics/HitResult.h>
+#include <World/Physics/QueryFilter.h>
+#include <World/Pointer/PointerHit.h>
+#include <World/Pointer/PointerTarget.h>
 #include <World/Streaming/StreamingSourcePriority.h>
 #include <World/Streaming/IStreamingSourceProvider.h>
 #include <World/Streaming/StreamingSourceShape.h>
@@ -78,6 +84,79 @@ public:
         return Handle();
     }
 
+    // 카메라가 갱신된 적이 있으면 카메라 시점, 아니면 보는 대상(없으면 조종 Pawn)의 눈 시점이다.
+    bool PlayerViewPoint(Vec3d& location, Rotator<double>& rotation) const noexcept override;
+
+    // ---- 화면에서 World 가리키기(Docs/Design/TouchInput.ko.md 5.5절) ----
+
+    // 손가락이 닿고 떨어진 것을 그 자리의 Actor와 컴포넌트에 알린다(UE bEnableTouchEvents).
+    ROCKS_PROPERTY(Edit, Category = "Pointer",
+                   Help = "Sends pointer pressed and released events to what a finger touches in "
+                          "the world.")
+    bool enableTouchEvents = true;
+    // 닿은 손가락이 가리키는 것이 바뀔 때 알린다(UE bEnableTouchOverEvents). 닿은 손가락마다
+    // 프레임에 한 번 판정한다.
+    ROCKS_PROPERTY(Edit, Category = "Pointer",
+                   Help = "Sends pointer entered and left events while a finger moves over the "
+                          "world.")
+    bool enableTouchOverEvents = false;
+    // clickKeys를 누르고 놓은 것을 커서 자리의 Actor와 컴포넌트에 알린다(UE bEnableClickEvents).
+    ROCKS_PROPERTY(Edit, Category = "Pointer",
+                   Help = "Sends pointer pressed and released events to what is under the mouse "
+                          "cursor.")
+    bool enableClickEvents = false;
+    // 커서가 가리키는 것이 바뀔 때 알린다(UE bEnableMouseOverEvents). 프레임에 한 번 판정한다.
+    ROCKS_PROPERTY(Edit, Category = "Pointer",
+                   Help = "Sends pointer entered and left events for what is under the mouse "
+                          "cursor.")
+    bool enableMouseOverEvents = false;
+    // 커서 자리를 누르는 키의 저장 이름이다(input::InputKeyName, UE ClickEventKeys). 비면 왼쪽
+    // 마우스 단추다.
+    ROCKS_PROPERTY(Edit, Category = "Pointer", EnableIf = "enableClickEvents",
+                   Help = "Keys that click what is under the cursor. Empty uses the left mouse "
+                          "button.")
+    Array<String> clickKeys;
+    ROCKS_PROPERTY(Edit, Category = "Pointer",
+                   Help = "Trace channel that finds what the pointer is over.")
+    CollisionChannel clickTraceChannel = CollisionChannel::Visibility;
+    // 화면에서 쏜 광선의 길이(cm)다(UE HitResultTraceDistance).
+    ROCKS_PROPERTY(Edit, Category = "Pointer", Units = "Centimeters", Min = 0,
+                   Help = "How far from the camera the pointer reaches.")
+    double hitResultTraceDistance = 100000.0;
+
+    // 지금 화면의 시점이다(LocalPlayer의 것을 엔진 프레임마다 받는다). 장면을 그리지 않으면
+    // null이다.
+    const PlayerSceneView* SceneView() const noexcept {
+        return hasSceneView_ ? &sceneView_ : nullptr;
+    }
+
+    // 시점을 넣는다(null이면 비운다). GameInstanceClient가 프레임마다 부른다.
+    void SetSceneView(const PlayerSceneView* view) noexcept;
+
+    // 화면의 pixel을 지나는 광선이다(UE DeprojectScreenPositionToWorld). 시점이 없으면 거짓이다.
+    bool DeprojectScreenPosition(Vec2 pixel, Vec3d& start, Vec3d& direction) const noexcept;
+    // World 자리가 화면의 어디인지다(UE ProjectWorldLocationToScreen). 시점이 없거나 원근 시점의
+    // 카메라 뒤면 거짓이다.
+    bool ProjectWorldLocation(const Vec3d& world, Vec2& pixel) const noexcept;
+    // 화면의 pixel이 가리키는 처음 막는 것을 찾는다(UE GetHitResultAtScreenPosition).
+    // traceComplex는 삼각형 형상으로 판정할지다. 파괴 대기 중인 것은 지나친다. 시점이 없거나,
+    // pixel이 이 플레이어의 자리 밖이거나, 막는 것이 없으면 거짓이다. 게임 스레드 전용이다.
+    //
+    // 사용 예(커서가 가리키는 바닥으로 이동):
+    //   HitResult hit;
+    //   if (controller.HitResultUnderCursor(QueryFilter::ByChannel(CollisionChannel::Visibility),
+    //                                       false, hit)) {
+    //       MoveTo(hit.impactPoint);
+    //   }
+    bool HitResultAtScreenPosition(Vec2 pixel, const QueryFilter& filter, bool traceComplex,
+                                   HitResult& hit) const noexcept;
+    // 커서 자리다. 커서 자리를 모르면 거짓이다.
+    bool HitResultUnderCursor(const QueryFilter& filter, bool traceComplex,
+                              HitResult& hit) const noexcept;
+    // 닿아 있는 손가락의 자리다. 닿아 있지 않으면 거짓이다.
+    bool HitResultUnderFinger(uint32 finger, const QueryFilter& filter, bool traceComplex,
+                              HitResult& hit) const noexcept;
+
     // 연결된 Player다(엔진 Registry handle, 없으면 null — 접속 끊김).
     ObjectHandle PlayerHandle() const noexcept {
         return player_;
@@ -90,10 +169,17 @@ public:
     }
 
     // 이번 프레임 입력 스냅숏이다(TickPlayerInput이 입력 원천에서 복사한다 — 원천이 없으면 빈
-    // 상태).
+    // 상태). 가로채는 쪽(AddInputInterceptor)이 숨긴 키는 없다.
     const input::InputState& PlayerInput() const noexcept {
         return playerInput_;
     }
+
+    // interceptor가 매 프레임 입력을 게임보다 먼저 보게 한다. 부르는 차례는 더한 차례다.
+    // interceptor는 뺄 때까지 살아 있어야 한다. PlayerController가 재생성되면 새 객체에 다시
+    // 더한다. 오류: 이미 있음(AlreadyExists), 가로채는 중(WrongContext), 할당 실패(OutOfMemory).
+    Result<void> AddInputInterceptor(PlayerInputInterceptor& interceptor) noexcept;
+    // 오류: 없음(NotFound), 가로채는 중(WrongContext).
+    Result<void> RemoveInputInterceptor(PlayerInputInterceptor& interceptor) noexcept;
 
     ObjectHandle CameraDirectorHandle() const noexcept {
         return cameraDirector_;
@@ -314,10 +400,26 @@ public:
         return gestures_.Gesture(gesture);
     }
 
+    // 이 플레이어의 게임 UI를 화면에서 숨긴다(기본 보임). 화면 Widget, 화면에 붙은 월드 Widget,
+    // 화면 터치 조작이 사라지고, 전체 화면 층은 숨긴 플레이어가 하나라도 있으면 사라진다. 디버그
+    // 글자와 장면에 놓인 Widget은 남는다. 게임 창이 프레임마다 읽는다. 스크린샷이나 디버그 화면에
+    // 쓴다. (Docs/Design/GameplayDebugger 5.4절)
+    //
+    // 사용 예:
+    //   controller.SetGameUiHidden(true);   // UI 없이 찍는다
+    void SetGameUiHidden(bool isHidden) noexcept {
+        isGameUiHidden_ = isHidden;
+    }
+
+    bool IsGameUiHidden() const noexcept {
+        return isGameUiHidden_;
+    }
+
     // Player 연결을 끊는다(LocalPlayer 제거, 접속한 사람의 퇴장). 끊긴 PlayerController는 파괴될 때
     // Pawn도 지운다(UE PawnLeavingGame).
     void ClearPlayer() noexcept {
         player_ = {};
+        hasSceneView_ = false;
         inputSource_ = nullptr;
         gamepad_ = 0;
         actionInput_.SetUserSettings(nullptr);
@@ -345,7 +447,32 @@ protected:
     }
 
 private:
+    friend class ControllerComponent;
     friend class GameDirector;
+    friend class GameInstance;
+
+    // 붙은 ControllerComponent를 기억한다(등록·해제 때 컴포넌트가 부른다 —
+    // Docs/Design/ModularGameplay 2.3절). 오류: 할당 실패.
+    Result<void> AddControllerComponent(ObjectHandle component) noexcept;
+    void RemoveControllerComponent(ObjectHandle component) noexcept;
+    // 붙은 컴포넌트에 OnReceivedPlayer를 부른다. Player와 PlayerController·PlayerState가 서로 다
+    // 이어진 뒤 GameInstance가 부른다. hook이 플레이어를 떼거나 내보내면 멈춘다.
+    void NotifyReceivedPlayer() noexcept;
+    // 붙은 컴포넌트에 OnPlayerTick을 부른다.
+    void TickControllerComponents(const TickContext& context) noexcept;
+
+    // 이번 프레임의 마우스와 손가락을 가리킨 것에 알린다(OnTick — 입력 스냅숏 뒤).
+    void DispatchPointers() noexcept;
+    void DispatchFinger(uint32 finger, bool canPoint) noexcept;
+    void DispatchMouse(bool canPoint) noexcept;
+    // clickKeys(비면 왼쪽 단추)의 누름과 놓음을 pointer 자리에 알린다.
+    void DispatchClicks(const PointerHit& pointer) noexcept;
+    // key가 이번 프레임에 눌리거나 놓였으면 at 자리에 알린다.
+    void DispatchClickKey(input::InputKey key, const PointerHit& at) noexcept;
+    // 가리키고 있던 것에 나감을 보내고 비운다.
+    void LeavePointer(PointerTarget& target, PointerHitSource source, uint32 finger) noexcept;
+    void LeavePointers() noexcept;
+    PointerHit TracePointer(PointerHitSource source, uint32 finger, Vec2 pixel) const noexcept;
 
     // 스트리밍 소스의 자리와 방향이다. 볼 것이 없으면 거짓이다.
     bool StreamingSourceViewPoint(Vec3d& location, Rotator<double>& rotation) const noexcept;
@@ -424,6 +551,10 @@ protected:
 private:
     ROCKS_NATIVE() input::InputState playerInput_;
     ROCKS_NATIVE() const input::InputState* inputSource_ = nullptr;
+    ROCKS_NATIVE() Array<PlayerInputInterceptor*> inputInterceptors_;
+    // inputInterceptors_를 돌고 있다.
+    ROCKS_NATIVE() bool interceptingInput_ = false;
+    ROCKS_NATIVE() bool isGameUiHidden_ = false;
     ROCKS_NATIVE() input::TouchGestureRecognizer gestures_;
     ROCKS_NATIVE() bool gestureRecognizerEnabled_ = false;
     ROCKS_NATIVE() bool gestureRecognizerExplicit_ = false;
@@ -436,6 +567,13 @@ private:
     ROCKS_NATIVE() uint32 gamepad_ = 0;
     // 입력 액션 평가가 실패하고 있다(경고를 실패가 이어지는 동안 한 번만 남긴다).
     ROCKS_NATIVE() bool inputEvaluationFailing_ = false;
+    ROCKS_NATIVE() PlayerSceneView sceneView_;
+    ROCKS_NATIVE() bool hasSceneView_ = false;
+    // 모르는 clickKeys 이름을 한 번 알렸다.
+    ROCKS_NATIVE() bool warnedClickKey_ = false;
+    // 마우스와 손가락마다 지금 가리키는 것이다(들어옴을 보낸 대상).
+    ROCKS_NATIVE() PointerTarget mouseTarget_;
+    ROCKS_NATIVE() PointerTarget fingerTargets_[input::MaxTouches];
     ROCKS_NATIVE() ObjectHandle player_;
     // 접속한 사람의 PlayerController다(SpawnPlayerController가 켜고 연결이 끊겨도
     // 그대로다).
@@ -452,6 +590,12 @@ private:
     ROCKS_NATIVE() Array<InputLayer> inputLayers_;
     ROCKS_NATIVE() Array<Guid> stackConsumed_;
     ROCKS_NATIVE() Array<ObjectHandle> actorComponents_;
+    // 붙은 ControllerComponent다(붙은 순).
+    ROCKS_NATIVE() Array<ObjectHandle> controllerComponents_;
+    // 이번 Tick에 OnPlayerTick을 받을 사본이다(용량을 다시 쓴다).
+    ROCKS_NATIVE() Array<ObjectHandle> tickedComponents_;
+    // 로그인 hook이 플레이어를 내보내 달라고 했다(로그인이 끝나면 GameInstance가 내보낸다).
+    ROCKS_NATIVE() bool playerLeaving_ = false;
     // PlayerController 층이 켜져 있다(UE bInputEnabled).
     ROCKS_NATIVE() bool inputEnabled_ = true;
     // 스택 쌓기가 할당 실패로 층을 빠뜨리고 있다(오류를 실패가 이어지는 동안 한 번만 남긴다).

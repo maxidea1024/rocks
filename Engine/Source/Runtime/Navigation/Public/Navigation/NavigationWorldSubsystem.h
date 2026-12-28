@@ -247,6 +247,10 @@ public:
     // properties가 고르는 agent 번호다(SelectNavAgent — 모르는 이름·크기는 종류별로 한 번 Warning).
     usize SelectAgent(const NavAgentProperties& properties) noexcept;
 
+    // SelectAgent와 같은 agent다. 모르는 이름과 크기를 로그가 아니라 결과의 표지로 알린다. 진단
+    // 도구가 쓴다. World에 한 번뿐인 Warning을 도구가 먼저 쓰면 게임의 문제가 로그에 남지 않는다.
+    NavAgentSelection FindAgent(const NavAgentProperties& properties) const noexcept;
+
     NavPathResult FindPath(const NavPathQuery& query,
                            const NavAgentProperties& agent = {}) noexcept override;
     Result<NavLocation> ProjectPoint(const Vec3d& point, const Optional<Vec3d>& extent = {},
@@ -257,6 +261,7 @@ public:
                              const NavQueryFilter* filter = nullptr) noexcept override;
     // EQS 질의 보조다(Docs/Design/Navigation 3.7절 — 고른 agent의 NavMesh 함수).
     bool HasNavMesh(const NavAgentProperties& agent = {}) noexcept override;
+    Result<float> AgentStepHeight(const NavAgentProperties& agent = {}) noexcept override;
     Result<void> BatchProjectPoints(Span<NavProjectionWork> work,
                                     const Optional<Vec3d>& extent = {},
                                     const NavAgentProperties& agent = {},
@@ -283,6 +288,10 @@ public:
                        Vec3d& end) noexcept override;
     Result<Vec3d> ClosestPointOnPoly(uint32 agentIndex, NavPolyRef poly,
                                      const Vec3d& point) noexcept override;
+    // 진단용 조회다(Docs/Design/AiRuntime 15.2절).
+    Name AgentNameFor(const NavAgentProperties& agent) noexcept override;
+    Result<Color> PolyOutline(uint32 agentIndex, NavPolyRef poly,
+                              Array<Vec3d>& vertices) noexcept override;
     // crowd 관리자다(7.6절 NV7b2 — crowd.enabled가 참인 Game·Tryout World, 아니면 null).
     NavCrowd* Crowd() noexcept override;
     // smart link 표·칠하기다(Docs/Design/Navigation 6.11절 ND46·ND47 — NavigationSystem 주석).
@@ -314,6 +323,19 @@ public:
     // 좌표). agent가 범위 밖이면 거짓.
     bool IsTileUnloaded(usize agent, NavTileCoord coord) const noexcept;
 
+    // agent의 coord에서 길을 찾을 자료가 준비되었는지다(10.3.3절). 붙은 tile이 있거나, 지었더니
+    // 비어 있던 좌표다. 다시 짓기를 기다려도 붙은 tile이 있으면 참이다. agent가 범위 밖이거나
+    // navmesh가 없으면 거짓이다.
+    bool IsTileReady(usize agent, NavTileCoord coord) const noexcept;
+
+    // start에서 end까지의 선분에서 수평 거리 radius(cm) 안의 tile이 모두 준비되었는지다(UE
+    // HasCompleteDataAroundSegment). 한 점의 둘레를 보려면 같은 점을 두 번 준다. 지은 경계 밖에
+    // 닿거나, 위치가 유한하지 않거나, radius가 음수면 거짓이다.
+    //
+    // 예: if (navigation.IsDataReadyAround(spawn, spawn, 500.0)) { ... }
+    bool IsDataReadyAround(const Vec3d& start, const Vec3d& end, double radius,
+                           const NavAgentProperties& agent = {}) noexcept;
+
     // 형상을 고정한 수다(DynamicModifiersOnly — 전체 빌드와 레벨 데이터 모드의 첫 다시 짓기, 5.5절
     // NV5d).
     uint64 GeometryFreezeCount() const noexcept {
@@ -325,6 +347,12 @@ public:
 
     // 고정 형상이 담은 삼각형 index 수다(버린 범위 포함 — 레벨 떼기 뒤 compaction 확인).
     usize FrozenStoredIndexCount() const noexcept;
+
+    // 고정 형상에서 쓰는 heightfield 수다(버린 것 제외 — 11.2절).
+    usize FrozenHeightfieldCount() const noexcept;
+
+    // 고정 형상이 담은 heightfield 수다(버린 것 포함).
+    usize FrozenStoredHeightfieldCount() const noexcept;
 
     // link 표의 투영한 off-mesh link 수다(6.3.2절 — 투영 대기는 세지 않는다).
     usize NavLinkCount() const noexcept;

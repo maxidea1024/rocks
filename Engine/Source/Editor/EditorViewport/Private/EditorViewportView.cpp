@@ -6,7 +6,6 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <EditorFramework/Rendering/EditorViewSettings.h>
-#include <EditorFramework/Rendering/ShellSceneRendering.h>
 #include <EditorViewport/EditorViewportAxisIndicator.h>
 #include <EditorViewport/EditorViewportViewFill.h>
 #include <UiCore/PaintList.h>
@@ -27,13 +26,6 @@ constexpr float MarqueeDashLength = 12.0f;
 constexpr float MarqueeDashGap = 6.0f;
 constexpr LinearColor MarqueeColor{1.0f, 1.0f, 1.0f, 1.0f};
 
-// 배치 변환의 축 길이다(창 DPI·배치 배율 — 물리 픽셀 ÷ 논리 단위). UI 배치 변환은 균등 배율이라
-// x축 하나로 잰다(축마다 다른 배율의 render transform은 viewport 크기에 넣지 않는다).
-float LayoutScaleOf(const ui::Geometry& geometry) noexcept {
-    const ui::AffineTransform2D& layout = geometry.layout;
-    return math::Sqrt(layout.m00 * layout.m00 + layout.m10 * layout.m10);
-}
-
 Optional<EditorViewportButton> ViewportButtonOf(input::MouseButton button) noexcept {
     switch (button) {
     case input::MouseButton::Left:
@@ -51,15 +43,11 @@ Optional<EditorViewportButton> ViewportButtonOf(input::MouseButton button) noexc
 
 EditorViewportView::EditorViewportView(Allocator& allocator, ShellSceneRendering* scenes,
                                        EditorViewportType type) noexcept
-    : Element(allocator), scenes_(scenes), realtime_(type == EditorViewportType::Perspective) {
+    : Element(allocator), target_(scenes), realtime_(type == EditorViewportType::Perspective) {
     navigation_.SetViewportType(type);
 }
 
-EditorViewportView::~EditorViewportView() noexcept {
-    if (scenes_ != nullptr && !target_.IsNull()) {
-        scenes_->ReleaseRenderTarget(target_);
-    }
-}
+EditorViewportView::~EditorViewportView() noexcept = default;
 
 void EditorViewportView::SetRealtime(bool realtime) noexcept {
     if (realtime_ == realtime) {
@@ -122,55 +110,56 @@ void EditorViewportView::SetViewportType(EditorViewportType type) noexcept {
 }
 
 render::RenderViewMode EditorViewportView::ViewMode() const noexcept {
-    return navigation_.Camera().IsPerspective() ? perspectiveViewMode_ : orthoViewMode_;
+    return DisplayMode().viewMode;
 }
 
 Result<void> EditorViewportView::SetViewMode(render::RenderViewMode mode) noexcept {
-    if (static_cast<uint8>(mode) > render::LastRenderViewMode) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    const auto changed = DisplayMode().SetViewMode(mode);
+    if (!changed) {
+        return Result<void>::Failure(changed.Error());
     }
 
-    render::RenderViewMode& current =
-        navigation_.Camera().IsPerspective() ? perspectiveViewMode_ : orthoViewMode_;
-    EditorViewportVisualization& visualization =
-        navigation_.Camera().IsPerspective() ? perspectiveVisualization_ : orthoVisualization_;
-    if (current == mode && visualization.IsNone()) {
-        return Result<void>::Success();
+    if (changed.Value()) {
+        MarkChanged();
+        onViewChanged_.ExecuteIfBound();
     }
 
-    current = mode;
-    visualization = {};
-    MarkChanged();
-    onViewChanged_.ExecuteIfBound();
     return Result<void>::Success();
 }
 
 const EditorViewportVisualization& EditorViewportView::Visualization() const noexcept {
-    return navigation_.Camera().IsPerspective() ? perspectiveVisualization_ : orthoVisualization_;
+    return DisplayMode().visualization;
 }
 
 Result<void>
 EditorViewportView::SetVisualization(const EditorViewportVisualization& visualization) noexcept {
-    const bool none = visualization == EditorViewportVisualization{};
-    if (!none && FindEditorViewportVisualization(visualization) == nullptr) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    const auto changed = DisplayMode().SetVisualization(visualization);
+    if (!changed) {
+        return Result<void>::Failure(changed.Error());
     }
 
-    const bool perspective = navigation_.Camera().IsPerspective();
-    EditorViewportVisualization& current =
-        perspective ? perspectiveVisualization_ : orthoVisualization_;
-    if (current == visualization) {
-        return Result<void>::Success();
+    if (changed.Value()) {
+        MarkChanged();
+        onViewChanged_.ExecuteIfBound();
     }
 
-    current = visualization;
-    if (!none) {
-        (perspective ? perspectiveViewMode_ : orthoViewMode_) = render::RenderViewMode::Lit;
+    return Result<void>::Success();
+}
+
+void EditorViewportView::SetShowFlags(const EditorViewportShowFlags& flags) noexcept {
+    if (showFlags_ == flags) {
+        return;
     }
 
+    showFlags_ = flags;
     MarkChanged();
     onViewChanged_.ExecuteIfBound();
-    return Result<void>::Success();
+}
+
+void EditorViewportView::UseDefaultShowFlags() noexcept {
+    SetShowFlags(EditorViewportShowFlags::EditorDefaults());
+    SetGridVisible(true);
+    SetVolumeLightmapSamplesVisible(false);
 }
 
 Result<void> EditorViewportView::SetExposure(const EditorViewportExposure& exposure) noexcept {
@@ -218,25 +207,31 @@ void EditorViewportView::SetOnViewChanged(ViewChangedHandler&& handler) noexcept
     onViewChanged_ = Move(handler);
 }
 
+void EditorViewportView::SetOnCameraChanged(ViewChangedHandler&& handler) noexcept {
+    onCameraChanged_ = Move(handler);
+    notifiedCamera_ = navigation_.Revision();
+}
+
 bool EditorViewportView::FillView(render::ViewDesc& view, render::ViewId id,
                                   bool editorView) noexcept {
-    if (scenes_ == nullptr || target_.IsNull() || pixelSize_.x <= 0 || pixelSize_.y <= 0 ||
-        !(targetSize_ == pixelSize_) || !NeedsRedraw()) {
+    if (!NeedsRedraw()) {
         return false;
     }
 
     // 리사이즈하면 handle이 바뀌므로 채울 때마다 다시 읽는다(STD200).
-    const render::RenderHandle handle = scenes_->RenderTargetHandle(target_);
+    const render::RenderHandle handle = target_.Handle(pixelSize_);
     if (handle.IsNull()) {
         return false;
     }
 
     FillEditorViewSettings(view);
-    // 편집 view는 motion blur를 그리지 않고 Tryout 게임 view는 그린다(Docs/Design/Renderer 51.6.2절
-    // PP3 — UE 에디터 show flag 초기값). 게임 view는 늘 이어서 갱신된다.
+    // 게임 view는 늘 이어서 갱신된다(Docs/Design/Renderer 51.6.2절 PP3).
     view.realtimeUpdate = realtime_ || !editorView;
-    view.motionBlur = !editorView;
     view.showVolumeLightmapSamples = volumeLightmapSamplesVisible_ && editorView;
+    if (editorView) {
+        ApplyEditorViewportShowFlags(showFlags_, view);
+    }
+
     const EditorViewportViewInput input{.id = id,
                                         .size = pixelSize_,
                                         .target = handle,
@@ -245,7 +240,8 @@ bool EditorViewportView::FillView(render::ViewDesc& view, render::ViewId id,
                                         .cut = navigation_.TakeCut(),
                                         .editorView = editorView,
                                         .exposure = exposure_,
-                                        .visualization = Visualization()};
+                                        .visualization = Visualization(),
+                                        .pointerPixel = pointerPixel_};
     if (!FillEditorViewportView(navigation_.Camera(), input, view)) {
         return false;
     }
@@ -258,12 +254,10 @@ bool EditorViewportView::FillView(render::ViewDesc& view, render::ViewId id,
 void EditorViewportView::NotifySceneFrame() noexcept {
     // 받아들여진 프레임이 그린 바뀜까지를 그렸다고 적는다(거부된 프레임은 적지 않는다).
     redraw_.Drawn();
+    ++drawnSceneFrames_;
     sceneImage_ = true;
     // 이미지 PaintBox는 그대로라 창이 다시 제출하도록 타깃 내용이 바뀐 것을 알린다(41.18절).
-    if (scenes_ != nullptr && !target_.IsNull()) {
-        scenes_->NoteTargetDrawn(target_);
-    }
-
+    target_.NoteDrawn();
     InvalidatePaint();
 }
 
@@ -290,9 +284,13 @@ Result<void> EditorViewportView::Arrange(const ui::Geometry& geometry) noexcept 
         return arranged;
     }
 
-    dpiScale_ = LayoutScaleOf(geometry);
-    pixelSize_ = EditorViewportPixelSize(geometry.size, dpiScale_);
-    EnsureTarget();
+    dpiScale_ = SceneViewLayoutScale(geometry);
+    pixelSize_ = SceneViewPixelSize(geometry.size, dpiScale_);
+    // 접힌 패널(크기 0)은 타깃을 그대로 두고 view를 내지 않는다(STD198).
+    if (target_.Fit(pixelSize_)) {
+        MarkChanged();
+    }
+
     UpdateTimer();
     return Result<void>::Success();
 }
@@ -305,12 +303,12 @@ Result<void> EditorViewportView::OnPaint(ui::PaintList& list, int32 layer) const
 
     // 이번 배치 크기의 타깃만 그린다(리사이즈 실패로 크기가 다르면 늘이지 않는다 — STD198 1:1).
     // 지금 World의 장면이 없으면 배경만이다(STD299). 사각형은 이미지가 없어도 커서를 따른다.
-    if (!sceneImage_ || target_.IsNull() || !(targetSize_ == pixelSize_)) {
+    if (!sceneImage_ || !target_.Fits(pixelSize_)) {
         return PaintMarquee(list, layer);
     }
 
     ui::PaintBox image{GetGeometry(), ViewportImageTint, layer};
-    image.resource = target_;
+    image.resource = target_.Texture();
     if (auto painted = list.TryAddBox(image); !painted) {
         return painted;
     }
@@ -386,26 +384,35 @@ ui::PointerReply EditorViewportView::OnPointerEvent(const ui::PointerEvent& even
         return reply;
     }
 
-    // 입력 hook이 받은 왼쪽 누름은 뗄 때까지 hook 몫이다(42.8절 2 STD251 — 다른 단추는 삼킨다).
+    // 입력 hook이 받은 누름은 뗄 때까지 hook 몫이다(42.8절 2 STD251 — 다른 단추는 삼킨다).
     if (interactionPress_) {
         reply.handled = true;
-        const Optional<EditorViewportPointer> pointer = PointerOf(event.position, event.userId);
+        Optional<EditorViewportPointer> pointer = PointerOf(event.position, event.userId);
+        if (pointer) {
+            pointer->button = interactionButton_;
+        }
+
         if (event.type == ui::PointerEventType::Move) {
             // 자리를 모르는 걸음은 건너뛴다(다음 걸음이 시작 대비로 다시 셈한다).
             if (pointer) {
-                interaction_->OnLeftDrag(*pointer);
+                interaction_->OnDrag(*pointer);
             }
         } else if (event.type == ui::PointerEventType::Up &&
-                   event.button == input::MouseButton::Left) {
+                   ViewportButtonOf(event.button) == interactionButton_) {
             if (pointer) {
                 interactionPress_ = false;
-                interaction_->OnLeftUp(*pointer);
+                interaction_->OnRelease(*pointer);
             } else {
                 // 뗀 자리를 모르면 마지막 걸음 값으로 닫는다.
                 LoseInteractionPress();
             }
 
             reply.releaseCapture = true;
+        } else if (event.type == ui::PointerEventType::Down) {
+            const Optional<EditorViewportButton> button = ViewportButtonOf(event.button);
+            if (button && *button != interactionButton_) {
+                interaction_->OnOtherButtonDown(*button);
+            }
         } else if (event.type == ui::PointerEventType::Cancel) {
             LoseInteractionPress();
         }
@@ -429,10 +436,13 @@ ui::PointerReply EditorViewportView::OnPointerEvent(const ui::PointerEvent& even
             }
         }
 
-        const bool hookFirst =
-            *button == EditorViewportButton::Left && !pressOpen_ && interaction_ != nullptr;
-        const Optional<EditorViewportPointer> pointer =
+        const bool hookFirst = !pressOpen_ && interaction_ != nullptr;
+        Optional<EditorViewportPointer> pointer =
             hookFirst ? PointerOf(event.position, event.userId) : Optional<EditorViewportPointer>();
+        if (pointer) {
+            pointer->button = *button;
+        }
+
         if (hookFirst && !pointer) {
             // 자기 창 자리를 모르면(배치 전) hook이 판단할 수 없다 — 카메라 끌기로 돌리지 않고
             // 삼킨다(잡을 gizmo 위였을 수 있다).
@@ -440,11 +450,21 @@ ui::PointerReply EditorViewportView::OnPointerEvent(const ui::PointerEvent& even
             return reply;
         }
 
-        if (pointer && interaction_->OnLeftDown(*pointer)) {
+        if (pointer) {
+            // 받는 동안 초점을 옮기면(입력 칸이나 창을 엶) 그 자리에서 OnPressLost로 끝난다. 그래서
+            // 부르기 전에 표시한다.
             interactionPress_ = true;
-            reply.handled = true;
-            reply.capture = true;
-            return reply;
+            interactionButton_ = *button;
+            user_ = event.userId;
+            const bool taken = interaction_->OnPress(*pointer);
+            const bool kept = interactionPress_;
+            if (taken) {
+                reply.handled = true;
+                reply.capture = kept;
+                return reply;
+            }
+
+            interactionPress_ = false;
         }
 
         reply.handled = true;
@@ -481,8 +501,10 @@ ui::PointerReply EditorViewportView::OnPointerEvent(const ui::PointerEvent& even
 
     case ui::PointerEventType::Move: {
         if (!pressOpen_) {
+            const Optional<EditorViewportPointer> pointer = PointerOf(event.position, event.userId);
+            TrackPointer(pointer);
             if (interaction_ != nullptr) {
-                interaction_->OnHover(PointerOf(event.position, event.userId));
+                interaction_->OnHover(pointer);
             }
 
             return reply;
@@ -658,6 +680,10 @@ void EditorViewportView::OnPointerCaptureLost(ui::PointerSource source, uint32 u
 }
 
 ui::KeyReply EditorViewportView::OnKeyEvent(const ui::KeyEvent& key) noexcept {
+    if (GiveKeyToInteraction(key)) {
+        return ui::KeyReply::FromHandled(true);
+    }
+
     const uint64 revision = navigation_.Revision();
     bool handled = false;
     if (key.input.type == input::InputEventType::KeyDown) {
@@ -671,8 +697,8 @@ ui::KeyReply EditorViewportView::OnKeyEvent(const ui::KeyEvent& key) noexcept {
 }
 
 void EditorViewportView::OnFocusLost(uint32 user) noexcept {
-    (void)user;
     LoseInteractionPress();
+    ReleaseInteractionKeys(user);
     if (interaction_ != nullptr) {
         interaction_->OnViewFocusLost();
     }
@@ -684,9 +710,23 @@ void EditorViewportView::OnFocusLost(uint32 user) noexcept {
 
 void EditorViewportView::OnMouseLeave(uint32 user) noexcept {
     Super::OnMouseLeave(user);
+    TrackPointer(Optional<EditorViewportPointer>());
     if (interaction_ != nullptr && !interactionPress_) {
         interaction_->OnHover(Optional<EditorViewportPointer>());
     }
+}
+
+input::MouseCursor EditorViewportView::QueryMouseCursor(Vec2 position) const noexcept {
+    if (interaction_ != nullptr && !pressOpen_) {
+        // 사용자는 하나다(커서 질의에는 사용자 인자가 없다).
+        if (const Optional<EditorViewportPointer> pointer = PointerOf(position, user_)) {
+            if (const Optional<input::MouseCursor> cursor = interaction_->Cursor(*pointer)) {
+                return *cursor;
+            }
+        }
+    }
+
+    return Super::QueryMouseCursor(position);
 }
 
 void EditorViewportView::SetInteraction(EditorViewportInteraction* interaction) noexcept {
@@ -695,7 +735,73 @@ void EditorViewportView::SetInteraction(EditorViewportInteraction* interaction) 
     }
 
     LoseInteractionPress();
+    ReleaseInteractionKeys(user_);
     interaction_ = interaction;
+}
+
+Optional<EditorViewportGizmoMode> EditorViewportView::GizmoMode() const noexcept {
+    return interaction_ != nullptr ? interaction_->GizmoMode()
+                                   : Optional<EditorViewportGizmoMode>();
+}
+
+bool EditorViewportView::GiveKeyToInteraction(const ui::KeyEvent& key) noexcept {
+    const bool down = key.input.type == input::InputEventType::KeyDown;
+    if (interaction_ == nullptr || (!down && key.input.type != input::InputEventType::KeyUp)) {
+        return false;
+    }
+
+    const usize index = static_cast<usize>(key.input.key);
+    if (index >= input::KeyCount) {
+        return false;
+    }
+
+    EditorViewportKey given{.key = key.input.key,
+                            .down = down,
+                            .repeat = down && key.input.repeat,
+                            .modifiers = ModifiersOf(key.user),
+                            .user = key.user};
+    if (!down) {
+        // hook이 누름을 받은 키의 뗌만 준다(조작이 받은 키의 뗌은 조작 몫이다).
+        if (!interactionKeys_[index]) {
+            return false;
+        }
+
+        interactionKeys_[index] = false;
+        (void)interaction_->OnKey(given);
+        return true;
+    }
+
+    // 카메라나 사각형을 끄는 중에 새로 누른 키는 조작 몫이다(비행 키와 도구 단축키가 겹친다). 그때
+    // 누른 키는 단추를 놓은 뒤의 되풀이도 조작 몫이다 — hook이 가져가면 조작이 뗌을 못 받는다.
+    if (!interactionKeys_[index] && (given.repeat || pressOpen_ || navigation_.AnyButtonDown())) {
+        return false;
+    }
+
+    // hook이 받는 동안 초점을 옮기면(입력 칸을 엶) ReleaseInteractionKeys가 그 자리에서 뗌을 준다.
+    // 그래서 부르기 전에 표시하고, 부른 뒤에는 다시 켜지 않는다.
+    const bool held = interactionKeys_[index];
+    interactionKeys_[index] = true;
+    const bool taken = interaction_->OnKey(given);
+    if (!held && !taken) {
+        interactionKeys_[index] = false;
+    }
+
+    // 쥔 키의 되풀이를 놓았어도 뗌은 hook에 준다.
+    return held || taken;
+}
+
+void EditorViewportView::ReleaseInteractionKeys(uint32 user) noexcept {
+    for (usize index = 0; index < input::KeyCount; ++index) {
+        if (!interactionKeys_[index]) {
+            continue;
+        }
+
+        interactionKeys_[index] = false;
+        if (interaction_ != nullptr) {
+            (void)interaction_->OnKey(
+                EditorViewportKey{.key = static_cast<input::Key>(index), .user = user});
+        }
+    }
 }
 
 void EditorViewportView::OpenPress(EditorViewportButton button,
@@ -775,6 +881,37 @@ Optional<EditorViewportPointer> EditorViewportView::PointerOf(Vec2 position,
     return Optional<EditorViewportPointer>(pointer);
 }
 
+void EditorViewportView::TrackPointer(const Optional<EditorViewportPointer>& pointer) noexcept {
+    IntVec2 pixel(-1, -1);
+    if (pointer) {
+        const Vec2d inside = ClampToViewport(pointer->pixel);
+        pixel = IntVec2(static_cast<int32>(inside.x), static_cast<int32>(inside.y));
+    }
+
+    if (pixel == pointerPixel_) {
+        return;
+    }
+
+    pointerPixel_ = pixel;
+    if (Visualization().FollowsPointer()) {
+        MarkChanged();
+    }
+}
+
+Optional<IntVec2> EditorViewportView::PixelAt(Vec2 position) const noexcept {
+    const Result<Box2<float>> bounds = GetGeometry().WindowBounds();
+    if (!bounds) {
+        return Optional<IntVec2>();
+    }
+
+    const Vec2 local = position - bounds.Value().min;
+    const IntVec2 pixel(static_cast<int32>(math::Floor(local.x)),
+                        static_cast<int32>(math::Floor(local.y)));
+    const bool inside =
+        pixel.x >= 0 && pixel.y >= 0 && pixel.x < pixelSize_.x && pixel.y < pixelSize_.y;
+    return inside ? Optional<IntVec2>(pixel) : Optional<IntVec2>();
+}
+
 void EditorViewportView::LoseInteractionPress() noexcept {
     if (!interactionPress_) {
         return;
@@ -782,7 +919,7 @@ void EditorViewportView::LoseInteractionPress() noexcept {
 
     interactionPress_ = false;
     if (interaction_ != nullptr) {
-        interaction_->OnLeftLost();
+        interaction_->OnPressLost();
     }
 }
 
@@ -793,62 +930,24 @@ EditorViewportModifiers EditorViewportView::ModifiersOf(uint32 user) const noexc
     }
 
     return EditorViewportModifiers{app->IsControlDown(user), app->IsShiftDown(user),
-                                   app->IsAltDown(user)};
+                                   app->IsAltDown(user), app->IsSuperDown(user)};
 }
 
-void EditorViewportView::EnsureTarget() noexcept {
-    // 접힌 패널(크기 0)은 타깃을 그대로 두고 view를 내지 않는다(STD198).
-    if (scenes_ == nullptr || pixelSize_.x <= 0 || pixelSize_.y <= 0) {
-        return;
+void EditorViewportView::SetKeepsDrawing(bool keeps) noexcept {
+    if (keepsDrawing_ != keeps) {
+        keepsDrawing_ = keeps;
+        UpdateTimer();
     }
-
-    const uint32 width = static_cast<uint32>(pixelSize_.x);
-    const uint32 height = static_cast<uint32>(pixelSize_.y);
-    if (target_.IsNull()) {
-        auto created = scenes_->CreateRenderTarget(width, height);
-        if (!created) {
-            ReportTargetFailure(created.Error(), false);
-            return;
-        }
-
-        target_ = created.Value();
-        targetSize_ = pixelSize_;
-        reportedFailure_ = ErrorCode::None;
-        MarkChanged();
-        return;
-    }
-
-    if (targetSize_ == pixelSize_) {
-        return;
-    }
-
-    if (auto resized = scenes_->ResizeRenderTarget(target_, width, height); !resized) {
-        ReportTargetFailure(resized.Error(), true);
-        return;
-    }
-
-    targetSize_ = pixelSize_;
-    reportedFailure_ = ErrorCode::None;
-    MarkChanged();
 }
 
 void EditorViewportView::MarkChanged() noexcept {
     redraw_.MarkChanged();
     InvalidatePaint();
-}
-
-void EditorViewportView::ReportTargetFailure(ErrorCode error, bool resize) noexcept {
-    if (reportedFailure_ == error) {
-        return;
-    }
-
-    reportedFailure_ = error;
-    Log::Error(LogEditorViewport, "The viewport render target could not be {Action} ({Error})",
-               StringView(resize ? "resized" : "created"), ErrorCodeName(error));
+    NotifyCamera();
 }
 
 void EditorViewportView::UpdateTimer() noexcept {
-    const bool wanted = realtime_ || navigation_.NeedsTick();
+    const bool wanted = realtime_ || keepsDrawing_ || navigation_.NeedsTick();
     if (!wanted) {
         timer_.Reset();
         return;
@@ -885,12 +984,20 @@ void EditorViewportView::UpdateTimer() noexcept {
 
 void EditorViewportView::OnFrame(double delta) noexcept {
     const bool moved = navigation_.Tick(delta, ModifiersOf(user_));
-    if (moved || realtime_) {
+    if (moved || realtime_ || keepsDrawing_) {
         InvalidatePaint();
     }
 
+    NotifyCamera();
     // 콜백 안에서 자기 타이머를 놓아도 된다(Application은 약한 참조로 든다).
     UpdateTimer();
+}
+
+void EditorViewportView::NotifyCamera() noexcept {
+    if (navigation_.Revision() != notifiedCamera_) {
+        notifiedCamera_ = navigation_.Revision();
+        onCameraChanged_.ExecuteIfBound();
+    }
 }
 
 void EditorViewportView::AfterInput(uint64 revision) noexcept {
@@ -898,6 +1005,7 @@ void EditorViewportView::AfterInput(uint64 revision) noexcept {
         InvalidatePaint();
     }
 
+    NotifyCamera();
     UpdateTimer();
 }
 

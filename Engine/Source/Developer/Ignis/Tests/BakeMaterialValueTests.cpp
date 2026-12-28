@@ -108,7 +108,8 @@ struct ValueScene {
     }
 
     MaterialCookGatherContext Gather() noexcept {
-        return MaterialCookGatherContext{&Registry(), fixture.set.Access(), &opener};
+        return MaterialCookGatherContext{&Registry(), fixture.set.Access(), &opener,
+                                         &catalog.Nodes()};
     }
 
     ObjectHandle Representative(AssetId id) noexcept {
@@ -148,8 +149,7 @@ struct ValueScene {
         Allocator& allocator = fixture.env.allocator;
         const ObjectHandle representative = Representative(id);
         MaterialTranslationPrepared prepared(allocator);
-        if (!prepared.Prepare(Gather(), catalog, representative) ||
-            !(prepared.MissingReference() == AssetId{})) {
+        if (!prepared.Prepare(Gather(), catalog, representative)) {
             return false;
         }
 
@@ -191,10 +191,7 @@ struct ValueScene {
         NamePool& names = *Registry().Names();
         const ObjectHandle representative = Representative(id);
         MaterialTranslationPrepared prepared(allocator);
-        MaterialReferenceTables references(allocator);
-        if (!prepared.Prepare(Gather(), catalog, representative) ||
-            !ResolveMaterialReferenceTables(Registry(), fixture.set.Access(), representative,
-                                            references)) {
+        if (!prepared.Prepare(Gather(), catalog, representative)) {
             return false;
         }
 
@@ -220,7 +217,7 @@ struct ValueScene {
         linkSource.textures = value.textures.View();
         linkSource.collections = value.collections.View();
         linkSource.steps = value.steps.View();
-        MaterialTranslationLinker linker(allocator, prepared.LinkInputs(catalog, references, id));
+        MaterialTranslationLinker linker(allocator, prepared.LinkInputs(catalog, id));
         Array<material::MaterialParameterInfo> table(allocator);
         if (!linker.AddOrigins(linkSource.origins)) {
             return false;

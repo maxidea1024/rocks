@@ -80,6 +80,10 @@
       "source": "Trace Complex on Move",
       "context": "rocks::PrimitiveComponent::traceComplexOnMove_ DisplayName"
     },
+    "01bee3a9-e375-cdc2-cb4a-6d0b3b56280f": {
+      "source": "Actor Pointer Pressed",
+      "context": "rocks::Actor::actorPointerPressed DisplayName"
+    },
     "01d5a6bc-34bc-ed41-6cc9-48e21b329858": {
       "source": "Volume material that defines the medium.",
       "context": "rocks::HeterogeneousVolumeComponent::material_ Help"
@@ -280,6 +284,14 @@
       "source": "Distance beyond which the primitive is not drawn. Zero means no limit.",
       "context": "rocks::PrimitiveComponent::desiredMaxDrawDistance_ Help"
     },
+    "0944e977-445b-76ab-2d99-dd501f924f4b": {
+      "source": "Override Radia Scene Lighting Quality",
+      "context": "rocks::PostProcessSettings::overrideRadiaSceneLightingQuality DisplayName"
+    },
+    "0964dca7-fc1a-b927-12fb-e3f2b8b63f6c": {
+      "source": "Scene View Distance",
+      "context": "rocks::PostProcessSettings::radiaSceneViewDistance DisplayName"
+    },
     "0975034d-1bc2-50d6-ef49-54c60f7fab1a": {
       "source": "Include Flags",
       "context": "rocks::NavQueryFilter::includeFlags DisplayName"
@@ -428,6 +440,10 @@
       "source": "Override Bloom Gaussian Intensity",
       "context": "rocks::PostProcessSettings::overrideBloomGaussianIntensity DisplayName"
     },
+    "0e07cdd3-2600-84fc-48cd-f32c9ed51288": {
+      "source": "Velocity, in centimeters per second, at which the material moves the clouds. It does not move them: it lets the frames accumulated over time follow the clouds. Leave it at zero when the material has no wind.",
+      "context": "rocks::VolumetricCloudComponent::windVelocity_ Help"
+    },
     "0e1fa248-c5f7-abf4-aaf2-2d867cbb7472": {
       "source": "Whether the component is rendered.",
       "context": "rocks::SceneComponent::visible_ Help"
@@ -468,6 +484,10 @@
       "source": "The volume contains a fluid like water. Characters swim in it.",
       "context": "rocks::PhysicsVolume::waterVolume_ Help"
     },
+    "0f9325c3-e31e-01de-2de7-aac9b03459a9": {
+      "source": "Level Entity Link",
+      "context": "rocks::LevelEntityLink DisplayName"
+    },
     "0fb39937-e790-ff11-0fba-cc7edd33125d": {
       "source": "Main Grid",
       "context": "rocks::WorldStreamingSettings::mainGrid DisplayName"
@@ -491,6 +511,10 @@
     "10a1fd64-8260-efb4-727a-9255b9ff6301": {
       "source": "Maximum Aperture (min F-stop)",
       "context": "rocks::PostProcessSettings::depthOfFieldMinFstop DisplayName"
+    },
+    "10ea3db7-0e60-8511-0913-bae10ba086d5": {
+      "source": "Actor Pointer Released",
+      "context": "rocks::Actor::actorPointerReleased DisplayName"
     },
     "113aaaa7-d248-8f43-dee0-e23c1ac4a8f3": {
       "source": "None",
@@ -567,6 +591,10 @@
     "12fb3c52-54c5-d84f-3f4c-465b11007afb": {
       "source": "Target Behavior",
       "context": "rocks::StreamingSource::targetBehavior DisplayName"
+    },
+    "13168566-1e89-db7b-f79b-20d30ba61de7": {
+      "source": "Final Gather Quality",
+      "context": "rocks::PostProcessSettings::radiaFinalGatherQuality DisplayName"
     },
     "133298b7-d32a-96aa-5a4c-999251f1800f": {
       "source": "Collision Component",
@@ -684,6 +712,10 @@
       "source": "Spring Damping",
       "context": "rocks::PhysicsSpringComponent::springDamping_ DisplayName"
     },
+    "16d3c71f-15eb-f924-214c-36a21da6448c": {
+      "source": "Quality",
+      "context": "rocks::PostProcessSettings::radiaReflectionQuality DisplayName"
+    },
     "16df8a29-59d4-d01e-ce97-09c5b27f62e4": {
       "source": "Rendering Features",
       "context": "Category Rendering Features"
@@ -752,6 +784,10 @@
       "source": "Use the color temperature instead of white for the light color.",
       "context": "rocks::LightComponent::useTemperature_ Help"
     },
+    "18c3789c-3a5b-6dd0-7dff-b307711d85b5": {
+      "source": "Override Radia Ambient Occlusion Intensity",
+      "context": "rocks::PostProcessSettings::overrideRadiaAmbientOcclusionIntensity DisplayName"
+    },
     "18c5cd8e-33ac-83ee-2f99-22d5019606e6": {
       "source": "Absolute Scale",
       "context": "rocks::SceneComponent::absoluteScale_ DisplayName"
@@ -819,6 +855,14 @@
     "1a6a3ed4-16e0-42a5-49c2-658aa40b3f94": {
       "source": "Mobility",
       "context": "Category Mobility"
+    },
+    "1a8cdb14-2194-a50f-ce7c-44676b4207a6": {
+      "source": "Touch",
+      "context": "rocks::PointerHitSource::Touch DisplayName"
+    },
+    "1aaca4b9-0419-3616-0a47-2f68089a77e6": {
+      "source": "Radia",
+      "context": "Category Reflections|Radia"
     },
     "1ab03fc5-70ff-a694-c23f-5e2dddcd67ff": {
       "source": "Rotation Remains Vertical",
@@ -944,6 +988,10 @@
       "source": "End Frame",
       "context": "rocks::HeterogeneousVolumeComponent::endFrame_ DisplayName"
     },
+    "1ef52e95-99bf-19d0-fb3b-a39d49a9223d": {
+      "source": "Mouse",
+      "context": "rocks::PointerHitSource::Mouse DisplayName"
+    },
     "1ef7b4c9-f10f-ce73-beec-b1c366dba5b0": {
       "source": "Layer Bottom Altitude",
       "context": "rocks::VolumetricCloudComponent::layerBottomAltitude_ DisplayName"
@@ -979,6 +1027,10 @@
     "1f930e7f-2b8a-a288-d381-22a2ea8043d3": {
       "source": "Loop Position Override",
       "context": "rocks::SplineComponent::loopPositionOverride_ DisplayName"
+    },
+    "1fc0d3ef-f840-d8e4-a39a-68ea9cfe6734": {
+      "source": "Component Pointer Left",
+      "context": "rocks::PrimitiveComponent::componentPointerLeft DisplayName"
     },
     "1fc481cf-5b8e-d309-6e75-ff8e9e46674a": {
       "source": "Albedo",
@@ -1112,9 +1164,9 @@
       "source": "Camera Filmback Settings",
       "context": "rocks::CameraFilmbackSettings DisplayName"
     },
-    "23aa1d98-0f20-d66d-edcf-42ecc5369e83": {
-      "source": "Shape",
-      "context": "Category Shape"
+    "238899f3-65a4-26fb-f220-b0ab7ca2584d": {
+      "source": "Actor Pointer Entered",
+      "context": "rocks::Actor::actorPointerEntered DisplayName"
     },
     "23aa717a-e35a-ee2d-36f8-30870c42d2e9": {
       "source": "Override Color Gain Midtones",
@@ -1208,6 +1260,10 @@
       "source": "Actor Enabled",
       "context": "rocks::Actor::enabled_ DisplayName"
     },
+    "25fe3a09-f490-6383-8de4-0f20131599a1": {
+      "source": "Skylight Leaking",
+      "context": "rocks::PostProcessSettings::radiaSkylightLeaking DisplayName"
+    },
     "26250dab-9dc7-6e06-943e-9c5f7d3c474d": {
       "source": "Hidden in Game",
       "context": "rocks::SceneComponent::hiddenInGame_ DisplayName"
@@ -1231,6 +1287,10 @@
     "26bc1465-e4f6-9cfe-e8cd-3c611631f9db": {
       "source": "#3 Size",
       "context": "rocks::PostProcessSettings::bloom3Size DisplayName"
+    },
+    "26cfba49-90aa-d5d2-9603-d954985937cc": {
+      "source": "Scene Lighting Quality",
+      "context": "rocks::PostProcessSettings::radiaSceneLightingQuality DisplayName"
     },
     "26fa2e96-2fbb-32ed-d30f-2c59cf695249": {
       "source": "Which volume wins where volumes overlap (higher wins).",
@@ -1292,9 +1352,17 @@
       "source": "Splits the map into cells that load around the players.",
       "context": "rocks::WorldSettings::streaming Help"
     },
+    "28dfe783-3a32-9c57-010e-4934989abf15": {
+      "source": "Override Radia Reflection Screen Traces",
+      "context": "rocks::PostProcessSettings::overrideRadiaReflectionScreenTraces DisplayName"
+    },
     "28ed66d5-ccbc-4a30-95ae-3c89959c09dd": {
       "source": "Override Depth Of Field Far Transition Region",
       "context": "rocks::PostProcessSettings::overrideDepthOfFieldFarTransitionRegion DisplayName"
+    },
+    "293e5b43-21b0-fb81-f686-fa2647e18ab4": {
+      "source": "Source",
+      "context": "rocks::PointerHit::source DisplayName"
     },
     "293fe8d8-e7df-6188-370f-e5d16aa0e074": {
       "source": "Group 21",
@@ -1456,6 +1524,10 @@
       "source": "Linear and angular break thresholds of the constraint.",
       "context": "rocks::PhysicsConstraintComponent::constraintBreak_ Help"
     },
+    "2de3cebf-3568-4429-b0ac-4c205863adf1": {
+      "source": "Wind Velocity",
+      "context": "rocks::VolumetricCloudComponent::windVelocity_ DisplayName"
+    },
     "2de7bf05-c646-2192-7b8c-c07fc059cdbc": {
       "source": "Pull the grabbed body with a linear drive instead of locking it.",
       "context": "rocks::PhysicsHandleComponent::softLinearConstraint_ Help"
@@ -1564,6 +1636,10 @@
       "source": "Override Depth Of Field Squeeze Factor",
       "context": "rocks::PostProcessSettings::overrideDepthOfFieldSqueezeFactor DisplayName"
     },
+    "32713c07-e7e1-8bb0-f6b1-c79156eca682": {
+      "source": "Override Radia Surface Cache Resolution",
+      "context": "rocks::PostProcessSettings::overrideRadiaSurfaceCacheResolution DisplayName"
+    },
     "3283f8fd-3737-3406-0e9c-d0719bbde6df": {
       "source": "Height of the cloud layer.",
       "context": "rocks::VolumetricCloudComponent::layerHeight_ Help"
@@ -1663,6 +1739,10 @@
     "363f3af4-c64b-a667-6644-4fdc478ace1a": {
       "source": "Restart the animation after the last frame.",
       "context": "rocks::HeterogeneousVolumeComponent::looping_ Help"
+    },
+    "36733359-37eb-c00d-6976-13019c955f2a": {
+      "source": "Radia",
+      "context": "Category Global Illumination|Radia"
     },
     "368d583e-807e-48eb-d0f6-14ef14385866": {
       "source": "Capture only emissive materials.",
@@ -1836,6 +1916,10 @@
       "source": "Run the projectile simulation.",
       "context": "rocks::ProjectileMovementComponent::simulationEnabled_ Help"
     },
+    "3b799371-8fd4-6588-c8fc-a967e5f5061c": {
+      "source": "Keeps the component up to date on clients while its actor replicates.",
+      "context": "rocks::Component::replicated_ Help"
+    },
     "3b7d471f-2870-f967-e02b-35a8f9942ff3": {
       "source": "#2 Size",
       "context": "rocks::PostProcessSettings::bloom2Size DisplayName"
@@ -1967,6 +2051,10 @@
     "3e004e65-66b5-9d83-1e40-5bf3c818098f": {
       "source": "Element Index",
       "context": "rocks::HitResult::elementIndex DisplayName"
+    },
+    "3eb0aa54-e99f-fd02-0802-62c89f344a98": {
+      "source": "Replicate Component Movement",
+      "context": "rocks::SceneComponent::replicateTransform_ DisplayName"
     },
     "3ebbee52-3049-a926-f2dc-636fc48d9ee5": {
       "source": "Override User Flags",
@@ -2164,6 +2252,10 @@
       "source": "Group 3",
       "context": "rocks::NavAvoidanceMask::Group3 DisplayName"
     },
+    "44467ab6-cf22-d208-0fee-701bbda03dc6": {
+      "source": "Path",
+      "context": "rocks::LevelEntityLink::path DisplayName"
+    },
     "445ca1d0-72ca-d8e4-d17e-34517ca10bb2": {
       "source": "Late Tick",
       "context": "rocks::TickSettings::lateTick DisplayName"
@@ -2280,6 +2372,10 @@
       "source": "Override Bloom 1Size",
       "context": "rocks::PostProcessSettings::overrideBloom1Size DisplayName"
     },
+    "497c71ff-371f-1ddb-84b6-8037715a54d4": {
+      "source": "Full Skylight Leaking Distance",
+      "context": "rocks::PostProcessSettings::radiaFullSkylightLeakingDistance DisplayName"
+    },
     "49851ef0-1e12-4a78-6e5e-8a1a1385e39a": {
       "source": "Follow paths with acceleration instead of setting velocity.",
       "context": "rocks::NavMovementProperties::useAccelerationForPaths Help"
@@ -2291,6 +2387,10 @@
     "49be145f-9525-22f9-a034-cfb98d3c4ded": {
       "source": "Override Film Grain Intensity Highlights",
       "context": "rocks::PostProcessSettings::overrideFilmGrainIntensityHighlights DisplayName"
+    },
+    "49cbfc4b-8324-9225-ede6-6e7ab0261e02": {
+      "source": "Override Radia Scene Detail",
+      "context": "rocks::PostProcessSettings::overrideRadiaSceneDetail DisplayName"
     },
     "49da416c-02a7-beec-048a-5912b5424316": {
       "source": "Source Texture Offset",
@@ -2404,10 +2504,6 @@
       "source": "Override Bloom Threshold",
       "context": "rocks::PostProcessSettings::overrideBloomThreshold DisplayName"
     },
-    "4dcfe7a2-4ff7-3ca9-4cff-069f12fc5cb0": {
-      "source": "Control",
-      "context": "Category Control"
-    },
     "4dd3e072-5d99-b65c-77b8-822867e23d07": {
       "source": "How the strength falls off with distance.",
       "context": "rocks::RadialForceComponent::falloff_ Help"
@@ -2476,6 +2572,10 @@
       "source": "Treat the impulse strength as a velocity change.",
       "context": "rocks::RadialForceComponent::impulseVelocityChange_ Help"
     },
+    "4f505bf2-b2e0-756f-9642-9ec29103261e": {
+      "source": "Create on Clients",
+      "context": "rocks::ActorReplication::createOnClients DisplayName"
+    },
     "4f71095b-ceea-014c-def1-abb733976f9a": {
       "source": "Playing",
       "context": "rocks::HeterogeneousVolumeComponent::playing_ DisplayName"
@@ -2539,6 +2639,10 @@
     "51b6b4ad-046a-6a30-f0dc-bb65c8bf9449": {
       "source": "Sky Distance",
       "context": "rocks::PostProcessSettings::depthOfFieldSkyFocusDistance DisplayName"
+    },
+    "51be428a-0967-76bb-d11f-6c1f4fac2980": {
+      "source": "Scene Detail",
+      "context": "rocks::PostProcessSettings::radiaSceneDetail DisplayName"
     },
     "51bf8973-4c4a-39cf-5067-c0af67d2070a": {
       "source": "Scene depth beyond which fog is not applied. Zero means no cutoff.",
@@ -2623,6 +2727,10 @@
     "547890ee-10d7-67cf-6596-0f7dc5df2cd0": {
       "source": "Advance the animation every frame.",
       "context": "rocks::HeterogeneousVolumeComponent::playing_ Help"
+    },
+    "54935215-364f-3784-9df4-daaa8c9009bf": {
+      "source": "Creates the actor on clients even though it does not replicate, when it was spawned from the same prefab as an actor that does.",
+      "context": "rocks::ActorReplication::createOnClients Help"
     },
     "54c1c586-312c-9296-83af-51245927cd27": {
       "source": "Default Lens Preset Name",
@@ -2748,6 +2856,10 @@
       "source": "Cast shadows only from indirect lighting, not from direct light.",
       "context": "rocks::LightBakePrimitiveSettings::shadowIndirectOnly Help"
     },
+    "591d11bd-1e21-1abd-333a-fc59e1eeff1d": {
+      "source": "Custom Primitive Data Defaults",
+      "context": "rocks::PrimitiveComponent::customPrimitiveData_ DisplayName"
+    },
     "59376373-24ff-c10b-3d9b-84ac7c80f62d": {
       "source": "Angular Stiffness",
       "context": "rocks::PhysicsHandleComponent::angularStiffness_ DisplayName"
@@ -2864,6 +2976,10 @@
       "source": "Movement Component",
       "context": "Category Movement Component"
     },
+    "5cd1a5d0-4ee9-16f0-1670-c7a60b9b4859": {
+      "source": "Component Pointer Pressed",
+      "context": "rocks::PrimitiveComponent::componentPointerPressed DisplayName"
+    },
     "5cd71b93-f90a-cf4e-65a2-4a7cb6059cbb": {
       "source": "Is Sector",
       "context": "rocks::StreamingSourceShape::isSector DisplayName"
@@ -2875,6 +2991,10 @@
     "5d0a0cf9-baaf-7164-9d2b-e5f501ccd9fa": {
       "source": "One Shot",
       "context": "rocks::PathMoverBehaviour::OneShot DisplayName"
+    },
+    "5d158245-283e-8dac-4652-3c1386eefe38": {
+      "source": "Referrer",
+      "context": "rocks::LevelEntityLink::referrer DisplayName"
     },
     "5d4ce004-0fb8-50cd-ee91-63d5e9943e4c": {
       "source": "Override Ambient Cubemap Intensity",
@@ -2911,6 +3031,10 @@
     "5e4c6bb4-ca82-5d5f-297a-4947a71b1fc7": {
       "source": "Enabled",
       "context": "rocks::CameraExposureMethod::Enabled DisplayName"
+    },
+    "5e575e7d-b63b-8a5a-5321-67070917c2b2": {
+      "source": "Values that material parameters using custom primitive data read by index.",
+      "context": "rocks::PrimitiveComponent::customPrimitiveData_ Help"
     },
     "5e604404-9fdc-7a8c-68bf-87761d89ec4e": {
       "source": "Light Bake Primitive Settings",
@@ -3012,6 +3136,10 @@
       "source": "Streaming Grid",
       "context": "rocks::StreamingGrid DisplayName"
     },
+    "6193a941-c38c-cea8-f599-a277e794c294": {
+      "source": "Pointer Hit Source",
+      "context": "rocks::PointerHitSource DisplayName"
+    },
     "61babd30-e095-90c6-2d73-7ecb5d2e8da4": {
       "source": "Portal",
       "context": "rocks::LightBakePortal::portal DisplayName"
@@ -3075,6 +3203,10 @@
     "6340d7ba-5880-07b5-1e6a-d870f2e492fc": {
       "source": "Density of the height fog at height 0 of the unit sphere. Its coverage is combined with the radial fog coverage.",
       "context": "rocks::LocalFogVolumeComponent::heightFogExtinction_ Help"
+    },
+    "63639a17-87d0-b869-6eeb-a72aa0dcd73a": {
+      "source": "Skylight Leaking Tint",
+      "context": "rocks::PostProcessSettings::radiaSkylightLeakingTint DisplayName"
     },
     "63abde14-cad1-23c3-4076-0be8e7ed1bfd": {
       "source": "Default Time to Live",
@@ -3143,6 +3275,10 @@
     "6551f902-f63e-6e7f-36e9-96bef51aa2b1": {
       "source": "Method",
       "context": "rocks::PostProcessSettings::localExposureMethod DisplayName"
+    },
+    "655c344a-2467-6778-190e-fe116426bb76": {
+      "source": "Entity Links",
+      "context": "rocks::Level::entityLinks_ DisplayName"
     },
     "656c1776-9eda-23ac-3b26-10d33132c4a3": {
       "source": "Covers a sector of the sphere instead of the whole sphere.",
@@ -3215,6 +3351,10 @@
     "675805cf-2f6e-8518-f1e8-6ef09d968b31": {
       "source": "Rotate to face the direction of travel.",
       "context": "rocks::ProjectileMovementComponent::rotationFollowsVelocity_ Help"
+    },
+    "675f1336-4aa9-2b36-1502-084d8ce03b41": {
+      "source": "Actor Pointer Left",
+      "context": "rocks::Actor::actorPointerLeft DisplayName"
     },
     "67bb4fab-7b54-a2c9-0876-946d912bb9dd": {
       "source": "Sky Light Source Type",
@@ -3648,6 +3788,10 @@
       "source": "Min Undilated Frame Time",
       "context": "rocks::WorldSettings::minUndilatedFrameTime DisplayName"
     },
+    "76982dc1-ca7f-ea4c-c37c-2530392f0715": {
+      "source": "Override Radia Full Skylight Leaking Distance",
+      "context": "rocks::PostProcessSettings::overrideRadiaFullSkylightLeakingDistance DisplayName"
+    },
     "76a46789-43e5-d02a-1b57-ba98b82de4a3": {
       "source": "Override Depth Of Field Petzval Bokeh",
       "context": "rocks::PostProcessSettings::overrideDepthOfFieldPetzvalBokeh DisplayName"
@@ -3828,6 +3972,10 @@
       "source": "Point rotations in local space.",
       "context": "rocks::SplineComponent::rotation_ Help"
     },
+    "7d24b5ab-996e-dc61-fdc2-c60d49513487": {
+      "source": "Override Radia Reflection Max Roughness",
+      "context": "rocks::PostProcessSettings::overrideRadiaReflectionMaxRoughness DisplayName"
+    },
     "7d5de603-67af-1017-90ad-e36d66d29147": {
       "source": "Override Bloom Intensity",
       "context": "rocks::PostProcessSettings::overrideBloomIntensity DisplayName"
@@ -3871,6 +4019,10 @@
     "7e915b6b-83f9-037f-624b-084d15571a9c": {
       "source": "Max Roughness",
       "context": "rocks::PostProcessSettings::screenSpaceReflectionMaxRoughness DisplayName"
+    },
+    "7ea657c7-ff47-6843-3fd3-140739caa829": {
+      "source": "Override Radia Scene Lighting Update Speed",
+      "context": "rocks::PostProcessSettings::overrideRadiaSceneLightingUpdateSpeed DisplayName"
     },
     "7ea80bc1-06f9-0c8c-4092-8235a71aecac": {
       "source": "Path Stopped",
@@ -3980,6 +4132,10 @@
       "source": "Light Shaft Override Direction",
       "context": "rocks::DirectionalLightComponent::lightShaftOverrideDirection_ DisplayName"
     },
+    "81036961-f025-07af-443a-52cd40105372": {
+      "source": "Affect Indirect Lighting While Hidden",
+      "context": "rocks::PrimitiveComponent::affectIndirectLightingWhileHidden_ DisplayName"
+    },
     "813a82ed-a397-b9da-3cbd-27b40a0b6ac6": {
       "source": "#6 Tint",
       "context": "rocks::PostProcessSettings::bloom6Tint DisplayName"
@@ -3987,6 +4143,10 @@
     "8143397e-3682-d38b-8459-df0890a66b92": {
       "source": "Exposure Compensation",
       "context": "rocks::PostProcessSettings::autoExposureBias DisplayName"
+    },
+    "81459637-82d8-a331-57f2-ca8a437f29d5": {
+      "source": "Override Radia Scene View Distance",
+      "context": "rocks::PostProcessSettings::overrideRadiaSceneViewDistance DisplayName"
     },
     "814df415-bf69-cb10-2954-da87c8895971": {
       "source": "Fog Height Offset",
@@ -4120,6 +4280,10 @@
       "source": "Height",
       "context": "rocks::NavAgentProperties::height DisplayName"
     },
+    "853e82f0-1a67-bbf7-707a-20780c8b9595": {
+      "source": "Key",
+      "context": "rocks::PointerHit::key DisplayName"
+    },
     "8582c0ad-7fd6-b9c4-8c8e-398c6579e0d2": {
       "source": "Point scales.",
       "context": "rocks::SplineComponent::scale_ Help"
@@ -4163,6 +4327,10 @@
     "870a2ec1-2f31-6827-f873-d68a47d6438c": {
       "source": "Visible in Real Time Sky Captures",
       "context": "rocks::VolumetricCloudComponent::visibleInRealTimeSkyCaptures_ DisplayName"
+    },
+    "87101c82-5ec8-963d-3d22-92bf49fdad5b": {
+      "source": "Component Pointer Released",
+      "context": "rocks::PrimitiveComponent::componentPointerReleased DisplayName"
     },
     "872a5731-34bf-e8e4-1010-8729effe0869": {
       "source": "Group 26",
@@ -4428,6 +4596,10 @@
       "source": "Bloom Threshold",
       "context": "rocks::LightComponent::bloomThreshold_ DisplayName"
     },
+    "8f270930-88ac-4122-0d24-74c11fb49599": {
+      "source": "Surface Cache Resolution",
+      "context": "rocks::PostProcessSettings::radiaSurfaceCacheResolution DisplayName"
+    },
     "8f380ba4-766a-df26-d315-308a45e8572d": {
       "source": "Desired Max Draw Distance",
       "context": "rocks::PrimitiveComponent::desiredMaxDrawDistance_ DisplayName"
@@ -4596,6 +4768,10 @@
       "source": "Label",
       "context": "rocks::LevelFolder::label DisplayName"
     },
+    "9399112a-ff77-78a2-b379-4f4343046e10": {
+      "source": "Keep contributing to indirect lighting while hidden.",
+      "context": "rocks::PrimitiveComponent::affectIndirectLightingWhileHidden_ Help"
+    },
     "93b582d3-89ea-170b-5ca5-3b1cb91f29cc": {
       "source": "Override Light Colors with Fog Inscattering Colors",
       "context": "rocks::HeightFogSettings::overrideLightColorsWithFogInscatteringColors DisplayName"
@@ -4724,6 +4900,10 @@
       "source": "Yes",
       "context": "rocks::CanBeCharacterBase::Yes DisplayName"
     },
+    "97c46aa4-c290-37db-a7b0-00b46090a637": {
+      "source": "Override Radia Reflection Quality",
+      "context": "rocks::PostProcessSettings::overrideRadiaReflectionQuality DisplayName"
+    },
     "98009152-4c53-3aa5-f148-226501b4c021": {
       "source": "Highlights Min",
       "context": "rocks::PostProcessSettings::colorCorrectionHighlightsMin DisplayName"
@@ -4816,6 +4996,10 @@
       "source": "Level Expanded Reference Step",
       "context": "rocks::LevelExpandedReferenceStep DisplayName"
     },
+    "9bc61444-b0a7-2982-5b6d-a2f95aa1a6e0": {
+      "source": "Material",
+      "context": "rocks::DecalComponent::material_ DisplayName"
+    },
     "9bc99532-fb2e-67fd-fcc4-ea46891af958": {
       "source": "Cast shadows into baked lighting.",
       "context": "rocks::PrimitiveComponent::castStaticShadow_ Help"
@@ -4884,6 +5068,10 @@
       "source": "Collision channel of the probe.",
       "context": "rocks::SpringArmComponent::probeChannel_ Help"
     },
+    "9d8f5597-aa94-c4ef-3608-66bb4faa4d26": {
+      "source": "Override Radia Final Gather Screen Traces",
+      "context": "rocks::PostProcessSettings::overrideRadiaFinalGatherScreenTraces DisplayName"
+    },
     "9d95a2df-bd8c-fa57-35cf-ba9d1ea6ef22": {
       "source": "Film Grain Intensity",
       "context": "rocks::PostProcessSettings::filmGrainIntensity DisplayName"
@@ -4931,6 +5119,10 @@
     "9f99004f-31ad-9d07-989a-a91d6b502f97": {
       "source": "Tracing starts this far from the camera.",
       "context": "rocks::VolumetricCloudComponent::tracingStartDistanceFromCamera_ Help"
+    },
+    "9fb1e468-a81e-ed49-9fc8-c1d720f5a2db": {
+      "source": "Target",
+      "context": "rocks::LevelEntityLink::target DisplayName"
     },
     "9fb8ee98-775a-6935-e95b-bb4d0446c448": {
       "source": "Override Histogram Log Min",
@@ -5004,6 +5196,10 @@
       "source": "#6 Size",
       "context": "rocks::PostProcessSettings::bloom6Size DisplayName"
     },
+    "a164d9ef-18ae-0467-d1c2-52b4d24c4e74": {
+      "source": "Counts",
+      "context": "rocks::LevelEntityLink::counts DisplayName"
+    },
     "a1885641-aa31-7ad1-1ad2-bc93978999a1": {
       "source": "Share of the bandwidth compared with other actors.",
       "context": "rocks::ActorReplication::priority Help"
@@ -5015,6 +5211,10 @@
     "a1fddbc0-5e42-5f15-e675-134c4b6df467": {
       "source": "Location",
       "context": "rocks::StreamingSourceShape::location DisplayName"
+    },
+    "a218e9c3-9a13-2cb1-bf40-ac48c8d174f4": {
+      "source": "Override Radia Reflection Front Layer",
+      "context": "rocks::PostProcessSettings::overrideRadiaReflectionFrontLayer DisplayName"
     },
     "a22a77be-2642-7420-1d58-d12efa412c25": {
       "source": "Physics Constraint",
@@ -5035,6 +5235,14 @@
     "a26bf3d4-861c-6ad1-5e7b-0a56a652a19b": {
       "source": "Cull Distance",
       "context": "rocks::ActorReplication::cullDistance DisplayName"
+    },
+    "a286699d-6662-f5d1-d169-6d00248fbf52": {
+      "source": "Component Replicates",
+      "context": "rocks::Component::replicated_ DisplayName"
+    },
+    "a2a29146-7157-9a3f-8c93-eb61b9b57a9c": {
+      "source": "Scene Lighting Update Speed",
+      "context": "rocks::PostProcessSettings::radiaSceneLightingUpdateSpeed DisplayName"
     },
     "a2e85f04-2c7c-5d79-d024-17925535e350": {
       "source": "Override Vignette Color",
@@ -5160,10 +5368,6 @@
       "source": "Affect components that only touch the volume. Otherwise the component origin must be inside.",
       "context": "rocks::PhysicsVolume::physicsOnContact_ Help"
     },
-    "a5d1a00c-f40f-9947-7233-299cee7f071b": {
-      "source": "Layer",
-      "context": "Category Layer"
-    },
     "a5d4d003-5e24-5f0e-160f-2b3316798cab": {
       "source": "Line Thickness",
       "context": "rocks::ShapeComponent::lineThickness_ DisplayName"
@@ -5243,6 +5447,10 @@
     "a8cf5a31-824d-6be4-ea5a-c30e988b4c1e": {
       "source": "Highest scene brightness adapted to, in EV100.",
       "context": "rocks::PostProcessSettings::autoExposureMaxBrightness Help"
+    },
+    "a8eb9112-943b-ba8b-5365-d91410e0d451": {
+      "source": "Deferred decal material projected onto surfaces inside the box.",
+      "context": "rocks::DecalComponent::material_ Help"
     },
     "a8f37c5b-3168-6f82-1a18-466a0b28106d": {
       "source": "Screen Space",
@@ -5444,6 +5652,10 @@
       "source": "Settings of the light bake.",
       "context": "rocks::LightComponent::lightBakeSettings_ Help"
     },
+    "af90b61d-c130-e6de-845c-4eca87776c75": {
+      "source": "Override Radia Diffuse Color Boost",
+      "context": "rocks::PostProcessSettings::overrideRadiaDiffuseColorBoost DisplayName"
+    },
     "af9b4cc8-fe0e-bd4c-d7c1-83012dc6399e": {
       "source": "Physics Volume",
       "context": "rocks::PhysicsVolume DisplayName"
@@ -5519,6 +5731,10 @@
     "b1dadfda-2ed6-46f5-7d6f-8702ce9b801a": {
       "source": "Bounds Scale",
       "context": "rocks::PrimitiveComponent::boundsScale_ DisplayName"
+    },
+    "b2308f0a-55d0-dff1-7a11-a4f792ff63a9": {
+      "source": "Finger",
+      "context": "rocks::PointerHit::finger DisplayName"
     },
     "b23a15e7-8619-87f5-7b40-cfc7228ebc42": {
       "source": "Color Grading",
@@ -5732,6 +5948,10 @@
       "source": "Override Color Correction Highlights Max",
       "context": "rocks::PostProcessSettings::overrideColorCorrectionHighlightsMax DisplayName"
     },
+    "b85c87c2-d8e7-edcd-52d0-4b4fb2db2849": {
+      "source": "Screen Traces",
+      "context": "rocks::PostProcessSettings::radiaFinalGatherScreenTraces DisplayName"
+    },
     "b8711c35-366b-9f5d-b959-c300b98a626e": {
       "source": "Smooth Focus Changes",
       "context": "rocks::CameraFocusSettings::smoothFocusChanges DisplayName"
@@ -5855,6 +6075,10 @@
     "bd1ce156-7a2f-f95a-3afa-9bf47cf771a2": {
       "source": "Inherit Pitch",
       "context": "rocks::SpringArmComponent::inheritPitch_ DisplayName"
+    },
+    "bd23af1e-e062-9719-8173-fd8f87fc80e6": {
+      "source": "Sends the location and rotation of the component while it replicates.",
+      "context": "rocks::SceneComponent::replicateTransform_ Help"
     },
     "bd60ed68-7f84-e621-1ef1-0e2bc6c395e9": {
       "source": "Order within the same phase. Lower values run first.",
@@ -6008,6 +6232,10 @@
       "source": "Film Grain Intensity Highlights",
       "context": "rocks::PostProcessSettings::filmGrainIntensityHighlights DisplayName"
     },
+    "c2290cf7-5be8-3f53-c46b-a30b240064bb": {
+      "source": "Rougher surfaces read the global illumination probes instead of tracing their own rays.",
+      "context": "rocks::PostProcessSettings::radiaReflectionMaxRoughness Help"
+    },
     "c23e48d2-fcb8-149e-31f6-c75216ca18b8": {
       "source": "Travel cost per cm; values below 1 become 1.",
       "context": "rocks::NavFilterArea::travelCostOverride Help"
@@ -6116,6 +6344,10 @@
       "source": "Generate overlap events with other primitives.",
       "context": "rocks::PrimitiveComponent::generateOverlapEvents_ Help"
     },
+    "c5ad5dad-d7c7-3e18-a44e-281330bbb738": {
+      "source": "Override Radia Final Gather Quality",
+      "context": "rocks::PostProcessSettings::overrideRadiaFinalGatherQuality DisplayName"
+    },
     "c5b76c9a-3659-353d-0a34-0d83f86bf951": {
       "source": "World Settings",
       "context": "rocks::WorldSettings DisplayName"
@@ -6123,10 +6355,6 @@
     "c5b9a94f-38ac-1e46-5f7b-70453829553d": {
       "source": "Kill Z",
       "context": "rocks::WorldSettings::killZ DisplayName"
-    },
-    "c5dff63d-7547-4f02-71ce-559e0650d9e5": {
-      "source": "Actor",
-      "context": "Category Actor"
     },
     "c5e08e16-5b47-7ef8-217e-16bb917fa600": {
       "source": "Largest step used for lag substepping.",
@@ -6159,6 +6387,10 @@
     "c70c5ec9-eccd-8070-3722-beb5c22ca8dd": {
       "source": "Focal length a new cinematic camera starts with, in mm.",
       "context": "rocks::CinematicCameraSettings::defaultLensFocalLength Help"
+    },
+    "c717816e-52c1-3d04-e920-7ebd684bbcee": {
+      "source": "Hit",
+      "context": "rocks::PointerHit::hit DisplayName"
     },
     "c71cf0a9-ffa1-7cba-655e-ac935f7cb380": {
       "source": "Start Frame",
@@ -6300,6 +6532,10 @@
       "source": "Maximum traced distance.",
       "context": "rocks::VolumetricCloudComponent::tracingMaxDistance_ Help"
     },
+    "cc45d9bc-0e05-a02a-54b2-15620822bbc6": {
+      "source": "Override Radia Skylight Leaking",
+      "context": "rocks::PostProcessSettings::overrideRadiaSkylightLeaking DisplayName"
+    },
     "cc518a85-ff0d-0dd0-d72f-ae1359524a77": {
       "source": "Bilateral",
       "context": "rocks::LocalExposureMethod::Bilateral DisplayName"
@@ -6319,6 +6555,10 @@
     "ccc2c55a-2e77-3189-a3e5-fa3141cbd238": {
       "source": "Max Simulation Time Step",
       "context": "rocks::PathMoverComponent::maxSimulationTimeStep_ DisplayName"
+    },
+    "cceeca28-2e9d-9688-aec1-564c38c5b198": {
+      "source": "High Quality Translucency Reflections",
+      "context": "rocks::PostProcessSettings::radiaReflectionFrontLayer DisplayName"
     },
     "ccf7b4cc-ee7b-fe0c-396a-d7b6264c369e": {
       "source": "Crop applied to the sensor.",
@@ -6556,6 +6796,10 @@
       "source": "Group 20",
       "context": "rocks::NavAvoidanceMask::Group20 DisplayName"
     },
+    "d1c94244-45e8-1104-f33a-a94ad3bcac34": {
+      "source": "Diffuse Color Boost",
+      "context": "rocks::PostProcessSettings::radiaDiffuseColorBoost DisplayName"
+    },
     "d1e03077-9a5c-d1dd-e26d-4b15f0d4308f": {
       "source": "Sensor size and offset of the camera.",
       "context": "rocks::CinematicCameraComponent::filmback_ Help"
@@ -6656,6 +6900,10 @@
       "source": "Darkest brightness of the metering histogram, in EV100.",
       "context": "rocks::PostProcessSettings::histogramLogMin Help"
     },
+    "d4ce476a-b940-b8e6-14ba-2d9ab3834909": {
+      "source": "Strength of the darkening in small gaps of the indirect light.",
+      "context": "rocks::PostProcessSettings::radiaAmbientOcclusionIntensity Help"
+    },
     "d4e12768-93b4-5101-871d-130ae3d36612": {
       "source": "Sky Light Capture In-Scattering Roughness",
       "context": "rocks::HeightFogSettings::skyLightCaptureAffectsHeightFogRoughness DisplayName"
@@ -6695,6 +6943,10 @@
     "d5d3f0a9-9da9-f4a6-3bab-01fad3a0b33e": {
       "source": "Treat the relative scale as a world scale.",
       "context": "rocks::SceneComponent::absoluteScale_ Help"
+    },
+    "d65a094a-fe19-d202-8a1a-9e69c1ba6ab7": {
+      "source": "Override Radia Max Trace Distance",
+      "context": "rocks::PostProcessSettings::overrideRadiaMaxTraceDistance DisplayName"
     },
     "d6bb8236-1cdf-8bd1-69fd-791dcb987dda": {
       "source": "Linear and angular drives of the constraint.",
@@ -6900,6 +7152,10 @@
       "source": "Lowest scene brightness adapted to, in EV100.",
       "context": "rocks::PostProcessSettings::autoExposureMinBrightness Help"
     },
+    "dd3137d6-d237-64cd-ca25-708b415c0045": {
+      "source": "Screen Traces",
+      "context": "rocks::PostProcessSettings::radiaReflectionScreenTraces DisplayName"
+    },
     "dd6d5cfa-b78d-f483-e3ef-0be9c37cb35d": {
       "source": "Hides the whole actor in game worlds. The editor still shows it.",
       "context": "rocks::Actor::hidden_ Help"
@@ -6960,10 +7216,6 @@
       "source": "Apply Physical Camera Exposure",
       "context": "rocks::PostProcessSettings::autoExposureApplyPhysicalCameraExposure DisplayName"
     },
-    "df205a56-0613-6e4c-68f0-764b372dcda8": {
-      "source": "Saving",
-      "context": "Category Saving"
-    },
     "df92517b-a03b-f781-1200-3e51aedc56a0": {
       "source": "Stiffness of the linear drive.",
       "context": "rocks::PhysicsHandleComponent::linearStiffness_ Help"
@@ -6971,6 +7223,14 @@
     "dfc9d61c-0af0-d18d-51f5-b04648039ab8": {
       "source": "Blend Weight",
       "context": "rocks::PostProcessComponent::blendWeight_ DisplayName"
+    },
+    "dfca855f-f8c0-391e-bea6-3b611aa0106e": {
+      "source": "Override Radia Skylight Leaking Tint",
+      "context": "rocks::PostProcessSettings::overrideRadiaSkylightLeakingTint DisplayName"
+    },
+    "dfecf791-d808-afa7-f4e1-168d83780144": {
+      "source": "Final Gather Lighting Update Speed",
+      "context": "rocks::PostProcessSettings::radiaFinalGatherLightingUpdateSpeed DisplayName"
     },
     "dff687dd-5ec4-5d95-c006-6aa5a6ca0a6d": {
       "source": "Projectile Bounces",
@@ -7072,6 +7332,10 @@
       "source": "Parent",
       "context": "rocks::WorldLayerEntry::parent DisplayName"
     },
+    "e23f41e1-7fe5-0a77-0b78-500b3b606012": {
+      "source": "Ambient Occlusion Intensity",
+      "context": "rocks::PostProcessSettings::radiaAmbientOcclusionIntensity DisplayName"
+    },
     "e240b870-f265-d376-e54a-acce0cb53e81": {
       "source": "Override Film Grain Intensity Midtones",
       "context": "rocks::PostProcessSettings::overrideFilmGrainIntensityMidtones DisplayName"
@@ -7127,6 +7391,10 @@
     "e4137b68-39aa-d7e8-bb26-138afc932ca5": {
       "source": "Width of the view in orthographic mode.",
       "context": "rocks::CameraComponent::orthoWidth_ Help"
+    },
+    "e43350c5-2421-e54d-ab41-b9b969131296": {
+      "source": "Trace reflections for the closest translucent surface too. Costs about as much as the reflections of the opaque scene.",
+      "context": "rocks::PostProcessSettings::radiaReflectionFrontLayer Help"
     },
     "e45618ef-4078-c922-d0d9-99d4e5efe3d1": {
       "source": "Emissive Boost",
@@ -7212,6 +7480,14 @@
       "source": "Scatter Dispersion",
       "context": "rocks::PostProcessSettings::bloomConvolutionScatterDispersion DisplayName"
     },
+    "e642ff3f-f12f-4e50-5deb-6e2c0af15e2b": {
+      "source": "Max Roughness to Trace",
+      "context": "rocks::PostProcessSettings::radiaReflectionMaxRoughness DisplayName"
+    },
+    "e65755b7-3f39-d266-d60f-bd0ef3902d0c": {
+      "source": "Component Pointer Entered",
+      "context": "rocks::PrimitiveComponent::componentPointerEntered DisplayName"
+    },
     "e6632cd3-000a-96ba-35af-e851f8989352": {
       "source": "Trace channel of the spring sweep.",
       "context": "rocks::PhysicsSpringComponent::springChannel_ Help"
@@ -7252,10 +7528,6 @@
       "source": "Group 1",
       "context": "rocks::NavAvoidanceMask::Group1 DisplayName"
     },
-    "e7a38342-f5ae-bb7a-a0eb-7838fd3ab0b5": {
-      "source": "Component",
-      "context": "Category Component"
-    },
     "e7a93a07-794b-7d39-9913-61aa877c8e50": {
       "source": "Override Screen Space Reflection Intensity",
       "context": "rocks::PostProcessSettings::overrideScreenSpaceReflectionIntensity DisplayName"
@@ -7267,6 +7539,10 @@
     "e84151e2-d341-226b-84a1-1a6976320280": {
       "source": "Height Fog Extinction",
       "context": "rocks::LocalFogVolumeComponent::heightFogExtinction_ DisplayName"
+    },
+    "e8ad1434-5e48-8ed0-cb7d-b14212af1ee6": {
+      "source": "Override Radia Final Gather Lighting Update Speed",
+      "context": "rocks::PostProcessSettings::overrideRadiaFinalGatherLightingUpdateSpeed DisplayName"
     },
     "e8d8972d-b767-d221-ae68-d20cd727e2ab": {
       "source": "Current aperture as an f-stop.",
@@ -7303,6 +7579,10 @@
     "e99ab9a9-f648-7f60-4143-26a5e807dbfb": {
       "source": "Default Filmback Preset",
       "context": "rocks::CinematicCameraSettings::defaultFilmbackPreset DisplayName"
+    },
+    "e9fceffc-cce7-c8d1-9733-e6d8eb9319e9": {
+      "source": "Max Trace Distance",
+      "context": "rocks::PostProcessSettings::radiaMaxTraceDistance DisplayName"
     },
     "ea27dc1a-e922-af7f-406c-ef74c28d8625": {
       "source": "Actor Hit",
@@ -7460,6 +7740,10 @@
       "source": "Whether characters can step up onto the primitive.",
       "context": "rocks::PrimitiveComponent::canCharacterStepUpOn_ Help"
     },
+    "ee9b2bfd-91a7-ca16-3023-63a518b4afa9": {
+      "source": "Emissive Light Source",
+      "context": "rocks::PrimitiveComponent::emissiveLightSource_ DisplayName"
+    },
     "eee694bf-788c-6ab9-18de-6921138a3c6e": {
       "source": "Camera Lag Speed",
       "context": "rocks::SpringArmComponent::cameraLagSpeed_ DisplayName"
@@ -7515,6 +7799,10 @@
     "f0bf6616-c885-e7ac-ccd7-c90d11efb2df": {
       "source": "Cast Cloud Shadows",
       "context": "rocks::DirectionalLightComponent::castCloudShadows_ DisplayName"
+    },
+    "f0c2eb1d-1372-7a5f-b81b-aef33e1f0cfc": {
+      "source": "Pointer Hit",
+      "context": "rocks::PointerHit DisplayName"
     },
     "f1132d6b-d9f0-9efb-28e7-1e1a20e57bbc": {
       "source": "Mip Threshold",
@@ -7759,6 +8047,10 @@
     "f7752e81-fb0f-53b9-6ba9-6a5b41c467e6": {
       "source": "Name",
       "context": "rocks::StreamingGrid::name DisplayName"
+    },
+    "f7af5ae4-5a42-777f-b6b1-714acd034b8e": {
+      "source": "Treat the emissive surface as a light source: indirect lighting keeps it even when it is small or far away.",
+      "context": "rocks::PrimitiveComponent::emissiveLightSource_ Help"
     },
     "f7b8ff25-5c03-4513-d928-70b6c4f7c29e": {
       "source": "Fade in Duration",
@@ -8027,6 +8319,10 @@
     "ff6875a1-a4f6-3a5c-5a30-afa6c7f672a6": {
       "source": "Color used to draw the shape.",
       "context": "rocks::ShapeComponent::shapeColor_ Help"
+    },
+    "ff952a2e-989e-cebf-4604-f374144b1d6b": {
+      "source": "Cancelled",
+      "context": "rocks::PointerHit::cancelled DisplayName"
     },
     "ffb048fd-9d8b-31d0-97aa-bdba789a6fce": {
       "source": "Nav Movement Component",

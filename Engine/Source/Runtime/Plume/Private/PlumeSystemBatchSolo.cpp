@@ -54,6 +54,7 @@ Result<UniquePtr<PlumeSystemBatch>> PlumeSystemBatch::CreateSolo(PlumeSystemBatc
     solo.tickGroup_ = home.tickGroup_;
     solo.warmupTickDelta_ = home.warmupTickDelta_;
     solo.host_ = home.host_;
+    solo.externalDeferred_ = home.externalDeferred_;
     solo.hostRandom_ = home.hostRandom_;
     if (auto named = solo.name_.TryAssign(home.name_.View()); !named) {
         return BatchResult::Failure(named.Error());
@@ -106,6 +107,13 @@ Result<UniquePtr<PlumeSystemBatch>> PlumeSystemBatch::CreateSolo(PlumeSystemBatc
 
     if (auto scripts = solo.InitializeSystemScripts(); !scripts) {
         return BatchResult::Failure(scripts.Error());
+    }
+
+    // 포트 테이블을 복사하고 시스템 스크립트 결합을 다시 만든다(인스턴스별 함수 서술은 이 묶음 행
+    // 표를 가리킨다 — 09-DataPorts/09.10-Pu8dPortRuntime.ko.md 9.10.3절). 옮겨 오는 인스턴스의
+    // 포트 데이터·결합은 그대로 쓴다(같은 프로그램·실행 객체).
+    if (auto ports = solo.InitializePorts(home.ports_.View()); !ports) {
+        return BatchResult::Failure(ports.Error());
     }
 
     return BatchResult::Success(Move(made.Value()));
@@ -265,7 +273,7 @@ PlumeSystemBatch::ApplyInstanceSettings(PlumeSystemInstance& instance,
         }
 
         if (typeClass == PlumeTypeClass::Object) {
-            if (auto set = users.SetObject(user.name, user.object); !set) {
+            if (auto set = users.SetObject(user.name, user.object, user.space); !set) {
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
 

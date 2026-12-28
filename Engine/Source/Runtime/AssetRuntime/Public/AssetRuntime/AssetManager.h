@@ -3,6 +3,7 @@
 #include <AssetRuntime/AssetLoader.h>
 #include <AssetRuntime/AssetPackagePreparer.h>
 #include <AssetRuntime/BulkData.h>
+#include <AssetRuntime/LocalizedAssetRedirects.h>
 #include <AssetRuntime/StreamedBulk.h>
 #include <Base/NumericLimits.h>
 #include <Meta/LaneTransfer.h>
@@ -35,7 +36,6 @@ namespace rocks {
 
 class AssetManager;
 class AssetScope;
-class CultureTag;
 
 // 요청이 기다리는 준비 수준이다(비트). Cpu는 객체 공개와 PostLoad까지다. Render는 계약이다
 // (UnsupportedCapability — GPU 자원 준비는 렌더 단계가 정한다).
@@ -262,7 +262,7 @@ using DeferredRun = Function<void(const AssetLease&)>;
 using DeferredFail = Function<void(ErrorCode, const AssetDiagnostic&)>;
 
 // 동시에 살아 있을 수 있는 handle 객체(티켓·lease·보류 명령·묶음 티켓) 수 상한이다(11.7절 6 —
-// 슬롯 블록 256칸 × 블록 표 4096). 넘는 요청·lease는 CapacityExceeded다(callback·보류 명령은 그
+// 슬롯 블록 256칸 × 블록 테이블 4096). 넘는 요청·lease는 CapacityExceeded다(callback·보류 명령은 그
 // 오류를 받는다). 소멸한 handle의 칸은 다음 Pump가 회수한다.
 inline constexpr uint32 AssetManagerMaxLiveHandles = 256u * 4096u;
 
@@ -283,7 +283,7 @@ struct AssetManagerConfig {
     StreamedBulkIo* streamedIo = nullptr;
     // 진행 IO 수 상한이다(0은 InvalidArgument).
     uint32 streamedMaxInFlight = StreamedBulkMaxInFlight;
-    // 패키지 준비자다(AS 22.4절 2 — 에디터 원천 모드, 빌림·이 객체보다 오래 산다). null이면
+    // 패키지 준비자다(AS 22.4절 2 — 에디터 소스 모드, 빌림·이 객체보다 오래 산다). null이면
     // 매니페스트 모드(지금과 같다). 있으면 상주·진행 중이 아닌 대상을 요청 앞에서 준비하고
     // FindByPath·AssetType·PrimaryAsset 판정을 이것에 먼저 묻는다.
     AssetPackagePreparer* preparer = nullptr;
@@ -390,13 +390,16 @@ public:
     AssetLoader& Loader() noexcept;
 
     // 경로 힌트(대소문자 무시)의 AssetId와 에셋 타입이다(로드 없이 — AS 22.4절 2). 준비자가 있으면
-    // 준비자 답(색인 — 지운 에셋·옮긴 경로를 바로 반영), 없으면 로더 표 답이다. 예:
+    // 준비자 답(색인 — 지운 에셋·옮긴 경로를 바로 반영), 없으면 로더 테이블 답이다. 예:
     //   auto id = manager.FindByPath("/Game/Rock");
     // 오류: 초기화 전 InvalidArgument, WrongThread, Shutdown 뒤 ShuttingDown, 없으면 NotFound.
     // EditorOnly 클래스 에셋도 AssetType은 색인 타입을 준다(로드 요청만 InvalidArgument).
     Result<AssetId> FindByPath(StringView path) const noexcept;
     Result<TypeId> AssetType(AssetId asset) const noexcept;
 
+    // 저장하지 않은 파생 에셋 레시피의 창구다(AS 24.7절). 매니페스트 모드(게임)와 초기화 전,
+    // Shutdown 뒤에는 null이다. 준 값은 준비자가 사는 동안 유효하다. 소유 스레드에서만 부른다.
+    DerivedAssetRecipes* DerivedRecipes() noexcept;
     // 로더 표에 있는 에셋의 논리 경로다(진단과 화면 표시용 — 영속 참조는 AssetId다). 준비자가
     // 있으면 로드한 적이 있는 에셋만 답하고, 그 뒤 옮긴 에셋은 다시 로드할 때까지 옛 경로다. 글은
     // 다음 항목 바꾸기(AddEntries·Pump)까지 유효하다. 예:
@@ -468,6 +471,19 @@ public:
     //   if (!lease) { return lease.Error(); }
     Result<AssetLease> AcquireResidentLease(AssetId asset) noexcept;
 
+    // 이미 상주(Resident·Closing)인 asset 안의 객체다(11.7절 18 — UE FSoftObjectPtr::Get). 로드를
+    // 시작하지 않고 상주를 붙잡지도 않는다. objectPath가 비었으면 대표 객체다. 받은 handle은
+    // Registry()의 것이고 다음 Pump 뒤에는 회수되었을 수 있다. 오래 쥐려면 AcquireResidentLease를
+    // 쓴다. Game 스레드.
+    //
+    // 사용 예:
+    //   auto found = manager.FindLoadedObject(reference.asset, reference.objectPath.View());
+    //   if (!found) { return; }  // 아직 로드되지 않았다
+    //
+    // 오류: 시작 전 InvalidArgument, WrongThread, Shutdown 뒤 ShuttingDown, 매니페스트나 패키지에
+    // 없음 NotFound, 상주가 아님 NotReady, ObjectRegistry::FindObject의 오류.
+    Result<ObjectHandle> FindLoadedObject(AssetId asset, StringView objectPath) const noexcept;
+
     // lease의 에셋이 직접 Hard로 기대는 상주 에셋의 lease(scope 없음)를 매니페스트 순서로 out
     // 뒤에 붙인다(로드를 시작하지 않는다). 지난 판(RefreshAssets)의 lease면 그 판이 지금 가리키는
     // 패키지들이고 순서는 정하지 않는다. 언어별 판은 lease의 에셋을 로드할 때 실제로 이은
@@ -491,6 +507,32 @@ public:
     Result<DeferredCommand> RunWhenReady(AssetId asset, NotReadyPolicy policy, AssetScope* scope,
                                          DeferredRun&& run, DeferredFail&& fail) noexcept;
 
+    // PrimaryAsset asset에 name bundle이 있는지다(이름은 caseless). 구성원이 없는 bundle은 쿠킹
+    // 매니페스트에 남지 않으므로, 어느 이름이 있을지 모르면 LoadPrimaryAsset 전에 이것으로 고른다.
+    // 이미 메모리에 있는지는 보지 않는다.
+    //
+    // 예:
+    //   auto client = manager.HasBundle(feature, "Client");
+    //   if (client && client.Value()) { /* bundles에 "Client"를 넣는다 */ }
+    //
+    // 오류: PrimaryAsset이 아닌 항목 InvalidArgument, 매니페스트(준비자가 있으면 색인)에 없는 id
+    // NotFound, 시작 전 InvalidArgument, WrongThread, Shutdown 뒤 ShuttingDown, 할당 실패.
+    Result<bool> HasBundle(AssetId asset, StringView name) const noexcept;
+
+    // 대표 타입이 type이거나 그 등록된 파생인 PrimaryAsset을 모두 out에 AssetId 순으로 붙인다(UE
+    // UAssetManager::GetPrimaryAssetIdList). 로드하지 않는다. 쿠킹한 게임은 매니페스트를, 준비자가
+    // 있으면 색인을 본다. 색인에는 쿠킹에서 빼는 에셋(neverCook 폴더 등)도 있어 에디터의 목록이 더
+    // 클 수 있다. 언어별 판도 PrimaryAsset이면 따로 나온다(SourceAssetOf로 가른다).
+    // 실패하면 out은 그대로다.
+    //
+    // 예:
+    //   Array<AssetId> cues(allocator);
+    //   if (auto listed = manager.ListPrimaryAssets(TypeIdOf<AbilityCue>(), cues); !listed) { ... }
+    //
+    // 오류: type이 0이거나 시작 전 InvalidArgument, WrongThread, Shutdown 뒤 ShuttingDown, 할당
+    // 실패, 타입 조회의 오류.
+    Result<void> ListPrimaryAssets(TypeId type, Array<AssetId>& out) const noexcept;
+
     // PrimaryAsset과 지정 bundle 구성원을 요청한다(11.7절 10, UE UAssetManager::LoadPrimaryAsset).
     // bundle 이름은 caseless로 찾고 bundle 사이 구성원 중복은 한 번만 요청한다. 오류:
     // PrimaryAsset이 아닌 항목 InvalidArgument, 없는 bundle 이름 NotFound(진단 asset = 대표),
@@ -499,6 +541,19 @@ public:
                                                 LoadPriority priority = LoadPriority::Normal,
                                                 AssetScope* scope = nullptr,
                                                 AssetDiagnostic* failure = nullptr) noexcept;
+
+    // LoadPrimaryAsset의 결과가 나올 때까지 기다려 묶음 lease를 준다(시작·도구·시험 전용 —
+    // LoadBlocking과 같은 자리에서만 된다). site는 동기 대기 기록에 남는 정적 문자열이다.
+    //
+    // 사용 예:
+    //   const StringView bundles[] = {"Client"};
+    //   auto lease = manager.LoadPrimaryBlocking(feature, bundles, "GameFeatures.Start");
+    //
+    // 오류: LoadBlocking의 자리 오류(WrongThread·WrongContext·ShuttingDown), LoadPrimaryAsset의
+    // 인자 오류, 구성원의 처음 로드 실패(오류·진단 — 대표 먼저, 그다음 AssetId 순).
+    Result<PrimaryAssetLease> LoadPrimaryBlocking(AssetId asset, Span<const StringView> bundles,
+                                                  const char* site,
+                                                  AssetDiagnostic* failure = nullptr) noexcept;
 
     // 묶음 티켓의 준비 callback이다(구성 요청이 모두 끝나면 다음 Pump에서 한 번). 오류는 티켓
     // OnReady와 같다.
@@ -594,6 +649,15 @@ public:
     // 아무것도 적지 않는다.
     Result<void> RefreshAssets(Span<const AssetId> assets) noexcept;
 
+    // 에셋이 새 판으로 바뀔 수 있는지다(준비자가 있는 AssetManager — 에디터). 거짓이면 내용이
+    // 끝까지 그대로라, 사본을 만든 쪽이 에셋을 바로 놓아도 된다. 참이면 AssetRevision이 상주한
+    // 에셋만 세므로 바뀐 것을 알려면 사본과 함께 lease를 쥔다. 시작 전에는 거짓이다. 어느
+    // 스레드에서든 읽는다.
+    //
+    // 사용 예(에셋에서 사본을 만든 뒤):
+    //   if (manager.CanRefreshAssets()) { entry.lease = Move(lease); }
+    bool CanRefreshAssets() const noexcept;
+
     // asset의 상주 패키지가 지난 판이 된 횟수다(0에서 시작한다 — 모르는 id·시작 전·다른 스레드는
     // 0). 쓰는 쪽이 자기 사본을 만들 때의 값과 비교한다.
     uint32 AssetRevision(AssetId asset) const noexcept;
@@ -608,30 +672,44 @@ public:
     uint32 PendingRefreshes() const noexcept;
 
     // 에셋 언어를 정한다(Localization 6.5절 LZ5d3b, UE 현재 언어의 LocalizedPackages). 매니페스트의
-    // 언어별 판 짝 테이블과 culture로 해석 표를 다시 짓고, 다음 요청부터 원본 AssetId를 그 언어의
-    // 판으로 바꾼다 — RequestAsset·LoadBlocking·RunWhenReady·AcquireResidentLease·LoadPrimaryAsset·
+    // 언어별 판 짝 테이블과 culture로 해석 테이블을 다시 짓고, 다음 요청부터 원본 AssetId를 그
+    // 언어의 판으로 바꾼다 —
+    // RequestAsset·LoadBlocking·RunWhenReady·AcquireResidentLease·FindLoadedObject·LoadPrimaryAsset·
     // EstimatePrimaryAsset의 대상과 로드하는 Hard 의존·import(티켓·lease의 Asset()은 판이다).
-    // FindByPath·AssetType·lease를 받는 API·AddEntries는 바꾸지 않는다. 처음은 원본(빈 표)이고,
+    // FindByPath·AssetType·lease를 받는 API·AddEntries는 바꾸지 않는다. 처음은 원본(빈 테이블)이고,
     // 원문 언어(en)는 en 계열 지역 판(en-US 등)이 없는 한 원본이고 pseudo 언어는 언제나 원본이다.
     // 이미 상주한 에셋과 진행 중 요청은 그대로다(언어를 바꾸면 레벨을 다시 읽는다 — 옛 판으로 읽은
     // 레벨의 의존을 AcquireResidentLease로 찾으면 NotReady다).
     //
     // 예:
     //   auto culture = CultureTag::Parse("ko-KR");
-    //   if (auto set = manager.SetAssetCulture(culture.Value()); !set) { /* 표 그대로 */ }
+    //   if (auto set = manager.SetAssetCulture(culture.Value()); !set) { /* 테이블 그대로 */ }
     //
     // 오류: 시작 전 InvalidArgument, WrongThread, callback 안 WrongContext, Shutdown 뒤
-    // ShuttingDown, 준비자가 있음(에디터 원천 모드)·AddEntries가 성공한 적이 있음 Unsupported, 표에
-    // 없는 언어 Unsupported·빈 태그 InvalidArgument, 짝 테이블 위반 CorruptData, 한 원본에 맞는 판
-    // 폴더가 너무 많음 CapacityExceeded, 할당 실패(LocalizedAssetRedirects::Build — 실패하면 앞
-    // 언어 그대로).
+    // ShuttingDown, 준비자가 있음(에디터 소스 모드)·AddEntries가 성공한 적이 있음 Unsupported,
+    // 테이블에 없는 언어 Unsupported·빈 태그 InvalidArgument, 짝 테이블 위반 CorruptData, 한 원본에
+    // 맞는 판 폴더가 너무 많음 CapacityExceeded, 할당 실패(LocalizedAssetRedirects::Build —
+    // 실패하면 앞 언어 그대로).
     Result<void> SetAssetCulture(const CultureTag& culture) noexcept;
 
-    // asset을 지금 에셋 언어로 요청하면 로드할 AssetId다(SetAssetCulture의 해석 표 — 판이 있으면
-    // 판, 없으면 asset 그대로, 로드하지 않는다). 원본 id와 로드된 객체에서 얻은 판 id를 같은 키로
-    // 맞출 때 쓴다(렌더·UI 캐시 — Localization 6.5절 LZ5d3c). 매니페스트에 없는 id도 그대로
+    // SetAssetCulture(culture)와 같되 typeCultures의 타입은 그 언어의 판을 쓴다(Localization 6.5절
+    // LZ11 — UE SetCurrentAssetGroupCulture). 그 언어의 판이 없으면 원본이다. 부를 때마다 테이블
+    // 전체를 다시 정하므로 이어 가려는 타입도 다시 넘긴다. 뷰는 호출 동안만 빌린다.
+    //
+    // 예(글은 한국어, 음성은 영어):
+    //   const AssetTypeCulture voices[] = {{TypeIdOf<SoundWave>(), english}};
+    //   auto set = manager.SetAssetCulture(korean, Span<const AssetTypeCulture>(voices));
+    //
+    // 오류(실패하면 앞 테이블 그대로): SetAssetCulture(culture)의 오류(typeCultures의 언어도 같은
+    // 검사를 받는다), 같은 타입이 두 번 InvalidArgument.
+    Result<void> SetAssetCulture(const CultureTag& culture,
+                                 Span<const AssetTypeCulture> typeCultures) noexcept;
+
+    // asset을 지금 에셋 언어로 요청하면 로드할 AssetId다(SetAssetCulture의 해석 테이블 — 판이
+    // 있으면 판, 없으면 asset 그대로, 로드하지 않는다). 원본 id와 로드된 객체에서 얻은 판 id를 같은
+    // 키로 맞출 때 쓴다(렌더·UI 캐시 — Localization 6.5절 LZ5d3c). 매니페스트에 없는 id도 그대로
     // 돌려준다. 결과는 다음 SetAssetCulture까지 유효하다. 소유 스레드, callback 안에서도 되고
-    // Shutdown 뒤에도 마지막 표로 답한다.
+    // Shutdown 뒤에도 마지막 테이블로 답한다.
     //
     // 예:
     //   auto key = manager.ResolveLocalizedAsset(component.texture);
@@ -653,18 +731,18 @@ public:
     // 오류: 시작 전 InvalidArgument, WrongThread.
     Result<AssetId> SourceAssetOf(AssetId asset) const noexcept;
 
-    // 로더 항목 표와 AssetManager 표를 한 묶음으로 바꾼다(AS 22.4절 1 — 에디터 원천 준비자가
-    // 쿠킹한 항목을 넘긴다). add는 덧붙이거나 같은 id 칸을 덮고(같은 항목이면 무동작), remove는
-    // 칸을 빈 칸으로 만든다. 칸 번호는 바뀌지 않는다. 예:
+    // 로더 항목 테이블과 AssetManager 테이블을 한 묶음으로 바꾼다(AS 22.4절 1 — 에디터 소스
+    // 준비자가 쿠킹한 항목을 넘긴다). add는 덧붙이거나 같은 id 칸을 덮고(같은 항목이면 무동작),
+    // remove는 칸을 빈 칸으로 만든다. 칸 번호는 바뀌지 않는다. 예:
     //   if (auto added = manager.AddEntries(cooked.View(), {}, &diagnostic); !added) { ... }
     // 오류: 시작 전 InvalidArgument, WrongThread, callback 안 WrongContext, Shutdown 뒤
-    // ShuttingDown, 언어별 판 해석 표가 비어 있지 않음(SetAssetCulture — 판 짝이 매니페스트 항목에
-    // 묶여 있다) Unsupported, 그 밖은 AssetLoader::PrepareAddEntries와 같다(실패하면 두 표 모두
-    // 그대로).
+    // ShuttingDown, 언어별 판 해석 테이블이 비어 있지 않음(SetAssetCulture — 판 짝이 매니페스트
+    // 항목에 묶여 있다) Unsupported, 그 밖은 AssetLoader::PrepareAddEntries와 같다(실패하면 두
+    // 테이블 모두 그대로).
     Result<void> AddEntries(Span<const CookedManifestEntry> add, Span<const AssetId> remove,
                             AssetDiagnostic* failure = nullptr) noexcept;
 
-    // 상태 표를 채운다. 오류: WrongThread, 할당 실패.
+    // 상태 테이블을 채운다. 오류: WrongThread, 할당 실패.
     Result<void> Describe(AssetManagerSnapshot& out) const noexcept;
 
     // 11.7절 12. 두 번째 호출은 무동작. 오류: WrongThread, callback 안 WrongContext.

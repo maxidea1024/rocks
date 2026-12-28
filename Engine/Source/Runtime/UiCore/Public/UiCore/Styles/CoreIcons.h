@@ -61,6 +61,8 @@ inline constexpr VectorImageKey Plus = VectorImageKey::FromPath("Common/Plus");
 inline constexpr VectorImageKey PlusCircle = VectorImageKey::FromPath("Common/PlusCircle");
 // 거르기 깔때기다(UE "Icons.Filter" — Output Log·Content Browser Filters 단추, 37.3절).
 inline constexpr VectorImageKey Filter = VectorImageKey::FromPath("Common/Filter");
+// 끌어 옮기는 손잡이다(점 여섯 — Docs/Design/MaterialEditor 15.8절).
+inline constexpr VectorImageKey DragHandle = VectorImageKey::FromPath("Common/DragHandle");
 inline constexpr VectorImageKey Delete = VectorImageKey::FromPath("Common/Delete");
 inline constexpr VectorImageKey Recent = VectorImageKey::FromPath("Common/Recent");
 // 잠금·풀림 아이콘이다(UE "Icons.Lock"·"Icons.Unlock" — 변환 입력 배율 잠금, 34.3절).
@@ -101,6 +103,9 @@ inline constexpr VectorImageKey Console = VectorImageKey::FromPath("Common/Conso
 // "AssetEditor.SaveAsset"·"PlayWorld.PlayInViewport"·"LevelEditor.GameSettings" — 주 툴바
 // Save·Play·Settings, Docs/Design/RocksStrata 20.11절 STD166).
 inline constexpr VectorImageKey Save = VectorImageKey::FromPath("Common/Save");
+// 고치기와 다시 읽기다(UE "Icons.Edit"·"Icons.Refresh").
+inline constexpr VectorImageKey Edit = VectorImageKey::FromPath("Common/Edit");
+inline constexpr VectorImageKey Refresh = VectorImageKey::FromPath("Common/Refresh");
 inline constexpr VectorImageKey Play = VectorImageKey::FromPath("Common/Play");
 // Tryout 끝내기다(UE "PlayWorld.StopPlaySession" — 주 툴바 Stop, Docs/Design/RocksStrata
 // 35.13절 5, Rocks가 그린 둥근 사각형 SVG).

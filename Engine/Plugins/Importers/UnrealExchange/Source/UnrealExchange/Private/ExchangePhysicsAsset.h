@@ -53,8 +53,8 @@ struct ExchangePhysicsAsset {
 // ImportJson 거부 InvalidSource / CorruptData — detail은 body·constraint·쌍 번호, 최상위 값은 행
 // 번호다. 할당 실패·코드 결함은 그 오류(코드 None)다. 값 범위와 겹치는 이름은 보지 않는다(임포터가
 // ValidatePhysicsAsset으로 본다). 실패하면 out을 버린다.
-Result<void> ReadExchangePhysicsAsset(exchange_detail::ExchangeMeshContext& context,
-                                      const ExchangeAsset& asset,
-                                      ExchangePhysicsAsset& out) noexcept;
+ROCKS_UNREALEXCHANGE_API Result<void>
+ReadExchangePhysicsAsset(exchange_detail::ExchangeMeshContext& context, const ExchangeAsset& asset,
+                         ExchangePhysicsAsset& out) noexcept;
 
 } // namespace rocks

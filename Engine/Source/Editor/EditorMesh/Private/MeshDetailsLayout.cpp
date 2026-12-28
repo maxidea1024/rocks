@@ -59,6 +59,15 @@ bool IsLodGenerated(const SkeletalMesh& mesh, uint32 lod) noexcept {
     return IsSkeletalMeshLodGenerated(mesh.sourceLods[lod], static_cast<int32>(lod));
 }
 
+// 섹션 값을 읽을 LOD다(정적·스킨 메시 공용 이름).
+uint32 SectionLodOf(const StaticMesh& mesh, uint32 lod) noexcept {
+    return StaticMeshSectionLod(mesh, lod);
+}
+
+uint32 SectionLodOf(const SkeletalMesh& mesh, uint32 lod) noexcept {
+    return SkeletalMeshSectionLod(mesh, lod);
+}
+
 } // namespace
 
 bool MeshDetailsLayout::Shape::SameRows(const Shape& other) const noexcept {
@@ -92,7 +101,7 @@ bool MeshDetailsLayout::Shape::SameRows(const Shape& other) const noexcept {
         const LodState& left = lods[index];
         const LodState& right = other.lods[index];
         if (left.generated != right.generated || left.hasSource != right.hasSource ||
-            left.hasData != right.hasData || left.triangles != right.triangles ||
+            left.hasGeometry != right.hasGeometry || left.hasData != right.hasData ||
             left.showsReduction != right.showsReduction || left.showsBuild != right.showsBuild ||
             left.importRoot.View() != right.importRoot.View() ||
             left.importPath.View() != right.importPath.View() ||
@@ -113,8 +122,9 @@ bool MeshDetailsLayout::Shape::SameRows(const Shape& other) const noexcept {
 
 MeshDetailsLayout::MeshDetailsLayout(Allocator& allocator) noexcept
     : allocator_(allocator), shape_(allocator), lodNames_(allocator), slotWidgets_(allocator),
-      sectionWidgets_(allocator), buildWidgets_(allocator), stagedBuilds_(allocator),
-      lodUnchecked_(allocator) {
+      sectionWidgets_(allocator), buildWidgets_(allocator), reductionWidgets_(allocator),
+      headerWidgets_(allocator), stagedBuilds_(allocator), stagedSettings_(allocator),
+      builtLods_(allocator), lodUnchecked_(allocator) {
 }
 
 MeshDetailsLayout::~MeshDetailsLayout() noexcept {
@@ -175,14 +185,16 @@ void MeshDetailsLayout::Release() noexcept {
     applyButton_ = {};
     autoScreenSizeCheck_ = {};
     lodCountBox_ = {};
+    reductionWidgets_.Clear();
+    polyteWidgets_ = SettingWidgets{};
+    headerWidgets_.Clear();
     stagedBuilds_.Clear();
+    stagedSettings_.Clear();
+    stagedLodCount_.Reset();
+    builtLods_.Clear();
+    builtLodsCurrent_ = {};
     closeReply_ = {};
-    // 열린 동안에는 창이 대화상자를 쥐므로 참조만 놓으면 닫히지 않는다.
-    if (const SharedPtr<ui::MessageDialog> dialog = Move(dialog_); dialog && dialog->IsOpen()) {
-        if (auto closed = dialog->Close(); !closed) {
-            Warn("close the open question", closed.Error());
-        }
-    }
+    CloseMeshDialog(dialog_);
 
     rowUi_ = InspectorRowUi{};
 }
@@ -201,10 +213,14 @@ Result<void> MeshDetailsLayout::Customize(InspectorLayoutBuilder& layout) noexce
         return read;
     }
 
-    DropStaleBuilds(next);
+    DropStaleSettings(next);
     shape_ = Move(next);
     ++rowGeneration_;
-    DropMissingLod();
+    if (auto dropped = DropMissing(); !dropped) {
+        return dropped;
+    }
+
+    shownPreviewLod_ = preview_->Lod();
     slotWidgets_.Clear();
     if (!slotWidgets_.TryResize(shape_.slots)) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -223,7 +239,11 @@ Result<void> MeshDetailsLayout::Customize(InspectorLayoutBuilder& layout) noexce
     applyButton_ = {};
     autoScreenSizeCheck_ = {};
     lodCountBox_ = {};
-    if (!buildWidgets_.TryResize(shape_.lods.Size())) {
+    reductionWidgets_.Clear();
+    headerWidgets_.Clear();
+    if (!buildWidgets_.TryResize(shape_.lods.Size()) ||
+        !reductionWidgets_.TryResize(shape_.lods.Size()) ||
+        !headerWidgets_.TryResize(shape_.lods.Size())) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -243,6 +263,9 @@ Result<void> MeshDetailsLayout::Customize(InspectorLayoutBuilder& layout) noexce
                 return hidden;
             }
         }
+    } else if (auto hidden = layout.HideField("sockets"); !hidden) {
+        // 소켓은 Socket Manager 탭이 보인다(16.5절 6 — UE도 이 필드를 내지 않는다).
+        return hidden;
     }
 
     // 범주 순서(8.4절): 스킨 메시는 UE SortCategories 순서, 정적 메시는 우선순위만.
@@ -297,6 +320,13 @@ Result<void> MeshDetailsLayout::Customize(InspectorLayoutBuilder& layout) noexce
     // 머리 행과 슬롯 행(없으면 No Materials 한 행)이 쓰고 남은 행이다.
     const usize slotRows = 1 + (shape_.slots > 0 ? shape_.slots : 1);
     usize rowsLeft = slotRows < InspectorMaxCustomRows ? InspectorMaxCustomRows - slotRows : 0;
+    // Material Slots 바로 뒤다(UE FNaniteSettingsLayout — SetSortOrder(10)).
+    if (kind_ == MeshEditorKind::Static) {
+        if (auto added = AddPolyteCategory(layout, rowsLeft); !added) {
+            return added;
+        }
+    }
+
     if (auto added = AddLodPicker(layout, rowsLeft); !added) {
         return added;
     }
@@ -306,7 +336,7 @@ Result<void> MeshDetailsLayout::Customize(InspectorLayoutBuilder& layout) noexce
             return added;
         }
     } else {
-        if (auto added = AddSkeletalLodImport(layout, rowsLeft); !added) {
+        if (auto added = AddSkeletalLodSettings(layout, rowsLeft); !added) {
             return added;
         }
 
@@ -368,9 +398,12 @@ void MeshDetailsLayout::OnRevisionChanged(const EditDocument& document, uint64 r
     // 행 구성이 바뀌면 다시 짓는다(UE OnMaterialListDirty·ForceRefreshDetails). 그대로면 값만
     // 맞춘다.
     const bool sameRows = next.SameRows(shape_);
-    DropStaleBuilds(next);
+    DropStaleSettings(next);
     shape_ = Move(next);
-    DropMissingLod();
+    if (auto dropped = DropMissing(); !dropped) {
+        Warn("clear the marks of missing sections", dropped.Error());
+    }
+
     if (!sameRows) {
         ++rowGeneration_;
         // 다시 짓기는 다음 프레임일 수 있다. 그동안 초점을 잃은 옛 칸이 다른 LOD에 모으지 않게
@@ -379,6 +412,16 @@ void MeshDetailsLayout::OnRevisionChanged(const EditDocument& document, uint64 r
             widgets = BuildWidgets{};
         }
 
+        for (SettingWidgets& widgets : reductionWidgets_) {
+            widgets = SettingWidgets{};
+        }
+
+        for (HeaderWidgets& widgets : headerWidgets_) {
+            widgets = HeaderWidgets{};
+        }
+
+        polyteWidgets_ = SettingWidgets{};
+        lodCountBox_ = {};
         refresh_.Request();
         return;
     }
@@ -438,8 +481,18 @@ MeshDetailsLayout::GroupNames(uint32 lod, const MeshSourceData& data) noexcept {
         return NamesResult::Success(&names);
     }
 
-    MeshSource source(allocator_);
-    if (auto loaded = target_.LoadSource(data, source); !loaded) {
+    // 막 더해 아직 내용이 없는 LOD다. 읽을 원본이 없으니 묶음도 쓰는 슬롯도 없다(실패가 아니다).
+    if (data.topology.IsEmpty() && data.vertexCount == 0 && data.polygonGroupCount == 0) {
+        names.names.Clear();
+        names.key = key.Value();
+        names.readable = true;
+        names.loaded = true;
+        return NamesResult::Success(&names);
+    }
+
+    names.loaded = false;
+    names.names.Clear();
+    if (auto loaded = LoadGroupNames(data, names.names); !loaded) {
         if (loaded.Error() == ErrorCode::OutOfMemory || loaded.Error() == ErrorCode::NotReady) {
             return NamesResult::Failure(loaded.Error());
         }
@@ -456,25 +509,33 @@ MeshDetailsLayout::GroupNames(uint32 lod, const MeshSourceData& data) noexcept {
         return NamesResult::Success(&names);
     }
 
-    ++sourceLoads_;
-    Array<StringView> views(allocator_);
-    if (auto read = ReadGroupSlotNames(source, views); !read) {
-        return NamesResult::Failure(read.Error());
-    }
-
-    names.loaded = false;
-    names.names.Clear();
-    for (const StringView view : views) {
-        String copy(allocator_);
-        if (!copy.TryAssign(view) || !names.names.TryPushBack(Move(copy))) {
-            return NamesResult::Failure(ErrorCode::OutOfMemory);
-        }
-    }
-
     names.key = key.Value();
     names.readable = true;
     names.loaded = true;
     return NamesResult::Success(&names);
+}
+
+Result<void> MeshDetailsLayout::LoadGroupNames(const MeshSourceData& data,
+                                               Array<String>& out) noexcept {
+    MeshSource source(allocator_);
+    if (auto loaded = target_.LoadSource(data, source); !loaded) {
+        return loaded;
+    }
+
+    ++sourceLoads_;
+    Array<StringView> views(allocator_);
+    if (auto read = ReadGroupSlotNames(source, views); !read) {
+        return read;
+    }
+
+    for (const StringView view : views) {
+        String copy(allocator_);
+        if (!copy.TryAssign(view) || !out.TryPushBack(Move(copy))) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> MeshDetailsLayout::ReadShape(Shape& out,
@@ -482,13 +543,17 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
     // 메시 값을 먼저 복사해 읽는다(원본 열기는 Borrow 밖 — Package 읽기가 같은 Registry를 쓴다).
     struct SourceLod {
         const MeshSourceData* data = nullptr;
+        // 섹션 값을 읽을 LOD다(앞 LOD를 줄인 LOD는 기준 LOD — 18.6절 1·19.7절).
+        uint32 sectionLod = 0;
         Array<int32> map;
         Array<SkeletalMeshClothBinding> clothBindings;
         bool generated = false;
         bool hasSource = false;
+        bool hasGeometry = false;
         bool showsReduction = false;
         bool showsBuild = false;
         MeshBuildSettings build{};
+        MeshSettingValues settings{};
         String importRoot;
         String importPath;
     };
@@ -503,6 +568,7 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
     struct SourceMesh {
         int32 collisionLod = 0;
         bool autoScreenSize = false;
+        VirtualGeometrySettings polyte{};
         Array<ClothState> cloths;
     };
 
@@ -531,6 +597,7 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
                 if constexpr (requires { mesh.lodForCollision; }) {
                     whole.collisionLod = mesh.lodForCollision;
                     whole.autoScreenSize = mesh.autoComputeLodScreenSize;
+                    whole.polyte = mesh.virtualGeometry;
                 }
 
                 if constexpr (requires { mesh.clothing; }) {
@@ -561,10 +628,13 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
 
                 for (uint32 lod = 0; lod < mesh.sourceLods.Size(); ++lod) {
                     SourceLod entry{.data = SectionSourceOf(mesh, lod),
+                                    .sectionLod = SectionLodOf(mesh, lod),
                                     .map = Array<int32>(allocator_),
                                     .clothBindings = Array<SkeletalMeshClothBinding>(allocator_),
                                     .generated = IsLodGenerated(mesh, lod),
                                     .hasSource = mesh.sourceLods[lod].hasSource,
+                                    .hasGeometry = mesh.sourceLods[lod].hasSource ||
+                                                   mesh.sourceLods[lod].hasBakedSource,
                                     .importRoot = String(allocator_),
                                     .importPath = String(allocator_)};
                     const MeshLodImportFile& file = mesh.sourceLods[lod].importFile;
@@ -582,6 +652,7 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
                         entry.showsReduction =
                             reductionAvailable_ && (entry.hasSource || !inlineReduced);
                         entry.showsBuild = entry.hasSource && (!entry.generated || inlineReduced);
+                        entry.settings.skeletalReduction = mesh.sourceLods[lod].reduction;
                         if (!entry.map.TryAppend(mesh.sourceLods[lod].lodMaterialMap.View())) {
                             return Result<bool>::Failure(ErrorCode::OutOfMemory);
                         }
@@ -594,6 +665,9 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
                         // UE는 원본(mesh description)이 있는 LOD에만 빌드 묶음을 둔다(S 3968행).
                         entry.showsBuild = entry.hasSource;
                         entry.build = mesh.sourceLods[lod].build;
+                        // 줄일 것이 있는 LOD다(18.3절 1).
+                        entry.showsReduction = reductionAvailable_ && (lod > 0 || entry.hasSource);
+                        entry.settings.reduction = mesh.sourceLods[lod].reduction;
                     }
 
                     if (!lods.TryPushBack(Move(entry))) {
@@ -634,6 +708,7 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
     out.usageKnown = true;
     out.collisionLod = whole.collisionLod;
     out.autoScreenSize = whole.autoScreenSize;
+    out.polyte.polyte = whole.polyte;
     out.cloths = Move(whole.cloths);
     out.used.Clear();
     out.overlay.Clear();
@@ -662,12 +737,15 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
             return Result<void>::Failure(emplaced.Error());
         }
 
+        const uint32 values = lods[lod].sectionLod;
         LodState& state = *emplaced.Value();
         state.generated = lods[lod].generated;
         state.hasSource = lods[lod].hasSource;
+        state.hasGeometry = lods[lod].hasGeometry;
         state.showsReduction = lods[lod].showsReduction;
         state.showsBuild = lods[lod].showsBuild;
         state.build = lods[lod].build;
+        state.settings = lods[lod].settings;
         state.importRoot = Move(lods[lod].importRoot);
         state.importPath = Move(lods[lod].importPath);
         if (lods[lod].data != nullptr) {
@@ -684,8 +762,8 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
             }
 
             // 읽지 못한 원본은 이름이 비어 섹션도 비고, 섹션 수는 저장된 묶음 수다.
-            if (auto made = ResolveSectionSlots(groups.View(), slotNames.View(), table.View(), lod,
-                                                lods[lod].map.View(), sections);
+            if (auto made = ResolveSectionSlots(groups.View(), slotNames.View(), table.View(),
+                                                values, lods[lod].map.View(), sections);
                 !made) {
                 return made;
             }
@@ -709,14 +787,14 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
             }
 
             Array<SectionSlot> shown(allocator_);
-            if (auto made = ResolveSectionSlots(groups.View(), slotNames.View(), table.View(), lod,
-                                                lods[lod].map.View(), shown);
+            if (auto made = ResolveSectionSlots(groups.View(), slotNames.View(), table.View(),
+                                                values, lods[lod].map.View(), shown);
                 !made) {
                 return made;
             }
 
-            if (auto made = ResolveSectionSlots(groups.View(), slotNames.View(), table.View(), lod,
-                                                Span<const int32>(), defaults);
+            if (auto made = ResolveSectionSlots(groups.View(), slotNames.View(), table.View(),
+                                                values, Span<const int32>(), defaults);
                 !made) {
                 return made;
             }
@@ -740,7 +818,7 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
                     value.material = sourceSlots[value.slot].material;
                 }
 
-                value.info = ChooseSectionInfo(table.View(), lod, section).info;
+                value.info = ChooseSectionInfo(table.View(), values, section).info;
                 if (!state.sections.TryPushBack(value)) {
                     return Result<void>::Failure(ErrorCode::OutOfMemory);
                 }
@@ -774,7 +852,9 @@ void MeshDetailsLayout::Warn(StringView action, ErrorCode error) const noexcept 
 
 void MeshDetailsLayout::SyncWidgets() noexcept {
     SyncSlots();
+    SyncMarks();
     SyncLodSettings();
+    SyncHeaders();
     for (uint32 lod = 0; lod < shape_.lods.Size(); ++lod) {
         for (uint32 section = 0; section < shape_.lods[lod].sections.Size(); ++section) {
             SyncSection(lod, section);

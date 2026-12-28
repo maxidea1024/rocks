@@ -1,12 +1,13 @@
 // 스트리밍 셀 조명 몫의 byte 형식 시험(Docs/Design/Ignis 14.17.5절): 모든 칸의 왕복, 같은 입력 같은
 // byte, bulk 번호 풀기, 규칙 위반 쓰기 거부, 잘림(모든 길이)·남은 byte·다른 판·범위 밖 bulk·규칙
-// 위반 읽기 거부.
+// 위반 읽기 거부, 벽돌 층을 bulk 하나에 이은 셀 볼륨(14.17.7절).
 #include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
 #include <GraphicsTypes/PixelFormat.h>
 #include <StaticLighting/LevelLightingSearch.h>
 #include <StaticLighting/LightingPart.h>
+#include <StaticLighting/Volume/PackedVolumeLayers.h>
 #include <TestSupport/Test.h>
 
 namespace rocks::test::lighting_part_tests_file {
@@ -136,6 +137,37 @@ void Fill(PartFixture& fixture) {
     for (uint32 index = 0; index < VolumeLightmapShLayerCount; ++index) {
         REQUIRE(fixture.bulk.TryPushBack(Bulk(60 + index, BrickTexels * 4)).IsOk());
     }
+}
+
+constexpr uint64 PackedBytes = BrickTexels * (4 + 4 * VolumeLightmapShLayerCount + 1);
+
+// 벽돌 하나의 층을 bulk 하나에 이은 셀 몫이다. 하늘 층은 없다.
+void FillPacked(PartFixture& fixture) {
+    VolumeLightmapEntry volume(fixture.bulk.GetAllocator());
+    VolumeLightmapData& data = volume.data;
+    data.bounds = Box<double>(Vec3d(-1.0, -2.0, -3.0), Vec3d(4.0, 5.0, 6.0));
+    data.indirectionDimensions = IntVec3(2, 2, 2);
+    data.brickSize = 3;
+    data.brickDataDimensions = IntVec3(4, 4, 4);
+    data.ambientVector = Layer(graphics::PixelFormat::RG11B10Ufloat, BulkDataRef{});
+    for (VolumeLightmapLayer& layer : data.shCoefficients) {
+        layer = Layer(graphics::PixelFormat::BGRA8Unorm, BulkDataRef{});
+    }
+
+    data.directionalLightShadowing = Layer(graphics::PixelFormat::R8Unorm, BulkDataRef{});
+    for (usize index = 0; index < PackedVolumeLayerCount; ++index) {
+        VolumeLightmapLayer& layer = PackedVolumeLayer(data, index);
+        if (&layer != &data.skyBentNormal) {
+            layer.data.bulkId = 80;
+            layer.data.rawBytes =
+                &layer == &data.directionalLightShadowing ? BrickTexels : BrickTexels * 4;
+        }
+    }
+
+    REQUIRE(data.subLevelBrickPositions.TryPushBack(IntVec3(1, 0, 1)).IsOk());
+    fixture.part.packedVolume = Bulk(80, PackedBytes);
+    REQUIRE(fixture.part.volumes.TryPushBack(Move(volume)).IsOk());
+    REQUIRE(fixture.bulk.TryPushBack(Bulk(80, PackedBytes)).IsOk());
 }
 
 // 패키지 쓰기가 bulkId를 다시 매긴 표다(내용은 같다).
@@ -317,10 +349,102 @@ TEST(LightingPart_ReadRefusesDamage) {
     bytes[0] ^= uint8{1};
 }
 
+TEST(LightingPart_PackedVolumeKeepsLayers) {
+    SystemAllocator allocator;
+    PartFixture fixture(allocator);
+    FillPacked(fixture);
+    Array<uint8> bytes(allocator);
+    REQUIRE(WriteLightingPart(fixture.part, fixture.bulk.View(), bytes).IsOk());
+    Renumber(fixture.bulk);
+    LightingPart out(allocator);
+    REQUIRE(ReadLightingPart(bytes.View(), fixture.bulk.View(), out).IsOk());
+    CHECK(out.packedVolume == fixture.bulk[0]);
+    REQUIRE(out.volumes.Size() == 1);
+    const VolumeLightmapData& data = out.volumes[0].data;
+    const VolumeLightmapData& expected = fixture.part.volumes[0].data;
+    CHECK(data.indirection.IsEmpty());
+    CHECK(data.subLevelBrickPositions == expected.subLevelBrickPositions);
+    for (usize index = 0; index < PackedVolumeLayerCount; ++index) {
+        const VolumeLightmapLayer& layer = PackedVolumeLayer(data, index);
+        const VolumeLightmapLayer& source = PackedVolumeLayer(expected, index);
+        CHECK(layer.pixelFormat == source.pixelFormat);
+        CHECK(layer.IsEmpty() == (&layer == &data.skyBentNormal));
+        CHECK(layer.data.rawBytes == source.data.rawBytes);
+        // 층의 ref는 이은 bulk의 번호만 가진다.
+        CHECK(layer.data.bulkId == (layer.IsEmpty() ? 0u : fixture.bulk[0].bulkId));
+        CHECK(layer.data.hash == ContentHash{});
+    }
+
+    // 어디서 잘려도, 이은 bulk가 없거나 크기가 달라도 손상이다.
+    const Span<const BulkDataRef> bulk = fixture.bulk.View();
+    for (usize size = 0; size < bytes.Size(); ++size) {
+        CHECK(ReadError(allocator, bytes.View().Left(size), bulk) == ErrorCode::CorruptData);
+    }
+
+    CHECK(ReadError(allocator, bytes.View(), {}) == ErrorCode::CorruptData);
+    for (const uint64 size : {PackedBytes - 1, PackedBytes + 1}) {
+        fixture.bulk[0].rawBytes = size;
+        CHECK(ReadError(allocator, bytes.View(), bulk) == ErrorCode::CorruptData);
+    }
+}
+
+TEST(LightingPart_PackedVolumeRefusesOtherShapes) {
+    enum class Break : uint8 {
+        None,
+        NotInTable,
+        Indirection,
+        SecondVolume,
+        OtherBulk,
+        ExtraBytes,
+        MissingBytes
+    };
+    for (const Break damage :
+         {Break::None, Break::NotInTable, Break::Indirection, Break::SecondVolume, Break::OtherBulk,
+          Break::ExtraBytes, Break::MissingBytes}) {
+        SystemAllocator allocator;
+        PartFixture fixture(allocator);
+        FillPacked(fixture);
+        VolumeLightmapData& data = fixture.part.volumes[0].data;
+        switch (damage) {
+        case Break::None:
+            break;
+        case Break::NotInTable:
+            fixture.bulk.Clear();
+            break;
+        case Break::Indirection:
+            data.indirection =
+                Layer(graphics::PixelFormat::RGBA8Uint, Bulk(80, IndirectionTexels * 4));
+            break;
+        case Break::SecondVolume: {
+            VolumeLightmapEntry second(allocator);
+            second.levelInstance = InstanceGuid;
+            REQUIRE(fixture.part.volumes.TryPushBack(Move(second)).IsOk());
+            break;
+        }
+        case Break::OtherBulk:
+            data.ambientVector.data.bulkId = 81;
+            break;
+        case Break::ExtraBytes:
+        case Break::MissingBytes: {
+            // 층은 모두 맞고 이은 byte의 수만 한 층만큼 남거나 모자란다.
+            const uint64 bytes =
+                damage == Break::ExtraBytes ? PackedBytes + BrickTexels : PackedBytes - BrickTexels;
+            fixture.part.packedVolume.rawBytes = bytes;
+            fixture.bulk[0].rawBytes = bytes;
+            break;
+        }
+        }
+
+        Array<uint8> bytes(allocator);
+        CHECK(WriteLightingPart(fixture.part, fixture.bulk.View(), bytes).Error() ==
+              (damage == Break::None ? ErrorCode::None : ErrorCode::InvalidArgument));
+    }
+}
+
 // 읽을 때도 표 규칙을 규칙마다 본다. 형식은 맞고 값만 어긋난 byte다.
 TEST(LightingPart_ReadChecksEveryRule) {
     // 구역의 자리다(LightingPart.cpp의 쓰기 순서).
-    constexpr usize HeaderBytes = 8;
+    constexpr usize HeaderBytes = 12;
     constexpr usize CountBytes = 4;
     constexpr usize KeyBytes = 16;
     constexpr usize AtlasTableBytes = 2 * 64;

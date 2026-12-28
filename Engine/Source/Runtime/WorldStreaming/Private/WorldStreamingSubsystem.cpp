@@ -26,6 +26,16 @@ namespace {
 
 constexpr LogCategory LogWorldStreaming{"WorldStreaming"};
 
+bool HasLayer(const StreamingCellInfo& cell, usize layer) noexcept {
+    for (const uint16 number : cell.layers) {
+        if (number == layer) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 uint64 PlatformClock(void*) noexcept {
     return platform::MonotonicNanoseconds();
 }
@@ -104,6 +114,10 @@ Result<void> WorldStreamingSubsystem::Initialize(World& world) noexcept {
     }
 
     if (added) {
+        added = world.AddLevelReloader(&OnReload, this);
+    }
+
+    if (added) {
         added = AddDumpCommand(world);
     }
 
@@ -119,6 +133,7 @@ Result<void> WorldStreamingSubsystem::Initialize(World& world) noexcept {
 void WorldStreamingSubsystem::Detach(World& world) noexcept {
     RemoveDumpCommand(world);
     // 달지 못한 것을 떼면 NotFound이고 아무 일도 없다.
+    (void)world.RemoveLevelReloader(&OnReload, this);
     (void)world.RemoveRegenerationPrepareListener(&OnRegenerationPrepare, this);
     (void)world.RemoveLevelListener(&OnLevelChanged, this);
     if (blocking_) {
@@ -132,6 +147,16 @@ void WorldStreamingSubsystem::Detach(World& world) noexcept {
     }
 
     world_ = nullptr;
+}
+
+void WorldStreamingSubsystem::OnWorldBeginPlay(World& world) noexcept {
+    UpdateState(world);
+}
+
+void WorldStreamingSubsystem::OpenMap(World& world) noexcept {
+    if (!stopping_ && state_ == WorldStreamingState::Starting) {
+        Start(world);
+    }
 }
 
 void WorldStreamingSubsystem::Deinitialize(World& world) noexcept {
@@ -199,6 +224,11 @@ void WorldStreamingSubsystem::OnLevelChanged(void* owner, World& world, ObjectHa
 bool WorldStreamingSubsystem::OnRegenerationPrepare(void* owner, World& world) noexcept {
     (void)world;
     return static_cast<WorldStreamingSubsystem*>(owner)->table_->DropAllPrepared();
+}
+
+bool WorldStreamingSubsystem::OnReload(void* owner, World& world, ObjectHandle level) noexcept {
+    (void)world;
+    return static_cast<WorldStreamingSubsystem*>(owner)->table_->RequestReload(level);
 }
 
 void WorldStreamingSubsystem::Clear() noexcept {
@@ -422,11 +452,7 @@ Result<void> WorldStreamingSubsystem::Choose(StreamingCellSelection& selection,
 
 bool WorldStreamingSubsystem::HasReached(const StreamingCellSelection& selection) const noexcept {
     for (const uint32 cell : selection.Order()) {
-        const StreamingCellState state = table_->State(cell);
-        const bool activated = state == StreamingCellState::Activated;
-        const bool loaded = activated || state == StreamingCellState::Loaded;
-        if (!(selection.Demands()[cell].target == StreamingCellTarget::Activated ? activated
-                                                                                 : loaded)) {
+        if (!HasReached(selection, cell)) {
             return false;
         }
     }
@@ -434,24 +460,98 @@ bool WorldStreamingSubsystem::HasReached(const StreamingCellSelection& selection
     return true;
 }
 
+bool WorldStreamingSubsystem::HasReached(const StreamingCellSelection& selection,
+                                         uint32 cell) const noexcept {
+    const StreamingCellState state = table_->State(cell);
+    return state == StreamingCellState::Activated ||
+           (state == StreamingCellState::Loaded &&
+            selection.Demands()[cell].target != StreamingCellTarget::Activated);
+}
+
 Result<bool>
 WorldStreamingSubsystem::IsStreamingCompleted(Span<const StreamingSource> sources) const noexcept {
+    auto readiness = QueryStreaming(sources);
+    return readiness ? Result<bool>::Success(readiness.Value().IsCompleted())
+                     : Result<bool>::Failure(readiness.Error());
+}
+
+Result<StreamingReadiness>
+WorldStreamingSubsystem::QueryStreaming(Span<const StreamingSource> sources) const noexcept {
+    using Out = Result<StreamingReadiness>;
     for (const StreamingSource& source : sources) {
         if (!IsUsableStreamingSource(source)) {
-            return Result<bool>::Failure(ErrorCode::InvalidArgument);
+            return Out::Failure(ErrorCode::InvalidArgument);
         }
     }
 
+    StreamingReadiness readiness;
+    readiness.state = state_;
     if (state_ != WorldStreamingState::Running) {
-        return Result<bool>::Success(state_ == WorldStreamingState::Idle);
+        return Out::Success(readiness);
     }
 
     StreamingCellSelection selection(*allocator_);
     if (auto selected = selection.Select(index_, sources, layerTargets_.View()); !selected) {
-        return Result<bool>::Failure(selected.Error());
+        return Out::Failure(selected.Error());
     }
 
-    return Result<bool>::Success(HasReached(selection));
+    for (const uint32 cell : selection.Order()) {
+        ++readiness.cells;
+        if (HasReached(selection, cell)) {
+            ++readiness.reachedCells;
+        } else if (table_->State(cell) != StreamingCellState::Failed) {
+            continue;
+        } else if (index_.Cells()[cell].spatial) {
+            ++readiness.failedCells;
+            readiness.error =
+                readiness.error == ErrorCode::None ? table_->Error(cell) : readiness.error;
+        } else {
+            ++readiness.failedCommonCells;
+        }
+    }
+
+    return Out::Success(readiness);
+}
+
+Result<StreamingReadiness> WorldStreamingSubsystem::QueryLayer(AssetId layer) const noexcept {
+    using Out = Result<StreamingReadiness>;
+    if (auto checked = CheckLayers(); !checked) {
+        return Out::Failure(checked.Error());
+    }
+
+    auto number = layers_.FindRuntimeLayer(layer);
+    if (!number) {
+        return Out::Failure(number.Error());
+    }
+
+    StreamingReadiness readiness;
+    readiness.state = state_;
+    readiness.selecting = !selected_ || layerTargetsChanged_ || world_->StreamingMode() != mode_;
+    const Span<const StreamingCellInfo> cells = index_.Cells();
+    for (uint32 cell = 0; !readiness.selecting && cell < cells.Size(); ++cell) {
+        if (!HasLayer(cells[cell], number.Value())) {
+            continue;
+        }
+
+        const StreamingCellState state = table_->State(cell);
+        const bool failed = state == StreamingCellState::Failed;
+        if (selection_.Demands()[cell].target == StreamingCellTarget::Unloaded) {
+            // 바라지 않는 셀은 아직 내려가는 중일 때만 센다.
+            readiness.cells += failed || state == StreamingCellState::Unloaded ? 0 : 1;
+            continue;
+        }
+
+        ++readiness.cells;
+        if (HasReached(selection_, cell)) {
+            ++readiness.reachedCells;
+        } else if (failed) {
+            ++readiness.failedCells;
+            readiness.error =
+                readiness.error == ErrorCode::None ? table_->Error(cell) : readiness.error;
+        }
+    }
+
+    return Out::Success(readiness);
 }
 
 Result<bool> WorldStreamingSubsystem::IsAllStreamingCompleted() const noexcept {
@@ -512,11 +612,11 @@ Result<void> WorldStreamingSubsystem::CollectSources(World& world) noexcept {
             auto name =
                 AcquireNameFieldText(world.Objects().Names(), sources_[index].name, *allocator_);
             Log::Warning(LogWorldStreaming,
-                         "Streaming source {Name} has an invalid location, rotation or velocity "
-                         "and is ignored ({Count} ignored this frame)",
+                         "Streaming source {Name} of object #{Slot} has an invalid location, "
+                         "rotation or velocity and is ignored ({Count} ignored this frame)",
                          name && !name.Value().View().IsEmpty() ? name.Value().View()
                                                                 : StringView("(unnamed)"),
-                         rejected);
+                         sources_[index].owner.slot, rejected);
         }
 
         (void)sources_.TryRemoveAt(index);

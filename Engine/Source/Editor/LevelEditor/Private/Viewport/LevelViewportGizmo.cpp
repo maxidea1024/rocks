@@ -6,12 +6,15 @@
 #include <Core/Math/MathUtility.h>
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Selection/SelectionSet.h>
-#include <EditorBackend/WorldEditing/EditorLevelSession.h>
+#include <EditorBackend/WorldEditing/EditorWorldSource.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <EditorFramework/Rendering/SceneViewElements.h>
 #include <EditorViewport/EditorViewportGizmoGuide.h>
 #include <EditorViewport/EditorViewportGizmoGuideView.h>
+#include <EditorViewport/EditorViewportGizmoTarget.h>
 #include <EditorViewport/EditorViewportView.h>
+#include <EditorViewport/Modes/EditorMode.h>
+#include <EditorViewport/Modes/EditorModeManager.h>
 #include <Object/PropertyPath.h>
 #include <Object/RuntimeTypeOps.h>
 #include <World/Actor.generated.h>
@@ -94,36 +97,20 @@ bool IsIdentityDelta(const EditorViewportGizmoDelta& delta) noexcept {
 
 } // namespace
 
-LevelViewportGizmo::LevelViewportGizmo(Allocator& allocator, EditorLevelSession& session,
+LevelViewportGizmo::LevelViewportGizmo(Allocator& allocator, EditorWorldSource& source,
                                        EditorViewportView& viewport) noexcept
-    : allocator_(allocator), session_(session), viewport_(viewport), targets_(allocator),
+    : allocator_(allocator), worldSource_(source), viewport_(viewport), targets_(allocator),
       selected_(allocator), roots_(allocator) {
 }
 
 LevelViewportGizmo::~LevelViewportGizmo() noexcept {
-    // 구독한 문서가 아직 세션의 문서일 때만 풀고 닫는다(레벨이 바뀌었으면 이미 부서졌다).
-    if (listened_ != nullptr && listened_ == session_.Document()) {
-        Disconnect();
-    }
+    Disconnect();
 }
 
 Result<void> LevelViewportGizmo::Connect() noexcept {
-    // 앞 문서는 레벨이 바뀌며 이미 부서졌다(세션이 닫은 뒤 알린다) — 풀지 않고 잊는다. 그 문서의
-    // Transaction도 문서와 함께 사라졌다.
-    if (listened_ != nullptr && listened_ == session_.Document()) {
-        Disconnect();
-    }
-
-    listened_ = nullptr;
-    drag_.End();
-    targets_.Clear();
-    rootsRead_ = false;
-    transaction_ = 0;
-    written_ = false;
-    failed_ = false;
-    hovered_ = EditorViewportGizmoPart::None;
-    UpdateGuide();
-    WorldDocument* document = session_.Document();
+    Disconnect();
+    Release();
+    WorldDocument* document = worldSource_.Document();
     if (document == nullptr) {
         return Result<void>::Success();
     }
@@ -148,6 +135,23 @@ void LevelViewportGizmo::Disconnect() noexcept {
     UpdateGuide();
 }
 
+void LevelViewportGizmo::Release() noexcept {
+    if (listened_ != nullptr) {
+        listened_->Selection().RemoveListener(*this);
+        listened_ = nullptr;
+    }
+
+    dragTarget_ = nullptr;
+    drag_.End();
+    targets_.Clear();
+    rootsRead_ = false;
+    transaction_ = 0;
+    written_ = false;
+    failed_ = false;
+    hovered_ = EditorViewportGizmoPart::None;
+    UpdateGuide();
+}
+
 void LevelViewportGizmo::SetMode(EditorViewportGizmoMode mode) noexcept {
     if (drag_.IsActive() || mode == mode_) {
         return;
@@ -157,6 +161,30 @@ void LevelViewportGizmo::SetMode(EditorViewportGizmoMode mode) noexcept {
     hovered_ = EditorViewportGizmoPart::None;
     UpdateGuide();
     viewport_.RequestRedraw();
+}
+
+void LevelViewportGizmo::TakeMode(EditorViewportGizmoMode mode) noexcept {
+    if (drag_.IsActive()) {
+        return;
+    }
+
+    // 바꾼 채로 또 바꾸면 기억할 것은 처음 것이다. 사용자가 그사이 바꿨으면 그것이 새 처음이다.
+    if (!returnMode_ || mode_ != takenMode_) {
+        returnMode_ = mode_;
+    }
+
+    takenMode_ = mode;
+    SetMode(mode);
+}
+
+void LevelViewportGizmo::ReturnMode() noexcept {
+    if (drag_.IsActive() || !returnMode_) {
+        return;
+    }
+
+    const EditorViewportGizmoMode mode = *returnMode_;
+    returnMode_.Reset();
+    SetMode(mode);
 }
 
 void LevelViewportGizmo::CycleMode() noexcept {
@@ -215,13 +243,44 @@ Result<void> LevelViewportGizmo::Append(SceneViewElements& out) noexcept {
 
 EditorViewportGizmoState
 LevelViewportGizmo::DrawState(const EditorViewportGizmoFrame& frame) const noexcept {
-    EditorViewportGizmoState state;
-    state.mode = mode_;
-    state.frame = frame;
+    EditorViewportGizmoState state = MakeState(frame, viewport_.DpiScale());
     state.hovered = drag_.IsActive() ? EditorViewportGizmoPart::None : hovered_;
     state.active = drag_.Part();
     state.scaleDrag = drag_.Info().scalePixels;
-    state.dpiScale = viewport_.DpiScale();
+    return state;
+}
+
+EditorViewportGizmoTarget* LevelViewportGizmo::ModeTarget() const noexcept {
+    EditorMode* mode = modes_ != nullptr ? modes_->Active() : nullptr;
+    return mode != nullptr ? mode->GizmoTarget() : nullptr;
+}
+
+bool LevelViewportGizmo::UsesSelection() const noexcept {
+    const EditorMode* mode = modes_ != nullptr ? modes_->Active() : nullptr;
+    return mode == nullptr || mode->UsesTransformGizmo();
+}
+
+EditorViewportGizmoState LevelViewportGizmo::MakeState(const EditorViewportGizmoFrame& frame,
+                                                       float dpiScale) const noexcept {
+    EditorViewportGizmoState state;
+    state.mode = mode_;
+    state.frame = frame;
+    state.dpiScale = dpiScale;
+    const EditorViewportGizmoTarget* target = drag_.IsActive() ? dragTarget_ : ModeTarget();
+    if (target == nullptr) {
+        return state;
+    }
+
+    state.mode = target->ModeFor(mode_);
+    constexpr uint32 PartEnd = static_cast<uint32>(EditorViewportGizmoPart::ScaleUniform) + 1;
+    for (uint32 index = static_cast<uint32>(EditorViewportGizmoPart::None) + 1; index < PartEnd;
+         ++index) {
+        const auto part = static_cast<EditorViewportGizmoPart>(index);
+        if (!target->AllowsPart(part)) {
+            state.hiddenParts |= EditorViewportGizmoPartBit(part);
+        }
+    }
+
     return state;
 }
 
@@ -254,9 +313,15 @@ void LevelViewportGizmo::UpdateGuide(const EditorViewportProjection& projection,
     }
 }
 
-bool LevelViewportGizmo::OnLeftDown(const EditorViewportPointer& pointer) noexcept {
-    // Alt 누름은 카메라 궤도다(Alt 복제 끌기는 ST9c3 — 42.8절 5).
-    if (pointer.modifiers.alt || drag_.IsActive() || listened_ == nullptr) {
+bool LevelViewportGizmo::OnPress(const EditorViewportPointer& pointer) noexcept {
+    if (pointer.button != EditorViewportButton::Left || drag_.IsActive()) {
+        return false;
+    }
+
+    // 선택의 Alt 누름은 카메라 궤도다(Alt 복제 끌기는 ST9c3 — 42.8절 5). 모드의 대상은 스스로
+    // 정한다.
+    EditorViewportGizmoTarget* target = ModeTarget();
+    if (target == nullptr && (pointer.modifiers.alt || listened_ == nullptr)) {
         return false;
     }
 
@@ -266,20 +331,25 @@ bool LevelViewportGizmo::OnLeftDown(const EditorViewportPointer& pointer) noexce
         return false;
     }
 
-    EditorViewportGizmoState state;
-    state.mode = mode_;
-    state.frame = *frame;
-    state.dpiScale = pointer.dpiScale;
+    const EditorViewportGizmoState state = MakeState(*frame, pointer.dpiScale);
     const EditorViewportGizmoPart part =
         HitTestEditorViewportGizmo(*projection, state, pointer.pixel);
-    if (part == EditorViewportGizmoPart::None || !CollectTargets()) {
+    if (part == EditorViewportGizmoPart::None) {
+        return false;
+    }
+
+    if (target != nullptr) {
+        return BeginTarget(*target, *projection, state, part, pointer);
+    }
+
+    if (!CollectTargets()) {
         return false;
     }
 
     CommandHeader header;
     header.document = listened_->Id();
     const CommandResult begun =
-        session_.Commands().BeginTransaction(header, TitleOf(EditorViewportGizmoModeOf(part)));
+        worldSource_.Commands().BeginTransaction(header, TitleOf(EditorViewportGizmoModeOf(part)));
     if (!begun.IsSuccess()) {
         Log::Warning(LogLevelEditor, "The gizmo could not start an edit ({Status}, {Issue})",
                      CommandStatusName(begun.status), CommandIssueName(begun.issue));
@@ -291,13 +361,37 @@ bool LevelViewportGizmo::OnLeftDown(const EditorViewportPointer& pointer) noexce
     if (!drag_.Begin(*projection, state, part, pointer.pixel)) {
         // 틀이 이 view에서 잡을 수 없다(원점이 눈 뒤 등) — 기록 없이 닫는다.
         header.transactionId = transaction_;
-        (void)session_.Commands().CancelTransaction(header);
+        (void)worldSource_.Commands().CancelTransaction(header);
         transaction_ = 0;
         targets_.Clear();
         return false;
     }
 
     pivot_ = frame->origin;
+    written_ = false;
+    failed_ = false;
+    UpdateGuide();
+    viewport_.RequestRedraw();
+    return true;
+}
+
+bool LevelViewportGizmo::BeginTarget(EditorViewportGizmoTarget& target,
+                                     const EditorViewportProjection& projection,
+                                     const EditorViewportGizmoState& state,
+                                     EditorViewportGizmoPart part,
+                                     const EditorViewportPointer& pointer) noexcept {
+    // 이 view에서 잡을 수 있는지 먼저 본다. 대상은 시작한 끌기만 안다.
+    if (!drag_.Begin(projection, state, part, pointer.pixel)) {
+        return false;
+    }
+
+    if (!target.Begin(part, pointer.modifiers)) {
+        drag_.End();
+        return false;
+    }
+
+    dragTarget_ = &target;
+    pivot_ = state.frame.origin;
     written_ = false;
     failed_ = false;
     UpdateGuide();
@@ -319,7 +413,7 @@ void LevelViewportGizmo::StepDrag(const Vec2d& pixel) noexcept {
     viewport_.RequestRedraw();
 }
 
-void LevelViewportGizmo::OnLeftDrag(const EditorViewportPointer& pointer) noexcept {
+void LevelViewportGizmo::OnDrag(const EditorViewportPointer& pointer) noexcept {
     if (!drag_.IsActive()) {
         return;
     }
@@ -327,7 +421,7 @@ void LevelViewportGizmo::OnLeftDrag(const EditorViewportPointer& pointer) noexce
     StepDrag(pointer.pixel);
 }
 
-void LevelViewportGizmo::OnLeftUp(const EditorViewportPointer& pointer) noexcept {
+void LevelViewportGizmo::OnRelease(const EditorViewportPointer& pointer) noexcept {
     if (!drag_.IsActive()) {
         return;
     }
@@ -337,7 +431,17 @@ void LevelViewportGizmo::OnLeftUp(const EditorViewportPointer& pointer) noexcept
     UpdateHover(pointer);
 }
 
-void LevelViewportGizmo::OnLeftLost() noexcept {
+bool LevelViewportGizmo::CancelTargetDrag() noexcept {
+    if (dragTarget_ == nullptr) {
+        return false;
+    }
+
+    failed_ = true;
+    FinishDrag();
+    return true;
+}
+
+void LevelViewportGizmo::OnPressLost() noexcept {
     // capture를 잃으면 뗌과 같다(지금 값으로 끝낸다 — 42.8절 5).
     FinishDrag();
     SetHovered(EditorViewportGizmoPart::None);
@@ -371,7 +475,7 @@ Optional<EditorViewportProjection> LevelViewportGizmo::Projection() const noexce
 }
 
 Span<const ObjectHandle> LevelViewportGizmo::Roots() noexcept {
-    World* world = session_.GetWorld();
+    World* world = worldSource_.GetWorld();
     if (world == nullptr || listened_ == nullptr) {
         return {};
     }
@@ -402,8 +506,17 @@ Span<const ObjectHandle> LevelViewportGizmo::Roots() noexcept {
 }
 
 Optional<EditorViewportGizmoFrame> LevelViewportGizmo::Frame() noexcept {
-    World* world = session_.GetWorld();
-    if (world == nullptr || listened_ == nullptr) {
+    // 크기 모드는 고른 좌표계와 상관없이 Local이다(고른 값은 남는다 — UE GetCoordSystem).
+    EditorViewportGizmoTarget* target = drag_.IsActive() ? dragTarget_ : ModeTarget();
+    const EditorViewportGizmoMode mode = target != nullptr ? target->ModeFor(mode_) : mode_;
+    const EditorViewportGizmoSpace space =
+        mode == EditorViewportGizmoMode::Scale ? EditorViewportGizmoSpace::Local : space_;
+    if (target != nullptr) {
+        return target->Frame(space);
+    }
+
+    World* world = worldSource_.GetWorld();
+    if (world == nullptr || listened_ == nullptr || !UsesSelection()) {
         return {};
     }
 
@@ -416,9 +529,6 @@ Optional<EditorViewportGizmoFrame> LevelViewportGizmo::Frame() noexcept {
             continue;
         }
 
-        // 크기 모드는 고른 좌표계와 상관없이 Local이다(고른 값은 남는다 — UE GetCoordSystem).
-        const EditorViewportGizmoSpace space =
-            mode_ == EditorViewportGizmoMode::Scale ? EditorViewportGizmoSpace::Local : space_;
         auto frame = world->With<SceneComponent>(root, [space](SceneComponent& scene) noexcept {
             EditorViewportGizmoFrame value;
             value.origin = scene.WorldLocation();
@@ -448,7 +558,7 @@ Optional<EditorViewportGizmoFrame> LevelViewportGizmo::Frame() noexcept {
 
 bool LevelViewportGizmo::CollectTargets() noexcept {
     targets_.Clear();
-    World* world = session_.GetWorld();
+    World* world = worldSource_.GetWorld();
     if (world == nullptr || listened_ == nullptr) {
         return false;
     }
@@ -503,7 +613,18 @@ bool LevelViewportGizmo::CollectTargets() noexcept {
 }
 
 bool LevelViewportGizmo::ApplyDelta(const EditorViewportGizmoDelta& delta) noexcept {
-    World* world = session_.GetWorld();
+    if (dragTarget_ != nullptr) {
+        // 아직 움직이지 않은 걸음은 주지 않는다. 한 번 움직였으면 제자리로 돌아온 걸음도 준다.
+        const bool moved = !IsIdentityDelta(delta);
+        if (!moved && !written_) {
+            return true;
+        }
+
+        written_ = true;
+        return dragTarget_->Apply(delta);
+    }
+
+    World* world = worldSource_.GetWorld();
     if (world == nullptr) {
         return false;
     }
@@ -618,7 +739,7 @@ bool LevelViewportGizmo::ApplyDelta(const EditorViewportGizmoDelta& delta) noexc
 
 bool LevelViewportGizmo::WriteComponent(ObjectHandle component, StringView path,
                                         double value) noexcept {
-    World* world = session_.GetWorld();
+    World* world = worldSource_.GetWorld();
     if (world == nullptr || listened_ == nullptr) {
         return false;
     }
@@ -638,7 +759,7 @@ bool LevelViewportGizmo::WriteComponent(ObjectHandle component, StringView path,
     header.transactionId = transaction_;
     const ObjectHandle targets[] = {component};
     const CommandResult set =
-        session_.Commands().SetProperty(header, targets, parsed.View(), field);
+        worldSource_.Commands().SetProperty(header, targets, parsed.View(), field);
     if (!set.IsSuccess()) {
         Log::Warning(LogLevelEditor,
                      "The gizmo could not write '{Field}' ({Status}, {Issue}); the drag is "
@@ -657,14 +778,23 @@ void LevelViewportGizmo::FinishDrag() noexcept {
 
     drag_.End();
     targets_.Clear();
+    if (EditorViewportGizmoTarget* target = dragTarget_; target != nullptr) {
+        dragTarget_ = nullptr;
+        if (written_ && !failed_) {
+            target->End();
+        } else {
+            target->Cancel();
+        }
+    }
+
     if (transaction_ != 0 && listened_ != nullptr) {
         CommandHeader header;
         header.document = listened_->Id();
         header.transactionId = transaction_;
         // 움직이지 않았거나 쓰기가 실패했으면 기록 없이 닫는다(STD245 — 실패면 쓴 것까지 되돌린다).
         const CommandResult closed = written_ && !failed_
-                                         ? session_.Commands().EndTransaction(header)
-                                         : session_.Commands().CancelTransaction(header);
+                                         ? worldSource_.Commands().EndTransaction(header)
+                                         : worldSource_.Commands().CancelTransaction(header);
         if (!closed.IsSuccess()) {
             Log::Warning(LogLevelEditor, "The gizmo could not close its edit ({Status}, {Issue})",
                          CommandStatusName(closed.status), CommandIssueName(closed.issue));
@@ -696,10 +826,7 @@ void LevelViewportGizmo::UpdateHover(const EditorViewportPointer& pointer) noexc
         return;
     }
 
-    EditorViewportGizmoState state;
-    state.mode = mode_;
-    state.frame = *frame;
-    state.dpiScale = pointer.dpiScale;
+    const EditorViewportGizmoState state = MakeState(*frame, pointer.dpiScale);
     SetHovered(HitTestEditorViewportGizmo(*projection, state, pointer.pixel));
 }
 

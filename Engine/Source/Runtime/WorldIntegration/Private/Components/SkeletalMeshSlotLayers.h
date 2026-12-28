@@ -124,4 +124,11 @@ private:
     PerBoneBlendScratch blendScratch_;
 };
 
+// 슬롯 하나를 쓰는 재생(playbacks)이 player의 마지막 프레임에 낸 움직임을 motion에 섞는다. share는
+// 이 슬롯이 결과에서 차지하는 비율이다. 움직임은 컴포지션의 첫 트랙이 쓰는 슬롯에서만
+// 나온다(AnimationComposition 8.3절). 돌려주는 값은 슬롯이 덮고 바탕에 남는 비율(0–1)이다.
+float BlendSlotRootMotion(const AnimationCompositionPlayer& player,
+                          Span<const AnimationSlotPlayback> playbacks, float share,
+                          RootMotionAccumulator& motion) noexcept;
+
 } // namespace rocks

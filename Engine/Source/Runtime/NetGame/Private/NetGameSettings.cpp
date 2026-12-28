@@ -42,11 +42,90 @@ constinit CVar<bool> TrustAnyKeyVar =
               "a man in the middle; meant for development and LAN play.")
         .ConsoleReadOnly();
 
+constexpr NetReplicationSettings Defaults{};
+
+constinit CVar<int32> MaxObjectsVar =
+    cvar::Var("net.repl.max_objects", static_cast<int32>(Defaults.maxObjects))
+        .Help("Replicated objects a server world can hold. Applies to worlds opened afterwards.")
+        .Range(2, 1'048'576)
+        .Clamp()
+        .ConsoleReadOnly();
+constinit CVar<int32> MaxGroupsVar =
+    cvar::Var("net.repl.max_groups", static_cast<int32>(Defaults.maxGroups))
+        .Help("Replication groups a server world can hold. Applies to worlds opened afterwards.")
+        .Range(1, 65'536)
+        .Clamp()
+        .ConsoleReadOnly();
+constinit CVar<int32> MaxTokensVar =
+    cvar::Var("net.repl.max_tokens", static_cast<int32>(Defaults.maxTokens))
+        .Help("Names, assets and classes a server world sends as numbers. The rest is sent whole "
+              "every time. Applies to worlds opened afterwards.")
+        .Range(0, 65'535)
+        .Clamp()
+        .ConsoleReadOnly();
+constinit CVar<bool> SkipUntouchedVar =
+    cvar::Var("net.repl.skip_untouched", Defaults.skipUntouched)
+        .Help("Do not send actors placed in a level while they are as they were saved. Turn it off "
+              "to find out whether a client loaded other values than the server. Applies to "
+              "worlds opened afterwards.");
+constinit CVar<int32> MaxNewNamesVar =
+    cvar::Var("net.repl.max_new_names", static_cast<int32>(Defaults.maxNewNames))
+        .Help("Names a client takes from a server that this process did not know. A server that "
+              "sends more is left. Applies to worlds opened afterwards.")
+        .Range(1, 16'777'216)
+        .Clamp()
+        .ConsoleReadOnly();
+constinit CVar<int32> AssetWaitWarnVar =
+    cvar::Var("net.repl.asset_wait_warn", static_cast<int32>(Defaults.assetWaitWarnMs))
+        .Help("Milliseconds after which a client warns that a prefab the server spawned from is "
+              "still loading.")
+        .Range(0, 3'600'000)
+        .Clamp();
+constinit CVar<bool> RecordGuardsVar =
+    cvar::Var("net.debug.record_guards", false)
+        .Help("Mark the length of every replicated record so that a serializer that reads less or "
+              "more than it wrote is found at that record. The server decides for its clients. "
+              "Applies to servers started afterwards.")
+        .Cheat();
+constinit CVar<int32> ChecksumVar =
+    cvar::Var("net.debug.checksum", 0)
+        .Help("Send a sum of the state with one of this many records; a client whose state "
+              "differs reports it and asks for the object again. 0 turns it off. The server "
+              "decides for its clients. Applies to servers started afterwards.")
+        .Range(0, 65'535)
+        .Clamp()
+        .Cheat();
+constinit CVar<int32> VerifyDirtyVar =
+    cvar::Var("net.debug.verify_dirty", 0)
+        .Help("Compare one of this many replicated objects with its sent state every send pass, "
+              "and report fields written without being marked. 0 turns it off.")
+        .Range(0, 65'535)
+        .Clamp()
+        .Cheat();
+constinit CVar<bool> WarnClientWriteVar =
+    cvar::Var("net.debug.warn_client_write", false)
+        .Help("Warn where the code of a client writes a field that the server replicates. The "
+              "value stays wrong until it changes on the server. Applies to worlds opened "
+              "afterwards.")
+        .Cheat();
+constinit CVar<bool> LogApplyVar =
+    cvar::Var("net.debug.log_apply", false)
+        .Help("Log every step a client takes to apply received state: objects created, fields "
+              "written, notifications sent.")
+        .Cheat();
+constinit CVar<bool> FieldStatsVar =
+    cvar::Var("net.stats.fields", false)
+        .Help("Measure how many bits a server sends for every object and field. net.top shows "
+              "them.");
+
 } // namespace
 
 Result<void> RegisterNetGameSettings(config::ConfigContext& context) noexcept {
-    auto registered = context.Register(ServerPortVar, AllowUnverifiedPlayersVar, TrustAnyKeyVar,
-                                       ServerNameVar, PlayerNameVar, ConnectVar, OverlayVar);
+    auto registered = context.Register(
+        ServerPortVar, AllowUnverifiedPlayersVar, TrustAnyKeyVar, ServerNameVar, PlayerNameVar,
+        ConnectVar, OverlayVar, MaxObjectsVar, MaxGroupsVar, MaxTokensVar, SkipUntouchedVar,
+        MaxNewNamesVar, AssetWaitWarnVar, RecordGuardsVar, ChecksumVar, VerifyDirtyVar,
+        WarnClientWriteVar, LogApplyVar, FieldStatsVar);
     if (!registered) {
         return registered;
     }
@@ -80,6 +159,24 @@ uint32 NetOverlaySetting() noexcept {
 
 bool NetTrustAnyKeySetting() noexcept {
     return TrustAnyKeyVar.Get();
+}
+
+NetReplicationSettings NetReplicationSetting() noexcept {
+    // 모든 값은 Range가 0 이상으로 묶는다.
+    NetReplicationSettings settings;
+    settings.recordGuards = RecordGuardsVar.Get();
+    settings.checksumInterval = static_cast<uint32>(ChecksumVar.Get());
+    settings.verifyDirty = static_cast<uint32>(VerifyDirtyVar.Get());
+    settings.warnClientWrites = WarnClientWriteVar.Get();
+    settings.logApply = LogApplyVar.Get();
+    settings.fieldStats = FieldStatsVar.Get();
+    settings.maxObjects = static_cast<uint32>(MaxObjectsVar.Get());
+    settings.maxGroups = static_cast<uint32>(MaxGroupsVar.Get());
+    settings.maxTokens = static_cast<uint32>(MaxTokensVar.Get());
+    settings.skipUntouched = SkipUntouchedVar.Get();
+    settings.maxNewNames = static_cast<uint32>(MaxNewNamesVar.Get());
+    settings.assetWaitWarnMs = static_cast<uint32>(AssetWaitWarnVar.Get());
+    return settings;
 }
 
 } // namespace rocks::net

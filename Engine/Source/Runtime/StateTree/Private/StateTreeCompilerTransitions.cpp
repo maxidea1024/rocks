@@ -146,7 +146,12 @@ Result<void> StateTreeCompiler::CreateTransition(uint16 stateIndex, ObjectHandle
         }
     }
 
-    ResolveTransitionTarget(stateIndex, transition.state, where, compact);
+    // 풀지 못했으면 컴파일이 이미 실패했다. 나머지 진단을 위해 이어 간다.
+    if (const auto target = ResolveLink(stateIndex, transition.state, where)) {
+        compact.state = target.Value().state;
+        compact.fallback = target.Value().fallback;
+    }
+
     if (transition.trigger == StateTreeTransitionTrigger::OnEvent) {
         auto event = CreateTransitionEvent(transition, where, compact);
         if (!event) {
@@ -317,10 +322,15 @@ Result<bool> StateTreeCompiler::CreateConditions(uint16 stateIndex,
     return Result<bool>::Success(hasStateChangeConditions);
 }
 
-void StateTreeCompiler::ResolveTransitionTarget(uint16 stateIndex, const StateTreeStateLink& link,
-                                                const DiagnosticPlace& where,
-                                                StateTreeCompactTransition& compact) noexcept {
-    const uint16 editorParent = stateBuilds_[stateIndex].editorParent;
+Result<StateTreeStateTarget> StateTreeCompiler::ResolveLink(uint16 stateIndex,
+                                                            const StateTreeStateLink& link,
+                                                            const DiagnosticPlace& where) noexcept {
+    const bool global = stateIndex == NoEditorParent;
+    const uint16 editorParent = global ? NoEditorParent : stateBuilds_[stateIndex].editorParent;
+    const auto fail = [this]() noexcept {
+        Fail(ErrorCode::InvalidArgument);
+        return Result<StateTreeStateTarget>::Failure(ErrorCode::InvalidArgument);
+    };
     StateTreeStateHandle target = StateTreeStateHandle::Invalid();
     switch (link.linkType) {
     case StateTreeTransitionType::None:
@@ -339,11 +349,10 @@ void StateTreeCompiler::ResolveTransitionTarget(uint16 stateIndex, const StateTr
                        "State Tree ({Asset}) {Where}: Failed to resolve transition to state "
                        "'{Target}'.",
                        AssetName(), WhereText(where).View(), TargetLabel(link).View());
-            Fail(ErrorCode::InvalidArgument);
-            break;
+            return fail();
         }
 
-        if (EditorRoot(found.index) != EditorRoot(stateIndex)) {
+        if (!global && EditorRoot(found.index) != EditorRoot(stateIndex)) {
             Log::Warning(LogStateTree,
                          "State Tree ({Asset}) {Where}: Target state '{Target}' is in different "
                          "subtree. Verify that this is intentional.",
@@ -356,7 +365,7 @@ void StateTreeCompiler::ResolveTransitionTarget(uint16 stateIndex, const StateTr
                        "State Tree ({Asset}) {Where}: The target State '{Target}' is not "
                        "selectable, it's selection behavior is set to None.",
                        AssetName(), WhereText(where).View(), TargetLabel(link).View());
-            Fail(ErrorCode::InvalidArgument);
+            return fail();
         }
 
         target = found;
@@ -369,22 +378,20 @@ void StateTreeCompiler::ResolveTransitionTarget(uint16 stateIndex, const StateTr
                        "State Tree ({Asset}) {Where}: Failed to resolve transition, there's no "
                        "selectable parent state.",
                        AssetName(), WhereText(where).View());
-            Fail(ErrorCode::InvalidArgument);
-            break;
+            return fail();
         }
 
         target = StateTreeStateHandle{editorParent};
         break;
     case StateTreeTransitionType::NextState:
     case StateTreeTransitionType::NextSelectableState: {
-        const uint16 next = NextSelectableSibling(stateIndex);
+        const uint16 next = global ? NoEditorParent : NextSelectableSibling(stateIndex);
         if (next == NoEditorParent) {
             Log::Error(LogStateTree,
                        "State Tree ({Asset}) {Where}: Failed to resolve transition, there's no "
                        "selectable next state.",
                        AssetName(), WhereText(where).View());
-            Fail(ErrorCode::InvalidArgument);
-            break;
+            return fail();
         }
 
         target = StateTreeStateHandle{next};
@@ -400,8 +407,7 @@ void StateTreeCompiler::ResolveTransitionTarget(uint16 stateIndex, const StateTr
                        "State Tree ({Asset}) {Where}: Failed to resolve transition, there's no "
                        "selectable next state for the parent state.",
                        AssetName(), WhereText(where).View());
-            Fail(ErrorCode::InvalidArgument);
-            break;
+            return fail();
         }
 
         target = StateTreeStateHandle{next};
@@ -419,11 +425,23 @@ void StateTreeCompiler::ResolveTransitionTarget(uint16 stateIndex, const StateTr
                      AssetName(), WhereText(where).View(), StateLabel(target.index).View());
     }
 
-    compact.state = target;
-    compact.fallback = link.linkType == StateTreeTransitionType::NextSelectableState ||
-                               link.linkType == StateTreeTransitionType::NextSelectableParent
-                           ? StateTreeSelectionFallback::NextSelectableSibling
-                           : StateTreeSelectionFallback::None;
+    StateTreeStateTarget result;
+    result.state = target;
+    result.fallback = link.linkType == StateTreeTransitionType::NextSelectableState ||
+                              link.linkType == StateTreeTransitionType::NextSelectableParent
+                          ? StateTreeSelectionFallback::NextSelectableSibling
+                          : StateTreeSelectionFallback::None;
+    return Result<StateTreeStateTarget>::Success(result);
+}
+
+Result<StateTreeStateTarget>
+StateTreeBuildContext::ResolveStateLink(const StateTreeStateLink& link) const noexcept {
+    if (node_ == nullptr) {
+        return Result<StateTreeStateTarget>::Failure(ErrorCode::NotReady);
+    }
+
+    const uint16 state = compiler_->nodeState_;
+    return compiler_->ResolveLink(state, link, {state, {}, nodeName_});
 }
 
 // 편집 부모의 자식 중 자기 뒤에서 켜져 있고 선택 방식이 None이 아닌 첫 형제다(UE

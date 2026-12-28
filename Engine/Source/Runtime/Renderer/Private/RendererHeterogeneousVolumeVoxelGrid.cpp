@@ -734,8 +734,8 @@ Result<void> RendererGpu::AddHeterogeneousVolumeVoxelGridPasses(
                 continue;
             }
 
-            auto texture = ImportTextureOnce(device, handles, graph, importedTextures,
-                                             material->textures[slot]);
+            auto texture = ImportMaterialTexture(device, handles, graph, importedTextures,
+                                                 *material, slot, material->textures[slot]);
             if (!texture) {
                 recorded = false;
                 break;

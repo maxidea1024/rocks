@@ -66,7 +66,7 @@ DT2b는 UI의 UH6(플레이어 시점 `WorldWidgetPlayerView`) 뒤에 한다. DT
 - 게임 화면에서는 플레이어 layer와 화면 공간 월드 위젯 layer보다 아래다. 분할 화면이면 플레이어마다 자기 시점으로 그린다.
 - 화면이 여러 개면 화면마다 Element를 하나 둔다. 시점(행렬과 화면 크기)은 Element마다 따로 넣는다.
 - 호스트는 화면마다 `DrawSources(view)`를 부르고 곧바로 그 화면의 Element에 목록, `SourceBatch()`, 시점을 넣는다. 다음 화면의 `DrawSources`가 `SourceBatch()`를 비우므로 Element는 받은 자리에서 자기 레이블로 옮기고 참조를 남기지 않는다. 모든 화면에 넣은 뒤 `NoteShown()`을 한 번 부른다.
-- 게임 화면의 연결은 UiWorld가 하고, 레벨 viewport의 연결은 Strata가 한다.
+- 게임 화면의 연결은 UiWorld가 하고, 레벨 viewport의 연결은 Strata가 한다(RocksStrata 37.19절 STD377).
 
 #### 게임 화면의 연결(DT2b)
 
@@ -88,7 +88,7 @@ DT2b는 UI의 UH6(플레이어 시점 `WorldWidgetPlayerView`) 뒤에 한다. DT
 카메라 둘레의 글자를 매 프레임 새로 채우는 시스템이 쓴다(navigation NV8c). 선의 `DebugDrawSource`와 `LineBatchSubsystem::AddSource`([내비게이션 9.3절](../Navigation/09-DebugDrawing.ko.md))와 같은 모양이다.
 
 - `DebugTextSource::DrawDebugText(const DebugDrawView&, DebugTextBatch&)`를 구현하고 `DebugTextSubsystem::AddSource`로 등록한다. 부르는 차례, 오류, 부르는 동안 목록을 바꾸지 못하는 것은 선과 같다.
-- `DebugTextBatch`에 두 가지를 더한다. `AddLabel`은 월드의 한 자리에 뜨는 글자다(자리, 글자, 색). `AddLine`은 화면 왼쪽 위에서 아래로 쌓이는 줄이다(글자, 색). 빈 줄은 한 줄을 띄운다.
+- `DebugTextBatch`에 두 가지를 더한다. `AddLabel`은 월드의 한 자리에 뜨는 글자다(자리, 글자, 색). `AddLine`은 화면 왼쪽 위에서 아래로 쌓이는 줄이다(글자, 색). 빈 줄은 한 줄을 띄운다. 한 줄에 여러 색, 표, 단, 바탕은 [게임플레이 디버거](../GameplayDebugger/02-ScreenText.ko.md) 2장이다.
 - 그리는 쪽이 view마다 `DrawSources(view)`를 부르고 `SourceBatch()`를 읽는다. 앞 view의 글자는 남지 않는다. World가 멈춰 있어도 불린다.
 - 글자와 줄을 합쳐 4,096개까지다. 넘으면 넣지 않고 World마다 한 번 Warning이다. 가까운 것부터 넣으면 먼 것이 빠진다.
 - 잘못된 UTF-8은 넣지 않는다. `DrawDebugString`은 목록이 `String`이라 이미 거절한다.

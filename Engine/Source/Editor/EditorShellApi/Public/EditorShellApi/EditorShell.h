@@ -1,6 +1,10 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <EditorShellApi/ShellCommandletArgs.h>
+
+#include <Core/Commandlet/Commandlet.h>
+#include <Core/Containers/Array.h>
 #include <Core/Diagnostics/RingLogSink.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
@@ -74,6 +78,12 @@ inline constexpr StringView ShellAutoLoadProjectFile = "RocksStrata/AutoLoadProj
 // RegionAndLanguageSettings::editorLanguage의 ConsoleName). 호스트가 에디터 UI 번역 서비스를 만들
 // 때 읽고 따른다(HostTextServiceDesc::cultureSettingName). 빈 값이면 OS 언어 → 원문 언어다.
 inline constexpr StringView EditorCultureSettingName = "internationalization.editor_culture";
+
+// 에디터 UI 서식 언어 설정의 콘솔 이름이다(Docs/Design/Localization 8.8절 LZ10d —
+// RegionAndLanguageSettings::editorFormatCulture의 ConsoleName). 호스트가 위 이름과 함께 넘긴다
+// (HostTextServiceDesc::formatCultureSettingName). 빈 값이면 OS 지역 서식이다.
+inline constexpr StringView EditorFormatCultureSettingName =
+    "internationalization.editor_format_culture";
 
 // 셸이 시작 화면에 알리는 시작 단계다(Docs/Design/RocksStrata 16.14절, SplashScreen 7.2a절).
 enum class ShellStartupStage : uint8 {
@@ -241,6 +251,28 @@ public:
     // 붙일 일을 started·ended 짝으로 등록하고(토큰) Shutdown에서 토큰을 놓는다. 셸 레벨 세션이 편집
     // World를 열고 놓을 때 부른다. 셸 모듈이 살아 있는 동안 유효하다.
     virtual EditorWorldServices& WorldServices() noexcept = 0;
+
+    // 기능 모듈이 등록한 명령의 이름을 등록 순서로 out 끝에 더한다(Docs/Design/RocksStrata 55장).
+    // 이름은 그 모듈이 등록을 놓을 때까지 산다. 오류: 할당 실패.
+    virtual Result<void> CollectCommandlets(Array<StringView>& out) const noexcept = 0;
+
+    // name 명령이 장면을 그리는가다(53.3.1절 — 없는 이름은 거짓). 참이면 호스트가 그래픽 backend
+    // 모듈을 싣고 셰이더 타입 등록을 닫은 뒤 ShellCommandletArgs::graphicsBackend를 채워 부른다.
+    virtual bool CommandletNeedsScene(StringView name) const noexcept = 0;
+
+    // 명령 하나를 창과 주 루프 없이 돌린다(53.3절 — 호스트의 `--run=<명령>`). 프로젝트의 에셋
+    // 세션과 레벨 세션을 열어 명령에 주고, 끝나면 열린 레벨을 버리고 닫는다. 결과는 명령의 종료
+    // 코드다. 프로젝트를 열지 못하거나 장면이 필요한데 장치를 열지 못하면 Error 로그와 1이다. 오류:
+    // 할당자나 모듈 로더가 없으면 InvalidArgument, 등록되지 않은 이름 NotFound, 그 밖은 명령의
+    // 오류.
+    //
+    // 사용 예(호스트):
+    //   auto code = shell->RunCommandlet({.allocator = &allocator, .modules = &modules,
+    //                                     .settings = &settings, .name = "terrain-export",
+    //                                     .arguments = arguments, .projectDirectory = directory,
+    //                                     .projectName = name}, output);
+    virtual Result<int32> RunCommandlet(const ShellCommandletArgs& args,
+                                        CommandletOutput& output) noexcept = 0;
 };
 
 } // namespace rocks::editor

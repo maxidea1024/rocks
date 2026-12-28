@@ -1,4 +1,5 @@
 #include <Core/Diagnostics/Log.h>
+#include <LevelAssets/LevelInstanceActor.generated.h>
 #include <LevelAssets/LevelInstanceActor.h>
 #include <LevelAssets/LevelInstanceSubsystem.h>
 #include <World/World.h>
@@ -49,6 +50,21 @@ void LevelInstanceActor::OnFrameworkComponentsUnregistering() noexcept {
 
     if (auto* instances = GetWorld().GetSubsystem<LevelInstanceSubsystem>()) {
         instances->Unregister(Handle());
+    }
+}
+
+void LevelInstanceActor::SetSource(const LevelInstanceSource& source) noexcept {
+    source_ = source;
+    ROCKS_NET_DIRTY(source_);
+}
+
+void LevelInstanceActor::OnSourceReplicated() noexcept {
+    if (!HasWorld()) {
+        return;
+    }
+
+    if (auto* instances = GetWorld().GetSubsystem<LevelInstanceSubsystem>()) {
+        instances->OnSourceReceived(Handle());
     }
 }
 

@@ -2,6 +2,9 @@
 
 #include "InspectorSource.h"
 
+#include <ToolElements/PropertyGrid/PropertyGridItem.h>
+#include <UiCore/Element.h>
+
 namespace rocks::editor {
 
 namespace {
@@ -24,6 +27,14 @@ Result<void> FieldHandle::PathMetas(Array<const FieldEditorMeta*>& out) const no
     out.Clear();
     return source_ != nullptr ? source_->PathMetasOf(key_, out)
                               : Result<void>::Failure(ErrorCode::NotFound);
+}
+
+Optional<InspectorSliderRange> FieldHandle::RowSliderRange() const noexcept {
+    return source_ != nullptr ? source_->RowSliderRange(key_) : Optional<InspectorSliderRange>{};
+}
+
+bool FieldHandle::RowAcceptsAsset(AssetId asset) const noexcept {
+    return source_ == nullptr || source_->RowAcceptsAsset(key_, asset);
 }
 
 ValueType FieldHandle::Type() const noexcept {
@@ -114,6 +125,34 @@ Result<void> FieldHandle::ValueOptions(Array<String>& out) const noexcept {
     }
 
     return source_->ValueOptions(key_, out);
+}
+
+Result<InspectorReferenceValue> FieldHandle::ReadReference() const noexcept {
+    if (source_ == nullptr) {
+        return Result<InspectorReferenceValue>::Failure(ErrorCode::NotFound);
+    }
+
+    return source_->ReadReference(key_);
+}
+
+Result<CommandResult> FieldHandle::SetReference(ObjectHandle object) const noexcept {
+    return source_ != nullptr ? source_->WriteReference(key_, object) : NoSource();
+}
+
+bool FieldHandle::OffersSuggestions() const noexcept {
+    return source_ != nullptr && source_->SuggestionsOf(key_) != nullptr;
+}
+
+Result<void> FieldHandle::Suggestions(Array<String>& out) const noexcept {
+    out.Clear();
+    const FieldSchema* field = Field();
+    if (field == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    const FieldSuggestions* suggestions = source_->SuggestionsOf(key_);
+    return suggestions != nullptr ? suggestions->List(field->id, out)
+                                  : Result<void>::Failure(ErrorCode::Unsupported);
 }
 
 Result<void> FieldHandle::ObjectChoices(Array<InspectorObjectChoice>& out) const noexcept {
@@ -254,6 +293,15 @@ Result<void> FieldHandle::ReadEach(Array<FieldValue>& out) const noexcept {
     return source_->ReadEachField(key_, out);
 }
 
+Result<InspectorValueState> FieldHandle::ReadTarget(StringView path,
+                                                    FieldValue& out) const noexcept {
+    if (source_ == nullptr) {
+        return Result<InspectorValueState>::Failure(ErrorCode::NotFound);
+    }
+
+    return source_->ReadTarget(key_, path, out);
+}
+
 Result<CommandResult> FieldHandle::SetText(Span<const TextEditRequest> requests) const noexcept {
     return source_ != nullptr ? source_->WriteText(key_, requests) : NoSource();
 }
@@ -314,6 +362,15 @@ FieldHandle FieldHandle::Child(StringView member) const noexcept {
 
     const uint64 key = source_->MemberKey(key_, member);
     return key != 0 ? FieldHandle(*source_, key) : FieldHandle{};
+}
+
+Result<SharedPtr<ui::Element>> FieldHandle::MakeCell(Allocator& allocator) const noexcept {
+    ui::PropertyGridItem item;
+    if (source_ == nullptr || !source_->Describe(key_, item)) {
+        return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotFound);
+    }
+
+    return source_->MakeValueElement(item, allocator);
 }
 
 Result<CommandResult>

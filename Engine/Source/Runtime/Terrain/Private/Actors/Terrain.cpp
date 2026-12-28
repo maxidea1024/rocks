@@ -9,9 +9,10 @@ Terrain::Terrain(Allocator& allocator) noexcept
     : TerrainProxy(allocator)
 #if ROCKS_WITH_EDITOR_DATA
       ,
-      editLayers(allocator)
+      editLayers(allocator), targetLayerCustomOrder(allocator)
 #endif
 {
+    SetDefaultSpatiallyLoaded(false);
 }
 
 Terrain::~Terrain() noexcept = default;

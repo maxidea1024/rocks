@@ -216,6 +216,22 @@ public:
     Result<void> InvokeBase(ObjectRegistry& registry, const ObjectAccessContext& access,
                             ObjectHandle self) noexcept;
 
+    // 공개 전 객체 self에 함수를 부른다(Registry로 대상을 찾지 않는다). 선언 subobject의 기본값
+    // hook이 쓴다: C++ InitSubobjectDefaults가 subobject의 setter를 바로 부르는 것과 같은 자리이고,
+    // instancing 모드의 staged 객체와 기록 모드의 Registry 밖 객체에 모두 된다(Docs/Design/
+    // FunctionReflection.ko.md FD7). type은 self의 타입이거나 그 기반이다.
+    //
+    // 오류: static 함수·준비 전 InvalidArgument, type이 함수를 선언한 클래스의 파생이 아님
+    // TypeMismatch, 이 호출이 없는 함수(ScriptSetter가 아님) Unsupported. 함수 자신의 실패는
+    // Invoke와 같이 성공으로 돌아오고 FunctionError()에 남는다.
+    //
+    // 사용 예:
+    //   auto applied = setter.InvokeUnpublished(*context.Subobject(index), componentType);
+    //   if (applied && setter.FunctionError() != ErrorCode::None) {
+    //       // setter가 값을 거부했다
+    //   }
+    Result<void> InvokeUnpublished(Object& self, const TypeLease& type) noexcept;
+
     // 단일 값 반환을 value에 읽는다(반환이 없거나 struct·컨테이너면 InvalidArgument — ResultValue).
     Result<void> ReadResult(FieldValue& value) const noexcept;
 
@@ -260,10 +276,28 @@ public:
     // 읽기만 한다). 아니면(준비 전 포함) 거짓이고 둘 다 null이다.
     bool ArrayResult(const RuntimeArrayView*& view, const void*& array) const noexcept;
 
+    // 형식 무관 Array 매개변수 칸이다(31.6절). 매개변수 index가 Array이고 배열 보기가 있으면 참이고
+    // view·array를 채운다. 호출자는 view->reset으로 원소를 만들고 원소마다 값을 쓴다(struct 원소는
+    // StructArgument처럼 이 FunctionCall의 allocator로 만든 PathTarget::Value 경로로 쓴다).
+    // Prepare가 칸을 빈 배열로 만들어 두므로 쓰지 않으면 빈 배열이다. 아니면(준비 전·범위 밖 포함)
+    // 거짓이고 둘 다 null이다.
+    //
+    // 사용 예:
+    //   const RuntimeArrayView* view = nullptr;
+    //   void* array = nullptr;
+    //   if (call.ArrayArgument(0, view, array) && view->reset(array, count)) {
+    //       for (usize index = 0; index < count; ++index) {
+    //           auto written = view->writeElement(registry, access, view->elementAt(array, index),
+    //                                             values[index], allocator);
+    //       }
+    //   }
+    bool ArrayArgument(usize index, const RuntimeArrayView*& view, void*& array) noexcept;
+
     // 마지막 Invoke에서 함수가 돌려준 실패 코드다(Result 함수가 아니거나 성공이면 None).
     ErrorCode FunctionError() const noexcept;
 
 private:
+    void ClearFunctionError() noexcept;
     Result<void> SetArgumentDescribed(usize index, const void* source,
                                       const FrameSlotLayout& expected) noexcept;
     const void* ResultDescribed(const FrameSlotLayout& expected) const noexcept;
@@ -439,7 +473,8 @@ constexpr bool IsAggregateParameter() noexcept {
     }
 }
 
-// Array 칸 형식 T(Registry 배열 아님)의 정적 보기다(RuntimeParameterOps::array — 31.4절 i3-D1).
+// Array 칸 형식 T(Registry 배열 아님)의 정적 보기다(RuntimeParameterOps::array — 31.4절 i3-D1·
+// 31.6절).
 template <class T>
 const RuntimeArrayView& ArrayViewOf() noexcept {
     using Element = typename ArrayField<T>::Element;
@@ -452,8 +487,29 @@ const RuntimeArrayView& ArrayViewOf() noexcept {
         made.at = [](const void* array, usize index) noexcept -> const void* {
             return static_cast<const T*>(array)->Data() + index;
         };
+        made.reset = [](void* array, usize count) noexcept -> Result<void> {
+            T& target = *static_cast<T*>(array);
+            target.Clear();
+            if (auto reserved = target.TryReserve(count); !reserved) {
+                return reserved;
+            }
+
+            for (usize index = 0; index < count; ++index) {
+                auto pushed =
+                    target.TryPushBack(MakeAllocatedValue<Element>(target.GetAllocator()));
+                if (!pushed) {
+                    return pushed;
+                }
+            }
+
+            return Result<void>::Success();
+        };
+        made.elementAt = [](void* array, usize index) noexcept -> void* {
+            return static_cast<T*>(array)->Data() + index;
+        };
         if constexpr (!IsAggregateParameter<Element>()) {
             made.readElement = &ReadParameter<Element>;
+            made.writeElement = &WriteParameter<Element>;
         }
 
         return made;

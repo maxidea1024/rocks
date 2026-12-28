@@ -20,7 +20,7 @@ static_assert(sizeof(EditorViewportGizmoSpaceCommands) /
               static_cast<size_t>(EditorViewportGizmoSpace::Parent) + 1);
 static_assert(static_cast<size_t>(EditorViewportType::Back) + 1 + render::LastRenderViewMode + 1 +
                   5 + static_cast<size_t>(EditorViewportGizmoMode::Scale) + 1 + 2 +
-                  static_cast<size_t>(EditorViewportGizmoSpace::Parent) + 1 + 2 ==
+                  static_cast<size_t>(EditorViewportGizmoSpace::Parent) + 1 + 6 ==
               EditorViewportCommandCount);
 
 Result<void> AddViewportCommand(ui::CommandSet& set, Guid id, TextLiteral label,
@@ -74,6 +74,14 @@ Result<void> DefineEditorViewportCommands(ui::CommandSet& set) noexcept {
     }
 
     if (auto added =
+            AddViewportCommand(set, EditorViewportUseDefaultShowFlagsCommand,
+                               EditorViewportUseDefaultShowFlagsLabelText,
+                               EditorViewportUseDefaultShowFlagsDescriptionText, ui::KeyChord{});
+        !added) {
+        return added;
+    }
+
+    if (auto added =
             AddViewportCommand(set, EditorViewportToggleVolumeLightmapSamplesCommand,
                                EditorViewportVolumeLightmapSamplesLabelText,
                                EditorViewportVolumeLightmapSamplesDescriptionText, ui::KeyChord{});
@@ -98,6 +106,27 @@ Result<void> DefineEditorViewportCommands(ui::CommandSet& set) noexcept {
     if (auto added = AddViewportCommand(
             set, EditorViewportToggleEnvironmentCommand, EditorViewportEnvironmentLabelText,
             EditorViewportEnvironmentDescriptionText, EditorViewportEnvironmentChord);
+        !added) {
+        return added;
+    }
+
+    if (auto added = AddViewportCommand(
+            set, EditorViewportTogglePostProcessingCommand, EditorViewportPostProcessingLabelText,
+            EditorViewportPostProcessingDescriptionText, EditorViewportPostProcessingChord);
+        !added) {
+        return added;
+    }
+
+    if (auto added = AddViewportCommand(
+            set, EditorViewportNextProfileCommand, EditorViewportNextProfileLabelText,
+            EditorViewportNextProfileDescriptionText, EditorViewportNextProfileChord);
+        !added) {
+        return added;
+    }
+
+    if (auto added = AddViewportCommand(
+            set, EditorViewportPreviousProfileCommand, EditorViewportPreviousProfileLabelText,
+            EditorViewportPreviousProfileDescriptionText, EditorViewportPreviousProfileChord);
         !added) {
         return added;
     }

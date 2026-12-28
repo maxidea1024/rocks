@@ -546,7 +546,7 @@ private:
             return written ? Result<void>::Success() : Result<void>::Failure(written.Error());
         }
 
-        auto variant = LocalizedClipPath(allocator_, clip.Value(), culture_.tag);
+        auto variant = LocalizedClipPath(session_.layout, allocator_, clip.Value(), culture_.tag);
         if (!variant) {
             return variant.Error() == ErrorCode::OutOfMemory
                        ? Result<void>::Failure(variant.Error())
@@ -803,22 +803,17 @@ Result<int32> RunDialogueScriptImportCommand(void* context, Span<const StringVie
                     "variants of the linked clips");
     }
 
-    // 폴더의 표기를 먼저 본다(단위마다 같은 오류를 내지 않는다).
-    String clips(allocator);
+    // 폴더의 표기를 먼저 본다(단위마다 같은 오류를 내지 않는다). 마운트는 프로젝트를 연 뒤에 본다.
+    const StringView wanted = clipFolder.IsEmpty() ? DefaultClipFolder : clipFolder;
+    const auto refuseClipFolder = [&]() noexcept {
+        return Fail(output, allocator, DialogueScriptImportName, 2,
+                    "{}: --clip-folder must be a folder under /Game or a project plugin", wanted);
+    };
     if (culture.source) {
-        const StringView wanted = clipFolder.IsEmpty() ? DefaultClipFolder : clipFolder;
         auto parsed = ParseLogicalPath(allocator, wanted);
-        if (!parsed && parsed.Error() == ErrorCode::OutOfMemory) {
-            return Result<int32>::Failure(parsed.Error());
-        }
-
-        if (!parsed || parsed.Value().GetMount() != AssetMount::Game) {
-            return Fail(output, allocator, DialogueScriptImportName, 2,
-                        "{}: --clip-folder must be a folder under /Game", wanted);
-        }
-
-        if (auto assigned = clips.TryAssign(parsed.Value().Text()); !assigned) {
-            return Result<int32>::Failure(assigned.Error());
+        if (!parsed) {
+            return parsed.Error() == ErrorCode::OutOfMemory ? Result<int32>::Failure(parsed.Error())
+                                                            : refuseClipFolder();
         }
     }
 
@@ -835,6 +830,22 @@ Result<int32> RunDialogueScriptImportCommand(void* context, Span<const StringVie
     if (!OpenSession(output, allocator, DialogueScriptImportName, project, command.engineDirectory,
                      wait, true, session, failure)) {
         return failure;
+    }
+
+    String clips(allocator);
+    if (culture.source) {
+        auto parsed = session.layout.ParsePath(wanted);
+        if (!parsed && parsed.Error() == ErrorCode::OutOfMemory) {
+            return Result<int32>::Failure(parsed.Error());
+        }
+
+        if (!parsed || session.layout.IsEngineOwned(session.layout.MountOf(parsed.Value()))) {
+            return refuseClipFolder();
+        }
+
+        if (auto assigned = clips.TryAssign(parsed.Value().Text()); !assigned) {
+            return Result<int32>::Failure(assigned.Error());
+        }
     }
 
     ScriptTexts texts(allocator);

@@ -52,6 +52,13 @@ public:
         return false;
     }
 
+#if ROCKS_WITH_EDITOR_DATA
+    // 사용자는 World Settings 창에서 고친다.
+    bool IsListedInOutliner() const noexcept override {
+        return false;
+    }
+#endif
+
     // 이 맵을 열 때 쓸 GameDirector 클래스다(UE DefaultGameMode — WorldSettings 3장·4.4절). 비면
     // 프로젝트 기본(GameInstanceConfig defaultDirectorType)을 쓴다. 맵을 여는 쪽 지정
     // (MapDesc::directorType)이 이 값을 덮는다(엔진 런타임 19.3절).

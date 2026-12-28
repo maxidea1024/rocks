@@ -5,6 +5,8 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
+#include <Core/Text/StringView.h>
+#include <UiFramework/Menus/MenuBuilder.h>
 
 namespace rocks::ui {
 
@@ -16,7 +18,9 @@ class ToolBarBuilder;
 
 namespace rocks::editor {
 
+class EditorViewportDisplay;
 class EditorViewportView;
+class MenuRegistry;
 
 // 숫자 칸 범위다(UE CreateCameraSpeedMenu — 끌기 [MinUISpeed, MaxUISpeed], 지수 3).
 inline constexpr double EditorViewportCameraSpeedSliderMin = 0.33;
@@ -30,8 +34,17 @@ struct EditorViewportToolbarTarget {
     const ui::CommandList* commands = nullptr;
     // 숫자 칸 글자 셰이퍼다.
     SharedPtr<ui::TextShaper> shaper{};
-    // Show 메뉴에서 Grid 뒤에 더 보일 토글 명령이다(예: 미리보기의 바닥·배경). 정적 배열이다.
-    Span<const Guid> showCommands{};
+    // View Modes 메뉴의 자기 항목 뒤에 채울 등록된 메뉴다. 기능 모듈이 여기에 항목을 더한다(예:
+    // 레벨 viewport의 LevelEditor.Viewport.ViewModes). null이거나 이름이 비면 없다.
+    MenuRegistry* menus = nullptr;
+    StringView viewModesMenu{};
+    // Show 메뉴 "Common Show Flags"의 Grid 뒤에 체크 항목으로 넣을 명령이다(그 viewport에만 있는
+    // 표시 — 레벨 viewport의 Navigation). showCommands가 null이거나 묶지 않은 명령은 빠진다.
+    const ui::CommandList* showCommands = nullptr;
+    Span<const Guid> showFlags{};
+    // 선택 — Show 메뉴의 공용 묶음 앞을 채우는 함수의 자리다. 메뉴를 열 때 비어 있으면 부르지
+    // 않는다.
+    const ui::MenuFill* showMenu = nullptr;
 };
 
 // viewport 툴바 오른쪽 콤보 다섯을 더한다(Docs/Design/RocksStrata 37.12절 6·48.4절 4 — UE
@@ -55,9 +68,34 @@ ROCKS_EDITORVIEWPORT_API Result<void>
 AppendEditorViewportViewCombos(ui::ToolBarBuilder& bar, Allocator& allocator,
                                const EditorViewportToolbarTarget& target) noexcept;
 
-// 뒤쪽(Performance and Scalability · Settings)만 더한다.
+// View Modes와 Show만 더한다(37.20절 — 카메라가 없는 화면, UE CreatePIEViewModesSubmenu와
+// CreatePIEShowSubmenu). 보기 모드 항목과 Use Defaults는 commands에 넣은 명령이다
+// (MapEditorViewportDisplayCommands). View Modes 글은 지금 값이라 바뀌면 툴바를 다시 짓는다.
+// display와 commands는 툴바보다 오래 산다.
+//
+// 사용 예(Tryout viewport 툴바의 동적 묶음):
+//   bar.BeginSection("Right");
+//   AppendEditorViewportDisplayCombos(bar, panel.TryoutDisplay(), *panel.TryoutCommands());
+ROCKS_EDITORVIEWPORT_API void
+AppendEditorViewportDisplayCombos(ui::ToolBarBuilder& bar, EditorViewportDisplay& display,
+                                  const ui::CommandList& commands) noexcept;
+
+// 뒤쪽의 Performance and Scalability만, Settings만 더한다. 둘 사이에 자기 콤보를 넣는 툴바가
+// 쓴다(에셋 미리보기의 프로필 메뉴 — RocksStrata 48.10절).
 ROCKS_EDITORVIEWPORT_API Result<void>
-AppendEditorViewportSettingsCombos(ui::ToolBarBuilder& bar, Allocator& allocator,
-                                   const EditorViewportToolbarTarget& target) noexcept;
+AppendEditorViewportPerformanceCombo(ui::ToolBarBuilder& bar, Allocator& allocator,
+                                     const EditorViewportToolbarTarget& target) noexcept;
+ROCKS_EDITORVIEWPORT_API Result<void>
+AppendEditorViewportSettingsCombo(ui::ToolBarBuilder& bar, Allocator& allocator,
+                                  const EditorViewportToolbarTarget& target) noexcept;
+
+// gizmo 모드 단추 넷(Select · Translate · Rotate · Scale)을 더한다(UE 새 viewport 툴바의 Transform
+// 묶음). commands는 EditorViewportGizmoModeCommands를 이은 목록이고 툴바보다 오래 산다.
+//
+// 사용 예(툴바 동적 묶음):
+//   bar.BeginSection("Transform");
+//   AppendEditorViewportGizmoModes(bar, *viewport.Commands());
+ROCKS_EDITORVIEWPORT_API void
+AppendEditorViewportGizmoModes(ui::ToolBarBuilder& bar, const ui::CommandList& commands) noexcept;
 
 } // namespace rocks::editor

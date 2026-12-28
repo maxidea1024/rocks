@@ -23,6 +23,7 @@ inline constexpr uint64 HeroEditId = 3290;
 inline constexpr uint64 OtherEditId = 3291;
 inline constexpr uint64 NewEditId = 3292;
 inline constexpr uint64 PreviewEditId = 3293;
+inline constexpr uint64 PreviewBaseEditId = 3294;
 inline constexpr StringView HeroEditPath = "/Game/ShellEdits/Hero";
 inline constexpr StringView OtherEditPath = "/Game/ShellEdits/Other";
 inline constexpr StringView NewEditPath = "/Game/ShellEdits/New";
@@ -36,6 +37,8 @@ public:
         String path;
         // 미리보기 에셋이면 원래 에셋이다(아니면 null).
         AssetId original{};
+        // 미리보기 에셋을 보이는 에셋이다(없으면 null).
+        AssetCopyUse use{};
     };
 
     explicit FakeEditsHost(Allocator& allocator) noexcept
@@ -48,6 +51,10 @@ public:
 
     bool IsUpdating() const noexcept override {
         return isUpdating;
+    }
+
+    bool HasShownSaved(AssetId, const PackageFingerprint&) const noexcept override {
+        return hasShownSaved;
     }
 
     Result<void> PrepareCopy(AssetId asset) noexcept override {
@@ -68,10 +75,14 @@ public:
         return Keep(asset, {}, path);
     }
 
-    Result<void> UsePreviewCopy(AssetId preview, AssetId original,
-                                StringView path) noexcept override {
+    Result<void> UsePreviewCopy(AssetId preview, AssetId original, StringView path,
+                                const AssetCopyUse& use) noexcept override {
         ++previewCalls;
-        return previewError == ErrorCode::None ? Keep(preview, original, path)
+        if (preview == refusedPreview) {
+            return Result<void>::Failure(ErrorCode::IoError);
+        }
+
+        return previewError == ErrorCode::None ? Keep(preview, original, path, use)
                                                : Result<void>::Failure(previewError);
     }
 
@@ -110,9 +121,10 @@ public:
                                                : Result<void>::Failure(refreshError);
     }
 
-    Result<void> Keep(AssetId asset, AssetId original, StringView path) noexcept {
+    Result<void> Keep(AssetId asset, AssetId original, StringView path,
+                      const AssetCopyUse& use = {}) noexcept {
         (void)UseSaved(asset);
-        Copy copy{asset, String(allocator), original};
+        Copy copy{asset, String(allocator), original, use};
         if (auto kept = copy.path.TryAssign(path); !kept) {
             return kept;
         }
@@ -131,6 +143,22 @@ public:
         return {};
     }
 
+    // 미리보기 에셋 id를 보이는 에셋이다(사본이 없으면 null).
+    AssetId ShownOn(uint64 id) const noexcept {
+        return UseOf(id).shownOn;
+    }
+
+    // 미리보기 에셋 id를 보이는 방식이다(사본이 없으면 기본값).
+    AssetCopyUse UseOf(uint64 id) const noexcept {
+        for (const Copy& copy : copies) {
+            if (copy.asset == FixedId(id)) {
+                return copy.use;
+            }
+        }
+
+        return {};
+    }
+
     Allocator& allocator;
     Array<Copy> copies;
     Array<AssetId> refreshed;
@@ -142,11 +170,14 @@ public:
     uint32 refreshCalls = 0;
     bool isEditing = false;
     bool isUpdating = false;
+    bool hasShownSaved = true;
     bool holdsFiles = false;
     ErrorCode prepareError = ErrorCode::None;
     ErrorCode useError = ErrorCode::None;
     ErrorCode previewError = ErrorCode::None;
     ErrorCode savedError = ErrorCode::None;
+    // 이 미리보기 에셋만 거부한다(null이면 없다).
+    AssetId refusedPreview{};
     ErrorCode refreshError = ErrorCode::None;
 };
 

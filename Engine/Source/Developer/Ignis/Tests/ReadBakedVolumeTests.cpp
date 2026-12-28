@@ -1,7 +1,6 @@
 // 볼륨 파일을 읽어 저장할 Level마다 나누는 시험이다(Docs/Design/Ignis 14.18.8·14.18.10절). 나눈
 // 몫을 렌더러와 같은 규칙으로 다시 합쳐 나누기 전과 견준다.
 #include "../../IgnisRunner/Tests/BakeRunFolder.h"
-#include "../Private/Lightmap/VolumeAtlasLayout.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Math/RandomStream.h>
@@ -11,6 +10,8 @@
 #include <IgnisCore/Backend/BakeResultFile.h>
 #include <IgnisCore/Volume/BakedVolumeFile.h>
 #include <IgnisCore/Worker/BakeWorkerFiles.h>
+#include <StaticLighting/Volume/VolumeBrickAtlas.h>
+#include <StaticLighting/Volume/VolumeLightmapBricks.h>
 #include <TestSupport/Test.h>
 
 namespace rocks::read_baked_volume_test {
@@ -26,7 +27,6 @@ constexpr uint32 SubNumber = 2;
 constexpr uint32 SecondPlacementNumber = 3;
 constexpr uint32 FirstPlacementNumber = 4;
 constexpr usize ColorBytes = 4;
-constexpr int32 AxisBricks = 256;
 
 String VolumeName(Allocator& allocator) noexcept {
     auto name =
@@ -229,9 +229,8 @@ bool MergesTo(const BakedVolumeParts& volume, const ignis::BakedVolume& baked,
 
     for (const BakedVolumePart& part : volume.parts) {
         for (usize brick = 0; brick < part.brickCells.Size(); ++brick) {
-            const auto number = static_cast<int32>(brick);
             merged[IndexOf(part.brickCells[brick], cells)] = {
-                &part, IntVec3(number % AxisBricks, number / AxisBricks, 0)};
+                &part, VolumeBrickAtlasSlot(part.atlasBricks, static_cast<uint32>(brick))};
         }
     }
 
@@ -242,6 +241,20 @@ bool MergesTo(const BakedVolumeParts& volume, const ignis::BakedVolume& baked,
     }
 
     return true;
+}
+
+// 주 Level의 몫 main과 그 색인에서 쿠킹이 벽돌을 모두 되찾는지다. 다른 Level이 고운 벽돌을 가져간
+// 자리에도 거친 벽돌이 있어야 한다.
+bool ListsBricks(const BakedVolumeParts& volume, const BakedVolumePart& main) noexcept {
+    SystemAllocator allocator;
+    VolumeLightmapView view;
+    view.indirectionDimensions = volume.indexCells;
+    view.indirection = volume.mainIndirection.View();
+    view.brickSize = ignis::BakeVolumeBrickSize;
+    view.brickDataDimensions = main.atlasBricks * ignis::BakedVolumeBrickSize;
+    VolumeLightmapBricks bricks(allocator);
+    return ListVolumeLightmapBricks(view, bricks).IsOk() &&
+           bricks.coarseCount + bricks.fine.Size() == main.brickCount;
 }
 
 } // namespace
@@ -266,7 +279,7 @@ TEST(ReadBakedVolume_PartsMergeToTheWhole) {
         const Guid instances[] = {Guid{}, FirstPlacement, SecondPlacement, Guid{}};
         const uint32 levels[] = {0, 0, 0, 1};
         const uint32 bricks[] = {6 + 6 * 64 + 28 * 16 * 8, 128, 128, 256};
-        const IntVec3 atlases[] = {IntVec3(256, 16, 1), IntVec3(128, 1, 1), IntVec3(128, 1, 1),
+        const IntVec3 atlases[] = {IntVec3(249, 16, 1), IntVec3(128, 1, 1), IntVec3(128, 1, 1),
                                    IntVec3(256, 1, 1)};
         for (usize index = 0; index < volume.parts.Size(); ++index) {
             const BakedVolumePart& part = volume.parts[index];
@@ -290,27 +303,6 @@ TEST(ReadBakedVolume_PartsMergeToTheWhole) {
     }
 }
 
-// 벽돌이 한 줄, 한 면을 채우고 넘치는 자리다.
-TEST(ReadBakedVolume_AtlasFillsRowsThenSlices) {
-    using bake_publish::VolumeAtlasBricks;
-    using bake_publish::VolumeAtlasSlot;
-    struct Case {
-        uint32 count;
-        IntVec3 size;
-        IntVec3 last;
-    };
-    const Case cases[] = {{1, IntVec3(1, 1, 1), IntVec3(0, 0, 0)},
-                          {256, IntVec3(256, 1, 1), IntVec3(255, 0, 0)},
-                          {257, IntVec3(256, 2, 1), IntVec3(0, 1, 0)},
-                          {65536, IntVec3(256, 256, 1), IntVec3(255, 255, 0)},
-                          {65537, IntVec3(256, 256, 2), IntVec3(0, 0, 1)},
-                          {65536 * 2 + 300, IntVec3(256, 256, 3), IntVec3(43, 1, 2)}};
-    for (const Case& test : cases) {
-        CHECK(VolumeAtlasBricks(test.count) == test.size);
-        CHECK(VolumeAtlasSlot(test.count - 1) == test.last);
-    }
-}
-
 // 게시하지 않는 Level의 벽돌은 버린다. 주 Level이 없어도 견줄 색인은 전체 굽기의 것과 같다.
 TEST(ReadBakedVolume_KeepsPublishedLevels) {
     SystemAllocator allocator;
@@ -324,6 +316,7 @@ TEST(ReadBakedVolume_KeepsPublishedLevels) {
     REQUIRE(part.parts.Size() == 3);
     CHECK((part.parts[0].isMain && part.parts[2].levelInstance == SecondPlacement));
     CHECK(part.mainIndirection == whole.mainIndirection);
+    CHECK((ListsBricks(whole, whole.parts[0]) && ListsBricks(part, part.parts[0])));
     CHECK(MergesTo(part, scene.baked, [](uint32 level) noexcept { return level != SubNumber; }));
 
     scene.extracted.publishLevels[0] = SubLevel;

@@ -40,6 +40,9 @@ struct SparseVolumeTextureRenderInfo {
     const render::RenderSparseVolumeTextureDesc* desc = nullptr;
     // desc->frames와 같은 순서의 프레임 배치다(수명은 desc와 같다).
     Span<const SparseVolumeTextureFramePlacement> placements;
+    // 볼륨 전체의 mip 수다. 프레임의 mip 수(desc->frames[i].mips)는 작은 프레임에서 더 적을 수
+    // 있다.
+    int32 mipCount = 0;
 };
 
 } // namespace rocks

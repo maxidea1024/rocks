@@ -710,6 +710,48 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::EntityReferenceProbeComponent::anchor_",
+      "id": "16e084f3815341bf98f74f86c77306ff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::EntityReferenceProbeComponent::choice",
+      "id": "3b2f0b8a4f20432caced191c0a8196dd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::EntityReferenceProbeComponent::others",
+      "id": "7d4cf20cedd24f29b5ef01b83a6fcf4d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::EntityReferenceProbeComponent::part",
+      "id": "fd249f7afb554256ac5e758bc8dcb4f6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::EntityReferenceProbeComponent::shown",
+      "id": "96a144da6d4a45f4ba7bd3b771cddb90",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::EntityReferenceProbeComponent::target",
+      "id": "62af3849bf914aa8b48f473861e7d1f3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::ExpandedReferenceLink::target",
       "id": "c7a745e1c00f43bb9e42ecf1cec8c050",
       "aliases": [],
@@ -1389,6 +1431,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::LevelSavingComponent::notices",
+      "id": "f0357f968fbd481196f1b2314f70f1cc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::LinkedLevelScript::editorTarget",
       "id": "087f2a7afc6341e2bf6b4c82dccf020a",
       "aliases": [],
@@ -1440,6 +1489,76 @@
       "kind": "field",
       "name": "rocks::world_fixture::NeedyComponent::needed",
       "id": "6cf66f7a989b4e579fab764ee617396e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PlacedActor::door",
+      "id": "8b008778e46841c2869e82ddae953d45",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PlacedActor::score",
+      "id": "beb2b1c4c11c44dbb88cf9fa835df791",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PlacedMount::charge",
+      "id": "de4998c00dc548558e25882c6e5de2be",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PlacedSwitch::count",
+      "id": "a7d22fa5174a4616bedcfc4ef946bd5d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PlacedSwitch::door",
+      "id": "64febe5345f44cb4bcb7b7ef3b389f62",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PlacedSwitch::doors",
+      "id": "a7e9b539774f48a9aa0a434fb71d109a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PlacedSwitch::memo",
+      "id": "2c6e51cfefa745efaff46acb917579eb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PlacedSwitch::wire",
+      "id": "29fe9bd9305b4993a752105abe6f7d63",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PlacedWire::note",
+      "id": "d297c0d9635a4373bb7ab822e011d0ec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PlacedWire::target",
+      "id": "3d15bc1f7187478981e2b972531caa47",
       "aliases": [],
       "retired": false
     },
@@ -1949,6 +2068,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::ReplicatedAimActor::aim",
+      "id": "262e8f37749640399450f125ad82ecad",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::ReplicatedComponent::charge",
       "id": "176addf812f14d0bac68b98b1400f417",
       "aliases": [],
@@ -1956,8 +2082,78 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::ReplicatedHolderActor::held",
+      "id": "d54d6d06c8b44f958de7e87a8dd2752e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::ReplicatedHolderComponent::aim",
+      "id": "93e7c6a817ad463680f2c972ffcc0caf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::ReplicatedHolderComponent::held",
+      "id": "e1b15f48b21e4a7694b09cf3d7e380e1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::ReplicatedHolderComponent::memo",
+      "id": "cc0b9da030c94e95b65f1e12fa65e035",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::ReplicatedHolderComponent::note",
+      "id": "3b464abeb3f24158add0b9da7d697d6d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::ReplicatedHolderNote::held",
+      "id": "d1e5e12633dd47c0b06056bb5749d54c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::ReplicatedHolderSettings::aim",
+      "id": "8a9bf3dadd4d40509a52cc85659eee5d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::ReplicatedHolderSettings::memo",
+      "id": "985f6f49d8bd4fe89e32ccb3f44f65f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::ReplicatedItem::count",
       "id": "10cfad9dab444670b052db4c25d8bd05",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::ReplicatedLinkActor::saved",
+      "id": "65397b153fc04fdd86b693880007c130",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::ReplicatedLinkActor::target",
+      "id": "a2910cfef05540e9a5bdd8133ed81c42",
       "aliases": [],
       "retired": false
     },
@@ -2100,6 +2296,13 @@
       "kind": "field",
       "name": "rocks::world_fixture::ScriptTagActor::strayBundle",
       "id": "8c67e2f6f70e4da5860eaecffb61fbfd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::ScriptTagActor::tagged",
+      "id": "b244f6b67b214418a12703090e1b07dc",
       "aliases": [],
       "retired": false
     },
@@ -2336,6 +2539,76 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::WorldSaveMeter::failsToSave",
+      "id": "5f1ffd6afcc645e99c49fb2588d0ae19",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::WorldSaveMeter::live",
+      "id": "be7b2b561ef149cca9d1e48a1a73b777",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::WorldSaveMeter::reading",
+      "id": "1466994ae71e40b38ad0630d4abbd7eb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::WorldSaveMeter::readingAtRegister",
+      "id": "292a2156ebbb4f90bb3525c748a6030b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::WorldSaveMeter::savedCalls",
+      "id": "1c2e5968186d4c189c4f79fd29fadfc7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::WorldSaveMeter::savesReading",
+      "id": "6afdb9cc68064974bcb2db2b1c66ccf6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::WorldSaveMeter::savesSerial",
+      "id": "2455eee4665c462996cf6b21d2d4805c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::WorldSaveMeter::savingCalls",
+      "id": "166eebda03714b918901cc9a50ca4c97",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::WorldSaveMeter::serial",
+      "id": "9ea9458b94b4408d997edb6b2ec6bdc4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::WorldSaveMeter::serialAtRegister",
+      "id": "ad20c4e4ee9c4d078a7f3a7b8196727a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::WorldSaveStaleActor::coins",
       "id": "a90fcf6d308f422989c2051362e4843a",
       "aliases": [],
@@ -2518,6 +2791,13 @@
     },
     {
       "kind": "subobject",
+      "name": "rocks::world_fixture::LevelSavingActor::saving",
+      "id": "37a559cea9364bf1bc182d6f95d4a614",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
       "name": "rocks::world_fixture::NativeSubobjectActor::part",
       "id": "c835e482e2a44721a314afadd74260d5",
       "aliases": [],
@@ -2527,6 +2807,34 @@
       "kind": "subobject",
       "name": "rocks::world_fixture::NeedyActor::needy",
       "id": "344791e63f6a43ca99f841a7c0cd36e7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::world_fixture::PlacedActor::arm",
+      "id": "ae53137d03d14916aae262f22a91b4c1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::world_fixture::PlacedActor::base",
+      "id": "3817bfaeb0e143258b0be7b5955dcbb6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::world_fixture::PlacedActor::mount",
+      "id": "0d47876af7324bf39e19dc7d6bb9f533",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::world_fixture::PlacedCrate::box",
+      "id": "7e77a0aea6dc49f3b491130b5065b4e8",
       "aliases": [],
       "retired": false
     },
@@ -2625,6 +2933,13 @@
       "kind": "subobject",
       "name": "rocks::world_fixture::WorldSaveDrop::battery",
       "id": "ae11bfcec5d6493fb211a226936c417f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::world_fixture::WorldSaveMeterBox::meter",
+      "id": "d9d3093892b0434abdbc51069ad2ebba",
       "aliases": [],
       "retired": false
     },
@@ -2994,6 +3309,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::world_fixture::EntityReferenceProbeComponent",
+      "id": "b0afcb4825f542c5aa662ec33fb8c213",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::world_fixture::ExpandedReferenceLink",
       "id": "b319b6e3bc4645019e045e0a3d317c53",
       "aliases": [],
@@ -3003,6 +3325,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::ExpandedReferenceProbe",
       "id": "6b82467ecc4148c3b1f7ab80a493afbb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::FlaggedArmActor",
+      "id": "ce34a09cef4f401eadb2cb836380dd91",
       "aliases": [],
       "retired": false
     },
@@ -3127,6 +3456,27 @@
     },
     {
       "kind": "type",
+      "name": "rocks::world_fixture::LateRootActor",
+      "id": "f353125c5cf74d22bab99384aa286201",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::LevelSavingActor",
+      "id": "888b3c9985774d13bc5ce007774f9eb1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::LevelSavingComponent",
+      "id": "146e8e0d85af4d27a4a14e35176597ae",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::world_fixture::LinkedLevelScript",
       "id": "476ebb0f00a74c25b4985da6ef320f30",
       "aliases": [],
@@ -3178,6 +3528,55 @@
       "kind": "type",
       "name": "rocks::world_fixture::NeedyComponent",
       "id": "f9baff0c326a4661836c34668c854d16",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::PlacedActor",
+      "id": "56f5bf94cafc4d31b398c5f7c65e07f7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::PlacedArm",
+      "id": "c2a87e16a0d04bbeac4005fe6ddbbcd5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::PlacedCrate",
+      "id": "56b32317382146178f5155a8b858ec40",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::PlacedMount",
+      "id": "592f1c478ef043d680554203e4352750",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::PlacedRoot",
+      "id": "98e87d01825946a195b6543b2b5c15c2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::PlacedSwitch",
+      "id": "97d1c3edfc6c43aaa135b693513b0049",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::PlacedWire",
+      "id": "b7f3a0bf9ee246f9a5650361d90d2dc2",
       "aliases": [],
       "retired": false
     },
@@ -3379,6 +3778,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::world_fixture::ReplicatedAimActor",
+      "id": "c877c21eb336458ea56fed8ed5130290",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::world_fixture::ReplicatedComponent",
       "id": "6fdf581d47b149c0af09193dd3a493f8",
       "aliases": [],
@@ -3386,8 +3792,43 @@
     },
     {
       "kind": "type",
+      "name": "rocks::world_fixture::ReplicatedHolderActor",
+      "id": "7cb3a87918be4e0fbf88fed283f663b4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::ReplicatedHolderComponent",
+      "id": "a2f8f769279345d1bef41386ca3b6581",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::ReplicatedHolderNote",
+      "id": "216482780b7a488db5f6444c857aaeb9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::ReplicatedHolderSettings",
+      "id": "50c809fd4a834b0c88817c651155edb1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::world_fixture::ReplicatedItem",
       "id": "52356071eb6a45ddaaa78e73e4259250",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::ReplicatedLinkActor",
+      "id": "c14445ad1ba346cdb973188edc15328a",
       "aliases": [],
       "retired": false
     },
@@ -3633,6 +4074,20 @@
       "kind": "type",
       "name": "rocks::world_fixture::WorldSaveLinkActor",
       "id": "ed117e688f4242c697089723f1018052",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::WorldSaveMeter",
+      "id": "37f62d4cfb3146e2b17f0b9fddf7f270",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::WorldSaveMeterBox",
+      "id": "b4a267be6a91453f86bedd3731559d9a",
       "aliases": [],
       "retired": false
     },

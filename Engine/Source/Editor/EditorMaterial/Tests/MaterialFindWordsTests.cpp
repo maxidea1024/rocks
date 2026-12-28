@@ -4,7 +4,14 @@
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <GraphView/GraphFindTerms.h>
+#include <MaterialSchema/MaterialNodeDefinition.h>
+#include <MaterialSchema/MaterialNodeLibrary.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackDefaults.generated.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackDefaults.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackLayer.generated.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackLayer.h>
 #include <NodeGraph/NodeTypeRegistry.h>
+#include <Platform/Memory.h>
 #include <TestSupport/Test.h>
 
 // 머티리얼 노드의 검색 글 시험이다(Docs/Design/MaterialEditor 10.2절 MEF3·MEF4): 노드마다 다른
@@ -139,7 +146,7 @@ bool HasText(const GraphFindWords& words, StringView text) noexcept {
 
 } // namespace
 
-// 노드마다 다른 이름과 가리키는 에셋의 이름이다. 재경유를 쓰는 노드는 선언 노드의 이름이다.
+// 노드마다 다른 이름과 가리키는 에셋의 이름이다.
 TEST(MaterialFindWords_NamesAndAssets) {
     FindWordsBench find;
     REQUIRE(find.ok);
@@ -154,16 +161,73 @@ TEST(MaterialFindWords_NamesAndAssets) {
     REQUIRE(find.Add(UsageNode, "Material.NamedRerouteUsage", find.Usage(DeclarationNode)));
     REQUIRE(find.Add(LostUsageNode, "Material.NamedRerouteUsage", find.Usage(BrokenNode)));
 
-    CHECK(find.Describe(ScalarNode).name.View() == "Glow");
+    CHECK(HasText(find.Describe(ScalarNode), "glow"));
     const GraphFindWords texture = find.Describe(TextureNode);
-    CHECK(texture.name.IsEmpty() && HasText(texture, "t_normal"));
+    CHECK(HasText(texture, "t_normal"));
     const GraphFindWords call = find.Describe(CallNode);
-    CHECK(call.name.View() == "MF_First");
-    CHECK(find.Describe(DeclarationNode).name.View() == "Shared Wire");
-    CHECK(find.Describe(UsageNode).name.View() == "Shared Wire");
-    CHECK(find.Describe(LostUsageNode).name.IsEmpty());
+    CHECK(HasText(call, "mf_first"));
+    CHECK(HasText(find.Describe(DeclarationNode), "sharedwire"));
+    // 사용 노드의 이름은 제목에서 찾는다.
+    CHECK(find.Describe(UsageNode).text.View().IsEmpty());
+    CHECK(find.Describe(LostUsageNode).text.View().IsEmpty());
     const GraphFindWords constant = find.Describe(ConstantNode);
-    CHECK(constant.name.IsEmpty() && constant.text.View().IsEmpty());
+    CHECK(constant.text.View().IsEmpty());
+}
+
+// 모듈이 등록한 노드의 배열 원소가 가리키는 에셋도 이름으로 찾는다. 빈 참조는 넘어간다.
+TEST(MaterialFindWords_ElementReferences) {
+    constexpr StringView Type = "Test.FindElementReferences";
+    const material::MaterialAssetReferenceField references[] = {
+        {"layers[].blend", material::MaterialAssetReferenceRole::Texture,
+         &GeneratedType<material::LayerStackLayer>::Schema}};
+    const material::MaterialNodeDefinition definitions[] = {
+        material::MaterialNode(Type)
+            .Properties(&GeneratedType<material::LayerStackDefaults>::Schema)
+            .AssetReferences(references)
+            .Menu("Element References", "Test", "", "A test node.")};
+    const Span<const material::MaterialNodeDefinition> lists[] = {definitions};
+    auto registered = material::MaterialNodeLibrary::Get().Register(
+        material::MaterialNodeGroup{"FindElementReferences", lists, {}, nullptr, {}});
+    REQUIRE(registered);
+    FindWordsBench find;
+    REQUIRE(find.ok);
+    Allocator& allocator = find.bench.env.allocator;
+    const TypeSchema& element = GeneratedType<material::LayerStackLayer>::Schema();
+    const TypeSchema& asset = GeneratedType<material::MaterialAssetReference>::Schema();
+    Array<Array<uint8>> layers(allocator);
+    for (const uint64 texture : {NormalTextureId, uint64{0}, MaskTextureId}) {
+        NodePropertyWriter layer(allocator, element);
+        if (texture != 0) {
+            NodePropertyWriter reference(allocator, asset);
+            REQUIRE(reference.WriteGuid("assetId", FixedId(texture).value));
+            auto record = reference.Finish();
+            REQUIRE(record);
+            REQUIRE(layer.WriteRecord("blend", asset, record.Value().View()));
+        }
+
+        auto bytes = layer.Finish();
+        REQUIRE(bytes);
+        REQUIRE(layers.TryPushBack(Move(bytes.Value())));
+    }
+
+    NodePropertyWriter writer(allocator, GeneratedType<material::LayerStackDefaults>::Schema());
+    REQUIRE(writer.WriteRecordArray("layers", element, layers.View()));
+    auto properties = writer.Finish();
+    REQUIRE(properties);
+    // 배열 원소의 참조에는 고른 에셋을 채우지 않는다.
+    const Array<uint8> filled = find.bench.Filled(Type, {FixedId(NormalTextureId), AssetId{}});
+    const Array<uint8> plain = find.bench.Record(Type);
+    REQUIRE(filled.Size() == plain.Size());
+    CHECK(platform::MemoryEquals(filled.Data(), plain.Data(), plain.Size()));
+
+    const GraphReadView view = find.bench.mutator->View();
+    GraphNode node(allocator);
+    node.id = TextureNode;
+    node.type = find.bench.Intern(Type);
+    REQUIRE(node.properties.bytes.TryAppend(properties.Value().View()));
+    GraphFindWords out(allocator);
+    CHECK(find.words->Describe(view, *view.FindGraph(NodeAssetsGraph), node, out));
+    CHECK(HasText(out, "t_normal") && HasText(out, "t_mask"));
 }
 
 // 읽지 못하는 속성은 찾기를 멈추지 않는다.
@@ -180,7 +244,7 @@ TEST(MaterialFindWords_BrokenPropertiesAreSkipped) {
 
     GraphFindWords out(find.bench.env.allocator);
     CHECK(find.words->Describe(view, *view.FindGraph(NodeAssetsGraph), node, out));
-    CHECK(out.name.IsEmpty() && out.text.View().IsEmpty());
+    CHECK(out.text.View().IsEmpty());
 }
 
 // 함수 안의 이름을 찾는다. 두 단계 안도 찾고, 서로 부르는 함수에서도 끝난다. 읽지 못하는 함수와

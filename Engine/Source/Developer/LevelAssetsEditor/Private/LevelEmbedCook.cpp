@@ -544,6 +544,10 @@ private:
             return Forward(context, kept);
         }
 
+        if (auto kept = state_.streaming->embeddedInstances.TryPushBack(task.instance); !kept) {
+            return Forward(context, kept);
+        }
+
         if (auto added = AddRows(task, *source, facts); !added) {
             return Forward(context, added);
         }
@@ -593,6 +597,26 @@ private:
         return LevelCookFail(context, code, error);
     }
 
+    // 쿠킹에서 뺀 레벨은 굽지 않는다. 그 레벨이 쓰는 에셋은 쿠킹 대상이 아니라 구운 셀을 읽지
+    // 못한다.
+    Result<void> CheckCooked(CookContext& outer, const EmbedTask& task) noexcept {
+        const usize found = algo::BinarySearch(
+            outer.excluded, task.level, [](AssetId left, AssetId right) noexcept {
+                return left.value.high != right.value.high ? left.value.high < right.value.high
+                                                           : left.value.low < right.value.low;
+            });
+        if (found == algo::NotFound) {
+            return Result<void>::Success();
+        }
+
+        Log::Error(LogLevelEmbedCook,
+                   "Level {Level} embeds level {Inner} (level instance {Entity}), which is "
+                   "excluded from cooking (neverCook); remove the instance or cook the level",
+                   outer.entry->id.value, task.level.value, task.actor);
+        return LevelCookFail(outer, AssetDiagnosticCode::NeverCookReferenced,
+                             ErrorCode::InvalidArgument, task.level);
+    }
+
     // task의 레벨을 연다. 앞 인스턴스가 이미 열었으면 그것을 쓴다.
     Result<void> OpenSource(const EmbedTask& task, LevelEmbedSource*& out) noexcept {
         if (const uint32* known = state_.sourceIndices.Find(task.level)) {
@@ -601,6 +625,10 @@ private:
         }
 
         CookContext& outer = *state_.context;
+        if (auto checked = CheckCooked(outer, task); !checked) {
+            return checked;
+        }
+
         auto made = UniquePtr<LevelEmbedSource>::TryMake(allocator_, allocator_, outer,
                                                          state_.components->cookers);
         if (!made) {

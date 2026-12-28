@@ -53,9 +53,18 @@ struct ActorReplication {
     ROCKS_PROPERTY(Edit, Category = "Replication", DisplayName = "Replicate Movement",
                    Help = "Sends the location and rotation of the actor.")
     bool replicateTransform = true;
+    // 실행 중에 filter와 함께 바꿀 때는 이것을 먼저 켠다. filter가 먼저 바뀌면 범위에서 나간
+    // 연결에서 이미 없어진다.
     ROCKS_PROPERTY(Edit, Advanced, Category = "Replication",
                    Help = "Keeps the actor on a client that no longer receives it.")
     bool keepWhenOutOfScope = false;
+    // 한 prefab으로 함께 만든 Actor 가운데 복제하는 것이 있으면, 복제를 끈 이 Actor도 클라이언트에
+    // 만든다. 처음 상태와 붙은 곳, 없어지는 것만 가고 그 뒤의 값과 이동은 가지 않는다. 서버에서만
+    // 돌 Actor(소환 규칙, 판정)면 끈다. 만들 때 한 번 보므로 실행 중에 바꿔도 효과가 없다.
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Replication",
+                   Help = "Creates the actor on clients even though it does not replicate, when it "
+                          "was spawned from the same prefab as an actor that does.")
+    bool createOnClients = true;
 
     friend constexpr bool operator==(const ActorReplication&,
                                      const ActorReplication&) noexcept = default;

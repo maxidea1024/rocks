@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Rocks.Tooling.Common;
 
 namespace Rocks.Tooling.Checks;
 
@@ -7,7 +8,7 @@ public static partial class PolicyChecks
     private const string ModuleApiMacroRule = "module-api-macro";
 
     // 주석·리터럴을 지운 텍스트의 모듈 API 매크로 토큰이다(ROCKS_<MODULE>_API).
-    private static readonly Regex ModuleApiMacroToken = new(@"\bROCKS_([A-Z0-9]+)_API\b", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(10));
+    private static readonly Regex ModuleApiMacroToken = new(@"\bROCKS_([A-Z0-9]+)_API\b", RegexOptions.CultureInvariant, RegexLimits.MatchTimeout);
 
     /// <summary>
     /// 비공개 헤더지만 선언에 API 매크로를 붙이는 내부 헤더다(Docs/Design/BuildTargets 3.8절 BS8d2 규칙 5의 예외). 둘이다:
@@ -54,10 +55,29 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/AssetRuntime/Private/PackageInternal.h",
         "Engine/Source/Runtime/AudioMiniaudio/Private/MiniaudioSupport.h",
         "Engine/Source/Runtime/EngineAssets/Private/EngineAssetsInternal.h",
+        // 시험이 명령줄 언어의 그룹 규칙을 직접 본다(Localization LZ11).
+        "Engine/Source/Runtime/EngineAssets/Private/AssetCultureGroups.h",
         "Engine/Source/Runtime/Prefab/Private/PrefabArchetypeFinish.h",
         "Engine/Source/Runtime/Prefab/Private/PrefabBodyNodes.h",
         "Engine/Source/Runtime/Prefab/Private/PrefabOverrideApply.h",
         "Engine/Source/Runtime/EngineAudio/Private/AudioChunkCache.h",
+        // 시험이 handshake·상태 wire·World 복제를 세션 없이 직접 돌린다(GameNetworking — EngineModular 링크).
+        "Engine/Source/Runtime/NetReplication/Private/NetClientReferences.h",
+        "Engine/Source/Runtime/NetReplication/Private/NetCompareReferences.h",
+        "Engine/Source/Runtime/NetReplication/Private/NetLevelWire.h",
+        "Engine/Source/Runtime/NetReplication/Private/NetOriginWire.h",
+        "Engine/Source/Runtime/NetReplication/Private/NetPartialReferences.h",
+        "Engine/Source/Runtime/NetReplication/Private/NetPlacedNames.h",
+        "Engine/Source/Runtime/NetReplication/Private/NetStateWire.h",
+        "Engine/Source/Runtime/NetReplication/Private/NetTokenTable.h",
+        "Engine/Source/Runtime/NetReplication/Private/NetTrafficMeter.h",
+        "Engine/Source/Runtime/NetTransport/Private/NetHandshakeClient.h",
+        "Engine/Source/Runtime/NetTransport/Private/NetHandshakeServer.h",
+        "Engine/Source/Runtime/NetGame/Private/NetPlacedParts.h",
+        "Engine/Source/Runtime/NetGame/Private/NetPrefabStore.h",
+        "Engine/Source/Runtime/NetGame/Private/NetRosterText.h",
+        "Engine/Source/Runtime/NetGame/Private/NetWorldReceiver.h",
+        "Engine/Source/Runtime/NetGame/Private/NetWorldReplication.h",
         // 시험이 OS 파일 끌기 단계 규칙(Enter·Over·Leave·Drop)을 OLE 없이 직접 돌린다(UiToolkit 36장).
         "Engine/Source/Runtime/PlatformWindow/Private/Common/OsFileDragSession.h",
         // 시험이 부팅 값·품질 묶음 CVar를 직접 읽는다(AU9c — EngineModular 링크).
@@ -69,16 +89,104 @@ public static partial class PolicyChecks
         // 시험이 Send·Receive 채널 표를 직접 잡는다(AU10f7b — EngineModular 링크).
         "Engine/Source/Runtime/EngineAudio/Private/AudioGraphTransmitter.h",
         "Engine/Source/Runtime/EngineAudio/Private/StreamedBulkPayload.h",
+        // 시험이 감쇠 모양을 직접 구한다(EngineModular 링크).
+        "Engine/Source/Runtime/EngineAudio/Private/AttenuationArea.h",
+        // 시험이 문화권 CVar를 직접 등록한다(EngineModular 링크).
+        "Engine/Source/Runtime/TextCatalog/Private/TextCatalogSettings.h",
+        // 시험이 임포터의 읽기 함수를 직접 부른다(EngineModular 링크).
+        "Engine/Plugins/Importers/GltfImporter/Source/GltfImporter/Private/GltfDocument.h",
+        "Engine/Plugins/Importers/GltfImporter/Source/GltfImporter/Private/GltfMeshReader.h",
+        "Engine/Plugins/Importers/UnrealExchange/Source/UnrealExchange/Private/ExchangePhysicsAsset.h",
+        "Engine/Plugins/Importers/UsdImporter/Source/UsdImporter/Private/UsdMeshReader.h",
         // 시험이 콘솔 영역과 CVar를 직접 등록한다(StateTree SR6a — EngineModular 링크).
         "Engine/Source/Runtime/GameplayStateTree/Private/GameplayStateTreeSettings.h",
+        // 시험이 게임플레이 디버거의 AI 항목을 모듈 로드 없이 만든다(AiRuntime 15.10절).
+        "Engine/Source/Runtime/Ai/Private/Debugger/AiDebuggerCategories.h",
+        // 시험이 AI 모듈의 콘솔 영역과 CVar를 직접 등록한다(AiRuntime 15.10절).
+        "Engine/Source/Runtime/Ai/Private/AiVariables.h",
+        // 시험이 할당 실패를 넣어 단계를 직접 만든다(AiRuntime 17.7절 — EngineModular 링크).
+        "Engine/Source/Runtime/Ai/Private/BehaviorTree/Debugger/BehaviorTreeStepWriter.h",
         // 시험이 접근성 발행의 차이와 글 단위 계산을 OS 없이 직접 부른다(UiToolkit 53.14.5·53.14.6절).
         "Engine/Source/Runtime/PlatformWindow/Private/Common/AccessibilityChanges.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/AccessibilityTextView.h",
         // 시험이 콘솔 영역과 디버그 표시 CVar를 직접 등록한다(Navigation 9.5절 — EngineModular 링크).
         "Engine/Source/Runtime/Navigation/Private/NavDebugConfig.h",
+        // 시험이 해상도를 바꾼 창의 떠남 판정을 모니터 없이 직접 부른다(UiToolkit 19.2절).
+        "Engine/Source/Runtime/PlatformWindow/Private/Common/DisplayFocus.h",
+        "Engine/Source/Runtime/PlatformWindow/Private/Common/DisplayMode.h",
+        // 시험이 요소 색인, 질의 비용, 비동기 질의 문맥을 직접 돌린다(Navigation 3.6·4.10·6.5절 — EngineModular 링크).
+        "Engine/Source/Runtime/Navigation/Private/NavElementIndex.h",
+        "Engine/Source/Runtime/Navigation/Private/NavFilterCosts.h",
+        "Engine/Source/Runtime/Navigation/Private/NavMeshAsyncQuery.h",
+        // 시험이 설정과 CVar를 직접 등록한다(EngineRuntime 45.2절, TouchInput 5.3절 — EngineModular 링크).
+        "Engine/Source/Runtime/World/Private/Debug/DebugTextSettings.h",
+        "Engine/Source/Runtime/UiWorld/Private/PlayerTouchControlsCVars.h",
+        // 시험이 쿠킹된 컴포넌트 데이터를 레벨 로드 없이 적용한다(LevelPackage 7.6절 — EngineModular 링크).
+        "Engine/Source/Runtime/LevelAssets/Private/LevelLoaderComponentData.h",
+        // 시험이 에셋 bounds 읽기를 레벨 저장 없이 직접 돌린다(WorldStreaming 2.5.1절 — EngineModular 링크).
+        "Engine/Source/Developer/LevelAssetsEditor/Private/LevelStreamingAssetBounds.h",
+        // 시험이 레벨 메시 묶기의 기록과 묶는 규칙, 명령 인수를 직접 돌린다(Prefab 35장 — EngineModular 링크).
+        "Engine/Source/Developer/LevelMeshBatching/Private/MeshBatchGroups.h",
+        "Engine/Source/Developer/LevelMeshBatching/Private/MeshBatchRecord.h",
+        "Engine/Source/Developer/LevelMeshBatchingCommandlets/Private/LevelMeshBatchArguments.h",
+        // 시험이 게임플레이 디버거의 navmesh 항목을 모듈 로드 없이 만든다(GameplayDebugger 4.7절).
+        "Engine/Source/Runtime/Navigation/Private/Debugger/NavigationDebuggerCategories.h",
+        // 시험이 새 정의의 기본 정책 설정을 직접 등록한다(Smart Object SMO2 — EngineModular 링크).
+        "Engine/Source/Runtime/SmartObjects/Private/SmartObjectsSettingsRegistration.h",
+        // 시험이 게임플레이 디버거의 Smart Object 항목을 모듈 로드 없이 만든다(GameplayDebugger 4.7절).
+        "Engine/Source/Runtime/SmartObjects/Private/Debugger/SmartObjectDebuggerCategories.h",
+        // 시험이 게임플레이 디버거의 Animation 항목을 모듈 로드 없이 만든다(AnimationGraph 20.5절).
+        "Engine/Source/Runtime/AnimationDebug/Private/AnimationDebuggerCategories.h",
+        // 시험이 IO 스레드의 요청 순서와 실패를 시험용 저장소로 직접 돌린다(SaveGame SV2 — EngineModular 링크).
+        "Engine/Source/Runtime/SaveGame/Private/SaveRequest.h",
+        "Engine/Source/Runtime/SaveGame/Private/SaveRequestQueue.h",
+        // 시험이 저장 필드의 Record와 World 상태의 형식을 직접 쓰고 읽는다(SaveGame SV5 — EngineModular 링크).
+        "Engine/Source/Runtime/WorldSave/Private/SavedFields.h",
+        "Engine/Source/Runtime/WorldSave/Private/SavedWorldFormat.h",
+        // 시험이 천 인스턴스와 천 로드 사본을 컴포넌트 없이 직접 만든다(EngineModular 링크).
+        "Engine/Source/Runtime/WorldIntegration/Private/Components/SkeletalMeshClothInstance.h",
+        "Engine/Source/Runtime/WorldIntegration/Private/Components/SkinnedMeshClothRead.h",
+        "Engine/Source/Runtime/ModularGameplay/Private/ActorExtensionCommands.h",
+        // 시험이 설정과 콘솔 명령을 직접 등록한다(ModularGameplay MG6c — EngineModular 링크).
+        "Engine/Source/Runtime/GameFeatures/Private/GameFeatureSettings.h",
+        // 시험이 게임플레이 디버거의 능력 항목을 모듈 로드 없이 만든다(GameplayDebugger 4.7절).
+        "Engine/Source/Runtime/Abilities/Private/Debugger/AbilitiesDebuggerCategories.h",
+        // 시험이 콘솔 명령을 직접 등록하고 묶는다(Abilities AB10b — EngineModular 링크).
+        "Engine/Source/Runtime/Abilities/Private/AbilityCommands.h",
+        "Engine/Source/Runtime/Abilities/Private/AbilityConsole.h",
+        "Engine/Source/Runtime/Abilities/Private/AbilityConsoleSubsystem.h",
+        // 시험이 명령을 직접 등록하고, 키와 항목의 상태를 게임 없이 돌린다(GameplayDebugger GD2 — EngineModular 링크).
+        "Engine/Source/Runtime/GameplayDebugger/Private/DebuggerCommands.h",
+        "Engine/Source/Runtime/GameplayDebugger/Private/DebuggerConsole.h",
+        "Engine/Source/Runtime/GameplayDebugger/Private/DebuggerGameSubsystem.h",
+        "Engine/Source/Runtime/GameplayDebugger/Private/DebuggerInput.h",
+        "Engine/Source/Runtime/GameplayDebugger/Private/DebuggerKeys.h",
+        "Engine/Source/Runtime/GameplayDebugger/Private/DrawReport.h",
+        // 시험이 자유 카메라의 이동과 조작을 게임 없이 돌린다(GameplayDebugger 5.8절).
+        "Engine/Source/Runtime/GameplayDebugger/Private/FlyCamera.h",
+        "Engine/Source/Runtime/GameplayDebugger/Private/ReadFlyCameraInput.h",
+        // 시험이 저장한 상태의 글을 직접 쓰고 읽는다(Abilities AB8c — EngineModular 링크).
+        "Engine/Source/Runtime/Abilities/Private/Script/AbilityStateText.h",
+        // 시험이 수치의 합산과 다시 세는 순서, 태그의 수, 적용 값의 셈, 효과의 일정을 직접 돌린다(Abilities AB1·AB2 — EngineModular 링크).
+        "Engine/Source/Runtime/Abilities/Private/AbilitySystemAccess.h",
+        "Engine/Source/Runtime/Abilities/Private/AbilitySystemState.h",
+        "Engine/Source/Runtime/Abilities/Private/ActiveEffectList.h",
+        "Engine/Source/Runtime/Abilities/Private/AttributeAggregate.h",
+        "Engine/Source/Runtime/Abilities/Private/AttributeTable.h",
+        "Engine/Source/Runtime/Abilities/Private/CapturedAttribute.h",
+        "Engine/Source/Runtime/Abilities/Private/EffectSchedule.h",
+        "Engine/Source/Runtime/Abilities/Private/EffectSpecState.h",
+        "Engine/Source/Runtime/Abilities/Private/TagCountMap.h",
+        // 시험이 쿠킹 검사의 태그 사전을 직접 만든다(Abilities AB2d3).
+        "Engine/Source/Developer/ProductCookProcessors/Private/CookTagDictionary.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/GamepadMotorMapping.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/GamepadSlotTable.h",
-        // 시험이 iOS·Mac 입력 대응 표를 Windows에서 직접 푼다.
+        // 시험이 iOS·Mac·Android 입력 변환을 Windows에서 직접 푼다.
+        "Engine/Source/Runtime/PlatformWindow/Private/Common/AndroidInputMapping.h",
+        "Engine/Source/Runtime/PlatformWindow/Private/Common/AndroidKeyConverter.h",
+        "Engine/Source/Runtime/PlatformWindow/Private/Common/AndroidPadState.h",
+        "Engine/Source/Runtime/PlatformWindow/Private/Common/AndroidPointerConverter.h",
+        "Engine/Source/Runtime/PlatformWindow/Private/Common/AndroidTextComposer.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/IosInputMapping.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/MacInputMapping.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/ModifierLatch.h",
@@ -131,12 +239,28 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/Ignis/Private/Texture/BakeTextureSource.h",
         "Engine/Source/Developer/IgnisCommandlets/Private/BakeLightingArguments.h",
         "Engine/Source/Developer/IgnisCommandlets/Private/BakeLightingReport.h",
-        "Engine/Source/Developer/IgnisCommandlets/Private/BakeLightingWorld.h",
         "Engine/Source/Developer/MeshTools/Private/MeshBuildInternal.h",
+        // 시험이 천 매핑의 삼각형 격자와 Polyte 짓기를 직접 돌린다(EngineModular 링크).
+        "Engine/Source/Developer/MeshTools/Private/Clothing/ClothTriangleGrid.h",
+        "Engine/Source/Developer/MeshTools/Private/StaticMeshPolyteBuild.h",
         // 시험이 라이트맵 UV 배치를 빌더 없이 직접 돌린다(Ignis IG2a — 14.7.5절).
         "Engine/Source/Developer/MeshTools/Private/LightmapUvLayout.h",
+        // 시험이 cluster 삼각형의 줄세우기를 부호화 없이 직접 본다(Docs/Design/Polyte 4장).
+        "Engine/Source/Developer/PolyteBuild/Private/PolyteWindowOrder.h",
+        // 시험이 Plume 컴파일러 내부 단계(보간 생성 link·즉시 상수 읽기·수 출력 타입·시스템 결합·컴파일 키 byte)를 직접 부른다
+        // (Plume PU5g·PU4 — 공유 라이브러리 빌드에서도 시험이 링크되게, BD27).
+        "Engine/Source/Developer/PlumeCompiler/Private/PlumeInterpolatedSpawnLink.h",
+        "Engine/Source/Developer/PlumeCompiler/Private/PlumeLiveConstantValuesRead.h",
+        "Engine/Source/Developer/PlumeCompiler/Private/PlumeNumericOutput.h",
         // 시험이 연산 낮추기 표가 연산 표 100개를 덮는지 직접 본다(Plume PU4b2 — 6.12.5절).
         "Engine/Source/Developer/PlumeCompiler/Private/PlumeOpLowering.h",
+        // 시험이 시스템 결합·컴파일 키 byte를 직접 부른다(Plume PU5g — 위 첫 Plume 묶음과 같은 까닭, BD27).
+        "Engine/Source/Developer/PlumeCompiler/Private/PlumeSystemBindings.h",
+        "Engine/Source/Developer/PlumeCompiler/Private/PlumeSystemCompileKeyBytes.h",
+        // 시험이 너겟 위 컴파일 캐시를 쿠킹 처리기 없이 직접 만든다(Plume PU5h3b2 — 8.22.12절).
+        "Engine/Source/Developer/PlumeCook/Private/PlumeNuggetCompileCache.h",
+        // 시험이 ParticleRead 실행 객체를 실패하는 할당자로 직접 만든다(Plume PU8f5 — 9.16.11절, EngineModular 링크).
+        "Engine/Source/Runtime/Plume/Private/PlumeParticleReadPortRuntime.h",
         "Engine/Source/Developer/TextureTools/Private/TextureBuildSteps.h",
         "Engine/Source/Developer/TextureTools/Private/TextureImportInternal.h",
         "Engine/Source/Developer/ToolElements/Private/Charts/ChartLegendItem.h",
@@ -151,15 +275,26 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/ToolElements/Private/PropertyGrid/PropertyGridRow.h",
         // 시험이 Tryout 셀 공급자를 직접 만든다(WorldStreaming 4.12절).
         "Engine/Source/Editor/EditorBackend/Private/Tryout/TryoutCellSource.h",
-        // 시험이 매개변수 묶음 복사의 종류 판정과 값 쓰기를 직접 부른다(StateTree SR2c1 — 8.8절).
-        "Engine/Source/Runtime/StateTree/Private/StateTreeCopyRules.h",
-        "Engine/Source/Runtime/StateTree/Private/StateTreeCopyValues.h",
         // 시험이 라이트맵 항목의 깊은 복사를 직접 돌린다.
         "Engine/Source/Runtime/StaticLightingWorld/Private/LevelLightingCopy.h",
         "Engine/Source/Runtime/UiFramework/Private/Text/Markdown/Md4cFaults.h",
+        // 시험이 에셋을 만들지 않고 파일 해석과 메시 변환만 직접 본다(GltfDocumentTests·GltfGeometryTests·UsdGeometryTests).
+        "Engine/Plugins/Importers/GltfImporter/Source/GltfImporter/Private/GltfDocument.h",
+        "Engine/Plugins/Importers/GltfImporter/Source/GltfImporter/Private/GltfMeshReader.h",
+        "Engine/Plugins/Importers/UsdImporter/Source/UsdImporter/Private/UsdMeshReader.h",
         // 시험이 객체 배열 필드 읽기와 접근성 형식 옮기기를 직접 부른다(UiToolkit 53.7.4·53.14.5절).
         "Engine/Source/Runtime/UiWidget/Private/Core/ObjectArrayField.h",
         "Engine/Source/Runtime/UiWindowHost/Private/Services/AccessibilityConversion.h",
+        // 시험이 지형 pass의 자원 자리 찾기를 장치 없이 직접 본다(Renderer 45.2.10절).
+        "Engine/Source/Runtime/Renderer/Private/RendererMaterialDraw.h",
+        // 시험이 천 솔버의 단계와 볼록 껍질 셈을 하나씩 직접 부른다(Cloth — EngineModular 링크).
+        "Engine/Source/Runtime/Cloth/Private/ClothCollisionCcd.h",
+        "Engine/Source/Runtime/Cloth/Private/ClothConvexBuilder.h",
+        "Engine/Source/Runtime/Cloth/Private/ClothConvexHull.h",
+        "Engine/Source/Runtime/Cloth/Private/ClothExactOrient.h",
+        "Engine/Source/Runtime/Cloth/Private/ClothSolverInternal.h",
+        // 시험이 월드 위젯 면의 정점을 직접 본다(UiToolkit 53.11.7절 UH6e3).
+        "Engine/Source/Runtime/UiWorld/Private/WidgetSurfaceShape.h",
         // 시험이 부채꼴 소스의 선과 상태별 셀 계수를 직접 본다(WorldStreaming 4.13절).
         "Engine/Source/Runtime/WorldStreaming/Private/StreamingDebugDraw.h",
         "Engine/Source/Runtime/WorldStreaming/Private/WorldStreamingTrace.h"
@@ -203,7 +338,7 @@ public static partial class PolicyChecks
             string code = WithoutCommentsAndLiterals(File.ReadAllText(path, StrictUtf8));
             string macro = "ROCKS_" + owner.ToUpperInvariant() + "_API";
             if (!Regex.IsMatch(code, @"\bclass\s+" + macro + @"\s+" + Regex.Escape(className) + @"\b", RegexOptions.CultureInvariant,
-                TimeSpan.FromSeconds(10)))
+                RegexLimits.MatchTimeout))
             {
                 failures.Add(new(required, 1, ModuleApiMacroRule,
                     $"class {className} must be exported as a whole (class {macro} {className}): every module's reflected classes derive from it"));

@@ -2,6 +2,7 @@
 
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/HashMap.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/FrameArena.h>
@@ -111,8 +112,14 @@ public:
     }
 
     // 기다리는 것 전부다: 등록부가 아직 올리지 못한 자료, 준비 중인 atlas와 볼륨(반사·sky light
-    // capture가 기다리게 한다 — SceneChangeList::pendingLoads). 마지막 Prepare가 본 값이다.
+    // capture가 기다리게 한다 — SceneChangeList::pendingLoads). 마지막 Prepare가 본 값이다. 셀의
+    // 볼륨은 capture가 기다리지 않으므로 따로 센다.
     uint32 PendingLoads() const noexcept;
+
+    // 올라오기를 기다리는 셀의 볼륨 라이트맵 수다.
+    uint32 PendingCellVolumes() const noexcept {
+        return volumes_.PendingCellVolumes();
+    }
 
 private:
     enum class DataState : uint8 {
@@ -161,9 +168,13 @@ private:
     // 준비되었다.
     bool IsUsed(const Data& data) const noexcept;
     const Data* FindUsed(uint64 serial) const noexcept;
+    // data_의 자리를 다시 적는다. 용량은 Acquire가 잡아 두었다.
+    void IndexData() noexcept;
 
     Allocator& allocator_;
     Array<Data> data_;
+    // 등록 번호로 data_의 자리를 찾는다.
+    HashMap<uint64, uint32> dataNumbers_;
     RenderSceneVolumeLightmaps volumes_;
     // 마지막 Prepare가 쓰기 시작한 셀이다.
     Array<ObjectHandle> readyCells_;

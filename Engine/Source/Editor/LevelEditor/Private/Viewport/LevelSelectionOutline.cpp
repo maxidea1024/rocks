@@ -7,7 +7,6 @@
 #include <Core/Move.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/Selection/SelectionSet.h>
-#include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/World.h>
 
 namespace rocks::editor {
@@ -30,16 +29,7 @@ LevelSelectionOutline::~LevelSelectionOutline() noexcept {
 }
 
 Result<void> LevelSelectionOutline::Bind(World* world, EditDocument* document) noexcept {
-    // 앞 문서는 레벨이 바뀌며 이미 부서졌다(세션이 닫은 뒤 알린다) — 같은 문서만 풀고, 아니면
-    // 잊는다(옛 World의 표시는 렌더 장면과 함께 사라졌다).
-    if (document_ != nullptr && document_ == document) {
-        Unbind();
-    }
-
-    world_ = nullptr;
-    document_ = nullptr;
-    listening_ = false;
-    marked_.Clear();
+    Unbind();
     if (world == nullptr || document == nullptr) {
         return Result<void>::Success();
     }
@@ -210,16 +200,10 @@ bool LevelSelectionOutline::CollectDesired(Array<LevelSelectionMark>& out) noexc
                 continue;
             }
 
-            // 프리미티브가 아니면(SceneComponent·광원 등) 그릴 외곽선이 없다.
-            auto primitive = world_->With<PrimitiveComponent>(
-                component, [](PrimitiveComponent&) noexcept { return true; });
-            if (!primitive) {
-                continue;
-            }
-
-            const EditorSelectionMark mark = componentsSelected && !selected_.Contains(component)
-                                                 ? EditorSelectionMark::Subdued
-                                                 : EditorSelectionMark::Selected;
+            const EditorSelectionMark mark = !componentsSelected ? EditorSelectionMark::Selected
+                                             : selected_.Contains(component)
+                                                 ? EditorSelectionMark::SelectedComponent
+                                                 : EditorSelectionMark::Subdued;
             if (auto pushed = out.TryPushBack(LevelSelectionMark{component, mark}); !pushed) {
                 Log::Warning(LogLevelEditor,
                              "The selection outline could not gather components ({Error})",

@@ -26,8 +26,6 @@ constexpr StringView GroupKeys[] = {"translucency", "forward", "postProcess"};
 
 // 설정 ShadingModel 키다(행과 Substrate 모드 되돌림 — 8.8절 8번 4).
 constexpr StringView ShadingModelKey = "ShadingModel";
-// BLEND_TranslucentColoredTransmittance의 덤프 이름이다(8.8절 3번 경고).
-constexpr StringView ColoredTransmittanceName = "BLEND_TranslucentColoredTransmittance";
 
 // row의 처리 종류·묶음(·출력 키)을 바꾼 행이다.
 constexpr ExchangeSettingRow Grouped(ExchangeSettingRow row, Kind kind, uint8 group,
@@ -84,7 +82,7 @@ constexpr ExchangeSettingRow DomainValues[] = {
 };
 
 // UE EBlendMode(EngineTypes.h — 별칭 값 이름 둘 포함) → BlendMode. ColoredTransmittance는
-// Translucent다(8.8절 3번).
+// Translucent이고, Substrate 프로젝트만 그대로 옮긴다(8.8절 3번 — Translate).
 constexpr ExchangeSettingRow BlendValues[] = {
     EnumValue("BLEND_Opaque", "Opaque"),
     EnumValue("BLEND_Masked", "Masked"),
@@ -93,7 +91,7 @@ constexpr ExchangeSettingRow BlendValues[] = {
     EnumValue("BLEND_Modulate", "Modulate"),
     EnumValue("BLEND_AlphaComposite", "AlphaComposite"),
     EnumValue("BLEND_AlphaHoldout", "AlphaHoldout"),
-    EnumValue(ColoredTransmittanceName, "Translucent"),
+    EnumValue(ExchangeColoredTransmittanceBlend, "Translucent"),
     EnumValue("BLEND_TranslucentGreyTransmittance", "Translucent"),
     EnumValue("BLEND_ColoredTransmittanceOnly", "Modulate"),
 };
@@ -220,7 +218,8 @@ constexpr ExchangeSettingRow MaterialRows[] = {
     UnsupportedRow("bUsedWithSplineMeshes", "false"),
     UnsupportedRow("bUsedWithInstancedStaticMeshes", "false"),
     UnsupportedRow("bUsedWithGeometryCollections", "false"),
-    Row("bUsesDistortion"),
+    // 굴절 방식에서 정해지는 값이다(UE Material.cpp:5392).
+    Row("bUsesDistortion", Kind::Ignore),
     UnsupportedRow("bUsedWithClothing", "false"),
     UnsupportedRow("bUsedWithWater", "false"),
     UnsupportedRow("bUsedWithHairStrands", "false"),
@@ -341,7 +340,7 @@ constexpr uint64 RowDetail(ExchangeMaterialSettingRow row) noexcept {
     return static_cast<uint64>(row);
 }
 
-// 번역 → traits ImportJson → ColoredTransmittance 경고 → 사용 대상 → 미리보기 카메라.
+// 번역 → traits ImportJson → Substrate의 ColoredTransmittance → 사용 대상 → 미리보기 카메라.
 Result<void> Translate(ExchangeMeshContext& context, const ExchangeMaterialSettingsInput& input,
                        material::MaterialTraitsDesc& traits, material::VertexInputUsage& usage,
                        MaterialPreviewSettings& preview) noexcept {
@@ -360,13 +359,9 @@ Result<void> Translate(ExchangeMeshContext& context, const ExchangeMaterialSetti
     }
 
     const JsonValue blend = settings.Find("BlendMode");
-    if (input.substrate && blend.IsString() && blend.GetString() == ColoredTransmittanceName) {
-        if (auto warned =
-                context.Warn(AssetDiagnosticCode::UnsupportedSetting,
-                             RowDetail(ExchangeMaterialSettingRow::BlendMode), "BlendMode");
-            !warned) {
-            return warned;
-        }
+    if (input.substrate && blend.IsString() &&
+        blend.GetString() == ExchangeColoredTransmittanceBlend) {
+        traits.blendMode = BlendMode::TranslucentColoredTransmittance;
     }
 
     // 키가 없으면 UE 기본값(true — Material.cpp UMaterial 생성자)이다.

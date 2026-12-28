@@ -29,19 +29,19 @@ float StreamingRequestMipBias() noexcept {
 } // namespace
 
 Result<void> RenderSceneSubsystem::SetStreamingViews(Span<const render::ViewDesc> views) noexcept {
+    // LOD의 목록은 SVT의 목록이 실패해도 바꾼다.
+    Result<void> selected = SetLodViews(views);
     streamingViews_.Clear();
     if (auto reserved = streamingViews_.TryReserve(views.Size()); !reserved) {
         return reserved;
     }
 
     for (const render::ViewDesc& view : views) {
-        if (auto pushed = streamingViews_.TryPushBack(SparseVolumeStreamingViewOf(view)); !pushed) {
-            streamingViews_.Clear();
-            return pushed;
-        }
+        // 용량을 앞에서 잡았다.
+        (void)streamingViews_.TryPushBack(SparseVolumeStreamingViewOf(view));
     }
 
-    return Result<void>::Success();
+    return selected;
 }
 
 void RenderSceneSubsystem::UseVolumeTexture(Light& light, AssetId wanted) noexcept {
@@ -108,7 +108,7 @@ void RenderSceneSubsystem::PrepareSparseVolumes() noexcept {
                 mipBiasRead = true;
             }
 
-            StreamVolumeTexture(light, *info.desc, info.placements, mipBias);
+            StreamVolumeTexture(light, info, mipBias);
             continue;
         }
 
@@ -127,10 +127,12 @@ void RenderSceneSubsystem::PrepareSparseVolumes() noexcept {
     }
 }
 
-void RenderSceneSubsystem::StreamVolumeTexture(
-    Light& light, const render::RenderSparseVolumeTextureDesc& desc,
-    Span<const SparseVolumeTextureFramePlacement> placements, float mipBias) noexcept {
+void RenderSceneSubsystem::StreamVolumeTexture(Light& light,
+                                               const SparseVolumeTextureRenderInfo& ready,
+                                               float mipBias) noexcept {
     const AssetId texture = light.sparseVolume.texture;
+    const render::RenderSparseVolumeTextureDesc& desc = *ready.desc;
+    const Span<const SparseVolumeTextureFramePlacement> placements = ready.placements;
     float frameRate = 0.0f;
     float frame = 0.0f;
     float mip = 0.0f;
@@ -147,10 +149,9 @@ void RenderSceneSubsystem::StreamVolumeTexture(
 
             // mip은 프레임 배치를 넣기 전 bounds로 정한다(UE와 같은 순서).
             const auto& bounds = volume.Bounds();
-            mip = OptimalSparseVolumeStreamingMip(streamingViews_.View(), bounds.origin,
-                                                  bounds.boxExtent, desc.volumeResolution,
-                                                  static_cast<int32>(desc.frames[0].mips.Size()),
-                                                  volume.StreamingMipBias() + mipBias);
+            mip = OptimalSparseVolumeStreamingMip(
+                streamingViews_.View(), bounds.origin, bounds.boxExtent, desc.volumeResolution,
+                ready.mipCount, volume.StreamingMipBias() + mipBias);
             frame = volume.Frame();
             frameRate = volume.FrameRate();
             flags = static_cast<uint8>(

@@ -31,7 +31,7 @@ bool PolyteTestMesh::Build(uint32 rings, uint32 slices) noexcept {
     input.vertices.normals = shape.normals.View();
     input.indices = shape.indices.View();
     input.triangleSections = shape.sections.View();
-    return Encode(input);
+    return Build(input, 1, PolyteEncodeSettings{});
 }
 
 bool PolyteTestMesh::Build(const PolyteTestShape& shape, bool explicitTangents) noexcept {
@@ -46,13 +46,14 @@ bool PolyteTestMesh::Build(const PolyteTestShape& shape, bool explicitTangents) 
     input.indices = shape.indices.View();
     input.triangleSections = shape.sections.View();
     input.explicitTangents = explicitTangents;
-    sectionCount_ = PolyteTestShape::SectionCount;
-    return Encode(input);
+    return Build(input, PolyteTestShape::SectionCount, PolyteEncodeSettings{});
 }
 
-bool PolyteTestMesh::Encode(const PolyteDagInput& input) noexcept {
+bool PolyteTestMesh::Build(const PolyteDagInput& input, uint32 sectionCount,
+                           const PolyteEncodeSettings& settings) noexcept {
+    sectionCount_ = sectionCount;
     PolyteDag dag(*allocator_);
-    if (!BuildPolyteDag(input, dag) || !EncodePolyteDag(dag, PolyteEncodeSettings{}, encoded_) ||
+    if (!BuildPolyteDag(input, dag) || !EncodePolyteDag(dag, settings, encoded_) ||
         !AppendPolyteTables(encoded_, tables_)) {
         return false;
     }

@@ -91,6 +91,7 @@ bin 하나는 그리기 상태가 같은 픽셀의 묶음이다. 키는 base pas
 ### 6.2.5 쿠킹과 대체
 
 - `Polyte`는 사용자가 고르는 usage가 아니다. 프로필의 `polyte`가 켜져 있고 최종 usage에 `StaticMesh`가 있으면 쿠커가 더한다. 그래서 프로필을 켜지 않은 프로젝트의 셰이더 수는 그대로다.
+- 지형의 Polyte 조합 머티리얼(지형 16.5절)만 usage에 `Polyte`를 직접 담고 `StaticMesh`는 없다. 프로필을 끄면 쿠커가 그 `Polyte`도 뺀다. 렌더러는 `polyteShaders`를 `StaticMesh`와 따로 판정하고, 이런 머티리얼은 `RenderInstancePolyteOnly` 인스턴스만 그린다(개정 30).
 - `Polyte` 정점 입력은 GBuffer pass의 셰이더를 컴파일한다. 머티리얼이 필요로 하면 머티리얼 래스터(5.7절)와 velocity(6.1.2절) pass도 컴파일한다. 다른 메시 pass의 것은 만들지 않는다. 64비트 저장 이미지를 지원하는 형식(D3D12, Vulkan)의 불투명과 Masked 표면이다.
 - 머티리얼에 이 셰이더가 없으면(프로필을 켜기 전에 쿠킹한 에셋 등) 그 행은 대체 메시로 그린다. 틀린 그림보다 보통 메시가 낫다는 PYD23과 같은 규칙이고 Warning을 머티리얼마다 한 번 낸다.
 - 엔진 기본 머티리얼은 프로필과 상관없이 이 형식들에서 늘 `Polyte` 셰이더를 가진다. 머티리얼이 없는 섹션도 셰이딩할 수 있어야 한다. velocity 셰이더도 다른 pass처럼 늘 컴파일한다(쿠킹의 완결 검사 — 기본 머티리얼은 모든 pass의 대체라 빠지는 pass가 없어야 한다). 머티리얼 래스터, 그림자, custom depth·집기·선택 깊이 셰이더는 깊이를 정하는 머티리얼에만 있는 것이라 그 검사에서 뺀다(`ShaderTypeDomainSpecific`). 깊이를 정하지 않는 기본 머티리얼은 고정 기능 래스터가 그린다.
@@ -111,13 +112,15 @@ UE는 GBuffer를 쓰지 않는 픽셀의 압축 상태를 되살리는 FastTileC
 | 양면 머티리얼 | 뒷면을 버리지 않는 bit |
 | 화소 애니메이션 머티리얼 | velocity에 표시를 쓰는 bit |
 | 머티리얼 없음 | 기본 머티리얼의 셰이딩 bin |
-| 편집기 섹션 강조·격리 | 강조는 셰이딩 플래그, 격리는 나머지를 숨김 |
+| 편집기 섹션 강조·격리(Renderer 49.10절) | 격리는 나머지를 숨긴다. 강조는 외곽선이고, 강조하지 않는 섹션에 `PolyteSectionNotOutlined`를 켜 선택 깊이에서 뺀다 |
 
 표는 `PolyteSectionTable`(typed uint 버퍼, 줄마다 원소 하나 — raw 버퍼는 Vulkan 셰이더마다 넷까지라 아낀다)이고 PY6이 bit 셋, 양면과 숨김과 화소 애니메이션을 넣는다. 위 16비트는 PY7의 셰이딩 bin이고(6.2.1절), 래스터 bin은 같은 번호를 쓴다(PYD32). 줄의 시작은 GPU Scene 항목 `WorldOffset`의 w에 정수값 float로 둔다. 상한은 1,600만 줄이다. 줄을 갖는 것은 메시에 Polyte 데이터가 있는 정적 메시 행뿐이고 `ElementRangeAllocator`로 나눈다. 인스턴스 플래그나 머티리얼 때문에 지금 대체 메시로 그리는 행도 줄을 가진다. 그래서 줄의 자리는 인스턴스가 사는 동안 바뀌지 않는다. 표가 넘치면 그 행은 대체 메시로 그리고 Warning을 한 번 낸다.
 
 장면마다 표가 하나이고 `RendererPolyte`가 가진다. `RenderScene`은 그리기 항목을 다시 만들거나 지운 행을 `ChangedSectionRows()`에 모은다. 렌더러가 GPU Scene 갱신 앞에서 표를 갱신하고 목록을 비운다. 갱신이 실패하면 목록이 남아 다음 프레임에 다시 한다. 줄의 값은 보통 메시의 그리기 항목에서 얻는다: base pass 항목이 컬하지 않으면 양면이고, velocity 항목이 머티리얼을 가지면 화소 애니메이션이다. 두 경로가 같은 판정에서 나오므로 어긋날 수 없다.
 
 PY8 전에는 머티리얼 셰이더로 깊이나 velocity를 그려야 하는 섹션(Masked, WPO, pixel depth offset, temporal 반응성, motion vector offset)이 하나라도 있는 행은 대체 메시로 그린다(PYD23). PY8부터는 섹션 상태의 `PolyteSectionMaterialRaster` bit(보통 메시의 머티리얼 depth 항목이 있는 섹션)가 머티리얼 래스터(5.7절)로 보내고, 그 pass의 셰이더가 없는 머티리얼만 대체 메시로 간다. velocity만 머티리얼이 정하는 섹션은 고정 기능으로 래스터한다.
+
+숨김과 외곽선 bit는 `RenderScene::SectionStates`에서 온다. 숨긴 섹션은 보통 메시의 그리기 항목이 없지만 cluster는 메시 전체에서 고르므로, 표의 `PolyteSectionHidden`이 있어야 빠진다. 외곽선 bit만 바뀐 행도 `ChangedSectionRows()`에 넣는다(그리기 항목과 그림자 캐시는 그대로다).
 
 상태가 바뀌면 그 프리미티브의 줄만 다시 올린다. 메시 데이터와 cluster는 바뀌지 않는다. 대체 메시로 그릴 때와 Polyte로 그릴 때 같은 상태가 같은 결과를 내는 것을 시험한다.
 
@@ -132,7 +135,7 @@ PY8 전에는 머티리얼 셰이더로 깊이나 velocity를 그려야 하는 �
 | Radia 카드 캡처 | 페이지마다 view 하나로 골라 머티리얼 셰이더로 캡처 atlas에 바로 그린다(5.8.4절) |
 | 거리장·물리·Ignis·내비게이션 | 모두 원래 LOD 0에서 만든다(3.5절). Ignis도 원래 LOD 0을 가림으로 넣는다(PYD12) |
 | 정적 조명 | 라이트맵과 볼륨 라이트맵을 모두 읽는다. 라이트맵을 가진 섹션은 atlas마다 bin이 나뉘고(6.2.1절), 라이트맵 UV와 기울기는 page에서 되찾은 삼각형에서 구한다(Renderer 30.8절). 라이트맵이 없는 bin은 볼륨이 켜진 장면에서 볼륨 정책 셰이더로 그린다(Renderer 30.7.13절) |
-| 인스턴스 메시(ISM) | 인스턴스마다 GPU Scene 행이 있으므로 인스턴스 culling이 그대로 받는다. 렌더러의 ISM 경로가 생길 때 잇는다(PYD42) |
+| 인스턴스 메시(ISM) | 인스턴스마다 GPU Scene 행이 있고 인스턴스 culling이 그 행을 받는다(PYD42). custom data, random, fade는 보통 메시의 묶음과 같은 공급(`MATERIAL_SUPPLY_INSTANCE_GROUP`)을 지난다 |
 | 반투명·하늘·안개·구름·후처리 | 장면 깊이만 읽으므로 바뀌는 것이 없다 |
 | path tracing·하드웨어 RT | 대체 메시 |
 | 장면 캡처, 반사 캡처 | 일반 view와 같다. 캡처 view는 자기 이전 HZB가 없으므로 Main pass만 돈다 |
@@ -189,7 +192,7 @@ UE는 래스터할 때 원자 연산으로 세므로 모든 래스터 셰이더�
 | Masked이고 `render.polyte.allow_masked`가 꺼졌다 | 5 | 주황 |
 | 머티리얼에 Polyte 셰이더가 없거나 섹션 표나 bin이 찼다 | 5, 6.2.5 | 흰색 |
 
-픽셀이 어느 보통 메시의 것인지는 화면에 남지 않는다. 그래서 인스턴스의 경계 상자를 그리고, **그 픽셀의 장면 깊이에서 되찾은 자리가 상자 안일 때만** 이유의 색을 원래 색에 섞는다(PYD47). 상자가 겹치면 작은 상자가 이긴다. 큰 것부터 그린다. 상자는 world에서 1 cm와 1%만큼 키워 평평한 메시도 잡는다. 상자 밖으로 나간 WPO와 상자 안에 든 다른 보통 메시의 픽셀은 틀릴 수 있다. Polyte가 그린 픽셀은 Mask와 같은 초록이고, 주 pass에서 숨긴 인스턴스는 세지 않는다. 왼쪽 위에 이유마다 색과 인스턴스 수를 쓴다.
+픽셀이 어느 보통 메시의 것인지는 화면에 남지 않는다. 그래서 인스턴스의 경계 상자를 그리고, **그 픽셀의 장면 깊이에서 되찾은 자리가 상자 안일 때만** 이유의 색을 원래 색에 섞는다(PYD47). 상자가 겹치면 작은 상자가 이긴다. 큰 것부터 그린다. 상자는 world에서 1 cm와 1%만큼 키워 평평한 메시도 잡는다. 상자 밖으로 나간 WPO와 상자 안에 든 다른 보통 메시의 픽셀은 틀릴 수 있다. Polyte가 그린 픽셀은 Mask와 같은 초록이고, 주 pass에서 숨긴 인스턴스는 세지 않는다. 인스턴스 묶음은 그리는 인스턴스마다 상자 하나이고 수도 인스턴스로 센다. 고른 chunk가 거리의 경계에 걸칠 수 있으므로 인스턴스의 그리기 거리를 하나씩 잰다. GPU Scene 행을 기다리는 인스턴스는 상자 없이 수에만 든다. 왼쪽 위에 이유마다 색과 인스턴스 수를 쓴다.
 
 ### 6.5.3 통계
 
@@ -204,7 +207,7 @@ UE는 래스터할 때 원자 연산으로 세므로 모든 래스터 셰이더�
 
 ### 6.5.4 에디터의 보기 메뉴
 
-편집 viewport의 View Modes 메뉴(RocksStrata 37.12절 6)에서 보기 모드 여섯 아래에 Visualization 묶음을 둔다. 하위 메뉴 셋이 **Polyte Visualization**, **Radia Visualization**, **Distance Field Visualization**이고, 렌더러의 종류를 모두 라디오 항목으로 보인다(UE의 Nanite Visualization·Lumen 하위 메뉴). UE는 거리장 둘을 Show > Visualize의 show flag로 둔다. 셋 모두 화면을 덮는 그림이라 한 번에 하나만 뜻이 있으므로 여기 모은다.
+편집 viewport의 View Modes 메뉴(RocksStrata 37.12절 6)에서 보기 모드 여섯 아래에 Visualization 묶음을 둔다. 하위 메뉴 넷이 **Polyte Visualization**, **Layered Surface Visualization**, **Radia Visualization**, **Distance Field Visualization**이고, 렌더러의 종류를 모두 라디오 항목으로 보인다(UE의 Nanite Visualization·Lumen 하위 메뉴). UE는 거리장 둘을 Show > Visualize의 show flag로 둔다. 모두 화면을 덮는 그림이라 한 번에 하나만 뜻이 있으므로 여기 모은다.
 
 1. 시각화는 보기 모드 하나처럼 고른다(`EditorViewportView::SetVisualization`). 고르면 보기 모드는 Lit이 되고, 보기 모드를 고르면 시각화가 꺼진다. 원근과 직교가 따로 기억하고 저장하지 않는다.
 2. 콤보 글은 시각화의 이름이다(UE `GetViewModesSubmenuLabel`).

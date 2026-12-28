@@ -127,6 +127,10 @@ public:
     // 공간·추정 갱신 → voice 배정 → 마스터 gain·파라미터 게시.
     void Process(ControlBatch& batch) noexcept;
 
+    // batch의 모듈레이션 명령만 적용하고 믹스 읽기의 답을 batch에 싣는다. 값은 다음 Process가
+    // 갱신한다. 제어 쪽이 쉬는 동안 게임 스레드가 부른다(뒤로 간 앱의 프로필 저장 — 3.65.3절).
+    void ApplyModulationCommands(ControlBatch& batch) noexcept;
+
     // 종료: 장치 stop-all epoch를 올리고 voice 없는 재생을 끝낸다. 이 뒤로는 수락·voice 배정을 하지
     // 않는다(종료 drain은 수거·회수만 — 3.41.4절).
     void StopAll(uint32 fadeFrames) noexcept;
@@ -513,8 +517,8 @@ private:
         // 마지막으로 반영한 그 누적이다(3.44.6절).
         bool voicePaused = false;
         uint64 cursorUnread = 0;
-        // 버스(3.45.7절): 리스너 거리(거리 기반 send), 재생 단위 send, 마지막으로 낸 라우팅, 다시
-        // 낼지, 거리 기반 send가 있는지, send 초과를 알렸는지다.
+        // 버스(3.45.7절): 거리를 재는 자리에서의 거리(거리 기반 send — 3.64.5절), 재생 단위 send,
+        // 마지막으로 낸 라우팅, 다시 낼지, 거리 기반 send가 있는지, send 초과를 알렸는지다.
         float listenerDistance = 0.0f;
         // voice를 받을 때 정한 기본 버스다(BaseDefault는 그 뒤 voice를 받는 재생부터 — 3.45.2절).
         MixBusRef baseBus;
@@ -749,10 +753,9 @@ private:
         float exteriorVolumeProgress = 1.0f;
         float interiorLowPassProgress = 1.0f;
         float exteriorLowPassProgress = 1.0f;
-        Vec3d listenerPosition;
-        Quatd listenerRotation = Quatd::Identity();
-        // 이번 묶음에 리스너가 forceUpdateDistance보다 많이 움직였다(가상 재생을 바로 검사
-        // — 3.41.3절).
+        AudioListenerPlace listener;
+        // 이번 묶음에 리스너나 거리를 재는 자리가 forceUpdateDistance보다 많이 움직였다(가상 재생을
+        // 바로 검사 — 3.41.3절).
         bool listenerJumped = false;
         // scene 일시정지와 이번 묶음에 바뀌었는지다(3.44.1절).
         bool paused = false;

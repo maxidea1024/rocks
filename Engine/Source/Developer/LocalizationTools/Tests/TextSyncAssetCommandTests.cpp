@@ -39,7 +39,7 @@ constexpr StringView TextD = "0c000000-0000-0000-0000-00000000000d";
 
 constexpr StringView EngineAssets = "Engine/Content/Localization/en/Assets";
 constexpr StringView ProjectFolder = "Proj";
-// 플러그인 루트의 남은 에셋 원문 파일이다(플러그인은 에셋 마운트가 없다).
+// 플러그인 루트의 남은 에셋 원문 파일이다(플러그인에 문구를 가진 에셋이 없다).
 constexpr StringView PluginOldAssets =
     "Engine/Plugins/Zed/Content/Localization/en/Assets/Old.json5";
 constexpr StringView PluginOldBytes = "{\n"
@@ -125,15 +125,15 @@ TEST(TextSyncAssetCommand_WritesAssetFilesPerMount) {
     MakeAssetRepository(scratch);
     // 공급은 정렬하지 않은 순서로 준다.
     const FakeAsset assets[] = {
-        {TextSyncAssetMount::Engine, "/Engine/UI/Menu/Title", TitleId,
-         "Engine/Content/UI/Menu/Title.rasset", Span<const FakeText>(TitleTexts), ErrorCode::None,
-         StringView(), Span<const FakeCode>(TitleCodes)},
-        {TextSyncAssetMount::Game, "/Game/Shop", ShopId, "Proj/Content/Shop.rasset",
+        {"/Engine", "/Engine/UI/Menu/Title", TitleId, "Engine/Content/UI/Menu/Title.rasset",
+         Span<const FakeText>(TitleTexts), ErrorCode::None, StringView(),
+         Span<const FakeCode>(TitleCodes)},
+        {"/Game", "/Game/Shop", ShopId, "Proj/Content/Shop.rasset",
          Span<const FakeText>(ShopTexts)},
-        {TextSyncAssetMount::Engine, "/Engine/Hero", HeroId, "Engine/Content/Hero.rasset",
+        {"/Engine", "/Engine/Hero", HeroId, "Engine/Content/Hero.rasset",
          Span<const FakeText>(HeroTexts)},
-        {TextSyncAssetMount::Engine, "/Engine/UI/Button", ButtonId,
-         "Engine/Content/UI/Button.rasset", Span<const FakeText>(ButtonTexts)},
+        {"/Engine", "/Engine/UI/Button", ButtonId, "Engine/Content/UI/Button.rasset",
+         Span<const FakeText>(ButtonTexts)},
     };
     FakeAssetSource source(scratch, Span<const FakeAsset>(assets));
     const String root = RootArgument(scratch);
@@ -152,12 +152,14 @@ TEST(TextSyncAssetCommand_WritesAssetFilesPerMount) {
                                     StringComparison::CaseSensitive));
 
     // 공급은 마운트마다 그 루트의 Content 폴더를 받고, 에셋을 마운트 순·경로 byte 순으로 모은다.
-    CHECK(source.lists == 2);
-    CHECK(source.contentFolders.Size() == 2);
-    if (source.contentFolders.Size() == 2) {
+    CHECK(source.lists == 3);
+    CHECK(source.contentFolders.Size() == 3);
+    if (source.contentFolders.Size() == 3) {
         CHECK(source.contentFolders[0].View() ==
               AbsoluteScratchPath(scratch, "Engine/Content").View());
         CHECK(source.contentFolders[1].View() ==
+              AbsoluteScratchPath(scratch, "Engine/Plugins/Zed/Content").View());
+        CHECK(source.contentFolders[2].View() ==
               AbsoluteScratchPath(scratch, "Proj/Content").View());
     }
 
@@ -205,14 +207,77 @@ TEST(TextSyncAssetCommand_WritesAssetFilesPerMount) {
     CHECK(same.out.View() == AssetSummary(4, 5, 0, 0).View());
 }
 
-TEST(TextSyncAssetCommand_EngineOnlyAsksOneMount) {
+// 플러그인 에셋의 문구는 그 플러그인의 지역화 폴더로 간다(Docs/Design/AssetSystem 4.8절 10).
+// 프로젝트가 켜지 않은 플러그인은 에셋을 읽을 수 없으므로 있던 파일을 그대로 두고 그렇다고 알린다.
+TEST(TextSync_PluginAssets) {
+    constexpr StringView RodId = "0b000000-0000-0000-0000-000000000005";
+    constexpr StringView RodText = "0c000000-0000-0000-0000-00000000000e";
+    constexpr StringView WaveId = "0b000000-0000-0000-0000-000000000006";
+    constexpr StringView WaveText = "0c000000-0000-0000-0000-00000000000f";
+    constexpr FakeText RodTexts[] = {{RodText, "Fishing rod", "title"}};
+    constexpr FakeText WaveTexts[] = {{WaveText, "Wave", "title"}};
+    constexpr StringView FishingAssets = "Proj/Plugins/Fishing/Content/Localization/en/Assets";
+    constexpr StringView ZedAssets = "Engine/Plugins/Zed/Content/Localization/en/Assets";
+    constexpr StringView Note =
+        "text-sync: the asset texts of /Fishing are not read because the project does not enable "
+        "the plugin; its text files are kept\n";
+    FakeAssetRegistry registry;
+    CommandScratch scratch;
+    MakeAssetRepository(scratch);
+    scratch.Write("Proj/Plugins/Fishing/Fishing.rocksplugin", PluginDescriptorText);
+    const String oldFile = Under(FishingAssets, "Old.json5");
+    scratch.Write(oldFile.View(), PluginOldBytes);
+    const FakeAsset assets[] = {
+        {"/Zed", "/Zed/Wave", WaveId, "Engine/Plugins/Zed/Content/Wave.rasset",
+         Span<const FakeText>(WaveTexts)},
+        {"/Fishing", "/Fishing/Rods/Rod", RodId, "Proj/Plugins/Fishing/Content/Rods/Rod.rasset",
+         Span<const FakeText>(RodTexts)},
+    };
+    FakeAssetSource source(scratch, Span<const FakeAsset>(assets));
+    const String root = RootArgument(scratch);
+    const String project = RootArgument(scratch, "--project=", ProjectFolder);
+    const StringView args[] = {root.View(), project.View(), AssetToday};
+    CapturedOutput disabled;
+    CHECK(RunAssetCommand(registry.types, &source, Span<const StringView>(args), disabled) ==
+          TextSyncCommandSuccess);
+    CHECK(disabled.err.View().IsEmpty());
+    CHECK(disabled.out.View().Contains(Note));
+    CHECK(disabled.out.View().EndsWith(AssetSummary(1, 1, 1, 1).View(),
+                                       StringComparison::CaseSensitive));
+    CHECK(source.lists == 3);
+    CHECK(scratch.Read(oldFile.View()).View() == PluginOldBytes);
+    CHECK(scratch.Read(PluginOldAssets).View() == "<missing>");
+    const String wave = scratch.Read(Under(ZedAssets, "_Root.json5").View());
+    CHECK(wave.View().Contains("\"asset\": \"/Zed/Wave 0b000000-0000-0000-0000-000000000006\""));
+
+    // 켜면 새 파일을 쓰고 남은 파일을 지운다. 다시 돌리면 바뀜이 없다.
+    const StringView both[] = {"/Zed", "/Fishing"};
+    source.pluginMounts = both;
+    CapturedOutput enabled;
+    CHECK(RunAssetCommand(registry.types, &source, Span<const StringView>(args), enabled) ==
+          TextSyncCommandSuccess);
+    CHECK(!enabled.out.View().Contains(Note));
+    CHECK(enabled.out.View().EndsWith(AssetSummary(2, 2, 1, 1).View(),
+                                      StringComparison::CaseSensitive));
+    CHECK(scratch.Read(oldFile.View()).View() == "<missing>");
+    const String rods = scratch.Read(Under(FishingAssets, "Rods.json5").View());
+    CHECK(rods.View().Contains("\"source\": \"Fishing rod\""));
+    CHECK(rods.View().Contains(
+        "\"asset\": \"/Fishing/Rods/Rod 0b000000-0000-0000-0000-000000000005\""));
+    CapturedOutput again;
+    CHECK(RunAssetCommand(registry.types, &source, Span<const StringView>(args), again) ==
+          TextSyncCommandSuccess);
+    CHECK(again.out.View() == AssetSummary(2, 2, 0, 0).View());
+}
+
+TEST(TextSyncAssetCommand_EngineOnlySkipsTheProject) {
     FakeAssetRegistry registry;
     CommandScratch scratch;
     MakeAssetRepository(scratch);
     const FakeAsset assets[] = {
-        {TextSyncAssetMount::Engine, "/Engine/Hero", HeroId, "Engine/Content/Hero.rasset",
+        {"/Engine", "/Engine/Hero", HeroId, "Engine/Content/Hero.rasset",
          Span<const FakeText>(HeroTexts)},
-        {TextSyncAssetMount::Game, "/Game/Shop", ShopId, "Proj/Content/Shop.rasset",
+        {"/Game", "/Game/Shop", ShopId, "Proj/Content/Shop.rasset",
          Span<const FakeText>(ShopTexts)},
     };
     FakeAssetSource source(scratch, Span<const FakeAsset>(assets));
@@ -222,7 +287,7 @@ TEST(TextSyncAssetCommand_EngineOnlyAsksOneMount) {
     CHECK(RunAssetCommand(registry.types, &source, Span<const StringView>(args), captured) ==
           TextSyncCommandSuccess);
     CHECK(captured.err.View().IsEmpty());
-    CHECK(source.lists == 1);
+    CHECK(source.lists == 2);
     CHECK(source.gathered.Size() == 1);
     CHECK(captured.out.View().EndsWith(AssetSummary(1, 1, 1, 1).View(),
                                        StringComparison::CaseSensitive));
@@ -234,10 +299,10 @@ TEST(TextSyncAssetCommand_GatherFailuresChangeNothing) {
     CommandScratch scratch;
     MakeAssetRepository(scratch);
     const FakeAsset good[] = {
-        {TextSyncAssetMount::Engine, "/Engine/Hero", HeroId, "Engine/Content/Hero.rasset",
+        {"/Engine", "/Engine/Hero", HeroId, "Engine/Content/Hero.rasset",
          Span<const FakeText>(HeroTexts)},
-        {TextSyncAssetMount::Engine, "/Engine/UI/Button", ButtonId,
-         "Engine/Content/UI/Button.rasset", Span<const FakeText>(ButtonTexts)},
+        {"/Engine", "/Engine/UI/Button", ButtonId, "Engine/Content/UI/Button.rasset",
+         Span<const FakeText>(ButtonTexts)},
     };
     // ko 언어 폴더가 있으면 첫 실행이 `ko/Assets/UI.json5`(새 키)를 만든다.
     scratch.MakeFolder("Engine/Content/Localization/ko");
@@ -258,12 +323,12 @@ TEST(TextSyncAssetCommand_GatherFailuresChangeNothing) {
     // 두 에셋이 실패하면(이유가 있는 것·없는 것) 모든 에셋을 본 뒤 진단과 끝줄, 파일은 그대로다
     // (Button 문구가 Retired로 가지 않는다).
     const FakeAsset failing[] = {
-        {TextSyncAssetMount::Engine, "/Engine/UI/Button", ButtonId,
-         "Engine/Content/UI/Button.rasset", Span<const FakeText>(ButtonTexts),
-         ErrorCode::Unsupported, "the package was saved by a newer engine"},
-        {TextSyncAssetMount::Engine, "/Engine/Hero", HeroId, "Engine/Content/Hero.rasset",
+        {"/Engine", "/Engine/UI/Button", ButtonId, "Engine/Content/UI/Button.rasset",
+         Span<const FakeText>(ButtonTexts), ErrorCode::Unsupported,
+         "the package was saved by a newer engine"},
+        {"/Engine", "/Engine/Hero", HeroId, "Engine/Content/Hero.rasset",
          Span<const FakeText>(HeroTexts), ErrorCode::CorruptData, StringView()},
-        {TextSyncAssetMount::Engine, "/Engine/Zone", TitleId, "Engine/Content/Zone.rasset",
+        {"/Engine", "/Engine/Zone", TitleId, "Engine/Content/Zone.rasset",
          Span<const FakeText>(TitleTexts)},
     };
     FakeAssetSource second(scratch, Span<const FakeAsset>(failing));
@@ -296,7 +361,7 @@ TEST(TextSyncAssetCommand_GatherFailuresChangeNothing) {
     const StringView projectArgs[] = {root.View(), project.View(), AssetToday};
     FakeAssetSource late(scratch, Span<const FakeAsset>(good));
     late.listFailure = ErrorCode::WrongContext;
-    late.listFailureMount = TextSyncAssetMount::Game;
+    late.listFailureMount = "/Game";
     CapturedOutput lateOut;
     CHECK(RunAssetCommand(registry.types, &late, Span<const StringView>(projectArgs), lateOut) ==
           TextSyncCommandFailed);
@@ -307,7 +372,7 @@ TEST(TextSyncAssetCommand_GatherFailuresChangeNothing) {
     CHECK(scratch.Read(KoUi).View() == koBefore.View());
 
     const FakeAsset memory[] = {
-        {TextSyncAssetMount::Engine, "/Engine/Hero", HeroId, "Engine/Content/Hero.rasset",
+        {"/Engine", "/Engine/Hero", HeroId, "Engine/Content/Hero.rasset",
          Span<const FakeText>(HeroTexts), ErrorCode::OutOfMemory, "ignored"},
     };
     FakeAssetSource exhausted(scratch, Span<const FakeAsset>(memory));
@@ -325,7 +390,7 @@ TEST(TextSyncAssetCommand_MetadataErrorsSkipAssets) {
     scratch.Write("Engine/Source/Runtime/Beta/Beta.Build.cs", "// rules\n");
     scratch.Write("Engine/Source/Runtime/Beta/Beta.rocksids.json", "{}\n");
     const FakeAsset assets[] = {
-        {TextSyncAssetMount::Engine, "/Engine/Hero", HeroId, "Engine/Content/Hero.rasset",
+        {"/Engine", "/Engine/Hero", HeroId, "Engine/Content/Hero.rasset",
          Span<const FakeText>(HeroTexts)},
     };
     FakeAssetSource source(scratch, Span<const FakeAsset>(assets));
@@ -351,8 +416,7 @@ TEST(TextSyncAssetCommand_SourceContractViolations) {
                                        "/EngineHero"};
     for (const StringView bad : BadPaths) {
         const FakeAsset assets[] = {
-            {TextSyncAssetMount::Engine, bad, HeroId, "Engine/Content/Hero.rasset",
-             Span<const FakeText>(HeroTexts)},
+            {"/Engine", bad, HeroId, "Engine/Content/Hero.rasset", Span<const FakeText>(HeroTexts)},
         };
         FakeAssetSource source(scratch, Span<const FakeAsset>(assets));
         CapturedOutput captured;
@@ -367,9 +431,9 @@ TEST(TextSyncAssetCommand_SourceContractViolations) {
 
     // 같은 경로가 둘이다.
     const FakeAsset twice[] = {
-        {TextSyncAssetMount::Engine, "/Engine/Hero", HeroId, "Engine/Content/Hero.rasset",
+        {"/Engine", "/Engine/Hero", HeroId, "Engine/Content/Hero.rasset",
          Span<const FakeText>(HeroTexts)},
-        {TextSyncAssetMount::Engine, "/Engine/Hero", TitleId, "Engine/Content/Hero2.rasset",
+        {"/Engine", "/Engine/Hero", TitleId, "Engine/Content/Hero2.rasset",
          Span<const FakeText>(TitleTexts)},
     };
     FakeAssetSource source(scratch, Span<const FakeAsset>(twice));
@@ -381,7 +445,7 @@ TEST(TextSyncAssetCommand_SourceContractViolations) {
 
     // 공급이 채운 문구의 asset·file이 받은 값과 다르다.
     const FakeAsset hero[] = {
-        {TextSyncAssetMount::Engine, "/Engine/Hero", HeroId, "Engine/Content/Hero.rasset",
+        {"/Engine", "/Engine/Hero", HeroId, "Engine/Content/Hero.rasset",
          Span<const FakeText>(HeroTexts)},
     };
     for (usize wrong = 0; wrong < 2; ++wrong) {

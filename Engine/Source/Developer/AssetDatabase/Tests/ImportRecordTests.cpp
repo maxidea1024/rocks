@@ -689,7 +689,7 @@ TEST(ImportRecord_BoundaryValues) {
     }
 
     {
-        // 원본 256개(role "r0".."r255")·출력 8192개(key "k0000".."k8191", 역순으로 준다).
+        // 원본 8192개(role "r0".."r8191")·출력 8192개(key "k0000".."k8191", 역순으로 준다).
         static char roles[MaxImportSources][8];
         static char keys[MaxImportOutputs][8];
         static ImportSourceInput sources[MaxImportSources];
@@ -718,7 +718,7 @@ TEST(ImportRecord_BoundaryValues) {
         REQUIRE(read);
         REQUIRE(read.Value().sources.Size() == MaxImportSources);
         REQUIRE(read.Value().outputs.Size() == MaxImportOutputs);
-        CHECK(SameText(read.Value().sources[MaxImportSources - 1].role, "r255"));
+        CHECK(SameText(read.Value().sources[MaxImportSources - 1].role, "r8191"));
         CHECK(SameText(read.Value().outputs[0].outputKey, "k0000"));
         CHECK(read.Value().outputs[0].asset == OutputAsset(1000));
         CHECK(read.Value().outputs[MaxImportOutputs - 1].asset == Self);

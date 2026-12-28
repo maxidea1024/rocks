@@ -229,9 +229,9 @@ AssetAliasTable::AssetAliasTable(Allocator& allocator, const ProjectLayout& layo
 }
 
 bool AssetAliasTable::EngineHeld(const AssetDatabaseLock& lock) const noexcept {
-    // `/Game` 표는 프로젝트 잠금만, `/Engine` 표는 엔진 잠금도 있어야 쓴다(엔진 전용 배치는
-    // 프로젝트 잠금이 엔진 잠금이다 — 4.7절 5).
-    return mount_ != AssetMount::Engine || lock.IsHeldForEngine(*layout_) ||
+    // 프로젝트 소유 마운트의 표는 프로젝트 잠금만, 엔진 소유 마운트의 표는 엔진 잠금도 있어야
+    // 쓴다(엔진 전용 배치는 프로젝트 잠금이 엔진 잠금이다 — 4.7절 5, 4.8절 4).
+    return !layout_->IsEngineOwned(mount_) || lock.IsHeldForEngine(*layout_) ||
            (engineLock_ != nullptr && engineLock_->IsHeldForEngine(*layout_));
 }
 
@@ -269,27 +269,16 @@ Result<void> AssetAliasTable::Load(platform::FileSystem& files, AssetDiagnostic*
     currentExisted_ = false;
     loaded_ = false;
     restorable_ = false;
-    // 표 디렉터리(4.7절 5 "EC1b 구현 세부" 3): `/Game`은 프로젝트 Config, `/Engine`은 엔진
-    // Config(엔진 전용 배치에서는 배치의 Config). 마운트가 배치에 없으면 빈 표다.
+    // 표는 마운트의 Config 아래다(4.7절 5 "EC1b 구현 세부" 3, 4.8절 7). 마운트가 배치에 없으면 빈
+    // 표다.
     directory_.Clear();
     if (!layout_->HasMount(mount_)) {
         loaded_ = true;
         return Result<void>::Success();
     }
 
-    const bool engineOnly = layout_->Root() == layout_->EngineDirectory();
-    if (mount_ == AssetMount::Game || engineOnly) {
-        if (auto assigned = directory_.TryAssign(layout_->ConfigDirectory()); !assigned) {
-            return assigned;
-        }
-    } else {
-        const StringView engine[] = {layout_->EngineDirectory(), "/",
-                                     asset_database_detail::EngineConfigName};
-        for (StringView piece : engine) {
-            if (auto appended = directory_.TryAppend(piece); !appended) {
-                return appended;
-            }
-        }
+    if (auto assigned = directory_.TryAssign(layout_->MountConfigDirectory(mount_)); !assigned) {
+        return assigned;
     }
 
     String path(*allocator_);
@@ -373,7 +362,7 @@ Result<void> AssetAliasTable::Load(platform::FileSystem& files, AssetDiagnostic*
                 return FailAlias<void>(failure, ErrorCode::CorruptData, AssetAliasField::Path, at);
             }
 
-            auto logical = ParseLogicalPath(*allocator_, pathValue.GetString());
+            auto logical = layout_->ParsePath(pathValue.GetString());
             if (!logical) {
                 return logical.Error() == ErrorCode::OutOfMemory
                            ? Result<void>::Failure(logical.Error())
@@ -382,7 +371,7 @@ Result<void> AssetAliasTable::Load(platform::FileSystem& files, AssetDiagnostic*
             }
 
             // 다른 마운트 경로는 이 표의 것이 아니다(4.7절 5).
-            if (logical.Value().GetMount() != mount_) {
+            if (layout_->MountOf(logical.Value()) != mount_) {
                 return FailAlias<void>(failure, ErrorCode::CorruptData, AssetAliasField::Path, at);
             }
 
@@ -579,8 +568,8 @@ Result<void> AssetAliasTable::Write(platform::FileSystem& files, const AssetData
             return FailIo<void>(failure, ErrorCode::InvalidArgument);
         }
 
-        auto logical = ParseLogicalPath(*allocator_, input.path);
-        if (!logical || logical.Value().GetMount() != mount_) {
+        auto logical = layout_->ParsePath(input.path);
+        if (!logical || layout_->MountOf(logical.Value()) != mount_) {
             const ErrorCode error = logical ? ErrorCode::InvalidArgument : logical.Error();
             if (error == ErrorCode::OutOfMemory) {
                 return Result<void>::Failure(error);
@@ -661,6 +650,7 @@ Result<void> AssetAliasTable::Write(platform::FileSystem& files, const AssetData
 
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
+
     Array<uint8> bytes(*allocator_);
     if (auto encoded = EncodeTo(next, bytes); !encoded) {
         return encoded;
@@ -760,13 +750,6 @@ Result<void> AssetAliasTable::Prune(platform::FileSystem& files, const AssetData
         return Result<void>::Success();
     }
 
-    // Config 아래 텍스트 참조 검색(깊이 우선, 링크는 따라가지 않는다).
-    const StringView config = directory_.View();
-    Array<Array<char>> pending(*allocator_);
-    if (auto pushed = pending.TryPushBack(Array<char>(*allocator_)); !pushed) {
-        return pushed;
-    }
-
     Array<bool> used(*allocator_);
     if (auto sized = used.TryResize(expired.Size()); !sized) {
         return sized;
@@ -805,149 +788,171 @@ Result<void> AssetAliasTable::Prune(platform::FileSystem& files, const AssetData
     String scratch(*allocator_);
     Array<usize> hitSlots(*allocator_);
     Array<uint64> lines(*allocator_);
-    while (!pending.IsEmpty()) {
-        Array<char> relative = Move(pending[pending.Size() - 1]);
-        (void)pending.TryPopBack();
-        Array<char> directory(*allocator_);
-        const StringView directoryPieces[] = {config, relative.IsEmpty() ? "" : "/",
-                                              StringView(relative.Data(), relative.Size())};
-        for (StringView piece : directoryPieces) {
-            if (auto appended =
-                    directory.TryAppend(Span<const char>(piece.Data(), piece.ByteCount()));
-                !appended) {
-                return appended;
-            }
+    // 텍스트 참조 검색이다(깊이 우선, 링크는 따라가지 않는다). 표의 소유자가 가진 모든 마운트의
+    // Config를 본다 — 같은 소유자의 설정은 서로의 경로를 쓸 수 있다(4.8절 7).
+    for (usize mountIndex = 0; mountIndex < layout_->MountCount() && !report.truncated;
+         ++mountIndex) {
+        const AssetMount searched = AssetMountAt(mountIndex);
+        if (!layout_->HasMount(searched) ||
+            layout_->MountOwner(searched) != layout_->MountOwner(mount_)) {
+            continue;
         }
 
-        Array<SearchChild> children(*allocator_);
-        SearchContext context{&children};
-        if (auto listed = files.EnumerateDirectory(directory.Data(), directory.Size(),
-                                                   &CollectSearchChild, &context);
-            !listed) {
-            if (listed.code == platform::FileCode::NotFound) {
-                continue;
-            }
-
-            return FailIo<void>(failure, FileErrorCode(listed));
+        const StringView config = layout_->MountConfigDirectory(searched);
+        Array<Array<char>> pending(*allocator_);
+        if (auto pushed = pending.TryPushBack(Array<char>(*allocator_)); !pushed) {
+            return pushed;
         }
 
-        if (context.error != ErrorCode::None) {
-            return Result<void>::Failure(context.error);
-        }
-
-        for (SearchChild& child : children) {
-            if (child.info.isLink) {
-                continue;
-            }
-
-            const StringView name(child.name.Data(), child.name.Size());
-            Array<char> childRelative(*allocator_);
-            const StringView childPieces[] = {StringView(relative.Data(), relative.Size()),
-                                              relative.IsEmpty() ? "" : "/", name};
-            for (StringView piece : childPieces) {
+        while (!pending.IsEmpty()) {
+            Array<char> relative = Move(pending[pending.Size() - 1]);
+            (void)pending.TryPopBack();
+            Array<char> directory(*allocator_);
+            const StringView directoryPieces[] = {config, relative.IsEmpty() ? "" : "/",
+                                                  StringView(relative.Data(), relative.Size())};
+            for (StringView piece : directoryPieces) {
                 if (auto appended =
-                        childRelative.TryAppend(Span<const char>(piece.Data(), piece.ByteCount()));
+                        directory.TryAppend(Span<const char>(piece.Data(), piece.ByteCount()));
                     !appended) {
                     return appended;
                 }
             }
 
-            if (child.info.type == platform::FileType::Directory) {
-                if (auto pushed = pending.TryPushBack(Move(childRelative)); !pushed) {
-                    return pushed;
+            Array<SearchChild> children(*allocator_);
+            SearchContext context{&children};
+            if (auto listed = files.EnumerateDirectory(directory.Data(), directory.Size(),
+                                                       &CollectSearchChild, &context);
+                !listed) {
+                if (listed.code == platform::FileCode::NotFound) {
+                    continue;
                 }
 
-                continue;
+                return FailIo<void>(failure, FileErrorCode(listed));
             }
 
-            // 별칭 표 자신과 그 쓰기 임시 파일은 검색하지 않는다(Config 바로 아래).
-            if (child.info.type != platform::FileType::File ||
-                (relative.IsEmpty() &&
-                 (name == AssetAliasFileName || EditorTempStem(name) == AssetAliasFileName))) {
-                continue;
+            if (context.error != ErrorCode::None) {
+                return Result<void>::Failure(context.error);
             }
 
-            ++filesSeen;
-            bytesSeen += child.info.size;
-            if (filesSeen > limits.maxFiles || bytesSeen > limits.maxTotalBytes ||
-                child.info.size > limits.maxFileBytes) {
-                report.truncated = true;
-                break;
-            }
-
-            Array<char> full(*allocator_);
-            const StringView fullPieces[] = {
-                config, "/", StringView(childRelative.Data(), childRelative.Size())};
-            for (StringView piece : fullPieces) {
-                if (auto appended =
-                        full.TryAppend(Span<const char>(piece.Data(), piece.ByteCount()));
-                    !appended) {
-                    return appended;
-                }
-            }
-
-            Array<uint8> bytes(*allocator_);
-            bool existed = false;
-            bool tooLarge = false;
-            if (auto read =
-                    asset_database_detail::ReadWhole(files, StringView(full.Data(), full.Size()),
-                                                     limits.maxFileBytes, bytes, existed, tooLarge);
-                !read) {
-                return read.Error() == ErrorCode::OutOfMemory ? Result<void>::Failure(read.Error())
-                                                              : FailIo<void>(failure, read.Error());
-            }
-
-            // 열거 뒤 사라진 파일은 건너뛰고, 열거 뒤 커진 파일은 상한에 닿은 것이다.
-            if (tooLarge) {
-                report.truncated = true;
-                break;
-            }
-
-            hitSlots.Clear();
-            lines.Clear();
-            if (auto found = FindUses(bytes.View(), AssetMountName(mount_), keys.View(), scratch,
-                                      hitSlots, lines);
-                !found) {
-                return found;
-            }
-
-            for (usize hit = 0; hit < hitSlots.Size(); ++hit) {
-                const usize slot = hitSlots[hit];
-                AssetAliasUse use(*allocator_);
-                use.line = lines[hit];
-                Result<void> step = use.alias.TryAssign(entries_[expired[slot]].path.View());
-                if (step) {
-                    step = AssignDisplayName(
-                        use.file, StringView(childRelative.Data(), childRelative.Size()));
+            for (SearchChild& child : children) {
+                if (child.info.isLink) {
+                    continue;
                 }
 
-                if (step) {
-                    // 프로젝트 루트 상대 경로로 보고한다.
-                    String prefixed(*allocator_);
-                    step = prefixed.TryAppend("Config/");
-                    if (step) {
-                        step = prefixed.TryAppend(use.file.View());
-                    }
-
-                    if (step) {
-                        use.file = Move(prefixed);
+                const StringView name(child.name.Data(), child.name.Size());
+                Array<char> childRelative(*allocator_);
+                const StringView childPieces[] = {StringView(relative.Data(), relative.Size()),
+                                                  relative.IsEmpty() ? "" : "/", name};
+                for (StringView piece : childPieces) {
+                    if (auto appended = childRelative.TryAppend(
+                            Span<const char>(piece.Data(), piece.ByteCount()));
+                        !appended) {
+                        return appended;
                     }
                 }
 
-                if (step) {
-                    step = report.uses.TryPushBack(Move(use));
+                if (child.info.type == platform::FileType::Directory) {
+                    if (auto pushed = pending.TryPushBack(Move(childRelative)); !pushed) {
+                        return pushed;
+                    }
+
+                    continue;
                 }
 
-                if (!step) {
-                    return step;
+                // 별칭 표 자신과 그 쓰기 임시 파일은 검색하지 않는다(Config 바로 아래).
+                if (child.info.type != platform::FileType::File ||
+                    (relative.IsEmpty() &&
+                     (name == AssetAliasFileName || EditorTempStem(name) == AssetAliasFileName))) {
+                    continue;
                 }
 
-                used[slot] = true;
+                ++filesSeen;
+                bytesSeen += child.info.size;
+                if (filesSeen > limits.maxFiles || bytesSeen > limits.maxTotalBytes ||
+                    child.info.size > limits.maxFileBytes) {
+                    report.truncated = true;
+                    break;
+                }
+
+                Array<char> full(*allocator_);
+                const StringView fullPieces[] = {
+                    config, "/", StringView(childRelative.Data(), childRelative.Size())};
+                for (StringView piece : fullPieces) {
+                    if (auto appended =
+                            full.TryAppend(Span<const char>(piece.Data(), piece.ByteCount()));
+                        !appended) {
+                        return appended;
+                    }
+                }
+
+                Array<uint8> bytes(*allocator_);
+                bool existed = false;
+                bool tooLarge = false;
+                if (auto read = asset_database_detail::ReadWhole(
+                        files, StringView(full.Data(), full.Size()), limits.maxFileBytes, bytes,
+                        existed, tooLarge);
+                    !read) {
+                    return read.Error() == ErrorCode::OutOfMemory
+                               ? Result<void>::Failure(read.Error())
+                               : FailIo<void>(failure, read.Error());
+                }
+
+                // 열거 뒤 사라진 파일은 건너뛰고, 열거 뒤 커진 파일은 상한에 닿은 것이다.
+                if (tooLarge) {
+                    report.truncated = true;
+                    break;
+                }
+
+                hitSlots.Clear();
+                lines.Clear();
+                if (auto found = FindUses(bytes.View(), layout_->MountName(mount_), keys.View(),
+                                          scratch, hitSlots, lines);
+                    !found) {
+                    return found;
+                }
+
+                for (usize hit = 0; hit < hitSlots.Size(); ++hit) {
+                    const usize slot = hitSlots[hit];
+                    AssetAliasUse use(*allocator_);
+                    use.line = lines[hit];
+                    Result<void> step = use.alias.TryAssign(entries_[expired[slot]].path.View());
+                    if (step) {
+                        step = AssignDisplayName(
+                            use.file, StringView(childRelative.Data(), childRelative.Size()));
+                    }
+
+                    if (step) {
+                        // 마운트의 표시 폴더를 앞에 붙여 보고한다.
+                        String prefixed(*allocator_);
+                        step = prefixed.TryAppend(layout_->MountLabel(searched));
+                        if (step) {
+                            step = prefixed.TryAppend("Config/");
+                        }
+
+                        if (step) {
+                            step = prefixed.TryAppend(use.file.View());
+                        }
+
+                        if (step) {
+                            use.file = Move(prefixed);
+                        }
+                    }
+
+                    if (step) {
+                        step = report.uses.TryPushBack(Move(use));
+                    }
+
+                    if (!step) {
+                        return step;
+                    }
+
+                    used[slot] = true;
+                }
             }
-        }
 
-        if (report.truncated) {
-            break;
+            if (report.truncated) {
+                break;
+            }
         }
     }
 

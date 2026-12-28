@@ -50,7 +50,9 @@ TEST(EditorFramework_SceneChangeMarkerLists) {
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::removes));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::adds));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::transforms));
+    CHECK(SceneChangeMarkerMarks(&SceneChangeList::instanceGroupUpdates));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::flagUpdates));
+    CHECK(SceneChangeMarkerMarks(&SceneChangeList::sectionStateUpdates));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::skinPoses));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::materialAssignments));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::meshRemoves));
@@ -73,6 +75,9 @@ TEST(EditorFramework_SceneChangeMarkerLists) {
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::terrainRemoves));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::terrainAdds));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::terrainUpdates));
+    CHECK(SceneChangeMarkerMarks(&SceneChangeList::terrainEditorFlagUpdates));
+    CHECK(SceneChangeMarkerMarks(&SceneChangeList::terrainPolyteUpdates));
+    CHECK(SceneChangeMarkerMarks(&SceneChangeList::terrainEditorDisplayUpdates));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::heterogeneousVolumeRemoves));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::heterogeneousVolumeAdds));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::heterogeneousVolumeUpdates));

@@ -2,11 +2,10 @@
 
 #include "BakeLightingReport.h"
 
+#include <AssetCommandlets/AssetCommandletSupport.h>
 #include <AssetCommandlets/ProjectEngineSettings.h>
-#include <AssetDatabase/LogicalPath.h>
 #include <Config/ConfigContext.h>
 #include <MaterialCook/MaterialCookFormats.h>
-#include <ModuleLoader/ModuleLoader.h>
 #include <Platform/File.h>
 #include <Platform/Thread.h>
 #include <StaticLightingTypes/StaticLightingSettings.generated.h>
@@ -21,11 +20,11 @@ namespace BakeLightingRun_cpp {
 
 namespace {
 
-// 레벨에 놓을 수 있는 타입의 모듈이다. 여기와 AssetTypeModules의 의존에 없는 타입이 레벨에 있으면
-// 그 레벨은 굽지 않는다(OpenLevel의 readOnly).
-constexpr StringView LevelTypeModules[] = {"Ignis", "Ai", "ScriptWorld"};
+// 이 명령의 타입이 있는 모듈이다.
+constexpr StringView CommandModule = "Ignis";
 // 세션을 부르는 간격이다. 한 번에 atlas 하나나 Level 하나를 저장하므로 저장에 비해 짧다.
 constexpr uint32 UpdateIntervalMilliseconds = 5;
+constexpr ContextId BakeWorldContext{0x42414b454c49544eull, 1};
 
 int32 ExitCodeOf(LightBakeResult result) noexcept {
     switch (result) {
@@ -95,15 +94,11 @@ Result<int32> BakeLightingRun::Refuse(ErrorCode error, StringView target, String
 
 Result<int32> BakeLightingRun::LoadTypes() noexcept {
     using namespace BakeLightingRun_cpp;
-    for (const StringView module : LevelTypeModules) {
-        const ModuleLoadReport loaded = command_.assets->modules->Load(module);
-        if (!loaded.IsOk()) {
-            return Refuse(loaded.error != ErrorCode::None ? loaded.error : ErrorCode::Unsupported,
-                          module, "cannot start the module");
-        }
-    }
-
-    return Result<int32>::Success(ContinueCommand);
+    // 모르는 타입이 있는 레벨은 굽지 않는다(OpenLevel의 readOnly).
+    auto code = Result<int32>::Success(ContinueCommand);
+    (void)StartLevelTypeModules(output_, allocator_, BakeLightingName, session_, CommandModule,
+                                code);
+    return code;
 }
 
 Result<int32> BakeLightingRun::ReadProjectSettings() noexcept {
@@ -177,8 +172,16 @@ Result<int32> BakeLightingRun::ReadProfile() noexcept {
 }
 
 Result<int32> BakeLightingRun::OpenLevels() noexcept {
-    if (auto opened = world_.Open(session_, command_.assets->settings, worldSettingsType_);
-        !opened) {
+    using namespace BakeLightingRun_cpp;
+    EditorLevelWorldDesc desc;
+    desc.packages = &session_.service->Packages();
+    desc.types = &session_.types.Types();
+    desc.names = &session_.types.Names();
+    desc.settings = command_.assets->settings;
+    desc.worldSettingsType = worldSettingsType_;
+    desc.name = "BakeLighting";
+    desc.context = BakeWorldContext;
+    if (auto opened = world_.Open(desc); !opened) {
         return Refuse(opened.Error(), session_.layout.Root(), "cannot create the bake World");
     }
 
@@ -192,43 +195,15 @@ Result<int32> BakeLightingRun::OpenLevels() noexcept {
     return Result<int32>::Success(ContinueCommand);
 }
 
-bool BakeLightingRun::ResolveLevel(StringView name, AssetId& id, Result<int32>& code) noexcept {
-    if (!name.StartsWith("/", StringComparison::CaseSensitive)) {
-        auto parsed = AssetId::TryParse(name);
-        if (!parsed || parsed.Value().IsNull()) {
-            code = Refuse(ErrorCode::InvalidArgument, name, "not a level path or AssetId");
-            return false;
-        }
-
-        id = parsed.Value();
-        return true;
-    }
-
-    auto path = ParseLogicalPath(allocator_, name);
-    if (!path) {
-        code = Refuse(path.Error(), name, "not a level path or AssetId");
-        return false;
-    }
-
-    auto entry = session_.service->Index().FindByPath(path.Value());
-    if (!entry) {
-        code = Refuse(entry.Error(), name, "no package");
-        return false;
-    }
-
-    id = entry.Value()->id;
-    return true;
-}
-
 Result<int32> BakeLightingRun::OpenLevel(StringView name, bool isMain) noexcept {
     AssetId id;
     auto code = Result<int32>::Success(ContinueCommand);
-    if (!ResolveLevel(name, id, code)) {
+    if (!ResolveAssetArgument(output_, allocator_, BakeLightingName, session_, name, id, code)) {
         return code;
     }
 
     AssetDiagnostic diagnostic;
-    auto opened = world_.OpenLevel(id, isMain, diagnostic);
+    auto opened = world_.OpenLevel(id, isMain, &diagnostic);
     if (!opened) {
         return diagnostic.code == AssetDiagnosticCode::None ||
                        opened.Error() == ErrorCode::OutOfMemory
@@ -287,6 +262,8 @@ LightBakeRequest BakeLightingRun::MakeRequest() noexcept {
     request.supportLowQualityLightmaps = isLowQualitySupported_;
     request.overrides = arguments_.overrides;
     request.threads = arguments_.threads;
+    // 레벨은 저장된 그대로다. 쿠킹이 쓰는 행을 쓰면 메시를 읽지 않아도 셀이 쿠킹과 같다.
+    request.streamingRows = LevelStreamingRowSource::SavedLevel;
     request.skipIfCurrent = arguments_.isOnlyIfStale;
     request.keepIntermediate = arguments_.isKeepingIntermediate;
     request.outputDirectory = outputDirectory_.View();

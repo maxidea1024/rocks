@@ -108,6 +108,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PrefabAsset::classTypes",
+      "id": "1cee289e42cf4b84910485914e6402f3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PrefabAsset::contentRevision",
       "id": "0b3326f0b9ba45c6b06bcb161739cae7",
       "aliases": [],
@@ -166,6 +173,13 @@
       "kind": "field",
       "name": "rocks::PrefabAsset::editorAssetReferences",
       "id": "34da6b1337ee4f8facc27e9945afa9d1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrefabAsset::meshBatchSource",
+      "id": "273e85f2f45b4285806fd6f1c47a238b",
       "aliases": [],
       "retired": false
     },

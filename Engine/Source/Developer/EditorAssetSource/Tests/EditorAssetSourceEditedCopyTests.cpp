@@ -1,5 +1,7 @@
 #include "EditorAssetSourceThreadSupport.h"
 
+#include <AssetTestFixtures/BundleAssets.generated.h>
+#include <AssetTestFixtures/BundleAssets.h>
 #include <Base/InitializerList.h>
 #include <EditorAssetSource/EditorAssetSourceClient.h>
 #include <TestSupport/Test.h>
@@ -15,9 +17,11 @@ constexpr uint64 EditedId = 2980;
 constexpr uint64 FirstDependencyId = 2981;
 constexpr uint64 SecondDependencyId = 2982;
 constexpr uint64 PreviewId = 2983;
+constexpr uint64 ToolId = 2984;
 constexpr StringView EditedPath = "Content/Edited.rasset";
 constexpr StringView FirstDependencyPath = "Content/EditedFirst.rasset";
 constexpr StringView SecondDependencyPath = "Content/EditedSecond.rasset";
+constexpr StringView ToolPath = "Content/EditedTool.rasset";
 constexpr StringView CopyDirectory = "Saved/EditorPreview";
 constexpr StringView FirstCopy = "Saved/EditorPreview/Edited.1.rasset";
 constexpr StringView SecondCopy = "Saved/EditorPreview/Edited.2.rasset";
@@ -52,11 +56,11 @@ struct EditedScene {
     }
 
     // 메모리의 Edited를 PreviewId의 이름으로 relative에 쓰고 미리보기 사본으로 둔다.
-    bool SetPreview(StringView relative) noexcept {
+    bool SetPreview(StringView relative, const AssetCopyUse& use = {}) noexcept {
         AbsolutePath path(thread.scene.env.allocator);
         return Publish(thread.scene, relative, edited, FixedId(PreviewId)) &&
                Absolute(relative, path) &&
-               rig.source->SetPreviewCopy(FixedId(PreviewId), FixedId(EditedId), path.View());
+               rig.source->SetPreviewCopy(FixedId(PreviewId), FixedId(EditedId), path.View(), use);
     }
 
     bool IsReading(StringView relative) noexcept {
@@ -298,6 +302,10 @@ TEST(EditorAssetSource_PreviewCopyIsSeparateAsset) {
     entry = CookEdited(scene, sink);
     REQUIRE(entry != nullptr);
     CHECK(!EntryReferences(*entry, FixedId(FirstDependencyId)));
+    // 사본의 항목만 원본을 가리킨다(EPS20).
+    CHECK(scene.thread.processor.LastCopy() == FixedId(PreviewId));
+    CHECK(scene.thread.processor.LastCopyOf() == FixedId(EditedId));
+    CHECK(scene.thread.processor.LastUse() == AssetCopyUse{});
 
     // 원본의 편집본과 함께: 앞의 사본에는 없는 의존이 원본에만 있다.
     REQUIRE(LinkHard(scene.thread.scene, scene.edited, scene.second));
@@ -309,11 +317,14 @@ TEST(EditorAssetSource_PreviewCopyIsSeparateAsset) {
     REQUIRE(entry != nullptr);
     CHECK(!EntryReferences(*entry, FixedId(SecondDependencyId)));
 
-    REQUIRE(scene.SetPreview(NextPreviewCopy));
+    const AssetCopyUse use{.shownOn = FixedId(FirstDependencyId), .previewNode = Guid{3, 4}};
+    REQUIRE(scene.SetPreview(NextPreviewCopy, use));
     CHECK(!scene.IsReading(PreviewCopy) && scene.IsReading(NextPreviewCopy));
     entry = CookEdited(scene, sink, PreviewId);
     REQUIRE(entry != nullptr);
     CHECK(EntryReferences(*entry, FixedId(SecondDependencyId)));
+
+    CHECK(scene.thread.processor.LastUse() == use);
 
     // 셸 색인이 바뀐 다음에도 남는다.
     CHECK(index.Count() == indexed && index.Revision() == revision);
@@ -325,6 +336,71 @@ TEST(EditorAssetSource_PreviewCopyIsSeparateAsset) {
     CHECK(scene.rig.client->Begin(FixedId(PreviewId), LoadPriority::Normal).Error() ==
           ErrorCode::NotFound);
     CHECK(CookEdited(scene, sink) != nullptr);
+}
+
+// 원본과 타입이 다른 미리보기 사본(함수를 보이는 머티리얼 — MaterialEditor 15.6절): 원본은 쿠킹
+// 대상이 아닌 편집기 전용 에셋이어도 사본은 자기 타입으로 준비된다.
+TEST(EditorAssetSource_PreviewCopyHasOwnType) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    EditedScene scene(env, "source-preview-type");
+    REQUIRE(scene.ready);
+    LinkedAsset tool;
+    tool.object = MakeAsset<asset_fixture::EditorToolAsset>(*env.source, ToolId, tool.package);
+    REQUIRE(!tool.object.IsNull());
+    REQUIRE(Publish(scene.thread.scene, ToolPath, tool));
+    REQUIRE(scene.thread.Reindex());
+    REQUIRE(scene.rig.Open(scene.thread.Config()));
+    CHECK(scene.rig.client->Begin(FixedId(ToolId), LoadPriority::Normal).Error() ==
+          ErrorCode::InvalidArgument);
+
+    REQUIRE(LinkHard(scene.thread.scene, scene.edited, scene.first));
+    AbsolutePath path(env.allocator);
+    REQUIRE(Publish(scene.thread.scene, PreviewCopy, scene.edited, FixedId(PreviewId)));
+    REQUIRE(scene.Absolute(PreviewCopy, path));
+    REQUIRE(scene.rig.source->SetPreviewCopy(FixedId(PreviewId), FixedId(ToolId), path.View(), {}));
+    auto type = scene.rig.client->AssetType(FixedId(PreviewId));
+    REQUIRE(type);
+    CHECK(type.Value() == IdOf<TestAsset>());
+    TestSink sink(env.allocator);
+    const CookedManifestEntry* entry = CookEdited(scene, sink, PreviewId);
+    REQUIRE(entry != nullptr);
+    CHECK(EntryReferences(*entry, FixedId(FirstDependencyId)));
+    CHECK(scene.thread.processor.LastCopyOf() == FixedId(ToolId));
+}
+
+// 저장하지 않은 편집본과 미리보기 사본의 새 의존은 준비 폐포에 든다: 그 의존의 Begin은 새 기록을
+// 만들지 않는다. 편집본을 거두면 저장된 파일의 의존으로 돌아간다.
+TEST(EditorAssetSource_CopyDependenciesJoinClosure) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    EditedScene scene(env, "source-copy-closure");
+    REQUIRE(scene.ready);
+    REQUIRE(scene.rig.Open(scene.thread.Config()));
+    REQUIRE(LinkHard(scene.thread.scene, scene.edited, scene.first));
+    REQUIRE(scene.SetCopy(FirstCopy));
+    REQUIRE(LinkHard(scene.thread.scene, scene.edited, scene.second));
+    REQUIRE(scene.SetPreview(PreviewCopy));
+    // 두 에셋을 요청했을 때의 기록 수다.
+    const auto records = [&](uint64 asset, uint64 dependency) noexcept -> usize {
+        auto first = scene.rig.client->Begin(FixedId(asset), LoadPriority::Normal);
+        auto second = scene.rig.client->Begin(FixedId(dependency), LoadPriority::Normal);
+        if (!first || !second) {
+            return 0;
+        }
+
+        const usize count = ThreadStats(*scene.rig.source).pendingRecords;
+        scene.rig.client->Release(first.Value());
+        scene.rig.client->Release(second.Value());
+        return count;
+    };
+    CHECK(records(EditedId, FirstDependencyId) == 1);
+    CHECK(records(EditedId, SecondDependencyId) == 2);
+    CHECK(records(PreviewId, SecondDependencyId) == 1);
+    // 미리보기 사본과 그 원본은 서로 다른 에셋이다.
+    CHECK(records(PreviewId, EditedId) == 2);
+    REQUIRE(scene.rig.source->ClearEditedCopy(FixedId(EditedId)));
+    CHECK(records(EditedId, FirstDependencyId) == 2);
 }
 
 // 미리보기 사본의 호출 규칙: 색인에 있는 id, 편집본과 겹침, 없는 원본, 자기 자신, 빈 값.

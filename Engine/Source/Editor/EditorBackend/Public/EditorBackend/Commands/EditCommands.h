@@ -6,6 +6,7 @@
 #include <Core/Text/StringView.h>
 #include <EditorBackend/Commands/CommandTypes.h>
 #include <EditorBackend/Documents/EditDocuments.h>
+#include <EditorBackend/Selection/SelectionTypes.h>
 #include <Object/PropertyPath.h>
 
 namespace rocks::editor {
@@ -148,6 +149,24 @@ public:
     CommandResult ResetToDefault(const CommandHeader& header, Span<const ObjectHandle> targets,
                                  PropertyPath path, StringView title = {}) noexcept;
 
+    // targets의 path에 있는 저장되는 객체 참조(SoftEntityId)가 object를 가리키게 한다(18.6절 명령
+    // 표, 29장 ST6d16). object가 null이면 비운다. path는 그 값까지의 경로다(필드, struct 멤버, 배열
+    // 원소 Index, Map 값 Key). object는 Actor나 그 아래 객체이고 대상과 다른 Level에 있어도 된다.
+    // 저장되는 값은 대상이 속한 Level에 따라 다르므로 명령이 대상마다 만든다. 값 전체가 한 번에
+    // 바뀐다. 이미 그 값인 대상은 쓰지 않고, 모두 그렇다면 기록 없이 Success다. 필드의
+    // AllowedTypes는 보지 않는다(고르는 쪽이 지킨다).
+    //
+    // 거부: 값이 SoftEntityId가 아님 TypeMismatch, World 문서가 아님 TypeMismatch(Unsupported),
+    // object가 이 World의 Actor나 그 아래 객체가 아님 InvalidValue(InvalidArgument, 대상 색인).
+    // 나머지는 SetProperty의 1–6단계와 8단계다. title은 자기 범위 제목이다(비면 "Set Reference").
+    //
+    // 사용 예(고른 Component들이 지형 Actor를 가리키게):
+    //   auto result = commands.SetEntityReference(header, components, path.View(), terrain,
+    //                                             "Edit Terrain");
+    CommandResult SetEntityReference(const CommandHeader& header, Span<const ObjectHandle> targets,
+                                     PropertyPath path, ObjectHandle object,
+                                     StringView title = {}) noexcept;
+
     // 함수 편집이다(18.6절 명령 표 — MeshEditor MXR7, UE FScopedTransaction + UObject::Modify +
     // 직접 쓰기). 경로 값 하나로 나타낼 수 없는 고치기(정렬된 테이블에 항목 넣기, 여러 필드를 함께
     // 고치는 함수)를 undo 하나로 한다. fields는 apply가 고칠 최상위 필드
@@ -166,9 +185,11 @@ public:
     // 패키지도 중첩 묶음에서는 dirty로 남을 수 있다(UE Modify와 같다).
     //
     // 거부: 빈 fields·상한 초과·영 ID·같은 필드 둘·묶이지 않은 apply InvalidValue(InvalidArgument),
-    // 풀리지 않는 필드 UnknownField, 노출이 Edit가 아님·ReadOnly·setter 필드(apply는 setter를
+    // 풀리지 않는 필드 UnknownField, DisplayOnly·ReadOnly·setter 필드(apply는 setter를
     // 지나지 않는다 — 같은 값 생략·Apply·통지가 setter에 있다)·canEdit 거부 NotEditable, EnableIf
-    // 거짓 Disabled. 7단계 CheckEdit는 값 검사라 보지 않는다.
+    // 거짓 Disabled. 다만 조건이 읽는 필드가 fields에 함께 있으면 그 EnableIf는 보지 않는다(켜면서
+    // 값을 쓰는 편집 — apply가 조건까지 정한다). 7단계 CheckEdit는 값 검사라 보지 않는다. 화면에
+    // 내놓지 않은 필드(노출 None — 도구가 다루는 레이어 스택 등)는 받는다.
     // title은 자기 범위 제목이다(비면 "Edit Fields" — UE 글이 있으면 그것을 준다).
     //
     // 사용 예(섹션 정보 테이블에 항목 넣기 — MeshEditor 7.3절):
@@ -198,6 +219,20 @@ public:
     // "Clicking Background"·사각형 "Marquee Select", 18.6절 개정 23).
     CommandResult Select(const CommandHeader& header, const SelectionEdit& edit,
                          StringView title = {}) noexcept;
+
+    // Select가 새로 고르려는 대상마다 물을 함수를 단다(Docs/Design/RocksStrata 51장 51.8절 — 편집
+    // 모드의 선택 막기). 하나만 둘 수 있고 빈 Delegate를 주면 뗀다. 거부된 대상만 빠지고 결과의
+    // selection.refused로 센다. 모두 거부되면 선택은 그대로이고 결과는 성공이다(까닭은 거르는 쪽이
+    // 알린다). 묻지 않는 것: 이미 고른 대상, 빼기, 실행 취소, 새로 만든 Actor를 고르기
+    // (WorldCommands). 부르는 쪽은 자기가 사라지기 전에 떼야 한다. 거르는 함수 안에서 부르면 안
+    // 된다.
+    //
+    // 사용 예:
+    //   commands.SetSelectionFilter(SelectionFilter::CreateLambda(
+    //       [this](DocumentId document, ObjectHandle object) noexcept {
+    //           return AllowsSelection(document, object);
+    //       }));
+    void SetSelectionFilter(SelectionFilter&& filter) noexcept;
 
     // 끌기를 시작한다(18.6절 명령 표 — 기록부 토큰을 열고 InteractiveEdit::Begin). 결과의
     // transactionId가 끌기 번호다(뒤 Update·Commit·Cancel의 header.transactionId). 끝날 때까지 그
@@ -249,6 +284,7 @@ private:
     Allocator& allocator_;
     EditDocuments& documents_;
     Array<UniquePtr<Drag>> drags_;
+    SelectionFilter selectionFilter_;
 };
 
 } // namespace rocks::editor

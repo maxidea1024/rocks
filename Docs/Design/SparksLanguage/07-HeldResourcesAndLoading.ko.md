@@ -6,7 +6,7 @@
 
 1. **담아야 만들 수 있다.** 유지 자원은 지역 변수(`var`·`let`)의 선언 초기값(`?? return` 포함) 또는 필드·`var` 지역 변수 대입의 우변에서만 생성할 수 있다. 필드 초기값에서는 만들 수 없으므로 유지 자원 필드는 `var` `T?`뿐이다. 로딩 요청은 지역 변수에만 담는다(§7.3). `await`의 피연산자나 `All`·`Race`의 인자로 바로 쓰면 대기가 끝날 때까지 그 실행이 보관한다. 결과를 버리면(`_ =` 포함) "멈출 방법이 없다"는 오류다. 일회성 효과(`World.Audio.PlayAt`)는 handle 없이 호출한다.
 2. **변수가 끝나면 멈춘다.** 필드나 `var` 지역 변수에 새 값·`null`을 넣을 때, 지역 변수의 블록을 떠날 때(`return`·`break`·`?? Exit`·fault·취소 포함, 반복문은 회차마다), 객체가 비활성화·종료될 때 멈춘다. 같은 블록의 지역 자원은 선언 역순으로 멈춘다.
-3. **옮길 수 없다.** 복사, 다른 이름으로 옮기기(`if (let)`, 담긴 변수를 좌변으로 한 `??`, 대입), 배열·Map·struct·이벤트 인자·함수 인자(native 포함, `All`·`Race`의 인자로 기다리는 경우 제외)·반환값·다른 객체·`@save`/`@edit`/`@net` 필드 보관은 오류다. 쓸 때는 담긴 변수의 멤버를 호출한다(`Hum?.Pause()`).
+3. **옮길 수 없다.** 복사, 다른 이름으로 옮기기(`if (let)`, 담긴 변수를 좌변으로 한 `??`, 대입), 배열·Map·struct·이벤트 인자·함수 인자(`All`·`Race`의 인자로 기다리는 경우와 아래의 빌려 주기는 제외)·반환값·다른 객체·`@save`/`@edit`/`@net` 필드 보관은 오류다. 쓸 때는 담긴 변수의 멤버를 호출한다(`Hum?.Pause()`).
 
 유지 자원(클래스 본문 일부):
 
@@ -20,6 +20,7 @@ on Enable() { Hum = World.Audio.StartLoop(EngineCue, Owner); }   // 새 자원�
 fn Quiet() { Hum?.Pause(); }                                      // 담긴 자리에서 호출
 ~~~
 
+- **빌려 주기(SD104).** 엔진 함수가 매개변수를 유지 자원 타입으로 선언했으면 담은 이름을 인자로 준다(`Page?.Draw(Ink)`). 부르는 동안만 빌려 주므로 자원은 여전히 담은 변수가 끝날 때 멈춘다. 함수가 호출 뒤에도 써야 하면 C++ 쪽이 자기 몫의 사용자를 따로 잡는다. Sparks 함수에는 줄 수 없다.
 - 대입 순서는 새 자원 획득 → 이전 자원 해제 → 저장이다. 유지 자원 획득 API는 `T?`를 반환하고 유지 자원 필드는 `T?`로 선언한다. 획득이 할당량·예산·비활성 상태로 실패하면 결과는 `null`이며 이전 자원은 해제되고 디버거에 보고한다.
 - 지역 유지 자원을 얻은 지점부터 블록 끝까지 어느 경로에도 `await`가 없으면 오류다. 그 자원은 같은 스크립트 단계 안에서 멈추기 때문이다. 수정 예는 계속 유지하려면 필드에 담기, 정해진 시간만 유지하려면 블록 안에서 `await Delay(...)`다.
 - Disable·Detach가 해제한 필드는 `null`이 된다. 다시 획득하는 것은 사용자 코드이며 `on Enable`에서 한다.
@@ -28,7 +29,7 @@ fn Quiet() { Hum?.Pause(); }                                      // 담긴 자�
 
 ### 7.2 에셋 참조
 
-- **하드 참조** `@edit var OpenSound: SoundAsset = Asset("...")`: 이 클래스를 사용하는 prefab·셀의 의존성으로 함께 로드된다(스크립트 모듈의 의존성이 아니다). 엔진 표현은 `SoftObjectRef<T>` 필드와 instance가 보유하는 `AssetLease`이며, "하드"는 그 World 데이터를 담는 레벨·prefab 패키지의 Dependencies(Hard)로 나타낸다(AssetSystem 6.3절 — World 객체는 에셋을 `ObjectRef`로 가리킬 수 없다). 함수 본문의 하드 `Asset(...)` 리터럴도 같은 방식으로 클래스의 의존성이 된다. instance override가 값을 바꾸면 바뀐 에셋이 의존성이 된다. null이 아니다. 필드 초기값의 참조는 클래스 기본값 레코드에 들어가며, override하지 않은 값의 레코드 참조도 패키지 Dependencies에 넣고 로드 대조도 기준 적용 결과로 한다 — 이 의존 수집이 L2의 선행 조건이며 그 전에는 레코드의 참조 기본값(Soft 포함)이 null만 허용된다([RuntimeClassMetadata](../RuntimeClassMetadata.ko.md) '클래스 기본값 결정'). 하드 참조를 담는 패키지 밖에서 만든 instance(`World.SpawnActor` 등)는 그 에셋이 상주가 아니면 값을 쓰는 자리(엔진 함수 인자·`World.Spawn`)에서 실패한다 — 먼저 `Soft<T>`로 로드하거나 그 에셋을 담는 prefab으로 만든다(ScriptRuntime 25장 29.27절 c-D6).
+- **하드 참조** `@edit var OpenSound: SoundSource = Asset("...")`: 이 클래스를 사용하는 prefab·셀의 의존성으로 함께 로드된다(스크립트 모듈의 의존성이 아니다). 엔진 표현은 `SoftObjectRef<T>` 필드와 instance가 보유하는 `AssetLease`이며, "하드"는 그 World 데이터를 담는 레벨·prefab 패키지의 Dependencies(Hard)로 나타낸다(AssetSystem 6.3절 — World 객체는 에셋을 `ObjectRef`로 가리킬 수 없다). 함수 본문의 하드 `Asset(...)` 리터럴도 같은 방식으로 클래스의 의존성이 된다. instance override가 값을 바꾸면 바뀐 에셋이 의존성이 된다. null이 아니다. 필드 초기값의 참조는 클래스 기본값 레코드에 들어가며, override하지 않은 값의 레코드 참조도 패키지 Dependencies에 넣고 로드 대조도 기준 적용 결과로 한다 — 이 의존 수집이 L2의 선행 조건이며 그 전에는 레코드의 참조 기본값(Soft 포함)이 null만 허용된다([RuntimeClassMetadata](../RuntimeClassMetadata.ko.md) '클래스 기본값 결정'). 하드 참조를 담는 패키지 밖에서 만든 instance(`World.SpawnActor` 등)는 그 에셋이 상주가 아니면 값을 쓰는 자리(엔진 함수 인자·`World.Spawn`)에서 실패한다 — 먼저 `Soft<T>`로 로드하거나 그 에셋을 담는 prefab으로 만든다(ScriptRuntime 25장 29.27절 c-D6).
 - **소프트 참조** `Soft<T>`: AssetId만 가진다. 빈 값이 없으므로 선택 값은 `Soft<T>?`로 쓴다(SD19). `T`가 필요한 자리에 쓰면 오류이며 빠른 수정이 `try await X.Load()`를 삽입한다.
 - prefab·PrimaryAsset별 하드 의존 크기 예산을 두고 초과하면 쿡 오류다. 셀 경계를 넘는 하드 edge도 쿡이 진단한다(전체 계획 §10.2).
 - 로드한 결과 `T`는 lease를 공유하는 복사 가능한 값이며, 보관하는 동안 상주를 유지한다. `@net`·RPC·`@save`에는 `T`를 둘 수 없고 `Soft<T>`를 쓴다(빠른 수정 제공).
@@ -82,10 +83,10 @@ async fn LoadPreviews() {                          // 진행률이 필요할 때
 ### 7.6 생성·이동·travel·스트리밍
 
 - **생성:** `World.Spawn(prefab, at)`은 상주한 prefab만 받으며 Prefab의 instancing 경로(ConstructionContext, 미공개 graph rollback)로 생성한다 — 엔진 `World::SpawnActor`에는 아직 prefab·transform 인자가 없으므로 Prefab PF 단계가 선행 조건이다. 한 실행 조각에서 1,024개, 한 스크립트 단계에서 8,192개를 넘으면 `BudgetExceeded`다(§8.4). 소프트 prefab은 `let p = try await DoorRef.Load(); let door = try World.Spawn(p, at);`로 쓴다. 생성된 Actor는 prefab 의존 묶음의 lease를 스스로 보유하므로 `p`가 사라져도 prefab이 해제되지 않는다.
-- **이동:** `try await Owner.Teleport(position)`은 목적지 prefetch·commit gate를 내부에서 처리하고 관심을 streaming source로 이관한다(전체 계획 §10.2). 직접 prefetch(`World.Prefetch`)는 full이다.
+- **이동:** `try await Owner.Teleport(location, rotation)`은 목적지 셀을 먼저 읽게 하고, 셀이 World에 들어온 뒤 옮긴다. 옮긴 뒤에는 플레이어의 스트리밍 소스가 따라올 때까지 목적지 셀을 붙든다(전체 계획 §10.2). 스트리밍하지 않는 맵에서는 바로 옮긴다. 목적지가 막혔으면 가까운 빈자리에 놓고, 빈자리가 없으면 옮기지 않고 `Failed`다. 목적지 셀을 읽지 못하면 옮기지 않고 `LoadFailed`다. 서버·단독 실행 전용이다(클라이언트는 `NotAuthority`). 셀을 미리 읽어만 두려면 `World.Prefetch(location, radius)`가 주는 `StreamingHold`를 쥔다(full). 놓으면 셀이 내려간다.
 - **travel:** `Session.Travel(map): Result<void>`은 서버·단독 실행 전용이며 기다리지 않고 요청만 접수한다. 클라이언트 호출은 `NotAuthority`, 중복 호출은 `AlreadyTraveling`이다. 이전 World에 속한 호출 실행은 World 종료 취소로 끝나며 fault로 보고하지 않는다. 로딩 화면은 엔진이 프로젝트 설정으로 관리하여 PrepareDestination에 표시하고 새 World의 초기 준비 mask가 충족된 뒤 숨긴다(전체 계획 §10.3). 직접 제어하는 로딩 화면·seamless travel은 full이다.
 - **다른 셀의 Actor:** `@edit var Target: Door?`가 다른 셀의 Actor를 가리키면 SoftEntityId로 저장되고, 셀이 상주할 때 자동 해석되며 unload되면 null이다. `on Target.Opened()` 연결도 이를 따른다. 셀 unload는 그 셀 객체들의 정상 Disable·Destroy(§5.1 종료 경로 표)이며 scope revoke가 아니다.
-- **data layer(full):** `World.SetDataLayer(layer, DataLayerState.Active)`는 서버 전용이며 복제·저장되는 World 상태다. 준비는 `await World.DataLayerReady(layer)`로 기다린다. late join 클라이언트는 현재 상태를 받는다.
+- **월드 층:** `World.SetLayer(layer, WorldLayerState.Activated)`는 full이고 서버·단독 실행 전용이다. `World.LayerState(layer)`로 읽고, 준비는 `await World.LayerReady(layer)`로 기다린다(core도 된다). `on Start`에서 쓸 수 있다. 복제는 네트워크 단계가 넣는다. 그때 late join 클라이언트는 현재 상태를 받는다.
 - **컷씬 준비:** `await World.Sequencer.Prepare(seq)`는 shot 예측으로 texture mip·오디오 chunk를 미리 상주시킨다. 일반 로드의 준비 mask에는 이것이 포함되지 않는다(전체 계획 §9.5).
 
 ### 7.6 저장(`Saves`)
@@ -111,7 +112,7 @@ class Progress : WorldService {
 - `Load`·`LoadOrNew`·`Save`·`Exists`·`Delete`·`List`는 요청 handle을 돌려주며 §7.3의 규칙을 모두 따른다. 값이 없는 `Save`·`Delete`는 `LoadRequest<void>`이고 `await`의 결과는 `Result<void>`다. 요청을 만드는 것은 실패하지 않는다.
 - `Save`는 부른 순간의 값을 담는다. 돌아온 뒤 객체를 바꿔도 그 저장은 달라지지 않는다. 요청은 순서대로 처리하므로 저장 뒤의 읽기는 그 저장을 본다.
 - 실행이 취소되거나 handle을 놓아도 저장과 지우기는 끝까지 한다. 읽기 결과는 버린다.
-- `SaveAndForget`은 결과를 받지 않는 저장이다. 기다릴 수 없는 `on Disable`·`on Destroy`의 마지막 저장에 쓴다. 실패는 로그에 남는다. `Save`의 결과를 버리는 것은 S0901이다.
+- `SaveAndForget`은 결과를 받지 않는 저장이다. 기다릴 수 없는 `on Disable`·`on Destroy`의 마지막 저장에 쓴다. 실패는 로그에 남는다. `Save`의 결과를 버리는 것은 S0901이다. S0901의 수정 예는 `Save`에만 `SaveAndForget`을 권하고, `RestoreWorld`에는 맵을 열기 전에 기다리라고 한다.
 - `LoadOrNew`는 저장이 없을 때만 새 객체를 만든다. 깨진 저장은 오류이므로 새 저장으로 덮이지 않는다.
 - 저장 객체는 스크립트의 어느 필드·지역 변수·컨테이너가 가리키는 동안 산다. 그 밖의 수명 규칙(§4.3)은 같다. World가 끝나면 사라지므로 새 World에서 다시 읽는다.
 - 오류: `NotFound`(저장이 없음), `InvalidArgument`(슬롯 이름 규칙 — 영문자·숫자·`_`·`-` 1–64자), `Unsupported`(더 새로운 게임의 저장), `LoadFailed`(깨짐·읽기 실패), `Failed`(쓰기·지우기·목록 실패).

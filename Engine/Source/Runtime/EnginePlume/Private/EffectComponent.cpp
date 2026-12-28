@@ -22,6 +22,7 @@
 #include <Plume/PlumeBounds.h>
 #include <Plume/PlumeExecutionState.h>
 #include <Plume/PlumeInstanceSimSettings.h>
+#include <Plume/PlumePortTickGroups.h>
 #include <Plume/PlumeResetMode.h>
 #include <Plume/PlumeSystem.generated.h>
 #include <Plume/PlumeSystemInstance.h>
@@ -143,8 +144,11 @@ PlumeBounds ToBounds(const Optional<Box<double>>& stored) noexcept {
 
 EffectComponent::EffectComponent(Allocator& allocator) noexcept
     : SceneComponent(allocator), parameterOverrides_(allocator),
-      parameterOverrideObjects_(allocator), systemFinished(allocator), system_(allocator),
-      emitterBounds_(allocator), objectSlots_(allocator) {
+      parameterOverrideObjects_(allocator), userPortOverrideNames_(allocator),
+      userPortOverrideObjects_(allocator), systemFinished(allocator), system_(allocator),
+      emitterBounds_(allocator), objectSlots_(allocator), worldObjects_(allocator),
+      userPortOverrideRuntimes_(allocator), userPortTable_(allocator),
+      retiredUserPorts_(allocator) {
     // solo 보조 tick이다(8.23절 — 걸기는 solo 활성 때).
     DeclareTickFunction(EffectSoloTickFunction);
 }
@@ -176,6 +180,8 @@ void EffectComponent::ChangeSystem(bool wasActive, bool resetOverrides) noexcept
     DestroyInstance();
     ReleaseSystem();
     data_ = SharedPtr<const PlumeSystemRuntimeData>();
+    // 실행 설정이 없으니 User 포트 override 실행 객체를 뗀다(새 실행 설정이 다시 만든다).
+    RebuildUserPortRuntimes();
     awaitingReady_ = false;
     awaitingReset_ = false;
     loadFailed_ = false;
@@ -185,10 +191,14 @@ void EffectComponent::ChangeSystem(bool wasActive, bool resetOverrides) noexcept
     }
 
     if (resetOverrides) {
-        // 객체 lease를 놓고(저장소 되돌림은 인스턴스가 이미 없다) override 둘을 함께 비운다.
+        // World 객체 값을 먼저 비우고(객체 되돌림이 그 이름을 건너뛰지 않게 — 9.15.4절), 객체
+        // lease를 놓고(저장소 되돌림은 인스턴스가 이미 없다) override 둘과 User 포트 override를
+        // 함께 비운다(9.10.7절).
+        worldObjects_.Clear();
         ReleaseObjectLoads();
         parameterOverrides_.Clear();
         parameterOverrideObjects_.Clear();
+        ClearUserPortOverrides();
     }
 
     if (IsRegistered()) {
@@ -210,8 +220,10 @@ EffectComponent::ApplyLoadedSystem(AssetId requested,
 
     data_ = Move(data);
     loadFailed_ = false;
-    // 선언을 알게 됐으니 객체 slot의 기대 타입·거절을 다시 맞춘다(10.17.4절 — 활성 전).
+    // 선언을 알게 됐으니 객체 slot의 기대 타입·거절을 다시 맞추고 User 포트 override 실행 객체를
+    // 새 실행 설정으로 다시 만든다(10.17.4절·9.10.7절 — 활성 전).
     SyncObjectLoads(IsRegistered());
+    RebuildUserPortRuntimes();
     if (awaitingReady_) {
         const bool reset = awaitingReset_;
         awaitingReady_ = false;
@@ -234,14 +246,7 @@ void EffectComponent::Activate(bool reset) noexcept {
     //    않으므로 파괴한다(UE NC 1324–1333).
     PlumeWorldSubsystem* subsystem = Subsystem();
     if (subsystem == nullptr || subsystem->IsCleanedUp()) {
-        if (autoDestroy && HasWorld()) {
-            if (auto destroyed = Destroy(); !destroyed) {
-                Log::Warning(LogEnginePlume,
-                             "Effect component that can not activate was not destroyed ({Error})",
-                             ErrorCodeName(destroyed.Error()));
-            }
-        }
-
+        DestroyIfUnplayable();
         return;
     }
 
@@ -260,6 +265,8 @@ void EffectComponent::Activate(bool reset) noexcept {
         Log::Warning(LogEnginePlume,
                      "Effect component was not activated: Plume system {Asset} failed to load",
                      system_.asset);
+        // 완료가 오지 않으므로 여기서 없앤다.
+        DestroyIfUnplayable();
         return;
     }
 
@@ -298,6 +305,9 @@ void EffectComponent::Activate(bool reset) noexcept {
     if (instance == nullptr) {
         PlumeInstanceSimSettings settings;
         settings.randomSeedOffset = randomSeedOffset;
+        // Export 포트 handler가 받는 시스템 자산이다(Docs/Design/Plume/09-DataPorts/
+        // 09.15-Pu8f4ExportPort.ko.md 9.15.5절).
+        settings.systemAsset = GetSystem().asset;
         if (useWarmup) {
             settings.warmupTickCount = warmupOverride.Value().tickCount;
             settings.warmupTickDelta = warmupOverride.Value().tickDelta;
@@ -307,6 +317,12 @@ void EffectComponent::Activate(bool reset) noexcept {
         Array<PlumeSimUserParameter> userValues(parameterOverrides_.GetAllocator());
         ResolveOverrides(userValues);
         settings.userValues = userValues.View();
+        // User 포트는 override 실행 객체, 없으면 실행 설정 기본값이다(9.10.7절 — 실행 객체는
+        // 인스턴스를 지운 뒤에 놓는다). 테이블을 만들지 못했으면(Warning을 냈다) 기본값이다.
+        ApplyUserPorts();
+        settings.userPorts = userPortTable_.Size() == data_->userPorts.Size()
+                                 ? userPortTable_.View()
+                                 : data_->userPorts.View();
         settings.ownerVelocity = ActivationOwnerVelocity();
         if (auto transform = TryWorldTransform()) {
             settings.transform = transform.Value();
@@ -322,8 +338,10 @@ void EffectComponent::Activate(bool reset) noexcept {
         owner.component = Handle();
         owner.onComplete = &EffectComponent::OnEffectComplete;
         owner.phaseOf = &EffectComponent::PhaseOfEffect;
+        // 더할 때의 phase는 포트 데이터 전 값이라 경고하지 않는다(아래 다시 계산이 한 번 경고한다).
+        const uint32 addedPhase = ComputePhase(false);
         activating_ = true;
-        auto added = subsystem->AddEffect(data_, CalculatePhase(), owner, settings);
+        auto added = subsystem->AddEffect(data_, addedPhase, owner, settings);
         activating_ = false;
         if (!added) {
             // 인스턴스 없는 활성은 완료다(UE 인스턴스 없음 → OnSystemComplete(true) — PUD176).
@@ -337,6 +355,15 @@ void EffectComponent::Activate(bool reset) noexcept {
         effectData_ = data_.Get();
         // 더하기가 활성 1이다(PlumeWorldSubsystem::AddEffect).
         activation_ = 1;
+        // 인스턴스의 포트 tick 그룹으로 phase를 다시 정한다(9.10.8절 — 부모 읽기·포트 충돌 경고는
+        // 여기서 한 번). solo는 아래 UpdateSoloMode가 정하므로 아직 묶음 phase다.
+        if (const uint32 phase = CalculatePhase(); phase != addedPhase) {
+            if (auto set = subsystem->SetEffectPhase(effect_, phase); !set) {
+                Log::Warning(LogEnginePlume, "Effect of {System} phase was not changed ({Error})",
+                             data_->name.View(), ErrorCodeName(set.Error()));
+            }
+        }
+
         instance = Instance();
         if (instance != nullptr && fixedBounds_.HasValue()) {
             ApplyInstanceValues(*instance, useWarmup);
@@ -366,6 +393,10 @@ void EffectComponent::Activate(bool reset) noexcept {
             Log::Warning(LogEnginePlume, "Effect of {System} was not reset ({Error})",
                          data_->name.View(), ErrorCodeName(activated.Error()));
         }
+
+        // 다시 활성의 warmup이 넣은 미룬 호출을 보낸다(subsystem이 이 활성의 끝을 모른다 —
+        // 9.15.5절). 무리 tick 안이면 WrongContext이고 phase 항목 끝이 보낸다.
+        (void)subsystem->DeliverDeferredCalls();
     }
 
     // 9) solo 모드를 정하고 solo면 보조 tick을 건다(UE ActivateInternal 끝 — 8.23절). 아래에서
@@ -476,36 +507,52 @@ uint32 EffectComponent::ComputePhase(bool warn) const noexcept {
     }
 
     // 선행은 부착 부모 주 tick 설정이다(등록·사용 여부와 관계없이 설정 값 — UE
-    // max(TickGroup, EndTickGroup), Late hook이면 LateUpdate와 비교).
+    // max(TickGroup, EndTickGroup), Late hook이면 LateUpdate와 비교). 부모가 없거나 읽지 못하면
+    // PrePhysics에서 시작한다.
+    uint32 phase = PlumePrePhysicsPhase;
     const ObjectHandle parent = Parent();
-    if (parent.IsNull() || !HasWorld()) {
-        return PlumePrePhysicsPhase;
-    }
+    if (!parent.IsNull() && HasWorld()) {
+        TickPhase prerequisite = TickPhase::PrePhysics;
+        auto read =
+            GetWorld().With<Component>(parent, [&prerequisite](Component& component) noexcept {
+                const TickSettings& settings = component.GetTickSettings();
+                prerequisite = settings.phase;
+                if (settings.lateTick && static_cast<uint32>(TickPhase::LateUpdate) >
+                                             static_cast<uint32>(prerequisite)) {
+                    prerequisite = TickPhase::LateUpdate;
+                }
 
-    TickPhase prerequisite = TickPhase::PrePhysics;
-    auto read = GetWorld().With<Component>(parent, [&prerequisite](Component& component) noexcept {
-        const TickSettings& settings = component.GetTickSettings();
-        prerequisite = settings.phase;
-        if (settings.lateTick &&
-            static_cast<uint32>(TickPhase::LateUpdate) > static_cast<uint32>(prerequisite)) {
-            prerequisite = TickPhase::LateUpdate;
-        }
-
-        return Result<void>::Success();
-    });
-    if (!read) {
-        // 프레임마다 다시 보는 계산은 경고하지 않는다(같은 원인은 활성 때 이미 경고했다 — 8.23절).
-        if (warn) {
+                return Result<void>::Success();
+            });
+        if (read) {
+            phase = NextPhaseAfter(prerequisite);
+        } else if (warn) {
+            // 프레임마다 다시 보는 계산은 경고하지 않는다(같은 원인은 활성 때 이미 경고했다 —
+            // 8.23절).
             Log::Warning(LogEnginePlume,
                          "Effect phase uses PrePhysics: the attach parent tick settings were not "
                          "read ({Error})",
                          ErrorCodeName(read.Error()));
         }
-
-        return PlumePrePhysicsPhase;
     }
 
-    return NextPhaseAfter(prerequisite);
+    // 포트 tick 그룹 요구가 phase를 올린다(9.10.8절, UE CalculateTickGroup — clamp 전 min > max면
+    // 경고하고 Plume 범위로만 clamp한다). 인스턴스(포트 데이터)가 없으면 제한 없음이다.
+    const PlumeSystemInstance* instance = CurrentInstance();
+    if (instance == nullptr) {
+        return phase;
+    }
+
+    const PlumePortTickGroups groups = instance->PortTickGroups();
+    const uint32 required = math::Max(phase, groups.first);
+    const uint32 clamped = math::Min(required, PlumePreRenderPhase);
+    if (warn && required > groups.last) {
+        Log::Warning(LogEnginePlume,
+                     "Effect ports require conflicting phases {First} and {Last}; using {Phase}",
+                     required, groups.last, clamped);
+    }
+
+    return clamped;
 }
 
 bool EffectComponent::IsReadyToStart() const noexcept {
@@ -555,8 +602,12 @@ void EffectComponent::OnUnregister() noexcept {
     // 요청은 하지 않는다.
     DestroyInstance();
     ReleaseSystem();
+    // World 객체 값은 그 World의 handle이라 비운다(9.15.4절 — 에셋 override는 레벨에 남는다).
+    worldObjects_.Clear();
     ReleaseObjectLoads();
     data_ = SharedPtr<const PlumeSystemRuntimeData>();
+    // override 객체는 남기고(레벨에 저장된다) 실행 객체만 뗀다.
+    RebuildUserPortRuntimes();
     awaitingReady_ = false;
     awaitingReset_ = false;
     DestroyEffectActor();
@@ -569,11 +620,13 @@ void EffectComponent::DestroyEffectActor() noexcept {
     }
 
     // 이 컴포넌트만 파괴될 때다(편집 World도 파괴 때 OnUnregister를 받는다 — OnDestroy는 깨어난
-    // 객체만 받는다). Actor가 이미 파괴 대기면(Actor와 함께 정리·World 끝) 할 것이 없다.
+    // 객체만 받는다). Actor가 이미 파괴 대기면(Actor와 함께 정리·World 끝) 할 것이 없다. 서버가
+    // 살려 둔 Actor는 서버가 없앤다.
     World& world = GetWorld();
     const ObjectHandle owner = GetOwner();
     const ObjectHandle self = Handle();
-    if (owner.IsNull() || !world.IsPendingDestroy(self) || world.IsPendingDestroy(owner)) {
+    if (owner.IsNull() || !world.IsPendingDestroy(self) || world.IsPendingDestroy(owner) ||
+        world.IsActorHeldByServer(owner)) {
         return;
     }
 
@@ -637,8 +690,8 @@ void EffectComponent::Complete() noexcept {
     }
 
     // 받는 함수가 이미 파괴했을 수 있다(World 장부로 다시 본다).
-    (void)world.With<EffectComponent>(self, [](EffectComponent& component) noexcept {
-        if (auto destroyed = component.Destroy(); !destroyed) {
+    (void)world.With<EffectComponent>(self, [&](EffectComponent&) noexcept {
+        if (auto destroyed = world.DestroyFinishedComponent(self); !destroyed) {
             Log::Warning(LogEnginePlume, "Completed effect component was not destroyed ({Error})",
                          ErrorCodeName(destroyed.Error()));
         }
@@ -678,6 +731,19 @@ void EffectComponent::DestroyInstance() noexcept {
             Log::Warning(LogEnginePlume, "Effect instance was not removed ({Error})",
                          ErrorCodeName(removed.Error()));
         }
+    }
+}
+
+void EffectComponent::DestroyIfUnplayable() noexcept {
+    // 편집하는 레벨에 놓은 이펙트는 시스템이 깨졌어도 지우지 않는다. 고치면 다시 쓴다.
+    if (!autoDestroy || !HasWorld() || GetWorld().Kind() == WorldKind::Editor) {
+        return;
+    }
+
+    if (auto destroyed = GetWorld().DestroyFinishedComponent(Handle()); !destroyed) {
+        Log::Warning(LogEnginePlume,
+                     "Effect component that can not activate was not destroyed ({Error})",
+                     ErrorCodeName(destroyed.Error()));
     }
 }
 
@@ -1086,6 +1152,22 @@ const PlumeSimUserParameter* EffectComponent::FindDeclared(StringView name) cons
     return nullptr;
 }
 
+usize EffectComponent::FindWorldObject(StringView name) const noexcept {
+    NamePool* names = HasWorld() ? GetWorld().Objects().Names() : nullptr;
+    if (names == nullptr) {
+        return IndexNone;
+    }
+
+    for (usize index = 0; index < worldObjects_.Size(); ++index) {
+        auto lease = names->Acquire(worldObjects_[index].name);
+        if (lease && SameUserName(lease.Value().View(), name)) {
+            return index;
+        }
+    }
+
+    return IndexNone;
+}
+
 usize EffectComponent::FindOverride(StringView name) const noexcept {
     if (!HasWorld()) {
         return IndexNone;
@@ -1157,7 +1239,7 @@ PlumeSystemInstance* EffectComponent::CurrentInstance() const noexcept {
 }
 
 void EffectComponent::ResolveOverrides(Array<PlumeSimUserParameter>& resolved) const noexcept {
-    if (parameterOverrides_.IsEmpty() || !HasWorld()) {
+    if (!HasWorld()) {
         return;
     }
 
@@ -1181,9 +1263,8 @@ void EffectComponent::ResolveOverrides(Array<PlumeSimUserParameter>& resolved) c
             error = ErrorCode::NotFound;
         } else if (PlumeTypeRegistry::Layout(declared->type)->typeClass ==
                    PlumeTypeClass::DataPort) {
-            // 포트 값(인스턴스마다 사본)은 PU15 전까지 넣지 않는다(10.17.4절 — 활성 전체를 막지
-            // 않게 그 항목만 뺀다).
-            error = ErrorCode::Unsupported;
+            // DataPort 선언은 값·객체 override가 아니다(User 포트는 UserPortOverride — 9.10.7절).
+            error = ErrorCode::TypeMismatch;
         } else if (PlumeTypeRegistry::Layout(type.Value())->typeClass == PlumeTypeClass::Object) {
             // 객체 override는 준비된 것만 넣는다(대기·실패·건너뜀은 기본 객체 — 10.17.4절).
             const bool hasAsset = order < parameterOverrideObjects_.Size() &&
@@ -1213,6 +1294,10 @@ void EffectComponent::ResolveOverrides(Array<PlumeSimUserParameter>& resolved) c
                          name ? name.Value().View() : StringView("?"), ErrorCodeName(error));
         }
     }
+
+    // World 객체 값은 에셋 override 뒤에 붙어 이긴다(처음 값·다시 활성 모두 차례대로 들어간다 —
+    // 9.15.4절 개정 166).
+    ResolveWorldObjects(resolved);
 }
 
 void EffectComponent::ApplyOverrides(PlumeSystemInstance& instance) noexcept {
@@ -1221,7 +1306,7 @@ void EffectComponent::ApplyOverrides(PlumeSystemInstance& instance) noexcept {
     for (const PlumeSimUserParameter& user : resolved) {
         const bool object =
             PlumeTypeRegistry::Layout(user.type)->typeClass == PlumeTypeClass::Object;
-        if (auto written = object ? instance.Users().SetObject(user.name, user.object)
+        if (auto written = object ? instance.Users().SetObject(user.name, user.object, user.space)
                                   : WriteUser(instance.Users(), user.name, user.type, user.value);
             !written) {
             Log::Warning(LogEnginePlume,

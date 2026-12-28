@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../Modes/LevelEditCommands.h"
 #include "../Selection/LevelSelection.h"
 #include "OutlinerActions.h"
 #include "OutlinerModel.h"
@@ -11,7 +12,7 @@
 #include <Core/Optional.h>
 #include <EditorBackend/Documents/DocumentListener.h>
 #include <EditorBackend/Selection/SelectionListener.h>
-#include <EditorBackend/WorldEditing/EditorLevelSessionListener.h>
+#include <EditorBackend/WorldEditing/EditorWorldSourceListener.h>
 #include <EditorFramework/DragDrop/EditorDropHint.h>
 #include <EditorFramework/Style/ClassIconCache.h>
 #include <EditorFramework/Menus/LevelEditorMenuContext.h>
@@ -45,6 +46,8 @@ class EditDocument;
 class EditorAssetSession;
 class EditorCommands;
 class EditorLevelSession;
+class EditorModeManager;
+class EditorWorldSource;
 class LevelViewportTracker;
 class MenuRegistry;
 class OutlinerDragOperation;
@@ -122,10 +125,10 @@ inline constexpr TextLiteral OutlinerCurrentFolderToolTipText =
 // `LevelEditor.Outliner.ContextMenu`를 이 본체(문맥 객체)와 범위 목록(명령 항목)으로 채운다
 // (25장 STD82, 26장 STD89 — 동적 묶음은 FillMenuSection).
 //
-// 수명: session은 이 본체보다 오래 산다(셸이 독 영역보다 먼저 만든다 — PanelContext::levels).
-// 소멸자가 구독을 푼다. UI 스레드 전용이다.
+// 수명: session과 worldSource는 이 본체보다 오래 산다(셸이 독 영역보다 먼저 만든다 —
+// PanelContext::levels). 소멸자가 구독을 푼다. UI 스레드 전용이다.
 class OutlinerView final : public ui::Element,
-                           private EditorLevelSessionListener,
+                           private EditorWorldSourceListener,
                            private DocumentListener,
                            private SelectionListener {
     ROCKS_UI_ELEMENT(OutlinerView, ui::Element)
@@ -135,7 +138,9 @@ public:
     static constexpr StringView MenuContextName = "OutlinerView";
 
     // assets는 STD70 self-test가 레벨을 만들 때만 쓴다(없어도 된다 — 그때 그 검사가 실패한다).
-    OutlinerView(Allocator& allocator, EditorLevelSession& session,
+    // session은 편집 레벨이다(레벨 이름과 패키지). worldSource는 목록에 보이고 고칠 World다(54장
+    // STD371 — 편집 레벨이면 session과 같다).
+    OutlinerView(Allocator& allocator, EditorLevelSession& session, EditorWorldSource& worldSource,
                  SharedPtr<ui::TextShaper> shaper, EditorAssetSession* assets = nullptr) noexcept;
     ~OutlinerView() noexcept override;
 
@@ -180,6 +185,12 @@ public:
     // 수명). null이면 더블클릭이 카메라를 움직이지 않는다(셸 밖 시험 — viewport가 없는 것과 같다).
     void SetViewports(LevelViewportTracker* viewports) noexcept {
         viewports_ = viewports;
+    }
+
+    // 편집 명령을 먼저 물을 편집 모드다(51장 STD336). null이면 모드가 없다. Initialize 전에 부르고,
+    // 이 객체보다 오래 산다.
+    void SetModes(EditorModeManager* modes) noexcept {
+        modes_ = modes;
     }
 
     // 범위 명령 목록이다(없을 수 있다 — self-test·문맥 메뉴).
@@ -287,7 +298,8 @@ public:
     bool OnDrop(const ui::DragEvent& event) noexcept override;
 
 private:
-    void OnLevelChanged(EditorLevelSession& session) noexcept override;
+    void OnWorldReleasing(EditorWorldSource& source) noexcept override;
+    void OnWorldChanged(EditorWorldSource& source) noexcept override;
     void OnRevisionChanged(const EditDocument& document, uint64 revision) noexcept override;
     // 임시 숨김이 바뀌었다(명령·undo·redo — 눈 칸과 보임 정렬을 다시 맞춘다).
     void OnVisibilityChanged(const EditDocument& document) noexcept override;
@@ -310,6 +322,7 @@ private:
     bool CheckEmptyArea() const noexcept;
     // 지금 레벨 문서(revision·선택)를 구독한다(앞 문서는 이미 닫혔다 — 풀지 않고 잊는다).
     void WatchDocument() noexcept;
+    void StopWatchingDocument() noexcept;
     // 프레임 타이머를 건다(이미 있으면 그대로). 화면 트리에 붙지 않았으면 NotReady다.
     Result<void> StartFrameWork() noexcept;
     void RunFrameWork() noexcept;
@@ -469,6 +482,9 @@ private:
     // 트리 행 두 번 누르기다(World 줄이면 World Settings, 폴더면 펼치고 접기, Actor면 viewport
     // 초점).
     void OnItemDoubleClicked(uint64 key) noexcept;
+    // 끄는 것이 모두 Actor가 정한 부모 아래에 있고 붙어 있지 않으면(지형 region 등) 첫 항목이다.
+    // 폴더나 맨 위로 옮겨도 그 자리에 그대로 보인다. 아니면 OutlinerNoItem이다.
+    uint32 StayingItem(World& world, const OutlinerDragOperation& operation) const noexcept;
     // folder(영이면 맨 위 — 트리 빈 자리·World 줄)로 옮기기 판정이다(장식 글을 정한다).
     ui::DragOverReply MoveVerdict(OutlinerDragOperation& operation, const Guid& folder) noexcept;
     // 지금 레벨 경로의 마지막 이름이다(World 줄 이름 — 경로를 못 읽으면 Warning 뒤 경로 전체).
@@ -505,6 +521,7 @@ private:
 
     Allocator& allocator_;
     EditorLevelSession& session_;
+    EditorWorldSource& worldSource_;
     EditorAssetSession* assets_ = nullptr;
     SharedPtr<ui::TextShaper> shaper_;
     OutlinerModel model_;
@@ -536,8 +553,11 @@ private:
     EditorCommands* shellCommands_ = nullptr;
     ShellExtensions* extensions_ = nullptr;
     LevelViewportTracker* viewports_ = nullptr;
+    EditorModeManager* modes_ = nullptr;
     // 행의 클래스 아이콘이다(TypeId마다 기억한다 — ClassIcon).
     ClassIconCache classIcons_;
+    // Generic 편집 명령을 모드에 먼저 묻는다(commands_가 가리킨다).
+    LevelEditCommands edits_;
     SharedPtr<ui::CommandList> commands_;
     // LevelEditor 셋 목록이다(선택 단축키 — 없을 수 있다).
     SharedPtr<ui::CommandList> levelCommands_;

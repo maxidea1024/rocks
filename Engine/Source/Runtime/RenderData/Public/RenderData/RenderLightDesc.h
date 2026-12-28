@@ -70,6 +70,17 @@ enum class RenderLightMobility : uint8 {
 inline constexpr int32 RenderNoShadowMapChannel = -1;
 inline constexpr int32 RenderShadowMapChannelCount = 4;
 
+// 그림자를 하드웨어 광선 추적으로 구하는가다(UE ECastRayTracedShadow — Docs/Design/RayScene 7.1절).
+enum class RenderRayShadowMode : uint8 {
+    Disabled,
+    // CVar render.ray_shadows.enabled를 따른다.
+    UseProjectSetting,
+    Enabled
+};
+
+// 광선 추적 그림자가 픽셀마다 쏘는 광선 수의 상한이다.
+inline constexpr uint32 RenderLightMaxRayShadowSamples = 64;
+
 struct RenderLightDesc {
     RenderLightKind kind = RenderLightKind::Point;
     // world 위치(cm)다(directional은 쓰지 않는다).
@@ -160,6 +171,12 @@ struct RenderLightDesc {
     bool contactShadowLengthInWorldSpace = false;
     float contactShadowCastingIntensity = 1.0f;
     float contactShadowNonCastingIntensity = 0.0f;
+    // 광선 추적 그림자(Docs/Design/RayScene 7장 — UE CastRaytracedShadow·SamplesPerPixel·
+    // ShadowSourceAngleFactor): 쓰는 방식, 픽셀마다 쏘는 광선 수(1–RenderLightMaxRayShadowSamples),
+    // 그림자를 구할 때만 sourceRadius에 곱하는 배율(directional만, 0 이상)이다.
+    RenderRayShadowMode rayShadow = RenderRayShadowMode::UseProjectSetting;
+    uint32 rayShadowSamples = 1;
+    float shadowSourceAngleFactor = 1.0f;
     // 볼륨 안개 산란 배율(UE VolumetricScatteringIntensity — ≥ 0)과 볼륨 안개 그림자(UE
     // bCastVolumetricShadow)다(Renderer 40.5a절 VF1).
     float volumetricScatteringIntensity = 1.0f;
@@ -398,6 +415,8 @@ struct RenderVolumetricCloudDesc {
     bool holdout = false;
     bool renderInMainPass = true;
     bool visibleInRealTimeSkyCaptures = true;
+    // 머티리얼이 구름을 흘려보내는 속도(world cm/s)다. 구름 history 재투영만 쓴다(44.5g절 VC8c 11).
+    Vec3d windVelocity;
 };
 
 // sky light의 확산을 표면에 어떻게 더하는가다(Docs/Design/Renderer 30.6.9절 RS7e1). 반사는 어느

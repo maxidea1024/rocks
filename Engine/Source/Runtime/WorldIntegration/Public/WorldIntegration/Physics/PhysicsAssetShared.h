@@ -59,7 +59,7 @@ struct PhysicsAssetBodyShared {
 };
 
 // physics asset 하나의 로드 사본이다. 값은 에셋을 검증(ValidatePhysicsAsset)한 뒤 옮긴 것이다.
-struct PhysicsAssetShared final : ComponentAssetShared {
+struct ROCKS_WORLDINTEGRATION_API PhysicsAssetShared final : ComponentAssetShared {
     explicit PhysicsAssetShared(Allocator& allocator) noexcept
         : bodies(allocator), constraints(allocator), collisionDisabledPairs(allocator),
           bodyIndices(allocator), constraintIndices(allocator), clothCollisionSource(allocator) {

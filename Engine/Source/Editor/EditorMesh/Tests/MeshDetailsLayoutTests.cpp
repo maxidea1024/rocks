@@ -4,6 +4,8 @@
 
 #include "MeshDetailsTestSupport.h"
 
+#include <Base/InitializerList.h>
+
 // 메시 편집기 Details 시험이다(Docs/Design/MeshEditor 8.10절 MX2b1 — 창 없이): 디스크 임시 프로젝트
 // 세션에 정적 메시 Box(슬롯 넷, 원본 LOD 하나 — 묶음 "Red"·"Green", 섹션 1 항목 materialIndex 3),
 // 머티리얼 둘(M_Red·M_Blue), 원본 없는 스킨 메시 Rig를 두고 메시 문서마다 인스턴스 배치를 건
@@ -98,12 +100,23 @@ TEST(MeshDetails_StaticCategoryAndRows) {
     // LOD Settings는 필드 행이 없어도 다른 기본 범주보다 앞이다(MeshEditor 9.4절).
     const usize settings = details.RootIndex("LOD Settings");
     REQUIRE(settings != IndexNone);
-    for (const StringView name :
-         {StringView("Level Of Detail"), StringView("Polyte Settings"), StringView("Collision"),
-          StringView("Build Settings"), StringView("General Settings")}) {
+    for (const StringView name : {StringView("Level Of Detail"), StringView("Collision"),
+                                  StringView("Build Settings"), StringView("General Settings")}) {
         const usize at = details.RootIndex(name);
         CHECK(at == IndexNone || settings < at);
     }
+
+    // Polyte 설정은 Material Slots 바로 뒤다(18.7절 1).
+    CHECK(details.RootName(1) == StringView("Polyte Settings"));
+
+    // 단순 충돌은 Collision 범주의 필드 행이고 되돌리기가 없다(16.4절 13). 소켓은 탭에만 있다.
+    const auto primitives = details.view->FindField("StaticMesh/Collision/simpleCollision");
+    CHECK(primitives.IsValid());
+    ui::PropertyGridItem shapes;
+    REQUIRE(details.Source().Describe(primitives.Key(), shapes));
+    CHECK(shapes.displayName.text.SourcePattern() == "Primitives");
+    CHECK(!details.view->FindField("StaticMesh/Sockets/sockets").IsValid());
+    CHECK(details.RootIndex("Sockets") == IndexNone);
 
     CHECK(details.CategoryRows() == 5u);
     CHECK(details.RowKey("NoMaterials") == 0u);
@@ -494,6 +507,20 @@ TEST(MeshDetails_UnreadableSourceKeepsRows) {
     REQUIRE(scene.commands.Undo(scene.Header(scene.boxDoc)).IsSuccess());
     CHECK(details.layout->CanDeleteSlot(1));
     CHECK(!details.layout->CanDeleteSlot(0));
+}
+
+// 막 더해 내용이 없는 LOD는 읽기 실패가 아니다: 쓰는 슬롯이 없을 뿐이라 Warning이 없고 지우기도
+// 켜져 있다.
+TEST(MeshDetails_NewLodWithoutContent) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    Details details(scene, MeshEditorKind::Static, scene.boxDoc, scene.box);
+    REQUIRE(details.ready);
+    CHECK(details.layout->CanDeleteSlot(1));
+    WarningCapture logs;
+    REQUIRE(details.layout->AddSourceLod());
+    CHECK(logs.Take() == 0u);
+    CHECK(details.layout->CanDeleteSlot(1) && !details.layout->CanDeleteSlot(0));
 }
 
 // 이름이 맞지 않아 묶음 번호로 고른 섹션(1)과 이름으로 맞은 섹션(0)이 있는 메시에서 앞 슬롯을

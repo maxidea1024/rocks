@@ -1,14 +1,17 @@
 #pragma once
 
+#include <AssetDatabase/AssetCopyUse.h>
+#include <AssetDatabase/DerivedAssetEdge.h>
 #include <AssetDatabase/ProjectLayout.h>
 #include <AssetRuntime/AssetDiagnostic.h>
+#include <AssetRuntime/DerivedAssetRecipe.h>
 #include <AssetRuntime/PackageReader.h>
 #include <AssetRuntime/PackageTags.h>
 #include <Core/Containers/Array.h>
 #include <Platform/File.h>
 
 // 에디터 패키지 색인이다(Docs/Design/AssetSystem 7절, 7.1절 11·13 — A2b, UE AssetRegistry
-// 대응). 패키지 파일이 유일한 진실이고 색인은 `Content/` 아래 `.rasset`의 헤더·섹션 표·Summary·
+// 대응). 패키지 파일이 유일한 진실이고 색인은 `Content/` 아래 `.rasset`의 헤더·섹션 테이블·Summary·
 // Exports·Dependencies·ImportRecord·Tags만 부분 읽기로 읽은 요약이다. 전체 검색(Rebuild — 캐시
 // 재사용 A2d1)과 부분 갱신(Refresh·RefreshPaths — 저장·감시 A2d3)이 바꾼다.
 //
@@ -105,13 +108,16 @@ struct AssetIndexEntry {
     uint64 fileBytes = 0;
     int64 modifiedTicks = 0;
     Array<PackageDependencyEntry> dependencies;
-    // export 객체의 서로 다른 클래스다(TypeId 오름차순 — Summary 타입 표 = export 타입 집합).
+    // export 객체의 서로 다른 클래스다(TypeId 오름차순 — Summary 타입 테이블 = export 타입 집합).
     // 쿠커의 cookKey가 클래스 기본값 지문을 넣는 데 쓴다(A5c — RuntimeClassMetadata 'A5c 지문
     // 연결').
     Array<TypeId> exportTypes;
     Array<PackageTag> tags;
     AssetIndexImportSummary importRecord;
     bool readOnly = false;
+    // 파일이 없는 파생 에셋의 가상 항목이다(Docs/Design/AssetSystem 24.4절). 파일 이름과 크기,
+    // 시각은 비어 있고 내용 해시는 레시피에서 정해져 있다.
+    bool derived = false;
     // 파일 전체 SHA-256과 그것을 계산할 때의 크기·수정 시각이다(ContentHash가 지연 계산 —
     // 10.2절 A4b, 색인 캐시가 보존한다).
     ContentHash contentHash{};
@@ -121,6 +127,11 @@ struct AssetIndexEntry {
     // 같은 AssetId·같은 경로 키가 다른 파일에도 있다(조회에서 AlreadyExists — 7.1절 13).
     bool duplicateId = false;
     bool duplicatePath = false;
+    // 이 항목이 다른 에셋의 미리보기 사본이면 그 원본이다(MarkCopy — 22.10절 EPS20). 파일에서 읽은
+    // 항목은 null이다.
+    AssetId copyOf{};
+    // 그 사본을 어떻게 보이는가다(사본이 아니면 기본값).
+    AssetCopyUse copyUse{};
 };
 
 // 색인 진단 하나다(4.6절 코드). fileName은 mount Content 상대 이름(경로 진단)이다.
@@ -207,6 +218,9 @@ struct AssetIndexRefreshPaths {
     // 이름 규칙은 같고, from과 to가 같은 키가 아니면 서로의 아래일 수 없다(InvalidArgument).
     // 대소문자만 다른 이름(같은 키)도 받는다.
     Span<const AssetIndexMove> moves;
+    // moves의 to가 있는 마운트다. None이면 mount와 같다. 다르면 마운트를 넘는 이동이고(4.8절 7)
+    // from과 to는 서로 다른 Content라 겹치지 않는다.
+    AssetMount moveMount = AssetMount::None;
     // 뺄 이름이다: 그 이름 자신과 그 아래의 항목·진단을 읽지 않고 뺀다(삭제 — 지우기 전에 준비하고
     // 지운 뒤 확정한다, 7.1절 17 A2e3). 이름 규칙은 moves와 같다.
     Span<const StringView> removed;
@@ -258,8 +272,8 @@ private:
     // 자리를 잡아 둔 결과 배열이다(확정은 할당 없이 옮긴다).
     Array<AssetIndexEntry> entries_;
     Array<AssetIndexDiagnostic> diagnostics_;
-    // 검색이 찾은 폴더와 확정할 폴더 표(비교 키 순)다. hasFolders_가 거짓이면 확정이 폴더 표를
-    // 그대로 둔다(한 파일 Refresh).
+    // 검색이 찾은 폴더와 확정할 폴더 테이블(비교 키 순)다. hasFolders_가 거짓이면 확정이 폴더
+    // 테이블을 그대로 둔다(한 파일 Refresh).
     Array<AssetIndexFolder> foundFolders_;
     Array<AssetIndexFolder> folders_;
     bool hasFolders_ = false;
@@ -305,6 +319,24 @@ public:
     Result<void> RebuildMount(platform::FileSystem& files, const PackageReadOptions& options,
                               AssetMount mount, const AssetIndexCache* cache = nullptr) noexcept;
 
+    // absolutePath의 패키지 파일을 mount의 fileName에 있는 것처럼 읽어 항목 하나를 out에 만든다.
+    // 색인은 바꾸지 않고, 같은 id·경로도 보지 않는다. Content 밖의 사본(편집기의 저장하지 않은
+    // 편집본)이 어떤 타입이고 무엇에 기대는지 알 때 쓴다.
+    //
+    // 사용 예:
+    //   AssetIndexEntry entry(allocator);
+    //   if (index.ReadFileEntry(files, AssetMount::Game, "Hero.rasset", copyPath, options, entry))
+    //   {
+    //       ... entry.dependencies ...
+    //   }
+    //
+    // 오류: fileName이나 mount가 Refresh의 규칙에 맞지 않거나 absolutePath가 비었으면
+    // InvalidArgument, 파일이 없거나 일반 파일이 아니면 NotFound, 읽을 수 없는 패키지면 그 오류,
+    // 할당 실패. 실패하면 out은 그대로다.
+    Result<void> ReadFileEntry(platform::FileSystem& files, AssetMount mount, StringView fileName,
+                               StringView absolutePath, const PackageReadOptions& options,
+                               AssetIndexEntry& out) const noexcept;
+
     // mount Content 상대 이름 fileName(구분자 '/', `.rasset` 확장자 — 색인 항목의 fileName과 같은
     // 철자) 한 파일만 다시 읽는다(저장 뒤 — 7.1절 15 A2c2b). 그 파일의 항목·진단을
     // 바꾸고(없어졌으면 빼고, 새 파일이면 더한다) 같은 id·경로 진단과 표시는 전체에서 다시 정한다.
@@ -343,6 +375,11 @@ public:
     // 빈 문자열 — Content 자신, 원본 오류 NotFound, 그 마운트) 하나를 더한다(7.1절 16 A2d3·4.7절 4
     // — 파일이 진실이다, 열린 패키지는 그대로, 다른 마운트는 그대로). 오류: 할당 실패(색인 그대로).
     Result<void> MarkRootLost(AssetMount mount) noexcept;
+
+    // 색인의 모든 것을 할당하는 allocator다.
+    Allocator& GetAllocator() const noexcept {
+        return *allocator_;
+    }
 
     // 색인이 쓰는 배치다.
     const ProjectLayout& Layout() const noexcept {
@@ -384,13 +421,50 @@ public:
     }
 
     // 오류: 없으면 NotFound, 같은 id·경로가 둘 이상이면 AlreadyExists(어느 쪽인지 정할 수 없다).
+    // FindById는 디스크 항목이 없으면 파생 에셋의 가상 항목도 준다. 그 포인터는 DerivedRevision이
+    // 바뀌면 무효다. 경로·목록·태그·참조자 조회에는 가상 항목이 나오지 않는다.
     Result<const AssetIndexEntry*> FindById(AssetId id) const noexcept;
     Result<const AssetIndexEntry*> FindByPath(const LogicalPath& path) const noexcept;
     // 참조 기록(ImportRecord owner ≠ 자신)의 owner가 owner인 항목을 경로 순으로 out에 붙인다
-    // (Docs/Design/AssetSystem 7.1절 19 A2f3d — 재임포트의 고아 출력 입양). owner 순 표의 이진
+    // (Docs/Design/AssetSystem 7.1절 19 A2f3d — 재임포트의 고아 출력 입양). owner 순 테이블의 이진
     // 검색이라 O(log N + 찾은 수)다. 같은 id 둘인 항목도 그대로 준다(호출자가 거른다). 오류: 할당
     // 실패(out은 그대로).
     Result<void> FindByOwner(AssetId owner, Array<const AssetIndexEntry*>& out) const noexcept;
+
+    // declarer 패키지가 저장 태그로 선언한 파생 에셋이다(Docs/Design/AssetSystem 24.4절 —
+    // ResolveDerivedAssets가 만든다). 없으면 비어 있다. 다음 SetDerivedAssets까지 유효하다.
+    Span<const DerivedAssetEdge> DerivedAssetsOf(AssetId declarer) const noexcept;
+
+    // 가상 항목의 레시피다. id가 가상 항목이 아니면 nullptr이다. 다음 SetDerivedAssets까지
+    // 유효하다.
+    const DerivedAssetRecipe* FindDerivedRecipe(AssetId id) const noexcept;
+
+    // 가상 항목의 수다(Count에 들지 않는다).
+    usize DerivedCount() const noexcept {
+        return derivedEntries_.Size();
+    }
+
+    // 가상 항목과 선언 간선의 세대다. 바뀔 때만 오르고 Revision과 따로 센다. 같은지 비교에만 쓴다.
+    uint64 DerivedRevision() const noexcept {
+        return derivedRevision_;
+    }
+
+    // 가상 항목(id 순), 그 레시피(같은 순서), 선언 간선(declarer 순)을 바꾼다. 지금과 같으면
+    // 아무것도 하지 않는다. 배열은 GetAllocator()로 만든 것이다. ResolveDerivedAssets만 부른다.
+    void SetDerivedAssets(Array<AssetIndexEntry>&& entries, Array<DerivedAssetRecipe>&& recipes,
+                          Array<DerivedAssetEdge>&& edges) noexcept;
+
+    // 가상 항목 하나를 넣는다. 그 id의 가상 항목이 없어야 한다. AddDerivedAsset만 부른다. 오류:
+    // 할당 실패(색인은 그대로다).
+    Result<void> InsertDerivedAsset(AssetIndexEntry&& entry, DerivedAssetRecipe&& recipe) noexcept;
+
+    // 저장하지 않은 레시피의 가상 항목을 뺀다. 패키지가 선언한 것과 없는 것은 그대로 둔다. 할당하지
+    // 않는다.
+    void RemoveUnsavedDerivedAsset(AssetId id) noexcept;
+
+    // 가상 항목과 선언 간선, 그 세대만 out에 복사한다. CopyTo로 만든 복사본에서 Revision은 같고
+    // DerivedRevision만 다를 때 쓴다. 오류: 할당 실패(out은 그대로다).
+    Result<void> CopyDerivedTo(AssetIndex& out) const noexcept;
 
     // id 패키지 파일 전체의 SHA-256이다(쿠킹 cookKey의 콘텐츠 해시 — 10.2절 결정 5, A4b). 파일을
     // Stat해 크기·수정 시각이 저장된 값과 같으면 저장된 해시, 아니면 64 KiB씩 흘려 읽어 계산하고
@@ -403,8 +477,8 @@ public:
     //   if (hash) { writer.WriteDigest(hash.Value()); }
     Result<ContentHash> ContentDigest(platform::FileSystem& files, AssetId id) noexcept;
 
-    // 이 색인 전체를 out에 깊게 복사한다(Docs/Design/AssetSystem 22.4.2절 4 AS5f1 — 에디터 원천
-    // 준비 스레드의 색인 스냅숏). 항목(내용 해시 캐시 포함)·조회 표·진단·폴더·Revision이 같아져
+    // 이 색인 전체를 out에 깊게 복사한다(Docs/Design/AssetSystem 22.4.2절 4 AS5f1 — 에디터 소스
+    // 준비 스레드의 색인 스냅숏). 항목(내용 해시 캐시 포함)·조회 테이블·진단·폴더·Revision이 같아져
     // 복사본의 모든 조회가 원본과 같은 답을 낸다. 복사본은 out의 allocator를 쓰고, 복사 뒤 원본을
     // 바꿔도 복사본은 그대로다. out은 같은 ProjectLayout 객체로 만든 색인이다(scheduler는 out
     // 것을 그대로 둔다). 새 배열에 모두 만든 뒤 바꿔 끼우므로 실패하면 out은 그대로다.
@@ -433,6 +507,19 @@ public:
     // 사용 예:
     //   index.AdoptContentHashes(snapshot, cookedIds.View());
     void AdoptContentHashes(const AssetIndex& from, Span<const AssetId> ids) noexcept;
+
+    // copy 항목이 original의 미리보기 사본임을 적는다(22.10절 EPS20 — 원천의 스냅숏에만 쓴다).
+    // 아무도 가리키지 않는 사본의 용도를 원본의 참조자에서 얻게 한다. use는 그 사본을 어떻게
+    // 보이는가다(use.shownOn은 색인에 없어도 된다). 그 항목을 다시 읽으면 둘 다 지워진다. 할당하지
+    // 않고 Revision을 바꾸지 않는다.
+    //
+    // 사용 예:
+    //   (void)snapshot.Refresh(files, mount, fileName, options);
+    //   if (auto marked = snapshot.MarkCopy(preview, material, use); !marked) { ... }
+    //
+    // 오류: original이 null이거나 copy와 같음 InvalidArgument, copy 항목이 없거나 둘 이상이면
+    // FindById의 오류.
+    Result<void> MarkCopy(AssetId copy, AssetId original, const AssetCopyUse& use = {}) noexcept;
 
     // directory(마운트 "/Game"·"/Engine" 또는 논리 경로) 아래 항목을 out에 붙인다(경로 키 순).
     // 빈 directory는 모든 마운트다(4.7절 4). recursive가 거짓이면 바로 아래만이다(빈 directory는
@@ -486,6 +573,10 @@ public:
     Result<void> Dependencies(AssetId id, uint32 kinds,
                               Array<const PackageDependencyEntry*>& out) const noexcept;
 
+    // from 마운트의 패키지가 에셋 target을 참조해도 되는지다(ProjectLayout::CanReference — 참조
+    // 방향, Docs/Design/AssetSystem 4.8절 5). 색인에 없는 target은 참이다(빠진 의존은
+    // MissingDependency가 맡는다). 같은 id 파일이 여럿이면 모두 볼 수 있을 때만 참이다.
+    bool CanReference(AssetMount from, AssetId target) const noexcept;
     // id를 kinds 종류로 참조하는 항목을 붙인다(경로 키 순). id가 색인에 없어도 된다(누락 대상의
     // 참조자 찾기). 오류: 할당 실패.
     Result<void> Referencers(AssetId id, uint32 kinds,
@@ -499,7 +590,7 @@ public:
     // 그 모두) 가운데 하나라도 entry를 적으면 None이다. 그 밖에 읽지 못한 기록·패키지가 있어
     // owner를 확정할 수 없으면 Undetermined, owner가 없으면 OwnerMissing, 소유 기록이 하나라도
     // 있으면 NotListed, 없으면 OwnerNotImporter다. 할당하지 않는다(진단을 한 번 훑는다 — 여러
-    // 항목은 Orphans가 표를 한 번 만든다).
+    // 항목은 Orphans가 테이블을 한 번 만든다).
     AssetOrphanReason OrphanReason(const AssetIndexEntry& entry) const noexcept;
 
     // 의존 대조 진단을 out에 붙인다(7.1절 13·14): 색인에 없는 Hard·Soft 의존 MissingDependency.
@@ -562,19 +653,19 @@ private:
 
     // start(Content 상대 — 빈 문자열은 Content)부터 깊이 우선으로 걸어 found·diagnostics에 더한다
     // (Rebuild·RefreshPaths 공용). Content 자신의 열거 실패만 오류다.
-    // renameTo가 비지 않으면 start 아래 이름을 renameTo 아래 이름으로 색인한다(내용은 지금 이름에서
-    // 읽는다 — 이동 전 준비, 캐시는 쓰지 않는다).
+    // renameTo가 비지 않으면 start 아래 이름을 renameMount의 renameTo 아래 이름으로 색인한다(내용은
+    // 지금 이름에서 읽는다 — 이동 전 준비, 캐시는 쓰지 않는다). 비면 renameMount는 mount다.
     // 걷는 디렉터리(start 자신이 디렉터리면 그것도, Content 자신은 빼고)를 folders에 더한다(7.1절
     // 25 — 이름 규칙을 어긴 것은 빼고, 이름 바꾸기면 바꾼 이름이다).
     Result<void> ScanTree(platform::FileSystem& files, const PackageReadOptions& editor,
                           const AssetIndexCache* cache, AssetMount mount, StringView start,
-                          StringView renameTo, Array<AssetIndexEntry>& found,
-                          Array<AssetIndexDiagnostic>& diagnostics,
+                          AssetMount renameMount, StringView renameTo,
+                          Array<AssetIndexEntry>& found, Array<AssetIndexDiagnostic>& diagnostics,
                           Array<AssetIndexFolder>& folders) const noexcept;
     Result<void> ScanTreeIn(platform::FileSystem& files, const PackageReadOptions& editor,
                             const AssetIndexCache* cache, AssetMount mount, StringView start,
-                            StringView renameTo, Array<AssetIndexEntry>& found,
-                            Array<AssetIndexDiagnostic>& diagnostics,
+                            AssetMount renameMount, StringView renameTo,
+                            Array<AssetIndexEntry>& found, Array<AssetIndexDiagnostic>& diagnostics,
                             Array<AssetIndexFolder>& folders) const noexcept;
     // Content 상대 디렉터리 이름 relative를 폴더로 folders에 더한다(이름 규칙 위반은 더하지
     // 않는다). 오류: 할당 실패.
@@ -583,8 +674,8 @@ private:
     // 파일 이름 fileName("A/B/Name.rasset")의 조상 디렉터리("A", "A/B")를 폴더로 더한다.
     Result<void> RecordAncestorFolders(AssetMount mount, StringView fileName,
                                        Array<AssetIndexFolder>& folders) const noexcept;
-    // 남길 폴더(kept)와 찾은 폴더(found)를 복사해 확정할 폴더 표를 준비한다(마운트 → 비교 키 순,
-    // 같은 키는 앞의 것 하나). 오류: 할당 실패.
+    // 남길 폴더(kept)와 찾은 폴더(found)를 복사해 확정할 폴더 테이블을 준비한다(마운트 → 비교 키
+    // 순, 같은 키는 앞의 것 하나). 오류: 할당 실패.
     Result<void> PlanFolders(Span<const AssetIndexFolder* const> kept,
                              Span<const AssetIndexFolder> found,
                              AssetIndexRefresh& plan) const noexcept;
@@ -603,6 +694,8 @@ private:
                               AssetMount mount, StringView fileName, StringView readPath,
                               Array<AssetIndexEntry>& found,
                               Array<AssetIndexDiagnostic>& diagnostics) const noexcept;
+    // id의 가상 항목이다(없으면 nullptr).
+    const AssetIndexEntry* FindDerived(AssetId id) const noexcept;
     // 항목·진단 자리로 게시를 준비한다(정렬·같은 id·경로 진단·결과 자리 — 할당은 모두 여기서).
     Result<void> PlanPublish(Span<AssetIndexEntry* const> entries,
                              Span<AssetIndexDiagnostic* const> diagnostics,
@@ -614,27 +707,35 @@ private:
     const ProjectLayout* layout_;
     WorkerScheduler* scheduler_;
     Array<AssetIndexEntry> entries_;
-    // 항목 index를 id 순으로 둔 표다(FindById 이진 검색).
+    // 항목 index를 id 순으로 둔 테이블이다(FindById 이진 검색).
     Array<usize> byId_;
-    // 참조 기록 항목 index를 owner → 경로 순으로 둔 표다(FindByOwner 이진 검색).
+    // 참조 기록 항목 index를 owner → 경로 순으로 둔 테이블이다(FindByOwner 이진 검색).
     Array<usize> byOwner_;
     Array<AssetIndexDiagnostic> diagnostics_;
-    // 폴더 표다(마운트 → 비교 키 순 — 7.1절 25).
+    // 폴더 테이블이다(마운트 → 비교 키 순 — 7.1절 25).
     Array<AssetIndexFolder> folders_;
     // 게시마다 오르는 세대다(AssetIndexRefresh 대조).
     uint64 revision_ = 0;
+    // 파생 에셋의 가상 항목(id 순)과 그 레시피(같은 순서), 선언 간선(declarer 순)이다. 디스크의
+    // 사실이 아니므로 entries_·의존·색인 캐시와 섞지 않는다.
+    Array<AssetIndexEntry> derivedEntries_;
+    Array<DerivedAssetRecipe> derivedRecipes_;
+    Array<DerivedAssetEdge> derivedEdges_;
+    uint64 derivedRevision_ = 0;
 };
 
-// 진단 한 줄 `<진단 코드>: Content/<파일>: <설명>\n`을 line에 붙인다(13절 명령 출력 —
+// 진단 한 줄 `<진단 코드>: <마운트 폴더>Content/<파일>: <설명>\n`을 line에 붙인다. 마운트 폴더는
+// 색인의 배치 layout이 준다(ProjectLayout::MountLabel — `/Game`은 비어 있다). (13절 명령 출력 —
 // asset-index-verify, 영어). 코드 None(파일 IO 실패)은 코드 자리에 원본 오류 이름(ErrorCodeName)을
 // 쓴다. 설명: InvalidPath는 LogicalPathError 이름, 같은 id·경로는 상대 파일, 의존 진단은 대상
 // AssetId, 패키지 판정은 칸·위치·원본 오류다(헤더 id가 있으면 끝에 ` asset <AssetId>` — 옛 판
 // 파일도, 7.1절 22 A2g). 이름은 진단의 표시 이름 그대로 쓴다. 오류: line의
 // 할당 실패(그때 line에 붙인 일부가 남을 수 있다).
 //   StringBuilder<512> line(allocator);
-//   if (auto appended = AppendAssetIndexDiagnosticLine(line, diagnostic); !appended) { ... }
+//   if (auto appended = AppendAssetIndexDiagnosticLine(line, layout, diagnostic); !appended) { ...
+//   }
 ROCKS_ASSETDATABASE_API Result<void>
-AppendAssetIndexDiagnosticLine(StringBuilderBase& line,
+AppendAssetIndexDiagnosticLine(StringBuilderBase& line, const ProjectLayout& layout,
                                const AssetIndexDiagnostic& diagnostic) noexcept;
 
 // 경고 진단인지다(OrphanedOutput — 명령의 종료 코드는 경고 아닌 진단만 본다, 13절).

@@ -344,8 +344,8 @@ TEST(ObjectIdentityInner_NameQueriesSurviveReentrantDestroyAndCollect) {
     CHECK(system.Stats().liveAllocations == 0);
 }
 
-// 비ASCII 이름의 조회는 비교 키를 할당하므로 OutOfMemory를 낼 수 있고, Create는 그 실패가
-// AlreadyExists 보다 먼저다. ASCII 이름은 할당하지 않는다.
+// 결합 문자가 길게 이어진 이름의 조회는 비교 키를 할당하므로 OutOfMemory를 낼 수 있고, Create는 그
+// 실패가 AlreadyExists보다 먼저다. 짧은 이름은 할당하지 않는다.
 TEST(ObjectIdentityInner_LookupKeyAllocationFailureIsOutOfMemory) {
     SystemAllocator system;
     {
@@ -354,21 +354,35 @@ TEST(ObjectIdentityInner_LookupKeyAllocationFailureIsOutOfMemory) {
         REQUIRE(Register(types));
         ObjectRegistry registry(fault, types, {0x4f4904, 0x10});
         const auto access = registry.OwnerAccess();
-        RootRef<Object> roots[3];
+        RootRef<Object> roots[4];
         auto outer = NewNode(registry, {}, {}, &roots[0]);
         REQUIRE(outer);
+        // 분해하면 정규화기의 스택 자리(32글자)를 넘는다(소문자 ᾂ·대문자 ᾊ + 점 30개).
+        const StringView longLower("\xE1\xBE\x82"
+                                   "\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87"
+                                   "\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87"
+                                   "\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87"
+                                   "\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87"
+                                   "\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87");
+        const StringView longUpper("\xE1\xBE\x8A"
+                                   "\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87"
+                                   "\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87"
+                                   "\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87"
+                                   "\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87"
+                                   "\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87");
         auto cheese = NewNode(registry, outer.Value(), "K\xC3\xA4se", &roots[1]);
         auto plain = NewNode(registry, outer.Value(), "Plain", &roots[2]);
-        REQUIRE(cheese && plain);
+        auto marks = NewNode(registry, outer.Value(), longLower, &roots[3]);
+        REQUIRE(cheese && plain && marks);
 
         fault.FailOnAttempt(1);
-        CHECK(registry.FindChild(access, outer.Value(), "K\xC3\x84SE").Error() ==
+        CHECK(registry.FindChild(access, outer.Value(), longUpper).Error() ==
               ErrorCode::OutOfMemory);
         fault.FailOnAttempt(1);
-        CHECK(registry.IsNameTaken(access, outer.Value(), "k\xC3\xA4se").Error() ==
+        CHECK(registry.IsNameTaken(access, outer.Value(), longLower).Error() ==
               ErrorCode::OutOfMemory);
         fault.FailOnAttempt(1);
-        CHECK(registry.FindObject(access, outer.Value(), "K\xC3\xA4se").Error() ==
+        CHECK(registry.FindObject(access, outer.Value(), longLower).Error() ==
               ErrorCode::OutOfMemory);
         fault.FailOnAttempt(1);
         auto found = registry.FindChild(access, outer.Value(), "PLAIN");
@@ -377,10 +391,12 @@ TEST(ObjectIdentityInner_LookupKeyAllocationFailureIsOutOfMemory) {
         CHECK(taken && taken.Value());
         found = registry.FindObject(access, outer.Value(), "pLaIn");
         CHECK(found && found.Value() == plain.Value());
-        CHECK(fault.Attempts() == 0);
-        fault.DisableFailure();
         found = registry.FindChild(access, outer.Value(), "K\xC3\x84SE");
         CHECK(found && found.Value() == cheese.Value());
+        CHECK(fault.Attempts() == 0);
+        fault.DisableFailure();
+        found = registry.FindChild(access, outer.Value(), longUpper);
+        CHECK(found && found.Value() == marks.Value());
 
         // Create: 저널·비교 키 할당 실패는 OutOfMemory이고, 할당이 모두 되면 AlreadyExists다.
         const ObjectStats before = registry.Stats();
@@ -388,7 +404,7 @@ TEST(ObjectIdentityInner_LookupKeyAllocationFailureIsOutOfMemory) {
         bool exists = false;
         for (uint64 attempt = 1; attempt < 64 && !exists; ++attempt) {
             fault.FailOnAttempt(attempt);
-            auto made = registry.NewObject<Object>(access, NodeType, outer.Value(), "K\xC3\x84SE");
+            auto made = registry.NewObject<Object>(access, NodeType, outer.Value(), longUpper);
             fault.DisableFailure();
             REQUIRE(!made);
             if (made.Error() == ErrorCode::AlreadyExists) {

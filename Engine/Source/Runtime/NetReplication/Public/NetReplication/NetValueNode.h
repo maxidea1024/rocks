@@ -52,6 +52,7 @@ enum class NetEncodingKind : uint8 {
     Direction, // octahedral, 성분마다 bits
     Smallest,  // smallest-three, 성분마다 bits
     Short,     // 축마다 16 bit 각도
+    Scale,     // 크기 배율. 1과 균일한 값을 짧게
 };
 
 struct NetEncoding {
@@ -75,6 +76,8 @@ struct NetValueNode {
     bool hasBlocks = false;
     // 값이나 그 안에 객체 참조가 있다.
     bool hasObjects = false;
+    // 객체 참조를 번호로만 싣는다. 레벨에 저장된 이름으로는 가리키지 않는다(NetSchemaSource).
+    bool numberedObjects = false;
     // 필드 지정자가 하나도 없는 벡터다(net.schema가 표시한다).
     bool unreduced = false;
     // 부모 상태 안의 위치, 크기, 정렬이다. 컨테이너 원소의 위치는 원소 칸 안의 위치다.
@@ -97,6 +100,8 @@ struct NetValueNode {
     uint32 firstChild = 0;
     uint32 childCount = 0;
     Guid id{};
+    // struct 멤버의 이름이다(진단용). 해시에 들지 않는다. 멤버가 아니면 비었다.
+    StringView name{};
     TypeId type{};
     const EnumSchema* enumeration = nullptr;
     const RuntimeContainerOps* container = nullptr;

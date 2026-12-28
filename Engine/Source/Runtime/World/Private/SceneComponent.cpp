@@ -12,6 +12,8 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Diagnostics/LogContext.h>
 
+#include "EnginePlacementScope.h"
+
 namespace rocks {
 
 namespace {
@@ -61,18 +63,16 @@ Result<void> SceneComponent::SetRelativeTransform(const Transform& transform) no
     // 끝낸다(Docs/Design/WorldEditing.ko.md 3.1절 2·3항).
     // setter가 대입 뒤 통지에서 실패해도(Busy) 값이 쓰였으면 전파하고 그 오류를 돌려준다. 쓰이지
     // 않았으면 편집이 미뤄 둔 전파를 지우지 않는다.
-    const bool held = HoldEditEffect(EditEffect::Transform);
+    HoldEditEffect(EditEffect::Transform);
     auto assigned = AssignRelativeTransform(transform);
     if (!assigned && !detail::ValueSame<Transform>::Same(relative_, transform)) {
-        if (!held) {
-            ReleaseEditEffect(EditEffect::Transform);
-        }
-
+        ReleaseEditEffect(EditEffect::Transform);
         return assigned;
     }
 
-    ReleaseEditEffect(EditEffect::Transform);
-    ApplyEditEffects(EditEffectBit(EditEffect::Transform));
+    (void)TakeEditEffect(EditEffect::Transform);
+    // 이동마다 지나므로 가상 호출을 피한다(변환 비트는 이 클래스 몫이다).
+    SceneComponent::ApplyEditEffects(EditEffectBit(EditEffect::Transform));
     return assigned;
 }
 
@@ -89,10 +89,12 @@ void SceneComponent::OnAbsoluteAssigned() noexcept {
 
 void SceneComponent::OnVisibilityAssigned() noexcept {
     DeferEditEffect(EditEffect::Visibility);
+    NoteStateChanged();
 }
 
-void SceneComponent::ApplyEditEffects(uint8 effects) noexcept {
-    constexpr uint8 TransformEffects =
+void SceneComponent::ApplyEditEffects(uint16 effects) noexcept {
+    Component::ApplyEditEffects(effects);
+    constexpr uint16 TransformEffects =
         EditEffectBit(EditEffect::Transform) | EditEffectBit(EditEffect::AbsoluteFlags);
     if ((effects & TransformEffects) != 0) {
         // 편집 경로가 받은 무효 값을 알린다(WE-D8 — 적용 때 값 하나로 한 번).
@@ -119,6 +121,10 @@ void SceneComponent::ApplyEditEffects(uint8 effects) noexcept {
 
     if ((effects & EditEffectBit(EditEffect::Geometry)) != 0) {
         OnGeometryEdited();
+    }
+
+    if ((effects & EditEffectBit(EditEffect::Render)) != 0) {
+        MarkRenderStateDirtyIfPresent();
     }
 }
 
@@ -445,13 +451,26 @@ Result<void> SceneComponent::SetRelativeRotation(const Quatd& rotation) noexcept
     return SetRelativeTransform(transform);
 }
 
+Rotator<double> SceneComponent::RelativeRotator() const noexcept {
+    auto rotator = Rotator<double>::TryFromQuaternion(relative_.rotation);
+    return rotator ? rotator.Value() : Rotator<double>();
+}
+
+Result<void> SceneComponent::SetRelativeRotator(const Rotator<double>& rotation) noexcept {
+    if (!rotation.IsFinite()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return SetRelativeRotation(rotation.ToQuaternion());
+}
+
 Result<void> SceneComponent::SetRelativeScale(const Vec3d& scale) noexcept {
     Transform transform = relative_;
     transform.scale = scale;
     return SetRelativeTransform(transform);
 }
 
-void SceneComponent::MarkDirty() noexcept {
+void SceneComponent::InvalidateWorld() noexcept {
     boundsDirty_ = true;
     // 깨끗한 노드의 조상은 모두 깨끗하다(계산이 부모부터 이뤄지므로). 따라서 이미 dirty인 노드의
     // 자손은 모두 dirty이며 더 내려갈 필요가 없다.
@@ -460,6 +479,11 @@ void SceneComponent::MarkDirty() noexcept {
     }
 
     worldDirty_ = true;
+    if (placementTracking_ == ActorTransformTracking::WithParent ||
+        TransformTracking() == ComponentTransformTracking::WithParent) {
+        OnPlacementMarked(true);
+    }
+
     // 자식은 World가 붙인 경우에만 있다(장부 밖 객체는 children이 비어 있다).
     if (children_.Size() == 0 || !HasWorld()) {
         return;
@@ -468,7 +492,7 @@ void SceneComponent::MarkDirty() noexcept {
     World& world = GetWorld();
     for (ObjectHandle child : children_) {
         auto marked = world.With<SceneComponent>(
-            child, [](SceneComponent& component) noexcept { component.MarkDirty(); });
+            child, [](SceneComponent& component) noexcept { component.InvalidateWorld(); });
         (void)marked;
     }
 }
@@ -606,7 +630,7 @@ void SceneComponent::NotifyChildSocketsChanged() noexcept {
     for (usize index = 0; index < children_.Size(); ++index) {
         auto notified =
             world.With<SceneComponent>(children_[index], [](SceneComponent& component) noexcept {
-                component.MarkDirty();
+                component.InvalidateWorld();
                 component.transformFromParent_ = true;
                 component.NotifyTransformUpdated();
                 component.transformFromParent_ = false;
@@ -679,24 +703,25 @@ Result<void> SceneComponent::SetAbsolute(bool location, bool rotation, bool scal
     }
 
     // 생성 setter를 지나고 전파를 바로 한다(Docs/Design/WorldEditing.ko.md 3.1절 2·3항).
-    (void)HoldEditEffect(EditEffect::AbsoluteFlags);
-    // 미뤄 둔 상대 변환 전파도 이 전파가 함께 끝낸다.
-    const bool transformHeld = HoldEditEffect(EditEffect::Transform);
+    HoldEditEffect(EditEffect::AbsoluteFlags);
     auto assigned = AssignAbsoluteLocation(location);
     if (assigned) {
+        HoldEditEffect(EditEffect::AbsoluteFlags);
         assigned = AssignAbsoluteRotation(rotation);
     }
 
     if (assigned) {
+        HoldEditEffect(EditEffect::AbsoluteFlags);
         assigned = AssignAbsoluteScale(scale);
     }
 
-    ReleaseEditEffect(EditEffect::AbsoluteFlags);
-    ReleaseEditEffect(EditEffect::Transform);
+    (void)TakeEditEffect(EditEffect::AbsoluteFlags);
+    // 미뤄 둔 상대 변환 전파도 이 전파가 함께 끝낸다.
+    const bool transformPending = TakeEditEffect(EditEffect::Transform);
     // 일부만 바뀌었거나 통지에서 실패했어도 지금 값으로 전파한다(같은 값이어도 전파 — 지금 동작).
     ApplyEditEffects(
-        static_cast<uint8>(EditEffectBit(EditEffect::AbsoluteFlags) |
-                           (transformHeld ? EditEffectBit(EditEffect::Transform) : 0u)));
+        static_cast<uint16>(EditEffectBit(EditEffect::AbsoluteFlags) |
+                            (transformPending ? EditEffectBit(EditEffect::Transform) : 0u)));
     return assigned;
 }
 
@@ -751,13 +776,16 @@ Optional<Color> SceneComponent::DisplayedEditorArrowColor() const noexcept {
 void SceneComponent::AppendEditorSelectionLines(ShapeLineList&) const noexcept {
 }
 
+bool SceneComponent::ShowsEditorSelectionLines() const noexcept {
+    return HasEditorSelectionLines() || !DisplayedEditorSprite().IsNull();
+}
+
 bool SceneComponent::WantsSystemState(SystemStateKind kind) const noexcept {
     if (kind != SystemStateKind::EditorSprite) {
         return Component::WantsSystemState(kind);
     }
 
-    return HasWorld() && GetWorld().Kind() == WorldKind::Editor &&
-           !DisplayedEditorSprite().IsNull();
+    return HasWorld() && GetWorld().Kind() == WorldKind::Editor && ShowsEditorSelectionLines();
 }
 
 Result<void> SceneComponent::CreateSystemState(SystemStateKind kind) noexcept {
@@ -814,9 +842,9 @@ void SceneComponent::SetHiddenInGame(bool hidden, bool propagateToChildren) noex
 void SceneComponent::ApplyVisibility(bool visible, bool hidden, bool setVisible,
                                      bool propagate) noexcept {
     // 생성 setter를 지나고 효과를 바로 한다(Docs/Design/WorldEditing.ko.md 3.1절 2·3항).
-    // 값이 쓰였으면(통지 실패 포함) 바뀌었거나 편집이 미뤄 둔 효과를 지금 하고 비트를 끈다.
+    // 값이 쓰였으면(통지 실패 포함) 바뀌었거나 편집이 미뤄 둔 효과를 지금 한다.
     const bool changed = setVisible ? visible_ != visible : hiddenInGame_ != hidden;
-    const bool held = HoldEditEffect(EditEffect::Visibility);
+    HoldEditEffect(EditEffect::Visibility);
     auto assigned = setVisible ? AssignVisible(visible) : AssignHiddenInGame(hidden);
     const bool written = setVisible ? visible_ == visible : hiddenInGame_ == hidden;
     if (!assigned) {
@@ -825,11 +853,11 @@ void SceneComponent::ApplyVisibility(bool visible, bool hidden, bool setVisible,
     }
 
     if (written) {
-        ReleaseEditEffect(EditEffect::Visibility);
-        if (changed || held) {
+        const bool pending = TakeEditEffect(EditEffect::Visibility);
+        if (changed || pending) {
             NotifyVisibilityChanged();
         }
-    } else if (!held) {
+    } else {
         ReleaseEditEffect(EditEffect::Visibility);
     }
 
@@ -863,15 +891,7 @@ const ComponentBounds& SceneComponent::Bounds() const noexcept {
             return bounds_;
         }
 
-        auto world = TryWorldTransform();
-        Transform at = Transform::Identity();
-        if (world) {
-            at = world.Value();
-        } else {
-            at.translation = WorldLocation();
-        }
-
-        bounds_ = CalcBounds(at);
+        bounds_ = CalcBounds(BoundsTransform());
         boundsDirty_ = false;
     }
 
@@ -882,6 +902,33 @@ ComponentBounds SceneComponent::CalcBounds(const Transform& world) const noexcep
     ComponentBounds bounds;
     bounds.origin = world.translation;
     return bounds;
+}
+
+bool SceneComponent::TryBoundsFromAssets(const Transform&, ComponentAssetBoundsSource&,
+                                         ComponentBounds&) const noexcept {
+    return false;
+}
+
+bool SceneComponent::TryWorldBoundsFromAssets(ComponentAssetBoundsSource& source,
+                                              ComponentBounds& bounds) const noexcept {
+    ComponentBounds local;
+    if (TryLocalBoundsFromAssets(source, local)) {
+        bounds = TransformComponentBounds(local, WorldMatrix(), LocalBoundsSphereRule());
+        return true;
+    }
+
+    return TryBoundsFromAssets(BoundsTransform(), source, bounds);
+}
+
+Transform SceneComponent::BoundsTransform() const noexcept {
+    auto world = TryWorldTransform();
+    if (world) {
+        return world.Value();
+    }
+
+    Transform at = Transform::Identity();
+    at.translation = WorldLocation();
+    return at;
 }
 
 Vec3d SceneComponent::WorldScale3D() const noexcept {
@@ -945,12 +992,22 @@ Quatd SceneComponent::WorldQuaternion() const noexcept {
     return FrameQuaternion() * relative_.rotation;
 }
 
+Rotator<double> SceneComponent::WorldRotation() const noexcept {
+    auto rotator = Rotator<double>::TryFromQuaternion(WorldQuaternion());
+    return rotator ? rotator.Value() : Rotator<double>();
+}
+
 Result<Transform> SceneComponent::TryWorldTransform() const noexcept {
     return Transform::TryFromMatrix(WorldMatrix());
 }
 
 Vec3d SceneComponent::WorldLocation() const noexcept {
     return WorldMatrix().GetTranslation();
+}
+
+Transform SceneComponent::WorldTransformOrComponents() const noexcept {
+    auto exact = TryWorldTransform();
+    return exact ? exact.Value() : WorldTransformComponents();
 }
 
 Result<void> SceneComponent::AddChild(ObjectHandle child) noexcept {
@@ -965,6 +1022,52 @@ void SceneComponent::RemoveChild(ObjectHandle child) noexcept {
             return;
         }
     }
+}
+
+Result<Transform> SceneComponent::KeepWorldRelative(const Transform& current,
+                                                    const Transform& target,
+                                                    const AttachmentRules& rules) const noexcept {
+    // 정확한 역변환(Rocks 월드 행렬과 짝 — 월드 Transform을 그대로 지킨다)을 먼저 쓰고, 상대 값이
+    // TRS로 표현되지 않으면(축에 맞지 않은 비균일 부모 — shear) UE GetRelativeTransform 식으로
+    // 계산한다(23.3절).
+    Result<Transform> exact = Result<Transform>::Failure(ErrorCode::InvalidArgument);
+    if (auto inverse = target.TryInverse()) {
+        exact = Transform::TryMultiply(current, inverse.Value());
+    }
+
+    const bool useExact = exact.IsOk();
+    auto local = useExact ? Move(exact) : RelativeTrs(current, target);
+    if (!local) {
+        return Result<Transform>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 절대 성분은 부모를 보지 않으므로 현재 월드 값이 곧 상대 값이다(UE rule switch).
+    Transform relative = relative_;
+    if (rules.location == AttachmentRule::KeepWorld) {
+        relative.translation = absoluteLocation_ ? current.translation : local.Value().translation;
+    }
+
+    if (rules.rotation == AttachmentRule::KeepWorld) {
+        relative.rotation = absoluteRotation_ ? current.rotation : local.Value().rotation;
+    }
+
+    // 분해한 상대 scale은 그 분해의 회전과 짝일 때만 월드 scale을 지킨다. 회전도 KeepWorld이고
+    // 정확한 역변환이면 그 값을, 아니면 성분별로 월드 scale ÷ 부모 scale이다(UE).
+    if (rules.scale == AttachmentRule::KeepWorld) {
+        if (absoluteScale_) {
+            relative.scale = current.scale;
+        } else if (useExact && rules.rotation == AttachmentRule::KeepWorld) {
+            relative.scale = local.Value().scale;
+        } else {
+            if (HasZeroComponent(target.scale)) {
+                return Result<Transform>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            relative.scale = current.scale / target.scale;
+        }
+    }
+
+    return Result<Transform>::Success(relative);
 }
 
 Result<void> SceneComponent::AttachTo(ObjectHandle parent) noexcept {
@@ -1012,46 +1115,12 @@ Result<void> SceneComponent::AttachTo(ObjectHandle parent, const AttachmentRules
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
-        // 정확한 역변환(Rocks 월드 행렬과 짝 — 월드 Transform을 그대로 지킨다)을 먼저 쓰고, 상대
-        // 값이 TRS로 표현되지 않으면(축에 맞지 않은 비균일 부모 — shear) UE GetRelativeTransform
-        // 식으로 계산한다(23.3절).
-        Result<Transform> exact = Result<Transform>::Failure(ErrorCode::InvalidArgument);
-        if (auto inverse = target.Value().TryInverse()) {
-            exact = Transform::TryMultiply(current.Value(), inverse.Value());
+        auto kept = KeepWorldRelative(current.Value(), target.Value(), rules);
+        if (!kept) {
+            return Result<void>::Failure(kept.Error());
         }
 
-        const bool useExact = exact.IsOk();
-        auto local = useExact ? Move(exact) : RelativeTrs(current.Value(), target.Value());
-        if (!local) {
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
-
-        // 절대 성분은 부모를 보지 않으므로 현재 월드 값이 곧 상대 값이다(UE rule switch).
-        if (rules.location == AttachmentRule::KeepWorld) {
-            relative.translation =
-                absoluteLocation_ ? current.Value().translation : local.Value().translation;
-        }
-
-        if (rules.rotation == AttachmentRule::KeepWorld) {
-            relative.rotation =
-                absoluteRotation_ ? current.Value().rotation : local.Value().rotation;
-        }
-
-        // 분해한 상대 scale은 그 분해의 회전과 짝일 때만 월드 scale을 지킨다. 회전도 KeepWorld이고
-        // 정확한 역변환이면 그 값을, 아니면 성분별로 월드 scale ÷ 부모 scale이다(UE).
-        if (rules.scale == AttachmentRule::KeepWorld) {
-            if (absoluteScale_) {
-                relative.scale = current.Value().scale;
-            } else if (useExact && rules.rotation == AttachmentRule::KeepWorld) {
-                relative.scale = local.Value().scale;
-            } else {
-                if (HasZeroComponent(target.Value().scale)) {
-                    return Result<void>::Failure(ErrorCode::InvalidArgument);
-                }
-
-                relative.scale = current.Value().scale / target.Value().scale;
-            }
-        }
+        relative = kept.Value();
     }
 
     if (rules.location == AttachmentRule::SnapToTarget) {
@@ -1134,9 +1203,12 @@ Result<void> SceneComponent::LinkParent(ObjectHandle parent, StringView socket) 
         return Result<void>::Success();
     }
 
-    // 새 부모의 자식 목록에 먼저 넣는다(할당 실패 시 기존 계층 유지).
-    auto added = world.With<SceneComponent>(
-        parent, [self](SceneComponent& component) noexcept { return component.AddChild(self); });
+    // 새 부모의 자식 목록에 먼저 넣는다(할당 실패 시 기존 계층 유지). 정리가 시작된 부모에 붙으면
+    // 옮겨 줄 때가 지났으므로 거부한다.
+    auto added = world.With<SceneComponent>(parent, [self](SceneComponent& component) noexcept {
+        return component.closedToChildren_ ? Result<void>::Failure(ErrorCode::Destroyed)
+                                           : component.AddChild(self);
+    });
     if (!added) {
         return added;
     }
@@ -1157,6 +1229,8 @@ Result<void> SceneComponent::LinkParent(ObjectHandle parent, StringView socket) 
     // 부모가 바뀌면 이미 dirty였더라도 새 부모 기준으로 다시 계산하도록 자손까지 표시한다.
     worldDirty_ = false;
     MarkDirty();
+    // 이미 dirty인 자손과 부모의 이동을 따로 적지 않는 것에는 위의 표시가 닿지 않는다.
+    world.MarkAttachedMoved(self);
     return Result<void>::Success();
 }
 
@@ -1196,21 +1270,9 @@ Result<void> SceneComponent::Detach(AttachmentRule rule) noexcept {
         relative = current.Value();
     }
 
-    OnDetachingFromParent();
-    const ObjectHandle self = Handle();
-    auto removed = GetWorld().With<SceneComponent>(
-        parent_, [self](SceneComponent& component) noexcept { component.RemoveChild(self); });
-    (void)removed;
-    GetWorld().UpdateAttachmentTicks(self, parent_, {});
-    parent_ = {};
-    attachParent_ = {};
-    attachSocket_.Clear();
     // 앵커는 앞 부모 frame 앞의 값이다(KeepWorld 상대 값 = 앵커를 포함한 지금 월드 값).
-    DropAnchor();
-    relative_ = relative;
-    worldDirty_ = false;
-    MarkDirty();
-    NotifyTransformUpdated();
+    UnlinkParent();
+    WritePlacement(relative);
     return Result<void>::Success();
 }
 
@@ -1220,16 +1282,12 @@ Result<void> SceneComponent::RestoreAttachment(ObjectHandle parent, StringView s
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 엔진이 제자리로 돌려놓는 것이다. 게임 코드의 이동으로 치지 않는다.
+    const detail::EnginePlacementScope placing(placedByEngine_);
     const ObjectHandle self = Handle();
     if (parent.IsNull()) {
         if (!parent_.IsNull()) {
-            OnDetachingFromParent();
-            auto removed = GetWorld().With<SceneComponent>(
-                parent_,
-                [self](SceneComponent& component) noexcept { component.RemoveChild(self); });
-            (void)removed;
-            GetWorld().UpdateAttachmentTicks(self, parent_, {});
-            parent_ = {};
+            UnlinkParent();
         }
 
         attachParent_ = {};
@@ -1253,6 +1311,11 @@ Result<void> SceneComponent::RestoreAttachment(ObjectHandle parent, StringView s
     relative_ = relative;
     worldDirty_ = false;
     MarkDirty();
+    if (IsMovedByServer()) {
+        // 다시 붙이며 서버의 용접을 잃었다. 받은 배치를 다시 써야 한다.
+        GetWorld().NoteRerooted(GetOwner());
+    }
+
     NotifyTransformUpdated();
     if (!parent.IsNull()) {
         OnAttachedToParent(AttachmentRules::KeepRelativeTransform());
@@ -1299,17 +1362,10 @@ void SceneComponent::DetachForDestroy() noexcept {
         return;
     }
 
+    const detail::EnginePlacementScope placing(placedByEngine_);
     // 파괴 정리는 Mobility와 무관하게 뗀다(상대 값 유지).
     if (!parent_.IsNull()) {
-        OnDetachingFromParent();
-        const ObjectHandle self = Handle();
-        auto removed = GetWorld().With<SceneComponent>(
-            parent_, [self](SceneComponent& component) noexcept { component.RemoveChild(self); });
-        (void)removed;
-        GetWorld().UpdateAttachmentTicks(self, parent_, {});
-        parent_ = {};
-        attachParent_ = {};
-        attachSocket_.Clear();
+        UnlinkParent();
         worldDirty_ = false;
         MarkDirty();
     }
@@ -1332,6 +1388,7 @@ void SceneComponent::DetachForDestroy() noexcept {
     for (const ObjectHandle child : orphans) {
         world.UpdateAttachmentTicks(child, self, {});
         auto orphaned = world.With<SceneComponent>(child, [](SceneComponent& component) noexcept {
+            const detail::EnginePlacementScope leaving(component.placedByEngine_);
             component.parent_ = {};
             component.attachParent_ = {};
             component.attachSocket_.Clear();
@@ -1339,6 +1396,7 @@ void SceneComponent::DetachForDestroy() noexcept {
             component.MarkDirty();
         });
         (void)orphaned;
+        world.MarkAttachedMoved(child);
     }
 
     // 루트가 되어 월드 Transform이 바뀌었다(23.3절 통지).

@@ -3,11 +3,48 @@
 #include <Mesh/StaticMesh/StaticMeshPolyteValidation.h>
 #include <Mesh/StaticMesh/StaticMeshValidation.h>
 
+#include <Mesh/Common/MeshCluster.h>
+
 #include "../Common/MeshRenderLodChecks.h"
 
 // 정적 메시 로드 검증과 확장 bounds다(Docs/Design/MeshAnimationAssets 5.5.1절 9). LOD 검사는 스킨
 // 메시와 함께 쓰는 MeshRenderLodChecks.h다.
 namespace rocks {
+
+namespace {
+
+// 삼각형 묶음 구간이다(Docs/Design/Renderer 36.7.2절 VC8b): 없거나, 섹션 묶음 수만큼의 상자가 index
+// 뒤에 있다. 장치 없는 LOD(streams 거짓)는 비어 있어야 한다.
+Result<void> ValidateClusters(const StaticMeshRenderLod& lod, uint32 index, bool streams,
+                              MeshDiagnostic* failure) noexcept {
+    if (mesh_render_checks::IsEmptyStream(lod.clusters)) {
+        return Result<void>::Success();
+    }
+
+    if (!streams) {
+        return mesh_render_checks::Corrupt(failure, MeshIssue::RenderStreamRange, index);
+    }
+
+    if (lod.clusters.vertexFormat != MeshRenderStreamNone) {
+        return mesh_render_checks::Corrupt(failure, MeshIssue::RenderStreamFormat, index);
+    }
+
+    uint64 count = 0;
+    for (const MeshRenderSection& section : lod.sections) {
+        count += MeshClusterCount(section.triangleCount);
+    }
+
+    if (!mesh_render_checks::SizeMatches(lod.clusters, count, MeshClusterBytes, 1)) {
+        return mesh_render_checks::Corrupt(failure, MeshIssue::RenderStreamSize, index);
+    }
+
+    mesh_render_checks::StreamWalk walk(lod.data.rawBytes);
+    return walk.Next(lod.indices) && walk.Next(lod.clusters)
+               ? Result<void>::Success()
+               : mesh_render_checks::Corrupt(failure, MeshIssue::RenderStreamRange, index);
+}
+
+} // namespace
 
 Result<void> ValidateStaticMeshRenderData(const StaticMeshRenderData& renderData,
                                           MeshDiagnostic* failure) noexcept {
@@ -36,6 +73,10 @@ Result<void> ValidateStaticMeshRenderData(const StaticMeshRenderData& renderData
         if (auto sections = mesh_render_checks::ValidateSections(lod, index, streams, failure);
             !sections) {
             return sections;
+        }
+
+        if (auto clusters = ValidateClusters(lod, index, streams, failure); !clusters) {
+            return clusters;
         }
     }
 

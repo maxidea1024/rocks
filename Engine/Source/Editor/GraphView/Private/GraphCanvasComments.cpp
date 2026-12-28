@@ -70,6 +70,7 @@ void GraphCanvas::SyncComments() noexcept {
 
     // 새 상자는 고른 모양이 없다(만들거나 붙인 뒤 선택이 먼저 바뀌었다).
     ApplyCommentSelectionLook();
+    ApplyCommentFade();
 }
 
 void GraphCanvas::ApplyCommentSelectionLook() noexcept {

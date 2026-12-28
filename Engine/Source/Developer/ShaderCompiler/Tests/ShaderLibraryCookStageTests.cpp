@@ -542,6 +542,20 @@ TEST(ShaderLibraryCookStage_ProducesReusesAndRekeys) {
 
     profile.shaderSettings.allowStaticLighting = true;
 
+    // 3d. 히트의 머티리얼 셰이더 켜기(RayScene 8.3.4절)는 머리 offset 13이다.
+    profile.shaderSettings.rayHitMaterials = true;
+    RecordingSink rayHitMaterials(test.staging);
+    REQUIRE(stage.Run(test.Request(profile, settings, candidates.View()), rayHitMaterials));
+    REQUIRE(rayHitMaterials.produced.Size() == 2);
+    for (usize index = 0; index < 2; ++index) {
+        CHECK(!(rayHitMaterials.produced[index].cookKey == first.produced[index].cookKey));
+        REQUIRE(rayHitMaterials.produced[index].bytes.Size() > 13);
+        CHECK(rayHitMaterials.produced[index].bytes[13] == 1);
+        CHECK(first.produced[index].bytes[13] == 0);
+    }
+
+    profile.shaderSettings.rayHitMaterials = false;
+
     // 4. 형식 정의가 바뀌면(파일 SHA-256) 그 형식만 cookKey가 바뀐다.
     REQUIRE(test.CopyFormat("D3D12_SM6", StringView("\n")));
     RecordingSink edited(test.staging);

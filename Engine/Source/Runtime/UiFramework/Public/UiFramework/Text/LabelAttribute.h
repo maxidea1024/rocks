@@ -4,6 +4,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Localization/Text.h>
 #include <UiCore/ElementAttribute.h>
+#include <UiCore/Styles/FontStyle.h>
 
 namespace rocks::ui {
 
@@ -30,13 +31,16 @@ public:
     // 돌려주는 동안은 앞 글이 남는다. label·shaper·source가 비면 묶음만 푼다.
     void Bind(SharedPtr<TextLabel> label, SharedPtr<TextShaper> shaper, float fontSize,
               Delegate<Text()>&& source) noexcept;
+    // 같다. 글을 font로 셰이핑한다(굵은 글 등).
+    void Bind(SharedPtr<TextLabel> label, SharedPtr<TextShaper> shaper, const FontStyle& font,
+              Delegate<Text()>&& source) noexcept;
 
 private:
     void EvaluateValue() noexcept override;
 
     SharedPtr<TextLabel> label_;
     SharedPtr<TextShaper> shaper_;
-    float fontSize_ = 0.0f;
+    FontStyle font_;
     Delegate<Text()> source_;
     // 마지막으로 묶은(또는 묶지 못한) 글이다.
     Text shown_;

@@ -8,6 +8,7 @@
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <Localization/TextSort.h>
 #include <Meta/EditorMetadata.h>
 #include <Object/TypeRegistry.h>
 
@@ -23,15 +24,10 @@ bool IsObjectReferenceKind(ValueKind kind) noexcept {
     return kind == ValueKind::ObjectReference || kind == ValueKind::WeakObjectReference;
 }
 
-// 에셋 후보 순서다(표시 이름 byte 순, 같으면 경로 byte 순 — 결정적).
-bool AssetChoiceBefore(const InspectorAssetChoice& left,
-                       const InspectorAssetChoice& right) noexcept {
-    const int order = StringView::CompareBytes(left.displayName.View(), right.displayName.View());
-    if (order != 0) {
-        return order < 0;
-    }
-
-    return StringView::CompareBytes(left.path.View(), right.path.View()) < 0;
+// 에셋 후보 순서다: 표시 이름(화면 언어 순) → 경로(byte 순).
+Result<void> AppendAssetChoiceKey(const InspectorAssetChoice& choice, ShownTextKey& key) noexcept {
+    auto added = key.Append(choice.displayName.View());
+    return added ? key.AppendIdentifier(choice.path.View()) : Move(added);
 }
 
 const FieldEditorMeta* NodeMeta(const InspectorNode& node) noexcept {
@@ -100,7 +96,8 @@ Result<ObjectHandle> InspectorSource::OpenAssetObject(uint64 key, AssetId asset)
                                       .meta = NodeMeta(node),
                                       .expected = expected,
                                       .name = node.persistId.View(),
-                                      .allocator = allocator_};
+                                      .allocator = allocator_,
+                                      .accepts = RowAssetGate(key)};
     return OpenAssetRepresentative(target, asset);
 }
 
@@ -134,7 +131,7 @@ Result<void> InspectorSource::AssetChoices(uint64 key,
             return Result<void>::Failure(accepted.Error());
         }
 
-        if (!accepted.Value()) {
+        if (!accepted.Value() || !RowAcceptsAsset(key, entry.id)) {
             continue;
         }
 
@@ -167,8 +164,12 @@ Result<void> InspectorSource::AssetChoices(uint64 key,
                      InspectorMaxAssetChoices, node.persistId.View());
     }
 
-    out.Sort(&AssetChoiceBefore);
-    return Result<void>::Success();
+    auto sorted = SortByShownText(out.View(), CurrentTextContext(), &AppendAssetChoiceKey);
+    if (!sorted) {
+        out.Clear();
+    }
+
+    return sorted;
 }
 
 Result<AssetId> InspectorSource::SelectedAsset(uint64 key) const noexcept {
@@ -189,7 +190,8 @@ Result<AssetId> InspectorSource::SelectedAsset(uint64 key) const noexcept {
                                       .meta = NodeMeta(node),
                                       .expected = expected,
                                       .name = node.persistId.View(),
-                                      .allocator = allocator_};
+                                      .allocator = allocator_,
+                                      .accepts = RowAssetGate(key)};
     return SelectedAssetFor(target);
 }
 
@@ -256,7 +258,8 @@ Result<bool> InspectorSource::AcceptsAsset(uint64 key, AssetId asset) const noex
                                       .meta = NodeMeta(node),
                                       .expected = expected,
                                       .name = node.persistId.View(),
-                                      .allocator = allocator_};
+                                      .allocator = allocator_,
+                                      .accepts = RowAssetGate(key)};
     return AcceptsAssetFor(target, asset);
 }
 
@@ -293,7 +296,8 @@ Result<AssetId> InspectorSource::ParseAsset(uint64 key, StringView text) const n
                                       .meta = NodeMeta(node),
                                       .expected = expected,
                                       .name = node.persistId.View(),
-                                      .allocator = allocator_};
+                                      .allocator = allocator_,
+                                      .accepts = RowAssetGate(key)};
     return ParseAssetFor(target, text);
 }
 

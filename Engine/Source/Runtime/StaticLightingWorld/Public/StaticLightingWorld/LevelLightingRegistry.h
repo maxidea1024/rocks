@@ -40,9 +40,9 @@
 //   텍스처만 달라졌으면 lease만 바꾼다. LightingDataChanged는 자료 id가 바뀐 때만 본다(14.16.3절).
 // - 쿠킹한 스트리밍 레벨: 로더가 읽어 둔 조명 몫을 Level이 가지고 온다(LightingPartPayload —
 //   14.17절). 에셋을 요청하지 않고 Adopted에서 바로 올리며, 표는 복사하지 않고 몫을 그대로 쓴다.
-// - 스트리밍 셀: 주 Level의 본문을 나눈 것이다. 자기 라이트맵은 셀의 몫에 있고, 셀에 나뉘지 않은
-//   항목과 광원과 볼륨은 주 Level의 것이다. 알림은 자기 몫이 있어도 Level 인스턴스와 같이 한 번만
-//   받고, 셀이 들고 나도 다른 Level에는 알리지 않는다.
+// - 스트리밍 셀: 주 Level의 본문을 나눈 것이다. 자기 라이트맵과 볼륨의 고운 벽돌은 셀의 몫에 있고,
+//   셀에 나뉘지 않은 항목과 광원과 거친 볼륨은 주 Level의 것이다. 알림은 자기 몫이 있어도 Level
+//   인스턴스와 같이 한 번만 받고, 셀이 들고 나도 다른 Level에는 알리지 않는다.
 // - Level 인스턴스: 라이트맵·광원 항목은 주 Level 자료에 있고(키가 인스턴스마다 다르다) 볼륨은
 //   인스턴스 Guid로 찾는다(결정 IGD27). 자료를 올리고 내릴 때 편입된 인스턴스 Level 전부에 알린다.
 // - 찾기는 올린 순서대로다. 컴포넌트로 찾으면(FindValidInstance) 그 Level의 자료, 주 Level의
@@ -103,22 +103,32 @@ public:
     LightBakeLightFound FindLight(const LightBakeKey& key) const noexcept;
 
     // level 몫 볼륨 라이트맵이다(단독 Level은 자기 자료의 빈 Guid 항목, 인스턴스 Level은 올린
-    // 자료에서 그 인스턴스 Guid 항목, 스트리밍 셀은 주 Level의 것이고 isBase는 거짓이다).
+    // 자료에서 그 인스턴스 Guid 항목). 스트리밍 셀은 자기 몫에 벽돌이 있으면 그것(isCell), 없으면
+    // 주 Level의 것이고 둘 다 isBase는 거짓이다.
     VolumeLightmapFound FindVolume(ObjectHandle level) const noexcept;
 
+    // key의 볼륨을 다시 찾는다. 그 사이에 내려갔거나 다시 구웠으면 IsFound()가 거짓이다.
+    VolumeLightmapFound FindVolume(const VolumeLightmapKey& key) const noexcept;
+
     // World에 있는 Level마다 찾은 볼륨을 visitor(const VolumeLightmapFound&)로 넘긴다(올린 자료의
-    // Level 먼저 올린 순서로, 다음 인스턴스 Level 편입 순서로). 스트리밍 셀은 주 Level과 같은
-    // 볼륨이라 넘기지 않는다. visitor 안에서 등록부를 바꾸지 않는다.
+    // Level 먼저 올린 순서로, 다음 인스턴스 Level 편입 순서로). 주 Level의 바로 뒤에는
+    // SetEmbeddedInstances가 알린 인스턴스의 볼륨이 온다. 자기 벽돌이 없는 스트리밍 셀은 주
+    // Level과 같은 볼륨이라 넘기지 않는다. visitor 안에서 등록부를 바꾸지 않는다.
     template <class Visitor>
     void ForEachVolume(Visitor&& visitor) const noexcept {
         for (usize index = 0; index < data_.Size(); ++index) {
-            if (data_[index]->state != DataState::Registered || data_[index]->isCell) {
-                continue;
+            const LevelData& data = *data_[index];
+            const VolumeLightmapFound own = FindVolumeIn(data, Guid{});
+            if (own.IsFound()) {
+                visitor(own);
             }
 
-            const VolumeLightmapFound found = FindVolume(data_[index]->level);
-            if (found.IsFound()) {
-                visitor(found);
+            for (usize embedded = 0; IsMainData(data) && embedded < embeddedInstances_.Size();
+                 ++embedded) {
+                const VolumeLightmapFound found = FindVolumeIn(data, embeddedInstances_[embedded]);
+                if (found.IsFound()) {
+                    visitor(found);
+                }
             }
         }
 
@@ -134,6 +144,20 @@ public:
         }
     }
 
+    // 본문을 주 Level에 합쳐 편입하는 레벨 인스턴스의 Guid(World::GetLevelInstanceGuid의 값)를
+    // 알린다. 그런 인스턴스는 World에 자기 Level이 없으므로, 주 Level의 자료에 있는 그 볼륨을 주
+    // Level의 조각으로 준다. 앞에 알린 것은 버린다. Tryout이 주 Level을 편입하기 전에 부른다.
+    // 쿠킹한 레벨은 쿠킹이 그 벽돌을 셀에 옮겨 두므로 부르지 않는다. 오류: 할당 실패(앞의 것이
+    // 그대로다).
+    //
+    // 사용 예:
+    //   (void)registry->SetEmbeddedInstances(body.streaming.embeddedInstances.View());
+    Result<void> SetEmbeddedInstances(Span<const Guid> instances) noexcept;
+
+    Span<const Guid> EmbeddedInstances() const noexcept {
+        return embeddedInstances_.View();
+    }
+
     // component의 굽기 키(MakeLightBakeKey)로 찾고, 유효성 hook이 있으면(에디터 데이터 빌드) 그
     // 항목과 관련 Static 광원을 물어 하나라도 무효면 빈 결과를
     // 준다(Docs/Design/Ignis 11.3·14.9.10절). 판정 테이블이 아직 없거나 지문 정의 버전이 다르면
@@ -147,6 +171,7 @@ public:
     // level 볼륨을 찾고 hook이 있으면 포함된 Static 광원 각각을 묻는다(메시·하늘이 바뀌어도 볼륨은
     // 유효하다 — UE와 같다).
     VolumeLightmapFound FindValidVolume(ObjectHandle level) noexcept;
+    VolumeLightmapFound FindValidVolume(const VolumeLightmapKey& key) noexcept;
 
     // 새 판이 생긴 자료를 요청하고, 이미 상주한 새 판이면 바로 바꾼다. 프레임마다 부른다(화면을
     // 만드는 쪽과 편집기 — 바뀐 것이 없으면 자료마다 정수 비교 하나다). 올린 자료는 새 판이 준비될
@@ -206,8 +231,8 @@ public:
     }
 
     // ForEachVolume과 FindValidVolume의 답이 달라졌을 수 있을 때마다 커지는 번호다:
-    // ChangeRevision이 오를 때와 Level 인스턴스가 편입되거나 빠질 때다(인스턴스의 볼륨은 주 Level
-    // 자료에 있다).
+    // ChangeRevision이 오를 때, Level 인스턴스가 편입되거나 빠질 때(인스턴스의 볼륨은 주 Level
+    // 자료에 있다), 벽돌이 든 셀의 몫이 오르내릴 때, SetEmbeddedInstances를 부를 때다.
     uint64 VolumeRevision() const noexcept {
         return volumeRevision_;
     }
@@ -309,7 +334,7 @@ private:
         }
 
         ObjectHandle level;
-        // 스트리밍 셀의 몫이다. 알림은 instanceLevels_의 항목으로 받고 볼륨은 주 Level의 것이다.
+        // 스트리밍 셀의 몫이다. 알림은 instanceLevels_의 항목으로 받는다.
         bool isCell = false;
         // 로더가 읽어 둔 쿠킹한 몫이다. 있으면 아래 표(lightAnswers 제외)·lease·요청은 비어 있다.
         // part는 payload를 내려 본 것이다.
@@ -459,6 +484,12 @@ private:
     // data에서 (key, lod) 항목을 찾아 found를 채운다. 올리지 않은 자료나 null이면 거짓이다.
     static bool FindInstanceIn(const LevelData* data, const LightBakeKey& key, uint32 lod,
                                LightmapInstanceFound& found) noexcept;
+    // data의 levelInstance 볼륨이다. 올리지 않은 자료면 찾지 못한다.
+    VolumeLightmapFound FindVolumeIn(const LevelData& data,
+                                     const Guid& levelInstance) const noexcept;
+    bool IsMainData(const LevelData& data) const noexcept;
+    // found의 광원이 무효면 빈 결과를 준다(FindValidVolume).
+    VolumeLightmapFound JudgeVolume(const VolumeLightmapFound& found) noexcept;
     // component가 든 Level의 자료, 주 Level의 자료, 셀이 아닌 나머지 순으로 찾는다.
     LightmapInstanceFound FindInstanceFor(ObjectHandle component, const LightBakeKey& key,
                                           uint32 lod) const noexcept;
@@ -476,6 +507,8 @@ private:
     // data_를 Level로 찾는 테이블이다.
     HashMap<ObjectHandle, LevelData*> dataByLevel_;
     Array<InstanceLevel> instanceLevels_;
+    // 주 Level에 합친 레벨 인스턴스다.
+    Array<Guid> embeddedInstances_;
     Array<ChangeListenerEntry> listeners_;
     uint64 nextSerial_ = 1;
     uint64 changeRevision_ = 0;

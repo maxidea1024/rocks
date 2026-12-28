@@ -8,6 +8,7 @@
 #include <Meta/LaneTransfer.h>
 #include <ReflectionTestFixtures/ArrayFixture.generated.h>
 #include <ReflectionTestFixtures/WeakObjectRefFixture.generated.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
 using namespace rocks;
@@ -438,15 +439,25 @@ public:
     Result<uint64> DrainShutdownCleanup(Engine& engine) noexcept override {
         (void)engine;
         steps[stepCount++] = 3;
-        // 첫 drain은 "최종 GC가 파괴한 에셋"이 낸 Retire를 흉내 낸다.
-        if (drains_++ == 0) {
-            for (RenderHandle handle : gcHandles) {
-                auto retired = lane_.Retire(handle);
-                (void)retired;
-            }
+        if (drains_++ != 0) {
+            return lane_.DrainRetires();
         }
 
-        return lane_.DrainRetires();
+        // 첫 drain은 "최종 GC가 파괴한 에셋"이 낸 Retire를 흉내 낸다. lane thread가
+        // DrainRetires보다 먼저 끝낸 것은 DrainRetires의 결과에 없으므로, 내기 전부터 센 수를
+        // 돌려준다.
+        const uint64 completedBefore = lane_.Stats().retiresCompleted;
+        for (RenderHandle handle : gcHandles) {
+            auto retired = lane_.Retire(handle);
+            (void)retired;
+        }
+
+        auto drained = lane_.DrainRetires();
+        if (!drained) {
+            return drained;
+        }
+
+        return Result<uint64>::Success(lane_.Stats().retiresCompleted - completedBefore);
     }
 
     Result<void> VerifyShutdownClosure(Engine& engine) noexcept override {
@@ -714,6 +725,81 @@ TEST(RenderLane_SlowStartIsNotAHang) {
     CHECK(!lane.Stats().running);
 }
 
+// WaitReady도 느린 시작을 끝까지 기다리고, 끝난 뒤에는 바로 돌아온다. 시작 전·종료 뒤에는 기다릴
+// 것이 없다.
+TEST(RenderLane_WaitReadyOutlastsSlowStart) {
+    SystemAllocator allocator;
+    RecordingDevice device(allocator);
+    SlowStartProcessor processor;
+    RenderLane lane(allocator, device);
+    processor.lane = &lane;
+    CHECK(lane.WaitReady().Error() == ErrorCode::ShuttingDown);
+    CHECK(lane.BeginFrame().Error() == ErrorCode::ShuttingDown);
+    RenderLaneConfig config;
+    config.mode = RenderLaneMode::Thread;
+    config.processor = &processor;
+    config.pump = {&SlowStartProcessor::Pump, &processor};
+    config.hangTimeoutMs = 1;
+    REQUIRE(lane.Start(config));
+    CHECK(lane.WaitReady());
+    CHECK(lane.IsReady());
+    const RenderLaneStats started = lane.Stats();
+    CHECK(started.startupWaitReports >= 2);
+    CHECK(started.hangReports == 0);
+    CHECK(lane.WaitReady());
+    CHECK(lane.Stats().pumpCalls == started.pumpCalls);
+    // 상한이 1 ms라 종료 대기는 hang으로 끝날 수 있다. 그래도 lane은 닫힌다.
+    (void)lane.Shutdown();
+    CHECK(lane.WaitReady().Error() == ErrorCode::ShuttingDown);
+}
+
+namespace {
+
+// lane을 붙잡는 작업의 처리기다. 막힌 위치를 두 번 남긴 뒤에 놓는다.
+class StalledProcessor final : public RenderLaneProcessor {
+public:
+    static void Hold(RenderLaneContext& context, OrderMark& mark) noexcept {
+        (void)mark;
+        (void)static_cast<StalledProcessor*>(context.Processor())->gate.Wait();
+    }
+
+    static void Pump(void* context) noexcept {
+        auto& self = *static_cast<StalledProcessor*>(context);
+        if (self.lane->Stats().stallReports >= 2) {
+            self.gate.Signal();
+        }
+    }
+
+    RenderLane* lane = nullptr;
+    platform::ManualResetEvent gate;
+};
+
+} // namespace
+
+// 게임 lane이 막힌 렌더 lane을 기다리면 그 위치를 되풀이해 남긴다. 대기는 실패하지 않는다.
+TEST(RenderLane_ReportsWhereAStalledLaneStands) {
+    SystemAllocator allocator;
+    RecordingDevice device(allocator);
+    StalledProcessor processor;
+    RenderLane lane(allocator, device);
+    processor.lane = &lane;
+    RenderLaneConfig config;
+    config.mode = RenderLaneMode::Thread;
+    config.processor = &processor;
+    config.pump = {&StalledProcessor::Pump, &processor};
+    config.hangTimeoutMs = 0;
+    config.stallReportMs = 1;
+    REQUIRE(lane.Start(config));
+    REQUIRE(lane.WaitReady());
+    REQUIRE(lane.PostResource(OrderMark{}, &StalledProcessor::Hold));
+    auto marker = lane.PostMarker();
+    REQUIRE(marker);
+    CHECK(lane.WaitMarker(marker.Value()));
+    CHECK(lane.Stats().stallReports >= 2);
+    CHECK(lane.Stats().hangReports == 0);
+    CHECK(lane.Shutdown());
+}
+
 // 종료 작업(OnLaneStop)이 lane 안에서 게시한 Retire는 게임 lane이 앞서 게시한 마커보다 뒤에 선다.
 // Shutdown은 그 Retire까지 끝내고 남은 handle이 없다고 답해야 한다.
 TEST(RenderLane_ShutdownWaitsForRetiresPostedByLaneStop) {
@@ -966,6 +1052,70 @@ TEST(RenderLane_ReadbackNoticeCarriesTag) {
     CHECK(result.Value().View()[0] == 0x3c);
     REQUIRE(lane.Retire(textures[0]));
     CHECK(lane.Shutdown());
+}
+
+// 실패한 결과: 통지에 tag와 오류가 있고, lane에는 가져갈 결과가 남지 않는다. 결과를 보관할 자리를
+// 할당하지 못해도 통지는 간다.
+TEST(RenderLane_FailedReadbackNotifiesAndLeavesNothing) {
+    constexpr uint64 Tag = 0x4B434950u;
+    const auto findNotice = [](RenderLane& lane, Allocator& allocator, RenderNotice& out) noexcept {
+        Array<RenderNotice> notices(allocator);
+        CHECK(lane.Notices().TakeAll(notices));
+        usize found = 0;
+        for (const RenderNotice& notice : notices) {
+            if (notice.kind == RenderNoticeKind::ReadbackReady) {
+                out = notice;
+                ++found;
+            }
+        }
+
+        return found == 1;
+    };
+    SystemAllocator system;
+    {
+        // 만들어지지 않은 텍스처의 readback이다.
+        RecordingDevice device(system);
+        TestProcessor processor;
+        RenderLane lane(system, device);
+        REQUIRE(lane.Start(MakeConfig(RenderLaneMode::Thread, processor)));
+        auto texture = lane.ReserveHandle(RenderResourceKind::Texture);
+        CHECK(texture);
+        auto readback = lane.RequestReadback(texture ? texture.Value() : RenderHandle{}, Tag);
+        CHECK(readback && lane.Drain(RenderDrainReason::Test));
+        RenderNotice notice;
+        CHECK(findNotice(lane, system, notice));
+        CHECK(notice.error != ErrorCode::None && notice.value == Tag);
+        CHECK(readback && notice.frame == readback.Value());
+        CHECK(lane.TakeReadback(notice.frame).Error() == ErrorCode::NotFound);
+        CHECK(!texture || lane.Retire(texture.Value()));
+        CHECK(lane.Shutdown());
+    }
+
+    // 첫 할당은 결과 자리, 둘째는 통지 자리다.
+    for (uint64 failure = 1; failure <= 3; ++failure) {
+        test::NFailAllocator allocator(system);
+        RecordingDevice device(system);
+        TestProcessor processor;
+        RenderLane lane(allocator, device);
+        REQUIRE(lane.Start(MakeConfig(RenderLaneMode::Inline, processor)));
+        Array<RenderNotice> before(system);
+        CHECK(lane.Notices().TakeAll(before));
+        allocator.FailOnAttempt(failure);
+        auto posted = lane.PostReadbackResult(RenderBlob{}, Tag);
+        allocator.DisableFailure();
+        CHECK(posted.IsOk() == (failure != 1));
+        // 통지를 할당하지 못하면 Dropped가 오른다.
+        CHECK(lane.Notices().Dropped() == (failure == 2 ? 1u : 0u));
+        if (failure != 2) {
+            RenderNotice notice;
+            CHECK(findNotice(lane, system, notice));
+            CHECK(notice.value == Tag);
+            CHECK(notice.error == (failure == 1 ? ErrorCode::OutOfMemory : ErrorCode::None));
+            CHECK(lane.TakeReadback(notice.frame).IsOk() == posted.IsOk());
+        }
+
+        CHECK(lane.Shutdown());
+    }
 }
 
 // CPU 결과 게시(개정 92): 복사 없이 바로 ReadbackReady(value = tag)가 오고 TakeReadback이 그 byte를

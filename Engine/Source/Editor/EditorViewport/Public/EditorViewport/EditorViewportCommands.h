@@ -185,6 +185,11 @@ inline constexpr TextLiteral EditorViewportVolumeLightmapSamplesLabelText =
 inline constexpr TextLiteral EditorViewportVolumeLightmapSamplesDescriptionText =
     Loc("EditorViewport.Commands.ToggleVolumeLightmapSamplesToolTip",
         "Shows the samples of the built volumetric lightmap as spheres");
+// 표시 항목을 기본값으로 돌리는 글과 툴팁이다(UE UseDefaultShowFlags — 단축키 없음).
+inline constexpr TextLiteral EditorViewportUseDefaultShowFlagsLabelText =
+    Loc("EditorViewport.Commands.UseDefaultShowFlags", "Use Defaults");
+inline constexpr TextLiteral EditorViewportUseDefaultShowFlagsDescriptionText =
+    Loc("EditorViewport.Commands.UseDefaultShowFlagsToolTip", "Resets all show flags to default");
 // 노출 토글 글·툴팁이다(UE ToggleInGameExposure — 단축키 없음).
 inline constexpr TextLiteral EditorViewportGameExposureLabelText =
     Loc("EditorViewport.Commands.ToggleInGameExposure", "Game Settings");
@@ -192,15 +197,35 @@ inline constexpr TextLiteral EditorViewportGameExposureDescriptionText =
     Loc("EditorViewport.Commands.ToggleInGameExposureToolTip", "If enabled, uses game settings");
 // 미리보기 바닥·배경 토글 글·단축키다(UE FAdvancedPreviewSceneCommands — O·I).
 inline constexpr TextLiteral EditorViewportFloorLabelText =
-    Loc("EditorViewport.Commands.ToggleFloor", "Floor");
+    Loc("EditorViewport.Commands.ToggleFloor", "Toggle Floor");
 inline constexpr TextLiteral EditorViewportFloorDescriptionText =
-    Loc("EditorViewport.Commands.ToggleFloorToolTip", "Toggles floor visibility");
+    Loc("EditorViewport.Commands.ToggleFloorToolTip",
+        "Set the visibility of the preview scene's floor.");
 inline constexpr ui::KeyChord EditorViewportFloorChord{.key = input::Key::O};
 inline constexpr TextLiteral EditorViewportEnvironmentLabelText =
-    Loc("EditorViewport.Commands.ToggleEnvironment", "Environment");
+    Loc("EditorViewport.Commands.ToggleEnvironment", "Toggle Environment");
 inline constexpr TextLiteral EditorViewportEnvironmentDescriptionText =
-    Loc("EditorViewport.Commands.ToggleEnvironmentToolTip", "Toggles environment visibility");
+    Loc("EditorViewport.Commands.ToggleEnvironmentToolTip",
+        "Set the visibility of the preview scene's background.");
 inline constexpr ui::KeyChord EditorViewportEnvironmentChord{.key = input::Key::I};
+inline constexpr TextLiteral EditorViewportPostProcessingLabelText =
+    Loc("EditorViewport.Commands.TogglePostProcessing", "Toggle Post Processing");
+inline constexpr TextLiteral EditorViewportPostProcessingDescriptionText =
+    Loc("EditorViewport.Commands.TogglePostProcessingToolTip",
+        "Set whether the preview scene includes post processing.");
+inline constexpr ui::KeyChord EditorViewportPostProcessingChord{.key = input::Key::P};
+inline constexpr TextLiteral EditorViewportNextProfileLabelText =
+    Loc("EditorViewport.Commands.NextProfile", "Next Profile");
+inline constexpr TextLiteral EditorViewportNextProfileDescriptionText =
+    Loc("EditorViewport.Commands.NextProfileToolTip", "Navigate to the following profile");
+inline constexpr ui::KeyChord EditorViewportNextProfileChord{
+    .key = input::Key::Down, .shift = true, .alt = true};
+inline constexpr TextLiteral EditorViewportPreviousProfileLabelText =
+    Loc("EditorViewport.Commands.PreviousProfile", "Previous Profile");
+inline constexpr TextLiteral EditorViewportPreviousProfileDescriptionText =
+    Loc("EditorViewport.Commands.PreviousProfileToolTip", "Navigate to the preceding profile");
+inline constexpr ui::KeyChord EditorViewportPreviousProfileChord{
+    .key = input::Key::Up, .shift = true, .alt = true};
 
 // gizmo 모드 명령 줄이다(42.8절 5 — UE SelectMode·TranslateMode·RotateMode·ScaleMode, 툴바
 // Transform 묶음 버튼도 이 글·툴팁을 쓴다). 순서는 열거형·툴바 순서다.
@@ -271,11 +296,12 @@ inline constexpr EditorViewportGizmoSpaceCommand EditorViewportGizmoSpaceCommand
      EditorViewportGizmoSpace::Parent},
 };
 
-// 명령 수다(보기 종류 일곱 + 보기 모드 아홉 + Realtime + Frame Selected + Grid + 볼륨 표본 + 노출 +
-// gizmo 모드 넷 + 모드 차례 + 좌표계 차례 + 좌표계 셋 + 미리보기 바닥·배경).
-inline constexpr uint32 EditorViewportCommandCount = 32;
+// 명령 수다(보기 종류 일곱 + 보기 모드 아홉 + Realtime + Frame Selected + Grid + 표시 항목 되돌리기
+// + 볼륨 표본 + 노출 + gizmo 모드 넷 + 모드 차례 + 좌표계 차례 + 좌표계 셋 + 미리보기
+// 바닥·배경·후처리와 앞뒤 프로필).
+inline constexpr uint32 EditorViewportCommandCount = 36;
 
-// set에 명령 전부를 정의한다(이미 정의된 id는 그대로 — 모듈을 다시 시작해도 같은 정의). 오류는
+// set에 위의 명령을 모두 정의한다(이미 정의된 id는 그대로 — 모듈을 다시 시작해도 같은 정의). 오류는
 // ui::CommandSet::Add의 것이다.
 //
 // 사용 예:

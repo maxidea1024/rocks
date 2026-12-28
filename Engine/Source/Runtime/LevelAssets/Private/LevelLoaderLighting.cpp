@@ -36,10 +36,14 @@ Result<void> LevelLoaderLighting::Open(AssetId asset, const LevelAsset& level,
     part_ = part;
     codec_ = record != nullptr ? record->lightingCodec : level.lightingCodec;
     rawBytes_ = record != nullptr ? record->lightingRawBytes : level.lightingRawBytes;
-    // 셀 몫은 bulk를 쓰지 않는다(광원과 볼륨은 주 몫에 있다).
+    // 셀 몫이 가리키는 bulk는 고운 벽돌을 이은 것 하나뿐이다(벽돌이 없는 셀은 없다).
     if (record == nullptr) {
         if (auto copied = bulk_.TryAppend(level.lightingBulk.View()); !copied) {
             return copied;
+        }
+    } else if (!record->lightingVolume.IsEmpty()) {
+        if (auto pushed = bulk_.TryPushBack(record->lightingVolume); !pushed) {
+            return pushed;
         }
     }
 
@@ -83,6 +87,10 @@ void LevelLoaderLighting::Release() noexcept {
     // Decode가 돌고 있을 수 있어 그 칸과 buffer_는 두고, 결과는 Take가 active_를 보고 버린다.
     active_ = false;
     CancelRead();
+    ReleaseTextures();
+}
+
+void LevelLoaderLighting::ReleaseTextures() noexcept {
     for (Texture& texture : textures_) {
         texture.ticket = LoadTicket();
         texture.lease = AssetLease();
@@ -94,7 +102,7 @@ void LevelLoaderLighting::Release() noexcept {
 
 void LevelLoaderLighting::RequestTexture(AssetManager& manager, usize index, LoadPriority priority,
                                          AssetReadyCallback&& ready) noexcept {
-    if (!active_) {
+    if (!active_ || volumeOnly_) {
         return;
     }
 
@@ -148,7 +156,13 @@ void LevelLoaderLighting::FinishTexture(usize index, Result<AssetLease> lease) n
                      texture.asset.value, cell_, asset_.value, ErrorCodeName(lease.Error()));
     }
 
-    Release();
+    if (cell_ == NoStreamingCell || bulk_.IsEmpty()) {
+        Release();
+        return;
+    }
+
+    ReleaseTextures();
+    volumeOnly_ = true;
 }
 
 void LevelLoaderLighting::BlockTextures(AssetManager& manager, LoadPriority priority,
@@ -317,8 +331,12 @@ LevelLoaderLighting::Take(AssetManager& manager, const AssetLease& package,
         return {};
     }
 
-    for (Texture& texture : textures_) {
-        (void)leases.TryPushBack(Move(texture.lease));
+    if (volumeOnly_) {
+        payload_->DropLightmaps();
+    } else {
+        for (Texture& texture : textures_) {
+            (void)leases.TryPushBack(Move(texture.lease));
+        }
     }
 
     payload_->SetPackage(Move(held.Value()));

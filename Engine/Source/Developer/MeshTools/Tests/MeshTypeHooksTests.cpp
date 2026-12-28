@@ -1,3 +1,4 @@
+#include <AnimationTools/AnimationNameEditing.h>
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <AssetRuntime/Package.generated.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -8,6 +9,7 @@
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <MeshTools/MeshTypeHooks.h>
+#include <MeshTools/MorphTargetEditing.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/ObjectRegistryOptions.h>
@@ -239,6 +241,47 @@ TEST(MeshTypeHooks_StaticMeshComplexCollisionDependency) {
     CHECK(count == 0);
 }
 
+// 스킨 메시는 커브 정보와 morph target의 이름을 태그로 남긴다(MeshEditor 17.12절 MX9h1 2).
+// 대소문자만 다른 morph는 하나다.
+TEST(MeshTypeHooks_SkeletalMeshNameTags) {
+    HookScene scene;
+    REQUIRE(scene.ready);
+    const ObjectHandle mesh = scene.Make<SkeletalMesh>(40);
+    REQUIRE(!mesh.IsNull());
+    const StringView first[] = {"Position", "Morph-Smile", "Morph-Blink"};
+    const StringView second[] = {"Morph-smile"};
+    const StringView unused[] = {"Morph-Frown"};
+    REQUIRE(scene.AddLod(mesh, first, {}) && scene.AddLod(mesh, second, {}) &&
+            scene.AddLod(mesh, unused, {}));
+    {
+        auto borrowed = scene.registry->ResolveForWrite<SkeletalMesh>(scene.Access(), mesh);
+        REQUIRE(borrowed);
+        auto value = borrowed.Value().Get();
+        REQUIRE(value);
+        SkeletonCurveInfo curve(scene.allocator);
+        curve.name = scene.names.TryIntern("Jaw").Value();
+        REQUIRE(value.Value()->curves.TryPushBack(Move(curve)));
+        // 쿠킹이 읽지 않는 원본의 morph도 이름을 바꿀 때 함께 바뀌므로 태그에 남는다.
+        value.Value()->sourceLods[2].hasSource = false;
+    }
+
+    AssetTagSink sink(scene.allocator);
+    REQUIRE(scene.Collect(mesh, TypeIdOf<SkeletalMesh>(), sink));
+    const auto has = [&sink](StringView key, StringView value) noexcept {
+        usize count = 0;
+        for (const PackageTag& tag : sink.Tags()) {
+            count += tag.key.View() == key && tag.value.View() == value ? 1 : 0;
+        }
+
+        return count == 1;
+    };
+    CHECK(has(AnimationNameTagKey(AnimationNameKind::Curve), "Jaw"));
+    CHECK(has(MorphTargetTagKey, "Smile") && has(MorphTargetTagKey, "Blink") &&
+          has(MorphTargetTagKey, "Frown"));
+    // 정점 입력 둘과 이름 넷이다.
+    CHECK(sink.Tags().Size() == 6u);
+}
+
 // 거리장 대체 메시(Renderer 37.5a절)도 다른 패키지면 Build 의존이고, 자신과 같은 패키지의 메시는
 // 아니다.
 TEST(MeshTypeHooks_StaticMeshDistanceFieldDependency) {
@@ -462,7 +505,8 @@ TEST(MeshTypeHooks_RegisterIsAtomic) {
         taken.Value().Release();
         // 자리가 비면 다시 등록된다.
         REQUIRE(RegisterMeshTypeHooks(nullptr, table, tokens));
-        CHECK(tokens.Size() == 2 && table.Count() == 2);
+        // 타입마다 hook과 bounds 확장이다.
+        CHECK(tokens.Size() == 4 && table.Count() == 4);
         tokens.Clear();
     }
 

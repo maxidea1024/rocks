@@ -39,11 +39,14 @@ struct PassInfo {
     Span<const graphics::PixelFormat> colorFormats;
 };
 
+// 집기는 인스턴스와 섹션의 대상 둘에 쓴다(Docs/Design/Renderer 49.10절).
+const graphics::PixelFormat HitProxyFormats[] = {RendererHitProxyFormat, RendererHitProxyFormat};
+
 const PassInfo Infos[] = {
     {"shadow depth", &PolyteShadowDepthVertexType, &PolyteShadowDepthPixelType, {}},
     {"custom depth", &PolyteViewDepthVertexType, &PolyteViewDepthPixelType, {}},
     {"hit proxy", &PolyteViewDepthVertexType, &PolyteHitProxyPixelType,
-     Span<const graphics::PixelFormat>(&RendererHitProxyFormat, 1)},
+     Span<const graphics::PixelFormat>(HitProxyFormats, 2)},
     {"editor selection", &PolyteViewDepthVertexType, &PolyteEditorSelectionPixelType,
      Span<const graphics::PixelFormat>(&RendererEditorSelectionFormat, 1)},
     {"Radia card capture", nullptr, nullptr,
@@ -62,6 +65,7 @@ graphics::PipelineBindingNames FixedBindingNames() noexcept {
     names.bufferViews[3] = PolyteVisibleReadName;
     names.bufferViews[4] = PolyteBinStateReadName;
     names.bufferViews[5] = PolyteBinRemapName;
+    names.bufferViews[6] = PolyteInstanceCustomDataName;
     return names;
 }
 
@@ -351,6 +355,7 @@ Result<void> RendererGpu::AddPolyteListPass(const SceneGpuFrame& frame,
 
     radia_lighting::GraphViews views(graph);
     fixed->polyteScene.view = lists.culled.scene;
+    fixed->polyteInstanceCustomData.view = lists.culled.instanceCustomData;
     fixed->polytePages.view = polyte_.Binding()->pages;
     fixed->polyteSections.view = inputs.sections;
     fixed->polyteVisibleRead.view = views.Read(lists.culled.visible);

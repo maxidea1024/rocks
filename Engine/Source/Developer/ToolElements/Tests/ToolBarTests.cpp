@@ -63,6 +63,37 @@ TextLabel* FindToolBarLabel(Element& element) noexcept {
     return nullptr;
 }
 
+// frame이 보이는 아이콘이다(아이콘 바탕이 아니면 빈 키).
+VectorImageKey ShownToolBarIcon(const Frame& frame) noexcept {
+    const Optional<StyleBrush>& brush = frame.GetStyleBrush();
+    return brush ? brush->vectorImage : VectorImageKey{};
+}
+
+// element 아래 첫 아이콘 칸이다(없으면 null).
+const Frame* FindToolBarIcon(Element& element) noexcept {
+    const Frame* frame = ElementCast<Frame>(&element);
+    if (frame != nullptr && !(ShownToolBarIcon(*frame) == VectorImageKey{})) {
+        return frame;
+    }
+
+    for (usize i = 0; i < element.ChildCount(); ++i) {
+        if (const Frame* found = FindToolBarIcon(*element.ChildAt(i))) {
+            return found;
+        }
+    }
+
+    return nullptr;
+}
+
+// element 아래(자신 포함)에서 글이 text인 TextLabel을 센다.
+void CountToolBarLabels(Element& element, StringView text, usize& count) noexcept {
+    const TextLabel* label = ElementCast<TextLabel>(&element);
+    count += label != nullptr && label->GetText() == text ? 1 : 0;
+    for (usize i = 0; i < element.ChildCount(); ++i) {
+        CountToolBarLabels(*element.ChildAt(i), text, count);
+    }
+}
+
 // 명령 셋(저장 Ctrl+S, 격자 체크, 되돌리기)과 툴바를 둔 시험대다.
 struct ToolBarFixture {
     BasicsBench bench;
@@ -269,6 +300,47 @@ TEST(ToolElements_ToolBarToolTipFollowsDescribe) {
     CHECK(tip.View() == "Search");
 }
 
+// 아이콘이 상태에 따라 바뀌는 명령(icon)은 단추 아이콘이 따라온다. 빈 키면 항목이 정한 아이콘이다.
+TEST(ToolElements_ToolBarIconFollowsState) {
+    ToolBarFixture fixture;
+    REQUIRE(fixture.MakeCommands());
+    VectorImageKey shown = icons::Stop;
+    REQUIRE(fixture.commands->Unmap(SaveId));
+    REQUIRE(fixture.commands->Map(
+        SaveId,
+        {.execute = Delegate<void()>::CreateLambda([]() noexcept {}),
+         .icon = Delegate<VectorImageKey()>::CreateLambda([&shown]() noexcept { return shown; })}));
+    CHECK(fixture.commands->HasLiveIcon(SaveId) && !fixture.commands->HasLiveIcon(UndoId));
+    CHECK(fixture.commands->IconOf(SaveId) == icons::Stop &&
+          fixture.commands->IconOf(UndoId) == VectorImageKey{});
+    ToolBarBuilder builder(fixture.bench.allocator, fixture.bench.shaper, fixture.commands,
+                           ToolBarKind::Slim);
+    builder.AddCommand(SaveId, MenuCheckKind::None, icons::Plus);
+    builder.AddCommand(UndoId, MenuCheckKind::None, icons::Plus);
+    // 아이콘 칸이 없는 단추에는 아이콘이 생기지 않는다.
+    builder.AddCommand(SaveId, MenuCheckKind::None);
+    auto made = builder.MakeToolBar();
+    REQUIRE(made);
+    fixture.toolbar = made.Value();
+    REQUIRE(fixture.bench.Make(fixture.toolbar));
+    ToolBarButton* live = fixture.Button(0);
+    ToolBarButton* fixed = fixture.Button(1);
+    ToolBarButton* plain = fixture.Button(2);
+    REQUIRE(live && fixed && plain);
+    const Frame* icon = FindToolBarIcon(*live);
+    REQUIRE(icon != nullptr);
+    const auto wideFrame = [&fixture]() noexcept {
+        fixture.bench.app.BeginFrame();
+        return fixture.bench.app.PrepareLayout(Geometry::Root({800, 100}, {}), 1).IsOk();
+    };
+    REQUIRE(wideFrame() && wideFrame());
+    CHECK(live->Block()->ShownIcon() == icons::Stop && ShownToolBarIcon(*icon) == icons::Stop);
+    shown = VectorImageKey{};
+    REQUIRE(wideFrame());
+    CHECK(live->Block()->ShownIcon() == icons::Plus && ShownToolBarIcon(*icon) == icons::Plus);
+    CHECK(!fixed->Block()->liveIcon.IsBound() && !plain->Block()->liveIcon.IsBound());
+}
+
 // 글이 상태에 따라 바뀌는 명령(label)은 단추 글과 접근 이름이 따라온다. 항목이 글을 정했으면 그
 // 글이 남고, 빈 글이면 명령 이름이다.
 TEST(ToolElements_ToolBarLabelFollowsState) {
@@ -354,6 +426,34 @@ TEST(ToolElements_MenuToolTipFollowsDescribe) {
     CHECK(label->GetText() == "Save the level");
 }
 
+// 키가 아닌 조작의 글은 단축키 칸에 보이고, 단축키보다 앞선다.
+TEST(ToolElements_MenuEntryShowsKeybindingText) {
+    ToolBarFixture fixture;
+    REQUIRE(fixture.MakeCommands());
+    Allocator* labels = &fixture.bench.allocator;
+    SharedPtr<TextShaper> shaper = fixture.bench.shaper;
+    auto context = SharedPtr<MenuContext>::TryMake(
+        fixture.bench.allocator, fixture.bench.allocator, fixture.bench.app,
+        MenuLabelFactory::CreateLambda(
+            [labels, shaper](const Text& text, const FontStyle& style) noexcept {
+                return MakeStyledLabel(*labels, shaper, text, style);
+            }));
+    REQUIRE(context);
+    MenuBuilder builder(context.Value(), nullptr);
+    const KeyChord chord{.key = input::Key::S, .control = true};
+    builder.AddEntry(Invariant("Toggle"), {.keybinding = Text(Invariant("Dbl-Click"))}, chord);
+    builder.AddEntry(Invariant("Plain"), {});
+    auto panel = builder.MakePanel();
+    REQUIRE(panel && panel.Value()->ChildCount() == 2);
+    usize shown = 0;
+    CountToolBarLabels(*panel.Value()->ChildAt(0), "Dbl-Click", shown);
+    CHECK(shown == 1);
+    shown = 0;
+    CountToolBarLabels(*panel.Value()->ChildAt(0), "Ctrl+S", shown);
+    CountToolBarLabels(*panel.Value()->ChildAt(1), "Dbl-Click", shown);
+    CHECK(shown == 0);
+}
+
 // 항목마다 목록을 주는 명령 버튼이다(메뉴 등록부가 채우기 문맥에서 찾은 목록 — UE ToolMenus
 // PushCommandList). 빌더에 목록이 없어도 그 목록의 동작·켜짐을 따른다.
 TEST(ToolElements_ToolBarCommandFromGivenList) {
@@ -411,6 +511,30 @@ TEST(ToolElements_ToolBarToggleReportsNewValue) {
     CHECK(tip.View() == "Start or stop");
 }
 
+// 보이기 묶음이 거짓인 토글은 칸이 없고, 참이 되면 다시 나온다.
+TEST(ToolElements_ToolBarToggleFollowsVisibility) {
+    ToolBarFixture fixture;
+    REQUIRE(fixture.MakeCommands());
+    bool shown = false;
+    ToolBarBuilder builder(fixture.bench.allocator, fixture.bench.shaper, fixture.commands,
+                           ToolBarKind::Slim);
+    builder.AddToggle(Invariant("Play"), icons::Plus,
+                      Delegate<bool()>::CreateLambda([]() noexcept { return false; }),
+                      Delegate<void(bool)>::CreateLambda([](bool) noexcept {}),
+                      Invariant("Start or stop"),
+                      Delegate<bool()>::CreateLambda([&shown]() noexcept { return shown; }));
+    auto made = builder.MakeToolBar();
+    REQUIRE(made);
+    fixture.toolbar = made.Value();
+    REQUIRE(fixture.bench.Make(fixture.toolbar));
+    ToolBarButton* play = fixture.Button(0);
+    REQUIRE(play);
+    CHECK(play->GetVisibility() == Visibility::Collapsed);
+    shown = true;
+    REQUIRE(fixture.bench.Frame());
+    CHECK(play->GetVisibility() == Visibility::Visible && play->GetGeometry().size.x > 0.0f);
+}
+
 TEST(ToolElements_ToolBarOverflowMenuHoldsClippedBlocks) {
     ToolBarFixture fixture;
     REQUIRE(fixture.MakeCommands());
@@ -448,6 +572,40 @@ TEST(ToolElements_ToolBarOverflowMenuHoldsClippedBlocks) {
     REQUIRE(panel);
     // 잘린 블록마다 항목 하나(앞에 오는 구분선은 메뉴가 버린다).
     CHECK(panel->ChildCount() >= 1 && panel->ChildCount() <= clipped);
+}
+
+// 아이콘만 두는 콤보는 툴바에 글이 없고 넘침 메뉴에 이름이 보인다. 이름이 없으면 넣지 않는다.
+TEST(ToolElements_ToolBarIconComboShowsNameInOverflow) {
+    ToolBarFixture fixture;
+    REQUIRE(fixture.MakeCommands());
+    ToolBarBuilder builder(fixture.bench.allocator, fixture.bench.shaper, fixture.commands,
+                           ToolBarKind::Normal);
+    const auto fill = []() noexcept {
+        return MenuFill::CreateLambda(
+            [](MenuBuilder&) noexcept { return Result<void>::Success(); });
+    };
+    builder.AddIconComboButton(Text(), icons::Plus, fill(), Invariant("Nameless"));
+    for (uint32 index = 0; index < 4; ++index) {
+        builder.AddIconComboButton(Invariant("Show"), icons::Ellipsis, fill(), Invariant("Tip"));
+    }
+
+    auto made = builder.MakeToolBar();
+    REQUIRE(made);
+    fixture.toolbar = made.Value();
+    REQUIRE(fixture.bench.Make(fixture.toolbar));
+    REQUIRE(fixture.bench.Frame());
+    REQUIRE(fixture.toolbar->BlockCount() == 4);
+    CHECK(fixture.toolbar->BlockAt(0)->label.IsEmpty());
+    CHECK(fixture.toolbar->BlockAt(0)->OverflowLabel().SourcePattern() == "Show");
+    REQUIRE(fixture.toolbar->IsOverflowing());
+    ToolBarComboButton* overflow = fixture.toolbar->OverflowButton();
+    REQUIRE(overflow && fixture.Click(*overflow));
+    REQUIRE(fixture.bench.Frame());
+    auto* panel = StaticElementCast<MenuPanel>(overflow->MenuContent());
+    REQUIRE(panel && panel->ChildCount() > 0);
+    const TextLabel* label = FindToolBarLabel(*panel->ChildAt(0));
+    REQUIRE(label != nullptr);
+    CHECK(label->GetText() == "Show");
 }
 
 // 넘침 메뉴의 항목도 열 때의 상태 글이다. 빌더에 명령 목록이 없는 툴바(메뉴 등록부가 짓는 창
@@ -1239,6 +1397,49 @@ TEST(ToolElements_ToolBarBlockStyleAppliesToItsCell) {
     CHECK(toolbar.BlockElement(0)->GetSlotPlacement()->padding == Vec4(4, 0, 4, 0));
     REQUIRE(toolbar.BlockElement(3) && toolbar.BlockElement(3)->GetSlotPlacement());
     CHECK(toolbar.BlockElement(3)->GetSlotPlacement()->padding == toolbarPadding);
+}
+
+// 글자 보이기는 다음 블록 하나에만 가고 툴바의 값보다 먼저다. 구분선은 넘기고, 빠진 블록은
+// 버린다(Docs/Design/RocksStrata 51.6절).
+TEST(ToolElements_ToolBarNextBlockLabelVisibility) {
+    ToolBarFixture fixture;
+    REQUIRE(fixture.MakeCommands());
+    ToolBarBuilder builder(fixture.bench.allocator, fixture.bench.shaper, fixture.commands,
+                           ToolBarKind::Slim);
+    builder.SetLabelVisibility(false);
+    builder.AddCommand(SaveId, MenuCheckKind::None, icons::Plus);
+    builder.SetNextBlockLabelVisibility(true);
+    builder.AddSeparator();
+    builder.AddCommand(UndoId, MenuCheckKind::None, icons::Recent);
+    builder.AddCommand(SaveId, MenuCheckKind::None, icons::Search);
+    // 라벨도 아이콘도 없는 버튼은 빠진다. 그 값은 다음 블록에 넘어가지 않는다.
+    builder.SetNextBlockLabelVisibility(true);
+    builder.AddButton({}, {}, {.execute = Delegate<void()>::CreateLambda([]() noexcept {})});
+    builder.AddCommand(UndoId, MenuCheckKind::None, icons::Search);
+    auto made = builder.MakeToolBar();
+    REQUIRE(made);
+    fixture.toolbar = made.Value();
+    REQUIRE(fixture.bench.Make(fixture.toolbar));
+    const ToolBar& toolbar = *fixture.toolbar;
+    REQUIRE(toolbar.BlockCount() == 5);
+    CHECK(!toolbar.BlockAt(0)->labelVisibility);
+    CHECK(!toolbar.BlockAt(1)->labelVisibility);
+    REQUIRE(toolbar.BlockAt(2)->labelVisibility);
+    CHECK(toolbar.BlockAt(2)->labelVisibility.Value());
+    CHECK(!toolbar.BlockAt(3)->labelVisibility);
+    CHECK(!toolbar.BlockAt(4)->labelVisibility);
+    // 보이지 않는 글자도 레이블은 만들고 접어 둔다.
+    const auto label = [&toolbar](usize index) noexcept -> TextLabel* {
+        Element* element = toolbar.BlockElement(index);
+        TextLabel* found = element != nullptr ? FindToolBarLabel(*element) : nullptr;
+        return found != nullptr && found->GetVisibility() != Visibility::Collapsed ? found
+                                                                                   : nullptr;
+    };
+    CHECK(label(0) == nullptr);
+    REQUIRE(label(2) != nullptr);
+    CHECK(label(2)->GetText() == "Undo");
+    CHECK(label(3) == nullptr);
+    CHECK(label(4) == nullptr);
 }
 
 // 겹침 아이콘은 블록과 넘침 메뉴 항목에 실리고, 콤보 canExecute가 거짓이면 콤보와 넘침 하위 메뉴가

@@ -17,25 +17,33 @@
 #include <WorldIntegration/Components/VisibilityBasedPoseTick.generated.h>
 
 #include "SkeletalMeshAnimationCompositions.h"
+#include "SkeletalMeshBlendPlayback.h"
 #include "SkeletalMeshBoneQuery.h"
 #include "SkeletalMeshClothInstance.h"
 #include "SkeletalMeshClothSources.h"
+#include "SkeletalMeshGraphPlayback.h"
+#include "SkeletalMeshInertialPose.h"
+#include "SkeletalMeshPostProcess.h"
+#include "SkeletalMeshPreviewBase.h"
+#include "SkeletalMeshPreviewPose.h"
 
 namespace rocks {
 
 SkeletalMeshComponent::SkeletalMeshComponent(Allocator& allocator) noexcept
-    : SkinnedMeshComponent(allocator), clipEvent(allocator), animationCompositionChanged(allocator),
-      allAnimationCompositionsEnded(allocator), scriptClipEvent(allocator),
-      scriptAnimationCompositionChanged(allocator), physicsTeleported(allocator),
-      constraintBroken(allocator), animationToPlay_(allocator), slotLayers_(allocator),
+    : SkinnedMeshComponent(allocator), clipEvent(allocator), animationStateChanged(allocator),
+      animationCompositionChanged(allocator), allAnimationCompositionsEnded(allocator),
+      scriptClipEvent(allocator), scriptAnimationCompositionChanged(allocator),
+      scriptAnimationStateChanged(allocator), physicsTeleported(allocator),
+      constraintBroken(allocator), animationGraph_(allocator), initialParameters_(allocator),
+      postProcessGraph_(allocator), animationToPlay_(allocator), slotLayers_(allocator),
       currentClip_(allocator), clipBinding_(allocator), clipBindingReport_(allocator),
       clipLocal_(allocator), clipRequired_(allocator), clipExcludedBones_(allocator),
-      clipEventHits_(allocator), clipEventQueue_(allocator), clipEventTracker_(allocator),
-      clipEventDispatch_(allocator), clipEventEndDispatch_(allocator), clipAllBones_(allocator),
-      clipCurveValues_(allocator), clipCurves_(allocator), morphOverrideNames_(allocator),
-      morphOverrideValues_(allocator), bodies_(allocator), bodyBones_(allocator),
-      bodyWeights_(allocator), bodySimulating_(allocator), bodyScales_(allocator),
-      bodyInstanceSettings_(allocator), bodySceneMaterials_(allocator),
+      clipExtraBones_(allocator), clipEventHits_(allocator), blendEventHits_(allocator),
+      clipEvents_(allocator), clipAllBones_(allocator), clipCurveValues_(allocator),
+      clipCurves_(allocator), rootMotionSources_(allocator), morphOverrideNames_(allocator),
+      morphOverrideValues_(allocator), previousMorphWeights_(allocator), bodies_(allocator),
+      bodyBones_(allocator), bodyWeights_(allocator), bodySimulating_(allocator),
+      bodyScales_(allocator), bodyInstanceSettings_(allocator), bodySceneMaterials_(allocator),
       bodyOverrideAssets_(allocator), bodyOverrideValues_(allocator),
       bodyOverrideStates_(allocator), bodyOverrideIndices_(allocator), constraints_(allocator),
       constraintValues_(allocator), boneBodies_(allocator), animationPose_(allocator),
@@ -50,6 +58,8 @@ SkeletalMeshComponent::SkeletalMeshComponent(Allocator& allocator) noexcept
     DeclareTickFunction(ClothEndTickFunction);
 }
 
+SkeletalMeshComponent::~SkeletalMeshComponent() noexcept = default;
+
 Result<void>
 SkeletalMeshComponent::SetAnimationToPlay(const SoftObjectRef<AnimationAsset>& animation) noexcept {
     if (auto valid = animation.Validate(); !valid) {
@@ -60,7 +70,8 @@ SkeletalMeshComponent::SetAnimationToPlay(const SoftObjectRef<AnimationAsset>& a
         return Result<void>::Success();
     }
 
-    return animationToPlay_.TryAssign(animation);
+    // 저장 값만 쓴다(지금 클립은 그대로다 — 38.10절).
+    return TryStoreOnly(&SkeletalMeshComponent::AssignAnimationToPlay, animation);
 }
 
 Result<void> SkeletalMeshComponent::SetInitialPosition(float seconds) noexcept {
@@ -68,7 +79,7 @@ Result<void> SkeletalMeshComponent::SetInitialPosition(float seconds) noexcept {
         return component_checks::Invalid();
     }
 
-    Change(initialPosition_, seconds);
+    StoreOnly(&SkeletalMeshComponent::AssignInitialPosition, seconds);
     return Result<void>::Success();
 }
 
@@ -77,7 +88,7 @@ Result<void> SkeletalMeshComponent::SetInitialPlayRate(float rate) noexcept {
         return component_checks::Invalid();
     }
 
-    Change(initialPlayRate_, rate);
+    StoreOnly(&SkeletalMeshComponent::AssignInitialPlayRate, rate);
     return Result<void>::Success();
 }
 
@@ -86,7 +97,7 @@ Result<void> SkeletalMeshComponent::SetGlobalAnimRateScale(float scale) noexcept
         return component_checks::Invalid();
     }
 
-    Change(globalAnimRateScale_, scale);
+    ChangeField(&SkeletalMeshComponent::AssignGlobalAnimRateScale, scale);
     return Result<void>::Success();
 }
 
@@ -171,15 +182,45 @@ void SkeletalMeshComponent::ApplyMorphOverrides(Span<const Name> names, Span<con
     }
 }
 
-void SkeletalMeshComponent::RefreshMorphTargets() noexcept {
+bool SkeletalMeshComponent::RefreshMorphTargets() noexcept {
+    const Span<float> weights = MutableMorphWeights();
+    if (weights.IsEmpty()) {
+        return false;
+    }
+
+    previousMorphWeights_.Clear();
+    // 견줄 값을 남기지 못하면 달라진 것으로 본다(다시 보내는 것은 해가 없다).
+    const bool kept = previousMorphWeights_.TryAppend(weights).IsOk();
+    WriteMorphWeights(weights);
+    bool changed = !kept;
+    for (usize index = 0; !changed && index < weights.Size(); ++index) {
+        changed = weights[index] != previousMorphWeights_[index];
+    }
+
+    // 렌더 장면은 skinning 프레임이 새것일 때만 pose와 가중치를 보낸다.
+    if (changed) {
+        MarkSkinningDirty();
+    }
+
+    return changed;
+}
+
+void SkeletalMeshComponent::ApplyMorphTargets(uint64 frame) noexcept {
+    (void)RefreshMorphTargets();
+    // 물리 섞기가 미룬 skinning은 end physics가 쓴다.
+    if (!DefersSkinningRefresh() && (!HasSkinningFrame() || SkinningFrame() != frame)) {
+        RefreshPendingSkinning(frame);
+    }
+}
+
+void SkeletalMeshComponent::WriteMorphWeights(Span<float> weights) noexcept {
     // UE RefreshMorphTargets·ResetMorphTargetCurves: 0으로 하고 커브(CM7e)·override 순서로 덮는다.
-    Span<float> weights = MutableMorphWeights();
     for (float& weight : weights) {
         weight = 0.0f;
     }
 
     const SkinnedMeshShared* shared = LoadedSkinnedMesh();
-    if (weights.IsEmpty() || shared == nullptr || DisablesMorphTarget() || NumLods() == 0) {
+    if (shared == nullptr || DisablesMorphTarget() || NumLods() == 0) {
         return;
     }
 
@@ -245,6 +286,22 @@ void SkeletalMeshComponent::OnTick(const TickContext& context) noexcept {
     }
 
     poseFinalizeDeferred_ = endPhysicsRegistered_ && ShouldBlendPhysicsBones();
+    TickSkeletalPose(context);
+    // 예측 LOD가 정해진 뒤 천 항목 등록을 판정한다(UE SMC:2045–2050 — 13.3.3절).
+    UpdateClothTickRegistration();
+    if (HasWorld() && !GetWorld().IsTickFunctionRegistered(Handle(), ClothStartTickFunction)) {
+        UpdateClothWhenNotTicking(static_cast<float>(context.deltaSeconds));
+    }
+
+    ApplyMorphTargets(context.frameIndex);
+}
+
+void SkeletalMeshComponent::TickSkeletalPose(const TickContext& context) noexcept {
+    // AdvanceRootMotion이 먼저 진행한 시간은 거기서 더했다.
+    if (!animationAdvance_.isAhead) {
+        tickedSeconds_ += context.deltaSeconds;
+    }
+
     SkinnedMeshComponent::OnTick(context);
     // 미루지 않은 Tick은 여기서 pose가 확정된다(UE PostAnimEvaluation → FinalizeAnimationUpdate —
     // follower·메시 없음은 내지 않는다, ClothSimulation 13.4.2절 1).
@@ -252,12 +309,6 @@ void SkeletalMeshComponent::OnTick(const TickContext& context) noexcept {
         LoadedSkinnedMesh() != nullptr) {
         BroadcastBoneTransformsFinalized();
     }
-    // 예측 LOD가 정해진 뒤 천 항목 등록을 판정한다(UE SMC:2045–2050 — 13.3.3절).
-    UpdateClothTickRegistration();
-    if (HasWorld() && !GetWorld().IsTickFunctionRegistered(Handle(), ClothStartTickFunction)) {
-        UpdateClothWhenNotTicking(static_cast<float>(context.deltaSeconds));
-    }
-    RefreshMorphTargets();
 }
 
 } // namespace rocks

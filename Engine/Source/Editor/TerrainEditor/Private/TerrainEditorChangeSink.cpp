@@ -3,7 +3,9 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "TerrainEditorLog.h"
+#include "TerrainEditorStructuralEdits.h"
 
+#include <Core/Containers/Span.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Guid.h>
@@ -17,17 +19,13 @@
 #include <Terrain/TerrainAllocator.h>
 #include <TerrainEditor/TerrainEditorChangeSink.h>
 #include <TerrainEditor/TerrainRectChangeStep.h>
-#include <TerrainTools/Edit/TerrainSpawnPrepare.h>
+#include <TerrainTools/Edit/TerrainActorSpawn.h>
+#include <TerrainTools/Edit/TerrainComponentAdd.h>
 #include <World/World.h>
 
 namespace rocks {
 
 namespace {
-
-// 기록 Spawn의 준비 단계다(user는 TerrainSpawnPrepare — SpawnActor 호출 동안 산다).
-Result<void> EditorSinkSpawnPrepare(World& world, ObjectHandle actor, void* user) noexcept {
-    return static_cast<TerrainSpawnPrepare*>(user)->Prepare(world, actor);
-}
 
 // component의 소유 proxy Actor와 그 지형 GUID다.
 struct EditorSinkOwner {
@@ -122,10 +120,21 @@ Result<void> TerrainEditorChangeSink::CheckStructural(const World& world,
     return Result<void>::Success();
 }
 
+Result<void> TerrainEditorChangeSink::AddTo(TerrainRectChangeStep& step,
+                                            const Pending& record) noexcept {
+    if (record.change != nullptr) {
+        return step.TryAddChange(*record.change);
+    }
+
+    return record.entry != nullptr ? step.TryAddLayerEntry(*record.entry)
+                                   : step.TryAddWeightPlane(*record.plane);
+}
+
 Result<void> TerrainEditorChangeSink::Append(ObjectHandle component,
-                                             const TerrainChangeRecord* change,
-                                             const TerrainLayerEntryRecord* entry) noexcept {
-    const char* what = change != nullptr ? "change record" : "edit layer entry record";
+                                             const Pending& record) noexcept {
+    const char* what = record.change != nullptr  ? "change record"
+                       : record.entry != nullptr ? "edit layer entry record"
+                                                 : "weight plane record";
     if (auto checked = CheckRecording(what); !checked) {
         return checked;
     }
@@ -148,8 +157,7 @@ Result<void> TerrainEditorChangeSink::Append(ObjectHandle component,
     // 같은 Transaction의 마지막 단계이고 기준 Actor가 같으면 그 단계에 붙인다.
     const editor::StructuralStep* last = history_.LastOpenStep();
     if (current_ != nullptr && last == current_ && current_->Owner() == owner.Value().actor) {
-        auto added = change != nullptr ? current_->TryAddChange(*change)
-                                       : current_->TryAddLayerEntry(*entry);
+        auto added = AddTo(*current_, record);
         if (!added) {
             Log::Error(LogTerrainEditor, "Terrain {Terrain} {What} could not be kept: {Error}",
                        owner.Value().terrainGuid, StringView(what), ErrorCodeName(added.Error()));
@@ -167,7 +175,7 @@ Result<void> TerrainEditorChangeSink::Append(ObjectHandle component,
     }
 
     TerrainRectChangeStep* step = made.Value().Get();
-    auto added = change != nullptr ? step->TryAddChange(*change) : step->TryAddLayerEntry(*entry);
+    auto added = AddTo(*step, record);
     if (!added) {
         Log::Error(LogTerrainEditor, "Terrain {Terrain} {What} could not be kept: {Error}",
                    owner.Value().terrainGuid, StringView(what), ErrorCodeName(added.Error()));
@@ -195,12 +203,17 @@ Result<void> TerrainEditorChangeSink::Append(ObjectHandle component,
 }
 
 Result<void> TerrainEditorChangeSink::RecordChange(const TerrainChangeRecord& change) noexcept {
-    return Append(change.component, &change, nullptr);
+    return Append(change.component, {.change = &change});
 }
 
 Result<void>
 TerrainEditorChangeSink::RecordLayerEntry(const TerrainLayerEntryRecord& entry) noexcept {
-    return Append(entry.component, nullptr, &entry);
+    return Append(entry.component, {.entry = &entry});
+}
+
+Result<void>
+TerrainEditorChangeSink::RecordWeightPlane(const TerrainWeightPlaneRecord& plane) noexcept {
+    return Append(plane.component, {.plane = &plane});
 }
 
 usize TerrainEditorChangeSink::SnapshotBudgetBytes() const noexcept {
@@ -226,24 +239,43 @@ Result<void> TerrainEditorChangeSink::DestroySubobjects(World& world,
     return editor::DestroySubobjectsRecorded(history_, world, objects);
 }
 
-Result<ObjectHandle> TerrainEditorChangeSink::SpawnActor(World& world, TypeId type,
-                                                         const SpawnParams& params,
-                                                         TerrainSpawnPrepare& prepare) noexcept {
+Result<void> TerrainEditorChangeSink::SpawnActors(World& world,
+                                                  Span<const TerrainActorSpawn> spawns,
+                                                  Span<ObjectHandle> spawned) noexcept {
     if (auto checked = CheckStructural(world, "terrain spawning"); !checked) {
-        return Result<ObjectHandle>::Failure(checked.Error());
+        return checked;
     }
 
-    const editor::SpawnPrepare wrapped{&EditorSinkSpawnPrepare, &prepare};
-    return editor::SpawnActorRecorded(history_, world, type, params, wrapped);
+    return TerrainEditorStructuralEdits::SpawnActors(history_, world, spawns, spawned);
 }
 
-Result<void> TerrainEditorChangeSink::DestroyActor(World& world, ObjectHandle actor) noexcept {
+Result<void> TerrainEditorChangeSink::DestroyActors(World& world,
+                                                    Span<const ObjectHandle> actors) noexcept {
     if (auto checked = CheckStructural(world, "terrain actor destruction"); !checked) {
         return checked;
     }
 
-    const ObjectHandle doomed[] = {actor};
-    return editor::DestroyActorsRecorded(history_, world, Span<const ObjectHandle>(doomed));
+    return editor::DestroyActorsRecorded(history_, world, actors);
+}
+
+Result<void> TerrainEditorChangeSink::AddComponents(World& world,
+                                                    Span<const TerrainComponentAdd> adds,
+                                                    Span<ObjectHandle> added) noexcept {
+    if (auto checked = CheckStructural(world, "component creation"); !checked) {
+        return checked;
+    }
+
+    return TerrainEditorStructuralEdits::AddComponents(history_, world, adds, added);
+}
+
+Result<void>
+TerrainEditorChangeSink::DestroyComponents(World& world,
+                                           Span<const ObjectHandle> components) noexcept {
+    if (auto checked = CheckStructural(world, "component destruction"); !checked) {
+        return checked;
+    }
+
+    return editor::DestroyComponentsRecorded(history_, world, components);
 }
 
 } // namespace rocks

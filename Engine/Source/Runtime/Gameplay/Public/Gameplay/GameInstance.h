@@ -64,6 +64,21 @@ public:
     virtual void OnWorldClosing(GameInstance&, World&) noexcept {
     }
 
+    // 플레이어(로컬이거나 접속한 사람)가 게임 World의 PlayerController와 이어졌다. Player와
+    // PlayerState가 모두 이어지고 컴포넌트가 ControllerComponent::OnReceivedPlayer를 받은 바로
+    // 뒤이며, Pawn은 아직 없다(GameDirector::PostLogin이 만든다). 초기화 순서로 부른다. 나갈 때의
+    // 짝은 없다. PlayerController가 World에서 사라진다(Docs/Design/EngineRuntime 44.4절).
+    //
+    // 사용 예:
+    //   void OnPlayerJoined(GameInstance&, World& world, ObjectHandle controller) noexcept override
+    //   {
+    //       (void)world.With<PlayerController>(controller, [](PlayerController& player) noexcept {
+    //           if (player.IsLocalController()) { ... }
+    //       });
+    //   }
+    virtual void OnPlayerJoined(GameInstance&, World&, ObjectHandle) noexcept {
+    }
+
     // 엔진 프레임마다 World Tick 앞에 부른다(OnEngineTick — 미룬 OpenWorld보다 앞). World가 없을
     // 때도 돈다. 이 안의 OpenWorld는 바로 실행된다.
     //
@@ -269,6 +284,13 @@ public:
     // 때까지 살아 있어야 한다(null이면 뗀다). 없는 handle은 NotFound다.
     Result<void> SetLocalPlayerInput(ObjectHandle player, const input::InputState* input) noexcept;
 
+    // LocalPlayer의 화면에 그린 장면의 시점을 넣는다(Docs/Design/TouchInput.ko.md 5.5절). 호스트가
+    // 장면을 그릴 때마다 부르고, 다음 엔진 프레임에 PlayerController가 받는다. 그리지 않는
+    // 프레임에는 ClearLocalPlayerView로 비운다. 오류: 없는 handle NotFound, 유한하지 않거나 크기가
+    // 0인 값 InvalidArgument(앞 값이 비워진다).
+    Result<void> SetLocalPlayerView(ObjectHandle player, const PlayerSceneView& view) noexcept;
+    Result<void> ClearLocalPlayerView(ObjectHandle player) noexcept;
+
     // LocalPlayer를 목록에서 빼고 LocalPlayer Subsystem을 역순으로 정리한다(UE RemoveLocalPlayer →
     // PlayerRemoved). 뒤 LocalPlayer의 Index가 앞당겨진다. 없는 handle은 NotFound다.
     Result<void> RemoveLocalPlayer(ObjectHandle player) noexcept;
@@ -426,6 +448,8 @@ private:
     // Login → 잇기 → PostLogin이다. created는 만든 PlayerController다.
     Result<void> RunLogin(World& world, ObjectHandle director, ObjectHandle player,
                           ObjectHandle& created) noexcept;
+    // world가 아직 현재 World이고 거기서 player가 그 PlayerController로 남아 있는지다.
+    bool IsLoggedIn(World& world, ObjectHandle player, ObjectHandle playerController) noexcept;
     // 연결이 끊긴 PlayerController를 Logout시키고 파괴한다.
     Result<void> RemovePlayerController(World& world, ObjectHandle controller) noexcept;
     // 나갔거나 없어진 접속자를 목록에서 뺀다.

@@ -122,7 +122,9 @@ Result<void> Renderer::AddObjectShadows(const RenderScene& scene, usize firstVie
     Array<ShadowCandidate> objects(*allocator_);
     uint32 dropped = 0;
     for (uint32 row = 0; row < scene.RowCount(); ++row) {
-        if (!scene.IsRowAlive(row) || (scene.Flags(row) & RenderInstanceCastShadow) == 0) {
+        // 지형은 물체별 그림자가 없다(지형 16.6절).
+        if (!scene.IsRowAlive(row) || (scene.Flags(row) & RenderInstanceCastShadow) == 0 ||
+            (scene.Flags(row) & RenderInstancePolyteOnly) != 0 || !scene.HasInstances(row)) {
             continue;
         }
 
@@ -244,8 +246,7 @@ Result<void> Renderer::CollectUnmaskedReceivers(const RenderScene& scene,
     receivers.isEverywhere = scene.Terrains().LiveCount() > 0;
     for (const RenderViewResult& view : views) {
         const bool voxelsReceive =
-            ResolveIndirectLightingMethods(view.view.post, indirectLightingCaps_).gi ==
-            DynamicGiMethod::VoxelConeTracing;
+            view.view.indirectLighting.gi == DynamicGiMethod::VoxelConeTracing;
         receivers.isEverywhere =
             receivers.isEverywhere || voxelsReceive || !view.heterogeneousVolumes.volumes.IsEmpty();
         receivers.hasVolumetricFog = receivers.hasVolumetricFog || view.volumetricFog.enabled;

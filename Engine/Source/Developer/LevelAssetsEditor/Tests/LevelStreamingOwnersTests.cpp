@@ -5,6 +5,7 @@
 #include "LevelStreamingTestSupport.h"
 #include "RecordingNavigation.h"
 
+#include <Base/NumericLimits.h>
 #include <ContentHashing/DeriveGuid.h>
 #include <LevelAssets/LevelInstanceActor.generated.h>
 #include <LevelAssets/LevelInstanceSubsystem.h>
@@ -68,6 +69,13 @@ bool Place(DescriptorScene& scene, PlacedActor& placed) noexcept {
            world.SetLevelPlacements(scene.level, Move(placements)) &&
            world.MoveActorsToList(Span<const ObjectHandle>(&placed.actor, 1),
                                   ActorAdoptList::Spawned);
+}
+
+// 편집 World의 주 Level을 나눈 셀이다.
+Result<void> List(DescriptorScene& scene, LevelStreamingOwners& owners,
+                  LevelStreamingRowSource source = LevelStreamingRowSource::World) noexcept {
+    return ListLevelStreamingOwners(scene.env.allocator, *scene.world, scene.level, scene.set,
+                                    source, owners);
 }
 
 // owners가 쿠킹한 셀 본문과 정확히 같은지다.
@@ -134,7 +142,7 @@ TEST(LevelStreamingOwners_MatchTheCook) {
     REQUIRE(world.SetNavigationSystem(&navigation));
 
     LevelStreamingOwners owners(scene.env.allocator);
-    REQUIRE(ListLevelStreamingOwners(scene.env.allocator, world, scene.level, scene.set, owners));
+    REQUIRE(List(scene, owners));
     REQUIRE(scene.Save());
     CellCook cooked(scene.env.allocator);
     REQUIRE(CookMain(scene, cooked, {}));
@@ -163,10 +171,62 @@ TEST(LevelStreamingOwners_MatchTheCook) {
 
     // 다시 부르면 지금 상태다.
     REQUIRE(SetSpatial(scene, distant, false));
-    REQUIRE(ListLevelStreamingOwners(scene.env.allocator, world, scene.level, scene.set, owners));
+    REQUIRE(List(scene, owners));
     CHECK(owners.actors.Find(world.GetEntityId(distant)) == nullptr);
     CHECK(owners.actors.Count() == 3);
     REQUIRE(world.SetNavigationSystem(nullptr));
+}
+
+// 저장된 행을 쓰면 World의 bounds를 보지 않고 저장한 레벨의 쿠킹과 같은 셀이다. 행을 만들 때 메시를
+// 읽지 않은 World(bake-lighting 명령)도 이렇게 쿠킹과 맞는다.
+TEST(LevelStreamingOwners_SavedRowsMatchTheCookAfterEdits) {
+    DescriptorScene scene("level-streaming-owners-saved");
+    REQUIRE(scene.ready);
+    REQUIRE(EnableStreaming(scene));
+    World& world = *scene.world;
+    const ObjectHandle nearby = PointActor<Actor>(scene, NearPoint);
+    const ObjectHandle moved = PointActor<Actor>(scene, NearPoint);
+    REQUIRE((!nearby.IsNull() && !moved.IsNull()));
+    // 안쪽 레벨의 행과 인스턴스 행도 저장된 것을 쓴다.
+    const InnerLevel inner = NewInner(scene, InnerId, "/Game/Maps/Inner");
+    REQUIRE(!inner.level.IsNull());
+    const ObjectHandle innerActor = SpawnIn<Actor>(scene, inner.level);
+    REQUIRE((!innerActor.IsNull() &&
+             !scene.AddScene<SaveComponent>(innerActor, NearPoint, true).IsNull() &&
+             SaveInner(scene, inner)));
+    Transform at;
+    at.translation = Vec3d(InstanceAt, 0.0, 0.0);
+    REQUIRE(!EmbedAt(scene, scene.level, InnerId, at).IsNull());
+    REQUIRE(scene.Save());
+    CellCook cooked(scene.env.allocator);
+    REQUIRE(CookMain(scene, cooked, {}));
+    CookedStreamingLevel level(scene, cooked, 1);
+    REQUIRE(level.asset != nullptr);
+
+    // 저장하지 않고 옮긴다. World의 행은 새 자리를 보고, 저장된 행은 그대로다.
+    auto placed = world.With<Actor>(moved, [](Actor& actor) noexcept {
+        return actor.SetActorLocation(Vec3d(5100.0, 200.0, 0.0));
+    });
+    REQUIRE(placed);
+    LevelStreamingOwners edited(scene.env.allocator);
+    REQUIRE(List(scene, edited));
+    LevelStreamingOwners saved(scene.env.allocator);
+    REQUIRE(List(scene, saved, LevelStreamingRowSource::SavedLevel));
+    CheckSameAsCook(level, saved);
+    CHECK(saved.actors.Count() == 3);
+    const auto cellOf = [&world](const LevelStreamingOwners& owners, ObjectHandle actor) noexcept {
+        const uint32* cell = owners.actors.Find(world.GetEntityId(actor));
+        CHECK(cell != nullptr);
+        return cell != nullptr ? *cell : NumericLimits<uint32>::Max();
+    };
+    CHECK(cellOf(saved, moved) == cellOf(saved, nearby));
+    CHECK(cellOf(edited, moved) != cellOf(edited, nearby));
+
+    // 행이 없는 Actor가 생기면 쿠킹처럼 낡은 저장이다.
+    REQUIRE(!PointActor<Actor>(scene, NearPoint).IsNull());
+    auto stale = List(scene, saved, LevelStreamingRowSource::SavedLevel);
+    CHECK((!stale && stale.Error() == ErrorCode::CorruptData && saved.actors.Count() == 0));
+    CHECK((List(scene, edited) && edited.actors.Count() == 4));
 }
 
 TEST(LevelStreamingOwners_RefusalsAndPlainLevels) {
@@ -181,8 +241,8 @@ TEST(LevelStreamingOwners_RefusalsAndPlainLevels) {
     const auto list = [&](ObjectHandle level) noexcept {
         const Guid old{1, 1};
         CHECK((owners.actors.InsertOrAssign(old, 7) && owners.placements.InsertOrAssign(old, 7)));
-        auto listed =
-            ListLevelStreamingOwners(scene.env.allocator, world, level, scene.set, owners);
+        auto listed = ListLevelStreamingOwners(scene.env.allocator, world, level, scene.set,
+                                               LevelStreamingRowSource::World, owners);
         // 앞 결과는 성공해도 실패해도 남지 않는다.
         CHECK((owners.actors.Find(old) == nullptr && owners.placements.Count() == 0));
         return listed ? ErrorCode::None : listed.Error();

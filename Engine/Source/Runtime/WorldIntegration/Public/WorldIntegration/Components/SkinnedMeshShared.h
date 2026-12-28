@@ -1,5 +1,8 @@
 #pragma once
 
+#include <AnimationRuntime/AnimationBoneCurve.h>
+#include <AnimationRuntime/AnimationBoneMask.h>
+#include <AnimationRuntime/Composition/AnimationSlotGroups.h>
 #include <AnimationRuntime/PoseSkeleton.h>
 #include <AnimationRuntime/SkeletonBoneTable.h>
 #include <Collision/BodyMaterial.h>
@@ -9,9 +12,9 @@
 #include <Mesh/SkeletalMesh/SkeletalMeshPerPolySource.h>
 #include <Mesh/SkeletalMesh/SkinnedMorphTarget.h>
 #include <World/SceneComponent.h>
-#include <WorldIntegration/Components/SkinnedMeshLinkedCurve.h>
 #include <WorldIntegration/Components/SkinnedMeshCloth.h>
 #include <WorldIntegration/Components/TriangleMeshDeferral.h>
+#include <WorldIntegration/Meshes/MeshLodSelection.h>
 #include <WorldIntegration/Physics/PhysicsAssetShared.h>
 
 namespace rocks {
@@ -45,7 +48,8 @@ struct SkinnedMeshLodInfo {
 
 // 같은 skinned 메시 객체를 읽은 컴포넌트들이 나누는 로드 사본이다(38.5절, ERD106 — 33.5절 공유
 // 값). 만든 뒤 바꾸지 않는다. 두 몫이다:
-//   pose 몫(늘 있다): bones·bounds·meshMinLod·머티리얼 슬롯·morphCurves.
+//   pose 몫(늘 있다): bones·bounds·meshMinLod·머티리얼 슬롯·morphCurves. 빈 메시(본도 렌더 LOD도
+//     없음)는 본이 0개다.
 //   렌더 몫(쿠킹 데이터가 있을 때): lods·inverseBindMatrices. 편집기 패키지는 비어 있다.
 //   천 몫(렌더 몫이 있을 때 — ClothSimulation 13.3.14절): cloth·LOD clothDataIndices.
 //
@@ -56,9 +60,10 @@ struct SkinnedMeshLodInfo {
 // 수명: 할당기는 이 객체보다 오래 살아야 한다. 스레드: 만든 뒤에는 여러 스레드가 읽어도 된다.
 struct SkinnedMeshShared final : ComponentAssetShared {
     explicit SkinnedMeshShared(Allocator& allocator) noexcept
-        : bones(allocator), skeletonBones(allocator), linkedCurves(allocator),
-          renderSlotMaterials(allocator), morphCurves(allocator), lods(allocator),
-          inverseBindMatrices(allocator), slotBodyMaterials(allocator), cloth(allocator) {
+        : bones(allocator), skeletonBones(allocator), linkedCurves(allocator), boneMasks(allocator),
+          slotGroups(allocator), renderSlotMaterials(allocator), morphCurves(allocator),
+          lods(allocator), lodThresholds(allocator), inverseBindMatrices(allocator),
+          slotBodyMaterials(allocator), cloth(allocator) {
     }
 
     // 렌더 몫이 있는지다(LOD가 하나 이상).
@@ -71,7 +76,11 @@ struct SkinnedMeshShared final : ComponentAssetShared {
     // 메시 스켈레톤의 본 표다(가지 마스크를 만든다 — Docs/Design/AnimationRuntime 7.9.2절).
     SkeletonBoneTable skeletonBones;
     // 본에 연결한 스켈레톤 커브다. 메시에 없는 본은 뺀다.
-    Array<SkinnedMeshLinkedCurve> linkedCurves;
+    Array<AnimationBoneCurve> linkedCurves;
+    // 메시 스켈레톤의 블렌드 마스크다(BlendMask 방식의 프로필). 다른 방식은 bones에 있다.
+    Array<AnimationBoneMask> boneMasks;
+    // 메시 스켈레톤의 애니메이션 슬롯과 그 그룹이다. names가 없으면 비어 있다.
+    Array<AnimationSlotGroupMember> slotGroups;
     // 메시 지역 공간의 확장 bounds다(UE USkinnedAsset::GetBounds, cm).
     ComponentBounds bounds;
     // 메시 최소 LOD(플랫폼 기본값 — UE GetMinLodIdx)다.
@@ -79,10 +88,13 @@ struct SkinnedMeshShared final : ComponentAssetShared {
     // 메시 머티리얼 슬롯 수와 슬롯 머티리얼 에셋 id다(대표 에셋이 아니면 null).
     usize materialSlotCount = 0;
     Array<AssetId> renderSlotMaterials;
-    // morph 표시가 있는 커브 이름이다(스켈레톤 커브 정보 isMorphTarget — AnimationRuntime 9.3절).
+    // 스켈레톤이나 메시의 커브 정보에 morph 표시가 있는 커브 이름이다(겹치지 않는다 —
+    // AnimationRuntime 9.3절).
     Array<Name> morphCurves;
     // 쿠킹 LOD 순 렌더 몫이다.
     Array<SkinnedMeshLodInfo> lods;
+    // 쿠킹 LOD 순 화면 크기 문턱이다(EngineRuntime 30.9.4절 — lods와 길이가 같다).
+    Array<SkinnedMeshLodThreshold> lodThresholds;
     // 메시 본 수 × SkinnedInverseBindMatrixBytes byte다(렌더 몫이 있을 때만).
     Array<uint8> inverseBindMatrices;
     // 만들 때마다 늘어나는 프로세스 단위 번호다(skinning 이력 키 — ERD109). 0은 쓰지 않는다.
@@ -93,13 +105,17 @@ struct SkinnedMeshShared final : ComponentAssetShared {
     // 메시를 읽은 Registry의 이름 pool이다(없으면 null). 본·소켓 이름 원문 질의가 TryFind로 쓴다
     // (38.6절 — 그 pool이 사본보다 오래 산다).
     NamePool* names = nullptr;
+    // 메시의 후처리 애니메이션 그래프와 그것이 도는 마지막 LOD다(Docs/Design/AnimationGraph
+    // 19.9절). 메시에 없으면 null이다. 자료는 컴포넌트가 로드한다.
+    AssetId postProcessGraph;
+    int32 postProcessMaxLod = -1;
     // 메시 physics asset의 로드 사본이다(PhysicsModule 9.3·9.5절 — 메시 로드 통지가 같은 에셋
     // 범위에서 읽는다). 메시에 없거나 읽지 못하면 null이다(읽기 실패는 Warning — 메시는 그대로
     // 쓴다).
     SharedPtr<const PhysicsAssetShared> physicsAsset;
     // 메시 per-poly 충돌 칸(UE USkeletalMesh::bEnablePerPolyCollision)과 그 원천이다(PhysicsModule
     // 9.9.1절). 칸이 참이고 LOD 0을 읽었으면 원천(삼각형 하나 이상)이 있고, 못 읽었으면 null이며
-    // 이유가 perPolyDeferral이다(칸이 거짓이면 None).
+    // 이유가 perPolyDeferral이다(칸이 거짓이거나 쿠킹한 빈 메시면 None).
     bool perPolyCollisionEnabled = false;
     SharedPtr<const SkeletalMeshPerPolySource> perPolyCollision;
     TriangleMeshDeferral perPolyDeferral = TriangleMeshDeferral::None;

@@ -720,32 +720,69 @@ void DeleteUnrecordedActor(TransactionHistory& history, World& world, ObjectHand
     history.NoteUnrecorded();
 }
 
-// 만든(FinishSpawning까지 끝난) Actor의 생성을 기록한다(SpawnActorRecorded 두 오버로드 — 17.11절,
-// 40.15절 2). record가 거짓이면(열린 Transaction 없음) 기록 없이 알린다. 기록하지 못하면 Actor를
-// 파괴 요청하고 그 오류다.
-Result<ObjectHandle> RecordSpawnedActor(TransactionHistory& history, World& world,
-                                        ReservedRecord& reservation, bool record,
-                                        ObjectHandle actor) noexcept {
+// SpawnActorDeferred로 만든 actor를 준비 구간에서 prepare로 채우고 FinishSpawning까지 한다. 실패는
+// Warning을 남기고 그 오류다. 그때 actor를 지우는 일은 부르는 쪽이 한다.
+Result<void> PrepareSpawnedActor(TransactionHistory& history, World& world, ObjectHandle actor,
+                                 const SpawnPrepare& prepare) noexcept {
+    // 준비 구간 안의 기록 진입·명령은 Busy이고 값 편집은 위반으로 닫기가 Busy다(40.15절 3).
+    Result<void> prepared = history.BeginSpawnPrepare();
+    if (prepared) {
+        prepared = prepare.function(world, actor, prepare.user);
+        auto closed = history.EndSpawnPrepare();
+        if (prepared && !closed) {
+            prepared = Result<void>::Failure(closed.Error());
+        }
+    }
+
+    if (!prepared) {
+        Log::Warning(LogEditorBackend,
+                     "Preparing spawned actor #{Slot} failed ({Error}); the actor is deleted",
+                     actor.slot, ErrorCodeName(prepared.Error()));
+        return prepared;
+    }
+
+    // FinishSpawning이 실패하면 World가 Actor를 정리 대기에 둔다 — 파괴 요청은 이미 요청됐으면
+    // 성공이라 같은 정리를 한다(40.15절 4).
+    prepared = world.FinishSpawning(actor);
+    if (!prepared) {
+        Log::Warning(LogEditorBackend,
+                     "Finishing prepared spawned actor #{Slot} failed ({Error}); the actor is "
+                     "deleted",
+                     actor.slot, ErrorCodeName(prepared.Error()));
+    }
+
+    return prepared;
+}
+
+// 만든(FinishSpawning까지 끝난) Actor들의 생성을 기록 하나로 남긴다(SpawnActorRecorded 두
+// 오버로드와 SpawnActorsRecorded — 17.11절, 40.15절 2). record가 거짓이면(열린 Transaction 없음)
+// 기록 없이 알린다. 기록하지 못하면 Actor를 모두 파괴 요청하고 그 오류다.
+Result<void> RecordSpawnedActors(TransactionHistory& history, World& world,
+                                 ReservedRecord& reservation, bool record,
+                                 Span<const ObjectHandle> actors) noexcept {
     if (!record) {
         // 기록 없는 편집 구간 안이면 알리지 않는다(40장 40.17절 2).
         if (!history.IsUnrecordedOpen()) {
             Log::Warning(LogEditorBackend,
-                         "Actor #{Slot} was spawned outside a transaction; it cannot be undone",
-                         actor.slot);
+                         "{Count} actor(s) starting at #{Slot} were spawned outside a transaction; "
+                         "they cannot be undone",
+                         actors.Size(), actors[0].slot);
         }
 
-        const ObjectHandle spawnedActor[] = {actor};
-        history.MarkPackages(spawnedActor);
+        history.MarkPackages(actors);
         history.NoteUnrecorded();
-        return Result<ObjectHandle>::Success(actor);
+        return Result<void>::Success();
     }
 
     Allocator& allocator = history.GetAllocator();
     auto made = UniquePtr<detail::SubtreeRecord>::TryMake(allocator, allocator, world,
                                                           detail::SubtreeRecord::Kind::Spawn,
                                                           detail::SubtreeRecord::Roots::Actor);
-    Result<void> recorded =
-        made ? made.Value()->AddRoot(actor) : Result<void>::Failure(made.Error());
+    Result<void> recorded = made ? Result<void>::Success() : Result<void>::Failure(made.Error());
+    for (usize index = 0; index < actors.Size() && recorded; ++index) {
+        recorded = made.Value()->AddRoot(actors[index]);
+    }
+
     if (recorded) {
         recorded = made.Value()->DescribePresent();
     }
@@ -759,13 +796,225 @@ Result<ObjectHandle> RecordSpawnedActor(TransactionHistory& history, World& worl
 
     if (!recorded) {
         Log::Warning(LogEditorBackend,
-                     "Spawning actor #{Slot} could not be recorded ({Error}); the actor is deleted",
-                     actor.slot, ErrorCodeName(recorded.Error()));
-        DeleteUnrecordedActor(history, world, actor);
+                     "Spawning {Count} actor(s) starting at #{Slot} could not be recorded "
+                     "({Error}); they are deleted",
+                     actors.Size(), actors[0].slot, ErrorCodeName(recorded.Error()));
+        for (const ObjectHandle actor : actors) {
+            DeleteUnrecordedActor(history, world, actor);
+        }
+    }
+
+    return recorded;
+}
+
+// 기록하지 않을 더한 Component를 파괴 요청한다(이미 요청됐으면 성공). 패키지와 알림은
+// DeleteUnrecordedActor와 같다.
+void DeleteUnrecordedComponent(TransactionHistory& history, World& world,
+                               ObjectHandle component) noexcept {
+    const ObjectHandle addedComponent[] = {component};
+    history.MarkPackages(addedComponent);
+    if (auto destroyed = world.DestroyComponent(component); !destroyed) {
+        Log::Error(LogEditorBackend,
+                   "Unrecorded component #{Slot} could not be deleted ({Error}); it stays on its "
+                   "actor and cannot be undone",
+                   component.slot, ErrorCodeName(destroyed.Error()));
+    }
+
+    history.NoteUnrecorded();
+}
+
+// Component 추가의 기록 자리를 확보한다. 루트 없는 Actor면 새 SceneComponent가 루트가
+// 되므로(17.11절 c3 개정 20, UE AddNewSubobject) 그 기록 칸까지 둘이다(SceneComponent가 아니면 둘째
+// 칸은 소멸자가 돌려놓는다).
+Result<void> ReserveAddedComponent(ReservedRecord& reservation, ReservedRecord& rootReservation,
+                                   bool rootless) noexcept {
+    if (auto reserved = reservation.Reserve(); !reserved) {
+        return reserved;
+    }
+
+    return rootless ? rootReservation.Reserve() : Result<void>::Success();
+}
+
+// AddComponentDeferred로 더한 component를 준비 구간에서 prepare로 채우고 등록한다. 규칙은
+// PrepareSpawnedActor와 같다(40.15절 3).
+Result<void> PrepareAddedComponent(TransactionHistory& history, World& world,
+                                   ObjectHandle component,
+                                   const ComponentPrepare& prepare) noexcept {
+    Result<void> prepared = history.BeginSpawnPrepare();
+    if (prepared) {
+        prepared = prepare.function(world, component, prepare.user);
+        auto closed = history.EndSpawnPrepare();
+        if (prepared && !closed) {
+            prepared = Result<void>::Failure(closed.Error());
+        }
+    }
+
+    if (!prepared) {
+        Log::Warning(LogEditorBackend,
+                     "Preparing added component #{Slot} failed ({Error}); the component is deleted",
+                     component.slot, ErrorCodeName(prepared.Error()));
+        return prepared;
+    }
+
+    prepared = world.FinishAddingComponent(component);
+    if (!prepared) {
+        Log::Warning(LogEditorBackend,
+                     "Registering prepared component #{Slot} failed ({Error}); the component is "
+                     "deleted",
+                     component.slot, ErrorCodeName(prepared.Error()));
+    }
+
+    return prepared;
+}
+
+// 더한 Component 여럿의 추가를 기록 하나로 남긴다(AddComponentsRecorded). 부모 Actor는 모두 루트가
+// 있다. record가 거짓이면 기록 없이 알린다. 기록하지 못하면 Component를 모두 파괴 요청하고 그
+// 오류다.
+Result<void> RecordAddedComponents(TransactionHistory& history, World& world,
+                                   ReservedRecord& reservation, bool record,
+                                   Span<const ObjectHandle> components) noexcept {
+    if (!record) {
+        // 기록 없는 편집 구간 안이면 알리지 않는다(40장 40.17절 2).
+        if (!history.IsUnrecordedOpen()) {
+            Log::Warning(LogEditorBackend,
+                         "{Count} component(s) starting at #{Slot} were added outside a "
+                         "transaction; they cannot be undone",
+                         components.Size(), components[0].slot);
+        }
+
+        history.MarkPackages(components);
+        history.NoteUnrecorded();
+        return Result<void>::Success();
+    }
+
+    Allocator& allocator = history.GetAllocator();
+    auto made = UniquePtr<detail::SubtreeRecord>::TryMake(allocator, allocator, world,
+                                                          detail::SubtreeRecord::Kind::Spawn,
+                                                          detail::SubtreeRecord::Roots::Component);
+    Result<void> recorded = made ? Result<void>::Success() : Result<void>::Failure(made.Error());
+    for (usize index = 0; index < components.Size() && recorded; ++index) {
+        recorded = made.Value()->AddRoot(components[index]);
+    }
+
+    if (recorded) {
+        recorded = made.Value()->DescribePresent();
+    }
+
+    if (recorded) {
+        UniquePtr<StructuralStep> step = Move(made.Value());
+        recorded = reservation.Record(step);
+    }
+
+    if (!recorded) {
+        Log::Warning(LogEditorBackend,
+                     "Adding {Count} component(s) starting at #{Slot} could not be recorded "
+                     "({Error}); they are deleted",
+                     components.Size(), components[0].slot, ErrorCodeName(recorded.Error()));
+        for (const ObjectHandle component : components) {
+            DeleteUnrecordedComponent(history, world, component);
+        }
+    }
+
+    return recorded;
+}
+
+// 더한 Component의 추가를 기록한다(AddComponentRecorded 두 오버로드 — 17.11절 c3). record가
+// 거짓이면(열린 Transaction 없음) 기록 없이 알린다. rootless면 새 SceneComponent가 Actor의 루트가
+// 된다. 기록하지 못하면 Component를 파괴 요청하고 그 오류다.
+Result<ObjectHandle> RecordAddedComponent(TransactionHistory& history, World& world,
+                                          ReservedRecord& reservation,
+                                          ReservedRecord& rootReservation, bool record,
+                                          bool rootless, ObjectHandle actor,
+                                          ObjectHandle component) noexcept {
+    const bool becomesRoot = rootless && IsSceneComponent(world, component);
+    if (!record) {
+        // 기록 없는 편집 구간 안이면 알리지 않는다(40장 40.17절 2).
+        if (!history.IsUnrecordedOpen()) {
+            Log::Warning(LogEditorBackend,
+                         "Component #{Slot} was added outside a transaction; it cannot be undone",
+                         component.slot);
+        }
+
+        const ObjectHandle addedComponent[] = {component};
+        history.MarkPackages(addedComponent);
+        history.NoteUnrecorded();
+        if (becomesRoot) {
+            if (auto assigned = AssignRoot(world, actor, component); !assigned) {
+                Log::Warning(LogEditorBackend,
+                             "Component #{Slot} could not become the root of its actor ({Error})",
+                             component.slot, ErrorCodeName(assigned.Error()));
+            }
+        }
+
+        return Result<ObjectHandle>::Success(component);
+    }
+
+    Allocator& allocator = history.GetAllocator();
+    auto made = UniquePtr<detail::SubtreeRecord>::TryMake(allocator, allocator, world,
+                                                          detail::SubtreeRecord::Kind::Spawn,
+                                                          detail::SubtreeRecord::Roots::Component);
+    Result<void> recorded =
+        made ? made.Value()->AddRoot(component) : Result<void>::Failure(made.Error());
+    if (recorded) {
+        recorded = made.Value()->DescribePresent();
+    }
+
+    // 루트 단계는 Spawn 뒤에 둔다 — undo가 루트를 비운 뒤 Component를 없애고, redo가 되살린 뒤
+    // 루트를 다시 둔다.
+    UniquePtr<detail::RootRecord> rootStep;
+    bool rootAssigned = false;
+    if (recorded && becomesRoot) {
+        auto madeRoot = UniquePtr<detail::RootRecord>::TryMake(allocator, world, actor,
+                                                               ObjectHandle{}, component);
+        recorded = madeRoot ? AssignRoot(world, actor, component)
+                            : Result<void>::Failure(madeRoot.Error());
+        rootAssigned = recorded.IsOk();
+        if (madeRoot) {
+            rootStep = Move(madeRoot.Value());
+        }
+    }
+
+    if (recorded) {
+        UniquePtr<StructuralStep> step = Move(made.Value());
+        recorded = reservation.Record(step);
+    }
+
+    if (recorded && rootStep.Get() != nullptr) {
+        UniquePtr<StructuralStep> step = Move(rootStep);
+        if (auto rootRecorded = rootReservation.Record(step); !rootRecorded) {
+            // Spawn은 이미 기록됐다 — Component는 기록된 추가로 두고 기록 없는 루트만 비운다.
+            Log::Warning(LogEditorBackend,
+                         "The root of actor #{Slot} could not be recorded ({Error}); the root is "
+                         "cleared",
+                         actor.slot, ErrorCodeName(rootRecorded.Error()));
+            if (auto cleared = AssignRoot(world, actor, ObjectHandle{}); !cleared) {
+                Log::Error(LogEditorBackend,
+                           "Unrecorded root of actor #{Slot} could not be cleared ({Error})",
+                           actor.slot, ErrorCodeName(cleared.Error()));
+                history.NoteUnrecorded();
+            }
+        }
+    }
+
+    if (!recorded) {
+        Log::Warning(LogEditorBackend,
+                     "Adding component #{Slot} could not be recorded ({Error}); the component is "
+                     "deleted",
+                     component.slot, ErrorCodeName(recorded.Error()));
+        if (rootAssigned) {
+            if (auto cleared = AssignRoot(world, actor, ObjectHandle{}); !cleared) {
+                Log::Error(LogEditorBackend,
+                           "Unrecorded root of actor #{Slot} could not be cleared ({Error})",
+                           actor.slot, ErrorCodeName(cleared.Error()));
+            }
+        }
+
+        // 지우기가 실패했거나 hook이 World를 바꿨을 수 있다 — 기록 없이 바뀐 것으로 알린다(18.7절).
+        DeleteUnrecordedComponent(history, world, component);
         return Result<ObjectHandle>::Failure(recorded.Error());
     }
 
-    return Result<ObjectHandle>::Success(actor);
+    return Result<ObjectHandle>::Success(component);
 }
 
 } // namespace
@@ -789,7 +1038,13 @@ Result<ObjectHandle> SpawnActorRecorded(TransactionHistory& history, World& worl
         return spawned;
     }
 
-    return RecordSpawnedActor(history, world, reservation, entered.Value(), spawned.Value());
+    const ObjectHandle actors[] = {spawned.Value()};
+    if (auto recorded = RecordSpawnedActors(history, world, reservation, entered.Value(), actors);
+        !recorded) {
+        return Result<ObjectHandle>::Failure(recorded.Error());
+    }
+
+    return spawned;
 }
 
 Result<ObjectHandle> SpawnActorRecorded(TransactionHistory& history, World& world, TypeId type,
@@ -817,44 +1072,80 @@ Result<ObjectHandle> SpawnActorRecorded(TransactionHistory& history, World& worl
         return spawned;
     }
 
-    // 준비 구간 안의 기록 진입·명령은 Busy이고 값 편집은 위반으로 닫기가 Busy다(40.15절 3).
-    const ObjectHandle actor = spawned.Value();
-    Result<void> prepared = history.BeginSpawnPrepare();
-    if (prepared) {
-        prepared = prepare.function(world, actor, prepare.user);
-        auto closed = history.EndSpawnPrepare();
-        if (prepared && !closed) {
-            prepared = Result<void>::Failure(closed.Error());
-        }
-    }
-
-    if (!prepared) {
-        Log::Warning(LogEditorBackend,
-                     "Preparing spawned actor #{Slot} failed ({Error}); the actor is deleted",
-                     actor.slot, ErrorCodeName(prepared.Error()));
+    const ObjectHandle actors[] = {spawned.Value()};
+    Result<void> done = PrepareSpawnedActor(history, world, actors[0], prepare);
+    if (done) {
+        done = RecordSpawnedActors(history, world, reservation, entered.Value(), actors);
     } else {
-        // FinishSpawning이 실패하면 World가 Actor를 정리 대기에 둔다 — 파괴 요청은 이미
-        // 요청됐으면 성공이라 같은 정리를 한다(40.15절 4).
-        prepared = world.FinishSpawning(actor);
-        if (!prepared) {
-            Log::Warning(LogEditorBackend,
-                         "Finishing prepared spawned actor #{Slot} failed ({Error}); the actor is "
-                         "deleted",
-                         actor.slot, ErrorCodeName(prepared.Error()));
-        }
-    }
-
-    Result<ObjectHandle> finished = Result<ObjectHandle>::Failure(ErrorCode::InvalidArgument);
-    if (prepared) {
-        finished = RecordSpawnedActor(history, world, reservation, entered.Value(), actor);
-    } else {
-        DeleteUnrecordedActor(history, world, actor);
-        finished = Result<ObjectHandle>::Failure(prepared.Error());
+        DeleteUnrecordedActor(history, world, actors[0]);
     }
 
     // 준비 구간 동안 미룬 비우기를 기록·정리를 마친 뒤 한다(40.15절 3).
     history.ResetIfRequested();
-    return finished;
+    if (!done) {
+        return Result<ObjectHandle>::Failure(done.Error());
+    }
+
+    return spawned;
+}
+
+Result<void> SpawnActorsRecorded(TransactionHistory& history, World& world,
+                                 Span<const ActorSpawn> spawns,
+                                 Span<ObjectHandle> spawned) noexcept {
+    if (spawns.IsEmpty() || spawns.Size() != spawned.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (usize index = 0; index < spawns.Size(); ++index) {
+        spawned[index] = ObjectHandle{};
+        if (spawns[index].params == nullptr || spawns[index].prepare.function == nullptr) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    auto entered = EnterStructural(history, world);
+    if (!entered) {
+        return Result<void>::Failure(entered.Error());
+    }
+
+    ReservedRecord reservation(history);
+    if (entered.Value()) {
+        if (auto reserved = reservation.Reserve(); !reserved) {
+            return reserved;
+        }
+    }
+
+    usize count = 0;
+    Result<void> done = Result<void>::Success();
+    while (count < spawns.Size() && done) {
+        const ActorSpawn& spawn = spawns[count];
+        auto actor = world.SpawnActorDeferred(spawn.type, *spawn.params);
+        if (!actor) {
+            done = Result<void>::Failure(actor.Error());
+            break;
+        }
+
+        spawned[count++] = actor.Value();
+        done = PrepareSpawnedActor(history, world, actor.Value(), spawn.prepare);
+    }
+
+    if (done) {
+        done = RecordSpawnedActors(history, world, reservation, entered.Value(), spawned);
+    } else {
+        for (usize index = 0; index < count; ++index) {
+            DeleteUnrecordedActor(history, world, spawned[index]);
+        }
+    }
+
+    if (!done) {
+        for (ObjectHandle& actor : spawned) {
+            actor = ObjectHandle{};
+        }
+    }
+
+    // 준비 구간 동안 미룬 비우기를 기록·정리를 마친 뒤 한다(40.15절 3).
+    history.ResetIfRequested();
+    return done;
 }
 
 Result<void> DestroyActorsRecorded(TransactionHistory& history, World& world,
@@ -928,132 +1219,142 @@ Result<void> DestroyActorsRecorded(TransactionHistory& history, World& world,
 
 Result<ObjectHandle> AddComponentRecorded(TransactionHistory& history, World& world,
                                           ObjectHandle actor, TypeId type) noexcept {
+    return AddComponentRecorded(history, world, actor, type, ComponentCreateOptions{});
+}
+
+Result<ObjectHandle> AddComponentRecorded(TransactionHistory& history, World& world,
+                                          ObjectHandle actor, TypeId type,
+                                          const ComponentCreateOptions& options) noexcept {
     auto entered = EnterStructural(history, world);
     if (!entered) {
         return Result<ObjectHandle>::Failure(entered.Error());
     }
 
-    // 루트 없는 Actor면 새 SceneComponent가 루트가 된다(17.11절 c3 개정 20, UE AddNewSubobject) —
-    // 그 기록 칸까지 둘을 확보한다(SceneComponent가 아니면 둘째 칸은 소멸자가 돌려놓는다).
     const bool rootless = HasNoRoot(world, actor);
     ReservedRecord reservation(history);
     ReservedRecord rootReservation(history);
     if (entered.Value()) {
-        if (auto reserved = reservation.Reserve(); !reserved) {
+        if (auto reserved = ReserveAddedComponent(reservation, rootReservation, rootless);
+            !reserved) {
             return Result<ObjectHandle>::Failure(reserved.Error());
-        }
-
-        if (rootless) {
-            if (auto reserved = rootReservation.Reserve(); !reserved) {
-                return Result<ObjectHandle>::Failure(reserved.Error());
-            }
         }
     }
 
-    auto added = world.AddComponent(actor, type);
+    auto added = world.AddComponent(actor, type, options);
+    if (!added) {
+        return added;
+    }
+
+    return RecordAddedComponent(history, world, reservation, rootReservation, entered.Value(),
+                                rootless, actor, added.Value());
+}
+
+Result<ObjectHandle> AddComponentRecorded(TransactionHistory& history, World& world,
+                                          ObjectHandle actor, TypeId type,
+                                          const ComponentPrepare& prepare) noexcept {
+    // prepare 없는 추가는 다른 오버로드다(아무것도 바꾸지 않는다).
+    if (prepare.function == nullptr) {
+        return Result<ObjectHandle>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto entered = EnterStructural(history, world);
+    if (!entered) {
+        return Result<ObjectHandle>::Failure(entered.Error());
+    }
+
+    const bool rootless = HasNoRoot(world, actor);
+    ReservedRecord reservation(history);
+    ReservedRecord rootReservation(history);
+    if (entered.Value()) {
+        if (auto reserved = ReserveAddedComponent(reservation, rootReservation, rootless);
+            !reserved) {
+            return Result<ObjectHandle>::Failure(reserved.Error());
+        }
+    }
+
+    auto added = world.AddComponentDeferred(actor, type);
     if (!added) {
         return added;
     }
 
     const ObjectHandle component = added.Value();
-    const bool becomesRoot = rootless && IsSceneComponent(world, component);
-    if (!entered.Value()) {
-        // 기록 없는 편집 구간 안이면 알리지 않는다(40장 40.17절 2).
-        if (!history.IsUnrecordedOpen()) {
-            Log::Warning(LogEditorBackend,
-                         "Component #{Slot} was added outside a transaction; it cannot be undone",
-                         component.slot);
-        }
-
-        const ObjectHandle addedComponent[] = {component};
-        history.MarkPackages(addedComponent);
-        history.NoteUnrecorded();
-        if (becomesRoot) {
-            if (auto assigned = AssignRoot(world, actor, component); !assigned) {
-                Log::Warning(LogEditorBackend,
-                             "Component #{Slot} could not become the root of its actor ({Error})",
-                             component.slot, ErrorCodeName(assigned.Error()));
-            }
-        }
-
-        return added;
+    Result<ObjectHandle> finished = Result<ObjectHandle>::Failure(ErrorCode::InvalidArgument);
+    if (auto prepared = PrepareAddedComponent(history, world, component, prepare); prepared) {
+        finished = RecordAddedComponent(history, world, reservation, rootReservation,
+                                        entered.Value(), rootless, actor, component);
+    } else {
+        DeleteUnrecordedComponent(history, world, component);
+        finished = Result<ObjectHandle>::Failure(prepared.Error());
     }
 
-    Allocator& allocator = history.GetAllocator();
-    auto made = UniquePtr<detail::SubtreeRecord>::TryMake(allocator, allocator, world,
-                                                          detail::SubtreeRecord::Kind::Spawn,
-                                                          detail::SubtreeRecord::Roots::Component);
-    Result<void> recorded =
-        made ? made.Value()->AddRoot(component) : Result<void>::Failure(made.Error());
-    if (recorded) {
-        recorded = made.Value()->DescribePresent();
+    // 준비 구간 동안 미룬 비우기를 기록·정리를 마친 뒤 한다(40.15절 3).
+    history.ResetIfRequested();
+    return finished;
+}
+
+Result<void> AddComponentsRecorded(TransactionHistory& history, World& world,
+                                   Span<const ComponentAdd> adds,
+                                   Span<ObjectHandle> added) noexcept {
+    if (adds.IsEmpty() || adds.Size() != added.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 루트 단계는 Spawn 뒤에 둔다 — undo가 루트를 비운 뒤 Component를 없애고, redo가 되살린 뒤
-    // 루트를 다시 둔다.
-    UniquePtr<detail::RootRecord> rootStep;
-    bool rootAssigned = false;
-    if (recorded && becomesRoot) {
-        auto madeRoot = UniquePtr<detail::RootRecord>::TryMake(allocator, world, actor,
-                                                               ObjectHandle{}, component);
-        recorded = madeRoot ? AssignRoot(world, actor, component)
-                            : Result<void>::Failure(madeRoot.Error());
-        rootAssigned = recorded.IsOk();
-        if (madeRoot) {
-            rootStep = Move(madeRoot.Value());
+    for (usize index = 0; index < adds.Size(); ++index) {
+        added[index] = ObjectHandle{};
+        if (adds[index].prepare.function == nullptr) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
     }
 
-    if (recorded) {
-        UniquePtr<StructuralStep> step = Move(made.Value());
-        recorded = reservation.Record(step);
+    auto entered = EnterStructural(history, world);
+    if (!entered) {
+        return Result<void>::Failure(entered.Error());
     }
 
-    if (recorded && rootStep.Get() != nullptr) {
-        UniquePtr<StructuralStep> step = Move(rootStep);
-        if (auto rootRecorded = rootReservation.Record(step); !rootRecorded) {
-            // Spawn은 이미 기록됐다 — Component는 기록된 추가로 두고 기록 없는 루트만 비운다.
-            Log::Warning(LogEditorBackend,
-                         "The root of actor #{Slot} could not be recorded ({Error}); the root is "
-                         "cleared",
-                         actor.slot, ErrorCodeName(rootRecorded.Error()));
-            if (auto cleared = AssignRoot(world, actor, ObjectHandle{}); !cleared) {
-                Log::Error(LogEditorBackend,
-                           "Unrecorded root of actor #{Slot} could not be cleared ({Error})",
-                           actor.slot, ErrorCodeName(cleared.Error()));
-                history.NoteUnrecorded();
-            }
+    for (const ComponentAdd& add : adds) {
+        if (HasNoRoot(world, add.actor)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
     }
 
-    if (!recorded) {
-        Log::Warning(LogEditorBackend,
-                     "Adding component #{Slot} could not be recorded ({Error}); the component is "
-                     "deleted",
-                     component.slot, ErrorCodeName(recorded.Error()));
-        const ObjectHandle addedComponent[] = {component};
-        history.MarkPackages(addedComponent);
-        if (rootAssigned) {
-            if (auto cleared = AssignRoot(world, actor, ObjectHandle{}); !cleared) {
-                Log::Error(LogEditorBackend,
-                           "Unrecorded root of actor #{Slot} could not be cleared ({Error})",
-                           actor.slot, ErrorCodeName(cleared.Error()));
-            }
+    ReservedRecord reservation(history);
+    if (entered.Value()) {
+        if (auto reserved = reservation.Reserve(); !reserved) {
+            return reserved;
         }
-
-        if (auto destroyed = world.DestroyComponent(component); !destroyed) {
-            Log::Error(LogEditorBackend,
-                       "Unrecorded component #{Slot} could not be deleted ({Error}); it stays on "
-                       "its actor and cannot be undone",
-                       component.slot, ErrorCodeName(destroyed.Error()));
-        }
-
-        // 지우기가 실패했거나 hook이 World를 바꿨을 수 있다 — 기록 없이 바뀐 것으로 알린다(18.7절).
-        history.NoteUnrecorded();
-        return Result<ObjectHandle>::Failure(recorded.Error());
     }
 
-    return added;
+    usize count = 0;
+    Result<void> done = Result<void>::Success();
+    while (count < adds.Size() && done) {
+        const ComponentAdd& add = adds[count];
+        auto component = world.AddComponentDeferred(add.actor, add.type);
+        if (!component) {
+            done = Result<void>::Failure(component.Error());
+            break;
+        }
+
+        added[count++] = component.Value();
+        done = PrepareAddedComponent(history, world, component.Value(), add.prepare);
+    }
+
+    if (done) {
+        done = RecordAddedComponents(history, world, reservation, entered.Value(), added);
+    } else {
+        for (usize index = 0; index < count; ++index) {
+            DeleteUnrecordedComponent(history, world, added[index]);
+        }
+    }
+
+    if (!done) {
+        for (ObjectHandle& component : added) {
+            component = ObjectHandle{};
+        }
+    }
+
+    // 준비 구간 동안 미룬 비우기를 기록·정리를 마친 뒤 한다(40.15절 3).
+    history.ResetIfRequested();
+    return done;
 }
 
 Result<void> DestroyComponentsRecorded(TransactionHistory& history, World& world,

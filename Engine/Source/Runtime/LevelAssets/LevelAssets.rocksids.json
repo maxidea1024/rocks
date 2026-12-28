@@ -143,6 +143,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::LevelAsset::nodeTags",
+      "id": "3ebe3acc056c48f2a99fe879ab5e9810",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::LevelAsset::objectCount",
       "id": "44452225bf62438189f7742d2c8007cf",
       "aliases": [],
@@ -227,6 +234,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::LevelComponentData::head",
+      "id": "92608a96fa564a4f9b6e4688083d2228",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::LevelComponentData::rawBytes",
       "id": "124addcadf5d4e94af602d6357dbf39d",
       "aliases": [],
@@ -276,6 +290,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::LevelInstanceActor::source_",
+      "id": "78e89f7d34ff4d02a1350b336d06399c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::LevelInstanceRow::entity",
       "id": "64ca4dbd810b412e8e225c04142e348a",
       "aliases": [],
@@ -292,6 +313,62 @@
       "kind": "field",
       "name": "rocks::LevelInstanceRow::transform",
       "id": "065d0327f6884776b27e75442143230d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelInstanceSource::instance",
+      "id": "606bffde966b404d82c4e1198fb6bab7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelInstanceSource::level",
+      "id": "561a5618b07245ce95bb56afc2e5babe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelInstanceSource::transform",
+      "id": "39413f955f4945d286d516355004aa00",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelMeshBatchActor::batchKey",
+      "id": "4794f48abeb84a36afcadd8f399dcbc1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelMeshBatchActor::sourceLevel",
+      "id": "444c8afcb45f499aa7d50ee3398d5e69",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelNodeTag::asset",
+      "id": "3bec646aa0c54cebb3d04f334c2746f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelNodeTag::key",
+      "id": "ebb70ead46154e738102311ff9f81ae0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelNodeTag::value",
+      "id": "86f591473ebe4fadba286b008e041c4c",
       "aliases": [],
       "retired": false
     },
@@ -563,6 +640,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StreamingCellRecord::lightingVolume",
+      "id": "a39a14d42d94410bb8706c4a2639671b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StreamingCellRecord::name",
       "id": "6a854b8a95904759a8bc5f61562d8608",
       "aliases": [],
@@ -660,6 +744,13 @@
       "retired": false
     },
     {
+      "kind": "subobject",
+      "name": "rocks::LevelMeshBatchActor::sceneRoot",
+      "id": "b72dcd7a5e154d6aa76081f269d8cbc0",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::LevelAsset",
       "id": "2d9c713bc0a244c8a3baf000b265b768",
@@ -698,6 +789,27 @@
       "kind": "type",
       "name": "rocks::LevelInstanceRuntimeBehavior",
       "id": "aa7b97a620a24a0d8eff82c2e1108a34",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LevelInstanceSource",
+      "id": "580666dae56348d6911987ab0932d285",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LevelMeshBatchActor",
+      "id": "60a7e240e6d54c008f60e1bbe4832a32",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LevelNodeTag",
+      "id": "552f571f86734b3c87f4f7f093fed6d0",
       "aliases": [],
       "retired": false
     },

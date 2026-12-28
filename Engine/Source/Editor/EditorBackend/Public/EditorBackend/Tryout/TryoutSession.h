@@ -68,6 +68,9 @@ struct TryoutStartArgs {
     // 40.12절 SN1b, 셸 사전이라 편집 World와 같은 번호). 빌림이고 세션보다 오래 살며 C++ 선언
     // 결합을 마쳤다. 없으면 Engine이 C++ 선언만으로 자기 사전을 빌드한다.
     const tags::TagDictionary* tags = nullptr;
+    // 선택 — 세션 Engine의 loop hook이다(EngineConfig::hooks — 53.2절 STD381, 셸의 게임 화면).
+    // 빌림이고 세션보다 오래 산다.
+    EngineLoopHooks* hooks = nullptr;
 };
 
 // Tryout 세션 하나다(Docs/Design/RocksStrata/35-Tryout.ko.md STD175 — 세션 = Engine 하나, UE
@@ -103,8 +106,9 @@ public:
     // Busy, 로더 없음 InvalidArgument, Engine 초기화·맵 열기·편입의 오류, 할당 실패.
     Result<void> Start(TryoutStartArgs&& args, TryoutLevelBody&& body) noexcept;
 
-    // 끝내기를 요청한다(표시만 — 다음 Step이 끝낸다, UE RequestEndPlayMap). Running이 아니면
-    // 아무것도 하지 않는다.
+    // 끝내기를 요청한다(표시만 — 다음 Step이 끝낸다, UE RequestEndPlayMap). Start 안에서 불러도
+    // 된다: 시작을 마친 뒤 첫 Step이 끝낸다(첫 Awake에서 디버거에 멈춘 채 Stop을 누른 때). 그 밖에
+    // Running이 아니면 아무것도 하지 않는다.
     void RequestStop() noexcept;
 
     // 셸 프레임 한 번이다: 끝내기 요청이 있거나 Stopping이면 Engine Shutdown(Busy면 Stopping에
@@ -149,6 +153,12 @@ public:
         return engine_.Get();
     }
 
+    // 세션의 GameInstance를 돌리는 client다(Running·Stopping에서만 non-null). Step·Start 밖에서
+    // 쓴다.
+    GameInstanceClient* Client() const noexcept {
+        return client_.Get();
+    }
+
     // 세션 Engine의 Engine Subsystem을 키로 찾는다(Docs/Design/ScriptRuntime/35-EI6f.ko.md 32.93절
     // f-D4 — 셸이 저장 compile 뒤 ScriptGameSubsystem::ReloadProgram을 부를 때). 셸 프레임
     // 경계(RunFrame 밖)에서, Tryout 설정 문맥 묶음 안에서 부른다. 오류: Running이 아님
@@ -186,6 +196,9 @@ public:
     }
 
 private:
+    // 레벨 사본의 Sparks 클래스가 쓰는 에셋을 상주시킨다(Docs/Design/SparksRelease.ko.md 4.1.1절).
+    void HoldLevelAssets() noexcept;
+
     // GameInstanceClient가 기본 맵을 열 때 부른다(MapPrepare — 본문이 주 Level일 때만 단다). 복제
     // 본문을 편입 전 PreparedLevel로 준비한다(adoption_의 제거 수를 채운다).
     static Result<PreparedLevel> PrepareTryoutWorld(World& world, void* context) noexcept;
@@ -206,6 +219,8 @@ private:
     TryoutState state_ = TryoutState::Idle;
     uint32 sessionId_ = 0;
     bool stopRequested_ = false;
+    // Start가 Engine을 초기화하는 중이다(게임 코드가 돈다).
+    bool starting_ = false;
     bool stopBusyNoted_ = false;
     bool paused_ = false;
     // 시작 실패 뒤 Engine 정리가 Busy로 남아 Stopping이다(끝나면 Failed).

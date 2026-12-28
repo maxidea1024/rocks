@@ -7,6 +7,7 @@
 #include <RenderBase/PipelineStatePresets.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/DisplayOutput.h>
+#include <Renderer/PolyteGpu.h>
 
 namespace sandbox::screen {
 
@@ -133,12 +134,14 @@ render::RendererDesc MakeRendererDesc(WorkerScheduler& scheduler,
 render::RendererGpuDesc
 MakeRendererGpuDesc(render::EngineRenderResources& resources,
                     const render::RendererStartupSettings& startup,
-                    const render::TemporalUpscalerRegistry* upscalers) noexcept {
+                    const render::TemporalUpscalerRegistry* upscalers,
+                    const render::PathTracingDenoiserRegistry* denoisers) noexcept {
     render::RendererDesc rendererDesc;
     render::RendererGpuDesc desc;
     render::ApplyRendererStartupSettings(startup, rendererDesc, desc);
     desc.builtinResources = &resources.Builtins();
     desc.temporalUpscalers = upscalers;
+    desc.pathTracingDenoisers = denoisers;
     return desc;
 }
 
@@ -146,11 +149,12 @@ MakeRendererGpuDesc(render::EngineRenderResources& resources,
 
 ScreenRenderer::ScreenRenderer(Allocator& allocator, const render::EngineShaderHost& host,
                                const render::RendererStartupSettings& startup,
-                               const render::TemporalUpscalerRegistry* upscalers) noexcept
+                               const render::TemporalUpscalerRegistry* upscalers,
+                               const render::PathTracingDenoiserRegistry* denoisers) noexcept
     : allocator_(allocator), host_(host), resources_(allocator), ui_(allocator),
-      captured_(allocator), scheduler_(allocator),
+      gpuTimes_(allocator), captured_(allocator), scheduler_(allocator),
       scenes_(allocator, MakeRendererDesc(scheduler_, startup),
-              MakeRendererGpuDesc(resources_, startup, upscalers)),
+              MakeRendererGpuDesc(resources_, startup, upscalers, denoisers)),
       sceneRetired_(allocator), sceneOutputs_(allocator) {
     // capture 자리는 미리 만든다(lane이 자리를 늘리지 않는다 — 할당 실패면 자리가 적을 뿐이다).
     if (captured_.TryReserve(MaxCaptureSlots)) {
@@ -298,6 +302,23 @@ Result<void> ScreenRenderer::OnLaneStart(render::RenderLaneContext& context) noe
         Log::Warning(LogSandboxScreen,
                      "Renderer scenes are not available; the built-in scene is drawn: {Error}",
                      ErrorCodeName(scenes.Error()));
+    } else {
+        const render::TemporalUpscalerAvailability& upscalers = scenes_.UpscalerAvailability();
+        uint32 support = 0;
+        for (uint32 method = 0; method < render::TemporalUpscalerMethodCount; ++method) {
+            support |= (upscalers.methods[method].registered ? 1u : 0u) << (2 * method);
+            support |= (upscalers.methods[method].supported ? 2u : 0u) << (2 * method);
+        }
+
+        upscalerSupport_.Store<platform::MemoryOrder::Release>(support);
+        const render::IndirectLightingCaps lighting = scenes_.IndirectLightingSupport(device);
+        const auto bit = [](ScreenFeature feature, bool on) noexcept {
+            return (on ? 1u : 0u) << static_cast<uint32>(feature);
+        };
+        features_.Store<platform::MemoryOrder::Release>(
+            bit(ScreenFeature::Radia, lighting.radiaDevice) |
+            bit(ScreenFeature::MeshDistanceFields, lighting.meshDistanceFields) |
+            bit(ScreenFeature::Polyte, render::PolyteCapsOf(device).supported));
     }
 
     // 자기 그래프에 UI pass를 더하므로 집합 판으로 열고 교체는 프레임 처음에 스스로
@@ -310,6 +331,24 @@ Result<void> ScreenRenderer::OnLaneStart(render::RenderLaneContext& context) noe
     }
 
     return Result<void>::Success();
+}
+
+ScreenUpscalerSupport ScreenRenderer::UpscalerSupport(uint32 method) const noexcept {
+    if (method >= render::TemporalUpscalerMethodCount) {
+        return ScreenUpscalerSupport::Missing;
+    }
+
+    const uint32 bits = upscalerSupport_.Load<platform::MemoryOrder::Acquire>() >> (2 * method);
+    if ((bits & 1u) == 0) {
+        return ScreenUpscalerSupport::Missing;
+    }
+
+    return (bits & 2u) != 0 ? ScreenUpscalerSupport::Supported : ScreenUpscalerSupport::Unsupported;
+}
+
+bool ScreenRenderer::Supports(ScreenFeature feature) const noexcept {
+    const uint32 bits = features_.Load<platform::MemoryOrder::Acquire>();
+    return ((bits >> static_cast<uint32>(feature)) & 1u) != 0;
 }
 
 void ScreenRenderer::OnLaneStop(render::RenderLaneContext& context) noexcept {
@@ -402,6 +441,7 @@ bool ScreenRenderer::AddRendererScenes(render::RenderFrameContext& context,
     scenes_.SetSparseVolumeTextureStreamingSettings(packet.sparseVolumeTextureStreaming);
     scenes_.SetTerrainSettings(packet.terrain);
     scenes_.SetPostChainSettings(packet.postChain);
+    scenes_.SetVolumetricCloudSettings(packet.volumetricCloud);
     scenes_.SetSystemSettings(packet.system);
     pool_->SetTransientAliasing(packet.system.transientAliasing);
     if (auto recorded = scenes_.Record(context.Device(), context.Handles(), graph, *cache_,
@@ -413,9 +453,28 @@ bool ScreenRenderer::AddRendererScenes(render::RenderFrameContext& context,
                      ErrorCodeName(recorded.Error()));
     }
 
+    frameTerrainRows_ = {};
     for (const render::RendererSceneOutput& output : sceneOutputs_) {
         if (output.displayed) {
             ++stats_.rendererSceneFrames;
+            ScreenTerrainRows& rows = frameTerrainRows_;
+            for (const render::RenderViewResult& view : scenes_.GetRenderer().Views()) {
+                rows.waiting += view.terrainWaiting + view.terrainDisplaysWaiting;
+                // 반사 capture의 면은 늘 Forward+라 지형을 heightmap으로 그린다.
+                if (!view.reflectionCapture) {
+                    rows.heightmap += static_cast<uint32>(view.visibleTerrain.Size());
+                    rows.polyte += view.terrainPolyteRows;
+                }
+            }
+
+            if (rows.waiting == 0) {
+                lastCompleteTerrainFrame_.Store<platform::MemoryOrder::Relaxed>(packet.number);
+            }
+
+            if (rows.waiting == 0 && rows.heightmap + rows.polyte != 0) {
+                lastDrawnTerrainFrame_.Store<platform::MemoryOrder::Relaxed>(packet.number);
+            }
+
             return true;
         }
     }
@@ -459,18 +518,32 @@ bool ScreenRenderer::FinishFrame(render::RenderFrameContext& context, render::Re
     graphics::Device& device = context.Device();
     const uint64 presentsBefore = device.PresentCount();
     auto executed = graph.Execute();
+    if (!executed) {
+        // 장치의 진단 문자열은 다음 실패까지만 남으므로 뒤 정리보다 먼저 적는다.
+        Log::Error(LogSandboxScreen, "The screen frame graph failed: {Error} ({Detail}; {Device})",
+                   ErrorCodeName(executed.Error()), graph.LastError(), device.LastError());
+    }
+
     // 장면 프레임 닫기(SVT 소스·편집 picking 결과 — Renderer 49.4절 SP-RN2a)는 그래프 실행 뒤,
     // 회수 전이다(장면이 열리지 않았어도 — 요청마다 결과 하나).
     scenes_.FinishFrame(context.Lane(), executed.IsOk(), scenes, sceneRetired_);
 
     if (!executed) {
         ++stats_.graphFailures;
-        Log::Error(LogSandboxScreen, "The screen frame graph failed: {Error} ({Detail})",
-                   ErrorCodeName(executed.Error()), graph.LastError());
         context.ReportFailure(executed.Error());
         return false;
     }
 
+    ScreenTerrainShadowDraws terrainShadows;
+    for (const render::TerrainDrawRecord& draw : scenes_.LastFrameTerrainDraws()) {
+        if (draw.pass == render::MeshPass::ShadowDepth ||
+            draw.pass == render::MeshPass::ShadowMaterial) {
+            ++(draw.shadowCache ? terrainShadows.cache : terrainShadows.atlas);
+        }
+    }
+
+    terrainShadowCacheDraws_ += terrainShadows.cache;
+    terrainShadows.cacheTotal = terrainShadowCacheDraws_;
     ++stats_.framesRendered;
     stats_.presents += graph.Stats().presents;
     stats_.devicePresents += device.PresentCount() - presentsBefore;
@@ -482,7 +555,13 @@ bool ScreenRenderer::FinishFrame(render::RenderFrameContext& context, render::Re
         if (read) {
             captureWidth_ = width_;
             captureHeight_ = height_;
+            capturedTerrainShadows_[slot] = terrainShadows;
+            capturedVolumeLightmaps_[slot] = scenes.IsEmpty()
+                                                 ? render::VolumeLightmapStats{}
+                                                 : scenes_.VolumeLightmapStatsOf(scenes[0].scene);
+            capturedTerrainRows_[slot] = frameTerrainRows_;
             ++stats_.captures;
+            WriteVideoFrame(pixels);
         } else {
             // 앞 프레임의 화면이 남아 있으면 그것이 capture로 저장되므로 실패를 드러낸다.
             Log::Error(LogSandboxScreen, "The screen capture could not be read back: {Error}",
@@ -491,6 +570,35 @@ bool ScreenRenderer::FinishFrame(render::RenderFrameContext& context, render::Re
     }
 
     return true;
+}
+
+Result<void> ScreenRenderer::OpenVideo(const char* path) noexcept {
+    return video_.Open(path, platform::FileOpenMode::CreateAlways)
+               ? Result<void>::Success()
+               : Result<void>::Failure(ErrorCode::InvalidArgument);
+}
+
+void ScreenRenderer::WriteVideoFrame(const Array<uint8>& pixels) noexcept {
+    if (!video_.IsOpen() || videoFailed_) {
+        return;
+    }
+
+    if (videoFrames_ == 0) {
+        videoWidth_ = width_;
+        videoHeight_ = height_;
+    }
+
+    // 인코더는 프레임 크기 하나만 안다.
+    const bool sameSize = videoWidth_ == width_ && videoHeight_ == height_;
+    if (!sameSize || !video_.WriteAll(pixels.Data(), pixels.Size()).status) {
+        videoFailed_ = true;
+        Log::Error(LogSandboxScreen,
+                   "Video frame {Frame} could not be written ({Width}x{Height}, same size {Same})",
+                   videoFrames_, width_, height_, sameSize);
+        return;
+    }
+
+    ++videoFrames_;
 }
 
 // 텍스처 표시 view를 그린다(장면 대신 — 18.5절 6항).
@@ -797,7 +905,7 @@ void ScreenRenderer::DropSceneFrame(render::RenderLaneContext& context,
     scenes_.FinishFrame(context.Lane(), false, packet.scenes, sceneRetired_);
     RetireSceneHandles(context);
     // 이 프레임의 UI도 그리지 못했다. 게임 lane이 보관 표면을 다시 그린다.
-    ui_.NoteDroppedTargets(packet.ui.Targets().Size());
+    ui_.NoteDroppedTargets(packet.ui.Targets().Size() + packet.surfaces.Targets().Size());
 }
 
 void RenderScreen(render::RenderFrameContext& context, ScreenPacket& packet) noexcept {
@@ -813,6 +921,13 @@ void RenderScreen(render::RenderFrameContext& context, ScreenPacket& packet) noe
     if (!renderer.ApplyShaderSwap(context)) {
         renderer.DropSceneFrame(context, packet);
         return;
+    }
+
+    // 장면 머티리얼은 월드 위젯의 타깃을 그래프 밖 자원으로 읽는다. 표면은 그래프가 끝나야 읽기
+    // 상태가 되므로 장면 그래프를 만들기 전에 따로 그려 실행한다. 실패는 Render가 센다.
+    if (!packet.surfaces.Targets().IsEmpty()) {
+        renderer.ui_.Render(context, packet.surfaces);
+        packet.surfaces = ui::UiFramePacket{};
     }
 
     // UI pass가 Load라 앞 pass가 그린 백버퍼 크기를 바꿀 수 없다. 장면 pass를 선언하기 전에 창
@@ -842,7 +957,8 @@ void RenderScreen(render::RenderFrameContext& context, ScreenPacket& packet) noe
 
     renderer.width_ = packet.width;
     renderer.height_ = packet.height;
-    render::RenderGraph graph(render::MakeRenderGraphDesc(context, *renderer.pool_));
+    render::RenderGraph graph(
+        render::MakeRenderGraphDesc(context, *renderer.pool_, &renderer.gpuTimes_));
     ScreenTarget target{swapChain, {}};
     const bool hdrWindow = colorSpace.Value() != graphics::SwapChainColorSpace::Srgb;
     bool added = renderer.AddScene(context, graph, hdrWindow, packet, target);

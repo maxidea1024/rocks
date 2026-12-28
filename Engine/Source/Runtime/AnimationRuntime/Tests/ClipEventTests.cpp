@@ -6,7 +6,7 @@
 
 #include <Base/InitializerList.h>
 
-// AR5 시험이다(Docs/Design/AnimationRuntime 8.5절): 이벤트 뽑기.
+// AR5 시험이다(Docs/Design/AnimationRuntime 8.6절): 이벤트 뽑기.
 namespace rocks::test {
 namespace clip_event_tests_file {
 
@@ -31,7 +31,7 @@ struct EventFixture {
         ClipEvent event;
         event.time = time;
         event.duration = duration;
-        return events.TryPushBack(event).IsOk();
+        return events.TryPushBack(Move(event)).IsOk();
     }
 
     // startTime에서 delta만큼 뽑은 결과가 expected(순서 포함)인지다.

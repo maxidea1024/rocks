@@ -4,12 +4,14 @@
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
 #include <Base/InitializerList.h>
+#include <Core/Memory/SystemAllocator.h>
 #include <LevelAssets/LevelAdopt.h>
 #include <LevelAssets/LevelLoader.h>
 #include <LevelAssets/LevelStreamingDriver.h>
 #include <Platform/Thread.h>
 #include <StaticLighting/LightingPart.h>
 #include <StaticLighting/LightingPartPayload.h>
+#include <StaticLightingWorld/VolumeLightmapLoad.h>
 #include <Task/WorkerScheduler.h>
 #include <World/World.h>
 
@@ -113,6 +115,59 @@ bool PayloadBulkIs(CellLoadScene& scene, const LightingPartPayload& part, const 
     });
     return same;
 }
+
+// 렌더 장면처럼 셀 몫의 볼륨을 읽으면 층마다의 byte가 이은 차례로 expected인지다.
+bool VolumeLoads(CellLoadScene& scene, const LightingPartPayload& payload,
+                 Span<const uint8> expected) noexcept {
+    Allocator& allocator = scene.source.env.allocator;
+    const LightingPart& part = payload.Part();
+    VolumeLightmapFound found;
+    found.entry = &part.volumes[0];
+    found.lease = &payload.Package();
+    found.packed = &part.packedVolume;
+    auto load =
+        VolumeLightmapLoad::Start(allocator, *scene.rig.manager, found, BulkReadPriority::Low);
+    if (!load || !scene.rig.Settle() || load.Value()->Poll() != VolumeLightmapLoad::State::Ready) {
+        return false;
+    }
+
+    const VolumeLightmapView view = load.Value()->View();
+    Array<uint8> bytes(allocator);
+    bool isSame = view.indirection.IsEmpty() && load.Value()->SubLevelBrickPositions().Size() ==
+                                                    found.entry->data.subLevelBrickPositions.Size();
+    const auto add = [&](const VolumeLightmapLayerView& layer, usize index) noexcept {
+        const VolumeLightmapLayer& source = PackedVolumeLayer(found.entry->data, index);
+        isSame = isSame && layer.format == source.Format() &&
+                 layer.texels.Size() == source.data.rawBytes &&
+                 bytes.TryAppend(layer.texels).IsOk();
+    };
+    add(view.ambientVector, 0);
+    for (usize index = 0; index < VolumeLightmapShLayerCount; ++index) {
+        add(view.shCoefficients[index], 1 + index);
+    }
+
+    add(view.skyBentNormal, PackedVolumeLayerCount - 2);
+    add(view.directionalLightShadowing, PackedVolumeLayerCount - 1);
+    return isSame && asset_test::SameBytes(bytes.View(), expected);
+}
+
+// 고운 벽돌이 먼 셀과 물체 없는 셀에 하나씩 있는 볼륨이다. farNumber는 먼 셀의 벽돌이고,
+// 그다음이 물체 없는 셀의 벽돌이다(칸 z, y, x 순).
+struct BrickVolume {
+    explicit BrickVolume(Allocator& allocator) noexcept : source(allocator) {
+        source.Add(level_volume_test::TopBrickCells, [](const IntVec3&) noexcept { return true; });
+        source.Add(level_volume_test::VolumeBrickSize,
+                   [](const IntVec3& cell) noexcept { return cell == IntVec3(8, 0, 0); });
+        farNumber = source.bricks.Size();
+        source.Add(
+            1, [](const IntVec3& cell) noexcept { return cell == FarBrick || cell == LoneBrick; });
+    }
+
+    static constexpr IntVec3 FarBrick = IntVec3(10, 0, 0);
+    static constexpr IntVec3 LoneBrick = IntVec3(9, 3, 3);
+    level_volume_test::VolumeSource source;
+    usize farNumber = 0;
+};
 
 // 걸린 읽기를 다른 스레드가 끝낸다(기다리는 호출의 시험).
 struct ReadReleaser {
@@ -240,6 +295,61 @@ TEST(LevelLightingLoad_MainPartReadsBulk) {
     }
 }
 
+// 고운 벽돌이 든 셀은 라이트맵과 벽돌을 함께 가져오고, 벽돌만 든 셀은 벽돌만 가져온다. 이은 byte는
+// 몫의 lease로 읽는다. 벽돌이 없는 셀에는 볼륨이 없다.
+TEST(LevelLightingLoad_CellBringsBricks) {
+    namespace volumes = level_volume_test;
+    constexpr int64 LoneCellX = 4;
+    SystemAllocator allocator;
+    const BrickVolume volume(allocator);
+    for (const bool sidecar : {true, false}) {
+        CellSceneOptions options = LitOptions();
+        options.cook.sidecar = sidecar;
+        options.cook.codec = sidecar ? CookBulkCodec::Zstd : CookBulkCodec::None;
+        options.volume = &volume.source;
+        CellLoadScene scene("level-lighting-bricks", options);
+        REQUIRE(scene.ready);
+        const usize levels = scene.LevelCount();
+        const uint32 leases = scene.Leases();
+        const struct {
+            int64 x;
+            IntVec3 brick;
+            usize number;
+            usize instances;
+        } cells[] = {{FarCellX, BrickVolume::FarBrick, volume.farNumber, 1},
+                     {LoneCellX, BrickVolume::LoneBrick, volume.farNumber + 1, 0}};
+        for (const auto& cell : cells) {
+            const ObjectHandle level = LoadCell(scene, cell.x);
+            REQUIRE(!level.IsNull());
+            CHECK(ActorCount(*scene.world, level) == cell.instances);
+            // 벽돌만 든 셀에는 텍스처가 없다.
+            CHECK(scene.Leases() == leases + LitCellLeases - (cell.instances == 0 ? 2 : 0));
+            const LightingPartPayload* payload = PartOf(*scene.world, level);
+            REQUIRE(payload != nullptr);
+            const LightingPart& part = payload->Part();
+            CHECK((part.instances.Size() == cell.instances && part.lights.IsEmpty()));
+            REQUIRE(part.volumes.Size() == 1);
+            const VolumeLightmapData& data = part.volumes[0].data;
+            CHECK(data.indirection.IsEmpty());
+            REQUIRE(data.subLevelBrickPositions.Size() == 1);
+            CHECK(data.subLevelBrickPositions[0] == cell.brick);
+            const Array<uint8> expected = volumes::PackedBrickBytes(volume.source, cell.number);
+            CHECK(PayloadBulkIs(scene, *payload, part.packedVolume, expected.View()));
+            CHECK(VolumeLoads(scene, *payload, expected.View()));
+            REQUIRE(Unload(scene, level));
+            CHECK(scene.Clean(levels, leases));
+        }
+
+        const ObjectHandle bare = LoadCell(scene, PlacedCellX);
+        REQUIRE(!bare.IsNull());
+        const LightingPartPayload* payload = PartOf(*scene.world, bare);
+        REQUIRE(payload != nullptr);
+        CHECK((payload->Part().volumes.IsEmpty() && payload->Part().packedVolume.IsEmpty()));
+        REQUIRE(Unload(scene, bare));
+        CHECK(scene.Clean(levels, leases));
+    }
+}
+
 // 텍스처 하나를 읽지 못하면 한 번 알리고 라이트맵 없이 편입하며 다른 텍스처도 놓는다. 다른 셀은
 // 그대로다.
 TEST(LevelLightingLoad_MissingTextureDropsPart) {
@@ -274,6 +384,91 @@ TEST(LevelLightingLoad_MissingTextureDropsPart) {
     CHECK(PartOf(*scene.world, nearLevel) != nullptr);
     REQUIRE((Unload(scene, farLevel) && Unload(scene, nearLevel)));
     CHECK(scene.Clean(levels, leases));
+}
+
+// 텍스처를 읽지 못해도 셀의 고운 벽돌은 남는다. 라이트맵 항목은 버리고 한 번 알린다.
+TEST(LevelLightingLoad_MissingTextureKeepsBricks) {
+    SystemAllocator allocator;
+    const BrickVolume volume(allocator);
+    CellSceneOptions options = LitOptions();
+    options.missingTexture = FarShadowId;
+    options.volume = &volume.source;
+    CellLoadScene scene("level-lighting-keep-bricks", options);
+    REQUIRE(scene.ready);
+    DescriptorLogs logs(WithoutLightmaps);
+    REQUIRE(logs.started);
+    const usize levels = scene.LevelCount();
+    const uint32 leases = scene.Leases();
+    const ObjectHandle level = LoadCell(scene, FarCellX);
+    REQUIRE(!level.IsNull());
+    CHECK(ActorCount(*scene.world, level) == 1);
+    // 텍스처는 놓고 레벨 패키지는 쥔다.
+    CHECK(scene.Leases() == leases + LitCellLeases - 2);
+    CHECK(!scene.rig.IsLoaded(FarHqId));
+    logs.Pump();
+    CHECK(logs.counter.warnings == 1);
+    const LightingPartPayload* payload = PartOf(*scene.world, level);
+    REQUIRE(payload != nullptr);
+    const LightingPart& part = payload->Part();
+    CHECK((part.instances.IsEmpty() && part.atlases.IsEmpty()));
+    REQUIRE((part.volumes.Size() == 1 && !part.packedVolume.IsEmpty()));
+    const Array<uint8> expected =
+        level_volume_test::PackedBrickBytes(volume.source, volume.farNumber);
+    CHECK(VolumeLoads(scene, *payload, expected.View()));
+    REQUIRE(Unload(scene, level));
+    CHECK(scene.Clean(levels, leases));
+}
+
+// 주 몫은 텍스처를 읽지 못하면 볼륨까지 버린다. 볼륨만 남기면 광원을 굽지 않은 것으로 그리는
+// 장면에서 빛이 겹친다.
+TEST(LevelLightingLoad_MissingTextureDropsMainVolume) {
+    CellSceneOptions options = LitOptions();
+    options.missingTexture = MainHqId;
+    IdleLightingDriver driver;
+    CellLoadScene scene("level-lighting-main-texture", options);
+    REQUIRE(scene.ready);
+    REQUIRE(scene.loader->SetStreamingDriver(&driver));
+    LevelLoadOptions load;
+    load.main = true;
+    PrepareRecord record;
+    auto ticket = scene.loader->RequestPreparedLevel(
+        scene.Map(), load, RecordPrepared(scene.source.env.allocator, record));
+    REQUIRE((ticket && scene.RunUntil(record) && record.error == ErrorCode::None));
+    const ObjectHandle level = Adopt(scene, record);
+    REQUIRE(!level.IsNull());
+    CHECK(PartOf(*scene.world, level) == nullptr);
+    REQUIRE(Unload(scene, level));
+}
+
+// 셀은 조명 몫과 본문만 읽고 편입한다. 벽돌의 byte는 읽지 않는다.
+TEST(LevelLightingLoad_BricksDoNotDelayTheCell) {
+    SystemAllocator allocator;
+    const BrickVolume volume(allocator);
+    CellSceneOptions options = LitOptions();
+    options.volume = &volume.source;
+    CellLoadScene scene("level-lighting-brick-reads", options);
+    REQUIRE(scene.ready);
+    PrepareRecord record;
+    auto ticket = scene.Request(record, FarCellX);
+    REQUIRE(ticket);
+    scene.io.hold = true;
+    constexpr usize CellReads = 2;
+    for (uint32 round = 0; round < LoadRounds && scene.io.held.Size() < CellReads; ++round) {
+        REQUIRE(scene.Run());
+    }
+
+    REQUIRE(scene.io.held.Size() == CellReads);
+    scene.io.CompleteFirst();
+    scene.io.CompleteFirst();
+    REQUIRE((scene.RunUntil(record) && record.error == ErrorCode::None));
+    CHECK(scene.io.held.IsEmpty());
+    const ObjectHandle level = Adopt(scene, record);
+    REQUIRE(!level.IsNull());
+    const LightingPartPayload* payload = PartOf(*scene.world, level);
+    REQUIRE(payload != nullptr);
+    CHECK(!payload->Part().packedVolume.IsEmpty());
+    CHECK(scene.io.held.IsEmpty());
+    REQUIRE(Unload(scene, level));
 }
 
 // 몫을 읽지 못하거나 byte가 손상되면 알리고 라이트맵 없이 편입한다.

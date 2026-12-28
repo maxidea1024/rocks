@@ -104,6 +104,11 @@ PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1
 
 ## 7.6 개정 이력
 
+- 개정 128(2026-12-26): 절차 메시 충돌([동적 메시](../DynamicMesh/02-Physics.ko.md) DM1) — `BodyShapeElement::runtimeSource`·`RuntimeConvex`(Release에서도 hull을 만든다, 7.1.27절), `ReplaceDeformableVertices`가 다른 원소와 함께 있는 deformable 하나를 받음(9.9.1절).
+- 개정 130(2026-12-26): 실행 중에 형상을 바꾸는 컴포넌트의 두 경우를 고쳤다. 재질 override를 기다리는 동안 형상을 바꿔도 이미 있는 body를 지우지 않는다. 물리 상태만 있고 body가 없으면(weld된 부분의 형상이 사라진 뒤) `RefreshBodyGeometry`가 body를 다시 만든다.
+- 개정 131(2026-12-26): `PrepareBodyShape`를 더했다. 실행 중 만든 볼록과 deformable 삼각형 메시의 안쪽 형상을 다른 스레드에서 만들어 `BodyShapeElement::prepared`로 넘긴다. 미리 만든 형상은 공유 캐시(7.1.30절)를 거치지 않는다. 자세한 것은 DynamicMesh 2.5절.
+- 개정 129(2026-12-26): `QueryParams::returnFaceIndex`를 구현했다(4.5절). 그 전에는 켜도 채우지 않았다. 절차 메시가 맞은 구간을 찾는 데 쓴다([동적 메시](../DynamicMesh/04-ProceduralMeshComponent.ko.md) 4.2절). Jolt 메시가 삼각형마다 원래 번호를 싣고, 번호 때문에 못 찾게 되는 중복 삼각형은 만들기 전에 먼저 뺀다. 쿠킹 형상이 달라져 `PhysicsCookSchema`를 3으로 올렸다(정적 메시 충돌을 다시 쿠킹한다). 시험은 `PhysicsFaceIndexTests`다.
+- 개정 124(2026-12-24): 두 삼각형이 나눠 갖는 모서리를 지나는 ray가 표면을 빠져나가던 Jolt의 결함을 고침(12.12절 — `RayTriangle`의 안쪽 판정에 반올림 오차만큼 여유, `PhysicsLibraryPatch`는 그대로).
 - 개정 122(2026-12-18): PH14a 구현과 리뷰 반영(13.2절 — `SetBodyIndex`·`BodyIndex`·`CreateBodies`, overlap 합치기 훑기 건너뜀. 묶음은 값 검사가 용량보다 먼저, 되돌리기는 받은 차례의 거꾸로, 깨우기는 desc 차례, 같은 원인 Warning은 문구별이고 deformable은 소스별, 준비·임시 목록은 장면이 재사용, 건너뜀은 번호 유일 전제).
 - 개정 121(2026-12-18): PH14 ISM 인스턴스 body 설계와 리뷰 반영(13장 — 엔진 런타임 43장 CM6a3 요구: 번호 body 계약을 인스턴스 번호로 넓힘, `SetBodyIndex`·`BodyIndex`, `CreateBodies` 두 단계·실패면 호출 전 상태, overlap 합치기 훑기 건너뜀, 컴포넌트 연결 규칙(UE 값 틀 `GetBodyInstance()`, `WantsSystemState` 재정의, 부착 weld 거부, 결과 반영 이동 건너뜀, 재구성 hook), 43장 요청(선확보 hook·정정), PMD35–PMD37, 4.5·9.4절 `item` 문구).
 - 개정 120(2026-12-18): PH13d 구현(12.11절 — `CookHeightfieldShape`·`BodyShapeElement::CookedHeightfield`, 복원이 256칸 슬롯 재질 테이블을 닮, 만들기를 `CreateHeightfield`로 떼어 body·쿠킹이 같이 씀, 쿠킹 heightfield의 body·표면 꺼내기, 쿠킹 형상은 원소 공간 원점). 지형 TNR8 — PH13 끝.

@@ -139,6 +139,8 @@ public:
         // 실행한 그래프가 연 장치 기록(제출) 수의 합이다(RenderGraph GraphStats::recordings — 장치
         // timestamp 칸은 기록마다 하나다, Docs/Design/UiToolkit 50.2절 "timestamp 칸").
         uint64 recordings = 0;
+        // 값을 읽으려고 따로 그린 머티리얼 수다(ReadMaterialValues).
+        uint64 materialReads = 0;
     };
 
     explicit UiLaneRenderer(Allocator& allocator) noexcept;
@@ -182,6 +184,16 @@ public:
     // lease를 그대로 둔다. 같은 집합이면 아무 일도 없다. 실패: 닫혀 있거나 shaders가 Ready가
     // 아니거나 Retire되었으면 NotReady, 그 밖은 Open과 같다.
     Result<void> ReloadShaders(graphics::Device& device, render::ShaderSet& shaders) noexcept;
+    // UI 머티리얼이 쓰는 Project 집합을 바꾼다(null이면 없앤다). 새 집합에 lease를 잡은 뒤 옛
+    // lease를 놓고, 코드가 바뀐 머티리얼 파이프라인만 버린다. 다음 AddPasses가 모든 머티리얼을
+    // 다시 판정하므로 묶음이 없어 기다리던 머티리얼도 그려진다. EngineRenderResources로 열었으면
+    // Render가 프레임마다 부른다. 같은 집합이면 아무 일도 없다. 실패(그대로 둔다): 닫혀 있거나
+    // project가 Ready가 아니면 NotReady.
+    //
+    // 사용 예(자기 그래프에 UI를 더하는 처리기):
+    //   (void)ui.ReplaceProjectShaders(device, resources.ProjectShaders());
+    Result<void> ReplaceProjectShaders(graphics::Device& device,
+                                       render::ShaderSet* project) noexcept;
     // 렌더 lane에서 닫는다(파이프라인·배경 텍스처·풀·남은 창 표면·머티리얼 GPU 상태를 Retire하고
     // 머티리얼 판정 문맥을 지운다 — 행은 Wait(NoContext)가 된다).
     void Close(graphics::Device& device) noexcept;
@@ -308,6 +320,16 @@ public:
     // 머티리얼 artifact 품질을 바꾼다(렌더 lane — LaneUiRenderer::SetMaterialQuality 작업).
     void SetMaterialQuality(material::MaterialQualityLevel quality) noexcept;
     material::MaterialQualityLevel MaterialQuality() const noexcept;
+
+    // material을 uv 0–1인 사각형으로 width x height RGBA16F 대상에 그리고 비동기 readback을 건다
+    // (UiLaneRendererValues.cpp — 렌더 lane, LaneUiRenderer::RequestMaterialValues 작업). 프레임
+    // 함수 사이에서만 부른다. 돌려준 번호로 RenderLane::TakeReadback을 부른다. 검은 바탕에 창의
+    // 블렌드 식으로 그리고 감마 부호화는 하지 않는다. 대체 머티리얼로 바꿔 그리지 않는다. 오류:
+    // 닫혀 있으면 NotReady, 모르는 id NotFound, 크기 0 InvalidArgument, 그 머티리얼로 그리지
+    // 못하면 DependencyFailed, 그래프·readback 오류는 그 오류.
+    Result<uint64> ReadMaterialValues(render::RenderLaneContext& context, UiMaterialId material,
+                                      uint32 width, uint32 height,
+                                      const UiMaterialTime& time) noexcept;
 
     // 모든 창의 색각 보정·흉내를 정한다(렌더 lane — LaneUiRenderer::SetColorVision 작업). 다음
     // AddPasses부터 창 대상의 마지막 pass로 건다(Docs/Design/Renderer 51.8.8절).
@@ -476,6 +498,16 @@ private:
                                                         graphics::PixelFormat format, bool noEncode,
                                                         const UiPipelineStencil& stencil) noexcept;
     graphics::TextureHandle MaterialWhiteTexture(graphics::Device& device) noexcept;
+    // resources가 쥔 Project 집합이 바뀌었으면 따라간다. 실패하면 앞 집합을 계속 쓰고 Error를
+    // 집합마다 한 번 남긴다.
+    void FollowProjectShaders(graphics::Device& device) noexcept;
+    // material 하나를 새 RGBA16F 텍스처에 그리는 pass를 넣는다(ReadMaterialValues). 돌려준
+    // 텍스처는 그래프 소유다. pass가 실행되면 그렸는지를 drawn에 적는다(그래프보다 오래 산다).
+    Result<render::GraphTexture> AddMaterialValuesPass(render::RenderGraph& graph,
+                                                       graphics::Device& device,
+                                                       UiMaterialId material, uint32 width,
+                                                       uint32 height, const UiMaterialTime& time,
+                                                       bool& drawn) noexcept;
     // 모르는 id·tint 로그를 id마다 한 번 남긴다.
     void ReportMaterial(UiMaterialId id, const UiMaterialRow* own,
                         UiMaterialChoice choice) noexcept;
@@ -498,8 +530,12 @@ private:
     // 장면 프레임도 적용하므로 주소로 비교하지 않는다(놓은 집합의 주소가 새 집합에 다시 쓰일 수
     // 있다).
     uint64 failedShaderEpoch_ = 0;
+    // 받지 못한 Project 집합의 epoch다(같은 집합을 프레임마다 다시 해 보지 않는다).
+    uint64 failedProjectEpoch_ = 0;
     // Open(resources)로 열었으면 프레임마다 셰이더 교체를 받는 원천이다.
     render::EngineRenderResources* resources_ = nullptr;
+    // 마지막 프레임 번호다. 프레임 밖에서 그리는 값 읽기가 텍스처 풀에 준다.
+    uint64 lastFrame_ = 0;
     // UI 머티리얼 묶음의 Project 셰이더 집합이다(lease를 잡고 있다 — 없으면 null).
     render::ShaderSet* project_ = nullptr;
     // noise 시스템 텍스처를 꺼내는 내장 자원 팩이다(41.17절 — 없으면 null).

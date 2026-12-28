@@ -119,8 +119,9 @@ struct HostScene {
         const bool pathMade = engineConfig.TryAppend(source.project.layout.Root()) &&
                               engineConfig.TryAppend("/") &&
                               engineConfig.TryAppend(HostEngineConfig);
-        ready = pathMade && source.ready && settings.ready && fixture.ready &&
-                files.AddDirectory("Engine") && files.AddDirectory(HostEngineConfig) &&
+        ready = pathMade && test::ProcessModules().Load("AssetTestFixtures").IsOk() &&
+                source.ready && settings.ready && fixture.ready && files.AddDirectory("Engine") &&
+                files.AddDirectory(HostEngineConfig) &&
                 files.AddDirectory("Engine/Config/TargetProfiles") &&
                 files.AddFile(HostProfileFile, HostText(HostProfileText)) &&
                 files.AddFile(HostEngineContentFile, HostText(HostEngineContentText));

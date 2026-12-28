@@ -10,7 +10,10 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/NumberText.h>
 #include <Core/Text/StringBuilder.h>
+#include <EnginePlume/EffectComponent.generated.h>
+#include <EnginePlume/EffectComponent.h>
 #include <IgnisCommandlets/BakeLightingCommandlet.h>
+#include <LevelAssetsEditor/LevelStreamingOwners.h>
 #include <Platform/File.h>
 #include <Prefab/PrefabAsset.generated.h>
 #include <Prefab/PrefabPlacement.generated.h>
@@ -23,6 +26,8 @@
 #include <StaticLighting/LevelLightingData.h>
 #include <TestSupport/Environment.h>
 #include <TestSupport/Test.h>
+#include <WorldStreaming/StreamingSourceComponent.generated.h>
+#include <WorldStreaming/StreamingSourceComponent.h>
 #include <stdio.h>
 
 namespace rocks::bake_lighting_commandlet_tests_file {
@@ -155,13 +160,13 @@ bool WithSavedLevel(BakeScene& scene, StringView directory, AssetId id, Fn&& fn)
         return false;
     }
 
-    BakeLightingWorld world(scene.allocator);
+    EditorLevelWorld world(scene.allocator);
     AssetDiagnostic diagnostic;
-    if (!world.Open(session, nullptr, {})) {
+    if (!OpenSessionWorld(session, world)) {
         return false;
     }
 
-    auto level = world.OpenLevel(id, true, diagnostic);
+    auto level = world.OpenLevel(id, true, &diagnostic);
     if (!level || level.Value().readOnly) {
         return false;
     }
@@ -197,13 +202,13 @@ bool IsBaking(void* context) noexcept {
 Result<void> PlaceBlockPrefab(BakeScene& scene, EditSession& session) noexcept {
     EditorPackageSet& packages = session.service->Packages();
     auto path = ParseLogicalPath(scene.allocator, "/Game/CornellBox/P_Block");
-    BakeLightingWorld world(scene.allocator);
+    EditorLevelWorld world(scene.allocator);
     AssetDiagnostic diagnostic;
-    if (!path || !world.Open(session, nullptr, {})) {
+    if (!path || !OpenSessionWorld(session, world)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto level = world.OpenLevel(CornellLevelId, true, diagnostic);
+    auto level = world.OpenLevel(CornellLevelId, true, &diagnostic);
     if (!level) {
         return Result<void>::Failure(level.Error());
     }
@@ -253,6 +258,85 @@ Result<void> PlaceBlockPrefab(BakeScene& scene, EditSession& session) noexcept {
     auto saved = SaveLevel(scene.allocator, packages, session.lock, world.Get(),
                            level.Value().level, CornellLevelId, &diagnostic);
     return saved ? Result<void>::Success() : Result<void>::Failure(saved.Error());
+}
+
+// 시작 지점의 Actor다. 조명과 상관없는 컴포넌트를 여기에 둔다.
+ObjectHandle StartActor(World& world) noexcept {
+    return world.FindActorByEntityId(
+        ignis_test::detail::CornellEntity(CornellStartRole, CornellContentSeed));
+}
+
+// 조명과 상관없는 컴포넌트 둘을 시작 지점에 더하고 저장한다. 두 타입의 모듈은 에셋 타입 모듈이
+// 직접 부르지 않는다.
+Result<void> AddUnrelatedComponents(BakeScene& scene, EditSession& session) noexcept {
+    CommandletOutput output = scene.captured.Output();
+    auto failure = Result<int32>::Success(1);
+    if (!StartLevelTypeModules(output, scene.allocator, "cornell-box", session, "Ignis", failure)) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    EditorLevelWorld world(scene.allocator);
+    if (!OpenSessionWorld(session, world)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    AssetDiagnostic diagnostic;
+    auto level = world.OpenLevel(CornellLevelId, true, &diagnostic);
+    if (!level) {
+        return Result<void>::Failure(level.Error());
+    }
+
+    const ObjectHandle start = StartActor(world.Get());
+    if (auto effect = world.Get().AddComponent<EffectComponent>(start); !effect) {
+        return Result<void>::Failure(effect.Error());
+    }
+
+    if (auto source = world.Get().AddComponent<StreamingSourceComponent>(start); !source) {
+        return Result<void>::Failure(source.Error());
+    }
+
+    if (auto settled = world.Get().Settle(); !settled) {
+        return settled;
+    }
+
+    auto saved = SaveLevel(scene.allocator, session.service->Packages(), session.lock, world.Get(),
+                           level.Value().level, CornellLevelId, &diagnostic);
+    return saved ? Result<void>::Success() : Result<void>::Failure(saved.Error());
+}
+
+// 저장된 레벨을 쿠킹하면 나올 셀을 본다(Docs/Design/Ignis 14.17.9절의 표). 셀 번호는 셀 표의
+// 순서(단계, x, y)라, 번호가 모두 맞으면 셀의 자리도 맞다.
+void CheckStreamingCells(BakeScene& scene, World& world, ObjectHandle level, EditSession& session,
+                         bool streaming) noexcept {
+    LevelStreamingOwners owners(scene.allocator);
+    REQUIRE(ListLevelStreamingOwners(scene.allocator, world, level, session.service->Packages(),
+                                     LevelStreamingRowSource::SavedLevel, owners));
+    if (!streaming) {
+        CHECK(owners.actors.IsEmpty());
+        return;
+    }
+
+    struct Expected {
+        uint64 role;
+        uint32 cell;
+    };
+
+    constexpr Expected Actors[] = {{static_cast<uint64>(CornellPart::ShortBlock), 0},
+                                   {static_cast<uint64>(CornellPart::TallBlock), 1},
+                                   {CornellLightRole, 2},
+                                   {static_cast<uint64>(CornellPart::Left), 3},
+                                   {static_cast<uint64>(CornellPart::Floor), 4},
+                                   {static_cast<uint64>(CornellPart::Ceiling), 4},
+                                   {static_cast<uint64>(CornellPart::Back), 4},
+                                   {static_cast<uint64>(CornellPart::Right), 4},
+                                   {CornellVolumeRole, 4}};
+    // PlayerStart와 WorldSettings는 항상 로드라 셀이 없다.
+    CHECK(owners.actors.Count() == Span<const Expected>(Actors).Size());
+    for (const Expected& expected : Actors) {
+        const uint32* cell = owners.actors.Find(
+            ignis_test::detail::CornellEntity(expected.role, CornellContentSeed));
+        CHECK((cell != nullptr && *cell == expected.cell));
+    }
 }
 
 } // namespace
@@ -349,6 +433,42 @@ TEST(BakeLightingCommand_BakesPlacedPrefabs) {
     CHECK(scene.Run({LevelArgument, "--no-progress"}) == 0);
     scene.PrintProblems();
     CHECK(scene.captured.out.View().Contains("/Game/Maps/CornellBox: 8 objects"));
+}
+
+// 이펙트와 스트리밍 소스가 있는 레벨도 굽고, 연결을 저장해도 그 컴포넌트가 남는다.
+TEST(BakeLightingCommand_KeepsUnrelatedComponents) {
+    BakeScene scene("BakeLightingComponents");
+    REQUIRE((scene.ready && scene.SaveContent(scene.project.root.Root(), QuickContent)));
+    {
+        EditSession session(scene.assets);
+        REQUIRE(scene.OpenForWrite(scene.project.root.Root(), session));
+        REQUIRE(AddUnrelatedComponents(scene, session));
+    }
+
+    CHECK(scene.Run({LevelArgument, "--no-progress"}) == 0);
+    scene.PrintProblems();
+    bool isKept = false;
+    CHECK(WithSavedLevel(scene, scene.project.root.Root(), CornellLevelId,
+                         [&](World& world, const LevelOpenResult&, EditSession&) noexcept {
+                             const ObjectHandle start = StartActor(world);
+                             isKept =
+                                 !world.FindComponent<EffectComponent>(start).IsNull() &&
+                                 !world.FindComponent<StreamingSourceComponent>(start).IsNull();
+                         }));
+    CHECK(isKept);
+}
+
+// 스트리밍 레벨은 쿠킹할 셀대로 atlas를 나눈다. 명령은 저장된 행을 쓰고, 그 행의 bounds는 레벨을
+// 저장할 때 메시 에셋에서 읽은 것이다.
+TEST(BakeLightingCommand_GroupsAtlasesByCookedCells) {
+    BakeScene scene("BakeLightingCells");
+    REQUIRE((scene.ready && scene.SaveContent(scene.project.root.Root(), QuickContent)));
+    CHECK(scene.Run({"--level=/Game/Maps/CornellBoxStreaming", "--no-progress"}) == 0);
+    scene.PrintProblems();
+    // 광원만 든 셀에는 라이트맵이 없다.
+    CHECK(
+        scene.captured.out.View().Contains("/Game/Maps/CornellBoxStreaming: 7 objects, 4 atlases"));
+    CHECK(scene.captured.out.View().Contains(", 4 streaming cells with lightmaps"));
 }
 
 // 종료 코드와 그 까닭이다. 실패는 프로젝트를 바꾸지 않는다.
@@ -458,10 +578,10 @@ TEST(CornellBoxContent_SavesLevels) {
     REQUIRE(ReadContentOption(scene.allocator, CompressVariable, compress));
     options.compressLightmaps = compress != 0;
     REQUIRE((scene.ready && scene.SaveContent(directory, options)));
-    for (const AssetId id : {CornellLevelId, CornellStationaryLevelId}) {
+    for (const AssetId id : {CornellLevelId, CornellStationaryLevelId, CornellStreamingLevelId}) {
         CHECK(WithSavedLevel(
             scene, directory, id,
-            [&](World& world, const LevelOpenResult& opened, EditSession&) noexcept {
+            [&](World& world, const LevelOpenResult& opened, EditSession& session) noexcept {
                 // 벽 다섯, 블록 둘, 광원, 볼륨, PlayerStart, WorldSettings다.
                 CHECK(opened.actors == 11);
                 const ObjectHandle light = world.FindActorByEntityId(
@@ -471,10 +591,12 @@ TEST(CornellBoxContent_SavesLevels) {
                 REQUIRE(component);
                 CHECK(world.With<SceneComponent>(
                     component.Value(), [&](SceneComponent& value) noexcept {
-                        CHECK(value.Mobility() == (id == CornellLevelId
-                                                       ? ComponentMobility::Static
-                                                       : ComponentMobility::Stationary));
+                        CHECK(value.Mobility() == (id == CornellStationaryLevelId
+                                                       ? ComponentMobility::Stationary
+                                                       : ComponentMobility::Static));
                     }));
+                CheckStreamingCells(scene, world, opened.level, session,
+                                    id == CornellStreamingLevelId);
             }));
     }
 }

@@ -20,6 +20,7 @@ namespace rocks::ui {
 
 class DebugTextLayer;
 class ScreenInputRouter;
+class VirtualJoystickElement;
 
 } // namespace rocks::ui
 
@@ -42,8 +43,9 @@ class GameViewportUiSubsystem;
 // 바꾼다.
 //
 // 입력: RouteInput이 플레이어의 입력 사건 하나를 UI와 게임 중 어디로 보낼지 정한다. 판정 순서는
-// 입력 무시 → capture 중 포인터 → UI 먼저다. capture는 UE FSceneViewport처럼 누름·놓음·창 focus
-// 상실·되찾음의 상태 기계이고, 창 기능(커서·가둠·상대 이동)은 GameViewportHost로 부른다.
+// 입력 무시 → capture 중 마우스 → UI 먼저다(손가락은 capture 중에도 UI를 먼저 거친다). capture는 UE
+// FSceneViewport처럼 누름·놓음·창 focus 상실·되찾음의 상태 기계이고, 창 기능(커서·가둠·상대 이동)은
+// GameViewportHost로 부른다.
 //
 // 사용 예(호스트, 게임 lane):
 //   GameViewportUi viewport(allocator, windowHost);
@@ -120,6 +122,17 @@ public:
     Result<SharedPtr<ui::DebugTextLayer>> EnsureDebugTextLayer(uint32 index) noexcept;
     // 이미 만든 디버그 글자 Element다(없으면 null).
     SharedPtr<ui::DebugTextLayer> DebugTextLayerAt(uint32 index) const noexcept;
+    // 플레이어의 화면 터치 조작 Element다(PlayerTouchControls — Docs/Design/TouchInput.ko.md
+    // 5.3절). 처음 부를 때 만들고, 플레이어가 붙인 위젯보다 아래, 월드 위젯보다 위에 둔다. 플레이어
+    // layer를 지우면 함께 사라진다. 오류: 없는 플레이어 NotFound, 할당 실패.
+    Result<SharedPtr<ui::VirtualJoystickElement>> EnsureTouchControls(ObjectHandle player) noexcept;
+    // 이미 만든 터치 조작 Element다(없으면 null).
+    SharedPtr<ui::VirtualJoystickElement> TouchControls(ObjectHandle player) const noexcept;
+    // 터치 조작 Element를 뗀다(잡고 있던 손가락은 취소된다). 없으면 아무 일도 없다.
+    void RemoveTouchControls(ObjectHandle player) noexcept;
+    // 메뉴가 그 플레이어의 게임 입력을 막는지다: viewport가 입력을 무시하거나, 활성 화면이 Menu
+    // 모드나 modal이다. 터치 조작 값을 게임에 보낼지 정할 때 쓴다(TD30).
+    bool BlocksGameInput(ObjectHandle player) const noexcept;
     // 화면 UI가 받지 않은 입력을 받을 월드 위젯 창구다(53.11.6절 — WorldWidgetSubsystem::
     // AttachViewport가 건다). null은 해제다. 오류: 이미 다른 창구가 있으면 Busy.
     Result<void> SetWorldInput(ViewportWorldInput* input) noexcept;
@@ -185,7 +198,18 @@ public:
     // RouteUnhandled가 본다(UE viewport InputKey → ProcessInput — Docs/Design/UiToolkit 51.6절 UG2a
     // 6항). 참이면(화면이 처리했거나 Menu·modal 차단) 게임에 주지 않는다(ToUi). capture 중 포인터도
     // 라우터가 차단을 정한다.
+    // IME 기록 마커는 플레이어를 보지 않고 ProcessTextInput으로 처리한다(ToUi).
     Result<InputRoute> RouteInput(ObjectHandle player, const input::InputEvent& event) noexcept;
+    // IME 기록 마커(InputEventType::TextInputMethod)를 처리한다. 창이 모아 둔 조합·확정 기록 가운데
+    // record번까지를 지금 글자를 받는 편집 칸에 적용한다. 기록은 이미 그 칸의 것이므로 플레이어,
+    // 초점, 입력 모드와 상관없다(Docs/Design/UiToolkit 53.18절). 앱에 텍스트 입력 서비스가 없으면
+    // 아무것도 하지 않는다. 확정을 받은 처리기가 플레이어를 지울 수 있다.
+    //
+    // 사용 예(GameInputFilter — 플레이어를 고르기 전):
+    //   if (event.type == input::InputEventType::TextInputMethod) {
+    //       viewport.ProcessTextInput(event.textInputRecord);
+    //   }
+    void ProcessTextInput(uint32 record) noexcept;
     // 패드 상태 사건 하나를 라우팅 결과와 상관없이 UI 패드 상태에 맞춘다(51.6절 개정 27). UI 패드
     // 상태는 패드 번호마다 앱 전체 하나라, UI가 받지 못한 상태(맞는 플레이어·layer 없음, 라우팅
     // 실패, 라우팅 중 플레이어 제거)를 맞추지 않으면 그동안 놓은 단추를 눌린 것으로 기억해 나중에
@@ -218,8 +242,20 @@ public:
     // viewport는 PC가 있는 첫 플레이어의 값을 쓴다(UE GetFirstLocalPlayerController — 51.6절 UG2a
     // 3항). 없는 플레이어는 NotFound다.
     Result<void> SetPlayerCursor(ObjectHandle player, bool hasController, bool showCursor) noexcept;
+    // 플레이어의 layer와 월드 위젯 canvas를 숨기거나 보인다(PlayerScreenUi가 PC의 IsGameUiHidden을
+    // 알린다). 전체 화면 canvas는 숨긴 플레이어가 하나라도 있으면 숨는다. 숨긴 UI는 포인터가
+    // 지나가고 키보드 focus와 화면 라우터는 그대로다. 디버그 글자는 남는다. 없는 플레이어는
+    // NotFound다.
+    Result<void> SetPlayerUiHidden(ObjectHandle player, bool isHidden) noexcept;
+    // SetPlayerUiHidden으로 숨긴 플레이어면 참이다. 없는 플레이어는 거짓이다. 화면 터치 조작이
+    // 함께 숨으려고 읽는다(PlayerTouchControls).
+    bool IsPlayerUiHidden(ObjectHandle player) const noexcept;
     // viewport에 키보드 focus를 준다(GameViewportHost::FocusViewport — 실패하면 Warning).
     void FocusViewport() noexcept;
+    // 마우스 커서가 창 안에 보이고 화면 UI가 그 자리를 가리지 않는지다
+    // (PlayerSceneView::cursorOverWorld에 넣는다). 손가락의 자리는 보지 않는다. 누르고 끄느라
+    // 커서를 숨긴 동안은 숨기기 직전 자리로 답한다(UE도 그 자리로 계속 판정한다).
+    bool IsCursorOverWorld() const noexcept;
     // 커서를 viewport 가운데로 옮긴다(GameViewportHost::SetCursorPosition — 실패하면 Warning).
     void CenterCursor() noexcept;
 
@@ -236,6 +272,9 @@ public:
     // 가운데다. 입력 무시나 capture 없음 모드면 아무것도 하지 않는다.
     void CaptureNow() noexcept;
     bool IsCaptured() const noexcept;
+    // 첫 플레이어가 커서를 보이지 않는지다(UE PlayerController가 있고 ShouldShowMouseCursor가
+    // 거짓). PC가 아직 없으면 거짓이다.
+    bool IsPlayerCursorHidden() const noexcept;
     // viewport가 키보드 focus를 가졌는지다(창 focus가 있고, 첫 플레이어의 focus가 화면 UI에도 월드
     // 위젯에도 없음 — UE FSceneViewport::HasFocus). 이때 키는 게임으로 간다.
     bool ViewportHasFocus() const noexcept;
@@ -253,14 +292,20 @@ private:
         SharedPtr<ui::AnchorCanvas> worldWidgets;
         // 디버그 글자다(쓰기 전 null).
         SharedPtr<ui::DebugTextLayer> debugTexts;
+        // 화면 터치 조작이다(쓰기 전 null).
+        SharedPtr<ui::VirtualJoystickElement> touchControls;
         uint32 user = 0;
         // 그 플레이어의 활성 화면 라우터다(없으면 null — PlayerScreenUi가 건다).
         ui::ScreenInputRouter* router = nullptr;
         // PC가 있는지와 PC 커서 표시다(PlayerScreenUi::Sync가 알린다).
         bool hasController = false;
         bool showCursor = false;
+        // layer와 worldWidgets를 숨겼다.
+        bool isUiHidden = false;
     };
 
+    // 숨긴 플레이어가 있는지를 전체 화면 canvas에 맞춘다.
+    void SyncFullScreenVisibility() noexcept;
     const PlayerEntry* FindPlayer(ObjectHandle player) const noexcept;
     PlayerEntry* FindPlayerForWrite(ObjectHandle player) noexcept;
     uint32 FreeUser() const noexcept;
@@ -348,6 +393,9 @@ private:
     // 누른 단추 묶음이다(MouseButton 값 번째 bit — 왼쪽·오른쪽·가운데만).
     uint8 pressedButtons_ = 0;
     bool pointerKnown_ = false;
+    // 창 안의 마우스 커서 자리다(lastPointer_는 손가락 자리일 수도 있다).
+    Vec2 cursorPosition_{};
+    bool cursorInside_ = false;
     bool windowFocused_ = true;
     bool fullscreen_ = false;
     bool captured_ = false;

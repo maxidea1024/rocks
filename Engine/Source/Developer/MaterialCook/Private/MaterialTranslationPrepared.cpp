@@ -16,7 +16,8 @@
 namespace rocks {
 
 MaterialTranslationPrepared::MaterialTranslationPrepared(Allocator& allocator) noexcept
-    : allocator_(&allocator), variant_(allocator), sources_(allocator), statics_(allocator) {
+    : allocator_(&allocator), variant_(allocator), sources_(allocator), statics_(allocator),
+      references_(allocator) {
 }
 
 MaterialTranslationPrepared::~MaterialTranslationPrepared() = default;
@@ -24,10 +25,10 @@ MaterialTranslationPrepared::~MaterialTranslationPrepared() = default;
 void MaterialTranslationPrepared::Clear() noexcept {
     instance_ = false;
     root_ = nullptr;
+    rootObject_ = {};
     borrow_ = Borrow<Material>();
     rootId_ = AssetId{};
     statics_.Clear();
-    missing_ = AssetId{};
 }
 
 const material::MaterialTraitsDesc& MaterialTranslationPrepared::Traits() const noexcept {
@@ -37,6 +38,12 @@ const material::MaterialTraitsDesc& MaterialTranslationPrepared::Traits() const 
 Span<const material::MaterialLayerOverride> MaterialTranslationPrepared::Layers() const noexcept {
     return OverridesLayers() ? variant_.layers.View()
                              : Span<const material::MaterialLayerOverride>();
+}
+
+Span<const material::MaterialStaticLayerWeight>
+MaterialTranslationPrepared::LayerWeights() const noexcept {
+    return instance_ ? variant_.layerWeights.View()
+                     : Span<const material::MaterialStaticLayerWeight>();
 }
 
 Result<void> MaterialTranslationPrepared::Prepare(const MaterialCookGatherContext& context,
@@ -62,8 +69,8 @@ Result<void> MaterialTranslationPrepared::Prepare(const MaterialCookGatherContex
     // 대표 에셋은 Material 또는 MaterialInstance다(쿠킹 처리기와 같은 판정 — 12.9절 MS6b 8항).
     ObjectHandle root = asset;
     if (type.Value().IsA(TypeIdOf<MaterialInstance>())) {
-        if (auto resolved =
-                ResolveMaterialStaticVariantInputs(registry, context.access, asset, variant_);
+        if (auto resolved = ResolveMaterialStaticVariantInputs(registry, context.access, asset,
+                                                               variant_, context.opener);
             !resolved) {
             return resolved;
         }
@@ -95,15 +102,16 @@ Result<void> MaterialTranslationPrepared::Prepare(const MaterialCookGatherContex
     const detail::MaterialTranslationGatherInputs inputs{
         &context,       &catalog,       asset, instance_ ? &variant_ : nullptr,
         rootId.Value(), pointer.Value()};
-    auto inSync =
-        detail::GatherMaterialTranslation(*allocator_, inputs, sources_, statics_, missing_);
-    if (!inSync) {
+    if (auto gathered =
+            detail::GatherMaterialTranslation(*allocator_, inputs, sources_, statics_, references_);
+        !gathered) {
         Clear();
-        return Result<void>::Failure(inSync.Error());
+        return gathered;
     }
 
     borrow_ = Move(borrowed.Value());
     root_ = pointer.Value();
+    rootObject_ = root;
     rootId_ = rootId.Value();
     return Result<void>::Success();
 #endif
@@ -114,11 +122,18 @@ material::MaterialTranslationInput MaterialTranslationPrepared::Input(
     const MaterialCookCatalog& catalog, NamePool& names,
     const material::MaterialAttributeTable* attributes,
     const material::MaterialTranslationTarget& target) const noexcept {
+    return InputWithTraits(Traits(), catalog, names, attributes, target);
+}
+
+material::MaterialTranslationInput MaterialTranslationPrepared::InputWithTraits(
+    const material::MaterialTraitsDesc& traits, const MaterialCookCatalog& catalog, NamePool& names,
+    const material::MaterialAttributeTable* attributes,
+    const material::MaterialTranslationTarget& target) const noexcept {
     // 쿠킹 처리기 TranslateValue와 같은 칸이다(12.8절 MS3d3 4단계).
     material::MaterialTranslationInput input{root_->graph,
                                              catalog.Catalog(),
                                              names,
-                                             Traits(),
+                                             traits,
                                              rootId_.value,
                                              target,
                                              statics_.View(),
@@ -128,6 +143,8 @@ material::MaterialTranslationInput MaterialTranslationPrepared::Input(
                                              &sources_};
     input.layers = Layers();
     input.overridesLayers = OverridesLayers();
+    input.layerWeights = LayerWeights();
+    input.nodes = &catalog.Nodes();
     input.sparseVolumeTextures = sources_.SparseVolumeTextures();
     return input;
 }
@@ -151,6 +168,7 @@ Result<ContentHash> MaterialTranslationPrepared::TranslationKey(
     desc.statics = statics_.View();
     desc.layers = Layers();
     desc.overridesLayers = OverridesLayers();
+    desc.layerWeights = LayerWeights();
     desc.target = target;
     desc.sources = &sources_;
     desc.attributes = attributes;
@@ -160,14 +178,13 @@ Result<ContentHash> MaterialTranslationPrepared::TranslationKey(
 
 MaterialTranslationLinkInputs
 MaterialTranslationPrepared::LinkInputs(const MaterialCookCatalog& catalog,
-                                        const MaterialReferenceTables& references,
                                         AssetId asset) const noexcept {
     MaterialTranslationLinkInputs inputs;
     inputs.catalog = &catalog.Catalog();
     inputs.root = root_ != nullptr ? &root_->graph : nullptr;
     inputs.rootAsset = rootId_;
     inputs.sources = &sources_;
-    inputs.references = &references;
+    inputs.references = &references_.all;
     inputs.asset = asset;
     return inputs;
 }

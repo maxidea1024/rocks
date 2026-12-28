@@ -7,11 +7,14 @@
 #include <Renderer/TerrainLod.h>
 #include <Shared/PolyteCullLayout.h>
 
+#include "RowInstances.h"
+
 namespace rocks::render {
 
 namespace polyte_view_rows_file {
 
-// 보통 메시의 velocity 묶음과 같은 판정이다(AppendInstanceBatches).
+// 보통 메시의 velocity 묶음과 같은 판정이다(AppendInstanceBatches). 묶음은 이 답이 참이어도 움직인
+// 인스턴스만 쓴다.
 bool WritesVelocity(const PolyteViewRowsInputs& inputs, uint32 row) noexcept {
     if (!inputs.velocity || !HasInstanceVelocity(*inputs.scene, row)) {
         return false;
@@ -34,7 +37,7 @@ using namespace polyte_view_rows_file;
 Result<void> SplitPolyteRows(const PolyteViewRowsInputs& inputs, PolyteViewRows& out) noexcept {
     out.Clear();
     const PolyteRowSource source(*inputs.scene, *inputs.gpuScene, *inputs.meshes, *inputs.polyte);
-    if (auto reserved = out.meshRows.TryEnsureCapacity(inputs.visibleRows.Size()); !reserved) {
+    if (auto reserved = out.meshRows.TryEnsureCapacity(inputs.visibleRows.rows.Size()); !reserved) {
         return reserved;
     }
 
@@ -45,29 +48,35 @@ Result<void> SplitPolyteRows(const PolyteViewRowsInputs& inputs, PolyteViewRows&
         }
     }
 
-    for (const uint32 row : inputs.visibleRows) {
+    for (const uint32 row : inputs.visibleRows.rows) {
         const bool hidden = (inputs.scene->Flags(row) & RenderInstanceNoMainPass) != 0;
-        PolyteCullCandidate candidate;
-        candidate.row = hidden ? NoGpuSceneRow : source.GpuRowOf(row);
-        if (candidate.row == NoGpuSceneRow) {
+        if (hidden || !source.Draws(row)) {
             (void)out.meshRows.TryPushBack(row);
             continue;
         }
 
-        if (inputs.scene->OcclusionExempt(row)) {
-            candidate.row |= polyte_layout::PolyteAlwaysVisible;
+        const RowInstances drawn(*inputs.scene, *inputs.gpuScene, inputs.visibleRows.instances, row,
+                                 0, false);
+        const uint32 count = drawn.Count(InstanceFacing::Any);
+        if (count == 0) {
+            continue;
         }
 
-        if (WritesVelocity(inputs, row)) {
-            candidate.row |= polyte_layout::PolyteWritesVelocity;
-            out.writesVelocity = true;
-        }
-
-        if (auto pushed = out.candidates.TryPushBack(candidate); !pushed) {
+        if (auto reserved = out.candidates.TryEnsureCapacity(out.candidates.Size() + count);
+            !reserved) {
             out.Clear();
-            return pushed;
+            return reserved;
         }
 
+        const uint32 flags =
+            inputs.scene->OcclusionExempt(row) ? polyte_layout::PolyteAlwaysVisible : 0u;
+        const bool velocity = WritesVelocity(inputs, row);
+        drawn.ForEach([&](uint32 gpuRow, bool moving) noexcept {
+            const bool writes = velocity && moving;
+            (void)out.candidates.TryPushBack(PolyteCullCandidate{
+                gpuRow | flags | (writes ? polyte_layout::PolyteWritesVelocity : 0u), 0});
+            out.writesVelocity = out.writesVelocity || writes;
+        });
         usedBins.Add(source.BinsOf(row));
     }
 

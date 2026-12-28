@@ -7,6 +7,7 @@
 #include "AudioAssetCreate.h"
 #include "EditorAudioLog.h"
 #include "SoundPreviewMenu.h"
+#include "TryoutVolumeMenu.h"
 
 #include <AudioAssets/AttenuationSettings.generated.h>
 #include <AudioAssets/AttenuationSettings.h>
@@ -52,6 +53,8 @@
 #include <EditorFramework/Shell/AssetCategory.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
+#include <EngineAudio/AmbientSound.generated.h>
+#include <EngineAudio/AmbientSound.h>
 #include <Localization/Loc.h>
 #include <Object/NativeClass.h>
 #include <PlatformWindow/Window.h>
@@ -75,6 +78,8 @@ struct AudioKindRow {
     bool create = false;
     // 모듈레이션 종류인지다. New Asset 메뉴에서 Audio 아래 Modulation에 모은다.
     bool modulation = false;
+    // 레벨 viewport에 끌어 놓을 수 있는 소리인지다. AmbientSound를 만든다(3.63.13절).
+    bool placeable = false;
 };
 
 constexpr TextLiteral ModulationMenuText = Loc("AssetKind.ModulationMenu", "Modulation");
@@ -88,7 +93,8 @@ AudioKindRow ModulationRow(TypeId type, TextLiteral text, ui::VectorImageKey ico
 
 AudioEditorRegistration::AudioEditorRegistration(Allocator& allocator) noexcept
     : allocator_(allocator), player_(allocator), mixes_(allocator), editors_(allocator),
-      mixEditor_(allocator), generatorEditors_(allocator), inspector_(allocator) {
+      mixEditor_(allocator), generatorEditors_(allocator), patchEditor_(allocator),
+      inspector_(allocator) {
 }
 
 AudioEditorRegistration::~AudioEditorRegistration() noexcept {
@@ -119,6 +125,7 @@ Result<void> AudioEditorRegistration::Register(const Shell& shell, ModuleLease l
              player_.Tick();
              editors_.Tick();
              generatorEditors_.Tick();
+             patchEditor_.Tick();
              // 이번 엔진 프레임의 스냅숏을 보인다.
              inspector_.Tick();
          }),
@@ -161,6 +168,7 @@ Result<void> AudioEditorRegistration::Register(const Shell& shell, ModuleLease l
     if (auto mixEditor = mixEditor_.Register({.extensions = shell.extensions,
                                               .commands = shell.commands,
                                               .menus = shell.menus,
+                                              .notifications = shell.notifications,
                                               .mixes = mixes_},
                                              lease);
         !mixEditor) {
@@ -171,6 +179,11 @@ Result<void> AudioEditorRegistration::Register(const Shell& shell, ModuleLease l
     if (auto generators = generatorEditors_.Register(shell.extensions, lease); !generators) {
         Release();
         return generators;
+    }
+
+    if (auto patches = patchEditor_.Register(shell.extensions, lease); !patches) {
+        Release();
+        return patches;
     }
 
     if (auto inspector = inspector_.Register(
@@ -187,9 +200,17 @@ Result<void> AudioEditorRegistration::Register(const Shell& shell, ModuleLease l
     const ui::VectorImageKey parameter =
         ui::VectorImageKey::FromPath("AssetBrowser/ControlParameter");
     const AudioKindRow rows[KindCount] = {
-        {ObjectTypeIdOf<SoundClip>(), Loc("AssetKind.SoundClip", "Sound Clip"), sound, true},
-        {ObjectTypeIdOf<SoundGraph>(), Loc("AssetKind.SoundGraph", "Sound Graph"), graph, true,
-         true},
+        {.type = ObjectTypeIdOf<SoundClip>(),
+         .text = Loc("AssetKind.SoundClip", "Sound Clip"),
+         .icon = sound,
+         .preview = true,
+         .placeable = true},
+        {.type = ObjectTypeIdOf<SoundGraph>(),
+         .text = Loc("AssetKind.SoundGraph", "Sound Graph"),
+         .icon = graph,
+         .preview = true,
+         .create = true,
+         .placeable = true},
         {ObjectTypeIdOf<SoundGraphPatch>(), Loc("AssetKind.SoundGraphPatch", "Sound Graph Patch"),
          graph, false, true},
         {ObjectTypeIdOf<AttenuationSettings>(),
@@ -263,6 +284,10 @@ Result<void> AudioEditorRegistration::Register(const Shell& shell, ModuleLease l
                 [this](const AssetCreateArgs& args) noexcept { return editors_.Create(args); });
         }
 
+        const AssetPlacement placement =
+            row.placeable
+                ? AssetPlacement{.actor = ObjectTypeIdOf<AmbientSound>(), .rootField = "sound"}
+                : AssetPlacement{};
         auto registered =
             shell.kinds.Register({.type = row.type,
                                   .displayName = Text(row.text),
@@ -273,6 +298,7 @@ Result<void> AudioEditorRegistration::Register(const Shell& shell, ModuleLease l
                                   .create = Move(create),
                                   .createMenu = row.modulation ? Text(ModulationMenuText) : Text(),
                                   .preview = Move(preview),
+                                  .placement = placement,
                                   .lease = lease});
         if (!registered) {
             Log::Error(LogEditorAudio, "The {Kind} asset kind could not be registered ({Error})",
@@ -293,11 +319,21 @@ Result<void> AudioEditorRegistration::Register(const Shell& shell, ModuleLease l
     }
 
     menus_ = Move(menus.Value());
+    auto volumeMenu = RegisterTryoutVolumeMenu(shell.menus, tryout_, allocator_, lease);
+    if (!volumeMenu) {
+        Log::Error(LogEditorAudio, "The Tryout volume menu could not be registered ({Error})",
+                   ErrorCodeName(volumeMenu.Error()));
+        Release();
+        return Result<void>::Failure(volumeMenu.Error());
+    }
+
+    volumeMenu_ = Move(volumeMenu.Value());
     registered_ = true;
     return Result<void>::Success();
 }
 
 void AudioEditorRegistration::Release() noexcept {
+    volumeMenu_.Reset();
     menus_.Reset();
     for (AssetKindToken& kind : kinds_) {
         kind.Reset();
@@ -307,6 +343,7 @@ void AudioEditorRegistration::Release() noexcept {
     editors_.Release();
     mixEditor_.Release();
     generatorEditors_.Release();
+    patchEditor_.Release();
     inspector_.Release();
     tryout_.Release();
     frame_.Reset();

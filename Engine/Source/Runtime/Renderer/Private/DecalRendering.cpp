@@ -32,10 +32,6 @@ static_assert(static_cast<uint32>(DecalRenderTargetMode::AmbientOcclusion) ==
 
 namespace {
 
-constexpr uint8 StageBit(DecalRenderStage stage) noexcept {
-    return static_cast<uint8>(1u << static_cast<uint32>(stage));
-}
-
 // UE IsTranslucentOnlyBlendMode다.
 bool IsTranslucentOnly(BlendMode mode) noexcept {
     return mode == BlendMode::Translucent || mode == BlendMode::TranslucentColoredTransmittance;
@@ -116,25 +112,25 @@ DecalBlendDesc ComputeDecalBlendDesc(BlendMode materialBlend, uint8 decalWrites,
     // BeforeLighting 비트를 갖는다(Forward+는 그 stage를 그리지 않는다 — 정렬 키만 같다).
     const bool surface = desc.writeBaseColor || desc.writeNormal || desc.writeRoughness;
     if (dbuffer && surface) {
-        desc.renderStageMask |= StageBit(DecalRenderStage::BeforeBasePass);
+        desc.renderStageMask |= DecalStageBit(DecalRenderStage::BeforeBasePass);
     } else if (desc.writeEmissive || surface) {
-        desc.renderStageMask |= StageBit(DecalRenderStage::BeforeLighting);
+        desc.renderStageMask |= DecalStageBit(DecalRenderStage::BeforeLighting);
     }
 
     if (desc.writeEmissive && dbuffer) {
-        desc.renderStageMask |= StageBit(DecalRenderStage::Emissive);
+        desc.renderStageMask |= DecalStageBit(DecalRenderStage::Emissive);
     }
 
     // AO 비트는 UE처럼 경로와 무관하다(Forward+는 AO stage를 그리지 않는다 — 30.5절 개정 132).
     if (desc.writeAmbientOcclusion) {
-        desc.renderStageMask |= StageBit(DecalRenderStage::AmbientOcclusion);
+        desc.renderStageMask |= DecalStageBit(DecalRenderStage::AmbientOcclusion);
     }
 
     return desc;
 }
 
 bool DecalStageCompatible(const DecalBlendDesc& desc, DecalRenderStage stage) noexcept {
-    return stage != DecalRenderStage::None && (desc.renderStageMask & StageBit(stage)) != 0;
+    return stage != DecalRenderStage::None && (desc.renderStageMask & DecalStageBit(stage)) != 0;
 }
 
 DecalRenderStage DecalBaseRenderStage(const DecalBlendDesc& desc) noexcept {
@@ -337,8 +333,8 @@ float ComputeDecalFadeAlpha(float fadeScreenSize, const Mat4d& decalToWorld,
     return math::Clamp((screenSize - coefficient) / range, 0.0f, 1.0f);
 }
 
-DecalVisibility ComputeDecalVisibility(const RenderDecalDesc& decal,
-                                       const RenderView& view) noexcept {
+DecalVisibility ComputeDecalVisibility(const RenderDecalDesc& decal, const RenderView& view,
+                                       DecalCulling culling) noexcept {
     DecalVisibility result;
     if (!decal.visible) {
         return result;
@@ -350,13 +346,18 @@ DecalVisibility ComputeDecalVisibility(const RenderDecalDesc& decal,
     }
 
     result.conservativeRadius = math::Sqrt(squared);
-    // 구 판정은 translated world(카메라 상대 frustum)다.
-    const Sphere<double> sphere(decal.decalToWorld.GetTranslation() - view.cameraLocation,
-                                result.conservativeRadius);
-    const Containment containment = ClassifyContainment(view.frustum, sphere);
-    if (result.conservativeRadius < DecalSmallRadius ||
-        (containment != Containment::Inside && containment != Containment::Intersecting)) {
+    if (result.conservativeRadius < DecalSmallRadius) {
         return result;
+    }
+
+    if (culling == DecalCulling::Frustum) {
+        // 구 판정은 translated world(카메라 상대 frustum)다.
+        const Sphere<double> sphere(decal.decalToWorld.GetTranslation() - view.cameraLocation,
+                                    result.conservativeRadius);
+        const Containment containment = ClassifyContainment(view.frustum, sphere);
+        if (containment != Containment::Inside && containment != Containment::Intersecting) {
+            return result;
+        }
     }
 
     if (view.projection == ViewProjection::Perspective && decal.fadeScreenSize != 0.0f) {
@@ -379,13 +380,14 @@ DecalFadeParameters ComputeDecalFadeParameters(const RenderDecalDesc& decal) noe
     if (decal.fadeDuration > 0.0f) {
         fade.invFadeDuration = 1.0f / decal.fadeDuration;
         fade.fadeStartDelayNormalized =
-            (decal.spawnTime + decal.fadeStartDelay + decal.fadeDuration) * fade.invFadeDuration;
+            (decal.fadeOutSpawnTime + decal.fadeStartDelay + decal.fadeDuration) *
+            fade.invFadeDuration;
     }
 
     if (decal.fadeInDuration > 0.0f) {
         fade.invFadeInDuration = 1.0f / decal.fadeInDuration;
         fade.fadeInStartDelayNormalized =
-            (decal.spawnTime + decal.fadeInStartDelay) * -fade.invFadeInDuration;
+            (decal.fadeInSpawnTime + decal.fadeInStartDelay) * -fade.invFadeInDuration;
     }
 
     return fade;
@@ -418,6 +420,7 @@ Result<DecalTransforms> ComputeDecalTransforms(const Mat4d& decalToWorld,
         return Result<DecalTransforms>::Failure(ErrorCode::InvalidArgument);
     }
 
+    out.translatedWorldToDecal = inverse.Value();
     out.decalToClip = out.decalToTranslatedWorld * view.translatedWorldToClip;
     // 화면 사각형 → ndc다(UE SvPositionToDecalBase — DRS:257–270).
     const double invWidth = 1.0 / view.renderSize.x;
@@ -427,7 +430,8 @@ Result<DecalTransforms> ComputeDecalTransforms(const Mat4d& decalToWorld,
                         Vec4d(0.0, -2.0 * invHeight, 0.0, 0.0), Vec4d(0.0, 0.0, 1.0, 0.0),
                         Vec4d(-1.0 - 2.0 * view.viewRectMin.x * invWidth,
                               1.0 + 2.0 * view.viewRectMin.y * invHeight, 0.0, 1.0));
-    out.svPositionToDecal = svPositionToClip * view.clipToTranslatedWorld * inverse.Value();
+    out.svPositionToDecal =
+        svPositionToClip * view.clipToTranslatedWorld * out.translatedWorldToDecal;
     for (int axis = 0; axis < 3; ++axis) {
         const double length = decalToWorld.GetScaledAxis(axis).Length();
         (&out.invScale.x)[axis] = 1.0 / length;
@@ -545,7 +549,8 @@ const char* DecalSkipReasonName(DecalSkipReason reason) noexcept {
 
 Result<void> BuildViewDecals(const RenderDecalTable& decals, const RenderMaterialTable& materials,
                              const RenderView& view, DecalPath path, bool viewReverseCulling,
-                             Array<ViewDecal>& out, Array<DecalSkip>& skipped) noexcept {
+                             Array<ViewDecal>& out, Array<DecalSkip>& skipped,
+                             DecalCulling culling) noexcept {
     out.Clear();
     skipped.Clear();
     for (uint32 row = 0; row < decals.RowCount(); ++row) {
@@ -554,7 +559,13 @@ Result<void> BuildViewDecals(const RenderDecalTable& decals, const RenderMateria
         }
 
         const RenderDecalDesc& desc = decals.Desc(row);
-        const DecalVisibility visibility = ComputeDecalVisibility(desc, view);
+        // 머티리얼을 정하지 않은 decal은 그리지 않는다(계약 위반이 아니다 —
+        // RenderDecalDesc::material).
+        if (desc.material.IsNull()) {
+            continue;
+        }
+
+        const DecalVisibility visibility = ComputeDecalVisibility(desc, view, culling);
         if (!visibility.visible) {
             continue;
         }
@@ -563,8 +574,7 @@ Result<void> BuildViewDecals(const RenderDecalTable& decals, const RenderMateria
         const auto skip = [&](DecalSkipReason reason) noexcept {
             return skipped.TryPushBack(DecalSkip{id, reason});
         };
-        const RenderMaterial* material =
-            desc.material.IsNull() ? nullptr : materials.Find(desc.material);
+        const RenderMaterial* material = materials.Find(desc.material);
         if (material == nullptr) {
             if (auto pushed = skip(DecalSkipReason::MissingMaterial); !pushed) {
                 return pushed;
@@ -623,11 +633,11 @@ Result<void> BuildViewDecals(const RenderDecalTable& decals, const RenderMateria
     return Result<void>::Success();
 }
 
-Result<void> SortStageDecals(Span<const ViewDecal> decals, DecalRenderStage stage,
-                             Array<uint32>& order) noexcept {
+Result<void> SortDecals(Span<const ViewDecal> decals, uint8 stageMask,
+                        Array<uint32>& order) noexcept {
     order.Clear();
     for (uint32 index = 0; index < decals.Size(); ++index) {
-        if (!DecalStageCompatible(decals[index].desc, stage)) {
+        if ((decals[index].desc.renderStageMask & stageMask) == 0) {
             continue;
         }
 
@@ -659,6 +669,13 @@ Result<void> SortStageDecals(Span<const ViewDecal> decals, DecalRenderStage stag
     }
 
     return Result<void>::Success();
+}
+
+Result<void> SortStageDecals(Span<const ViewDecal> decals, DecalRenderStage stage,
+                             Array<uint32>& order) noexcept {
+    const uint8 stageMask =
+        stage != DecalRenderStage::None ? DecalStageBit(stage) : static_cast<uint8>(0);
+    return SortDecals(decals, stageMask, order);
 }
 
 uint32 DecalBatchEnd(Span<const ViewDecal> decals, Span<const uint32> order, DecalRenderStage stage,

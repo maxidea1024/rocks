@@ -30,6 +30,13 @@ struct OutgoingEdge {
     Name toPin;
 };
 
+// 이번 목록이 놓은 노드 하나다(목록 끝에 놓을 수 있는 그래프인지 본다 — 10.2절).
+struct PlacedNode {
+    Guid graph;
+    Guid node;
+    uint32 command = 0;
+};
+
 class GraphMutatorCore {
 public:
     GraphMutatorCore(GraphDocument& document, GraphDocumentLayout& layout,
@@ -187,13 +194,28 @@ private:
                                Array<PinKeyRename>& renames) noexcept;
     void RevertTo(usize mark) noexcept;
     void ProcessPendingRefresh() noexcept;
-    // 하위 그래프 규칙(GraphMutatorSubgraph.cpp, 10.1절 NG3c).
+    // 하위 그래프 규칙(GraphMutatorSubgraph.cpp, 10.1절 NG3c·10.2절 NG3d).
+    // Graph.Collapsed 노드의 접힌 그래프다(없으면 0).
     Guid OwnedGraph(Guid collapsedNode) const noexcept;
+    // node가 가진 그래프를 역할에 관계없이 out에 담는다(out은 먼저 비운다).
+    Result<void> CollectOwnedGraphs(Guid node, Array<Guid>& out) const noexcept;
+    // 주인 노드가 있는 그래프다(주인이 없거나 문서에 없으면 0).
     Guid ParentGraph(const Graph& graph) const noexcept;
-    bool InsideTree(Guid graph, Guid root) const noexcept;
+    // graph가 node가 가진 그래프이거나 그 아래인지다.
+    bool InsideOwned(Guid graph, Guid node) const noexcept;
+    // 이 종류의 노드가 하위 그래프를 가질 수 있는지다(등록되지 않은 종류는 참).
+    bool MayOwnGraphs(const GraphNode& node) const noexcept;
+    // 놓은 노드를 적어 둔다(CheckPlacedNodes).
+    Result<void> RecordPlaced(Guid graph, Guid node) noexcept;
+    // 이번 목록이 놓은 노드가 그 그래프에 있어도 되는지 schema에 묻는다(목록 끝).
+    Result<void> CheckPlacedNodes() noexcept;
+    // 지울 노드에, 그것들을 지우면 한쪽 간선을 모두 잃는 RequiresBothEnds 노드를 더한다.
+    Result<void> AddNodesLosingEnds(const Graph& graph, Array<Guid>& nodes) noexcept;
     Result<void> CheckPlacement(Guid graph, const GraphNode& node) noexcept;
     Result<void> SetGraphBoundary(const GraphCommand& command) noexcept;
-    Result<void> RemoveGraphTree(Guid graph) noexcept;
+    // graph와 그 노드들이 가진 그래프를 지운다. keepUndeletable이면 삭제 불가 노드가 있을 때
+    // CannotDelete다. 주인이 있는 도메인 그래프와 그 아래에서는 보지 않는다(10.2절).
+    Result<void> RemoveGraphTree(Guid graph, bool keepUndeletable) noexcept;
     Result<void> CheckSubgraphsAtEnd(usize lastCommand) noexcept;
     Result<void> ApplyBoundaryOp(GraphPatchOp& op, bool record) noexcept;
     Result<void> BuildIndexes(const GraphDocument& document, const GraphDocumentLayout& layout,
@@ -216,8 +238,10 @@ private:
     bool fullValidation_ = false;
     // RefreshNodeTypes 검사 실패 뒤 Reload 전까지 참이다(명령·undo·redo·migration 거부).
     bool broken_ = false;
-    // 이번 명령 목록이 그래프·경계 노드·Graph.Collapsed를 건드렸다(목록 끝 GI15·GI16 검사).
+    // 이번 명령 목록이 하위 그래프·경계 노드·Graph.Collapsed를 건드렸다(목록 끝 GI15–GI17 검사).
     bool boundaryTouched_ = false;
+    // 이번 명령 목록이 놓은 노드다.
+    Array<PlacedNode> placed_;
     // bracket 중·통지 콜백 안에서 받아 미룬 등록표 변경이다(ProcessPendingRefresh).
     Array<NodeTypeKey> pendingRefresh_;
 

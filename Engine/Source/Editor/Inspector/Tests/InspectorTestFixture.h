@@ -231,6 +231,33 @@ inline TextContextSnapshot GermanTextContext(Span<const CatalogEntry> entries) n
     return Move(context.Value());
 }
 
+// 정한 문맥 하나를 주는 공급자다(알림은 보내지 않는다). TextContextProviderScope로 설치해 목록
+// 순서처럼 기본 공급자를 읽는 코드를 그 언어로 본다.
+class FixedTextContextProvider final : public TextContextProvider {
+public:
+    explicit FixedTextContextProvider(TextContextSnapshot context) noexcept
+        : changed_(allocator_), context_(Move(context)) {
+    }
+
+    // 다음 Acquire부터 context를 준다(알림 없이 — Application은 프레임마다 Acquire한다).
+    void Set(TextContextSnapshot context) noexcept {
+        context_ = Move(context);
+    }
+
+    TextContextSnapshot Acquire() const noexcept override {
+        return context_;
+    }
+
+    MulticastDelegate<void(uint64)>& OnTextRevisionChanged() noexcept override {
+        return changed_;
+    }
+
+private:
+    SystemAllocator allocator_;
+    MulticastDelegate<void(uint64)> changed_;
+    TextContextSnapshot context_;
+};
+
 // pseudo 언어 문맥이다(Docs/Design/Localization 8.5절 — 원문 문구가 `[...]` 꼴로 보인다, LZ5a3d).
 // 만들지 못하면 Fatal이다.
 inline TextContextSnapshot PseudoTextContext() noexcept {

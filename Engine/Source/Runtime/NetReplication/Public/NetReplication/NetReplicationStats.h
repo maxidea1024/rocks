@@ -24,6 +24,15 @@ extern ROCKS_NETREPLICATION_API constinit NetStat StatReplSlotsAwaitingReuse;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplTokens;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplTokenBytes;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplTokensFull;
+extern ROCKS_NETREPLICATION_API constinit NetStat StatReplPlacedNames;
+extern ROCKS_NETREPLICATION_API constinit NetStat StatReplPlacedNamesFull;
+extern ROCKS_NETREPLICATION_API constinit NetStat StatReplResyncRequests;
+extern ROCKS_NETREPLICATION_API constinit NetStat StatReplLevelBlocks;
+extern ROCKS_NETREPLICATION_API constinit NetStat StatReplLevelBlockPending;
+extern ROCKS_NETREPLICATION_API constinit NetStat StatReplUntouchedObjects;
+extern ROCKS_NETREPLICATION_API constinit NetStat StatReplLevelReports;
+extern ROCKS_NETREPLICATION_API constinit NetStat StatReplLevelLateBinds;
+extern ROCKS_NETREPLICATION_API constinit NetStat StatReplLevelReloads;
 
 // 받는 쪽이다.
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplCreated;
@@ -44,6 +53,12 @@ extern ROCKS_NETREPLICATION_API constinit NetStat StatReplDetached;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplDetachedUnfinished;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplChecksumMismatch;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplUnresolvedRefs;
+extern ROCKS_NETREPLICATION_API constinit NetStat StatReplWaitingParent;
+extern ROCKS_NETREPLICATION_API constinit NetStat StatReplAssetWaiting;
+extern ROCKS_NETREPLICATION_API constinit NetStat StatReplAssetFailed;
+extern ROCKS_NETREPLICATION_API constinit NetStat StatReplCompanions;
+extern ROCKS_NETREPLICATION_API constinit NetStat StatReplClientWrites;
+extern ROCKS_NETREPLICATION_API constinit NetStat StatReplStaleBlockRecords;
 
 // 모듈이 시작할 때 한 번 부른다. 오류는 NetStatRegistry::TryRegister와 같다.
 ROCKS_NETREPLICATION_API Result<void> TryRegisterNetReplicationStats() noexcept;

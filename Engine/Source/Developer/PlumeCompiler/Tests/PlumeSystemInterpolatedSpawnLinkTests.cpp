@@ -413,7 +413,7 @@ TEST(PlumeCompiler_InterpolatedSpawnLinkDefects) {
             LkLinkInput(env, PlumeSpawnLink::Spawn, PlumeScriptRole::ParticleSpawn, massOnly);
         REQUIRE(spawn.succeeded);
         const usize bytes = spawn.vm.bytecode.Size();
-        auto linked = PlumeLinkInterpolatedSpawn(spawn, update, mode, 0, false);
+        auto linked = PlumeLinkInterpolatedSpawn(spawn, update, mode, 0, false, env.names);
         CHECK(!linked && linked.Error() == ErrorCode::InvalidArgument);
         CHECK(spawn.role == PlumeScriptRole::ParticleSpawn);
         CHECK(spawn.vm.bytecode.Size() == bytes);
@@ -423,7 +423,7 @@ TEST(PlumeCompiler_InterpolatedSpawnLinkDefects) {
         PlumeCompiledScript wrong =
             LkLinkInput(env, PlumeSpawnLink::Update, PlumeScriptRole::ParticleUpdate, both);
         REQUIRE(wrong.succeeded);
-        auto linked = PlumeLinkInterpolatedSpawn(wrong, update, mode, 0, false);
+        auto linked = PlumeLinkInterpolatedSpawn(wrong, update, mode, 0, false, env.names);
         CHECK(!linked && linked.Error() == ErrorCode::InvalidArgument);
     }
 
@@ -432,12 +432,13 @@ TEST(PlumeCompiler_InterpolatedSpawnLinkDefects) {
     REQUIRE(spawn.succeeded);
     {
         auto linked = PlumeLinkInterpolatedSpawn(
-            spawn, update, PlumeInterpolatedSpawnMode::NoInterpolation, 0, false);
+            spawn, update, PlumeInterpolatedSpawnMode::NoInterpolation, 0, false, env.names);
         CHECK(!linked && linked.Error() == ErrorCode::InvalidArgument);
         CHECK(spawn.role == PlumeScriptRole::ParticleSpawn);
     }
 
-    REQUIRE(static_cast<bool>(PlumeLinkInterpolatedSpawn(spawn, update, mode, 0, false)));
+    REQUIRE(
+        static_cast<bool>(PlumeLinkInterpolatedSpawn(spawn, update, mode, 0, false, env.names)));
     CHECK(spawn.role == PlumeScriptRole::ParticleSpawnInterpolated);
     CHECK(spawn.linkSlots.IsEmpty());
 }
@@ -460,8 +461,8 @@ TEST(PlumeCompiler_InterpolatedSpawnLinkIrText) {
         PlumeCompiledScript spawn =
             LkLinkInput(env, PlumeSpawnLink::Spawn, PlumeScriptRole::ParticleSpawn, both);
         REQUIRE(spawn.succeeded);
-        REQUIRE(static_cast<bool>(
-            plume_compiler_detail::PlumeLinkInterpolatedSpawn(spawn, update, item.mode, 0, false)));
+        REQUIRE(static_cast<bool>(plume_compiler_detail::PlumeLinkInterpolatedSpawn(
+            spawn, update, item.mode, 0, false, env.names)));
         StringBuilder<> text(TestAllocator());
         REQUIRE(static_cast<bool>(WritePlumeIrText(spawn.ir, text)));
         const bool same = text.View() == item.golden;

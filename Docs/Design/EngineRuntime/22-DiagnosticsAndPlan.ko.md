@@ -56,6 +56,7 @@ S14 구현:
 | ERD22 | Engine 변경 | `EngineClient::OnEngineReady`(Running 뒤 맵 열기), `DestroyWorld`는 World Tick 중에만 미룸, `DestroyWorld(reason)`, `WorldCreateDesc`의 `kind`·바깥 조회 창 | `OnEngineStart`는 Initializing이라 World를 못 만든다, 전환 때 이전 World 정리가 새 World보다 먼저 |
 | ERD23 | 전환·종료 정리 | PlayerController·spawn한 Pawn을 `DestroyActor`로(Logout), 배치 Pawn은 남김, 종료도 `EndPlay(Quit)` 전에 같은 정리 | UE LoadMap, LD8, Director가 살아 있을 때 Logout |
 | ERD24 | GameInstance hook | `OnInit`(Subsystem 전)·`OnPostInit`(Subsystem 뒤) | UE BP `ReceiveInit`·C++ `Super::Init` 뒤 자리 |
+| ERD189 | Component 시작 앞 hook | `Component::OnFrameworkStart`(17.8절) — 엔진 컴포넌트만 재정의 | 파생이 `OnStart`에서 부모를 불러야 하는 의존을 두지 않는다 |
 
 ### 22.3 작업 순서
 

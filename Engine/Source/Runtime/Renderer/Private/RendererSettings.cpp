@@ -29,7 +29,7 @@ namespace renderer_settings_detail {
 
 constinit cvar::BootCVar<int32> GpuSceneMaxInstancesVar =
     cvar::Boot("render.gpu_scene.max_instances", static_cast<int32>(DefaultGpuSceneMaxInstances))
-        .Help("Maximum GPU Scene instance rows per scene (11 float4 each). The device typed buffer "
+        .Help("Maximum GPU Scene instance rows per scene (12 float4 each). The device typed buffer "
               "limit can lower it further.")
         .Range(1, static_cast<int32>(MaxGpuSceneInstancesSetting));
 
@@ -50,6 +50,12 @@ constinit cvar::BootCVar<int32> ToonProfileResolutionVar =
     cvar::Boot("render.toon.profile_resolution", 64)
         .Help("Width of the toon profile atlas: samples per ramp and size of the ramp offset and "
               "hatching pattern tiles. Rounded up to 64, 128 or 256.")
+        .Range(64, 256);
+
+constinit cvar::BootCVar<int32> SpecularProfileResolutionVar =
+    cvar::Boot("render.material.specular_profile_resolution", 64)
+        .Help("Width of the specular profile atlas: samples per angle and per roughness. Rounded "
+              "up to 64, 128 or 256.")
         .Range(64, 256);
 
 constinit cvar::BootCVar<int32> ToonUnifiedDiffuseVar =
@@ -953,6 +959,13 @@ constinit CVar<float> VolumetricCloudShadowViewRaySampleMaxCountVar =
         .Help("Largest number of samples of cloud volume shadow rays in views (UE "
               "r.VolumetricCloud.Shadow.ViewRaySampleMaxCount).")
         .Range(0.0f, 65536.0f);
+
+// 가려진 구름 표본의 그림자 표본을 합치는 몫(Renderer 44.5g절 14항 — UE에 없음)이다.
+constinit CVar<float> VolumetricCloudShadowOccludedSampleReductionVar =
+    cvar::Var("render.volumetric_cloud.shadow.occluded_sample_reduction", 0.0f)
+        .Help("How strongly cloud volume shadow ray samples are merged in pairs, then in fours, "
+              "where the cloud in front already hides the lit sample. 0 always takes every sample.")
+        .Range(0.0f, 1.0f);
 
 // 반사·sky capture view의 구름 그림자 표본 수 최대(Renderer 44.5f절 VC6c2 — UE
 // r.VolumetricCloud.Shadow.ReflectionRaySampleMaxCount 기본값)다.
@@ -1858,8 +1871,9 @@ constinit CVar<float> VoxelGiInjectionMultiplierVar =
         .Range(0.0f, 32.0f);
 
 constinit CVar<float> VoxelGiEmissiveMultiplierVar =
-    cvar::Var("render.voxel_gi.emissive_multiplier", 4.0f)
-        .Help("Emissive light injected into the voxels (e_svoTI_EmissiveMultiplier).")
+    cvar::Var("render.voxel_gi.emissive_multiplier", 1.0f)
+        .Help("Scale of the emissive light injected into the voxels; 1 lights the surroundings "
+              "with the luminance that the material shows.")
         .Range(0.0f, 32.0f);
 
 constinit CVar<float> VoxelGiSkyColorMultiplierVar =
@@ -1893,6 +1907,13 @@ constinit CVar<int32> VoxelGiTemporalFilterVar =
     cvar::Var("render.voxel_gi.temporal_filter", 1)
         .Help("Rotate the voxel cone kernel every frame and blend the screen voxel lighting with "
               "the reprojected history (CRYENGINE e_svoTI_TemporalFilteringBase).")
+        .Range(0, 1);
+
+// 반 해상도 화면 추적(Renderer 36.7.6절 VC8d)이다.
+constinit CVar<int32> VoxelGiHalfResolutionVar =
+    cvar::Var("render.voxel_gi.half_resolution", 1)
+        .Help("Trace the screen voxel lighting at half width and height and upsample it with depth "
+              "and normals (CRYENGINE e_svoTI_ResScaleBase 2); 0 traces every pixel.")
         .Range(0, 1);
 
 // 시간 분할 재조명(Renderer 36.6b절 BW5b)이다. 0이면 바뀐 단계 전체를 그 프레임에 다시 주입한다.
@@ -1937,6 +1958,12 @@ constinit CVar<int32> TerrainAsyncLodComputationVar =
     cvar::Var("terrain.async_lod_computation", 1)
         .Help("Split the per-view terrain LOD computation into worker ranges (UE "
               "r.LandscapeUseAsyncTasksForLODComputation).")
+        .Range(0, 1);
+
+constinit CVar<int32> TerrainRenderPolyteVar =
+    cvar::Var("terrain.render_polyte", 1)
+        .Help("Draw terrain regions that have a Polyte mesh with that mesh instead of the "
+              "heightmap (UE landscape.RenderNanite).")
         .Range(0, 1);
 
 } // namespace renderer_settings_detail
@@ -2002,6 +2029,7 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::DepthPrepassVar, renderer_settings_detail::DBufferDecalsVar,
         renderer_settings_detail::LayeredSurfaceStorageVar,
         renderer_settings_detail::ToonProfileResolutionVar,
+        renderer_settings_detail::SpecularProfileResolutionVar,
         renderer_settings_detail::ToonUnifiedDiffuseVar,
         renderer_settings_detail::ToonReflectionQuantizationVar,
         renderer_settings_detail::SupportPrimitiveAlphaHoldoutVar,
@@ -2077,6 +2105,7 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::VoxelGiSsaoAmountVar,
         renderer_settings_detail::VoxelGiTranslucencyVolumeVar,
         renderer_settings_detail::VoxelGiTemporalFilterVar,
+        renderer_settings_detail::VoxelGiHalfResolutionVar,
         renderer_settings_detail::VoxelGiRelightBudgetVar,
         renderer_settings_detail::VoxelGiDirectionalVar,
         renderer_settings_detail::VoxelGiSunShadowMapVar,
@@ -2140,6 +2169,7 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::VolumetricCloudReflectionRaySampleMaxCountVar,
         renderer_settings_detail::VolumetricCloudStepSizeOnZeroConservativeDensityVar,
         renderer_settings_detail::VolumetricCloudShadowViewRaySampleMaxCountVar,
+        renderer_settings_detail::VolumetricCloudShadowOccludedSampleReductionVar,
         renderer_settings_detail::VolumetricCloudShadowReflectionRaySampleMaxCountVar,
         renderer_settings_detail::VolumetricCloudDistantSkyLightSamplingVar,
         renderer_settings_detail::VolumetricCloudAerialPerspectiveSamplingVar,
@@ -2281,7 +2311,8 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::SvtStreamingRequestSizeGranularityVar,
         renderer_settings_detail::TerrainForcedLodVar,
         renderer_settings_detail::TerrainAllowShadowsVar,
-        renderer_settings_detail::TerrainAsyncLodComputationVar);
+        renderer_settings_detail::TerrainAsyncLodComputationVar,
+        renderer_settings_detail::TerrainRenderPolyteVar);
 }
 
 ShadowCacheSettings ShadowCacheSettingsFromCVars() noexcept {
@@ -2299,6 +2330,7 @@ TerrainRenderSettings TerrainRenderSettingsFromCVars() noexcept {
     settings.forcedLod = TerrainForcedLodVar.Get();
     settings.allowShadows = TerrainAllowShadowsVar.Get() != 0;
     settings.asyncLodComputation = TerrainAsyncLodComputationVar.Get() != 0;
+    settings.renderPolyte = TerrainRenderPolyteVar.Get() != 0;
     return settings;
 }
 
@@ -2514,6 +2546,7 @@ VolumetricCloudSettings VolumetricCloudSettingsFromCVars() noexcept {
     settings.stepSizeOnZeroConservativeDensity =
         static_cast<uint32>(VolumetricCloudStepSizeOnZeroConservativeDensityVar.Get());
     settings.shadowViewRaySampleMaxCount = VolumetricCloudShadowViewRaySampleMaxCountVar.Get();
+    settings.shadowOccludedSampleReduction = VolumetricCloudShadowOccludedSampleReductionVar.Get();
     settings.shadowReflectionRaySampleMaxCount =
         VolumetricCloudShadowReflectionRaySampleMaxCountVar.Get();
     settings.distantSkyLightSampling = VolumetricCloudDistantSkyLightSamplingVar.Get() != 0;
@@ -2595,6 +2628,7 @@ VoxelConeTracingSettings VoxelConeTracingSettingsFromCVars() noexcept {
     settings.ssaoAmount = VoxelGiSsaoAmountVar.Get();
     settings.translucencyVolume = VoxelGiTranslucencyVolumeVar.Get() != 0;
     settings.temporalFilter = VoxelGiTemporalFilterVar.Get() != 0;
+    settings.halfResolution = VoxelGiHalfResolutionVar.Get() != 0;
     settings.relightBudget = static_cast<uint32>(VoxelGiRelightBudgetVar.Get());
     settings.directional = VoxelGiDirectionalVar.Get() != 0;
     settings.sunShadowMap = VoxelGiSunShadowMapVar.Get() != 0;
@@ -2628,6 +2662,10 @@ bool DBufferDecalsSetting() noexcept {
 
 uint32 ToonProfileResolutionSetting() noexcept {
     return static_cast<uint32>(renderer_settings_detail::ToonProfileResolutionVar.Get());
+}
+
+uint32 SpecularProfileResolutionSetting() noexcept {
+    return static_cast<uint32>(renderer_settings_detail::SpecularProfileResolutionVar.Get());
 }
 
 bool ToonUnifiedDiffuseSetting() noexcept {

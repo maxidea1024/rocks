@@ -7,6 +7,7 @@
 #include <Core/Optional.h>
 #include <Graphics/Device.h>
 #include <Meta/LaneTransfer.h>
+#include <Platform/Thread.h>
 #include <RenderBase/RenderHandle.h>
 #include <RenderBase/RenderNotices.h>
 #include <RenderBase/RenderSettings.h>
@@ -46,6 +47,9 @@ inline constexpr uint32 FrameWaitPumpIntervalMs = 1;
 
 // 대기 진단 상한의 기본값이다(UE 120초 hang 판정과 같다). 진단 전용이며 0이면 끈다.
 inline constexpr uint32 DefaultHangTimeoutMs = 120000;
+
+// 막힌 lane의 위치를 로그에 남기기까지의 기본 대기 시간이다(RenderLaneConfig::stallReportMs).
+inline constexpr uint32 DefaultStallReportMs = 2000;
 
 class RenderLane;
 class RenderLaneContext;
@@ -165,6 +169,9 @@ struct RenderLaneConfig {
     // 대기 진단 상한이다(위 DefaultHangTimeoutMs). 넘으면 hang 계수를 올리고 그 대기가 실패한다.
     // 시작 작업이 끝나기 전에는 Warning만 남기고 계속 기다린다(처음 실행은 셰이더를 컴파일한다).
     uint32 hangTimeoutMs = DefaultHangTimeoutMs;
+    // 게임 lane이 이보다 오래 기다리면 lane 스레드가 서 있는 호출 위치를 로그에 남긴다(5.7절).
+    // 0이면 남기지 않는다. 시작 작업을 기다리는 동안과 Inline 모드에서는 남기지 않는다.
+    uint32 stallReportMs = DefaultStallReportMs;
     // lane 쪽 처리기다(선택). RenderLane보다 오래 살아야 한다.
     RenderLaneProcessor* processor = nullptr;
     // 시험용 lane 스레드 시작 경계다(DedicatedLaneConfig::launch).
@@ -222,6 +229,10 @@ struct RenderLaneStats {
     uint64 hangReports = 0;
     // 시작 작업(OnLaneStart)을 기다리다 대기 진단 상한을 넘긴 횟수다. 실패가 아니며 계속 기다린다.
     uint64 startupWaitReports = 0;
+    // 넘긴 뒤 GPU가 끝낼 때까지 SlowFrameNanoseconds를 넘긴 프레임 수다.
+    uint64 slowFrames = 0;
+    // 막힌 lane의 위치를 로그에 남긴 횟수다(stallReportMs).
+    uint64 stallReports = 0;
     uint64 drains[RenderDrainReasonCount] = {};
     // Retire를 받았고 아직 GPU 완료·회수를 마치지 않은 handle 수다.
     uint64 retiresPending = 0;
@@ -284,17 +295,33 @@ public:
 
     // lane을 시작한다(5.5절 시작 순서). Thread 모드는 스레드를 만들고 장치 소유권을 넘긴 뒤,
     // lane에서 소유권 획득 → processor.OnLaneStart → 제출 fence 대기 → 준비 완료 게시를 실행한다.
-    // 이 함수는 그 완료를 기다리지 않는다(첫 BeginFrame이 기다린다). 실패: 이미 시작 Busy, 잘못된
-    // 설정 InvalidArgument, 호출 스레드가 장치 소유자가 아니면 WrongThread, lane 시작 실패는 그
-    // 오류다. 실패하면 아무것도 바꾸지 않는다.
+    // 이 함수는 그 완료를 기다리지 않는다(WaitReady나 첫 BeginFrame이 기다린다). 실패: 이미 시작
+    // Busy, 잘못된 설정 InvalidArgument, 호출 스레드가 장치 소유자가 아니면 WrongThread, lane 시작
+    // 실패는 그 오류다. 실패하면 아무것도 바꾸지 않는다.
     Result<void> Start(const RenderLaneConfig& config) noexcept;
+
+    // 장치의 한도와 기능이다. 장치를 만들 때 정해져 바뀌지 않는다. 어느 스레드에서나 읽는다.
+    const graphics::DeviceCaps& Caps() const noexcept {
+        return device_.Caps();
+    }
+
+    // 시작 작업이 끝날 때까지 기다린다(펌프하며, 게임 lane 전용). 시작 작업은 엔진 셰이더를
+    // 컴파일할 수 있으므로 대기 진단 상한(hangTimeoutMs)을 넘겨도 Warning만 남긴다. 시작한 뒤
+    // 처리기가 열렸는지 확인하고 첫 화면을 만드는 호스트가 부른다. 이미 끝났으면 바로 돌아온다.
+    // 실패: 시작 전·종료 뒤 ShuttingDown, 시작(OnLaneStart) 실패·장치 손실(Destroyed)·lane 실패는
+    // 그 오류, 다른 스레드 WrongThread.
+    //
+    //   lane.Start(config);
+    //   if (auto ready = lane.WaitReady(); !ready) { ... } // 처리기가 원인을 로그에 남겼다
+    Result<void> WaitReady() noexcept;
 
     // --- 프레임(게임 lane) ---
 
     // 다음 프레임 slot을 확보한다. 빈 slot이 없으면 가장 오래된 slot의 GPU 완료를 기다린다(펌프
     // hook이 있으면 메시지를 펌프하며). 확보한 slot의 프레임 arena는 비워져 있다. 실패: 시작
     // 전·종료 단계 ShuttingDown, 이전 ticket을 아직 넘기지 않음 Busy, 시작(OnLaneStart) 실패·장치
-    // 손실 (Destroyed)·lane 실패는 그 오류, 대기 진단 상한 초과 DependencyFailed.
+    // 손실 (Destroyed)·lane 실패는 그 오류, 대기 진단 상한 초과 DependencyFailed(첫 프레임이 시작
+    // 작업을 기다리는 시간은 세지 않는다).
     Result<FrameTicket> BeginFrame() noexcept;
 
     // ticket slot의 프레임 arena다. 프레임 packet의 가변 길이 목록을 여기에 둔다. 렌더 lane이 그
@@ -365,8 +392,8 @@ public:
 
     // 렌더 타깃 텍스처의 비동기 readback을 요청하고 번호를 돌려준다(GX8). lane이 지금까지의 그리기
     // 뒤에 복사를 제출하고, 그 fence가 끝나면 결과를 보관하고 ReadbackReady 통지(frame = 번호)를
-    // 보낸다. 게임 lane은 TakeReadback으로 결과를 가져간다. 실패: 모르는 handle StaleHandle, 게시
-    // 실패는 그 오류다.
+    // 보낸다. 게임 lane은 TakeReadback으로 결과를 가져간다. 통지에 오류가 있으면 가져갈 결과가
+    // 없다. 실패: 모르는 handle StaleHandle, 게시 실패는 그 오류다.
     Result<uint64> RequestReadback(RenderHandle texture) noexcept {
         return RequestReadback(texture, 0);
     }
@@ -382,7 +409,8 @@ public:
     // GPU 복사 없이 이미 만든 결과를 readback으로 게시한다(RenderBase 개정 92 — 렌더 lane이 결과를
     // CPU에서 만들 때: Docs/Design/Renderer 49.4절 SP-RN2a 거부 결과). 번호를 잡고 결과를 보관한 뒤
     // 바로 ReadbackReady 통지(frame = 번호, value = tag, 오류 없음)를 보낸다. 게임 lane은
-    // RequestReadback 결과와 똑같이 TakeReadback으로 가져간다. 실패: 할당 실패(결과는 버린다).
+    // RequestReadback 결과와 똑같이 TakeReadback으로 가져간다. 실패: 할당 실패(결과는 버리고,
+    // 기다리는 쪽이 알도록 같은 tag에 그 오류를 실은 통지를 보낸다).
     //
     // 사용 예(렌더 lane 처리기):
     //   auto blob = RenderBlob::TryCopy(allocator, Span<const uint8>(bytes.Data(), bytes.Size()));
@@ -511,6 +539,10 @@ private:
         SlotPhase phase = SlotPhase::Free;
         uint64 frame = 0;
         ErrorCode error = ErrorCode::None;
+        // 넘긴 때, lane이 그리기를 시작한 때, 그리기를 마친 때다(느린 프레임 진단).
+        uint64 submittedAt = 0;
+        uint64 startedAt = 0;
+        uint64 finishedAt = 0;
     };
 
     // slot마다 하나인 fence 통지 문맥이다(통지가 끝나야 그 slot이 다시 비므로 겹치지 않는다).
@@ -526,7 +558,9 @@ private:
     bool IsGameThread() const noexcept;
     void RecordFailure(ErrorCode error) noexcept;
     // 펌프하며 ready()(gate_ 안에서 부른다)가 참이 될 때까지 기다린다. Inline 모드면 기다리는 동안
-    // fence 완료 통지를 lane 작업으로 처리한다. 게임 lane 전용이다.
+    // fence 완료 통지를 lane 작업으로 처리한다. hangTimeoutMs를 넘으면 시작 작업이 끝나기
+    // 전에는 Warning을 남기고 다시 재고, 끝난 뒤에는 hang 계수를 올리고 DependencyFailed다.
+    // 게임 lane 전용이다.
     template <class Ready>
     Result<void> WaitUntil(Ready&& ready) noexcept;
     // 쌓인 fence 완료 통지를 처리한다: 장치 회수 → 렌더 통지 게시. 장치를 가진 실행 흐름에서만
@@ -534,9 +568,15 @@ private:
     void ProcessInbox() noexcept;
     void PushInbox(const InboxItem& item) noexcept;
     void RunStartup() noexcept;
+    // lane 스레드가 서 있는 호출 위치를 로그에 남기게 한다. 읽기는 stallWriter_가 한다: lane이
+    // 드라이버 안에 서 있으면 그 위치를 읽는 스레드도 함께 멈출 수 있다. 게임 lane이 gate_를 쥐지
+    // 않고 부른다.
+    void ReportStall(uint64 waitedMs) noexcept;
+    static void WriteStall(void* lane) noexcept;
     // SubmitFrame이 게시 전에 slot을 Queued로 바꾼다(Inline 모드는 게시 안에서 처리까지 끝난다).
     bool BeginSubmit(uint32 slot, uint64 frame) noexcept;
     void CancelSubmit(uint32 slot) noexcept;
+    void StartFrame(uint32 slot) noexcept;
     void FinishFrame(uint32 slot, uint64 frame, graphics::GpuFencePoint before) noexcept;
     void RunRetire(RenderHandle handle) noexcept;
     // 장치 Retire와 GPU 완료 통지 등록이다(RunRetire와 미룬 Retire가 함께 쓴다).
@@ -560,6 +600,17 @@ private:
     RenderLaneConfig config_;
     char threadName_[platform::MaxThreadNameBytes + 1] = {};
     uint64 gameThread_ = 0;
+    // lane 스레드의 번호다(gate_ 보호). Inline 모드와 시작 작업 전에는 0이다.
+    uint64 laneThread_ = 0;
+    // stallWriter_가 읽는 값이다. 게임 lane이 그 스레드가 돌지 않을 때만 쓴다.
+    struct StallRecord {
+        uint64 thread = 0;
+        uint64 frame = 0;
+        uint64 waitedMs = 0;
+    };
+
+    StallRecord stall_;
+    platform::Thread stallWriter_;
     UniquePtr<FrameArena> arenas_[MaxFrameSlots];
     // slot마다 담긴 렌더 설정 snapshot이다. 게임 lane이 Recording 중에 쓰고 slot을 다시 확보할 때
     // 놓는다. 렌더 lane은 그 프레임 작업 안에서만 읽는다(게시가 순서를 정한다).
@@ -639,6 +690,7 @@ Result<void> RenderLane::SubmitFrame(FrameTicket&& ticket, T&& packet,
 
     auto posted = PostLaneTask([this, slot, frame, render, value = Move(held)]() mutable noexcept {
         ProcessInbox();
+        StartFrame(slot);
         const graphics::GpuFencePoint before = device_.LastSubmittedFence();
         RenderFrameContext context(*this, slot, frame, settings_[slot]);
         render(context, *value);

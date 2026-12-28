@@ -11,11 +11,15 @@ numeric even through a reroute, only the enum literal pin is typed), and the rea
 string (06.12.21 PU4f4a — FortniteMainBranch version 260), and the UE int default parse, UsageSelector and the
 SpawnInfo struct zero default (06.12.23 PU4f5b), and the enum default value redirects, function output pins in
 Outputs order and duplicate call names (UE IsNumeric suffix, FName number suffix, port call) with Module aliases
-through nested calls (06.12.24 PU4f5c — PUD128). Exit code 1 when a check fails.
+through nested calls (06.12.24 PU4f5c — PUD128), and the curve data interface defaults (09.11.9 PU8e2): the reader's
+27-byte RichCurveKey (current and legacy inner-tag arrays), omitted tag defaults, curve value rules, class mapping, pin
+types, same-name Input nodes, CurveAsset and unmapped subobjects, and the --ue-luts header. Exit code 1 when a check
+fails.
 """
 
 import base64
 import json
+import re
 import struct
 import sys
 import tempfile
@@ -27,6 +31,9 @@ ENGINE = HERE.parents[1] / "Engine"
 sys.path.insert(0, str(HERE))
 from ue2plume import (NAMESPACE, ZERO_GUID, Callees, ConvertError, Enums, convert,  # noqa: E402
                       load_rocks_enums, parse_int_default)
+import generate_library  # noqa: E402
+import ue2plume  # noqa: E402
+import uasset_reader  # noqa: E402
 
 FLOAT = "/Script/Niagara.NiagaraFloat"
 SPAWN_INFO = "/Script/Niagara.NiagaraSpawnInfo"
@@ -40,6 +47,32 @@ SOURCE_OUTER = "Pkg." + SOURCE
 GRAPH_OUTER = SOURCE_OUTER + ".NiagaraGraph_0"
 PATH = "Test/Graph"
 INPUT = "NiagaraNodeInput_0"
+CURVE_DI = "/Script/Niagara.NiagaraDataInterfaceCurve"
+VECTOR2_CURVE_DI = "/Script/Niagara.NiagaraDataInterfaceVector2DCurve"
+# 아직 포트 대응이 없는 DI(dataPort 막힘 예 — PU8f3에서 렌더러 정보 DI가 대응을 얻어 바꿈).
+UNMAPPED_DI = "/Script/Niagara.NiagaraDataInterfaceStaticMesh"
+CURL_NOISE_DI = "/Script/Niagara.NiagaraDataInterfaceCurlNoise"
+EMITTER_PROPERTIES_DI = "/Script/Niagara.NiagaraDataInterfaceEmitterProperties"
+EMITTER_BINDING = "NiagaraDataInterfaceEmitterBinding"
+SPRITE_RENDERER_INFO = "NiagaraDataInterfaceSpriteRendererInfo"
+MESH_RENDERER_INFO = "NiagaraDataInterfaceMeshRendererInfo"
+SPRITE_RENDERER_INFO_DI = f"/Script/Niagara.{SPRITE_RENDERER_INFO}"
+MESH_RENDERER_INFO_DI = f"/Script/Niagara.{MESH_RENDERER_INFO}"
+RENDERER_PATH = "NiagaraSystem_0.NiagaraSpriteRendererProperties_0"
+CURL_GOLDEN_HEADER = HERE.parent.parent / "Engine/Source/Runtime/Plume/Tests/PlumeCurlNoiseGoldens.h"
+UINT32_MAX = 0xFFFFFFFF
+# UE MAX_flt(FRealCurve 기본 DefaultValue)다.
+UE_MAX_FLT = struct.unpack("<f", struct.pack("<I", 0x7F7FFFFF))[0]
+# UE5 판: 옛 태그(PROPERTY_TAG_EXTENSION 전 — struct 배열에 inner 태그)와 지금 태그(COMPLETE_TYPE_NAME).
+UE5_LEGACY_TAGS = 1009
+UE5_COMPLETE_TAGS = 1012
+# UE 키 enum 번호(RichCurve.h·RealCurve.h).
+RCIM_LINEAR, RCIM_CUBIC, RCIM_NONE = 0, 2, 3
+RCTM_AUTO, RCTM_USER, RCTM_NONE, RCTM_SMART_AUTO = 0, 1, 3, 4
+RCTWM_NONE, RCTWM_BOTH = 0, 3
+# 커브 포트 공통 칸(CurvePortBase — 09.11.2, lut 빼고) 차례다.
+CURVE_COMMON_FIELDS = ["useLut", "optimizeLut", "overrideOptimizeThreshold", "optimizeThreshold", "exposeCurve",
+                       "exposedName"]
 REROUTE = "NiagaraNodeReroute_0"
 
 
@@ -440,10 +473,19 @@ def test_duplicate_call_names():
 
 
 def port_duplicate():
-    """call_chain with the second call a port call (no FunctionScript)."""
+    """call_chain with the second call a port call (no FunctionScript — an exec call, its map pins need the flag)."""
     nodes = call_chain(["Change", "Change"])
     nodes[2]["props"]["FunctionScript"] = {}
+    nodes[2]["props"].setdefault("Signature", {})["bRequiresExecPin"] = True
     return nodes
+
+
+def test_port_call_map_pins():
+    # exec 포트 호출(09.15.7 PU8f4)의 맵 핀은 Source·Dest로 바뀌고, 맵 핀이 있는데 UE 서명이 exec 핀을 쓰지 않으면
+    # ConvertError다(순수 포트 호출에는 맵 핀이 없다).
+    nodes = call_chain(["Change", "Other"])
+    nodes[2]["props"]["FunctionScript"] = {}
+    return raises(nodes, "port call has a map pin but no exec pin flag")
 
 
 def callee_source(asset, nodes):
@@ -477,10 +519,614 @@ def test_nested_module_alias():
             and not nested_module_alias("Local.X", self_call=True))
 
 
-TESTS = [test_output_tag, test_output_tag_map_pins, test_op_static, test_select_selector, test_empty_binding,
+# ---- 커브 DI 기본값(09.11.9 PU8e2) ----
+
+def rich_key(time, value, interp=RCIM_LINEAR, tangent=RCTM_AUTO, weight=RCTWM_NONE, tangents=(0.0, 0.0, 0.0, 0.0)):
+    return {"interpMode": interp, "tangentMode": tangent, "tangentWeightMode": weight, "time": time, "value": value,
+            "arriveTangent": tangents[0], "arriveTangentWeight": tangents[1], "leaveTangent": tangents[2],
+            "leaveTangentWeight": tangents[3]}
+
+
+def rocks_key(time, value, interp="Linear", tangent="Auto", weight="None", tangents=(0.0, 0.0, 0.0, 0.0)):
+    return {"time": time, "value": value, "interp": interp, "tangentMode": tangent, "tangentWeight": weight,
+            "arriveTangent": tangents[0], "arriveTangentWeight": tangents[1], "leaveTangent": tangents[2],
+            "leaveTangentWeight": tangents[3]}
+
+
+def rich_curve(keys=None, **fields):
+    curve = {"_struct": "RichCurve", **fields}
+    if keys is not None:
+        curve["Keys"] = keys
+    return curve
+
+
+def curve_input(name, di_name, ref=CURVE_DI, input_name="Curve"):
+    props = {"Input": {"name": input_name, "type": type_ref(ref)}, "Usage": "ENiagaraInputNodeUsage::Parameter"}
+    if di_name is not None:
+        props["DataInterface"] = {"ref": f"{GRAPH_OUTER}.{name}.{di_name}"}
+    return node("NiagaraNodeInput", name, [pin(input_name, "out", ref)], props)
+
+
+def curve_di(input_node, di_name, props, cls="NiagaraDataInterfaceCurve"):
+    return {"class": cls, "name": di_name, "outer": f"{GRAPH_OUTER}.{input_node}", "props": props}
+
+
+def curve_graph(props, cls="NiagaraDataInterfaceCurve", ref=CURVE_DI):
+    """Input 노드 하나와 그 DI 하위 객체(props)의 변환 결과(document, warnings, ue_luts)."""
+    warnings, luts = [], []
+    nodes = [curve_input(INPUT, "Di", ref)]
+    graph = {"class": "NiagaraGraph", "name": "NiagaraGraph_0", "outer": SOURCE_OUTER,
+             "props": {"Nodes": [{"ref": f"{GRAPH_OUTER}.{item['name']}"} for item in nodes]}}
+    text, _, _ = convert({"engine": ENGINE, "content": None, "ue_exports": [graph, *nodes, curve_di(INPUT, "Di", props, cls)],
+                          "source": SOURCE, "path": PATH, "role": "Module", "asset_id": ZERO_GUID,
+                          "version_id": ZERO_GUID, "properties": {}, "header": [], "warnings": warnings,
+                          "ue_luts": luts})
+    document = json.loads("".join(line for line in text.splitlines(True) if not line.startswith("//")))
+    return document, warnings, luts
+
+
+def curve_fails(props, text, cls="NiagaraDataInterfaceCurve", ref=CURVE_DI):
+    try:
+        curve_graph(props, cls, ref)
+    except ConvertError as error:
+        return text in str(error)
+    return False
+
+
+def fname_bytes(names, text, number=0):
+    return struct.pack("<ii", names.index(text), number)
+
+
+def key_bytes(key):
+    return struct.pack("<BBB6f", key["interpMode"], key["tangentMode"], key["tangentWeightMode"], key["time"],
+                       key["value"], key["arriveTangent"], key["arriveTangentWeight"], key["leaveTangent"],
+                       key["leaveTangentWeight"])
+
+
+def read_keys(ue5, keys):
+    """uasset_reader로 TArray<FRichCurveKey> 값 byte를 읽는다(ue5 < COMPLETE_TYPE_NAME이면 inner 태그가 붙는다)."""
+    names = ["None", "Keys", "StructProperty", "RichCurveKey"]
+    body = b"".join(key_bytes(key) for key in keys)
+    data = struct.pack("<i", len(keys))
+    if ue5 < UE5_COMPLETE_TAGS:
+        # LoadPropertyTagNoFullType: Name·Type·Size·ArrayIndex·StructName·StructGuid·HasPropertyGuid.
+        data += (fname_bytes(names, "Keys") + fname_bytes(names, "StructProperty") + struct.pack("<ii", len(body), 0)
+                 + fname_bytes(names, "RichCurveKey") + bytes(16) + b"\0")
+        type_name = ("ArrayProperty", [("StructProperty", [])])
+    else:
+        type_name = ("ArrayProperty", [("StructProperty", [("RichCurveKey", [])])])
+    data += body
+    package = object.__new__(uasset_reader.Package)
+    package.data, package.names, package.ue5, package.text_dev_notes, package.soft_path_count = data, names, ue5, False, 0
+    reader = uasset_reader.Reader(data, names, 0, len(data))
+    value = package.read_value(reader, type_name, len(data), False)
+    return value, reader.pos == len(data)
+
+
+def test_rich_curve_key_read():
+    # FRichCurveKey::Serialize(RichCurve.cpp 163–183)는 태그 없는 27 byte다. 옛 판 배열은 inner struct 태그가 앞에 온다.
+    keys = [rich_key(0.0, 0.451019, RCIM_CUBIC, RCTM_USER, RCTWM_BOTH, (0.5, 0.25, -0.5, 0.125)),
+            rich_key(1.0, -2.0)]
+    expected = [{name: struct.unpack("<f", struct.pack("<f", value))[0] if isinstance(value, float) else value
+                 for name, value in key.items()} for key in keys]
+    return (len(key_bytes(keys[0])) == 27 and read_keys(UE5_COMPLETE_TAGS, keys) == (expected, True)
+            and read_keys(UE5_LEGACY_TAGS, keys) == (expected, True) and read_keys(UE5_LEGACY_TAGS, []) == ([], True))
+
+
+def test_curve_omitted_defaults():
+    # 태그가 모두 생략된 DI는 UE 기본값이다(CurveBase.cpp·Curve.cpp 생성자, FRealCurve — 09.11.9 표 행마다).
+    document, warnings, luts = curve_graph({})
+    entry = document["version"]["portDefaults"]
+    float_lut = [luts[0]["lut"][field] for field in ("LUTMinTime", "LUTMaxTime", "LUTInvTimeRange",
+                                                      "LUTNumSamplesMinusOne")]
+    return (entry == [{"node": node_id(INPUT), "class": "CurvePort", "properties": {
+        "useLut": True, "optimizeLut": True, "overrideOptimizeThreshold": False,
+        "optimizeThreshold": struct.unpack("<f", struct.pack("<f", 0.01))[0], "exposeCurve": False,
+        "exposedName": "Float Curve",
+        "curve": {"keys": [], "defaultValue": None, "preExtrapolation": "Constant", "postExtrapolation": "Constant"}}}]
+        and not warnings and luts[0]["lut"]["values"] == [0]
+        and float_lut == [0, 0x3F800000, 0x3F800000, 0]
+        and find(document, INPUT)["properties"]["value"]["type"] == "CurvePort")
+
+
+def test_curve_written_fields():
+    # 적힌 칸은 그 값이다(기본값과 같은 칸도 낸다). 저장 LUT 칸은 float bit다.
+    props = {"Curve": rich_curve([rich_key(0.25, 1.0, RCIM_CUBIC, RCTM_USER, tangents=(0.0, 0.0, -1.25, 0.0))],
+                                 DefaultValue=2.5, PreInfinityExtrap="RCCE_Linear",
+                                 PostInfinityExtrap="ERichCurveExtrapolation::RCCE_Oscillate"),
+             "bUseLUT": False, "bOptimizeLUT": False, "bOverrideOptimizeThreshold": True, "OptimizeThreshold": 0.5,
+             "bExposeCurve": True, "ExposedName": "Lathe", "ShaderLUT": [1.0, 0.5], "LUTMinTime": 0.25,
+             "LUTInvTimeRange": 2.0, "LUTNumSamplesMinusOne": 1.0, "MergeId": "0" * 32, "ExposedTexture": {"ref": ""}}
+    document, _, luts = curve_graph(props)
+    properties = document["version"]["portDefaults"][0]["properties"]
+    return (properties == {
+        "useLut": False, "optimizeLut": False, "overrideOptimizeThreshold": True, "optimizeThreshold": 0.5,
+        "exposeCurve": True, "exposedName": "Lathe",
+        "curve": {"keys": [rocks_key(0.25, 1.0, "Cubic", "User", tangents=(0.0, 0.0, -1.25, 0.0))],
+                  "defaultValue": 2.5, "preExtrapolation": "Linear", "postExtrapolation": "Oscillate"}}
+        and luts == [{"script": PATH, "node": node_id(INPUT), "input": "Curve", "class": "CurvePort", "lut": {
+            "values": [0x3F800000, 0x3F000000], "LUTMinTime": 0x3E800000, "LUTMaxTime": 0x3F800000,
+            "LUTInvTimeRange": 0x40000000, "LUTNumSamplesMinusOne": 0x3F800000}}])
+
+
+def test_curve_value_rules():
+    # MAX_flt 기본값은 기본값 없음, RCCE_None은 Cycle, SmartAuto는 User + 경고, 숨은 None 방식·NaN은 ConvertError.
+    document, warnings, _ = curve_graph({"Curve": rich_curve(
+        [rich_key(0.0, 1.0, RCIM_CUBIC, RCTM_SMART_AUTO, tangents=(0.5, 0.0, 0.5, 0.0))], DefaultValue=UE_MAX_FLT,
+        PreInfinityExtrap="RCCE_None", PostInfinityExtrap="RCCE_None")})
+    curve = document["version"]["portDefaults"][0]["properties"]["curve"]
+    return (curve == {"keys": [rocks_key(0.0, 1.0, "Cubic", "User", tangents=(0.5, 0.0, 0.5, 0.0))],
+                      "defaultValue": None, "preExtrapolation": "Cycle", "postExtrapolation": "Cycle"}
+            and len(warnings) == 1 and "SmartAuto" in warnings[0]
+            and curve_fails({"Curve": rich_curve([rich_key(0.0, 1.0, RCIM_NONE)])}, "interp mode 3")
+            and curve_fails({"Curve": rich_curve([rich_key(0.0, 1.0, tangent=RCTM_NONE)])}, "tangent mode 3")
+            and curve_fails({"Curve": rich_curve([rich_key(0.0, float("nan"))])}, "NaN")
+            and curve_fails({"Curve": rich_curve(PreInfinityExtrap="RCCE_Bogus")}, "RCCE_Bogus")
+            and curve_fails({"Curve": rich_curve(Bogus=1)}, "unknown RichCurve fields")
+            and curve_fails({"Bogus": 1}, "unknown NiagaraDataInterfaceCurve fields")
+            and curve_graph({"Curve": rich_curve([rich_key(float("inf"), 1.0)])})[0]["version"]["portDefaults"][0]
+            ["properties"]["curve"]["keys"][0]["time"] == "inf")
+
+
+def test_curve_class_mapping():
+    # 커브 DI 다섯 class → 포트, 성분 칸 이름, class별 ExposedName 기본값. 대응 없는 DI 타입은 dataPort다.
+    if list(curve_graph({})[0]["version"]["portDefaults"][0]["properties"]) != [*CURVE_COMMON_FIELDS, "curve"]:
+        return False
+    cases = [("NiagaraDataInterfaceVector2DCurve", "Vector2CurvePort", ["xCurve", "yCurve"], "Vector2 Curve"),
+             ("NiagaraDataInterfaceVectorCurve", "VectorCurvePort", ["xCurve", "yCurve", "zCurve"], "Vector3 Curve"),
+             ("NiagaraDataInterfaceVector4Curve", "Vector4CurvePort", ["xCurve", "yCurve", "zCurve", "wCurve"],
+              "Vector4 Curve"),
+             ("NiagaraDataInterfaceColorCurve", "ColorCurvePort", ["redCurve", "greenCurve", "blueCurve", "alphaCurve"],
+              "Color Curve")]
+    for cls, port, fields, exposed in cases:
+        document, _, luts = curve_graph({}, cls, "/Script/Niagara." + cls)
+        entry = document["version"]["portDefaults"][0]
+        if (entry["class"] != port or entry["properties"]["exposedName"] != exposed
+                or list(entry["properties"])[len(CURVE_COMMON_FIELDS):] != fields
+                or find(document, INPUT)["properties"]["value"]["type"] != port
+                or luts[0]["lut"]["values"] != [0] * len(fields)):
+            return False
+    unmapped = run([curve_input(INPUT, None, UNMAPPED_DI)])
+    return (find(unmapped, INPUT)["properties"]["value"]["type"] == "dataPort" and "portDefaults" not in unmapped["version"]
+            and curve_fails({}, "does not match the input type", "NiagaraDataInterfaceVector2DCurve", CURVE_DI))
+
+
+def test_curve_port_call_types():
+    # 포트 함수 호출의 portType과 DI 핀 타입은 포트 class다(대응 없는 DI는 dataPort — 컴파일이 UnsupportedFeature).
+    def call(ref):
+        return node("NiagaraNodeFunctionCall", "Call", [pin("Curve", "in", ref, links=[f"{INPUT}.Curve"]),
+                                                       pin("X", "in", FLOAT, default="0.0"),
+                                                       pin("Value", "out", FLOAT)],
+                    {"Signature": {"Name": "SampleCurve"}, "FunctionScript": {}, "FunctionDisplayName": "Call"})
+    document = run([curve_input(INPUT, "Di", CURVE_DI), call(CURVE_DI)], [curve_di(INPUT, "Di", {})])
+    blocked = run([curve_input(INPUT, None, UNMAPPED_DI), call(UNMAPPED_DI)])
+    value = find(document, "Call")["properties"]["value"]
+    # 데이터만 쓰는 포트(09.12.6 PU8f1)도 portType·DI 핀 타입이 포트 class다.
+    data_ports = []
+    for cls, ref, port in (("NiagaraDataInterfaceCurlNoise", CURL_NOISE_DI, "CurlNoisePort"),
+                           ("NiagaraDataInterfaceEmitterProperties", EMITTER_PROPERTIES_DI, "EmitterPropertiesPort")):
+        data = run([curve_input(INPUT, "Di", ref), call(ref)], [curve_di(INPUT, "Di", {}, cls)])
+        data_value = find(data, "Call")["properties"]["value"]
+        data_ports.append(data_value["portType"] == port and data_value["inputs"][0]["type"] == port)
+    return (value["portType"] == "CurvePort" and value["inputs"][0]["type"] == "CurvePort"
+            and find(blocked, "Call")["properties"]["value"]["portType"] == "dataPort" and all(data_ports))
+
+
+def test_curve_same_name_inputs():
+    # 같은 이름 Input 노드마다 원소를 낸다. DI 칸이 다르면 ConvertError다(UE 노출 입력은 하나).
+    def graph(second_value):
+        first, second = curve_input(INPUT, "Di"), curve_input("NiagaraNodeInput_1", "Di")
+        extra = [curve_di(INPUT, "Di", {"Curve": rich_curve([rich_key(0.0, 1.0)])}),
+                 curve_di("NiagaraNodeInput_1", "Di", {"Curve": rich_curve([rich_key(0.0, second_value)])})]
+        return run([first, second], extra)
+    try:
+        graph(2.0)
+        differ = False
+    except ConvertError as error:
+        differ = "different data interface default" in str(error)
+    same = graph(1.0)["version"]["portDefaults"]
+    return differ and [item["node"] for item in same] == [node_id(INPUT), node_id("NiagaraNodeInput_1")]
+
+
+def test_curve_rejected_subobjects():
+    # CurveAsset이 있거나, 대응 없는 DI 하위 객체이거나, DI 하위 객체 없는 커브 Input이면 ConvertError다.
+    unmapped = curve_input(INPUT, "Di", UNMAPPED_DI)
+    return (curve_fails({"CurveAsset": {"ref": "/Game/Curves.Lathe"}}, "CurveAsset is set")
+            and curve_graph({"CurveAsset": {"ref": ""}})[0]["version"]["portDefaults"][0]["class"] == "CurvePort"
+            and raises([unmapped], "no port rule", [curve_di(INPUT, "Di", {}, "NiagaraDataInterfaceStaticMesh")])
+            and raises([curve_input(INPUT, None)], "has no data interface object")
+            and raises([curve_input(INPUT, "Missing")], "is not an export"))
+
+
+def test_ue_luts_header():
+    # --ue-luts 헤더: 원소마다 스크립트·노드·Input·class·칸 넷·값(float bit hex), 값 배열은 원소 번호 이름.
+    record = {"script": "Modules/A", "node": node_id(INPUT), "input": "Curve", "class": "CurvePort",
+              "lut": {"values": [0x3F800000, 0], "LUTMinTime": 0, "LUTMaxTime": 0x3F800000,
+                      "LUTInvTimeRange": 0x3F800000, "LUTNumSamplesMinusOne": 0x3F800000}}
+    text = generate_library.ue_luts_header([record])
+    return ("inline constexpr uint32 CurveUeLut0Values[] = {\n    0x3F800000, 0x00000000,\n};" in text
+            and f'.node = "{node_id(INPUT)}",' in text and '.portClass = "CurvePort",' in text
+            and ".samplesMinusOne = 0x3F800000," in text and ".valueCount = 2," in text
+            and text.startswith("// Generated by") and text.endswith("} // namespace rocks::plume_cook_test\n"))
+
+
+def test_ue_luts_full_list():
+    # 경로 인자를 줘도 --ue-luts는 SCRIPTS 전체에서 만든다(convert_script를 SCRIPTS마다 부른다 — 패키지 없이 확인).
+    seen = []
+    original, original_ids = generate_library.convert_script, generate_library.load_ids
+    generate_library.convert_script = lambda content, script, ids, ue_luts=None, warnings=None: (
+        seen.append((script["path"], ue_luts is not None)) or ("", 0, 0))
+    generate_library.load_ids = lambda: {script["path"]: (ZERO_GUID, ZERO_GUID) for script in generate_library.SCRIPTS}
+    first = generate_library.SCRIPTS[0]["path"]
+    with tempfile.TemporaryDirectory() as folder:
+        header = Path(folder) / "Luts.h"
+        argv, sys.argv = sys.argv, ["generate_library.py", folder, "--dry", "--ue-luts", str(header), first]
+        environment = dict(generate_library.os.environ)
+        generate_library.os.environ["ROCKS_CLANG_FORMAT"] = sys.executable
+        original_run = generate_library.subprocess.run
+        generate_library.subprocess.run = lambda *args, **kwargs: None
+        try:
+            generate_library.main()
+        finally:
+            sys.argv = argv
+            generate_library.convert_script, generate_library.load_ids = original, original_ids
+            generate_library.subprocess.run = original_run
+            generate_library.os.environ.clear()
+            generate_library.os.environ.update(environment)
+        written = header.read_text(encoding="utf-8")
+    full = [(script["path"], True) for script in generate_library.SCRIPTS]
+    return seen == [(first, False)] + full and written.startswith("// Generated by")
+
+
+def test_data_port_mapping():
+    # 데이터만 쓰는 DI 둘(09.12.6 PU8f1): 생략된 태그는 UE 기본값, 칸·enum 글 대응, 모르는 칸·값은 ConvertError.
+    # 저장 LUT 기록은 커브 DI만 낸다.
+    def entry(props, cls, ref):
+        document, _, luts = curve_graph(props, cls, ref)
+        if luts or find(document, INPUT)["properties"]["value"]["type"] != document["version"]["portDefaults"][0]["class"]:
+            return None
+        return document["version"]["portDefaults"][0]
+
+    def curl(props):
+        return entry(props, "NiagaraDataInterfaceCurlNoise", CURL_NOISE_DI)
+
+    def emitter(binding):
+        props = {} if binding is None else {"EmitterBinding": {"_struct": EMITTER_BINDING, **binding}}
+        return entry(props, "NiagaraDataInterfaceEmitterProperties", EMITTER_PROPERTIES_DI)
+
+    def fails(props, text, cls, ref):
+        return curve_fails(props, text, cls, ref)
+
+    self_mode = "ENiagaraDataInterfaceEmitterBindingMode::Self"
+    checks = [
+        curl({}) == {"class": "CurlNoisePort", "node": curl({})["node"], "properties": {"seed": 0}},
+        curl({"Seed": UINT32_MAX})["properties"] == {"seed": UINT32_MAX},
+        emitter(None)["class"] == "EmitterPropertiesPort",
+        emitter(None)["properties"] == {"emitterBinding": {"mode": "Other", "emitterName": ""}},
+        emitter({"BindingMode": self_mode, "EmitterName": "Sparks"})["properties"]
+        == {"emitterBinding": {"mode": "Self", "emitterName": "Sparks"}},
+        emitter({"EmitterName": "None"})["properties"]["emitterBinding"]["emitterName"] == "",
+        fails({"Seed": -1}, "is not a uint32", "NiagaraDataInterfaceCurlNoise", CURL_NOISE_DI),
+        fails({"Seed": UINT32_MAX + 1}, "is not a uint32", "NiagaraDataInterfaceCurlNoise", CURL_NOISE_DI),
+        fails({"Seed": 1, "Extra": 2}, "unknown NiagaraDataInterfaceCurlNoise fields", "NiagaraDataInterfaceCurlNoise",
+              CURL_NOISE_DI),
+        fails({"Other": 1}, "unknown NiagaraDataInterfaceEmitterProperties fields",
+              "NiagaraDataInterfaceEmitterProperties", EMITTER_PROPERTIES_DI),
+        fails({"EmitterBinding": {"_struct": EMITTER_BINDING, "BindingMode": "Bogus"}}, "has no Rocks value",
+              "NiagaraDataInterfaceEmitterProperties", EMITTER_PROPERTIES_DI),
+        fails({"EmitterBinding": {"_struct": EMITTER_BINDING, "Extra": 1}}, "EmitterBinding: unknown fields",
+              "NiagaraDataInterfaceEmitterProperties", EMITTER_PROPERTIES_DI),
+        fails({"EmitterBinding": {"_struct": "Other"}}, "not a NiagaraDataInterfaceEmitterBinding",
+              "NiagaraDataInterfaceEmitterProperties", EMITTER_PROPERTIES_DI),
+        # DI class와 Input 타입이 다르면 ConvertError다(커브 규칙과 같다).
+        fails({}, "does not match the input type", "NiagaraDataInterfaceCurlNoise", EMITTER_PROPERTIES_DI),
+    ]
+    blocked = raises([curve_input(INPUT, None, CURL_NOISE_DI)], "has no data interface object")
+    return all(checks) and blocked
+
+
+def test_renderer_info_port_mapping():
+    # 렌더러 정보 DI 둘(09.14.11 PU8f3): 칸이 없거나 None이거나 빈 참조면 빈 참조(속성 없음), 객체 경로는 PU20 몫이라
+    # ConvertError(PUD303), 참조가 아닌 값·모르는 칸도 ConvertError다.
+    def entry(props, cls, ref):
+        document, _, luts = curve_graph(props, cls, ref)
+        if luts:
+            return None
+        return document["version"]["portDefaults"][0]
+
+    def fails(props, text, cls, ref):
+        return curve_fails(props, text, cls, ref)
+
+    sprite = (SPRITE_RENDERER_INFO, SPRITE_RENDERER_INFO_DI)
+    mesh = (MESH_RENDERER_INFO, MESH_RENDERER_INFO_DI)
+    checks = [
+        entry({}, *sprite)["class"] == "SpriteRendererInfoPort",
+        entry({}, *sprite)["properties"] == {},
+        entry({"SpriteRenderer": None}, *sprite)["properties"] == {},
+        entry({"SpriteRenderer": {"ref": ""}}, *sprite)["properties"] == {},
+        entry({}, *mesh)["class"] == "MeshRendererInfoPort",
+        entry({"MeshRenderer": {"ref": ""}}, *mesh)["properties"] == {},
+        fails({"SpriteRenderer": {"ref": RENDERER_PATH}}, "cannot be carried", *sprite),
+        fails({"MeshRenderer": {"ref": RENDERER_PATH}}, "cannot be carried", *mesh),
+        fails({"SpriteRenderer": "Renderer"}, "not an object reference", *sprite),
+        fails({"MeshRenderer": {"ref": "", "extra": 1}}, "not an object reference", *mesh),
+        # 다른 DI의 칸 이름은 모르는 칸이다.
+        fails({"MeshRenderer": None}, f"unknown {SPRITE_RENDERER_INFO} fields", *sprite),
+        fails({"SpriteRenderer": None}, f"unknown {MESH_RENDERER_INFO} fields", *mesh),
+        fails({}, "does not match the input type", SPRITE_RENDERER_INFO, MESH_RENDERER_INFO_DI),
+    ]
+    return all(checks)
+
+
+EXPORT_DI_CLASS = "NiagaraDataInterfaceExport"
+EXPORT_DI = f"/Script/Niagara.{EXPORT_DI_CLASS}"
+UOBJECT_CLASS = "/Script/CoreUObject.Object"
+
+
+def export_binding(name, ref=UOBJECT_CLASS):
+    parameter = {"_struct": "NiagaraVariableBase", "Name": name}
+    if ref is not None:
+        parameter["type"] = {"ClassStructOrEnum": {"ref": ref}}
+    return {"_struct": "NiagaraUserParameterBinding", "Parameter": parameter}
+
+
+def test_export_port_mapping():
+    # Export DI(09.15.10 PU8f4): 생략 태그는 UE 기본값(빈 binding, FixedSize, 64, 1.0), binding 타입 칸이 없으면
+    # UObject, GPU 칸은 값 그대로 옮긴다. UObject가 아닌 타입·모르는 enum·음수·NaN·모르는 칸은 ConvertError다.
+    def entry(props):
+        document, _, luts = curve_graph(props, EXPORT_DI_CLASS, EXPORT_DI)
+        if luts:
+            return None
+        return document["version"]["portDefaults"][0]
+
+    def fails(props, text):
+        return curve_fails(props, text, EXPORT_DI_CLASS, EXPORT_DI)
+
+    defaults = {"callbackHandlerParameter": {"name": ""}, "gpuAllocationMode": "FixedSize",
+                "gpuAllocationFixedSize": 64, "gpuAllocationPerParticleSize": 1.0}
+    written = {"CallbackHandlerParameter": export_binding("User.Handler"),
+               "GPUAllocationMode": "ENDIExport_GPUAllocationMode::PerParticle", "GPUAllocationFixedSize": 12,
+               "GPUAllocationPerParticleSize": 2.5}
+    checks = [
+        entry({})["class"] == "ExportPort",
+        entry({})["properties"] == defaults,
+        entry(written)["properties"] == {"callbackHandlerParameter": {"name": "User.Handler"},
+                                         "gpuAllocationMode": "PerParticle", "gpuAllocationFixedSize": 12,
+                                         "gpuAllocationPerParticleSize": 2.5},
+        # 타입 칸이 없으면 UObject(UE 생성자), None 이름은 빈 binding이다.
+        entry({"CallbackHandlerParameter": export_binding("User.Handler", None)})["properties"]
+        ["callbackHandlerParameter"] == {"name": "User.Handler"},
+        entry({"CallbackHandlerParameter": export_binding("None")})["properties"]["callbackHandlerParameter"]
+        == {"name": ""},
+        # 0 크기·음수 고정 크기는 UE 범위 안이다(PerParticle은 ClampMin 0, FixedSize는 범위 없음).
+        entry({"GPUAllocationPerParticleSize": 0.0})["properties"]["gpuAllocationPerParticleSize"] == 0.0,
+        entry({"GPUAllocationFixedSize": -1})["properties"]["gpuAllocationFixedSize"] == -1,
+        fails({"CallbackHandlerParameter": export_binding("User.Handler", "/Script/Engine.StaticMesh")},
+              "is not UObject"),
+        # 타입 칸의 ClassStructOrEnum이 dict가 아니면(손상된 원본) AttributeError가 아니라 ConvertError다.
+        fails({"CallbackHandlerParameter": {"_struct": "NiagaraUserParameterBinding", "Parameter": {
+            "name": "User.Handler", "type": {"ClassStructOrEnum": "Object"}}}}, "is not UObject"),
+        fails({"CallbackHandlerParameter": {"_struct": "NiagaraVariable"}}, "not a NiagaraUserParameterBinding"),
+        fails({"CallbackHandlerParameter": {"_struct": "NiagaraUserParameterBinding", "Extra": 1}},
+              "not a NiagaraUserParameterBinding"),
+        fails({"CallbackHandlerParameter": {"_struct": "NiagaraUserParameterBinding", "Parameter": {"Bogus": 1}}},
+              "not a parameter variable"),
+        fails({"GPUAllocationMode": "ENDIExport_GPUAllocationMode::Bogus"}, "has no Rocks value"),
+        fails({"GPUAllocationPerParticleSize": -1.0}, "is not a finite size"),
+        fails({"GPUAllocationPerParticleSize": float("nan")}, "is not a finite size"),
+        fails({"GPUAllocationPerParticleSize": float("inf")}, "is not a finite size"),
+        fails({"GPUAllocationFixedSize": 1 << 31}, "GPUAllocationFixedSize"),
+        fails({"Bogus": 1}, "unknown NiagaraDataInterfaceExport fields"),
+    ]
+    return all(checks)
+
+
+def test_renderer_info_enums():
+    # 렌더러 정보 출력 enum 셋(09.14.2 PU8f3): UE 타입 → Plume 엔진 enum, UE C++ 항목 차례가 Rocks 엔진 enum
+    # 테이블의 값과 이름 그대로 맞는다.
+    rocks = load_rocks_enums(ENGINE)
+    pairs = [("ENiagaraRendererSourceDataMode", "PlumeRendererSourceMode"),
+             ("ENiagaraSpriteAlignment", "PlumeSpriteAlignment"),
+             ("ENiagaraSpriteFacingMode", "PlumeSpriteFacing")]
+    enums = Enums(None, ENGINE)
+    checks = []
+    for ue, plume in pairs:
+        checks.append(ue2plume.rocks_type(f"/Script/Niagara.{ue}") == plume)
+        names = ue2plume.NATIVE_ENUMS[ue]
+        checks.append(rocks[plume] == dict(enumerate(names)))
+        checks.extend(enums.value(f"/Script/Niagara.{ue}", name) == index for index, name in enumerate(names))
+    # 단언 수: enum마다 타입 대응·테이블 대조 둘과 항목마다 값 하나(항목 2·4·6).
+    per_enum = 2
+    item_counts = [2, 4, 6]
+    return all(checks) and len(checks) == per_enum * len(pairs) + sum(item_counts)
+
+
+def array_di(cls):
+    return f"/Script/Niagara.{cls}"
+
+
+def test_array_port_mapping():
+    # 배열 DI 열둘(09.13.8 PU8f2): 생략 태그는 UE 기본값(MaxElements 0, SyncCpuToGpu, 빈 배열), 값 칸은 values,
+    # Internal* 칸은 읽지 않는다. 원소 꼴마다 대응, 범위 밖·NaN·모르는 칸은 ConvertError다.
+    def entry(cls, props):
+        document, _, luts = curve_graph(props, cls, array_di(cls))
+        if luts:
+            return None
+        return document["version"]["portDefaults"][0]
+
+    def values(cls, field, items):
+        return entry(cls, {field: items})["properties"]["values"]
+
+    def fails(cls, props, text):
+        return curve_fails(props, text, cls, array_di(cls))
+
+    f32 = lambda value: struct.unpack("<f", struct.pack("<f", value))[0]
+    classes = all(entry(cls, {})["class"] == port and entry(cls, {})["properties"]
+                  == {"maxElements": 0, "gpuSyncMode": "SyncCpuToGpu", "values": []}
+                  for cls, (port, _, _) in ue2plume.ARRAY_PORTS.items())
+    matrix = [float(index) + 0.1 for index in range(16)]
+    checks = [
+        classes and len(ue2plume.ARRAY_PORTS) == 12,
+        entry("NiagaraDataInterfaceArrayFloat", {"MaxElements": 8, "GpuSyncMode": "ENiagaraGpuSyncMode::SyncBoth",
+                                                 "InternalFloatData": [1.0]})["properties"]
+        == {"maxElements": 8, "gpuSyncMode": "SyncBoth", "values": []},
+        values("NiagaraDataInterfaceArrayFloat", "FloatData", [0.1, float("inf")]) == [f32(0.1), "inf"],
+        values("NiagaraDataInterfaceArrayFloat2", "FloatData", [[1.0, 2.0]]) == [{"x": 1.0, "y": 2.0}],
+        values("NiagaraDataInterfaceArrayFloat3", "FloatData", [[1.0, 2.0, 3.0]]) == [{"x": 1.0, "y": 2.0, "z": 3.0}],
+        values("NiagaraDataInterfaceArrayPosition", "PositionData", [{"_struct": "NiagaraPosition", "X": 1.0, "Z": 3.0}])
+        == [{"x": 1.0, "y": 0.0, "z": 3.0}],
+        values("NiagaraDataInterfaceArrayFloat4", "FloatData", [[1.0, 2.0, 3.0, 4.0]])
+        == [{"x": 1.0, "y": 2.0, "z": 3.0, "w": 4.0}],
+        values("NiagaraDataInterfaceArrayColor", "ColorData", [[0.5, 0.25, 1.0, 1.0]])
+        == [{"r": 0.5, "g": 0.25, "b": 1.0, "a": 1.0}],
+        values("NiagaraDataInterfaceArrayQuat", "QuatData", [[0.0, 0.0, 0.0, 1.0]])
+        == [{"x": 0.0, "y": 0.0, "z": 0.0, "w": 1.0}],
+        values("NiagaraDataInterfaceArrayMatrix", "MatrixData", [matrix]) == [{"m": [f32(value) for value in matrix]}],
+        values("NiagaraDataInterfaceArrayInt32", "IntData", [-(1 << 31), (1 << 31) - 1]) == [-(1 << 31), (1 << 31) - 1],
+        values("NiagaraDataInterfaceArrayUInt8", "IntData", [0, 255]) == [0, 255],
+        values("NiagaraDataInterfaceArrayBool", "BoolData", [True, False]) == [True, False],
+        values("NiagaraDataInterfaceArrayNiagaraID", "IntData", [{"_struct": "NiagaraID", "Index": 3, "AcquireTag": 9},
+                                                                 {"_struct": "NiagaraID"}])
+        == [{"index": 3, "acquireTag": 9}, {"index": -1, "acquireTag": -1}],
+        fails("NiagaraDataInterfaceArrayFloat", {"MaxElements": -1}, "is negative"),
+        fails("NiagaraDataInterfaceArrayFloat", {"GpuSyncMode": "ENiagaraGpuSyncMode::Bogus"}, "has no Rocks value"),
+        fails("NiagaraDataInterfaceArrayFloat", {"PositionData": []}, "unknown NiagaraDataInterfaceArrayFloat fields"),
+        fails("NiagaraDataInterfaceArrayFloat", {"FloatData": [float("nan")]}, "NaN cannot be carried"),
+        fails("NiagaraDataInterfaceArrayFloat3", {"FloatData": [[1.0, 2.0]]}, "not a 3 component vec3"),
+        fails("NiagaraDataInterfaceArrayPosition", {"PositionData": [[1.0, 2.0, 3.0]]}, "not a NiagaraPosition"),
+        fails("NiagaraDataInterfaceArrayPosition", {"PositionData": [{"_struct": "NiagaraPosition", "W": 1.0}]},
+              "unknown NiagaraPosition fields"),
+        fails("NiagaraDataInterfaceArrayMatrix", {"MatrixData": [[1.0] * 15]}, "not a 16 value matrix"),
+        fails("NiagaraDataInterfaceArrayInt32", {"IntData": [1 << 31]}, "is not an int32"),
+        fails("NiagaraDataInterfaceArrayUInt8", {"IntData": [256]}, "is not a uint8"),
+        fails("NiagaraDataInterfaceArrayUInt8", {"IntData": [-1]}, "is not a uint8"),
+        fails("NiagaraDataInterfaceArrayBool", {"BoolData": [1]}, "is not a bool"),
+        fails("NiagaraDataInterfaceArrayNiagaraID", {"IntData": [{"_struct": "NiagaraID", "Extra": 1}]},
+              "unknown NiagaraID fields"),
+        fails("NiagaraDataInterfaceArrayNiagaraID", {"IntData": [[1, 2]]}, "not a NiagaraID"),
+    ]
+    return all(checks)
+
+
+def test_matrix_native_read():
+    # TMatrix<double>::Serialize(Core/Public/Math/Matrix.h)는 double 16개를 M[0][0]부터 행 우선 차례로 쓴다.
+    data = struct.pack("<16d", *[float(index) for index in range(16)])
+    reader = uasset_reader.Reader(data, ["None"], 0, len(data))
+    return uasset_reader.NATIVE_STRUCTS["Matrix"](reader) == [float(index) for index in range(16)] \
+        and reader.pos == len(data)
+
+
+def test_port_call_function_version():
+    # 포트 함수 호출 노드에 UE Signature.FunctionVersion을 쓴다(0은 쓰지 않는다 — PUD294).
+    ref = array_di("NiagaraDataInterfaceArrayFloat")
+
+    def call(signature):
+        return node("NiagaraNodeFunctionCall", "Call", [pin("Array", "in", ref, links=[f"{INPUT}.Array"]),
+                                                       pin("Num", "out", INT)],
+                    {"Signature": signature, "FunctionScript": {}, "FunctionDisplayName": "Call"})
+
+    def value(signature):
+        document = run([curve_input(INPUT, "Di", ref, "Array"), call(signature)],
+                       [curve_di(INPUT, "Di", {}, "NiagaraDataInterfaceArrayFloat")])
+        return find(document, "Call")["properties"]["value"]
+
+    old = value({"Name": "GetNum"})
+    new = value({"Name": "Length", "FunctionVersion": 1})
+    bad = raises([curve_input(INPUT, "Di", ref, "Array"), call({"Name": "Length", "FunctionVersion": -1})],
+                 "is not a uint32", [curve_di(INPUT, "Di", {}, "NiagaraDataInterfaceArrayFloat")])
+    return ("functionVersion" not in old and old["function"] == "GetNum" and old["portType"] == "FloatArrayPort"
+            and new["functionVersion"] == 1 and new["function"] == "Length" and bad)
+
+
+def test_particle_read_port_mapping():
+    # ParticleRead DI(09.16.9 PU8f5): EmitterBinding은 다른 결합 DI와 같고, 옛 칸 EmitterName(FString)이 비지 않으면
+    # UE PostLoad처럼 Other 결합으로 이긴다. 빈 옛 칸은 결합을 그대로 둔다. 모르는 칸·글 아닌 옛 칸은 ConvertError다.
+    cls = "NiagaraDataInterfaceParticleRead"
+    ref = array_di(cls)
+    self_mode = "ENiagaraDataInterfaceEmitterBindingMode::Self"
+
+    def read(props):
+        document, _, luts = curve_graph(props, cls, ref)
+        entry = document["version"]["portDefaults"][0]
+        return None if luts or entry["class"] != "ParticleReadPort" else entry["properties"]
+
+    def binding(fields):
+        return {"EmitterBinding": {"_struct": EMITTER_BINDING, **fields}}
+
+    checks = [
+        read({}) == {"emitterBinding": {"mode": "Other", "emitterName": ""}},
+        read(binding({"BindingMode": self_mode}))["emitterBinding"] == {"mode": "Self", "emitterName": ""},
+        read(binding({"EmitterName": "Sparks"}))["emitterBinding"] == {"mode": "Other", "emitterName": "Sparks"},
+        # 옛 칸이 Self 결합도 이긴다(UE PostLoad — 옛 칸을 Other 결합 이름으로 옮긴다).
+        read({**binding({"BindingMode": self_mode}), "EmitterName": "Legacy"})["emitterBinding"]
+        == {"mode": "Other", "emitterName": "Legacy"},
+        read({"EmitterName": "Legacy"})["emitterBinding"] == {"mode": "Other", "emitterName": "Legacy"},
+        read({**binding({"BindingMode": self_mode}), "EmitterName": ""})["emitterBinding"]
+        == {"mode": "Self", "emitterName": ""},
+        curve_fails({"EmitterName": 3}, "EmitterName: 3 is not a string", cls, ref),
+        curve_fails({"Other": 1}, "unknown NiagaraDataInterfaceParticleRead fields", cls, ref),
+        curve_fails(binding({"BindingMode": "Bogus"}), "has no Rocks value", cls, ref),
+        curve_fails({}, "does not match the input type", cls, EMITTER_PROPERTIES_DI),
+    ]
+    return all(checks)
+
+
+def test_port_call_function_specifiers():
+    # 포트 함수 호출 노드에 UE FunctionSpecifiers(TMap<FName, FName>)를 원본 차례로 쓴다(09.16.9 PU8f5). 칸이
+    # 없거나 빈 map이면 쓰지 않고, None 값은 빈 글이다. 쌍이 아니거나 이름이 아니거나 키가 없으면 ConvertError다.
+    cls = "NiagaraDataInterfaceParticleRead"
+    ref = array_di(cls)
+
+    def call(specifiers):
+        props = {"Signature": {"Name": "GetFloatByIndex"}, "FunctionScript": {},
+                 "FunctionDisplayName": "Call"}
+        if specifiers is not None:
+            props["FunctionSpecifiers"] = specifiers
+        return node("NiagaraNodeFunctionCall", "Call", [pin("Reader", "in", ref, links=[f"{INPUT}.Reader"]),
+                                                       pin("Value", "out", INT)], props)
+
+    def nodes(specifiers):
+        return [curve_input(INPUT, "Di", ref, "Reader"), call(specifiers)]
+
+    extra = [curve_di(INPUT, "Di", {}, cls)]
+
+    def value(specifiers):
+        return find(run(nodes(specifiers), extra), "Call")["properties"]["value"]
+
+    absent = value(None)
+    empty = value([])
+    written = value([["Attribute", "Age"], ["Other", "None"]])
+    return ("specifiers" not in absent and "specifiers" not in empty
+            and written["specifiers"] == [{"key": "Attribute", "value": "Age"}, {"key": "Other", "value": ""}]
+            and written["portType"] == "ParticleReadPort"
+            and raises(nodes({"Attribute": "Age"}), "FunctionSpecifiers: not a map", extra)
+            and raises(nodes([["Attribute"]]), "is not a key and value pair", extra)
+            and raises(nodes([["Attribute", 1]]), "is not a pair of names", extra)
+            and raises(nodes([["None", "Age"]]), "has no key", extra)
+            and raises(nodes([["", "Age"]]), "has no key", extra))
+
+
+def test_curl_noise_golden_header():
+    # 시험 헤더의 비트가 모의(port_goldens.py)와 같다 — 헤더가 낡지 않게(clang-format 차이는 보지 않고 비트 차례만).
+    import port_goldens
+    literal = re.compile(r"0x[0-9A-F]{8}u")
+    counts = re.compile(r"inline constexpr uint32 (\w+Count|Axes) = (\d+);")
+    written = CURL_GOLDEN_HEADER.read_text(encoding="utf-8")
+    model = port_goldens.curl_noise_header()
+    return (literal.findall(written) == literal.findall(model) and len(literal.findall(model)) > 0
+            and counts.findall(written) == counts.findall(model))
+
+
+TESTS = [test_export_port_mapping, test_port_call_map_pins, test_output_tag, test_output_tag_map_pins, test_op_static, test_select_selector, test_empty_binding,
          test_op_enum_numeric_input, test_static_switch_exposed_selector, test_text_dev_notes, test_int_default,
          test_usage_selector_struct, test_enum_value_redirect, test_function_output_pins, test_duplicate_call_names,
-         test_nested_module_alias]
+         test_nested_module_alias, test_rich_curve_key_read, test_curve_omitted_defaults, test_curve_written_fields,
+         test_curve_value_rules, test_curve_class_mapping, test_curve_port_call_types, test_curve_same_name_inputs,
+         test_curve_rejected_subobjects, test_ue_luts_header, test_ue_luts_full_list, test_data_port_mapping,
+         test_renderer_info_port_mapping, test_renderer_info_enums,
+         test_array_port_mapping, test_matrix_native_read, test_port_call_function_version,
+         test_particle_read_port_mapping, test_port_call_function_specifiers,
+         test_curl_noise_golden_header]
 
 
 def main():

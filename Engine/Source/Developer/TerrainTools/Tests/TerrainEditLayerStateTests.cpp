@@ -4,6 +4,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 #include <Core/Memory/SystemAllocator.h>
+#include <Terrain/EditLayers/TerrainPatchLayer.h>
 #include <Terrain/EditLayers/TerrainSplineLayer.h>
 #include <Terrain/EditLayers/TerrainStandardLayer.h>
 #include <TerrainTools/Edit/TerrainEditLayerState.h>
@@ -35,7 +36,22 @@ TEST(Terrain_EditLayerStateFromStandardLayer) {
     CHECK(state.heightBlendMode == TerrainHeightBlendMode::Additive);
     CHECK(state.heightAlpha == -0.25f);
     CHECK(!state.visible && state.locked);
-    CHECK(state.supportsEditingTools);
+    CHECK(state.supportsEditingTools && state.storesData);
+}
+
+// 패치 layer: AlphaBlend, 높이 alpha는 필드의 값, 도구 편집 거짓, 데이터를 저장하지 않는다.
+TEST(Terrain_EditLayerStateFromPatchLayer) {
+    SystemAllocator allocator;
+    TerrainPatchLayer layer(allocator);
+    layer.guid = StandardGuid;
+    layer.heightAlpha = 0.5f;
+    TerrainEditLayerState state;
+    REQUIRE(MakeTerrainEditLayerState(layer, state));
+    CHECK(state.layerGuid == StandardGuid);
+    CHECK(state.heightBlendMode == TerrainHeightBlendMode::AlphaBlend);
+    CHECK(state.heightAlpha == 0.5f);
+    CHECK(state.visible && !state.locked);
+    CHECK(!state.supportsEditingTools && !state.storesData);
 }
 
 // spline layer: alpha 필드와 상관없이 높이 alpha 1, LegacyAlphaBlend, 도구 편집 거짓.
@@ -50,18 +66,18 @@ TEST(Terrain_EditLayerStateFromSplineLayer) {
     CHECK(state.heightBlendMode == TerrainHeightBlendMode::LegacyAlphaBlend);
     CHECK(state.heightAlpha == 1.0f);
     CHECK(state.visible && !state.locked);
-    CHECK(!state.supportsEditingTools);
+    CHECK(!state.supportsEditingTools && state.storesData);
 }
 
-// out이 시험 전 표지 값 그대로인지다(모든 칸).
+// out이 시험 전 마커 값 그대로인지다(모든 칸).
 bool StateUntouched(const TerrainEditLayerState& state) noexcept {
     return state.layerGuid == UntouchedGuid &&
            state.heightBlendMode == TerrainHeightBlendMode::AlphaBlend &&
            state.heightAlpha == 0.125f && !state.visible && state.locked &&
-           !state.supportsEditingTools;
+           !state.supportsEditingTools && !state.storesData;
 }
 
-// 실패 전후를 가릴 표지 값으로 채운 out이다.
+// 실패 전후를 가릴 마커 값으로 채운 out이다.
 TerrainEditLayerState MarkedState() noexcept {
     TerrainEditLayerState state;
     state.layerGuid = UntouchedGuid;
@@ -70,6 +86,7 @@ TerrainEditLayerState MarkedState() noexcept {
     state.visible = false;
     state.locked = true;
     state.supportsEditingTools = false;
+    state.storesData = false;
     return state;
 }
 

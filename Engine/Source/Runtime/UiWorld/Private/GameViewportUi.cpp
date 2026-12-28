@@ -4,6 +4,7 @@
 #include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <UiScreens/ScreenInputRouter.h>
+#include <UiScreens/VirtualJoystickElement.h>
 #include <UiWorld/DebugTextLayer.h>
 #include <UiWorld/GameViewportUiSubsystem.h>
 
@@ -25,11 +26,18 @@ constexpr LinearColor GameViewportTextureClear{0.0f, 0.0f, 0.0f, 0.0f};
 constexpr int32 PlayerLayersZOrder = 0;
 // 월드 위젯은 플레이어가 화면에 붙인 위젯보다 아래다(UE LayerZOrder -100).
 constexpr int32 WorldWidgetLayersZOrder = -100;
-// 디버그 글자는 그 아래, 장면 바로 위다(Docs/Design/EngineRuntime 45.3절).
+// 화면 터치 조작은 플레이어가 붙인 위젯(메뉴)보다 아래, 월드 위젯보다 위다.
+constexpr int32 TouchControlsZOrder = -50;
+// 디버그 글자는 월드 위젯 아래, 장면 바로 위다(Docs/Design/EngineRuntime 45.3절).
 constexpr int32 DebugTextLayersZOrder = -200;
 
 // viewport 가운데의 비율이다(포인터 위치를 모를 때의 상대 이동 기준점).
 constexpr float GameViewportCenterFraction = 0.5f;
+
+// 플레이어 층의 표시 상태다. 층 자신은 보일 때도 포인터를 받지 않는다.
+ui::Visibility LayerVisibility(bool isHidden) noexcept {
+    return isHidden ? ui::Visibility::Hidden : ui::Visibility::SelfHitTestInvisible;
+}
 
 // 창 사건이다(UI에 알리고 게임에도 준다).
 bool IsWindowEvent(input::InputEventType type) noexcept {
@@ -214,7 +222,7 @@ Result<SharedPtr<ui::AnchorCanvas>> GameViewportUi::AddPlayerLayer(ObjectHandle 
     }
 
     const uint32 user = FreeUser();
-    (void)entries_.TryPushBack(PlayerEntry{player, layer.Value(), {}, {}, user});
+    (void)entries_.TryPushBack(PlayerEntry{player, layer.Value(), {}, {}, {}, user});
     return Result<SharedPtr<ui::AnchorCanvas>>::Success(layer.Value());
 }
 
@@ -242,6 +250,7 @@ Result<void> GameViewportUi::RemovePlayerLayer(ObjectHandle player) noexcept {
             worldInput_->ReleasePlayers();
         }
 
+        SyncFullScreenVisibility();
         (void)players_->RemoveChild(*removed.layer);
         if (removed.worldWidgets) {
             (void)players_->RemoveChild(*removed.worldWidgets);
@@ -249,6 +258,10 @@ Result<void> GameViewportUi::RemovePlayerLayer(ObjectHandle player) noexcept {
 
         if (removed.debugTexts) {
             (void)players_->RemoveChild(*removed.debugTexts);
+        }
+
+        if (removed.touchControls) {
+            (void)players_->RemoveChild(*removed.touchControls);
         }
 
         // 처리기가 같은 번호로 새 플레이어를 더했으면 그 플레이어의 상태를 건드리지 않는다.
@@ -288,7 +301,7 @@ Result<SharedPtr<ui::AnchorCanvas>> GameViewportUi::EnsureWorldWidgetLayer(uint3
             return made;
         }
 
-        made.Value()->SetVisibility(ui::Visibility::SelfHitTestInvisible);
+        made.Value()->SetVisibility(LayerVisibility(entries_[index].isUiHidden));
         if (auto added = players_->TryAddSlot(made.Value(), WorldWidgetLayersZOrder); !added) {
             return Result<SharedPtr<ui::AnchorCanvas>>::Failure(added.Error());
         }
@@ -323,6 +336,54 @@ Result<SharedPtr<ui::DebugTextLayer>> GameViewportUi::EnsureDebugTextLayer(uint3
 
 SharedPtr<ui::DebugTextLayer> GameViewportUi::DebugTextLayerAt(uint32 index) const noexcept {
     return index < entries_.Size() ? entries_[index].debugTexts : SharedPtr<ui::DebugTextLayer>{};
+}
+
+Result<SharedPtr<ui::VirtualJoystickElement>>
+GameViewportUi::EnsureTouchControls(ObjectHandle player) noexcept {
+    using Made = Result<SharedPtr<ui::VirtualJoystickElement>>;
+    PlayerEntry* entry = FindPlayerForWrite(player);
+    if (entry == nullptr) {
+        return Made::Failure(ErrorCode::NotFound);
+    }
+
+    if (!entry->touchControls) {
+        auto made = SharedPtr<ui::VirtualJoystickElement>::TryMake(allocator_, allocator_);
+        if (!made) {
+            return made;
+        }
+
+        if (auto added = players_->TryAddSlot(made.Value(), TouchControlsZOrder); !added) {
+            return Made::Failure(added.Error());
+        }
+
+        entry->touchControls = Move(made.Value());
+    }
+
+    return Made::Success(entry->touchControls);
+}
+
+SharedPtr<ui::VirtualJoystickElement>
+GameViewportUi::TouchControls(ObjectHandle player) const noexcept {
+    const PlayerEntry* entry = FindPlayer(player);
+    return entry != nullptr ? entry->touchControls : SharedPtr<ui::VirtualJoystickElement>{};
+}
+
+void GameViewportUi::RemoveTouchControls(ObjectHandle player) noexcept {
+    PlayerEntry* entry = FindPlayerForWrite(player);
+    if (entry == nullptr || !entry->touchControls) {
+        return;
+    }
+
+    // 떼는 동안 목록이 바뀔 수 있으므로 먼저 비운다.
+    const SharedPtr<ui::VirtualJoystickElement> removed = Move(entry->touchControls);
+    entry->touchControls = {};
+    (void)players_->RemoveChild(*removed);
+}
+
+bool GameViewportUi::BlocksGameInput(ObjectHandle player) const noexcept {
+    const PlayerEntry* entry = FindPlayer(player);
+    return state_.ignoreInput ||
+           (entry != nullptr && entry->router != nullptr && entry->router->BlocksGameInput());
 }
 
 float GameViewportUi::Scale() const noexcept {
@@ -486,8 +547,20 @@ Result<InputRoute> GameViewportUi::RouteInput(ObjectHandle player,
     return routed;
 }
 
+void GameViewportUi::ProcessTextInput(uint32 record) noexcept {
+    (void)app_.ProcessTextInput(record);
+    // 확정의 처리기가 UI focus를 바꿨을 수 있다.
+    SyncWindow();
+}
+
 Result<InputRoute> GameViewportUi::RouteEvent(ObjectHandle player,
                                               const input::InputEvent& event) noexcept {
+    // IME 기록은 활성 문맥의 것이다. 키처럼 초점·월드 위젯·라우터를 거치면 글자를 잃는다.
+    if (event.type == input::InputEventType::TextInputMethod) {
+        ProcessTextInput(event.textInputRecord);
+        return Result<InputRoute>::Success(InputRoute::ToUi);
+    }
+
     const auto* entry = FindPlayer(player);
     if (entry == nullptr) {
         return Result<InputRoute>::Failure(ErrorCode::NotFound);
@@ -529,6 +602,11 @@ Result<InputRoute> GameViewportUi::RoutePointer(ObjectHandle player, const input
     // 자리 없는 단추·휠 사건은 마지막 자리에서 일어난 것이다.
     const bool placed =
         event.type == input::InputEventType::MouseMove ? !event.relative : event.hasPointerPosition;
+    if (placed) {
+        cursorPosition_ = Vec2(event.x, event.y);
+        cursorInside_ = true;
+    }
+
     if (placed || IsTouchEvent(event.type)) {
         lastPointer_ = Vec2(event.x, event.y);
         pointerKnown_ = true;
@@ -536,9 +614,10 @@ Result<InputRoute> GameViewportUi::RoutePointer(ObjectHandle player, const input
 
     TrackButtons(event);
     const uint32 index = PlayerIndex(player);
-    // capture 중 포인터는 UI를 거치지 않는다(UE에서 capture한 viewport가 바로 받는다). 그 단추
-    // 사건도 viewport InputKey로 라우터를 거치므로 Menu·modal이면 게임에 주지 않는다.
-    if (captured_) {
+    // capture 중 마우스는 UI를 거치지 않는다(UE에서 capture한 viewport가 바로 받는다). 그 단추
+    // 사건도 viewport InputKey로 라우터를 거치므로 Menu·modal이면 게임에 주지 않는다. 손가락은 UE
+    // capture가 포인터마다 따로인 것처럼 화면 UI를 먼저 거친다(TouchInput TD29).
+    if (captured_ && !IsTouchEvent(event.type)) {
         if (ReleasesCaptureOn(event)) {
             ReleaseCapture();
         }
@@ -856,6 +935,10 @@ Result<void> GameViewportUi::RouteWindow(const input::InputEvent& routed) noexce
         LeaveWorldPointers(true);
     }
 
+    if (routed.type == input::InputEventType::MouseLeave) {
+        cursorInside_ = false;
+    }
+
     if (routed.type == input::InputEventType::FocusLost) {
         LoseWindowFocus();
     } else if (routed.type == input::InputEventType::PointerCaptureLost) {
@@ -930,6 +1013,41 @@ Result<void> GameViewportUi::SetPlayerCursor(ObjectHandle player, bool hasContro
     entry->showCursor = showCursor;
     SyncWindow();
     return Result<void>::Success();
+}
+
+Result<void> GameViewportUi::SetPlayerUiHidden(ObjectHandle player, bool isHidden) noexcept {
+    PlayerEntry* const entry = FindPlayerForWrite(player);
+    if (entry == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (entry->isUiHidden != isHidden) {
+        entry->isUiHidden = isHidden;
+        entry->layer->SetVisibility(LayerVisibility(isHidden));
+        if (entry->worldWidgets) {
+            entry->worldWidgets->SetVisibility(LayerVisibility(isHidden));
+        }
+
+        SyncFullScreenVisibility();
+    }
+
+    return Result<void>::Success();
+}
+
+bool GameViewportUi::IsPlayerUiHidden(ObjectHandle player) const noexcept {
+    const PlayerEntry* const entry = FindPlayer(player);
+    return entry != nullptr && entry->isUiHidden;
+}
+
+void GameViewportUi::SyncFullScreenVisibility() noexcept {
+    bool isHidden = false;
+    for (const PlayerEntry& entry : entries_) {
+        isHidden = isHidden || entry.isUiHidden;
+    }
+
+    if (fullScreen_) {
+        fullScreen_->SetVisibility(LayerVisibility(isHidden));
+    }
 }
 
 void GameViewportUi::FocusViewport() noexcept {
@@ -1037,6 +1155,11 @@ bool GameViewportUi::CaptureSeesCursor() const noexcept {
     return first != nullptr && first->showCursor;
 }
 
+bool GameViewportUi::IsPlayerCursorHidden() const noexcept {
+    const auto* first = FirstControllerPlayer();
+    return first != nullptr && !first->showCursor;
+}
+
 bool GameViewportUi::ViewportHasFocus() const noexcept {
     // UE FSceneViewport::HasFocus(SceneViewport.cpp 111–114행): 첫 Slate 사용자의 focus가 viewport
     // Widget이다. Rocks에서는 창 focus가 있고 첫 플레이어 UI 사용자에게 UI focus가 없음이다.
@@ -1061,6 +1184,10 @@ bool GameViewportUi::CursorShown() const noexcept {
 
     const auto* first = FirstControllerPlayer();
     return first == nullptr || first->showCursor;
+}
+
+bool GameViewportUi::IsCursorOverWorld() const noexcept {
+    return cursorInside_ && CursorShown() && app_.HitTest(cursorPosition_) == nullptr;
 }
 
 bool GameViewportUi::PressCaptureIsRelative() const noexcept {

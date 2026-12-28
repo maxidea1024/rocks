@@ -6,6 +6,7 @@
 #pragma once
 
 #include "/Engine/Private/Polyte/PolyteCullSide.rsh"
+#include "/Engine/Private/Polyte/PolyteDeform.rsh"
 #include "/Engine/Private/Polyte/PolyteInstance.rsh"
 #include "/Engine/Private/Polyte/PolytePage.rsh"
 #include "/Engine/Shared/PolyteShadingLayout.h"
@@ -14,6 +15,9 @@ struct PolyteListCorner {
     // 이 칸의 것이 아니거나 숨긴 삼각형이면 거짓이고, 나머지 값은 0이다.
     bool visible;
     uint row;
+    // 삼각형의 섹션 번호와 그 상태(PolyteSections)다.
+    uint section;
+    uint state;
     // 버리는 쪽이다(PolyteCullSideOf).
     uint side;
     float3 translatedWorldPosition;
@@ -34,17 +38,22 @@ PolyteListCorner LoadPolyteListCorner(uint vertexId, uint instanceId) {
     const uint index = vertexId / 3u;
     PolyteListCorner result = (PolyteListCorner)0;
     if (index < cluster.triangleCount) {
-        const uint state = PolyteSectionState(draw.row, LoadPolyteSection(polytePages, cluster, index));
+        const uint section = LoadPolyteSection(polytePages, cluster, index);
+        const uint state = PolyteSectionState(draw.row, section);
         if (IsPolyteListSection(state)) {
             const uint corner = LoadPolyteTriangle(polytePages, cluster, index)[vertexId % 3u];
             const PolyteTransform transform =
                 MakePolyteTransform(draw.row, GpuSceneCurrentPositionFloat4, GpuSceneCurrentMatrixFloat4,
                                     cameraPositionHigh, cameraPositionLow, (float4x4)0);
+            const PolyteDeform deform = LoadPolyteDeform(draw.row, false);
+            precise const float3 local =
+                DeformPolytePosition(deform, LoadPolytePosition(polytePages, cluster, corner));
             result.visible = true;
             result.row = draw.row;
-            result.side = PolyteCullSideOf(state, draw.flags, PolyteIsFlipped(draw.row));
-            result.translatedWorldPosition =
-                PolyteTranslatedPosition(transform, LoadPolytePosition(polytePages, cluster, corner));
+            result.section = section;
+            result.state = state;
+            result.side = PolyteCullSideOf(state, draw.flags, PolyteIsFlipped(draw.row, deform));
+            result.translatedWorldPosition = PolyteTranslatedPosition(transform, local);
         }
     }
 

@@ -58,8 +58,6 @@ public:
 
 private:
     Result<void> CollectNames(const ProjectLayout& layout) noexcept;
-    // error_를 `<path>: <reason>`으로 쓰고 error를 돌려준다(할당 실패면 OutOfMemory).
-    Result<void> Fail(ErrorCode error, StringView path, StringView reason) noexcept;
 
     Allocator* allocator_;
     // 두 목록이 빌리는 이름이다.

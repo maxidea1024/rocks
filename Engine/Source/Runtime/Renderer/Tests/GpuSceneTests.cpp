@@ -282,7 +282,7 @@ TEST(GpuScene_UploadRecordsBufferUpdates) {
 }
 
 // 시험 5: InstanceIndices 묶음 — (메시, 컬 방향) 키 순, 묶음 안 장면 행 순, GPU 행 없는(대기) 행
-// 제외, 상한 초과 묶음은 건너뛴다.
+// 제외, 상한에 닿은 목록에는 더 넣지 않는다.
 TEST(GpuScene_InstanceBatchesGroupByKey) {
     Bench bench(3);
     const Mat4d mirrored = Mat4d::Scale(Vec3d(-1.0, 1.0, 1.0));
@@ -311,7 +311,7 @@ TEST(GpuScene_InstanceBatchesGroupByKey) {
     CHECK(indices[0] == bench.gpu.GpuRowOf(1) && indices[1] == bench.gpu.GpuRowOf(2) &&
           indices[2] == bench.gpu.GpuRowOf(0));
 
-    // 상한 2: 이미 3개가 있어 새 묶음은 모두 건너뛴다.
+    // 상한 2: 이미 3개가 있어 새 묶음의 인스턴스 셋을 모두 그리지 못한다.
     auto limited =
         render::AppendInstanceBatches(bench.scene, bench.gpu, visible, render::MeshPass::Velocity,
                                       2, bench.allocator, indices, batches);
@@ -505,8 +505,9 @@ TEST(GpuScene_PreviousColumnsRelativeToPreviousHigh) {
     CHECK(entry[render::GpuScenePreviousMatrixFloat4].w == 0.25f);
 }
 
-// 시험 10: 상한을 넘는 묶음만 건너뛰고 뒤의 맞는 묶음은 넣는다(키 순서라 결정적).
-TEST(GpuScene_InstanceBatchesGreedyLimit) {
+// 시험 10: 상한을 넘는 묶음은 들어가는 데까지 자르고, 그리지 못한 인스턴스를 센다(키 순서라
+// 결정적).
+TEST(GpuScene_InstanceBatchesCutAtTheLimit) {
     Bench bench;
     REQUIRE(bench.meshes.Add(RenderMeshId{SlotHandle{2, 1}}, bench.mesh.desc));
     const RenderInstanceAdd adds[] = {
@@ -518,13 +519,13 @@ TEST(GpuScene_InstanceBatchesGreedyLimit) {
     const uint32 visible[] = {0, 1, 2, 3};
     Array<uint32> indices(bench.allocator);
     Array<render::InstanceBatch> batches(bench.allocator);
-    // 상한 2: 메시 0 묶음(3개)은 넘어서 건너뛰고 메시 2 묶음(1개)은 들어간다.
-    auto skipped = render::AppendInstanceBatches(bench.scene, bench.gpu, visible,
+    // 상한 2: 메시 0 묶음(3개)에서 둘을 그리고, 그 하나와 메시 2 묶음(1개)이 남는다.
+    auto undrawn = render::AppendInstanceBatches(bench.scene, bench.gpu, visible,
                                                  render::MeshPass::PositionDepth, 2,
                                                  bench.allocator, indices, batches);
-    REQUIRE(skipped && skipped.Value() == 1);
+    REQUIRE(undrawn && undrawn.Value() == 2);
     REQUIRE(batches.Size() == 1);
-    CHECK(batches[0].mesh == (RenderMeshId{SlotHandle{2, 1}}) && batches[0].count == 1);
+    CHECK(batches[0].mesh == MeshId() && batches[0].count == 2 && indices.Size() == 2);
 }
 
 // 시험 11(22.11절 (c) 업로드 관찰): 격리가 끝난 프레임에 다시 배정된 행이 기록 장치의 UpdateBuffer
@@ -684,8 +685,8 @@ TEST(GpuScene_WorldOffsetEntryFollowsScale) {
 }
 
 // SP-RN2b(Docs/Design/Renderer 49.5절): 편집 선택·하위 선택 인스턴스 플래그가 항목 플래그 비트
-// 2·3(정수값 float — 선택 깊이 pass가 선택 코드를 만든다)으로 올라가고, 플래그 갱신이 그 행을
-// 다시 올린다.
+// 2·3(정수값 float — 선택 깊이 pass가 선택 코드를 만든다)과 묶음 번호 비트 16–20으로 올라가고,
+// 플래그 갱신이 그 행을 다시 올린다.
 TEST(GpuScene_EditorSelectionFlagBits) {
     Bench bench;
     RenderInstanceAdd adds[] = {{Instance(0), InstanceAt(Mat4d::Identity())}};
@@ -696,14 +697,16 @@ TEST(GpuScene_EditorSelectionFlagBits) {
           static_cast<float>(render::GpuSceneInstanceFlagEditorSelected));
 
     const render::RenderInstanceFlagsUpdate subdued[] = {
-        {Instance(0), adds[0].desc.flags | render::RenderInstanceEditorSubdued}};
+        {Instance(0), adds[0].desc.flags | render::RenderInstanceEditorSubdued |
+                          (27u << render::RenderInstanceEditorOutlineShift)}};
     SceneChangeList changes;
     changes.flagUpdates = subdued;
     REQUIRE(bench.Apply(changes));
     REQUIRE(bench.gpu.UploadRanges().Size() == 1);
     CHECK(bench.gpu.UploadData()[render::GpuSceneCurrentPositionFloat4].w ==
           static_cast<float>(render::GpuSceneInstanceFlagEditorSelected |
-                             render::GpuSceneInstanceFlagEditorSubdued));
+                             render::GpuSceneInstanceFlagEditorSubdued |
+                             (27u << render::GpuSceneInstanceEditorOutlineShift)));
 
     const render::RenderInstanceFlagsUpdate cleared[] = {
         {Instance(0), render::RenderInstanceVisible}};

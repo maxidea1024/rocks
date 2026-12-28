@@ -44,10 +44,11 @@ enum class AnimationCompositionIssue : uint8 {
     BlendEasingRange,    // 곡선 값이 열거 밖(0 = blendIn, 1 = blendOut)
     BlendModeRange,      // 블렌드 방식이 열거 밖(0 = blendIn, 1 = blendOut)
     BlendCurve,          // Custom인데 customCurve가 없거나 키가 없음(0 = blendIn, 1 = blendOut)
-    BlendProfile,        // 스켈레톤에 없는 boneProfile(0 = blendIn, 1 = blendOut)
+    BlendProfile,        // 스켈레톤에 없거나 BlendMask인 boneProfile(0 = blendIn, 1 = blendOut)
     BlendOutTriggerTime, // blendOutTriggerTime이 비유한
     RateScale,           // rateScale이 비유한
-    TimeStretchCurve     // timeStretchCurve가 자체 커브에 없음
+    TimeStretchCurve,    // timeStretchCurve가 자체 커브에 없음
+    SyncSlot             // syncGroup이 있는데 syncSlot의 트랙이 없음
 };
 
 // 규칙 이름이다(예: SectionTime → "SectionTime"). 모르는 값은 "Unknown"이다. 정적 수명이다.
@@ -86,5 +87,22 @@ ROCKS_ANIMATION_API Result<void>
 ValidateAnimationComposition(ObjectRegistry& registry, const ObjectAccessContext& access,
                              const AnimationComposition& composition,
                              AnimationCompositionDiagnostic* failure = nullptr) noexcept;
+
+// ValidateAnimationComposition과 같은 규칙을 같은 차례로 보고 문제를 all에 모두 모은다(편집기의
+// 문제 목록 — 13.6절). all은 먼저 비운다. 첫째는 ValidateAnimationComposition이 알리는 것과 같다.
+// 앞의 문제 때문에 뜻이 없는 검사는 건너뛴다. 예: 클립을 읽지 못하면 그 클립의 길이와 비교하지
+// 않는다.
+//
+// 사용 예:
+//   Array<AnimationCompositionDiagnostic> issues(allocator);
+//   auto collected = CollectAnimationCompositionIssues(registry, access, attack, issues);
+//   // collected가 성공이고 issues가 비었으면 재생할 수 있다.
+//
+// 오류: Name pool 없음 InvalidArgument, 할당 실패는 그 오류다. 이때 all은 비어 있다. 문제가 있는
+// 것은 오류가 아니다. 인자와 스레드는 ValidateAnimationComposition과 같다.
+ROCKS_ANIMATION_API Result<void>
+CollectAnimationCompositionIssues(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                  const AnimationComposition& composition,
+                                  Array<AnimationCompositionDiagnostic>& all) noexcept;
 
 } // namespace rocks

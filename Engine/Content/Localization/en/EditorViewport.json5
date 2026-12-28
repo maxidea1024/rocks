@@ -65,17 +65,41 @@
     "EditorViewport.Commands.LightingOnlyModeToolTip": {
       "source": "Renders the scene with lights only, no textures"
     },
+    "EditorViewport.Commands.LightmapDensityMode": {
+      "source": "Lightmap Density View Mode"
+    },
+    "EditorViewport.Commands.LightmapDensityModeToolTip": {
+      "source": "Renders the scene with lightmap density visualization"
+    },
+    "EditorViewport.Commands.LightmapTexelsMode": {
+      "source": "Lightmap Texel State View Mode"
+    },
+    "EditorViewport.Commands.LightmapTexelsModeToolTip": {
+      "source": "Shows which texels of the built lightmaps are valid, invalid or empty"
+    },
     "EditorViewport.Commands.LitMode": {
       "source": "Lit View Mode"
     },
     "EditorViewport.Commands.LitModeToolTip": {
       "source": "Renders the scene with normal lighting"
     },
+    "EditorViewport.Commands.NextProfile": {
+      "source": "Next Profile"
+    },
+    "EditorViewport.Commands.NextProfileToolTip": {
+      "source": "Navigate to the following profile"
+    },
     "EditorViewport.Commands.Perspective": {
       "source": "Perspective"
     },
     "EditorViewport.Commands.PerspectiveToolTip": {
       "source": "Switches the viewport to perspective view"
+    },
+    "EditorViewport.Commands.PreviousProfile": {
+      "source": "Previous Profile"
+    },
+    "EditorViewport.Commands.PreviousProfileToolTip": {
+      "source": "Navigate to the preceding profile"
     },
     "EditorViewport.Commands.ReflectionsMode": {
       "source": "Reflections View Mode"
@@ -125,17 +149,23 @@
     "EditorViewport.Commands.SelectModeToolTip": {
       "source": "Select objects"
     },
+    "EditorViewport.Commands.StationaryLightOverlapMode": {
+      "source": "Stationary Light Overlap View Mode"
+    },
+    "EditorViewport.Commands.StationaryLightOverlapModeToolTip": {
+      "source": "Visualizes overlap of stationary lights"
+    },
     "EditorViewport.Commands.ToggleEnvironment": {
-      "source": "Environment"
+      "source": "Toggle Environment"
     },
     "EditorViewport.Commands.ToggleEnvironmentToolTip": {
-      "source": "Toggles environment visibility"
+      "source": "Set the visibility of the preview scene's background."
     },
     "EditorViewport.Commands.ToggleFloor": {
-      "source": "Floor"
+      "source": "Toggle Floor"
     },
     "EditorViewport.Commands.ToggleFloorToolTip": {
-      "source": "Toggles floor visibility"
+      "source": "Set the visibility of the preview scene's floor."
     },
     "EditorViewport.Commands.ToggleGrid": {
       "source": "Grid"
@@ -149,11 +179,23 @@
     "EditorViewport.Commands.ToggleInGameExposureToolTip": {
       "source": "If enabled, uses game settings"
     },
+    "EditorViewport.Commands.TogglePostProcessing": {
+      "source": "Toggle Post Processing"
+    },
+    "EditorViewport.Commands.TogglePostProcessingToolTip": {
+      "source": "Set whether the preview scene includes post processing."
+    },
     "EditorViewport.Commands.ToggleRealTime": {
       "source": "Realtime"
     },
     "EditorViewport.Commands.ToggleRealTimeToolTip": {
       "source": "Toggles real time rendering in this viewport"
+    },
+    "EditorViewport.Commands.ToggleVolumeLightmapSamples": {
+      "source": "Volumetric Lightmap"
+    },
+    "EditorViewport.Commands.ToggleVolumeLightmapSamplesToolTip": {
+      "source": "Shows the samples of the built volumetric lightmap as spheres"
     },
     "EditorViewport.Commands.Top": {
       "source": "Top"
@@ -173,11 +215,59 @@
     "EditorViewport.Commands.UnlitModeToolTip": {
       "source": "Renders the scene with no lights"
     },
+    "EditorViewport.Commands.UseDefaultShowFlags": {
+      "source": "Use Defaults"
+    },
+    "EditorViewport.Commands.UseDefaultShowFlagsToolTip": {
+      "source": "Resets all show flags to default"
+    },
     "EditorViewport.Commands.WireframeMode": {
       "source": "Wireframe View Mode"
     },
     "EditorViewport.Commands.WireframeModeToolTip": {
       "source": "Renders the scene in wireframe"
+    },
+    "EditorViewport.Mode.Selection": {
+      "source": "Selection"
+    },
+    "EditorViewport.PreviewScene.Background": {
+      "source": "Background"
+    },
+    "EditorViewport.PreviewScene.EmptyToolTip": {
+      "source": "Select the Preview Scene Profile for this viewport."
+    },
+    "EditorViewport.PreviewScene.Floor": {
+      "source": "Floor"
+    },
+    "EditorViewport.PreviewScene.MenuLabel": {
+      "source": "Preview Scene"
+    },
+    "EditorViewport.PreviewScene.OptionsHeading": {
+      "source": "Preview Scene Options"
+    },
+    "EditorViewport.PreviewScene.PostProcessing": {
+      "source": "Post Processing"
+    },
+    "EditorViewport.PreviewScene.ProfileKeysToolTip": {
+      "source": "Set this profile as active\nUse {Previous} to navigate to the previous profile\nUse {Next} to navigate to the next profile"
+    },
+    "EditorViewport.PreviewScene.ProfileToolTip": {
+      "source": "Set this profile as active"
+    },
+    "EditorViewport.PreviewScene.ProfilesHeading": {
+      "source": "Preview Scene Profiles"
+    },
+    "EditorViewport.PreviewScene.Settings": {
+      "source": "Preview Scene Settings..."
+    },
+    "EditorViewport.PreviewScene.SettingsToolTip": {
+      "source": "Open the tab that edits the lighting and background profiles."
+    },
+    "EditorViewport.PreviewScene.Tab": {
+      "source": "Preview Scene Settings"
+    },
+    "EditorViewport.PreviewScene.ToolTip": {
+      "source": "Preview Scene: {Profile}"
     },
     "EditorViewport.PreviewSettings.Add": {
       "source": "Add Profile"
@@ -212,6 +302,36 @@
     "EditorViewport.PreviewSettings.Unnamed": {
       "source": "Profile {Number}"
     },
+    "EditorViewport.ShowFlag.ColorGrading": {
+      "source": "Color Grading"
+    },
+    "EditorViewport.ShowFlag.DepthOfField": {
+      "source": "Depth Of Field"
+    },
+    "EditorViewport.ShowFlag.EyeAdaptation": {
+      "source": "Eye Adaptation"
+    },
+    "EditorViewport.ShowFlag.Grain": {
+      "source": "Grain"
+    },
+    "EditorViewport.ShowFlag.LensDistortion": {
+      "source": "Lens Distortion"
+    },
+    "EditorViewport.ShowFlag.LensFlares": {
+      "source": "Lens Flares"
+    },
+    "EditorViewport.ShowFlag.MotionBlur": {
+      "source": "Motion Blur"
+    },
+    "EditorViewport.ShowFlag.SceneColorFringe": {
+      "source": "Scene Color Fringe"
+    },
+    "EditorViewport.ShowFlag.Vignette": {
+      "source": "Vignette"
+    },
+    "EditorViewport.Toolbar.AllShowFlagsHeading": {
+      "source": "All Show Flags"
+    },
     "EditorViewport.Toolbar.CameraSpeed": {
       "source": "Camera Speed"
     },
@@ -239,6 +359,12 @@
     "EditorViewport.Toolbar.MovementHeading": {
       "source": "Movement"
     },
+    "EditorViewport.Toolbar.OptimizationViewmodes": {
+      "source": "Optimization Viewmodes"
+    },
+    "EditorViewport.Toolbar.OptimizationViewmodesToolTip": {
+      "source": "Select optimization visualizer"
+    },
     "EditorViewport.Toolbar.OrthographicHeading": {
       "source": "Orthographic"
     },
@@ -248,8 +374,17 @@
     "EditorViewport.Toolbar.PerspectiveHeading": {
       "source": "Perspective"
     },
+    "EditorViewport.Toolbar.PostProcessingShowFlags": {
+      "source": "Post Processing"
+    },
+    "EditorViewport.Toolbar.PostProcessingShowFlagsToolTip": {
+      "source": "Post process show flags"
+    },
     "EditorViewport.Toolbar.Settings": {
       "source": "Settings"
+    },
+    "EditorViewport.Toolbar.Show": {
+      "source": "Show"
     },
     "EditorViewport.Toolbar.ShowToolTip": {
       "source": "Show flags related to the current viewport"
@@ -269,17 +404,29 @@
     "EditorViewport.Toolbar.VisualizationHeading": {
       "source": "Visualization"
     },
+    "EditorViewport.Toolbar.Visualize": {
+      "source": "Visualize"
+    },
     "EditorViewport.ViewMode.DetailLighting": {
       "source": "Detail Lighting"
     },
     "EditorViewport.ViewMode.LightingOnly": {
       "source": "Lighting Only"
     },
+    "EditorViewport.ViewMode.LightmapDensity": {
+      "source": "Lightmap Density"
+    },
+    "EditorViewport.ViewMode.LightmapTexels": {
+      "source": "Lightmap Texel State"
+    },
     "EditorViewport.ViewMode.Lit": {
       "source": "Lit"
     },
     "EditorViewport.ViewMode.Reflections": {
       "source": "Reflections"
+    },
+    "EditorViewport.ViewMode.StationaryLightOverlap": {
+      "source": "Stationary Light Overlap"
     },
     "EditorViewport.ViewMode.Unlit": {
       "source": "Unlit"
@@ -304,6 +451,42 @@
     },
     "EditorViewport.Visualization.DistanceFieldToolTip": {
       "source": "Select a mode for distance field visualization"
+    },
+    "EditorViewport.Visualization.Layered": {
+      "source": "Layered Surface Visualization"
+    },
+    "EditorViewport.Visualization.LayeredByteCount": {
+      "source": "Bytes per Pixel"
+    },
+    "EditorViewport.Visualization.LayeredByteCountToolTip": {
+      "source": "Colors each pixel by the bytes its surface uses"
+    },
+    "EditorViewport.Visualization.LayeredClosureCount": {
+      "source": "Closure Count"
+    },
+    "EditorViewport.Visualization.LayeredClosureCountToolTip": {
+      "source": "Colors each pixel by the number of its closures"
+    },
+    "EditorViewport.Visualization.LayeredClosures": {
+      "source": "Separate Closures"
+    },
+    "EditorViewport.Visualization.LayeredClosuresToolTip": {
+      "source": "Draws the share of each closure as a tile"
+    },
+    "EditorViewport.Visualization.LayeredProperties": {
+      "source": "Surface Properties"
+    },
+    "EditorViewport.Visualization.LayeredPropertiesToolTip": {
+      "source": "Writes the stored values of the surface under the pointer"
+    },
+    "EditorViewport.Visualization.LayeredStorageKind": {
+      "source": "Storage"
+    },
+    "EditorViewport.Visualization.LayeredStorageKindToolTip": {
+      "source": "Draws a color for each way a surface is stored"
+    },
+    "EditorViewport.Visualization.LayeredToolTip": {
+      "source": "Select a mode for layered surface visualization"
     },
     "EditorViewport.Visualization.Polyte": {
       "source": "Polyte Visualization"
@@ -472,6 +655,72 @@
     },
     "EditorViewport.Visualization.RadiaToolTip": {
       "source": "Select a mode for Radia visualization"
+    },
+    "EditorViewport.Visualization.RayScene": {
+      "source": "Ray Scene Visualization"
+    },
+    "EditorViewport.Visualization.RaySceneDistance": {
+      "source": "Distance"
+    },
+    "EditorViewport.Visualization.RaySceneDistanceToolTip": {
+      "source": "Shows how far the camera rays travel"
+    },
+    "EditorViewport.Visualization.RaySceneInstances": {
+      "source": "Instances"
+    },
+    "EditorViewport.Visualization.RaySceneInstancesToolTip": {
+      "source": "Draws a color for each instance"
+    },
+    "EditorViewport.Visualization.RaySceneMasks": {
+      "source": "Section Kinds"
+    },
+    "EditorViewport.Visualization.RaySceneMasksToolTip": {
+      "source": "Shows opaque sections in gray, masked in green and translucent in blue, with back faces tinted red"
+    },
+    "EditorViewport.Visualization.RaySceneNormals": {
+      "source": "Normals"
+    },
+    "EditorViewport.Visualization.RaySceneNormalsToolTip": {
+      "source": "Draws the normals of the triangles the camera rays hit"
+    },
+    "EditorViewport.Visualization.RaySceneSurfaceDiffuse": {
+      "source": "Diffuse Color at Hits"
+    },
+    "EditorViewport.Visualization.RaySceneSurfaceDiffuseToolTip": {
+      "source": "Shows the diffuse color of the materials where the camera rays hit"
+    },
+    "EditorViewport.Visualization.RaySceneSurfaceEmissive": {
+      "source": "Emissive Color at Hits"
+    },
+    "EditorViewport.Visualization.RaySceneSurfaceEmissiveToolTip": {
+      "source": "Shows the light the materials give off where the camera rays hit"
+    },
+    "EditorViewport.Visualization.RaySceneSurfaceNormal": {
+      "source": "Material Normals at Hits"
+    },
+    "EditorViewport.Visualization.RaySceneSurfaceNormalToolTip": {
+      "source": "Shows the normals the materials give where the camera rays hit"
+    },
+    "EditorViewport.Visualization.RaySceneSurfaceRoughness": {
+      "source": "Roughness at Hits"
+    },
+    "EditorViewport.Visualization.RaySceneSurfaceRoughnessToolTip": {
+      "source": "Shows the roughness of the materials where the camera rays hit"
+    },
+    "EditorViewport.Visualization.RaySceneSurfaceSpecular": {
+      "source": "Specular Color at Hits"
+    },
+    "EditorViewport.Visualization.RaySceneSurfaceSpecularToolTip": {
+      "source": "Shows the specular color of the materials where the camera rays hit"
+    },
+    "EditorViewport.Visualization.RaySceneToolTip": {
+      "source": "Select a mode for ray tracing scene visualization"
+    },
+    "EditorViewport.Visualization.RaySceneTriangles": {
+      "source": "Triangles"
+    },
+    "EditorViewport.Visualization.RaySceneTrianglesToolTip": {
+      "source": "Draws a color for each triangle"
     }
   }
 }

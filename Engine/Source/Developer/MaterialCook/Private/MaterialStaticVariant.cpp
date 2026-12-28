@@ -1,15 +1,18 @@
 #include "MaterialCookLog.h"
 #include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Text/NamePool.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
 #include <Material/MaterialStaticVariantRule.h>
 #include <Material/MaterialInstanceParameters.h>
+#include <MaterialCook/MaterialCookGatherContext.h>
 #include <MaterialCook/MaterialLayerResolve.h>
 #include <MaterialCook/MaterialStaticVariant.h>
 #include <MaterialSchema/ParameterKey.h>
+#include <MaterialSchema/StaticLayerWeightOverride.h>
 #include <MaterialSchema/VertexInputUsage.h>
 #include <Object/ObjectRegistry.h>
 
@@ -26,12 +29,20 @@ struct ParentChain {
 };
 
 Result<void> BuildParents(ObjectRegistry& registry, const ObjectAccessContext& access,
-                          ObjectHandle parent, AssetId self, ParentChain& out) noexcept {
+                          ObjectHandle parent, AssetId self, CookDependencyOpener* opener,
+                          ParentChain& out) noexcept {
     ObjectHandle current = parent;
     for (usize step = 0; step <= MaxMaterialInstanceChain; ++step) {
         if (current.IsNull()) {
             return Result<void>::Failure(ErrorCode::NotFound);
         }
+
+        auto followed = FollowMaterialAsset(opener, current);
+        if (!followed) {
+            return Result<void>::Failure(followed.Error());
+        }
+
+        current = followed.Value();
 
         if (auto root = registry.Resolve<Material>(access, current)) {
             out.root = current;
@@ -88,6 +99,7 @@ void ApplyTraitOverrides(const material::MaterialTraitOverrides& from,
     apply(from.displacementFadeEndSizePixels, to.displacement.fadeEndSizePixels);
     apply(from.maxWorldPositionOffset, to.maxWorldPositionOffset);
     apply(from.surfaceCacheSharing, to.surfaceCacheSharing);
+    apply(from.refractionDepthBias, to.refractionDepthBias);
     apply(from.blendableLocation, to.postProcess.location);
     apply(from.blendablePriority, to.postProcess.priority);
 }
@@ -177,12 +189,41 @@ Result<void> AddStatics(const MaterialInstance& from,
     return Result<void>::Success();
 }
 
+// 인스턴스 하나의 칠 layer weight 목록을 정규형으로 담는다. 이름마다 합치지 않는다: 조합의 일부만
+// 부모에서 오면 weightmap 번호가 서로 맞지 않는다(지형 14.6.2절).
+Result<void> TakeLayerWeights(NamePool& names, const MaterialInstance& from,
+                              Array<material::MaterialStaticLayerWeight>& out) noexcept {
+    for (usize index = 0; index < from.staticLayerWeights.Size(); ++index) {
+        const material::StaticLayerWeightOverride& item = from.staticLayerWeights[index];
+        if (item.layerName.IsNone()) {
+            Log::Error(LogMaterialCook,
+                       "Material instance {Asset}: static layer weight {Index} has no layer name",
+                       from.Id(), static_cast<uint64>(index));
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        auto name = names.Acquire(item.layerName);
+        if (!name) {
+            return Result<void>::Failure(name.Error());
+        }
+
+        if (auto added =
+                material::AddStaticLayerWeight(name.Value().View(), item.weightmapIndex, out);
+            !added) {
+            return added;
+        }
+    }
+
+    return material::NormalizeStaticLayerWeights(out);
+}
+
 } // namespace
 
 Result<void> ResolveMaterialStaticVariantInputs(ObjectRegistry& registry,
                                                 const ObjectAccessContext& access,
                                                 ObjectHandle instance,
-                                                MaterialStaticVariantInputs& out) noexcept {
+                                                MaterialStaticVariantInputs& out,
+                                                CookDependencyOpener* opener) noexcept {
     out.root = ObjectHandle{};
     out.traits = material::MaterialTraitsDesc{};
     out.statics.Clear();
@@ -190,6 +231,7 @@ Result<void> ResolveMaterialStaticVariantInputs(ObjectRegistry& registry,
     out.removedVertexInputs.Clear();
     out.layers.Clear();
     out.overridesLayers = false;
+    out.layerWeights.Clear();
     if (instance.IsNull()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -211,7 +253,7 @@ Result<void> ResolveMaterialStaticVariantInputs(ObjectRegistry& registry,
         }
 
         if (auto built = BuildParents(registry, access, value.Value()->parent.Handle(),
-                                      value.Value()->Id(), parents);
+                                      value.Value()->Id(), opener, parents);
             !built) {
             return built;
         }
@@ -255,6 +297,13 @@ Result<void> ResolveMaterialStaticVariantInputs(ObjectRegistry& registry,
         if (auto decided = AddUsageDecisions(value.Value()->traitOverrides, out); !decided) {
             return decided;
         }
+
+        if (out.layerWeights.IsEmpty() && !value.Value()->staticLayerWeights.IsEmpty()) {
+            if (auto taken = TakeLayerWeights(*registry.Names(), *value.Value(), out.layerWeights);
+                !taken) {
+                return taken;
+            }
+        }
     }
 
     // 루트 → 잎: trait는 나중 것(잎 쪽)이 덮는다.
@@ -273,14 +322,14 @@ Result<void> ResolveMaterialStaticVariantInputs(ObjectRegistry& registry,
     }
 
     // 유효 레이어 스택과 루트 기본 목록과 다른가다(12.10절 MS7a 1·3항).
-    auto layered = ResolveMaterialLayerStack(registry, access, instance, out.layers);
+    auto layered = ResolveMaterialLayerStack(registry, access, instance, out.layers, opener);
     if (!layered) {
         return Result<void>::Failure(layered.Error());
     }
 
     if (layered.Value()) {
         Array<material::MaterialLayerOverride> rootLayers(out.layers.GetAllocator());
-        auto rooted = ResolveMaterialLayerStack(registry, access, parents.root, rootLayers);
+        auto rooted = ResolveMaterialLayerStack(registry, access, parents.root, rootLayers, opener);
         if (!rooted) {
             return Result<void>::Failure(rooted.Error());
         }
@@ -314,7 +363,8 @@ Result<bool> IsMaterialStaticVariant(ObjectRegistry& registry, const ObjectAcces
 
     // 사슬 끝에 루트가 있어야 한다(없으면 NotFound — 처리기는 변형이 아닌 것으로 쓴다).
     ParentChain chain;
-    if (auto built = BuildParents(registry, access, self.parent.Handle(), self.Id(), chain);
+    if (auto built =
+            BuildParents(registry, access, self.parent.Handle(), self.Id(), nullptr, chain);
         !built) {
         return Result<bool>::Failure(built.Error());
     }

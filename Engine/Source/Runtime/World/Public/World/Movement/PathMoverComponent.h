@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
 #include <Meta/Annotations.h>
 #include <Object/Event.h>
@@ -40,6 +41,10 @@ struct PathControlPoint {
 // Docs/Design/ComponentCatalog CD6, 동작은 Docs/Design/EngineRuntime 26.6절·34.4절). sweep이면 막는
 // 것에 닿아 동작에 따라 멈추거나 되돌아가고, pauseOnImpact면 막힌 동안 기다렸다가(pathWaitBegan)
 // 비키면 이어 간다(pathWaitEnded).
+//
+// 경로의 어디까지 갔는지는 복제하지 않는다. 서버가 위치를 정하는 동안(IsUpdatedMovedByServer)에는
+// 옮기지 않고, 서버가 놓으면 이쪽은 그 자리를 시작으로 경로를 처음부터 간다. 이어서 움직이게 하려면
+// 게임이 진행을 복제하거나 놓기 전에 멈춘다.
 //
 // 사용 예(Actor OnAwake):
 //   auto mover = GetWorld().AddComponent<PathMoverComponent>(Handle());
@@ -114,7 +119,7 @@ public:
     }
 
     void SetForceSubStepping(bool force) noexcept {
-        forceSubStepping_ = force;
+        ChangeField(&PathMoverComponent::AssignForceSubStepping, force);
     }
 
     double MaxSimulationTimeStep() const noexcept {
@@ -135,7 +140,7 @@ public:
     }
 
     void SetPauseOnImpact(bool pause) noexcept {
-        pauseOnImpact_ = pause;
+        ChangeField(&PathMoverComponent::AssignPauseOnImpact, pause);
     }
 
     // 이동을 sweep하는지다(끄면 겹침 갱신만 하고 지난다).
@@ -144,7 +149,7 @@ public:
     }
 
     void SetSweep(bool sweep) noexcept {
-        sweep_ = sweep;
+        ChangeField(&PathMoverComponent::AssignSweep, sweep);
     }
 
     // 대상 body를 옮기는 방식이다(UE TeleportType — 기본 None).
@@ -161,7 +166,7 @@ public:
     }
 
     void SetCheckIfStillInWorld(bool check) noexcept {
-        checkIfStillInWorld_ = check;
+        ChangeField(&PathMoverComponent::AssignCheckIfStillInWorld, check);
     }
 
     // --- 상태 ---
@@ -250,7 +255,17 @@ protected:
         (void)time;
     }
 
+#if ROCKS_WITH_EDITOR_DATA
+    Result<void> SettleEditedField(Guid field) noexcept override;
+#endif
+
 private:
+    // 구간 길이는 대상 위치를 읽으므로 다음 Tick에 다시 잰다(UE PostEditChangeProperty →
+    // UpdateControlPoints).
+    void OnControlPointsAssigned() noexcept {
+        controlPointsEdited_ = true;
+    }
+
     // hook을 부르고 같은 이벤트를 낸다(World 장부 밖이면 이벤트 없음).
     void NotifyPathReverse(const HitResult& hit, float time) noexcept;
     void NotifyPathStop(const HitResult& hit, float time) noexcept;
@@ -269,41 +284,58 @@ private:
     };
 
     void UpdateControlPoints() noexcept;
+    // 서버가 옮기다 놓은 대상이 있는 자리에서 경로를 잇는다.
+    void ContinueFromHere() noexcept;
+    // 지금 자리에서 가장 가까운 경로 위 점의 시간이다. 같으면 앞의 것이다.
+    float NearestPathTime() const noexcept;
+    // 구간 index의 두 끝의 월드 위치다. 마지막 점이면 둘이 같다.
+    void SegmentEnds(usize index, Vec3d& begin, Vec3d& end) const noexcept;
     float CalculateNewTime(float timeNow, float delta, const HitResult& hit, bool& stopped,
                            float& timeRemainder) noexcept;
     double SimulationTimeStep(double remainingSeconds, int32 iteration) const noexcept;
 
-    ROCKS_PROPERTY(ReadOnly, Name = "controlPoints", Edit, Category = "Control",
-                   Help = "Points the component moves through.")
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnControlPointsAssigned", Name = "controlPoints",
+                   Edit, Category = "Control", Help = "Points the component moves through.")
     Array<PathControlPoint> controlPoints_;
-    ROCKS_PROPERTY(ReadOnly, Name = "duration", Edit, Category = "Control", Min = 0.1,
+    ROCKS_SETTER(AssignControlPoints, controlPoints_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "duration", Edit, Category = "Control", Min = 0.1,
                    Units = "Seconds", Help = "Time to move through all control points.")
     float duration_ = DefaultDuration;
-    ROCKS_PROPERTY(ReadOnly, Name = "behaviour", Edit, Category = "Behaviour",
+    ROCKS_SETTER(AssignDuration, duration_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "behaviour", Edit, Category = "Behaviour",
                    DisplayName = "Behaviour Type", Help = "What happens at the end of the path.")
     PathMoverBehaviour behaviour_ = PathMoverBehaviour::OneShot;
-    ROCKS_PROPERTY(ReadOnly, Name = "pauseOnImpact", Edit, Category = "Behaviour",
+    ROCKS_SETTER(AssignBehaviour, behaviour_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "pauseOnImpact", Edit, Category = "Behaviour",
                    Help = "Pause when hitting something.")
     bool pauseOnImpact_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "sweep", Edit, Category = "Behaviour",
+    ROCKS_SETTER(AssignPauseOnImpact, pauseOnImpact_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "sweep", Edit, Category = "Behaviour",
                    Help = "Sweep when moving.")
     bool sweep_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "teleportType", Edit, Category = "Behaviour",
+    ROCKS_SETTER(AssignSweep, sweep_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "teleportType", Edit, Category = "Behaviour",
                    Help = "Teleport mode used when moving.")
     TeleportMode teleportType_ = TeleportMode::None;
-    ROCKS_PROPERTY(ReadOnly, Name = "checkIfStillInWorld", Edit, Category = "Behaviour",
+    ROCKS_SETTER(AssignTeleportType, teleportType_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "checkIfStillInWorld", Edit, Category = "Behaviour",
                    Help = "Stop when the component leaves the world bounds.")
     bool checkIfStillInWorld_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "forceSubStepping", Edit, Category = "Simulation",
+    ROCKS_SETTER(AssignCheckIfStillInWorld, checkIfStillInWorld_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "forceSubStepping", Edit, Category = "Simulation",
                    Help = "Always split the movement into substeps.")
     bool forceSubStepping_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "maxSimulationTimeStep", Edit, Category = "Simulation",
+    ROCKS_SETTER(AssignForceSubStepping, forceSubStepping_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "maxSimulationTimeStep", Edit, Category = "Simulation",
                    Min = 0.0166, Max = 0.5, Units = "Seconds",
                    Help = "Largest time step of one substep.")
     double maxSimulationTimeStep_ = DefaultMaxSimulationTimeStep;
-    ROCKS_PROPERTY(ReadOnly, Name = "maxSimulationIterations", Edit, Category = "Simulation",
-                   Min = 1, Max = 25, Help = "Largest number of substeps per tick.")
+    ROCKS_SETTER(AssignMaxSimulationTimeStep, maxSimulationTimeStep_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "maxSimulationIterations", Edit,
+                   Category = "Simulation", Min = 1, Max = 25,
+                   Help = "Largest number of substeps per tick.")
     int32 maxSimulationIterations_ = DefaultMaxSimulationIterations;
+    ROCKS_SETTER(AssignMaxSimulationIterations, maxSimulationIterations_)
     ROCKS_PROPERTY(ReadOnly, Name = "speedMultiplier") float speedMultiplier_ = 0.0f;
     ROCKS_NATIVE() Array<Segment> segments_;
     ROCKS_NATIVE() Vec3d startLocation_;
@@ -314,6 +346,10 @@ private:
     ROCKS_NATIVE() bool stopped_ = false;
     ROCKS_NATIVE() bool waiting_ = false;
     ROCKS_NATIVE() bool pointsFinalized_ = false;
+    // 편집한 점이 다음 Tick의 구간 계산을 기다린다.
+    ROCKS_NATIVE() bool controlPointsEdited_ = false;
+    // 서버가 대상을 옮기는 동안 경로를 따라가지 못했다.
+    ROCKS_NATIVE() bool heldByServer_ = false;
 };
 
 } // namespace rocks

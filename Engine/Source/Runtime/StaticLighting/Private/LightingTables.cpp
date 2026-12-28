@@ -3,6 +3,7 @@
 
 #include <Base/NumericLimits.h>
 #include <GraphicsTypes/PixelFormat.h>
+#include <StaticLighting/Volume/VolumeBrickAtlas.h>
 
 namespace rocks::static_lighting {
 
@@ -94,7 +95,8 @@ bool VolumeBrickLayersEmpty(const VolumeLightmapData& data) noexcept {
     return empty;
 }
 
-// 하위 레벨 자료의 벽돌마다의 색인 자리가 차원 안이고, 벽돌보다 많지 않은가다.
+// 하위 레벨 자료의 벽돌마다의 색인 자리가 차원 안이고, 벽돌보다 많지 않고, (z, y, x) 순으로 겹치지
+// 않는가다(렌더러가 칸을 이진 탐색한다 — Docs/Design/Ignis 14.17.7절).
 bool VolumeBrickPositionsValid(const VolumeLightmapData& data, int64 paddedBrickSize) noexcept {
     const uint64 bricks = static_cast<uint64>(data.brickDataDimensions.x / paddedBrickSize) *
                           static_cast<uint64>(data.brickDataDimensions.y / paddedBrickSize) *
@@ -103,13 +105,17 @@ bool VolumeBrickPositionsValid(const VolumeLightmapData& data, int64 paddedBrick
         return false;
     }
 
+    const IntVec3* last = nullptr;
     for (const IntVec3& position : data.subLevelBrickPositions) {
         if (position.x < 0 || position.y < 0 || position.z < 0 ||
             position.x >= data.indirectionDimensions.x ||
             position.y >= data.indirectionDimensions.y ||
-            position.z >= data.indirectionDimensions.z) {
+            position.z >= data.indirectionDimensions.z ||
+            (last != nullptr && !VolumeBrickPositionLess(*last, position))) {
             return false;
         }
+
+        last = &position;
     }
 
     return true;
@@ -179,6 +185,14 @@ bool DepthMapValid(const StaticShadowDepthMap& map) noexcept {
 }
 
 } // namespace lighting_tables
+
+bool VolumeLayerBytes(const IntVec3& dimensions, graphics::PixelFormat format,
+                      uint64& bytes) noexcept {
+    uint64 texels = 0;
+    return lighting_tables::VolumeTexelCount(dimensions, texels) &&
+           lighting_tables::LevelLightingMultiply(
+               texels, graphics::GetPixelFormatInfo(format).blockBytes, bytes);
+}
 
 bool LightingTablesValid(usize atlases, Span<const LightmapInstanceEntry> instances,
                          Span<const LightBakeLightEntry> lights,

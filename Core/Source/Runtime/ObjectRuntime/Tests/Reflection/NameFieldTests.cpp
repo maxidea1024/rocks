@@ -1,5 +1,6 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/NamePool.h>
+#include <Object/FieldValueSame.h>
 #include <Object/GeneratedFieldCodec.h>
 #include <Object/NameField.h>
 #include <Platform/Fatal.h>
@@ -267,7 +268,12 @@ TEST(NameField_TextChecksLengthBeforeNfcAndPropagateAllocationFailure) {
     CHECK(failing.attempts == 0);
     CHECK(TextError("Socket_7", failing) == ErrorCode::None);
     CHECK(failing.attempts == 0);
-    CHECK(TextError("e\xCC\x81", failing) == ErrorCode::OutOfMemory);
+    // 짧은 글자의 판정은 할당하지 않는다. 판정할 글이 스택 자리보다 길 때만 할당한다.
+    CHECK(TextError("e\xCC\x81", failing) == ErrorCode::InvalidArgument);
+    CHECK(failing.attempts == 0);
+    const Array<char> decomposed = Repeat(allocator, "e\xCC\x81", 400);
+    CHECK(TextError(ViewOf(decomposed), allocator) == ErrorCode::InvalidArgument);
+    CHECK(TextError(ViewOf(decomposed), failing) == ErrorCode::OutOfMemory);
     CHECK(failing.attempts != 0);
 }
 
@@ -350,6 +356,13 @@ TEST(NameField_ValueConversionAndWire) {
         REQUIRE(detail::CopyFieldValue(token, copied));
         CHECK(copied.kind == ValueKind::Name && copied.name == token &&
               copied.name.displayId == token.displayId);
+
+        // 대소문자만 다른 이름은 같은 이름이지만 같은 값은 아니다. 편집이 그 변화를 써야 한다.
+        const Name other = Intern(pool, "GRIP");
+        FieldValue recased(allocator);
+        REQUIRE(detail::CopyFieldValue(other, recased));
+        CHECK(other == token && SameFieldValue(copied, copied));
+        CHECK(!SameFieldValue(copied, recased));
 
         Name target{};
         REQUIRE(detail::WriteTargetValue<ValueKind::Name>(target, copied));

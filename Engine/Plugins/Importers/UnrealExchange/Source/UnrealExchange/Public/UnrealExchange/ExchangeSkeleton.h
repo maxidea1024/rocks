@@ -6,6 +6,7 @@
 #include <Core/Text/Json.h>
 #include <Core/Text/String.h>
 #include <Object/ObjectRegistry.h>
+#include <UnrealExchange/ExchangeCurveInfos.h>
 #include <UnrealExchange/ExchangeMeshSource.h>
 #include <UnrealExchange/ExchangeSettings.h>
 
@@ -45,7 +46,7 @@ public:
     //
     // 경고: 번역의 UnsupportedSetting(detail = 표 행 번호, 모르는 키 ExchangeUnknownSettingDetail),
     // 커브 메타데이터가 아닌 AssetUserData(detail = AssetUserData 행), 이름이 None인 슬롯
-    // 그룹·슬롯(SlotGroups 행), BlendMask 방식이거나 고친 항목이 있는 블렌드 프로필마다
+    // 그룹·슬롯(SlotGroups 행), 고친 항목이 있는 블렌드 프로필마다
     // BlendProfiles 행(key = 프로필 이름 — 21.8절).
     //
     // 오류(failure.code·detail): 호출 계약(asset·registry 없음, 스켈레톤이 아님, 두 번 부름)
@@ -63,8 +64,7 @@ public:
     }
 
 private:
-    // 커브 하나의 연결 본 범위(linkedBones_ 안) 또는 슬롯 그룹 하나의 슬롯 범위(slots_ 안),
-    // 블렌드 프로필 하나의 본 범위(blendScales_ 안)다.
+    // 슬롯 그룹 하나의 슬롯 범위(slots_ 안) 또는 블렌드 프로필 하나의 본 범위(blendScales_ 안)다.
     struct NameRange {
         usize start = 0;
         usize count = 0;
@@ -79,9 +79,7 @@ private:
     Array<BoneTranslationRetarget> retargetModes_;
     Array<SkeletonImportVirtualBone> virtualBones_;
     Array<SkeletonImportSocket> sockets_;
-    Array<SkeletonImportCurve> curves_;
-    Array<NameRange> curveBones_;
-    Array<StringView> linkedBones_;
+    ExchangeCurveInfos curves_;
     Array<SkeletonImportSlotGroup> slotGroups_;
     Array<NameRange> groupSlots_;
     Array<StringView> slots_;

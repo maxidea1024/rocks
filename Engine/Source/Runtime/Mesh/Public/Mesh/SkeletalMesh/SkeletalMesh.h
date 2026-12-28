@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Animation/AnimationGraphBase.h>
 #include <Animation/BoneHierarchy.h>
 #include <Animation/Skeleton.h>
 #include <AssetRuntime/PerPlatformInt32.h>
@@ -51,8 +52,8 @@ public:
 #if ROCKS_WITH_EDITOR_DATA
           contentSources(allocator), sourceLods(allocator), sectionInfo(allocator),
 #endif
-          materialSlots(allocator), sockets(allocator), skinWeightProfiles(allocator),
-          minLod(allocator), renderData(allocator) {
+          materialSlots(allocator), sockets(allocator), curves(allocator),
+          skinWeightProfiles(allocator), minLod(allocator), renderData(allocator) {
     }
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -75,6 +76,18 @@ public:
     // 뼈 body·constraint 에셋이다(UE PhysicsAsset — Hard, PhysicsModule 9.3절). 비면 컴포넌트가
     // 뼈 물리 상태를 만들지 않는다. 컴포넌트 override가 있으면 그것이 앞선다.
     ROCKS_PROPERTY(Edit, Category = "Physics") ObjectRef<PhysicsAsset> physicsAsset;
+    // 이 메시를 쓰는 모든 컴포넌트에서 재생이 끝난 pose를 고치는 애니메이션 그래프다(UE
+    // PostProcessAnimBlueprint — Hard, Docs/Design/AnimationGraph 19.9절). 입력 pose 노드가 하나
+    // 있어야 한다. 컴포넌트에 넣은 것이 있으면 그것이 앞선다.
+    ROCKS_PROPERTY(Edit, Category = "Animation",
+                   Help = "Animation graph that adjusts the final pose of every component that "
+                          "uses this mesh. It needs exactly one Input Pose node.")
+    ObjectRef<AnimationGraphBase> postProcessGraph;
+    // 후처리 그래프가 도는 마지막 LOD다(UE PostProcessAnimGraphLODThreshold). −1이면 늘 돈다.
+    // 컴포넌트에 넣은 그래프에도 걸린다.
+    ROCKS_PROPERTY(Edit, Category = "Animation", DisplayName = "Post Process Maximum LOD", Min = -1,
+                   Help = "Last LOD at which the post process graph runs. -1 runs it at every LOD.")
+    int32 postProcessMaxLod = -1;
     // per-poly 충돌 소스를 둘지다(UE bEnablePerPolyCollision — ContainsPhysicsTriMeshData). 참이면
     // 로드 사본이 LOD 0 삼각형·영향을 읽고, per-poly 컴포넌트가 그것으로 물리 상태를 만든다
     // (PhysicsModule 9.9.1절).
@@ -88,6 +101,9 @@ public:
 #if ROCKS_WITH_EDITOR_DATA
     // 형상과 스킨 가중치를 따로 읽은 파일이다(Docs/Design/MeshEditor 11장 — 쿠킹 키에 넣지 않는다).
     ROCKS_PROPERTY(EditorOnly) SkeletalMeshContentSources contentSources;
+    // 메시 편집기가 그리는 본의 크기(cm)다(UE BoneDrawSize — Docs/Design/MeshEditor 17.5절 5). 쿠킹
+    // 키에 넣지 않는다.
+    ROCKS_PROPERTY(EditorOnly) float boneDrawSize = 1.0f;
     // 원본 LOD다(UE SourceModels·LODInfo는 쿠킹에 남지만 Rocks는 런타임 값을 쿠킹 LOD로 굽는다
     // — 6.7.1절 3).
     ROCKS_PROPERTY(EditorOnly, Edit, Category = "LOD Settings", DisplayName = "LODs", FixedSize)
@@ -108,6 +124,9 @@ public:
     StructRefArray<MeshMaterialSlot> materialSlots;
     // 메시 전용 소켓이다(스켈레톤 소켓과 합쳐 쓴다 — UE USkeletalMesh::Sockets).
     ROCKS_PROPERTY() Array<BoneSocket> sockets;
+    // 메시의 커브 정보다(UE는 메시의 UAnimCurveMetaData). 런타임은 morph 표시를 스켈레톤의 것과
+    // 합친다. 메시 편집기의 Anim Curves 탭이 고친다(Docs/Design/MeshEditor 17.11절).
+    ROCKS_PROPERTY() Array<SkeletonCurveInfo> curves;
     ROCKS_PROPERTY(Edit, Category = "Skin Weights", FixedSize, NoReset)
     Array<SkinWeightProfileInfo> skinWeightProfiles;
     // bounds 확장이다(cm — 확장 bounds는 SkeletalMeshExtendedBounds가 계산한다).

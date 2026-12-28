@@ -1,4 +1,5 @@
 #include "MaterialBuiltinNodes.h"
+#include "MaterialNodeTitles.h"
 
 #include <MaterialSchema/Nodes/Coordinates/LocalPositionProperties.generated.h>
 #include <MaterialSchema/Nodes/Coordinates/LocalPositionProperties.h>
@@ -90,16 +91,19 @@ constexpr MaterialPinDefinition XrPassthroughCameraUvPins[] = {
 
 constexpr MaterialNodeDefinition CoordinatesDefinitions[] = {
     MaterialNode("Material.TextureCoordinate")
+        .Title(&TextureCoordinateTitle)
         .Properties(&GeneratedType<TextureCoordinateProperties>::Schema)
         .Pins(TextureCoordinatePins)
         .Menu("Texture Coordinate", "Coordinates", "Coordinates", "Texture Coordinate.")
         .Features(ToMask(MaterialContextFeature::Vertex)),
     MaterialNode("Material.WorldPosition")
+        .Title(&WorldPositionTitle)
         .Properties(&GeneratedType<WorldPositionProperties>::Schema)
         .Pins(WorldPositionPins)
         .Menu("World Position", "Coordinates", "Coordinates", "World Position.")
         .Features(ToMask(MaterialContextFeature::Vertex)),
     MaterialNode("Material.LocalPosition")
+        .Title(&LocalPositionTitle)
         .Properties(&GeneratedType<LocalPositionProperties>::Schema)
         .Pins(LocalPositionPins)
         .Menu("Local Position", "Coordinates", "Coordinates", "Local Position.")
@@ -136,6 +140,7 @@ constexpr MaterialNodeDefinition CoordinatesDefinitions[] = {
         .Menu("Truncate World Position", "Coordinates", "Coordinates TruncateLWC",
               "Truncate World Position."),
     MaterialNode("Material.LightmapUvs")
+        .Preview(MaterialNodePreviewMode::Hidden)
         .Pins(LightmapUvsPins)
         .Menu("LightmapUVs", "Coordinates", "Coordinates LightmapUVs",
               "Lightmap UVs of the object in the base pass, and (0, 0) in every other pass or "

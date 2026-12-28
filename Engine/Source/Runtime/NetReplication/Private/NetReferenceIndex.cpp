@@ -90,6 +90,7 @@ Result<void> NetReferenceIndex::TryAdd(const NetReferenceUser& user,
     firstOfState = at;
     ++count_;
     missing_ += target.missing ? 1 : 0;
+    missingPlaced_ += target.missing && target.placed ? 1 : 0;
     return Result<void>::Success();
 }
 
@@ -150,6 +151,8 @@ void NetReferenceIndex::Release(uint32 at) noexcept {
 
     --count_;
     missing_ -= node.target.missing ? 1 : 0;
+    missingPlaced_ -= node.target.missing && node.target.placed ? 1 : 0;
+    node.target.missing = false; // VisitLastingMissing은 빈 node도 지난다
     node.nextOfState = firstFree_;
     firstFree_ = at;
 }
@@ -161,6 +164,7 @@ void NetReferenceIndex::Clear() noexcept {
     firstFree_ = None;
     count_ = 0;
     missing_ = 0;
+    missingPlaced_ = 0;
 }
 
 } // namespace rocks::net

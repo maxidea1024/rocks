@@ -2,6 +2,7 @@
 #include "MaterialParameterValues.h"
 
 #include "MaterialDynamicPins.h"
+#include "MaterialNodeTitles.h"
 #include <MaterialSchema/Nodes/Texture/AntialiasedTextureMaskProperties.generated.h>
 #include <MaterialSchema/Nodes/Texture/AntialiasedTextureMaskProperties.h>
 #include <MaterialSchema/Nodes/Texture/ParticleSubUvProperties.generated.h>
@@ -291,11 +292,13 @@ constexpr MaterialPinDefinition PathTracingBufferTexturePins[] = {
 
 constexpr MaterialNodeDefinition TextureDefinitions[] = {
     MaterialNode("Material.TextureObject")
+        .Preview(MaterialNodePreviewMode::Expanded)
         .AssetReferences(TextureReference)
         .Properties(&GeneratedType<TextureObjectProperties>::Schema)
         .DynamicPins(&TextureObjectOutputPins<TextureObjectProperties>)
         .Menu("Texture Object", "Texture", "Texture Functions", "Texture Object."),
     MaterialNode("Material.TextureObjectParameter")
+        .Preview(MaterialNodePreviewMode::Expanded)
         .ParameterValue(&TextureParameterValue)
         .AssetReferences(TextureReference)
         .Properties(&GeneratedType<TextureObjectParameterProperties>::Schema,
@@ -308,12 +311,14 @@ constexpr MaterialNodeDefinition TextureDefinitions[] = {
             "texture parameters without actually putting the parameter in the function.")
         .Flags(MaterialNodeFlags::Parameter),
     MaterialNode("Material.TextureSample")
+        .Preview(MaterialNodePreviewMode::Expanded)
         .AssetReferences(TextureReference)
         .Properties(&GeneratedType<TextureSampleProperties>::Schema)
         .Pins(TextureSamplePins)
         .DynamicPins(&TextureSampleMipPins<TextureSampleProperties>)
         .Menu("Texture Sample", "Texture", "Texture", "Texture Sample."),
     MaterialNode("Material.TextureSampleParameter2D")
+        .Preview(MaterialNodePreviewMode::Expanded)
         .ParameterValue(&TextureParameterValue)
         .AssetReferences(TextureReference)
         .Properties(&GeneratedType<TextureSampleParameter2DProperties>::Schema,
@@ -323,6 +328,7 @@ constexpr MaterialNodeDefinition TextureDefinitions[] = {
         .Menu("Param2D", "Texture", "Texture Parameters", "Param2D.")
         .Flags(MaterialNodeFlags::Parameter),
     MaterialNode("Material.TextureSampleParameter2DArray")
+        .Preview(MaterialNodePreviewMode::Expanded)
         .ParameterValue(&TextureParameterValue)
         .AssetReferences(TextureReference)
         .Properties(&GeneratedType<TextureSampleParameter2DArrayProperties>::Schema,
@@ -332,6 +338,7 @@ constexpr MaterialNodeDefinition TextureDefinitions[] = {
         .Menu("Param2DArray", "Texture", "Texture Parameters", "Param2DArray.")
         .Flags(MaterialNodeFlags::Parameter),
     MaterialNode("Material.TextureSampleParameterCube")
+        .Preview(MaterialNodePreviewMode::Expanded)
         .ParameterValue(&TextureParameterValue)
         .AssetReferences(TextureReference)
         .Properties(&GeneratedType<TextureSampleParameterCubeProperties>::Schema,
@@ -341,6 +348,7 @@ constexpr MaterialNodeDefinition TextureDefinitions[] = {
         .Menu("ParamCube", "Texture", "Texture Parameters", "ParamCube.")
         .Flags(MaterialNodeFlags::Parameter),
     MaterialNode("Material.TextureSampleParameterCubeArray")
+        .Preview(MaterialNodePreviewMode::Expanded)
         .ParameterValue(&TextureParameterValue)
         .AssetReferences(TextureReference)
         .Properties(&GeneratedType<TextureSampleParameterCubeArrayProperties>::Schema,
@@ -350,6 +358,7 @@ constexpr MaterialNodeDefinition TextureDefinitions[] = {
         .Menu("ParamCubeArray", "Texture", "Texture Parameters", "ParamCubeArray.")
         .Flags(MaterialNodeFlags::Parameter),
     MaterialNode("Material.TextureSampleParameterVolume")
+        .Preview(MaterialNodePreviewMode::Expanded)
         .ParameterValue(&TextureParameterValue)
         .AssetReferences(TextureReference)
         .Properties(&GeneratedType<TextureSampleParameterVolumeProperties>::Schema,
@@ -359,6 +368,7 @@ constexpr MaterialNodeDefinition TextureDefinitions[] = {
         .Menu("ParamVolume", "Texture", "Texture Parameters", "ParamVolume.")
         .Flags(MaterialNodeFlags::Parameter),
     MaterialNode("Material.TextureSampleParameterSubUv")
+        .Preview(MaterialNodePreviewMode::Expanded)
         .ParameterValue(&TextureParameterValue)
         .AssetReferences(TextureReference)
         .Properties(&GeneratedType<TextureSampleParameterSubUvProperties>::Schema,
@@ -371,6 +381,7 @@ constexpr MaterialNodeDefinition TextureDefinitions[] = {
         .Flags(MaterialNodeFlags::Parameter)
         .Features(ToMask(MaterialContextFeature::Particle)),
     MaterialNode("Material.TextureProperty")
+        .Title(&TexturePropertyTitle)
         .Properties(&GeneratedType<TexturePropertyProperties>::Schema)
         .Pins(TexturePropertyPins)
         .Menu("Texture Property", "Texture", "Texture", "Texture Property."),
@@ -417,6 +428,7 @@ constexpr MaterialNodeDefinition TextureDefinitions[] = {
         .Menu("Particle SubUV", "Texture", "Texture Particles ParticleSubUV", "Particle SubUV.")
         .Features(ToMask(MaterialContextFeature::Particle)),
     MaterialNode("Material.SceneTexture")
+        .Title(&SceneTextureTitle)
         .Properties(&GeneratedType<SceneTextureProperties>::Schema)
         .Pins(SceneTexturePins)
         .Menu("Scene Texture", "Texture", "Texture", "Scene Texture.")
@@ -428,11 +440,13 @@ constexpr MaterialNodeDefinition TextureDefinitions[] = {
         .Menu("Scene Color", "Texture", "Texture", "Scene Color.")
         .Features(ToMask(MaterialContextFeature::Scene)),
     MaterialNode("Material.UserSceneTexture")
+        .Title(&UserSceneTextureTitle)
         .Properties(&GeneratedType<UserSceneTextureProperties>::Schema)
         .Pins(UserSceneTexturePins)
         .Menu("User Scene Texture", "Texture", "Texture", "User Scene Texture.")
         .Features(ToMask(MaterialContextFeature::Scene)),
     MaterialNode("Material.SparseVolumeTextureObject")
+        .Preview(MaterialNodePreviewMode::Hidden)
         .Properties(&GeneratedType<SparseVolumeTextureObjectProperties>::Schema)
         .Pins(SparseVolumeTextureObjectPins)
         .AssetReferences(SparseVolumeTextureReference)
@@ -469,6 +483,7 @@ constexpr MaterialNodeDefinition TextureDefinitions[] = {
         .Flags(MaterialNodeFlags::Parameter)
         .LoweringVersion(2),
     MaterialNode("Material.PathTracingBufferTexture")
+        .Title(&PathTracingBufferTextureTitle)
         .Properties(&GeneratedType<PathTracingBufferTextureProperties>::Schema)
         .Pins(PathTracingBufferTexturePins)
         .Menu("Path Tracing Buffer Texture", "Texture", "PathTracing",

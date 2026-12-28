@@ -87,6 +87,11 @@ Result<void> CopyLevelComponentRows(Span<const LevelComponentData> rows,
             return assigned;
         }
 
+        if (auto appended = copy.head.TryAppend(row.head.View()); !appended) {
+            (void)out.TryRemoveAt(start, out.Size() - start);
+            return appended;
+        }
+
         (void)out.TryPushBack(Move(copy));
     }
 
@@ -170,6 +175,14 @@ Result<void> DraftLevelComponentData(Allocator& allocator, World& world, ObjectH
         }
 
         draft.row.hash = ContentHasher::Hash(draft.bytes.View());
+        const usize headBytes = draft.bytes.Size() < LevelComponentData::MaxHeadBytes
+                                    ? draft.bytes.Size()
+                                    : LevelComponentData::MaxHeadBytes;
+        if (auto copied = draft.row.head.TryAppend(draft.bytes.View().Slice(0, headBytes));
+            !copied) {
+            return copied;
+        }
+
         if (!draft.bytes.IsEmpty()) {
             // 같은 키·같은 byte의 이전 행은 그 bulk를 그대로 옮긴다(writer가 다시 압축하지 않는다).
             const LevelComponentData* kept =
@@ -230,6 +243,13 @@ void WarnExpandedLevelComponentData(World& world, ObjectHandle level, AssetId as
         if (actor.IsNull()) {
             continue;
         }
+
+#if ROCKS_WITH_EDITOR_DATA
+        // 끌어 놓기의 미리보기는 레벨의 것이 아니다(RocksStrata 42.10절 6).
+        if (world.IsEditorPreviewActor(actor)) {
+            continue;
+        }
+#endif
 
         if (auto collected = CollectActorObjects(registry, access, actor, objects); !collected) {
             Log::Warning(LogLevelComponentRows,

@@ -12,7 +12,13 @@
 #include "/Engine/Private/Shading/MicrofacetTerms.rsh"
 #include "/Engine/Private/Shading/SurfaceAttributes.rsh"
 
-// 다층 표면 closure를 평가하는가다(Docs/Design/LayeredSurface 8.7절 — Layered/LayeredClosureLighting.rsf만 1).
+// 다층 표면 closure를 평가하는가다(Docs/Design/LayeredSurface 8.7·10.2절). Layered/LayeredClosureLighting.rsf와, closure를 낸
+// 머티리얼의 forward pass(MATERIAL_PASS_LAYERED_LIGHTING)가 1이다.
+#ifndef LAYERED_SLAB_SHADING
+#if defined(MATERIAL_LAYERED_CLOSURES) && defined(MATERIAL_PASS_LAYERED_LIGHTING)
+#define LAYERED_SLAB_SHADING 1
+#endif
+#endif
 #ifndef LAYERED_SLAB_SHADING
 #define LAYERED_SLAB_SHADING 0
 #endif

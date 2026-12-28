@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Math/Matrix4.h>
 #include <Core/Result.h>
 #include <Object/AssetId.h>
@@ -8,7 +9,6 @@
 
 namespace rocks {
 
-class StaticMeshComponent;
 class World;
 
 } // namespace rocks
@@ -25,9 +25,10 @@ struct InstanceValues {
     // 라이트맵 해상도 override다(overridesResolution이 거짓이면 값은 쓰지 않는다).
     bool overridesResolution = false;
     int32 overriddenResolution = 0;
+    // 스플라인으로 휘는 메시의 곡선 값이다(메시 상자 없이 만든 해시 — 14.8.8절). 휘지
+    // 않으면 0이다. BentMeshShapeKey가 메시 모양 키와 섞는다.
+    ContentHash bend{};
 };
-
-InstanceValues ReadInstanceValues(StaticMeshComponent& component) noexcept;
 
 // component의 값을 out에 읽는다. 오류: 정적 메시 컴포넌트가 아니면 TypeMismatch, 객체 접근 오류.
 Result<void> ReadInstanceValues(World& world, ObjectHandle component, InstanceValues& out) noexcept;

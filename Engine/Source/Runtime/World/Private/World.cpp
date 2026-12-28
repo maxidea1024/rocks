@@ -28,6 +28,8 @@
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
 
+ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::World)
+
 namespace rocks {
 
 namespace {
@@ -183,16 +185,17 @@ World::World(Allocator& allocator, TypeRegistry& types, const WorldDesc& desc) n
     : allocator_(allocator),
       objects_(allocator, types, desc.context, WorldRegistryOptions(desc, &creationKeyTag_)),
       name_(allocator), ticks_(allocator), subsystems_(allocator), subsystemTypes_(desc.subsystems),
-      timeStep_(desc.timeStep), actors_(allocator), actorIndex_(allocator), entityIndex_(allocator),
-      levels_(allocator), levelSlots_(allocator), componentRecords_(allocator),
-      componentAnchors_(allocator), componentAnchorFrames_(allocator),
+      timeStep_(desc.timeStep), actors_(allocator), movedActors_(allocator),
+      movedComponents_(allocator), rerootedActors_(allocator), reportedLocalMoves_(allocator),
+      actorIndex_(allocator), entityIndex_(allocator), levels_(allocator), levelSlots_(allocator),
+      componentRecords_(allocator), componentAnchors_(allocator), componentAnchorFrames_(allocator),
       componentNameCounters_(allocator), pendingStart_(allocator),
       pendingComponentStart_(allocator), destroyActors_(allocator), destroyComponents_(allocator),
-      regenerationSlots_(allocator), regenerationEnded_(allocator),
+      regenerationSlots_(allocator), regenerationEnded_(allocator), regenerationPlaced_(allocator),
       regenerationListeners_(allocator), regenerationPrepareListeners_(allocator),
       worldSettingsType_(desc.worldSettingsType != TypeId{} ? desc.worldSettingsType
                                                             : ObjectTypeIdOf<WorldSettings>()),
-      worldSettingsListeners_(allocator), levelListeners_(allocator),
+      worldSettingsListeners_(allocator), levelListeners_(allocator), levelReloaders_(allocator),
       streamingProviders_(allocator), gcBudget_(desc.gcBudget), gcScheduler_(desc.gcScheduler),
       settings_(desc.settings), tags_(desc.tags), collisionProfiles_(allocator),
       gcSchedule_(desc.gcSchedule) {
@@ -322,6 +325,20 @@ Result<void> World::SetRenderTerrainScene(RenderTerrainScene* scene) noexcept {
     }
 
     renderTerrainScene_ = scene;
+    return Result<void>::Success();
+}
+
+Result<void> World::SetRenderMaterialScene(RenderMaterialScene* scene) noexcept {
+    // 광원 접점과 같은 규칙이다(Terrain 14.4.2절 TNR1c2).
+    if (state_ != WorldState::Initialized && state_ != WorldState::TearingDown) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (scene != nullptr && renderMaterialScene_ != nullptr && renderMaterialScene_ != scene) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    renderMaterialScene_ = scene;
     return Result<void>::Success();
 }
 
@@ -583,6 +600,8 @@ Result<void> World::Initialize() noexcept {
         bodyMaterialResolver_ = nullptr;
         renderLightScene_ = nullptr;
         renderTerrainScene_ = nullptr;
+        renderMaterialScene_ = nullptr;
+        renderVisualizerScene_ = nullptr;
         outerOpen_ = false;
         state_ = WorldState::Created;
         return initialized;
@@ -790,7 +809,7 @@ ObjectHandle World::FindComponent(ObjectHandle actor, TypeId type) noexcept {
         }
 
         const auto lease = objects_.AcquireType(Access(), slot.component);
-        if (lease && lease.Value().IsA(type)) {
+        if (lease && (lease.Value().IsA(type) || lease.Value().Implements(type))) {
             return slot.component;
         }
     }
@@ -837,6 +856,21 @@ bool World::IsPendingDestroy(ObjectHandle object) const noexcept {
     }
 
     return IsPendingDestroyRecord(object);
+}
+
+bool World::IsDestroyRequested(ObjectHandle object) const noexcept {
+    if (IsPendingDestroy(object)) {
+        return true;
+    }
+
+    constexpr uint8 destroyBit = ChangeQueuedBit(DeferredChangeKind::Destroy);
+    if (const ActorRecord* record = FindActorRecord(object)) {
+        return (record->changeQueued & destroyBit) != 0;
+    }
+
+    const ComponentRecord* entry = componentRecords_.Find(object.slot);
+    return entry != nullptr && entry->component == object &&
+           (entry->changeQueued & destroyBit) != 0;
 }
 
 bool World::IsPendingDestroyRecord(ObjectHandle object) const noexcept {
@@ -1005,6 +1039,7 @@ Result<void> World::Shutdown(EndPlayReason reason) noexcept {
         // c6a2-D4).
         ReleaseOpenRegenerationSlots();
         regenerationEnded_.Clear();
+        regenerationPlaced_.Clear();
         // 남은 Actor(EndPlay 뒤 Spawn·Play하지 않은 World)도 종료 이유로 정리한다.
         DestroyAllActors(reason);
         pendingStart_.Clear();
@@ -1031,6 +1066,8 @@ Result<void> World::Shutdown(EndPlayReason reason) noexcept {
         bodyMaterialResolver_ = nullptr;
         renderLightScene_ = nullptr;
         renderTerrainScene_ = nullptr;
+        renderMaterialScene_ = nullptr;
+        renderVisualizerScene_ = nullptr;
         outerOpen_ = false;
 
         // 모든 Actor가 정리됐으므로 영구 Level을 포함한 모든 Level 루트를 반환한다.

@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Core/Math/MathUtility.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
@@ -45,12 +46,19 @@ int32 HeterogeneousVolumeComponent::SparseVolumeTextureFrameIndex(float frame) n
     return static_cast<int32>(frame);
 }
 
-void HeterogeneousVolumeComponent::AssignFrame(float frame) noexcept {
-    const int32 before = SparseVolumeTextureFrameIndex(frame_);
+void HeterogeneousVolumeComponent::AdvanceFrame(float frame) noexcept {
     frame_ = frame;
-    if (SparseVolumeTextureFrameIndex(frame_) != before) {
-        ResendRenderValues();
+    OnFrameAssigned();
+}
+
+void HeterogeneousVolumeComponent::OnFrameAssigned() noexcept {
+    const int32 index = SparseVolumeTextureFrameIndex(frame_);
+    if (renderVolumeGeneration_ == 0 || !HasWorld() || index == sentFrameIndex_) {
+        return;
     }
+
+    sentFrameIndex_ = index;
+    ResendRenderValues();
 }
 
 void HeterogeneousVolumeComponent::ResendRenderValues() noexcept {
@@ -63,14 +71,11 @@ void HeterogeneousVolumeComponent::ResendRenderValues() noexcept {
     }
 }
 
-Result<void> HeterogeneousVolumeComponent::AssignChecked(float& field, float value, float minimum,
-                                                         bool exclusive) noexcept {
-    if (!math::IsFinite(value) || value < minimum || (exclusive && value == minimum)) {
-        return component_checks::Invalid();
-    }
-
-    Change(field, value);
-    return Result<void>::Success();
+void HeterogeneousVolumeComponent::OnVolumeBoundsAssigned() noexcept {
+    // bounds가 해상도, 프레임 변환, pivot에서 온다(UE OnSparseVolumeTextureChanged →
+    // MarkRenderStateDirty).
+    InvalidateBounds();
+    MarkRenderStateDirtyIfPresent();
 }
 
 Result<void> HeterogeneousVolumeComponent::SetVolumeResolution(const IntVec3& resolution) noexcept {
@@ -83,14 +88,7 @@ Result<void> HeterogeneousVolumeComponent::SetVolumeResolution(const IntVec3& re
         return Result<void>::Failure(ErrorCode::WrongContext);
     }
 
-    if (!(volumeResolution_ == resolution)) {
-        volumeResolution_ = resolution;
-        // bounds가 해상도에서 온다(UE OnSparseVolumeTextureChanged → MarkRenderStateDirty).
-        InvalidateBounds();
-        MarkRenderStateDirtyIfPresent();
-    }
-
-    return Result<void>::Success();
+    return AssignVolumeResolution(resolution);
 }
 
 Result<void> HeterogeneousVolumeComponent::SetFrameTransform(const Transform& transform) noexcept {
@@ -99,16 +97,7 @@ Result<void> HeterogeneousVolumeComponent::SetFrameTransform(const Transform& tr
         return component_checks::Invalid();
     }
 
-    const bool same = frameTransform_.rotation == transform.rotation &&
-                      frameTransform_.translation == transform.translation &&
-                      frameTransform_.scale == transform.scale;
-    if (!same) {
-        frameTransform_ = transform;
-        InvalidateBounds();
-        MarkRenderStateDirtyIfPresent();
-    }
-
-    return Result<void>::Success();
+    return AssignFrameTransform(transform);
 }
 
 Result<void> HeterogeneousVolumeComponent::SetFrame(float frame) noexcept {
@@ -116,12 +105,16 @@ Result<void> HeterogeneousVolumeComponent::SetFrame(float frame) noexcept {
         return component_checks::Invalid();
     }
 
-    AssignFrame(HasSparseVolumeTexture() ? ClampFrame(frame, startFrame_, endFrame_) : frame);
-    return Result<void>::Success();
+    return AssignFrame(HasSparseVolumeTexture() ? ClampFrame(frame, startFrame_, endFrame_)
+                                                : frame);
 }
 
 Result<void> HeterogeneousVolumeComponent::SetFrameRate(float frameRate) noexcept {
-    return AssignChecked(frameRate_, frameRate, 0.0f, false);
+    if (!component_checks::NonNegative(frameRate)) {
+        return component_checks::Invalid();
+    }
+
+    return AssignFrameRate(frameRate);
 }
 
 Result<void> HeterogeneousVolumeComponent::SetStartFrame(float frame) noexcept {
@@ -130,14 +123,13 @@ Result<void> HeterogeneousVolumeComponent::SetStartFrame(float frame) noexcept {
     }
 
     if (!HasSparseVolumeTexture()) {
-        startFrame_ = frame;
-        return Result<void>::Success();
+        return AssignStartFrame(frame);
     }
 
     // UE PostEditChangeProperty(:564–571)다.
-    startFrame_ = ClampFrame(frame, 0.0f, endFrame_);
-    AssignFrame(ClampFrame(frame_, startFrame_, endFrame_));
-    return Result<void>::Success();
+    auto assigned = AssignStartFrame(ClampFrame(frame, 0.0f, endFrame_));
+    auto moved = AssignFrame(ClampFrame(frame_, startFrame_, endFrame_));
+    return assigned ? Move(moved) : Move(assigned);
 }
 
 Result<void> HeterogeneousVolumeComponent::SetEndFrame(float frame) noexcept {
@@ -146,60 +138,70 @@ Result<void> HeterogeneousVolumeComponent::SetEndFrame(float frame) noexcept {
     }
 
     if (!HasSparseVolumeTexture()) {
-        endFrame_ = frame;
-        return Result<void>::Success();
+        return AssignEndFrame(frame);
     }
 
     // UE PostEditChangeProperty(:574–582)다.
     const float last = static_cast<float>(sparseVolumeTextureFrameCount_ - 1);
-    endFrame_ = ClampFrame(frame, startFrame_, last);
-    AssignFrame(ClampFrame(frame_, startFrame_, endFrame_));
-    return Result<void>::Success();
+    auto assigned = AssignEndFrame(ClampFrame(frame, startFrame_, last));
+    auto moved = AssignFrame(ClampFrame(frame_, startFrame_, endFrame_));
+    return assigned ? Move(moved) : Move(assigned);
 }
 
 Result<void> HeterogeneousVolumeComponent::SetPlaying(bool playing) noexcept {
-    Change(playing_, playing);
-    return Result<void>::Success();
+    return AssignPlaying(playing);
 }
 
 Result<void> HeterogeneousVolumeComponent::SetLooping(bool looping) noexcept {
-    Change(looping_, looping);
-    return Result<void>::Success();
+    return AssignLooping(looping);
 }
 
 Result<void> HeterogeneousVolumeComponent::SetStreamingMipBias(float bias) noexcept {
-    return AssignChecked(streamingMipBias_, bias, -3.0e38f, false);
+    if (!math::IsFinite(bias)) {
+        return component_checks::Invalid();
+    }
+
+    return AssignStreamingMipBias(bias);
 }
 
 Result<void> HeterogeneousVolumeComponent::SetIssueBlockingRequests(bool blocking) noexcept {
-    Change(issueBlockingRequests_, blocking);
-    return Result<void>::Success();
+    return AssignIssueBlockingRequests(blocking);
 }
 
 Result<void> HeterogeneousVolumeComponent::SetPivotAtCentroid(bool pivot) noexcept {
-    if (pivotAtCentroid_ != pivot) {
-        pivotAtCentroid_ = pivot;
-        InvalidateBounds();
-        MarkRenderStateDirtyIfPresent();
-    }
-
-    return Result<void>::Success();
+    return AssignPivotAtCentroid(pivot);
 }
 
 Result<void> HeterogeneousVolumeComponent::SetStepFactor(float factor) noexcept {
-    return AssignChecked(stepFactor_, factor, 0.0f, true);
+    if (!math::IsFinite(factor) || factor <= 0.0f) {
+        return component_checks::Invalid();
+    }
+
+    return AssignStepFactor(factor);
 }
 
 Result<void> HeterogeneousVolumeComponent::SetShadowStepFactor(float factor) noexcept {
-    return AssignChecked(shadowStepFactor_, factor, 0.0f, true);
+    if (!math::IsFinite(factor) || factor <= 0.0f) {
+        return component_checks::Invalid();
+    }
+
+    return AssignShadowStepFactor(factor);
 }
 
 Result<void> HeterogeneousVolumeComponent::SetShadowBiasFactor(float factor) noexcept {
-    return AssignChecked(shadowBiasFactor_, factor, 0.0f, true);
+    if (!math::IsFinite(factor) || factor <= 0.0f) {
+        return component_checks::Invalid();
+    }
+
+    return AssignShadowBiasFactor(factor);
 }
 
 Result<void> HeterogeneousVolumeComponent::SetLightingDownsampleFactor(float factor) noexcept {
-    return AssignChecked(lightingDownsampleFactor_, factor, 0.0f, true);
+    if (!math::IsFinite(factor) || factor <= 0.0f) {
+        return component_checks::Invalid();
+    }
+
+    return AssignLightingDownsampleFactor(factor);
 }
 
 Result<void>
@@ -208,16 +210,7 @@ HeterogeneousVolumeComponent::SetMaterial(const SoftObjectRef<Object>& material)
         return valid;
     }
 
-    if (material_ == material) {
-        return Result<void>::Success();
-    }
-
-    if (auto assigned = material_.TryAssign(material); !assigned) {
-        return assigned;
-    }
-
-    MarkRenderStateDirtyIfPresent();
-    return Result<void>::Success();
+    return AssignMaterial(material);
 }
 
 Result<void> HeterogeneousVolumeComponent::ApplySparseVolumeTexture(
@@ -243,7 +236,7 @@ Result<void> HeterogeneousVolumeComponent::ApplySparseVolumeTexture(
         sparseVolumeTextureFrameCount_ = 0;
         startFrame_ = 0.0f;
         endFrame_ = 0.0f;
-        AssignFrame(0.0f);
+        AdvanceFrame(0.0f);
         (void)SetTickEnabled(false);
         return Result<void>::Success();
     }
@@ -252,7 +245,7 @@ Result<void> HeterogeneousVolumeComponent::ApplySparseVolumeTexture(
     sparseVolumeTextureFrameCount_ = info->frameCount;
     startFrame_ = 0.0f;
     endFrame_ = static_cast<float>(info->frameCount - 1);
-    AssignFrame(ClampFrame(frame_, startFrame_, endFrame_));
+    AdvanceFrame(ClampFrame(frame_, startFrame_, endFrame_));
     if (!(volumeResolution_ == info->volumeResolution)) {
         volumeResolution_ = info->volumeResolution;
         InvalidateBounds();
@@ -309,7 +302,7 @@ void HeterogeneousVolumeComponent::OnTick(const TickContext& context) noexcept {
         frame = ClampFrame(frame, startFrame_, endFrame_);
     }
 
-    AssignFrame(frame);
+    AdvanceFrame(frame);
 }
 
 bool HeterogeneousVolumeComponent::TryLocalBounds(ComponentBounds& bounds) const noexcept {
@@ -348,6 +341,7 @@ Result<void> HeterogeneousVolumeComponent::CreateSystemState(SystemStateKind kin
 
     renderVolumeIndex_ = added.Value().index;
     renderVolumeGeneration_ = added.Value().generation;
+    sentFrameIndex_ = SparseVolumeTextureFrameIndex(frame_);
     return Result<void>::Success();
 }
 
@@ -376,5 +370,79 @@ void HeterogeneousVolumeComponent::OnTransformUpdated() noexcept {
         }
     }
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+bool HeterogeneousVolumeComponent::CanEditField(const EditQuery& query) const noexcept {
+    // 스파스 볼륨이 해상도와 변환을 정한다(47.5g절 5).
+    using Type = GeneratedType<HeterogeneousVolumeComponent>;
+    if (HasSparseVolumeTexture() &&
+        (query.memberField == Type::NotifyId<&HeterogeneousVolumeComponent::volumeResolution_>() ||
+         query.memberField == Type::NotifyId<&HeterogeneousVolumeComponent::frameTransform_>())) {
+        return false;
+    }
+
+    return PrimitiveComponent::CanEditField(query);
+}
+
+Result<void> HeterogeneousVolumeComponent::AddLinkedFields(Guid field,
+                                                           EditCompanions& out) const noexcept {
+    using Type = GeneratedType<HeterogeneousVolumeComponent>;
+    const bool range = field == Type::NotifyId<&HeterogeneousVolumeComponent::startFrame_>() ||
+                       field == Type::NotifyId<&HeterogeneousVolumeComponent::endFrame_>();
+    if (range && HasSparseVolumeTexture()) {
+        // 범위가 지금 프레임도 옮긴다.
+        if (auto added = out.Add(Type::NotifyId<&HeterogeneousVolumeComponent::frame_>()); !added) {
+            return added;
+        }
+    }
+
+    return PrimitiveComponent::AddLinkedFields(field, out);
+}
+
+Result<void> HeterogeneousVolumeComponent::SettleEditedField(Guid field) noexcept {
+    using Type = GeneratedType<HeterogeneousVolumeComponent>;
+    if (field == Type::NotifyId<&HeterogeneousVolumeComponent::frameRate_>()) {
+        return AssignFrameRate(math::Max(frameRate_, 0.0f));
+    }
+
+    if (field == Type::NotifyId<&HeterogeneousVolumeComponent::stepFactor_>()) {
+        return AssignStepFactor(math::Max(stepFactor_, MinEditedFactor));
+    }
+
+    if (field == Type::NotifyId<&HeterogeneousVolumeComponent::shadowStepFactor_>()) {
+        return AssignShadowStepFactor(math::Max(shadowStepFactor_, MinEditedFactor));
+    }
+
+    if (field == Type::NotifyId<&HeterogeneousVolumeComponent::shadowBiasFactor_>()) {
+        return AssignShadowBiasFactor(math::Max(shadowBiasFactor_, MinEditedFactor));
+    }
+
+    if (field == Type::NotifyId<&HeterogeneousVolumeComponent::lightingDownsampleFactor_>()) {
+        return AssignLightingDownsampleFactor(
+            math::Max(lightingDownsampleFactor_, MinEditedFactor));
+    }
+
+    // 스파스 볼륨이 있으면 재생 범위와 프레임을 맞춘다(UE PostEditChangeProperty).
+    if (field == Type::NotifyId<&HeterogeneousVolumeComponent::frame_>()) {
+        return SetFrame(frame_);
+    }
+
+    if (field == Type::NotifyId<&HeterogeneousVolumeComponent::startFrame_>()) {
+        return SetStartFrame(startFrame_);
+    }
+
+    if (field == Type::NotifyId<&HeterogeneousVolumeComponent::endFrame_>()) {
+        return SetEndFrame(endFrame_);
+    }
+
+    if (field == Type::NotifyId<&HeterogeneousVolumeComponent::volumeResolution_>()) {
+        return AssignVolumeResolution(IntVec3{math::Max(volumeResolution_.x, 1),
+                                              math::Max(volumeResolution_.y, 1),
+                                              math::Max(volumeResolution_.z, 1)});
+    }
+
+    return PrimitiveComponent::SettleEditedField(field);
+}
+#endif
 
 } // namespace rocks

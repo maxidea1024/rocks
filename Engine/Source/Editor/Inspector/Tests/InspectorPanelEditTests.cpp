@@ -13,7 +13,7 @@
 
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorBackend/WorldEditing/ComponentActions.h>
-#include <EditorBackend/WorldEditing/EditorLevelSessionListener.h>
+#include <EditorBackend/WorldEditing/EditorWorldSourceListener.h>
 #include <EditorFramework/Shell/LevelViewportKeys.h>
 #include <EditorFramework/Shell/ShellTryoutState.h>
 #include <Input/InputEvent.h>
@@ -57,11 +57,14 @@ struct PanelEditTryout final : editor::ShellTryoutState {
 };
 
 // 맞추기 요청을 세고 마지막 대상을 적는다(대상이 하나가 아니면 null).
-struct PanelEditFrameRequests final : editor::EditorLevelSessionListener {
-    void OnLevelChanged(editor::EditorLevelSession&) noexcept override {
+struct PanelEditFrameRequests final : editor::EditorWorldSourceListener {
+    void OnWorldReleasing(editor::EditorWorldSource&) noexcept override {
     }
 
-    void OnFrameRequested(editor::EditorLevelSession&,
+    void OnWorldChanged(editor::EditorWorldSource&) noexcept override {
+    }
+
+    void OnFrameRequested(editor::EditorWorldSource&,
                           Span<const ObjectHandle> objects) noexcept override {
         ++requests;
         last = objects.Size() == 1 ? objects[0] : ObjectHandle{};

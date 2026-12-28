@@ -1606,6 +1606,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::material::MaterialParameterInfo::defaultOwner",
+      "id": "decf2a1ed1234857aa912be09e2f1751",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::material::MaterialParameterInfo::defaults",
       "id": "a9c25e1b48c043b1993985e9fa0081cb",
       "aliases": [],
@@ -1965,6 +1972,13 @@
       "kind": "field",
       "name": "rocks::material::MaterialTraitOverrides::outputTranslucentVelocity",
       "id": "d775fbc3740f4732a7e62e7ea9178524",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::material::MaterialTraitOverrides::refractionDepthBias",
+      "id": "04840c01b0624a9696bf4f2ed9ba46ba",
       "aliases": [],
       "retired": false
     },
@@ -2372,7 +2386,7 @@
       "name": "rocks::material::MaterialTraitsDesc::usesDistortion",
       "id": "f1e1b108e3014f7e89d4bbad7261940f",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
@@ -3694,6 +3708,20 @@
       "kind": "field",
       "name": "rocks::material::StaticEnumOverride::value",
       "id": "f9a3a38e6a0f4664b2bda6b6cfdb24dd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::material::StaticLayerWeightOverride::layerName",
+      "id": "b2f674e20ccd40f9a6a6234b3165051a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::material::StaticLayerWeightOverride::weightmapIndex",
+      "id": "acec702bc3d6427c85512f35c10a539e",
       "aliases": [],
       "retired": false
     },
@@ -6529,6 +6557,13 @@
       "kind": "type",
       "name": "rocks::material::StaticEnumOverride",
       "id": "f16f840b7bc54d6e839708ce92e749ce",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::material::StaticLayerWeightOverride",
+      "id": "f1c7ef666dd2452795a5ff3c955934f6",
       "aliases": [],
       "retired": false
     },

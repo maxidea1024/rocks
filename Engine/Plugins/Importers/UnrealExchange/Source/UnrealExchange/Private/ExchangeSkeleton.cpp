@@ -16,17 +16,11 @@ using SettingRow = ExchangeSkeletonSettingRow;
 
 inline constexpr LogCategory LogUnrealExchangeSkeleton{"UnrealExchangeSkeleton"};
 
-// 커브 메타데이터 AssetUserData 클래스다(커브는 data.curves에 있다 — 6.3절 2번).
-constexpr StringView CurveMetaDataClass = "/Script/Engine.AnimCurveMetaData";
-// 그래프의 레이어 노드가 쓰는 방식이라 옮기지 않는다(21.8절).
-constexpr StringView BlendMaskMode = "BlendMask";
 // UE EBlendProfileMode 이름이다(BoneBlendProfileMode 열거 순서).
-constexpr StringView BlendProfileModeNames[] = {"TimeFactor", "WeightFactor"};
+constexpr StringView BlendProfileModeNames[] = {"TimeFactor", "WeightFactor", "BlendMask"};
 static_assert(sizeof(BlendProfileModeNames) / sizeof(BlendProfileModeNames[0]) ==
                   BoneBlendProfileModeCount,
               "blend profile mode names must list every BoneBlendProfileMode value in order");
-// 커브 maxLod 상한(uint8)이다.
-constexpr uint64 MaxCurveLod = NumericLimits<uint8>::Max();
 
 } // namespace exchange_skeleton
 
@@ -34,53 +28,6 @@ constexpr uint64 MaxCurveLod = NumericLimits<uint8>::Max();
 struct ExchangeSkeletonBuilder : exchange_detail::ExchangeMeshContext {
     ExchangeSkeleton& skeleton;
     const ExchangeSkeletonInput& input;
-
-    Result<void> ReadCurves() noexcept {
-        using namespace exchange_skeleton;
-        const JsonValue curves = Member(input.asset->data, "curves");
-        if (!OptArray(curves)) {
-            return Corrupt(0);
-        }
-
-        for (usize index = 0; index < curves.Size(); ++index) {
-            const JsonValue item = curves.At(index);
-            const JsonValue linked = Member(item, "linkedBones");
-            SkeletonImportCurve curve;
-            uint64 maxLod = 0;
-            if (!ReadString(Member(item, "name"), curve.name) ||
-                !ReadBool(Member(item, "isMaterial"), curve.isMaterial) ||
-                !ReadBool(Member(item, "isMorphTarget"), curve.isMorphTarget) ||
-                !ReadUInt(Member(item, "maxLod"), maxLod) || maxLod > MaxCurveLod ||
-                !linked.IsArray()) {
-                return Corrupt(index);
-            }
-
-            curve.maxLod = static_cast<uint8>(maxLod);
-            ExchangeSkeleton::NameRange range;
-            range.start = skeleton.linkedBones_.Size();
-            range.count = linked.Size();
-            for (usize bone = 0; bone < linked.Size(); ++bone) {
-                StringView name;
-                if (!ReadString(linked.At(bone), name)) {
-                    return Corrupt(index);
-                }
-
-                if (auto pushed = skeleton.linkedBones_.TryPushBack(name); !pushed) {
-                    return pushed;
-                }
-            }
-
-            if (auto pushed = skeleton.curves_.TryPushBack(curve); !pushed) {
-                return pushed;
-            }
-
-            if (auto pushed = skeleton.curveBones_.TryPushBack(range); !pushed) {
-                return pushed;
-            }
-        }
-
-        return Result<void>::Success();
-    }
 
     Result<void> ReadVirtualBones() noexcept {
         using namespace exchange_skeleton;
@@ -240,20 +187,6 @@ struct ExchangeSkeletonBuilder : exchange_detail::ExchangeMeshContext {
                 return Corrupt(Detail);
             }
 
-            if (mode == BlendMaskMode) {
-                Log::Warning(LogUnrealExchangeSkeleton,
-                             "Unreal skeleton {Path} has blend mask {Profile}; blend masks are not "
-                             "imported",
-                             input.asset->objectPath, profile.name);
-                if (auto warned =
-                        Warn(AssetDiagnosticCode::UnsupportedSetting, Detail, profile.name);
-                    !warned) {
-                    return warned;
-                }
-
-                continue;
-            }
-
             const usize found = FindName(BlendProfileModeNames, mode);
             if (found == BoneBlendProfileModeCount) {
                 return Corrupt(Detail);
@@ -294,34 +227,7 @@ struct ExchangeSkeletonBuilder : exchange_detail::ExchangeMeshContext {
         return Result<void>::Success();
     }
 
-    // 커브 메타데이터가 아닌 AssetUserData가 있으면 경고 하나다(6.4절 1번).
-    Result<void> CheckAssetUserData() noexcept {
-        using namespace exchange_skeleton;
-        constexpr uint64 Detail = static_cast<uint64>(SettingRow::AssetUserData);
-        const JsonValue items = Member(input.asset->settings, "AssetUserData");
-        if (!OptArray(items)) {
-            return Corrupt(Detail);
-        }
-
-        for (usize index = 0; index < items.Size(); ++index) {
-            StringView type;
-            const JsonValue item = items.At(index);
-            if (!item.IsNull() &&
-                (!ReadString(Member(item, "class"), type) || type != CurveMetaDataClass)) {
-                return Warn(AssetDiagnosticCode::UnsupportedSetting, Detail, "AssetUserData");
-            }
-        }
-
-        return Result<void>::Success();
-    }
-
     void Finish() noexcept {
-        for (usize index = 0; index < skeleton.curves_.Size(); ++index) {
-            const ExchangeSkeleton::NameRange range = skeleton.curveBones_[index];
-            skeleton.curves_[index].linkedBones =
-                Span<const StringView>(skeleton.linkedBones_.Data() + range.start, range.count);
-        }
-
         for (usize index = 0; index < skeleton.slotGroups_.Size(); ++index) {
             const ExchangeSkeleton::NameRange range = skeleton.groupSlots_[index];
             skeleton.slotGroups_[index].slots =
@@ -339,7 +245,7 @@ struct ExchangeSkeletonBuilder : exchange_detail::ExchangeMeshContext {
         spec.retargetModes = skeleton.retargetModes_.View();
         spec.virtualBones = skeleton.virtualBones_.View();
         spec.sockets = skeleton.sockets_.View();
-        spec.curves = skeleton.curves_.View();
+        spec.curves = skeleton.curves_.Link();
         spec.slotGroups = skeleton.slotGroups_.View();
         spec.blendProfiles = skeleton.blendProfiles_.View();
         spec.replaceOnReimport = true;
@@ -348,10 +254,9 @@ struct ExchangeSkeletonBuilder : exchange_detail::ExchangeMeshContext {
 
 ExchangeSkeleton::ExchangeSkeleton(Allocator& allocator) noexcept
     : allocator_(&allocator), translated_(allocator), bones_(allocator), retargetModes_(allocator),
-      virtualBones_(allocator), sockets_(allocator), curves_(allocator), curveBones_(allocator),
-      linkedBones_(allocator), slotGroups_(allocator), groupSlots_(allocator), slots_(allocator),
-      blendProfiles_(allocator), profileScales_(allocator), blendScales_(allocator),
-      warnings_(allocator) {
+      virtualBones_(allocator), sockets_(allocator), curves_(allocator), slotGroups_(allocator),
+      groupSlots_(allocator), slots_(allocator), blendProfiles_(allocator),
+      profileScales_(allocator), blendScales_(allocator), warnings_(allocator) {
 }
 
 Result<void> ExchangeSkeleton::Build(const ExchangeSkeletonInput& input,
@@ -380,7 +285,7 @@ Result<void> ExchangeSkeleton::Build(const ExchangeSkeletonInput& input,
         return done;
     }
 
-    if (auto done = builder.ReadCurves(); !done) {
+    if (auto done = builder.ReadCurves(Member(input.asset->data, "curves"), curves_); !done) {
         return done;
     }
 
@@ -402,7 +307,16 @@ Result<void> ExchangeSkeleton::Build(const ExchangeSkeletonInput& input,
         return done;
     }
 
-    if (auto done = builder.CheckAssetUserData(); !done) {
+    if (auto done = builder.CheckAssetUserData(input.asset->settings, "AssetUserData", true,
+                                               static_cast<uint64>(SettingRow::AssetUserData));
+        !done) {
+        return done;
+    }
+
+    if (auto done =
+            builder.CheckAssetUserData(input.asset->settings, "AssetUserDataEditorOnly", true,
+                                       static_cast<uint64>(SettingRow::AssetUserDataEditorOnly));
+        !done) {
         return done;
     }
 

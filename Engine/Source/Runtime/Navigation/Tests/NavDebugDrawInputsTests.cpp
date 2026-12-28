@@ -6,6 +6,7 @@
 #include "../Private/NavDebugElements.h"
 #include "../Private/NavDynamicState.h"
 #include "../Private/NavMeshState.h"
+#include "NavHeightfieldTestSupport.h"
 #include "NavLevelAttachFixture.h"
 #include "NavTestGeometry.h"
 #include "NavTileJobGate.h"
@@ -570,6 +571,45 @@ TEST(NavDebugDraw_ElementDistance) {
     lines.Flush();
     options.distance = 0.0;
     CHECK(navigation::DrawNavElements(index, options, Center, lines) && lines.IsEmpty());
+}
+
+// heightfield는 view 둘레의 칸만 그리고 구멍 칸을 뺀다.
+TEST(NavDebugDraw_GeometryDrawsHeightfields) {
+    constexpr double Spacing = nav_heightfield::SampleSpacing;
+    constexpr double Middle = nav_heightfield::FieldLength * 0.5;
+    constexpr usize Cells = (nav_heightfield::SampleCount - 1) * (nav_heightfield::SampleCount - 1);
+    constexpr usize HoleCells = 8 * 8;
+    const Vec3d offset(3000.0, -2000.0, 50.0);
+    navigation::NavDebugCollection collection;
+    REQUIRE(collection.geometry.AddHeightfield(nav_heightfield::MakeHills(), Transform::Identity(),
+                                               Transform(Quatd(), offset, Vec3d(1.0, 1.0, 1.0))));
+    collection.valid = true;
+
+    SystemAllocator allocator;
+    LineBatcher lines(allocator);
+    navigation::DrawDebugCollection(collection, Center, lines);
+    CHECK(lines.Triangles().Size() == (Cells - HoleCells) * 2);
+    CHECK(CountTriangles(lines, GeometryColor) == (Cells - HoleCells) * 2);
+
+    // 거리가 있으면 둘레의 칸만이다. 구멍 한가운데에서는 구멍의 변까지 닿지 않으면 없다.
+    lines.Flush();
+    collection.fillDistance = 2.4 * Spacing;
+    navigation::DrawDebugCollection(collection, offset + Vec3d(Middle, Middle, 0.0), lines);
+    CHECK(lines.IsEmpty());
+    const Vec3d corner = offset + Vec3d(10.5 * Spacing, 10.5 * Spacing, 1.0e6);
+    navigation::DrawDebugCollection(collection, corner, lines);
+    // 두 칸 떨어진 칸까지 1.5칸, 세 칸 떨어진 칸까지 2.5칸이다.
+    CHECK(lines.Triangles().Size() == 5 * 5 * 2);
+    for (const BatchedTriangle& triangle : lines.Triangles()) {
+        CHECK(math::Abs(triangle.a.x - corner.x) <= 2.5 * Spacing);
+        CHECK(math::Abs(triangle.a.y - corner.y) <= 2.5 * Spacing);
+        CHECK(triangle.a.z >= offset.z && triangle.a.z <= offset.z + 125.0);
+    }
+
+    // 지형 밖이면 없다.
+    lines.Flush();
+    navigation::DrawDebugCollection(collection, offset - Vec3d(5000.0, 0.0, 0.0), lines);
+    CHECK(lines.IsEmpty());
 }
 
 // 색인이 그대로이고 view가 여유 안이면 다시 모으지 않는다.

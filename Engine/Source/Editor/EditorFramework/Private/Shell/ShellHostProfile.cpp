@@ -70,7 +70,8 @@ Result<void> ShellHostProfile::ReadRenderPaths(uint32& renderPaths) noexcept {
                                     packages.Access(),
                                     &types_,
                                     engineConfig.View(),
-                                    assets_.Layout().ConfigDirectory()};
+                                    assets_.Layout().ConfigDirectory(),
+                                    &assets_.Layout()};
     CookSettings settings(allocator_);
     if (auto read = ReadCookSettings(context, settings, diagnostics, nullptr); !read) {
         LogHostProfileDiagnostics("Cook settings", diagnostics);
@@ -91,7 +92,8 @@ Result<void> ShellHostProfile::ReadRenderPaths(uint32& renderPaths) noexcept {
 }
 
 Result<void> ShellHostProfile::Read(TargetProfile& profile,
-                                    Array<shader::ShaderFormatFacts>& formats) noexcept {
+                                    Array<shader::ShaderFormatFacts>& formats,
+                                    Array<String>* compilable) noexcept {
     if (auto ready = LoadConfigModule(); !ready) {
         return ready;
     }
@@ -118,7 +120,7 @@ Result<void> ShellHostProfile::Read(TargetProfile& profile,
         return read;
     }
 
-    auto loaded = LoadMaterialCookFormats(allocator_, formats);
+    auto loaded = LoadMaterialCookFormats(allocator_, formats, compilable);
     if (!loaded) {
         Log::Error(LogEditorFramework, "The shader formats could not be read ({Error})",
                    ErrorCodeName(loaded.Error()));

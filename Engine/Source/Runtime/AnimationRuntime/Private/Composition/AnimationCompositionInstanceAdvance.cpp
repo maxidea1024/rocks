@@ -1,5 +1,6 @@
 #include "AnimationCompositionInstance.h"
 
+#include <AnimationRuntime/Blend/AnimationBlendWeight.h>
 #include <AnimationRuntime/ClipEventQueue.h>
 #include <AnimationRuntime/Composition/AnimationCompositionExtraction.h>
 #include <AnimationRuntime/Composition/AnimationCompositionLocation.h>
@@ -19,6 +20,8 @@ void AnimationCompositionInstance::BeginFrame(double now,
                                               AnimationCompositionRootMotionScope scope) noexcept {
     scope_ = scope;
     rootMotion_.Reset();
+    motionRanges_.Clear();
+    motionDropped_ = false;
     peakWeight_ = WeightAt(now);
     frameRanges_ = 0;
     frameMoves_ = 0;
@@ -552,7 +555,8 @@ Result<void> AnimationCompositionInstance::Travel(double elapsed, const Moment* 
     }
 
     lastEnteredAt_ = last.enteredAt;
-    Result<void> result = Result<void>::Success();
+    Result<void> result = Data().syncMarkers.IsEmpty() ? Result<void>::Success()
+                                                       : syncRanges_.TryAppend(ranges_.View());
     for (const AnimationCompositionRange& range : ranges_) {
         if (auto committed = Commit(range); !committed && result) {
             result = Result<void>::Failure(committed.Error());
@@ -560,6 +564,37 @@ Result<void> AnimationCompositionInstance::Travel(double elapsed, const Moment* 
     }
 
     return result;
+}
+
+Optional<AnimationCompositionSyncSource>
+AnimationCompositionInstance::SyncSource(double now) const noexcept {
+    // 온전히 덮고 있는 동안에는 바탕의 재생이 보이지 않는다.
+    if (ended_ || IsActive() || Data().syncMarkers.IsEmpty()) {
+        return NullOpt;
+    }
+
+    bool hasMoved = false;
+    for (const AnimationCompositionRange& range : syncRanges_) {
+        hasMoved = hasMoved || range.begin != range.end;
+    }
+
+    if (!hasMoved) {
+        return NullOpt;
+    }
+
+    // 다 빠졌지만 아직 끝나지 않은 재생은 보이지 않는다.
+    const float weight = WeightAt(now);
+    if (!(weight > ZeroAnimationBlendWeight)) {
+        return NullOpt;
+    }
+
+    AnimationCompositionSyncSource source;
+    source.group = Data().syncGroup;
+    source.weight = weight;
+    source.data = &Data();
+    source.position = Position().position;
+    source.ranges = syncRanges_.View();
+    return source;
 }
 
 Result<void> AnimationCompositionInstance::Commit(const AnimationCompositionRange& range) noexcept {
@@ -573,9 +608,13 @@ Result<void> AnimationCompositionInstance::Commit(const AnimationCompositionRang
         scope_ == AnimationCompositionRootMotionScope::All ||
         (scope_ == AnimationCompositionRootMotionScope::ActiveOnly && IsActive());
     // 멈춰 있는 재생은 움직임을 내지 않는다. 그동안 캐릭터는 입력으로 움직인다(8.3.1절).
-    if (extractsMotion && Data().hasRootMotion && range.begin != range.end) {
-        rootMotion_.Accumulate(
-            ExtractAnimationCompositionRootMotion(Data(), *source_.binding, one));
+    if (extractsMotion && Data().hasRootMotion && range.begin != range.end && !motionDropped_) {
+        if (auto kept = motionRanges_.TryPushBack(range); kept) {
+            rootMotion_.Accumulate(
+                ExtractAnimationCompositionRootMotion(Data(), *source_.binding, one));
+        } else {
+            DropRootMotion(kept.Error());
+        }
     }
 
     // 끊긴 재생은 새 이벤트를 내지 않는다(8.1절).
@@ -647,7 +686,7 @@ Result<void> AnimationCompositionInstance::EndFrame(const ClipEventFilterContext
 
         queue_.Clear();
         for (const AnimationCompositionEventHit& hit : hits_) {
-            const Array<ClipEvent>& events = hit.clip == AnimationCompositionNoClip
+            const Array<ClipEvent>& events = hit.clip == NoSharedAnimationClip
                                                  ? Data().events
                                                  : Data().clips[hit.clip].data->events;
             ClipEventHit clipHit;
@@ -750,10 +789,20 @@ Optional<Transform3f> AnimationCompositionInstance::RootMotion() const noexcept 
     return rootMotion_.HasRootMotion() ? Optional<Transform3f>(rootMotion_.Transform()) : NullOpt;
 }
 
+void AnimationCompositionInstance::DropRootMotion(ErrorCode error) noexcept {
+    rootMotion_.Reset();
+    motionRanges_.Clear();
+    motionDropped_ = true;
+    Log::Warning(LogAnimationCompositionAdvance,
+                 "Root motion of animation composition {Asset} was dropped this frame because its "
+                 "ranges could not be stored: {Error}",
+                 source_.asset, ErrorCodeName(error));
+}
+
 const ClipEvent& AnimationCompositionInstance::EventAt(uint32 clip,
                                                        uint32 eventIndex) const noexcept {
-    return clip == AnimationCompositionNoClip ? Data().events[eventIndex]
-                                              : Data().clips[clip].data->events[eventIndex];
+    return clip == NoSharedAnimationClip ? Data().events[eventIndex]
+                                         : Data().clips[clip].data->events[eventIndex];
 }
 
 } // namespace rocks::animation_composition_detail

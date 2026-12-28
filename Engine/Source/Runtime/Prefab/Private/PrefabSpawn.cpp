@@ -15,6 +15,7 @@
 #include <Prefab/PrefabSpawn.h>
 #include <World/Actor.generated.h>
 #include <World/EntityRemap.h>
+#include <World/ScriptCreationScope.h>
 #include <World/World.h>
 #include <World/WorldCreationPermit.h>
 #include <World/WorldSaveSource.h>
@@ -22,6 +23,8 @@
 
 #include "PrefabOverrideApply.h"
 #include "PrefabOverrideMigrate.h"
+#include "PrefabPartialLinks.h"
+#include "PrefabPartialSpawn.h"
 #include "PrefabRowWrite.h"
 
 // 프리팹 실행 중 생성이다(Docs/Design/Prefab/09-Pf3Spawn.ko.md 12.4·12.5절 PF3c). 한 묶음(인스턴스
@@ -81,6 +84,10 @@ struct InstanceRemap {
     prefab_override_apply::OverrideApply* apply = nullptr;
     const PrefabArchetype* archetype = nullptr;
     Span<const ObjectHandle> nodes;
+    // 일부만 만들면 그 계획이다. apply와 함께 있지 않다.
+    const prefab_partial_spawn::PartialPlan* partial = nullptr;
+    // 만든 루트가 유도한 값 대신 새 Entity ID를 받았으면 그 값이다. partial의 roots와 같은 차례다.
+    Span<const Guid> ownIds;
 };
 
 // 경로 표에 항등이 아닌 transform이 있는지다(성분 비교 — 저장한 항등 값은 정확히 항등이다).
@@ -110,6 +117,12 @@ Guid WrapLevelInstanceEntity(const Guid& levelInstance, const Guid& local) noexc
 // RemapEntities의 새 값 콜백이다.
 Result<Guid> IssueInstanceEntity(void* user, Guid old) noexcept {
     const auto& remap = *static_cast<const InstanceRemap*>(user);
+    for (usize root = 0; root < remap.ownIds.Size(); ++root) {
+        if (remap.partial->rootGuids[root] == old) {
+            return Result<Guid>::Success(remap.ownIds[root]);
+        }
+    }
+
     return Result<Guid>::Success(WrapLevelInstanceEntity(
         remap.levelInstance, PrefabInstanceEntity(remap.instance, remap.frame, old)));
 }
@@ -146,6 +159,42 @@ Result<void> AddRemovedEntities(void* user, Array<EntityRemap>& out) noexcept {
     }
 
     return Result<void>::Success();
+}
+
+// 일부만 만든 인스턴스가 만들지 않은 루트 Actor의 대응이다.
+Result<void> AddUnspawnedEntities(void* user, Array<EntityRemap>& out) noexcept {
+    const auto& remap = *static_cast<const InstanceRemap*>(user);
+    return prefab_partial_spawn::AddMissingEntities(*remap.partial, &IssueInstanceEntity, user,
+                                                    out);
+}
+
+// 일부만 만든 인스턴스의 links를 짓는다. 뒤에도 채우지 못할 자리가 있으면 한 번 경고한다(told는
+// 알린 prefab이다).
+Result<void> BuildPartialLinks(World& world, InstanceRemap remap, bool received,
+                               const PrefabDroppedReferences& dropped, HashSet<Guid>& told,
+                               prefab_partial_spawn::PartialLinks& links) noexcept {
+    const PrefabArchetype& archetype = *remap.archetype;
+    ObjectAccessScope scope(world.Access());
+    auto built = links.Build(world, {.archetype = archetype,
+                                     .plan = *remap.partial,
+                                     .dropped = dropped,
+                                     .nodes = remap.nodes,
+                                     .issue = &IssueInstanceEntity,
+                                     .user = &remap,
+                                     .received = received});
+    const Guid& prefab = archetype.Asset().value;
+    if (built && links.Unlinked() + links.UnboundEvents() != 0 && !told.Contains(prefab)) {
+        // 적을 메모리가 없으면 다음에도 알린다.
+        (void)told.Add(prefab);
+        Log::Warning(LogPrefabSpawn,
+                     "Prefab {Prefab} is created one root actor at a time here, and {Count} "
+                     "references and {Events} event bindings to its other root actors are lost. "
+                     "Only weak references outside maps and sets are filled when those actors "
+                     "arrive. Use a weak reference or replicate the field, and bind events in code",
+                     prefab, links.Unlinked(), links.UnboundEvents());
+    }
+
+    return built;
 }
 
 // 지운 SoftEntityId 값 하나의 본문 진단이다(node = 값을 담은 노드 — 지운 값 수만큼만 훑는다).
@@ -462,6 +511,23 @@ struct PrefabSpawnAccess {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
+        if (params.partial != nullptr) {
+            const Transform identity = Transform::Identity();
+            const bool placed = !(params.transform.rotation == identity.rotation) ||
+                                !(params.transform.translation == identity.translation) ||
+                                !(params.transform.scale == identity.scale) ||
+                                !params.attachParent.IsNull();
+            if (params.tracked || params.fromLevel || params.overrides != nullptr ||
+                !params.entityFrame.IsEmpty() || placed) {
+                Log::Error(LogPrefabSpawn,
+                           "Prefab instance {Instance} spawns a part of the prefab, which cannot "
+                           "be tracked, come from a level, or take overrides, an entity frame, a "
+                           "transform, or a parent",
+                           params.instanceGuid);
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+        }
+
         return Result<void>::Success();
     }
 
@@ -494,6 +560,13 @@ struct PrefabSpawnAccess {
         World& world = prefabs.GetWorld();
         Allocator& allocator = prefabs.allocator_;
         const AssetId asset = archetype.Asset();
+        // 스크립트가 부른 엔진 함수의 spawn이면 새 객체의 생성 hook이 그 조각 안에서
+        // 돈다(EngineRuntime 17.11절). `World.Spawn`은 이미 범위를 열었다.
+        const ScriptCreationScope creation(world);
+        if (creation.Refusal() != ErrorCode::None) {
+            return SpawnFail<void>(failure, creation.Refusal(), asset);
+        }
+
         const Span<const uint32> rootNodes = archetype.Roots();
         const Span<const PrefabNodeInfo> nodeInfo = archetype.NodeInfo();
         const usize count = params.Size();
@@ -640,13 +713,46 @@ struct PrefabSpawnAccess {
             }
         }
 
+        // 일부만 만드는 인스턴스의 계획이다(없으면 null). 하나도 없으면 배열이 비었다.
+        Array<UniquePtr<prefab_partial_spawn::PartialPlan>> partials(allocator);
+        for (usize instance = 0; instance < count; ++instance) {
+            if (params[instance].partial == nullptr) {
+                continue;
+            }
+
+            auto plan = UniquePtr<prefab_partial_spawn::PartialPlan>::TryMake(allocator, allocator);
+            if (!plan || !partials.TryResize(count)) {
+                return SpawnFail<void>(failure, ErrorCode::OutOfMemory, asset);
+            }
+
+            if (auto built = prefab_partial_spawn::BuildPartialPlan(
+                    archetype, *params[instance].partial, *plan.Value());
+                !built) {
+                return SpawnFail<void>(failure, built.Error(), asset);
+            }
+
+            partials[instance] = Move(plan.Value());
+        }
+
+        auto partialOf = [&](usize instance) noexcept -> const prefab_partial_spawn::PartialPlan* {
+            return partials.IsEmpty() ? nullptr : partials[instance].Get();
+        };
+
         // 인스턴스 루트(실효 노드 번호 — 집합이 있으면 그 대응의 실효 루트, 13.6.2·13.6.3절)와
         // 묶음 안 시작 위치다. root k의 주소 Entity(파생 전 값 — 펼친 원형은 경로로 감싼 값,
         // 15.16절)는 rootGuidOf다.
         auto rootsOf = [&](usize instance) noexcept -> Span<const uint32> {
+            if (const auto* partial = partialOf(instance); partial != nullptr) {
+                return partial->roots.View();
+            }
+
             return planOf[instance] != 0 ? plans[planOf[instance] - 1]->roots.View() : rootNodes;
         };
         auto rootGuidOf = [&](usize instance, usize k) noexcept -> Guid {
+            if (const auto* partial = partialOf(instance); partial != nullptr) {
+                return partial->rootGuids[k];
+            }
+
             return planOf[instance] != 0 ? plans[planOf[instance] - 1]->rootGuids[k]
                                          : archetype.NodeEntity(rootNodes[k]);
         };
@@ -682,8 +788,19 @@ struct PrefabSpawnAccess {
         // 1. 파생 Entity ID(root 순서 — 레벨 지역 값)와 이미 있는 인스턴스(첫 ID의 World 안 값)
         // 확인. 레벨 인스턴스 Level이면 World 안 ID·추적 열쇠를 한 번 더 유도한다(14.7절).
         Array<Guid> entityIds(allocator);
+        // ownEntityId가 하나라도 있을 때만 채운다. 새 ID를 받지 않은 것은 빈 값이다.
+        Array<Guid> standsFor(allocator);
+        bool standsIn = false;
         Array<Guid> keys(allocator);
-        if (!entityIds.TryReserve(totalRoots) || !keys.TryReserve(count)) {
+        // 인스턴스마다 Entity ID를 한 번 더 유도한 레벨 인스턴스다. 없으면 비어 있다.
+        Array<Guid> levelInstances(allocator);
+        for (usize instance = 0; instance < count; ++instance) {
+            standsIn = standsIn || (params[instance].partial != nullptr &&
+                                    params[instance].partial->ownEntityId);
+        }
+
+        if (!entityIds.TryReserve(totalRoots) || !keys.TryReserve(count) ||
+            (standsIn && !standsFor.TryResize(totalRoots)) || !levelInstances.TryReserve(count)) {
             return SpawnFail<void>(failure, ErrorCode::OutOfMemory, asset);
         }
 
@@ -691,20 +808,42 @@ struct PrefabSpawnAccess {
             // 구운 레벨 인스턴스의 배치는 저장 값부터 유도한다(Docs/Design/WorldStreaming 3.8절 9 —
             // 셀 Level에는 레벨 인스턴스 Guid가 없어 편입이 유도하지 않는다).
             const Guid embedded = params[instance].levelInstanceGuid;
+            const bool ownIds =
+                params[instance].partial != nullptr && params[instance].partial->ownEntityId;
             for (usize k = 0; k < rootsOf(instance).Size(); ++k) {
                 const Guid node = rootGuidOf(instance, k);
-                (void)entityIds.TryPushBack(
+                const Guid derived =
                     placed
                         ? node
                         : WrapLevelInstanceEntity(
                               embedded, PrefabInstanceEntity(results[instance].instanceGuid,
-                                                             params[instance].entityFrame, node)));
+                                                             params[instance].entityFrame, node));
+                if (!ownIds) {
+                    (void)entityIds.TryPushBack(derived);
+                    continue;
+                }
+
+                auto fresh = TryNewGuid();
+                if (!fresh) {
+                    return SpawnFail<void>(failure, fresh.Error(), asset);
+                }
+
+                standsFor[entityIds.Size()] = derived;
+                (void)entityIds.TryPushBack(fresh.Value());
             }
 
             auto owner = world.GetLevelInstanceGuid(
                 params[instance].level.IsNull() ? world.PersistentLevel() : params[instance].level);
             if (!owner) {
                 return SpawnFail<void>(failure, owner.Error(), asset);
+            }
+
+            if (ownIds && owner.Value() != Guid{}) {
+                Log::Error(LogPrefabSpawn,
+                           "Prefab {Prefab} instance {Instance} cannot take entity ids of its own "
+                           "in a level that is a level instance",
+                           asset.value, results[instance].instanceGuid);
+                return SpawnFail<void>(failure, ErrorCode::InvalidArgument, asset);
             }
 
             // 두 번 유도하면 어느 쪽 Standalone 값과도 다르다. 편집 열기는 저장 값을 그대로 쓴다.
@@ -717,6 +856,7 @@ struct PrefabSpawnAccess {
                 return SpawnFail<void>(failure, ErrorCode::InvalidArgument, asset);
             }
 
+            (void)levelInstances.TryPushBack(embedded != Guid{} ? embedded : owner.Value());
             (void)keys.TryPushBack(PrefabInstanceKey(embedded != Guid{} ? embedded : owner.Value(),
                                                      results[instance].instanceGuid));
             const Guid first = entityIds[rootStart[instance]];
@@ -794,11 +934,15 @@ struct PrefabSpawnAccess {
         // 인스턴스마다 원형 부분 그래프를 함께 올린다(Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md
         // 16.38.1절 E5 — 판정·import 타입은 그래프마다).
         Array<UniquePtr<PrefabGraphStage>> stages(allocator);
+        // 일부만 만드는 인스턴스가 비운 참조와, 그것으로 지은 연결이다. 없으면 null이다.
+        Array<UniquePtr<PrefabDroppedReferences>> dropped(allocator);
+        Array<UniquePtr<prefab_partial_spawn::PartialLinks>> links(allocator);
         Array<ObjectHandle> roots(allocator);
         Array<UniquePtr<prefab_override_apply::OverrideApply>> applies(allocator);
         // applyOf[instance]는 applies 위치 + 1이고 0은 override 없음이다.
         Array<uint32> applyOf(allocator);
         if (!stages.TryReserve(count) || !roots.TryReserve(totalRoots) ||
+            !dropped.TryResize(partials.Size()) || !links.TryResize(partials.Size()) ||
             !applies.TryReserve(count) || !applyOf.TryResize(count)) {
             return failIdle(ErrorCode::OutOfMemory);
         }
@@ -849,6 +993,8 @@ struct PrefabSpawnAccess {
                 (void)applies.TryPushBack(Move(apply.Value()));
                 applyOf[instance] = static_cast<uint32>(applies.Size());
                 after = &prefab_override_apply::OverrideApply::AfterApply;
+            } else if (const auto* partial = partialOf(instance); partial != nullptr) {
+                skip = partial->skip.View();
             }
 
             // 빈 본문(노드 0 원형 — 16.29.12절)은 graph가 노드 0개를 담지 못해 Stage할 본문이
@@ -879,6 +1025,17 @@ struct PrefabSpawnAccess {
                 }
 
                 stage = Move(made.Value());
+                if (partialOf(instance) != nullptr && !skip.IsEmpty()) {
+                    auto kept = UniquePtr<PrefabDroppedReferences>::TryMake(allocator, allocator);
+                    if (!kept) {
+                        return failBody(kept.Error());
+                    }
+
+                    dropped[instance] = Move(kept.Value());
+                    stage->CollectDropped(*dropped[instance]);
+                    requiredHooks.partial = stage.Get();
+                }
+
                 if (auto begun = stage->Begin(world.Objects(), world.Objects().Types(),
                                               world.Access(), archetype, load, skip);
                     !begun) {
@@ -887,6 +1044,7 @@ struct PrefabSpawnAccess {
 
                 // 필드 → override 적용(모든 그래프 뒤 한 번) → Required 순서다.
                 auto staged = stage->Stage(transaction, after, current);
+                requiredHooks.partial = nullptr;
                 if (!staged) {
                     return failBody(staged.Error());
                 }
@@ -983,6 +1141,21 @@ struct PrefabSpawnAccess {
         // 놓기는 값이 이미 원형 Entity라 새 값을 발급하지 않고, 집합이 있을 때 지운 노드·만들지
         // 않은 추가 노드 값만 지운다(16.29.12절 PF7c2a — 인스턴스 화면에서 비던 값이 저장되지
         // 않게).
+        auto remapOf = [&](usize instance, prefab_override_apply::OverrideApply* apply) noexcept {
+            InstanceRemap remap;
+            remap.instance = results[instance].instanceGuid;
+            remap.frame = params[instance].entityFrame;
+            remap.levelInstance = params[instance].levelInstanceGuid;
+            remap.nodes = apply != nullptr ? apply->EffectiveNodes() : stages[instance]->Nodes();
+            remap.apply = apply;
+            remap.archetype = &archetype;
+            remap.partial = partialOf(instance);
+            if (remap.partial != nullptr && params[instance].partial->ownEntityId) {
+                remap.ownIds = entityIds.View().Slice(rootStart[instance], rootCountOf(instance));
+            }
+
+            return remap;
+        };
         Array<EntityRemap> issued(allocator);
         usize applyIndex = 0;
         for (usize instance = 0; instance < count; ++instance) {
@@ -1005,14 +1178,7 @@ struct PrefabSpawnAccess {
             }
 
             {
-                InstanceRemap remap;
-                remap.instance = results[instance].instanceGuid;
-                remap.frame = params[instance].entityFrame;
-                remap.levelInstance = params[instance].levelInstanceGuid;
-                remap.nodes =
-                    apply != nullptr ? apply->EffectiveNodes() : stages[instance]->Nodes();
-                remap.apply = apply;
-                remap.archetype = &archetype;
+                InstanceRemap remap = remapOf(instance, apply);
                 EntityRemapCallbacks callbacks;
                 callbacks.issue = placed ? &KeepPlacedEntity : &IssueInstanceEntity;
                 callbacks.user = &remap;
@@ -1020,6 +1186,8 @@ struct PrefabSpawnAccess {
                     callbacks.deriveExpanded = &AddRemovedEntities;
                     callbacks.cleared = &ReportClearedEntity;
                     callbacks.clearUnmatched = params[instance].clearUnmatchedEntities;
+                } else if (remap.partial != nullptr) {
+                    callbacks.deriveExpanded = &AddUnspawnedEntities;
                 }
 
                 ObjectAccessScope scope(world.Access());
@@ -1028,6 +1196,26 @@ struct PrefabSpawnAccess {
                     !remapped) {
                     return discard(remapped.Error());
                 }
+            }
+        }
+
+        for (usize instance = 0; instance < dropped.Size(); ++instance) {
+            if (!dropped[instance] || dropped[instance]->Rows().IsEmpty()) {
+                continue;
+            }
+
+            auto made =
+                UniquePtr<prefab_partial_spawn::PartialLinks>::TryMake(allocator, allocator);
+            if (!made) {
+                return discard(made.Error());
+            }
+
+            links[instance] = Move(made.Value());
+            if (auto built = BuildPartialLinks(
+                    world, remapOf(instance, nullptr), params[instance].partial->received,
+                    *dropped[instance], prefabs.toldUnlinked_, *links[instance]);
+                !built) {
+                return discard(built.Error());
             }
         }
 
@@ -1060,6 +1248,32 @@ struct PrefabSpawnAccess {
                                                      ? pathFrames[nodePaths[node]]
                                                      : ComponentAnchorFrame{});
                 }
+            }
+        }
+
+        // 원형에서의 자리와 배치 번호다(Docs/Design/GameNetworking 6.59절). 명단이 있는 레벨의
+        // 배치는 명단이 번호를 정하고(6.50절), 편집 World는 복제하지 않는다. 출처를 적지 않는
+        // World에서는 서버에서 받은 것만 번호를 쓴다.
+        prefab_partial_spawn::AdoptParts adoptParts(allocator);
+        const bool numbered = world.Kind() != WorldKind::Editor &&
+                              (world.KeepsPrefabOrigins() || !partials.IsEmpty());
+        for (usize instance = 0; numbered && instance < count; ++instance) {
+            const usize apply = applyOf[instance];
+            Span<const ObjectHandle> nodes;
+            Span<const ObjectHandle> added;
+            if (stages[instance]) {
+                nodes = stages[instance]->Nodes();
+            }
+
+            if (apply != 0) {
+                added = applies[apply - 1]->AddedNodes();
+            }
+
+            ObjectAccessScope scope(world.Access());
+            if (auto numberedActors = adoptParts.Add(world, archetype, rootsOf(instance), nodes,
+                                                     added, params[instance].partial);
+                !numberedActors) {
+                return discard(numberedActors.Error());
             }
         }
 
@@ -1161,13 +1375,15 @@ struct PrefabSpawnAccess {
             const SpawnPrefabParams& param = params[instance];
             const usize first = rootStart[instance];
             const usize instanceRoots = rootCountOf(instance);
+            const ObjectHandle level = param.level.IsNull() ? world.PersistentLevel() : param.level;
             ActorAdoptGroup group;
             group.actorCount = static_cast<uint32>(instanceRoots);
             // 추적 인스턴스는 앵커(최상위 root relative가 원형 byte 그대로 — 14.6절), 추적하지
             // 않는 실행 중 spawn은 구움(D10), 편집 열기는 Transform 없음이다.
-            group.transformMode = placed          ? ActorAdoptTransform::None
-                                  : param.tracked ? ActorAdoptTransform::Anchor
-                                                  : ActorAdoptTransform::Bake;
+            const PrefabPartialSpawn* partial = param.partial;
+            group.transformMode = placed || partial != nullptr ? ActorAdoptTransform::None
+                                  : param.tracked              ? ActorAdoptTransform::Anchor
+                                                               : ActorAdoptTransform::Bake;
             group.transform = param.transform;
             group.attachParent = param.attachParent;
             group.owner = param.owner;
@@ -1180,15 +1396,41 @@ struct PrefabSpawnAccess {
             options.level = param.level;
             options.list = placed ? ActorAdoptList::Placed : ActorAdoptList::Spawned;
             options.fromLevel = param.fromLevel;
-            options.freshIds = !placed && param.instanceGuid == Guid{};
+            options.deferred = partial != nullptr;
+            options.received = partial != nullptr && partial->received;
+            options.freshIds = !placed && (param.instanceGuid == Guid{} ||
+                                           (partial != nullptr && partial->ownEntityId));
             options.entityIds = entityIds.View().Slice(first, instanceRoots);
             options.groups = Span<const ActorAdoptGroup>(&group, 1);
-            if (!rootFrames.IsEmpty()) {
+            if (partial != nullptr && partial->ownEntityId) {
+                options.standsFor = standsFor.View().Slice(first, instanceRoots);
+            }
+
+            if (instance < links.Size() && links[instance]) {
+                options.entityLinks = links[instance]->Links();
+            }
+
+            if (!rootFrames.IsEmpty() && partial == nullptr) {
                 options.rootFrames = rootFrames.View().Slice(first, instanceRoots);
             }
+
+            PrefabAdoption origin;
+            if (numbered && !(param.fromLevel && world.GetLevelRosterState(level).kept)) {
+                origin.prefab = asset;
+                origin.layout = archetype.NetLayout();
+                origin.rootCount = static_cast<uint32>(rootCount);
+                origin.instance = results[instance].instanceGuid;
+                origin.levelInstance = levelInstances[instance];
+                origin.customFrame = !param.entityFrame.IsEmpty();
+                origin.layered = !archetype.LayeredNested().IsEmpty();
+                origin.overridden = param.overrides != nullptr;
+                adoptParts.Fill(instance, origin);
+                options.prefabParts = &origin;
+            }
+
             // 게임이 만든 인스턴스만 알린다(레벨의 배치는 레벨이 다시 만든다).
             SpawnedPrefabInstance spawned;
-            if (!placed && !param.fromLevel) {
+            if (!placed && !param.fromLevel && partial == nullptr) {
                 spawned.prefab = asset;
                 spawned.instance = results[instance].instanceGuid;
                 spawned.transform = param.transform;
@@ -1605,7 +1847,8 @@ struct PrefabSpawnAccess {
 PrefabWorld::PrefabWorld(Allocator& allocator, const PrefabWorldDesc& desc) noexcept
     : allocator_(allocator), world_(desc.world), cache_(desc.cache), assets_(desc.assets),
       configuration_(desc.configuration), usages_(allocator), free_(allocator), index_(allocator),
-      instances_(allocator), freeInstances_(allocator), instanceIndex_(allocator) {
+      instances_(allocator), freeInstances_(allocator), instanceIndex_(allocator),
+      toldUnlinked_(allocator) {
 }
 
 PrefabWorld::~PrefabWorld() {

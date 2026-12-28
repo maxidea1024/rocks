@@ -147,7 +147,8 @@ Result<SharedPtr<Element>> ToolBar::MakeBlockElement(const SharedPtr<ToolBarBloc
                                                      bool joinsNext, BlockCell& cell) noexcept {
     using ElementResult = Result<SharedPtr<Element>>;
     const ToolBarStyle& style = CellStyle(cell);
-    const bool showLabel = ResolveToolBarLabelVisibility(labelVisibility_, style, block->label);
+    const bool showLabel = ResolveToolBarLabelVisibility(
+        block->labelVisibility ? block->labelVisibility : labelVisibility_, style, block->label);
     switch (block->kind) {
     case ToolBarBlockKind::Button:
     case ToolBarBlockKind::Toggle: {
@@ -645,7 +646,7 @@ Result<void> ToolBar::FillOverflowMenu(MenuBuilder& menu) const noexcept {
         case ToolBarBlockKind::ComboButton:
             // 이름 없는 콤보도 빈 글자 행으로 넣는다(무효 Text는 메뉴 레이블을 묶지 못한다).
             menu.AddSubMenu(
-                BlankIfEmpty(block->label),
+                BlankIfEmpty(block->OverflowLabel()),
                 MenuFill::CreateLambda([fill = block->fill](MenuBuilder& sub) noexcept {
                     return fill && fill->IsBound() ? fill->Execute(sub) : Result<void>::Success();
                 }),
@@ -675,7 +676,7 @@ Result<void> ToolBar::FillOverflowMenu(MenuBuilder& menu) const noexcept {
         case ToolBarBlockKind::Button:
         case ToolBarBlockKind::Toggle: {
             if (block->command && commands_) {
-                menu.AddCommand(*block->command, *commands_, block->check, block->icon);
+                menu.AddCommand(*block->command, *commands_, block->check, block->ShownIcon());
                 break;
             }
 

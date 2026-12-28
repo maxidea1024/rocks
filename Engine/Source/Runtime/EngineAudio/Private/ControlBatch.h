@@ -13,6 +13,7 @@
 #include <EngineAudio/AudioAttenuation.h>
 #include <EngineAudio/AudioControlStats.h>
 #include <EngineAudio/AudioInspection.h>
+#include <EngineAudio/AudioListenerPlace.h>
 #include <EngineAudio/AudioPlayback.h>
 #include <EngineAudio/AudioSpatialization.h>
 #include <AudioAssets/BusEffectTypes.h>
@@ -298,8 +299,7 @@ struct UserVolumeSettings {
 struct SceneUpdate {
     uint32 index = 0;
     uint32 epoch = 0;
-    Vec3d position;
-    Quatd rotation = Quatd::Identity();
+    AudioListenerPlace listener;
     // scene 일시정지(World 값 OR SetScenePaused — 3.44.1절)다.
     bool paused = false;
     // 리스너를 받았는지다(리버브 영역 질의 — 3.48.5절).
@@ -373,8 +373,8 @@ struct ControlBatch {
           signalBusMeters(allocator), events(allocator), subtitleStarts(allocator),
           occlusionRequests(allocator), beatCommands(allocator), beatEvents(allocator),
           modulationCommands(allocator), modulationValues(allocator), modulationNames(allocator),
-          modulationMixEnded(allocator), graphWatches(allocator), graphReplaced(allocator),
-          playbackSnapshots(allocator), listenerSnapshots(allocator),
+          modulationMixEnded(allocator), modulationMixCaptures(allocator), graphWatches(allocator),
+          graphReplaced(allocator), playbackSnapshots(allocator), listenerSnapshots(allocator),
           controlMixSnapshots(allocator) {
     }
 
@@ -442,6 +442,7 @@ struct ControlBatch {
     Array<engine_audio_detail::ModulationValueRecord> modulationValues;
     Array<engine_audio_detail::ModulationNameRecord> modulationNames;
     Array<engine_audio_detail::ModulationMixEnded> modulationMixEnded;
+    Array<engine_audio_detail::ModulationMixCapture> modulationMixCaptures;
     // SoundGraph 출력 감시 결과(3.57.44절 f7a1b — 제어 → 게임)다.
     Array<GraphWatchRecord> graphWatches;
     // 끝난 그래프 교체다(재생마다 많아야 하나 — 끝나기 전의 ReplaceGraph는 Busy다).
@@ -483,6 +484,7 @@ struct ControlBatch {
         modulationValues.Clear();
         modulationNames.Clear();
         modulationMixEnded.Clear();
+        modulationMixCaptures.Clear();
         graphWatches.Clear();
         graphReplaced.Clear();
         subtitleStarts.Clear();

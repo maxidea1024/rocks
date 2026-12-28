@@ -292,7 +292,8 @@ TEST(MeshDetailsLods_RowLimitCountsShownLods) {
     // 설정 행은 알림 행과 함께 남는다.
     CHECK(details.KeyOf(1, "LODInfo/ScreenSize") != 0u);
     CHECK(details.KeyOf(1, "BuildSettings") != 0u);
-    CHECK(details.KeyOf(2, "Sections/NoSections") != 0u);
+    // LOD 2는 LOD 0의 섹션을 보인다.
+    CHECK(details.KeyOf(2, "Sections/TooManySections") != 0u);
 }
 
 // LOD Info 묶음은 섹션 뒤에 접혀 있고 행 순서가 UE와 같다. 쓰기와 실행 취소는 그 LOD에만 간다.
@@ -320,12 +321,10 @@ TEST(MeshDetailsLods_LodInfo) {
     const uint64 category = details.CategoryOf("LOD 1");
     REQUIRE(details.Source().ChildCount(category) == 5u);
     CHECK(details.Source().ChildKey(category, 0) == details.GroupKey(1));
-    CHECK(details.Source().ChildKey(category, 1) == details.KeyOf(1, "LODButtons"));
-    CHECK(details.Source().ChildKey(category, 2) == info);
-    CHECK(details.Source().ChildKey(category, 3) == details.KeyOf(1, "ReductionSettings"));
-    CHECK(details.Source().ChildKey(category, 4) == details.KeyOf(1, "BuildSettings"));
-    // 기본 메시의 다시 가져오기는 툴바가 맡는다.
-    CHECK(details.KeyOf(0, "LODButtons") == 0u);
+    CHECK(details.Source().ChildKey(category, 1) == info);
+    CHECK(details.Source().ChildKey(category, 2) == details.KeyOf(1, "ReductionSettings"));
+    CHECK(details.Source().ChildKey(category, 3) == details.KeyOf(1, "BuildSettings"));
+    CHECK(details.Source().ChildKey(category, 4) == details.KeyOf(1, "LODButtons"));
 
     editor::TransactionHistory& history = scene.bodyDoc->History();
     const usize before = history.UndoCount();
@@ -398,8 +397,8 @@ TEST(MeshDetailsLods_ReductionAndBuild) {
     CHECK(details.KeyOf(1, "ReductionSettings/percentTriangles") != 0u);
 }
 
-// 정적 메시 Screen Size는 섹션 뒤, 빌드 묶음 앞에 있고 자동 계산이면 꺼진다. 축소 묶음은 없고 기본
-// 필드 행은 숨긴다.
+// 정적 메시 Screen Size는 섹션 뒤, 빌드 묶음 앞에 있고 자동 계산이면 꺼진다. 축소 묶음은 빌드
+// 묶음 뒤에 있고 기본 필드 행은 숨긴다.
 TEST(MeshDetailsLods_StaticScreenSize) {
     Scene scene;
     REQUIRE(scene.ready);
@@ -408,11 +407,11 @@ TEST(MeshDetailsLods_StaticScreenSize) {
     const uint64 row = details.KeyOf(0, "ScreenSize");
     REQUIRE(row != 0u);
     const uint64 category = details.CategoryOf("LOD 0");
-    REQUIRE(details.Source().ChildCount(category) == 3u);
+    REQUIRE(details.Source().ChildCount(category) == 4u);
     CHECK(details.Source().ChildKey(category, 1) == row);
     CHECK(details.Source().ChildKey(category, 2) == details.KeyOf(0, "BuildSettings"));
     CHECK(!details.RowEnabled(row));
-    CHECK(details.KeyOf(0, "ReductionSettings") == 0u);
+    CHECK(details.Source().ChildKey(category, 3) == details.KeyOf(0, "ReductionSettings"));
     CHECK(details.KeyOf(0, "LODInfo") == 0u);
     CHECK(!details.view->FindField("StaticMesh/LOD Settings/sourceLods").IsValid());
 

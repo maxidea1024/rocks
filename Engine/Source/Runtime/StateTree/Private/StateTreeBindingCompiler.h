@@ -1,7 +1,6 @@
 #pragma once
 
 #include "StateTreeCompilerInternal.h"
-#include "StateTreeCopyRules.h"
 
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
@@ -13,6 +12,8 @@
 #include <Object/PropertyPath.h>
 #include <Object/TypeLease.h>
 #include <Object/ValueLocation.h>
+#include <PropertyBinding/PropertyBindingPath.h>
+#include <PropertyBinding/PropertyCopyRules.h>
 #include <StateTree/StateTreeBindingSegment.h>
 #include <StateTree/StateTreePropertyCopy.h>
 #include <StateTree/StateTreePropertyRefType.h>
@@ -46,16 +47,16 @@ public:
                                   const TypeSchema& schema, TypeMatch matches) noexcept;
 
 private:
-    // 경로 한쪽(소스 또는 대상)을 푼 결과다. instanced는 경로 단계마다 InstancedStruct·PropertyBag
-    // 단계의 담긴 형식이다.
-    struct Side {
+    // 경로 한쪽(소스 또는 대상)을 푼 결과다.
+    struct Side : PropertyBindingPath {
         TypeLease root;
         ValueLocation location;
-        PathStep steps[MaxPropertyPathSteps];
-        TypeId instanced[MaxPropertyPathSteps];
-        usize stepCount = 0;
-        // 객체 소스(문맥 data 클래스·interface) 통째다.
+        // 객체 소스(문맥 data 클래스·interface) 통째다. 객체의 멤버면 거짓이고 아래 단계가 있다.
         bool object = false;
+        // 소스가 거치는 객체 단계의 template pool 구간이다(12.10절). 있으면 root·steps·location은
+        // 마지막 객체의 클래스와 그 안의 경로다.
+        usize objectHopsBegin = 0;
+        usize objectHopsCount = 0;
     };
 
     // 묶음에 넣을 복사 하나다. 정렬 키는 sortKeys_의 [keyBegin, keyBegin + keyCount)이고 order는
@@ -200,6 +201,9 @@ private:
     bool FillInstancedFromValue(Side& side, const void* value) noexcept;
     // 경로를 푼다. 데이터 실패는 로그·Fail 뒤 거짓, 할당 실패만 Failure다.
     Result<bool> ResolveSide(Side& side) noexcept;
+    // 풀지 못한 경로를 알린다. 할당 실패면 Failure, 그 밖은 로그·Fail 뒤 거짓이다.
+    Result<bool> ReportUnresolved(StringView path, ErrorCode code,
+                                  PropertyPathError reason) noexcept;
     // Input 필수·Context 자동 binding이다(대상 instance 형식의 최상위 멤버 — 7.6절).
     Result<void> CheckUsage(const TypeLease& instanceType, Span<const uint32> bindings,
                             Array<PendingCopy>& inputs, Array<PendingCopy>& outputs) noexcept;
@@ -210,12 +214,32 @@ private:
     Result<void> AppendBatch(Array<PendingCopy>& copies, const StateTreeCopyBatch& functions,
                              StateTreeIndex16& batch) noexcept;
     // 값 자리 단계를 template pool에 붙이고 끝 값을 채운다. 데이터 오류(pool 상한)는 거짓이다.
-    Result<bool> AppendEnd(Side& side, StateTreeCopyEnd& end) noexcept;
+    Result<bool> AppendEnd(Side& side, PropertyCopyEnd& end) noexcept;
+    Result<bool> AppendSteps(Span<const ValueLocationStep> steps, uint16& begin,
+                             uint8& count) noexcept;
+    // side의 root와 담긴 형식 lease를 template에 옮긴다.
+    Result<void> HoldTypes(Side& side) noexcept;
     Result<void> AppendSortKeys(Side& target, PendingCopy& pending) noexcept;
     // 푼 경로의 단계마다 visit(단계, 그 단계가 찾은 struct의 멤버 순번, 필드 스키마)를 부른다.
     // InstancedStruct 단계의 lease를 쓰므로 AppendEnd 앞에서만 부른다. visit의 오류면 멈춘다.
     template <class Visit>
     Result<void> VisitPathFields(Side& side, Visit&& visit) noexcept;
+
+    // ---- StateTreeBindingObjects.cpp (12.10절)
+    // 소스 경로를 푼다. 객체 참조를 지나 더 들어가면 객체 단계를 template pool에 붙이고 side를
+    // 마지막 객체의 것으로 바꾼다. info의 이름에는 지나온 경로를 잇는다. 데이터 오류는 거짓이다.
+    Result<bool> ResolveSource(const BindingInput& binding, Side& side, Source& info) noexcept;
+    // side 경로의 앞 count 단계를 푼다. inObject면 root가 클래스다.
+    Result<void> ResolvePrefix(Side& side, bool inObject, usize count,
+                               PropertyPathFailure* failure) noexcept;
+    // 푼 참조의 대상 클래스를 연다. instanced는 세그먼트가 적은 파생 클래스다(없으면 빈 값).
+    // 데이터 오류는 로그·Fail 뒤 거짓이다.
+    Result<bool> OpenReferencedClass(TypeId target, TypeId instanced, StringView reference,
+                                     TypeLease& type) noexcept;
+    Result<bool> AppendObjectHop(Side& side, const StateTreeObjectHop& hop) noexcept;
+    // 객체와 그 ObjectRef 멤버를 참조 대상에 넣는 복사를 정한다. 다른 소스면 거짓이다.
+    bool DecideObject(const Side& source, const Side& target,
+                      PropertyCopyRules::Decision& decision) noexcept;
 
     // ---- StateTreeBindingReferences.cpp (8.7절)
     // 끝 값이 property ref나 매개변수 ref 하나인지다.
@@ -238,7 +262,7 @@ private:
     // 소스 자리의 참조 번호다(같은 자리가 이미 있으면 그 번호). 무효 값은 로그·Fail 뒤다.
     Result<StateTreeIndex16> AppendReference(Side& source, const Source& info,
                                              const StateTreePropertyRefType& type,
-                                             StateTreeCopyKind kind, bool indirect) noexcept;
+                                             PropertyCopyKind kind, bool indirect) noexcept;
     StateTreeIndex16 FindReference(const Side& source, const Source& info) const noexcept;
     // 경로의 어느 멤버가 BindOutput인지다(UE IsPropertyAccessibleForPropertyRef).
     Result<bool> PassesOutput(Side& side) noexcept;
@@ -305,7 +329,7 @@ private:
     // enum 소스를 StateTreeAnyEnum 대상에 넣는 복사로 만든다: 대상의 enum이 소스와 같은지 보고,
     // 대상 경로를 value까지 늘리고, decision을 채운다. 데이터 오류는 로그·Fail 뒤 거짓이다.
     Result<bool> OpenAnyEnum(const BindingInput& binding, const Side& source, StringView sourceText,
-                             Side& target, StateTreeCopyRules::Decision& decision) noexcept;
+                             Side& target, PropertyCopyRules::Decision& decision) noexcept;
 
     // ---- StateTreeBindingCompiler.cpp
     void ReportNotVisible(StringView target, StringView source) noexcept;

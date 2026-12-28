@@ -219,6 +219,8 @@ struct ClothDump {
     StringView lodMap = "[0, 0]";
     StringView boneIndices = "[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]";
     StringView sharedIterations = "3";
+    StringView vertexColors = R"([{"B": 3, "G": 2, "R": 1, "A": 4}, {"B": 0, "G": 0, "R": 255, )"
+                              R"("A": 255}, {"B": 255, "G": 255, "R": 255, "A": 0}])";
 };
 
 constexpr StringView ClothPhysicsPath = "/Game/RxGolden/PA_Cape.PA_Cape";
@@ -252,8 +254,9 @@ bool WriteClothDump(const ClothDump& dump, StringBuilder<>& out) noexcept {
                       R"("properties": {}}}], "LodData": [{"PhysicalMeshData": {"Vertices": )"
                       R"([{"X": 0, "Y": 0, "Z": 0}, {"X": 10, "Y": 0, "Z": 0}, {"X": 0, )"
                       R"("Y": 10, "Z": 0}], "Normals": [{"X": 0, "Y": 0, "Z": 1}, {"X": 0, )"
-                      R"("Y": 0, "Z": 1}, {"X": 0, "Y": 0, "Z": 1}], "VertexColors": [], )"
-                      R"("Indices": [0, 1, 2], "WeightMaps": [{"key": 1, "value": )"
+                      R"("Y": 0, "Z": 1}, {"X": 0, "Y": 0, "Z": 1}], "VertexColors": )") &&
+        out.TryAppend(dump.vertexColors) &&
+        out.TryAppend(R"(, "Indices": [0, 1, 2], "WeightMaps": [{"key": 1, "value": )"
                       R"({"Values": [], "Name": "None", "CurrentTarget": 1, "bEnabled": )"
                       R"(true}}], "InverseMasses": [], "BoneData": [)");
     for (usize vertex = 0; ok && vertex < 3; ++vertex) {
@@ -362,6 +365,7 @@ TEST(UnrealExchange_SkeletonEdits) {
             {"settings.VirtualBones", VirtualBones},
             {"settings.Sockets", Sockets},
             {"settings.AssetUserData", UserData},
+            {"settings.AssetUserDataEditorOnly", UserData},
             {"settings.SlotGroups",
              R"([{"GroupName": "Body", "SlotNames": ["Arms", "Legs"]}, {"GroupName": "Face", "SlotNames": []}])"},
             {"settings.bUnknownThing", "1"},
@@ -386,7 +390,10 @@ TEST(UnrealExchange_SkeletonEdits) {
         REQUIRE(spec.slotGroups.Size() == 2 && spec.slotGroups[0].slots.Size() == 2);
         CHECK(spec.slotGroups[0].name == "Body" && spec.slotGroups[0].slots[1] == "Legs" &&
               spec.slotGroups[1].name == "Face" && spec.slotGroups[1].slots.IsEmpty());
-        CHECK(attempt.skeleton.Warnings().Size() == 2);
+        CHECK(attempt.skeleton.Warnings().Size() == 3);
+        CHECK(CountWarnings(attempt.skeleton, AssetDiagnosticCode::UnsupportedSetting,
+                            SkeletonRow("AssetUserDataEditorOnly"),
+                            "AssetUserDataEditorOnly") == 1);
         CHECK(CountWarnings(attempt.skeleton, AssetDiagnosticCode::UnsupportedSetting,
                             SkeletonRow("AssetUserData"), "AssetUserData") == 1);
         CHECK(CountWarnings(attempt.skeleton, AssetDiagnosticCode::UnsupportedSetting,
@@ -408,8 +415,8 @@ TEST(UnrealExchange_SkeletonEdits) {
         CHECK(CountWarnings(named.skeleton, AssetDiagnosticCode::UnsupportedSetting,
                             SkeletonRow("SlotGroups"), "SlotGroups") == 1);
 
-        // 블렌드 프로필(21.8절): BlendMask는 빼고, 쓸 수 없는 항목은 고치고 프로필마다 한 번
-        // 알린다. 뒤의 프로필은 제 본을 가리킨다.
+        // 블렌드 프로필(21.8절): 쓸 수 없는 항목은 고치고 프로필마다 한 번 알린다. 뒤의 프로필은 제
+        // 본을 가리킨다.
         const JsonEdit profiles[] = {
             {"settings.BlendProfiles",
              R"([{"subobject": "Fast", "class": "/Script/Engine.BlendProfile", "properties": )"
@@ -434,20 +441,20 @@ TEST(UnrealExchange_SkeletonEdits) {
         RunSkeleton(env, allocator, golden, golden.columnSkeleton, profiles, blended);
         REQUIRE(blended.error == ErrorCode::None);
         const Span<const SkeletonImportBlendProfile> made = blended.skeleton.Spec().blendProfiles;
-        REQUIRE(made.Size() == 4 && made[0].bones.Size() == 2 && made[1].bones.Size() == 2 &&
-                made[2].bones.Size() == 1);
+        REQUIRE(made.Size() == 5 && made[0].bones.Size() == 2 && made[1].bones.Size() == 1 &&
+                made[2].bones.Size() == 2 && made[3].bones.Size() == 1);
         CHECK(made[0].name == "Fast" && made[0].mode == BoneBlendProfileMode::TimeFactor &&
               made[0].bones[0].boneName == "Tip" && made[0].bones[0].scale == 0.5f &&
               made[0].bones[1].boneName == "Root" && made[0].bones[1].scale == 0.0f);
-        CHECK(made[1].name == "Fixed" && made[1].mode == BoneBlendProfileMode::WeightFactor &&
-              made[1].bones[0].boneName == "Tip" && made[1].bones[0].scale == 4.0f &&
-              made[1].bones[1].boneName == "Root" && made[1].bones[1].scale == 0.0f);
-        CHECK(made[2].name == "Extreme" && made[2].bones[0].boneName == "Root" &&
-              made[2].bones[0].scale == 0.0f);
-        CHECK(made[3].name == "Empty" && made[3].bones.IsEmpty());
-        CHECK(blended.skeleton.Warnings().Size() == 3);
-        CHECK(CountWarnings(blended.skeleton, AssetDiagnosticCode::UnsupportedSetting,
-                            SkeletonRow("BlendProfiles"), "Mask") == 1);
+        CHECK(made[1].name == "Mask" && made[1].mode == BoneBlendProfileMode::BlendMask &&
+              made[1].bones[0].boneName == "Tip" && made[1].bones[0].scale == 1.0f);
+        CHECK(made[2].name == "Fixed" && made[2].mode == BoneBlendProfileMode::WeightFactor &&
+              made[2].bones[0].boneName == "Tip" && made[2].bones[0].scale == 4.0f &&
+              made[2].bones[1].boneName == "Root" && made[2].bones[1].scale == 0.0f);
+        CHECK(made[3].name == "Extreme" && made[3].bones[0].boneName == "Root" &&
+              made[3].bones[0].scale == 0.0f);
+        CHECK(made[4].name == "Empty" && made[4].bones.IsEmpty());
+        CHECK(blended.skeleton.Warnings().Size() == 2);
         CHECK(CountWarnings(blended.skeleton, AssetDiagnosticCode::UnsupportedSetting,
                             SkeletonRow("BlendProfiles"), "Fixed") == 1);
         CHECK(CountWarnings(blended.skeleton, AssetDiagnosticCode::UnsupportedSetting,
@@ -665,6 +672,63 @@ TEST(UnrealExchange_SkeletalMeshEdits) {
         CHECK(attempt.mesh.Warnings().Size() == 4);
         PrintWarnings(attempt.mesh);
 
+        // 커브 정보(data.curves): 옮긴 커브 메타데이터는 경고가 없고, 다른 AssetUserData만 알린다.
+        constexpr StringView UserData =
+            R"([{"subobject": "AnimCurveMetaData_0", "class": "/Script/Engine.AnimCurveMetaData",)"
+            R"( "properties": {}}, {"subobject": "Extra", "class": "/Script/Foo.Bar", "properties": {}}])";
+        constexpr StringView MetaDataOnly =
+            R"([{"subobject": "AnimCurveMetaData_0", "class": "/Script/Engine.AnimCurveMetaData",)"
+            R"( "properties": {}}])";
+        constexpr StringView Curves =
+            R"([{"name": "Glow", "isMaterial": true, "isMorphTarget": false,)"
+            R"( "linkedBones": ["Tip", "Root"], "maxLod": 1}, {"name": "Smile", "isMaterial": false,)"
+            R"( "isMorphTarget": true, "linkedBones": [], "maxLod": 255}, {"name": "Wink",)"
+            R"( "isMaterial": false, "isMorphTarget": true, "linkedBones": ["Root"], "maxLod": 0}])";
+        const auto warnsUserData = [&](Span<const JsonEdit> changes, usize expected) noexcept {
+            MeshAttempt curved(allocator);
+            RunMesh(env, allocator, golden, golden.column, changes, curved);
+            return curved.error == ErrorCode::None &&
+                   CountWarnings(curved.mesh, AssetDiagnosticCode::UnsupportedSetting,
+                                 MeshRow("AssetUserData"), "AssetUserData") == expected;
+        };
+        const JsonEdit curveEdits[] = {{"data.curves", Curves},
+                                       {"settings.AssetUserData", MetaDataOnly}};
+        MeshAttempt curved(allocator);
+        RunMesh(env, allocator, golden, golden.column, curveEdits, curved);
+        REQUIRE(curved.error == ErrorCode::None && curved.mesh.Spec().curves.Size() == 3);
+        const Span<const SkeletonImportCurve> curves = curved.mesh.Spec().curves;
+        CHECK(curves[0].name == "Glow" && curves[0].isMaterial && !curves[0].isMorphTarget &&
+              curves[0].maxLod == 1 && curves[0].linkedBones.Size() == 2 &&
+              curves[0].linkedBones[0] == "Tip" && curves[0].linkedBones[1] == "Root");
+        CHECK(curves[1].name == "Smile" && curves[1].isMorphTarget && !curves[1].isMaterial &&
+              curves[1].maxLod == 255 && curves[1].linkedBones.IsEmpty());
+        CHECK(curves[2].maxLod == 0 && curves[2].linkedBones.Size() == 1 &&
+              curves[2].linkedBones[0] == "Root" && curved.mesh.Warnings().IsEmpty());
+        const JsonEdit otherData[] = {{"data.curves", "[]"}, {"settings.AssetUserData", UserData}};
+        // 앞 판 플러그인의 묶음이다: 커브 정보가 있는데 data.curves가 없으면 알린다.
+        const JsonEdit notMoved[] = {{"data.curves", ""}, {"settings.AssetUserData", MetaDataOnly}};
+        CHECK(warnsUserData(otherData, 1) && warnsUserData(notMoved, 1));
+        // UE는 AssetUserDataEditorOnly의 커브 메타데이터도 읽는다.
+        const JsonEdit editorOnly[] = {{"data.curves", Curves},
+                                       {"settings.AssetUserDataEditorOnly", MetaDataOnly}};
+        const JsonEdit editorOther[] = {{"data.curves", Curves},
+                                        {"settings.AssetUserDataEditorOnly", UserData}};
+        MeshAttempt moved(allocator);
+        RunMesh(env, allocator, golden, golden.column, editorOnly, moved);
+        CHECK(moved.error == ErrorCode::None && moved.mesh.Warnings().IsEmpty());
+        MeshAttempt extra(allocator);
+        RunMesh(env, allocator, golden, golden.column, editorOther, extra);
+        CHECK(extra.error == ErrorCode::None &&
+              CountWarnings(extra.mesh, AssetDiagnosticCode::UnsupportedSetting,
+                            MeshRow("AssetUserDataEditorOnly"), "AssetUserDataEditorOnly") == 1);
+        CHECK(MeshRejects(env, allocator, golden, golden.column, {"data.curves", "{}"},
+                          AssetDiagnosticCode::CorruptBundle, 0));
+        CHECK(MeshRejects(env, allocator, golden, golden.column,
+                          {"data.curves", R"([{"name": "A"}])"}, AssetDiagnosticCode::CorruptBundle,
+                          0));
+        CHECK(MeshRejects(env, allocator, golden, golden.column, {"settings.AssetUserData", "{}"},
+                          AssetDiagnosticCode::CorruptBundle, MeshRow("AssetUserData")));
+
         // 생성 LOD: 원본이 없고 baked 기록이 bakedSource다(UE 렌더 데이터 — 6.4절 2번).
         StringBuilder<> record(allocator);
         REQUIRE(ToText(golden.Asset(golden.column).data.Find("lods").At(0).Find("source"), {},
@@ -759,11 +823,17 @@ TEST(UnrealExchange_SkeletalSettingRows) {
 
     CHECK(skeleton[static_cast<usize>(ExchangeSkeletonSettingRow::AssetUserData)].ueKey ==
               "AssetUserData" &&
+          skeleton[static_cast<usize>(ExchangeSkeletonSettingRow::AssetUserDataEditorOnly)].ueKey ==
+              "AssetUserDataEditorOnly" &&
           mesh[static_cast<usize>(ExchangeSkeletalMeshSettingRow::SkinWeightProfiles)].ueKey ==
               "SkinWeightProfiles" &&
           mesh[static_cast<usize>(ExchangeSkeletalMeshSettingRow::Skeleton)].ueKey == "Skeleton" &&
           mesh[static_cast<usize>(ExchangeSkeletalMeshSettingRow::MeshClothingAssets)].ueKey ==
-              "MeshClothingAssets");
+              "MeshClothingAssets" &&
+          mesh[static_cast<usize>(ExchangeSkeletalMeshSettingRow::AssetUserData)].ueKey ==
+              "AssetUserData" &&
+          mesh[static_cast<usize>(ExchangeSkeletalMeshSettingRow::AssetUserDataEditorOnly)].ueKey ==
+              "AssetUserDataEditorOnly");
 }
 
 // 천(20.2절): 합성 천 덤프(golden SK_Column에 넣음)의 이름·physics asset·Chaos 설정 둘(값 struct·
@@ -811,6 +881,10 @@ TEST(UnrealExchange_SkeletalMeshCloth) {
               lod.simMesh.normals.Size() == 3 && lod.simMesh.indices.Size() == 3 &&
               lod.simMesh.indices[2] == 2 && lod.simMesh.maxBoneWeights == 4 &&
               lod.simMesh.weightMaps.IsEmpty());
+        REQUIRE(lod.simMesh.colors.Size() == 3);
+        CHECK(lod.simMesh.colors[0] == Color(1, 2, 3, 4) &&
+              lod.simMesh.colors[1] == Color(255, 0, 0, 255) &&
+              lod.simMesh.colors[2] == Color(255, 255, 255, 0));
         REQUIRE(lod.simMesh.boneData.Size() == 3);
         CHECK(lod.simMesh.boneData[0].influenceCount == 1 &&
               lod.simMesh.boneData[0].boneIndices[0] == 0 &&
@@ -848,11 +922,14 @@ TEST(UnrealExchange_SkeletalMeshCloth) {
         StringBuilder<> plain(allocator);
         ClothDump fitted;
         fitted.lodMap = "[0]";
+        fitted.vertexColors = "[]";
         REQUIRE(WriteClothArray(Span<const ClothDump>(&fitted, 1), plain));
         const JsonEdit plainEdits[] = {{"settings.MeshClothingAssets", plain.View()}};
         MeshAttempt missing(allocator);
         RunMesh(env, allocator, golden, golden.column, plainEdits, missing);
         REQUIRE(missing.error == ErrorCode::None);
+        // 정점 색이 빈 천은 빈 채로 둔다.
+        CHECK(missing.mesh.Spec().clothing[0].data->lods[0].simMesh.colors.IsEmpty());
         CHECK(missing.mesh.Spec().clothing[0].physicsAsset.IsNull() &&
               missing.mesh.Spec().lods[0].clothBindings.IsEmpty() &&
               CountWarnings(missing.mesh, AssetDiagnosticCode::ClothPhysicsAssetMissing, 0,
@@ -899,6 +976,18 @@ TEST(UnrealExchange_SkeletalMeshCloth) {
         ClothDump wideBone;
         wideBone.boneIndices = "[65536, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]";
         CHECK(rejects(Span<const ClothDump>(&wideBone, 1), {}, 0));
+        // 정점 색의 수가 정점 수(3)와 다르거나 칸이 byte 밖이거나 빠졌다.
+        for (const StringView colors :
+             {StringView(R"([{"B": 0, "G": 0, "R": 0, "A": 0}])"), StringView("{}"),
+              StringView(R"([{"B": 0, "G": 0, "R": 256, "A": 0}, {"B": 0, "G": 0, "R": 0, "A": )"
+                         R"(0}, {"B": 0, "G": 0, "R": 0, "A": 0}])"),
+              StringView(R"([{"B": 0, "G": 0, "R": 0, "A": 0}, {"B": 0, "G": 0, "R": 0}, {"B": )"
+                         R"(0, "G": 0, "R": 0, "A": 0}])")}) {
+            ClothDump wrongColors;
+            wrongColors.vertexColors = colors;
+            CHECK(rejects(Span<const ClothDump>(&wrongColors, 1), {}, 0));
+        }
+
         const ClothDump twice[] = {fitted, fitted};
         CHECK(rejects(twice, {}, 1));
         ClothDump other = fitted;

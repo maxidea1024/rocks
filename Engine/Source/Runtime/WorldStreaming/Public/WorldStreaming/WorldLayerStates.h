@@ -43,6 +43,9 @@ public:
     Result<WorldLayerState> Get(AssetId layer) const noexcept;
     Result<WorldLayerState> GetEffective(AssetId layer) const noexcept;
 
+    // 실행 중 상태가 있는 층의 번호다. 오류는 Get과 같다.
+    Result<usize> FindRuntimeLayer(AssetId layer) const noexcept;
+
     // 층 번호마다의 실효 상태다. Editor 종류의 층은 부모의 실효 상태다(부모가 없으면 Activated).
     Span<const WorldLayerState> Effective() const noexcept {
         return effective_.View();
@@ -82,8 +85,6 @@ private:
 
     Result<void> AddLayers(Span<const WorldLayerEntry> layers,
                            Span<const WorldLayerType> types) noexcept;
-    // 실행 중 상태가 있는 층의 번호다.
-    Result<usize> FindRuntimeLayer(AssetId layer) const noexcept;
     // layers_[index]의 실효 상태다. 앞 원소의 실효 상태는 이미 정해져 있어야 한다.
     WorldLayerState Resolve(usize index) const noexcept;
 

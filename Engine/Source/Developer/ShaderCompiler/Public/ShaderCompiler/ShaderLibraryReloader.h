@@ -11,6 +11,7 @@
 #include <Platform/File.h>
 #include <Platform/Sync.h>
 #include <ShaderCompiler/ShaderBundleDropReason.h>
+#include <ShaderCompiler/ShaderBundleShaderCount.h>
 #include <ShaderCompiler/ShaderDiagnostics.h>
 #include <ShaderCompiler/ShaderLibraryCook.h>
 
@@ -75,6 +76,9 @@ struct ShaderLibraryReloaderDesc {
     uint32 renderPaths = ShaderRenderPathForwardPlus;
     // 구운 조명을 읽는 퍼뮤테이션을 담는가(ShaderFormatFacts::staticLighting)다.
     bool staticLighting = false;
+    // 광선이 맞은 자리에서 머티리얼을 평가하는 셰이더를
+    // 담는가(ShaderFormatFacts::rayHitMaterials)다.
+    bool rayHitMaterials = false;
     // Start된 관리자다(이 객체보다 오래 산다).
     ShaderCompileManager* manager = nullptr;
     // 형식 정의 디렉터리(<engine>/Config/ShaderFormats)다. 복사한다.
@@ -139,13 +143,15 @@ struct ShaderReloadReport {
 // Rebuild 한 번의 결과다. outcome은 Unchanged·Rebuilt·Failed(엔진 job 실패 — 이전 유지)다.
 struct ShaderBundleRebuildReport {
     explicit ShaderBundleRebuildReport(Allocator& allocator) noexcept
-        : dropped(allocator), diagnostics(allocator), failedType(allocator) {
+        : dropped(allocator), compiled(allocator), diagnostics(allocator), failedType(allocator) {
     }
 
     ShaderReloadOutcome outcome = ShaderReloadOutcome::Unchanged;
     // 실패한 job 수(뺀 묶음의 job 포함)다.
     uint32 failedJobs = 0;
     Array<ShaderDroppedBundle> dropped;
+    // 받아들인 묶음의 셰이더 수다(Failed면 비었다).
+    Array<ShaderBundleShaderCount> compiled;
     // 위치를 해석해 합친 실패 진단이다(SSD72).
     Array<ShaderDiagnostic> diagnostics;
     // 첫 실패 job의 타입 이름이다(없으면 빈 값).

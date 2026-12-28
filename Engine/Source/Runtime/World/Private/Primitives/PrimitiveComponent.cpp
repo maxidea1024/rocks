@@ -18,6 +18,7 @@
 #include <World/Physics/PhysicsScene.h>
 #include <World/Physics/WorldCollision.h>
 #include <World/Primitives/PrimitiveComponent.h>
+#include <World/Primitives/RenderVisualizerLines.h>
 #include <World/SceneComponent.generated.h>
 #include <World/Physics/PhysicsVolume.generated.h>
 #include <World/Physics/PhysicsVolume.h>
@@ -26,18 +27,120 @@
 #include <World/ComponentValueChecks.h>
 
 #include "../MoveTeleportScope.h"
+#include "../SchemaFieldId.h"
 
 // PrimitiveComponent다(Docs/Design/EngineRuntime 24.3.3–24.3.5절, D2). 데이터만 있고 렌더·충돌
 // 연결은 RS1·CR16이다.
 namespace rocks {
+
+namespace {
+
+// data의 index번부터 values를 쓴다. 모자란 앞쪽은 0으로 채운다. 값이 바뀌었는지를 준다. 실패하면
+// data는 그대로다. values는 data의 일부여도 된다.
+Result<bool> WriteCustomPrimitiveData(Array<float>& data, usize index,
+                                      Span<const float> values) noexcept {
+    constexpr usize Limit = PrimitiveComponent::MaxCustomPrimitiveDataFloats;
+    if (index > Limit || values.Size() > Limit - index) {
+        return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // data가 자라면 values가 가리키는 자리가 사라질 수 있어 먼저 옮겨 둔다.
+    float copied[Limit];
+    for (usize at = 0; at < values.Size(); ++at) {
+        if (!math::IsFinite(values[at])) {
+            return Result<bool>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        copied[at] = values[at];
+    }
+
+    const usize end = values.IsEmpty() ? 0 : index + values.Size();
+    bool changed = data.Size() < end;
+    if (changed) {
+        if (auto reserved = data.TryReserve(end); !reserved) {
+            return Result<bool>::Failure(reserved.Error());
+        }
+
+        while (data.Size() < end) {
+            // 자리를 잡아 두어 실패하지 않는다.
+            if (auto added = data.TryPushBack(0.0f); !added) {
+                return Result<bool>::Failure(added.Error());
+            }
+        }
+    }
+
+    for (usize at = 0; at < values.Size(); ++at) {
+        changed = changed || data[index + at] != copied[at];
+        data[index + at] = copied[at];
+    }
+
+    return Result<bool>::Success(changed);
+}
+
+} // namespace
+
+Result<void> PrimitiveComponent::SetCustomPrimitiveData(usize index,
+                                                        Span<const float> values) noexcept {
+    if (!hasCustomPrimitiveDataOverride_) {
+        customPrimitiveDataOverride_.Clear();
+        if (auto copied = customPrimitiveDataOverride_.TryAppend(DefaultCustomPrimitiveData());
+            !copied) {
+            return copied;
+        }
+    }
+
+    auto written = WriteCustomPrimitiveData(customPrimitiveDataOverride_, index, values);
+    if (!written) {
+        return Result<void>::Failure(written.Error());
+    }
+
+    hasCustomPrimitiveDataOverride_ = hasCustomPrimitiveDataOverride_ || !values.IsEmpty();
+    if (written.Value()) {
+        MarkRenderStateDirtyIfPresent();
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> PrimitiveComponent::SetDefaultCustomPrimitiveData(usize index,
+                                                               Span<const float> values) noexcept {
+    auto written = WriteCustomPrimitiveData(customPrimitiveData_, index, values);
+    if (!written) {
+        return Result<void>::Failure(written.Error());
+    }
+
+    if (!written.Value()) {
+        return Result<void>::Success();
+    }
+
+    DropCustomPrimitiveDataOverride();
+    MarkRenderStateDirtyIfPresent();
+    return NotifyChanged<&PrimitiveComponent::customPrimitiveData_>();
+}
+
+void PrimitiveComponent::ResetCustomPrimitiveData() noexcept {
+    if (hasCustomPrimitiveDataOverride_) {
+        DropCustomPrimitiveDataOverride();
+        MarkRenderStateDirtyIfPresent();
+    }
+}
+
+void PrimitiveComponent::DropCustomPrimitiveDataOverride() noexcept {
+    hasCustomPrimitiveDataOverride_ = false;
+    customPrimitiveDataOverride_.Clear();
+}
+
+void PrimitiveComponent::OnCustomPrimitiveDataAssigned() noexcept {
+    DropCustomPrimitiveDataOverride();
+    DeferEditEffect(EditEffect::Render);
+}
 
 Result<void> PrimitiveComponent::SetMinDrawDistance(float distance) noexcept {
     if (!component_checks::NonNegative(distance)) {
         return component_checks::Invalid();
     }
 
-    Change(minDrawDistance_, distance);
-    return Result<void>::Success();
+    return AssignMinDrawDistance(distance);
 }
 
 Result<void> PrimitiveComponent::SetDesiredMaxDrawDistance(float distance) noexcept {
@@ -46,8 +149,7 @@ Result<void> PrimitiveComponent::SetDesiredMaxDrawDistance(float distance) noexc
         return component_checks::Invalid();
     }
 
-    Change(desiredMaxDrawDistance_, distance);
-    return Result<void>::Success();
+    return AssignDesiredMaxDrawDistance(distance);
 }
 
 Result<void> PrimitiveComponent::SetCustomDepthStencilValue(int32 value) noexcept {
@@ -55,8 +157,7 @@ Result<void> PrimitiveComponent::SetCustomDepthStencilValue(int32 value) noexcep
         return component_checks::Invalid();
     }
 
-    Change(customDepthStencilValue_, value);
-    return Result<void>::Success();
+    return AssignCustomDepthStencilValue(value);
 }
 
 Result<void> PrimitiveComponent::SetCustomDepthStencilWriteMask(RendererStencilMask mask) noexcept {
@@ -64,8 +165,7 @@ Result<void> PrimitiveComponent::SetCustomDepthStencilWriteMask(RendererStencilM
         return component_checks::Invalid();
     }
 
-    Change(customDepthStencilWriteMask_, mask);
-    return Result<void>::Success();
+    return AssignCustomDepthStencilWriteMask(mask);
 }
 
 Result<void> PrimitiveComponent::SetTranslucencySortDistanceOffset(float offset) noexcept {
@@ -73,8 +173,7 @@ Result<void> PrimitiveComponent::SetTranslucencySortDistanceOffset(float offset)
         return component_checks::Invalid();
     }
 
-    Change(translucencySortDistanceOffset_, offset);
-    return Result<void>::Success();
+    return AssignTranslucencySortDistanceOffset(offset);
 }
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -87,8 +186,7 @@ PrimitiveComponent::SetLightBakeSettings(const LightBakePrimitiveSettings& setti
         return component_checks::Invalid();
     }
 
-    lightBakeSettings_ = settings;
-    return Result<void>::Success();
+    return AssignLightBakeSettings(settings);
 }
 #endif
 
@@ -97,13 +195,81 @@ Result<void> PrimitiveComponent::SetBoundsScale(float scale) noexcept {
         return component_checks::Invalid();
     }
 
-    if (boundsScale_ != scale) {
-        boundsScale_ = scale;
-        InvalidateBounds();
-        MarkRenderStateDirtyIfPresent();
+    return AssignBoundsScale(scale);
+}
+
+void PrimitiveComponent::OnBoundsScaleAssigned() noexcept {
+    InvalidateBounds();
+    MarkRenderStateDirtyIfPresent();
+}
+
+void PrimitiveComponent::OnPhysicsFieldAssigned() noexcept {
+    DeferEditEffect(EditEffect::Rebuild);
+}
+
+void PrimitiveComponent::OnNavigationFieldAssigned() noexcept {
+    DeferEditEffect(EditEffect::Navigation);
+}
+
+void PrimitiveComponent::ApplyEditEffects(uint16 effects) noexcept {
+    SceneComponent::ApplyEditEffects(effects);
+    if ((effects & EditEffectBit(EditEffect::Geometry)) != 0) {
+        // OnGeometryEdited가 body를 새로 만들고 내비게이션 통지까지 했다.
+        return;
     }
 
-    return Result<void>::Success();
+    if ((effects & EditEffectBit(EditEffect::Rebuild)) != 0) {
+        // 내비게이션 통지까지 한다.
+        RebuildEditedBody();
+    } else if ((effects & EditEffectBit(EditEffect::Navigation)) != 0) {
+        NotifyNavigationDataChanged();
+    }
+}
+
+void PrimitiveComponent::RebuildEditedBody() noexcept {
+    // 등록 전이면 등록이 그때 값으로 만든다.
+    if (!IsRegistered()) {
+        return;
+    }
+
+    // 바뀐 재질 override는 다시 요청한다. 하위 객체 경로는 요청이 거부하고 알린다.
+    const SoftObjectRef<Object>& material = bodySettings_.physMaterialOverride;
+    if (requestedMaterial_ != material.asset || material.objectPath.ByteCount() != 0) {
+        ReleaseOverrideMaterial();
+        if (material.IsNull()) {
+            hasOverrideMaterial_ = false;
+            overrideMaterial_ = BodyMaterial{};
+            UpdateBodyMaterialValue();
+        }
+
+        RequestOverrideMaterial();
+    }
+
+    // UE는 편집마다 컴포넌트를 다시 등록한다. 질량·형상·필터가 한꺼번에 바뀔 수 있어 body를 새로
+    // 만든다(실패는 RecreateSystemStateNow가 Warning으로 남긴다).
+    RebuildBody();
+    UpdateOverlaps();
+    NotifyNavigationDataChanged();
+}
+
+void PrimitiveComponent::RebuildBody() noexcept {
+    if (!HasSystemState(SystemStateKind::Physics) && !WantsSystemState(SystemStateKind::Physics)) {
+        return;
+    }
+
+    (void)RecreateSystemStateNow(SystemStateKind::Physics);
+    WeldChildrenAfterRecreate();
+}
+
+void PrimitiveComponent::WeldChildrenAfterRecreate() noexcept {
+    if (!IsWelded()) {
+        ApplyWeldOnChildren();
+        return;
+    }
+
+    // 다시 루트에 합쳐졌으면 풀렸던 자손은 그 루트가 합친다(자기 body가 없다).
+    (void)GetWorld().With<PrimitiveComponent>(
+        weldRoot_, [](PrimitiveComponent& root) noexcept { root.ApplyWeldOnChildren(); });
 }
 
 Result<void> PrimitiveComponent::SetCanCharacterStepUpOn(rocks::CanBeCharacterBase value) noexcept {
@@ -111,8 +277,7 @@ Result<void> PrimitiveComponent::SetCanCharacterStepUpOn(rocks::CanBeCharacterBa
         return component_checks::Invalid();
     }
 
-    Change(canCharacterStepUpOn_, value);
-    return Result<void>::Success();
+    return AssignCanCharacterStepUpOn(value);
 }
 
 bool PrimitiveComponent::CanCharacterStepUp(ObjectHandle pawn) const noexcept {
@@ -419,7 +584,7 @@ Result<void> PrimitiveComponent::SetCollisionProfileName(StringView name) noexce
 
     if (!HasWorld()) {
         OnCollisionProfileNameSet();
-        return Result<void>::Success();
+        return NotifyCollisionFields();
     }
 
     // 표에 있으면 profile 값을 body에 옮긴다. 없으면 body는 마지막 해석 값 그대로다.
@@ -433,11 +598,167 @@ Result<void> PrimitiveComponent::SetCollisionProfileName(StringView name) noexce
 
     UpdateBodyCollision();
     OnCollisionProfileNameSet();
-    return Result<void>::Success();
+    return NotifyCollisionFields();
 }
+
+Result<void> PrimitiveComponent::NotifyCollisionFields() noexcept {
+    auto name = NotifyChanged<&PrimitiveComponent::collisionProfileName_>();
+    auto body = NotifyChanged<&PrimitiveComponent::bodySettings_>();
+    return name ? Move(body) : Move(name);
+}
+
+bool PrimitiveComponent::UsesOwnCollision() const noexcept {
+    if (auto resolved = ResolveOwnCollision(); resolved) {
+        return !resolved.Value().fromProfile;
+    }
+
+    return EqualsIgnoringAsciiCase(CollisionProfileName(), StringView(CustomCollisionProfileName));
+}
+
+Result<void> PrimitiveComponent::AlignOwnCollision() noexcept {
+    if (!HasWorld()) {
+        return Result<void>::Success();
+    }
+
+    const CollisionProfileTable& table = GetWorld().CollisionProfiles();
+    const ResolvedCollision resolved =
+        ResolveCollision(table, CollisionProfileName(), bodySettings_);
+    if (!resolved.fromProfile) {
+        return Result<void>::Success();
+    }
+
+    if (auto copied = CopyResolvedProfile(table, resolved, bodySettings_); !copied) {
+        return copied;
+    }
+
+    return NotifyChanged<&PrimitiveComponent::bodySettings_>();
+}
+
+#if ROCKS_WITH_EDITOR_DATA
+bool PrimitiveComponent::CanEditField(const EditQuery& query) const noexcept {
+    // UE FBodyInstanceCustomization::ShouldEnableCustomCollisionSetup: 다른 profile에서는 profile
+    // 값이 이긴다.
+    if (query.memberField ==
+            GeneratedType<PrimitiveComponent>::NotifyId<&PrimitiveComponent::bodySettings_>() &&
+        query.path.steps.Size() > 1) {
+        static const Guid objectType = SchemaFieldId<BodySettings>("objectType");
+        static const Guid responses = SchemaFieldId<BodySettings>("customResponses");
+        const Guid member = query.path.steps[1].fieldId;
+        if (member == objectType || member == responses) {
+            return UsesOwnCollision();
+        }
+    }
+
+    return SceneComponent::CanEditField(query);
+}
+
+Result<void> PrimitiveComponent::AddLinkedFields(Guid field, EditCompanions& out) const noexcept {
+    if (IsCollisionProfileField(field)) {
+        return out.Add(
+            GeneratedType<PrimitiveComponent>::NotifyId<&PrimitiveComponent::bodySettings_>());
+    }
+
+    return SceneComponent::AddLinkedFields(field, out);
+}
+
+Result<void> PrimitiveComponent::AddCollisionFields(EditCompanions& out) noexcept {
+    using Type = GeneratedType<PrimitiveComponent>;
+    if (auto added = out.Add(Type::NotifyId<&PrimitiveComponent::collisionProfileName_>());
+        !added) {
+        return added;
+    }
+
+    return out.Add(Type::NotifyId<&PrimitiveComponent::bodySettings_>());
+}
+
+Guid PrimitiveComponent::BodySettingsField() noexcept {
+    return GeneratedType<PrimitiveComponent>::NotifyId<&PrimitiveComponent::bodySettings_>();
+}
+
+bool PrimitiveComponent::IsCollisionProfileField(Guid field) noexcept {
+    return field == GeneratedType<PrimitiveComponent>::NotifyId<
+                        &PrimitiveComponent::collisionProfileName_>();
+}
+
+namespace {
+
+// 실행 중 API가 거부하는 body 값을 가까운 값으로 옮긴다(질량은 UE ClampMin).
+void ClampBodyValues(BodySettings& settings) noexcept {
+    settings.massInKgOverride = math::Max(settings.massInKgOverride, MinBodyMassKilograms);
+    settings.massScale = math::Max(settings.massScale, MinBodyMassScale);
+    settings.linearDamping = math::Max(settings.linearDamping, 0.0f);
+    settings.angularDamping = math::Max(settings.angularDamping, 0.0f);
+    settings.maxAngularVelocity = math::Max(settings.maxAngularVelocity, 0.0f);
+}
+
+} // namespace
+
+Result<void> PrimitiveComponent::SettleEditedField(Guid field) noexcept {
+    using Type = GeneratedType<PrimitiveComponent>;
+    if (field == Type::NotifyId<&PrimitiveComponent::minDrawDistance_>()) {
+        return AssignMinDrawDistance(math::Max(minDrawDistance_, 0.0f));
+    }
+
+    if (field == Type::NotifyId<&PrimitiveComponent::desiredMaxDrawDistance_>()) {
+        return AssignDesiredMaxDrawDistance(math::Max(desiredMaxDrawDistance_, 0.0f));
+    }
+
+    if (field == Type::NotifyId<&PrimitiveComponent::customDepthStencilValue_>()) {
+        return AssignCustomDepthStencilValue(
+            math::Clamp(customDepthStencilValue_, 0, MaxCustomDepthStencilValue));
+    }
+
+    if (field == Type::NotifyId<&PrimitiveComponent::boundsScale_>()) {
+        return AssignBoundsScale(math::Max(boundsScale_, MinBoundsScale));
+    }
+
+    if (field == Type::NotifyId<&PrimitiveComponent::collisionProfileName_>()) {
+        // 클래스 기본과 같으면 빈 값으로 둔다(SetCollisionProfileName과 같다).
+        Result<void> named = Result<void>::Success();
+        if (!collisionProfileName_.IsEmpty() &&
+            EqualsIgnoringAsciiCase(collisionProfileName_.View(), DefaultCollisionProfileName())) {
+            named = AssignCollisionProfileName(String(collisionProfileName_.GetAllocator()));
+        }
+
+        // 다른 출처(메시 기본 충돌)를 먼저 꺼야 고른 profile의 값을 옮긴다.
+        OnCollisionProfileNameSet();
+        auto aligned = AlignOwnCollision();
+        return named ? Move(aligned) : Move(named);
+    }
+
+    if (field == Type::NotifyId<&PrimitiveComponent::bodySettings_>()) {
+        ClampBodyValues(bodySettings_);
+        return AlignOwnCollision();
+    }
+
+    // EditorOnly 필드는 통지 id가 없다.
+    static const Guid lightBake = SchemaFieldId<PrimitiveComponent>("lightBakeSettings_");
+    if (field == lightBake) {
+        // UE StaticMeshComponent.cpp:2015.
+        LightBakePrimitiveSettings settings = lightBakeSettings_;
+        settings.emissiveBoost = math::Max(settings.emissiveBoost, 0.0f);
+        settings.diffuseBoost = math::Max(settings.diffuseBoost, 0.0f);
+        return AssignLightBakeSettings(settings);
+    }
+
+    return SceneComponent::SettleEditedField(field);
+}
+#endif
 
 Result<void>
 PrimitiveComponent::UseExternalCollision(const BodyCollisionDefaults& defaults) noexcept {
+    if (!HasWorld()) {
+        return component_checks::Invalid();
+    }
+
+    auto copied = CopyExternalCollision(defaults);
+    // 통지만 실패했으면 값은 바뀌었다. 바뀐 것이 없으면 아래는 같은 값을 다시 볼 뿐이다.
+    UpdateBodyCollision();
+    return copied;
+}
+
+Result<void>
+PrimitiveComponent::CopyExternalCollision(const BodyCollisionDefaults& defaults) noexcept {
     if (!HasWorld()) {
         return component_checks::Invalid();
     }
@@ -468,8 +789,7 @@ PrimitiveComponent::UseExternalCollision(const BodyCollisionDefaults& defaults) 
     }
 
     collisionProfileName_ = Move(name);
-    UpdateBodyCollision();
-    return Result<void>::Success();
+    return NotifyCollisionFields();
 }
 
 Result<ResolvedCollision> PrimitiveComponent::TryResolveCollision() const noexcept {
@@ -516,7 +836,7 @@ Result<void> PrimitiveComponent::EditCustomCollision(Edit&& edit) noexcept {
 
     collisionProfileName_ = Move(custom);
     UpdateBodyCollision();
-    return Result<void>::Success();
+    return NotifyCollisionFields();
 }
 
 Result<void> PrimitiveComponent::SetCollisionEnabled(CollisionEnabled enabled) noexcept {
@@ -574,6 +894,10 @@ Result<void> PrimitiveComponent::BuildBodyGeometry(BodyGeometry&) const noexcept
     return Result<void>::Success();
 }
 
+Result<void> PrimitiveComponent::BuildNavigationGeometry(BodyGeometry& geometry) const noexcept {
+    return BuildBodyGeometry(geometry);
+}
+
 bool PrimitiveComponent::IsZeroExtent() const noexcept {
     return false;
 }
@@ -595,7 +919,11 @@ BodyMotion PrimitiveComponent::PhysicsBodyMotion() const noexcept {
         return BodyMotion::Static;
     }
 
-    return bodySettings_.simulatePhysics ? BodyMotion::Dynamic : BodyMotion::Kinematic;
+    return WantsSimulation() ? BodyMotion::Dynamic : BodyMotion::Kinematic;
+}
+
+bool PrimitiveComponent::WeldsLikeDynamic() const noexcept {
+    return Mobility() == ComponentMobility::Movable && bodySettings_.simulatePhysics;
 }
 
 bool PrimitiveComponent::WantsSystemState(SystemStateKind kind) const noexcept {
@@ -609,21 +937,23 @@ bool PrimitiveComponent::WantsSystemState(SystemStateKind kind) const noexcept {
 
     // override 재질을 처음 기다리는 동안은 body를 만들지 않는다(PhysicsModule 7.1.31절 PH7a2 —
     // 메시 형상처럼, 다음 우선순위 재질로 시뮬레이션하지 않는다). 값이 오면
-    // ApplyOverrideBodyMaterial이 만든다.
-    if (IsWaitingForBodyMaterial()) {
+    // ApplyOverrideBodyMaterial이 만든다. 이미 있는 body는 새 값이 올 때까지 앞 재질로 둔다 —
+    // 기다리는 동안 형상을 바꿨다고 바닥이 사라지지 않는다.
+    if (IsWaitingForBodyMaterial() && bodyHandle_.IsNull() && !IsWelded()) {
+        return false;
+    }
+
+    // body 구조는 자기 값으로 정한다 — Actor 충돌 마커는 필터만 바꾸고 body를 지우지 않는다
+    // (Docs/Design/WorldSettings 3.4.1절). 부딪히지 않는 컴포넌트가 형상을 만들지 않게 먼저 본다.
+    auto resolved = ResolveOwnCollision();
+    if (!resolved || !WantsBodyForCollision(resolved.Value().collisionEnabled)) {
         return false;
     }
 
     // 할당 실패면 상태를 원한다(만들기가 그 오류를 낸다 — 조용히 body 없이 두지 않는다).
     BodyGeometry geometry(overlappingComponents_.GetAllocator());
-    if (auto built = BuildBodyGeometry(geometry); built && geometry.IsEmpty()) {
-        return false;
-    }
-
-    // body 구조는 자기 값으로 정한다 — Actor 충돌 표지는 필터만 바꾸고 body를 지우지 않는다
-    // (Docs/Design/WorldSettings 3.4.1절).
-    auto resolved = ResolveOwnCollision();
-    return resolved && WantsBodyForCollision(resolved.Value().collisionEnabled);
+    auto built = BuildBodyGeometry(geometry);
+    return !built || !geometry.IsEmpty();
 }
 
 void PrimitiveComponent::SetAlwaysCreatePhysicsState(bool always) noexcept {
@@ -631,7 +961,8 @@ void PrimitiveComponent::SetAlwaysCreatePhysicsState(bool always) noexcept {
         return;
     }
 
-    alwaysCreatePhysicsState_ = always;
+    ChangeFieldNow(EditEffect::Rebuild, &PrimitiveComponent::AssignAlwaysCreatePhysicsState,
+                   always);
     // 등록 중이면 원함이 바뀐 물리 상태를 바로 맞춘다(UE는 다음 EnsurePhysicsStateCreated까지
     // 그대로다 — 9.9.10절).
     UpdateBodyCollision();
@@ -644,7 +975,13 @@ Result<void> PrimitiveComponent::CreateSystemState(SystemStateKind kind) noexcep
 
     // 자동 weld(UE InitBody — BodyInstance.cpp:1525-1541, 7.1.23절): 게임 World에서 Movable이고
     // 질의 전용이 아니면 부모 쪽 루트 body에 합쳐 본다. 합쳤으면 자기 body를 만들지 않는다.
-    if (bodySettings_.autoWeld && PhysicsBodyMotion() != BodyMotion::Static && !Parent().IsNull()) {
+    if (weldAuthority_ == WeldAuthority::Welded && !Parent().IsNull() &&
+        WeldToImplementation(Parent(), true, true)) {
+        return Result<void>::Success(); // 서버에서 합쳐져 있다
+    }
+
+    if (bodySettings_.autoWeld && weldAuthority_ != WeldAuthority::Separate &&
+        PhysicsBodyMotion() != BodyMotion::Static && !Parent().IsNull()) {
         const WorldKind worldKind = GetWorld().Kind();
         auto resolved = ResolveOwnCollision();
         const bool gameWorld = worldKind == WorldKind::Game || worldKind == WorldKind::Tryout;
@@ -738,6 +1075,10 @@ void PrimitiveComponent::OnSystemStateChanged(SystemStateKind kind, bool created
         return;
     }
 
+    if (created) {
+        WeldReceivedDescendants();
+    }
+
     // UE OnCreatePhysicsState·OnDestroyPhysicsState 끝(PrimitiveComponent.cpp:971·1169 — bit 확정
     // 뒤, 7.1.19절).
     componentPhysicsStateChanged.Broadcast(
@@ -796,9 +1137,9 @@ TeleportMode PrimitiveComponent::CurrentMoveTeleport() noexcept {
 
 void PrimitiveComponent::SetSimulatePhysics(bool simulate) noexcept {
     // 켤 때 부모에서 뗀다(UE FBodyInstance::SetInstanceSimulatePhysics —
-    // BodyInstance.cpp:2671-2686). 떼기가 실패하면(KeepWorld를 표현할 수 없는 부모 scale) 붙은 채
-    // 시뮬레이션한다.
-    if (simulate && IsRegistered() && !Parent().IsNull()) {
+    // BodyInstance.cpp:2671-2686). 서버가 위치를 정하는 루트의 붙임도 서버가 정한다. 떼기가
+    // 실패하면(KeepWorld를 표현할 수 없는 부모 scale) 붙은 채 시뮬레이션한다.
+    if (simulate && !IsMovedByServer() && IsRegistered() && !Parent().IsNull()) {
         (void)Detach(AttachmentRule::KeepWorld);
     }
 
@@ -1010,9 +1351,14 @@ PrimitiveComponent::SetPhysMaterialOverride(const SoftObjectRef<Object>& materia
 
 Result<void> PrimitiveComponent::ApplyOverrideBodyMaterial(AssetId requested,
                                                            const BodyMaterial* material) noexcept {
-    // 늦게 끝난 옛 요청이 새 override에 옛 값을 넣지 않게 지금 값과 대조한다(메시 사본과 같다).
+    // 늦게 끝난 옛 요청이 새 override에 옛 값을 넣지 않게 요청해 둔 에셋과 대조한다. 편집한 참조는
+    // 미룬 효과가 올 때 다시 요청하므로 그 사이의 결과는 요청한 에셋의 값으로 받는다. 등록 전에는
+    // 요청이 없어 참조와 대조한다.
     const SoftObjectRef<Object>& current = bodySettings_.physMaterialOverride;
-    if (requested.IsNull() || requested != current.asset || current.objectPath.ByteCount() != 0) {
+    const AssetId expected = IsRegistered()                        ? requestedMaterial_
+                             : current.objectPath.ByteCount() == 0 ? current.asset
+                                                                   : AssetId{};
+    if (requested.IsNull() || requested != expected) {
         return component_checks::Invalid();
     }
 
@@ -1053,6 +1399,7 @@ bool PrimitiveComponent::IsReadyToStart() const noexcept {
 void PrimitiveComponent::RequestOverrideMaterial() noexcept {
     const AssetId material = bodySettings_.physMaterialOverride.asset;
     if (bodySettings_.physMaterialOverride.IsNull()) {
+        requestedMaterial_ = AssetId{};
         return;
     }
 
@@ -1062,9 +1409,11 @@ void PrimitiveComponent::RequestOverrideMaterial() noexcept {
                      "Primitive component #{Slot} physical material override {Asset} is not "
                      "resolved: sub-object paths are not supported ({Code})",
                      Handle().slot, material, DiagPhysMaterialUnresolved);
+        requestedMaterial_ = AssetId{};
         return;
     }
 
+    requestedMaterial_ = material;
     BodyMaterialResolver* resolver = GetWorld().GetBodyMaterialResolver();
     if (resolver == nullptr) {
         // 재질 에셋을 읽지 않는 World다(호스트 구성 — 조용히 넘기지 않는다).
@@ -1087,6 +1436,7 @@ void PrimitiveComponent::RequestOverrideMaterial() noexcept {
 }
 
 void PrimitiveComponent::ReleaseOverrideMaterial() noexcept {
+    requestedMaterial_ = AssetId{};
     // OnUnregister에서는 World가 이미 등록 표지를 내렸으므로 World 연결로 판단한다.
     if (!HasWorld()) {
         return;
@@ -1108,7 +1458,7 @@ void PrimitiveComponent::UpdateBodyCollision() noexcept {
         (void)RecreateSystemStateNow(SystemStateKind::Physics);
         // 다시 만든 루트는 풀렸던 자손을 합친다(UE SetCollisionEnabled → ApplyWeldOnChildren —
         // PrimitiveComponentPhysics.cpp:1386-1391, 7.1.23절).
-        ApplyWeldOnChildren();
+        WeldChildrenAfterRecreate();
     } else if (IsWelded()) {
         // weld 부분의 충돌 켬을 바꾼다(UE UpdatePhysicsFilterData → WeldParent — 7.1.23절).
         ReweldToRoot();
@@ -1153,22 +1503,45 @@ void PrimitiveComponent::PushBodyCollision() noexcept {
     }
 }
 
-void PrimitiveComponent::UpdateBodyGeometry() noexcept {
+bool PrimitiveComponent::RefreshBodyGeometry() noexcept {
+    if (!IsRegistered()) {
+        return true;
+    }
+    // 앞의 형상 바꾸기가 실패해 물리 상태만 있고 body가 없으면(weld가 풀린 부분) 다시 만든다.
+    const bool wanted = WantsSystemState(SystemStateKind::Physics);
+    const bool bodyLost = wanted && bodyHandle_.IsNull() && !IsWelded();
+    if (wanted == HasSystemState(SystemStateKind::Physics) && !bodyLost) {
+        return UpdateBodyGeometry();
+    }
+
+    // 실패는 RecreateSystemStateNow가 Warning으로 남긴다.
+    const bool changed = RecreateSystemStateNow(SystemStateKind::Physics).IsOk();
+    WeldChildrenAfterRecreate();
+    UpdateOverlaps();
+    NotifyNavigationDataChanged();
+    return changed;
+}
+
+bool PrimitiveComponent::UpdateBodyGeometry() noexcept {
     // weld면 새 형상으로 다시 합친다(7.1.23절).
     if (IsWelded()) {
         ReweldToRoot();
+        // 합치지 못하면 풀리고 자기 body를 만든다. 그것도 실패하면 충돌이 없다.
+        const bool current = IsWelded() || !bodyHandle_.IsNull();
         UpdateOverlaps();
         NotifyNavigationDataChanged();
-        return;
+        return current;
     }
 
     PhysicsScene* scene = bodyHandle_.IsNull() ? nullptr : GetWorld().GetPhysicsScene();
     BodyGeometry geometry(overlappingComponents_.GetAllocator());
+    bool current = true;
     if (scene != nullptr) {
         auto built = BuildBodyGeometry(geometry);
         Result<void> updated = built ? scene->SetBodyGeometry(bodyHandle_, geometry.View())
                                      : Result<void>::Failure(built.Error());
         if (!updated) {
+            current = false;
             LogContextScope context("World", GetWorld().Name());
             Log::Warning(
                 LogWorld,
@@ -1182,6 +1555,12 @@ void PrimitiveComponent::UpdateBodyGeometry() noexcept {
     // bUpdateOverlaps 기본 참 — 7.1.11절).
     UpdateOverlaps();
     NotifyNavigationDataChanged();
+    return current;
+}
+
+Result<void> PrimitiveComponent::CollectVisualizerLines(RenderVisualizerLines& out) const noexcept {
+    (void)out;
+    return Result<void>::Success();
 }
 
 bool PrimitiveComponent::IsNavigationRelevant() const noexcept {
@@ -1227,8 +1606,35 @@ void PrimitiveComponent::OnStart() noexcept {
     // 시뮬레이션하는 컴포넌트는 부착될 수 없다(UE UPrimitiveComponent::BeginPlay —
     // PrimitiveComponent.cpp:4378-4392). UE는 이 떼기의 overlap 갱신을 끈다 — 여기서는 소유 Actor가
     // 아직 Playing이 아니라 갱신하지 않고, Playing이 된 뒤 초기 겹침을 계산한다(7.1.11절).
-    if (bodySettings_.simulatePhysics && !Parent().IsNull()) {
+    if (WantsSimulation() && !Parent().IsNull()) {
         (void)Detach(AttachmentRule::KeepWorld);
+    }
+}
+
+void PrimitiveComponent::OnMovedByServerChanged() noexcept {
+    SceneComponent::OnMovedByServerChanged();
+    if (!IsMovedByServer()) {
+        ReleaseReceivedWeld();
+    }
+
+    // 용접된 것의 운동 종류는 weld 루트의 것이다.
+    if (IsWelded() || !bodySettings_.simulatePhysics) {
+        return;
+    }
+
+    // 서버에서 용접됐지만 이쪽 body가 아직 없으면 떼지 않는다. body가 생기면 합친다.
+    if (WantsSimulation() && IsRegistered() && !Parent().IsNull()) {
+        DetachInPlace();
+    }
+
+    RefreshBodyMotion();
+}
+
+void PrimitiveComponent::RefreshBodyMotion() noexcept {
+    PhysicsScene* scene = HasWorld() ? GetWorld().GetPhysicsScene() : nullptr;
+    const BodyMotion motion = PhysicsBodyMotion();
+    if (scene != nullptr && !bodyHandle_.IsNull() && motion != BodyMotion::Static) {
+        scene->SetBodyMotion(bodyHandle_, motion, bodySettings_.startAwake);
     }
 }
 

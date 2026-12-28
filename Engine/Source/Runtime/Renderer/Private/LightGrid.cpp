@@ -363,16 +363,21 @@ Result<void> BuildViewLightGrid(const RenderView& view, const ViewLights& lights
     }
 
     usize slot = 0;
+    const auto pack = [&](const RenderLightDesc& desc, const LightShadowRule& rule) noexcept {
+        shader::ShaderFloat4* const cells = &out.forwardLightData[slot++ * ForwardLightFloat4Count];
+        PackForwardLightData(desc, view.cameraLocation, cells, settings.contactShadows);
+        if (rule.usesMask && !rule.isDynamic) {
+            cells[ForwardLightFlagsRow].z += static_cast<float>(ForwardLightFlagMaskOnly);
+        }
+    };
     for (const uint32 row : lights.directional) {
         // 대기 광원은 지면 transmittance를 곱한 색이다(28.5절).
         const RenderLightDesc& source = table.Desc(row);
-        RenderLightDesc desc =
-            ApplyLightShadowRule(source, ResolveLightShadowRule(source, settings.unbuiltShadows,
-                                                                settings.readsStaticShadows));
+        const LightShadowRule rule =
+            ResolveLightShadowRule(source, settings.unbuiltShadows, settings.readsStaticShadows);
+        RenderLightDesc desc = ApplyLightShadowRule(source, rule);
         desc.color = table.LightingColor(row);
-        PackForwardLightData(desc, view.cameraLocation,
-                             &out.forwardLightData[slot++ * ForwardLightFloat4Count],
-                             settings.contactShadows);
+        pack(desc, rule);
     }
 
     // 판정 데이터와 가장 먼 광원(UE FurthestLight — 하한 1000, view z + 반경의 최대)이다.
@@ -380,13 +385,11 @@ Result<void> BuildViewLightGrid(const RenderView& view, const ViewLights& lights
     for (usize index = 0; index < kept; ++index) {
         // 거리 fade(53.4절)를 곱한 색이다.
         const RenderLightDesc& source = table.Desc(lights.local[index]);
-        RenderLightDesc desc =
-            ApplyLightShadowRule(source, ResolveLightShadowRule(source, settings.unbuiltShadows,
-                                                                settings.readsStaticShadows));
+        const LightShadowRule rule =
+            ResolveLightShadowRule(source, settings.unbuiltShadows, settings.readsStaticShadows);
+        RenderLightDesc desc = ApplyLightShadowRule(source, rule);
         desc.color = desc.color * static_cast<double>(lights.localFade[index]);
-        PackForwardLightData(desc, view.cameraLocation,
-                             &out.forwardLightData[slot++ * ForwardLightFloat4Count],
-                             settings.contactShadows);
+        pack(desc, rule);
         LightGridLight& light = out.localLights[index];
         light.viewPosition =
             view.translatedWorldToView.TransformPoint(desc.position - view.cameraLocation);

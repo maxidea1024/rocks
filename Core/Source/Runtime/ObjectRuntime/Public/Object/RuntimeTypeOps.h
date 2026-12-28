@@ -133,7 +133,7 @@ struct FieldValue {
     // Text 값이다(리플렉션 B9l — Docs/Design/ReflectionExtensions.ko.md 13절). 노드는 프로세스
     // 수명의 문구 allocator에 있어(Docs/Design/Localization 4.8절) 읽기·쓰기 모두 Clone으로
     // 공유하고, Registry 수명과 무관하다. 비어 있음(IsValid 거짓)도 값이다. 저장은 잎
-    // 문구와 조합 문구(Format·Integer 이력)를 받고 메타데이터 문구는 encode Unsupported다.
+    // 문구와 조합 문구(Format·숫자·대소문자 이력)를 받고 메타데이터 문구는 encode Unsupported다.
     Text text;
     // Enum 값의 enum 스키마 ID다(B3b).
     TypeId type{};
@@ -648,9 +648,11 @@ struct RuntimeStructFieldOps {
     //   교환이
     //     모두 되는 형식만 채운다(강한 참조·Registry 컨테이너·복사 의미가 없는 NATIVE 멤버를 담은
     //     형식은 null — 경로 Detach와 같은 조건).
-    //   - element: Array<E>·정적 배열 멤버의 원소 주소다(index가 범위 밖이면 nullptr). Registry
-    //     컨테이너(ObjectRefArray·StructRefArray)는 null이다. elementValue는 그 원소 형식의 값 연산
-    //     표다(value와 같은 조건).
+    //   - element: Array<E>·정적 배열 멤버의 원소 주소다(index가 범위 밖이면 nullptr).
+    //   ObjectRefArray의
+    //     원소는 ObjectRef<T>와 배치가 같은 handle 칸이며 읽기만 한다(쓰기는 Registry API로만 —
+    //     elementValue가 null이라 값 복사의 대상이 되지 않는다). StructRefArray는 null이다.
+    //     elementValue는 그 원소 형식의 값 연산 표다(value와 같은 조건).
     //   - instancedContent: InstancedStruct 멤버(또는 원소가 InstancedStruct인 배열 멤버의 원소)
     //     값에서 담긴 struct 값 주소와 형식 lease를 준다(비어 있으면 nullptr이고 type은 빈 lease를
     //     가리킨다).
@@ -878,11 +880,16 @@ struct RuntimeValueOps {
     const void* (*optionalValue)(const void* optional) noexcept = nullptr;
 };
 
-// 함수 칸 Array<E>의 형식 무관 보기다(Docs/Design/ScriptRuntime/27-EI5i.ko.md 31.4절 i3-D1 —
-// C++ 형식을 모르는 호출자가 반환 배열을 읽는다). element는 E의 값 연산 표, size는 원소 수,
-// at은 index(< size) 원소의 주소(읽기만 한다), readElement는 단일 값 원소(수·enum·문자열·참조 등
-// — FieldValue로 읽는 형식)를 value에 읽는다(struct·수학 값 등 aggregate 원소는 null — 호출자가
-// 원소 주소로 읽는다). 정적 수명이다.
+// 함수 칸 Array<E>의 형식 무관 보기다(Docs/Design/ScriptRuntime/27-EI5i.ko.md 31.4절 i3-D1·
+// 31.6절 — C++ 형식을 모르는 호출자가 반환 배열을 읽고 인자 배열을 채운다). element는 E의 값 연산
+// 표, size는 원소 수, at은 index(< size) 원소의 주소(읽기만 한다), readElement는 단일 값
+// 원소(수·enum·문자열·참조 등 — FieldValue로 읽는 형식)를 value에 읽는다(struct·수학 값 등
+// aggregate 원소는 null — 호출자가 원소 주소로 읽는다). 정적 수명이다.
+//
+// 쓰기 연산은 인자 칸에만 쓴다. reset은 배열을 비우고 기본값 원소 count개로 채운다(실패하면 만든
+// 원소까지만 남는다 — OutOfMemory·Overflow). elementAt은 index(< size) 원소의 쓸 수 있는 주소로,
+// 다음 reset까지 유효하다. writeElement는 단일 값 원소에 value를 쓴다(RuntimeParameterOps::write와
+// 같은 변환·검사 — aggregate 원소는 null이고 호출자가 elementAt 주소에 쓴다).
 //
 // 사용 예:
 //   const RuntimeArrayView* view = nullptr;
@@ -892,11 +899,20 @@ struct RuntimeValueOps {
 //           const void* element = view->at(array, index);
 //       }
 //   }
+//   void* argument = nullptr;
+//   if (call.ArrayArgument(0, view, argument) && view->reset(argument, 2)) {
+//       view->writeElement(registry, access, view->elementAt(argument, 0), first, allocator);
+//   }
 struct RuntimeArrayView {
     const RuntimeValueOps* element = nullptr;
     usize (*size)(const void* array) noexcept = nullptr;
     const void* (*at)(const void* array, usize index) noexcept = nullptr;
     Result<void> (*readElement)(const void* element, FieldValue& value) noexcept = nullptr;
+    Result<void> (*reset)(void* array, usize count) noexcept = nullptr;
+    void* (*elementAt)(void* array, usize index) noexcept = nullptr;
+    Result<void> (*writeElement)(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                 void* element, const FieldValue& value,
+                                 Allocator& valueAllocator) noexcept = nullptr;
 };
 
 // 함수 매개변수·반환 칸 하나의 연산이다(Docs/Design/FunctionReflection.ko.md FD9). value는 칸
@@ -987,6 +1003,12 @@ struct RuntimeExternalFieldOps {
     // 연산이다(Docs/Design/ExternalFieldStorage.ko.md XF-D17 — decode 2단계가 빈 상자에 채운다). 그
     // 밖의 함수표에서는 null이다.
     const RuntimeValueOps* inner = nullptr;
+    // 상자가 C++ 형식 T일 때 그 값의 값 자리
+    // 표다(value·element·elementValue·instancedContent·resize — address는 비어 있다).
+    // MakeExternalFieldOps<T, Target>가 채운다. 형식 지움 상자는 null이고 값 자리 풀기가 enter로
+    // 상자 종류를 가린다(Docs/Design/StateTree 13.2절). 둘 다 아니면 그 필드의 값 자리는
+    // Unsupported다.
+    const RuntimeStructFieldOps* member = nullptr;
 };
 
 namespace detail {
@@ -1177,6 +1199,8 @@ struct RuntimeExternalInstanceOps {
 // 오류이고, 함수 자신의 실패(ReturnsResult)는 성공으로 돌아와 errorOffset의 ErrorCode에 남는다.
 // parameters는 schema 매개변수 순서다. 스크립트 재정의의 기반 구현 호출은 함수가 아니라 대상 타입의
 // 대리 연산(RuntimeScriptProxyOps::baseCalls)이 맡는다(40-EI10-Plan.ko.md e10-D4).
+// invokeUnpublished는 같은 호출을 공개 전 객체의 주소로 바로 한다(FunctionCall::InvokeUnpublished —
+// 선언 subobject의 생성 인자). ScriptSetter 함수에만 있고 그 밖은 null이다.
 struct RuntimeFunctionOps {
     Guid functionId{};
     Result<void> (*construct)(void* frame, Allocator& allocator) noexcept = nullptr;
@@ -1188,6 +1212,7 @@ struct RuntimeFunctionOps {
     // frame 안 함수 실패 코드(ErrorCode)의 위치다(ReturnsResult 함수만 — 그 밖은 0이고 읽지
     // 않는다).
     uint32 errorOffset = 0;
+    Result<void> (*invokeUnpublished)(Object& self, void* frame) noexcept = nullptr;
 };
 
 // 리플렉션 interface 등록의 실행 정보다(TypeRegistry::RegisterInterface — Docs/Design/

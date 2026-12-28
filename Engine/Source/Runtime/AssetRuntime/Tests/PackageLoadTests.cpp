@@ -1,4 +1,5 @@
 #include "PackageEditing.h"
+#include <Base/InitializerList.h>
 #include <ContentHashing/ContentHasher.h>
 
 // 로드 단계 시험이다(Docs/Design/AssetSystem 5.7절 8–10, 11.2절): Prepare의 대조(대표 에셋
@@ -229,6 +230,33 @@ TEST(AssetPackage_PrepareCrossChecks) {
             deps[0], deps[1], {FixedId(799), PackageDependencyKind::Soft, TypeId{}, false}};
         CHECK(CorruptAt(env, withDeps(loaded.cooked, extra), PackageKind::Cooked,
                         PackageSectionKind::Dependencies));
+        // 값에 없는 Hard는 상주 의존이라고 적은 것만 받는다. 상주 표시는 쿠킹 Hard에만 있고
+        // required와 함께일 수 없으며, 값이 가리키는 행을 대신하지 못한다.
+        extra[2] = {FixedId(799), PackageDependencyKind::Hard, deps[0].expectedType, false};
+        CHECK(CorruptAt(env, withDeps(loaded.cooked, extra), PackageKind::Cooked,
+                        PackageSectionKind::Dependencies));
+        extra[2].resident = true;
+        bool accepted = false;
+        (void)PrepareOf(env, withDeps(loaded.cooked, extra), PackageKind::Cooked, accepted);
+        CHECK(accepted);
+        extra[2].required = true;
+        CHECK(CorruptAt(env, withDeps(loaded.cooked, extra), PackageKind::Cooked,
+                        PackageSectionKind::Dependencies));
+        extra[2] = {FixedId(799), PackageDependencyKind::Soft, TypeId{}, false, true};
+        CHECK(CorruptAt(env, withDeps(loaded.cooked, extra), PackageKind::Cooked,
+                        PackageSectionKind::Dependencies));
+        for (PackageDependencyEntry& entry : deps) {
+            if (entry.kind == PackageDependencyKind::Hard) {
+                const bool required = entry.required;
+                entry.resident = true;
+                entry.required = false;
+                CHECK(CorruptAt(env, withDeps(loaded.cooked, deps.View()), PackageKind::Cooked,
+                                PackageSectionKind::Dependencies));
+                entry.resident = false;
+                entry.required = required;
+            }
+        }
+
         // Soft 쓰임을 Hard로 적었다(같은 에셋, 다른 종류 — 정렬 유지).
         PackageDependencyEntry kind[2] = {
             deps[0], {deps[1].asset, PackageDependencyKind::Hard, deps[0].expectedType, false}};
@@ -426,8 +454,10 @@ TEST(AssetPackage_LoadHooksClassifyDiagnostics) {
 
 // 진단 이름표(AS 4.6절): 모든 코드가 고유한 이름을 갖고 열거 밖 값은 "Unknown"이다.
 TEST(AssetPackage_DiagnosticNames) {
-    // 마지막 값은 Polyte 쿠킹 경고다(Docs/Design/Polyte 3.6절).
-    constexpr uint32 last = static_cast<uint32>(AssetDiagnosticCode::PolyteUnreducible);
+    // 마지막 값은 Plume 렌더러 정보 포트가 시스템 밖 렌더러를 가리키는 쿠킹
+    // 오류다(Docs/Design/Plume/ 09-DataPorts/09.14-Pu8f3RendererInfoPorts.ko.md 9.14.6절).
+    constexpr uint32 last =
+        static_cast<uint32>(AssetDiagnosticCode::PlumePortRendererOutsideSystem);
     for (uint32 index = 0; index <= last; ++index) {
         const char* name = AssetDiagnosticName(static_cast<AssetDiagnosticCode>(index));
         CHECK(StringView(name) != StringView("Unknown"));
@@ -445,6 +475,9 @@ TEST(AssetPackage_DiagnosticNames) {
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::LocalizedVariantTypeNotSupported));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::AnimationCompositionNotPlayable));
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidAnimationComposition));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::AnimationBlendNotPlayable));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidAnimationBlend));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::AnimationGraphReferencesOutOfSync));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::LightmapUvPackFailed));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::LightmapSettingAdjusted));
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidStreamingSettings));
@@ -464,8 +497,22 @@ TEST(AssetPackage_DiagnosticNames) {
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeCutoutUnsupportedFormat));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeCutoutDegenerateHull));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeMeshLodBindingUnresolved));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidGameFeatureData));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidAbilityEffect));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidTagEffectTable));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidAbilityDefinition));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidAbilityInputMap));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidAbilityKit));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidAbilityCue));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::DuplicateAbilityCueTag));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PolyteTooManyMaterials));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PolyteTooLarge));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PolyteUnreducible));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumePortDefaultInvalid));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeUserPortParameterInvalid));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumePortDefaultUnused));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::HardDependencyBudgetExceeded));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::EmptyMesh));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::ImportedMorphDropped));
 }
 } // namespace package_load_tests_file

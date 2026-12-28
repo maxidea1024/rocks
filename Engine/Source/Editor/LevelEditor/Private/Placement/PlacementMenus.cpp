@@ -5,6 +5,7 @@
 #include "../Outliner/OutlinerMenus.h"
 #include "../Viewport/LevelViewportFocus.h"
 #include "../Viewport/LevelViewportTracker.h"
+#include "PlacementAsset.h"
 #include "PlacementCatalog.h"
 #include "PlacementRecent.h"
 
@@ -19,6 +20,7 @@
 #include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Shell/ShellMenuNames.h>
 #include <EditorFramework/Shell/ShellTryoutState.h>
+#include <EditorFramework/Style/BasicShapes.h>
 #include <LevelEditor/LevelEditorIds.h>
 #include <LevelEditor/PlacementUserSettings.generated.h>
 #include <Localization/Loc.h>
@@ -47,6 +49,9 @@ struct PlacementMenuCategory {
     PlacementCategory category;
     TextLiteral label;
 };
+
+// 기본 도형을 쓸 루트 필드다(StaticMeshActor의 StaticMeshComponent).
+constexpr StringView PlacementStaticMeshField = "staticMesh";
 
 constexpr PlacementMenuCategory PlacementMenuCategories[] = {
     {PlacementCategory::Basic, Loc("LevelEditor.Placement.Basic", "Basic")},
@@ -214,7 +219,7 @@ CommandResult PlacementMenus::PlaceNamed(Allocator& allocator,
 CommandResult PlacementMenus::PlaceAsset(Allocator& allocator,
                                          const LevelEditorMenuContext& context, TypeId type,
                                          StringView assetPath, const Vec3d& location) noexcept {
-    AssetId mesh{};
+    AssetId asset{};
     if (context.assets == nullptr || !context.assets->IsOpen()) {
         Log::Warning(LogLevelEditor,
                      "Placing '{Path}' needs the open asset session; nothing is placed", assetPath);
@@ -228,13 +233,36 @@ CommandResult PlacementMenus::PlaceAsset(Allocator& allocator,
                      "The asset '{Path}' is not in the asset index ({Error}); nothing is placed",
                      assetPath, ErrorCodeName(entry.Error()));
     } else {
-        mesh = entry.Value()->id;
+        asset = entry.Value()->id;
     }
 
     const PlacementEditTarget edit = MakePlacementEditTarget(allocator, context);
-    return OutlinerActions::PlaceMeshActor(edit.target, edit.revision, type,
-                                           PlacementAssetName(assetPath), mesh, location,
-                                           edit.tryout);
+    const OutlinerAssetPlacement items[] = {{.actor = type,
+                                             .rootField = PlacementStaticMeshField,
+                                             .labelBase = PlacementAssetName(assetPath),
+                                             .asset = asset}};
+    return OutlinerActions::PlaceAssetActors(edit.target, edit.revision, items, location,
+                                             edit.tryout);
+}
+
+CommandResult PlacementMenus::PlaceAsset(Allocator& allocator,
+                                         const LevelEditorMenuContext& context, AssetId id,
+                                         const Vec3d& location) noexcept {
+    PlacementAsset asset(allocator);
+    const Result<void> found = FindPlacementAsset(context, id, asset);
+    if (!found) {
+        Log::Warning(LogLevelEditor,
+                     "The asset {Asset} cannot be placed in a level ({Error}); nothing is placed",
+                     id.value, ErrorCodeName(found.Error()));
+    }
+
+    const PlacementEditTarget edit = MakePlacementEditTarget(allocator, context);
+    const OutlinerAssetPlacement items[] = {{.actor = asset.actor,
+                                             .rootField = asset.rootField,
+                                             .labelBase = asset.Name(),
+                                             .asset = found ? id : AssetId{}}};
+    return OutlinerActions::PlaceAssetActors(edit.target, edit.revision, items, location,
+                                             edit.tryout);
 }
 
 Result<void> PlacementMenus::FillPlaceActors(ui::MenuBuilder& menu,
@@ -251,8 +279,26 @@ Result<void> PlacementMenus::FillRecent(ui::MenuBuilder& menu,
         return Result<void>::Success();
     }
 
+    Array<PlacementItem> items(allocator_);
+    if (auto collected = RecentItems(*context, items); !collected) {
+        return collected;
+    }
+
+    // 앞 다섯만 바로 둔다(UE GenerateQuickCreateSection(RecentName, InMenu, 5)).
+    const usize shown =
+        items.Size() < PlacementRecentVisible ? items.Size() : PlacementRecentVisible;
+    return AddItems(menu, *context, items.View().Slice(0, shown));
+}
+
+Result<void> PlacementMenus::RecentItems(const LevelEditorMenuContext& context,
+                                         Array<PlacementItem>& out) noexcept {
+    out.Clear();
+    if (context.types == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
     Array<String> names(allocator_);
-    if (auto read = ReadRecent(*context, names); !read) {
+    if (auto read = ReadRecent(context, names); !read) {
         return read;
     }
 
@@ -263,17 +309,13 @@ Result<void> PlacementMenus::FillRecent(ui::MenuBuilder& menu,
         }
     }
 
-    PlacementCatalog catalog(allocator_, *context->types, leftOut_);
-    Array<PlacementItem> items(allocator_);
-    if (auto collected = catalog.Collect(PlacementCategory::Recent, views.View(), items);
-        !collected) {
-        return collected;
-    }
-
-    // 앞 다섯만 바로 둔다(UE GenerateQuickCreateSection(RecentName, InMenu, 5)).
-    const usize shown =
-        items.Size() < PlacementRecentVisible ? items.Size() : PlacementRecentVisible;
-    return AddItems(menu, *context, items.View().Slice(0, shown));
+    PlacementCatalog catalog(allocator_, *context.types, leftOut_);
+    // 목록은 이 함수 안에서만 산다(문맥을 가리켜도 된다).
+    catalog.SetAssetFinder(
+        PlacementAssetFinder::CreateLambda([&context](AssetId id, PlacementAsset& found) noexcept {
+            return FindPlacementAsset(context, id, found);
+        }));
+    return catalog.Collect(PlacementCategory::Recent, views.View(), out);
 }
 
 Result<void> PlacementMenus::FillOutliner(ui::MenuBuilder& menu,
@@ -352,10 +394,11 @@ Result<void> PlacementMenus::AddItems(ui::MenuBuilder& menu, const LevelEditorMe
         const TypeId type = item.type;
         // 도형 경로는 배치 목록 표의 정적 문자열이다(늘 산다).
         const StringView asset = item.asset;
+        const AssetId assetId = item.assetId;
         // 모듈 객체·문맥 값·타입 id는 inline 한도를 넘는다 — allocator에 만든다.
-        auto execute =
-            Delegate<void()>::TryCreateLambda(allocator_, [self, captured, type, asset]() noexcept {
-                self->PlaceFromMenu(captured, type, asset);
+        auto execute = Delegate<void()>::TryCreateLambda(
+            allocator_, [self, captured, type, asset, assetId]() noexcept {
+                self->PlaceFromMenu(captured, type, asset, assetId);
             });
         if (!execute) {
             return Result<void>::Failure(execute.Error());
@@ -378,11 +421,13 @@ Result<void> PlacementMenus::AddItems(ui::MenuBuilder& menu, const LevelEditorMe
 }
 
 void PlacementMenus::PlaceFromMenu(const LevelEditorMenuContext& context, TypeId type,
-                                   StringView asset) noexcept {
+                                   StringView asset, AssetId assetId) noexcept {
     String typeName(allocator_);
+    const Vec3d location = PlacementLocation();
     const CommandResult placed =
-        asset.IsEmpty() ? PlaceNamed(allocator_, context, type, PlacementLocation(), typeName)
-                        : PlaceAsset(allocator_, context, type, asset, PlacementLocation());
+        !assetId.IsNull()  ? PlaceAsset(allocator_, context, assetId, location)
+        : !asset.IsEmpty() ? PlaceAsset(allocator_, context, type, asset, location)
+                           : PlaceNamed(allocator_, context, type, location, typeName);
     if (!placed.IsSuccess()) {
         // UE도 배치 실패는 로그만 남긴다(대화상자 없음 — 36.3절 17).
         Log::Warning(LogLevelEditor, "The actor could not be placed ({Status}, {Issue}, {Error})",
@@ -391,22 +436,59 @@ void PlacementMenus::PlaceFromMenu(const LevelEditorMenuContext& context, TypeId
         return;
     }
 
-    // 에셋 항목은 경로를 적는다(36.3절 24 — `/`로 시작해 타입 이름과 겹치지 않는다).
-    if (!asset.IsEmpty()) {
-        RememberPlaced(context, asset);
+    if (!assetId.IsNull()) {
+        RememberDroppedAssets(context, Span<const AssetId>(&assetId, 1));
         return;
     }
 
-    // 이름을 읽지 못했으면 PlaceNamed가 이미 알렸다(최근 목록에 넣지 않는다).
-    if (typeName.IsEmpty()) {
+    // 도형 항목은 경로를 적는다(36.3절 24 — `/`로 시작해 타입 이름과 겹치지 않는다). 타입 이름을
+    // 읽지 못했으면 PlaceNamed가 이미 알렸다(최근 목록에 넣지 않는다).
+    const StringView name = asset.IsEmpty() ? typeName.View() : asset;
+    if (!name.IsEmpty()) {
+        RememberPlaced(context, Span<const StringView>(&name, 1));
+    }
+}
+
+void PlacementMenus::RememberDroppedAssets(const LevelEditorMenuContext& context,
+                                           Span<const AssetId> assets) noexcept {
+    Array<String> names(allocator_);
+    Array<StringView> views(allocator_);
+    Result<void> made = names.TryReserve(assets.Size());
+    for (usize index = 0; made && index < assets.Size(); ++index) {
+        // 기본 도형은 Shapes 항목과 같은 이름이다(끌어 놓아도 메뉴로 놓아도 한 항목).
+        PlacementAsset asset(allocator_);
+        const BasicShape* shape = FindPlacementAsset(context, assets[index], asset)
+                                      ? BasicShapes::Find(asset.path.View())
+                                      : nullptr;
+        if (shape != nullptr) {
+            made = views.TryPushBack(shape->path);
+            continue;
+        }
+
+        String name(allocator_);
+        made = MakePlacementAssetName(assets[index], name);
+        if (made) {
+            made = names.TryPushBack(Move(name));
+        }
+
+        // names는 미리 잡아 두어 자리를 옮기지 않는다.
+        if (made) {
+            made = views.TryPushBack(names[names.Size() - 1].View());
+        }
+    }
+
+    if (!made) {
+        Log::Warning(LogLevelEditor,
+                     "The dropped assets could not be added to the recently placed list ({Error})",
+                     ErrorCodeName(made.Error()));
         return;
     }
 
-    RememberPlaced(context, typeName.View());
+    RememberPlaced(context, views.View());
 }
 
 void PlacementMenus::RememberPlaced(const LevelEditorMenuContext& context,
-                                    StringView typeName) noexcept {
+                                    Span<const StringView> placed) noexcept {
     const bool attached = AttachSettings(context);
     PlacementRecent recent(allocator_);
     Array<StringView> names(allocator_);
@@ -422,8 +504,8 @@ void PlacementMenus::RememberPlaced(const LevelEditorMenuContext& context,
         updated = recent.Assign(names.View());
     }
 
-    if (updated) {
-        updated = recent.Push(typeName);
+    for (usize index = 0; updated && index < placed.Size(); ++index) {
+        updated = recent.Push(placed[index]);
     }
 
     // names는 recent가 가진 이름을 본다(설정 값을 바꾸기 전에 옮긴다).

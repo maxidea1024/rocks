@@ -76,7 +76,9 @@ enum class VmFaultKind : uint8 {
     HookTryFailed,
     // `FAULT 5`: 이 빌드에서 뺀 코드에 도달했다(SparksLanguage 14.7절 — 권한 규칙에서는 도달할 수
     // 없으므로 엔진 구현의 오류다).
-    StrippedCode
+    StrippedCode,
+    // 시계가 멈춘 session(VmSession::SetClockStopped)에서 기다리거나 실행을 떼어 냈다.
+    ClockStopped
 };
 
 ROCKS_SPARKSVM_API const char* VmFaultKindName(VmFaultKind kind) noexcept;
@@ -138,6 +140,9 @@ enum class VmScriptError : uint64 {
     Failed
 };
 
+// `Error` case의 스크립트 이름이다("NotFound"). 없는 값이면 비었다.
+ROCKS_SPARKSVM_API StringView VmScriptErrorName(VmScriptError error) noexcept;
+
 // Result의 실패 코드다(`Error` case + 1 — 0은 성공, VM `ERR`·`TRY`·`ENDEXEC`와 같은 규칙).
 constexpr uint64 VmErrorResultCode(uint64 errorCase) noexcept {
     return errorCase + 1;
@@ -160,6 +165,7 @@ struct VmCallResult {
     bool skipped = false;
 };
 
+class VmDebugger;
 class VmSession;
 
 // Text 버퍼의 host 값을 놓는 hook이다(ScriptRuntime 23.2절 b-D5). context는
@@ -327,6 +333,7 @@ public:
 
 private:
     friend class detail::VmLibrary;
+    friend class VmDebugger;
     friend class VmSession;
     friend class VmHostCall; // 관찰 문맥(Viewer)
 
@@ -436,6 +443,10 @@ private:
     bool Alive(uint64 handle) noexcept;
     // 초기값 캡처 중이라 host 호출·캡처 불가 언어 함수가 막혔는지다(ScriptRuntime 9절).
     bool HostCallsBlocked() const noexcept;
+    // 지금 frame이 필드 초기값 함수(`$init`)의 실행인지다. 초기값 캡처와 reload의 새 기본값 만들기
+    // 둘 다다. 초기값은 정지하거나 실행·이벤트를 남기지 못한다. reload가 거부되면 아무것도 남지
+    // 않아야 한다(SparksReload 6절). 초기값이 부른 host가 다시 들어온 실행은 해당하지 않는다.
+    bool FillsInitialValues() const noexcept;
     // CALLV(6.5절)의 대상을 host에 묻는다. native 대상이면 여기서 부르고 target.native가 참이다.
     // Sparks 대상이면 부르는 쪽이 frame을 만든다(target.module·function).
     VmFaultKind ResolveVirtualCall(uint32 ref, const Banks& banks, VmVirtualTarget& target,
@@ -445,12 +456,17 @@ private:
     // 방금 끝난 host 호출이 무시한 요청(ignored_)을 지금 frame의 word 자리로 기록하고 마커를
     // 지운다(ScriptRuntime 42장 34.3절 ls3-D1).
     void NoteIgnored(uint32 word) noexcept;
+    // 지금 frame의 word 자리(ENDEXEC)에서 `try` 실패가 실행을 끝낸다고 기록한다(ScriptRuntime 48장
+    // 35.4절 lg-D7). frame을 자르기 전에 부른다.
+    void NoteFailedTry(uint32 word, uint64 errorCode) noexcept;
 
     Allocator* allocator_;
     const BytecodeModule* module_ = nullptr;
     const VmLinkedModule* link_ = nullptr;
     // 이 실행 문맥을 가진 session(없으면 로컬 필드 명령은 ContractViolation — SparksRuntime 2.2절).
     VmSession* session_ = nullptr;
+    // 붙은 디버거다(session에 붙일 때만 — SparksDebugger 4절).
+    VmDebugger* debugger_ = nullptr;
     // 방금 끝난 host 호출의 VmHostCall::Ignore 값이다(0이면 없음). 실행 루프가 host 호출 앞에서
     // 비우고, 호출이 성공으로 돌아오면 NoteIgnored로 기록한다. 실패·fault로 끝난 호출의 값은
     // 기록하지 않는다(fault 진단이 위치를 준다 — 42장 34.3절 ls3-D1).

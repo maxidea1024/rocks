@@ -215,7 +215,11 @@ enum class BufferUsage : uint16 {
     // 구조화 버퍼다(원소 크기 BufferDesc::stride). 구조화 view만 만들 수 있다.
     Structured = 1u << 6,
     // byte address(raw) view를 만들 수 있다(UE ByteAddressBuffer). typed view도 만들 수 있다.
-    Raw = 1u << 7
+    Raw = 1u << 7,
+    // 광선 추적 가속 구조의 저장소다(Graphics/AccelerationStructure.h). 다른 용도와 묶지 않고
+    // 크기는 AccelerationStructureAlignment 배수다. 빌드 명령만 쓴다: 초기 데이터, 업로드, 복사,
+    // readback, transient heap을 받지 않는다. DeviceFeatures::rayQuery가 있어야 한다.
+    AccelerationStructure = 1u << 8
 };
 
 constexpr BufferUsage operator|(BufferUsage left, BufferUsage right) noexcept {
@@ -233,6 +237,8 @@ constexpr bool HasAnyBufferUsage(BufferUsage usage, BufferUsage flags) noexcept 
 
 // 구조화 버퍼 원소의 최대 byte다(D3D11 StructureByteStride 상한 2048).
 inline constexpr uint32 MaxStructuredStride = 2048;
+// 가속 구조의 시작 byte와 크기, scratch 시작 byte의 정렬이다. 두 API의 요구가 이 값 이하다.
+inline constexpr uint64 AccelerationStructureAlignment = 256;
 // raw view 시작 byte 정렬이다(UE RHIResources.cpp:238과 같은 공통 규칙).
 inline constexpr uint64 RawViewOffsetAlignment = 16;
 
@@ -247,6 +253,8 @@ inline constexpr uint64 RawViewOffsetAlignment = 16;
 // 사용 예(구조화 버퍼, 원소 32 byte):
 //   desc.usage = BufferUsage::ShaderRead | BufferUsage::Structured;
 //   desc.stride = 32;
+//
+// AccelerationStructure 버퍼는 initial이 비어 있어야 한다(Device::CreateBuffer).
 struct BufferDesc {
     uint64 size = 0;
     BufferUsage usage = BufferUsage::Vertex;
@@ -263,8 +271,15 @@ struct BufferDesc {
 // - Structured가 아닌데 stride가 0이 아님
 // - Raw인데 ShaderRead·ShaderWrite가 없거나 size가 4 byte 배수가 아님
 // - Indirect인데 size가 4 byte 배수가 아님
+// - AccelerationStructure를 다른 용도와 묶음, 크기가 AccelerationStructureAlignment 배수가 아님
 // 장치 한도(DeviceLimits::bufferBytes)는 backend가 따로 보고 넘으면 Unsupported다.
 ROCKS_GRAPHICS_API Result<void> ValidateBufferDesc(const BufferDesc& desc) noexcept;
+
+// 버퍼 내용을 업로드·복사·readback할 수 있는가다. 가속 구조 저장소는 장치만 아는 배치라 거짓이고,
+// backend는 그 호출을 InvalidArgument로 거절한다.
+constexpr bool AllowsBufferTransfer(BufferUsage usage) noexcept {
+    return !HasAnyBufferUsage(usage, BufferUsage::AccelerationStructure);
+}
 
 // 버퍼 view 종류다(UE EBufferType 대응).
 enum class BufferViewKind : uint8 {
@@ -273,7 +288,18 @@ enum class BufferViewKind : uint8 {
     // 구조화 원소(StructuredBuffer<T>, GLSL ES std430 storage block)
     Structured,
     // 32-bit 단위 byte address(ByteAddressBuffer, GLSL ES uint 배열 storage block)
-    Raw
+    Raw,
+    // 가속 구조 하나(RaytracingAccelerationStructure)다. 원소는 byte이고 범위는 그 구조가 쓰는
+    // 저장소 구간이다.
+    AccelerationStructure
+};
+
+// 가속 구조의 층이다(Graphics/AccelerationStructure.h).
+enum class AccelerationStructureLevel : uint8 {
+    // 삼각형을 담는다(BLAS).
+    Bottom,
+    // BLAS를 가리키는 인스턴스를 담는다(TLAS). 셰이더는 이것만 추적한다.
+    Top
 };
 
 // view 접근이다. Read는 SRV, ReadWrite는 UAV다.
@@ -294,7 +320,7 @@ struct BufferViewHandle {
 };
 
 // 버퍼 view 설정이다. 범위는 원소 단위이며 원소 byte는 종류가 정한다(Typed: 형식 블록 byte,
-// Structured: 버퍼 stride, Raw: 4).
+// Structured: 버퍼 stride, Raw: 4, AccelerationStructure: 1).
 //
 // 사용 예(RGBA32Float typed SRV, 버퍼 전체):
 //   BufferViewDesc view;
@@ -312,6 +338,8 @@ struct BufferViewDesc {
     uint64 offset = 0;
     // 원소 수다. 0이면 버퍼 끝까지이며 그때 offset은 0이어야 한다(UE와 같은 규칙).
     uint64 elementCount = 0;
+    // AccelerationStructure만 쓴다.
+    AccelerationStructureLevel level = AccelerationStructureLevel::Bottom;
 };
 
 // 규칙을 통과한 view 범위다.
@@ -331,6 +359,8 @@ struct ResolvedBufferView {
 // - Typed: 구조화 버퍼, 형식이 무효·비압축 단일 plane 색 형식이 아님
 // - Structured: 구조화 버퍼가 아님, 형식 지정
 // - Raw: Raw 버퍼가 아님, 형식 지정, offset이 16 byte 배수가 아님
+// - AccelerationStructure: 가속 구조 버퍼가 아님, 형식 지정, ReadWrite, 모르는 level, offset이나
+//   크기가 AccelerationStructureAlignment 배수가 아님
 // - offset이 원소 byte 배수가 아니거나 버퍼 밖, elementCount 0인데 offset이 0이 아님, 범위가 버퍼
 //   끝을 넘음
 ROCKS_GRAPHICS_API Result<ResolvedBufferView>

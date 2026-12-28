@@ -344,6 +344,10 @@
       "source": "Output Index",
       "context": "rocks::material::ConvertMapping::outputIndex DisplayName"
     },
+    "0fe91212-2725-d8ec-dc0a-c77b6e5682b5": {
+      "source": "Layer Name",
+      "context": "rocks::material::StaticLayerWeightOverride::layerName DisplayName"
+    },
     "0ffc3d0a-7ce7-9272-117e-1aacd7bd6117": {
       "source": "Apply Fogging",
       "context": "rocks::material::MaterialTraitsDesc::translucencyVertexFog DisplayName"
@@ -816,6 +820,10 @@
       "source": "Local to World",
       "context": "rocks::material::CollectionTransformType::LocalToWorld DisplayName"
     },
+    "25b8c843-feb7-7d8c-6983-16ec1f678dfd": {
+      "source": "Static Layer Weight Override",
+      "context": "rocks::material::StaticLayerWeightOverride DisplayName"
+    },
     "25bb21d2-f26a-dc38-83a5-9fa18a980a99": {
       "source": "Texture Object Properties",
       "context": "rocks::material::TextureObjectProperties DisplayName"
@@ -1063,6 +1071,10 @@
     "2f6830fb-8ea6-add9-413e-756489302c9a": {
       "source": "Parameter Name",
       "context": "rocks::material::StaticSwitchParameterProperties::parameterName DisplayName"
+    },
+    "2f6f8ca3-6173-55e3-45a4-d31ca2cfcf41": {
+      "source": "Default Owner",
+      "context": "rocks::material::MaterialParameterInfo::defaultOwner DisplayName"
     },
     "2f9dc27c-9244-1ac7-747c-8d2b09301f51": {
       "source": "Surface Eye Properties",
@@ -1635,6 +1647,10 @@
     "4781fe95-adc9-40dd-107f-23bfad91e686": {
       "source": "Texture Collection Member Type",
       "context": "rocks::material::TextureCollectionMemberType DisplayName"
+    },
+    "478632ad-a394-6190-385a-c3d25165b74a": {
+      "source": "Weightmap Index",
+      "context": "rocks::material::StaticLayerWeightOverride::weightmapIndex DisplayName"
     },
     "47c7f463-08c7-36c7-3d9c-40c3034aedc6": {
       "source": "Texture",
@@ -2704,10 +2720,6 @@
       "source": "Kind",
       "context": "rocks::material::MaterialTextureSlot::kind DisplayName"
     },
-    "7040ab10-2cac-eb19-c578-31c4053bf893": {
-      "source": "Uses Distortion",
-      "context": "rocks::material::MaterialTraitsDesc::usesDistortion DisplayName"
-    },
     "7055ebd5-3f13-98d6-ec63-91c4866777c6": {
       "source": "Shares one value across all call sites of the containing function.",
       "context": "rocks::material::TextureSampleParameterVolumeProperties::shared Help"
@@ -3443,10 +3455,6 @@
     "8bd85770-bc17-27cd-d42e-4eff05c19ab2": {
       "source": "Not Equal",
       "context": "rocks::material::StencilCompare::NotEqual DisplayName"
-    },
-    "8bde8edb-37ad-2dc8-2a36-8b7aac86deae": {
-      "source": "Post Process Overrides",
-      "context": "Category Post Process Overrides"
     },
     "8bec5cc6-6103-387e-16d4-13bf83c2cc6b": {
       "source": "Texture Sample Parameter Volume Properties",
@@ -4828,6 +4836,10 @@
       "source": "Virtual Mask",
       "context": "rocks::material::SamplerType::VirtualMasks DisplayName"
     },
+    "c1ae3db2-c530-ff7a-0b85-deace6873ffd": {
+      "source": "Refraction Depth Bias",
+      "context": "rocks::material::MaterialTraitOverrides::refractionDepthBias DisplayName"
+    },
     "c1c77560-ed7a-40e8-de9b-a4263e2aecbb": {
       "source": "Removed Vertex Inputs",
       "context": "rocks::material::MaterialTraitOverrides::removedVertexInputs DisplayName"
@@ -5363,10 +5375,6 @@
     "d6623198-9495-459e-e63e-539c9afdca32": {
       "source": "Coordinates",
       "context": "rocks::material::SceneAttributeInputMode::Coordinates DisplayName"
-    },
-    "d6691105-dac1-39b3-b218-fcce1c01fb2b": {
-      "source": "Reference",
-      "context": "Category Reference"
     },
     "d66c2902-d392-e1fb-c47e-6a7fdad30715": {
       "source": "Channel Mask Parameter",

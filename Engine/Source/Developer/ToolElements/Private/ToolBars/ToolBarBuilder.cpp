@@ -71,7 +71,8 @@ void ToolBarBuilder::Push(SharedPtr<ToolBarBlock> block, bool noIndent) noexcept
         }
     }
 
-    // 구분선은 칸 스타일·겹침을 받지 않는다(UE 구분선은 툴바 스타일 — 다음 블록에 넘긴다).
+    // 구분선은 칸 스타일·겹침·글자 보이기를 받지 않는다(UE 구분선은 툴바 스타일 — 다음 블록에
+    // 넘긴다).
     String styleName(allocator_);
     if (block->kind != ToolBarBlockKind::Separator) {
         styleName = Move(nextStyle_);
@@ -84,6 +85,8 @@ void ToolBarBuilder::Push(SharedPtr<ToolBarBlock> block, bool noIndent) noexcept
         block->downArrow = nextDownArrow_;
         nextOverlay_ = VectorImageKey{};
         nextOverlayColor_ = ColorRef{ColorSource::Foreground};
+        block->labelVisibility = nextLabelVisibility_;
+        nextLabelVisibility_ = {};
         nextDownArrow_ = true;
     }
 
@@ -151,6 +154,11 @@ void ToolBarBuilder::AddCommandFrom(Guid id, const CommandList* commands, MenuCh
         block->liveLabel = Move(delegates.label);
     }
 
+    // 아이콘 칸이 있는 단추만 따라 바꾼다.
+    if (!(icon == VectorImageKey{})) {
+        block->liveIcon = Move(delegates.icon);
+    }
+
     Push(Move(block));
 }
 
@@ -192,7 +200,8 @@ void ToolBarBuilder::AddButton(const Text& label, VectorImageKey icon, MenuActio
 }
 
 void ToolBarBuilder::AddToggle(const Text& label, VectorImageKey icon, Delegate<bool()> isChecked,
-                               Delegate<void(bool)> onChanged, const Text& toolTip) noexcept {
+                               Delegate<void(bool)> onChanged, const Text& toolTip,
+                               Delegate<bool()> isVisible) noexcept {
     if (!status_) {
         return;
     }
@@ -212,12 +221,26 @@ void ToolBarBuilder::AddToggle(const Text& label, VectorImageKey icon, Delegate<
     block->check = MenuCheckKind::Check;
     block->isChecked = Move(isChecked);
     block->onToggled = Move(onChanged);
+    block->isVisible = Move(isVisible);
     Push(Move(block));
 }
 
 void ToolBarBuilder::AddComboButton(const Text& label, VectorImageKey icon, MenuFill fill,
                                     const Text& toolTip, Delegate<bool()> canExecute) noexcept {
     AddComboBlock(label, icon, Move(fill), toolTip, Move(canExecute), false);
+}
+
+void ToolBarBuilder::AddIconComboButton(const Text& menuLabel, VectorImageKey icon, MenuFill fill,
+                                        const Text& toolTip, Delegate<bool()> canExecute) noexcept {
+    if (status_ && menuLabel.IsEmpty()) {
+        Log::Warning(LogToolBarBuilder,
+                     "Toolbar icon combo '{ToolTip}' skipped: it has no name for the overflow menu",
+                     toolTip.SourcePattern());
+        DropNextBlockLook();
+        return;
+    }
+
+    AddComboBlock({}, icon, Move(fill), toolTip, Move(canExecute), false, menuLabel);
 }
 
 void ToolBarBuilder::AddSettingsComboButton(const Text& label, MenuFill fill, const Text& toolTip,
@@ -235,8 +258,8 @@ void ToolBarBuilder::AddSettingsComboButton(const Text& label, MenuFill fill, co
 }
 
 void ToolBarBuilder::AddComboBlock(const Text& label, VectorImageKey icon, MenuFill fill,
-                                   const Text& toolTip, Delegate<bool()> canExecute,
-                                   bool settings) noexcept {
+                                   const Text& toolTip, Delegate<bool()> canExecute, bool settings,
+                                   const Text& menuLabel) noexcept {
     if (!status_) {
         return;
     }
@@ -254,6 +277,7 @@ void ToolBarBuilder::AddComboBlock(const Text& label, VectorImageKey icon, MenuF
 
     block->fill = shared.Value();
     block->settings = settings;
+    block->menuLabel = menuLabel.Clone();
     block->canExecute = Move(canExecute);
     Push(Move(block));
 }
@@ -326,6 +350,10 @@ void ToolBarBuilder::SetNextBlockOverlay(VectorImageKey icon, ColorRef color) no
     nextOverlayColor_ = color;
 }
 
+void ToolBarBuilder::SetNextBlockLabelVisibility(Optional<bool> visible) noexcept {
+    nextLabelVisibility_ = visible;
+}
+
 void ToolBarBuilder::SetNextBlockDownArrow(bool shown) noexcept {
     nextDownArrow_ = shown;
 }
@@ -334,6 +362,7 @@ void ToolBarBuilder::DropNextBlockLook() noexcept {
     nextStyle_ = String(allocator_);
     nextOverlay_ = VectorImageKey{};
     nextOverlayColor_ = ColorRef{ColorSource::Foreground};
+    nextLabelVisibility_ = {};
     nextDownArrow_ = true;
 }
 

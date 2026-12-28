@@ -1,0 +1,55 @@
+// 하늘에서 방향을 고르는 테이블을 만든다(엔진 셰이더 타입 PathTracingSkyTableCompute — Docs/Design/RayScene 11.1.1절, UE
+// PathTracingSkylightPrepare.usf). thread 하나가 마디 하나다. root 상수 pathTracingSky = (단계 수, PathTracingSky* 할 일, 쓰는
+// 단계, 0)이다. 잎을 재고(Measure) 한 단계씩 더해 올라간 뒤(Gather), 잎에서 평균을 빼고(Trim) 다시 더한다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Generated/RendererShaders/PathTracingParameters.rsh"
+#include "/Engine/Generated/RendererShaders/PathTracingConstants.rsh"
+
+#include "/Engine/Private/PathTracing/PathTracingSkyTable.rsh"
+#include "/Engine/Private/Radia/RadiaSkyRadiance.rsh"
+#include "/Engine/Shared/RaySceneLayout.h"
+
+// 평균보다 이만큼 더 뺀다. 색이 고른 하늘은 반올림 오차가 남지 않고 0이 된다.
+static const float PathSkyTrimScale = 1.001;
+
+float LoadPathSkyNode(uint node) {
+    return asfloat(pathTracingSkyTableOutput.Load(node * 4u));
+}
+
+// 칸을 넷으로 나눈 자리의 하늘을 평균한다. 칸이 하늘 cube의 텍셀보다 커도 작은 해를 덜 놓친다.
+float MeasurePathSky(uint2 cell, uint levels) {
+    float sum = 0.0;
+    [loop]
+    for (uint index = 0u; index < 4u; ++index) {
+        const float2 place = float2(cell) + 0.25 + 0.5 * float2(index & 1u, index >> 1u);
+        const float3 sky = RadiaSkyRadiance(DecodeEqualAreaOctahedral(place / (float)(1u << levels)), 0.0);
+        sum += max(sky.x, max(sky.y, sky.z));
+    }
+
+    return 0.25 * sum;
+}
+
+[numthreads(64, 1, 1)]
+void PathTracingSkyTableCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint index = UnwrapDispatchThreadId(groupId, groupIndex, PathTracingSkyGroupSize);
+    const uint levels = PathTracingRoot.pathTracingSky.x;
+    const uint task = PathTracingRoot.pathTracingSky.y;
+    const uint level = PathTracingRoot.pathTracingSky.z;
+    if (index < PathSkyLevelNodes(level)) {
+        const uint node = PathSkyFirstNode(level) + index;
+        float value = 0.0;
+        [branch]
+        if (task == PathTracingSkyMeasure) {
+            value = MeasurePathSky(MortonDecode2D(index), levels);
+        } else if (task == PathTracingSkyGather) {
+            const float4 children = asfloat(pathTracingSkyTableOutput.Load4((4u * node + 1u) * 4u));
+            value = (children.x + children.y) + (children.z + children.w);
+        } else {
+            const float mean = LoadPathSkyNode(0u) / (float)PathSkyLevelNodes(levels);
+            value = max(LoadPathSkyNode(node) - mean * PathSkyTrimScale, 0.0);
+        }
+
+        pathTracingSkyTableOutput.Store(node * 4u, asuint(value));
+    }
+}

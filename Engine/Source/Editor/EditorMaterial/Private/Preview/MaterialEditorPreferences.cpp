@@ -10,7 +10,20 @@ namespace {
 
 constexpr StringView MaterialPreviewShapeTarget = "Editor.MaterialEditor.previewShape";
 constexpr StringView MaterialPreviewMeshTarget = "Editor.MaterialEditor.previewMesh";
+constexpr StringView MaterialPreviewSlotsTarget = "Editor.MaterialEditor.previewSlots";
+// uint64의 십진 글자 수와 끝 문자다.
+constexpr usize PreviewSlotsTextBytes = 21;
 constexpr StringView MaterialLivePreviewTarget = "Editor.MaterialEditor.livePreview";
+constexpr StringView MaterialRealtimeNodesTarget = "Editor.MaterialEditor.realtimeNodes";
+constexpr StringView MaterialAllNodePreviewsTarget = "Editor.MaterialEditor.allNodePreviews";
+constexpr StringView MaterialHideUnrelatedTarget = "Editor.MaterialEditor.hideUnrelatedNodes";
+constexpr StringView MaterialHideUnconnectedTarget = "Editor.MaterialEditor.hideUnconnectedPins";
+constexpr StringView MaterialShowInactiveTarget = "Editor.MaterialEditor.showInactiveParameters";
+constexpr StringView MaterialShowOnlyOverriddenTarget =
+    "Editor.MaterialEditor.showOnlyOverriddenParameters";
+
+constexpr StringView MaterialFlatBackgroundTarget = "Editor.MaterialEditor.flatBackground";
+constexpr StringView MaterialFlatBorderTarget = "Editor.MaterialEditor.flatShowsBorder";
 
 StringView NameOf(MaterialPreviewShape shape) noexcept {
     switch (shape) {
@@ -20,6 +33,8 @@ StringView NameOf(MaterialPreviewShape shape) noexcept {
         return "Plane";
     case MaterialPreviewShape::Cube:
         return "Cube";
+    case MaterialPreviewShape::ShaderBall:
+        return "ShaderBall";
     case MaterialPreviewShape::Mesh:
         return "Mesh";
     case MaterialPreviewShape::Sphere:
@@ -61,15 +76,88 @@ Result<void> MaterialEditorPreferences::SetPreview(const MaterialPreviewChoice& 
 }
 
 Result<void> MaterialEditorPreferences::SetLivePreview(bool isLive) noexcept {
+    return SetFlag(&MaterialEditorSettings::livePreview, MaterialLivePreviewTarget, isLive);
+}
+
+Result<void> MaterialEditorPreferences::SetRealtimeNodes(bool isRealtime) noexcept {
+    return SetFlag(&MaterialEditorSettings::realtimeNodes, MaterialRealtimeNodesTarget, isRealtime);
+}
+
+Result<void> MaterialEditorPreferences::SetAllNodePreviews(bool showsAll) noexcept {
+    return SetFlag(&MaterialEditorSettings::allNodePreviews, MaterialAllNodePreviewsTarget,
+                   showsAll);
+}
+
+Result<void> MaterialEditorPreferences::SetHideUnrelatedNodes(bool isHiding) noexcept {
+    return SetFlag(&MaterialEditorSettings::hideUnrelatedNodes, MaterialHideUnrelatedTarget,
+                   isHiding);
+}
+
+Result<void> MaterialEditorPreferences::SetHideUnconnectedPins(bool isHiding) noexcept {
+    return SetFlag(&MaterialEditorSettings::hideUnconnectedPins, MaterialHideUnconnectedTarget,
+                   isHiding);
+}
+
+Result<void> MaterialEditorPreferences::SetShowInactiveParameters(bool isShown) noexcept {
+    return SetFlag(&MaterialEditorSettings::showInactiveParameters, MaterialShowInactiveTarget,
+                   isShown);
+}
+
+Result<void> MaterialEditorPreferences::SetShowOnlyOverriddenParameters(bool isOnly) noexcept {
+    return SetFlag(&MaterialEditorSettings::showOnlyOverriddenParameters,
+                   MaterialShowOnlyOverriddenTarget, isOnly);
+}
+
+Result<void>
+MaterialEditorPreferences::SetFlatBackground(MaterialPreviewBackground background) noexcept {
     if (!writer_.IsAttached()) {
-        own_.livePreview = isLive;
+        own_.flatBackground = background;
         return Result<void>::Success();
     }
 
-    return Values().livePreview == isLive
+    if (Values().flatBackground == background) {
+        return Result<void>::Success();
+    }
+
+    return writer_.Write(MaterialFlatBackgroundTarget,
+                         background == MaterialPreviewBackground::Checkerboard
+                             ? StringView("Checkerboard")
+                             : StringView("SolidColor"));
+}
+
+Result<void> MaterialEditorPreferences::SetFlatBorder(bool showsBorder) noexcept {
+    return SetFlag(&MaterialEditorSettings::flatShowsBorder, MaterialFlatBorderTarget, showsBorder);
+}
+
+Result<void> MaterialEditorPreferences::SetFlag(bool MaterialEditorSettings::* flag,
+                                                StringView target, bool value) noexcept {
+    if (!writer_.IsAttached()) {
+        own_.*flag = value;
+        return Result<void>::Success();
+    }
+
+    return Values().*flag == value
                ? Result<void>::Success()
-               : writer_.Write(MaterialLivePreviewTarget,
-                               isLive ? StringView("true") : StringView("false"));
+               : writer_.Write(target, value ? StringView("true") : StringView("false"));
+}
+
+Result<void> MaterialEditorPreferences::SetPreviewSlots(uint64 slots) noexcept {
+    if (!writer_.IsAttached()) {
+        own_.previewSlots = slots;
+        return Result<void>::Success();
+    }
+
+    if (Values().previewSlots == slots) {
+        return Result<void>::Success();
+    }
+
+    char storage[PreviewSlotsTextBytes];
+    FixedStringBuilder text{Span<char>(storage)};
+    if (auto formatted = text.TryAppendFormat("{}", slots); !formatted) {
+        return formatted;
+    }
+
+    return writer_.Write(MaterialPreviewSlotsTarget, text.View());
 }
 
 Result<void> MaterialEditorPreferences::Attach(config::ConfigContext& config,

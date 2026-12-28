@@ -3,6 +3,7 @@
 #include <AnimationRuntime/Composition/AnimationCompositionBlendPhase.h>
 #include <AnimationRuntime/Composition/AnimationCompositionLink.h>
 #include <Core/Containers/Span.h>
+#include <Core/Optional.h>
 #include <WorldIntegration/Components/AnimationCompositionBlendOverride.h>
 
 namespace rocks {
@@ -22,6 +23,8 @@ struct AnimationCompositionResume {
     double blendElapsed = 0.0;
     // 재생 중에 바꾼 섹션 연결이다. 재생 함수를 부르는 동안만 살아 있으면 된다.
     Span<const AnimationCompositionLink> linkOverrides{};
+    // 재생할 때 덮어쓴 값이다. 없으면 에셋 값이다.
+    Optional<bool> autoBlendOut;
 };
 
 } // namespace rocks

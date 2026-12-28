@@ -1,6 +1,6 @@
 ## 20. 배치 저장·복원과 패널 메뉴(ST5a 상세 설계)
 
-ST5a(09장)의 기준이다. 셸(16장)의 주 독 영역 배치를 사용자 폴더에 저장하고 다음 실행에 되살리며, Window 메뉴가 패널 열림 상태와 배치 저장·되돌리기를 보인다. 상태: 개정 11(2026-12-24 — 20.12절 3: 닫은 자리는 묶음째 남는다). 개정 10(2026-12-20 — 20.2절 STD279 주 창 처음 최대화). 개정 9(2026-12-17 — 20.10절 10 에셋 편집기 창 상태 표시줄·서랍 줄, MaterialEditor 5.7절 ME1b). 개정 8(2026-12-12 — 20.12절 패널 여는 자리 UE 규칙). 개정 6(2026-12-12 — 20.10절 L2 구현 끝, 구현 중 정한 것 반영). 개정 5(20.9절 UE 기본 배치, 20.10절 상태 표시줄 서랍 설계). 개정 3(모르는 탭은 빼고 복원). 개정 1(설계와 ST5a1 구현).
+ST5a(09장)의 기준이다. 셸(16장)의 주 독 영역 배치를 사용자 폴더에 저장하고 다음 실행에 되살리며, Window 메뉴가 패널 열림 상태와 배치 저장·되돌리기를 보인다. 상태: 개정 14(2026-12-25 — 20.6절·20.12절 4·8: 떠 있는 창을 배치 파일에 저장). 개정 13(2026-12-25 — 20.12절 3: 닫힌 자리를 배치 파일에 저장). 개정 12(2026-12-25 — 모드 콤보는 51장). 개정 11(2026-12-24 — 20.12절 3: 닫은 자리는 묶음째 남는다). 개정 10(2026-12-20 — 20.2절 STD279 주 창 처음 최대화). 개정 9(2026-12-17 — 20.10절 10 에셋 편집기 창 상태 표시줄·서랍 줄, MaterialEditor 5.7절 ME1b). 개정 8(2026-12-12 — 20.12절 패널 여는 자리 UE 규칙). 개정 6(2026-12-12 — 20.10절 L2 구현 끝, 구현 중 정한 것 반영). 개정 5(20.9절 UE 기본 배치, 20.10절 상태 표시줄 서랍 설계). 개정 3(모르는 탭은 빼고 복원). 개정 1(설계와 ST5a1 구현).
 
 ### 20.1 확인한 사실
 
@@ -8,7 +8,7 @@ ST5a(09장)의 기준이다. 셸(16장)의 주 독 영역 배치를 사용자 �
 |---|---|---|
 | 독 영역은 창 하나의 트리를 JSON으로 쓰고 읽는다. 문서에 `formatVersion`·`layoutVersion`이 있고, 읽기 실패는 기존 배치를 유지한다: 손상 `CorruptData`, 형식·배치 판 차이 `Unsupported`, 문서의 탭이 모두 모르는 ID `NotFound`(빈 창으로 굳지 않게 — UE 주 영역 규칙). 일부만 모르면 그 탭만 빼고 복원한다(개정 3 — UiToolkit 6.2절 DK1, Warning 하나). 문서에 없는 등록 탭은 성공 시 닫힌다 | `ToolElements/Docking/DockManager.h:120-131`, `DockLayout.cpp:21-110` | 저장 형식은 독 영역 것을 그대로 쓴다. 셸은 판 차이와 거부(손상·모두 모르는 패널)를 따로 다룬다 |
 | 주 창은 `UiWindowSet::Step`의 닫기 경로를 거치지 않는다(`OnWindowClosing`은 주 창이 아닌 창만). `Run`이 끝나면 남은 떠 있는 창마다 `OnWindowClosing(closeRequested = false)`가 불리고 `DockWindowController`가 그 탭을 주 창 독 영역으로 되돌린다 | `UiWindowSet.cpp:848-850·987-1001`, `DockWindowController.cpp:372-384` | `Run` 뒤의 주 독 영역은 모든 패널을 가진다 — 종료 저장은 `Run` 뒤에 한다 |
-| 떠 있는 창으로 옮긴 탭은 등록째 그 창 영역으로 간다 | `DockManager.h:101`, 16.3절 5 | 실행 중 저장(메뉴)은 떠 있는 창의 패널을 싣지 못한다(20.6절 한계) |
+| 떠 있는 창으로 옮긴 탭은 등록째 그 창 영역으로 간다 | `DockManager.h:101`, 16.3절 5 | 실행 중 저장(메뉴)도 떠 있는 창을 따로 싣는다(개정 13 — 20.12절 8) |
 | UiDemo는 사용자 파일 규칙 `DemoSettingsFile`을 쓴다: 읽지 못한 파일은 덮어쓰지 않음, 손상 원본을 첫 쓰기 전에 남김, 원자 쓰기. 배치는 종료 때 저장한다 | `Programs/UiDemo/Private/DemoSettingsFile.h`, `Main.cpp:669-695·800-820` | 같은 규칙을 에디터 공개 형식으로 옮긴다(데모 코드를 링크하지 않는다) |
 | UE는 배치 이름에 판을 넣는다(`LevelEditor_Layout_v1.8`). 저장된 이름이 없으면 기본 배치를 쓰고, 판을 올리면 옛 배치는 버려진다. 저장 자리는 `GEditorLayoutIni`(프로젝트 `Saved/Config/<플랫폼>Editor/EditorLayout.ini`, JSON 먼저 시도) | UE 5.8.4 `SLevelEditor.cpp:1685-1702`, `LayoutService.cpp:259-300`, `ConfigCacheIni.cpp:6654` | 이름과 판을 나눈다(Rocks는 판을 파일 안에 적는다 — 20.2절 STD32) |
 | UE는 탭 관리자가 바뀔 때 저장을 요청한다(`FTabManager::RequestSavePersistentLayout` — 다음 tick에 저장) | UE 5.8.4 `TabManager.h:1010-1013` | 독 영역에 변경 알림이 없어 ST5a는 종료·메뉴 저장만 한다(20.6절) |
@@ -21,7 +21,7 @@ ST5a(09장)의 기준이다. 셸(16장)의 주 독 영역 배치를 사용자 �
 | STD32 | **이름 + 판.** 배치는 이름(파일 이름 — `[A-Za-z0-9_-]` 1–64자)으로 찾고 판은 파일 안 `layoutVersion`이다. 판이 다르면 기본 배치로 시작하고 다음 저장이 덮어쓴다(옮기기 규칙 없음 — 하위 호환을 두지 않는다). 셸 배치는 이름 `StrataShell`, 판 `ShellLayoutVersion`(기본 패널 집합이나 기본 배치를 바꾸면 올린다) | UE처럼 이름에 판을 넣는다(`StrataShell_v1`) — 옛 판 파일이 쌓이고 정리 규칙이 따로 필요하다 | 확정(권장안) |
 | STD33 | **자리는 사용자 폴더, 프로젝트 무관.** `<UserData>/RocksStrata/Config/Layouts/<이름>.json`. 프로젝트 열기(ST7) 뒤에도 같은 자리다 — 배치는 사람을 따라간다 | UE처럼 프로젝트 `Saved/Config` — 프로젝트마다 배치를 다시 잡아야 한다. 프로젝트별 배치가 필요하면 ST7에서 덮어쓰기 층으로 더한다 | 확정(권장안 — 11장 차이) |
 | STD34 | **거부는 원본을 남긴다.** 손상·모르는 패널 ID로 복원을 거부하면 Warning을 남기고 기본 배치로 시작하며, 첫 저장 전에 원본을 `<이름>.rejected.json`으로 남긴다(남기지 못하면 저장하지 않는다). 있던 파일을 읽지 못하면(크기 초과·공유 위반·권한) Error를 남기고 그 실행 동안 저장하지 않는다. 판 차이는 Info다(정상 흐름) | 손상 파일을 조용히 덮어쓴다 — 사용자 배치를 원인 없이 잃는다 | 확정(권장안) |
-| STD35 | **저장 시점은 종료와 메뉴.** 셸 `Run`이 끝난 뒤(떠 있는 창의 탭이 주 창으로 돌아온 뒤) 저장하고, Window 메뉴 Save Layout이 바로 저장한다. 종료 저장 실패는 Error와 종료 코드 `LayoutSaveFailed`다 | UE처럼 바뀔 때마다 저장 — 독 영역 변경 알림이 먼저 필요하다(20.6절) | 확정(권장안) |
+| STD35 | **저장 시점은 종료와 메뉴.** 셸 `Run`이 끝난 뒤(떠 있는 창을 열린 모습으로 기록하고 탭이 주 창으로 돌아온 뒤 — UiToolkit 33.25절) 저장하고, Window 메뉴 Save Layout이 바로 저장한다. 종료 저장 실패는 Error와 종료 코드 `LayoutSaveFailed`다 | UE처럼 바뀔 때마다 저장 — 독 영역 변경 알림이 먼저 필요하다(20.6절) | 확정(권장안) |
 | STD36 | **사람 없는 실행은 사용자 파일을 쓰지 않는다.** self-test·snapshot은 저장 배치를 읽지도 쓰지도 않는다(결정적 — 설정 시스템 봉인 모드와 같은 뜻). self-test는 메모리 안 왕복으로 배치 경로를 검사한다(20.5절) | 시험 폴더를 따로 받는다 — 셸 명령줄이 늘고 파일 규칙은 EditorTests가 이미 본다 | 확정(권장안) |
 | STD37 | **패널 메뉴는 Window 메뉴다.** 패널 목록(등록 순서 — 열려 있으면 체크 표시, 누르면 열고 앞으로), 구분선, Save Layout·Reset Layout. Reset Layout은 시작 때 떠 둔 기본 배치로 되돌린다. 이름 붙인 사용자 배치(UE Save Layout As·Load Layout)는 이름 입력 modal(ST5e) 뒤다 | 패널 목록에 토글(누르면 닫기) — UE Window 메뉴도 열기·앞으로만 한다 | 확정(권장안) |
 | STD279 | **주 창은 처음 최대화로 연다.** 사람 실행의 주 창(레벨 편집기)은 `WindowDesc::initiallyMaximized`로 최대화해 열고 복원 크기는 1280×720(작업 영역 가운데)이다 — UE `FRootWindowLocation` 기본값(`InitiallyMaximized` 참, `WindowSize` 1280×720 — `MainFrame/Private/Frame/RootWindowLocation.h` 35–40행)과 같다. 홈 창(43장)도 최대화라 홈 → 에디터 다시 실행 사이에 창 크기가 바뀌지 않는다. 사람 없는 실행(self-test·snapshot)은 숨긴 창을 지금처럼 1600×900으로 둔다(배치·캡처 검사가 모니터와 무관한 크기를 본다). 위치·크기·최대화 저장은 20.6절 한계 그대로다 | 고정 1600×900(지금 — 홈 창 최대화 뒤 작은 창으로 바뀜) | 확정(권장안) |
@@ -65,10 +65,9 @@ public:
 
 ### 20.6 한계와 후속
 
-- 떠 있는 창의 배치(창 위치·크기와 그 안 트리)와 주 창 위치·크기·최대화는 저장하지 않는다(주 창은 늘 처음 최대화 — STD279. UE는 `FRootWindowLocation::SaveToSettings`로 저장한다). 떠 있는 창의 패널은 종료 때 주 창으로 돌아온 자리로 저장된다. 창 소유·종류(SP-UI9)와 `PlatformWindow`의 복원 위치 조회가 생기면 더한다.
+- 떠 있는 창의 자리·크기·배치는 저장한다(개정 13 — UiToolkit 33.25절). 주 창 위치·크기·최대화는 저장하지 않는다(주 창은 늘 처음 최대화 — STD279. UE는 `FRootWindowLocation::SaveToSettings`로 저장한다).
 - 모르는 패널 ID는 그 탭만 빼고 복원한다(개정 3 — 독 영역 DK1: 빈 묶음·분할 정리, 빠진 활성 탭 대신 마지막 남은 탭, Warning 하나). 탭이 모두 모르는 것일 때만 배치를 거부한다. UE는 모르는 탭 자리를 보존해 모듈이 다시 켜지면 그 자리에 연다. Rocks는 빠진 탭이 배치 데이터에 남지 않아, 플러그인을 끈 채 저장하면 그 패널 자리가 다음 저장에서 사라진다. 자리 보존은 후속이다.
 - 바뀔 때마다 저장(UE `RequestSavePersistentLayout`)은 독 영역 변경 알림이 생기면 더한다. 그 전에는 비정상 종료 때 그 실행의 배치 변경을 잃는다.
-- 실행 중 Save Layout은 떠 있는 창의 패널을 싣지 못한다(등록이 그 창으로 옮겨 감 — 16.3절 5 한계, ST5c).
 - 패널 등록 해제(ST7 모듈 언로드)가 생기면 Window 메뉴 팝업이 열린 동안에는 해제하지 않는다(메뉴 항목이 등록의 ID 문자열을 가리킨다).
 
 ### 20.7 단계
@@ -81,6 +80,9 @@ public:
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 14 | 2026-12-25 | 떠 있는 창의 자리·크기·배치를 배치 파일에 저장하고 다음 실행에 다시 연다(UiToolkit 33.25절, UE와 같다). Save Layout도 싣고, Reset Layout은 떠 있는 창을 거둔다 |
+| 13 | 2026-12-25 | 닫은 패널의 자리를 배치 파일에 저장한다(20.12절 3 — UiToolkit 33.19절 1 개정 19, UE와 같다). 독 창 제어의 함수가 집 창을 받는다(UiToolkit 33.24절 — 에셋 편집기 창의 탭도 창 밖에 띄운다) |
+| 12 | 2026-12-25 | 20.11절: 모드 콤보의 자리를 51장(편집 모드 틀)으로 넘김 |
 | 11 | 2026-12-24 | 설정 패널 둘을 새 창으로 열 때 크기를 작업 영역의 65%로 바로잡음(20.12절 STD167) |
 | 10 | 2026-12-20 | STD279: 사람 실행의 주 창을 처음 최대화(복원 1280×720)로 연다 — 사람 실행 확인에서 홈 창(최대화) 뒤 주 창이 1600×900으로 줄어 드러남. 사람 없는 실행은 1600×900 유지 |
 | 9 | 2026-12-17 | 20.10절 10: 에셋 편집기 창은 상태 표시줄·서랍 줄이 있음(창마다 자기 서랍 — MaterialEditor 5.7절 ME1b2·ME1b3), 띄운 패널 창은 없음 |
@@ -195,7 +197,7 @@ public:
    - File: `MainFrameSaveLevelCommand` 명령 항목(아이콘 `Common/Save` — 글·툴팁·켜짐은 명령, 레벨이 없으면 꺼짐). Browse Level 동작(아이콘 `Common/BrowseContent`, `Shell.ToolBar.BrowseLevel` "Browse Level"·`Shell.ToolBar.BrowseLevelToolTip` "Shows the open level in the Asset Browser." — `ShellAssetBrowsing::ShowAsset(레벨 id)`, 레벨이 없으면 꺼짐, 실패는 Warning).
    - Play: Tryout Play·Resume·Pause·Skip·Stop 명령 항목(아이콘 `Common/Play`·`Common/Play`·`Common/Pause`·`Common/Skip`·`Common/Stop`, 글·툴팁·켜짐·보임·단축키는 `Strata.PlayWorld` 명령 — 35.13절 5·35.14절 4, ST10b3·ST10c). 세션이 없으면 Play·Skip·Stop, 돌면 Pause·Skip·Stop, pause면 Resume·Skip·Stop이 보인다(UE). 처음에는 꺼진 Play 자리 항목이었다.
    - Settings(오른쪽): 콤보 `Shell.ToolBar.Settings` "Settings"·`Shell.ToolBar.SettingsToolTip` "Project and Editor settings"(아이콘 `Common/Settings`) → 하위 메뉴 `Shell.MainToolBar.Settings.Menu`. 셸은 묶음 `ShellToolBarSettingsMenuSection` "ProjectSettingsSection"을 등록하고, Settings Editor 모듈이 Edit › Configuration과 같은 두 항목(Project Settings·Editor Preferences)을 여기에도 더한다(UE Quick Settings).
-   - Content(Add 콤보 — 배치 목록)는 레벨 뷰포트·배치(ST9b) 때 더한다. 모드 콤보도 그때다.
+   - Content(Add 콤보 — 배치 목록)는 레벨 뷰포트·배치(ST9b) 때 더한다. 모드 콤보는 51장 51.6절이다.
 5. **시험**:
    - self-test `CheckToolBar`: 툴바 줄이 독 영역 위·주 메뉴 아래에 있다. 왼쪽 툴바 블록이 Save·Browse Level·Play 순(구분선 포함)이고 Play가 꺼졌다. 레벨이 열린 동안 Save·Browse가 켜졌다. 오른쪽 툴바에 Settings 콤보가 있고 그 하위 메뉴 채우기(`MenuRegistry::Outline`)에 Settings Editor 항목이 있다. 시험 소유자가 `Shell.MainToolBar` File 묶음에 동작 항목을 더하면 다음 프레임 툴바 블록이 늘고, 토큰을 놓으면 줄어든다. 툴바 픽셀이 그려졌다(`ShellPixelChecks`). 캡처 `ToolBar.ppm`(주 창 전체)을 직접 본다.
 6. **단계**:
@@ -204,7 +206,7 @@ public:
 |---|---|---|
 | L3 | 완료 — `ShellToolBar`, 메뉴 이름·묶음, 아이콘 키 `icons::Save`·`Play`·`Settings`(SVG는 있음), `ShellContent::toolBar`, Settings Editor 항목, `ShellLevels::MainFrameCommandList` | self-test `CheckToolBar`·캡처 직접 확인, Settings Editor self-test |
 
-7. **한계·후속**: Add·모드 콤보는 ST9b 뒤다. 툴바 항목마다 글자 보이기를 정하지 못한다(빌더 단위 — UE `StyleNameOverride`). 등록부가 바뀔 때마다 두 툴바를 다시 지어 열린 콤보 메뉴가 닫힌다(드묾 — 메뉴 막대와 같은 규칙).
+7. **한계·후속**: Add 콤보는 ST9b 뒤이고 모드 콤보는 51장(TNR11)이다. 툴바 항목마다 글자 보이기를 정하지 못한다(빌더 단위 — UE `StyleNameOverride`). 등록부가 바뀔 때마다 두 툴바를 다시 지어 열린 콤보 메뉴가 닫힌다(드묾 — 메뉴 막대와 같은 규칙).
 
 ### 20.12 패널 여는 자리(L4, 개정 8)
 
@@ -225,10 +227,10 @@ public:
    - 기본 배치의 닫힌 자리는 등록 때 선언한다(`PanelRegistry::SetClosedPlace` → `DockManager::SetClosedPlace`): Output Log(셸)·Asset Browser(확장)는 `LevelViewport` 아래(Bottom, 몫 `ShellBottomPanelShare` 0.35)다. 같은 자리를 선언한 탭 중 하나가 열려 있으면 그 탭 묶음에 함께 든다(UE 한 묶음).
    - 확장 등록(`PanelExtension`)은 `openOnRegister = false`이고 `placement.relativeTo`가 있으면 그것을 닫힌 자리로 선언한다(가장자리 `edge`는 기준 탭이 없어 닫힌 자리가 되지 않는다 — 열지 않는 가장자리 확장은 없다)(UE 배치의 `ClosedTab`). 배치에 없는 탭은 placement를 비운다 → 새 창. Inspector 2–4는 placement를 뺀다(UE Details 2–4).
    - 셸 패널 ID는 공개 헤더 `EditorFramework/Shell/ShellPanelIds.h`(`ShellViewportPanelId` "LevelViewport"·`ShellOutputLogPanelId` "OutputLog"·`ShellBottomPanelShare`)에 둔다(Asset Browser 모듈이 자리를 가리킨다).
-   - 닫힌 자리는 배치 파일에 저장하지 않는다(한계 — 다음 실행은 선언한 기본 자리, UE는 배치에 저장한다).
+   - 닫힌 자리는 배치 파일에 저장한다(개정 12 — UE와 같다). 다음 실행에서도 닫은 자리에 열린다. 배치 파일에 없는 패널은 선언한 기본 자리다.
 4. **STD169 — 떠 있는 창과 끝내기**:
-   - 떠 있는 창이 닫히면(사용자 X, 마지막 탭 닫기) 탭은 닫힌 채 주 독 영역 등록으로 돌아간다(지금과 같다). 옮겨 간 탭은 닫힌 자리를 잊는다 → 다시 열면 새 창(UE는 그 창 위치·크기를 되살린다 — 한계).
-   - `Run`이 끝날 때 떠 있는 창의 탭도 닫힌 채 돌아간다(전에는 열린 채 주 영역 첫 묶음에 붙어 그 배치가 저장되었다 — 다음 실행에 Preferences가 뷰포트에 붙는 원인). 그래서 종료 저장 배치에는 주 창에 붙은 패널만 든다. 떠 있는 창 저장·복원은 후속이다(UE는 떠 있는 창도 배치에 저장한다).
+   - 떠 있는 창이 닫히면(사용자 X, 마지막 탭 닫기) 탭은 닫힌 채 주 독 영역 등록으로 돌아간다(지금과 같다). 옮겨 간 탭은 주 독 영역의 닫힌 자리를 잊는다. 다시 열면 그 창이 있던 자리에 창을 되살린다(개정 13, UE와 같다).
+   - `Run`이 끝날 때 떠 있는 창의 탭도 닫힌 채 돌아간다(전에는 열린 채 주 영역 첫 묶음에 붙어 그 배치가 저장되었다 — 다음 실행에 Preferences가 뷰포트에 붙는 원인). 종료 저장 배치에는 주 창에 붙은 패널과 떠 있던 창이 따로 든다(개정 13). 다음 실행에서 떠 있던 창은 주 창이 보인 뒤 열린다.
 5. **셸 연결**: `ShellPanelWindows`(EditorFramework 비공개 — `PanelWindowHost`)가 `DockWindowController`(`OpenTabInNewWindow`·`RevealTab`·`CloseTab`·`IsTabOpen` — UiToolkit 33.19절)와 주 창으로 창 일을 한다. `RegisterShellPanels` 뒤 `panels.SetWindowHost`로 단다(확장 등록 전). Settings(Project Settings·Editor Preferences)·Tool Parts·Keyboard Shortcuts·Element Tree·Inspector 2–4·Reference Viewer는 새 창으로 열린다.
 6. **시험**:
    - EngineTests `ToolElements_DockClosedPlace*`: 묶음에 남은 탭 옆 되살림, 빈 묶음 → 원래 자리(닫고 여는 순서와 상관없이), 선언 자리(SetClosedPlace 오류 — 모르는 id NotFound, 빈·자기 relativeTo·몫 범위 InvalidArgument), 같은 자리 탭 묶음에 합류, `CanRestoreTab` 거짓이면 OpenTab은 첫 묶음, TransferTabTo가 자리를 지움.
@@ -240,4 +242,4 @@ public:
 |---|---|---|
 | L4 | 완료 — `DockManager` 닫힌 자리, `DockWindowController` 창 열기·앞으로·닫기, `PanelWindowHost`·`PanelDesc::windowSize`·`SetClosedPlace`, `ShellPanelWindows`, `ShellPanelIds.h`, 확장 닫힌 자리 선언, Inspector 2–4 placement 빼기, Run 끝 탭 닫힘, `PanelRegistry::Close`, 배치 판 8 | EngineTests `ToolElements_DockClosedPlace*` 4개, EditorTests `ShellExtensions_PanelOpenFollowsTheUnrealOrder`, self-test 캡처 직접 확인 |
 
-8. **한계·후속**: 닫힌 자리·떠 있는 창을 배치 파일에 저장하지 않는다. 다시 연 떠 있는 창은 앞 위치·크기가 아니라 기본 크기·가운데다.
+8. **떠 있는 창의 자리**(개정 13): 셸 배치 파일이 떠 있는 창도 싣는다. 규칙은 UiToolkit 33.25절이다. Save Layout은 지금 떠 있는 창까지 저장하고, Reset Layout은 떠 있는 창을 거둔다. 한 번도 띄운 적 없는 패널은 기본 크기로 가운데에 열린다.

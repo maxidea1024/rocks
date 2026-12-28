@@ -320,7 +320,7 @@ AI4c는 둘로 나눈다(AID43).
 - 수명은 component다. `StopTree`·`Cleanup`·트리 다시 시작이 비우지 않는다(UE와 같다 — 다른 트리·다시 시작한 트리가 같은 cooldown을 본다).
 - 일치는 정확한 태그다(부모 태그로 묶지 않는다 — UE map 열쇠). 저장 열쇠는 안정 id(`Guid`)라 사전 없이 쓴다.
 
-**`ITagOwner`**(Tags `Tags/ITagOwner.h`, `ROCKS_INTERFACE(NativeOnly)` — UE `IGameplayTagAssetInterface`, AID45). 태그를 가진 World 객체(Actor·Component)가 구현하고, 쓰는 쪽은 `ObjectHandle`을 빌려 `ObjectCast`로 찾는다.
+**`ITagOwner`**(Tags `Tags/ITagOwner.h`, `ROCKS_INTERFACE(NativeOnly)` — UE `IGameplayTagAssetInterface`, AID45). 태그를 가진 World 객체(Actor·Component)가 구현한다. 쓰는 쪽은 `Gameplay`의 `FindTagOwner(world, object)`로 태그를 가진 객체를 찾는다. 객체 자신, Actor에 붙은 컴포넌트, Pawn의 PlayerState 차례다([능력 체계](../Abilities/02-Attributes.ko.md) 2.7절). 찾은 `ObjectHandle`을 빌려 `ObjectCast`로 읽는다.
 
 | 함수 | 뜻 |
 |---|---|
@@ -337,7 +337,7 @@ AI4c는 둘로 나눈다(AID43).
 |---|---|---|
 | `BtDecoratorTagCooldown` | `cooldownTag`(`tags::Tag`), `cooldownDuration`(Float 5), `addToExistingDuration`(Bool false), `activatesCooldown`(Bool true), 중단 모드 None·LowerPriority(Self 허용 없음 — UE `bAllowAbortChildNodes` 거짓) | 조건: 끝 시각이 0이거나 지금 ≥ 끝 시각. 비활성 알림: `requestedRestart = false`, activatesCooldown이면 `AddCooldownTagDuration(tag, duration, addToExisting)`. 중단 모드가 None이 아니면 Tick해서(UE `PostLoad`의 `bNotifyTick` — Cooldown과 같다) 아직 요청하지 않았고 cooldown이 끝났으면 `requestedRestart = true` 뒤 `RequestBranchEvaluation`. memory `{bool requestedRestart}`. 노드 이름 `Tag Cooldown`. 설명 `{기반} {태그}: lock for {duration} s after execution and return Failed`, 실행 값(끝 시각 > 지금) `{unlock|restart} in {남은 초}s`(중단 모드 None이면 unlock) |
 | `BtDecoratorSetTagCooldown` | `cooldownTag`, `cooldownDuration`(Float 5), `addToExistingDuration`(Bool false), 중단 모드 허용 없음 | 조건은 기반(참). 비활성 알림이 `AddCooldownTagDuration`. 노드 이름 `Set Tag Cooldown`. 설명 `{태그}: set to {duration} s after execution`(UE — 기반 글자 없음) |
-| `BtDecoratorCheckGameplayTagsOnActor` | 선택자 `actorToCheck`(Object Actor, 기본 key `SelfActor` — 8.17절 규칙), `tagsToMatch`(`TagMatchType` Any), `gameplayTags`(`tags::TagSet`), 중단 모드 허용 없음 | 조건: blackboard가 있고, key 객체가 살아 있고 `ITagOwner`이며, World 사전이 있어야 한다(아니면 거짓). 태그를 사전으로 풀어(`FindById`) Any는 `HasAnyMatchingTags`, All은 `HasAllMatchingTags`. 사전에 없는 태그는 Warning `Behavior tree ({Asset}) decorator ({Node}) tag ({id}) is not in the tag dictionary` 뒤 판정 목록에서 뺀다(All은 거짓 — 가질 수 없는 태그). 태그가 `MaxCheckedTags` = 32개를 넘으면 만들기 Warning 뒤 앞 32개만 쓴다. 노드 이름 `Gameplay Tag Condition`. 설명 `{기반}: {Has any tags in set|Does not have any tags in set|Has all tags in set|Does not have all tags in set}: {태그 목록}`(UE `ToMatchingText` — 반전 포함) |
+| `BtDecoratorCheckGameplayTagsOnActor` | 선택자 `actorToCheck`(Object Actor, 기본 key `SelfActor` — 8.17절 규칙), `tagsToMatch`(`TagMatchType` Any), `gameplayTags`(`tags::TagSet`), 중단 모드 허용 없음 | 조건: blackboard가 있고, key 객체가 살아 있고 `FindTagOwner`가 태그를 찾아야 하며, World 사전이 있어야 한다(아니면 거짓). 태그를 사전으로 풀어(`FindById`) Any는 `HasAnyMatchingTags`, All은 `HasAllMatchingTags`. 사전에 없는 태그는 Warning `Behavior tree ({Asset}) decorator ({Node}) tag ({id}) is not in the tag dictionary` 뒤 판정 목록에서 뺀다(All은 거짓 — 가질 수 없는 태그). 태그가 `MaxCheckedTags` = 32개를 넘으면 만들기 Warning 뒤 앞 32개만 쓴다. 노드 이름 `Gameplay Tag Condition`. 설명 `{기반}: {Has any tags in set|Does not have any tags in set|Has all tags in set|Does not have all tags in set}: {태그 목록}`(UE `ToMatchingText` — 반전 포함) |
 | `BtTaskSetTagCooldown` | `cooldownTag`, `addToExistingDuration`(Bool false), `cooldownDuration`(Float 5) | 실행: `AddCooldownTagDuration` 뒤 Succeeded. 실패(duration 비유한·할당)는 Warning 뒤 Failed. 노드 이름 `Set Tag Cooldown`. 설명 `{기반} {태그}: {duration} s` |
 
 - **태그 글자**: template은 사전 없이 만들므로 정적 설명의 태그는 안정 id 글자(`Guid` 표기)다. 실행 값 설명은 World 사전으로 태그 이름을 보인다(`TagCooldown`·`CheckGameplayTagsOnActor`의 실행 값 앞에 `tag: {이름}`). 빈 태그는 `None`.
@@ -360,8 +360,8 @@ UE `AActor::MakeNoise`는 정적 delegate(`MakeNoiseDelegate`)를 부르고, AI 
 
 - **mesh**: controller Pawn의 첫 `SkeletalMeshComponent`(UE는 Character면 `GetMesh()`, 아니면 `FindComponentByClass` — Rocks `Character`에는 mesh 칸이 없어 뒤 갈래 하나다).
 - **실행**: 클립·controller·Pawn·mesh가 없으면 Failed. 이전 모드(`AnimationMode()`)를 두고 `PlayAnimation(clip, looping)`(실패는 Warning 뒤 Failed). nonBlocking이면 Succeeded. 아니면 InProgress이고 Tick한다.
-- **길이**(AID48): UE는 시작 때 에셋 `GetPlayLength`로 timer를 건다. Rocks 클립은 비동기로 로드되므로 Tick이 시작부터 지난 시간을 세고, `IsClipLoadPending()`이 끝나면 `LoadedClip()->playLength`를 읽는다. 로드가 실패해 사본이 없거나 mesh가 사라졌으면 Warning 뒤 Failed. 길이가 0 이하면 Info `{Node}> Instant success due to having a valid AnimationToPlay and Character with SkelMesh, but 0-length animation` 뒤 Succeeded(UE). looping이면 길이를 안 뒤에도 끝나지 않는다(UE — timer 없음, 중단까지). 아니면 지난 시간 ≥ 길이일 때 정리 뒤 Succeeded(UE timer 완료).
-- **정리**(UE `CleanUp`): mesh가 살아 있고 이전 모드가 `AnimationBlueprint`면 그 모드로 되돌린다. 길이 끝·중단에서 한다(nonBlocking·0 길이는 하지 않는다 — UE). 중단은 Aborted.
+- **길이**(AID48): UE는 시작 때 에셋 `GetPlayLength`로 timer를 건다. Rocks 클립은 비동기로 로드되므로 Tick이 시작부터 지난 시간을 세고, `IsClipLoadPending()`이 끝나면 `AnimationLength()`를 읽는다. 클립이면 길이(초)이고, 애니메이션 블렌드면 재생 위치의 범위인 1이다. 그래서 반복하지 않는 블렌드의 태스크는 1초 뒤에 끝난다(UE도 `GetPlayLength`가 1이라 같다). 로드가 실패해 사본이 없거나 mesh가 사라졌으면 Warning 뒤 Failed. 길이가 0 이하면 Info `{Node}> Instant success due to having a valid AnimationToPlay and Character with SkelMesh, but 0-length animation` 뒤 Succeeded(UE). looping이면 길이를 안 뒤에도 끝나지 않는다(UE — timer 없음, 중단까지). 아니면 지난 시간 ≥ 길이일 때 정리 뒤 Succeeded(UE timer 완료).
+- **정리**(UE `CleanUp`): mesh가 살아 있고 이전 모드가 `AnimationGraph`면 그 모드로 되돌린다. 길이 끝·중단에서 한다(nonBlocking·0 길이는 하지 않는다 — UE). 중단은 Aborted.
 - memory `{ObjectHandle mesh, double elapsed, float playLength(NaN = 아직 모름), AnimationMode previousMode, bool looping}`.
 - 설명 `{기반}: Anim:'{에셋 경로}' Looping:{값 또는 key} NonBlocking:{값 또는 key}`.
 
@@ -423,7 +423,7 @@ AI4c2:
 구현에서 정한 것이다(개정 25).
 
 - **파일.** 두 task는 `Tasks/BtMediaTasks.cpp`, 실행 노드는 `Tasks/BtRuntimePlayAnimation.h`·`BtRuntimePlaySound.h`다. Ai 의존: public `Animation`(클립 참조)·`AudioAssets`(사운드 참조), private `WorldIntegration`(SkeletalMeshComponent)·`EngineAudio`(AudioWorldSubsystem).
-- **PlayAnimation Tick.** 클립 요청 frame과 같은 frame에 첫 Tick이 온다(실행 뒤 같은 Tick — UE와 같다). 그래서 loader가 없는 World(대기하지 않는다 — 엔진 런타임 38.10절)는 첫 Tick에서 "로드된 사본 없음"(Warning `Behavior tree ({Asset}) task ({Node}) has no loaded animation clip`)으로 모드를 되돌리고 Failed다. mesh가 사라지면 `... lost its skeletal mesh ({Error})` 뒤 Failed다. PlayAnimation 호출 실패는 `... could not play the animation ({Error})` 뒤 Failed다.
+- **PlayAnimation Tick.** 클립 요청 frame과 같은 frame에 첫 Tick이 온다(실행 뒤 같은 Tick — UE와 같다). 그래서 loader가 없는 World(대기하지 않는다 — 엔진 런타임 38.10절)는 첫 Tick에서 "로드된 사본 없음"(Warning `Behavior tree ({Asset}) task ({Node}) has no loaded animation`)으로 모드를 되돌리고 Failed다. mesh가 사라지면 `... lost its skeletal mesh ({Error})` 뒤 Failed다. PlayAnimation 호출 실패는 `... could not play the animation ({Error})` 뒤 Failed다.
 - **설명.** 애니메이션은 에셋 id 글자(없으면 `None`), 사운드는 에셋 이름(Registry `GetName` — 없으면 `None`)이다.
 - **PlaySound 스냅숏 allocator.** template 노드 allocator다. 재생 쪽이 마지막 참조를 다른 스레드에서 놓을 수 있으므로 template 묶음 allocator는 스레드 안전해야 한다(엔진·World allocator가 그렇다 — 기본 트리 로드는 component loader의 allocator).
 - **EngineAudio.** `AudioComponent`가 생성 allocator를 쥐고(`ROCKS_NATIVE allocator_`) autoDestroy 콜백을 만든다. 콜백은 World 포인터와 component handle을 잡고 `Ended`에서 `OnPlaybackEnded(handle)`을 부른다. 파괴 실패는 Warning `Audio component #{Slot} could not auto destroy ({Error})`다. `AudioWorldSubsystem`은 `Initialize`에서 World를 쥐고 `Deinitialize`에서 놓는다.

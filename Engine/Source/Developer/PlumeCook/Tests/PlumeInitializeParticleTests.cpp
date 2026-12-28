@@ -1,3 +1,4 @@
+#include "PlumeRendererInfoModuleRig.h"
 #include "PlumeSpawnExpected.h"
 
 #include <Base/InitializerList.h>
@@ -5,6 +6,7 @@
 #include <Localization/Text.h>
 #include <Meta/GeneratedType.h>
 #include <ObjectSerialization/StructRecord.h>
+#include <Plume/MeshRendererInfoPort.generated.h>
 #include <Plume/PlumeLibraryEnums.h>
 #include <Plume/PlumeLibraryVisibility.h>
 #include <Plume/PlumeScriptVariable.h>
@@ -50,6 +52,15 @@ constexpr StringView IpWidthName = "Particles.RibbonWidth";
 constexpr StringView IpTwistName = "Particles.RibbonTwist";
 constexpr StringView IpFacingName = "Particles.RibbonFacing";
 constexpr StringView IpMaterialRandomName = "Particles.MaterialRandom";
+// Mesh Renderer Info 분기 golden 값이다(09.14.12절): 렌더러 원소 셋(빈 참조 — 수만 쓴다)과 빈 참조
+// 포트, Wrap의 0이 아닌 번호(N = 0이면 Abs = 5), 입자 생성 한 프레임.
+constexpr StringView IpMeshInfoInput = "MeshInfo";
+constexpr StringView IpMeshInfoAlias = "InitializeParticle.Mesh Renderer Info";
+constexpr StringView IpMeshInfoType = "MeshRendererInfoPort";
+constexpr StringView IpMeshRendererName = "Mesh";
+constexpr int32 IpMeshes = 3;
+constexpr int32 IpWrapIndex = -5;
+constexpr usize IpSpawnFrames = 1;
 
 // 비교하는 속성(Ribbon 거리 빼고)의 앞 값이다.
 void IpPriors(BenchChain& chain, const IpCase& test) noexcept {
@@ -135,6 +146,59 @@ void IpCheckCalls(Span<const IpCase> calls) noexcept {
 
 void IpCheck(const IpCase& test) noexcept {
     IpCheckCalls(Span<const IpCase>(&test, 1));
+}
+
+// Mesh Renderer Info 분기 한 경우를 호스트에서 돈다(9.14.8절): 호출 앞에서 포트 Input → override
+// InitializeParticle.Mesh Renderer Info를 쓰고, N > 0이면 이미터 판에 원소 N개 Mesh 렌더러와 그
+// 렌더러를 가리키는 기본값 원소를 둔다(N = 0은 원소 없음 — 빈 참조 새 객체). 프레임 0에 생긴 입자
+// (UniqueID = 행)의 Particles.MeshIndex를 본다. 비결정 이미터의 Random(N > 0)은 [0, N − 1] 범위다.
+void IpMeshCheck(ModuleBench& bench, const IpCase& test) noexcept {
+    BenchFunctionEmitter function(bench);
+    CurveRigSpawn(function);
+    function.emitterSpawnName = IpDistanceName;
+    function.emitterSpawnValue = IpDistanceTraveled;
+    IpPriors(function.spawn, test);
+    IpInputs(function.spawn, IpCallName, test);
+    const Guid input =
+        InfoRigOverride(function, function.spawn, IpMeshInfoInput, IpMeshInfoAlias, IpMeshInfoType);
+    function.spawn.Then(IpCall(function, IpCallName, test));
+    BenchFunctionCompile compiled(function, test.determinism, test.localSpace);
+    REQUIRE(compiled.compiled.data.portSources.Size() == 1);
+    CHECK(PlumeTypeRegistry::Name(compiled.compiled.data.portSources[0].type) == IpMeshInfoType);
+    InfoRig rig(bench, compiled, function, test.determinism, IpEmitterSeed);
+    REQUIRE(rig.ready);
+    if (test.meshCount > 0) {
+        ObjectRegistry& registry = bench.env.objects;
+        const ObjectHandle renderer = rig.AddRenderer<PlumeMeshRendererProperties>(
+            IpMeshRendererName,
+            [&](ObjectHandle owner, PlumeMeshRendererProperties& value) noexcept {
+                for (int32 entry = 0; entry < test.meshCount; ++entry) {
+                    if (!registry.AddElement(registry.OwnerAccess(), owner, value.meshes)) {
+                        return false;
+                    }
+                }
+
+                return true;
+            });
+        REQUIRE(!renderer.IsNull());
+        REQUIRE(rig.PortDefault<MeshRendererInfoPort>(input, &MeshRendererInfoPort::meshRenderer,
+                                                      renderer));
+    }
+
+    REQUIRE(rig.Start(IpSpawnFrames));
+    FunctionProbes probes;
+    for (usize row = 0; row < BenchRows; ++row) {
+        IpRandom random(row);
+        const IpExpected expected = IpExpectedOf(test, IpExpected{}, random, probes);
+        const int32 particle = rig.FirstBatchRow(row);
+        REQUIRE(particle >= 0);
+        const int32 index = rig.Int(IpMeshIndexName, particle);
+        if (test.meshVisibilityMode == IpMeshRandom && !test.determinism && test.meshCount > 0) {
+            CHECK((index >= 0 && index < test.meshCount));
+        } else {
+            CHECK(index == expected.meshIndex);
+        }
+    }
 }
 
 // 텍스트 원문이 source인가.
@@ -335,24 +399,29 @@ TEST(PlumeCook_InitializeParticleMeshIndex) {
     }
 }
 
-// Mesh Renderer Info를 쓰는 두 분기(Direct Set + Wrap 참, Random)는 PU8 전에 막힌다: 메시지는 포트
-// 함수 GetNumMeshes 하나다. 입구 평가는 데이터 포트 변수를 건너뛰고, MapGet 출력은 메시지 없는 막힌
-// 포트 마커이며 포트 호출만 그것을 받는다(06.12.19절 PUD112 — Random의 MapGet_22는 Random Seed와
-// 함께 낮아져도 메시지를 더하지 않는다). 고르지 않은 분기 메시지는 없다.
-TEST(PlumeCook_InitializeParticleMeshBlocked) {
+// Mesh Renderer Info를 쓰는 두 분기(09.14.8·9.14.12절 — PU8f3 전 막힘 시험을 golden으로): Direct
+// Set + Wrap 참은 FMod(Abs(−5), N), Random은 RandomRangeInteger(0, N − 1)이다. N = 3 렌더러와 N = 0
+// (빈 참조 — Wrap은 Abs(index) = 5, Random은 모든 행 0). Random은 결정 이미터(seed 셋 기준 구현)와
+// 비결정 이미터(N = 3은 범위, N = 0은 0 — Material Random 쓰기 거짓, 비결정 골든 없음)다.
+TEST(PlumeCook_InitializeParticleMeshRenderer) {
     ModuleBench scripts;
     REQUIRE(scripts.ready);
     REQUIRE(scripts.ImportAll());
-    for (const int32 mode : {IpDirect, IpMeshRandom}) {
-        IpCase test;
-        test.meshVisibilityMode = mode;
-        BenchFunctionEmitter function(scripts);
-        IpBuild(function, Span<const IpCase>(&test, 1));
-        BenchFunctionCompile compiled(function, true);
-        CHECK(!compiled.compiled.succeeded);
-        REQUIRE(compiled.compiled.messages.Size() == 1);
-        CHECK(compiled.compiled.messages[0] == PlumeCompileMessageCode::UnsupportedFeature);
-        CHECK(compiled.compiled.subjects[0].View() == "GetNumMeshes");
+    for (const int32 meshes : {IpMeshes, 0}) {
+        IpCase wrap;
+        wrap.meshVisibilityMode = IpDirect;
+        wrap.wrapIndex = true;
+        wrap.meshIndex = IpWrapIndex;
+        wrap.meshCount = meshes;
+        IpMeshCheck(scripts, wrap);
+        for (const bool determinism : {true, false}) {
+            IpCase random;
+            random.meshVisibilityMode = IpMeshRandom;
+            random.meshCount = meshes;
+            random.determinism = determinism;
+            random.writeMaterialRandom = determinism;
+            IpMeshCheck(scripts, random);
+        }
     }
 }
 

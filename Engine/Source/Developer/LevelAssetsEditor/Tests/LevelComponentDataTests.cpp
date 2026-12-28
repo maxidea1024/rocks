@@ -368,6 +368,17 @@ bool SameBytes(Span<const uint8> left, Span<const uint8> right) noexcept {
            (left.Size() == 0 || memcmp(left.Data(), right.Data(), left.Size()) == 0);
 }
 
+// row의 head가 압축하지 않은 data 전체와 같은지다.
+bool HeadIsWhole(EditorPackageSet& set, const LevelComponentData& row) noexcept {
+    const EditorPackageInfo* info = set.Find(FixedId(DataLevelId));
+    if (info == nullptr || info->store == nullptr || row.codec != WorldBodyCodec::None) {
+        return false;
+    }
+
+    auto stored = info->store->ReadBulk(row.data);
+    return stored && !row.head.IsEmpty() && SameBytes(row.head.View(), stored.Value());
+}
+
 // node(T — payload·reads를 가진 fixture)의 payload가 expected이고 read hook이 reads번 불렸는지다.
 template <class T>
 bool PayloadIs(World& world, ObjectHandle node, Span<const uint8> expected, uint32 reads) noexcept {
@@ -564,6 +575,9 @@ TEST(LevelEditing_ComponentDataSaveOpen) {
         CHECK(inner->data.rawBytes == 1 + sizeof(InnerBytes) && !inner->subPath.IsEmpty());
         CHECK(empty->data.IsEmpty() && empty->codec == WorldBodyCodec::None &&
               empty->rawBytes == 0 && empty->hash == ContentHasher::Hash(Span<const uint8>()));
+        // 짧은 행은 앞 byte의 사본이 전체다.
+        CHECK(HeadIsWhole(set, *payload) && HeadIsWhole(set, *hook) && HeadIsWhole(set, *inner));
+        CHECK(empty->head.IsEmpty());
         // 저장한 World는 바뀌지 않는다(쓰기 hook만 불린다).
         CHECK(PayloadIs<NativePayloadComponent>(
             *world, data.payload, Span<const uint8>(ComponentBytes, sizeof(ComponentBytes)), 0));
@@ -860,6 +874,22 @@ TEST(LevelEditing_ComponentDataOpenMismatch) {
     CHECK(logs.notApplied.count == 1);
     CHECK(PayloadIs<NativePayloadComponent>(
         *world, world->Resolve(data.payloadRef, opened.Value().level), Span<const uint8>(), 1));
+
+    // 인스턴스로 읽기만 하면 결과로 알리고 패키지는 그대로 둔다(Docs/Design/Prefab/
+    // 35-Pf9cMeshBatch.ko.md 16.43.2절 MB5).
+    EditorPackageSet reading(allocator, scene.config);
+    REQUIRE(reading.Initialize());
+    UniquePtr<World> other = MakeDataWorld(scene.env, 32);
+    REQUIRE(other.Get() != nullptr);
+    LevelInstanceOpen instance;
+    instance.instance = Guid{0x4c56494eull, 1};
+    auto read =
+        OpenLevelInstance(allocator, reading, *other, FixedId(DataLevelId), instance, nullptr);
+    REQUIRE(read);
+    CHECK(read.Value().failedComponentData == 1 && read.Value().readOnly);
+    const EditorPackageInfo* info = reading.Find(FixedId(DataLevelId));
+    REQUIRE(info != nullptr);
+    CHECK(!info->readOnly && !info->dirty);
 }
 
 namespace {
@@ -1029,8 +1059,21 @@ TEST(LevelEditing_ComponentDataFormat) {
     rows[0].data.rawBytes = 5;
     CHECK(corrupt(rows.View()));
 
-    // 행 byte 상한(MaxLevelBodyBytes — 같으면 된다).
+    // 앞 byte의 사본은 푼 byte 수와 상한을 넘지 않는다.
+    rows[0].data = {};
+    REQUIRE(rows[0].head.TryResize(1));
+    CHECK(corrupt(rows.View()));
     rows[0].data.bulkId = 1;
+    rows[0].data.rawBytes = 1;
+    CHECK(CheckLevelComponentDataTable(rows.View(), level));
+    rows[0].data.rawBytes = MaxLevelBodyBytes;
+    REQUIRE(rows[0].head.TryResize(LevelComponentData::MaxHeadBytes));
+    CHECK(CheckLevelComponentDataTable(rows.View(), level));
+    REQUIRE(rows[0].head.TryResize(LevelComponentData::MaxHeadBytes + 1));
+    CHECK(corrupt(rows.View()));
+    rows[0].head.Clear();
+
+    // 행 byte 상한(MaxLevelBodyBytes — 같으면 된다).
     rows[0].data.rawBytes = MaxLevelBodyBytes;
     CHECK(CheckLevelComponentDataTable(rows.View(), level));
     rows[0].data.rawBytes = MaxLevelBodyBytes + 1;
@@ -1427,7 +1470,8 @@ void CheckDuplicatedRows(ComponentDataScene& scene, EditorPackageSet& set, const
             FindLevelComponentData(duplicated->componentData.View(), entity, row.subPath.View());
         REQUIRE(mapped != nullptr);
         CHECK(mapped->type == row.type && mapped->hash == row.hash &&
-              mapped->data.SameContent(row.data) && mapped->codec == row.codec);
+              mapped->data.SameContent(row.data) && mapped->codec == row.codec &&
+              SameBytes(mapped->head.View(), row.head.View()));
     }
 
     UniquePtr<World> world = MakeDataWorld(scene.env, salt);

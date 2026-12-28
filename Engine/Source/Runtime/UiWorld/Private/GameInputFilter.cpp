@@ -8,8 +8,11 @@
 #include <Gameplay/LocalPlayer.h>
 #include <Gameplay/PlayerController.generated.h>
 #include <Gameplay/PlayerController.h>
+#include <Input/InputState.h>
+#include <Input/TextInputMarker.h>
 #include <UiWorld/GameViewportUi.h>
 #include <UiWorld/PlayerScreenUi.h>
+#include <UiWorld/PlayerTouchControls.h>
 #include <World/World.h>
 
 namespace rocks {
@@ -29,8 +32,14 @@ int32 GameInputPadOf(const input::InputEvent& event) noexcept {
 // 알린다(51.6절 개정 29·31 — capture·hover·팝업이 남지 않게). 이미 알린 앞 사건을 다시 알리면 뒤
 // 사건(누름)이 건 capture를 풀므로 events는 알리지 않은 나머지다. 할당하지 않는 반복이다. 플레이어
 // 표를 믿을 수 없으므로 null 플레이어로 알린다(viewport가 첫 플레이어 layer의 사용자를 쓴다).
-void GameInputNoteWindowEvents(GameViewportUi& viewport,
-                               Span<const input::InputEvent> events) noexcept {
+// IME 기록도 처리한다. 버리면 확정한 글자가 다음 IME 메시지까지 안 보인다. 가장 나중 번호 하나가 앞
+// 기록을 모두 맡는다(53.18절).
+void GameInputNoteLostEvents(GameViewportUi& viewport,
+                             Span<const input::InputEvent> events) noexcept {
+    if (const auto record = input::NewestTextInputRecord(events)) {
+        viewport.ProcessTextInput(*record);
+    }
+
     for (const input::InputEvent& event : events) {
         if (auto noted = viewport.NoteWindowEvent(ObjectHandle{}, event); !noted) {
             Log::Warning(LogGameInputFilter,
@@ -46,9 +55,52 @@ void GameInputNoteWindowEvents(GameViewportUi& viewport,
 Result<void> GameInputFilter::Filter(GameInstanceClient& client, GameViewportUi& viewport,
                                      Span<const input::InputEvent> events,
                                      Array<input::InputEvent>& toGame) noexcept {
+    if (auto routed = Route(client, viewport, events, toGame); !routed) {
+        return routed;
+    }
+
+    return SyncPlayers(client, viewport, toGame);
+}
+
+Result<void> GameInputFilter::Route(GameInstanceClient& client, GameViewportUi& viewport,
+                                    Span<const input::InputEvent> events,
+                                    Array<input::InputEvent>& toGame) noexcept {
+    auto routed = RouteEvents(client, viewport, events, toGame);
+    if (!routed) {
+        DropFrame();
+    }
+
+    return routed;
+}
+
+Result<void> GameInputFilter::SyncPlayers(GameInstanceClient& client, GameViewportUi& viewport,
+                                          Array<input::InputEvent>& toGame) noexcept {
+    auto synced = SyncScreens(client);
+    if (synced) {
+        // 화면 터치 조작의 값을 더한다. 라우팅이 손가락을, Sync가 메뉴 상태를 이미 맞췄다.
+        synced = SendTouchControls(client, viewport, toGame);
+    }
+
+    if (!synced) {
+        DropFrame();
+    }
+
+    return synced;
+}
+
+void GameInputFilter::DropFrame() noexcept {
+    // 호스트가 이 프레임을 버린다. 다음 프레임의 사건은 새것이므로 그 앞에서 놓는다.
+    ForgetLostOwners();
+    releaseHeld_ = true;
+    eventsLost_ = false;
+}
+
+Result<void> GameInputFilter::RouteEvents(GameInstanceClient& client, GameViewportUi& viewport,
+                                          Span<const input::InputEvent> events,
+                                          Array<input::InputEvent>& toGame) noexcept {
     // 할당 실패가 UI 부작용 앞에서만 나도록 게임 몫 자리를 먼저 잡는다(한 사건은 많아야 하나다).
     if (auto reserved = toGame.TryReserve(toGame.Size() + events.Size()); !reserved) {
-        GameInputNoteWindowEvents(viewport, events);
+        GameInputNoteLostEvents(viewport, events);
         return reserved;
     }
 
@@ -56,14 +108,33 @@ Result<void> GameInputFilter::Filter(GameInstanceClient& client, GameViewportUi&
     // 쓸 수 있다 — 51.6절 UG2a 7항).
     Players players;
     if (auto gathered = Gather(client, players); !gathered) {
-        GameInputNoteWindowEvents(viewport, events);
+        GameInputNoteLostEvents(viewport, events);
         return gathered;
+    }
+
+    if (releaseHeld_) {
+        releaseHeld_ = false;
+        ReleaseTouchControls(viewport, players);
     }
 
     // 2. 사건마다 빌림 없이 UI로 보내고 게임 몫을 정한다. 처리기가 플레이어를 지우거나 World를
     // 바꿀 수 있으므로 UI로 보낸 뒤에는 다시 모은다.
     for (usize eventIndex = 0; eventIndex < events.Size(); ++eventIndex) {
         const input::InputEvent& event = events[eventIndex];
+        // IME 기록은 플레이어와 상관없이 지금 글자를 받는 편집 칸의 것이다. 게임에는 주지 않는다
+        // (53.18절).
+        if (event.type == input::InputEventType::TextInputMethod) {
+            viewport.ProcessTextInput(event.textInputRecord);
+            // 확정의 처리기가 플레이어를 지우거나 World를 바꿨을 수 있다.
+            if (auto gathered = Gather(client, players); !gathered) {
+                const usize next = eventIndex + 1;
+                GameInputNoteLostEvents(viewport, events.Slice(next, events.Size() - next));
+                return gathered;
+            }
+
+            continue;
+        }
+
         const int32 pad = GameInputPadOf(event);
         const Player* target = nullptr;
         for (uint32 index = 0; index < players.count; ++index) {
@@ -90,8 +161,8 @@ Result<void> GameInputFilter::Filter(GameInstanceClient& client, GameViewportUi&
 
             if (auto gathered = Gather(client, players); !gathered) {
                 // 이 사건은 라우팅했지만 아직 알리지 않았다 — 이것부터 알린다.
-                GameInputNoteWindowEvents(viewport,
-                                          events.Slice(eventIndex, events.Size() - eventIndex));
+                GameInputNoteLostEvents(viewport,
+                                        events.Slice(eventIndex, events.Size() - eventIndex));
                 return gathered;
             }
         }
@@ -114,7 +185,16 @@ Result<void> GameInputFilter::Filter(GameInstanceClient& client, GameViewportUi&
         }
     }
 
-    // 3. 플레이어마다 그 PC의 World 빌림 한 번 안에서 PC 쪽 의도를 적용한다. 교체 판정은 handle
+    return Result<void>::Success();
+}
+
+Result<void> GameInputFilter::SyncScreens(GameInstanceClient& client) noexcept {
+    Players players;
+    if (auto gathered = Gather(client, players); !gathered) {
+        return gathered;
+    }
+
+    // 플레이어마다 그 PC의 World 빌림 한 번 안에서 PC 쪽 의도를 적용한다. 교체 판정은 handle
     // 이라 PC를 이 프레임에 풀지 못해도 handle은 그대로 넘긴다(51.6절 "UG2b 세부" 빌림 순서 3).
     // Sync의 설정 적용이 UI 처리기(focus 잃음)를 부르고 그 처리기가 플레이어를 지울 수 있다 —
     // 두 번째 플레이어부터는 다시 모아 지금 있는 플레이어만 Sync한다.
@@ -126,7 +206,6 @@ Result<void> GameInputFilter::Filter(GameInstanceClient& client, GameViewportUi&
 
     for (uint32 order = 0; order < pendingCount; ++order) {
         if (order > 0) {
-            // 2단계가 모든 창 사건을 이미 알렸다.
             if (auto gathered = Gather(client, players); !gathered) {
                 return gathered;
             }
@@ -162,6 +241,143 @@ Result<void> GameInputFilter::Filter(GameInstanceClient& client, GameViewportUi&
     return Result<void>::Success();
 }
 
+Result<void> GameInputFilter::SendTouchControls(GameInstanceClient& client,
+                                                GameViewportUi& viewport,
+                                                Array<input::InputEvent>& toGame) noexcept {
+    // Sync의 UI 처리기가 플레이어를 지웠을 수 있다.
+    Players players;
+    if (auto gathered = Gather(client, players); !gathered) {
+        return gathered;
+    }
+
+    if (eventsLost_) {
+        // 버려진 사건은 이 프레임에 남은 사건보다 뒤의 것이라 라우팅이 끝난 지금 놓는다.
+        eventsLost_ = false;
+        ForgetLostOwners();
+        ReleaseTouchControls(viewport, players);
+    }
+
+    static_assert(KeyWords == ui::VirtualJoystickOutput::KeyWords &&
+                  KeyWordBits == ui::VirtualJoystickOutput::KeyWordBits);
+    VirtualInput next;
+    // 지난 프레임에 보낸 눌림 가운데 그 사이 한 번 놓인 것이다(놓음을 먼저 보낸다).
+    uint32 repressedButtons[input::MaxGamepads]{};
+    uint64 repressedKeys[KeyWords]{};
+    for (uint32 index = 0; index < players.count; ++index) {
+        const Player& player = players.items[index];
+        if (player.touchControls == nullptr) {
+            continue;
+        }
+
+        // 손가락 사건은 첫 플레이어의 것이다. 다른 플레이어의 컨트롤이 위에 겹치면 가로챈다.
+        if (index > 0) {
+            player.touchControls->Withdraw(viewport);
+            continue;
+        }
+
+        const ui::VirtualJoystickOutput output =
+            player.touchControls->Update(viewport, player.mouseActsAsTouch);
+        if (viewport.BlocksGameInput(player.handle)) {
+            continue;
+        }
+
+        for (uint32 word = 0; word < KeyWords; ++word) {
+            next.keys[word] |= output.keys[word];
+            repressedKeys[word] |= output.repressedKeys[word];
+        }
+
+        if (!output.gamepad.connected) {
+            continue;
+        }
+
+        if (player.controllerId < 0 ||
+            static_cast<uint32>(player.controllerId) >= input::MaxGamepads) {
+            if (!warnedController_) {
+                warnedController_ = true;
+                Log::Warning(LogGameInputFilter,
+                             "The touch controls of controller {Controller} have no gamepad slot; "
+                             "their gamepad keys are not sent",
+                             player.controllerId);
+            }
+
+            continue;
+        }
+
+        const uint32 pad = static_cast<uint32>(player.controllerId);
+        next.pads[pad].connected = true;
+        next.pads[pad].buttons |= output.gamepad.buttons;
+        next.axes[pad] |= output.virtualAxes;
+        repressedButtons[pad] |= output.repressedButtons;
+        for (uint32 axis = 0; axis < input::GamepadAxisCount; ++axis) {
+            if ((output.virtualAxes & (uint32{1} << axis)) != 0) {
+                next.pads[pad].axes[axis] = output.gamepad.axes[axis];
+            }
+        }
+    }
+
+    // 먼저 보낼 사건을 세어 자리를 한 번에 잡는다. 반만 보낸 프레임이 없게 한다.
+    usize count = 0;
+    for (uint32 pad = 0; pad < input::MaxGamepads; ++pad) {
+        repressedButtons[pad] &= sent_.pads[pad].buttons & next.pads[pad].buttons;
+        count += next.pads[pad].connected || sent_.pads[pad].connected ? 1 : 0;
+        count += repressedButtons[pad] != 0 ? 1 : 0;
+    }
+
+    for (uint32 word = 0; word < KeyWords; ++word) {
+        repressedKeys[word] &= sent_.keys[word] & next.keys[word];
+        count += static_cast<usize>(
+            platform::PlatformMath::PopCount64(sent_.keys[word] ^ next.keys[word]));
+        count += static_cast<usize>(platform::PlatformMath::PopCount64(repressedKeys[word])) * 2;
+    }
+
+    if (auto reserved = toGame.TryReserve(toGame.Size() + count); !reserved) {
+        return reserved;
+    }
+
+    for (uint32 pad = 0; pad < input::MaxGamepads; ++pad) {
+        const auto index = static_cast<uint8>(pad);
+        if (repressedButtons[pad] != 0) {
+            input::GamepadSnapshot lifted = next.pads[pad];
+            lifted.buttons &= ~repressedButtons[pad];
+            (void)toGame.TryPushBack(
+                input::InputEvent::VirtualGamepad(index, lifted, next.axes[pad]));
+        }
+
+        if (next.pads[pad].connected || sent_.pads[pad].connected) {
+            (void)toGame.TryPushBack(
+                input::InputEvent::VirtualGamepad(index, next.pads[pad], next.axes[pad]));
+        }
+    }
+
+    for (usize key = 0; key < input::KeyCount; ++key) {
+        const usize word = key / KeyWordBits;
+        const uint64 bit = uint64{1} << (key % KeyWordBits);
+        const bool down = (next.keys[word] & bit) != 0;
+        const bool wasDown = (sent_.keys[word] & bit) != 0;
+        const bool repressed = (repressedKeys[word] & bit) != 0;
+        // 실제 키보드가 게임에서 누르고 있는 키는 눌림이 이어진다. 놓음은 실제 키가 보낸다.
+        if (keys_[key] == PressOwner::Game || (down == wasDown && !repressed)) {
+            continue;
+        }
+
+        const auto named = static_cast<input::Key>(key);
+        if (wasDown) {
+            (void)toGame.TryPushBack(input::InputEvent::KeyUp(named));
+        }
+
+        if (down) {
+            (void)toGame.TryPushBack(input::InputEvent::KeyDown(named));
+        }
+    }
+
+    sent_ = next;
+    return Result<void>::Success();
+}
+
+bool GameInputFilter::IsVirtualKeyDown(usize key) const noexcept {
+    return (sent_.keys[key / KeyWordBits] & (uint64{1} << (key % KeyWordBits))) != 0;
+}
+
 Result<void> GameInputFilter::Gather(GameInstanceClient& client, Players& players) noexcept {
     players.count = 0;
     players.world = nullptr;
@@ -180,6 +396,9 @@ Result<void> GameInputFilter::Gather(GameInstanceClient& client, Players& player
             auto read = instance.WithLocalPlayer(handle, [&](LocalPlayer& local) noexcept {
                 player.handle = handle;
                 player.screens = local.GetSubsystem<PlayerScreenUi>();
+                player.touchControls = local.GetSubsystem<PlayerTouchControls>();
+                player.mouseActsAsTouch =
+                    local.Input() != nullptr && local.Input()->IsMouseTouchEmulation();
                 player.controller = local.PlayerControllerHandle();
                 player.controllerId = local.ControllerId();
             });
@@ -205,7 +424,43 @@ Result<void> GameInputFilter::Gather(GameInstanceClient& client, Players& player
     return Result<void>::Success();
 }
 
+void GameInputFilter::NoteEventsLost() noexcept {
+    eventsLost_ = true;
+}
+
 void GameInputFilter::Reset() noexcept {
+    ClearOwners();
+    // 보낸 값의 기억은 둔다. 다음 Filter가 터치 조작을 놓으면서 그 놓음을 보낸다.
+    releaseHeld_ = true;
+}
+
+void GameInputFilter::ForgetLostOwners() noexcept {
+    // UI가 가진 키는 남긴다. 이어지는 자동 반복이 게임에 새 누름으로 가지 않게 한다.
+    for (auto& owner : keys_) {
+        if (owner == PressOwner::Game) {
+            owner = PressOwner::None;
+        }
+    }
+
+    for (auto& owner : mouseButtons_) {
+        owner = PressOwner::None;
+    }
+
+    for (auto& owner : touches_) {
+        owner = PressOwner::None;
+    }
+}
+
+void GameInputFilter::ReleaseTouchControls(GameViewportUi& viewport,
+                                           const Players& players) noexcept {
+    for (uint32 index = 0; index < players.count; ++index) {
+        if (players.items[index].touchControls != nullptr) {
+            players.items[index].touchControls->ReleaseHeld(viewport);
+        }
+    }
+}
+
+void GameInputFilter::ClearOwners() noexcept {
     for (auto& owner : keys_) {
         owner = PressOwner::None;
     }
@@ -252,8 +507,11 @@ bool GameInputFilter::DecideForGame(const input::InputEvent& event, bool toUi,
             return !toUi;
         }
 
-        return FollowOwner(keys_[key], event.type == InputEventType::KeyDown,
-                           event.type == InputEventType::KeyUp, toUi);
+        const bool release = event.type == InputEventType::KeyUp;
+        const bool forward =
+            FollowOwner(keys_[key], event.type == InputEventType::KeyDown, release, toUi);
+        // 화면 단추가 같은 키를 누르고 있으면 눌림이 이어진다. 놓음은 화면 단추가 보낸다.
+        return forward && !(release && IsVirtualKeyDown(key));
     }
 
     case InputEventType::MouseDown:
@@ -312,7 +570,9 @@ bool GameInputFilter::DecideForGame(const input::InputEvent& event, bool toUi,
 
     case InputEventType::FocusLost:
         // 창이 눌린 것을 모두 놓은 것으로 처리한다 — 주인 기록도 비운다.
-        Reset();
+        ClearOwners();
+        // InputState도 이때 가상 상태를 비운다. 그 뒤의 값은 새 누름이다.
+        sent_ = VirtualInput{};
         return !toUi;
     default:
         return !toUi;

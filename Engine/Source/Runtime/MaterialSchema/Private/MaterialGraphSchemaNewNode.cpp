@@ -1,10 +1,25 @@
+#include "MaterialNodeNames.h"
+#include "MaterialRerouteFields.h"
+
 #include <Core/Containers/Array.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
 #include <Core/Text/StringView.h>
+#include <CoreTypeBindings/CoreValueTypes.generated.h>
+#include <CoreTypeBindings/CoreValueTypes.h>
+#include <MaterialSchema/MaterialBackgroundLayer.h>
+#include <MaterialSchema/MaterialFunctionPinName.h>
 #include <MaterialSchema/MaterialGraphSchema.h>
 #include <MaterialSchema/MaterialNodeCatalog.h>
+#include <MaterialSchema/MaterialParameterName.h>
+#include <MaterialSchema/MaterialReroute.h>
 #include <MaterialSchema/Nodes/Custom/CustomInput.generated.h>
+#include <MaterialSchema/Nodes/Functions/FunctionInputPinType.h>
+#include <MaterialSchema/Nodes/Functions/FunctionInputProperties.generated.h>
+#include <MaterialSchema/Nodes/Functions/FunctionInputProperties.h>
+#include <MaterialSchema/Nodes/Functions/FunctionsNodeEnums.generated.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackDefaults.generated.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackLayer.generated.h>
 #include <MaterialSchema/Nodes/Math/OperatorInput.generated.h>
 #include <MaterialSchema/Nodes/Switches/SwitchInput.generated.h>
 #include <MaterialSchema/Nodes/Vectors/VectorsNodeEnums.generated.h>
@@ -27,11 +42,7 @@ constexpr StringView ParameterIdField = "parameterId";
 constexpr StringView ParameterDefaultName = "Param";
 // 함수 입출력 노드의 식별 필드다(UE FunctionInput·FunctionOutput Id — ConditionallyGenerateId).
 constexpr StringView FunctionIdField = "id";
-
-// 새 노드에서 id를 새로 받는 함수 입출력 종류다(UE ConditionallyGenerateId(true) — LayerOutput은
-// FunctionOutput 파생).
-constexpr StringView FunctionIdTypes[] = {"Material.FunctionInput", "Material.FunctionOutput",
-                                          "Material.LayerOutput"};
+constexpr StringView FunctionInputTypeField = "inputType";
 
 // UE가 "가장 흔한 쓰임"으로 새 노드에서 켜는 bool 칸이다(기본값은 기존 콘텐츠 때문에 바꾸지 않는다
 // — MaterialEditingLibrary.cpp ComponentMask R·G, StaticComponentMaskParameter DefaultR).
@@ -61,6 +72,10 @@ constexpr MaterialNewNodeElements NewNodeElements[] = {
     {"Material.Operator", "dynamicInputs", &GeneratedType<OperatorInput>::Schema, 2},
 };
 
+// 배경 레이어 하나를 갖는 레이어 노드와 그 필드다.
+constexpr StringView LayerNodeTypes[] = {"Material.AttributeLayers", "Material.LayerStack"};
+constexpr StringView DefaultLayersField = "defaultLayers";
+
 // UE는 새 TransformPosition을 Local → World로 만든다(CreateMaterialExpressionEx).
 constexpr StringView TransformPositionType = "Material.TransformPosition";
 constexpr StringView TransformDestinationField = "transformType";
@@ -89,14 +104,10 @@ constexpr MaterialParameterCollisionPair ParameterCollisionPairs[] = {
     {"Material.VectorParameter", "Material.ChannelMaskParameter"},
 };
 
-bool IsFunctionIdType(StringView type) noexcept {
-    for (StringView candidate : FunctionIdTypes) {
-        if (candidate == type) {
-            return true;
-        }
-    }
-
-    return false;
+// 새 노드에서 id와 겹치지 않는 이름을 받는 함수 입출력 종류인지다(UE
+// ConditionallyGenerateId(true)·ValidateName).
+bool IsFunctionPinType(StringView type) noexcept {
+    return !MaterialFunctionPinNameField(type).IsEmpty();
 }
 
 // 새 노드 종류 created와 문서 노드 종류 existing의 파라미터 이름이 겹칠 수 있는지다(UE 기본
@@ -183,6 +194,35 @@ Result<void> WriteNewNodeElements(StringView type, Allocator& allocator,
     return Result<void>::Success();
 }
 
+// 새 레이어 노드의 배경 레이어를 쓴다. 함수는 비어 있다(UE FMaterialLayersFunctions::
+// AddDefaultBackgroundLayer).
+Result<void> WriteBackgroundLayer(Allocator& allocator,
+                                  nodegraph::NodePropertyWriter& writer) noexcept {
+    const TypeSchema& layerSchema = GeneratedType<LayerStackLayer>::Schema();
+    nodegraph::NodePropertyWriter layer(allocator, layerSchema);
+    Result<void> written = layer.WriteGuid("layerId", MaterialBackgroundLayerId);
+    if (written) {
+        written = layer.WriteText("displayName", MaterialBackgroundLayerName);
+    }
+
+    auto record = written ? layer.Finish() : Result<Array<uint8>>::Failure(written.Error());
+    if (!record) {
+        return Result<void>::Failure(record.Error());
+    }
+
+    const TypeSchema& stackSchema = GeneratedType<LayerStackDefaults>::Schema();
+    nodegraph::NodePropertyWriter stack(allocator, stackSchema);
+    if (auto listed = stack.WriteRecordArray("layers", layerSchema,
+                                             Span<const Array<uint8>>(&record.Value(), 1));
+        !listed) {
+        return listed;
+    }
+
+    auto bytes = stack.Finish();
+    return bytes ? writer.WriteRecord(DefaultLayersField, stackSchema, bytes.Value().View())
+                 : Result<void>::Failure(bytes.Error());
+}
+
 // 번호가 새 노드와 같은 DynamicParameter가 문서에 있으면 그 이름과 기본값을 옮긴다(UE
 // UpdateDynamicParameterProperties). 노드는 그래프에 id 순서로 놓이므로 여럿이면 id가 가장 앞선
 // 것이다(UE는 먼저 만든 것 — 같은 번호의 노드는 값이 같아야 하므로 정상 문서에서는 같다). 적지 않은
@@ -236,7 +276,100 @@ Result<void> WriteDynamicParameter(const nodegraph::GraphReadView& view,
     return writer.WriteTextArray(DynamicParameterNamesField, DynamicParameterNames);
 }
 
+// 새 선언의 겹치지 않는 이름과 무작위 색을 쓴다(UE UMaterialExpressionNamedRerouteDeclaration::
+// PostEditChangeProperty·PostCopyNode의 MakeNameUnique, 생성자의 MakeRandomColor).
+Result<void> WriteNewReroute(const nodegraph::GraphReadView& view,
+                             const MaterialNodeDefinition& definition,
+                             nodegraph::GraphIdSource& ids, Allocator& allocator,
+                             nodegraph::NodePropertyWriter& writer) noexcept {
+    StringView base;
+    for (const MaterialPropertyTextDefault& entry : definition.textDefaults) {
+        if (entry.field == RerouteNameField) {
+            base = entry.text;
+        }
+    }
+
+    Array<MaterialRerouteDeclaration> declarations(allocator);
+    if (auto collected = CollectMaterialReroutes(view, allocator, declarations); !collected) {
+        return collected;
+    }
+
+    StringBuilder<> name(allocator);
+    if (auto made = MakeMaterialRerouteName(declarations.View(), Guid{}, base, allocator, name);
+        !made) {
+        return made;
+    }
+
+    if (auto written = writer.WriteText(RerouteNameField, name.View()); !written) {
+        return written;
+    }
+
+    const auto seed = ids.Next();
+    if (!seed) {
+        return Result<void>::Failure(seed.Error());
+    }
+
+    const LinearColor color = MaterialRerouteColor(seed.Value());
+    const TypeSchema& schema = GeneratedType<LinearColor>::Schema();
+    nodegraph::NodePropertyWriter record(allocator, schema);
+
+    struct Channel {
+        StringView field;
+        float value = 0.0f;
+    };
+
+    const Channel channels[] = {{"r", color.r}, {"g", color.g}, {"b", color.b}, {"a", color.a}};
+    for (const Channel& channel : channels) {
+        if (auto written = record.WriteFloat(channel.field, channel.value); !written) {
+            return written;
+        }
+    }
+
+    auto bytes = record.Finish();
+    return bytes ? writer.WriteRecord(RerouteColorField, schema, bytes.Value().View())
+                 : Result<void>::Failure(bytes.Error());
+}
+
 } // namespace
+
+Result<void> MakeMaterialParameterName(const nodegraph::GraphReadView& view,
+                                       const MaterialNodeCatalog& catalog, StringView type,
+                                       StringView base, Span<const String> taken,
+                                       Allocator& allocator, StringBuilder<>& out) noexcept {
+    const auto name = view.Registry().Names().TryFind(type);
+    const MaterialNodeDefinition* definition = name ? catalog.Find(name.Value()) : nullptr;
+    if (definition == nullptr || !HasNodeFlag(definition->flags, MaterialNodeFlags::Parameter)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (base.IsEmpty()) {
+        base = ParameterDefaultName;
+        for (const MaterialPropertyTextDefault& entry : definition->textDefaults) {
+            if (entry.field == ParameterNameField) {
+                base = entry.text;
+            }
+        }
+    }
+
+    Array<String> names(allocator);
+    if (auto collected = CollectParameterNames(view, catalog, definition->type, allocator, names);
+        !collected) {
+        return collected;
+    }
+
+    for (const String& other : taken) {
+        String copied(allocator);
+        if (auto appended = copied.TryAppend(other.View()); !appended) {
+            return appended;
+        }
+
+        if (auto pushed = names.TryPushBack(Move(copied)); !pushed) {
+            return pushed;
+        }
+    }
+
+    return nodegraph::MakeUniqueNodeName(names.View(), base, out);
+}
 
 Result<void> MaterialGraphSchema::WriteNewNodeProperties(const nodegraph::GraphReadView& view,
                                                          const nodegraph::NodeTypeDescriptor& type,
@@ -258,10 +391,14 @@ Result<void> MaterialGraphSchema::WriteNewNodeProperties(const nodegraph::GraphR
     const bool parameter = HasNodeFlag(definition->flags, MaterialNodeFlags::Parameter);
     // 파라미터 이름은 겹침 피하기를 거쳐 따로 쓴다(문서에 넣는 노드만 — ids가 있을 때).
     const bool uniqueName = parameter && ids != nullptr;
-    StringView parameterBase = ParameterDefaultName;
+    const bool isNewReroute =
+        ids != nullptr && definition->type == MaterialRerouteDeclarationNodeTypeName;
+    const StringView functionName =
+        ids != nullptr ? MaterialFunctionPinNameField(definition->type) : StringView();
     for (const MaterialPropertyTextDefault& entry : definition->textDefaults) {
-        if (uniqueName && entry.field == ParameterNameField) {
-            parameterBase = entry.text;
+        if ((uniqueName && entry.field == ParameterNameField) ||
+            (isNewReroute && entry.field == RerouteNameField) ||
+            (!functionName.IsEmpty() && entry.field == functionName)) {
             continue;
         }
 
@@ -271,15 +408,10 @@ Result<void> MaterialGraphSchema::WriteNewNodeProperties(const nodegraph::GraphR
     }
 
     if (uniqueName) {
-        Array<String> names(allocator);
-        if (auto collected =
-                CollectParameterNames(view, catalog_, definition->type, allocator, names);
-            !collected) {
-            return collected;
-        }
-
         StringBuilder<> name(allocator);
-        if (auto made = nodegraph::MakeUniqueNodeName(names.View(), parameterBase, name); !made) {
+        if (auto made = MakeMaterialParameterName(view, catalog_, definition->type, StringView(),
+                                                  {}, allocator, name);
+            !made) {
             return made;
         }
 
@@ -297,7 +429,24 @@ Result<void> MaterialGraphSchema::WriteNewNodeProperties(const nodegraph::GraphR
         }
     }
 
-    if (ids != nullptr && IsFunctionIdType(definition->type)) {
+    if (isNewReroute) {
+        if (auto written = WriteNewReroute(view, *definition, *ids, allocator, writer); !written) {
+            return written;
+        }
+    }
+
+    if (!functionName.IsEmpty()) {
+        StringBuilder<> name(allocator);
+        if (auto made = MakeMaterialFunctionPinName(view, catalog_, definition->type, {}, Guid{},
+                                                    {}, allocator, name);
+            !made) {
+            return made;
+        }
+
+        if (auto written = writer.WriteText(functionName, name.View()); !written) {
+            return written;
+        }
+
         auto id = ids->Next();
         if (!id) {
             return Result<void>::Failure(id.Error());
@@ -322,6 +471,16 @@ Result<void> MaterialGraphSchema::WriteNewNodeProperties(const nodegraph::GraphR
         return written;
     }
 
+    for (const StringView layered : LayerNodeTypes) {
+        if (layered != definition->type) {
+            continue;
+        }
+
+        if (auto written = WriteBackgroundLayer(allocator, writer); !written) {
+            return written;
+        }
+    }
+
     if (definition->type == TransformPositionType) {
         if (auto written =
                 writer.WriteEnum(TransformDestinationField, PositionTransformSpace::World);
@@ -340,6 +499,12 @@ Result<void> MaterialGraphSchema::WriteNewNodeProperties(const nodegraph::GraphR
         }
     }
 
+    if (ids != nullptr && definition->newProperties != nullptr) {
+        if (auto written = definition->newProperties(writer, *ids, allocator); !written) {
+            return written;
+        }
+    }
+
     auto bytes = writer.Finish();
     if (!bytes) {
         return Result<void>::Failure(bytes.Error());
@@ -349,11 +514,54 @@ Result<void> MaterialGraphSchema::WriteNewNodeProperties(const nodegraph::GraphR
     return Result<void>::Success();
 }
 
+Result<void> MaterialGraphSchema::FitNewNodeToPin(const nodegraph::NodeTypeDescriptor& type,
+                                                  const nodegraph::PinDescriptor& from,
+                                                  Allocator& allocator,
+                                                  Array<uint8>& properties) const noexcept {
+    const MaterialNodeDefinition* definition = catalog_.Find(type.type);
+    if (definition == nullptr || definition->type != MaterialFunctionInputNodeTypeName ||
+        from.type >= MaterialPinTypeCount) {
+        return Result<void>::Success();
+    }
+
+    const Optional<FunctionInputType> fitting =
+        FunctionInputTypeForPin(static_cast<MaterialPinType>(from.type));
+    if (!fitting) {
+        return Result<void>::Success();
+    }
+
+    const TypeSchema& schema = GeneratedType<FunctionInputProperties>::Schema();
+    auto reader = nodegraph::NodePropertyReader::Open(allocator, properties.View(), schema);
+    if (!reader) {
+        return Result<void>::Failure(reader.Error());
+    }
+
+    nodegraph::NodePropertyWriter writer(allocator, schema);
+    const StringView changed[] = {FunctionInputTypeField};
+    if (auto copied = writer.CopyFieldsExcept(reader.Value(), changed); !copied) {
+        return copied;
+    }
+
+    if (auto written = writer.WriteEnum(FunctionInputTypeField, *fitting); !written) {
+        return written;
+    }
+
+    auto bytes = writer.Finish();
+    if (!bytes) {
+        return Result<void>::Failure(bytes.Error());
+    }
+
+    properties = Move(bytes.Value());
+    return Result<void>::Success();
+}
+
 Span<const StringView>
 MaterialGraphSchema::NodeIdentityFields(const nodegraph::NodeTypeDescriptor& type) const noexcept {
     // WriteNewNodeProperties가 ids로 정하는 필드다.
     static constexpr StringView ParameterFields[] = {ParameterNameField, ParameterIdField};
-    static constexpr StringView FunctionFields[] = {FunctionIdField};
+    static constexpr StringView InputFields[] = {"inputName", FunctionIdField};
+    static constexpr StringView OutputFields[] = {"outputName", FunctionIdField};
+    static constexpr StringView RerouteFields[] = {RerouteNameField, RerouteColorField};
     const MaterialNodeDefinition* definition = catalog_.Find(type.type);
     if (definition == nullptr || definition->propertiesSchema == nullptr) {
         return {};
@@ -363,8 +571,17 @@ MaterialGraphSchema::NodeIdentityFields(const nodegraph::NodeTypeDescriptor& typ
         return ParameterFields;
     }
 
-    return IsFunctionIdType(definition->type) ? Span<const StringView>(FunctionFields)
-                                              : Span<const StringView>();
+    if (definition->type == MaterialRerouteDeclarationNodeTypeName) {
+        return RerouteFields;
+    }
+
+    if (!IsFunctionPinType(definition->type)) {
+        return {};
+    }
+
+    return definition->type == MaterialFunctionInputNodeTypeName
+               ? Span<const StringView>(InputFields)
+               : Span<const StringView>(OutputFields);
 }
 
 } // namespace rocks::material

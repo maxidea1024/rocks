@@ -8,6 +8,7 @@
 #include <MaterialSchema/MaterialAssetReferenceField.h>
 #include <MaterialSchema/MaterialContextFeature.h>
 #include <MaterialSchema/MaterialGraphKind.h>
+#include <MaterialSchema/MaterialNodeTitleQuery.h>
 #include <MaterialSchema/MaterialParameterMetadata.h>
 #include <MaterialSchema/MaterialPinDefinition.h>
 #include <MaterialSchema/MaterialPinType.h>
@@ -16,8 +17,13 @@
 #include <NodeGraph/NodeTypeDescriptor.h>
 
 namespace rocks {
+class Allocator;
 struct TypeSchema;
 } // namespace rocks
+
+namespace rocks::nodegraph {
+struct GraphNodeTitle;
+} // namespace rocks::nodegraph
 
 // 머티리얼 노드 정의 형식이다(Docs/Design/MaterialSystem 5.2·19.2절, 계획 14.6절
 // MaterialNodeDescriptor). 정의는 정적 데이터다: 이름은 StringView이고 MaterialNodeCatalog가 등록할
@@ -39,7 +45,9 @@ struct TypeSchema;
 //           .Menu("Multiply", "Math", "*", "Multiplies two values component-wise.");
 namespace rocks::nodegraph {
 
+class GraphIdSource;
 class NodePropertyReader;
+class NodePropertyWriter;
 
 } // namespace rocks::nodegraph
 
@@ -73,6 +81,17 @@ constexpr bool HasNodeFlag(MaterialNodeFlags set, MaterialNodeFlags flag) noexce
 // 정의된 노드 표지 비트 전체다.
 inline constexpr uint8 MaterialNodeFlagMask = (1u << 3) - 1;
 
+// 노드 안에 결과 그림을 보이는 방식이다(Docs/Design/MaterialEditor 12.5b절 MED47 — UE 노드 생성자의
+// bCollapsed·bHidePreviewWindow).
+enum class MaterialNodePreviewMode : uint8 {
+    // 그림이 있고 새 노드는 접혀 있다.
+    Collapsed,
+    // 그림이 있고 새 노드부터 펼친다.
+    Expanded,
+    // 그림도 접는 화살표도 없다.
+    Hidden
+};
+
 // 새 노드의 String·Name 속성 기본값 하나다(Docs/Design/MaterialSystem 19.13.2절). UE 생성자 기본값
 // 중 C++ 초기값으로 줄 수 없는 것(String은 allocator, Name은 NamePool이 필요하다 — 예: Custom 노드
 // Code "1")을 정적 data로 둔다. 노드를 새로 만드는 쪽(에디터 노드 추가)이 속성 struct 기본 생성
@@ -88,8 +107,22 @@ struct MaterialPropertyTextDefault {
 using MaterialParameterValueFn = Result<bool> (*)(nodegraph::NodePropertyReader& properties,
                                                   MaterialParameterMetadata& out) noexcept;
 
+// 노드의 제목을 속성에서 만들어 out에 쓴다(빈 채로 들어온다 — UE UMaterialExpression::GetCaption).
+// 이름을 비워 두면 종류의 메뉴 이름이다. 문서만으로 알 수 없는 이름(에셋 이름)은 편집기가 더한다.
+// 오류: 속성 Record 오류(부르는 쪽이 메뉴 이름을 쓴다), 할당 실패.
+using MaterialNodeTitleFn = Result<void> (*)(const MaterialNodeTitleQuery& query,
+                                             nodegraph::GraphNodeTitle& out) noexcept;
+
 // 속성 struct의 생성 스키마를 돌려준다(GeneratedType<T>::Schema). 속성이 없는 노드는 nullptr이다.
 using MaterialPropertiesSchemaFn = const TypeSchema& (*)() noexcept;
+
+// 새 노드의 속성을 정의가 직접 쓴다(UE 생성자가 배열에 원소를 넣는 노드 — 기본 이름의 원소 하나를
+// 갖는 출력 등). textDefaults 뒤에 부르며, 여기서 쓰지 않은 필드는 struct 기본값이다. 원소의 id는
+// ids에서 받는다. 메뉴 거르기의 시험 노드처럼 문서에 넣지 않는 노드에는 부르지 않는다. 오류: 쓰기,
+// id, 할당 오류를 그대로 돌려준다.
+using MaterialNewPropertiesFn = Result<void> (*)(nodegraph::NodePropertyWriter& writer,
+                                                 nodegraph::GraphIdSource& ids,
+                                                 Allocator& allocator) noexcept;
 
 // 노드 종류 하나의 정의다.
 struct MaterialNodeDefinition {
@@ -124,6 +157,13 @@ struct MaterialNodeDefinition {
     uint32 loweringVersion = 1;
     // 파라미터 노드의 값 hook이다(파라미터 노드만 — 번역 기본값과 쿠킹 파라미터 표가 함께 쓴다).
     MaterialParameterValueFn parameterValue = nullptr;
+    // 선택이다(값이나 이름을 제목에 보이는 노드). 없으면 파라미터 노드는 파라미터 이름과 메뉴
+    // 이름이고 그 밖은 메뉴 이름이다. propertiesSchema가 있어야 한다(등록 검사).
+    MaterialNodeTitleFn title = nullptr;
+    // 노드 안 그림이다.
+    MaterialNodePreviewMode preview = MaterialNodePreviewMode::Collapsed;
+    // 새 노드의 속성 hook이다(선택 — 속성이 있는 노드만).
+    MaterialNewPropertiesFn newProperties = nullptr;
 
     // 아래 설정 함수는 값을 바꾼 사본을 돌려준다(constexpr 사슬 — 정적 정의 표를 쓰기 위함).
     constexpr MaterialNodeDefinition Version(uint32 value, nodegraph::MigrateFn fn) const noexcept {
@@ -185,6 +225,12 @@ struct MaterialNodeDefinition {
         return copy;
     }
 
+    constexpr MaterialNodeDefinition Preview(MaterialNodePreviewMode value) const noexcept {
+        MaterialNodeDefinition copy = *this;
+        copy.preview = value;
+        return copy;
+    }
+
     constexpr MaterialNodeDefinition Flags(MaterialNodeFlags value) const noexcept {
         MaterialNodeDefinition copy = *this;
         copy.flags = value;
@@ -209,7 +255,6 @@ struct MaterialNodeDefinition {
         return copy;
     }
 
-    // 상태를 PrerequisiteMissing("TODO" 상태)으로 하고 선행을 정한다(19.2절).
     constexpr MaterialNodeDefinition
     AssetReferences(Span<const MaterialAssetReferenceField> value) const noexcept {
         MaterialNodeDefinition copy = *this;
@@ -229,6 +274,19 @@ struct MaterialNodeDefinition {
         return copy;
     }
 
+    constexpr MaterialNodeDefinition Title(MaterialNodeTitleFn value) const noexcept {
+        MaterialNodeDefinition copy = *this;
+        copy.title = value;
+        return copy;
+    }
+
+    constexpr MaterialNodeDefinition NewProperties(MaterialNewPropertiesFn value) const noexcept {
+        MaterialNodeDefinition copy = *this;
+        copy.newProperties = value;
+        return copy;
+    }
+
+    // 상태를 PrerequisiteMissing("TODO" 상태)으로 하고 선행을 정한다(19.2절).
     constexpr MaterialNodeDefinition Missing(MaterialPrerequisite value) const noexcept {
         MaterialNodeDefinition copy = *this;
         copy.status = MaterialNodeStatus::PrerequisiteMissing;

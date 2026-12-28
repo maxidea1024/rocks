@@ -17,7 +17,8 @@ namespace rocks {
 //
 // - bounds: 범위(cm).
 // - indirectionDimensions·indirection: 셀마다 (벽돌 x, y, z, 하위 벽돌 수) RGBA8Uint 색인. 하위
-//   레벨의 자료는 색인이 비고 subLevelBrickPositions가 찬다(차원은 주 레벨과 같다).
+//   레벨의 자료는 색인이 비고 subLevelBrickPositions가 찬다(차원은 주 레벨과 같다). 자리는
+//   VolumeBrickPositionLess 순이고 겹치지 않는다.
 // - brickSize: 벽돌 한 변 셀 수(패딩 뺀 값), 0이면 벽돌 자료가 없다(모든 벽돌 층이 빈다).
 // - brickDataDimensions: 벽돌 atlas texel 차원.
 // - ambientVector·shCoefficients·skyBentNormal·directionalLightShadowing: 벽돌 atlas 층(texel

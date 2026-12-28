@@ -20,7 +20,7 @@ Sandbox --engine --window --showcase materials
 - 쿠킹 루트(`--set=asset.cooked_root=`)를 주지 않으면 Sandbox가 TestContent 쿠킹(`Programs/Sandbox/TestContent/Saved/Cooked/<profile>`)을 Session 층 설정으로 더하고 그 사실을 stderr에 알린다(설정 파일 `--config`의 쿠킹 루트도 이 값이 덮는다). 그 쿠킹이 없으면 쿠킹 명령을 알리고 종료 코드 1로 멈춘다(조용한 대체 없음).
 - `--engine` 없이 쓰거나, 알 수 없는 쇼케이스 이름이거나, 기본 맵 전용 `--preview-mesh`·`--preview-placement`와 함께 쓰면 사용법 오류다.
 - 카메라는 PlayerStart(시작 pitch 포함)에서 시작하고, Sandbox pawn의 기존 이동(WASD·마우스)으로 둘러본다.
-- `--showcase-tour`를 더하면 자동 투어(20.12절)로 시작한다. 어느 쪽이든 **T** 키가 투어와 자유 이동을 바꾼다. `--showcase` 없이 쓰면 사용법 오류다.
+- `--showcase-tour`를 더하면 자동 투어(20.12절)로 시작한다. 어느 쪽이든 **T** 키가 투어와 자유 이동을 바꾼다. `--showcase-tour-start <초>`를 같이 주면 투어를 그 시각부터 시작한다(뒤쪽 장면 확인용). `--showcase` 없이 쓰면 사용법 오류다.
 
 ## 20.3 배치
 
@@ -208,7 +208,7 @@ SC6b에서 새 노드를 실제 월드 화면에 올리며 찾았다. 전시에�
   - 줄 r: 줄 앞 420 cm(X = 줄 X − 420), 구체 중심 위 180 cm(Z = 단 높이 + 80 + 180)에서 구체 중심을 내려다보는 pitch(−atan(180 ÷ 420) ≈ −23°)와 시야 55°로(전시물 약 2.5개가 한 화면), 첫 칸 Y + 85에서 마지막 칸 Y − 85까지(반 칸 안쪽 — 끝 칸이 화면 가장자리가 아니라 가운데 쪽에 보인다) 20초에 걸쳐 옆으로 지나간다(전시물 하나에 약 3초). 짝수 줄은 −Y → +Y(왼 → 오), 홀수 줄은 반대(뱀 모양 — 줄 사이 이동이 짧다). 전경에서 첫 줄 시작 자세로 6초, 앞 줄 끝에서 다음 줄 시작 자세로 4초에 걸쳐 올라간다(카메라가 다음 줄 단 높이 + 260 cm이고 앞줄 구체 꼭대기는 앞줄 단 + 130 cm = 다음 줄 단 + 70 cm다. 줄 앞 420 cm는 앞줄(300 cm 앞)보다 더 앞이지만 화면 아래 끝 광선(pitch −23° − 반 수직 시야 16°)이 앞줄 구체 위를 지나 앞줄이 화면을 가리지 않는다).
   - 끝: 마지막 줄 끝에서 전경으로 20초에 돌아온다(갤러리를 가로지르는 가장 긴 구간 — 12줄이면 약 3775 cm. smootherstep 최고 속도는 평균의 1.875배라 초당 354 cm이고, 모든 구간을 초당 400 cm 아래로 맞춘다).
   - 한 바퀴 = 3 + 6 + 11 × 4 + 12 × 20 + 20 = 313초다. 시간 수치는 `MaterialShowcaseTour.cpp`의 이름 있는 상수, 자세·한계 수치(줄 앞 거리·높이·안쪽 거리·시야·최고 속도·여유)는 경로 시험과 같이 쓰는 `MaterialShowcaseTour.h`의 `showcase_tour` 상수이고, 배치 수치(줄 X·단 높이·칸 Y)는 맵과 같은 `MaterialShowcaseLayout.h`에서 온다.
-- **파일.** `MaterialShowcaseLayout.h`(배치 상수·줄 X·단 높이·칸 Y — 맵과 투어가 같이 쓴다), `MaterialShowcaseTour.{h,cpp}`(경로 함수 `MaterialShowcaseTourPoseAt(초)`와 한 바퀴 길이 `MaterialShowcaseTourSeconds()`, 도입 경로 — 20.14절), `MaterialShowcaseTourCamera.{h,cpp}`(액터). 맵은 갤러리마다 투어 카메라 하나를 늘 스폰하고(T로 켤 수 있게), `--showcase-tour`면 시작부터 켠 상태로 스폰한다.
+- **파일.** `MaterialShowcaseLayout.h`(배치 상수·줄 X·단 높이·칸 Y — 맵과 투어가 같이 쓴다), `MaterialShowcaseTour.{h,cpp}`(경로 함수 `MaterialShowcaseTourPoseAt(초)`와 한 바퀴 길이 `MaterialShowcaseTourSeconds()`, 도입 경로 — 20.14절), `MaterialShowcaseTourCamera.{h,cpp}`(액터 — 켜고 끄기·view target·camera cut은 SkyCarrier 데모와 같이 쓰는 기반 `ShowcaseTourCamera.{h,cpp}`). 맵은 갤러리마다 투어 카메라 하나를 늘 스폰하고(T로 켤 수 있게), `--showcase-tour`면 시작부터 켠 상태로 스폰한다.
 - **시험.** `--showcase-self-test`에 경로 검사를 더한다(프로세스 안 — 시간 의존 없음): (가) 0초와 한 바퀴 시점 자세가 같다(위치·회전·시야 — 되풀이 이음매), (나) 0.05초 간격 표본의 이웃 거리가 상한(`showcase_tour::MaxSpeed` 초당 400 cm × 0.05) 이하다(순간 이동 없음), (다) 모든 표본 위치가 어떤 구체 중심에서도 구체 반지름 + 여유(`SphereClearance` 80 cm)보다 멀다(전시물을 뚫지 않음), (라) 줄마다 그 줄의 모든 칸 Y가 줄 지나감 자세(줄 앞 거리·높이가 1 cm 안) 표본의 Y에서 안쪽 거리 + 10 cm 안에 든다(모든 전시물이 화면 가운데 쪽에 지나감 — 들어감·돌아옴 구간이 칸 Y를 스쳐도 세지 않는다). 투어 화면은 `--showcase-tour --frames N --capture`로 찍어 자체 확인한다.
 
 ## 20.13 갤러리 12줄(SC13)
@@ -447,7 +447,7 @@ SC6b에서 새 노드를 실제 월드 화면에 올리며 찾았다. 전시에�
 
 사용자 요청(2026-12-12): "Clear Water 바로 확인 가능한 모드 추가해. 확인하기 힘들어". 투어로 그 줄까지 기다리지 않고 한 전시물 앞에서 시작한다.
 
-- **명령줄.** `--showcase materials --showcase-focus <머티리얼 이름>`(예 `MI_WaterClear`)이다. 이름은 맵 표(`MaterialShowcaseExhibits.h`) 머티리얼 경로의 마지막 마디와 같아야 한다. `--showcase` 없이 주거나 `--showcase-tour`와 같이 주면 사용법 오류(종료 2)다.
+- **명령줄.** `--showcase materials --showcase-focus <머티리얼 이름>`(예 `MI_WaterClear`)이다. 이름은 맵 표(`MaterialShowcaseExhibits.h`) 머티리얼 경로의 마지막 마디와 같아야 한다. `--showcase` 없이 주거나 `--showcase-tour`와 같이 주면 사용법 오류(종료 2)다. `--showcase-focus-recolor`를 더하면 그 구체를 런타임 머티리얼로 바꿔 BaseColor를 초록으로 칠한다(시험용 — 지형 14.4.2절 TNR1c2).
 - **자리.** PlayerStart(자유 이동 카메라 시작점)를 그 전시물 구체 중심에서 −X로 200 cm, 위로 30 cm에 두고 구체 중심을 본다(pitch −8.5° = atan(30 ÷ 200)). 시야에 양옆 칸(170 cm)과 뒷줄이 든다. 그 뒤는 자유 이동이고 T 키 투어도 그대로다.
 - **없는 이름.** 맵 표에 없으면 Error 로그(이름과 예 `MI_WaterClear`)를 남기고 맵 채우기가 NotFound로 실패한다(조용히 전경으로 대체하지 않는다).
 - **확인.** `--showcase-focus MI_WaterClear --capture`로 그 전시물이 화면 가운데 오는지 직접 본다.

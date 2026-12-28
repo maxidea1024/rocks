@@ -6,7 +6,7 @@
 #include <AssetDatabase/ProjectLayout.h>
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
-#include <Core/Text/StringBuilder.h>
+#include <Core/Time/TimeSpan.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorFramework/EditorFrameworkLog.h>
@@ -32,14 +32,11 @@ constexpr TextLiteral LockWaitText =
 constexpr TextLiteral CompletedText = Loc("Shell.Lighting.Completed", "Lighting build completed");
 constexpr TextLiteral FailedText = Loc("Shell.Lighting.Failed", "Lighting build failed");
 constexpr TextLiteral CancelledText = Loc("Shell.Lighting.Cancelled", "Lighting build cancelled");
-constexpr TextLiteral TimeText = Loc("Shell.Lighting.Time", "Build time: {Time}");
+constexpr TextLiteral TimeText = Loc("Shell.Lighting.Time", "Build time: {Time, duration}");
 
 constexpr float NoticeSeconds = 5.0f;
 constexpr uint64 NanosecondsPerMillisecond = 1000000;
-constexpr uint64 NanosecondsPerSecond = 1000000000;
-constexpr uint64 SecondsPerMinute = 60;
-constexpr uint64 SecondsPerHour = 3600;
-constexpr usize TimeBytes = 32;
+constexpr uint64 NanosecondsPerTick = 100;
 
 bool SupportsLowQualityLightmaps(config::ConfigContext* settings) noexcept {
     const void* found = settings == nullptr
@@ -49,14 +46,10 @@ bool SupportsLowQualityLightmaps(config::ConfigContext* settings) noexcept {
            static_cast<const StaticLightingSettings*>(found)->supportLowQualityLightmaps;
 }
 
-// "1:02:03" 꼴의 걸린 시간이다.
-Text FormatTime(Allocator& allocator, uint64 nanoseconds) noexcept {
-    const uint64 seconds = nanoseconds / NanosecondsPerSecond;
-    StringBuilder<TimeBytes> time(allocator);
-    (void)time.TryAppendFormat("{}:{:02}:{:02}", seconds / SecondsPerHour,
-                               seconds % SecondsPerHour / SecondsPerMinute,
-                               seconds % SecondsPerMinute);
-    return Text::Format(TimeText, {{"Time", Text::FromValue(time.View())}});
+// 걸린 시간이다(언어별 "1:02:03").
+Text FormatTime(uint64 nanoseconds) noexcept {
+    const TimeSpan span = TimeSpan::FromTicks(static_cast<int64>(nanoseconds / NanosecondsPerTick));
+    return Text::Format(TimeText, {{"Time", span}});
 }
 
 } // namespace
@@ -238,7 +231,7 @@ void ShellLightBake::NotifyResult(const LightBakeOutcome& outcome) noexcept {
     case LightBakeResult::Succeeded:
     case LightBakeResult::UpToDate:
         info.text = Text(CompletedText);
-        info.subText = FormatTime(allocator_, time);
+        info.subText = FormatTime(time);
         info.defaultState = ui::NotificationCompletionState::Success;
         break;
     case LightBakeResult::Cancelled:

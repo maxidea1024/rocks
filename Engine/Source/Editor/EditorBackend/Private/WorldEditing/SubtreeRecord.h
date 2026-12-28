@@ -24,6 +24,10 @@ Result<bool> IsWorldLedgerType(World& world, TypeId type) noexcept;
 // object의 형이 World 장부 형인지다(형을 읽지 못하면 그 오류).
 Result<bool> IsWorldLedgerObject(World& world, ObjectHandle object) noexcept;
 
+// 동기 회수다. 진행 중 증분 cycle을 먼저 닫는다(Marking은 취소, Sweeping·Reclaiming은 회수 없이
+// 끝냄 — Collect는 증분 cycle 안에서 Busy다). 실패는 Warning(what은 로그 문맥).
+void CollectNow(World& world, const char* what) noexcept;
+
 // start(포함)부터 Outer 사슬이 파괴 대기 아닌 이 World Actor에 닿는지 본다(40장 40.13절 1 — 일반
 // 하위 객체의 자리, 기록의 있음 고정·되살리기도 쓴다). 사슬의 객체는 모두 살아 있어야 하고 사슬의
 // Component는 파괴 대기가 아니어야 한다. 조회 오류는 그 오류, 살아 있지 않은 객체·파괴 대기
@@ -168,6 +172,8 @@ public:
     Result<bool> RemapObjects(const ObjectRemapTable& table) noexcept override;
     usize BoxCount() const noexcept override;
     Span<const ObjectHandle> Objects() const noexcept override;
+    // Spawn 기록이면 Objects(), 삭제 기록이면 비었다.
+    Span<const ObjectHandle> CreatedObjects() const noexcept override;
     usize SnapshotBytes() const noexcept override;
     StructuralNativeData LastNativeData() const noexcept override;
     // 항목마다 owner(Actor 루트는 Level, Component 루트는 소유 Actor — 지운 뒤에도 산다)와 안의

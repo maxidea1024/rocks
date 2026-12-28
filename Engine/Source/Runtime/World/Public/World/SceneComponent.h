@@ -4,6 +4,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Math/BoxSphereBounds.h>
 #include <Core/Math/Color.h>
+#include <Core/Math/Rotator.h>
 #include <Core/Math/Transform.h>
 #include <Core/Optional.h>
 #include <Core/Text/String.h>
@@ -12,6 +13,7 @@
 #include <Object/Event.h>
 #include <Object/ObjectRefs.h>
 #include <Meta/Annotations.h>
+#include <World/ActorPlacement.h>
 #include <World/Component.h>
 #include <World/Primitives/RenderVisualizerSlot.h>
 #include <World/ScopedMovementRecord.h>
@@ -81,6 +83,8 @@ enum class TransformSpace : uint8 {
     // socket을 가진 Component 기준이다.
     Component
 };
+
+class ComponentAssetBoundsSource;
 
 // Component의 경계다(UE FBoxSphereBounds — 위치 cm). 상자는 origin ± boxExtent이고 구는 origin
 // 중심 반지름 sphereRadius다. 식과 구 반지름 규칙(BoundsSphereRule)은 Core BoxSphereBounds다.
@@ -170,7 +174,25 @@ public:
     Result<void> SetRelativeLocation(const Vec3d& location) noexcept;
     // 부모 기준 회전(단위 quaternion, 왼손 양의 각)이다. 도 단위 Rotator는 ToQuaternion으로 바꾼다.
     Result<void> SetRelativeRotation(const Quatd& rotation) noexcept;
-    // 부모 기준 scale(무차원 배율, 1 = 원래 크기)이다.
+
+    // 부모 기준 회전을 도 단위로 읽고 쓴다(UE GetRelativeRotation·SetRelativeRotation). 저장 값은
+    // quaternion이라 Pitch는 −90–90, Yaw·Roll은 −180–180으로 정규화된 값이 나온다. Sparks에는 쓰기
+    // 가능한 계산 속성 RelativeRotation으로 보인다(Docs/Design/ScriptRuntime 53장 b-D4).
+    //
+    // 사용 예:
+    //   (void)door.SetRelativeRotator(Rotator<double>(0.0, 90.0, 0.0));   // yaw 90도
+    ROCKS_FUNCTION(Pure, ScriptGetter = "RelativeRotation")
+    Rotator<double> RelativeRotator() const noexcept;
+    ROCKS_FUNCTION(ScriptSetter = "RelativeRotation")
+    Result<void> SetRelativeRotator(const Rotator<double>& rotation) noexcept;
+
+    // 부모 기준 scale(무차원 배율, 1 = 원래 크기)이다. Sparks 계산 속성 RelativeScale이다.
+    ROCKS_FUNCTION(Pure, ScriptGetter = "RelativeScale")
+    Vec3d RelativeScale() const noexcept {
+        return relative_.scale;
+    }
+
+    ROCKS_FUNCTION(ScriptSetter = "RelativeScale")
     Result<void> SetRelativeScale(const Vec3d& scale) noexcept;
 
     // 월드 행렬이다. dirty면 부모 사슬을 따라 다시 계산한다. 부모에 접근할 수 없으면(파괴 중 등)
@@ -200,11 +222,26 @@ public:
     // 축에 남는다(Docs/Design/EngineRuntime 24.3.6절).
     Vec3d WorldScale3D() const noexcept;
 
+    // 월드 위치·회전·scale이다. TryWorldTransform이 나눌 수 없는 월드 행렬(비균일 scale 아래의
+    // 회전)이면 성분마다 따로 구한 값이고 shear는 버린다. 실패하지 않는다.
+    Transform WorldTransformOrComponents() const noexcept;
+
+    // 부모 socket 기준의 상대 변환이다. 앵커가 있으면 곱한 값이다(없으면 RelativeTransform()).
+    // 앵커를 모르는 쪽에 보낼 때 쓴다. 나눌 수 없으면 성분별 값이다.
+    Transform AttachedTransform() const noexcept;
+
+    // 이 component에 placement대로 붙은 것의 월드 변환이다(parent는 보지 않는다). 붙이지 않고
+    // 자리만 구한다. 나눌 수 없으면 성분별 값이다.
+    Transform WorldTransformOfAttached(const ReceivedPlacement& placement) const noexcept;
+
     // 월드 회전이다(UE GetComponentQuat): 부모 사슬의 상대 회전과 부착 socket 회전을 합성한다(부모
     // × socket × 상대 — UE FTransform 합성, scale·shear와 무관). absoluteRotation이면 상대
     // 회전이다. 행렬 분해(TryWorldTransform)와 달리 shear·0 scale·반사에서도 UE와 같은 값이다
     // (Docs/Design/EngineRuntime 25.5절).
     Quatd WorldQuaternion() const noexcept;
+
+    // 위의 것을 도 단위로 바꾼 값이다(UE GetComponentRotation).
+    ROCKS_FUNCTION(Pure, ScriptCallable) Rotator<double> WorldRotation() const noexcept;
 
     ObjectHandle Parent() const noexcept {
         return parent_;
@@ -355,8 +392,59 @@ public:
     }
 
     void SetComponentVelocity(const Vec3d& velocity) noexcept {
+        const bool changed =
+            placementTracking_ != ActorTransformTracking::None && velocity_ != velocity;
         velocity_ = velocity;
+        if (changed) {
+            MarkOwnerMoved();
+        }
     }
+
+    // --- 서버가 정하는 위치(Docs/Design/EngineRuntime 44.15절, 게임 네트워킹 6.33절·6.35절) ---
+
+    // 복제하는 이 component의 자리를 클라이언트가 따라가게 할지 정한다. 기본은 켜짐이다. 끄면
+    // 클라이언트는 그때의 자리를 받고 그 뒤로는 스스로 움직인다. 보임과 켜짐은 계속 간다. 양쪽이
+    // 같은 규칙으로 돌리는 장식(풍차 날개)은 끈다. 켜 두면 도는 동안 계속 보내고, 클라이언트의
+    // 이동 component는 멈춘다. Actor의 루트에는 뜻이 없다(Actor::SetReplicateTransform이 정한다).
+    // 오류는 SetReplicated와 같다.
+    //
+    // 사용 예:
+    //   (void)blades.SetReplicateTransform(false);
+    Result<void> SetReplicateTransform(bool replicated) noexcept;
+
+    bool ReplicatesTransform() const noexcept {
+        return replicateTransform_;
+    }
+
+    // 서버가 이 component의 위치를 정하는지다. 서버가 옮기는 Actor의 루트이거나
+    // (World::SetActorMovedByServer), 배치를 서버에서 받는 component다
+    // (World::SetComponentMovedByServer). 참이면 엔진의 이동 코드는 이 component를 옮기지 않고,
+    // 물리 body는 시뮬레이션하지 않는다. 스스로 component를 옮기는 코드는 먼저 이것을 본다.
+    //
+    // 사용 예:
+    //   if (root.IsMovedByServer()) {
+    //       return; // 다음 위치는 서버가 보낸다
+    //   }
+    bool IsMovedByServer() const noexcept {
+        return rootMovedByServer_ || partMovedByServer_;
+    }
+
+    // 그 가운데 Actor의 루트라서인지다. 뼈마다의 body(ragdoll)처럼 component의 자리를 정하지 않는
+    // 것은 이것을 본다. 루트가 아닌 mesh의 ragdoll은 이쪽 화면만의 것이라 서버가 mesh를 옮겨도
+    // 돈다.
+    bool IsRootMovedByServer() const noexcept {
+        return rootMovedByServer_;
+    }
+
+    // 서버에서 받은 배치를 한 번에 쓴다. Mobility를 보지 않고 막힘도 보지 않는다. 통지와 겹침
+    // 갱신은 한 번이고, 이미 같은 배치면 쓰지 않는다. 복제 계층이 부른다. 오류: World 밖이거나
+    // 유효하지 않은 변환이거나 새 부모가 자기 아래에 있으면 InvalidArgument, 부모가 없으면
+    // StaleHandle, 없어지는 중이면 Destroyed, OutOfMemory. 실패하면 아무것도 바뀌지 않는다.
+    Result<void> ApplyReceivedPlacement(const ReceivedPlacement& placement) noexcept;
+
+    // 월드 자리를 지키며 부모에서 뗀다. Detach(KeepWorld)와 달리 Mobility를 보지 않고, 월드 변환을
+    // 위치·회전·크기로 나눌 수 없으면 성분별로 근사해 실패하지 않는다. 부모가 없으면 할 일이 없다.
+    void DetachInPlace() noexcept;
 
     // 캐시한 경계다(월드 Transform이 바뀌면 다음 호출에서 CalcBounds로 다시 계산한다).
     const ComponentBounds& Bounds() const noexcept;
@@ -373,6 +461,21 @@ public:
 
     // 월드 Transform에서 경계를 계산한다(UE CalcBounds). 기본은 위치의 점(extent·반지름 0).
     virtual ComponentBounds CalcBounds(const Transform& world) const noexcept;
+
+    // 에셋이 아직 오지 않아 CalcBounds가 크기를 모르는 Component면, 에셋의 지역 bounds를 source에
+    // 물어 월드 경계를 bounds에 쓰고 참이다. 그 값은 같은 지역 bounds의 에셋을 읽은 뒤의
+    // CalcBounds(world)와 같다. 거짓이면 bounds는 그대로이고 CalcBounds를 쓴다: 에셋을 기다리지
+    // 않는다. source가 모르는 에셋은 크기가 없는 것으로 치므로 거짓이거나 CalcBounds와 같은
+    // 값이다. 레벨 저장이 스트리밍 행을 적을 때 쓴다(Docs/Design/WorldStreaming
+    // 2.5.1절).
+    virtual bool TryBoundsFromAssets(const Transform& world, ComponentAssetBoundsSource& source,
+                                     ComponentBounds& bounds) const noexcept;
+
+    // 지금 자리의 월드 경계를 TryBoundsFromAssets처럼 구한다. 그 값은 같은 지역 bounds의 에셋을
+    // 읽은 뒤의 Bounds()와 같다: 지역 bounds가 있는 Component는 월드 행렬로 옮기므로 TRS로 나눌 수
+    // 없는 자리(shear)에서도 회전과 크기를 잃지 않는다. 거짓이면 Bounds()를 쓴다.
+    bool TryWorldBoundsFromAssets(ComponentAssetBoundsSource& source,
+                                  ComponentBounds& bounds) const noexcept;
 
     // --- 물리 볼륨(Docs/Design/EngineRuntime 35.14절 — UE USceneComponent PhysicsVolume) ---
 
@@ -461,14 +564,25 @@ public:
 
     // 에디터에서 이 컴포넌트나 소유 Actor를 골랐을 때 더 그릴 선을 넣는다(UE
     // FComponentVisualizer::DrawVisualization). 기본은 아무것도 넣지 않는다. 범위가 눈에 보이지
-    // 않는 컴포넌트가 재정의한다. 아이콘이 있는 컴포넌트에만, 고른 동안 프레임마다 불린다. 선은
-    // world 공간이고, 눌러서 고를 수 없다.
+    // 않는 컴포넌트가 재정의한다. 아이콘이 있거나 HasEditorSelectionLines가 참인 컴포넌트에만, 고른
+    // 동안 프레임마다 불린다. 선은 world 공간이고, 눌러서 고를 수 없다. 물체에 가리면 안 되는 선은
+    // ShapeLine::isForeground로 넣는다.
     //
     // 사용 예:
     //   void AppendEditorSelectionLines(ShapeLineList& lines) const noexcept override {
     //       lines.AddSphere(WorldLocation(), ShapeAxes{}, radius, Color::Yellow());
     //   }
     virtual void AppendEditorSelectionLines(ShapeLineList& lines) const noexcept;
+
+    // 아이콘이 없어도 고르면 AppendEditorSelectionLines의 선을 그리는지다. 기본은 거짓이다. 아이콘
+    // 없이 선만 있는 컴포넌트가 참으로 재정의한다. 값은 타입마다 고정이어야 한다.
+    virtual bool HasEditorSelectionLines() const noexcept {
+        return false;
+    }
+
+    // 고른 동안 AppendEditorSelectionLines가 불리는 컴포넌트인지다: 아이콘이 있거나
+    // HasEditorSelectionLines가 참이다.
+    bool ShowsEditorSelectionLines() const noexcept;
 #endif
 
 private:
@@ -483,9 +597,13 @@ private:
     // 레벨 쿠커가 편입하지 않은 사본의 자리와 부착을 고친다(World/LevelEmbed.h).
     friend struct detail::LevelStripAccess;
 
-    // 파괴 직전에 World가 부른다(등록 여부·파생 재정의와 무관). 부모에서 떼고 자식들을 루트로
-    // 만든다(자식의 상대 Transform 유지, 월드 행렬은 다시 계산).
+    // 파괴 직전에 World가 부른다(등록 여부·파생 재정의와 무관). 부모에서 떼고, 남아 있는 자식들을
+    // 루트로 만든다(자식의 상대 Transform 유지, 월드 행렬은 다시 계산). 살아남을 자식은
+    // World::RehomeChildren이 먼저 옮겼으므로 여기 남은 것은 함께 없어진다.
     void DetachForDestroy() noexcept;
+    // 부모가 없어진다. 월드 자리를 지키며 newParent에(null이거나 붙일 수 없으면 루트로) 옮긴다.
+    // Mobility를 검사하지 않는다. 떼기는 메모리가 들지 않으므로 언제나 옛 부모에서 떨어진다.
+    void LeaveDestroyedParent(ObjectHandle newParent) noexcept;
 
 protected:
     // 재생성 뒤 native handle 옮기기(ScriptRuntime 31장 32.65절 c5d2-D2 표).
@@ -508,6 +626,25 @@ protected:
 
     // 가시성(visible·hiddenInGame)이 바뀌었다.
     virtual void OnVisibilityChanged() noexcept {
+    }
+
+    // 서버가 위치를 정하는 까닭(루트라서, 배치를 받아서) 가운데 하나가 바뀌었다. IsMovedByServer는
+    // 그대로일 수 있다. 물리 body를 가진 파생이 운동 종류를 다시 정한다. 떼기 통지가 나갈 수 있다.
+    virtual void OnMovedByServerChanged() noexcept {
+    }
+
+    // 서버에서 받은 용접 여부다(ApplyReceivedPlacement의 끝). 물리 body를 가진 파생이 따른다.
+    virtual void ApplyReceivedWeld(bool welded) noexcept {
+        (void)welded;
+    }
+
+    // 용접이 바뀐 뒤 부른다. 자리는 그대로지만 배치와 함께 보낸다. 추적하는 루트면 소유 Actor를,
+    // 추적하는 component면 자기를 움직인 것으로 적는다.
+    void MarkWeldChanged() noexcept;
+
+    // 생성자에서 SetReplicateTransform의 클래스 기본값을 정한다(통지 없이).
+    void InitializeReplicateTransform(bool replicated) noexcept {
+        replicateTransform_ = replicated;
     }
 
     // 부모에서 떼기 직전(Detach, 다른 부모에 붙이기 — 링크를 바꾸기 전)에 불린다(UE
@@ -555,6 +692,13 @@ protected:
         return false;
     }
 
+    // 에셋을 읽은 뒤 TryLocalBounds가 낼 값을 source에 물어 채우고 참이다(기본 거짓). 에셋을
+    // 기다리지 않거나, 읽은 뒤에도 TryLocalBounds가 거짓이거나, source가 모르면 거짓이다.
+    virtual bool TryLocalBoundsFromAssets(ComponentAssetBoundsSource&,
+                                          ComponentBounds&) const noexcept {
+        return false;
+    }
+
     // TryLocalBounds를 옮길 때의 구 반지름 규칙이다(기본 TransformedSphere — 스플라인은 BoxExtent).
     virtual BoundsSphereRule LocalBoundsSphereRule() const noexcept {
         return BoundsSphereRule::TransformedSphere;
@@ -576,10 +720,16 @@ protected:
     }
 
     // 캐시한 bounds를 버린다(다음 Bounds()가 CalcBounds를 다시 부른다 — UE UpdateBounds). 기하
-    // 데이터(Shape 크기 등)가 바뀐 setter가 부른다.
-    void InvalidateBounds() noexcept {
+    // 데이터(Shape 크기 등)가 바뀐 setter가 부른다. 물을 때 기하를 다시 만드는 component가 부를 수
+    // 있게 const다.
+    void InvalidateBounds() const noexcept {
         boundsDirty_ = true;
     }
+
+    // 미룬 편집 효과 중 이 클래스 몫(EditEffect Transform·AbsoluteFlags·Visibility·Geometry
+    // 비트)을 지금 한다. 실행 중 API는 setter 직후, 편집·undo는 World::FlushDeferredEditEffects가
+    // 부른다. 파생은 자기 비트를 더하고 기반을 부른다.
+    void ApplyEditEffects(uint16 effects) noexcept override;
 
     // 게임 World에서 초기화가 끝났는지다: 등록되어 있고 World가 Game·Tryout이며 소유 Actor가
     // Initialized 이후다(23.3절 이동 검사와 같은 조건 — Spawn·OnAwake 안에서는 거짓).
@@ -646,11 +796,37 @@ private:
     void PropagateTransformUpdated() noexcept;
     // 링크만 바꾼다(검사·규칙 계산 뒤).
     Result<void> LinkParent(ObjectHandle parent, StringView socket) noexcept;
+    // current(월드 값)를 지키는, target(새 부모 socket의 월드 값) 아래의 상대 값이다. rules가
+    // KeepWorld인 성분만 바꾼다. 부모 scale에 0이 있어 나타낼 수 없으면 InvalidArgument다.
+    Result<Transform> KeepWorldRelative(const Transform& current, const Transform& target,
+                                        const AttachmentRules& rules) const noexcept;
     void ApplyVisibility(bool visible, bool hidden, bool setVisible, bool propagate) noexcept;
     // 가시성이 바뀐 뒤의 효과(Render 상태 dirty·OnVisibilityChanged)다.
     void NotifyVisibilityChanged() noexcept;
 
-    void MarkDirty() noexcept;
+    // 자기 배치(상대 변환, 부모, socket, 절대 플래그)를 쓴 뒤 부른다. 추적하면 적고, 자기와 자손의
+    // 월드 행렬을 다시 계산하게 한다.
+    void MarkDirty() noexcept {
+        if (placementTracking_ != ActorTransformTracking::None ||
+            TransformTracking() != ComponentTransformTracking::None || IsMovedByServer()) {
+            OnPlacementMarked(false);
+        }
+
+        InvalidateWorld();
+    }
+
+    // 자기와 자손의 월드 행렬을 다시 계산하게 한다. 부모가 바뀐 것을 전할 때는 이것만 부른다.
+    void InvalidateWorld() noexcept;
+    // 배치가 바뀐 것을 World에 적는다(SceneComponentPlacement.cpp). fromParent면 부모가 움직였다.
+    void OnPlacementMarked(bool fromParent) noexcept;
+    // 배치를 추적하는 루트면 소유 Actor를 움직인 것으로 적는다(World::MarkActorMoved).
+    void MarkOwnerMoved() noexcept;
+    // reason은 아래 두 까닭 가운데 하나다. 바뀌면 OnMovedByServerChanged를 부른다.
+    void SetMovedByServer(bool& reason, bool moved) noexcept;
+    // 부모와의 링크를 끊는다. 상대 변환은 그대로다. 부모가 있을 때만 부른다.
+    void UnlinkParent() noexcept;
+    // 링크를 바꾼 뒤 상대 변환을 쓰고 알린다. 앵커는 앞 부모의 것이라 버린다.
+    void WritePlacement(const Transform& relative) noexcept;
     // 묶은 이동 갱신 범위 기록(11.3.2절)이다. Begin은 새 깊이(실패하면 0)를 돌려주고 serial에 범위
     // 번호를 쓴다. 나머지는 (깊이, 번호)가 지금 기록과 맞을 때만 그 기록을 쓴다.
     usize BeginScopedMovement(uint64& serial) noexcept;
@@ -664,6 +840,8 @@ private:
     TeleportMode ScopedMovementTeleport(usize depth, uint64 serial) const noexcept;
     // 깊이 depth 기록이 있고 번호가 serial인지다(파괴가 비웠거나 같은 깊이에 새 범위면 거짓).
     bool ScopedMovementMatches(usize depth, uint64 serial) const noexcept;
+    // CalcBounds에 넘기는 월드 Transform이다. TRS로 나눌 수 없으면 위치만 든다.
+    Transform BoundsTransform() const noexcept;
     // 월드 위치·회전·scale 성분이다(범위 시작 값과 비교하는 UE FTransform).
     Transform WorldTransformComponents() const noexcept;
     // 월드 transform 성분이 initial과 SmallNumber 안에서 다른지다(UE FTransform::Equals).
@@ -677,10 +855,10 @@ private:
     void OnRelativeTransformAssigned() noexcept;
     void OnAbsoluteAssigned() noexcept;
     void OnVisibilityAssigned() noexcept;
-    // 미룬 편집 효과 중 이 클래스 몫(EditEffect Transform·AbsoluteFlags·Visibility·Geometry
-    // 비트)을 지금 한다. 실행 중 API는 setter 직후, 편집·undo는
-    // World::FlushDeferredEditEffects가 부른다.
-    void ApplyEditEffects(uint8 effects) noexcept;
+    void OnReplicateTransformAssigned() noexcept {
+        OnReplicationAssigned();
+    }
+
 #if ROCKS_WITH_EDITOR_DATA
     // 편집 경로의 상태 검사다(WorldEditing 3.1절 5항): Tryout·게임 World에서 시작한 Static·
     // Stationary Component의 변환·절대 플래그 편집을 거부한다(편집 World는 허용 — CheckMovable과
@@ -766,6 +944,13 @@ private:
         Help = "Hide the component in game worlds while keeping it visible in the editor.")
     bool hiddenInGame_ = false;
     ROCKS_SETTER(AssignHiddenInGame, hiddenInGame_)
+    // 배치의 복제 설정이다(설정 자체는 복제하지 않는다). 실행 중 API는 SetReplicateTransform이다.
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnReplicateTransformAssigned",
+                   Name = "replicateTransform", ScriptReadOnly, Edit, Advanced,
+                   Category = "Replication", DisplayName = "Replicate Component Movement",
+                   Help = "Sends the location and rotation of the component while it replicates.")
+    bool replicateTransform_ = true;
+    ROCKS_SETTER(AssignReplicateTransform, replicateTransform_)
     ROCKS_NATIVE() Vec3d velocity_;
     // 물리 볼륨 추적(35.14절)이다. 볼륨은 영속하지 않는다(UE Transient weak pointer).
     ROCKS_PROPERTY(Name = "shouldUpdatePhysicsVolume", Edit, Advanced, Category = "Physics",
@@ -779,6 +964,17 @@ private:
     ROCKS_NATIVE() Array<ScopedMovementRecord> scopedMovements_;
     // 마지막으로 연 범위 번호다(11.3.2절).
     ROCKS_NATIVE() uint64 scopedMovementSerial_ = 0;
+    // 정리가 시작돼 자식을 더 받지 않는다(World::RehomeChildren). LinkParent가 Destroyed로
+    // 거부한다.
+    ROCKS_NATIVE() bool closedToChildren_ = false;
+    // 이 component가 추적하는 Actor의 루트일 때만 None이 아니다(World::TrackActorTransform).
+    ROCKS_NATIVE() ActorTransformTracking placementTracking_ = ActorTransformTracking::None;
+    // 서버가 위치를 정하는 까닭이다. 서버가 옮기는 Actor의 루트라서와, 자기 배치를 받아서다. 따로
+    // 켜지고 꺼지므로 하나로 합치지 않는다.
+    ROCKS_NATIVE() bool rootMovedByServer_ = false;
+    ROCKS_NATIVE() bool partMovedByServer_ = false;
+    // 엔진이 서버의 뜻대로 옮기는 중이다.
+    ROCKS_NATIVE() bool placedByEngine_ = false;
 };
 
 } // namespace rocks

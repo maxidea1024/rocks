@@ -20,14 +20,14 @@ constexpr StringView AssetKindMenuOwnerName = "AssetKinds";
 } // namespace
 
 AssetKindRegistry::AssetKindRegistry(Allocator& allocator, TypeRegistry* types) noexcept
-    : allocator_(allocator), entries_(allocator), types_(types) {
+    : allocator_(allocator), entries_(allocator), creations_(allocator), types_(types) {
 }
 
 AssetKindRegistry::~AssetKindRegistry() noexcept {
-    if (!entries_.IsEmpty() || fallbackHandle_ != 0) {
+    const usize held = entries_.Size() + creations_.Size() + (fallbackHandle_ != 0 ? 1 : 0);
+    if (held != 0) {
         Log::Error(LogEditorFramework,
-                   "The asset kind registry ended with {Count} registrations still held",
-                   entries_.Size() + (fallbackHandle_ != 0 ? 1 : 0));
+                   "The asset kind registry ended with {Count} registrations still held", held);
     }
 
     if (menus_ != nullptr) {
@@ -92,7 +92,7 @@ TypeId AssetKindRegistry::CommonKindType(Span<const TypeId> types) const noexcep
 }
 
 Result<AssetKindToken> AssetKindRegistry::Register(AssetKindDesc&& desc) noexcept {
-    if (desc.type == TypeId{} || desc.displayName.IsEmpty()) {
+    if (desc.type == TypeId{} || desc.displayName.IsEmpty() || desc.placement.IsPartial()) {
         return Result<AssetKindToken>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -187,6 +187,32 @@ Result<AssetId> AssetKindRegistry::Create(const AssetCreateArgs& args) noexcept 
     return kind->create.Execute(args);
 }
 
+Result<AssetKindToken> AssetKindRegistry::RegisterCreation(AssetCreationDesc&& desc) noexcept {
+    if (desc.type == TypeId{} || desc.displayName.IsEmpty() || desc.defaultName.IsEmpty() ||
+        !desc.create.IsBound()) {
+        return Result<AssetKindToken>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const uint64 handle = nextHandle_++;
+    Creation creation{.id = handle, .desc = Move(desc)};
+    if (auto pushed = creations_.TryPushBack(Move(creation)); !pushed) {
+        return Result<AssetKindToken>::Failure(pushed.Error());
+    }
+
+    ++revision_;
+    return Result<AssetKindToken>::Success(AssetKindToken(*this, handle));
+}
+
+const AssetKindRegistry::Creation* AssetKindRegistry::FindCreation(uint64 id) const noexcept {
+    for (const Creation& creation : creations_) {
+        if (creation.id == id) {
+            return &creation;
+        }
+    }
+
+    return nullptr;
+}
+
 bool AssetKindRegistry::CanOpen(TypeId type) const noexcept {
     return OpenerFor(type) != nullptr;
 }
@@ -205,6 +231,11 @@ const AssetPreview* AssetKindRegistry::Preview(TypeId type) const noexcept {
     return kind != nullptr && kind->preview.IsBound() ? &kind->preview : nullptr;
 }
 
+const AssetPlacement* AssetKindRegistry::Placement(TypeId type) const noexcept {
+    const AssetKindDesc* kind = Find(type);
+    return kind != nullptr && kind->placement.IsSet() ? &kind->placement : nullptr;
+}
+
 void AssetKindRegistry::Release(uint64 handle) noexcept {
     if (handle != 0 && handle == fallbackHandle_) {
         fallback_ = {};
@@ -212,6 +243,14 @@ void AssetKindRegistry::Release(uint64 handle) noexcept {
         fallbackHandle_ = 0;
         ++revision_;
         return;
+    }
+
+    for (usize at = 0; at < creations_.Size(); ++at) {
+        if (creations_[at].id == handle) {
+            (void)creations_.TryRemoveAt(at);
+            ++revision_;
+            return;
+        }
     }
 
     for (usize at = 0; at < entries_.Size(); ++at) {

@@ -154,6 +154,12 @@ struct GraphCookScene {
             node.id = Guid{GraphCookNodeHigh, low};
             node.type = Intern(type);
             node.typeSchemaVersion = SoundDocumentNodeVersion;
+            // Clip Player는 속성 Record가 있어야 한다(3.65.2절).
+            if (type.StartsWith("Sound.ClipPlayer.") &&
+                !node.properties.bytes.TryAppend(Save(SoundClipPlayerProperties{}).View())) {
+                return false;
+            }
+
             return main.nodes.TryPushBack(Move(node)).IsOk();
         };
 
@@ -232,7 +238,7 @@ struct GraphCookScene {
     // graph의 Clip Player가 clip을 재생하게 한다(배열은 그대로 둔다).
     bool SetClip(AssetId clip) noexcept {
         SoundPinValue value(editor->ObjectAllocator());
-        value.clipAsset = clip.value;
+        value.clipAsset = clip;
         return WithGraph([&](SoundGraph& target) noexcept {
             return SetDefault(target.document, 1, "Clip", value);
         });
@@ -295,7 +301,7 @@ struct GraphCookScene {
     Array<uint8> CallRecord(AssetId target) noexcept {
         Allocator& objectAllocator = editor->ObjectAllocator();
         SoundPatchProperties properties(objectAllocator);
-        properties.patch = target.value;
+        properties.patch = target;
         SoundPatchPin in(objectAllocator);
         SoundPatchPin out(objectAllocator);
         in.type = static_cast<int32>(SoundPinType::Audio);
@@ -372,7 +378,7 @@ struct GraphCookScene {
                                   NameRecord("Out", false)) &&
                           AddEdge(main, 1, "Value", 2, "In") && AddEdge(main, 2, "Out", 3, "Value");
                 for (usize index = 0; ok && index < calls.Size(); ++index) {
-                    bare.patch = calls[index].value;
+                    bare.patch = calls[index];
                     ok = AddNode(main, objectAllocator, 4 + index, "Sound.Patch", Save(bare));
                 }
 
@@ -398,11 +404,12 @@ struct GraphCookScene {
 
         const Array<uint8> none(allocator);
         const Array<uint8> call = CallRecord(patchAsset);
-        return !call.IsEmpty() &&
+        const Array<uint8> player = Save(SoundClipPlayerProperties{});
+        return !call.IsEmpty() && !player.IsEmpty() &&
                Fill(borrowed.Value().Get().Value()->document,
                     [&](nodegraph::Graph& main, Allocator& objectAllocator) noexcept {
                         return AddNode(main, objectAllocator, 1, "Sound.OnPlay", none) &&
-                               AddNode(main, objectAllocator, 2, "Sound.ClipPlayer.Mono", none) &&
+                               AddNode(main, objectAllocator, 2, "Sound.ClipPlayer.Mono", player) &&
                                AddNode(main, objectAllocator, 3, "Sound.Patch", call) &&
                                AddNode(main, objectAllocator, 4, "Sound.Output.Mono", none) &&
                                AddEdge(main, 1, "On Play", 2, "Play") &&
@@ -725,10 +732,10 @@ TEST(SoundGraphCook_ReferencesOutOfSync) {
     // 출력에 이어지지 않은 노드는 컴파일이 지우므로 그 참조는 배열에 없어도 쿠킹된다.
     REQUIRE(scene.SetClip(AssetId{}));
     SoundPinValue unused(scene.editor->ObjectAllocator());
-    unused.clipAsset = clipAsset.value;
+    unused.clipAsset = clipAsset;
     REQUIRE(scene.WithGraph([&](SoundGraph& target) noexcept {
         return scene.AddNode(target.document.graphs[0], target.document.graphs.GetAllocator(), 9,
-                             "Sound.ClipPlayer.Mono", Array<uint8>(scene.allocator)) &&
+                             "Sound.ClipPlayer.Mono", scene.Save(SoundClipPlayerProperties{})) &&
                scene.SetDefault(target.document, 3, "Clip", unused);
     }));
     GraphCookOut pruned(scene.allocator);
@@ -794,17 +801,17 @@ TEST(SoundGraphCook_SyncsEveryTable) {
             scene.editor->ResolveForWrite<SoundGraphPatch>(scene.EditorAccess(), scene.inner);
         REQUIRE(borrowed && borrowed.Value().Get());
         SoundPinValue value(scene.editor->ObjectAllocator());
-        value.clipAsset = GraphCookAssetId(61).value;
+        value.clipAsset = GraphCookAssetId(61);
         REQUIRE(scene.SetDefault(borrowed.Value().Get().Value()->document, 1, "Gain", value));
     }
 
     SoundPinValue bankValue(scene.editor->ObjectAllocator());
-    bankValue.waveTableBankAsset = GraphCookAssetId(62).value;
+    bankValue.waveTableBankAsset = GraphCookAssetId(62);
     SoundMixModulatorsProperties mix;
-    mix.firstAsset = GraphCookAssetId(63).value;
-    mix.parameterAsset = GraphCookAssetId(64).value;
+    mix.firstAsset = GraphCookAssetId(63);
+    mix.parameterAsset = GraphCookAssetId(64);
     SoundSignalBusProperties write;
-    write.busAsset = GraphCookAssetId(65).value;
+    write.busAsset = GraphCookAssetId(65);
     const Array<uint8> mixBytes = scene.Save(mix);
     const Array<uint8> busBytes = scene.Save(write);
     REQUIRE(!mixBytes.IsEmpty() && !busBytes.IsEmpty());

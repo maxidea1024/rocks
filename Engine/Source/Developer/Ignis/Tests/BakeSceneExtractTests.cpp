@@ -10,6 +10,7 @@
 #include <AssetDatabase/AssetDatabaseLock.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <ContentHashing/DeriveGuid.h>
 #include <Core/Math/Float16.h>
@@ -769,7 +770,8 @@ TEST(BakeSceneExtract_VolumeAndLightFunctionDiagnostics) {
 }
 
 // 14.8.7절 메시 원본: 색인에 없는 메시 id는 IGN032 detail 1(Blocked, 그 인스턴스 없음), 원본 LOD가
-// 모두 빈 메시는 IGN032 detail 2다. packages null은 InvalidArgument다.
+// 모두 빈 메시는 IGN032 detail 2다. LOD가 하나도 없는 메시는 진단 없이 빠진다. packages null은
+// InvalidArgument다.
 TEST(BakeSceneExtract_MeshSourceDiagnostics) {
     {
         Fixture fixture;
@@ -811,6 +813,23 @@ TEST(BakeSceneExtract_MeshSourceDiagnostics) {
             FindCode(result, IgnisDiagnosticCode::MeshSourceUnavailable);
         REQUIRE(unavailable != nullptr);
         CHECK(unavailable->detail == 2);
+        CHECK(result.scene.instances.IsEmpty());
+    }
+
+    {
+        Fixture fixture;
+        REQUIRE(fixture.ready);
+        BakeTestMeshSpec spec;
+        spec.sourceLods = 0;
+        auto made = MakeBakeTestMesh(fixture.set, Seed, spec);
+        REQUIRE(static_cast<bool>(made));
+        fixture.mesh = made.Value();
+        REQUIRE(fixture.BuildIn(fixture.scene, CornellBoxOptions{}));
+        BakeExtractResult result;
+        REQUIRE(fixture.Extract(result).IsOk());
+        PrintDiagnostics(result);
+        CHECK(result.status != BakeExtractStatus::Blocked);
+        CHECK(CountCode(result, IgnisDiagnosticCode::MeshSourceUnavailable) == 0);
         CHECK(result.scene.instances.IsEmpty());
     }
 
@@ -1189,6 +1208,38 @@ TEST(BakeSceneExtract_StandaloneInstancesHaveNoOwner) {
         }
     }
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+// 끌어 놓기의 미리보기 Actor는 굽지 않는다(RocksStrata 42.10절 6). 같은 Actor를 미리보기가 아니게
+// 놓으면 하나 는다.
+TEST(BakeSceneExtract_SkipsEditorPreview) {
+    for (const bool preview : {true, false}) {
+        Fixture fixture;
+        REQUIRE(fixture.ready);
+        REQUIRE(fixture.Build());
+        SpawnParams params = SpawnParams::At(
+            Transform(Quatd::Identity(), Vec3d(0.0, 0.0, 0.0), Vec3d(50.0, 50.0, 50.0)),
+            fixture.scene.level);
+        params.editorPreview = preview;
+        auto actor = fixture.GetWorld().SpawnActor<StaticMeshActor>(params);
+        REQUIRE(actor);
+        auto component = fixture.GetWorld().With<StaticMeshActor>(
+            actor.Value(),
+            [](StaticMeshActor& value) noexcept { return value.StaticMeshComponentHandle(); });
+        REQUIRE(component);
+        SoftObjectRef<StaticMesh> mesh(fixture.env.allocator);
+        REQUIRE(mesh.TryAssign(fixture.mesh, ""));
+        REQUIRE(fixture.Edit<StaticMeshComponent>(component.Value(),
+                                                  [&](StaticMeshComponent& value) noexcept {
+                                                      value.SetMobility(ComponentMobility::Static);
+                                                      return value.SetStaticMesh(mesh);
+                                                  }));
+        BakeExtractResult result;
+        REQUIRE(fixture.Extract(result));
+        CHECK(result.scene.instances.Size() == CornellInstances + (preview ? 0u : 1u));
+    }
+}
+#endif
 
 // 14.8.7절 변환·UV: 거울 변환(축척 −1) 인스턴스는 NegativeDeterminant이고, useFullPrecisionUVs가
 // 거짓(기본)이면 담긴 라이트맵 UV가 half로 나타낼 수 있는 값이다.
@@ -2500,6 +2551,28 @@ TEST(BakeSceneExtract_IsmOccluders) {
 
     // 멀리 둔 인스턴스로 경계 상자가 +X로 넓어져 원점이 움직인다.
     CHECK(result.scene.origin.x > baseline.scene.origin.x);
+}
+
+// 저장하지 않는 Actor(지형의 grass)는 인스턴스에도 원점에도 진단에도 들지 않는다.
+TEST(BakeSceneExtract_SkipsTransientActors) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    REQUIRE(fixture.Build());
+    BakeExtractResult baseline;
+    REQUIRE(fixture.Extract(baseline).IsOk());
+
+    Transform instances[IsmInstanceCount];
+    IsmTransforms(instances);
+    const ObjectHandle grass =
+        fixture.SpawnIsm(fixture.scene.level, IsmLocation, IsmSpan(instances),
+                         ComponentMobility::Static, Vec3d::One(), {}, true);
+    REQUIRE(!grass.IsNull());
+    BakeExtractResult result;
+    REQUIRE(fixture.Extract(result).IsOk());
+    CHECK(result.status == BakeExtractStatus::Ok);
+    CHECK(result.scene.instances.Size() == CornellInstances);
+    CHECK(result.scene.origin == baseline.scene.origin);
+    CHECK(result.diagnostics.Size() == baseline.diagnostics.Size());
 }
 
 // 14.8.7절 IG3e1: 행렬식은 인스턴스 world 행렬로 정한다(컴포넌트 −1 × 인스턴스 −1은 거울 아님),

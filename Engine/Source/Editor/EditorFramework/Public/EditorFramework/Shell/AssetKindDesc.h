@@ -2,6 +2,7 @@
 
 #include <EditorFramework/Shell/AssetCategory.h>
 #include <EditorFramework/Shell/AssetCreateArgs.h>
+#include <EditorFramework/Shell/AssetPlacement.h>
 #include <EditorFramework/Shell/AssetPreview.h>
 
 #include <Core/Delegate.h>
@@ -33,7 +34,11 @@ using AssetCreator = Delegate<Result<AssetId>(const AssetCreateArgs&)>;
 //   않는다).
 // - createMenu: 만들기 메뉴에서 범주 아래에 한 겹 더 두는 하위 메뉴의 이름이다(33.12절 9 — UE
 //   FAssetCategoryPath의 하위 범주). 같은 이름끼리 모인다. 비면 범주에 바로 보인다.
+// - createSection: 만들기 메뉴에서 이 이름의 머리글 아래에 모은다(33.12절 11 — UE
+//   ECategoryMenuType::Section). 비면 머리글 없는 앞 묶음이다. createMenu가 있으면 보지 않는다.
 // - preview: 열지 않고 틀어 보는 방법(없어도 된다 — 파생 타입은 가장 가까운 종류의 것을 쓴다).
+// - placement: 레벨 viewport에 끌어 놓을 때 만들 Actor(없어도 된다 — 파생 타입은 가장 가까운 종류의
+//   것을 쓴다).
 // - lease: 등록한 모듈의 코드 lease다(등록이 남은 동안 함수 코드를 보존한다 — 셸 자신은 비워도
 //   된다).
 //
@@ -47,7 +52,9 @@ struct AssetKindDesc {
     AssetOpener open{};
     AssetCreator create{};
     Text createMenu{};
+    Text createSection{};
     AssetPreview preview{};
+    AssetPlacement placement{};
     ModuleLease lease{};
 };
 

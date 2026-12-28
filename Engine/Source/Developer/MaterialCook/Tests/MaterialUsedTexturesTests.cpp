@@ -13,7 +13,7 @@ namespace {
 
 constexpr uint64 TwinIdValue = 0xb20;
 constexpr uint64 OtherIdValue = 0xb21;
-constexpr uint64 ParentIdValue = 0xb22;
+constexpr uint64 TexturedParentIdValue = 0xb22;
 constexpr uint64 ChildIdValue = 0xb23;
 constexpr uint64 UsedFunctionIdValue = 0xb24;
 constexpr uint64 VolumeIdValue = 0xb25;
@@ -33,7 +33,7 @@ struct UsedScene : ProcessorScene {
     UsedScene() noexcept : catalog(env.allocator, *env.source->Names()), used(env.allocator) {
         ready = ready && catalog.Initialize().IsOk() && Add<Texture2D>(TwinIdValue, twin) &&
                 Add<Texture2D>(OtherIdValue, other) &&
-                Add<MaterialInstance>(ParentIdValue, parent) &&
+                Add<MaterialInstance>(TexturedParentIdValue, parent) &&
                 Add<MaterialInstance>(ChildIdValue, child) &&
                 Add<MaterialFunction>(UsedFunctionIdValue, function) &&
                 Add<StaticSparseVolumeTexture>(VolumeIdValue, volume) &&
@@ -178,8 +178,8 @@ struct UsedScene : ProcessorScene {
     }
 
     Result<bool> Collect(ObjectHandle target) noexcept {
-        const MaterialCookGatherContext gather{env.source.Get(), env.source->OwnerAccess(),
-                                               &opener};
+        const MaterialCookGatherContext gather{env.source.Get(), env.source->OwnerAccess(), &opener,
+                                               &catalog.Nodes()};
         return CollectMaterialUsedTextures(gather, catalog.Catalog(), target, used);
     }
 
@@ -380,17 +380,17 @@ TEST(MaterialCook_UsedTexturesLayers) {
     REQUIRE(asset_test::WithBorrow<MaterialInstance>(
         registry, scene.child, [&](MaterialInstance& value) noexcept {
             value.overridesLayerStack = true;
-            auto at = registry.AddElement(access, scene.child, value.layerStack.layers);
+            auto at = registry.AddElement(access, scene.child, value.layers);
             if (!at) {
                 return false;
             }
 
-            MaterialLayerEntry& entry = value.layerStack.layers[at.Value()];
+            MaterialLayerEntry& entry = value.layers[at.Value()];
             entry.layerId = UsedLayerId;
             entry.linkState = MaterialLayerLinkState::UnlinkedFromParent;
             return registry
-                .SetElementReference(access, scene.child, value.layerStack.layers, at.Value(),
-                                     entry.layer, own)
+                .SetElementReference(access, scene.child, value.layers, at.Value(), entry.layer,
+                                     own)
                 .IsOk();
         }));
     CHECK(scene.Uses(scene.child, scene.other));
@@ -440,7 +440,8 @@ TEST(MaterialCook_UsedTexturesFailures) {
     CHECK(scene.Collect(ObjectHandle{}).Error() == ErrorCode::InvalidArgument);
     CHECK(scene.used.IsEmpty());
     CHECK(scene.Collect(scene.brick).Error() == ErrorCode::TypeMismatch);
-    MaterialCookGatherContext closed{&registry, registry.OwnerAccess(), nullptr};
+    MaterialCookGatherContext closed{&registry, registry.OwnerAccess(), nullptr,
+                                     &scene.catalog.Nodes()};
     CHECK(CollectMaterialUsedTextures(closed, scene.catalog.Catalog(), scene.material, scene.used)
               .Error() == ErrorCode::InvalidArgument);
 

@@ -417,7 +417,7 @@ TEST(StaticLightingWorld_RegistryReloadsWhileOthersPrepare) {
     REQUIRE((scene.rig.Settle() && registry.IsRegistered(level)));
     LitVersion unrelated;
     REQUIRE((unrelated.Write(SpecOf(LitCId, 9)) && scene.SaveFiles(unrelated.scene)));
-    scene.preparer.Hold(FixedId(LitCId));
+    scene.preparer.held = FixedId(LitCId);
     AssetRequest request;
     request.id = FixedId(LitCId);
     auto cooking = scene.rig.manager->RequestAsset(request);
@@ -435,7 +435,7 @@ TEST(StaticLightingWorld_RegistryReloadsWhileOthersPrepare) {
            !registry.FindInstance(LitKey(1), 0).IsFound()));
     CHECK((changes.count == 2u && scene.rig.manager->PendingRefreshes() == 1u));
 
-    scene.preparer.Hold(AssetId{});
+    scene.preparer.held = AssetId{};
     REQUIRE(scene.SettleChanges());
     CHECK((registry.IsRegistered(level) && registry.FindInstance(LitKey(2), 0).IsFound()));
     CHECK((changes.count == 2u && registry.Stats().failed == 0u));

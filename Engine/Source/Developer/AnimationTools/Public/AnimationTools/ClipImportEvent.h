@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Animation/AnimationClip.h>
+#include <Animation/Composition/AnimationLinkMethod.h>
 #include <Base/Types.h>
 #include <Core/Text/StringView.h>
 
@@ -24,6 +25,10 @@ struct ClipImportEvent {
     int32 filterLod = 0;
     // 즉시 이벤트다(ClipEvent::immediate — 컴포지션만 받는다).
     bool immediate = false;
+    // 편집할 때 세그먼트를 따라가는 방법과 그 세그먼트가 있는 슬롯이다(컴포지션만 쓴다 —
+    // AnimationComposition 13.4.3절). 슬롯이 비어 있으면 첫 트랙이다.
+    AnimationLinkMethod linkMethod = AnimationLinkMethod::Absolute;
+    StringView linkSlot{};
 };
 
 } // namespace rocks

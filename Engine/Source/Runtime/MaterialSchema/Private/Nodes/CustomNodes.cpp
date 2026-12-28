@@ -1,6 +1,7 @@
 #include "MaterialBuiltinNodes.h"
 
 #include "MaterialDynamicPins.h"
+#include "MaterialNodeTitles.h"
 #include <MaterialSchema/Nodes/Custom/CustomHlslProperties.generated.h>
 #include <MaterialSchema/Nodes/Custom/CustomHlslProperties.h>
 #include <MaterialSchema/Nodes/Custom/PerInstanceCustomData3Properties.generated.h>
@@ -36,16 +37,20 @@ constexpr MaterialPinDefinition PerInstanceCustomData3Pins[] = {
 
 constexpr MaterialNodeDefinition CustomDefinitions[] = {
     MaterialNode("Material.CustomHlsl")
+        .Title(&DescriptionTitle)
+        .Preview(MaterialNodePreviewMode::Expanded)
         .Properties(&GeneratedType<CustomHlslProperties>::Schema)
         .TextDefaults(CustomHlslTextDefaults)
         .DynamicPins(&CustomDynamicPins)
         .Menu("Custom Hlsl", "Custom", "Custom", "Custom Hlsl."),
     MaterialNode("Material.PerInstanceCustomData")
+        .Title(&PerInstanceCustomDataTitle)
         .Properties(&GeneratedType<PerInstanceCustomDataProperties>::Schema)
         .Pins(PerInstanceCustomDataPins)
         .Menu("Per Instance Custom Data", "Custom", "Custom", "Per Instance Custom Data.")
         .Features(ToMask(MaterialContextFeature::Primitive)),
     MaterialNode("Material.PerInstanceCustomData3")
+        .Title(&PerInstanceCustomData3Title)
         .Properties(&GeneratedType<PerInstanceCustomData3Properties>::Schema)
         .Pins(PerInstanceCustomData3Pins)
         .Menu("Per Instance Custom Data3", "Custom", "Custom PerInstanceCustomData3Vector",

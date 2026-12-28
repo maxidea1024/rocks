@@ -12,11 +12,15 @@ class World;
 
 namespace rocks::net {
 
+class NetPlacementWriter;
 class NetServerReplication;
 
 // 등록한 객체의 소유 연결을 Owner 사슬에서 찾아 NetServerReplication에 적는다(Docs/Design/
 // GameNetworking 6.23절). 사슬을 따라 올라가 처음 만나는, 연결을 가진 Actor(PlayerController)의
 // 연결이다. World에는 소유물을 찾는 색인이 없으므로 등록한 객체와 그 사슬의 Actor를 트리로 갖는다.
+//
+// 딸린 객체(NetObjectOrigin::companion)의 소유 연결은 붙은 곳에 따라 다르므로 적지 않고, 사슬이
+// 바뀐 것만 placements에 알린다.
 //
 // 모르는 동안에는 소유 연결이 없는 것으로 둔다. 남의 연결로 가는 일은 없다.
 //
@@ -26,7 +30,9 @@ public:
     // 사슬이 이보다 길면 소유 연결이 없는 것으로 친다.
     static constexpr uint32 MaxChain = 64;
 
-    NetOwnerTree(World& world, NetServerReplication& replication) noexcept;
+    // placements는 소유가 바뀐 Actor의 배치를 다시 정하게 한다. null이면 하지 않는다.
+    NetOwnerTree(World& world, NetServerReplication& replication,
+                 NetPlacementWriter* placements = nullptr) noexcept;
     NetOwnerTree(const NetOwnerTree&) = delete;
     NetOwnerTree& operator=(const NetOwnerTree&) = delete;
 
@@ -37,6 +43,10 @@ public:
     void Untrack(ObjectHandle actor) noexcept;
     // TryTrack이 성공한 등록인지다.
     bool Tracks(ObjectHandle actor, NetObjectId object) const noexcept;
+    // actor의 사슬에서 찾은 연결이다. 없거나 모르는 Actor면 0이다.
+    uint32 FindConnection(ObjectHandle actor) noexcept {
+        return ConnectionOf(Find(actor));
+    }
 
     // actor가 connection(0이 아니다)의 것이다. 오류: OutOfMemory(바뀌지 않았다).
     Result<void> TrySetConnection(ObjectHandle actor, uint32 connection) noexcept;
@@ -98,6 +108,7 @@ private:
 
     World& world_;
     NetServerReplication& replication_;
+    NetPlacementWriter* placements_;
     Array<Node> nodes_;
     HashMap<ObjectHandle, uint32> index_;
     // 둘 다 nodes_만큼 자리를 잡아 두므로 넣는 데 실패하지 않는다.

@@ -12,6 +12,7 @@
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/PackageLoad.h>
 #include <AssetRuntime/PackageReader.h>
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/NamePool.h>
@@ -391,6 +392,8 @@ constexpr uint16 HeaderSlotA = 3;
 constexpr uint16 HeaderSlotB = 7;
 constexpr usize HeaderSlotTailBytes = 4 + 2 * 2;
 constexpr usize HeaderPhysicsTailBytes = 4 + 2 * 8 + 8 + 1 + HeaderSlotTailBytes;
+// 마지막 LOD의 섹션 뒤에 오는 삼각형 묶음 구간(형식·시작·크기)과 물리 꼬리의 byte 수다.
+constexpr usize HeaderSectionTailBytes = 4 + 8 + 8 + HeaderPhysicsTailBytes;
 constexpr usize HeaderConvexCountHighByte = 3;
 // LOD 하나의 축소 오차와 그 부호 bit가 있는 byte 자리다(고정부 — 버전·LOD 수·bounds 7 double·경고
 // 수 — 와 경고 하나 뒤).
@@ -407,6 +410,7 @@ TEST(StaticMeshCook_NuggetHeader) {
     lod.vertexCount = 4;
     lod.data.rawBytes = 128;
     lod.positions = MeshRenderStream{3, 0, 48};
+    lod.clusters = MeshRenderStream{MeshRenderStreamNone, 112, 24};
     REQUIRE(lod.texCoords.TryPushBack(MeshRenderStream{14, 80, 32}));
     MeshRenderSection section;
     section.triangleCount = 2;
@@ -450,6 +454,7 @@ TEST(StaticMeshCook_NuggetHeader) {
     CHECK(readPhysics.triangleSlots[0] == HeaderSlotA &&
           readPhysics.triangleSlots[1] == HeaderSlotB);
     CHECK(readWarnings[0].code == AssetDiagnosticCode::MaterialSlotFallback);
+    CHECK(read.lods[0].clusters.offset == 112 && read.lods[0].clusters.byteSize == 24);
     CHECK(read.box.min.z == -3.0 && read.sphereRadius == 4.0 && read.lods[0].vertexCount == 4 &&
           read.lods[0].data.rawBytes == 128 && read.lods[0].texCoords.Size() == 1 &&
           read.lods[0].texCoords[0].offset == 80 && read.lods[0].sections[0].forceOpaque &&
@@ -483,7 +488,7 @@ TEST(StaticMeshCook_NuggetHeader) {
               back.recomputeTangentsVertexMaskChannel == tangent.channel);
     }
 
-    // 손상: 버전(판 1 포함), LOD 수(9), 마지막 byte 더함·뺌, 섹션 접선 부호 5(물리 꼬리 앞 마지막
+    // 손상: 버전(판 1 포함), LOD 수(9), 마지막 byte 더함·뺌, 섹션 접선 부호 5(묶음 구간 앞 마지막
     // byte), 그 앞 섹션 flag 2, convex 수 상한 초과, 삼각형 기대 flag 2, 슬롯 수 상한 초과.
     auto rejects = [&](void (*mutate)(Array<uint8>&) noexcept) noexcept {
         Array<uint8> broken(allocator);
@@ -504,8 +509,8 @@ TEST(StaticMeshCook_NuggetHeader) {
     CHECK(rejects([](Array<uint8>& b) noexcept { b[HeaderDeviationSignByte] |= 0x80; }));
     CHECK(rejects([](Array<uint8>& b) noexcept { (void)b.TryPushBack(0); }));
     CHECK(rejects([](Array<uint8>& b) noexcept { (void)b.TryPopBack(); }));
-    CHECK(rejects([](Array<uint8>& b) noexcept { b[b.Size() - HeaderPhysicsTailBytes - 1] = 5; }));
-    CHECK(rejects([](Array<uint8>& b) noexcept { b[b.Size() - HeaderPhysicsTailBytes - 2] = 2; }));
+    CHECK(rejects([](Array<uint8>& b) noexcept { b[b.Size() - HeaderSectionTailBytes - 1] = 5; }));
+    CHECK(rejects([](Array<uint8>& b) noexcept { b[b.Size() - HeaderSectionTailBytes - 2] = 2; }));
     CHECK(rejects([](Array<uint8>& b) noexcept {
         b[b.Size() - HeaderPhysicsTailBytes + HeaderConvexCountHighByte] = 0xff;
     }));
@@ -1093,6 +1098,64 @@ constexpr double ComplexLod0Scale = 2.0;
 constexpr double ComplexLod1Scale = 4.0;
 
 } // namespace
+
+// 빈 메시(원본 LOD 0개 — 5.5.2절 5): 쿠킹 LOD 없이 성공하고 EmptyMesh 경고 하나다. 단순 충돌은
+// 그대로 쿠킹한다. 적중도 같은 byte·같은 경고이고, LOD가 생기면 키가 바뀐다. 다른 메시의 complex
+// 충돌 원천으로는 쓸 수 없다(InvalidSource, related = 빈 메시).
+TEST(StaticMeshCook_EmptyMesh) {
+    CookScene scene;
+    REQUIRE(scene.ready);
+    StaticMeshCookProcessor processor;
+    REQUIRE(scene.Make(23, 0));
+    // LOD가 없으면 라이트맵 설정을 조정하지 않는다(경고가 하나로 남는다).
+    constexpr int32 LightmapChannel = 3;
+    REQUIRE(scene.Edit([&](StaticMesh& value) noexcept {
+        value.lightMapCoordinateIndex = LightmapChannel;
+        return true;
+    }));
+    const Vec3d corners[] = {Vec3d(-10.0, -10.0, -10.0), Vec3d(10.0, -10.0, -10.0),
+                             Vec3d(0.0, 10.0, -10.0), Vec3d(0.0, 0.0, 10.0)};
+    REQUIRE(scene.AddConvex(Span<const Vec3d>(corners, 4), Transform::Identity()));
+    CookOut out(scene.allocator);
+    Loaded loaded;
+    const StaticMesh* mesh = CookAndLoad(scene, processor, out, loaded);
+    REQUIRE(mesh != nullptr);
+    CHECK(processor.Builds() == 0 && mesh->renderData.lods.IsEmpty());
+    CHECK(mesh->renderData.box.min == Vec3d::Zero() && mesh->renderData.box.max == Vec3d::Zero());
+    CHECK(mesh->renderData.sphereRadius == 0.0);
+    CHECK(mesh->lightMapCoordinateIndex == LightmapChannel);
+    CHECK(out.warnings.Size() == 1 && CountWarnings(out, AssetDiagnosticCode::EmptyMesh) == 1);
+    REQUIRE(mesh->cookedCollision.IsPresent() && mesh->cookedCollision.convexes.Size() == 1);
+    CHECK(!mesh->cookedCollision.convexes[0].IsEmpty() &&
+          mesh->cookedCollision.triangles.IsEmpty());
+
+    NuggetScene nuggets(scene.allocator, "static-mesh-cook-empty");
+    REQUIRE(nuggets.ready);
+    CookOut miss(scene.allocator);
+    REQUIRE(scene.Cook(processor, miss, nuggets.cache.Get()));
+    const ContentHash emptyKey = processor.LastNuggetKey();
+    for (const bool verify : {false, true}) {
+        CookOut hit(scene.allocator);
+        REQUIRE(scene.Cook(processor, hit, nuggets.cache.Get(), verify));
+        CHECK(SameBytes(hit.sink.Bytes(), miss.sink.Bytes()));
+        CHECK(hit.warnings.Size() == 1 && CountWarnings(hit, AssetDiagnosticCode::EmptyMesh) == 1);
+    }
+
+    CHECK(processor.LastNuggetKey() == emptyKey);
+    REQUIRE(scene.Make(23, 1));
+    CookOut filled(scene.allocator);
+    REQUIRE(scene.Cook(processor, filled, nuggets.cache.Get()));
+    CHECK(processor.LastNuggetKey() != emptyKey);
+    CHECK(CountWarnings(filled, AssetDiagnosticCode::EmptyMesh) == 0);
+
+    REQUIRE(scene.MakeOther(24, Span<const double>{}));
+    REQUIRE(scene.SetComplex(scene.otherMesh));
+    SceneDependencies dependencies(scene);
+    CookOut complex(scene.allocator);
+    CHECK(!scene.Cook(processor, complex, nullptr, false, &dependencies));
+    CHECK(complex.failure.code == AssetDiagnosticCode::InvalidSource &&
+          complex.failure.related == scene.otherAsset);
+}
 
 // PhysicsModule 7.1.30절 PH6e5a(UE ComplexCollisionMesh): 다른 패키지 메시를 가리키면 쿠킹 삼각형은
 // 그 메시 충돌 LOD의 삼각형이다(buildScale 2 — 이 메시 LOD가 아니다). 대상의 lodForCollision을

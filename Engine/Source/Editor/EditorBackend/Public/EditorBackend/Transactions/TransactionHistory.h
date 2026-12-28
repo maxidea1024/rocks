@@ -101,7 +101,7 @@ private:
         Guid field{};
         // spares_ 색인 또는 NoSpare(열린 값 단계의 기록).
         usize spare = NoSpare;
-        // 끊은 뒤 owner의 변경 표지다(ObjectRegistry::MutationStamp — 원소 struct 배열의 값 멤버
+        // 끊은 뒤 owner의 변경 마커다(ObjectRegistry::MutationStamp — 원소 struct 배열의 값 멤버
         // 변경은 handle 비교로 드러나지 않는다). 읽지 못했으면 0이다.
         uint64 stamp = 0;
     };
@@ -484,6 +484,19 @@ public:
     // 필드의 오류(필드 이름을 Error 로그에 남긴다), 할당 실패.
     Result<void> CaptureObject(ObjectHandle object, ObjectCapture& capture) noexcept;
 
+    // capture에 뜬 내용을 다른 객체 to에도
+    // 쓴다(Docs/Design/RocksStrata/15-Transactions.ko.md 15.14절 6 — 붙잡은 에셋의 적용한 판을 읽는
+    // 사본). capture는 그대로 되쓰는 데 쓸 수 있다. 실행 취소 기록과 통지는 없으므로 to는 기록하지
+    // 않는 임시 객체여야 한다.
+    //
+    // 오류: 빈 capture·to가 뜬 객체 자신 InvalidArgument, 적용 중·열린 편집 Busy, 타입이 다른 to와
+    // 죽은 객체의 오류, 할당 실패. 실패하면 to와 capture는 그대로다. 되돌리는 일까지 실패하면 Error
+    // 로그를 남기고 capture가 빈다.
+    //
+    // 사용 예:
+    //   if (auto copied = history.CopyCapture(applied, snapshot); !copied) { return copied; }
+    Result<void> CopyCapture(ObjectCapture& capture, ObjectHandle to) noexcept;
+
     // capture를 뜬 객체를 그 내용으로 되쓴다. title의 실행 취소 단계 하나가 되고(undo하면 되쓰기
     // 전으로 돌아간다), 다른 Transaction은 그대로다. 관찰자는 다시 하기처럼 OnUndoApplied(origin
     // Undo)로 받고, 통지는 보통 Transaction처럼 Started·Finalized·HistoryChanged다. 패키지는 뜬 때
@@ -533,6 +546,18 @@ public:
         return depth_ > 0 ? openId_ : 0;
     }
 
+    // 열린 Transaction의 구조 단계들이 새로 만든 객체를 만든 순서로 out 끝에 더한다
+    // (StructuralStep::CreatedObjects). 열린 Transaction이 없으면 아무것도 더하지 않는다. 같은
+    // Transaction에서 만든 뒤 지운 객체도 들어 있으므로 쓰는 쪽이 살아 있는지 본다. undo와 redo로
+    // 되살린 객체와 로드한 객체는 들지 않는다. 실패는 할당 오류이고 out은 일부만 찼을 수 있다.
+    //
+    // 사용 예(닫기 직전에 새 component를 마저 설정한다):
+    //   void OnTransactionClosing(TransactionHistory& history, uint64) noexcept override {
+    //       Array<ObjectHandle> created(allocator);
+    //       if (auto listed = history.AppendCreated(created); listed) { ... }
+    //   }
+    Result<void> AppendCreated(Array<ObjectHandle>& out) const noexcept;
+
     // 편집이 쓰기 전의 값을 기록하지 못한 수(필드마다 하나, 줄지 않는다)와 마지막 까닭이다. 쓰는
     // 함수가 편집 앞뒤의 수를 견줘, undo로 돌릴 수 없는 쓰기를 그만둔다(18.6절 EditFields).
     uint64 RecordFailures() const noexcept {
@@ -561,6 +586,16 @@ public:
     bool HasPackageTracker() const noexcept {
         return tracker_ != nullptr;
     }
+
+    // object가 속한 패키지의 dirty 상태를 state에 두고 참이다. 추적기가 없거나 추적하지 않는
+    // 객체면 거짓이다. 기록하지 않는 변경을 한 쪽이 그 뒤 저장했는지를 저장 수로 안다.
+    //
+    // 사용 예:
+    //   PackageDirtyState state;
+    //   if (history.FindPackageState(component, state) && state.saves == savesAtChange) {
+    //       // 바꾼 뒤 아직 저장하지 않았다.
+    //   }
+    bool FindPackageState(ObjectHandle object, PackageDirtyState& state) noexcept;
 
     // 기록 없는 편집 구간을 연다(Docs/Design/RocksStrata/40-PeerRequests.ko.md 40.17절 2 —
     // UnrecordedEditScope). 열린 동안 Transaction 밖 편집은 Warning 없이 패키지만 dirty로 두고,

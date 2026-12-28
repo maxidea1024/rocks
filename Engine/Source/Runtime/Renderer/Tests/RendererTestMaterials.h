@@ -34,6 +34,8 @@ struct TestMaterialOptions {
     bool usesOpacityMask = false;
     bool usesWpo = false;
     bool usesPdo = false;
+    // 굴절을 쓴다(투명 블렌드일 때 Distortion 항목).
+    bool usesDistortion = false;
     // 인스턴스의 WPO 끄기를 무시한다(53.5절 FU5).
     bool alwaysEvaluatesWpo = false;
     // 반투명이 responsive AA bit를 쓴다(53.8절 FU8).
@@ -80,8 +82,12 @@ struct TestMaterialOptions {
     // toon profile 칸 수다. 같은 배치로 벡터 1에 칸마다의 행과 기본 표지를 담는다(subsurface
     // profile 옵션과 함께 쓰지 않는다).
     uint32 toonProfiles = 0;
+    // specular profile 칸 수다(배치와 제한은 toonProfiles와 같다).
+    uint32 specularProfiles = 0;
     // 상수 첫 벡터가 텍스처 0의 크기(xyz)다(usesTexture와 함께 쓴다).
     bool textureSizeConstant = false;
+    // 엔진 기본 머티리얼로 쿠킹한 것이다.
+    bool engineDefaultMaterial = false;
 };
 
 // 쿠킹 머티리얼 하나(Material의 parameters·artifacts·formatArtifacts)다.
@@ -93,12 +99,14 @@ struct TestMaterial {
         traits.domain = options.domain;
         traits.decalWrites = options.decalWrites;
         traits.isSky = options.isSky;
+        traits.engineDefaultMaterial = options.engineDefaultMaterial;
         traits.blendMode = options.blendMode;
         traits.twoSided = options.twoSided;
         traits.shadingModels = options.shadingModels;
         traits.usesOpacityMask = options.usesOpacityMask;
         traits.usesWpo = options.usesWpo;
         traits.usesPdo = options.usesPdo;
+        traits.usesDistortion = options.usesDistortion;
         traits.alwaysEvaluatesWpo = options.alwaysEvaluatesWpo;
         traits.responsiveAntialiasing = options.responsiveAntialiasing;
         traits.hasPixelAnimation = options.hasPixelAnimation;
@@ -159,21 +167,31 @@ struct TestMaterial {
         artifact.floatVectors = 1;
         ready = ready && artifact.program.TryPushBack(constant).IsOk() &&
                 artifact.constants.TryPushBack(slot).IsOk();
-        const bool toon = options.toonProfiles != 0;
-        if (options.subsurfaceProfiles != 0 || options.subsurfaceDefaultOnly || toon) {
+        if (options.subsurfaceProfiles != 0 || options.subsurfaceDefaultOnly ||
+            options.toonProfiles != 0 || options.specularProfiles != 0) {
             artifact.floatVectors = 2;
             subsurfaceProfileCount = options.subsurfaceProfiles;
             toonProfileCount = options.toonProfiles;
-            const uint32 profileCount = toon ? options.toonProfiles : options.subsurfaceProfiles;
+            specularProfileCount = options.specularProfiles;
+            uint32 profileCount = options.subsurfaceProfiles;
+            material::MaterialConstantOp op = material::MaterialConstantOp::SubsurfaceProfile;
+            uint32 defaultReference = material::DefaultSubsurfaceProfileReference;
+            if (options.toonProfiles != 0) {
+                profileCount = options.toonProfiles;
+                op = material::MaterialConstantOp::ToonProfile;
+                defaultReference = material::DefaultToonProfileReference;
+            } else if (options.specularProfiles != 0) {
+                profileCount = options.specularProfiles;
+                op = material::MaterialConstantOp::SpecularProfile;
+                defaultReference = material::DefaultSpecularProfileReference;
+            }
+
             for (uint32 index = 0; index <= profileCount; ++index) {
                 material::MaterialConstantInstruction profile;
-                profile.op = toon ? material::MaterialConstantOp::ToonProfile
-                                  : material::MaterialConstantOp::SubsurfaceProfile;
+                profile.op = op;
                 profile.components = 1;
                 profile.immediates[material::MaterialConstantTableImmediate] =
-                    index < profileCount ? index
-                    : toon               ? material::DefaultToonProfileReference
-                                         : material::DefaultSubsurfaceProfileReference;
+                    index < profileCount ? index : defaultReference;
                 material::MaterialConstantSlot profileSlot;
                 profileSlot.vector = 1;
                 profileSlot.firstComponent = static_cast<uint8>(index);
@@ -217,6 +235,7 @@ struct TestMaterial {
         desc.textureExtents = textureExtents.View();
         desc.subsurfaceProfileCount = subsurfaceProfileCount;
         desc.toonProfileCount = toonProfileCount;
+        desc.specularProfileCount = specularProfileCount;
         desc.maxWorldPositionOffset = maxWorldPositionOffset;
         return desc;
     }
@@ -230,6 +249,7 @@ struct TestMaterial {
     uint32 collectionCount = 0;
     uint32 subsurfaceProfileCount = 0;
     uint32 toonProfileCount = 0;
+    uint32 specularProfileCount = 0;
     float maxWorldPositionOffset = 0.0f;
     bool ready = false;
 };
@@ -239,9 +259,23 @@ struct TestMaterialContext {
     TestMaterialContext() noexcept {
         (void)shader::SetShaderFormatFactsId(context.format, TestFormatId);
         context.user = this;
-        context.bundleState = [](void* user, uint64 bundleId,
+        context.bundleState = [](void* user, uint64 bundleId, shader::VertexInputTypeId vertexInput,
                                  const material::MaterialShaderTraitsFixed&) noexcept {
             const TestMaterialContext& self = *static_cast<TestMaterialContext*>(user);
+            if (vertexInput == render::TerrainVertexInputName.hash && bundleId != 0 &&
+                bundleId == self.noTerrainBundle) {
+                return render::MaterialBundleState::Incomplete;
+            }
+
+            if (vertexInput != render::TerrainVertexInputName.hash && bundleId != 0 &&
+                bundleId == self.terrainOnlyBundle) {
+                return render::MaterialBundleState::Incomplete;
+            }
+
+            if (bundleId != 0 && bundleId == self.polyteOnlyBundle) {
+                return render::MaterialBundleState::Incomplete;
+            }
+
             return bundleId != 0 && bundleId == self.completeBundle
                        ? render::MaterialBundleState::Complete
                        : self.bundle;
@@ -249,9 +283,17 @@ struct TestMaterialContext {
         context.bundleProvision = [](void* user, uint64) noexcept {
             return static_cast<TestMaterialContext*>(user)->provision;
         };
-        context.polyteShaders = [](void* user, uint64,
+        context.polyteShaders = [](void* user, uint64 bundleId,
                                    const material::MaterialShaderTraitsFixed&) noexcept {
-            return static_cast<TestMaterialContext*>(user)->polyteShaders;
+            const TestMaterialContext& self = *static_cast<TestMaterialContext*>(user);
+            if (bundleId == 0 || bundleId == self.terrainOnlyBundle) {
+                return false;
+            }
+
+            const bool isComplete = self.bundle == render::MaterialBundleState::Complete ||
+                                    bundleId == self.completeBundle ||
+                                    bundleId == self.polyteOnlyBundle;
+            return self.polyteShaders && isComplete;
         };
         context.textureState = [](void* user, render::RenderTextureRef) noexcept {
             return static_cast<TestMaterialContext*>(user)->texture;
@@ -265,6 +307,12 @@ struct TestMaterialContext {
     render::MaterialBundleState bundle = render::MaterialBundleState::Complete;
     // bundle과 상관없이 늘 Complete인 묶음 id다(0이면 없음 — 엔진 기본 머티리얼 시험).
     uint64 completeBundle = 0;
+    // Terrain 정점 입력 셰이더만 없는 묶음 id다(0이면 없음).
+    uint64 noTerrainBundle = 0;
+    // Terrain 정점 입력 셰이더만 있는 묶음 id다(0이면 없음 — 지형 조합 머티리얼).
+    uint64 terrainOnlyBundle = 0;
+    // Polyte 셰이더만 있는 묶음 id다(0이면 없음 — 지형의 Polyte 조합).
+    uint64 polyteOnlyBundle = 0;
     // 묶음 불완전일 때 공급자 상태다(MaterialSystem 11.6절 MDS-3 세부 — 기본 Unknown).
     render::MaterialBundleProvision provision = render::MaterialBundleProvision::Unknown;
     render::RenderResourceState texture = render::RenderResourceState::Ready;

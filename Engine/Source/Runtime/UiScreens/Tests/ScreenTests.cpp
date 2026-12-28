@@ -289,6 +289,10 @@ TEST(UiScreens_ScreenDeviceKeyRules) {
     CHECK(IsKeyForScreenDevice(stick, ScreenInputDevice::Gamepad));
     CHECK(!IsKeyForScreenDevice(space, ScreenInputDevice::Gamepad));
     CHECK(IsKeyForScreenDevice(finger, ScreenInputDevice::Touch));
+    const auto pinch = input::InputKey::FromGesture(input::TouchGesture::Pinch);
+    CHECK(IsKeyForScreenDevice(pinch, ScreenInputDevice::Touch));
+    CHECK(!IsKeyForScreenDevice(pinch, ScreenInputDevice::KeyboardMouse));
+    CHECK(!IsKeyForScreenDevice(pinch, ScreenInputDevice::Gamepad));
     CHECK(!IsKeyForScreenDevice(input::InputKey{}, ScreenInputDevice::KeyboardMouse));
 
     const input::InputKey keys[] = {south, space, stick};

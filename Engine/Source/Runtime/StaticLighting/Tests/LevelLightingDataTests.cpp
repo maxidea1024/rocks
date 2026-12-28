@@ -452,9 +452,38 @@ TEST(StaticLighting_LevelLightingDataValidateRejectsVolumes) {
     });
     CheckCorrupt([](LevelLightingData& data) {
         data.volumes[0].data.indirection = {};
-        data.volumes[0].data.subLevelBrickPositions[0] = IntVec3(1, 1, 1);
-        CHECK(data.volumes[0].data.subLevelBrickPositions.TryPushBack(IntVec3(0, 0, 0)).IsOk());
+        data.volumes[0].data.subLevelBrickPositions[0] = IntVec3(0, 0, 0);
+        CHECK(data.volumes[0].data.subLevelBrickPositions.TryPushBack(IntVec3(1, 1, 1)).IsOk());
     });
+    // 자리는 (z, y, x) 순이고 겹치지 않는다. 벽돌 두 개짜리 atlas로 본다.
+    const auto withPositions = [](LevelLightingData& data, const IntVec3& first,
+                                  const IntVec3& second) noexcept {
+        constexpr usize Texels = BrickTexels * 2;
+        VolumeLightmapData& volume = data.volumes[0].data;
+        volume.indirection = {};
+        volume.brickDataDimensions.x = BrickExtent * 2;
+        volume.ambientVector.data = FakeBulk(20, Texels * FourByteTexel);
+        for (VolumeLightmapLayer& layer : volume.shCoefficients) {
+            layer.data = FakeBulk(21, Texels * FourByteTexel);
+        }
+
+        volume.directionalLightShadowing.data = FakeBulk(22, Texels);
+        volume.subLevelBrickPositions[0] = first;
+        CHECK(volume.subLevelBrickPositions.TryPushBack(second).IsOk());
+    };
+    {
+        LightingRig rig;
+        REQUIRE((rig.Ready() && FillValid(rig)));
+        withPositions(*rig.data, IntVec3(1, 0, 0), IntVec3(0, 1, 0));
+        CHECK(rig.data->Validate());
+    }
+
+    CheckCorrupt(
+        [&](LevelLightingData& data) { withPositions(data, IntVec3(0, 1, 0), IntVec3(1, 0, 0)); });
+    CheckCorrupt(
+        [&](LevelLightingData& data) { withPositions(data, IntVec3(0, 0, 1), IntVec3(1, 1, 0)); });
+    CheckCorrupt(
+        [&](LevelLightingData& data) { withPositions(data, IntVec3(1, 1, 0), IntVec3(1, 1, 0)); });
     CheckCorrupt([](LevelLightingData& data) { data.volumes[0].data.ambientVector = {}; });
     CheckCorrupt([](LevelLightingData& data) { data.volumes[0].data.shCoefficients[5] = {}; });
     CheckCorrupt(

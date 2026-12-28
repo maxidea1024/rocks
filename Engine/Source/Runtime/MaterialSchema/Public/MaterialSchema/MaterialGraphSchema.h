@@ -58,7 +58,7 @@ public:
     CanConnect(const nodegraph::GraphReadView& view,
                const nodegraph::ConnectQuery& query) const noexcept override;
 
-    Result<void> CreateDefaultNodes(nodegraph::GraphRole role, Guid graph,
+    Result<void> CreateDefaultNodes(nodegraph::GraphRole role, uint32 domainRole, Guid graph,
                                     nodegraph::GraphIdSource& ids,
                                     nodegraph::GraphCommandList& out) const noexcept override;
 
@@ -66,18 +66,39 @@ public:
     // UMaterialEditingLibrary::CreateMaterialExpressionEx). 쓰지 않은 필드는 struct 기본값(UE
     // 생성자 값)이다. 쓰는 것: 정의 textDefaults, 파라미터 노드의 parameterId(ids 새 Guid)와 같은
     // 종류 노드끼리 겹치지 않는 parameterName(기본 이름, 겹치면 "_1"·"_2"…), 함수 입출력 노드
-    // id(ids 새 Guid), UE가 새 노드에서 덮는 값(ComponentMask r·g, StaticComponentMaskParameter
-    // defaultR). ids가 null(메뉴 거르기 시험 노드)이면 Guid 칸과 이름 겹침 피하기를 하지 않는다.
-    // 오류: 모르는 종류 NotFound, Record 쓰기·읽기·할당 오류.
+    // id(ids 새 Guid), 정의의 newProperties hook(ids가 있을 때), 재경유 선언의 겹치지 않는 name과
+    // 무작위 nodeColor(ids 새 Guid가 정한다), UE가 새 노드에서 덮는 값(ComponentMask r·g,
+    // StaticComponentMaskParameter defaultR). ids가 null(메뉴 거르기 시험 노드)이면 Guid
+    // 칸·색·이름 겹침 피하기를 하지 않는다. 오류: 모르는 종류 NotFound, Record 쓰기·읽기·할당 오류.
     Result<void> WriteNewNodeProperties(const nodegraph::GraphReadView& view,
                                         const nodegraph::NodeTypeDescriptor& type,
                                         nodegraph::GraphIdSource* ids, Allocator& allocator,
                                         Array<uint8>& out) const noexcept override;
 
-    // 파라미터 노드는 parameterName·parameterId, 함수 입출력 노드는 id다(WriteNewNodeProperties가
-    // ids로 정하는 필드).
+    // 함수 입력의 종류를 끈 핀에 맞춘다(UE SetFunctionInputType). 다른 노드는 그대로다.
+    Result<void> FitNewNodeToPin(const nodegraph::NodeTypeDescriptor& type,
+                                 const nodegraph::PinDescriptor& from, Allocator& allocator,
+                                 Array<uint8>& properties) const noexcept override;
+
+    // 파라미터 노드는 parameterName·parameterId, 함수 입출력 노드는 id, 재경유 선언은
+    // name·nodeColor다(WriteNewNodeProperties가 ids로 정하는 필드).
     Span<const StringView>
     NodeIdentityFields(const nodegraph::NodeTypeDescriptor& type) const noexcept override;
+
+    // 붙인 노드의 속성이다(Docs/Design/MaterialEditor 13.6절 MED80). 재경유 선언과 함께 붙인 사용
+    // 노드는 붙인 선언을 가리키고, 선언·함수 입력·함수 출력은 문서와 겹치지 않는 이름을 받으며,
+    // 함수 입출력은 새 id도 받는다. 파라미터는 원본과 같은 파라미터로 남는다(MED71).
+    Result<void> AdjustPastedNodes(const nodegraph::GraphReadView& view,
+                                   Span<const nodegraph::GraphIdMapping> ids,
+                                   nodegraph::GraphIdSource& source, Allocator& allocator,
+                                   Span<nodegraph::GraphNode> nodes) const noexcept override;
+
+    // 정의의 title hook이 정한 제목이다(Docs/Design/MaterialEditor 13.6절 MED76·MED77). hook이 없는
+    // 파라미터 노드는 작은따옴표로 싼 파라미터 이름과 메뉴 이름이고, 그 밖은 메뉴 이름이다. 속성을
+    // 읽지 못하는 노드도 메뉴 이름이다. 오류: 할당 실패.
+    Result<void> DescribeNodeTitle(const nodegraph::GraphReadView& view,
+                                   const nodegraph::GraphNode& node, Allocator& allocator,
+                                   nodegraph::GraphNodeTitle& out) const noexcept override;
 
     // 입력 핀 값 편집기 서술이다(NodeGraph 11.4.7절 GD-V57): Numeric·Float1·Double1 → Float,
     // Float2–4·Double2–4 → Vector2–4, Int1·UInt1 → Integer(범위 ±MaterialPinIntegerLimit), Bool →

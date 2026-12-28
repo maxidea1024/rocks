@@ -8,8 +8,8 @@
 
 namespace rocks {
 
-// edit layer Clear가 지울 데이터 표지다(Docs/Design/Terrain 5.5절 TN2d2b1 — UE
-// ELandscapeToolTargetTypeFlags, ALandscape::ClearEditLayer). 표지는 OR로 합친다.
+// edit layer Clear가 지울 데이터 마커다(Docs/Design/Terrain 5.5절 TN2d2b1 — UE
+// ELandscapeToolTargetTypeFlags, ALandscape::ClearEditLayer). 마커는 OR로 합친다.
 //
 // - Heightmap: 높이를 모두 32768(변화 없음)로.
 // - Weightmap: 구멍 layer가 아닌 칠 layer weight 평면(alpha 평면 포함)을 뺀다.
@@ -28,7 +28,7 @@ enum class TerrainEditLayerClearTargets : uint8 {
     Visibility = 4,
 };
 
-// 알려진 표지 모두다(범위 검사용).
+// 알려진 마커 모두다(범위 검사용).
 inline constexpr uint8 TerrainEditLayerClearTargetsMask =
     static_cast<uint8>(static_cast<uint8>(TerrainEditLayerClearTargets::Heightmap) |
                        static_cast<uint8>(TerrainEditLayerClearTargets::Weightmap) |
@@ -40,13 +40,13 @@ constexpr TerrainEditLayerClearTargets operator|(TerrainEditLayerClearTargets le
                                                      static_cast<uint8>(right));
 }
 
-// targets에 target의 표지가 하나라도 있는지다.
+// targets에 target의 마커가 하나라도 있는지다.
 constexpr bool HasTerrainEditLayerClearTarget(TerrainEditLayerClearTargets targets,
                                               TerrainEditLayerClearTargets target) noexcept {
     return (static_cast<uint8>(targets) & static_cast<uint8>(target)) != 0;
 }
 
-// 표지가 하나 이상이고 알려진 표지만 있는지다(Clear 인자 검사).
+// 마커가 하나 이상이고 알려진 마커만 있는지다(Clear 인자 검사).
 constexpr bool IsValidTerrainEditLayerClearTargets(TerrainEditLayerClearTargets targets) noexcept {
     const uint8 bits = static_cast<uint8>(targets);
     return bits != 0 && (bits & ~TerrainEditLayerClearTargetsMask) == 0;

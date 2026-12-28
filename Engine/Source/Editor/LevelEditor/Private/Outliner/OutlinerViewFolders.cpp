@@ -141,7 +141,7 @@ void OutlinerView::CreateFolder() noexcept {
     FlushRebuild();
     Array<ObjectHandle> actors(allocator_);
     Array<Guid> folders(allocator_);
-    const WorldDocument* document = session_.Document();
+    const WorldDocument* document = worldSource_.Document();
     if (document == nullptr) {
         Log::Warning(LogLevelEditor, "Create Folder is ignored: no level is open");
         return;
@@ -160,7 +160,7 @@ void OutlinerView::CreateFolder() noexcept {
 void OutlinerView::CreateSubfolder() noexcept {
     FlushRebuild();
     const uint32 parent = OnlySelectedFolder();
-    const WorldDocument* document = session_.Document();
+    const WorldDocument* document = worldSource_.Document();
     if (parent == OutlinerNoItem || document == nullptr) {
         return;
     }
@@ -255,7 +255,7 @@ void OutlinerView::SelectFolderContents(bool descendants) noexcept {
 }
 
 void OutlinerView::FillHierarchySection(ui::MenuBuilder& menu) noexcept {
-    if (!session_.IsOpen() || !tree_) {
+    if (!worldSource_.IsOpen() || !tree_) {
         return;
     }
 
@@ -316,7 +316,7 @@ Result<void> OutlinerView::FillFolderSelect(ui::MenuBuilder& menu) noexcept {
 Result<void> OutlinerView::FillMoveTo(ui::MenuBuilder& menu) noexcept {
     Array<ObjectHandle> actors(allocator_);
     Array<Guid> folders(allocator_);
-    World* world = session_.GetWorld();
+    World* world = worldSource_.GetWorld();
     if (world == nullptr || !FolderCommandItems(actors, folders)) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
@@ -376,7 +376,7 @@ void OutlinerView::MoveSelectionTo(const Guid& folder) noexcept {
 
 void OutlinerView::MoveItems(const Guid& folder, Span<const ObjectHandle> actors,
                              Span<const Guid> folders) noexcept {
-    const WorldDocument* document = session_.Document();
+    const WorldDocument* document = worldSource_.Document();
     if (document == nullptr) {
         return;
     }

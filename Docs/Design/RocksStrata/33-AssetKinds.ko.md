@@ -2,7 +2,7 @@
 
 ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주·열기·만들기를 한 곳에 등록하고(종류 등록부), 그 위에 형식별 문맥 메뉴, 일반 에셋 편집 창, 새 폴더·새 에셋, 재사용 에셋 선택기, 참조 보기를 얹는다. 24장 STD62의 `AssetOpenRegistry`(여는 함수만)와 22장의 AssetBrowser 안 아이콘 표(`AssetTypeIcons`)를 대체한다.
 
-상태: 개정 22(2026-12-25 — 33.15절 5 저장 물음 — 구현). 개정 21(2026-12-23 — 33.13절 10·11 Inspector 에셋 칸 끌어 놓기·struct 에셋 칸, MaterialEditor ME2c — 구현). 개정 19(2026-12-22 — 33.15절 에셋 창 닫기 물음, MeshEditor 요청 MXR13 — 구현). 개정 18(2026-12-17 — STD150·33.10절 4·6 일반 창이 에셋 편집기 host 기본 공장으로, MaterialEditor 5.7절 ME1b2). 개정 17(2026-12-12 — ST8d1–ST8d6 끝, 교차 검증 반영 끝).
+상태: 개정 25(2026-12-26 — 33.12절 11 만드는 방법 더하기 — 구현). 개정 24(2026-12-26 — 33.12절 10 이름 짓기 시작 — 구현). 개정 23(2026-12-25 — 33.12절 12 레벨에 놓기 — 구현). 개정 22(2026-12-25 — 33.15절 5 저장 물음 — 구현). 개정 21(2026-12-23 — 33.13절 10·11 Inspector 에셋 칸 끌어 놓기·struct 에셋 칸, MaterialEditor ME2c — 구현). 개정 19(2026-12-22 — 33.15절 에셋 창 닫기 물음, MeshEditor 요청 MXR13 — 구현). 개정 18(2026-12-17 — STD150·33.10절 4·6 일반 창이 에셋 편집기 host 기본 공장으로, MaterialEditor 5.7절 ME1b2). 개정 17(2026-12-12 — ST8d1–ST8d6 끝, 교차 검증 반영 끝).
 
 ### 33.1 확인한 사실
 
@@ -122,6 +122,9 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
 | 6 | 2026-12-12 | ST8d3 세부(33.11절): 종류 메뉴는 `AssetKindRegistry::AttachMenus`가 등록(조상 종류 메뉴가 부모, 끝은 기본 항목 메뉴), `CommonKindType`·`MenuName`, Copy Reference와 `AssetReferenceText`. Reference Viewer 항목은 ST8d6으로 옮김 |
 | 7 | 2026-12-12 | ST8d4 세부(33.12절): 색인 폴더(에셋 시스템 7.1절 25 A2j)·`EditorAssetSession::AddFolder`, Add 단추·메뉴 `AssetBrowser.AddNewContextMenu`(UE 묶음 순서), New Folder, `AssetCreator`·새 에셋 임시 항목, New Level을 Add 메뉴로 옮김. 단계 ST8d4a–ST8d4c |
 | 8 | 2026-12-12 | ST8d4b 구현 기록(33.12절 7): 빈 묶음은 `MenuBuilder`가 머리글을 첫 항목까지 미뤄 지운다, `ActionButton` 글자는 Text, New Level은 ST8d4c까지 NewBasicAsset 묶음 |
+| 25 | 2026-12-26 | 33.12절 11: 타입은 같고 처음 내용이 다른 에셋을 만드는 방법 `RegisterCreation`, 만들기 메뉴의 머리글 `createSection` |
+| 24 | 2026-12-26 | 33.12절 10: 다른 모듈이 시작하는 이름 짓기 `ShellAssetBrowsing::BeginCreate` |
+| 23 | 2026-12-25 | 33.12절 12: 레벨에 놓기 `AssetKindDesc::placement`(42.10절 — 만들 Actor와 루트 필드) |
 | 22 | 2026-12-25 | 33.15절 5(구현): 에셋 창의 Save 전에 내용이 묻는다(`AssetEditorContent::confirmSave` — MaterialEditor 12.4절). 1의 No는 실행 취소로 되살릴 수 있으면 바로 값을 버려도 된다 |
 | 21 | 2026-12-23 | 33.13절 10·11(구현): Inspector의 모든 에셋 칸이 Asset Browser에서 끌어 온 에셋을 받는다. 끌기 연산은 공용 `AssetDragOperation`(22장 개정 32)이다. struct 에셋 칸 `MakeAssetReferenceCell`과 `InspectorStructCellOptions`(MaterialEditor ME2c) |
 | 20 | 2026-12-23 | 33.12절 9: 만들기 메뉴의 범주 안 하위 메뉴 `AssetKindDesc::createMenu`(오디오 모듈레이션 종류) |
@@ -279,6 +282,11 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
    - 폴더 카드 메뉴의 New Level, `AssetBrowserActions::CreateLevel`·동작 종류 CreateLevel·실패 문구, 시험 `AssetBrowserActions_CreateLevel`을 지웠다. 대신 `AssetBrowserActions_CreateFolder`(NewFolder·NewFolder1, 되돌리기 기록 없음, `/Engine` 실패)를 더했다.
    - self-test `CheckNewAsset`(앞 `CheckNewLevel` 대체): `/Engine` 꺼짐·`/Game` 켜짐, 임시 항목 고름·이름 편집, Escape면 아무것도 안 생김, Enter면 SelfTestLevel이 생기고 골라짐·되돌리기 하나, undo로 사라짐.
 9. **범주 안 하위 메뉴**(AU10h5b2, AudioSystem 3.60c.4절): 한 범주에 종류가 많으면 `AssetKindDesc::createMenu`로 한 겹 더 묶는다(UE `FAssetCategoryPath`의 하위 범주). 같은 문구(같은 Loc 키)끼리 한 하위 메뉴가 되고 바로 보이는 종류 뒤에 온다. 다른 모듈도 같은 키를 쓰면 함께 모인다. Basic 묶음은 보지 않는다. 시험 `AssetBrowser_CreateMenuGroupsKinds`.
+10. **다른 모듈이 시작하는 이름 짓기**(MaterialEditor 15.5절 15 — UE `IContentBrowserSingleton::CreateNewAsset`): 고른 에셋에서 새 에셋을 만드는 메뉴(Create Material Instance)도 5와 같이 임시 항목에서 이름을 짓는다. `ShellAssetBrowsing::BeginCreate(AssetInlineCreateArgs)`가 주 브라우저를 앞에 내고, 그 폴더로 가서(검색과 형식 필터를 푼다) 받은 이름(차 있으면 뒤에 번호)으로 임시 항목을 넣는다. Enter면 받은 `create`를 부른다. 비었으면 종류의 만드는 함수다. `/Engine`은 InvalidArgument, 이미 이름을 짓는 중이거나 에셋 작업이 도는 중이면 Busy다. 시험은 `ShellAssetBrowsing_*`와 self-test `CheckNewAsset`이다.
+11. **타입은 같고 처음 내용이 다른 에셋**(MaterialEditor 15.6절 — UE는 클래스마다 `UFactory`를 둔다): 머티리얼 레이어와 레이어 혼합은 머티리얼 함수와 타입이 같다. 종류의 `create`는 하나뿐이므로 `AssetKindRegistry::RegisterCreation(AssetCreationDesc)`으로 만드는 방법을 더한다. 이름, 처음 이름, 아이콘, 범주, 만드는 함수를 준다. 메뉴에는 종류와 나란히 보이고, 고르면 5와 같이 임시 항목에서 이름을 짓는다. 토큰을 놓으면 빠진다.
+    - `createSection`(종류와 만드는 방법 모두)은 범주 메뉴 안의 머리글이다(UE `FAssetCategoryPath`의 section). 같은 글끼리 한 머리글 아래에 모이고, 머리글이 없는 것이 먼저 온다.
+    - 시험 `AssetKindRegistry_*`·`AssetBrowser_CreateMenu*`. self-test는 레이어를 이 방법으로 만들어 연다.
+12. **레벨에 놓기**(ST9c4, 42.10절 2): `AssetKindDesc::placement`(`AssetPlacement { TypeId actor; StringView rootField; }`)가 있는 종류는 Asset Browser에서 레벨 viewport로 끌어 놓을 수 있다(UE `UActorFactory`). 만들 Actor 타입과, 그 루트 컴포넌트에서 에셋 참조를 쓸 필드다. 하나만 있으면 등록이 InvalidArgument다. 파생 타입은 가장 가까운 종류의 것을 쓴다(`AssetKindRegistry::Placement`).
 
 ### 33.13 ST8d5 세부(에셋 선택기·Inspector 에셋 칸 메뉴·Open Level, 개정 10)
 

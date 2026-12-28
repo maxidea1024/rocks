@@ -52,7 +52,7 @@ struct PreparedScene {
 
     MaterialCookGatherContext Gather() noexcept {
         return MaterialCookGatherContext{scene.env.source.Get(), scene.env.source->OwnerAccess(),
-                                         &scene.opener};
+                                         &scene.opener, &catalog.Nodes()};
     }
 
     Result<ContentHash> Key(const MaterialTranslationPrepared& prepared) noexcept {
@@ -82,7 +82,8 @@ TEST(MaterialCook_TranslationPreparedMaterial) {
     CHECK(!value.IsInstance());
     REQUIRE(value.Root() != nullptr);
     CHECK(value.RootId() == asset_test::FixedId(MaterialIdValue));
-    CHECK(value.MissingReference() == AssetId{});
+    REQUIRE(value.References().textures.Size() == 1);
+    CHECK(value.References().textures[0] == scene.brick);
     CHECK(value.Statics().IsEmpty());
     CHECK(value.Layers().IsEmpty());
     CHECK(!value.OverridesLayers());
@@ -210,7 +211,9 @@ TEST(MaterialCook_TranslationPreparedFailures) {
                 .IsOk();
         }));
     REQUIRE(value.Prepare(prepared.Gather(), prepared.catalog, scene.material));
-    CHECK(value.MissingReference() == asset_test::FixedId(BrickIdValue));
+    // 저장된 표를 비워도 그래프에서 다시 만든다.
+    REQUIRE(value.References().textures.Size() == 1);
+    CHECK(value.References().textures[0] == scene.brick);
 }
 
 } // namespace rocks::material_cook_test

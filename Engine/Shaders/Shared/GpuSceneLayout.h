@@ -16,17 +16,14 @@ namespace rocks::render {
 // 인스턴스 하나의 float4 수다.
 ROCKS_GPU_SCENE_CONSTANT GpuSceneInstanceFloat4Count = 12;
 // float4 번호: 현재 위치 상위·표시 비트, 현재 행렬 열 셋, 이전 위치 상위·local 구 반지름, 이전 행렬
-// 열 셋, local bounds 중심·random, local bounds 반 크기·라이트맵 행, actor 상대 위치·편집 Wireframe
-// 색, WPO 한도·Polyte.
+// 열 셋, local bounds 중심·random, local bounds 반 크기·딸린 자료(양수면 인스턴스 묶음 번호 + 1,
+// 음수면 −(스플라인 메시 값의 첫 원소 + 1), 없으면 0 — GpuSceneRowLink.rsh), actor 상대 위치·편집
+// Wireframe 색, WPO 한도.
 ROCKS_GPU_SCENE_CONSTANT GpuSceneCurrentPositionFloat4 = 0;
 ROCKS_GPU_SCENE_CONSTANT GpuSceneCurrentMatrixFloat4 = 1;
 ROCKS_GPU_SCENE_CONSTANT GpuScenePreviousPositionFloat4 = 4;
 ROCKS_GPU_SCENE_CONSTANT GpuScenePreviousMatrixFloat4 = 5;
 ROCKS_GPU_SCENE_CONSTANT GpuSceneBoundsCenterFloat4 = 8;
-// w = 라이트맵 행 번호 + 1이다(0이면 라이트맵 없음 — Renderer 30.6.3절 RS7e1, 정수값 float).
-// 라이트맵이 없지만 받을 수 있는 물체의 w는 음수다: −(채널 + GpuSceneUnbuiltLightmapScale × 굽기 전
-// 해상도 + GpuSceneUnbuiltLightmapMarkScale × 물체의 texel 상태). 밀도 보기만
-// 읽는다(Ignis 14.19.3·14.19.6절).
 ROCKS_GPU_SCENE_CONSTANT GpuSceneBoundsExtentFloat4 = 9;
 ROCKS_GPU_SCENE_CONSTANT GpuSceneActorFloat4 = 10;
 // WPO 한도(Renderer 53.5절 FU5)다: x = 최대 변위(cm, 0이면 제한 없음), y = 끄기 거리의 제곱(cm²,
@@ -34,14 +31,14 @@ ROCKS_GPU_SCENE_CONSTANT GpuSceneActorFloat4 = 10;
 // Polyte 메시 행 + 1, 아니면 0이다. w = Polyte 머티리얼 표의 시작이다(Docs/Design/Polyte 4.1절).
 // 둘 다 정수값 float다.
 ROCKS_GPU_SCENE_CONSTANT GpuSceneWorldOffsetFloat4 = 11;
-ROCKS_GPU_SCENE_CONSTANT GpuSceneUnbuiltLightmapScale = 8;
-ROCKS_GPU_SCENE_CONSTANT GpuSceneUnbuiltLightmapMarkScale = 262144;
-// 라이트맵 행의 배치다(30.6.3절 RS7e1). 인스턴스 행과 같은 배열의 행 하나를 쓰고, float4 0의 w에
-// GpuSceneInstanceFlagFree를 두어 인스턴스가 아님을 알린다. 0 = x 그림자 채널 bit 0–3과
-// GpuSceneLightmapHighQualityBit(정수값 float), y·z atlas의 논리 texel 크기, 1 = atlas 좌표
-// 배율·시작, 2·3 = 양자화 배율, 4·5 = 양자화 더하기, 6 = 채널마다 1 ÷ 반그림자 폭, 7 = x 메시
-// 라이트맵 UV 채널, y atlas 번호(정수값 float — atlas 번호는 texel 상태 보기만 읽는다), 나머지는
-// 0이다.
+// 라이트맵 행의 배치다(30.6.3절 RS7e1). GpuSceneInstanceFlagLightmap이 있는 인스턴스 행의 바로 다음
+// 행이고, float4 0의 w에 GpuSceneInstanceFlagFree를 두어 인스턴스가 아님을 알린다. 0 = x 그림자
+// 채널 bit 0–3과 GpuSceneLightmapHighQualityBit(정수값 float), y·z atlas의 논리 texel 크기, 1 =
+// atlas 좌표 배율·시작, 2·3 = 양자화 배율, 4·5 = 양자화 더하기, 6 = 채널마다 1 ÷ 반그림자 폭, 7 = x
+// 메시 라이트맵 UV 채널, y atlas 번호(정수값 float — atlas 번호는 texel 상태 보기만 읽는다),
+// 나머지는 0이다. 굽기 전 라이트맵 행(GpuSceneInstanceFlagUnbuiltLightmap)도 1의 x·y에 여백을 뺀
+// 해상도, 7의 x에 UV 채널, 7의 y에 물체의 texel 상태(RenderLightmapTexelMark)를 두고 나머지는
+// 0이다. 밀도 보기만 읽는다(Ignis 14.19.3·14.19.6절).
 ROCKS_GPU_SCENE_CONSTANT GpuSceneLightmapHeaderFloat4 = 0;
 ROCKS_GPU_SCENE_CONSTANT GpuSceneLightmapCoordinateFloat4 = 1;
 ROCKS_GPU_SCENE_CONSTANT GpuSceneLightmapScaleFloat4 = 2;
@@ -78,9 +75,17 @@ ROCKS_GPU_SCENE_CONSTANT GpuSceneInstanceFlagEditorSubdued = 8;
 ROCKS_GPU_SCENE_CONSTANT GpuSceneInstanceFlagWorldOffsetOff = 16;
 // 비트 5 = Masked 머티리얼 때문에 render.polyte.allow_masked가 켜져야 Polyte로 그린다.
 ROCKS_GPU_SCENE_CONSTANT GpuSceneInstanceFlagPolyteMasked = 32;
-// 비트 6 = 채널 0인 Stationary directional의 정적 그림자를 볼륨 라이트맵에서 한 점씩 읽는다
+// 비트 6 = 구운 라이트맵이 있다. 다음 행이 라이트맵 행이다.
+ROCKS_GPU_SCENE_CONSTANT GpuSceneInstanceFlagLightmap = 64;
+// 비트 7 = 채널 0인 Stationary directional의 정적 그림자를 볼륨 라이트맵에서 한 점씩 읽는다
 // (RenderInstanceSingleSampleStationaryShadow — Renderer 30.6.10절 RS7e4).
-ROCKS_GPU_SCENE_CONSTANT GpuSceneInstanceFlagSingleSampleShadow = 64;
+ROCKS_GPU_SCENE_CONSTANT GpuSceneInstanceFlagSingleSampleShadow = 128;
+// 비트 8 = 라이트맵을 받지만 쓰는 atlas가 없다. 다음 행이 굽기 전 라이트맵 행이다. 편집기가 물을
+// 때만 있다(비트 6과 함께 서지 않는다).
+ROCKS_GPU_SCENE_CONSTANT GpuSceneInstanceFlagUnbuiltLightmap = 256;
+// 비트 16–20 = 선택 외곽선 묶음 번호(RenderInstanceEditorOutlineMask — Renderer 45.2.13절)다.
+ROCKS_GPU_SCENE_CONSTANT GpuSceneInstanceEditorOutlineShift = 16;
+ROCKS_GPU_SCENE_CONSTANT GpuSceneInstanceEditorOutlineMask = 31;
 // actor float4 w = 편집 Wireframe 색(sRGB 8bit — Renderer 42.5c절 RN6c) r + g·256 + b·65536을
 // 정수값 float로 담는다(2^24 미만이라 정확하다).
 ROCKS_GPU_SCENE_CONSTANT GpuSceneWireframeGreenScale = 256;

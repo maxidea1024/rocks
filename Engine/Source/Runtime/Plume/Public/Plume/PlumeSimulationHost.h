@@ -8,6 +8,7 @@
 #include <Core/Result.h>
 #include <Plume/PlumeAgeDriver.h>
 #include <Plume/PlumeBatchTickArgs.h>
+#include <Plume/PlumePortDeferredCalls.h>
 #include <Plume/PlumeSimulationHostSettings.h>
 #include <Plume/PlumeSystemBatch.h>
 #include <Plume/PlumeSystemInstance.h>
@@ -30,11 +31,11 @@ namespace rocks {
 //   const ParticleBuffer* particles = instance->Emitter(0).Particles().CurrentData();
 //   batch->RemoveInstance(instance);
 //
-// 오류: AddSystem은 PlumeSystemBatch::Create와 같다. RemoveSystem은 이 호스트 것이 아니면
-// NotFound. Tick은 dt가 음수·NaN·무한이면 InvalidArgument이고 아무것도 바꾸지 않는다. 완료
-// 처리기(PlumeCompletionHandler) 안에서 부른 Tick·RemoveSystem은 WrongContext이고 아무것도 바꾸지
-// 않는다(호스트 Tick 중이거나 묶음이 알림을 돌리는 중 — RemoveSystem은 그 묶음). 처리기 안의
-// AddSystem은 되고 새 묶음은 다음 Tick부터 돈다.
+// 오류: AddSystem은 PlumeSystemBatch::Create와 같고, settings.deferredCalls가 있으면
+// InvalidArgument다. RemoveSystem은 이 호스트 것이 아니면 NotFound. Tick은 dt가 음수·NaN·무한이면
+// InvalidArgument이고 아무것도 바꾸지 않는다. 완료 처리기(PlumeCompletionHandler) 안에서 부른
+// Tick·RemoveSystem은 WrongContext이고 아무것도 바꾸지 않는다(호스트 Tick 중이거나 묶음이 알림을
+// 돌리는 중 — RemoveSystem은 그 묶음). 처리기 안의 AddSystem은 되고 새 묶음은 다음 Tick부터 돈다.
 // solo·전진(08.20-Pu5fTimeAndDeterminism.ko.md 8.20.3절): SetSolo로 인스턴스를 제 solo 묶음으로
 // 옮기면 호스트 Tick은 그 인스턴스를 돌리지 않고 ManualTick·MultiTick·전진·나이 갱신이 돌린다.
 // 이 API들은 호스트 Tick 안이나 어느 묶음(solo 포함)이 알림 중일 때 WrongContext다.
@@ -152,9 +153,9 @@ public:
     // 무리의 묶음을 아직 돌지 않은 무리로 옮기면 그 프레임에 두 번 돈다 — 부르는 쪽(World 연결)이
     // 늦어지는 옮기기만 프레임 중에 하고 빨라지는 옮기기는 프레임 끝에 한다(8.22.3절).
     //   (void)host.MoveInstance(*instance, *laterBatch);
-    // 오류: 다른 컴파일 결과(또는 이미터 스크립트 유무가 다름)·다른 호스트·solo(인스턴스나 대상
-    // 묶음)면 InvalidArgument, 알림 중·지운 인스턴스·꺼진 묶음에서 옮기기면 WrongContext, 행
-    // 옮기기 오류(모두 아무것도 바꾸지 않는다).
+    // 오류: 다른 컴파일 결과(또는 이미터 스크립트 유무·포트 실행 객체 테이블이 다름)·다른 호스트·
+    // solo(인스턴스나 대상 묶음)면 InvalidArgument, 알림 중·지운 인스턴스·꺼진 묶음에서 옮기기면
+    // WrongContext, 행 옮기기 오류(모두 아무것도 바꾸지 않는다).
     Result<void> MoveInstance(PlumeSystemInstance& instance, PlumeSystemBatch& target) noexcept;
 
     // 누적 시간이다(시작 0 — Tick마다 dt를 더한 뒤 묶음에 Engine.Time·Engine.RealTime으로 준다).
@@ -166,6 +167,11 @@ public:
     // solo 묶음은 세지 않는다(PlumeSystemInstance::Batch로 얻는다).
     usize SystemCount() const noexcept;
     PlumeSystemBatch* System(usize index) const noexcept;
+
+    // 이 호스트의 모든 묶음(phase 묶음·solo 묶음·전진용 임시 solo 묶음)이 함께 쓰는 미룬 호출
+    // 보관함이다(Docs/Design/Plume/09-DataPorts/09.15-Pu8f4ExportPort.ko.md 9.15.5절). 묶음을
+    // 없애도 호출은 남고, 호스트와 함께 없어진다. World가 무리 tick 밖에서 비운다.
+    PlumePortDeferredCalls& DeferredCalls() noexcept;
 
 private:
     friend class PlumeSystemBatch;
@@ -204,6 +210,8 @@ private:
 
     PlumeSimulationHostSettings settings_;
     RandomStream random_;
+    // 미룬 호출 보관함(묶음보다 늦게 없어지도록 batches_ 앞에 둔다).
+    PlumePortDeferredCalls deferredCalls_;
     Array<UniquePtr<PlumeSystemBatch>> batches_;
     // solo 묶음이다(home 묶음보다 먼저 없어지도록 batches_ 뒤에 둔다 — 멤버는 거꾸로 없어진다).
     Array<UniquePtr<PlumeSystemBatch>> soloBatches_;

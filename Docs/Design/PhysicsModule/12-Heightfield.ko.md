@@ -34,7 +34,7 @@
 
 ## 12.3 Jolt 사상과 Rocks 수정
 
-- **사상**(어댑터 J7): Rocks 표본 (x, y) → Jolt 표본 (y, x)(전치 — Rocks X → Jolt Z, Rocks Y → Jolt X), Jolt `mScale` = (`sampleScale.y`, 1, `sampleScale.x`) m, 표본 높이 = (h − 32768) × `sampleScale.z` m, `mOffset` = 원소 `center`(m, Jolt 축). 칸 재질도 같은 규칙으로 전치한다. 대각선은 전치 뒤에도 (x, y)–(x + 1, y + 1)이라 UE와 같다. Jolt 삼각형 t = 0은 UE 2c, t = 1은 UE 2c + 1이다(faceIndex를 채울 때 — 지금 Rocks hit는 faceIndex를 채우지 않는다).
+- **사상**(어댑터 J7): Rocks 표본 (x, y) → Jolt 표본 (y, x)(전치 — Rocks X → Jolt Z, Rocks Y → Jolt X), Jolt `mScale` = (`sampleScale.y`, 1, `sampleScale.x`) m, 표본 높이 = (h − 32768) × `sampleScale.z` m, `mOffset` = 원소 `center`(m, Jolt 축). 칸 재질도 같은 규칙으로 전치한다. 대각선은 전치 뒤에도 (x, y)–(x + 1, y + 1)이라 UE와 같다. Jolt 삼각형 t = 0은 UE 2c, t = 1은 UE 2c + 1이다(hit `faceIndex`는 이 번호다 — 4.5절).
 - **양자화 범위 고정**: `mMinHeightValue` = (0 − 32768) × `sampleScale.z`, `mMaxHeightValue` = (65535 − 32768) × `sampleScale.z`(m — `HeightFieldShape.h:78–82`)로 uint16 전체 범위를 준다. 그래서 양자화가 데이터와 무관하다(쿠킹 결정성). `mBitsPerSample` = 16, `mBlockSize` = 2. Jolt는 전역 범위로 16 bit 양자화한 뒤 블록 범위로 다시 양자화하므로(`HeightFieldShape.cpp:126`·`:544`·`:722`) 높이 허용 오차는 약 1.5 × `sampleScale.z`다(원본 1 단위 안팎).
 - **표본 수**: Jolt가 블록 배수로 올린 표본을 충돌 없음(`cNoCollisionValue`)으로 채우므로(`:552–559`·`:703`) 따로 채우지 않는다. 블록 수 2 이상(`:467–474`)을 맞추려고 N = 2만 3으로 늘려 넘기고 늘린 표본은 충돌 없음이다.
 - **재질 테이블**: 모든 heightfield가 `SlotPhysicsMaterial(0…255)` 256칸을 갖는다(형상마다 만든다 — 프로세스 공유 static은 Jolt 수명 객체·할당 잔여 0 검사보다 오래 산다)(Jolt는 모든 번호가 테이블 크기보다 작아야 하고 — `:498–503`, 테이블이 하나면 칸 번호를 버린다). `cellMaterials`가 비어도 0으로 채워 넘긴다. Rocks는 `SetMaterials`를 부르지 않는다(포인터 찾기로 번호가 합쳐진다 — `:1294–1308`). 범위 판정은 `PartMaterialAt`(`JoltPhysicsScene.cpp:1630–1640`)이 한다 — `TriangleSlotAt`이 heightfield 잎에서 `GetMaterial(subShape)`로 슬롯을 읽는다.
@@ -99,3 +99,12 @@ PH13a·PH13b는 지형 TN3의 선행, PH13c는 TN3의 편집 획 충돌 갱신, 
 - **구현에서 정한 것**: 쿠킹 형상은 원소 공간 원점이다(쿠킹 원소는 center 0 — 지형 충돌 원소는 이미 center 0이다, `TerrainCollisionComponent::BuildBodyGeometry`). 쿠킹은 받는 쪽의 옛 `materialSlots`를 비운다. margin 설정이 달라도 쿠킹 byte는 같다(heightfield는 radius가 없다). 데이터 바꾸기(12.4절)는 그대로다 — 쿠킹 형상만 가진 원소는 `InvalidArgument`, 소스를 함께 가진 원소는 쿠킹 형상을 뗀다.
 - **소스를 바꾸는 쪽의 규칙(구현 리뷰)**: 소스와 쿠킹 형상을 함께 가진 원소는 형식만 맞으면 쿠킹 형상을 복원하고 소스와 같은지는 보지 않는다(메시·hull과 같은 계약). 그래서 소스 높이·칸 재질을 바꾸는 쪽은 그 원소의 `cooked`를 떼야 한다 — `ReplaceHeightfield`는 이미 뗀다(12.4절). body를 다시 만드는 경로에서 옛 `cooked`를 그대로 붙이면 낡은 충돌이 Warning 없이 쓰인다(지형 TN12가 쿠킹을 다시 하거나 떼는 쪽이다). 함께 고친 기존 결함: `CookConvexShape`도 받는 쪽 슬롯 테이블을 비운다(메시를 구웠던 `CookedShape`를 다시 써도 hull 복원이 CorruptData가 되지 않는다). 시험 보강: 표본 2 격자·구멍 없는 격자·칸 재질이 빈 격자의 쿠킹 표면·hit = 소스, 처음부터 비균일·거울 scale로 만든 body(`PhysicsHeightfieldCook_Variants`).
 - **시험**(`PhysicsHeightfieldCookTests.cpp`): 쿠킹 결정성·형식·margin 무관 byte·슬롯 테이블 비움·입력 거부, 쿠킹 형상만 가진 원소와 소스를 함께 가진 원소의 복원 질의 = 기대 값(높이·위쪽 법선·구멍·칸 슬롯 재질)·개발 구성은 소스 지형과 hit가 같음·scale 변경으로 다시 만들기·Dynamic 거부, 형식 필드마다 불일치 규칙(margin 칸은 복원, Warning 한 번, 대체 지형 = 소스)·장면 margin이 달라도 복원, 손상·잘림·hull byte·슬롯 테이블·변환 거부와 Warning 수, 데이터 바꾸기, 표면 삼각형 수·무게 중심·위쪽 앞면이 소스와 같음·불일치 대체·거부. 표면 꺼내기 시험(`PhysicsHeightfieldTests.cpp`)의 쿠킹 거부 확인을 "형식이 다른 쿠킹 형상만 가진 원소는 `Unsupported`"로 바꿨다.
+
+## 12.12 모서리를 지나는 ray(개정 124)
+
+지형 구멍 장면(지형 14.7.4절)의 판정이 찾은 결함이다. 두 삼각형이 나눠 갖는 모서리를 정확히 지나는 ray가 둘 다 비껴가 표면 아래로 빠졌다. 칸 가운데는 늘 칸 대각선 위라서, 칸 가운데를 겨눈 ray 1,350개 가운데 24개가 지형을 빠져나갔다. 격자에 맞춰 놓은 점에서 쏘는 질의(배치, AI 격자, 편집 도구)는 이 자리를 자주 지난다. 메시 안쪽 모서리도 같다.
+
+- **원인.** Jolt `RayTriangle`과 `RayTriangle4`는 삼각형마다 첫 꼭짓점을 기준으로 안쪽인지 잰다. 같은 모서리도 삼각형마다 계산 순서가 달라 반올림이 다르고, 둘 다 아주 조금 음수가 될 수 있다. 임의의 모서리를 지나는 ray로 재면 7~15%가 빠져나간다.
+- **고침(Rocks 수정, `Rocks.patch`).** 안쪽 판정에 그 값의 반올림 오차만큼 여유를 준다. 여유는 곱의 절댓값 합에 `8 × FLT_EPSILON`을 곱한 것이라, 삼각형이 반올림 잡음보다 더 커지지 않는다. 크기 10 cm~10 m, 거리 1 m~1 km, 원점에서 200 m 떨어진 자리까지 360만 개를 재서 빠져나간 것이 없다.
+- 질의만 바뀐다. 쿠킹한 형상은 그대로라 `PhysicsLibraryPatch`를 올리지 않는다.
+- **시험.** `PhysicsHeightfield_RaysHitSharedEdges`(대각선, 가로와 세로 칸 경계), `PhysicsTriangleMesh_RaysHitSharedEdges`.

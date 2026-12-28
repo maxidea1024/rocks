@@ -1,12 +1,17 @@
 #pragma once
 
 #include <Base/Guid.h>
+#include <Core/Result.h>
 #include <Meta/Annotations.h>
 #include <StateTree/StateTreePropertyRefType.h>
 #include <StateTree/StateTreeRefValueType.h>
 #include <StateTree/StateTreeTypes.h>
 
 namespace rocks {
+
+class PropertyBag;
+class StateTreeExecutionContext;
+class TypeRegistry;
 
 namespace detail {
 
@@ -67,7 +72,10 @@ constexpr StateTreeRefValueType StateTreeRefValueTypeOf(ValueKind kind) noexcept
 //   const StateTreeParameterRef health = StateTreeParameterRef::To<float>();
 //   auto set = bag.SetStruct("Health", GeneratedType<StateTreeParameterRef>::Id(), &health);
 //
-// 읽기·쓰기는 노드의 StateTreePropertyRef로 한다. 노드 instance에는 두지 않는다.
+// 가리킬 형식을 에셋에서 고르는 노드는 instance에 이것을 둔다(스크립트 노드 — 13.11절). 값의 형식을
+// 컴파일할 때 모르므로 같은 형식의 묶음 멤버와 주고받는다. 형식이 정해진 노드는
+// StateTreePropertyRef를 쓴다. 멤버가 노드 instance의 맨 위에 없으면(배열의 원소 등) 묶였는지는
+// 노드가 CreateRuntimeNode에서 StateTreeBuildContext::HasBinding으로 본다.
 ROCKS_STRUCT()
 struct ROCKS_STATETREE_API StateTreeParameterRef final {
     ROCKS_GENERATED_BODY()
@@ -101,6 +109,23 @@ struct ROCKS_STATETREE_API StateTreeParameterRef final {
     // 가리킬 형식이다(valueType이 None이면 빈 형식).
     StateTreePropertyRefType Type() const noexcept;
 
+    // 가리키는 값을 bag의 멤버 property에 복사한다. types는 bag의 형식을 아는 registry다. bag은
+    // instance data의 allocator로 만든 것이어야 한다. 오류는 StateTreePropertyRef의 TryRead와 같고,
+    // bag에 property가 없으면 InvalidArgument, 형식이 가리킬 형식과 다르면 TypeMismatch다.
+    //
+    // 사용 예(노드 콜백):
+    //   if (auto read = instance->target.TryRead(context, types, bag, desc.id); !read) { ... }
+    Result<void> TryRead(StateTreeExecutionContext& context, TypeRegistry& types, PropertyBag& bag,
+                         const Guid& property) const noexcept;
+
+    // bag의 멤버 property를 가리키는 자리에 복사한다. 오류는 TryRead와 같고, event를 가리키면
+    // Unsupported다. struct나 enum 배열을 쓰다가 할당에 실패하면 앞 원소까지는 바뀌어 있다.
+    Result<void> TryWrite(StateTreeExecutionContext& context, TypeRegistry& types,
+                          const PropertyBag& bag, const Guid& property) const noexcept;
+
+    // 지금 읽을 자리가 있는지다(UE IsPropertyRefValid). 노드 콜백 안에서만 참이다.
+    bool HasValue(StateTreeExecutionContext& context) const noexcept;
+
     // 가리킬 값의 종류다(UE RefType). isArray면 원소의 종류다.
     ROCKS_PROPERTY(Edit, Category = "Reference")
     StateTreeRefValueType valueType = StateTreeRefValueType::None;
@@ -110,7 +135,7 @@ struct ROCKS_STATETREE_API StateTreeParameterRef final {
     ROCKS_PROPERTY(Edit, Category = "Reference") bool isArray = false;
     // 묶지 않아도 된다(UE bIsOptional).
     ROCKS_PROPERTY(Edit, Category = "Reference") bool optional = false;
-    // template PropertyReferences 번호다. 컴파일이 매개변수 기본값에 채운다.
+    // template PropertyReferences 번호다. 컴파일이 기본값에 채운다.
     ROCKS_NATIVE() StateTreeIndex16 index;
 };
 

@@ -25,9 +25,9 @@
 // 렌더러 설정이다(Docs/Design/Renderer 22.7절 결정 RA4·22.9.2절). Renderer 모듈의
 // RegisterSettings가 호스트 설정 읽기 전에 등록한다.
 //
-// - render.gpu_scene.max_instances(Boot, 기본 262,144 — 50 MB): 장면마다 GPU Scene 행 수
-// 상한이다.
-//   실제 용량은 GpuSceneCapacityFor(장치 typed buffer 원소 수 ÷ 11과의 작은 값)다.
+// - render.gpu_scene.max_instances(Boot, 기본 2,097,152): 장면마다 GPU Scene 행 수 상한이다.
+//   버퍼는 128K 행(24 MB)으로 시작해 필요한 만큼 커진다(55.4절). 장치 typed buffer 상한이 더 낮으면
+//   그 값이다.
 // - render.depth_prepass(Boot, 0·1, 기본 1): base pass 앞에 depth prepass를 그리는가다(23.5절 —
 //   끄면 base pass가 깊이를 쓰고 velocity·HZB가 그 깊이를 쓴다).
 // - render.msaa_count(Boot, 1·2·4, 기본 1): Forward+ 주 view의 MSAA 표본 수다(31.2절 결정 RS8-1 —
@@ -213,8 +213,8 @@ namespace rocks::render {
 
 struct PostChainInputs;
 
-// GPU Scene 상한 설정의 범위 끝이다(장치 상한 2^27 원소 ÷ 11 — D3D typed buffer).
-inline constexpr uint32 MaxGpuSceneInstancesSetting = (1u << 27) / 11;
+// GPU Scene 상한 설정의 범위 끝이다(장치 상한 2^27 원소 ÷ 12 — D3D typed buffer).
+inline constexpr uint32 MaxGpuSceneInstancesSetting = (1u << 27) / 12;
 
 ROCKS_RENDERER_API Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept;
 
@@ -270,6 +270,10 @@ ROCKS_RENDERER_API bool LayeredSurfaceStorageSetting() noexcept;
 // 설정 render.toon.profile_resolution 값이다(등록 전이면 기본값 64).
 // RendererGpuDesc::toonProfileResolution에 준다.
 ROCKS_RENDERER_API uint32 ToonProfileResolutionSetting() noexcept;
+
+// 설정 render.material.specular_profile_resolution 값이다(등록 전이면 기본값 64).
+// RendererGpuDesc::specularProfileResolution에 준다.
+ROCKS_RENDERER_API uint32 SpecularProfileResolutionSetting() noexcept;
 
 // 설정 render.toon.unified_diffuse 값이다(등록 전이면 기본값 — 끔).
 // RendererGpuDesc::toonUnifiedDiffuse에 준다.
@@ -499,7 +503,7 @@ ROCKS_RENDERER_API VolumetricCloudSettings VolumetricCloudSettingsFromCVars() no
 ROCKS_RENDERER_API HeterogeneousVolumeSettings HeterogeneousVolumeSettingsFromCVars() noexcept;
 
 // whole-scene 그림자 캐시 설정(render.shadow.cache_whole_scene·whole_scene_cache_mb·csm_caching —
-// Renderer 43.5c절 BW3a·43.5d절 BW3b)이다. RendererDesc::shadows.cache에 준다.
+// Renderer 43.5c절 BW3a·43.5d절 BW3b)이다. RendererSystemSettings::shadows.cache에 준다.
 ROCKS_RENDERER_API ShadowCacheSettings ShadowCacheSettingsFromCVars() noexcept;
 
 // 실시간 sky light capture 시간 분할
@@ -507,13 +511,13 @@ ROCKS_RENDERER_API ShadowCacheSettings ShadowCacheSettingsFromCVars() noexcept;
 // RendererGpuDesc::skyLightTimeSlice에 준다.
 ROCKS_RENDERER_API SkyLightTimeSliceSettings SkyLightTimeSliceSettingsFromCVars() noexcept;
 
-// 지형 렌더 설정(terrain.forced_lod·allow_shadows·async_lod_computation — Renderer 45.2.9절
-// TNR1b3)이다(등록 전이면 기본값). 게임 lane이 장면 프레임 설정(SceneFrameSettings::terrain·Sandbox
-// ScreenPacket::terrain)에 싣는다.
+// 지형 렌더 설정(terrain.forced_lod·allow_shadows·async_lod_computation·render_polyte — Renderer
+// 45.2.9절 TNR1b3)이다(등록 전이면 기본값). 게임 lane이 장면 프레임
+// 설정(SceneFrameSettings::terrain·Sandbox ScreenPacket::terrain)에 싣는다.
 ROCKS_RENDERER_API TerrainRenderSettings TerrainRenderSettingsFromCVars() noexcept;
 
-// 장면마다 GPU Scene 용량이다: min(texelBufferElements ÷ 11, 설정). texelBufferElements가 11보다
-// 작으면 0이다(GPU Scene을 만들 수 없는 장치 — 렌더러 생성자가 거부한다).
+// 장면마다 GPU Scene 행 수의 상한이다: min(texelBufferElements ÷ 12, 설정). texelBufferElements가
+// 12보다 작으면 0이다(GPU Scene을 만들 수 없는 장치 — 렌더러 생성자가 거부한다).
 ROCKS_RENDERER_API uint32 GpuSceneCapacityFor(uint32 texelBufferElements) noexcept;
 
 } // namespace rocks::render

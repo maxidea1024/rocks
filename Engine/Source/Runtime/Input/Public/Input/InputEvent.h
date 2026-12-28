@@ -24,6 +24,10 @@ enum class InputEventType : uint8 {
     PointerCaptureLost,
     // 게임패드 한 개의 전체 상태(backend가 폴링한 값). 연결 해제도 이 이벤트로 알린다.
     GamepadState,
+    // 화면의 터치 조작이 만든 게임패드 값이다(Docs/Design/TouchInput.ko.md 5.3절 TD20). 같은 번호의
+    // 실제 패드 상태에 겹친다: 버튼은 더하고 virtualAxes의 축은 대신한다. gamepad.connected가
+    // 거짓이면 겹치기를 끝낸다. 게임 입력(InputState)에만 보낸다 — UI로는 가지 않는다.
+    VirtualGamepadState,
     // 손가락(또는 펜)이 닿았다·움직였다(위치·압력)·떨어졌다(Docs/Design/TouchInput.ko.md 3.1절).
     // touchIndex는 backend가 배정한 손가락 번호(0..MaxTouches-1 — TouchIndexAllocator)이고, x·y는
     // 창 client 영역 픽셀(좌상단 원점)이다. force는 0–1 압력이며 hasForce가 거짓이면 1.0이다.
@@ -33,8 +37,8 @@ enum class InputEventType : uint8 {
     TouchEnded,
     // 창이 입력 포커스를 잃음. 눌려 있던 키·버튼을 모두 놓은 것으로 처리한다.
     FocusLost,
-    // IME 처리 기록 표지다(textInputRecord — Docs/Design/UiToolkit 19.2절). IME 문자열은 이벤트가
-    // 아니라 활성 텍스트 입력 문맥으로 간다. 표지는 키·문자 이벤트와의 순서를 지킨다(UI 입력
+    // IME 처리 기록 마커다(textInputRecord — Docs/Design/UiToolkit 19.2절). IME 문자열은 이벤트가
+    // 아니라 활성 텍스트 입력 문맥으로 간다. 마커는 키·문자 이벤트와의 순서를 지킨다(UI 입력
     // adapter가 이 자리에서 창의 기록을 처리한다).
     TextInputMethod,
     MouseLeave,
@@ -66,6 +70,8 @@ struct InputEvent {
     float y = 0.0f;
     float wheel = 0.0f;
     GamepadSnapshot gamepad;
+    // VirtualGamepadState가 대신하는 축의 비트 집합이다(GamepadAxis 순서).
+    uint32 virtualAxes = 0;
     // TextInputMethod의 창 IME 기록 번호다.
     uint32 textInputRecord = 0;
     uint8 touchIndex = 0;
@@ -181,6 +187,17 @@ struct InputEvent {
         return event;
     }
 
+    // axes는 snapshot의 축 가운데 실제 패드 값을 대신할 것이다(GamepadAxis 순서의 비트 집합).
+    static InputEvent VirtualGamepad(uint8 index, const GamepadSnapshot& snapshot,
+                                     uint32 axes) noexcept {
+        InputEvent event;
+        event.type = InputEventType::VirtualGamepadState;
+        event.gamepadIndex = index;
+        event.gamepad = snapshot;
+        event.virtualAxes = axes;
+        return event;
+    }
+
     static InputEvent TouchBegan(uint8 index, float positionX, float positionY,
                                  float pressure = 1.0f, bool pressureKnown = false) noexcept {
         InputEvent event;
@@ -252,7 +269,10 @@ public:
     // 이벤트를 추가한다. 가득 찼으면 버리고 false를 반환한다.
     bool Push(const InputEvent& event) noexcept;
 
-    // 보관한 이벤트와 직전 전달 이후의 유실 건수를 대상 큐에 넘긴다.
+    // 보관한 이벤트와 직전 전달 이후의 유실 건수를 대상 큐에 넘긴다. 대상이 차면 남은 이벤트를
+    // 버리고 대상의 DroppedCount를 늘린다. 넣지 못한 IME 마커(TextInputMethod)만은 가장 나중 번호
+    // 하나를 이 큐에 남겨 다음 호출에서 넘긴다. 버리면 확정한 글자가 다음 IME 메시지까지 들어가지
+    // 않는다. 남긴 마커는 유실로 세지 않는다.
     void DrainTo(InputQueue& target) noexcept;
 
     Span<const InputEvent> Events() const noexcept {

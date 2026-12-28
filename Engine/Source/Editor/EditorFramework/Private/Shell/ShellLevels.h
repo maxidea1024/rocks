@@ -6,10 +6,12 @@
 
 #include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
 #include <Core/Text/String.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <Localization/Text.h>
+#include <Task/WorkerScheduler.h>
 #include <UiFramework/Application/Commands.h>
 
 namespace rocks::ui {
@@ -44,7 +46,7 @@ inline constexpr StringView ShellProductTitle = "Rocks Strata";
 // 부서진다). UI 스레드 전용이다.
 //
 // 편집 World는 subsystemCatalog(호스트 서비스 — 없으면 subsystem 없이)의 모듈 subsystem과 셸
-// 설정 문맥 settings(없으면 설정 기본값), 바깥 subsystem 창 outerSubsystems(셸 표
+// 설정 문맥 settings(없으면 설정 기본값), 바깥 subsystem 창 outerSubsystems(셸 테이블
 // ShellOuterSubsystems — 40.10절, 비면 바깥 조회 없음)로 열고, 편집 World를 놓을 때마다
 // worldEnded(40.10절 5 — 비면 부르지 않음)를 부르고, 열고 놓을 때 셸 편집 World 서비스 목록
 // worldServices(40.16절 4 — 비면 서비스 없음)를 시작·끝낸다(Docs/Design/RocksStrata 40장
@@ -97,7 +99,7 @@ public:
     // 닫힌 뒤 불린다(모달이 없다 — 주 창 닫기 요청이 지워지지 않는다).
     void ConfirmDiscard(Continuation&& next) noexcept;
 
-    // 나가기 확인 표지를 켠다: 다음 주 창 닫기에서 다시 묻지 않고 바뀐 레벨을 버린다. 다른
+    // 나가기 확인 마커를 켠다: 다음 주 창 닫기에서 다시 묻지 않고 바뀐 레벨을 버린다. 다른
     // 프로젝트로 다시 띄운 뒤 셸을 닫을 때 쓴다(30.4절 8 ST7c2 — 묻기는 ConfirmDiscard로 이미
     // 했다).
     void ConfirmExit() noexcept {
@@ -222,8 +224,8 @@ public:
         return tags_;
     }
 
-    // 셸 제품 hook 표다(ShellAssets — 에셋 세션 패키지 집합이 쓰는 표). Tryout 복사가 레벨 Sparks
-    // binder를 찾는다(Docs/Design/LevelPackage/03-SaveLoad.ko.md 3.7절 LP8b).
+    // 셸 제품 hook 표다(ShellAssets — 에셋 세션 패키지 집합이 쓰는 표). Tryout 복사가 배치
+    // 기록의 타입을 찾는다(EncodeLevelForTryout).
     const AssetTypeHookTable& Hooks() const noexcept {
         return assets_.Hooks();
     }
@@ -266,6 +268,9 @@ private:
     SharedPtr<ui::TextShaper> shaper_;
     // 셸 태그 사전이다(빌림 — 세션 설정에도 같은 포인터).
     const tags::TagDictionary* tags_ = nullptr;
+    // 편집 World의 작업 스레드다. World가 쓰므로 session_보다 먼저 만들고 나중에 부순다. 시작하지
+    // 못했으면 null이고 World가 UI 스레드에서 일한다.
+    UniquePtr<WorkerScheduler> workers_;
     EditorLevelSession session_;
     SharedPtr<ui::CommandList> mainFrameCommands_;
     SharedPtr<ui::CommandList> genericCommands_;

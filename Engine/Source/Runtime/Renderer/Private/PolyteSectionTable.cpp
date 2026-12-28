@@ -2,6 +2,8 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
+#include <RenderData/SceneChangeList.h>
+#include <Renderer/GpuScene.h>
 #include <Renderer/PolytePageStreaming.h>
 #include <Renderer/RenderMaterialTable.h>
 #include <Renderer/RenderMeshTable.h>
@@ -16,7 +18,7 @@ namespace polyte_section_table_file {
 
 // 이 행이 가져야 할 줄 수다. 지금 대체 메시로 그리는 행도 줄을 가져서 자리가 바뀌지 않는다.
 uint32 WantedCount(const RenderScene& scene, uint32 row, const RenderMeshTable& meshes) noexcept {
-    if (!scene.IsRowAlive(row) || scene.Kind(row) != RenderInstanceKind::StaticMesh) {
+    if (!scene.IsRowAlive(row) || !IsPolyteKind(scene.Kind(row))) {
         return 0;
     }
 
@@ -221,8 +223,15 @@ Result<void> PolyteSectionTable::WriteStates(const RenderScene& scene,
         }
     }
 
+    // 숨긴 섹션은 그리기 항목이 없다. Polyte는 cluster를 메시 전체로 그리므로 표의 bit로 뺀다.
+    const Span<const RenderScene::SectionState> sectionStates = scene.SectionStates(sceneRow);
     for (uint32 section = 0; section < row.count; ++section) {
         const uint32 element = row.first + section;
+        const RenderScene::SectionState& state = sectionStates[section];
+        scratch_[section] |= state.IsDrawn() ? 0u : polyte_layout::PolyteSectionHidden;
+        scratch_[section] |= (state.flags & RenderSectionNotOutlined) != 0
+                                 ? polyte_layout::PolyteSectionNotOutlined
+                                 : 0u;
         scratch_[section] |= bins_[element] << polyte_layout::PolyteSectionBinShift;
         if (states_[element] == scratch_[section]) {
             continue;

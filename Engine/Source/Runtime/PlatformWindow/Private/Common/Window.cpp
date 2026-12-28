@@ -25,6 +25,14 @@ Result<void> Window::SetClientSize(uint32, uint32) noexcept {
     return Result<void>::Failure(ErrorCode::Unsupported);
 }
 
+Result<void> Window::SetClientArea(const IntRect&) noexcept {
+    return Result<void>::Failure(ErrorCode::Unsupported);
+}
+
+Result<void> Window::SetClientPixels(IntVec2) noexcept {
+    return Result<void>::Failure(ErrorCode::Unsupported);
+}
+
 Result<void> Window::CenterOn(const Window&) noexcept {
     return Result<void>::Failure(ErrorCode::Unsupported);
 }
@@ -39,6 +47,22 @@ bool Window::IsMaximized() const noexcept {
     return false;
 }
 
+Result<WindowPlacement> Window::RestoredPlacement() const noexcept {
+    const auto origin = ClientToDesktop({});
+    if (!origin) {
+        return Result<WindowPlacement>::Failure(origin.Error());
+    }
+
+    return Result<WindowPlacement>::Success(
+        {.desktopPosition = origin.Value(),
+         .size = Vec2(static_cast<float>(Width()), static_cast<float>(Height())) / DpiScale(),
+         .maximized = IsMaximized()});
+}
+
+bool Window::IsShown() const noexcept {
+    return true;
+}
+
 void Window::PumpEvents(input::InputQueue& queue) noexcept {
     PumpMessages();
     TakeEvents(queue);
@@ -51,6 +75,27 @@ Result<void> Window::SetWindowMode(WindowMode mode) noexcept {
 
 WindowMode Window::GetWindowMode() const noexcept {
     return WindowMode::Windowed;
+}
+
+Result<void> Window::SetFullscreenSize(IntVec2 size) noexcept {
+    return size == IntVec2() ? Result<void>::Success()
+                             : Result<void>::Failure(ErrorCode::Unsupported);
+}
+
+bool Window::SupportsFullscreenSize(IntVec2, uint32) const noexcept {
+    return false;
+}
+
+uint32 Window::MonitorCount() const noexcept {
+    return 1;
+}
+
+uint32 Window::MonitorIndex() const noexcept {
+    return 0;
+}
+
+Result<void> Window::MoveToMonitor(uint32 index) noexcept {
+    return index == 0 ? Result<void>::Success() : Result<void>::Failure(ErrorCode::InvalidArgument);
 }
 
 bool Window::IsResizable() const noexcept {

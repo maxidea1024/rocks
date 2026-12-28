@@ -11,6 +11,7 @@
 #include <EditorBackend/Transactions/TransactionClosingListener.h>
 #include <EditorBackend/Transactions/TransactionListener.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
+#include <EditorBackend/WorldEditing/EditorLevelSessionListener.h>
 #include <EditorBackend/WorldEditing/EditorWorldAssetNotices.h>
 #include <EditorBackend/WorldEditing/EditorWorldServices.h>
 #include <Object/EditObjects.h>
@@ -50,8 +51,10 @@ constexpr usize MaxServiceEvents = 32;
 constexpr ErrorCode ServiceStartError = ErrorCode::Unsupported;
 // 서비스 시작 실패 Error 로그의 머리말이다(EditorWorldServices.cpp).
 constexpr StringView ServiceStartFailedPrefix = "The editor World service 'Second' could not start";
-// 편집 World 끝 hook 기록의 표지다(서비스 +id·-id와 겹치지 않는다).
+// 편집 World 끝 hook 기록의 마커다(서비스 +id·-id와 겹치지 않는다).
 constexpr int32 WorldEndedEvent = 1000;
+// OnLevelClosing 기록의 마커다.
+constexpr int32 LevelClosingEvent = 2000;
 
 // 서비스 시험의 기록이다: 시작은 +id, 끝은 -id 순서로 쌓는다. ended가 올 때 문서·기록부·World가
 // 살아 있었는지도 본다.
@@ -164,6 +167,24 @@ void ProbeEnded(void* context, World& world) noexcept {
     }
 }
 
+// OnLevelClosing이 기록에 LevelClosingEvent를 남긴다.
+class ClosingRecorder final : public editor::EditorLevelSessionListener {
+public:
+    explicit ClosingRecorder(ServiceLog& log) noexcept : log_(log) {
+    }
+
+    void OnLevelChanged(EditorLevelSession&) noexcept override {
+    }
+
+    void OnLevelClosing(EditorLevelSession& session) noexcept override {
+        log_.Push(LevelClosingEvent);
+        log_.endedWhileAlive = log_.endedWhileAlive && session.Document() != nullptr;
+    }
+
+private:
+    ServiceLog& log_;
+};
+
 // 편집 World 끝 hook이 기록에 WorldEndedEvent를 남긴다(context는 ServiceLog).
 void ServiceWorldEnded(void* context, World& world) noexcept {
     (void)world;
@@ -266,6 +287,41 @@ TEST(EditorWorldServices_StartAndEndPerWorld) {
     CHECK(setup.log.Is({1, 2, -2, -1}));
     CHECK(setup.log.endedWhileAlive);
     CHECK(setup.services.OpenWorld() == nullptr);
+}
+
+// 51장 STD333: OnLevelClosing은 놓는 길마다 서비스의 ended보다 먼저다. 열린 레벨이 없으면 오지
+// 않는다.
+TEST(EditorWorldServices_LevelClosingFirst) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ServiceScene setup(env);
+    ServiceProbe service{.log = &setup.log, .id = 1};
+    auto token = setup.services.Add(MakeService("First", service));
+    REQUIRE(token);
+    REQUIRE(setup.Start(env));
+    EditorLevelSession& levels = *setup.scene.levels;
+    ClosingRecorder closing(setup.log);
+    REQUIRE(levels.AddListener(closing));
+
+    REQUIRE(levels.Open(FixedId(MainLevelId)));
+    CHECK(setup.log.Is({1}));
+    REQUIRE(levels.Open(FixedId(OtherLevelId)));
+    CHECK(setup.log.Is({1, LevelClosingEvent, -1, 1}));
+    REQUIRE(levels.Close());
+    REQUIRE(levels.Close());
+    CHECK(setup.log.Is({1, LevelClosingEvent, -1, 1, LevelClosingEvent, -1}));
+
+    setup.log.Clear();
+    REQUIRE(levels.Open(FixedId(MainLevelId)));
+    REQUIRE(levels.ClosePackage(FixedId(MainLevelId), false));
+    CHECK(setup.log.Is({1, LevelClosingEvent, -1}));
+
+    setup.log.Clear();
+    REQUIRE(levels.Open(FixedId(OtherLevelId)));
+    setup.scene.base.session.SetPackageCloser(nullptr);
+    setup.scene.levels.Reset();
+    CHECK(setup.log.Is({1, LevelClosingEvent, -1}));
+    CHECK(setup.log.endedWhileAlive);
 }
 
 // 40.16절 4·5: World가 열린 동안 Add하면 바로 시작하고(끝에 붙는다 — 닫을 때 맨 먼저 끝난다),
@@ -911,7 +967,7 @@ TEST(EditorWorldServices_OpenAssetSites) {
 
 namespace {
 
-// 변경 알림·tick 기록의 표지다(서비스 +id·-id와 겹치지 않는다 — 알림은 NoticeEventBase + id, tick은
+// 변경 알림·tick 기록의 마커다(서비스 +id·-id와 겹치지 않는다 — 알림은 NoticeEventBase + id, tick은
 // TickEventBase + id).
 constexpr int32 NoticeEventBase = 100;
 constexpr int32 TickEventBase = 200;
@@ -931,6 +987,7 @@ struct NoticeProbe {
     AssetId last[MaxNoticePackages] = {};
     usize lastCount = 0;
     uint32 ticks = 0;
+    uint32 suspends = 0;
     // started·ended 안에서 본 집합이다.
     EditorPackageSet* startedSet = nullptr;
     EditorPackageSet* endedSet = nullptr;
@@ -1017,6 +1074,12 @@ void NoticeTick(void* context, World& world) noexcept {
     }
 }
 
+void NoticeSuspended(void* context, World& world) noexcept {
+    auto& probe = *static_cast<NoticeProbe*>(context);
+    CHECK(&world == probe.service.world);
+    ++probe.suspends;
+}
+
 // withTick이 거짓이면 tick을 비운다(건너뛰기 확인).
 EditorWorldService MakeNoticeService(StringView name, NoticeProbe& probe, bool withTick) noexcept {
     return {.name = name,
@@ -1083,6 +1146,40 @@ TEST(EditorWorldServices_PackageNoticesAndTick) {
     CHECK(first.notices == 2 && second.notices == 2);
     CHECK(setup.log.Is({1, 2, 101, 102, 101, 102, 201, -2, -1}));
     CHECK(setup.services.AssetPackages() == nullptr);
+}
+
+// 40.19절 3(개정 48): Tick이 멈춘 뒤 첫 Suspend만 서비스에 간다. Tick이나 새 World 뒤에는 다시
+// 간다.
+TEST(EditorWorldServices_SuspendsOnce) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ServiceScene setup(env);
+    NoticeProbe first{.service = {.log = &setup.log, .id = 1}};
+    NoticeProbe plain{.service = {.log = &setup.log, .id = 2}};
+    EditorWorldService suspending = MakeNoticeService("First", first, true);
+    suspending.suspended = &NoticeSuspended;
+    auto firstToken = setup.services.Add(suspending);
+    auto plainToken = setup.services.Add(MakeNoticeService("Plain", plain, true));
+    REQUIRE(firstToken && plainToken);
+    REQUIRE(setup.Start(env));
+    EditorLevelSession& levels = *setup.scene.levels;
+    setup.services.Suspend();
+    CHECK(first.suspends == 0);
+
+    REQUIRE(levels.Open(FixedId(MainLevelId)));
+    setup.services.Suspend();
+    setup.services.Suspend();
+    CHECK(first.suspends == 1 && first.ticks == 0);
+    setup.services.Tick();
+    CHECK(first.ticks == 1 && plain.ticks == 1);
+    setup.services.Suspend();
+    CHECK(first.suspends == 2);
+
+    REQUIRE(levels.Close());
+    REQUIRE(levels.Open(FixedId(MainLevelId)));
+    setup.services.Suspend();
+    CHECK(first.suspends == 3);
+    REQUIRE(levels.Close());
 }
 
 // 40.19절 2·3·5(WA2): 콜백 안에서 온 알림은 그 바깥 호출이 콜백을 다 부른 뒤 전달된다 — tick 안

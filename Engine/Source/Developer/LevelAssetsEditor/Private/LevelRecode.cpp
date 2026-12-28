@@ -11,8 +11,7 @@
 #include <World/Level.h>
 #include <World/LevelStrip.h>
 #include <World/World.h>
-
-#include "LevelScriptBind.h"
+#include <WorldBody/WorldBodyRegistryBinding.h>
 
 namespace rocks::level_detail {
 
@@ -20,8 +19,8 @@ namespace {
 
 constexpr LogCategory LogLevelRecode{"LevelAssets"};
 
-// level(임시 Registry의 Strip한 Level)의 배치 원소 payload 안 Soft 값·Entity 값을 placements가
-// 준 배열 끝에 모은다(null 배열은 건너뛴다).
+// level(임시 Registry의 Strip한 Level)의 배치 원소 payload 안 Soft 쓰임·Entity 값을 placements가
+// 준 배열에 모은다(null 배열은 건너뛴다).
 Result<void> CollectRecodedPlacementValues(Allocator& allocator, ObjectRegistry& registry,
                                            const ObjectAccessContext& access, ObjectHandle level,
                                            const LevelRecodePlacements& placements) noexcept {
@@ -36,9 +35,23 @@ Result<void> CollectRecodedPlacementValues(Allocator& allocator, ObjectRegistry&
     }
 
     const Span<const InstancedStruct<>> held = owner.Value()->Placements();
-    if (placements.softValues != nullptr) {
-        if (auto collected = CollectLevelPlacementSoftValues(allocator, placements.hooks, held,
-                                                             *placements.softValues);
+    if (placements.softUses != nullptr) {
+        if (auto collected = CollectLevelPlacementSoftValues(
+                allocator, registry.Types(), placements.hooks, held, *placements.softUses);
+            !collected) {
+            return collected;
+        }
+    }
+
+    if (placements.classTypes != nullptr) {
+        if (auto collected = CollectLevelPlacementTypes(allocator, placements.hooks, held,
+                                                        *placements.classTypes);
+            !collected) {
+            return collected;
+        }
+
+        if (auto collected = CollectLevelPlacementClassUses(
+                allocator, placements.hooks, registry.Types(), held, *placements.classTypes);
             !collected) {
             return collected;
         }
@@ -121,7 +134,8 @@ Result<void> EncodeRecodedLevel(Allocator& allocator, ObjectRegistry& registry,
     }
 
     if (placements == nullptr ||
-        (placements->softValues == nullptr && placements->entityValues == nullptr)) {
+        (placements->softUses == nullptr && placements->entityValues == nullptr &&
+         placements->classTypes == nullptr)) {
         return Result<void>::Success();
     }
 
@@ -187,7 +201,8 @@ Result<void> EncodeRecodedCell(Allocator& allocator, ObjectRegistry& registry,
     LevelRecodePlacements own;
     if (placements != nullptr) {
         own = *placements;
-        own.softValues = placements->softValues != nullptr ? &part.placementSoft : nullptr;
+        own.softUses = placements->softUses != nullptr ? &part.placementSoft : nullptr;
+        own.classTypes = placements->classTypes != nullptr ? &part.placementTypes : nullptr;
     }
 
     if (auto encoded = EncodeRecodedLevel(allocator, registry, access, cell, asset, use,
@@ -200,14 +215,24 @@ Result<void> EncodeRecodedCell(Allocator& allocator, ObjectRegistry& registry,
     return CheckRecodedPart(registry, access, part.body, asset, use, report);
 }
 
-// 셀 본문을 모두 만들고 nodes에 모든 본문의 노드를 잇는다(main = 이미 인코딩한 주 본문).
+// 인코딩한 본문 하나의 노드를 cells의 콜백에 넘긴다.
+Result<void> VisitRecodedNodes(ObjectRegistry& registry, const ObjectAccessContext& access,
+                               const LevelRecodeCells& cells,
+                               const LevelBodyEncodeResult& body) noexcept {
+    return cells.visitNodes != nullptr
+               ? cells.visitNodes(registry, access, body.nodes.View(), cells.visitUser)
+               : Result<void>::Success();
+}
+
+// 셀 본문을 모두 만들어 options.parts에 두고 nodes에 모든 본문의 노드를 잇는다(main = 이미
+// 인코딩한 주 본문).
 Result<void> EncodeRecodedCells(Allocator& allocator, ObjectRegistry& registry,
                                 const ObjectAccessContext& access,
                                 const Array<RootRef<Level>>& cells, AssetId asset, StringView use,
                                 const LevelRecodePlacements* placements,
-                                const LevelBodyEncodeResult& main, LevelRecodeReport& report,
-                                Array<LevelRecodePart>& parts,
-                                Array<ObjectHandle>& nodes) noexcept {
+                                const LevelRecodeCells& options, const LevelBodyEncodeResult& main,
+                                LevelRecodeReport& report, Array<ObjectHandle>& nodes) noexcept {
+    Array<LevelRecodePart>& parts = *options.parts;
     if (auto checked = CheckRecodedPart(registry, access, main, asset, use, report); !checked) {
         return checked;
     }
@@ -230,6 +255,10 @@ Result<void> EncodeRecodedCells(Allocator& allocator, ObjectRegistry& registry,
 
         if (auto copied = nodes.TryAppend(part.body.nodes.View()); !copied) {
             return copied;
+        }
+
+        if (auto visited = VisitRecodedNodes(registry, access, options, part.body); !visited) {
+            return visited;
         }
 
         // 노드 handle은 임시 Registry와 함께 끝난다.
@@ -264,12 +293,14 @@ Result<void> CookRecodedPlacements(Allocator& allocator, ObjectRegistry& registr
     return cooked == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(cooked);
 }
 
-Result<void> RecodeLevelBodyCooked(
-    Allocator& allocator, ObjectRegistry& registry, AssetId asset, Span<const uint8> editorBytes,
-    const WorldBodyTables& tables, ContextId context, StringView use, LevelBodyEncodeResult& out,
-    LevelRecodeReport& report, const LevelRecodePlacements* placements,
-    const LevelRecodeNodeCheck* nodeCheck, const LevelRecodeComponentData* componentData,
-    const LevelRecodeCells* cells, const LevelScriptRegistryBinder* binder) noexcept {
+Result<void> RecodeLevelBodyCooked(Allocator& allocator, ObjectRegistry& registry, AssetId asset,
+                                   Span<const uint8> editorBytes, const WorldBodyTables& tables,
+                                   ContextId context, StringView use, LevelBodyEncodeResult& out,
+                                   LevelRecodeReport& report,
+                                   const LevelRecodePlacements* placements,
+                                   const LevelRecodeNodeCheck* nodeCheck,
+                                   const LevelRecodeComponentData* componentData,
+                                   const LevelRecodeCells* cells) noexcept {
     report = LevelRecodeReport{};
     RegistryOptions options;
     options.names = registry.Names();
@@ -281,9 +312,8 @@ Result<void> RecodeLevelBodyCooked(
     ObjectAccessScope scope(access);
     ErrorCode error = ErrorCode::None;
     // Sparks 클래스 객체를 만들 수 있게 runtime을 묶는다(03-SaveLoad.ko.md 3.7절 LP8a).
-    bool bound = false;
-    if (auto bindResult = BindLevelScriptRegistry(binder, temporary, asset, use, bound);
-        !bindResult) {
+    WorldBodyRegistryBinding binding("Level", asset.value, use);
+    if (auto bindResult = binding.Bind(temporary); !bindResult) {
         error = bindResult.Error();
     }
 
@@ -389,10 +419,17 @@ Result<void> RecodeLevelBodyCooked(
                         error = encoded.Error();
                     }
 
+                    if (error == ErrorCode::None && cells != nullptr) {
+                        if (auto visited = VisitRecodedNodes(temporary, access, *cells, out);
+                            !visited) {
+                            error = visited.Error();
+                        }
+                    }
+
                     if (error == ErrorCode::None && !cellLevels.IsEmpty()) {
-                        if (auto encoded = EncodeRecodedCells(allocator, temporary, access,
-                                                              cellLevels, asset, use, placements,
-                                                              out, report, *cells->parts, allNodes);
+                        if (auto encoded =
+                                EncodeRecodedCells(allocator, temporary, access, cellLevels, asset,
+                                                   use, placements, *cells, out, report, allNodes);
                             !encoded) {
                             error = encoded.Error();
                         }
@@ -431,7 +468,7 @@ Result<void> RecodeLevelBodyCooked(
         error = closed.Error();
     }
 
-    ReleaseLevelScriptRegistry(binder, temporary, bound, closed.IsOk(), asset, use);
+    binding.Release(closed.IsOk());
 
     return error == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(error);
 }

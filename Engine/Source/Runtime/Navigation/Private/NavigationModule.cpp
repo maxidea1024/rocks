@@ -1,5 +1,6 @@
 // Navigation 모듈 수명 객체, 형식 등록, 설정 검사, 모듈 할당기와 작은 값
 // 형식(Docs/Design/Navigation 2.1·2.2·4.2절).
+#include "Debugger/NavigationDebuggerCategories.h"
 #include "NavDebugConfig.h"
 #include "NavValidation.h"
 
@@ -8,6 +9,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Module/ModuleEntry.h>
+#include <GameplayDebugger/GameplayDebuggerCategoryOffer.h>
 #include <ModuleLoader/HostServices.h>
 #include <ModuleLoader/ModuleStartContext.h>
 #include <World/SubsystemCatalogOffer.h>
@@ -21,6 +23,7 @@
 #include <Navigation/NavigationSettings.generated.h>
 #include <Navigation/NavigationSettings.h>
 #include <Navigation/NavigationWorldSubsystem.h>
+#include <Navigation/Testing/NavTestSubsystem.h>
 
 namespace rocks {
 
@@ -44,17 +47,26 @@ public:
     // 이 모듈의 World Subsystem을 World catalog에 올린다(Docs/Design/EngineRuntime 40장
     // ERD135 — GameInstanceConfig::moduleSubsystems로 시작한 게임 World가 만든다).
     Result<void> Startup(ModuleStartContext& context) noexcept override {
-        static const WorldSubsystemType types[] = {NavigationWorldSubsystem::Type()};
-        return offer_.Offer(context.Services().Find<WorldSubsystemCatalog>(), "Navigation",
-                            Span<const WorldSubsystemType>(types));
+        static const WorldSubsystemType types[] = {NavigationWorldSubsystem::Type(),
+                                                   NavTestSubsystem::Type()};
+        auto offered = offer_.Offer(context.Services().Find<WorldSubsystemCatalog>(), "Navigation",
+                                    Span<const WorldSubsystemType>(types));
+        if (!offered) {
+            return offered;
+        }
+
+        return debuggerOffer_.Offer(context.Services(), "Navigation",
+                                    navigation::NavigationDebuggerCategories());
     }
 
     void Shutdown() noexcept override {
+        debuggerOffer_.Withdraw();
         offer_.Withdraw();
     }
 
 private:
     SubsystemCatalogOffer<WorldSubsystemCatalog> offer_;
+    GameplayDebuggerCategoryOffer debuggerOffer_;
 };
 
 bool InRange(float value, float minimum, float maximum) noexcept {

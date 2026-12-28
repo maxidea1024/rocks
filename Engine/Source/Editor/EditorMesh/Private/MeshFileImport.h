@@ -13,12 +13,15 @@
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <Localization/Text.h>
+#include <MeshTools/Clothing/ClothingEditing.h>
 #include <MeshTools/Import/InterchangeMesh.h>
 
 namespace rocks {
 
 class MeshFileReaderRegistry;
+class MeshSource;
 class NamePool;
+struct CarriedMorphs;
 struct MeshLodImportInput;
 
 } // namespace rocks
@@ -124,6 +127,19 @@ StringView MeshNameForLog(NamePool& names, Name name, String& buffer) noexcept;
 
 // LOD lod에서 떨어진 천 cloths(메시의 천 번호)를 Warning으로 남긴다.
 void WarnUnboundCloths(Allocator& allocator, const MeshEditTarget& target, NamePool& names,
-                       uint32 lod, Span<const uint32> cloths) noexcept;
+                       Span<const LostClothBinding> cloths) noexcept;
+
+// 천 하나의 이름을 이미 알 때의 같은 Warning이다(쓴 뒤 창이 닫혀 메시를 볼 수 없어도 남긴다).
+void WarnUnboundCloth(Allocator& allocator, NamePool& names, Name cloth, uint32 lod) noexcept;
+
+// LOD lod에 파일로 넣은 morph target을 그 LOD의 새 원본 source로 옮긴다(17.10절 MX9f3). 옛 morph는
+// 넣을 때 쓴 원본(FindMorphTargetBase)에서 읽는다. 그 원본을 읽지 못하면 모두 out.dropped가 된다.
+// 정적 메시면 아무 일도 하지 않는다. 오류: CarryMorphTargets의 오류.
+Result<void> CarryImportedMorphs(const MeshEditTarget& target, NamePool& names, uint32 lod,
+                                 MeshSource& source, CarriedMorphs& out) noexcept;
+
+// 옮기지 못한 morph target을 Warning으로 남긴다.
+void WarnDroppedMorphs(Allocator& allocator, NamePool& names, uint32 lod,
+                       Span<const Name> morphs) noexcept;
 
 } // namespace rocks::editor

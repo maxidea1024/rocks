@@ -44,6 +44,16 @@ struct OutlinerEditTarget {
     }
 };
 
+// 에셋 하나로 놓을 Actor다(PlaceAssetActors의 항목).
+struct OutlinerAssetPlacement {
+    TypeId actor{};
+    // 루트 컴포넌트에서 asset을 쓸 필드 이름이다(예: "staticMesh").
+    StringView rootField{};
+    // label 바탕이다(에셋 이름 — MakeUniqueActorLabel이 겹치지 않게 만든다).
+    StringView labelBase{};
+    AssetId asset{};
+};
+
 // Outliner 동작 흐름이다(24.5절 세부 11 — UE SSceneOutliner·FActorMode의 이름 바꾸기·지우기·
 // 고르기·놓기). 창이 없어 EditorTests가 시험한다. 모든 동작은 명령(18장)으로 하고, 첫 명령의
 // expectedRevision은 부른 쪽이 준 revision(화면이 본 것 — 그 사이 바뀌면 Conflict)이며 범위 안의
@@ -64,9 +74,8 @@ public:
     // 배치 범위 제목이다(Docs/Design/RocksStrata STD186 — UE
     // SPlacementModeTools.cpp 603행 "Create Actor").
     static constexpr StringView PlaceTitle = "Create Actor";
-    // label 끝 숫자로 읽는 최대 자릿수다(넘으면 끝 숫자가 없는 것으로 본다 — UE Atoi의 int32
-    // 넘침 대신 결정적으로 뒤에 숫자를 붙인다).
-    static constexpr usize LabelMaxIndexDigits = 9;
+    // 뷰포트에 에셋을 끌어 놓은 범위 제목이다(UE LevelEditorViewport.cpp "Place Objects").
+    static constexpr StringView DropTitle = "Place Objects";
 
     // 앞뒤 ASCII 공백을 자른 이름이다(UE FText::TrimPrecedingAndTrailing).
     static StringView TrimLabel(StringView text) noexcept;
@@ -83,8 +92,13 @@ public:
     static CommandResult Select(const OutlinerEditTarget& target,
                                 Span<const ObjectHandle> actors) noexcept;
 
+    // Outliner에서 actor의 부모 Actor다(24.5절 세부 13): Actor::OutlinerParent, 없으면 루트가 붙은
+    // Actor다. 앞의 것이 지워졌으면 없는 것으로 본다. 둘 다 없으면 null이다. 두 Actor가 서로를
+    // 부모로 둔 고리는 여기서 풀지 않는다(OutlinerModel이 푼다). 게임 스레드 전용이다.
+    static ObjectHandle ParentActor(World& world, ObjectHandle actor) noexcept;
+
     // dragged를 target 행에 놓아도 되는지다(끄는 것마다 CheckAttachActor — 첫 거부, 비었으면
-    // NotActor).
+    // NotActor). 붙지 않았어도 이미 target 아래에 보이면 AlreadyAttached다.
     static ActorAttachCheck CheckAttach(World& world, Span<const ObjectHandle> dragged,
                                         ObjectHandle target) noexcept;
     // dragged를 빈 자리에 놓아 뗄 수 있는지다(하나라도 붙어 있으면 Allowed, 아니면 NotAttached).
@@ -105,15 +119,16 @@ public:
     // 거른다. 게임 스레드 전용이다.
     static bool IsLevelActor(World& world, ObjectHandle level, ObjectHandle actor) noexcept;
 
-    // 아웃라이너에 보이지 않고 레벨 선택 명령이 고르지 않는 Actor인지다: WorldSettings 형(파생
-    // 포함 — UE ActorEditorUtils::IsActorDisplayable, Docs/Design/WorldSettings 5.3절). 풀 수
-    // 없는 handle은 거짓이다. 게임 스레드 전용이다.
+    // 아웃라이너에 보이지 않고 레벨 선택 명령이 고르지 않는 Actor인지다: Actor::
+    // IsListedInOutliner가 거짓인 것(WorldSettings, 지형의 grass — UE ActorEditorUtils::
+    // IsActorDisplayable, Docs/Design/RocksStrata 24.5절 세부 14). 풀 수 없는 handle은 거짓이다.
+    // 게임 스레드 전용이다.
     static bool IsHiddenActor(World& world, ObjectHandle actor) noexcept;
 
     // Attach To 선택기 후보를 out에 쓴다(36.3절 19 — UE FillActorMenu의 IsAttachableActor).
     // level(비면 영구 Level)의 살아 있는 Actor 가운데 CheckAttach(world, selected, 그 Actor)가
     // Allowed이고 보이는 이름(Outliner 행과 같다)에 filter가 들어 있는(ASCII 대소문자 무시, 빈
-    // filter는 전부) 것이다. 보이는 이름의 대소문자 무시 순서, 같으면 handle 순서다. Actor를 한 번
+    // filter는 전부) 것이다. 보이는 이름 순(화면 언어의 순서), 같으면 handle 순서다. Actor를 한 번
     // 훑고 후보마다 selected를 본다.
     //
     // 사용 예:
@@ -153,29 +168,11 @@ public:
                                          Span<const ObjectHandle> selected,
                                          Array<AssetId>& out) noexcept;
 
-    // world에서 겹치지 않는 label을 out에 쓴다(36.3절 15 — UE FActorLabelUtilities::
-    // SetActorLabelUnique·SplitActorLabel). base가 다른 Actor의 보이는 이름(label, 비었으면 타입
-    // 도구 이름 — Outliner 행과 같다. ignore·파괴 대기 제외, ASCII 대소문자 무시)과 겹치지 않으면
-    // 그대로다. 겹치면 끝 숫자를 떼어(없으면 1) 그 다음부터 처음 비는 `<앞부분><숫자>`다. Actor를
-    // 한 번 훑는다(O(n)).
-    //
-    // 사용 예: "PointLight"가 있으면 "PointLight2", "Light5"가 있으면 "Light6"이다.
-    //   String label(allocator);
-    //   if (OutlinerActions::MakeUniqueLabel(world, "PointLight", {}, label)) { ... }
-    //
-    // 인자: base는 out을 가리키면 안 된다(먼저 out을 비운다). ignore는 비교에서 뺄 Actor다(이름
-    // 바꾸기의 자기 자신 — 없으면 빈 handle).
-    //
-    // 오류: base가 비었거나 결과가 Actor::MaxLabelBytes를 넘으면 InvalidArgument, Actor·타입을 읽지
-    // 못하면 그 오류, 할당 실패는 OutOfMemory다(모두 out은 비어 있다). 게임 스레드 전용이다.
-    static Result<void> MakeUniqueLabel(World& world, StringView base, ObjectHandle ignore,
-                                        String& out) noexcept;
-
     // type Actor를 location(월드 cm — 레벨 viewport 앞, 37.12절 8)에 놓는다(범위 "Create Actor" —
     // STD186). SpawnActor(select)로 만들고 고르며 location은 Spawn transform이다. type이 Actor
     // 자체면 루트 SceneComponent를 Spawn 뒤에 더하므로(UE EmptyActor) Spawn transform이 닿지 않는다
-    // — 루트를 더한 뒤 같은 범위 안에서 루트 상대 위치를 쓴다. label을 MakeUniqueLabel(typeName)로
-    // 쓴다. undo는 하나다. 결과의 created가 새 Actor다.
+    // — 루트를 더한 뒤 같은 범위 안에서 루트 상대 위치를 쓴다. label을
+    // MakeUniqueActorLabel(typeName)로 쓴다. undo는 하나다. 결과의 created가 새 Actor다.
     //
     // 오류: 대상이 유효하지 않으면(열린 레벨 없음) Rejected·UnknownDocument, tryoutRunning이면
     // Rejected·NotPermitted, typeName이 비었거나 label 상한을 넘거나 location이 유한하지 않으면
@@ -185,22 +182,29 @@ public:
                                     StringView typeName, const Vec3d& location,
                                     bool tryoutRunning) noexcept;
 
-    // 정적 메시 Actor를 놓는다(36.3절 24 STD230 — UE UActorFactoryBasicShape·끌어 놓기):
-    // PlaceActor와 같고, Spawn 뒤 같은 범위에서 루트 컴포넌트 `staticMesh`에 mesh(soft 참조)를
-    // 쓴다. label은 MakeUniqueLabel(labelBase)다(도형 이름·메시 이름). type은 루트가
-    // StaticMeshComponent인 Actor 타입(StaticMeshActor)이다. undo는 하나다.
+    // items마다 Actor 하나를 location(월드 cm)에 놓는다(42.10절 5·36.3절 24 STD230 — UE
+    // UActorFactory·FLevelEditorViewportClient::DropObjectsAtCoordinates). PlaceActor와 같고, Spawn
+    // 뒤 루트 컴포넌트의 rootField에 asset(soft 참조)을 쓴다. 모두 같은 자리에 놓고 모두 고른다.
+    // 기록은 title 하나다. 하나라도 실패하면 범위를 취소해 아무것도 남지 않는다. 결과의 created는
+    // 마지막 Actor다.
     //
-    // 오류: mesh가 비면 Rejected·InvalidValue, 루트가 없거나 `staticMesh` 필드가 없으면 Error 뒤
-    // Rejected·UnknownField(범위 취소), 그 밖은 PlaceActor와 같다.
-    static CommandResult PlaceMeshActor(const OutlinerEditTarget& target, uint64 revision,
-                                        TypeId type, StringView labelBase, const AssetId& mesh,
-                                        const Vec3d& location, bool tryoutRunning) noexcept;
+    // 사용 예(끌어 놓은 사운드 하나):
+    //   const OutlinerAssetPlacement items[] = {{ambientSoundType, "sound", "Rain", rain}};
+    //   auto placed = OutlinerActions::PlaceAssetActors(target, document->Revision(), items, at,
+    //                                                   tryout, OutlinerActions::DropTitle);
+    //
+    // 오류: items가 비면 Rejected·NoTargets, asset이나 rootField가 비면 Rejected·InvalidValue,
+    // 루트가 없거나 rootField가 없으면 Error 뒤 Rejected·UnknownField, 그 밖은 PlaceActor와 같다.
+    static CommandResult PlaceAssetActors(const OutlinerEditTarget& target, uint64 revision,
+                                          Span<const OutlinerAssetPlacement> items,
+                                          const Vec3d& location, bool tryoutRunning,
+                                          StringView title = PlaceTitle) noexcept;
 
 private:
-    // PlaceActor·PlaceMeshActor 공통 몸통이다(mesh가 비면 메시를 쓰지 않는다).
-    static CommandResult PlaceActorWith(const OutlinerEditTarget& target, uint64 revision,
-                                        TypeId type, StringView typeName, const AssetId& mesh,
-                                        const Vec3d& location, bool tryoutRunning) noexcept;
+    // PlaceActor·PlaceAssetActors 공통 몸통이다(asset이 빈 항목은 에셋을 쓰지 않는다).
+    static CommandResult PlaceAll(const OutlinerEditTarget& target, uint64 revision,
+                                  Span<const OutlinerAssetPlacement> items, const Vec3d& location,
+                                  bool tryoutRunning, StringView title) noexcept;
 };
 
 } // namespace rocks::editor

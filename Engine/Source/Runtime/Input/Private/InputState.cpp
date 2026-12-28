@@ -1,5 +1,6 @@
 #include <Core/Math/MathUtility.h>
 #include <Input/InputState.h>
+#include <Input/TextInputMarker.h>
 
 namespace rocks::input {
 
@@ -29,6 +30,28 @@ void ApplyStickDeadZone(float& x, float& y, float deadZone) noexcept {
     const float scale = (clamped - deadZone) / (1.0f - deadZone) / length;
     x *= scale;
     y *= scale;
+}
+
+// 눌림 비트 묶음이다. down, pressed, released는 프레임이 끝났을 때의 값이므로 프레임이 시작될 때
+// 누르고 있었는지는 셋에서 되짚는다.
+template <class Word>
+void ReleaseHeldBits(Word& down, Word& pressed, Word& released) noexcept {
+    // 누름 없이 눌려 있거나 떼였으면 앞 프레임부터 누르고 있었다. 뗐다가 다시 눌러 눌려 있는
+    // 것도 그렇게 본다. 눌렀다가 뗀 것은 이번 프레임에 처음 누른 것이다. 누르고 있던 것을 한 프레임
+    // 안에 뗐다가 다시 눌렀다 뗀 것과는 구별할 수 없고, 그때는 뗌이 남지 않는다.
+    released = (released & ~pressed) | (down & (~pressed | released));
+    down = 0;
+    pressed = 0;
+}
+
+template <class Word>
+void HideHeldBits(Word& held, Word& down, Word pressed, Word& released) noexcept {
+    const Word stillHeld = held & down & ~pressed;
+    // 뗀 뒤 다시 눌렀다 뗐으면 남은 뗌은 새로 누른 것의 짝이다.
+    const Word tappedAgain = pressed & ~down;
+    released &= ~held | tappedAgain;
+    down &= ~stillHeld;
+    held = stillHeld;
 }
 
 float ApplyTriggerDeadZone(float value, float deadZone) noexcept {
@@ -172,11 +195,25 @@ void InputQueue::DrainTo(InputQueue& target) noexcept {
 
     target.dropped_ += dropped_ - forwardedDropped_;
     forwardedDropped_ = dropped_;
+    // 대상이 차서 넣지 못한 IME 마커는 버리지 않는다. 가장 나중 번호 하나가 앞 기록을 모두 맡는다.
+    Optional<uint32> kept;
     for (const auto& event : events_) {
+        const bool full = target.events_.Size() >= target.capacity_;
+        if (full && event.type == InputEventType::TextInputMethod) {
+            if (!kept || IsTextInputRecordAtOrBefore(*kept, event.textInputRecord)) {
+                kept = event.textInputRecord;
+            }
+
+            continue;
+        }
+
         target.Push(event);
     }
 
     Clear();
+    if (kept) {
+        Push(InputEvent::TextInputMethod(*kept));
+    }
 }
 
 bool InputQueue::Push(const InputEvent& event) noexcept {
@@ -211,8 +248,10 @@ void InputState::SetMouseTouchEmulation(bool enabled) noexcept {
 void InputState::BeginFrame(Span<const InputEvent> events, bool eventsLost) noexcept {
     keysPressed_ = {};
     keysReleased_ = {};
+    keysCancelled_ = {};
     mousePressed_ = 0;
     mouseReleased_ = 0;
+    mouseCancelled_ = 0;
     mouseDeltaX_ = 0.0f;
     mouseDeltaY_ = 0.0f;
     wheel_ = 0.0f;
@@ -345,9 +384,11 @@ void InputState::BeginFrame(Span<const InputEvent> events, bool eventsLost) noex
         }
         case InputEventType::PointerCaptureLost:
             mouseReleased_ |= mouseDown_;
+            mouseCancelled_ |= mouseDown_;
             mouseDown_ = 0;
             break;
         case InputEventType::MouseLeave:
+            hasMousePosition_ = false;
             break;
         case InputEventType::MouseWheel:
             if (math::IsFinite(event.wheel)) {
@@ -356,7 +397,17 @@ void InputState::BeginFrame(Span<const InputEvent> events, bool eventsLost) noex
             break;
         case InputEventType::GamepadState:
             if (event.gamepadIndex < MaxGamepads) {
-                ApplyGamepad(event.gamepadIndex, event.gamepad);
+                Gamepad& gamepad = gamepads_[event.gamepadIndex];
+                gamepad.device = event.gamepad;
+                ComposeGamepad(gamepad);
+            }
+            break;
+        case InputEventType::VirtualGamepadState:
+            if (event.gamepadIndex < MaxGamepads) {
+                Gamepad& gamepad = gamepads_[event.gamepadIndex];
+                gamepad.overlay = event.gamepad;
+                gamepad.overlayAxes = event.virtualAxes;
+                ComposeGamepad(gamepad);
             }
             break;
         case InputEventType::TouchBegan:
@@ -437,8 +488,18 @@ void InputState::ApplyTouch(const InputEvent& event) noexcept {
     }
 }
 
-void InputState::ApplyGamepad(uint32 index, const GamepadSnapshot& snapshot) noexcept {
-    Gamepad& gamepad = gamepads_[index];
+void InputState::ComposeGamepad(Gamepad& gamepad) noexcept {
+    GamepadSnapshot snapshot = gamepad.device.connected ? gamepad.device : GamepadSnapshot{};
+    if (gamepad.overlay.connected) {
+        snapshot.connected = true;
+        snapshot.buttons |= gamepad.overlay.buttons;
+        for (uint32 axis = 0; axis < GamepadAxisCount; ++axis) {
+            if ((gamepad.overlayAxes & Bit(axis)) != 0) {
+                snapshot.axes[axis] = gamepad.overlay.axes[axis];
+            }
+        }
+    }
+
     const uint32 valid = Bit(GamepadButtonCount) - 1;
     const uint32 buttons = snapshot.connected ? (snapshot.buttons & valid) : 0;
     gamepad.pressed |= buttons & ~gamepad.buttons;
@@ -481,16 +542,27 @@ void InputState::ApplyGamepad(uint32 index, const GamepadSnapshot& snapshot) noe
 void InputState::ReleaseAll() noexcept {
     for (uint32 word = 0; word < KeyWords; ++word) {
         keysReleased_.words[word] |= keysDown_.words[word];
+        keysCancelled_.words[word] |= keysDown_.words[word];
         keysDown_.words[word] = 0;
     }
 
     mouseReleased_ |= mouseDown_;
+    mouseCancelled_ |= mouseDown_;
     mouseDown_ = 0;
     for (Touch& touch : touches_) {
         if (touch.down) {
             touch.down = false;
             touch.ended = true;
             touch.cancelled = true;
+        }
+    }
+
+    // 실제 패드는 상태가 바뀌면 폴링이 알린다. 화면 조작은 손가락이 취소됐으므로 여기서 놓는다.
+    for (Gamepad& gamepad : gamepads_) {
+        if (gamepad.overlay.connected) {
+            gamepad.overlay = GamepadSnapshot{};
+            gamepad.overlayAxes = 0;
+            ComposeGamepad(gamepad);
         }
     }
 
@@ -510,6 +582,103 @@ bool InputState::WasReleased(Key key) const noexcept {
     return ToIndex(key) < KeyCount && keysReleased_.Get(ToIndex(key));
 }
 
+void InputState::Hide(Key key) noexcept {
+    const uint32 index = ToIndex(key);
+    if (index < KeyCount) {
+        keysDown_.Set(index, false);
+        keysPressed_.Set(index, false);
+        keysReleased_.Set(index, false);
+    }
+}
+
+void InputState::ClearMotion() noexcept {
+    mouseDeltaX_ = 0.0f;
+    mouseDeltaY_ = 0.0f;
+    wheel_ = 0.0f;
+    textCount_ = 0;
+    for (Gamepad& gamepad : gamepads_) {
+        for (uint32 axis = 0; axis < GamepadAxisCount; ++axis) {
+            gamepad.axes[axis] = 0.0f;
+            gamepad.rawAxes[axis] = 0.0f;
+        }
+    }
+}
+
+void InputState::ReleaseHeld() noexcept {
+    ClearMotion();
+    for (uint32 word = 0; word < KeyWords; ++word) {
+        ReleaseHeldBits(keysDown_.words[word], keysPressed_.words[word], keysReleased_.words[word]);
+    }
+
+    ReleaseHeldBits(mouseDown_, mousePressed_, mouseReleased_);
+    for (Gamepad& gamepad : gamepads_) {
+        ReleaseHeldBits(gamepad.buttons, gamepad.pressed, gamepad.released);
+    }
+
+    for (Touch& touch : touches_) {
+        const bool wasHeld = touch.began ? touch.down && touch.ended : touch.down || touch.ended;
+        if (!wasHeld) {
+            touch = {};
+            continue;
+        }
+
+        touch.cancelled = touch.cancelled || touch.down;
+        touch.down = false;
+        touch.began = false;
+        touch.ended = true;
+    }
+}
+
+void InputState::HideAll() noexcept {
+    ClearMotion();
+    keysDown_ = {};
+    keysPressed_ = {};
+    keysReleased_ = {};
+    mouseDown_ = 0;
+    mousePressed_ = 0;
+    mouseReleased_ = 0;
+    for (Gamepad& gamepad : gamepads_) {
+        gamepad.buttons = 0;
+        gamepad.pressed = 0;
+        gamepad.released = 0;
+    }
+
+    for (Touch& touch : touches_) {
+        touch = {};
+    }
+}
+
+void InputState::HideHeld(InputState& held) noexcept {
+    for (uint32 word = 0; word < KeyWords; ++word) {
+        HideHeldBits(held.keysDown_.words[word], keysDown_.words[word], keysPressed_.words[word],
+                     keysReleased_.words[word]);
+    }
+
+    HideHeldBits(held.mouseDown_, mouseDown_, mousePressed_, mouseReleased_);
+    for (uint32 index = 0; index < MaxGamepads; ++index) {
+        Gamepad& gamepad = gamepads_[index];
+        HideHeldBits(held.gamepads_[index].buttons, gamepad.buttons, gamepad.pressed,
+                     gamepad.released);
+    }
+
+    for (uint32 index = 0; index < MaxTouches; ++index) {
+        Touch& touch = touches_[index];
+        bool& isHeld = held.touches_[index].down;
+        if (!isHeld) {
+            continue;
+        }
+
+        isHeld = touch.down && !touch.began;
+        if (!touch.began) {
+            touch = {};
+        } else if (touch.down) {
+            // 앞 손가락의 끝만 숨긴다. 새로 닿은 것은 게임의 것이다.
+            touch.ended = false;
+            touch.cancelled = false;
+        }
+    }
+}
+
 bool InputState::IsDown(MouseButton button) const noexcept {
     const uint32 index = static_cast<uint32>(button);
     return index < MouseButtonCount && (mouseDown_ & Bit(index)) != 0;
@@ -523,6 +692,15 @@ bool InputState::WasPressed(MouseButton button) const noexcept {
 bool InputState::WasReleased(MouseButton button) const noexcept {
     const uint32 index = static_cast<uint32>(button);
     return index < MouseButtonCount && (mouseReleased_ & Bit(index)) != 0;
+}
+
+bool InputState::WasCancelled(Key key) const noexcept {
+    return ToIndex(key) < KeyCount && keysCancelled_.Get(ToIndex(key));
+}
+
+bool InputState::WasCancelled(MouseButton button) const noexcept {
+    const uint32 index = static_cast<uint32>(button);
+    return index < MouseButtonCount && (mouseCancelled_ & Bit(index)) != 0;
 }
 
 bool InputState::IsGamepadConnected(uint32 index) const noexcept {

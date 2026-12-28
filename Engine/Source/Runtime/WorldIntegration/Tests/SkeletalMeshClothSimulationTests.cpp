@@ -2,6 +2,7 @@
 
 #include "../Private/Components/SkeletalMeshClothHitch.h"
 
+#include <Base/Compiler.h>
 #include <Cloth/ClothCollisionSourceBodies.h>
 #include <Cloth/ClothEnvironmentSettings.h>
 #include <Core/Diagnostics/LogSystem.h>
@@ -9,6 +10,7 @@
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Platform/Fatal.h>
 #include <Task/WorkerScheduler.h>
+#include <World/Tests/ComponentEditTestSupport.h>
 #include <WorldIntegration/Components/ClothSimulationUpdate.h>
 #include <WorldIntegration/Components/InstancedStaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/InstancedStaticMeshComponent.h>
@@ -2457,6 +2459,60 @@ TEST(SkeletalMeshClothSim_LeaderRenderValues) {
     CHECK(update.blendWeight == 0.0f);
 }
 
+// 렌더 값은 천 인스턴스가 있을 때만 있다(13.5.4절 — UE GetCurrentClothingData_AnyThread). 천을
+// 지우거나 천 없는 메시로 바꾸면 옛 결과가 나가지 않고, 묶인 follower도 leader를 따라 빈다. 천이
+// 돌아오면 결과도 돌아온다.
+TEST(SkeletalMeshClothSim_RenderValuesNeedAnInstance) {
+    ClothSimRig rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle leader = rig.AddMesh(ClothSimAllLods);
+    const ObjectHandle follower = rig.AddMesh(ClothSimAllLods);
+    REQUIRE(!leader.IsNull() && !follower.IsNull());
+    REQUIRE(ClothLeadFollow(rig, follower, leader));
+    REQUIRE(ClothLeadBind(rig, follower));
+
+    ClothSimulationUpdate update(rig.fixture.allocator);
+    const auto hasResults = [&](ObjectHandle mesh) noexcept {
+        CHECK(ClothLeadUpdate(rig, mesh, update));
+        return !update.results.IsEmpty();
+    };
+    const auto isBlank = [&](ObjectHandle mesh) noexcept {
+        return !hasResults(mesh) && update.blendWeight == 0.0f && update.revision == 0 &&
+               !update.teleported && update.source.IsNull();
+    };
+    rig.Frames(ClothSimFirstResultFrames);
+    REQUIRE(hasResults(leader));
+    REQUIRE(hasResults(follower));
+
+    // 천을 지운다.
+    CHECK(rig.With(leader, [](SkeletalMeshComponent& c) noexcept {
+        c.SetAllowClothActors(false);
+        CHECK(c.RecreateClothingActors());
+        CHECK(!c.HasClothingSimulation());
+    }));
+    CHECK(isBlank(leader));
+    CHECK(isBlank(follower));
+    rig.Frames(ClothSimFirstResultFrames);
+    CHECK(isBlank(leader));
+
+    CHECK(rig.With(leader, [](SkeletalMeshComponent& c) noexcept {
+        c.SetAllowClothActors(true);
+        CHECK(c.RecreateClothingActors());
+    }));
+    rig.Frames(ClothSimFirstResultFrames);
+    CHECK(hasResults(leader));
+    CHECK(hasResults(follower));
+
+    // 천 없는 메시로 바꾼다(메시 편집기에서 천을 지우거나 만들기를 실행 취소한 경우다).
+    REQUIRE(rig.Apply(leader, 0));
+    REQUIRE(!rig.HasSimulation(leader));
+    CHECK(isBlank(leader));
+    CHECK(isBlank(follower));
+    REQUIRE(rig.Apply(leader, ClothSimAllLods));
+    rig.Frames(ClothSimFirstResultFrames);
+    CHECK(hasResults(leader));
+}
+
 // 렌더 갱신 revision(14.3절 CX8c): 결과가 없으면 0·false, 되돌림마다 오르고, teleport 진행의
 // 결과만 teleported다(그다음 되돌림은 아님). 묶인 follower는 leader의 값을 받는다.
 TEST(SkeletalMeshClothSim_RenderRevision) {
@@ -2621,5 +2677,38 @@ TEST(SkeletalMeshClothSim_LeaderWriteback) {
         rig.fixture.world.Reset();
     }
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+// 천을 만들 때 읽는 값의 편집은 천을 다시 만든다(EngineRuntime 38.15절). 실행 중 setter는 다음
+// 만들기 때 쓰인다.
+TEST(ClothSimulation_EditRecreatesTheCloth) {
+    using namespace component_edit_test_support;
+    ClothSimRig rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle mesh = rig.AddMesh(1);
+    REQUIRE(!mesh.IsNull());
+    World& world = *rig.fixture.world;
+    ComponentEditTarget target{&world, &rig.fixture.types, &rig.fixture.allocator, mesh,
+                               GeneratedType<SkeletalMeshComponent>::Id()};
+    const auto simulates = [&]() noexcept {
+        return target.Of<SkeletalMeshComponent>(
+            [](const SkeletalMeshComponent& c) noexcept { return c.HasClothingSimulation(); });
+    };
+    REQUIRE(simulates());
+    REQUIRE(target.Edit("allowClothActors", false));
+    CHECK(simulates());
+    world.FlushDeferredEditEffects();
+    CHECK(!simulates());
+    REQUIRE(target.Edit("allowClothActors", true));
+    world.FlushDeferredEditEffects();
+    CHECK(simulates());
+
+    REQUIRE(
+        rig.With(mesh, [](SkeletalMeshComponent& c) noexcept { c.SetAllowClothActors(false); }));
+    REQUIRE(target.Edit("overrideMinLod", true));
+    world.FlushDeferredEditEffects();
+    CHECK(simulates());
+}
+#endif
 
 } // namespace rocks::test::skeletal_mesh_cloth_simulation_tests_file

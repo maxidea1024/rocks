@@ -1,5 +1,6 @@
 #include "NetReplicationTestSupport.h"
 
+#include <Core/Diagnostics/Log.h>
 #include <CoreTypeBindings/CoreTypeBindings.module.generated.h>
 
 namespace rocks::net::test {
@@ -22,7 +23,8 @@ LogSystemConfig SyncLogs() noexcept {
 
 } // namespace
 
-LogCounter::LogCounter(Allocator& allocator) noexcept : logs_(allocator, SyncLogs()) {
+LogCounter::LogCounter(Allocator& allocator, String* text) noexcept
+    : text_(text), logs_(allocator, SyncLogs()) {
     REQUIRE(logs_.AddSink(*this));
     REQUIRE(logs_.Start());
 }
@@ -31,6 +33,11 @@ Result<void> LogCounter::Write(const LogEvent& event) noexcept {
     const bool ours = event.category == StringView("NetRepl");
     warnings += ours && event.level == LogLevel::Warning;
     errors += ours && event.level == LogLevel::Error;
+    if (ours && text_ != nullptr) {
+        CHECK(text_->TryAppend(event.message));
+        CHECK(text_->TryAppend("\n"));
+    }
+
     return Result<void>::Success();
 }
 
@@ -51,15 +58,21 @@ ReplicationTypes::ReplicationTypes() noexcept
     REQUIRE(modelChild);
     modelChildToken = modelChild.Value();
     REQUIRE(GeneratedType<ReplicatedReferences>::Register(types));
+    REQUIRE(GeneratedType<ReplicatedSpot>::Register(types));
+    REQUIRE(GeneratedType<ReplicatedPlace>::Register(types));
     REQUIRE(GeneratedType<ReplicatedSlot>::Register(types));
     REQUIRE(GeneratedType<ReplicatedLinks>::Register(types));
+    auto linksChild = GeneratedType<ReplicatedLinksChild>::Register(types);
+    REQUIRE(linksChild);
+    linksChildToken = linksChild.Value();
     REQUIRE(GeneratedType<ReplicatedSpark>::Register(types));
     REQUIRE(GeneratedType<ReplicatedCargo>::Register(types));
     REQUIRE(GeneratedType<ReplicatedListener>::Register(types));
     const TypeId ids[] = {TypeIdOf<ReplicatedModel>(),       TypeIdOf<ReplicatedWriter>(),
                           TypeIdOf<ReplicatedWriterChild>(), TypeIdOf<ReplicatedInventory>(),
                           TypeIdOf<ReplicatedModelChild>(),  TypeIdOf<ReplicatedReferences>(),
-                          TypeIdOf<ReplicatedLinks>(),       TypeIdOf<ReplicatedListener>()};
+                          TypeIdOf<ReplicatedPlace>(),       TypeIdOf<ReplicatedLinks>(),
+                          TypeIdOf<ReplicatedListener>()};
     constexpr usize Count = sizeof(ids) / sizeof(ids[0]);
     SharedPtr<const NetTypeSchema> found[Count];
     for (usize index = 0; index < Count; ++index) {
@@ -76,19 +89,35 @@ ReplicationTypes::ReplicationTypes() noexcept
 }
 
 RegistryHost::RegistryHost(ObjectRegistry& registry_, Allocator& allocator) noexcept
-    : registry(registry_), access(registry_.OwnerAccess()), allocator_(allocator),
-      made_(allocator) {
+    : registry(registry_), access(registry_.OwnerAccess()),
+      firstPart(TypeIdOf<reflection_fixture::ReplicatedWriter>()), otherParts(firstPart),
+      allocator_(allocator), made_(allocator) {
 }
 
 Result<void> RegistryHost::Spawn(const NetSpawnRequest& request,
                                  Span<ObjectHandle> parts) noexcept {
+    ++spawnCalls;
+    lastOrigin.Reset();
+    if (!request.origin.IsNull()) {
+        CHECK(request.origin.IsValid());
+        auto kept = UniquePtr<NetKeptOrigin>::TryMake(allocator_, allocator_);
+        if (!kept || !kept.Value()->TryAssign(request.origin)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        lastOrigin = Move(kept.Value());
+        if (request.origin.prefab == loadingPrefab) {
+            return Result<void>::Failure(ErrorCode::NotReady);
+        }
+    }
+
     if (spawnError != ErrorCode::None) {
         return Result<void>::Failure(spawnError);
     }
 
     Made made(allocator_);
     for (usize part = 0; part < parts.Size(); ++part) {
-        const TypeId type = part == 0 ? request.type : TypeIdOf<ReplicatedWriter>();
+        const TypeId type = part == 0 ? request.type : part == 1 ? firstPart : otherParts;
         auto created = registry.NewObject<Object>(access, type, {}, {});
         if (!created) {
             return Result<void>::Failure(created.Error());
@@ -116,8 +145,9 @@ Result<NetFinishResult> RegistryHost::FinishSpawn(NetObjectId id, ObjectHandle r
     ++finished;
     lastFinished = root;
     Made* made = FindMade(root);
-    CHECK(made != nullptr && !made->finished);
+    // 시작하기 전에 게임이 없앤 객체에도 온다(NetObjectHost의 계약).
     if (made != nullptr) {
+        CHECK(!made->finished);
         made->finished = true;
     }
 
@@ -163,12 +193,17 @@ Result<ObjectHandle> RegistryHost::SpawnSubobject(NetObjectId id, ObjectHandle r
         return Result<ObjectHandle>::Failure(subobjectError);
     }
 
+    if (refusedType != TypeId{} && type == refusedType) {
+        return Result<ObjectHandle>::Failure(ErrorCode::NotFound);
+    }
+
     Made* made = FindMade(root);
     if (made == nullptr) {
         return Result<ObjectHandle>::Failure(ErrorCode::StaleHandle);
     }
 
-    auto created = registry.NewObject<Object>(access, type, {}, {});
+    auto created =
+        registry.NewObject<Object>(access, wrongType != TypeId{} ? wrongType : type, {}, {});
     if (!created) {
         return Result<ObjectHandle>::Failure(created.Error());
     }
@@ -190,10 +225,13 @@ Result<void> RegistryHost::FinishSubobject(NetObjectId id, ObjectHandle root,
     lastFinished = object;
     const Made* made = FindMade(root);
     CHECK((made != nullptr && made->finished && !object.IsNull()));
+    const auto type = registry.AcquireType(access, object);
+    const bool starts =
+        unstartableType == TypeId{} || !type || type.Value().Id() != unstartableType;
     Tell(HostCall::FinishSubobject, id);
-    if (finishSubobjectError != ErrorCode::None) {
+    if (finishSubobjectError != ErrorCode::None || !starts) {
         LosePart(root, object);
-        return Result<void>::Failure(finishSubobjectError);
+        return Result<void>::Failure(starts ? finishSubobjectError : ErrorCode::InvalidArgument);
     }
 
     return Result<void>::Success();
@@ -202,6 +240,7 @@ Result<void> RegistryHost::FinishSubobject(NetObjectId id, ObjectHandle root,
 void RegistryHost::DestroySubobject(NetObjectId id, ObjectHandle root,
                                     ObjectHandle object) noexcept {
     ++subobjectsDestroyed;
+    lastDropped = object;
     LosePart(root, object);
     Tell(HostCall::DestroySubobject, id);
 }
@@ -216,18 +255,133 @@ void RegistryHost::LosePart(ObjectHandle root, ObjectHandle object) noexcept {
         }
     }
 
-    CHECK(made == nullptr); // 게임이 루트를 먼저 없앴을 때만 없다
+    CHECK(PhaseOf(root, object) == NetObjectPhase::Ending); // 게임이 먼저 없앴을 때만 없다
+}
+
+bool RegistryHost::LoseBasePart(ObjectHandle root, usize base) noexcept {
+    const Made* made = FindMade(root);
+    if (made == nullptr || base >= made->base.Size()) {
+        return false;
+    }
+
+    LosePart(root, made->base[base]);
+    return true;
 }
 
 void RegistryHost::Detach(NetObjectId id, ObjectHandle root) noexcept {
     ++detached;
     lastDetached = root;
     if (Made* made = FindMade(root); made != nullptr) {
-        CHECK((made->finished && !made->detached));
+        CHECK((made->finished && !made->detached &&
+               made->id == (made->placed.level != 0 ? id : NetObjectId{})));
         made->detached = true;
+        made->id = NetObjectId{};
     }
 
     Tell(HostCall::Detach, id);
+}
+
+ObjectHandle RegistryHost::MakePlaced(const NetPlacedObject& placed,
+                                      Span<const TypeId> parts) noexcept {
+    CHECK((placed.level != 0 && FindPlaced(placed).IsNull()));
+    Made made(allocator_);
+    for (const TypeId type : parts) {
+        auto created = registry.NewObject<Object>(access, type, {}, {});
+        CHECK(created);
+        if (!created) {
+            return ObjectHandle{};
+        }
+
+        CHECK(made.base.TryPushBack(created.Value().Handle()));
+        CHECK(made.parts.TryPushBack(Move(created.Value())));
+    }
+
+    made.root = made.base[0];
+    made.placed = placed;
+    made.role = NetRole::Observing;
+    made.finished = true;
+    const ObjectHandle root = made.root;
+    CHECK(made_.TryPushBack(Move(made)));
+    return root;
+}
+
+void RegistryHost::DropLevel(uint32 level) noexcept {
+    for (usize index = made_.Size(); index != 0; --index) {
+        const Made& made = made_[index - 1];
+        if (made.placed.level == level) {
+            CHECK(made.id.IsNull()); // 번호를 먼저 푼다
+            CHECK(made_.TryRemoveAtSwap(index - 1));
+        }
+    }
+
+    CollectNow();
+}
+
+bool RegistryHost::IsBound(ObjectHandle root) const noexcept {
+    const Made* made = FindMade(root);
+    return made != nullptr && !made->id.IsNull();
+}
+
+// 명단의 구성원이면 entity는 시험이 정한 것이고 요청에는 없다.
+ObjectHandle RegistryHost::FindPlaced(const NetPlacedObject& placed) const noexcept {
+    for (const Made& made : made_) {
+        if (made.placed.level == placed.level && placed.level != 0 &&
+            (placed.member != NetPlacedObject::NotInRoster ? made.placed.member == placed.member
+                                                           : made.placed.entity == placed.entity)) {
+            return made.root;
+        }
+    }
+
+    return ObjectHandle{};
+}
+
+Result<void> RegistryHost::Bind(NetObjectId id, const NetPlacedObject& placed, uint64 partsHash,
+                                Span<ObjectHandle> parts) noexcept {
+    if (bindError != ErrorCode::None) {
+        return Result<void>::Failure(bindError);
+    }
+
+    Made* made = FindMade(FindPlaced(placed));
+    if (made == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (!made->id.IsNull()) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    if (made->base.Size() != parts.Size()) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    for (usize part = 0; part < parts.Size(); ++part) {
+        bool lives = false;
+        for (const RootRef<Object>& held : made->parts) {
+            lives = lives || held.Handle() == made->base[part];
+        }
+
+        parts[part] = lives ? made->base[part] : ObjectHandle{};
+    }
+
+    made->id = id;
+    made->detached = false;
+    made->role = NetRole::Observing;
+    made->owned = false;
+    lastPartsHash = partsHash;
+    boundAsSaved |= placed.asSaved && bound < 64 ? uint64{1} << bound : 0;
+    ++bound;
+    Tell(HostCall::Bind, id);
+    return Result<void>::Success();
+}
+
+void RegistryHost::Unbind(NetObjectId id, ObjectHandle root) noexcept {
+    ++unbound;
+    if (Made* made = FindMade(root); made != nullptr) {
+        CHECK((made->id == id && !made->detached));
+        made->id = NetObjectId{};
+    }
+
+    Tell(HostCall::Unbind, id);
 }
 
 bool RegistryHost::IsDetached(ObjectHandle object) const noexcept {
@@ -280,6 +434,61 @@ NetObjectPhase RegistryHost::PhaseOf(ObjectHandle root, ObjectHandle part) const
     return NetObjectPhase::Ending;
 }
 
+// 부르는 쪽은 배치 부분이 있는, 살아 있는 객체만 묻는다. UseFinalPlace만 끝내기 앞에도 온다.
+NetPlacementAnswer RegistryHost::PlacementOf(NetObjectId id, ObjectHandle root) const noexcept {
+    CHECK((placement != nullptr && PhaseOf(root, root) != NetObjectPhase::Ending));
+    return placement != nullptr ? placement->PlacementOf(id) : NetPlacementAnswer{};
+}
+
+bool RegistryHost::Place(NetObjectId id, ObjectHandle root) noexcept {
+    const Made* made = FindMade(root);
+    CHECK((placement != nullptr && made != nullptr && made->finished && !made->detached));
+    return placement == nullptr || placement->Place(id);
+}
+
+bool RegistryHost::Hold(NetObjectId id, ObjectHandle root) noexcept {
+    const Made* made = FindMade(root);
+    CHECK((placement != nullptr && made != nullptr && made->finished && !made->detached));
+    return placement != nullptr && placement->Hold(id);
+}
+
+bool RegistryHost::UseFinalPlace(NetObjectId id, ObjectHandle root) noexcept {
+    const Made* made = FindMade(root);
+    CHECK((placement != nullptr && made != nullptr && !made->detached));
+    return placement != nullptr && placement->UseFinalPlace(id);
+}
+
+// 끝낸 객체의, 살아 있는 부분만 온다.
+NetPartsPlaced RegistryHost::PlaceParts(NetObjectId id, ObjectHandle root,
+                                        const NetFieldMask& parts) noexcept {
+    const Made* made = FindMade(root);
+    CHECK((placement != nullptr && made != nullptr && made->finished && !made->detached));
+    CHECK(!parts.IsEmpty());
+    return placement != nullptr ? placement->PlaceParts(id, parts) : NetPartsPlaced{.done = parts};
+}
+
+bool RegistryHost::HasPlace(ObjectHandle object) const noexcept {
+    CHECK((placement != nullptr && !object.IsNull()));
+    return placement != nullptr && placement->HasPlace(object);
+}
+
+NetPlacementAnswer RegistryHost::PartPlacementOf(NetObjectId id, ObjectHandle root,
+                                                 ObjectHandle object) const noexcept {
+    // 루트를 끝내기 앞에도 묻는다.
+    const Made* made = FindMade(root);
+    CHECK((placement != nullptr && made != nullptr && !made->detached));
+    CHECK(!object.IsNull());
+    return placement != nullptr ? placement->PartPlacementOf(id, object) : NetPlacementAnswer{};
+}
+
+bool RegistryHost::HoldParts(NetObjectId id, ObjectHandle root,
+                             const NetFieldMask& parts) noexcept {
+    const Made* made = FindMade(root);
+    CHECK((placement != nullptr && made != nullptr && made->finished && !made->detached));
+    CHECK(!parts.IsEmpty());
+    return placement != nullptr && placement->HoldParts(id, parts);
+}
+
 bool RegistryHost::Knows(ObjectHandle root, NetRole role, bool owned, usize parts) const noexcept {
     for (const Made& made : made_) {
         if (made.root == root) {
@@ -325,8 +534,9 @@ ServerSide::ServerSide(ReplicationTypes& types, const NetServerReplicationDesc& 
     REQUIRE(replication.TryInitialize(desc));
 }
 
-void ServerSide::Pass() noexcept {
-    CHECK(replication.BeginPass(++tick, context));
+void ServerSide::Pass(bool mayFail) noexcept {
+    const auto passed = replication.BeginPass(++tick, context);
+    CHECK((passed || (mayFail && passed.Error() == ErrorCode::OutOfMemory)));
 }
 
 void ServerSide::Mark(ObjectHandle object, StringView field) noexcept {
@@ -544,6 +754,20 @@ bool HasConverged(ServerSide& server, ClientSide& client, uint32 connection,
             return false;
         }
 
+        if (server.replication.TouchOf(id) == NetTouch::None) {
+            // 저장된 그대로다. 아무것도 오지 않아야 한다.
+            for (usize part = 0; part < parts.Size(); ++part) {
+                const NetStateRef theirs = client.replication.StateOf(id, part);
+                for (const uint32 revision : client.replication.Store().FieldRevisions(theirs)) {
+                    if (revision != 0) {
+                        return false;
+                    }
+                }
+            }
+
+            continue;
+        }
+
         usize live = 0;
         for (usize part = 0; part < parts.Size(); ++part) {
             const NetStateRef theirs = client.replication.StateOf(id, part);
@@ -587,6 +811,48 @@ bool HasConverged(ServerSide& server, ClientSide& client, uint32 connection,
     }
 
     return client.replication.ObjectCount() == expected;
+}
+
+bool IsDumpReceived(ServerSide& server, const ClientSide& client, uint32 connection) noexcept {
+    SystemAllocator system;
+    StringBuilder<4096> sent(system);
+    StringBuilder<4096> received(system);
+    if (!server.replication.DescribeState(connection, connection, sent) ||
+        !client.replication.DescribeState(received)) {
+        return false;
+    }
+
+    constexpr StringView Hidden = "(initial only)";
+    StringView mine = sent.View();
+    StringView theirs = received.View();
+    StringView wanted;
+    StringView line;
+    // 머리는 서로 다르다.
+    for (uint32 at = 0; at < 3; ++at) {
+        if (!mine.Split("\n", wanted, mine) || !theirs.Split("\n", line, theirs)) {
+            return false;
+        }
+    }
+
+    while (mine.Split("\n", wanted, mine)) {
+        // 한 번만 보내는 필드의 값은 서버 쪽만 가릴 수 있다.
+        const bool hidden = wanted.EndsWith(Hidden, StringComparison::CaseSensitive);
+        const StringView start =
+            hidden ? wanted.SliceBytes(0, wanted.ByteCount() - Hidden.ByteCount()) : wanted;
+        bool found = false;
+        while (!found && theirs.Split("\n", line, theirs)) {
+            found =
+                hidden ? line.StartsWith(start, StringComparison::CaseSensitive) : line == wanted;
+        }
+
+        if (!found) {
+            Log::Error(LogCategory{"NetTest"}, "The client does not have this line: {Line}",
+                       wanted);
+            return false;
+        }
+    }
+
+    return true;
 }
 
 } // namespace rocks::net::test

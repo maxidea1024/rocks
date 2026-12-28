@@ -1,5 +1,7 @@
 #include <AssetCommandlets/AssetCommandletSupport.h>
 
+#include <AssetDatabase/AssetIndex.h>
+#include <AssetDatabase/ProjectPluginMounts.h>
 #include <Core/Build/BuildInfo.h>
 #include <Core/FileError.h>
 #include <Core/Text/Path.h>
@@ -22,6 +24,22 @@ bool FailOnOutOfMemory(ErrorCode error, Result<int32>& failure) noexcept {
 
     failure = Result<int32>::Failure(error);
     return true;
+}
+
+bool StartModule(CommandletOutput& output, Allocator& allocator, StringView command,
+                 const EditSession& session, StringView module, Result<int32>& failure) noexcept {
+    const ModuleLoadReport loaded = session.context->modules->Load(module);
+    if (loaded.IsOk()) {
+        return true;
+    }
+
+    const ErrorCode error = loaded.error != ErrorCode::None ? loaded.error : ErrorCode::Unsupported;
+    if (!FailOnOutOfMemory(error, failure)) {
+        failure = Fail(output, allocator, command, 1, "{}: {}: cannot start the module",
+                       ErrorCodeName(error), module);
+    }
+
+    return false;
 }
 
 } // namespace
@@ -148,7 +166,59 @@ bool OpenProject(CommandletOutput& output, Allocator& allocator, StringView comm
         return false;
     }
 
+    // 켜진 플러그인의 콘텐츠를 마운트한다(4.8절 1).
+    String pluginError(allocator);
+    if (auto mounted = MountProjectPlugins(layout, pluginError); !mounted) {
+        if (!FailOnOutOfMemory(mounted.Error(), failure)) {
+            failure = Fail(output, allocator, command, 1, "{}: {}", ErrorCodeName(mounted.Error()),
+                           pluginError.View());
+        }
+
+        return false;
+    }
+
     return true;
+}
+
+bool FindMountOption(CommandletOutput& output, Allocator& allocator, StringView command,
+                     const ProjectLayout& layout, StringView name, AssetMount& mount,
+                     Result<int32>& failure) noexcept {
+    String path(allocator);
+    if (!path.TryAppend("/") || !path.TryAppend(name)) {
+        failure = Result<int32>::Failure(ErrorCode::OutOfMemory);
+        return false;
+    }
+
+    auto parsed = layout.ParseMount(path.View());
+    if (!parsed) {
+        failure = Result<int32>::Failure(parsed.Error());
+        return false;
+    }
+
+    if (parsed.Value() != AssetMount::None) {
+        mount = parsed.Value();
+        return true;
+    }
+
+    String names(allocator);
+    for (usize index = 0; index < layout.MountCount(); ++index) {
+        const AssetMount existing = AssetMountAt(index);
+        if (!layout.HasMount(existing)) {
+            continue;
+        }
+
+        // 마운트 표기의 앞 '/'는 뗀다.
+        const StringView full = layout.MountName(existing);
+        if ((!names.IsEmpty() && !names.TryAppend(", ")) ||
+            !names.TryAppend(full.SliceBytes(1, full.ByteCount() - 1))) {
+            failure = Result<int32>::Failure(ErrorCode::OutOfMemory);
+            return false;
+        }
+    }
+
+    failure = Fail(output, allocator, command, 2, "--mount={}: no such content mount (mounts: {})",
+                   name, names.View());
+    return false;
 }
 
 PackageReadOptions IndexReadOptions() noexcept {
@@ -465,6 +535,57 @@ Result<int32> WriteFailure(CommandletOutput& output, Allocator& allocator, Strin
 
     return Fail(output, allocator, command, 1, "{}: {}: {}", DiagnosticName(failure, error), target,
                 description);
+}
+
+bool ResolveAssetArgument(CommandletOutput& output, Allocator& allocator, StringView command,
+                          const EditSession& session, StringView argument, AssetId& id,
+                          Result<int32>& failure) noexcept {
+    if (!argument.StartsWith("/", StringComparison::CaseSensitive)) {
+        auto parsed = AssetId::TryParse(argument);
+        if (!parsed || parsed.Value().IsNull()) {
+            failure = Fail(output, allocator, command, 1, "InvalidPath: {}: not a path or AssetId",
+                           argument);
+            return false;
+        }
+
+        id = parsed.Value();
+        return true;
+    }
+
+    auto path = session.layout.ParsePath(argument);
+    if (!path) {
+        failure =
+            path.Error() == ErrorCode::OutOfMemory
+                ? Result<int32>::Failure(path.Error())
+                : Fail(output, allocator, command, 1, "InvalidPath: {}: not a path", argument);
+        return false;
+    }
+
+    auto entry = session.service->Index().FindByPath(path.Value());
+    if (!entry) {
+        failure = Fail(output, allocator, command, 1, "{}: {}: no package",
+                       ErrorCodeName(entry.Error()), argument);
+        return false;
+    }
+
+    id = entry.Value()->id;
+    return true;
+}
+
+bool StartLevelTypeModules(CommandletOutput& output, Allocator& allocator, StringView command,
+                           const EditSession& session, StringView commandModule,
+                           Result<int32>& failure) noexcept {
+    if (!StartModule(output, allocator, command, session, commandModule, failure)) {
+        return false;
+    }
+
+    for (const StringView module : LevelTypeModules) {
+        if (!StartModule(output, allocator, command, session, module, failure)) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 Result<int32> FlushCache(CommandletOutput& output, Allocator& allocator, StringView command,

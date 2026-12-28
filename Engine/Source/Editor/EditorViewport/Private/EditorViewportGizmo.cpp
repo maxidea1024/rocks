@@ -65,15 +65,19 @@ public:
 
         const float shade = GizmoShadingAmbient + (1.0f - GizmoShadingAmbient) *
                                                       static_cast<float>(math::Min(facing, 1.0));
-        return out_.AddTriangle(render::RenderDepthGroup::Foreground,
-                                {a, b, c, GizmoColor(color, shade)});
+        return out_.AddTriangle(
+            render::RenderDepthGroup::Foreground,
+
+            render::RenderSimpleTriangle::Solid(a, b, c, GizmoColor(color, shade)));
     }
 
     // 화면을 보는 평면 삼각형이다(음영·버림 없음).
     Result<void> Flat(const Vec3d& a, const Vec3d& b, const Vec3d& c,
                       const LinearColor& color) noexcept {
-        return out_.AddTriangle(render::RenderDepthGroup::Foreground,
-                                {a, b, c, GizmoColor(color, 1.0f)});
+        return out_.AddTriangle(
+            render::RenderDepthGroup::Foreground,
+
+            render::RenderSimpleTriangle::Solid(a, b, c, GizmoColor(color, 1.0f)));
     }
 
     Result<void> Quad(const Vec3d& a, const Vec3d& b, const Vec3d& c, const Vec3d& d,
@@ -489,6 +493,10 @@ Result<void> AppendEditorViewportGizmo(const EditorViewportProjection& projectio
     GizmoDrawItem items[GizmoMaxDrawItems];
     usize count = 0;
     for (const Part part : detail::GizmoPartsOf(state.mode)) {
+        if ((state.hiddenParts & EditorViewportGizmoPartBit(part)) != 0) {
+            continue;
+        }
+
         if (state.active != Part::None && state.active != part &&
             !detail::GizmoScaleDragMovesAxis(state.active, part)) {
             continue;
@@ -516,6 +524,7 @@ Result<void> AppendEditorViewportGizmo(const EditorViewportProjection& projectio
     GizmoPainter painter(projection, space, out);
     // arcball 테두리는 고리 뒤다(UE ViewDepthOffset 100 — 채움은 UI 층 가이드가 그린다, 42.8절 8).
     if (state.mode == EditorViewportGizmoMode::Rotate &&
+        (state.hiddenParts & EditorViewportGizmoPartBit(Part::RotateArcball)) == 0 &&
         (state.active == Part::None || state.active == Part::RotateArcball)) {
         const float thickness = static_cast<float>(detail::GizmoArcballLinePixels) * state.dpiScale;
         if (auto circle =

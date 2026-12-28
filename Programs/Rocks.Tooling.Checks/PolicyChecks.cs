@@ -17,7 +17,7 @@ public static partial class PolicyChecks
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
 
     private static Regex Pattern(string value) => new(value,
-        RegexOptions.CultureInvariant | RegexOptions.Compiled, TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.Compiled, RegexLimits.MatchTimeout);
 
     private static readonly Regex BannedRuntime = Pattern(
         "#\\s*include\\s*[<\"](?:vector|string|array|deque|list|map|set|unordered_map|unordered_set|memory|functional|thread|mutex|future|iostream|fstream|sstream|algorithm|ranges|span|filesystem|utility|tuple|type_traits)[>\"]|\\bstd\\s*::");
@@ -34,10 +34,14 @@ public static partial class PolicyChecks
         // msdfgen 원본 브랜치에서 옮긴 approximateSDF glue다. 원본 알고리즘의 우선순위 큐만 허용한다(msdfgen 자체가
         // std::vector를 쓰는 C++ 서드파티 — Docs/Design/Font/08-ThirdParty.ko.md 8.2절).
         ["Engine/Source/ThirdParty/Msdfgen/RocksApproximateSdf.cpp"] = Pattern("\\bstd\\s*::\\s*priority_queue\\b"),
+        // V-HACD glue다. 라이브러리의 결과 형식(std::vector를 담은 ConvexHull)을 담는 배열과, 라이브러리가 던지는 할당 실패를 결과 값으로
+        // 바꾸는 catch만 허용한다(Docs/Design/MeshEditor 16.3절).
+        ["Engine/Source/ThirdParty/Vhacd/RocksConvexDecomposition.cpp"] = Pattern("\\bstd\\s*::\\s*(?:vector|bad_alloc)\\b"),
         // Plume 시험 fixture(시험 실행 파일만 링크 — Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.13-BasicModules.ko.md PU4f1c)의
         // 그래프 조립 도움 함수는 핀·값 목록을 중괄호 목록 인자로 받는다(Tests 폴더에 있던 시험 도움을 옮긴 것).
         ["Engine/Source/Developer/PlumeTestFixtures/Public/PlumeTestFixtures/PlumeScriptCallTestEnv.h"] = Pattern("\\bstd\\s*::\\s*initializer_list(?![A-Za-z0-9_])"),
         ["Engine/Source/Developer/PlumeTestFixtures/Public/PlumeTestFixtures/PlumeScriptOpTestEnv.h"] = Pattern("\\bstd\\s*::\\s*initializer_list(?![A-Za-z0-9_])"),
+        ["Engine/Source/Developer/PlumeTestFixtures/Public/PlumeTestFixtures/PlumeScriptPortTestEnv.h"] = Pattern("\\bstd\\s*::\\s*initializer_list(?![A-Za-z0-9_])"),
         ["Engine/Source/Developer/PlumeTestFixtures/Public/PlumeTestFixtures/PlumeScriptStageTestEnv.h"] = Pattern("\\bstd\\s*::\\s*initializer_list(?![A-Za-z0-9_])"),
         ["Engine/Source/Developer/PlumeTestFixtures/Public/PlumeTestFixtures/PlumeScriptTestEnv.h"] = Pattern("\\bstd\\s*::\\s*initializer_list(?![A-Za-z0-9_])"),
         ["Engine/Source/Developer/PlumeTestFixtures/Public/PlumeTestFixtures/PlumeSystemBindTestEnv.h"] = Pattern("\\bstd\\s*::\\s*initializer_list(?![A-Za-z0-9_])"),

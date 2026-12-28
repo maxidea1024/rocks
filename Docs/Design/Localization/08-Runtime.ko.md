@@ -30,8 +30,13 @@ Localization은 Core만 의존한다(지금과 같다). 파일·설정·명령�
   - OS 층이 확장을 뗀다: `.`·`@` 뒤(POSIX 꼴 `ko_KR.UTF-8@euro`), 첫 한 글자 subtag(`-u-`·`-t-`·`-x-`) 앞까지. 뗀 결과가 비거나 `MaxUiLanguageTagBytes`(64 — `MaxCultureTagBytes`와 같다)를 넘으면 그 항목을 빼고 `skipped`로 센다(PlatformBase는 로그를 남기지 못하므로 `ReadOsUiLanguages`가 Warning으로 남긴다). 16개를 넘는 뒤 항목도 `skipped`다.
   - 오류: 등록 전(Android) NotFound, OS 호출 실패 SystemError(Windows `GetLastError`), Windows 목록이 4096 UTF-16 글자를 넘음 Overflow. 빈 목록은 성공이다. `RegisterPreferredUiLanguages`는 Android만 받고(빈 값은 빈 목록으로 등록, null·`MaxUiLanguageListBytes` 4096 초과는 InvalidArgument) 나머지는 Unsupported다.
 - **표기 정규화**(`CultureTag::Parse` — `Localization/CultureTag.h`, LZ3b): 입력(`ko_KR`, `zh-hans-cn`, OS 값)을 BCP 47 표기로 바꾼다. `_`는 `-`, 언어는 소문자, 문자 체계는 첫 글자만 대문자, 지역은 대문자, 변이형은 소문자이고 변이형은 글자 순으로 정렬한다(UTS #35 — `ko-KR`, `zh-Hans-CN`). 폴더 이름(7.1절)은 프로젝트가 `CookSettings.cultures`(6.5절 LZ5d2b)에 적은 태그를 같은 방식으로 정규화한 것이다(`ko`, `ko-KR`, `pt-BR`, `zh-Hant`).
-  - 받는 문법은 language(2–3 또는 5–8 글자)·script(4 글자)·region(2 글자 또는 3 숫자)·variant(5–8 영숫자 또는 숫자로 시작하는 4자)뿐이다. extlang(`zh-min-nan`)·확장(`-u-…`)·사용 범위(`-x-…`)·grandfathered(`i-klingon`)·같은 변이형 두 번은 InvalidArgument다. OS 값의 확장은 OS 층이 떼어 넘긴다(LZ3d). 정규화한 길이가 `MaxCultureTagBytes`(64)를 넘으면 CapacityExceeded다.
-  - CLDR 별칭(`aliases.json`)을 바꾼다: 한 subtag 언어 별칭(`iw` → `he`, `in` → `id`, `sh` → `sr-Latn` — 대체에 든 문자 체계·지역은 입력에 없을 때만 채운다)과 대체가 하나인 지역 별칭(`840` → `US`, `BU` → `MM`). 여러 subtag 별칭과 regular grandfathered(`art-lojban`·`zh-hakka`·`zh-guoyu`·`no-bokmal`·`sgn-BR`)는 바꾸지 않는다 — 문법상 언어+변이형(또는 지역)으로 읽혀 그대로 남는다(`zh-hakka`는 `zh` 사슬로 간다). 문자 체계 별칭(`Qaai`)·변이형 별칭(`heploc`·`polytoni`)도 쓰지 않는다. 모두 드물고 OS가 주지 않는 꼴이라 후속이다(11.3절). 문법에서 거부되는 grandfathered는 irregular(`i-klingon`)와 extlang 꼴(`zh-min-nan`)이다.
+  - 받는 문법은 language(2–3 또는 5–8 글자)·script(4 글자)·region(2 글자 또는 3 숫자)·variant(5–8 영숫자 또는 숫자로 시작하는 4자)다. CLDR 별칭 표에 있는 문법 밖 꼴(아래)도 받는다. 그 밖의 extlang(`ar-arz`)·확장(`-u-…`)·사용 범위(`-x-…`)·같은 변이형 두 번은 InvalidArgument다. OS 값의 확장은 OS 층이 떼어 넘긴다(LZ3d). 정규화한 길이가 `MaxCultureTagBytes`(64)를 넘으면 CapacityExceeded다.
+  - **별칭**(CLDR `aliases.json`, UTS #35 부록 C — LZ15에서 전부): 순서대로 바꾼다.
+    1. 문법 밖 앞부분: extlang 꼴(`zh-yue-HK` → `yue-HK`, `zh-cmn-Hans-CN` → `zh-Hans-CN`, `zh-min-nan` → `nan`)과 irregular grandfathered(`i-klingon` → `tlh`, `sgn-BE-FR` → `sfb`, `en-GB-oed` → `en-GB-oxendict`). `i-…`는 태그 전체일 때만이고 나머지는 뒤에 subtag가 더 있어도 된다. 대체에 사용 범위가 든 것(`zh-min`·`i-default`·`i-mingo`·`i-enochian`)은 담을 수 없어 InvalidArgument다.
+    2. 여러 subtag 언어 별칭: 규칙이 보는 언어·지역·변이형이 태그에 모두 있으면 바꾼다(`zh-Latn-hakka` → `hak-Latn`, `no-bokmal` → `nb`, `sgn-US` → `ase`, `sv-aaland` → `sv-AX`). 필드를 많이 보는 규칙이 먼저이고, 맞는 것이 없을 때까지 되풀이한다. 언어를 적지 않은 규칙(`und-aaland`)은 3 뒤에 본다.
+    3. 한 subtag 언어 별칭(`iw` → `he`, `sh` → `sr-Latn`). 대체에 든 문자 체계·지역은 입력에 없을 때만 채운다. 바뀐 언어로 2를 다시 본다(`cmn-hakka` → `hak`).
+    4. 문자 체계(`Qaai` → `Zinh`), 지역(`840` → `US`), 변이형(`polytoni` → `polyton`, `heploc` → `alalc97` — 같은 변이형이 되면 하나만 남긴다). 대체가 여럿인 지역(`YU` → `RS`·`ME`)은 언어(와 문자 체계)의 대표 지역이 목록에 있으면 그것, 없으면 첫 값이다(`sr-YU` → `sr-RS`, `uk-SU` → `uk-UA`, `en-SU` → `en-RU`). 바뀐 지역으로 2를 다시 본다(`sgn-DD` → `gsg`).
+  - 생성기는 대체가 다시 별칭인 것이 없는지 확인한다(있으면 멈춘다). 그래서 정규화한 태그를 다시 읽어도 같다.
 - **확장형과 비교형**: 확장형(`ExpandCultureTag`)은 CLDR likely subtags로 language-Script-Region을 다 채운 꼴이다(CLDR 49판 UTS #35 Add Likely Subtags, ICU 79 `LikelySubtags::maximize`와 같다 — `Zzzz`·`ZZ`는 없는 것으로 보고, und가 아닌 언어에 문자 체계·지역이 다 있으면 찾지 않고 그대로, 아니면 언어-문자-지역, 언어-문자, 언어-지역, 언어 순으로 찾아 빈 칸만 채운다. und-문자 fallback은 없다. `ko` → `ko-Kore-KR`, `zh-TW` → `zh-Hant-TW`, `zh` → `zh-Hans-CN`, `und-Hant-JP` → `zh-Hant-JP`, `en-Zzzz` → `en-Latn-US`). 비교형(`CultureMatchForm`)은 문자 체계만 채우고 지역은 적은 대로 둔다(`ko` → `ko-Kore`, `ko-KR` → `ko-Kore-KR`, `zh` → `zh-Hans`, `sr-ME` → `sr-Latn-ME`, `ZZ`는 지역이 없는 것으로 본다). 어느 쪽이든 표에서 찾지 못하면 Unsupported, 채운 결과가 `MaxCultureTagBytes`를 넘으면 CapacityExceeded다(64 byte 태그는 읽히지만 확장하면 넘칠 수 있다 — 폴더 고르기에서도 같은 오류). 두 꼴은 비교에만 쓰고 폴더 이름·표시에는 쓰지 않는다.
   - 폴더는 비교형으로 비교한다(적은 정밀도 그대로). 폴더를 확장형으로 비교하면 `es`가 `es-Latn-ES`가 되어 `es-AR` 사용자(사슬 `es-AR` → `es-419` → `es`)가 `es` 폴더를 못 쓴다. UE도 `es-AR`의 사슬에 `es`를 둔다(`FCulture::GetPrioritizedParentCultureNames`).
 - **부모 사슬**(`BuildCultureChain`): 요청의 확장형에서 시작한다. 다음 단계는 CLDR parentLocales(`parentLocale` 표)에 있으면 그 값의 비교형이고(값이 `und`면 끝 — 원문), 없으면 마지막 subtag(변이형, 그다음 지역)를 뗀다. 언어-문자에서 더 뗄 것이 없으면 끝이다.
@@ -40,7 +45,7 @@ Localization은 Core만 의존한다(지금과 같다). 파일·설정·명령�
   - 단계 수는 `MaxCultureChainSteps`(16)까지다. 넘으면 CapacityExceeded다. 생성기가 parentLocales에 고리가 없는지 보고 가장 깊은 이동 수(`MaxParentDepth`, CLDR 49에서 2)를 내보낸다. C++가 처음 1 + 확장형에 들어가는 변이형 수(10) + 이동마다 두 단계 + 마지막 지역 떼기 1이 16 이하인지 static_assert한다(지금 가장 긴 사슬은 `hi-Latn-IN`에 변이형 열 개를 단 15단계).
 - **폴더 고르기**(`SelectCultureFolders`): 폴더 태그마다 비교형을 구하고, 사슬 단계마다 비교형이 같은 폴더를 단계 순서로 고른다. 한 단계에 여럿 맞으면(`ko-KR`·`ko-Kore-KR`) 원래 태그의 subtag가 많은 쪽 먼저, 같으면 정규화 표기의 byte 순이다. 고른 폴더가 `MaxTextCultureChain`(8)보다 많으면 CapacityExceeded, 정규화 표기가 같은 폴더가 둘이면 AlreadyExists다. 예: 폴더 `ko`·`ko-KR`에 요청 `ko-KR` → `ko-KR`, `ko`. 요청 `ko`도 확장형 `ko-Kore-KR`에서 시작하므로 `ko-KR`, `ko`다(OS가 지역 없이 준 언어는 그 언어의 대표 지역을 먼저 본다).
 - **출처 병합과 사슬은 다르다**: 한 언어 안에서는 엔진·프로젝트·플러그인의 catalog를 하나로 합친다(출처 병합 — 같은 TextId가 다른 원문으로 두 출처에서 오면 4.3절 오류). 언어 사슬의 단계들(`ko-KR`·`ko`)은 합치지 않는다. 문구마다 사슬 앞에서부터 보며 **revision이 맞는 첫 번역**을 쓴다. 그래서 `ko-KR`의 낡은 번역이 `ko`의 맞는 번역을 가리지 않는다. 사슬 끝까지 맞는 번역이 없으면 원문이고 진단(missing 또는 stale)을 센다.
-- 언어(번역)와 지역 서식(숫자 표기)은 처음에는 같은 태그를 쓴다. 따로 고르는 일(UE `SetCurrentLocale` — I18N 80행)은 후속이다(11.3절).
+- 언어(번역)와 서식 언어(숫자·날짜 표기)는 따로 고를 수 있다(8.8절 — UE `SetCurrentLocale`, I18N 80행). 고르지 않으면 같은 태그다.
 
 ### 8.3 TextService
 
@@ -125,7 +130,7 @@ public:
   - 실패 원인은 `StartHostTextService`가 Error로 남기므로 호스트는 다시 남기지 않는다.
   - **코드 문구 등록부**(LZ3h4 — 7.3절 "코드 문구 등록부 채우기"): `fillsCodeTextRegistry`(기본 참)면 감시를 연 뒤 처음 언어 고르기 전에 `TextService::FillCodeTextRegistry`로 원문 언어 파일을 등록부에 넣는다(저장된 CodeLiteral이 지금 원문을 보인다). 소유 서비스는 프로세스에 하나이고 Strata는 게임 미리보기 서비스가 맡는다(에디터 UI 서비스는 거짓 — 엔진 루트만 있어 게임 문구가 없다).
   - Strata: 에디터 UI용 서비스다(8.4절 — 루트는 엔진만, 프로젝트 언어는 게임용 서비스 LZ3f3). 호스트가 `BootStrataSettings` 뒤(시작 화면 전) 만들어 설치하고, 설정 값은 에디터 설정 `internationalization.editor_culture`다(LZ5e5a3 — `cultureSettingName = EditorCultureSettingName`, `--self-test`·`--snapshot`이면 OS를 쓰지 않는다). 만들 수 없으면 종료 코드 27이다. 셸에 `EditorShellArgs::textService`로 넘겨 번역 파일 거부를 알림 toast로 보인다(아래 "설정 따르기"·"화면 알림").
-- **설정 따르기**(LZ3f2, 이름으로 따르기는 LZ5e5a1): `TextService::FollowCultureSetting(config, settingName, useOsLanguages)`가 설정 문맥의 `OnSynced`를 구독한다. 따르는 설정은 콘솔 이름 `settingName`이다(게임 호스트 `internationalization.culture`, Strata 에디터 UI `internationalization.editor_culture`). Sync 뒤 그 문맥의 `ConsoleValue`로 이름의 값을 읽어(뷰는 그 문맥의 다음 Sync까지 산다 — 한 스레드의 여러 문맥에서도 구독한 문맥 값) 마지막으로 본 값과 다르면 Info "The culture setting changed to '{Culture}'"(빈 값이면 "The culture setting was cleared") 뒤 처음 언어 고르기와 같은 규칙으로 다시 고른다(`ApplyStartupCulture` — 명령줄 없이 설정 → OS(`useOsLanguages`일 때) → 원문, 로그 규칙도 같다). 시작 때 명령줄로 고른 언어도 설정을 바꾸면 따른다(사용자가 바로 고른 값이다). 고르기 실패(catalog 문제)는 그 함수가 Error를 남기고 지금 언어가 그대로다. 출시 빌드에서도 켠다(게임 설정 화면·콘솔 `internationalization.culture ko`). 두 번 걸면 AlreadyExists, 서비스 파괴 때 구독을 뗀다(Remove는 Sync 리스너 안에서도 성공하고 다른 스레드면 `OnSynced()`가 먼저 Fatal이라, 떼지 못함은 구독이 이미 없다는 불변식 위반이고 Fatal이다). 주의: 한 Sync에서 sync hook(파일 재게시)과 이 구독(언어 변경)이 모두 돌면 revision이 두 번 오른다(둘 다 맞는 게시다). `HostTextServiceDesc::config`가 있으면 `StartHostTextService`가 처음 언어 고르기 전에 걸고 처음 값도 그 설정에서 읽는다(실패는 Error 뒤 시작 실패 — 이름 오류 InvalidArgument·NotFound·TypeMismatch·WrongThread, 복사 실패). Sandbox·Strata가 쓴다.
+- **설정 따르기**(LZ3f2, 이름으로 따르기는 LZ5e5a1): `TextService::FollowCultureSettings(config, names)`(서식 언어 설정도 받는다 — LZ10, 8.8절. 아래 `settingName`은 `names.culture`)가 설정 문맥의 `OnSynced`를 구독한다. 따르는 설정은 콘솔 이름 `settingName`이다(게임 호스트 `internationalization.culture`, Strata 에디터 UI `internationalization.editor_culture`). Sync 뒤 그 문맥의 `ConsoleValue`로 이름의 값을 읽어(뷰는 그 문맥의 다음 Sync까지 산다 — 한 스레드의 여러 문맥에서도 구독한 문맥 값) 마지막으로 본 값과 다르면 Info "The culture setting changed to '{Culture}'"(빈 값이면 "The culture setting was cleared") 뒤 처음 언어 고르기와 같은 규칙으로 다시 고른다(`ApplyStartupCulture` — 명령줄 없이 설정 → OS(`useOsLanguages`일 때) → 원문, 로그 규칙도 같다). 시작 때 명령줄로 고른 언어도 설정을 바꾸면 따른다(사용자가 바로 고른 값이다). 고르기 실패(catalog 문제)는 그 함수가 Error를 남기고 지금 언어가 그대로다. 출시 빌드에서도 켠다(게임 설정 화면·콘솔 `internationalization.culture ko`). 두 번 걸면 AlreadyExists, 서비스 파괴 때 구독을 뗀다(Remove는 Sync 리스너 안에서도 성공하고 다른 스레드면 `OnSynced()`가 먼저 Fatal이라, 떼지 못함은 구독이 이미 없다는 불변식 위반이고 Fatal이다). 주의: 한 Sync에서 sync hook(파일 재게시)과 이 구독(언어 변경)이 모두 돌면 revision이 두 번 오른다(둘 다 맞는 게시다). `HostTextServiceDesc::config`가 있으면 `StartHostTextService`가 처음 언어 고르기 전에 걸고 처음 값도 그 설정에서 읽는다(실패는 Error 뒤 시작 실패 — 이름 오류 InvalidArgument·NotFound·TypeMismatch·WrongThread, 복사 실패). Sandbox·Strata가 쓴다.
 - **원문 문맥으로 푸는 에디터 자리**(LZ3f2): `ShellProjectSwitch`의 파일 대화상자 제목·필터 이름은 OS에 보이는 글이라 설치된 기본 공급자(`DefaultTextContextProvider`)의 문맥으로 푼다(공급자가 없으면 Fatal — 공급자 없는 호스트는 없다). `EditorNotifications`가 버린 알림의 Warning 로그는 원문 문맥 그대로다(로그는 영어 — 실행 메시지 규칙).
 - **파일 감시와 재게시**(LZ3e — 7.8절, 개발 빌드):
 
@@ -226,7 +231,7 @@ public:
   - **LZ5e5a1 이름으로 따르기**(TextCatalog):
     - `HostTextServiceDesc::cultureSettingName`(StringView): Ui 역할이 따르는 사용자 설정의 콘솔 이름이다. Sandbox는 `CultureSettingName`, Strata는 `EditorCultureSettingName`이다. `config`가 있는 Ui 역할에서 비면 Error 로그 뒤 InvalidArgument다(조용히 게임 설정을 따르지 않는다). `config`가 없거나 GamePreview 역할이면 보지 않는다.
     - 따르는 Ui 역할은 처음 언어 고르기 값도 그 설정의 지금 값(`ReadCultureSetting(config, cultureSettingName)`)이다. 호스트가 넘기는 `HostTextServiceDesc::setting`은 설정 문맥이 없는 호스트만 쓴다 — 따르는 역할에 값이 있으면 Error 로그 뒤 InvalidArgument다(처음 값과 따르는 값이 어긋나지 않게).
-    - `TextService::FollowCultureSetting(config, settingName, useOsLanguages)`: 이름을 복사해 쥐고 지금 값을 마지막 값으로 기억한다. 오류: 빈 이름 InvalidArgument, 등록되지 않은 이름 NotFound, 문자열이 아닌 설정 TypeMismatch, 다른 스레드 WrongThread, 두 번 걸기 AlreadyExists, 이름·값 복사의 String 오류(할당 실패 등 — 그대로 돌려준다). 읽기는 `ConfigContext::FindConsoleSetting`·`ConsoleValue`다(CVar와 설정 struct 필드의 `ConsoleName`이 한 이름 공간 — Config 5절).
+    - `TextService::FollowCultureSettings(config, names)`(LZ10에서 이름을 바꿈 — 8.8절): 이름 둘을 복사해 쥐고 지금 값을 마지막 값으로 기억한다. 오류: 빈 이름 InvalidArgument, 등록되지 않은 이름 NotFound, 문자열이 아닌 설정 TypeMismatch, 다른 스레드 WrongThread, 두 번 걸기 AlreadyExists, 이름·값 복사의 String 오류(할당 실패 등 — 그대로 돌려준다). 읽기는 `ConfigContext::FindConsoleSetting`·`ConsoleValue`다(CVar와 설정 struct 필드의 `ConsoleName`이 한 이름 공간 — Config 5절).
     - Sync 뒤(변경 목록의 변수·설정 struct가 둘 다 비면 보지 않는다) 그 이름의 값을 읽어 마지막 값과 다를 때만 Info와 다시 고르기다. 설정 struct 필드는 변경 목록에 struct 단위로만 들어와서다 — 같은 절의 다른 필드(`previewGameLanguage`)가 바뀌어도 에디터 UI 언어를 다시 고르지 않는다. 마지막 값을 기억하지 못하면(복사 실패) Error 뒤 다시 고르기는 하고, 기억이 없는 동안 다음 값 변경 Sync는 비교 없이 다시 고른다(이전 값으로 돌아가는 변경도 놓치지 않는다).
     - `ReadCultureSetting(const config::ConfigContext&, StringView name) -> Result<StringView>`: 호스트가 처음 고르기 값을 이름으로 읽는다(값은 그 문맥의 다음 Sync까지 산다 — 문맥 소유 스레드). 오류는 위 이름 오류와 같다. 인자 없는 `ReadCultureSetting()`(이 스레드에 묶인 snapshot의 CVar)은 그대로다.
     - private `IsCultureSettingChange`는 지운다.
@@ -265,21 +270,28 @@ public:
   - **LZ5e5b3 필드 값 칸 customization**(Inspector — UE `InternationalizationSettingsModelDetails`가 두 언어 칸을 `SCulturePicker`로 그리는 details customization):
     - 범용 `Options` 표시 글자(후보 함수가 값과 글자 쌍을 돌려주기)는 하지 않는다: 리플렉션 결과 형식(`Array<struct>`)·MetaCompiler·ObjectRuntime `CallEditOptions`를 함께 바꿔야 하고, UE도 culture 칸만 customization으로 그린다.
     - `InspectorValueEditors::RegisterField(필드 ID, 주인 이름, 공장)`: 필드 하나의 값 칸 공장이다(UE IDetailCustomization의 그 속성 몫). 열쇠는 필드의 안정 ID(`FieldSchema::id` — 전역에서 유일하고 상속 필드도 같은 ID라 UE가 파생 클래스에도 customization을 쓰는 것과 같다)다. 찾기 순서는 필드 공장 → struct TypeId 공장 → 값 종류 공장이다. 필드 공장은 그 필드 자신의 행(값·struct·Optional — Optional은 안쪽 칸 공장)에만 쓰고 컨테이너 원소 행에는 쓰지 않는다. 후보 함수(Options) 콤보보다 앞이다. 같은 필드 두 번은 AlreadyRegistered, 빈 ID는 InvalidArgument, `UnregisterOwner`가 함께 지운다. `FindField(필드 ID)`가 그 공장(없으면 null)이다.
-    - Inspector 공개 도우미 `MakeLabeledOptionsCell(args, labeler)`: LZ5e3 후보 콤보와 같은 칸(검색 콤보·후보는 펼칠 때마다 다시 읽음·지금 값이 후보 밖이면 맨 앞·읽기 전용은 꺼짐·여러 값은 고름 없음)에 항목 글자만 labeler(`Delegate<Result<void>(StringView 값, String& 글자)>`)가 준 글자로 보인다. 저장 값은 값이다. 글자는 항목을 지을 때마다(칸 만들기·펼침·다시 보이기) 다시 짓는다. 에디터 UI 언어가 바뀌면 InspectorView가 다음 프레임에 다시 읽어(호스트 문맥 언어가 지난번과 다를 때 — `ApplyTextContext`) 새 글자다(UE `SCulturePickerCombo`는 글자가 속성이라 매 프레임 다시 계산한다). 검색은 보이는 글자만 본다 — UE `SCulturePicker`는 태그·표시 이름·자기 이름 셋을 모두 거르고 행 툴팁에 태그를 보인다. 우리 글자에는 두 이름이 다 있어 태그("pt-BR")로 찾는 것만 빠진다. `SearchableComboBox`에 항목별 검색 보조 키·툴팁이 생기면 값을 넣는다(후속 — UI 툴킷 몫). labeler 실패는 칸마다 Warning 한 번 뒤 그 값 그대로(OutOfMemory는 칸 실패), 빈 labeler는 InvalidArgument, String·Name 행이 아니면 TypeMismatch다. 고른 항목은 번호로 값을 찾고, 콤보가 보이는 글자와 지금 항목 글자가 다르면(항목 바꾸기 실패로 남은 이전 항목) 쓰지 않고 Warning이다.
+    - Inspector 공개 도우미 `MakeLabeledOptionsCell(args, labeler)`(지금 서명은 아래 LZ19b): LZ5e3 후보 콤보와 같은 칸(검색 콤보·후보는 펼칠 때마다 다시 읽음·지금 값이 후보 밖이면 맨 앞·읽기 전용은 꺼짐·여러 값은 고름 없음)에 항목 글자만 labeler(`Delegate<Result<void>(StringView 값, String& 글자)>`)가 준 글자로 보인다. 저장 값은 값이다. 글자는 항목을 지을 때마다(칸 만들기·펼침·다시 보이기) 다시 짓는다. 에디터 UI 언어가 바뀌면 InspectorView가 다음 프레임에 다시 읽어(호스트 문맥 언어가 지난번과 다를 때 — `ApplyTextContext`) 새 글자다(UE `SCulturePickerCombo`는 글자가 속성이라 매 프레임 다시 계산한다). 검색은 보이는 글자만 본다 — UE `SCulturePicker`는 태그·표시 이름·자기 이름 셋을 모두 거르고 행 툴팁에 태그를 보인다. 우리 글자에는 두 이름이 다 있어 태그("pt-BR")로 찾는 것만 빠진다. `SearchableComboBox`에 항목별 검색 보조 키·툴팁이 생기면 값을 넣는다(후속 — UI 툴킷 몫). labeler 실패는 칸마다 Warning 한 번 뒤 그 값 그대로(OutOfMemory는 칸 실패), 빈 labeler는 InvalidArgument, String·Name 행이 아니면 TypeMismatch다. 고른 항목은 번호로 값을 찾고, 콤보가 보이는 글자와 지금 항목 글자가 다르면(항목 바꾸기 실패로 남은 이전 항목) 쓰지 않고 Warning이다.
   - **LZ5e5b4 언어 칸**:
     - SettingsEditor 모듈이 `RegionAndLanguageSettings::editorLanguage`·`previewGameLanguage`에 필드 공장을 등록한다(주인 이름 "SettingsEditor.LanguageCells" — Startup에서 등록, Shutdown에서 패널을 놓은 뒤 지운다). UE도 설정 화면 모듈(InternationalizationSettings)이 customization을 등록한다. EditorFramework는 Inspector에 의존하지 않고 SettingsEditor는 Inspector·EditorBackend에 이미 의존한다(이름 짓기에 TextCatalog를 더한다). 필드 ID는 `GeneratedType<RegionAndLanguageSettings>`의 필드에서 실효 이름(`EffectiveToolName`)으로 찾는다. 필드마다 따로 등록하고, 찾지 못하거나 등록하지 못한 필드는 Warning 뒤 그 칸만 기본 후보 콤보다. 주인 이름은 "SettingsEditor.LanguageCells"다(모듈의 다른 등록과 섞이지 않는다). 수명: 공장과 칸의 labeler는 SettingsEditor 코드다. 두 필드는 설정 패널(모듈 lease로 등록 — 셸은 등록을 놓을 때 패널 내용을 먼저 닫는다)의 Inspector 보기에만 보이고, Shutdown은 패널 등록을 놓은 뒤 공장을 지우므로 칸이 모듈 코드보다 먼저 사라진다. 다른 보기에 이 필드를 보이면 그 보기도 모듈 lease를 쥐어야 한다.
-    - 후보는 지금처럼 각 후보 함수(`EditorLanguages`·`PreviewGameLanguages`)이고 글자는 UE `ActiveAndNativeCultureDisplayName` 꼴이다: 지금 에디터 UI 언어로 쓴 이름과 자기 이름이 다르면 "{이름} [{자기 이름}]", 같으면 하나다. 지금 UI 언어는 기본 텍스트 공급자(`DefaultTextContextProvider` — Strata는 UI TextService를 설치한다, Application도 이것으로 Loc를 푼다)의 문맥 언어이고 공급자가 없으면 원문 언어(en)다. 글자는 칸을 짓거나 다시 보일 때마다 다시 짓는다. 목록은 평평해서 모든 항목이 UE `bIsRootItem` 조건(뿌리 항목만 두 이름)을 만족한다고 본다. UE와 다른 점 둘: 닫힌 콤보 머리 글자는 UE가 표시 이름 하나("Korean")이고 우리는 고른 항목 글자 그대로("Korean [한국어]")다(콤보 머리 글자를 따로 주는 기반이 생기면 맞춘다). 순서는 UE가 표시 이름 순이고 우리는 LZ5e 결정대로 원문 언어 다음 태그 순이다.
+    - 후보는 지금처럼 각 후보 함수(`EditorLanguages`·`PreviewGameLanguages`)이고 글자는 UE `ActiveAndNativeCultureDisplayName` 꼴이다: 지금 에디터 UI 언어로 쓴 이름과 자기 이름이 다르면 "{이름} [{자기 이름}]", 같으면 하나다. 지금 UI 언어는 기본 텍스트 공급자(`DefaultTextContextProvider` — Strata는 UI TextService를 설치한다, Application도 이것으로 Loc를 푼다)의 문맥 언어이고 공급자가 없으면 원문 언어(en)다. 글자는 칸을 짓거나 다시 보일 때마다 다시 짓는다. 목록은 평평해서 모든 항목이 UE `bIsRootItem` 조건(뿌리 항목만 두 이름)을 만족한다고 본다. 닫힌 콤보 머리 글자도 UE처럼 표시 이름 하나("Korean")다(LZ19b). 순서는 UE가 표시 이름 순이고 우리는 LZ5e 결정대로 원문 언어 다음 태그 순이다.
     - 지금 UI 언어가 pseudo(8.5절)면 이름은 원문 언어(en)로 짓는다(pseudo는 CLDR 언어가 아니다 — 글자는 pseudo 변환 없이 보인다).
     - 이름 짓기에 실패한 후보는 Warning 하나 뒤 태그 그대로 보인다(그 칸만 — 다른 후보는 이름). 설정 패널 selfCheck가 두 콤보에 원문 언어(en) 후보의 글자(지금 UI 언어로 지은 것 — en UI면 "English")가 있는지 본다.
   - **시험**: 10장 "언어 표시 이름(LZ5e5b)" 행.
 - **LZ5e5c 구현 규칙**(2026-12-20 — 빈 값 "None" 고르기 — UE `SCulturePicker`의 `CanSelectNone`):
   - UE 근거: `SCulturePicker`는 `CanSelectNone`이면 목록 맨 앞에 culture 없는 항목을 더하고, 그 행과 culture 없는 콤보 머리 글자는 `LOCTEXT("None", "None")`이다. `InternationalizationSettingsModelDetails`는 미리보기 게임 언어 고르기에만 `.CanSelectNone(true)`를 준다. 에디터 언어 콤보에는 없다.
-  - `MakeLabeledOptionsCell(args, labeler, empty)`: 세 번째 인자 `InspectorEmptyOption`(`Hidden`·`Offered`)은 명시 인자다(기본 인자 없음 — 쓰는 곳이 고른다). `Offered`면 빈 값 항목이 늘 맨 앞이다(UE도 None은 늘 맨 앞). 후보 속 빈 값은 건너뛴다(빈 값 항목 하나). 순서는 빈 값 항목 → 후보 밖의 지금 값 → 후보다. 빈 값은 후보 밖 값이 아니다.
+  - `MakeLabeledOptionsCell(args, labeler, empty)`(지금 서명은 아래 LZ19b): 세 번째 인자 `InspectorEmptyOption`(`Hidden`·`Offered`)은 명시 인자다(기본 인자 없음 — 쓰는 곳이 고른다). `Offered`면 빈 값 항목이 늘 맨 앞이다(UE도 None은 늘 맨 앞). 후보 속 빈 값은 건너뛴다(빈 값 항목 하나). 순서는 빈 값 항목 → 후보 밖의 지금 값 → 후보다. 빈 값은 후보 밖 값이 아니다.
   - 빈 값 항목 글자는 Inspector가 준다: `Inspector.Combo.None`("None" — 클래스·struct 고르기 콤보의 비우기 항목과 같은 키)을 기본 텍스트 공급자(`DefaultTextContextProvider`, 없으면 원문 언어 문맥)로 푼다. labeler는 빈 값에 부르지 않는다. 풀지 못하면 칸마다 Warning 한 번 뒤 원문 패턴이다(OutOfMemory는 칸 실패). 다시 보이기·펼침마다 다시 푼다(UI 언어가 바뀌면 새 글자).
   - 지금 값이 비면 빈 값 항목을 고른다. `Hidden`이면 지금처럼 고름 없음이다. 여러 대상의 값이 다르면 빈 값 항목이 있어도 고름 없음이다(고르면 모두에 빈 값). 행 값을 읽지 못하면 고름 없음이고 칸마다 Warning 한 번이다(빈 값 항목을 고른 것처럼 보이지 않게 — 조용한 대체 금지).
   - 빈 값 항목을 고르면 빈 값을 쓴다: String 행은 빈 문자열, Name 행은 None Name이다(`MakeName`을 거치지 않는다).
-  - SettingsEditor: `previewGameLanguage`는 `Offered`(빈 값 = 원문 언어), `editorLanguage`는 `Hidden`이다(빈 값 = OS UI 언어, 그다음 원문 언어 — UE도 이 콤보에 None 항목이 없다). 필드마다 공장이 다르다. UE와 다른 점 둘: 빈 에디터 언어의 콤보 머리 글자는 UE가 "None"이고 우리는 빈 글자다(고름 없음 — 콤보 머리 글자를 따로 주는 기반이 생기면 맞춘다). UE는 None 항목을 검색 필터 밖에 두어 늘 보이고, 우리 `SearchableComboBox`는 보이는 글자로 걸러 검색어가 있으면 None도 걸러진다(고정 항목 기반이 생기면 맞춘다 — UI 툴킷 몫).
+  - SettingsEditor: `previewGameLanguage`는 `Offered`(빈 값 = 원문 언어), `editorLanguage`는 `Hidden`이다(빈 값 = OS UI 언어, 그다음 원문 언어 — UE도 이 콤보에 None 항목이 없다). 필드마다 공장이 다르다. 빈 에디터 언어의 콤보 머리 글자는 지금 쓰는 언어의 이름이다(LZ10d). None 항목은 UE처럼 검색 필터 밖이라 늘 보인다(LZ19b).
   - 시험: 10장 "빈 값 None 고르기(LZ5e5c)" 행.
+- **LZ19b 구현 규칙**(2026-12-27 — 콤보 머리 글자와 고정 항목 — UE `SCulturePickerCombo`):
+  - UE 근거: 콤보 단추는 `GetCultureDisplayName(…, bIsRootItem=false)`라 표시 이름 하나이고, `SCulturePicker::RebuildEntries`는 None 항목을 거르기 전에 넣는다.
+  - ToolElements `SearchableComboBox`: 항목마다 머리 글자(`headers` — 비면 항목 이름)와 맨 앞 고정 항목 수(`pinned`)를 받는다(`SearchableComboItems`). 고정 항목은 검색 글자와 무관하게 보인다. 검색 글자를 치면 강조는 글자에 맞는 첫 항목이고(고정 항목도 맞으면 그것), 맞는 항목이 없으면 강조가 없어 Enter가 아무것도 고르지 않는다(None을 뜻하지 않게 고르지 않는다). 공백뿐인 검색은 빈 검색과 같아 강조가 고른 항목에 남는다. 검색은 항목 이름만 본다.
+  - UiFramework `ComboBox::SetHighlighted(번호)`: 펼친 목록의 강조를 코드가 정한다.
+  - Inspector `MakeLabeledOptionsCell`: labeler 대신 `InspectorOptionLabels{item, header}`를 받는다. `header`가 비면 항목 글자가 머리 글자다. `Hidden`의 빈 값 머리도 `header`가 준다. `Offered`의 빈 값 항목은 고정 항목이고 머리도 "None"이다.
+  - SettingsEditor: 세 언어 칸의 머리는 지금 UI 언어로 쓴 이름 하나다(`LanguageHeaderLabel` — pseudo UI 언어면 원문 언어로).
+  - 시험: 10장 "콤보 머리 글자와 고정 항목(LZ19b)" 행.
 
 ### 8.5 pseudo 언어
 
@@ -378,3 +390,40 @@ LZ3d3 구현 규칙:
 - **한도**: 언어 하나에서 `MaxReportedTranslationMisses`(4096)개를 알린 뒤 새 TextId가 오면(한도를 넘으면) Warning 하나(`Culture '{Culture}' has more than {Limit} texts without a current translation; further ones are not reported`)를 남기고 그 언어의 알림과 셈을 멈춘다. TextId 집합 할당이 실패하면 Error 하나(`A translation miss in culture '{Culture}' could not be recorded ({Error}); further recording failures are not reported` — 그 언어에서 처음 한 번)를 남기고 그 TextId는 알리지도 세지도 않는다(기본 문구 allocator면 Fatal이라 시험 override에서만 생긴다).
 - **Trace 카운터**: `text.translation.missing`·`text.translation.stale`(정수, `Count`, `OnChange`)는 **지금 게시한 언어**의 서로 다른 TextId 수다(방문 횟수가 아니다 — 같은 문구를 프레임마다 풀어도 늘지 않는다). 게시할 때 그 언어의 누계로 Set하고 이후 그 언어의 새 TextId마다 1 더한다. 카운터는 프로세스 전역이라 TextService가 여럿이면(에디터 UI와 게임 미리보기 — 8.4절) 마지막으로 게시한 서비스의 값이다: 카운터를 쥔 관찰자는 프로세스에 하나이고, 게시하면 이전 소유자(다른 서비스의 것 포함)를 끈 뒤 자기 누계로 Set한다. 원문 언어를 게시하면 소유자를 끄고 둘 다 0이다. 꺼진 관찰자(이전 언어·다른 서비스·사라진 서비스의 문맥으로 아직 푸는 해석)는 Warning은 남기지만 카운터를 바꾸지 않는다(관찰자 gate 아래에서 켜져 있는지 본다 — 잠금 순서는 소유자 gate 다음 관찰자 gate). 서비스가 사라지면 자기 관찰자를 끈다(카운터 값은 그대로 둔다).
 - **해석 실패**: 번역을 고를 때 알리므로 그 뒤 해석 전체가 한도 등으로 실패해도 알림과 기록은 남는다.
+
+### 8.8 서식 언어
+
+**LZ10 구현 규칙**(2026-12-26). 화면 언어는 영어로 두고 숫자·날짜는 독일 표기로 보는 식으로, 번역과 표기를 따로 고른다. UE의 Language와 Locale이다. 이름은 하는 일대로 **서식 언어**(`FormatCulture`)라 한다.
+
+```cpp
+service.SetCulture("en");
+service.SetFormatCulture("de");   // "Dec 24, 2026" → "24.12.2026", 1,234.5 → 1.234,5
+service.SetFormatCulture("");     // 다시 화면 언어를 따른다
+```
+
+- **무엇이 따르나.** 숫자·백분율·통화·기간·날짜·시각·skeleton의 표기(숫자 체계, 달·요일 이름 포함)는 서식 언어다. 번역, 복수형·서수, 조사, 글꼴 언어는 화면 언어다. UE와 같다(`AsNumber`·`AsDate` 등은 `GetCurrentLocale`, 복수형은 `GetCurrentLanguage` — `TextFormatArgumentModifier.cpp` 290행). 달 이름이 화면 언어와 다른 말로 나오는 것도 UE와 같다.
+- **문맥(LZ10a).** `TextContextSnapshot::Create(culture, formatCulture, chain, observer)`를 더한다(인자 넷 모두 명시). 빈 `formatCulture`는 `culture`와 같다. 지금의 `Create(culture, chain, observer)`는 그대로이고 이것을 부른다.
+  - `Rules()`는 서식 언어의 표기에 화면 언어의 복수·서수 묶음을 붙인 것이다. 그래서 `ResolveText`는 바뀌지 않는다. `CultureRules::WithFormatsOf(const CultureRules& formats)`가 붙인다.
+  - `FormatCulture()`는 서식 언어의 태그다(따르는 중이면 `Culture()`와 같다. pseudo 문맥에서 고르지 않았으면 원문 언어). `UsesRootNumbers()`는 서식 언어의 것이다.
+  - pseudo 화면 언어도 서식 언어를 가질 수 있다. 서식 언어가 pseudo면 InvalidArgument다(표기가 없는 태그).
+- **서비스(LZ10c).** `TextService::SetFormatCulture(tag)`는 파일을 다시 읽지 않고 지금 사슬과 번역 누락 진단으로 새 문맥을 게시한다. 표기하는 언어가 그대로면 게시하지 않고 고른 것만 기억한다(`ko`를 따르는 중에 `ko`를 고른 경우). 빈 값은 고른 것이 아니다 — 화면 언어 설정이 바뀌면 서식 언어 설정을 다시 본다. `FormatCulture()`는 지금 문맥의 값이다.
+  - 오류: 태그 문법, pseudo InvalidArgument, CLDR에 없는 언어 Unsupported. 실패하면 지금 문맥이 그대로다. 숫자 데이터가 없는 언어는 받고 root 표기 경고를 남긴다(`SetCulture`와 같다). 번역 폴더는 필요 없다.
+  - `SetCulture(tag)`는 사용자가 고른 서식 언어를 지키고 새 언어를 읽는다. OS에서 온 서식 언어는 버리고 새 언어를 따른다(게임이 언어를 분명히 골랐다). 파일 감시의 재게시는 둘 다 지킨다.
+- **처음 고르기(LZ10c).** `ApplyStartupCulture`가 언어와 함께 고르고 **한 번만 게시한다**. UE처럼 단계마다 서식 언어 값을 먼저, 언어 값을 다음에 본다(TLMC 220–305행):
+
+  1. 명령줄 `--format-culture=<태그>`
+  2. 명령줄 `--culture=`가 있으면 화면 언어를 따른다
+  3. 사용자 설정 `internationalization.format_culture`(CVar, `UserSetting()`, 기본 빈 값)
+  4. 언어를 사용자 설정이 정했으면 화면 언어를 따른다(에디터 제외 — 아래)
+  5. OS의 지역 서식(`useOsLanguages`일 때)
+  6. 화면 언어를 따른다
+
+  - 명령줄 값은 명시 요청이다. 빈 값·두 번·쓸 수 없는 값은 Error와 시작 실패다. 설정·OS 값을 쓸 수 없으면 Warning 뒤 다음 순서다.
+  - **게임은 OS 지역 서식을 그 언어의 번역이 있을 때만 쓴다**(`SelectCultureFolders`가 폴더를 고르거나 원문 언어 — UE `ValidateRequestedCulture`). 영어만 있는 게임이 한국어 Windows에서 영어 문장에 `12월 24일`을 섞지 않는다. `en-GB`는 쓴다. 맞지 않으면 정상이라 Info다. 순서가 5번에 왔을 때만 언어 폴더를 찾는다.
+  - **에디터는 어느 지역이든 쓴다**(UE도 에디터는 이 검사를 건너뛴다 — TLMC 468–469행). 에디터 언어 설정은 UE의 Language라 4번으로 막지 않는다. `StartupCultureRequest::osFormats`(`Translated`·`Any`)로 고르고 Strata UI만 `Any`다.
+- **설정 따르기(LZ10c).** `FollowCultureSettings`(이름을 바꿈)가 서식 언어 설정의 이름도 받는다. 언어 설정이 바뀌면 둘을 함께 다시 고르되, 이미 고른 서식 언어(명령줄·설정·직접)는 지킨다. 서식 언어 설정만 바뀌면 화면 언어는 건드리지 않고 `SetFormatCulture`만 부른다(게임이 직접 고른 언어를 되돌리지 않는다). 값을 비우면 3번 뒤부터 다시 고른다 — 서비스가 지금 언어의 출처를 기억한다(직접 부른 `SetCulture`는 설정이 정한 것과 같게 본다). 고르기에 실패해 적용하지 못한 서식 언어 설정은 다음에 무엇이든 바뀐 Sync에서 다시 고른다.
+- **OS 지역 서식(LZ10b).** PlatformBase `platform::GetPreferredFormatLanguage(out)`(`Platform/UiLanguages.h`). 태그 하나이고 확장과 Windows 정렬 꼬리(`de-DE_phoneb`)를 뗀다.
+  - Windows `GetUserDefaultLocaleName`, macOS·iOS `CFLocaleCopyCurrent`의 identifier, Android는 `LocaleList.getDefault()`의 첫 언어를 Launch가 등록한 값(등록 전 NotFound)이다. `Locale.getDefault`는 쓰지 않는다: 앱에 언어 자원이 있으면(6.6절 앱 이름) Android가 자원에 있는 언어 가운데서 고르므로 화면 언어와 어긋난다.
+  - OS의 세부 사용자 설정(소수점 글자, 날짜 순서 직접 지정)은 읽지 않는다. UE와 같다.
+- **Strata(LZ10d).** `RegionAndLanguageSettings::editorFormatCulture`("Editor Region Format", 콘솔 이름 `internationalization.editor_format_culture`, 빈 값 = OS 지역 서식). UE Editor Locale 자리다. 후보는 표기 데이터가 있는 모든 언어이고 글자는 언어 표시 이름(LZ5e5b)이다. 게임 미리보기는 미리보기 언어를 따른다(UE도 미리보기 서식 언어를 두지 않는다).
+- **서버.** 서버는 문구를 풀지 않으므로 서식 언어도 고르지 않는다(8.6절).

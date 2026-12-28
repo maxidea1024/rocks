@@ -1,3 +1,6 @@
+#include "GraphViewLog.h"
+
+#include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/NamePool.h>
 #include <GraphView/GraphNodeContentBuilder.h>
@@ -286,6 +289,40 @@ Result<void> AppendLoose(const GraphNodeContentInput& input, const nodegraph::Pi
     return Result<void>::Success();
 }
 
+// 처리기가 답한 안쪽 핀을 보이는 핀에 붙인다.
+void FillInnerPins(const GraphNodeContentInput& input, Allocator& allocator,
+                   GraphNodeContent& out) noexcept {
+    if (input.innerPins == nullptr || !input.innerPins->HasInnerPins(input.node)) {
+        return;
+    }
+
+    GraphInnerPinSet found(allocator);
+    if (auto read = input.innerPins->ReadInnerPins(input.view, input.graph, input.node, found);
+        !read) {
+        Log::Warning(LogGraphView, "Graph node {Node} inner pins could not be read ({Error})",
+                     input.node.id, ErrorCodeName(read.Error()));
+        return;
+    }
+
+    for (const GraphInnerPinRow& row : found.rows) {
+        Array<GraphNodePinContent>& pins =
+            row.direction == nodegraph::PinDirection::Input ? out.inputs : out.outputs;
+        for (GraphNodePinContent& pin : pins) {
+            if (!(pin.key == row.pin) || pin.orphan) {
+                continue;
+            }
+
+            pin.innerCount = math::Min(row.count, MaxGraphInnerPins);
+            for (uint32 component = 0; component < pin.innerCount; ++component) {
+                pin.innerValues[component] = row.values[component];
+            }
+        }
+    }
+
+    out.innerLinks = Move(found.links);
+    out.innerEditable = !input.readOnly;
+}
+
 } // namespace
 
 Result<void> BuildGraphNodeContent(Allocator& allocator, const GraphNodeContentInput& input,
@@ -302,12 +339,21 @@ Result<void> BuildGraphNodeContent(Allocator& allocator, const GraphNodeContentI
     out.outputs.Clear();
     out.hiddenInputs.Clear();
     out.hiddenOutputs.Clear();
-    out.disabled = node.enableState == nodegraph::NodeEnableState::Disabled;
+    out.disabledBanner = node.enableState == nodegraph::NodeEnableState::Disabled;
+    out.disabled = out.disabledBanner || input.unused;
     out.reroute = false;
     out.issue = GraphNodeIssue::None;
     out.pinsError = ErrorCode::None;
     out.advancedArrow = false;
     out.showAdvanced = input.layout != nullptr && input.layout->showAdvanced;
+    out.bodyArrow = false;
+    out.previewButton = false;
+    out.bodyShown = false;
+    out.bodyLive = false;
+    out.bodySize = Vec2{};
+    out.controls = {};
+    out.innerLinks.Clear();
+    out.innerEditable = false;
     out.bubbleVisible = false;
     out.bubble = Text();
     out.typeText = Text();
@@ -329,13 +375,20 @@ Result<void> BuildGraphNodeContent(Allocator& allocator, const GraphNodeContentI
         out.pinsError = collected.Error();
     }
 
-    String title(allocator);
-    if (auto described = nodegraph::ReadGraphNodeTitle(registry, domain, node, allocator, title);
+    nodegraph::GraphNodeTitle title(allocator);
+    if (auto described = nodegraph::ReadGraphNodeTitle(input.view, node, allocator, title);
         !described) {
         return described;
     }
 
-    out.title = Text::FromValue(title.View());
+    if (input.presenter != nullptr && registered != nullptr) {
+        if (auto adjusted = input.presenter->AdjustTitle(input.view, node, title); !adjusted) {
+            return adjusted;
+        }
+    }
+
+    out.title = Text::FromValue(title.name.View());
+    out.titleDetails = title.details.IsEmpty() ? Text() : Text::FromValue(title.details.View());
 
     if (out.issue != GraphNodeIssue::None) {
         // 자리 노드·핀 목록 실패: 간선 끝·retainedPins로 핀 줄을 만든다.
@@ -351,7 +404,10 @@ Result<void> BuildGraphNodeContent(Allocator& allocator, const GraphNodeContentI
             return added;
         }
     } else {
-        out.titleColor = input.visuals.NodeTitleColor(domain, node.type);
+        const Optional<LinearColor> ownColor = input.presenter != nullptr
+                                                   ? input.presenter->TitleColor(node)
+                                                   : Optional<LinearColor>();
+        out.titleColor = ownColor ? *ownColor : input.visuals.NodeTitleColor(domain, node.type);
         const nodegraph::GraphSchema* schema = registry.FindSchema(domain);
         bool hasAdvanced = false;
         for (const nodegraph::PinDescriptor& pin : pins.View()) {
@@ -446,6 +502,22 @@ Result<void> BuildGraphNodeContent(Allocator& allocator, const GraphNodeContentI
             out.reroute = true;
             out.inputs[0].name = Text();
             out.outputs[0].name = Text();
+        }
+
+        if (input.bodies != nullptr && !out.reroute && input.bodies->HasBody(node)) {
+            out.bodyArrow = true;
+            out.previewButton = input.previewsNodes;
+            out.bodyShown = input.layout != nullptr && !input.layout->collapsed;
+            out.bodyLive = input.layout != nullptr && input.layout->bodyLive;
+            out.bodySize = out.bodyShown ? input.bodies->BodySize() : Vec2{};
+        }
+
+        if (input.controls != nullptr && !out.reroute && !input.readOnly) {
+            out.controls = input.controls->ControlsOf(input.view, node);
+        }
+
+        if (!out.reroute) {
+            FillInnerPins(input, allocator, out);
         }
     }
 

@@ -44,6 +44,9 @@ struct ShaderFormatFacts {
     // allowStaticLighting — Renderer 30.6.4절 RS7e1, UE r.AllowStaticLighting). 쿠킹이 설정에서
     // 채운다.
     bool staticLighting = false;
+    // 광선이 맞은 자리에서 머티리얼을 평가하는 셰이더를 컴파일하는가다(프로젝트 설정
+    // rayHitMaterials — RayScene 8.3.4절, UE r.RayTracing). 쿠킹이 설정에서 채운다.
+    bool rayHitMaterials = false;
 
     StringView FormatId() const noexcept {
         return StringView(formatId);

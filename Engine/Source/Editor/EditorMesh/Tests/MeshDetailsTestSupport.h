@@ -355,8 +355,9 @@ struct Scene {
     }
 
     // Body 스킨 메시 패키지를 같은 방법으로 쓴다: 슬롯 셋(Red·Green·Extra), 원본 LOD 셋 — LOD 0·1은
-    // 같은 원본(묶음 "Red"·"Green", 삼각형 둘), LOD 1은 자기 원본을 반으로 줄이는 설정(생성 LOD),
-    // LOD 2는 원본이 없다. 섹션 정보는 비어 있다. 본은 뿌리 "root" 하나다.
+    // 같은 원본(묶음 "Red"·"Green" — 바닥에 누운 삼각형과 y = 0에 선 삼각형), LOD 1은 자기 원본을
+    // 반으로 줄이는 설정(생성 LOD), LOD 2는 원본이 없다. 섹션 정보는 비어 있다. 본은 뿌리 "root"
+    // 하나다.
     bool WriteBody() noexcept {
         ObjectRegistry& registry = *env.source;
         const ObjectAccessContext access = registry.OwnerAccess();
@@ -369,13 +370,36 @@ struct Scene {
         auto created = registry.NewObject<SkeletalMesh>(access, ObjectTypeIdOf<SkeletalMesh>(),
                                                         packageHandle, "");
         MeshSource source(allocator);
-        const Vec3 points[] = {Vec3(0, 0, 0), Vec3(100, 0, 0), Vec3(0, 100, 0)};
-        const uint32 triangle[] = {0, 1, 2};
-        const PolygonSpec polygons[] = {{Span<const uint32>(triangle, 3), 0},
-                                        {Span<const uint32>(triangle, 3), 1}};
+        const Vec3 points[] = {Vec3(0, 0, 0), Vec3(100, 0, 0), Vec3(0, 100, 0), Vec3(0, 0, 100)};
+        const uint32 flat[] = {0, 1, 2};
+        const uint32 upright[] = {0, 1, 3};
+        const PolygonSpec polygons[] = {{Span<const uint32>(flat, 3), 0},
+                                        {Span<const uint32>(upright, 3), 1}};
         const StringView groupNames[] = {"Red", "Green"};
         if (!created || !BuildPolygonMesh(source, points, polygons, 2, false) ||
             !SlotNames(source, groupNames)) {
+            return false;
+        }
+
+        // 정점 3만 본 1에, 나머지는 뿌리에 붙은 같은 모양이다.
+        MeshSource weighted(allocator);
+        if (!BuildPolygonMesh(weighted, points, polygons, 2, false) ||
+            !SlotNames(weighted, groupNames)) {
+            return false;
+        }
+
+        auto weights = weighted.AddAttribute(MeshElement::Vertex, MeshAttributeName::SkinWeights,
+                                             MeshValueType::BoneInfluences, 1);
+        for (uint32 vertex = 0; weights && vertex < 4; ++vertex) {
+            const BoneInfluence influence{static_cast<uint16>(vertex == 3 ? 1 : 0),
+                                          BoneWeightTotal};
+            if (!weighted.SetInfluences(weights.Value(), vertex,
+                                        Span<const BoneInfluence>(&influence, 1))) {
+                return false;
+            }
+        }
+
+        if (!weights) {
             return false;
         }
 
@@ -416,7 +440,10 @@ struct Scene {
                 // 기본 비율(0.5)은 축소다 — LOD 0은 원본을 그대로 쓴다.
                 lod.reduction.percentTriangles = index == 0 ? 1.0f : 0.5f;
 
+                // LOD 2의 baked 자리에는 가중치가 있는 원본을 둔다(hasBakedSource 거짓 — 쓰이지
+                // 않는 본 시험이 켠다).
                 if ((lod.hasSource && !source.Store(bulk, env.names, lod.source)) ||
+                    (index == 2 && !weighted.Store(bulk, env.names, lod.bakedSource)) ||
                     !target.sourceLods.TryPushBack(Move(lod))) {
                     return false;
                 }
@@ -779,10 +806,18 @@ inline void Press(ui::Element& element) noexcept {
     }
 }
 
-// 숫자 칸에 text를 쳐서 초점을 잃으며 확정한다.
+// 숫자 칸에 text를 쳐서 초점을 잃으며 확정한다. 끌기 없는 칸(값이 섞인 칸도)은 글 칸에 친다.
 inline bool TypeNumber(ui::NumericEntryBox& box, StringView text) noexcept {
     ui::SpinBox* spin = box.Spin();
-    if (spin == nullptr || spin->Editor() == nullptr) {
+    if (spin == nullptr) {
+        ui::EditableText& editor = box.TextBox()->Editor();
+        editor.OnFocusReceived(SectionTestUser);
+        const bool typed = editor.SetText(text).IsOk();
+        editor.OnFocusLost(SectionTestUser);
+        return typed;
+    }
+
+    if (spin->Editor() == nullptr) {
         return false;
     }
 

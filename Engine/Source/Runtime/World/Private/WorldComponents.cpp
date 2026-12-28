@@ -6,6 +6,7 @@
 #include <World/Lights/LightComponent.generated.h>
 #include <World/Lights/LightComponent.h>
 #include <World/SceneComponent.generated.h>
+#include <World/ScriptCreationScope.h>
 #include <World/World.h>
 #include <World/WorldLog.h>
 #include <Core/Diagnostics/Log.h>
@@ -25,7 +26,8 @@ struct RuleCandidate {
     TypeLease type;
     ComponentTypeRules rules;
     bool editorOnly = false;
-    bool pendingDestroy = false;
+    // 파괴를 요청했다(스크립트 진입 안에서 미뤄진 것 포함). 없는 것으로 본다.
+    bool leaving = false;
 };
 
 bool HasTypeRules(const ComponentTypeRules& rules) noexcept {
@@ -33,12 +35,13 @@ bool HasTypeRules(const ComponentTypeRules& rules) noexcept {
 }
 
 Result<RuleCandidate> ReadRuleCandidate(World& world, ObjectHandle component) noexcept {
-    return world.With<Component>(component, [](Component& value) noexcept {
+    const bool leaving = world.IsDestroyRequested(component);
+    return world.With<Component>(component, [leaving](Component& value) noexcept {
         RuleCandidate candidate;
         candidate.type = value.GetType();
         candidate.rules = value.TypeRules();
         candidate.editorOnly = HasFlag(candidate.type.Schema().flags, TypeFlags::EditorOnly);
-        candidate.pendingDestroy = value.GetState() == ComponentState::PendingDestroy;
+        candidate.leaving = leaving;
         return candidate;
     });
 }
@@ -102,11 +105,42 @@ Result<void> CheckMissing(const bool* missing, usize count) noexcept {
 // --- Component ---
 
 Result<ObjectHandle> World::AddComponent(ObjectHandle actor, TypeId type) noexcept {
-    return AddComponentAt(actor, type, AppendComponentPosition, true);
+    return AddComponentAt(actor, type, AppendComponentPosition, true, {}, nullptr);
+}
+
+Result<ObjectHandle> World::AddComponent(ObjectHandle actor, TypeId type,
+                                         const ComponentCreateOptions& options) noexcept {
+    return AddComponentAt(actor, type, AppendComponentPosition, true, options, nullptr);
 }
 
 Result<ObjectHandle> World::AddComponentDeferred(ObjectHandle actor, TypeId type) noexcept {
-    return AddComponentAt(actor, type, AppendComponentPosition, false);
+    return AddComponentAt(actor, type, AppendComponentPosition, false, {}, nullptr);
+}
+
+Result<void> World::HoldComponentStart(ObjectHandle component) noexcept {
+    ComponentRecord* record = FindComponentRecord(component);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (IsPendingDestroy(component)) {
+        return Result<void>::Failure(ErrorCode::Destroyed);
+    }
+
+    auto waiting = With<Component>(component, [](Component& value) noexcept {
+        return value.state_ == ComponentState::Constructed && !value.registered_;
+    });
+    if (!waiting || !waiting.Value()) {
+        return Result<void>::Failure(waiting ? ErrorCode::InvalidArgument : waiting.Error());
+    }
+
+    record->startHeld = true;
+    return Result<void>::Success();
+}
+
+bool World::IsComponentStartHeld(ObjectHandle component) const noexcept {
+    const ComponentRecord* record = FindComponentRecord(component);
+    return record != nullptr && record->startHeld;
 }
 
 Result<void> World::FinishAddingComponent(ObjectHandle component) noexcept {
@@ -116,8 +150,8 @@ Result<void> World::FinishAddingComponent(ObjectHandle component) noexcept {
                                                                    : ErrorCode::ShuttingDown);
     }
 
-    const ComponentRecord* entry = componentRecords_.Find(component.slot);
-    if (entry == nullptr || entry->component != component) {
+    ComponentRecord* entry = FindComponentRecord(component);
+    if (entry == nullptr) {
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
 
@@ -144,10 +178,18 @@ Result<void> World::FinishAddingComponent(ObjectHandle component) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    entry->startHeld = false;
     // 소유 Actor가 아직 깨지 않았으면 그 FinishSpawning이 OnAwake 뒤에 진행한다(AddComponent와
     // 같다).
     if (!(owner->awake || owner->registeredOnly)) {
         return Result<void>::Success();
+    }
+
+    const ScriptCreationScope creation(*this);
+    if (creation.Refusal() != ErrorCode::None) {
+        // 진행 실패와 같이 Component를 정리 대기로 둔다.
+        (void)DestroyComponent(component);
+        return Result<void>::Failure(creation.Refusal());
     }
 
     HookScope hooks(*this);
@@ -156,10 +198,17 @@ Result<void> World::FinishAddingComponent(ObjectHandle component) noexcept {
 
 Result<ObjectHandle>
 World::AddComponentAt(ObjectHandle actor, TypeId type, usize position, bool advance,
+                      const ComponentCreateOptions& options,
                       const ComponentRegenerationRecord* regeneration) noexcept {
     if (!CanMutate()) {
         return Result<ObjectHandle>::Failure(
             state_ == WorldState::Created ? ErrorCode::InvalidArgument : ErrorCode::ShuttingDown);
+    }
+
+    // 스크립트 안에서 부른 생성이면 새 객체의 생성 hook이 그 조각 안에서 돈다(17.11절).
+    const ScriptCreationScope creation(*this);
+    if (creation.Refusal() != ErrorCode::None) {
+        return Result<ObjectHandle>::Failure(creation.Refusal());
     }
 
     ActorRecord* record = FindActorRecord(actor);
@@ -216,6 +265,18 @@ World::AddComponentAt(ObjectHandle actor, TypeId type, usize position, bool adva
                          "Actor #{Actor}; another object has it, so it gets a new name",
                          regeneration->component.slot, regeneration->name.View(), actor.slot);
         }
+    } else if (regeneration == nullptr && !options.name.IsEmpty()) {
+        // 부른 쪽이 정한 이름은 정체라 다른 이름으로 바꾸지 않는다.
+        auto taken = objects_.IsNameTaken(Access(), actor, options.name);
+        if (!taken) {
+            return Result<ObjectHandle>::Failure(taken.Error());
+        }
+
+        if (taken.Value()) {
+            return Result<ObjectHandle>::Failure(ErrorCode::AlreadyExists);
+        }
+
+        chosen = options.name;
     }
 
     char name[MaxNameComponentBytes];
@@ -255,6 +316,13 @@ World::AddComponentAt(ObjectHandle actor, TypeId type, usize position, bool adva
             auto joined = transaction.JoinCluster(pending.Value(), record->level);
             if (!joined) {
                 return Result<ObjectHandle>::Failure(joined.Error());
+            }
+        }
+
+        if (regeneration == nullptr && options.prepare != nullptr) {
+            if (auto prepared = options.prepare(transaction, pending.Value(), options.user);
+                !prepared) {
+                return Result<ObjectHandle>::Failure(prepared.Error());
             }
         }
 
@@ -348,8 +416,7 @@ Result<void> World::AdvanceComponent(ObjectHandle actor, ObjectHandle component,
 
     if (needsRegister.Value()) {
         if (auto registered = RegisterComponentNow(component); !registered) {
-            auto destroyed = MarkComponentDestroy(component);
-            (void)destroyed;
+            FailComponent(component);
             return registered;
         }
     }
@@ -367,8 +434,7 @@ Result<void> World::AdvanceComponent(ObjectHandle actor, ObjectHandle component,
         }
 
         if (!valid.Value()) {
-            auto destroyed = MarkComponentDestroy(component);
-            (void)destroyed;
+            FailComponent(component);
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
@@ -399,8 +465,7 @@ Result<void> World::AdvanceComponent(ObjectHandle actor, ObjectHandle component,
         return value.OnAwake();
     });
     if (!awoke) {
-        auto destroyed = MarkComponentDestroy(component);
-        (void)destroyed;
+        FailComponent(component);
         return awoke;
     }
 
@@ -418,8 +483,7 @@ Result<void> World::AdvanceComponent(ObjectHandle actor, ObjectHandle component,
         return Result<bool>::Success(value.enabled_);
     });
     if (!initialized) {
-        auto destroyed = MarkComponentDestroy(component);
-        (void)destroyed;
+        FailComponent(component);
         return Result<void>::Failure(initialized.Error());
     }
 
@@ -443,8 +507,7 @@ Result<void> World::AdvanceComponent(ObjectHandle actor, ObjectHandle component,
         }
 
         if (outcome == ExternalLifecycleOutcome::Faulted) {
-            auto destroyed = MarkComponentDestroy(component);
-            (void)destroyed;
+            FailComponent(component);
             if (externalFault != nullptr) {
                 *externalFault = true;
             }
@@ -501,7 +564,7 @@ bool World::AdvanceComponents(ObjectHandle actor) noexcept {
             return false;
         }
 
-        if (slot.component.IsNull()) {
+        if (slot.component.IsNull() || IsComponentStartHeld(slot.component)) {
             continue;
         }
 
@@ -570,6 +633,26 @@ Result<bool> World::CheckComponentDestroy(ObjectHandle component) noexcept {
     return Result<bool>::Success(state.Value() != ComponentState::PendingDestroy);
 }
 
+void World::FailComponent(ObjectHandle component) noexcept {
+    // hook 안에서 게임이 먼저 없앴으면 실패로 치지 않는다.
+    auto live = CheckComponentDestroy(component);
+    if (!live || !live.Value()) {
+        return;
+    }
+
+    if (ComponentRecord* entry = componentRecords_.Find(component.slot);
+        entry != nullptr && entry->component == component) {
+        entry->failed = true;
+    }
+
+    (void)MarkComponentDestroy(component);
+}
+
+bool World::DidComponentFail(ObjectHandle component) const noexcept {
+    const ComponentRecord* entry = componentRecords_.Find(component.slot);
+    return entry != nullptr && entry->component == component && entry->failed;
+}
+
 Result<void> World::MarkComponentDestroy(ObjectHandle component) noexcept {
     auto checked = CheckComponentDestroy(component);
     if (!checked) {
@@ -590,6 +673,7 @@ Result<void> World::MarkComponentDestroy(ObjectHandle component) noexcept {
     if (ComponentRecord* entry = componentRecords_.Find(component.slot);
         entry != nullptr && entry->component == component) {
         entry->pendingDestroy = true;
+        placedRevision_ += entry->placedLayout != 0 ? 1 : 0;
     }
 
     UnregisterTickFunctions(component);
@@ -838,12 +922,16 @@ void World::FlushSystemStateUpdates() noexcept {
             for (uint32 index = 0; index < SystemStateKindCount; ++index) {
                 const auto kind = static_cast<SystemStateKind>(index);
                 const auto bit = static_cast<uint8>(1u << index);
-                if ((value.flushingSystemStates_ & bit) == 0 || !value.HasSystemState(kind)) {
+                if ((value.flushingSystemStates_ & bit) == 0) {
                     continue;
                 }
 
                 value.flushingSystemStates_ =
                     static_cast<uint8>(value.flushingSystemStates_ & ~bit);
+                if (!value.HasSystemState(kind)) {
+                    continue;
+                }
+
                 // 이 Destroy·Create 안의 같은 종류 즉시 다시 만들기는 Busy다(23.2절).
                 value.recreatingSystemStates_ =
                     static_cast<uint8>(value.recreatingSystemStates_ | bit);
@@ -1142,6 +1230,7 @@ Result<Transform> World::GetComponentAnchor(ObjectHandle component) const noexce
 }
 
 void World::ForgetRecordedComponent(ObjectHandle actor, ObjectHandle component) noexcept {
+    placedRevision_ += GetPlacedLayout(component) != 0 ? 1 : 0;
     if (!componentRecords_.Erase(component.slot)) {
         return;
     }
@@ -1434,7 +1523,7 @@ Result<void> World::CheckComponentRules(ObjectHandle actor, ObjectHandle compone
             return Result<void>::Failure(other.Error());
         }
 
-        if (other.Value().pendingDestroy) {
+        if (other.Value().leaving) {
             continue;
         }
 
@@ -1474,7 +1563,7 @@ Result<void> World::CheckActorComponentRules(ObjectHandle actor) noexcept {
             return counted;
         }
 
-        if (HasTypeRules(read.Value().rules) &&
+        if (!read.Value().leaving && HasTypeRules(read.Value().rules) &&
             !ruled.TryPushBack(static_cast<uint32>(candidates.Size()))) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
@@ -1493,7 +1582,7 @@ Result<void> World::CheckActorComponentRules(ObjectHandle actor) noexcept {
         }
 
         for (usize other = 0; other < candidates.Size(); ++other) {
-            if (other == index || candidates[other].pendingDestroy) {
+            if (other == index || candidates[other].leaving) {
                 continue;
             }
 

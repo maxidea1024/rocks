@@ -1,8 +1,11 @@
 #include "NetClientHost.h"
 
+#include "NetConnectionSender.h"
 #include "NetGameLog.h"
 #include "NetHostShared.h"
 #include "NetJoinOptions.h"
+#include "NetRosterText.h"
+#include "NetWorldReceiver.h"
 
 #include <Core/Move.h>
 #include <Gameplay/GameInstance.h>
@@ -10,6 +13,7 @@
 #include <NetReplication/NetReplicationMessages.h>
 #include <NetSession/NetSessionSettings.h>
 #include <NetTransport/NetTransportSettings.h>
+#include <Platform/Clock.h>
 #include <World/World.h>
 
 namespace rocks::net {
@@ -317,6 +321,12 @@ void NetClientHost::UpdateSession(GameInstance& game) noexcept {
 }
 
 void NetClientHost::Receive() noexcept {
+    if (receiver_ != nullptr) {
+        const NetReplicationSettings settings = shared_.Replication();
+        receiver_->SetApplyLog(settings.logApply);
+        receiver_->SetAssetWaitWarn(settings.assetWaitWarnMs);
+    }
+
     if (session_ && !sessionClosed_) {
         ++tick_;
         auto received = session_->Receive(tick_);
@@ -360,29 +370,137 @@ void NetClientHost::OnPlayerStart() noexcept {
     }
 }
 
-NetFrameOutcome NetClientHost::OnFrame(NetConnection&, NetFrameKind kind, NetBitReader&) noexcept {
-    return SkipState(kind == NetFrameKind::State);
-}
-
-NetFrameOutcome NetClientHost::OnMessage(NetConnection&, Span<const uint8> message) noexcept {
-    return SkipState(!message.IsEmpty() && message[0] == NetLargeRecordMessageKind);
-}
-
-NetFrameOutcome NetClientHost::SkipState(bool isState) noexcept {
-    if (!isState) {
+NetFrameOutcome NetClientHost::OnFrame(NetConnection&, NetFrameKind kind,
+                                       NetBitReader& reader) noexcept {
+    if (kind != NetFrameKind::State) {
         return NetFrameOutcome::Rejected;
     }
 
-    if (!toldState_) {
-        toldState_ = true;
-        Log::Warning(LogNetGame,
-                     "The server sends replicated actors, which this client does not show yet");
+    // World가 없으면 앞 World의 것이다. 새 World의 것은 WorldReady를 보낸 뒤에 온다.
+    return receiver_ != nullptr ? Judge(receiver_->ReadState(reader, Stats()))
+                                : NetFrameOutcome::Accepted;
+}
+
+NetFrameOutcome NetClientHost::OnMessage(NetConnection&, Span<const uint8> message) noexcept {
+    const uint8 kind = message.IsEmpty() ? uint8{0} : message[0];
+    if (kind != NetLargeRecordMessageKind && kind != NetLevelBlockMessageKind &&
+        kind != NetLevelClosedMessageKind && kind != NetLevelReloadMessageKind) {
+        return NetFrameOutcome::Rejected;
     }
 
-    return NetFrameOutcome::Accepted;
+    return receiver_ != nullptr ? Judge(receiver_->ReadMessage(message, Stats()))
+                                : NetFrameOutcome::Accepted;
+}
+
+NetFrameOutcome NetClientHost::Judge(const Result<void>& read) noexcept {
+    if (read) {
+        return NetFrameOutcome::Accepted;
+    }
+
+    if (read.Error() == ErrorCode::OutOfMemory) {
+        return NetFrameOutcome::Retry;
+    }
+
+    stateError_ = read.Error();
+    return NetFrameOutcome::Rejected;
+}
+
+NetStatBlock* NetClientHost::Stats() noexcept {
+    return session_ ? &session_->Endpoint().Stats().Host() : nullptr;
+}
+
+void NetClientHost::SettleReceiver() noexcept {
+    if (receiver_ == nullptr) {
+        return;
+    }
+
+    if ((!closing_ && !sessionClosed_) || settledNs_ == 0) {
+        settledNs_ = platform::MonotonicNanoseconds();
+    }
+
+    receiver_->Settle(Stats(), settledNs_);
+    if (closing_ || sessionClosed_) {
+        return;
+    }
+
+    // 서버의 상태를 다시 맞출 길이 없으므로 위반 한도를 기다리지 않는다.
+    if (stateError_ != ErrorCode::None) {
+        Log::Error(LogNetGame, "The replicated state of the server cannot be read: {Error}",
+                   ErrorCodeName(stateError_));
+        CloseSession(NetCloseReason::ProtocolViolation,
+                     "The replicated state of the server cannot be read");
+    } else if (receiver_->Replication().HasTypeMismatch()) {
+        WriteRosters();
+        CloseSession(NetCloseReason::ContentMismatch,
+                     "The content of this game differs from the server");
+    } else {
+        RequestMismatched();
+        ReportLevels();
+    }
+}
+
+void NetClientHost::ReportLevels() noexcept {
+    // WorldReady보다 먼저 가면 서버가 거절한다.
+    const NetSessionClientState state = session_->State();
+    NetConnection* connection = session_->Connection();
+    if (connection != nullptr &&
+        (state == NetSessionClientState::Syncing || state == NetSessionClientState::Playing)) {
+        NetConnectionSender sender(*connection);
+        receiver_->SendLevelReports(sender);
+    }
+}
+
+void NetClientHost::RequestMismatched() noexcept {
+    NetConnection* connection = session_->Connection();
+    // 꺼낸 객체는 전체 상태가 올 때까지 다시 알려지지 않으므로, 보낼 자리를 먼저 본다.
+    while (connection != nullptr && connection->MessageRoom().now >= NetStateRequestBytes) {
+        const NetObjectId object = receiver_->TakeMismatch();
+        if (object.IsNull()) {
+            return;
+        }
+
+        uint8 message[NetStateRequestBytes];
+        const auto epoch = static_cast<uint8>(session_->Accepted()->worldNumber);
+        WriteStateRequest({.worldEpoch = epoch, .object = object}, Span<uint8>(message));
+        if (!connection->TrySendMessage(Span<const uint8>(message))) {
+            receiver_->ReturnMismatch(object); // 메모리가 없다. 다음 수신 단계에 다시 한다
+            return;
+        }
+    }
+}
+
+void NetClientHost::WriteRosters() noexcept {
+    // 접속 앞에서 내용이 달라 거절된 것이면 World가 없다.
+    if (world_ == nullptr || receiver_ == nullptr || wroteRosters_) {
+        return;
+    }
+
+    wroteRosters_ = true;
+    StringBuilder<> text(NetAllocator());
+    String path(NetAllocator());
+    auto written = DescribeNetRosters(*world_, text);
+    written =
+        written ? shared_.TryWriteStateFile("client-levels", text.View(), path) : Move(written);
+    if (written) {
+        Log::Error(LogNetGame,
+                   "The content of this game differs from the server. {Skipped} saved objects were "
+                   "skipped here because their type is unknown. Wrote the placed actors to "
+                   "{Path}. If the log of the server names such a file too, compare the two",
+                   CountSkippedObjects(*world_), path.View());
+    } else {
+        Log::Error(LogNetGame,
+                   "The content of this game differs from the server. {Skipped} saved objects were "
+                   "skipped here because their type is unknown. The placed actors could not be "
+                   "written: {Error}",
+                   CountSkippedObjects(*world_), ErrorCodeName(written.Error()));
+    }
 }
 
 void NetClientHost::OnSessionClosed(const NetSessionEnd& end) noexcept {
+    if (end.reason == NetCloseReason::ContentMismatch) {
+        WriteRosters();
+    }
+
     sessionClosed_ = true;
     // 응답이 없던 주소면 다음 주소로 간다. 답이 있었으면 다른 주소도 같은 서버다.
     retries_ = end.beforeJoin && end.reason == NetCloseReason::Timeout && !handshakeDone_ &&
@@ -460,16 +578,45 @@ void NetClientHost::ReturnToStandalone(GameInstance& game) noexcept {
     shared_.SetRole(config::NetworkRole::Standalone);
 }
 
-Result<void> NetClientHost::AttachWorld(World& world) noexcept {
+Result<UniquePtr<NetWorldReceiver>> NetClientHost::AttachWorld(World& world) noexcept {
+    using Attached = Result<UniquePtr<NetWorldReceiver>>;
+    const NetJoinAccepted& accepted = *session_->Accepted();
     TimeStepPolicy policy = world.Clock().Policy();
-    policy.fixedStepSeconds = 1.0 / session_->Accepted()->tickRate;
-    auto set = world.Clock().SetPolicy(policy);
-    if (set) {
-        shared_.diagnostics.SetTickRate(session_->Accepted()->tickRate);
-        world_ = &world;
+    policy.fixedStepSeconds = 1.0 / accepted.tickRate;
+    if (auto set = world.Clock().SetPolicy(policy); !set) {
+        return Attached::Failure(set.Error());
     }
 
-    return set;
+    auto receiver = UniquePtr<NetWorldReceiver>::TryMake(NetAllocator(), world);
+    if (!receiver) {
+        return receiver;
+    }
+
+    const NetReplicationSettings settings = shared_.Replication();
+    NetClientReplicationDesc desc;
+    desc.maxNewNames = settings.maxNewNames;
+    desc.warnClientWrites = settings.warnClientWrites;
+    desc.verifyPlaced = settings.verifyDirty != 0;
+    // 이쪽의 설정이 아니라 서버가 싣는 대로 읽는다.
+    desc.recordGuards = (accepted.stateChecks & NetCheckRecordGuards) != 0;
+    desc.checksum = (accepted.stateChecks & NetCheckStateSums) != 0;
+    if (accepted.stateChecks != 0) {
+        Log::Info(LogNetGame,
+                  "The server sends replication checks, which make every record larger: guards "
+                  "{Guards}, sums {Sums}",
+                  desc.recordGuards, desc.checksum);
+    }
+
+    // 하위 4 bit만 온다.
+    desc.worldEpoch = static_cast<uint8>(accepted.worldNumber);
+    if (auto opened = receiver.Value()->TryOpen(desc); !opened) {
+        return Attached::Failure(opened.Error());
+    }
+
+    shared_.diagnostics.SetTickRate(accepted.tickRate);
+    world_ = &world;
+    receiver_ = receiver.Value().Get();
+    return receiver;
 }
 
 void NetClientHost::DetachWorld(GameInstance& game, World& world) noexcept {
@@ -478,6 +625,7 @@ void NetClientHost::DetachWorld(GameInstance& game, World& world) noexcept {
     }
 
     world_ = nullptr;
+    receiver_ = nullptr;
     if (openingWorld_ || leftByGame_) {
         return;
     }

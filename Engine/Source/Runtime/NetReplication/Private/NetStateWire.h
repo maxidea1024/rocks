@@ -10,13 +10,15 @@
 //   State     := header record* (End 또는 frame 끝)
 //   record    := kind(2) index body
 //   Destroy   := reason(2)
-//   Create    := generation(8) owned controlling baseParts schema* [structure] fields* tail
+//   Create    := generation(8) owned controlling hasOrigin(1) [origin] baseParts schema*
+//                [structure] fields* tail
 //   Update    := extra(1) [hasRole(1) [owned controlling] hasStructure(1) [structure]]
 //                [partMask] fields* tail
-//   structure := [hasRemoved(1) [removedMask]] count (serial(16) schema)*
+//   structure := [hasRemoved(1) [removedMask]] count (serial(16) schema hasType(1) [typeId(128)])*
 //   fields    := fieldMask value*
 //   reference := present(1) [index generation(8) hasPart(1)
 //                [added(1) (serial(16) | base(8))]]
+//   origin    := NetOriginWire.h
 //   token     := form(2) [number] [content](NetTokenTable.h)
 //   tail      := 검사를 켰을 때만: from(32, Update만) epoch(4) hasSums(1) [(fieldMask sum(32))*]
 //
@@ -48,9 +50,6 @@ inline constexpr uint32 NetRecordSumBits = 32;
 // 받는 쪽은 회차까지 같아야 앞의 것을 다 받았다고 본다.
 inline constexpr uint32 NetRecordEpochBits = 4;
 
-// 한 루트에 딸린 부분(루트 포함)의 상한이다.
-inline constexpr uint32 NetMaxObjectParts = 256;
-
 struct NetStateHeader {
     uint8 worldEpoch = 0; // 하위 4 bit만 싣는다
     uint32 revision = 0;
@@ -58,30 +57,37 @@ struct NetStateHeader {
     uint32 indexBits = 0;
 };
 
-void WriteStateHeader(NetBitWriter& writer, const NetStateHeader& header) noexcept;
+ROCKS_NETREPLICATION_API void WriteStateHeader(NetBitWriter& writer,
+                                               const NetStateHeader& header) noexcept;
 // 틀린 값이면 reader가 실패한다.
-NetStateHeader ReadStateHeader(NetBitReader& reader) noexcept;
+ROCKS_NETREPLICATION_API NetStateHeader ReadStateHeader(NetBitReader& reader) noexcept;
 
 // count개 가운데 켜진 자리를 가장 짧은 방식으로 싣는다: 8개 이하면 bit 그대로, 아니면 전부·번호
 // 목록·bit 그대로 가운데 하나. count는 1–256이다.
-void WriteFieldMask(NetBitWriter& writer, const NetFieldMask& mask, uint32 count) noexcept;
-NetFieldMask ReadFieldMask(NetBitReader& reader, uint32 count) noexcept;
+ROCKS_NETREPLICATION_API void WriteFieldMask(NetBitWriter& writer, const NetFieldMask& mask,
+                                             uint32 count) noexcept;
+ROCKS_NETREPLICATION_API NetFieldMask ReadFieldMask(NetBitReader& reader, uint32 count) noexcept;
 
-void WriteObjectReference(NetBitWriter& writer, const NetObjectReference& reference,
-                          uint32 indexBits) noexcept;
-// 틀린 값이거나 번호가 maxObjects 이상이면 reader가 실패한다.
-NetObjectReference ReadObjectReference(NetBitReader& reader, uint32 indexBits,
-                                       uint32 maxObjects) noexcept;
+// 배치 참조는 쓰지 않는다. 그것은 자리 번호 0 뒤에 토큰으로 온다(6.58절).
+ROCKS_NETREPLICATION_API void WriteObjectReference(NetBitWriter& writer,
+                                                   const NetObjectReference& reference,
+                                                   uint32 indexBits) noexcept;
+// 틀린 값이거나 번호가 maxObjects 이상이면 reader가 실패한다. 배치 참조의 표지를 읽었으면 placed에
+// 참을 적고 null을 돌려준다. 토큰은 부르는 쪽이 이어 읽는다. placed를 주지 않으면 틀린 값이다.
+ROCKS_NETREPLICATION_API NetObjectReference ReadObjectReference(NetBitReader& reader,
+                                                                uint32 indexBits, uint32 maxObjects,
+                                                                bool* placed = nullptr) noexcept;
 
 // fields에 든 필드를 이 상대에게 보낼 bit로 써서 합을 낸다(net.debug.checksum). 같은 상태면
 // 양쪽이 같다. scratch는 처음 부를 때 잡고 다시 쓴다. 오류: OutOfMemory.
-Result<uint32> SumFields(const NetSchema& schema, Span<const uint8> state,
-                         const NetFieldMask& fields, NetAudience audience,
-                         const NetValueContext& context, Array<uint8>& scratch) noexcept;
+ROCKS_NETREPLICATION_API Result<uint32> SumFields(const NetSchema& schema, Span<const uint8> state,
+                                                  const NetFieldMask& fields, NetAudience audience,
+                                                  const NetValueContext& context,
+                                                  Array<uint8>& scratch) noexcept;
 
 // 레코드 앞뒤의 표식이다(net.debug.record_guards). 쓰기와 읽기가 어긋난 자리를 그 레코드에서
 // 잡는다.
-class NetRecordGuardWriter {
+class ROCKS_NETREPLICATION_API NetRecordGuardWriter {
 public:
     NetRecordGuardWriter(NetBitWriter& writer, bool enabled) noexcept;
     void Finish() noexcept;
@@ -92,7 +98,7 @@ private:
     bool enabled_;
 };
 
-class NetRecordGuardReader {
+class ROCKS_NETREPLICATION_API NetRecordGuardReader {
 public:
     NetRecordGuardReader(NetBitReader& reader, bool enabled) noexcept;
     // 길이와 표식이 맞는지다. 틀리면 reader도 실패한다.

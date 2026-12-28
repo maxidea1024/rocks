@@ -12,6 +12,7 @@
 #include <RendererShaders/RadiaLightingShaderParameters.h>
 #include <RendererShaders/RadiaLightingShaderParameters.shaderparams.h>
 #include <RendererShaders/RadiaShaderTypes.h>
+#include <RendererShaders/RaySceneShaderTypes.h>
 #include <RendererShaders/RendererShaderTypes.h>
 #include <Shared/RadiaLightingLayout.h>
 #include <Shared/RadiaShadowLayout.h>
@@ -19,6 +20,7 @@
 #include "DistanceFieldBindings.h"
 #include "EngineComputeDispatch.h"
 #include "RadiaRadiosityPasses.h"
+#include "RadiaRayBindings.h"
 #include "RadiaShadowPasses.h"
 
 namespace rocks::render::radia_lighting {
@@ -32,6 +34,7 @@ TraceScopeName RadiaLightingTilesPassName("Renderer.RadiaLightingTiles");
 TraceScopeName RadiaLightingArgumentsPassName("Renderer.RadiaLightingArguments");
 TraceScopeName RadiaTileLightsPassName("Renderer.RadiaTileLights");
 TraceScopeName RadiaLightShadowPassName("Renderer.RadiaLightShadow");
+TraceScopeName RadiaLightRayShadowPassName("Renderer.RadiaLightRayShadow");
 TraceScopeName RadiaDirectLightingPassName("Renderer.RadiaDirectLighting");
 TraceScopeName RadiaLightingCombinePassName("Renderer.RadiaLightingCombine");
 
@@ -131,7 +134,7 @@ Result<void> UploadTables(RenderGraph& graph, const RadiaLightingInputs& inputs,
     return Result<void>::Success();
 }
 
-// 비추는 CS 셋이 함께 쓰는 자원이다. CS마다 자원 지도가 자기가 읽는 것만 고른다.
+// 비추는 CS들이 함께 쓰는 자원이다. CS마다 자원 지도가 자기가 읽는 것만 고른다.
 Result<RadiaLightingParameters*> FillLightingParameters(const SceneGpuFrame& frame,
                                                         const RadiaLightingInputs& inputs,
                                                         const Targets& targets,
@@ -162,6 +165,7 @@ Result<RadiaLightingParameters*> FillLightingParameters(const SceneGpuFrame& fra
     parameters->radiaSurfaceDepth.view = views.Read(inputs.surface.depth);
     parameters->radiaSurfaceNormal.view = views.Read(inputs.surface.normal);
     FillGlobalDistanceFieldBinding(inputs.views[viewIndex].field, *parameters);
+    radia_trace::FillRaySceneBinding(inputs.views[viewIndex].rays, *parameters);
     if (!inputs.shadowGrids.IsEmpty()) {
         FillDistanceFieldBinding(inputs.meshFields, *parameters);
         parameters->radiaShadowTileList.view = views.Read(buffers.shadows.tiles);
@@ -197,11 +201,46 @@ RadiaLightingConstants LightingConstants(const SceneGpuFrame& frame,
     constants.lightingLimits = shader::ShaderUint4{
         targets.maxTiles, static_cast<uint32>(inputs.shadowGrids.Size()),
         static_cast<uint32>(inputs.views.Size() * RadiaLightingViewFloat4Count), 0u};
-    constants.lightingMesh.x = inputs.settings.lighting.meshShadowBias;
+    constants.lightingMesh = shader::ShaderFloat4{inputs.settings.lighting.meshShadowBias,
+                                                  inputs.settings.rayTracing.shadowBias,
+                                                  inputs.settings.rayTracing.shadowEndBias, 0.0f};
     constants.lightingScale = shader::ShaderFloat4{
         RadiaCachedPreExposureOf(inputs.settings), inputs.settings.lighting.shadowBias,
         inputs.quality.maxTraceDistance, static_cast<float>(targets.atlasSize)};
     return constants;
+}
+
+// 이 view가 맡은 그림자를 광선으로 추적하는가다.
+bool ShadowsTraceRays(const RadiaLightingShaders& shaders, const RadiaLightingInputs& inputs,
+                      usize viewIndex) noexcept {
+    const RadiaRayTracingSettings& settings = inputs.settings.rayTracing;
+    return radia_trace::TracesRays(settings, inputs.views[viewIndex].rays, shaders.rayShadow,
+                                   settings.directShadows);
+}
+
+bool AllShadowsTraceRays(const RadiaLightingShaders& shaders,
+                         const RadiaLightingInputs& inputs) noexcept {
+    for (usize index = 0; index < inputs.views.Size(); ++index) {
+        if (!ShadowsTraceRays(shaders, inputs, index)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// view 하나의 그림자를 추적하는 CS다.
+LightingPass ShadowPassOf(const RadiaLightingShaders& shaders, const RadiaLightingInputs& inputs,
+                          usize viewIndex, const engine_compute::IndirectGroups& groups) noexcept {
+    if (ShadowsTraceRays(shaders, inputs, viewIndex)) {
+        return LightingPass{shaders.rayShadow, shaders.rayShadowSlots, RadiaLightRayShadowPassName,
+                            groups};
+    }
+
+    return inputs.shadowGrids.IsEmpty()
+               ? LightingPass{shaders.shadow, shaders.shadowSlots, RadiaLightShadowPassName, groups}
+               : LightingPass{shaders.meshShadow, shaders.meshShadowSlots, RadiaLightShadowPassName,
+                              groups};
 }
 
 // 고른 타일을 비춘다(4.4–4.6절).
@@ -231,7 +270,6 @@ Result<void> AddLightingPasses(const SceneGpuFrame& frame, const RadiaLightingSh
         return added;
     }
 
-    const bool traceMeshes = !inputs.shadowGrids.IsEmpty();
     for (uint32 index = 0; index < viewCount; ++index) {
         auto traced = FillLightingParameters(frame, inputs, targets, buffers, index);
         if (!traced) {
@@ -241,10 +279,9 @@ Result<void> AddLightingPasses(const SceneGpuFrame& frame, const RadiaLightingSh
         constants.lightingControl.w = index;
         const uint64 offset =
             uint64{index} * RadiaLightingArgumentsBytes + RadiaLightingArgumentsPerElement;
-        const LightingPass shadow{
-            traceMeshes ? shaders.meshShadow : shaders.shadow,
-            traceMeshes ? shaders.meshShadowSlots : shaders.shadowSlots, RadiaLightShadowPassName,
-            engine_compute::IndirectGroups{buffers.lightTileArguments, offset}};
+        const LightingPass shadow =
+            ShadowPassOf(shaders, inputs, index,
+                         engine_compute::IndirectGroups{buffers.lightTileArguments, offset});
         if (auto added =
                 AddLightingPass(frame, shadow, traced.Value(), constants, *inputs.bindings);
             !added) {
@@ -481,6 +518,9 @@ graphics::PipelineBindingNames LightingNames() noexcept {
     names.bufferViews[10] = DistanceFieldIndirectionName;
     names.bufferViews[11] = RadiaShadowTileListName;
     names.bufferViews[12] = RadiaShadowObjectListName;
+    names.bufferViews[13] = RaySceneName;
+    names.bufferViews[14] = RayGeometriesName;
+    names.bufferViews[15] = RayTrianglesName;
     names.writableBuffers[0] = RadiaLightingStateName;
     names.writableBuffers[1] = RadiaTileLightsName;
     names.writableBuffers[2] = RadiaLightTilesName;
@@ -502,20 +542,27 @@ graphics::PipelineBindingNames CombineNames() noexcept {
 Result<void> BuildSlotMaps(ShaderSet& shaders, const SharedConstantSlotTable& slots,
                            RadiaLightingShaders& opened) noexcept {
     struct Request {
-        uint32 entry;
+        const PostShaderPass& pass;
         SharedConstantSlotMap* target;
         StringView name;
     };
 
     const Request requests[] = {
-        {opened.tileLights.entry, &opened.tileLightsSlots, RadiaTileLightsComputeType.name},
-        {opened.shadow.entry, &opened.shadowSlots, RadiaLightShadowComputeType.name},
-        {opened.meshShadow.entry, &opened.meshShadowSlots, RadiaLightShadowComputeType.name},
-        {opened.direct.entry, &opened.directSlots, RadiaDirectLightingComputeType.name},
-        {opened.radiosityTrace.entry, &opened.radiosityTraceSlots,
-         RadiaRadiosityTraceComputeType.name}};
+        {opened.tileLights, &opened.tileLightsSlots, RadiaTileLightsComputeType.name},
+        {opened.shadow, &opened.shadowSlots, RadiaLightShadowComputeType.name},
+        {opened.meshShadow, &opened.meshShadowSlots, RadiaLightShadowComputeType.name},
+        {opened.rayShadow, &opened.rayShadowSlots, RadiaLightRayShadowComputeType.name},
+        {opened.direct, &opened.directSlots, RadiaDirectLightingComputeType.name},
+        {opened.radiosityTrace, &opened.radiosityTraceSlots, RadiaRadiosityTraceComputeType.name},
+        {opened.radiosityRayTrace, &opened.radiosityRayTraceSlots,
+         RadiaRadiosityRayTraceComputeType.name}};
     for (const Request& request : requests) {
-        const shader::ShaderBindingLayout* stages[] = {shaders.BindingLayout(request.entry)};
+        // 광선을 추적하는 CS는 닫혀 있을 수 있다.
+        if (request.pass.map == nullptr) {
+            continue;
+        }
+
+        const shader::ShaderBindingLayout* stages[] = {shaders.BindingLayout(request.pass.entry)};
         const char* reason = nullptr;
         auto built = SharedConstantSlotMap::Build(slots, stages, &reason);
         if (!built) {
@@ -584,7 +631,13 @@ Result<void> GraphViews::Status() const noexcept {
 }
 
 Result<void> AddPasses(const SceneGpuFrame& frame, const RadiaLightingShaders& shaders,
-                       const RadiaLightingInputs& inputs, const Targets& targets) noexcept {
+                       const RadiaLightingInputs& source, const Targets& targets) noexcept {
+    // 모든 view가 그림자를 광선으로 추적하면 그림자 격자를 쓰지 않는다.
+    RadiaLightingInputs inputs = source;
+    if (AllShadowsTraceRays(shaders, source)) {
+        inputs.shadowGrids = Span<const RadiaShadowGrid>{};
+    }
+
     LightingBuffers buffers;
     if (auto uploaded = UploadTables(frame.graph, inputs, buffers); !uploaded) {
         return uploaded;

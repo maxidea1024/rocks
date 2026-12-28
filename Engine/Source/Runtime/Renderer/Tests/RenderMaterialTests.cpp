@@ -84,7 +84,7 @@ render::RenderInstanceDesc InstanceWith(Span<const RenderMaterialId> materials,
     return desc;
 }
 
-// 머티리얼 표·메시 표·장면·GPU Scene 묶음이다(장면을 직접 적용한다).
+// 머티리얼 테이블·메시 테이블·장면·GPU Scene 묶음이다(장면을 직접 적용한다).
 struct Bench {
     Bench() noexcept
         : meshes(allocator), materials(allocator), scene(allocator, Scene),
@@ -105,7 +105,7 @@ struct Bench {
         ++frame;
         // 렌더러와 같은 순서다(머티리얼 변화 반영 뒤 GPU Scene 갱신).
         bool applied = scene.ApplyInstanceChanges(changes, meshes, materials, frame).IsOk();
-        scene.RebuildRowsUsing(materials.Changed(), materials, true);
+        scene.ApplyMaterialChanges(materials, true);
         materials.ClearChanged();
         applied = applied && gpu.Update(scene, meshes, frame).IsOk();
         gpu.MarkUploaded();
@@ -273,6 +273,116 @@ TEST(RenderMaterial_VerdictsAndSectionStates) {
     CHECK(bench.scene.SectionStates(0)[0].verdict == RenderMaterialVerdict::Draw);
     CHECK(bench.scene.SectionStates(0)[1].verdict == RenderMaterialVerdict::Skip);
     CHECK(bench.scene.SectionStates(0)[1].reason == RenderMaterialReason::NoMaterial);
+}
+
+// Terrain 셰이더만 가진 머티리얼(지형 조합)은 그릴 수 있지만 메시 section은 엔진 기본 머티리얼로
+// 바꾸고 이유를 남긴다. 엔진 기본 머티리얼은 메시의 대체라 메시 셰이더가 있어야 한다.
+TEST(RenderMaterial_TerrainOnlyShaders) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterialOptions fallbackOptions;
+    fallbackOptions.shaderSet = 0x5B;
+    renderer_test::TestMaterial fallback(bench.allocator, fallbackOptions);
+    renderer_test::TestMaterialOptions combinationOptions;
+    combinationOptions.shaderSet = 0x5C;
+    renderer_test::TestMaterial combination(bench.allocator, combinationOptions);
+    REQUIRE(bench.AddMaterial(Material(0), fallback));
+    REQUIRE(bench.AddMaterial(Material(1), combination));
+    REQUIRE(bench.materials.SetEngineDefault(Material(0)));
+    const RenderMaterialId sections[] = {Material(0), Material(1)};
+    const RenderInstanceAdd adds[] = {{Instance(0), InstanceWith(sections)}};
+    REQUIRE(bench.Add(adds));
+    CHECK(bench.materials.Find(Material(1))->meshReady &&
+          bench.materials.Find(Material(1))->terrainReady);
+    CHECK(bench.scene.SectionStates(0)[1].choice == render::SectionMaterialChoice::Own);
+
+    bench.context.terrainOnlyBundle = bench.materials.Find(Material(1))->bundleId;
+    REQUIRE(bench.context.terrainOnlyBundle != 0);
+    bench.materials.SetContext(&bench.context.context);
+    REQUIRE(bench.Apply(SceneChangeList{}));
+    const render::RenderMaterial* terrainOnly = bench.materials.Find(Material(1));
+    CHECK(terrainOnly->verdict == RenderMaterialVerdict::Draw && !terrainOnly->meshReady &&
+          terrainOnly->terrainReady);
+    CHECK(bench.scene.SectionStates(0)[0].choice == render::SectionMaterialChoice::Own);
+    CHECK(bench.scene.SectionStates(0)[1].choice == render::SectionMaterialChoice::EngineDefault);
+    CHECK(bench.scene.SectionStates(0)[1].reason == RenderMaterialReason::NoMeshShaders);
+    for (const DrawItemKey& item : bench.scene.DrawItems(0)) {
+        CHECK(item.material.IsNull() || item.material == Material(0));
+    }
+
+    // 두 정점 입력 셰이더가 다 없으면 불완전이다.
+    bench.context.noTerrainBundle = bench.context.terrainOnlyBundle;
+    bench.materials.SetContext(&bench.context.context);
+    CHECK(bench.materials.Find(Material(1))->reason == RenderMaterialReason::Incomplete);
+    CHECK(StringView(render::RenderMaterialReasonName(RenderMaterialReason::NoMeshShaders)) ==
+          StringView("NoMeshShaders"));
+}
+
+// Polyte 셰이더만 가진 머티리얼(지형의 Polyte 조합)은 RenderInstancePolyteOnly 행만 그린다. 보통
+// 행은 엔진 기본 머티리얼로 바꾼다. 플래그가 바뀌면 다시 고른다.
+TEST(RenderMaterial_PolyteOnlyShaders) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterialOptions fallbackOptions;
+    fallbackOptions.shaderSet = 0x5B;
+    renderer_test::TestMaterial fallback(bench.allocator, fallbackOptions);
+    renderer_test::TestMaterialOptions combinationOptions;
+    combinationOptions.shaderSet = 0x5C;
+    renderer_test::TestMaterial combination(bench.allocator, combinationOptions);
+    renderer_test::TestMaterialOptions engineOptions;
+    engineOptions.shaderSet = 0x5D;
+    engineOptions.engineDefaultMaterial = true;
+    renderer_test::TestMaterial engine(bench.allocator, engineOptions);
+    REQUIRE(bench.AddMaterial(Material(0), fallback));
+    REQUIRE(bench.AddMaterial(Material(1), combination));
+    REQUIRE(bench.AddMaterial(Material(2), engine));
+    REQUIRE(bench.materials.SetEngineDefault(Material(0)));
+    bench.context.polyteOnlyBundle = bench.materials.Find(Material(1))->bundleId;
+    REQUIRE(bench.context.polyteOnlyBundle != 0);
+    bench.materials.SetContext(&bench.context.context);
+    const render::RenderMaterial* const material = bench.materials.Find(Material(1));
+    CHECK(material->verdict == RenderMaterialVerdict::Draw && material->polyteShaders);
+    CHECK(!material->meshReady && !material->terrainReady);
+
+    const RenderMaterialId sections[] = {Material(1), Material(1)};
+    RenderInstanceAdd adds[] = {{Instance(0), InstanceWith(sections)},
+                                {Instance(1), InstanceWith(sections)}};
+    adds[1].desc.flags |= render::RenderInstancePolyteOnly;
+    REQUIRE(bench.Add(adds));
+    CHECK(bench.scene.SectionStates(0)[0].choice == render::SectionMaterialChoice::EngineDefault);
+    CHECK(bench.scene.SectionStates(0)[0].reason == RenderMaterialReason::NoMeshShaders);
+    CHECK(bench.scene.SectionStates(1)[0].choice == render::SectionMaterialChoice::Own);
+
+    const uint32 plain = adds[0].desc.flags;
+    const render::RenderInstanceFlagsUpdate swap[] = {
+        {Instance(0), plain | render::RenderInstancePolyteOnly}, {Instance(1), plain}};
+    SceneChangeList changes;
+    changes.flagUpdates = swap;
+    REQUIRE(bench.Apply(changes));
+    CHECK(bench.scene.SectionStates(0)[0].choice == render::SectionMaterialChoice::Own);
+    CHECK(bench.scene.SectionStates(1)[0].choice == render::SectionMaterialChoice::EngineDefault);
+
+    // Polyte 셰이더가 없으면 그 행도 기본 머티리얼이고, 셰이더가 하나도 없는 묶음은 불완전이다.
+    bench.context.polyteShaders = false;
+    bench.materials.SetContext(&bench.context.context);
+    REQUIRE(bench.Apply(SceneChangeList{}));
+    CHECK(material->reason == RenderMaterialReason::Incomplete && !material->polyteShaders);
+    CHECK(bench.scene.SectionStates(0)[0].choice == render::SectionMaterialChoice::EngineDefault);
+    bench.context.polyteOnlyBundle = 0;
+    bench.materials.SetContext(&bench.context.context);
+    REQUIRE(bench.Apply(SceneChangeList{}));
+    CHECK(material->meshReady && !material->polyteShaders);
+    CHECK(bench.scene.SectionStates(0)[0].choice == render::SectionMaterialChoice::EngineDefault);
+    CHECK(bench.scene.SectionStates(0)[0].reason == RenderMaterialReason::NoPolyteShaders);
+    CHECK(StringView(render::RenderMaterialReasonName(RenderMaterialReason::NoPolyteShaders)) ==
+          StringView("NoPolyteShaders"));
+
+    // 엔진 기본 머티리얼은 메시의 대체라 Polyte 셰이더만으로는 불완전이다.
+    bench.context.polyteShaders = true;
+    CHECK(bench.materials.Find(Material(2))->verdict == RenderMaterialVerdict::Draw);
+    bench.context.polyteOnlyBundle = bench.materials.Find(Material(2))->bundleId;
+    bench.materials.SetContext(&bench.context.context);
+    CHECK(bench.materials.Find(Material(2))->reason == RenderMaterialReason::Incomplete);
 }
 
 // 묶음 공급 상태(MaterialSystem 11.6절 MDS-3 세부 MDS7): 묶음이 완결이면 공급자 상태와 무관하게
@@ -713,7 +823,7 @@ TEST(RenderMaterial_WorldOffsetBoundsAndVelocity) {
     update.maxWorldPositionOffset = 60.0f;
     REQUIRE(bench.materials.Update(update));
     const usize dirtyBefore = bench.scene.DirtyRows().Size();
-    bench.scene.RebuildRowsUsing(bench.materials.Changed(), bench.materials, false);
+    bench.scene.ApplyMaterialChanges(bench.materials, false);
     bench.materials.ClearChanged();
     CHECK(bench.scene.DirtyRows().Size() == dirtyBefore);
     CHECK(bench.scene.WorldOffsetExtent(0) == 60.0f);
@@ -1019,13 +1129,14 @@ TEST(RenderMaterial_ViewDecalList) {
         {1000.0, 50.0, 0, 0, true},  // 1: 그린다(sortOrder 0)
         {1000.0, 50.0, 1, 0, true},  // 2: Surface 머티리얼
         {1000.0, 50.0, 2, 0, true},  // 3: 그릴 수 없는 머티리얼
-        {1000.0, 50.0, 0, 0, false}, // 4: 머티리얼 없음
+        {1000.0, 50.0, 0, 0, false}, // 4: 머티리얼을 정하지 않음 — 말없이 목록 밖
         {-1000.0, 50.0, 0, 0, true}, // 5: 카메라 뒤 — 목록 밖
         {1000.0, 0.0, 0, 0, true},   // 6: 축 scale 0 — 행렬
         {1000.0, 50.0, 3, 1, true},  // 7: 법선 decal(sortOrder 1 — 법선 먼저)
+        {1000.0, 50.0, 9, 0, true},  // 8: 표에 없는 머티리얼 id — 계약 위반
     };
-    render::RenderDecalAdd adds[8];
-    for (uint32 index = 0; index < 8; ++index) {
+    render::RenderDecalAdd adds[9];
+    for (uint32 index = 0; index < 9; ++index) {
         adds[index].id = render::RenderDecalId{SlotHandle{index, 1}};
         adds[index].desc.decalToWorld = at(specs[index].x, specs[index].scale);
         adds[index].desc.material =
@@ -1056,9 +1167,10 @@ TEST(RenderMaterial_ViewDecalList) {
     REQUIRE(skipped.Size() == 4);
     CHECK(skipped[0].reason == render::DecalSkipReason::NotDecalMaterial);
     CHECK(skipped[1].reason == render::DecalSkipReason::MaterialNotDrawable);
-    CHECK(skipped[2].reason == render::DecalSkipReason::MissingMaterial);
-    CHECK(skipped[3].reason == render::DecalSkipReason::DegenerateTransform);
-    CHECK(StringView(render::DecalSkipReasonName(skipped[3].reason)) ==
+    CHECK(skipped[2].reason == render::DecalSkipReason::DegenerateTransform);
+    CHECK(skipped[3].reason == render::DecalSkipReason::MissingMaterial);
+    CHECK(skipped[3].id.slot.index == 8);
+    CHECK(StringView(render::DecalSkipReasonName(skipped[2].reason)) ==
           StringView("DegenerateTransform"));
 
     // BeforeLighting 정렬: sortOrder 0인 1, 그다음 sortOrder 1에서 법선 decal 7이 0보다 먼저다.
@@ -1077,10 +1189,26 @@ TEST(RenderMaterial_ViewDecalList) {
     REQUIRE(
         render::SortStageDecals(list.View(), render::DecalRenderStage::AmbientOcclusion, order));
     CHECK(order.IsEmpty());
+
+    // 광선은 카메라 뒤도 본다(Docs/Design/RayScene 10.15.2절). 거르지 않으면 5가 더해지고 차례의
+    // 규칙은 같다.
+    REQUIRE(render::BuildViewDecals(decals, bench.materials, view.Value(),
+                                    render::DecalPath::DBuffer, false, list, skipped,
+                                    render::DecalCulling::None));
+    REQUIRE(list.Size() == 4 && skipped.Size() == 4);
+    CHECK(list[2].id.slot.index == 5 && list[3].id.slot.index == 7);
+    constexpr uint8 Seen = render::DecalStageBit(render::DecalRenderStage::BeforeBasePass) |
+                           render::DecalStageBit(render::DecalRenderStage::Emissive);
+    REQUIRE(render::SortDecals(list.View(), Seen, order));
+    REQUIRE(order.Size() == 4);
+    CHECK(order[0] == 2 && order[1] == 1 && order[2] == 3 && order[3] == 0);
+    REQUIRE(render::SortDecals(
+        list.View(), render::DecalStageBit(render::DecalRenderStage::AmbientOcclusion), order));
+    CHECK(order.IsEmpty());
 }
 
 // 시험 12: 엔진 기본 머티리얼 — 머티리얼 없음·Skip section의 항목이 기본 머티리얼 id를 쓰고, 정하기
-// 전에는 MissingDefault로 세며, 표가 붙잡아 지워지지 않는다. 다른 것으로 바꾸면 옛 것은 지울 수
+// 전에는 MissingDefault로 세며, 테이블이 붙잡아 지워지지 않는다. 다른 것으로 바꾸면 옛 것은 지울 수
 // 있다.
 TEST(RenderMaterial_EngineDefaultSubstitutes) {
     Bench bench;
@@ -1175,6 +1303,292 @@ TEST(RenderMaterial_TextureSwapBumpsRevision) {
     CHECK(row->verdict == RenderMaterialVerdict::Draw);
 }
 
+// 텍스처 id는 같고 내용의 번호만 달라진 갱신은 텍스처 교체와 같다(45.2.12절 개정 650): revision이
+// 오르고, 그림자를 자기 셰이더로 그리는 Masked만 그림자 revision이 오른다. 번호가 같으면 아무것도
+// 오르지 않는다.
+TEST(RenderMaterial_TextureContentRevision) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterialOptions textured;
+    textured.usesTexture = true;
+    renderer_test::TestMaterialOptions maskedOptions = textured;
+    maskedOptions.blendMode = BlendMode::Masked;
+    maskedOptions.usesOpacityMask = true;
+    renderer_test::TestMaterial opaque(bench.allocator, textured);
+    renderer_test::TestMaterial masked(bench.allocator, maskedOptions);
+    REQUIRE(bench.AddMaterial(Material(0), opaque));
+    REQUIRE(bench.AddMaterial(Material(1), masked));
+    const renderer_test::TestMaterial* sources[] = {&opaque, &masked};
+    for (uint32 index = 0; index < 2; ++index) {
+        const render::RenderMaterial& row = *bench.materials.Find(Material(index));
+        render::RenderMaterialUpdate update;
+        update.id = Material(index);
+        update.parameters = sources[index]->parameters.View();
+        update.textures = sources[index]->textures.View();
+        update.textureExtents = sources[index]->textureExtents.View();
+        update.textureContentRevision = 3;
+        uint64 revision = row.revision;
+        const uint64 structure = row.structureRevision;
+        uint64 shadow = row.shadowRevision;
+        REQUIRE(bench.materials.Update(update));
+        CHECK(row.revision == revision + 1 && row.structureRevision == structure);
+        CHECK((row.shadowRevision > shadow) == (index == 1));
+
+        revision = row.revision;
+        shadow = row.shadowRevision;
+        REQUIRE(bench.materials.Update(update));
+        CHECK(row.revision == revision && row.shadowRevision == shadow);
+    }
+}
+
+// 바뀜 나누기(45.2.11절 TNR1c0): 값만 바꾸면 structureRevision이 그대로다. 불투명 머티리얼의 값은
+// 장면이 보지 않고(Changed·shadowRevision 그대로), 마스크 머티리얼의 값은 쓰는 행의
+// MaterialRevision만 올린다. 구조(판정)가 바뀌면 둘 다 오른다. 값이 같은 갱신은 아무것도 올리지
+// 않는다.
+TEST(RenderMaterial_ValueChangesKeepStructure) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterialOptions textured;
+    textured.usesTexture = true;
+    renderer_test::TestMaterialOptions maskedOptions = textured;
+    maskedOptions.blendMode = BlendMode::Masked;
+    maskedOptions.usesOpacityMask = true;
+    renderer_test::TestMaterial opaque(bench.allocator, textured);
+    renderer_test::TestMaterial masked(bench.allocator, maskedOptions);
+    REQUIRE(bench.AddMaterial(Material(0), opaque));
+    REQUIRE(bench.AddMaterial(Material(1), masked));
+    CHECK(bench.materials.ChangeOf(Material(0)) == render::RenderMaterialChange::Structure);
+    const RenderMaterialId opaqueSections[] = {Material(0), Material(0)};
+    const RenderMaterialId maskedSections[] = {Material(0), Material(1)};
+    const RenderInstanceAdd adds[] = {{Instance(0), InstanceWith(opaqueSections)},
+                                      {Instance(1), InstanceWith(maskedSections)}};
+    REQUIRE(bench.Add(adds));
+    CHECK(bench.materials.Changed().IsEmpty());
+    CHECK(bench.materials.ChangeOf(Material(0)) == render::RenderMaterialChange::None);
+    const render::RenderMaterial& opaqueRow = *bench.materials.Find(Material(0));
+    const render::RenderMaterial& maskedRow = *bench.materials.Find(Material(1));
+    CHECK(opaqueRow.shadowRevision != maskedRow.shadowRevision);
+    const uint64 sceneOpaque = bench.scene.MaterialRevision(0);
+    const uint64 sceneMasked = bench.scene.MaterialRevision(1);
+
+    const render::RenderTextureRef swapped[] = {{SlotHandle{8, 1}}};
+    render::RenderMaterialUpdate update;
+    update.id = Material(0);
+    update.textures = swapped;
+    const render::RenderTextureExtent extents[] = {{64, 64, 1}};
+    update.textureExtents = extents;
+    uint64 revision = opaqueRow.revision;
+    uint64 structure = opaqueRow.structureRevision;
+    uint64 shadow = opaqueRow.shadowRevision;
+    REQUIRE(bench.materials.Update(update));
+    CHECK(opaqueRow.revision > revision && opaqueRow.structureRevision == structure &&
+          opaqueRow.shadowRevision == shadow);
+    CHECK(bench.materials.Changed().IsEmpty());
+    REQUIRE(bench.Apply({}));
+    CHECK(bench.scene.MaterialRevision(0) == sceneOpaque &&
+          bench.scene.MaterialRevision(1) == sceneMasked);
+
+    update.id = Material(1);
+    revision = maskedRow.revision;
+    structure = maskedRow.structureRevision;
+    shadow = maskedRow.shadowRevision;
+    REQUIRE(bench.materials.Update(update));
+    CHECK(maskedRow.revision > revision && maskedRow.structureRevision == structure &&
+          maskedRow.shadowRevision > shadow);
+    CHECK(bench.materials.ChangeOf(Material(1)) == render::RenderMaterialChange::ShadowValues);
+    REQUIRE(bench.materials.Changed().Size() == 1);
+    REQUIRE(bench.Apply({}));
+    CHECK(bench.scene.MaterialRevision(0) == sceneOpaque);
+    CHECK(bench.scene.MaterialRevision(1) == sceneMasked + 1);
+
+    // 같은 값은 바뀜이 아니다.
+    shadow = maskedRow.shadowRevision;
+    REQUIRE(bench.materials.Update(update));
+    CHECK(maskedRow.shadowRevision == shadow && bench.materials.Changed().IsEmpty());
+
+    // 텍스처가 Pending인 채 바꾸면 판정이 Wait가 된다(구조). 값 변화 뒤 구조 변화는 Structure로
+    // 남고 목록에는 한 번만 있다.
+    const render::RenderTextureRef third[] = {{SlotHandle{9, 1}}};
+    update.textures = third;
+    REQUIRE(bench.materials.Update(update));
+    bench.context.texture = render::RenderResourceState::Pending;
+    update.textures = swapped;
+    structure = maskedRow.structureRevision;
+    REQUIRE(bench.materials.Update(update));
+    CHECK(maskedRow.verdict == RenderMaterialVerdict::Wait &&
+          maskedRow.structureRevision == structure + 1);
+    CHECK(bench.materials.ChangeOf(Material(1)) == render::RenderMaterialChange::Structure);
+    CHECK(bench.materials.Changed().Size() == 1);
+    REQUIRE(bench.Apply({}));
+    CHECK(bench.scene.SectionStates(1)[1].verdict == RenderMaterialVerdict::Wait);
+    CHECK(bench.scene.MaterialRevision(1) == sceneMasked + 2);
+    CHECK(bench.scene.MaterialRevision(0) == sceneOpaque);
+}
+
+// 텍스처 목록은 그대로이고 파라미터가 가리키는 번호나 수만 바뀐 갱신도 값 변화다(렌더러가 텍스처와
+// 상수를 다시 묶는다). 값이 옛 것과 같은 다른 파라미터 배열은 바뀜이 아니다.
+TEST(RenderMaterial_ParameterOnlyChangesRaiseRevision) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterialOptions options;
+    options.usesTexture = true;
+    options.blendMode = BlendMode::Masked;
+    options.usesOpacityMask = true;
+    renderer_test::TestMaterial material(bench.allocator, options);
+    REQUIRE(material.ready);
+    // 파라미터 0은 텍스처(목록의 두 칸 가운데 하나), 파라미터 1은 상수 벡터 0을 채우는 수다.
+    REQUIRE((material.textures.TryPushBack(render::RenderTextureRef{SlotHandle{8, 1}}) &&
+             material.textureExtents.TryPushBack(render::RenderTextureExtent{64, 64, 1})));
+    material.referencedTextureCount = 2;
+    material::MaterialArtifact& artifact = material.artifacts[0];
+    artifact.textures[0].source = material::MaterialTextureSource::Parameter;
+    artifact.textures[0].parameter = 0;
+    REQUIRE(artifact.parameters.TryPushBack(0));
+    REQUIRE(artifact.parameters.TryPushBack(1));
+    artifact.program[0] = material::MaterialConstantInstruction{};
+    artifact.program[0].op = material::MaterialConstantOp::Parameter;
+    artifact.program[0].components = 4;
+    artifact.program[0].immediates[material::MaterialConstantTableImmediate] = 1;
+    const auto fill = [&](Array<material::MaterialParameterInfo>& out, uint32 texture,
+                          double value) noexcept {
+        if (!out.TryEmplaceBack(bench.allocator) || !out.TryEmplaceBack(bench.allocator)) {
+            return false;
+        }
+
+        out[0].key.parameterId = Guid{1, 0};
+        out[0].type = material::MaterialParameterType::Texture;
+        out[0].texture = texture;
+        out[1].key.parameterId = Guid{2, 0};
+        out[1].type = material::MaterialParameterType::Vector;
+        out[1].defaults[0] = value;
+        return true;
+    };
+    Array<material::MaterialParameterInfo> same(bench.allocator);
+    Array<material::MaterialParameterInfo> otherTexture(bench.allocator);
+    Array<material::MaterialParameterInfo> otherValue(bench.allocator);
+    REQUIRE((fill(material.parameters, 0, 0.5) && fill(same, 0, 0.5) &&
+             fill(otherTexture, 1, 0.5) && fill(otherValue, 1, 0.75)));
+    REQUIRE(bench.AddMaterial(Material(0), material));
+    const render::RenderMaterial& row = *bench.materials.Find(Material(0));
+    REQUIRE(row.verdict == RenderMaterialVerdict::Draw);
+    REQUIRE((row.textureReferences.Size() == 1 && row.constants.Size() == 4));
+    CHECK(row.textureReferences[0] == 0 && row.constants[0] == 0.5f);
+    bench.materials.ClearChanged();
+
+    render::RenderMaterialUpdate update;
+    update.id = Material(0);
+    update.textures = material.textures.View();
+    update.textureExtents = material.textureExtents.View();
+    update.parameters = same.View();
+    const uint64 structure = row.structureRevision;
+    uint64 revision = row.revision;
+    uint64 shadow = row.shadowRevision;
+    REQUIRE(bench.materials.Update(update));
+    CHECK(row.revision == revision && row.shadowRevision == shadow);
+
+    update.parameters = otherTexture.View();
+    REQUIRE(bench.materials.Update(update));
+    CHECK(row.textureReferences[0] == 1 && row.revision == revision + 1 &&
+          row.shadowRevision > shadow);
+
+    revision = row.revision;
+    shadow = row.shadowRevision;
+    update.parameters = otherValue.View();
+    REQUIRE(bench.materials.Update(update));
+    CHECK(row.constants[0] == 0.75f && row.revision == revision + 1 && row.shadowRevision > shadow);
+    CHECK(row.structureRevision == structure);
+    CHECK(bench.materials.ChangeOf(Material(0)) == render::RenderMaterialChange::ShadowValues);
+}
+
+// 렌더러는 파라미터 값의 사본을 갖는다: 추가와 갱신에 넘긴 배열을 바꾸거나 놓은 뒤 문맥을 다시
+// 걸어도 받은 값으로 다시 계산한다. 배치가 다른 갱신(다른 키)도 사본으로 바뀐다.
+TEST(RenderMaterial_ParameterValuesAreCopied) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterial material(bench.allocator, {});
+    REQUIRE(material.ready);
+    material::MaterialArtifact& artifact = material.artifacts[0];
+    REQUIRE(artifact.parameters.TryPushBack(0));
+    artifact.program[0] = material::MaterialConstantInstruction{};
+    artifact.program[0].op = material::MaterialConstantOp::Parameter;
+    artifact.program[0].components = 4;
+    artifact.program[0].immediates[material::MaterialConstantTableImmediate] = 0;
+    REQUIRE(material.parameters.TryEmplaceBack(bench.allocator));
+    material.parameters[0].key.parameterId = Guid{1, 0};
+    material.parameters[0].type = material::MaterialParameterType::Vector;
+    material.parameters[0].defaults[0] = 0.25;
+    REQUIRE(bench.AddMaterial(Material(0), material));
+    const render::RenderMaterial& row = *bench.materials.Find(Material(0));
+    REQUIRE(row.constants.Size() == 4);
+    CHECK(row.constants[0] == 0.25f);
+    material.parameters[0].defaults[0] = 9.0;
+    bench.materials.SetContext(&bench.context.context);
+    CHECK(row.constants[0] == 0.25f);
+
+    for (const uint64 key : {1ull, 2ull}) {
+        const double value = key == 1 ? 0.5 : 0.75;
+        {
+            Array<material::MaterialParameterInfo> values(bench.allocator);
+            REQUIRE(values.TryEmplaceBack(bench.allocator));
+            values[0].key.parameterId = Guid{key, 0};
+            values[0].type = material::MaterialParameterType::Vector;
+            values[0].defaults[0] = value;
+            render::RenderMaterialUpdate update;
+            update.id = Material(0);
+            update.parameters = values.View();
+            REQUIRE(bench.materials.Update(update));
+            values[0].defaults[0] = 9.0;
+        }
+
+        CHECK(row.constants[0] == static_cast<float>(value));
+        bench.materials.SetContext(&bench.context.context);
+        CHECK(row.constants[0] == static_cast<float>(value));
+        CHECK(row.parameters[0].key.parameterId == (Guid{key, 0}));
+    }
+}
+
+// 판정 문맥을 다시 걸면 판정이 같아도 모든 머티리얼의 구조 번호와 모든 행의 번호가 오른다(셰이더
+// 집합이 바뀌었을 수 있다). 파라미터 수가 다른 갱신은 거부한다. 한 packet에서 지우고 같은 칸에
+// 다시 넣으면 목록에는 새 id만 있다.
+TEST(RenderMaterial_ContextAndSlotReuseMarkStructure) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterial material(bench.allocator, {});
+    REQUIRE(bench.AddMaterial(Material(0), material));
+    REQUIRE(bench.AddMaterial(Material(1), material));
+    const RenderMaterialId sections[] = {Material(0), Material(0)};
+    const RenderInstanceAdd adds[] = {{Instance(0), InstanceWith(sections)}};
+    REQUIRE(bench.Add(adds));
+    const render::RenderMaterial& row = *bench.materials.Find(Material(0));
+    const uint64 structure = row.structureRevision;
+    const uint64 shadow = row.shadowRevision;
+    const uint64 scene = bench.scene.MaterialRevision(0);
+    bench.materials.SetContext(&bench.context.context);
+    CHECK(row.structureRevision == structure + 1 && row.shadowRevision > shadow);
+    REQUIRE(bench.Apply({}));
+    CHECK(bench.scene.MaterialRevision(0) == scene + 1);
+
+    Array<material::MaterialParameterInfo> parameters(bench.allocator);
+    REQUIRE(parameters.TryEmplaceBack(bench.allocator));
+    render::RenderMaterialUpdate wrong;
+    wrong.id = Material(0);
+    wrong.parameters = parameters.View();
+    CHECK(bench.materials.Update(wrong).Error() == ErrorCode::InvalidArgument);
+
+    const RenderMaterialId reused{SlotHandle{Material(1).slot.index, 2}};
+    REQUIRE(bench.materials.Remove(Material(1)));
+    REQUIRE(bench.AddMaterial(reused, material));
+    REQUIRE(bench.materials.Remove(reused));
+    const RenderMaterialId again{SlotHandle{Material(1).slot.index, 3}};
+    REQUIRE(bench.AddMaterial(again, material));
+    REQUIRE(bench.materials.Changed().Size() == 1);
+    CHECK(bench.materials.Changed()[0] == again);
+    CHECK(bench.materials.ChangeOf(reused) == render::RenderMaterialChange::None);
+    CHECK(bench.materials.ChangeOf(again) == render::RenderMaterialChange::Structure);
+    bench.materials.ClearChanged();
+    CHECK(bench.materials.ChangeOf(again) == render::RenderMaterialChange::None);
+}
+
 // 기술 교체(SceneChangeList::materialReplaces — Rocks Strata 49.4절): artifact·칸 수·blend가 달라도
 // id와 사용자 수는 그대로이고, 내용이 같아도 revision이 오르며, 장면이 section 판정을 다시 해
 // 불투명 → 투명 pass로 옮긴다. 거부된 교체(없는 id·칸 수 불일치·죽은 profile)와 할당 실패는 행을
@@ -1254,6 +1668,30 @@ TEST(RenderMaterial_ReplaceKeepsIdAndUsers) {
     CHECK(row->artifacts.IsEmpty() && row->parameters.IsEmpty() && row->textures.IsEmpty());
     CHECK(bench.materials.UserCount(Material(0)) == users);
     bench.materials.DropContent(Material(5));
+
+    renderer_test::TestMaterialOptions parametric;
+    parametric.usesTexture = true;
+    parametric.usesParameter = true;
+    renderer_test::TestMaterial third(bench.allocator, parametric);
+    REQUIRE(third.ready);
+    // 버린 뒤에 온 값 갱신은 오류 없이 지나가고 데이터를 빌리지 않는다.
+    render::RenderMaterialUpdate late;
+    late.id = Material(0);
+    late.parameters = third.parameters.View();
+    late.textures = third.textures.View();
+    late.textureExtents = third.textureExtents.View();
+    const uint64 tableRevision = bench.materials.Revision();
+    REQUIRE(bench.materials.Update(late));
+    CHECK(row->reason == RenderMaterialReason::Failed && row->parameters.IsEmpty());
+    CHECK(bench.materials.Revision() == tableRevision);
+
+    // 교체가 성공하면 갱신을 다시 받는다.
+    REQUIRE(bench.materials.Replace(Material(0), third.Desc()));
+    REQUIRE(row->verdict == RenderMaterialVerdict::Draw);
+    CHECK(bench.materials.Revision() > tableRevision);
+    REQUIRE(bench.materials.Update(late));
+    CHECK(row->verdict == RenderMaterialVerdict::Draw && !row->parameters.IsEmpty());
+
     REQUIRE(bench.materials.Replace(Material(0), first.Desc()));
     CHECK(row->verdict == RenderMaterialVerdict::Draw && row->textures.IsEmpty());
     REQUIRE(bench.Apply(SceneChangeList{}));
@@ -1556,7 +1994,7 @@ TEST(RenderMaterial_BasePassBatchesSplitByContactShadowCast) {
     }
 
     CHECK(casting > 0 && casting == other);
-    // 위치 depth는 나누지 않고 시전 표지가 없다.
+    // 위치 depth는 나누지 않고 시전 마커가 없다.
     for (const render::InstanceBatch& batch : bench.Batches(MeshPass::PositionDepth)) {
         CHECK(batch.count == 3 && !batch.castContactShadow);
     }

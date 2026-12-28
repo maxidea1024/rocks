@@ -354,12 +354,22 @@ TEST(ComponentFoundation_MarkSystemStateDirtyRecreatesOncePerFrame) {
             return value.MarkSystemStateDirty(kind);
         });
     };
+    auto isDirty = [&](SystemStateKind kind) noexcept {
+        auto dirty = world.With<Component>(component.Value(), [kind](Component& value) noexcept {
+            return value.IsSystemStateDirty(kind);
+        });
+        return dirty && dirty.Value();
+    };
+    CHECK(!isDirty(SystemStateKind::Render));
     ResetEvents();
     REQUIRE(mark(SystemStateKind::Render));
     REQUIRE(mark(SystemStateKind::Render));
     REQUIRE(mark(SystemStateKind::Physics));
     CHECK(eventCount == 0);
+    CHECK(isDirty(SystemStateKind::Render) && !isDirty(SystemStateKind::Audio));
+    CHECK(!isDirty(SystemStateKind::Count));
     REQUIRE(fixture.Frame());
+    CHECK(!isDirty(SystemStateKind::Render));
     const char* const recreated[] = {"destroy:Render", "create:Render"};
     CHECK(EventsAre(recreated));
     CHECK(mark(SystemStateKind::Count).Error() == ErrorCode::InvalidArgument);
@@ -527,6 +537,38 @@ TEST(ComponentFoundation_TypeRules) {
     // 파괴 대기 Component는 규칙에서 빠진다.
     REQUIRE(world.DestroyComponent(needs.Value()));
     REQUIRE(world.AddComponent<Blocker>(owner));
+    REQUIRE(world.Shutdown());
+}
+
+// 스크립트 진입 안에서 지운 unique Component의 자리에 바로 새것을 더한다(7.4절 — 미뤄진 파괴도
+// 요청이다).
+TEST(ComponentFoundation_UniqueIsReplacedInsideAScriptEntry) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    auto actor = world.SpawnActor<EmptyActor>();
+    REQUIRE(actor);
+    const ObjectHandle owner = actor.Value();
+    auto old = world.AddComponent<UniqueComponent>(owner);
+    REQUIRE(old);
+    CHECK(!world.IsDestroyRequested(old.Value()) && !world.IsDestroyRequested(owner));
+
+    world.BeginScriptEntry();
+    REQUIRE(world.DestroyComponent(old.Value()));
+    // 적용 전이라 아직 살아 있지만 요청은 있다.
+    CHECK(!world.IsPendingDestroy(old.Value()) && world.IsDestroyRequested(old.Value()));
+    auto fresh = world.AddComponent<UniqueComponent>(owner);
+    CHECK(fresh.IsOk());
+    CHECK(world.AddComponent<UniqueComponent>(owner).Error() == ErrorCode::AlreadyExists);
+    REQUIRE(world.DestroyActor(owner));
+    // Actor의 미뤄진 요청은 Actor로 묻는다.
+    CHECK(world.IsDestroyRequested(owner));
+    CHECK(fresh && !world.IsDestroyRequested(fresh.Value()));
+    world.EndScriptEntry();
+
+    CHECK(world.IsPendingDestroy(old.Value()) && world.IsPendingDestroy(owner));
+    CHECK(!world.IsDestroyRequested(ObjectHandle{}));
     REQUIRE(world.Shutdown());
 }
 

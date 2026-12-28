@@ -267,6 +267,13 @@ struct SoundScene {
         node.id = Guid{SoundNodeHigh, low};
         node.type = Intern(type);
         node.typeSchemaVersion = soundgraph::SoundDocumentNodeVersion;
+        // Clip Player는 속성 Record가 있어야 한다(3.65.2절). 비우면 기본값을 넣는다.
+        if (properties.IsEmpty() && type.StartsWith("Sound.ClipPlayer.")) {
+            const Array<uint8> defaults = Record(soundgraph::SoundClipPlayerProperties{});
+            return !defaults.IsEmpty() && node.properties.bytes.TryAppend(defaults.View()) &&
+                   main.nodes.TryPushBack(rocks::Move(node));
+        }
+
         return node.properties.bytes.TryAppend(properties) &&
                main.nodes.TryPushBack(rocks::Move(node));
     }
@@ -299,7 +306,7 @@ struct SoundScene {
         soundgraph::SoundPatchProperties call(ObjectAllocator());
         soundgraph::SoundPinValue value(ObjectAllocator());
         value.floatValue = gain;
-        call.patch = FixedId(inner).value;
+        call.patch = FixedId(inner);
         if (!input.name.TryAssign("In") || !output.name.TryAssign("Out")) {
             return false;
         }
@@ -329,8 +336,8 @@ struct SoundScene {
         soundgraph::SoundPatchPin in(ObjectAllocator());
         soundgraph::SoundPatchPin out(ObjectAllocator());
         soundgraph::SoundPinValue clip(ObjectAllocator());
-        clip.clipAsset = FixedId(clipId).value;
-        call.patch = FixedId(PatchId).value;
+        clip.clipAsset = FixedId(clipId);
+        call.patch = FixedId(PatchId);
         in.type = static_cast<int32>(soundgraph::SoundPinType::Audio);
         out.type = static_cast<int32>(soundgraph::SoundPinType::Audio);
         if (!in.name.TryAssign("In") || !out.name.TryAssign("Out") ||
@@ -387,7 +394,7 @@ struct SoundScene {
         }
 
         soundgraph::SoundPinValue value(ObjectAllocator());
-        value.waveTableBankAsset = FixedId(BankId).value;
+        value.waveTableBankAsset = FixedId(BankId);
         const bool made = Make<SoundGraph>(
             GraphPath, GraphId,
             [&](ObjectRegistry& objects, ObjectHandle handle, SoundGraph& graph) noexcept {

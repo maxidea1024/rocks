@@ -15,3 +15,4 @@
 - [7.7 진행 현황](07.07-Progress.ko.md)
 - [7.8 번역 미리보기](07.08-Preview.ko.md)
 - [7.9 사람 오류 방어](07.09-HumanErrors.ko.md)
+- [7.10 Strata 번역 패널](07.10-TranslationPanel.ko.md)

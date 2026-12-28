@@ -380,6 +380,44 @@ TEST(NavCrowdQuery_PolyCenterOfKnownQuad) {
     CHECK(math::Abs(otherEdge.Value().y + edge.Value().y - floorEnd) <= cell);
 }
 
+// 둘레의 점은 Detour의 정점이고, 평균이 중심이다. 앞 내용은 버린다.
+TEST(NavCrowdQuery_PolyVertices) {
+    SystemAllocator allocator;
+    Array<Vec3d> vertices(allocator);
+    REQUIRE(vertices.TryPushBack(Vec3d(1.0, 2.0, 3.0)));
+    NavMesh navMesh = Quad();
+    REQUIRE(navMesh.IsValid());
+    const dtPolyRef poly = OnlyPoly(*NavMeshInternal::StateOf(navMesh));
+    REQUIRE(navMesh.PolyVertices(poly, vertices));
+    REQUIRE(vertices.Size() == 4);
+    Vec3d sum;
+    for (const Vec3d& vertex : vertices) {
+        sum += vertex;
+    }
+
+    CHECK(Near(sum * 0.25, navMesh.PolyCenter(poly).Value(), PositionTolerance));
+
+    CHECK(navMesh.PolyVertices(InvalidNavPolyRef, vertices).Error() == ErrorCode::InvalidArgument);
+    CHECK(vertices.IsEmpty());
+    NavMesh empty;
+    CHECK(empty.PolyVertices(poly, vertices).Error() == ErrorCode::NotReady);
+
+    // off-mesh 연결은 두 끝점이다.
+    NavMesh linked = LinkScene();
+    REQUIRE(linked.IsValid());
+    const dtPoly* linkPoly = nullptr;
+    const dtPolyRef link = FirstOffMeshPoly(*NavMeshInternal::StateOf(linked), &linkPoly);
+    REQUIRE(link != 0);
+    REQUIRE(linked.PolyVertices(link, vertices));
+    REQUIRE(vertices.Size() == 2);
+    Vec3d start;
+    Vec3d end;
+    REQUIRE(linked.LinkEndPoints(link, start, end));
+    const bool isInOrder = Near(vertices[0], start, PositionTolerance);
+    CHECK(Near(vertices[isInOrder ? 0 : 1], start, PositionTolerance));
+    CHECK(Near(vertices[isInOrder ? 1 : 0], end, PositionTolerance));
+}
+
 TEST(NavCrowdQuery_PolyCenterAndClosestPoint) {
     NavMesh navMesh = Floor();
     REQUIRE(navMesh.IsValid());

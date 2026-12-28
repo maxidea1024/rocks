@@ -48,6 +48,8 @@ cluster 하나는 아래 두 조건이 함께 참일 때 그린다.
 
 노드의 칸은 최대 부모 오차로만 거른다. 최소 오차로도 거르려면 "지금은 잎"인 cluster가 든 칸은 빼야 한다. 최소 오차가 허용 오차보다 커도 그 cluster는 그리기 때문이다.
 
+스플라인 메시는 구, 상자, 오차를 휜 뒤의 값으로 바꾸어 같은 식에 넣는다. 구의 포함 관계가 남도록 반지름에는 휘는 함수의 거리 배율 상한을 곱한다(Renderer 56.10.2절).
+
 같은 부모 묶음에서 나온 cluster는 구와 오차가 같으므로 모두 같은 답을 낸다. 셰이더의 부동소수 계산도 같아야 하므로 계층 잎 칸과 cluster 머리는 **같은 값을 같은 인코딩으로** 가진다. half로 줄인 부모 오차는 잎 칸에서만 쓰고 cluster의 자기 오차와 비교하는 쪽도 같은 half 값을 쓴다.
 
 ## 5.4 순회
@@ -64,9 +66,9 @@ cluster 하나는 아래 두 조건이 함께 참일 때 그린다.
 
 ### 5.4.1 입력
 
-인스턴스 후보는 CPU 가시성 V1이 view마다 고른 목록이다(PYD15). 그 가운데 Polyte로 그리는 것의 GPU Scene 행과 view 번호를 word 둘로 올린다. 첫 word의 최상위 bit는 "늘 보임"이다: 경계를 믿을 수 없는 인스턴스(변위 한도 없는 WPO)와 custom depth 인스턴스는 화면 밖과 가림을 시험하지 않는다. V1의 규칙(숨김, 그리기 거리, 소유자 보기 등)이 그대로 적용되므로 GPU에서 다시 만들 것이 없다. 인스턴스 메시(ISM)도 인스턴스마다 GPU Scene 행이 하나이므로 행마다 후보 하나를 올리면 된다(PYD42).
+인스턴스 후보는 CPU 가시성 V1이 view마다 고른 목록이다(PYD15). 그 가운데 Polyte로 그리는 것의 GPU Scene 행과 view 번호를 word 둘로 올린다. 첫 word의 최상위 bit는 "늘 보임"이다: 경계를 믿을 수 없는 인스턴스(변위 한도 없는 WPO)와 custom depth 인스턴스는 화면 밖과 가림을 시험하지 않는다. V1의 규칙(숨김, 그리기 거리, 소유자 보기 등)이 그대로 적용되므로 GPU에서 다시 만들 것이 없다. 인스턴스 메시(ISM)는 인스턴스마다 GPU Scene 행이 하나이므로, chunk 판정이 고른 인스턴스마다 후보 하나를 올린다(PYD42). 인스턴스의 그리기 거리만은 GPU에서 본다(5.4.3절).
 
-view는 float4 열일곱 행이다(`Shared/PolyteCullLayout.h`): 현재와 이전의 translated world → clip, 카메라 위치(상위와 하위로 나눔), 가까운 평면, `LODScale`, 하드웨어 기준 배율, 보는 방향, 플래그, 화면 크기와 HZB 크기, 투영의 M22·M32, HZB mip 수.
+view는 float4 스물한 행이다(`Shared/PolyteCullLayout.h`): 현재와 이전의 translated world → clip, 카메라 위치(상위와 하위로 나눔), 가까운 평면, `LODScale`, 하드웨어 기준 배율, 보는 방향, 플래그, 화면 크기와 HZB 크기, 투영의 M22·M32, HZB mip 수, 인스턴스의 그리기 거리를 재는 카메라의 수와 위치 넷.
 
 ### 5.4.2 목록
 
@@ -83,6 +85,8 @@ view는 float4 열일곱 행이다(`Shared/PolyteCullLayout.h`): 현재와 이�
 | 3 | `PolyteCullArgsCompute` + `PolyteClusterCullCompute` | cluster마다 오차·화면 밖·가림을 시험하고 래스터 방식을 골라 보이는 목록에 넣는다 |
 
 Post는 같은 셋을 보류한 것으로 다시 한다. Main이 보류한 노드와 cluster가 이미 뒤쪽 목록에 있으므로 단계 수도 같다. 보류한 것의 LOD 시험은 Main과 같은 답이라 표시를 두지 않고 처음부터 다시 시험한다(PYD17).
+
+묶음의 인스턴스는 상자 시험 앞에서 그리기 거리를 본다(UE `NaniteCullingCommon.ush`의 `DrawDistance`). view의 거리 카메라 가운데 어느 것에서도 범위 안이 아니면 노드도 보류도 넣지 않는다. "늘 보임"인 것도 같다. 카메라가 없는 view(카드)는 거리로 자르지 않는다. 직교 화면도 자기 카메라에서 잰다(Renderer 55.5절, MRD47).
 
 상자 시험은 UE 순서다: 현재 변환으로 화면 밖과 픽셀 중심을 덮는지를 보고, Main이면 이전 변환과 이전 HZB로, Post면 현재 변환과 현재 HZB로 가림을 본다. 이전 상자가 가까운 평면에 걸치거나 앞뒤 평면 밖이면 가림이 아니다. 이전 화면의 옆으로 벗어난 상자는 화면 가장자리로 눌러 시험하고, 틀리면 Post가 되살린다. 사각형·mip·4×4 표본 계산은 인스턴스 가림(Renderer 27.3절)과 같은 식이라 `Scene/HzbOcclusion.rsh` 하나로 함께 쓴다.
 
@@ -221,7 +225,7 @@ culling은 view 여럿을 한 번에 받는다(5.2절). HZB가 없으므로 단�
 
 ### 5.8.2 그림자(PY9a)
 
-**후보.** `Renderer::BuildShadows`가 그림자 view마다 고른 시전 물체를 둘로 나눈다. Polyte로 그릴 수 있는 행은 GPU Scene 행을 `ShadowFrame::polyteCasters`에 모으고, 나머지는 지금처럼 묶음을 만든다. 정적 몫과 움직임 몫의 차례도 같다. 화면에 보이지 않고 그림자만 드리우는 물체도 Polyte로 그린다.
+**후보.** `Renderer::BuildShadows`가 그림자 view마다 고른 시전 물체를 둘로 나눈다. Polyte로 그릴 수 있는 행은 GPU Scene 행을 `ShadowFrame::polyteCasters`에 모으고(인스턴스 묶음은 광원의 chunk 판정이 고른 인스턴스마다 하나), 나머지는 지금처럼 묶음을 만든다. 정적 몫과 움직임 몫의 차례도 같다. 화면에 보이지 않고 그림자만 드리우는 물체도 Polyte로 그린다.
 
 그림자는 그것을 보는 view 가운데 Polyte를 그리는 것(Deferred)이 있을 때만 Polyte를 쓴다(PYD37). 방향광의 단과 voxel 태양 그림자는 자기 view 하나를 보고, spot과 point와 물체별 그림자는 묶음의 모든 view를 본다. Forward+ view만 있으면 표면이 대체 메시이므로 그림자도 대체 메시여야 한다.
 
@@ -250,7 +254,7 @@ view와 칸마다 간접 그리기 하나다. viewport와 상수(`View`, `Shadow
 
 셋은 장면 view 하나의 카메라로 다른 대상에 그리는 pass다. 대상, 깊이 상태, 스텐실 규칙은 보통 메시의 것 그대로다(Renderer 49.4절, 49.5절, 51.9.5절).
 
-**후보.** `RenderViewResult::polyteLists`(`PolyteListRows`)에 모은다. 화면의 표면이 Polyte일 때만, 곧 Deferred이고 Wireframe이 아닌 view에서만 쓴다. 나머지 행과 나머지 view는 지금처럼 보통 메시의 묶음으로 간다. 주 pass에서 숨긴 행도 이 셋에는 그려지므로(보통 메시도 그렇다) 후보에 넣는다. 가림을 보지 않으므로 가려진 물체도 남는다.
+**후보.** `RenderViewResult::polyteLists`(`PolyteListRows`)에 모은다. 화면의 표면이 Polyte일 때만, 곧 Deferred이고 Wireframe이 아닌 view에서만 쓴다. 나머지 행과 나머지 view는 지금처럼 보통 메시의 묶음으로 간다. 주 pass에서 숨긴 행도 이 셋에는 그려지므로(보통 메시도 그렇다) 후보에 넣는다. 가림을 보지 않으므로 가려진 물체도 남는다. 인스턴스 묶음은 보이는 인스턴스마다 후보 하나다.
 
 | 쓰는 곳 | 행 | 대상의 크기와 카메라 |
 |---|---|---|
@@ -267,7 +271,7 @@ view와 칸마다 간접 그리기 하나다. viewport와 상수(`View`, `Shadow
 | 0 | `PolyteViewDepthVertex` | `PolyteViewDepthPixel`, `PolyteHitProxyPixel`, `PolyteEditorSelectionPixel` |
 | 1부터 | `PolyteViewDepthMaterialVertex` | `PolyteViewDepthMaterialPixel`, `PolyteHitProxyMaterialPixel`, `PolyteEditorSelectionMaterialPixel` |
 
-픽셀 셰이더는 custom depth에서도 있다. 섹션마다 버리는 쪽을 PS가 정하기 때문이다. 집기의 값은 GPU Scene 행 + 1이고 선택 코드도 GPU Scene 행의 플래그로 만들므로, 보통 메시로 그린 물체와 한 그림에 섞여도 결과를 읽는 쪽은 바뀌지 않는다.
+픽셀 셰이더는 custom depth에서도 있다. 섹션마다 버리는 쪽을 PS가 정하기 때문이다. 집기는 보통 메시처럼 대상 둘에 쓴다: GPU Scene 행 + 1과, 삼각형의 섹션 번호 + 1이다(Renderer 49.10절). 선택은 섹션 상태에 `PolyteSectionNotOutlined`가 켜진 삼각형을 버린다. 선택 코드도 GPU Scene 행의 플래그로 만들므로, 보통 메시로 그린 물체와 한 그림에 섞여도 결과를 읽는 쪽은 바뀌지 않는다.
 
 **그리기.** 보통 메시의 같은 pass 바로 뒤에 같은 대상에 이어서 한다. 그림자와 같은 코드가 pass의 종류만 바꿔 그린다(`RendererPolyteListPass.cpp`). 보통 메시가 하나도 없으면 그 pass는 대상을 지우기만 한다. 목록은 처음 쓰는 pass가 만들고, 용량과 카운터는 그림자와 따로 갖는다. 그리지 못하면 PYD24를 따른다.
 
@@ -275,7 +279,7 @@ view와 칸마다 간접 그리기 하나다. viewport와 상수(`View`, `Shadow
 
 Radia는 이번 프레임에 찍을 카드 페이지마다 직교 카메라로 주인 인스턴스를 임시 캡처 atlas에 그린다(Renderer 37.5g절). Polyte 물체의 페이지는 그 대상에 cluster로 그린다. UE도 이 pass를 Nanite로 그리며 프로그래머블 래스터를 끈다(`bIsLumenCapture`, `bDisableProgrammable`).
 
-**후보.** `BuildRadiaCaptureDraws`가 찍을 행을 모을 때 나눈다. 묶음의 view 가운데 Polyte를 그리는 것이 있고(PYD37과 같은 조건) 그 행을 Polyte로 그릴 수 있으면, 보통 메시의 묶음 대신 GPU Scene 행과 셰이딩 bin 목록을 적는다.
+**후보.** `BuildRadiaCaptureDraws`가 찍을 행을 모을 때 나눈다. 묶음의 view 가운데 Polyte를 그리는 것이 있고(PYD37과 같은 조건) 그 행을 Polyte로 그릴 수 있으면, 보통 메시의 묶음 대신 GPU Scene 행과 셰이딩 bin 목록을 적는다. 인스턴스 묶음의 카드는 주인 인스턴스 하나의 행이다.
 
 **view.** 페이지 하나가 culling view 하나다. 카메라는 `RadiaCardView`이고 크기는 페이지의 texel 수라서 삼각형의 모서리가 texel 하나쯤 되게 고른다(UE `NaniteLODScaleFactor` 1). 가림은 보지 않는다. 모든 페이지를 culling 한 번, 목록 한 번으로 고른다. culling 한 번이 받는 view는 4096개이므로, 프레임마다 모두 다시 찍는 설정 등으로 페이지가 그보다 많으면 넘는 물체는 보통 메시로 찍는다.
 

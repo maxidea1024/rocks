@@ -41,6 +41,8 @@ TEST(UiWidget_StackAndAlignedSlotsSurviveTemplateInstantiation) {
     REQUIRE(spacer.Value().Get().Value()->SetSize({12, 8}));
     auto* stack = panel.Value().Get().Value();
     auto* content = frame.Value().Get().Value();
+    // 슬롯 여백만 본다(테두리의 기본 여백은 (4, 2)다).
+    REQUIRE(content->SetPadding({}));
     REQUIRE(!stack->AddAt(objects, border.Value().Handle(), {.weight = -1}));
     auto stackSlot = stack->AddAt(objects, border.Value().Handle(),
                                   {.rule = StackSizeRule::Fill, .before = 5, .after = 3});

@@ -31,6 +31,8 @@
 #include <Object/ObjectRegistry.h>
 #include <PlatformWindow/Clipboard.h>
 #include <ToolElements/Dialogs/MessageDialog.h>
+#include <ToolElements/Docking/DockManager.h>
+#include <ToolElements/Docking/DockWindowController.h>
 #include <ToolElements/Drawers/DrawerBar.h>
 #include <ToolElements/Drawers/DrawerStyle.h>
 #include <UiFramework/Application/Application.h>
@@ -156,6 +158,11 @@ void ShellAssetEditors::Detach() noexcept {
             RemoveWindowCommands(entry);
             DetachWindowServices(entry);
             if (entry.window != nullptr) {
+                // 빼기가 미뤄져도 편집기 모듈의 탭을 독 창 제어가 쥐고 있지 않게 한다.
+                if (services_.docks != nullptr) {
+                    services_.docks->Detach(*entry.window);
+                }
+
                 windows_->Remove(*entry.window);
             }
 
@@ -317,9 +324,6 @@ Result<void> ShellAssetEditors::OpenNew(AssetId id) noexcept {
         return fail(content.Error(), "the editor content");
     }
 
-    // 저장 배치는 공장의 기본 배치 위에 덮는다(ME1b3 세부 9 — 없거나 거부면 기본 배치가 남는다).
-    RestoreLayout(entry);
-
     // 문서를 닫기 전에 내용을 놓는다(되돌림 경로 공통).
     const auto undoContent = [&entry, &undo]() noexcept {
         if (entry.content.release.IsBound()) {
@@ -411,14 +415,15 @@ Result<void> ShellAssetEditors::OpenNew(AssetId id) noexcept {
     }
 
     entry.window = added.Value();
-    ui::Application& app = entry.window->App();
-    Result<void> attached = app.AddWindowCommands(entry.generic);
+    Result<void> attached = AddWindowCommands(entry, *entry.window);
     if (attached) {
-        attached = app.AddWindowCommands(entry.assetEditor);
+        attached = AttachDocks(entry);
     }
 
-    if (attached && entry.content.commands) {
-        attached = app.AddWindowCommands(entry.content.commands);
+    // 저장 배치는 공장의 기본 배치 위에 덮는다(ME1b3 세부 9 — 없거나 거부면 기본 배치가 남는다). 떠
+    // 있던 창까지 되살리므로 독 창 제어에 붙인 뒤다(MeshEditor 12.3절 5).
+    if (attached) {
+        RestoreLayout(entry);
     }
 
     // 툴바 둘은 그 창 Application으로 짓는다(ME1b2b 세부 6).
@@ -593,7 +598,7 @@ Result<void> ShellAssetEditors::MakeMenuBar(Entry& entry) noexcept {
     entry.menuContext = AssetEditorMenuContext{
         .asset = entry.id,
         .commands = entry.content.commands.Get(),
-        .docks = entry.content.docks,
+        .docks = entry.content.docks.Get(),
         .window = &entry,
         .displayName = entry.displayName.IsValid() ? &entry.displayName : nullptr};
     Result<void> ready = bar.Value()->AddCommands(*entry.generic);
@@ -764,9 +769,11 @@ Optional<ReadOnlyBadgeReason> ShellAssetEditors::FindReadOnlyReason(AssetId id) 
 
 ReadOnlyBadgeReason ShellAssetEditors::ReadOnlyReasonOf(AssetId id) const noexcept {
     // 쓸 수 없는 콘텐츠의 마운트면 Content, 그 밖(패키지 판정)이면 Package다.
-    const EditorPackageInfo* info = editing_.Assets().Packages().Find(id);
-    return info != nullptr && !IsEditableContentMount(info->mount) ? ReadOnlyBadgeReason::Content
-                                                                   : ReadOnlyBadgeReason::Package;
+    const EditorPackageSet& packages = editing_.Assets().Packages();
+    const EditorPackageInfo* info = packages.Find(id);
+    return info != nullptr && !IsEditableContentMount(packages.Layout(), info->mount)
+               ? ReadOnlyBadgeReason::Content
+               : ReadOnlyBadgeReason::Package;
 }
 
 Result<void> ShellAssetEditors::BuildWindowBars(Entry& entry) noexcept {
@@ -977,10 +984,16 @@ bool ShellAssetEditors::CommitAndCheckUnapplied(Entry& entry) noexcept {
         return false;
     }
 
-    if (auto cleared = entry.window->App().SetFocus(0, SharedPtr<ui::Element>{}); !cleared) {
-        Log::Warning(LogEditorFramework,
-                     "The focused field could not be committed before closing ({Error})",
-                     ErrorCodeName(cleared.Error()));
+    // 치던 칸은 창 밖에 띄운 탭에 있을 수도 있다.
+    ui::UiWindow* window = entry.window;
+    for (usize index = 0; window != nullptr; ++index) {
+        if (auto cleared = window->App().SetFocus(0, SharedPtr<ui::Element>{}); !cleared) {
+            Log::Warning(LogEditorFramework,
+                         "The focused field could not be committed before closing ({Error})",
+                         ErrorCodeName(cleared.Error()));
+        }
+
+        window = FloatingWindow(entry, index);
     }
 
     // 확정이 이 창의 문서를 닫게 했을 수 있다.
@@ -1146,7 +1159,7 @@ void ShellAssetEditors::OnAssetEditorReleasing(Span<const TypeId> types) noexcep
     const StringView name = types.IsEmpty() ? StringView() : extensions_.AssetEditorName(types[0]);
     for (UniquePtr<EditorMenus>& menus : editorMenus_) {
         if (menus->name.View() == name) {
-            menus->layout.Reset();
+            menus->layouts.Clear();
         }
     }
 }
@@ -1186,6 +1199,81 @@ void ShellAssetEditors::ReleaseContent(Entry& entry) noexcept {
     if (entry.window != nullptr && entry.content.commands) {
         entry.window->App().RemoveWindowCommands(*entry.content.commands);
     }
+
+    // 놓은 내용의 탭이 다른 창에 남지 않게 한다(MeshEditor 12.3절 2). 탭을 닫으며 초점을 잃는 칸이
+    // 닫히는 문서를 고치지 않게 내용을 놓은 뒤에 한다.
+    CloseFloatingWindows(entry);
+}
+
+Result<void> ShellAssetEditors::AddWindowCommands(const Entry& entry,
+                                                  ui::UiWindow& window) noexcept {
+    ui::Application& app = window.App();
+    Result<void> added = app.AddWindowCommands(entry.generic);
+    if (added) {
+        added = app.AddWindowCommands(entry.assetEditor);
+    }
+
+    if (added && entry.content.commands) {
+        added = app.AddWindowCommands(entry.content.commands);
+    }
+
+    return added;
+}
+
+void ShellAssetEditors::RemoveCommands(const Entry& entry, ui::UiWindow& window) noexcept {
+    ui::Application& app = window.App();
+    if (entry.generic) {
+        app.RemoveWindowCommands(*entry.generic);
+    }
+
+    if (entry.assetEditor) {
+        app.RemoveWindowCommands(*entry.assetEditor);
+    }
+
+    if (entry.content.commands) {
+        app.RemoveWindowCommands(*entry.content.commands);
+    }
+}
+
+Result<void> ShellAssetEditors::AttachDocks(Entry& entry) noexcept {
+    if (services_.docks == nullptr || !entry.content.docks) {
+        return Result<void>::Success();
+    }
+
+    // 띄우면 등록이 그 창으로 옮겨 가므로 Window 메뉴의 순서를 먼저 적는다(12.3절 4).
+    if (auto remembered = RememberTabs(entry); !remembered) {
+        return remembered;
+    }
+
+    // 띄운 창에서도 실행 취소·저장과 편집기 단축키가 이 에셋에 듣는다(MeshEditor 12.3절 3).
+    ShellAssetEditors* self = this;
+    const AssetId id = entry.id;
+    return services_.docks->Attach(*entry.window, entry.content.docks,
+                                   ui::DockWindowController::WindowOpened::CreateLambda(
+                                       [self, id](ui::UiWindow& window) noexcept {
+                                           const Entry* opened = self->FindEntry(id);
+                                           return opened != nullptr
+                                                      ? self->AddWindowCommands(*opened, window)
+                                                      : Result<void>::Failure(ErrorCode::NotReady);
+                                       }));
+}
+
+ui::UiWindow* ShellAssetEditors::FloatingWindow(const Entry& entry, usize index) const noexcept {
+    return services_.docks != nullptr && entry.window != nullptr
+               ? services_.docks->FloatingWindow(*entry.window, index)
+               : nullptr;
+}
+
+void ShellAssetEditors::CloseFloatingWindows(Entry& entry) noexcept {
+    if (services_.docks == nullptr || entry.window == nullptr) {
+        return;
+    }
+
+    for (usize index = 0; ui::UiWindow* window = FloatingWindow(entry, index); ++index) {
+        RemoveCommands(entry, *window);
+    }
+
+    services_.docks->CloseFloatingWindows(*entry.window);
 }
 
 void ShellAssetEditors::ReleaseDocument(Entry& entry) noexcept {
@@ -1207,21 +1295,8 @@ void ShellAssetEditors::ReleaseDocument(Entry& entry) noexcept {
 }
 
 void ShellAssetEditors::RemoveWindowCommands(Entry& entry) noexcept {
-    if (entry.window == nullptr) {
-        return;
-    }
-
-    ui::Application& app = entry.window->App();
-    if (entry.generic) {
-        app.RemoveWindowCommands(*entry.generic);
-    }
-
-    if (entry.assetEditor) {
-        app.RemoveWindowCommands(*entry.assetEditor);
-    }
-
-    if (entry.content.commands) {
-        app.RemoveWindowCommands(*entry.content.commands);
+    if (entry.window != nullptr) {
+        RemoveCommands(entry, *entry.window);
     }
 }
 

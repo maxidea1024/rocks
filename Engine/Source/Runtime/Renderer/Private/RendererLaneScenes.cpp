@@ -1,10 +1,13 @@
 #include <Renderer/RendererLaneScenes.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
 #include <Graphics/Device.h>
+#include <RenderData/SceneBufferLimits.h>
 #include <Renderer/FsrUpscaler.h>
+#include <Renderer/PathTracingDenoiserRegistry.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/SuperResolutionUpscaler.h>
 #include <Renderer/TemporalUpscalerRegistry.h>
@@ -14,7 +17,8 @@ namespace rocks::render {
 RendererLaneScenes::RendererLaneScenes(Allocator& allocator, const RendererDesc& desc,
                                        const RendererGpuDesc& gpuDesc) noexcept
     : allocator_(allocator), temporalUpscalers_(gpuDesc.temporalUpscalers),
-      renderer_(allocator, desc), gpu_(allocator, renderer_, gpuDesc) {
+      pathTracingDenoisers_(gpuDesc.pathTracingDenoisers), renderer_(allocator, desc),
+      gpu_(allocator, renderer_, gpuDesc) {
 }
 
 Result<void> RendererLaneScenes::Open(graphics::Device& device, RenderHandleTable& handles,
@@ -61,6 +65,7 @@ Result<void> RendererLaneScenes::Open(graphics::Device& device, RenderHandleTabl
     }
 
     RegisterPluginUpscalers(device);
+    RegisterPathTracingDenoiser(device);
 
     if (projectShaders != nullptr) {
         if (auto installed = gpu_.InstallMaterialContext(handles, hooks); !installed) {
@@ -131,12 +136,17 @@ Result<void> RendererLaneScenes::Record(graphics::Device& device, RenderHandleTa
         // 인스턴스 목록과 light grid 버퍼의 상한은 장치 값이다(24.4절 RS1c2).
         renderer_.SetMaxInstanceIndices(device.Caps().limits.texelBufferElements);
         renderer_.SetMaxLightGridEntries(device.Caps().limits.texelBufferElements);
+        // GPU Scene과 묶음 테이블 버퍼의 상한도 장치 값이다(55.4절).
+        renderer_.SetMaxSceneBufferElements(SceneBufferElementLimit(
+            device.Caps().limits.texelBufferElements, device.Caps().limits.bufferBytes));
         // 그림자 atlas 상한도 장치 값이다(26.4절 — 넘으면 낮은 우선부터 강등).
         renderer_.SetShadowAtlasDeviceLimit(device.Caps().limits.textureSize2D);
         // 지형 자료 버퍼 원소 상한도 장치 값이다(45.2.9절 TNR1b3 — typed buffer).
         renderer_.SetMaxTerrainDataElements(device.Caps().limits.texelBufferElements);
         // 입자 자료 버퍼도 같다(53.13절).
         renderer_.SetMaxParticleDataElements(device.Caps().limits.texelBufferElements);
+        // 라이트맵 texel 상태 버퍼도 같다(42.5g절).
+        renderer_.SetMaxLightmapTexelElements(device.Caps().limits.texelBufferElements);
         // 방식 능력은 이 장치의 것이다(36.4a절 — 낮춤 판단이 적용 안에서 쓴다).
         renderer_.SetIndirectLightingCaps(gpu_.IndirectLightingCapsFor(device));
         renderer_.SetStaticShadowCaps(gpu_.StaticShadowCapsFor(device));
@@ -146,6 +156,7 @@ Result<void> RendererLaneScenes::Record(graphics::Device& device, RenderHandleTa
         PolyteCaps polyteCaps = PolyteCapsOf(device);
         polyteCaps.deferredShaders = gpu_.HasDeferredShaders();
         renderer_.SetPolyteCaps(polyteCaps);
+        renderer_.SetRaySceneCaps(gpu_.RaySceneCapsFor(device));
         // Wireframe 보기 모드 능력도 이 장치의 것이다(42.5c절 RN6c).
         renderer_.SetWireframeFill(device.Caps().features.wireframeFill);
         renderer_.SetLightmapDensityShaders(gpu_.HasLightmapDensityShaders());
@@ -190,6 +201,7 @@ void RendererLaneScenes::FinishFrame(RenderLane& lane, bool executed,
     packetsApplied_ = false;
     gpu_.FinishVolumeLightmaps(executed, retired);
     gpu_.PostEditorPickReadbacks(lane, executed, packets, retired);
+    gpu_.PostTerrainGrassReadbacks(lane, executed, packets, retired);
 }
 
 void RendererLaneScenes::RegisterPluginUpscalers(graphics::Device& device) noexcept {
@@ -228,6 +240,24 @@ void RendererLaneScenes::RegisterPluginUpscalers(graphics::Device& device) noexc
                        "{Error}; the method stays unregistered",
                        index, ErrorCodeName(registered.Error()));
         }
+    }
+}
+
+void RendererLaneScenes::RegisterPathTracingDenoiser(graphics::Device& device) noexcept {
+    const PathTracingDenoiserFactory factory =
+        pathTracingDenoisers_ != nullptr ? pathTracingDenoisers_->Factory() : nullptr;
+    if (factory == nullptr || !gpu_.RaySceneCapsFor(device).pathTracing) {
+        return;
+    }
+
+    auto made = factory(allocator_, device);
+    auto registered = made ? gpu_.SetPathTracingDenoiser(Move(made.Value()))
+                           : Result<void>::Failure(made.Error());
+    if (!registered) {
+        Log::Error(LogRenderer,
+                   "The path tracing denoiser plugin could not be used: {Error}; path traced "
+                   "images keep their noise",
+                   ErrorCodeName(registered.Error()));
     }
 }
 

@@ -66,6 +66,8 @@ internal static partial class MetaTests
                 Verify.Equal("Move", Function("TryMove").GetProperty("scriptName").GetString(), "descriptor scriptName after TryX");
                 Verify.Equal("", Function("Hidden").GetProperty("scriptName").GetString(), "unexposed function");
                 Verify.That(Strings(Function("TryCount").GetProperty("flags")).SequenceEqual(["Const", "Pure", "ReturnsResult", "ScriptCallable"]), "flags");
+                Verify.That(Strings(Function("TryMove").GetProperty("flags")).SequenceEqual(["ReturnsResult", "ScriptCallable", "ScriptIo"]), "io effect flag");
+                Verify.That(!Strings(Function("Jump").GetProperty("flags")).Contains("ScriptIo"), "no io effect");
             }
 
             ProcessResult compiled = await probe.CompileGeneratedAsync();
@@ -130,6 +132,8 @@ internal static partial class MetaTests
             SparksFunctionThing("ROCKS_FUNCTION(ScriptCallable) rocks::Result<rocks::WeakObjectRef<Thing>> TryAct() noexcept;"),
             SparksFunctionThing("ROCKS_FUNCTION(ScriptCallable) rocks::Result<rocks::Optional<rocks::int32>> TryAct() noexcept;"),
             SparksFunctionThing("ROCKS_FUNCTION(ScriptCallable) void Act(rocks::Guid key) noexcept;"),
+            SparksFunctionThing("ROCKS_FUNCTION(ScriptCallable) void Act(const rocks::OrderedMap<rocks::String, rocks::int32>& scores) noexcept;"),
+            SparksFunctionThing("ROCKS_FUNCTION(ScriptCallable) void Act(const rocks::OrderedSet<rocks::int32>& marks) noexcept;"),
             SparksFunctionThing("ROCKS_FUNCTION(ScriptCallable) rocks::Guid Act() noexcept;"),
             SparksFunctionThing("ROCKS_FUNCTION(ScriptCallable) void Act(rocks::ClassRef<Plain> type) noexcept;"),
             SparksFunctionThing("ROCKS_FUNCTION(ScriptCallable) rocks::OrderedMap<rocks::String, rocks::int32> Act() noexcept;"),

@@ -876,6 +876,10 @@ struct IndexOnlyPreparer final : public AssetPackagePreparer {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
+    Result<void> ListPrimaryAssets(TypeId, Array<AssetId>&) const noexcept override {
+        return Result<void>::Success();
+    }
+
     const EditLookup& lookup;
 };
 

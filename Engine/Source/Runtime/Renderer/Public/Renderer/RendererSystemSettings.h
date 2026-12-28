@@ -9,11 +9,16 @@
 #include <Renderer/HeterogeneousVolume.h>
 #include <Renderer/LightGrid.h>
 #include <Renderer/LightProfileAtlas.h>
+#include <Renderer/LayeredRoughRefraction.h>
 #include <Renderer/LightShaft.h>
 #include <Renderer/LightmapDensitySettings.h>
 #include <Renderer/LocalFogVolume.h>
 #include <Renderer/ParticleDrawSettings.h>
 #include <Renderer/PolyteSettings.h>
+#include <Renderer/RaySceneSettings.h>
+#include <Renderer/RayShadowSettings.h>
+#include <Renderer/PathTracingSystemSettings.h>
+#include <Renderer/RayTracedGiSettings.h>
 #include <Renderer/RectLightAtlas.h>
 #include <Renderer/ReflectionCapture.h>
 #include <Renderer/RenderLightTable.h>
@@ -22,6 +27,7 @@
 #include <Renderer/ShadowSetup.h>
 #include <Renderer/SkyLightTimeSlice.h>
 #include <Renderer/SubsurfaceProfileAtlas.h>
+#include <Renderer/SpecularProfileAtlas.h>
 #include <Renderer/ToonProfileAtlas.h>
 #include <Renderer/TranslucencyLightingVolume.h>
 #include <Renderer/VolumeLightmapSamples.h>
@@ -78,6 +84,10 @@ struct RendererSystemSettings {
     LightShaftSettings lightShaft;
     // render.refraction.*다(53.10절).
     RoughRefractionSettings roughRefraction;
+    // render.layered_surface.rough_refraction*다(LayeredSurface 11.2절).
+    LayeredRoughRefractionSettings layeredRoughRefraction;
+    // render.material.rough_diffuse다(LayeredSurface 12.1절).
+    bool roughDiffuse = false;
     HeterogeneousVolumeSettings heterogeneousVolume;
     TranslucencyLightingVolumeSettings translucencyLightingVolume;
     DebugPrintSettings debugPrint;
@@ -110,6 +120,14 @@ struct RendererSystemSettings {
     PolyteSettings polyte;
     // render.radia.*다(37.5f절).
     RadiaSettings radia;
+    // render.ray_scene.*다(Docs/Design/RayScene 4.5절).
+    RaySceneSettings rayScene;
+    // render.ray_shadows.*다(Docs/Design/RayScene 7장).
+    RayShadowSettings rayShadows;
+    // render.ray_traced_gi.*다(Docs/Design/RayScene 9.3.6절).
+    RayTracedGiSettings rayTracedGi;
+    // render.path_tracing.*다(Docs/Design/RayScene 10.9절).
+    PathTracingSystemSettings pathTracing;
     // render.graph.transient_aliasing(UE r.RDG.TransientAllocator)이다. 그래프를 만드는 쪽이
     // GraphResourcePool::SetTransientAliasing으로 넘긴다.
     bool transientAliasing = true;
@@ -141,6 +159,7 @@ struct RendererStartupSettings {
     bool dbufferDecals = true;
     bool layeredSurfaceStorage = true;
     uint32 toonProfileResolution = DefaultToonProfileResolution;
+    uint32 specularProfileResolution = DefaultSpecularProfileResolution;
     bool toonUnifiedDiffuse = false;
     bool toonReflectionQuantization = false;
     uint32 msaaSampleCount = 1;

@@ -33,7 +33,7 @@ using composition_test::NewCompositionClip;
 // 클립 번호다. Swing은 1초, Recover는 0.5초다. 시간은 모두 이진 소수라 결과를 정확히 비교한다.
 constexpr uint32 Swing = 0;
 constexpr uint32 Recover = 1;
-constexpr uint32 Own = AnimationCompositionNoClip;
+constexpr uint32 Own = NoSharedAnimationClip;
 // 섹션 번호다: One [0, 1) → Two, Two [1, 1.5].
 constexpr uint32 One = 0;
 constexpr uint32 Two = 1;
@@ -73,7 +73,7 @@ struct ExtractionFixture {
     }
 
     bool AddClip(float length) noexcept {
-        AnimationCompositionClip clip = NewCompositionClip(allocator);
+        SharedAnimationClip clip = NewCompositionClip(allocator);
         EditClip(clip).playLength = length;
         return data.clips.TryPushBack(Move(clip)).IsOk();
     }
@@ -82,7 +82,7 @@ struct ExtractionFixture {
         ClipEvent event;
         event.time = time;
         event.duration = duration;
-        return events.TryPushBack(event).IsOk();
+        return events.TryPushBack(Move(event)).IsOk();
     }
 
     bool AddTrack() noexcept {
@@ -692,7 +692,7 @@ struct MotionFixture : ExtractionFixture {
     Skeleton skeleton;
     PoseSkeleton bones;
     AnimationCompositionBinding binding;
-    Array<AnimationCompositionBindingWarning> warnings;
+    Array<SharedAnimationClipWarning> warnings;
 };
 
 // 세그먼트와 반복을 차례로 이어 붙인다. Recover는 거꾸로 두 번이라 (0, −8, 0)이고, Swing 뒤의 yaw

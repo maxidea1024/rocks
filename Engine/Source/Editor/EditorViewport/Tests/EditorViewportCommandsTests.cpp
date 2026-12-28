@@ -61,6 +61,12 @@ TEST(EditorViewport_CommandsDefine) {
            ui::KeyChord{.key = input::Key::O}));
     CHECK((ChordOf(set, editor::EditorViewportToggleEnvironmentCommand) ==
            ui::KeyChord{.key = input::Key::I}));
+    CHECK((ChordOf(set, editor::EditorViewportTogglePostProcessingCommand) ==
+           ui::KeyChord{.key = input::Key::P}));
+    CHECK((ChordOf(set, editor::EditorViewportNextProfileCommand) ==
+           ui::KeyChord{.key = input::Key::Down, .shift = true, .alt = true}));
+    CHECK((ChordOf(set, editor::EditorViewportPreviousProfileCommand) ==
+           ui::KeyChord{.key = input::Key::Up, .shift = true, .alt = true}));
     REQUIRE(set.Find(editor::EditorViewportReflectionsModeCommand) != nullptr);
     CHECK(ChordOf(set, editor::EditorViewportReflectionsModeCommand) == ui::KeyChord{});
 
@@ -75,8 +81,8 @@ TEST(EditorViewport_CommandsDefine) {
     REQUIRE(set.Find(editor::EditorViewportToggleGameExposureCommand) != nullptr);
     CHECK(ChordOf(set, editor::EditorViewportToggleGameExposureCommand) == ui::KeyChord{});
 
-    // 정의 순서는 보기 종류 일곱 → 보기 모드 아홉 → Realtime → Frame Selected → Grid → 볼륨 표본 →
-    // 노출이다.
+    // 정의 순서는 보기 종류 일곱 → 보기 모드 아홉 → Realtime → Frame Selected → Grid → 기본
+    // 보기 → 볼륨 표본 → 노출이다.
     CHECK(set.Commands()[0].id == editor::EditorViewportPerspectiveCommand);
     CHECK(set.Commands()[7].id == editor::EditorViewportLitModeCommand);
     CHECK(set.Commands()[13].id == editor::EditorViewportLightmapDensityModeCommand);
@@ -85,8 +91,9 @@ TEST(EditorViewport_CommandsDefine) {
     CHECK(set.Commands()[16].id == editor::EditorViewportToggleRealtimeCommand);
     CHECK(set.Commands()[17].id == editor::EditorViewportFrameSelectedCommand);
     CHECK(set.Commands()[18].id == editor::EditorViewportToggleGridCommand);
-    CHECK(set.Commands()[19].id == editor::EditorViewportToggleVolumeLightmapSamplesCommand);
-    CHECK(set.Commands()[20].id == editor::EditorViewportToggleGameExposureCommand);
+    CHECK(set.Commands()[19].id == editor::EditorViewportUseDefaultShowFlagsCommand);
+    CHECK(set.Commands()[20].id == editor::EditorViewportToggleVolumeLightmapSamplesCommand);
+    CHECK(set.Commands()[21].id == editor::EditorViewportToggleGameExposureCommand);
     // 볼륨 표본도 show flag라 단축키가 없다.
     CHECK(ChordOf(set, editor::EditorViewportToggleVolumeLightmapSamplesCommand) == ui::KeyChord{});
 

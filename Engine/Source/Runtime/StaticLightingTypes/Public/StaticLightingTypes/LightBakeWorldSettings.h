@@ -62,7 +62,9 @@ struct LightBakeWorldSettings {
     float volumeLightmapDetailCellSize = 200.0f;
     ROCKS_PROPERTY(Edit, Advanced, Category = "Light Bake",
                    DisplayName = "Volumetric Lightmap Maximum Brick Memory MiB", Min = 1,
-                   Help = "Bricks far from geometry are culled above this memory.")
+                   Help = "Bricks far from geometry are culled above this memory. The "
+                          "limit covers the whole map, so raise it for large streamed "
+                          "levels.")
     float volumeLightmapMaximumBrickMemoryMiB = 30.0f;
     ROCKS_PROPERTY(Edit, Advanced, Category = "Light Bake", Min = 512, Max = 4096,
                    Help = "Size of the packed light and shadow map atlas. A power of two.")

@@ -6,16 +6,27 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/SlotArray.h>
 #include <Core/Containers/Span.h>
+#include <Core/Delegate.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 
 namespace rocks {
 
+class RenderSceneSubsystem;
 class World;
 
 } // namespace rocks
 
+namespace rocks::config {
+
+class ConfigContext;
+
+} // namespace rocks::config
+
 namespace rocks::editor {
+
+class ScenePostProcessState;
 
 // 셸 장면 view 등록부다(Docs/Design/RocksStrata 37장 37.12절 2 — STD192·STD200). viewport 패널이
 // World에 view 공급자를 걸고(Add — 토큰), 장면 프레임이 World마다 등록 순으로 view를 채운다
@@ -61,19 +72,28 @@ public:
     //   views_.SetContentLoadingQuery(&ShellSceneRendering::ContentLoading, this);
     void SetContentLoadingQuery(ContentLoadingQuery query, void* user) noexcept;
 
+    // settings의 설정이나 콘솔 변수가 바뀔 때마다 모든 view를 다시 그리게 한다(37.13절 STD358 —
+    // 렌더 설정은 view를 채울 때 읽으므로 장면의 바뀜으로 오지 않는다). settings는 등록부보다 오래
+    // 산다. 오류: 이미 따라가면 AlreadyExists, OutOfMemory.
+    Result<void> FollowSettings(config::ConfigContext& settings) noexcept;
+
     // world 공급자를 등록 순으로 불러 out 앞에서부터 채우고 채운 수를 돌려준다(거짓을 돌려준
     // 공급자는 건너뛴다). out 칸 수를 넘는 공급자는 공급자마다 Error 한 번 뒤 빠진다(다음 프레임에
     // 다시 남기지 않는다). 채운 공급자를 이번 프레임 목록에 더한다.
     // 내용 대기 중인 등록(Add 뒤 아직 cut 프레임이 받아들여지지 않음)의 view는 로드가 없으면
     // cut을 켠다(37.16절 STD236 — 공급자가 켠 cut은 그대로). 질의는 대기 중인 등록이 있을 때만
     // 호출마다 한 번 부른다.
-    // 채운 view마다 프로젝트 후처리 기본값과 그 카메라 위치의 후처리 볼륨을
+    // 채운 view마다 프로젝트 후처리 기본값과 그 카메라 위치의 후처리 볼륨, 공급자의 카메라 층을
     // 싣는다(Renderer 51.9.4절 — UE 레벨 에디터처럼 Realtime과 관계없다). 섞지 못하면 원인이 바뀔
     // 때 한 번 Error를 남기고 그 view는 볼륨 없이 그린다.
+    // 지난번 채운 뒤 world의 후처리 볼륨이 바뀌었으면 먼저 world 공급자에 OnSceneChanged를 부른다
+    // (37.13절 STD358 — Realtime이 꺼진 view도 이번 프레임에 새 값으로 그린다).
     uint32 FillViews(World& world, Span<render::ViewDesc> out) noexcept;
 
     // 렌더 장면 연결의 view 함수 꼴(RenderSceneViewSource)이다. user는 이 등록부다. World에 렌더
-    // 장면 subsystem이 있고 장면 id가 비지 않았으면 그 id를 먼저 적고(NoteScene) 채운다.
+    // 장면 subsystem이 있고 장면 id가 비지 않았으면 그 id를 먼저 적고(NoteScene) 채운다. 채운 적이
+    // 있지만 이번에는 다시 그리지 않은 view는 메시 LOD 고르기에 남긴다(EngineRuntime 30.9.3절 —
+    // RenderSceneSubsystem::KeepLodView).
     static uint32 ViewSource(void* user, World& world, Span<render::ViewDesc> out) noexcept;
 
     // view(이번 프레임에 FillViews가 채운 것 — id는 등록 슬롯)의 공급자에 편집 단순 요소를 묻는다
@@ -111,6 +131,9 @@ public:
     // 달라질 때다(머티리얼 셰이더 컴파일 — 37.16절 STD321). 프레임을 채우기 전에 부른다.
     void NotifyContentChanged() noexcept;
 
+    // 모든 공급자에 OnWorldFrameStarting을 부른다. 셸이 World 프레임을 갱신하기 직전에 부른다.
+    void NotifyWorldFrame() noexcept;
+
     // 이번 프레임 목록의 공급자에 OnSceneViewDrawn을 부르고 목록을 비운다(프레임이 받아들여짐).
     // 이번 프레임에 내용 대기 cut을 실은 등록은 대기를 끈다(37.16절 STD236).
     void NotifyDrawn() noexcept;
@@ -130,8 +153,10 @@ public:
 private:
     friend class SceneViewRegistration;
 
-    // view에 world의 후처리를 싣는다.
-    void ApplyPostProcess(World& world, render::ViewDesc& view) noexcept;
+    // world의 후처리 볼륨이 지난번 채운 때와 다른가다(지금 값을 기억한다).
+    bool HasPostProcessChanged(World& world) noexcept;
+    // world에 남은 등록이 없으면 기억한 후처리를 버린다.
+    void ForgetPostProcess(const World* world) noexcept;
 
     struct Entry {
         World* world = nullptr;
@@ -145,7 +170,14 @@ private:
         bool awaitingContent = true;
         // 이번 프레임에 내용 대기 cut을 실었다(받아들여지면 대기를 끈다).
         bool contentCutFilled = false;
+        // 마지막 후처리 섞기 오류다(바뀔 때만 알린다).
+        ErrorCode postProcessError = ErrorCode::None;
     };
+
+    void KeepUndrawnViews(const World& world, RenderSceneSubsystem& scene) noexcept;
+
+    // view에 world의 후처리와 entry의 카메라 층을 싣는다.
+    void ApplyPostProcess(World& world, Entry& entry, render::ViewDesc& view) noexcept;
 
     void Remove(SlotHandle slot) noexcept;
     // slot이 이번 프레임 목록(drawn_)에 있는가다.
@@ -156,13 +188,16 @@ private:
     Array<SlotHandle> order_;
     // 이번 프레임에 view를 채운 등록이다.
     Array<SlotHandle> drawn_;
+    // view를 채운 World마다 마지막으로 본 후처리 볼륨이다.
+    Array<UniquePtr<ScenePostProcessState>> postProcessStates_;
+    // 따라가는 설정이다(FollowSettings).
+    config::ConfigContext* settings_ = nullptr;
+    DelegateHandle settingsSynced_{};
     // NotifyDrawn이 drawn_을 도는 중이다(Remove가 목록을 건드리지 않는다).
     bool notifying_ = false;
     // 레벨 내용 로드 질의다(null이면 로드 없음 — 37.16절 STD236).
     ContentLoadingQuery contentLoading_ = nullptr;
     void* contentLoadingUser_ = nullptr;
-    // 마지막 후처리 섞기 오류다(바뀔 때만 알린다).
-    ErrorCode postProcessError_ = ErrorCode::None;
 };
 
 } // namespace rocks::editor

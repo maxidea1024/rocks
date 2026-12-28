@@ -7,6 +7,7 @@
 #include <Meta/GeneratedType.h>
 #include <NodeGraph/GraphDocument.h>
 #include <NodeGraph/GraphNameOrder.h>
+#include <NodeGraph/GraphNodeTitle.h>
 #include <NodeGraph/GraphPinValue.h>
 #include <NodeGraph/GraphSemantic.h>
 #include <NodeGraph/GraphValidation.h>
@@ -239,7 +240,8 @@ public:
         ConnectVerdict verdict;
         switch (connect) {
         case TestConnect::Default:
-            return GraphSchema::CanConnect(view, query);
+            return extension != nullptr ? extension->CanConnect(view, query)
+                                        : GraphSchema::CanConnect(view, query);
         case TestConnect::Deny:
             return verdict;
         case TestConnect::AlwaysMake:
@@ -268,12 +270,14 @@ public:
     }
 
     // 새 노드의 속성이다: newNodeStruct 종류면 newNodeProperties 바이트(빈 바이트면 struct
-    // 기본값), 그 밖은 기본(속성이 있으면 Unsupported)이다.
+    // 기본값), 그 밖은 extension 또는 기본(속성이 있으면 Unsupported)이다.
     Result<void> WriteNewNodeProperties(const GraphReadView& view, const NodeTypeDescriptor& type,
                                         GraphIdSource* ids, Allocator& allocator,
                                         Array<uint8>& out) const noexcept override {
         if (newNodeStruct == Guid{} || type.propertiesStruct != newNodeStruct) {
-            return GraphSchema::WriteNewNodeProperties(view, type, ids, allocator, out);
+            return extension != nullptr
+                       ? extension->WriteNewNodeProperties(view, type, ids, allocator, out)
+                       : GraphSchema::WriteNewNodeProperties(view, type, ids, allocator, out);
         }
 
         out.Clear();
@@ -295,8 +299,62 @@ public:
         return node.type == deniedPasteType ? PasteDecision::Deny : PasteDecision::Allow;
     }
 
+    // 붙인 노드를 고치는 hook이다(GD-V147): pasteAdjustError가 있으면 그 오류, 아니면
+    // adjustPasteType 종류의 속성을 adjustedProperties로 바꾼다. 새 id가 표와 어긋나면
+    // InvalidArgument다.
+    Result<void> AdjustPastedNodes(const GraphReadView& view, Span<const GraphIdMapping> ids,
+                                   GraphIdSource& source, Allocator& allocator,
+                                   Span<GraphNode> nodes) const noexcept override {
+        if (pasteAdjustError != ErrorCode::None) {
+            return Result<void>::Failure(pasteAdjustError);
+        }
+
+        if (ids.Size() != nodes.Size()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        for (usize index = 0; index < nodes.Size(); ++index) {
+            GraphNode& node = nodes[index];
+            if (!(ids[index].to == node.id)) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            if (!adjustPasteType.IsValid() || node.type != adjustPasteType) {
+                continue;
+            }
+
+            node.properties.bytes.Clear();
+            if (auto added = node.properties.bytes.TryAppend(adjustedProperties); !added) {
+                return added;
+            }
+        }
+
+        return GraphSchema::AdjustPastedNodes(view, ids, source, allocator, nodes);
+    }
+
     bool AllowExternalEdgeReconnect() const noexcept override {
         return reconnectExternal;
+    }
+
+    // 하위 그래프를 가진 노드의 hook이다(10.2절). extension이 있으면 그쪽에 맡긴다.
+    Result<void> CreateDefaultNodes(GraphRole role, uint32 domainRole, Guid graph,
+                                    GraphIdSource& ids,
+                                    GraphCommandList& out) const noexcept override {
+        return extension != nullptr
+                   ? extension->CreateDefaultNodes(role, domainRole, graph, ids, out)
+                   : GraphSchema::CreateDefaultNodes(role, domainRole, graph, ids, out);
+    }
+
+    bool CanPlaceNode(const Graph& context,
+                      const NodeTypeDescriptor& type) const noexcept override {
+        return extension == nullptr || extension->CanPlaceNode(context, type);
+    }
+
+    Result<void> RemapNodeReferences(const GraphReadView& view, const GraphNode& node,
+                                     Span<const GraphIdMapping> ids,
+                                     PropertyRecord& properties) const noexcept override {
+        return extension != nullptr ? extension->RemapNodeReferences(view, node, ids, properties)
+                                    : GraphSchema::RemapNodeReferences(view, node, ids, properties);
     }
 
     // 통과 핀 hook(NG5f2 GD-V73): passThroughType 종류는 passThroughPins를, passThroughError가
@@ -316,18 +374,29 @@ public:
         return GraphSchema::FindPassThroughPins(view, graph, node, scratch, out);
     }
 
-    // 제목 hook이다: nodeTitle이 비지 않으면 그 글, titleError가 있으면 그 오류다.
-    Result<void> DescribeNodeTitle(const GraphNode& node, Allocator& allocator,
-                                   String& out) const noexcept override {
+    // 제목 hook이다: nodeTitle과 nodeDetails가 비지 않으면 그 글, titleError가 있으면 그 오류다.
+    Result<void> DescribeNodeTitle(const GraphReadView& view, const GraphNode& node,
+                                   Allocator& allocator,
+                                   GraphNodeTitle& out) const noexcept override {
         if (titleError != ErrorCode::None) {
             return Result<void>::Failure(titleError);
         }
 
-        return nodeTitle.IsEmpty() ? GraphSchema::DescribeNodeTitle(node, allocator, out)
-                                   : out.TryAssign(nodeTitle);
+        if (auto base = GraphSchema::DescribeNodeTitle(view, node, allocator, out); !base) {
+            return base;
+        }
+
+        if (auto named = out.name.TryAssign(nodeTitle); !named) {
+            return named;
+        }
+
+        return out.details.TryAssign(nodeDetails);
     }
 
+    // 하위 그래프를 가진 노드 종류의 규칙이다(NodeGraphMachineTestSupport.h). null이면 기본이다.
+    const GraphSchema* extension = nullptr;
     StringView nodeTitle;
+    StringView nodeDetails;
     ErrorCode titleError = ErrorCode::None;
     Name domain;
     // 핀 값 hook을 켠다(기본 끔 — 값 편집기가 없는 노드 배치를 그대로 둔다). Vector 핀의 kind는
@@ -340,6 +409,10 @@ public:
     Span<const StringView> identityFields;
     // 붙여넣기 판정 시험용이다(기본은 거부 없음·바깥 간선 끊기).
     Name deniedPasteType;
+    // 붙인 노드를 고치는 hook 시험용이다(기본은 아무것도 고치지 않음, 시험이 바이트를 쥔다).
+    Name adjustPasteType;
+    Span<const uint8> adjustedProperties;
+    ErrorCode pasteAdjustError = ErrorCode::None;
     bool reconnectExternal = false;
     PinTypeTable table{Span<const PinTypeInfo>(TestPinTypeInfos, TestPinTypeCount)};
     TestNormalize mode = TestNormalize::Default;

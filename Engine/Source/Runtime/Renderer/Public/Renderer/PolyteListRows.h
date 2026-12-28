@@ -8,6 +8,7 @@
 #include <RenderData/RenderCustomDepth.h>
 #include <Renderer/PolyteCullView.h>
 #include <Renderer/PolyteShadingBinTable.h>
+#include <Renderer/VisibleInstances.h>
 
 namespace rocks::render {
 
@@ -66,17 +67,17 @@ struct PolyteListRows {
 };
 
 // rows에서 use를 Polyte로 그리는 행을 out에 더하고, 나머지를 meshRows에 차례대로 적는다(앞의 것은
-// 지운다). CustomDepth는 custom depth를 켠 행만 더한다. 오류: 할당 실패.
+// 지운다). 인스턴스 묶음은 그리는 인스턴스마다 후보 하나다. CustomDepth는 custom depth를 켠 행만
+// 더하고, HitProxy는 RenderInstanceEditorUnpickable인 행을 양쪽 모두에서 뺀다. 오류: 할당 실패.
 //
 // 사용 예:
 //   const PolyteRowSource source(scene, gpuScene, meshes, rendererPolyte);
-//   (void)AppendPolyteListRows(source, scene, visibleRows, PolyteListUse::HitProxy, meshRows,
-//                              result.polyteLists);
+//   (void)AppendPolyteListRows(source, scene, DrawRows(visibleRows, &visibleInstances),
+//                              PolyteListUse::HitProxy, meshRows, result.polyteLists);
 //   ... meshRows는 보통 메시의 묶음으로 만든다 ...
 ROCKS_RENDERER_API Result<void> AppendPolyteListRows(const PolyteRowSource& source,
-                                                     const RenderScene& scene,
-                                                     Span<const uint32> rows, PolyteListUse use,
-                                                     Array<uint32>& meshRows,
+                                                     const RenderScene& scene, const DrawRows& rows,
+                                                     PolyteListUse use, Array<uint32>& meshRows,
                                                      PolyteListRows& out) noexcept;
 
 } // namespace rocks::render

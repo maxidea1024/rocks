@@ -1,11 +1,14 @@
+#include "CompositionMovingFixture.h"
 #include "CompositionPlayerTestSupport.h"
 
 #include <Animation/ClipSource.h>
 #include <AnimationRuntime/Composition/AnimationCompositionPlayer.h>
+#include <AnimationRuntime/Composition/AnimationSlotSnapshot.h>
 #include <AnimationRuntime/PoseSkeleton.h>
 #include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/RandomStream.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
@@ -133,6 +136,9 @@ TEST(CompositionPlayer_GroupRules) {
     CHECK(fixture.NoticesAre({{first.id, Kind::BlendingOut, {}, true}}));
     CHECK(fixture.IsIn(first, BlendPhase::Stopped) && fixture.IsIn(other, BlendPhase::In));
     CHECK(fixture.player.Active(fixture.N("Body")) == second);
+    // None이면 그룹을 가리지 않고 가장 나중 것이다.
+    CHECK(fixture.player.Active(Name()) == second);
+    CHECK(fixture.player.Active(fixture.N("Face")) == other);
     REQUIRE(fixture.Frame(0.25));
     CHECK(fixture.HasWeight(first, 0.5f) && fixture.HasWeight(second, 0.5f));
 
@@ -379,6 +385,21 @@ TEST(CompositionPlayer_Stop) {
     CHECK(fixture.NoticesAre({{handle.id, Kind::Ended, {}, true}}));
 }
 
+// 블렌드 아웃 중인 것도 시작한 순서로 나오고, 끝난 것은 나오지 않는다.
+TEST(CompositionPlayer_CollectHandles) {
+    PlayerFixture fixture;
+    Array<AnimationCompositionHandle> handles(fixture.allocator);
+    REQUIRE(fixture.player.CollectHandles(handles) && handles.IsEmpty());
+    const AnimationCompositionHandle first = fixture.Play(fixture.Make("Body"));
+    const AnimationCompositionHandle second = fixture.Play(fixture.Make("Face"));
+    REQUIRE(!first.IsNull() && !second.IsNull() && fixture.Frame(0.5) &&
+            fixture.player.Stop(first, LinearBlend(0.25f)) && fixture.Frame(0.125));
+    REQUIRE(fixture.player.CollectHandles(handles) && handles.Size() == 2);
+    CHECK(handles[0] == first && handles[1] == second);
+    REQUIRE(fixture.Frame(0.25) && fixture.player.CollectHandles(handles));
+    CHECK(handles.Size() == 1 && handles.Last() == second);
+}
+
 // 스스로 블렌드 아웃 중에 섹션을 옮기면 그 순간의 가중에서 다시 올라간다.
 TEST(CompositionPlayer_JumpWhileBlendingOut) {
     PlayerFixture fixture;
@@ -409,6 +430,64 @@ TEST(CompositionPlayer_HoldAtEnd) {
     CHECK(status->reachedEnd && status->position == 2.0f && status->weight == 1.0f);
     REQUIRE(fixture.player.Stop(handle) && fixture.Frame(0.25));
     CHECK(!fixture.player.Find(handle));
+}
+
+// 재생 설정이 에셋의 autoBlendOut을 덮는다. 끝에 머문 상태는 에셋이 끄고 있을 때와 같고, 이어받은
+// 재생도 덮은 값을 쓴다.
+TEST(CompositionPlayer_AutoBlendOutOverride) {
+    PlayerFixture fixture;
+    const MutableData blends = fixture.Make("Body");
+    const MutableData holds = fixture.Make("Body");
+    REQUIRE(blends && holds);
+    holds->autoBlendOut = false;
+    AnimationCompositionPlaySettings hold;
+    hold.autoBlendOut = false;
+    AnimationCompositionPlaySettings blend;
+    blend.autoBlendOut = true;
+    const AnimationCompositionHandle held = fixture.Play(blends, hold);
+    REQUIRE(fixture.player.Find(held) && !fixture.player.Find(held)->autoBlendOut);
+    REQUIRE(fixture.Frame(9.0));
+    const auto status = fixture.player.Find(held);
+    REQUIRE(status);
+    CHECK(status->reachedEnd && status->position == 2.0f && status->weight == 1.0f &&
+          status->phase == BlendPhase::In);
+
+    // 끝에 머문 것을 이어받는다. 값을 함께 넘기지 않으면 에셋을 따라 끝난다.
+    AnimationCompositionPlaySettings resumed;
+    resumed.startSection = status->section;
+    resumed.startPosition = status->position;
+    resumed.resume = AnimationCompositionPlayResume{};
+    resumed.resume->blend.time = status->blendTime;
+    resumed.resume->blend.easing = status->blendEasing;
+    resumed.resume->blendElapsed = status->blendElapsed;
+    resumed.resume->autoBlendOut = status->autoBlendOut;
+    AnimationCompositionPlayer copy(fixture.allocator);
+    const AnimationCompositionHandle kept = fixture.Play(blends, resumed, &copy);
+    REQUIRE(copy.Find(kept));
+    CHECK(!copy.Find(kept)->autoBlendOut && copy.Find(kept)->weight == 1.0f);
+    resumed.resume->autoBlendOut.Reset();
+    copy.EndAll();
+    const AnimationCompositionHandle asset = fixture.Play(blends, resumed, &copy);
+    REQUIRE(copy.Find(asset));
+    CHECK(copy.Find(asset)->autoBlendOut);
+
+    // 에셋이 끄고 있어도 켤 수 있다.
+    const AnimationCompositionHandle ended = fixture.Play(holds, blend);
+    REQUIRE(!ended.IsNull() && fixture.Frame(9.0));
+    CHECK(!fixture.player.Find(ended));
+
+    // 에셋이 끄고 있는 재생도 같은 자리와 가중으로 머문다.
+    const AnimationCompositionHandle plain = fixture.Play(holds);
+    REQUIRE(!plain.IsNull() && fixture.Frame(9.0));
+    const auto expected = fixture.player.Find(plain);
+    REQUIRE(expected);
+    CHECK(expected->reachedEnd && expected->position == status->position &&
+          expected->weight == status->weight && expected->phase == status->phase &&
+          expected->section == status->section);
+
+    // 이어받을 때의 값은 resume에만 준다.
+    resumed.autoBlendOut = false;
+    CHECK(fixture.Play(blends, resumed).IsNull());
 }
 
 // 처리기가 끝없이 옮기면 한도에서 멈추고 그 프레임의 남은 시간을 버린다. 다음 프레임은 다시 흐른다.
@@ -501,6 +580,7 @@ TEST(CompositionPlayer_Resume) {
         resume.blend.easing = status->blendEasing;
         resume.blendFrom = status->blendFrom;
         resume.blendElapsed = status->blendElapsed;
+        resume.autoBlendOut = status->autoBlendOut;
         AnimationCompositionPlaySettings settings;
         settings.startSection = status->section;
         settings.startPosition = status->position;
@@ -560,94 +640,6 @@ TEST(CompositionPlayer_EndAll) {
         {{again.id, Phase::Began, 0.25f, true}, {again.id, Phase::Ended, 0.25f, true}}));
     CHECK(fixture.NoticesAre({{again.id, Kind::BlendedIn}, {again.id, Kind::Ended, {}, true}}));
 }
-
-// 본 하나가 2초 동안 X로 20cm를 일정하게 움직이는 클립을 재생한다.
-struct MovingFixture : PlayerFixture {
-    static constexpr float ClipLength = 2.0f;
-    static constexpr float Speed = 10.0f;
-
-    MovingFixture() noexcept {
-        ready = ready && Build();
-    }
-
-    bool Build() noexcept {
-        SkeletalMesh mesh(allocator);
-        Skeleton skeleton(allocator);
-        for (BoneHierarchy* hierarchy : {&mesh.bones, &skeleton.bones}) {
-            BoneInfo bone(allocator);
-            bone.name = N("root");
-            bone.parentIndex = NoParentBone;
-            if (!hierarchy->bones.TryPushBack(Move(bone)) ||
-                !hierarchy->referencePose.TryPushBack(
-                    Transform(Quatd::Identity(), Vec3d::Zero(), Vec3d::One()))) {
-                return false;
-            }
-        }
-
-        PoseSkeleton bones(allocator);
-        PoseSkeletonReport report(allocator);
-        moving = Make("Body");
-        if (!moving || !skeleton.retargetModes.TryPushBack(BoneTranslationRetarget::Animation) ||
-            !BuildPoseSkeleton(mesh, skeleton, bones, report)) {
-            return false;
-        }
-
-        AnimationCompositionClip clip = NewCompositionClip(allocator);
-        ClipPlaybackTrack keys(allocator);
-        AnimationClipData& value = EditClip(clip);
-        value.playLength = ClipLength;
-        value.playback.sampleRate = FrameRate::TryCreate(1, 2).Value();
-        value.playback.sampleCount = 2;
-        value.rootMotion.enable = true;
-        if (!keys.translation.TryPushBack(Vec3::Zero()) ||
-            !keys.translation.TryPushBack(Vec3(Speed * ClipLength, 0.0f, 0.0f)) ||
-            !keys.rotation.TryPushBack(Quat::Identity()) || !keys.scale.TryPushBack(Vec3::One()) ||
-            !value.playback.trackToBone.TryPushBack(0) ||
-            !value.playback.tracks.TryPushBack(Move(keys)) ||
-            !value.skeletonReference.TryAppend(skeleton.bones.referencePose.View()) ||
-            !moving->clips.TryPushBack(Move(clip))) {
-            return false;
-        }
-
-        AnimationCompositionPlacedSegment segment;
-        segment.loopCount = 1;
-        segment.clipEndTime = ClipLength;
-        segment.rate = 1.0;
-        segment.length = static_cast<double>(ClipLength);
-        AnimationCompositionTrack track(allocator);
-        track.length = segment.length;
-        moving->hasRootMotion = true;
-        Array<AnimationCompositionBindingWarning> warnings(allocator);
-        return track.segments.TryPushBack(segment) && moving->tracks.TryPushBack(Move(track)) &&
-               BuildAnimationCompositionBinding(bones, *moving, *binding, warnings).IsOk();
-    }
-
-    // 처음부터 끝까지 pieces번으로 나눠 재생하며 움직인 거리다. stopAt이 0 이상이면 그 프레임
-    // 앞에서 끊는다.
-    float Distance(uint32 pieces, AnimationCompositionRootMotionScope scope,
-                   int32 stopAt = -1) noexcept {
-        const AnimationCompositionHandle handle = Play(moving);
-        float distance = 0.0f;
-        for (uint32 piece = 0; piece < pieces; ++piece) {
-            if (stopAt == static_cast<int32>(piece)) {
-                ready = player.Stop(handle).IsOk() && ready;
-            }
-
-            ready = Frame(
-                        static_cast<double>(ClipLength) / static_cast<double>(pieces),
-                        [](const AnimationCompositionEvent&) noexcept {}, scope) &&
-                    ready;
-            if (const Optional<Transform3f> moved = player.RootMotion(handle); moved) {
-                distance += moved->translation.x;
-            }
-        }
-
-        player.EndAll();
-        return distance;
-    }
-
-    MutableData moving;
-};
 
 // root motion은 범위 설정대로 활성인 동안만, 또는 블렌드 아웃까지 나온다. 시간을 나눠도 같다.
 TEST(CompositionPlayer_RootMotion) {
@@ -828,6 +820,69 @@ TEST(CompositionPlayer_CollectSlot) {
     CHECK(playbacks[1].composition == face.Get() && playbacks[1].track == 0);
     CHECK(playbacks[0].position == 0.125f && playbacks[0].weight == 0.5f &&
           !playbacks[0].atSectionEnd);
+}
+
+// 스냅숏은 CollectSlot과 같은 재생을 담고, 재생이 끝나 사라진 뒤에도 자료를 쥔다.
+TEST(CompositionPlayer_SnapshotSlot) {
+    PlayerFixture fixture;
+    MutableData body = fixture.Make("Body");
+    REQUIRE(body);
+    const Name slot = fixture.N("Upper");
+    AnimationCompositionTrack track(fixture.allocator);
+    track.slot = slot;
+    REQUIRE(body->tracks.TryPushBack(Move(track)));
+    const AnimationCompositionHandle handle = fixture.Play(body);
+    REQUIRE(!handle.IsNull() && fixture.Frame(0.125));
+
+    AnimationSlotSnapshot snapshot(fixture.allocator);
+    REQUIRE(fixture.player.SnapshotSlot(slot, snapshot));
+    REQUIRE(snapshot.playbacks.Size() == 1 && snapshot.sources.Size() == 1);
+    CHECK(snapshot.playbacks[0].handle == handle && snapshot.playbacks[0].position == 0.125f);
+    CHECK(snapshot.playbacks[0].binding == snapshot.sources[0].binding.Get());
+
+    const WeakPtr<AnimationCompositionData> kept = body;
+    body.Reset();
+    // 끝난 재생은 다음 프레임을 시작할 때 지운다.
+    REQUIRE(fixture.player.Stop(handle, LinearBlend(0.0f)) && fixture.Frame(0.125) &&
+            fixture.Frame(0.125));
+    REQUIRE(!fixture.player.Find(handle));
+    CHECK(!kept.IsExpired() && snapshot.playbacks[0].composition->tracks[0].slot == slot);
+
+    // 도는 재생이 없으면 비운다.
+    REQUIRE(fixture.player.SnapshotSlot(slot, snapshot));
+    CHECK(snapshot.playbacks.IsEmpty() && kept.IsExpired());
+}
+
+// 스냅숏이 실패하면 비어 있고, 다시 담을 수 있다.
+TEST(CompositionPlayer_SnapshotAllocationFailures) {
+    PlayerFixture fixture;
+    const MutableData body = fixture.Make("Body");
+    REQUIRE(body);
+    const Name slot = fixture.N("Upper");
+    AnimationCompositionTrack track(fixture.allocator);
+    track.slot = slot;
+    REQUIRE(body->tracks.TryPushBack(Move(track)));
+    REQUIRE(!fixture.Play(body).IsNull() && fixture.Frame(0.125));
+
+    constexpr uint64 MaxAttempts = 16;
+    uint64 failures = 0;
+    bool taken = false;
+    for (uint64 attempt = 1; attempt < MaxAttempts && !taken; ++attempt) {
+        NFailAllocator failing(fixture.allocator);
+        AnimationSlotSnapshot snapshot(failing);
+        failing.FailOnAttempt(attempt);
+        taken = fixture.player.SnapshotSlot(slot, snapshot).IsOk();
+        failing.DisableFailure();
+        if (taken) {
+            break;
+        }
+
+        ++failures;
+        CHECK(snapshot.playbacks.IsEmpty() && snapshot.sources.IsEmpty());
+        CHECK(fixture.player.SnapshotSlot(slot, snapshot) && snapshot.playbacks.Size() == 1);
+    }
+
+    CHECK(taken && failures > 0);
 }
 
 } // namespace composition_player_tests_file

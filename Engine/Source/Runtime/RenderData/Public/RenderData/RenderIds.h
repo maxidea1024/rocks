@@ -150,6 +150,18 @@ struct RenderToonProfileId {
     bool operator==(const RenderToonProfileId&) const noexcept = default;
 };
 
+// specular profile id다(렌더러의 specular profile 표 — 머티리얼처럼 장면들이 같이 쓴다,
+// LayeredSurface 12.3절).
+struct RenderSpecularProfileId {
+    SlotHandle slot;
+
+    bool IsNull() const noexcept {
+        return slot.IsNull();
+    }
+
+    bool operator==(const RenderSpecularProfileId&) const noexcept = default;
+};
+
 // sparse volume texture id다(렌더러의 SVT 표 — 머티리얼처럼 장면들이 같이 쓴다, 48.8절 2).
 struct RenderSparseVolumeTextureId {
     SlotHandle slot;

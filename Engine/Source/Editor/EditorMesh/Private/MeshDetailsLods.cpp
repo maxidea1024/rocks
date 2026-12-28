@@ -49,8 +49,6 @@ constexpr TextLiteral LodPickerCustomToolTipText =
         "Custom Mode shows multiple LOD's properties at the same time for easier editing.");
 // LOD 설정 묶음이다(UE P 2791행, 축소·빌드 배치의 머리 글).
 constexpr TextLiteral LodInfoText = Loc("MeshEditor.Details.Lod.Info", "LOD Info");
-constexpr TextLiteral ReductionSettingsText =
-    Loc("MeshEditor.Details.Lod.Reduction", "Reduction Settings");
 constexpr TextLiteral BuildSettingsText = Loc("MeshEditor.Details.Lod.Build", "Build Settings");
 
 // LOD를 고르는 행과 Custom 행이다(그 뒤로 LOD마다 하나 — 고급 행).
@@ -157,14 +155,22 @@ void MeshDetailsLayout::SetLodChecked(uint32 lod, bool checked) noexcept {
     refresh_.Request();
 }
 
-void MeshDetailsLayout::DropMissingLod() noexcept {
-    droppingLod_ = true;
+Result<void> MeshDetailsLayout::DropMissing() noexcept {
+    droppingMissing_ = true;
     preview_->KeepLodBelow(LodCount());
-    droppingLod_ = false;
+    Result<void> marks = DropMissingMarks();
+    droppingMissing_ = false;
+    return marks;
 }
 
 void MeshDetailsLayout::OnPreviewChanged() noexcept {
-    if (started_ && !droppingLod_) {
+    if (!started_ || droppingMissing_) {
+        return;
+    }
+
+    // 강조·격리만 바뀌면 행 구성은 그대로다.
+    SyncMarks();
+    if (shownPreviewLod_ != preview_->Lod()) {
         refresh_.Request();
     }
 }
@@ -370,14 +376,14 @@ MeshDetailsLayout::MakeLodCheck(Allocator& allocator, bool checked, const Text& 
 usize MeshDetailsLayout::LodSettingRows(uint32 lod) const noexcept {
     const LodState& state = shape_.lods[lod];
     // 정적 메시는 Screen Size와, 원본이 있으면 빌드 묶음의 설정 행·Apply Changes(LOD 1부터는 Source
-    // Import Filename도), LOD 1부터 Remove LOD다.
+    // Import Filename도), 축소 묶음의 보이는 행, LOD 1부터 Remove LOD다.
     if (kind_ == MeshEditorKind::Static) {
-        return 1 + (state.showsBuild ? BuildRowCount + 1 : 0) +
+        return 1 + (state.showsBuild ? BuildRowCount + 1 : 0) + SettingRowCount(lod) +
                (lod > 0 ? 1 + (state.hasSource ? 1 : 0) : 0);
     }
 
-    return (lod > 0 ? 1 : 0) + LodInfoRowCount + (state.showsReduction ? 1 : 0) +
-           (state.showsBuild ? 1 : 0);
+    return LodInfoRowCount + SettingRowCount(lod) + (state.showsBuild ? 1 : 0) +
+           (HasLodButtons(lod) ? 1 : 0);
 }
 
 Result<void> MeshDetailsLayout::AddLodSettings(InspectorLayoutBuilder& layout, StringView category,
@@ -431,19 +437,16 @@ Result<void> MeshDetailsLayout::AddLodSettings(InspectorLayoutBuilder& layout, S
             added = AddBuildGroup(layout, category, lod);
         }
 
+        if (added && shape_.lods[lod].showsReduction) {
+            added = AddReductionGroup(layout, category, lod);
+        }
+
         // LOD 0은 지우지 못한다(UE는 행이 없다).
         if (!added || lod == 0) {
             return added;
         }
 
         return layout.AddCustomRow(category, MakeRemoveLodRow(lod));
-    }
-
-    // 기본 메시는 툴바의 재임포트가 맡는다(10.14절 6).
-    if (lod > 0) {
-        if (auto added = layout.AddCustomRow(category, MakeLodButtonsRow(lod)); !added) {
-            return added;
-        }
     }
 
     // 행이 경로 글을 빌리므로 자리를 미리 잡아 옮겨지지 않게 한다.
@@ -476,14 +479,19 @@ Result<void> MeshDetailsLayout::AddLodSettings(InspectorLayoutBuilder& layout, S
 
     const LodState& state = shape_.lods[lod];
     if (state.showsReduction) {
-        if (auto added = addField("ReductionSettings", "reduction", &ReductionSettingsText, {});
-            !added) {
+        if (auto added = AddReductionGroup(layout, category, lod); !added) {
             return added;
         }
     }
 
-    return state.showsBuild ? addField("BuildSettings", "build", &BuildSettingsText, {})
-                            : Result<void>::Success();
+    if (state.showsBuild) {
+        if (auto added = addField("BuildSettings", "build", &BuildSettingsText, {}); !added) {
+            return added;
+        }
+    }
+
+    return HasLodButtons(lod) ? layout.AddCustomRow(category, MakeLodButtonsRow(lod))
+                              : Result<void>::Success();
 }
 
 } // namespace rocks::editor

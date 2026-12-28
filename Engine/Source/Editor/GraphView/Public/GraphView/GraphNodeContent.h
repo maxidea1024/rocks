@@ -2,7 +2,10 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Math/Color.h>
+#include <Core/Math/Vector2.h>
 #include <Core/Memory/Allocator.h>
+#include <GraphView/GraphNodeControls.h>
+#include <GraphView/GraphNodeInnerPins.h>
 #include <GraphView/GraphNodePinValue.h>
 #include <Localization/Text.h>
 #include <NodeGraph/GraphDiagnostic.h>
@@ -31,6 +34,9 @@ struct GraphNodePinContent {
     Text toolTip;
     // 값 편집기다(입력 Data 핀이고 연결이 없을 때만 — 11.4.7절 GD-V52, kind None이면 없음).
     GraphNodePinValue value;
+    // 안쪽 핀의 수와 값이다(11.4.19절 — 없으면 0).
+    uint32 innerCount = 0;
+    float innerValues[MaxGraphInnerPins] = {0.0f, 0.0f, 0.0f, 0.0f};
 };
 
 // 연결이 있는데 숨긴 핀이다(GraphPinPresentation::hidden). 이름은 상대 핀의 연결 메뉴가 쓴다.
@@ -52,13 +58,16 @@ enum class GraphNodeIssue : uint8 {
 // 잡기보다 오래 쥘 수 있다.
 struct GraphNodeContent {
     explicit GraphNodeContent(Allocator& allocator) noexcept
-        : inputs(allocator), outputs(allocator), hiddenInputs(allocator), hiddenOutputs(allocator) {
+        : inputs(allocator), outputs(allocator), hiddenInputs(allocator), hiddenOutputs(allocator),
+          innerLinks(allocator) {
     }
 
     Guid node;
     Name type;
     // 제목이다. 재경유 점은 그리지 않지만 찾기·연결 메뉴가 쓴다.
     Text title;
+    // 제목 아래의 설명 줄이다(nodegraph::GraphNodeTitle::details, 비면 없음). 그래프 화면만 보인다.
+    Text titleDetails;
     LinearColor titleColor;
     // 점으로 그리는 재경유인지다(11.4.15절 GD-V121 — 입력 하나와 출력 하나를 갖는다).
     bool reroute = false;
@@ -67,7 +76,13 @@ struct GraphNodeContent {
     // 연결이 있는데 숨긴 핀이다. 이 핀의 연결선은 그리지 않는다.
     Array<GraphHiddenPin> hiddenInputs;
     Array<GraphHiddenPin> hiddenOutputs;
+    // 안쪽 핀 사이의 연결이다. 고칠 수 있는지는 innerEditable이다(읽기 전용이면 거짓).
+    Array<GraphInnerLink> innerLinks;
+    bool innerEditable = false;
+    // 비활성 노드처럼 흐리게 그린다.
     bool disabled = false;
+    // 맨 아래에 "Disabled" 띠를 둔다. 노드를 끈 것이 아니라 편집기가 흐리게 했으면 없다.
+    bool disabledBanner = false;
     GraphNodeIssue issue = GraphNodeIssue::None;
     // PinsFailed의 원인이다.
     ErrorCode pinsError = ErrorCode::None;
@@ -76,6 +91,17 @@ struct GraphNodeContent {
     // 고급 화살표 줄을 둘지와 펼침 상태다.
     bool advancedArrow = false;
     bool showAdvanced = false;
+    // 도메인 본문이다(11.4.17절 — GraphNodeBodySource). bodyArrow면 제목에 접는 화살표가 있고,
+    // bodyShown이면 펼쳐서 bodySize만큼 자리를 둔다.
+    bool bodyArrow = false;
+    // 본문 화살표 옆에 눈 단추가 있다(GD-V144).
+    bool previewButton = false;
+    bool bodyShown = false;
+    // 편집기가 둔 단추다(11.4.18절 — 읽기 전용이면 없다).
+    GraphNodeControlSet controls;
+    // 본문을 그래프가 바뀔 때마다 다시 만들지다(NodeLayout::bodyLive — 본문이 없는 노드는 거짓).
+    bool bodyLive = false;
+    Vec2 bodySize{};
     // 말풍선이다(NodeLayout::bubble·bubbleVisible).
     Text bubble;
     bool bubbleVisible = false;

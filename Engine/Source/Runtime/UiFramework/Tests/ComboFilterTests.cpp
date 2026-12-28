@@ -34,6 +34,7 @@ struct ComboFilterBench {
     SharedPtr<Overlay> root;
     SharedPtr<ComboBox> combo;
     int32 chosen = -1;
+    SelectionCause cause = SelectionCause::Direct;
 
     bool Build(ComboBox::MakeHeader&& header = {}) noexcept {
         auto made = SharedPtr<Overlay>::TryMake(allocator, allocator);
@@ -54,7 +55,10 @@ struct ComboFilterBench {
                      [memory](usize, bool) noexcept { return MakeComboFilterOption(*memory); }),
                  .makeHeader = Move(header),
                  .onSelectionChanged = Delegate<void(int32, SelectionCause)>::CreateLambda(
-                     [self](int32 index, SelectionCause) noexcept { self->chosen = index; })}) ||
+                     [self](int32 index, SelectionCause cause) noexcept {
+                         self->chosen = index;
+                         self->cause = cause;
+                     })}) ||
             !root->TryAddChild(canvas.Value()) ||
             !canvas.Value()->TryAddSlot(combo, {.offset = {10, 10, 120, 24}, .alignment = {}})) {
             return false;
@@ -127,6 +131,18 @@ TEST(UiFramework_ComboBoxOptionFilterMovesAndAcceptsVisibleRows) {
     CHECK(combo.HighlightedIndex() == 8);
     combo.MoveHighlight(NumericLimits<int32>::Min());
     CHECK(combo.HighlightedIndex() == 0);
+    // 정한 강조: 보이는 행만이고, 거른 행·범위 밖·-1은 강조 없음이다.
+    combo.SetHighlighted(6);
+    CHECK(combo.HighlightedIndex() == 6);
+    combo.SetHighlighted(3);
+    CHECK(combo.HighlightedIndex() == -1);
+    combo.SetHighlighted(4);
+    combo.SetHighlighted(static_cast<int32>(ComboFilterCount));
+    CHECK(combo.HighlightedIndex() == -1);
+    combo.SetHighlighted(4);
+    combo.SetHighlighted(-1);
+    CHECK(combo.HighlightedIndex() == -1);
+    combo.SetHighlighted(0);
     // 첫 일치 강조: 보이는 강조(0)가 있어도 highlightFirst면 첫 보이는 행이다.
     combo.SetOptionFilter(
         Delegate<bool(usize)>::CreateLambda([](usize index) noexcept { return index >= 5; }));
@@ -151,6 +167,13 @@ TEST(UiFramework_ComboBoxOptionFilterMovesAndAcceptsVisibleRows) {
     REQUIRE(bench.Key(input::Key::Down));
     REQUIRE(bench.Key(input::Key::Enter));
     CHECK(combo.SelectedIndex() == 2 && bench.chosen == 2 && !combo.IsOpen());
+    // 확인 키로 고른 것은 사용자의 선택이다. Direct면 받는 쪽이 코드가 바꾼 것으로 본다.
+    CHECK(bench.cause == SelectionCause::Key);
+    // 닫은 목록에는 강조를 두지 않는다(고를 것도 없다).
+    combo.SetHighlighted(4);
+    CHECK(combo.HighlightedIndex() == -1);
+    CHECK(combo.SelectHighlighted(SelectionCause::Key).Error() == ErrorCode::NotFound);
+    CHECK(combo.SelectedIndex() == 2);
 }
 
 TEST(UiFramework_ComboBoxWithHeaderFocusesHeaderWhenClicked) {

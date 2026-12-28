@@ -361,6 +361,10 @@ void SpinBox::SetOnDragEnd(Delegate<void(double)>&& callback) noexcept {
     endDrag_ = Move(callback);
 }
 
+void SpinBox::SetOnDragCanceled(Delegate<void()>&& callback) noexcept {
+    cancelDrag_ = Move(callback);
+}
+
 void SpinBox::SetDynamicSliderRange(bool maximum, bool minimum) noexcept {
     dynamicMax_ = maximum;
     dynamicMin_ = minimum;
@@ -516,18 +520,21 @@ void SpinBox::CommitValue(double value, double spinValue, CommitMethod method,
     }
 }
 
+Result<void> SpinBox::WriteText(double value, String& text) const noexcept {
+    const TextOverride& override = editing_ ? editText_ : displayText_;
+    return override.IsBound() && override.Execute(value, text)
+               ? Result<void>::Success()
+               : FormatNumberWithUnit(value, FormatOptions(), units_, text);
+}
+
 Result<void> SpinBox::RefreshText() noexcept {
     if (!editor_) {
         return Result<void>::Success();
     }
 
     String text(allocator_);
-    const TextOverride& override = editing_ ? editText_ : displayText_;
-    if (!override.IsBound() || !override.Execute(value_, text)) {
-        auto formatted = FormatNumberWithUnit(value_, FormatOptions(), units_, text);
-        if (!formatted) {
-            return formatted;
-        }
+    if (auto written = WriteText(value_, text); !written) {
+        return written;
     }
 
     filtering_ = true;
@@ -536,12 +543,30 @@ Result<void> SpinBox::RefreshText() noexcept {
     return set;
 }
 
+Result<void> SpinBox::RevertText() noexcept {
+    if (!editor_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    auto shown = RefreshText();
+    if (shown && editing_) {
+        // 휠로 바꾸던 것과 Escape로 돌아갈 글자도 옛 값의 것이다.
+        wheelBase_ = {};
+        internal_ = value_;
+        editor_->MarkRevertText();
+        editor_->SelectAllText();
+    }
+
+    return shown;
+}
+
 void SpinBox::EnterTextMode(uint32 user, FocusCause cause) noexcept {
     if (!editor_) {
         return;
     }
 
     editing_ = true;
+    wheelBase_ = {};
     editor_->SetVisibility(Visibility::Visible);
     editor_->SetReadOnly(false);
     SetEditorAccessible(true);
@@ -604,6 +629,18 @@ void SpinBox::HandleTextChanged(StringView text) noexcept {
         return;
     }
 
+    // Esc가 글을 되돌리면 휠로 바꾼 값도 되돌린다. 글을 다시 읽으면 보이는 자릿수로 줄 수 있어
+    // 기억한 값을 쓴다.
+    if (wheelBase_) {
+        const double base = wheelBase_.Value();
+        String before(allocator_);
+        if (WriteText(base, before) && text == before.View()) {
+            wheelBase_ = {};
+            CommitValue(base, base, CommitMethod::Code, {});
+            return;
+        }
+    }
+
     // 키마다 읽히면 값을 알린다(UE BroadcastValueChangesPerKey — Interface->FromString처럼 단위·
     // 수식을 읽는다. 읽히지 않는 수식 중간은 건너뛴다).
     if (perKey_) {
@@ -624,7 +661,18 @@ void SpinBox::HandleTextCommitted(StringView text, TextCommitReason reason) noex
     // TextField_OnTextCommitted).
     const SpinCommitReason committed =
         reason == TextCommitReason::Enter ? SpinCommitReason::Enter : SpinCommitReason::FocusLost;
-    auto parsed = ParseNumberWithUnit(text, value_, kind_, units_);
+    // 보이는 글은 줄인 수일 수 있다. 손대지 않은 글은 다시 읽지 않고 지금 값을 확정한다(초점만
+    // 지나가도 자릿수가 깎이지 않게).
+    String current(allocator_);
+    const bool untouched = WriteText(value_, current) && text == current.View();
+    auto parsed = untouched ? Result<double>::Success(value_)
+                            : ParseNumberWithUnit(text, value_, kind_, units_);
+    // 휠이 이미 알린 값은 글을 읽지 못해도 확정한다.
+    if (!parsed && wheelBase_) {
+        parsed = Result<double>::Success(value_);
+    }
+
+    wheelBase_ = {};
     if (reason != TextCommitReason::Enter) {
         ExitTextMode();
     }
@@ -819,6 +867,10 @@ PointerReply SpinBox::OnPointerEvent(const PointerEvent& event) noexcept {
         const double base =
             wheelStep_ ? wheelStep_.Value() : (small ? SpinSmallStepSize : SpinStepSize);
         const double next = internal_ + (event.wheel > 0 ? 1.0 : -1.0) * base * multiplier;
+        if (!wheelBase_) {
+            wheelBase_ = value_;
+        }
+
         CommitValue(next, next, CommitMethod::Spin, {});
         (void)RefreshText();
         editor_->SelectAllText();
@@ -1022,6 +1074,7 @@ void SpinBox::CancelDrag() noexcept {
     const bool changed = value_ != preDrag_;
     value_ = preDrag_;
     (void)RefreshText();
+    cancelDrag_.ExecuteIfBound();
     committed_.ExecuteIfBound(value_, SpinCommitReason::Spin);
     if (changed) {
         changed_.ExecuteIfBound(value_);

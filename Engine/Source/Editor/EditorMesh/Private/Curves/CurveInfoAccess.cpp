@@ -1,0 +1,82 @@
+#include "CurveInfoAccess.h"
+
+#include <Animation/Skeleton.generated.h>
+#include <Core/Move.h>
+#include <Core/Text/NameText.h>
+#include <EditorBackend/AssetEditing/ObjectValue.h>
+#include <EditorBackend/Transactions/TransactionHistory.h>
+#include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
+#include <Mesh/SkeletalMesh/SkeletalMesh.h>
+#include <Object/ObjectRegistry.h>
+
+namespace rocks::editor {
+
+namespace curve_info_access_file {
+
+namespace {
+
+template <class T>
+Result<void> ReadFrom(TransactionHistory& history, ObjectHandle owner,
+                      const CurveInfoReader& read) noexcept {
+    return ReadObject<T>(history.Registry(), history.Access(), owner,
+                         [&read](const T& value) noexcept { return read.Execute(value.curves); });
+}
+
+template <class T>
+Result<void> WriteTo(TransactionHistory& history, ObjectHandle owner,
+                     const CurveInfoWriter& write) noexcept {
+    return WriteObject<T>(history.Registry(), history.Access(), owner,
+                          [&write](T& value) noexcept { return write.Execute(value.curves); });
+}
+
+bool IsMesh(TransactionHistory& history, ObjectHandle owner) noexcept {
+    return history.Registry().Resolve<SkeletalMesh>(history.Access(), owner).IsOk();
+}
+
+} // namespace
+
+} // namespace curve_info_access_file
+
+using namespace curve_info_access_file;
+
+Result<void> ReadCurveInfos(TransactionHistory& history, ObjectHandle owner,
+                            const CurveInfoReader& read) noexcept {
+    return IsMesh(history, owner) ? ReadFrom<SkeletalMesh>(history, owner, read)
+                                  : ReadFrom<Skeleton>(history, owner, read);
+}
+
+Result<void> WriteCurveInfos(TransactionHistory& history, ObjectHandle owner,
+                             const CurveInfoWriter& write) noexcept {
+    return IsMesh(history, owner) ? WriteTo<SkeletalMesh>(history, owner, write)
+                                  : WriteTo<Skeleton>(history, owner, write);
+}
+
+Result<void> CopyCurveInfo(const SkeletonCurveInfo& from, SkeletonCurveInfo& to) noexcept {
+    Array<Name> bones(to.linkedBones.GetAllocator());
+    if (auto copied = bones.TryAppend(from.linkedBones.View()); !copied) {
+        return copied;
+    }
+
+    to.name = from.name;
+    to.isMaterial = from.isMaterial;
+    to.isMorphTarget = from.isMorphTarget;
+    to.linkedBones = Move(bones);
+    to.maxLod = from.maxLod;
+    return Result<void>::Success();
+}
+
+bool IsSameCurveValues(const SkeletonCurveInfo& left, const SkeletonCurveInfo& right) noexcept {
+    bool same = left.isMaterial == right.isMaterial && left.isMorphTarget == right.isMorphTarget &&
+                left.maxLod == right.maxLod && left.linkedBones.Size() == right.linkedBones.Size();
+    for (usize index = 0; same && index < left.linkedBones.Size(); ++index) {
+        same = IsSameNameText(left.linkedBones[index], right.linkedBones[index]);
+    }
+
+    return same;
+}
+
+bool IsSameCurveInfo(const SkeletonCurveInfo& left, const SkeletonCurveInfo& right) noexcept {
+    return IsSameNameText(left.name, right.name) && IsSameCurveValues(left, right);
+}
+
+} // namespace rocks::editor

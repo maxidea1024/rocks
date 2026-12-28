@@ -222,6 +222,13 @@ Result<bool> SandboxGameHud::Show(Engine& engine, GameInstanceClient& client,
     client_ = &client;
     engine_ = &engine;
     player_ = owner.player;
+    if (auto attached = AttachTextInput(); !attached) {
+        Log::Error(LogSandboxHud, "The game HUD text input could not be prepared: {Error}",
+                   ErrorCodeName(attached.Error()));
+        Hide();
+        return Result<bool>::Failure(attached.Error());
+    }
+
     if (auto pushed = PushActionScreen(engine); !pushed) {
         Log::Error(LogSandboxHud, "The game HUD action screen could not be shown: {Error}",
                    ErrorCodeName(pushed.Error()));
@@ -276,6 +283,7 @@ void SandboxGameHud::Hide() noexcept {
         accessibility_ = {};
     }
 
+    DetachTextInput();
     viewport_.DetachRenderer();
 
     // 화면 동작 mapping은 플레이어 화면 입력에 남으므로 뗀다 — 남으면 같은 플레이어로 다시 Show할
@@ -333,6 +341,12 @@ Result<void> SandboxGameHud::SetUiOnlyInput(bool uiOnly) noexcept {
     return WithPlayerScreens([uiOnly](PlayerScreenUi& screens) noexcept {
         return uiOnly ? screens.SetInputMode(InputModeUiOnly{})
                       : screens.SetInputMode(InputModeGameOnly{});
+    });
+}
+
+Result<void> SandboxGameHud::SetGameAndUiInput() noexcept {
+    return WithPlayerScreens([](PlayerScreenUi& screens) noexcept {
+        return screens.SetInputMode(InputModeGameAndUi{});
     });
 }
 
@@ -628,6 +642,31 @@ void SandboxGameHud::AttachAccessibility() noexcept {
     if (auto user = viewport_.PlayerUser(player_)) {
         accessibility_->SetUser(user.Value());
     }
+}
+
+Result<void> SandboxGameHud::AttachTextInput() noexcept {
+    if (!textInputEnabled_) {
+        return Result<void>::Success();
+    }
+
+    auto made = SharedPtr<ui::WindowTextInput>::TryMake(allocator_, window_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    textInput_ = Move(made.Value());
+    return viewport_.App().SetTextInputService(textInput_);
+}
+
+void SandboxGameHud::DetachTextInput() noexcept {
+    // 확정의 처리기가 Hide를 다시 부를 수 있으므로 먼저 옮긴다.
+    const SharedPtr<ui::WindowTextInput> service = Move(textInput_);
+    if (!service) {
+        return;
+    }
+
+    (void)viewport_.App().SetTextInputService({});
+    service->Detach();
 }
 
 void SandboxGameHud::UpdateAccessibility() noexcept {

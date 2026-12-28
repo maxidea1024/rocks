@@ -84,7 +84,7 @@ CT3에서 쓰는 사실은 다음과 같다.
 - **고르기.** 47.1의 규칙이다. 선택은 되돌리기 기록 하나다. Ctrl·Shift로 여럿을 고르면 속성은 공통 필드를 보인다.
 - **속성 대상.** 컴포넌트를 골랐으면 그 컴포넌트들, 아니면 Actor다. 이름 줄은 늘 소유 Actor의 아이콘과 이름이다(47.1).
 - **잠금.** 잠근 탭은 자기 Actor와 컴포넌트 선택을 따로 갖고 편집기 선택을 바꾸지 않는다.
-- **읽는 쪽 고치기(STD292).** Outliner는 Actor 행만 맞춘다. 외곽선은 고른 컴포넌트가 보통 선택색(`Selected`)이고 그 Actor의 나머지는 약한 색(`Subdued`)이다. 고른 컴포넌트가 없으면 Actor 전체가 보통 선택색이다. F는 고른 컴포넌트의 범위다. Actor 명령(복제·부착)은 Actor만 본다.
+- **읽는 쪽 고치기(STD292).** Outliner는 Actor 행만 맞춘다. 외곽선은 고른 컴포넌트가 보통 선택색(`SelectedComponent` — 그 컴포넌트만의 외곽선)이고 그 Actor의 나머지는 약한 색(`Subdued`)이다. 고른 컴포넌트가 없으면 Actor 전체가 보통 선택색이다. F는 고른 컴포넌트의 범위다. Actor 명령(복제·부착)은 Actor만 본다.
 - **viewport 고르기.** 47.1의 UE 조건과 같다. 컴포넌트가 골라져 있으면 Ctrl·Shift를 무시한다.
 - **gizmo(STD295).** 대상은 47.1의 정규화와 같다.
 
@@ -158,7 +158,7 @@ UE와 같다(47.1). 선언 subobject 컴포넌트의 범주를 Actor 속성에 �
 | 받음 | Drop here to attach {Name} to {Target}. |
 
 여럿이면 받는 글은 "the selected components"를 쓴다. Actor 행에 놓으면 루트에 놓은 것과 같다. 고른 것 가운데 조상이 함께 있으면 자식은 빼고 옮긴다. 월드 변환은 지킨다(UE `KeepWorldTransform`). 놓는 순간 다시 판정한다.
-11. **두 번 누르기.** 세션 알림 `EditorLevelSession::RequestFrame(objects)`를 새로 둔다. 레벨 viewport 패널마다 이 알림을 받아 자기 화면을 그 대상에 맞춘다. 트리는 누른 행의 객체를 보낸다(UE도 누른 컴포넌트를 넘긴다). 편집기 선택을 쓰지 않으므로 잠긴 탭에서도 누른 것에 맞춘다. Actor 행은 Actor에 맞춘다. Outliner는 지금 선택을 보내는 `RequestFrameSelection`을 부른다.
+11. **두 번 누르기.** 알림 `EditorWorldSource::RequestFrame(objects)`를 새로 둔다. 레벨 viewport 패널마다 이 알림을 받아 자기 화면을 그 대상에 맞춘다. 트리는 누른 행의 객체를 보낸다(UE도 누른 컴포넌트를 넘긴다). 편집기 선택을 쓰지 않으므로 잠긴 탭에서도 누른 것에 맞춘다. Actor 행은 Actor에 맞춘다. Outliner는 지금 선택을 보내는 `RequestFrameSelection`을 부른다.
 12. **키와 문맥 메뉴.** 트리에 초점이 있으면 셸 Generic 명령(Rename·Delete)을 먼저 받고, 받지 않은 키는 viewport로 넘긴다(37장 STD276). Inspector는 LevelEditor 모듈을 모르므로 셸 객체 `LevelViewportKeys`(EditorFramework, `PanelContext::levelKeys`)로 보내고 LevelEditor가 받는 쪽을 건다. 문맥 메뉴는 Rename·Delete와 Undo·Redo다. Undo·Redo의 글은 File 메뉴·Outliner와 같은 `UndoMenuText`·`RedoMenuText`다. 행이 아닌 빈 자리를 누르면 메뉴를 열지 않는다. 잠긴 탭에서도 편집할 수 있다. 그때 `ComponentEditTarget::selects`가 거짓이라 편집기 선택은 그대로이고 그 탭의 고름만 바뀐다. 잠긴 탭에서 고른 것을 지우면 남은 고름을 보이고, 남은 것이 없으면 Actor를 보인다.
 13. **Tryout 중**에는 단추를 숨기고 이름·삭제·끌기를 끈다.
 
@@ -195,3 +195,4 @@ UE와 같다(47.1). 선언 subobject 컴포넌트의 범주를 Actor 속성에 �
 | 7 | 2026-12-22 | CT3 구현에 맞춤(47.6.1 1·9·11·12): 부착 판정과 `Drop`, viewport Delete가 새 명령임, 맞추기 알림은 viewport 패널이 받음, 키 전달 `LevelViewportKeys`, 잠긴 탭의 편집 |
 | 8 | 2026-12-22 | CT3 리뷰 반영(47.6.1 3·6·8·9·11): 보이는 이름과 겹침을 보는 이름을 하나로, 맞추기는 누른 것으로(잠긴 탭), 바꾸지 않은 이름은 받음, Outliner Delete, UE와 다른 묶음 |
 | 9 | 2026-12-24 | 고른 행의 글자색: UE는 `TableView.Row`의 `SelectedTextColor`(흰색)로 바꾼다(`StarshipCoreStyle.cpp` 2192행). 컴포넌트 트리, Message Log, Projects, 클로딩 목록, 오디오 표가 회색 그대로라 파란 바탕에서 읽기 어려웠다. `EditorFramework/Style/ListRowColors.h`의 `ListRowTextColor`·`ListRowAccentColor`를 함께 쓴다. 강조색 글자(위치 링크)는 바탕과 같은 파랑이라 보이지 않던 것도 고침 |
+| 10 | 2026-12-25 | 직접 고른 컴포넌트의 외곽선 표시가 `SelectedComponent`로 바뀜(렌더 45.2.13절 TNR1e) |

@@ -12,7 +12,7 @@ namespace rocks {
 //
 // 사용 예:
 //   const Vec3d offset = curve->Evaluate(time);
-ROCKS_CLASS()
+ROCKS_CLASS(ScriptType)
 class ROCKS_CURVEASSETS_API VectorCurveAsset final : public CurveAsset {
     ROCKS_GENERATED_BODY()
 

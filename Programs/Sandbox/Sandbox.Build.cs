@@ -1,5 +1,6 @@
 using Rocks.Build;
 using Rocks.Build.Rules;
+using static Rocks.Build.PackageText;
 
 // Executable for checking the engine vertical path. Wires windows, input, the graphics devices (D3D12/D3D11/OpenGL/Vulkan), Engine and World.
 // --self-test checks offscreen render results without a window. The sample renderer used for test drawing (SampleRenderer) lives in this
@@ -21,6 +22,7 @@ using Rocks.Build.Rules;
 // miniaudio backend factory in the AudioOutputBackendRegistry host service (Docs/Design/AudioSystem section 3.34.5 — the host code never calls it).
 // --microphone plays the default microphone back through the output device the same way (AudioCaptureBackendRegistry, section 3.57.45.7).
 // --engine runs AudioEngineSubsystem and AudioWorldSubsystem from EngineAudio (keys 1-3 audio check, Docs/Design/AudioSystem section 3.35.11);
+// The sky carrier demo builds its sounds with SoundGraphBuilder (SoundGraph, AudioAssets — Docs/Design/SkyCarrierDemo.ko.md).
 // AudioOpus registers its decoder factory in the AudioDecoderRegistry host service for the engine decoder table (section 3.37.1).
 // UiCore, UiFramework and UiRender: the --engine window draws a UI status panel over the scene on the same swap chain, and the window swap
 // chain is a UI window surface (Docs/Design/RenderBase section 18.5 item 9); UiRender's module lifetime object registers the UI shader types.
@@ -40,6 +42,12 @@ using Rocks.Build.Rules;
 // packages that the source cooks on demand instead of a cook on disk (Docs/Design/RocksStrata/39-EditorAssetSourceHost.ko.md section 39.3 item 3).
 // The source loads the cook modules, which read EditorOnly data, so only the SandboxSource module (the same sources, built by the Program target
 // SandboxSource with editor data — STD217) has it; the Game target Sandbox has no editor data and rejects the option.
+// LevelAssets and Terrain: --level=<path> opens a cooked level package the way a game does (LevelPackageMap, Docs/Design/EngineRuntime section 40
+// ERD230), and the levels saved from the showcases have terrains (Docs/Design/Terrain section 9.7.7). The game World takes its subsystems from the
+// catalogs that the linked modules fill, so linking these modules is enough.
+// TerrainTools: the renderer self-test scene TW and the terrain showcases create terrains in a World (Docs/Design/Terrain sections 3.10.4 and
+// 14.7); creating and merging a terrain needs editor data, so only SandboxSource has it. AssetDatabase and LevelAssetsEditor save such a scene as a
+// level package (--save-level=<path>).
 public sealed class SandboxProgram : ModuleRules
 {
     public override NativeModuleInput Configure(BuildContext context)
@@ -73,20 +81,27 @@ public sealed class SandboxProgram : ModuleRules
         // 39-EditorAssetSourceHost.ko.md section 39.3 item 3 — ES3).
         bool editorSource = sourceTarget && shaderProvider &&
             (context.Platform == NativePlatform.Windows || context.Platform == NativePlatform.MacOS);
+        // Name under the app icon (Docs/Design/Localization section 6.6).
+        PackageText appName = Loc("Sandbox.AppName", "Rocks Sandbox", note: "Application name under the home screen icon.");
         return new()
         {
             Name = sourceTarget ? "SandboxSource" : "Sandbox",
+            // Both modules compile the same Shaders folder, whose files include /Engine/Generated/Sandbox/<struct>.rsh.
+            ShaderParameterModule = "Sandbox",
             ModuleDirectory = "Programs/Sandbox",
             Kind = NativeModuleKind.Executable,
             // Android builds Sandbox as an APK program (lib Sandbox .so loaded by NativeActivity — Docs/Design/AndroidPlatform.ko.md).
             AndroidPackage = !sourceTarget && context.Platform == NativePlatform.Android
-                ? new AndroidPackage("com.rocks.sandbox", context.PathInRoot("Programs/Sandbox/AndroidAssets"), Microphone: true)
+                ? new AndroidPackage("com.rocks.sandbox", context.PathInRoot("Programs/Sandbox/AndroidAssets"), Microphone: true, DisplayName: appName)
                 : null,
             // iOS builds Sandbox as an app bundle (Sandbox.app — Docs/Design/IosPlatform.ko.md section 9).
             // --microphone asks for the microphone, so both packages opt in (Docs/Design/AudioSystem section 3.57.45.7).
             IosPackage = !sourceTarget && context.Platform == NativePlatform.IOS
                 ? new IosPackage("com.rocks.sandbox", EngineContent: true,
-                    MicrophoneUsageDescription: "Sandbox plays the microphone back through the output device to check audio capture.")
+                    MicrophoneUsageDescription: Loc("Sandbox.MicrophoneUsage",
+                        "Sandbox plays the microphone back through the output device to check audio capture.",
+                        note: "Reason shown in the iOS microphone permission dialog."),
+                    DisplayName: appName)
                 : null,
             // EditorSource holds the source mode implementation (SandboxEditorSource), which includes the EditorAssetSourceHost headers; only the
             // module that depends on it compiles the folder.
@@ -101,15 +116,15 @@ public sealed class SandboxProgram : ModuleRules
                 $"SANDBOX_POLYTE_BUILD={(polyteBuild ? 1 : 0)}",
                 $"SANDBOX_TOOL_FONTS={(toolFonts ? 1 : 0)}",
                 $"SANDBOX_EDITOR_SOURCE={(editorSource ? 1 : 0)}"],
-            PublicDependencies = ["Launch", "Localization", "TextCatalog", "Engine", "EngineAssets", "Texture", "WorldIntegration", "WorldSave", "WorldStreaming", "Collision", "Physics", "Cloth", "Navigation", "Gameplay", "HostConfig", "PlatformWindow", "SplashScreen", "RenderBase", "RenderGraph", "ShaderCore", "UiCore", "UiFramework", "UiRender", "UiWidget", "UiScreens", "UiWorld", "SubtitleUi", "UiWindowHost", "UiInventorySample", "UiConversationSample", "InputActions", "RendererShaders", "Renderer", "StaticLighting", "D3D12Graphics",
-                "D3D11Graphics", "VulkanGraphics", "MetalGraphics", "Audio", "AudioMiniaudio", "AudioOpus", "EngineAudio", "RasterCodec",
+            PublicDependencies = ["Launch", "Localization", "TextCatalog", "Engine", "EngineAssets", "Texture", "WorldIntegration", "AnimationDebug", "WorldSave", "WorldStreaming", "Collision", "Physics", "Cloth", "Navigation", "Gameplay", "HostConfig", "PlatformWindow", "SplashScreen", "RenderBase", "RenderGraph", "ShaderCore", "UiCore", "UiFramework", "UiRender", "UiWidget", "UiScreens", "UiWorld", "SubtitleUi", "UiWindowHost", "UiInventorySample", "UiConversationSample", "InputActions", "LevelAssets", "Terrain", "RendererShaders", "Renderer", "StaticLighting", "D3D12Graphics",
+                "D3D11Graphics", "VulkanGraphics", "MetalGraphics", "Audio", "AudioMiniaudio", "AudioOpus", "AudioAssets", "SoundGraph", "EngineAudio", "GameplayAudio", "RasterCodec",
                 .. (openGl ? ["OpenGLGraphics"] : Array.Empty<string>()),
                 .. (shaderProvider ? ["DevelopmentShaderProvider"] : Array.Empty<string>()),
                 .. (traceAnalysis ? ["TraceAnalysis"] : Array.Empty<string>()),
                 .. (sparksDictionaryExport ? ["SparksDictionaryExport"] : Array.Empty<string>()),
                 .. (polyteBuild ? ["PolyteBuild"] : Array.Empty<string>()),
                 .. (toolFonts ? ["ToolFontSet", "TextLayout", "TextLayoutBackend"] : Array.Empty<string>()),
-                .. (editorSource ? ["EditorAssetSourceHost"] : Array.Empty<string>())]
+                .. (editorSource ? ["AssetDatabase", "ContentHashing", "EditorAssetSourceHost", "LevelAssetsEditor", "Material", "TerrainTools", "World"] : Array.Empty<string>())]
         };
     }
 }

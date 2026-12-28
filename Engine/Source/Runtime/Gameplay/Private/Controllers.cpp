@@ -370,10 +370,11 @@ void Controller::OnFrameworkEndPlay(EndPlayReason reason) noexcept {
 // --- PlayerController ---
 
 PlayerController::PlayerController(Allocator& allocator) noexcept
-    : Controller(allocator), streamingSourceShapes(allocator), actionInput_(allocator),
-      actionBindings_(allocator), haptics_(allocator), inputAssets_(allocator),
-      inputStack_(allocator), inputLayers_(allocator), stackConsumed_(allocator),
-      actorComponents_(allocator) {
+    : Controller(allocator), streamingSourceShapes(allocator), clickKeys(allocator),
+      inputInterceptors_(allocator), actionInput_(allocator), actionBindings_(allocator),
+      haptics_(allocator), inputAssets_(allocator), inputStack_(allocator), inputLayers_(allocator),
+      stackConsumed_(allocator), actorComponents_(allocator), controllerComponents_(allocator),
+      tickedComponents_(allocator) {
     wantsPlayerState = true;
     // pause 중에도 Tick한다(UE PlayerController.cpp:204 — TickPlayerInput·Tick).
     PrimaryTick().tick = true;
@@ -397,10 +398,45 @@ void PlayerController::SetPlayer(ObjectHandle localPlayer, const input::InputSta
     gestures_.Reset();
 }
 
+Result<void> PlayerController::AddInputInterceptor(PlayerInputInterceptor& interceptor) noexcept {
+    if (interceptingInput_) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    return inputInterceptors_.Contains(&interceptor)
+               ? Result<void>::Failure(ErrorCode::AlreadyExists)
+               : inputInterceptors_.TryPushBack(&interceptor);
+}
+
+Result<void>
+PlayerController::RemoveInputInterceptor(PlayerInputInterceptor& interceptor) noexcept {
+    if (interceptingInput_) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    for (usize index = 0; index < inputInterceptors_.Size(); ++index) {
+        if (inputInterceptors_[index] == &interceptor) {
+            return inputInterceptors_.TryRemoveAt(index);
+        }
+    }
+
+    return Result<void>::Failure(ErrorCode::NotFound);
+}
+
 void PlayerController::OnTick(const TickContext& context) noexcept {
     // ① TickPlayerInput → ② OnPlayerTick(pause 중 생략) → ③ OnControllerTick(UE
     // PlayerController.cpp:5504–5519, 5636–5685).
     playerInput_ = inputSource_ != nullptr ? *inputSource_ : input::InputState();
+    interceptingInput_ = true;
+    for (PlayerInputInterceptor* const interceptor : inputInterceptors_) {
+        interceptor->OnPlayerInput(*this, playerInput_);
+    }
+
+    interceptingInput_ = false;
+
+    // 마우스와 손가락이 가리킨 World의 것에 알린다(UE InputTouch·InputKey는 PlayerInput이 받는
+    // 즉시, 들어옴·나감은 TickPlayerInput에서 한다).
+    DispatchPointers();
     // 제스처 인식은 입력 스냅숏 다음이다(UE UPlayerInput이 FGestureRecognizer를 부르는 자리).
     if (gestureRecognizerEnabled_) {
         gestures_.Update(playerInput_, static_cast<float>(context.unscaledDeltaSeconds));
@@ -414,6 +450,7 @@ void PlayerController::OnTick(const TickContext& context) noexcept {
     actionContext.paused = context.paused;
     actionContext.hasPlayer = true;
     actionContext.gamepad = gamepad_;
+    actionContext.gestures = gestureRecognizerEnabled_ ? &gestures_ : nullptr;
     if (!cameraDirector_.IsNull()) {
         auto viewed = GetWorld().With<CameraDirector>(
             cameraDirector_, [&actionContext](CameraDirector& camera) noexcept {
@@ -463,6 +500,7 @@ void PlayerController::OnTick(const TickContext& context) noexcept {
         }
 
         OnPlayerTick(context);
+        TickControllerComponents(context);
     }
 
     OnControllerTick(context);
@@ -579,6 +617,11 @@ void PlayerController::OnUnPossess() noexcept {
 void PlayerController::OnFrameworkEndPlay(EndPlayReason reason) noexcept {
     // CameraDirector 파괴 → (접속 끊김이면 Pawn 파괴 — UE PawnLeavingGame) → Controller 부분.
     World& world = GetWorld();
+    // World는 이어지는데 이 플레이어만 떠나면 가리키던 것에 나감을 보낸다.
+    if (reason == EndPlayReason::Destroyed) {
+        LeavePointers();
+    }
+
     // 만들다 실패한 PlayerController는 등록이 없을 수 있다.
     (void)world.RemoveStreamingSourceProvider(*this);
     if (!cameraDirector_.IsNull()) {
@@ -697,6 +740,10 @@ void Pawn::FaceRotation(const Rotator<double>& controlRotation, double) noexcept
     }
 
     World& world = GetWorld();
+    if (world.IsActorMovedByServer(Handle())) {
+        return;
+    }
+
     const Rotator<double> current = RootRotation(world, Handle());
     Rotator<double> target = controlRotation;
     if (!useControllerRotationPitch_) {

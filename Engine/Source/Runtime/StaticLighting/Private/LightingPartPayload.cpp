@@ -34,6 +34,11 @@ Result<void> LightingPartPayload::Read(Span<const uint8> bytes,
     return Result<void>::Success();
 }
 
+void LightingPartPayload::DropLightmaps() noexcept {
+    part_.atlases.Clear();
+    part_.instances.Clear();
+}
+
 void LightingPartPayload::SetPackage(AssetLease package) noexcept {
     package_ = Move(package);
 }

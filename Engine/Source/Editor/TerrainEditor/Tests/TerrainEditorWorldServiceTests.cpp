@@ -26,6 +26,9 @@
 #include <EditorBackend/WorldEditing/StructuralEdits.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <LevelAssets/LevelAsset.generated.h>
+#include <Material/Material.generated.h>
+#include <Material/Material.h>
+#include <Material/MaterialModule.h>
 #include <Object/PropertyPath.h>
 #include <Object/RuntimeTypeOps.h>
 #include <PhysicsAssets/PhysicalMaterial.generated.h>
@@ -37,371 +40,55 @@
 #include <Terrain/Components/TerrainCollisionData.h>
 #include <Terrain/Components/TerrainCollisionDataFormat.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
+#include <Terrain/Edit/TerrainAppliedPatch.h>
 #include <Terrain/Edit/TerrainComponentEditData.h>
 #include <Terrain/Edit/TerrainEditDataFormat.h>
 #include <Terrain/Layers/TerrainLayerBlendMethod.generated.h>
 #include <Terrain/Layers/TerrainLayerInfo.generated.h>
+#include <Terrain/Render/TerrainConsoleSettings.h>
 #include <Terrain/TerrainEngineAssetIds.h>
 #include <Terrain/TerrainModule.h>
 #include <Terrain/World/TerrainInfo.h>
 #include <Terrain/World/TerrainMergeBatch.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
 #include <TerrainEditor/TerrainEditorCollisionSource.h>
+#include <TerrainEditor/TerrainEditorHoleCheck.h>
+#include <TerrainEditor/TerrainEditorHoleMaterials.h>
+#include <TerrainEditor/TerrainEditorLayerColors.h>
+#include <TerrainEditor/TerrainEditorLayerHardness.h>
 #include <TerrainEditor/TerrainEditorMerge.h>
+#include <TerrainEditor/TerrainEditorPatchBindings.h>
 #include <TerrainEditor/TerrainEditorPaintLayers.h>
 #include <TerrainEditor/TerrainEditorWorldService.h>
+#include <TerrainTools/Display/TerrainDisplayMaterials.h>
+#include <TerrainTools/Display/TerrainWorldDisplay.h>
 #include <TerrainTools/Edit/TerrainDiscardChangeSink.h>
+#include <TerrainTools/World/TerrainComponentOps.h>
 #include <TerrainTools/World/TerrainEditLayerClearTargets.h>
 #include <TerrainTools/World/TerrainEditLayerOps.h>
+#include <TerrainTools/World/TerrainRegionOps.h>
 #include <TestSupport/Test.h>
 #include <World/EntityRef.h>
 #include <World/World.h>
 #include <World/WorldSubsystemCatalog.h>
 
-#include "../../EditorBackend/Tests/EditorLevelSessionTestSupport.h"
-#include "TerrainEditorTestSupport.h"
+#include "../../../Runtime/Terrain/Tests/TerrainRenderSendTestSupport.h"
+#include "TerrainEditorServiceTestSupport.h"
 
 namespace rocks::test::terrain_editor::world_service_tests_file {
 
-using asset_test::AssetEnv;
-using asset_test::FixedId;
 using editor::AnyRevision;
 using editor::AssetDocument;
 using editor::AssetEditing;
 using editor::CommandHeader;
 using editor::EditorLevelSession;
 using editor::EditorWorldAssetNotices;
-using editor::EditorWorldServices;
-using editor::EditorWorldServiceToken;
-using editor::TransactionHistory;
-using editor_level_session_test::LevelScene;
-using editor_level_session_test::MainLevelId;
 using editor_level_session_test::PlainAssetId;
 using editor_level_session_test::PlainAssetPath;
 
+using namespace service_support;
+
 namespace {
-
-// layer info 패키지 경로다(OpsGrass·OpsRock id로 만든다).
-constexpr StringView ServiceGrassPath = "/Game/Terrain/Grass";
-constexpr StringView ServiceRockPath = "/Game/Terrain/Rock";
-// 시험 엔진 Content 아래 구멍 layer 패키지와 저장소 Engine 아래 원본이다.
-constexpr StringView ServiceHoleContentPath = "Terrain/HoleLayer.rasset";
-constexpr StringView ServiceHoleSourcePath = "Content/Terrain/HoleLayer.rasset";
-// 이 소스에서 저장소 Engine 폴더까지 걷어 낼 경로 조각 수다(파일 이름과 Tests·TerrainEditor·
-// Editor·Source).
-constexpr uint32 ServiceLevelsBelowEngine = 5;
-constexpr uint64 ServiceMaxEngineFileBytes = 1024u * 1024u;
-// 지형 subsystem을 catalog에 올리는 소유자 이름이다.
-constexpr StringView ServiceSubsystemOwner = "TerrainEditorTests";
-// FinalWeightBlending 칠 layer가 하나뿐일 때 정규화한 weight다.
-constexpr int32 ServiceNormalizedWeight = 255;
-// 저장 전 처리를 확인할 때 높이를 읽는 정점이다.
-constexpr IntVec2 ServiceSampleVertex{0, 0};
-// 지형 둘을 놓는 시험의 두 번째 지형 마커다.
-constexpr Guid ServiceOtherTerrainGuid{0x7365727669636532ull, 2};
-// 충돌 소스 시험의 물리 재질 패키지(grass layer info가 참조한다)와 값이다.
-constexpr StringView ServiceIcePath = "/Game/Physics/Ice";
-constexpr AssetId ServiceIceId{Guid{0x6963657068797369ull, 1}};
-constexpr float ServiceIceFriction = 0.125f;
-constexpr float ServiceGrassMinimumWeight = 0.5f;
-
-bool ServiceRegisterTerrainTypes(ModuleRegistration& modules) noexcept {
-    // 물리 재질은 충돌 소스 시험이 만든다(layer info의 physicalMaterial 참조 대상).
-    return RegisterTerrainTypes(modules).IsOk() && RegisterPhysicsAssetsTypes(modules).IsOk();
-}
-
-// 저장소 Engine 폴더 아래 relative 파일을 읽는다(시험 소스 위치 기준 —
-// Terrain_HoleLayerEngineAsset과 같은 규칙, 1 MiB 안).
-bool ServiceReadEngineFile(StringView relative, Allocator& allocator, Array<uint8>& out) noexcept {
-    const StringView source(__FILE__);
-    usize cut = source.ByteCount();
-    for (uint32 level = 0; level < ServiceLevelsBelowEngine && cut > 0; ++level) {
-        --cut;
-        while (cut > 0 && source.Data()[cut - 1] != '/' && source.Data()[cut - 1] != '\\') {
-            --cut;
-        }
-    }
-
-    String path(allocator);
-    bool existed = false;
-    return path.TryAssign(StringView(source.Data(), cut)).IsOk() &&
-           path.TryAppend(relative).IsOk() &&
-           ReadWholeFile(platform::PhysicalFileSystem(), path.View(), ServiceMaxEngineFileBytes,
-                         out, existed)
-               .IsOk() &&
-           existed;
-}
-
-// 지형 색인(TerrainWorldSubsystem)을 올린 World subsystem catalog다(소멸 때 offer를 뗀다).
-struct ServiceCatalog {
-    explicit ServiceCatalog(Allocator& allocator) noexcept : catalog(allocator) {
-        types[0] = TerrainWorldSubsystem::Type();
-        auto added = catalog.Add(ServiceSubsystemOwner, Span<const WorldSubsystemType>(types));
-        ready = added.IsOk();
-        if (ready) {
-            token = added.Value();
-        }
-    }
-
-    ~ServiceCatalog() {
-        if (ready) {
-            catalog.Remove(token);
-        }
-    }
-
-    WorldSubsystemType types[1];
-    WorldSubsystemCatalog catalog;
-    SubsystemCatalogToken token{};
-    bool ready = false;
-};
-
-// 서비스 목록을 단 레벨 세션 장면이다: 지형 타입과 지형 색인 catalog, 지형 병합 서비스 객체.
-// 소멸: 등록 토큰(열린 World의 처리기를 뗀다) → 서비스 객체 → 레벨 세션 → catalog → 목록 →
-// 로그 체계 → 로그 수.
-struct ServiceTerrainScene {
-    explicit ServiceTerrainScene(AssetEnv& env) noexcept
-        : names(env.names), services(env.allocator), catalog(env.allocator), level(env),
-          service(services) {
-        level.extraTypes = &ServiceRegisterTerrainTypes;
-        logsReady = logs.logs.AddSink(counter).IsOk();
-    }
-
-    // withHole이면 저장소의 구멍 layer 패키지를 시험 엔진 Content에 복사한 뒤 연다.
-    bool Start(AssetEnv& env, bool withHole) noexcept {
-        if (!logsReady || !catalog.ready) {
-            return false;
-        }
-
-        if (withHole) {
-            Array<uint8> bytes(env.allocator);
-            if (!ServiceReadEngineFile(ServiceHoleSourcePath, env.allocator, bytes) ||
-                !asset_database_test::WriteContentFile(env.allocator, level.base.engine,
-                                                       ServiceHoleContentPath, bytes.View())) {
-                return false;
-            }
-        }
-
-        return level.Start(env, &catalog.catalog, nullptr, {}, {}, nullptr, &services);
-    }
-
-    // 서비스 객체를 목록에 등록해 token에 쥔다.
-    bool Register() noexcept {
-        auto registered = service.Register(ModuleLease{});
-        if (!registered) {
-            return false;
-        }
-
-        token = Move(registered.Value());
-        return true;
-    }
-
-    // text에 method 섞기 방식의 layer info 패키지를 만들어 저장한다(열린 채 남는다).
-    bool MakeLayerInfo(StringView text, const AssetId& id,
-                       TerrainLayerBlendMethod method) noexcept {
-        EditorPackageSet& set = Packages();
-        auto path = ParseLogicalPath(level.allocator, text);
-        auto scope = level.base.session.BeginWrite();
-        if (!path || !scope ||
-            !set.Create(path.Value(), GeneratedType<TerrainLayerInfo>::Id(), id)) {
-            return false;
-        }
-
-        auto asset = Representative(id);
-        if (!asset) {
-            return false;
-        }
-
-        auto writable =
-            set.Registry().ResolveForWrite<TerrainLayerInfo>(set.Access(), asset.Value());
-        if (!writable) {
-            return false;
-        }
-
-        auto info = writable.Value().Get();
-        if (!info) {
-            return false;
-        }
-
-        info.Value()->blendMethod = method;
-        return static_cast<bool>(set.Save(id, scope.Value().Lock(), EditorSaveOptions{}));
-    }
-
-    // text에 friction인 물리 재질 패키지를 만들어 저장한다(열린 채 남는다).
-    bool MakePhysicalMaterial(StringView text, const AssetId& id, float friction) noexcept {
-        EditorPackageSet& set = Packages();
-        auto path = ParseLogicalPath(level.allocator, text);
-        auto scope = level.base.session.BeginWrite();
-        if (!path || !scope ||
-            !set.Create(path.Value(), GeneratedType<PhysicalMaterial>::Id(), id)) {
-            return false;
-        }
-
-        auto asset = Representative(id);
-        if (!asset) {
-            return false;
-        }
-
-        auto writable =
-            set.Registry().ResolveForWrite<PhysicalMaterial>(set.Access(), asset.Value());
-        if (!writable) {
-            return false;
-        }
-
-        auto material = writable.Value().Get();
-        if (!material) {
-            return false;
-        }
-
-        material.Value()->friction = friction;
-        return static_cast<bool>(set.Save(id, scope.Value().Lock(), EditorSaveOptions{}));
-    }
-
-    // 열린 layer info의 충돌 값(최소 weight·물리 재질 참조 — material은 열린 패키지)을 바꿔
-    // 저장한다.
-    bool SetLayerCollision(const AssetId& layerInfo, float minimum,
-                           const AssetId& material) noexcept {
-        EditorPackageSet& set = Packages();
-        auto scope = level.base.session.BeginWrite();
-        auto asset = Representative(layerInfo);
-        auto target = Representative(material);
-        if (!scope || !asset || !target) {
-            return false;
-        }
-
-        auto writable =
-            set.Registry().ResolveForWrite<TerrainLayerInfo>(set.Access(), asset.Value());
-        if (!writable) {
-            return false;
-        }
-
-        auto info = writable.Value().Get();
-        if (!info) {
-            return false;
-        }
-
-        info.Value()->minimumCollisionRelevanceWeight = minimum;
-        if (!set.Registry().SetReference(set.Access(), asset.Value(),
-                                         info.Value()->physicalMaterial, target.Value())) {
-            return false;
-        }
-
-        return static_cast<bool>(set.Save(layerInfo, scope.Value().Lock(), EditorSaveOptions{}));
-    }
-
-    // 열린 id 패키지의 대표 에셋이다.
-    Result<ObjectHandle> Representative(const AssetId& id) noexcept {
-        EditorPackageSet& set = Packages();
-        const EditorPackageInfo* info = set.Find(id);
-        if (info == nullptr) {
-            return Result<ObjectHandle>::Failure(ErrorCode::NotFound);
-        }
-
-        return set.Registry().FindChild(set.Access(), info->package, StringView());
-    }
-
-    // 열린 id layer info의 섞기 값이다(소스와 비교할 기대값).
-    bool ExpectedBlend(const AssetId& id, TerrainPaintLayerBlend& out) noexcept {
-        EditorPackageSet& set = Packages();
-        auto asset = Representative(id);
-        if (!asset) {
-            return false;
-        }
-
-        auto info = set.Registry().Resolve<TerrainLayerInfo>(set.Access(), asset.Value());
-        if (!info) {
-            return false;
-        }
-
-        auto pointer = info.Value().Get();
-        return pointer && pointer.Value()->MakePaintLayerBlend(out).IsOk();
-    }
-
-    bool OpenLevel() noexcept {
-        return static_cast<bool>(level.levels->Open(FixedId(MainLevelId)));
-    }
-
-    // 열린 레벨에 지형을 놓는다(주인 targetLayers: Grass → OpsGrass, Rock → OpsRock — 레벨
-    // 패키지에 들어 저장된다).
-    Result<void> SpawnTerrain(bool painted) noexcept {
-        const OpsTargetLayer targets[] = {{.name = "Grass", .layerInfo = OpsGrass},
-                                          {.name = "Rock", .layerInfo = OpsRock}};
-        return OpsSpawnTerrain(GetWorld(), names, OpsLayerCount, painted,
-                               Span<const OpsTargetLayer>(targets), spawned, OpsTerrainGuid(),
-                               level.levels->Level());
-    }
-
-    // 열린 레벨에 지형의 region을 놓는다(등록 맞추기가 재저장 목록에 넣는다 — painted는 주인과
-    // 같게 줘야 경계가 맞는다).
-    Result<void> SpawnRegion(ObjectHandle& region, ObjectHandle& component,
-                             bool painted = false) noexcept {
-        return OpsSpawnRegion(GetWorld(), OpsLayerCount, painted, region, component,
-                              level.levels->Level());
-    }
-
-    EditorPackageSet& Packages() noexcept {
-        return level.base.session.Packages();
-    }
-
-    World& GetWorld() noexcept {
-        return *level.levels->GetWorld();
-    }
-
-    TransactionHistory& History() noexcept {
-        return level.levels->Document()->History();
-    }
-
-    TerrainWorldSubsystem& Subsystem() noexcept {
-        return *GetWorld().GetSubsystem<TerrainWorldSubsystem>();
-    }
-
-    // 지형의 재저장 목록 크기다(지형이 없으면 시험 실패와 0).
-    usize ModifiedProxies() noexcept {
-        const TerrainInfo* info = Subsystem().FindInfo(OpsTerrainGuid());
-        CHECK(info != nullptr);
-        return info == nullptr ? 0 : info->ModifiedProxyCount();
-    }
-
-    // 열린 레벨 패키지가 dirty인지다.
-    bool LevelDirty() noexcept {
-        const EditorPackageInfo* info = level.Info(MainLevelId);
-        CHECK(info != nullptr);
-        return info != nullptr && info->dirty;
-    }
-
-    uint64 Revision() noexcept {
-        return level.levels->Document()->Revision();
-    }
-
-    bool HasMerge() noexcept {
-        return Subsystem().HasMergeRequests(OpsTerrainGuid());
-    }
-
-    uint32 EditorWarnings() noexcept {
-        (void)logs.logs.Pump();
-        return counter.editorWarnings;
-    }
-
-    uint32 EditorErrors() noexcept {
-        (void)logs.logs.Pump();
-        return counter.editorErrors;
-    }
-
-    uint32 BackendWarnings() noexcept {
-        (void)logs.logs.Pump();
-        return counter.backendWarnings;
-    }
-
-    NamePool& names;
-    EditorLogCounter counter;
-    TerrainTestLogs logs;
-    bool logsReady = false;
-    EditorWorldServices services;
-    ServiceCatalog catalog;
-    LevelScene level;
-    TerrainEditorWorldService service;
-    EditorWorldServiceToken token;
-    OpsSpawned spawned;
-};
 
 // layer info의 섞기 방식 값이다(에셋 편집 명령 값).
 FieldValue ServiceBlendValue(Allocator& allocator, TerrainLayerBlendMethod method) noexcept {
@@ -642,6 +329,168 @@ TEST(TerrainEditor_WorldServiceTick) {
     CHECK(setup.EditorErrors() == 0);
 }
 
+// 편집 표시(7.8절 TN6a4): 서비스 tick이 보기 모드 콘솔 변수와 layer info의 표시 색을 표시에 넘기고,
+// World가 끝나면 걷힌다. 없는 번호 1은 콘솔 변수가 거부한다.
+TEST(TerrainEditor_ViewModeCVar) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(terrain::RegisterTerrainConsoleSettings(context));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", "terrain.debug_view_mode",
+                                 "1"));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", "terrain.debug_view_mode",
+                                  "Lod"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+
+    terrain_render_send::SendFakeScene scene;
+    terrain_render_send::SendFakeMaterials materials(scene);
+    materials.expectedMissing = RuntimeMaterialMissing::Report;
+    ServiceTerrainScene setup(env);
+    REQUIRE(setup.Start(env, false, &context));
+    REQUIRE(setup.Register());
+    REQUIRE(setup.OpenLevel());
+    REQUIRE(setup.SpawnTerrain(false));
+    World& world = setup.GetWorld();
+    CHECK(setup.service.FindDisplay(world) != nullptr);
+    int32 viewNotices = 0;
+    setup.service.SetOnViewModeChanged(
+        Delegate<void()>::CreateLambda([&viewNotices]() noexcept { ++viewNotices; }));
+
+    // 렌더 연결이 없으면 아무것도 만들지 않고 보기도 따르지 않는다.
+    setup.services.Tick();
+    CHECK(materials.createdCount == 0);
+    CHECK(viewNotices == 0);
+    CHECK(!TerrainEditorWorldService::FollowsViewMode(world));
+    REQUIRE(world.SetRenderTerrainScene(&scene));
+    REQUIRE(world.SetRenderMaterialScene(&materials));
+    scene.Connect();
+    CHECK(TerrainEditorWorldService::FollowsViewMode(world));
+    setup.services.Tick();
+    CHECK(setup.service.FindDisplay(world)->ViewMode() == TerrainViewMode::Lod);
+    CHECK(viewNotices == 1);
+    setup.services.Tick();
+    CHECK(viewNotices == 1);
+    CHECK(materials.LiveCount() == TerrainDisplayMaterials::LodColorCount);
+
+    // layer info의 표시 색은 열린 에셋에서 읽는다.
+    REQUIRE(setup.MakeLayerInfo(ServiceGrassPath, OpsGrass, TerrainLayerBlendMethod::None));
+    REQUIRE(setup.MakePhysicalMaterial(ServiceIcePath, ServiceIceId, ServiceIceFriction));
+    TerrainEditorLayerColors colors(setup.services);
+    REQUIRE(colors.Find(OpsGrass));
+    CHECK(colors.Find(OpsSand).Error() == ErrorCode::NotFound);
+    CHECK(colors.Find(ServiceIceId).Error() == ErrorCode::InvalidArgument);
+
+    // 단단함도 같은 길로 읽는다(8.9.5절).
+    TerrainEditorLayerHardness hardness(setup.services);
+    const auto grass = hardness.FindHardness(OpsGrass);
+    REQUIRE(grass);
+    CHECK(grass.Value() == ServiceLayerHardness);
+    CHECK(hardness.FindHardness(OpsSand).Error() == ErrorCode::NotFound);
+    CHECK(hardness.FindHardness(ServiceIceId).Error() == ErrorCode::InvalidArgument);
+
+    REQUIRE(setup.level.levels->Close());
+    CHECK(materials.LiveCount() == 0);
+    CHECK(setup.EditorErrors() == 0);
+}
+
+// 구멍 검사(14.7.4절 TN5f2): 서비스 tick이 처리기 뒤에 보고, 막힌 구멍이 새로 생기면 콜백을 한 번
+// 부른다. 소스는 열린 머티리얼 패키지의 지금 값을 읽고, 머티리얼이 바뀐 알림 뒤에 다시 본다.
+TEST(TerrainEditor_WorldServiceInvisibleHoles) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ServiceTerrainScene setup(env);
+    REQUIRE(setup.Start(env, false));
+    TerrainEditorHoleMaterials materials(setup.services);
+    CHECK(materials.Find(ServiceGroundId).Error() == ErrorCode::NotReady);
+    REQUIRE(setup.Register());
+    uint32 notices = 0;
+    setup.service.SetOnInvisibleHoles(
+        Delegate<void()>::CreateLambda([&notices]() noexcept { ++notices; }));
+    REQUIRE(setup.level.base.CreateSaved(PlainAssetPath, PlainAssetId));
+    REQUIRE(setup.OpenLevel());
+    REQUIRE(setup.SpawnTerrain(false));
+    World& world = setup.GetWorld();
+    TerrainEditorHoleCheck* holes = setup.service.FindHoleCheck(world);
+    REQUIRE(holes != nullptr);
+    setup.services.Tick();
+    CHECK(notices == 0);
+
+    EditorPackageSet& set = setup.Packages();
+    {
+        auto path = ParseLogicalPath(env.allocator, ServiceGroundPath);
+        auto scope = setup.level.base.session.BeginWrite();
+        REQUIRE(path && scope);
+        REQUIRE(set.Create(path.Value(), GeneratedType<Material>::Id(), ServiceGroundId));
+    }
+
+    CHECK(materials.Find(FixedId(PlainAssetId)).Error() == ErrorCode::InvalidArgument);
+    CHECK(materials.Find(ServiceIceId).Error() == ErrorCode::NotFound);
+    auto masking = materials.Find(ServiceGroundId);
+    REQUIRE(masking);
+    CHECK(masking.Value() == TerrainHoleMasking::OverrideToMasked);
+
+    REQUIRE(world.With<TerrainProxy>(setup.spawned.owner, [](TerrainProxy& value) noexcept {
+        value.terrainMaterial.asset = ServiceGroundId;
+    }));
+    REQUIRE(
+        world.With<TerrainComponent>(setup.spawned.component, [](TerrainComponent& value) noexcept {
+            TerrainWeightmapAllocation hole(TerrainAllocator());
+            hole.layerInfo.asset = EngineTerrainHoleLayerId;
+            CHECK(value.weightmapLayerAllocations.TryPushBack(Move(hole)));
+        }));
+    const AssetId changed[] = {ServiceGroundId};
+    setup.services.NotifyPackagesChanged(changed);
+    setup.services.Tick();
+    CHECK(notices == 0 && holes->InvisibleCount() == 0);
+
+    // 엔진 기본으로 바꾸면 막힌다.
+    {
+        auto asset = setup.Representative(ServiceGroundId);
+        REQUIRE(asset);
+        auto writable = set.Registry().ResolveForWrite<Material>(set.Access(), asset.Value());
+        REQUIRE(writable);
+        auto material = writable.Value().Get();
+        REQUIRE(material);
+        material.Value()->traits.engineDefaultMaterial = true;
+    }
+
+    setup.services.NotifyPackagesChanged(changed);
+    setup.services.Tick();
+    CHECK(notices == 1 && holes->InvisibleCount() == 1);
+    setup.services.NotifyPackagesChanged(changed);
+    setup.services.Tick();
+    CHECK(notices == 1);
+
+    // 칠이 렌더 자료를 예약하면 다른 알림이 없어도 처리한 tick에 본다. heightmap만 예약해 시험이
+    // 넣은 배치를 병합이 바꾸지 않게 한다.
+    const auto setHole = [&](bool painted) noexcept {
+        return world.With<TerrainComponent>(
+            setup.spawned.component, [painted](TerrainComponent& value) noexcept {
+                value.weightmapLayerAllocations.Clear();
+                if (painted) {
+                    TerrainWeightmapAllocation hole(TerrainAllocator());
+                    hole.layerInfo.asset = EngineTerrainHoleLayerId;
+                    CHECK(value.weightmapLayerAllocations.TryPushBack(Move(hole)));
+                }
+            });
+    };
+    REQUIRE(setHole(false));
+    REQUIRE(setup.Subsystem().RequestRenderHeightmap(OpsTerrainGuid(), setup.spawned.component));
+    setup.services.Tick();
+    CHECK(notices == 1 && holes->InvisibleCount() == 0);
+    REQUIRE(setHole(true));
+    setup.services.Tick();
+    CHECK(notices == 1);
+    REQUIRE(setup.Subsystem().RequestRenderHeightmap(OpsTerrainGuid(), setup.spawned.component));
+    setup.services.Tick();
+    CHECK(notices == 2 && holes->InvisibleCount() == 1);
+    setup.token.Reset();
+    CHECK(setup.service.FindHoleCheck(world) == nullptr);
+    CHECK(setup.EditorErrors() == 0);
+}
+
 // layer info 변경 알림(5.7절 TN2d4c3 — UE OnLayerInfoObjectDataChanged): 사용 테이블에 없는
 // 패키지는 예약하지 않고, 쓰는 layer info는 지형 전체 weight 병합만 예약하며, 빈 목록(모름)은 layer
 // info를 쓰는 지형을 예약한다. 다음 tick이 처리한다.
@@ -737,7 +586,8 @@ TEST(TerrainEditor_PaintLayersChangedUnused) {
     EditorScene editor;
     REQUIRE(editor.ready);
     OpsNoPaintLayers paint;
-    TerrainEditorMerge merge(editor.GetWorld(), editor.History(), paint, TerrainTestCollision());
+    TerrainEditorMerge merge(editor.GetWorld(), editor.History(), paint, TerrainTestCollision(),
+                             TerrainTestSplineModulation(), TerrainTestSplineMeshes());
     REQUIRE(merge.Attach());
     const AssetId grass[] = {OpsGrass};
     merge.ReservePaintLayersChanged(grass);
@@ -855,10 +705,21 @@ TEST(TerrainEditor_SaveProcessesLeftoverRequests) {
     CHECK(setup.HasMerge() && !setup.LevelDirty());
     CHECK(subsystem.SampleHeight(OpsTerrainGuid(), ServiceSampleVertex).ValueOr(0.0f) == *before);
 
+    // 서비스를 달면 남은 것을 병합하고 새 결과가 저장되도록 레벨을 수정됨으로 둔다.
     REQUIRE(setup.Register());
+    CHECK(!setup.HasMerge() && setup.LevelDirty());
+    const Optional<float> opened = subsystem.SampleHeight(OpsTerrainGuid(), ServiceSampleVertex);
+    CHECK(opened && *opened != *before);
+    REQUIRE(setup.level.SaveSettled());
+
+    // 기록부를 거치지 않은 바꿈과 예약은 처리기가 모른다. 저장이 처리한다.
+    TerrainDiscardChangeSink direct;
+    REQUIRE(ClearTerrainEditLayer(world, setup.spawned.owner, OpsLayerGuid(OpsBase),
+                                  TerrainEditLayerClearTargets::Heightmap, direct));
+    REQUIRE(subsystem.RequestFullMerge(OpsTerrainGuid(), TerrainMergeKind::Heightmap));
     TerrainEditorMerge* merge = setup.service.Find(world);
     REQUIRE(merge != nullptr);
-    CHECK(!merge->HasNewRequests() && !setup.LevelDirty());
+    CHECK(setup.HasMerge() && !merge->HasNewRequests() && !setup.LevelDirty());
     TransactionHistory& history = setup.History();
     const usize undo = history.UndoCount();
     const usize redo = history.RedoCount();
@@ -866,8 +727,8 @@ TEST(TerrainEditor_SaveProcessesLeftoverRequests) {
     const uint32 warningsBefore = setup.BackendWarnings();
     REQUIRE(setup.level.SaveSettled());
     CHECK(!setup.HasMerge() && !setup.LevelDirty());
-    CHECK(subsystem.SampleHeight(OpsTerrainGuid(), ServiceSampleVertex).ValueOr(*before) !=
-          *before);
+    CHECK(subsystem.SampleHeight(OpsTerrainGuid(), ServiceSampleVertex).ValueOr(*opened) !=
+          *opened);
     CHECK(setup.Revision() > revision);
     CHECK(history.UndoCount() == undo && history.RedoCount() == redo);
     CHECK(setup.BackendWarnings() == warningsBefore);
@@ -1023,6 +884,42 @@ TEST(TerrainEditor_ModifiedProxiesAfterRedo) {
     CHECK(setup.EditorErrors() == 0);
 }
 
+// 빠진 패치의 기록을 지우면 undo가 없으므로 레벨이 저장할 것으로 표시된다.
+TEST(TerrainEditor_ForgettingPatchesMarksTheLevel) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ServiceTerrainScene setup(env);
+    REQUIRE(setup.Start(env, false));
+    REQUIRE(setup.Register());
+    REQUIRE(setup.OpenLevel());
+    REQUIRE(setup.SpawnTerrain(false));
+    World& world = setup.GetWorld();
+    setup.services.Tick();
+    CHECK(world.With<TerrainComponent>(
+        setup.spawned.component, [](TerrainComponent& component) noexcept {
+            TerrainAppliedPatch missing;
+            missing.key = Guid{91, 1};
+            missing.layer = Guid{92, 1};
+            missing.level = AssetId{Guid{93, 1}};
+            missing.missing = true;
+            CHECK(component.EditData()->merged.patches.TryPushBack(missing));
+        }));
+    REQUIRE(setup.level.SaveSettled());
+    CHECK(!setup.LevelDirty());
+    TerrainEditorMerge* const merge = setup.service.Find(world);
+    REQUIRE(merge != nullptr);
+    auto forgotten = merge->PatchBindings().ForgetMissing();
+    REQUIRE(forgotten);
+    CHECK(forgotten.Value() == 1);
+    CHECK(setup.ModifiedProxies() == 0u && setup.LevelDirty());
+    CHECK(setup.History().UndoCount() == 0u);
+    REQUIRE(setup.level.SaveSettled());
+    forgotten = merge->PatchBindings().ForgetMissing();
+    CHECK(forgotten && forgotten.Value() == 0);
+    CHECK(!setup.LevelDirty());
+    CHECK(setup.EditorErrors() == 0);
+}
+
 // 패키지 dirty 추적기가 없는 기록부(레벨 문서 없는 Registry 편집)에서는 MarkPackages가 아무것도
 // 하지 않으므로 목록을 비우지 않는다.
 TEST(TerrainEditor_ModifiedProxiesWithoutTracker) {
@@ -1030,7 +927,8 @@ TEST(TerrainEditor_ModifiedProxiesWithoutTracker) {
     REQUIRE(editor.ready);
     CHECK(!editor.History().HasPackageTracker());
     OpsNoPaintLayers paint;
-    TerrainEditorMerge merge(editor.GetWorld(), editor.History(), paint, TerrainTestCollision());
+    TerrainEditorMerge merge(editor.GetWorld(), editor.History(), paint, TerrainTestCollision(),
+                             TerrainTestSplineModulation(), TerrainTestSplineMeshes());
     REQUIRE(merge.Attach());
     const TerrainInfo* info = editor.scene.Subsystem().FindInfo(OpsTerrainGuid());
     REQUIRE(info != nullptr);
@@ -1257,6 +1155,85 @@ TEST(TerrainEditor_LevelReopenKeepsEditData) {
     CHECK(setup.logs.ToolErrors() == toolErrors);
     CHECK(setup.EditorWarnings() == 0);
     CHECK(setup.EditorErrors() == 0);
+}
+
+// region으로 나눈 지형을 저장하고 다시 열면 region과 격자, component의 자리와 편집 소스가 같다.
+TEST(TerrainEditor_LevelReopenKeepsRegions) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ServiceTerrainScene setup(env);
+    REQUIRE(setup.Start(env, true));
+    REQUIRE(setup.MakeLayerInfo(ServiceGrassPath, OpsGrass, TerrainLayerBlendMethod::None));
+    REQUIRE(setup.MakeLayerInfo(ServiceRockPath, OpsRock, TerrainLayerBlendMethod::None));
+    REQUIRE(setup.Register());
+    REQUIRE(setup.OpenLevel());
+    REQUIRE(setup.SpawnTerrain(true));
+    {
+        auto scope = setup.History().BeginUnrecorded();
+        REQUIRE(scope);
+        TerrainDiscardChangeSink discard;
+        const IntVec2 next[] = {IntVec2(1, 0)};
+        Array<ObjectHandle> added(TerrainAllocator());
+        REQUIRE(AddTerrainComponents(setup.GetWorld(), OpsTerrainGuid(), next, discard, added));
+        auto changed = ChangeTerrainGridSize(setup.GetWorld(), OpsTerrainGuid(), 1, discard);
+        REQUIRE(changed && changed.Value());
+    }
+
+    REQUIRE(ServiceMergeAll(setup));
+    const auto check = [&setup]() noexcept {
+        const TerrainInfo* info = setup.Subsystem().FindInfo(OpsTerrainGuid());
+        REQUIRE(info != nullptr);
+        CHECK(info->RegionCount() == 2 && info->ComponentCount() == 2);
+        CHECK(info->CollisionComponentCount() == 2);
+        CHECK(info->ComponentProxy(IntVec2()) == info->RegionAt(0));
+        CHECK(info->ComponentProxy(IntVec2(1, 0)) == info->RegionAt(1));
+        CHECK(setup.GetWorld().With<Terrain>(info->Owner(), [](Terrain& owner) noexcept {
+            CHECK(owner.gridSizeInComponents == 1);
+        }));
+    };
+    check();
+    Array<uint8> before(env.allocator);
+    REQUIRE(ServiceEditBytes(setup, before));
+    REQUIRE(ServiceReopen(setup));
+    check();
+    Array<uint8> after(env.allocator);
+    REQUIRE(ServiceEditBytes(setup, after));
+    CHECK(!before.IsEmpty() && ServiceSameBytes(before, after));
+    CHECK(!setup.HasMerge() && !setup.LevelDirty() && setup.ModifiedProxies() == 0u);
+    CHECK(setup.EditorWarnings() == 0 && setup.EditorErrors() == 0);
+}
+
+// 병합하지 못하고 저장한 지형은 다시 열 때 병합한다(5.4절 "남은 병합의 저장"). 첫 저장 때는 layer
+// info가 없어 weight 병합이 실패한다. 에셋을 만든 뒤 다시 열면 남은 병합이 끝나고, 새 결과가
+// 저장되도록 레벨이 dirty다. 저장하고 다시 열면 남은 것이 없다.
+TEST(TerrainEditor_LevelReopenFinishesMerge) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ServiceTerrainScene setup(env);
+    REQUIRE(setup.Start(env, true));
+    REQUIRE(setup.Register());
+    REQUIRE(setup.OpenLevel());
+    REQUIRE(setup.SpawnTerrain(true));
+    REQUIRE(setup.Subsystem().RequestFullMerge(OpsTerrainGuid(), TerrainMergeKind::Weightmap));
+    REQUIRE(setup.level.SaveSettled());
+    REQUIRE(setup.HasMerge());
+    CHECK(setup.EditorErrors() == 1);
+    REQUIRE(setup.level.levels->Close());
+
+    REQUIRE(setup.MakeLayerInfo(ServiceGrassPath, OpsGrass, TerrainLayerBlendMethod::None));
+    REQUIRE(setup.MakeLayerInfo(ServiceRockPath, OpsRock, TerrainLayerBlendMethod::None));
+    REQUIRE(setup.OpenLevel());
+    CHECK(!setup.HasMerge() && setup.LevelDirty());
+    CHECK(setup.EditorErrors() == 1);
+
+    Array<uint8> merged(env.allocator);
+    REQUIRE(ServiceEditBytes(setup, merged));
+    REQUIRE(ServiceReopen(setup));
+    Array<uint8> reopened(env.allocator);
+    REQUIRE(ServiceEditBytes(setup, reopened));
+    CHECK(!setup.HasMerge() && !setup.LevelDirty());
+    CHECK(!merged.IsEmpty() && ServiceSameBytes(merged, reopened));
+    CHECK(setup.EditorErrors() == 1);
 }
 
 // 저장·다시 열기의 충돌(4.6절 5 TN3c3): 병합한 지형과 region을 저장하고 다시 열면 칸마다 충돌

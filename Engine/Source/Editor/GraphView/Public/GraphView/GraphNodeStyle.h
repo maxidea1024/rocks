@@ -35,6 +35,10 @@ struct GraphNodeStyle {
     // 알파 0.25).
     LinearColor titleTextColor{0.5776f, 0.5776f, 0.5776f, 1.0f};
     float disabledTitleTextAlpha = 0.3f;
+    // 제목 아래 설명 줄이다(11.4.2절 GD-V146 — UE는 Italic 9, 알파 0.5). 색은 제목 글자색에 이
+    // 알파를 곱한다.
+    ui::FontStyle titleDetailsFont{ui::Typeface::Regular, 11.0f};
+    float titleDetailsTextAlpha = 0.6f;
     LinearColor pinTextColor{0.552f, 0.552f, 0.552f, 1.0f};
     float disabledPinTextAlpha = 0.5f;
     float disabledOrphanPinTextAlpha = 0.25f;
@@ -93,6 +97,23 @@ struct GraphNodeStyle {
     LinearColor titleDividerColor{0.016f, 0.016f, 0.016f, 1.0f};
     float titleDividerWidth = 1.0f;
     float titleStripeHeight = 2.0f;
+    // 제목 오른쪽의 접는 화살표다(11.4.17절 GD-V142): 단추 크기, 제목 글자와의 최소 간격, 노드
+    // 오른쪽 가장자리와의 간격이다. 아이콘 크기와 바탕은 고급 화살표와 같다. 눈 단추도 같은
+    // 크기다.
+    float titleButtonSize = 20.0f;
+    float titleButtonGap = 8.0f;
+    float titleButtonMargin = 6.0f;
+    // 핀을 더하는 단추의 그림 크기다(11.4.18절 — UE Icons.PlusCircle). 글자는 핀 이름과 같다.
+    float addPinIconSize = 11.0f;
+    // 안쪽 핀(11.4.19절 — UE SConvertInnerPin)의 부품 간격, 칸의 위아래 여백, 연결선이 지나는 폭(열
+    // 하나)이다. 그림은 핀 그림과 같다.
+    float innerPinGap = 5.0f;
+    float innerPinPadding = 1.0f;
+    float innerWireSpace = 30.0f;
+    // 미리보기로 보고 있는 노드의 제목 바탕(sRGB #1D5C8F)과 글자색이다(11.4.17절 GD-V144). UE
+    // PreviewNodeTitleColor는 순수한 파랑(0, 0, 1)이라 어두운 바탕에서 튀므로 옮기지 않았다.
+    LinearColor previewedTitleColor{0.0123f, 0.1070f, 0.2747f, 1.0f};
+    LinearColor previewedTitleTextColor{1.0f, 1.0f, 1.0f, 1.0f};
     // 근사(GD-V13 — UE 그림 값 미확인): 그림자 색, 고급 화살표 줄 높이.
     LinearColor shadowColor{0.0f, 0.0f, 0.0f, 0.5f};
     float advancedArrowHeight = 16.0f;

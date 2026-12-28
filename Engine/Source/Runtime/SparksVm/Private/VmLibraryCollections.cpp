@@ -93,6 +93,11 @@ uint32 Load(const C& call, uint32 operand, uint64* out) noexcept {
     return node.slots;
 }
 
+// 읽은 원소 묶음을 컨테이너에 넣을 수 있는지다(중첩 상한 — Buf 묶음은 1 slot).
+bool MayHold(const uint64* value, uint32 slots, uint32 bank) noexcept {
+    return bank != VmBuf || slots == 0 || VmMayHoldChild(Child(value[0]));
+}
+
 // 원소 slot 묶음 둘이 같은지다(문자열은 byte, 그 밖은 비트 — `==` 가능한 원소만 온다).
 bool Same(C& call, const uint64* left, const uint64* right, uint32 slots, uint32 bank) noexcept {
     for (uint32 slot = 0; slot < slots; ++slot) {
@@ -126,11 +131,13 @@ bool Same(C& call, const uint64* left, const uint64* right, uint32 slots, uint32
 }
 
 // 원소 묶음을 넣는다(Buf는 참조 +1).
-void Store(uint64* target, const uint64* source, uint32 slots, uint32 bank) noexcept {
+void Store(VmBuffer* owner, uint64* target, const uint64* source, uint32 slots,
+           uint32 bank) noexcept {
     for (uint32 slot = 0; slot < slots; ++slot) {
         target[slot] = source[slot];
         if (bank == VmBuf && Child(source[slot]) != nullptr) {
             ++Child(source[slot])->references;
+            VmHoldChild(owner, Child(source[slot]));
         }
     }
 }
@@ -202,6 +209,10 @@ VmFaultKind ArrayInsertAt(C& call, uint32 indexOperand, uint32 valueOperand, boo
     uint64 value[VmSlotLimit] = {};
     const uint32 slots = Load(call, valueOperand, value);
     const uint32 bank = call.Operand(valueOperand).bank;
+    if (!MayHold(value, slots, bank)) {
+        return VmFaultKind::ContractViolation;
+    }
+
     if (const VmFaultKind fault = Own(call, count + 1);
         fault != VmFaultKind::None || call.error != ErrorCode::None) {
         return fault;
@@ -214,7 +225,7 @@ VmFaultKind ArrayInsertAt(C& call, uint32 indexOperand, uint32 valueOperand, boo
         platform::MemoryMove(at + slots, at, tail * sizeof(uint64));
     }
 
-    Store(at, value, slots, bank);
+    Store(buffer, at, value, slots, bank);
     ++buffer->count;
     return VmFaultKind::None;
 }
@@ -520,7 +531,7 @@ VmFaultKind MapColumn(C& call, bool keys) noexcept {
     array->valueSlots = column.slots;
     for (uint64 element = 0; element < count; ++element) {
         const uint64* source = Slots(map) + element * Stride(map) + (keys ? 0 : map->keySlots);
-        Store(Slots(array) + element * column.slots, source, column.slots, column.bank);
+        Store(array, Slots(array) + element * column.slots, source, column.slots, column.bank);
     }
 
     VmLibrary::Put(call, 0, array);
@@ -548,6 +559,10 @@ VmFaultKind SetAdd(C& call) noexcept {
         return VmFaultKind::None;
     }
 
+    if (!MayHold(value, slots, call.Operand(1).bank)) {
+        return VmFaultKind::ContractViolation;
+    }
+
     const uint64 count = current == nullptr ? 0 : current->count;
     if (const VmFaultKind fault = Own(call, count + 1);
         fault != VmFaultKind::None || call.error != ErrorCode::None) {
@@ -555,7 +570,8 @@ VmFaultKind SetAdd(C& call) noexcept {
     }
 
     VmBuffer* buffer = call.Buffer(0);
-    Store(Slots(buffer) + uint64(buffer->count) * slots, value, slots, call.Operand(1).bank);
+    Store(buffer, Slots(buffer) + uint64(buffer->count) * slots, value, slots,
+          call.Operand(1).bank);
     ++buffer->count;
     VmContainerIndexInsert(buffer, buffer->count - 1); // 새 원소 하나만(리뷰 A6)
     call.s[0] = 1;

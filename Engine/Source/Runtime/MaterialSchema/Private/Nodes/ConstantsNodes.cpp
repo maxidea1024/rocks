@@ -1,4 +1,5 @@
 #include "MaterialBuiltinNodes.h"
+#include "MaterialNodeTitles.h"
 
 #include <MaterialSchema/Nodes/Constants/Constant2Properties.generated.h>
 #include <MaterialSchema/Nodes/Constants/Constant2Properties.h>
@@ -110,30 +111,40 @@ constexpr MaterialPinDefinition IsFirstPersonPins[] = {
 
 constexpr MaterialNodeDefinition ConstantsDefinitions[] = {
     MaterialNode("Material.Constant")
+        .Title(&ConstantTitle)
         .Properties(&GeneratedType<ConstantProperties>::Schema)
         .Pins(ConstantPins)
         .Menu("Constant", "Constants", "Constants", "Constant."),
     MaterialNode("Material.Constant2")
+        .Title(&Constant2Title)
         .Properties(&GeneratedType<Constant2Properties>::Schema)
         .Pins(Constant2Pins)
         .Menu("Constant2", "Constants", "Constants Vectors Constant2Vector", "Constant2."),
     MaterialNode("Material.Constant3")
+        .Title(&Constant3Title)
+        .Preview(MaterialNodePreviewMode::Expanded)
         .Properties(&GeneratedType<Constant3Properties>::Schema)
         .Pins(Constant3Pins)
         .Menu("Constant3", "Constants", "Constants Vectors Constant3Vector", "Constant3."),
     MaterialNode("Material.Constant4")
+        .Title(&Constant4Title)
+        .Preview(MaterialNodePreviewMode::Expanded)
         .Properties(&GeneratedType<Constant4Properties>::Schema)
         .Pins(Constant4Pins)
         .Menu("Constant4", "Constants", "Constants Vectors Constant4Vector", "Constant4."),
     MaterialNode("Material.ConstantDouble")
+        .Title(&ConstantDoubleTitle)
         .Properties(&GeneratedType<ConstantDoubleProperties>::Schema)
         .Pins(ConstantDoublePins)
         .Menu("Constant Double", "Constants", "Constants", "Constant Double."),
     MaterialNode("Material.StaticBool")
+        .Title(&StaticBoolTitle)
+        .Preview(MaterialNodePreviewMode::Hidden)
         .Properties(&GeneratedType<StaticBoolProperties>::Schema)
         .Pins(StaticBoolPins)
         .Menu("Static Bool", "Constants", "Functions", "Static Bool."),
     MaterialNode("Material.Time")
+        .Title(&TimeTitle)
         .Properties(&GeneratedType<TimeProperties>::Schema)
         .Pins(TimePins)
         .Menu("Time", "Constants", "Constants", "Time.")
@@ -143,6 +154,7 @@ constexpr MaterialNodeDefinition ConstantsDefinitions[] = {
         .Menu("DeltaTime", "Constants", "Constants", "DeltaTime.")
         .Features(ToMask(MaterialContextFeature::View)),
     MaterialNode("Material.ViewProperty")
+        .Title(&ViewPropertyTitle)
         .Properties(&GeneratedType<ViewPropertyProperties>::Schema)
         .Pins(ViewPropertyPins)
         .Menu("View Property", "Constants", "Constants", "View Property.")
@@ -172,6 +184,7 @@ constexpr MaterialNodeDefinition ConstantsDefinitions[] = {
         .Menu("Distance Cull Fade", "Constants", "Constants", "Distance Cull Fade.")
         .Features(ToMask(MaterialContextFeature::Primitive)),
     MaterialNode("Material.PrecomputedAoMask")
+        .Preview(MaterialNodePreviewMode::Hidden)
         .Pins(PrecomputedAoMaskPins)
         .Menu("PrecomputedAOMask", "Constants", "Constants PrecomputedAOMask",
               "A material expression that allows access to the precomputed AO mask generated when "

@@ -186,7 +186,7 @@ RS13d는 둘로 나눈다: **RS13d1** World 디버그 그리기(line batcher·`D
 - **`LineBatcher`(UE `ULineBatchComponent` 대응 — 컴포넌트가 아니라 World 서브시스템이 갖는 객체).**
   - 항목: 선(시작·끝 world cm, 색 sRGB RGBA8, 두께 픽셀, 남은 수명, batch id), 점(위치, 색, 크기, 남은 수명, batch id), 메시(world 정점·삼각형 index, 색, 남은 수명, batch id).
   - 기본 수명 1초(`LineBatcherDefaultLifeTime`)다. 남은 수명 ≤ 0은 "시간으로 빼지 않음"(일시 batcher의 매 프레임 비움, 지속 −1 영구)이다.
-  - `DrawLine`·`DrawLines`·`DrawPoint`·`DrawMesh`, 도형(`DrawBox`·`DrawSolidBox`·`DrawDirectionalArrow`·`DrawCircle`·`DrawSphere`·`DrawCone`·`DrawCapsule`), `Flush`, `ClearBatch(id)`, `Tick(seconds)`(수명 줄임 — 0 이하가 된 항목 제거, 순서 유지).
+  - `DrawLine`·`DrawLines`·`DrawPoint`·`DrawMesh`, 도형(`DrawBox`·`DrawSolidBox`·`DrawDirectionalArrow`·`DrawCircle`·`DrawSphere`·`DrawSolidSphere`(정이십면체)·`DrawCone`·`DrawCapsule`), `Flush`, `ClearBatch(id)`, `Tick(seconds)`(수명 줄임 — 0 이하가 된 항목 제거, 순서 유지).
   - 상한은 batcher마다 선·점·메시 정점 수(`LineBatcherMax*`)이고, 넘으면 그 항목을 넣지 않고 Warning 한 번이다(조용히 자르지 않는다).
 - **`LineBatchSubsystem`(World 서브시스템).** batcher 넷(`LineBatcherType` World·WorldPersistent·Foreground·ForegroundPersistent)을 갖는다. `IsTickable`·`TickWhenPaused` 참이다.
   - 일시 batcher 둘의 항목은 그린 World 프레임 번호(`GameClock::FrameIndex`)를 단다. `OnTick`(LateUpdate 시작)이 지금 프레임보다 앞 프레임 항목을 뺀다 — 한 프레임에 그린 선은 그 프레임 끝 packet에 한 번 실린다(UE는 view를 그린 뒤 비운다 — 결과가 같다). 렌더 장면·연결 준비와 무관하다(연결이 없어도 쌓이지 않는다).
@@ -269,3 +269,25 @@ RS13d2는 둘이다: **RS13d2a** 틀(렌더 장면의 시각화 컴포넌트 목
   - `RenderVisualizerScene`·`RenderVisualizerSlot`·`RenderVisualizerKind`는 World/Primitives다(슬롯이 `World::GetRenderVisualizerScene`을 쓴다 — WorldIntegration 컴포넌트도 같은 슬롯). RenderSceneSubsystem이 접점을 구현해 Initialize에서 꽂는다(광원 접점 뒤, 실패하면 광원 접점도 뗀다).
   - 모양 선은 `RenderSceneSimpleElements.cpp`의 UE 식(DrawOrientedWireBox·원 셋·DrawWireCapsule)이다. 변 수는 UE처럼 반경/4를 정수로 자른 뒤 [16, 64]다.
   - 시험: `WorldIntegration_RenderSceneSendsShapes`(기본 숨김 없음, Box 선 12·원점 ± 32·두께 2·모양 색, Sphere 48, Capsule 68). RS13 단계(RS13a–RS13d2c)가 끝났다 — Sandbox 컴포넌트 화면은 마지막 화면 단계에서 본다.
+- **RS13d2d 세부(개정 657) — 컴포넌트가 담는 선과 점.** 지형 spline(지형 8.12.2절)이 첫 사용자다.
+  - 종류 `RenderVisualizerKind::Lines`. 렌더 장면은 보이는 컴포넌트마다 `PrimitiveComponent::CollectVisualizerLines(RenderVisualizerLines& out)`를 부르고, 담은 선(두께, 깊이 당김)과 점을 그 컴포넌트의 시각화 요소로 보낸다. 수집, 깊이 그룹, 편집 hit proxy는 다른 시각화와 같다. 색은 받은 그대로다(모양 선의 0.5^2.2 배와 선택색은 컴포넌트가 정할 일이다).
+  - 단순 선에 `RenderSimpleLine::depthBias`를 더한다(UE PDI `DrawLine`의 `DepthBias`). UE는 래스터 상태의 깊이 치우침을 쓰고, Rocks는 정점을 만들 때 clip z에 값 · w를 더한다. 장치 깊이에 같은 값이 더해지고 backend마다 다르지 않다. 유한하지 않은 값이 있는 집합은 다른 잘못된 값처럼 그리지 않는다.
+  - 시험: `Renderer_SimpleElementDepthBias`(1픽셀과 두꺼운 선, 원근, 비유한 값), `WorldIntegration_RenderSceneSendsComponentLines`(선, 점, 숨김, hit proxy).
+- **RS13d2e 세부(개정 658) — 컴포넌트가 담는 삼각형과 sprite.** 지형 spline의 옅은 면과 점의 그림(지형 8.12.5절)이 첫 사용자다. UE는 이것을 프리미티브의 `DrawDynamicElements`에서 반투명 메시와 `DrawSprite`로 그린다.
+  - `RenderVisualizerLines`에 `AddTriangle(a, b, c, 색)`, `AddSprite(자리, 반 크기, 색, 마스크 기준)`, `SelectionColor()`를 더한다. 선택색은 렌더 장면이 아는 편집 선택색이다. 컴포넌트가 자기 일부(고른 segment)만 물들일 때 쓴다.
+  - 삼각형은 양면이고 빛을 받지 않는다. 에디터와 미리보기 World의 요소는 Editor 수집이라 합칠 때 정점 알파로 섞인다. 게임 World의 요소는 장면 pass에 불투명하게 그려진다. 렌더러는 바뀌지 않는다.
+  - sprite의 텍스처는 컴포넌트마다 하나다: `PrimitiveComponent::VisualizerSprite()`가 AssetId를 준다(기본은 없음). 텍스처를 푸는 길은 `EditorSprite` 종류와 같다. 아직 올라오지 않았으면 그 프레임의 sprite만 빠지고 선과 면은 그린다.
+  - 시험: `WorldIntegration_RenderSceneSendsComponentLines`에 더한다(텍스처를 올리는 동안 sprite 없음, 준비된 뒤 하나, 삼각형).
+
+#### 39.5f 정점 색 삼각형과 앞 그룹의 자기 가림(MXR2 — 물리 세션 구현, 개정 689)
+
+천 칠하기의 값 색 메시(MeshEditor 14.7절)를 편집 합성(PC9a)으로 그리는 데 필요한 둘이다.
+
+- **정점 색.** `RenderSimpleTriangle::color`를 `colors[3]`(꼭짓점 a·b·c의 sRGB)로 바꾼다(하위호환 없음). 한 색이면 `RenderSimpleTriangle::Solid(a, b, c, color)`로 만든다. 정점 형식은 이미 정점마다 색이라 셰이더는 그대로다. 근평면으로 자른 새 꼭짓점의 색은 두 끝 색을 같은 비율로 섞는다. hit proxy 그림은 지금처럼 id를 쓴다.
+- **앞 그룹의 자기 가림.** 합성은 깊이 attachment가 없어(39.5b절) Foreground 요소끼리는 그린 순서대로 덮는다. 메시를 그리면 뒷면이 앞면을 덮는다. 집합이 원하면 자기 깊이를 쓴다.
+  - `RenderSimpleElementSet::occludesGroup`(기본 거짓): 이 집합의 삼각형이 같은 view·수집·깊이 그룹의 요소를 가린다. Editor·Debug 합성의 Foreground만 받는다. 다른 자리에 켜면 무시하지 않고 `IsValidSimpleElementSet`이 거짓이다(다른 잘못된 집합과 같은 Error 한 번, 그 집합을 건너뜀).
+  - 켠 집합이 하나라도 있으면 합성 앞에 pass 하나(`Renderer.SimpleElementGroupDepth`)를 더한다. 표시 사각형 크기의 D32 임시 텍스처를 0으로 지우고, 켠 집합의 삼각형을 깊이만 그린다(GreaterEqual, 양면). 파이프라인에는 픽셀 셰이더가 꼭 있어야 해서(`PipelineCache`) 빈 `SimpleElementDepthPixel`을 쓴다. 정점은 합성과 같은 버퍼의 같은 구간이라 깊이가 정확히 같다.
+  - 합성 PS가 그 깊이를 `SV_Position.xy − outputRectMin` 자리에서 한 번 읽고, 조각이 여유보다 뒤면 버린다. 여유는 그리기마다 상수(`depthOffsets.zw` — 조각 깊이 × z + w)로 준다. 가리는 삼각형 자신은 정점이 같아 깊이도 같으므로 반올림 몫(깊이의 2^-22)만 둔다. 더 크면 얇은 메시의 뒷면이 비친다. 그 위에 얹는 선·점·sprite·다른 삼각형은 그 자리에서 보이는 폭의 1/500(화면 두 픽셀쯤 — `SimpleElementGroupMargin`)이다. 장치 깊이의 고정값은 원근에서 거리의 제곱으로 커지고 직교에서는 깊이 범위에 비례해 쓰지 않는다. 필터 없이 정수 좌표로만 읽는다(GLES에서는 한 텍스처에 Load와 sampler 읽기를 섞지 않는다). 켠 집합이 없는 경로는 별도 permutation이라 지금 셰이더와 바인딩이 그대로 남는다. 깊이 pass와 합성은 같은 정점·같은 clip 변환 함수를 쓴다. 가리는 삼각형을 그 그룹에서 가장 먼저 그려, 표면에 얹은 선·점(깊이가 여유 안)이 표면 위에 남게 한다.
+  - 켠 집합이 없으면 pass도 비교도 없다. gizmo·격자는 지금과 같다.
+- **편집기 쪽.** `SceneViewElements`에 `AddPoint`와 `AddOccluderTriangle`(Foreground를 가리는 삼각형 목록)을 더한다. 셸 장면 서비스가 점을 싣고, 가리는 삼각형이 있으면 `occludesGroup`을 켠 Foreground 집합 하나로 따로 싣는다(보통 gizmo 삼각형은 가리지 않는다). RocksStrata 37.14절 2를 함께 고친다.
+- **시험.** 정점: 세 색이 그대로, 근평면으로 잘린 꼭짓점의 섞인 색. 검증: Normal 수집·World 그룹의 깃발 거절. 화면(형식마다): 앞뒤로 겹친 두 삼각형(40 cm와 1 mm 간격)을 뒤엣것을 나중에 넣어 앞 색이 남음, 깃발이 없으면 나중 색, 깃발이 없으면 pass 0. 장면 X의 편집 run이 켠 쪽, 디버그 run이 끈 대조다. 가리는 구간 기록(집합마다 하나, 정점 상한으로 빠지면 그만큼 짧음, hit proxy 그림에는 없음), 투영마다의 여유, 편집기 목록이 가리는 집합을 따로 만드는 일은 단위 시험이 본다.

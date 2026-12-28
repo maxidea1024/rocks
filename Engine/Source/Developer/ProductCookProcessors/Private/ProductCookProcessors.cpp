@@ -1,11 +1,51 @@
+#include "CookTagDictionary.h"
+
 #include <ProductCookProcessors/ProductCookProcessors.h>
 
 #include <Core/Module/ModuleEntry.h>
 #include <MaterialCook/MaterialCookFormats.h>
+#include <Meta/GeneratedType.h>
+#include <Terrain/Components/TerrainCollisionComponent.generated.h>
+#include <Terrain/Components/TerrainComponent.generated.h>
+#include <WorldIntegration/Components/SplineMeshComponent.generated.h>
 
 // 제품 에셋 쿠킹 처리기 묶음이다(Docs/Design/MeshAnimationAssets 13.1절 1, RocksStrata 39장
 // STD212).
 namespace rocks {
+
+namespace {
+
+// 레벨 처리기에 지형 행 쿠커 둘을 건다(Docs/Design/Terrain 9.7.5절).
+Result<void> AddTerrainLevelCookers(ProductCookProcessors& processors) noexcept {
+    if (auto set = processors.terrainCollision.SetPhysicsSettings(
+            processors.staticMesh.GetPhysicsSettings());
+        !set) {
+        return set;
+    }
+
+    if (auto added = processors.level.AddComponentDataCooker(GeneratedType<TerrainComponent>::Id(),
+                                                             processors.terrainComponents);
+        !added) {
+        return added;
+    }
+
+    return processors.level.AddComponentDataCooker(GeneratedType<TerrainCollisionComponent>::Id(),
+                                                   processors.terrainCollision);
+}
+
+// 레벨 처리기에 메시 컴포넌트의 행 쿠커를 건다(Docs/Design/EngineRuntime 46.6절).
+Result<void> AddMeshLevelCookers(ProductCookProcessors& processors) noexcept {
+    if (auto set = processors.splineMeshCollision.SetPhysicsSettings(
+            processors.staticMesh.GetPhysicsSettings());
+        !set) {
+        return set;
+    }
+
+    return processors.level.AddComponentDataCooker(GeneratedType<SplineMeshComponent>::Id(),
+                                                   processors.splineMeshCollision);
+}
+
+} // namespace
 
 Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& table) noexcept {
     if (state == nullptr) {
@@ -40,6 +80,12 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
         return registered;
     }
 
+    if (auto registered =
+            RegisterSparseVolumeTextureCookProcessor(&processors.sparseVolumeTexture, table);
+        !registered) {
+        return registered;
+    }
+
     if (auto registered = RegisterStaticMeshCookProcessors(&processors.staticMesh, table);
         !registered) {
         return registered;
@@ -62,6 +108,16 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
 
     if (auto registered =
             RegisterAnimationCompositionCookProcessor(&processors.animationComposition, table);
+        !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterAnimationBlendCookProcessor(&processors.animationBlend, table);
+        !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterAnimationGraphCookProcessor(&processors.animationGraph, table);
         !registered) {
         return registered;
     }
@@ -107,7 +163,22 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
         return registered;
     }
 
+    table.SetScriptClassCookSource(&processors.scriptClasses);
     if (auto registered = RegisterLevelCookProcessor(&processors.level, table); !registered) {
+        return registered;
+    }
+
+    if (auto added = AddMeshLevelCookers(processors); !added) {
+        return added;
+    }
+
+    if (auto added = AddTerrainLevelCookers(processors); !added) {
+        return added;
+    }
+
+    if (auto registered =
+            RegisterTerrainGrassTypeCookProcessor(&processors.terrainGrassType, table);
+        !registered) {
         return registered;
     }
 
@@ -121,13 +192,68 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
         return registered;
     }
 
+    if (auto registered = RegisterGameFeatureDataCookProcessor(&processors.gameFeatureData, table);
+        !registered) {
+        return registered;
+    }
+
+    // 배치가 없는 호스트에서는 능력, 능력 효과, 태그 효과 테이블, 능력 입력 표, 연출을 쿠킹하려 할
+    // 때 처리기가 이유를 남긴다.
+    if (processors.layout != nullptr) {
+        auto built = BuildCookTagDictionary(processors.formats.GetAllocator(), *processors.layout,
+                                            processors.tags);
+        if (!built) {
+            return Result<void>::Failure(built.Error());
+        }
+
+        const tags::TagDictionary* const dictionary = built.Value() ? &processors.tags : nullptr;
+        processors.abilityEffect.SetTags(dictionary);
+        processors.tagEffectTable.SetTags(dictionary);
+        processors.abilityDefinition.SetTags(dictionary);
+        processors.abilityInputMap.SetTags(dictionary);
+        processors.abilityKit.SetTags(dictionary);
+        processors.abilityCue.SetTags(dictionary);
+    }
+
+    if (auto registered = RegisterAbilityEffectCookProcessor(&processors.abilityEffect, table);
+        !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterTagEffectTableCookProcessor(&processors.tagEffectTable, table);
+        !registered) {
+        return registered;
+    }
+
+    if (auto registered =
+            RegisterAbilityDefinitionCookProcessor(&processors.abilityDefinition, table);
+        !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterAbilityInputMapCookProcessor(&processors.abilityInputMap, table);
+        !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterAbilityKitCookProcessor(&processors.abilityKit, table);
+        !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterAbilityCueCookProcessor(&processors.abilityCue, table);
+        !registered) {
+        return registered;
+    }
+
     // 레벨 쿠킹이 prefab 배치 기록을 쿠킹 prefab에 맞춘다(처리기 상태 — 등록이 한 번뿐이라 한 번
     // 건다).
     if (auto linked = RegisterPrefabPlacementCooker(processors.level, processors.prefab); !linked) {
         return linked;
     }
 
-    // 머티리얼: 형식 정의 사실(처리기는 프로필 형식을 이 표에서 고른다)과 실행 안 셰이더 묶음 표다.
+    // 머티리얼: 형식 정의 사실(처리기는 프로필 형식을 이 테이블에서 고른다)과 실행 안 셰이더 묶음
+    // 테이블이다.
     if (auto loaded =
             LoadMaterialCookFormats(processors.formats.GetAllocator(), processors.formats);
         !loaded) {
@@ -140,7 +266,35 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
         return registered;
     }
 
-    return RegisterMaterialInstanceCookProcessor(&processors.materialInstance, table);
+    if (auto registered =
+            RegisterMaterialInstanceCookProcessor(&processors.materialInstance, table);
+        !registered) {
+        return registered;
+    }
+
+    if (auto registered =
+            RegisterMaterialFunctionCookProcessor(&processors.materialFunction, table);
+        !registered) {
+        return registered;
+    }
+
+    if (auto registered = table.AddDerivedGenerator(processors.terrainCombination); !registered) {
+        return registered;
+    }
+
+    if (auto registered = table.AddDerivedGenerator(processors.terrainLayerPreview); !registered) {
+        return registered;
+    }
+
+    return table.AddDerivedGenerator(processors.terrainPolyte,
+                                     &TerrainPolyteGenerator::IsCookedFor);
+}
+
+void SetProductScriptClassCookSource(ProductCookProcessors& processors,
+                                     const ScriptClassCookSource* source) noexcept {
+    processors.scriptClasses.Set(source);
+    processors.level.SetScriptClassCookSource(source);
+    processors.prefab.SetScriptClassCookSource(source);
 }
 
 } // namespace rocks

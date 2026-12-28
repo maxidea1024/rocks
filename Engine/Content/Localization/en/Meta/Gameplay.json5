@@ -52,6 +52,10 @@
       "source": "Player",
       "context": "rocks::Player DisplayName"
     },
+    "05e9af8b-9341-eb62-03c4-e867ef1e3867": {
+      "source": "Pawn Component",
+      "context": "rocks::PawnComponent DisplayName"
+    },
     "075f5bad-27eb-33b8-efd6-8cea7ff99d63": {
       "source": "Move to Goal Clamped to Navigation",
       "context": "rocks::PathFollowingComponent::moveToGoalClampedToNavigation_ DisplayName"
@@ -104,6 +108,10 @@
       "source": "Multiplier of the avoidance sampling range.",
       "context": "rocks::CrowdFollowingComponent::avoidanceRangeMultiplier_ Help"
     },
+    "0fc8cfef-57e5-7bdb-b317-cc59b4c15bb8": {
+      "source": "Click Trace Channel",
+      "context": "rocks::PlayerController::clickTraceChannel DisplayName"
+    },
     "10184f39-03fd-36c9-90e2-c4eb8e8c22c1": {
       "source": "Agent half height multiplier of the reach tests.",
       "context": "rocks::PathFollowingComponent::minAgentHalfHeightPct_ Help"
@@ -127,6 +135,10 @@
     "120debbd-4a12-6f1f-f7c2-6d7a9f5ac105": {
       "source": "Agent radius multiplier of the precise reach test.",
       "context": "rocks::PathFollowingComponent::minAgentRadiusPct_ Help"
+    },
+    "126134a9-232d-839f-a44a-070b46f7fea2": {
+      "source": "Sends pointer pressed and released events to what is under the mouse cursor.",
+      "context": "rocks::PlayerController::enableClickEvents Help"
     },
     "12b9456a-df47-82d3-bc9b-9df67ae5079b": {
       "source": "X",
@@ -159,6 +171,10 @@
     "1799d1e4-8421-b049-555d-ad3da7248678": {
       "source": "Game State",
       "context": "rocks::GameState DisplayName"
+    },
+    "17fe4230-54e2-1ec7-ee91-6e1db40130c4": {
+      "source": "Sends pointer entered and left events for what is under the mouse cursor.",
+      "context": "rocks::PlayerController::enableMouseOverEvents Help"
     },
     "1811758c-055f-7cde-b719-dbadddcdd630": {
       "source": "Can Walk",
@@ -288,6 +304,10 @@
       "source": "Stop Ai Logic on Unpossess",
       "context": "rocks::AiController::stopAiLogicOnUnpossess_ DisplayName"
     },
+    "2b0de8e3-365a-e023-f322-f5486333274c": {
+      "source": "Sends pointer pressed and released events to what a finger touches in the world.",
+      "context": "rocks::PlayerController::enableTouchEvents Help"
+    },
     "2bb4a7c8-eefa-ddd8-48fb-c0f5e25cb4d2": {
       "source": "Local Player",
       "context": "rocks::LocalPlayer DisplayName"
@@ -307,10 +327,6 @@
     "2d69403b-f273-89f8-db9b-58d1a6be2bea": {
       "source": "Auto Manage Active Camera Target",
       "context": "rocks::PlayerController::autoManageActiveCameraTarget_ DisplayName"
-    },
-    "2d782373-018e-3fc2-0e23-1cb8baa0ea99": {
-      "source": "Camera Shake",
-      "context": "Category Camera Shake"
     },
     "2ecb1537-94d3-c2e8-1378-fd52eeb7f0d2": {
       "source": "Camera Shake Play Space",
@@ -604,6 +620,14 @@
       "source": "Amplitude",
       "context": "rocks::CameraShakeOscillator::amplitude DisplayName"
     },
+    "58672012-ffd4-8cf4-00a5-751188ded0af": {
+      "source": "Sends pointer entered and left events while a finger moves over the world.",
+      "context": "rocks::PlayerController::enableTouchOverEvents Help"
+    },
+    "58f2273c-4066-5779-8585-b4d11dbd0cc4": {
+      "source": "Trace channel that finds what the pointer is over.",
+      "context": "rocks::PlayerController::clickTraceChannel Help"
+    },
     "590abccb-05d0-a294-aae2-fac7c3051af0": {
       "source": "Rotation Frequency Multiplier",
       "context": "rocks::CameraShakePatternSettings::rotationFrequencyMultiplier DisplayName"
@@ -888,6 +912,10 @@
       "source": "Use Rvo Avoidance",
       "context": "rocks::CharacterMovementSettings::useRvoAvoidance DisplayName"
     },
+    "884522fd-f9bb-986c-2639-43b06486d34f": {
+      "source": "Player State Component",
+      "context": "rocks::PlayerStateComponent DisplayName"
+    },
     "89af9585-a25a-280c-0fa7-d5809bc458a9": {
       "source": "Can Swim",
       "context": "rocks::CharacterMovementSettings::canSwim DisplayName"
@@ -895,6 +923,10 @@
     "8a6aa8ed-2e11-5374-5566-096976b68169": {
       "source": "Max Custom Movement Speed",
       "context": "rocks::CharacterMovementSettings::maxCustomMovementSpeed DisplayName"
+    },
+    "8a82c741-e43c-9baa-4653-000a442f0dc6": {
+      "source": "Pointer",
+      "context": "Category Pointer"
     },
     "8a917ee2-45c7-cd95-4579-fbeb94a9719a": {
       "source": "Use Block Detection",
@@ -943,6 +975,10 @@
     "90ec9190-b0d4-cdf2-d0eb-329c375dea93": {
       "source": "Braking Deceleration Swimming",
       "context": "rocks::CharacterMovementSettings::brakingDecelerationSwimming DisplayName"
+    },
+    "91d15bc8-385c-5cbc-2f3a-863c43da2517": {
+      "source": "Hit Result Trace Distance",
+      "context": "rocks::PlayerController::hitResultTraceDistance DisplayName"
     },
     "91e25194-b677-5c31-d943-feabe366a31c": {
       "source": "Audio Fade Changed",
@@ -1060,6 +1096,10 @@
       "source": "Replan on Resume",
       "context": "rocks::CrowdFollowingComponent::replanOnResume_ DisplayName"
     },
+    "a7155721-6ca8-3e20-34b2-9e7d5300b75e": {
+      "source": "Click Keys",
+      "context": "rocks::PlayerController::clickKeys DisplayName"
+    },
     "a74f9e2c-ea0a-bc48-ac15-e11a426f11cb": {
       "source": "Initial Offset",
       "context": "rocks::CameraShakeOscillator::initialOffset DisplayName"
@@ -1071,6 +1111,10 @@
     "a83abaa9-19e2-5e8d-df0d-955a5647f6fb": {
       "source": "Perch Additional Height",
       "context": "rocks::CharacterMovementSettings::perchAdditionalHeight DisplayName"
+    },
+    "aa4d7655-aabc-ea9a-320f-7ebc7c79f85d": {
+      "source": "Enable Touch Events",
+      "context": "rocks::PlayerController::enableTouchEvents DisplayName"
     },
     "ab67dc05-1112-65d7-15f4-39b3d7298f21": {
       "source": "Value",
@@ -1144,6 +1188,10 @@
       "source": "Distance (cm) of the visibility path optimization.",
       "context": "rocks::CrowdFollowingComponent::pathOptimizationRange_ Help"
     },
+    "b703f142-fde8-8630-6fb7-be14351b82b7": {
+      "source": "Game Framework Component",
+      "context": "rocks::GameFrameworkComponent DisplayName"
+    },
     "b98bf3fb-58c1-1bcf-2de1-34d1e8735b57": {
       "source": "View Roll Min",
       "context": "rocks::CameraDirector::viewRollMin_ DisplayName"
@@ -1167,6 +1215,10 @@
     "bc97dd41-6747-52d3-80d4-133efb869365": {
       "source": "Roll",
       "context": "rocks::CameraShakePatternSettings::roll DisplayName"
+    },
+    "bcf82904-8cdc-8ed6-fd96-77e483a47535": {
+      "source": "How far from the camera the pointer reaches.",
+      "context": "rocks::PlayerController::hitResultTraceDistance Help"
     },
     "bd64e219-b62e-9431-8ebe-8e3806d56b1f": {
       "source": "Sets the class to use for local players, which can be overridden to store game-specific information for a local player. Type tool name or TypeId.",
@@ -1231,6 +1283,10 @@
     "c48d2d4c-7b9f-2d06-1f95-8de33e66f154": {
       "source": "Initial Push Force Factor",
       "context": "rocks::CharacterMovementSettings::initialPushForceFactor DisplayName"
+    },
+    "c495d713-5a9c-2692-cfec-050b7c0226a3": {
+      "source": "Enable Mouse Over Events",
+      "context": "rocks::PlayerController::enableMouseOverEvents DisplayName"
     },
     "c4c36d74-4963-41cc-573d-383d51518de1": {
       "source": "Frequency multiplier for all rotation oscillators.",
@@ -1312,6 +1368,10 @@
       "source": "Field of view oscillation (degrees).",
       "context": "rocks::CameraShakePatternSettings::fov Help"
     },
+    "ce9356e4-e174-13ba-99e8-f4a1c9e7882e": {
+      "source": "Enable Touch Over Events",
+      "context": "rocks::PlayerController::enableTouchOverEvents DisplayName"
+    },
     "cf180991-39d0-f27f-f61d-1ede2c13d47c": {
       "source": "Default Fov",
       "context": "rocks::CameraDirector::defaultFov_ DisplayName"
@@ -1371,6 +1431,10 @@
     "d6a41030-d088-6317-89c2-50d368106ad0": {
       "source": "Duration in seconds. Zero or less plays until stopped.",
       "context": "rocks::CameraShakePatternSettings::duration Help"
+    },
+    "d6af534d-ce9a-015c-8f33-a1b3a09633d8": {
+      "source": "Game State Component",
+      "context": "rocks::GameStateComponent DisplayName"
     },
     "d81f8ece-36a8-2a42-6122-603de1268c86": {
       "source": "Radius (cm) that gathers neighbors and walls.",
@@ -1452,6 +1516,10 @@
       "source": "Move to the goal actor itself on the last path segment.",
       "context": "rocks::PathFollowingComponent::moveToGoalOnLastSegment_ Help"
     },
+    "e692e97f-e790-51df-e8f2-fa22e353cf3d": {
+      "source": "Controller Component",
+      "context": "rocks::ControllerComponent DisplayName"
+    },
     "e6a564e7-172a-781a-ec2a-0c6fa2c01ff4": {
       "source": "Camera Local",
       "context": "rocks::CameraShakePlaySpace::CameraLocal DisplayName"
@@ -1467,6 +1535,10 @@
     "e76773bc-2195-decb-fe48-cdbabcb9d9b4": {
       "source": "Default Classes",
       "context": "Category Default Classes"
+    },
+    "e80f037f-ea3e-157b-68ea-cc00c17c6111": {
+      "source": "Enable Click Events",
+      "context": "rocks::PlayerController::enableClickEvents DisplayName"
     },
     "e828b3ac-d7b6-8643-b375-087fddecb272": {
       "source": "Aborted",
@@ -1531,6 +1603,10 @@
     "f128da14-b829-f9e8-3197-4d6a1f87f686": {
       "source": "Weight of the separation steering.",
       "context": "rocks::CrowdFollowingComponent::separationWeight_ Help"
+    },
+    "f13492e0-e8ed-1beb-3050-113469ce0545": {
+      "source": "Keys that click what is under the cursor. Empty uses the left mouse button.",
+      "context": "rocks::PlayerController::clickKeys Help"
     },
     "f26f6503-6f89-d8e4-3d92-6f56fa2d5bdc": {
       "source": "Obstacle Avoidance",

@@ -10,6 +10,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Localization/Loc.h>
 #include <ToolElements/Docking/DockManager.h>
+#include <ToolElements/Docking/DockWindowController.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiCore/Styles/CoreIcons.h>
 
@@ -26,6 +27,8 @@ constexpr StringView AssetEditorToolBarSuffix = ".ToolBar";
 constexpr StringView AssetEditorMenuSeparator = ".";
 // 편집기 배치 파일 이름 앞부분이다(`AssetEditor-<name>` — MaterialEditor 5.7절 ME1b3 세부 9).
 constexpr StringView AssetEditorLayoutPrefix = "AssetEditor-";
+// 배치를 따로 저장하는 창(AssetEditorContent::layoutVariant)의 이름 앞에 온다.
+constexpr StringView AssetEditorLayoutVariantMark = "-";
 static_assert(AssetEditorLayoutPrefix.ByteCount() + AssetEditorNameMaxBytes <= MaxLayoutNameBytes,
               "the asset editor layout name must fit the layout file name limit");
 constexpr StringView AssetEditorSaveEntry = "Save";
@@ -304,14 +307,49 @@ Result<void> ShellAssetEditors::EnsureEditorMenus(StringView name, TypeId type) 
     return Result<void>::Success();
 }
 
+Result<void> ShellAssetEditors::RememberTabs(Entry& entry) noexcept {
+    const ui::DockManager& docks = *entry.content.docks;
+    for (usize index = 0; index < docks.RegisteredCount(); ++index) {
+        auto info = docks.TabInfo(index);
+        if (!info) {
+            return Result<void>::Failure(info.Error());
+        }
+
+        bool known = false;
+        for (const String& tab : entry.tabs) {
+            known = known || tab.View() == info.Value().id;
+        }
+
+        if (known) {
+            continue;
+        }
+
+        String id(allocator_);
+        auto added = id.TryAssign(info.Value().id);
+        if (added) {
+            added = entry.tabs.TryPushBack(Move(id));
+        }
+
+        if (!added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> ShellAssetEditors::FillTabs(ui::MenuBuilder& menu,
                                          const MenuFillContext& context) noexcept {
     // 독 영역이 있고 내용을 놓지 않은 창만 탭 묶음이 있다(기본 공장 창·닫히는 창은 비어 사라진다 —
     // 놓은 내용의 탭 생성기를 부르지 않는다, AssetEditorContent 계약).
     const AssetEditorMenuContext* editor = context.Find<AssetEditorMenuContext>();
-    const Entry* entry = editor != nullptr ? FindEntry(editor->asset) : nullptr;
-    if (entry == nullptr || entry->content.docks == nullptr) {
+    Entry* entry = editor != nullptr ? FindEntry(editor->asset) : nullptr;
+    if (entry == nullptr || !entry->content.docks) {
         return Result<void>::Success();
+    }
+
+    if (auto remembered = RememberTabs(*entry); !remembered) {
+        return remembered;
     }
 
     // 항목을 먼저 모은다(중간에 실패하면 이 묶음에 아무것도 더하지 않는다).
@@ -321,16 +359,16 @@ Result<void> ShellAssetEditors::FillTabs(ui::MenuBuilder& menu,
     };
 
     Array<TabItem> items(allocator_);
-    ui::DockManager& docks = *entry->content.docks;
     ShellAssetEditors* self = this;
     const AssetId asset = entry->id;
-    for (usize index = 0; index < docks.RegisteredCount(); ++index) {
-        auto info = docks.TabInfo(index);
-        if (!info) {
-            return Result<void>::Failure(info.Error());
-        }
-
-        if (!info.Value().listed) {
+    for (const String& tab : entry->tabs) {
+        // 창 밖에 띄운 탭은 그 창의 영역에 등록돼 있다.
+        const ui::DockManager* area = services_.docks != nullptr && entry->window != nullptr
+                                          ? services_.docks->FindTabArea(*entry->window, tab.View())
+                                          : entry->content.docks.Get();
+        const Optional<ui::DockTabInfo> info =
+            area != nullptr ? area->FindTabInfo(tab.View()) : Optional<ui::DockTabInfo>();
+        if (!info.HasValue() || !info.Value().listed) {
             continue;
         }
 
@@ -377,11 +415,11 @@ void ShellAssetEditors::OpenEditorTab(AssetId asset, StringView tab) noexcept {
     // 창이 닫히는 중이거나 내용을 놓았으면 아무것도 하지 않는다(놓은 내용의 탭 생성기를 부르지
     // 않는다).
     const Entry* entry = FindEntry(asset);
-    if (entry == nullptr || entry->content.docks == nullptr) {
+    if (entry == nullptr || !entry->content.docks) {
         return;
     }
 
-    if (auto opened = entry->content.docks->OpenTab(tab); !opened) {
+    if (auto opened = entry->content.docks->InvokeTab(tab); !opened) {
         Log::Warning(LogEditorFramework,
                      "The asset editor tab '{Tab}' could not be opened ({Error})", tab,
                      ErrorCodeName(opened.Error()));
@@ -390,8 +428,7 @@ void ShellAssetEditors::OpenEditorTab(AssetId asset, StringView tab) noexcept {
 
 LayoutFile* ShellAssetEditors::LayoutOf(Entry& entry) noexcept {
     // 배치 파일이 꺼졌거나 독 영역이 없거나(기본 공장) 등록 편집기가 아니면 없다.
-    if (layoutDirectory_.IsEmpty() || entry.content.docks == nullptr ||
-        entry.editorType == TypeId{}) {
+    if (layoutDirectory_.IsEmpty() || !entry.content.docks || entry.editorType == TypeId{}) {
         return nullptr;
     }
 
@@ -407,8 +444,11 @@ LayoutFile* ShellAssetEditors::LayoutOf(Entry& entry) noexcept {
         return nullptr;
     }
 
-    if (menus->layout) {
-        return menus->layout.Get();
+    const StringView variant = entry.content.layoutVariant;
+    for (UniquePtr<EditorLayout>& layout : menus->layouts) {
+        if (layout->variant.View() == variant) {
+            return layout->file.Get();
+        }
     }
 
     // 판은 등록에서 읽는다 — 등록이 이미 빠졌으면 판을 모르므로 파일을 만들지 않는다(판 0으로 쓰지
@@ -421,29 +461,38 @@ LayoutFile* ShellAssetEditors::LayoutOf(Entry& entry) noexcept {
     }
 
     const uint32 version = extensions_.AssetEditorLayoutVersion(entry.editorType);
-    Result<void> named = menus->layoutName.TryAssign(AssetEditorLayoutPrefix);
-    if (named) {
-        named = menus->layoutName.TryAppend(entry.editorName.View());
+    auto layout = UniquePtr<EditorLayout>::TryMake(allocator_, allocator_);
+    Result<void> ready =
+        layout ? layout.Value()->variant.TryAssign(variant) : Result<void>::Failure(layout.Error());
+    const StringView parts[] = {AssetEditorLayoutPrefix, entry.editorName.View(),
+                                variant.IsEmpty() ? StringView() : AssetEditorLayoutVariantMark,
+                                variant};
+    for (usize at = 0; ready && at < 4; ++at) {
+        ready = layout.Value()->fileName.TryAppend(parts[at]);
     }
 
-    if (!named) {
-        Log::Warning(LogEditorFramework,
-                     "The asset editor '{Editor}' layout file could not be named ({Error})",
-                     entry.editorName.View(), ErrorCodeName(named.Error()));
-        return nullptr;
+    if (ready) {
+        auto file = UniquePtr<LayoutFile>::TryMake(allocator_, allocator_, layoutDirectory_.View(),
+                                                   layout.Value()->fileName.View(), version);
+        if (file) {
+            layout.Value()->file = Move(file.Value());
+        } else {
+            ready = Result<void>::Failure(file.Error());
+        }
     }
 
-    auto made = UniquePtr<LayoutFile>::TryMake(allocator_, allocator_, layoutDirectory_.View(),
-                                               menus->layoutName.View(), version);
-    if (!made) {
+    if (ready) {
+        ready = menus->layouts.TryPushBack(Move(layout.Value()));
+    }
+
+    if (!ready) {
         Log::Warning(LogEditorFramework,
                      "The asset editor '{Editor}' layout file could not be made ({Error})",
-                     entry.editorName.View(), ErrorCodeName(made.Error()));
+                     entry.editorName.View(), ErrorCodeName(ready.Error()));
         return nullptr;
     }
 
-    menus->layout = Move(made.Value());
-    return menus->layout.Get();
+    return menus->layouts[menus->layouts.Size() - 1]->file.Get();
 }
 
 void ShellAssetEditors::RestoreLayout(Entry& entry) noexcept {

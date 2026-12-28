@@ -1,3 +1,4 @@
+#include <MaterialCompiler/MaterialCustomOutputs.h>
 #include <MaterialCompiler/MaterialSourceWriter.h>
 #include <MaterialSchema/MaterialContextValue.h>
 #include <MaterialSchema/Nodes/Outputs/NeuralNetworkOutputProperties.generated.h>
@@ -65,8 +66,8 @@ bool CustomUses(const MaterialTranslation& out, StringView name) noexcept {
 }
 
 bool CustomListed(const MaterialTranslation& out, StringView name) noexcept {
-    for (StringView item : out.customOutputs) {
-        if (item == name) {
+    for (const IrCustomOutput& item : out.module.CustomOutputs()) {
+        if (item.name == name) {
             return true;
         }
     }
@@ -84,6 +85,17 @@ bool CustomGenerate(GraphFixture& fixture, const MaterialTraitsDesc& traits,
 }
 
 } // namespace
+
+// 결과 노드 없이도 결과가 되는 노드인지다(편집기의 정리가 남길 노드를 고른다).
+TEST(MaterialCustomOutput_KnowsItsNodes) {
+    CHECK(IsMaterialCustomOutputNode("Material.TangentOutput"));
+    CHECK(IsMaterialCustomOutputNode("Material.NeuralNetworkInput"));
+    // 아직 번역하지 않는 출력도 뿌리 노드다.
+    CHECK(IsMaterialCustomOutputNode("Material.MaterialCacheOutput"));
+    CHECK(!IsMaterialCustomOutputNode("Material.Constant"));
+    CHECK(!IsMaterialCustomOutputNode(MaterialOutputNodeTypeName));
+    CHECK(!IsMaterialCustomOutputNode(""));
+}
 
 // BentNormal: 연결된 입력이 float4로 맞춘 결과이고, 출력 수·존재 정의와 함수가 생긴다.
 TEST(MaterialCustomOutput_BentNormal) {

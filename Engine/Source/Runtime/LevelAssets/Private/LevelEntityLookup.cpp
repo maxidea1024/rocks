@@ -1,6 +1,7 @@
 #include <LevelAssets/LevelEntityLookup.h>
 
 #include <Core/Algorithms.h>
+#include <Core/Move.h>
 #include <Core/Text/StringView.h>
 #include <Object/ObjectAccessContext.h>
 #include <Object/ObjectRegistry.h>
@@ -15,6 +16,20 @@ namespace {
 
 bool LevelEntityLookupLess(const LevelEntityActor& left, const LevelEntityActor& right) noexcept {
     return GuidLess(left.entity, right.entity);
+}
+
+// node가 Actor면 그 entityGuid를 out에 두고 참이다. Actor가 아니면 거짓이다. 오류: 접근 오류.
+Result<bool> ReadLevelEntityActor(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                  ObjectHandle node, Guid& out) noexcept {
+    auto borrowed = registry.Resolve<Actor>(access, node);
+    auto actor = borrowed ? borrowed.Value().Get() : Result<Actor*>::Failure(borrowed.Error());
+    if (actor) {
+        out = actor.Value()->GetEntityGuid();
+        return Result<bool>::Success(true);
+    }
+
+    return actor.Error() == ErrorCode::TypeMismatch ? Result<bool>::Success(false)
+                                                    : Result<bool>::Failure(actor.Error());
 }
 
 } // namespace
@@ -94,6 +109,57 @@ ObjectHandle FindLevelEntityNode(ObjectRegistry& registry, const ObjectAccessCon
     }
 
     return current;
+}
+
+Result<EntityRef> MakeLevelEntityRef(Allocator& allocator, ObjectRegistry& registry,
+                                     const ObjectAccessContext& access,
+                                     ObjectHandle node) noexcept {
+    using RefResult = Result<EntityRef>;
+    EntityRef ref(allocator);
+    ObjectHandle names[World::MaxEntityRefDepth];
+    usize depth = 0;
+    ObjectHandle current = node;
+    for (;;) {
+        auto found = ReadLevelEntityActor(registry, access, current, ref.entity);
+        if (!found) {
+            return RefResult::Failure(found.Error());
+        }
+
+        if (found.Value()) {
+            break;
+        }
+
+        if (depth == World::MaxEntityRefDepth) {
+            return RefResult::Failure(ErrorCode::InvalidArgument);
+        }
+
+        names[depth++] = current;
+        auto outer = registry.GetOuter(access, current);
+        if (!outer) {
+            return RefResult::Failure(outer.Error());
+        }
+
+        if (outer.Value().IsNull()) {
+            return RefResult::Failure(ErrorCode::InvalidArgument);
+        }
+
+        current = outer.Value();
+    }
+
+    for (usize index = depth; index > 0; --index) {
+        if (index != depth) {
+            if (auto dot = ref.subPath.TryAppend(World::EntityRefPathSeparator); !dot) {
+                return RefResult::Failure(dot.Error());
+            }
+        }
+
+        // GetName은 out 뒤에 붙인다.
+        if (auto named = registry.GetName(access, names[index - 1], ref.subPath); !named) {
+            return RefResult::Failure(named.Error());
+        }
+    }
+
+    return RefResult::Success(Move(ref));
 }
 
 } // namespace rocks

@@ -94,6 +94,18 @@ double Chan(double roughness, double nv, double nl, double vh, double nh) noexce
     return (rough + (smooth - rough) * blend + retro) / Pi;
 }
 
+// 거친 확산(EON 2025, 거칠기 × 0.4)이다.
+double RoughDiffuse(double albedo, double roughness, double nv, double nl, double vh) noexcept {
+    const double r = roughness * 0.4;
+    const double rho = albedo * (1.0 + 0.189468 * (1.0 - albedo) * r);
+    const double s = 2.0 * vh * vh - 1.0 - nv * nl;
+    const double shaping = fmax(s / fmax(1.0e-6, fmax(nv, nl)), s);
+    const double normalization = 1.0 - r * (1.0 - 1.0 / (1.5 - 2.0 / (3.0 * Pi)));
+    const double single = normalization * (1.0 + r * shaping);
+    const double multiple = 1.0 - normalization * (1.0 + r * 0.262048 * (1.0 - nv));
+    return rho * (single + rho * multiple) / Pi;
+}
+
 double FresnelDielectric(double eta, double c) noexcept {
     const double g2 = eta * eta - 1.0 + c * c;
     if (g2 < 0.0) {
@@ -293,6 +305,27 @@ void RunTermProbes(ProbeContext& context) noexcept {
                         e.value[2] = albedo * Chan(roughness, v.z, l.z, Dot(v, h), h.z);
                         e.value[3] = fmin(fmax((nl + mu) / (1.0 + mu), 0.0), 1.0) / (1.0 + mu);
                     });
+
+    // 거친 확산의 세 알베도와 거칠기 0(Lambert)이다.
+    ProbeRequest rough = MakeProbeRequest(ProbeDiffuse, 1, Width, Height);
+    Tolerance roughTolerance;
+    for (uint32 k = 0; k < 4; ++k) {
+        roughTolerance.relative[k] = 2.0e-5;
+        roughTolerance.absolute[k] = 1.0e-7;
+    }
+
+    CheckFloatProbe(context, "DiffuseTerms.Rough", rough, roughTolerance,
+                    [](uint32 c, const float*, ProbeExpectation& e) {
+                        const double roughness = ProbeRoughness(c, 0);
+                        const Double3 l = UpperDirection(c, 2);
+                        const Double3 v = UpperDirection(c, 5);
+                        const double vh = Dot(v, Normalize(Add(l, v)));
+                        const double albedo = ProbeUnit(c, 8, 0);
+                        e.value[0] = RoughDiffuse(albedo, roughness, v.z, l.z, vh);
+                        e.value[1] = RoughDiffuse(0.5, roughness, v.z, l.z, vh);
+                        e.value[2] = RoughDiffuse(1.0, roughness, v.z, l.z, vh);
+                        e.value[3] = albedo / Pi;
+                    });
 }
 
 void RunIntegralProbes(ProbeContext& context) noexcept {
@@ -350,6 +383,7 @@ void RunIntegralProbes(ProbeContext& context) noexcept {
     double worstLambert = 0.0;
     double maxBurley = 0.0;
     double maxChan = 0.0;
+    double worstRough = 0.0;
     double worstSpecularReference = 0.0;
     bool ran = true;
     for (const double view : views) {
@@ -371,6 +405,8 @@ void RunIntegralProbes(ProbeContext& context) noexcept {
             const Double3 v{sqrt(fmax(1.0 - view * view, 0.0)), 0.0, view};
             double sums[4] = {};
             double reference = 0.0;
+            // GPU 값은 위 DiffuseTerms.Rough가 이 식과 대조했다.
+            double rough = 0.0;
             for (uint32 row = 0; row < FurnaceRows; ++row) {
                 for (uint32 x = 0; x < FurnaceWidth; ++x) {
                     double solidAngle;
@@ -383,6 +419,7 @@ void RunIntegralProbes(ProbeContext& context) noexcept {
                     const Double3 h = Normalize(Add(l, v));
                     reference +=
                         Ggx(alpha, h.z) * VisibilityJoint(alpha, v.z, l.z) * l.z * solidAngle;
+                    rough += RoughDiffuse(1.0, roughness, v.z, l.z, Dot(v, h)) * l.z * solidAngle;
                 }
             }
 
@@ -392,6 +429,7 @@ void RunIntegralProbes(ProbeContext& context) noexcept {
             maxBurley = fmax(maxBurley, sums[1]);
             maxChan = fmax(maxChan, sums[2]);
             worstLambert = fmax(worstLambert, fabs(sums[3] - 1.0));
+            worstRough = fmax(worstRough, fabs(rough - 1.0));
         }
     }
 
@@ -400,14 +438,14 @@ void RunIntegralProbes(ProbeContext& context) noexcept {
         snprintf(detail, sizeof(detail),
                  "9 views x roughness: max specular albedo %.4f (<= 1 + %.2f), specular vs double "
                  "integral %.4f, Lambert "
-                 "|E - 1| %.4f, max Burley %.4f, max Chan %.4f",
-                 maxSpecular, IntegralTolerance, worstSpecularReference, worstLambert, maxBurley,
-                 maxChan);
+                 "|E - 1| %.4f, rough diffuse |E - 1| %.4f, max Burley %.4f, max Chan %.4f",
+                 maxSpecular, IntegralTolerance, worstSpecularReference, worstLambert, worstRough,
+                 maxBurley, maxChan);
         ReportProbe(context, "ShadingKernels.WhiteFurnace",
                     maxSpecular <= 1.0 + IntegralTolerance &&
                         worstSpecularReference <= IntegralTolerance &&
-                        worstLambert <= IntegralTolerance && maxBurley <= 1.0 + IntegralTolerance &&
-                        maxChan <= 1.0 + ChanEnergyExcess,
+                        worstLambert <= IntegralTolerance && worstRough <= IntegralTolerance &&
+                        maxBurley <= 1.0 + IntegralTolerance && maxChan <= 1.0 + ChanEnergyExcess,
                     detail);
     }
 }

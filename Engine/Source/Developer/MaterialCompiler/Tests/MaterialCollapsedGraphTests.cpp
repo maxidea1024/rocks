@@ -1,5 +1,7 @@
+#include "MaterialCollapsedGraphFixture.h"
 #include "MaterialFunctionFixture.h"
 
+#include <Base/InitializerList.h>
 #include <NodeGraph/NodeTypeRegistry.h>
 
 // 하위 그래프(Graph.Collapsed — UE Composite) 평탄화 시험이다(Docs/Design/MaterialSystem 6.12절
@@ -11,6 +13,7 @@ namespace material_collapsed_graph_tests_file {
 
 using namespace material_graph_fixture;
 using namespace material_function_fixture;
+using namespace material_collapsed_fixture;
 
 namespace {
 
@@ -20,67 +23,10 @@ constexpr Guid InnerGraphId{CollapsedIdHigh, 2};
 constexpr Guid FunctionAsset{CollapsedIdHigh, 3};
 constexpr Guid FunctionInputId{CollapsedIdHigh, 4};
 constexpr Guid FunctionOutputId{CollapsedIdHigh, 5};
-constexpr StringView InKey = "In";
-constexpr StringView OutKey = "Out";
 constexpr float Half = 0.5f;
 constexpr float Two = 2.0f;
 constexpr float Quarter = 0.25f;
 constexpr float ThreeQuarters = 0.75f;
-
-// 접힌 노드 하나와 그 하위 그래프(입력 In·출력 Out 경계)를 만든다. parent는 접힌 노드가 들어갈
-// 그래프 번호다. 하위 그래프 번호는 graphIndex에, 경계 노드는 input·output에 돌려준다.
-struct Collapsed {
-    Guid node{};
-    usize graphIndex = 0;
-    Guid input{};
-    Guid output{};
-};
-
-Guid AddNodeTo(GraphFixture& fixture, usize graphIndex, StringView type,
-               const Array<uint8>& properties) noexcept {
-    const Guid id{NodeIdHigh, ++fixture.nextId};
-    nodegraph::GraphNode node(fixture.env.allocator);
-    node.id = id;
-    node.type = fixture.env.Intern(type);
-    node.typeSchemaVersion = 1;
-    fixture.ready = node.properties.bytes.TryAppend(properties.View()).IsOk() &&
-                    fixture.document.graphs[graphIndex].nodes.TryPushBack(Move(node)).IsOk() &&
-                    fixture.ready;
-    return id;
-}
-
-void ConnectIn(GraphFixture& fixture, usize graphIndex, Guid from, StringView fromPin, Guid to,
-               StringView toPin) noexcept {
-    nodegraph::GraphEdge edge;
-    edge.fromNode = from;
-    edge.fromPin = fixture.env.Intern(fromPin);
-    edge.toNode = to;
-    edge.toPin = fixture.env.Intern(toPin);
-    fixture.ready =
-        fixture.document.graphs[graphIndex].edges.TryPushBack(edge).IsOk() && fixture.ready;
-}
-
-Collapsed AddCollapsed(GraphFixture& fixture, usize parent, Guid graphId) noexcept {
-    Collapsed made;
-    made.node = AddNodeTo(fixture, parent, nodegraph::CollapsedNodeTypeName,
-                          Array<uint8>(fixture.env.allocator));
-    nodegraph::Graph sub(fixture.env.allocator);
-    sub.id = graphId;
-    sub.role = nodegraph::GraphRole::Collapsed;
-    sub.ownerNode = made.node;
-    nodegraph::GraphBoundaryPin in;
-    in.key = fixture.env.Intern(InKey);
-    nodegraph::GraphBoundaryPin out;
-    out.key = fixture.env.Intern(OutKey);
-    fixture.ready = sub.inputs.TryPushBack(in).IsOk() && sub.outputs.TryPushBack(out).IsOk() &&
-                    fixture.document.graphs.TryPushBack(Move(sub)).IsOk() && fixture.ready;
-    made.graphIndex = fixture.document.graphs.Size() - 1;
-    made.input = AddNodeTo(fixture, made.graphIndex, nodegraph::GraphInputNodeTypeName,
-                           Array<uint8>(fixture.env.allocator));
-    made.output = AddNodeTo(fixture, made.graphIndex, nodegraph::GraphOutputNodeTypeName,
-                            Array<uint8>(fixture.env.allocator));
-    return made;
-}
 
 // 상수 노드를 index 그래프에 만든다.
 Guid ConstantIn(GraphFixture& fixture, usize graphIndex, float value) noexcept {
@@ -141,6 +87,74 @@ TEST(MaterialCollapsed_PassThroughAndUnconnected) {
         MultiplyByTwo(main, collapsed);
         EmitEmissive(main, collapsed.node, OutKey);
         CHECK(Translate(main) == 0.0f);
+    }
+}
+
+// 노드 미리보기(MaterialEditor 12.5b절 MED42): 하위 그래프 안의 노드도 본다. 접힌 노드 자신은
+// 펼치면 사라지므로 보일 출력이 없다고 진단한다.
+TEST(MaterialCollapsed_PreviewsNodeInside) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    GraphFixture main(env);
+    const Collapsed collapsed = AddCollapsed(main, 0, OuterGraphId);
+    const Guid multiply =
+        AddNodeTo(main, collapsed.graphIndex, "Material.Multiply", Array<uint8>(env.allocator));
+    const Guid two = ConstantIn(main, collapsed.graphIndex, Two);
+    ConnectIn(main, collapsed.graphIndex, collapsed.input, InKey, multiply, "A");
+    ConnectIn(main, collapsed.graphIndex, two, "Result", multiply, "B");
+    ConnectIn(main, collapsed.graphIndex, multiply, "Result", collapsed.output, OutKey);
+    main.Connect(AddConstant(main, Quarter), "Result", collapsed.node, InKey);
+    REQUIRE(main.ready);
+    const MaterialTraitsDesc traits = Traits(BlendMode::Opaque, MaterialDomain::UserInterface);
+    MaterialTranslationInput input{main.document, env.catalog, env.names, traits, TestAssetId, {}};
+    for (const Guid node : {multiply, two}) {
+        input.previewNode = node;
+        MaterialTranslation out(env.allocator);
+        REQUIRE(TranslateMaterial(env.allocator, input, out));
+        REQUIRE(out.succeeded);
+        CHECK(out.previewComponents == 1);
+        CHECK(EmissiveConstant(out) == (node == multiply ? Quarter * Two : Two));
+    }
+
+    input.previewNode = collapsed.node;
+    MaterialTranslation itself(env.allocator);
+    REQUIRE(TranslateMaterial(env.allocator, input, itself));
+    CHECK(!itself.succeeded);
+    CHECK(HasMessage(itself, "The node has no output to show"));
+}
+
+// 펼치지 못한 하위 그래프(비활성)는 그 안의 노드나 그것에 기대는 노드의 그림만 막는다. 닿지 않는
+// 노드는 그대로 그린다.
+TEST(MaterialCollapsed_PreviewIgnoresUnrelatedProblem) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    GraphFixture main(env);
+    const Collapsed collapsed = AddCollapsed(main, 0, OuterGraphId);
+    const Guid inside = ConstantIn(main, collapsed.graphIndex, Two);
+    ConnectIn(main, collapsed.graphIndex, inside, "Result", collapsed.output, OutKey);
+    const Guid apart = AddConstant(main, Quarter);
+    const Guid consumer = main.Add("Material.Multiply");
+    main.Connect(collapsed.node, OutKey, consumer, "A");
+    main.Connect(apart, "Result", consumer, "B");
+    nodegraph::GraphNode* node = main.Find(collapsed.node);
+    REQUIRE(node != nullptr);
+    node->enableState = nodegraph::NodeEnableState::Disabled;
+    REQUIRE(main.ready);
+    const MaterialTraitsDesc traits = Traits(BlendMode::Opaque, MaterialDomain::UserInterface);
+    MaterialTranslationInput input{main.document, env.catalog, env.names, traits, TestAssetId, {}};
+    input.previewNode = apart;
+    MaterialTranslation shown(env.allocator);
+    REQUIRE(TranslateMaterial(env.allocator, input, shown));
+    CHECK(shown.succeeded && shown.diagnostics.items.IsEmpty());
+    CHECK(EmissiveConstant(shown) == Quarter);
+
+    for (const Guid blocked : {consumer, inside}) {
+        input.previewNode = blocked;
+        MaterialTranslation out(env.allocator);
+        REQUIRE(TranslateMaterial(env.allocator, input, out));
+        CHECK(!out.succeeded);
+        CHECK(CountErrors(out) == 1);
+        CHECK(HasMessage(out, "Collapsed graph nodes cannot be disabled"));
     }
 }
 

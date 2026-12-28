@@ -1,6 +1,8 @@
 #pragma once
 
 #include <Audio/ControlModulationMath.h>
+#include <Core/Error.h>
+#include <Core/Function.h>
 #include <Core/Optional.h>
 #include <Core/Text/StringView.h>
 
@@ -22,5 +24,8 @@ struct ControlMixFilter {
     // 매개변수 종류다(정확히 같은 종류 — UE 클래스 필터, 하위 클래스는 아님).
     Optional<audio::ControlParameterKind> parameterKind;
 };
+
+// SaveControlMixProfile이 끝난 결과다. ErrorCode::None이면 사용자 파일에 저장했다.
+using ControlMixProfileCallback = Function<void(ErrorCode error)>;
 
 } // namespace rocks

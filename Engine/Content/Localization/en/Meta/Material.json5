@@ -24,10 +24,6 @@
       "source": "Override Subsurface Profile",
       "context": "rocks::MaterialInstance::overrideSubsurfaceProfile DisplayName"
     },
-    "076201b2-3ed4-22d1-c446-027ad59c8115": {
-      "source": "Material Layer Stack",
-      "context": "rocks::MaterialLayerStack DisplayName"
-    },
     "0894717a-e34e-0cca-0699-a37d6331eeab": {
       "source": "Format Artifacts",
       "context": "rocks::Material::formatArtifacts DisplayName"
@@ -92,9 +88,9 @@
       "source": "Layout",
       "context": "rocks::Material::layout DisplayName"
     },
-    "2243c37c-26ea-97c6-c05c-a67450a29eee": {
+    "21821fbe-982b-bc75-68d8-d0dda3f01fc6": {
       "source": "Deleted Parent Layer Ids",
-      "context": "rocks::MaterialLayerStack::deletedParentLayerIds DisplayName"
+      "context": "rocks::MaterialInstance::deletedParentLayerIds DisplayName"
     },
     "233ae044-3bde-6a67-d579-1dbd40cdbf8e": {
       "source": "Material Function Base",
@@ -116,21 +112,17 @@
       "source": "Camera Pitch",
       "context": "rocks::MaterialPreviewSettings::cameraPitch DisplayName"
     },
-    "26b8fe3a-e18f-a895-c2fc-2e18997ba69d": {
-      "source": "Light Bake Settings",
-      "context": "Category General|Light Bake Settings"
-    },
     "28d88ce2-cd70-861d-a82c-43bff24a84d1": {
       "source": "Material Instance",
       "context": "rocks::MaterialInstance DisplayName"
     },
-    "28f92d4d-5b99-bcea-c574-4e2188ec9857": {
-      "source": "Material Property Overrides",
-      "context": "Category General|Material Property Overrides"
-    },
     "29f5335a-7a70-a485-3c87-20a09c79bba6": {
       "source": "Material Aggregate",
       "context": "Category Material Aggregate"
+    },
+    "2b58b31a-8fd2-3c24-23ef-ceaf769a87d0": {
+      "source": "Preview Material Domain",
+      "context": "rocks::MaterialFunction::previewMaterialDomain DisplayName"
     },
     "2d55a229-0f76-a857-2010-cfbe1a3299ed": {
       "source": "Overrides Layer Stack",
@@ -167,6 +159,10 @@
     "34c22394-4fbb-e123-4af4-69424e75c50f": {
       "source": "Specular Ramp Offset Size",
       "context": "rocks::ToonProfile::specularRampOffsetSize DisplayName"
+    },
+    "384429f1-eaea-a4fb-1f02-947b393d726b": {
+      "source": "Layers",
+      "context": "rocks::MaterialInstance::layers DisplayName"
     },
     "39813c43-58bc-9de1-8a8b-1f6b1b373613": {
       "source": "Material Light Bake Overrides",
@@ -219,10 +215,6 @@
     "4e46562c-1a01-36cc-ef7d-28716f171e9d": {
       "source": "Subsurface Profile",
       "context": "Category Subsurface Profile"
-    },
-    "51b1238b-851c-4946-9be2-e0a89baaa528": {
-      "source": "Previewing",
-      "context": "Category Previewing"
     },
     "5232329b-1fb1-8c93-1a3f-b4ba0b21ddac": {
       "source": "Subsurface Profile",
@@ -336,10 +328,6 @@
       "source": "Usage",
       "context": "rocks::Material::usage DisplayName"
     },
-    "6f751273-d0a1-8e81-6a6c-9645cd51f0d5": {
-      "source": "Layer Stack",
-      "context": "rocks::MaterialInstance::layerStack DisplayName"
-    },
     "712ea150-c9cf-83dc-4f4c-17d511da6927": {
       "source": "Specular Indirect Scale",
       "context": "rocks::ToonProfile::specularIndirectScale DisplayName"
@@ -356,6 +344,10 @@
       "source": "Toon Profiles",
       "context": "rocks::MaterialBase::toonProfiles DisplayName"
     },
+    "799734de-d296-4318-a7b9-c0fcbc76911d": {
+      "source": "Group Sorting",
+      "context": "Category Group Sorting"
+    },
     "7a13f749-22a2-676a-bdcc-31ed3b93f5eb": {
       "source": "Type",
       "context": "rocks::MaterialAggregateAttribute::type DisplayName"
@@ -367,6 +359,10 @@
     "7bb22629-8bbc-2b87-a988-c59fc2b1fed4": {
       "source": "Parameters",
       "context": "rocks::Material::parameters DisplayName"
+    },
+    "7d9ea070-c45c-8043-0315-bf514ad06a7b": {
+      "source": "Preview Blend Mode",
+      "context": "rocks::MaterialFunction::previewBlendMode DisplayName"
     },
     "7e4280b5-0e65-9c1f-9a6d-964eb3ff8802": {
       "source": "Visible",
@@ -399,6 +395,10 @@
     "88ea4a50-110e-b6f7-b19f-354e9d7075fb": {
       "source": "Export Resolution Scale",
       "context": "rocks::MaterialLightBakeSettings::exportResolutionScale DisplayName"
+    },
+    "893274a8-614b-30ca-05cf-f1a866a1d91a": {
+      "source": "Material Instance",
+      "context": "Category Material Instance"
     },
     "8f444db8-bbed-96e8-4ca9-8b5d18db85e5": {
       "source": "Material Static Permutation",
@@ -488,6 +488,10 @@
       "source": "Scalar Base Overrides",
       "context": "rocks::ParameterCollection::scalarBaseOverrides DisplayName"
     },
+    "a5a33459-0137-8a67-a03f-1ceffb9f0bd4": {
+      "source": "Static Layer Weights",
+      "context": "rocks::MaterialInstance::staticLayerWeights DisplayName"
+    },
     "a844cc6d-b5aa-6c19-ae3d-99230ae1a129": {
       "source": "Key",
       "context": "rocks::SparseVolumeTextureParameterOverride::key DisplayName"
@@ -552,6 +556,10 @@
       "source": "Static Enum Overrides",
       "context": "rocks::MaterialInstance::staticEnumOverrides DisplayName"
     },
+    "bfcdf289-885e-f0da-85b1-a626bd08b11a": {
+      "source": "Preview",
+      "context": "rocks::MaterialFunctionInstance::preview DisplayName"
+    },
     "c2b38f8a-766c-d2b2-a83b-11e897d91eb7": {
       "source": "Texture Overrides",
       "context": "rocks::MaterialFunctionInstance::textureOverrides DisplayName"
@@ -600,6 +608,10 @@
       "source": "Specular Profiles",
       "context": "rocks::MaterialBase::specularProfiles DisplayName"
     },
+    "d9b9cd64-67da-9f26-5cca-8acc244cc0b3": {
+      "source": "Preview",
+      "context": "rocks::MaterialInstance::preview DisplayName"
+    },
     "da987ec4-b803-71f8-abe9-5318081eeddd": {
       "source": "Artifacts",
       "context": "rocks::Material::artifacts DisplayName"
@@ -619,6 +631,10 @@
     "e109e956-93af-80ab-9ee6-4914ebedd453": {
       "source": "Library Categories",
       "context": "rocks::MaterialFunction::libraryCategories DisplayName"
+    },
+    "e224489b-0c51-6ea2-d0bb-467d6c6d6325": {
+      "source": "Parameter Groups",
+      "context": "rocks::Material::parameterGroups DisplayName"
     },
     "e299abe4-64e6-0513-22dd-a43661ec220f": {
       "source": "Collection Overrides",
@@ -663,10 +679,6 @@
     "efc1bffd-8b00-b684-e09e-6f9d3610e010": {
       "source": "Layer Id",
       "context": "rocks::MaterialLayerEntry::layerId DisplayName"
-    },
-    "f083e919-e009-cd72-94d7-e257b0e85135": {
-      "source": "Layers",
-      "context": "rocks::MaterialLayerStack::layers DisplayName"
     },
     "f14146b7-5576-52e6-1f6a-287317671190": {
       "source": "Font Overrides",

@@ -8,9 +8,11 @@
 #include <UnrealExchange/UnrealExchangeFormat.h>
 #include <UnrealExchange/UnrealAnimMontageImporter.h>
 #include <UnrealExchange/UnrealAnimSequenceImporter.h>
+#include <UnrealExchange/UnrealBlendSpaceImporter.h>
 #include <UnrealExchange/UnrealCurveFloatImporter.h>
 #include <UnrealExchange/UnrealSkeletalMeshImporter.h>
 #include <UnrealExchange/UnrealSkeletonImporter.h>
+#include <UnrealExchange/UnrealGrassTypeImporter.h>
 #include <UnrealExchange/UnrealMaterialFunctionImporter.h>
 #include <UnrealExchange/UnrealMaterialFunctionInstanceImporter.h>
 #include <UnrealExchange/UnrealMaterialImporter.h>
@@ -193,6 +195,8 @@ StringView ExchangeServiceImporterName(ExchangeClass type) noexcept {
         return UnrealPhysicalMaterialImporterName;
     case ExchangeClass::PhysicsAsset:
         return UnrealPhysicsAssetImporterName;
+    case ExchangeClass::LandscapeGrassType:
+        return UnrealGrassTypeImporterName;
     case ExchangeClass::MaterialFunction:
         return UnrealMaterialFunctionImporterName;
     case ExchangeClass::MaterialParameterCollection:
@@ -205,6 +209,11 @@ StringView ExchangeServiceImporterName(ExchangeClass type) noexcept {
         return UnrealCurveFloatImporterName;
     case ExchangeClass::AnimMontage:
         return UnrealAnimMontageImporterName;
+    case ExchangeClass::BlendSpace:
+    case ExchangeClass::BlendSpace1D:
+    case ExchangeClass::AimOffsetBlendSpace:
+    case ExchangeClass::AimOffsetBlendSpace1D:
+        return UnrealBlendSpaceImporterName;
     default:
         break;
     }

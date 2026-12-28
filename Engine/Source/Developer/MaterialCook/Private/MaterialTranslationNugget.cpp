@@ -6,6 +6,8 @@
 #include <MaterialCompiler/MaterialIrOp.h>
 #include <MaterialCook/MaterialTranslationNugget.h>
 #include <ContentHashing/ContentHasher.h>
+#include <MaterialSchema/StaticLayerWeightParameters.h>
+#include <Platform/Memory.h>
 
 // 번역 너겟 값의 부호화다(Docs/Design/MaterialSystem 12.8절 MS3c "값").
 namespace rocks {
@@ -20,6 +22,8 @@ constexpr uint8 LastFrequency = static_cast<uint8>(material::IrFrequency::Pixel)
 constexpr uint8 LastScalar = static_cast<uint8>(material::IrScalar::Attributes);
 constexpr uint8 LastTextureKind = static_cast<uint8>(material::LastIrTextureKind);
 constexpr uint8 LastParameterKind = static_cast<uint8>(material::IrParameterKind::DoubleVector);
+constexpr uint8 LastParameterType =
+    static_cast<uint8>(material::MaterialParameterType::DynamicBool);
 constexpr uint8 LastTextureSource = static_cast<uint8>(material::IrTextureSource::Parameter);
 constexpr uint8 LastTextureSampler = static_cast<uint8>(material::IrTextureSampler::SharedClamp);
 constexpr uint8 LastSeverity = static_cast<uint8>(nodegraph::GraphDiagnosticSeverity::Error);
@@ -48,6 +52,33 @@ Result<void> WriteText(ByteWriter& writer, StringView text) noexcept {
     writer.WriteBytes(
         Span<const uint8>(reinterpret_cast<const uint8*>(text.Data()), text.ByteCount()));
     return Result<void>::Success();
+}
+
+// 출처의 만들어진 파라미터 칸을 읽는다(없으면 표시만 읽는다). 형식이 틀리면 거짓이다.
+bool ReadGeneratedParameter(ByteReader& reader, material::IrParameterOrigin& origin) noexcept {
+    const uint8 generated = reader.ReadU8();
+    if (reader.Failed() || generated > 1) {
+        return false;
+    }
+
+    origin.generated = generated != 0;
+    if (!origin.generated) {
+        return true;
+    }
+
+    const uint8 type = reader.ReadU8();
+    if (type > LastParameterType) {
+        return false;
+    }
+
+    origin.type = static_cast<material::MaterialParameterType>(type);
+    for (double& component : origin.defaults) {
+        const uint64 bits = reader.ReadLittleEndian<uint64>();
+        platform::MemoryCopy(&component, &bits, sizeof(bits));
+    }
+
+    origin.texture = ReadGuid(reader);
+    return !reader.Failed();
 }
 
 // 길이 앞붙인 문자열이다. 할당 실패면 outOfMemory를 켠다.
@@ -187,7 +218,7 @@ Result<void> WriteParts(const MaterialTranslationValue& value, uint32 index,
 
         break;
     case 6:
-        // sampling scale(12.5절) — TODO(MS3d): 표가 생기면 채운다.
+        // sampling scale(12.5절) — TODO(MS3d): 테이블이 생기면 채운다.
         writer.WriteLittleEndian<uint32>(0);
         break;
     case 7:
@@ -264,6 +295,21 @@ Result<void> WriteParts(const MaterialTranslationValue& value, uint32 index,
             if (auto text = WriteText(writer, origin.name.View()); !text) {
                 return text;
             }
+
+            // 노드 없이 만들어진 파라미터는 종류와 기본값을 여기서만 얻는다(지형 14.6.2절).
+            writer.WriteU8(origin.generated ? 1 : 0);
+            if (!origin.generated) {
+                continue;
+            }
+
+            writer.WriteU8(static_cast<uint8>(origin.type));
+            for (const double component : origin.defaults) {
+                uint64 bits = 0;
+                platform::MemoryCopy(&bits, &component, sizeof(bits));
+                writer.WriteLittleEndian<uint64>(bits);
+            }
+
+            WriteGuid(writer, origin.texture);
         }
 
         break;
@@ -330,6 +376,7 @@ bool ReadPart(Span<const uint8> bytes, uint32 index, uint32 diagnostics,
 
         break;
     }
+
     case 3: {
         uint32 count = 0;
         constexpr usize StepBytes = 4 + 3 + 4 * sizeof(uint32) + 4 * sizeof(uint64);
@@ -386,6 +433,7 @@ bool ReadPart(Span<const uint8> bytes, uint32 index, uint32 diagnostics,
 
         break;
     }
+
     case 4: {
         uint32 count = 0;
         constexpr usize TextureBytes = 1 + 16 + 1 + 1;
@@ -418,6 +466,7 @@ bool ReadPart(Span<const uint8> bytes, uint32 index, uint32 diagnostics,
 
         break;
     }
+
     case 5: {
         usize consumed = 0;
         if (!material::ReadMaterialShaderTraits(bytes, out.traits, consumed)) {
@@ -427,6 +476,7 @@ bool ReadPart(Span<const uint8> bytes, uint32 index, uint32 diagnostics,
         reader.Skip(consumed);
         break;
     }
+
     case 6:
         if (reader.ReadLittleEndian<uint32>() != 0) {
             return false;
@@ -456,6 +506,7 @@ bool ReadPart(Span<const uint8> bytes, uint32 index, uint32 diagnostics,
 
         break;
     }
+
     case 8:
         out.irValues = reader.ReadLittleEndian<uint32>();
         break;
@@ -508,14 +559,16 @@ bool ReadPart(Span<const uint8> bytes, uint32 index, uint32 diagnostics,
 
         break;
     }
+
     case 12:
         out.consultedTarget = reader.ReadLittleEndian<uint32>();
         break;
     case 13: {
         uint32 count = 0;
         // 정체·소유·ParameterId·layer·override 함수(Guid 다섯), scope, 경로 수, override 호출 수,
-        // 이름 길이.
-        constexpr usize OriginBytes = GuidBytes * 5 + 1 + CountBytes + sizeof(uint32) + CountBytes;
+        // 이름 길이, 만들어진 파라미터 표시.
+        constexpr usize OriginBytes =
+            GuidBytes * 5 + 1 + CountBytes + sizeof(uint32) + CountBytes + 1;
         if (!ReadCount(reader, OriginBytes, count)) {
             return false;
         }
@@ -548,7 +601,8 @@ bool ReadPart(Span<const uint8> bytes, uint32 index, uint32 diagnostics,
 
             origin.overrideFunction = ReadGuid(reader);
             origin.overrideCalls = reader.ReadLittleEndian<uint32>();
-            if (reader.Failed() || !ReadText(reader, origin.name, outOfMemory)) {
+            if (reader.Failed() || !ReadText(reader, origin.name, outOfMemory) ||
+                !ReadGeneratedParameter(reader, origin)) {
                 return false;
             }
 
@@ -560,6 +614,7 @@ bool ReadPart(Span<const uint8> bytes, uint32 index, uint32 diagnostics,
 
         break;
     }
+
     case 14: {
         uint32 count = 0;
         constexpr usize CollectionBytes = GuidBytes + sizeof(uint32);
@@ -583,6 +638,7 @@ bool ReadPart(Span<const uint8> bytes, uint32 index, uint32 diagnostics,
 
         break;
     }
+
     default:
         return false;
     }
@@ -596,7 +652,34 @@ bool GuidBefore(Guid left, Guid right) noexcept {
     return left.high < right.high || (left.high == right.high && left.low < right.low);
 }
 
-// 정체 순 출처 표에서 identity가 있는가(이진 탐색).
+// 만들어진 파라미터의 고정된 칸이 맞는가다(지형 14.6.2절 — 노드가 있는 출처는 이 칸을 쓰지 않는다).
+bool IsGeneratedOriginValid(const material::IrParameterOrigin& origin) noexcept {
+    const bool ownerGenerated = origin.owner == material::GeneratedMaterialParameterOwner.value;
+    if (!origin.generated) {
+        return !ownerGenerated;
+    }
+
+    if (!ownerGenerated || origin.scope != material::ParameterScopeKind::Global ||
+        !origin.callPath.IsEmpty() || !(origin.overrideFunction == Guid{}) ||
+        !(origin.identity == origin.parameterId) ||
+        !(origin.parameterId == material::GeneratedParameterId(origin.name.View()))) {
+        return false;
+    }
+
+    if (origin.type == material::MaterialParameterType::Vector) {
+        return origin.texture == Guid{};
+    }
+
+    bool zero = true;
+    for (const double component : origin.defaults) {
+        zero = zero && component == 0.0;
+    }
+
+    return origin.type == material::MaterialParameterType::Texture && zero &&
+           !(origin.texture == Guid{});
+}
+
+// 정체 순 출처 테이블에서 identity가 있는가(이진 탐색).
 bool HasOrigin(Span<const material::IrParameterOrigin> origins, Guid identity) noexcept {
     usize low = 0;
     usize high = origins.Size();
@@ -622,9 +705,10 @@ bool ProgramStep(const IrValue& step) noexcept {
         return step.type.scalar == material::IrScalar::Texture && step.operandCount == 0;
     }
 
-    // subsurface profile과 toon profile은 Float 스칼라 잎이다(즉시값은 asset id —
-    // Renderer 32.6.5절, ToonShading 4.2절).
-    if (step.op == material::IrOp::SubsurfaceProfile || step.op == material::IrOp::ToonProfile) {
+    // profile 셋은 Float 스칼라 잎이다(즉시값은 asset id — Renderer 32.6.5절, ToonShading 4.2절,
+    // LayeredSurface 12.3절).
+    if (step.op == material::IrOp::SubsurfaceProfile || step.op == material::IrOp::ToonProfile ||
+        step.op == material::IrOp::SpecularProfile) {
         return step.type.scalar == material::IrScalar::Float && step.type.rows <= 1 &&
                step.type.components == 1 && step.operandCount == 0;
     }
@@ -693,7 +777,8 @@ bool Consistent(const MaterialTranslationValue& value) noexcept {
             (origin.overrideFunction == Guid{} && origin.overrideCalls != 0) ||
             ((origin.scope == material::ParameterScopeKind::Global ||
               origin.scope == material::ParameterScopeKind::FunctionCall) &&
-             !(origin.layer == Guid{}))) {
+             !(origin.layer == Guid{})) ||
+            !IsGeneratedOriginValid(origin)) {
             return false;
         }
     }
@@ -711,7 +796,7 @@ bool Consistent(const MaterialTranslationValue& value) noexcept {
         }
     }
 
-    // 컬렉션은 asset 순(중복 없음)이고 null이 아니다(모듈 표와 같다).
+    // 컬렉션은 asset 순(중복 없음)이고 null이 아니다(모듈 테이블과 같다).
     for (usize index = 0; index < value.collections.Size(); ++index) {
         const Guid asset = value.collections[index].asset;
         if (asset == Guid{} ||

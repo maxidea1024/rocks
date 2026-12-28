@@ -268,7 +268,7 @@
       "source": "Pin Actions"
     },
     "GraphView.ContextMenu.ResetPinValue": {
-      "source": "Reset to Default Value"
+      "source": "Reset Pin to Default Value"
     },
     "GraphView.ContextMenu.ResetPinValueTitle": {
       "source": "Reset Pin Value"
@@ -324,8 +324,14 @@
     "GraphView.DeleteNodes": {
       "source": "Delete Nodes"
     },
+    "GraphView.Details.EditRejected": {
+      "source": "The node could not be changed"
+    },
     "GraphView.Drop.AlreadyPlaced": {
       "source": "Only one {Name} node is allowed"
+    },
+    "GraphView.Drop.Circular": {
+      "source": "{Name} would cause a circular dependency"
     },
     "GraphView.Drop.NoConnection": {
       "source": "{Name} cannot be connected to this pin"
@@ -362,8 +368,8 @@
       "note": "A find result whose match is in the graph that the node refers to."
     },
     "GraphView.Find.NamedNode": {
-      "source": "{Name} - {Title}",
-      "note": "A find result: the node's own name, then its title."
+      "source": "{Name} - {Type}",
+      "note": "A find result: the node's title, then the name of its type."
     },
     "GraphView.Find.NoResults": {
       "source": "No Results found"
@@ -391,6 +397,12 @@
     "GraphView.Gallery.NodeGraph": {
       "source": "Node Graph"
     },
+    "GraphView.InnerPins.BreakConnection": {
+      "source": "Break Connection"
+    },
+    "GraphView.InnerPins.BreakConnections": {
+      "source": "Break Connections"
+    },
     "GraphView.MoveComment": {
       "source": "Move Comment"
     },
@@ -409,6 +421,12 @@
     "GraphView.MovePinLinks": {
       "source": "Move Pin Links"
     },
+    "GraphView.Node.AddInput": {
+      "source": "Add Input"
+    },
+    "GraphView.Node.AddOutput": {
+      "source": "Add Output"
+    },
     "GraphView.Node.Disabled": {
       "source": "Disabled"
     },
@@ -423,6 +441,18 @@
     },
     "GraphView.Node.WarningMark": {
       "source": "WARNING!"
+    },
+    "GraphView.NodeBody.DisableLive": {
+      "source": "Disable Realtime Preview"
+    },
+    "GraphView.NodeBody.EnableLive": {
+      "source": "Enable Realtime Preview"
+    },
+    "GraphView.NodeBody.Hide": {
+      "source": "Hide Node Preview"
+    },
+    "GraphView.NodeBody.Show": {
+      "source": "Show Node Preview"
     },
     "GraphView.NudgeComment": {
       "source": "Nudge Comment"

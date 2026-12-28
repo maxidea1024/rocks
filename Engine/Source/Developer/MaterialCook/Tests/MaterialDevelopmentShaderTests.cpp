@@ -7,6 +7,7 @@
 #include <RenderBase/EngineShaderHost.h>
 #include <RenderBase/ShaderSet.h>
 #include <ShaderCompiler/DevelopmentMaterialBundles.h>
+#include <ShaderCompiler/DevelopmentShaderStatistics.h>
 #include <ShaderCompiler/ShaderLibraryReloader.h>
 
 // 개발 머티리얼 셰이더 공급 시험이다(Docs/Design/MaterialSystem 11.6절 SP-AS6 "MDS-1 세부" 시험
@@ -69,6 +70,62 @@ uint32 BrokenLine(const DevelopmentBundles& bundles) noexcept {
     }
 
     return line;
+}
+
+// 깨진 묶음 목록에서 묶음 id가 id인 것이다.
+const SharedPtr<const shader::DevelopmentMaterialBundle>*
+FindBundle(const DevelopmentBundles& bundles, uint64 id) noexcept {
+    for (const SharedPtr<const shader::DevelopmentMaterialBundle>& bundle :
+         bundles.broken.Bundles()) {
+        if (shader::MaterialShaderBundleId(bundle->shaderSetId) == id) {
+            return &bundle;
+        }
+    }
+
+    return nullptr;
+}
+
+// StaticMesh의 불투명 PS 하나와 없는 셰이더 하나의 명령 수를 묻는다. 실패하면 null이다.
+SharedPtr<const shader::ShaderStatisticsRequest>
+MakeStatisticsRequest(Allocator& allocator,
+                      const SharedPtr<const shader::DevelopmentMaterialBundle>& bundle) noexcept {
+    auto request = SharedPtr<shader::ShaderStatisticsRequest>::TryMake(allocator, allocator);
+    if (!request) {
+        return nullptr;
+    }
+
+    request.Value()->bundle = bundle;
+    request.Value()->renderPaths = shader::AllShaderRenderPaths;
+    const shader::MaterialShaderSlot opaque{
+        .types = {render::GBufferPixelType.hash, render::ForwardOpaquePixelType.hash},
+        .vertexInputType = render::StaticMeshVertexInputName.hash};
+    if (!request.Value()->slots.TryPushBack(opaque) ||
+        !request.Value()->slots.TryPushBack(shader::MaterialShaderSlot{})) {
+        return nullptr;
+    }
+
+    return SharedPtr<const shader::ShaderStatisticsRequest>(Move(request.Value()));
+}
+
+// requests의 답이 모두 올 때까지 기다린다.
+bool WaitForAnswers(
+    const shader::DevelopmentShaderStatisticsTable& table,
+    Span<const SharedPtr<const shader::ShaderStatisticsRequest>> requests) noexcept {
+    for (;;) {
+        const uint64 seen = table.Revision();
+        bool isAnswered = true;
+        for (const SharedPtr<const shader::ShaderStatisticsRequest>& request : requests) {
+            isAnswered = isAnswered && table.Find(*request);
+        }
+
+        if (isAnswered) {
+            return true;
+        }
+
+        if (!table.WaitForChange(seen, MaterialRebuildWaitLimitMilliseconds)) {
+            return false;
+        }
+    }
 }
 
 // 생성 원문의 line을 가리키는 오류가 있는지다.
@@ -264,6 +321,14 @@ TEST(MaterialCook_DevelopmentRebuildLeavesOutBrokenBundles) {
                                              shader::ShaderTypeNameHash("ForwardOpaquePixel"),
                                              render::StaticMeshVertexInputName.hash, 0},
                     entry));
+    uint32 shaders = 0;
+    for (uint32 index = 0; index < view.EntryCount(); ++index) {
+        shaders += view.Entry(index).key.bundleId == bundles.goodId ? 1u : 0u;
+    }
+
+    REQUIRE(report.compiled.Size() == 1);
+    CHECK(report.compiled[0].bundleId == bundles.goodId);
+    CHECK(report.compiled[0].shaders == shaders);
 
     // 2. 같은 묶음은 byte가 같다.
     REQUIRE(project.Rebuild(DevelopmentFormatId, good.View(), report));
@@ -273,6 +338,9 @@ TEST(MaterialCook_DevelopmentRebuildLeavesOutBrokenBundles) {
     // 3. 깨진 묶음은 그것만 빠진다(좋은 묶음은 남아 byte가 그대로다).
     REQUIRE(project.Rebuild(DevelopmentFormatId, mixed.View(), report));
     CHECK(report.outcome == shader::ShaderReloadOutcome::Unchanged);
+    // byte가 그대로여도 수는 알린다.
+    REQUIRE(report.compiled.Size() == 1);
+    CHECK(report.compiled[0].shaders == shaders);
     REQUIRE(report.dropped.Size() == 1);
     CHECK(report.dropped[0].bundleId == bundles.brokenId);
     CHECK(report.dropped[0].reason == shader::ShaderBundleDropReason::JobFailed);
@@ -291,6 +359,7 @@ TEST(MaterialCook_DevelopmentRebuildLeavesOutBrokenBundles) {
     REQUIRE(report.dropped.Size() == 1);
     CHECK(report.dropped[0].bundleId == bundles.goodId);
     CHECK(report.dropped[0].reason == shader::ShaderBundleDropReason::NoShaders);
+    CHECK(report.compiled.IsEmpty());
     CHECK(report.failedJobs == 0);
     CHECK(!project.ContainsReadyBundle(DevelopmentFormatId, bundles.goodId));
     REQUIRE(project.Rebuild(DevelopmentFormatId, good.View(), report));
@@ -309,6 +378,8 @@ TEST(MaterialCook_DevelopmentRebuildLeavesOutBrokenBundles) {
 // 공급자: 올리기 전 Unknown, Project 요청 전 올린 묶음은 Pending, 첫 Project 요청은 묶음 없이
 // 만들고(revision 1) 다시 만들기 스레드가 snapshot을 넣는다(통지 — 좋은 묶음 Ready·깨진 묶음
 // Failed·revision 2), 깨진 묶음을 뺀 snapshot을 올리면 그 묶음은 Unknown이다.
+// 셰이더 명령 수의 물음(ShaderSystem 16.3절 SSD104)에는 만들 머티리얼이 없을 때 답하고, 공급자가
+// 멈추면 답하는 쪽이 없다고 알린다.
 TEST(MaterialCook_DevelopmentProviderCompilesPublishedBundles) {
     shader_source_test::Fixture work;
     if (const char* skip = CompileSkipReason(work, "materialdevprovider")) {
@@ -333,9 +404,12 @@ TEST(MaterialCook_DevelopmentProviderCompilesPublishedBundles) {
     shader::DevelopmentShaderProviderOptions options;
     options.watchSources = false;
     options.materialBundles = &table;
+    shader::DevelopmentShaderStatisticsTable statistics(allocator);
+    options.shaderStatistics = &statistics;
     auto created = shader::DevelopmentShaderProvider::TryCreate(allocator, host, options);
     REQUIRE(created);
     shader::DevelopmentShaderProvider& provider = *created.Value();
+    CHECK(!statistics.IsServed());
     CHECK(provider.BundleProvision(DevelopmentFormatId, bundles.goodId) ==
           render::MaterialBundleProvision::Unknown);
 
@@ -376,15 +450,17 @@ TEST(MaterialCook_DevelopmentProviderCompilesPublishedBundles) {
           render::MaterialBundleProvision::Ready);
     CHECK(provider.BundleProvision(DevelopmentFormatId, bundles.brokenId) ==
           render::MaterialBundleProvision::Failed);
-    const shader::DevelopmentMaterialFailuresCurrent failures = table.Failures();
-    CHECK(failures.revision == 1 && table.FailuresRevision() == 1);
-    REQUIRE(failures.failures && failures.failures->Items().Size() == 1);
+    const shader::DevelopmentMaterialResultsCurrent judged = table.Results();
+    CHECK(judged.revision == 1 && table.ResultsRevision() == 1);
+    REQUIRE(judged.results && judged.results->Failures().Size() == 1);
     const shader::DevelopmentMaterialFailure* broken =
-        failures.failures->Find(DevelopmentFormatId, bundles.brokenId);
+        judged.results->FindFailure(DevelopmentFormatId, bundles.brokenId);
     REQUIRE(broken != nullptr);
     CHECK(broken->reason == shader::ShaderBundleDropReason::JobFailed);
     CHECK(HasErrorAt(broken->diagnostics.View(), BrokenLine(bundles)));
-    CHECK(failures.failures->Find(DevelopmentFormatId, bundles.goodId) == nullptr);
+    CHECK(judged.results->FindFailure(DevelopmentFormatId, bundles.goodId) == nullptr);
+    CHECK(judged.results->ShaderCount(DevelopmentFormatId, bundles.goodId) > 0);
+    CHECK(judged.results->ShaderCount(DevelopmentFormatId, bundles.brokenId) == 0);
 
     // 실패한 묶음이 있으면 원문을 고칠 때마다 다시 만든다. 라이브러리에 없는 묶음이 읽는 파일인지는
     // 알 수 없다.
@@ -393,8 +469,8 @@ TEST(MaterialCook_DevelopmentProviderCompilesPublishedBundles) {
     // 통지 하나는 다시 읽기의 것이고, 그다음이 다시 만들기의 것이다.
     REQUIRE(
         provider.WaitForReload(notice.sequence + 1, MaterialRebuildWaitLimitMilliseconds, notice));
-    CHECK(table.FailuresRevision() == 2);
-    CHECK(table.Failures().failures->Find(DevelopmentFormatId, bundles.brokenId) != nullptr);
+    CHECK(table.ResultsRevision() == 2);
+    CHECK(table.Results().results->FindFailure(DevelopmentFormatId, bundles.brokenId) != nullptr);
 
     auto good = SharedPtr<shader::DevelopmentMaterialBundleSnapshot>::TryMake(allocator, allocator);
     REQUIRE(good);
@@ -409,10 +485,43 @@ TEST(MaterialCook_DevelopmentProviderCompilesPublishedBundles) {
     CHECK(provider.BundleProvision(DevelopmentFormatId, bundles.brokenId) ==
           render::MaterialBundleProvision::Unknown);
     // 고친 뒤의 다시 만들기는 빈 목록을 올린다. 공급자가 멈추면 목록을 놓는다.
-    CHECK(table.FailuresRevision() == 3);
-    CHECK(table.Failures().failures && table.Failures().failures->Items().IsEmpty());
+    CHECK(table.ResultsRevision() == 3);
+    CHECK(table.Results().results && table.Results().results->Failures().IsEmpty());
+
+    CHECK(statistics.IsServed());
+    const uint64 client = statistics.AddClient();
+    const auto goodRequest = MakeStatisticsRequest(allocator, bundles.good.Bundles()[0]);
+    const auto brokenRequest =
+        MakeStatisticsRequest(allocator, *FindBundle(bundles, bundles.brokenId));
+    REQUIRE(goodRequest && brokenRequest);
+    const SharedPtr<const shader::ShaderStatisticsRequest> requests[] = {goodRequest,
+                                                                         brokenRequest};
+    REQUIRE(statistics.Submit(client, requests));
+    REQUIRE(WaitForAnswers(statistics, requests));
+    const auto goodAnswer = statistics.Find(*goodRequest);
+    REQUIRE(goodAnswer->error == ErrorCode::None && goodAnswer->report.slots.Size() == 2);
+    CHECK(goodAnswer->report.slots[0].status == shader::MaterialShaderSlotStatus::Counted);
+    // 형식 파일에 없는 렌더 경로도 물은 대로 세므로 앞 후보인 GBuffer 셰이더다.
+    CHECK(goodAnswer->report.slots[0].type == render::GBufferPixelType.hash);
+    CHECK(goodAnswer->report.slots[0].statistics.instructions > 0);
+    CHECK(goodAnswer->report.shaderCount > 0);
+    CHECK(goodAnswer->report.slots[1].status == shader::MaterialShaderSlotStatus::Unused);
+    const auto brokenAnswer = statistics.Find(*brokenRequest);
+    REQUIRE(brokenAnswer->error == ErrorCode::None && brokenAnswer->report.slots.Size() == 2);
+    CHECK(brokenAnswer->report.slots[0].status == shader::MaterialShaderSlotStatus::Failed);
+    CHECK(!brokenAnswer->report.slots[0].diagnostics.IsEmpty());
+
+    // 원문을 다시 읽으면 답을 버리고 다시 만든다.
+    const uint64 answered = statistics.Revision();
+    REQUIRE(provider.NotifySourcesChanged(Span<const StringView>(&changedPath, 1), false));
+    REQUIRE(statistics.WaitForChange(answered, MaterialRebuildWaitLimitMilliseconds));
+    REQUIRE(WaitForAnswers(statistics, requests));
+    CHECK(statistics.Find(*goodRequest)->report.slots[0].statistics ==
+          goodAnswer->report.slots[0].statistics);
+    statistics.RemoveClient(client);
     provider.Shutdown();
-    CHECK(!table.Failures().failures);
+    CHECK(!statistics.IsServed());
+    CHECK(!table.Results().results);
     table.Reset();
 }
 #endif

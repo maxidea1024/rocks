@@ -1,28 +1,33 @@
 #include <Base/Compiler.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Time/GameClock.h>
 #include <World/Editor/EditorSpriteIds.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Environment/DecalComponent.generated.h>
 #include <World/Environment/DecalComponent.h>
 #include <World/SceneComponent.generated.h>
+#include <World/Lights/RenderLightScene.h>
 #include <World/World.h>
 #include <World/ComponentValueChecks.h>
 
 // decal 컴포넌트다(Docs/Design/EngineRuntime 27.4절, D5).
 namespace rocks {
 
-DecalComponent::DecalComponent(Allocator& allocator) noexcept : SceneComponent(allocator) {
+DecalComponent::DecalComponent(Allocator& allocator) noexcept
+    : SceneComponent(allocator), material_(allocator) {
     // 수명이 있을 때만 Tick한다(27.4절).
     PrimaryTick().tick = true;
     (void)SetTickEnabled(false);
 }
 
+void DecalComponent::OnDecalSizeAssigned() noexcept {
+    InvalidateBounds();
+    MarkRenderStateDirtyIfPresent();
+}
+
 void DecalComponent::SetSortOrder(int32 order) noexcept {
-    if (sortOrder_ != order) {
-        sortOrder_ = order;
-        MarkRenderStateDirtyIfPresent();
-    }
+    ChangeField(&DecalComponent::AssignSortOrder, order);
 }
 
 Result<void> DecalComponent::SetFadeScreenSize(float size) noexcept {
@@ -30,9 +35,7 @@ Result<void> DecalComponent::SetFadeScreenSize(float size) noexcept {
         return component_checks::Invalid();
     }
 
-    fadeScreenSize_ = size;
-    MarkRenderStateDirtyIfPresent();
-    return Result<void>::Success();
+    return AssignFadeScreenSize(size);
 }
 
 Result<void> DecalComponent::SetFadeOut(float startDelay, float duration,
@@ -44,10 +47,11 @@ Result<void> DecalComponent::SetFadeOut(float startDelay, float duration,
         return component_checks::Invalid();
     }
 
-    fadeStartDelay_ = startDelay;
-    fadeDuration_ = duration;
-    destroyOwnerAfterFade_ = destroyOwnerAfterFade;
-    MarkRenderStateDirtyIfPresent();
+    ChangeField(&DecalComponent::AssignFadeStartDelay, startDelay);
+    ChangeField(&DecalComponent::AssignFadeDuration, duration);
+    ChangeField(&DecalComponent::AssignDestroyOwnerAfterFade, destroyOwnerAfterFade);
+    // 값이 같아도 사라지기를 지금부터 다시 센다(UE UpdateDecalFadeOutTime).
+    RestartFadeOut();
     return SetLifeSpan(startDelay + duration);
 }
 
@@ -56,10 +60,31 @@ Result<void> DecalComponent::SetFadeIn(float startDelay, float duration) noexcep
         return component_checks::Invalid();
     }
 
-    fadeInStartDelay_ = startDelay;
-    fadeInDuration_ = duration;
-    MarkRenderStateDirtyIfPresent();
+    ChangeField(&DecalComponent::AssignFadeInStartDelay, startDelay);
+    ChangeField(&DecalComponent::AssignFadeInDuration, duration);
+    // 값이 같아도 나타나기를 지금부터 다시 센다(UE UpdateDecalFadeInTime).
+    RestartFadeIn();
     return Result<void>::Success();
+}
+
+void DecalComponent::RestartFade(double& spawnTime) noexcept {
+    // UE UpdateDecalFadeOutTime·UpdateDecalFadeInTime(RendererScene.cpp:2615–2665).
+    if (renderDecalGeneration_ == 0 || !HasWorld()) {
+        return;
+    }
+
+    spawnTime = GetWorld().Clock().GameTimeSeconds();
+    if (RenderLightScene* scene = GetWorld().GetRenderLightScene()) {
+        scene->MarkLightValuesDirty(SlotHandle{renderDecalIndex_, renderDecalGeneration_});
+    }
+}
+
+void DecalComponent::RestartFadeOut() noexcept {
+    RestartFade(fadeOutSpawnTime_);
+}
+
+void DecalComponent::RestartFadeIn() noexcept {
+    RestartFade(fadeInSpawnTime_);
 }
 
 Result<void> DecalComponent::SetDecalSize(const Vec3d& size) noexcept {
@@ -67,13 +92,7 @@ Result<void> DecalComponent::SetDecalSize(const Vec3d& size) noexcept {
         return component_checks::Invalid();
     }
 
-    if (!(decalSize_ == size)) {
-        decalSize_ = size;
-        InvalidateBounds();
-        MarkRenderStateDirtyIfPresent();
-    }
-
-    return Result<void>::Success();
+    return AssignDecalSize(size);
 }
 
 Result<void> DecalComponent::SetDecalColor(const LinearColor& color) noexcept {
@@ -81,9 +100,15 @@ Result<void> DecalComponent::SetDecalColor(const LinearColor& color) noexcept {
         return component_checks::Invalid();
     }
 
-    decalColor_ = color;
-    MarkRenderStateDirtyIfPresent();
-    return Result<void>::Success();
+    return AssignDecalColor(color);
+}
+
+Result<void> DecalComponent::SetMaterial(const SoftObjectRef<Object>& material) noexcept {
+    if (auto valid = material.Validate(); !valid) {
+        return valid;
+    }
+
+    return AssignMaterial(material);
 }
 
 Result<void> DecalComponent::SetLifeSpan(float seconds) noexcept {
@@ -118,8 +143,9 @@ void DecalComponent::OnTick(const TickContext& context) noexcept {
     const ObjectHandle owner = GetOwner();
     const bool destroyOwner =
         destroyOwnerAfterFade_ && (fadeDuration_ > 0.0f || fadeStartDelay_ > 0.0f);
-    (void)world.DestroyComponent(Handle());
-    if (destroyOwner && !owner.IsNull()) {
+    (void)world.DestroyFinishedComponent(Handle());
+    // 서버가 살려 둔 Actor는 서버의 데칼이 없앤다.
+    if (destroyOwner && !owner.IsNull() && !world.IsActorHeldByServer(owner)) {
         (void)world.DestroyActor(owner);
     }
 }
@@ -130,6 +156,60 @@ bool DecalComponent::TryLocalBounds(ComponentBounds& local) const noexcept {
     local.boxExtent = decalSize_;
     local.sphereRadius = decalSize_.Length();
     return true;
+}
+
+bool DecalComponent::WantsSystemState(SystemStateKind kind) const noexcept {
+    return kind == SystemStateKind::Render || SceneComponent::WantsSystemState(kind);
+}
+
+Result<void> DecalComponent::CreateSystemState(SystemStateKind kind) noexcept {
+    if (kind != SystemStateKind::Render) {
+        return SceneComponent::CreateSystemState(kind);
+    }
+
+    // 보이는 decal만 장면에 넣는다(UE ShouldComponentAddToScene — UDecalComponent::
+    // CreateRenderState_Concurrent).
+    RenderLightScene* scene = HasWorld() ? GetWorld().GetRenderLightScene() : nullptr;
+    if (scene == nullptr || !IsVisible()) {
+        return Result<void>::Success();
+    }
+
+    auto added = scene->AddLight(Handle());
+    if (!added) {
+        return Result<void>::Failure(added.Error());
+    }
+
+    fadeOutSpawnTime_ = GetWorld().Clock().GameTimeSeconds();
+    fadeInSpawnTime_ = fadeOutSpawnTime_;
+    renderDecalIndex_ = added.Value().index;
+    renderDecalGeneration_ = added.Value().generation;
+    return Result<void>::Success();
+}
+
+void DecalComponent::DestroySystemState(SystemStateKind kind) noexcept {
+    if (kind != SystemStateKind::Render) {
+        SceneComponent::DestroySystemState(kind);
+        return;
+    }
+
+    if (renderDecalGeneration_ != 0 && HasWorld()) {
+        if (RenderLightScene* scene = GetWorld().GetRenderLightScene()) {
+            scene->RemoveLight(SlotHandle{renderDecalIndex_, renderDecalGeneration_});
+        }
+    }
+
+    renderDecalIndex_ = 0;
+    renderDecalGeneration_ = 0;
+}
+
+void DecalComponent::OnTransformUpdated() noexcept {
+    SceneComponent::OnTransformUpdated();
+    // 변환은 값 교체로 보낸다(UE SendRenderTransform_Concurrent).
+    if (renderDecalGeneration_ != 0 && HasWorld()) {
+        if (RenderLightScene* scene = GetWorld().GetRenderLightScene()) {
+            scene->MarkLightTransformDirty(SlotHandle{renderDecalIndex_, renderDecalGeneration_});
+        }
+    }
 }
 
 #if ROCKS_WITH_EDITOR_DATA

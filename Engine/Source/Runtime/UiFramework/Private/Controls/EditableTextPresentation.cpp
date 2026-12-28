@@ -148,6 +148,10 @@ void EditableText::RememberFocusText() noexcept {
     }
 }
 
+void EditableText::MarkRevertText() noexcept {
+    RememberFocusText();
+}
+
 bool EditableText::RevertToFocusText() noexcept {
     if (!canRevert_ || readOnly_ || password_ || !revertOnEscape_ ||
         focusText_.View() == text_.View()) {

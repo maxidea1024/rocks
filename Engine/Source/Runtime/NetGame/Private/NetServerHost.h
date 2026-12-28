@@ -69,6 +69,9 @@ public:
 
     // 세션 연결의 복제 연결 번호다. 없으면 0이다.
     uint32 ReplicationLinkOf(uint32 connectionId) const noexcept;
+    // 복제 연결 번호 - 1의 자리마다 세션 연결의 번호를 채운다. 없는 자리는 0이다. 오류:
+    // OutOfMemory.
+    Result<void> ListConnectionIds(Array<uint32>& ids) const noexcept;
 
 private:
     struct Entry {
@@ -86,6 +89,8 @@ private:
     void OnPlayerReady(NetSessionPlayer& player) noexcept override;
     void OnPlayerLeft(NetSessionPlayer& player) noexcept override;
     bool WriteFrames(NetSessionPlayer& player, NetPacketWriter& packet) noexcept override;
+    NetFrameOutcome OnMessage(NetSessionPlayer& player,
+                              Span<const uint8> message) noexcept override;
     void OnMessageDelivered(NetSessionPlayer& player, uint32 sequence) noexcept override;
     void OnPacketFate(NetSessionPlayer& player, const NetPacketFate& fate) noexcept override;
 
@@ -94,6 +99,9 @@ private:
     Result<void> LoginPlayer(NetSessionPlayer& player) noexcept;
     // World의 바뀐 상태를 읽어 보낼 수 있게 한다.
     void Replicate() noexcept;
+    // 상대의 것과 다른 레벨의 명단을 파일로 남긴다(6.57절). 서버가 도는 동안 레벨 하나에 한 번,
+    // 모두 MaxWrittenRosters개까지다.
+    void WriteRoster(const Guid& key) noexcept;
     // 복제에 그 사람의 PlayerController와 Pawn을 알린다.
     void SyncPlayer(const Entry& entry) noexcept;
     void RemoveEntry(ObjectHandle player) noexcept;
@@ -110,6 +118,7 @@ private:
     // World가 끝나기 시작할 때까지다.
     UniquePtr<NetWorldReplication> replication_;
     World* world_ = nullptr;
+    Array<Guid> writtenRosters_{NetAllocator()};
     // 세션이 콜백을 부르는 동안만 있다.
     GameInstance* game_ = nullptr;
     // 앞 World들이 실행한 고정 스텝 수다.
@@ -117,6 +126,9 @@ private:
     NetTick tick_{1};
     // 통계에 이미 더한 값이다.
     NetTickStats recordedTicks_;
+    // 듣기 시작할 때 정하고 접속하는 쪽에 알린 것이다.
+    uint32 checksumInterval_ = 0;
+    bool recordGuards_ = false;
     bool listening_ = false;
 };
 

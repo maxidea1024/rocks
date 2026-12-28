@@ -13,6 +13,7 @@
 #include <UiFramework/Text/TextShaper.h>
 #include <UiWidget/Core/UserWidget.h>
 #include <UiWindowHost/Services/WindowAccessibility.h>
+#include <UiWindowHost/Services/WindowTextInput.h>
 #include <UiWorld/GameViewportUi.h>
 
 namespace rocks {
@@ -120,6 +121,10 @@ public:
     // SetInputMode의 오류.
     Result<void> SetUiOnlyInput(bool uiOnly) noexcept;
 
+    // 첫 플레이어의 입력을 GameAndUi로 둔다: 커서가 보이고, UI와 월드 위젯이 받지 않은 입력만
+    // 게임에 간다(`--world-panel`). 오류: Show 전 NotReady, PlayerScreenUi의 오류.
+    Result<void> SetGameAndUiInput() noexcept;
+
     // 게임 viewport Application에 걸 UI 에셋 해석기다(Show 전에 부른다 — null이면 걸지 않는다.
     // Hide가 뗀다). resolver는 Hide까지 산다.
     void SetAssetResolver(ui::UiAssetResolver* resolver) noexcept {
@@ -130,6 +135,12 @@ public:
     // 띄우고(동작 표시줄은 아이콘만) inventory를 열 수 없다.
     void SetTextShaper(SharedPtr<ui::TextShaper> shaper) noexcept {
         shaper_ = Move(shaper);
+    }
+
+    // HUD의 편집 칸을 창의 IME에 이을지다(Show 전에 부른다). 기본은 켬이다. 창 입력을 버리는
+    // 실행(`--ignore-input`)은 끈다. IME 마커도 버려져 확정한 글자가 늦게 들어가기 때문이다.
+    void SetTextInputEnabled(bool enabled) noexcept {
+        textInputEnabled_ = enabled;
     }
 
     // inventory를 반드시 열 수 있어야 하는지다(Show 전에 부른다 — `--inventory`). 켜면 글꼴이나
@@ -192,6 +203,11 @@ private:
     void UpdateConversation() noexcept;
     // 화면 판독기와 UI 자동화 도구를 잇는다(Docs/Design/UiToolkit 53.14.5절).
     void AttachAccessibility() noexcept;
+    // HUD의 편집 칸을 창의 IME에 잇는다(Docs/Design/UiToolkit 53.18절). SetTextInputEnabled로
+    // 껐으면 하지 않는다. 오류: 할당 실패.
+    Result<void> AttachTextInput() noexcept;
+    // IME 연결을 끊는다. 만들던 글자를 확정하므로 Widget을 놓기 전에 부른다.
+    void DetachTextInput() noexcept;
     void UpdateAccessibility() noexcept;
 
     // 띄운 동안 창 기록을 다시 만든 프레임 수와 그때 옮겨 쓴 캐시 판 수다.
@@ -202,6 +218,8 @@ private:
     SandboxViewportHost host_;
     GameViewportUi viewport_;
     SharedPtr<ui::WindowAccessibility> accessibility_;
+    SharedPtr<ui::WindowTextInput> textInput_;
+    bool textInputEnabled_ = true;
     screen::ScreenHost* screen_ = nullptr;
     GameViewportUiSubsystem* subsystem_ = nullptr;
     GameInstanceClient* client_ = nullptr;

@@ -296,6 +296,16 @@ void CheckPackValues(Device& device, const render::BuiltinResources& pack,
               "every builtin black cube array face is (0, 0, 0, 0)");
     }
 
+    Check(TextureHolds(device, pack.Texture(BuiltinTexture::WhiteCube), white, CubeFaces, scratch,
+                       "white cube"),
+          "every builtin white cube face is (1, 1, 1, 1)");
+    Check(TextureHolds(device, pack.Texture(BuiltinTexture::Black2DArray), clear, 1, scratch,
+                       "black array"),
+          "the builtin black array texture is (0, 0, 0, 0)");
+    Check(
+        TextureHolds(device, pack.Texture(BuiltinTexture::Black3D), clear, 1, scratch, "black 3D"),
+        "the builtin black 3D texture is (0, 0, 0, 0)");
+
     Check(TextureHolds(device, pack.Texture(BuiltinTexture::ZeroUint2D), zero32, 1, scratch,
                        "zero uint"),
           "the builtin uint texture is 0");

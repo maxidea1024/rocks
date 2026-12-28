@@ -5,6 +5,7 @@
 #include <Core/Containers/HashMap.h>
 #include <Core/Memory/UniquePtr.h>
 #include <ScriptRuntime/ScriptHost.h>
+#include <ScriptRuntime/ScriptModuleStanding.h>
 #include <ScriptRuntime/ScriptRegeneration.h>
 #include <ScriptRuntime/ScriptTypeShare.h>
 #include <SparksVm/VmSession.h>
@@ -40,10 +41,36 @@ struct ScriptLifecycleEntry;
 inline constexpr uint32 ScriptMaxSpawnsPerFragment = 1024;
 inline constexpr uint32 ScriptMaxSpawnsPerStage = 8192;
 
+// runtime이 게임을 돌리지 않는 자리에 묶였는지다(ScriptRuntime::SetEditMode).
+enum class ScriptEditMode : uint8 {
+    None,    // 게임·Tryout World — 스크립트가 돈다
+    World,   // 레벨 편집 World — EditorScriptScope 안의 재정의 호출만 돈다
+    Detached // 쿠킹·복제·prefab 펼치기의 임시 Registry — 등록과 생성 초기화만 한다
+};
+
 // 한 스레드의 동기 스크립트 진입(C++ 가상 함수의 Sparks 재정의 호출) 깊이 상한이다(Docs/Design/
 // ScriptRuntime/44-EI10d.ko.md 33.10절 d-D9 — VM의 VmMaxNestedEntries와 같은 값, 다른 session으로
 // 가는 진입도 센다). 넘는 호출은 C++ 구현으로 간다(CapacityExceeded — Error 로그 한 번).
 inline constexpr uint32 ScriptMaxSyncNesting = 32;
+
+// ScriptRuntime::RunSnippet으로 돌린 코드의 끝이다.
+struct ScriptSnippetOutcome {
+    explicit ScriptSnippetOutcome(Allocator& allocator) noexcept
+        : value(allocator), faultModule(allocator) {
+    }
+
+    // Returned, Ended(실패한 `try`)나 Faulted다.
+    sparks::VmOutcome outcome = sparks::VmOutcome::Returned;
+    // Returned면 결과의 표기(값이 없으면 비었다), Ended면 실패의 `Error` 이름이다.
+    String value;
+    sparks::VmFaultKind fault = sparks::VmFaultKind::None;
+    // fault가 난 게임 모듈의 경로다. 비면 돌린 코드 자신이다.
+    String faultModule;
+    // fault가 난 줄이다(1부터, 모르면 0).
+    uint32 faultLine = 0;
+    // 실행한 명령 수다.
+    uint64 steps = 0;
+};
 
 struct ScriptServiceClass {
     TypeId type{};
@@ -94,11 +121,13 @@ struct ScriptReloadReport {
 
 // runtime 수명의 통지를 받는 시스템 bridge다(Docs/Design/ScriptRuntime/25-EI4-Plan.ko.md 29.5절
 // a1-D6 — 에셋 bridge의 표시 회수 등). frameEnd는 World 프레임 끝 단계(스크립트 단계 밖 —
-// ScriptRuntime::NotifyFrameEnd)에서, closed는 CloseSession이 VM session을 닫은 뒤(또는 닫지 않고
-// runtime이 소멸할 때) 한 번 불린다. worldEnding은 묶인 World가 끝날 때 불린다: 게임 진행과 정리
-// hook이 끝났고 Registry는 아직 열려 있다. bridge가 쥔 엔진 객체의 루트를 여기서 놓는다(남으면
+// ScriptRuntime::NotifyFrameEnd)에서, resuming은 World 프레임마다 물리 이벤트를 전달하고 기다리는
+// 실행을 재개하기 바로 앞에서(ScriptRuntime::NotifyResuming — 여기서 끝낸 요청은 같은 프레임에
+// 재개되고, World의 객체를 옮겨도 된다), closed는 CloseSession이 VM session을 닫은 뒤(또는 닫지
+// 않고 runtime이 소멸할 때) 한 번 불린다. worldEnding은 묶인 World가 끝날 때 불린다: 게임 진행과
+// 정리 hook이 끝났고 Registry는 아직 열려 있다. bridge가 쥔 엔진 객체의 루트를 여기서 놓는다(남으면
 // Registry를 닫을 수 없다). 함수는 null일 수 있다(모두 null은 안 된다). VM 실행을 열지 않아야
-// 한다. context는 runtime보다 오래 산다.
+// 한다. context는 runtime보다 오래 살거나 먼저 RemoveListener로 뺀다.
 //
 // 사용 예:
 //   const ScriptRuntimeListener listener{&bridge, &OnFrameEnd, &OnClosed};
@@ -108,6 +137,7 @@ struct ScriptRuntimeListener {
     void (*frameEnd)(void* context, ScriptRuntime& runtime) noexcept = nullptr;
     void (*closed)(void* context, ScriptRuntime& runtime) noexcept = nullptr;
     void (*worldEnding)(void* context, ScriptRuntime& runtime) noexcept = nullptr;
+    void (*resuming)(void* context, ScriptRuntime& runtime) noexcept = nullptr;
 };
 
 // Sparks 실행의 한 묶음이다(Docs/Design/ScriptRuntime/README.ko.md SR-D2·4절 EI2b·10절 EI2d2): host
@@ -208,11 +238,24 @@ public:
     //   if (!scope) { return sparks::VmFaultKind::BudgetExceeded; }  // 상한(원인 Error 로그)
     //   auto actor = world.SpawnActor(type);
     //   static_cast<void>(runtime.EndSpawnScope(scope.Value()));
-    // 오류: 실행 중이 아니면(host 호출 밖) WrongContext, 깊이(sparks::VmMaxSpawnNesting)·생성 수
+    // 오류: 실행 중이 아니면(host 호출 밖) WrongContext, 편집 모드면 WrongContext(원인 Error 로그 —
+    // 레벨 구성은 에디터의 편집 기록을 거친다), 깊이(sparks::VmMaxSpawnNesting)·생성 수
     // 상한을 넘으면 CapacityExceeded(원인 Error 로그).
     Result<uint64> BeginSpawnScope() noexcept;
 
-    // scope(BeginSpawnScope의 반환)를 닫는다. 가장 안쪽 범위여야 한다(아니면 InvalidArgument).
+    // 엔진 코드가 객체를 만드는 동안의 spawn 범위를 연다(25장 29.18절 b-D9). 스크립트가 부른 C++
+    // 함수가 Sparks 클래스의 Actor·Component를 만들 때 World의 생성 함수들이 부른다. 스크립트가
+    // 돌고 있지 않거나, 생성 host 함수가 연 범위 안이면 열 것이 없어 NoSpawnScope를 돌려준다. 생성
+    // 수 상한(ScriptMaxSpawnsPerFragment 등)에는 세지 않는다(그 상한은 스크립트의 생성 함수
+    // 몫이다). 번호를 받았으면 EndSpawnScope로 닫는다. 오류: 깊이 상한을 넘으면
+    // CapacityExceeded(원인 Error 로그).
+    Result<uint64> BeginEngineSpawn() noexcept;
+
+    // 연 범위가 없다는 BeginEngineSpawn의 반환이다.
+    static constexpr uint64 NoSpawnScope = 0;
+
+    // scope(BeginSpawnScope·BeginEngineSpawn의 반환)를 닫는다. 가장 안쪽 범위여야 한다(아니면
+    // InvalidArgument).
     Result<void> EndSpawnScope(uint64 scope) noexcept;
 
     // object를 this로 기다리는 Sparks 비동기를 취소한다(46장 33.12절 so-D9 — World
@@ -223,6 +266,16 @@ public:
     // 없으면 0). 오류: handle 변환 실패(다른 Registry·무효 handle)는 그 오류. 사용 예:
     //   auto cancelled = runtime.CancelPendingCalls(node);
     Result<uint32> CancelPendingCalls(ObjectHandle object) noexcept;
+
+    // object의 함수를 더 부르지 않는지다(46장 33.12절 so-D12). 세 번 멈춰 격리됐거나 이 진입이
+    // 끝나면 격리한다. 붙은 instance가 없으면 거짓이다.
+    bool RefusesCalls(ObjectHandle object) const noexcept;
+
+    // 이 runtime이 reload를 확정한 수다(46장 33.12절 so-D11). 함수 본문만 바뀐 reload는
+    // TypeSchema revision을 바꾸지 않으므로, 스크립트를 다시 읽었는지는 이것으로 본다.
+    uint32 ReloadCount() const noexcept {
+        return reloadCount_;
+    }
 
     // 리터럴 공급자·host 언어 함수를 더한다(18장 22절 a-D4 — 시스템 bridge가 `Loc`·`Action`·
     // `CVar` 등을 잇는다, 내장 Tag는 이미 있다). 링크가 표를 보므로 모듈을 더하기 전에 부른다.
@@ -250,9 +303,18 @@ public:
     // OutOfMemory.
     Result<void> AddListener(const ScriptRuntimeListener& listener) noexcept;
 
+    // context가 같은 bridge를 모두 뺀다. runtime보다 먼저 끝나는 쪽이 부른다. 통지를 받는 도중에는
+    // 부르지 않는다. 없으면 아무 일도 하지 않는다.
+    //   runtime.RemoveListener(&bridge);   // bridge를 부수기 전에
+    void RemoveListener(const void* context) noexcept;
+
     // 프레임 끝을 알린다(ScriptWorldSubsystem의 프레임 끝 단계가 부른다 — 스크립트 단계 밖). 닫힌
     // runtime이나 수명 진입 안(호출자 버그 — Error 로그)이면 아무것도 하지 않는다.
     void NotifyFrameEnd() noexcept;
+
+    // 기다리는 실행을 곧 재개한다고 알린다(ScriptWorldSubsystem의 재개 단계가 물리 이벤트 전달 앞에
+    // 부른다 — VM 실행 밖). 닫힌 runtime이면 아무것도 하지 않는다.
+    void NotifyResuming() noexcept;
 
     // 묶인 World가 끝난다고 알린다(ScriptWorldSubsystem이 World를 놓을 때 부른다 — Actor와
     // service의 정리 hook 뒤, Registry 종료 전). 닫힌 runtime이면 아무것도 하지 않는다.
@@ -273,6 +335,25 @@ public:
     //   save.OnLoaded(version);
     //   if (runtime.OverrideFailures(object) != before) { ... }
     uint32 OverrideFailures(ObjectHandle object) const noexcept;
+
+    // 모듈 상태를 답하는 쪽을 둔다(기본은 없음 — 모두 Game). ScriptSession이 부른다.
+    void SetModuleStandingSource(const ScriptModuleStandingSource& source) noexcept {
+        standing_ = source;
+    }
+
+    // 경로가 path인 모듈의 상태다.
+    ScriptModuleStanding ModuleStanding(StringView path) const noexcept;
+
+    // Sparks 클래스 type을 선언한 모듈의 경로다. 이 runtime에 등록한 Sparks 클래스가 아니면 비었다.
+    // 모듈 문자열이라 runtime이 그 모듈을 쥔 동안 유효하다.
+    StringView ClassModule(TypeId type) const noexcept;
+
+    // 경로가 path인 모듈의 클래스로 만든 붙은 instance를 out 끝에 더한다(순서는 정해지지 않는다).
+    // 파괴를 요청했지만 아직 정리하지 않은 객체도 든다. 실패: 할당 OutOfMemory(더한 항목은 남는다).
+    //
+    // 사용 예(모듈을 내리기 전에):
+    //   if (auto listed = runtime.ModuleInstances("Rain", left); !listed) { return listed; }
+    Result<void> ModuleInstances(StringView path, Array<ObjectHandle>& out) const noexcept;
 
     // Tag 리터럴·`Tag.Find`·`TagSet.*`의 태그 사전을 둔다(22절 a-D6 — null이면 없음, 사전은 이
     // runtime보다 오래 산다). 모듈을 더하기 전에는 바꿀 수 있고, 뒤에는 같은 사전만 받는다(링크된
@@ -620,6 +701,30 @@ public:
                                Span<const ObjectHandle> objects, const void* value = nullptr,
                                TypeId valueType = TypeId{}) noexcept;
 
+    // 지금 모듈들을 import하는 코드(인자 없는 함수 하나 — sparks::SnippetCompiler)를 링크해 한 번
+    // 돌린다(Docs/Design/SparksRelease.ko.md 8.3절). 모듈 목록과 reload에는 들어가지 않는다.
+    // 권한은 부르는 쪽이 먼저 본다(ScriptHost::CheckModuleAccess). instructions는 명령 수
+    // 상한이다(0은 안 된다). fault와 실패한 `try`는 실패가 아니라 out의 상태이고, 그때까지 한
+    // 쓰기는 남는다. 코드는 VM이 가리키는 동안(발행 큐, 떼어 낸 실행) runtime이 쥐고, 다음
+    // RunSnippet이나 프레임 끝에 놓는다.
+    //
+    // 사용 예:
+    //   ScriptSnippetOutcome outcome(allocator);
+    //   auto ran = runtime.RunSnippet(Move(code), 1000000, outcome, reason);
+    //
+    // 실패(reason에 영어 한 줄, 아무것도 돌지 않았다): 수명 진입 안(InEntry)이나 편집 World
+    // WrongContext, code가 함수 하나가 아니거나 instructions가 0이면 InvalidArgument, 아직 쥔
+    // 코드가 MaxHeldSnippets개면 CapacityExceeded, 링크와 import 풀기의 거부는 그 오류, 할당 실패
+    // OutOfMemory(돌던 중일 수 있다).
+    static constexpr usize MaxHeldSnippets = 16;
+    Result<void> RunSnippet(UniquePtr<sparks::BytecodeModule> code, uint64 instructions,
+                            ScriptSnippetOutcome& out, StringBuilderBase& reason) noexcept;
+
+    // 아직 쥔 RunSnippet의 코드 수다.
+    usize HeldSnippets() const noexcept {
+        return snippets_.Size();
+    }
+
     // 엔진이 보류 중인(통로가 Pending을 돌려준) Start가 끝났을 때 불릴 콜백이다(끝남·fault
     // 격리·다시 돌린 Start의 즉시 끝). 바깥 진입이 끝날 때 VM 실행 밖에서 handle마다 한 번 부른다 —
     // World가 CompleteExternalStart로 보류를 푼다. user는 콜백의 문맥이다(observer가 null이면
@@ -680,12 +785,22 @@ public:
     // (ScriptSession)이 runtime을 만들 때와 다시 묶을 때 World 종류로 정한다(32.106절). 클래스의
     // hook 표지(Tick 계열 포함)는 바꾸지 않는다 — 형은 다시 묶기(travel)를 넘어 남으므로 모드마다
     // 줄일 수 없고, 편집 World의 진입은 Done만 돌려준다.
-    void SetEditMode(bool editing) noexcept {
-        editMode_ = editing;
+    //
+    // 켜져 있으면 VM 밖에서 온 재정의 호출은 C++ 구현이 돈다. 레벨 편집 World(World)는 에디터가
+    // EditorScriptScope를 연 동안만 받고, 임시 Registry(Detached)는 받지 않는다(55장 55.3절).
+    // 스크립트의 spawn은 거부하고, session의 시계를 멈춘다(VmSession::SetClockStopped).
+    void SetEditMode(ScriptEditMode mode) noexcept {
+        editMode_ = mode;
+        session_.SetClockStopped(EditMode());
+    }
+
+    // SetEditMode로 정한 값이다.
+    ScriptEditMode CurrentEditMode() const noexcept {
+        return editMode_;
     }
 
     bool EditMode() const noexcept {
-        return editMode_;
+        return editMode_ != ScriptEditMode::None;
     }
 
     // R3 reload의 재생성 처리기다(30장 32.40절 c4-D4·32.42절 c4b-D4 — ScriptRegeneration.h).
@@ -821,6 +936,8 @@ private:
     // instance의 host 상태(대기열·작업 목록·관찰자 대기열)를 지우고 VM instance를
     // 뗀다(Destroy·spawn 실패·release).
     void ForgetInstance(uint64 vm) noexcept;
+    // BeginSpawnScope·BeginEngineSpawn의 공통이다(생성 수를 세지 않고 범위만 연다).
+    Result<uint64> OpenSpawnScope() noexcept;
     // instance의 이벤트 블록을 Clear하고 해제한다(논리 파괴 — ED8, 그 블록이 발행 중이면 해제는 그
     // 발행 끝으로 미룬다 — 13장 17.4절).
     void ForgetInstanceEvents(InstanceState& state) noexcept;
@@ -860,6 +977,13 @@ private:
     // 제공 runtime이 부른다). phase는 0 클래스·1 struct·2 enum이다.
     Result<void> UnregisterOrphans(detail::ScriptSharedModule& module, uint32 phase) noexcept;
 
+    // 기록의 초기값을 그 기록의 모듈로 다시 캡처한다(32.7절 b-D5 4). 실패는 원인을 남기고 새 객체가
+    // `$init`을 돌린다.
+    void RecaptureInitialValues(detail::ScriptClassRecord& record) noexcept;
+    // 소유 component 필드를 캡처 초안에 다시 맞춘다(32.31절 c1-D2). 필드의 주인 클래스를 기록의
+    // 모듈로 찾으므로 reload가 모든 기록을 새 모듈로 옮긴 뒤에 부른다. 실패는 원인을 남기고, 그
+    // 클래스 spawn이 거부한다(인자 없이 만들지 않는다).
+    void MatchOwnedComponents(detail::ScriptClassRecord& record) noexcept;
     // 참조가 없어진 옛 revision을 놓고 그 수를 돌려준다(32.4절 a-D5 — reload 끝과 NotifyFrameEnd).
     uint32 ReleaseRetired() noexcept;
     // TypeRegistry가 회수한 revision의 옛 클래스 기록을 놓는다(32.7절 b-D6 — 해제가 미뤄진 지운
@@ -1019,6 +1143,19 @@ private:
     // reload로 바뀐 옛 revision이다(32.4절 a-D5 — VM과 클래스 기록의 캡처가 참조하지 않으면
     // ReleaseRetired가 놓는다).
     Array<UniquePtr<sparks::VmLinkedModule>> retired_;
+    // RunSnippet이 돌린 코드와, 그 링크가 더한 host 묶음의 구간이다. link가 code를 가리킨다.
+    struct Snippet {
+        UniquePtr<sparks::BytecodeModule> code;
+        UniquePtr<sparks::VmLinkedModule> link;
+        usize bindingsBegin = 0;
+        usize bindingsEnd = 0;
+    };
+    Array<Snippet> snippets_;
+    // VM이 더는 가리키지 않는 코드를 놓는다.
+    void ReleaseSnippets() noexcept;
+    // 링크한 코드를 부르고 끝을 out에 적는다.
+    Result<void> CallSnippet(const sparks::VmLinkedModule& link, uint64 instructions,
+                             ScriptSnippetOutcome& out) noexcept;
     // R2 reload가 바꾸거나 지운 옛 클래스 기록과 그 TypeSchema revision이다(32.7절 b-D6 —
     // TypeRegistry가 그 revision을 회수하면 놓는다). unregister는 해제가 Busy로 미뤄진 지운
     // 클래스다.
@@ -1054,6 +1191,8 @@ private:
     // 클래스 뒤·enum 앞 역순).
     Array<UniquePtr<detail::ScriptStructRecord>> structs_;
     HashMap<uint64, InstanceState> instances_;
+    // 모듈 상태를 답하는 쪽이다.
+    ScriptModuleStandingSource standing_{};
     // Sparks 클래스 이벤트의 VM 정규 key 이름(`선언클래스.이벤트` — 같은 글자는 하나)이다(13장
     // 17.6절 d2d — PostNative 항목이 전달까지 빌리므로 runtime 수명).
     Array<UniquePtr<String>> eventKeys_;
@@ -1105,6 +1244,8 @@ private:
     bool regenerationIncomplete_ = false;
     // 마지막 reload가 revision을 바꾼 클래스다(f3-D6 — LastRevisedTypes).
     Array<TypeId> revisedTypes_;
+    // 확정한 reload의 수다(ReloadCount).
+    uint32 reloadCount_ = 0;
     // 프레임 끝 재시도가 revision을 바꾼 클래스다(rm-D2 — RetriedTypes).
     Array<TypeId> retriedTypes_;
     bool retriedTypesIncomplete_ = false;
@@ -1122,7 +1263,7 @@ private:
     // 열린 spawn 범위 수와 생성 수(조각 — 조각 끝에 0, 단계 — 단계를 열 때 0)다(29.18절 b-D6).
     uint32 spawnScopes_ = 0;
     // 편집 모드다(SetEditMode — f3-D10).
-    bool editMode_ = false;
+    ScriptEditMode editMode_ = ScriptEditMode::None;
     uint32 fragmentSpawns_ = 0;
     uint32 stageSpawns_ = 0;
     struct StageKey {

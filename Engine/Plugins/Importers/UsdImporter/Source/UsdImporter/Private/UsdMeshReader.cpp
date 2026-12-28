@@ -418,7 +418,7 @@ Result<void> ReadUsd(Span<const AssetImportSource> sources, InterchangeMesh& mes
     for (const Vec3& point : layer.points) {
         const auto bound = layer.geomBind.TransformPoint(Vec3d(point));
         Vec3 p(bound);
-        Vec3 value = layer.zUp ? Vec3(p.y, p.x, p.z) : Vec3(-p.z, p.x, p.y);
+        Vec3 value = layer.zUp ? Vec3(p.x, -p.y, p.z) : Vec3(p.x, p.z, p.y);
         auto vertex = mesh.source.AddVertex(value * static_cast<float>(layer.centimeters));
         if (!vertex) {
             return Result<void>::Failure(vertex.Error());

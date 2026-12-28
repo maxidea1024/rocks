@@ -71,6 +71,8 @@ constexpr double EnvironmentTolerance = 1.0e-6;
 constexpr float EnvironmentRelativeTolerance = 1.0e-5f;
 // decal 수명 시험의 한 Tick(초 — 2진 정확값)이다.
 constexpr double DecalTickSeconds = 0.125;
+// decal 머티리얼 참조 시험의 에셋이다(적재하지 않는다).
+constexpr AssetId DecalMaterialAsset{Guid{0x5745444d00000000ull, 1}};
 
 bool NearEnvironmentFloat(float value, float expected) noexcept {
     const float scale = fabsf(expected) > 1.0f ? fabsf(expected) : 1.0f;
@@ -584,6 +586,13 @@ TEST(Environment_SettersRejectOutOfRange) {
         CHECK(c.SetDecalSize(Vec3d(-1.0, 1.0, 1.0)));
         CHECK(c.SetFadeOut(-1.0f, 0.5f));
         CHECK(c.FadeStartDelay() == -1.0f && c.RemainingLifeSpan() == 0.0);
+        // 머티리얼은 기본이 비어 있고, 넣은 참조를 그대로 돌려준다.
+        CHECK(c.Material().asset.IsNull());
+        SoftObjectRef<Object> material(fixture.allocator);
+        REQUIRE(material.TryAssign(DecalMaterialAsset, {}));
+        CHECK(c.SetMaterial(material) && c.Material().asset == DecalMaterialAsset);
+        CHECK(c.SetMaterial(SoftObjectRef<Object>(fixture.allocator)));
+        CHECK(c.Material().asset.IsNull());
     }));
 
     CHECK(world.With<SphereReflectionCaptureComponent>(
@@ -1110,7 +1119,7 @@ TEST(Environment_ReflectionAndSaveRoundTrip) {
         bool abstract;
     };
 
-    // 필드 수는 상속분을 포함한다(SceneComponent 15 — 물리 볼륨 35.14절·transformUpdated 사건
+    // 필드 수는 상속분을 포함한다(SceneComponent 17 — 물리 볼륨 35.14절·transformUpdated 사건
     // CM16a2a 포함, Actor 13 — Actor 표지 셋 WorldSettings 3.4.1절·영속 Entity ID·태그 ER 31.4절
     // 포함). 더하는 수는 대기·안개 1, decal 9, 후처리 7, 반사 캡처 기반 8, Sphere·Box·Plane 1, 환경
     // Actor 0이다. 에디터 데이터 빌드는 Actor에 편집 전용 필드가 다섯 더 있다(label —
@@ -1122,33 +1131,33 @@ TEST(Environment_ReflectionAndSaveRoundTrip) {
     constexpr usize ComponentEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     const Expected expected[] = {
         {ObjectTypeIdOf<SkyAtmosphereComponent>(), ObjectTypeIdOf<SceneComponent>(),
-         16 + ComponentEditorFields, false},
+         18 + ComponentEditorFields, false},
         {ObjectTypeIdOf<HeightFogComponent>(), ObjectTypeIdOf<SceneComponent>(),
-         16 + ComponentEditorFields, false},
+         18 + ComponentEditorFields, false},
         {ObjectTypeIdOf<DecalComponent>(), ObjectTypeIdOf<SceneComponent>(),
-         24 + ComponentEditorFields, false},
+         27 + ComponentEditorFields, false},
         {ObjectTypeIdOf<PostProcessComponent>(), ObjectTypeIdOf<SceneComponent>(),
-         22 + ComponentEditorFields, false},
+         24 + ComponentEditorFields, false},
         {ObjectTypeIdOf<ReflectionCaptureComponent>(), ObjectTypeIdOf<SceneComponent>(),
-         24 + ComponentEditorFields, true},
+         26 + ComponentEditorFields, true},
         {ObjectTypeIdOf<SphereReflectionCaptureComponent>(),
-         ObjectTypeIdOf<ReflectionCaptureComponent>(), 25 + ComponentEditorFields, false},
+         ObjectTypeIdOf<ReflectionCaptureComponent>(), 27 + ComponentEditorFields, false},
         {ObjectTypeIdOf<BoxReflectionCaptureComponent>(),
-         ObjectTypeIdOf<ReflectionCaptureComponent>(), 25 + ComponentEditorFields, false},
+         ObjectTypeIdOf<ReflectionCaptureComponent>(), 27 + ComponentEditorFields, false},
         {ObjectTypeIdOf<PlaneReflectionCaptureComponent>(),
-         ObjectTypeIdOf<ReflectionCaptureComponent>(), 25 + ComponentEditorFields, false},
+         ObjectTypeIdOf<ReflectionCaptureComponent>(), 27 + ComponentEditorFields, false},
         // 환경 Actor는 선언 root 1을 더한다(Prefab 10.7절 — 기반 ReflectionCapture는 없다).
-        {ObjectTypeIdOf<SkyAtmosphere>(), ObjectTypeIdOf<Actor>(), 17 + ActorEditorFields, false},
-        {ObjectTypeIdOf<HeightFog>(), ObjectTypeIdOf<Actor>(), 17 + ActorEditorFields, false},
-        {ObjectTypeIdOf<DecalActor>(), ObjectTypeIdOf<Actor>(), 17 + ActorEditorFields, false},
-        {ObjectTypeIdOf<ReflectionCapture>(), ObjectTypeIdOf<Actor>(), 16 + ActorEditorFields,
+        {ObjectTypeIdOf<SkyAtmosphere>(), ObjectTypeIdOf<Actor>(), 21 + ActorEditorFields, false},
+        {ObjectTypeIdOf<HeightFog>(), ObjectTypeIdOf<Actor>(), 21 + ActorEditorFields, false},
+        {ObjectTypeIdOf<DecalActor>(), ObjectTypeIdOf<Actor>(), 21 + ActorEditorFields, false},
+        {ObjectTypeIdOf<ReflectionCapture>(), ObjectTypeIdOf<Actor>(), 20 + ActorEditorFields,
          true},
         {ObjectTypeIdOf<SphereReflectionCapture>(), ObjectTypeIdOf<ReflectionCapture>(),
-         17 + ActorEditorFields, false},
+         21 + ActorEditorFields, false},
         {ObjectTypeIdOf<BoxReflectionCapture>(), ObjectTypeIdOf<ReflectionCapture>(),
-         17 + ActorEditorFields, false},
+         21 + ActorEditorFields, false},
         {ObjectTypeIdOf<PlaneReflectionCapture>(), ObjectTypeIdOf<ReflectionCapture>(),
-         17 + ActorEditorFields, false},
+         21 + ActorEditorFields, false},
     };
     for (const Expected& entry : expected) {
         auto lease = types.Acquire(entry.id);
@@ -1160,12 +1169,12 @@ TEST(Environment_ReflectionAndSaveRoundTrip) {
         CHECK(schema.fields.Size() == entry.fields);
     }
 
-    // 설정 구조체 필드 수(후처리는 값 178 + override 플래그 178).
+    // 설정 구조체 필드 수(후처리는 값 194 + override 플래그 194).
     CHECK(GeneratedType<SkyAtmosphereSettings>::Schema().fields.Size() == 26);
     CHECK(GeneratedType<SkyAtmosphereTentDistribution>::Schema().fields.Size() == 3);
     CHECK(GeneratedType<HeightFogSettings>::Schema().fields.Size() == 32);
     CHECK(GeneratedType<HeightFogData>::Schema().fields.Size() == 3);
-    CHECK(GeneratedType<PostProcessSettings>::Schema().fields.Size() == 356);
+    CHECK(GeneratedType<PostProcessSettings>::Schema().fields.Size() == 388);
 
     World& world = *fixture.world;
     REQUIRE(world.Initialize());

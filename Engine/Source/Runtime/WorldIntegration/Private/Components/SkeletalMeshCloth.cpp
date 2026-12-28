@@ -21,10 +21,14 @@
 #include <Cloth/ClothTeleportCheck.h>
 #include <World/Physics/PhysicsScene.h>
 
+#include "SkeletalMeshAnimationCompositions.h"
+#include "SkeletalMeshBoneQuery.h"
 #include "SkeletalMeshClothHitch.h"
 #include "SkeletalMeshClothInstance.h"
 #include "SkeletalMeshClothSettings.h"
 #include "SkeletalMeshClothSources.h"
+#include "SkeletalMeshPreviewBase.h"
+#include "SkeletalMeshPreviewPose.h"
 
 // SkeletalMeshComponent 천이다(Docs/Design/ClothSimulation 13.3절 — CX7b1b1·CX7b1b2a): 천 칸
 // setter, 천 쓰임·진행 조건, 천 시작 항목 선언·등록·해제, 인스턴스 만들기·지우기, 문맥 채우기,
@@ -73,8 +77,6 @@ bool ClothLeaderBonesMissingFor(const SkeletalMeshComponent& follower) noexcept 
 
 } // namespace
 
-SkeletalMeshComponent::~SkeletalMeshComponent() noexcept = default;
-
 bool SkeletalMeshComponent::TryLocalBounds(ComponentBounds& local) const noexcept {
     if (!SkinnedMeshComponent::TryLocalBounds(local)) {
         return false;
@@ -100,12 +102,27 @@ ComponentBounds SkeletalMeshComponent::CalcBounds(const Transform& world) const 
         mesh, TransformBoxSphereBounds(clothInstance_->Bounds(), world.ToMatrix()));
 }
 
+bool SkeletalMeshComponent::TryBoundsFromAssets(const Transform& world,
+                                                ComponentAssetBoundsSource& source,
+                                                ComponentBounds& bounds) const noexcept {
+    if (!SkinnedMeshComponent::TryBoundsFromAssets(world, source, bounds)) {
+        return false;
+    }
+
+    if (clothInstance_) {
+        bounds = UnionBoxSphereBounds(
+            bounds, TransformBoxSphereBounds(clothInstance_->Bounds(), world.ToMatrix()));
+    }
+
+    return true;
+}
+
 Result<void> SkeletalMeshComponent::SetClothVelocityScale(float scale) noexcept {
     if (!component_checks::InRange(scale, 0.0f, 1.0f)) {
         return component_checks::Invalid();
     }
 
-    Change(clothVelocityScale_, scale);
+    ChangeField(&SkeletalMeshComponent::AssignClothVelocityScale, scale);
     return Result<void>::Success();
 }
 
@@ -114,7 +131,7 @@ Result<void> SkeletalMeshComponent::SetClothBlendWeight(float weight) noexcept {
         return component_checks::Invalid();
     }
 
-    Change(clothBlendWeight_, weight);
+    ChangeField(&SkeletalMeshComponent::AssignClothBlendWeight, weight);
     return Result<void>::Success();
 }
 
@@ -132,7 +149,7 @@ Result<void> SkeletalMeshComponent::SetClothGeometryScale(float scale) noexcept 
         return component_checks::Invalid();
     }
 
-    Change(clothGeometryScale_, scale);
+    StoreOnly(&SkeletalMeshComponent::AssignClothGeometryScale, scale);
     return Result<void>::Success();
 }
 
@@ -141,7 +158,7 @@ Result<void> SkeletalMeshComponent::SetTeleportDistanceThreshold(float threshold
         return component_checks::Invalid();
     }
 
-    Change(teleportDistanceThreshold_, threshold);
+    ChangeField(&SkeletalMeshComponent::AssignTeleportDistanceThreshold, threshold);
     return Result<void>::Success();
 }
 
@@ -150,7 +167,7 @@ Result<void> SkeletalMeshComponent::SetTeleportRotationThreshold(float threshold
         return component_checks::Invalid();
     }
 
-    Change(teleportRotationThreshold_, threshold);
+    ChangeField(&SkeletalMeshComponent::AssignTeleportRotationThreshold, threshold);
     return Result<void>::Success();
 }
 
@@ -735,7 +752,7 @@ Span<const ClothSimResult> SkeletalMeshComponent::GetCurrentClothingData() noexc
         Log::Warning(LogSkeletalMeshCloth,
                      "Use of SkeletalMeshComponent::GetCurrentClothingData requires that property "
                      "waitForParallelClothTask be set to true");
-        Change(waitForParallelClothTask_, true);
+        ChangeField(&SkeletalMeshComponent::AssignWaitForParallelClothTask, true);
         return {};
     }
 

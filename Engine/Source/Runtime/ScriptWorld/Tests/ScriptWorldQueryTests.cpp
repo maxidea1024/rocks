@@ -66,11 +66,11 @@ constexpr StringView SchemaText =
   { "name": "Hit", "id": @{TraceHit.hit}, "type": "HitResult", "access": "read" },
   { "name": "HitActor", "id": @{TraceHit.actor}, "type": "Actor?", "access": "read" },
   { "name": "HitComponent", "id": @{TraceHit.component}, "type": "PrimitiveComponent?", "access": "read" } ] },
-{ "name": "PhysicsSystem", "id": @{ScriptPhysicsSystem}, "kind": "object", "functions": [
-  { "name": "Raycast", "id": @{ScriptPhysicsSystem:Raycast}, "parameters": [ { "name": "from", "type": "vec3" }, { "name": "to", "type": "vec3" }, { "name": "channel", "type": "CollisionChannel" } ], "returns": "TraceHit?", "pure": true },
-  { "name": "OverlapSphere", "id": @{ScriptPhysicsSystem:OverlapSphere}, "parameters": [ { "name": "center", "type": "vec3" }, { "name": "radius", "type": "float64" }, { "name": "channel", "type": "CollisionChannel" }, { "name": "max", "type": "int32" } ], "returns": "Array<Actor>", "pure": true } ] },
-{ "name": "World", "id": @{ScriptWorldContext}, "kind": "object", "fields": [
-  { "name": "Physics", "computed": true, "getter": @{ScriptWorldContext:Physics}, "type": "PhysicsSystem", "access": "read" } ] }
+{ "name": "PhysicsSystem", "id": @{PhysicsSystem}, "kind": "object", "functions": [
+  { "name": "Raycast", "id": @{PhysicsSystem:Raycast}, "parameters": [ { "name": "from", "type": "vec3" }, { "name": "to", "type": "vec3" }, { "name": "channel", "type": "CollisionChannel" } ], "returns": "TraceHit?", "pure": true },
+  { "name": "OverlapSphere", "id": @{PhysicsSystem:OverlapSphere}, "parameters": [ { "name": "center", "type": "vec3" }, { "name": "radius", "type": "float64" }, { "name": "channel", "type": "CollisionChannel" }, { "name": "max", "type": "int32" } ], "returns": "Array<Actor>", "pure": true } ] },
+{ "name": "World", "id": @{World}, "kind": "object", "fields": [
+  { "name": "Physics", "computed": true, "getter": @{World:Physics}, "type": "PhysicsSystem", "access": "read" } ] }
 ] })";
 
 // Seer가 Tick마다 x축 line(Mode 1이면 y = MissOffset)으로 질의하고 결과를 센다. Mode 2부터는

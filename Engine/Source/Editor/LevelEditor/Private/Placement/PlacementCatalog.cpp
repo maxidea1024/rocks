@@ -5,6 +5,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <EditorFramework/Style/BasicShapes.h>
 #include <EditorFramework/Style/ClassIcons.h>
+#include <Localization/TextSort.h>
 #include <Meta/EditorMetadata.h>
 #include <Object/EditorDisplayText.h>
 #include <Object/TypeRegistry.h>
@@ -58,16 +59,14 @@ bool IsPlaceableActorType(const TypeLease& lease, bool allowHidden) noexcept {
     return allowHidden || !HasFlag(schema.editor->flags, TypeEditFlags::HiddenInPicker);
 }
 
-// 항목 순서다(표시 이름 원문 byte 순, 같으면 TypeId 순 — 결정적, 언어마다 순서가 바뀌지 않는다).
-bool PlacementItemBefore(const PlacementItem& left, const PlacementItem& right) noexcept {
-    const int order = StringView::CompareBytes(left.displayName.SourcePattern(),
-                                               right.displayName.SourcePattern());
-    if (order != 0) {
-        return order < 0;
+// 항목 순서다: 보이는 이름(화면 언어 순 — UE도 CompareTo다) → TypeId.
+Result<void> AppendPlacementItemKey(const PlacementItem& item, ShownTextKey& key) noexcept {
+    auto added = key.Append(item.displayName);
+    if (added) {
+        added = key.AppendNumber(item.type.high);
     }
 
-    return left.type.high != right.type.high ? left.type.high < right.type.high
-                                             : left.type.low < right.type.low;
+    return added ? key.AppendNumber(item.type.low) : Move(added);
 }
 
 } // namespace
@@ -100,8 +99,11 @@ Result<void> PlacementCatalog::Collect(PlacementCategory category, Span<const St
     switch (category) {
     case PlacementCategory::Recent:
         for (const StringView name : recent) {
-            // `/`로 시작하면 에셋 경로다(타입 도구 이름과 겹치지 않는다 — 36.3절 24).
-            auto added = name.StartsWith("/") ? AppendShape(name, out) : AppendNamed(name, out);
+            // `/`로 시작하면 기본 도형 경로, `asset:`으로 시작하면 에셋 id다(타입 도구 이름과
+            // 겹치지 않는다 — 36.3절 24·25).
+            auto added = name.StartsWith("/")         ? AppendShape(name, out)
+                         : IsPlacementAssetName(name) ? AppendAsset(name, out)
+                                                      : AppendNamed(name, out);
             if (!added) {
                 return added;
             }
@@ -197,6 +199,60 @@ Result<void> PlacementCatalog::AppendShape(StringView path, Array<PlacementItem>
     return out.TryPushBack(Move(item));
 }
 
+Result<void> PlacementCatalog::AppendAsset(StringView name, Array<PlacementItem>& out) noexcept {
+    const auto id = ParsePlacementAssetName(name);
+    PlacementAsset asset(allocator_);
+    Result<void> found = !id                      ? Result<void>::Failure(id.Error())
+                         : assetFinder_.IsBound() ? assetFinder_.Execute(id.Value(), asset)
+                                                  : Result<void>::Failure(ErrorCode::NotReady);
+    if (!found) {
+        if (found.Error() == ErrorCode::OutOfMemory) {
+            return found;
+        }
+
+        // 지운 에셋은 목록에 남아 있어도 메뉴에 나오지 않는다(되돌리면 다시 나온다).
+        if (NoteLeftOut(name)) {
+            Log::Info(LogLevelEditor,
+                      "The placement entry '{Asset}' is not an asset that can be placed ({Error}); "
+                      "it is left out",
+                      name, ErrorCodeName(found.Error()));
+        }
+
+        return Result<void>::Success();
+    }
+
+    auto lease = types_.Acquire(asset.actor);
+    if (!lease && lease.Error() != ErrorCode::NotFound) {
+        return Result<void>::Failure(lease.Error());
+    }
+
+    if (!lease || !IsPlaceableActorType(lease.Value(), true)) {
+        if (NoteLeftOut(name)) {
+            Log::Info(LogLevelEditor,
+                      "The placement entry '{Asset}' makes an actor that cannot be placed; it is "
+                      "left out",
+                      name);
+        }
+
+        return Result<void>::Success();
+    }
+
+    if (auto added = Append(lease.Value(), out); !added) {
+        return added;
+    }
+
+    // 글과 아이콘은 에셋의 것이다(UE Recently Placed의 에셋 항목 — 에셋 이름).
+    PlacementItem& item = out[out.Size() - 1];
+    item.displayName = Text::FromValue(asset.Name());
+    item.help = Text{};
+    item.assetId = id.Value();
+    if (!asset.icon.IsNull()) {
+        item.icon = asset.icon;
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> PlacementCatalog::AppendDerived(TypeId base, Array<PlacementItem>& out) noexcept {
     Array<TypeVersionEntry> listed(allocator_);
     if (auto got = types_.ListTypeVersions(listed); !got) {
@@ -222,8 +278,7 @@ Result<void> PlacementCatalog::AppendDerived(TypeId base, Array<PlacementItem>& 
         }
     }
 
-    out.Sort(&PlacementItemBefore);
-    return Result<void>::Success();
+    return SortByShownText(out.View(), CurrentTextContext(), &AppendPlacementItemKey);
 }
 
 Result<void> PlacementCatalog::Append(const TypeLease& lease, Array<PlacementItem>& out) noexcept {

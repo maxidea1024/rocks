@@ -1,11 +1,15 @@
+#include "NetFieldReports.h"
 #include "NetReplicationLog.h"
 #include "NetServerReferences.h"
 #include "NetStateWire.h"
 #include "NetSumReferences.h"
+#include "NetTrafficMeter.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Assert.h>
 #include <NetBase/NetMemory.h>
+#include <NetReplication/NetReplicationStats.h>
+#include <NetReplication/NetServerLevels.h>
 #include <NetReplication/NetServerReplication.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/Fatal.h>
@@ -30,7 +34,8 @@ NetServerReplication::NetServerReplication(ObjectRegistry& registry,
     : registry_(&registry), access_(access), table_(&table),
       capture_(registry, access, schemas, store_), slots_(NetAllocator()), indexOf_(NetAllocator()),
       connections_(NetAllocator()), written_(NetAllocator()), touched_(NetAllocator()),
-      message_(NetAllocator()), sumScratch_(NetAllocator()), traffic_(NetAllocator()) {
+      switching_(NetAllocator()), untouchedCandidates_(NetAllocator()), message_(NetAllocator()),
+      sumScratch_(NetAllocator()), traffic_(NetAllocator()), allowedMissing_(NetAllocator()) {
 }
 
 NetServerReplication::~NetServerReplication() {
@@ -59,15 +64,41 @@ Result<void> NetServerReplication::TryInitialize(const NetServerReplicationDesc&
     }
 
     const uint32 indexBits = NetBitsForRange(desc.maxObjects - 1);
-    auto references = UniquePtr<NetServerReferences>::TryMake(
-        NetAllocator(), *this, *registry_, access_, *table_, indexBits, desc.maxTokens);
+    auto references =
+        UniquePtr<NetServerReferences>::TryMake(NetAllocator(), *this, *registry_, access_, *table_,
+                                                desc.placed, indexBits, desc.maxTokens);
     if (!references) {
         return Result<void>::Failure(references.Error());
     }
 
-    auto sums = UniquePtr<NetSumReferences>::TryMake(NetAllocator(), registry_->Names());
+    auto sums = UniquePtr<NetSumReferences>::TryMake(NetAllocator(), registry_->Names(),
+                                                     references.Value()->PlacedNames());
     if (!sums) {
         return Result<void>::Failure(sums.Error());
+    }
+
+    auto meter = UniquePtr<NetTrafficMeter>::TryMake(NetAllocator());
+    if (!meter) {
+        return Result<void>::Failure(meter.Error());
+    }
+
+    if (auto ready = meter.Value()->TryInitialize(table_->Count()); !ready) {
+        return ready;
+    }
+
+    auto reports = UniquePtr<NetFieldReports>::TryMake(NetAllocator());
+    if (!reports) {
+        return Result<void>::Failure(reports.Error());
+    }
+
+    auto levels = UniquePtr<NetServerLevels>::TryMake(NetAllocator(), *this);
+    if (!levels) {
+        return Result<void>::Failure(levels.Error());
+    }
+
+    allowedMissing_.Clear();
+    if (auto copied = allowedMissing_.TryAppend(desc.allowedMissing); !copied) {
+        return copied;
     }
 
     // 자리 0은 null이다.
@@ -83,10 +114,14 @@ Result<void> NetServerReplication::TryInitialize(const NetServerReplicationDesc&
 
     references_ = Move(references.Value());
     sumReferences_ = Move(sums.Value());
+    meter_ = Move(meter.Value());
+    missingTargets_ = Move(reports.Value());
+    levels_ = Move(levels.Value());
     maxObjects_ = desc.maxObjects;
     maxGroups_ = desc.maxGroups;
     checksumInterval_ = desc.checksumInterval;
     indexBits_ = indexBits;
+    skipUntouched_ = desc.skipUntouched;
     recordGuards_ = desc.recordGuards;
     revision_ = desc.lastRevision;
     worldEpoch_ = desc.worldEpoch;
@@ -142,39 +177,52 @@ Result<void> NetServerReplication::TryCover(Connection& connection, uint32 slotC
     return Result<void>::Success();
 }
 
+Result<void> NetServerReplication::TryCoverSlots(uint32 slotCount) noexcept {
+    // 어느 연결이든 slots_의 자리를 모두 담고 있어야 한다. 그래서 자리를 늘리기 전에 잡는다.
+    for (const UniquePtr<Connection>& connection : connections_) {
+        if (connection) {
+            if (auto covered = TryCover(*connection, slotCount); !covered) {
+                return covered;
+            }
+        }
+    }
+
+    if (auto grown = touched_.TryEnsureCapacity(slotCount); !grown) {
+        return grown;
+    }
+
+    if (auto grown = switching_.TryEnsureCapacity(slotCount); !grown) {
+        return grown;
+    }
+
+    return slots_.TryEnsureCapacity(slotCount);
+}
+
+uint32 NetServerReplication::PopFreeSlot() noexcept {
+    const uint32 index = firstFree_;
+    firstFree_ = slots_[index].nextFree;
+    lastFree_ = firstFree_ == 0 ? 0 : lastFree_;
+    --freeCount_;
+    ++slots_[index].generation;
+    return index;
+}
+
 // 자리 하나를 고른다. 실패하면 아무것도 바뀌지 않는다.
 Result<uint32> NetServerReplication::TakeSlot() noexcept {
     const auto next = static_cast<uint32>(slots_.Size());
     if (freeCount_ != 0 && (freeCount_ >= MinFreeSlots || next == maxObjects_)) {
-        const uint32 index = firstFree_;
-        firstFree_ = slots_[index].nextFree;
-        lastFree_ = firstFree_ == 0 ? 0 : lastFree_;
-        --freeCount_;
-        ++slots_[index].generation;
-        return Result<uint32>::Success(index);
+        return Result<uint32>::Success(PopFreeSlot());
     }
 
     if (next == maxObjects_) {
         return Result<uint32>::Failure(ErrorCode::CapacityExceeded);
     }
 
-    // 어느 연결이든 slots_의 자리를 모두 담고 있어야 한다. 그래서 자리를 늘리기 전에 잡는다.
-    for (const UniquePtr<Connection>& connection : connections_) {
-        if (connection) {
-            if (auto covered = TryCover(*connection, next + 1); !covered) {
-                return Result<uint32>::Failure(covered.Error());
-            }
-        }
+    if (auto covered = TryCoverSlots(next + 1); !covered) {
+        return Result<uint32>::Failure(covered.Error());
     }
 
-    if (auto grown = touched_.TryEnsureCapacity(next + 1); !grown) {
-        return Result<uint32>::Failure(grown.Error());
-    }
-
-    if (auto pushed = slots_.TryPushBack(Slot(NetAllocator())); !pushed) {
-        return Result<uint32>::Failure(pushed.Error());
-    }
-
+    (void)slots_.TryPushBack(Slot(NetAllocator()));
     return Result<uint32>::Success(next);
 }
 
@@ -194,15 +242,23 @@ void NetServerReplication::ReleaseSlot(uint32 index) noexcept {
 
 // 부른 쪽이 parts의 자리를 잡아 두었다. 실패하면 아무것도 바뀌지 않는다.
 Result<void> NetServerReplication::TryAddPart(uint32 index, ObjectHandle object, uint32 serial,
-                                              const NetValueContext& context) noexcept {
-    auto added = capture_.Add(object, NetStateOrigin::Spawned, WithReferences(context));
+                                              TypeId as, const NetValueContext& context) noexcept {
+    auto added = capture_.Add(object, NetStateOrigin::Spawned, WithReferences(context), as);
     if (!added) {
         return Result<void>::Failure(added.Error());
     }
 
-    const uint32 schema = table_->Find(store_.Type(added.Value())->Type().Id());
+    const TypeId sent = store_.Type(added.Value())->Type().Id();
+    const uint32 schema = table_->Find(sent);
     auto done = schema == NetSchemaTable::NotFound ? Result<void>::Failure(ErrorCode::NotFound)
                                                    : Result<void>::Success();
+    TypeId actual{};
+    if (done && as != TypeId{}) {
+        const auto type = registry_->AcquireType(access_, object);
+        done = type ? Result<void>::Success() : Result<void>::Failure(type.Error());
+        actual = type && type.Value().Id() != sent ? type.Value().Id() : TypeId{};
+    }
+
     if (done && object.slot >= indexOf_.Size()) {
         done = indexOf_.TryResize((object.slot / IndexGrowth + 1) * IndexGrowth);
     }
@@ -214,7 +270,7 @@ Result<void> NetServerReplication::TryAddPart(uint32 index, ObjectHandle object,
 
     indexOf_[object.slot] = index;
     (void)slots_[index].parts.TryPushBack(
-        NetObjectPart{.object = object, .schema = schema, .serial = serial});
+        NetObjectPart{.object = object, .schema = schema, .serial = serial, .type = actual});
     capture_.MarkUsers(object); // 등록 전에 null로 담은 참조다
     return done;
 }
@@ -236,7 +292,7 @@ Result<void> NetServerReplication::TryAddBasePart(uint32 index, const NetBasePar
         return parts.TryPushBack(NetObjectPart{.schema = schema});
     }
 
-    if (auto added = TryAddPart(index, part.object, 0, context); !added) {
+    if (auto added = TryAddPart(index, part.object, 0, {}, context); !added) {
         return added;
     }
 
@@ -266,14 +322,19 @@ void NetServerReplication::DropPart(const NetObjectPart& part) noexcept {
     capture_.MarkUsers(part.object); // 다음 패스에 null이 된다
 }
 
+bool NetServerReplication::IsValidDesc(const NetObjectDesc& desc) const noexcept {
+    return maxObjects_ != 0 && !desc.root.IsNull() && desc.subobjects.Size() < NetMaxObjectParts &&
+           (desc.owner == 0 || ConnectionOf(desc.owner) != nullptr) &&
+           (desc.controller == 0 || ConnectionOf(desc.controller) != nullptr) &&
+           (desc.group.IsNull() || groups_.Contains(desc.group)) && desc.origin.IsValid() &&
+           (!desc.origin.companion || desc.subobjects.Size() == 1);
+}
+
 Result<NetObjectId> NetServerReplication::Register(const NetObjectDesc& desc,
                                                    const NetValueContext& context) noexcept {
     RequireNotSending();
     using Registered = Result<NetObjectId>;
-    if (maxObjects_ == 0 || desc.root.IsNull() || desc.subobjects.Size() >= NetMaxObjectParts ||
-        (desc.owner != 0 && ConnectionOf(desc.owner) == nullptr) ||
-        (desc.controller != 0 && ConnectionOf(desc.controller) == nullptr) ||
-        (!desc.group.IsNull() && !groups_.Contains(desc.group))) {
+    if (!IsValidDesc(desc)) {
         return Registered::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -285,14 +346,39 @@ Result<NetObjectId> NetServerReplication::Register(const NetObjectDesc& desc,
     }
 
     const uint32 index = taken.Value();
+    if (auto filled = FillSlot(index, desc, context); !filled) {
+        ReleaseSlot(index);
+        return Registered::Failure(filled.Error());
+    }
+
+    for (uint32 number = 1; number <= connections_.Size(); ++number) {
+        if (connections_[number - 1] && InScope(slots_[index], number)) {
+            Enter(number, index);
+        }
+    }
+
+    return Registered::Success(NetObjectId(index, slots_[index].generation));
+}
+
+Result<void> NetServerReplication::FillSlot(uint32 index, const NetObjectDesc& desc,
+                                            const NetValueContext& context) noexcept {
     Slot& slot = slots_[index];
     auto done = slot.parts.TryReserve(desc.subobjects.Size() + 1);
     if (done) {
-        done = TryAddPart(index, desc.root, 0, context);
+        done = TryAddPart(index, desc.root, 0, {}, context);
     }
 
     for (usize number = 0; done && number < desc.subobjects.Size(); ++number) {
         done = TryAddBasePart(index, desc.subobjects[number], context);
+    }
+
+    UniquePtr<NetKeptOrigin> origin;
+    if (done && !desc.origin.IsNull()) {
+        auto made = UniquePtr<NetKeptOrigin>::TryMake(NetAllocator(), NetAllocator());
+        done = made ? made.Value()->TryAssign(desc.origin) : Result<void>::Failure(made.Error());
+        if (done) {
+            origin = Move(made.Value());
+        }
     }
 
     if (done && !desc.group.IsNull()) {
@@ -305,30 +391,28 @@ Result<NetObjectId> NetServerReplication::Register(const NetObjectDesc& desc,
         }
 
         slot.parts.Empty();
-        ReleaseSlot(index);
-        return Registered::Failure(done.Error());
+        return done;
     }
 
     slot.state = SlotState::Live;
     slot.filter = desc.filter;
     slot.required = desc.required;
-    slot.keepWhenOutOfScope = desc.keepWhenOutOfScope;
+    // 레벨에 놓인 객체를 받는 쪽에서 지우면 되살릴 길이 없다.
+    slot.keepWhenOutOfScope = desc.keepWhenOutOfScope || slot.level != 0;
+    slot.keptWhenDying = false;
     slot.owner = desc.owner;
     slot.controller = desc.controller;
     slot.group = desc.group;
+    slot.origin = Move(origin);
     slot.revision = 0;
     slot.structure = 0;
     slot.baseParts = static_cast<uint16>(slot.parts.Size());
     slot.lastSerial = 0;
     slot.knownBy = 0;
+    const bool late = slot.level != 0 && (slot.entry & NetServerLevels::LateEntry) != 0;
+    slot.touch = late ? NetTouch::Late : NetTouch::NotJudged;
     ++liveCount_;
-    for (uint32 number = 1; number <= connections_.Size(); ++number) {
-        if (connections_[number - 1] && InScope(slot, number)) {
-            Enter(number, index);
-        }
-    }
-
-    return Registered::Success(NetObjectId(index, slot.generation));
+    return done;
 }
 
 NetServerReplication::Slot* NetServerReplication::SlotOf(NetObjectId id) noexcept {
@@ -343,24 +427,40 @@ void NetServerReplication::Unregister(NetObjectId id) noexcept {
     }
 
     const uint32 index = id.Index();
-    for (const NetObjectPart& part : slot->parts) {
-        DropPart(part);
+    if (slot->level != 0) {
+        levels_->NoteEnd(index,
+                         slot->keptWhenDying ? NetMemberEnd::Detached : NetMemberEnd::Destroyed);
     }
 
-    ClearSlot(index);
-    slot->state = SlotState::Dying;
-    --liveCount_;
-    ++awaitingCount_;
     ++slot->knownBy; // 아래에서 연결을 도는 동안 자리를 놓지 않는다
+    EndSlot(index);
     for (uint32 number = 1; number <= connections_.Size(); ++number) {
         if (connections_[number - 1]) {
             Leave(number, index);
         }
     }
 
-    if (--slot->knownBy == 0) {
+    ReleaseKnown(index);
+}
+
+void NetServerReplication::EndSlot(uint32 index) noexcept {
+    Slot& slot = slots_[index];
+    for (const NetObjectPart& part : slot.parts) {
+        DropPart(part);
+    }
+
+    ClearSlot(index);
+    slot.state = SlotState::Dying;
+    --liveCount_;
+    ++awaitingCount_;
+    if (slot.knownBy == 0) {
         RetireSlot(index);
     }
+}
+
+uint8 NetServerReplication::DyingEnd(const Slot& slot) noexcept {
+    return static_cast<uint8>(slot.keptWhenDying ? NetRecordEnd::Detached
+                                                 : NetRecordEnd::Destroyed);
 }
 
 void NetServerReplication::StopReplication(NetObjectId id,
@@ -371,6 +471,10 @@ void NetServerReplication::StopReplication(NetObjectId id,
         return;
     }
 
+    slot->keptWhenDying = slot->level != 0;
+
+    // 마지막 값이 두 쪽에서 같다고 믿지 않는다. 저장된 그대로여도 전체를 보내고 끝낸다.
+    EndUntouched(*slot, NetTouch::Resent);
     // 마지막 값은 다음 패스의 순번을 받는다. 그래야 이번 패스를 이미 받은 연결에도 간다.
     const uint32 index = id.Index();
     const uint32 revision = revision_ + 1;
@@ -394,12 +498,22 @@ void NetServerReplication::StopReplication(NetObjectId id,
     }
 
     if (!complete) {
-        Log::Error(LogNetRepl, "Object {Index} of {Type} could not be kept on clients", index,
-                   table_->At(slot->parts[0].schema)->Schema().Name());
+        const NetSchema& schema = table_->At(slot->parts[0].schema)->Schema();
+        if (slot->keptWhenDying) {
+            Log::Error(LogNetRepl,
+                       "The last values of object {Index} of {Type} could not be read; clients "
+                       "keep the ones they have",
+                       index, schema.Name());
+        } else {
+            Log::Error(LogNetRepl, "Object {Index} of {Type} could not be kept on clients", index,
+                       schema.Name());
+        }
+
         Unregister(id);
         return;
     }
 
+    bool restarted = false;
     for (NetObjectPart& part : slot->parts) {
         if (part.object.IsNull()) {
             continue;
@@ -407,7 +521,16 @@ void NetServerReplication::StopReplication(NetObjectId id,
 
         // 부분끼리의 참조는 남으므로 모두 담은 뒤에 번호를 거둔다. 앞에서 뺀 부분을 가리키던 필드는
         // 여기서 다시 읽는다.
-        part.last = capture_.Finish(part.object, revision, WithReferences(context));
+        NetFieldMask unread;
+        part.last = capture_.Finish(part.object, revision, WithReferences(context), &unread);
+        if (slot->options) {
+            const NetFieldMask& always = table_->At(part.schema)->Schema().InitialFields();
+            for (InitialOnlyFields& entry : slot->options->initialOnly) {
+                restarted =
+                    (entry.object == part.object && TrySwitch(entry, unread, always)) || restarted;
+            }
+        }
+
         const uint32 newest = store_.Revision(part.last);
         slot->revision = newest > slot->revision ? newest : slot->revision;
     }
@@ -427,6 +550,10 @@ void NetServerReplication::StopReplication(NetObjectId id,
     lastStopped_ = index;
     --liveCount_;
     ++awaitingCount_;
+    if (slot->level != 0) {
+        levels_->NoteEnd(index, NetMemberEnd::Detached);
+    }
+
     ++slot->knownBy;
     for (uint32 number = 1; number <= connections_.Size(); ++number) {
         Connection* connection = ConnectionOf(number);
@@ -434,7 +561,7 @@ void NetServerReplication::StopReplication(NetObjectId id,
             continue;
         }
 
-        const Record& record = RecordOf(*connection, index);
+        Record& record = RecordOf(*connection, index);
         if (record.state == NetRecordState::Creating && !record.everSent) {
             SetPending(*connection, index, false);
             Forget(*connection, index);
@@ -442,18 +569,21 @@ void NetServerReplication::StopReplication(NetObjectId id,
             // 범위 밖의 값은 보내지 않는다.
             BeginDestroy(*connection, index, static_cast<uint8>(NetRecordEnd::Detached));
         } else if (record.state != NetRecordState::None) {
+            if (restarted && record.state != NetRecordState::Destroying) {
+                NextEpoch(record);
+            }
+
             Refresh(*connection, index);
         }
     }
 
-    if (--slot->knownBy == 0) {
-        RetireStopped();
-    }
+    ReleaseKnown(index);
 }
 
 // 쥐고 있던 상태와 설정을 버린다.
 void NetServerReplication::ClearSlot(uint32 index) noexcept {
     Slot& slot = slots_[index];
+    EndUntouched(slot, NetTouch::NotJudged);
     for (const NetObjectPart& part : slot.parts) {
         if (part.last.IsValid()) {
             store_.Remove(part.last);
@@ -461,6 +591,7 @@ void NetServerReplication::ClearSlot(uint32 index) noexcept {
     }
 
     slot.parts.Empty();
+    slot.origin.Reset();
     if (!slot.group.IsNull()) {
         groups_.RemoveUser(slot.group, index);
         slot.group = NetGroupId{};
@@ -479,6 +610,14 @@ void NetServerReplication::ClearSlot(uint32 index) noexcept {
 void NetServerReplication::RetireSlot(uint32 index) noexcept {
     ClearSlot(index);
     --awaitingCount_;
+    Slot& slot = slots_[index];
+    if (slot.level != 0 && (slot.entry & NetServerLevels::LateEntry) == 0) {
+        slot.state = SlotState::Held; // 명단의 번호는 레벨과 함께 놓는다
+        return;
+    }
+
+    slot.level = 0;
+    slot.entry = 0;
     ReleaseSlot(index);
 }
 
@@ -494,11 +633,13 @@ void NetServerReplication::RetireStopped() noexcept {
 }
 
 Result<void> NetServerReplication::AddSubobject(NetObjectId id, ObjectHandle object,
-                                                const NetValueContext& context) noexcept {
+                                                const NetValueContext& context,
+                                                TypeId as) noexcept {
     RequireNotSending();
     DropLostObjects(revision_ + 1); // Register와 같다
     Slot* slot = SlotOf(id);
-    if (slot == nullptr) {
+    // 딸린 것은 Actor와 그 자리만 간다.
+    if (slot == nullptr || (slot->origin && slot->origin->Get().companion)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -521,7 +662,7 @@ Result<void> NetServerReplication::AddSubobject(NetObjectId id, ObjectHandle obj
     }
 
     const uint32 index = id.Index();
-    if (auto added = TryAddPart(index, object, serial, context); !added) {
+    if (auto added = TryAddPart(index, object, serial, as, context); !added) {
         return added;
     }
 
@@ -534,6 +675,7 @@ Result<void> NetServerReplication::AddSubobject(NetObjectId id, ObjectHandle obj
     // 다음 패스가 처음 상태를 담으면 바뀐 객체가 된다. 구성은 지금부터 달라졌다.
     slot->lastSerial = serial;
     slot->structure = revision_ + 1;
+    NoteTouch(index, NetTouch::Structure);
     return Result<void>::Success();
 }
 
@@ -610,8 +752,10 @@ void NetServerReplication::DropSubobject(uint32 index, usize number, uint32 revi
         }
     }
 
+    DropInitialOnly(slot, object);
     DropFieldGroups(index, schema);
     slot.structure = revision;
+    NoteTouch(index, NetTouch::Structure);
     Touch(index);
 }
 
@@ -675,6 +819,10 @@ NetObjectReference NetServerReplication::FindReference(ObjectHandle object) cons
         .object = id, .part = serial != 0 ? NetObjectReference::AddedPart + serial : number};
 }
 
+Result<bool> NetServerReplication::IsPlaced(ObjectHandle object) const noexcept {
+    return references_->IsPlaced(object);
+}
+
 bool NetServerReplication::HasPart(const NetObjectReference& reference) const noexcept {
     const Span<const NetObjectPart> parts = Parts(reference.object);
     for (usize number = 0; number < parts.Size(); ++number) {
@@ -697,6 +845,16 @@ Span<const NetObjectPart> NetServerReplication::Parts(NetObjectId id) const noex
     return IsRegistered(id) ? slots_[id.Index()].parts.View() : Span<const NetObjectPart>();
 }
 
+NetObjectOrigin NetServerReplication::OriginOf(NetObjectId id) const noexcept {
+    const bool has = IsRegistered(id) && slots_[id.Index()].origin;
+    return has ? slots_[id.Index()].origin->Get() : NetObjectOrigin{};
+}
+
+bool NetServerReplication::IsCompanion(NetObjectId id) const noexcept {
+    return IsRegistered(id) && slots_[id.Index()].origin &&
+           slots_[id.Index()].origin->Get().companion;
+}
+
 uint32 NetServerReplication::OwnerOf(NetObjectId id) const noexcept {
     return IsRegistered(id) ? slots_[id.Index()].owner : 0;
 }
@@ -705,10 +863,42 @@ uint32 NetServerReplication::ControllerOf(NetObjectId id) const noexcept {
     return IsRegistered(id) ? slots_[id.Index()].controller : 0;
 }
 
-bool NetServerReplication::InScope(const Slot& slot, uint32 connection) const noexcept {
-    return slot.state == SlotState::Live &&
-           (slot.filter == NetObjectFilter::Always || slot.owner == connection) &&
+bool NetServerReplication::Reaches(const Slot& slot, uint32 connection) const noexcept {
+    return (slot.filter == NetObjectFilter::Always || slot.owner == connection) &&
            (slot.group.IsNull() || groups_.IsMember(slot.group, connection));
+}
+
+bool NetServerReplication::InScope(const Slot& slot, uint32 connection) const noexcept {
+    return slot.state == SlotState::Live && Reaches(slot, connection);
+}
+
+bool NetServerReplication::IsInStreamedLevel(NetObjectId id) const noexcept {
+    const uint32 level = IsRegistered(id) ? slots_[id.Index()].level : 0;
+    return level != 0 && !levels_->IsPersistent(level);
+}
+
+bool NetServerReplication::IsSeenWith(NetObjectId child, NetObjectId parent) const noexcept {
+    if (!IsRegistered(child) || !IsRegistered(parent)) {
+        return false;
+    }
+
+    const Slot& inner = slots_[child.Index()];
+    const Slot& outer = slots_[parent.Index()];
+    // 그 레벨을 올리지 않은 연결에는 부모가 없다.
+    if (outer.level != inner.level && IsInStreamedLevel(parent)) {
+        return false;
+    }
+
+    const bool everyone = outer.filter == NetObjectFilter::Always;
+    if (everyone && outer.group.IsNull()) {
+        return true;
+    }
+
+    const bool byOwner =
+        everyone || (inner.filter == NetObjectFilter::OwnerOnly && inner.owner == outer.owner);
+    const bool byGroup = outer.group.IsNull() || inner.group == outer.group;
+    // 범위에서 나간 자식이 남으면 부모도 남아야 한다.
+    return byOwner && byGroup && (outer.keepWhenOutOfScope || !inner.keepWhenOutOfScope);
 }
 
 void NetServerReplication::Rescope(uint32 connection, uint32 index, bool revealed) noexcept {
@@ -749,6 +939,7 @@ Result<void> NetServerReplication::SetOwner(NetObjectId id, uint32 connection) n
     }
 
     slot->owner = connection;
+    NoteTouch(id.Index(), NetTouch::Owner);
     for (const uint32 number : {previous, connection}) {
         if (ConnectionOf(number) != nullptr) {
             Rescope(number, id.Index(), true);
@@ -771,6 +962,7 @@ Result<void> NetServerReplication::SetController(NetObjectId id, uint32 connecti
     }
 
     slot->controller = connection;
+    NoteTouch(id.Index(), NetTouch::Owner);
     for (const uint32 number : {previous, connection}) {
         if (ConnectionOf(number) != nullptr) {
             Rescope(number, id.Index(), true);
@@ -836,12 +1028,14 @@ Result<void> NetServerReplication::SetFilter(NetObjectId id, NetObjectFilter fil
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (slot->filter == filter && slot->keepWhenOutOfScope == keepWhenOutOfScope) {
+    const bool keep = keepWhenOutOfScope || slot->level != 0;
+    if (slot->filter == filter && slot->keepWhenOutOfScope == keep) {
         return Result<void>::Success();
     }
 
     slot->filter = filter;
-    slot->keepWhenOutOfScope = keepWhenOutOfScope;
+    slot->keepWhenOutOfScope = keep;
+    NoteTouch(id.Index(), NetTouch::Group);
     for (uint32 number = 1; number <= connections_.Size(); ++number) {
         if (connections_[number - 1]) {
             Rescope(number, id.Index(), false);
@@ -849,6 +1043,72 @@ Result<void> NetServerReplication::SetFilter(NetObjectId id, NetObjectFilter fil
     }
 
     return Result<void>::Success();
+}
+
+Result<bool> NetServerReplication::SetAudience(NetObjectId id,
+                                               const NetObjectAudience& audience) noexcept {
+    using Changed = Result<bool>;
+    RequireNotSending();
+    Slot* slot = SlotOf(id);
+    if (slot == nullptr || (audience.owner != 0 && ConnectionOf(audience.owner) == nullptr) ||
+        (!audience.group.IsNull() && !groups_.Contains(audience.group))) {
+        return Changed::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const uint32 index = id.Index();
+    const NetGroupId group = slot->group;
+    const uint32 owner = slot->owner;
+    const bool keep = audience.keepWhenOutOfScope || slot->level != 0;
+    const bool regrouped = group != audience.group;
+    const bool rescoped = slot->filter != audience.filter || slot->keepWhenOutOfScope != keep;
+    if (!regrouped && !rescoped && owner == audience.owner) {
+        return Changed::Success(false);
+    }
+
+    if (regrouped && !audience.group.IsNull()) {
+        if (auto added = groups_.TryAddUser(audience.group, index); !added) {
+            return Changed::Failure(added.Error());
+        }
+    }
+
+    // 하나씩 바꾸며 범위를 다시 정하면 계속 받을 연결이 그사이에 나간다.
+    slot->filter = audience.filter;
+    slot->keepWhenOutOfScope = keep;
+    slot->owner = audience.owner;
+    slot->group = audience.group;
+    if (regrouped || rescoped) {
+        NoteTouch(index, NetTouch::Group);
+    }
+
+    if (regrouped && !group.IsNull() && !HasFieldGroup(*slot, group)) {
+        groups_.RemoveUser(group, index);
+    }
+
+    if (owner != audience.owner) {
+        NoteTouch(index, NetTouch::Owner);
+    }
+
+    for (uint32 number = 1; number <= connections_.Size(); ++number) {
+        if (connections_[number - 1]) {
+            const bool revealed =
+                owner != audience.owner && (number == owner || number == audience.owner);
+            Rescope(number, index, revealed);
+        }
+    }
+
+    return Changed::Success(true);
+}
+
+Result<bool> NetServerReplication::CopyAudience(NetObjectId id, NetObjectId leader) noexcept {
+    if (!IsRegistered(leader)) {
+        return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const Slot& from = slots_[leader.Index()];
+    return SetAudience(id, {.filter = from.filter,
+                            .keepWhenOutOfScope = from.keepWhenOutOfScope,
+                            .owner = from.owner,
+                            .group = from.group});
 }
 
 Result<void> NetServerReplication::SetObjectGroup(NetObjectId id, NetGroupId group) noexcept {
@@ -871,6 +1131,7 @@ Result<void> NetServerReplication::SetObjectGroup(NetObjectId id, NetGroupId gro
     }
 
     slot->group = group;
+    NoteTouch(index, NetTouch::Group);
     if (!previous.IsNull() && !HasFieldGroup(*slot, previous)) {
         groups_.RemoveUser(previous, index);
     }
@@ -973,6 +1234,7 @@ Result<void> NetServerReplication::SetFieldGroup(NetObjectId id, StringView fiel
     }
 
     entries = Move(next);
+    NoteTouch(index, NetTouch::Group);
     if (!previous.IsNull() && !UsesGroup(*slot, previous)) {
         groups_.RemoveUser(previous, index);
     }
@@ -1028,6 +1290,7 @@ Result<void> NetServerReplication::SetFieldReplicated(ObjectHandle object, Guid 
         entry = pushed.Value();
     }
 
+    NoteTouch(id.Index(), NetTouch::Group);
     const NetTypeSchema::FieldRange range = type.SchemaFields(number);
     for (uint32 at = range.first; at < range.first + range.count; ++at) {
         if (!replicated) {
@@ -1056,8 +1319,27 @@ Result<void> NetServerReplication::SetFieldReplicated(ObjectHandle object, Guid 
 void NetServerReplication::Resend(uint32 connection, NetObjectId id) noexcept {
     RequireNotSending();
     if (ConnectionOf(connection) != nullptr && IsRegistered(id)) {
+        NoteTouch(id.Index(), NetTouch::Resent);
         Rescope(connection, id.Index(), true);
     }
+}
+
+Result<uint32> NetServerReplication::VerifyDirty(uint32 portion,
+                                                 const NetValueContext& context) noexcept {
+    RequireNotSending();
+    if (!references_->IsPlacedCurrent()) {
+        // 표시를 빠뜨린 것이 아니라 아직 못 했거나, 패스 뒤에 레벨이 바뀌었다. 다음 패스에 본다.
+        return Result<uint32>::Success(0);
+    }
+
+    const uint32 placed = references_->VerifyPlaced();
+    if (context.stats != nullptr) {
+        context.stats->Add(StatReplMissedDirty, placed);
+    }
+
+    auto missed = capture_.VerifyDirty(portion, WithReferences(context));
+    return missed ? Result<uint32>::Success(missed.Value() + placed)
+                  : Result<uint32>::Failure(missed.Error());
 }
 
 void NetServerReplication::Touch(uint32 index) noexcept {
@@ -1067,6 +1349,117 @@ void NetServerReplication::Touch(uint32 index) noexcept {
         slot.touched = true;
         (void)touched_.TryPushBack(index);
     }
+}
+
+void NetServerReplication::EndUntouched(Slot& slot, NetTouch why) noexcept {
+    slot.maybeUntouched = false;
+    if (slot.untouched) {
+        slot.untouched = false;
+        --untouchedCount_;
+        slot.touch = why;
+    }
+}
+
+void NetServerReplication::NoteTouch(uint32 index, NetTouch why) noexcept {
+    Slot& slot = slots_[index];
+    if (slot.maybeUntouched) {
+        slot.maybeUntouched = false;
+        slot.touch = why;
+    }
+
+    if (slot.untouched) {
+        EndUntouched(slot, why);
+        Touch(index);
+    }
+}
+
+void NetServerReplication::MarkTouched(NetObjectId id, NetTouch why) noexcept {
+    RequireNotSending();
+    if (IsRegistered(id)) {
+        NoteTouch(id.Index(), why);
+    }
+}
+
+void NetServerReplication::NoteChanged(uint32 index, NetStateRef part) noexcept {
+    Slot& slot = slots_[index];
+    if (!slot.untouched) {
+        return;
+    }
+
+    EndUntouched(slot, NetTouch::Value);
+    for (usize number = 0; number < slot.parts.Size(); ++number) {
+        if (!slot.parts[number].object.IsNull() && StateOf(slot.parts[number]) == part) {
+            slot.touchPart = static_cast<uint16>(number);
+        }
+    }
+
+    const Span<const uint32> revisions = store_.FieldRevisions(part);
+    for (usize field = revisions.Size(); field-- != 0;) {
+        slot.touchField =
+            revisions[field] == revision_ ? static_cast<uint16>(field) : slot.touchField;
+    }
+}
+
+void NetServerReplication::SetFirstTouch(NetObjectId id, NetTouch touch, uint32 part,
+                                         uint32 field) noexcept {
+    RequireNotSending();
+    Slot* slot = SlotOf(id);
+    if (slot == nullptr || slot->level == 0 || slot->revision != 0 || slot->untouched ||
+        slot->maybeUntouched || slot->touch == NetTouch::Late) {
+        return;
+    }
+
+    const bool grouped =
+        !slot->group.IsNull() || (slot->options && (!slot->options->fieldGroups.IsEmpty() ||
+                                                    !slot->options->closed.IsEmpty()));
+    if (!skipUntouched_) {
+        touch = NetTouch::Disabled;
+    } else if (touch != NetTouch::None) {
+        slot->touchPart = static_cast<uint16>(part);
+        slot->touchField = static_cast<uint16>(field);
+    } else if (slot->owner != 0 || slot->controller != 0) {
+        touch = NetTouch::Owner;
+    } else if (grouped) {
+        touch = NetTouch::Group;
+    } else if (HasResend(*slot)) {
+        touch = NetTouch::Resent;
+    } else if (LacksBasePart(*slot) || slot->touched) {
+        touch = NetTouch::Structure;
+    } else {
+        slot->maybeUntouched =
+            static_cast<bool>(untouchedCandidates_.TryPushBack(uint32{id.Index()}));
+        // 처음 상태를 담지 못하면 이 까닭으로 남는다.
+        touch = NetTouch::Memory;
+    }
+
+    slot->touch = touch;
+}
+
+NetTouch NetServerReplication::TouchOf(NetObjectId id) const noexcept {
+    return IsRegistered(id) ? slots_[id.Index()].touch : NetTouch::NotJudged;
+}
+
+void NetServerReplication::ConfirmUntouched() noexcept {
+    for (const uint32 index : untouchedCandidates_) {
+        Slot& slot = slots_[index];
+        bool complete = slot.maybeUntouched && slot.state == SlotState::Live && !slot.touched;
+        slot.maybeUntouched = false;
+        for (usize number = 0; complete && number < slot.parts.Size(); ++number) {
+            const NetObjectPart& part = slot.parts[number];
+            const NetStateRef ref = part.object.IsNull() ? NetStateRef{} : StateOf(part);
+            // 필드의 순번이 모두 이 패스의 것이어야, 뒤에 바뀌면 전체가 간다.
+            complete = ref.IsValid() && store_.Creation(ref) == revision_;
+        }
+
+        if (complete) {
+            slot.untouched = true;
+            slot.touch = NetTouch::None;
+            slot.revision = 0;
+            ++untouchedCount_;
+        }
+    }
+
+    untouchedCandidates_.Clear();
 }
 
 Result<uint32> NetServerReplication::AddConnection(uint64 firstPacket) noexcept {
@@ -1095,7 +1488,13 @@ Result<uint32> NetServerReplication::AddConnection(uint64 firstPacket) noexcept 
         }
     }
 
+    if (auto added = levels_->TryAddPeer(number); !added) {
+        return Result<uint32>::Failure(added.Error());
+    }
+
     made.Value()->firstPacket = firstPacket;
+    made.Value()->number = number;
+    made.Value()->serial = ++lastConnectionSerial_;
     connections_[number - 1] = Move(made.Value());
     for (uint32 index = 1; index < slots_.Size(); ++index) {
         if (InScope(slots_[index], number)) {
@@ -1124,18 +1523,31 @@ void NetServerReplication::RemoveConnection(uint32 connection) noexcept {
         }
     }
 
+    levels_->RemovePeer(connection);
     groups_.RemoveConnection(connection);
     connections_[connection - 1].Reset();
 }
 
 // 이 연결이 객체를 안다는 기록을 지운다. 마지막이었으면 풀린 자리를 놓는다.
 void NetServerReplication::Forget(Connection& connection, uint32 index) noexcept {
+    ClearRecord(connection, index);
+    if (slots_[index].level != 0) {
+        levels_->NoteForgotten(connection.number, index);
+    }
+
+    ReleaseKnown(index);
+}
+
+void NetServerReplication::ClearRecord(Connection& connection, uint32 index) noexcept {
     Record& record = RecordOf(connection, index);
     record.state = NetRecordState::None;
     record.everSent = false;
     record.paused = false;
     record.large = false;
     SetBlocked(connection, record, false);
+}
+
+void NetServerReplication::ReleaseKnown(uint32 index) noexcept {
     Slot& slot = slots_[index];
     if (--slot.knownBy != 0) {
         return;
@@ -1174,6 +1586,11 @@ void NetServerReplication::Enter(uint32 connection, uint32 index) noexcept {
         return;
     }
 
+    // 레벨에 놓인 객체는 레벨의 번호가 도착해야 보낸다(OpenBinding).
+    if (slots_[index].level != 0) {
+        return;
+    }
+
     // 파괴를 보내는 중이었으면 확인을 기다리지 않는다. 받는 쪽은 패킷을 번호 순으로 처리하므로,
     // 파괴가 도착했으면 새로 만들고 사라졌으면 있던 객체에 전체 상태를 쓴다.
     if (record.state == NetRecordState::None) {
@@ -1207,8 +1624,8 @@ void NetServerReplication::Leave(uint32 connection, uint32 index) noexcept {
     }
 
     BeginDestroy(target, index,
-                 static_cast<uint8>(slot.state == SlotState::Live ? NetRecordEnd::OutOfScope
-                                                                  : NetRecordEnd::Destroyed));
+                 slot.state == SlotState::Live ? static_cast<uint8>(NetRecordEnd::OutOfScope)
+                                               : DyingEnd(slot));
 }
 
 void NetServerReplication::BeginDestroy(Connection& connection, uint32 index, uint8 end) noexcept {
@@ -1220,6 +1637,32 @@ void NetServerReplication::BeginDestroy(Connection& connection, uint32 index, ui
     record.large = false;
     SetBlocked(connection, record, false);
     SetPending(connection, index, CanSend(record, index));
+}
+
+// 받는 쪽은 객체를 이미 갖고 있으므로 만들라고 하지 않는다. 확정 순번 0부터 갱신으로 간다.
+void NetServerReplication::OpenBinding(Connection& connection, uint32 index) noexcept {
+    Record& record = RecordOf(connection, index);
+    ROCKS_ASSERT(record.state == NetRecordState::Binding);
+    if (record.end != NotEnded) {
+        Forget(connection, index); // 끝을 번호와 함께 들었다
+        return;
+    }
+
+    // 이 연결이 자리를 알므로 끝난 것이어도 아직 정리되지 않았다.
+    const Slot& slot = slots_[index];
+    ROCKS_ASSERT(slot.state != SlotState::Held && slot.state != SlotState::Free);
+    const bool reaches = Reaches(slot, connection.number);
+    if (slot.state == SlotState::Dying) {
+        BeginDestroy(connection, index, DyingEnd(slot));
+    } else if (slot.state == SlotState::Stopping && !reaches) {
+        BeginDestroy(connection, index, static_cast<uint8>(NetRecordEnd::Detached));
+    } else {
+        // 회차를 두면 이 자리를 쓰던 옛 레코드의 결말이 확정 순번을 올려 전체 상태가 빠진다.
+        NextEpoch(record);
+        record.state = NetRecordState::Present;
+        record.paused = !reaches;
+        Refresh(connection, index);
+    }
 }
 
 bool NetServerReplication::CanSend(const Record& record, uint32 index) const noexcept {
@@ -1236,6 +1679,7 @@ bool NetServerReplication::CanSend(const Record& record, uint32 index) const noe
         return slots_[index].revision > record.sent;
     case NetRecordState::None:
     case NetRecordState::Paused: // record.paused로만 나타낸다
+    case NetRecordState::Binding:
         break;
     }
 
@@ -1297,7 +1741,7 @@ bool NetServerReplication::IsSettled(uint32 connection) const noexcept {
         return true;
     }
 
-    if (target->outstanding != 0 || target->blocked != 0) {
+    if (target->outstanding != 0 || target->blocked != 0 || !levels_->IsSettled(connection)) {
         return false;
     }
 

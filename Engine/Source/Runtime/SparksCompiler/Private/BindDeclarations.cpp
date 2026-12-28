@@ -942,7 +942,7 @@ uint32 NameBinder::ContextNamesOf(uint32 classSymbol) const noexcept {
         return ContextBits::World | ContextBits::Session | ContextBits::Input | ContextBits::Time;
     }
 
-    if (EngineChainHas(at, worldService_)) {
+    if (EngineChainHas(at, worldService_) || EngineChainHasWorldAccess(at)) {
         return ContextBits::World | ContextBits::Session | ContextBits::Time;
     }
 
@@ -1754,6 +1754,13 @@ void NameBinder::CheckInheritedNames(uint32 module) noexcept {
             for (uint32 event = type.firstEvent; event < type.firstEvent + type.eventCount;
                  ++event) {
                 checkName(classSymbol, base, schema.Text(schema.Events()[event].name));
+            }
+
+            // host가 정의하는 선언 파일이 더한 멤버다.
+            for (uint32 member = firstExtensionMember_; member < endExtensionMember_; ++member) {
+                if (c.symbols_[member].owner == base) {
+                    checkName(classSymbol, base, c.symbols_[member].name);
+                }
             }
         }
     }

@@ -16,9 +16,10 @@
 | MX4 | Details 섹션 Clothing 콤보(MXC4), Clothing 탭(MXC6 — 천·LOD·마스크 목록과 문맥 메뉴, Mesh Proxy Deformer, 천 Details). 탭은 Window 메뉴로 연다(토글은 MX6). 세부와 나눈 단계 MX4a–MX4c는 [12장](12-MX4ClothingUi.ko.md) | MX2, MX3 | 콤보로 묶기·풀기·undo, 묶기 실패 때 끊은 상태와 "None", 탭에서 마스크 더하기·대상 바꾸기·켜기(같은 대상 다른 마스크 꺼짐)·이름 바꾸기·지우기, 천 이름 바꾸기·지우기, 저장 뒤 다시 열어도 같음, 스냅샷 |
 | MX5 | 스킨 메시 미리보기 장면(MXD7)과 viewport(바탕과 정적 메시 viewport는 Strata [48장](../RocksStrata/48-AssetPreview.ko.md) AP2·AP4가 했다), Preview Scene Settings 탭, viewport LOD 메뉴, 섹션 클릭 고르기·강조(MXD9), viewport 섹션 메뉴(MXC5 — Asset·Clothing·LOD 묶음, 만들기·LOD 만들기·묶기·풀기), `disabled` 섹션 그리기 확인 | MX4, Strata ST9b2 `EditorViewport`, ST9b4(SP-AS5 에디터 에셋 원천), SP-AS6(개발 머티리얼 셰이더), MXR3, MXR6 | 메시가 보이고 카메라 조작, 섹션 오른쪽 클릭으로 천 만들기·묶기, 항목 흐림 조건이 UE와 같음, Remove From Mesh 섹션이 안 그려짐, 고친 뒤 미리보기가 새 값(완료 이벤트로 기다림) |
 | MX6 | 칠하기 모드(MXC7–MXC11 — 툴바 토글, 섹션 숨기기·H·J 키, picking, Brush·Gradient·Smooth·Fill·Smooth Mesh, 보기 설정, 정점 색 디버그 메시, 값 글, 한 획 Transaction). 세부와 나눈 단계 MX6a–MX6d는 [14장](14-MX6ClothPaint.ko.md) | MX5, MXR2 | 칠한 값이 마스크에 들어감, undo 한 번에 한 획, 도구별 결과가 UE 식과 같음(순수 함수 시험), 스냅샷에 값 색 |
-| MX7 | 시뮬레이션 미리보기(MXC12), `CreateClothLodFromSection`의 마스크 옮기기(UE `FVertexParameterMapper`), 정점 색 `colors`와 Copy From Vertex Color(MXC3 — 천 시뮬레이션 2장·UnrealExchange UX10b 개정), Add Clothing(`CopyClothFrom`), Rebuild Asset Parameter Masks(`RebuildClothMasks`) | MX6 | 미리보기에서 천이 흔들림, 설정 고치면 시뮬레이션이 새 값, LOD 만들기에서 마스크가 옮겨짐, 교환 천에 정점 색 |
-| MX8 | 정적 메시 전용: Socket Manager 탭, 충돌 명령(Asset 메뉴 — 1.1절 4)·Collision 탭(Convex Decomposition), Show 토글(1.1절 5)·Collision·UV 툴바 콤보, Secondary Toolbar 탭 | MX5 | 충돌 더하기·지우기·undo, 소켓 더하기·옮기기, 토글별 그리기 |
-| MX9 | 스킨 메시 나머지(공용 부품 — MXD12): Skeleton 트리·Morph Target Previewer·Anim Curves·Details(본·소켓)·Toolbox·Find/Replace·`Persona` 툴바 묶음(에셋 가족 줄)·Mesh Controller Mapping, Reset Bone Transforms, Bake Out Materials, 섹션 메뉴 LOD 묶음 | MX5 | 본 고르기·소켓 편집, morph 미리보기 값, 커브 메타데이터 편집 |
+| MX7 | 단계 MX7a–MX7d와 세부는 15장. 시뮬레이션 미리보기(MXC12), `CreateClothLodFromSection`의 마스크 옮기기(UE `FVertexParameterMapper`), 정점 색 `colors`와 Copy From Vertex Color(MXC3 — 천 시뮬레이션 2장·UnrealExchange UX10b 개정), Add Clothing(`CopyClothFrom`), Rebuild Asset Parameter Masks(`RebuildClothMasks`) | MX6 | 미리보기에서 천이 흔들림, 설정 고치면 시뮬레이션이 새 값, LOD 만들기에서 마스크가 옮겨짐, 교환 천에 정점 색 |
+| MX8 | 정적 메시 전용(세부와 나눈 단계 MX8a–MX8h는 [16장](16-MX8StaticMesh.ko.md)): Socket Manager 탭, 충돌 명령(Collision 메뉴 — 1.1절 4)·Collision 탭(Convex Decomposition), Show 토글(1.1절 5)·Collision·UV 툴바 콤보, Secondary Toolbar 탭 | MX5 | 충돌 더하기·지우기·undo, 소켓 더하기·옮기기, 토글별 그리기 |
+| MX9 | 스킨 메시 나머지(공용 부품 — MXD12, 세부와 나눈 단계 MX9a–MX9i는 [17장](17-MX9SkeletalMesh.ko.md)): Skeleton 트리·Morph Target Previewer·Anim Curves·Details(본·소켓)·Toolbox·Find/Replace·`Persona` 툴바 묶음(에셋 가족 줄)·Mesh Controller Mapping, Reset Bone Transforms, Bake Out Materials | MX5 | 본 고르기·소켓 편집, morph 미리보기 값, 커브 메타데이터 편집 |
+| MX10 | 스킨 메시의 LOD 축소 편집([19장](19-MX10SkeletalReduction.ko.md)) | MX2c4, MeshAnimationAssets MA9 |
 
 ### 4.2 선행·막힘
 
@@ -37,7 +38,7 @@
 | 번호 | 대상 | 내용 | 단계 |
 |---|---|---|---|
 | MXR1 | Strata(29장 Inspector) | 사용자 정의 행: 범주에 이름 칸·값 칸 위젯을 주는 행(UE `IDetailCategoryBuilder::AddCustomRow`), 행 고르기·강조 상태, 다시 짓기 요청(콤보 열기 때 항목 갱신 등). **물리 세션이 29장을 개정하고 구현한다**(Strata 답 2026-12-18 — 구현 전 스펙 diff를 Strata에 보여 29장 규칙 충돌을 확인받는다) | MX2 |
-| MXR2 | 렌더(Renderer 39.5d절 RS13d1 World 디버그 그리기) | `DrawDebugMesh` 판: 정점별 색(길이 = 정점 수, unlit, 색 알파로 반투명), 와이어프레임 겹치기, 앞 깊이 그룹(UE `SDPG_Foreground`), 뒷면 처리 고르기. 미리보기 `SkeletalMeshComponent`의 섹션 숨기기. 렌더가 맡지 않으면 물리 세션이 39.5d절 개정과 함께 구현한다 | MX6 |
+| MXR2 | 렌더(Renderer 39.5d절 RS13d1 World 디버그 그리기) | `DrawDebugMesh` 판: 정점별 색(길이 = 정점 수, unlit, 색 알파로 반투명), 와이어프레임 겹치기, 앞 깊이 그룹(UE `SDPG_Foreground`), 뒷면 처리 고르기. 미리보기 `SkeletalMeshComponent`의 섹션 숨기기. **구현(개정 49 — 물리 세션):** 디버그 메시가 아니라 뷰어의 단순 요소로 했다. 정점별 색의 삼각형과 자기끼리 가리는 앞 그룹이다(Renderer [39.5f절](../Renderer/39-RS13Design.ko.md)). 섹션 숨기기는 MXR16이다 | MX6 |
 | MXR3 | Strata(39장 에디터 에셋 원천)·엔진 런타임·렌더 | 편집 중(저장 전) 메시 객체의 미리보기 빌드: 고친 객체에서 렌더 데이터를 다시 만들어 미리보기 컴포넌트에 주는 길과 완료 이벤트. 에셋 원천(SP-AS5)은 저장된 패키지를 쿠킹하므로, 에셋이 아닌 렌더 데이터를 올리는 길은 렌더 세션과 정한다. **Strata가 ST9b4와 같은 때 39장 개정으로 받음**(2026-12-18) | MX5 |
 | MXR4 | Strata(37장 viewport) | 미리보기 장면(MXD7)의 자리. **정해짐** — `EditorViewport`(37장 STD189, 장면 렌더 `ShellSceneRendering` STD191·`AddView` STD192). ST9b2가 끝나면 Strata가 알림 | MX5 |
 | MXR5 | Strata(23장 임포트) | 열린 문서를 둔 채 제자리 재임포트하고 문서를 새 값으로 바꾸는 공개 진입점(지금 STD51은 열린 출력을 먼저 닫고 dirty면 Busy, 진입점은 AssetBrowser 안쪽). "+ LODs"(LOD 원본 재임포트)와 "Reimport Content"(Geometry·Skinning And Weights만 다시 읽기)도 포함. **물리 세션이 23장을 개정하고 구현한다**(Strata 답 — 구현 전 스펙 diff를 보여 STD51 충돌을 확인받는다) | MX2 |
@@ -49,9 +50,9 @@
 | MXR12 | Strata(29장 Inspector) | `PerPlatformFloat`·`PerPlatformInt32`·`PerPlatformBool` 행을 UE 모양으로: 머리 행의 기본값 칸과 덮어쓰기 더하기 메뉴, 덮어쓰기마다 값 칸과 지우기 단추 행(UE `FPerPlatformPropertyCustomNodeBuilder`). 메시뿐 아니라 텍스처 등 모든 Details에 적용된다. **구현**(29장 ST6d8 — 물리 세션) | MX2c 전 |
 | MXR13 | Strata(33장 에셋 창·끝내기 사슬) | 에셋 편집기 창을 닫기 전에 묻는 연결점 `AssetEditorContent::hasUnapplied`·`confirmClose`와 에디터 끝내기 사슬의 에셋 창 물음(UE `OnRequestClose`·`CanCloseManager` — 9.7절, 계약은 RocksStrata 33.15절). **구현**(물리 세션) | MX2c2 |
 | MXR14 | 에셋 시스템(7장 저장)·Strata(19장) | 실행 취소 기록이 남은 패키지를 저장할 때 참조가 끊긴 bulk를 메모리에 남겨, 저장 뒤 실행 취소가 원본 메시를 되찾게 하기(9.8절 5). **구현**(물리 세션). 설계는 AssetSystem 23장(UB1·UB2) | MX2c3 |
-| MXR6 | 렌더 | 쿠킹 `MeshRenderSection::disabled`(MXC15) 섹션을 그리지 않기(정적·스킨 공통 렌더 섹션 — 그림자·hit proxy 포함). 렌더 세션과 합의: MXR15·MXR16과 함께 물리 세션이 구현(MX5r) | MX5 |
-| MXR15 | 렌더(49장) | picking 점 결과에 섹션 번호(13.3절). 물리 세션이 구현 | MX5b |
-| MXR16 | 렌더(49장) | 인스턴스마다 섹션 숨김과 외곽선에서 빼기(13.3절 — MXR2의 섹션 숨기기를 대신한다). 물리 세션이 구현 | MX5b·MX6 |
+| MXR6 | 렌더 | 쿠킹 `MeshRenderSection::disabled`(MXC15) 섹션을 그리지 않기(정적·스킨 공통 렌더 섹션 — 그림자·hit proxy 포함). 렌더 세션과 합의: MXR15·MXR16과 함께 물리 세션이 구현(MX5r — 개정 49) | MX5 |
+| MXR15 | 렌더(49장) | picking 점 결과에 섹션 번호(13.3절). 물리 세션이 구현(MX5r — 개정 49) | MX5b |
+| MXR16 | 렌더(49장) | 인스턴스마다 섹션 숨김과 외곽선에서 빼기(13.3절 — MXR2의 섹션 숨기기를 대신한다). 물리 세션이 구현(MX5r — 개정 49) | MX5b·MX6 |
 | MXR17 | 엔진 런타임(30장 — 렌더 세션에 알림) | 정적 메시의 고정 LOD 그리기(13.3절): 렌더 메시 키와 캐시가 `forcedLodModel`을 따른다. 물리 세션이 구현 | MX5a |
 | MXR18 | Rocks Strata 29장·31장 | 필드 경로 행이 `InstancedStruct` 안을 지남(29장 ST6d9), 설정 절 하나를 다른 화면에서 고치는 `EditSection`(31장 세부 17). 물리 세션이 개정·구현하고 Strata에 알림. MX5d |
 

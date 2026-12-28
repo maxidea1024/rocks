@@ -42,9 +42,6 @@ private:
     ObjectHandle asset_{};
 };
 
-// 사본 경로를 볼 마운트다(Content 아래 사본은 색인·열기에 섞인다).
-constexpr AssetMount CopyCheckedMounts[] = {AssetMount::Game, AssetMount::Engine};
-
 } // namespace
 
 Result<void> EditorPackageSet::WriteCopy(AssetId id, StringView absolutePath,
@@ -65,11 +62,10 @@ Result<void> EditorPackageSet::WriteAliasCopy(AssetId id, AssetId alias, StringV
     return WriteCopyAs(id, alias, absolutePath, nullptr, warnings, failure);
 }
 
-Result<void> EditorPackageSet::WriteCopyAs(AssetId id, AssetId alias, StringView absolutePath,
-                                           EditorCopyFields* fields, Array<EditorWarning>* warnings,
-                                           AssetDiagnostic* failure) noexcept {
+Result<usize> EditorPackageSet::FindCopySource(AssetId id, StringView absolutePath,
+                                               AssetDiagnostic* failure) const noexcept {
     auto fail = [&](AssetDiagnosticCode code, ErrorCode error) noexcept {
-        return editor_package_detail::EditorFail<void>(
+        return editor_package_detail::EditorFail<usize>(
             failure, editor_package_detail::EditorDiagnostic(code, error, id));
     };
     if (registry_.Get() == nullptr || config_.hooks == nullptr) {
@@ -83,8 +79,9 @@ Result<void> EditorPackageSet::WriteCopyAs(AssetId id, AssetId alias, StringView
     }
 
     bool underContent = false;
-    for (AssetMount mount : CopyCheckedMounts) {
-        const StringView content = config_.layout->ContentDirectory(mount);
+    // Content 아래 사본은 색인·열기에 섞인다.
+    for (usize index = 0; index < config_.layout->MountCount(); ++index) {
+        const StringView content = config_.layout->ContentDirectory(AssetMountAt(index));
         underContent =
             underContent ||
             (!content.IsEmpty() && asset_database_detail::IsSameOrUnder(absolutePath, content));
@@ -103,7 +100,12 @@ Result<void> EditorPackageSet::WriteCopyAs(AssetId id, AssetId alias, StringView
         return fail(AssetDiagnosticCode::None, ErrorCode::NotFound);
     }
 
-    EditorPackageInfo& info = open_[at];
+    const EditorPackageInfo& info = open_[at];
+    // 파생 에셋은 레시피가 만드는 것이라 파일로 쓰지 않는다(24.6절).
+    if (info.derived) {
+        return fail(AssetDiagnosticCode::None, ErrorCode::PermissionDenied);
+    }
+
     if (info.readOnly) {
         return fail(AssetDiagnosticCode::NewerVersion, ErrorCode::Unsupported);
     }
@@ -112,8 +114,25 @@ Result<void> EditorPackageSet::WriteCopyAs(AssetId id, AssetId alias, StringView
         AssetDiagnostic diagnostic = editor_package_detail::EditorDiagnostic(
             AssetDiagnosticCode::MissingDependency, ErrorCode::InvalidArgument, id);
         diagnostic.related = info.unresolved[0].target;
-        return editor_package_detail::EditorFail<void>(failure, diagnostic);
+        return editor_package_detail::EditorFail<usize>(failure, diagnostic);
     }
+
+    return Result<usize>::Success(at);
+}
+
+Result<void> EditorPackageSet::WriteCopyAs(AssetId id, AssetId alias, StringView absolutePath,
+                                           EditorCopyFields* fields, Array<EditorWarning>* warnings,
+                                           AssetDiagnostic* failure) noexcept {
+    auto fail = [&](AssetDiagnosticCode code, ErrorCode error) noexcept {
+        return editor_package_detail::EditorFail<void>(
+            failure, editor_package_detail::EditorDiagnostic(code, error, id));
+    };
+    auto found = FindCopySource(id, absolutePath, failure);
+    if (!found) {
+        return Result<void>::Failure(found.Error());
+    }
+
+    const EditorPackageInfo& info = open_[found.Value()];
 
     // 읽지 않은 bulk는 원래 파일에서 읽는다: 파일이 열 때와 다르면 옛 내용이 없다(19.6절과 같은
     // 결정적 규칙 — 읽지 않은 bulk가 있을 때만 대조한다).
@@ -138,6 +157,68 @@ Result<void> EditorPackageSet::WriteCopyAs(AssetId id, AssetId alias, StringView
         }
     }
 
+    return WriteCopyFile(info, alias, absolutePath, warnings, failure);
+}
+
+Result<void> EditorPackageSet::WriteDerivedCopy(
+    AssetId id, AssetId alias, TypeId type,
+    Result<void> (*fill)(ObjectRegistry& registry, const ObjectAccessContext& access,
+                         ObjectHandle made, void* user) noexcept,
+    void* user, StringView absolutePath, Array<EditorWarning>* warnings,
+    AssetDiagnostic* failure) noexcept {
+    auto fail = [&](ErrorCode error) noexcept {
+        return editor_package_detail::EditorFail<void>(
+            failure, editor_package_detail::EditorDiagnostic(AssetDiagnosticCode::None, error, id));
+    };
+    if (fill == nullptr || type == TypeId{} || alias.IsNull() || alias == id ||
+        Find(alias) != nullptr) {
+        return fail(ErrorCode::InvalidArgument);
+    }
+
+    if (auto found = FindCopySource(id, absolutePath, failure); !found) {
+        return Result<void>::Failure(found.Error());
+    }
+
+    const ObjectAccessContext access = Access();
+    ConstructionContext transaction(*registry_, access);
+    auto package = NewPackage(transaction, alias, PackageKind::Editor);
+    if (!package) {
+        return fail(package.Error());
+    }
+
+    auto made = NewRepresentativeAsset(transaction, package.Value(), type);
+    if (!made) {
+        return fail(made.Error());
+    }
+
+    auto root = transaction.Commit();
+    if (!root) {
+        return fail(root.Error());
+    }
+
+    // 목록에 없는 패키지다. 쓰는 데 드는 값만 채운다.
+    EditorPackageInfo info(*allocator_);
+    info.id = alias;
+    info.package = package.Value();
+    creating_ = true;
+    Result<void> written = fill(*registry_, access, made.Value(), user);
+    creating_ = false;
+    written = written ? WriteCopyFile(info, AssetId{}, absolutePath, warnings, failure)
+                      : fail(written.Error());
+    // 쓰지 못했어도 버린다. 남으면 같은 id로 다시 만들 수 없다.
+    const Result<void> discarded = DiscardTemporary(info.package);
+    return written && !discarded ? fail(discarded.Error()) : Move(written);
+}
+
+Result<void> EditorPackageSet::WriteCopyFile(const EditorPackageInfo& info, AssetId alias,
+                                             StringView absolutePath,
+                                             Array<EditorWarning>* warnings,
+                                             AssetDiagnostic* failure) noexcept {
+    const AssetId id = info.id;
+    auto fail = [&](AssetDiagnosticCode code, ErrorCode error) noexcept {
+        return editor_package_detail::EditorFail<void>(
+            failure, editor_package_detail::EditorDiagnostic(code, error, id));
+    };
     SavePlan plan(*allocator_);
     plan.mount = info.mount;
     if (auto assigned = plan.target.TryAssign(absolutePath); !assigned) {
@@ -150,7 +231,7 @@ Result<void> EditorPackageSet::WriteCopyAs(AssetId id, AssetId alias, StringView
     if (auto planned = PlanHookOutputs(
             info, isAlias ? alias : id,
             isAlias ? Span<const PackageDependencyEntry>() : info.importOwner.View(),
-            isAlias ? Span<const uint8>() : info.importRecord.View(), plan, diagnostic);
+            isAlias ? Span<const uint8>() : info.importRecord.View(), {}, plan, diagnostic);
         !planned) {
         return editor_package_detail::EditorFail<void>(failure, diagnostic);
     }
@@ -246,6 +327,10 @@ Result<ObjectHandle> EditorPackageSet::OpenFromCopy(AssetId id, StringView copyP
     auto found = config_.index->FindById(id);
     if (found) {
         const AssetIndexEntry& entry = *found.Value();
+        if (entry.derived) {
+            return fail(AssetDiagnosticCode::None, ErrorCode::PermissionDenied);
+        }
+
         String target(*allocator_);
         const StringView content = config_.layout->ContentDirectory(entry.mount);
         Result<void> step = target.TryAssign(content);
@@ -308,7 +393,7 @@ Result<ObjectHandle> EditorPackageSet::OpenFromCopy(AssetId id, StringView copyP
                         made.Error());
         }
 
-        copy.mount = path.GetMount();
+        copy.mount = config_.layout->MountOf(path);
         copy.logicalPath = path.Text();
         copy.unsaved = true;
     }

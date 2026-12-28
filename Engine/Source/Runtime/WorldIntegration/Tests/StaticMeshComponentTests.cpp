@@ -18,11 +18,14 @@
 #include <World/Level.generated.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/SceneComponent.generated.h>
+#include <World/Tests/ComponentEditTestSupport.h>
 #include <World/World.h>
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
 #include <WorldIntegration/Actors/StaticMeshActor.generated.h>
 #include <WorldIntegration/Actors/StaticMeshActor.h>
+#include <WorldIntegration/Components/InstancedStaticMeshComponent.generated.h>
+#include <WorldIntegration/Components/InstancedStaticMeshComponent.h>
 #include <WorldIntegration/Components/MeshComponent.generated.h>
 #include <WorldIntegration/Components/MeshComponent.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
@@ -37,6 +40,10 @@
 // StaticMeshActor, 리플렉션 형태와 저장 왕복(soft 참조).
 using namespace rocks;
 namespace static_mesh_component_tests_file {
+
+#if ROCKS_WITH_EDITOR_DATA
+using namespace component_edit_test_support;
+#endif
 
 namespace {
 
@@ -678,7 +685,7 @@ TEST(MeshComponent_ReflectionAndSaveRoundTrip) {
         bool abstract;
     };
 
-    // 필드 수는 상속분을 포함한다(Primitive 74 — SceneComponent transformUpdated 사건
+    // 필드 수는 상속분을 포함한다(Primitive 76 — 복제 표지 둘·SceneComponent transformUpdated 사건
     // CM16a2a·간접광 플래그 둘(affectIndirectLightingWhileHidden·emissiveLightSource) 포함, Actor
     // 13 — Actor 표지 셋 WorldSettings 3.4.1절·영속 Entity ID·태그 ER 31.4절·물리 이벤트
     // PH4e·PH5d·returnMaterialOnMove·traceComplexOnMove PH7b3·내비 관여 Navigation NV2a·
@@ -696,10 +703,10 @@ TEST(MeshComponent_ReflectionAndSaveRoundTrip) {
     constexpr usize ComponentEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     const Expected expected[] = {
         {ObjectTypeIdOf<MeshComponent>(), ObjectTypeIdOf<PrimitiveComponent>(),
-         78 + PrimitiveBakeFields + ComponentEditorFields, true},
+         88 + PrimitiveBakeFields + ComponentEditorFields, true},
         {ObjectTypeIdOf<StaticMeshComponent>(), ObjectTypeIdOf<MeshComponent>(),
-         105 + PrimitiveBakeFields + ComponentEditorFields, false},
-        {ObjectTypeIdOf<StaticMeshActor>(), ObjectTypeIdOf<Actor>(), 17 + ActorEditorFields, false},
+         115 + PrimitiveBakeFields + ComponentEditorFields, false},
+        {ObjectTypeIdOf<StaticMeshActor>(), ObjectTypeIdOf<Actor>(), 21 + ActorEditorFields, false},
     };
     for (const Expected& entry : expected) {
         auto lease = fixture.types.Acquire(entry.id);
@@ -849,6 +856,72 @@ TEST(MeshComponent_StaticMeshRenderLodFollowsForcedLod) {
     }));
 }
 
+// EngineRuntime 30.9.3절: 로드 사본이 LOD 화면 크기·최소 LOD·데이터가 있는 첫 LOD·Polyte 여부를
+// 갖는다. 화면 크기로 고른 LOD와 고정 LOD는 최소 LOD와 마지막 LOD 사이로 자른다.
+TEST(MeshComponent_StaticMeshMinLod) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    ObjectHandle actor;
+    const ObjectHandle handle = fixture.AddMesh(actor);
+    REQUIRE(!handle.IsNull());
+    Allocator& allocator = fixture.allocator;
+    constexpr float ScreenSizes[] = {1.0f, 0.5f, 0.25f, 0.125f};
+    StaticMesh mesh(allocator);
+    for (const float screenSize : ScreenSizes) {
+        StaticMeshRenderLod lod(allocator);
+        lod.screenSize = screenSize;
+        lod.vertexCount = 3;
+        REQUIRE(mesh.renderData.lods.TryPushBack(Move(lod)));
+    }
+
+    CHECK(world.With<StaticMeshComponent>(handle, [&](StaticMeshComponent& component) noexcept {
+        CHECK(component.ComputeMinLod() == 0 && !component.SelectsLodByScreenSize());
+        REQUIRE(component.SetStaticMesh(Soft<StaticMesh>(allocator, ChairAsset)));
+        REQUIRE(ApplyMesh(component, ChairAsset, mesh));
+        const StaticMeshLoadInfo& info = component.LoadedMeshInfo();
+        REQUIRE(info.lodScreenSizes.Size() == 4);
+        CHECK(info.lodScreenSizes[0] == 1.0f && info.lodScreenSizes[3] == 0.125f);
+        CHECK(info.renderLodCount == 4 && info.firstLodWithData == 0 && info.minLod == 0);
+        CHECK(!info.hasPolyte && component.SelectsLodByScreenSize());
+        component.SetDesiredLodFromRender(2);
+        CHECK(component.RenderLod() == 2);
+        component.SetDesiredLodFromRender(9);
+        CHECK(component.RenderLod() == 3);
+        component.SetDesiredLodFromRender(0);
+
+        // 메시의 최소 LOD다. 컴포넌트의 값은 더 낮아도 된다.
+        mesh.minLod.defaultValue = 2;
+        REQUIRE(ApplyMesh(component, ChairAsset, mesh));
+        CHECK(component.ComputeMinLod() == 2 && component.RenderLod() == 2);
+        REQUIRE(component.SetForcedLodModel(1));
+        CHECK(component.RenderLod() == 2 && !component.SelectsLodByScreenSize());
+        REQUIRE(component.SetMinLod(1));
+        CHECK(component.ComputeMinLod() == 2);
+        component.SetOverrideMinLod(true);
+        CHECK(component.ComputeMinLod() == 1 && component.RenderLod() == 1);
+        REQUIRE(component.SetMinLod(9));
+        CHECK(component.ComputeMinLod() == 3 && component.RenderLod() == 3);
+        REQUIRE(component.SetForcedLodModel(0) && component.SetMinLod(0));
+
+        // 정점이 없는 앞 LOD는 그릴 수 없다. 모든 LOD가 비었으면 마지막 LOD다.
+        mesh.renderData.lods[0].vertexCount = 0;
+        REQUIRE(ApplyMesh(component, ChairAsset, mesh));
+        CHECK(component.LoadedMeshInfo().firstLodWithData == 1 && component.RenderLod() == 1);
+        for (StaticMeshRenderLod& lod : mesh.renderData.lods) {
+            lod.vertexCount = 0;
+        }
+
+        REQUIRE(ApplyMesh(component, ChairAsset, mesh));
+        CHECK(component.ComputeMinLod() == 3);
+
+        component.ClearLoadedMeshInfo();
+        CHECK(component.LoadedMeshInfo().lodScreenSizes.IsEmpty());
+        CHECK(component.ComputeMinLod() == 0 && component.RenderLod() == 0);
+    }));
+}
+
 // PhysicsModule 7.1.30절 PH6e3b: 다른 할당기(호출자 지역 — 시험·도구)의 로드 사본을 넣으면 쿠킹
 // 형상(convex 원소·삼각형)을 컴포넌트 할당기로 깊게 복사한다(형식·byte 같고 포인터 다름 — 원본
 // 할당기를 버린 뒤에도 남는다).
@@ -918,5 +991,62 @@ TEST(MeshComponent_CookedShapesDeepCopiedFromOtherAllocator) {
               environmentCopy.convexes[0].points[0] == Vec3(1.0f, 2.0f, 3.0f));
     }));
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+// 24.3.10절: 정적·인스턴스 메시의 편집 필드는 모두 setter를 지나고, 범위 밖 값은 UE 범위로 옮긴다.
+TEST(StaticMeshEdit_FieldsHaveSettersAndClamp) {
+    Fixture fixture;
+    REQUIRE(fixture.registered && fixture.world && fixture.world->Initialize());
+    ObjectHandle actor;
+    const ObjectHandle mesh = fixture.AddMesh(actor);
+    REQUIRE(!mesh.IsNull());
+    ComponentEditTarget target{fixture.world.Get(), &fixture.types, &fixture.allocator, mesh,
+                               GeneratedType<StaticMeshComponent>::Id()};
+    constexpr const char* withoutApply[] = {"canCharacterStepUpOn_", "ignoreRadialImpulse_",
+                                            "ignoreRadialForce_", "returnMaterialOnMove_",
+                                            "traceComplexOnMove_"};
+    CHECK(BrokenEditFields<StaticMeshComponent>(target, withoutApply) == 0);
+
+    using Mesh = StaticMeshComponent;
+    const auto resolution = [](const Mesh& mesh) noexcept { return mesh.OverriddenLightMapRes(); };
+    CHECK(Settles<Mesh>(target, "overriddenLightMapRes", 65, 68, resolution));
+    CHECK(Settles<Mesh>(target, "overriddenLightMapRes", -5, Mesh::MinOverriddenLightMapRes,
+                        resolution));
+    CHECK(Settles<Mesh>(target, "overriddenLightMapRes", 1000000, Mesh::MaxOverriddenLightMapRes,
+                        resolution));
+    const auto forced = [](const Mesh& mesh) noexcept { return mesh.ForcedLodModel(); };
+    CHECK(Settles<Mesh>(target, "forcedLodModel", 2, 2, forced));
+    CHECK(Settles<Mesh>(target, "forcedLodModel", -2, 0, forced));
+    CHECK(Settles<Mesh>(
+        target, "distanceFieldIndirectShadowMinVisibility", 7.0f, 1.0f,
+        [](const Mesh& mesh) noexcept { return mesh.DistanceFieldIndirectShadowMinVisibility(); }));
+    CHECK(Settles<Mesh>(
+        target, "streamingDistanceMultiplier", -7.0f, 0.0f,
+        [](const Mesh& mesh) noexcept { return mesh.StreamingDistanceMultiplier(); }));
+}
+
+// 24.3.10절: 인스턴스 메시의 그리기 필드도 편집할 수 있다.
+TEST(InstancedStaticMeshEdit_DrawFieldsAcceptEdits) {
+    Fixture fixture;
+    REQUIRE(fixture.registered && fixture.world && fixture.world->Initialize());
+    auto actor = fixture.world->SpawnActor<EmptyActor>();
+    REQUIRE(actor);
+    auto added = fixture.world->AddComponent<InstancedStaticMeshComponent>(actor.Value());
+    REQUIRE(added);
+    ComponentEditTarget target{fixture.world.Get(), &fixture.types, &fixture.allocator,
+                               added.Value(), GeneratedType<InstancedStaticMeshComponent>::Id()};
+    CHECK(target.Edit("instancingRandomSeed", 7));
+    CHECK(target.Edit("instanceLodDistanceScale", 3.0f));
+    CHECK(target.Edit("instanceMinDrawDistance", 10));
+    CHECK(target.Edit("instanceStartCullDistance", 20));
+    CHECK(target.Edit("instanceEndCullDistance", 30));
+    CHECK(target.Edit("useGpuLodSelection", false));
+    const int32 end = target.Of<InstancedStaticMeshComponent>(
+        [](const InstancedStaticMeshComponent& mesh) noexcept {
+            return mesh.InstanceEndCullDistance();
+        });
+    CHECK(end == 30);
+}
+#endif
 
 } // namespace static_mesh_component_tests_file

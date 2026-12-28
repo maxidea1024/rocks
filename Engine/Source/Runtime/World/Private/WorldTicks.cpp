@@ -560,7 +560,36 @@ Result<void> World::UpdateEditorFrame(double realDeltaSeconds) noexcept {
     FlushDeferredEditEffects();
     ApplyDeferredChangesAtBoundary();
     RunEditorTickableSubsystems();
+    // 방금 돈 subsystem이 미룬 변경도 이번 장면에 싣는다.
+    ApplyDeferredChangesAtBoundary();
     FlushSystemStateUpdates();
+    // Tick의 끝과 같은 정리다. 남기면 다음 저장이 Settle할 때까지 지운 것이 장면에 남는다.
+    if (destroyComponents_.Size() != 0 || destroyActors_.Size() != 0) {
+        uint32 rounds = MaxFrameDestroyRounds;
+        bool emptied = FlushDestroys(rounds);
+        if (RepairBypassedObjects()) {
+            emptied = FlushDestroys(rounds);
+        }
+
+        NoteCarriedDestroys(emptied);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> World::SetViewLocations(Span<const Vec3d> locations) noexcept {
+    viewLocations_.Clear();
+    for (const Vec3d& location : locations) {
+        if (!location.IsFinite()) {
+            continue;
+        }
+
+        if (auto added = viewLocations_.TryPushBack(location); !added) {
+            viewLocations_.Clear();
+            return added;
+        }
+    }
+
     return Result<void>::Success();
 }
 
@@ -577,6 +606,7 @@ Result<void> World::Tick(double realDeltaSeconds) noexcept {
     // 편집·undo가 미룬 효과(변환 전파·가시성·활성 전환·Tick 다시 맞추기)를 먼저 끝낸다
     // (Docs/Design/WorldEditing.ko.md 3.1절 3항).
     FlushDeferredEditEffects();
+    ResumeEntityLinks();
     // 이 프레임의 WorldSettings 값(중력·KillZ·시간 범위)을 읽는다(Docs/Design/WorldSettings
     // 3.4.2절 3항 — 편집 효과 뒤, 시계 진행 전).
     RefreshWorldSettingsValues();
@@ -749,6 +779,8 @@ Result<void> World::Tick(double realDeltaSeconds) noexcept {
     // 않는다). 복구 자체는 예산과 무관하게 대상을 큐에 넣는다.
     // 넘긴 지연 변경의 고정 지점이다(7.4절 ERD104 — 스크립트 진입이 다시 없어도 남지 않는다).
     ApplyDeferredChangesAtBoundary();
+    // 한도를 넘어 남은 요청도 마찬가지다(ERD221).
+    RunAfterScriptCalls();
     FlushSystemStateUpdates();
     uint32 rounds = MaxFrameDestroyRounds;
     bool emptied = FlushDestroys(rounds);

@@ -333,11 +333,6 @@ Result<void> TranslateRecord(MaterialPass& pass, MaterialRecord& record) noexcep
         }
     }
 
-    // 참조 동기화 밖이면 쿠킹처럼 번역하지 않는다(의존 누락 — 저장하면 맞춰진다).
-    if (!(pass.prepared.MissingReference() == AssetId{})) {
-        return TranslationFailed(state, record, MaterialDependencyMissing);
-    }
-
     auto key = pass.prepared.TranslationKey(pass.registry, pass.access, pass.catalog, nullptr,
                                             pass.target, Guid{});
     // 번역 키는 의존 내용 키를 읽는다. 에셋 문제로 실패하면 의존 누락이다(14.9.1절 개정 31 —
@@ -511,7 +506,8 @@ Result<void> ResolveMaterials(ExtractState& state) noexcept {
     state.bakeView.capabilityTier = facts->capabilityTier;
     uint64 opens = 0;
     EditorDependencyOpener opener(state.packages, opens);
-    const MaterialCookGatherContext gather{&registry, state.packages.Access(), &opener};
+    const MaterialCookGatherContext gather{&registry, state.packages.Access(), &opener,
+                                           &catalog.Nodes()};
     const auto translate = [&](extract_materials::BakeMaterialUse use,
                                Span<MaterialRecord> records) noexcept {
         if (records.IsEmpty()) {

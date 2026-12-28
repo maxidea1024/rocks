@@ -6,6 +6,7 @@
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Documents/EditDocuments.h>
 #include <EditorBackend/Selection/SelectionSet.h>
+#include <EditorBackend/WorldEditing/ActorListing.h>
 #include <EditorBackend/WorldEditing/WorldCommands.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <EditorBackend/WorldEditing/WorldSettingsActorCheck.h>
@@ -39,6 +40,7 @@ using editor::CommandResult;
 using editor::CommandStatus;
 using editor::EditCommands;
 using editor::EditDocuments;
+using editor::IsListedInEditor;
 using editor::IsWorldSettingsActor;
 using editor::SelectionMode;
 using editor::SelectionOutcome;
@@ -51,7 +53,7 @@ namespace {
 constexpr double SettingsCommandFrameSeconds = 1.0 / 60.0;
 // 명령의 Warning 원문이다(EditCommands::Select·WorldCommands — 41.5절 1·2).
 constexpr StringView UnselectableWarning =
-    "{Count} objects cannot be selected (a level's world settings)";
+    "{Count} objects cannot be selected (world settings or generated actors)";
 constexpr StringView UndeletableWarning = "Can't delete or replace a level's world settings.";
 constexpr StringView UnspawnableWarning =
     "A level's world settings are created with the level and can't be spawned.";
@@ -220,6 +222,17 @@ TEST(WorldSettingsActorCheck_Judges) {
     CHECK(fixture.document->IsSelectable(plain) && fixture.document->IsSelectable(part.Value()));
     CHECK(!fixture.document->IsSelectable(ObjectHandle{}));
 
+    // 보이는 Actor의 판정이다(24.5절 세부 14): Component는 소유 Actor를 따르고 Level 같은 다른
+    // 객체는 참이다. 빈 handle은 "보임"이 되지 않는다.
+    auto listed = IsListedInEditor(*fixture.world, settings);
+    CHECK(listed && !listed.Value());
+    for (const ObjectHandle shown : {plain, part.Value(), fixture.world->PersistentLevel()}) {
+        auto answer = IsListedInEditor(*fixture.world, shown);
+        CHECK(answer && answer.Value());
+    }
+
+    CHECK(!IsListedInEditor(*fixture.world, ObjectHandle{}));
+
     Fixture arena(ObjectTypeIdOf<ArenaWorldSettings>());
     REQUIRE(arena.Start());
     const ObjectHandle arenaSettings = arena.world->WorldSettingsActor();
@@ -299,6 +312,80 @@ TEST(EditCommands_SelectSkipsUnselectable) {
     CHECK(fixture.document->Selection().Count() == 0);
     capture.logs.Pump();
     CHECK(capture.sink.unselectable == 5);
+}
+
+// 선택 거르기(51장 51.8절): 새로 고르는 것만 묻고 거부된 것만 뺀다. 모두 거부되면 Replace도 선택을
+// 비우지 않고 기록이 없다. 이미 고른 것·Remove·Clear·실행 취소·명령 밖 Apply는 묻지 않는다.
+TEST(EditCommands_SelectionFilter) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle first = fixture.SpawnPlain();
+    const ObjectHandle second = fixture.SpawnPlain();
+    const ObjectHandle third = fixture.SpawnPlain();
+    REQUIRE(!first.IsNull() && !second.IsNull() && !third.IsNull());
+    const ObjectHandle onlyFirst[] = {first};
+    REQUIRE(
+        fixture.commands.Select(fixture.Header(), {SelectionMode::Replace, onlyFirst}).IsSuccess());
+
+    // third만 받는다(first는 이미 골라져 있어 묻지 않아야 한다).
+    usize asked = 0;
+    bool askedSelected = false;
+    bool askedOtherDocument = false;
+    fixture.commands.SetSelectionFilter(editor::SelectionFilter::CreateLambda(
+        [&](editor::DocumentId document, ObjectHandle object) noexcept {
+            ++asked;
+            askedSelected |= fixture.document->Selection().Contains(object);
+            askedOtherDocument |= !(document == fixture.document->Id());
+            return object == third;
+        }));
+
+    const usize undoBefore = fixture.document->History().UndoCount();
+    const uint64 serialBefore = fixture.document->Selection().Serial();
+    const ObjectHandle onlySecond[] = {second, second};
+    for (const SelectionMode mode :
+         {SelectionMode::Replace, SelectionMode::Add, SelectionMode::Toggle}) {
+        const CommandResult refused = fixture.commands.Select(fixture.Header(), {mode, onlySecond});
+        CHECK(refused.IsSuccess() && refused.selection.refused == 1 &&
+              refused.selection.added == 0 && refused.selection.removed == 0);
+    }
+
+    CHECK(asked == 3);
+    CHECK(fixture.SelectionIs(onlyFirst));
+    CHECK(fixture.document->Selection().Serial() == serialBefore);
+    CHECK(fixture.document->History().UndoCount() == undoBefore);
+
+    // 섞이면 나머지로 바꾼다. 지금 골라져 있는 first는 묻지 않고 남는다.
+    const ObjectHandle mixed[] = {first, second, third};
+    const CommandResult replaced =
+        fixture.commands.Select(fixture.Header(), {SelectionMode::Replace, mixed});
+    CHECK(replaced.IsSuccess() && replaced.selection.refused == 1 &&
+          replaced.selection.added == 1 && replaced.selection.removed == 0);
+    const ObjectHandle firstAndThird[] = {first, third};
+    CHECK(fixture.SelectionIs(firstAndThird));
+
+    // 빼기와 비우기, 실행 취소는 묻지 않는다.
+    const usize askedBefore = asked;
+    CHECK(
+        fixture.commands.Select(fixture.Header(), {SelectionMode::Toggle, onlyFirst}).IsSuccess());
+    CHECK(fixture.commands.Select(fixture.Header(), {SelectionMode::Clear, {}}).IsSuccess());
+    CHECK(fixture.document->Selection().Count() == 0);
+    CHECK(fixture.commands.Undo(fixture.Header()).IsSuccess());
+    CHECK(fixture.commands.Undo(fixture.Header()).IsSuccess());
+    CHECK(fixture.SelectionIs(firstAndThird));
+    CHECK(asked == askedBefore);
+
+    // 명령 밖 Apply(만들며 고르기 등)는 거르지 않는다.
+    auto direct = fixture.document->Selection().Apply({SelectionMode::Add, onlySecond});
+    CHECK(direct && direct.Value().added == 1 && direct.Value().refused == 0);
+    CHECK(asked == askedBefore);
+    CHECK(!askedSelected && !askedOtherDocument);
+
+    // 떼면 다시 모두 고른다.
+    fixture.commands.SetSelectionFilter({});
+    const CommandResult released =
+        fixture.commands.Select(fixture.Header(), {SelectionMode::Replace, onlySecond});
+    CHECK(released.IsSuccess() && released.selection.refused == 0 && asked == askedBefore);
+    CHECK(fixture.document->Selection().Count() == 1);
 }
 
 // 삭제: 대상에 WorldSettings가 있으면 그 번호로 거부하고 하나도 지우지 않는다(기록·선택 그대로,

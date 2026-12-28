@@ -6,6 +6,7 @@
 
 namespace rocks {
 
+class CookDependencyOpener;
 struct ObjectAccessContext;
 class ObjectRegistry;
 
@@ -36,10 +37,12 @@ ROCKS_MATERIALCOOK_API Result<bool> IsMaterialStaticVariant(ObjectRegistry& regi
 //       translation.staticParameters = inputs.statics.View();
 //   }
 //
+// opener가 있으면 부모마다 그것이 정한 판을 읽는다(FollowMaterialAsset).
+//
 // 오류: IsMaterialStaticVariant와 같다(부모 없음은 NotFound), 할당 실패.
 ROCKS_MATERIALCOOK_API Result<void>
 ResolveMaterialStaticVariantInputs(ObjectRegistry& registry, const ObjectAccessContext& access,
-                                   ObjectHandle instance,
-                                   MaterialStaticVariantInputs& out) noexcept;
+                                   ObjectHandle instance, MaterialStaticVariantInputs& out,
+                                   CookDependencyOpener* opener = nullptr) noexcept;
 
 } // namespace rocks

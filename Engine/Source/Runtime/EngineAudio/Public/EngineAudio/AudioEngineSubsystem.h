@@ -31,6 +31,7 @@
 #include <EngineAudio/AudioControlStats.h>
 #include <EngineAudio/AudioEngineHostOptions.h>
 #include <EngineAudio/AudioInspection.h>
+#include <EngineAudio/AudioListenerPlace.h>
 #include <EngineAudio/AudioPlayback.h>
 #include <EngineAudio/AudioRunTraits.h>
 #include <EngineAudio/AudioVisualization.h>
@@ -207,6 +208,12 @@ public:
     // scene 리스너다(UE 좌표·cm). 부르지 않으면 원점·항등 회전이다. 낡은 id는 무시한다.
     void SetSceneListener(AudioSceneId scene, const Vec3d& position,
                           const Quatd& rotation) noexcept;
+    // 거리를 잴 자리다(cm — 3.64.5절). 비면 리스너 위치에서 잰다. 거리 감쇠, 공기 흡수, 거리로
+    // 정하는 send, 우선순위, 가청 판정, 동시 발음 거리가 이 자리를 쓴다. 방향, focus, 벌림, 차폐,
+    // 리버브 영역은 늘 리스너다. 낡은 id와 비유한 값은 무시한다.
+    void SetSceneListenerAttenuation(AudioSceneId scene, const Optional<Vec3d>& position) noexcept;
+    // scene에 지금 넣어 둔 리스너다(다음 프레임 끝에 제어 쪽으로 간다). 낡은 id면 기본값이다.
+    AudioListenerPlace SceneListener(AudioSceneId scene) const noexcept;
 
     // scene 일시정지다(3.44.1절 — UE SetGamePaused의 오디오 쪽). 실효값은 이 값 OR World 값(World의
     // pause, 디버그 단일 스텝 frame은 아님)이다. 일시정지된 scene의 UI 아닌 재생(PlayOptions
@@ -473,6 +480,9 @@ public:
     // - BusMeters·SignalBusMeters: 마지막 묶음의 믹스 버스 meter(Master 키 0 먼저)와 신호 버스
     //   meter다. meter가 꺼져 있으면 빈 목록이다.
     // - IsOutputCaptureActive: 시작한 캡처의 파일을 아직 쓰지 않았으면 참이다.
+    // - LastOutputCaptureResult: 마지막으로 끝난 캡처의 결과다(IsOutputCaptureActive가 거짓이 된 뒤
+    //   본다). 파일을 썼으면 성공이다. 오류: 끝난 캡처가 없거나 진행 중 NotReady, 믹서가 거절한
+    //   오류, 파일 쓰기 오류, 장치가 멈춰 버림 Cancelled.
     Result<void> DescribeStats(StringBuilderBase& out) const noexcept;
     // 박자 시계 테이블(시계마다 tempo·박자표·상태·transport — audio.beatclocks, 3.52.5절)이다.
     Result<void> DescribeBeatClocks(StringBuilderBase& out) const noexcept;
@@ -506,6 +516,7 @@ public:
 
     Result<void> StopOutputCapture() noexcept;
     bool IsOutputCaptureActive() const noexcept;
+    Result<void> LastOutputCaptureResult() const noexcept;
 
     // 들여다보기(3.61.3절 AU8b1): 살아 있는 재생마다의 상태와 값, 듣는 자리, 끝난 재생이다. 게임
     // 스레드 전용이다. 켠 동안만 비용이 든다(재생마다 값을 싣고 RT가 voice의 크기를 잰다).
@@ -828,6 +839,48 @@ public:
     //   (void)audio.ActivateControlMix(mix);
     //   while (!audio.AreControlMixesSettled()) { (void)engine.RunFrame(); }
     bool AreControlMixesSettled() const noexcept;
+    // 믹스의 지금 단계(목표·attack·release)를 사용자 프로필로 저장한다(3.65.3절 — UE
+    // SaveMixToProfile). 플레이어의 음량 설정을 남길 때 쓴다. 켜진 믹스는 SetControlMixStages·
+    // SetControlMixByFilter로 바꾼 값을 저장한다. 앞서 같은 프레임에 부른 변경도 든다. 꺼졌거나
+    // 꺼지는 중이면 mix의 값을 저장한다. 지금 값은 제어 쪽에 있어 저장은 몇 프레임 뒤에 끝나고,
+    // 청한 순서대로 끝난다. 끝나면 OnFrameBegin에서 callback을 부른다. 엔진이 먼저 꺼지면 끄는
+    // 동안 저장을 마치고 부르므로 callback은 엔진보다 먼저 사라지는 것(World·Actor)을 직접 쥐지
+    // 않는다. 실패는 로그에도 남는다. 앱이 뒤로 가면(EnteredBackground) 다음 프레임이 언제 올지
+    // 모르므로 기다리던 저장을 그때 마친다. 뒤로 간 동안 부르면 이 함수가 돌아오기 전에 저장하고
+    // callback을 부른다. 그 callback에서 이어서 부른 저장은 callback이 끝난 뒤에 한다.
+    //
+    // 사용 예(설정 화면의 확인 단추):
+    //   (void)audio.SetControlMixByFilter(mix->key, filter, volume, 0.1f);
+    //   (void)audio.SaveControlMixProfile(mix, 0);
+    //
+    // 오류: null이거나 에셋이 아닌 믹스·MaxControlMixProfileIndex를 넘는 번호 InvalidArgument,
+    // 저장할 사용자 폴더가 없음 Unsupported, 기다리는 저장이 16개이거나 명령 상한
+    // CapacityExceeded, 그 밖은 위 공통 오류다. callback의 오류는 StoreControlMixProfile과 같다.
+    Result<void> SaveControlMixProfile(const ControlMixRef& mix, uint32 index,
+                                       ControlMixProfileCallback callback = {}) noexcept;
+    // 저장한 프로필의 단계로 mix의 새 스냅숏을 만든다(UE LoadMixFromProfile). 키는 mix와 같다.
+    // activate면 새 값으로 켠다. 아니면 이미 켜져 있을 때만 도는 값을 바꾼다. 버스는 mix의 단계와
+    // 이미 로드된 에셋에서 찾고, 찾지 못한 단계는 Warning을 남기고 뺀다. 막 부른
+    // SaveControlMixProfile이 끝나기 전이면 앞의 값이다.
+    //
+    // 사용 예(게임을 시작할 때):
+    //   auto loaded = audio.LoadControlMixProfile(mix, 0, true);
+    //   if (!loaded && loaded.Error() == ErrorCode::NotFound) {
+    //       (void)audio.ActivateControlMix(mix);   // 저장한 적이 없다
+    //   }
+    //
+    // 오류: 프로필이 없음 NotFound, 저장된 값이 잘못됨(음수 시간·같은 버스 둘·단계 수)
+    // InvalidArgument·CapacityExceeded, 설정 문맥이 없음 Unsupported, 그 밖은 믹스를 켜거나 바꾸는
+    // 오류다.
+    Result<ControlMixRef> LoadControlMixProfile(const ControlMixRef& mix, uint32 index,
+                                                bool activate) noexcept;
+    // 프로필을 지우고 사용자 파일을 저장한다. 오류는 EraseControlMixProfile과 같고, 설정 문맥이
+    // 없으면 Unsupported다.
+    Result<void> DeleteControlMixProfile(AssetId mix, uint32 index) noexcept;
+    // 콘솔에 적은 믹스(에셋 경로나 id)의 스냅숏이다. 로드된 에셋이면 에셋 값이고, 아니면 켤 때
+    // 받은 스냅숏이다. 오류: 경로를 찾지 못함(ResolveSoundAsset과 같다), 로드되지도 켜지지도 않음
+    // NotReady, 컨트롤 믹스가 아님 TypeMismatch.
+    Result<ControlMixRef> FindControlMix(StringView text) const noexcept;
     // 지난 묶음의 값이다(버스(bypass 포함)·생성기·bypass 아닌 patch — 참조되지 않으면 비어 있다).
     Optional<float> ControlValue(uint64 modulatorKey) const noexcept;
     // 대상 없이 참조를 하나 더한다(UE ActivateBus·ActivateGenerator·UAudioModulationDestination —
@@ -978,6 +1031,14 @@ public:
         return allocator_;
     }
 
+    // 초를 지금 믹서의 frame 수로 바꾼다(3.35.8절). Stop의 fade처럼 mix frame을 받는 인자에 쓴다.
+    // 장치가 없으면 기본 rate로 센다. 0보다 크지 않으면(NaN 포함) 0이고, uint32를 넘으면 그
+    // 최댓값이다.
+    //
+    // 사용 예(0.5초에 걸쳐 끈다):
+    //   (void)audio->Stop(playback, audio->MixFramesOf(0.5));
+    uint32 MixFramesOf(double seconds) const noexcept;
+
     // 로딩 동작의 청크 1 후크를 건다(3.46.5·3.46.10절 — LoadCookedClip이 부르고, 쿠킹 데이터를
     // 다른 길로 올린 호스트도 부를 수 있다). categoryLoading은 분류 사슬의 로딩 동작이다(3.12절 —
     // clip이 Inherited일 때 CVar 기본보다 먼저 본다). 실효 로딩 동작이 RetainOnLoad면 청크 1을
@@ -1084,8 +1145,7 @@ private:
     struct GameScene {
         // 0이면 빈 칸이다.
         uint32 epoch = 0;
-        Vec3d listenerPosition;
-        Quatd listenerRotation = Quatd::Identity();
+        AudioListenerPlace listener;
         bool listenerDirty = false;
         // 리스너를 한 번이라도 받았는지다(리버브 영역 질의 참여 — 3.48.5절).
         bool listenerSet = false;
@@ -1165,6 +1225,8 @@ private:
                                  const PlayOptions& options) const noexcept;
     // 신호 버스 원본(SignalBusSound)을 mix rate의 길이로 바꾼 사본을 만든다(3.54.4절).
     Result<SoundSourceRef> MakeSignalPlayable(const SoundSourceRef& sound) const noexcept;
+    // 믹서의 rate다. 장치가 없으면 기본 rate다.
+    uint32 MixSampleRate() const noexcept;
     // FailIfNotReady 검사다(시작 수위를 덮는 청크가 모두 캐시에 있는지 — 아니면 NotReady).
     Result<void> CheckStartReady(const SoundSourceRef& sound, uint32 startFrame) const noexcept;
     GameReadyTicket* FindReadyTicket(AudioReadyTicket ticket) noexcept;
@@ -1242,6 +1304,15 @@ private:
     Result<void>
     PushModulationCommand(const engine_audio_detail::ModulationCommand& command) noexcept;
     void CollectModulation(ControlBatch& batch) noexcept;
+    // 제어 쪽이 읽은 믹스 값을 기다리는 저장에 넣는다.
+    void CollectMixCaptures(const ControlBatch& batch) noexcept;
+    // 답을 받은 프로필 저장을 청한 순서대로 끝낸다. stopping이면 답이 없는 것도 Cancelled로 끝낸다.
+    void FinishControlMixProfileSaves(bool stopping) noexcept;
+    // 앱이 뒤로 간 동안 기다리는 저장을 다음 프레임 없이 끝낸다(3.65.3절). callback이 이어서 청한
+    // 저장도 정해진 횟수까지 끝낸다. 제어 쪽이 쉬게 하지 못하면 AnswerMixCapturesInBackground가
+    // 거짓이다.
+    void FinishControlMixProfileSavesInBackground() noexcept;
+    bool AnswerMixCapturesInBackground() noexcept;
     Result<void> PushModulationRouting(PlaybackHandle handle, audio::ControlDestination destination,
                                        Span<const ControlModulatorRef> modulators,
                                        ModulationRouting routing, uint8 edit) noexcept;
@@ -1388,6 +1459,8 @@ private:
     uint32 maxVoices_ = 0;
     SharedPtr<AudioCaptureBuffer> capture_;
     bool captureStopRequested_ = false;
+    // 마지막 캡처의 결과다(None이면 파일을 썼다).
+    ErrorCode captureError_ = ErrorCode::NotReady;
     // 장치 교체(3.50.8절): Null 복귀 재시도 시각이다.
     uint64 deviceRetryNanoseconds_ = 0;
     // 재시도 간격(ms)이다. Null 재시도가 실패할 때마다 두 배(상한 MaxDeviceRetryMs)다.
@@ -1432,6 +1505,8 @@ private:
     bool foreground_ = true;
     // 앱이 뒤로 가 출력과 마이크를 멈췄다. 두 시각은 마지막 멈춤의 시작과 끝이다(ns).
     bool suspended_ = false;
+    // 뒤로 간 동안의 저장을 끝내는 중이다. callback이 청한 저장은 바깥 호출이 이어서 끝낸다.
+    bool finishingBackgroundSaves_ = false;
     uint64 suspendedAtNanoseconds_ = 0;
     uint64 resumedAtNanoseconds_ = 0;
     // 오디오 포커스(3.62.6절): 플랫폼 기능, 요청해 두었는지, 다른 앱이 가져가지 않았는지다.

@@ -13,6 +13,14 @@ namespace rocks {
 
 class TypeRegistry;
 class FunctionHandle;
+class TemporaryRegistryBinder;
+
+// 리플렉션 타입 이름의 마지막 "::" 뒤다(UE GetNameSafe(Class)처럼 namespace 없는 이름). "::"가
+// 없으면 name 그대로다. 결과는 name의 문자열을 가리킨다.
+//
+// 사용 예:
+//   ShortTypeName("rocks::ai::EnvTestPurpose"); // "EnvTestPurpose"
+ROCKS_OBJECTRUNTIME_API StringView ShortTypeName(StringView name) noexcept;
 
 struct TypeRegistrationToken {
     uint64 registry = 0;
@@ -38,6 +46,8 @@ struct TypeVersionEntry {
     TypeId type{};
     TypeKind kind = TypeKind::Class;
     uint32 version = 0;
+    // 스크립트 프로그램이 등록한 타입인지다(TypeFlags::Script·EnumFlags::Script).
+    bool script = false;
 };
 
 // 등록·해제·Shutdown은 생성 스레드 전용이다. Acquire/Stats/lease 계수는 잠금으로 보호한다.
@@ -279,6 +289,17 @@ public:
     //   if (lease && lease.Value().Kind() == TypeKind::Class) { ... }
     Result<TypeLease> AcquireByToolName(Span<const char> toolName) noexcept;
 
+    // namespace를 뺀 이름(ShortTypeName)이 name인 enum의 레코드를 연다. enum은 도구 이름 색인에
+    // 없으므로 등록된 타입을 모두 훑는다: 사람이 보는 도구(스크립트 디버거의 값 표기)만 쓴다.
+    //
+    // 오류: 빈 이름 InvalidArgument, 종료 뒤 ShuttingDown, 없으면 NotFound, 다른 namespace의 같은
+    // 이름이 둘 이상이면 AlreadyExists(하나를 고르지 않는다).
+    //
+    // 사용 예:
+    //   auto lease = types.AcquireEnumByName(Span<const char>("DoorState", 9));
+    //   if (lease) { const EnumSchema& states = lease.Value().Enum(); }
+    Result<TypeLease> AcquireEnumByName(Span<const char> name) noexcept;
+
     // 파생 클래스 조회다(ClassRef 값 판정 — 5.2절): type이 등록된 클래스이고 base 자신이거나 그
     // 파생(스키마 사슬 TypeLease::IsA)이면 그 클래스의 lease를 준다. 추상 클래스도 받는다. 판정
     // 규칙은 detail::CheckClassReferenceLease(Object/ClassRef.h)와 같다.
@@ -340,6 +361,17 @@ public:
     PropertyBagLayouts& PropertyBags() noexcept {
         return propertyBags_;
     }
+
+    // 이 TypeRegistry 위의 임시 ObjectRegistry에 스크립트 runtime을 묶는 binder를 건다
+    // (TemporaryRegistryBinder.h). 하나만 걸 수 있고 null이면 뗀다. binder는 뗄 때까지 산다.
+    // 오류: 다른 스레드 WrongThread, 이미 걸려 있음 AlreadyExists.
+    //
+    // 사용 예:
+    //   if (auto set = types.SetTemporaryRegistryBinder(&binder); !set) { return set; }
+    Result<void> SetTemporaryRegistryBinder(const TemporaryRegistryBinder* binder) noexcept;
+
+    // 걸린 binder다(없으면 null). 어느 스레드에서나 부른다.
+    const TemporaryRegistryBinder* GetTemporaryRegistryBinder() const noexcept;
 
 private:
     // Unregister·RevertRevision의 한 번 시도다(Busy면 바깥이 묶음 배치를 거두고 다시 부른다).
@@ -475,6 +507,8 @@ private:
     IdIndex byId_;
     NativeIndex byNative_;
     ToolNameIndex byToolName_;
+    // 임시 Registry를 묶는 binder다(gate_ — 소유하지 않는다).
+    const TemporaryRegistryBinder* temporaryBinder_ = nullptr;
     bool idErased_ = false;
     bool nativeErased_ = false;
     bool toolNameErased_ = false;

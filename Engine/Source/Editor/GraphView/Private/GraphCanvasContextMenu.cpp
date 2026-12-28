@@ -61,7 +61,7 @@ constexpr TextLiteral ContextStraightenEntry = Loc(
 constexpr TextLiteral ContextStraightenNodeEntry =
     Loc("GraphView.ContextMenu.StraightenNodeEntry", "Straighten Connection to {NodeTitle}");
 constexpr TextLiteral ContextResetPin =
-    Loc("GraphView.ContextMenu.ResetPinValue", "Reset to Default Value");
+    Loc("GraphView.ContextMenu.ResetPinValue", "Reset Pin to Default Value");
 constexpr TextLiteral ContextDeleteOrphan =
     Loc("GraphView.ContextMenu.DeleteOrphanedPin", "Delete Orphaned Pin");
 // 노드 항목이다(UE MaterialGraphNode·FGraphEditorCommands 원문).
@@ -249,7 +249,7 @@ Result<void> GraphCanvas::OpenNodeContextMenu(Guid node, Vec2 graphPoint, uint32
     }
 
     SelectForContextMenu(node);
-    return OpenContextMenuAt(GraphContextMenuKind::Node, node, target, graphPoint, user);
+    return OpenContextMenuAt(GraphContextMenuKind::Node, node, target, graphPoint, user, {});
 }
 
 Result<void> GraphCanvas::OpenPinContextMenu(const GraphPinRef& pin, Vec2 graphPoint,
@@ -259,7 +259,7 @@ Result<void> GraphCanvas::OpenPinContextMenu(const GraphPinRef& pin, Vec2 graphP
     }
 
     SelectForContextMenu(pin.node);
-    return OpenContextMenuAt(GraphContextMenuKind::Pin, pin.node, pin, graphPoint, user);
+    return OpenContextMenuAt(GraphContextMenuKind::Pin, pin.node, pin, graphPoint, user, {});
 }
 
 Result<void> GraphCanvas::OpenCommentContextMenu(Guid comment, Vec2 graphPoint,
@@ -280,13 +280,13 @@ Result<void> GraphCanvas::OpenCommentContextMenu(Guid comment, Vec2 graphPoint,
 
     SelectCommentForContextMenu(comment);
     contextComment_ = comment;
-    return OpenContextMenuAt(GraphContextMenuKind::Comment, Guid{}, GraphPinRef{}, graphPoint,
-                             user);
+    return OpenContextMenuAt(GraphContextMenuKind::Comment, Guid{}, GraphPinRef{}, graphPoint, user,
+                             {});
 }
 
 Result<void> GraphCanvas::OpenContextMenuAt(GraphContextMenuKind kind, Guid node,
-                                            const GraphPinRef& pin, Vec2 graphPoint,
-                                            uint32 user) noexcept {
+                                            const GraphPinRef& pin, Vec2 graphPoint, uint32 user,
+                                            const ContextMenuPart& part) noexcept {
     if (contextAnchor_.Get() == nullptr || model_.Get() == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
@@ -294,6 +294,8 @@ Result<void> GraphCanvas::OpenContextMenuAt(GraphContextMenuKind kind, Guid node
     CloseActionMenu();
     CloseContextMenu();
     contextKind_ = kind;
+    contextButton_ = part.button;
+    contextInnerPin_ = part.innerPin;
     contextNode_ = node;
     contextPin_ = pin;
     contextPoint_ = graphPoint;
@@ -358,6 +360,14 @@ Result<SharedPtr<ui::Element>> GraphCanvas::MakeContextMenu() noexcept {
     }
 
     ui::MenuBuilder menu(context.Value(), contextAnchor_.Get());
+    if (contextButton_) {
+        return MakeControlMenu(menu);
+    }
+
+    if (contextInnerPin_) {
+        return MakeInnerPinMenu(menu);
+    }
+
     Result<void> built = contextKind_ == GraphContextMenuKind::Pin ? BuildPinContextMenu(menu)
                          : contextKind_ == GraphContextMenuKind::Comment
                              ? BuildCommentContextMenu(menu)
@@ -445,6 +455,7 @@ Result<void> GraphCanvas::BuildNodeContextMenu(ui::MenuBuilder& menu) noexcept {
 
     const bool editable = model_.Get() != nullptr && !model_->IsReadOnly();
     menu.BeginSection(Text(ContextNodeActionsHeading));
+    ExtendContextMenu(menu, GraphContextMenuSections::NodeActionsStart);
     if (editable) {
         menu.AddEntry(Text(ContextBreakNodeLinks),
                       {.execute = Delegate<void()>::CreateLambda([this]() noexcept {
@@ -704,6 +715,7 @@ Result<void> GraphCanvas::BuildPinContextMenu(ui::MenuBuilder& menu) noexcept {
     }
 
     AddStraightenPinEntries(menu);
+    ExtendContextMenu(menu, GraphContextMenuSections::PinValues);
     if (editable && stored && !orphan) {
         menu.AddEntry(Text(ContextResetPin),
                       {.execute = Delegate<void()>::CreateLambda(
@@ -754,7 +766,7 @@ bool GraphCanvas::BreakNodeLinks(Span<const Guid> nodes) noexcept {
         return false;
     }
 
-    nodegraph::GraphCommandList list(allocator_);
+    Array<nodegraph::GraphEdge> edges(allocator_);
     {
         auto read = model_->Read();
         if (!read) {
@@ -775,14 +787,19 @@ bool GraphCanvas::BreakNodeLinks(Span<const Guid> nodes) noexcept {
             }
 
             if (touches) {
-                if (auto added = list.Disconnect(graph_, edge); !added) {
+                if (auto added = edges.TryPushBack(edge); !added) {
                     Log::Warning(LogGraphView,
-                                 "A graph canvas could not build node link breaks ({Error})",
+                                 "A graph canvas could not collect node links ({Error})",
                                  ErrorCodeName(added.Error()));
                     return false;
                 }
             }
         }
+    }
+
+    nodegraph::GraphCommandList list(allocator_);
+    if (!BuildLinkBreaks(edges.View(), list)) {
+        return false;
     }
 
     return RunContextCommand(list, Text(ContextBreakNodeLinksTitle));
@@ -833,7 +850,7 @@ bool GraphCanvas::BreakPinLinks(const GraphPinRef& pin) noexcept {
         return false;
     }
 
-    nodegraph::GraphCommandList list(allocator_);
+    Array<nodegraph::GraphEdge> edges(allocator_);
     {
         auto read = model_->Read();
         if (!read) {
@@ -852,13 +869,17 @@ bool GraphCanvas::BreakPinLinks(const GraphPinRef& pin) noexcept {
                 continue;
             }
 
-            if (auto added = list.Disconnect(graph_, edge); !added) {
-                Log::Warning(LogGraphView,
-                             "A graph canvas could not build pin link breaks ({Error})",
+            if (auto added = edges.TryPushBack(edge); !added) {
+                Log::Warning(LogGraphView, "A graph canvas could not collect pin links ({Error})",
                              ErrorCodeName(added.Error()));
                 return false;
             }
         }
+    }
+
+    nodegraph::GraphCommandList list(allocator_);
+    if (!BuildLinkBreaks(edges.View(), list)) {
+        return false;
     }
 
     return RunContextCommand(list, Text(ContextBreakPinLinksTitle));
@@ -875,7 +896,6 @@ bool GraphCanvas::BreakPinLink(const GraphPinRef& pin, const nodegraph::GraphEdg
         return false;
     }
 
-    nodegraph::GraphCommandList list(allocator_);
     {
         auto read = model_->Read();
         if (!read) {
@@ -897,12 +917,12 @@ bool GraphCanvas::BreakPinLink(const GraphPinRef& pin, const nodegraph::GraphEdg
                          pin.node);
             return false;
         }
+    }
 
-        if (auto added = list.Disconnect(graph_, edge); !added) {
-            Log::Warning(LogGraphView, "A graph canvas could not build a pin link break ({Error})",
-                         ErrorCodeName(added.Error()));
-            return false;
-        }
+    nodegraph::GraphCommandList list(allocator_);
+    const nodegraph::GraphEdge edges[] = {edge};
+    if (!BuildLinkBreaks(edges, list)) {
+        return false;
     }
 
     return RunContextCommand(list, Text(ContextBreakPinLinkTitle));

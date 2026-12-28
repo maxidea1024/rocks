@@ -304,7 +304,7 @@ TEST(NetStrongReference_WrongTypesBecomeNull) {
     CHECK((copy.members[0] == rig.client.replication.Find(rig.ids[0]) &&
            copy.members[2] == rig.client.replication.Find(rig.ids[2])));
     CHECK(rig.client.stats.Total(StatReplApplyRejected) == 2);
-    CHECK(rig.client.replication.ApplyPending(rig.client.context) == 0);
+    CHECK(rig.client.replication.ApplyPending(rig.client.context, 0) == 0);
 
     // 서버의 GC가 엉뚱한 참조를 따라가지 않게 되돌린다.
     const ObjectHandle right = rig.Writer(1);
@@ -364,7 +364,7 @@ TEST(NetStrongReference_BusyObjectsAreWrittenLater) {
         REQUIRE(pin);
         (void)Deliver(rig.server, rig.client, rig.connection, WholePacket);
         CHECK((rig.Copy()->target.Handle().IsNull() && rig.Copy()->members.IsEmpty()));
-        CHECK(rig.client.replication.ApplyPending(rig.client.context) == 1);
+        CHECK(rig.client.replication.ApplyPending(rig.client.context, 0) == 1);
         CHECK(rig.client.stats.Total(StatReplApplyRetry) >= 2);
     }
 
@@ -377,7 +377,7 @@ TEST(NetStrongReference_BusyObjectsAreWrittenLater) {
             ++notices;
             whole = whole && rig.IsSame();
         })));
-    CHECK(rig.client.replication.ApplyPending(rig.client.context) == 0);
+    CHECK(rig.client.replication.ApplyPending(rig.client.context, 0) == 0);
     CHECK((notices != 0 && whole && rig.IsSame()));
     CHECK(rig.client.stats.Total(StatReplApplyRejected) == 0);
 }
@@ -408,11 +408,11 @@ TEST(NetStrongReference_PinnedObjectsKeepEveryField) {
         CHECK(copy->title.View() == StringView("Before the save, a long title"));
         CHECK(reinterpret_cast<const uint8*>(copy->title.View().Data()) == bytes);
         CHECK(copy->health == 100);
-        CHECK(rig.client.replication.ApplyPending(rig.client.context) == 1);
+        CHECK(rig.client.replication.ApplyPending(rig.client.context, 0) == 1);
         CHECK(registry.MutationStamp(access, object).Value() == before.Value());
     }
 
-    CHECK(rig.client.replication.ApplyPending(rig.client.context) == 0);
+    CHECK(rig.client.replication.ApplyPending(rig.client.context, 0) == 0);
     CHECK((copy->title.View() == StringView("After the save, another title") && copy->health == 7));
     // 저장해 둔 것이 낡았음을 이 표지로 안다.
     CHECK(registry.MutationStamp(access, object).Value() != before.Value());
@@ -448,7 +448,7 @@ TEST(NetStrongReference_AllocationFailuresRecover) {
             Resolve(rig.server, rig.connection, packet, error == ErrorCode::None);
             const double waiting = rig.client.stats.Total(StatReplApplyRetry);
             retried += waiting > 0.0 ? 1 : 0;
-            CHECK(rig.client.replication.ApplyPending(rig.client.context) == 0);
+            CHECK(rig.client.replication.ApplyPending(rig.client.context, 0) == 0);
             (void)Deliver(rig.server, rig.client, rig.connection, WholePacket);
             CHECK(rig.IsSame());
             CHECK(rig.client.stats.Total(StatReplApplyRejected) == 0);

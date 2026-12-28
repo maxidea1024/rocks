@@ -95,6 +95,10 @@ struct MenuBench {
     bool checked = true;
     // 참이면 File 메뉴 끝에 위젯 칸(Find — 초점 받는 단추)을 더한다.
     bool withWidget = false;
+    // 참이면 File 메뉴 끝에 위젯 칸 하나뿐인 하위 메뉴(Pick)를 더한다.
+    bool withWidgetSubMenu = false;
+    // Save가 메뉴를 닫지 않는다.
+    bool saveKeepsOpen = false;
     SharedPtr<Button> menuWidget;
 
     bool Build() noexcept {
@@ -137,7 +141,8 @@ struct MenuBench {
                     Text::FromValue("Save"),
                     {.execute = Delegate<void()>::CreateLambda([this]() noexcept { ++saved; }),
                      .icon = SaveIcon,
-                     .toolTip = Text::FromValue("Saves the level")},
+                     .toolTip = Text::FromValue("Saves the level"),
+                     .keepsMenuOpen = saveKeepsOpen},
                     {.key = input::Key::S, .control = true});
                 menu.AddEntry(Text::FromValue("Disabled"),
                               {.canExecute = Delegate<bool()>::CreateLambda(
@@ -176,6 +181,14 @@ struct MenuBench {
                     menuWidget = Move(made.Value());
                     menuWidget->SetDesiredSize({60, 16});
                     menu.AddWidget(Text::FromValue("Find"), menuWidget);
+                }
+
+                if (withWidgetSubMenu) {
+                    menu.AddSubMenu(Text::FromValue("Pick"),
+                                    MenuFill::CreateLambda([this](MenuBuilder& sub) noexcept {
+                                        sub.AddWidget(Text(), menuWidget);
+                                        return Result<void>::Success();
+                                    }));
                 }
 
                 return Result<void>::Success();
@@ -362,20 +375,21 @@ TEST(ToolElements_MenuCommandLabelOverride) {
     auto made = SharedPtr<MenuBar>::TryMake(bench.allocator, bench.allocator, bench.context);
     REQUIRE(made);
     SharedPtr<MenuBar> asset = Move(made.Value());
-    REQUIRE(asset->AddMenu(Text::FromValue("Asset"),
-                           MenuFill::CreateLambda([&commands](MenuBuilder& menu) noexcept {
-                               menu.AddCommand(MenuBrowseCommandId, commands, MenuCheckKind::None,
-                                               {}, Text::FromValue("Find in Asset Browser..."));
-                               menu.AddCommand(MenuBrowseCommandId, commands);
-                               return Result<void>::Success();
-                           })));
+    REQUIRE(asset->AddMenu(
+        Text::FromValue("Asset"), MenuFill::CreateLambda([&commands](MenuBuilder& menu) noexcept {
+            menu.AddCommand(MenuBrowseCommandId, commands, MenuCheckKind::None, {},
+                            Text::FromValue("Find in Asset Browser..."));
+            menu.AddCommand(MenuBrowseCommandId, commands);
+            menu.AddCommand(MenuBrowseCommandId, commands, MenuCheckKind::None, {}, {}, true);
+            return Result<void>::Success();
+        })));
     REQUIRE(bench.canvas->TryAddSlot(asset, {.offset = {0, 30, 200, 24}, .alignment = {0, 0}}));
     REQUIRE(bench.Frame());
     REQUIRE(bench.Click(*asset->Button(0)));
     REQUIRE(bench.Frame());
     MenuPanel* panel = StaticElementCast<MenuPanel>(asset->Button(0)->MenuContent());
     REQUIRE(panel != nullptr);
-    REQUIRE(panel->ChildCount() == 2);
+    REQUIRE(panel->ChildCount() == 3);
     MenuRow* overridden = RowAt(*panel, 0);
     MenuRow* plain = RowAt(*panel, 1);
     REQUIRE(overridden->ChildCount() == 2 && plain->ChildCount() == 2);
@@ -391,6 +405,16 @@ TEST(ToolElements_MenuCommandLabelOverride) {
     CHECK(tipLabel->GetText() == "Browses the asset");
     overridden->Invoke();
     CHECK(browsed == 1);
+    REQUIRE(bench.Frame());
+
+    // 열어 두기로 한 명령 항목은 골라도 메뉴가 닫히지 않는다.
+    REQUIRE(bench.Click(*asset->Button(0)) && bench.Frame());
+    panel = StaticElementCast<MenuPanel>(asset->Button(0)->MenuContent());
+    REQUIRE(panel != nullptr && panel->ChildCount() == 3);
+    REQUIRE(bench.Click(*RowAt(*panel, 2)) && bench.Frame());
+    CHECK(browsed == 2 && asset->Button(0)->IsOpen());
+    REQUIRE(bench.Click(*RowAt(*panel, 1)) && bench.Frame());
+    CHECK(browsed == 3 && !asset->Button(0)->IsOpen());
     REQUIRE(bench.canvas->RemoveChild(*asset));
     asset.Reset();
     bindings.Unregister(set);
@@ -500,6 +524,22 @@ TEST(ToolElements_MenuBarOpensSwitchesAndClosesOnExecute) {
     auto outside = bench.app.RoutePointer({PointerEventType::Down, {350, 250}});
     REQUIRE(outside);
     CHECK(bench.bar->OpenIndex() == IndexNone);
+}
+
+// keepsMenuOpen 항목은 고를 때마다 실행하고 메뉴는 그대로다. 다른 항목은 전처럼 닫는다.
+TEST(ToolElements_MenuEntryKeepsMenuOpen) {
+    MenuBench bench;
+    bench.saveKeepsOpen = true;
+    REQUIRE(bench.Build());
+    REQUIRE(bench.Click(*bench.bar->Button(0)) && bench.Frame());
+    REQUIRE(bench.FilePanel() != nullptr);
+    REQUIRE(bench.Click(*RowAt(*bench.FilePanel(), 0)) && bench.Frame());
+    CHECK(bench.saved == 1 && bench.FilePanel() != nullptr);
+    REQUIRE(bench.Click(*RowAt(*bench.FilePanel(), 0)) && bench.Frame());
+    CHECK(bench.saved == 2 && bench.FilePanel() != nullptr);
+
+    REQUIRE(bench.Click(*RowAt(*bench.FilePanel(), 7)) && bench.Frame());
+    CHECK(bench.FilePanel() == nullptr);
 }
 
 TEST(ToolElements_MenuWindowChromeHostsMenuBarPopups) {
@@ -642,6 +682,34 @@ TEST(ToolElements_MenuWidgetEntryClosesOpenSubMenu) {
     CHECK(bench.menuWidget->IsPressed());
     REQUIRE(bench.Release(*bench.menuWidget));
     CHECK(bench.bar->Button(0)->IsOpen());
+}
+
+// 항목 없이 위젯 칸만 있는 하위 메뉴를 키보드로 열면 그 위젯이 초점을 받는다. 받을 것이 없으면
+// 열기만 하고 NotFound다.
+TEST(ToolElements_MenuSubMenuFocusesItsWidget) {
+    MenuBench bench;
+    bench.withWidgetSubMenu = true;
+    auto widget = SharedPtr<Button>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(widget);
+    bench.menuWidget = Move(widget.Value());
+    bench.menuWidget->SetDesiredSize({60, 16});
+    REQUIRE(bench.Build());
+    REQUIRE(bench.bar->OpenMenu(0, true));
+    REQUIRE(bench.Frame());
+    MenuPanel* panel = bench.FilePanel();
+    REQUIRE(panel);
+    MenuRow& pick = *RowAt(*panel, panel->ChildCount() - 1);
+    REQUIRE(pick.HasSubMenu());
+    REQUIRE(pick.OpenSubMenuFocused(0));
+    REQUIRE(bench.Frame());
+    CHECK(pick.IsOpen() && bench.app.GetFocus(0).Get() == bench.menuWidget.Get());
+
+    REQUIRE(bench.app.SetFocus(0, *panel));
+    panel->SwitchSubMenu(nullptr);
+    REQUIRE(bench.Frame());
+    bench.menuWidget->SetEnabled(false);
+    CHECK(pick.OpenSubMenuFocused(0).Error() == ErrorCode::NotFound);
+    CHECK(pick.IsOpen() && bench.app.GetFocus(0).Get() == panel);
 }
 
 TEST(ToolElements_MenuKeyboardNavigation) {
@@ -831,6 +899,19 @@ TEST(ToolElements_MenuDragReleaseExecutesItem) {
     REQUIRE(bench.Hover(*RowAt(*panel, 0)));
     REQUIRE(bench.Release(*RowAt(*panel, 0)));
     CHECK(bench.saved == 1 && !file.IsOpen());
+
+    // 손가락도 같다(버튼이 누름을 잡고 있다가 놓은 자리의 항목을 실행한다 — 20.18절).
+    const auto touch = [&bench](PointerEventType type, Vec2 at) noexcept {
+        return bench.app.RoutePointer({type, at, 1, 0, PointerSource::Touch});
+    };
+    REQUIRE(touch(PointerEventType::Down, MenuBench::Center(file)));
+    REQUIRE(bench.Frame());
+    panel = bench.FilePanel();
+    REQUIRE(file.IsOpen() && panel);
+    const Vec2 save = MenuBench::Center(*RowAt(*panel, 0));
+    REQUIRE(touch(PointerEventType::Move, save));
+    REQUIRE(touch(PointerEventType::Up, save));
+    CHECK(bench.saved == 2 && !file.IsOpen());
 }
 
 TEST(ToolElements_MenuLongPanelScrolls) {

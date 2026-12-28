@@ -49,6 +49,8 @@
 
 `{ id: Guid, name: Name, enabled: bool, mode: {Standard, Analytic}, emitter: 내장 PlumeEmitter 버전 데이터 | AnalyticEmitter, isolated(편집) }`. 이름은 시스템 안에서 고유하다(바꾸면 그 이름을 쓰는 매개변수 `Emitter.<이름>`·포트 참조를 컴파일러가 다시 묶는다 — UE `SetName`과 같다). 데이터셋 식별은 이름이 아니라 id로 한다(UE 주석의 "HACK" 해소, PUD10).
 
+렌더러 참조 다시 잇기(개정 164 — 9.14.6절, PUD305): 이미터를 시스템에 넣을 때 만드는 사본과 시스템 안 slot 복제는, 복제 범위 안 객체(렌더러)를 가리키는 참조(렌더러 정보 포트 기본값)를 사본 쪽 객체로 다시 잇는다. 범위 밖 참조는 그대로 둔다. 렌더러 객체의 Outer는 그 렌더러를 가진 이미터 판이다. 이 경로를 구현하는 편집기 단계(PU16)가 규칙과 시험을 함께 둔다.
+
 ## 4.4 `PlumeEmitter`와 버전 데이터
 
 `PlumeEmitter`는 버전 목록 `Array<EmitterVersionData>`와 노출 버전 번호를 가진다(UE `FNiagaraVersionedObject`). 버전 데이터 필드는 다음과 같다.
@@ -207,7 +209,7 @@ PU3은 둘로 나눈다. PU3a는 이 장의 자산 클래스와 저장 형식이
 
 `PlumeSystem.compiled` bulk는 `PlumeCompiledFormat`이 읽고 쓴다. 이 단계는 틀만 정하고 각 구역 내용은 PU4(CPU)·PU9(GPU)가 채운다.
 - 머리: magic `PLMC`(4 byte), `formatVersion: uint32`(PU3a 1, 구역 내용을 정한 PU4e3부터 2 — 바뀌면 TestContent 재쿠킹), 구역 수 `uint32`, 그다음 구역 표(구역마다 `kind: uint32`·`offset: uint64`·`size: uint64`), 그다음 구역 본문(각 8 byte 정렬). 모두 little-endian.
-- 구역 종류(4.6절 표와 같은 순서): `SystemScripts = 1`·`EmitterScripts`·`ParticleLayouts`·`SystemLayout`·`ParameterLayouts`·`PortBindings`·`LiveConstants`·`RendererBindings`·`Stats`(9), PU5g3(형식 6)의 `EventGenerators` 10·`EventHandlers` 11·`EmitterOrder` 12(08.21.4절), PU7d1(형식 7)의 `StaticVariables` 13(10.17.2절 — `PlumeCompiledSectionCount` 13).
+- 구역 종류(4.6절 표와 같은 순서): `SystemScripts = 1`·`EmitterScripts`·`ParticleLayouts`·`SystemLayout`·`ParameterLayouts`·`PortBindings`·`LiveConstants`·`RendererBindings`·`Stats`(9), PU5g3(형식 6)의 `EventGenerators` 10·`EventHandlers` 11·`EmitterOrder` 12(08.21.4절), PU7d1(형식 7)의 `StaticVariables` 13(10.17.2절), PU8c1(형식 9)의 `PortSources` 14(9.9.4절 — `PlumeCompiledSectionCount` 14). PU8b2(형식 8)는 `PortBindings` 6의 내용을 정했다(9.8.8절).
 - 머리 마지막 `uint32`는 예약 칸이고 0이다.
 - 읽기 검사: 머리 크기 부족·magic 다름·예약 칸이 0 아님·구역 표가 파일 밖·구역이 파일 밖이거나 겹침·크기 0 구역(빈 구역은 표에 넣지 않는다)·같은 종류 둘 → `CorruptData`, 버전 다름 → `Unsupported`(SoundGraph 프로그램 형식과 같은 관례), 모르는 종류 → `CorruptData`. 오류는 원인 칸을 담은 Error 로그(쿠킹 결과를 읽지 못하면 시스템은 활성되지 않는다 — 조용한 대체 없음).
 - 쓰기: 구역을 종류 순으로 쓰고 빈 구역은 표에 넣지 않는다. 모르는 종류·같은 종류 둘은 Error 로그와 `InvalidArgument`다. `PlumeCompiledSections::Get`은 알려진 종류만 받는다(assert). 같은 입력은 같은 byte다(쿠킹 결정성).

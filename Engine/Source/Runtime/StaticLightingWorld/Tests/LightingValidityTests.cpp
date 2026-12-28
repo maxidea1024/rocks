@@ -1007,7 +1007,7 @@ TEST(StaticLightingWorld_ValidityWaitsForSlowData) {
     cooked.round = 1;
     LitVersion next;
     REQUIRE((next.Write(cooked) && scene.Save(next.scene, {LitAId})));
-    scene.preparer.Hold(FixedId(LitAId));
+    scene.preparer.held = FixedId(LitAId);
     registry.RequestChangedData();
     FakeValidity validity;
     HookScope installed(&validity);
@@ -1021,7 +1021,7 @@ TEST(StaticLightingWorld_ValidityWaitsForSlowData) {
     REQUIRE(registry.UpdateValidity());
     CHECK((!registry.FindValidInstance(component, 0).IsFound() && registry.Stats().outdated == 1u));
     validity.Use(LitAId, rebaked);
-    scene.preparer.Hold(AssetId{});
+    scene.preparer.held = AssetId{};
     REQUIRE(scene.SettleChanges());
     REQUIRE(registry.UpdateValidity());
     CHECK((registry.FindValidInstance(component, 0).IsFound() && registry.Stats().outdated == 0u &&

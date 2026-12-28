@@ -22,6 +22,10 @@ World& Component::GetWorld() const noexcept {
     return *world_;
 }
 
+WeakObjectRef<Actor> Component::OwnerActor() const noexcept {
+    return WeakObjectRef<Actor>(owner_);
+}
+
 bool Component::HasAuthority() const noexcept {
     return world_ == nullptr || world_->HasActorAuthority(owner_);
 }
@@ -35,17 +39,14 @@ Result<void> Component::SetEnabled(bool enabled) noexcept {
     // WorldEditing.ko.md 3.1절 2·3항).
     // setter가 대입 뒤 통지에서 실패해도(Busy) 값이 쓰였으면 전환을 하고 그 오류를 돌려준다. 쓰이지
     // 않았으면 편집이 미뤄 둔 전환을 지우지 않는다.
-    const bool held = HoldEditEffect(EditEffect::Enabled);
+    HoldEditEffect(EditEffect::Enabled);
     auto assigned = AssignEnabled(enabled);
     if (!assigned && enabled_ != enabled) {
-        if (!held) {
-            ReleaseEditEffect(EditEffect::Enabled);
-        }
-
+        ReleaseEditEffect(EditEffect::Enabled);
         return assigned;
     }
 
-    ReleaseEditEffect(EditEffect::Enabled);
+    (void)TakeEditEffect(EditEffect::Enabled);
     if (world_ == nullptr) {
         return assigned;
     }
@@ -58,13 +59,17 @@ Result<void> Component::SetEnabled(bool enabled) noexcept {
     return applied;
 }
 
-void Component::DeferEditEffect(EditEffect effect) noexcept {
-    if (world_ == nullptr || (pendingEditEffects_ & EditEffectBit(effect)) != 0) {
-        return;
+bool Component::DeferEditEffect(EditEffect effect) noexcept {
+    if (ConsumeEditEffectHold(effect)) {
+        return false;
     }
 
-    pendingEditEffects_ |= EditEffectBit(effect);
-    world_->QueueEditEffect(Handle());
+    if (world_ != nullptr && (pendingEditEffects_ & EditEffectBit(effect)) == 0) {
+        pendingEditEffects_ |= EditEffectBit(effect);
+        world_->QueueEditEffect(Handle());
+    }
+
+    return true;
 }
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -93,8 +98,93 @@ Result<void> Component::SetLabel(StringView label) noexcept {
 }
 #endif
 
+#if ROCKS_WITH_EDITOR_DATA
+namespace {
+
+bool IsAuthoredEdit(EditOrigin origin) noexcept {
+    return origin == EditOrigin::User || origin == EditOrigin::Tool;
+}
+
+} // namespace
+
+bool Component::CanEdit(const EditQuery& query) const noexcept {
+    return !IsAuthoredEdit(query.origin) || CanEditField(query);
+}
+
+Result<void> Component::CollectEditCompanions(EditCompanions& out) const noexcept {
+    const EditChange& change = out.Change();
+    return IsAuthoredEdit(change.origin) ? AddLinkedFields(change.memberField, out)
+                                         : Result<void>::Success();
+}
+
+void Component::AfterEdit(const EditChange& change) noexcept {
+    if (change.write == EditWriteState::NotWritten || !IsAuthoredEdit(change.origin)) {
+        return;
+    }
+
+    if (auto settled = SettleEditedField(change.memberField); !settled) {
+        Log::Warning(LogWorld, "Component #{Slot} could not settle an edited value ({Error})",
+                     Handle().slot, ErrorCodeName(settled.Error()));
+    }
+}
+
+bool Component::CanEditField(const EditQuery&) const noexcept {
+    return true;
+}
+
+Result<void> Component::AddLinkedFields(Guid, EditCompanions&) const noexcept {
+    return Result<void>::Success();
+}
+
+Result<void> Component::SettleEditedField(Guid) noexcept {
+    return Result<void>::Success();
+}
+#endif
+
+void Component::WarnFieldNotify(ErrorCode error) const noexcept {
+    Log::Warning(LogWorld, "Component #{Slot} could not notify a field change ({Error})",
+                 Handle().slot, ErrorCodeName(error));
+}
+
 void Component::OnEnabledAssigned() noexcept {
     DeferEditEffect(EditEffect::Enabled);
+    NoteStateChanged();
+}
+
+void Component::NoteStateChanged() noexcept {
+    if (transformTracking_ != ComponentTransformTracking::None && world_ != nullptr) {
+        world_->MarkComponentMoved(Handle());
+    }
+}
+
+// 복제 설정(Docs/Design/GameNetworking 6.35절).
+
+Result<void> Component::SetReplicated(bool replicated) noexcept {
+    if (auto allowed = CheckReplicationChange(); !allowed) {
+        return allowed;
+    }
+
+    return AssignReplicated(replicated);
+}
+
+Result<void> Component::CheckReplicationChange() noexcept {
+    if (world_ == nullptr) {
+        return Result<void>::Success();
+    }
+
+    if (state_ == ComponentState::PendingDestroy) {
+        return Result<void>::Failure(ErrorCode::Destroyed);
+    }
+
+    return world_->CheckActorReplicationChange(owner_);
+}
+
+void Component::OnReplicationAssigned() noexcept {
+    const bool added = state_ == ComponentState::Initialized || state_ == ComponentState::Playing;
+    if (world_ != nullptr && added) {
+        world_->NoticeAnnouncedActor(ActorNoticeKind::ComponentReplicationChanged, owner_,
+                                     Handle());
+    }
 }
 
 void Component::OnTickSettingsAssigned() noexcept {

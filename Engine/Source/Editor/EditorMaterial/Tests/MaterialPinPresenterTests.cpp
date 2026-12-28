@@ -204,6 +204,18 @@ TEST(MaterialPins_UseMaterialAttributes) {
     CHECK(!look.inactive && look.name.IsEmpty() && look.toolTip.IsEmpty());
 }
 
+// 아직 머티리얼을 따르지 않은 모양은 함수 창의 것과 같다: 묶기·풀기 노드가 모든 속성을 보인다.
+TEST(MaterialPins_WithoutAMaterialShowsEverything) {
+    PinBench bench;
+    REQUIRE(bench.ready);
+    const Guid make = bench.fixture.Add("Material.MakeAttributes");
+    const Guid split = bench.fixture.Add("Material.BreakAttributes");
+    REQUIRE(bench.fixture.ready);
+    CHECK(!bench.Present(make, "CustomizedUVs_1", PinDirection::Input).hidden);
+    CHECK(!bench.Present(split, "CustomizedUV1", PinDirection::Output).hidden);
+    CHECK(!bench.Present(make, "BaseColor", PinDirection::Input).hidden);
+}
+
 // 묶기·풀기 노드의 Customized UV는 개수만큼만, 번호 순서대로 보인다.
 TEST(MaterialPins_AttributeCustomizedUvOrder) {
     PinBench bench;

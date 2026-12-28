@@ -1,10 +1,12 @@
 #include <ScriptRuntime/ScriptRuntime.h>
+#include <ScriptRuntime/ScriptValueNames.h>
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Platform/Memory.h>
 #include "ScriptClasses.h"
 #include "ScriptEventLinks.h"
+#include "ScriptModuleOrder.h"
 #include "ScriptTraceRecorder.h"
 
 // 엔진 수명 통로(Docs/Design/ScriptRuntime/11-EI3-Plan.ko.md 14절 EI3b1b): World 수명 dispatch가
@@ -114,6 +116,11 @@ Result<uint32> ScriptRuntime::CancelPendingCalls(ObjectHandle object) noexcept {
     return Result<uint32>::Success(session_.CancelWaitingCalls(instance));
 }
 
+bool ScriptRuntime::RefusesCalls(ObjectHandle object) const noexcept {
+    const auto encoded = host_.ToVm(object);
+    return encoded && session_.RefusesCalls(session_.Find(encoded.Value()));
+}
+
 Result<ExternalLifecycleOutcome>
 ScriptRuntime::RunLifecycle(ObjectHandle handle, const ExternalLifecycleCall& call) noexcept {
     using Out = Result<ExternalLifecycleOutcome>;
@@ -153,6 +160,14 @@ ScriptRuntime::RunLifecycle(ObjectHandle handle, const ExternalLifecycleCall& ca
         return Out::Success(ExternalLifecycleOutcome::Done);
     }
 
+    // 만들기와 깨우기를 나눈 생성은 instance를 다른 범위에서 붙였다. 깨우는 범위로 옮겨 그 Awake·
+    // Enable과 실패 정리를 받는다(25장 29.18절 b-D9).
+    if (session_.Running() && call.hook != ExternalLifecycleHook::Enable) {
+        if (auto joined = session_.JoinSpawn(instance); !joined) {
+            return Out::Failure(joined.Error());
+        }
+    }
+
     ScriptLifecycleEntry entry(*this);
     // 새 객체는 `$init`이 Awake hook 앞이다(SR-D10 — 캡처한 클래스는 할 일이 없다). 생성 hook의
     // 기반 오류도 그 생성의 실패다(World b1a): fault와 같이 떼고 돌려준다(뒤 정리가 spawn 실패
@@ -180,7 +195,7 @@ ScriptRuntime::RunLifecycle(ObjectHandle handle, const ExternalLifecycleCall& ca
     // 편집 모드(35-EI6f.ko.md 32.104절 f3-D10): 생성 초기화만 돌고 수명 hook은 없다. Destroy는
     // hook 없이 뗀다 — `$init`은 멈추지 않으므로(필드 초기값은 상수식·component 생성뿐 — SL
     // 3.11절 S0510) Disable이 취소할 정지 실행이 없고 ForgetInstance로 정리가 끝난다(32.106절).
-    if (editMode_) {
+    if (EditMode()) {
         if (call.hook == ExternalLifecycleHook::Awake && call.fresh) {
             return initializeFresh();
         }
@@ -1019,8 +1034,11 @@ ExternalInvokeOutcome ScriptRuntime::RunOverride(detail::ScriptClassRecord& reco
         return refused(ErrorCode::CapacityExceeded);
     }
 
-    // 3행: 편집 모드의 멈춘 VM(e10-D15 — 편집 장면 객체는 C++ 구현이다).
-    if (editMode_ && !session_.Running()) {
+    // 3행: 편집 모드의 멈춘 VM(e10-D15 — 편집 장면 객체는 C++ 구현이다). 레벨 편집 World는 에디터가
+    // 연 구간(EditorScriptScope) 안의 호출을 받는다(55장 13a-D1).
+    const bool editorCall = editMode_ == ScriptEditMode::World && host_.Bound() &&
+                            host_.Registry().InEditorScriptScope();
+    if (EditMode() && !editorCall && !session_.Running()) {
         return refused(ErrorCode::WrongContext);
     }
 
@@ -1136,6 +1154,146 @@ ExternalInvokeOutcome ScriptRuntime::RunOverride(detail::ScriptClassRecord& reco
     }
 
     return ExternalInvokeOutcome{true, ErrorCode::None};
+}
+
+Result<void> ScriptRuntime::RunSnippet(UniquePtr<sparks::BytecodeModule> code, uint64 instructions,
+                                       ScriptSnippetOutcome& out,
+                                       StringBuilderBase& reason) noexcept {
+    out.outcome = sparks::VmOutcome::Returned;
+    out.value.Clear();
+    out.fault = sparks::VmFaultKind::None;
+    out.faultModule.Clear();
+    out.faultLine = 0;
+    out.steps = 0;
+    if (EditMode() || InEntry()) {
+        reason.Append(EditMode() ? "script code does not run in an edited world"
+                                 : "script code is already running");
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    if (!code || code->functions.Size() != 1 || instructions == 0) {
+        reason.Append("the code to run must be one function with an instruction limit");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ReleaseSnippets();
+    if (snippets_.Size() >= MaxHeldSnippets) {
+        reason.AppendFormat("{} earlier pieces of code are still in use", snippets_.Size());
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    auto link = UniquePtr<sparks::VmLinkedModule>::TryMake(*allocator_, *allocator_);
+    Array<const sparks::VmLinkedModule*> targets(*allocator_);
+    if (!link || !targets.TryReserve(modules_.Size()) ||
+        !snippets_.TryReserve(snippets_.Size() + 1)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (const UniquePtr<sparks::VmLinkedModule>& module : modules_) {
+        static_cast<void>(targets.TryPushBack(module.Get())); // 예약했다
+    }
+
+    const usize bindings = host_.BindingCount();
+    sparks::VmLinkedModule* const fresh[] = {link.Value().Get()};
+    auto linked = sparks::LinkModule(*code, &host_, *link.Value(), reason);
+    if (linked) {
+        linked = sparks::LinkImports(fresh, targets.View(), reason);
+    }
+
+    if (!linked) {
+        host_.TruncateBindings(bindings);
+        return linked;
+    }
+
+    static_cast<void>(snippets_.TryPushBack( // 예약했다
+        Snippet{Move(code), Move(link.Value()), bindings, host_.BindingCount()}));
+    Result<void> called = Result<void>::Success();
+    {
+        ScriptLifecycleEntry entry(*this);
+        called = CallSnippet(*fresh[0], instructions, out);
+    }
+
+    ReleaseSnippets();
+    return called;
+}
+
+Result<void> ScriptRuntime::CallSnippet(const sparks::VmLinkedModule& link, uint64 instructions,
+                                        ScriptSnippetOutcome& out) noexcept {
+    auto called = session_.CallFunction(link, 0, {}, {}, {}, instructions);
+    if (!called) {
+        return Result<void>::Failure(called.Error());
+    }
+
+    // 결과의 버퍼를 놓기 전에 글자로 만든다. 진입이 끝나면 다른 실행이 반환 자리를 쓴다.
+    const sparks::VmCallResult& result = called.Value();
+    out.outcome = result.outcome;
+    out.steps = result.steps;
+    ScriptValueNames names(*allocator_, host_);
+    StringBuilder<256> text(*allocator_);
+    sparks::VmValueView view;
+    if (result.outcome == sparks::VmOutcome::Faulted) {
+        out.fault = result.fault.kind;
+        out.faultLine = result.fault.location.line;
+        if (result.fault.module != nullptr && result.fault.module != &link) {
+            text.Append(detail::ScriptModuleOrderPath(result.fault.module->Module()));
+        }
+
+        return text.HasFailed() ? Result<void>::Failure(ErrorCode::OutOfMemory)
+                                : out.faultModule.TryAssign(text.View());
+    }
+
+    const sparks::BytecodeModule& code = link.Module();
+    sparks::VmDebugLocal local;
+    const uint64 error = result.errorCode - 1; // `Error` case 번호 + 1로 온다
+    if (result.outcome == sparks::VmOutcome::Ended) {
+        local.type = "Error";
+        local.values = Span<const uint64>(&error, 1);
+        local.available = true;
+    }
+
+    for (const sparks::BytecodeLocal& entry : code.locals) {
+        if (result.outcome == sparks::VmOutcome::Returned &&
+            code.String(entry.name) == sparks::VmResultLocal) {
+            local.type = code.String(entry.type);
+            local.bank = entry.bank;
+            local.values = session_.Execution().ReturnedSlots();
+            local.buffers = session_.Execution().ReturnedBuffers();
+            local.available = true;
+        }
+    }
+
+    Result<void> shown = Result<void>::Success();
+    if (local.available && sparks::VmViewLocal(code, local, view)) {
+        shown = sparks::VmAppendValue(view, names, text);
+    }
+
+    session_.Execution().ReleaseReturned();
+    if (!shown || text.HasFailed()) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    return out.value.TryAssign(text.View());
+}
+
+void ScriptRuntime::ReleaseSnippets() noexcept {
+    if (session_.Running()) {
+        return;
+    }
+
+    for (usize at = snippets_.Size(); at > 0; --at) {
+        const Snippet& snippet = snippets_[at - 1];
+        if (session_.References(*snippet.link)) {
+            continue;
+        }
+
+        if (trace_) {
+            trace_->ForgetModule(*snippet.link);
+        }
+
+        session_.ForgetCode(*snippet.link);
+        host_.ReleaseBindings(snippet.bindingsBegin, snippet.bindingsEnd);
+        static_cast<void>(snippets_.TryRemoveAt(at - 1)); // 줄이기는 실패하지 않는다
+    }
 }
 
 } // namespace rocks

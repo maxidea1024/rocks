@@ -165,6 +165,109 @@ TEST(WorldIntegration_RenderSceneSendsWhenReadyAndRetiresAfterMarker) {
     CHECK(rig.resources.Find(MaterialAsset)->releases == 1);
 }
 
+// LOD 없는 빈 메시(MeshAnimationAssets 5.5.2절 5)는 그릴 것이 없을 뿐 기다리는 것이 아니다: 적재 중
+// 수에 들지 않아 반사 capture를 막지 않고, 메시가 채워지면 그린다.
+TEST(WorldIntegration_RenderSceneEmptyMeshIsNotPending) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
+    rig.resources.meshEmpty = true;
+    ObjectHandle actor;
+    REQUIRE(!rig.AddMesh(actor).IsNull());
+    RenderSceneFrame frame;
+    for (uint32 index = 0; index < 2; ++index) {
+        REQUIRE(rig.Frame(frame));
+        CHECK(frame.packets[0].changes.adds.IsEmpty() &&
+              frame.packets[0].changes.pendingLoads == 0);
+        rig.connection->Commit(true);
+        CHECK(rig.scene->PendingPrimitives() == 0 && rig.scene->LivePrimitives() == 0);
+    }
+
+    rig.resources.meshEmpty = false;
+    uint32 added = 0;
+    for (uint32 index = 0; index < 2; ++index) {
+        REQUIRE(rig.Frame(frame));
+        added += static_cast<uint32>(frame.packets[0].changes.adds.Size());
+        rig.connection->Commit(true);
+    }
+
+    CHECK(added == 1 && rig.scene->LivePrimitives() == 1);
+}
+
+// 그리던 메시의 다음 LOD가 빈 메시면 앞 LOD를 붙들고 기다리지 않는다(옛 인스턴스를 뺀다). 채워지면
+// 새 LOD로 그린다.
+TEST(WorldIntegration_RenderSceneNextLodEmpty) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
+    ObjectHandle actor;
+    const ObjectHandle component = rig.AddMesh(actor);
+    REQUIRE(!component.IsNull());
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.adds.Size() == 1);
+    const render::RenderInstanceId first = frame.packets[0].changes.adds[0].id;
+    rig.connection->Commit(true);
+
+    rig.resources.meshEmpty = true;
+    REQUIRE(IsTrue(
+        rig.world->With<StaticMeshComponent>(component, [](StaticMeshComponent& value) noexcept {
+            return value.SetForcedLodModel(2).IsOk();
+        })));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.removes.Size() == 1);
+    CHECK(frame.packets[0].changes.removes[0] == first && frame.packets[0].changes.adds.IsEmpty());
+    CHECK(rig.scene->LivePrimitives() == 0 && rig.scene->PendingPrimitives() == 0);
+    rig.connection->Commit(true);
+
+    rig.resources.meshEmpty = false;
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.adds.Size() == 1 && rig.scene->LivePrimitives() == 1);
+    CHECK(rig.resources.lastMeshKey == (RenderMeshKey{MeshAsset, 1, RenderMeshKind::Static}));
+    rig.connection->Commit(true);
+}
+
+// 오래 기다린다는 기록은 준비되지 않은 메시만 한 번 남긴다(빈 메시는 기다리는 것이 아니다).
+TEST(WorldIntegration_RenderSceneLongWaitSkipsEmptyMesh) {
+    class WaitSink final : public RuntimeLogSink {
+    public:
+        Result<void> Write(const LogEvent& event) noexcept override {
+            waits += StringView(event.message)
+                             .Contains("The mesh primitive of component",
+                                       StringComparison::CaseSensitive)
+                         ? 1
+                         : 0;
+            return Result<void>::Success();
+        }
+
+        uint32 waits = 0;
+    };
+
+    for (const bool empty : {true, false}) {
+        WaitSink sink;
+        SystemAllocator allocator;
+        LogSystemConfig config;
+        config.mode = LogMode::Manual;
+        LogSystem logs(allocator, config);
+        REQUIRE(logs.Start() && logs.AddSink(sink));
+        LogInstallScope installed(logs);
+        SceneRig rig;
+        REQUIRE(rig.Begin());
+        rig.resources.meshEmpty = empty;
+        rig.resources.meshReady = empty;
+        ObjectHandle actor;
+        REQUIRE(!rig.AddMesh(actor).IsNull());
+        RenderSceneFrame frame;
+        for (uint32 index = 0; index < RenderSceneLongWaitFrames + 2; ++index) {
+            REQUIRE(rig.Frame(frame));
+            rig.connection->Commit(true);
+        }
+
+        (void)logs.Pump();
+        CHECK(sink.waits == (empty ? 0u : 1u));
+    }
+}
+
 // packet을 만든 뒤 받아들여지기 전에 옮긴 것은 그 packet이 추가를 실었든 이동을 실었든 다음
 // packet에 실린다(미리보기 바닥처럼 view를 채우면서 옮기는 경우).
 TEST(WorldIntegration_RenderSceneKeepsMovesMadeBeforeCommit) {
@@ -302,6 +405,8 @@ TEST(WorldIntegration_RenderSceneKeepsLodUntilNextIsReady) {
     rig.resources.twoSectionLod = 1;
     REQUIRE(force(2));
     CHECK(unchanged());
+    // 컴포넌트가 고른 LOD가 아니라 그리는 LOD를 답한다.
+    CHECK(rig.scene->FindInstanceLod(first) == 0u);
     CHECK(rig.resources.lastMeshKey == (RenderMeshKey{MeshAsset, 1, RenderMeshKind::Static}));
     CHECK(unchanged());
     rig.resources.waitingLod = NumericLimits<uint32>::Max();
@@ -316,7 +421,11 @@ TEST(WorldIntegration_RenderSceneKeepsLodUntilNextIsReady) {
         frame.packets[0].changes.adds[0].desc.sectionMaterials;
     REQUIRE(materials.Size() == 2);
     CHECK(!materials[0].IsNull() && !materials[1].IsNull() && materials[0] != materials[1]);
+    // 받아들여지기 전과 빠진 인스턴스는 답이 없다.
+    CHECK(!rig.scene->FindInstanceLod(second).HasValue());
     rig.connection->Commit(true);
+    CHECK(rig.scene->FindInstanceLod(second) == 1u);
+    CHECK(!rig.scene->FindInstanceLod(first).HasValue());
 
     // 준비되지 않은 LOD로 갔다가 되돌린다.
     rig.resources.waitingLod = 2;
@@ -456,20 +565,24 @@ TEST(WorldIntegration_RenderSceneFillsInstanceFlags) {
     REQUIRE(edit([](StaticMeshComponent& value) noexcept { value.SetCastStaticShadow(true); }));
     REQUIRE(addedFlags(flags));
 
-    // 주 pass·capture 표시 셋(Renderer 53.2절 FU2)은 끌 때만 플래그가 켜진다.
+    // 주 pass·capture 표시 셋(Renderer 53.2절 FU2)과 광선 추적(RayScene 4.11절)은 끌 때만 플래그가
+    // 켜진다.
     REQUIRE(edit([](StaticMeshComponent& value) noexcept {
         value.SetRenderInMainPass(false);
         value.SetVisibleInReflectionCaptures(false);
         value.SetVisibleInRealTimeSkyCaptures(false);
+        value.SetVisibleInRayTracing(false);
     }));
     REQUIRE(addedFlags(flags));
     CHECK(flags ==
           (StaticCaster | render::RenderInstanceNoMainPass |
-           render::RenderInstanceNoReflectionCapture | render::RenderInstanceNoRealTimeSkyCapture));
+           render::RenderInstanceNoReflectionCapture | render::RenderInstanceNoRealTimeSkyCapture |
+           render::RenderInstanceNoRayTracing));
     REQUIRE(edit([](StaticMeshComponent& value) noexcept {
         value.SetRenderInMainPass(true);
         value.SetVisibleInReflectionCaptures(true);
         value.SetVisibleInRealTimeSkyCaptures(true);
+        value.SetVisibleInRayTracing(true);
     }));
     REQUIRE(addedFlags(flags));
 
@@ -498,9 +611,9 @@ TEST(WorldIntegration_RenderSceneFillsInstanceFlags) {
     }));
     REQUIRE(addedFlags(flags));
     CHECK(flags ==
-          (render::RenderInstanceVisible | render::RenderInstanceCastShadow |
-           render::RenderInstanceNoDistanceField | render::RenderInstanceNoDynamicIndirect |
-           render::RenderInstanceIndirectWhileHidden | render::RenderInstanceEmissiveLightSource));
+          (StaticCaster | render::RenderInstanceNoDistanceField |
+           render::RenderInstanceNoDynamicIndirect | render::RenderInstanceIndirectWhileHidden |
+           render::RenderInstanceEmissiveLightSource));
     REQUIRE(edit([](StaticMeshComponent& value) noexcept {
         value.SetEmissiveLightSource(false);
         value.SetAffectDistanceFieldLighting(true);
@@ -517,16 +630,15 @@ TEST(WorldIntegration_RenderSceneFillsInstanceFlags) {
         value.SetForceNaniteForMasked(true);
     }));
     REQUIRE(addedFlags(flags));
-    CHECK(flags == (render::RenderInstanceVisible | render::RenderInstanceCastShadow |
-                    render::RenderInstanceNoPolyte | render::RenderInstancePolyteForceMasked));
+    CHECK(flags == (StaticCaster | render::RenderInstanceNoPolyte |
+                    render::RenderInstancePolyteForceMasked));
     REQUIRE(edit([](StaticMeshComponent& value) noexcept {
         value.SetDisallowNanite(false);
         value.SetForceNaniteForMasked(false);
         value.SetForceDisableNanite(true);
     }));
     REQUIRE(addedFlags(flags));
-    CHECK(flags == (render::RenderInstanceVisible | render::RenderInstanceCastShadow |
-                    render::RenderInstanceNoPolyte));
+    CHECK(flags == (StaticCaster | render::RenderInstanceNoPolyte));
     REQUIRE(edit([](StaticMeshComponent& value) noexcept { value.SetForceDisableNanite(false); }));
     REQUIRE(addedFlags(flags));
 
@@ -548,7 +660,8 @@ TEST(WorldIntegration_RenderSceneFillsInstanceFlags) {
         value.SetAffectIndirectLightingWhileHidden(true);
     }));
     REQUIRE(addedFlags(flags));
-    CHECK(flags == render::RenderInstanceIndirectWhileHidden);
+    CHECK(flags == (render::RenderInstanceIndirectWhileHidden |
+                    render::RenderInstanceSingleSampleStationaryShadow));
     REQUIRE(edit([](StaticMeshComponent& value) noexcept {
         value.SetAffectDynamicIndirectLighting(false);
     }));
@@ -892,7 +1005,8 @@ TEST(WorldIntegration_RenderSceneFillsViewTimeFromWorldClock) {
 
 // World당 view 목록(Docs/Design/Renderer 41.6b절 RS14b): view 둘은 순서대로 실리고 둘 다 월드
 // 시간을 받는다. 0개면 view가 없다. 칸 수를 넘기면 BuildFrame이 InvalidArgument이고, 다음 프레임은
-// 다시 만들어진다.
+// 다시 만들어진다. 그린 view의 카메라 위치가 World에 남고(엔진 런타임 43.12절 ERD235), view가 없는
+// 프레임은 마지막 값을 지우지 않는다.
 TEST(WorldIntegration_RenderSceneViewListPerWorld) {
     SceneRig rig;
     REQUIRE(rig.Begin());
@@ -909,12 +1023,15 @@ TEST(WorldIntegration_RenderSceneViewListPerWorld) {
     CHECK(frame.packets[0].views[1].cameraLocation.z == 200.0);
     CHECK(NearSeconds(frame.packets[0].views[1].time, rig.world->Clock().GameTimeSeconds()));
     CHECK(NearSeconds(frame.packets[0].views[1].deltaTime, Step));
+    REQUIRE(rig.world->ViewLocations().Size() == 2);
+    CHECK(rig.world->ViewLocations()[0].z == 100.0 && rig.world->ViewLocations()[1].z == 200.0);
     rig.connection->Commit(true);
 
     (void)rig.arena.Reset();
     rig.connection->Update();
     REQUIRE(rig.connection->BuildFrame(rig.arena, &NoViews, nullptr, frame));
     CHECK(frame.packets[0].views.IsEmpty());
+    CHECK(rig.world->ViewLocations().Size() == 2);
     rig.connection->Commit(true);
 
     (void)rig.arena.Reset();
@@ -1085,6 +1202,9 @@ TEST(WorldIntegration_RenderSceneSendsSpotDirectionalAndRect) {
             (void)value.SetPerPixelAtmosphereTransmittance(true);
             (void)value.SetShadowDistanceFadeoutFraction(0.3f);
             (void)value.SetAffectTranslucentLighting(false);
+            (void)value.SetCastRayTracedShadows(RayTracedShadowMode::Enabled);
+            (void)value.SetRayTracedShadowSamples(4);
+            (void)value.SetShadowSourceAngleFactor(2.0f);
         }));
     REQUIRE(rig.world->With<PointLightComponent>(
         hidden, [](PointLightComponent& value) noexcept { value.SetVisibility(false); }));
@@ -1151,6 +1271,12 @@ TEST(WorldIntegration_RenderSceneSendsSpotDirectionalAndRect) {
     CHECK(Near(sunDesc->color.x, DirectionalLightComponent::DefaultDirectionalIntensity));
     // 반투명 조명 볼륨 주입(Renderer 52.6절 TLV2)은 값 그대로다(기본 참).
     CHECK(!sunDesc->affectTranslucentLighting && spotDesc->affectTranslucentLighting);
+    // 광선 추적 그림자(Docs/Design/RayScene 7장)도 그대로다. sourceRadius에는 배율이 없다(위에서
+    // 봤다).
+    CHECK(sunDesc->rayShadow == render::RenderRayShadowMode::Enabled &&
+          sunDesc->rayShadowSamples == 4 && sunDesc->shadowSourceAngleFactor == 2.0f);
+    CHECK(spotDesc->rayShadow == render::RenderRayShadowMode::UseProjectSetting &&
+          spotDesc->rayShadowSamples == 1 && spotDesc->shadowSourceAngleFactor == 1.0f);
     rig.connection->Commit(true);
 
     REQUIRE(rig.world->With<PointLightComponent>(
@@ -1657,6 +1783,57 @@ TEST(WorldIntegration_RenderSceneLightDescDetailsAndReattach) {
     CHECK(frame.packets[0].changes.lightAdds.Size() == 1);
     rig.connection->Commit(true);
     CHECK(rig.scene->LiveLights() == 1);
+}
+
+// 컴포넌트가 받지만 렌더러 범위를 벗어난 그림자·source 값은 맞춰서 보낸다(광원째 거부되지 않게 —
+// Docs/Design/EngineRuntime 24.2.9절). 해상도 배율 0은 그림자 없음이다.
+TEST(WorldIntegration_RenderSceneLightClampsToTheRendererRange) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    const ObjectHandle point = rig.AddLight<PointLightComponent>();
+    REQUIRE(!point.IsNull());
+    REQUIRE(
+        IsTrue(rig.world->With<PointLightComponent>(point, [](PointLightComponent& value) noexcept {
+            return value.SetShadowBias(render::RenderLightMaxShadowBias * 5.0f).IsOk() &&
+                   value.SetShadowSlopeBias(-1.0f).IsOk() && value.SetShadowSharpen(3.0f).IsOk() &&
+                   value.SetShadowResolutionScale(0.0f).IsOk();
+        })));
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.lightAdds.Size() == 1);
+    {
+        const render::RenderLightDesc& desc = frame.packets[0].changes.lightAdds[0].desc;
+        CHECK(desc.shadowBias == render::RenderLightMaxShadowBias);
+        CHECK(desc.shadowSlopeBias == 0.0f);
+        CHECK(desc.shadowSharpen == 1.0f);
+        CHECK(!desc.castShadows && desc.shadowResolutionScale > 0.0f);
+    }
+
+    rig.connection->Commit(true);
+
+    // 배율을 되돌리면 그림자도 돌아온다.
+    REQUIRE(
+        IsTrue(rig.world->With<PointLightComponent>(point, [](PointLightComponent& value) noexcept {
+            return value.SetShadowResolutionScale(0.5f).IsOk();
+        })));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.lightUpdates.Size() == 1);
+    CHECK(frame.packets[0].changes.lightUpdates[0].desc.castShadows);
+    CHECK(frame.packets[0].changes.lightUpdates[0].desc.shadowResolutionScale == 0.5f);
+    rig.connection->Commit(true);
+
+    const ObjectHandle sun = rig.AddLight<DirectionalLightComponent>();
+    REQUIRE(!sun.IsNull());
+    REQUIRE(IsTrue(rig.world->With<DirectionalLightComponent>(
+        sun, [](DirectionalLightComponent& value) noexcept {
+            return value.SetLightSourceAngle(400.0f).IsOk() &&
+                   value.SetLightSourceSoftAngle(400.0f).IsOk();
+        })));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.lightAdds.Size() == 1);
+    CHECK(frame.packets[0].changes.lightAdds[0].desc.sourceRadius == 0.0f);
+    CHECK(frame.packets[0].changes.lightAdds[0].desc.softSourceRadius == 0.0f);
+    rig.connection->Commit(true);
 }
 
 // 반사 capture(Renderer 30.3절 RS7b1): Sphere·Box는 광원 목록이 아니라 capture 목록으로 UE

@@ -4,6 +4,7 @@
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
 #include <NodeGraph/GraphNameOrder.h>
+#include <NodeGraph/GraphNodeTitle.h>
 #include <NodeGraph/GraphReadView.h>
 #include <NodeGraph/NodePropertyReader.h>
 #include <NodeGraph/NodePropertyWriter.h>
@@ -84,6 +85,15 @@ const NamedNode* FindVariableToJoin(const Array<NamedNode>& nodes,
 
 } // namespace
 
+Span<const StringView>
+SoundGraphSchema::NodeIdentityFields(const nodegraph::NodeTypeDescriptor& type) const noexcept {
+    static constexpr StringView NameField[] = {SoundMemberNameField};
+    const SoundDocumentNodeType* found = catalog_.Find(type.type);
+    return found != nullptr && SoundNameScopeOf(found->role) != SoundNameScope::None
+               ? Span<const StringView>(NameField)
+               : Span<const StringView>{};
+}
+
 Result<void> SoundGraphSchema::WriteNewNodeProperties(const nodegraph::GraphReadView& view,
                                                       const nodegraph::NodeTypeDescriptor& type,
                                                       nodegraph::GraphIdSource* ids,
@@ -145,8 +155,11 @@ Result<void> SoundGraphSchema::WriteNewNodeProperties(const nodegraph::GraphRead
     return Result<void>::Success();
 }
 
-Result<void> SoundGraphSchema::DescribeNodeTitle(const nodegraph::GraphNode& node,
-                                                 Allocator& allocator, String& out) const noexcept {
+Result<void> SoundGraphSchema::DescribeNodeTitle(const nodegraph::GraphReadView& view,
+                                                 const nodegraph::GraphNode& node,
+                                                 Allocator& allocator,
+                                                 nodegraph::GraphNodeTitle& out) const noexcept {
+    (void)view;
     out.Clear();
     const SoundDocumentNodeType* type = catalog_.Find(node.type);
     if (type == nullptr || SoundNameScopeOf(type->role) == SoundNameScope::None) {
@@ -168,11 +181,11 @@ Result<void> SoundGraphSchema::DescribeNodeTitle(const nodegraph::GraphNode& nod
                               : type->role == SoundDocumentRole::VariableSet        ? "Set "
                               : type->role == SoundDocumentRole::VariableGetDelayed ? "Get Delayed "
                                                                                     : "";
-    if (auto appended = out.TryAppend(prefix); !appended) {
+    if (auto appended = out.name.TryAppend(prefix); !appended) {
         return appended;
     }
 
-    return out.TryAppend(name.Value());
+    return out.name.TryAppend(name.Value());
 }
 
 } // namespace rocks::soundgraph

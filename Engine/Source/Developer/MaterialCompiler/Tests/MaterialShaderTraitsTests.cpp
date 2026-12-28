@@ -107,8 +107,9 @@ TEST(MaterialShaderTraits_DerivedFromMathGraph) {
     const VelocityOutputCase velocityOutputs[] = {{"TemporalResponsivenessOutput", true},
                                                   {"MotionVectorWorldOffsetOutput", false}};
     for (const VelocityOutputCase& output : velocityOutputs) {
-        glassOut.customOutputs.Clear();
-        REQUIRE(glassOut.customOutputs.TryPushBack(output.name));
+        const IrCustomOutput written[] = {
+            {output.name, output.name, MaterialCustomOutputFrequency::Pixel, 1, false}};
+        REQUIRE(glassOut.module.SetCustomOutputs(written));
         REQUIRE(
             MakeMaterialShaderTraits(glassOut, Traits(), MaterialQualityLevel::None, glassTraits));
         CHECK(glassTraits.writesVelocity);
@@ -119,6 +120,20 @@ TEST(MaterialShaderTraits_DerivedFromMathGraph) {
                                          glassTraits));
         CHECK(!glassTraits.writesVelocity);
     }
+
+    // grass weight 출력도 이름으로 안다. 메시는 움직이지 않는다.
+    CHECK(!glassTraits.usesTerrainGrass);
+    const IrCustomOutput grass[] = {
+        {"GrassWeight", "GRASS_WEIGHT", MaterialCustomOutputFrequency::Pixel, 1, false}};
+    REQUIRE(glassOut.module.SetCustomOutputs(grass));
+    REQUIRE(MakeMaterialShaderTraits(glassOut, Traits(), MaterialQualityLevel::None, glassTraits));
+    CHECK(glassTraits.usesTerrainGrass && !glassTraits.writesVelocity);
+    // 물리 머티리얼 출력만 있어도 지형 충돌이 읽는다.
+    const IrCustomOutput physical[] = {
+        {"PhysicalMaterial", "PHYSICAL_MATERIAL", MaterialCustomOutputFrequency::Pixel, 1, false}};
+    REQUIRE(glassOut.module.SetCustomOutputs(physical));
+    REQUIRE(MakeMaterialShaderTraits(glassOut, Traits(), MaterialQualityLevel::None, glassTraits));
+    CHECK(glassTraits.usesTerrainGrass && !glassTraits.usesWpo);
 
     // 실패한 번역은 거부한다.
     MaterialTranslation failed(env.allocator);
@@ -200,6 +215,8 @@ TEST(MaterialShaderTraits_CanonicalBytes) {
     traits.usesTemporalResponsiveness = true;
     traits.usesMotionVectorOffset = true;
     traits.frontLayerTranslucency = true;
+    traits.composesTransmittance = true;
+    traits.usesTerrainGrass = true;
     String bent(env.allocator);
     REQUIRE(bent.TryAssign("BentNormal"));
     REQUIRE(traits.customOutputs.TryPushBack(Move(bent)));
@@ -262,6 +279,8 @@ TEST(MaterialShaderTraits_CanonicalBytes) {
     CHECK(fixed.usesTemporalResponsiveness && read.usesTemporalResponsiveness);
     CHECK(fixed.usesMotionVectorOffset && read.usesMotionVectorOffset);
     CHECK(fixed.frontLayerTranslucency && read.frontLayerTranslucency);
+    CHECK(fixed.composesTransmittance && read.composesTransmittance);
+    CHECK(fixed.usesTerrainGrass && read.usesTerrainGrass);
 
     // 버전(0번 byte)·domain(4번)·불 값(9번)·closure 표면의 모델
     // 집합(37–40번 — 버전 14)·decal 쓰기(41번)·decal 응답(42번 — 버전 4)·ClearCoat
@@ -273,7 +292,8 @@ TEST(MaterialShaderTraits_CanonicalBytes) {
     // 버전 13, 51.9.6절)·하늘(56번 — 버전 15, 53.2절)·늘
     // WPO 평가(57번 — 버전 16, 53.5절)·responsive AA(58번 — 버전 17, 53.8절)·화소 애니메이션(59번 —
     // 버전 18, 54.1절)·깊이로만 구하는 velocity·temporal 반응성·motion vector offset(60–62번 — 버전
-    // 19, 54.6절)·앞층 반사(63번 — 버전 20, 37.5r절)를 망가뜨리면 CorruptData, 잘린 바이트도 같다.
+    // 19, 54.6절)·앞층 반사(63번 — 버전 20, 37.5r절)·투과 합성(64번 — 버전 21, LayeredSurface
+    // 10.3절)·grass weight(65번 — 버전 22, 55.7절)를 망가뜨리면 CorruptData, 잘린 바이트도 같다.
     REQUIRE(bytes[41] == traits.decalWrites);
     REQUIRE(bytes[42] == static_cast<uint8>(traits.decalResponse));
     REQUIRE(bytes[43] == 1);
@@ -295,8 +315,10 @@ TEST(MaterialShaderTraits_CanonicalBytes) {
     REQUIRE(bytes[61] == 1);
     REQUIRE(bytes[62] == 1);
     REQUIRE(bytes[63] == 1);
-    const usize corruptAt[] = {0,  4,  9,  40, 41, 42, 43, 44, 49, 50, 51, 52,
-                               53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63};
+    REQUIRE(bytes[64] == 1);
+    REQUIRE(bytes[65] == 1);
+    const usize corruptAt[] = {0,  4,  9,  40, 41, 42, 43, 44, 49, 50, 51, 52, 53,
+                               54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65};
     for (usize at : corruptAt) {
         Array<uint8> broken(env.allocator);
         REQUIRE(broken.TryAppend(bytes.View()));
