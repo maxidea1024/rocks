@@ -41,7 +41,7 @@
 | `Full Body IK` | 목표 여럿으로 온몸 | `IkRig`의 전신 IK |
 | `Spring IK`, `Spring IK Over Time` | 점과 스프링으로 꼬리와 줄 | rig |
 | `Distribute Rotation`, `Twist Bones`, `Fit Chain On Curve`, `Slide Chain`, `Chain Reach`, `Chain Wave`, `Chain Pendulum`, `Item Harmonics` | 사슬에 회전과 곡선을 나눈다 | rig |
-| `Spring Interpolate`, `Damp`, `Alpha Interpolate`, `Accumulate`, `Delta From Previous`, `Average Over Time`(UE `Kalman`), `Verlet`, `Value Over Time`(UE `Time Offset`), `Accumulated Time`(UE `Timeline`), `Toggled`, `Flip Flop`, `Once`, `Timer`, `Time Loop` | 시간에 따라 바뀌는 값 | rig |
+| `Spring Interpolate`, `Spring Rotation`, `Damp`, `Alpha Interpolate`, `Accumulate`와 갈래 셋(14.3절), `Delta From Previous`, `Average Over Time`(UE `Kalman`), `Verlet`, `Value Over Time`(UE `Time Offset`), `Accumulated Time`(UE `Timeline`), `Toggled`, `Flip Flop`, `Once`, `Timer`, `Time Loop` | 시간에 따라 바뀌는 값 | rig |
 | `Multi FABRIK` | 뿌리 하나에서 갈라지는 사슬 여럿 | `IkRig` |
 | `Chain Info`, `Modify Transforms`, `RBF Interpolate`, `Spherical Pose Reader` | 사슬의 길이와 비율, 여러 요소를 한꺼번에 고치기, 자세의 가까움으로 값을 섞기 | rig |
 

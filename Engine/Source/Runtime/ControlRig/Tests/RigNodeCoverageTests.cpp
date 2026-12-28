@@ -43,7 +43,9 @@ TEST(RigNodeCoverage_EveryNodeAndTypeHasACase) {
               ChainNodeTests(),         FullBodyNodeTests(),
               ChainShapeNodeTests(),    CurveChainNodeTests(),
               ListTransformNodeTests(), HarmonicsNodeTests(),
-              PendulumNodeTests(),      SpringNodeTests()}) {
+              PendulumNodeTests(),      SpringNodeTests(),
+              AccumulateNodeTests(),    SampleNodeTests(),
+              FollowNodeTests(),        ClockNodeTests()}) {
             for (const StringView each : tested) {
                 if (each == key) {
                     return true;

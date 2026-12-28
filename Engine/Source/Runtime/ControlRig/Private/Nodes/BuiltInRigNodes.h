@@ -82,6 +82,14 @@ Span<const RigNodeType> HarmonicsNodes() noexcept;
 Span<const RigNodeType> PendulumNodes() noexcept;
 // 양끝을 붙든 스프링이다.
 Span<const RigNodeType> SpringNodes() noexcept;
+// 값을 쌓고 앞 실행과 견주기다.
+Span<const RigNodeType> AccumulateNodes() noexcept;
+// 지난 값의 평균과 지난 값이다.
+Span<const RigNodeType> SampleNodes() noexcept;
+// 목표를 뒤늦게 따라가기다.
+Span<const RigNodeType> FollowNodes() noexcept;
+// 시간을 세기다.
+Span<const RigNodeType> ClockNodes() noexcept;
 // 화면에 그리고 적기다.
 Span<const RigNodeType> DebugNodes() noexcept;
 

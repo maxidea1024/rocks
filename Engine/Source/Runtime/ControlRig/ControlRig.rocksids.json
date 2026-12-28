@@ -444,6 +444,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::RigAlphaInterpolateProperties::clampsResult",
+      "id": "42a45e68bf604e5182a449ef3e0336ed",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigAlphaInterpolateProperties::interpolatesResult",
+      "id": "8663247723284b72b5eaf4eb2207969a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigAlphaInterpolateProperties::mapsRange",
+      "id": "d4185460475b4d64b437175e95e6d8bd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::RigChainReachProperties::isTargetInSpace",
       "id": "3047cc5f6eae4f30956a507f4e07cb3e",
       "aliases": [],
@@ -808,6 +829,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::RigSampleProperties::maximumSeconds",
+      "id": "f431bb4e31514bbfba43f783a5181503",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigSampleProperties::samples",
+      "id": "6a922875941947fc8d2233177562c2c7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::RigSpaceValueProperties::type",
       "id": "dd154d340dd1410babd2d633608fb96c",
       "aliases": [],
@@ -859,6 +894,13 @@
       "kind": "field",
       "name": "rocks::RigSpringIkProperties::poleKind",
       "id": "346f3af0b53d485eaf638f286b1c116e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigSpringInterpolateProperties::usesCurrent",
+      "id": "f210f87845574855a01816ce66dac91e",
       "aliases": [],
       "retired": false
     },
@@ -985,6 +1027,13 @@
       "kind": "type",
       "name": "rocks::RigAimProperties",
       "id": "dbba85c9655b41c8a76d2f0b1a1a37b2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigAlphaInterpolateProperties",
+      "id": "82d20ca046bd4f35a26edf009f2c6652",
       "aliases": [],
       "retired": false
     },
@@ -1249,6 +1298,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::RigSampleProperties",
+      "id": "4611f758c1ce4e49b7365feebf212f5f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::RigSpace",
       "id": "e9e79a60966d4780a0d3e01906513a2b",
       "aliases": [],
@@ -1279,6 +1335,13 @@
       "kind": "type",
       "name": "rocks::RigSpringIkProperties",
       "id": "d9110fd857c74384895c6a0ce9d39d92",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigSpringInterpolateProperties",
+      "id": "e315b858498d4173aebc0e270e63dcc6",
       "aliases": [],
       "retired": false
     },

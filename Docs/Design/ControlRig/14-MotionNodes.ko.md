@@ -124,15 +124,16 @@
 
 | 정도 | 노드 |
 |---|---|
-| **정확**: 걸음을 나누지 않고 식으로 푼다 | `Accumulate`와 `Accumulate Multiply`와 `Accumulate Blend`의 `Per Second`, `Damp`, `Alpha Interpolate`, 수와 벡터의 `Spring Interpolate`, `Accumulated Time`, `Time Loop`, `Timer`, `Average Over Time`, `Value Over Time` |
-| **고정한 걸음**(14.2절) | `Verlet`, 회전의 `Spring Interpolate` |
+| **정확**: 걸음을 나누지 않고 식으로 푼다 | `Accumulate`와 `Accumulate Multiply`와 `Accumulate Blend`의 `Per Second`, `Damp`, `Alpha Interpolate`, `Spring Interpolate`, `Accumulated Time`, `Time Loop`, `Timer`, `Average Over Time`, `Value Over Time` |
+| **고정한 걸음**(14.2절) | `Verlet`, `Spring Rotation` |
 | **실행마다**: 프레임 수에 따라 다르다 | `Per Second`가 거짓인 `Accumulate` 셋, `Delta From Previous`, `Toggled`, `Duration`이 0인 `Flip Flop`과 `Once` |
 
 **첫 실행과 멈춘 시간**
 
 - 첫 실행은 지난 시간이 0이어도 상태를 `Start`, `Target`, `Value`로 시작한다. 첫 실행의 지난 시간은 쓰지 않는다. 시작한 값이 그대로 나온다.
 - 그 뒤로 지난 시간이 0이면 **상태는 그대로 두고 출력은 다시 셈한다.** `Time Loop`의 `Normalize`나 `Timer`의 `Duration`처럼 지금 입력으로 정해지는 출력은 멈춘 동안에도 바뀐다.
-- 한 프레임짜리 출력(`Just Started`, `Just Finished`, `Toggled`, `Duration` 0인 `Once`)은 거짓이고 `Delta`는 0(회전과 변환은 항등)이다. 첫 실행의 `Once`만 참이다.
+- 이때 한 프레임짜리 출력(`Just Started`, `Just Finished`, `Toggled`, `Duration` 0인 `Once`)은 거짓이고 `Delta`는 0(회전과 변환은 항등)이다. 첫 실행은 지난 시간이 0이어도 다르다: `Once`와 `Just Started`는 참이고, `Duration`이 0 이하인 `Timer`는 `Just Finished`도 참이다.
+- 넘친 값은 상태에 두지 않는다. `NotFinite`를 알리고 상태는 앞의 것 그대로다. 틀린 입력으로 끝난 실행도 상태를 바꾸지 않고, 그것이 첫 실행이면 다음 실행이 시작한다.
 
 | 노드 | 타입 | 핀 → 출력 | 상태 |
 |---|---|---|---|
@@ -144,9 +145,10 @@
 | `Average Over Time` | Float, Vec3, Transform | `Value`, `Seconds` 0.25, 속성 `Maximum Seconds` 1, `Samples` 64(2–512) → `Result` | `Continuous` |
 | `Value Over Time` | Float, Vec3, Transform | `Value`, `Seconds Ago` 0.5, 속성 `Maximum Seconds` 1, `Samples` 64(2–512) → `Result` | `Continuous` |
 | `Damp` | Float, Vec3, Quaternion | `Target`, `Smoothing Seconds` 0.2 → `Result` | `Continuous` |
-| `Spring Interpolate` | Float, Vec3, Quaternion | `Target`, `Strength` 4, `Damping` 1, `Force`, `Target Velocity` 0, 속성 `Uses Current`(거짓)면 `Current` → `Result`, `Velocity` | `Continuous` |
+| `Spring Interpolate` | Float, Vec3 | `Target`, 속성 `Use Current`(거짓)면 `Current`, `Strength` 4, `Damping` 1, `Force`, `Target Velocity` 0 → `Result`, `Velocity` | `Continuous` |
+| `Spring Rotation` | Quaternion | 위와 같다. `Force`와 `Velocity`는 `Vec3` | `Continuous` |
 | `Verlet` | Vec3 | `Target`, `Strength` 64, `Damping` 0.01, `Blend` 5, `Force` → `Position`, `Velocity`, `Acceleration` | `Continuous` |
-| `Alpha Interpolate` | Float, Vec3 | `Value`, `Scale` 1, `Bias` 0, 속성으로 켜는 `Map Range`, `Clamp`, `Interpolate`와 그 핀 → `Result` | `Continuous` |
+| `Alpha Interpolate` | Float, Vec3 | `Value`, `Scale` 1, `Bias` 0, 속성으로 켜는 `Map Range`(`Source Minimum` 0, `Source Maximum` 1, `Target Minimum` 0, `Target Maximum` 1), `Clamp`(`Clamp Minimum` 0, `Clamp Maximum` 1), `Interpolate`(`Speed Up` 10, `Speed Down` 10)의 핀 → `Result` | `Continuous` |
 | `Accumulated Time` | Float | `Speed` 1 → `Time` | `Continuous` |
 | `Time Loop` | Float | `Speed` 1, `Duration` 1, `Normalize` → `Absolute`, `Relative`, `Flip Flop`, `Even` | `Continuous` |
 | `Timer` | Float | `Duration` 1, `Speed` 1, `Repeats` 거짓, `Reset` → `Time`, `Ratio`, `Just Started`, `Just Finished`, `Is Running` | `Continuous` |
@@ -156,6 +158,7 @@
 
 **쌓는 노드**
 
+- `Accumulate Multiply`의 `Before`는 회전과 변환에서 `Factor`를 어느 축으로 곱할지다. 거짓이면 부모의 축이고(쌓인 값 다음에 `Factor`), 참이면 쌓인 값의 축이다. UE의 `Flip Order`는 회전과 변환에서 뜻이 서로 반대다. 옮길 때 회전은 뒤집고 변환은 그대로 둔다.
 - `Accumulate Multiply`의 `Per Second`는 `Factor`를 지난 시간만큼 거듭제곱한다. 회전은 축을 두고 각에 시간을 곱한다. 변환은 크기, 회전, 이동을 **따로** 나아가게 한다. 크기는 거듭제곱, 이동은 시간을 곱한 것이다. 셋을 함께 거듭제곱하면 나선이 되고, 프레임을 나누는 방법에 따라 달라진다. 0보다 작은 수면 `InvalidValue`다.
 - UE는 1과 `Factor` 사이를 직선으로 섞어 프레임이 많을수록 커지고, 변환의 이동은 0이 아니라 1에서 섞어 가만히 있어도 움직인다.
 - `Accumulate Blend`의 `Per Second`는 `1 − exp(−Blend × 시간)`만큼 간다. 거짓이면 실행마다 `Blend`만큼이고 1에서 자른다. `Blend`가 음수면 목표에서 멀어지며 커지므로 `InvalidValue`다.
@@ -164,7 +167,7 @@
 
 **지난 값을 보는 노드**
 
-- 표본에 **시각을 함께 적는다.** 간격이 `Maximum Seconds / Samples`보다 짧으면 새 표본을 더하지 않고 마지막 것을 지금 값으로 고친다. 구간은 `Maximum Seconds`를 넘지 않게 자른다. 표본의 수가 구간의 핀을 따라 바뀌면 13.2절의 규칙대로 기억을 모두 잃으므로, 최대를 속성으로 둔다.
+- 표본에 **시각을 함께 적는다.** 마지막 표본은 늘 지금 값이다. 그 앞의 표본과의 간격이 `Maximum Seconds / Samples`보다 짧으면 새 표본을 더하지 않고 마지막 것을 고친다. 고치는 표본과 구간의 앞 끝을 감싸는 표본이 있어야 구간을 다 덮으므로 기억하는 자리는 `Samples`보다 둘 많다. 구간은 `Maximum Seconds`를 넘지 않게 자른다. 표본의 수가 구간의 핀을 따라 바뀌면 13.2절의 규칙대로 기억을 모두 잃으므로, 최대를 속성으로 둔다.
 - `Average Over Time`은 지난 `Seconds` 동안의 평균이다. 표본 사이를 직선으로 보고 넓이를 구해 시간으로 나눈다. 구간이 0이면 지금 값이다. 기록이 모자라면 있는 만큼의 평균이다. UE는 지난 프레임 `Buffer Size`개의 평균이다. 옮길 때는 60으로 나눈 초로 바꾼다.
 - `Value Over Time`은 그 시각의 앞뒤 표본을 섞는다. 기록이 모자라면 가장 오래된 값이다.
 - 변환은 크기와 이동을 직선으로, 회전을 짧은 쪽으로 부호를 맞춰 더하고 정규화한다.
@@ -172,16 +175,16 @@
 **목표를 따라가는 노드**
 
 - `Damp`는 `exp(−시간 / Smoothing Seconds)`만큼 남긴다. `Smoothing Seconds`가 0 이하면 바로 목표다. 결과를 노드가 기억한다. UE는 값을 변수로 넘겨받는다.
-- `Spring Interpolate`는 수와 벡터에서 스프링의 식을 그대로 푼다. `Strength`는 감쇠가 없을 때 1초에 떠는 수다. 상태는 첫 `Target`에서 속도 0으로 시작한다. `Uses Current`가 참이면 자리는 핀에서 받고 속도만 기억한다. `Force`는 가속도이고 `Strength`가 0이면 속도에만 더한다.
-- 회전의 스프링은 축과 각으로 보면 직선이 아니라 식이 없다. 고정한 걸음으로 풀고, 목표가 먼 쪽에 있으면 짧은 쪽으로 간다. `Force`와 `Velocity`는 축마다 도를 단 `Vec3`다(°/s², °/s). `Uses Current`와 함께 쓰면 걸음 사이를 섞을 앞 자리가 없으므로, 받은 자리에서 지난 시간을 1/60초 이하의 고른 걸음으로 나눠 푼다.
+- `Spring Interpolate`는 수와 벡터에서 스프링의 식을 그대로 푼다. `Strength`는 감쇠가 없을 때 1초에 떠는 수다. 상태는 첫 `Target`에서 속도 0으로 시작한다. `Use Current`가 참이면 자리는 핀에서 받고 속도만 기억한다. `Force`는 가속도이고 `Strength`가 0이면 속도에만 더한다.
+- 회전의 스프링은 노드가 따로다(`Spring Rotation`). `Force`와 `Velocity`의 타입이 회전이 아니라서 `Any` 핀으로 묶을 수 없다. 축과 각으로 보면 직선이 아니라 식이 없으므로 고정한 걸음으로 푼다. 걸음마다 목표에서 벗어난 회전을 축과 각의 벡터로 보고 `Spring Interpolate`의 식을 쓴다. 그래서 아무리 세도 튀지 않는다. 목표가 먼 쪽에 있으면 짧은 쪽으로 간다. `Force`와 `Velocity`는 도를 단 `Vec3`이고(°/s², °/s) 축은 도는 값의 것이다(UE와 같다). `Use Current`와 함께 쓰면 걸음 사이를 섞을 앞 자리가 없으므로, 받은 자리에서 지난 시간을 1/60초 이하의 고른 걸음으로 나눠 푼다.
 - UE의 `Critical Spring Damp`는 `Damping` 1인 `Spring Interpolate`다. 옮길 때 `Strength`는 `1 / (π × Smoothing Time)`이다.
-- `Verlet`은 UE의 식을 1/60초로 푼다. UE는 `Damping`을 프레임마다 곱하고 `Force`에 `시간 × 60`을 곱한다. 60프레임에서 같다.
+- `Verlet`은 UE의 식을 1/60초로 푼다. 걸음마다 멀어질 만큼 센 `Strength`는 멀어지지 않는 만큼으로 낮춘다. UE는 `Damping`을 프레임마다 곱하고 `Force`에 `시간 × 60`을 곱한다. 60프레임에서 같다.
 - `Alpha Interpolate`의 차례는 **`Map Range` → `Scale`과 `Bias` → `Clamp` → `Interpolate`**다(UE와 같다). 마지막은 앞 결과에서 `1 − exp(−속도 × 시간)`만큼 간다. 커질 때는 `Speed Up`, 작아질 때는 `Speed Down`(기본 10)이고 0 이하면 바로 간다. 벡터는 축마다 따로 고른다. UE는 `속도 × 시간`만큼 가서 프레임 수에 따라 다르다.
 
 **시간을 세는 노드**
 
 - `Time Loop`는 음수 속도에서도 0과 `Duration` 사이다. `Duration`이 0 이하면 출력이 모두 0이고 `Even`은 참이다.
-- `Timer`는 `Duration`에 닿으면 멈추고 `Just Finished`가 한 프레임 참이다. `Repeats`면 남은 시간을 이어서 다시 시작하고, 한 프레임에 여러 번 넘어도 `Just Finished`는 한 번 참이다. `Reset`이 참인 동안 0에 머문다. `Duration`이 0 이하면 첫 실행에 바로 끝나고 `Ratio`는 1이다. 음수 속도는 0으로 본다.
+- `Timer`는 `Duration`에 닿으면 멈추고 `Just Finished`가 한 프레임 참이다. `Repeats`면 남은 시간을 이어서 다시 시작하고, 한 프레임에 여러 번 넘어도 `Just Finished`는 한 번 참이다. `Reset`이 참인 동안 0에 머물고 모든 출력이 거짓이다. 놓은 실행이 `Just Started`다. `Duration`이 0 이하면 첫 실행에 바로 끝나고 `Ratio`는 1이다. 음수 속도는 0으로 본다.
 - `Flip Flop`은 `Duration`마다 뒤집는다. 긴 프레임이면 지나간 횟수만큼 뒤집는다. `Duration`이 0 이하면 실행마다 뒤집는다. 첫 실행은 `Start`다.
 - `Once`는 첫 실행부터 `Duration` 동안 참이고 그 뒤로 거짓이다. 0 이하면 첫 실행에만 참이다. UE의 `Run Once`는 `Once`와 `Branch`다.
 - `Toggled`는 값이 앞 실행과 다르면 참이다. 첫 실행은 거짓이다.
