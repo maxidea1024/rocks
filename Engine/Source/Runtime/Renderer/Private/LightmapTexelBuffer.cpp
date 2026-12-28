@@ -31,7 +31,11 @@ Result<GraphBuffer> Upload(RenderGraph& graph, Span<const uint32> words,
     }
 
     auto uploaded = graph.UploadBuffer(buffer.Value(), bytes);
-    return uploaded ? buffer : Result<GraphBuffer>::Failure(uploaded.Error());
+    if (!uploaded) {
+        return Result<GraphBuffer>::Failure(uploaded.Error());
+    }
+
+    return buffer;
 }
 
 } // namespace lightmap_texel_buffer_cpp
