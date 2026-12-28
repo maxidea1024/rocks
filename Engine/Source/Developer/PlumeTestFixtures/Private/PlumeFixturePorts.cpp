@@ -301,7 +301,8 @@ Result<bool> FixtureUpgrade(StringView function, uint32 from, PlumePortCallUpgra
 
 bool PlumeFixturePort::Equals(const PlumeDataPort& other) const noexcept {
     const auto& fixture = static_cast<const PlumeFixturePort&>(other);
-    return fixture.scale == scale && fixture.dependsOn.View() == dependsOn.View();
+    return fixture.scale == scale && fixture.dependsOn.View() == dependsOn.View() &&
+           fixture.loadAsset == loadAsset;
 }
 
 bool PlumeFixtureOtherPort::Equals(const PlumeDataPort& other) const noexcept {
@@ -324,6 +325,10 @@ Result<void> PlumeFixturePort::CopyToInternal(const PlumePortCopyTarget& target,
     (void)target;
     auto& fixture = static_cast<PlumeFixturePort&>(destination);
     fixture.scale = scale;
+    if (auto assigned = fixture.loadAsset.TryAssign(loadAsset); !assigned) {
+        return assigned;
+    }
+
     return fixture.dependsOn.TryAssign(dependsOn.View());
 }
 
@@ -338,6 +343,20 @@ Result<void> PlumeFixturePort::EmitterDependencies(Array<String>& out) const noe
     }
 
     return out.TryPushBack(Move(name));
+}
+
+Result<void>
+PlumeFixturePort::CollectLoadDependencies(Array<SoftObjectRef<Object>>& out) const noexcept {
+    if (loadAsset.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    SoftObjectRef<Object> value(out.GetAllocator());
+    if (auto assigned = value.TryAssign(loadAsset); !assigned) {
+        return assigned;
+    }
+
+    return out.TryPushBack(Move(value));
 }
 
 Result<void> PlumeFixtureOtherPort::CopyToInternal(const PlumePortCopyTarget& target,

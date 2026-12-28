@@ -48,7 +48,7 @@ class ROCKS_PLUME_API PlumeSystem final : public Asset {
 public:
     explicit PlumeSystem(Allocator& allocator) noexcept
         : emitters(allocator), userParameters(allocator), userParameterObjects(allocator),
-          portObjects(allocator)
+          portObjects(allocator), portLoadDependencies(allocator)
 #if ROCKS_WITH_EDITOR_DATA
           ,
           graph(allocator), graphLayout(allocator), portDefaults(allocator),
@@ -89,6 +89,11 @@ public:
     // 09.9-Pu8cPortCook.ko.md 9.9.6절 — 쿠킹이 채우고, 원소는 이 객체의 하위 객체
     // "PlumePort_<번호>", User 근원 자리는 null). 에디터 객체에서는 비어 있다.
     ROCKS_PROPERTY() ObjectRefArray<PlumeDataPort> portObjects;
+    // 근원 포트·User 포트 객체가 실행에 쓰는 다른 에셋 객체다(PlumeDataPort::
+    // CollectLoadDependencies — Docs/Design/Plume/09-DataPorts/09.20-Pu8g3StaticMeshPort.ko.md
+    // 9.20.4절). 쿠킹이 채우는 Hard 의존이라 시스템 lease가 있는 동안 상주한다(UE DI 하드 참조와
+    // 같다 — 같은 객체는 한 번, 모은 차례). 에디터 객체에서는 비어 있다.
+    ROCKS_PROPERTY() ObjectRefArray<Object> portLoadDependencies;
 
 #if ROCKS_WITH_EDITOR_DATA
     // 쿠킹 때 컴파일 결과를 다듬는 선택이다(UE bBakeOutRapidIteration 등 — 편집 전용).

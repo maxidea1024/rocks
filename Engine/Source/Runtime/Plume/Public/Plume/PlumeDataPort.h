@@ -8,6 +8,7 @@
 #include <Core/Text/String.h>
 #include <Meta/Annotations.h>
 #include <Object/Object.h>
+#include <Object/SoftObjectRef.h>
 #include <Plume/PlumePortAttributeReads.h>
 #include <Plume/PlumePortCopyTarget.h>
 #include <Plume/PlumePortRuntime.h>
@@ -96,6 +97,24 @@ public:
     //   }
     // 오류: 할당 실패.
     virtual Result<void> ReadsEmitterAttributes(PlumePortAttributeReads& out) const noexcept;
+
+    // 실행에 필요한 다른 에셋 객체를 out 뒤에 더한다(Docs/Design/Plume/09-DataPorts/
+    // 09.20-Pu8g3StaticMeshPort.ko.md 9.20.4절 — UE DI의 하드 참조 칸, 예: StaticMesh DI
+    // DefaultMesh). 시스템 쿠킹이 근원 포트·User 포트 객체에서 모아 시스템의 Hard 의존
+    // portLoadDependencies로 적으므로 시스템 lease가 있는 동안 그 에셋이 상주한다. 설정이 쓰지 않는
+    // 칸(모드가 고르지 않은 메시)과 EditorOnly 칸은 내지 않는다. out에는 이미 값이 있을 수 있다
+    // (지우지 않는다). 기본은 의존 없음이다. 부르는 쪽이 이 객체를 빌린 채 소유 스레드에서 부른다.
+    // 사용 예(SoftObjectRef 칸 mesh를 쓰는 하위 클래스 — 선언의 const noexcept override 생략):
+    //   Result<void> CollectLoadDependencies(Array<SoftObjectRef<Object>>& out) {
+    //       if (mesh.IsNull()) { return Result<void>::Success(); }
+    //       SoftObjectRef<Object> value(out.GetAllocator());
+    //       if (auto assigned = value.TryAssign(mesh.asset, mesh.objectPath.View()); !assigned) {
+    //           return assigned;
+    //       }
+    //       return out.TryPushBack(Move(value));
+    //   }
+    // 오류: 할당 실패.
+    virtual Result<void> CollectLoadDependencies(Array<SoftObjectRef<Object>>& out) const noexcept;
 };
 
 } // namespace rocks
