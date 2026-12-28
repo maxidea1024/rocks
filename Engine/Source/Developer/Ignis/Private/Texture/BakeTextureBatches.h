@@ -22,7 +22,7 @@ struct BakeTextureCost {
 
 // source(failure가 없는 검사 결과)의 예상 byte다. mip 하나만 남기는 텍스처(OnlyFirstMip)도 빌드는
 // 모든 mip을 만들므로 전체 사슬로 센다.
-BakeTextureCost BakeTextureCostOf(const BakeTextureSource& source) noexcept;
+ROCKS_IGNIS_API BakeTextureCost BakeTextureCostOf(const BakeTextureSource& source) noexcept;
 
 // 사용 예:
 //   BakeTextureBatchPlanner planner(allocator, workingBytes);
@@ -30,7 +30,7 @@ BakeTextureCost BakeTextureCostOf(const BakeTextureSource& source) noexcept;
 //   for (each combo) {
 //       const uint32 batch = planner.Place(combo.sources.View());   // 같거나 하나 큰 번호
 //   }
-class BakeTextureBatchPlanner {
+class ROCKS_IGNIS_API BakeTextureBatchPlanner {
 public:
     BakeTextureBatchPlanner(Allocator& allocator, uint64 limitBytes) noexcept;
 

@@ -208,6 +208,7 @@ void NetClientReplication::SpawnObject(uint32 index, Slot& slot,
         slot.discardError = spawned.Error();
         ++progress_;
         NoteStep("gave up", id, WholeObject, type.Schema().Name());
+        host_->OnGivenUp(id, type.Type().Id(), slot.owned, slot.discardError);
         return;
     }
 
@@ -575,6 +576,8 @@ bool NetClientReplication::FinishRoot(uint32 index, Slot& slot,
         NoteStep("gave up", NetObjectId(index, slot.generation));
         DiscardObject(index, slot);
         slot.discardError = done.Error();
+        host_->OnGivenUp(NetObjectId(index, slot.generation), type.Type().Id(), slot.owned,
+                         slot.discardError);
         return true;
     }
 

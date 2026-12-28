@@ -27,6 +27,34 @@ StringView AfterThreeLines(StringView text) noexcept {
     return text;
 }
 
+// 서버의 글 sent와 클라이언트의 글 received가 같은지다. 객체마다 정한 "처음에만 보내는 필드"는
+// 서버만 알아서 서버만 값을 가린다(6.44절). 그런 줄의 수를 hidden에 둔다. 그 밖에는 한 글자도
+// 달라서는 안 된다.
+bool SameState(StringView sent, StringView received, uint32& hidden) noexcept {
+    constexpr StringView Hidden = "(initial only)";
+    hidden = 0;
+    while (!sent.IsEmpty() || !received.IsEmpty()) {
+        StringView one = sent;
+        StringView other = received;
+        sent = one.Split("\n", one, sent) ? sent : StringView();
+        received = other.Split("\n", other, received) ? received : StringView();
+        if (one == other) {
+            continue;
+        }
+
+        if (!one.EndsWith(Hidden) ||
+            !other.StartsWith(StringView(one.Data(), one.ByteCount() - Hidden.ByteCount()))) {
+            printf("  \"%.*s\" is not \"%.*s\"\n", static_cast<int>(one.ByteCount()), one.Data(),
+                   static_cast<int>(other.ByteCount()), other.Data());
+            return false;
+        }
+
+        ++hidden;
+    }
+
+    return true;
+}
+
 // "wrote <경로>\n"의 파일을 읽는다.
 void ReadWritten(StringView answer, StringBuilderBase& out) noexcept {
     REQUIRE((answer.StartsWith("wrote ") && answer.EndsWith("\n")));
@@ -261,7 +289,10 @@ TEST(NetHostDiagnostics_ClientWritesTheSameState) {
     StringBuilder<1024> sent(NetAllocator());
     CHECK(server.Server().DescribeState(game.world.link, 1, sent));
     CHECK(Has(sent.View(), "not confirmed: none\n"));
-    CHECK(AfterThreeLines(sent.View()) == AfterThreeLines(received.View()));
+    // 자리를 복제하지 않는 GameState의 placement와 velocity다.
+    uint32 hidden = 0;
+    CHECK(SameState(AfterThreeLines(sent.View()), AfterThreeLines(received.View()), hidden));
+    CHECK(hidden == 2);
     CHECK(Has(received.View(), " score = 31\n"));
     CHECK(Has(answer.Dump(host, 1), "only the server knows about connections"));
     CHECK(Has(answer.Object(host, "ReplicatedActor", 1), "only the server knows"));
@@ -415,7 +446,8 @@ TEST(NetHostDiagnostics_CommandsReadTheirArguments) {
         CHECK(context.Sync());
         return console->text.View();
     };
-    for (const StringView line : {"net.object 1", "net.schemas", "net.top", "net.dump_state"}) {
+    for (const StringView line :
+         {"net.object 1", "net.schemas", "net.top", "net.dump_state", "net.player"}) {
         CHECK(Has(run(line), "no game is running"));
     }
 
@@ -445,6 +477,10 @@ TEST(NetHostDiagnostics_CommandsReadTheirArguments) {
     CHECK(run("net.dump_state x").StartsWith("usage: net.dump_state"));
     CHECK(run("net.dump_state 99999999999").StartsWith("usage: net.dump_state"));
     CHECK(Has(run("net.dump_state 77"), "connection 77 does not receive"));
+    CHECK(run("net.player").StartsWith("game state #"));
+    CHECK(run("net.player x").StartsWith("usage: net.player"));
+    CHECK(run("net.player 99999999999").StartsWith("usage: net.player"));
+    CHECK(Has(run("net.player 77"), "connection 77 does not receive"));
 }
 
 } // namespace rocks::net::test::net_host_diagnostics_tests_file

@@ -279,6 +279,7 @@ GroupPassPath PathOf(MeshPass pass) noexcept {
     // BasePass의 항목이다.
     case MeshPass::VoxelMaterial:
     case MeshPass::RadiaCardCapture:
+    case MeshPass::LightmapDensity:
     // HitProxy의 항목이다.
     case MeshPass::EditorSelection:
     // Translucent의 묶음이다.

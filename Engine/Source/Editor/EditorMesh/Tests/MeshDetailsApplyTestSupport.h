@@ -100,6 +100,70 @@ struct Builds : Sections {
     Scene& scene;
 };
 
+inline constexpr StringView PolyteFields[] = {"virtualGeometry"};
+
+// 축소기가 있는 창의 Details다. 모든 LOD를 보인다.
+struct Staged : Builds {
+    explicit Staged(Scene& scene) noexcept : Builds(scene, true, true) {
+    }
+
+    uint64 ReductionKey(uint32 lod, StringView tag) noexcept {
+        StringBuilder<> path(allocator);
+        CHECK(path.TryAppendFormat("ReductionSettings/{}", tag));
+        return KeyOf(lod, path.View());
+    }
+
+    uint64 PolyteKey(StringView tag) noexcept {
+        StringBuilder<> persist(allocator);
+        CHECK(persist.TryAppendFormat("StaticMesh/Polyte Settings/{}", tag));
+        return view->FindField(persist.View()).Key();
+    }
+
+    MeshReductionSettings StoredReduction(usize lod) noexcept {
+        MeshReductionSettings value;
+        CHECK(scene.ReadBox([&](const StaticMesh& mesh) noexcept {
+            value = mesh.sourceLods[lod].reduction;
+            return true;
+        }));
+        return value;
+    }
+
+    VirtualGeometrySettings StoredPolyte() noexcept {
+        VirtualGeometrySettings value;
+        CHECK(scene.ReadBox([&](const StaticMesh& mesh) noexcept {
+            value = mesh.virtualGeometry;
+            return true;
+        }));
+        return value;
+    }
+
+    usize LodsInMesh() noexcept {
+        usize count = 0;
+        CHECK(scene.ReadBox([&](const StaticMesh& mesh) noexcept {
+            count = mesh.sourceLods.Size();
+            return true;
+        }));
+        return count;
+    }
+
+    bool StagePercent(uint32 lod, float percent) noexcept {
+        const MeshReductionSettings* now = layout->FindReduction(lod);
+        if (now == nullptr) {
+            return false;
+        }
+
+        MeshReductionSettings next = *now;
+        next.percentTriangles = percent;
+        return layout->StageReduction(lod, next);
+    }
+
+    bool StagePolyteEnabled(bool enabled) noexcept {
+        VirtualGeometrySettings next = *layout->FindPolyte();
+        next.enabled = enabled;
+        return layout->StagePolyte(next);
+    }
+};
+
 // Box에 LOD를 count개 더한다. 빈 원본도 정상 원본이다.
 inline bool AddLods(Scene& scene, uint32 count, bool hasSource = true) noexcept {
     bool added = true;

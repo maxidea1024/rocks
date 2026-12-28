@@ -68,7 +68,7 @@ UE Precomputed Volumetric Lightmap과 같은 형식이다(`EN/Public/Precomputed
 | DirectionalLightShadowing | 3D R8 | Stationary directional 광원 가림 |
 
 - 벽돌 4³(패딩 포함 5³), atlas 한 축 최대 256 벽돌, 세분 단계 3, 가장 고운 셀 `volumeLightmapDetailCellSize` 200 cm, 최소 벽돌 오차 0.01(UE `Config/BaseLightmass.ini:91–102`, `WorldSettings.h:159`).
-- 범위: `LightBakeImportanceVolume`들의 합(없으면 Static 기하 경계 + Warning). 세분은 기하 근처에서 일어난다(9.5.1).
+- 범위: `LightBakeImportanceVolume`들의 합(없으면 그림자를 드리우는 기하의 경계를 넓힌 상자 + Warning). 격자는 14.18.3절이 정한다. 세분은 기하 근처에서 일어난다(9.5.1).
 - 런타임은 UE처럼 픽셀마다(불투명 이동 객체·투명) 표본한다(`SH/VolumetricLightmapShared.ush:25–134`, `SH/BasePassPixelShader.usf:603–608`).
 
 #### 9.5.1 벽돌 배치
@@ -94,6 +94,7 @@ UE `UMapBuildDataRegistry`(`EN/Classes/Engine/MapBuildDataRegistry.h:293–449`,
   - 머리: 형식 판, `BakeScene` revision, 입력 지문(12.5절), 설정 snapshot, 백엔드·판·seed, checksum, 품질 등급.
   - 라이트맵 atlas: 별도 `Texture2D` 패키지들(HQ·LQ 계수, StaticShadow, SkyOcclusion — `<레벨>_LightingData_<종류><n>_<A|B>` — 다시 구울 때마다 끝 글자를 바꾼다(14.16.2절), ImportOwner = 이 에셋, Hard 참조 — IGD24, 14.6.4절). 텍스처 파이프라인으로 쿠킹된다(압축 10.4절).
   - 인스턴스 표: (굽기 키, LOD) → (atlas 번호, 라이트맵 좌표 scale·bias, 그림자 좌표 scale·bias, `ScaleVectors[4]`·`AddVectors[4]`(9.1절), 채널 유효 bit, `invUniformPenumbraSize[4]`, 무관 광원 목록, 관련 Static 광원 키 목록(영향 범위가 이 primitive 경계와 겹친 Static 광원 — 11.3절 무효 판정용), 입력 지문(11.3.1절), 주인(Actor의 Entity Guid나 배치의 Guid — 에디터 데이터, 14.17.3절)). LOD를 공유하는 메시는 LOD 0 항목 하나다. UE `FMeshMapBuildData`(`:55–85`)와 `FPrecomputedLightingUniformParameters`(`EN/Public/LightmapUniformShaderParameters.h:16–25`)의 값이다.
+  - 라이트맵 없는 항목: 할당이 없어도 정적 그림자를 드리우는 메시는 atlas 번호 −1과 빈 광원 목록, 입력 지문만 가진 항목을 둔다. 렌더러는 이 항목으로 구운 그림자에 이미 들어 있는 물체를 가른다(렌더러 30.6.6절). 정적 그림자도 할당도 없는 메시, 하늘 메시, ISM 인스턴스(CM6까지)에는 항목이 없다.
   - 광원 표: 굽기 키 → (shadow mask 채널 또는 없음, 정적 조명 포함 여부, 입력 지문).
   - 볼륨 라이트맵: 이 Level과 이 Level이 가진 Level 인스턴스마다 9.5절 층들의 원본 byte(bulk)와 포함된 Static 광원 키 목록(11.3절). 런타임이 GPU 3D 텍스처를 만든다(UE도 텍스처 에셋이 아니다).
   - 광원 정적 그림자 깊이 맵(UE `FStaticShadowDepthMapData` — 이동 객체의 정적 그림자, 14.6.3절. 채우기는 IG6).

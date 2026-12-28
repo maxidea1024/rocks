@@ -28,11 +28,11 @@ struct TerrainDrawItem {
     // 그리는 LOD(floor(min(칸 값, lastLodIndex)) — TerrainDrawLod)다.
     uint32 lod = 0;
     // 머티리얼을 묶는 pass의 머티리얼이다(대체면 엔진 기본). 위치 전용
-    // pass(PositionDepth·ShadowDepth·머티리얼 없는 Wireframe)는 null이다.
+    // pass(PositionDepth·ShadowDepth·머티리얼 없는 Wireframe·LightmapDensity)는 null이다.
     RenderMaterialId material;
-    // PositionDepth·MaterialDepth·BasePass·ShadowDepth·ShadowMaterial·Wireframe 가운데 하나이거나
-    // 메시 묶음과 섞는 pass(Translucent·Distortion·SingleLayerWater·VolumetricFogVoxelize
-    // — 45.2.12절 TNR1d2)다.
+    // PositionDepth·MaterialDepth·BasePass·ShadowDepth·ShadowMaterial·Wireframe·LightmapDensity
+    // 가운데 하나이거나 메시 묶음과 섞는
+    // pass(Translucent·Distortion·SingleLayerWater·VolumetricFogVoxelize — 45.2.12절 TNR1d2)다.
     MeshPass pass = MeshPass::BasePass;
     // 양면 머티리얼이면 None, local → world 행렬식이 음수면 Front, 아니면 Back이다(위치 전용
     // Wireframe은 None — 메시와 같다).

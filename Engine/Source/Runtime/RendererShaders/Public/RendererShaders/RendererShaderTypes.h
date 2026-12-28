@@ -41,17 +41,19 @@ ROCKS_SHADER_TYPE_NAME(GBufferPixelType, "GBufferPixel");
 ROCKS_SHADER_TYPE_NAME(LayeredGBufferVertexType, "LayeredGBufferVertex");
 ROCKS_SHADER_TYPE_NAME(LayeredGBufferPixelType, "LayeredGBufferPixel");
 // base pass 정적 조명 정책(Renderer 30.6.4절 RS7e1 — UE ELightMapPolicyType의 몫)이다.
-// ForwardOpaque*· GBuffer* 타입의 퍼뮤테이션 번호(차원 STATIC_LIGHTING_POLICY 하나)이고, 셰이더
-// 값은 Shared/StaticLightingPolicy.h다. Lightmap은 HasLightmapPolicy인 정점 입력과
-// StaticLightingPassNeeded인 머티리얼만 컴파일한다.
+// ForwardOpaque*·GBuffer*·Translucent*·TranslucentVolume*·SingleLayerWater* 타입의 퍼뮤테이션
+// 번호(차원 STATIC_LIGHTING_POLICY 하나)이고, 셰이더 값은 Shared/StaticLightingPolicy.h다. None
+// 밖의 조건은 StaticLightingPolicyNeeded다.
 enum class StaticLightingPolicy : uint8 {
     // 구운 조명이 없다.
     None = 0,
-    // 인스턴스의 라이트맵 atlas를 읽는다.
-    Lightmap = 1
+    // 인스턴스의 라이트맵 atlas를 읽는다. StaticMesh 정점 입력과 GBuffer pass의 Polyte만이다.
+    Lightmap = 1,
+    // 장면의 볼륨 라이트맵을 읽는다(30.6.10절 RS7e4c). 모든 메시 정점 입력과 지형이다.
+    Volume = 2
 };
 
-inline constexpr uint32 StaticLightingPolicyCount = 2;
+inline constexpr uint32 StaticLightingPolicyCount = 3;
 // Deferred 조명 pass PS다(25.4절 RS2b, 원문 /Engine/Private/Deferred/DeferredLighting.rsf — 엔진
 // 타입, 렌더 경로 Deferred일 때만). VS는 엔진 FullscreenTriangleVertex, 파라미터는
 // View·DeferredLighting, 출력은 SceneColor 가산이다.
@@ -567,8 +569,9 @@ ROCKS_SHADER_TYPE_NAME(TranslucencyLightingVolumeProbeComputeType,
                        "TranslucencyLightingVolumeProbeCompute");
 // 반투명 조명 볼륨 광원 주입 CS(52.6절 TLV2 — Deferred만)다. 원문
 // Lighting/TranslucencyLightingVolumeInject.rsf(4³ 스레드, 버퍼 view slot 0·1 = 광원 데이터·light
-// grid, slot 2 = 주입 항목, 쓰기 텍스처 slot 0·1 = ambient·directional, 상수 slot View·
-// TranslucencyLightingVolume, root 상수 TranslucencyLightingVolumeInjectRoot).
+// grid, slot 2 = 주입 항목, slot 3 = AVSM, slot 4 = 볼륨 라이트맵 행, 쓰기 텍스처 slot 0·1 =
+// ambient·directional, 상수 slot View· TranslucencyLightingVolume, root 상수
+// TranslucencyLightingVolumeInjectRoot).
 ROCKS_SHADER_TYPE_NAME(TranslucencyLightingVolumeInjectComputeType,
                        "TranslucencyLightingVolumeInjectCompute");
 // 반투명 조명 볼륨 공간 필터 CS다(Renderer 52.9절 TLV4a — Deferred만,
@@ -636,6 +639,10 @@ ROCKS_SHADER_TYPE_NAME(DebugPrintTextPixelType, "DebugPrintTextPixel");
 // 파라미터 View·AmbientCubemapComposite·root 상수 AmbientCubemapCompositeRoot, 퍼뮤테이션은
 // Deferred 조명과 같은 CLEAR_COAT_BOTTOM_NORMAL·IRIS_NORMAL).
 ROCKS_SHADER_TYPE_NAME(AmbientCubemapCompositePixelType, "AmbientCubemapCompositePixel");
+// 구운 조명에 화면 AO를 곱하는 PS다(Renderer 30.6.8절 RS7e3, 원문
+// /Engine/Private/Deferred/StaticAmbientOcclusion.rsf — Deferred만, FullscreenTriangleVertex와 짝,
+// 파라미터 StaticAmbientOcclusion·root 상수 StaticAmbientOcclusionRoot, 퍼뮤테이션 없음).
+ROCKS_SHADER_TYPE_NAME(StaticAmbientOcclusionPixelType, "StaticAmbientOcclusionPixel");
 // 반투명 조명 볼륨 voxel 표지 머티리얼 타입 VS·PS다(Renderer 52.11절 TLV5b2, 원문
 // /Engine/Private/Lighting/TranslucencyVolumeMark.rsf — UE
 // FLumenTranslucencyRadianceCacheMarkVS·PS의 볼륨 갈래): 투명 블렌드 Surface 머티리얼, Deferred
@@ -655,10 +662,11 @@ ROCKS_SHADER_TYPE_NAME(TranslucentShadowDepthPixelType, "TranslucentShadowDepthP
 // 다층 표면 화소 데이터 해독 PS다(LayeredSurface 8.7절, 원문
 // /Engine/Private/Layered/LayeredGBufferResolve.rsf — 렌더 경로 DeferredLayered만,
 // FullscreenTriangleVertex와 짝, 파라미터 LayeredGBufferResolve). 색 타깃은 GBuffer A·B·C이고
-// 퍼뮤테이션 LAYERED_RESOLVE_CUSTOM_DATA면 D까지다. 퍼뮤테이션 id는
-// DeferredLightingClearCoatBottomNormal·DeferredLightingIrisNormal과 아래 비트를 OR한다.
+// 퍼뮤테이션 LAYERED_RESOLVE_TARGETS가 1이면 D까지, 2면 정적 그림자 채널 넷인 E까지다. 퍼뮤테이션
+// id는 DeferredLightingClearCoatBottomNormal·DeferredLightingIrisNormal과 아래 값 하나를 OR한다.
 ROCKS_SHADER_TYPE_NAME(LayeredGBufferResolvePixelType, "LayeredGBufferResolvePixel");
 inline constexpr uint32 LayeredGBufferResolveCustomData = 4;
+inline constexpr uint32 LayeredGBufferResolveStaticShadow = 8;
 // 여러 겹 화소의 조명 PS 둘이다(LayeredSurface 8.7절, 원문
 // /Engine/Private/Layered/LayeredClosureLighting.rsf — 렌더 경로 DeferredLayered만). 화소
 // 데이터에서 closure마다 직접광, sky light·반사를 평가한다. 퍼뮤테이션은 DeferredLightingPixel과
@@ -1064,6 +1072,21 @@ ROCKS_SHADER_TYPE_NAME(WireframePixelType, "WireframePixel");
 // 타입, WireframeMaterialNeeded일 때만)이다.
 ROCKS_SHADER_TYPE_NAME(WireframeMaterialVertexType, "WireframeMaterialVertex");
 ROCKS_SHADER_TYPE_NAME(WireframeMaterialPixelType, "WireframeMaterialPixel");
+// 편집 보기 모드 Lightmap Density(Ignis 14.19.3절, 원문
+// /Engine/Private/BasePass/LightmapDensityPass.rsf — 엔진 타입, 정점 입력 축, 개발 전용)다.
+// 마스크도 WPO도 없는 section을 머티리얼 없이 그린다.
+ROCKS_SHADER_TYPE_NAME(LightmapDensityVertexType, "LightmapDensityVertex");
+ROCKS_SHADER_TYPE_NAME(LightmapDensityPixelType, "LightmapDensityPixel");
+// 마스크나 WPO 머티리얼의 Lightmap Density(원문
+// /Engine/Private/BasePass/LightmapDensityMaterialPass.rsf — 머티리얼 타입, 개발 전용,
+// LightmapDensityMaterialNeeded일 때만)다. 묶음 완결 검사는 요구하지 않는다.
+ROCKS_SHADER_TYPE_NAME(LightmapDensityMaterialVertexType, "LightmapDensityMaterialVertex");
+ROCKS_SHADER_TYPE_NAME(LightmapDensityMaterialPixelType, "LightmapDensityMaterialPixel");
+// 편집 보기 모드 Stationary Light Overlap의 전체 화면 PS(Ignis 14.19.4절, 원문
+// /Engine/Private/Lighting/StationaryLightOverlap.rsf — 엔진 타입, 두 렌더 경로, 개발 전용)다.
+// FullscreenTriangleVertex와 짝이고 파라미터는 View·StationaryLightOverlap·root 상수
+// StationaryLightOverlapRoot다.
+ROCKS_SHADER_TYPE_NAME(StationaryLightOverlapPixelType, "StationaryLightOverlapPixel");
 // 편집 hit proxy·선택 깊이(Renderer 49.4·49.5절 SP-RN2, 원문
 // /Engine/Private/Editor/HitProxyPass.rsf — 엔진 타입, 정점 입력 축)다. 위치만 그린다:
 // HitProxyPixel은 GPU Scene 행 + 1을 RGBA8 byte로, EditorSelectionPixel은 선택 코드를 R8로
@@ -1116,6 +1139,13 @@ ROCKS_SHADER_TYPE_NAME(SkyIrradianceComputeType, "SkyIrradianceCompute");
 // 복사한다 (cubeTarget).
 ROCKS_SHADER_TYPE_NAME(ReflectionCaptureFaceComputeType, "ReflectionCaptureFaceCompute");
 ROCKS_SHADER_TYPE_NAME(ReflectionCaptureCopyComputeType, "ReflectionCaptureCopyCompute");
+// capture cube의 평균 밝기 CS(30.6.8절 RS7e3 — 같은 원문)다. slot의 자리에 쓴다
+// (reflectionBrightnessTarget).
+ROCKS_SHADER_TYPE_NAME(ReflectionCaptureBrightnessComputeType,
+                       "ReflectionCaptureBrightnessCompute");
+// sky 조도 텍스처를 광원 데이터에 넣을 버퍼로 옮기는 CS(30.6.12절 — 같은 원문)다
+// (irradianceRowsTarget).
+ROCKS_SHADER_TYPE_NAME(SkyIrradianceRowsComputeType, "SkyIrradianceRowsCompute");
 // 지정 cube 복사 CS(30.3절 RS7b5b — 같은 원문): 원본 cube를 Z축으로 돌려 capture cube mip 0에
 // 쓴다(captureTarget).
 ROCKS_SHADER_TYPE_NAME(SkyCubemapCopyComputeType, "SkyCubemapCopyCompute");
@@ -1336,6 +1366,9 @@ inline constexpr uint32 SubsurfaceShadowShadingModels =
     ShadingModelBit(ShadingModel::Eye) | ShadingModelBit(ShadingModel::Hair);
 // GBuffer D를 쓰는 GBuffer base pass의 색 타깃 수(SceneColor·A·B·C·D — MRT 5)다.
 inline constexpr uint32 GBufferPassTargetsWithCustomData = 5;
+// 구운 그림자 mask(GBuffer E)까지 쓰는 GBuffer base pass의 색 타깃 수다(Renderer 30.6.7절 RS7e2b).
+// 형식이 이보다 적으면 라이트맵 정책의 PS도 E를 쓰지 않는다(GBufferPass.rsf GBUFFER_PASS_WRITES_E).
+inline constexpr uint32 GBufferPassTargetsWithStaticShadow = 6;
 
 // 렌더러가 지원하는 shading model 집합 비트(1u << ShadingModel)다. RS0은 Unlit만이고 RS1이
 // DefaultLit을, RS9a1(32.3절)이 GBuffer D 모델 넷(Subsurface·ClearCoat·TwoSidedFoliage·Cloth)을,
@@ -1401,14 +1434,42 @@ TranslucentPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcep
 // TranslucencyVolume; 번역이 lit 반투명 밖은 SurfacePerPixelLighting으로 둔다).
 ROCKS_RENDERERSHADERS_API bool
 TranslucentVolumePassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
-// 구운 정적 조명을 받는 불투명 base pass가 있는가다(30.6.4절 RS7e1 — Surface 영역의 불투명·Masked,
-// 하늘과 물이 아니고 Unlit 하나뿐이 아닌 shading model). 참인 머티리얼만 라이트맵 정책으로 그린다.
+// 구운 정적 조명을 받는 pass가 있는가다(30.6.4절 RS7e1·30.7절 RS7e5b — Surface 영역, 하늘이 아니고
+// Unlit 하나뿐이 아닌 shading model). 참인 머티리얼만 라이트맵·볼륨 정책으로 그린다.
 ROCKS_RENDERERSHADERS_API bool
 StaticLightingPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
-// 라이트맵 정책으로 그리는 정점 입력인가다(StaticMesh·SplineMesh — RenderData CanHaveLightmap과
-// 같은 물체다). 인스턴스 묶음은 라이트맵 없이 StaticMesh 입력으로 그린다.
+// 보통 메시로 그릴 때 라이트맵 정책을 쓰는 정점 입력인가다(StaticMesh·SplineMesh — RenderData
+// CanHaveLightmap과 같은 물체다). 인스턴스 묶음은 라이트맵 없이 StaticMesh 입력으로 그린다.
 ROCKS_RENDERERSHADERS_API bool
 HasLightmapPolicy(shader::VertexInputTypeId vertexInputType) noexcept;
+
+// 정적 조명 정책 퍼뮤테이션이 있는 pass다. GBuffer는 다층 저장의 base pass도 포함한다.
+enum class StaticLightingPass : uint8 {
+    ForwardOpaque,
+    GBuffer,
+    Translucent,
+    TranslucentVolume,
+    SingleLayerWater
+};
+
+// 이 pass의 화소 셰이더에 구운 조명 텍스처를 묶을 자리가 있는 형식인가다(30.7.9절 RL18). 텍스처
+// 상한이 16장인 형식(GLES)에서 TranslucentPass와 지형의 ForwardOpaque는 조명 자원만으로
+// 자리가 거의 차서 거짓이고, 정책 없이 그린다.
+ROCKS_RENDERERSHADERS_API bool
+StaticLightingPassFitsFormat(StaticLightingPass pass, shader::VertexInputTypeId vertexInputType,
+                             const shader::ShaderFormatFacts& format) noexcept;
+// 이 조합의 정적 조명 정책 퍼뮤테이션을 컴파일하는가다. 셰이더 거르기, 묶음 완결 검사, 렌더러가
+// 여는 조건이 모두 이 함수다. 정책 없음은 늘 참이다. 라이트맵은 HasLightmapPolicy인
+// 입력과 GBuffer pass의 Polyte만(30.8.3절 RS7e6), 볼륨은 메시와 입자의 정점 입력 모두, 불투명
+// pass의 지형, GBuffer pass의 Polyte가 받는다(30.7.7절 RS7e5d·30.7.13절 RS7e5f).
+//
+// 예: StaticLightingPolicyNeeded(StaticLightingPass::GBuffer, StaticLightingPolicy::Volume, traits,
+//                                TerrainVertexInputName.hash, library.Facts())
+ROCKS_RENDERERSHADERS_API bool
+StaticLightingPolicyNeeded(StaticLightingPass pass, StaticLightingPolicy policy,
+                           const material::MaterialShaderTraitsFixed& traits,
+                           shader::VertexInputTypeId vertexInputType,
+                           const shader::ShaderFormatFacts& format) noexcept;
 // 굴절 누적 pass가 있는가다(투명 pass 조건 ∧ usesDistortion — 28.4절).
 ROCKS_RENDERERSHADERS_API bool
 DistortionPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
@@ -1429,6 +1490,10 @@ SkyPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 // 블렌드와 무관하다(투명·물 section도 Wireframe 항목을 갖는다).
 ROCKS_RENDERERSHADERS_API bool
 WireframeMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+// LightmapDensityMaterialVertex·LightmapDensityMaterialPixel: base pass가 그리는 Surface
+// 머티리얼이고 마스크나 WPO를 쓴다(Ignis 14.19.3절 — UE LightMapDensityRendering.cpp:266–290).
+ROCKS_RENDERERSHADERS_API bool
+LightmapDensityMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 // RayVertexDeformCompute: Surface 영역이고 WPO를 쓴다(Docs/Design/RayScene 4.7절). 나머지
 // 머티리얼의 섹션은 엔진 기본 머티리얼의 셰이더로 위치를 만든다.
 ROCKS_RENDERERSHADERS_API bool
@@ -1518,8 +1583,9 @@ ShadowDepthMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noe
 
 // 이 정점 입력으로 그릴 때 pass를 고르는 traits다(53.13절 FU13). 입자 입력은 정점이 view마다
 // 달라 usesWpo가 켜진 머티리얼처럼 depth·velocity·그림자·hit proxy·Wireframe을 모두 머티리얼 pass로
-// 그린다(UE RendersPrimitivesAsCameraFacing). 다른 입력은 traits 그대로다. 셰이더 거르기, 묶음
-// 판정, 렌더러가 여는 pass가 이 함수를 같이 쓴다.
+// 그린다(UE RendersPrimitivesAsCameraFacing). 변위는 Polyte만 한다: 그 입력에서는 정점을 움직이는
+// 머티리얼처럼 그리고 pixel depth offset은 쓰지 않으며(Docs/Design/Polyte 9.4절), 다른 입력에서는
+// usesDisplacement가 꺼진다. 셰이더 거르기, 묶음 판정, 렌더러가 여는 pass가 이 함수를 같이 쓴다.
 ROCKS_RENDERERSHADERS_API material::MaterialShaderTraitsFixed
 MaterialTraitsForVertexInput(const material::MaterialShaderTraitsFixed& traits,
                              shader::VertexInputTypeId vertexInputType) noexcept;
@@ -1539,9 +1605,9 @@ enum class MaterialBundleState : uint8 {
 // 때(DepthPassVertexNeeded·DepthPassPixelNeeded)만 있어야 한다. 쿠킹이 거른 조합(traits가 요구하지
 // 않는 pass)은 판정에 들지 않는다. 엔진 기본 머티리얼(traits.engineDefaultMaterial)은 집합의
 // 경로에서 쓰이는 머티리얼 pass 타입 모두를 요구한다(21.4절 — 대체 대상이 어떤 pass든 그린다).
-// base pass 둘은 형식 사실 staticLighting이 참이고 StaticLightingPassNeeded면 HasLightmapPolicy인
-// 정점 입력의 라이트맵 정책 퍼뮤테이션도 있어야 한다(30.6.4절 RS7e1). 다른 타입은 퍼뮤테이션 0만
-// 본다.
+// base pass 둘과 투명·물 pass는 형식 사실 staticLighting이 참이고 StaticLightingPassNeeded면 그
+// 정점 입력이 받는 정적 조명 정책(StaticLightingPolicy) 퍼뮤테이션도 모두 있어야 한다(30.6.4절
+// RS7e1·30.6.10절 RS7e4c). 다른 타입은 퍼뮤테이션 0만 본다.
 //
 // 사용 예(렌더러가 머티리얼을 테이블에 넣을 때):
 //   if (render::MaterialBundlePasses(*project, bundle, StaticMeshVertexInputName.hash, traits) !=
@@ -1552,8 +1618,9 @@ ROCKS_RENDERERSHADERS_API MaterialBundleState MaterialBundlePasses(
 
 // 묶음이 Polyte로 그릴 셰이더를 다 가졌는가다(Docs/Design/Polyte 6.2.3절): 집합의 Deferred 경로마다
 // 그 base pass 둘의 Polyte 판이 있어야 하고, 머티리얼이 필요로 하면 머티리얼 래스터 둘과 velocity
-// 둘도 있어야 한다. Deferred 경로나 Polyte 형식이 없으면 거짓이다. 거짓인 머티리얼을 쓰는
-// 인스턴스는 대체 메시로 그린다. 쿠킹 profile이 Polyte를 켜지 않은 묶음이 그렇다.
+// 둘도, 정적 조명을 쿠킹하는 형식이면 base pass의 볼륨 정책도 있어야 한다. Deferred 경로나 Polyte
+// 형식이 없으면 거짓이다. 거짓인 머티리얼을 쓰는 인스턴스는 대체 메시로 그린다. 쿠킹 profile이
+// Polyte를 켜지 않은 묶음이 그렇다.
 ROCKS_RENDERERSHADERS_API bool
 MaterialHasPolytePasses(const ShaderSet& set, uint64 bundleId,
                         const material::MaterialShaderTraitsFixed& traits) noexcept;

@@ -77,6 +77,12 @@ BakeBox AutomaticBox(const BakeScene& scene) noexcept {
 
 } // namespace BakeImportanceBox_cpp
 
+BakeBox BakeShapeBox(const VolumeShape& shape) noexcept {
+    BakeBox out;
+    BakeImportanceBox_cpp::AddShape(out, shape);
+    return out;
+}
+
 BakeBox BakeImportanceBox(const BakeScene& scene) noexcept {
     BakeBox out;
     for (const BakeImportanceVolume& volume : scene.importanceVolumes) {

@@ -182,12 +182,14 @@ TEST(AssetLoaderEntries_CopyAndCompareEntry) {
     REQUIRE(bundle.Value()->members.TryPushBack(FixedId(8)));
     source->sidecarBytes = 10;
     source->sidecarHash = ManifestDigestOf(3);
+    source->contentHash = ManifestDigestOf(5);
 
     CookedManifestEntry copy(env.allocator);
     REQUIRE(CopyCookedManifestEntry(*source, copy));
     CHECK(SameCookedManifestEntry(*source, copy));
     CHECK(copy.pathHint.View().Data() != source->pathHint.View().Data());
     CHECK(copy.bundles[0].members[0] == FixedId(8));
+    CHECK(copy.contentHash == ManifestDigestOf(5));
 
     auto differs = [&](auto&& change) {
         CookedManifestEntry other(env.allocator);
@@ -199,6 +201,7 @@ TEST(AssetLoaderEntries_CopyAndCompareEntry) {
         return !SameCookedManifestEntry(*source, other);
     };
     CHECK(differs([](CookedManifestEntry& e) { e.cookKey = ManifestDigestOf(9); }));
+    CHECK(differs([](CookedManifestEntry& e) { e.contentHash = ManifestDigestOf(6); }));
     CHECK(differs([](CookedManifestEntry& e) { e.packageBytes += 1; }));
     CHECK(differs([](CookedManifestEntry& e) { e.bulkRawBytes += 1; }));
     CHECK(differs([](CookedManifestEntry& e) { e.sidecarHash = ManifestDigestOf(4); }));

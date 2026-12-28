@@ -1,6 +1,8 @@
 #include "PolyteTestMeshes.h"
 
+#include <Core/Algorithms.h>
 #include <Core/Math/MathUtility.h>
+#include <MeshReduction/MeshVertexOrder.h>
 #include <TestSupport/Test.h>
 
 namespace rocks::polyte_test {
@@ -54,6 +56,37 @@ float Angle(uint32 index, uint32 count) {
 }
 
 } // namespace
+
+void TestSkin::Fill(const TestMesh& mesh, uint32 influenceCount, uint32 bonesInMesh) {
+    influences = influenceCount;
+    boneCount = bonesInMesh;
+    const auto highest = static_cast<float>(boneCount - 1);
+    const uint32 lastFirst = boneCount > influences ? boneCount - influences : 0u;
+    for (const Vec3& position : mesh.positions) {
+        const float along =
+            math::Min(math::Max((position.z + 100.0f) / 200.0f * highest, 0.0f), highest);
+        const uint32 first = math::Min(static_cast<uint32>(along), lastFirst);
+        const float share = 0.3f + 0.4f * (along - math::Floor(along));
+        uint32 left = 65535;
+        for (uint32 index = 0; index < influences; ++index) {
+            const bool last = index + 1 == influences || first + index + 1 >= boneCount;
+            const uint32 weight =
+                last ? left : static_cast<uint32>(static_cast<float>(left) * share);
+            CHECK(bones.TryPushBack(static_cast<uint16>(math::Min(first + index, boneCount - 1))));
+            CHECK(weights.TryPushBack(static_cast<uint16>(weight)));
+            left -= weight;
+        }
+    }
+}
+
+PolyteDagInput TestSkin::InputOf(const TestMesh& mesh) const noexcept {
+    PolyteDagInput input = mesh.Input();
+    input.vertices.influencesPerVertex = influences;
+    input.vertices.boneCount = boneCount;
+    input.vertices.bones = bones.View();
+    input.vertices.boneWeights = weights.View();
+    return input;
+}
 
 PolyteDagInput TestMesh::Input() const noexcept {
     PolyteDagInput input;
@@ -174,6 +207,55 @@ void MakeCards(TestMesh& mesh, uint32 count) {
         AddTriangle(mesh, first, first + 2, first + 1, 0);
         AddTriangle(mesh, first + 2, first + 3, first + 1, 0);
     }
+}
+
+void CheckShape(const PolyteFallbackMesh& mesh) {
+    CHECK(mesh.attributes.Size() == mesh.positions.Size() * mesh.format.AttributeCount());
+    uint32 next = 0;
+    for (usize index = 0; index < mesh.sections.Size(); ++index) {
+        const PolyteFallbackSection& section = mesh.sections[index];
+        CHECK(section.firstIndex == next);
+        CHECK(section.triangleCount > 0);
+        CHECK(index == 0 || section.section > mesh.sections[index - 1].section);
+        next += section.triangleCount * 3;
+    }
+
+    CHECK(next == mesh.indices.Size());
+    for (const uint32 index : mesh.indices) {
+        CHECK(index < mesh.positions.Size());
+    }
+}
+
+usize OpenEdges(const PolyteFallbackMesh& mesh, Allocator& allocator) {
+    Array<uint32> places(allocator);
+    CHECK(places.TryResize(mesh.positions.Size()));
+    CHECK(FindSharedPositions(mesh.positions.View(), places.View()));
+    Array<uint64> edges(allocator);
+    for (usize first = 0; first < mesh.indices.Size(); first += 3) {
+        for (usize corner = 0; corner < 3; ++corner) {
+            const uint32 from = places[mesh.indices[first + corner]];
+            const uint32 to = places[mesh.indices[first + (corner + 1) % 3]];
+            // 같은 두 점을 잇는 모서리는 방향을 버리고 끝 bit에 적는다.
+            const uint64 low = math::Min(from, to);
+            const uint64 high = math::Max(from, to);
+            CHECK(edges.TryPushBack(low << 33 | high << 1 | (from < to ? 1 : 0)));
+        }
+    }
+
+    algo::Sort(edges.View());
+    usize open = 0;
+    for (usize begin = 0; begin < edges.Size();) {
+        usize end = begin;
+        int32 balance = 0;
+        for (; end < edges.Size() && edges[end] >> 1 == edges[begin] >> 1; ++end) {
+            balance += (edges[end] & 1) != 0 ? 1 : -1;
+        }
+
+        open += balance != 0 ? 1 : 0;
+        begin = end;
+    }
+
+    return open;
 }
 
 } // namespace rocks::polyte_test

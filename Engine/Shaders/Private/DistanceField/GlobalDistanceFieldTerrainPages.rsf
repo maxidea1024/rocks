@@ -1,0 +1,66 @@
+// 갱신하는 page 가운데 지형이 가까운 것을 표시하는 CS다(엔진 셰이더 타입 GlobalDistanceFieldTerrainPagesCompute —
+// Docs/Design/Renderer 37.5s절 3.2, UE MarkHeightfieldPagesCS). 스레드 하나가 page 하나다(간접, 64개씩).
+//
+// page의 8 × 8 기둥마다 표면점의 높이를 page 안으로 자른 점에서 표면을 찾고, 기둥이 지나는 거리의 구간을 본다. 구간이
+// 윗면의 둘레나 껍질 아래 면의 바깥에 걸치면 page의 어딘가에 담을 거리가 있다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/GlobalDistanceFieldTerrainPagesParameters.rsh"
+#include "/Engine/Generated/RendererShaders/GlobalDistanceFieldUpdateConstants.rsh"
+#include "/Engine/Private/DistanceField/GlobalDistanceFieldUpdate.rsh"
+#include "/Engine/Private/DistanceField/GlobalDistanceFieldTerrain.rsh"
+
+// 표면에서 잰 거리의 구간(껍질을 세기 앞)에 영향 반경 안의 값이 있는가다.
+bool HoldsTerrainDistance(float first, float last, float thickness, float influence) {
+    const float lower = min(first, last);
+    const float upper = max(first, last);
+    const bool above = lower < influence && upper > -min(thickness, influence);
+    const bool below = lower < -thickness && upper > -thickness - influence;
+    return above || below;
+}
+
+bool IsTerrainNearPage(GlobalFieldTerrain terrain, float3 corner) {
+    const float influence = GlobalFieldInfluenceRadius();
+    const float pageLength = GlobalFieldPageLength();
+    bool isNear = false;
+    [loop]
+    for (uint column = 0u; column < GlobalDistanceFieldPageSize * GlobalDistanceFieldPageSize && !isNear; ++column) {
+        const float2 along = float2(column % GlobalDistanceFieldPageSize, column / GlobalDistanceFieldPageSize);
+        float3 position = corner + float3(along * GlobalFieldVoxelLength(), 0.5 * pageLength);
+        const GlobalFieldTerrainSurface below = FindGlobalFieldTerrainSurface(terrain, position);
+        if (below.found) {
+            position.z = clamp(below.position.z, corner.z, corner.z + pageLength);
+            // 기울어진 지형은 높이를 옮기면 아래의 표면점도 달라진다.
+            const GlobalFieldTerrainSurface surface = FindGlobalFieldTerrainSurface(terrain, position);
+            const float3 bottom = float3(position.xy, corner.z) - surface.position;
+            const float3 top = float3(position.xy, corner.z + pageLength) - surface.position;
+            isNear = surface.found && HoldsTerrainDistance(dot(surface.normal, bottom), dot(surface.normal, top),
+                                                           terrain.thickness, influence);
+        }
+    }
+
+    return isNear;
+}
+
+[numthreads(64, 1, 1)]
+void GlobalDistanceFieldTerrainPagesCompute(uint3 threadId : SV_DispatchThreadID) {
+    if (threadId.x < globalFieldPages.Load(0u)) {
+        const uint3 page = UnpackGlobalFieldCoord(globalFieldPages.Load(4u + threadId.x * 4u));
+        const float influence = GlobalFieldInfluenceRadius();
+        const float pageExtent = 0.5 * GlobalFieldPageLength();
+        const float3 corner = GlobalFieldPageCorner(page);
+        const uint2 range = GlobalDistanceFieldUpdateRoot.terrains.xy;
+        bool isNear = false;
+        [loop]
+        for (uint index = 0u; index < range.x && !isNear; ++index) {
+            const GlobalFieldTerrain terrain = LoadGlobalFieldTerrain(range.y + index);
+            if (GlobalFieldBoxDistanceSquared(terrain.center, terrain.extent, corner + pageExtent, pageExtent.xxx) <
+                influence * influence) {
+                isNear = IsTerrainNearPage(terrain, corner);
+            }
+        }
+
+        if (isNear) {
+            globalFieldTerrainPagesOutput.Store(GlobalFieldPageSlot(page) * 4u, 1u);
+        }
+    }
+}

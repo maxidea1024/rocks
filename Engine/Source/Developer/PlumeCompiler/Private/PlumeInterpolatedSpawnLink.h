@@ -20,8 +20,10 @@ namespace rocks::plume_compiler_detail {
 // - spawn: Spawn 문맥 입자 생성(uniformSources 결합 끝). 성공하면 ir·vm·uniforms·uniformSources·
 //   optimizeStats가 link 결과로 바뀌고 linkSlots는 비며 role은 ParticleSpawnInterpolated다.
 //   eventsWritten은 생성 쪽 이벤트(번호 그대로) 뒤에 갱신 쪽 이벤트(k → a + k, a = 생성 이벤트
-//   수 — 08.21.3절)다. 다른 필드(속성 목록·layout·태그·메시지)는 그대로다. 실패하면 바뀌지
-//   않는다. 두 쪽이 같은 이벤트를 쓰는지는 부르는 쪽이 먼저 막는다(DuplicateEventWrite).
+//   수 — 08.21.3절)다. compileTags·compileTagsEditorOnly는 생성 쪽(갱신 쪽이 지운 이름·타입 뺌)
+//   뒤에 갱신 쪽을 덮어 넣은 것이다(09.19.3절). 다른 필드(속성 목록·layout·메시지)는 그대로다.
+//   실패하면 바뀌지 않는다. 두 쪽이 같은 이벤트를 쓰는지는 부르는 쪽이 먼저 막는다
+//   (DuplicateEventWrite).
 // - update: Update 문맥 입자 갱신(결합 끝).
 // - mode: Interpolation 또는 RunUpdateScript(NoInterpolation이면 InvalidArgument).
 // - emitter: slot 번호(link가 더하는 엔진 uniform 근원의 이미터).

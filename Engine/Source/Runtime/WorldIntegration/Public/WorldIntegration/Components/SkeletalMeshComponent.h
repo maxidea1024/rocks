@@ -516,12 +516,12 @@ public:
     bool HasActiveClothingForLod(int32 lod) const noexcept;
 
     // 천을 진행할 수 있다(UE CanSimulateClothing): 메시 사본 ∧ allowClothActors ∧ CVar
-    // physics.cloth.enabled ∧ LOD 문턱(physics.cloth.lod_threshold < 0 ∨ 0 ≤ 예측 LOD ≤ 문턱) ∧
+    // physics.cloth.enabled ∧ LOD 문턱(physics.cloth.lod_threshold < 0 ∨ 0 ≤ RenderLod ≤ 문턱) ∧
     // HasActiveClothing.
     bool CanSimulateClothing() const noexcept;
 
     // 이번 프레임 천 항목을 돌린다(UE ShouldRunClothTick): 멈추지 않음 ∧ CanSimulateClothing ∧
-    // HasActiveClothingForLod(예측 LOD).
+    // HasActiveClothingForLod(RenderLod).
     bool ShouldRunClothTick() const noexcept;
 
     // 앞 천 판정의 루트 본 월드 행렬이다(UE PrevRootBoneMatrix — 등록·래그돌 만들기·teleport 판정이
@@ -2661,9 +2661,12 @@ private:
     void EvaluateBaseCurves(CurveSet& curves) noexcept;
     // 예측 LOD의 필요 본과 local pose 버퍼를 맞춘다. 오류: 할당 실패.
     Result<void> EnsureClipRequiredBones() noexcept;
-    // LOD가 뺐어도 계산할 본을 clipExtraBones_에 모은다: physics asset body, 이 LOD의 천 충돌체,
-    // follower(Docs/Design/MeshAnimationAssets 6.8.6절). 오류: 할당 실패.
-    Result<void> CollectClipExtraBones(int32 lod) noexcept;
+    // LOD가 뺐어도 계산할 본을 clipExtraBones_에 모은다: physics asset body, 그리는 LOD의 천
+    // 충돌체, follower(Docs/Design/MeshAnimationAssets 6.8.6절). 오류: 할당 실패.
+    Result<void> CollectClipExtraBones() noexcept;
+    // 평가하는 LOD(lod)보다 자세한 LOD를 그리면 그 LOD의 skinning 본을 clipComponentBones_에
+    // 모은다. follower가 그리는 본도 넣는다. 오류: 할당 실패.
+    Result<void> CollectClipComponentBones(int32 lod) noexcept;
     // 참조 pose로 되돌린다(애니메이션 pose를 썼을 때만).
     void RestoreReferencePose() noexcept;
     // 참조 pose가 아닌 pose를 계산할 까닭이 있는지다: 단일 클립, 그래프, 컴포지션, 남은 관성
@@ -2973,6 +2976,9 @@ private:
     // 필요 본을 만들 때의 FollowerRevision과, LOD 필요 본에 더한 본이다.
     ROCKS_NATIVE() uint32 clipRequiredFollowers_ = 0;
     ROCKS_NATIVE() Array<uint16> clipExtraBones_;
+    // 필요 본을 만들 때의 RenderLod와, 평가하지 않고 component 변환만 채울 본이다.
+    ROCKS_NATIVE() int32 clipRequiredRenderLod_ = 0;
+    ROCKS_NATIVE() Array<uint16> clipComponentBones_;
     // 단일 재생이 모은 구간과, 주 재생의 이벤트를 내는 상태다(38.10절 CM7e3).
     ROCKS_NATIVE() Array<ClipEventHit> clipEventHits_;
     ROCKS_NATIVE() Array<AnimationBlendEventHit> blendEventHits_;

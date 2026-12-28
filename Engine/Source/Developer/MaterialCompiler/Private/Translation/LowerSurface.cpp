@@ -1333,10 +1333,18 @@ Result<void> LowerSurfaceSlab(LoweringContext& context) noexcept {
     }
 
     slab[SlabValue::SimpleClearCoat] = simple.Value();
-    // UE BSDF 기능(MES:1236–1244 — 연결로 정한다, 6.11절 LS-G3). specular profile은 속성이 정한다.
+    // UE BSDF 기능(MES:1236–1244 — 연결로 정한다, 6.11절 LS-G3). profile 둘은 속성이 정한다.
     if (specular.Value() != NoIrValue) {
         record.features = static_cast<uint16>(record.features |
                                               SurfaceFeatureBit(SurfaceFeature::SpecularProfile));
+    }
+
+    // subsurface profile이 있으면 MFP를 잇지 않아도 산란한다(UE HasSSS). profile의 둘째 반사 lobe가
+    // 흐린 광택 자리를 쓴다(MES:1244).
+    if (profile.Value() != NoIrValue) {
+        record.features = static_cast<uint16>(
+            record.features | SurfaceFeatureBit(SurfaceFeature::Sss) |
+            SurfaceFeatureBit(SurfaceFeature::SecondRoughnessOrSimpleClearCoat));
     }
 
     const struct {

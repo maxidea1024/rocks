@@ -1,6 +1,7 @@
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
 #include <Base/Compiler.h>
+#include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Math/MathUtility.h>
@@ -39,6 +40,7 @@
 #include <WorldIntegration/Rendering/RenderSceneEngineSubsystem.h>
 
 #include "RenderLightReader.h"
+#include "ShadowSettings.h"
 
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::RenderSceneSubsystem)
 
@@ -101,17 +103,19 @@ RenderSceneSubsystem::RenderSceneSubsystem(Allocator& allocator) noexcept
       instancePrimitives_(allocator), freeInstances_(allocator), removes_(allocator),
       sparseVolumeTextureRequests_(allocator), streamingViews_(allocator), lodViews_(allocator),
       lodViewIds_(allocator), lodViewsKept_(allocator), meshLods_(allocator),
-      lodPreloads_(allocator), lights_(allocator), freeLights_(allocator),
-      lightIdGenerations_(allocator), freeLightIds_(allocator), lightRemoves_(allocator),
-      captureRemoves_(allocator), localFogVolumeRemoves_(allocator),
-      heterogeneousVolumeRemoves_(allocator), visualizers_(allocator), freeVisualizers_(allocator),
-      visualizerLines_(allocator), visualizerForegroundLines_(allocator),
-      visualizerPoints_(allocator), visualizerTriangles_(allocator), visualizerSprites_(allocator),
+      lodPreloads_(allocator), polyteBlockers_(allocator), lodMembers_(allocator),
+      lights_(allocator), freeLights_(allocator), lightIdGenerations_(allocator),
+      freeLightIds_(allocator), lightRemoves_(allocator), captureRemoves_(allocator),
+      localFogVolumeRemoves_(allocator), heterogeneousVolumeRemoves_(allocator),
+      visualizers_(allocator), freeVisualizers_(allocator), visualizerLines_(allocator),
+      visualizerForegroundLines_(allocator), visualizerPoints_(allocator),
+      visualizerTriangles_(allocator), visualizerSprites_(allocator),
       visualizerShapeLines_(allocator), visualizerPickFrames_(allocator),
       visualizerBuiltComponents_(allocator), editorSelections_(allocator),
-      editorOutlines_(allocator), editorSections_(allocator), terrainTextures_(allocator),
-      terrainTextureRetires_(allocator), terrains_(allocator), freeTerrains_(allocator),
-      terrainRemoves_(allocator), terrainEditorDisplays_(allocator), terrainPolyteLinks_(allocator),
+      editorOutlines_(allocator), editorSections_(allocator), stationaryLightOverlap_(allocator),
+      lightmapTexels_(allocator), terrainTextures_(allocator), terrainTextureRetires_(allocator),
+      terrains_(allocator), freeTerrains_(allocator), terrainRemoves_(allocator),
+      terrainEditorDisplays_(allocator), terrainPolyteLinks_(allocator),
       terrainGrassMaps_(allocator), decalRemoves_(allocator) {
 }
 
@@ -1096,6 +1100,8 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
     }
 
     skyDirty_ = skyDirty_ || lighting.usedLevels || lighting.sky;
+    const bool asksEveryPrimitive = lighting.answers || unbuiltLightmapsDirty_;
+    unbuiltLightmapsDirty_ = false;
 
     // 놓은 뒤 다시 들어오지 않은 인스턴스를 뺀다.
     heldInstances_.ForEach(
@@ -1127,7 +1133,7 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
     for (uint32 index = 0; index < static_cast<uint32>(primitives_.Size()); ++index) {
         const Primitive& primitive = primitives_[index];
         if (primitive.state == PrimitiveState::Live &&
-            (lighting.answers || primitive.transformDirty ||
+            (asksEveryPrimitive || primitive.transformDirty ||
              (lighting.cells && IsInReadyCell(primitive)))) {
             UpdateLighting(index);
         }
@@ -1525,15 +1531,47 @@ RenderSceneSubsystem::FindLighting(const Primitive& primitive) const noexcept {
         primitive.component, [&movable](MeshComponent& component) noexcept {
             movable = component.Mobility() == ComponentMobility::Movable;
         });
-    MeshRenderInfo info;
-    // 라이트맵 UV 채널이 없는 메시는 렌더러가 인스턴스를 거부하므로 굽지 않은 것으로 그린다.
-    if (movable || !connection_->FindMesh(primitive.mesh, info) || info.desc == nullptr ||
-        info.lightmapTexCoordIndex >= info.desc->texCoordCount) {
+    // 움직이는 물체는 변환이 바뀔 때마다 여기로 온다. 물을 것이 없으면 메시도 찾지 않는다.
+    if (movable && unbuiltLightmapQuery_.find == nullptr) {
         return RenderSceneInstanceLighting{};
     }
 
-    return staticLighting_.FindInstance(*world_, primitive.component, info.lightmapLod,
-                                        info.lightmapTexCoordIndex);
+    MeshRenderInfo info;
+    if (!connection_->FindMesh(primitive.mesh, info) || info.desc == nullptr) {
+        return RenderSceneInstanceLighting{};
+    }
+
+    RenderSceneInstanceLighting lighting;
+    if (!movable) {
+        lighting = staticLighting_.FindInstance(*world_, primitive.component, info.lightmapLod,
+                                                info.lightmapTexCoordIndex);
+    }
+
+    // 라이트맵 UV 채널이 없는 메시는 렌더러가 라이트맵을 가진 인스턴스를 거부한다. 굽기에서 빛을
+    // 가린 것은 그대로 남는다.
+    if (info.lightmapTexCoordIndex >= info.desc->texCoordCount) {
+        lighting.desc = render::RenderStaticLightingDesc{};
+        return lighting;
+    }
+
+    if (lighting.desc.atlas.IsNull() && unbuiltLightmapQuery_.find != nullptr) {
+        const RenderUnbuiltLightmap unbuilt =
+            unbuiltLightmapQuery_.find(unbuiltLightmapQuery_.context, *world_, primitive.component);
+        ROCKS_ASSERT(unbuilt.innerResolution <= render::RenderUnbuiltLightmapMaxResolution);
+        if (unbuilt.innerResolution != 0) {
+            lighting.unbuilt.innerResolution = unbuilt.innerResolution;
+            lighting.unbuilt.texCoordIndex = info.lightmapTexCoordIndex;
+            lighting.unbuilt.mark = unbuilt.mark;
+        }
+    }
+
+    return lighting;
+}
+
+void RenderSceneSubsystem::SetUnbuiltLightmapQuery(
+    const RenderUnbuiltLightmapQuery& query) noexcept {
+    unbuiltLightmapQuery_ = query;
+    InvalidateUnbuiltLightmaps();
 }
 
 void RenderSceneSubsystem::UpdateLighting(uint32 index) noexcept {
@@ -1621,10 +1659,17 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
     // 선택 표시나 섹션 값이 바뀌었으면(49.5절 SP-RN2b·49.10절 SP-RN2d) 보낸 인스턴스마다 다시 보고
     // 다른 것만 플래그·섹션 상태 갱신으로 싣는다(상한은 각각 보낸 인스턴스 수).
     const bool selectionScan = selectionSerial_ != selectionSerialSent_;
+    // 한 점 그림자 CVar(30.6.10절 RS7e4c)도 바뀌면 보낸 인스턴스의 플래그를 다시 싣는다.
+    const bool forcesSingleSample = shadow_settings::ForceSingleSampleStationaryVar.GetOrDefault();
+    const bool singleSampleScan = forcesSingleSample != forcesSingleSampleSent_;
+    forcesSingleSampleInFlight_ = forcesSingleSample;
     usize flagCapacity = 0;
     if (selectionScan) {
         // 지형(BuildTerrainChanges)도 여기서 정한 외곽선 번호를 쓴다.
         editorOutlines_.Assign();
+    }
+
+    if (selectionScan || singleSampleScan) {
         for (const Primitive& primitive : primitives_) {
             flagCapacity += primitive.state == PrimitiveState::Live && primitive.addSent ? 1u : 0u;
         }
@@ -1672,7 +1717,8 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
             readsEditor ? EditorSectionsOf(primitive.component) : nullptr;
         const uint32 selection = readsEditor ? EditorSelectionFlagsOf(primitive.component, sections)
                                              : primitive.selectionSent;
-        const bool needsFlags = primitive.addSent && selection != primitive.selectionSent;
+        const bool needsFlags =
+            primitive.addSent && (singleSampleScan || selection != primitive.selectionSent);
         const uint64 sectionRevision = sections != nullptr ? sections->revision : 0;
         const bool needsSections =
             primitive.addSent && readsEditor && sectionRevision != primitive.sectionRevisionSent;
@@ -1692,6 +1738,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
             entry.states = sectionStates;
             primitive.sectionUpdateInFlight = true;
         }
+
         // skinned pose(38.5d절 RS12d2): 추가가 갔거나 이번에 실리는 인스턴스에 새 skinning frame만
         // 싣는다(pose 목록은 PathTracing 누적을 지운다 — 38.5b절).
         if (primitive.kind == render::RenderInstanceKind::SkinnedMesh &&
@@ -1760,8 +1807,27 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                     flags |= render::RenderInstanceCastShadow;
                 }
 
-                if (component.Mobility() == ComponentMobility::Movable) {
+                const bool movable = component.Mobility() == ComponentMobility::Movable;
+                if (movable) {
                     flags |= render::RenderInstanceMovable;
+                }
+
+                // 정적 그림자(Renderer 30.6.6절 RS7e2c)다. 구운 결과가 바뀌면 인스턴스를 다시
+                // 만든다.
+                if (primitive.kind != render::RenderInstanceKind::SkinnedMesh && !movable &&
+                    component.CastsShadow() && component.CastsStaticShadow()) {
+                    flags |= render::RenderInstanceCastsStaticShadow;
+                    if (primitive.lighting.isBaked) {
+                        flags |= render::RenderInstanceBakedOccluder;
+                    }
+                }
+
+                // 볼륨 라이트맵의 한 점 그림자(Renderer 30.6.10절 RS7e4c)다. 라이트맵이 없는 정적
+                // 물체에는 CSM 밖의 정적 그림자를 받을 다른 길이 없어 늘 켠다(UE는 켜지 않는다).
+                if (forcesSingleSample || component.UsesSingleSampleShadowFromStationaryLights() ||
+                    component.LightmapType() == LightmapType::ForceVolumetric ||
+                    (!movable && primitive.lighting.desc.atlas.IsNull())) {
+                    flags |= render::RenderInstanceSingleSampleStationaryShadow;
                 }
 
                 // decal 수신(Renderer 30.5절 RS7d0 — UE bReceivesDecals, 기본 받음)이다.
@@ -1837,7 +1903,14 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                     flags |= render::RenderInstanceEmissiveLightSource;
                 }
             });
-        // Polyte를 쓰지 않거나 Masked 머티리얼에도 쓴다(Docs/Design/Polyte 1.3절 — 정적 메시만).
+        // Polyte를 쓰지 않거나 Masked 머티리얼에도 쓴다(Docs/Design/Polyte 1.3절). Masked를
+        // 강제하는 설정은 정적 메시에만 있다(UE와 같다).
+        (void)world_->With<SkinnedMeshComponent>(
+            primitive.component, [&](SkinnedMeshComponent& component) noexcept {
+                if (component.DisallowsNanite() || component.ForcesDisableNanite()) {
+                    flags |= render::RenderInstanceNoPolyte;
+                }
+            });
         (void)world_->With<StaticMeshComponent>(
             primitive.component, [&](StaticMeshComponent& component) noexcept {
                 if (component.DisallowsNanite() || component.ForcesDisableNanite()) {
@@ -1899,6 +1972,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
             }
 
             entry.desc.staticLighting = primitive.lighting.desc;
+            entry.desc.unbuiltLightmap = primitive.lighting.unbuilt;
             primitive.addInFlight = true;
             primitive.transformDirty = false;
             // 새 인스턴스는 이전 변환이 없다.
@@ -1984,6 +2058,10 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
     // 적재 중 지정 cube 수는 BuildLightChanges가 더한다(RS7b5a).
     // 올라오는 구운 조명 자료와 라이트맵 atlas도 센다(30.6.11절 RS7e1).
     out.pendingLoads = PendingLoads();
+    if (auto built = staticLighting_.BuildChanges(arena, out); !built) {
+        return built;
+    }
+
     // 지형 component(Renderer 45.2.1절 TNR1 — 머티리얼을 기다리는 것은 pendingLoads에 더한다)다.
     if (auto built = BuildTerrainChanges(arena, out); !built) {
         return built;
@@ -2254,6 +2332,10 @@ Result<bool> RenderSceneSubsystem::BuildClothUpdate(FrameArena& arena, Primitive
 }
 
 void RenderSceneSubsystem::Commit(bool accepted) noexcept {
+    if (connection_ != nullptr) {
+        staticLighting_.Commit(accepted, *connection_);
+    }
+
     for (Primitive& primitive : primitives_) {
         if (accepted && primitive.addInFlight) {
             primitive.addSent = true;
@@ -2324,6 +2406,7 @@ void RenderSceneSubsystem::Commit(bool accepted) noexcept {
         removes_ = Move(kept);
         defaultSent_ = defaultSent_ || defaultInFlight_;
         selectionSerialSent_ = selectionSerialInFlight_;
+        forcesSingleSampleSent_ = forcesSingleSampleInFlight_;
     }
 
     removesInFlight_ = 0;
@@ -2670,10 +2753,10 @@ RenderSceneSubsystem::FindSkyDiffuse(ObjectHandle component) const noexcept {
         return render::RenderSkyLightDiffuse::Baked;
     }
 
-    // 저품질 라이트맵만 Stationary sky light를 담는다.
+    // 저품질 라이트맵만 Stationary sky light를 담는다. 고품질은 하늘 가림만 담는다.
     return staticLighting_.UsesLowQualityLightmaps()
                ? render::RenderSkyLightDiffuse::BakedInLightmap
-               : render::RenderSkyLightDiffuse::Dynamic;
+               : render::RenderSkyLightDiffuse::OccludedInLightmap;
 }
 
 void RenderSceneSubsystem::ReportUnsupported(const RenderLightRead& read) noexcept {
@@ -3574,7 +3657,22 @@ Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
         cloudDirty_ = loading;
     }
 
-    return Result<void>::Success();
+    if (stationaryLightOverlapDirty_) {
+        auto lights =
+            CopyToArena<render::RenderOverlapLight>(arena, stationaryLightOverlap_.View());
+        if (!lights) {
+            return Result<void>::Failure(lights.Error());
+        }
+
+        out.stationaryLightOverlapChanged = true;
+        out.hasStationaryLightOverlap = hasStationaryLightOverlap_;
+        out.stationaryLightOverlap = lights.Value();
+        stationaryLightOverlapInFlight_ = true;
+        stationaryLightOverlapDirty_ = false;
+    }
+
+    return connection_ != nullptr ? lightmapTexels_.Build(*connection_, arena, out)
+                                  : Result<void>::Success();
 }
 
 void RenderSceneSubsystem::CommitLights(bool accepted) noexcept {
@@ -3629,6 +3727,8 @@ void RenderSceneSubsystem::CommitLights(bool accepted) noexcept {
         fogDirty_ = fogDirty_ || fogInFlight_;
         atmosphereDirty_ = atmosphereDirty_ || atmosphereInFlight_;
         cloudDirty_ = cloudDirty_ || cloudInFlight_;
+        stationaryLightOverlapDirty_ =
+            stationaryLightOverlapDirty_ || stationaryLightOverlapInFlight_;
     }
 
     if (accepted) {
@@ -3663,6 +3763,8 @@ void RenderSceneSubsystem::CommitLights(bool accepted) noexcept {
     fogInFlight_ = false;
     atmosphereInFlight_ = false;
     cloudInFlight_ = false;
+    stationaryLightOverlapInFlight_ = false;
+    lightmapTexels_.Commit(accepted);
 }
 
 void RenderSceneSubsystem::ClearLights() noexcept {
@@ -3702,6 +3804,40 @@ void RenderSceneSubsystem::ClearLights() noexcept {
     atmosphereInFlight_ = false;
     cloudDirty_ = false;
     cloudInFlight_ = false;
+    // 목록은 World의 것이 아니라 편집기가 준 것이라 남긴다. 새 연결의 장면에 다시 보낸다.
+    stationaryLightOverlapDirty_ = hasStationaryLightOverlap_;
+    stationaryLightOverlapInFlight_ = false;
+    lightmapTexels_.Detach();
+}
+
+Result<void> RenderSceneSubsystem::SetStationaryLightOverlap(
+    Span<const render::RenderOverlapLight> lights) noexcept {
+    bool same = hasStationaryLightOverlap_ && lights.Size() == stationaryLightOverlap_.Size();
+    for (usize index = 0; same && index < lights.Size(); ++index) {
+        same = lights[index] == stationaryLightOverlap_[index];
+    }
+
+    if (same) {
+        return Result<void>::Success();
+    }
+
+    Array<render::RenderOverlapLight> copied(allocator_);
+    if (auto appended = copied.TryAppend(lights); !appended) {
+        return appended;
+    }
+
+    stationaryLightOverlap_ = Move(copied);
+    hasStationaryLightOverlap_ = true;
+    stationaryLightOverlapDirty_ = true;
+    return Result<void>::Success();
+}
+
+void RenderSceneSubsystem::ClearStationaryLightOverlap() noexcept {
+    if (hasStationaryLightOverlap_) {
+        stationaryLightOverlap_.Clear();
+        hasStationaryLightOverlap_ = false;
+        stationaryLightOverlapDirty_ = true;
+    }
 }
 
 uint32 RenderSceneSubsystem::PendingLoads() const noexcept {

@@ -44,9 +44,10 @@ void SetMaterialPassState(graphics::PipelineDesc& state,
     const bool basePass = desc.pass == MeshPass::BasePass || desc.pass == MeshPass::Sky;
     if (basePass) {
         if (desc.layered) {
-            SetLayeredBasePassColorTargets(state);
+            SetLayeredBasePassColorTargets(state, desc.attached.staticShadow,
+                                           desc.written.staticShadow);
         } else {
-            SetBasePassColorTargets(state, desc.gbuffer, desc.gbufferD, desc.writesGBufferD);
+            SetBasePassColorTargets(state, desc.gbuffer, desc.attached, desc.written);
         }
 
         // prepass 켬: 깊이 쓰기 없이 GreaterEqual, early pass에서 마스크한 머티리얼만
@@ -103,9 +104,9 @@ void SetMaterialPassState(graphics::PipelineDesc& state,
 
         state.depthStencil = graphics::DepthStencilState{};
     } else if (desc.pass == MeshPass::SingleLayerWater) {
-        // 물(32.13절 RS9d3a): Forward+는 장면 색, Deferred는 장면 색 + GBuffer A·B·C(D
+        // 물(32.13절 RS9d3a): Forward+는 장면 색, Deferred는 장면 색 + GBuffer A·B·C(D·E
         // 없음), 깊이 쓰기(UE depth prepass 없는 갈래 — DepthWrite).
-        SetBasePassColorTargets(state, desc.gbuffer, false, false);
+        SetBasePassColorTargets(state, desc.gbuffer, {}, {});
         state.depthStencil = DepthReadWrite();
     } else if (desc.pass == MeshPass::Distortion) {
         // 굴절 누적(28.4절): offset 가산(One·One, 색·alpha), 깊이 대상 없음(셰이더가 장면
@@ -132,8 +133,8 @@ void SetMaterialPassState(graphics::PipelineDesc& state,
         }
 
         state.depthStencil = graphics::DepthStencilState{};
-    } else if (desc.pass == MeshPass::Wireframe) {
-        // 편집 Wireframe(42.5c절 RN6c — WPO 머티리얼): 장면 색 하나, 깊이 시험·쓰기다.
+    } else if (desc.pass == MeshPass::Wireframe || desc.pass == MeshPass::LightmapDensity) {
+        // 보기 모드 pass(42.5c절 RN6c, Ignis 14.19.3절): 장면 색 하나, 깊이 시험·쓰기다.
         state.colorTargetCount = 1;
         state.colorFormats[0] = RendererSceneColorFormat;
         state.depthStencil = DepthReadWrite();

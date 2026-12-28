@@ -1,5 +1,6 @@
 #include "../../RenderBase/Tests/RecordingDevice.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
@@ -29,23 +30,30 @@ SystemAllocator& Allocator_() noexcept {
 constexpr uint64 Bundle = 11;
 constexpr uint8 Code[] = {1, 2, 3, 4};
 
-// 라이브러리의 정적 조명 형식 사실과 base pass 라이트맵 퍼뮤테이션이다(30.6.4절 RS7e1).
+// 라이브러리의 정적 조명 형식 사실과 base pass 정책 퍼뮤테이션이다(30.6.4절 RS7e1·30.6.10절
+// RS7e4c).
 enum class BundleLighting : uint8 {
+    // 형식이 정적 조명을 쿠킹하지 않는다.
     None,
-    // 형식은 정적 조명을 쿠킹하지만 라이트맵 퍼뮤테이션이 빠졌다.
-    MissingLightmap,
-    Lightmap
+    // 형식은 정적 조명을 쿠킹하지만 정책 퍼뮤테이션이 모두 빠졌다.
+    MissingPolicies,
+    // 볼륨 퍼뮤테이션만 빠졌다.
+    LightmapOnly,
+    // 라이트맵 퍼뮤테이션만 빠졌다.
+    VolumeOnly,
+    All
 };
 
 // 머티리얼 묶음 하나의 Project 라이브러리를 types 항목으로 만들어 연다(라이브러리 렌더 경로
-// renderPaths, 형식의 MRT 수 renderTargets, 형식 기능 features, 정적 조명 lighting).
+// renderPaths, 형식의 MRT 수 renderTargets, 형식 기능 features, 정적 조명 lighting, 정점 입력
+// vertexInput).
 struct BundleSet {
     explicit BundleSet(
         Span<const shader::ShaderTypeName> types,
         uint32 renderPaths = shader::ShaderRenderPathForwardPlus, uint32 renderTargets = 0,
         uint32 features = 0,
         shader::VertexInputTypeId vertexInput = render::StaticMeshVertexInputName.hash,
-        BundleLighting lighting = BundleLighting::None) noexcept
+        BundleLighting lighting = BundleLighting::None, uint32 sampledTextures = 0) noexcept
         : registry(Allocator_()), device(Allocator_()) {
         if (!registry.Freeze()) {
             return;
@@ -55,7 +63,7 @@ struct BundleSet {
         Array<shader::ShaderLibraryValue> values(Allocator_());
         Array<shader::ShaderLibraryBuildEntry> entries(Allocator_());
         if (!layouts.TryReserve(types.Size()) || !values.TryReserve(types.Size() * 2) ||
-            !entries.TryReserve(types.Size() * 2)) {
+            !entries.TryReserve(types.Size() * render::StaticLightingPolicyCount)) {
             return;
         }
 
@@ -71,6 +79,10 @@ struct BundleSet {
                                type.hash == render::PolyteRadiaCardPixelType.hash ||
                                type.hash == render::ShadowDepthPixelType.hash ||
                                type.hash == render::VelocityMaterialPixelType.hash ||
+                               type.hash == render::TranslucentPixelType.hash ||
+                               type.hash == render::TranslucentVolumePixelType.hash ||
+                               type.hash == render::SingleLayerWaterForwardPixelType.hash ||
+                               type.hash == render::SingleLayerWaterGBufferPixelType.hash ||
                                type.hash == render::DepthPassPixelType.hash;
             const uint32 stage = pixel ? shader::ShaderStagePixel : shader::ShaderStageVertex;
             shader::ShaderBindingLayout layout(Allocator_());
@@ -96,13 +108,29 @@ struct BundleSet {
                 shader::ShaderParameterLayoutSignature(Span<const shader::ShaderParameterLayout>());
             entry.values = Span<const shader::ShaderLibraryValue>(values.Data() + first, 2);
             (void)entries.TryPushBack(entry);
-            const bool basePass = type.hash == render::ForwardOpaqueVertexType.hash ||
-                                  type.hash == render::ForwardOpaquePixelType.hash ||
-                                  type.hash == render::GBufferVertexType.hash ||
-                                  type.hash == render::GBufferPixelType.hash;
-            if (basePass && lighting == BundleLighting::Lightmap) {
+            const bool lightingPass = type.hash == render::ForwardOpaqueVertexType.hash ||
+                                      type.hash == render::ForwardOpaquePixelType.hash ||
+                                      type.hash == render::GBufferVertexType.hash ||
+                                      type.hash == render::GBufferPixelType.hash ||
+                                      type.hash == render::LayeredGBufferVertexType.hash ||
+                                      type.hash == render::LayeredGBufferPixelType.hash ||
+                                      type.hash == render::TranslucentVertexType.hash ||
+                                      type.hash == render::TranslucentPixelType.hash ||
+                                      type.hash == render::TranslucentVolumeVertexType.hash ||
+                                      type.hash == render::TranslucentVolumePixelType.hash ||
+                                      type.hash == render::SingleLayerWaterVertexType.hash ||
+                                      type.hash == render::SingleLayerWaterForwardPixelType.hash ||
+                                      type.hash == render::SingleLayerWaterGBufferPixelType.hash;
+            if (lightingPass &&
+                (lighting == BundleLighting::LightmapOnly || lighting == BundleLighting::All)) {
                 entry.key.permutationId =
                     static_cast<uint32>(render::StaticLightingPolicy::Lightmap);
+                (void)entries.TryPushBack(entry);
+            }
+
+            if (lightingPass &&
+                (lighting == BundleLighting::VolumeOnly || lighting == BundleLighting::All)) {
+                entry.key.permutationId = static_cast<uint32>(render::StaticLightingPolicy::Volume);
                 (void)entries.TryPushBack(entry);
             }
         }
@@ -116,6 +144,7 @@ struct BundleSet {
         library.facts.backend = shader::ShaderBackend::D3D12;
         library.facts.renderPaths = renderPaths;
         library.facts.limits.renderTargets = renderTargets;
+        library.facts.limits.sampledTextures = sampledTextures;
         library.facts.features = features;
         library.facts.staticLighting = lighting != BundleLighting::None;
         library.typeSetHash = registry.TypeSetDigest();
@@ -158,10 +187,10 @@ material::MaterialShaderTraitsFixed UnlitTraits() noexcept {
     return traits;
 }
 
-render::MaterialBundleState Judge(const BundleSet& bundle,
-                                  const material::MaterialShaderTraitsFixed& traits) noexcept {
-    return render::MaterialBundlePasses(*bundle.set, Bundle, render::StaticMeshVertexInputName.hash,
-                                        traits);
+render::MaterialBundleState
+Judge(const BundleSet& bundle, const material::MaterialShaderTraitsFixed& traits,
+      shader::VertexInputTypeId vertexInput = render::StaticMeshVertexInputName.hash) noexcept {
+    return render::MaterialBundlePasses(*bundle.set, Bundle, vertexInput, traits);
 }
 
 // base pass 둘이면 마스크·WPO 없는 머티리얼은 완결이고, 마스크 머티리얼은 depth pass 둘이 빠져
@@ -337,6 +366,43 @@ TEST(RendererShaders_MaterialBundlePolytePasses) {
     CHECK(!render::MaterialHasPolytePasses(*full.set, Bundle, responsive));
 }
 
+// 정적 조명을 쿠킹하는 형식에서 lit 머티리얼의 Polyte 판은 base pass의 라이트맵·볼륨 정책이 모두
+// 있어야 한다(Renderer 30.7.13절·30.8.3절).
+TEST(RendererShaders_MaterialBundlePolyteStaticLighting) {
+    const shader::ShaderTypeName gbuffer[] = {render::GBufferVertexType, render::GBufferPixelType,
+                                              render::PolyteRadiaCardVertexType,
+                                              render::PolyteRadiaCardPixelType};
+    const shader::ShaderTypeName layered[] = {
+        render::LayeredGBufferVertexType, render::LayeredGBufferPixelType,
+        render::PolyteRadiaCardVertexType, render::PolyteRadiaCardPixelType};
+    material::MaterialShaderTraitsFixed lit;
+    lit.shadingModels = 1u << static_cast<uint32>(ShadingModel::DefaultLit);
+    const material::MaterialShaderTraitsFixed unlit = UnlitTraits();
+    const struct {
+        Span<const shader::ShaderTypeName> types;
+        uint32 renderPaths;
+        uint32 features;
+    } storages[] = {
+        {Span<const shader::ShaderTypeName>(gbuffer, 4), shader::ShaderRenderPathDeferred, 0},
+        {Span<const shader::ShaderTypeName>(layered, 4), shader::ShaderRenderPathDeferredLayered,
+         shader::ShaderFeatureAdaptiveSurface | shader::ShaderFeaturePixelStorage}};
+    for (const auto& storage : storages) {
+        const auto drawsPolyte = [&](BundleLighting lighting,
+                                     const material::MaterialShaderTraitsFixed& traits) noexcept {
+            BundleSet bundle(storage.types, storage.renderPaths, 6, storage.features,
+                             render::PolyteVertexInputName.hash, lighting, 128);
+            CHECK(bundle.ready);
+            return bundle.ready && render::MaterialHasPolytePasses(*bundle.set, Bundle, traits);
+        };
+        CHECK(drawsPolyte(BundleLighting::None, lit));
+        CHECK(drawsPolyte(BundleLighting::All, lit));
+        CHECK(!drawsPolyte(BundleLighting::MissingPolicies, lit));
+        CHECK(!drawsPolyte(BundleLighting::VolumeOnly, lit));
+        CHECK(!drawsPolyte(BundleLighting::LightmapOnly, lit));
+        CHECK(drawsPolyte(BundleLighting::LightmapOnly, unlit));
+    }
+}
+
 // 후처리 영역은 전체 화면 PS 하나가 있어야 한다(51.9.6절 PP6c). 메시 pass 타입으로는 불완전이다.
 TEST(RendererShaders_MaterialBundlePostProcess) {
     material::MaterialShaderTraitsFixed traits = UnlitTraits();
@@ -400,8 +466,8 @@ TEST(RendererShaders_MaterialBundleRenderPaths) {
     CHECK(Judge(deferredDefault, engineDefault) == render::MaterialBundleState::Complete);
 }
 
-// 정적 조명을 쿠킹한 라이브러리는 조명을 받는 머티리얼의 라이트맵 퍼뮤테이션도 요구한다(30.6.4절
-// RS7e1). Unlit과 정적 조명을 끈 라이브러리는 요구하지 않는다.
+// 정적 조명을 쿠킹한 라이브러리는 조명을 받는 머티리얼의 라이트맵·볼륨 퍼뮤테이션을 모두
+// 요구한다(30.6.4절 RS7e1·30.6.10절 RS7e4c). Unlit과 정적 조명을 끈 라이브러리는 요구하지 않는다.
 TEST(RendererShaders_MaterialBundleStaticLighting) {
     material::MaterialShaderTraitsFixed lit = UnlitTraits();
     lit.shadingModels = 1u << static_cast<uint32>(ShadingModel::DefaultLit);
@@ -411,15 +477,103 @@ TEST(RendererShaders_MaterialBundleStaticLighting) {
     BundleSet disallowed(basePasses, shader::AllShaderRenderPaths);
     REQUIRE(disallowed.ready);
     CHECK(Judge(disallowed, lit) == render::MaterialBundleState::Complete);
-    BundleSet missing(basePasses, shader::AllShaderRenderPaths, 0, 0,
-                      render::StaticMeshVertexInputName.hash, BundleLighting::MissingLightmap);
-    REQUIRE(missing.ready);
-    CHECK(Judge(missing, lit) == render::MaterialBundleState::Incomplete);
-    CHECK(Judge(missing, UnlitTraits()) == render::MaterialBundleState::Complete);
+    for (const BundleLighting lighting :
+         {BundleLighting::MissingPolicies, BundleLighting::LightmapOnly,
+          BundleLighting::VolumeOnly}) {
+        BundleSet missing(basePasses, shader::AllShaderRenderPaths, 0, 0,
+                          render::StaticMeshVertexInputName.hash, lighting);
+        REQUIRE(missing.ready);
+        CHECK(Judge(missing, lit) == render::MaterialBundleState::Incomplete);
+        CHECK(Judge(missing, UnlitTraits()) == render::MaterialBundleState::Complete);
+    }
+
     BundleSet complete(basePasses, shader::AllShaderRenderPaths, 0, 0,
-                       render::StaticMeshVertexInputName.hash, BundleLighting::Lightmap);
+                       render::StaticMeshVertexInputName.hash, BundleLighting::All);
     REQUIRE(complete.ready);
     CHECK(Judge(complete, lit) == render::MaterialBundleState::Complete);
+}
+
+// 지형은 볼륨 퍼뮤테이션만 요구한다(30.7.7절 RS7e5d). 텍스처가 16장인 형식의 Forward+는 그것도
+// 요구하지 않는다(RL18).
+TEST(RendererShaders_MaterialBundleTerrainStaticLighting) {
+    constexpr uint32 LimitedTextures = 16;
+    constexpr uint32 ManyTextures = 128;
+    const uint64 terrain = render::TerrainVertexInputName.hash;
+    material::MaterialShaderTraitsFixed lit = UnlitTraits();
+    lit.shadingModels = 1u << static_cast<uint32>(ShadingModel::DefaultLit);
+    const shader::ShaderTypeName basePasses[] = {
+        render::ForwardOpaqueVertexType, render::ForwardOpaquePixelType, render::GBufferVertexType,
+        render::GBufferPixelType};
+    const Span<const shader::ShaderTypeName> forward(basePasses, 2);
+    for (const BundleLighting lighting :
+         {BundleLighting::None, BundleLighting::MissingPolicies, BundleLighting::LightmapOnly,
+          BundleLighting::VolumeOnly, BundleLighting::All}) {
+        const bool complete = lighting == BundleLighting::None ||
+                              lighting == BundleLighting::VolumeOnly ||
+                              lighting == BundleLighting::All;
+        BundleSet many(basePasses, shader::AllShaderRenderPaths, 0, 0, terrain, lighting,
+                       ManyTextures);
+        REQUIRE(many.ready);
+        CHECK((Judge(many, lit, terrain) == render::MaterialBundleState::Complete) == complete);
+        CHECK(Judge(many, UnlitTraits(), terrain) == render::MaterialBundleState::Complete);
+        BundleSet limited(basePasses, shader::AllShaderRenderPaths, 0, 0, terrain, lighting,
+                          LimitedTextures);
+        REQUIRE(limited.ready);
+        CHECK((Judge(limited, lit, terrain) == render::MaterialBundleState::Complete) == complete);
+        BundleSet limitedForward(forward, shader::ShaderRenderPathForwardPlus, 0, 0, terrain,
+                                 lighting, LimitedTextures);
+        REQUIRE(limitedForward.ready);
+        CHECK(Judge(limitedForward, lit, terrain) == render::MaterialBundleState::Complete);
+    }
+}
+
+// 투명·물 머티리얼도 정책 퍼뮤테이션을 모두 요구한다(30.7절 RS7e5b). 텍스처가 16장인 형식은
+// TranslucentPass의 정책만 요구하지 않는다(RL18).
+TEST(RendererShaders_MaterialBundleTranslucentAndWaterStaticLighting) {
+    constexpr uint32 LimitedTextures = 16;
+    constexpr uint32 ManyTextures = 128;
+    material::MaterialShaderTraitsFixed surface = UnlitTraits();
+    surface.shadingModels = 1u << static_cast<uint32>(ShadingModel::DefaultLit);
+    surface.blendMode = BlendMode::Translucent;
+    surface.translucencyLightingMode = material::TranslucencyLightingMode::SurfacePerPixelLighting;
+    material::MaterialShaderTraitsFixed volumetric = surface;
+    volumetric.translucencyLightingMode = material::TranslucencyLightingMode::VolumetricDirectional;
+    material::MaterialShaderTraitsFixed water = UnlitTraits();
+    water.shadingModels = 1u << static_cast<uint32>(ShadingModel::SingleLayerWater);
+    const shader::ShaderTypeName types[] = {
+        render::TranslucentVertexType,           render::TranslucentPixelType,
+        render::TranslucentVolumeVertexType,     render::TranslucentVolumePixelType,
+        render::SingleLayerWaterVertexType,      render::SingleLayerWaterForwardPixelType,
+        render::SingleLayerWaterGBufferPixelType};
+    BundleSet disallowed(types, shader::AllShaderRenderPaths, 0, 0,
+                         render::StaticMeshVertexInputName.hash, BundleLighting::None,
+                         ManyTextures);
+    REQUIRE(disallowed.ready);
+    BundleSet complete(types, shader::AllShaderRenderPaths, 0, 0,
+                       render::StaticMeshVertexInputName.hash, BundleLighting::All, ManyTextures);
+    REQUIRE(complete.ready);
+    for (const material::MaterialShaderTraitsFixed& traits : {surface, volumetric, water}) {
+        CHECK(Judge(disallowed, traits) == render::MaterialBundleState::Complete);
+        CHECK(Judge(complete, traits) == render::MaterialBundleState::Complete);
+    }
+
+    for (const BundleLighting lighting :
+         {BundleLighting::MissingPolicies, BundleLighting::LightmapOnly,
+          BundleLighting::VolumeOnly}) {
+        BundleSet missing(types, shader::AllShaderRenderPaths, 0, 0,
+                          render::StaticMeshVertexInputName.hash, lighting, ManyTextures);
+        REQUIRE(missing.ready);
+        BundleSet limited(types, shader::AllShaderRenderPaths, 0, 0,
+                          render::StaticMeshVertexInputName.hash, lighting, LimitedTextures);
+        REQUIRE(limited.ready);
+        for (const material::MaterialShaderTraitsFixed& traits : {surface, volumetric, water}) {
+            CHECK(Judge(missing, traits) == render::MaterialBundleState::Incomplete);
+        }
+
+        CHECK(Judge(limited, surface) == render::MaterialBundleState::Complete);
+        CHECK(Judge(limited, volumetric) == render::MaterialBundleState::Incomplete);
+        CHECK(Judge(limited, water) == render::MaterialBundleState::Incomplete);
+    }
 }
 
 // 다층 표면 라이브러리는 GBuffer 대신 다층 표면 base pass 둘을 요구한다(LayeredSurface 8.4절).
@@ -440,6 +594,19 @@ TEST(RendererShaders_MaterialBundleLayeredRenderPath) {
     BundleSet broken(vertexOnly, shader::ShaderRenderPathDeferredLayered, EightTargets, Features);
     REQUIRE(broken.ready);
     CHECK(Judge(broken, UnlitTraits()) == render::MaterialBundleState::Incomplete);
+
+    // 정적 조명을 쿠킹하면 이 pass의 두 정책 퍼뮤테이션도 있어야 한다(Renderer 30.7.6절).
+    for (const BundleLighting lighting :
+         {BundleLighting::MissingPolicies, BundleLighting::LightmapOnly, BundleLighting::VolumeOnly,
+          BundleLighting::All}) {
+        BundleSet baked(layered, shader::ShaderRenderPathDeferredLayered, EightTargets, Features,
+                        render::StaticMeshVertexInputName.hash, lighting);
+        REQUIRE(baked.ready);
+        CHECK(Judge(baked, subsurface) == (lighting == BundleLighting::All
+                                               ? render::MaterialBundleState::Complete
+                                               : render::MaterialBundleState::Incomplete));
+        CHECK(Judge(baked, UnlitTraits()) == render::MaterialBundleState::Complete);
+    }
 
     // 두 저장 방식을 함께 쿠킹하면 넷 모두다.
     BundleSet both(layered, shader::DeferredShaderRenderPaths, EightTargets, Features);

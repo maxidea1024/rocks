@@ -40,10 +40,21 @@ struct ReferencedMeshInput {
     ContentHash key{};
 };
 
-// 대상 메시 때문에 실패했다(CookFail에 진단 related = 대상 패키지 id — 이 메시 실패와 가른다).
-Result<void> ReferencedMeshFail(const CookContext& context, AssetId target,
-                                AssetDiagnosticCode code, ErrorCode error,
-                                uint64 detail = 0) noexcept;
+// 메시가 가리키는 다른 에셋이다.
+struct ReferencedAsset {
+    AssetId asset{};
+    PackageBulkSource* bulk = nullptr;
+};
+
+// 대상 에셋 때문에 실패했다(CookFail에 진단 related = 대상 패키지 id — 이 메시 실패와 가른다).
+Result<void> ReferencedAssetFail(const CookContext& context, AssetId target,
+                                 AssetDiagnosticCode code, ErrorCode error,
+                                 uint64 detail = 0) noexcept;
+
+// other가 든 패키지의 id와 bulk 원본을 찾는다. 이 패키지의 것이면 이 패키지 bulk이고, 다른 패키지면
+// Build 의존에서 찾고 없으면 연다. 오류(진단은 context.failure): 패키지 밖 객체, dependencies
+// 없음, 열 수 없음은 모두 MissingDependency다.
+Result<ReferencedAsset> OpenReferencedAsset(CookContext& context, ObjectHandle other) noexcept;
 
 // 대상 메시를 푼다(주 메시 읽기 Borrow 밖에서 — 의존 Open이 패키지를 연다). target이 비었거나 이
 // 메시 자신(self)이면 out.mesh가 null이다(Own이면 self도 푼다). 같은 패키지의 다른 StaticMesh면 이

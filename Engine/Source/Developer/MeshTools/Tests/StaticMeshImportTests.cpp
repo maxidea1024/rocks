@@ -13,6 +13,7 @@
 #include <Object/ObjectRegistry.h>
 #include <Object/ObjectRegistryOptions.h>
 #include <TestSupport/Test.h>
+#include <Texture/Texture.generated.h>
 
 // 정적 메시 임포트 서비스 시험이다(Docs/Design/MeshAnimationAssets 5.5.3절): 필드
 // 채우기(원본·baked· 볼록 bulk가 출력 bulk 번호로 옮겨짐 — 번호를 일부러 어긋나게 둔다,
@@ -30,6 +31,7 @@ constexpr uint32 DummyBulkEntries = 7;
 constexpr AssetId MaterialAsset{Guid{0x4d41540000000000ull, 1}};
 constexpr AssetId SecondMaterialAsset{Guid{0x4d41540000000000ull, 2}};
 constexpr AssetId CollisionAsset{Guid{0x434f4c0000000000ull, 3}};
+constexpr AssetId HeightAsset{Guid{0x5445580000000000ull, 4}};
 
 // 가짜 임포트 문맥이다(출력은 미리 만든 메시, bulk는 메모리, OpenAsset은 표).
 class FakeContext final : public AssetImportContext {
@@ -181,7 +183,7 @@ struct ImportScene {
 
         ready = ready && registry.Get() != nullptr && Make<StaticMesh>(mesh, meshRoot) &&
                 Make<StaticMesh>(other, otherRoot) && Make<Material>(material, materialRoot) &&
-                Make<Material>(second, secondRoot);
+                Make<Material>(second, secondRoot) && Make<Texture2D>(height, heightRoot);
     }
 
     ~ImportScene() noexcept {
@@ -189,6 +191,7 @@ struct ImportScene {
         otherRoot.Reset();
         materialRoot.Reset();
         secondRoot.Reset();
+        heightRoot.Reset();
         registry.Reset();
         CHECK(registration.Unregister());
     }
@@ -219,6 +222,7 @@ struct ImportScene {
         context.Add(MaterialAsset, material);
         context.Add(SecondMaterialAsset, second);
         context.Add(CollisionAsset, other);
+        context.Add(HeightAsset, height);
     }
 
     Name Intern(StringView text) noexcept {
@@ -235,10 +239,12 @@ struct ImportScene {
     ObjectHandle other{};
     ObjectHandle material{};
     ObjectHandle second{};
+    ObjectHandle height{};
     RootRef<StaticMesh> meshRoot;
     RootRef<StaticMesh> otherRoot;
     RootRef<Material> materialRoot;
     RootRef<Material> secondRoot;
+    RootRef<Texture2D> heightRoot;
     bool ready = false;
 };
 
@@ -408,6 +414,60 @@ TEST(StaticMeshImport_NewImportReplaces) {
           mesh->renderData.sphereRadius == 0.0 && mesh->lodGroup.IsNone());
     // 명세 기본 충돌 값이 null이면 기본값이다.
     CHECK(mesh->defaultCollision.profileName.IsEmpty());
+}
+
+// 메시를 미는 높이 그림: 슬롯 차례를 지키고(빈 슬롯도 남긴다), 재임포트는 옛 값을 두며
+// replaceSettingsOnReimport면 명세 값이다. 다른 타입의 참조와 유한하지 않은 값은 거절한다.
+TEST(StaticMeshImport_DisplacementMaps) {
+    ImportScene scene;
+    REQUIRE(scene.ready);
+    MeshSource quad(scene.allocator);
+    REQUIRE(mesh_source_test::BuildQuad(quad));
+    StaticMeshImportLod lod;
+    lod.source = &quad;
+    StaticMeshImportDisplacementMap maps[2];
+    maps[1].texture = HeightAsset;
+    maps[1].magnitude = 4.0f;
+    maps[1].center = 0.5f;
+    StaticMeshImportSpec spec = Basic(lod);
+    spec.displacementMaps = Span<const StaticMeshImportDisplacementMap>(maps);
+    const auto import = [&](FakeContext& context, const StaticMeshImportSpec& value) noexcept {
+        scene.AddReferences(context);
+        return ImportStaticMesh(context, scene.mesh, value).IsOk();
+    };
+    const auto matches = [&]() noexcept {
+        const StaticMesh* mesh = scene.Mesh();
+        return mesh != nullptr && mesh->displacementMaps.Size() == 2 &&
+               mesh->displacementMaps[0].texture.Handle().IsNull() &&
+               mesh->displacementMaps[1].texture.Handle() == scene.height &&
+               mesh->displacementMaps[1].magnitude == 4.0f &&
+               mesh->displacementMaps[1].center == 0.5f;
+    };
+    FakeContext first(*scene.registry, scene.mesh, scene.allocator);
+    REQUIRE(import(first, spec));
+    CHECK(matches());
+
+    FakeContext kept(*scene.registry, scene.mesh, scene.allocator, true);
+    REQUIRE(import(kept, Basic(lod)));
+    CHECK(matches());
+    StaticMeshImportSpec replace = Basic(lod);
+    replace.replaceSettingsOnReimport = true;
+    FakeContext replaced(*scene.registry, scene.mesh, scene.allocator, true);
+    REQUIRE(import(replaced, replace));
+    REQUIRE(scene.Mesh() != nullptr);
+    CHECK(scene.Mesh()->displacementMaps.IsEmpty());
+
+    // 슬롯이 없으므로 참조의 자리는 충돌 메시 0, 거리장 메시 1, 그 뒤 높이 그림이다.
+    maps[1].texture = MaterialAsset;
+    FakeContext wrong(*scene.registry, scene.mesh, scene.allocator);
+    CHECK(!import(wrong, spec));
+    CHECK(wrong.failCode == AssetDiagnosticCode::TypeMismatch && wrong.failDetail == 3 &&
+          wrong.failCount == 1 && wrong.addedBulks == 0);
+    maps[1].texture = HeightAsset;
+    maps[1].center = mesh_source_test::TestInfinity();
+    FakeContext infinite(*scene.registry, scene.mesh, scene.allocator);
+    CHECK(!import(infinite, spec));
+    CHECK(infinite.failCode == AssetDiagnosticCode::InvalidSetting && infinite.failDetail == 1);
 }
 
 // 라이트맵 설정 제약(원본 경로 — Docs/Design/Ignis 14.7.3절): UV 속성 없는 원본은 1채널, 생성 켬

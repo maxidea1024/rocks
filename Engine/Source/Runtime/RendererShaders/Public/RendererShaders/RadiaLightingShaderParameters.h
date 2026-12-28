@@ -103,13 +103,14 @@ struct alignas(16) RadiaLightingArgumentsConstants {
 // 타일을 비추는 세 CS의 자원이다(엔진 타입 RadiaTileLightsCompute·RadiaLightShadowCompute·
 // RadiaDirectLightingCompute — 4.4–4.6절). 셋이 저마다 일부만 읽는다. 광원 자원의 이름은 화면의
 // 직접광과 같고(Lighting/DirectLighting.rsh), 전역 거리장 다섯은 추적하는 view의 것이다(짝 샘플러는
-// bilinear clamp). 장면 거리장 넷과 그림자 격자의 목록 둘은 RadiaLightShadowCompute의 메시 추적
-// 퍼뮤테이션만 읽는다(37.5i절).
+// bilinear clamp). 장면 거리장 넷과 그림자 격자의 목록 둘, radiaPages(지형의 카드 — 37.5s절 5)는
+// RadiaLightShadowCompute의 메시 추적 퍼뮤테이션만 읽는다(37.5i절).
 ROCKS_SHADER_PARAMETERS(Name = "RadiaLighting")
 struct alignas(16) RadiaLightingParameters {
     ForwardLightResources forwardLight;
     CloudShadowMapResources cloudShadowMaps;
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderUint4>> radiaCards;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderUint2>> radiaPages;
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderUint4>> radiaCardPages;
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> radiaLightingViews;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> radiaTileList;
@@ -142,10 +143,11 @@ struct alignas(16) RadiaLightingParameters {
 };
 
 // 그 상수다(64 byte): lightingControl = (광원 수, view 수, 프레임, 추적하는 view), lightingLimits =
-// (갱신하는 타일 수의 상한, 그림자 격자 수, view 표에서 격자 표의 시작, 0), lightingScale = (고정
+// (갱신하는 타일 수의 상한, 그림자 격자 수, view 표에서 격자 표의 시작, 지형 카드를 추적하는 걸음
+// 수), lightingScale = (고정
 // 노출 배율, 그림자 광선의 치우침(voxel 반 개 대비), directional 광선의 최대 거리(cm), atlas 한
 // 변의 texel 수), lightingMesh = (메시 거리장 광선의 치우침(cm), 하드웨어 광선의
-// 치우침(cm), 지역 광원에 닿기 전에 멈추는 거리(cm), 0)이다.
+// 치우침(cm), 지역 광원에 닿기 전에 멈추는 거리(cm), 지형 카드 광선의 치우침(texel의 배수))이다.
 ROCKS_SHADER_PARAMETERS(Name = "RadiaLightingRoot", RootConstants)
 struct alignas(16) RadiaLightingConstants {
     shader::ShaderUint4 lightingControl;
@@ -156,11 +158,14 @@ struct alignas(16) RadiaLightingConstants {
 
 // directional 광원의 그림자 격자를 채우는 세 CS의 자원이다(엔진 타입 RadiaShadowObjectsCompute·
 // RadiaShadowTilesCompute·RadiaShadowOffsetsCompute — 37.5i절). 셋이 저마다 일부만 쓴다. 배치는
-// Shared/RadiaShadowLayout.h다. radiaLightingViews는 view 표와 그 뒤의 격자 표다.
+// Shared/RadiaShadowLayout.h다. radiaLightingViews는 view 표와 그 뒤의 격자 표,
+// radiaHeightfields는 카드를 둔 지형의 목록(Shared/RadiaSceneLayout.h)이다.
 ROCKS_SHADER_PARAMETERS(Name = "RadiaShadowGrid")
 struct alignas(16) RadiaShadowGridParameters {
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> radiaLightingViews;
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> distanceFieldObjects;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderUint4>> radiaCards;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> radiaHeightfields;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> radiaShadowState;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> radiaShadowBlocks;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> radiaShadowTiles;
@@ -168,7 +173,7 @@ struct alignas(16) RadiaShadowGridParameters {
 };
 
 // 그 상수다(32 byte): shadowControl = (객체 수, 격자 수, view 표에서 격자 표의 시작, 묶음 목록의 칸
-// 수), shadowLimits = (모든 격자의 타일 수, 객체 목록의 칸 수, 0이면 세고 1이면 쓴다, 0)이다.
+// 수), shadowLimits = (모든 격자의 타일 수, 객체 목록의 칸 수, 0이면 세고 1이면 쓴다, 지형 수)이다.
 ROCKS_SHADER_PARAMETERS(Name = "RadiaShadowRoot", RootConstants)
 struct alignas(16) RadiaShadowGridConstants {
     shader::ShaderUint4 shadowControl;

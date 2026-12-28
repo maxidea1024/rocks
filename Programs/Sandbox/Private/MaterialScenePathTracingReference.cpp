@@ -17,7 +17,8 @@ using radia_test::RadiaSurfaceHit;
 
 // 하늘과 광원의 면을 나누는 칸의 수(가로와 세로)다.
 constexpr uint32 PathReferenceCells = 24;
-constexpr uint32 PathReferencePaths = 192;
+// 방의 한 점에서 걷는 경로의 수다. 192개였을 때는 답의 잡음이 한 면의 평균에서도 6%였다.
+constexpr uint32 PathReferencePaths = 4096;
 
 Vec3d Multiplied(const Vec3d& left, const Vec3d& right) noexcept {
     return Vec3d(left.x * right.x, left.y * right.y, left.z * right.z);

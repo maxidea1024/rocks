@@ -83,7 +83,7 @@ TEST(BakeWorkUnit_ListsTilesInOrder) {
         REQUIRE(scene.allocations.TryPushBack(allocation));
     }
 
-    auto made = ListBakeWorkUnits(scene, allocator);
+    auto made = ListBakeWorkUnits(scene, 0, allocator);
     REQUIRE(made);
     const Array<BakeWorkUnit>& units = made.Value();
     REQUIRE(units.Size() == 11);
@@ -95,7 +95,7 @@ TEST(BakeWorkUnit_ListsTilesInOrder) {
     CHECK((units[10] == BakeWorkUnit{10, 2, BakeTexelRect{0, 0, 4, 4}}));
 
     BakeScene empty(allocator);
-    auto none = ListBakeWorkUnits(empty, allocator);
+    auto none = ListBakeWorkUnits(empty, 0, allocator);
     REQUIRE(none);
     CHECK(none.Value().IsEmpty());
 }

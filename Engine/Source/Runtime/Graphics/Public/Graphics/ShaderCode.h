@@ -62,10 +62,10 @@ struct ShaderCodeDesc {
 
 // 버퍼 view·compute 쓰기의 고정 slot(CommandContext SetBufferView·SetWritableBufferView·
 // SetWritableTexture)과 셰이더 자원 이름을 잇는 테이블이다. 셰이더 원문은 register를 적지 않으므로
-// (ShaderSystem 7.2절 1항) slot은 이름으로 정한다. 셰이더가 선언한 버퍼 view·쓰기 자원이 이 테이블에
-// 없으면 파이프라인 생성이 InvalidArgument다. 상수 버퍼·텍스처·샘플러는 이 테이블 밖이다 — 값 1 slot
-// (backend 위치)으로 묶는다(SetConstantBuffer·SetTexture·SetSampler, RenderBase 9.11·9.13절). 버퍼
-// view의 위치 묶기는 후속이다(RenderBase 9.13절 7항).
+// (ShaderSystem 7.2절 1항) slot은 이름으로 정한다. 셰이더가 선언한 버퍼 view·쓰기 자원이 이
+// 테이블에 없으면 파이프라인 생성이 InvalidArgument다. 상수 버퍼·텍스처·샘플러는 이 테이블 밖이다 —
+// 값 1 slot (backend 위치)으로 묶는다(SetConstantBuffer·SetTexture·SetSampler,
+// RenderBase 9.11·9.13절). 버퍼 view의 위치 묶기는 후속이다(RenderBase 9.13절 7항).
 // - bufferViews[n]: SetBufferView(n)이 묶는 typed(SRV 텍스처 종류)·구조화·raw(구조화 SRV 종류)
 //   버퍼. VS·PS가 같은 이름이면 같은 view를 본다.
 // - writableBuffers[n]·writableTextures[n]: compute 쓰기 slot n(같은 번호 공간이라 한 slot에 둘 중
@@ -73,11 +73,12 @@ struct ShaderCodeDesc {
 //
 // 사용 예(PS가 Buffer<float4> Lights를 읽는다):
 //   desc.bindings.bufferViews[0] = "Lights";
-// 16이다(메시 pass가 인스턴스 자료·번호·광원 둘·skin·morph·천·이질 볼륨 그림자·지형 자료를 쓴다 —
-// Renderer 38.5a절 RS12a, 45.2.10절 TNR1b3b0). slot은 기록 배열 번호이고 backend 위치(D3D register,
-// Vulkan binding, GLES 텍스처 유닛·storage block binding, Metal buffer index)는 셰이더 layout이
-// 정하므로 이 수는 장치 상한과 무관하다(셰이더가 실제로 읽는 수만 장치 상한에 닿는다).
-inline constexpr uint32 MaxPipelineNamedSlots = 16;
+// 24다(메시 pass가 인스턴스 자료·번호·광원 둘·skin·morph·천·이질 볼륨 그림자·지형·입자 자료와
+// Polyte의 버퍼를 쓴다 — Renderer 38.5a절 RS12a, 45.2.10절 TNR1b3b0, Docs/Design/Polyte 9.4절).
+// slot은 기록 배열 번호이고 backend 위치(D3D register, Vulkan binding, GLES 텍스처 유닛·storage
+// block binding, Metal buffer index)는 셰이더 layout이 정하므로 이 수는 장치 상한과
+// 무관하다(셰이더가 실제로 읽는 수만 장치 상한에 닿는다).
+inline constexpr uint32 MaxPipelineNamedSlots = 24;
 
 struct PipelineBindingNames {
     StringView bufferViews[MaxPipelineNamedSlots];
