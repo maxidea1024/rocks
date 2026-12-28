@@ -13726,7 +13726,7 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
                      render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
                      render::ShaderSet& projectShaders,
                      const render::SharedConstantSlotTable& slots, LoadedContent& content,
-                     PolyteSceneMesh (&meshes)[PolyteSceneObjects], const PolyteSceneRun& run,
+                     PolyteSceneMesh (&meshes)[PolyteSceneMeshCount], const PolyteSceneRun& run,
                      bool polyte, bool castShadows, Array<render::RenderHandle>& removals,
                      PolyteSceneImages& images, bool& skipped) noexcept {
     const bool layered = run.layered;
@@ -13798,8 +13798,9 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
     gpu.SetSystemSettings(settings);
     render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
     const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
-    render::RenderMeshPolyteDesc polyteDescs[PolyteSceneObjects];
-    render::RenderMeshAdd meshAdds[PolyteSceneObjects];
+    render::RenderMeshPolyteDesc polyteDescs[PolyteSceneMeshCount];
+    render::RenderMeshAdd meshAdds[PolyteSceneMeshCount];
+    const uint32 meshCount = PolyteSceneMeshesOf(run);
     render::RenderInstanceAdd instances[PolyteSceneMaxInstances];
     render::RenderInstanceTransform transforms[PolyteSceneObjects];
     PolyteScenePose poses[PolyteSceneMaxInstances];
@@ -13882,7 +13883,7 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
     }
 
     uint32 pageCount = 0;
-    for (uint32 index = 0; index < PolyteSceneObjects; ++index) {
+    for (uint32 index = 0; index < meshCount; ++index) {
         polyteDescs[index] = meshes[index].polyte.Desc();
         pageCount += meshes[index].polyte.PageCount();
         meshAdds[index].id = render::RenderMeshId{SlotHandle{index, 1}};
@@ -13898,7 +13899,7 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
     for (uint32 index = 0; index < instanceCount; ++index) {
         render::RenderInstanceAdd& instance = instances[index];
         instance.id = render::RenderInstanceId{SlotHandle{index, 1}};
-        instance.desc.mesh = meshAdds[index % PolyteSceneObjects].id;
+        instance.desc.mesh = meshAdds[index % meshCount].id;
         if (run.meshes == PolyteSceneMeshKind::Skinned) {
             instance.desc.kind = render::RenderInstanceKind::SkinnedMesh;
         }
@@ -13975,8 +13976,7 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
                 Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
             packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
             packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
-            packet.changes.meshAdds =
-                Span<const render::RenderMeshAdd>(meshAdds, PolyteSceneObjects);
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, meshCount);
             packet.changes.adds = Span<const render::RenderInstanceAdd>(instances, instanceCount);
             packet.changes.instanceGroupUpdates = Span<const render::RenderInstanceGroupUpdate>(
                 groups.updates, run.groups ? instanceCount : 0u);
@@ -14137,19 +14137,24 @@ void RunPolyteScene(graphics::Device& device, Allocator& allocator,
                     render::ShaderSet& projectShaders, const render::SharedConstantSlotTable& slots,
                     LoadedContent& content, PolyteSceneMeshKind kind,
                     Array<render::RenderHandle>& removals) noexcept {
-    PolyteSceneMesh meshes[PolyteSceneObjects] = {PolyteSceneMesh(allocator),
-                                                  PolyteSceneMesh(allocator)};
+    PolyteSceneMesh meshes[PolyteSceneMeshCount] = {
+        PolyteSceneMesh(allocator), PolyteSceneMesh(allocator), PolyteSceneMesh(allocator)};
     bool built = true;
     for (uint32 index = 0; built && index < PolyteSceneObjects; ++index) {
         built = MakePolyteSceneMesh(device, handles, allocator, index == 0, kind,
                                     PolyteScenePushed::Formula, meshes[index]);
     }
 
+    if (built && PolyteSceneWallHasMesh(kind)) {
+        built = MakePolyteSceneMesh(device, handles, allocator, true, PolyteSceneMeshKind::Static,
+                                    PolyteScenePushed::Formula, meshes[PolyteSceneObjects]);
+    }
+
     // 면마다 다른 화면 미분은 삼각형이 같은 메시와만 견줄 수 있다. 구운 변위의 Polyte는 빌드할 때
     // 나눈 삼각형을 그리므로 그 메시를 하나 더 만든다.
     const bool isBaked = kind == PolyteSceneMeshKind::Baked;
-    PolyteSceneMesh sameTriangles[PolyteSceneObjects] = {PolyteSceneMesh(allocator),
-                                                         PolyteSceneMesh(allocator)};
+    PolyteSceneMesh sameTriangles[PolyteSceneMeshCount] = {
+        PolyteSceneMesh(allocator), PolyteSceneMesh(allocator), PolyteSceneMesh(allocator)};
     for (uint32 index = 0; built && isBaked && index < PolyteSceneObjects; ++index) {
         built = MakePolyteSceneMesh(device, handles, allocator, index == 0, kind,
                                     PolyteScenePushed::Baked, sameTriangles[index]);
@@ -14218,7 +14223,7 @@ void RunPolyteScene(graphics::Device& device, Allocator& allocator,
         }
     }
 
-    for (uint32 index = 0; index < PolyteSceneObjects; ++index) {
+    for (uint32 index = 0; index < PolyteSceneMeshCount; ++index) {
         const PolyteSceneMesh& mesh = meshes[index];
         const PolyteSceneMesh& same = sameTriangles[index];
         const render::RenderHandle buffers[] = {mesh.vertices, mesh.indices, same.vertices,
