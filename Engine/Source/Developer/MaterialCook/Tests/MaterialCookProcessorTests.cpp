@@ -4541,8 +4541,16 @@ TEST(MaterialCook_EngineDefaultMaterialComplete) {
         CHECK(sink.reports == 0);
         REQUIRE(sink.bundles.Size() == 1);
         // MS3e: 기본 머티리얼의 job은 사용 대상이 비어도 등록부 머티리얼 정점 입력 전부로 센다.
+        // render target에 그리는 사각형은 빠진다: 그 입력의 pass는 기본 머티리얼이 켜지 않는
+        // 용도라 job이 없다(Docs/Design/RenderTargetTexture 7.3절).
+        usize compiledInputs = 0;
+        for (const shader::ShaderVertexInputType& input : render::RendererVertexInputTypes()) {
+            compiledInputs += input.id != render::RenderTargetQuadVertexInputName.hash ? 1u : 0u;
+        }
+
+        CHECK(compiledInputs + 1 == render::RendererVertexInputTypes().Size());
         REQUIRE(jobs.Size() == 1);
-        CHECK(jobs[0].vertexInputs == render::RendererVertexInputTypes().Size());
+        CHECK(jobs[0].vertexInputs == compiledInputs);
         // 기본 머티리얼은 렌더러 머티리얼 정점 입력 전부(StaticMesh·SkinnedMesh — 38.5a절 RS12a,
         // SkinnedMeshMorph — 38.5c절 RS12c, SkinnedMeshCloth — 38.5e절 RS12e)다. 입력이 늘어도
         // 시험이 깨지지 않게 위치 대신 포함 여부로 본다.

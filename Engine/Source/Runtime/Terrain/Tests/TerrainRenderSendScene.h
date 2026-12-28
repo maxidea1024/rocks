@@ -44,7 +44,8 @@ public:
     // LOD 보기 모드의 바탕이 여덟이다.
     static constexpr usize MaxItemMaterials = 8;
     static constexpr usize MaxItemLods = 8;
-    static constexpr usize MaxItemWeightmaps = 4;
+    // 층 넷이 한 장이다. 편집 표시 시험이 층 17개(다섯 장)를 칠한다.
+    static constexpr usize MaxItemWeightmaps = 8;
 
     struct Item {
         SlotHandle handle{};
