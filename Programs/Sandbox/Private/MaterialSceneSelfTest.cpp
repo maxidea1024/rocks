@@ -2716,6 +2716,15 @@ uint32 FillMaterialAdds(const LoadedContent& content,
             static_cast<uint32>(material.referencedTextures.Size());
         materialDesc.parameterCollectionCount =
             static_cast<uint32>(material.parameterCollections.Size());
+        // 시험 콘텐츠는 인스턴스가 아니므로 머티리얼의 값을 그대로 준다.
+        const material::MaterialDisplacementTraits& displacement = material.traits.displacement;
+        materialDesc.displacement.magnitude = displacement.magnitude;
+        materialDesc.displacement.center = displacement.center;
+        if (displacement.enableFade) {
+            materialDesc.displacement.fadeStartSizePixels = displacement.fadeStartSizePixels;
+            materialDesc.displacement.fadeEndSizePixels = displacement.fadeEndSizePixels;
+        }
+
         materialDesc.textures = engineDefault ? Span<const render::RenderTextureRef>{}
                                               : content.textureRefs[index].View();
         materialDesc.textureExtents = Span<const render::RenderTextureExtent>(
@@ -13383,6 +13392,14 @@ void RunRadiaCardScene(graphics::Device& device, Allocator& allocator,
 }
 
 #if SANDBOX_POLYTE_BUILD
+// 구운 변위 그림에서 보통 메시로 그릴 모양이다.
+enum class PolyteScenePushed : uint8 {
+    // 변위 식으로 CPU에서 민 것이다.
+    Formula,
+    // Polyte와 같은, 빌드할 때 민 것이다.
+    Baked
+};
+
 // 장면 PY의 구 하나다. 보통 메시의 정점은 PolyteTestShape의 값을 그대로 담는다.
 struct PolyteSceneVertex {
     Vec3 position;
@@ -13410,7 +13427,7 @@ struct PolyteSceneMesh {
 
 bool MakePolyteSceneMesh(graphics::Device& device, render::RenderHandleTable& handles,
                          Allocator& allocator, bool explicitTangents, PolyteSceneMeshKind kind,
-                         PolyteSceneMesh& out) noexcept {
+                         PolyteScenePushed ordinary, PolyteSceneMesh& out) noexcept {
     const bool skinned = kind == PolyteSceneMeshKind::Skinned;
     const bool baked = kind == PolyteSceneMeshKind::Baked;
     const bool displaced = baked || kind == PolyteSceneMeshKind::Displaced;
@@ -13430,12 +13447,19 @@ bool MakePolyteSceneMesh(graphics::Device& device, render::RenderHandleTable& ha
         !out.polyte.Build(baked       ? pushed
                           : displaced ? coarse
                                       : shape,
-                          explicitTangents) ||
-        !vertices.TryResize(shape.VertexCount())) {
+                          explicitTangents)) {
         return false;
     }
 
+    if (baked && ordinary == PolyteScenePushed::Baked) {
+        shape = Move(pushed);
+    }
+
     const uint32 count = shape.VertexCount();
+    if (!vertices.TryResize(count)) {
+        return false;
+    }
+
     for (uint32 index = 0; index < count; ++index) {
         PolyteSceneVertex& vertex = vertices[index];
         const Vec3& tangent = shape.tangents[index];
@@ -14106,7 +14130,18 @@ void RunPolyteScene(graphics::Device& device, Allocator& allocator,
                                                   PolyteSceneMesh(allocator)};
     bool built = true;
     for (uint32 index = 0; built && index < PolyteSceneObjects; ++index) {
-        built = MakePolyteSceneMesh(device, handles, allocator, index == 0, kind, meshes[index]);
+        built = MakePolyteSceneMesh(device, handles, allocator, index == 0, kind,
+                                    PolyteScenePushed::Formula, meshes[index]);
+    }
+
+    // 면마다 다른 화면 미분은 삼각형이 같은 메시와만 견줄 수 있다. 구운 변위의 Polyte는 빌드할 때
+    // 나눈 삼각형을 그리므로 그 메시를 하나 더 만든다.
+    const bool isBaked = kind == PolyteSceneMeshKind::Baked;
+    PolyteSceneMesh sameTriangles[PolyteSceneObjects] = {PolyteSceneMesh(allocator),
+                                                         PolyteSceneMesh(allocator)};
+    for (uint32 index = 0; built && isBaked && index < PolyteSceneObjects; ++index) {
+        built = MakePolyteSceneMesh(device, handles, allocator, index == 0, kind,
+                                    PolyteScenePushed::Baked, sameTriangles[index]);
     }
 
     Check(built, "the scene PY meshes are built");
@@ -14122,12 +14157,21 @@ void RunPolyteScene(graphics::Device& device, Allocator& allocator,
         PolyteSceneImages ordinary(allocator);
         PolyteSceneImages polyte(allocator);
         bool skipped = false;
-        const bool drawn =
+        bool drawn =
             DrawPolyteScene(device, allocator, handles, engineShaders, projectShaders, slots,
                             content, meshes, run, false, true, removals, ordinary, skipped) &&
             (skipped ||
              DrawPolyteScene(device, allocator, handles, engineShaders, projectShaders, slots,
                              content, meshes, run, true, true, removals, polyte, skipped));
+        // 광원이 없는 그림의 장면 색이 화면 미분이다.
+        if (drawn && !skipped && isBaked && run.scene == PolyteSceneCase::Still) {
+            PolyteSceneImages same(allocator);
+            drawn =
+                DrawPolyteScene(device, allocator, handles, engineShaders, projectShaders, slots,
+                                content, sameTriangles, run, false, true, removals, same, skipped);
+            ordinary.sceneColor = Move(same.sceneColor);
+        }
+
         if (skipped) {
             printf("    scene PY: skipped %s, the device cannot draw it\n", run.name);
         } else if (drawn) {
@@ -14163,8 +14207,11 @@ void RunPolyteScene(graphics::Device& device, Allocator& allocator,
         }
     }
 
-    for (const PolyteSceneMesh& mesh : meshes) {
-        const render::RenderHandle buffers[] = {mesh.vertices, mesh.indices};
+    for (uint32 index = 0; index < PolyteSceneObjects; ++index) {
+        const PolyteSceneMesh& mesh = meshes[index];
+        const PolyteSceneMesh& same = sameTriangles[index];
+        const render::RenderHandle buffers[] = {mesh.vertices, mesh.indices, same.vertices,
+                                                same.indices};
         for (const render::RenderHandle handle : buffers) {
             if (!handle.IsNull()) {
                 RetireHandle(device, handles, handle, removals);

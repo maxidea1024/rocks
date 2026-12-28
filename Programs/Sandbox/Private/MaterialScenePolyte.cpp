@@ -130,9 +130,10 @@ constexpr double MinShadowRatio = 0.05;
 // 변위를 끄면 이보다 많은 픽셀의 법선이 크게 달라야 한다. 대조가 허용하는 OutlierRatio보다 크다.
 constexpr double MinDisplacedRatio = 0.05;
 static_assert(MinDisplacedRatio > OutlierRatio, "a flat image fails the comparison");
-// 변위 그림에서 작은 삼각형의 변 길이(픽셀)다. 그림자 지도는 더 성기게 나눈다.
+// 변위 그림에서 작은 삼각형의 변 길이(픽셀)다. 그림자 지도에서는 구가 화면보다 훨씬 커서 더 성기게
+// 나눈다: 견줄 메시보다는 잘고, 삼각형 수는 기본 목록에 든다.
 constexpr float DisplacedPixels = 1.0f;
-constexpr float DisplacedShadowPixels = 2.0f;
+constexpr float DisplacedShadowPixels = 8.0f;
 
 struct ValueSum {
     double total = 0.0;
