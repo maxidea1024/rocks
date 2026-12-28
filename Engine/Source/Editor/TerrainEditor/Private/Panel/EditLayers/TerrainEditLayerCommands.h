@@ -118,8 +118,10 @@ public:
     // 지형 terrainGuid의 edit layer from에 있는 brush를 layer로 옮길 수 있는지다: 이 지형이고, 다른
     // layer고, 그 종류가 brush를 받고, 잠기지 않았다.
     bool CanTakeBrush(const Guid& terrainGuid, const Guid& from, const Guid& layer) const noexcept;
-    // brush를 layer의 끝에 붙이고 그 layer를 고른다. 붙지 않은 brush도 받는다.
+    // 다른 layer의 brush를 layer의 끝으로 옮기고 그 layer를 고른다.
     void TakeBrush(ObjectHandle brush, const Guid& layer) noexcept;
+    // 붙지 않은 brush를 layer의 끝에 붙이고 그 layer를 고른다.
+    void AssignBrush(ObjectHandle brush, const Guid& layer) noexcept;
 
     // --- 이름
 

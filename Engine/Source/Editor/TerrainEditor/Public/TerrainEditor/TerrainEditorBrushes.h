@@ -114,11 +114,14 @@ public:
     // 도는 단이 있거나 곧 돌릴 단이 있는지다.
     bool IsBusy() const noexcept;
 
-    // 단의 지금 상태다. 지형의 상태를 읽지 못했으면 Failed고 Failures에는 없다.
+    // 단의 지금 상태다. 지형의 상태를 읽지 못했으면 어느 layer든 Failed고 Failures에는 없다.
     TerrainBrushStageStatus StatusOf(const Guid& terrainGuid, const Guid& layer) const noexcept;
 
-    // StatusOf나 Failures의 답이 바뀔 때마다 오른다. 화면이 다시 읽을 때를 안다. Check와 Advance를
-    // 부른 뒤에 본다.
+    // 지형의 brush를 읽지 못한 까닭이다. 읽었거나 아직 보지 않았으면 None이다.
+    ErrorCode TerrainError(const Guid& terrainGuid) const noexcept;
+
+    // StatusOf, TerrainError나 Failures의 답이 바뀔 때마다 오른다. 화면이 다시 읽을 때를 안다.
+    // Check와 Advance를 부른 뒤에 본다.
     uint64 StatusSerial() const noexcept {
         return statusSerial_;
     }
@@ -128,12 +131,18 @@ public:
         return run_.phase != Phase::Idle ? run_.startedAt : 0;
     }
 
+    // 도는 단이 now(platform::MonotonicNanoseconds)까지 1초 넘게 걸리는지다. 화면이 알릴 때를
+    // 정한다. 처음 쓰는 머티리얼의 셰이더를 컴파일하면 이렇다.
+    bool IsRunSlow(uint64 now) const noexcept;
+
     // 지금 실패한 채인 단이다. 다시 그리는 동안에도 남고, 성공하거나 다시 해 보라고 하면 없어진다.
     Span<const TerrainBrushFailure> Failures() const noexcept {
         return failures_.View();
     }
 
 private:
+    static constexpr uint64 SlowRunNanoseconds = 1'000'000'000;
+
     // 단을 돌리지 않고 미루는 까닭이다.
     enum class Hold : uint8 {
         None,
@@ -189,6 +198,8 @@ private:
         uint64 failureBrushes = 0;
         // 달라진 것이 없어도 다시 읽는다.
         bool retriesFailure = false;
+        // StatusSerial이 마지막으로 센, 읽지 못한 상태다.
+        bool showsFailure = false;
     };
 
     // brush에 Initialize를 부른 영역과, 그린 결과에 든 RequestUpdate의 횟수다.
@@ -299,6 +310,8 @@ private:
     // 상태가 바뀐 단이 있으면 StatusSerial을 올린다.
     void NoteStatus() noexcept;
     void SetPending(bool isPending) noexcept;
+    // 할 일이 생겼으면 화면이 가만히 있어도 편집 World가 프레임을 잇게 한다.
+    void WakeForRequest() noexcept;
     void TickBrush(ObjectHandle object, double seconds) noexcept;
 
     World& world_;

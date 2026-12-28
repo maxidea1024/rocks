@@ -394,6 +394,8 @@ void TerrainEditorBrushes::RequestAll() noexcept {
             stage.isRequested = true;
         }
     }
+
+    WakeForRequest();
 }
 
 void TerrainEditorBrushes::RequestStage(const Guid& terrainGuid, const Guid& layer) noexcept {
@@ -409,6 +411,20 @@ void TerrainEditorBrushes::RequestStage(const Guid& terrainGuid, const Guid& lay
         stage->isRequested = true;
         ClearFailure(terrainGuid, layer);
         NoteStatus();
+    }
+
+    WakeForRequest();
+}
+
+void TerrainEditorBrushes::WakeForRequest() noexcept {
+    bool isRetrying = false;
+    for (const Member& member : members_) {
+        isRetrying = isRetrying || member.retriesFailure;
+    }
+
+    // 다음 Advance가 다시 정한다.
+    if (isRetrying || IsBusy()) {
+        SetPending(true);
     }
 }
 
@@ -433,6 +449,10 @@ TerrainBrushStageStatus TerrainEditorBrushes::StageStatus(const Member& member,
 TerrainBrushStageStatus TerrainEditorBrushes::StatusOf(const Guid& terrainGuid,
                                                        const Guid& layer) const noexcept {
     if (const Member* const member = FindMember(terrainGuid)) {
+        if (member->failure != ErrorCode::None) {
+            return TerrainBrushStageStatus::Failed;
+        }
+
         for (const Stage& stage : member->stages) {
             if (stage.layer == layer) {
                 return StageStatus(*member, stage);
@@ -443,9 +463,22 @@ TerrainBrushStageStatus TerrainEditorBrushes::StatusOf(const Guid& terrainGuid,
     return TerrainBrushStageStatus::Current;
 }
 
+ErrorCode TerrainEditorBrushes::TerrainError(const Guid& terrainGuid) const noexcept {
+    const Member* const member = FindMember(terrainGuid);
+    return member != nullptr ? member->failure : ErrorCode::None;
+}
+
+bool TerrainEditorBrushes::IsRunSlow(uint64 now) const noexcept {
+    const uint64 startedAt = RunStartedAt();
+    return startedAt != 0 && now > startedAt && now - startedAt > SlowRunNanoseconds;
+}
+
 void TerrainEditorBrushes::NoteStatus() noexcept {
     bool isChanged = false;
     for (Member& member : members_) {
+        const bool isUnread = member.failure != ErrorCode::None;
+        isChanged = isChanged || isUnread != member.showsFailure;
+        member.showsFailure = isUnread;
         for (Stage& stage : member.stages) {
             const TerrainBrushStageStatus now = StageStatus(member, stage);
             isChanged = isChanged || now != stage.shown;

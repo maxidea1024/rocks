@@ -581,8 +581,8 @@ TerrainPanelLayout::Shape TerrainPanelLayout::CurrentShape() const noexcept {
     Shape shape{.tool = mode_->Tool(), .showsEditLayers = mode_->ShowsEditLayers()};
     const bool isTransfer = shape.tool == TerrainToolKind::ImportExport;
     if (shape.tool != TerrainToolKind::New && !isTransfer) {
-        shape.blocksScriptBrush =
-            shape.tool == TerrainToolKind::ScriptBrush && mode_->Block() != TerrainEditBlock::None;
+        const TerrainEditBlock block =
+            shape.tool == TerrainToolKind::ScriptBrush ? mode_->Block() : TerrainEditBlock::None;
         shape.showsMask = IsTerrainMaskTool(shape.tool) ||
                           (ShowsTerrainRegionMask(shape.tool) && mode_->HasSelectedRegion());
         shape.hasHoleless =
@@ -592,6 +592,10 @@ TerrainPanelLayout::Shape TerrainPanelLayout::CurrentShape() const noexcept {
             shape.tool == TerrainToolKind::Visibility || TerrainPaintToolOf(shape.tool);
         bool limitsLayers = false;
         Read([&](const TerrainToolSettings& settings) noexcept {
+            // layer 때문에 놓을 수 없어도 고른 클래스는 비울 수 있어야 한다. 비우지 못하면 지형을
+            // 누를 때마다 까닭만 나온다.
+            shape.blocksScriptBrush = block != TerrainEditBlock::None &&
+                                      (settings.scriptBrush.IsNull() || !IsTerrainToolBlock(block));
             shape.isWorldPattern =
                 shape.brush == TerrainBrushKind::Pattern && settings.brushImage.usesWorldSpace;
             limitsLayers = isRestricted &&

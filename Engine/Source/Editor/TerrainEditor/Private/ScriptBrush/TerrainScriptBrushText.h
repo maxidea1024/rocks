@@ -25,6 +25,8 @@ Text TerrainScriptBrushStateText(TerrainScriptBrushState state,
 Text TerrainScriptBrushFailedText(StringView brush, TerrainBrushFailureReason reason) noexcept;
 // 단 count개가 실패했거나, 실패한 brush를 모른다.
 Text TerrainScriptBrushesFailedText(usize count) noexcept;
+// 지형의 brush를 읽지 못해 갱신하지 않는다.
+Text TerrainScriptBrushesUnreadText() noexcept;
 // 다시 그리는 데 오래 걸린다.
 Text TerrainScriptBrushesUpdatingText() noexcept;
 // count개의 brush가 edit layer에 붙지 않았다.

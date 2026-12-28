@@ -37,13 +37,6 @@
 
 namespace rocks {
 
-namespace {
-
-// 단 하나가 이만큼 걸리면 알린다. 처음 쓰는 머티리얼의 셰이더를 컴파일할 때다.
-constexpr uint64 ScriptBrushSlowNanoseconds = 1'000'000'000;
-
-} // namespace
-
 Result<void> TerrainEditMode::MakeScriptBrushes() noexcept {
     auto brushes = UniquePtr<TerrainScriptBrushEditing>::TryMake(
         allocator_, *target_, levelDocument_->Selection(), MakeRunnerCalls());
@@ -180,13 +173,8 @@ void TerrainEditMode::SetClock(Clock clock) noexcept {
 
 bool TerrainEditMode::IsScriptBrushSlow() const noexcept {
     TerrainEditorMerge* const merge = target_ ? target_->Merge() : nullptr;
-    const uint64 startedAt = merge != nullptr ? merge->Brushes().RunStartedAt() : 0;
-    if (startedAt == 0) {
-        return false;
-    }
-
-    const uint64 now = clock_ != nullptr ? clock_() : platform::MonotonicNanoseconds();
-    return now > startedAt && now - startedAt > ScriptBrushSlowNanoseconds;
+    return merge != nullptr && merge->Brushes().IsRunSlow(
+                                   clock_ != nullptr ? clock_() : platform::MonotonicNanoseconds());
 }
 
 bool TerrainEditMode::HasChangedScriptBrushes() const noexcept {
@@ -207,6 +195,10 @@ Optional<TerrainEditNotice> TerrainEditMode::ScriptBrushNotice() const noexcept 
     TerrainEditorMerge* const merge = target_->Merge();
     if (merge == nullptr) {
         return {};
+    }
+
+    if (merge->Brushes().TerrainError(target_->TerrainGuid()) != ErrorCode::None) {
+        return Notice{.kind = ui::NoticeKind::Error, .message = TerrainScriptBrushesUnreadText()};
     }
 
     const Span<const TerrainBrushFailure> failures = merge->Brushes().Failures();

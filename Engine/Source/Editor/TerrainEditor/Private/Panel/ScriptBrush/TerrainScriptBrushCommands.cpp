@@ -45,15 +45,15 @@ void TerrainScriptBrushCommands::Select(ObjectHandle brush) noexcept {
 }
 
 void TerrainScriptBrushCommands::ToggleVisible(ObjectHandle brush) noexcept {
-    if (const TerrainScriptBrushEntry* const entry = Find(brush)) {
-        (void)mode_->ScriptBrushes().SetVisible(brush, !entry->isVisible);
+    if (mode_ != nullptr) {
+        (void)mode_->ScriptBrushes().ToggleVisible(brush);
     }
 }
 
 void TerrainScriptBrushCommands::ToggleAffects(ObjectHandle brush,
                                                TerrainBrushTarget target) noexcept {
-    if (const TerrainScriptBrushEntry* const entry = Find(brush)) {
-        (void)mode_->ScriptBrushes().SetAffects(brush, target, !entry->Affects(target));
+    if (mode_ != nullptr) {
+        (void)mode_->ScriptBrushes().ToggleAffects(brush, target);
     }
 }
 

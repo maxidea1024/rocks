@@ -186,7 +186,8 @@ private:
         bool hasRegionGrid = false;
         // Splines 도구인데 지형에 spline layer가 없다. 만드는 단추가 보인다.
         bool lacksSplineLayer = false;
-        // Script Brush 도구인데 brush를 놓을 수 없다. 클래스 칸이 꺼진다.
+        // Script Brush 도구인데 brush를 놓을 수 없다. 클래스 칸이 꺼진다. 고른 클래스가 있으면 비울
+        // 수 있게 켜 둔다(레벨을 고칠 수 없을 때는 끈다).
         bool blocksScriptBrush = false;
 
         friend bool operator==(const Shape&, const Shape&) noexcept = default;

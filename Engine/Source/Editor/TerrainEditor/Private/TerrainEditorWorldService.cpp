@@ -459,9 +459,24 @@ void TerrainEditorWorldService::Ticked(void* context, World& world) noexcept {
     const bool isViewChanged = entry.display->ViewMode() != before;
     entry.display->Update();
     self.TickGrass(world, entry);
+    const bool isBrushChanged = TakeBrushStatus(entry);
     if (isViewChanged) {
         (void)self.onViewModeChanged_.ExecuteIfBound();
     }
+
+    if (isBrushChanged) {
+        (void)self.onBrushStatusChanged_.ExecuteIfBound();
+    }
+}
+
+bool TerrainEditorWorldService::TakeBrushStatus(Entry& entry) noexcept {
+    const TerrainEditorBrushes& brushes = entry.merge->Brushes();
+    const uint64 status = brushes.StatusSerial();
+    const bool isSlow = brushes.IsRunSlow(platform::MonotonicNanoseconds());
+    const bool isChanged = status != entry.brushStatus || isSlow != entry.isBrushSlow;
+    entry.brushStatus = status;
+    entry.isBrushSlow = isSlow;
+    return isChanged;
 }
 
 void TerrainEditorWorldService::Suspended(void* context, World& world) noexcept {

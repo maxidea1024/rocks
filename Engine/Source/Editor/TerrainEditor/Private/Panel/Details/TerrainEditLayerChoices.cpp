@@ -43,12 +43,13 @@ Result<void> ListScriptBrushLayers(World& world, ObjectHandle terrain,
                     isAccepting = layer.SupportsScriptBrushes();
                     entry = {.guid = layer.guid, .name = layer.name};
                 });
-            if (read && isAccepting) {
-                read = out.TryPushBack(entry);
+            // 읽지 못한 layer는 빼고 나머지를 고를 수 있게 한다(패치의 목록과 같다).
+            if (!read || !isAccepting) {
+                continue;
             }
 
-            if (!read) {
-                return read;
+            if (auto added = out.TryPushBack(entry); !added) {
+                return added;
             }
         }
 

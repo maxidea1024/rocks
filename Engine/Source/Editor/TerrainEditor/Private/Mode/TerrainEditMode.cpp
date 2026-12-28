@@ -615,6 +615,7 @@ void TerrainEditMode::ChangeTool(TerrainToolKind kind) noexcept {
     newNotice_ = {};
     resizeFailed_ = false;
     newLayers_->ForgetNotice();
+    ForgetEditNotices();
     const Optional<TerrainToolPreferences::Values> values =
         UsesBrush() ? ReadValues() : Optional<TerrainToolPreferences::Values>();
     ShowToolDisplay(values ? &*values : nullptr);
@@ -747,6 +748,7 @@ bool TerrainEditMode::SetTerrain(const Guid& terrainGuid) noexcept {
 
     FinishPress();
     ClearBrush();
+    ForgetEditNotices();
     ChangeTarget(terrainGuid);
     ShowPicked(false);
     RefreshBrush();

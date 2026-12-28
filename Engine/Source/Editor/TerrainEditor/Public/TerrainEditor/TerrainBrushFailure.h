@@ -26,6 +26,9 @@ enum class TerrainBrushFailureReason : uint8 {
     Value,
     // 결과를 넣지 못했다.
     Store,
+    // 지형의 brush를 읽지 못했다. 단 하나의 실패가 아니라 Failures에는 없다
+    // (TerrainEditorBrushes::TerrainError).
+    State,
 };
 
 // 단 하나의 실패다(TerrainEditorBrushes::Failures).
@@ -53,6 +56,8 @@ constexpr StringView TerrainBrushFailureText(TerrainBrushFailureReason reason) n
         return "it wrote a height that is not a finite number";
     case TerrainBrushFailureReason::Store:
         return "its result could not be stored";
+    case TerrainBrushFailureReason::State:
+        return "the script brushes of the terrain could not be read";
     }
 
     return "it failed";

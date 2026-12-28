@@ -151,6 +151,11 @@ Result<void> TerrainScriptBrushList::ReadState(TerrainScriptBrushEntry& entry) c
                          : TerrainBrushStageStatus::Current;
     if (status == TerrainBrushStageStatus::Failed) {
         entry.state = TerrainScriptBrushState::Failed;
+        if (merge->Brushes().TerrainError(target_.TerrainGuid()) != ErrorCode::None) {
+            entry.reason = TerrainBrushFailureReason::State;
+            return Result<void>::Success();
+        }
+
         for (const TerrainBrushFailure& failure : merge->Brushes().Failures()) {
             if (failure.terrainGuid != target_.TerrainGuid() || failure.layer != layer_) {
                 continue;

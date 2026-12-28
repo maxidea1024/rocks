@@ -961,12 +961,15 @@ private:
     bool SelectsOnlyScriptBrushes() const noexcept;
     // 레벨 선택에서 brush를 뺀다(UE ExitTool).
     void ReleaseScriptBrushes() noexcept;
-    // 단 하나가 ScriptBrushSlowNanoseconds 넘게 돌고 있는지다.
+    // 단 하나가 오래 돌고 있는지다(TerrainEditorBrushes::IsRunSlow).
     bool IsScriptBrushSlow() const noexcept;
     // 패널에 알린 뒤에 brush의 상태가 바뀌었는지다.
     bool HasChangedScriptBrushes() const noexcept;
     // 지금 상태를 알린 것으로 적고 패널을 다시 읽게 한다.
     void NoteScriptBrushes() noexcept;
+    // edit layer, 칠 layer, 스크립트 brush의 명령을 하지 못한 까닭을 지운다. 대상이나 도구가
+    // 바뀌면 부른다.
+    void ForgetEditNotices() noexcept;
 
     // Mirror를 적용할 수 없는 까닭이다.
     TerrainEditBlock MirrorBlock() const noexcept;

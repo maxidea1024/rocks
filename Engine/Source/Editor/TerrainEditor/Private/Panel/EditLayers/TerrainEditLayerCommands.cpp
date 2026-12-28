@@ -154,6 +154,8 @@ void TerrainEditLayerCommands::ToggleVisible(const Guid& layer) noexcept {
 void TerrainEditLayerCommands::ToggleLocked(const Guid& layer) noexcept {
     if (const TerrainEditLayerEntry* entry = Find(layer)) {
         (void)mode_->EditLayers().SetLocked(layer, !entry->isLocked);
+        // 잠겨서 하지 못했다는 알림이 푼 뒤에 남지 않게 한다.
+        mode_->ScriptBrushes().ForgetNotice();
     }
 }
 
@@ -307,6 +309,12 @@ bool TerrainEditLayerCommands::CanTakeBrush(const Guid& terrainGuid, const Guid&
 void TerrainEditLayerCommands::TakeBrush(ObjectHandle brush, const Guid& layer) noexcept {
     if (mode_ != nullptr) {
         (void)mode_->ScriptBrushes().MoveToLayer(brush, layer);
+    }
+}
+
+void TerrainEditLayerCommands::AssignBrush(ObjectHandle brush, const Guid& layer) noexcept {
+    if (mode_ != nullptr) {
+        (void)mode_->ScriptBrushes().Assign(brush, layer);
     }
 }
 

@@ -56,8 +56,8 @@ public:
     // null이다. 만든 brush가 아무것도 바꾸지 않으면 되돌리고 알린다.
     ObjectHandle Place(TypeId type, const Vec3d& location) noexcept;
 
-    // brush를 고른 edit layer의 맨 뒤에 붙인다. 붙지 않은 brush에 쓴다.
-    bool Assign(ObjectHandle brush) noexcept;
+    // 붙지 않은 brush를 layer의 맨 뒤에 붙이고 그 layer를 고른다.
+    bool Assign(ObjectHandle brush, const Guid& layer) noexcept;
     // brush를 layer의 맨 뒤로 옮기고 그 layer를 고른다.
     bool MoveToLayer(ObjectHandle brush, const Guid& layer) noexcept;
     // brush를 그 layer의 index번째로 옮긴다(빼고 다시 넣는다).
@@ -67,7 +67,10 @@ public:
 
     bool SetVisible(ObjectHandle brush, bool isVisible) noexcept;
     bool SetAffects(ObjectHandle brush, TerrainBrushTarget target, bool affects) noexcept;
-    // 고른 edit layer에서 brush만 보이게 한다.
+    // 위의 둘을 brush의 지금 값과 반대로 부른다.
+    bool ToggleVisible(ObjectHandle brush) noexcept;
+    bool ToggleAffects(ObjectHandle brush, TerrainBrushTarget target) noexcept;
+    // brush가 있는 edit layer에서 brush만 보이게 한다.
     bool ShowOnly(ObjectHandle brush) noexcept;
 
     // brush가 있는 layer를 다시 그리게 한다. 실패해 멈춘 것도 다시 한다. 저장할 것이 없어 undo에

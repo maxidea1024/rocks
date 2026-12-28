@@ -3,12 +3,16 @@
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
+#include <Core/Delegate.h>
 #include <Core/Function.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <EditorViewport/Modes/EditorModeBlock.h>
 #include <Terrain/EditLayers/TerrainSplineLayer.generated.h>
+#include <Terrain/World/TerrainWorldSubsystem.h>
 #include <TerrainEditor/TerrainBrushFailure.h>
+#include <TerrainEditor/TerrainBrushStageStatus.h>
+#include <TerrainEditor/TerrainEditorWorldService.h>
 #include <TestSupport/Test.h>
 #include <ToolElements/Controls/NoticeBox.h>
 #include <UiFramework/Controls/NoticeKind.h>
@@ -220,7 +224,7 @@ TEST(TerrainScriptBrushMode_Notices) {
     MemoryBrushRenderer renderer;
     TerrainEditorBrushes& brushes = scene.Merge().Brushes();
     brushes.SetRenderer(&renderer);
-    REQUIRE(scene.Brushes().Assign(loose) && scene.Settle());
+    REQUIRE(scene.Brushes().Assign(loose, mode.EditLayer()) && scene.Settle());
     for (int32 frame = 0; frame < 8 && brushes.RunStartedAt() == 0; ++frame) {
         scene.Merge().Tick();
     }
@@ -276,6 +280,54 @@ TEST(TerrainScriptBrushMode_Notices) {
     scene.block = {};
     brushes.SetRenderer(nullptr);
     mode.SetClock(nullptr);
+}
+
+// 레벨이 그대로인 채 상태만 바뀌어도 서비스가 알린다. viewport에 입력이 없어도 패널이 따른다.
+TEST(TerrainScriptBrushMode_StatusReachesThePanel) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ScriptBrushTypes types(env);
+    ScriptBrushScene scene(env);
+    REQUIRE(scene.StartBrushes(env, types));
+    MemoryBrushRenderer renderer;
+    TerrainEditorBrushes& brushes = scene.Merge().Brushes();
+    brushes.SetRenderer(&renderer);
+    const ObjectHandle brush = scene.Place();
+    int32 notices = 0;
+    auto& setup = scene.tools.setup;
+    setup.service.SetOnBrushStatusChanged(
+        Delegate<void()>::CreateLambda([&notices]() noexcept { ++notices; }));
+    const auto finish = [&]() noexcept {
+        for (int32 frame = 0; frame < 64; ++frame) {
+            renderer.Complete();
+            setup.services.Tick();
+            if (!brushes.IsBusy() && !scene.Merge().HasNewRequests()) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+    REQUIRE(finish());
+    CHECK(notices > 0);
+    setup.services.Tick();
+    const int32 settled = notices;
+    setup.services.Tick();
+    CHECK(notices == settled);
+
+    // 같은 결과를 다시 그린다. 시작과 끝을 모두 알리고 레벨은 그대로다.
+    const usize undo = scene.Undos();
+    scene.Brushes().Update(brush);
+    CHECK(scene.GetWorld().GetSubsystem<TerrainWorldSubsystem>()->WantsEditorFrame());
+    setup.services.Tick();
+    CHECK(notices > settled);
+    CHECK(brushes.StatusOf(scene.Mode()->TerrainGuid(), scene.Mode()->EditLayer()) ==
+          TerrainBrushStageStatus::Updating);
+    const int32 started = notices;
+    REQUIRE(finish());
+    CHECK(notices > started && scene.Undos() == undo);
+    setup.service.SetOnBrushStatusChanged({});
+    brushes.SetRenderer(nullptr);
 }
 
 } // namespace rocks::test::terrain_editor::script_brush_mode_tests_file

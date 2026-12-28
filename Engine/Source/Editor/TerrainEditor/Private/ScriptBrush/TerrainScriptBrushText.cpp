@@ -23,6 +23,8 @@ constexpr TextLiteral BrushReasonValue =
     Loc("TerrainEditor.ScriptBrush.Reason.Value", "it wrote a height that is not a finite number");
 constexpr TextLiteral BrushReasonStore =
     Loc("TerrainEditor.ScriptBrush.Reason.Store", "its result could not be stored");
+constexpr TextLiteral BrushReasonState = Loc("TerrainEditor.ScriptBrush.Reason.State",
+                                             "the script brushes of the terrain could not be read");
 
 constexpr TextLiteral BrushStateUpdating =
     Loc("TerrainEditor.ScriptBrush.State.Updating", "Updating the terrain.");
@@ -51,6 +53,10 @@ constexpr TextLiteral BrushNoticeFailedMany =
     Loc("TerrainEditor.ScriptBrush.FailedMany",
         "The script brushes of {Count} edit layers could not be applied. Their last good results "
         "stay in the terrain. The Output Log has the details.");
+constexpr TextLiteral BrushNoticeUnread =
+    Loc("TerrainEditor.ScriptBrush.Unread",
+        "The script brushes of this terrain could not be read. Their last good results stay in the "
+        "terrain. The Output Log has the details.");
 constexpr TextLiteral BrushNoticeUpdating =
     Loc("TerrainEditor.ScriptBrush.Updating", "Updating script brushes...");
 constexpr TextLiteral BrushNoticeUnassignedOne =
@@ -93,10 +99,12 @@ Text TerrainScriptBrushReasonText(TerrainBrushFailureReason reason) noexcept {
     case TerrainBrushFailureReason::Value:
         return Text(BrushReasonValue);
     case TerrainBrushFailureReason::Store:
+        return Text(BrushReasonStore);
+    case TerrainBrushFailureReason::State:
         break;
     }
 
-    return Text(BrushReasonStore);
+    return Text(BrushReasonState);
 }
 
 Text TerrainScriptBrushStateText(TerrainScriptBrushState state,
@@ -127,6 +135,10 @@ Text TerrainScriptBrushFailedText(StringView brush, TerrainBrushFailureReason re
 Text TerrainScriptBrushesFailedText(usize count) noexcept {
     return count == 1 ? Text(BrushNoticeFailedOne)
                       : BrushNoticeFailedMany.Format({{"Count", static_cast<uint64>(count)}});
+}
+
+Text TerrainScriptBrushesUnreadText() noexcept {
+    return Text(BrushNoticeUnread);
 }
 
 Text TerrainScriptBrushesUpdatingText() noexcept {

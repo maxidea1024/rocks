@@ -194,8 +194,8 @@ void TerrainScriptBrushEditing::NameBrush(ObjectHandle brush, TypeId type) noexc
     }
 }
 
-bool TerrainScriptBrushEditing::Assign(ObjectHandle brush) noexcept {
-    return BindTo(BrushAssignTitle, brush, target_.EditLayer());
+bool TerrainScriptBrushEditing::Assign(ObjectHandle brush, const Guid& layer) noexcept {
+    return BindTo(BrushAssignTitle, brush, layer);
 }
 
 bool TerrainScriptBrushEditing::MoveToLayer(ObjectHandle brush, const Guid& layer) noexcept {
@@ -287,6 +287,31 @@ bool TerrainScriptBrushEditing::SetAffects(ObjectHandle brush, TerrainBrushTarge
     return Write(BrushHolesTitle, brush, change);
 }
 
+bool TerrainScriptBrushEditing::ToggleVisible(ObjectHandle brush) noexcept {
+    // 사라진 brush는 쓰기가 실패로 알린다.
+    const auto now = target_.GetWorld().With<TerrainBrush>(
+        brush, [](TerrainBrush& value) noexcept { return value.IsBrushVisible(); });
+    return SetVisible(brush, now && !now.Value());
+}
+
+bool TerrainScriptBrushEditing::ToggleAffects(ObjectHandle brush,
+                                              TerrainBrushTarget target) noexcept {
+    const auto now =
+        target_.GetWorld().With<TerrainBrush>(brush, [target](TerrainBrush& value) noexcept {
+            switch (target) {
+            case TerrainBrushTarget::Height:
+                return value.AffectsHeight();
+            case TerrainBrushTarget::Weight:
+                return value.AffectsWeights();
+            case TerrainBrushTarget::Visibility:
+                break;
+            }
+
+            return value.AffectsVisibility();
+        });
+    return SetAffects(brush, target, now && !now.Value());
+}
+
 bool TerrainScriptBrushEditing::Write(StringView title, ObjectHandle brush,
                                       const TerrainScriptBrushChange& change) noexcept {
     if (!runner_.Begin()) {
@@ -307,7 +332,12 @@ bool TerrainScriptBrushEditing::ShowOnly(ObjectHandle brush) noexcept {
     const auto show = [&](TerrainChangeSink&) noexcept -> Result<void> {
         World& world = target_.GetWorld();
         Array<ObjectHandle> brushes(TerrainAllocator());
-        auto done = TerrainScriptBrushOrder::List(world, Owner(), target_.EditLayer(), brushes);
+        // 메뉴가 열린 동안 고른 layer가 바뀌었을 수 있다.
+        auto done = TerrainScriptBrushOrder::List(world, Owner(), LayerOf(brush), brushes);
+        if (done && !brushes.Contains(brush)) {
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
         for (usize index = 0; done && index < brushes.Size(); ++index) {
             TerrainScriptBrushChange change;
             change.isVisible = brushes[index] == brush;

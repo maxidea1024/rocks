@@ -228,7 +228,7 @@ class RaiseBrush : TerrainBrush {
 - 클래스를 고르고 지형을 왼쪽으로 누르면 그 자리에 Actor를 만든다. 지형의 주인과 같은 레벨이고, 회전은 0, 이름은 "<지형>_<클래스>"다. 그 brush를 고르고 클래스 칸을 비운다. undo 하나다.
 - 클래스가 비었거나 누른 곳에 지형이 없으면 누름은 보통의 선택이다. 그래서 놓은 brush를 눌러 고를 수 있다. 클래스를 고른 동안은 모드가 누름을 gizmo보다 먼저 받는다. gizmo 위를 눌러도 새 brush를 놓는다.
 - `ReceivePlaced`를 부른 뒤에도 바꾸는 종류가 없으면 만든 것을 되돌리고 까닭을 보인다.
-- 고른 layer가 brush를 받지 않거나 잠겼으면 칸을 끄고 까닭을 보인다. 레벨을 고칠 수 없을 때도 같다. 패널에서 이 칸의 묶음은 "Script Brush"다.
+- 고른 layer가 brush를 받지 않거나, 잠겼거나, 숨었으면 칸을 끄고 까닭을 보인다(UE `CanEditLayer`). 고른 클래스가 있으면 비울 수 있게 켜 둔다. 레벨을 고칠 수 없을 때는 늘 끈다. 패널에서 이 칸의 묶음은 "Script Brush"다.
 - brush만 골랐을 때 레벨의 이동 gizmo를 쓴다. 지형이 함께 선택되어 있으면 쓰지 않는다. 이 도구에서 Delete 같은 편집 명령은 레벨 편집기의 것이다.
 - brush는 Mirror와 Splines를 뺀 모든 도구에서 고를 수 있다. 도구를 나가면 brush의 선택을 푼다.
 
@@ -249,7 +249,9 @@ class RaiseBrush : TerrainBrush {
 - Duplicate는 Actor를 통째로 복제한다(하위 객체 포함). 편집기의 Actor 복제 기능 위에 만든다.
 - edit layer 목록의 메뉴에는 Brushes 묶음이 있다. Assign Existing Brush의 하위 메뉴에 같은 레벨의 붙지 않은 brush가 나온다. 붙은 곳의 지형이나 layer가 사라진 brush도 든다. 붙일 것이 없거나 layer가 받지 않으면 꺼진 "None" 하나고 툴팁이 까닭이다.
 
-잠긴 layer에서는 놓기, 붙이기, 차례 바꾸기, 떼기를 거절하고 까닭을 보인다. 보임과 토글, Update는 된다. UE는 목록의 끌기만 막는다. Rocks는 layer가 가진 brush의 목록을 바꾸는 조작을 모두 막는다.
+잠긴 layer에서는 놓기, 붙이기, 차례 바꾸기, 떼기를 거절하고 까닭을 보인다. 보임과 토글, Update는 된다. UE는 목록의 끌기만 막는다. Rocks는 layer가 가진 brush의 목록을 바꾸는 도구와 패널의 조작을 모두 막는다. Inspector의 필드 편집은 막지 않는다.
+
+토글은 목록의 값이 아니라 brush의 지금 값을 뒤집는다. Show Only는 고른 layer가 아니라 그 brush의 layer에 듣는다. 하지 못한 까닭은 도구, 지형, layer를 바꾸거나 잠금을 바꾸면 없어진다.
 
 ### 18.10.3 Inspector
 
@@ -259,11 +261,12 @@ class RaiseBrush : TerrainBrush {
 
 지형 모드의 알림 자리(15.11절)에서 패치의 알림 아래에 상자 하나를 둔다. 여럿이면 앞의 것을 보인다.
 
-1. 실패한 단: 실패가 하나면 brush의 이름과 까닭, 여럿이면 수. 앞 결과가 남아 있음을 함께 알린다.
-2. 단 하나가 1초 넘게 걸림(첫 셰이더 컴파일): "Updating script brushes".
-3. 붙지 않은 brush의 수.
+1. 고른 지형의 brush를 읽지 못함(`TerrainError`). 이때 줄은 모두 실패다.
+2. 실패한 단: 실패가 하나면 brush의 이름과 까닭, 여럿이면 수. 앞 결과가 남아 있음을 함께 알린다.
+3. 단 하나가 1초 넘게 걸림(첫 셰이더 컴파일): "Updating script brushes".
+4. 붙지 않은 brush의 수.
 
-모드는 `TerrainEditorBrushes`의 상태 번호(`StatusSerial`)와 지금 시각으로 패널을 다시 읽을 때를 정한다. 시험은 시각을 준다.
+모드는 `TerrainEditorBrushes`의 상태 번호(`StatusSerial`)와 지금 시각으로 패널을 다시 읽을 때를 정한다. 시험은 시각을 준다. 상태는 레벨이나 입력이 그대로인 채 바뀌므로 `TerrainEditorWorldService`가 프레임마다 견줘 `SetOnBrushStatusChanged`의 콜백을 부르고, 모듈이 편집 모드에 갱신을 청한다.
 
 ## 18.11 만드는 것과 단계
 

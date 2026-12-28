@@ -419,6 +419,11 @@ TEST(TerrainScriptBrushPanel_ToolRows) {
     blocks("");
     REQUIRE(mode.EditLayers().SetLocked(mode.EditLayer(), true) && scene.Update());
     CHECK(!isEnabled() && scene.ShowLists());
+    // 고른 클래스가 있으면 비울 수 있다.
+    REQUIRE(scene.PickClass(ObjectTypeIdOf<TestTerrainBrush>()) && scene.Update());
+    CHECK(isEnabled());
+    REQUIRE((scene.PickClass(TypeId{}) && scene.Update()));
+    CHECK(!isEnabled() && scene.ShowLists());
     CHECK(scene.panel->BlockNotice()->GetVisibility() == ui::Visibility::Collapsed);
     REQUIRE(Part<ui::NoticeBox>(scene.header) != nullptr);
     CHECK(Part<ui::NoticeBox>(scene.header)->GetVisibility() == ui::Visibility::Visible);

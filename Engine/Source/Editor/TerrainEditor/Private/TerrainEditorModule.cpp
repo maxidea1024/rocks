@@ -273,6 +273,9 @@ private:
                               ModuleStartContext& context) noexcept {
         service_->SetOnViewModeChanged(
             Delegate<void()>::CreateLambda([&modes]() noexcept { modes.RequestUpdate(); }));
+        // 레벨이 그대로인 채 바뀌는 상태(갱신 중, 스크립트의 실패)를 패널이 보게 한다.
+        service_->SetOnBrushStatusChanged(
+            Delegate<void()>::CreateLambda([&modes]() noexcept { modes.RequestUpdate(); }));
         auto token = RegisterTerrainEditMode(modes, *service_, context.Lease());
         if (!token) {
             Log::Error(LogTerrainEditor, "The terrain edit mode could not be registered: {Error}",

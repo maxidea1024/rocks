@@ -213,7 +213,7 @@ Result<void> FillAssignMenu(ui::MenuBuilder& menu,
         menu.AddEntry(Text::FromValue(choice.label.View()),
                       {.execute = Delegate<void()>::CreateLambda(
                            [commands, layer, brush = choice.brush]() noexcept {
-                               commands->TakeBrush(brush, layer);
+                               commands->AssignBrush(brush, layer);
                            })});
     }
 

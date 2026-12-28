@@ -41,9 +41,16 @@ void TerrainEditMode::SetEditLayer(const Guid& layer) noexcept {
     }
 
     FinishPress();
+    ForgetEditNotices();
     target_->SetEditLayer(layer);
     RefreshBrush();
     modes_.RequestUpdate();
+}
+
+void TerrainEditMode::ForgetEditNotices() noexcept {
+    editLayers_->ForgetNotice();
+    layers_->ForgetNotice();
+    scriptBrushes_->ForgetNotice();
 }
 
 Result<void> TerrainEditMode::MakeEditLayers(const editor::PanelServices& services) noexcept {

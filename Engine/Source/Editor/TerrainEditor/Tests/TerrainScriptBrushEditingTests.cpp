@@ -52,6 +52,56 @@ TEST(TerrainScriptBrushEditing_UndoSteps) {
     CHECK(!brushes.Notice() && scene.HasNoLogs());
 }
 
+// 토글은 목록을 다시 읽기 전에도 지금 값을 뒤집는다. Show Only는 고른 layer가 바뀌어도 그 brush의
+// layer에 듣는다.
+TEST(TerrainScriptBrushEditing_UsesTheBrushNotTheList) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ScriptBrushTypes types(env);
+    ScriptBrushScene scene(env);
+    REQUIRE(scene.StartBrushes(env, types));
+    TerrainScriptBrushEditing& brushes = scene.Brushes();
+    const Guid base = scene.Mode()->EditLayer();
+    const ObjectHandle first = scene.Place();
+    const ObjectHandle second = scene.Place();
+    CHECK(brushes.ToggleVisible(first) && brushes.ToggleVisible(first));
+    CHECK(brushes.ToggleAffects(first, TerrainBrushTarget::Weight));
+    CHECK(scene.Entry(first).isVisible && scene.Entry(first).affectsWeights);
+    CHECK(brushes.ToggleAffects(first, TerrainBrushTarget::Weight));
+    CHECK(!scene.Entry(first).affectsWeights);
+
+    (void)scene.AddLayer();
+    const ObjectHandle upper = scene.Place();
+    CHECK(brushes.ShowOnly(second));
+    CHECK(scene.Entry(upper).isVisible);
+    scene.Mode()->SetEditLayer(base);
+    CHECK(!scene.Entry(first).isVisible && scene.Entry(second).isVisible);
+    const usize undo = scene.Undos();
+    const ObjectHandle loose = scene.AddLoose("Crater");
+    CHECK(!brushes.ShowOnly(loose) && brushes.Notice() && scene.Undos() == undo);
+}
+
+// 하지 못한 까닭은 도구나 layer를 바꾸면 없어진다.
+TEST(TerrainScriptBrushEditing_ForgetsNotice) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ScriptBrushTypes types(env);
+    ScriptBrushScene scene(env);
+    REQUIRE(scene.StartBrushes(env, types));
+    TerrainEditMode& mode = *scene.Mode();
+    const Guid base = mode.EditLayer();
+    const ObjectHandle brush = scene.Place();
+    const Guid upper = scene.AddLayer();
+    mode.SetEditLayer(base);
+    REQUIRE(mode.EditLayers().SetLocked(base, true) && scene.Settle());
+    CHECK(!scene.Brushes().Remove(brush) && scene.Refuses(BrushLockedText));
+    mode.SetEditLayer(upper);
+    CHECK(!scene.Brushes().Notice());
+    CHECK(!scene.Brushes().Remove(brush) && scene.Refuses(BrushLockedText));
+    REQUIRE(mode.SetTool(TerrainToolKind::Sculpt));
+    CHECK(!scene.Brushes().Notice());
+}
+
 // 잠긴 layer에는 더하거나, 옮기거나, 뗄 수 없다. 보임과 종류는 바꿀 수 있다.
 TEST(TerrainScriptBrushEditing_LockedLayer) {
     AssetEnv env;
@@ -77,7 +127,7 @@ TEST(TerrainScriptBrushEditing_LockedLayer) {
     CHECK(refuses(brushes.Reorder(second, 0)));
     CHECK(refuses(brushes.Remove(first)));
     CHECK(refuses(brushes.MoveToLayer(first, upper)));
-    CHECK(refuses(brushes.Assign(loose)));
+    CHECK(refuses(brushes.Assign(loose, base)));
     CHECK(refuses(brushes.MoveToLayer(loose, base)));
     CHECK(refuses(
         !brushes.Place(ObjectTypeIdOf<TestTerrainBrush>(), ToolScene::CellPoint(IntVec2(1, 1)))
