@@ -3,8 +3,8 @@ using Rocks.Build.Descriptors;
 using Rocks.Build.Rules;
 
 // Animation asset editors (Docs/Design/AnimationGraph section 21.2, Docs/Design/AnimationBlend section 10, Docs/Design/AnimationComposition
-// section 13): the graph, composition and blend editors share the character preview. Registers the animation blend and animation
-// graph kinds and their editors for now. Loaded at run time by the RocksStrata host (StrataFeatureModules, DynamicModules).
+// section 13): the graph, composition and blend editors share the character preview. Registers the animation blend, animation
+// graph and animation composition kinds and their editors. Loaded at run time by the RocksStrata host (StrataFeatureModules, DynamicModules).
 public sealed class EditorAnimation : EngineModuleRules
 {
     protected override string Group => "Editor";

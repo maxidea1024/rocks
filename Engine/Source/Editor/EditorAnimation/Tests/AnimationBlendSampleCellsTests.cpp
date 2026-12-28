@@ -1,5 +1,6 @@
 #include "AnimationBlendDetailsTestBench.h"
 
+#include <Base/InitializerList.h>
 #include <Inspector/InspectorAssetEntryBox.h>
 
 // 표본 하나의 칸이다(Docs/Design/AnimationBlend 10.6.2절).

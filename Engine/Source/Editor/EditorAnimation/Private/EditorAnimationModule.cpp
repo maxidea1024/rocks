@@ -4,8 +4,10 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "Blend/AnimationBlendRegistration.h"
+#include "Composition/AnimationCompositionRegistration.h"
 #include "EditorAnimationLog.h"
 #include "Graph/AnimationGraphEditorRegistration.h"
+#include "Timeline/AnimationTimelinePreferences.h"
 
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
@@ -29,7 +31,8 @@ public:
         return context.RegisterSettings<AnimationTimelineUserSettings>();
     }
 
-    EditorAnimationModule() noexcept : blends_(allocator_), graphs_(allocator_) {
+    EditorAnimationModule() noexcept
+        : blends_(allocator_), graphs_(allocator_), compositions_(allocator_) {
     }
 
     Result<void> Startup(ModuleStartContext& context) noexcept override {
@@ -71,12 +74,29 @@ public:
                                        context.Lease());
         if (!graphs) {
             blends_.Release();
+            return graphs;
         }
 
-        return graphs;
+        auto compositions = compositions_.Register(
+            {.extensions = shell->Extensions(),
+             .kinds = shell->AssetKinds(),
+             .menus = shell->Menus(),
+             .notifications = shell->Notifications(),
+             .preferences = timelinePreferences_,
+             .platform = {.readClipboardText = &platform::ReadClipboardText,
+                          .writeClipboardText = &platform::WriteClipboardText}},
+            context.Lease());
+        if (!compositions) {
+            graphs_.Release();
+            blends_.Release();
+        }
+
+        return compositions;
     }
 
     void Shutdown() noexcept override {
+        compositions_.Release();
+        timelinePreferences_.Detach();
         graphs_.Release();
         blends_.Release();
     }
@@ -85,6 +105,9 @@ private:
     SystemAllocator allocator_;
     AnimationBlendRegistration blends_;
     AnimationGraphEditorRegistration graphs_;
+    // 열린 컴포지션 창이 나눠 쓴다. 등록보다 오래 산다.
+    AnimationTimelinePreferences timelinePreferences_;
+    AnimationCompositionRegistration compositions_;
 };
 
 } // namespace

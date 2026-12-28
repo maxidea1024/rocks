@@ -4,6 +4,7 @@
 #include "../Private/Blend/AnimationBlendSampleText.h"
 #include "SwitchedAllocator.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Text/StringBuilder.h>
 #include <Platform/PlatformMath.h>
 

@@ -212,7 +212,6 @@ private:
     // 마지막 읽기가 되었는지다.
     bool hasRead_ = false;
     ObjectHandle skeleton_{};
-    AssetId skeletonAsset_{};
     // read_의 클립마다의 초당 프레임 수다.
     Array<double> frameRates_;
     // read_의 클립마다의 가산 기준 클립이다. 없으면 null이다.

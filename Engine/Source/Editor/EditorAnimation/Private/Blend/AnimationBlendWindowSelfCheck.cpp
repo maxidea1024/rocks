@@ -2,14 +2,12 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
-#include "../AssetObject.h"
 #include "../EditorAnimationLog.h"
+#include "../SelfCheckAssets.h"
 #include "AnimationBlendGrid.h"
 #include "AnimationBlendWindow.h"
 #include "Preview/AnimationBlendPreview.h"
 
-#include <Animation/AnimationClip.generated.h>
-#include <Animation/AnimationClip.h>
 #include <Animation/Blend/AnimationBlend.generated.h>
 #include <Animation/Blend/AnimationBlend.h>
 #include <Animation/Skeleton.generated.h>
@@ -18,7 +16,6 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/NamePool.h>
 #include <EditorAnimation/AnimationBlendEditorIds.h>
-#include <EditorBackend/AssetEditing/AssetOperationReport.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/AssetEditing/ObjectValue.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
@@ -30,6 +27,7 @@ namespace rocks::editor {
 
 namespace animation_blend_self_check {
 
+constexpr StringView EditorName = "Blend editor";
 constexpr StringView SkeletonPath = "/Game/SelfTest/SKEL_SelfTestBlend";
 constexpr StringView ClipPaths[] = {"/Game/SelfTest/A_SelfTestWalk", "/Game/SelfTest/A_SelfTestJog",
                                     "/Game/SelfTest/A_SelfTestRun"};
@@ -47,28 +45,7 @@ constexpr usize TriangleCount = 8;
 constexpr uint32 SelectedSample = 2;
 
 void Expect(bool condition, StringView check, bool& passed) noexcept {
-    if (!condition) {
-        Log::Error(LogEditorAnimation, "Blend editor self check failed: {Check}", check);
-        passed = false;
-    }
-}
-
-Result<ObjectHandle> Create(EditorAssetSession& session, StringView path, TypeId type,
-                            const AssetCreateInitializer& init, Allocator& allocator) noexcept {
-    AssetOperationReport report(allocator);
-    const auto created = session.CreateAsset(path, type, init, report);
-    return created ? OpenAssetObject(session.Packages(), report.id)
-                   : Result<ObjectHandle>::Failure(created.Error());
-}
-
-Result<void> FillClip(const AssetCreateInitArgs& args, ObjectHandle skeleton) noexcept {
-    ObjectRegistry& registry = args.packages.Registry();
-    const ObjectAccessContext access = args.packages.Access();
-    return WriteObject<AnimationClip>(
-        registry, access, args.object, [&](AnimationClip& clip) noexcept {
-            clip.source.frameCount = ClipFrames;
-            return registry.SetReference(access, args.object, clip.skeleton, skeleton);
-        });
+    ExpectSelfCheck(condition, EditorName, check, passed);
 }
 
 // 가로가 Speed, 세로가 Direction인 축 둘과 스켈레톤을 넣는다.
@@ -107,7 +84,7 @@ Result<void> FillAxes(ObjectRegistry& registry, const ObjectAccessContext& acces
 Result<void> AnimationBlendWindow::FillForSelfCheck() noexcept {
     using namespace animation_blend_self_check;
     const auto skeleton =
-        Create(*session_, SkeletonPath, ObjectTypeIdOf<Skeleton>(), {}, allocator_);
+        MakeSelfCheckAsset(*session_, SkeletonPath, ObjectTypeIdOf<Skeleton>(), {}, allocator_);
     if (!skeleton) {
         return Result<void>::Failure(skeleton.Error());
     }
@@ -121,12 +98,8 @@ Result<void> AnimationBlendWindow::FillForSelfCheck() noexcept {
     (void)edits_.Revision();
     uint32 speed = 0;
     for (const StringView path : ClipPaths) {
-        const auto clip = Create(*session_, path, ObjectTypeIdOf<AnimationClip>(),
-                                 AssetCreateInitializer::CreateLambda(
-                                     [&skeleton](const AssetCreateInitArgs& args) noexcept {
-                                         return FillClip(args, skeleton.Value());
-                                     }),
-                                 allocator_);
+        const auto clip =
+            MakeSelfCheckClip(*session_, path, skeleton.Value(), ClipFrames, allocator_);
         if (!clip) {
             return Result<void>::Failure(clip.Error());
         }

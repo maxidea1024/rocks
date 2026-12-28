@@ -371,6 +371,13 @@ constexpr EditorWindowSelfTestRow EditorWindowSelfTestRows[] = {
      {},
      {},
      false},
+    {"AnimationComposition",
+     "/Game/SelfTest/AC_SelfTest",
+     "AnimationCompositionEditor",
+     "AnimationCompositionWindow.ppm",
+     {},
+     {},
+     false},
 };
 // 정적 메시 미리보기 검사가 여는 메시의 원본 엔진 메시와, 사본을 둘 폴더다(48장 AP4). 엔진 에셋은
 // 읽기 전용이라 소켓과 충돌을 고치는 검사는 사본에서 한다.

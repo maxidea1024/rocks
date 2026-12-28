@@ -120,6 +120,9 @@ public:
     const AnimationCompositionDiagnostic* FindSegmentIssue(uint32 track,
                                                            uint32 segment) const noexcept;
     const AnimationCompositionDiagnostic* FindSectionIssue(uint32 section) const noexcept;
+    // problem이 그 세그먼트의 것인지다. 클립의 문제면 그 클립을 쓰는 세그먼트 모두의 것이다.
+    bool IsProblemOf(const AnimationCompositionProblem& problem, uint32 track,
+                     uint32 segment) const noexcept;
     AnimationCompositionSegmentState SegmentState(uint32 track, uint32 segment) const noexcept;
 
     // 세그먼트가 있는데 가장 긴 줄보다 먼저 끝나는 줄인지다. 문제가 있는 세그먼트가 하나라도 있으면
@@ -167,6 +170,14 @@ public:
 
     // ---- 클립 ----
 
+    // 읽은 에셋의 스켈레톤이다. 고르지 않았거나 읽지 못했으면 null이다.
+    ObjectHandle Skeleton() const noexcept {
+        return skeleton_;
+    }
+
+    // clip을 컴포지션에 놓을 수 있어 보이는지다. 목록을 거를 때 쓰며 패키지를 열지 않는다
+    // (CouldUseAnimationClip). 가산 종류는 줄마다 다르므로 보지 않는다.
+    bool CouldUse(AssetId clip) const noexcept;
     // 클립의 패키지를 열고 그 클립을 돌려준다. 이미 열려 있으면 그대로다. 오류: Release 뒤
     // NotReady, 없는 에셋 NotFound, 여는 오류.
     Result<ObjectHandle> OpenClip(AssetId clip) noexcept;

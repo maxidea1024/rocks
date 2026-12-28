@@ -59,4 +59,8 @@ Result<AssetId> CreateSkeletonAsset(const SkeletonAssetCreateServices& services,
                                     const AssetCreateArgs& args, AssetId skeleton,
                                     const SkeletonAssetKind& kind) noexcept;
 
+// 만들지 못했다고 알린다. reason이 비어 있으면 error의 이름을 보인다. 로그를 여는 링크가 붙는다.
+void NotifySkeletonAssetCreateFailed(const SkeletonAssetCreateServices& services,
+                                     TextLiteral failed, ErrorCode error, Text&& reason) noexcept;
+
 } // namespace rocks::editor

@@ -1,6 +1,7 @@
 #include "AnimationBlendEdits.h"
 
 #include "../AnimationClipFacts.h"
+#include "../AnimationClipSearch.h"
 #include "../AssetName.h"
 #include "../AssetObject.h"
 #include "../EditorAnimationLog.h"
@@ -11,7 +12,6 @@
 #include <Animation/Blend/AnimationBlend.generated.h>
 #include <Animation/Skeleton.generated.h>
 #include <Animation/Skeleton.h>
-#include <AnimationTools/AnimationAdditiveTag.h>
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Base/NumericLimits.h>
 #include <Core/Assert.h>
@@ -230,7 +230,6 @@ Result<void> AnimationBlendEdits::Read() noexcept {
     baseClips_.Clear();
     issues_.Clear();
     skeleton_ = {};
-    skeletonAsset_ = {};
     // 읽다가 실패해도 다시 읽을 때를 안다.
     if (auto added = sources_.Add(packages, args_.blend); !added) {
         return added;
@@ -271,14 +270,6 @@ Result<void> AnimationBlendEdits::Read() noexcept {
             skeleton_ = blend.skeleton.Handle();
             if (auto added = sources_.Add(packages, skeleton_); !added) {
                 return added;
-            }
-
-            // 풀리지 않는 스켈레톤이면 비워 둔다. 문제로 보인다.
-            if (const auto asset = skeleton_.IsNull()
-                                       ? Result<AssetId>::Failure(ErrorCode::NotFound)
-                                       : AssetOf(skeleton_);
-                asset) {
-                skeletonAsset_ = asset.Value();
             }
 
             usesGrid_ = blend.useGrid;
@@ -395,40 +386,9 @@ AssetId AnimationBlendEdits::FindBaseClip() const noexcept {
 }
 
 bool AnimationBlendEdits::CouldUse(AssetId clip, const Optional<uint32>& sample) const noexcept {
-    if (args_.packages == nullptr || clip.IsNull() || skeletonAsset_.IsNull()) {
-        return false;
-    }
-
-    const Optional<AdditiveType> additive = FindAdditiveType(sample);
-    if (args_.packages->Find(clip) != nullptr) {
-        // 이미 열려 있어 여는 일이 없다. 저장하지 않은 값도 본다.
-        const auto handle = OpenAssetObject(*args_.packages, clip);
-        AnimationBlendDraftClip value;
-        return handle && ReadClip(handle.Value(), value) == AnimationClipProblem::None &&
-               (!additive || *additive == value.additiveType);
-    }
-
-    const AssetIndex* const index = args_.packages->Index();
-    const auto entry = index != nullptr
-                           ? index->FindById(clip)
-                           : Result<const AssetIndexEntry*>::Failure(ErrorCode::NotFound);
-    if (!entry) {
-        return false;
-    }
-
-    bool hasSkeleton = false;
-    for (const PackageDependencyEntry& dependency : entry.Value()->dependencies) {
-        hasSkeleton = hasSkeleton || (dependency.asset == skeletonAsset_ &&
-                                      dependency.kind == PackageDependencyKind::Hard);
-    }
-
-    for (const PackageTag& tag : entry.Value()->tags) {
-        if (additive && tag.key.View() == AnimationAdditiveTagKey) {
-            return hasSkeleton && tag.value.View() == AnimationAdditiveTagValue(*additive);
-        }
-    }
-
-    return hasSkeleton;
+    return args_.packages != nullptr &&
+           CouldUseAnimationClip(*args_.packages, clip,
+                                 {.skeleton = skeleton_, .additiveType = FindAdditiveType(sample)});
 }
 
 Optional<AnimationBlendClipFrames> AnimationBlendEdits::SampleFrames(uint32 sample) const noexcept {

@@ -99,6 +99,13 @@ AnimationCompositionEdits::FindSegmentIssue(uint32 track, uint32 segment) const 
     return nullptr;
 }
 
+bool AnimationCompositionEdits::IsProblemOf(const AnimationCompositionProblem& problem,
+                                            uint32 track, uint32 segment) const noexcept {
+    const AnimationCompositionSegment* const value = Draft().FindSegmentValue(track, segment);
+    return value != nullptr &&
+           IsSegmentProblem(problem, SegmentNumber(track, segment), IssueClip(value->clip));
+}
+
 AnimationCompositionSegmentState
 AnimationCompositionEdits::SegmentState(uint32 track, uint32 segment) const noexcept {
     using State = AnimationCompositionSegmentState;
@@ -191,20 +198,19 @@ Text AnimationCompositionEdits::SlotGroupName(Name slot) const noexcept {
         return group;
     }
 
-    // 스켈레톤이 풀리지 않으면 비어 있다. 문제로 보인다.
-    (void)ReadObject<Skeleton>(args_.packages->Registry(), args_.packages->Access(), skeleton_,
-                               [&](const Skeleton& skeleton) noexcept {
-                                   const auto found =
-                                       FindAnimationSlotGroup(skeleton, *names, slot);
-                                   if (found) {
-                                       group =
-                                           found.Value() < skeleton.slotGroups.Size()
-                                               ? NameText(skeleton.slotGroups[found.Value()].name)
-                                               : Text::FromValue(DefaultAnimationSlotGroupName);
-                                   }
+    // 스켈레톤이 풀리지 않으면 비어 있다. 문제로 보인다. 멤버 Skeleton()이 타입을 가린다.
+    (void)ReadObject<rocks::Skeleton>(
+        args_.packages->Registry(), args_.packages->Access(), skeleton_,
+        [&](const rocks::Skeleton& skeleton) noexcept {
+            const auto found = FindAnimationSlotGroup(skeleton, *names, slot);
+            if (found) {
+                group = found.Value() < skeleton.slotGroups.Size()
+                            ? NameText(skeleton.slotGroups[found.Value()].name)
+                            : Text::FromValue(DefaultAnimationSlotGroupName);
+            }
 
-                                   return Result<void>::Success();
-                               });
+            return Result<void>::Success();
+        });
     return group;
 }
 

@@ -63,6 +63,8 @@ public:
     Optional<uint32> TrackAt(usize lane) const noexcept;
     // 접히거나 걸러져 보이지 않으면 비어 있다.
     Optional<usize> LaneOfTrack(uint32 track) const noexcept;
+    // 거르기를 풀고 접은 줄을 펼친다. 다음 Revision부터 보인다.
+    void ShowAllRows() noexcept;
     // 섹션이 있는 머리 줄이다. 걸러져 보이지 않으면 비어 있다.
     Optional<usize> HeaderLane() const noexcept;
 

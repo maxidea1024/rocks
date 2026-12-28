@@ -269,6 +269,12 @@ Result<void> AnimationCompositionTracks::SetFilter(StringView text) noexcept {
     return assigned;
 }
 
+void AnimationCompositionTracks::ShowAllRows() noexcept {
+    needsRows_ = needsRows_ || isCollapsed_ || !filter_.IsEmpty();
+    filter_.Clear();
+    isCollapsed_ = false;
+}
+
 Result<void> AnimationCompositionTracks::FillRowMenu(usize lane, ui::MenuBuilder& menu) noexcept {
     const Optional<uint32> track = TrackAt(lane);
     return track && rowMenu_.IsBound() ? rowMenu_.Execute(edits_.TrackNumber(*track), menu)

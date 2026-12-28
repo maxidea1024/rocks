@@ -1,6 +1,7 @@
 #include "AnimationCompositionEdits.h"
 
 #include "../AnimationClipFacts.h"
+#include "../AnimationClipSearch.h"
 #include "../AssetObject.h"
 #include "../ClipEventSame.h"
 #include "../EditorAnimationLog.h"
@@ -12,6 +13,7 @@
 #include <Animation/Composition/AnimationCompositionSegment.generated.h>
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
 #include <EditorBackend/AssetEditing/ObjectValue.h>
@@ -38,6 +40,23 @@ AnimationCompositionDraftClip DraftClipOf(AssetId asset, const AnimationClipFact
     clip.length = facts.length;
     clip.rateScale = facts.rateScale;
     return clip;
+}
+
+bool HasSegments(const AnimationComposition& composition) noexcept {
+    for (const AnimationCompositionSlotTrack& track : composition.slotTracks) {
+        if (!track.segments.IsEmpty()) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 길이를 빼면 섹션의 시작이 맞는지다. 첫 섹션은 0초이고 나머지는 앞의 것보다 뒤다.
+bool IsInOrder(Span<const AnimationCompositionSection> sections, uint32 index) noexcept {
+    const float start = sections[index].startTime;
+    return index == 0 ? start == 0.0f
+                      : math::IsFinite(start) && start > sections[index - 1].startTime;
 }
 
 // 문제의 자리를 갖는 종류다. index가 그 자리다(세그먼트면 줄이고 related가 세그먼트다).
@@ -199,7 +218,14 @@ AnimationCompositionEdits::ReadProblems(const AnimationComposition& composition)
         return collected;
     }
 
+    const bool isEmpty = !animation_composition_edits::HasSegments(composition);
     for (const AnimationCompositionDiagnostic& issue : issues) {
+        // 세그먼트가 없으면 길이가 0이라 모든 섹션이 끝을 넘는다. 섹션이 틀린 것이 아니다.
+        if (isEmpty && issue.issue == AnimationCompositionIssue::SectionTime &&
+            animation_composition_edits::IsInOrder(composition.sections.View(), issue.index)) {
+            continue;
+        }
+
         AnimationCompositionProblem problem;
         problem.diagnostic = issue;
         problem.kind = KindOfIssue(issue.issue);
@@ -272,6 +298,7 @@ Result<void> AnimationCompositionEdits::Read() noexcept {
 }
 
 void AnimationCompositionEdits::ClearRead() noexcept {
+    skeleton_ = {};
     read_ = AnimationCompositionDraft(allocator_);
     rate_ = animation_composition_edits::DefaultRate();
     additiveTypes_.Clear();
@@ -307,6 +334,11 @@ bool AnimationCompositionEdits::ReadComposition(
 Result<ObjectHandle> AnimationCompositionEdits::OpenClip(AssetId clip) noexcept {
     return args_.packages != nullptr ? OpenAssetObject(*args_.packages, clip)
                                      : Result<ObjectHandle>::Failure(ErrorCode::NotReady);
+}
+
+bool AnimationCompositionEdits::CouldUse(AssetId clip) const noexcept {
+    return args_.packages != nullptr &&
+           CouldUseAnimationClip(*args_.packages, clip, {.skeleton = skeleton_});
 }
 
 AnimationClipProblem

@@ -45,17 +45,6 @@ struct Request {
     SkeletonAssetKind kind;
 };
 
-void NotifyFailed(const SkeletonAssetCreateServices& services, TextLiteral failed, ErrorCode error,
-                  Text&& reason) noexcept {
-    ui::NotificationInfo info(services.allocator);
-    info.text = Text(failed);
-    info.subText = reason.IsEmpty() ? Text::FromValue(ErrorCodeName(error)) : Move(reason);
-    info.defaultState = ui::NotificationCompletionState::Fail;
-    (void)services.notifications.AddShowLogLink(info);
-    // 띄우지 못하면 Add가 까닭을 남긴다.
-    (void)services.notifications.Add(Move(info));
-}
-
 // 고른 스켈레톤으로 이름 짓기를 시작한다.
 void BeginNaming(const SharedPtr<Request>& request, AssetId skeleton) noexcept {
     const auto begun = request->browsing.BeginCreate(
@@ -69,11 +58,22 @@ void BeginNaming(const SharedPtr<Request>& request, AssetId skeleton) noexcept {
     if (!begun) {
         Log::Error(LogEditorAnimation, "{Name} could not be named in {Folder} ({Error})",
                    request->kind.defaultName, request->folder.View(), ErrorCodeName(begun.Error()));
-        NotifyFailed(request->services, request->kind.failed, begun.Error(), {});
+        NotifySkeletonAssetCreateFailed(request->services, request->kind.failed, begun.Error(), {});
     }
 }
 
 } // namespace skeleton_asset_create
+
+void NotifySkeletonAssetCreateFailed(const SkeletonAssetCreateServices& services,
+                                     TextLiteral failed, ErrorCode error, Text&& reason) noexcept {
+    ui::NotificationInfo info(services.allocator);
+    info.text = Text(failed);
+    info.subText = reason.IsEmpty() ? Text::FromValue(ErrorCodeName(error)) : Move(reason);
+    info.defaultState = ui::NotificationCompletionState::Fail;
+    (void)services.notifications.AddShowLogLink(info);
+    // 띄우지 못하면 Add가 까닭을 남긴다.
+    (void)services.notifications.Add(Move(info));
+}
 
 void BeginSkeletonAssetCreate(const SkeletonAssetCreateServices& services,
                               const AssetCreationStart& start, SkeletonAssetKind&& kind) noexcept {
@@ -100,7 +100,7 @@ void BeginSkeletonAssetCreate(const SkeletonAssetCreateServices& services,
     if (!opened) {
         Log::Error(LogEditorAnimation, "The skeleton picker could not be opened ({Error})",
                    ErrorCodeName(opened.Error()));
-        NotifyFailed(services, failed, opened.Error(), {});
+        NotifySkeletonAssetCreateFailed(services, failed, opened.Error(), {});
     }
 }
 
@@ -112,7 +112,7 @@ Result<AssetId> CreateSkeletonAsset(const SkeletonAssetCreateServices& services,
     if (session == nullptr || !session->IsOpen()) {
         Log::Error(LogEditorAnimation,
                    "'{Path}' could not be created without an open editor asset session", args.path);
-        NotifyFailed(services, kind.failed, ErrorCode::NotReady, {});
+        NotifySkeletonAssetCreateFailed(services, kind.failed, ErrorCode::NotReady, {});
         return Result<AssetId>::Failure(ErrorCode::NotReady);
     }
 
@@ -120,8 +120,9 @@ Result<AssetId> CreateSkeletonAsset(const SkeletonAssetCreateServices& services,
     if (!opened) {
         Log::Error(LogEditorAnimation, "'{Path}' could not open its skeleton {Skeleton} ({Error})",
                    args.path, skeleton, ErrorCodeName(opened.Error()));
-        NotifyFailed(services, kind.failed, opened.Error(),
-                     opened.Error() == ErrorCode::NotFound ? Text(MissingSkeletonText) : Text());
+        NotifySkeletonAssetCreateFailed(
+            services, kind.failed, opened.Error(),
+            opened.Error() == ErrorCode::NotFound ? Text(MissingSkeletonText) : Text());
         return Result<AssetId>::Failure(opened.Error());
     }
 
@@ -140,7 +141,7 @@ Result<AssetId> CreateSkeletonAsset(const SkeletonAssetCreateServices& services,
     Log::Error(LogEditorAnimation, "'{Path}' could not be created ({Error}, {Diagnostic})",
                args.path, ErrorCodeName(created.Error()),
                AssetDiagnosticName(report.diagnostic.code));
-    NotifyFailed(services, kind.failed, created.Error(), {});
+    NotifySkeletonAssetCreateFailed(services, kind.failed, created.Error(), {});
     return Result<AssetId>::Failure(created.Error());
 }
 
