@@ -59,7 +59,8 @@ bool SameFieldValue(const FieldValue& left, const FieldValue& right) noexcept {
     case ValueKind::Digest256:
         return left.digest == right.digest;
     case ValueKind::Name:
-        return left.name == right.name;
+        // Name의 ==는 대소문자를 가리지 않는다. 저장하는 것은 표시 글자라 그것까지 같아야 한다.
+        return left.name == right.name && left.name.displayId == right.name.displayId;
     case ValueKind::Text: {
         // 같음은 저장 형태 byte다(리플렉션 B9l — 13절). 조합 문구는 이력 구조로
         // 견준다(Docs/Design/Localization 4.9절 "LZ7 구현 규칙"). 단독 메타데이터 문구는

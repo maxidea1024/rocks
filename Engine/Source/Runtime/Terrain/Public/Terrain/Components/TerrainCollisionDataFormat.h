@@ -23,8 +23,8 @@ namespace rocks {
 //   auto read = TerrainCollisionDataFormat::TryRead(bytes.View(), allocator);
 //   // read.Value().SameAs(data)는 참이다.
 struct ROCKS_TERRAIN_API TerrainCollisionDataFormat {
-    // 이 코드가 쓰고 읽는 판이다.
-    static constexpr uint16 Version = 1;
+    // 이 코드가 쓰는 판이다. 읽기는 이 판까지다. 판 1에는 머티리얼 출력의 번호와 mapHash가 없다.
+    static constexpr uint16 Version = 2;
 
     // data를 output 끝에 덧붙인다(output을 비우지 않는다). 실패: data.Validate()의 오류
     // (InvalidArgument)는 쓰기 전에 내므로 output이 그대로다. 쓰는 중 할당 실패는 OutOfMemory이고

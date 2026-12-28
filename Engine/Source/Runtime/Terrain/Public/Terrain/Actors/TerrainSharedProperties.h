@@ -15,6 +15,7 @@
 namespace rocks {
 
 class Terrain;
+class TerrainProxy;
 class TerrainRegion;
 class World;
 
@@ -28,7 +29,8 @@ class World;
 // 빌드에만 있다(UE WITH_EDITOR — 게임은 저장된 값과 transform을 그대로 쓴다).
 
 // 공유 속성 테이블이다(2.5절 테이블 중 TN2b가 들인 필드 — 정적 수명). 순서는 TerrainProxy 선언
-// 순서다. maxPaintedLayersPerComponent는 에디터 데이터 빌드에만 있다(UE WITH_EDITORONLY_DATA). 예:
+// 순서다. maxPaintedLayersPerComponent, bakeMaterialPositionOffsetIntoCollision과 Polyte 메시의
+// 모양(enablePolyte가 아닌 polyte 값)은 에디터 데이터 빌드에만 있다(UE WITH_EDITORONLY_DATA). 예:
 // usize count = TerrainSharedProperties().Size();
 ROCKS_TERRAIN_API Span<const TerrainSharedProperty> TerrainSharedProperties() noexcept;
 
@@ -47,6 +49,17 @@ ROCKS_TERRAIN_API const TerrainSharedProperty*
 FindTerrainSharedPropertyByField(Guid field) noexcept;
 
 #if ROCKS_WITH_EDITOR_DATA
+// source의 공유 값 모두를 target에 깊은 복사로 쓴다(UE ALandscapeProxy::CopySharedProperties). 지형
+// GUID와 component 크기도 공유 값이라 함께 바뀐다. 다른 지형으로 만들려면 부른 뒤 그 값을 다시
+// 넣는다. 편집 통지와 Transaction 밖의 직접 쓰기이고 component에 렌더 값을 다시 넣지 않으므로,
+// 아직 등록하지 않은 target에 쓴다(크기를 바꾼 지형 만들기 — Docs/Design/Terrain 8.9.8절).
+// 오류: 할당 실패 OutOfMemory(앞 필드는 쓰인 채다). 예:
+//   auto assigned = AssignTerrainSharedProperties(world, oldTerrain, newTerrain);
+//   newTerrain.terrainGuid = guid;
+ROCKS_TERRAIN_API Result<void> AssignTerrainSharedProperties(World& world,
+                                                             const TerrainProxy& source,
+                                                             TerrainProxy& target) noexcept;
+
 // 주인 terrain의 공유 값을 regions에 쓴다(UE SynchronizeSharedProperties — 모든 값을 같은 값
 // 검사 없이 쓰는 CopySharedProperties와 다르다). region마다 상속 필드 모두와, 덮어쓰기 가능 필드 중
 // overriddenSharedProperties에 이름이 없는 것을 주인 값으로 쓴다(상속 필드는 이름이 있어도 쓴다).

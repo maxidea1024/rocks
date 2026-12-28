@@ -6,6 +6,7 @@
 
 namespace rocks {
 
+class EditorPackageSet;
 struct ObjectAccessContext;
 class ObjectRegistry;
 
@@ -24,5 +25,21 @@ class ObjectRegistry;
 ROCKS_TERRAINMATERIAL_API Result<TerrainHoleMasking>
 ResolveTerrainHoleMasking(ObjectRegistry& registry, const ObjectAccessContext& access,
                           ObjectHandle material) noexcept;
+
+// 지형 머티리얼 material(Material 또는 MaterialInstance)의 그래프나 그것이 쓰는 함수에
+// Terrain.VisibilityMask 노드가 있는지다(Docs/Design/Terrain 8.9.6절, UE
+// ALandscapeProxy::IsLandscapeHoleMaterialValid). 노드가 연결되었는지는 보지 않는다. 있으면 그
+// 머티리얼을 쓰는 component에 구멍을 낼 수 있다.
+//
+// 사용 예:
+//   auto masked = HasTerrainVisibilityMask(packages, material);
+//   if (masked && !masked.Value()) { ... } // Visibility 도구가 듣지 않는다
+//
+// 인자: packages는 material이 열려 있는 집합이다. 함수 패키지를 더 열 수 있고 닫지 않는다.
+//
+// 오류: CollectTerrainMaterialLayers와 같다. 열지 못한 함수는 건너뛴다. packages의 스레드
+// 전용이다.
+ROCKS_TERRAINMATERIAL_API Result<bool> HasTerrainVisibilityMask(EditorPackageSet& packages,
+                                                                ObjectHandle material) noexcept;
 
 } // namespace rocks

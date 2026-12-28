@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ScreenTerrainRows.h"
 #include "ScreenTerrainShadowDraws.h"
 
 #include <Core/Containers/Array.h>
@@ -309,6 +310,12 @@ public:
         return lastCompleteTerrainFrame_.Load<platform::MemoryOrder::Relaxed>();
     }
 
+    // LastCompleteTerrainFrame과 같되 화면에 지형이 하나라도 보인 프레임만 센다. 지형이 아직
+    // 장면에 오지 않은 프레임을 다 그린 것으로 치지 않는다.
+    uint64 LastDrawnTerrainFrame() const noexcept {
+        return lastDrawnTerrainFrame_.Load<platform::MemoryOrder::Relaxed>();
+    }
+
     // capture 자리의 마지막 픽셀(RGBA8, 첫 행이 위)이다(비었으면 그 자리에 capture가 없었다).
     const Array<uint8>& CapturedPixels(uint32 slot = 0) const noexcept {
         return captured_[slot < captured_.Size() ? slot : 0];
@@ -317,6 +324,11 @@ public:
     // 그 자리의 마지막 capture 프레임이 지형을 그림자에 그린 수다(capture가 없었으면 모두 0).
     const ScreenTerrainShadowDraws& CapturedTerrainShadowDraws(uint32 slot) const noexcept {
         return capturedTerrainShadows_[slot < MaxCaptureSlots ? slot : 0];
+    }
+
+    // 그 자리의 마지막 capture 프레임이 지형을 그린 길이다(capture가 없었으면 모두 0).
+    const ScreenTerrainRows& CapturedTerrainRows(uint32 slot) const noexcept {
+        return capturedTerrainRows_[slot < MaxCaptureSlots ? slot : 0];
     }
 
     uint32 CaptureWidth() const noexcept {
@@ -435,6 +447,9 @@ private:
     Array<Array<uint8>> captured_;
     // capture 자리마다의 지형 그림자 그리기 수와, 지금까지 캐시에 그린 수의 합이다.
     ScreenTerrainShadowDraws capturedTerrainShadows_[MaxCaptureSlots];
+    // capture 자리마다의 지형을 그린 길과, 지금 그리는 프레임의 것이다(렌더 lane).
+    ScreenTerrainRows capturedTerrainRows_[MaxCaptureSlots];
+    ScreenTerrainRows frameTerrainRows_;
     uint64 terrainShadowCacheDraws_ = 0;
     uint32 captureWidth_ = 0;
     uint32 captureHeight_ = 0;
@@ -454,6 +469,7 @@ private:
     Array<render::RenderHandle> sceneRetired_;
     Array<render::RendererSceneOutput> sceneOutputs_;
     platform::Atomic<uint64> lastCompleteTerrainFrame_{0};
+    platform::Atomic<uint64> lastDrawnTerrainFrame_{0};
     bool scenesWarned_ = false;
     bool opened_ = false;
     // UI를 뺀 프레임의 Warning을 이미 남겼다.

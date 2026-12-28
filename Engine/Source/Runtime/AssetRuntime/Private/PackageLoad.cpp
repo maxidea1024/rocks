@@ -747,6 +747,7 @@ Result<void> InstantiatePackages(ConstructionContext& transaction,
                 record.package = state.Id();
                 record.target = importAsset;
                 record.import = static_cast<uint32>(position);
+                record.type = entry.type;
                 record.code = code;
                 record.error = error;
                 if (auto pushed = options.unresolved->TryPushBack(record); !pushed) {

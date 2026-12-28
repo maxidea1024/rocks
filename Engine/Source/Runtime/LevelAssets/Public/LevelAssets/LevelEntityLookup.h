@@ -47,4 +47,14 @@ ROCKS_LEVELASSETS_API ObjectHandle FindLevelEntityNode(ObjectRegistry& registry,
                                                        Span<const LevelEntityActor> table,
                                                        const EntityRef& ref) noexcept;
 
+// FindLevelEntityNode의 반대다. node에서 Outer를 올라가 만난 Actor의 entityGuid와, 그 아래 이름
+// 경로를 준다. node가 Actor면 경로가 비어 있다. World::MakeEntityRef와 같은 경로 규칙을 World 장부
+// 없이 쓴다. 쿠킹이 편집 행이 없는 노드의 행 키를 만들 때 쓴다(Docs/Design/LevelPackage/
+// 07-ComponentData.ko.md 7.4절). 오류: 위에 Actor가 없거나 깊이가 World::MaxEntityRefDepth를 넘음
+// InvalidArgument, 객체 접근 오류, 할당 실패.
+ROCKS_LEVELASSETS_API Result<EntityRef> MakeLevelEntityRef(Allocator& allocator,
+                                                           ObjectRegistry& registry,
+                                                           const ObjectAccessContext& access,
+                                                           ObjectHandle node) noexcept;
+
 } // namespace rocks

@@ -14,7 +14,7 @@
 #include <stdio.h>
 
 // 렌더러 설정 시험이다(Docs/Design/Renderer 22.9.2절, 결정 RA4): render.gpu_scene.max_instances의
-// 기본값 262,144와 장치 typed buffer 원소 수 ÷ 11과의 작은 값, render.depth_prepass(23.5절 개정
+// 기본값 2,097,152와 장치 typed buffer 원소 수 ÷ 12와의 작은 값, render.depth_prepass(23.5절 개정
 // 33)의 기본 켬과 끔.
 using namespace rocks;
 
@@ -1538,9 +1538,11 @@ TEST(RendererSettings_TerrainDefaultsAndAssignment) {
         REQUIRE(context.CompleteStartup());
         const render::TerrainRenderSettings terrain = render::TerrainRenderSettingsFromCVars();
         const render::TerrainRenderSettings start;
-        CHECK(terrain.forcedLod == -1 && terrain.allowShadows && terrain.asyncLodComputation);
+        CHECK(terrain.forcedLod == -1 && terrain.allowShadows && terrain.asyncLodComputation &&
+              terrain.renderPolyte);
         CHECK(start.forcedLod == terrain.forcedLod && start.allowShadows == terrain.allowShadows &&
-              start.asyncLodComputation == terrain.asyncLodComputation);
+              start.asyncLodComputation == terrain.asyncLodComputation &&
+              start.renderPolyte == terrain.renderPolyte);
     }
 
     {
@@ -1553,10 +1555,13 @@ TEST(RendererSettings_TerrainDefaultsAndAssignment) {
                                       "0"));
         REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
                                       "terrain.async_lod_computation", "0"));
+        REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", "terrain.render_polyte",
+                                      "0"));
         REQUIRE(context.Sync());
         REQUIRE(context.CompleteStartup());
         const render::TerrainRenderSettings terrain = render::TerrainRenderSettingsFromCVars();
-        CHECK(terrain.forcedLod == 7 && !terrain.allowShadows && !terrain.asyncLodComputation);
+        CHECK(terrain.forcedLod == 7 && !terrain.allowShadows && !terrain.asyncLodComputation &&
+              !terrain.renderPolyte);
     }
 
     test::config::ConfigFixture settings(test::config::DevelopmentRules());

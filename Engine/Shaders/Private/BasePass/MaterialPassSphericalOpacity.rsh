@@ -25,7 +25,7 @@ float MaterialPassSphericalOpacityOf(float3 translatedPosition, float3 center, f
 
 // 물체 경계의 구다. 입자가 아닌 메시 pass의 문맥 값 SphericalParticleOpacity가 부른다.
 float MaterialPassSphericalObjectOpacityAt(MaterialInputs inputs, float density) {
-    const float3 center = (MaterialPassInstance.positionHigh - cameraPositionHigh) +
+    const float3 center = (MaterialPassObject.positionHigh - cameraPositionHigh) +
                           (MaterialPassRelativeBoundsCenter() - cameraPositionLow);
     return MaterialPassSphericalOpacityOf(inputs.translatedWorldPositionNoShaderOffsets, center,
                                           MaterialPassWorldSphereRadius(), inputs.svPosition.xy,

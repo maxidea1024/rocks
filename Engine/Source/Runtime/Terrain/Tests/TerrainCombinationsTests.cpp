@@ -1,11 +1,13 @@
 // 지형 조합 머티리얼 고르기 시험이다(Docs/Design/Terrain 14.7.1절): UE 결과 표의 줄마다의 원본과
-// 마커, LOD 덮어쓰기와 구멍, 이름과 배치 순서, null 원본, 잘못된 값, 할당 실패.
+// 마커, LOD 덮어쓰기와 구멍, 이름과 배치 순서, null 원본, 잘못된 값, 할당 실패. Polyte 메시의
+// 조합(16.5절)도 같은 원본으로 본다.
 #include <AssetRuntime/DerivedAsset.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
 #include <Platform/Fatal.h>
+#include <Terrain/Polyte/TerrainPolyteCombination.h>
 #include <Terrain/Render/TerrainCombinations.h>
 #include <Terrain/Render/TerrainMaterialCombinationText.h>
 #include <Terrain/Render/TerrainPerLodMaterial.h>
@@ -125,6 +127,27 @@ TEST(TerrainCombinations_PicksSourceAndMarker) {
     CHECK(scene.Picks(PickOwn, "holes,1:grass,0:hole,0:rock"));
 }
 
+// grass는 LOD 0에 그리는 소스 머티리얼이 정한다. 구멍을 칠했고 구멍 머티리얼이 있으면 그것이다.
+TEST(TerrainCombinations_GrassFollowsLodZero) {
+    PickScene scene;
+    CHECK(scene.source.SurfaceMaterial() == PickGround);
+    scene.OverrideLod(2, PickFar);
+    CHECK(scene.source.SurfaceMaterial() == PickGround);
+    scene.OverrideLod(0, PickOwn);
+    CHECK(scene.source.SurfaceMaterial() == PickOwn);
+
+    scene.source.proxyHoleMaterial = PickHole;
+    CHECK(scene.source.HoleMaterial().IsNull());
+    CHECK(scene.source.SurfaceMaterial() == PickOwn);
+    scene.Paint(EngineTerrainHoleLayerId, "Hole", 0);
+    CHECK(scene.source.HoleMaterial() == PickHole);
+    CHECK(scene.source.SurfaceMaterial() == PickHole);
+
+    PickScene none;
+    none.source.proxy.material = AssetId{};
+    CHECK(none.source.SurfaceMaterial().IsNull());
+}
+
 // LOD마다 원본이 다르면 조합도 여럿이고 값은 하나를 함께 쓴다. 구멍 머티리얼은 모든 LOD를 덮는다.
 TEST(TerrainCombinations_LodOverrides) {
     PickScene scene;
@@ -223,6 +246,71 @@ TEST(TerrainCombinations_AllocationFailures) {
     }
 
     CHECK(built);
+}
+
+// Polyte의 조합은 LOD 0의 머티리얼 하나다. 구멍 layer는 레시피에서 빠지고 다른 layer의 번호는
+// 그대로다.
+TEST(TerrainPolyteCombination_PicksLodZeroWithoutHoles) {
+    PickScene scene;
+    TerrainPolyteCombination combination(scene.allocator);
+    const auto picks = [&](AssetId material, StringView layers) noexcept {
+        if (!combination.Build(scene.source, scene.names) || !combination.HasRecipe()) {
+            return false;
+        }
+
+        const DerivedAssetRecipeView recipe = combination.Recipe();
+        return recipe.generator == TerrainMaterialGeneratorName && recipe.source == material &&
+               recipe.value == layers && DerivedAssetId(recipe).IsOk();
+    };
+    CHECK(picks(PickGround, "polyte"));
+    scene.Paint(PickRock, "Rock", 0);
+    scene.Paint(PickOwn, "", 0);
+    scene.Paint(PickGrass, "Grass", 1);
+    scene.OverrideLod(2, PickFar);
+    CHECK(picks(PickGround, "polyte,1:grass,0:rock"));
+    scene.Paint(EngineTerrainHoleLayerId, "Hole", 0);
+    CHECK(picks(PickGround, "polyte,1:grass,0:rock"));
+    // 구멍을 칠한 component는 heightmap과 같이 구멍 머티리얼이 먼저다.
+    scene.source.proxyHoleMaterial = PickHole;
+    CHECK(picks(PickHole, "polyte,1:grass,0:rock"));
+    scene.source.proxyHoleMaterial = AssetId{};
+    scene.OverrideLod(0, PickOwn);
+    CHECK(picks(PickOwn, "polyte,1:grass,0:rock"));
+
+    // 같은 칠의 heightmap 조합과 다른 에셋이다.
+    TerrainCombinations heightmap(scene.allocator);
+    REQUIRE(heightmap.Build(scene.source, PickQuads, scene.names));
+    CHECK(DerivedAssetId(heightmap.Recipe(0)).Value() !=
+          DerivedAssetId(combination.Recipe()).Value());
+
+    scene.source.proxy.perLod = {};
+    scene.source.proxy.material = AssetId{};
+    REQUIRE(combination.Build(scene.source, scene.names));
+    CHECK(!combination.HasRecipe());
+}
+
+TEST(TerrainPolyteCombination_FailuresLeaveItEmpty) {
+    PickScene scene;
+    scene.Paint(PickGrass, "A layer name that does not fit in any inline text buffer", 0);
+    scene.Paint(PickRock, "Another layer name that does not fit in any inline text buffer", 1);
+    test::NFailAllocator failing(scene.allocator);
+    bool built = false;
+    for (uint64 attempt = 1; attempt < MaxPickAttempts && !built; ++attempt) {
+        TerrainPolyteCombination combination(failing);
+        failing.FailOnAttempt(attempt);
+        const Result<void> result = combination.Build(scene.source, scene.names);
+        failing.DisableFailure();
+        built = result.IsOk();
+        CHECK(built || (result.Error() == ErrorCode::OutOfMemory && !combination.HasRecipe() &&
+                        combination.layers.IsEmpty()));
+    }
+
+    CHECK(built);
+    TerrainPolyteCombination combination(scene.allocator);
+    REQUIRE(combination.Build(scene.source, scene.names));
+    scene.allocations[1].textureIndex = -1;
+    CHECK(combination.Build(scene.source, scene.names).Error() == ErrorCode::InvalidArgument);
+    CHECK(!combination.HasRecipe() && combination.layers.IsEmpty());
 }
 
 } // namespace rocks::test::terrain_combinations_tests_file

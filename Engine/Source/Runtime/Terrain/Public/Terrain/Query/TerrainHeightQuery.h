@@ -8,6 +8,7 @@
 #include <Terrain/Query/TerrainHeightQueryComponent.h>
 #include <Terrain/Query/TerrainQueryLocation.h>
 #include <Terrain/Query/TerrainRayHit.h>
+#include <Terrain/Query/TerrainRayHoles.h>
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/TerrainComponentGrid.h>
 
@@ -69,12 +70,13 @@ public:
     Optional<Vec3d> SampleNormalAt(double x, double y, const Vec3d& scale) const noexcept;
 
     // 로컬 공간 ray origin + t · direction(t ∈ [0, maxDistance])과 가장 가까운 삼각형의 교차다.
-    // 양면이고 구멍 칸은 지나간다. 시험은 UE Chaos처럼 scale을 적용한 공간에서 한다(법선도 그
-    // 공간). maxDistance는 +Inf일 수 있다. 계약 위반(assert): direction이 0이거나 유한하지 않음,
-    // origin이 유한하지 않음, maxDistance가 음수·NaN, scale 성분이 0이거나 유한하지 않음. 맞지
-    // 않으면 비움.
-    Optional<TerrainRayHit> RayCast(const Vec3d& origin, const Vec3d& direction, double maxDistance,
-                                    const Vec3d& scale) const noexcept;
+    // 양면이고 구멍 칸은 holes대로 지나가거나 막힌다. 시험은 UE Chaos처럼 scale을 적용한 공간에서
+    // 한다(법선도 그 공간). maxDistance는 +Inf일 수 있다. 계약 위반(assert): direction이 0이거나
+    // 유한하지 않음, origin이 유한하지 않음, maxDistance가 음수·NaN, scale 성분이 0이거나 유한하지
+    // 않음. 맞지 않으면 비움.
+    Optional<TerrainRayHit>
+    RayCast(const Vec3d& origin, const Vec3d& direction, double maxDistance, const Vec3d& scale,
+            TerrainRayHoles holes = TerrainRayHoles::PassThrough) const noexcept;
 
 private:
     // 높이 범위 블록 한 변의 칸 수다(7.4절 거르기 계층).

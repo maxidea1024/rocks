@@ -63,12 +63,20 @@ public:
     // 페이지 하나에 한 byte(0이 아니면 점유)이고 자리는 단계 × P³ + (z × P + y) × P + x다. x·y·z는
     // VoxelWindowOriginAt(settings, 단계, camera)에서 센다. 크기가 단계 × P³이 아니면 비운 것으로
     // 본다.
+    //
+    // staticCounts와 movableCounts는 층마다의 인스턴스 묶음 점유다(55.5절 RSI3a —
+    // VoxelGroupTracker::Pages). 칸은 windowPages와 같고 0이 아니면 점유다.
     Result<void> Update(const Vec3d& camera, Span<const VoxelOccupant> occupants,
-                        Span<const uint8> windowPages = {}) noexcept;
+                        Span<const uint8> windowPages = {}, Span<const uint32> staticCounts = {},
+                        Span<const uint32> movableCounts = {}) noexcept;
 
     // 상자와 겹친 단계 level 창 안 점유 페이지를 dirty로 둔다(행 추가·삭제·이동 — 옛·새 상자 둘
     // 다). 이미 dirty인 페이지가 기다린 시간은 그대로다.
     void MarkDirty(VoxelLayer layer, uint32 level, const Vec3d& min, const Vec3d& max) noexcept;
+    // 창 안 페이지마다의 표시(VoxelPageCounts::Marks — 칸은 Update의 windowPages와 같다)가 0이 아닌
+    // 점유 페이지를 dirty로 둔다. 같은 카메라의 Update 뒤에 부른다. 크기가 다르면 아무것도 하지
+    // 않는다.
+    void MarkPages(VoxelLayer layer, Span<const uint8> marks) noexcept;
     // 페이지 하나를 dirty로 둔다(그 프레임에 메시가 준비되지 않아 다시 만들 페이지 — 창 밖·비점유면
     // 아무것도 하지 않는다).
     void MarkPageDirty(const VoxelPageUpdate& page) noexcept;
@@ -102,6 +110,8 @@ public:
 
     // 마지막 Update의 windowPages가 이 페이지를 점유했는가다(동적 층은 늘 거짓).
     bool InWindowPages(const VoxelPageUpdate& page) const noexcept;
+    // 마지막 Update의 인스턴스 묶음 점유(staticCounts·movableCounts)가 이 페이지에 닿는가다.
+    bool InGroupPages(const VoxelPageUpdate& page) const noexcept;
 
     // 단계의 창 최소 페이지 좌표(world)다.
     IntVec3 WindowOrigin(uint32 level) const noexcept;
@@ -139,6 +149,8 @@ private:
         bool occupied = false;
         // windowPages가 점유했다.
         bool windowPage = false;
+        // staticCounts나 movableCounts가 점유했다.
+        bool groupPage = false;
         // 내용을 아는가다(brick이 없으면 비어 있다).
         bool built = false;
         bool dirty = false;

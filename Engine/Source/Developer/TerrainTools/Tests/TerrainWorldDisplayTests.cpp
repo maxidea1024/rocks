@@ -11,10 +11,12 @@
 #include <Object/FieldCodecHooks.h>
 #include <Object/ObjectSlotHold.h>
 #include <ObjectSerialization/ObjectGraph.h>
+#include <Platform/PlatformMath.h>
 #include <Terrain/Edit/TerrainComponentEditData.h>
 #include <Terrain/Render/TerrainWeightmaps.h>
 #include <Terrain/World/TerrainSelection.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
+#include <TerrainTools/Brush/TerrainBrushImage.h>
 #include <TerrainTools/Display/TerrainDisplayMaterials.h>
 #include <TerrainTools/Display/TerrainWorldDisplay.h>
 #include <TestSupport/Test.h>
@@ -271,6 +273,14 @@ TerrainBrushDisplay ShowBrush(float x, float y, float radius) noexcept {
     brush.center = Vec2(x, y);
     brush.radius = radius;
     return brush;
+}
+
+SharedPtr<const TerrainBrushImage> ShowImage(IntVec2 size, Span<const uint8> values) noexcept {
+    Array<uint8> copy(TerrainAllocator());
+    SendMust(copy.TryAppend(values));
+    auto made = TerrainBrushImage::Create(size, Move(copy));
+    SendMust(made);
+    return Move(made.Value());
 }
 
 // 편집 소스에 edit layer 하나를 붙인다. 높이는 모두 변화 없음이다.
@@ -583,18 +593,29 @@ TEST(TerrainWorldDisplay_Brush) {
 
     // component 붓은 색만 다른 선택 표시다.
     const ObjectHandle pointed[] = {scene.components[0], scene.components[1]};
-    REQUIRE(display.SetComponentBrush(ShowGuid, pointed));
+    REQUIRE(display.SetComponentBrush(ShowGuid, pointed, true));
     scene.Update();
     CHECK(scene.Item(4).overlayCount == 0 && scene.Item(1).overlayCount == 1);
     const SceneMaterialRef component = scene.Item(0).overlays[0].material;
     REQUIRE(scene.Is(component, TerrainDisplayMaterial::SelectedComponent));
-    CHECK(*scene.Vector(component, "Color") == TerrainDisplayMaterials::ComponentBrushColor());
+    CHECK(*scene.Vector(component, "Color") == TerrainDisplayMaterials::ComponentBrushColor(true));
     CHECK(scene.rig.materials.LiveCount() == 1);
     const ObjectHandle moved[] = {scene.components[1], scene.components[2]};
-    REQUIRE(display.SetComponentBrush(ShowGuid, moved));
+    REQUIRE(display.SetComponentBrush(ShowGuid, moved, true));
     scene.Update();
     CHECK(scene.Sent() == 2);
     CHECK(scene.Item(0).overlayCount == 0 && scene.Item(2).overlayCount == 1);
+
+    // 같은 자리에서 칠할 수 없게 되면 색이 바뀐다.
+    REQUIRE(display.SetComponentBrush(ShowGuid, moved, false));
+    scene.Update();
+    CHECK(scene.Sent() == 2);
+    CHECK(*scene.Vector(scene.Item(2).overlays[0].material, "Color") ==
+          TerrainDisplayMaterials::ComponentBrushColor(false));
+    CHECK(scene.rig.materials.LiveCount() == 1);
+    REQUIRE(display.SetComponentBrush(ShowGuid, moved, false));
+    scene.Update();
+    CHECK(scene.rig.scene.callCount == 0);
     display.ClearBrush();
     scene.Update();
     CHECK(scene.Item(1).overlayCount == 0 && scene.rig.materials.LiveCount() == 0);
@@ -608,7 +629,7 @@ TEST(TerrainWorldDisplay_Brush) {
     steep.falloff = 1.5f;
     CHECK(display.SetBrush(ShowGuid, steep).Error() == ErrorCode::InvalidArgument);
     const ObjectHandle null[] = {ObjectHandle{}};
-    CHECK(display.SetComponentBrush(ShowGuid, null).Error() == ErrorCode::InvalidArgument);
+    CHECK(display.SetComponentBrush(ShowGuid, null, true).Error() == ErrorCode::InvalidArgument);
     CHECK(scene.rig.logs.ToolErrors() == 0);
 }
 
@@ -628,7 +649,7 @@ TEST(TerrainWorldDisplay_BrushKind) {
             display.ClearBrush();
         }
 
-        REQUIRE(display.SetComponentBrush(ShowGuid, pointed));
+        REQUIRE(display.SetComponentBrush(ShowGuid, pointed, true));
         scene.Update();
         REQUIRE(scene.Item(ShowCenter).overlayCount == 1);
         CHECK(scene.Is(scene.Item(ShowCenter).overlays[0].material,
@@ -639,6 +660,125 @@ TEST(TerrainWorldDisplay_BrushKind) {
             display.ClearBrush();
         }
     }
+}
+
+// 그림이 있는 붓은 텍스처를 한 번만 올리고, 그림이 바뀌거나 붓이 사라지면 놓는다.
+TEST(TerrainWorldDisplay_ImageBrush) {
+    ShowScene scene(IntVec2(0, 0));
+    TerrainWorldDisplay& display = scene.Show();
+    display.SetToolsActive(true);
+    const uint8 first[] = {0, 100, 200, 40, 80, 120, 160, 255};
+    const IntVec2 size(4, 2);
+    TerrainBrushDisplay brush = ShowBrush(10.5f, 10.5f, 2.0f);
+    brush.image = ShowImage(size, first);
+    // 가운데가 texel (2, 1)이고 정점 하나가 X로 (0.5, 0.25)texel이다.
+    brush.placement.size = size;
+    brush.placement.center = Vec2d(10.5, 10.5);
+    brush.placement.texel = Vec2d(2.0, 1.0);
+    brush.placement.axisX = Vec2d(0.5, 0.25);
+    brush.placement.axisY = Vec2d(-0.25, 0.5);
+    REQUIRE(display.SetBrush(ShowGuid, brush));
+    scene.Update();
+    REQUIRE(scene.Item(ShowCenter).overlayCount == 1);
+    const SceneMaterialRef shown = scene.Item(ShowCenter).overlays[0].material;
+    CHECK(scene.Is(shown, TerrainDisplayMaterial::ImageBrush));
+    CHECK(scene.Scalar(shown, "Radius") == 2.0f);
+    CHECK(*scene.Vector(shown, "ImageCenter") == LinearColor(0.625f, 0.75f, 0.0f, 0.0f));
+    CHECK(*scene.Vector(shown, "ImageAxes") == LinearColor(0.125f, 0.125f, -0.0625f, 0.25f));
+    CHECK(*scene.Vector(shown, "ImageClip") == LinearColor(0.125f, 0.25f, 0.875f, 0.75f));
+    const SlotHandle texture = scene.Texture(shown, "BrushImage");
+    REQUIRE(scene.rig.scene.HasTexture(texture));
+    CHECK(scene.rig.scene.Count(SendCall::AddTexture) == 1);
+    const usize baseline = scene.rig.scene.textureCount;
+
+    // 안에서 움직이면 값만 바뀐다.
+    brush.center = Vec2(11.0f, 10.5f);
+    REQUIRE(display.SetBrush(ShowGuid, brush));
+    scene.Update();
+    CHECK(scene.rig.scene.callCount == 0);
+    CHECK(scene.Vector(shown, "ImageCenter")->r == 0.6875f);
+    CHECK(scene.Texture(shown, "BrushImage") == texture);
+
+    // 되풀이하는 그림은 자르지 않고, 가운데의 UV는 감은 texel이다.
+    brush.placement.repeats = true;
+    brush.placement.texel = Vec2d(-2.25, 7.0);
+    REQUIRE(display.SetBrush(ShowGuid, brush));
+    scene.Update();
+    CHECK(scene.Vector(shown, "ImageClip")->r < -1.0e6f);
+    CHECK(scene.Vector(shown, "ImageClip")->a > 1.0e6f);
+    CHECK(*scene.Vector(shown, "ImageCenter") == LinearColor(0.625f, 0.8125f, 0.0f, 0.0f));
+
+    // 다른 그림이면 새 텍스처이고 앞 것은 놓는다.
+    const uint8 second[] = {1, 2, 3, 4, 5, 6, 7, 8};
+    brush.image = ShowImage(size, second);
+    REQUIRE(display.SetBrush(ShowGuid, brush));
+    scene.Update();
+    CHECK(scene.rig.scene.Count(SendCall::AddTexture) == 1);
+    CHECK(!scene.rig.scene.HasTexture(texture));
+    CHECK(scene.rig.scene.HasTexture(scene.Texture(shown, "BrushImage")));
+    CHECK(scene.Sent() == 0);
+
+    // 그림 없는 붓으로 바뀌면 머티리얼도 바뀐다.
+    REQUIRE(display.SetBrush(ShowGuid, ShowBrush(10.5f, 10.5f, 2.0f)));
+    scene.Update();
+    CHECK(scene.Sent() == 1);
+    CHECK(scene.Is(scene.Item(ShowCenter).overlays[0].material, TerrainDisplayMaterial::Brush));
+    CHECK(scene.rig.materials.LiveCount() == 1);
+    CHECK(scene.rig.scene.textureCount == baseline - 1);
+    REQUIRE(display.SetBrush(ShowGuid, brush));
+    scene.Update();
+    CHECK(scene.rig.scene.Count(SendCall::AddTexture) == 1);
+    CHECK(scene.rig.materials.LiveCount() == 1);
+    display.ClearBrush();
+    scene.Update();
+    CHECK(scene.rig.materials.LiveCount() == 0);
+    CHECK(scene.rig.scene.textureCount == baseline - 1);
+
+    // 그림과 크기가 다르거나 유한하지 않은 자리는 거부한다.
+    brush.placement.size = IntVec2(4, 4);
+    CHECK(display.SetBrush(ShowGuid, brush).Error() == ErrorCode::InvalidArgument);
+    brush.placement.size = size;
+    brush.placement.axisY.x = platform::PlatformMath::Infinity<double>();
+    CHECK(display.SetBrush(ShowGuid, brush).Error() == ErrorCode::InvalidArgument);
+    CHECK(scene.rig.logs.ToolErrors() == 0 && scene.rig.scene.unknownHandles == 0);
+}
+
+// 화면에 올리는 그림은 1024 안으로 줄고, mip은 짧은 변이 1이 될 때까지다.
+TEST(TerrainWorldDisplay_ImageBrushMips) {
+    ShowScene scene(IntVec2(0, 0));
+    TerrainWorldDisplay& display = scene.Show();
+    display.SetToolsActive(true);
+    const IntVec2 size(2048, 8);
+    Array<uint8> values(TerrainAllocator());
+    REQUIRE(values.TryResize(static_cast<usize>(size.x) * static_cast<usize>(size.y)));
+    // 첫 2 × 2만 값이 있다.
+    values[0] = 200;
+    values[1] = 100;
+    values[2048] = 60;
+    values[2049] = 40;
+    TerrainBrushDisplay brush = ShowBrush(10.5f, 10.5f, 2.0f);
+    brush.image = ShowImage(size, values.View());
+    brush.placement.size = size;
+    REQUIRE(display.SetBrush(ShowGuid, brush));
+    scene.Update();
+    REQUIRE(scene.Item(ShowCenter).overlayCount == 1);
+    const SlotHandle handle =
+        scene.Texture(scene.Item(ShowCenter).overlays[0].material, "BrushImage");
+    const SendFakeScene::Texture* found = nullptr;
+    for (usize index = 0; index < scene.rig.scene.textureCount; ++index) {
+        const SendFakeScene::Texture& texture = scene.rig.scene.textures[index];
+        found = texture.handle == handle ? &texture : found;
+    }
+
+    REQUIRE(found != nullptr);
+    CHECK(found->size == IntVec2(1024, 4) && found->mipCount == 3);
+    // 네 texel의 평균이 색의 세 채널에 있다.
+    CHECK(found->pixels[0] == 100 && found->pixels[1] == 100 && found->pixels[2] == 100);
+    CHECK(found->pixels[3] == 255);
+    CHECK(found->pixels[4] == 0);
+    // 다음 mip의 첫 texel이다.
+    constexpr usize FirstMipBytes = 1024 * 4 * TerrainRenderTexture::BytesPerTexel;
+    CHECK(found->pixels[FirstMipBytes] == 25);
 }
 
 TEST(TerrainWorldDisplay_ToolsInactive) {

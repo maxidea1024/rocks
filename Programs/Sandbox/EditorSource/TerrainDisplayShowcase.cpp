@@ -85,6 +85,16 @@ constexpr float DisplayBrushCenter = 22.5f;
 constexpr float DisplayBrushRadius = 12.0f;
 constexpr float DisplayBrushFalloff = 0.5f;
 
+// 붓 그림이다. 가로와 세로로 다르게 밝아져 돌거나 뒤집힌 것이 보인다.
+constexpr IntVec2 DisplayImageSize(6, 4);
+constexpr int32 DisplayImageLowest = 40;
+constexpr int32 DisplayImageAcross = 30;
+constexpr int32 DisplayImageDown = 20;
+constexpr double DisplayAlphaAngle = 0.5;
+constexpr double DisplayPatternAngle = 0.3;
+constexpr double DisplayPatternVertices = 1.5;
+constexpr Vec2d DisplayPatternPan(0.5, 0.25);
+
 // 셰이더 공급이 가라앉고 표시를 바꾼 뒤 화면을 남길 때까지 더 그리는 프레임 수다. 바꾼 표시가 렌더
 // 장면에 닿고, Lit 화면의 시간 누적 AA가 앞 화면을 잊는다(Unlit 화면에는 누적이 없다). 표시가 다
 // 그려졌는지는 이 수가 아니라 TerrainPictureWait가 본다.
@@ -113,6 +123,8 @@ TerrainViewMode DisplayViewModeOf(TerrainDisplayStage stage) noexcept {
     case TerrainDisplayStage::MaskInverted:
     case TerrainDisplayStage::Brush:
     case TerrainDisplayStage::BrushHard:
+    case TerrainDisplayStage::BrushAlpha:
+    case TerrainDisplayStage::BrushPattern:
     case TerrainDisplayStage::ComponentBrush:
     case TerrainDisplayStage::GameView:
     case TerrainDisplayStage::Lit:
@@ -183,6 +195,10 @@ Result<void> TerrainDisplayShowcase::Populate(World& world) noexcept {
         return exposure;
     }
 
+    if (auto image = MakeImageBrushes(); !image) {
+        return image;
+    }
+
     if (auto terrain = SpawnTerrain(world); !terrain) {
         return terrain;
     }
@@ -207,6 +223,35 @@ Result<void> TerrainDisplayShowcase::Populate(World& world) noexcept {
     }
 
     return Select(world);
+}
+
+Result<void> TerrainDisplayShowcase::MakeImageBrushes() noexcept {
+    Array<uint8> values(allocator_);
+    for (int32 y = 0; y < DisplayImageSize.y; ++y) {
+        for (int32 x = 0; x < DisplayImageSize.x; ++x) {
+            const int32 value = DisplayImageLowest + DisplayImageAcross * x + DisplayImageDown * y;
+            if (auto pushed = values.TryPushBack(static_cast<uint8>(value)); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    auto image = TerrainBrushImage::Create(DisplayImageSize, Move(values));
+    if (!image) {
+        return Result<void>::Failure(image.Error());
+    }
+
+    const Vec2d center(DisplayBrushCenter, DisplayBrushCenter);
+    facts_.alphaBrush = facts_.softBrush;
+    facts_.alphaBrush.falloff = 0.0f;
+    facts_.alphaBrush.image = image.Value();
+    facts_.alphaBrush.placement = TerrainImagePlacement::Stamp(
+        DisplayImageSize, center, double{DisplayBrushRadius}, DisplayAlphaAngle);
+    facts_.patternBrush = facts_.softBrush;
+    facts_.patternBrush.image = image.Value();
+    facts_.patternBrush.placement = TerrainImagePlacement::Tiled(
+        DisplayImageSize, center, DisplayPatternVertices, DisplayPatternAngle, DisplayPatternPan);
+    return Result<void>::Success();
 }
 
 Result<void> TerrainDisplayShowcase::SpawnTerrain(World& world) noexcept {
@@ -456,6 +501,10 @@ Result<void> TerrainDisplayShowcase::Enter(const SourceShowcaseFrame& frame,
         brush = display_->SetBrush(terrainGuid_, facts_.softBrush);
     } else if (stage == TerrainDisplayStage::BrushHard) {
         brush = display_->SetBrush(terrainGuid_, facts_.hardBrush);
+    } else if (stage == TerrainDisplayStage::BrushAlpha) {
+        brush = display_->SetBrush(terrainGuid_, facts_.alphaBrush);
+    } else if (stage == TerrainDisplayStage::BrushPattern) {
+        brush = display_->SetBrush(terrainGuid_, facts_.patternBrush);
     } else if (stage == TerrainDisplayStage::ComponentBrush) {
         ObjectHandle pointed[TerrainDisplayFacts::ComponentCount];
         usize count = 0;
@@ -465,7 +514,8 @@ Result<void> TerrainDisplayShowcase::Enter(const SourceShowcaseFrame& frame,
             }
         }
 
-        brush = display_->SetComponentBrush(terrainGuid_, Span<const ObjectHandle>(pointed, count));
+        brush = display_->SetComponentBrush(terrainGuid_, Span<const ObjectHandle>(pointed, count),
+                                            true);
     } else {
         display_->ClearBrush();
     }
@@ -525,6 +575,11 @@ Result<void> TerrainDisplayShowcase::WatchMaterials(World& world,
 
     if (watched && (DisplayShowsSoftBrush(stage) || stage == TerrainDisplayStage::BrushHard)) {
         watched = watch(TerrainDisplayMaterial::Brush);
+    }
+
+    if (watched &&
+        (stage == TerrainDisplayStage::BrushAlpha || stage == TerrainDisplayStage::BrushPattern)) {
+        watched = watch(TerrainDisplayMaterial::ImageBrush);
     }
 
     if (!watched) {

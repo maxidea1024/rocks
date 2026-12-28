@@ -1,12 +1,13 @@
+#include <Base/InitializerList.h>
 #include <Core/Hash/Sha256.h>
 #include <Core/Math/MathUtility.h>
 #include <RenderBase/LcgFractionStream.h>
 #include <RenderBase/NoiseTextures.h>
 #include <TestSupport/Test.h>
 
-// noise 시스템 텍스처 시험이다(Docs/Design/RenderBase 11.5절): 두 표가 UE 5.8 알고리즘(독립 Python
-// 모델로 계산한 SHA-256 golden)과 byte 단위로 같고, desc·성질(2D 성분 값·A 0, 3D 경계 복제·A =
-// 내적 + 127)이 맞는다. 팩이 두 텍스처를 만드는지는 BuiltinResourcesTests가 본다.
+// noise 시스템 텍스처 시험이다(Docs/Design/RenderBase 11.5절): 두 테이블이 UE 5.8 알고리즘(독립
+// Python 모델로 계산한 SHA-256 golden)과 byte 단위로 같고, desc·성질(2D 성분 값·A 0, 3D 경계 복제·A
+// = 내적 + 127)이 맞는다. 팩이 두 텍스처를 만드는지는 BuiltinResourcesTests가 본다.
 using namespace rocks;
 using namespace rocks::render;
 
@@ -17,7 +18,7 @@ constexpr char Gradient2DSha256[] =
     "b5912ef59469abca3ab27758ca0593fea07226ed3201e5f44dbb885dfa158d56";
 constexpr char Gradient3DSha256[] =
     "fd01a19cf42c9e66bb281833ddb0620b77375d9c12f22c9fecdfe621146b8006";
-// Tools/BlueNoise/generate.py 출력 표의 SHA-256이다(11.6절 6항).
+// Tools/BlueNoise/generate.py 출력 테이블의 SHA-256이다(11.6절 6항).
 constexpr char BlueNoiseSha256[] =
     "a0d9ba51b522c10064f3c184b9e832940ec7654760a4685e1f413043bf97fdbe";
 // 파란 잡음 저주파 고리(DFT 반지름 < 8)의 평균 power 상한(전체 평균 대비 — 백색 잡음이면 1
@@ -130,6 +131,27 @@ TEST(RenderBase_LcgFractionStreamMatchesUe) {
     }
 
     CHECK(inside);
+}
+
+// 건너뛰기는 하나씩 진행한 것과 같다(seed가 음수여도, 건너뛸 수가 0이거나 매우 커도).
+TEST(RenderBase_LcgFractionStreamSkips) {
+    for (const uint32 seed : {0u, 1u, 42u, static_cast<uint32>(-7)}) {
+        LcgFractionStream stepped(seed);
+        bool same = true;
+        for (uint32 count = 0; count < 300; ++count) {
+            LcgFractionStream skipped(seed);
+            skipped.Skip(count);
+            same = same && skipped.State() == stepped.State();
+            (void)stepped.NextFraction();
+        }
+
+        CHECK(same);
+        // 주기가 2^32라 2^32 − 1번 뒤에 한 번 더 가면 처음 상태다.
+        LcgFractionStream around(seed);
+        around.Skip(0xFFFFFFFFu);
+        around.Skip(1);
+        CHECK(around.State() == seed);
+    }
 }
 
 TEST(RenderBase_BlueNoiseTable) {

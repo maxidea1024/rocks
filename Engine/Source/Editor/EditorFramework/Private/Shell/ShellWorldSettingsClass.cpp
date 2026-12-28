@@ -23,7 +23,7 @@ namespace {
 // 클래스 해석 실패 알림 글이다(41.2절 D3 — 셸은 WorldSettings로 계속한다).
 constexpr TextLiteral WorldSettingsClassFailedText =
     Loc("Shell.WorldSettingsClass.ResolveFailed",
-        "Project WorldSettings class '{Name}' could not be resolved. Levels use WorldSettings "
+        "Project WorldSettings class ''{Name}'' could not be resolved. Levels use WorldSettings "
         "until it is fixed in Project Settings.");
 // 이름을 담지 못했을 때(할당 실패)의 알림 글이다 — 빈 이름은 Text::Format 인자가 될 수 없다.
 constexpr TextLiteral WorldSettingsClassFailedUnnamedText =

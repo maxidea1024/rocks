@@ -1,10 +1,13 @@
 #pragma once
 
 #include <Base/Compiler.h>
+#include <Core/Containers/Array.h>
+#include <Core/Text/Name.h>
 #include <Meta/Annotations.h>
 #include <Object/ObjectRefArray.h>
 #include <Terrain/Actors/TerrainProxy.h>
 #include <Terrain/EditLayers/TerrainEditLayer.h>
+#include <Terrain/Layers/TerrainTargetLayerOrder.h>
 
 namespace rocks {
 
@@ -34,12 +37,58 @@ public:
         return false;
     }
 
+    // 이 지형(region 포함)의 grass를 켜고 끈다(Docs/Design/Terrain 6.6절 — UE
+    // ALandscape::SetGrassEnabled). 끄면 있는 grass도 다음 Tick에 사라진다. 저장하지 않는다. 예:
+    //   (void)world.With<Terrain>(owner, [](Terrain& terrain) noexcept {
+    //       terrain.SetGrassEnabled(false);
+    //   });
+    void SetGrassEnabled(bool enabled) noexcept {
+        grassEnabled_ = enabled;
+    }
+
+    bool IsGrassEnabled() const noexcept {
+        return grassEnabled_;
+    }
+
 #if ROCKS_WITH_EDITOR_DATA
     // edit layer 하위 객체 목록이다(UE LandscapeEditLayers — 아래가 0번, 에디터 전용, 5.2절).
     // 조작은 TerrainTools TerrainEditLayerOps(TN2d)가 EditObjects로 한다.
     ROCKS_PROPERTY(EditorOnly)
     ObjectRefArray<TerrainEditLayer> editLayers;
+
+    // region 하나의 한 변이 갖는 component 수다(Docs/Design/Terrain 9.8.2절 — UE GridSize). 0이면
+    // region을 만들지 않고 component를 이 Actor가 갖는다. 바꾸는 길은 TerrainTools의
+    // ChangeTerrainGridSize뿐이다(component를 새 격자의 region으로 함께 옮긴다).
+    ROCKS_PROPERTY(EditorOnly, DisplayOnly, Category = "Terrain", DisplayName = "Region Grid Size",
+                   Help =
+                       "Number of components along one side of a region. 0 means the terrain has "
+                       "no regions.")
+    int32 gridSizeInComponents = 0;
+
+    // 앞으로 만드는 region이 가까울 때만 로드되는지다(UE bAreNewLandscapeActorsSpatiallyLoaded).
+    // 이미 있는 region은 바꾸지 않는다.
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Terrain",
+                   DisplayName = "New Regions Spatially Loaded",
+                   Help = "Whether regions created from now on are loaded only when a streaming "
+                          "source is near. Existing regions do not change.")
+    bool newRegionsSpatiallyLoaded = true;
+
+    // 편집기가 칠 layer 목록을 보이는 차례다(8.10.5절 — UE TargetLayerDisplayOrder와
+    // TargetLayerDisplayOrderList). 조작은 TerrainTools SetTerrainTargetLayerOrdering이 한다.
+    ROCKS_PROPERTY(EditorOnly)
+    TerrainTargetLayerOrder targetLayerOrder = TerrainTargetLayerOrder::Default;
+
+    // 거꾸로 보인다. Custom에서는 듣지 않는다.
+    ROCKS_PROPERTY(EditorOnly)
+    bool isTargetLayerOrderDescending = false;
+
+    // Custom 차례의 이름들이다. targetLayers에 없는 이름은 건너뛰고, 여기 없는 layer는 뒤에 보인다.
+    ROCKS_PROPERTY(EditorOnly)
+    Array<Name> targetLayerCustomOrder;
 #endif
+
+private:
+    ROCKS_NATIVE() bool grassEnabled_ = true;
 };
 
 } // namespace rocks

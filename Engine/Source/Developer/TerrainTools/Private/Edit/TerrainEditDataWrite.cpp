@@ -50,8 +50,12 @@ TerrainEditData::WritePlane(const Guid& layerGuid, TerrainChangePlane plane,
                             const AssetId& layerInfo, const TerrainVertexRect& rect,
                             Span<const uint16> values16, Span<const uint8> values8) noexcept {
     using WriteResult = Result<TerrainEditAccess>;
+    if (const ErrorCode refused = CheckStoredLayer(layerGuid); refused != ErrorCode::None) {
+        return WriteResult::Failure(refused);
+    }
+
     const TerrainEditLayerState* state = FindLayerState(layerGuid);
-    if (state == nullptr || state->locked || !state->supportsEditingTools) {
+    if (state->locked || !state->supportsEditingTools) {
         return WriteResult::Failure(ErrorCode::InvalidArgument);
     }
 

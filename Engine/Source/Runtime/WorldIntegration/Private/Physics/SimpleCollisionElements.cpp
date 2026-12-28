@@ -3,6 +3,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Mesh/StaticMesh/StaticMeshCollisionSource.h>
 #include <World/Physics/ConvexHullPoints.h>
+#include <WorldIntegration/Physics/SimpleCollisionShapes.h>
 
 // 단순 충돌 원소 읽기다(Docs/Design/PhysicsModule 7.1.26·7.1.30·9.3절).
 namespace rocks {
@@ -137,64 +138,13 @@ Result<void> ReadSimpleCollisionElements(const SimpleCollision& collision,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const usize elements = collision.spheres.Size() + collision.boxes.Size() +
-                           collision.capsules.Size() + collision.taperedCapsules.Size() +
-                           collision.cylinders.Size() + convexes;
-    if (auto reserved = out.TryReserve(out.Size() + elements); !reserved) {
+    const usize primitives = collision.ElementCount() - collision.convexes.Size();
+    if (auto reserved = out.TryReserve(out.Size() + primitives + convexes); !reserved) {
         return reserved;
     }
 
-    for (const CollisionSphere& sphere : collision.spheres) {
-        BodyShapeElement element = BodyShapeElement::Sphere(static_cast<double>(sphere.radius));
-        element.center = sphere.center;
-        if (auto added = out.TryPushBack(WithShapeFlags(element, sphere)); !added) {
-            return added;
-        }
-    }
-
-    for (const CollisionBox& box : collision.boxes) {
-        BodyShapeElement element = BodyShapeElement::Box(box.size * 0.5);
-        element.center = box.center;
-        element.rotation = box.rotation.ToQuaternion();
-        if (auto added = out.TryPushBack(WithShapeFlags(element, box)); !added) {
-            return added;
-        }
-    }
-
-    // 캡슐 반높이는 반구 포함이다(UE FKSphylElem — Length/2 + Radius).
-    for (const CollisionCapsule& capsule : collision.capsules) {
-        const double radius = static_cast<double>(capsule.radius);
-        BodyShapeElement element =
-            BodyShapeElement::Capsule(radius, static_cast<double>(capsule.length) * 0.5 + radius);
-        element.center = capsule.center;
-        element.rotation = capsule.rotation.ToQuaternion();
-        if (auto added = out.TryPushBack(WithShapeFlags(element, capsule)); !added) {
-            return added;
-        }
-    }
-
-    // 테이퍼드 캡슐 반높이는 (Length + Radius0 + Radius1)/2다(7.1.21절).
-    for (const CollisionTaperedCapsule& tapered : collision.taperedCapsules) {
-        const double radius0 = static_cast<double>(tapered.radius0);
-        const double radius1 = static_cast<double>(tapered.radius1);
-        BodyShapeElement element = BodyShapeElement::TaperedCapsule(
-            radius0, radius1, (static_cast<double>(tapered.length) + radius0 + radius1) * 0.5);
-        element.center = tapered.center;
-        element.rotation = tapered.rotation.ToQuaternion();
-        if (auto added = out.TryPushBack(WithShapeFlags(element, tapered)); !added) {
-            return added;
-        }
-    }
-
-    // 원기둥(Rocks 추가 — CylinderShape 4.5절 CY2): length는 끝면 사이 전체 길이다.
-    for (const CollisionCylinder& cylinder : collision.cylinders) {
-        BodyShapeElement element = BodyShapeElement::Cylinder(
-            static_cast<double>(cylinder.radius), static_cast<double>(cylinder.length) * 0.5);
-        element.center = cylinder.center;
-        element.rotation = cylinder.rotation.ToQuaternion();
-        if (auto added = out.TryPushBack(WithShapeFlags(element, cylinder)); !added) {
-            return added;
-        }
+    if (auto added = AppendPrimitiveCollisionShapes(collision, out); !added) {
+        return added;
     }
 
     for (usize index = 0; index < collision.convexes.Size(); ++index) {

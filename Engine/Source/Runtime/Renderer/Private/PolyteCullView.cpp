@@ -11,6 +11,7 @@ namespace {
 namespace layout = polyte_layout;
 
 static_assert(PolyteCullViewRows == layout::PolyteViewFloat4Count);
+static_assert(PolyteCullCameraCount == layout::PolyteViewCullCameraLimit);
 
 // 픽셀 한계의 아래 한계다. 0이면 모든 메시가 가장 자세한 단계로 간다.
 constexpr float PolyteMinPixelLimit = 0.01f;
@@ -66,6 +67,8 @@ PolyteCullView MakePolyteCullView(const ViewConstants& constants,
     view.previous.viewSize = size;
     view.forward = forward;
     view.nearPlane = constants.nearPlane;
+    // 자기 카메라라 상대 위치는 0이다.
+    view.cullCameraCount = 1;
     return view;
 }
 
@@ -101,7 +104,11 @@ void EncodePolyteCullView(const PolyteCullView& view, const PolyteSettings& sett
         shader::ShaderFloat4{current.viewToClip[2][2], current.viewToClip[3][2],
                              previous.viewToClip[2][2], previous.viewToClip[3][2]};
     out[layout::PolyteViewMips] = shader::ShaderFloat4{
-        static_cast<float>(current.hzbMips), static_cast<float>(previous.hzbMips), 0.0f, 0.0f};
+        static_cast<float>(current.hzbMips), static_cast<float>(previous.hzbMips),
+        static_cast<float>(view.cullCameraCount), 0.0f};
+    for (usize index = 0; index < PolyteCullCameraCount; ++index) {
+        out[layout::PolyteViewCullCameras + index] = view.cullCameras[index];
+    }
 }
 
 } // namespace rocks::render

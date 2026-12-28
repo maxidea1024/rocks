@@ -6,6 +6,7 @@
 #include <Core/Result.h>
 #include <Renderer/InstanceBatches.h>
 #include <Renderer/PolyteShadingBinTable.h>
+#include <Renderer/SceneInstance.h>
 
 namespace rocks::render {
 
@@ -20,7 +21,7 @@ inline constexpr uint32 RadiaMaxPolytePages = 4096;
 
 // 한 인스턴스의 카드들을 찍는 그리기 묶음이다.
 struct RadiaCaptureRow {
-    uint32 sceneRow = 0;
+    SceneInstance instance;
     // RadiaCaptureDraws::captures와 batches의 구간이다.
     uint32 firstCapture = 0;
     uint32 captureCount = 0;

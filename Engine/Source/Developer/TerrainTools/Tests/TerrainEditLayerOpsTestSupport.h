@@ -19,6 +19,7 @@
 #include <Terrain/Actors/Terrain.generated.h>
 #include <Terrain/Actors/TerrainProxy.generated.h>
 #include <Terrain/Actors/TerrainRegion.generated.h>
+#include <Terrain/Actors/TerrainSharedProperties.h>
 #include <Terrain/Actors/TerrainTargetLayerSettings.h>
 #include <Terrain/Components/TerrainCollisionComponent.generated.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
@@ -31,6 +32,7 @@
 #include <Terrain/TerrainHeightCodec.h>
 #include <Terrain/TerrainSettings.h>
 #include <Terrain/TerrainSizing.h>
+#include <Terrain/World/TerrainInfo.h>
 #include <Terrain/World/TerrainMergeBatch.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
 #include <TerrainTools/Edit/TerrainChangeSink.h>
@@ -47,6 +49,8 @@
 
 #include "../../../Runtime/Terrain/Tests/TerrainWorldTestSupport.h"
 #include "TerrainTestCollisionSource.h"
+#include "TerrainTestSplineMeshes.h"
+#include "TerrainTestSplineModulation.h"
 
 namespace rocks::test::terrain_edit_layer_ops {
 
@@ -398,6 +402,21 @@ inline Result<void> OpsSpawnRegion(World& world, usize layerCount, bool painted,
     }
 
     region = spawned.Value();
+    // 에디터가 만드는 region처럼 주인의 공유 값을 갖는다. 주인이 없으면 기본값 그대로다.
+    const auto* const owners = world.GetSubsystem<TerrainWorldSubsystem>();
+    const TerrainInfo* const info =
+        owners != nullptr ? owners->FindInfo(OpsTerrainGuid()) : nullptr;
+    if (info != nullptr && !info->Owner().IsNull()) {
+        auto shared = world.With<TerrainRegion>(region, [&](TerrainRegion& target) noexcept {
+            return world.With<Terrain>(info->Owner(), [&](Terrain& source) noexcept {
+                return AssignTerrainSharedProperties(world, source, target);
+            });
+        });
+        if (!shared) {
+            return shared;
+        }
+    }
+
     if (auto filled = OpsFillRegion(world, region, layerCount, painted, component); !filled) {
         return filled;
     }
@@ -421,13 +440,14 @@ inline Result<void> OpsSpawnRegion(World& world, usize layerCount, bool painted,
 struct OpsScene {
     explicit OpsScene(usize layerCount = OpsLayerCount, bool painted = false,
                       bool withRegion = false, bool withNames = true,
-                      rocks::config::ConfigContext* settings = nullptr) noexcept
+                      rocks::config::ConfigContext* settings = nullptr,
+                      Span<const OpsTargetLayer> targets = {}) noexcept
         : fixture(WorldKind::Editor, true, withNames, settings) {
         if (!fixture.Ready()) {
             return;
         }
 
-        ready = Spawn(layerCount, painted).IsOk() &&
+        ready = Spawn(layerCount, painted, targets).IsOk() &&
                 (!withRegion || SpawnRegion(layerCount, painted).IsOk());
     }
 
@@ -435,10 +455,11 @@ struct OpsScene {
         return OpsSpawnRegion(*fixture.world, layerCount, painted, region, regionComponent);
     }
 
-    Result<void> Spawn(usize layerCount, bool painted) noexcept {
+    Result<void> Spawn(usize layerCount, bool painted,
+                       Span<const OpsTargetLayer> targets = {}) noexcept {
         OpsSpawned spawned;
         Result<void> made =
-            OpsSpawnTerrain(*fixture.world, fixture.names, layerCount, painted, {}, spawned);
+            OpsSpawnTerrain(*fixture.world, fixture.names, layerCount, painted, targets, spawned);
         owner = spawned.owner;
         component = spawned.component;
         for (usize index = 0; index < OpsLayerCount; ++index) {
@@ -719,11 +740,11 @@ inline void OpsApplyEntries(World& world, const OpsRecordingSink& sink, bool und
     }
 }
 
-// 칠 layer 섞기 값 테이블이다(grass·rock은 섞기 없음, 구멍 layer).
+// 칠 layer 섞기 값 테이블이다(grass·rock·sand는 섞기 없음, 구멍 layer).
 class OpsPaintTable final : public TerrainPaintLayerSource {
 public:
     Result<void> Find(const AssetId& layerInfo, TerrainPaintLayerBlend& out) noexcept override {
-        if (layerInfo != OpsGrass && layerInfo != OpsRock &&
+        if (layerInfo != OpsGrass && layerInfo != OpsRock && layerInfo != OpsSand &&
             layerInfo != EngineTerrainHoleLayerId) {
             return Result<void>::Failure(ErrorCode::NotFound);
         }

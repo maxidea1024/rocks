@@ -49,6 +49,13 @@ void NavModifierVolume::SetAreaToReplace(Name value) noexcept {
     }
 }
 
+void NavModifierVolume::SetMaskFillCollisionUnderneath(bool mask) noexcept {
+    if (maskFillCollisionUnderneath != mask) {
+        maskFillCollisionUnderneath = mask;
+        NotifyVolumeChanged();
+    }
+}
+
 void NavModifierVolume::NotifyVolumeChanged() noexcept {
     const ObjectHandle box = volumeComponent.Handle();
     if (!HasWorld() || box.IsNull()) {

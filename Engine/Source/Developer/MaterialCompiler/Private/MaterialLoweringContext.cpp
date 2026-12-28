@@ -227,6 +227,12 @@ Result<IrValueId> MaterialLoweringContext::TextureCoordinate(int64 index) noexce
     return detail::TextureCoordinateValue(context_, index);
 }
 
+Result<IrValueId> MaterialLoweringContext::WeightmapTextureCoordinate() noexcept {
+    // TextureCoordinate(3)과 같이 표시한다.
+    context_.NoteTexCoordManipulation();
+    return detail::WeightmapTextureCoordinateValue(context_);
+}
+
 Result<bool> MaterialLoweringContext::StaticLayerWeight(StringView layerName,
                                                         Optional<float> previewWeight,
                                                         IrValueId& out) noexcept {

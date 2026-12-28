@@ -42,6 +42,16 @@ bool TerrainCollisionLayersInRange(const Array<uint8>& layers, usize layerCount)
     return true;
 }
 
+bool TerrainCollisionNumbersInRange(const Array<uint8>& numbers, usize materialCount) noexcept {
+    for (const uint8 number : numbers) {
+        if (number > materialCount) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 } // namespace
 
 usize TerrainCollisionData::ComplexCellCount() const noexcept {
@@ -108,6 +118,16 @@ Result<void> TerrainCollisionData::Validate() const noexcept {
         return invalid();
     }
 
+    // 머티리얼이 정한 번호는 목록과 함께 있다.
+    const bool hasOutputs = !outputMaterials.IsEmpty();
+    if (outputMaterials.Size() > TerrainCollisionMaxOutputMaterials ||
+        outputNumbers.Size() != (hasOutputs ? vertices : 0) ||
+        simpleOutputNumbers.Size() != (hasOutputs ? simpleVertices : 0) ||
+        !TerrainCollisionNumbersInRange(outputNumbers, outputMaterials.Size()) ||
+        !TerrainCollisionNumbersInRange(simpleOutputNumbers, outputMaterials.Size())) {
+        return invalid();
+    }
+
     if (cellMaterials.Size() != ComplexCellCount() + SimpleCellCount() ||
         materials.Size() > TerrainCollisionMaxMaterials) {
         return invalid();
@@ -139,6 +159,10 @@ bool TerrainCollisionData::SameAs(const TerrainCollisionData& other) const noexc
            TerrainCollisionSameArray(dominantLayers, other.dominantLayers) &&
            TerrainCollisionSameArray(simpleHeights, other.simpleHeights) &&
            TerrainCollisionSameArray(simpleDominantLayers, other.simpleDominantLayers) &&
+           TerrainCollisionSameArray(outputMaterials, other.outputMaterials) &&
+           TerrainCollisionSameArray(outputNumbers, other.outputNumbers) &&
+           TerrainCollisionSameArray(simpleOutputNumbers, other.simpleOutputNumbers) &&
+           mapHash == other.mapHash &&
            TerrainCollisionSameArray(cellMaterials, other.cellMaterials) &&
            TerrainCollisionSameArray(materials, other.materials);
 }

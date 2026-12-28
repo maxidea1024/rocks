@@ -10,10 +10,10 @@
 namespace rocks::editor {
 
 // view 하나의 편집 단순 요소 목록이다(Docs/Design/RocksStrata 37.14절 2 STD222 — UE
-// FEditorViewportClient::Draw의 PDI 몫). 공급자가 SceneViewProvider::DrawSceneViewElements에서
-// 선·점과 삼각형(42.8절 — gizmo 면, 렌더러 RS13d1 RenderSimpleTriangle: unlit 불투명 양면)을
-// 더하고, 셸 장면 서비스가 프레임 arena에 옮겨 그 view의 Editor 수집 집합으로 싣는다. 서비스가
-// view마다 비우고 다시 쓴다(배열 용량은 남는다 — 할당은 처음 몇 프레임만).
+// FEditorViewportClient::Draw의 PDI 몫). 공급자가 SceneViewProvider::DrawSceneViewElements에서 선,
+// 점(51.4절 — 모드의 손잡이)과 삼각형(42.8절 — gizmo 면, 렌더러 RS13d1 RenderSimpleTriangle: unlit
+// 양면)을 더하고, 셸 장면 서비스가 프레임 arena에 옮겨 그 view의 Editor 수집 집합으로 싣는다.
+// 서비스가 view마다 비우고 다시 쓴다(배열 용량은 남는다 — 할당은 처음 몇 프레임만).
 //
 // 사용 예(공급자):
 //   Result<void> DrawSceneViewElements(const render::ViewDesc& view,

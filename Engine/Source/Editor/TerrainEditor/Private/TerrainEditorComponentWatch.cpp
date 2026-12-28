@@ -134,7 +134,8 @@ bool TerrainEditorComponentWatch::Check() noexcept {
         DropGone(*subsystem);
     }
 
-    // TODO(TN12b): 스트리밍으로 드나든 region의 칸은 편집이 아니므로 견주지 않는다.
+    // 에디터가 레벨의 일부만 열 때 정한다(9.8.1절): 스트리밍으로 드나든 region의 칸은 편집이
+    // 아니므로 견주지 않는다.
     bool requested = false;
     for (usize index = 0; index < subsystem->InfoCount(); ++index) {
         const TerrainInfo& info = subsystem->InfoAt(index);
@@ -149,8 +150,10 @@ bool TerrainEditorComponentWatch::Check() noexcept {
             continue;
         }
 
-        if (entry.serial == info.Serial() && RequestNeighbors(*subsystem, info, entry)) {
-            requested = true;
+        if (entry.serial == info.Serial()) {
+            // spline 변조의 원점이 지형의 최소 정점이고, 새 component에는 spline이 아직 없다.
+            (void)subsystem->RequestSplineUpdate(info.TerrainGuid());
+            requested = RequestNeighbors(*subsystem, info, entry) || requested;
         }
 
         if (auto recorded = Record(info, entry); !recorded) {

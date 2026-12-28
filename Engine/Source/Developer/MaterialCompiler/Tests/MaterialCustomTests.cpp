@@ -203,8 +203,8 @@ TEST(MaterialCustom_FunctionShape) {
     definition << "#ifndef MY_SCALE\n#define MY_SCALE 2\n#endif//MY_SCALE\n"
                << "#include \"/Engine/Custom/Helpers.rsh\"\nfloat3 ";
     AppendCustomName(definition, custom, 0);
-    definition
-        << "(in MaterialInputs c, float3 A, float B, inout float2 Extra)\n{\nreturn A * B;\n}\n";
+    definition << "(in MaterialInputs Parameters, float3 A, float B, inout float2 "
+                  "Extra)\n{\nreturn A * B;\n}\n";
     REQUIRE(definition.Status());
     CHECK(Has(source, definition.View()));
 
@@ -238,8 +238,41 @@ TEST(MaterialCustom_ReturnKept) {
     MaterialTranslation out(env.allocator);
     MaterialGeneratedSource source(env.allocator);
     REQUIRE(GenerateCustom(fixture, out, source));
-    CHECK(Has(source, "(in MaterialInputs c)\n{\nfloat3 x = 1;\nreturn x;\n}\n"));
+    CHECK(Has(source, "(in MaterialInputs Parameters)\n{\nfloat3 x = 1;\nreturn x;\n}\n"));
     CHECK(!Has(source, "return float3 x"));
+}
+
+// 문맥 인자 이름은 Parameters라 코드와 입력이 흔한 이름 c를 쓸 수 있다. 호출은 진입점의 문맥 c를
+// 그대로 넘긴다.
+TEST(MaterialCustom_ShortNamesAreFree) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    {
+        GraphFixture fixture(env);
+        CustomSpec spec(env);
+        spec.Code("float3 c = 1;\nreturn c * MaterialContextTime(Parameters);");
+        const Guid custom = spec.Add(fixture);
+        ToEmissive(fixture, custom, "Result");
+        MaterialTranslation out(env.allocator);
+        MaterialGeneratedSource source(env.allocator);
+        REQUIRE(GenerateCustom(fixture, out, source));
+        CHECK(Has(source, "(in MaterialInputs Parameters)\n{\nfloat3 c = 1;\n"));
+        CHECK(Has(source, "(c);\n"));
+    }
+
+    {
+        GraphFixture fixture(env);
+        CustomSpec spec(env);
+        spec.Code("return c;").Input("c");
+        const Guid custom = spec.Add(fixture);
+        fixture.Connect(AddScalar(fixture, 0.25f), "Result", custom, "c");
+        ToEmissive(fixture, custom, "Result");
+        MaterialTranslation out(env.allocator);
+        MaterialGeneratedSource source(env.allocator);
+        REQUIRE(GenerateCustom(fixture, out, source));
+        CHECK(Has(source, "(in MaterialInputs Parameters, float c)\n{\nreturn c;\n}\n"));
+        CHECK(Has(source, "(c, 0.25);\n"));
+    }
 }
 
 // 함수의 모든 줄이 그 Custom 노드의 줄이고, 본문 줄은 노드가 쓴 HLSL 안의 줄 번호를 갖는다. 줄
@@ -279,7 +312,7 @@ TEST(MaterialCustom_SourceLocations) {
         uint32 codeLine;
     };
     constexpr Expected Lines[] = {{"#define SCALE 2", 0},
-                                  {"(in MaterialInputs c)\n", 0},
+                                  {"(in MaterialInputs Parameters)\n", 0},
                                   {"float3 x = 1;", 1},
                                   {"x *= SCALE;", 2},
                                   {"return x;", 3}};
@@ -331,7 +364,9 @@ TEST(MaterialCustom_ArgumentChain) {
 
     CHECK(links == 2);
     CHECK(chained == 1);
-    CHECK(Has(source, "(in MaterialInputs c, float I0, float I1, float I2, float I3, float I4)\n"));
+    CHECK(
+        Has(source,
+            "(in MaterialInputs Parameters, float I0, float I1, float I2, float I3, float I4)\n"));
     CHECK(Has(source, "(c, 0.25, 1.25, 2.25, 3.25, 4.25);\n"));
 }
 
@@ -353,8 +388,9 @@ TEST(MaterialCustom_TextureAndDoubleArguments) {
     MaterialTranslation out(env.allocator);
     MaterialGeneratedSource source(env.allocator);
     REQUIRE(GenerateCustom(fixture, out, source));
-    CHECK(Has(source,
-              "(in MaterialInputs c, Texture2D T, SamplerState TSampler, MaterialDouble3 P)"));
+    CHECK(Has(
+        source,
+        "(in MaterialInputs Parameters, Texture2D T, SamplerState TSampler, MaterialDouble3 P)"));
     CHECK(Has(source, "(c, MaterialTexture0, MaterialTexture0Sampler, m"));
     CHECK(Has(source, "SamplerState MaterialTexture0Sampler;\n"));
 }
@@ -525,8 +561,8 @@ TEST(MaterialCustom_VertexAndPixelVariants) {
     const Span<const IrCustomFunction> functions = out.module.CustomFunctions().Functions();
     REQUIRE(functions.Size() == 2);
     CHECK(functions[0].context != functions[1].context);
-    CHECK(Has(source, "(in MaterialVertexInputs c)\n{\nreturn float3(0, 0, 1);\n}\n"));
-    CHECK(Has(source, "(in MaterialInputs c)\n{\nreturn float3(0, 0, 1);\n}\n"));
+    CHECK(Has(source, "(in MaterialVertexInputs Parameters)\n{\nreturn float3(0, 0, 1);\n}\n"));
+    CHECK(Has(source, "(in MaterialInputs Parameters)\n{\nreturn float3(0, 0, 1);\n}\n"));
 }
 
 // 픽셀 버림 표시: Yes, 또는 Search이면서 clip(·discard가 있을 때(UE HasPixelDiscard).
@@ -545,7 +581,8 @@ TEST(MaterialCustom_PixelDiscard) {
     };
 
     CHECK(discards(CustomClipInstruction::Yes, "return 1;"));
-    CHECK(discards(CustomClipInstruction::Search, "if (c.pixelNormal.z < 0) discard; return 1;"));
+    CHECK(discards(CustomClipInstruction::Search,
+                   "if (Parameters.pixelNormal.z < 0) discard; return 1;"));
     CHECK(discards(CustomClipInstruction::Search, "clip(-1); return 1;"));
     CHECK(!discards(CustomClipInstruction::Search, "return 1;"));
 }
@@ -635,7 +672,8 @@ TEST(MaterialCustom_CodeRuleBypasses) {
         CHECK(rejected(spec, "Custom HLSL code must not contain '#'"));
     }
 
-    const StringView reserved[] = {"c", "s", "m12", "MaterialTexture0", "MATERIAL_TWO_SIDED"};
+    const StringView reserved[] = {
+        "c", "s", "Parameters", "m12", "MaterialTexture0", "MATERIAL_TWO_SIDED"};
     for (StringView name : reserved) {
         CustomSpec spec(env);
         spec.Code("return 1;").Define(name, "1");
@@ -646,8 +684,8 @@ TEST(MaterialCustom_CodeRuleBypasses) {
     }
 }
 
-// 함수 인자 이름: 문맥 인자 c는 쓸 수 없고, 입력·텍스처 샘플러·추가 출력 이름은 겹치지 않아야 하며,
-// 식별자가 아니면 오류다.
+// 함수 인자 이름: 문맥 인자 Parameters는 쓸 수 없고, 입력·텍스처 샘플러·추가 출력 이름은 겹치지
+// 않아야 하며, 식별자가 아니면 오류다.
 TEST(MaterialCustom_ParameterNames) {
     TranslatorEnv env;
     REQUIRE(env.ready);
@@ -672,8 +710,8 @@ TEST(MaterialCustom_ParameterNames) {
 
     {
         CustomSpec spec(env);
-        spec.Code("return c;").Input("c");
-        CHECK(check(spec, "c", false, "Custom HLSL name is reserved: c"));
+        spec.Code("return Parameters;").Input("Parameters");
+        CHECK(check(spec, "Parameters", false, "Custom HLSL name is reserved: Parameters"));
     }
 
     {

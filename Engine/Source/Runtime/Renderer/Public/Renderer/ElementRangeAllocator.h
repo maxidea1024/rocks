@@ -2,6 +2,7 @@
 
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 
@@ -35,6 +36,28 @@ public:
     // Allocate가 준 구간을 놓는다. 할당하지 않는다.
     void Free(uint32 first, uint32 count) noexcept;
 
+    // 다음 allocations번의 Allocate와 frees개의 FreeSorted가 할당하지 않게 한다. 오류: 할당 실패.
+    Result<void> Reserve(usize allocations, usize frees) noexcept;
+
+    // Allocate가 준 구간 여럿을 한 번에 놓는다. 구간은 first 내림차순이고 서로 겹치지 않는다. 구간
+    // 수와 빈 구간 수의 합에 선형이다(하나씩 놓으면 곱에 비례한다). Reserve가 자리를 잡았어야 한다.
+    //
+    // 사용 예:
+    //   (void)ranges.Reserve(0, released.Size());
+    //   released.Sort([](const ElementRange& a, const ElementRange& b) { return a.first > b.first;
+    //   }); ranges.FreeSorted(released.View());
+    void FreeSorted(Span<const ElementRange> ranges) noexcept;
+
+    // 원소 수 상한을 올린다(지금보다 작은 값은 무시한다). 이미 준 구간은 그대로다.
+    void RaiseCapacity(uint32 capacity) noexcept;
+
+    uint32 Capacity() const noexcept {
+        return capacity_;
+    }
+
+    // 이어진 count개를 줄 수 있는가다. 빈 구간 수에 선형이다.
+    bool CanAllocate(uint32 count) const noexcept;
+
     // 쓰는 구간의 끝(버퍼가 가져야 할 원소 수)과 준 원소 수다.
     uint32 Size() const noexcept {
         return size_;
@@ -45,7 +68,11 @@ public:
     }
 
 private:
-    // 빈 구간이다(first 오름차순, 서로 닿지 않는다).
+    // 맨 끝의 빈 구간이 쓰는 구간의 끝에 닿으면 크기를 줄인다.
+    void TrimEnd() noexcept;
+
+    // 빈 구간이다(first 내림차순, 서로 닿지 않는다). 가장 낮은 구간이 배열 끝에 있어 낱개를
+    // 앞에서부터 줄 때 배열을 옮기지 않는다.
     Array<ElementRange> free_;
     uint32 capacity_;
     uint32 size_ = 0;

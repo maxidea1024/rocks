@@ -1,5 +1,6 @@
 #include "TerrainMaterialTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <TerrainMaterial/Nodes/TerrainLayerCoordsProperties.generated.h>
 
 // Terrain.LayerCoords의 번역 시험이다(Docs/Design/Terrain 14.6.3절): 좌표를 고르는 규칙, 회전과
@@ -110,6 +111,29 @@ TEST(TerrainLayerCoords_CustomUvs) {
         CHECK(CoordsMatch(scene, properties, [&](GraphFixture& fixture) noexcept {
             return TextureCoordinate(fixture, item.coordinate);
         }));
+    }
+}
+
+// weightmap 좌표는 칠 layer weight가 읽는 자리와 같다: 배치 스위치를 켜면 둘 다 옮긴다(16.5절).
+TEST(TerrainLayerCoords_WeightmapUvFollowsTheLayout) {
+    TerrainNodeEnv scene;
+    REQUIRE(scene.ready);
+    TerrainLayerCoordsProperties properties;
+    properties.customUvType = TerrainCustomUvType::WeightmapUv;
+    for (const bool isScaled : {false, true}) {
+        WeightInput input;
+        input.scalesWeightmapUv = isScaled;
+        GraphFixture coords(scene.env);
+        GraphMath(coords).Emit(PadToFloat3(coords, CoordsNode(coords, properties)));
+        GraphFixture builtin(scene.env);
+        GraphMath(builtin).Emit(PadToFloat3(builtin, Term{AddWeightmapUv(builtin, isScaled)}));
+        MaterialTranslation out(scene.env.allocator);
+        MaterialTranslation expected(scene.env.allocator);
+        REQUIRE(TranslateWeights(scene, coords, input, out));
+        REQUIRE(TranslateWeights(scene, builtin, WeightInput{}, expected));
+        REQUIRE(out.succeeded && expected.succeeded);
+        CHECK(out.module.Hash() == expected.module.Hash());
+        CHECK(out.manipulatesTexCoords && expected.manipulatesTexCoords);
     }
 }
 

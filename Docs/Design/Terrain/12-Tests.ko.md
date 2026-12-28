@@ -34,10 +34,26 @@
 | grass | 같은 seed·component → 같은 인스턴스, 밀도 0·1, `max_instances_per_component`를 넘으면 component 분할 수(clamp(ceil(N / √Max), 1, 16))와 하위 component별 수, Halton 시작 번호 이어짐, 격자, weight 감쇠 최대 크기 |
 | 내비 | heightfield 원소 → 삼각형 수·구멍 빼기, navmesh가 지형 높이를 따른다 |
 | 편집 표시 | TN6a: 선택·영역 mask(`TerrainSelection_*`), 색인 번호(`Terrain_InfoRevisions`), component마다의 표시와 갱신(`TerrainWorldDisplay_*`), 엔진 머티리얼(`TerrainDisplayMaterials_*`), 보기 모드 CVar, 모든 장치의 쇼케이스 `terrain-display`. 볼 것은 7.8.6절 |
-| 편집 표시 장면 | SandboxSource 쇼케이스 `terrain-display`(7.8.6절 TN6a5). 실행: `SandboxSource.exe --engine --window --window-size 1920x1080 --showcase terrain-display --editor-source=Programs/Sandbox/TestContent --capture <png> --frames <상한> --ignore-input`(장치마다 `--graphics=`). 종료 코드 0이 통과이고, 화면마다 그 이름을 붙인 PNG가 남는다. 먼저 `M_TerrainHoles`(구멍 장면 행)와 `import_terrain.sh`의 layer 에셋을 가져온다. `--capture` 없이 실행하면 창에서 `terrain.debug_view_mode`를 바꿔 가며 볼 수 있다. `--self-test`에는 들어 있지 않다 |
-| 구멍 장면 | SandboxSource 쇼케이스 `terrain-holes`(14.7.4절 TN5f3). 실행: `SandboxSource.exe --engine --window --showcase terrain-holes --editor-source=Programs/Sandbox/TestContent --capture <png> --frames <상한> --ignore-input`. 종료 코드 0이 통과다. 먼저 `RocksCommandlet asset-import /Game/Materials/M_TerrainHoles Programs/Sandbox/TestContent/Sources/Materials/M_TerrainHoles.rmaterial --asset-id=7c1f9a52-3d84-4e6b-b0a7-5e2d91c8f463 --project=Programs/Sandbox/TestContent`로 가져온 머티리얼이 있어야 한다. `--self-test`에는 들어 있지 않다 |
-| 산맥 장면 | SandboxSource 쇼케이스 `terrain-mountain`(14.7.5절 TN5g4). 실행: `SandboxSource.exe --engine --window --window-size 1920x1080 --showcase terrain-mountain --editor-source=Programs/Sandbox/TestContent --capture <png> --frames <상한> --ignore-input`. 종료 코드 0이 통과이고, 화면 셋과 weight 그림 셋이 남는다. 먼저 `Programs/Sandbox/TestContent/Sources/Terrain/import_terrain.sh`로 콘텐츠를 가져온다. 산맥을 만드는 계산이 길어 Development 빌드로 돌린다. `--self-test`에는 들어 있지 않다 |
+| 편집 표시 장면 | SandboxSource 쇼케이스 `terrain-display`(7.8.6절 TN6a5). 실행: `SandboxSource.exe --engine --window --window-size 1920x1080 --showcase terrain-display --editor-source=Programs/Sandbox/TestContentTerrain --capture <png> --frames <상한> --ignore-input`(장치마다 `--graphics=`). 종료 코드 0이 통과이고, 화면마다 그 이름을 붙인 PNG가 남는다. 먼저 `import_terrain.sh`로 콘텐츠를 가져온다(12.1.1절). `--capture` 없이 실행하면 창에서 `terrain.debug_view_mode`를 바꿔 가며 볼 수 있다. `--self-test`에는 들어 있지 않다 |
+| 구멍 장면 | SandboxSource 쇼케이스 `terrain-holes`(14.7.4절 TN5f3). 실행: `SandboxSource.exe --engine --window --showcase terrain-holes --editor-source=Programs/Sandbox/TestContentTerrain --capture <png> --frames <상한> --ignore-input`. 종료 코드 0이 통과다. 먼저 `import_terrain.sh`로 콘텐츠를 가져온다(12.1.1절). `--self-test`에는 들어 있지 않다 |
+| 산맥 장면 | SandboxSource 쇼케이스 `terrain-mountain`(14.7.5절 TN5g4). 실행: `SandboxSource.exe --engine --window --window-size 1920x1080 --showcase terrain-mountain --editor-source=Programs/Sandbox/TestContentTerrain --capture <png> --frames <상한> --ignore-input`. 종료 코드 0이 통과이고, 화면 셋과 weight 그림 셋이 남는다. 먼저 `import_terrain.sh`로 콘텐츠를 가져온다(12.1.1절). 산맥을 만드는 계산이 길어 Development 빌드로 돌린다. `--self-test`에는 들어 있지 않다 |
 | CVar | `terrain.*` 이름이 등록 규칙을 지난다(컴파일 시 검사), 기본값이 UE와 같다 |
+
+#### 12.1.1 지형 콘텐츠의 프로젝트
+
+지형 장면의 콘텐츠는 `Programs/Sandbox/TestContentTerrain`에 있다. 다른 시험 콘텐츠(`TestContent`)와 나눈 까닭은 셰이더 형식이다.
+
+- `TestContent`는 GLES 미리보기 형식(`GLES31_PC`)도 쿠킹한다(Renderer 31.10절). 이 형식은 셰이더 하나가 읽는 텍스처가 16개까지다.
+- 렌더러가 스스로 쓰는 텍스처와 지형의 heightmap을 빼면 머티리얼에는 두 장쯤만 남는다. 텍스처가 셋인 지형 머티리얼도 17개가 되어 쿠킹 오류다.
+- 넘친 형식을 조용히 빼지 않고 쿠킹 오류로 두는 규칙은 그대로다. 그래서 미리보기 형식을 쿠킹하지 않는 프로젝트를 따로 둔다. 지형 레벨은 제품이 쓰는 backend로만 쿠킹한다.
+
+| 자리 | 내용 |
+| --- | --- |
+| `Config/` | 두 렌더 경로(Forward+, Deferred)를 쿠킹하고, 정적 메시마다 distance field를 만든다 |
+| `Content/Meshes`, `Content/Materials/M_LitConstant` | `TestContent`와 id가 같은 사본. 쇼케이스가 바닥과 물체에 쓴다 |
+| `Sources/` | 텍스처, 메시, 머티리얼의 소스와 `import_terrain.sh`, 화면을 견주는 스크립트 |
+
+나머지 `Content/`는 저장소에 없다. `bash Programs/Sandbox/TestContentTerrain/Sources/Terrain/import_terrain.sh`가 소스에서 만들고, 레벨은 스크립트가 저장한다.
 
 ### 12.2 에디터 시험
 
@@ -48,7 +64,7 @@
 | 붓 | 감쇠 4식 테이블 값, Alpha·Pattern(텍스처 channel·회전), Component |
 | undo | 누르기 하나 = Transaction 하나, undo·redo 뒤 편집 소스 byte와 병합 결과 일치(배치 필드는 다시 쓰지 않음), `TerrainRectChangeStep`의 `BoxCount`·`SnapshotBytes`, 열린 Transaction 없이 쓰기·획 중 Transaction이 바뀐 쓰기 거부(`NotFound`), 없는 component 기록은 건너뛰고 Warning, edit layer 조작(5.5절 테이블 — TN2d2a·TN2d2b) 전부와 layer 항목 기록(멱등 되돌림), layer 속성 undo 뒤 병합 결과 일치(`AfterUndo` 예약), 예산을 넘는 조작의 Warning, 삭제 → undo 뒤 편집 소스 byte 일치(TN2d4 — hook은 TN2f), commandlet 경로는 기록하지 않는다 |
 | 가져오기 | PNG 16·8 bit(`RasterCodec`), r16·r8·raw(+json), 타일 `<x>`·`<y>` 이름, alphamap Additive·Layered, 새 지형 크기 후보, 기존 지형 변환 Original·Expand·Resample·Subregion, 손상 파일 |
-| 내보내기 | 왕복 byte 일치(가져오기 → 내보내기), `exportEditLayer` 참·거짓, 한 파일·타일, `flipYAxis` |
+| 내보내기 | 왕복 byte 일치(가져오기 → 내보내기), `exportEditLayer` 참·거짓, 저장한 레벨을 명령줄로 넣고 꺼내기(TN7g5), region마다의 파일과 `flipYAxis`(TN12b4) — 나눠 읽은 값이 전체를 읽은 값과 같음(빈 칸 포함), 쌓이는 그림의 상한 |
 | 화면 | 셸 self-test: 실제 UI 경로로 새 지형 → Sculpt 한 번 → Undo → 저장·다시 열기 같음(1.1절 1–4). edit layer 메뉴 항목이 UE와 같다(5.5절 TN2d2 세부 "메뉴(TN6) 목록"). snapshot은 push 전 직접 본다 |
 | commandlet | `terrain-import`·`terrain-export`의 종료 코드 0·1·2 |
 
@@ -57,7 +73,7 @@
 UE 코드를 실행하지 않는다. 대신 **UE 식을 그대로 옮긴 작은 참조 계산**(시험 안의 단순 구현 — 최적화 없음, 각 줄에 UE 줄 번호 주석)과 `TerrainMerge`·도구 결과를 같은 입력에서 비교한다. 대상:
 
 - 높이·weight 병합 식(5.1절 — `PackHeight`·`PackWeight` layer마다 양자화, 최종 `PackWeightmapPS`), 법선·mip(5.1절).
-- spline 래스터 α 식·제어점 삼각형·uint16 잘라내기(6.1절 4).
+- spline 래스터 α 식·segment 삼각형·uint16 잘라내기(6.1절 4). 점의 삼각형은 8.13.2절이다. spline 시험의 전체 목록은 8.12.8절과 8.13.9절.
 - 붓 감쇠·세기 규칙(Sculpt dt·Paint gamma·dt 없음)·Sculpt(clay 포함)·Erase·Smooth·Flatten(Terrace 포함)·Noise·Paint target value·exclusive 칠(8장).
 - 합성 읽기(`bCombinedLayersOperation` — 5.1절 10)로 Smooth·Flatten·Erosion·Hydro Erosion·Ramp가 쓰는 차이.
 - LOD 식·강제 우선순위(3.1절)와 grass 인스턴스 수·component 분할 식(6.5절 3).
@@ -68,10 +84,13 @@ UE 코드를 실행하지 않는다. 대신 **UE 식을 그대로 옮긴 작은 
 ### 12.4 결정성·쿠킹
 
 - 같은 입력 → 같은 병합 결과 byte(스레드 수 1·N).
-- 같은 입력 → 같은 쿠킹 byte, 증분 키에 이웃 가장자리 해시(이웃만 바꾸면 그 component가 다시 쿠킹된다 — LOD 그룹 이웃 포함).
-- 가장자리 일치: 이웃 둘을 따로 쿠킹해도 공유 가장자리 높이·법선·mip이 같다(9.3절). 같은 LOD 그룹의 두 지형 경계도 같다.
+- 같은 입력 → 같은 쿠킹 byte. 이웃을 고쳐 병합하면 가장자리 법선이 바뀐 component만 다시 쿠킹된다(9.3절). 물리 재질이나 layer info를 고치면 그것을 읽는 행만 다시 쿠킹된다(9.7.4절).
+- 가장자리 일치: 이웃 둘의 쿠킹 결과에서 공유 가장자리 높이·법선·mip이 같다(9.3절). 같은 LOD 그룹의 두 지형 경계도 같다(9.3.1절 — `TerrainTools_Group*`, 에디터가 따라가는 것은 `TerrainEditorGroup_*`).
 - 저장 압축: 쿠킹 heightmap bulk를 풀면 원본 texel과 같다(무손실 — TND17).
 - 서버 대상 쿠킹에 렌더 데이터·grass가 없다.
+- 저장한 레벨을 제품 경로로 쿠킹해 게임 World에 올린다(`TerrainTools_LevelCookLoadsInAGame`): 렌더 데이터가 있고, 물리 질의와 `CollisionHeightAtLocation`이 답한다. 서버 profile은 렌더 데이터 없이 질의에 답한다.
+- `stripPhysicsWhenCookedServer`를 너겟이 있는 상태에서 껐다 켜면 서버의 충돌 행이 따라 바뀐다. 화면 있는 profile은 이 필드를 보지 않는다(`TerrainTools_LevelCookStripsServerCollision`).
+- 쿠킹한 산맥 레벨을 에디터 데이터가 없는 Sandbox로 연 세 화면이 소스 쇼케이스의 화면과 같다(`check_cooked_level.sh`, 9.7.7절). 레벨에 태그가 없거나 경로가 틀리면 실행이 실패한다.
 
 ### 12.5 측정
 
@@ -97,4 +116,13 @@ UE 코드를 실행하지 않는다. 대신 **UE 식을 그대로 옮긴 작은 
 
   - 처음 잰 값은 붓 한 번(높이·weight 함께 병합) 8.7 ms, 지형 전체 158.9 ms(weight 132.0 ms)였다. 원인을 구간별로 재 보니 weight 병합이 정점마다 칠 layer·edit layer를 도는 구조(texel당 약 10 ns)였고, 기준 x86-64 빌드(SSE2)에서 `floorf`가 texel마다 2–3번 라이브러리 호출이었다. 두 가지를 고쳤다: 반올림 도우미(`RoundHalfToEven` — 2²³ 더했다 빼기, `UnormToByte` — 음 아닌 값의 정수 변환)를 floor 없이 같은 값으로(모든 float 2³²개에서 같음을 확인), weight 병합을 정점 256개 덩이·칠 layer 평면 단위로(alpha 평면 없는 흔한 경우의 안쪽 고리가 벡터화된다). 병합 결과 FNV 값은 바꾸기 전과 같다. 붓은 UE처럼 조각·칠로 나눴다(5.3절).
   - 배치는 component마다 칠 layer가 전부 0인지 보는 비용(정점 4096개 × layer 수)이 대부분이다. 편집 중 다시 계산(11.2절)은 바뀐 묶음 하나에만 한다.
-- 쿠킹 heightmap 크기(TND17 — TN12): 무압축·공용 codec·중복 행 제거와 delta 전처리 + 공용 codec의 byte 수를 2.8절 지형과 큰 가져오기 지형에서 재어 이 문서에 적는다.
+- **쿠킹 텍스처의 저장 크기**(TND17, 2026-12-24). 산맥 지형 64 component(63×2, scale 400) mip 사슬 전체를 component마다 Zstd로 압축해 쟀다. 높이와 weight의 원본은 각각 5,591,040 byte다. 값은 원본에 대한 비율이다.
+
+  | 전처리 | 높이, level 3 | 높이, level 9 | weight, level 3 | weight, level 9 |
+  | --- | --- | --- | --- | --- |
+  | 없음 | 86.5% | 86.1% | **19.5%** | 18.6% |
+  | 평면으로 나눔 | 72.9% | 70.4% | 20.9% | 20.3% |
+  | 평면 + 왼쪽 차이 | 56.4% | 56.2% | 22.2% | 21.8% |
+  | 평면 + 왼쪽 + 위 − 왼쪽 위 차이 | **47.6%** | 47.8% | 24.8% | 24.5% |
+
+  그래서 heightmap은 마지막 전처리, weightmap은 전처리 없음, 둘 다 level 3이다. level 9는 거의 줄지 않는다. 시험 지형 하나의 값이라 다른 지형에서는 비율이 다르다. 올리는 시간과 메모리는 TN12a6에서 더 적는다.
