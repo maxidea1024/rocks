@@ -672,7 +672,7 @@
 - **원인:** `ExecuteConsoleLine`은 이름을 모르거나 값을 거절해도 오류를 내지 않는다. 이름을 모르면 돌려준 값이 `Queued`가 아닐 뿐이다. bool 변수는 `true`와 `false`만 받고 `0`과 `1`은 거절한다. 까닭은 콘솔 출력에만 나온다.
 - **고침:** 시험은 실행 뒤에 변수의 값을 읽어 확인한다.
 
-### 7.28 번호 순서대로 선언했는데 `declared after a higher TEXCOORD`로 쿠킹이 실패한다
+### 7.29 번호 순서대로 선언했는데 `declared after a higher TEXCOORD`로 쿠킹이 실패한다
 
 - **증상:** D3D11_SM5만 `shader binding rules: pixel input TEXCOORD1 is declared after a higher TEXCOORD`로 실패한다. struct에는 0, 1, 2 순서로 적혀 있다.
 - **원인:** FXC는 `float2` 둘을 한 레지스터에 묶고, 리플렉션은 묶인 순서로 준다. `float2`, `float4`, `float2` 순서로 선언하면 번호가 0, 2, 1로 읽힌다.
