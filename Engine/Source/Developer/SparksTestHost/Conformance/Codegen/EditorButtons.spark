@@ -1,0 +1,29 @@
+open class Panel : ScriptableComponent {
+    var Count = 0;
+
+    fn Plain() {
+        Count = 3;
+    }
+
+    @editorButton fn Reset() {
+        Count = 0;
+    }
+
+    @editorButton fn Check(): Result<void> {
+        return;
+    }
+
+    @editorButton open fn Refresh() {
+        Count = 1;
+    }
+}
+
+class Board : Panel {
+    override fn Refresh() {
+        Count = 2;
+    }
+
+    @editorButton fn Clear() {
+        Reset();
+    }
+}
