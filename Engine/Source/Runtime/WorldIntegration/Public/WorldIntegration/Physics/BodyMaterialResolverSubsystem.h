@@ -56,3 +56,5 @@ private:
 };
 
 } // namespace rocks
+
+ROCKS_DECLARE_NATIVE_TYPE_KEY(rocks::BodyMaterialResolverSubsystem, ROCKS_WORLDINTEGRATION_API)

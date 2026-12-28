@@ -223,7 +223,7 @@ namespace RocksExportGoldenRetargetPosesPrivate
 		Processor.ApplySourceScaleToPose(Source);
 		FRetargetRunParameters Params;
 		Params.SourceGlobalPose = &Source;
-		Params.DeltaTime = FrameSeconds;
+		Params.DeltaTime = static_cast<float>(FrameSeconds);
 		Params.LOD = 0;
 		Params.Profile = Choice.Profile.GetPtrOrNull();
 		Params.OverrideSetsToApply = Choice.Sets;
