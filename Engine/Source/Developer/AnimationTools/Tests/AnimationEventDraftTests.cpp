@@ -1,10 +1,11 @@
 #include "CompositionDraftTestSupport.h"
 
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <Platform/PlatformMath.h>
 
-// 이벤트 초안 시험이다(Docs/Design/AnimationComposition 13.13절): 넣기와 옮기기, 트랙의 넣기와
-// 지우기, 트랙 만들기, 끝에 맞추기, 정렬.
+// 이벤트 초안 시험이다(Docs/Design/AnimationComposition 13.13·13.16.11절): 넣기와 옮기기, 구간의
+// 끝, 안쪽 번호, 트랙의 넣기와 지우기, 트랙 만들기, 끝에 맞추기, 정렬.
 using namespace rocks;
 namespace animation_event_draft_tests_file {
 
@@ -20,6 +21,11 @@ ClipEvent MakeEvent(float time, float duration, int32 track) noexcept {
     event.duration = duration;
     event.track = track;
     return event;
+}
+
+// 옮길 목록을 span으로 만든다. 부르는 식이 끝날 때까지 산다.
+Span<const AnimationEventMove> Moves(std::initializer_list<AnimationEventMove> moves) noexcept {
+    return Span<const AnimationEventMove>(moves.begin(), moves.size());
 }
 
 struct EventScene {
@@ -62,9 +68,8 @@ TEST(AnimationEventDraft_RejectsBadValues) {
     CHECK(scene.draft.SetEvent(4, MakeEvent(0.0f, 0.0f, 0)).Error() == ErrorCode::InvalidArgument);
     const uint32 missing[] = {4};
     CHECK(scene.draft.RemoveEvents(Indices(missing)).Error() == ErrorCode::InvalidArgument);
-    CHECK(scene.draft.MoveEvents(Indices(missing), 0.1, 0).Error() == ErrorCode::InvalidArgument);
-    const uint32 first[] = {0};
-    CHECK(scene.draft.MoveEvents(Indices(first), nan, 0).Error() == ErrorCode::InvalidArgument);
+    CHECK(scene.draft.MoveEvents(Moves({{4, 0}}), 0.1, 4.0).Error() == ErrorCode::InvalidArgument);
+    CHECK(scene.draft.MoveEvents(Moves({{0, 0}}), nan, 4.0).Error() == ErrorCode::InvalidArgument);
     CHECK(scene.draft.Events().Size() == 4 && scene.draft.Events()[0].time == 0.25f);
 
     auto added = scene.draft.AddEvent(MakeEvent(2.0f, 0.5f, 2));
@@ -73,34 +78,174 @@ TEST(AnimationEventDraft_RejectsBadValues) {
     CHECK(scene.draft.Events()[0].time == 0.125f && scene.draft.Events()[0].track == 1);
 }
 
-// 여럿을 옮기면 서로의 간격을 지킨 채 0초와 있는 트랙 안에 멈춘다. 같은 번호를 두 번 주어도 한 번만
-// 옮긴다.
+// 그대로 둔 칸은 틀려 있어도 받는다. 틀린 칸이 둘인 이벤트를 한 칸씩 고칠 수 있다.
+TEST(AnimationEventDraft_RepairsOneFieldAtATime) {
+    EventScene scene;
+    const Name tracks[] = {scene.N("A")};
+    const float nan = static_cast<float>(platform::PlatformMath::QuietNaN<double>());
+    const ClipEvent broken[] = {MakeEvent(-1.0f, nan, 7)};
+    REQUIRE(scene.ready &&
+            scene.draft.Read(Span<const ClipEvent>(broken, 1), Span<const Name>(tracks, 1)));
+    ClipEvent value = MakeEvent(-1.0f, nan, 7);
+    value.triggerChance = 0.5f;
+    REQUIRE(scene.draft.SetEvent(0, value));
+    CHECK(scene.draft.Events()[0].triggerChance == 0.5f);
+    value.time = -2.0f;
+    CHECK(scene.draft.SetEvent(0, value).Error() == ErrorCode::InvalidArgument);
+    value.time = 0.5f;
+    REQUIRE(scene.draft.SetEvent(0, value));
+    value.track = 8;
+    CHECK(scene.draft.SetEvent(0, value).Error() == ErrorCode::InvalidArgument);
+    value.track = 0;
+    REQUIRE(scene.draft.SetEvent(0, value));
+    value.duration = 0.25f;
+    REQUIRE(scene.draft.SetEvent(0, value));
+    CHECK(scene.draft.Events()[0].time == 0.5f && scene.draft.Events()[0].duration == 0.25f &&
+          scene.draft.Events()[0].track == 0);
+}
+
+// 여럿을 옮기면 서로의 간격과 구간의 길이를 지킨 채 0초와 끝에서 함께 멈춘다. 트랙은 이벤트마다
+// 다르다. 같은 이벤트를 두 번 주어도 한 번만 옮긴다.
 TEST(AnimationEventDraft_MovesTogether) {
     EventScene scene;
     REQUIRE(scene.ready && scene.Fill());
-    const uint32 pair[] = {1, 2, 1};
-    REQUIRE(scene.draft.MoveEvents(Indices(pair), 0.5, -1));
-    CHECK(scene.draft.Events()[1].time == 1.0f && scene.draft.Events()[1].track == 0);
-    CHECK(scene.draft.Events()[2].time == 1.25f && scene.draft.Events()[2].track == 1);
-    CHECK(scene.draft.Events()[1].duration == 0.25f);
+    const auto isAt = [&](uint32 index, float time, int32 track) noexcept {
+        const ClipEvent& event = scene.draft.Events()[index];
+        return event.time == time && event.track == track;
+    };
 
-    // 앞으로는 먼저 놓인 것이 0초에 닿을 때까지, 위로는 맨 윗줄에 닿을 때까지다.
-    REQUIRE(scene.draft.MoveEvents(Indices(pair), -9.0, -5));
-    CHECK(scene.draft.Events()[1].time == 0.0f && scene.draft.Events()[2].time == 0.25f);
-    CHECK(scene.draft.Events()[1].track == 0 && scene.draft.Events()[2].track == 1);
-    REQUIRE(scene.draft.MoveEvents(Indices(pair), 0.0, 5));
-    CHECK(scene.draft.Events()[1].track == 1 && scene.draft.Events()[2].track == 2);
-    CHECK(scene.draft.Events()[0].time == 0.25f && scene.draft.Events()[3].time == 1.0f);
+    REQUIRE(scene.draft.MoveEvents(Moves({{1, 0}, {2, 1}, {1, 2}}), 0.5, 4.0));
+    CHECK(isAt(1, 1.0f, 0) && isAt(2, 1.25f, 1) && scene.draft.Events()[1].duration == 0.25f);
+    // 앞으로는 먼저 놓인 것이 0초에 닿을 때까지다.
+    REQUIRE(scene.draft.MoveEvents(Moves({{1, 0}, {2, 2}}), -9.0, 4.0));
+    CHECK(isAt(1, 0.0f, 0) && isAt(2, 0.25f, 2));
+    // 뒤로는 구간의 끝이나 시점이 길이에 닿을 때까지다.
+    REQUIRE(scene.draft.MoveEvents(Moves({{1, 1}, {2, 2}}), 9.0, 2.0));
+    CHECK(isAt(1, 1.75f, 1) && isAt(2, 2.0f, 2) && scene.draft.Events()[1].duration == 0.25f);
+    REQUIRE(scene.draft.MoveEvents(Moves({{1, 1}}), 0.5, 0.0));
+    CHECK(isAt(1, 2.25f, 1) && isAt(0, 0.25f, 0) && isAt(3, 1.0f, 1));
 
-    // 0초보다 앞에 있는 것이 섞여 있어도, 시간을 옮기지 않으면 그대로다. 앞으로는 더 가지 않는다.
-    const ClipEvent broken[] = {MakeEvent(-1.0f, 0.0f, 0), MakeEvent(2.0f, 0.0f, 0)};
-    const uint32 both[] = {0, 1};
-    REQUIRE(scene.draft.Read(Span<const ClipEvent>(broken, 2), {}));
-    REQUIRE(scene.draft.MoveEvents(Indices(both), 0.0, 1));
-    CHECK(scene.draft.Events()[0].time == -1.0f && scene.draft.Events()[1].time == 2.0f &&
-          scene.draft.Events()[1].track == 1);
-    REQUIRE(scene.draft.MoveEvents(Indices(both), -0.5, 0));
-    CHECK(scene.draft.Events()[0].time == -1.0f && scene.draft.Events()[1].time == 2.0f);
+    const float nan = static_cast<float>(platform::PlatformMath::QuietNaN<double>());
+    CHECK(scene.draft.MoveEvents(Moves({{0, 1}, {1, 3}}), 0.5, 4.0).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(scene.draft.MoveEvents(Moves({{0, 1}}), 0.5, nan).Error() == ErrorCode::InvalidArgument);
+    CHECK(isAt(0, 0.25f, 0) && isAt(1, 2.25f, 1));
+    CHECK(scene.draft.MoveEvents({}, 0.5, 4.0));
+}
+
+// 이미 밖에 있는 것은 더 나가지 않는다. 시간을 옮기지 않으면 그대로다.
+TEST(AnimationEventDraft_MovesEventsOutside) {
+    EventScene scene;
+    const ClipEvent broken[] = {MakeEvent(-1.0f, 0.0f, 0), MakeEvent(2.0f, 1.0f, 0)};
+    REQUIRE(scene.ready && scene.draft.Read(Span<const ClipEvent>(broken, 2), {}));
+    const auto timesAre = [&](float a, float b) noexcept {
+        return scene.draft.Events()[0].time == a && scene.draft.Events()[1].time == b;
+    };
+
+    REQUIRE(scene.draft.MoveEvents(Moves({{0, 0}, {1, 1}}), 0.0, 1.0));
+    CHECK(timesAre(-1.0f, 2.0f) && scene.draft.Events()[1].track == 1);
+    REQUIRE(scene.draft.MoveEvents(Moves({{0, 0}, {1, 1}}), -0.5, 1.0));
+    CHECK(timesAre(-1.0f, 2.0f));
+    REQUIRE(scene.draft.MoveEvents(Moves({{0, 0}, {1, 1}}), 0.5, 1.0));
+    CHECK(timesAre(-1.0f, 2.0f));
+    // 안쪽으로는 옮긴다.
+    REQUIRE(scene.draft.MoveEvents(Moves({{1, 1}}), -1.5, 1.0));
+    CHECK(timesAre(-1.0f, 0.5f));
+    REQUIRE(scene.draft.MoveEvents(Moves({{0, 0}}), 1.5, 1.0));
+    CHECK(timesAre(0.5f, 0.5f));
+}
+
+// 구간의 한쪽 끝을 옮기면 다른 끝은 그대로다. 0초, 길이, 한 프레임에서 멈춘다.
+TEST(AnimationEventDraft_TrimsRangedEvents) {
+    EventScene scene;
+    REQUIRE(scene.ready);
+    const ClipEvent events[] = {MakeEvent(0.5f, 0.5f, 0), MakeEvent(0.5f, 0.0078125f, 0),
+                                MakeEvent(0.5f, 0.0f, 0), MakeEvent(1.5f, 1.0f, 0)};
+    const AnimationEventLimits limits{.length = 2.0, .frame = Frame};
+    const auto read = [&]() noexcept {
+        return scene.draft.Read(Span<const ClipEvent>(events, 4), {}).IsOk();
+    };
+    const auto isAt = [&](uint32 index, float time, float duration) noexcept {
+        const ClipEvent& event = scene.draft.Events()[index];
+        return event.time == time && event.duration == duration;
+    };
+
+    REQUIRE(read());
+    REQUIRE(scene.draft.TrimEvent(0, AnimationEventEdge::Start, 0.25, limits));
+    CHECK(isAt(0, 0.75f, 0.25f));
+    REQUIRE(scene.draft.TrimEvent(0, AnimationEventEdge::Start, 5.0, limits));
+    CHECK(isAt(0, 0.96875f, 0.03125f));
+    REQUIRE(scene.draft.TrimEvent(0, AnimationEventEdge::Start, -5.0, limits));
+    CHECK(isAt(0, 0.0f, 1.0f));
+    REQUIRE(scene.draft.TrimEvent(0, AnimationEventEdge::End, 5.0, limits));
+    CHECK(isAt(0, 0.0f, 2.0f));
+    REQUIRE(scene.draft.TrimEvent(0, AnimationEventEdge::End, -5.0, limits));
+    CHECK(isAt(0, 0.0f, 0.03125f));
+
+    // 한 프레임보다 짧던 구간은 그 길이까지 줄고, 옮기지 않으면 그대로다.
+    REQUIRE(scene.draft.TrimEvent(1, AnimationEventEdge::End, 0.0, limits));
+    CHECK(isAt(1, 0.5f, 0.0078125f));
+    REQUIRE(scene.draft.TrimEvent(1, AnimationEventEdge::End, -1.0, limits));
+    CHECK(isAt(1, 0.5f, 0.0078125f));
+    // 이미 길이를 넘은 끝은 더 나가지 않는다.
+    REQUIRE(scene.draft.TrimEvent(3, AnimationEventEdge::End, 1.0, limits));
+    CHECK(isAt(3, 1.5f, 1.0f));
+    REQUIRE(
+        scene.draft.TrimEvent(3, AnimationEventEdge::End, 1.0, {.length = 0.0, .frame = Frame}));
+    CHECK(isAt(3, 1.5f, 2.0f));
+
+    CHECK(scene.draft.TrimEvent(2, AnimationEventEdge::End, 0.5, limits).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(scene.draft.TrimEvent(4, AnimationEventEdge::End, 0.5, limits).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(scene.draft.TrimEvent(0, AnimationEventEdge::End, 0.5, {}).Error() ==
+          ErrorCode::InvalidArgument);
+}
+
+// 길이를 치면 같은 한도로 자른다. 0이어도 구간으로 남는다.
+TEST(AnimationEventDraft_SetsDuration) {
+    EventScene scene;
+    REQUIRE(scene.ready && scene.Fill());
+    const AnimationEventLimits limits{.length = 2.0, .frame = Frame};
+    const auto durationIs = [&](float duration) noexcept {
+        return scene.draft.Events()[1].duration == duration;
+    };
+
+    REQUIRE(scene.draft.SetDuration(1, 0.75, limits));
+    CHECK(durationIs(0.75f));
+    REQUIRE(scene.draft.SetDuration(1, 9.0, limits));
+    CHECK(durationIs(1.5f));
+    REQUIRE(scene.draft.SetDuration(1, 0.0, limits));
+    CHECK(durationIs(0.03125f));
+    CHECK(scene.draft.SetDuration(1, -1.0, limits).Error() == ErrorCode::InvalidArgument);
+    CHECK(scene.draft.SetDuration(0, 1.0, limits).Error() == ErrorCode::InvalidArgument);
+    CHECK(durationIs(0.03125f));
+}
+
+// 안쪽 번호는 정렬, 지우기, 뜨기에도 같은 것을 가리킨다. 지운 번호를 다시 쓰지 않는다.
+TEST(AnimationEventDraft_KeepsIds) {
+    constexpr uint32 NoId = AnimationEventDraft::NoId;
+    EventScene scene;
+    REQUIRE(scene.ready && scene.Fill());
+    AnimationEventDraft& draft = scene.draft;
+    CHECK(draft.EventId(0) == 0 && draft.EventId(3) == 3 && draft.EventId(4) == NoId);
+    CHECK(draft.TrackId(2) == 2 && draft.TrackId(3) == NoId);
+
+    REQUIRE(draft.MoveEvents(Moves({{0, 0}}), 0.625, 4.0));
+    draft.Sort();
+    CHECK(draft.EventId(0) == 1 && draft.EventId(1) == 2 && draft.EventId(2) == 0 &&
+          draft.EventId(3) == 3 && draft.Events()[2].time == 0.875f);
+    const uint32 last[] = {3, 0};
+    REQUIRE(draft.RemoveEvents(Indices(last)) && draft.AddEvent(MakeEvent(0.0f, 0.0f, 0)));
+    CHECK(draft.EventId(0) == 2 && draft.EventId(1) == 0 && draft.EventId(2) == 4);
+
+    REQUIRE(draft.RemoveTrack(2) && draft.InsertTrack(0, scene.N("New")));
+    CHECK(draft.TrackId(0) == 3 && draft.TrackId(1) == 0 && draft.TrackId(2) == 1);
+    AnimationEventDraft copy(scene.allocator);
+    REQUIRE(copy.CopyFrom(draft));
+    CHECK(copy.EventId(2) == 4 && copy.TrackId(0) == 3 && copy.Events().Size() == 3);
+    REQUIRE(copy.AddEvent(MakeEvent(0.0f, 0.0f, 0)) && copy.AddTrack(scene.N("Next")));
+    CHECK(copy.EventId(3) == 5 && copy.TrackId(3) == 4 && draft.EventId(3) == NoId);
 }
 
 TEST(AnimationEventDraft_RemovesEvents) {
@@ -139,7 +284,8 @@ TEST(AnimationEventDraft_Tracks) {
     CHECK(scene.draft.Tracks().Size() == 1 && tracksAre(0, 0, 0, 0));
 }
 
-// 트랙이 없는 에셋: 가장 큰 번호까지 만들고, 있으면 건드리지 않고, 터무니없는 번호는 거절한다.
+// 트랙이 없는 에셋: 가장 큰 번호까지 만들고, 있으면 건드리지 않는다. 터무니없는 번호는 세지 않고,
+// 그 이벤트는 옮기면 고쳐진다.
 TEST(AnimationEventDraft_EnsureTracks) {
     EventScene scene;
     REQUIRE(scene.ready);
@@ -157,10 +303,26 @@ TEST(AnimationEventDraft_EnsureTracks) {
     REQUIRE(scene.draft.EnsureTracks(scene.names));
     CHECK(scene.draft.Tracks()[0] == scene.N("Keep"));
 
-    const ClipEvent wild[] = {MakeEvent(0.0f, 0.0f, 2000000000)};
-    REQUIRE(scene.draft.Read(Span<const ClipEvent>(wild, 1), {}));
-    CHECK(scene.draft.EnsureTracks(scene.names).Error() == ErrorCode::CapacityExceeded);
-    CHECK(scene.draft.Tracks().IsEmpty());
+    const ClipEvent wild[] = {MakeEvent(0.0f, 0.0f, 2000000000), MakeEvent(0.5f, 0.0f, 1),
+                              MakeEvent(0.5f, 0.0f, -3)};
+    REQUIRE(scene.draft.Read(Span<const ClipEvent>(wild, 3), {}));
+    REQUIRE(scene.draft.EnsureTracks(scene.names));
+    CHECK(scene.draft.Tracks().Size() == 2 && scene.draft.Events()[0].track == 2000000000);
+    REQUIRE(scene.draft.MoveEvents(Moves({{0, 1}, {2, 0}}), 0.0, 4.0));
+    CHECK(scene.draft.Events()[0].track == 1 && scene.draft.Events()[2].track == 0);
+}
+
+// 새 트랙의 이름은 쓰지 않는 가장 작은 수다.
+TEST(AnimationEventDraft_NamesNewTracks) {
+    EventScene scene;
+    REQUIRE(scene.ready && scene.draft.EnsureTracks(scene.names));
+    REQUIRE(scene.draft.AddTrack(scene.N("3")) && scene.draft.AddTrack(scene.N("Steps")));
+    auto name = scene.draft.NewTrackName(scene.names);
+    REQUIRE(name && name.Value() == scene.N("2"));
+    const auto added = scene.draft.AddTrack(name.Value());
+    REQUIRE(added && added.Value() == 3 && scene.draft.Tracks()[3] == scene.N("2"));
+    name = scene.draft.NewTrackName(scene.names);
+    CHECK(name && name.Value() == scene.N("4"));
 }
 
 // 끝을 넘은 것만 맞춘다. 구간은 구간으로 남고, 두 번 불러도 같다.

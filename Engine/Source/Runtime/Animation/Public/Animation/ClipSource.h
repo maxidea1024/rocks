@@ -99,6 +99,10 @@ ROCKS_ANIMATION_API double AnimationClipLength(const AnimationClip& clip) noexce
 // Scaled·Frame인데 비어 있어도 null이고, 그 클립의 가산 평가는 유효하지 않다(IsValidAdditive).
 ROCKS_ANIMATION_API ObjectHandle AnimationClipBaseClip(const AnimationClip& clip) noexcept;
 
+// from의 모든 값을 to에 복사한다. 키는 to의 할당기로 만든다. 할당 실패는 그 오류이고 to의 값은
+// 정하지 않는다.
+ROCKS_ANIMATION_API Result<void> CopyClipCurve(const ClipCurve& from, ClipCurve& to) noexcept;
+
 // curves를 out 뒤에 복사해 덧붙인다. 할당 실패는 그 오류이고 out에는 앞부분이 남을 수 있다.
 ROCKS_ANIMATION_API Result<void> CopyClipCurves(Span<const ClipCurve> curves,
                                                 Array<ClipCurve>& out) noexcept;
@@ -134,6 +138,8 @@ ROCKS_ANIMATION_API Result<void> ValidateAnimationClip(const AnimationClip& clip
 // 이벤트를 (시간, track) 순으로, 동기 마커를 시간 순으로 안정 정렬한다(7.5절 11 — 저장 전에
 // 부른다). 이벤트 배열을 받는 쪽은 애니메이션 컴포지션의 이벤트에도 쓴다.
 ROCKS_ANIMATION_API void SortClipEvents(AnimationClip& clip) noexcept;
+// SortClipEvents가 a를 b의 앞에 두는지다. 짝이 맞는 다른 배열을 함께 정렬할 때 쓴다.
+ROCKS_ANIMATION_API bool IsClipEventBefore(const ClipEvent& a, const ClipEvent& b) noexcept;
 ROCKS_ANIMATION_API void SortClipEvents(Array<ClipEvent>& events) noexcept;
 ROCKS_ANIMATION_API void SortClipSyncMarkers(AnimationClip& clip) noexcept;
 
