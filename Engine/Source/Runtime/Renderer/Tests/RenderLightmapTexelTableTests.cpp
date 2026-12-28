@@ -1,4 +1,5 @@
 #include <Base/InitializerList.h>
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
@@ -18,7 +19,7 @@ using render::RenderLightmapTexelTable;
 using render::SceneChangeList;
 
 constexpr char OverflowWarning[] =
-    "Lightmap texel marks need more than {Limit} MiB; the last atlases are shown as unknown";
+    "Lightmap texel marks need more than {Limit} KiB; the last atlases are shown as unknown";
 
 class OverflowLogCapture final : public RuntimeLogSink {
 public:
@@ -52,7 +53,7 @@ bool Send(RenderLightmapTexelTable& table, Span<const RenderLightmapTexelMarks> 
     return true;
 }
 
-// 칸 수, 칸마다 {첫 byte, 크기}, 상태의 순서다. 목록에 없는 번호의 칸은 0이다.
+// 칸 수, 칸마다 {첫 낱말, 크기}, 상태의 순서다. 목록에 없는 번호의 칸은 0이다.
 TEST(RenderLightmapTexelTable_LayoutMatchesTheShader) {
     SystemAllocator allocator;
     RenderLightmapTexelTable table(allocator);
@@ -65,8 +66,8 @@ TEST(RenderLightmapTexelTable_LayoutMatchesTheShader) {
     CHECK((table.Revision() == 1u && table.ContractViolations() == 0u));
     constexpr uint32 Entries = 4;
     constexpr uint32 FirstMark = 1 + Entries * 2;
-    const uint32 expected[] = {Entries,         0,       0,       (FirstMark + 2) * 4,
-                               8u | (1u << 16), 0,       0,       FirstMark * 4,
+    const uint32 expected[] = {Entries,         0,       0,       FirstMark + 2,
+                               8u | (1u << 16), 0,       0,       FirstMark,
                                5u | (2u << 16), wide[0], wide[1], flat[0]};
     REQUIRE(table.Words().Size() == sizeof(expected) / sizeof(expected[0]));
     for (usize index = 0; index < table.Words().Size(); ++index) {
@@ -139,10 +140,36 @@ TEST(RenderLightmapTexelTable_DropsAtlasesOverTheLimit) {
     REQUIRE((Send(table, list) && Send(table, list)));
     CHECK((table.ContractViolations() == 0u && table.Revision() == 2u));
     REQUIRE(table.Words().Size() == 8u);
-    CHECK((table.Words()[0] == 3u && table.Words()[1] == 28u && table.Words()[7] == small[0]));
+    CHECK((table.Words()[0] == 3u && table.Words()[1] == 7u && table.Words()[7] == small[0]));
     CHECK((table.Words()[3] == 0u && table.Words()[5] == 0u));
     (void)logs.Pump();
     CHECK(capture.warnings == 1u);
+}
+
+// 장치의 typed 버퍼 원소 한도가 작으면 그만큼만 싣는다. 0은 무시하고, 한도가 커도
+// MaxElements까지다.
+TEST(RenderLightmapTexelTable_FollowsTheDeviceLimit) {
+    SystemAllocator allocator;
+    const uint32 words[] = {0x11111111u, 0x22222222u};
+    const RenderLightmapTexelMarks list[] = {Marks(0, 16, 1, words), Marks(1, 16, 1, words)};
+    // 머리말 낱말 하나, 칸 둘(낱말 넷), 상태 둘씩이다.
+    constexpr uint32 Whole = 1 + 2 * 2 + 2 * 2;
+    RenderLightmapTexelTable table(allocator);
+    table.SetMaxElements(Whole);
+    table.SetMaxElements(0);
+    REQUIRE(Send(table, list));
+    REQUIRE(table.Words().Size() == Whole);
+    CHECK((table.Words()[1] == 5u && table.Words()[3] == 7u));
+
+    table.SetMaxElements(Whole - 1);
+    REQUIRE(Send(table, list));
+    REQUIRE(table.Words().Size() == Whole - 2);
+    CHECK((table.Words()[1] == 5u && table.Words()[3] == 0u));
+
+    table.SetMaxElements(NumericLimits<uint32>::Max());
+    REQUIRE(Send(table, list));
+    CHECK(table.Words().Size() == Whole);
+    CHECK(table.ContractViolations() == 0u);
 }
 
 } // namespace render_lightmap_texel_table_tests_file

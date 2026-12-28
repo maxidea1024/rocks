@@ -670,7 +670,8 @@ TEST(Renderer_TerrainEditorFlagsKeepRevision) {
     CHECK(bench.gpu.UploadRanges()[0].firstRow == bench.table.GpuRow(1) &&
           bench.gpu.UploadRanges()[0].rowCount == 1);
     CHECK(bench.gpu.UploadData()[render::GpuSceneCurrentPositionFloat4].w ==
-          static_cast<float>(render::GpuSceneInstanceFlagEditorSelected |
+          static_cast<float>(render::GpuSceneInstanceFlagSingleSampleShadow |
+                             render::GpuSceneInstanceFlagEditorSelected |
                              (Outline << render::GpuSceneInstanceEditorOutlineShift)));
     Array<render::ShadowStaticCaster> after(bench.allocator);
     REQUIRE(shadows(after));

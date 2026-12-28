@@ -1060,6 +1060,14 @@ public:
         }
     }
 
+    // 라이트맵 texel 상태 버퍼(42.5g절) 원소 상한(장치 texelBufferElements)을 바꾼다. 다음
+    // ApplyFrame부터 쓴다. 0이면 무시한다.
+    void SetMaxLightmapTexelElements(uint32 elements) noexcept {
+        if (elements != 0) {
+            maxLightmapTexelElements_ = elements;
+        }
+    }
+
     // 머티리얼 판정 문맥을 바꾸고 모든 머티리얼을 다시 판정한다(23.4절 개정 32 — 장치 형식·묶음
     // 판정·텍스처 상태 hook; null이면 문맥 없음, 모든 머티리얼이 Wait). 바뀐 판정은 다음
     // ApplyFrame이 모든 장면의 그리기 항목에 반영한다.
@@ -1438,6 +1446,8 @@ private:
     uint32 maxTerrainDataElements_ = DefaultMaxInstanceIndices;
     // 입자 자료 버퍼 원소 상한이다(SetMaxParticleDataElements).
     uint32 maxParticleDataElements_ = DefaultMaxInstanceIndices;
+    // 라이트맵 texel 상태 버퍼 원소 상한이다(SetMaxLightmapTexelElements).
+    uint32 maxLightmapTexelElements_ = RenderLightmapTexelTable::MaxElements;
     RenderMaterialTable materials_;
     RenderSparseVolumeTextureTable sparseVolumeTextures_;
     // 표 행을 가리키므로 표 뒤에 두어 먼저 지운다(소멸자가 진행 읽기를 기다리고 소스를 놓는다).

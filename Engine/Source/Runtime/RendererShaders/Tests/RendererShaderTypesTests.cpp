@@ -1149,11 +1149,16 @@ TEST(RendererShaders_TranslucentAndWaterReadCloudShadowSampling) {
 }
 
 // 편집 Lightmap Density 타입(Ignis 14.19.3절)은 개발용 목록에만 들고, 진단 버퍼가 없는 형식에서도
-// 컴파일한다. 머티리얼 타입은 불투명 갈래의 마스크나 WPO 머티리얼만이다.
+// 컴파일한다. 머티리얼 타입은 불투명 갈래의 마스크나 WPO 머티리얼만이다. 엔진 타입은 그리는 정점
+// 입력(메시 다섯, 지형)만이고, 정점이 view마다 다른 입자는 늘 머티리얼 타입으로 그린다. Polyte는 이
+// pass가 없다.
 TEST(RendererShaders_LightmapDensityTypes) {
     constexpr uint64 Bundle = 7;
     constexpr usize StageCount = 2;
-    const usize inputCount = render::RendererVertexInputTypes().Size();
+    constexpr usize DrawnInputCount = 6;
+    constexpr usize ParticleInputCount = 3;
+    constexpr usize MaterialInputCount = DrawnInputCount + ParticleInputCount;
+    REQUIRE(render::RendererVertexInputTypes().Size() == MaterialInputCount + 1);
     const auto isDensity = [](const shader::ShaderTypeDesc& type) noexcept {
         return type.name.StartsWith("LightmapDensity");
     };
@@ -1173,9 +1178,9 @@ TEST(RendererShaders_LightmapDensityTypes) {
     const struct {
         const MaterialShaderTraits* traits;
         usize count;
-    } materials[] = {{&plain, 0},
-                     {&masked, StageCount * inputCount},
-                     {&moved, StageCount * inputCount},
+    } materials[] = {{&plain, StageCount * ParticleInputCount},
+                     {&masked, StageCount * MaterialInputCount},
+                     {&moved, StageCount * MaterialInputCount},
                      {&translucent, 0}};
     for (const bool hasDebugBuffer : {true, false}) {
         shader::ShaderFormatFacts facts = FormatFacts("D3D12_SM6");
@@ -1200,7 +1205,7 @@ TEST(RendererShaders_LightmapDensityTypes) {
             REQUIRE(shader::EnumerateShaderLibraryCombinations(
                 render::RendererShaderTypes(), render::RendererVertexInputTypes(), facts,
                 shader::ShaderLibraryKind::Engine, development, engine));
-            CHECK(count(engine) == (development ? StageCount * inputCount : 0u));
+            CHECK(count(engine) == (development ? StageCount * DrawnInputCount : 0u));
             for (const auto& material : materials) {
                 const Array<uint8> bytes = TraitsBytes(*material.traits);
                 Array<shader::ShaderLibraryCombination> plans(manager_test::TestAllocator());
@@ -2627,14 +2632,12 @@ struct JobInfo {
     const shader::ShaderTypeDesc* type;
 };
 
-} // namespace
-
-// 네 머티리얼 pass 타입(시험 머티리얼 변형과 생성기 골든 원문마다)과 세 엔진 타입을 형식 정의
-// 전부에 컴파일한다. 머티리얼 job은 쿠킹과 같은 옵션이다(경고는 오류가 아니라 진단 — 셰이더 시스템
-// SSD79). 대신 생성 머티리얼 원문 밖의 경고가 없어야 한다(렌더러 pass·공급·정점 입력 원문의 경고를
-// 잡는다). 이 호스트가 만들지 못하는 형식(Metal)과 D3D11 대체 경로의 invariant는 이 시험이 보지
-// 못한다(Mac·SH5).
-TEST(RendererShaders_CompilesMeshPassTypes) {
+// 네 머티리얼 pass 타입(시험 머티리얼 변형과 생성기 골든 원문마다)과 세 엔진 타입을 형식 하나로
+// 컴파일한다. 형식마다 시험이 따로라 나란히 돌릴 수 있다. 머티리얼 job은 쿠킹과 같은
+// 옵션이다(경고는 오류가 아니라 진단 — 셰이더 시스템 SSD79). 대신 생성 머티리얼 원문 밖의 경고가
+// 없어야 한다(렌더러 pass·공급·정점 입력 원문의 경고를 잡는다). 이 호스트가 만들지 못하는
+// 형식(Metal)과 D3D11 대체 경로의 invariant는 이 시험이 보지 못한다(Mac·SH5).
+void CompileMeshPassTypes(StringView formatId) noexcept {
     Allocator& allocator = manager_test::TestAllocator();
     Array<UniquePtr<String>> sources(allocator);
     Array<const char*> sourceNames(allocator);
@@ -2676,13 +2679,11 @@ TEST(RendererShaders_CompilesMeshPassTypes) {
     REQUIRE(keys.registered);
 
     Array<UniquePtr<shader::ShaderFormatSnapshot>> snapshots(allocator);
-    for (const StringView id : manager_test::ShaderFormatIds) {
-        auto snapshot = UniquePtr<shader::ShaderFormatSnapshot>::TryMake(allocator, allocator);
-        REQUIRE(snapshot);
-        REQUIRE(
-            shader::LoadShaderFormatSnapshot(shader::ShaderFormatDirectory, id, *snapshot.Value()));
-        REQUIRE(snapshots.TryPushBack(Move(snapshot.Value())));
-    }
+    auto loaded = UniquePtr<shader::ShaderFormatSnapshot>::TryMake(allocator, allocator);
+    REQUIRE(loaded);
+    REQUIRE(
+        shader::LoadShaderFormatSnapshot(shader::ShaderFormatDirectory, formatId, *loaded.Value()));
+    REQUIRE(snapshots.TryPushBack(Move(loaded.Value())));
 
     // 첫째 정점 입력(StaticMesh)과 Terrain(45.2.8절 TNR1b2 — 정점 입력 축 타입 중 그 입력을 받는
     // 타입)으로 컴파일한다.
@@ -2935,7 +2936,7 @@ TEST(RendererShaders_CompilesMeshPassTypes) {
     REQUIRE(results.Size() == jobs.Size());
 
     for (usize format = 0; format < snapshots.Size(); ++format) {
-        const StringView id = manager_test::ShaderFormatIds[format];
+        const StringView id = formatId;
         const usize begin = formatBegins[format];
         const usize end = formatBegins[format + 1];
         if (snapshots[format]->definition.stages == 0) {
@@ -3017,6 +3018,42 @@ TEST(RendererShaders_CompilesMeshPassTypes) {
                static_cast<int>(id.ByteCount()), id.Data(), compiled);
     }
 }
+
+} // namespace
+
+TEST(RendererShaders_CompilesMeshPassTypesD3D12Sm6) {
+    CompileMeshPassTypes("D3D12_SM6");
+}
+
+TEST(RendererShaders_CompilesMeshPassTypesD3D11Sm5) {
+    CompileMeshPassTypes("D3D11_SM5");
+}
+
+TEST(RendererShaders_CompilesMeshPassTypesVulkanSm5) {
+    CompileMeshPassTypes("VULKAN_SM5");
+}
+
+TEST(RendererShaders_CompilesMeshPassTypesVulkanAndroid) {
+    CompileMeshPassTypes("VULKAN_ANDROID");
+}
+
+TEST(RendererShaders_CompilesMeshPassTypesGles31Pc) {
+    CompileMeshPassTypes("GLES31_PC");
+}
+
+TEST(RendererShaders_CompilesMeshPassTypesGles31Android) {
+    CompileMeshPassTypes("GLES31_ANDROID");
+}
+
+TEST(RendererShaders_CompilesMeshPassTypesMetal) {
+    CompileMeshPassTypes("METAL_SM5");
+    CompileMeshPassTypes("METAL_IOS");
+    CompileMeshPassTypes("METAL_IOS_SIM");
+}
+
+// 형식을 더하면 위의 시험도 더한다.
+static_assert(sizeof(manager_test::ShaderFormatIds) / sizeof(manager_test::ShaderFormatIds[0]) ==
+              9);
 
 // 광원 함수 atlas slot 타입(32.14.7절 RS9e4): LightFunction 영역 전용 머티리얼 PS(정점 입력 축
 // 없음, ShaderTypeDomainSpecific, 경로 무관)이고 atlas 호환 머티리얼만 컴파일한다.
