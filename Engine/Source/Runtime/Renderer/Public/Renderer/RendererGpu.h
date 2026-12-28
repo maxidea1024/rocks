@@ -3056,7 +3056,8 @@ private:
     };
 
     // pass 묶음 하나의 기록 요청이다. blockStart는 LOD 블록 시작(float 번호 — view는 view 번호 ×
-    // LodCellCount, 그림자는 terrainLodBlock × LodCellCount)이다. sampleCount는 대상 표본
+    // LodCellCount, 그림자는 terrainLodBlock × LodCellCount)이고, 가상 텍스처의 페이지는
+    // PackTerrainFixedLod의 값이다. sampleCount는 대상 표본
     // 수(그림자는 1), viewConstantSamples는 묶인 View 블록의 표본 수다. gbuffer는 Deferred
     // view(base는 GBuffer pass, depth는 GBuffer가 거부하는 머티리얼을 뺀다), gbufferD는 그 base
     // pass에 GBuffer D가 붙었는가, prepass는 깊이를 prepass가 만들었는가(base 깊이 상태)다.
@@ -3087,6 +3088,9 @@ private:
         bool shadowCache = false;
         bool skipUnready = false;
         TerrainDrawPhase phase = TerrainDrawPhase::Direct;
+        // 가상 텍스처 페이지의 target이다. 그 pass(RuntimeVirtualTexture)만 읽고 그때는 반드시
+        // 준다.
+        const RuntimeVirtualTexturePageTargets* pageTargets = nullptr;
     };
 
     // 기록 결과다. incomplete는 그려야 할 항목을 하나라도 제대로 그리지 못했는가(heightmap Pending

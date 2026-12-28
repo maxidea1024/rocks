@@ -11,19 +11,19 @@ namespace rocks::render {
 
 namespace {
 
-bool IsPendingBuffer(const RenderHandleTable& handles, SlotHandle slot) noexcept {
+bool IsPendingResource(const RenderHandleTable& handles, SlotHandle slot) noexcept {
     const auto state = handles.State(RenderHandle{slot});
     return state && state.Value() == RenderResourceState::Pending;
 }
 
 bool IsPendingMesh(const RenderMesh& mesh, const RenderHandleTable& handles) noexcept {
     for (const RenderVertexStreamDesc& stream : mesh.streams) {
-        if (IsPendingBuffer(handles, stream.buffer.slot)) {
+        if (IsPendingResource(handles, stream.buffer.slot)) {
             return true;
         }
     }
 
-    return IsPendingBuffer(handles, mesh.indices.buffer.slot);
+    return IsPendingResource(handles, mesh.indices.buffer.slot);
 }
 
 } // namespace
@@ -55,6 +55,8 @@ bool RuntimeVirtualTextureWaitSource::IsWaiting(
         const RenderMesh* const mesh = meshes.Find(RenderMeshId{wait.slot});
         return mesh != nullptr && IsPendingMesh(*mesh, handles);
     }
+    case RuntimeVirtualTextureWait::Kind::Texture:
+        return IsPendingResource(handles, wait.slot);
     }
 
     return false;

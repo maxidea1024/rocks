@@ -148,6 +148,31 @@ TEST(RuntimeVirtualTextureWaits_RedrawsWhenEveryMeshHasItsBuffers) {
     CHECK(bench.Step() == 1);
 }
 
+TEST(RuntimeVirtualTextureWaits_RedrawsWhenTheTextureEnds) {
+    for (const bool isLoaded : {true, false}) {
+        Bench bench;
+        REQUIRE(bench.isReady);
+        auto texture = bench.handles.Reserve(RenderResourceKind::Texture);
+        REQUIRE(texture);
+        REQUIRE(bench.Draw(FirstPage, Wait::ForTexture(RenderTextureRef{texture.Value().slot})));
+        CHECK(bench.Step() == 0);
+        if (isLoaded) {
+            REQUIRE(bench.handles.BindTexture(texture.Value(),
+                                              graphics::TextureHandle{SlotHandle{1, 1}}));
+        } else {
+            REQUIRE(bench.handles.MarkFailed(texture.Value(), ErrorCode::NotFound));
+        }
+
+        CHECK(bench.Step() == 1);
+    }
+
+    // 없는 텍스처는 기다리지 않는다.
+    Bench bench;
+    REQUIRE(bench.isReady);
+    REQUIRE(bench.Draw(FirstPage, Wait::ForTexture(RenderTextureRef{SlotHandle{7, 1}})));
+    CHECK(bench.Step() == 1);
+}
+
 // 오래 걸리면 끝나기 전에 한 번만 더 그린다.
 TEST(RuntimeVirtualTextureWaits_RedrawsOnceBeforeALongWaitEnds) {
     Bench bench;

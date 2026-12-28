@@ -25,6 +25,8 @@ struct RuntimeVirtualTextureWait {
         Material,
         // 메시의 정점과 index 버퍼다.
         Mesh,
+        // 텍스처 하나다. 지형의 heightmap이 쓴다.
+        Texture,
     };
 
     static RuntimeVirtualTextureWait ForMaterial(RenderMaterialId id) noexcept {
@@ -33,6 +35,10 @@ struct RuntimeVirtualTextureWait {
 
     static RuntimeVirtualTextureWait ForMesh(RenderMeshId id) noexcept {
         return RuntimeVirtualTextureWait{Kind::Mesh, id.slot};
+    }
+
+    static RuntimeVirtualTextureWait ForTexture(RenderTextureRef texture) noexcept {
+        return RuntimeVirtualTextureWait{Kind::Texture, texture.slot};
     }
 
     Kind kind = Kind::Retry;

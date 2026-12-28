@@ -4,12 +4,16 @@
 #include <Core/Math/MathUtility.h>
 #include <Platform/Memory.h>
 #include <Platform/PlatformMath.h>
+#include <RenderBase/RenderHandle.h>
 #include <Renderer/GpuScene.h>
 #include <Renderer/RenderMaterialTable.h>
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/RenderScene.h>
+#include <Renderer/RenderTerrainTable.h>
+#include <Renderer/RenderTerrainVirtualTextures.h>
 #include <Renderer/RuntimeVirtualTextureSpace.h>
 #include <Renderer/RuntimeVirtualTextures.h>
+#include <Renderer/TerrainVirtualTexture.h>
 #include <RendererShaders/RendererShaderTypes.h>
 #include <RendererShaders/VirtualTextureShaderTypes.h>
 
@@ -23,9 +27,11 @@ namespace {
 
 // 가상 텍스처에 그리는 행 하나다.
 struct PaintedRow {
+    // 장면의 행이다. isTerrain이면 지형 테이블의 행이다.
     uint32 row = 0;
+    bool isTerrain = false;
     int32 priority = 0;
-    // 볼륨 공간의 상자와 그 가운데, 경계 구의 지름이다.
+    // 볼륨 공간의 상자와 그 가운데, 경계 구의 지름이다. 지형의 가운데와 지름은 높이와 상관없다.
     Box<double> box;
     Vec3d center;
     double diameter = 0.0;
@@ -41,11 +47,16 @@ struct PageArea {
     double halfWidth = 0.0;
 };
 
-// 덮는 순서다. 위에서 내려다보므로 높은 것이 나중이다. 자리까지 같은 것은 그림의 해시로 가른다. 행
-// 번호는 화면의 LOD가 바뀌면 달라지므로, 그림까지 같아 순서가 보이지 않을 때만 본다.
+// 덮는 순서다. 지형은 물체의 바탕이므로 먼저다. 위에서 내려다보므로 높은 것이 나중이다. 자리까지
+// 같은 것은 그림의 해시로 가른다. 행 번호는 화면의 LOD가 바뀌면 달라지므로, 그림까지 같아 순서가
+// 보이지 않을 때만 본다.
 bool IsBelow(const PaintedRow& left, const PaintedRow& right) noexcept {
     if (left.priority != right.priority) {
         return left.priority < right.priority;
+    }
+
+    if (left.isTerrain != right.isTerrain) {
+        return left.isTerrain;
     }
 
     const double leftKeys[] = {left.center.z, left.center.x, left.center.y};
@@ -80,23 +91,24 @@ bool IsCulled(const VirtualTexturePrimitive& primitive, double ratio, uint32 til
     return levelsAbove < primitive.cullMips;
 }
 
+// 페이지에서 차지하는 크기에 맞는 LOD다. 물체에 없는 번호일 수 있다. 크기가 없으면 가장 거친
+// 것이다.
+int64 WantedLod(int32 lodBias, double ratio) noexcept {
+    return ratio > 0.0 ? int64{lodBias} - FloorLog2(ratio) : NumericLimits<int64>::Max();
+}
+
 // 원하는 LOD나 그보다 거친 것 가운데 가장 자세한 것이다. 없으면 가장 거친 것이다. 목록은 비어 있지
 // 않다.
 const VirtualTextureLod& ChooseLod(Span<const VirtualTextureLod> lods, int32 lodBias,
                                    double ratio) noexcept {
-    const usize last = lods.Size() - 1;
-    if (!(ratio > 0.0)) {
-        return lods[last];
-    }
-
-    const int32 wanted = lodBias - FloorLog2(ratio);
+    const int64 wanted = WantedLod(lodBias, ratio);
     for (const VirtualTextureLod& lod : lods) {
         if (static_cast<int64>(lod.lod) >= wanted) {
             return lod;
         }
     }
 
-    return lods[last];
+    return lods[lods.Size() - 1];
 }
 
 // 페이지들의 묶음을 만든다.
@@ -126,7 +138,8 @@ public:
 
         const RenderScene& scene = source_.scene;
         for (const uint32 row : scene.VirtualTextureRows().Rows()) {
-            if (!scene.DrawsInVirtualTextures(row) || !UsesTexture(row)) {
+            if (!scene.DrawsInVirtualTextures(row) ||
+                !UsesTexture(scene.VirtualTextureRows(), row)) {
                 continue;
             }
 
@@ -138,15 +151,31 @@ public:
             painted.center = (painted.box.min + painted.box.max) * 0.5;
             painted.diameter = 2.0 * bounds.sphereRadius;
             painted.stamp = scene.VirtualTextureRows().PictureStamp(row);
-            // 줄 세우는 비용이 크므로 그릴 것만 남긴다. 지형 하나에 놓인 물체는 십만 개가 넘을 수
-            // 있고 한 프레임의 페이지는 몇 개다.
-            if (!RuntimeVirtualTextureSpace::Overlaps(painted.box, everyArea) ||
-                !TouchesAnyPage(painted.box)) {
+            if (auto kept = KeepTouched(painted, everyArea); !kept) {
+                return kept;
+            }
+        }
+
+        const RenderTerrainTable& table = scene.Terrains();
+        const RenderTerrainVirtualTextures& terrains = scene.TerrainVirtualTextures();
+        for (const uint32 row : terrains.Rows().Rows()) {
+            if (!terrains.Draws(row, table) || !UsesTexture(terrains.Rows(), row)) {
                 continue;
             }
 
-            if (auto pushed = rows_.TryPushBack(painted); !pushed) {
-                return pushed;
+            const TerrainRenderDesc& desc = table.Desc(row);
+            const double middle = desc.componentSizeQuads * 0.5;
+            PaintedRow painted;
+            painted.row = row;
+            painted.isTerrain = true;
+            painted.priority = desc.translucencySortPriority;
+            painted.box = space_.ToLocal(desc.bounds);
+            painted.center =
+                space_.ToLocal(desc.localToWorld.TransformPoint(Vec3d(middle, middle, 0.0)));
+            painted.diameter = TerrainVirtualTextureDiameter(desc);
+            painted.stamp = terrains.Rows().PictureStamp(row);
+            if (auto kept = KeepTouched(painted, everyArea); !kept) {
+                return kept;
             }
         }
 
@@ -169,14 +198,19 @@ public:
                 continue;
             }
 
+            const RenderScene& scene = source_.scene;
             const VirtualTexturePrimitive& primitive =
-                *source_.scene.VirtualTextureRows().Find(painted.row);
+                *(painted.isTerrain ? scene.TerrainVirtualTextures().Rows()
+                                    : scene.VirtualTextureRows())
+                     .Find(painted.row);
             const double ratio = painted.diameter / halfWidth;
             if (IsCulled(primitive, ratio, layout.PaddedTileSize(), shape.maxLevel - page.level)) {
                 continue;
             }
 
-            if (auto added = AddRow(painted.row, area, primitive.lodBias, ratio); !added) {
+            auto added = painted.isTerrain ? AddTerrain(painted.row, primitive.lodBias, ratio)
+                                           : AddRow(painted.row, area, primitive.lodBias, ratio);
+            if (!added) {
                 return added;
             }
         }
@@ -202,6 +236,14 @@ private:
         return area;
     }
 
+    // 페이지에 닿으면 rows_에 넣는다. 줄 세우는 비용이 크므로 그릴 것만 남긴다. 지형 하나에 놓인
+    // 물체는 십만 개가 넘을 수 있고 한 프레임의 페이지는 몇 개다. everyArea는 페이지를 모두 감싼다.
+    Result<void> KeepTouched(const PaintedRow& painted, const Box<double>& everyArea) noexcept {
+        const bool touches = RuntimeVirtualTextureSpace::Overlaps(painted.box, everyArea) &&
+                             TouchesAnyPage(painted.box);
+        return touches ? rows_.TryPushBack(painted) : Result<void>::Success();
+    }
+
     bool TouchesAnyPage(const Box<double>& box) const noexcept {
         for (const PageArea& area : areas_) {
             if (RuntimeVirtualTextureSpace::Overlaps(area.box, box)) {
@@ -212,9 +254,8 @@ private:
         return false;
     }
 
-    bool UsesTexture(uint32 row) const noexcept {
-        for (const RenderVirtualTextureId texture :
-             source_.scene.VirtualTextureRows().Find(row)->Textures()) {
+    bool UsesTexture(const VirtualTexturePrimitives& rows, uint32 row) const noexcept {
+        for (const RenderVirtualTextureId texture : rows.Find(row)->Textures()) {
             if (texture == surface_.texture) {
                 return true;
             }
@@ -280,6 +321,69 @@ private:
         return Result<void>::Success();
     }
 
+    // 지형 component 하나를 고정 격자 하나로 그린다(6.4절).
+    Result<void> AddTerrain(uint32 row, int32 lodBias, double ratio) noexcept {
+        const RenderTerrainTable& table = source_.scene.Terrains();
+        const TerrainRenderDesc& desc = table.Desc(row);
+        const uint32 materialLod = TerrainVirtualTextureMaterialLod(desc);
+        const RenderMaterialId own = desc.materials[desc.lodToMaterial[materialLod]];
+        if (PaintsNothing(own)) {
+            return Result<void>::Success();
+        }
+
+        const TerrainMaterialPick pick = table.ChooseMaterial(row, materialLod, source_.materials);
+        if (pick.outcome == TerrainMaterialOutcome::Wait ||
+            pick.reason == RenderMaterialReason::Compiling) {
+            return AddWait(RuntimeVirtualTextureWait::ForMaterial(own));
+        }
+
+        if (pick.outcome != TerrainMaterialOutcome::Draw ||
+            !RuntimeVirtualTexturePixelNeeded(pick.material->traits, output_)) {
+            return Result<void>::Success();
+        }
+
+        // 화면처럼 검은 heightmap으로 그리면 푹 꺼진 땅이 타일에 굳는다. 올리지 못한 것은 기다려도
+        // 오지 않는다.
+        const auto heightmap = source_.handles.State(RenderHandle{desc.heightmap.slot});
+        if (!heightmap || heightmap.Value() != RenderResourceState::Ready) {
+            return heightmap && heightmap.Value() == RenderResourceState::Pending
+                       ? AddWait(RuntimeVirtualTextureWait::ForTexture(desc.heightmap))
+                       : Result<void>::Success();
+        }
+
+        if (table.GpuRow(row) == NoTerrainGpuRow) {
+            return AddWait(RuntimeVirtualTextureWait{});
+        }
+
+        const bool readsHeight = CanReadTerrainHeightPerPixel(desc, space_.axes[2]);
+        const TerrainVirtualTextureLods lods = TerrainVirtualTextureLodsOf(desc, readsHeight);
+        InstanceBatch batch;
+        batch.pass = MeshPass::RuntimeVirtualTexture;
+        batch.material = pick.id;
+        batch.cull = graphics::CullMode::None;
+        if (!pick.material->state.twoSided) {
+            batch.cull = table.NegativeDeterminant(row) != space_.isMirrored
+                             ? graphics::CullMode::Front
+                             : graphics::CullMode::Back;
+        }
+
+        batch.count = 1;
+        batch.terrainRow = row;
+        batch.terrainLod = static_cast<uint32>(
+            math::Clamp(WantedLod(lodBias, ratio), int64{lods.first}, int64{lods.last}));
+        batch.terrainHeight =
+            readsHeight ? desc.virtualTextureHeight : RenderTerrainVirtualTextureHeight::Mesh;
+        return out_.batches.TryPushBack(batch);
+    }
+
+    // 이 가상 텍스처에 낼 값이 없는 머티리얼이다. 준비되기를 기다리지도, 엔진 기본 머티리얼로
+    // 대신하지도 않는다. artifact가 없으면 무엇을 내는지 모른다.
+    bool PaintsNothing(RenderMaterialId id) const noexcept {
+        const RenderMaterial* const material = source_.materials.Find(id);
+        return material != nullptr && material->artifact != nullptr &&
+               !RuntimeVirtualTexturePixelNeeded(material->traits, output_);
+    }
+
     // 인스턴스 묶음에서 페이지에 닿는 chunk만 남긴다.
     Result<void> SelectInstances(uint32 row, const Box<double>& area) noexcept {
         visible_.Clear();
@@ -323,11 +427,7 @@ private:
 
     Result<void> AddSection(uint32 row, const RowInstances& drawn, RenderMeshId mesh,
                             RenderMaterialId own, uint32 section) noexcept {
-        // 이 가상 텍스처에 낼 값이 없는 머티리얼은 준비되기를 기다리지도, 엔진 기본 머티리얼로
-        // 대신하지도 않는다. artifact가 없으면 무엇을 내는지 모른다.
-        const RenderMaterial* const material = source_.materials.Find(own);
-        if (material != nullptr && material->artifact != nullptr &&
-            !RuntimeVirtualTexturePixelNeeded(material->traits, output_)) {
+        if (PaintsNothing(own)) {
             return Result<void>::Success();
         }
 

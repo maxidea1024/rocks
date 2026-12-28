@@ -1,7 +1,9 @@
 #include <Renderer/TerrainVirtualTexture.h>
 
+#include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
+#include <Shared/TerrainRecordLayout.h>
 
 // 지형을 가상 텍스처의 페이지에 그리는 규칙이다(Docs/Design/VirtualTexture 6.4절과 8.3절).
 namespace rocks::render {
@@ -41,6 +43,20 @@ bool CanReadTerrainHeightPerPixel(const TerrainRenderDesc& desc, const Vec3d& vo
     const Vec3d up = desc.localToWorld.TransformVector(Vec3d::UnitZ());
     const double length = platform::PlatformMath::Sqrt(Dot(up, up));
     return length > 0.0 && math::Abs(Dot(up, volumeUp)) >= length * MinParallelCosine;
+}
+
+uint32 PackTerrainFixedLod(uint32 lod, RenderTerrainVirtualTextureHeight height) noexcept {
+    ROCKS_ASSERT(lod <= TerrainFixedLodMask);
+    switch (height) {
+    case RenderTerrainVirtualTextureHeight::Mesh:
+        return lod;
+    case RenderTerrainVirtualTextureHeight::PixelBilinear:
+        return lod | TerrainFixedLodPixelBilinear;
+    case RenderTerrainVirtualTextureHeight::PixelTriangle:
+        return lod | TerrainFixedLodPixelTriangle;
+    }
+
+    return lod;
 }
 
 TerrainVirtualTextureEditArea

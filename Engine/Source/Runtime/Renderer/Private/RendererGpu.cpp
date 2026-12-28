@@ -47,6 +47,7 @@
 #include <Renderer/MaterialVertexLayout.h>
 #include <Renderer/RuntimeVirtualTextureDraws.h>
 #include <Renderer/RuntimeVirtualTexturePageTargets.h>
+#include <Renderer/TerrainVirtualTexture.h>
 #include <Renderer/ShadowViewConstants.h>
 #include <Renderer/SkinRecords.h>
 #include <Renderer/RenderMeshTable.h>
@@ -8088,8 +8089,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 item.cull = batch.cull;
                 item.wireframe = batch.terrainWireframe;
                 TerrainDrawRequest terrainRequest;
-                terrainRequest.blockStart = batch.terrainLodBlock * terrainLodCells;
-                terrainRequest.sampleCount = viewSamples;
+                const bool drawsPage = pass == MeshPass::RuntimeVirtualTexture;
+                terrainRequest.blockStart =
+                    drawsPage ? PackTerrainFixedLod(batch.terrainLod, batch.terrainHeight)
+                              : batch.terrainLodBlock * terrainLodCells;
+                terrainRequest.pageTargets = pageTargets;
+                terrainRequest.skipUnready = drawsPage;
+                terrainRequest.sampleCount = drawsPage ? 1u : viewSamples;
                 terrainRequest.viewConstantSamples = viewConstantSamples;
                 terrainRequest.gbuffer = gbuffer;
                 terrainRequest.gbufferD = gbufferD;
@@ -8108,6 +8114,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                       draws.Value()[drawCount], *section.Value(), outcome);
                 if (!recorded) {
                     return Result<Span<const DrawBatch>>::Failure(recorded.Error());
+                }
+
+                // 페이지만 Retry로 적는다. 그림자 캐시의 지형은 이 길로 오지 않는다.
+                if (outcome.incomplete) {
+                    notePageMissing(RuntimeVirtualTextureWait{});
                 }
 
                 captureDrawsPending =
@@ -8568,7 +8579,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         surfaceDraws.Clear();
         if (auto built = AppendRuntimeVirtualTextureDraws(
-                {*renderScene, *gpuScene, renderer_->Meshes(), renderer_->Materials()},
+                {*renderScene, *gpuScene, renderer_->Meshes(), renderer_->Materials(), handles},
                 *paint.surface, surfacePages.View(), device.Caps().limits.texelBufferElements,
                 *allocator_, surfaceDraws);
             !built) {
@@ -8583,7 +8594,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                        surfaceDraws.undrawn);
         }
 
-        // 인스턴스 목록만 다르다. 그릴 것이 없으면 지우기만 한다.
+        // 인스턴스 목록만 다르다. 지형만 그리면 목록이 비어 화면의 것을 그대로 둔다. 그릴 것이
+        // 없으면 지우기만 한다.
         MeshPassParameters* pageParameters = parameters;
         if (!surfaceDraws.indices.IsEmpty()) {
             auto indexRead =
@@ -8596,13 +8608,17 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             *pageParameters = *parameters;
             pageParameters->sceneResources.instanceIndices.view = indexRead.Value();
+        }
+
+        if (!surfaceDraws.batches.IsEmpty()) {
             accesses.BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(particleDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
-                .BufferView(indexRead.Value(), graphics::ResourceAccess::SrvGraphics);
+                .BufferView(pageParameters->sceneResources.instanceIndices.view,
+                            graphics::ResourceAccess::SrvGraphics);
         }
 
         const uint32 sceneConstantSamples = viewConstantSamples;

@@ -36,6 +36,12 @@ ROCKS_RENDERER_API double TerrainVirtualTextureDiameter(const TerrainRenderDesc&
 ROCKS_RENDERER_API bool CanReadTerrainHeightPerPixel(const TerrainRenderDesc& desc,
                                                      const Vec3d& volumeUp) noexcept;
 
+// 페이지에 그리는 지형의 LOD와 높이 방식을 그리기 상수 하나에 담는다. 이 pass는 LOD 블록을 읽지
+// 않으므로 LOD 블록의 시작이 실리는 칸(DrawBatch::instanceOffset)에 대신 싣는다. lod는 16보다
+// 작아야 한다.
+ROCKS_RENDERER_API uint32 PackTerrainFixedLod(uint32 lod,
+                                              RenderTerrainVirtualTextureHeight height) noexcept;
+
 // 고친 정점들 때문에 그림이 달라지는 범위다.
 struct TerrainVirtualTextureEditArea {
     // 세계 상자다. 높이는 lowest와 highest(component 공간)를 모두 감싼다.

@@ -7,6 +7,7 @@
 #include "RendererMaterialPassState.h"
 #include "RendererMeshDraw.h"
 
+#include <Core/Assert.h>
 #include <Core/Containers/BitArray.h>
 #include <Core/Diagnostics/Log.h>
 #include <Graphics/Device.h>
@@ -17,6 +18,7 @@
 #include <Renderer/RenderTerrainTable.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererLog.h>
+#include <Renderer/RuntimeVirtualTexturePageTargets.h>
 #include <Renderer/TerrainFrame.h>
 #include <Renderer/TerrainSharedGeometry.h>
 #include <RendererShaders/RendererShaderParameters.h>
@@ -199,6 +201,7 @@ Result<graphics::PipelineHandle> RendererGpu::TerrainMaterialPipelineFor(
     passState.roughDistortion = request.roughDistortion;
     passState.translucentBlend = request.translucentBlend;
     passState.dualSourceBlending = project_->Library().Facts().dualSourceBlending;
+    passState.pageTargets = request.pageTargets;
     passState.viewSamples = request.sampleCount;
     passState.sceneDepthFormat = sceneDepthFormat_;
     SetMaterialPassState(pipeline.state, passState);
@@ -291,9 +294,14 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
         chosen = TerrainPassesOf(device, item.material);
         MaterialPassShaderChoice choice;
         if (chosen.passes != nullptr) {
-            choice = ChooseMaterialPassShaders(features, *chosen.owner, *chosen.passes,
-                                               {item.pass, request.gbuffer, request.gbufferD,
-                                                request.translucentVolumeView, request.layered});
+            const bool drawsPage = item.pass == MeshPass::RuntimeVirtualTexture;
+            ROCKS_ASSERT(!drawsPage || request.pageTargets != nullptr);
+            choice =
+                ChooseMaterialPassShaders(features, *chosen.owner, *chosen.passes,
+                                          {item.pass, request.gbuffer, request.gbufferD,
+                                           request.translucentVolumeView, request.layered, false,
+                                           drawsPage ? request.pageTargets->output
+                                                     : RuntimeVirtualTexturePassOutput::BaseColor});
         }
 
         outcome.translucencyVolumeMarkMissing =

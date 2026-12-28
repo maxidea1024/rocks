@@ -6,17 +6,30 @@
 // 섞는 데만 쓴다. 블렌드는 색 One, InvSrcAlpha이고 높이는 Max다. 머티리얼이 연결하지 않은 출력의 채널은 렌더러가 색 쓰기
 // mask로 막으므로, 여기서는 0을 적는다.
 //
+// 지형은 LOD 하나의 고정 격자로 그리고, 높이를 픽셀에서 읽을 수도 있다(6.4절).
+//
 // 경로를 가리지 않는 pass라 렌더 경로 조건은 둘 다 거짓이다.
 
 #define RENDER_PATH_DEFERRED 0
 #define RENDER_PATH_FORWARD_PLUS 0
 #define MATERIAL_SUPPLY_RUNTIME_VIRTUAL_TEXTURE 1
+#define TERRAIN_VERTEX_FIXED_LOD 1
 #include "/Engine/Private/BasePass/MeshPassCommon.rsh"
 #include "/Engine/Private/Color/TransferFunctions.rsh"
 #include "/Engine/Shared/RuntimeVirtualTexturePass.h"
+#if defined(VERTEX_INPUT_TERRAIN)
+#include "/Engine/Private/VirtualTexture/RuntimeVirtualTextureTerrain.rsh"
+#endif
 
 VertexInputVaryings RuntimeVirtualTextureVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
-    return MeshPassMaterialVertexWithoutOffset(input, instanceId);
+    VertexInputVaryings varyings = MeshPassMaterialVertexWithoutOffset(input, instanceId);
+#if defined(VERTEX_INPUT_TERRAIN)
+    // 거친 격자의 높이로 볼륨에서 잘리지 않게 깊이를 가운데에 둔다. 픽셀이 읽은 높이로 다시 자른다.
+    if (RuntimeVirtualTextureReadsTerrainHeight()) {
+        varyings.position.z = 0.5 * varyings.position.w;
+    }
+#endif
+    return varyings;
 }
 
 #if defined(RUNTIME_VIRTUAL_TEXTURE_OUTPUT)
@@ -101,6 +114,9 @@ struct RuntimeVirtualTextureTargets {
 
 RuntimeVirtualTextureTargets RuntimeVirtualTexturePixel(VertexInputVaryings varyings,
                                                         bool isFrontFace : SV_IsFrontFace) {
+#if defined(VERTEX_INPUT_TERRAIN)
+    RuntimeVirtualTextureMoveTerrain(varyings);
+#endif
     const MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings, isFrontFace);
     MeshPassClipMask(inputs);
     const RuntimeVirtualTextureValues values = EvaluateRuntimeVirtualTexture(inputs);
