@@ -178,6 +178,7 @@ TEST(WorldIntegration_RenderTargetGroupCountsRefusedCalls) {
         ProtectedClear,
         CopyToItself
     };
+    CHECK(targets.GroupError() == ErrorCode::None);
     uint32 warnings = 0;
     for (const Refused refused :
          {Refused::NullMaterial, Refused::UnknownTarget, Refused::ProtectedDraw,
@@ -185,6 +186,7 @@ TEST(WorldIntegration_RenderTargetGroupCountsRefusedCalls) {
         DoneLog done;
         REQUIRE(targets.BeginGroup());
         REQUIRE(rig.Draw(MaterialAsset) != 0);
+        CHECK(targets.GroupError() == ErrorCode::None);
         ErrorCode expected = ErrorCode::InvalidArgument;
         switch (refused) {
         case Refused::NullMaterial:
@@ -213,8 +215,10 @@ TEST(WorldIntegration_RenderTargetGroupCountsRefusedCalls) {
         }
 
         targets.ProtectInGroup(RenderTargetRef{});
+        CHECK(targets.GroupError() == expected);
         REQUIRE(rig.Draw(MaterialAsset) != 0);
         REQUIRE(targets.EndGroup(done.Watch(rig.rig.allocator)));
+        CHECK(targets.GroupError() == ErrorCode::None);
         CHECK(rig.Send() == 0 && done.calls == 0);
         REQUIRE(rig.PassNotices());
         CHECK(done.calls == 1 && done.error == expected);
@@ -240,7 +244,6 @@ TEST(WorldIntegration_RenderTargetCopyNeedsTheSameShape) {
     wide.sizeX = TargetWidth * 2;
     RenderTargetTextureDesc other = DrawRig::Desc();
     other.format = RenderTargetTextureFormat::R32Float;
-    uint32 errors = 0;
     for (const RenderTargetTextureDesc& desc : {wide, other}) {
         auto source = rig.Targets().Create(desc);
         REQUIRE(source);
@@ -249,7 +252,8 @@ TEST(WorldIntegration_RenderTargetCopyNeedsTheSameShape) {
         CHECK(rig.Targets().Release(source.Value()));
         CHECK(rig.Send() == 0);
         REQUIRE(rig.PassNotices());
-        CHECK(logs.Errors() == ++errors || errors > 1);
+        // 같은 대상의 같은 까닭은 한 번만 적는다.
+        CHECK(logs.Errors() == 1);
         CHECK((rig.Users() == 1 && rig.Targets().Store().Find(source.Value()) == nullptr));
     }
 

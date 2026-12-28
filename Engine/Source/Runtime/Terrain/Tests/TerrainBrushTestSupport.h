@@ -4,6 +4,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 #include <Core/Error.h>
+#include <Core/Function.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Object/NativeClass.h>
 #include <Object/TypeRegistry.h>
@@ -30,6 +31,8 @@ public:
     bool affectsHeight = true;
     RenderTargetRef seenInput;
     RenderTargetRef seenOutput;
+    // RenderLayer가 부른다. 비었으면 아무것도 그리지 않는다.
+    Function<Result<void>(TestTerrainBrush&, const TerrainBrushLayer&)> onRender;
 
 protected:
     Result<void> OnPlaced() noexcept override {
@@ -47,11 +50,11 @@ protected:
         return Result<void>::Success();
     }
 
-    Result<void> RenderLayer(const TerrainBrushLayer&) noexcept override {
+    Result<void> RenderLayer(const TerrainBrushLayer& layer) noexcept override {
         ++rendered;
         seenInput = InputTarget();
         seenOutput = OutputTarget();
-        return Result<void>::Success();
+        return onRender ? onRender(*this, layer) : Result<void>::Success();
     }
 };
 

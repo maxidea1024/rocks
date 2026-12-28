@@ -458,3 +458,7 @@
   - 낡음을 둘로 나눴다: 병합이 아는 입력의 낡음과 에디터가 아는 brush의 낡음.
   - weight 섞기 방식 `Replace`, 합성 읽기의 끝 `TerrainCombinedEnd`.
   - 거절: brush가 붙은 layer의 Collapse, 결과가 낡은 지형의 Collapse All과 Resize와 쿠킹. Collapse All은 결과를 굽고 brush를 뗀다.
+- 개정 302(2026-12-28): TN15s3 구현. 에디터가 스크립트 brush를 그려 결과를 넣는다(18.6절, 18.7절).
+  - 낡은 단을 아래 layer부터 하나씩 돌리는 `TerrainEditorBrushes`, 그리는 쪽의 가상 클래스 `TerrainBrushRenderer`, 콘솔 명령 `terrain.update_brushes`.
+  - 단의 상태 해시와, 그것으로 저장된 결과를 견주는 `TerrainBrushStates`.
+  - 해시를 내는 때, 장치를 잃었을 때 다시 하는 횟수, 끄는 동안의 규칙을 18장에 적었다.
