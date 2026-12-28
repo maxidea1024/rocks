@@ -2344,6 +2344,10 @@
       "source": "Is Default Meshpaint Texture",
       "context": "rocks::material::TextureSampleParameter2DProperties::isDefaultMeshpaintTexture DisplayName"
     },
+    "622d4daa-f165-104c-38b0-8c4f9c6134f6": {
+      "source": "Specular Profile",
+      "context": "rocks::material::MaterialConstantOp::SpecularProfile DisplayName"
+    },
     "626bacd0-1fb9-8ad0-2f52-946d10d12041": {
       "source": "Custom",
       "context": "Category Custom"

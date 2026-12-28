@@ -108,6 +108,10 @@
       "source": "Phys Material",
       "context": "rocks::MaterialInstance::physicalMaterial DisplayName"
     },
+    "25df64d6-b0a4-fd91-461e-bf8d8d33c806": {
+      "source": "Light Color",
+      "context": "rocks::SpecularProfile::lightColor DisplayName"
+    },
     "25eb69b3-ece4-4306-0fcf-5a358aa42112": {
       "source": "Camera Pitch",
       "context": "rocks::MaterialPreviewSettings::cameraPitch DisplayName"
@@ -216,6 +220,10 @@
       "source": "Subsurface Profile",
       "context": "Category Subsurface Profile"
     },
+    "509df32f-9cbd-fc58-12a6-cf1e82406d98": {
+      "source": "Override Specular Profile",
+      "context": "rocks::MaterialInstance::overrideSpecularProfile DisplayName"
+    },
     "5232329b-1fb1-8c93-1a3f-b4ba0b21ddac": {
       "source": "Subsurface Profile",
       "context": "rocks::SubsurfaceProfile DisplayName"
@@ -227,6 +235,10 @@
     "54578e79-1c6c-58fe-f2ae-ff2907b5ad48": {
       "source": "Aggregate",
       "context": "rocks::MaterialAggregateAttribute::aggregate DisplayName"
+    },
+    "55ea8d31-b438-0924-76d4-4fba2b98f2ff": {
+      "source": "View Light",
+      "context": "rocks::SpecularProfileFormat::ViewLight DisplayName"
     },
     "5779ec98-62de-e3d3-7210-2861780f0bea": {
       "source": "Material Layer Entry",
@@ -400,6 +412,10 @@
       "source": "Material Instance",
       "context": "Category Material Instance"
     },
+    "8b911189-7dd7-f54c-ab62-d5a5f08bfc4c": {
+      "source": "Specular Profile",
+      "context": "rocks::SpecularProfile DisplayName"
+    },
     "8f444db8-bbed-96e8-4ca9-8b5d18db85e5": {
       "source": "Material Static Permutation",
       "context": "rocks::MaterialStaticPermutation DisplayName"
@@ -468,6 +484,10 @@
       "source": "Scalar Overrides",
       "context": "rocks::MaterialFunctionInstance::scalarOverrides DisplayName"
     },
+    "9e94e8c8-3131-11ee-050d-b50e046ce441": {
+      "source": "Texture",
+      "context": "rocks::SpecularProfile::texture DisplayName"
+    },
     "a0a6956c-6a4c-d0dd-93a2-6cc0178b6845": {
       "source": "Vector Parameters",
       "context": "rocks::ParameterCollection::vectors DisplayName"
@@ -487,6 +507,10 @@
     "a480d17d-443e-cd1b-1323-ba27057fae6c": {
       "source": "Scalar Base Overrides",
       "context": "rocks::ParameterCollection::scalarBaseOverrides DisplayName"
+    },
+    "a5065d1d-1e98-c063-8c68-149bc874ba76": {
+      "source": "Layer Specular Profiles",
+      "context": "rocks::MaterialInstance::layerSpecularProfiles DisplayName"
     },
     "a5a33459-0137-8a67-a03f-1ceffb9f0bd4": {
       "source": "Static Layer Weights",
@@ -532,6 +556,10 @@
       "source": "Value",
       "context": "rocks::SparseVolumeTextureParameterOverride::value DisplayName"
     },
+    "b03c634c-bf89-11c9-98e4-61099bd9884a": {
+      "source": "Specular Profile",
+      "context": "Category Specular Profile"
+    },
     "b07268c8-c1e4-d5a2-5253-8eaedf97e933": {
       "source": "Specular Indirect Ramp",
       "context": "rocks::ToonProfile::specularIndirectRamp DisplayName"
@@ -540,9 +568,17 @@
       "source": "Diffuse Ramp Includes Shadow",
       "context": "rocks::ToonProfile::diffuseRampIncludesShadow DisplayName"
     },
+    "b0feb233-1f4f-d350-9827-f72f6a9e4914": {
+      "source": "View Color",
+      "context": "rocks::SpecularProfile::viewColor DisplayName"
+    },
     "b3bca15d-5b49-97f7-6bad-612571e3dd34": {
       "source": "Settings",
       "context": "rocks::SubsurfaceProfile::settings DisplayName"
+    },
+    "bad72e88-974e-8c97-ad09-4feb60133531": {
+      "source": "Specular Profile Format",
+      "context": "rocks::SpecularProfileFormat DisplayName"
     },
     "bae82d33-7346-20ee-a508-b6e36c3647f5": {
       "source": "Value",
@@ -579,6 +615,10 @@
     "c67b95ca-f6f7-b2d3-a744-d5b5d4bc8b14": {
       "source": "Specular Ramp Offset Strength",
       "context": "rocks::ToonProfile::specularRampOffsetStrength DisplayName"
+    },
+    "c69d147a-2585-95f4-3ac7-593fb0433103": {
+      "source": "Format",
+      "context": "rocks::SpecularProfile::format DisplayName"
     },
     "cd147278-df54-5dea-8172-bae13de44a89": {
       "source": "Material Function Instance",
@@ -711,6 +751,10 @@
     "f8384afc-5778-6ed8-1982-d6af83aa3545": {
       "source": "Diffuse Ramp Offset Texture",
       "context": "rocks::ToonProfile::diffuseRampOffsetTexture DisplayName"
+    },
+    "fb4bca1e-97d9-a68b-0ef1-52a540ad273a": {
+      "source": "Half Vector",
+      "context": "rocks::SpecularProfileFormat::HalfVector DisplayName"
     },
     "fce09eab-ee52-0ddc-9e43-926f5da7a13d": {
       "source": "Blend",
