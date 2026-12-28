@@ -123,6 +123,8 @@ TEST(WorldIntegration_RenderSceneTerrainFinishesTheTarget) {
 
     const RuntimeRenderTargetId mipped = rig.Create(RenderTargetTextureFormat::RGBA8, true);
     REQUIRE(!mipped.IsNull());
+    // 텍스처를 만드는 작업은 세지 않는다.
+    (void)revision(mipped);
     posted = rig.textures.lane.Stats().tasksPosted;
     REQUIRE(rig.Draw(mipped, rig.texture));
     CHECK(rig.textures.lane.Stats().tasksPosted == posted + 1);

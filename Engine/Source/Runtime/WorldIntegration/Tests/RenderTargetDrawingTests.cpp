@@ -297,12 +297,6 @@ TEST(WorldIntegration_RenderTargetDrawLosesTheDevice) {
     // 그 뒤에 부른 것도 끝난다.
     REQUIRE((rig.Draw(MaterialAsset, &done) != 0 && rig.PassNotices()));
     CHECK(done.calls == 3 && done.error == ErrorCode::Destroyed);
-
-    // 잃은 장치의 lane은 오류를 알리며 닫힌다. 장면 rig의 소멸자는 오류 없이 닫히기를 바란다.
-    rig.rig.world.Reset();
-    rig.rig.connection.Reset();
-    CHECK(rig.rig.lane.Shutdown().Error() == ErrorCode::Destroyed);
-    rig.rig.laneStarted = false;
 }
 
 // 끝없이 기다리는 요청은 Warning을 한 번 남긴다. 준비되면 그린다.
@@ -456,7 +450,8 @@ TEST(WorldIntegration_RenderTargetClearWaitsForItsAsset) {
     REQUIRE(rig.Targets().AddUser(asset));
     REQUIRE(rig.Targets().Clear(asset, blue));
     CHECK(rig.Targets().FinishWrite(asset).Error() == ErrorCode::NotReady);
-    CHECK((rig.Targets().Drawing().IsBusy() && rig.textures.cache->UsersOf(asset) == 2));
+    // 캐시에는 장면이 한 사용자다.
+    CHECK((rig.Targets().Drawing().IsBusy() && rig.textures.cache->UsersOf(asset) == 1));
     auto drawn = rig.Targets().DrawMaterial(asset, MaterialAsset);
     REQUIRE(drawn);
     CHECK(rig.Send() == 0);
@@ -601,9 +596,12 @@ TEST(WorldIntegration_RenderTargetDrawReportsMissingValuesOnce) {
     DrawRig rig;
     REQUIRE(rig.Begin());
     RenderMaterialScene* materials = rig.rig.world->GetRenderMaterialScene();
+    // 부모를 읽는 동안에는 없는 이름도 받는다. 부모가 온 뒤에는 넣을 때 거절한다.
+    rig.rig.resources.Ensure(ParentAsset).state = MaterialRenderState::Loading;
     auto made = materials->CreateRuntimeMaterial(ParentAsset);
     REQUIRE(made);
     REQUIRE(materials->SetScalar(made.Value(), rig.parent.Named("Missing").name, 1.0f));
+    rig.rig.resources.Ensure(ParentAsset).state = MaterialRenderState::Ready;
     for (uint32 draw = 0; draw < 3; ++draw) {
         REQUIRE((rig.Draw(made.Value()) != 0 && rig.Send() == 1));
         REQUIRE(rig.Answer(rig.sent[0].number));

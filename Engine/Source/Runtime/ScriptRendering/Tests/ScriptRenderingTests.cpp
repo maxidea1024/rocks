@@ -94,7 +94,7 @@ constexpr StringView RenderingSchema =
 // 값은 아무것도 얻지 않는 -1이다. Open이 2면 에셋을 연 자리에서 바로 지우고 그린다.
 constexpr StringView RenderingProgram = R"(class Painter : ScriptableComponent {
     var Asked: int = 8;
-    var Format: int = 6;
+    var Pixels: int = 6;
     var Open: int = -1;
     var Act: int = 0;
     var Wide: int = -1;
@@ -126,7 +126,7 @@ constexpr StringView RenderingProgram = R"(class Painter : ScriptableComponent {
         if (Open >= 1) {
             Target = World.Rendering.OpenRenderTarget(Asset("/Game/P1"));
         } else {
-            Target = World.Rendering.CreateRenderTarget(Asked, 4, FormatAt(Format));
+            Target = World.Rendering.CreateRenderTarget(Asked, 4, FormatAt(Pixels));
         }
 
         Paint = World.Rendering.CreateMaterial(Asset("/Game/P2"));
@@ -209,7 +209,7 @@ enum class Source : int64 {
 constexpr StringView RenderingManifest = R"json({ "schema": 1, "entries": [
 { "kind": "type", "name": "Game/Main.Painter", "id": "00000000000000000000000000000d01", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Painter.Asked", "id": "00000000000000000000000000000d11", "aliases": [], "retired": false },
-{ "kind": "field", "name": "Game/Main.Painter.Format", "id": "00000000000000000000000000000d12", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Painter.Pixels", "id": "00000000000000000000000000000d12", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Painter.Open", "id": "00000000000000000000000000000d13", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Painter.Act", "id": "00000000000000000000000000000d14", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Painter.Wide", "id": "00000000000000000000000000000d15", "aliases": [], "retired": false },
