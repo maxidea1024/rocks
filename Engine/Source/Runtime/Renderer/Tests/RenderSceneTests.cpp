@@ -573,9 +573,9 @@ TEST(RenderScene_SkinHeadersKeepTheirSlots) {
 
     shader::ShaderFloat4 entry[render::GpuSceneInstanceFloat4Count];
     render::PackGpuSceneEntry(*scene, 3, renderer.Meshes(), entry);
-    CHECK(entry[render::GpuSceneBoundsExtentFloat4].w == 3.0f);
+    CHECK(entry[render::GpuSceneBoundsPadFloat4].y == 3.0f);
     render::PackGpuSceneEntry(*scene, 0, renderer.Meshes(), entry);
-    CHECK(entry[render::GpuSceneBoundsExtentFloat4].w == 0.0f);
+    CHECK(entry[render::GpuSceneBoundsPadFloat4].y == 0.0f);
 
     // 같은 번호의 새 인스턴스가 빈 자리를 받는다.
     const RenderInstanceAdd again[] = {{Instance(2, 2), skinned}};

@@ -17,14 +17,13 @@ namespace rocks::render {
 ROCKS_GPU_SCENE_CONSTANT GpuSceneInstanceFloat4Count = 13;
 // float4 번호: 현재 위치 상위·표시 비트, 현재 행렬 열 셋, 이전 위치 상위·local 구 반지름, 이전 행렬
 // 열 셋, local bounds 중심·random, local bounds 반 크기·라이트맵 행, actor 상대 위치·편집 Wireframe
-// 색, WPO 한도·Polyte, bounds 여유. 라이트맵 행 자리는 skinned 인스턴스의 skin 헤더도 담는다.
+// 색, WPO 한도·Polyte, bounds 여유·skin 헤더.
 ROCKS_GPU_SCENE_CONSTANT GpuSceneCurrentPositionFloat4 = 0;
 ROCKS_GPU_SCENE_CONSTANT GpuSceneCurrentMatrixFloat4 = 1;
 ROCKS_GPU_SCENE_CONSTANT GpuScenePreviousPositionFloat4 = 4;
 ROCKS_GPU_SCENE_CONSTANT GpuScenePreviousMatrixFloat4 = 5;
 ROCKS_GPU_SCENE_CONSTANT GpuSceneBoundsCenterFloat4 = 8;
-// w = 라이트맵 행 번호 + 1이다(0이면 라이트맵 없음 — Renderer 30.6.3절 RS7e1, 정수값 float). skinned
-// 인스턴스는 라이트맵이 없으므로 skin 헤더 번호 + 1이다(Docs/Design/Polyte 8.5절).
+// w = 라이트맵 행 번호 + 1이다(0이면 라이트맵 없음 — Renderer 30.6.3절 RS7e1, 정수값 float).
 ROCKS_GPU_SCENE_CONSTANT GpuSceneBoundsExtentFloat4 = 9;
 ROCKS_GPU_SCENE_CONSTANT GpuSceneActorFloat4 = 10;
 // WPO 한도(Renderer 53.5절 FU5)다: x = 최대 변위(cm, 0이면 제한 없음), y = 끄기 거리의 제곱(cm²,
@@ -32,8 +31,9 @@ ROCKS_GPU_SCENE_CONSTANT GpuSceneActorFloat4 = 10;
 // Polyte 메시 행 + 1, 아니면 0이다. w = Polyte 머티리얼 표의 시작이다(Docs/Design/Polyte 4.1절).
 // 둘 다 정수값 float다.
 ROCKS_GPU_SCENE_CONSTANT GpuSceneWorldOffsetFloat4 = 11;
-// x = culling이 bounds를 축마다 늘리는 길이(cm)다. WPO의 최대 변위에 머티리얼 변위가 미는 길이를 더한
-// 값이라(Docs/Design/Polyte 9.5절) WPO를 자르는 한도로 쓰면 안 된다. 나머지는 0이다.
+// x = culling이 bounds를 축마다 늘리는 길이(cm)다. WPO의 최대 변위에 머티리얼 변위가 미는 길이를
+// 더한 값이라(Docs/Design/Polyte 9.5절) WPO를 자르는 한도로 쓰면 안 된다. y = skinned 인스턴스의
+// skin 헤더 번호 + 1이다(아니면 0 — Docs/Design/Polyte 8.5절, 정수값 float). 나머지는 0이다.
 ROCKS_GPU_SCENE_CONSTANT GpuSceneBoundsPadFloat4 = 12;
 // 라이트맵 행의 배치다(30.6.3절 RS7e1). 인스턴스 행과 같은 배열의 행 하나를 쓰고, float4 0의 w에
 // GpuSceneInstanceFlagFree를 두어 인스턴스가 아님을 알린다. 0 = x 그림자 채널 bit 0–3과

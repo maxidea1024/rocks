@@ -61,7 +61,8 @@ struct SkinScene {
         }
 
         AppendCullInstance(scene, Vec3(0.0f, 0.0f, 0.0f), Vec3(1.0f, 1.0f, 1.0f));
-        scene[GpuSceneBoundsExtentFloat4] = shader::ShaderFloat4{600.0f, 600.0f, 600.0f, 1.0f};
+        scene[GpuSceneBoundsExtentFloat4] = shader::ShaderFloat4{600.0f, 600.0f, 600.0f, 0.0f};
+        scene[GpuSceneBoundsPadFloat4].y = 1.0f;
         Pose(Joint{});
     }
 
@@ -339,7 +340,7 @@ TEST(PolyteSkin_MissingBoneListsUseTheInstanceBox) {
     // 자료 밖을 가리키는 번호는 오류다.
     const auto outside = [](uint32) noexcept { return SkinBones; };
     CHECK(pose.Value().Move(box, whole, 1, outside).Error() == ErrorCode::CorruptData);
-    scene.scene[GpuSceneBoundsExtentFloat4].w = 100000.0f;
+    scene.scene[GpuSceneBoundsPadFloat4].y = 100000.0f;
     CHECK(SkinPose::Open(scene.scene.Data(), scene.skin.View()).Error() == ErrorCode::CorruptData);
     CHECK(SelectPolyteClusters(scene.CullInputs(), scene.choices).Error() ==
           ErrorCode::CorruptData);

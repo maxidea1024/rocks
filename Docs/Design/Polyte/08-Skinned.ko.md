@@ -64,7 +64,7 @@
 
 셰이더는 GPU Scene 행만 안다. skin 레코드(Renderer 38.5a절)는 프레임마다 다시 쓰고 자리도 달라진다.
 
-레코드의 머리만 앞에 모은다. `RenderScene`이 스킨 행마다 고정된 자리(`SkinSlot`)를 주고, `BuildSkinRecords`는 버퍼 앞의 `SkinSlotCount()`칸에 머리를, 그 뒤에 본을 쓴다. 그래서 머리 번호는 행이 사는 동안 같고, GPU Scene 항목의 `BoundsExtent.w`에 `자리 + 1`을 한 번만 적는다. 이 칸은 라이트맵 행이 쓰지만 스킨 메시에는 라이트맵이 없다. 지형과 ISM은 그대로다. 빈 자리의 머리는 0이고, 본 수가 0이면 bind pose로 그린다. 레코드가 장치의 버퍼 한도를 넘으면 머리를 모두 0으로 올린다: 보통 경로의 스킨 메시는 그리지 않고(Renderer 38.5a절) Polyte는 bind pose로 남으며, 오류 로그를 한 번 낸다.
+레코드의 머리만 앞에 모은다. `RenderScene`이 스킨 행마다 고정된 자리(`SkinSlot`)를 주고, `BuildSkinRecords`는 버퍼 앞의 `SkinSlotCount()`칸에 머리를, 그 뒤에 본을 쓴다. 그래서 머리 번호는 행이 사는 동안 같고, GPU Scene 항목의 `BoundsPad.y`에 `자리 + 1`을 한 번만 적는다(스킨 메시가 아니면 0). 지형과 ISM은 그대로다. 빈 자리의 머리는 0이고, 본 수가 0이면 bind pose로 그린다. 레코드가 장치의 버퍼 한도를 넘으면 머리를 모두 0으로 올린다: 보통 경로의 스킨 메시는 그리지 않고(Renderer 38.5a절) Polyte는 bind pose로 남으며, 오류 로그를 한 번 낸다.
 
 보통 경로는 지금처럼 `records[행]`에서 머리 번호를 받는다. 값이 자리 번호로 바뀔 뿐이다.
 

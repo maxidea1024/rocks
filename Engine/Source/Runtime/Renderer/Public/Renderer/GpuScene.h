@@ -251,8 +251,7 @@ ROCKS_RENDERER_API uint32 PolyteRowOf(const RenderScene& scene, uint32 sceneRow,
                                       const RenderMeshTable& meshes) noexcept;
 
 // GPU Scene 항목 하나(float4 13개 — 21.7절)를 채운다. out은 GpuSceneInstanceFloat4Count개다.
-// 라이트맵 행 번호는 GpuScene이 뒤에 적는다(여기서는 없음 0이다). skinned 행은 그 자리에 skin 헤더
-// 번호를 적는다.
+// 라이트맵 행 번호는 GpuScene이 뒤에 적는다(여기서는 없음 0이다).
 ROCKS_RENDERER_API void PackGpuSceneEntry(const RenderScene& scene, uint32 sceneRow,
                                           const RenderMeshTable& meshes, shader::ShaderFloat4* out,
                                           const PolyteSectionTable* sections = nullptr) noexcept;

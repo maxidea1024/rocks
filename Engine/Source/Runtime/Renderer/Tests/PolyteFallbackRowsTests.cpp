@@ -101,7 +101,8 @@ TEST(PolyteFallback_SkinnedMeshesFollowTheSetting) {
     const shader::ShaderFloat4* entry = bench.gpu.UploadData().Data();
     CHECK(entry[GpuSceneWorldOffsetFloat4].z ==
           static_cast<float>(bench.polyte.RowOf(SkinnedMeshIndex) + 1));
-    CHECK(entry[GpuSceneBoundsExtentFloat4].w == static_cast<float>(bench.scene.SkinSlot(0) + 1));
+    CHECK(entry[GpuSceneBoundsPadFloat4].y == static_cast<float>(bench.scene.SkinSlot(0) + 1));
+    CHECK(entry[GpuSceneBoundsExtentFloat4].w == 0.0f);
 
     PolyteSettings settings = bench.polyte.Settings();
     settings.allowSkinned = false;

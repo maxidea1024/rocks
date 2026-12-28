@@ -116,7 +116,7 @@ UE는 작은 삼각형을 compute로 래스터하지만 Rocks는 하드웨어로
 
 줄마다의 변위 값은 `polyteDisplacement`(RGBA32F, 줄마다 float4 둘)로 올린다: `(magnitude, center, fade 시작 거리, fade 끝 거리)`와 `(factor 배율, 가까운 평면(cm), 그림자인가, 0)`. factor 배율이 0이면 나누지 않는다. 거리는 인스턴스 배율 1의 값이고 셰이더가 배율을 곱한다. 머티리얼 인스턴스가 덮어쓴 값도 여기로 온다. 셰이딩 pass도 메인 view의 같은 표를 읽는다.
 
-그리는 정점 셰이더는 `polyteTessellationRead`(자리 14)와 `polyteDisplacement`(자리 15)를 메시 pass의 자원에 더해 읽는다. page 버퍼는 자리 13이다. 처음에는 skin 자료와 같은 자리 4를 써서, 스킨 행이 있으면 한쪽이 덮였다.
+그리는 정점 셰이더는 `polyteTessellationRead`(자리 17)와 `polyteDisplacement`(자리 18)를 메시 pass의 자원에 더해 읽는다. page 버퍼는 자리 16이다. 자리 13–15는 보통 메시 자료의 몫이라 비워 두고, 자리의 상한(`MaxPipelineNamedSlots`)을 24로 올렸다. 처음에는 skin 자료와 같은 자리 4를 써서, 스킨 행이 있으면 한쪽이 덮였다.
 
 `MATERIAL_USES_DISPLACEMENT`가 있는 머티리얼은 셰이더 trait가 WPO를 쓰는 것과 같다: 위치 전용 셰이더를 쓰지 않고, 그림자와 velocity의 머티리얼 판을 쿠킹한다. pixel depth offset은 끈다. `Polyte`가 아닌 정점 입력에서는 변위 trait를 지우므로 셰이더가 늘지 않는다.
 

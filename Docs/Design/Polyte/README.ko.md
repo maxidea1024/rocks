@@ -1,6 +1,6 @@
 # Polyte 설계
 
-기준일: 2026-12-28, 개정 38. 상태: **PY1–PY11 구현**. PY12(변위 tessellation, [9장](09-Displacement.ko.md))를 만드는 중이다. 단계는 [7장](07-StagesTests.ko.md)이다.
+기준일: 2026-12-28, 개정 39. 상태: **PY1–PY11 구현**. PY12(변위 tessellation, [9장](09-Displacement.ko.md))를 만드는 중이다. 단계는 [7장](07-StagesTests.ko.md)이다.
 
 Polyte는 UE Nanite에 대응하는 Rocks의 가상화 지오메트리다. 메시를 작은 삼각형 묶음(cluster)의 계층으로 쿠킹하고, 실행할 때 화면에서 약 1픽셀 오차가 되는 cluster만 GPU가 골라 visibility buffer에 그린 뒤 머티리얼을 픽셀 단위로 평가한다. 삼각형 수가 화면 해상도에 묶이고, LOD를 사람이 만들지 않으며, 메모리는 보이는 만큼만 쓴다.
 
@@ -62,3 +62,4 @@ Polyte는 UE Nanite에 대응하는 Rocks의 가상화 지오메트리다. 메�
 | 36 | 2026-12-28 | PY12f2 구현 반영: 진단 `PolyteDisplacement`(3장), 쿠킹 전 bounds의 한계, UE 교환이 `DisplacementMaps`를 옮긴다(UnrealExchange 개정 88). PY12f3: 장면 PY에 굽는 변위 그림(9.9절) |
 | 37 | 2026-12-28 | PY12 리뷰 반영: bounds 여유를 WPO 한도와 다른 칸에 둠(GPU Scene 항목 13 float4), 화면 밖 시험의 대각선 여유, 굽는 변위의 대체 메시가 줄인 LOD와 complex 충돌의 바탕(PYD67), Polyte를 쓰지 않는 프로파일도 민다, 자른 계층에서 대체 메시, 경고 setting 3 |
 | 38 | 2026-12-28 | 트렁크의 스킨 메시 LOD 축소·본 빼기와 합침: Polyte도 줄이고 본을 뺀 LOD 0에서 만들고, 그 설정을 Polyte 너겟 키에 넣는다(8.1절). 화면 크기 LOD와 맞추는 PY12g를 단계에 더했다 |
+| 39 | 2026-12-28 | skin 레코드의 자리를 GPU Scene 항목 12의 y로 옮긴다(8.5절). 항목 9의 w는 인스턴스 묶음과 스플라인 메시의 몫이다. page·tessellation·변위 버퍼는 메시 pass의 자리 16–18이고, 이름 붙은 자리의 상한은 24다(9.4절) |

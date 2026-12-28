@@ -57,7 +57,7 @@ public:
                                  Span<const shader::ShaderFloat4> skin) noexcept {
         using Out = Result<SkinPose>;
         SkinPose pose;
-        const usize slot = static_cast<usize>(entry[GpuSceneBoundsExtentFloat4].w);
+        const usize slot = static_cast<usize>(entry[GpuSceneBoundsPadFloat4].y);
         if (slot == 0) {
             return Out::Success(pose);
         }

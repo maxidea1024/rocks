@@ -184,10 +184,10 @@ UE 정의(`BaseMaterialExpressions.ini:1038–1140`, `MaterialTemplate.ush`, `Sc
 | 4 | 이전 위치 상위 xyz, w = local 경계 구 반지름(메시 에셋 bounds — `ObjectRadius`, 21.6.1절) |
 | 5–7 | 이전 local → 상대 world 행렬의 열 셋 |
 | 8 | local bounds 중심 xyz, w = per-instance random(RS0 CPU는 0) |
-| 9 | local bounds 반 크기(half extent) xyz, w = 라이트맵 행 번호 + 1(0이면 라이트맵 없음, 30.6.3절). 스킨 메시는 라이트맵이 없어 이 칸에 skin 레코드의 자리 + 1을 적는다(38.5a절) |
+| 9 | local bounds 반 크기(half extent) xyz, w = 라이트맵 행 번호 + 1(0이면 라이트맵 없음, 30.6.3절) |
 | 10 | actor world 위치 − 현재 위치 상위 xyz(UE `ActorWorldPosition`), w = 편집 Wireframe 색(42.5c절) |
 | 11 | WPO 한도(53.5절 FU5): x = 최대 변위(cm, 0이면 제한 없음), y = 끄기 거리의 제곱(cm², 0이면 없음), z = Polyte 메시 행 + 1(0이면 Polyte로 그리지 않음), w = Polyte 머티리얼 표의 시작(Polyte 4.1절) |
-| 12 | x = culling이 bounds를 축마다 늘리는 길이(cm — 최대 WPO + 머티리얼 변위, Polyte 9.5절). 나머지는 0 |
+| 12 | x = culling이 bounds를 축마다 늘리는 길이(cm — 최대 WPO + 머티리얼 변위, Polyte 9.5절), y = 스킨 메시의 skin 레코드 자리 + 1(아니면 0, 38.5a절). 나머지는 0 |
 
 - **큰 월드: UE와 같은 double-float(MRD6 확정, 개정 18).** UE 5.8 GPU Scene은 격자가 아니라 double-float다: CPU에서 원점을 double로 만들고 `PositionHigh = float(원점)`, 행렬은 그 상위 기준의 상대 값이다(`Engine/Public/PrimitiveUniformShaderParametersBuilder.h:313–323`, `Core/Public/Math/DoubleFloat.h:22–25`, `Shaders/Private/SceneData.ush:153–155`). Rocks도 같다. 격자(tile) 방식은 버린다: 2^21 cm 격자면 격자 가장자리에서 하위 값이 2^20 cm까지 커져 정점이 약 0.125 cm 간격으로 양자화된다. DF는 위치와 무관하게 국소 정밀도가 유지된다.
 - 카메라 상대 위치 = `(인스턴스 상위 − View.cameraPositionHigh) + (p·M − View.cameraPositionLow)`이고(5.1절), 이전 프레임도 같은 식이다. 계산은 21.5절 공용 함수 하나로만 한다(21.3절 위치 불변).

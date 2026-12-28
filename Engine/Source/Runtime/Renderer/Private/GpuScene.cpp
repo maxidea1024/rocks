@@ -144,11 +144,9 @@ void PackGpuSceneEntry(const RenderScene& scene, uint32 sceneRow, const RenderMe
     out[GpuSceneBoundsCenterFloat4] = {static_cast<float>(bounds.center.x),
                                        static_cast<float>(bounds.center.y),
                                        static_cast<float>(bounds.center.z), 0.0f};
-    // 라이트맵은 정적 메시만 가지므로 skinned 행은 같은 자리에 skin 헤더 번호를 둔다. 없으면
-    // (NoSkinSlot) 더해서 0이 된다.
-    out[GpuSceneBoundsExtentFloat4] = {
-        static_cast<float>(bounds.extent.x), static_cast<float>(bounds.extent.y),
-        static_cast<float>(bounds.extent.z), static_cast<float>(scene.SkinSlot(sceneRow) + 1u)};
+    out[GpuSceneBoundsExtentFloat4] = {static_cast<float>(bounds.extent.x),
+                                       static_cast<float>(bounds.extent.y),
+                                       static_cast<float>(bounds.extent.z), 0.0f};
     const Vec3d actor = scene.ActorWorldPosition(sceneRow) - currentHigh;
     // w는 편집 Wireframe 색이다(42.5c절 RN6c — 정수값 float).
     const Color wire = scene.WireframeColor(sceneRow);
@@ -164,7 +162,9 @@ void PackGpuSceneEntry(const RenderScene& scene, uint32 sceneRow, const RenderMe
         static_cast<float>(scene.WorldOffsetDisableDistanceSquared(sceneRow)),
         // 없으면(NoPolyteMesh) 더해서 0이 된다.
         static_cast<float>(polyteRow + 1u), static_cast<float>(sectionStart)};
-    out[GpuSceneBoundsPadFloat4] = {scene.BoundsPad(sceneRow), 0.0f, 0.0f, 0.0f};
+    // skin 헤더 자리가 없으면(NoSkinSlot) 더해서 0이 된다.
+    out[GpuSceneBoundsPadFloat4] = {scene.BoundsPad(sceneRow),
+                                    static_cast<float>(scene.SkinSlot(sceneRow) + 1u), 0.0f, 0.0f};
 }
 
 void PackGpuSceneLightmapRow(const RenderStaticLightingDesc& lighting, bool highQuality,

@@ -219,7 +219,7 @@
 
 - **slot 정정.** 45.2.9 "장면 자원 하나"의 `TerrainDataSlot = 7`을 고친다. 렌더 HV6b(이질 볼륨 그림자 AVSM — 렌더 로컬, 아직 push 전)가 메시 pass slot 7(`HeterogeneousVolumeShadowAvsmSlot`)을 쓴다. 지형은 slot 8이다(`TerrainDataSlot = 8`). `terrainData` 하나에 LOD 블록과 레코드를 함께 담는 결정은 그대로다(slot 수를 아끼는 몫이 아니라도 레코드와 블록을 한 버퍼에서 읽는 편이 접근 선언·묶기가 하나다).
 - **TNR1b3b0 — 이름 붙은 slot 상한 16(Graphics 기반 보강).**
-  - `graphics::MaxPipelineNamedSlots`(`ShaderCode.h`)와 `graphics::MaxDrawBufferViews`(`DeviceTypes.h` — static_assert로 같다)를 8에서 16으로 올린다. 읽기 이름(`PipelineBindingNames::bufferViews`)과 쓰기 이름(`writableBuffers`·`writableTextures`)이 같은 상수를 쓴다.
+  - `graphics::MaxPipelineNamedSlots`(`ShaderCode.h`)와 `graphics::MaxDrawBufferViews`(`DeviceTypes.h` — static_assert로 같다)를 8에서 16으로 올린다(개정 815에서 24). 읽기 이름(`PipelineBindingNames::bufferViews`)과 쓰기 이름(`writableBuffers`·`writableTextures`)이 같은 상수를 쓴다.
   - 하드웨어 위치는 그대로 셰이더 layout이 정한다. 그래서 장치 상한과는 관계가 없다(실제로 쓰는 수만 장치 상한에 닿는다). 백엔드마다 확인한 것:
     - D3D11: SRV·UAV를 셰이더 위치마다 하나씩 묶는다(`CSSetUnorderedAccessViews(location, 1, …)`). 풀 때는 `MaxBoundUnorderedViews`를 쓴다. 상한 16은 장치 UAV 8(feature level 11_0)과 무관하다.
     - D3D12: `srvBindings`·`uavBindings`·`sources`가 셰이더 사용 수만큼 descriptor를 채운다(배열 크기만 커진다).

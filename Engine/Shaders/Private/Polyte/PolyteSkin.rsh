@@ -39,7 +39,7 @@ struct PolyteSkinnedBox {
 };
 
 PolyteSkinPose LoadPolyteRowPose(Buffer<float4> scene, Buffer<float4> skin, uint row) {
-    const uint slot = (uint)scene[row * GpuSceneInstanceFloat4Count + GpuSceneBoundsExtentFloat4].w;
+    const uint slot = (uint)scene[row * GpuSceneInstanceFloat4Count + GpuSceneBoundsPadFloat4].y;
     PolyteSkinPose pose = (PolyteSkinPose)0;
     if (slot != 0u) {
         const float4 header = skin[slot - 1u];
