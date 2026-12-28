@@ -295,9 +295,9 @@ NetServerReplication::WritePhase(uint32 number, Phase phase, NetPacketWriter& pa
             // RPC만 남은 객체다. 하나도 들어가지 않은 레코드는 되풀이해도 나아가지 않는다.
             const bool idle = written && present && rpcs.left && rpcs.count == 0 &&
                               slots_[index].revision <= record.sent;
-            // 빈 패킷을 필드가 다 썼다. 이어지면 메시지로 함께 보낸다.
-            const bool crowded = written && present && !idle && rpcs.headLeft && roomy &&
-                                 written_.IsEmpty() && rpcs_->NoteCrowded(number, index);
+            // 필드가 자리를 다 썼다. 이어지면 메시지로 함께 보낸다.
+            const bool crowded = written && present && !idle && rpcs.headLeft &&
+                                 rpcs_->NoteCrowded(number, index, roomy && written_.IsEmpty());
             outcome = idle || crowded ? WriteOutcome::Full : outcome;
             if (outcome != WriteOutcome::Written) {
                 writer.RollBack(mark);
@@ -336,6 +336,12 @@ NetServerReplication::WritePhase(uint32 number, Phase phase, NetPacketWriter& pa
             case WriteOutcome::NotReady:
                 break;
             case WriteOutcome::Full:
+                if (crowded) {
+                    record.large = true;
+                    SetPending(connection, index, true);
+                    break;
+                }
+
                 if (!roomy || !written_.IsEmpty()) {
                     pending.cursor = index;
                     return PhaseEnd::Full;
@@ -425,6 +431,7 @@ NetServerReplication::WriteRecord(uint32 number, const Record& record, uint32 in
         writer.WriteBits(static_cast<uint8>(NetRecordKind::Destroy), NetRecordKindBits);
         writer.WriteBits(index, indexBits_);
         writer.WriteBits(record.end, NetRecordEndBits);
+        rpcs_->WriteSealed(number, index, record.stream, writer);
         return writer.HasOverflowed() ? WriteOutcome::Full : WriteOutcome::Written;
     }
 
@@ -698,8 +705,10 @@ void NetServerReplication::CommitRecord(Connection& connection, uint32 index, us
     Record& record = RecordOf(connection, index);
     record.sent = revision_;
     record.everSent = true;
-    record.streamSent =
-        record.streamSent || (record.state != NetRecordState::Destroying && CarriesRole(record));
+    const bool tellsStream = record.state == NetRecordState::Destroying
+                                 ? rpcs_->CommitSealed(connection.number, index)
+                                 : CarriesRole(record);
+    record.streamSent = record.streamSent || tellsStream;
     record.large = false;
     ++record.inFlight;
     ++record.outstanding;
@@ -1008,6 +1017,7 @@ void NetServerReplication::ResolveItem(Connection& connection, const NetPacketIt
                 ++traffic_[slots_[index].parts[0].schema].resent;
             }
         } else if (static_cast<NetRecordKind>(item.kind) == NetRecordKind::Destroy) {
+            rpcs_->ConfirmSealed(connection.number, index);
             Forget(connection, index);
             return;
         } else {

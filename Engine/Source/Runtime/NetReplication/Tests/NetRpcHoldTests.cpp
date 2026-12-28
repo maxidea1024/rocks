@@ -276,7 +276,7 @@ TEST(NetRpcHold_PartsBeingAddedHoldTheRest) {
     bed.Expect(part.Handle(), object.root.Handle());
     bed.server.Get(part).SendTell(1);
     CHECK(bed.last.held);
-    // 풀 수 있는 것이 아니다. 이 객체의 것이면 흐름의 상한까지 쥔다.
+    // 인자를 기다리는 것보다 오래 쥔다. 다 끝난 부분의 것을 버리지 않는다.
     for (int32 value = 0; value < 60; ++value) {
         bed.Server(object).SendTell(value);
         CHECK(bed.last.held);
@@ -292,20 +292,93 @@ TEST(NetRpcHold_PartsBeingAddedHoldTheRest) {
     REQUIRE(theirs != nullptr);
     CHECK((theirs->log.Size() == 1 && theirs->log[0] == 1 && bed.Heard(object, 0, 60)));
 
-    // 흐름의 상한도 넘었다. 약속을 지킬 수 없으므로 연결이 닫혀야 한다.
+    // 흐름의 절반이 밀리면 그 부분의 것만 버리고 나머지를 보낸다. 연결은 이어진다.
     auto next = bed.server.Make<RpcEvents>();
     bed.Expect(next.Handle(), object.root.Handle());
     bed.server.Get(next).SendTell(1);
-    for (int32 value = 0; value < 255; ++value) {
-        bed.Server(object).SendTell(value);
+    constexpr int32 Half = static_cast<int32>(NetRpcOutbox::MaxStreamCalls / 2);
+    for (int32 value = 1; value < Half - 1; ++value) {
+        bed.Server(object).SendTell(59 + value);
+        CHECK(bed.last.held);
     }
 
-    CHECK((bed.last.held && logs.errors == 0));
-    bed.Server(object).SendFlash(1);
-    CHECK((bed.last.drop == NetRpcDrop::TooEarly && logs.errors == 0));
-    bed.Server(object).SendTell(1);
-    CHECK((bed.last.drop == NetRpcDrop::TooEarly && logs.errors == 1));
-    CHECK(bed.Rpcs().FailureOf(bed.Connection()) == NetRpcOutboxFailure::Overflow);
+    CHECK((bed.Rpcs().HeldCalls() == Half - 1 && bed.CallDrops(NetRpcDrop::TooEarly) == 0));
+    bed.Server(object).SendTell(59 + Half - 1);
+    CHECK((bed.last.held && bed.Rpcs().HeldCalls() == 0));
+    CHECK((bed.CallDrops(NetRpcDrop::TooEarly) == 1 && logs.errors == 0));
+    bed.Drain();
+    CHECK(bed.Heard(object, 0, 59 + Half));
+    CHECK(bed.Rpcs().FailureOf(bed.Connection()) == NetRpcOutboxFailure::None);
+
+    // 끝나지 않는 부분은 시간으로도 풀린다.
+    constexpr uint64 WaitNs = NetRpcOutbox::MaxArgumentWaitMs * MsNs;
+    bed.server.Get(next).SendTell(1);
+    bed.Server(object).SendTell(59 + Half);
+    bed.now += WaitNs - 1;
+    bed.Pass();
+    CHECK(bed.Rpcs().HeldCalls() == 2);
+    ++bed.now;
+    bed.Pass();
+    CHECK((bed.Rpcs().HeldCalls() == 0 && bed.CallDrops(NetRpcDrop::TooEarly) == 2));
+    bed.Drain();
+    CHECK((bed.Heard(object, 0, 60 + Half) && bed.IsBalanced()));
+}
+
+// 비신뢰 RPC는 신뢰 RPC의 자리를 차지하지 않는다.
+TEST(NetRpcHold_UnreliableCallsLeaveRoom) {
+    ReplicationTypes types;
+    RpcEventBed bed(types);
+    auto object = MakePending(bed);
+    constexpr usize Limit = NetRpcOutbox::MaxUnreliable;
+    for (usize at = 0; at < Limit; ++at) {
+        bed.Server(object).SendFlash(-7);
+        CHECK(bed.last.held);
+    }
+
+    bed.Server(object).SendFlash(-7);
+    CHECK(bed.last.drop == NetRpcDrop::TooEarly);
+    for (usize at = Limit; at < NetRpcOutbox::MaxHeldCalls; ++at) {
+        bed.Server(object).SendTell(static_cast<int32>(at));
+        CHECK(bed.last.held);
+    }
+
+    Register(bed, object);
+    (void)bed.Sync();
+    bed.Drain();
+    CHECK(bed.HeardCount(object) == NetRpcOutbox::MaxHeldCalls);
+}
+
+// 기다리는 객체의 번호는 아직 모른다. 가장 길어도 들어가는 것만 쥔다. 들어갈지 모르는 것을 쥐었다가
+// 버리면 약속을 어긴다.
+TEST(NetRpcHold_SizesAreMeasuredAtTheirLongest) {
+    ReplicationTypes types;
+    RpcEventBed bed(types);
+    const auto object = bed.Add();
+    auto other = MakePending(bed);
+    const auto gather = [&](usize count, ObjectHandle target) noexcept {
+        Array<WeakObjectRef<Object>> objects(types.allocator);
+        for (usize at = 0; at < count; ++at) {
+            CHECK(objects.TryPushBack(WeakObjectRef<Object>(target)));
+        }
+
+        bed.Server(object).SendGather(objects);
+        return bed.last;
+    };
+    // 이미 등록한 객체는 지금의 짧은 번호로 잰다.
+    usize fits = 0;
+    for (usize count = 200; count > 0 && fits == 0; --count) {
+        const NetRpcSubmit result = gather(count, other.root.Handle());
+        CHECK((result.held || result.drop == NetRpcDrop::TooLarge));
+        fits = result.held ? count : 0;
+    }
+
+    REQUIRE(fits != 0);
+    CHECK((fits == 200 || gather(fits + 1, object.root.Handle()).drop == NetRpcDrop::None));
+    Register(bed, other);
+    (void)bed.Sync(NetMaxBodyBytes);
+    bed.Drain(0, NetMaxBodyBytes);
+    CHECK((bed.CallDrops(NetRpcDrop::TooEarly) == 0 && bed.HeardCount(object) != 0));
+    CHECK(bed.On(object)->log[0] == static_cast<int32>(fits));
 }
 
 // 처음 상태를 담지 못한 패스에서는 받을 연결을 모른다. 다음 패스까지 쥔다.

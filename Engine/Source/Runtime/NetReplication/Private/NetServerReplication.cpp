@@ -439,6 +439,12 @@ void NetServerReplication::Unregister(NetObjectId id) noexcept {
     }
 
     const uint32 index = id.Index();
+    if (!slot->keptWhenDying) {
+        // 부분과 연결마다의 기록이 있는 동안 한다.
+        rpcs_->ReleaseHeld(slot->parts[0].object);
+        rpcs_->Seal(index);
+    }
+
     if (slot->level != 0) {
         levels_->NoteEnd(index,
                          slot->keptWhenDying ? NetMemberEnd::Detached : NetMemberEnd::Destroyed);
@@ -483,6 +489,8 @@ void NetServerReplication::StopReplication(NetObjectId id,
         return;
     }
 
+    // 흐름에 든 것은 놓기 전에 모두 간다. 등록된 동안 넣는다.
+    rpcs_->ReleaseHeld(slot->parts[0].object);
     slot->keptWhenDying = slot->level != 0;
 
     // 마지막 값이 두 쪽에서 같다고 믿지 않는다. 저장된 그대로여도 전체를 보내고 끝낸다.
@@ -604,7 +612,6 @@ void NetServerReplication::ClearSlot(uint32 index) noexcept {
 
     slot.parts.Empty();
     slot.origin.Reset();
-    slot.called = false;
     if (!slot.group.IsNull()) {
         groups_.RemoveUser(slot.group, index);
         slot.group = NetGroupId{};
@@ -1444,8 +1451,6 @@ void NetServerReplication::SetFirstTouch(NetObjectId id, NetTouch touch, uint32 
         touch = NetTouch::Resent;
     } else if (LacksBasePart(*slot) || slot->touched) {
         touch = NetTouch::Structure;
-    } else if (slot->called) {
-        touch = NetTouch::Rpc; // 견주기 전에 불렀다
     } else {
         slot->maybeUntouched =
             static_cast<bool>(untouchedCandidates_.TryPushBack(uint32{id.Index()}));
@@ -1682,9 +1687,15 @@ void NetServerReplication::Leave(uint32 connection, uint32 index) noexcept {
 }
 
 void NetServerReplication::BeginDestroy(Connection& connection, uint32 index, uint8 end) noexcept {
-    rpcs_->Drop(connection.number, index,
-                end == static_cast<uint8>(NetRecordEnd::OutOfScope) ? NetRpcDrop::OutOfScope
-                                                                    : NetRpcDrop::WithObject);
+    // 없어지는 객체의 마지막 신뢰 RPC는 파괴 레코드가 나른다.
+    const bool carries = end == static_cast<uint8>(NetRecordEnd::Destroyed) &&
+                         rpcs_->IsSealed(connection.number, index);
+    if (!carries) {
+        rpcs_->Drop(connection.number, index,
+                    end == static_cast<uint8>(NetRecordEnd::OutOfScope) ? NetRpcDrop::OutOfScope
+                                                                        : NetRpcDrop::WithObject);
+    }
+
     Record& record = RecordOf(connection, index);
     NextEpoch(record);
     record.state = NetRecordState::Destroying;
@@ -1710,6 +1721,7 @@ void NetServerReplication::OpenBinding(Connection& connection, uint32 index) noe
     ROCKS_ASSERT(slot.state != SlotState::Held && slot.state != SlotState::Free);
     const bool reaches = Reaches(slot, connection.number);
     if (slot.state == SlotState::Dying) {
+        StartStream(record); // 붙일 RPC가 있으면 받는 쪽은 회차를 처음 듣는다
         BeginDestroy(connection, index, DyingEnd(slot));
     } else if (slot.state == SlotState::Stopping && !reaches) {
         BeginDestroy(connection, index, static_cast<uint8>(NetRecordEnd::Detached));

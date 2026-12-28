@@ -5,6 +5,7 @@
 #include "NetRpcOutboxTarget.h"
 #include "NetRpcReferences.h"
 #include "NetRpcWire.h"
+#include "NetStateWire.h"
 
 #include <Core/Containers/HashMap.h>
 #include <NetBase/NetMemory.h>
@@ -65,6 +66,17 @@ struct NetRpcOutbox::Entry {
     bool cleared = false;
 };
 
+NetRpcItem NetRpcOutbox::ItemFor(const Entry& entry, bool reliable) noexcept {
+    NetRpcItem item{.reliable = reliable, .live = entry.IsLive(), .sequence = entry.sequence};
+    if (entry.IsLive()) {
+        item.part = entry.call->part;
+        item.number = entry.call->number;
+        item.length = entry.call->length;
+    }
+
+    return item;
+}
+
 // 회차는 복제의 기록에 있다(Record::stream).
 struct NetRpcOutbox::Stream {
     explicit Stream(uint32 slot) noexcept
@@ -111,8 +123,9 @@ struct NetRpcOutbox::Stream {
     usize bytes = 0;         // reliable의 인자의 byte 수
     bool warned = false;     // 상한의 절반을 넘은 것을 알렸다
     bool listed = false;     // Peer::busy에 있다
-    bool crowded = false;    // 필드에 밀려 빈 패킷에도 들어가지 않은 적이 있다
+    uint8 crowded = 0;       // 필드에 이어서 밀린 정도다(NoteCrowded)
     bool waiting = false;    // cleared가 아닌 것이 있다
+    bool sealed = false;     // 객체가 없어진다. 파괴 레코드가 나른다
     bool ended = false;      // 상대가 이 흐름을 더 받지 않는다. 다시 쓰면 풀린다
 };
 
@@ -237,6 +250,7 @@ NetRpcOutbox::Target NetRpcOutbox::FindTarget(ObjectHandle object, uint32 rpc) c
         target.type = replication_->Table().At(part->schema);
         target.root = replication_->Parts(id)[0].object;
         target.ready = IsJudged(id);
+        target.rooted = target.ready;
     } else {
         target.root = host_ != nullptr ? host_->PendingRootOf(object) : ObjectHandle{};
         const auto type = target.root.IsNull() ? Result<TypeLease>::Failure(ErrorCode::NotFound)
@@ -248,6 +262,8 @@ NetRpcOutbox::Target NetRpcOutbox::FindTarget(ObjectHandle object, uint32 rpc) c
         }
 
         target.type = replication_->Table().At(schema);
+        const NetObjectId root = replication_->Find(target.root);
+        target.rooted = !root.IsNull() && IsJudged(root);
     }
 
     if (rpc >= target.type->Rpcs().Size()) {
@@ -320,6 +336,7 @@ NetRpcDrop NetRpcOutbox::Check(ObjectHandle object, uint32 rpc) const noexcept {
 NetRpcSubmit NetRpcOutbox::Submit(ObjectHandle object, uint32 rpc,
                                   Span<const void* const> arguments, uint64 nowNs) noexcept {
     replication_->RequireNotSending();
+    nowNs_ = nowNs;
     const Target target = FindTarget(object, rpc);
     if (target.drop != NetRpcDrop::None) {
         return {.drop = target.drop};
@@ -346,7 +363,7 @@ NetRpcSubmit NetRpcOutbox::Submit(ObjectHandle object, uint32 rpc,
         }
 
         if (target.ready && schema.Net().reliable) {
-            FailReceivers(target, schema, NetRpcOutboxFailure::Memory);
+            FailReceivers(target, schema);
         }
 
         return {.drop = NetRpcDrop::NoMemory};
@@ -365,7 +382,7 @@ NetRpcSubmit NetRpcOutbox::Deliver(const Target& target, uint32 rpc, const NetRp
     if (const NetRpcSubmit encoded = Encode(target, rpc, values, literals, calledNs, call);
         encoded.drop != NetRpcDrop::None) {
         if (encoded.drop == NetRpcDrop::NoMemory && net.reliable) {
-            FailReceivers(target, schema, NetRpcOutboxFailure::Memory);
+            FailReceivers(target, schema);
         }
 
         return encoded;
@@ -394,7 +411,6 @@ NetRpcSubmit NetRpcOutbox::Deliver(const Target& target, uint32 rpc, const NetRp
 
     if (added) {
         // 저장된 그대로라 보내지 않던 객체면 받는 쪽이 회차를 모른다. 이제 보낸다.
-        replication_->slots_[index].called = true;
         replication_->NoteTouch(index, NetTouch::Rpc);
     }
 
@@ -448,29 +464,17 @@ void NetRpcOutbox::FailCall(ObjectHandle object, uint32 rpc) noexcept {
     const Target target = FindTarget(object, rpc);
     if (target.drop == NetRpcDrop::None && target.ready &&
         target.type->Rpcs()[rpc].Net().reliable) {
-        FailReceivers(target, target.type->Rpcs()[rpc], NetRpcOutboxFailure::Memory);
+        FailReceivers(target, target.type->Rpcs()[rpc]);
     }
 }
 
 // 도착을 약속한 것을 조용히 잃지 않는다.
-void NetRpcOutbox::FailReceivers(const Target& target, const NetRpcSchema& schema,
-                                 NetRpcOutboxFailure why) noexcept {
+void NetRpcOutbox::FailReceivers(const Target& target, const NetRpcSchema& schema) noexcept {
     const uint32 index = target.reference.object.Index();
     for (uint32 number = 1; number <= peers_.Size(); ++number) {
-        if (ReceiverOf(number, index, schema.Net()) != Receiver::Yes) {
-            continue;
-        }
-
-        if (why == NetRpcOutboxFailure::Memory) {
+        if (ReceiverOf(number, index, schema.Net()) == Receiver::Yes) {
             FailMemory(*FindPeer(number), schema.FullName());
-            continue;
         }
-
-        FindPeer(number)->failure = why;
-        Log::Error(LogNetRepl,
-                   "Too many reliable RPCs of object {Object} wait for a part of it to be "
-                   "registered. {Rpc} does not fit and connection {Connection} must close",
-                   index, schema.FullName(), number);
     }
 }
 
@@ -729,7 +733,8 @@ void NetRpcOutbox::Drop(uint32 connection, uint32 index, NetRpcDrop why) noexcep
     MarkReady(peer, *stream);
     stream->next = 0;
     stream->warned = false;
-    stream->crowded = false;
+    stream->crowded = 0;
+    stream->sealed = false;
     stream->ended = true;
     if (!stream->listed) {
         (void)peer.streams.Erase(index); // 아니면 BeginPass가 지운다
@@ -745,6 +750,141 @@ void NetRpcOutbox::Suspend(uint32 connection, uint32 index, NetRpcDrop why) noex
     }
 }
 
+void NetRpcOutbox::Seal(uint32 index) noexcept {
+    for (const UniquePtr<Peer>& peer : peers_) {
+        Stream* stream = peer ? FindStream(peer->number, index) : nullptr;
+        if (stream != nullptr && !stream->IsEmpty()) {
+            SealStream(*peer, *stream);
+            MarkReady(*peer, *stream);
+        }
+    }
+}
+
+void NetRpcOutbox::SealStream(Peer& peer, Stream& stream) noexcept {
+    // 비신뢰 RPC는 싣지 않는다. 뒤의 빈 순번도 싣지 않는다.
+    uint64 lost = stream.unreliable.Size();
+    stream.unreliable.Clear();
+    uint8 scratch[(NetRecordRpcMaxItemBits + NetBitsPerByte - 1) / NetBitsPerByte + 1];
+    usize kept = 0;
+    uint32 bits = 0;
+    for (usize at = 0; at < stream.reliable.Size(); ++at) {
+        const Entry& entry = stream.reliable[at];
+        // 받는 쪽은 창 밖의 순번을 가릴 수 없다.
+        if (static_cast<uint16>(entry.sequence - stream.reliable[0].sequence) >= NetRpcWindow) {
+            break;
+        }
+
+        NetBitWriter writer{Span<uint8>(scratch)};
+        WriteRecordRpc(writer, ItemFor(entry, true));
+        bits +=
+            static_cast<uint32>(writer.BitPosition()) + (entry.IsLive() ? entry.call->length : 0);
+        if (bits > NetDestroyRpcBits) {
+            break;
+        }
+
+        kept = entry.IsLive() ? at + 1 : kept;
+    }
+
+    NetRpcNameCounts names;
+    uint64 cut = 0;
+    while (stream.reliable.Size() > kept) {
+        const Entry& entry = stream.reliable.Last();
+        if (entry.IsLive()) {
+            names.Add(entry.call->Name());
+            ++cut;
+        }
+
+        ReleaseBytes(peer, stream, entry);
+        (void)stream.reliable.TryPopBack();
+    }
+
+    lost += cut;
+    if (lost != 0) {
+        CountDrop(NetRpcDrop::WithObject, lost);
+    }
+
+    if (cut != 0) {
+        StringBuilder<> text(NetAllocator());
+        (void)names.Write(text);
+        Log::Warning(LogNetRepl,
+                     "Object {Object} was destroyed while more reliable RPCs waited than its last "
+                     "record can carry. Connection {Connection} does not get the last {Count}: "
+                     "{Rpcs}",
+                     stream.index, peer.number, cut, text.View());
+    }
+
+    for (Entry& entry : stream.reliable) {
+        entry.cleared = true;
+    }
+
+    stream.waiting = false;
+    stream.sealed = !stream.reliable.IsEmpty();
+}
+
+bool NetRpcOutbox::IsSealed(uint32 connection, uint32 index) const noexcept {
+    const Stream* stream = FindStream(connection, index);
+    return stream != nullptr && stream->sealed;
+}
+
+void NetRpcOutbox::WriteSealed(uint32 connection, uint32 index, uint8 number,
+                               NetBitWriter& writer) const noexcept {
+    // 앞의 레코드가 나른 것이 모두 도착했으면 비었다.
+    const Stream* stream = FindStream(connection, index);
+    const bool any = stream != nullptr && stream->sealed && !stream->reliable.IsEmpty();
+    writer.WriteBool(any);
+    if (!any) {
+        return;
+    }
+
+    writer.WriteBits(number, NetRpcStreamBits);
+    for (const Entry& entry : stream->reliable) {
+        const NetRpcItem item = ItemFor(entry, true);
+        WriteRecordRpc(writer, item);
+        if (entry.IsLive()) {
+            WriteRpcBits(writer, entry.call->bits.View(), item.length);
+        }
+    }
+
+    writer.WriteBool(false);
+}
+
+bool NetRpcOutbox::CommitSealed(uint32 connection, uint32 index) noexcept {
+    Stream* stream = FindStream(connection, index);
+    if (stream == nullptr || !stream->sealed || stream->reliable.IsEmpty()) {
+        return false;
+    }
+
+    uint64 resent = 0;
+    for (Entry& entry : stream->reliable) {
+        resent += entry.sent ? 1 : 0;
+        entry.sent = true;
+    }
+
+    if (stats_ != nullptr) {
+        stats_->Add(StatRpcResent, resent);
+    }
+
+    return true;
+}
+
+void NetRpcOutbox::ConfirmSealed(uint32 connection, uint32 index) noexcept {
+    Stream* stream = FindStream(connection, index);
+    if (stream == nullptr || !stream->sealed) {
+        return;
+    }
+
+    uint64 confirmed = 0;
+    for (const Entry& entry : stream->reliable) {
+        confirmed += entry.IsLive() ? 1 : 0;
+        ReleaseBytes(*FindPeer(connection), *stream, entry);
+    }
+
+    stream->reliable.Clear();
+    if (stats_ != nullptr) {
+        stats_->Add(StatRpcConfirmed, confirmed);
+    }
+}
+
 bool NetRpcOutbox::HasCalls(uint32 connection, uint32 index) const noexcept {
     const Stream* stream = FindStream(connection, index);
     return stream != nullptr && !stream->IsEmpty();
@@ -752,8 +892,9 @@ bool NetRpcOutbox::HasCalls(uint32 connection, uint32 index) const noexcept {
 
 void NetRpcOutbox::BeginPass(uint64 nowNs) noexcept {
     replication_->RequireNotSending();
+    nowNs_ = nowNs;
     for (usize line = 0; line < hold_->Lines(); ++line) {
-        DeliverHeld(hold_->At(line).root, nowNs, false);
+        DeliverHeld(hold_->At(line).root, nowNs, Release::None);
     }
 
     hold_->Trim();
@@ -825,13 +966,7 @@ NetRpcOutbox::Batch NetRpcOutbox::Write(uint32 connection, uint32 index, NetBitW
         }
 
         const NetBitMark mark = writer.Mark();
-        NetRpcItem item{.reliable = reliable, .live = entry.IsLive(), .sequence = entry.sequence};
-        if (entry.IsLive()) {
-            item.part = entry.call->part;
-            item.number = entry.call->number;
-            item.length = entry.call->length;
-        }
-
+        const NetRpcItem item = ItemFor(entry, reliable);
         WriteRecordRpc(writer, item);
         if (entry.IsLive()) {
             WriteRpcBits(writer, entry.call->bits.View(), item.length);
@@ -894,11 +1029,12 @@ Result<void> NetRpcOutbox::TryListWritten(uint32 connection,
     return Result<void>::Success();
 }
 
-bool NetRpcOutbox::NoteCrowded(uint32 connection, uint32 index) noexcept {
+bool NetRpcOutbox::NoteCrowded(uint32 connection, uint32 index, bool alone) noexcept {
+    constexpr uint8 Limit = 8;
     Stream& stream = *FindStream(connection, index);
-    const bool again = stream.crowded;
-    stream.crowded = true;
-    return again;
+    const auto after = static_cast<uint32>(stream.crowded + (alone ? Limit / 2 : 1));
+    stream.crowded = static_cast<uint8>(after < Limit ? after : Limit);
+    return stream.crowded == Limit;
 }
 
 void NetRpcOutbox::DropWritten(usize first) noexcept {
@@ -915,7 +1051,7 @@ void NetRpcOutbox::CommitWritten(uint32 connection) noexcept {
             resent += entry.sent ? 1 : 0;
             entry.sent = true;
             entry.inFlight = true;
-            stream.crowded = false;
+            stream.crowded = 0;
         } else {
             // 앞에서부터 실었다.
             (void)stream.unreliable.TryRemoveAt(0);

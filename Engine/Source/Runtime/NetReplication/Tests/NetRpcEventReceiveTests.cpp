@@ -200,9 +200,10 @@ TEST(NetRpcInbox_DetachingWaitsForTheCalls) {
     bed.server.replication.StopReplication(second.id, bed.server.context);
     (void)bed.Sync();
     bed.Client().replication.Clear(bed.Client().context);
-    CHECK((bed.Client().host.detached == 2 && bed.ReceiveDrops(NetRpcDrop::NoObject) == 1));
+    CHECK((bed.Client().host.detached == 2 && bed.ReceiveDrops(NetRpcDrop::Disconnected) == 1));
 }
 
+// 받은 뒤 이쪽의 게임이 객체를 없앴다. 서버가 없앤 것은 NetRpcDestroy_*가 본다.
 TEST(NetRpcInbox_GoneObjectsDropTheirs) {
     ReplicationTypes types;
     RpcEventBed bed(types);
@@ -214,13 +215,11 @@ TEST(NetRpcInbox_GoneObjectsDropTheirs) {
     bed.Server(object).SendFlash(2);
     (void)bed.Sync();
     CHECK(bed.Client().replication.WaitingRpcCount() == 3);
-    bed.server.replication.Unregister(object.id);
-    (void)bed.Sync();
-    CHECK((bed.ReceiveDrops(NetRpcDrop::NoObject) == 2 && bed.On(object) == nullptr));
-    CHECK(bed.Client().replication.WaitingRpcCount() == 1);
+    bed.Client().host.Lose(bed.Client().replication.Find(object.id));
     bed.Client().host.playing = true;
     bed.Started();
-    CHECK(bed.Heard(kept, 1, 1));
+    CHECK(bed.ReceiveDrops(NetRpcDrop::NoObject) == 2);
+    CHECK((bed.Heard(kept, 1, 1) && bed.Client().replication.WaitingRpcCount() == 0));
 }
 
 // 만들지 못해 버린 객체의 것은 버린다. 접속은 이어진다.

@@ -145,14 +145,15 @@ NetClientReplication::WithReferences(const NetValueContext& context) const noexc
 
 ObjectHandle NetClientReplication::Find(NetObjectId id) const noexcept {
     const Slot* slot = FindSlot(id.Index());
-    return slot != nullptr && slot->generation == id.Generation() && slot->parts[0].made
+    return slot != nullptr && slot->generation == id.Generation() && !slot->doomed &&
+                   slot->parts[0].made
                ? store_.Object(slot->parts[0].ref)
                : ObjectHandle{};
 }
 
 ObjectHandle NetClientReplication::Find(const NetObjectReference& reference) const noexcept {
     const Slot* slot = SlotAt(reference.object.Index());
-    if (slot == nullptr || slot->generation != reference.object.Generation()) {
+    if (slot == nullptr || slot->generation != reference.object.Generation() || slot->doomed) {
         return ObjectHandle{};
     }
 
@@ -177,7 +178,7 @@ NetObjectReference NetClientReplication::FindLive(ObjectHandle object) const noe
         for (usize number = 0; slot != nullptr && number < slot->parts.Size(); ++number) {
             const Part& part = slot->parts[number];
             if (part.made && store_.Object(part.ref) == object) {
-                return slot->detaching
+                return slot->detaching || slot->doomed
                            ? NetObjectReference{}
                            : NetObjectReference{.object = NetObjectId(index, slot->generation),
                                                 .part = PartNumber(*slot, number)};
@@ -187,13 +188,13 @@ NetObjectReference NetClientReplication::FindLive(ObjectHandle object) const noe
 
     const NetObjectReference found = indexPartial_ ? FindReference(object) : NetObjectReference{};
     const Slot* slot = found.IsNull() ? nullptr : FindSlot(found.object.Index());
-    return slot != nullptr && !slot->detaching ? found : NetObjectReference{};
+    return slot != nullptr && !slot->detaching && !slot->doomed ? found : NetObjectReference{};
 }
 
 SharedPtr<const NetTypeSchema>
 NetClientReplication::TypeOf(const NetObjectReference& reference) const noexcept {
     const Slot* slot = FindSlot(reference.object.Index());
-    if (slot == nullptr || slot->generation != reference.object.Generation() || slot->kept) {
+    if (slot == nullptr || slot->generation != reference.object.Generation() || slot->doomed) {
         return {};
     }
 
@@ -348,7 +349,7 @@ bool NetClientReplication::IsOwned(NetObjectId id) const noexcept {
 Optional<uint8> NetClientReplication::StreamOf(NetObjectId id) const noexcept {
     const Slot* slot = FindSlot(id.Index());
     return slot != nullptr && slot->generation == id.Generation() && slot->hasStream &&
-                   !slot->detaching
+                   !slot->detaching && !slot->doomed
                ? Optional<uint8>(slot->stream)
                : Optional<uint8>();
 }
@@ -588,12 +589,13 @@ Result<void> NetClientReplication::ReadObject(NetBitReader& reader, uint32 index
 
     const Slot* known = FindSlot(index);
     const usize removable = 1 + (known != nullptr ? known->parts.Size() : 0);
-    if (auto reserved = removals_.TryEnsureCapacity(removals_.Size() + removable); !reserved) {
+    if (auto reserved = removals_.TryEnsureCapacity(removals_.Size() + removable + doomedCount_);
+        !reserved) {
         return reserved;
     }
 
     Slot* updated = FindSlot(index);
-    if (!create && (updated == nullptr || updated->detaching)) {
+    if (!create && (updated == nullptr || updated->detaching || updated->doomed)) {
         return Corrupt(reader);
     }
 
@@ -627,6 +629,14 @@ void NetClientReplication::RewriteUsers(const NetObjectReference& target) noexce
         store_.MarkDirty(user.state, NetTypeSchema::FieldRange{.first = user.field, .count = 1});
         Enqueue(user.owner, *FindSlot(user.owner));
     });
+}
+
+void NetClientReplication::RewritePartUsers(NetObjectId id, const Slot& slot) noexcept {
+    for (usize number = 0; number < slot.parts.Size(); ++number) {
+        if (slot.parts[number].made) {
+            RewriteUsers(NetObjectReference{.object = id, .part = PartNumber(slot, number)});
+        }
+    }
 }
 
 bool NetClientReplication::MustApplyBeforeReuse(const Slot& slot) noexcept {
@@ -710,6 +720,22 @@ Result<void> NetClientReplication::ReadCreate(NetBitReader& reader, uint32 index
     }
 
     Slot& slot = *place.Value();
+    if (slot.doomed && slot.generation == generation) {
+        // 범위에서 나갔다가 바로 돌아왔다. 파괴를 잃은 때처럼 있던 객체에 전체 상태를 쓴다. 앞의
+        // RPC도 그 객체에서 돈다.
+        slot.doomed = false;
+        --doomedCount_;
+        RewritePartUsers(NetObjectId(index, generation), slot);
+        NoteStep("came back", NetObjectId(index, generation));
+    } else if (slot.doomed) {
+        // NetStarted가 한 번도 오지 않은 사이에 서버가 번호를 다시 썼다.
+        ApplyGroup(Reach::All, context);
+        if (slot.doomed) {
+            EndDoomed(index, slot);
+            TellRemovals();
+        }
+    }
+
     if (MustApplyBeforeReuse(slot)) {
         ApplyGroup(Reach::All, context);
         if (slot.detaching) {
@@ -883,7 +909,7 @@ Result<void> NetClientReplication::ReadUpdate(NetBitReader& reader, uint32 index
 
 Result<void> NetClientReplication::CloseRecord(NetBitReader& reader, uint32 index, const Slot& slot,
                                                NetRecordGuardReader& guard) noexcept {
-    if (auto read = rpcs_->Read(reader, index, slot, readServerTick_); !read) {
+    if (auto read = rpcs_->Read(reader, index, &slot, readServerTick_); !read) {
         return read;
     }
 
@@ -1207,9 +1233,43 @@ void NetClientReplication::NoteMismatch(uint32 index, Slot& slot) noexcept {
 Result<void> NetClientReplication::ReadDestroy(NetBitReader& reader, uint32 index,
                                                const NetValueContext& context) noexcept {
     const auto end = static_cast<NetRecordEnd>(reader.ReadBits(NetRecordEndBits));
+    const bool hasRpcs = reader.ReadBool();
+    const auto stream = static_cast<uint8>(hasRpcs ? reader.ReadBits(NetRpcStreamBits) : 0);
     if (reader.HasFailed() || (end != NetRecordEnd::Destroyed && end != NetRecordEnd::OutOfScope &&
                                end != NetRecordEnd::Detached)) {
         return Corrupt(reader);
+    }
+
+    if (hasRpcs && end != NetRecordEnd::Destroyed) {
+        return Corrupt(reader); // 남는 객체의 것은 버릴 까닭이 없고, 범위에서 나간 것은 옛일이다
+    }
+
+    Slot* slot = FindSlot(index);
+    if (slot != nullptr && slot->createdIn == frame_) {
+        // 이 레코드에는 generation이 없다. 서버는 파괴를 앞에 쓰므로 어느 객체의 것인지 알 수 없다.
+        return Corrupt(reader);
+    }
+
+    if (auto reserved = removals_.TryEnsureCapacity(removals_.Size() + doomedCount_ + 1);
+        !reserved) {
+        return reserved;
+    }
+
+    // 떼어 내거나 없애기로 한 객체면, 서버가 이 번호를 다시 쓴 객체의 것일 수 있다. 회차가 같으면
+    // 같은 파괴가 또 온 것이다.
+    const bool settled = slot != nullptr && (slot->detaching || slot->doomed);
+    if (hasRpcs) {
+        const bool mine = slot != nullptr && !slot->detaching &&
+                          (!slot->doomed || (slot->hasStream && slot->stream == stream));
+        if (mine) {
+            SetStream(index, *slot, stream);
+        }
+
+        if (auto read = rpcs_->Read(reader, index, mine ? slot : nullptr, readServerTick_); !read) {
+            return read;
+        }
+
+        rpcs_->Accept(index);
     }
 
     if (Slot* stale = FindStale(index); stale != nullptr) {
@@ -1219,34 +1279,38 @@ Result<void> NetClientReplication::ReadDestroy(NetBitReader& reader, uint32 inde
         return Result<void>::Success();
     }
 
-    if (auto reserved = removals_.TryEnsureCapacity(removals_.Size() + 1); !reserved) {
-        return reserved;
-    }
-
-    Slot* slot = FindSlot(index);
-    if (slot != nullptr && slot->createdIn == frame_) {
-        // 이 레코드에는 generation이 없다. 서버는 파괴를 앞에 쓰므로 어느 객체의 것인지 알 수 없다.
-        return Corrupt(reader);
-    }
-
     if (slot == nullptr) {
         // 생성이 오지 않았거나 파괴가 두 번 왔다.
         Count(context, StatReplDestroyUnknown);
         return Result<void>::Success();
     }
 
-    if (slot->detaching) {
+    if (settled) {
         // 같은 레코드가 또 왔거나, 서버가 이 번호를 다시 쓴 객체의 것인데 그 생성은 받지 못했다.
-        // 어느 쪽이든 남기기로 한 객체를 건드리지 않는다.
+        // 어느 쪽이든 이미 정한 대로 한다.
         Count(context, StatReplDestroyIgnored);
         return Result<void>::Success();
     }
 
     if (end != NetRecordEnd::Detached) {
         Count(context, StatReplDestroyed);
-        Remove(index, *slot,
-               end == NetRecordEnd::OutOfScope ? NetDestroyReason::OutOfScope
-                                               : NetDestroyReason::Destroyed);
+        const NetDestroyReason reason = end == NetRecordEnd::OutOfScope
+                                            ? NetDestroyReason::OutOfScope
+                                            : NetDestroyReason::Destroyed;
+        if (rpcs_ == nullptr || !rpcs_->HasCalls(index)) {
+            Remove(index, *slot, reason);
+            return Result<void>::Success();
+        }
+
+        // 받은 RPC가 돈 뒤에 없앤다. 아직 만들지 않았으면 만들고 시작한 뒤다. 그러지 않으면 한 번에
+        // 읽은 양에 따라 RPC가 돌기도 하고 사라지기도 한다.
+        slot->doomed = true;
+        slot->doomReason = reason;
+        ++doomedCount_;
+        Enqueue(index, *slot);
+        // 다른 객체에는 이미 없는 것이다.
+        RewritePartUsers(NetObjectId(index, slot->generation), *slot);
+        NoteStep("doomed", NetObjectId(index, slot->generation));
         return Result<void>::Success();
     }
 
@@ -1268,6 +1332,29 @@ void NetClientReplication::Remove(uint32 index, Slot& slot, NetDestroyReason rea
     }
 
     Drop(index, slot);
+}
+
+void NetClientReplication::EndDoomed(uint32 index, Slot& slot) noexcept {
+    rpcs_->Remove(index, NetRpcDrop::NotStarted);
+    Remove(index, slot, slot.doomReason);
+}
+
+void NetClientReplication::EndAllDoomed(bool last) noexcept {
+    if (doomedCount_ == 0) {
+        return;
+    }
+
+    for (usize entry = 0; entry < queue_.Size();) {
+        const uint32 index = queue_[entry];
+        Slot& slot = *FindSlot(index);
+        if (slot.doomed && (last || !rpcs_->HasCalls(index))) {
+            EndDoomed(index, slot); // queue_에서도 빠진다
+        } else {
+            ++entry;
+        }
+    }
+
+    TellRemovals();
 }
 
 // 살아 있던 객체의 상태를 버린다. 이것을 가리키던 필드는 null이 된다.
@@ -1298,7 +1385,7 @@ void NetClientReplication::Loosen(uint32 index, Slot& slot, bool keepTypes) noex
 
     const NetObjectId id(index, slot.generation);
     if (rpcs_) {
-        rpcs_->Remove(index, NetRpcDrop::NoObject);
+        rpcs_->Keep(index, slot);
     }
 
     UnwatchParts(slot);
@@ -1378,6 +1465,7 @@ void NetClientReplication::ResetSlot(uint32 index, Slot& slot) noexcept {
     }
 
     Dequeue(index, slot);
+    doomedCount_ -= slot.doomed ? 1 : 0;
     slot = Slot();
 }
 

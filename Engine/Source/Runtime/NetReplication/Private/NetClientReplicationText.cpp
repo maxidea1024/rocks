@@ -205,6 +205,11 @@ Result<void> NetClientReplication::DescribeObject(NetObjectId id,
                    "written\n");
     }
 
+    if (slot.doomed) {
+        out.Append("  the server destroyed it; it is removed once the RPCs received for it have "
+                   "run\n");
+    }
+
     if (slot.mismatched) {
         out.Append("  its state differed from the server; it waits for the whole state\n");
     } else if (slot.beyondRepair) {
@@ -250,7 +255,7 @@ bool NetClientReplication::IsAsPlaced(const Slot& slot) const noexcept {
 
 Result<void> NetClientReplication::DescribeState(StringBuilderBase& out) const noexcept {
     out.AppendFormat("client\nrevision {}, server tick {}, {} objects\nending:", lastRevision_,
-                     lastServerTick_, liveCount_);
+                     lastServerTick_, liveCount_ - doomedCount_);
     const auto slotCount = static_cast<uint32>(pages_.Size() * PageSlots);
     bool any = false;
     for (uint32 index = 1; index < slotCount; ++index) {
@@ -263,7 +268,7 @@ Result<void> NetClientReplication::DescribeState(StringBuilderBase& out) const n
     out.Append(any ? "\n" : " none\n");
     for (uint32 index = 1; index < slotCount && !out.HasFailed(); ++index) {
         const Slot* slot = FindSlot(index);
-        if (slot == nullptr || slot->detaching) {
+        if (slot == nullptr || slot->detaching || slot->doomed) {
             continue;
         }
 

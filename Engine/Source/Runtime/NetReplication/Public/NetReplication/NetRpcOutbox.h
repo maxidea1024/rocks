@@ -27,6 +27,7 @@ class NetServerReplication;
 class NetStatBlock;
 struct NetHeldRpc;
 struct NetPacketItem;
+struct NetRpcItem;
 struct NetRpcLiterals;
 struct NetRpcSchema;
 
@@ -36,6 +37,12 @@ public:
     // 등록하지 않은 object가 앞으로 등록될 수 있으면 그것이 속할 루트이고, 아니면 null이다. 이미
     // 등록한 객체의 부분이 될 것이면 그 객체의 루트다.
     virtual ObjectHandle PendingRootOf(ObjectHandle object) noexcept = 0;
+
+    // 등록하지 않은 object를 앞으로 번호로 가리킬 수 있는지다. RPC를 받지 않는 딸린 객체도
+    // 가리킬 수는 있다.
+    virtual bool WillHaveNumber(ObjectHandle object) noexcept {
+        return !PendingRootOf(object).IsNull();
+    }
 
     // Submit이 held로 답한 호출이 끝났다. result.drop이 None이면 보냈다. 여기서 RPC를 부르지
     // 않는다.
@@ -78,11 +85,14 @@ public:
     static constexpr usize MaxStreamBytes = 64 * 1024;
     // 연결 하나의 객체 하나에서 기다리는 비신뢰 RPC의 상한이다. 넘으면 오래된 것부터 버린다.
     static constexpr usize MaxUnreliable = 16;
-    // 등록을 기다리는 객체 하나에 쥐는 호출의 상한이다. 넘으면 새것을 버린다(too_early). 등록된
-    // 객체의 것이 인자만 기다리면 절반에서 풀어 등록되지 않은 인자를 null로 보낸다.
+    // 등록을 기다리는 객체 하나에 쥐는 호출의 상한이다. 넘으면 새것을 버린다(too_early). 그
+    // 가운데 비신뢰 RPC는 MaxUnreliable개까지다. 등록된 객체의 것이 인자만 기다리면 절반에서 풀어
+    // 등록되지 않은 인자를 null로 보낸다.
     static constexpr usize MaxHeldCalls = 32;
     static constexpr usize MaxHeldBytes = 16 * 1024;
-    // 인자가 등록되기를 이보다 오래 기다리지 않는다.
+    // 인자나, 등록된 객체에 더하는 부분이 등록되기를 이보다 오래 기다리지 않는다. 부분의 것은
+    // 버린다(too_early). 그 뒤에 선 같은 객체의 것이 영영 막히지 않게 한다. 뒤에 선 것이 흐름의
+    // 상한의 절반이 되어도 그렇다.
     static constexpr uint32 MaxArgumentWaitMs = 5'000;
 
     // NetServerReplication이 만든다. replication·registry·placed는 이것보다 오래 살아야 한다.
@@ -148,6 +158,12 @@ private:
     struct Target;
     enum class Receiver : uint8;
     enum class Verdict : uint8;
+    // 쥔 것을 보낼 때 무엇을 더 기다리지 않는지다.
+    enum class Release : uint8 {
+        None,
+        Arguments, // 인자가 가리키는 객체
+        All,       // 등록된 객체에 더하는 부분도
+    };
 
     // frame을 닫기 전에는 보낸 것으로 치지 않는다.
     struct Written {
@@ -172,6 +188,19 @@ private:
     void Drop(uint32 connection, uint32 index, NetRpcDrop why) noexcept;
     // 흐름은 이어지지만 기다리는 것은 보내지 않는다. 신뢰 RPC는 빈 순번이 된다.
     void Suspend(uint32 connection, uint32 index, NetRpcDrop why) noexcept;
+    // object의 등록이나 복제가 곧 끝난다. 쥔 것을 흐름에 넣는다. 등록되지 않은 인자는 null이다.
+    void ReleaseHeld(ObjectHandle object) noexcept;
+    // 객체가 없어진다. 확정되지 않은 신뢰 RPC 가운데 파괴 레코드에 들어가는 만큼만 남긴다. 등록을
+    // 풀기 앞에 부른다. 그 뒤로는 파괴가 나른다(WriteSealed). 다시 보낼 때도 같은 묶음이다.
+    void Seal(uint32 index) noexcept;
+    bool IsSealed(uint32 connection, uint32 index) const noexcept;
+    // 파괴 레코드의 hasRpcs부터 끝까지 쓴다. stream은 이 연결의 회차다.
+    void WriteSealed(uint32 connection, uint32 index, uint8 stream,
+                     NetBitWriter& writer) const noexcept;
+    // 묶음을 실은 파괴가 패킷에 남았다. 실은 것이 있으면 참이다.
+    bool CommitSealed(uint32 connection, uint32 index) noexcept;
+    // 묶음을 실은 파괴가 도착했다.
+    void ConfirmSealed(uint32 connection, uint32 index) noexcept;
     // 흐름에 남은 것이 있는지다. 가는 중인 것과 빈 순번도 센다.
     bool HasCalls(uint32 connection, uint32 index) const noexcept;
     // 실을 수 있는 만큼 싣는다. 신뢰 RPC는 maxItems개까지다. 뒤에 tailBits가 더 들어가게 남긴다.
@@ -186,13 +215,16 @@ private:
     void Track(uint32 connection, NetPacketWriter& packet, usize first) const noexcept;
     // 메시지에 실은 것을 out에 더한다. 메시지가 처리되면 OnItem으로 돌려준다.
     Result<void> TryListWritten(uint32 connection, Array<NetPacketItem>& out) const noexcept;
-    // 레코드가 빈 패킷을 다 써서 신뢰 RPC를 싣지 못했다. 이어서 두 번째면 참이다.
-    bool NoteCrowded(uint32 connection, uint32 index) noexcept;
+    // 필드가 자리를 다 써서 신뢰 RPC를 싣지 못했다. alone이면 레코드가 빈 패킷을 다 썼다. 그런 것이
+    // 이어서 두 번이거나, 다른 것과 나눠 쓴 패킷에서 이어서 여덟 번이면 참이다.
+    bool NoteCrowded(uint32 connection, uint32 index, bool alone) noexcept;
     void DropWritten(usize first) noexcept;
     // 실은 것이 패킷에 남았다.
     void CommitWritten(uint32 connection) noexcept;
     void OnItem(uint32 connection, const NetPacketItem& item, bool delivered) noexcept;
 
+    // 레코드에 싣는 항목의 머리다.
+    static NetRpcItem ItemFor(const Entry& entry, bool reliable) noexcept;
     Peer* FindPeer(uint32 connection) const noexcept;
     Stream* FindStream(uint32 connection, uint32 index) const noexcept;
     Target FindTarget(ObjectHandle object, uint32 rpc) const noexcept;
@@ -212,15 +244,15 @@ private:
 
     NetRpcSubmit Hold(const Target& target, ObjectHandle object, uint32 rpc,
                       NetRpcArguments&& values, NetRpcLiterals&& literals, uint64 nowNs) noexcept;
-    // 갈 수 있는 것을 보내고 갈 수 없게 된 것을 버린다. release면 인자를 더 기다리지 않는다.
-    void DeliverHeld(ObjectHandle root, uint64 nowNs, bool release) noexcept;
+    // 갈 수 있는 것을 보내고 갈 수 없게 된 것을 버린다.
+    void DeliverHeld(ObjectHandle root, uint64 nowNs, Release release) noexcept;
     Verdict Judge(const NetHeldRpc& call, const Target& target, uint64 nowNs,
-                  bool release) const noexcept;
+                  Release release) const noexcept;
     void EndHeld(NetRpcDrop why) noexcept;
     void ReportHeld() const noexcept;
 
-    void FailReceivers(const Target& target, const NetRpcSchema& schema,
-                       NetRpcOutboxFailure why) noexcept;
+    void FailReceivers(const Target& target, const NetRpcSchema& schema) noexcept;
+    void SealStream(Peer& peer, Stream& stream) noexcept;
     void FailMemory(Peer& peer, StringView name) noexcept;
     void Add(Peer& peer, uint32 index, const SharedPtr<const Call>& call) noexcept;
     Stream* OpenStream(Peer& peer, uint32 index) noexcept;
@@ -251,6 +283,7 @@ private:
     UniquePtr<NetRpcHold> hold_;
     Array<UniquePtr<Peer>> peers_; // 연결 번호 - 1의 자리
     Array<Written> written_;
+    uint64 nowNs_ = 0; // 마지막으로 받은 시각이다
 };
 
 } // namespace rocks::net

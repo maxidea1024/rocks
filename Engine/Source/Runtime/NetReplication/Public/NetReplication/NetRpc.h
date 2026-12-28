@@ -30,7 +30,8 @@ enum class NetRpcDrop : uint8 {
     NoOwner,           // 소유한 연결이 없는 객체의 OwnerClient다
     NoRecipient,       // 받을 연결이 하나도 없다
     NotRegistered,     // 복제하지 않는 객체다
-    TooEarly,          // 등록되기 전에 너무 많이 불렀다
+    WithLevel,         // 레벨을 내리는 동안이다. 클라이언트도 그 레벨을 내린다
+    TooEarly,          // 등록되기 전에 너무 많이 불렀거나 너무 오래 기다렸다
     OutOfScope,        // 보내기 전에 객체가 그 연결의 범위에서 나갔다
     WithObject,        // 보내기 전에 객체가 없어졌다
     ObjectTooLarge,    // 객체가 너무 커서 그 연결에 보내지 못하고 있다

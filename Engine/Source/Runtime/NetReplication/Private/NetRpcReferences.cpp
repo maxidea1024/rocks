@@ -90,7 +90,7 @@ void NetRpcLiteralReferences::WriteObject(NetBitWriter& writer,
         return;
     }
 
-    if ((reference.part & UnregisteredPart) != 0) {
+    if (IsUnregistered(reference)) {
         // 그사이 번호를 얻었다. 아니면 null이다.
         const ObjectHandle object = literals_->unregistered[reference.part & ~UnregisteredPart];
         WriteNumber(writer, NumberOf(object));
@@ -173,8 +173,21 @@ uint32 NetRpcSharedReferences::IndexBits() const noexcept {
     return replication_->IndexBits();
 }
 
+void NetRpcSharedReferences::WriteObject(NetBitWriter& writer,
+                                         const NetObjectReference& reference) noexcept {
+    if (measuring_ && IsUnregistered(reference)) {
+        WriteObjectReference(writer,
+                             NetObjectReference{.object = NetObjectId(1, 0),
+                                                .part = NetObjectReference::AddedPart + 1},
+                             IndexBits());
+        return;
+    }
+
+    NetRpcLiteralReferences::WriteObject(writer, reference);
+}
+
 bool NetRpcSharedReferences::WillHaveNumber(ObjectHandle object) const noexcept {
-    return host_ != nullptr && !host_->PendingRootOf(object).IsNull();
+    return host_ != nullptr && host_->WillHaveNumber(object);
 }
 
 void NetRpcSharedReferences::OnNumbered(const NetObjectReference& reference) noexcept {
@@ -410,7 +423,7 @@ Result<ObjectHandle> NetRpcInboxReferences::ObjectOf(const NetObjectReference& r
     using Found = Result<ObjectHandle>;
     ObjectHandle object;
     if (!reference.IsPlaced()) {
-        object = replication_->Find(reference);
+        object = FindNumbered(reference);
     } else if (directory_ != nullptr) {
         const auto found = directory_->Find(PlacedNameOf(reference));
         if (!found) {
@@ -435,6 +448,21 @@ Result<ObjectHandle> NetRpcInboxReferences::ObjectOf(const NetObjectReference& r
 
     unresolved_ = true;
     return Found::Success(ObjectHandle{});
+}
+
+ObjectHandle
+NetRpcInboxReferences::FindNumbered(const NetObjectReference& reference) const noexcept {
+    if (own_.IsNull() || reference.object != own_) {
+        return replication_->Find(reference);
+    }
+
+    for (const NetRpcOwnPart& part : ownParts_) {
+        if (part.number == reference.part) {
+            return part.object;
+        }
+    }
+
+    return ObjectHandle{};
 }
 
 NetPlacedName NetRpcInboxReferences::PlacedNameOf(const NetObjectReference& reference) noexcept {

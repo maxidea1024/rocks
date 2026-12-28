@@ -17,6 +17,9 @@ class NetStatBlock;
 // NetClientReplication이 갖고 부른다. 객체의 자리(index)마다 흐름이 하나이고 대기열은 모두 함께
 // 쓴다.
 //
+// 번호를 비워도 객체가 남으면(Keep) 돌릴 차례인 것은 그 객체에 묶여 남는다. 이미 받았다고 알린
+// 것이라 잃지 않는다.
+//
 // 레코드 하나는 두 걸음이다. Read는 다 읽고 자리를 잡아 두며 아무것도 받은 것으로 적지 않는다.
 // 레코드가 온전하면 Accept가 적는다. Accept는 실패하지 않는다.
 class NetRpcInbox {
@@ -39,9 +42,10 @@ public:
         stats_ = stats;
     }
 
-    // 레코드의 끝(rpcs)을 읽는다. 오류: OutOfMemory면 레코드를 받지 않은 것으로 하고 다시 받는다.
-    // 그 밖의 것은 상대의 잘못이다.
-    Result<void> Read(NetBitReader& reader, uint32 index, const NetClientReplication::Slot& slot,
+    // 레코드의 끝(rpcs)을 읽는다. slot이 null이면 어느 객체의 것인지 모르는 레코드다. 읽어서
+    // 버리고(no_object) 흐름을 건드리지 않는다. 오류: OutOfMemory면 레코드를 받지 않은 것으로 하고
+    // 다시 받는다. 그 밖의 것은 상대의 잘못이다.
+    Result<void> Read(NetBitReader& reader, uint32 index, const NetClientReplication::Slot* slot,
                       uint64 serverTick) noexcept;
     // 방금 읽은 것을 받는다. 레코드가 틀렸으면 부르지 않는다.
     void Accept(uint32 index) noexcept;
@@ -51,6 +55,9 @@ public:
     void Restart(uint32 index) noexcept;
     // 이 자리의 객체가 없어졌다. 남은 것을 버린다.
     void Remove(uint32 index, NetRpcDrop why) noexcept;
+    // 이 자리는 비지만 객체는 이쪽에 남는다. 돌릴 차례인 것을 객체에 묶어 둔다. slot의 상태를
+    // 버리기 앞에 부른다.
+    void Keep(uint32 index, const NetClientReplication::Slot& slot) noexcept;
     void Clear(NetRpcDrop why) noexcept;
     // 남은 것을 버리고, 그 뒤에 오는 것도 이 까닭으로 버린다. Clear로 푼다. 본문 안에서 부르면 그
     // 본문이 끝난 뒤부터다.
@@ -97,7 +104,7 @@ private:
                           const NetClientReplication::Slot& slot, uint64 serverTick,
                           Arrived& arrived) noexcept;
     // Accept가 쓸 자리를 모두 잡는다.
-    Result<void> TryReserve(uint32 index) noexcept;
+    Result<void> TryReserve(uint32 index, const NetClientReplication::Slot& slot) noexcept;
     void AcceptOne(Flow* flow, Arrived& arrived) noexcept;
     // 신뢰 RPC 하나를 흐름에 넣을 수 있는지다. 아니면 넘친 것으로 적고 알린다.
     bool HasRoom(const Flow& flow, const Call& call) noexcept;
@@ -106,6 +113,9 @@ private:
     // 끝났으면 참이다. 거짓이면 대기열에 남는다.
     bool TryRun(const Call& call, const Flow& flow, bool last) noexcept;
     Readiness Ask(const Call& call, ObjectHandle& object) const noexcept;
+    // 지금 slot의 부분을 flow에 적는다. 실패하지 않는다.
+    void NoteParts(Flow& flow, const NetClientReplication::Slot& slot) const noexcept;
+    Readiness AskHost(ObjectHandle root, ObjectHandle object) const noexcept;
     // later면 메모리가 없어 본문을 부르지 못했다.
     NetRpcDrop Invoke(const Call& call, ObjectHandle object, bool& later) noexcept;
     void Count(const NetStat& stat) noexcept;
@@ -116,12 +126,15 @@ private:
     NetRpcInboxReferences references_;
     NetStatBlock* stats_ = nullptr;
     HashMap<uint32, UniquePtr<Flow>> flows_; // 객체의 자리로 찾는다
-    Array<UniquePtr<Call>> queue_;           // 받은 순서. 흐름이 언제나 있다
-    Array<Arrived> read_;                    // Read가 채우고 Accept가 비운다
+    // 번호를 비운 객체의 흐름이다. 대기열이 비면 없앤다. 자리는 flows_에 더할 때 잡는다.
+    Array<UniquePtr<Flow>> kept_;
+    Array<UniquePtr<Call>> queue_; // 받은 순서. 흐름이 언제나 있다
+    Array<Arrived> read_;          // Read가 채우고 Accept가 비운다
     // 적을 메모리도 없던 비신뢰 RPC다.
     uint32 lost_ = 0;
     usize heldCount_ = 0;
     uint64 runs_ = 0;
+    bool known_ = false;                    // 방금 읽은 것이 이 자리의 객체의 것이다
     NetRpcDrop stopped_ = NetRpcDrop::None; // None이 아니면 받지 않는다
     bool overflowed_ = false;
     bool running_ = false;

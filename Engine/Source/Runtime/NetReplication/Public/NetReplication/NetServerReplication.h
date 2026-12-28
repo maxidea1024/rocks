@@ -670,8 +670,6 @@ private:
         bool maybeUntouched = false;
         // 저장된 그대로다. revision이 0이고 어떤 레코드도 가지 않는다.
         bool untouched = false;
-        // 이 객체의 RPC를 어느 연결에든 보내기로 했다. 저장된 그대로여도 상태를 보낸다.
-        bool called = false;
     };
 
     // 연결 하나의 객체 하나다. 객체가 없어져도 남아 회차를 이어 센다.

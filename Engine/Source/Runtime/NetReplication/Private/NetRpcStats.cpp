@@ -43,8 +43,11 @@ constinit DropStat CallDrops[] = {
          "RPC calls that no connected client should receive"),
     Drop(NetRpcDrop::NotRegistered, "net.rpc.dropped_calls.not_registered",
          "RPC calls dropped because the object is not replicated"),
+    Drop(NetRpcDrop::WithLevel, "net.rpc.dropped_calls.with_level",
+         "RPC calls dropped because the level of the object is being unloaded"),
     Drop(NetRpcDrop::TooEarly, "net.rpc.dropped_calls.too_early",
-         "RPC calls dropped because too many wait for the object to be registered"),
+         "RPC calls that waited too long, or with too many others, for the object to be "
+         "registered"),
     Drop(NetRpcDrop::UnreliableExpired, "net.rpc.dropped_calls.unreliable_expired",
          "Unreliable RPC calls that waited too long for the object to be registered"),
     Drop(NetRpcDrop::WorldEnded, "net.rpc.dropped_calls.world_ended",
@@ -89,7 +92,7 @@ constinit DropStat ReceiveDrops[] = {
     Drop(NetRpcDrop::CallerGone, "net.rpc.received_dropped.caller_gone",
          "Received RPCs dropped because their sender left"),
     Drop(NetRpcDrop::NotStarted, "net.rpc.received_dropped.not_started",
-         "Received RPCs dropped because their sender has not started"),
+         "Received RPCs dropped because their sender or object has not started"),
     Drop(NetRpcDrop::ValidationFailed, "net.rpc.received_dropped.validation_failed",
          "Received RPCs that their validation function refused"),
     Drop(NetRpcDrop::Violation, "net.rpc.received_dropped.violation",
@@ -246,6 +249,8 @@ StringView NetRpcDropName(NetRpcDrop reason) noexcept {
         return "no_recipient";
     case NetRpcDrop::NotRegistered:
         return "not_registered";
+    case NetRpcDrop::WithLevel:
+        return "with_level";
     case NetRpcDrop::TooEarly:
         return "too_early";
     case NetRpcDrop::OutOfScope:

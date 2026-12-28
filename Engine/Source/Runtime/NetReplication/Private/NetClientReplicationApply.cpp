@@ -68,6 +68,7 @@ void NetClientReplication::ApplyGroup(Reach reach, const NetValueContext& contex
     if (reach == Reach::All) {
         if (rpcs_) {
             rpcs_->Run(false);
+            EndAllDoomed(false);
         }
 
         SettleQueue(context);
@@ -747,7 +748,7 @@ void NetClientReplication::SettleQueue(const NetValueContext& context) noexcept 
         const uint32 index = queue_[entry];
         Slot& slot = *FindSlot(index);
         // 놓을 객체는 놓으며 뺀다(ReleaseSettled).
-        slot.queued = HasWork(slot) || slot.detaching;
+        slot.queued = HasWork(slot) || slot.detaching || slot.doomed;
         if (slot.queued) {
             queue_[kept++] = index;
         }
@@ -785,7 +786,7 @@ void NetClientReplication::Release(uint32 index, Slot& slot,
 
     CountApplied(context, StatReplDetached);
     if (rpcs_) {
-        rpcs_->Remove(index, NetRpcDrop::NoObject);
+        rpcs_->Keep(index, slot); // 번호를 급히 비우는 때에만 남아 있다
     }
 
     UnwatchParts(slot); // 이제 이쪽의 객체다
@@ -960,17 +961,19 @@ void NetClientReplication::Clear(const NetValueContext& given) noexcept {
             }
 
             const uint32 index = page * PageSlots + cell;
-            if (slot.level != 0 && slot.spawned && !slot.kept) {
+            if (slot.level != 0 && slot.spawned && !slot.kept && !slot.doomed) {
                 UnwatchParts(slot);
                 host_->Unbind(NetObjectId(index, slot.generation),
                               store_.Object(slot.parts[0].ref));
                 NoteStep("unbound", NetObjectId(index, slot.generation));
             } else if (slot.spawned && !slot.kept) {
+                const NetDestroyReason reason =
+                    slot.doomed ? slot.doomReason : NetDestroyReason::Reset;
                 UnwatchParts(slot);
                 host_->Destroy(NetObjectId(index, slot.generation),
-                               store_.Object(slot.parts[0].ref), NetDestroyReason::Reset);
+                               store_.Object(slot.parts[0].ref), reason);
                 NoteStep("removed", NetObjectId(index, slot.generation), WholeObject,
-                         ReasonText(NetDestroyReason::Reset));
+                         ReasonText(reason));
             }
 
             liveCount_ -= slot.kept || slot.stale ? 0 : 1;
@@ -1032,6 +1035,7 @@ void NetClientReplication::RunRpcs(const NetValueContext& given) noexcept {
     stepRevision_ = 0;
     rpcs_->SetStats(given.stats);
     rpcs_->Run(true);
+    EndAllDoomed(true);
     ReleaseSettled(WithReferences(given));
 }
 

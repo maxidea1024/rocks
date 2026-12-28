@@ -268,10 +268,12 @@ TEST(NetStateWire_ForgedRecordsAreRejected) {
     CHECK(Rejects(types, Header, create(0, one), [](NetBitWriter& bits) noexcept {
         WriteKind(bits, NetRecordKind::Destroy, 5);
         bits.WriteBits(3, NetRecordEndBits);
+        bits.WriteBool(false);
     }));
     CHECK(Rejects(types, Header, create(0, one), [](NetBitWriter& bits) noexcept {
         WriteKind(bits, NetRecordKind::Destroy, 0);
         bits.WriteBits(0, NetRecordEndBits);
+        bits.WriteBool(false);
     }));
     CHECK(Rejects(types, Header, create(0, one), [](NetBitWriter& bits) noexcept {
         bits.WriteBits(static_cast<uint8>(NetRecordKind::End), NetRecordKindBits);
@@ -284,6 +286,7 @@ TEST(NetStateWire_ForgedRecordsAreRejected) {
         const auto destroy = [end](NetBitWriter& bits) noexcept {
             WriteKind(bits, NetRecordKind::Destroy, 5);
             bits.WriteBits(static_cast<uint8>(end), NetRecordEndBits);
+            bits.WriteBool(false);
         };
         CHECK(Rejects(types, Header, create(0, one), [&](NetBitWriter& bits) noexcept {
             create(0, one)(bits);
@@ -418,6 +421,7 @@ TEST(NetStateWire_ForgedStructuresAreRejected) {
     const auto detach = [](NetBitWriter& bits) noexcept {
         WriteKind(bits, NetRecordKind::Destroy, 5);
         bits.WriteBits(static_cast<uint8>(NetRecordEnd::Detached), NetRecordEndBits);
+        bits.WriteBool(false);
     };
     CHECK(Send(client, Header, detach) == ErrorCode::None);
     CHECK((client.host.detached == 1 && client.replication.ObjectCount() == 0));

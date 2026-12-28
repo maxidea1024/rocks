@@ -48,6 +48,11 @@ inline constexpr uint32 NetStateRpcMaxArgumentBits =
     static_cast<uint32>(NetGuaranteedContentBytes * NetBitsPerByte) - NetStateRpcOverheadBits;
 static_assert(NetStateRpcMaxArgumentBits < uint32{1} << NetRpcLengthBits);
 
+// 파괴 레코드 하나에 붙는 RPC의 bit 수다. 항목의 머리도 센다. 파괴 레코드는 내용이 없는 갱신
+// 레코드보다 짧으므로 이만큼이면 빈 패킷에 언제나 들어간다.
+inline constexpr uint32 NetRecordRpcMaxItemBits = 50;
+inline constexpr uint32 NetDestroyRpcBits = NetStateRpcMaxArgumentBits + NetRecordRpcMaxItemBits;
+
 struct NetRpcItem {
     // 레코드에 붙는 것이면 비어 있다.
     NetObjectId object{};

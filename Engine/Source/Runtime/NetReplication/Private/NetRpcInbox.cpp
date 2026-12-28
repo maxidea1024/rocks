@@ -29,6 +29,7 @@ struct NetRpcInbox::Call {
     NetRpcArguments arguments;
     Array<NetPlacedName> placed;
     NetObjectReference target{};
+    Flow* flow = nullptr; // 대기열에 있는 동안 있다
     uint64 serverTick = 0;
     usize bytes = 0; // 상한에 세는 크기
     uint8 number = 0;
@@ -42,7 +43,17 @@ struct NetRpcInbox::Held {
 };
 
 struct NetRpcInbox::Flow {
-    Flow() noexcept : held(NetAllocator()) {
+    Flow() noexcept : held(NetAllocator()), parts(NetAllocator()) {
+    }
+
+    ObjectHandle FindPart(uint32 number) const noexcept {
+        for (const NetRpcOwnPart& part : parts) {
+            if (part.number == number) {
+                return part.object;
+            }
+        }
+
+        return ObjectHandle{};
     }
 
     usize FindHeld(uint16 sequence) const noexcept {
@@ -75,6 +86,10 @@ struct NetRpcInbox::Flow {
     usize bytes = 0;
     // 이 번째 Run에서는 신뢰 RPC를 더 돌리지 않는다.
     uint64 blockedRun = 0;
+    // 번호를 비운 객체의 그 번호다(Keep). 아니면 null이다.
+    NetObjectId kept{};
+    // 번호로 찾을 수 없는 객체의 부분이다. 그때까지 자리만 있다(NoteParts).
+    Array<NetRpcOwnPart> parts;
 };
 
 enum class NetRpcInbox::Readiness : uint8 {
@@ -86,7 +101,7 @@ enum class NetRpcInbox::Readiness : uint8 {
 NetRpcInbox::NetRpcInbox(NetClientReplication& owner) noexcept
     : owner_(&owner), references_(owner, *owner.references_, *owner.registry_, owner.access_,
                                   owner.placed_, owner.maxObjects_),
-      flows_(NetAllocator()), queue_(NetAllocator()), read_(NetAllocator()) {
+      flows_(NetAllocator()), kept_(NetAllocator()), queue_(NetAllocator()), read_(NetAllocator()) {
 }
 
 NetRpcInbox::~NetRpcInbox() = default;
@@ -119,10 +134,11 @@ bool NetRpcInbox::HasCalls(uint32 index) const noexcept {
 }
 
 Result<void> NetRpcInbox::Read(NetBitReader& reader, uint32 index,
-                               const NetClientReplication::Slot& slot, uint64 serverTick) noexcept {
+                               const NetClientReplication::Slot* slot, uint64 serverTick) noexcept {
     read_.Clear();
     lost_ = 0;
-    const Flow* flow = FindFlow(index);
+    known_ = slot != nullptr && !slot->stale;
+    const Flow* flow = known_ ? FindFlow(index) : nullptr;
     uint32 reliable = 0;
     uint32 unreliable = 0;
     while (reader.ReadBool()) {
@@ -137,13 +153,13 @@ Result<void> NetRpcInbox::Read(NetBitReader& reader, uint32 index,
         }
 
         Arrived arrived{.sequence = item.sequence, .reliable = item.reliable, .live = item.live};
-        arrived.received = item.reliable && !slot.stale &&
+        arrived.received = item.reliable && known_ &&
                            (flow != nullptr ? flow->Ahead(item.sequence)
                                             : NetRpcSequenceOffset(0, item.sequence)) < 0;
-        if (slot.stale && item.live) {
+        if (!known_ && item.live) {
             arrived.drop = NetRpcDrop::NoObject;
         } else if (item.live && !arrived.received) {
-            if (auto read = ReadCall(arguments, item, index, slot, serverTick, arrived); !read) {
+            if (auto read = ReadCall(arguments, item, index, *slot, serverTick, arrived); !read) {
                 if (read.Error() == ErrorCode::OutOfMemory) {
                     Count(StatRpcRetried);
                 } else {
@@ -168,7 +184,7 @@ Result<void> NetRpcInbox::Read(NetBitReader& reader, uint32 index,
         return Corrupt(reader);
     }
 
-    return read_.IsEmpty() || slot.stale ? Result<void>::Success() : TryReserve(index);
+    return read_.IsEmpty() || !known_ ? Result<void>::Success() : TryReserve(index, *slot);
 }
 
 // reader는 인자의 처음이다.
@@ -238,7 +254,8 @@ Result<void> NetRpcInbox::ReadCall(NetBitReader& reader, const NetRpcItem& item,
     return Result<void>::Success();
 }
 
-Result<void> NetRpcInbox::TryReserve(uint32 index) noexcept {
+Result<void> NetRpcInbox::TryReserve(uint32 index,
+                                     const NetClientReplication::Slot& slot) noexcept {
     const auto reserve = [&]() noexcept -> Result<void> {
         Flow* flow = FindFlow(index);
         if (flow == nullptr) {
@@ -247,10 +264,20 @@ Result<void> NetRpcInbox::TryReserve(uint32 index) noexcept {
                 return Result<void>::Failure(made.Error());
             }
 
+            // 흐름마다 하나다. 옮겨도 합은 그대로다(Keep).
+            if (auto reserved = kept_.TryEnsureCapacity(kept_.Size() + flows_.Count() + 1);
+                !reserved) {
+                return reserved;
+            }
+
             flow = made.Value().Get();
             if (auto added = flows_.Insert(index, Move(made.Value())); !added) {
                 return Result<void>::Failure(added.Error());
             }
+        }
+
+        if (auto reserved = flow->parts.TryEnsureCapacity(slot.parts.Size()); !reserved) {
+            return reserved;
         }
 
         if (auto reserved = flow->held.TryEnsureCapacity(flow->held.Size() + read_.Size());
@@ -286,7 +313,7 @@ void NetRpcInbox::Accept(uint32 index) noexcept {
         return;
     }
 
-    Flow* flow = FindFlow(index);
+    Flow* flow = known_ ? FindFlow(index) : nullptr;
     for (Arrived& arrived : read_) {
         AcceptOne(flow, arrived);
     }
@@ -394,7 +421,7 @@ bool NetRpcInbox::HasRoom(const Flow& flow, const Call& call) noexcept {
     stopped_ = NetRpcDrop::Disconnected;
     NetRpcNameCounts names;
     for (const UniquePtr<Call>& waiting : queue_) {
-        if (waiting->reliable && waiting->target.object == call.target.object) {
+        if (waiting->reliable && waiting->flow == &flow) {
             names.Add(waiting->Schema().FullName());
         }
     }
@@ -415,6 +442,7 @@ bool NetRpcInbox::HasRoom(const Flow& flow, const Call& call) noexcept {
 
 void NetRpcInbox::Enqueue(Flow& flow, UniquePtr<Call> call) noexcept {
     ++(call->reliable ? flow.reliable : flow.unreliable);
+    call->flow = &flow;
     if (!queue_.TryPushBack(Move(call))) {
         platform::Fatal("a received RPC had no reserved place in the queue");
     }
@@ -453,7 +481,7 @@ void NetRpcInbox::Remove(uint32 index, NetRpcDrop why) noexcept {
     if (flow->reliable + flow->unreliable != 0) {
         usize kept = 0;
         for (usize at = 0; at < queue_.Size(); ++at) {
-            if (queue_[at]->target.object.Index() == index) {
+            if (queue_[at]->flow == flow) {
                 CountDrop(why);
                 continue;
             }
@@ -472,6 +500,42 @@ void NetRpcInbox::Remove(uint32 index, NetRpcDrop why) noexcept {
     PublishGauges();
 }
 
+void NetRpcInbox::Keep(uint32 index, const NetClientReplication::Slot& slot) noexcept {
+    Flow* flow = FindFlow(index);
+    if (flow == nullptr || flow->reliable + flow->unreliable == 0) {
+        Remove(index, NetRpcDrop::NoObject);
+        return;
+    }
+
+    if (running_) {
+        platform::Fatal("the number of an object was freed while an RPC from the server ran");
+    }
+
+    DropHeld(*flow, NetRpcDrop::NoObject); // 앞의 것이 오지 않는다
+    flow->kept = NetObjectId(index, slot.generation);
+    NoteParts(*flow, slot);
+
+    if (!kept_.TryPushBack(Move(*flows_.Find(index)))) {
+        platform::Fatal("a stream of RPCs had no reserved place after its object was released");
+    }
+
+    (void)flows_.Erase(index);
+    PublishGauges();
+}
+
+void NetRpcInbox::NoteParts(Flow& flow, const NetClientReplication::Slot& slot) const noexcept {
+    flow.parts.Clear();
+    for (usize number = 0; number < slot.parts.Size(); ++number) {
+        // 자리는 RPC를 받을 때 잡았다. 그 뒤에 더한 부분은 모를 수 있다.
+        const auto& part = slot.parts[number];
+        if (part.made && flow.parts.Size() < flow.parts.Capacity()) {
+            (void)flow.parts.TryPushBack(
+                NetRpcOwnPart{.number = NetClientReplication::PartNumber(slot, number),
+                              .object = owner_->store_.Object(part.ref)});
+        }
+    }
+}
+
 void NetRpcInbox::Clear(NetRpcDrop why) noexcept {
     if (running_) {
         platform::Fatal("the RPCs from the server were cleared while one was running");
@@ -480,6 +544,7 @@ void NetRpcInbox::Clear(NetRpcDrop why) noexcept {
     CountRpcDrop(stats_, NetRpcStage::Receive, why, queue_.Size() + heldCount_);
     queue_.Clear();
     flows_.Clear();
+    kept_.Clear();
     read_.Clear();
     lost_ = 0;
     heldCount_ = 0;
@@ -511,7 +576,7 @@ void NetRpcInbox::Run(bool last) noexcept {
     // 도는 동안에는 받지 않으므로 늘지 않고, 흐름도 그대로다.
     for (usize at = 0; at < queue_.Size(); ++at) {
         UniquePtr<Call> call = Move(queue_[at]);
-        Flow& flow = *FindFlow(call->target.object.Index());
+        Flow& flow = *call->flow;
         if (stopped_ != NetRpcDrop::None) {
             CountDrop(stopped_); // 앞의 본문이 접속을 끝냈다
         } else if (!TryRun(*call, flow, last)) {
@@ -529,6 +594,12 @@ void NetRpcInbox::Run(bool last) noexcept {
 
     (void)queue_.TryRemoveAt(kept, queue_.Size() - kept);
     running_ = false;
+    for (usize at = kept_.Size(); at-- != 0;) {
+        if (kept_[at]->reliable + kept_[at]->unreliable == 0) {
+            (void)kept_.TryRemoveAtSwap(at);
+        }
+    }
+
     if (stopped_ != NetRpcDrop::None) {
         Stop(stopped_);
     }
@@ -573,6 +644,12 @@ bool NetRpcInbox::TryRun(const Call& call, const Flow& flow, bool last) noexcept
 }
 
 NetRpcInbox::Readiness NetRpcInbox::Ask(const Call& call, ObjectHandle& object) const noexcept {
+    if (!call.flow->kept.IsNull()) {
+        object = call.flow->FindPart(call.target.part);
+        const ObjectHandle root = call.flow->FindPart(0);
+        return object.IsNull() || root.IsNull() ? Readiness::Gone : AskHost(root, object);
+    }
+
     const auto* slot = owner_->FindSlot(call.target.object.Index());
     if (slot == nullptr || slot->generation != call.target.object.Generation() || slot->discarded) {
         return Readiness::Gone;
@@ -587,8 +664,11 @@ NetRpcInbox::Readiness NetRpcInbox::Ask(const Call& call, ObjectHandle& object) 
         return Readiness::Waiting;
     }
 
-    const ObjectHandle root = owner_->store_.Object(slot->parts[0].ref);
     object = owner_->store_.Object(part->ref);
+    return AskHost(owner_->store_.Object(slot->parts[0].ref), object);
+}
+
+NetRpcInbox::Readiness NetRpcInbox::AskHost(ObjectHandle root, ObjectHandle object) const noexcept {
     if (owner_->host_->PhaseOf(root, root) == NetObjectPhase::Ending) {
         return Readiness::Gone;
     }
@@ -621,6 +701,14 @@ NetRpcDrop NetRpcInbox::Invoke(const Call& call, ObjectHandle object, bool& late
     }
 
     references_.Begin(const_cast<Array<NetPlacedName>&>(call.placed));
+    if (!call.flow->kept.IsNull()) {
+        references_.SetOwn(call.flow->kept, call.flow->parts.View());
+    } else if (const auto* slot = owner_->FindSlot(call.target.object.Index()); slot->doomed) {
+        // 자기 자신과 자기 부분은 이 RPC가 도는 동안 아직 있다.
+        NoteParts(*call.flow, *slot);
+        references_.SetOwn(call.target.object, call.flow->parts.View());
+    }
+
     if (const auto stored = call.arguments.Store(frame, {.references = &references_}); !stored) {
         return postpone(stored.Error(), NetRpcDrop::NoObject);
     }

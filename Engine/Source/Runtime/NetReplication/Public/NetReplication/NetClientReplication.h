@@ -198,7 +198,9 @@ public:
         return levels_;
     }
 
-    // 이 번호의 루트다. 없거나 만들지 못했거나 이미 놓았으면(NetObjectHost::Detach) null이다.
+    // 이 번호의 루트다. 없거나 만들지 못했거나 이미 놓았으면(NetObjectHost::Detach) null이다. 권한
+    // 쪽이 없앤 객체는 앞서 받은 RPC가 돌기를 기다리는 동안에도 없는 것으로 답한다. 아래의 것도
+    // 같다.
     ROCKS_NETREPLICATION_API ObjectHandle Find(NetObjectId id) const noexcept;
 
     // 레벨에 놓인 객체이고 아직 받은 값이 없는지다. 권한 쪽에서 저장된 그대로이거나, 처음 상태가
@@ -494,6 +496,10 @@ private:
         bool beyondRepair = false;
         // 복제가 끝났다. 남은 값을 다 쓰면 객체를 놓는다.
         bool detaching = false;
+        // 파괴를 받았지만 그 앞의 RPC가 아직 돌지 않았다. 돌거나 NetStarted가 끝나면 없앤다
+        // (EndDoomed). 언제나 대기열에 있고, 그때까지 보통의 객체처럼 적용한다.
+        bool doomed = false;
+        NetDestroyReason doomReason = NetDestroyReason::Destroyed;
         // host에 놓았고 상태가 없다. 이 번호를 가리키는 참조를 풀 때에만 본다. 나머지는 없는
         // 객체로 다룬다(FindSlot).
         bool kept = false;
@@ -693,6 +699,10 @@ private:
     // 읽은 것을 적용하거나, 틀린 것이면 실패 상태로 간다.
     Result<void> CloseRead(Result<void> read, const NetValueContext& context) noexcept;
     void Remove(uint32 index, Slot& slot, NetDestroyReason reason) noexcept;
+    // 없앨 객체를 지금 없앤다. 돌지 못한 RPC는 버린다. host에는 TellRemovals가 넘긴다.
+    void EndDoomed(uint32 index, Slot& slot) noexcept;
+    // RPC가 남지 않은 것을 없앤다. last면 남은 것도 모두 없앤다. host에도 넘긴다.
+    void EndAllDoomed(bool last) noexcept;
     void Drop(uint32 index, Slot& slot) noexcept;
     // 레벨에 놓인 객체를 그대로 두고 번호에서 푼다. keepTypes면 오는 레코드를 읽어서 버릴 수 있게
     // 부분의 타입을 남긴다.
@@ -704,6 +714,8 @@ private:
     void Enqueue(uint32 index, Slot& slot) noexcept;
     // 이 대상을 가리키는 필드를 객체에 다시 쓰게 한다.
     void RewriteUsers(const NetObjectReference& target) noexcept;
+    // id의 만든 부분을 가리키는 필드를 모두 다시 쓴다.
+    void RewritePartUsers(NetObjectId id, const Slot& slot) noexcept;
     void NoteMismatch(uint32 index, Slot& slot) noexcept;
     void NoteBeyondRepair(uint32 index, Slot& slot) noexcept;
 
@@ -958,6 +970,7 @@ private:
     Array<NetObjectId> mismatches_;
     Array<uint8> sumScratch_;
     uint32 liveCount_ = 0;
+    usize doomedCount_ = 0; // doomed인 자리의 수다
     uint32 lastRevision_ = 0;
     // 지금 읽는 레코드의 순번이다. 메시지는 lastRevision_보다 앞설 수 있다.
     uint32 readRevision_ = 0;

@@ -14,6 +14,8 @@ struct NetRpcOutbox::Target {
     ObjectHandle root;
     // 받을 연결이 정해졌다. 아니면 쥔다.
     bool ready = false;
+    // root의 받을 연결은 정해졌다. ready가 거짓이면 이 부분만 아직 등록되지 않았다.
+    bool rooted = false;
 };
 
 } // namespace rocks::net

@@ -22,6 +22,7 @@ enum class NetRpcOutbox::Verdict : uint8 {
     Wait,
     Send,
     Unregistered, // 대상이 이제 등록될 수 없다
+    Unfinished,   // 등록된 객체에 더하는 부분이 너무 오래 끝나지 않는다
     Expired,      // 대상을 기다리는 동안 낡았다
 };
 
@@ -39,11 +40,13 @@ NetRpcSubmit NetRpcOutbox::Hold(const Target& target, ObjectHandle object, uint3
                                 uint64 nowNs) noexcept {
     const NetRpcSchema& schema = target.type->Rpcs()[rpc];
     const bool reliable = schema.Net().reliable;
-    // 보낼 수 없는 크기는 부른 자리에서 가린다. 기다리는 객체는 null로 잰다.
+    // 보낼 수 없는 크기는 부른 자리에서 가린다. 기다리는 객체는 가장 긴 번호로 잰다.
     uint8 encoded[NetGuaranteedContentBytes];
     NetBitWriter writer{Span<uint8>(encoded)};
     references_->Begin(stats_, literals);
+    references_->SetMeasuring(true);
     values.Write(writer, {.references = references_.Get()});
+    references_->SetMeasuring(false);
     if (writer.HasOverflowed() || writer.BitPosition() > NetStateRpcMaxArgumentBits) {
         return {.drop = NetRpcDrop::TooLarge};
     }
@@ -52,14 +55,21 @@ NetRpcSubmit NetRpcOutbox::Hold(const Target& target, ObjectHandle object, uint3
     const NetRpcHold::Line* line = hold_->Find(target.root);
     const usize calls = line != nullptr ? line->calls.Size() : 0;
     const usize held = line != nullptr ? line->bytes : 0;
-    // 준비된 대상의 것은 초기화가 끝나지 않은 부분의 호출 뒤에 섰을 때만 이만큼 쌓인다.
-    if (calls >= (target.ready ? MaxStreamCalls : MaxHeldCalls) ||
-        held + bytes > (target.ready ? MaxStreamBytes : MaxHeldBytes)) {
-        if (target.ready && reliable) {
-            FailReceivers(target, schema, NetRpcOutboxFailure::Overflow);
+    // 받을 연결이 정해진 객체의 줄은 아래에서 풀므로 더 쌓이지 않는다.
+    if (!target.rooted && (calls >= MaxHeldCalls || held + bytes > MaxHeldBytes)) {
+        return {.drop = NetRpcDrop::TooEarly};
+    }
+
+    if (!target.rooted && !reliable) {
+        // 신뢰 RPC의 자리를 차지하지 않는다.
+        usize unreliable = 0;
+        for (usize at = 0; at < calls; ++at) {
+            unreliable += line->calls[at]->Schema().Net().reliable ? 0 : 1;
         }
 
-        return {.drop = NetRpcDrop::TooEarly};
+        if (unreliable >= MaxUnreliable) {
+            return {.drop = NetRpcDrop::TooEarly};
+        }
     }
 
     auto made = UniquePtr<NetHeldRpc>::TryMake(NetAllocator(), Move(values), Move(literals));
@@ -74,14 +84,16 @@ NetRpcSubmit NetRpcOutbox::Hold(const Target& target, ObjectHandle object, uint3
 
     if (!made || !hold_->TryAdd(target.root, Move(made.Value()))) {
         if (target.ready && reliable) {
-            FailReceivers(target, schema, NetRpcOutboxFailure::Memory);
+            FailReceivers(target, schema);
         }
 
         return {.drop = NetRpcDrop::NoMemory};
     }
 
-    if (target.ready && (calls + 1 >= MaxHeldCalls / 2 || held + bytes >= MaxHeldBytes / 2)) {
-        DeliverHeld(target.root, nowNs, true);
+    const bool halfStream = calls + 1 >= MaxStreamCalls / 2 || held + bytes >= MaxStreamBytes / 2;
+    if (target.rooted &&
+        (halfStream || calls + 1 >= MaxHeldCalls / 2 || held + bytes >= MaxHeldBytes / 2)) {
+        DeliverHeld(target.root, nowNs, halfStream ? Release::All : Release::Arguments);
         hold_->Trim();
     }
 
@@ -90,7 +102,7 @@ NetRpcSubmit NetRpcOutbox::Hold(const Target& target, ObjectHandle object, uint3
 }
 
 NetRpcOutbox::Verdict NetRpcOutbox::Judge(const NetHeldRpc& call, const Target& target,
-                                          uint64 nowNs, bool release) const noexcept {
+                                          uint64 nowNs, Release release) const noexcept {
     if (target.drop != NetRpcDrop::None) {
         return Verdict::Unregistered;
     }
@@ -99,15 +111,29 @@ NetRpcOutbox::Verdict NetRpcOutbox::Judge(const NetHeldRpc& call, const Target& 
     const uint64 lifeNs = settings_.unreliableLifeMs * NsPerMs;
     const uint64 ageNs = nowNs - call.calledNs;
     if (!target.ready) {
+        if (reliable && target.rooted &&
+            (release == Release::All || ageNs >= MaxArgumentWaitMs * NsPerMs)) {
+            return Verdict::Unfinished;
+        }
+
         return !reliable && call.waited && ageNs >= lifeNs ? Verdict::Expired : Verdict::Wait;
     }
 
     const uint64 patienceNs = reliable ? MaxArgumentWaitMs * NsPerMs : lifeNs;
-    return !release && ageNs < patienceNs && references_->MustWait(call.literals) ? Verdict::Wait
-                                                                                  : Verdict::Send;
+    return release == Release::None && ageNs < patienceNs && references_->MustWait(call.literals)
+               ? Verdict::Wait
+               : Verdict::Send;
 }
 
-void NetRpcOutbox::DeliverHeld(ObjectHandle root, uint64 nowNs, bool release) noexcept {
+void NetRpcOutbox::ReleaseHeld(ObjectHandle object) noexcept {
+    if (hold_->Find(object) != nullptr) {
+        DeliverHeld(object, nowNs_, Release::All);
+        hold_->Trim();
+        ReportHeld();
+    }
+}
+
+void NetRpcOutbox::DeliverHeld(ObjectHandle root, uint64 nowNs, Release release) noexcept {
     bool blocked = false;
     hold_->Sift(*hold_->Find(root), [&](NetHeldRpc& call) noexcept {
         const bool reliable = call.Schema().Net().reliable;
@@ -121,7 +147,7 @@ void NetRpcOutbox::DeliverHeld(ObjectHandle root, uint64 nowNs, bool release) no
         switch (verdict) {
         case Verdict::Wait:
             blocked = blocked || reliable;
-            call.waited = call.waited || !release;
+            call.waited = call.waited || release == Release::None;
             return false;
         case Verdict::Send:
             result.drop = MissingAudience(target, call.number);
@@ -132,6 +158,9 @@ void NetRpcOutbox::DeliverHeld(ObjectHandle root, uint64 nowNs, bool release) no
             break;
         case Verdict::Unregistered:
             result.drop = NetRpcDrop::NotRegistered;
+            break;
+        case Verdict::Unfinished:
+            result.drop = NetRpcDrop::TooEarly;
             break;
         case Verdict::Expired:
             result.drop = NetRpcDrop::UnreliableExpired;

@@ -75,6 +75,11 @@ protected:
     // 상대에 없는 객체다. 센다. 타입마다 한 번 알린다.
     void NoteMissing(ObjectHandle object) noexcept;
 
+    // 담을 때 등록되지 않았던 객체를 가리키는지다.
+    static bool IsUnregistered(const NetObjectReference& reference) noexcept {
+        return reference.IsPlaced() && (reference.part & UnregisteredPart) != 0;
+    }
+
 private:
     // part에서 이 bit가 서면 NetRpcLiterals::unregistered의 자리다.
     static constexpr uint32 UnregisteredPart = 0x8000'0000;
@@ -133,6 +138,13 @@ public:
         return lostTarget_;
     }
 
+    // 켠 동안 아직 등록되지 않은 객체를 가장 긴 번호의 폭으로 쓴다. 크기를 잴 때만 쓴다.
+    void SetMeasuring(bool on) noexcept {
+        measuring_ = on;
+    }
+
+    void WriteObject(NetBitWriter& writer, const NetObjectReference& reference) noexcept override;
+
 private:
     NetObjectReference NumberOf(ObjectHandle object) const noexcept override;
     uint32 IndexBits() const noexcept override;
@@ -143,6 +155,7 @@ private:
     NetRpcOutboxHost* host_ = nullptr;
     Array<NetObjectReference>* targets_ = nullptr;
     bool lostTarget_ = false;
+    bool measuring_ = false;
 };
 
 // 클라이언트가 보낸 RPC 인자의 참조 변환이다. 보낸 연결이 아는 객체만 푼다. 풀지 못한 것이 하나라도
@@ -196,6 +209,12 @@ private:
     bool unresolved_ = false;
 };
 
+// 번호로 찾을 수 없지만 이쪽에 있는 객체의 부분 하나다. number는 NetObjectReference::part다.
+struct NetRpcOwnPart {
+    uint32 number = 0;
+    ObjectHandle object{};
+};
+
 // 서버가 보낸 RPC 인자의 참조 변환이다. 풀지 못한 것은 필드처럼 null로 두고 호출은 돈다(8.15절).
 //
 // 사용 예:
@@ -215,7 +234,15 @@ public:
     // placed는 이 호출의 상태와 함께 두는, 레벨의 객체의 이름이다.
     void Begin(Array<NetPlacedName>& placed) noexcept {
         placed_ = &placed;
+        own_ = NetObjectId{};
+        ownParts_ = {};
         unresolved_ = false;
+    }
+
+    // Begin 뒤에 부른다. object의 번호는 복제에 묻지 않고 parts에서 찾는다.
+    void SetOwn(NetObjectId object, Span<const NetRpcOwnPart> parts) noexcept {
+        own_ = object;
+        ownParts_ = parts;
     }
 
     bool HasUnresolved() const noexcept {
@@ -237,7 +264,11 @@ private:
     ObjectRegistry* registry_;
     ObjectAccessContext access_;
     NetPlacedDirectory* directory_;
+    ObjectHandle FindNumbered(const NetObjectReference& reference) const noexcept;
+
     Array<NetPlacedName>* placed_ = nullptr;
+    NetObjectId own_{};
+    Span<const NetRpcOwnPart> ownParts_{};
     uint32 maxObjects_;
     bool unresolved_ = false;
 };
