@@ -21,6 +21,7 @@
 #include "SkeletalMeshBoneQuery.h"
 #include "SkeletalMeshClothInstance.h"
 #include "SkeletalMeshClothSources.h"
+#include "SkeletalMeshGivenPose.h"
 #include "SkeletalMeshGraphPlayback.h"
 #include "SkeletalMeshInertialPose.h"
 #include "SkeletalMeshPostProcess.h"

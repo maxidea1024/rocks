@@ -167,7 +167,8 @@ bool IsBeingDestroyed(const SkeletalMeshComponent& owner) noexcept {
 // 시간을 진행하는 컴포넌트인지다(6.9절).
 bool CanPlay(const SkeletalMeshComponent& owner) noexcept {
     return owner.IsRegistered() && owner.EnablesAnimation() &&
-           owner.LeaderPoseComponent().IsNull() && !IsBeingDestroyed(owner);
+           owner.LeaderPoseComponent().IsNull() && owner.PoseSource().IsNull() &&
+           !IsBeingDestroyed(owner);
 }
 
 // 기다리던 재생을 시작하지 못한 오류의 이유다.

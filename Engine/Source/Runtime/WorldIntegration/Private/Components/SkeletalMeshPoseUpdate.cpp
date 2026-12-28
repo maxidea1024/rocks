@@ -19,6 +19,7 @@
 
 #include "SkeletalMeshAnimationCompositions.h"
 #include "SkeletalMeshBlendPlayback.h"
+#include "SkeletalMeshGivenPose.h"
 #include "SkeletalMeshGraphPlayback.h"
 #include "SkeletalMeshPostProcess.h"
 #include "SkeletalMeshPreviewBase.h"
@@ -75,9 +76,9 @@ bool SkeletalMeshComponent::UpdatePose(bool wantsPose) noexcept {
     // 애니메이션을 돌리지 않는다(외부 체계가 pose를 쓴다 — 38.9절). 단일 클립이 없어도 그래프나
     // 컴포지션을 재생했으면 평가한다. 마지막 재생이 끝나면 참조 pose로 돌아간다. 즉시 이벤트
     // 처리기가 leader pose를 걸었으면 그 pose를 덮어쓰지 않는다. 일시정지면 지금 시간으로
-    // 평가한다.
+    // 평가한다. 받은 pose는 시간과 상관없다.
     if (!CanAnimate() || !(singleNodeActive_ || animationCompositions_ || graphPlayback_ ||
-                           postProcess_ || HasPreviewPose())) {
+                           postProcess_ || givenPose_ || HasPreviewPose())) {
         posePending_ = false;
         return poseStep_.evaluatesPose;
     }

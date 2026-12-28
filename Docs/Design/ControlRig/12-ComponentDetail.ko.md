@@ -144,8 +144,9 @@ struct ControlRigLink {
 `SkeletalMeshComponent`에 다른 컴포넌트가 pose를 주는 자리를 둔다. 저장하지 않는다.
 
 ```cpp
-// 이 메시의 pose를 source가 준다. 재생하던 그래프, 클립, 컴포지션을 끝낸다. 오류: 다른 것이 주고
-// 있으면 AlreadyExists, 다른 메시를 따라 하면 Unsupported, 메시가 없으면 NotReady.
+// 이 메시의 pose를 source가 준다. 재생하던 그래프, 클립, 컴포지션을 끝낸다. 오류: 등록된 다른
+// 컴포넌트가 주고 있으면 AlreadyExists, 다른 메시를 따라 하면 Unsupported, 등록 전이거나 메시가 없으면
+// NotReady, 끝을 받은 처리기가 자리를 놓으면 StaleHandle.
 Result<void> TakePose(ObjectHandle source) noexcept;
 // 본마다의 local과 커브를 준다. 복사하므로 부른 뒤에 지워도 된다. 오류: source가 주는 쪽이 아니면
 // StaleHandle, 본의 수가 메시와 다르면 InvalidArgument, 할당 실패.
@@ -156,13 +157,13 @@ ObjectHandle PoseSource() const noexcept;
 ```
 
 - **메시가 pose를 갖는다.** 주는 쪽을 부르지 않으므로 rig가 먼저 없어져도 되고, 몇 번을 물어도 같은 답이다. 모든 본을 주므로 LOD가 바뀌어도 빈 곳이 없다.
-- **자리는 하나다.** UE는 나중에 돈 것이 이긴다.
-- **잡는 때.** 첫 온전한 실행의 9에서 잡고 바로 준다. 로드를 기다리는 동안과 첫 실행이 멈췄을 때 메시는 하던 재생을 계속한다. 기준 자세가 한 프레임 보이지 않는다.
-- **놓는 때.** 잇기를 지우거나, 돌 수 없게 되거나(12.3절), World에서 빠질 때다. 메시는 설정대로 처음부터 다시 재생한다. UE도 인스턴스를 새로 만든다.
+- **자리는 하나다.** UE는 나중에 돈 것이 이긴다. 놓지 않고 없어지거나 등록이 풀린 쪽은 자리를 막지 않는다.
+- **잡는 때.** 첫 온전한 실행의 9에서 잡고 바로 준다. 로드를 기다리는 동안과 첫 실행이 멈췄을 때 메시는 하던 재생을 계속한다. 기준 자세가 한 프레임 보이지 않는다: 잡은 뒤 다음 pose 갱신까지는 보이던 pose가 남는다.
+- **놓는 때.** 잇기를 지우거나, 돌 수 없게 되거나(12.3절), World에서 빠질 때다. 메시는 설정대로 처음부터 다시 재생한다. UE도 인스턴스를 새로 만든다. 메시가 World에서 빠질 때는 메시가 스스로 비운다. 다시 등록되면 주는 쪽이 `PoseSource()`를 보고 다시 잡는다.
 - 메시의 에셋이 바뀌면 준 pose를 버리고, 새로 줄 때까지 기준 자세다. 잡은 것은 남아서 메시가 스스로 재생을 시작하지 않는다.
-- **잡고 있는 동안.** 재생 방식과 그래프를 바꾸는 함수는 값만 적고 놓은 뒤에 쓴다. 클립과 컴포지션을 재생하라는 요청은 `Unsupported`다. 재생된 것처럼 답하지 않는다. root motion은 없다. 재생 방식의 저장 필드(`animationMode`)는 건드리지 않는다.
+- **잡고 있는 동안.** 재생 방식과 그래프를 바꾸는 함수는 값만 적고 놓은 뒤에 쓴다. 클립과 컴포지션을 재생하라는 요청은 `Unsupported`, 전이 요청은 `NotReady`다. 재생된 것처럼 답하지 않는다. 그래프 파라미터는 기억했다가 놓은 뒤에 쓴다. root motion은 없다. 재생 방식의 저장 필드(`animationMode`)는 건드리지 않는다.
 - 뒤에 다른 메시를 따라 하게 하면 따라 하는 쪽이 이기고, 그만두면 준 pose가 다시 보인다.
-- 그 뒤의 일은 그대로다: 관성 블렌드(잡을 때와 놓을 때 지운다), 후처리 그래프, 물리 섞기, 화면 밖과 예산으로 건너뛰는 프레임, morph와 커브. rig의 출력 위에 후처리 그래프를 얹을 수 있다.
+- 그 뒤의 일은 그대로다: 관성 블렌드(잡을 때와 놓을 때 지운다), 후처리 그래프, 물리 섞기, 화면 밖과 예산으로 건너뛰는 프레임, morph와 커브. rig의 출력 위에 후처리 그래프를 얹을 수 있다. 주 그래프와 같은 후처리 그래프는 보통 두 번 돌지 않게 빼지만(AnimationGraph 19.9절), 잡고 있는 동안에는 주 그래프가 돌지 않으므로 쓴다.
 
 **주는 pose.** 기준 자세에서 시작한다. 잇지 않은 본은 기준 자세의 local로 부모를 따른다. 이은 본은 component 기준의 자리가 목표와 같게, 이미 놓인 부모 기준으로 바꾼다. 가중은 그 local과 기준 자세의 local을 섞는다. 팔이 짧아지지 않는다. `World` 공간이면 메시의 지금 자리를 쓰고, 메시가 움직이면 다음 프레임에 맞는다.
 
@@ -172,11 +173,13 @@ ObjectHandle PoseSource() const noexcept;
 
 | 파일(`WorldIntegration/Private/Components`) | 함수 |
 |---|---|
-| `SkeletalMeshPoseUpdate.cpp` | `UpdatePose`, `NeedsFreshPose` |
+| `SkeletalMeshGivenPose.{h,cpp}` | 자리와 네 함수, 지금 재생하는 방식(`PlaysAsGraph`, `PlaysAsSingleNode`) |
+| `SkeletalMeshPoseUpdate.cpp` | `UpdatePose` |
 | `SkeletalMeshInertialPose.cpp` | `NeedsPoseEvaluation` |
-| `SkeletalMeshClipPlayback.cpp` | `RefreshBoneTransforms`, `ComputeAnimationPose`(그래프와 클립 옆의 셋째 갈래. `EnsureClipRequiredBones` 뒤) |
-| `SkeletalMeshSingleNode.cpp` | `RefreshMainPlayback`, `ShowRemainingPose` |
-| `SkeletalMeshBoneQuery.cpp` | `EvaluateAnimationBones`(준 pose를 복사하고 후처리) |
+| `SkeletalMeshClipPlayback.cpp` | `RefreshBoneTransforms`, `EvaluateBasePose`와 `EvaluateBaseCurves`(클립의 자리에 준 pose를 넣는다), 단일 재생의 함수들 |
+| `SkeletalMeshSingleNode.cpp` | `RefreshMainPlayback`, `ShowRemainingPose`, 등록과 해제, 메시 바꾸기 |
+| `SkeletalMeshAnimationGraph.cpp`, `SkeletalMeshPostProcess.cpp`, `SkeletalMeshAnimationCompositions.cpp` | `animationMode`를 직접 보던 곳, 컴포지션의 재생 조건 |
+| `SkeletalMeshBoneQuery.cpp` | `EvaluateAnimationBones` |
 | `SkeletalMeshRootMotion.cpp` | `IsPlayingRootMotion`과 뽑는 곳 |
 | `SkeletalMeshAnimationText.cpp` | 디버그 글에 주는 쪽을 적는다 |
 

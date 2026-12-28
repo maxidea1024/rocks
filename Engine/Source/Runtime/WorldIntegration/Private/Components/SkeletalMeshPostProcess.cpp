@@ -160,8 +160,8 @@ bool SkeletalMeshComponent::AllowsPostProcess() const noexcept {
 
     // 같은 그래프를 두 번 적용하지 않는다(UE와 같다).
     const Optional<AssetId> chosen = ChosenPostProcessGraph();
-    return !chosen || animationMode_ != rocks::AnimationMode::AnimationGraph ||
-           animationGraph_.IsNull() || !(*chosen == animationGraph_.asset);
+    return !chosen || !PlaysAsGraph() || animationGraph_.IsNull() ||
+           !(*chosen == animationGraph_.asset);
 }
 
 bool SkeletalMeshComponent::AllowsPostProcessLod() const noexcept {

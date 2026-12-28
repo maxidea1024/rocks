@@ -84,6 +84,7 @@ class SkeletalMeshAnimationCompositions;
 class SkeletalMeshAnimationText;
 class SkeletalMeshBlendPlayback;
 class SkeletalMeshClothInstance;
+class SkeletalMeshGivenPose;
 class SkeletalMeshGraphPlayback;
 class SkeletalMeshInertialPose;
 class SkeletalMeshShownPose;
@@ -1430,6 +1431,44 @@ public:
     // 않았으면 NotReady, 할당 실패. 실패하면 out은 그대로다.
     Result<void> EvaluateAnimationBones(Span<const uint16> bones, Span<Transform3f> out) noexcept;
 
+    // --- 다른 컴포넌트가 주는 pose(Docs/Design/ControlRig 12.4절 — UE UControlRigAnimInstance) ---
+    //
+    // 메시가 재생하던 것 대신 다른 컴포넌트가 계산한 pose를 쓴다. 자리는 하나고, 저장하지 않으며,
+    // World에서 빠지면 비운다. 후처리 그래프, 물리 섞기, 화면 밖과 예산으로 건너뛰는 프레임,
+    // morph는 재생할 때와 같다. 주는 동안 재생 방식과 그래프를 바꾸는 함수는 값만 적고 놓은 뒤에
+    // 쓴다. 클립과 컴포지션을 재생하라는 요청은 Unsupported다. root motion은 없다. 다른 메시를
+    // 따르는 동안에는 그 메시의 pose가 보이고, enableAnimation이 꺼졌으면 pose가 멈춰 있다.
+    //
+    // 사용 예:
+    //   if (mesh.PoseSource() != Handle()) {
+    //       if (auto taken = mesh.TakePose(Handle()); !taken) { return taken; }
+    //   }
+    //   return mesh.GivePose(Handle(), local, curves); // 메시의 다음 pose 갱신이 쓴다
+    //   ...
+    //   mesh.ReleasePose(Handle());                    // 설정한 재생을 처음부터 한다
+
+    // 이 메시의 pose를 source 컴포넌트가 준다. 재생하던 그래프, 클립, 컴포지션을 끝내고 구간
+    // 이벤트의 끝을 낸다. 보이던 pose는 다음 pose 갱신까지 남고, 그때까지 GivePose를 부르지 않으면
+    // 참조 pose가 된다. 이미 source가 주고 있으면 아무것도 하지 않는다. 오류: source가 null이거나
+    // 이 컴포넌트면 InvalidArgument, 등록되지 않았거나 메시를 로드하지 않았으면 NotReady, 등록된
+    // 다른 컴포넌트가 주고 있으면 AlreadyExists, 다른 메시의 pose를 따르면 Unsupported, 끝을 받은
+    // 처리기가 자리를 놓으면 StaleHandle, 할당 실패.
+    Result<void> TakePose(ObjectHandle source) noexcept;
+
+    // 본마다의 local과 커브를 준다. 복사하므로 부른 뒤에 지워도 된다. 메시를 바꾸면 버리므로 새
+    // 메시에 맞춰 다시 준다. 오류: source가 주는 쪽이 아니면 StaleHandle, 메시를 로드하지 않았으면
+    // NotReady, local의 길이가 메시의 본 수와 다르면 InvalidArgument, 할당 실패. 실패하면 앞서 준
+    // pose가 남는다.
+    Result<void> GivePose(ObjectHandle source, Span<const Transform3f> local,
+                          const CurveSet& curves) noexcept;
+
+    // 자리를 비우고 설정한 재생을 처음부터 시작한다. source가 주는 쪽이 아니면 아무것도 하지
+    // 않는다.
+    void ReleasePose(ObjectHandle source) noexcept;
+
+    // pose를 주는 컴포넌트다. 없으면 null이다.
+    ObjectHandle PoseSource() const noexcept;
+
 #if ROCKS_WITH_EDITOR_DATA
     // --- 편집 미리 보기의 본 옮기기(38.16절 — UE UAnimPreviewInstance) ---
     //
@@ -1993,6 +2032,8 @@ protected:
     Result<void> OnRegister() noexcept override;
     // 단일 노드를 끝내고(클립 요청·사본을 놓는다) 기반 해제를 한다.
     void OnUnregister() noexcept override;
+    // pose를 주는 컴포넌트를 새 객체로 옮긴다.
+    uint32 RemapRegenerationHandles(ActorRegenerationRemap remap, void* user) noexcept override;
     // 메시 사본이 바뀌면 binding을 다시 만들고 진행 중인 컴포지션 재생을 끝낸다.
     void OnSkinnedMeshChanged() noexcept override;
     // 끝난 컴포지션 재생을 알리고 메시를 기다리던 재생을 시작한다.
@@ -2445,6 +2486,11 @@ private:
     // 단일 재생과 그래프가 모두 없는 pose를 보인다. 남은 컴포지션과 관성 블렌드는 참조 pose 위에
     // 이어진다.
     void ShowRemainingPose() noexcept;
+    // 받은 pose가 있는지다(SkeletalMeshGivenPose.cpp).
+    bool HasGivenPose() const noexcept;
+    // 지금 재생하는 방식이다. animationMode가 그것이어도 다른 컴포넌트가 pose를 주면 거짓이다.
+    bool PlaysAsGraph() const noexcept;
+    bool PlaysAsSingleNode() const noexcept;
 
     // --- 애니메이션 그래프(SkeletalMeshAnimationGraph.cpp) ---
     Result<void> EnsureGraphPlayback() noexcept;
@@ -2555,6 +2601,12 @@ private:
     // 따르는 컴포넌트의 경로다. 오류: 할당 실패.
     Result<void> DescribeLeader(SkeletalMeshAnimationText& text, ObjectHandle leader,
                                 StringBuilderBase& out) const noexcept;
+    // pose를 주는 컴포넌트의 경로다. 오류: 할당 실패.
+    Result<void> DescribePoseSource(SkeletalMeshAnimationText& text,
+                                    StringBuilderBase& out) const noexcept;
+    // title 뒤에 component의 경로를 붙이고 제목 줄을 끝낸다. 오류: 할당 실패.
+    Result<void> DescribeOther(SkeletalMeshAnimationText& text, StringView title,
+                               ObjectHandle component, StringBuilderBase& out) const noexcept;
     // 후처리를 쓰면 제목과 켠 부분을 쓴다. 오류: DescribeAnimation과 같다.
     Result<void> DescribePostProcess(SkeletalMeshAnimationText& text,
                                      const SkeletalMeshAnimationDescription& parts) const noexcept;
@@ -3121,6 +3173,8 @@ private:
     ROCKS_NATIVE() UniquePtr<PoseUpdateRate> poseUpdateRate_;
     // 보간하는 동안 보이는 pose다. 처음 보간할 때 만든다.
     ROCKS_NATIVE() UniquePtr<SkeletalMeshShownPose> shownPose_;
+    // 다른 컴포넌트가 주는 pose다. 주는 동안에만 있다.
+    ROCKS_NATIVE() UniquePtr<SkeletalMeshGivenPose> givenPose_;
     // 다음 계산은 step과 상관없이 바로 하고 보간하지 않는다.
     ROCKS_NATIVE() bool needsFreshPose_ = false;
     // step이 건너뛴 계산이 남아 있다.

@@ -2,6 +2,7 @@
 #include <Animation/AnimationClip.h>
 #include <AnimationRuntime/ClipEvaluation.h>
 #include <AnimationRuntime/ClipPoseContext.h>
+#include <AnimationRuntime/CurveBlend.h>
 #include <AnimationRuntime/Pose.h>
 #include <AnimationRuntime/RequiredBonesInput.h>
 #include <Base/Compiler.h>
@@ -24,6 +25,7 @@
 
 #include "SkeletalMeshAnimationCompositions.h"
 #include "SkeletalMeshBlendPlayback.h"
+#include "SkeletalMeshGivenPose.h"
 #include "SkeletalMeshPostProcess.h"
 #include "SkeletalMeshPreviewBase.h"
 #include "SkeletalMeshPreviewPose.h"
@@ -70,6 +72,13 @@ bool SkeletalMeshComponent::CanUseSingleNodeApi(const char* api) const noexcept 
     if (!enableAnimation_) {
         Log::Warning(LogSkeletalMeshClipPlayback,
                      "{Api}: animation is disabled on skinned mesh {Mesh}", api,
+                     GetSkinnedAsset().asset);
+        return false;
+    }
+
+    if (givenPose_) {
+        Log::Warning(LogSkeletalMeshClipPlayback,
+                     "{Api}: another component provides the pose of skinned mesh {Mesh}", api,
                      GetSkinnedAsset().asset);
         return false;
     }
@@ -136,6 +145,10 @@ Result<void> SkeletalMeshComponent::PlayAnimation(const SoftObjectRef<AnimationA
                      "PlayAnimation: animation is disabled on skinned mesh {Mesh}",
                      GetSkinnedAsset().asset);
         return Result<void>::Success();
+    }
+
+    if (givenPose_) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
     SetAnimationMode(rocks::AnimationMode::AnimationSingleNode);
@@ -260,7 +273,7 @@ Result<void> SkeletalMeshComponent::OverrideAnimationData(const SoftObjectRef<An
 }
 
 void SkeletalMeshComponent::RefreshBoneTransforms() noexcept {
-    if ((singleNodeActive_ || IsAnimationGraphPlaying() || RunsPostProcess()) &&
+    if ((singleNodeActive_ || HasGivenPose() || IsAnimationGraphPlaying() || RunsPostProcess()) &&
         LeaderPoseComponent().IsNull()) {
         EvaluateAnimationPose();
         RefreshMorphTargets();
@@ -583,6 +596,11 @@ Result<void> SkeletalMeshComponent::EvaluateLocalPose(const SkinnedMeshShared& m
 void SkeletalMeshComponent::EvaluateBasePose(const SkinnedMeshShared& mesh,
                                              const RequiredBones& required, Span<Transform3f> local,
                                              Span<Transform3f> component) const noexcept {
+    if (HasGivenPose()) {
+        givenPose_->CopyTo(required, local);
+        return;
+    }
+
     if (!hasClipBinding_) {
         const Span<const Transform3f> reference = mesh.bones.ReferenceLocal();
         for (const uint16 bone : required.Evaluate()) {
@@ -620,7 +638,21 @@ void SkeletalMeshComponent::EvaluateBasePose(const SkinnedMeshShared& mesh,
 
 void SkeletalMeshComponent::EvaluateBaseCurves(CurveSet& curves) noexcept {
     curves.Clear();
-    if (!hasClipBinding_ || !allowAnimCurveEvaluation_) {
+    if (!allowAnimCurveEvaluation_) {
+        return;
+    }
+
+    if (HasGivenPose()) {
+        if (auto copied = OverrideCurves(curves, givenPose_->Curves()); !copied) {
+            Log::Warning(LogSkeletalMeshClipPlayback,
+                         "Curves given to skinned mesh {Mesh} could not be stored: {Error}",
+                         GetSkinnedAsset().asset, ErrorCodeName(copied.Error()));
+        }
+
+        return;
+    }
+
+    if (!hasClipBinding_) {
         return;
     }
 

@@ -137,8 +137,8 @@ Result<void> SkeletalMeshComponent::EvaluateAnimationBones(Span<const uint16> bo
         return prepared;
     }
 
-    if (forceRefPose_ ||
-        (!hasClipBinding_ && !hasCompositions && !playsGraph && !runsPostProcess)) {
+    if (forceRefPose_ || (!HasGivenPose() && !hasClipBinding_ && !hasCompositions && !playsGraph &&
+                          !runsPostProcess)) {
         for (usize index = 0; index < bones.Size(); ++index) {
             out[index] = mesh->bones.ReferenceComponent()[bones[index]];
         }

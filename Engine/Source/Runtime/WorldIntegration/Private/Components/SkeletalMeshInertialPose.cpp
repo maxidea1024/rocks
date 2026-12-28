@@ -221,8 +221,9 @@ bool SkeletalMeshComponent::IsShowingAnimationCompositions() const noexcept {
 }
 
 bool SkeletalMeshComponent::NeedsPoseEvaluation() const noexcept {
-    return hasClipBinding_ || IsAnimationGraphPlaying() || IsShowingAnimationCompositions() ||
-           (inertialPose_ && inertialPose_->IsActive()) || RunsPostProcess();
+    return HasGivenPose() || hasClipBinding_ || IsAnimationGraphPlaying() ||
+           IsShowingAnimationCompositions() || (inertialPose_ && inertialPose_->IsActive()) ||
+           RunsPostProcess();
 }
 
 } // namespace rocks

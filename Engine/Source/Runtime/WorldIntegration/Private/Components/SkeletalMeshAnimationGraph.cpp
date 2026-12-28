@@ -115,8 +115,7 @@ void SkeletalMeshComponent::DropAnimationGraph() noexcept {
 
 void SkeletalMeshComponent::ShowPoseWithoutGraph() noexcept {
     // 처리기가 또 바꿨을 수 있으므로 지금 상태를 본다.
-    if (IsRegistered() && animationMode_ == rocks::AnimationMode::AnimationGraph &&
-        animationGraph_.IsNull()) {
+    if (IsRegistered() && PlaysAsGraph() && animationGraph_.IsNull()) {
         ShowRemainingPose();
     }
 }
@@ -349,7 +348,7 @@ Result<void> SkeletalMeshComponent::RequestAnimationTransition(
         }
     }
 
-    if (animationMode_ != rocks::AnimationMode::AnimationGraph || animationGraph_.IsNull()) {
+    if (!PlaysAsGraph() || animationGraph_.IsNull()) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 

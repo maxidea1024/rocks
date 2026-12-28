@@ -32,6 +32,7 @@
 
 #include "SkeletalMeshAnimationCompositions.h"
 #include "SkeletalMeshBlendPlayback.h"
+#include "SkeletalMeshGivenPose.h"
 #include "SkeletalMeshGraphPlayback.h"
 #include "SkeletalMeshPoseTickPlan.h"
 #include "SkeletalMeshPostProcess.h"
@@ -71,7 +72,8 @@ bool SkeletalMeshComponent::CanAnimate() const noexcept {
 }
 
 bool SkeletalMeshComponent::IsPlayingRootMotion() const noexcept {
-    if (!CanAnimate() || pauseAnims_) {
+    // 받은 pose에는 움직임이 없다.
+    if (!CanAnimate() || pauseAnims_ || givenPose_) {
         return false;
     }
 
@@ -391,6 +393,10 @@ void SkeletalMeshComponent::SendAnimationEvents() noexcept {
 }
 
 Optional<Transform3f> SkeletalMeshComponent::CollectRootMotion(bool compositionsAdvanced) noexcept {
+    if (givenPose_) {
+        return {};
+    }
+
     // 처리기가 방식을 바꿨으면 모은 범위와 다를 수 있지만 다음 진행부터 맞는다.
     switch (rootMotionMode_) {
     case rocks::RootMotionMode::None:
