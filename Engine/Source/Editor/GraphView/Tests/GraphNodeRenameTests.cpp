@@ -1,13 +1,18 @@
 #include "../../../Runtime/NodeGraph/Tests/NodeGraphNameTestSupport.h"
+#include "../../../Runtime/UiFramework/Tests/TextInputTestSupport.h"
 #include "GraphNavigationTestBench.h"
 #include "GraphForwardingModel.h"
 #include "GraphViewTestLogs.h"
 
 #include <Base/InitializerList.h>
 #include <GraphView/GraphActionMenu.h>
+#include <GraphView/GraphCanvasClipboard.h>
 #include <GraphView/GraphNodeElement.h>
 #include <GraphView/GraphPalette.h>
 #include <GraphView/GraphTitleBar.h>
+#include <NodeGraphTools/GraphText.h>
+#include <Object/ObjectRegistry.h>
+#include <Object/TypeRegistry.h>
 #include <TestSupport/Test.h>
 #include <ToolElements/Controls/Breadcrumb.h>
 #include <ToolElements/Controls/InlineEditableText.h>
@@ -40,6 +45,8 @@ constexpr Vec2 EmptySpot{704, 560};
 constexpr Vec2 PastDragThreshold{40, 0};
 // 노드 왼쪽 위에서 제목 글자 밖(아래쪽 핀 영역)까지의 거리다.
 constexpr float BelowTitle = 4;
+// 복제 시험이 쓰는 객체 등록부의 이름이다.
+constexpr Guid RenameObjectContext = Id(0xC0118);
 constexpr double RenameWait = ui::InlineEditDoubleSelectDelaySeconds;
 constexpr double PartOfWait = RenameWait * 0.5;
 
@@ -141,6 +148,31 @@ struct NameBench {
         return bench.Paint();
     }
 
+    // 텍스트 입력 서비스를 붙인다. Compose 전에 부른다.
+    bool UseTextInput() noexcept {
+        auto made = SharedPtr<ui::CompletingTextInput>::TryMake(bench.env.allocator);
+        if (!made || !bench.app.SetTextInputService(made.Value())) {
+            return false;
+        }
+
+        textInput = made.Value();
+        return true;
+    }
+
+    // 열린 칸의 글을 모두 지우고 "xy"까지 친 뒤 'z'를 조합하는 중으로 둔다.
+    bool Compose(ui::EditableTextBox* box) noexcept {
+        if (box == nullptr || !Type("xy")) {
+            return false;
+        }
+
+        ui::EditableText& editor = box->Editor();
+        const char16_t composing[] = {u'z'};
+        editor.BeginComposition();
+        editor.SetText(2, 0, composing);
+        editor.UpdateCompositionRange(2, 1);
+        return editor.IsComposing() && editor.GetText() == "xy";
+    }
+
     // node의 속성에 적힌 이름이 expected인지다(Test.NameUser도 읽는다).
     bool NameIs(Guid node, StringView expected) noexcept {
         auto read = model->Read();
@@ -208,6 +240,7 @@ struct NameBench {
     CanvasBench bench;
     NameEnv names;
     SharedPtr<GraphForwardingModel> model;
+    SharedPtr<ui::CompletingTextInput> textInput;
     bool ok = false;
 };
 
@@ -394,6 +427,10 @@ TEST(GraphView_NodeRenameSecondClickIsCancelled) {
     REQUIRE(name.Up(title + PastDragThreshold));
     CHECK(stays());
     const Vec2 moved = name.TitleOf(NamedAlpha);
+    // 옮긴 자리에서도 다시 누르면 열린다(아래 확인이 제목을 누르고 있다는 대조다).
+    REQUIRE(name.Click(moved) && name.Wait(RenameWait * 2));
+    CHECK(canvas.RenamingNode() == NamedAlpha);
+    REQUIRE(name.Press(input::Key::Escape));
 
     // 누르고 있는 동안에는 열지 않는다.
     REQUIRE(name.Down(moved) && name.Wait(RenameWait * 2) && name.Up(moved));
@@ -536,15 +573,77 @@ TEST(GraphView_NodeRenameAfterPlacing) {
     CHECK(name.CanvasFocused());
 
     // 복제에서는 열지 않는다.
-    if (canvas.CanDuplicateSelection()) {
-        CHECK(canvas.DuplicateSelection() && name.IsClosed());
+    RegistryOptions registryNames;
+    registryNames.names = &name.bench.env.names;
+    TypeRegistry types(allocator);
+    ObjectRegistry objects(allocator, types, RenameObjectContext, registryNames);
+    GraphTextContext text(allocator, name.bench.env.names, objects, objects.OwnerAccess());
+    canvas.SetClipboard({.text = &text, .sourceAsset = {}, .platform = {}});
+    REQUIRE(canvas.CanDuplicateSelection());
+    CHECK(canvas.DuplicateSelection() && name.IsClosed());
+    canvas.SetClipboard({});
+}
+
+// 글자를 조합하는 중에 칸이 닫히면 그 글자도 이름에 들어간다.
+TEST(GraphView_NodeRenameKeepsTheComposedText) {
+    NameBench name;
+    REQUIRE(name.ok && name.UseTextInput());
+    GraphCanvas& canvas = name.Canvas();
+    const auto compose = [&name, &canvas](Guid node) noexcept {
+        return canvas.RenameNode(node) && name.bench.Paint() &&
+               name.Compose(canvas.NodeRenameBox());
+    };
+
+    // 캔버스를 누름이다.
+    REQUIRE(compose(NamedAlpha) && name.Click(EmptySpot));
+    CHECK(name.IsClosed() && name.NameIs(NamedAlpha, "xyz"));
+    CHECK(name.textInput->cancels == 0u);
+    REQUIRE(name.model->Undo().IsSuccess() && name.bench.Paint());
+    CHECK(name.NameIs(NamedAlpha, "Alpha") && !name.model->CanUndo());
+
+    // 다른 이름 고치기와 그래프 바꾸기다.
+    REQUIRE(compose(NamedAlpha) && canvas.RenameNode(NamedBeta));
+    CHECK(name.NameIs(NamedAlpha, "xyz"));
+    REQUIRE(name.Press(input::Key::Escape) && name.model->Undo().IsSuccess() && name.bench.Paint());
+    REQUIRE(compose(NamedAlpha) && canvas.SetGraph(NamedAlphaGraph) && name.bench.Paint());
+    CHECK(name.IsClosed() && name.NameIs(NamedAlpha, "xyz"));
+    REQUIRE(canvas.SetGraph(SampleMain) && name.model->Undo().IsSuccess() && name.bench.Paint());
+
+    // Esc는 조합하던 글자까지 버린다.
+    REQUIRE(compose(NamedBeta) && name.Press(input::Key::Escape));
+    CHECK(name.IsClosed() && name.NameIs(NamedBeta, "Beta"));
+
+    // 모델 바꾸기다.
+    REQUIRE(compose(NamedBeta) && canvas.SetModel({}));
+    CHECK(name.IsClosed() && name.NameIs(NamedBeta, "xyz"));
+}
+
+// 손대지 않은 칸은 그 사이에 다른 곳에서 바꾼 이름을 되돌리지 않는다.
+TEST(GraphView_NodeRenameLeavesAnUntouchedName) {
+    NameBench name;
+    REQUIRE(name.ok);
+    GraphCanvas& canvas = name.Canvas();
+    REQUIRE(canvas.RenameNode(NamedAlpha) && name.bench.Paint());
+    GraphCommandList list(name.bench.env.allocator);
+    {
+        auto read = name.model->Read();
+        REQUIRE(read);
+        const auto check = BuildGraphNodeRename(read.Value().View(), SampleMain, NamedAlpha,
+                                                "Gamma", name.bench.env.allocator, list);
+        REQUIRE(check && check.Value().IsValid());
     }
+
+    REQUIRE(name.bench.model->Execute(list, Invariant("Rename")).IsSuccess());
+    REQUIRE(name.bench.Paint() && canvas.RenamingNode() == NamedAlpha);
+    REQUIRE(name.Click(EmptySpot));
+    CHECK(name.IsClosed() && name.NameIs(NamedAlpha, "Gamma"));
 }
 
 // 키를 누른 채 클릭해 만들면 그 키의 글자는 이름에 들어가지 않는다.
 TEST(GraphView_NodeRenameSkipsThePlacingKey) {
     NameBench name;
     REQUIRE(name.ok);
+    REQUIRE(name.UseTextInput());
     GraphCanvas& canvas = name.Canvas();
     canvas.SetNodeKeySource(
         GraphCanvas::NodeKeySource::CreateLambda([&name](const ui::KeyChord& chord) noexcept {
@@ -557,8 +656,11 @@ TEST(GraphView_NodeRenameSkipsThePlacingKey) {
     REQUIRE(canvas.NodeRenameBox() != nullptr);
     REQUIRE(name.Type("nn"));
     CHECK(canvas.NodeRenameBox()->Editor().GetText() == "New");
+    // 누르고 있는 키가 한글로 조합되지도 않는다.
+    CHECK(!canvas.NodeRenameBox()->Editor().AllowsInputMethod());
     REQUIRE(name.Hold(input::Key::N, false) && name.Type("nn"));
     CHECK(canvas.NodeRenameBox()->Editor().GetText() == "nn");
+    CHECK(canvas.NodeRenameBox()->Editor().AllowsInputMethod());
     const Guid made = canvas.RenamingNode();
     REQUIRE(name.Press(input::Key::Enter));
     CHECK(name.NameIs(made, "nn"));

@@ -1414,6 +1414,11 @@ private:
     // 돌린다. 열려 있지 않으면 아무것도 하지 않는다.
     void CloseCommentRename(bool commit, bool returnFocus) noexcept;
     ui::KeyReply OnCommentRenameKey(const ui::KeyEvent& key) noexcept;
+    // 칸을 연 키를 아직 누르고 있는지를 적는다. 그동안 그 키의 글자를 버리고 칸의 IME를 끈다.
+    void SetRenameSwallowText(bool swallow) noexcept;
+    // 열린 칸의 글을 out에 담는다. 조합하던 글자를 먼저 확정한다. 연 뒤에 바뀌지 않았으면
+    // 거짓이다. 오류: 할당 실패.
+    Result<bool> TakeRenameText(ui::EditableTextBox& box, String& out) noexcept;
     // 이름 칸을 주석 제목 자리에 놓는다(주석이 사라졌으면 닫는다).
     Result<void> PlaceCommentRename(const ui::Geometry& geometry) noexcept;
 
@@ -1965,6 +1970,8 @@ private:
     Guid renameComment_;
     uint32 renameUser_ = 0;
     float renameFontSize_ = 1.0f;
+    // 칸을 열 때의 글이다. 그대로면 넣지 않는다.
+    String renameText_;
     // 칸을 연 키의 글자가 아직 올 수 있는지다(ReadGraphRenameKey가 버린다).
     bool renameSwallowText_ = false;
     // 노드 이름 칸이다. 주석의 칸과 함께 열리지 않으므로 사용자·글자 크기·위 표지를 함께 쓴다.

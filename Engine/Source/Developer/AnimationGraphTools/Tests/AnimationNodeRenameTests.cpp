@@ -162,6 +162,40 @@ TEST(AnimationNodeRename_NamesThatCanBeEdited) {
         REQUIRE(read);
         CHECK(read.Value() == expected.canEdit && name.View() == expected.name);
     }
+
+    // 읽을 수 없는 속성은 고쳐 쓸 수 없다.
+    nodegraph::GraphNode broken(env.Memory());
+    broken.type = env.N(AnimationStateNodeKey);
+    REQUIRE(broken.properties.bytes.TryPushBack(uint8{0xff}));
+    String name(env.Memory());
+    auto read = nodegraph::ReadGraphNodeName(view, broken, env.Memory(), name);
+    REQUIRE(read);
+    CHECK(!read.Value() && name.IsEmpty());
+}
+
+// 새 상태의 이름은 상태, 분기점, 별칭이 이미 쓰는 이름을 피한다.
+TEST(AnimationNodeRename_NewStateAvoidsAliasNames) {
+    ToolsEnv env;
+    REQUIRE(env.ready);
+    RenameScene scene(env);
+    const Guid machine = scene.document.machine.graph;
+    const Guid first = scene.document.AddTo(
+        machine, AnimationStateNodeKey, NewProperties(scene.document, AnimationStateNodeKey, true));
+    String taken(env.Memory());
+    {
+        const nodegraph::GraphReadView view(scene.document.document, env.documentNodes.Registry());
+        auto read =
+            nodegraph::ReadGraphNodeName(view, scene.document.Node(first), env.Memory(), taken);
+        REQUIRE(read && read.Value() && !taken.IsEmpty());
+    }
+
+    // 같은 이름을 별칭만 쓰게 하고 다시 만든다.
+    const TextField elsewhere[] = {{"name", "Elsewhere"}};
+    scene.document.Node(first).properties.bytes = WithText(env, AnimationStateNodeKey, elsewhere);
+    (void)scene.Named(machine, AnimationStateAliasNodeKey, taken.View());
+    const Guid second = scene.document.AddTo(
+        machine, AnimationStateNodeKey, NewProperties(scene.document, AnimationStateNodeKey, true));
+    CHECK(!scene.TextIs(second, "name", taken.View()) && !scene.TextIs(second, "name", ""));
 }
 
 TEST(AnimationNodeRename_Rules) {

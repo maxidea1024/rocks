@@ -167,7 +167,6 @@ bool GraphCanvas::RenameNode(Guid node, uint32 user) noexcept {
     }
 
     CloseRename(true, false);
-    renameSwallowText_ = false;
     String name(allocator_);
     const auto named = ReadNodeName(node, name);
     if (named && !named.Value()) {
@@ -191,6 +190,10 @@ bool GraphCanvas::RenameNode(Guid node, uint32 user) noexcept {
     }
 
     if (opened) {
+        opened = renameText_.TryAssign(name.View());
+    }
+
+    if (opened) {
         opened = nodeRenameBox_->Editor().SetText(name.View());
         // 칸을 다시 쓰므로 다른 노드에서 고친 기록이 남지 않게 한다.
         nodeRenameBox_->Editor().ClearHistory();
@@ -199,6 +202,7 @@ bool GraphCanvas::RenameNode(Guid node, uint32 user) noexcept {
     if (opened) {
         renameNode_ = node;
         renameUser_ = user;
+        SetRenameSwallowText(false);
         nodeRenameBox_->SetVisibility(ui::Visibility::Visible);
         InvalidateLayout();
         opened = app->SetFocus(user, nodeRenameBox_->Editor(), ui::FocusCause::Direct);
@@ -263,6 +267,9 @@ void GraphCanvas::CloseNodeRename(bool commit, bool returnFocus) noexcept {
     // 초점 이동과 실행이 이 함수를 다시 부르므로 먼저 닫는다.
     const Guid node = renameNode_;
     renameNode_ = Guid{};
+    String text(allocator_);
+    const Result<bool> taken =
+        commit ? TakeRenameText(*nodeRenameBox_, text) : Result<bool>::Success(false);
     nodeRenameBox_->SetVisibility(ui::Visibility::Collapsed);
     if (auto cleared = nodeRenameBox_->SetError(Text{}); !cleared) {
         Log::Warning(LogGraphView, "A graph canvas could not clear a node name issue ({Error})",
@@ -270,20 +277,17 @@ void GraphCanvas::CloseNodeRename(bool commit, bool returnFocus) noexcept {
     }
 
     InvalidateLayout();
-    String text(allocator_);
-    const Result<void> copied =
-        commit ? text.TryAssign(nodeRenameBox_->Editor().GetText()) : Result<void>::Success();
     if (returnFocus) {
         (void)ReturnPinValueFocus(renameUser_);
     }
 
-    if (!commit) {
+    if (taken && !taken.Value()) {
         return;
     }
 
     nodegraph::GraphCommandList list(allocator_);
-    const auto check = copied ? BuildNodeRename(node, text.View(), list)
-                              : Result<nodegraph::NodeNameCheck>::Failure(copied.Error());
+    const auto check = taken ? BuildNodeRename(node, text.View(), list)
+                             : Result<nodegraph::NodeNameCheck>::Failure(taken.Error());
     if (!check) {
         Log::Warning(LogGraphView,
                      "A graph canvas could not build the new name of node {Node} ({Error})", node,
@@ -307,7 +311,10 @@ void GraphCanvas::CloseNodeRename(bool commit, bool returnFocus) noexcept {
 }
 
 ui::KeyReply GraphCanvas::OnNodeRenameKey(const ui::KeyEvent& key) noexcept {
-    switch (ReadGraphRenameKey(key, /*multiline*/ false, renameSwallowText_)) {
+    bool swallow = renameSwallowText_;
+    const GraphRenameKey read = ReadGraphRenameKey(key, /*multiline*/ false, swallow);
+    SetRenameSwallowText(swallow);
+    switch (read) {
     case GraphRenameKey::PassOn:
         return ui::KeyReply::Unhandled();
     case GraphRenameKey::Swallow:

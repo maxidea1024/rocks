@@ -125,7 +125,7 @@ bool GraphCanvas::PlaceNodeByClick(Vec2 local, uint32 user) noexcept {
     }
 
     // 만들며 이름 칸이 열렸으면 누르고 있는 키의 글자는 이름이 아니다.
-    renameSwallowText_ = CommentRenameBox() != nullptr || NodeRenameBox() != nullptr;
+    SetRenameSwallowText(CommentRenameBox() != nullptr || NodeRenameBox() != nullptr);
     return true;
 }
 

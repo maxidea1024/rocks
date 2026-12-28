@@ -4,6 +4,7 @@
 #include "GraphRenameBox.h"
 #include "GraphViewLog.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <GraphView/GraphCanvas.h>
@@ -148,7 +149,9 @@ bool GraphCanvas::RenameSelectedComment() noexcept {
 }
 
 void GraphCanvas::CreateCommentFromKey() noexcept {
-    renameSwallowText_ = CreateComment() && !(renameComment_ == Guid{});
+    if (CreateComment()) {
+        SetRenameSwallowText(CommentRenameBox() != nullptr);
+    }
 }
 
 ui::EditableTextBox* GraphCanvas::CommentRenameBox() const noexcept {
@@ -197,7 +200,6 @@ bool GraphCanvas::RenameComment(Guid comment, uint32 user) noexcept {
     }
 
     CloseRename(true, false);
-    renameSwallowText_ = false;
     nodegraph::CommentBox current(allocator_);
     Result<void> opened = CopyComment(comment, current);
     ui::Application* app = ui::Application::Find(*this);
@@ -215,6 +217,10 @@ bool GraphCanvas::RenameComment(Guid comment, uint32 user) noexcept {
     }
 
     if (opened) {
+        opened = renameText_.TryAssign(current.text.View());
+    }
+
+    if (opened) {
         opened = renameBox_->Editor().SetText(current.text.View());
         // 칸을 다시 쓰므로 다른 주석에서 고친 기록이 남지 않게 한다.
         renameBox_->Editor().ClearHistory();
@@ -223,6 +229,7 @@ bool GraphCanvas::RenameComment(Guid comment, uint32 user) noexcept {
     if (opened) {
         renameComment_ = comment;
         renameUser_ = user;
+        SetRenameSwallowText(false);
         renameBox_->SetVisibility(ui::Visibility::Visible);
         InvalidateLayout();
         opened = app->SetFocus(user, renameBox_->Editor(), ui::FocusCause::Direct);
@@ -246,20 +253,21 @@ void GraphCanvas::CloseCommentRename(bool commit, bool returnFocus) noexcept {
     // 초점 이동과 실행이 이 함수를 다시 부르므로 먼저 닫는다.
     const Guid comment = renameComment_;
     renameComment_ = Guid{};
+    String text(allocator_);
+    const Result<bool> taken =
+        commit ? TakeRenameText(*renameBox_, text) : Result<bool>::Success(false);
     renameBox_->SetVisibility(ui::Visibility::Collapsed);
     InvalidateLayout();
-    String text(allocator_);
-    Result<void> renamed =
-        commit ? text.TryAssign(renameBox_->Editor().GetText()) : Result<void>::Success();
     if (returnFocus) {
         (void)ReturnPinValueFocus(renameUser_);
     }
 
-    if (!commit) {
+    if (taken && !taken.Value()) {
         return;
     }
 
     nodegraph::CommentBox next(allocator_);
+    Result<void> renamed = taken ? Result<void>::Success() : Result<void>::Failure(taken.Error());
     if (renamed) {
         renamed = CopyComment(comment, next);
     }
@@ -295,8 +303,31 @@ void GraphCanvas::CloseCommentRename(bool commit, bool returnFocus) noexcept {
     }
 }
 
+void GraphCanvas::SetRenameSwallowText(bool swallow) noexcept {
+    renameSwallowText_ = swallow;
+    for (ui::EditableTextBox* box : {renameBox_.Get(), nodeRenameBox_.Get()}) {
+        if (box != nullptr) {
+            box->Editor().SetInputMethodAllowed(!swallow);
+        }
+    }
+}
+
+Result<bool> GraphCanvas::TakeRenameText(ui::EditableTextBox& box, String& out) noexcept {
+    // 캔버스를 누르면 초점이 옮겨지기 전에 여기로 온다. 확정하지 않으면 만들던 글자가 사라진다.
+    box.Editor().CommitComposition();
+    if (box.Editor().GetText() == renameText_.View()) {
+        return Result<bool>::Success(false);
+    }
+
+    auto copied = out.TryAssign(box.Editor().GetText());
+    return copied ? Result<bool>::Success(true) : Result<bool>::Failure(copied.Error());
+}
+
 ui::KeyReply GraphCanvas::OnCommentRenameKey(const ui::KeyEvent& key) noexcept {
-    switch (ReadGraphRenameKey(key, /*multiline*/ true, renameSwallowText_)) {
+    bool swallow = renameSwallowText_;
+    const GraphRenameKey read = ReadGraphRenameKey(key, /*multiline*/ true, swallow);
+    SetRenameSwallowText(swallow);
+    switch (read) {
     case GraphRenameKey::PassOn:
         return ui::KeyReply::Unhandled();
     case GraphRenameKey::Swallow:

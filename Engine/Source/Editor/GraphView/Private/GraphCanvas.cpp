@@ -113,11 +113,11 @@ GraphCanvas::GraphCanvas(Allocator& allocator, SharedPtr<ui::TextShaper> shaper)
       staleLookNodes_(allocator), fadedItems_(allocator), unusedNodes_(allocator),
       states_(allocator), gridLines_(allocator), selection_(allocator), preview_(allocator),
       commentSelection_(allocator), commentPreview_(allocator), shownSelection_(allocator),
-      dragNodes_(allocator), dragComments_(allocator), connectPins_(allocator),
-      connectChecks_(allocator), connectMessages_(allocator), connectTexts_(allocator),
-      connectDimmed_(allocator), connectMoveNodes_(allocator), menuPins_(allocator),
-      menuEntries_(allocator), contextLinks_(allocator), contextLinkNodes_(allocator),
-      contextBreakLabels_(allocator), contextJumpLabels_(allocator),
+      dragNodes_(allocator), dragComments_(allocator), renameText_(allocator),
+      connectPins_(allocator), connectChecks_(allocator), connectMessages_(allocator),
+      connectTexts_(allocator), connectDimmed_(allocator), connectMoveNodes_(allocator),
+      menuPins_(allocator), menuEntries_(allocator), contextLinks_(allocator),
+      contextLinkNodes_(allocator), contextBreakLabels_(allocator), contextJumpLabels_(allocator),
       contextStraightenLabels_(allocator), selectionScratch_(allocator),
       platform_(GraphViewClipboard()), loggedPinValues_(allocator) {
     SetClipToBounds(true);

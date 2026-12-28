@@ -26,12 +26,16 @@ constexpr StringView SlotNameField = "slot";
 constexpr StringView AllowSelfField = "allowSelf";
 constexpr StringView AliasStatesField = "states";
 
-// 상태와 분기점은 이름을 함께 쓴다.
+constexpr bool IsAnimationState(AnimationNodeKind kind) noexcept {
+    return kind == AnimationNodeKind::State || kind == AnimationNodeKind::StateJunction;
+}
+
+// 이름이 겹치면 안 되는 종류인지다. 상태, 분기점, 별칭은 이름을 함께 쓴다.
 constexpr bool SharesAnimationName(AnimationNodeKind left, AnimationNodeKind right) noexcept {
-    const auto isState = [](AnimationNodeKind kind) noexcept {
-        return kind == AnimationNodeKind::State || kind == AnimationNodeKind::StateJunction;
+    const auto isMachinePart = [](AnimationNodeKind kind) noexcept {
+        return IsAnimationState(kind) || kind == AnimationNodeKind::StateAlias;
     };
-    return left == right || (isState(left) && isState(right));
+    return left == right || (isMachinePart(left) && isMachinePart(right));
 }
 
 // 새 노드의 이름이다. 겹치면 뒤에 번호가 붙는다. 비어 있으면 이름을 주지 않는다.
@@ -101,7 +105,7 @@ bool HasAnimationState(const nodegraph::GraphReadView& view, const AnimationGrap
     for (const nodegraph::Graph& graph : view.Document().graphs) {
         if (const nodegraph::GraphNode* node = view.FindNode(graph, id)) {
             const AnimationNodeType* type = catalog.Find(node->type);
-            return type != nullptr && SharesAnimationName(type->kind, AnimationNodeKind::State);
+            return type != nullptr && IsAnimationState(type->kind);
         }
     }
 

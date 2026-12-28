@@ -293,8 +293,9 @@ Result<bool> AnimationGraphSchema::ReadNodeName(const nodegraph::GraphReadView& 
 
     auto read = ReadAnimationNodeName(node, *type, allocator);
     if (!read) {
+        // 읽을 수 없는 속성은 고쳐 쓸 수도 없다. 컴파일이 진단한다.
         return read.Error() == ErrorCode::OutOfMemory ? Result<bool>::Failure(read.Error())
-                                                      : Result<bool>::Success(true);
+                                                      : Result<bool>::Success(false);
     }
 
     auto copied = out.TryAssign(read.Value());
