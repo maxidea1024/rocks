@@ -1,5 +1,6 @@
 #include "ExchangeTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <ContentHashing/ContentHasher.h>
@@ -434,6 +435,36 @@ TEST(UnrealExchange_PlanSkeletalMeshLodSettings) {
         CHECK(diagnostics.Count(AssetDiagnosticCode::MissingUnrealDependency) == 1 &&
               HasDiagnostic(diagnostics, AssetDiagnosticCode::MissingUnrealDependency,
                             ExchangeIssue::MissingTarget, 3));
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 머티리얼은 물리 재질 마스크 뒤에 온다(19.7절). 없는 마스크는 경고 뒤 비운다.
+TEST(UnrealExchange_PlanPhysicalMaterialMask) {
+    SystemAllocator allocator;
+    {
+        const SyntheticDependency onMask[] = {{"/Game/A/Mask.Mask", "PhysicalMaterialMask"}};
+        const SyntheticDependency onGone[] = {{"/Game/Ext/Gone.Gone", "PhysicalMaterialMask"}};
+        const SyntheticAsset assets[] = {
+            {"/Game/A/M.M", "Material", Span<const SyntheticDependency>(onMask)},
+            {"/Game/A/Mask.Mask", "PhysicalMaterialMask", {}},
+            {"/Game/A/N.N", "Material", Span<const SyntheticDependency>(onGone)},
+        };
+        ExchangeBundle bundle(allocator);
+        ExchangeImportPlan plan(allocator);
+        ExchangeDiagnostics diagnostics(allocator);
+        REQUIRE(PlanSynthetic(allocator, Span<const SyntheticAsset>(assets), {}, bundle, plan,
+                              diagnostics));
+        CHECK(UnitOfAsset(plan, 1).depth == 0 && UnitOfAsset(plan, 0).depth == 1);
+        for (const uint32 index : {0u, 1u, 2u}) {
+            CHECK(UnitOfAsset(plan, index).state == ExchangeUnitState::Ready);
+        }
+
+        CHECK(diagnostics.Count(ExchangeSeverity::Error) == 0 &&
+              diagnostics.Count(AssetDiagnosticCode::MissingUnrealDependency) == 1 &&
+              HasDiagnostic(diagnostics, AssetDiagnosticCode::MissingUnrealDependency,
+                            ExchangeIssue::MissingTarget, 2));
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);

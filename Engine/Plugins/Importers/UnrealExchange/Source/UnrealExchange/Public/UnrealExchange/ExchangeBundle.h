@@ -57,6 +57,7 @@ enum class ExchangeClass : uint8 {
     AimOffsetBlendSpace,
     AimOffsetBlendSpace1D,
     SkeletalMeshLodSettings, // 27장(UE 이름은 SkeletalMeshLODSettings)
+    PhysicalMaterialMask,    // 19.4절(개정 95)
     Unsupported
 };
 
@@ -76,7 +77,8 @@ ROCKS_UNREALEXCHANGE_API bool IsExchangeMaterialFamily(ExchangeClass type) noexc
 // 묶음·기존 에셋에 없는 Hard 대상을 엔진 기본값으로 비워 둘 수 있는 클래스(텍스처 5종·머티리얼
 // 계열 — Material·MaterialInstanceConstant·MaterialFunction·MaterialFunctionInstance·
 // MaterialParameterCollection, 물리 재질 — 19.1절 5번, CurveFloat — 21.3절, 지형 grass 종류 —
-// 24.3절, LOD 설정 에셋 — 27.2절)면 참이다(9.3절·10.5절 8번 — 그 밖의 대상은 MissingDependency).
+// 24.3절, LOD 설정 에셋 — 27.2절, 물리 재질 마스크 — 19.6절)면 참이다(9.3절·10.5절 8번 — 그 밖의
+// 대상은 MissingDependency).
 ROCKS_UNREALEXCHANGE_API bool IsExchangeReplaceableTarget(ExchangeClass type) noexcept;
 
 // owner의 Hard 의존 target이 없을 때 그 참조를 비우고 임포트를 계속할 수 있으면 참이다. 대상이

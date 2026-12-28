@@ -11,6 +11,7 @@ class UBlendSpace;
 class UBlendSpace1D;
 class UClothingAssetBase;
 class UCurveFloat;
+class UPhysicalMaterialMask;
 class UPhysicsAsset;
 class USkeletalMesh;
 class USkeleton;
@@ -81,6 +82,15 @@ public:
 	// 물리 에셋의 body 둘 사이 충돌을 끈다(물리 에셋 편집기의 "Disable Collision"). 번호가 body가 아니거나 같으면 실패다.
 	UFUNCTION(BlueprintCallable, Category = "Rocks Export|Golden")
 	static bool DisablePhysicsCollision(UPhysicsAsset* Asset, int32 First, int32 Second);
+
+	// 물리 재질 마스크를 Folder/Name에 만들고 여덟 색 그림을 넣는다(UnrealExchange 19.7절). 그림을 넣는 함수가 C++
+	// 전용이라 둔다. 저장은 부르는 쪽이 한다.
+	UFUNCTION(BlueprintCallable, Category = "Rocks Export|Golden")
+	static UPhysicalMaterialMask* CreateMaterialMask(const FString& Folder, const FString& Name);
+
+	// 빈 마스크를 위 내용으로 채운다: UV 채널 1, X는 Clamp, Y는 Mirror, 폭 8·높이 2의 BGRA8 그림이다. 윗줄은 빨강, 초록,
+	// 파랑, 청록, 자홍, 노랑, 흰색, 검정이고 아랫줄은 그 역순이다. UE의 색 번호 만들기는 폭이 8의 배수인 그림만 받는다.
+	static void FillMaterialMask(UPhysicalMaterialMask& Mask);
 
 	// 재생 비교용 Blend Space 셋을 Folder 아래에 만들고, 고정 60 Hz로 진행한 재생 위치와 표본 가중을 로그로 남긴다
 	// (UnrealExchange 23.7절). 길이가 다른 클립 셋(걷기, 뛰기, 달리기 순서)의 스켈레톤이 같아야 한다. 저장은 부르는 쪽이 한다.

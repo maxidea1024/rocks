@@ -86,6 +86,8 @@ struct StaticMeshImportSpec {
     const BodyCollisionDefaults* defaultCollision = nullptr;
     int32 lodForCollision = 0;
     bool doubleSidedGeometry = false;
+    // 복합 충돌과 함께 UV를 저장할지다(StaticMesh::supportPhysicalMaterialMasks).
+    bool supportPhysicalMaterialMasks = false;
     AssetId complexCollisionMesh{};
     AssetId distanceFieldReplacementMesh{};
     bool generateMeshDistanceField = false;

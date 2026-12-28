@@ -54,8 +54,13 @@ namespace RocksExportSelfTest
 	void RunBlendSpaceExtraction(TArray<FString>& Errors);
 
 	// 물리 재질 추출(19.1절): 엔진 기본 물리 재질을 내보내 클래스·1:1 설정 키·SurfaceType 이름·빈 data, 추출 전후 덤프가
-	// 같은지, UPhysicalMaterial 범위 안·UPhysicalMaterialMask 범위 밖 분류를 본다.
+	// 같은지, UPhysicalMaterial 범위 안 분류를 본다.
 	void RunPhysicalMaterialExtraction(TArray<FString>& Errors);
+
+	// 물리 재질 마스크 추출(19.4절): 임시 마스크에 여덟 색 그림을 넣어 추출하고 설정 값, 그림의 형식·크기·픽셀 blob,
+	// MaskTexture가 덤프와 참조에 없음, 두 번 추출한 bytes가 같은지, 추출 전후 덤프가 같은지, 그림이 없는 마스크의 null,
+	// 원본이 없는 그림의 진단, 범위 안 분류를 본다.
+	void RunPhysicalMaterialMaskExtraction(TArray<FString>& Errors);
 
 	// 물리 에셋 추출(22.1절): 튜토리얼 물리 에셋의 임시 사본에 충돌 끔 쌍·constraint 프로필·편집 중인 프로필 값을 넣어
 	// 추출하고, body·constraint 수와 이름, 번호 순 쌍, 프로필 정본(DefaultProfile), 뺀 ProfileInstance, 쓸 수 없는 쌍의

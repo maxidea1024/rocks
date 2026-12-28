@@ -13,6 +13,8 @@
 #   UnrealEditor-Cmd <Project>.uproject -run=pythonscript -script="make_golden_content.py lods <path to SK_Column.gltf>"
 # The terrain grass golden bundle (section 23.1) is made by one more step:
 #   UnrealEditor-Cmd <Project>.uproject -run=pythonscript -script="make_golden_content.py grass"
+# The physical material mask golden bundle (section 19.7) has its own step:
+#   UnrealEditor-Cmd <Project>.uproject -run=pythonscript -script="make_golden_content.py mask"
 # The glTF comes from make_column_gltf.py. The content step deletes /Game/RxGolden first, so the result does not depend
 # on earlier runs (expression and import GUIDs are new each time; the golden test does not compare them).
 #
@@ -65,6 +67,14 @@
 # - GT_Golden: grass type with two varieties. The first has a non-default value in every field Rocks maps, different per
 #   platform and per quality level densities and distances, and an empty first material override. The second has the
 #   default values and the mesh.
+#
+# Mask step (/Game/RxGoldenMask):
+# - PMM_Golden: physical material mask with the eight mask colors, made by URocksExportGoldenLibrary (the function that
+#   sets the picture is C++ only).
+# - PM_Red, PM_Blue: physical materials that differ only in friction.
+# - M_Masked: uses PMM_Golden with PM_Red for red and PM_Blue for blue. MI_Masked: its child without a mask of its own.
+#   MI_MaskedOwn: its child with PMM_Golden and only PM_Blue, for white.
+# - SM_Masked: copy of the engine cube that supports physical material masks and uses M_Masked.
 import sys
 
 import unreal
@@ -373,6 +383,65 @@ def make_grass_type():
     log("grass type %s" % grass.get_path_name())
 
 
+MASK_ROOT = "/Game/RxGoldenMask"
+# UE EPhysicalMaterialMaskColor.
+MASK_RED = 0
+MASK_BLUE = 2
+MASK_WHITE = 6
+
+
+def set_mask_materials(material, **slots):
+    # PhysicalMaterialMap is a static array: Python gives a fixed array that is written back as a whole.
+    materials_by_color = material.get_editor_property("physical_material_map")
+    for index, physical in slots.values():
+        materials_by_color[index] = physical
+
+    material.set_editor_property("physical_material_map", materials_by_color)
+    written = material.get_editor_property("physical_material_map")
+    for index, physical in slots.values():
+        if written[index] != physical:
+            raise RuntimeError("cannot set the mask color %d of %s" % (index, material.get_path_name()))
+
+
+def make_masked_assets():
+    mask = unreal.RocksExportGoldenLibrary.create_material_mask(MASK_ROOT, "PMM_Golden")
+    if mask is None:
+        raise RuntimeError("cannot create the physical material mask")
+
+    save(mask.get_path_name())
+    physicals = {}
+    for name, friction in (("PM_Red", 0.25), ("PM_Blue", 0.75)):
+        physical = tools.create_asset(name, MASK_ROOT, unreal.PhysicalMaterial, unreal.PhysicalMaterialFactoryNew())
+        physical.set_editor_property("friction", friction)
+        save(physical.get_path_name())
+        physicals[name] = physical
+
+    material = tools.create_asset("M_Masked", MASK_ROOT, unreal.Material, unreal.MaterialFactoryNew())
+    material.set_editor_property("phys_material_mask", mask)
+    set_mask_materials(material, red=(MASK_RED, physicals["PM_Red"]), blue=(MASK_BLUE, physicals["PM_Blue"]))
+    materials.recompile_material(material)
+    save(material.get_path_name())
+
+    for name in ("MI_Masked", "MI_MaskedOwn"):
+        instance = tools.create_asset(name, MASK_ROOT, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
+        materials.set_material_instance_parent(instance, material)
+        if name == "MI_MaskedOwn":
+            instance.set_editor_property("phys_material_mask", mask)
+            set_mask_materials(instance, white=(MASK_WHITE, physicals["PM_Blue"]))
+
+        save(instance.get_path_name())
+
+    mesh_path = MASK_ROOT + "/SM_Masked"
+    mesh = library.duplicate_asset("/Engine/BasicShapes/Cube", mesh_path)
+    if mesh is None:
+        raise RuntimeError("cannot copy the engine cube to %s" % mesh_path)
+
+    configure(mesh, bSupportPhysicalMaterialMasks="True")
+    mesh.set_material(0, material)
+    save(mesh_path)
+    log("mask %s, material %s, mesh %s" % (mask.get_path_name(), material.get_path_name(), mesh_path))
+
+
 SOFT_OLD = ROOT + "/SK_SoftTarget_Old"
 SOFT_NEW = ROOT + "/SK_SoftTarget"
 
@@ -521,9 +590,14 @@ elif step == "grass":
         library.delete_directory(GRASS_ROOT)
 
     make_grass_type()
+elif step == "mask":
+    if library.does_directory_exist(MASK_ROOT):
+        library.delete_directory(MASK_ROOT)
+
+    make_masked_assets()
 else:
     raise RuntimeError("usage: make_golden_content.py content <path to SK_Column.gltf> | redirect | substrate"
                        " | cloth <path to SK_GoldenCloth.gltf> | blend <path to SK_Column.gltf>"
-                       " | lods <path to SK_Column.gltf> | grass")
+                       " | lods <path to SK_Column.gltf> | grass | mask")
 
 log("done %s" % step)

@@ -17,6 +17,8 @@
 #include "Materials/MaterialParameterCollection.h"
 #include "Misc/MessageDialog.h"
 #include "Modules/ModuleManager.h"
+#include "PhysicalMaterials/PhysicalMaterial.h"
+#include "PhysicalMaterials/PhysicalMaterialMask.h"
 #include "RocksExportCommon.h"
 #include "RocksExporter.h"
 #include "ToolMenus.h"
@@ -66,6 +68,8 @@ private:
 			UMaterialInterface::StaticClass(),
 			UMaterialFunctionInterface::StaticClass(),
 			UMaterialParameterCollection::StaticClass(),
+			UPhysicalMaterial::StaticClass(),
+			UPhysicalMaterialMask::StaticClass(),
 		};
 
 		for (UClass* MenuClass : MenuClasses)

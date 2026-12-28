@@ -71,6 +71,7 @@ constexpr ExchangeClassEntry ExchangeClassTable[] = {
     {ExchangeClass::AimOffsetBlendSpace, "AimOffsetBlendSpace"},
     {ExchangeClass::AimOffsetBlendSpace1D, "AimOffsetBlendSpace1D"},
     {ExchangeClass::SkeletalMeshLodSettings, "SkeletalMeshLODSettings"},
+    {ExchangeClass::PhysicalMaterialMask, "PhysicalMaterialMask"},
 };
 
 constexpr ExchangeBlobLayout ExchangeBlobLayouts[] = {
@@ -1237,7 +1238,8 @@ bool IsExchangeReplaceableTarget(ExchangeClass type) noexcept {
            type == ExchangeClass::MaterialParameterCollection ||
            type == ExchangeClass::PhysicalMaterial || type == ExchangeClass::PhysicsAsset ||
            type == ExchangeClass::LandscapeGrassType || type == ExchangeClass::CurveFloat ||
-           type == ExchangeClass::SkeletalMeshLodSettings;
+           type == ExchangeClass::SkeletalMeshLodSettings ||
+           type == ExchangeClass::PhysicalMaterialMask;
 }
 
 bool IsExchangeReplaceableDependency(ExchangeClass owner, ExchangeClass target) noexcept {

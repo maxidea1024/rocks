@@ -62,6 +62,16 @@ Result<void> ImportReferenceField(AssetImportContext& context,
                                   StringView field, StringView objectPath,
                                   Allocator& allocator) noexcept;
 
+// settings.PhysicalMaterialMap(UE 물리 재질 여덟 칸 — EPhysicalMaterialMaskColor 순)을 output의
+// physicalMaterialMap에 Hard로 건다(19.6절 1번 — Material·MaterialInstance). 빈 칸과 references에
+// 없는 재질은 비우고, 여덟 칸을 모두 쓴다(재임포트가 옛 참조를 남기지 않는다). 키가 없으면 모두
+// 비운다. 실패: 배열이 아니거나 칸이 여덟이 아니거나 참조 모양이 아님, 대상이 물리 재질이 아님
+// InvalidSource / CorruptData, 그 밖은 진단 없이 그 오류다.
+Result<void> ImportPhysicalMaterialMap(AssetImportContext& context,
+                                       const UnrealExchangeImportOptions& options,
+                                       JsonValue settings, ObjectHandle output,
+                                       Allocator& allocator) noexcept;
+
 // 변환 실패를 진단으로 옮긴다: code가 None이면(행 표 결함·할당 실패 등) 진단 없이 error,
 // 아니면 context.Fail(code, error, detail)이다.
 Result<void> FailTranslation(AssetImportContext& context, AssetDiagnosticCode code, ErrorCode error,

@@ -41,6 +41,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRocksExportAnimationTest, "RocksExport.Animati
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRocksExportMontageTest, "RocksExport.MontageExtraction", RocksExportAutomationPrivate::Flags)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRocksExportBlendSpaceTest, "RocksExport.BlendSpaceExtraction", RocksExportAutomationPrivate::Flags)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRocksExportPhysicalMaterialTest, "RocksExport.PhysicalMaterialExtraction", RocksExportAutomationPrivate::Flags)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRocksExportPhysicalMaterialMaskTest, "RocksExport.PhysicalMaterialMaskExtraction", RocksExportAutomationPrivate::Flags)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRocksExportPhysicsAssetTest, "RocksExport.PhysicsAssetExtraction", RocksExportAutomationPrivate::Flags)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRocksExportLodSettingsTest, "RocksExport.SkeletalMeshLodSettingsExtraction", RocksExportAutomationPrivate::Flags)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRocksExportGrassTypeTest, "RocksExport.GrassTypeExtraction", RocksExportAutomationPrivate::Flags)
@@ -117,6 +118,11 @@ bool FRocksExportBlendSpaceTest::RunTest(const FString&)
 bool FRocksExportPhysicalMaterialTest::RunTest(const FString&)
 {
 	return RocksExportAutomationPrivate::Report(*this, &RocksExportSelfTest::RunPhysicalMaterialExtraction);
+}
+
+bool FRocksExportPhysicalMaterialMaskTest::RunTest(const FString&)
+{
+	return RocksExportAutomationPrivate::Report(*this, &RocksExportSelfTest::RunPhysicalMaterialMaskExtraction);
 }
 
 bool FRocksExportPhysicsAssetTest::RunTest(const FString&)

@@ -20,6 +20,7 @@
 #include <UnrealExchange/UnrealMaterialInstanceImporter.h>
 #include <UnrealExchange/UnrealParameterCollectionImporter.h>
 #include <UnrealExchange/UnrealPhysicalMaterialImporter.h>
+#include <UnrealExchange/UnrealPhysicalMaterialMaskImporter.h>
 #include <UnrealExchange/UnrealPhysicsAssetImporter.h>
 #include <UnrealExchange/UnrealStaticMeshImporter.h>
 #include <UnrealExchange/UnrealTextureImporter.h>
@@ -217,6 +218,8 @@ StringView ExchangeServiceImporterName(ExchangeClass type) noexcept {
         return UnrealBlendSpaceImporterName;
     case ExchangeClass::SkeletalMeshLodSettings:
         return UnrealSkeletalMeshLodSettingsImporterName;
+    case ExchangeClass::PhysicalMaterialMask:
+        return UnrealPhysicalMaterialMaskImporterName;
     default:
         break;
     }

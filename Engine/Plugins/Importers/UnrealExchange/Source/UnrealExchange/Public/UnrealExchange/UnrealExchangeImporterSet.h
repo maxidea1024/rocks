@@ -11,6 +11,7 @@
 #include <UnrealExchange/UnrealMaterialInstanceImporter.h>
 #include <UnrealExchange/UnrealParameterCollectionImporter.h>
 #include <UnrealExchange/UnrealPhysicalMaterialImporter.h>
+#include <UnrealExchange/UnrealPhysicalMaterialMaskImporter.h>
 #include <UnrealExchange/UnrealPhysicsAssetImporter.h>
 #include <UnrealExchange/UnrealSkeletalMeshImporter.h>
 #include <UnrealExchange/UnrealSkeletalMeshLodSettingsImporter.h>
@@ -30,8 +31,9 @@ namespace rocks {
 
 // 임포터 수다(텍스처 다섯 + 정적 메시 + 스켈레톤 + 스킨 메시 + 애니메이션 클립 + 머티리얼 +
 // 물리 재질 + 머티리얼 함수 + 파라미터 컬렉션 + 머티리얼 함수 인스턴스 + 머티리얼 인스턴스 +
-// 물리 에셋 + 지형 grass 종류 + 스칼라 커브 + AnimMontage + Blend Space + LOD 설정 에셋).
-inline constexpr usize UnrealExchangeImporterCount = UnrealTextureImporterCount + 16;
+// 물리 에셋 + 지형 grass 종류 + 스칼라 커브 + AnimMontage + Blend Space + LOD 설정 에셋 +
+// 물리 재질 마스크).
+inline constexpr usize UnrealExchangeImporterCount = UnrealTextureImporterCount + 17;
 
 class ROCKS_UNREALEXCHANGE_API UnrealExchangeImporterSet {
 public:
@@ -106,6 +108,10 @@ public:
         return lodSettings_;
     }
 
+    UnrealPhysicalMaterialMaskImporter& PhysicalMaterialMaskImporter() noexcept {
+        return materialMask_;
+    }
+
 private:
     UnrealTextureImporter textures_[UnrealTextureImporterCount];
     UnrealStaticMeshImporter staticMesh_;
@@ -124,13 +130,15 @@ private:
     UnrealAnimMontageImporter animMontage_;
     UnrealBlendSpaceImporter blendSpace_;
     UnrealSkeletalMeshLodSettingsImporter lodSettings_;
+    UnrealPhysicalMaterialMaskImporter materialMask_;
 };
 
 // state(UnrealExchangeImporterSet*)의 임포터를 모두 table에 등록하고 토큰을 tokens에 둔다. 옵션
 // 타입(UnrealExchangeImportOptions)과 출력 타입(텍스처·StaticMesh·Skeleton·SkeletalMesh·
 // AnimationClip·Material·PhysicalMaterial·MaterialFunction·ParameterCollection·
 // MaterialFunctionInstance·MaterialInstance·PhysicsAsset·TerrainGrassType·FloatCurveAsset·
-// AnimationComposition·AnimationBlend·SkeletalMeshLodSettings)이 table의 TypeRegistry에 있어야
+// AnimationComposition·AnimationBlend·SkeletalMeshLodSettings·PhysicalMaterialMask)이 table의
+// TypeRegistry에 있어야
 // 한다(없으면 NotFound). 오류: null state InvalidArgument, 등록 오류, 할당 실패.
 ROCKS_UNREALEXCHANGE_API Result<void>
 RegisterUnrealExchangeImporters(void* state, AssetImporterTable& table,

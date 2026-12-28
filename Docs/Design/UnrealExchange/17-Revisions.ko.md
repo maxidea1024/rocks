@@ -90,3 +90,4 @@
 - 개정 90(2026-12-27): grass 종류의 `GrassVarieties` 행이 Rocks 필드 이름 `varieties`를 밝힌다(24.2절). 이름이 없어 variety의 설정이 옮겨지지 않았다.
 - 개정 93(2026-12-28): 스킨 메시 LOD의 `SectionsToPrioritize`, `BakePose`, `BakePoseOverride`를 옮긴다(6.4절 2번·3번). 경고하고 버리던 것을 바꾼다. UE exporter와 묶음 형식은 그대로다(값이 `settings.SourceModels`에 이미 있다).
 - 개정 94(2026-12-28): 스킨 메시 LOD 설정 에셋(UE `USkeletalMeshLODSettings`)을 옮기고 메시의 `LODSettings` 참조를 잇는다(27장). 교환 클래스는 24개다. 굽는 클립은 개정 87의 Soft 참조로 채운다(10.6절 8번).
+- 개정 95(2026-12-28): 물리 재질 마스크(UE `UPhysicalMaterialMask`)를 옮긴다(19.4–19.7절 — UX15). 머티리얼과 인스턴스의 `PhysMaterialMask`·`PhysicalMaterialMap`, 정적 메시의 `bSupportPhysicalMaterialMasks`가 경고에서 참조와 값으로 바뀐다. 교환 클래스는 25개다. 머티리얼·인스턴스·정적 메시 임포터의 버전이 3이다. 문법 검사만 했다.

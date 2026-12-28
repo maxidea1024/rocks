@@ -48,3 +48,5 @@ ID는 이 문서가 부여한다(UX). 고정 구현 순서를 바꾸지 않으�
 | UX13b | Rocks | 지형 grass 종류 임포트(24.2절 — `unreal_grass_type`, 값 종류 `PerQualityFloat`·`ReferenceSlots`, Soft 참조, 메시가 없는 grass 종류) | UX13a, 지형 TN11a |
 | UX14a | UE | **구현(2026-12-28)** 스킨 메시 LOD 설정 에셋 추출(27.1절)과 golden 묶음 `GoldenLods.rxbundle` | UX12a |
 | UX14b | Rocks | **구현(2026-12-28, 개정 94)** 스킨 메시 LOD 설정 에셋 임포트와 메시의 참조(27.2·27.3절 — `unreal_skeletal_mesh_lod_settings`). golden 시험은 UX14a의 묶음을 쓴다 | MeshAnimationAssets MA10c |
+| UX15a | UE | 물리 재질 마스크 추출(19.4절 — `PhysicalMaterialMask`, `data.mask`, 자기 시험 `RocksExport.PhysicalMaterialMaskExtraction`)과 golden 묶음 `GoldenMask.rxbundle` | UX9a |
+| UX15b | Rocks | 물리 재질 마스크 임포트(19.5절 — `unreal_physical_material_mask`), 머티리얼·인스턴스의 두 칸과 정적 메시의 표지(19.6절) | UX15a, 물리 PH15c |

@@ -36,13 +36,16 @@ namespace unreal_material_import {
 
 // 임포터 id·버전이다(8.7절 14번 UX4b1b2 1).
 constexpr Guid ImporterId{0x6a4f1c3e2b7d4e95ull, 0x9c18d3a07b5e41f2ull};
-constexpr uint32 ImporterVersion = 2;
+constexpr uint32 ImporterVersion = 3;
 constexpr StringView AssetRoles[] = {UnrealExchangeAssetRole};
 constexpr StringView BlobRolePrefixes[] = {UnrealExchangeBlobRolePrefix};
 constexpr StringView PreviewMeshKey = "PreviewMesh";
 // 물리 재질 설정 키와 Rocks 필드다(19.3절 1번).
 constexpr StringView PhysMaterialKey = "PhysMaterial";
 constexpr StringView PhysicalMaterialField = "physicalMaterial";
+// 물리 재질 마스크 설정 키와 Rocks 필드다(19.6절 1번).
+constexpr StringView PhysMaterialMaskKey = "PhysMaterialMask";
+constexpr StringView PhysicalMaterialMaskField = "physicalMaterialMask";
 // 머티리얼 data의 출력 칸 키다(8.1절).
 constexpr StringView OutputsKey = "outputs";
 constexpr StringView OutputNameKey = "name";
@@ -627,6 +630,22 @@ Result<void> UnrealMaterialImporter::Import(AssetImportContext& context) noexcep
         physicalMaterial.IsString() ? physicalMaterial.GetString() : StringView();
     if (auto linked = exchange_detail::ImportReferenceField(
             context, *options, output.Value(), PhysicalMaterialField, physicalPath, allocator);
+        !linked) {
+        return linked;
+    }
+
+    // 마스크와 색마다의 물리 재질이다(19.6절 1번 — 비우는 규칙은 물리 재질과 같다).
+    const JsonValue mask = exchange_detail::Member(
+        exchange_detail::Member(asset.settings, PhysMaterialMaskKey), ObjectPathKey);
+    if (auto linked = exchange_detail::ImportReferenceField(
+            context, *options, output.Value(), PhysicalMaterialMaskField,
+            mask.IsString() ? mask.GetString() : StringView(), allocator);
+        !linked) {
+        return linked;
+    }
+
+    if (auto linked = exchange_detail::ImportPhysicalMaterialMap(context, *options, asset.settings,
+                                                                 output.Value(), allocator);
         !linked) {
         return linked;
     }

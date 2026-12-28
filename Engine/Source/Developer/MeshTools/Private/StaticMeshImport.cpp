@@ -491,6 +491,7 @@ Result<void> ImportStaticMesh(AssetImportContext& context, ObjectHandle output,
 
         mesh.lodForCollision = spec.lodForCollision;
         mesh.doubleSidedGeometry = spec.doubleSidedGeometry;
+        mesh.supportPhysicalMaterialMasks = spec.supportPhysicalMaterialMasks;
         mesh.generateMeshDistanceField = spec.generateMeshDistanceField;
         mesh.distanceFieldSelfShadowBias = spec.distanceFieldSelfShadowBias;
         mesh.lightMapResolution = spec.lightMapResolution;
