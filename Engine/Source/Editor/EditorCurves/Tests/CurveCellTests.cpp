@@ -2,31 +2,9 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
-#include "../../EditorBackend/Tests/EditorAssetSessionTestSupport.h"
-#include "../../GraphView/Tests/GraphViewTestShaper.h"
-#include "../Private/CurveCell.h"
-#include "../Private/CurveCellRegistration.h"
+#include "CurveCellScene.h"
 
 #include <Base/InitializerList.h>
-#include <Core/Math/MathUtility.h>
-#include <CurveAssets/CurveAssetsModule.h>
-#include <CurveAssets/FloatCurveAsset.generated.h>
-#include <CurveAssets/FloatCurveAsset.h>
-#include <CurveAssetsTestFixtures/CurveAssetsTestFixtures.module.generated.h>
-#include <CurveAssetsTestFixtures/CurveSourceHolder.generated.h>
-#include <CurveAssetsTestFixtures/CurveSourceHolder.h>
-#include <EditorBackend/AssetEditing/AssetDocument.h>
-#include <EditorBackend/AssetEditing/AssetEditing.h>
-#include <EditorBackend/Commands/EditCommands.h>
-#include <EditorBackend/Documents/EditDocuments.h>
-#include <EditorBackend/Transactions/TransactionHistory.h>
-#include <Inspector/InspectorValueEditors.h>
-#include <Inspector/InspectorView.h>
-#include <Object/ModuleRegistration.h>
-#include <Object/ObjectRegistry.h>
-#include <ToolElements/Curves/CurveView.h>
-#include <ToolElements/PropertyGrid/PropertyGrid.h>
-#include <UiFramework/Application/Application.h>
 #include <UiFramework/Text/TextLabel.h>
 
 // Inspector 행 안의 곡선 화면 시험이다(Docs/Design/RocksStrata 29.8절 ST6d18 CC2): 끌기와 되돌리기,
@@ -34,234 +12,9 @@
 namespace curve_cell_tests_file {
 
 using namespace rocks;
-using asset_test::AssetEnv;
-using asset_test::FixedId;
-using curve_fixture::CurveSourceHolder;
-using editor::CurveCell;
-using editor::InspectorView;
-using editor_session_test::SessionScene;
-using editor_set_test::RepresentativeOf;
+using namespace rocks::curve_cell_test;
 
 namespace {
-
-constexpr uint64 HolderId = 8301;
-constexpr uint64 RampId = 8302;
-constexpr Vec2 ViewArea{900, 1200};
-constexpr float ViewScale = 1.0f;
-constexpr usize Middle = 1;
-constexpr usize FloatCell = 0;
-constexpr usize VectorCell = 1;
-constexpr usize ColorCell = 2;
-constexpr StringView FloatRow = "CurveSourceHolder/Curves/floatSource";
-
-bool Near(double value, double expected, double tolerance = 1e-3) noexcept {
-    return math::Abs(value - expected) <= tolerance;
-}
-
-// (0, 0) (0.5, middle) (1, 1)로 채운다.
-bool FillKeys(TangentCurve& curve, float middle) noexcept {
-    const TangentCurveKey keys[] = {{.time = 0.0f, .value = 0.0f, .interp = CurveInterp::Linear},
-                                    {.time = 0.5f, .value = middle, .interp = CurveInterp::Linear},
-                                    {.time = 1.0f, .value = 1.0f, .interp = CurveInterp::Linear}};
-    return curve.TrySetKeys(keys).IsOk();
-}
-
-// 곡선 원천 셋을 가진 에셋 하나를 Inspector로 보는 장면이다. 곡선 에셋(Ramp)도 하나 있다.
-// 소멸: 화면 → 편집 기반 → 명령 → 문서 표 → 세션.
-struct Scene {
-    Scene(const char* projectTag, const char* engineTag) noexcept
-        : allocator(env.allocator), assets(env, projectTag, engineTag), documents(allocator),
-          commands(allocator, documents), editors(allocator), app(allocator) {
-        ready = env.Ready() && RegisterCurveAssetsTypes(env.modules).IsOk() &&
-                generated::CurveAssetsTestFixtures::RegisterModuleTypes(env.modules).IsOk() &&
-                assets.Prepare(env, nullptr) && assets.Open(env) &&
-                Create("/Game/Holder", GeneratedType<CurveSourceHolder>::Id(), HolderId) &&
-                Create("/Game/Ramp", GeneratedType<FloatCurveAsset>::Id(), RampId);
-        if (!ready) {
-            return;
-        }
-
-        holder = RepresentativeOf(Packages(), HolderId);
-        ramp = RepresentativeOf(Packages(), RampId);
-        auto made =
-            UniquePtr<editor::AssetEditing>::TryMake(allocator, allocator, Packages(), documents);
-        auto madeShaper =
-            SharedPtr<editor::test::GraphViewTestShaper>::TryMake(allocator, allocator);
-        ready = made && madeShaper && made.Value()->Start().IsOk() &&
-                editor::RegisterDefaultValueEditors(editors).IsOk() &&
-                editor::RegisterCurveCells(editors).IsOk();
-        if (!ready) {
-            return;
-        }
-
-        editing = Move(made.Value());
-        shaper = madeShaper.Value();
-        auto opened = editing->OpenDocument(FixedId(HolderId));
-        ready = opened.IsOk();
-        document = ready ? opened.Value() : nullptr;
-    }
-
-    ~Scene() {
-        app.SetRoot({});
-        view.Reset();
-        editing.Reset();
-    }
-
-    EditorPackageSet& Packages() noexcept {
-        return assets.session.Packages();
-    }
-
-    bool Create(StringView text, TypeId type, uint64 id) noexcept {
-        auto path = ParseLogicalPath(allocator, text);
-        return path && Packages().Create(path.Value(), type, FixedId(id)).IsOk();
-    }
-
-    // 문서를 거치지 않고 객체를 고친다(열기 전의 준비와 다른 문서의 편집).
-    template <class T, class Fill>
-    bool Edit(ObjectHandle object, const Fill& fill) noexcept {
-        auto writable = Packages().Registry().ResolveForWrite<T>(Packages().Access(), object);
-        auto value = writable ? writable.Value().Get() : Result<T*>::Failure(writable.Error());
-        return value && fill(*value.Value());
-    }
-
-    bool SetMiddle(float middle) noexcept {
-        return Edit<CurveSourceHolder>(holder, [middle](CurveSourceHolder& value) noexcept {
-            return FillKeys(value.floatSource.curve, middle);
-        });
-    }
-
-    bool SetRamp(float middle) noexcept {
-        return Edit<FloatCurveAsset>(ramp, [middle](FloatCurveAsset& value) noexcept {
-            return FillKeys(value.MutableChannel(0), middle);
-        });
-    }
-
-    // Inspector를 연다. objects가 비면 holder 하나다.
-    bool Open(Span<const ObjectHandle> objects = {}, bool writes = true,
-              bool withAssets = true) noexcept {
-        app.SetRoot({});
-        auto made = SharedPtr<InspectorView>::TryMake(
-            allocator, allocator, SharedPtr<ui::TextShaper>(shaper), ui::Platform{});
-        if (!made) {
-            return false;
-        }
-
-        view = made.Value();
-        if (withAssets) {
-            view->SetAssetContext({.assets = &assets.session});
-        }
-
-        if (!view->Initialize({.editors = &editors})) {
-            return false;
-        }
-
-        targets[0] = holder;
-        shown = {.document = document,
-                 .commands = writes ? &commands : nullptr,
-                 .objects = objects.IsEmpty() ? Span<const ObjectHandle>(targets) : objects};
-        if (!view->SetTargets(shown)) {
-            return false;
-        }
-
-        app.SetRoot(view);
-        return Step() && Step();
-    }
-
-    // 셸 프레임 하나다. 화면의 타이머도 돈다.
-    bool Step() noexcept {
-        app.BeginFrame();
-        return app.UpdatePaintCache(ui::Geometry::Root(ViewArea, {}), ViewScale).IsOk();
-    }
-
-    // 화면 위의 at번째 곡선 칸이다(행 차례).
-    CurveCell* Cell(usize at) noexcept {
-        usize left = at;
-        return Find(view.Get(), left);
-    }
-
-    static CurveCell* Find(ui::Element* element, usize& left) noexcept {
-        if (element == nullptr) {
-            return nullptr;
-        }
-
-        if (auto* cell = ui::ElementCast<CurveCell>(element)) {
-            return left-- == 0 ? cell : nullptr;
-        }
-
-        for (usize child = 0; child < element->ChildCount(); ++child) {
-            if (CurveCell* cell = Find(element->ChildAt(child), left)) {
-                return cell;
-            }
-        }
-
-        return nullptr;
-    }
-
-    const CurveSourceHolder& Stored(ObjectHandle object) noexcept {
-        auto borrowed =
-            Packages().Registry().Resolve<CurveSourceHolder>(Packages().Access(), object);
-        CHECK(borrowed.IsOk());
-        return *borrowed.Value().Get().Value();
-    }
-
-    Span<const TangentCurveKey> Keys() noexcept {
-        return Stored(holder).floatSource.curve.Keys();
-    }
-
-    static Vec2 At(CurveCell& cell, double time, double value) noexcept {
-        const ui::CurveView& curves = *cell.View();
-        return curves.GetGeometry().render.Apply(curves.Space().ToPixel(time, value));
-    }
-
-    bool Send(ui::PointerEventType type, Vec2 at) noexcept {
-        ui::PointerEvent event{type, at};
-        event.button = input::MouseButton::Left;
-        return app.RoutePointer(event).IsOk() && Step();
-    }
-
-    bool Press(input::Key key) noexcept {
-        return app.RouteKey(0, input::InputEvent::KeyDown(key)).IsOk() &&
-               app.RouteKey(0, input::InputEvent::KeyUp(key)).IsOk() && Step();
-    }
-
-    editor::CommandHeader Header() noexcept {
-        return {.document = document->Id()};
-    }
-
-    bool Undo() noexcept {
-        return commands.Undo(Header()).IsSuccess() && Step() && Step();
-    }
-
-    bool Redo() noexcept {
-        return commands.Redo(Header()).IsSuccess() && Step() && Step();
-    }
-
-    usize Undos() noexcept {
-        return document->History().UndoCount();
-    }
-
-    bool SetExternal(ObjectHandle asset) noexcept {
-        auto set = view->FindField(FloatRow).Child("asset").SetReference(asset);
-        return set && set.Value().IsSuccess() && Step() && Step();
-    }
-
-    AssetEnv env;
-    Allocator& allocator;
-    SessionScene assets;
-    editor::EditDocuments documents;
-    editor::EditCommands commands;
-    editor::InspectorValueEditors editors;
-    ui::Application app;
-    UniquePtr<editor::AssetEditing> editing;
-    SharedPtr<editor::test::GraphViewTestShaper> shaper;
-    SharedPtr<InspectorView> view;
-    editor::AssetDocument* document = nullptr;
-    editor::InspectorTargets shown{};
-    ObjectHandle targets[1];
-    ObjectHandle holder;
-    ObjectHandle ramp;
-    bool ready = false;
-};
 
 bool ShowsCurves(const CurveCell& cell) noexcept {
     return cell.Notice()->GetVisibility() == ui::Visibility::Collapsed;
@@ -271,7 +24,7 @@ bool ShowsCurves(const CurveCell& cell) noexcept {
 
 // 끌기 한 번은 되돌리기 하나다. 초점이 곡선에 있어도 되돌리면 화면이 따라온다.
 TEST(EditorCurves_CellDragIsOneUndo) {
-    Scene scene("CurveCellDrag", "CurveCellDragEngine");
+    CurveCellScene scene("CurveCellDrag", "CurveCellDragEngine");
     REQUIRE(scene.ready && scene.SetMiddle(0.5f) && scene.Open());
     CurveCell* cell = scene.Cell(FloatCell);
     REQUIRE(cell != nullptr);
@@ -301,7 +54,7 @@ TEST(EditorCurves_CellDragIsOneUndo) {
 
 // Esc는 처음 값으로 돌리고 되돌리기를 남기지 않는다.
 TEST(EditorCurves_CellCancelLeavesNothing) {
-    Scene scene("CurveCellCancel", "CurveCellCancelEngine");
+    CurveCellScene scene("CurveCellCancel", "CurveCellCancelEngine");
     REQUIRE(scene.ready && scene.SetMiddle(0.5f) && scene.Open());
     CurveCell* cell = scene.Cell(FloatCell);
     REQUIRE(cell != nullptr);
@@ -317,7 +70,7 @@ TEST(EditorCurves_CellCancelLeavesNothing) {
 
 // 끄는 중에 행을 다시 지으면 그 끌기를 취소한다.
 TEST(EditorCurves_CellRebuildCancelsTheDrag) {
-    Scene scene("CurveCellRebuild", "CurveCellRebuildEngine");
+    CurveCellScene scene("CurveCellRebuild", "CurveCellRebuildEngine");
     REQUIRE(scene.ready && scene.SetMiddle(0.5f) && scene.Open());
     CurveCell* cell = scene.Cell(FloatCell);
     REQUIRE(cell != nullptr);
@@ -333,7 +86,7 @@ TEST(EditorCurves_CellRebuildCancelsTheDrag) {
 
 // 넣기와 지우기도 에셋에 닿는다. 값을 다시 읽어도 고른 키와 보는 범위가 남는다.
 TEST(EditorCurves_CellKeepsSelectionAndRange) {
-    Scene scene("CurveCellKeep", "CurveCellKeepEngine");
+    CurveCellScene scene("CurveCellKeep", "CurveCellKeepEngine");
     REQUIRE(scene.ready && scene.SetMiddle(0.5f) && scene.Open());
     CurveCell* cell = scene.Cell(FloatCell);
     REQUIRE(cell != nullptr);
@@ -359,7 +112,7 @@ TEST(EditorCurves_CellKeepsSelectionAndRange) {
 
 // 키가 없는 곡선은 UE와 같은 처음 범위다.
 TEST(EditorCurves_CellEmptyCurveRange) {
-    Scene scene("CurveCellEmpty", "CurveCellEmptyEngine");
+    CurveCellScene scene("CurveCellEmpty", "CurveCellEmptyEngine");
     REQUIRE(scene.ready && scene.Open());
     CurveCell* cell = scene.Cell(FloatCell);
     REQUIRE(cell != nullptr);
@@ -375,7 +128,7 @@ TEST(EditorCurves_CellEmptyCurveRange) {
 
 // 외부 곡선은 흐리고 읽기 전용이다. 에셋이 바뀌면 따라가고, 지우면 인라인 곡선이 돌아온다.
 TEST(EditorCurves_CellShowsTheExternalCurve) {
-    Scene scene("CurveCellExternal", "CurveCellExternalEngine");
+    CurveCellScene scene("CurveCellExternal", "CurveCellExternalEngine");
     REQUIRE(scene.ready && scene.SetMiddle(0.5f) && scene.SetRamp(4.0f) && scene.Open());
     CurveCell* cell = scene.Cell(FloatCell);
     REQUIRE(cell != nullptr);
@@ -407,7 +160,7 @@ TEST(EditorCurves_CellShowsTheExternalCurve) {
 
 // 외부 곡선을 읽지 못하면 인라인 곡선으로 대신하지 않고 그렇다고 알린다.
 TEST(EditorCurves_CellTellsAMissingAsset) {
-    Scene scene("CurveCellMissing", "CurveCellMissingEngine");
+    CurveCellScene scene("CurveCellMissing", "CurveCellMissingEngine");
     REQUIRE(scene.ready && scene.SetMiddle(0.5f) && scene.Open());
     REQUIRE(scene.SetExternal(scene.ramp));
     REQUIRE(scene.Open({}, true, false));
@@ -419,7 +172,7 @@ TEST(EditorCurves_CellTellsAMissingAsset) {
 
 // 대상이 둘이면 곡선 대신 글이고, 다시 하나가 되면 곡선이다.
 TEST(EditorCurves_CellRefusesManyTargets) {
-    Scene scene("CurveCellMany", "CurveCellManyEngine");
+    CurveCellScene scene("CurveCellMany", "CurveCellManyEngine");
     REQUIRE(scene.ready && scene.SetMiddle(0.5f));
     const EditorPackageInfo* info = scene.Packages().Find(FixedId(HolderId));
     REQUIRE(info != nullptr);
@@ -442,7 +195,7 @@ TEST(EditorCurves_CellRefusesManyTargets) {
 
 // 고칠 수 없는 행은 곡선을 보이기만 한다.
 TEST(EditorCurves_CellIsReadOnlyWithoutCommands) {
-    Scene scene("CurveCellReadOnly", "CurveCellReadOnlyEngine");
+    CurveCellScene scene("CurveCellReadOnly", "CurveCellReadOnlyEngine");
     REQUIRE(scene.ready && scene.SetMiddle(0.5f) && scene.Open({}, false));
     CurveCell* cell = scene.Cell(FloatCell);
     REQUIRE(cell != nullptr);
@@ -455,7 +208,7 @@ TEST(EditorCurves_CellIsReadOnlyWithoutCommands) {
 
 // 벡터와 색은 성분마다 곡선 하나다. 한 성분을 고치면 그 성분만 바뀐다.
 TEST(EditorCurves_CellEditsEachChannel) {
-    Scene scene("CurveCellChannels", "CurveCellChannelsEngine");
+    CurveCellScene scene("CurveCellChannels", "CurveCellChannelsEngine");
     REQUIRE(scene.ready && scene.Open());
     CurveCell* vector = scene.Cell(VectorCell);
     CurveCell* color = scene.Cell(ColorCell);
@@ -482,7 +235,7 @@ TEST(EditorCurves_CellEditsEachChannel) {
 
 // 칸은 열을 채우고 높이는 UE와 같다.
 TEST(EditorCurves_CellFillsTheColumn) {
-    Scene scene("CurveCellSize", "CurveCellSizeEngine");
+    CurveCellScene scene("CurveCellSize", "CurveCellSizeEngine");
     REQUIRE(scene.ready && scene.Open());
     CurveCell* cell = scene.Cell(FloatCell);
     REQUIRE(cell != nullptr);

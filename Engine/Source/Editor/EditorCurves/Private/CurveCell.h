@@ -104,8 +104,7 @@ private:
     void ResetRange() noexcept;
     // part번 작업 사본을 stored로 맞춘다. 같으면 두어서 고른 키가 남는다.
     Result<void> Follow(usize part, const TangentCurve& stored) noexcept;
-    // 외부 에셋이다. 풀리지 않으면 null이다.
-    const CurveAsset* ReadAsset(ObjectHandle asset) const noexcept;
+    Result<void> FollowInside() noexcept;
     Result<void> FollowAsset(const CurveAsset& asset) noexcept;
     void PollAsset() noexcept;
     // part번 작업 사본을 대상에 쓴다. 열린 편집이 없으면 쓰지 않는다.

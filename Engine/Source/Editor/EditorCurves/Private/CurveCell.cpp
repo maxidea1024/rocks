@@ -5,17 +5,15 @@
 #include "CurveCell.h"
 
 #include "EditorCurvesLog.h"
+#include "ExternalCurve.h"
 
-#include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Core/Text/String.h>
 #include <CurveAssets/CurveAsset.generated.h>
 #include <CurveAssets/CurveAsset.h>
-#include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Localization/Loc.h>
-#include <Object/ObjectRegistry.h>
 #include <ToolElements/Curves/CurveView.h>
 #include <ToolElements/PropertyGrid/PropertyGridItem.h>
 #include <ToolElements/Time/TimeFormat.h>
@@ -36,8 +34,6 @@ constexpr TextLiteral MissingNotice =
     Loc("CurveCell.MissingAsset", "External curve is not available",
         {.note = "Shown instead of the curve when the external curve asset cannot be read."});
 
-// 외부 곡선 참조의 멤버 도구 이름이다.
-constexpr StringView AssetMember = "asset";
 // UE FCurveStructCustomization의 DesiredSize와 처음 가로 범위다.
 constexpr float CurveCellDesiredWidth = 300.0f;
 constexpr float CurveCellHeight = 150.0f;
@@ -190,34 +186,51 @@ Result<void> CurveCell::Reload() noexcept {
         return Result<void>::Success();
     }
 
-    auto reference = handle_.Child(AssetMember).ReadReference();
+    if (handle_.TargetCount() > 1) {
+        return ApplyDisplay(Display::Multiple, {});
+    }
+
+    auto reference = handle_.Child(ExternalCurveMember).ReadReference();
     if (!reference) {
         return Result<void>::Failure(reference.Error());
     }
 
     const ObjectHandle asset = reference.Value().object;
-    const bool internal = asset.IsNull() && !reference.Value().isMissing;
+    if (asset.IsNull() && !reference.Value().isMissing) {
+        if (auto followed = FollowInside(); !followed) {
+            return followed;
+        }
+
+        return ApplyDisplay(Display::Internal, {});
+    }
+
+    const CurveAsset* external = FindExternalCurve(handle_, asset);
+    if (external == nullptr) {
+        return ApplyDisplay(Display::MissingAsset, asset);
+    }
+
+    if (auto followed = FollowAsset(*external); !followed) {
+        return followed;
+    }
+
+    return ApplyDisplay(Display::External, asset);
+}
+
+Result<void> CurveCell::FollowInside() noexcept {
     // delegate는 주소 하나만 담는다(안쪽 저장소 크기 안).
     struct Read {
         CurveCell& cell;
         usize part = 0;
-        bool copies = false;
-        uint32 targets = 0;
         Result<void> result = Result<void>::Success();
     };
 
-    Read read{.cell = *this, .copies = internal};
-    for (usize part = 0; part < parts_.Size() && read.targets <= 1; ++part) {
+    Read read{.cell = *this};
+    for (usize part = 0; part < parts_.Size(); ++part) {
         read.part = part;
-        read.targets = 0;
         auto visited = handle_.VisitMember(
             parts_[part].member, parts_[part].type,
             InspectorMemberVisitor::CreateLambda([&read](const void* value, uint32) noexcept {
-                ++read.targets;
-                if (read.copies && read.targets == 1 && read.result) {
-                    read.result =
-                        read.cell.Follow(read.part, read.cell.parts_[read.part].read(value));
-                }
+                read.result = read.cell.Follow(read.part, read.cell.parts_[read.part].read(value));
             }));
         if (!visited) {
             return visited;
@@ -228,24 +241,7 @@ Result<void> CurveCell::Reload() noexcept {
         }
     }
 
-    if (read.targets > 1) {
-        return ApplyDisplay(Display::Multiple, {});
-    }
-
-    if (internal) {
-        return ApplyDisplay(Display::Internal, {});
-    }
-
-    const CurveAsset* external = ReadAsset(asset);
-    if (external == nullptr) {
-        return ApplyDisplay(Display::MissingAsset, asset);
-    }
-
-    if (auto followed = FollowAsset(*external); !followed) {
-        return followed;
-    }
-
-    return ApplyDisplay(Display::External, asset);
+    return Result<void>::Success();
 }
 
 Result<void> CurveCell::ApplyDisplay(Display display, ObjectHandle asset) noexcept {
@@ -299,22 +295,6 @@ Result<void> CurveCell::Follow(usize part, const TangentCurve& stored) noexcept 
     return shown.IsIdenticalTo(stored) ? Result<void>::Success() : shown.TryCopyFrom(stored);
 }
 
-const CurveAsset* CurveCell::ReadAsset(ObjectHandle asset) const noexcept {
-    EditorAssetSession* assets = handle_.AssetContext().assets;
-    if (assets == nullptr || asset.IsNull()) {
-        return nullptr;
-    }
-
-    EditorPackageSet& packages = assets->Packages();
-    auto borrowed = packages.Registry().Resolve<CurveAsset>(packages.Access(), asset);
-    if (!borrowed) {
-        return nullptr;
-    }
-
-    auto value = borrowed.Value().Get();
-    return value ? value.Value() : nullptr;
-}
-
 Result<void> CurveCell::FollowAsset(const CurveAsset& asset) noexcept {
     for (usize part = 0; part < curves_.Size() && part < asset.ChannelCount(); ++part) {
         if (auto followed = Follow(part, asset.Channel(part)); !followed) {
@@ -332,7 +312,7 @@ void CurveCell::PollAsset() noexcept {
 
     // 에셋은 다른 문서라 바뀌어도 이 행을 다시 보이지 않는다. 할당에 실패하면 앞 값이 남고 다음
     // 프레임에 다시 한다.
-    if (const CurveAsset* asset = ReadAsset(asset_); asset != nullptr) {
+    if (const CurveAsset* asset = FindExternalCurve(handle_, asset_); asset != nullptr) {
         (void)FollowAsset(*asset);
     }
 }
