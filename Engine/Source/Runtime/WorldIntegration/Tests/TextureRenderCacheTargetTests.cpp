@@ -1,4 +1,4 @@
-#include "LogErrorCapture.h"
+#include "../../RenderBase/Tests/LogErrorCapture.h"
 #include "TextureRenderCacheRig.h"
 
 #include <Base/InitializerList.h>

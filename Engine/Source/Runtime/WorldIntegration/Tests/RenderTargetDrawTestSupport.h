@@ -1,6 +1,6 @@
 #pragma once
 
-#include "LogErrorCapture.h"
+#include "../../RenderBase/Tests/LogErrorCapture.h"
 #include "RuntimeMaterialTestSupport.h"
 #include "TextureRenderCacheRig.h"
 

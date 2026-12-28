@@ -1,4 +1,4 @@
-#include "LogErrorCapture.h"
+#include "../../RenderBase/Tests/LogErrorCapture.h"
 #include "TextureRenderCacheTestSupport.h"
 
 #include <AssetRuntime/Tests/SavedEntriesPreparer.h>

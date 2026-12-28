@@ -1,5 +1,5 @@
+#include "LogErrorCapture.h"
 #include "RecordingDevice.h"
-#include "../../WorldIntegration/Tests/LogErrorCapture.h"
 #include "MipShaderLayout.h"
 #include "RegistryShaderSet.h"
 #include "TerrainTargetShaderLayout.h"
