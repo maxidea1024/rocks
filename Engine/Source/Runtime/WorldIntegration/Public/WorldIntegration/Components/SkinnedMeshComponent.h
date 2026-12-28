@@ -210,6 +210,16 @@ public:
         return desiredLodFromRender_;
     }
 
+    // 렌더 장면이 프레임마다 알리는 화면 크기(경계 구의 지름)다. 어느 시점에도 들지 않았으면
+    // 음수다. enableUpdateRateOptimizations를 켠 메시만 듣는다(Docs/Design/AnimationBudget 6.1절).
+    void SetRenderedScreenSize(float size) noexcept {
+        isScreenSizeMeasured_ = true;
+        if (size >= 0.0f) {
+            isSeen_ = true;
+            renderedScreenSize_ = size;
+        }
+    }
+
     // SetDesiredLodFromRender(desired) 뒤의 UpdateLodStatus가 고를 LOD다. 렌더 장면이 그 LOD를 먼저
     // 올린다(30.9.4절). 바꾸지 않는다.
     int32 LodForDesired(int32 desired) const noexcept {
@@ -670,6 +680,17 @@ protected:
         isPoseVisible_ = visible;
     }
 
+    // 자기와 따르는 메시가 앞 호출 뒤로 들은 화면 크기를 모은다. 다음 호출은 그 뒤에 들은 것만
+    // 본다.
+    struct RenderedView {
+        // 자기나 따르는 메시가 그려진다.
+        bool isDrawn = false;
+        bool isMeasured = false;
+        bool isSeen = false;
+        float screenSize = 0.0f;
+    };
+    RenderedView TakeRenderedView() noexcept;
+
     // pose나 보이기 상태가 바뀐 뒤 부른다. skinning을 다시 계산하고(다음 Tick 두 번), 따르는
     // 컴포넌트가 pose를 다시 복사하게 한다.
     void MarkSkinningDirty() noexcept {
@@ -1091,6 +1112,10 @@ private:
     // 예측 LOD·렌더가 넣은 LOD(38.7절)다.
     ROCKS_NATIVE() int32 predictedLod_ = 0;
     ROCKS_NATIVE() int32 desiredLodFromRender_ = NoRenderLod;
+    // SetRenderedScreenSize의 값이다. isSeen_은 앞 Tick 뒤로 어느 시점에라도 들었는지다.
+    ROCKS_NATIVE() float renderedScreenSize_ = 0.0f;
+    ROCKS_NATIVE() bool isScreenSizeMeasured_ = false;
+    ROCKS_NATIVE() bool isSeen_ = false;
     // LodSync streaming 요청 LOD + 1(38.12절 — 0이면 요청 없음, UE ForceStreamedLodModel)이다.
     ROCKS_NATIVE() int32 syncStreamedLodModel_ = 0;
     // skinning 행렬 이력과 마지막 갱신 frame·배치다.

@@ -26,6 +26,7 @@
 #include "SkeletalMeshPostProcess.h"
 #include "SkeletalMeshPreviewBase.h"
 #include "SkeletalMeshPreviewPose.h"
+#include "PoseUpdateRate.h"
 #include "SkeletalMeshShownPose.h"
 
 namespace rocks {
@@ -287,7 +288,7 @@ void SkeletalMeshComponent::OnTick(const TickContext& context) noexcept {
     }
 
     poseFinalizeDeferred_ = endPhysicsRegistered_ && ShouldBlendPhysicsBones();
-    BeginPoseStep();
+    BeginPoseStep(context.deltaSeconds);
     TickSkeletalPose(context);
     poseStep_ = PoseUpdateStep{};
     // 예측 LOD가 정해진 뒤 천 항목 등록을 판정한다(UE SMC:2045–2050 — 13.3.3절).
@@ -297,6 +298,7 @@ void SkeletalMeshComponent::OnTick(const TickContext& context) noexcept {
     }
 
     ApplyMorphTargets(context.frameIndex);
+    DrawPoseUpdateRate();
 }
 
 void SkeletalMeshComponent::TickSkeletalPose(const TickContext& context) noexcept {

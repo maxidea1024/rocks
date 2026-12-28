@@ -1,3 +1,4 @@
+#include "PoseUpdateRate.h"
 #include "SkeletalMeshShownPose.h"
 
 #include <Core/Assert.h>
@@ -35,11 +36,18 @@ constexpr LogCategory LogSkeletalMeshPoseUpdate{"WorldIntegration.SkeletalMeshPo
 void SkeletalMeshComponent::SetPoseUpdateStep(const PoseUpdateStep& step) noexcept {
     ROCKS_ASSERT(step.IsValid());
     nextPoseStep_ = step;
+    hasNextPoseStep_ = true;
 }
 
-void SkeletalMeshComponent::BeginPoseStep() noexcept {
-    poseStep_ = nextPoseStep_;
+void SkeletalMeshComponent::BeginPoseStep(double deltaSeconds) noexcept {
+    if (hasNextPoseStep_ || !UsesPoseUpdateRate()) {
+        poseStep_ = nextPoseStep_;
+    } else {
+        poseStep_ = AdvancePoseUpdateRate(deltaSeconds);
+    }
+
     nextPoseStep_ = PoseUpdateStep{};
+    hasNextPoseStep_ = false;
     // 섞기의 입력은 매 프레임 새로 계산한다.
     if (ShouldBlendPhysicsBones()) {
         poseStep_ = PoseUpdateStep{};

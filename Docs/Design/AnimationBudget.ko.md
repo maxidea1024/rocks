@@ -1,6 +1,6 @@
 # 애니메이션 예산
 
-기준일: 2026-12-28, 개정 7. 상태: BG1–BG3과 BG4의 디버그 표시를 썼다(BG2부터의 시험은 컴파일만 했고 아직 돌리지 않았다). 남은 것은 측정(BG4)과 URO(BG5)다.
+기준일: 2026-12-28, 개정 8. 상태: BG1–BG5를 썼다(BG2부터의 시험은 컴파일만 했고 아직 돌리지 않았다). 남은 것은 측정(5.2절)이다.
 
 화면에 캐릭터가 많을 때 pose 계산에 쓰는 시간을 정한 값 안에 묶는다. 중요한 캐릭터는 매 프레임 계산하고, 덜 중요한 캐릭터는 몇 프레임에 한 번 계산하면서 그 사이를 보간하거나 그대로 둔다. UE `AnimationBudgetAllocator` 플러그인에 해당한다. [컴포넌트 카탈로그](ComponentCatalog/09-Plugins.ko.md)의 선행 CR44와 묶음 CM22의 `BudgetedSkeletalMeshComponent`를 정한다.
 
@@ -55,6 +55,10 @@
 | BGD8 | 배분의 단위는 컴포넌트가 아니라 묶음이다. 따로 있는 컴포넌트는 혼자인 묶음이다 | UE는 컴포넌트마다 간격을 정한 뒤 묶음의 최솟값으로 맞춘다. 부품이 많은 캐릭터가 수를 여러 번 차지해 예산을 덜 쓰고, 어긋남도 부품이 나눠 가져 계산이 한 프레임에 몰린다 |
 | BGD9 | 일을 줄인 까닭과 상관없이, 화면에 돌아온 순간의 압박으로 되돌릴지 정한다 | 화면 밖이라 줄인 것과 압박으로 줄인 것을 나누면, 압박이 풀린 뒤 돌아온 캐릭터에 그림자가 한참 없다 |
 | BGD10 | 계산하라고 한 step을 컴포넌트가 쓰지 못했으면(Tick 간격을 둔 메시, 그 프레임에 꺼진 메시) 다음 step에 계산을 남긴다 | 0.1초마다 Tick하는 메시는 배분기가 고른 프레임과 자기 Tick이 거의 겹치지 않아 pose가 멈춘다. UE는 Tick을 통째로 다뤄서 이런 일이 없다 |
+| BGD11 | URO의 화면 크기는 렌더 장면이 LOD를 고를 때 쓰는 값이다. 한 프레임 늦다 | UE도 렌더러가 잰 앞 프레임의 값을 쓴다. 새로 계산하는 것이 없고 LOD와 같은 시점을 본다 |
+| BGD12 | URO에는 UE의 LookAhead 방식과 root motion 예외가 없다 | 둘 다 시간을 건너뛰어서 생긴 것이다. Rocks는 시간과 root motion이 매 프레임 진행한다(BGD1) |
+| BGD13 | URO의 간격은 컴포넌트가 진행한 Tick의 수로 센다. UE는 프레임 번호로 센다 | Tick 간격을 둔 메시는 프레임 번호로 고른 차례와 자기 Tick이 겹치지 않아 pose가 멈춘다(BGD10과 같은 문제) |
+| BGD14 | URO에서 함께 움직이는 묶음도 leader pose로 정한다. UE는 Actor 하나의 메시가 모두 같은 간격을 쓴다 | BGD7과 같다. Actor가 같으면 어긋남이 같아서, 간격이 같은 메시끼리는 같은 프레임에 계산한다 |
 
 ### 1.4 단계
 
@@ -64,7 +68,7 @@
 | BG2 | `SkeletalMeshComponent::SetPoseUpdateStep`: pose 계산 건너뛰기와 보간(2.4절) | AnimationComposition 세션의 묶음 push(같은 파일을 고친다) |
 | BG3 | `AnimationBudgetSubsystem`, `BudgetedSkeletalMeshComponent`, CVar, Sparks, 편집기 등록(3장) | BG1, BG2 |
 | BG4 | 디버그 표시와 성능 측정(4장, 5.2절) | BG3 |
-| BG5 | 예산 없이 컴포넌트마다 화면 크기로 간격을 정하기(UE URO). `SkinnedMeshComponent`에 이미 있는 `enableUpdateRateOptimizations`, `displayDebugUpdateRateOptimizations`를 연결한다 | BG2. 착수할 때 UE `FAnimUpdateRateManager`와 대조해 이 문서에 적는다 |
+| BG5 | 예산 없이 컴포넌트마다 화면 크기로 간격을 정하기(UE URO, 6장) | BG2 |
 
 ## 2. 계산
 
@@ -351,8 +355,81 @@ Development 빌드에서 본 70개인 메시 300개와 1,000개로 잰다. 표�
 
 건너뛴 Tick이 pose를 계산하는 Tick의 5%를 넘거나 1,000개에서 배분기와 건너뛴 Tick의 합이 0.5ms를 넘으면, 컴포지션이 없는 메시는 시간을 모아 두고 Tick을 통째로 건너뛰는 길을 더한다. BGD1을 그때 고친다.
 
+## 6. 화면 크기로 정하는 간격(BG5, UE URO)
+
+예산과 상관없이 컴포넌트가 스스로 간격을 정한다. `enableUpdateRateOptimizations`를 켠 메시에만 하고 기본은 꺼짐이다(UE와 같다). 예산이 배분한 Tick에는 예산의 step이 이긴다. 예산이 꺼져 있으면 `BudgetedSkeletalMeshComponent`도 이 규칙을 쓴다.
+
+### 6.1 간격
+
+위에서부터 처음 맞는 것을 쓴다.
+
+| 경우 | 간격 | 그 사이 |
+|---|---|---|
+| 그려지지 않는 메시(전용 서버의 메시도 같다) | `offScreenInterval`(4) | `Hold` |
+| 화면 크기를 들은 적이 없음(렌더 장면이 없는 World, 첫 프레임) | 1 | — |
+| 어느 시점에도 들어오지 않은 지 1초가 넘음 | `offScreenInterval` | `Hold` |
+| 플레이어가 조종하는 Actor의 메시(6.3절) | 1 | — |
+| `usesLodIntervals` | 지금 LOD의 `lodIntervals`. 표보다 큰 LOD는 마지막 값 | 아래 |
+| 그 밖 | 화면 크기가 `screenSizes[i]`보다 큰 첫 `i` + 1. 없으면 문턱의 수 + 1 | 아래 |
+
+보이는 동안 간격이 2 이상이고 `maxInterpolatedInterval`(3) 이하면 보간하고, 더 길면 `Hold`다.
+
+- 화면 크기는 경계 구의 지름이 화면에서 차지하는 비율이다(`MeshScreenSize`, LOD 문턱과 같은 단위). 시점이 여럿이면 화면에 든 것 가운데 가장 큰 값이다. UE의 기본 문턱 0.24와 0.12는 반지름의 제곱이므로 `2√x`로 바꾼 0.98과 0.69다.
+- 화면에 드는지는 경계 구를 `animation_update_rate.visibility_margin`(500cm)만큼 키워 시점의 네 옆면과 견준다. 화면 바로 밖에서 돌아올 때와 그림자를 위한 것이다(BGD6). 물체에 가린 것은 화면에 있는 것으로 본다.
+- leader는 자기와 따르는 메시 가운데 가장 큰 화면 크기를 쓴다. leader를 숨기고 부품만 그리는 캐릭터도 있다.
+- 메시가 화면에 돌아온 Tick에는 간격과 상관없이 계산하고 보간하지 않는다(`Hold`로 계산한다 — 2.3절과 같다).
+
+### 6.2 차례
+
+컴포넌트가 진행한 Tick의 수에 Actor마다 다른 어긋남을 더해 간격으로 나눈 나머지가 0이면 계산한다. 간격이 바뀌는 동안에도 마지막 계산 뒤로 지난 Tick이 지금 간격에 닿으면 계산한다(UE와 같다). 보간 비율은 다음 계산까지 남은 Tick으로 정한다(2.4절).
+
+### 6.3 플레이어의 메시
+
+`Actor::IsPlayerControlled()`를 World 모듈에 더한다. 기본은 거짓이고 `Pawn`이 조종자가 `PlayerController`인지로 답한다(UE `APawn::IsPlayerControlled`). 메시의 Actor나 그 Actor의 `Instigator()`가 참이면 플레이어의 메시다. UE의 `GetInstigatorController<APlayerController>()`와 같다.
+
+### 6.4 값
+
+```cpp
+// WorldIntegration/Components/PoseUpdateRateParameters.h
+struct PoseUpdateRateParameters {
+    // 간격이 1, 2, …인 화면 크기의 문턱이다. 큰 값부터 screenSizeCount개를 쓴다.
+    float screenSizes[MaxScreenSizes] = {0.98f, 0.69f};
+    uint32 screenSizeCount = 2;
+    // 화면 크기 대신 LOD마다 정한 간격을 쓴다(UE bShouldUseLodMap). UE는 건너뛸 프레임 수를
+    // 적으므로 1을 더한 값이다.
+    bool usesLodIntervals = false;
+    int32 lodIntervals[MaxLodIntervals] = {1};
+    uint32 lodIntervalCount = 1;
+    int32 offScreenInterval = 4;
+    int32 maxInterpolatedInterval = 3;
+};
+
+// SkeletalMeshComponent
+Result<void> SetPoseUpdateRateParameters(const PoseUpdateRateParameters& parameters) noexcept;
+```
+
+UE처럼 코드로만 정한다. 저장하지 않는다. 문턱이 유한하지 않거나 음수이거나 큰 값부터가 아니면, 간격이 1보다 작거나 255보다 크면 `InvalidArgument`이고 있던 값을 둔다. UE `bShouldUseMinLod`는 만들지 않는다. LOD를 고르기 전의 값으로 간격을 정하는 것인데, `lodIntervals`에 같은 값을 적으면 된다.
+
+| UE | Rocks |
+|---|---|
+| `FAnimUpdateRateParameters` | `PoseUpdateRateParameters` |
+| `a.URO.Enable` | `animation_update_rate.enabled`(참) |
+| `a.URO.DisableInterpolation` | `animation_update_rate.interpolation`(참. 거짓이면 모두 `Hold`) |
+| `a.URO.ForceInterpolation` | `animation_update_rate.debug_force_interpolation`(치트) |
+| `a.URO.ForceAnimRate` | `animation_update_rate.debug_force_interval`(0–255, 치트). 화면에 있고 플레이어의 것이 아닌 메시에만 쓴다 |
+| `a.URO.Draw`, `bDisplayDebugUpdateRateOptimizations` | `animation_update_rate.debug_draw`, `displayDebugUpdateRateOptimizations` |
+
+디버그 표시는 메시의 경계 상자와 글 한 줄이다. 예: `1/3 I 0.52`는 3 Tick에 한 번, 보간, 화면 크기 0.52다. 색은 UE와 같다: 1은 빨강, 2는 초록, 3은 파랑, 그보다 길면 검정이다.
+
+### 6.5 시험
+
+- 간격: 표의 줄마다, 문턱의 경계, 시점 둘, 여유 거리, 1초, 숨긴 메시, LOD 표, 잘못된 값.
+- 차례: 어떤 간격이든 시간과 이벤트가 매 프레임 계산할 때와 같음, 간격마다 계산한 수, 간격이 줄고 늘 때 멈추지 않음, 0.1초마다 Tick하는 메시, Actor가 많을 때 고르게 나뉨.
+- 연결: 렌더 장면이 정한 화면 크기, leader를 숨긴 묶음, 돌아온 Tick, 플레이어의 메시와 그가 든 무기, 예산과 함께 켬, 래그돌, CVar, 디버그 표시, 할당하지 않음.
+
 ## 변경 이력
 
+- 개정 8(2026-12-28): BG5의 설계를 적었다(6장, BGD11–BGD14). UE 5.8 `FAnimUpdateRateManager`와 `FAnimUpdateRateParameters`를 대조했다.
 - 개정 7(2026-12-28): BG4 리뷰를 반영했다. 억지로 정한 간격과 줄인 일을 끈 프레임에 바로 되돌리기, 그동안의 급한 표시, World가 내려갈 때의 카운터(4장).
 - 개정 6(2026-12-28): BG3 리뷰를 반영했다. 돌아온 프레임의 움직임을 모션 벡터에서 빼기, 처리기가 여럿일 때 알리는 차례, 없애기로 한 컴포넌트, 다시 켠 프레임, 멈춘 World(2.3, 3.2, 3.3절). 디버그 표시의 글과 카운터를 정했다(4장).
 - 개정 5(2026-12-28): BG2 리뷰를 반영하고 BG3을 쓰면서 정했다. `Hold`의 움직임을 렌더러에서도 버리기, 시간을 옮긴 뒤와 래그돌을 끈 뒤 바로 계산하기, `skipKinematicUpdateWhenInterpolating`(2.4절). 쓰지 못한 step의 계산을 남기기(BGD10), 숨긴 컴포넌트, 비용에 물리 마무리를 넣기, 켜고 끄기를 반영하는 때, 게임 코드를 부르는 차례, Sparks API(3.4절).

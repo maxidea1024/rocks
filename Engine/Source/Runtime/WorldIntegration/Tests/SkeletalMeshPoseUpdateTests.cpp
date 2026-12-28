@@ -1,5 +1,5 @@
+#include "PhysicsPoseRig.h"
 #include "PoseUpdateRig.h"
-#include "RagdollTestSupport.h"
 #include "RootMotionRig.h"
 
 #include <Animation/Composition/CompositionBlendMode.h>
@@ -538,24 +538,9 @@ TEST(SkeletalMeshPoseUpdate_Physics) {
     using ragdoll_test_support::HandBody;
     constexpr float Hand = ReferenceArm + static_cast<float>(ragdoll_test_support::BoneSpacing);
     constexpr float ArmPerFrame = 30.0f * static_cast<float>(FrameSeconds);
-    Ragdoll rig;
+    PhysicsPoseRig rig;
     REQUIRE(rig.ready);
-    const ObjectHandle mesh =
-        rig.Spawn([](SkeletalMeshComponent& c) noexcept { c.SetEnableGravity(false); });
-    REQUIRE(!mesh.IsNull());
-    auto shared =
-        SharedPtr<SkinnedMeshShared>::TryMake(rig.fixture.allocator, rig.fixture.allocator);
-    auto borrowed = rig.assets.Write();
-    REQUIRE(shared && borrowed);
-    SkeletalMesh* source = skinned_mesh_component_tests_file::Get(borrowed.Value());
-    REQUIRE(source != nullptr && ReadSkinnedMeshShared(*source, rig.assets.skeleton, nullptr,
-                                                       &rig.assets.registry, *shared.Value()));
-    shared.Value()->skeleton = SkeletonAsset;
-    shared.Value()->physicsAsset = rig.MakePhysics();
-    auto clip = mesh_fixture::MakeAnimatedClip(rig.fixture.allocator, rig.assets.skeleton,
-                                               rig.assets.Intern("m0"));
-    SoftObjectRef<AnimationAsset> reference(rig.fixture.allocator);
-    REQUIRE(clip && reference.TryAssign(ClipAsset, {}));
+    const ObjectHandle mesh = rig.mesh;
     const auto next = [&](const PoseUpdateStep& step) noexcept {
         rig.Inspect(mesh, [&](SkeletalMeshComponent& c) noexcept {
             (c.*(&StepAccess::SetPoseUpdateStep))(step);
@@ -568,13 +553,8 @@ TEST(SkeletalMeshPoseUpdate_Physics) {
                     [&](SkeletalMeshComponent& c) noexcept { body = c.PhysicsBodies()[HandBody]; });
         return Near(static_cast<float>(rig.Read(body).location.x), x, 0.01f);
     };
-    rig.Inspect(mesh, [&](SkeletalMeshComponent& c) noexcept {
-        REQUIRE(c.ApplyLoadedSkinnedMesh(HeroAsset,
-                                         SharedPtr<const SkinnedMeshShared>(Move(shared.Value()))));
-        c.SetAllBodiesSimulatePhysics(false);
-        REQUIRE(c.PlayAnimation(reference, true) && c.ApplyLoadedClip(ClipAsset, clip));
-        CHECK(!c.ShouldBlendPhysicsBones());
-    });
+    rig.Inspect(mesh,
+                [](SkeletalMeshComponent& c) noexcept { CHECK(!c.ShouldBlendPhysicsBones()); });
     next({});
     CHECK(handAt(Hand + ArmPerFrame));
     next(MakeStep(Mode::Hold, false));

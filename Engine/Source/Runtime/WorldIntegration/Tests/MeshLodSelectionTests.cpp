@@ -79,6 +79,56 @@ TEST(MeshLodSelection_ScreenSize) {
     CHECK(Near(MeshScreenSize(MeshLodViewOf(flat), center * 50.0, Radius), 0.25));
 }
 
+// 옆면은 구가 살짝 걸칠 때까지 안으로 본다. 90도 view에서 옆면은 대각선이다.
+TEST(MeshLodSelection_MightShowMesh) {
+    const MeshLodView square = MeshLodViewOf(SquareView(1000, 1000));
+    const double touching = 1000.0 + Radius * math::Sqrt(2.0);
+    CHECK(MightShowMesh(square, Vec3d(1000.0, 0.0, 0.0), Radius, 0.0));
+    CHECK(MightShowMesh(square, Vec3d(1000.0, touching - 1.0, 0.0), Radius, 0.0));
+    CHECK(!MightShowMesh(square, Vec3d(1000.0, touching + 1.0, 0.0), Radius, 0.0));
+    CHECK(!MightShowMesh(square, Vec3d(1000.0, 0.0, -touching - 1.0), Radius, 0.0));
+    CHECK(MightShowMesh(square, Vec3d(1000.0, 0.0, -touching - 1.0), Radius, 1.0));
+    CHECK(!MightShowMesh(square, Vec3d(-1000.0, 0.0, 0.0), Radius, 0.0));
+    CHECK(MightShowMesh(square, Vec3d(-10.0, 0.0, 0.0), Radius, 0.0));
+
+    // 넓은 화면은 위아래가 좁다.
+    const MeshLodView wide = MeshLodViewOf(SquareView(2000, 1000));
+    CHECK(MightShowMesh(wide, Vec3d(1000.0, 900.0, 0.0), Radius, 0.0));
+    CHECK(!MightShowMesh(wide, Vec3d(1000.0, 0.0, 900.0), Radius, 0.0));
+
+    // 카메라를 돌리면 옆면도 돈다.
+    render::ViewDesc turned = SquareView(1000, 1000);
+    turned.cameraRotation = Rotator<double>(0.0, 90.0, 0.0);
+    CHECK(MightShowMesh(MeshLodViewOf(turned), Vec3d(0.0, 1000.0, 0.0), Radius, 0.0));
+    CHECK(!MightShowMesh(MeshLodViewOf(turned), Vec3d(1000.0, 0.0, 0.0), Radius, 0.0));
+
+    render::ViewDesc flat = SquareView(2000, 1000);
+    flat.projection = render::ViewProjection::Orthographic;
+    flat.orthoWidth = 800.0;
+    const MeshLodView ortho = MeshLodViewOf(flat);
+    CHECK(MightShowMesh(ortho, Vec3d(5000.0, 499.0, 0.0), Radius, 0.0));
+    CHECK(!MightShowMesh(ortho, Vec3d(5000.0, 501.0, 0.0), Radius, 0.0));
+    CHECK(MightShowMesh(ortho, Vec3d(5000.0, 0.0, 299.0), Radius, 0.0));
+    CHECK(!MightShowMesh(ortho, Vec3d(5000.0, 0.0, 301.0), Radius, 0.0));
+
+    // 옆면을 모르는 view는 늘 든다고 한다.
+    CHECK(MightShowMesh(HalfView(), Vec3d(-1000.0, 9000.0, 0.0), Radius, 0.0));
+}
+
+// 화면에 든 view 가운데 가장 큰 크기다. 더 가까워도 옆을 보는 view는 세지 않는다.
+TEST(MeshLodSelection_ShownScreenSize) {
+    const Vec3d center(1000.0, 0.0, 0.0);
+    render::ViewDesc close = SquareView(1000, 1000);
+    close.cameraLocation = Vec3d(900.0, 0.0, 0.0);
+    close.cameraRotation = Rotator<double>(0.0, 180.0, 0.0);
+    const MeshLodView views[] = {MeshLodViewOf(SquareView(1000, 1000)), MeshLodViewOf(close)};
+    constexpr double SmallRadius = 10.0;
+    CHECK(Near(ShownMeshScreenSize(views, center, SmallRadius, 0.0), 0.01));
+    CHECK(Near(ShownMeshScreenSize(views, center, SmallRadius, 500.0), 0.1));
+    CHECK(ShownMeshScreenSize(views, Vec3d(500.0, 5000.0, 0.0), SmallRadius, 0.0) < 0.0);
+    CHECK(ShownMeshScreenSize({}, center, SmallRadius, 0.0) < 0.0);
+}
+
 TEST(MeshLodSelection_Static) {
     // 문턱보다 작아야 그 LOD다.
     CHECK(StaticLod(4.0) == 0 && StaticLod(0.501) == 0);

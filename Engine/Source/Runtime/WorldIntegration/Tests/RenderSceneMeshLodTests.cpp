@@ -694,6 +694,47 @@ TEST(WorldIntegration_SkinnedLodWaitsForFollowers) {
     CHECK(rig.Lod(follower) == 1);
 }
 
+// 간격을 화면 크기로 정하는 메시에는 프레임마다 화면 크기를 알린다. 어느 시점에도 들지 않으면
+// 크기를 남기지 않는다(Docs/Design/AnimationBudget 6.1절).
+TEST(WorldIntegration_SkinnedMeshHearsItsScreenSize) {
+    struct ViewAccess : SkeletalMeshComponent {
+        using SkeletalMeshComponent::RenderedView;
+        using SkeletalMeshComponent::TakeRenderedView;
+    };
+    SkinnedLodRig rig;
+    REQUIRE(rig.ShowSkinned());
+    ViewAccess::RenderedView view;
+    const auto look = [&rig, &view](double distance) noexcept {
+        view = {};
+        rig.Look(distance);
+        // 앞 프레임의 시점을 쓴다.
+        REQUIRE(rig.Run(2));
+        REQUIRE(rig.Skinned(rig.component, [&view](SkeletalMeshComponent& mesh) noexcept {
+            view = (mesh.*(&ViewAccess::TakeRenderedView))();
+            return true;
+        }));
+    };
+    look(1000.0);
+    CHECK(!view.isMeasured);
+    REQUIRE(rig.Skinned(rig.component, [](SkeletalMeshComponent& mesh) noexcept {
+        mesh.SetEnableUpdateRateOptimizations(true);
+        return true;
+    }));
+    double radius = 0.0;
+    REQUIRE(rig.Skinned(rig.component, [&radius](SkeletalMeshComponent& mesh) noexcept {
+        radius = mesh.Bounds().sphereRadius;
+        return radius > 0.0;
+    }));
+    look(1000.0);
+    CHECK(view.isDrawn && view.isMeasured && view.isSeen);
+    CHECK(math::Abs(static_cast<double>(view.screenSize) - radius / 1000.0) < 1.0e-5);
+    // 카메라가 지나쳐 등을 진다.
+    look(-5000.0);
+    CHECK(view.isDrawn && view.isMeasured && !view.isSeen);
+    look(2000.0);
+    CHECK(view.isSeen);
+}
+
 // 컴포넌트의 최소 LOD와 고정 LOD를 넘는 LOD는 올리지 않는다.
 TEST(WorldIntegration_SkinnedLodRespectsComponentLimits) {
     constexpr int32 MeshMinLod = 1;

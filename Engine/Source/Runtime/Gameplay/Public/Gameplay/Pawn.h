@@ -53,6 +53,9 @@ public:
         return controller_;
     }
 
+    // 조종하는 Controller가 PlayerController인지다.
+    bool IsPlayerControlled() const noexcept override;
+
     // 조종하는 Controller의 PlayerState다(없으면 null).
     ObjectHandle PlayerStateHandle() const noexcept {
         return playerState_;

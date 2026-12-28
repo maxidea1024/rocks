@@ -63,7 +63,7 @@
 | `syncAttachParentLod` | bool | 참 | 부착 부모 skinned 메시의 LOD를 쓴다(CM7c2) |
 | `castCapsuleDirectShadow`·`castCapsuleIndirectShadow` | bool | 거짓 | capsule 그림자(physics asset 형상 — 렌더·CR16 뒤) |
 | `capsuleIndirectShadowMinVisibility` | float | 0.1 | [0, 1] |
-| `useScreenRenderStateForUpdate`·`enableUpdateRateOptimizations`·`displayDebugUpdateRateOptimizations` | bool | 거짓 | 갱신 빈도 최적화(URO — 애니메이션 예산 단계) |
+| `useScreenRenderStateForUpdate`·`enableUpdateRateOptimizations`·`displayDebugUpdateRateOptimizations` | bool | 거짓 | 갱신 빈도 최적화(URO). 뒤의 둘은 화면 크기로 pose 계산의 간격을 정하고 그 간격을 표시한다(`AnimationBudget` 6장). `useScreenRenderStateForUpdate`는 아직 읽는 곳이 없다 |
 | `renderStatic` | bool | 거짓 | 참조 pose로만 그린다(skinning 갱신 없음 — CM7c2) |
 | `ignoreLeaderPoseComponentLod` | bool | 거짓 | follower가 leader LOD를 따르지 않는다(CM7c3) |
 | `sortTriangles` | bool | 거짓 | (편집기 전용 아님 — UE `#if`는 `:953`에서 닫힘) |

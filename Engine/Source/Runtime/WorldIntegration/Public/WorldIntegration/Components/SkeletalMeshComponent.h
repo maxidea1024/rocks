@@ -53,6 +53,7 @@
 #include <WorldIntegration/Components/AnimationSlotLayer.h>
 #include <WorldIntegration/Components/ClipEventPhase.h>
 #include <WorldIntegration/Components/ClipInSlotOptions.h>
+#include <WorldIntegration/Components/PoseUpdateRateParameters.h>
 #include <WorldIntegration/Components/PoseUpdateStep.h>
 #include <WorldIntegration/Components/SkeletalMeshAnimationAdvance.h>
 #include <WorldIntegration/Components/SkeletalMeshAnimationDescription.h>
@@ -78,6 +79,7 @@ namespace rocks {
 class AnimationComposition;
 class ClothSimulationInteractor;
 class NamePool;
+class PoseUpdateRate;
 class SkeletalMeshAnimationCompositions;
 class SkeletalMeshAnimationText;
 class SkeletalMeshBlendPlayback;
@@ -353,6 +355,12 @@ public:
     // 사용 예:
     //   mesh.SetEnablePerPolyCollision(true);   // 다음 trace가 메시 삼각형과 만난다
     void SetEnablePerPolyCollision(bool value) noexcept;
+
+    // 화면 크기로 pose 계산의 간격을 정하는 값을 바꾼다(UE OnAnimUpdateRateParamsCreated,
+    // Docs/Design/AnimationBudget 6.4절). enableUpdateRateOptimizations를 켠 동안 쓴다. 오류:
+    // InvalidArgument(PoseUpdateRateParameters::IsValid가 거짓이다), OutOfMemory. 실패하면 있던
+    // 값을 그대로 쓴다.
+    Result<void> SetPoseUpdateRateParameters(const PoseUpdateRateParameters& parameters) noexcept;
 
     bool SkipsKinematicUpdateWhenInterpolating() const noexcept {
         return skipKinematicUpdateWhenInterpolating_;
@@ -2686,8 +2694,17 @@ private:
     // Tick 밖에서 pose를 계산해 바로 보인다. 다음 Tick도 보간하지 않고 바로 계산한다.
     void EvaluateAnimationPose() noexcept;
 
-    // SetPoseUpdateStep의 값을 이번 Tick의 것으로 가져온다.
-    void BeginPoseStep() noexcept;
+    // 이번 Tick의 step을 정한다. SetPoseUpdateStep의 값이 있으면 그것이고, 없으면 화면 크기로
+    // 정한다.
+    void BeginPoseStep(double deltaSeconds) noexcept;
+    // 화면 크기로 정하는 간격을 쓰는지다(Docs/Design/AnimationBudget 6장).
+    bool UsesPoseUpdateRate() const noexcept;
+    // 화면 크기로 정한 이번 Tick의 step이다.
+    PoseUpdateStep AdvancePoseUpdateRate(double deltaSeconds) noexcept;
+    // 메시의 Actor나 그 Instigator를 플레이어가 조종하는지다.
+    bool IsOwnedByPlayer() noexcept;
+    // 간격을 메시의 자리에 그린다.
+    void DrawPoseUpdateRate() noexcept;
     // 이번 Tick의 pose를 계산하거나 보간한다. wantsPose는 보이는지에 따라 정한 값이다(8.4절).
     // pose를 새로 썼거나, 계산할 재생이 없어 바깥이 쓰는 pose를 그대로 쓰면 참이다.
     bool UpdatePose(bool wantsPose) noexcept;
@@ -3096,6 +3113,10 @@ private:
     // 다음 Tick과 지금 Tick의 step이다(Docs/Design/AnimationBudget 2.4절).
     ROCKS_NATIVE() PoseUpdateStep nextPoseStep_;
     ROCKS_NATIVE() PoseUpdateStep poseStep_;
+    // nextPoseStep_을 바깥이 정했다.
+    ROCKS_NATIVE() bool hasNextPoseStep_ = false;
+    // 화면 크기로 정하는 간격이다. 처음 쓸 때 만든다.
+    ROCKS_NATIVE() UniquePtr<PoseUpdateRate> poseUpdateRate_;
     // 보간하는 동안 보이는 pose다. 처음 보간할 때 만든다.
     ROCKS_NATIVE() UniquePtr<SkeletalMeshShownPose> shownPose_;
     // 다음 계산은 step과 상관없이 바로 하고 보간하지 않는다.

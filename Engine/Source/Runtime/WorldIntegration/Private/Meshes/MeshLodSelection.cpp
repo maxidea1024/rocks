@@ -1,6 +1,7 @@
 #include <WorldIntegration/Meshes/MeshLodSelection.h>
 
 #include <Core/Math/MathUtility.h>
+#include <Core/Math/Quaternion.h>
 
 namespace rocks {
 
@@ -41,7 +42,46 @@ MeshLodView MeshLodViewOf(const render::ViewDesc& view) noexcept {
         made.isPerspective ? 1.0 / math::Tan(view.horizontalFov * 0.5) : 2.0 / view.orthoWidth;
     made.screenMultiple = 0.5 * math::Max(across, across * aspect);
     made.lodDistanceFactor = view.lodDistanceFactor;
+    const Quatd rotation = view.cameraRotation.ToQuaternion();
+    made.forward = rotation.RotateVector(Vec3d(1.0, 0.0, 0.0));
+    made.right = rotation.RotateVector(Vec3d(0.0, 1.0, 0.0));
+    made.up = rotation.RotateVector(Vec3d(0.0, 0.0, 1.0));
+    made.halfWidth = 1.0 / across;
+    made.halfHeight = made.halfWidth / aspect;
     return made;
+}
+
+bool MightShowMesh(const MeshLodView& view, const Vec3d& center, double radius,
+                   double margin) noexcept {
+    if (view.halfWidth <= 0.0 || view.halfHeight <= 0.0) {
+        return true;
+    }
+
+    const Vec3d offset = center - view.origin;
+    const double reach = radius + margin;
+    const auto isInside = [&](const Vec3d& axis, double half) noexcept {
+        const double across = math::Abs(Dot(offset, axis));
+        if (!view.isPerspective) {
+            return across <= half + reach;
+        }
+
+        // 옆면까지의 거리다. 옆면의 법선은 (1, half)를 길이로 나눈 것이다.
+        const double outside = across - half * Dot(offset, view.forward);
+        return outside <= reach * math::Sqrt(1.0 + half * half);
+    };
+    return isInside(view.right, view.halfWidth) && isInside(view.up, view.halfHeight);
+}
+
+double ShownMeshScreenSize(Span<const MeshLodView> views, const Vec3d& center, double radius,
+                           double margin) noexcept {
+    double largest = -1.0;
+    for (const MeshLodView& view : views) {
+        if (MightShowMesh(view, center, radius, margin)) {
+            largest = math::Max(largest, MeshScreenSize(view, center, radius));
+        }
+    }
+
+    return largest;
 }
 
 double MeshScreenSize(const MeshLodView& view, const Vec3d& center, double radius) noexcept {

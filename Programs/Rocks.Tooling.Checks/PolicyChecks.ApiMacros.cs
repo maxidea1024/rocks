@@ -126,6 +126,8 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/IkRigAnimation/Private/IkRigAnimationSettings.h",
         // 시험이 Motion Warping의 CVar를 직접 등록한다(MotionWarping 4.5절 — EngineModular 링크).
         "Engine/Source/Runtime/MotionWarpingWorld/Private/MotionWarpingSettings.h",
+        // 시험이 화면 크기로 정하는 pose 간격을 World 없이 돌린다(AnimationBudget 6.5절 — EngineModular 링크).
+        "Engine/Source/Runtime/WorldIntegration/Private/Components/PoseUpdateRate.h",
         // 시험이 애니메이션 예산의 배분과 묶음을 World 없이 돌리고, CVar를 등록하고, 시계를 바꾸고, 디버그 글을 만든다(AnimationBudget 5.1절 — EngineModular 링크).
         "Engine/Source/Runtime/AnimationBudget/Private/AnimationBudgetClock.h",
         "Engine/Source/Runtime/AnimationBudget/Private/AnimationBudgetDebugText.h",

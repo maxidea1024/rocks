@@ -10,6 +10,7 @@
 #include <WorldIntegration/Materials/MaterialRenderInfo.h>
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
 
+#include "../PoseUpdateRateSettings.h"
 #include "../RenderLodSettings.h"
 
 // 화면 크기로 메시 LOD를 고른다(Docs/Design/EngineRuntime 30.9절 ML2·ML3). 정적 메시는 고른 LOD를
@@ -219,13 +220,21 @@ void RenderSceneSubsystem::PrepareSkinnedLod(const Primitive& primitive) noexcep
             wanted = current;
             told = current;
             posed = component.HasSkinningFrame();
+            const ComponentBounds& bounds = component.Bounds();
+            // 따르는 메시의 값은 leader가 가져간다.
+            if (component.EnablesUpdateRateOptimizations() ||
+                !component.LeaderPoseComponent().IsNull()) {
+                component.SetRenderedScreenSize(static_cast<float>(
+                    ShownMeshScreenSize(lodViews_.View(), bounds.origin, bounds.sphereRadius,
+                                        pose_update_rate_settings::VisibilityMargin())));
+            }
+
             // leader의 LOD를 따르는 메시는 leader가 바꾼다.
             if (component.FollowsLeaderLod()) {
                 return true;
             }
 
             told = component.LodForDesired(component.DesiredLodFromRender());
-            const ComponentBounds& bounds = component.Bounds();
             desired = SelectSkinnedMeshLod(lodViews_.View(), bounds.origin, bounds.sphereRadius,
                                            mesh->lodThresholds.View(), current,
                                            render_lod_settings::SkeletalMeshRadiusScale());

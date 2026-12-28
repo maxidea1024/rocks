@@ -1,5 +1,6 @@
 #include <AnimationRuntime/PoseSkeleton.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <World/Component.generated.h>
 #include <World/ComponentAssetBoundsSource.h>
 #include <World/ComponentValueChecks.h>
@@ -418,6 +419,27 @@ void SkinnedMeshComponent::DetachFromLeader(bool vanished) noexcept {
     InvalidateBounds();
     MarkRenderStateDirtyIfPresent();
     OnLeaderPoseChanged();
+}
+
+SkinnedMeshComponent::RenderedView SkinnedMeshComponent::TakeRenderedView() noexcept {
+    RenderedView view;
+    view.isDrawn = IsPoseVisible() && (IsVisible() || CastsHiddenShadow());
+    view.isMeasured = isScreenSizeMeasured_;
+    view.isSeen = isSeen_;
+    view.screenSize = isSeen_ ? renderedScreenSize_ : 0.0f;
+    isSeen_ = false;
+    for (const ObjectHandle follower : followers_) {
+        (void)GetWorld().With<SkinnedMeshComponent>(
+            follower, [&view](SkinnedMeshComponent& component) noexcept {
+                const RenderedView other = component.TakeRenderedView();
+                view.isDrawn |= other.isDrawn;
+                view.isMeasured |= other.isMeasured;
+                view.isSeen |= other.isSeen;
+                view.screenSize = math::Max(view.screenSize, other.screenSize);
+            });
+    }
+
+    return view;
 }
 
 void SkinnedMeshComponent::ReleaseLeaderLinks() noexcept {
