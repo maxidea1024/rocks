@@ -1,55 +1,12 @@
 #include "ControlRigCallUpdate.h"
 #include "ControlRigFunctionPinRecord.h"
 
-#include <ControlRig/RigNodeRegistry.h>
-#include <ControlRigTools/ControlRigFunctionPin.generated.h>
 #include <ControlRigTools/ControlRigFunctionPinKey.h>
+#include <Core/Containers/Array.h>
 #include <Core/Text/NamePool.h>
-#include <Meta/GeneratedType.h>
-#include <NodeGraph/NodePropertyList.h>
-#include <NodeGraph/NodePropertyReader.h>
 #include <Platform/Memory.h>
 
 namespace rocks {
-
-namespace {
-
-using PinRecords = Array<ControlRigFunctionPinRecord>;
-
-// properties의 field에 적힌 핀들이다. 글은 properties를 가리킨다.
-Result<void> ReadPins(const TypeSchema& schema, Span<const uint8> properties, StringView field,
-                      PinRecords& out) noexcept {
-    auto reader = OpenRigNodeProperties(schema, properties, out.GetAllocator());
-    if (!reader) {
-        return Result<void>::Failure(reader.Error());
-    }
-
-    auto list =
-        reader.Value().OpenStructArray(field, GeneratedType<ControlRigFunctionPin>::Schema());
-    if (!list) {
-        return Result<void>::Failure(list.Error());
-    }
-
-    for (usize index = 0; index < list.Value().Count(); ++index) {
-        auto element = list.Value().Element(index);
-        if (!element) {
-            return Result<void>::Failure(element.Error());
-        }
-
-        auto pin = ControlRigFunctionPinRecord::Read(element.Value());
-        if (!pin) {
-            return Result<void>::Failure(pin.Error());
-        }
-
-        if (auto added = out.TryPushBack(pin.Value()); !added) {
-            return added;
-        }
-    }
-
-    return Result<void>::Success();
-}
-
-} // namespace
 
 Result<void> AddControlRigPinOwnerUpdate(const ControlRigCatalog& catalog, Guid graph,
                                          const nodegraph::GraphNode& node, StringView pinsField,
@@ -62,15 +19,15 @@ Result<void> AddControlRigPinOwnerUpdate(const ControlRigCatalog& catalog, Guid 
     }
 
     Allocator& allocator = out.GetAllocator();
-    PinRecords before(allocator);
-    PinRecords after(allocator);
+    Array<ControlRigFunctionPinRecord> before(allocator);
+    Array<ControlRigFunctionPinRecord> after(allocator);
     if (!node.inputDefaults.IsEmpty()) {
         const TypeSchema& schema = catalog.Find(node.type)->Properties()();
-        if (auto read = ReadPins(schema, old, pinsField, before); !read) {
+        if (auto read = ReadControlRigFunctionPins(schema, old, pinsField, before); !read) {
             return read;
         }
 
-        if (auto read = ReadPins(schema, properties, pinsField, after); !read) {
+        if (auto read = ReadControlRigFunctionPins(schema, properties, pinsField, after); !read) {
             return read;
         }
     }

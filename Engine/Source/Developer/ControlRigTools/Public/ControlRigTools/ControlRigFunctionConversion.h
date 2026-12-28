@@ -1,0 +1,100 @@
+#pragma once
+
+#include <Base/Guid.h>
+#include <Base/Types.h>
+#include <Core/Result.h>
+#include <Core/Text/Name.h>
+#include <Core/Text/StringView.h>
+#include <NodeGraph/GraphCommand.h>
+#include <NodeGraph/GraphDocument.h>
+#include <NodeGraph/GraphIdSource.h>
+#include <NodeGraph/GraphReadView.h>
+
+// 접은 그래프와 함수를 서로 바꾸는 명령이다(Docs/Design/ControlRig 16.8절). 함수마다 명령을 out의
+// 끝에 더하고, 부르는 쪽이 GraphMutator::Execute 한 번으로 실행한다(되돌리기도 한 번이다).
+//
+// 뜻을 지킬 수 없으면 명령을 더하지 않고 결과의 problem에 까닭을 준다. 그것은 오류가 아니다. 오류를
+// 돌려주면 out을 버린다.
+//
+// 사용 예(접은 노드의 메뉴):
+//   GraphCommandList commands(allocator);
+//   auto made = BuildCollapsedToFunctionCommands(view, &layout, catalog, graph, node, "", ids,
+//                                                commands);
+//   if (!made) { return made.Error(); }
+//   if (made.Value().problem != ControlRigConversionProblem::None) {
+//       Show(ControlRigConversionMessage(made.Value().problem), made.Value().at);
+//   } else {
+//       mutator.Execute(source, mutator.Revision(), commands);
+//   }
+namespace rocks {
+
+class ControlRigCatalog;
+class ControlRigFunctionSource;
+
+// 바꾸지 않은 까닭이다.
+enum class ControlRigConversionProblem : uint8 {
+    None,
+    // 접은 그래프에서 이어진 실행 입력이나 출력이 둘 이상이다.
+    ManyExecutionInputs,
+    ManyExecutionOutputs,
+    // 실행이 갈래나 반복의 안에서 바깥으로 나간다. 함수를 부르면 뒤의 노드가 언제나 돈다.
+    ExecutionLeavesEarly,
+    // 실행 줄이 접힌 그래프 안에서 끝난다. 그 뒤에 이을 자리가 없다.
+    ExecutionEndsInside,
+    // 바깥 반복의 Break나 Continue가 안에 있다.
+    LoopIsOutside,
+    // 이벤트 노드가 안에 있다.
+    HasEvent,
+    // 이어진 값의 타입을 정할 수 없다.
+    TypeUnknown,
+    // 지역 변수를 쓰는 노드가 있다.
+    UsesLocalVariable,
+    // 다른 rig의 변수가 이쪽 변수에 이어지지 않았다.
+    VariableNotLinked,
+    // 없어진 핀에 연결이나 값이 남아 있다.
+    HasOrphanedPin,
+    // 함수가 없거나 읽을 수 없다.
+    FunctionMissing,
+    // 함수가 자기를 부른다.
+    FunctionCallsItself,
+    // 출력이 갈래나 반복의 안에서 정해진다.
+    OutputIsConditional
+};
+
+// 화면에 보이는 영어 설명이다. None이면 비어 있다.
+ROCKS_CONTROLRIGTOOLS_API StringView
+ControlRigConversionMessage(ControlRigConversionProblem problem) noexcept;
+
+struct ControlRigConversionResult {
+    // 문제가 있는 자리다. 다른 rig의 함수 안이면 asset이 그 rig이고, 이 문서면 비어 있다.
+    struct Place {
+        Guid asset;
+        Guid graph;
+        Guid node;
+        Name pin;
+    };
+
+    ControlRigConversionProblem problem = ControlRigConversionProblem::None;
+    Place at;
+    // 새 함수나 접힌 그래프와, 그것을 가리키는 새 노드다. 문제가 있으면 비어 있다.
+    Guid graph;
+    Guid node;
+};
+
+// graph의 접은 노드 collapsed를 함수와 그것을 부르는 노드로 바꾼다. 안의 노드는 id 그대로 함수로
+// 옮긴다. name이 비어 있으면 접힌 그래프의 제목을 쓴다.
+//
+// - 이어진 실행 입력이 없으면 Pure 함수다.
+// - 쓰지 않는 경계는 핀이 되지 않는다. 적지도 잇지도 않은 입력은 받는 핀의 값이 함수 핀의
+//   기본값이 된다. 그 값이 하나가 아니면 핀을 만들지 않고, 안의 핀이 저마다 자기 값을 쓴다.
+// - 접은 그래프의 입력은 쓰일 때 계산하고 함수의 입력은 부를 때 계산한다. 본을 옮긴 뒤에 읽던 값이
+//   옮기기 전의 값이 될 수 있다.
+//
+// 인자: layout은 없으면 노드를 원점에 둔다. 오류: 없는 그래프나 접은 노드가 아님 NotFound, 발급과
+// 할당의 오류.
+ROCKS_CONTROLRIGTOOLS_API Result<ControlRigConversionResult> BuildCollapsedToFunctionCommands(
+    const nodegraph::GraphReadView& view, const nodegraph::GraphDocumentLayout* layout,
+    const ControlRigCatalog& catalog, Guid graph, Guid collapsed, StringView name,
+    nodegraph::GraphIdSource& ids, nodegraph::GraphCommandList& out) noexcept;
+
+} // namespace rocks

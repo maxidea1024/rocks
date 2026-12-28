@@ -1,12 +1,12 @@
 #include "ControlRigCallTarget.h"
 #include "ControlRigCallUpdate.h"
+#include "ControlRigFunctionNames.h"
 #include "ControlRigNodeBuilder.h"
 
 #include <ControlRig/ControlRigVariable.generated.h>
 #include <ControlRig/RigNodeRegistry.h>
 #include <ControlRigTools/ControlRigCatalog.h>
 #include <ControlRigTools/ControlRigFunctionCommands.h>
-#include <ControlRigTools/ControlRigFunctionEntry.h>
 #include <ControlRigTools/ControlRigFunctionInputProperties.generated.h>
 #include <ControlRigTools/ControlRigFunctionNodes.h>
 #include <ControlRigTools/ControlRigFunctionOutputProperties.generated.h>
@@ -16,7 +16,6 @@
 #include <ControlRigTools/ControlRigVariableProperties.generated.h>
 #include <Core/Containers/Array.h>
 #include <Core/Move.h>
-#include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
 #include <Meta/GeneratedType.h>
 #include <NodeGraph/GraphNameOrder.h>
@@ -24,7 +23,6 @@
 #include <NodeGraph/NodePropertyList.h>
 #include <NodeGraph/NodePropertyReader.h>
 #include <NodeGraph/NodePropertyWriter.h>
-#include <NodeGraph/UniqueNodeName.h>
 
 namespace rocks {
 
@@ -50,29 +48,9 @@ const TypeSchema& OutputSchema() noexcept {
 Result<void> ChooseFunctionName(const nodegraph::GraphDocument& document,
                                 const ControlRigCatalog& catalog, Guid function, StringView name,
                                 StringBuilder<>& out, Allocator& allocator) noexcept {
-    Array<ControlRigFunctionEntry> functions(allocator);
-    if (auto collected = CollectControlRigFunctions(document, catalog, functions); !collected) {
-        return collected;
-    }
-
-    Array<String> names(allocator);
-    for (const ControlRigFunctionEntry& each : functions) {
-        if (each.nodes.graph->id == function) {
-            continue;
-        }
-
-        String taken(allocator);
-        if (auto assigned = taken.TryAssign(each.name); !assigned) {
-            return assigned;
-        }
-
-        if (auto pushed = names.TryPushBack(Move(taken)); !pushed) {
-            return pushed;
-        }
-    }
-
-    constexpr StringView DefaultName = "Function";
-    return nodegraph::MakeUniqueNodeName(names.View(), name.IsEmpty() ? DefaultName : name, out);
+    ControlRigUniqueNames names(allocator);
+    auto added = names.AddFunctions(document, catalog, function);
+    return added ? names.Choose(name, ControlRigDefaultFunctionName, out) : Move(added);
 }
 
 // 속성에 적힌 핀의 목록이다. 빈 id와 앞에서 쓴 id를 새것으로 바꾼다.

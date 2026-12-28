@@ -7,40 +7,60 @@
 
 namespace rocks {
 
-Result<Guid> ControlRigNodeBuilder::Add(StringView key, Vec2 position,
-                                        Span<const uint8> properties) noexcept {
-    const ControlRigCatalogNode* type = catalog_.Find(catalog_.FindName(key));
+Result<nodegraph::GraphNode> MakeControlRigNode(const ControlRigCatalog& catalog, StringView key,
+                                                Guid id, Span<const uint8> properties,
+                                                Allocator& allocator) noexcept {
+    using Made = Result<nodegraph::GraphNode>;
+    const ControlRigCatalogNode* const type = catalog.Find(catalog.FindName(key));
     if (type == nullptr) {
-        return Result<Guid>::Failure(ErrorCode::NotFound);
+        return Made::Failure(ErrorCode::NotFound);
     }
 
-    auto id = ids_.Next();
-    if (!id) {
-        return id;
-    }
-
-    nodegraph::GraphNode node(scratch_);
-    node.id = id.Value();
+    nodegraph::GraphNode node(allocator);
+    node.id = id;
     node.type = type->type;
     node.typeSchemaVersion = type->Version();
     const RigPropertiesSchemaFn schema = type->Properties();
     if (!properties.IsEmpty()) {
         if (auto copied = node.properties.bytes.TryAppend(properties); !copied) {
-            return Result<Guid>::Failure(copied.Error());
+            return Made::Failure(copied.Error());
         }
     } else if (schema != nullptr) {
-        auto bytes = nodegraph::NodePropertyWriter(scratch_, schema()).Finish();
+        auto bytes = nodegraph::NodePropertyWriter(allocator, schema()).Finish();
         if (!bytes) {
-            return Result<Guid>::Failure(bytes.Error());
+            return Made::Failure(bytes.Error());
         }
 
         node.properties.bytes = Move(bytes.Value());
     }
 
+    return Made::Success(Move(node));
+}
+
+Result<void> AddControlRigPinValue(nodegraph::GraphNode& node, Name pin,
+                                   Span<const uint8> value) noexcept {
+    nodegraph::PinValueEntry entry(node.inputDefaults.GetAllocator());
+    entry.pin = pin;
+    auto copied = entry.value.bytes.TryAppend(value);
+    return copied ? node.inputDefaults.TryPushBack(Move(entry)) : Move(copied);
+}
+
+Result<Guid> ControlRigNodeBuilder::Add(StringView key, Vec2 position,
+                                        Span<const uint8> properties) noexcept {
+    auto id = ids_.Next();
+    if (!id) {
+        return id;
+    }
+
+    auto node = MakeControlRigNode(catalog_, key, id.Value(), properties, scratch_);
+    if (!node) {
+        return Result<Guid>::Failure(node.Error());
+    }
+
     nodegraph::NodeLayout layout(scratch_);
-    layout.node = node.id;
+    layout.node = id.Value();
     layout.position = position;
-    auto added = out_.AddNode(graph_, node, layout);
+    auto added = out_.AddNode(graph_, node.Value(), layout);
     return added ? Move(id) : Result<Guid>::Failure(added.Error());
 }
 

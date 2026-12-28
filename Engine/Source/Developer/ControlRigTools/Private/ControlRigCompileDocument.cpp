@@ -3,11 +3,11 @@
 #include "ControlRigCallTarget.h"
 #include "ControlRigCompileLibrary.h"
 #include "ControlRigFunctionPinRecord.h"
+#include "ControlRigTypeRecord.h"
 
 #include <ControlRig/RigNodeRegistry.h>
 #include <ControlRigTools/ControlRigCallFunctionProperties.generated.h>
 #include <ControlRigTools/ControlRigCatalog.h>
-#include <ControlRigTools/ControlRigConstantProperties.generated.h>
 #include <ControlRigTools/ControlRigFunctionNodes.h>
 #include <ControlRigTools/ControlRigFunctionPin.generated.h>
 #include <ControlRigTools/ControlRigFunctionPinKey.h>
@@ -21,7 +21,6 @@
 #include <NodeGraph/GraphValidation.h>
 #include <NodeGraph/NodePropertyList.h>
 #include <NodeGraph/NodePropertyReader.h>
-#include <NodeGraph/NodePropertyWriter.h>
 #include <NodeGraph/NodeTypeRegistry.h>
 #include <Platform/Memory.h>
 
@@ -264,18 +263,7 @@ Result<void> ControlRigCompileDocument::AddConstant(const ControlRigCompileLibra
     const ControlRigCatalog& catalog = library.Input().catalog;
     NamePool& names = library.Input().registry.Names();
     Allocator& allocator = values_.GetAllocator();
-    nodegraph::NodePropertyWriter writer(allocator,
-                                         GeneratedType<ControlRigConstantProperties>::Schema());
-    const ControlRigEnum* const enumType = catalog.PinTypes().Enum(type);
-    auto typed = writer.WriteEnum("type", RigPinValueType(type));
-    auto sized = writer.WriteBool("isArray", IsRigArrayPinType(type));
-    auto named =
-        writer.WriteText("enumType", enumType != nullptr ? enumType->name.View() : StringView());
-    if (!typed || !sized || !named) {
-        return !typed ? Move(typed) : !sized ? Move(sized) : Move(named);
-    }
-
-    auto properties = writer.Finish();
+    auto properties = WriteControlRigConstant(catalog.PinTypes(), type, allocator);
     // 노드의 id에서 만들므로 같은 문서에서는 언제나 같다.
     nodegraph::SeededGraphIdSource ids(values_.Size(), node.id);
     auto id = ids.Next();

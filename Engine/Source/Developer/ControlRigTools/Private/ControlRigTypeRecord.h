@@ -1,10 +1,14 @@
 #pragma once
 
+#include <Base/Types.h>
 #include <ControlRig/RigValueType.h>
 #include <ControlRigTools/ControlRigPinTypeTable.h>
+#include <Core/Containers/Array.h>
+#include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
 #include <NodeGraph/NodePropertyReader.h>
+#include <NodeGraph/NodePropertyWriter.h>
 #include <NodeGraph/NodeTypeDescriptor.h>
 
 namespace rocks {
@@ -25,5 +29,14 @@ struct ControlRigTypeRecord {
 
     bool IsSame(const ControlRigTypeRecord& other) const noexcept;
 };
+
+// 값 핀의 타입 type을 위의 필드 셋에 적는다. 오류: 할당 실패.
+Result<void> WriteControlRigType(const ControlRigPinTypeTable& types, nodegraph::PinTypeId type,
+                                 nodegraph::NodePropertyWriter& writer) noexcept;
+
+// 타입이 type인 Constant 노드의 속성이다. 오류: 할당 실패.
+Result<Array<uint8>> WriteControlRigConstant(const ControlRigPinTypeTable& types,
+                                             nodegraph::PinTypeId type,
+                                             Allocator& allocator) noexcept;
 
 } // namespace rocks

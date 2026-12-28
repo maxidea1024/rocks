@@ -1,67 +1,9 @@
-#include "ControlRigCompileTestScene.h"
+#include "ControlRigCollapsedGraph.h"
 
 #include <Base/InitializerList.h>
-#include <Core/Move.h>
-#include <NodeGraph/NodeTypeRegistry.h>
 
 // 접은 노드와 접힌 그래프의 출력에 적은 값을 시험한다(Docs/Design/ControlRig 16.6절).
 namespace rocks::rig_tools_test {
-
-namespace {
-
-// 접힌 그래프 하나를 만드는 도우미다. Close가 문서에 넣는다.
-struct Inner {
-    Inner(CompileScene& target, uint64 number) noexcept
-        : scene(target), graph(target.env.allocator), none(target.env.allocator) {
-        graph.id = Guid{0x5249474756414c55ull, number};
-        graph.role = nodegraph::GraphRole::Collapsed;
-        entry = scene.AddTo(graph, nodegraph::GraphInputNodeTypeName, none);
-        exit = scene.AddTo(graph, nodegraph::GraphOutputNodeTypeName, none);
-    }
-
-    nodegraph::GraphBoundaryPin Boundary(StringView key, StringView type) const noexcept {
-        nodegraph::GraphBoundaryPin pin;
-        pin.key = scene.env.N(key);
-        pin.type = scene.env.N(type);
-        pin.kind = type == "Execution" ? nodegraph::PinKind::Flow : nodegraph::PinKind::Data;
-        return pin;
-    }
-
-    void Input(StringView key, StringView type) noexcept {
-        CHECK(graph.inputs.TryPushBack(Boundary(key, type)));
-    }
-
-    void Output(StringView key, StringView type) noexcept {
-        CHECK(graph.outputs.TryPushBack(Boundary(key, type)));
-    }
-
-    Guid Add(StringView type) noexcept {
-        return scene.AddTo(graph, type, none);
-    }
-
-    void Connect(Guid from, StringView fromPin, Guid to, StringView toPin) noexcept {
-        scene.ConnectIn(graph, from, fromPin, to, toPin);
-    }
-
-    // parent에 접은 노드를 두고 이 그래프를 문서에 넣는다.
-    Guid Close(nodegraph::Graph& parent) noexcept {
-        const Guid owner = scene.AddTo(parent, nodegraph::CollapsedNodeTypeName, none);
-        graph.ownerNode = owner;
-        return owner;
-    }
-
-    CompileScene& scene;
-    nodegraph::Graph graph;
-    const Array<uint8> none;
-    Guid entry;
-    Guid exit;
-};
-
-void Store(CompileScene& scene, Inner& inner) noexcept {
-    CHECK(scene.document.graphs.TryPushBack(Move(inner.graph)));
-}
-
-} // namespace
 
 // 값은 바로 이은 핀, 핀의 성분, 재경유 너머, 여러 핀에 모두 닿는다. 적지 않으면 안의 핀의 값이다.
 TEST(ControlRigCollapsed_ValuesReachEveryKindOfPin) {

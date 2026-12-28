@@ -1,0 +1,78 @@
+#pragma once
+
+#include "ControlRigCollapsedGraph.h"
+#include "ControlRigFunctionLookup.h"
+
+#include <ControlRigTools/ControlRigFunctionConversion.h>
+
+namespace rocks::rig_tools_test {
+
+// 접은 그래프와 함수를 서로 바꿔 보는 편집기다. scene은 한 번 컴파일한 것이다.
+struct Conversion {
+    explicit Conversion(CompileScene& source) noexcept
+        : scene(source), edit(source), commands(source.env.allocator) {
+    }
+
+    // 접은 노드 owner를 함수로 바꾼다.
+    bool ToFunction(Guid graph, Guid owner, StringView name = {}) noexcept {
+        commands.Clear();
+        return Take(BuildCollapsedToFunctionCommands(edit.mutator.View(), &edit.layout,
+                                                     scene.env.Catalog(), graph, owner, name,
+                                                     edit.ids, commands)) &&
+               IsMade() && edit.Execute(commands);
+    }
+
+    // 바꾸지 않고 problem과 그 자리를 알리는지다.
+    bool Refuses(Guid graph, Guid owner, ControlRigConversionProblem problem, Guid at,
+                 StringView pin = {}) noexcept {
+        commands.Clear();
+        return Take(BuildCollapsedToFunctionCommands(edit.mutator.View(), &edit.layout,
+                                                     scene.env.Catalog(), graph, owner, "",
+                                                     edit.ids, commands)) &&
+               IsRefused(problem, at, pin);
+    }
+
+    bool Take(const Result<ControlRigConversionResult>& made) noexcept {
+        if (!made) {
+            return false;
+        }
+
+        result = made.Value();
+        return true;
+    }
+
+    bool IsMade() const noexcept {
+        const StringView message = ControlRigConversionMessage(result.problem);
+        if (result.problem != ControlRigConversionProblem::None) {
+            printf("  %.*s: node %llu\n", static_cast<int>(message.ByteCount()), message.Data(),
+                   static_cast<unsigned long long>(result.at.node.low));
+        }
+
+        return result.problem == ControlRigConversionProblem::None && message.IsEmpty() &&
+               result.graph != Guid{} && result.node != Guid{};
+    }
+
+    bool IsRefused(ControlRigConversionProblem problem, Guid at, StringView pin) noexcept {
+        const bool isSame = result.problem == problem && result.at.node == at &&
+                            result.at.pin == (pin.IsEmpty() ? Name() : scene.env.N(pin));
+        if (!isSame) {
+            printf("  problem %u at node %llu\n", static_cast<uint32>(result.problem),
+                   static_cast<unsigned long long>(result.at.node.low));
+        }
+
+        return isSame && commands.Size() == 0 && result.graph == Guid{} && result.node == Guid{} &&
+               !ControlRigConversionMessage(problem).IsEmpty();
+    }
+
+    // 바꾼 함수의 노드들이다.
+    ControlRigFunctionNodes Function() const noexcept {
+        return FindControlRigFunction(scene.document, result.graph, scene.env.Catalog());
+    }
+
+    CompileScene& scene;
+    EditScene edit;
+    nodegraph::GraphCommandList commands;
+    ControlRigConversionResult result;
+};
+
+} // namespace rocks::rig_tools_test

@@ -1,10 +1,8 @@
-#include "ControlRigEditScene.h"
-#include "ControlRigFunctionGraph.h"
+#include "ControlRigFunctionLookup.h"
 
 #include <ControlRigTools/ControlRigFunctionCommands.h>
 #include <ControlRigTools/ControlRigFunctionEntry.h>
 #include <NodeGraph/GraphNameOrder.h>
-#include <NodeGraph/GraphNodeTitle.h>
 #include <TestSupport/NFailAllocator.h>
 
 // 함수를 만들고 고치는 규칙과 명령의 시험이다(Docs/Design/ControlRig 16.8절).
@@ -12,56 +10,11 @@ namespace rocks::rig_tools_test {
 
 namespace {
 
-constexpr Guid OtherRig{0x5249474f54484552ull, 7};
-
-const nodegraph::Graph& GraphOf(const GraphScene& scene, Guid id) noexcept {
-    for (const nodegraph::Graph& graph : scene.document.graphs) {
-        if (graph.id == id) {
-            return graph;
-        }
-    }
-
-    platform::Fatal("Control rig test graph is missing");
-}
-
-const nodegraph::GraphNode& NodeOf(const GraphScene& scene, Guid id) noexcept {
-    for (const nodegraph::Graph& graph : scene.document.graphs) {
-        for (const nodegraph::GraphNode& node : graph.nodes) {
-            if (node.id == id) {
-                return node;
-            }
-        }
-    }
-
-    platform::Fatal("Control rig test node is missing");
-}
-
 nodegraph::GraphNode NewNode(ToolsEnv& env, StringView type, uint64 number) noexcept {
     GraphScene scene(env);
     scene.nextId = number;
     scene.Add(type);
     return Move(scene.Main().nodes[0]);
-}
-
-String Title(GraphScene& scene, Guid node) noexcept {
-    ToolsEnv& env = scene.env;
-    nodegraph::GraphNodeTitle title(env.allocator);
-    const nodegraph::GraphReadView view(scene.document, env.documentNodes.Registry());
-    CHECK(
-        env.Catalog().Schema().DescribeNodeTitle(view, NodeOf(scene, node), env.allocator, title));
-    String copied(env.allocator);
-    CHECK(copied.TryAssign(title.name.View()));
-    return copied;
-}
-
-template <typename T>
-nodegraph::NodePropertyReader Read(ToolsEnv& env, Span<const uint8> bytes) noexcept {
-    auto reader = OpenRigNodeProperties(GeneratedType<T>::Schema(), bytes, env.allocator);
-    if (!reader) {
-        platform::Fatal("Control rig test properties are not readable");
-    }
-
-    return Move(reader.Value());
 }
 
 // 노드의 핀 목록 field에 적힌 id다.
@@ -78,38 +31,6 @@ Array<Guid> PinIds(ToolsEnv& env, nodegraph::NodePropertyReader reader, StringVi
 
     return ids;
 }
-
-bool HasPin(const EditScene& edit, Guid graph, Guid node, StringView key) noexcept {
-    ToolsEnv& env = edit.scene.env;
-    nodegraph::PinList pins(env.allocator);
-    CHECK(edit.mutator.View().CollectPins(GraphOf(edit.scene, graph), NodeOf(edit.scene, node),
-                                          pins));
-    return pins.Find(env.N(key)) != nullptr;
-}
-
-bool HasValue(const EditScene& edit, Guid node, StringView key) noexcept {
-    for (const nodegraph::PinValueEntry& entry : NodeOf(edit.scene, node).inputDefaults) {
-        if (entry.pin == edit.scene.env.N(key)) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
-// 다른 rig 하나를 찾는다.
-class OneRig final : public ControlRigFunctionSource {
-public:
-    explicit OneRig(const nodegraph::GraphDocument& document) noexcept : document_(document) {
-    }
-
-    const nodegraph::GraphDocument* Find(Guid rig) const noexcept override {
-        return rig == OtherRig ? &document_ : nullptr;
-    }
-
-private:
-    const nodegraph::GraphDocument& document_;
-};
 
 // 입력 둘(1, 2)과 출력 하나(3)인 함수 하나와 그것을 부르는 노드 둘이 있는 문서다. 첫째 호출은 주
 // 그래프에, 둘째는 다른 함수에 있다. 주 그래프의 호출의 입력에는 값이 적혀 있다.
