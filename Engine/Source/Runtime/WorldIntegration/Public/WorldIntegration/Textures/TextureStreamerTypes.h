@@ -72,14 +72,24 @@ struct StreamedTextureDesc {
     bool primary = true;
 };
 
+// 쓰임 하나가 상주 mip을 정하는 방식이다. 같은 텍스처의 쓰임을 합칠 때는 큰 값이 이긴다.
+enum class TextureUseKind : uint8 {
+    // 크기를 정하는 데 넣지 않는다. 다른 Measured 쓰임이 있으면 그것만으로 정한다. 없으면 필요한
+    // 크기를 모르는 텍스처가 되어, 그리는 동안 모든 mip을 요구한다.
+    Ignored,
+    // 화면에 보이는 크기로 정한다.
+    Measured,
+    // 크기를 재지 못한다. 관찰 지점과 상관없이 모든 mip을 요구한다.
+    FullMips
+};
+
 // 컴포넌트 하나가 쓰는 텍스처 하나다.
 struct TextureUse {
     AssetId texture;
     // UV 밀도 × 객체 scale ÷ 표본 배율이다(ResidencyTypes.h의 TextureUseDesc::texelFactor).
-    // measured가 참이면 0보다 큰 유한 값이어야 한다.
+    // Measured이면 0보다 큰 유한 값이어야 한다. 다른 종류에서는 보지 않는다.
     float texelFactor = 0.0f;
-    // 거짓이면 크기를 재지 않는다. 그 텍스처는 관찰 지점과 상관없이 모든 mip을 요구한다.
-    bool measured = true;
+    TextureUseKind kind = TextureUseKind::Measured;
 };
 
 // 프레임 하나의 입력이다. 값은 Tick이 끝날 때까지만 살아 있으면 된다.
@@ -118,6 +128,8 @@ struct TextureStreamerStats {
     uint64 fixedBytes = 0;
     // 계획에 넣지 못하고 남은 변경의 수다.
     usize pendingChanges = 0;
+    // 시작한 상주 계산의 수다. 더 바뀔 것이 없는 동안에는 늘지 않는다.
+    uint64 cyclesStarted = 0;
     streaming::ResidencyStats plan;
     streaming::MipTransferStats transfers;
 };

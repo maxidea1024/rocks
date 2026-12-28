@@ -31,6 +31,10 @@ constexpr LogCategory LogTextureUses{"WorldIntegration.TextureUses"};
 constexpr double SmallestTexelFactor = 1.0e-6;
 constexpr double LargestTexelFactor = 1.0e12;
 
+// 옛 모습을 두고 새 텍스처를 기다리는 프레임 수의 상한이다. 읽기가 밀리거나, 매 프레임 새로 만들어
+// 기록이 자리 잡지 못하는 물체도 이만큼 뒤에는 바뀐다(초당 60프레임에서 2초).
+constexpr uint32 MaxTextureWaitFrames = 120;
+
 // 텍스처의 좌표를 모르므로 UV 0의 밀도를 쓴다(UE와 같다).
 constexpr uint32 AssumedUvChannel = 0;
 
@@ -42,12 +46,12 @@ double LargestScaleOf(const SceneComponent& component) noexcept {
     return component.WorldScale3D().MaxAbsComponent();
 }
 
-// 같은 텍스처는 하나로 합친다. 크기를 재지 않은 쓰임이 하나라도 있으면 재지 않은 것이다.
+// 같은 텍스처는 하나로 합친다. 요구가 가장 큰 종류가 이긴다.
 Result<void> AddTextureUse(Array<TextureUse>& uses, const TextureUse& use) noexcept {
     for (TextureUse& known : uses) {
         if (known.texture == use.texture) {
             known.texelFactor = math::Max(known.texelFactor, use.texelFactor);
-            known.measured = known.measured && use.measured;
+            known.kind = use.kind > known.kind ? use.kind : known.kind;
             return Result<void>::Success();
         }
     }
@@ -59,50 +63,44 @@ Result<void> AddTextureUse(Array<TextureUse>& uses, const TextureUse& use) noexc
 
 void RenderSceneSubsystem::NoteRuntimeTexturesChanged(
     const RuntimeMaterialRenderCache& materials) noexcept {
-    for (Primitive& primitive : primitives_) {
-        if (primitive.state != PrimitiveState::Live || primitive.textureUsesDirty) {
-            continue;
-        }
-
-        for (const SceneMaterialRef& material : primitive.materials) {
-            if (material.IsRuntime() && materials.HaveTexturesChanged(material.runtime)) {
-                primitive.textureUsesDirty = true;
-                break;
-            }
-        }
-    }
+    changedRuntimeMaterials_ = &materials;
 }
 
-void RenderSceneSubsystem::RecordTextureUses() noexcept {
-    TextureUseRecorder* recorder = connection_->TextureUses();
-    if (recorder == nullptr) {
+bool RenderSceneSubsystem::HasChangedRuntimeTextures(
+    Span<const SceneMaterialRef> materials) const noexcept {
+    if (changedRuntimeMaterials_ == nullptr) {
+        return false;
+    }
+
+    for (const SceneMaterialRef& material : materials) {
+        if (material.IsRuntime() &&
+            changedRuntimeMaterials_->HaveTexturesChanged(material.runtime)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+void RenderSceneSubsystem::RecordTextureUse(TextureUseRecorder& recorder, Primitive& primitive,
+                                            ErrorCode& failure) noexcept {
+    // 인스턴스와 자세는 알리지 않고 bounds를 바꾼다. 적은 것이 있으면 늘 다시 본다.
+    const bool changesQuietly =
+        !primitive.textures.user.IsNull() &&
+        (primitive.kind == render::RenderInstanceKind::InstancedStaticMesh ||
+         primitive.kind == render::RenderInstanceKind::SkinnedMesh);
+    if (!primitive.textures.usesDirty && !primitive.textures.moved && !changesQuietly) {
         return;
     }
 
-    ErrorCode failure = ErrorCode::None;
-    for (Primitive& primitive : primitives_) {
-        // 인스턴스와 자세는 알리지 않고 bounds를 바꾼다. 적은 것이 있으면 늘 다시 본다.
-        const bool changesQuietly =
-            !primitive.textureUser.IsNull() &&
-            (primitive.kind == render::RenderInstanceKind::InstancedStaticMesh ||
-             primitive.kind == render::RenderInstanceKind::SkinnedMesh);
-        if (primitive.state != PrimitiveState::Live ||
-            (!primitive.textureUsesDirty && !primitive.textureMoved && !changesQuietly)) {
-            continue;
-        }
-
-        auto recorded = RecordTextureUse(*recorder, primitive);
-        if (recorded) {
-            primitive.textureUsesDirty = false;
-            primitive.textureMoved = false;
-        } else if (recorded.Error() == ErrorCode::ShuttingDown) {
-            return;
-        } else {
-            // 다음 프레임에 다시 적는다.
-            failure = recorded.Error();
-        }
+    // 실패하면 다음 프레임에 다시 적는다. 기록자를 끝낸 뒤에는 적을 곳이 없을 뿐이다.
+    if (auto written = WriteTextureUse(recorder, primitive);
+        !written && written.Error() != ErrorCode::ShuttingDown) {
+        failure = written.Error();
     }
+}
 
+void RenderSceneSubsystem::ReportTextureUseFailure(ErrorCode failure) noexcept {
     if (failure != ErrorCode::None && !textureUseFailureReported_) {
         Log::Error(LogTextureUses,
                    "A render scene could not record how large its textures are drawn ({Error}); "
@@ -113,38 +111,53 @@ void RenderSceneSubsystem::RecordTextureUses() noexcept {
     textureUseFailureReported_ = failure != ErrorCode::None;
 }
 
-Result<void> RenderSceneSubsystem::RecordTextureUse(TextureUseRecorder& recorder,
-                                                    Primitive& primitive) noexcept {
+Result<void> RenderSceneSubsystem::WriteTextureUse(TextureUseRecorder& recorder,
+                                                   Primitive& primitive) noexcept {
+    TextureUserSections sections;
+    // 실행 중 만든 메시는 밀도를 재지 않는다.
+    sections.mesh = primitive.sceneMesh ? nullptr : &primitive.mesh;
+    sections.materials = primitive.materials.View();
+    sections.drawn = primitive.materialIds.View();
+    return WriteTextureUse(recorder, primitive.component, primitive.kind, sections,
+                           primitive.textures);
+}
+
+Result<void> RenderSceneSubsystem::WriteTextureUse(TextureUseRecorder& recorder,
+                                                   ObjectHandle component,
+                                                   render::RenderInstanceKind kind,
+                                                   const TextureUserSections& sections,
+                                                   TextureUserRecord& record) noexcept {
     TextureUserValues values;
-    if (!ReadTextureUser(primitive, values)) {
+    if (!ReadTextureUser(component, kind, values)) {
+        // 컴포넌트가 사라졌다. 마지막으로 적은 것이 남는다.
+        record.usesDirty = false;
+        record.moved = false;
         return Result<void>::Success();
     }
 
-    if (values.ignored) {
-        ReleaseTextureUser(primitive);
-        return Result<void>::Success();
-    }
-
-    const bool added = !primitive.textureUser.IsNull();
-    if (added && (primitive.textureBounds.min != values.bounds.min ||
-                  primitive.textureBounds.max != values.bounds.max)) {
-        if (auto moved = recorder.MoveUser(primitive.textureUser, values.bounds); !moved) {
+    const bool added = !record.user.IsNull();
+    if (added &&
+        (record.bounds.min != values.bounds.min || record.bounds.max != values.bounds.max)) {
+        if (auto moved = recorder.MoveUser(record.user, values.bounds); !moved) {
             return moved;
         }
 
-        primitive.textureBounds = values.bounds;
+        record.bounds = values.bounds;
     }
 
-    if (added && !primitive.textureUsesDirty && primitive.textureScale == values.scale) {
+    record.moved = false;
+    // 아래에서 실패하면 다음 프레임에 다시 적도록 먼저 표시한다.
+    record.usesDirty = record.usesDirty || record.scale != values.scale;
+    if (added && !record.usesDirty) {
         return Result<void>::Success();
     }
 
-    if (auto collected = CollectTextureUses(primitive, values.scale); !collected) {
+    if (auto collected = CollectTextureUses(sections, values); !collected) {
         return collected;
     }
 
     if (added) {
-        if (auto set = recorder.SetUses(primitive.textureUser, textureUses_.View()); !set) {
+        if (auto set = recorder.SetUses(record.user, textureUses_.View()); !set) {
             return set;
         }
     } else if (!textureUses_.IsEmpty()) {
@@ -153,72 +166,79 @@ Result<void> RenderSceneSubsystem::RecordTextureUse(TextureUseRecorder& recorder
             return Result<void>::Failure(user.Error());
         }
 
-        primitive.textureUser = user.Value();
-        primitive.textureBounds = values.bounds;
+        record.user = user.Value();
+        record.bounds = values.bounds;
     }
 
-    primitive.textureScale = values.scale;
+    record.scale = values.scale;
+    record.usesDirty = false;
     return Result<void>::Success();
 }
 
-bool RenderSceneSubsystem::ReadTextureUser(const Primitive& primitive,
+bool RenderSceneSubsystem::ReadTextureUser(ObjectHandle component, render::RenderInstanceKind kind,
                                            TextureUserValues& out) noexcept {
-    if (primitive.kind == render::RenderInstanceKind::SkinnedMesh) {
+    if (kind == render::RenderInstanceKind::SkinnedMesh) {
         return world_
-            ->With<SkinnedMeshComponent>(
-                primitive.component,
-                [&out](SkinnedMeshComponent& component) noexcept {
-                    out.bounds = BoxOf(component.Bounds());
-                    out.scale = LargestScaleOf(component) *
-                                static_cast<double>(component.StreamingDistanceMultiplier());
-                })
+            ->With<SkinnedMeshComponent>(component,
+                                         [&out](SkinnedMeshComponent& mesh) noexcept {
+                                             out.bounds = BoxOf(mesh.Bounds());
+                                             out.scale = LargestScaleOf(mesh) *
+                                                         static_cast<double>(
+                                                             mesh.StreamingDistanceMultiplier());
+                                         })
             .IsOk();
     }
 
     const bool found = world_
-                           ->With<MeshComponent>(primitive.component,
-                                                 [&out](MeshComponent& component) noexcept {
-                                                     out.bounds = BoxOf(component.Bounds());
-                                                     out.scale = LargestScaleOf(component);
+                           ->With<MeshComponent>(component,
+                                                 [&out](MeshComponent& mesh) noexcept {
+                                                     out.bounds = BoxOf(mesh.Bounds());
+                                                     out.scale = LargestScaleOf(mesh);
                                                  })
                            .IsOk();
     // 실행 중 만든 메시의 컴포넌트에는 스트리밍 설정이 없다.
-    (void)world_->With<StaticMeshComponent>(
-        primitive.component, [&out](StaticMeshComponent& component) noexcept {
-            out.scale *= static_cast<double>(component.StreamingDistanceMultiplier());
-            out.ignored = component.IgnoresInstanceForTextureStreaming();
-        });
-    if (primitive.kind == render::RenderInstanceKind::InstancedStaticMesh) {
+    (void)world_->With<StaticMeshComponent>(component, [&out](StaticMeshComponent& mesh) noexcept {
+        out.scale *= static_cast<double>(mesh.StreamingDistanceMultiplier());
+        out.ignored = mesh.IgnoresInstanceForTextureStreaming();
+    });
+    if (kind == render::RenderInstanceKind::InstancedStaticMesh) {
         (void)world_->With<InstancedStaticMeshComponent>(
-            primitive.component, [&out](InstancedStaticMeshComponent& component) noexcept {
-                out.scale *= static_cast<double>(component.LargestInstanceScale());
+            component, [&out](InstancedStaticMeshComponent& mesh) noexcept {
+                out.scale *= static_cast<double>(mesh.LargestInstanceScale());
             });
-    } else if (primitive.kind == render::RenderInstanceKind::SplineMesh) {
-        (void)world_->With<SplineMeshComponent>(primitive.component,
-                                                [&out](SplineMeshComponent& component) noexcept {
-                                                    out.scale *= component.Curve().LargestStretch();
+    } else if (kind == render::RenderInstanceKind::SplineMesh) {
+        (void)world_->With<SplineMeshComponent>(component,
+                                                [&out](SplineMeshComponent& mesh) noexcept {
+                                                    out.scale *= mesh.Curve().LargestStretch();
                                                 });
     }
 
     return found;
 }
 
-Result<void> RenderSceneSubsystem::CollectTextureUses(const Primitive& primitive,
-                                                      double scale) noexcept {
+Result<void> RenderSceneSubsystem::CollectTextureUses(const TextureUserSections& sections,
+                                                      const TextureUserValues& values) noexcept {
     textureUses_.Clear();
-    // 실행 중 만든 메시는 밀도를 재지 않는다.
     MeshRenderInfo mesh;
-    if (!primitive.sceneMesh) {
-        (void)connection_->FindMesh(primitive.mesh, mesh);
+    if (sections.mesh != nullptr) {
+        (void)connection_->FindMesh(*sections.mesh, mesh);
     }
 
-    for (usize section = 0; section < primitive.materials.Size(); ++section) {
-        // 머티리얼이 없거나 준비하지 못한 section은 엔진 기본 머티리얼로 그린다.
-        const SceneMaterialRef material = primitive.materialIds[section].IsNull()
-                                              ? SceneMaterialRef(EngineDefaultSurfaceMaterialId)
-                                              : primitive.materials[section];
+    for (usize section = 0; section < sections.materials.Size(); ++section) {
+        SceneMaterialRef material = sections.materials[section];
         MaterialRenderInfo info;
-        if (!connection_->FindMaterial(material, info)) {
+        bool found = !material.IsNull() && connection_->FindMaterial(material, info);
+        // 머티리얼이 없거나 준비하지 못한 section은 엔진 기본 머티리얼로 그린다.
+        const bool draws = sections.drawn.IsEmpty()
+                               ? found && info.state != MaterialRenderState::Failed
+                               : !sections.drawn[section].IsNull();
+        if (!draws) {
+            material = SceneMaterialRef(EngineDefaultSurfaceMaterialId);
+            info = MaterialRenderInfo{};
+            found = connection_->FindMaterial(material, info);
+        }
+
+        if (!found) {
             continue;
         }
 
@@ -228,11 +248,16 @@ Result<void> RenderSceneSubsystem::CollectTextureUses(const Primitive& primitive
                       mesh.sectionUvDensities[section].localUvDensities[AssumedUvChannel])
                 : 0.0;
         TextureUse use;
-        use.measured = math::IsFinite(density) && density > 0.0;
-        use.texelFactor = use.measured
-                              ? static_cast<float>(math::Clamp(density * scale, SmallestTexelFactor,
-                                                               LargestTexelFactor))
-                              : 0.0f;
+        if (values.ignored) {
+            use.kind = TextureUseKind::Ignored;
+        } else if (math::IsFinite(density) && density > 0.0) {
+            use.kind = TextureUseKind::Measured;
+            use.texelFactor = static_cast<float>(
+                math::Clamp(density * values.scale, SmallestTexelFactor, LargestTexelFactor));
+        } else {
+            use.kind = TextureUseKind::FullMips;
+        }
+
         for (const AssetId texture : info.textureAssets) {
             if (texture.IsNull()) {
                 continue;
@@ -248,17 +273,85 @@ Result<void> RenderSceneSubsystem::CollectTextureUses(const Primitive& primitive
     return Result<void>::Success();
 }
 
-void RenderSceneSubsystem::ReleaseTextureUser(Primitive& primitive) noexcept {
-    primitive.textureUsesDirty = true;
-    if (primitive.textureUser.IsNull()) {
+void RenderSceneSubsystem::ReleaseTextureUser(TextureUserRecord& record) noexcept {
+    record.usesDirty = true;
+    if (record.user.IsNull()) {
         return;
     }
 
     if (TextureUseRecorder* recorder = connection_->TextureUses(); recorder != nullptr) {
-        recorder->RemoveUser(primitive.textureUser);
+        recorder->RemoveUser(record.user);
     }
 
-    primitive.textureUser = TextureUserId{};
+    record.user = TextureUserId{};
+}
+
+// ---- 바꾸기 전에 기다리기 ----
+
+bool RenderSceneSubsystem::AwaitsTextures(Primitive& primitive) noexcept {
+    // 대신할 옛 모습이 없으면 흐리더라도 바로 그린다.
+    if (primitive.predecessor == NoPrimitive) {
+        return false;
+    }
+
+    // 스킨 메시의 LOD가 이미 바뀌었으면 기다리는 동안 옛 LOD의 자세가 멈춘다. 그 텍스처는 LOD를
+    // 바꾸기 전에 기다렸다(AwaitsPreloadTextures).
+    Primitive& drawn = primitives_[primitive.predecessor];
+    if (primitive.kind == render::RenderInstanceKind::SkinnedMesh && drawn.mesh != primitive.mesh) {
+        return false;
+    }
+
+    TextureUseRecorder* recorder = connection_->TextureUses();
+    if (recorder == nullptr || drawn.textureWaitFrames >= MaxTextureWaitFrames ||
+        !WriteTextureUse(*recorder, primitive) ||
+        recorder->IsUserSettled(primitive.textures.user, drawn.textures.user)) {
+        return false;
+    }
+
+    ++drawn.textureWaitFrames;
+    return true;
+}
+
+bool RenderSceneSubsystem::AwaitsPreloadTextures(ObjectHandle component,
+                                                 SkinnedLodPreload& preload) noexcept {
+    TextureUseRecorder* recorder = connection_->TextureUses();
+    if (recorder == nullptr) {
+        return false;
+    }
+
+    // 다 기다린 뒤에도 적어 둔다. 바꿀 때까지 텍스처가 내려가지 않는다.
+    preload.textures.usesDirty =
+        preload.textures.usesDirty || HasChangedRuntimeTextures(preload.materials.View());
+    TextureUserSections sections;
+    sections.mesh = &preload.mesh;
+    sections.materials = preload.materials.View();
+    if (!WriteTextureUse(*recorder, component, render::RenderInstanceKind::SkinnedMesh, sections,
+                         preload.textures)) {
+        return false;
+    }
+
+    const Primitive* drawn = DrawnPrimitiveOf(component);
+    if (preload.textureWaitFrames >= MaxTextureWaitFrames ||
+        recorder->IsUserSettled(preload.textures.user,
+                                drawn != nullptr ? drawn->textures.user : TextureUserId{})) {
+        return false;
+    }
+
+    ++preload.textureWaitFrames;
+    return true;
+}
+
+RenderSceneSubsystem::Primitive*
+RenderSceneSubsystem::DrawnPrimitiveOf(ObjectHandle component) noexcept {
+    SlotHandle slot;
+    (void)world_->With<MeshComponent>(
+        component, [&slot](MeshComponent& mesh) noexcept { slot = mesh.RenderPrimitiveSlot(); });
+    Primitive* primitive = Find(RenderPrimitiveId{slot});
+    if (primitive == nullptr || primitive->IsDrawn()) {
+        return primitive;
+    }
+
+    return primitive->predecessor != NoPrimitive ? &primitives_[primitive->predecessor] : nullptr;
 }
 
 } // namespace rocks

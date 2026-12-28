@@ -562,8 +562,8 @@ TEST(SplineMesh_BoundsHoldSkimmedUp) {
     }
 }
 
-// 텍스처가 덮는 길이가 늘어난 배율이다: 곡선 길이 ÷ 메시 길이와 단면 배율 가운데 큰 값이고 1보다
-// 작지 않다. 두께가 없는 메시는 단면만 본다.
+// 텍스처가 덮는 길이가 늘어난 배율이다: 곡선에서 가장 많이 늘어난 자리와 단면 배율 가운데 큰 값이고
+// 1보다 작지 않다. 두께가 없는 메시는 단면만 본다.
 TEST(SplineMesh_LargestStretch) {
     SplineMeshParams params;
     params.endPos = Vec3d(MeshLength, 0.0, 0.0);
@@ -585,7 +585,19 @@ TEST(SplineMesh_LargestStretch) {
     params.endScale = Vec2d(0.25, 0.25);
     CHECK(Near(CurveOf(params).LargestStretch(), 1.0));
 
-    // 반지름 100인 사분원에 가까운 곡선이다. 나눠 잰 길이는 호의 길이보다 조금 짧다.
+    // 접선이 고르지 않으면 가장 많이 늘어난 자리로 정한다. 끝점 사이는 메시 길이와 같아도 시작에서
+    // 다섯 배로 늘어난다.
+    params = SplineMeshParams();
+    params.endPos = Vec3d(MeshLength, 0.0, 0.0);
+    params.startTangent = Vec3d(MeshLength * 5.0, 0.0, 0.0);
+    params.endTangent = params.endPos;
+    CHECK(Near(CurveOf(params).LargestStretch(), 5.0));
+    // 끝에서만 늘어나는 곡선의 앞 절반을 덮는 메시는 그 절반만 본다.
+    params.startTangent = params.endPos;
+    params.endTangent = Vec3d(MeshLength * 5.0, 0.0, 0.0);
+    CHECK(Near(CurveOf(params, false, 0.0, MeshLength * 2.0).LargestStretch(), 1.0));
+
+    // 반지름 100인 사분원에 가까운 곡선이다. 접선의 길이는 호를 고르게 나눈 것에 가깝다.
     constexpr double Radius = 100.0;
     params = SplineMeshParams();
     params.endPos = Vec3d(Radius, Radius, 0.0);

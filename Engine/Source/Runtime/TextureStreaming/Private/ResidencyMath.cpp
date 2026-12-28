@@ -12,8 +12,8 @@ constexpr uint64 DoubleMantissaMask = (1ull << DoubleMantissaBits) - 1;
 constexpr uint64 DoubleExponentMask = 0x7ff;
 constexpr uint32 DoubleExponentBias = 1023;
 
-// 거리의 제곱이 이 값보다 작으면 이 값으로 본다(1 cm). 물체 안에 들어가도 크기가 무한히 커지지
-// 않는다.
+// bounds까지의 거리의 제곱이 이 값보다 작으면 이 값으로 본다(1 cm). 물체 안에 들어가도 크기가
+// 무한히 커지지 않는다. 고정 거리(직교 view)에는 쓰지 않는다.
 constexpr double MinimumDistanceSquared = 1.0;
 
 double DistanceSquaredToBox(const Vector3<double>& point, const Box<double>& box) noexcept {
@@ -58,10 +58,11 @@ void MeasureUse(const TextureUseDesc& desc, Span<const PlannedViewpoint> viewpoi
     }
 
     for (const PlannedViewpoint& viewpoint : viewpoints) {
-        const double distanceSquared = viewpoint.fixedDistance > 0.0
-                                           ? viewpoint.fixedDistance * viewpoint.fixedDistance
-                                           : DistanceSquaredToBox(viewpoint.position, desc.bounds);
-        const double distance = math::Sqrt(math::Max(distanceSquared, MinimumDistanceSquared));
+        const double distance =
+            viewpoint.fixedDistance > 0.0
+                ? viewpoint.fixedDistance
+                : math::Sqrt(math::Max(DistanceSquaredToBox(viewpoint.position, desc.bounds),
+                                       MinimumDistanceSquared));
         const double size = desc.texelFactor * viewpoint.screenSize / distance;
         demand.hiddenSize = math::Max(demand.hiddenSize, size);
         if (visible) {

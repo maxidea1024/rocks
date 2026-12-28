@@ -633,6 +633,11 @@ public:
         stagingUploadError_ = error;
     }
 
+    // None이 아니면 AcquireStaging이 새 staging을 만들 때 이 오류로 실패한다(메모리 부족 시험).
+    void SetCreateStagingError(ErrorCode error) noexcept {
+        stagingSource_.createError = error;
+    }
+
     void SetCopyTextureMipsError(ErrorCode error) noexcept {
         copyTextureMipsError_ = error;
     }
@@ -802,6 +807,7 @@ private:
         void DestroyStaging(const graphics::StagingMemory& memory) noexcept override;
 
         Allocator* allocator = nullptr;
+        ErrorCode createError = ErrorCode::None;
     };
 
     // 기록한 tick을 pool 칸에서 읽는다(GPU 완료 뒤에만 Harvest가 부른다).

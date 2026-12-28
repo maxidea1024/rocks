@@ -49,8 +49,9 @@ namespace rocks {
 // 순서는 결과를 바꾸지 않는다. 전송이 끝나는 프레임은 IO와 장치에 달려 있다.
 //
 // 스레드: 모든 함수는 게임 lane(RenderLane을 시작한 스레드)에서 부른다.
-// 수명: scheduler, lane, device, provider, allocator는 streamer보다 오래 산다. allocator는 다른
-// 스레드의 해제를 지원해야 한다. 파괴하기 전에 Shutdown을 부른다(파괴자도 부른다).
+// 수명: scheduler, lane, device, provider, allocator는 streamer보다 오래 산다. 계산은 worker에서
+// 메모리를 잡으므로 allocator는 여러 스레드의 할당과 해제를 지원해야 한다(SystemAllocator는
+// 지원한다). 파괴하기 전에 Shutdown을 부른다(파괴자도 부른다).
 class ROCKS_WORLDINTEGRATION_API TextureStreamer final : public TextureUseRecorder {
 public:
     // scheduler가 null이면 계산을 거두는 Tick에서 바로 한다.
@@ -65,6 +66,7 @@ public:
 
     // 다음 계산부터 쓸 설정이다. framesPerUpdate는 계산을 시작해서 거둘 때까지의 Tick 수다. 오류:
     // 값의 범위가 틀리면 InvalidArgument(ResidencyPlanner::SetSettings와 같다. 설정은 그대로다).
+    // 지금과 같은 값이면 아무 일도 하지 않는다.
     Result<void> SetSettings(const streaming::ResidencySettings& settings) noexcept;
     const streaming::ResidencySettings& Settings() const noexcept {
         return settings_;
@@ -128,6 +130,7 @@ public:
     Result<void> MoveUser(TextureUserId user, const Box<double>& bounds) noexcept override;
     // 죽은 id는 무시한다.
     void RemoveUser(TextureUserId user) noexcept override;
+    bool IsUserSettled(TextureUserId user, TextureUserId replaced) noexcept override;
 
     // 크기를 재지 않는 사용자(데칼, 후처리, UI 머티리얼 등)를 하나 더하고 뺀다. 하나라도 있으면 그
     // 텍스처는 관찰 지점이 없어도 모든 mip을 요구한다. 오류: null InvalidArgument, Shutdown 뒤
@@ -209,7 +212,9 @@ private:
         StreamedTextureId primary;
         // 이 에셋의 등록 수다(primary가 아닌 것 포함).
         uint32 textures = 0;
+        // 모든 mip을 요구하는 사용자와, 크기를 정하는 데 넣지 않는 쓰임의 수다.
         uint32 unmeasured = 0;
+        uint32 ignored = 0;
         uint32 firstUse = NoIndex;
     };
 
@@ -217,7 +222,11 @@ private:
         uint32 user = NoIndex;
         uint32 asset = NoIndex;
         float texelFactor = 0.0f;
-        bool measured = true;
+        TextureUseKind kind = TextureUseKind::Measured;
+        // 필요한 만큼 올라온 적이 있다(IsUserSettled).
+        bool settled = false;
+        // settled가 되려면 상주해야 하는 mip 수다. 0이면 아직 모른다. 줄기만 한다.
+        uint32 wantedMips = 0;
         bool dirty = false;
         // 계획에 넣은 기록과 그 텍스처다. planned가 참일 때만 뜻이 있다.
         bool planned = false;
@@ -232,6 +241,10 @@ private:
     struct UserRow {
         Box<double> bounds;
         uint32 firstUse = NoIndex;
+        // 새 텍스처를 쓰기 시작했을 때의 changeSerial_이다. 이보다 앞선 계산은 그 크기를 모른다.
+        uint64 usesSerial = 0;
+        // watchedUsers_에 들어 있다.
+        bool watched = false;
     };
 
     // 큐가 진행하는 전송 하나다. 등록을 지운 뒤에도 결과를 받을 때까지 남는다.
@@ -248,14 +261,25 @@ private:
     void ReleaseAssetIfUnused(uint32 asset) noexcept;
     Result<uint32> AddUses(uint32 user, Span<const TextureUse> uses) noexcept;
     void RemoveUses(uint32 first) noexcept;
-    void ChangeUnmeasured(uint32 asset, bool add) noexcept;
+    // kind가 Measured가 아닌 쓰임 하나를 세거나 뺀다.
+    void CountUnsized(uint32 asset, TextureUseKind kind, bool add) noexcept;
+    // 새 목록 first에, 옛 목록 previous도 쓰던 텍스처의 기다림을 옮긴다. 새 텍스처가 있으면 참이다.
+    bool KeepWaits(uint32 first, uint32 previous) noexcept;
     void MarkTexture(uint32 index) noexcept;
     void MarkUse(uint32 index) noexcept;
     void MarkUsesOfAsset(uint32 asset) noexcept;
     uint32 IndexOf(StreamedTextureId texture) const noexcept;
 
+    // ---- 기다림(IsUserSettled) ----
+    bool IsUseSettled(UseRow& use, const UserRow& user) const noexcept;
+    bool SettleUses(const UserRow& user) noexcept;
+    // 계산을 거둔 뒤에 부른다. 기다리는 사용자를 새 결정과 견준다.
+    void SettleWatchedUsers() noexcept;
+
     // ---- 목표 ----
     static uint32 AvailableMips(const TextureRow& row) noexcept;
+    // 진행 중인 전송이 끝나도 남아 있을 mip 수다.
+    static uint32 KeptMipsOf(const TextureRow& row) noexcept;
     // 고정 목표다. 계획이 정하는 등록이면 0이다.
     uint32 FixedTarget(const TextureRow& row) const noexcept;
     // 목표의 방법이나 값이 바뀐 뒤 부른다.
@@ -263,7 +287,8 @@ private:
 
     // ---- 전송 ----
     void CollectTransfers() noexcept;
-    TransferStart StartTransfer(uint32 index, uint32 targetMips, bool fixed) noexcept;
+    // fixed는 고정 목표의 전송이다. urgent면 다른 텍스처의 읽기보다 먼저 읽는다.
+    TransferStart StartTransfer(uint32 index, uint32 targetMips, bool fixed, bool urgent) noexcept;
     void ReportChange(uint32 index, ErrorCode error) noexcept;
     TransferStart FailTransfer(uint32 index, uint32 targetMips, ErrorCode error) noexcept;
     // 거짓이면 staging이나 메모리가 모자라 멈췄거나 쉬는 중이다.
@@ -313,6 +338,8 @@ private:
     Array<streaming::TextureUseHandle> removedUses_;
     // 고정 목표에 닿지 못한 등록이다(들어온 순서).
     Array<StreamedTextureId> waitingFixed_;
+    // IsUserSettled가 거짓이었던 사용자다.
+    Array<TextureUserId> watchedUsers_;
     // 계획의 자리 번호를 등록의 자리 번호로 바꾼다.
     Array<uint32> texturesByPlan_;
     // 전송의 자리 번호로 찾는다.
@@ -325,6 +352,9 @@ private:
     uint64 nonStreamingBytes_ = 0;
     bool drawnFramesKnown_ = false;
 
+    // 도는 계산의 입력이다. 그동안의 Tick이 viewpoints_를 바꾸므로 따로 둔다.
+    Array<streaming::StreamingViewpoint> cycleViewpoints_;
+    streaming::ResidencyInput cycleInput_;
     // 작업이 없는데 cycleRunning_이면 거두는 Tick이 바로 계산한다.
     WorkerTaskHandle cycleTask_;
     // 계산을 거둘 때까지 남은 Tick 수다.
@@ -336,6 +366,9 @@ private:
     // 변경마다 는다. 계산이 마지막 변경을 보았는지 이것으로 안다.
     uint64 changeSerial_ = 1;
     uint64 cycleSerial_ = 0;
+    // 성공한 마지막 계산이 본 변경이다.
+    uint64 finishedSerial_ = 0;
+    uint64 cyclesStarted_ = 0;
     // 새 요청을 내지 않은 마지막 계산이 본 변경이다.
     uint64 settledSerial_ = 0;
     streaming::ResidencyStats planStats_;

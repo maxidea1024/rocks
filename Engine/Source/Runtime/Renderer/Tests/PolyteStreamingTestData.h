@@ -55,7 +55,8 @@ public:
         : pending(allocator), mesh_(&mesh) {
     }
 
-    Result<void> Read(render::RenderStreamRead& read, bool critical) noexcept override;
+    Result<void> Read(render::RenderStreamRead& read,
+                      render::RenderStreamPriority priority) noexcept override;
 
     void Cancel(render::RenderStreamRead&) noexcept override {
         ++cancels;

@@ -247,6 +247,9 @@ TEST(TextureStreaming_RequestsAreOrderedByLoadPriority) {
     CHECK(requests[4].texture == hiddenOld && requests[4].priority == 255 - 5000 / 60);
     CHECK(requests[1].residentMips == 2 && requests[1].targetMips == 9);
     CHECK(requests[3].targetMips == 8);
+    // 보이면서, 먼저 올릴 텍스처이거나 많이 모자란 것만 급하다.
+    CHECK(requests[0].urgent && requests[1].urgent);
+    CHECK(!requests[2].urgent && !requests[3].urgent && !requests[4].urgent);
 }
 
 TEST(TextureStreaming_StreamOutOrder) {

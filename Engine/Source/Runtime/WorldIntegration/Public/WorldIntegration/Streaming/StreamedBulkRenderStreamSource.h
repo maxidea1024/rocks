@@ -63,7 +63,8 @@ public:
     // 렌더러 경계(48.9절 1). Read 오류(즉시 — complete 없음): Detach 뒤 ShuttingDown, 없는
     // 조각·byte가 0인 조각 InvalidArgument, StreamedBulk::Read 오류, 할당 실패. Cancel은
     // 제출 전이면 complete를 이 호출 안에서 부를 수 있다(worker 제출 실패 경로).
-    Result<void> Read(render::RenderStreamRead& read, bool critical) noexcept override;
+    Result<void> Read(render::RenderStreamRead& read,
+                      render::RenderStreamPriority priority) noexcept override;
     void Cancel(render::RenderStreamRead& read) noexcept override;
     // Drop이다(렌더러가 받은 추가 하나를 놓았다).
     void OnRendererReleased() noexcept override;

@@ -268,22 +268,23 @@ double SplineMeshCurve::LargestStretch() const noexcept {
     const Vec2d high = ScaleAt(maxRatio_);
     double largest = math::Max(1.0, math::Max(math::Max(math::Abs(low.x), math::Abs(low.y)),
                                               math::Max(math::Abs(high.x), math::Abs(high.y))));
-    const double meshLength = math::Abs(MeshRange()) * (maxRatio_ - minRatio_);
-    if (meshLength <= 0.0) {
+    const double range = math::Abs(MeshRange());
+    if (range <= 0.0) {
         return largest;
     }
 
-    constexpr uint32 SegmentCount = 16;
-    double curveLength = 0.0;
-    Vec3d from = PositionAtRatio(minRatio_);
-    for (uint32 segment = 1; segment <= SegmentCount; ++segment) {
+    // 접선의 길이가 그 자리에서 늘어난 정도다. 전체 길이의 비로 재면 한쪽만 늘어난 곡선의 늘어난
+    // 쪽을 놓친다. 길이의 제곱은 4차식이므로 이 간격이면 가장 큰 값을 거의 놓치지 않는다.
+    constexpr uint32 SegmentCount = 32;
+    const SplineTangentTerms terms(params_);
+    double steepest = 0.0;
+    for (uint32 segment = 0; segment <= SegmentCount; ++segment) {
         const double along = static_cast<double>(segment) / static_cast<double>(SegmentCount);
-        const Vec3d to = PositionAtRatio(minRatio_ + (maxRatio_ - minRatio_) * along);
-        curveLength += (to - from).Length();
-        from = to;
+        const Vec3d tangent = terms.At(minRatio_ + (maxRatio_ - minRatio_) * along);
+        steepest = math::Max(steepest, tangent.Length());
     }
 
-    largest = math::Max(largest, curveLength / meshLength);
+    largest = math::Max(largest, steepest / range);
     return largest;
 }
 

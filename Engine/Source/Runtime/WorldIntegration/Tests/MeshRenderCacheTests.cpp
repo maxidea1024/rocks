@@ -844,14 +844,14 @@ TEST(WorldIntegration_MeshRenderCacheDistanceField) {
     read.destination = Span<uint8>(buffer.Data(), buffer.Size());
     read.complete = &RecordFieldRead;
     read.owner = &record;
-    REQUIRE(stream.Read(read, false));
+    REQUIRE(stream.Read(read, render::RenderStreamPriority::Low));
     rig.DrainStreams();
     CHECK(record.calls == 1 && record.error == ErrorCode::None);
     CHECK(platform::MemoryEquals(buffer.Data(), rig.fineField.Data(), FineFieldBytes));
 
     REQUIRE(cache.Release(key));
     CHECK(source->References() == 1);
-    CHECK(stream.Read(read, false).Error() == ErrorCode::ShuttingDown);
+    CHECK(stream.Read(read, render::RenderStreamPriority::Low).Error() == ErrorCode::ShuttingDown);
     stream.OnRendererReleased();
 }
 
@@ -963,9 +963,10 @@ TEST(WorldIntegration_MeshRenderCachePolyte) {
     read.complete = &RecordFieldRead;
     read.owner = &record;
     // 루트 page는 소스에 없다.
-    CHECK(polyte->source->Read(read, false).Error() == ErrorCode::InvalidArgument);
+    CHECK(polyte->source->Read(read, render::RenderStreamPriority::Low).Error() ==
+          ErrorCode::InvalidArgument);
     read.part = 2;
-    REQUIRE(polyte->source->Read(read, false));
+    REQUIRE(polyte->source->Read(read, render::RenderStreamPriority::Low));
     rig.DrainStreams();
     CHECK(record.calls == 1 && record.error == ErrorCode::None);
     CHECK(platform::MemoryEquals(buffer.Data(), rig.fineField.Data(), FineFieldBytes));

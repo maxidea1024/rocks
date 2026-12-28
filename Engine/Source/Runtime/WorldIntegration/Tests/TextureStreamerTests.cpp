@@ -217,7 +217,7 @@ TEST(TextureStreamer_UnmeasuredUserNeedsEveryMip) {
     const StreamedTextureId second = rig.Add(AssetOf(2));
     // 거리가 멀어 보통이면 mip을 올리지 않는다. 재지 않는 기록 하나가 모두 올린다.
     const TextureUse uses[] = {{.texture = AssetOf(2), .texelFactor = 1.0f},
-                               {.texture = AssetOf(2), .measured = false}};
+                               {.texture = AssetOf(2), .kind = TextureUseKind::FullMips}};
     auto user = rig.streamer.AddUser(StreamerRig::At(1000.0), uses);
     REQUIRE(user);
     rig.Settle();

@@ -9,6 +9,7 @@
 #include <Graphics/DeviceTypes.h>
 #include <Platform/Sync.h>
 #include <RenderBase/RenderHandle.h>
+#include <RenderData/RenderStreamSource.h>
 
 namespace rocks::graphics {
 class Device;
@@ -17,8 +18,6 @@ class Device;
 namespace rocks::render {
 class RenderLane;
 class RenderLaneContext;
-class RenderStreamSource;
-struct RenderStreamRead;
 } // namespace rocks::render
 
 namespace rocks::streaming {
@@ -52,8 +51,8 @@ struct MipTransferDesc {
     // 된다. Begin이 성공하면 큐는 전송이 끝날 때 OnRendererReleased를 한 번 부르고, 그때까지
     // 소스가 살아 있어야 한다. Begin이 실패하면 부르지 않는다.
     render::RenderStreamSource* source = nullptr;
-    // 기다리는 요청이다(IO 우선순위를 높인다).
-    bool critical = false;
+    // 새 mip을 읽는 순서다.
+    render::RenderStreamPriority priority = render::RenderStreamPriority::Low;
 };
 
 // 끝난 전송 하나의 결과다.
@@ -200,8 +199,10 @@ private:
     mutable platform::Mutex mutex_;
     platform::ConditionVariable readsChanged_;
     SlotArray<UniquePtr<detail::MipTransferState>> transfers_;
-    // staging이 모자라 시작하지 못한 전송이 있었다. 다음 Update가 장치에 거두게 한다.
-    bool stagingShort_ = false;
+    // 다음 Update가 업로드를 제출할지다: 넘긴 전송이 기록한 복사가 있거나, staging이 모자라
+    // 시작하지 못한 전송이 있었다(제출의 완료 통지가 끝난 staging을 거둔다). 제출 작업을 낼 때까지
+    // 남는다.
+    bool wantsSubmit_ = false;
     MipTransferStats totals_;
 };
 

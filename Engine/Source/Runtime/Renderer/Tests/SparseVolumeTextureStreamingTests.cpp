@@ -56,9 +56,9 @@ public:
         : pending(allocator), cancelled(allocator) {
     }
 
-    Result<void> Read(RenderStreamRead& read, bool critical) noexcept override {
+    Result<void> Read(RenderStreamRead& read, RenderStreamPriority priority) noexcept override {
         ++readCount;
-        criticalCount += critical ? 1u : 0u;
+        criticalCount += priority == RenderStreamPriority::Critical ? 1u : 0u;
         if (failStart) {
             return Result<void>::Failure(ErrorCode::IoError);
         }

@@ -1,0 +1,267 @@
+#include "TextureStreamerTestSupport.h"
+
+#include <Base/InitializerList.h>
+
+// 새 모습으로 바꾸기 전의 기다림(IsUserSettled), 크기를 정하지 않는 쓰임, 바뀐 것이 없을 때 쉬는
+// 계산의 시험이다(Docs/Design/TextureStreaming 5.7.2절, 5.7.4절).
+using namespace rocks;
+using namespace rocks::texture_streamer_test;
+
+namespace texture_streamer_wait_tests_file {
+
+constexpr TextureUserId NoUser{};
+
+TextureUse Unsized(AssetId texture, TextureUseKind kind) noexcept {
+    return TextureUse{.texture = texture, .kind = kind};
+}
+
+TextureUserId AddUses(StreamerRig& rig, double distance, Span<const TextureUse> uses) noexcept {
+    auto added = rig.streamer.AddUser(StreamerRig::At(distance), uses);
+    CHECK(added);
+    return added ? added.Value() : TextureUserId{};
+}
+
+// user가 다 올라올 때까지 돈 Tick 수다. 끝내 올라오지 않으면 상한을 돌려준다.
+uint32 TicksUntilSettled(StreamerRig& rig, TextureUserId user) noexcept {
+    constexpr uint32 MaxTicks = 100;
+    for (uint32 tick = 0; tick < MaxTicks; ++tick) {
+        if (rig.streamer.IsUserSettled(user, NoUser)) {
+            return tick;
+        }
+
+        rig.Tick();
+    }
+
+    return MaxTicks;
+}
+
+} // namespace texture_streamer_wait_tests_file
+
+using namespace texture_streamer_wait_tests_file;
+
+// 필요한 만큼 올라온 때 참이 된다. 그 뒤로는 카메라가 다가와 더 필요해져도 참이다.
+TEST(TextureStreamer_UserWaitsForTheMipsItNeeds) {
+    StreamerRig rig;
+    const StreamedTextureId texture = rig.Add(AssetOf(1));
+    const TextureUserId user = rig.Use(AssetOf(1), 2.0, 512.0f);
+    CHECK(!rig.streamer.IsUserSettled(user, NoUser));
+    const uint32 ticks = TicksUntilSettled(rig, user);
+    CHECK(ticks > 0 && ticks < 20);
+    // 512 ÷ 2 = 256 texel이면 mip 9개다.
+    CHECK(rig.streamer.ResidentMips(texture) == 9);
+
+    REQUIRE(rig.streamer.MoveUser(user, StreamerRig::At(0.5)));
+    CHECK(rig.streamer.IsUserSettled(user, NoUser));
+    rig.Tick();
+    CHECK(rig.streamer.IsUserSettled(user, NoUser));
+}
+
+// 기다리는 동안 카메라가 멀어지면 줄어든 요구만 기다리고, 다시 다가와도 늘리지 않는다.
+TEST(TextureStreamer_WaitOnlyGetsShorter) {
+    StreamerRig rig;
+    rig.mips.source.immediate = false;
+    const StreamedTextureId texture = rig.Add(AssetOf(1));
+    const TextureUserId user = rig.Use(AssetOf(1), 1.0, 1024.0f);
+    CHECK(!rig.streamer.IsUserSettled(user, NoUser));
+    rig.Tick(3);
+    CHECK(!rig.streamer.IsUserSettled(user, NoUser));
+    // 1024 ÷ 128 = 8 texel이면 mip 4개로 충분하고, 그것은 이미 있다.
+    REQUIRE(rig.streamer.MoveUser(user, StreamerRig::At(128.0)));
+    rig.Tick(3);
+    REQUIRE(rig.streamer.ResidentMips(texture) == 4);
+    CHECK(rig.streamer.IsUserSettled(user, NoUser));
+    REQUIRE(rig.streamer.MoveUser(user, StreamerRig::At(1.0)));
+    rig.Tick(3);
+    CHECK(rig.streamer.ResidentMips(texture) == 4 && rig.streamer.IsUserSettled(user, NoUser));
+}
+
+// 옛 모습도 쓰는 텍스처는 기다리지 않는다. 새로 쓰는 것이 하나라도 있으면 기다린다.
+TEST(TextureStreamer_ReplacedUserSharesItsTextures) {
+    StreamerRig rig;
+    rig.Add(AssetOf(1));
+    rig.Add(AssetOf(2));
+    const TextureUserId drawn = rig.Use(AssetOf(1), 100.0, 1024.0f);
+    rig.Settle();
+    const TextureUserId same = rig.Use(AssetOf(1), 1.0, 1024.0f);
+    CHECK(rig.streamer.IsUserSettled(same, drawn));
+    const TextureUse uses[] = {{.texture = AssetOf(1), .texelFactor = 1024.0f},
+                               {.texture = AssetOf(2), .texelFactor = 1024.0f}};
+    const TextureUserId more = AddUses(rig, 1.0, uses);
+    CHECK(!rig.streamer.IsUserSettled(more, drawn));
+    rig.Settle();
+    CHECK(rig.streamer.IsUserSettled(more, drawn));
+    // 지운 옛 모습은 없는 것과 같다.
+    rig.streamer.RemoveUser(drawn);
+    const TextureUserId late = rig.Use(AssetOf(2), 1.0, 1024.0f);
+    CHECK(rig.streamer.IsUserSettled(late, drawn));
+}
+
+// 크기만 매 프레임 바뀌는 물체도 언젠가 다 올라온다. 새 텍스처를 쓰기 시작하면 그것부터 다시
+// 기다리고, 이미 올라온 것은 다시 기다리지 않는다.
+TEST(TextureStreamer_WaitSurvivesChangingUses) {
+    StreamerRig rig;
+    rig.settings.framesPerUpdate = 3;
+    rig.Configure();
+    rig.Add(AssetOf(1));
+    rig.Add(AssetOf(2));
+    const TextureUserId user = rig.Use(AssetOf(1), 1.0, 500.0f);
+    uint32 ticks = 0;
+    for (; ticks < 60 && !rig.streamer.IsUserSettled(user, NoUser); ++ticks) {
+        const TextureUse use{.texture = AssetOf(1), .texelFactor = 500.0f + ticks % 7};
+        REQUIRE(rig.streamer.SetUses(user, Span<const TextureUse>(&use, 1)));
+        rig.Tick();
+    }
+
+    CHECK(ticks > 0 && ticks < 30);
+    const TextureUse uses[] = {{.texture = AssetOf(2), .texelFactor = 1024.0f},
+                               {.texture = AssetOf(1), .texelFactor = 1024.0f}};
+    REQUIRE(rig.streamer.SetUses(user, uses));
+    CHECK(!rig.streamer.IsUserSettled(user, NoUser));
+    CHECK(TicksUntilSettled(rig, user) < 40);
+    // 새로 쓰는 것이 없으면 그대로다.
+    REQUIRE(rig.streamer.SetUses(user, Span<const TextureUse>(uses, 1)));
+    CHECK(rig.streamer.IsUserSettled(user, NoUser));
+}
+
+// 올라올 수 없거나 기다릴 목표가 없는 것은 기다리지 않는다.
+TEST(TextureStreamer_WaitEndsWhenNothingCanArrive) {
+    StreamerRig rig;
+    // 죽은 id와, 장치에 없는 텍스처다.
+    CHECK(rig.streamer.IsUserSettled(NoUser, NoUser));
+    const TextureUserId missing = rig.Use(AssetOf(9), 1.0, 1024.0f);
+    CHECK(rig.streamer.IsUserSettled(missing, NoUser));
+
+    // 가장 큰 mip을 읽지 못하면 그 아래까지만 기다린다.
+    const StreamedTextureId texture = rig.Add(AssetOf(1), 8, 4);
+    rig.mips.source.failPart = 0;
+    const TextureUserId user = rig.Use(AssetOf(1), 1.0, 128.0f);
+    CHECK(TicksUntilSettled(rig, user) < 40);
+    CHECK(rig.streamer.ResidentMips(texture) == 7);
+
+    // 크기를 정하지 않는 쓰임은 기다릴 크기가 없다.
+    rig.Add(AssetOf(2), 8, 4);
+    const TextureUse ignored = Unsized(AssetOf(2), TextureUseKind::Ignored);
+    CHECK(
+        rig.streamer.IsUserSettled(AddUses(rig, 1.0, Span<const TextureUse>(&ignored, 1)), NoUser));
+
+    // 끝낸 뒤다.
+    rig.Add(AssetOf(3), 8, 4);
+    const TextureUserId last = rig.Use(AssetOf(3), 1.0, 128.0f);
+    CHECK(!rig.streamer.IsUserSettled(last, NoUser));
+    rig.streamer.Shutdown();
+    CHECK(rig.streamer.IsUserSettled(last, NoUser));
+}
+
+// 풀이 모자라 다 올리지 못하는 텍스처는 예산이 준 만큼만 기다린다.
+TEST(TextureStreamer_WaitStopsAtTheBudget) {
+    StreamerRig rig;
+    rig.settings.poolBytes = 1 * Mebibyte;
+    rig.settings.marginBytes = 0;
+    rig.Configure();
+    const StreamedTextureId texture = rig.Add(AssetOf(1));
+    const TextureUserId user = rig.Use(AssetOf(1), 1.0, 1024.0f);
+    CHECK(TicksUntilSettled(rig, user) < 40);
+    CHECK(rig.streamer.ResidentMips(texture) == 9);
+}
+
+// 스트리밍을 끄면 전부 올라올 때까지 기다린다. 고정 목표를 올리지 못하면 멈춘다. 재지 않는 쓰임도
+// 전부를 기다린다.
+TEST(TextureStreamer_WaitForFixedTargets) {
+    StreamerRig rig;
+    rig.streamer.SetEnabled(false);
+    const StreamedTextureId texture = rig.Add(AssetOf(1), 8, 4);
+    const TextureUserId user = rig.Use(AssetOf(1), 1000.0, 1.0f);
+    CHECK(!rig.streamer.IsUserSettled(user, NoUser));
+    CHECK(TicksUntilSettled(rig, user) < 20);
+    CHECK(rig.streamer.ResidentMips(texture) == 8);
+
+    rig.mips.source.failPart = 0;
+    const StreamedTextureId failing = rig.Add(AssetOf(2), 8, 4);
+    const TextureUserId failed = rig.Use(AssetOf(2), 1.0, 128.0f);
+    CHECK(!rig.streamer.IsUserSettled(failed, NoUser));
+    CHECK(TicksUntilSettled(rig, failed) < 20);
+    CHECK(rig.streamer.HasFixedFailed(failing));
+
+    rig.mips.source.failPart = ~0u;
+    rig.streamer.SetEnabled(true);
+    const StreamedTextureId whole = rig.Add(AssetOf(3), 8, 4);
+    const TextureUse full = Unsized(AssetOf(3), TextureUseKind::FullMips);
+    const TextureUserId every = AddUses(rig, 1000.0, Span<const TextureUse>(&full, 1));
+    CHECK(!rig.streamer.IsUserSettled(every, NoUser));
+    CHECK(TicksUntilSettled(rig, every) < 20);
+    CHECK(rig.streamer.ResidentMips(whole) == 8);
+}
+
+// 크기를 정하지 않는 쓰임은 다른 기록의 크기를 바꾸지 않는다. 그것만 남으면 모든 mip을 올리고, 아무
+// 쓰임도 없으면 가장 작은 mip만 남는다.
+TEST(TextureStreamer_IgnoredUsesDoNotDecideTheSize) {
+    StreamerRig rig;
+    const StreamedTextureId texture = rig.Add(AssetOf(1));
+    const auto ideal = [&]() noexcept {
+        rig.Settle();
+        auto residency = rig.streamer.FindResidency(texture);
+        CHECK(residency);
+        return residency ? residency.Value().idealMips : 0u;
+    };
+    CHECK(ideal() == 4);
+    const TextureUse ignored = Unsized(AssetOf(1), TextureUseKind::Ignored);
+    const TextureUserId user = AddUses(rig, 1.0, Span<const TextureUse>(&ignored, 1));
+    CHECK(ideal() == 11);
+    const TextureUserId measured = rig.Use(AssetOf(1), 1.0, 64.0f);
+    CHECK(ideal() == 7);
+    rig.streamer.RemoveUser(measured);
+    CHECK(ideal() == 11);
+    // 같은 텍스처의 다른 등록은 기록이 없으므로 올리지 않는다.
+    StreamedTextureDesc spare = rig.Describe(AssetOf(1), 11, 4);
+    spare.primary = false;
+    const StreamedTextureId second = rig.Add(spare);
+    rig.Settle();
+    CHECK(rig.streamer.ResidentMips(second) == 4);
+    rig.streamer.MakePrimary(second);
+    rig.Settle();
+    CHECK(rig.streamer.ResidentMips(second) == 11);
+    CHECK(ideal() == 4);
+    rig.streamer.RemoveUser(user);
+    auto left = rig.streamer.FindResidency(second);
+    rig.Settle();
+    left = rig.streamer.FindResidency(second);
+    REQUIRE(left);
+    CHECK(left.Value().idealMips == 4);
+}
+
+// 바뀐 것이 없으면 계산하지 않는다. 무엇이든 바뀌면 다시 한다. 그린 신호가 있으면 프레임이 지나는
+// 것만으로 요구가 바뀌므로 쉬지 않는다.
+TEST(TextureStreamer_IdleFramesStartNoCycle) {
+    StreamerRig rig;
+    rig.Add(AssetOf(1));
+    const TextureUserId user = rig.Use(AssetOf(1), 1.0, 1024.0f);
+    rig.Settle();
+    uint64 started = rig.streamer.Stats().cyclesStarted;
+    CHECK(started != 0);
+    const auto starts = [&](uint32 ticks) noexcept {
+        rig.Tick(ticks);
+        const uint64 before = started;
+        started = rig.streamer.Stats().cyclesStarted;
+        return started - before;
+    };
+    CHECK(starts(20) == 0);
+    // 같은 설정을 다시 주는 것은 변경이 아니다.
+    rig.Configure();
+    CHECK(rig.streamer.IsSettled() && starts(20) == 0);
+
+    REQUIRE(rig.streamer.MoveUser(user, StreamerRig::At(2.0)));
+    CHECK(starts(20) != 0 && starts(20) == 0);
+    rig.view.position.x = 1.0;
+    CHECK(starts(20) != 0 && starts(20) == 0);
+    rig.view.boost = 2.0f;
+    CHECK(starts(20) != 0 && starts(20) == 0);
+    rig.input.nonStreamingBytes = Mebibyte;
+    CHECK(starts(20) != 0 && starts(20) == 0);
+    rig.settings.hiddenScale = 0.25f;
+    rig.Configure();
+    CHECK(starts(20) != 0 && starts(20) == 0);
+
+    rig.input.drawnFramesKnown = true;
+    rig.input.confirmedFrame = 1000;
+    CHECK(starts(20) >= 19 && starts(20) >= 19);
+}

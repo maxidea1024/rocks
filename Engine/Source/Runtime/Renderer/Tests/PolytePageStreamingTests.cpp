@@ -470,7 +470,7 @@ TEST(PolyteStreaming_DestructorWaitsForReads) {
 
     // Cancel 안에서 바로 끝내는 소스다.
     struct CancelledSource final : RenderStreamSource {
-        Result<void> Read(RenderStreamRead&, bool) noexcept override {
+        Result<void> Read(RenderStreamRead&, RenderStreamPriority) noexcept override {
             ++reads;
             return Result<void>::Success();
         }

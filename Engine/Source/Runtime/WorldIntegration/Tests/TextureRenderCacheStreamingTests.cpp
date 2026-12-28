@@ -34,8 +34,7 @@ TextureNode LargeNode(uint32 seed = 0) noexcept {
     return node;
 }
 
-// 예산이 꼬리에도 모자라므로, 고정 목표가 없는 텍스처는 꼬리만 상주한다. 예산이 남으면 계획은 쓰는
-// 곳을 모르는 텍스처도 모두 올린다.
+// 예산이 꼬리에도 모자라므로, 모든 mip을 요구하는 텍스처도 고정 목표가 없으면 꼬리만 상주한다.
 streaming::ResidencySettings TinyPool() noexcept {
     streaming::ResidencySettings settings;
     settings.poolBytes = 1;
@@ -518,6 +517,8 @@ TEST(WorldIntegration_TextureCacheRefreshFollowsTheRisingVersion) {
     TextureRenderCacheRig rig;
     REQUIRE(StartWith(rig, LargeNode(), Streamed, true));
     TextureRenderCache& cache = *rig.cache;
+    // 모든 mip을 요구하는 데칼이 있지만 지금은 예산이 모자라 꼬리만 있다.
+    REQUIRE(cache.Streamer().AddUnmeasuredUser(FixedId(TextureA)));
     REQUIRE(rig.SettleStreaming());
     REQUIRE(rig.Save(version, {TextureA}));
     REQUIRE(rig.SettleStreaming());

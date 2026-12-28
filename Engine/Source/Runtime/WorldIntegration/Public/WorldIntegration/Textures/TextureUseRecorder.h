@@ -15,6 +15,8 @@ namespace rocks {
 // 하나라도 있는 텍스처는 모든 mip을 요구한다. 텍스처의 수명과는 상관없다: 기록은 텍스처를 읽기
 // 전에 넣어도 되고, 텍스처를 놓은 뒤에도 남는다.
 //
+// 텍스처를 그리는 쪽은 빠짐없이 적는다. 적힌 쓰임이 하나도 없는 텍스처는 가장 작은 mip만 남는다.
+//
 // 사용 예(게임 lane):
 //   auto user = recorder.AddUser(component.Bounds(), uses.View());
 //   ...
@@ -36,6 +38,21 @@ public:
     virtual Result<void> MoveUser(TextureUserId user, const Box<double>& bounds) noexcept = 0;
     // 죽은 id는 무시한다.
     virtual void RemoveUser(TextureUserId user) noexcept = 0;
+
+    // user가 쓰는 텍스처가 지금 필요한 만큼 올라왔는가다. 그리던 모습을 새 모습으로 바꾸기 전에
+    // 기다릴 때 쓴다. replaced는 지금 그리고 있는 옛 모습의 사용자다(없으면 null). 옛 모습도 쓰는
+    // 텍스처는 화면에 이미 있으므로 기다리지 않는다.
+    //
+    //   auto next = recorder.AddUser(component.Bounds(), newUses.View());
+    //   ...프레임마다, 바꿀 때까지:
+    //   if (recorder.IsUserSettled(next.Value(), current)) { 새 모습으로 바꾼다. }
+    //
+    // 한 번 참이 된 텍스처는 카메라가 더 다가와도 다시 기다리지 않는다. 읽지 못하거나 메모리가
+    // 모자란 텍스처, 끝낸 뒤, 죽은 id도 참이다. 필요한 크기는 상주 계산이 정하므로 더한 직후에는
+    // 거짓일 수 있다. 물체가 오래 바뀌지 않는 일을 막으려면 부르는 쪽이 기다리는 프레임 수에
+    // 상한을 둔다.
+    virtual bool IsUserSettled(TextureUserId user, TextureUserId replaced) noexcept = 0;
+
     // 크기를 재지 않는 사용자(데칼, 후처리, UI 머티리얼 등)를 하나 더하고 뺀다. 오류: null
     // InvalidArgument, 끝낸 뒤 ShuttingDown, 할당 실패 OutOfMemory. 없는 것을 빼면 무시한다.
     virtual Result<void> AddUnmeasuredUser(AssetId texture) noexcept = 0;

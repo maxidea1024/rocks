@@ -54,6 +54,10 @@ struct StreamingTextureDesc {
     bool hierarchicalLod = false;
     // 먼저 올리고 늦게 깎는다(그룹 HighPriorityLoad).
     bool highPriority = false;
+    // 이 텍스처를 쓰는 곳을 사용 기록이나 forceResident로 빠짐없이 적는다. 그러면 기록이 없는
+    // 텍스처는 아무도 쓰지 않는 것이므로 꼬리만 남긴다. 거짓이면 적지 않은 쓰임이 있을 수 있어,
+    // 기록이 없어도 그리는 동안 모든 mip을 요구한다.
+    bool usesComplete = false;
     // 라이트맵과 섀도맵이다. 크기가 커도 "아주 큰 텍스처"의 불이익을 받지 않는다.
     bool lightmap = false;
 

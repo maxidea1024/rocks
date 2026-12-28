@@ -240,6 +240,7 @@ Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* conne
 
         connection_->RemoveWorld(*this);
         connection_ = nullptr;
+        changedRuntimeMaterials_ = nullptr;
         // 삽입 텍스처가 모두 사라졌다 — 그것을 가리키던 값도 지운다(지형 14.4.2절).
         runtimeMaterials_.DropLaneTextures();
     }
@@ -808,11 +809,11 @@ RenderSceneSubsystem::FindComponent(render::RenderInstanceId instance,
 void RenderSceneSubsystem::MarkTransformDirty(RenderPrimitiveId id) noexcept {
     if (Primitive* primitive = Find(id); primitive != nullptr) {
         primitive->transformDirty = true;
-        primitive->textureMoved = true;
+        primitive->textures.moved = true;
         if (primitive->predecessor != NoPrimitive) {
             Primitive& drawn = primitives_[primitive->predecessor];
             drawn.transformDirty = true;
-            drawn.textureMoved = true;
+            drawn.textures.moved = true;
         }
     }
 }
@@ -820,11 +821,11 @@ void RenderSceneSubsystem::MarkTransformDirty(RenderPrimitiveId id) noexcept {
 void RenderSceneSubsystem::MarkSplineMeshDirty(RenderPrimitiveId id) noexcept {
     if (Primitive* primitive = Find(id); primitive != nullptr) {
         primitive->splineDirty = true;
-        primitive->textureMoved = true;
+        primitive->textures.moved = true;
         if (primitive->predecessor != NoPrimitive) {
             Primitive& drawn = primitives_[primitive->predecessor];
             drawn.splineDirty = true;
-            drawn.textureMoved = true;
+            drawn.textures.moved = true;
         }
     }
 }
@@ -832,12 +833,12 @@ void RenderSceneSubsystem::MarkSplineMeshDirty(RenderPrimitiveId id) noexcept {
 void RenderSceneSubsystem::ResetSceneVelocity(RenderPrimitiveId id) noexcept {
     if (Primitive* primitive = Find(id); primitive != nullptr) {
         primitive->transformDirty = true;
-        primitive->textureMoved = true;
+        primitive->textures.moved = true;
         primitive->velocityReset = true;
         if (primitive->predecessor != NoPrimitive) {
             Primitive& drawn = primitives_[primitive->predecessor];
             drawn.transformDirty = true;
-            drawn.textureMoved = true;
+            drawn.textures.moved = true;
             drawn.velocityReset = true;
         }
     }
@@ -854,7 +855,7 @@ void RenderSceneSubsystem::ReleaseUses(Primitive& primitive) noexcept {
         return;
     }
 
-    ReleaseTextureUser(primitive);
+    ReleaseTextureUser(primitive.textures);
     if (primitive.materialsUsed) {
         for (const SceneMaterialRef& material : primitive.materials) {
             if (!releasedMaterials_.TryPushBack(material)) {
@@ -998,6 +999,7 @@ void RenderSceneSubsystem::RestorePredecessor(Primitive& primitive) noexcept {
     primitive = Move(drawn);
     primitive.generation = generation;
     primitive.superseded = false;
+    primitive.textureWaitFrames = 0;
     instancePrimitives_[primitive.instance.slot.index] = index;
 
     drawn = Primitive(allocator_);
@@ -1127,6 +1129,12 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
             continue;
         }
 
+        if (Primitive& primitive = primitives_[index];
+            changedRuntimeMaterials_ != nullptr && primitive.usesRuntimeMaterial) {
+            primitive.textures.usesDirty = primitive.textures.usesDirty ||
+                                           HasChangedRuntimeTextures(primitive.materials.View());
+        }
+
         // LOD가 바뀌면 새 LOD 메시로 다시 기다린다(38.5d절 RS12d2 — 새 인스턴스의 첫 pose는
         // teleport). 그동안 옛 LOD를 그린다.
         if (primitives_[index].state == PrimitiveState::Live && !primitives_[index].superseded) {
@@ -1139,7 +1147,11 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
     }
 
     // 구운 조명의 답이 달라졌거나 컴포넌트가 움직였으면(에디터에서 옮긴 물체는 라이트맵을 잃는다)
-    // 다시 묻는다. LOD를 먼저 봐야 옛 LOD로 남은 인스턴스도 이번에 함께 바뀐다.
+    // 다시 묻는다. LOD를 먼저 봐야 옛 LOD로 남은 인스턴스도 이번에 함께 바뀐다. 텍스처를 쓰는
+    // 크기는 그 뒤의 모습으로 적는다. 대신할 것을 기다리며 아직 그리는 옛 모습도 놓을 때까지
+    // 적는다.
+    TextureUseRecorder* const recorder = connection_->TextureUses();
+    ErrorCode textureFailure = ErrorCode::None;
     for (uint32 index = 0; index < static_cast<uint32>(primitives_.Size()); ++index) {
         const Primitive& primitive = primitives_[index];
         if (primitive.state == PrimitiveState::Live &&
@@ -1147,10 +1159,15 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
              (lighting.cells && IsInReadyCell(primitive)))) {
             UpdateLighting(index);
         }
+
+        if (recorder != nullptr && primitive.state == PrimitiveState::Live) {
+            RecordTextureUse(*recorder, primitives_[index], textureFailure);
+        }
     }
 
+    ReportTextureUseFailure(textureFailure);
+    changedRuntimeMaterials_ = nullptr;
     FlushReleasedUses();
-    RecordTextureUses();
 
     // 지형 component 머티리얼(Renderer 45.2.1절 TNR1 — 정적 메시와 같은 Ready 대기)이다.
     for (TerrainEntry& entry : terrains_) {
@@ -1200,8 +1217,9 @@ void RenderSceneSubsystem::NoteResourcesRefreshed(const RenderResourceSwap& swap
     }
 
     // 머티리얼의 새 판은 다른 텍스처를 쓸 수 있다. 다시 시작한 것도 옛 모습이 남아 있는 동안 센다.
+    // 텍스처를 기다리는 것도 적어 둔 것이 있다.
     for (Primitive& primitive : primitives_) {
-        if (primitive.state != PrimitiveState::Live || primitive.textureUsesDirty) {
+        if (primitive.textures.usesDirty) {
             continue;
         }
 
@@ -1210,12 +1228,16 @@ void RenderSceneSubsystem::NoteResourcesRefreshed(const RenderResourceSwap& swap
                                       ? EngineDefaultSurfaceMaterialId
                                       : primitive.materials[section].asset;
             if (listed(swap.materials, drawn) || listed(swap.refilledMaterials, drawn)) {
-                primitive.textureUsesDirty = true;
+                primitive.textures.usesDirty = true;
                 break;
             }
         }
     }
 
+    // 미리 올려 둔 LOD는 적으므로 가리지 않고 다시 적는다.
+    lodPreloads_.ForEach([](const ObjectHandle&, SkinnedLodPreload& preload) noexcept {
+        preload.textures.usesDirty = true;
+    });
     RefreshFailedTerrain(swap);
     for (Light& light : lights_) {
         if (!light.live) {
@@ -1303,6 +1325,7 @@ bool RenderSceneSubsystem::PrepareSectionMaterials(MeshComponent& component, usi
         }
 
         primitive.lacksMaterial = false;
+        primitive.usesRuntimeMaterial = false;
         for (usize section = 0; section < sections; ++section) {
             const SceneMaterialRef material = component.RenderMaterial(
                 slots.IsEmpty() ? static_cast<uint32>(section) : slots[section]);
@@ -1317,6 +1340,8 @@ bool RenderSceneSubsystem::PrepareSectionMaterials(MeshComponent& component, usi
 
             primitive.lacksMaterial = primitive.lacksMaterial || !used;
             primitive.materials[section] = used ? material : SceneMaterialRef{};
+            primitive.usesRuntimeMaterial =
+                primitive.usesRuntimeMaterial || primitive.materials[section].IsRuntime();
             primitive.materialIds[section] = used ? used.Value() : render::RenderMaterialId{};
         }
 
@@ -1499,14 +1524,16 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
         return;
     }
 
+    ready = ready && !AwaitsTextures(primitive);
     if (!ready) {
         if (primitive.waitFrames > RenderSceneLongWaitFrames && !primitive.waitReported && !empty) {
             primitive.waitReported = true;
-            Log::Info(LogRenderScene,
-                      "The mesh primitive of component #{Slot} has waited {Frames} frames for its "
-                      "mesh or materials (mesh {Asset} LOD {Lod}; a runtime mesh has no asset)",
-                      primitive.component.slot, static_cast<uint64>(primitive.waitFrames),
-                      primitive.mesh.asset, primitive.mesh.lod);
+            Log::Info(
+                LogRenderScene,
+                "The mesh primitive of component #{Slot} has waited {Frames} frames for its "
+                "mesh, materials or textures (mesh {Asset} LOD {Lod}; a runtime mesh has no asset)",
+                primitive.component.slot, static_cast<uint64>(primitive.waitFrames),
+                primitive.mesh.asset, primitive.mesh.lod);
         }
 
         return;
@@ -1633,6 +1660,8 @@ void RenderSceneSubsystem::UpdateLighting(uint32 index) noexcept {
     primitive.relit = false;
     if (!primitive.superseded) {
         primitive.state = PrimitiveState::Pending;
+        // 다시 보낼 때까지 머티리얼이 바뀌어도 알리지 않는다. 텍스처의 기록을 그때 다시 적는다.
+        primitive.textures.usesDirty = true;
         return;
     }
 

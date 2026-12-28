@@ -58,8 +58,11 @@ void TextureStreamer::Tick(const TextureStreamerInput& input) noexcept {
         StartRequests(planner_.StreamIns());
     }
 
-    if (!cycleRunning_ && stored) {
-        StartCycle(input);
+    if (!cycleRunning_) {
+        SettleWatchedUsers();
+        if (stored) {
+            StartCycle(input);
+        }
     }
 }
 
@@ -88,6 +91,13 @@ bool TextureStreamer::StoreInput(const TextureStreamerInput& input) noexcept {
 // ---- 계산 ----
 
 void TextureStreamer::RunCycle() noexcept {
+    // 바뀐 기록을 옮기는 Begin도 여기서 한다. 기록이 많으면 게임 lane에서 하기에 무겁다.
+    if (auto begun = planner_.Begin(cycleInput_); !begun) {
+        cycleError_ = begun.Error();
+        cycleDone_ = true;
+        return;
+    }
+
     // worker 안에서는 ParallelFor가 나누지 않으므로 scheduler를 주지 않는다.
     Result<bool> done = planner_.Advance();
     while (done && !done.Value()) {
@@ -138,7 +148,7 @@ bool TextureStreamer::CollectCycle() noexcept {
     }
 
     planFailureLogged_ = false;
-
+    finishedSerial_ = cycleSerial_;
     planStats_ = planner_.Stats();
     if (planner_.Cancellations().IsEmpty() && planner_.StreamOuts().IsEmpty() &&
         planner_.StreamIns().IsEmpty() && planStats_.deferredTransfers == 0) {
@@ -149,6 +159,12 @@ bool TextureStreamer::CollectCycle() noexcept {
 }
 
 void TextureStreamer::StartCycle(const TextureStreamerInput& input) noexcept {
+    // 앞 계산이 새 요청을 내지 않았고 그 뒤로 바뀐 것이 없으면 다시 해도 같다. 그린 신호가 있으면
+    // 프레임이 지나는 것만으로 숨은 텍스처의 요구가 바뀌므로 계속 계산한다.
+    if (settledSerial_ == changeSerial_ && !drawnFramesKnown_) {
+        return;
+    }
+
     if (!SyncPlan()) {
         LogPlanFailure(ErrorCode::OutOfMemory);
         return;
@@ -158,12 +174,19 @@ void TextureStreamer::StartCycle(const TextureStreamerInput& input) noexcept {
     if (plannedTextures_ == 0) {
         // 스트리밍이 꺼져 있으면 여기다. 정할 것이 없으므로 계산하지 않고, 등록을 훑지도 않는다.
         planStats_ = {};
+        finishedSerial_ = cycleSerial_;
         settledSerial_ = cycleSerial_;
         return;
     }
 
-    streaming::ResidencyInput plan;
-    plan.viewpoints = viewpoints_.View();
+    cycleViewpoints_.Clear();
+    if (!cycleViewpoints_.TryAppend(viewpoints_.View())) {
+        LogPlanFailure(ErrorCode::OutOfMemory);
+        return;
+    }
+
+    streaming::ResidencyInput& plan = cycleInput_;
+    plan.viewpoints = cycleViewpoints_.View();
     plan.confirmedFrame = input.confirmedFrame;
     plan.drawnFramesKnown = input.drawnFramesKnown;
     plan.nonStreamingBytes = input.nonStreamingBytes;
@@ -178,13 +201,12 @@ void TextureStreamer::StartCycle(const TextureStreamerInput& input) noexcept {
     // 작업 하나가 끝까지 계산하므로 계획 안에서는 나누지 않는다.
     streaming::ResidencySettings settings = settings_;
     settings.framesPerUpdate = 1;
-    Result<void> begun = planner_.SetSettings(settings);
-    begun = begun ? planner_.Begin(plan) : Move(begun);
-    if (!begun) {
-        LogPlanFailure(begun.Error());
+    if (auto set = planner_.SetSettings(settings); !set) {
+        LogPlanFailure(set.Error());
         return;
     }
 
+    ++cyclesStarted_;
     cycleRunning_ = true;
     cycleDone_ = false;
     cycleError_ = ErrorCode::None;
@@ -257,8 +279,10 @@ bool TextureStreamer::SyncTexture(uint32 index) noexcept {
     }
 
     streaming::StreamingTextureDesc desc = row->desc.plan;
-    desc.forceResident =
-        desc.forceResident || (primary && assets_.ElementAt(row->asset).unmeasured != 0);
+    const AssetRow& asset = assets_.ElementAt(row->asset);
+    desc.forceResident = desc.forceResident || (primary && asset.unmeasured != 0);
+    // 크기를 정하지 않는 쓰임만 있는 텍스처는 그리는 동안 다 올린다. 쓰임이 없으면 올리지 않는다.
+    desc.usesComplete = !primary || asset.ignored == 0;
     if (!row->planned) {
         auto added = planner_.AddTexture(desc, row->residentMips);
         if (!added) {
@@ -380,6 +404,7 @@ void TextureStreamer::Shutdown() noexcept {
     activeTransfers_.Clear();
     fixedTransferBytes_ = 0;
     waitingFixed_.Clear();
+    watchedUsers_.Clear();
     dirtyTextures_.Clear();
     dirtyUses_.Clear();
     removedTextures_.Clear();

@@ -152,7 +152,8 @@ TEST(WorldIntegration_TextureUsesFollowTransform) {
     REQUIRE(rig.SetScale(Vec3d(0.0, 0.0, 0.0)) && rig.Step());
     const TextureUse* use = rig.recorded.UseOf(SharedTexture);
     REQUIRE(use != nullptr);
-    CHECK(use->measured && use->texelFactor > 0.0f && use->texelFactor < 0.001f);
+    CHECK(use->kind == TextureUseKind::Measured && use->texelFactor > 0.0f &&
+          use->texelFactor < 0.001f);
     CHECK(rig.StaysQuiet());
 }
 
@@ -167,7 +168,7 @@ TEST(WorldIntegration_TextureUsesWithoutDensity) {
     REQUIRE(rig.Reload(MaterialAsset, OtherMaterial) && rig.Step());
     const TextureUse* shared = rig.recorded.UseOf(SharedTexture);
     REQUIRE(shared != nullptr);
-    CHECK(!shared->measured && rig.recorded.Measures(OwnTexture, 10.0f));
+    CHECK(shared->kind == TextureUseKind::FullMips && rig.recorded.Measures(OwnTexture, 10.0f));
 
     rig.resources.Ensure(EngineDefaultSurfaceMaterialId).textures = defaults;
     rig.resources.Ensure(OtherMaterial).state = MaterialRenderState::Failed;
@@ -176,8 +177,9 @@ TEST(WorldIntegration_TextureUsesWithoutDensity) {
     CHECK(rig.recorded.Live()->uses.Size() == 1 && rig.recorded.UseOf(DefaultTexture) != nullptr);
 }
 
-// 스트리밍 거리 배율을 곱하고, 기록에서 빼 둔 컴포넌트는 적지 않는다. 컴포넌트를 부수거나 연결을
-// 떼면 사용자도 사라진다.
+// 스트리밍 거리 배율을 곱한다. 크기를 정하는 데서 빼 둔 컴포넌트도 쓴다는 것은 적는다: 적지 않으면
+// 아무도 쓰지 않는 텍스처로 보여 가장 작은 mip으로 내려간다. 컴포넌트를 부수거나 연결을 떼면
+// 사용자도 사라진다.
 TEST(WorldIntegration_TextureUsesComponentSettings) {
     StaticUseRig rig;
     REQUIRE(rig.Open());
@@ -192,13 +194,17 @@ TEST(WorldIntegration_TextureUsesComponentSettings) {
         return true;
     }));
     REQUIRE(rig.Step() && rig.Step());
-    CHECK(rig.recorded.LiveCount() == 0);
+    REQUIRE(rig.recorded.LiveCount() == 1 && rig.recorded.Live()->uses.Size() == 2);
+    for (const TextureUse& use : rig.recorded.Live()->uses) {
+        CHECK(use.kind == TextureUseKind::Ignored);
+    }
+
     REQUIRE(rig.Edit([](StaticMeshComponent& mesh) noexcept {
         mesh.SetIgnoreInstanceForTextureStreaming(false);
         return true;
     }));
     REQUIRE(rig.Step() && rig.Step());
-    CHECK(rig.recorded.LiveCount() == 1);
+    CHECK(rig.recorded.LiveCount() == 1 && rig.recorded.Measures(SharedTexture, 25.0f));
 
     REQUIRE(rig.world->DestroyComponent(rig.component));
     REQUIRE(rig.Step() && rig.Step());

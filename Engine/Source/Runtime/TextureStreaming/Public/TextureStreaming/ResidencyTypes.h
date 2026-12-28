@@ -86,13 +86,16 @@ struct ResidencySettings {
 
     // 마지막으로 그린 지 이 프레임 수 안이면 "보임"이다(0.5초).
     uint32 visibleFrames = 30;
-    // 요구 크기를 모르는 텍스처(사용 기록이나 관찰 지점이 없다)의 두 창이다(5초와 90초). 짧은 창
-    // 안에 그렸으면 보이는 것으로, 긴 창 안이면 숨은 것으로 보고 최대 크기를 요구한다. 짧은 창이 긴
-    // 창보다 길 수 없다.
+    // 요구 크기를 모르는 텍스처(적지 않은 쓰임이 있을 수 있거나 관찰 지점이 없다)의 두 창이다(5초와
+    // 90초). 짧은 창 안에 그렸으면 보이는 것으로, 긴 창 안이면 숨은 것으로 보고 최대 크기를
+    // 요구한다. 짧은 창이 긴 창보다 길 수 없다.
     uint32 unknownVisibleFrames = 300;
     uint32 unknownKeepFrames = 5400;
     // 숨은 텍스처의 우선순위가 1씩 떨어지는 간격이다(1초). 1 이상이다.
     uint32 priorityDecayFrames = 60;
+
+    friend constexpr bool operator==(const ResidencySettings&,
+                                     const ResidencySettings&) noexcept = default;
 };
 
 // 계산 한 번의 입력이다. Begin이 필요한 값을 복사하므로 viewpoints는 Begin이 끝날 때까지만 살아
@@ -116,6 +119,9 @@ struct MipTransferRequest {
     uint32 targetMips = 0;
     // 클수록 먼저 처리한다.
     int32 priority = 0;
+    // 올림이 급한지다: 보이는 만큼까지만 올리고, 먼저 올릴 텍스처(고정, 지형, 우선 그룹)이거나
+    // 많이 모자란다. 저장소의 다른 읽기보다 먼저 읽게 한다.
+    bool urgent = false;
     // 요청을 만들 때의 StreamingTextureDesc::revision이다. 처리할 때 텍스처의 판이 이와 다르면
     // 버린다.
     uint64 revision = 0;
@@ -164,7 +170,8 @@ struct TextureResidency {
     int32 loadPriority = 0;
     // 요구가 최대 해상도를 크게 넘어서, 다 올려도 흐릿하게 보인다.
     bool looksLowResolution = false;
-    // 요구 크기를 알 수 없어서(사용 기록이나 관찰 지점이 없다) 그린 신호만으로 정했다.
+    // 요구 크기를 알 수 없어서(적지 않은 쓰임이 있을 수 있거나 관찰 지점이 없다) 그린 신호만으로
+    // 정했다.
     bool unknownUse = false;
 
     constexpr uint32 DroppedMips() const noexcept {

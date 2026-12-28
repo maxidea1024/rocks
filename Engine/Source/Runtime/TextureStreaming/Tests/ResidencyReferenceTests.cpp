@@ -521,6 +521,8 @@ void CheckRequests(const ResidencyPlanner& planner, const Scene& scene, const Ha
             CHECK(request.residentMips == scene.textures[best].resident);
             CHECK(request.targetMips == models[best].budgeted);
             CHECK(request.priority == models[best].load);
+            CHECK(request.urgent == (rises && models[best].budgeted <= models[best].visible &&
+                                     models[best].load >= 1024 + 256));
             ++taken;
         }
 

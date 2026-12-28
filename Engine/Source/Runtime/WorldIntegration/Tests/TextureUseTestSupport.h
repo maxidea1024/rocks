@@ -72,6 +72,30 @@ public:
         user->live = false;
     }
 
+    // settled가 거짓이면 replaced도 쓰는 텍스처만 기다리지 않는다.
+    bool IsUserSettled(TextureUserId id, TextureUserId replaced) noexcept override {
+        ++asks;
+        const User* user = Find(id);
+        const User* drawn = Find(replaced);
+        CHECK((id.IsNull() || user != nullptr) && (replaced.IsNull() || drawn != nullptr));
+        if (settled || user == nullptr) {
+            return true;
+        }
+
+        for (const TextureUse& use : user->uses) {
+            bool shown = false;
+            for (usize index = 0; drawn != nullptr && index < drawn->uses.Size(); ++index) {
+                shown = shown || drawn->uses[index].texture == use.texture;
+            }
+
+            if (!shown) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     Result<void> AddUnmeasuredUser(AssetId texture) noexcept override {
         if (failure != ErrorCode::None) {
             return Result<void>::Failure(failure);
@@ -142,20 +166,23 @@ public:
     // 계수가 factor인, 잰 기록이 하나 있는가다.
     bool Measures(AssetId texture, float factor, usize index = 0) const noexcept {
         const TextureUse* use = UseOf(texture, index);
-        return use != nullptr && use->measured && use->texelFactor > factor * 0.9999f &&
-               use->texelFactor < factor * 1.0001f;
+        return use != nullptr && use->kind == TextureUseKind::Measured &&
+               use->texelFactor > factor * 0.9999f && use->texelFactor < factor * 1.0001f;
     }
 
     void ClearCounts() noexcept {
-        adds = sets = moves = removes = 0;
+        adds = sets = moves = removes = asks = 0;
     }
 
     // None이 아니면 더하기와 바꾸기, 재지 않는 사용자 더하기가 이 오류로 실패한다.
     ErrorCode failure = ErrorCode::None;
+    // 거짓이면 새로 쓰는 텍스처가 아직 올라오지 않은 것이다(IsUserSettled).
+    bool settled = true;
     uint32 adds = 0;
     uint32 sets = 0;
     uint32 moves = 0;
     uint32 removes = 0;
+    uint32 asks = 0;
 
 private:
     static bool Store(User& user, Span<const TextureUse> uses) noexcept {

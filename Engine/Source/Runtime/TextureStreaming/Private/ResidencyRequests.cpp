@@ -23,21 +23,39 @@ constexpr uint32 ImportantMissingMipsLowResolution = 1;
 // 않게 한다.
 constexpr uint32 AllowedExtraMips = 1;
 
+bool IsLoadedFirst(const PlannedTexture& texture) noexcept {
+    return texture.forcedFull || texture.desc.terrain || texture.desc.highPriority;
+}
+
+// 올림의 목표가 지금보다 많이 큰지다.
+bool MissesManyMips(const PlannedTexture& texture) noexcept {
+    const TextureResidency& result = texture.result;
+    const uint32 allowed =
+        result.looksLowResolution ? ImportantMissingMipsLowResolution : ImportantMissingMips;
+    return result.budgetedMips > texture.residentMips &&
+           result.budgetedMips - texture.residentMips > allowed;
+}
+
+// UE가 IO 우선순위를 올리는 조건과 같다(StreamingTexture.cpp의 StreamWantedMips).
+bool IsUrgent(const PlannedTexture& texture) noexcept {
+    const TextureResidency& result = texture.result;
+    return result.budgetedMips > texture.residentMips &&
+           result.budgetedMips <= result.visibleMips &&
+           (IsLoadedFirst(texture) || MissesManyMips(texture));
+}
+
 int32 LoadPriorityOf(const PlannedTexture& texture, uint64 framesSinceDrawn,
                      uint32 decayFrames) noexcept {
     const TextureResidency& result = texture.result;
     const uint32 target = result.budgetedMips;
     const bool visible = texture.residentMips < result.visibleMips;
-    const bool first = texture.forcedFull || texture.desc.terrain || texture.desc.highPriority;
+    const bool first = IsLoadedFirst(texture);
     if (target < texture.requestedMips) {
         return (first ? 0 : LoadOutNotFirst) + (visible ? 0 : LoadOutHidden);
     }
 
-    const uint32 missing = target > texture.residentMips ? target - texture.residentMips : 0;
-    const bool important = missing > (result.looksLowResolution ? ImportantMissingMipsLowResolution
-                                                                : ImportantMissingMips);
     return (visible ? LoadInVisible : detail::HiddenPriority(framesSinceDrawn, decayFrames)) +
-           (first ? LoadInFirst : 0) + (important ? LoadInImportant : 0);
+           (first ? LoadInFirst : 0) + (MissesManyMips(texture) ? LoadInImportant : 0);
 }
 
 // 진행 중인 전송이 이제 맞지 않는지다: 너무 많이 올리거나, 필요한 상주 mip을 내린다.
@@ -148,6 +166,7 @@ void ResidencyPlanner::BuildRequests() noexcept {
                 .residentMips = texture.residentMips,
                 .targetMips = target,
                 .priority = texture.result.loadPriority,
+                .urgent = IsUrgent(texture),
                 .revision = texture.desc.revision});
         }
 

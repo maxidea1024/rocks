@@ -91,7 +91,7 @@ TextureStreamer::TransferStart TextureStreamer::FailTransfer(uint32 index, uint3
 // ---- 시작 ----
 
 TextureStreamer::TransferStart TextureStreamer::StartTransfer(uint32 index, uint32 targetMips,
-                                                              bool fixed) noexcept {
+                                                              bool fixed, bool urgent) noexcept {
     TextureRow& row = textures_.ElementAt(index);
     // 결과를 받는 일이 실패하지 않도록 자리를 먼저 잡는다.
     if (!results_.TryEnsureCapacity(transfers_.ActiveCount() + 1)) {
@@ -104,7 +104,9 @@ TextureStreamer::TransferStart TextureStreamer::StartTransfer(uint32 index, uint
     desc.fullDesc = row.desc.fullDesc;
     desc.residentMips = row.residentMips;
     desc.targetMips = targetMips;
-    desc.critical = fixed;
+    // 고정 목표는 텍스처를 기다리는 사용자가 있다. 그래도 소리보다 앞서지는 않는다.
+    desc.priority =
+        fixed || urgent ? render::RenderStreamPriority::Normal : render::RenderStreamPriority::Low;
     const bool grows = targetMips > row.residentMips;
     if (grows) {
         auto source =
@@ -198,7 +200,7 @@ bool TextureStreamer::StartFixedTransfers() noexcept {
                        (fixedTransferBytes_ < settings_.temporaryBytes &&
                         bytes <= settings_.temporaryBytes - fixedTransferBytes_);
             if (roomLeft) {
-                const TransferStart started = StartTransfer(id.slot.index, target, true);
+                const TransferStart started = StartTransfer(id.slot.index, target, true, true);
                 blocked = started == TransferStart::Later;
                 roomLeft = !blocked;
                 waits = started != TransferStart::Failed;
@@ -244,7 +246,8 @@ void TextureStreamer::StartRequests(Span<const streaming::MipTransferRequest> re
             continue;
         }
 
-        if (StartTransfer(index, request.targetMips, false) == TransferStart::Later) {
+        if (StartTransfer(index, request.targetMips, false, request.urgent) ==
+            TransferStart::Later) {
             break;
         }
     }

@@ -59,7 +59,8 @@ render::RenderMeshPolyteDesc StreamedMesh::Desc(render::RenderStreamSource* sour
     return desc;
 }
 
-Result<void> PageSource::Read(render::RenderStreamRead& read, bool) noexcept {
+Result<void> PageSource::Read(render::RenderStreamRead& read,
+                              render::RenderStreamPriority) noexcept {
     ++reads;
     if (failStart != ErrorCode::None) {
         return Result<void>::Failure(failStart);

@@ -42,6 +42,10 @@ TimestampReadState RecordingDevice::TickSource::ReadTimestamps(TimestampRange ra
 }
 
 Result<StagingMemory> RecordingDevice::CpuStaging::CreateStaging(uint64 bytes) noexcept {
+    if (createError != ErrorCode::None) {
+        return Result<StagingMemory>::Failure(createError);
+    }
+
     auto memory = allocator->Allocate(static_cast<usize>(bytes), 16);
     if (!memory) {
         return Result<StagingMemory>::Failure(memory.Error());

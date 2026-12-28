@@ -94,9 +94,9 @@ public:
     // 자리에서는 쌍법선의 부호도 바꿔야 한다.
     Vec3d DeformDirection(double distance, const Vec3d& direction) const noexcept;
 
-    // 휜 메시가 원래보다 얼마나 커지는가다(1 이상): 진행 축은 곡선 길이 ÷ 메시 길이, 단면은 양 끝
-    // 배율이고 그 가운데 큰 값이다. 텍스처가 덮는 길이도 그만큼 늘어난다(Docs/Design/
-    // TextureStreaming 5.7.4절).
+    // 휜 메시가 가장 많이 커진 곳에서 원래보다 얼마나 커지는가다(1 이상): 진행 축은 곡선을 따라
+    // 가장 많이 늘어난 자리의 배율, 단면은 양 끝 배율이고 그 가운데 큰 값이다. 텍스처가 덮는
+    // 길이도 그만큼 늘어난다(Docs/Design/TextureStreaming 5.7.4절).
     double LargestStretch() const noexcept;
 
     // 휜 메시를 감싸는 상자다(46.5절). 단면 상자를 범위에 고르게 놓고, 단면 사이로 부푸는 만큼

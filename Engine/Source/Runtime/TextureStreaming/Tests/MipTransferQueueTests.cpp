@@ -19,11 +19,11 @@ TEST(MipTransfer_GrowReadsNewMipsAndKeepsTheHandle) {
         const graphics::TextureHandle before = rig.Current(handle);
         MipSource source(rig.allocator);
         MipTransferDesc desc = TransferOf(handle, full, 4, 6, &source);
-        desc.critical = true;
+        desc.priority = render::RenderStreamPriority::Critical;
         auto begun = rig.queue.Begin(desc);
         REQUIRE(begun);
         REQUIRE(source.pending.Size() == 2);
-        CHECK(source.criticalReads == 2);
+        CHECK(source.lastPriority == render::RenderStreamPriority::Critical);
         // 7개 사슬에서 6개로: 조각 1(32×16)과 2(16×8)를 읽는다.
         CHECK(source.pending[0]->part == 1 && source.pending[1]->part == 2);
         CHECK(source.pending[0]->destination.Size() == 32 * 16 * 4);
@@ -348,6 +348,109 @@ TEST(MipTransfer_ShortStagingAsksForAReclaim) {
         rig.Settle();
         CHECK(rig.results.Size() == 2);
     }
+}
+
+// 제출 작업을 내지 못하면(메모리 부족) 다음 Update가 다시 낸다. 새로 넘긴 전송이 없어도 그렇다.
+TEST(MipTransfer_RetriesASubmissionThatCouldNotBePosted) {
+    SystemAllocator system;
+    test::NFailAllocator failing(system);
+    TransferRig rig(RenderLaneMode::Inline, system, failing);
+    const graphics::TextureDesc full = TextureOf(64, 64, 7);
+    MipSource source(rig.allocator);
+    source.immediate = true;
+    uint32 retried = 0;
+    bool finished = false;
+    for (uint64 attempt = 1; !finished && attempt < 16; ++attempt) {
+        const RenderHandle handle = rig.AddTexture(full, 5);
+        REQUIRE(rig.queue.Begin(TransferOf(handle, full, 5, 7, &source)));
+        const uint64 before = rig.device.Submitted();
+        failing.FailOnAttempt(attempt);
+        rig.results.Clear();
+        REQUIRE(rig.queue.Update(rig.results));
+        finished = failing.Attempts() < attempt;
+        failing.DisableFailure();
+        REQUIRE(rig.results.Size() == 1);
+        if (rig.results[0].error != ErrorCode::None) {
+            // lane에 넘기지 못했다. 제출할 것이 없다.
+            CHECK(rig.results[0].error == ErrorCode::OutOfMemory && rig.results[0].canRetry);
+            CHECK(rig.device.Submitted() == before);
+            continue;
+        }
+
+        const bool submitted = rig.device.Submitted() == before + 1;
+        REQUIRE(rig.queue.Update(rig.results));
+        CHECK(rig.device.Submitted() == before + 1);
+        retried += submitted ? 0u : 1u;
+    }
+
+    CHECK(finished && retried > 0);
+}
+
+// staging이 모자랐다는 표시는 뒤의 다른 실패가 지우지 않는다.
+TEST(MipTransfer_ShortStagingIsRememberedAcrossOtherFailures) {
+    TransferRig rig(RenderLaneMode::Inline);
+    const graphics::TextureDesc small = TextureOf(1024, 1024, 11);
+    const graphics::TextureDesc whole = TextureOf(8192, 8192, 14);
+    const RenderHandle first = rig.AddTexture(small, 10);
+    const RenderHandle second = rig.AddTexture(small, 10);
+    const RenderHandle large = rig.AddTexture(whole, 13);
+    MipSource source(rig.allocator);
+    source.immediate = true;
+    rig.device.HoldCompletions(true);
+    REQUIRE(rig.queue.Begin(TransferOf(first, small, 10, 11, &source)));
+    REQUIRE(rig.queue.Update(rig.results));
+    source.immediate = false;
+    source.cancelCompletes = true;
+    const MipTransferDesc wanted = TransferOf(large, whole, 13, 14, &source);
+    CHECK(rig.queue.Begin(wanted).Error() == ErrorCode::CapacityExceeded);
+    // 예산에 드는 작은 staging이 다른 까닭으로 실패한다.
+    rig.device.SetCreateStagingError(ErrorCode::OutOfMemory);
+    CHECK(rig.queue.Begin(TransferOf(second, small, 10, 11, &source)).Error() ==
+          ErrorCode::OutOfMemory);
+    rig.device.SetCreateStagingError(ErrorCode::None);
+    // GPU가 끝났지만 거둘 lane 작업이 없다. 다음 Update가 낸다.
+    rig.device.CompleteAll();
+    rig.device.HoldCompletions(false);
+    REQUIRE(rig.queue.Update(rig.results));
+    auto begun = rig.queue.Begin(wanted);
+    REQUIRE(begun);
+    rig.queue.Cancel(begun.Value());
+    rig.Settle();
+}
+
+// lane을 깨우는 작업을 내지 못한 완료 통지는 다음 통지가 함께 처리한다. 다음 통지가 깨우지 않으면
+// 그 사이에 다른 lane 작업이 없는 프로그램에서 staging이 영영 돌아오지 않는다.
+TEST(MipTransfer_NextCompletionWakesTheLaneAfterALostWake) {
+    SystemAllocator system;
+    test::NFailAllocator failing(system);
+    TransferRig rig(RenderLaneMode::Thread, system, failing);
+    const graphics::TextureDesc full = TextureOf(64, 64, 7);
+    MipSource source(rig.allocator);
+    source.immediate = true;
+    const RenderHandle textures[] = {rig.AddTexture(full, 5), rig.AddTexture(full, 5)};
+    rig.device.HoldCompletions(true);
+    uint64 submitted[2] = {};
+    for (uint32 index = 0; index < 2; ++index) {
+        REQUIRE(rig.queue.Begin(TransferOf(textures[index], full, 5, 7, &source)));
+        REQUIRE(rig.queue.Update(rig.results));
+        rig.PassLane();
+        submitted[index] = rig.device.Submitted();
+    }
+
+    REQUIRE(submitted[0] < submitted[1]);
+    CHECK(rig.device.StagingStatistics().waiting == 2);
+    // 첫 통지는 깨우는 작업을 만들지 못한다. 통지는 이 스레드에서 바로 불린다.
+    failing.FailOnAttempt(1);
+    rig.device.Complete(submitted[0]);
+    CHECK(failing.Attempts() == 1);
+    // 사이에 lane 작업을 내지 않는다(어떤 작업이든 통지를 함께 처리한다). 둘째 통지가 깨운다.
+    rig.device.Complete(submitted[1]);
+    CHECK(failing.Attempts() > 1);
+    failing.DisableFailure();
+    rig.PassLane();
+    CHECK(rig.device.StagingStatistics().waiting == 0);
+    rig.device.HoldCompletions(false);
+    rig.Settle();
 }
 
 // 회수가 도는 동안 다음 제출이 끝나도 그 staging과 옛 텍스처를 놓치지 않는다.
@@ -932,7 +1035,8 @@ namespace {
 // 정한다.
 class OverlappingSource final : public render::RenderStreamSource {
 public:
-    Result<void> Read(render::RenderStreamRead& read, bool) noexcept override {
+    Result<void> Read(render::RenderStreamRead& read,
+                      render::RenderStreamPriority) noexcept override {
         read_ = &read;
         return Result<void>::Success();
     }

@@ -751,9 +751,12 @@ void RenderLane::PushInbox(const InboxItem& item) noexcept {
     }
 
     if (wake && config_.mode == RenderLaneMode::Thread) {
-        // 실패(종료 중)는 무시한다. Stop이 남은 통지를 게임 lane에서 처리한다.
-        auto posted = PostLaneTask([this]() noexcept { ProcessInbox(); });
-        (void)posted;
+        if (!PostLaneTask([this]() noexcept { ProcessInbox(); })) {
+            // 종료 중이면 Stop이 남은 통지를 게임 lane에서 처리한다. 메모리가 모자란 것이면 다음
+            // 통지나 lane 작업이 함께 처리한다. 깨운 것으로 적어 두면 다음 통지도 깨우지 않는다.
+            platform::LockGuard lock(inboxGate_);
+            wakePending_ = false;
+        }
     }
 
     // Inline 모드에서 기다리는 게임 lane을 깨워 통지를 처리하게 한다.

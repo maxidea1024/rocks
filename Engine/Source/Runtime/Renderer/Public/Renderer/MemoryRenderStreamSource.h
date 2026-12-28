@@ -31,7 +31,7 @@ public:
     Result<void> SetParts(Span<const Span<const uint8>> parts) noexcept;
 
     // 조각 범위 밖이나 바이트 범위 밖은 CorruptData로 complete한다(그 자리에서).
-    Result<void> Read(RenderStreamRead& read, bool critical) noexcept override;
+    Result<void> Read(RenderStreamRead& read, RenderStreamPriority priority) noexcept override;
 
     // 읽기가 그 자리에서 끝나므로 무동작이다.
     void Cancel(RenderStreamRead& read) noexcept override;

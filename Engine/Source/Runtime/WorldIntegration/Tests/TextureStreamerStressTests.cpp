@@ -106,12 +106,16 @@ public:
 
             ++planned;
             streaming::StreamingTextureDesc desc = descs_[index].plan;
+            desc.usesComplete = true;
             usize uses = 0;
             for (uint32 user = 0; user < UserCount; ++user) {
                 for (uint32 use = 0; use < useCounts_[user]; ++use) {
                     const TextureUse& each = uses_[user][use];
                     const bool same = each.texture == descs_[index].asset;
-                    desc.forceResident = desc.forceResident || (same && !each.measured);
+                    desc.forceResident =
+                        desc.forceResident || (same && each.kind == TextureUseKind::FullMips);
+                    desc.usesComplete =
+                        desc.usesComplete && !(same && each.kind == TextureUseKind::Ignored);
                 }
             }
 
@@ -120,7 +124,8 @@ public:
             for (uint32 user = 0; user < UserCount; ++user) {
                 for (uint32 use = 0; use < useCounts_[user]; ++use) {
                     const TextureUse& each = uses_[user][use];
-                    if (each.texture == descs_[index].asset && each.measured) {
+                    if (each.texture == descs_[index].asset &&
+                        each.kind == TextureUseKind::Measured) {
                         streaming::TextureUseDesc described;
                         described.texelFactor = each.texelFactor;
                         described.bounds = bounds_[user];
@@ -135,12 +140,9 @@ public:
             input.viewpoints = rig_.input.viewpoints;
             REQUIRE(planner.Begin(input));
             REQUIRE(planner.Advance());
-            // 기록이 없는 텍스처의 크기는 전에 쓰인 적이 있는지에 달려 있어 견주지 않는다.
-            if (uses != 0) {
-                auto expected = planner.FindResidency(texture.Value());
-                REQUIRE(expected);
-                CHECK(actual.Value().idealMips == expected.Value().idealMips);
-            }
+            auto expected = planner.FindResidency(texture.Value());
+            REQUIRE(expected);
+            CHECK(actual.Value().idealMips == expected.Value().idealMips);
         }
 
         const TextureStreamerStats stats = rig_.streamer.Stats();
@@ -174,7 +176,10 @@ private:
         for (uint32 index = 0; index < count; ++index) {
             next[index].texture = AssetOf(random_.NextUInt32Below(TextureCount) + 1);
             next[index].texelFactor = random_.NextFloatInRange(1.0f, 2000.0f);
-            next[index].measured = random_.NextUInt32Below(12) != 0;
+            const uint32 kind = random_.NextUInt32Below(12);
+            next[index].kind = kind == 0   ? TextureUseKind::FullMips
+                               : kind == 1 ? TextureUseKind::Ignored
+                                           : TextureUseKind::Measured;
         }
 
         const Span<const TextureUse> uses(next, count);
@@ -365,7 +370,7 @@ TEST(TextureStreamer_RecoversFromEveryFailedAllocation) {
                                               rig.Describe(AssetOf(2), 9, 3)};
         const TextureUse uses[] = {{.texture = AssetOf(1), .texelFactor = 128.0f},
                                    {.texture = AssetOf(2), .texelFactor = 64.0f},
-                                   {.texture = AssetOf(3), .measured = false}};
+                                   {.texture = AssetOf(3), .kind = TextureUseKind::FullMips}};
         const TextureUse fewer[] = {{.texture = AssetOf(2), .texelFactor = 256.0f}};
         allocator.FailOnAttempt(attempt);
 

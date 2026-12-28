@@ -43,9 +43,10 @@ public:
         return static_cast<uint8>(0x10 + part);
     }
 
-    Result<void> Read(render::RenderStreamRead& read, bool critical) noexcept override {
+    Result<void> Read(render::RenderStreamRead& read,
+                      render::RenderStreamPriority priority) noexcept override {
         ++reads;
-        criticalReads += critical ? 1u : 0u;
+        lastPriority = priority;
         if (read.part == failPart) {
             return Result<void>::Failure(failError);
         }
@@ -95,7 +96,7 @@ public:
     uint32 failPart = ~0u;
     ErrorCode failError = ErrorCode::NotFound;
     uint32 reads = 0;
-    uint32 criticalReads = 0;
+    render::RenderStreamPriority lastPriority = render::RenderStreamPriority::Low;
     uint32 cancels = 0;
     uint32 releases = 0;
 
@@ -125,7 +126,12 @@ struct TransferRig {
     }
 
     TransferRig(render::RenderLaneMode mode, Allocator& queueAllocator) noexcept
-        : device(allocator), lane(allocator, device), queue(queueAllocator, lane, device),
+        : TransferRig(mode, queueAllocator, allocator) {
+    }
+
+    TransferRig(render::RenderLaneMode mode, Allocator& queueAllocator,
+                Allocator& laneAllocator) noexcept
+        : device(allocator), lane(laneAllocator, device), queue(queueAllocator, lane, device),
           results(allocator), handles(allocator) {
         render::RenderLaneConfig config;
         config.mode = mode;

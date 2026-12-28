@@ -17,6 +17,23 @@ struct StreamedBulkRenderStreamSource::Op {
     bool finished = false;
 };
 
+namespace {
+
+BulkReadPriority BulkPriorityOf(render::RenderStreamPriority priority) noexcept {
+    switch (priority) {
+    case render::RenderStreamPriority::Low:
+        return BulkReadPriority::Low;
+    case render::RenderStreamPriority::Normal:
+        return BulkReadPriority::Normal;
+    case render::RenderStreamPriority::Critical:
+        return BulkReadPriority::Critical;
+    }
+
+    return BulkReadPriority::Low;
+}
+
+} // namespace
+
 StreamedBulkRenderStreamSource::StreamedBulkRenderStreamSource(Allocator& allocator) noexcept
     : allocator_(allocator), bulks_(allocator), ops_(allocator) {
 }
@@ -83,7 +100,7 @@ StreamedBulkRenderStreamSource::TakeOp(const Op* op) noexcept {
 }
 
 Result<void> StreamedBulkRenderStreamSource::Read(render::RenderStreamRead& read,
-                                                  bool critical) noexcept {
+                                                  render::RenderStreamPriority priority) noexcept {
     Op* op = nullptr;
     StreamedBulk* bulk = nullptr;
     {
@@ -115,8 +132,7 @@ Result<void> StreamedBulkRenderStreamSource::Read(render::RenderStreamRead& read
 
     // callback은 mutex_ 밖에서 돈다(제출 실패면 이 Read 안에서 — 그때도 pin이 기록을 지킨다).
     auto handle =
-        bulk->Read(read.offset, read.destination,
-                   critical ? BulkReadPriority::Critical : BulkReadPriority::Low, &OnBulkRead, op);
+        bulk->Read(read.offset, read.destination, BulkPriorityOf(priority), &OnBulkRead, op);
     Array<StreamedBulk> dropped(allocator_);
     UniquePtr<Op> reclaimed;
     {

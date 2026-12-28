@@ -459,7 +459,7 @@ public:
     // RocksStrata 49.4절 5항 — 연결이 BuildFrame 시작에서 부른다).
     void NoteResourcesRefreshed(const RenderResourceSwap& swap) noexcept;
     // 쓰는 텍스처가 바뀐 런타임 머티리얼의 사용 기록을 다음 Prepare가 다시 적게 한다(연결이
-    // Prepare 앞에서 부른다).
+    // Prepare 앞에서 부른다). materials의 바뀐 기록은 그 Prepare가 끝날 때까지 남아 있어야 한다.
     void NoteRuntimeTexturesChanged(const RuntimeMaterialRenderCache& materials) noexcept;
     // 마지막 BuildChanges에서 텍스처·머티리얼을 기다리거나 컴포넌트를 읽지 못해 싣지 못한 광원
     // 수다(렌더러가 아직 옛 값을 쓴다).
@@ -544,6 +544,17 @@ private:
     };
 
     static constexpr uint32 NoPrimitive = NumericLimits<uint32>::Max();
+
+    // 텍스처를 쓰는 크기의 기록 하나다(RenderSceneTextureUses.cpp).
+    struct TextureUserRecord {
+        TextureUserId user;
+        // 마지막으로 적은 bounds와 배율이다.
+        Box<double> bounds;
+        double scale = 0.0;
+        // 쓰는 텍스처나 배율을 다시 적어야 하는지, bounds를 다시 봐야 하는지다.
+        bool usesDirty = true;
+        bool moved = false;
+    };
 
     struct Primitive {
         explicit Primitive(Allocator& allocator) noexcept
@@ -634,14 +645,13 @@ private:
         uint64 sectionRevisionSent = 0;
         uint64 sectionRevisionInFlight = 0;
         bool sectionUpdateInFlight = false;
-        // 텍스처를 쓰는 크기의 기록이다(RenderSceneTextureUses.cpp). Live인 동안만 있다.
-        TextureUserId textureUser;
-        // 쓰는 텍스처나 배율을 다시 적어야 하는지, bounds를 다시 봐야 하는지다.
-        bool textureUsesDirty = true;
-        bool textureMoved = false;
-        // 마지막으로 적은 bounds와 배율이다.
-        Box<double> textureBounds;
-        double textureScale = 0.0;
+        // Live인 동안과, 옛 모습을 대신하려고 텍스처를 기다리는 동안 있다.
+        TextureUserRecord textures;
+        // 이 모습을 대신할 것이 텍스처를 기다린 프레임 수다. 대신할 것이 매 프레임 새로 만들어져도
+        // 이어서 센다.
+        uint32 textureWaitFrames = 0;
+        // materials에 런타임 머티리얼이 있다.
+        bool usesRuntimeMaterial = false;
 
         // 화면에 보이고 있는가다. 다시 시작하거나 놓을 때 대신할 것이 준비될 때까지 남겨야 한다.
         bool IsDrawn() const noexcept {
@@ -832,19 +842,42 @@ private:
         Box<double> bounds;
         // UV 밀도에 곱할 배율이다(컴포넌트·인스턴스·스플라인 scale × 스트리밍 거리 배율).
         double scale = 1.0;
-        // 기록하지 않는 컴포넌트다(StaticMeshComponent::IgnoresInstanceForTextureStreaming).
+        // 크기를 정하는 데 넣지 않는다(StaticMeshComponent::IgnoresInstanceForTextureStreaming).
         bool ignored = false;
     };
 
-    // 보이는 프리미티브가 텍스처를 쓰는 크기를 TextureUseRecorder에 적는다(Docs/Design/
-    // TextureStreaming 5.7.4절). Prepare의 끝에 부른다.
-    void RecordTextureUses() noexcept;
-    Result<void> RecordTextureUse(TextureUseRecorder& recorder, Primitive& primitive) noexcept;
+    // 사용자 하나가 그리는 것이다. mesh가 null이면 밀도를 재지 않은 메시다. drawn은 section마다
+    // 렌더러에 보낼 id이고, 비어 있으면 아직 정하지 않은 것이다.
+    struct TextureUserSections {
+        const RenderMeshKey* mesh = nullptr;
+        Span<const SceneMaterialRef> materials;
+        Span<const render::RenderMaterialId> drawn;
+    };
+
+    // 텍스처를 쓰는 크기를 TextureUseRecorder에 적는다(Docs/Design/TextureStreaming 5.7.4절).
+    // Prepare가 프리미티브마다 부른다. 바뀐 것이 없으면 기록자를 부르지 않는다.
+    void RecordTextureUse(TextureUseRecorder& recorder, Primitive& primitive,
+                          ErrorCode& failure) noexcept;
+    void ReportTextureUseFailure(ErrorCode failure) noexcept;
+    Result<void> WriteTextureUse(TextureUseRecorder& recorder, ObjectHandle component,
+                                 render::RenderInstanceKind kind,
+                                 const TextureUserSections& sections,
+                                 TextureUserRecord& record) noexcept;
+    Result<void> WriteTextureUse(TextureUseRecorder& recorder, Primitive& primitive) noexcept;
     // 컴포넌트가 없으면 거짓이다(놓은 뒤에도 그리는 옛 인스턴스).
-    bool ReadTextureUser(const Primitive& primitive, TextureUserValues& out) noexcept;
+    bool ReadTextureUser(ObjectHandle component, render::RenderInstanceKind kind,
+                         TextureUserValues& out) noexcept;
     // section마다의 텍스처를 textureUses_에 모은다. 오류: 할당 실패.
-    Result<void> CollectTextureUses(const Primitive& primitive, double scale) noexcept;
-    void ReleaseTextureUser(Primitive& primitive) noexcept;
+    Result<void> CollectTextureUses(const TextureUserSections& sections,
+                                    const TextureUserValues& values) noexcept;
+    void ReleaseTextureUser(TextureUserRecord& record) noexcept;
+    // 쓰는 런타임 머티리얼의 텍스처가 바뀌었는가다(NoteRuntimeTexturesChanged).
+    bool HasChangedRuntimeTextures(Span<const SceneMaterialRef> materials) const noexcept;
+    // 옛 모습을 새 모습으로 바꾸기 전에 새 텍스처를 기다려야 하는가다. 먼저 바꾸면 가장 작은 mip이
+    // 보였다가 선명해진다.
+    bool AwaitsTextures(Primitive& primitive) noexcept;
+    // component의 그려지고 있는 프리미티브다(없으면 null).
+    Primitive* DrawnPrimitiveOf(ObjectHandle component) noexcept;
 
     // 스킨 메시가 다음에 그릴 LOD의 자원이다(EngineRuntime 30.9.4절).
     struct SkinnedLodPreload {
@@ -859,6 +892,9 @@ private:
         uint32 serial = 0;
         // section마다 잡은 머티리얼이다(잡지 않은 칸은 비어 있다).
         Array<SceneMaterialRef> materials;
+        // 다음에 그릴 크기로 텍스처를 미리 올리게 하는 기록과, 그것을 기다린 프레임 수다.
+        TextureUserRecord textures;
+        uint32 textureWaitFrames = 0;
     };
 
     // LOD 0의 Polyte를 쓰지 못하게 하는 것이다(Docs/Design/Polyte 8.1.1절). 다른 LOD를 그리는
@@ -923,6 +959,8 @@ private:
                              SkinnedLodPreload& preload) noexcept;
     void ReleasePreloadMaterial(SceneMaterialRef& material) noexcept;
     void ReleasePreload(SkinnedLodPreload& preload) noexcept;
+    // preload의 텍스처를 적고, 아직 기다려야 하는지 본다(AwaitsTextures와 같은 규칙).
+    bool AwaitsPreloadTextures(ObjectHandle component, SkinnedLodPreload& preload) noexcept;
     // 메모리가 모자라 LOD를 바꾸지 못했다고 알린다. 모두 되는 프레임이 올 때까지 한 번만 적는다.
     void ReportLodFailure(ObjectHandle component, ErrorCode error) noexcept;
     void ClearMeshLods() noexcept;
@@ -1189,6 +1227,8 @@ private:
     // CollectTextureUses가 다시 쓰는 목록과, 기록 실패를 이미 알렸는지다.
     Array<TextureUse> textureUses_;
     bool textureUseFailureReported_ = false;
+    // NoteRuntimeTexturesChanged가 준 것이다. 다음 Prepare의 끝까지만 가리킨다.
+    const RuntimeMaterialRenderCache* changedRuntimeMaterials_ = nullptr;
     MeshLodTable meshLods_;
     HashMap<ObjectHandle, SkinnedLodPreload> lodPreloads_;
     HashMap<ObjectHandle, SkinnedPolyteBlocker> polyteBlockers_;

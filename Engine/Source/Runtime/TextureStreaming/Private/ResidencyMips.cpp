@@ -68,11 +68,11 @@ void ResidencyPlanner::PlanTexture(PlannedTexture& texture) const noexcept {
         visibleSize *= desc.assetScale;
     }
 
-    // 기록을 만들지 않는 쓰임(후처리, 데칼, UI)과, 관찰 지점이 잠깐 없을 때는 요구 크기를 모른다.
-    // 그린 신호로만 정한다. 계산 도중에 더한 기록이 있으면 다음 계산이 크기를 안다.
+    // 기록을 만들지 않는 쓰임이 있을 수 있거나 관찰 지점이 잠깐 없으면 요구 크기를 모른다. 그린
+    // 신호로만 정한다. 계산 도중에 더한 기록이 있으면 다음 계산이 크기를 안다.
     const bool usesAdded = texture.usesAddedCycle == cycle_;
     const bool sizeUnknown = texture.useCount == 0
-                                 ? !usesAdded
+                                 ? !usesAdded && !desc.usesComplete
                                  : drawnFramesKnown_ && hiddenSize == 0.0 && visibleSize == 0.0;
     if (sizeUnknown) {
         const uint64 sinceDrawn =

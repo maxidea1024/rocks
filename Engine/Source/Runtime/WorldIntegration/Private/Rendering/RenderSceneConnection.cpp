@@ -1882,8 +1882,6 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
         for (RenderSceneSubsystem* world : worlds_) {
             world->NoteRuntimeTexturesChanged(runtimeMaterials_);
         }
-
-        runtimeMaterials_.ClearTextureChanges();
     }
 
     // 모든 월드의 대기 프리미티브를 먼저 본다 — 같은 프레임에 준비된 인스턴스의 메시·머티리얼이
@@ -1894,6 +1892,8 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
         }
     }
 
+    // 모든 월드가 적은 뒤에 잊는다. 앞에서 실패하면 다음 프레임에 다시 알린다.
+    runtimeMaterials_.ClearTextureChanges();
     // 이번 프레임에도 쓰지 않는 기록을 지운다. render state를 다시 만든 컴포넌트는 위에서 다시
     // 잡았으므로 버퍼를 다시 올리지 않는다.
     RetireUnusedSceneMeshes();
@@ -2478,10 +2478,13 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
             }
         }
 
-        // 다음 프레임 스트리밍 요청이 이번 view를 쓴다(Renderer 47.5g절 6).
-        if (auto stored = world.SetStreamingViews(packet.views); !stored) {
-            ClearInFlight();
-            return stored;
+        // 다음 프레임 스트리밍 요청이 이번 view를 쓴다(Renderer 47.5g절 6). 그림 없이 변경만
+        // 보내는 프레임은 앞 값을 둔다. 지우면 텍스처가 내려가고 다음 그림이 흐리다.
+        if (views != nullptr) {
+            if (auto stored = world.SetStreamingViews(packet.views); !stored) {
+                ClearInFlight();
+                return stored;
+            }
         }
 
         // World 디버그 그리기·시각화 컴포넌트(Renderer 39.5d·39.5e절)는 프레임마다 싣는다(화면 크기

@@ -23,7 +23,8 @@ Result<void> StartStreamRead(RenderStreamSource& source, RenderStreamRead& read,
     read.complete = &CompleteStreamRead;
     read.owner = &signal;
     inFlight = true;
-    auto started = source.Read(read, critical);
+    auto started =
+        source.Read(read, critical ? RenderStreamPriority::Critical : RenderStreamPriority::Low);
     if (!started) {
         inFlight = false;
     }

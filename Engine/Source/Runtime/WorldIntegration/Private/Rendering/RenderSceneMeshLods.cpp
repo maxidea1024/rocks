@@ -571,6 +571,7 @@ bool RenderSceneSubsystem::PreloadSkinnedLod(ObjectHandle component, int32 lod) 
         ReleasePreload(preload);
         preload.mesh = mesh;
         preload.failed = false;
+        preload.textureWaitFrames = 0;
     }
 
     preload.serial = lodSerial_;
@@ -626,7 +627,7 @@ bool RenderSceneSubsystem::PreloadSkinnedLod(ObjectHandle component, int32 lod) 
         }
     }
 
-    return true;
+    return !AwaitsPreloadTextures(component, preload);
 }
 
 bool RenderSceneSubsystem::UsePreloadMaterials(ObjectHandle component, const MeshRenderInfo& info,
@@ -636,6 +637,8 @@ bool RenderSceneSubsystem::UsePreloadMaterials(ObjectHandle component, const Mes
         ReleasePreloadMaterial(preload.materials[section]);
     }
 
+    preload.textures.usesDirty =
+        preload.textures.usesDirty || preload.materials.Size() != slots.Size();
     if (auto resized = preload.materials.TryResize(slots.Size()); !resized) {
         ReportLodFailure(component, resized.Error());
         return false;
@@ -657,6 +660,7 @@ bool RenderSceneSubsystem::UsePreloadMaterials(ObjectHandle component, const Mes
             }
 
             held = material;
+            preload.textures.usesDirty = true;
         }
     });
     if (error != ErrorCode::None) {
@@ -681,6 +685,7 @@ void RenderSceneSubsystem::ReleasePreload(SkinnedLodPreload& preload) noexcept {
     }
 
     preload.materials.Clear();
+    ReleaseTextureUser(preload.textures);
     if (preload.meshUsed && !releasedMeshes_.TryPushBack(preload.mesh)) {
         connection_->UnuseMesh(preload.mesh);
     }

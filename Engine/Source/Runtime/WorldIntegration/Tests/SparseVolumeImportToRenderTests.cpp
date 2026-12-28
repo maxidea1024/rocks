@@ -96,7 +96,7 @@ TEST(WorldIntegration_SparseVolumeImportToRender) {
         read.destination = buffer.View();
         read.complete = &RecordRead;
         read.owner = &error;
-        REQUIRE(desc.streamSource->Read(read, false));
+        REQUIRE(desc.streamSource->Read(read, render::RenderStreamPriority::Low));
         runtime.Drain();
         CHECK(error == ErrorCode::None && SameBytes(buffer.View(), streamable.View()));
         anyRead = true;

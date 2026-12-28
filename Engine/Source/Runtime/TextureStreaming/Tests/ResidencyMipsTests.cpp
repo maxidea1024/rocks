@@ -286,6 +286,30 @@ TEST(TextureStreaming_UnknownUseWindows) {
     CHECK(fixture.Ideal(texture) == 1);
 }
 
+// 쓰는 곳을 빠짐없이 적는 텍스처는 기록이 없으면 아무도 쓰지 않는 것이다. 강제 상주는 그대로
+// 듣는다.
+TEST(TextureStreaming_CompleteUsesAreNeverUnknown) {
+    Fixture fixture;
+    StreamingTextureDesc desc = SquareTexture(11);
+    desc.usesComplete = true;
+    const auto texture = fixture.Add(desc);
+    for (const bool known : {false, true}) {
+        fixture.input.drawnFramesKnown = known;
+        fixture.input.confirmedFrame = 1000;
+        REQUIRE(fixture.planner.ReportTextureDrawn(texture, 1000));
+        CHECK(fixture.Ideal(texture) == 1 && !fixture.Get(texture).unknownUse);
+    }
+
+    fixture.input.drawnFramesKnown = false;
+    const auto use = fixture.Use(texture, UseAt(1.0, 16.0f));
+    CHECK(fixture.Ideal(texture) == 5);
+    REQUIRE(fixture.planner.RemoveUse(use));
+    CHECK(fixture.Ideal(texture) == 1);
+    desc.forceResident = true;
+    REQUIRE(fixture.planner.UpdateTexture(texture, desc));
+    CHECK(fixture.Ideal(texture) == 11);
+}
+
 TEST(TextureStreaming_RemovedUseDoesNotLookUnknown) {
     Fixture fixture;
     fixture.input.drawnFramesKnown = true;
@@ -418,6 +442,13 @@ TEST(TextureStreaming_FixedDistanceReplacesTheDistance) {
 
     REQUIRE(fixture.planner.UpdateUse(use, UseAt(1.0, 512.0f)));
     fixture.Run();
+    CHECK(fixture.Get(texture).idealMips == 11);
+
+    // 2 cm보다 좁은 view도 그 폭대로다. 거리의 하한(1 cm)은 bounds까지의 거리에만 쓴다.
+    REQUIRE(fixture.planner.UpdateUse(use, UseAt(1.0, 0.25f)));
+    view.fixedDistance = 0.25f;
+    fixture.Run();
+    // 필요한 크기 = 0.25 × 2048 ÷ 0.5 = 1024 texel이다.
     CHECK(fixture.Get(texture).idealMips == 11);
 
     view.fixedDistance = -1.0f;
