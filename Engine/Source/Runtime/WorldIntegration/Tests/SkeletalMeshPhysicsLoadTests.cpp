@@ -1217,6 +1217,16 @@ TEST(SkeletalPhysicsLoad_ObjectSharedRules) {
     other.Value().Reset();
     CHECK(loader.Stats().objectSharedValues == 1u);
 
+    // 바꾸면 다음에 찾는 쪽은 새 값을 받고, 앞의 값을 가진 쪽은 그대로 쥔다.
+    auto replacement = SharedPtr<PhysicsAssetShared>::TryMake(rig.allocator, rig.allocator);
+    REQUIRE(replacement);
+    REQUIRE(loader.ReplaceObjectShared(actor, replacement.Value()));
+    CHECK(loader.FindObjectShared<PhysicsAssetShared>(actor).Get() == replacement.Value().Get());
+    CHECK(value.Get() != nullptr && loader.Stats().objectSharedValues == 1u);
+    REQUIRE(loader.ReplaceObjectShared(actor, value));
+    replacement.Value().Reset();
+    CHECK(loader.FindObjectShared<PhysicsAssetShared>(actor).Get() == value.Get());
+
     value.Reset();
     CHECK(loader.FindObjectShared<PhysicsAssetShared>(actor).Get() == nullptr);
     CHECK(loader.Stats().objectSharedValues == 0u);

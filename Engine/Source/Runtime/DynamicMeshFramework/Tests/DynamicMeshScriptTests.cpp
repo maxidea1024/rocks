@@ -75,6 +75,8 @@ constexpr StringView Schema =
   { "name": "SetDeferCollisionUpdates", "id": @{DynamicMeshComponent:SetDeferCollisionUpdates}, "parameters": [ { "name": "enabled", "type": "bool" } ] },
   { "name": "HoldCollisionUpdates", "id": @{DynamicMeshComponent:HoldCollisionUpdates}, "parameters": [ { "name": "hold", "type": "bool" } ] },
   { "name": "UpdateCollision", "id": @{DynamicMeshComponent:UpdateCollision} },
+  { "name": "DisablesUvHitResults", "id": @{DynamicMeshComponent:DisablesUvHitResults}, "returns": "bool", "pure": true },
+  { "name": "SetDisableUvHitResults", "id": @{DynamicMeshComponent:SetDisableUvHitResults}, "parameters": [ { "name": "disabled", "type": "bool" } ] },
   { "name": "TriangleFromCollisionFace", "id": @{DynamicMeshComponent:TriangleFromCollisionFace}, "parameters": [ { "name": "face", "type": "int32" } ], "returns": "int32", "pure": true },
   { "name": "ResetMesh", "id": @{DynamicMeshComponent:ResetMesh}, "returns": "Result<void>" },
   { "name": "ResetMeshToCube", "id": @{DynamicMeshComponent:ResetMeshToCube}, "returns": "Result<void>" },
@@ -163,6 +165,9 @@ class Collider : Checker {
         Expect(mesh.DefersCollisionUpdates());
         Expect(mesh.ClearSimpleCollision().Error == null);
         Expect(mesh.TriangleFromCollisionFace(0) == -1);
+        Expect(!mesh.DisablesUvHitResults());
+        mesh.SetDisableUvHitResults(true);
+        Expect(mesh.DisablesUvHitResults());
     }
 }
 )spark";
@@ -315,7 +320,7 @@ TEST(DynamicMeshScript_ChangesDrawingSettings) {
 TEST(DynamicMeshScript_ChangesCollisionSettings) {
     ScriptedMesh scene;
     REQUIRE(scene.ready);
-    CHECK(scene.Passes("Collider", 7));
+    CHECK(scene.Passes("Collider", 9));
 }
 
 } // namespace dynamic_mesh_script_tests_file

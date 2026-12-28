@@ -5,6 +5,7 @@
 #include <AssetRuntime/OutermostPackage.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMeshCollisionSource.h>
+#include <MeshTools/StaticMeshLodAdjustment.h>
 #include <MeshTools/StaticMeshVertexOrder.h>
 #include <Object/ObjectRegistry.h>
 
@@ -136,7 +137,13 @@ Result<void> ResolveReferencedMesh(CookContext& context, NamePool& names, Name p
                                    ErrorCode::InvalidArgument, mesh.sourceLods.Size());
     }
 
-    if (auto chosen = SelectLodInputs(mesh, profileName, inputs, nullptr); !chosen) {
+    auto adjustment = FindStaticMeshLodAdjustment(*context.profile, names, mesh);
+    if (!adjustment) {
+        return ReferencedAssetFail(context, target, AssetDiagnosticCode::None, adjustment.Error());
+    }
+
+    if (auto chosen = SelectLodInputs(mesh, profileName, adjustment.Value(), inputs, nullptr);
+        !chosen) {
         return ReferencedAssetFail(context, target, AssetDiagnosticCode::None, chosen.Error());
     }
 

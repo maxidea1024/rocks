@@ -95,4 +95,52 @@ inline constexpr ExchangeSettingRow BoneSocketMembers[] = {
     StructRow("properties", SettingKind::Struct, BoneSocketPropertyMembers),
 };
 
+// UE ESkeletalMeshTerminationCriterion →
+// SkeletalMeshReductionTermination(SkeletalMeshReductionSettings.h).
+inline constexpr ExchangeSettingRow SkeletalTerminationValues[] = {
+    EnumValue("SMTC_NumOfTriangles", "Triangles"),
+    EnumValue("SMTC_NumOfVerts", "Vertices"),
+    EnumValue("SMTC_TriangleOrVert", "TrianglesOrVertices"),
+    EnumValue("SMTC_AbsNumOfTriangles", "AbsoluteTriangles"),
+    EnumValue("SMTC_AbsNumOfVerts", "AbsoluteVertices"),
+    EnumValue("SMTC_AbsTriangleOrVert", "AbsoluteTrianglesOrVertices"),
+};
+
+// UE ESkeletalMeshOptimizationType → SkeletalMeshReductionMethod.
+inline constexpr ExchangeSettingRow SkeletalMethodValues[] = {
+    EnumValue("SMOT_NumOfTriangles", "Triangles"),
+    EnumValue("SMOT_MaxDeviation", "MaxDeviation"),
+    EnumValue("SMOT_TriangleOrDeviation", "TrianglesOrDeviation"),
+};
+
+// UE FSkeletalMeshOptimizationSettings → SkeletalMeshReductionSettings(6.4절 3번).
+inline constexpr ExchangeSettingRow SkeletalReductionMembers[] = {
+    StructRow("TerminationCriterion", SettingKind::EnumMap, SkeletalTerminationValues),
+    Renamed("NumOfTrianglesPercentage", "percentTriangles"),
+    Renamed("NumOfVertPercentage", "percentVertices"),
+    Renamed("MaxNumOfTriangles", "maxTriangles"),
+    Renamed("MaxNumOfVerts", "maxVertices"),
+    Renamed("MaxNumOfTrianglesPercentage", "maxTrianglesFromPercent"),
+    Renamed("MaxNumOfVertsPercentage", "maxVerticesFromPercent"),
+    Renamed("MaxDeviationPercentage", "maxDeviationPercent"),
+    StructRow("ReductionMethod", SettingKind::EnumMap, SkeletalMethodValues),
+    Row("SilhouetteImportance", SettingKind::Enum),
+    Row("TextureImportance", SettingKind::Enum),
+    Row("ShadingImportance", SettingKind::Enum),
+    Row("SkinningImportance", SettingKind::Enum),
+    Row("bRemapMorphTargets"),
+    Renamed("bRecalcNormals", "recalculateNormals"),
+    Row("WeldingThreshold"),
+    Row("NormalsThreshold"),
+    Row("MaxBonesPerVertex"),
+    Row("bEnforceBoneBoundaries"),
+    Renamed("bMergeCoincidentVertBones", "mergeCoincidentVertexBones"),
+    Row("VolumeImportance"),
+    Row("bLockEdges"),
+    // UE 프로퍼티 이름의 철자 그대로다(Bounaries).
+    Renamed("bLockColorBounaries", "lockColorBoundaries"),
+    Row("bImproveTrianglesForCloth"),
+    Renamed("BaseLOD", "baseLod"),
+};
+
 } // namespace rocks::exchange_detail

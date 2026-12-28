@@ -45,6 +45,8 @@ Result<void> RegisterUnrealExchangeImporters(void* state, AssetImporterTable& ta
     all[UnrealTextureImporterCount + 14] = &importers.BlendSpaceImporter();
     all[UnrealTextureImporterCount + 15] = &importers.IkRigImporter();
     all[UnrealTextureImporterCount + 16] = &importers.IkRetargeterImporter();
+    all[UnrealTextureImporterCount + 17] = &importers.SkeletalMeshLodSettingsImporter();
+    all[UnrealTextureImporterCount + 18] = &importers.PhysicalMaterialMaskImporter();
     for (AssetImporter* importer : all) {
         auto registered = table.Register(*importer);
         if (!registered) {

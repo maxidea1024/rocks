@@ -194,7 +194,7 @@ struct CookScene {
                       NuggetCache* nuggets = nullptr, bool verify = false) noexcept {
         entry.id = asset;
         CookContext context;
-        context.allocator = &allocator;
+        context.allocator = cookAllocator != nullptr ? cookAllocator : &allocator;
         context.registry = editor.Get();
         context.access = EditorAccess();
         context.package = package.Handle();
@@ -207,9 +207,11 @@ struct CookScene {
         context.sink = sinkOverride != nullptr ? sinkOverride : &out.sink;
         context.failure = &out.failure;
         context.warnings = &out.warnings;
+        context.dependencies = dependencies;
         return processor.Cook(context);
     }
 
+    // 쿠킹한 메시를 로드한다. 스켈레톤처럼 이 장면이 로드하지 않는 패키지의 참조는 비운다.
     bool Load(Span<const uint8> bytes, Loaded& out) noexcept {
         Array<uint8> copy(allocator);
         if (!copy.TryAppend(bytes)) {
@@ -233,8 +235,12 @@ struct CookScene {
         PackageLoadState* pointers[1] = {state.Get()};
         ObjectHandle handles[1] = {};
         RootRef<Object> roots[1];
-        if (!InstantiatePackages(transaction, Span<PackageLoadState* const>(pointers, 1), nullptr,
-                                 Span<ObjectHandle>(handles), nullptr) ||
+        Array<PackageUnresolvedImport> unresolved(allocator);
+        PackageInstantiateOptions instantiate;
+        instantiate.imports = PackageImportPolicy::NullMissing;
+        instantiate.unresolved = &unresolved;
+        if (!InstantiatePackages(transaction, Span<PackageLoadState* const>(pointers, 1),
+                                 instantiate, Span<ObjectHandle>(handles), nullptr) ||
             !transaction.Commit(Span<ObjectHandle>(handles), Span<RootRef<Object>>(roots))) {
             return false;
         }
@@ -280,6 +286,10 @@ struct CookScene {
     AssetIndexEntry entry;
     // 있으면 쿠킹 패키지를 이 sink에 쓴다(쓰기 실패 시험).
     PackageSink* sinkOverride = nullptr;
+    // 있으면 처리기가 이것으로 할당한다(할당 실패 시험).
+    Allocator* cookAllocator = nullptr;
+    // 있으면 처리기가 의존 패키지를 이것으로 연다.
+    CookDependencyOpener* dependencies = nullptr;
     bool ready = false;
 };
 

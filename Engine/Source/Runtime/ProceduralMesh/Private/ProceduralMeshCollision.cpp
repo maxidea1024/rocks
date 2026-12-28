@@ -9,6 +9,7 @@
 #include <ProceduralMesh/RuntimeCollisionShape.h>
 #include <World/Physics/BodyShapeElement.h>
 #include <World/Physics/TriangleMeshData.h>
+#include <World/Physics/TriangleUvData.h>
 
 namespace rocks {
 namespace {
@@ -212,6 +213,44 @@ ProceduralMeshComponent::AppendCollisionTriangles(RuntimeCollisionShape& shape) 
 }
 
 Result<void>
+ProceduralMeshComponent::AppendCollisionUvs(RuntimeCollisionShape& shape) const noexcept {
+    Allocator& allocator = shape.elements.GetAllocator();
+    auto made = SharedPtr<TriangleUvData>::TryMake(allocator, allocator);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    BodyShapeElement& element = shape.elements.Last();
+    TriangleUvData& data = *made.Value();
+    // UE처럼 UV 채널 0만 둔다.
+    data.channelCount = 1;
+    data.triangleCount =
+        static_cast<uint32>(element.triangles->indices.Size() / TriangleMeshIndicesPerTriangle);
+    if (auto reserved = data.uvs.TryReserve(element.triangles->indices.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (usize section = 0; section < sections_.Size(); ++section) {
+        if (!IsCollisionSection(section)) {
+            continue;
+        }
+
+        const Array<ProceduralMeshVertex>& vertices = sections_[section].vertices;
+        const Span<const uint32> indices = sections_[section].indices.View();
+        for (usize first = 0; first < indices.Size(); first += 3) {
+            // 모서리 차례는 AppendCollisionTriangles와 같다. 자리를 앞에서 잡았으므로 실패하지
+            // 않는다.
+            const Vec2 corners[] = {vertices[indices[first]].uv0, vertices[indices[first + 2]].uv0,
+                                    vertices[indices[first + 1]].uv0};
+            (void)data.uvs.TryAppend(Span<const Vec2>(corners));
+        }
+    }
+
+    element.triangleUvs = SharedPtr<const TriangleUvData>(Move(made.Value()));
+    return Result<void>::Success();
+}
+
+Result<void>
 ProceduralMeshComponent::AppendCollisionHulls(RuntimeCollisionShape& shape) const noexcept {
     const bool complexAsSimple = useComplexAsSimpleCollision_ && HasCollisionTriangles();
     for (const ProceduralCollisionConvex& convex : collisionConvexes_) {
@@ -243,7 +282,14 @@ ProceduralMeshComponent::BuildCollisionShape(RuntimeCollisionShape& shape) const
     if (auto added = AppendCollisionHulls(shape); !added) {
         return added;
     }
-    return HasCollisionTriangles() ? AppendCollisionTriangles(shape) : Result<void>::Success();
+    if (!HasCollisionTriangles()) {
+        return Result<void>::Success();
+    }
+    if (auto added = AppendCollisionTriangles(shape); !added) {
+        return added;
+    }
+
+    return SupportsHitUvs() ? AppendCollisionUvs(shape) : Result<void>::Success();
 }
 
 } // namespace rocks

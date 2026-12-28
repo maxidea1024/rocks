@@ -176,10 +176,6 @@
       "source": "Snap to Target",
       "context": "rocks::EffectAttachLocation::SnapToTarget DisplayName"
     },
-    "6c7af65b-cebe-940f-753c-85702f0db365": {
-      "source": "Rendering",
-      "context": "Category Rendering"
-    },
     "6ee0b334-85c3-8352-e97d-f3cd1c538f00": {
       "source": "Always Enabled",
       "context": "rocks::EffectOcclusionQueryMode::AlwaysEnabled DisplayName"

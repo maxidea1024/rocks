@@ -392,6 +392,16 @@ public:
         return open_ && importers_ != nullptr && !IsEngineOnly();
     }
 
+    // path의 에셋에 원본 파일을 처음 넣을 수 있는지다(Docs/Design/AssetSystem 7.1절 32): 색인에
+    // 있고 임포트 기록이 없으며, 그 타입을 채우는 임포터(AssetImporterInfo::fillsExistingAsset)가
+    // 있다. 쓰기 보호는 부르는 쪽이 본다.
+    //
+    // 사용 예(에셋 메뉴의 "Import..."):
+    //   if (session.CanImportInto("/Game/Physics/Ground")) {
+    //       (void)session.Reimport("/Game/Physics/Ground", file, false, report);
+    //   }
+    bool CanImportInto(StringView path) const noexcept;
+
     // 임포터 표다(없으면 null — 파일 열기 대화상자의 형식 필터).
     const AssetImporterTable* Importers() const noexcept {
         return importers_;
@@ -447,6 +457,7 @@ public:
     // 출력·추가 출력 경로다. 오류: 열리지 않음·표 없음 InvalidArgument, 경로 규칙 InvalidPath,
     // Busy(dirty·closer 거부), BeginWrite·서비스의 오류(기록 없음·참조 기록 InvalidArgument 등).
     // options는 기록한 옵션 위에 덧씌울 대입이다(23.10절 — 충돌 Overwrite가 창에서 고른 값).
+    // 임포트 기록이 없는 에셋도 CanImportInto가 참이고 newSource를 주면 처음 임포트한다.
     Result<void> Reimport(StringView path, StringView newSource, bool discardChanges,
                           AssetOperationReport& report) noexcept {
         return Reimport(path, newSource, {}, discardChanges, report);

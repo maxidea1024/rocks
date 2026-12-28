@@ -72,6 +72,8 @@ constexpr ExchangeClassEntry ExchangeClassTable[] = {
     {ExchangeClass::AimOffsetBlendSpace1D, "AimOffsetBlendSpace1D"},
     {ExchangeClass::IKRigDefinition, "IKRigDefinition"},
     {ExchangeClass::IKRetargeter, "IKRetargeter"},
+    {ExchangeClass::SkeletalMeshLodSettings, "SkeletalMeshLODSettings"},
+    {ExchangeClass::PhysicalMaterialMask, "PhysicalMaterialMask"},
 };
 
 constexpr ExchangeBlobLayout ExchangeBlobLayouts[] = {
@@ -1235,6 +1237,8 @@ bool IsExchangeReplaceableTarget(ExchangeClass source, ExchangeClass target) noe
            target == ExchangeClass::MaterialParameterCollection ||
            target == ExchangeClass::PhysicalMaterial || target == ExchangeClass::PhysicsAsset ||
            target == ExchangeClass::LandscapeGrassType || target == ExchangeClass::CurveFloat ||
+           target == ExchangeClass::SkeletalMeshLodSettings ||
+           target == ExchangeClass::PhysicalMaterialMask ||
            (source == ExchangeClass::LandscapeGrassType && target == ExchangeClass::StaticMesh) ||
            (source == ExchangeClass::IKRigDefinition && target == ExchangeClass::SkeletalMesh);
 }

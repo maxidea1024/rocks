@@ -10,6 +10,7 @@
 #include <MeshSource/MeshSource.h>
 #include <MeshSource/MeshSourceValidation.h>
 #include <MeshTools/StaticMeshBuilder.h>
+#include <MeshTools/StaticMeshLodAdjustment.h>
 #include <Object/ObjectRegistry.h>
 
 namespace rocks::mesh_source_bounds {
@@ -143,7 +144,8 @@ Result<bool> ReadStaticMesh(Allocator& allocator, ObjectRegistry& registry,
 
     const StaticMesh& mesh = *value.Value();
     Array<LodInput> inputs(allocator);
-    if (auto chosen = SelectLodInputs(mesh, Name(), inputs, nullptr); !chosen) {
+    // 원본의 상자라 축소와 LOD 그룹의 보정은 상관없다.
+    if (auto chosen = SelectLodInputs(mesh, Name(), {}, inputs, nullptr); !chosen) {
         return Result<bool>::Failure(chosen.Error());
     }
 

@@ -1,6 +1,7 @@
 #include "../../../Runtime/AssetRuntime/Tests/AssetTestSupport.h"
 #include "../../AssetDatabase/Tests/MemoryFileSystem.h"
 
+#include <Base/InitializerList.h>
 #include <AssetCooker/AssetCooker.module.generated.h>
 #include <AssetCooker/CookConfig.generated.h>
 #include <AssetCooker/CookConfig.h>
@@ -466,6 +467,16 @@ TEST(CookConfig_Hashes) {
         REQUIRE(scene.Profile("Windows", changed, nullptr));
         changed.audioCook.compressionQualityModifier = 0.5f;
         CHECK(distinct(HashTargetProfile(context, changed).Value()));
+        // 메시 LOD 그룹의 이름과 값이다(Docs/Design/MeshAnimationAssets 5.8절).
+        for (const float scale : {1.0f, 0.5f}) {
+            REQUIRE(scene.Profile("Windows", changed, nullptr));
+            MeshLodGroup group(scene.env.allocator);
+            group.lodPercentTrianglesScale = scale;
+            String name(scene.env.allocator);
+            REQUIRE(name.TryAssign("Hashed"));
+            REQUIRE(changed.meshLodGroups.InsertOrAssign(Move(name), Move(group)).IsOk());
+            CHECK(distinct(HashTargetProfile(context, changed).Value()));
+        }
     }
 
     CookSettings settings(scene.env.allocator);
@@ -519,6 +530,7 @@ TEST(CookConfig_ProfileFieldMapping) {
         {TargetProfileField::PreviewGraphicsBackends, CookConfigField::PreviewGraphicsBackends},
         {TargetProfileField::LayeredBudget, CookConfigField::LayeredBudget},
         {TargetProfileField::MeshDistanceFields, CookConfigField::MeshDistanceFields},
+        {TargetProfileField::MeshLodGroup, CookConfigField::MeshLodGroup},
     };
     for (const Pair& pair : pairs) {
         CHECK(ToCookConfigField(pair.profile) == pair.config);

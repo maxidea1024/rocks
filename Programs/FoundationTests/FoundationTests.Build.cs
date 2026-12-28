@@ -93,6 +93,7 @@ public abstract class TestsModule : ModuleRules
         "Engine/Source/Runtime/Physics/Tests/PhysicsHeightfieldCookTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsHeightfieldSceneTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsIndexedBodyTests.cpp",
+        "Engine/Source/Runtime/Physics/Tests/PhysicsMaterialMaskTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsMaterialTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsSceneTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsSharedShapeSceneTests.cpp",
@@ -305,11 +306,11 @@ public abstract class TestsModule : ModuleRules
         // The asset thumbnail tests check thumbnail images (Docs/Design/RocksStrata section 52.6).
         // The shell WorldSettings class tests (Docs/Design/RocksStrata section 41.3) resolve the project class from a Config test fixture context.
         // The shell lighting build tests (Docs/Design/Ignis section 14.16.10) register the types a lighting build reads, copy the host target
-        // profile and make a lighting data asset.
+        // profile and make a lighting data asset. PhysicsAssets: the shell asset kind tests create physical materials and masks.
         // The lighting view feed tests (Docs/Design/Ignis section 14.19.8, IG7g5b) adopt a level with baked lighting through the registry
         // fixture of StaticLightingWorld.
         ["EditorFramework"] = ["AssetCooker", "AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "CoreTypeBindings", "Material",
-            "ObjectSerialization", "RasterCodec", "ScriptDebug", "ScriptGame", "ScriptRuntime", "ScriptWorld", "SparksCompiler",
+            "ObjectSerialization", "PhysicsAssets", "RasterCodec", "ScriptDebug", "ScriptGame", "ScriptRuntime", "ScriptWorld", "SparksCompiler",
             "StaticLighting", "StaticLightingWorld", "Terrain", "Texture", "WorldTestFixtures"],
         ["Engine"] = ["ConfigTestFixtures", "WorldTestFixtures"],
         // The material preview tests edit a material package (EditorBackend documents) and store the preview shape in a Config test fixture
@@ -448,7 +449,7 @@ public abstract class TestsModule : ModuleRules
         // The static mesh cook physics tests (PhysicsModule 7.1.30 PH6e3b) compare cooked shapes with the Physics cook API, and the
         // project physics settings test (PH6e3c) reads them from a host settings context.
         // The distance field cook tests (Docs/Design/Renderer 37.5a) read the material types of the sections.
-        ["MeshTools"] = ["AssetTestFixtures", "Cloth", "Compression", "CoreTypeBindings", "Curves", "Material", "MaterialSchema", "MeshRepresentation", "Physics", "Config", "HostConfig", "PolyteBuild", "Task"],
+        ["MeshTools"] = ["AssetTestFixtures", "Cloth", "Compression", "CoreTypeBindings", "Curves", "Material", "MaterialSchema", "MeshRepresentation", "Physics", "Config", "HostConfig", "ImageCodec", "PolyteBuild", "Task"],
         // The spline mesh collision cooker tests (Docs/Design/EngineRuntime section 46.10 item 8) build editor mesh packages with the asset and mesh
         // source test support, cook a saved level and trace the cooked rows in the spline mesh world of the WorldIntegration tests.
         // The tag tests save a prefab that contains a spline mesh.

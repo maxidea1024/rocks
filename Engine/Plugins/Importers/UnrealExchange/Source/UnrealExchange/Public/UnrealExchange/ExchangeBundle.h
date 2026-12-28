@@ -56,8 +56,10 @@ enum class ExchangeClass : uint8 {
     BlendSpace1D,
     AimOffsetBlendSpace,
     AimOffsetBlendSpace1D,
-    IKRigDefinition, // 25.2절
-    IKRetargeter,    // 26.2절
+    IKRigDefinition,         // 25.2절
+    IKRetargeter,            // 26.2절
+    SkeletalMeshLodSettings, // 27장(UE 이름은 SkeletalMeshLODSettings)
+    PhysicalMaterialMask,    // 19.4절(개정 97)
     Unsupported
 };
 
@@ -78,8 +80,9 @@ ROCKS_UNREALEXCHANGE_API bool IsExchangeMaterialFamily(ExchangeClass type) noexc
 // 엔진 기본값으로 대신할 수 있는 클래스(텍스처 5종·머티리얼
 // 계열 — Material·MaterialInstanceConstant·MaterialFunction·MaterialFunctionInstance·
 // MaterialParameterCollection, 물리 재질 — 19.1절 5번, CurveFloat — 21.3절, 지형 grass 종류 —
-// 24.3절)이거나, 지형 grass 종류의 메시(메시 없는 variety는 그리지 않을 뿐이다 — 24.3절)이거나, IK
-// rig의 메시(미리 보기에만 쓴다 — 25.2절)다(9.3절·10.5절 8번 — 그 밖의 대상은 MissingDependency).
+// 24.3절, LOD 설정 에셋 — 27.2절, 물리 재질 마스크 — 19.6절)이거나, 지형 grass 종류의 메시(메시
+// 없는 variety는 그리지 않을 뿐이다 — 24.3절)이거나, IK rig의 메시(미리 보기에만 쓴다
+// — 25.2절)다(9.3절·10.5절 8번 — 그 밖의 대상은 MissingDependency).
 ROCKS_UNREALEXCHANGE_API bool IsExchangeReplaceableTarget(ExchangeClass source,
                                                           ExchangeClass target) noexcept;
 

@@ -180,6 +180,7 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/IkRig/Private/StretchLimbIkSolver.h",
         // 시험이 리타깃 디버그 하위 시스템의 등록 상태를 본다(PoseRetarget 5장 — EngineModular 링크).
         "Engine/Source/Runtime/PoseRetargetAnimation/Private/PoseRetargetDebugSubsystem.h",
+        "Engine/Source/Runtime/PoseRetargetAnimation/Private/PoseRetargetDebugView.h",
         // 시험이 리타깃 단계를 하나씩 만들고 필터와 발 고정을 직접 돌린다(PoseRetarget 3·4장 — EngineModular 링크).
         "Engine/Source/Runtime/PoseRetarget/Private/AdditivePoseStep.h",
         "Engine/Source/Runtime/PoseRetarget/Private/AlignPoleStep.h",

@@ -11,6 +11,7 @@
 #include <Mesh/SkeletalMesh/SkeletalMesh.h>
 #include <MeshSource/MeshSourceTypes.h>
 #include <MeshTools/Clothing/ClothColorChannel.h>
+#include <MeshTools/SkeletalMeshBakePose.h>
 #include <Object/ObjectHandle.h>
 #include <Object/ObjectRegistry.h>
 
@@ -42,6 +43,11 @@ struct ClothEditContext {
     NamePool* names = nullptr;
     // 경고 출력이다(없어도 된다).
     Array<MeshDiagnostic>* warnings = nullptr;
+    // LOD가 뺀 본이 취할 pose다(ReadSkeletalMeshBakePoses — 만들기 두 함수만 쓴다). 메시를 빌리기
+    // 전에 읽는다. 섹션의 LOD나 그것이 줄이는 앞 LOD가 pose를 굽는데 읽은 값이 없으면
+    // ClothEditBakePose 실패다. 클립의 스켈레톤이 메시와 달라 굽지 못한 LOD는 같은 issue의
+    // 경고(SkeletonMismatch)다.
+    const SkeletalMeshBakePoses* bakePoses = nullptr;
 };
 
 // 메시를 고친 뒤 붙일 섹션을 찾지 못해 떨어진 천 바인딩이다(LOD 임포트·LOD 설정 편집이 알린다).
@@ -95,8 +101,9 @@ struct ClothLodFromSectionSettings {
 //
 // 반환: 새 천 번호다.
 // 오류: LOD·섹션 번호 밖·지을 원본이 없는 LOD·빈 섹션·섹션이 이미 묶임(UE HasClothingData)
-// ClothEditSection, 추출 오류(ExtractClothSection),
-// 이름 ClothEditName, 원본 로드·빌드 오류는 그 진단, 할당 실패, Registry 오류.
+// ClothEditSection, 굽는 pose가 없음 ClothEditBakePose(index = 원본 LOD), 추출
+// 오류(ExtractClothSection), 이름 ClothEditName, 원본 로드·빌드 오류는 그 진단, 할당 실패, Registry
+// 오류.
 ROCKS_MESHTOOLS_API Result<uint32>
 CreateClothFromSection(SkeletalMesh& mesh, const ClothEditContext& context, uint32 lod,
                        uint32 section, const ClothFromSectionSettings& settings,
@@ -114,8 +121,8 @@ CreateClothFromSection(SkeletalMesh& mesh, const ClothEditContext& context, uint
 //
 // 반환: 천 LOD 번호다.
 // 오류: 천·천 LOD 번호 밖 ClothEditTarget, 섹션이 이미 묶임과 CreateClothFromSection의 섹션 오류
-// ClothEditSection, 추출 오류, 마스크를 옮길 수 없음(원본 LOD에 삼각형이 없거나 옮긴 값이 유한하지
-// 않음) ClothEditRemap(index = 원본 천 LOD), 할당 실패.
+// ClothEditSection·ClothEditBakePose, 추출 오류, 마스크를 옮길 수 없음(원본 LOD에 삼각형이 없거나
+// 옮긴 값이 유한하지 않음) ClothEditRemap(index = 원본 천 LOD), 할당 실패.
 ROCKS_MESHTOOLS_API Result<uint32>
 CreateClothLodFromSection(SkeletalMesh& mesh, const ClothEditContext& context, uint32 lod,
                           uint32 section, const ClothLodFromSectionSettings& settings,

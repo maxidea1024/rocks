@@ -103,6 +103,7 @@
 | 같은 값인데 시험의 `SameValue`가 늘 거짓이다 | 7.25 |
 | World를 한 번에 길게 Tick한 시험에서 재생이 덜 간다 | 7.26 |
 | 콘솔 명령이 성공했다는데 아무 일도 일어나지 않는다 | 7.27 |
+| 작은 메시의 편집기 미리보기 아래쪽에 어두운 띠가 보인다 | 7.28 |
 | 번호 순서대로 선언했는데 `declared after a higher TEXCOORD`로 쿠킹이 실패한다 | 7.29 |
 | 편집 World에서 Sparks 클래스를 만들 수 없다(`NotFound`) | 7.30 |
 | 시험 묶음 하나가 관련 없는 셰이더 시험에서 오래 걸린다 | 7.31 |
@@ -118,6 +119,8 @@
 | self-test가 화면 해상도에 따라 실패한다 | 8.9 |
 | 문구에 `{Name}`이 그대로 나오거나 "Text format arguments do not match the source"로 끝난다 | 8.10 |
 | 새 Element의 `GetGeometry()` 크기가 늘 0이다 | 8.11 |
+| self-test는 통과하는데 메시 에디터 구간에 `InvalidSource` 오류가 나온다 | 8.12 |
+| 컴퓨터가 바쁠 때만 "Morph target self check failed"가 나온다 | 8.13 |
 | self-test에서 패널을 닫고 다시 여는 검사만 실패한다 | 8.14 |
 
 ### 2.1 구름이 눈꽃이나 거친 유리 같다
@@ -678,6 +681,12 @@
 - **원인:** `ExecuteConsoleLine`은 이름을 모르거나 값을 거절해도 오류를 내지 않는다. 이름을 모르면 돌려준 값이 `Queued`가 아닐 뿐이다. bool 변수는 `true`와 `false`만 받고 `0`과 `1`은 거절한다. 까닭은 콘솔 출력에만 나온다.
 - **고침:** 시험은 실행 뒤에 변수의 값을 읽어 확인한다.
 
+### 7.28 작은 메시의 편집기 미리보기 아래쪽에 어두운 띠가 보인다
+
+- **증상:** 작은 메시나 빈 메시를 열면 화면 아래 가장자리에서 바닥이 가로로 잘려 있다. 창의 높이를 바꾸면 띠가 생기거나 없어진다.
+- **원인:** 맞춘 카메라가 바닥에서 몇 cm 위라, 앞쪽 바닥이 가까운 평면(기본 10 cm) 안에 들어왔다.
+- **고침:** `EditorPreviewViewportArgs::nearPlane`을 1로 준다(UE `OverrideNearClipPlane(1.0f)`). 정적 메시와 머티리얼 편집기는 이미 그렇다.
+
 ### 7.29 번호 순서대로 선언했는데 `declared after a higher TEXCOORD`로 쿠킹이 실패한다
 
 - **증상:** D3D11_SM5만 `shader binding rules: pixel input TEXCOORD1 is declared after a higher TEXCOORD`로 실패한다. struct에는 0, 1, 2 순서로 적혀 있다.
@@ -761,6 +770,7 @@
 
 - **원인:** `Loc` 문구에서 중괄호 바로 앞의 작은따옴표는 이스케이프다. `'{Name}'`은 인자가 아니라 글자 `{Name}`이 되고, 넘긴 인자는 쓰이지 않은 것이 된다. 코드의 문구면 그 자리에서 프로세스를 멈추고(Fatal), 에셋의 문구면 Error 로그를 남기고 원문을 그대로 보인다. 컴파일은 통과하므로 그 문구를 띄워야 드러난다.
 - **고침:** 따옴표를 보이려면 `''{Name}''`처럼 두 번 쓴다. 고친 뒤 `text-sync`로 영어 테이블을 맞춘다. 로그 문구(`Log::Error` 등)는 이 규칙과 상관없다.
+- **다른 원인:** 조건으로 패턴을 고르면서(`Text::Format(shared ? A : B, {…})`) 한쪽 패턴에만 있는 인자를 함께 넘겨도 똑같이 멈춘다. 인자가 다른 패턴은 `Text::Format`을 따로 부른다. 고르는 패턴마다 그 문구를 띄우는 시험을 둔다.
 
 ### 8.11 새 Element의 `GetGeometry()` 크기가 늘 0이다
 
@@ -768,6 +778,19 @@
 - **원인:** `Arrange`를 재정의하면서 `SetGeometry(geometry)`를 부르지 않았다. 기본 `Element::Arrange`가 하는 일이 그것뿐이라, 재정의하면 직접 불러야 한다.
 - **확인한 방법:** `Arrange` 재정의 가운데 `SetGeometry`도 기본 `Arrange`도 부르지 않는 것을 찾았다. `InspectorGalleryPage`와 `ToolPartsGallery` 둘이었다.
 - **고침:** 두 `Arrange`의 첫 줄에서 `SetGeometry(geometry)`를 부른다. 시험은 `InspectorGallery_PageKeepsItsSize`와 `ToolPartsGallery_KeepsItsSize`다.
+
+### 8.12 self-test는 통과하는데 메시 에디터 구간에 `InvalidSource` 오류가 나온다
+
+- **증상:** `Editor source preparation of …: InvalidSource`와 뒤따르는 두 줄이 여러 번 나온다. 판정은 통과다.
+- **원인:** 점검이 새로 만든 빈 메시에 기하 없는 원본 LOD와 본 정보 없는 천을 일부러 넣는다. 쿠킹이 거부하는 것이 맞고, 결함이 아니다.
+- **구분:** `The self check edits a mesh without geometry`와 `The self check finished editing the mesh without geometry` 사이의 `InvalidSource`만 예상된 오류다. 그 밖에서 나오면 결함으로 본다.
+- **고침:** 가져온 메시에 치마를 두르는 천 칠하기 점검은 데이터에 본 정보가 빠져 같은 오류를 냈다. `ClothPaintSelfCheck.cpp`가 본 정보를 채운다.
+
+### 8.13 컴퓨터가 바쁠 때만 "Morph target self check failed"가 나온다
+
+- **증상:** 다른 빌드와 함께 돌린 self-test가 "only the drawn morph target has a weight"로 실패한다. 다시 돌리면 통과한다. 캡처에서 morph 줄이 꺼져 있고 정점 수가 비어 있다.
+- **원인:** 검사는 morph가 있는 메시를 만들어 목록에 넘긴다. 바로 앞의 편집 때문에 메시를 다시 준비하는데, 검사가 프레임을 그리는 동안 그 로드가 끝나면 미리보기가 실제 메시를 알려 만든 메시를 덮는다. 프레임이 느릴수록 잘 겹친다.
+- **고침:** 검사하는 동안 창이 미리보기의 메시를 넘기지 않고(`holdsMorphMesh_`), 끝나면 `MeshPreview::RepeatSkinnedLod`로 다시 알린다. 검사가 만든 값을 화면에 넣을 때는 비동기 로드가 덮을 수 있는지 먼저 본다.
 
 ### 8.14 self-test에서 패널을 닫고 다시 여는 검사만 실패한다
 
