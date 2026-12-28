@@ -234,11 +234,14 @@ TEST(WorldIntegration_RenderSceneTextureSettleOfRuntimeMaterials) {
     CHECK(rig.NextRevision(id) == content + 2);
 }
 
-// 처음 올라오는 텍스처가 있으면 렌더러에 알린다. 로드가 끝난 뒤 정한 프레임이 지나면 그만두고, 다
-// 올라온 뒤에는 처음부터 다시 센다. World마다 따로 센다.
+// 처음 올라오는 텍스처가 있으면 렌더러에 알린다. 로드가 끝나고 view가 생긴 뒤 정한 프레임이 지나면
+// 그만두고, 다 올라온 뒤에는 처음부터 다시 센다. World마다 따로 센다.
 TEST(WorldIntegration_RenderSceneTextureSettleHoldsCaptures) {
     SettleRig rig;
     REQUIRE(rig.Open(false));
+    render::ViewDesc view;
+    view.id = render::ViewId{SlotHandle{0, 1}};
+    const Span<const render::ViewDesc> views(&view, 1);
     const auto settling = [&rig]() noexcept {
         const render::SceneChangeList* changes = rig.Build();
         CHECK(changes != nullptr);
@@ -266,6 +269,9 @@ TEST(WorldIntegration_RenderSceneTextureSettleHoldsCaptures) {
 
         return held;
     };
+    // 보는 view가 없는 동안은 얼마든지 기다린다. 첫 view가 생긴 뒤부터 센다.
+    CHECK(countHeld() == CaptureWaitFrames + 1);
+    REQUIRE(rig.scene->SetStreamingViews(views));
     CHECK(countHeld() == CaptureWaitFrames);
     CHECK(!settling());
 

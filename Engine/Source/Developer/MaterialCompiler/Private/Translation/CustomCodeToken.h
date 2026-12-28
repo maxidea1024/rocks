@@ -13,7 +13,7 @@ enum class CustomCodeTokenKind : uint8 {
     Word = 1,
     // 숫자로 시작하는 토큰이다(0x1F, 1e5, 0f). 소수점은 따로 읽힌다.
     Number = 2,
-    // 문자열 리터럴이다(따옴표 포함).
+    // 문자열이나 문자 리터럴이다(따옴표 포함).
     String = 3,
     // 그 밖의 문자 하나다.
     Symbol = 4

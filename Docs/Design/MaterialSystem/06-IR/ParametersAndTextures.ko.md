@@ -90,7 +90,7 @@ MS2c는 네 묶음으로 나눈다. 묶음마다 시험을 함께 넣고, 리뷰
 **상주 mip(TextureStreaming 5.8.1절).** UE에는 없다. UE는 상주한 mip이 바뀌면 명시 LOD 표본의 그림도 바뀐다.
 - **IR `ResidentTextureMip`(105).** 피연산자는 (표본과 같은 텍스처 값, `TextureSize`의 논리 크기, 원본의 mip)이고 결과는 Float1이다. 즉시값 [0]은 mip의 뜻이다(0 절대 mip, 1 bias). 2D·2DArray·3D만 받는다. 상수 식 프로그램에는 넣지 않는다(장치 텍스처의 크기는 셰이더만 안다).
 - **넣는 표본.** 절대 mip은 모두, bias는 Volume 영역의 2D만이다. mip이 0 이하인 상수면 넣지 않는다. view mip bias는 바꾼 mip에 더한다.
-- **전체 상주.** `IrTexture::wholeResident`는 모듈을 만들 때 채우고 IR hash에 든다. 참인 slot마다 까닭을 Info 진단 `WholeResidentTexture`로 낸다. 까닭은 셋이다: gather, Custom HLSL의 쓰임, Custom HLSL의 include와 정의(모든 slot).
+- **전체 상주.** `IrTexture::wholeResident`는 모듈을 만들 때 채운다. IR hash에 드는 값과 Custom 원문에서 정해지므로 따로 섞지 않는다. 참인 slot마다 까닭을 Info 진단 `WholeResidentTexture`로 낸다. 까닭은 셋이다: gather, Custom HLSL의 쓰임, Custom HLSL의 include와 정의(모든 slot).
 
 **MS2c3b 나머지 텍스처 노드.**
 - **IR `TextureSize`(90).** 피연산자 텍스처, 즉시값 [0]은 0 크기·1 texel 크기(1/크기). 타입은 2DArray·Volume이 Float3(층·깊이 포함), 그 밖 Float2(UE `GetTexturePropertyValueType`). 빈도 `Uniform`이고 상수 식 프로그램 연산이다: 프로그램은 텍스처 값(`Texture` — slot 번호 leaf)과 `TextureSize`를 명령으로 담고, 실행기는 slot의 **논리 크기**(스트리밍과 상관없이 바뀌지 않는다 — 7.4절 스트리밍 규칙)를 읽는다. 그래서 크기는 늘 상수 블록 멤버이고 원문은 `materialFloats[k]`로 읽는다(UE `FMaterialUniformExpressionTextureProperty`와 같은 자리). 프로그램 형식 버전은 그대로 1이다(MS2c2와 함께 처음 내는 형식).

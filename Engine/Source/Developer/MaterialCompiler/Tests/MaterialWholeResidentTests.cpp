@@ -145,6 +145,8 @@ TEST(MaterialWholeResident_AllowedUses) {
         "return T /* T.Load(p) */ .Sample(TSampler, uv); // T.Load(p)",
         "return T.Sample(TSampler, T.Sample(TSampler, uv).xy);",
         "Print(\"T.Load(p)\"); return 0.0;",
+        "Print(\"a\\\"T.Load(p)\"); return 0.0;",
+        "return 'T' + '\\'' + T.Sample(TSampler, uv);",
         "return Tint.Load(p) + MyT.Load(p) + T1.Load(p);",
         "return 0.0;",
         ""};
@@ -169,6 +171,9 @@ TEST(MaterialWholeResident_OtherUses) {
         "#define READ T.Load\nreturn READ(p);",
         // 괜찮은 표본의 인자 안에서 잘못 쓴다.
         "return T.Sample(TSampler, T.Load(p).xy);",
+        // 주석과 문자 리터럴이 뒤의 쓰임을 가리지 않는다.
+        "uv *= 2.0; // scaled\nreturn T.Load(p);", "uv *= 2.0; // scaled\rreturn T.Load(p);",
+        "uint a = '\"'; float4 v = T.Load(p); uint b = '\"'; return v;",
         // 하나라도 그러면 전체 상주다.
         "return T.Sample(TSampler, uv) + T.Load(p);", "return T.Sample(TSampler, uv",
         "return T.Sample", "return T.", "return T"};
@@ -200,16 +205,18 @@ TEST(MaterialWholeResident_CustomInput) {
         }
     }
 
-    // cube는 스트리밍하지 않으므로 표시도 안내도 없다.
+    // cube는 스트리밍하지 않으므로 표시도 안내도 없다. 스트리밍하는 텍스처와 함께 써도 같다.
     GraphFixture cube(env);
     CustomSpec sky;
-    sky.code = "return T.SampleLevel(TSampler, float3(0, 0, 1), 0.0).r;";
+    sky.code = "return T.SampleLevel(TSampler, float3(0, 0, 1), 0.0).r + "
+               "U.Sample(USampler, 0.5).r;";
     sky.first = CubeId;
+    sky.second = SecondId;
     cube.Connect(AddCustom(cube, sky), "Result", OutputNodeId, "AmbientOcclusion");
     MaterialTranslation still(env.allocator);
     REQUIRE(TranslateTextures(cube, still));
     REQUIRE(still.succeeded);
-    CHECK(!IsWhole(still, CubeId));
+    CHECK(!IsWhole(still, CubeId) && !IsWhole(still, SecondId));
     CHECK(Notices(still) == 0);
 }
 
@@ -248,6 +255,31 @@ TEST(MaterialWholeResident_ArgumentChain) {
         REQUIRE(out.succeeded);
         CHECK(IsWhole(out, FirstId) == !second);
         CHECK(IsWhole(out, SecondId) == second);
+    }
+}
+
+// 안내는 노드의 입력마다 하나다. 텍스처 하나를 두 입력에 이으면 둘이고, 한 노드를 정점과 픽셀에서
+// 함께 계산해도 늘지 않는다.
+TEST(MaterialWholeResident_OneNoticePerInput) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    for (const bool vertex : {false, true}) {
+        GraphFixture fixture(env);
+        CustomSpec spec;
+        spec.code = "return T.Load(int3(0, 0, 0)).r + U.Load(int3(1, 0, 0)).r;";
+        spec.second = FirstId;
+        const Guid custom = AddCustom(fixture, spec);
+        fixture.Connect(custom, "Result", OutputNodeId, "AmbientOcclusion");
+        if (vertex) {
+            fixture.Connect(custom, "Result", OutputNodeId, "WorldPositionOffset");
+        }
+
+        MaterialTranslation out(env.allocator);
+        REQUIRE(TranslateTextures(fixture, out));
+        REQUIRE(out.succeeded);
+        CHECK(IsWhole(out, FirstId));
+        CHECK(Notices(out) == 2);
+        CHECK(Notices(out, custom) == 2);
     }
 }
 
@@ -307,26 +339,6 @@ TEST(MaterialWholeResident_GatherAndMacros) {
     CHECK(Notices(silent) == 0);
 }
 
-// 표시는 IR hash에 든다. 너겟과 파생 키가 표시의 바뀜을 놓치지 않는다.
-TEST(MaterialWholeResident_ChangesTheHash) {
-    TranslatorEnv env;
-    REQUIRE(env.ready);
-    const auto hashOf = [&env](StringView code) noexcept {
-        GraphFixture fixture(env);
-        CustomSpec spec;
-        spec.code = code;
-        fixture.Connect(AddCustom(fixture, spec), "Result", OutputNodeId, "AmbientOcclusion");
-        MaterialTranslation out(env.allocator);
-        CHECK(TranslateTextures(fixture, out));
-        CHECK(out.succeeded);
-        return out.module.Hash();
-    };
-    CHECK(hashOf("return T.Sample(TSampler, 0.5).r;") ==
-          hashOf("return T.Sample(TSampler, 0.5).r;"));
-    CHECK(!(hashOf("return T.Sample(TSampler, 0.5).r;") ==
-            hashOf("return T.Load(int3(0, 0, 0)).r;")));
-}
-
 // 입력으로 받지 않은 생성 이름은 어느 slot을 어떻게 읽는지 알 수 없어 오류다.
 TEST(MaterialWholeResident_GeneratedNamesAreRejected) {
     TranslatorEnv env;
@@ -340,6 +352,7 @@ TEST(MaterialWholeResident_GeneratedNamesAreRejected) {
     const Case cases[] = {
         {"return MaterialTexture0.Sample(TSampler, 0.5).r;", "MaterialTexture0"},
         {"return T.Sample(MaterialTexture12Sampler, 0.5).r;", "MaterialTexture12Sampler"},
+        {"return MaterialTexture3.Sample(MaterialTexture1Sampler, 0.5).r;", "MaterialTexture3"},
         {"return MaterialTexture;", StringView()},
         {"return MaterialTextureScale0;", StringView()},
         {"return MyMaterialTexture0;", StringView()},

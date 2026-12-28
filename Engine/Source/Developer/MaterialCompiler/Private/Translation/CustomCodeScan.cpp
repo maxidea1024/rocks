@@ -35,6 +35,10 @@ bool IsCustomIdentifierPart(char character) noexcept {
     return IsScanIdentifierStart(character) || (character >= '0' && character <= '9');
 }
 
+bool IsCustomLineEnd(char character) noexcept {
+    return character == '\n' || character == '\r';
+}
+
 bool IsCustomIdentifier(StringView text) noexcept {
     if (text.IsEmpty() || !IsScanIdentifierStart(text.Data()[0])) {
         return false;
@@ -52,11 +56,15 @@ bool IsCustomIdentifier(StringView text) noexcept {
 void ScanCustomCode(StringView code, CustomCodeScan& scan) noexcept {
     const char* text = code.Data();
     const usize size = code.ByteCount();
-    for (usize at = 0; at + 1 < size; ++at) {
-        if (text[at] == '\\' && (text[at + 1] == '\n' ||
-                                 (text[at + 1] == '\r' && at + 2 < size && text[at + 2] == '\n'))) {
-            scan.lineContinuation = true;
-        }
+    // 지금 보는 문자 앞이 \ 와 공백뿐인가다.
+    bool afterBackslash = false;
+    for (usize at = 0; at < size; ++at) {
+        const char character = text[at];
+        scan.lineContinuation =
+            scan.lineContinuation || (afterBackslash && IsCustomLineEnd(character));
+        const bool blank =
+            character == ' ' || character == '\t' || character == '\v' || character == '\f';
+        afterBackslash = character == '\\' || (afterBackslash && blank);
     }
 
     int64 depth = 0;

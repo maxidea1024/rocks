@@ -271,6 +271,9 @@ private:
         // 자리를 모르는 사용자와, 모든 mip을 요구하는 쓰임의 수다.
         uint32 unmeasured = 0;
         uint32 fullMips = 0;
+        // 둘의 합이 0에서 늘어난 때의 changeSerial_이다. 이보다 앞선 계산은 모든 mip을 요구하지
+        // 않았다.
+        uint64 wholeSerial = 0;
         uint32 firstUse = NoIndex;
         // 이 에셋을 쓰는 World마다 하나다(AssetWorldRow).
         uint32 firstWorld = NoIndex;

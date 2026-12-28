@@ -2,6 +2,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <MaterialSchema/MaterialParameterInfo.h>
 #include <MaterialSchema/MaterialReferenceIndex.h>
 #include <MaterialSchema/MaterialTextureSlot.h>
 #include <RenderData/RenderMaterialDesc.h>

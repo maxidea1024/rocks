@@ -164,8 +164,8 @@ WorldIntegration의 클래스다. `ResidencyPlanner`와 `MipTransferQueue`를 �
 TextureStreamer streamer(allocator, scheduler, lane, device, mipProvider);
 auto id = streamer.Add({.asset = asset, .handle = handle, .fullDesc = desc,
                         .plan = planned, .residentMips = tail});
-auto user = streamer.AddUser(worldBounds, uses);             // 컴포넌트 하나
-streamer.MoveUser(user.Value(), newBounds);
+auto user = streamer.AddUser(world, {.bounds = bounds, .margin = margin}, uses);  // 컴포넌트 하나
+streamer.MoveUser(user.Value(), {.bounds = newBounds, .margin = margin});
 streamer.Tick({.viewpoints = viewpoints});                   // 프레임마다 한 번
 streamer.Remove(id.Value());                                 // handle을 Retire하기 전에
 ```
@@ -173,7 +173,7 @@ streamer.Remove(id.Value());                                 // handle을 Retire
 **등록과 사용 기록은 따로다.** 텍스처의 등록은 장치 텍스처가 준비된 뒤에 온다. 사용 기록은 프리미티브를 보낼 때 온다. 보통 기록이 먼저다. 그래서 기록은 등록 번호가 아니라 `AssetId`를 가리킨다.
 - 등록되지 않은 텍스처의 기록은 표에 남아 있다가 등록할 때 계획에 들어간다.
 - 등록을 지워도 기록은 남는다. 다시 등록하거나 새 판으로 바꾸면 그대로 이어진다.
-- 기록은 컴포넌트마다 묶는다(`AddUser`). 묶음 하나가 world bounds 하나와 `(AssetId, 계수)` 목록을 갖는다. 움직이면 bounds만 바꾼다.
+- 기록은 컴포넌트마다 묶는다(`AddUser`). 묶음 하나가 World의 번호, 자리 하나(`TextureUserPlace` — world bounds와, 표면이 그 밖으로 나갈 수 있는 여유), 쓰임의 목록을 갖는다. 쓰임은 `(AssetId, 계수, 종류)`다(종류는 5.8.2절). 움직이면 자리만 바꾼다(`MoveUser`).
 
 **목표를 정하는 두 방법.** 등록마다 하나를 고른다.
 
@@ -429,7 +429,7 @@ UE는 머티리얼을 GPU로 그려 배율을 잰다(에디터의 레벨 빌드)
 전송은 handle을 바꾸지 않는다. 그래서 텍스처의 내용이 바뀐 것을 handle로 아는 쪽은 mip이 바뀐 것을 모른다.
 
 **처음 올라오기.** 텍스처를 새로 쓰기 시작한 뒤 그 쓰임에 필요한 mip이 다 올라올 때까지를 "처음 올라오는 중"이라고 부른다. `TextureStreamer`가 에셋과 World마다 지켜본다(World로 나누는 규칙은 5.8.2절). 아래의 그림자 캐시와 캡처가 함께 쓴다.
-- 지켜보기를 시작하는 때: 새 사용자를 더함(`AddUser`), 사용자가 새 텍스처를 쓰기 시작함(`SetUses`), 첫 재지 않는 사용자, 쓰임이 있는 텍스처의 등록, 새 판으로 바꿈(`MakePrimary`). 이미 모든 mip이 있으면 시작하지 않는다. 배율이나 위치만 바뀐 것은 카메라가 다가온 것과 같으므로 시작하지 않는다.
+- 지켜보기를 시작하는 때: 새 사용자를 더함(`AddUser`), 사용자가 새 텍스처를 쓰기 시작하거나 쓰던 텍스처의 쓰임의 종류를 바꿈(`SetUses`), 첫 재지 않는 사용자, 쓰임이 있는 텍스처의 등록, 새 판으로 바꿈(`MakePrimary`). 이미 모든 mip이 있으면 시작하지 않는다. 배율이나 위치만 바뀐 것은 카메라가 다가온 것과 같으므로 시작하지 않는다.
 - 끝나는 때: `IsUserSettled`(5.7.4절)와 같은 판단이다. 필요한 mip 수는 계획이 정한 수이고, 기다리는 동안 줄기만 한다. 그래서 카메라나 물체가 계속 움직여도 끝난다. 읽지 못한 텍스처도 끝난 것이다. 쓰임이 없어지거나 등록을 지우면 그만둔다.
 - 그 World의 관찰 지점이 없던 계산은 필요한 크기를 모르므로 끝내지 않는다. 메모리가 모자란 동안에는 끝내지 않되, 기다리는 쪽에는 0개라고 알린다(`SettlingTextures`).
 - 지켜보는 동안 또 새로 쓰기 시작하면 지금 것이 끝난 뒤 한 번 더 본다. 매 프레임 새 물체가 같은 텍스처를 쓰기 시작해도 앞의 것은 끝난다.
@@ -444,10 +444,11 @@ UE는 머티리얼을 GPU로 그려 배율을 잰다(에디터의 레벨 빌드)
 | 썸네일(`ThumbnailSceneView`, 판단은 `ThumbnailFrameGate`) | `IsSettled` | 로드가 끝난 뒤 120프레임. 다른 뷰포트에서 물체가 움직이면 끝내 참이 되지 않을 수 있다 |
 | 메시와 머티리얼 미리보기의 자체 검사 | `SettlingTextures`가 0 | 검사의 시간 상한 |
 | Sandbox의 장면 캡처(`IsSceneLoading`) | 그 World의 `SettlingTextures(world)`가 0 | 캡처의 마감 프레임 |
-| 반사 캡처와 sky 캡처의 첫 촬영 | 그 World의 `SettlingTextures(world)`가 0 | World마다 로드가 끝난 뒤 120프레임 |
+| 반사 캡처와 sky 캡처의 첫 촬영 | 그 World의 `SettlingTextures(world)`가 0 | World마다 로드가 끝나고 view가 생긴 뒤 120프레임 |
 
 **반사 캡처와 sky 캡처.** 렌더러는 로드가 끝난 프레임에 찍는다. 그때 텍스처는 대개 꼬리만 있어서 흐린 하늘과 벽이 cube에 남는다. 그래서 아직 보인 적이 없는 캡처는 처음 올라오는 텍스처도 기다린다.
 - 게임 lane이 `SceneChangeList::texturesSettling`으로 알린다. `pendingLoads`가 0인데 처음 올라오는 텍스처가 있는 프레임이다. 이런 프레임을 World마다 120까지 세고, 넘으면 0개가 될 때까지 거짓을 보낸다.
+- 그 World의 관찰 지점이 하나도 없는 프레임은 세지 않고 참을 보낸다. 필요한 크기를 모르므로 텍스처는 꼬리에 머무른다. 이 프레임을 세면 첫 view가 생기기 전에 상한을 다 써서, 처음 보이는 프레임에 흐린 텍스처로 찍는다. view가 없으면 캡처를 볼 사람도 없으므로 얼마나 기다려도 된다.
 - 보이던 캡처는 기다리지 않는다. 찍은 그림이 다음 계획까지 남아 있으면 보인 것이다. 다시 찍은 그림에 메시가 빠져 되돌린 것도 보이던 것이다. 기다리면 그동안 반사나 sky 조명이 사라진다. 처음 찍은 그림이 바로 모자랐던 것은 보인 적이 없으므로 기다린다. 한도 밖으로 밀려 자리를 놓은 반사 캡처는 보여 줄 그림이 없으므로 새것과 같다. 다시 찍기 요청, 움직이는 캡처, 계속 찍는 캡처(`runtimeCapture`), 바뀐 sky가 텍스처 때문에 멈추지 않는다. 실시간 sky도 같다. 새 캡처가 기다리는 동안에도 계속 찍는 캡처는 이미 찍은 것끼리 돈다. 지정 cube를 쓰는 캡처도 기다리지 않는다.
 - 기다리는 캡처가 있으면 첫 적재가 끝난 것으로 보지 않는다. 그래서 기다림이 끝난 프레임에 프레임당 수(`capturesPerFrame`)와 상관없이 모두 찍는다.
 - 캡처의 위치를 관찰 지점으로 넣지 않는다. 한 면이 128 texel이고 화각이 90도이므로, 텍스처 한 장의 폭만큼만 떨어져도 꼬리의 64 texel로 충분하다. 관찰 지점은 계산의 비용을 캡처 수만큼 늘린다. UE도 넣지 않는다(`ThumbnailHelpers.cpp`의 `AddViewInformation`은 썸네일에만 있다).

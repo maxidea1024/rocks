@@ -6,7 +6,7 @@
 #include "CustomCodeToken.h"
 
 // Custom HLSL 본문을 컴파일러가 보는 토큰으로 읽는다(Docs/Design/MaterialSystem 6.13절 MS2f5).
-// 주석과 공백은 건너뛰고, 문자열은 통째로 토큰 하나다. 문법은 보지 않는다.
+// 주석과 공백은 건너뛰고, 문자열과 문자 리터럴은 통째로 토큰 하나다. 문법은 보지 않는다.
 //
 // 사용 예:
 //   CustomCodeReader reader(code);
@@ -35,7 +35,7 @@ public:
         return unterminatedComment_;
     }
 
-    // 닫히지 않은 문자열을 만났는가다.
+    // 닫히지 않은 문자열이나 문자 리터럴을 만났는가다.
     bool SawUnterminatedString() const noexcept {
         return unterminatedString_;
     }

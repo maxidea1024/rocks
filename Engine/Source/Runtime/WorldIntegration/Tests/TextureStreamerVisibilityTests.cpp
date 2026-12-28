@@ -1,6 +1,7 @@
 #include "TextureStreamerTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <TestSupport/NFailAllocator.h>
 
 // 쓰는 물체가 화면에 보이는지가 상주 mip을 바꾸는 규칙의 시험이다(Docs/Design/TextureStreaming
 // 5.8.2절): 벗어난 뒤의 유예, 쉬는 동안의 시간, view가 없는 World, 쓰임의 종류, 목록을 바꿀 때
@@ -215,6 +216,113 @@ TEST(TextureStreamer_FullMipsUseIsNeededWhileHidden) {
     CHECK(rig.Plan().visibleMips == AllMips);
 }
 
+// 모든 mip이 필요한 물체가 움직이면 보이는지만 바뀐다. 요구하는 mip은 그대로다.
+TEST(TextureStreamer_MovedFullMipsUseOnlyChangesVisibility) {
+    VisibilityRig rig(TextureUseKind::FullMips);
+    REQUIRE(rig.streamer.MoveUser(rig.user, StreamerRig::At(-1.0)));
+    rig.Settle();
+    CHECK(rig.Plan().visibleMips == TailMips && rig.Plan().hiddenMips == AllMips);
+
+    REQUIRE(rig.streamer.MoveUser(rig.user, StreamerRig::At(1.0)));
+    rig.Settle();
+    CHECK(rig.Plan().visibleMips == AllMips);
+
+    REQUIRE(rig.streamer.MoveUser(rig.user, StreamerRig::At(-1.0)));
+    rig.Tick(4);
+    CHECK(rig.Plan().visibleMips == AllMips);
+    rig.Settle();
+    CHECK(rig.Plan().visibleMips == TailMips && rig.Plan().hiddenMips == AllMips);
+    CHECK(rig.streamer.ResidentMips(rig.texture) == AllMips);
+}
+
+// 종류가 바뀐 쓰임은 다시 기다린다. 크기를 정하지 않던 쓰임은 기다릴 것이 없었지만 이제는 있다.
+// 보인 때는 이어받는다.
+TEST(TextureStreamer_ChangedKindWaitsAgain) {
+    VisibilityRig rig(TextureUseKind::Ignored);
+    REQUIRE(rig.streamer.MoveUser(rig.user, StreamerRig::At(-1.0)));
+    rig.Settle();
+    CHECK(rig.streamer.IsUserSettled(rig.user));
+    CHECK(rig.streamer.ResidentMips(rig.texture) == TailMips);
+    CHECK(rig.streamer.SettlingTextures(MainWorld) == 0);
+
+    // 뒤쪽에 있어 숨은 만큼(한 mip 아래)만 올라오면 된다.
+    const TextureUse measured = VisibilityRig::UseOf(TextureUseKind::Measured);
+    const Span<const TextureUse> list(&measured, 1);
+    REQUIRE(rig.streamer.SetUses(rig.user, list));
+    CHECK(rig.streamer.SettlingTextures(MainWorld) == 1);
+    uint32 ticks = 0;
+    while (!rig.streamer.IsUserSettled(rig.user) && ticks < 50) {
+        CHECK(rig.streamer.ResidentMips(rig.texture) < AllMips - 1);
+        rig.Tick();
+        ++ticks;
+    }
+
+    CHECK(ticks != 0 && ticks < 50);
+    CHECK(rig.streamer.ResidentMips(rig.texture) == AllMips - 1);
+    // 같은 종류로 다시 바꾸면 이어받는다.
+    REQUIRE(rig.streamer.SetUses(rig.user, list));
+    CHECK(rig.streamer.IsUserSettled(rig.user));
+
+    // 보이던 것을 종류만 바꾸면 유예가 이어진다.
+    REQUIRE(rig.streamer.MoveUser(rig.user, StreamerRig::At(1.0)));
+    rig.Settle();
+    rig.Look(Back);
+    rig.Tick(20);
+    const TextureUse ignored = VisibilityRig::UseOf(TextureUseKind::Ignored);
+    REQUIRE(rig.streamer.SetUses(rig.user, Span<const TextureUse>(&ignored, 1)));
+    rig.Tick(4);
+    CHECK(rig.Plan().visibleMips == AllMips);
+    CHECK(IsGracePeriod(24 + rig.TicksUntilIdeal(AllMips - 1)));
+}
+
+// 메모리가 모자라 목록을 바꾸지 못하면 옛 목록이 보인 때까지 그대로 남는다.
+TEST(TextureStreamer_FailedSetUsesKeepsWhenItWasSeen) {
+    bool finished = false;
+    uint32 failures = 0;
+    for (uint64 attempt = 1; !finished && attempt < 40; ++attempt) {
+        SystemAllocator system;
+        test::NFailAllocator allocator(system);
+        StreamerRig rig(nullptr, allocator);
+        rig.Look(Front);
+        const StreamedTextureId texture = rig.Add(AssetOf(1), AllMips, TailMips);
+        const TextureUserId user = rig.Use(AssetOf(1), 1.0, FullFactor);
+        rig.Settle();
+        rig.Look(Back);
+        rig.Tick(20);
+
+        // 새 텍스처를 여럿 더해 표가 커지게 한다.
+        TextureUse uses[24];
+        for (uint32 index = 0; index < 24; ++index) {
+            uses[index] = {.texture = AssetOf(index + 1), .texelFactor = FullFactor};
+        }
+
+        const uint64 before = allocator.Attempts();
+        allocator.FailOnAttempt(before + attempt);
+        const Result<void> changed = rig.streamer.SetUses(user, uses);
+        finished = allocator.Attempts() < before + attempt;
+        allocator.DisableFailure();
+        CHECK(finished == changed.IsOk());
+        if (!changed) {
+            ++failures;
+            CHECK(changed.Error() == ErrorCode::OutOfMemory);
+            CHECK(rig.streamer.Stats().uses == 1);
+        }
+
+        const auto plan = [&rig, texture]() noexcept {
+            return rig.streamer.FindResidency(texture).Value();
+        };
+        uint32 ticks = 20;
+        while (plan().idealMips == AllMips && ticks < 200) {
+            rig.Tick();
+            ++ticks;
+        }
+
+        CHECK(IsGracePeriod(ticks));
+    }
+
+    CHECK(finished && failures > 0);
+}
+
 // 자리를 모르는 사용자가 쓰면 어디를 보든 보이는 것이다. 떠나면 물체의 자리로 돌아간다.
 TEST(TextureStreamer_UserWithoutAPlaceIsAlwaysVisible) {
     VisibilityRig rig;
@@ -291,6 +399,40 @@ TEST(TextureStreamer_WorldsWaitApart) {
     CHECK(settling(MainWorld) == 1 && settling(OtherWorld) == 1 && settling(99) == 1);
     rig.streamer.RemoveUnmeasuredUser(AssetOf(3));
     CHECK(settling(MainWorld) == 0);
+}
+
+// 다른 World가 모든 mip을 요구하기 시작해도, 그것을 모르던 계산의 결정으로 끝내지 않는다. 그 요구가
+// 다 올라오면 view가 없는 World도 끝난다.
+TEST(TextureStreamer_NewWholeUseDoesNotEndAnotherWorldsWait) {
+    for (const bool unmeasured : {false, true}) {
+        VisibilityRig rig;
+        rig.streamer.RemoveUser(rig.user);
+        rig.Use(AssetOf(1), 1.0, FullFactor, OtherWorld);
+        rig.Tick(10);
+        CHECK(rig.streamer.ResidentMips(rig.texture) == TailMips);
+        CHECK(rig.streamer.SettlingTextures(OtherWorld) == 1);
+
+        if (unmeasured) {
+            REQUIRE(rig.streamer.AddUnmeasuredUser(AssetOf(1)));
+        } else {
+            const TextureUse whole = VisibilityRig::UseOf(TextureUseKind::FullMips);
+            REQUIRE(rig.streamer.AddUser(MainWorld, StreamerRig::At(1.0),
+                                         Span<const TextureUse>(&whole, 1)));
+        }
+
+        // 그 World의 것만 본다. 자리를 모르는 사용자의 기다림은 어느 World에나 하나로 센다.
+        const uint32 waiting = unmeasured ? 2 : 1;
+        uint32 ticks = 0;
+        while (rig.streamer.ResidentMips(rig.texture) != AllMips && ticks < 50) {
+            CHECK(rig.streamer.SettlingTextures(OtherWorld) == waiting);
+            rig.Tick();
+            ++ticks;
+        }
+
+        rig.Settle();
+        CHECK(rig.streamer.ResidentMips(rig.texture) == AllMips);
+        CHECK(rig.streamer.SettlingTextures(OtherWorld) == 0);
+    }
 }
 
 // 물체 하나가 떠나도 같은 World의 다른 물체가 쓰면 계속 기다리고, 모두 떠나면 그친다.

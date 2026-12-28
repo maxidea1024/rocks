@@ -349,8 +349,8 @@ Result<void> RuntimeMaterialRenderCache::CountUnmeasured(Entry& entry) noexcept 
             }
 
             for (usize index = 0; index < count; ++index) {
-                if (!snapshot->held[index].asset.IsNull()) {
-                    (void)next.TryPushBack(snapshot->held[index].asset);
+                if (!snapshot->held[index].texture.asset.IsNull()) {
+                    (void)next.TryPushBack(snapshot->held[index].texture.asset);
                 }
             }
         }

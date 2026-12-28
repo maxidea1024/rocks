@@ -2139,8 +2139,19 @@ bool RenderSceneSubsystem::WaitsForTextures(uint32 pendingLoads) noexcept {
     }
 
     // 로드가 남은 동안에는 어차피 찍지 않는다. 그 시간이 상한을 다 쓰지 않게 세지 않는다.
-    const bool waits = pendingLoads == 0 && textureSettleFrames_ < MaxFrames;
-    textureSettleFrames_ += waits ? 1u : 0u;
+    if (pendingLoads != 0) {
+        return false;
+    }
+
+    bool isSeen = false;
+    for (const Optional<streaming::StreamingViewpoint>& viewpoint : textureViewpoints_) {
+        isSeen = isSeen || viewpoint.HasValue();
+    }
+
+    // 아직 아무도 보지 않으면 텍스처가 얼마나 필요한지 모른다. 찍어도 볼 사람이 없으므로 세지 않고
+    // 기다린다. 그러지 않으면 첫 view가 생긴 프레임에 흐린 텍스처로 찍는다.
+    const bool waits = !isSeen || textureSettleFrames_ < MaxFrames;
+    textureSettleFrames_ += isSeen && waits ? 1u : 0u;
     return waits;
 }
 

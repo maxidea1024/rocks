@@ -12,8 +12,8 @@ bool IsDigit(char character) noexcept {
 }
 
 bool IsBlank(char character) noexcept {
-    return character == ' ' || character == '\t' || character == '\n' || character == '\r' ||
-           character == '\v' || character == '\f';
+    return character == ' ' || character == '\t' || character == '\v' || character == '\f' ||
+           IsCustomLineEnd(character);
 }
 
 } // namespace
@@ -27,7 +27,7 @@ void CustomCodeReader::SkipBlank() noexcept {
             ++at_;
         } else if (text[at_] == '/' && next == '/') {
             comment_ = true;
-            while (at_ < size && text[at_] != '\n') {
+            while (at_ < size && !IsCustomLineEnd(text[at_])) {
                 ++at_;
             }
         } else if (text[at_] == '/' && next == '*') {
@@ -60,14 +60,15 @@ CustomCodeToken CustomCodeReader::Next() noexcept {
         while (at_ < size && IsCustomIdentifierPart(text[at_])) {
             ++at_;
         }
-    } else if (text[at_] == '"') {
+    } else if (text[at_] == '"' || text[at_] == '\'') {
+        const char quote = text[at_];
         kind = CustomCodeTokenKind::String;
         ++at_;
-        while (at_ < size && text[at_] != '"' && text[at_] != '\n') {
+        while (at_ < size && text[at_] != quote && !IsCustomLineEnd(text[at_])) {
             at_ += text[at_] == '\\' && at_ + 1 < size ? 2 : 1;
         }
 
-        const bool closed = at_ < size && text[at_] == '"';
+        const bool closed = at_ < size && text[at_] == quote;
         unterminatedString_ = unterminatedString_ || !closed;
         at_ += closed ? 1 : 0;
     } else {

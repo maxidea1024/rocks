@@ -49,7 +49,7 @@ float MaterialResidentTextureMip(Texture2D t, float2 size, float mip) {
     uint width;
     uint height;
     t.GetDimensions(width, height);
-    return TextureResidentMip(max(size.x, size.y), max(width, height), mip);
+    return TextureResidentMip2D(size.x, size.y, width, height, mip);
 }
 
 float MaterialResidentTextureMip(Texture2DArray t, float3 size, float mip) {
@@ -57,7 +57,7 @@ float MaterialResidentTextureMip(Texture2DArray t, float3 size, float mip) {
     uint height;
     uint slices;
     t.GetDimensions(width, height, slices);
-    return TextureResidentMip(max(size.x, size.y), max(width, height), mip);
+    return TextureResidentMip2D(size.x, size.y, width, height, mip);
 }
 
 float MaterialResidentTextureMip(Texture3D t, float3 size, float mip) {
@@ -65,7 +65,7 @@ float MaterialResidentTextureMip(Texture3D t, float3 size, float mip) {
     uint height;
     uint depth;
     t.GetDimensions(width, height, depth);
-    return TextureResidentMip(max(size.x, max(size.y, size.z)), max(width, max(height, depth)), mip);
+    return TextureResidentMip3D(size.x, size.y, size.z, width, height, depth, mip);
 }
 
 // 노드가 정한 mip bias다. bias를 mip으로 읽는 셰이더(MATERIAL_FORCE_TEXTURE_MIP)에서만 바꾼다. 분석

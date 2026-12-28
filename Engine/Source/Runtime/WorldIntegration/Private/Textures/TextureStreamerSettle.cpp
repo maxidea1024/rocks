@@ -165,11 +165,13 @@ bool TextureStreamer::StepWatch(AssetWorldRow& watch) noexcept {
         return true;
     }
 
-    // 관찰 지점이 없는 World가 재는 쓰임은 필요한 크기를 모른다. 고정 목표이거나, 모든 mip을
-    // 요구하는 쓰임이 있거나, 이미 다 올라왔으면 관찰 지점과 상관없다.
+    // 관찰 지점이 없는 World가 재는 쓰임은 필요한 크기를 모른다. 고정 목표이거나, 끝난 계산이 모든
+    // mip을 요구했거나, 이미 다 올라왔으면 관찰 지점과 상관없다. 방금 생긴 요구는 다음 계산을
+    // 기다린다. 그 전의 결정은 지금 있는 mip으로 충분하다고 말한다.
     const uint32 kept = KeptMipsOf(*row);
-    const bool needsViewpoint = watch.world != Anywhere && asset.unmeasured == 0 &&
-                                asset.fullMips == 0 && FixedTarget(*row) == 0 &&
+    const bool wantsWhole =
+        asset.unmeasured + asset.fullMips != 0 && asset.wholeSerial <= finishedSerial_;
+    const bool needsViewpoint = watch.world != Anywhere && !wantsWhole && FixedTarget(*row) == 0 &&
                                 kept < AvailableMips(*row);
     if ((needsViewpoint && !HasViewpoint(cycleViewpoints_.View(), watch.world)) ||
         !HasReached(*row, watch.serial, watch.wantedMips)) {

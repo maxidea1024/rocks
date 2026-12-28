@@ -170,21 +170,34 @@ TEST(RenderView_PerspectiveFollowsUeConventions) {
     // near 평면 위 점은 NDC z = 1이다.
     CHECK(Near(ToNdc(view, Vec3d(10.0, 0.0, 0.0)).z, 1.0));
 
-    // 렌더러 밖에서 구한 보이는 영역과 같다(텍스처 스트리밍이 쓴다).
-    const auto alone = render::TryMakeViewFrustum(desc);
-    REQUIRE(alone);
-    REQUIRE(alone.Value().planeCount == view.frustum.planeCount);
-    for (uint32 index = 0; index < view.frustum.planeCount; ++index) {
-        CHECK(alone.Value().planes[index].normal == view.frustum.planes[index].normal);
-        CHECK(alone.Value().planes[index].distance == view.frustum.planes[index].distance);
-    }
-
     CHECK(Near(view.fieldOfViewX, math::HalfPi<double>));
     CHECK(Near(view.tanHalfFov[0], 1.0) && Near(view.tanHalfFov[1], 1080.0 / 1920.0));
     CHECK(Near(view.fieldOfViewY, 2.0 * math::Atan(1080.0 / 1920.0)));
     CHECK(view.frustum.planeCount == render::PerspectiveFrustumPlanes);
     const Mat4d identity = view.translatedWorldToClip * view.clipToTranslatedWorld;
     CHECK(identity.Equals(Mat4d::Identity(), 1e-9));
+}
+
+// 렌더러 밖에서 구한 보이는 영역은 view의 것과 같다(텍스처 스트리밍이 쓴다).
+TEST(RenderView_FrustumAloneMatchesTheView) {
+    ViewDesc descs[] = {PerspectiveView(), OrthographicView(), PerspectiveView(),
+                        OrthographicView(), PerspectiveView()};
+    descs[2].maxViewDistance = 2000.0;
+    descs[3].maxViewDistance = 2000.0;
+    descs[4].maxViewDistance = 2000.0;
+    descs[4].finiteFarPlane = true;
+    for (ViewDesc& desc : descs) {
+        desc.cameraLocation = Vec3d(100.0, -40.0, 30.0);
+        desc.cameraRotation = Rotator<double>(-20.0, 35.0, 5.0);
+        const RenderView view = render::MakeRenderView(desc).Value();
+        const auto alone = render::TryMakeViewFrustum(desc);
+        REQUIRE(alone);
+        REQUIRE(alone.Value().planeCount == view.frustum.planeCount);
+        for (uint32 index = 0; index < view.frustum.planeCount; ++index) {
+            CHECK(alone.Value().planes[index].normal == view.frustum.planes[index].normal);
+            CHECK(alone.Value().planes[index].distance == view.frustum.planes[index].distance);
+        }
+    }
 }
 
 // 먼 거리(Renderer 53.9절 FU9): maxViewDistance는 frustum에 먼 평면을 더하고 투영은 그대로다.

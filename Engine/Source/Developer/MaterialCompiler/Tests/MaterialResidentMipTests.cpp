@@ -1,5 +1,6 @@
 #include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
+#include <Core/Math/MathUtility.h>
 #include <MaterialCompiler/MaterialSourceWriter.h>
 #include <MaterialSchema/Nodes/Texture/TextureSampleProperties.generated.h>
 #include <MaterialSchema/Nodes/Texture/TextureSampleProperties.h>
@@ -187,6 +188,36 @@ TEST(MaterialResidentMip_MipMovesByTheMissingLevels) {
     CHECK(TextureResidentMip(1024.0f, 1024u, -2.0f) == 0.0f);
     CHECK(TextureResidentMip(3.0f, 1u, 1.0f) == 0.0f);
     CHECK(TextureResidentMip(4.0f, 256u, 1.0f) == 1.0f);
+}
+
+// 단계 수는 가장 긴 변이 정한다. 짧은 변이 1 texel이 된 뒤에도, 어느 축이 가장 길어도 맞다. 3D는
+// 깊이도 센다.
+TEST(MaterialResidentMip_LongestSideDecides) {
+    using shader::hlsl::TextureResidentMip2D;
+    using shader::hlsl::TextureResidentMip3D;
+    constexpr uint32 Sizes[][3] = {{1, 16, 1}, {16, 1, 1},    {1, 1, 16}, {64, 4, 2},   {4, 64, 2},
+                                   {2, 4, 64}, {200, 120, 3}, {5, 9, 33}, {32, 32, 32}, {1, 1, 1}};
+    const auto side = [](uint32 size, uint32 mip) noexcept { return math::Max(size >> mip, 1u); };
+    usize wrong = 0;
+    for (const uint32(&size)[3] : Sizes) {
+        const float width = static_cast<float>(size[0]);
+        const float height = static_cast<float>(size[1]);
+        const float depth = static_cast<float>(size[2]);
+        const uint32 plane = math::Max(size[0], size[1]);
+        for (uint32 mip = 0; (plane >> mip) > 0; ++mip) {
+            const float moved =
+                TextureResidentMip2D(width, height, side(size[0], mip), side(size[1], mip), 20.5f);
+            wrong += moved == 20.5f - static_cast<float>(mip) ? 0 : 1;
+        }
+
+        for (uint32 mip = 0; (math::Max(plane, size[2]) >> mip) > 0; ++mip) {
+            const float moved = TextureResidentMip3D(width, height, depth, side(size[0], mip),
+                                                     side(size[1], mip), side(size[2], mip), 20.5f);
+            wrong += moved == 20.5f - static_cast<float>(mip) ? 0 : 1;
+        }
+    }
+
+    CHECK(wrong == 0);
 }
 
 // 노드가 정한 mip은 종류가 2D·2DArray·3D일 때만 바꾼다. cube는 스트리밍하지 않는다.

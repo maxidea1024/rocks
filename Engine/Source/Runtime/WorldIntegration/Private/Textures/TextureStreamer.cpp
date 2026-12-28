@@ -530,8 +530,12 @@ Result<uint32> TextureStreamer::AddUses(uint32 user, Span<const TextureUse> uses
         }
 
         assetRow.firstUse = first;
-        assetRow.fullMips += use.kind == TextureUseKind::FullMips ? 1u : 0u;
         MarkUse(first);
+        if (use.kind == TextureUseKind::FullMips) {
+            assetRow.wholeSerial =
+                assetRow.unmeasured + assetRow.fullMips == 0 ? changeSerial_ : assetRow.wholeSerial;
+            ++assetRow.fullMips;
+        }
     }
 
     return Result<uint32>::Success(first);
@@ -641,19 +645,19 @@ bool TextureStreamer::InheritUses(uint32 first, uint32 previous) noexcept {
                 continue;
             }
 
-            if (!known) {
+            // 종류가 바뀌면 필요한 크기도 바뀐다. 새로 쓰기 시작한 것처럼 다시 기다린다.
+            if (!known && row.kind == use.kind) {
                 known = true;
                 use.settled = row.settled;
                 use.wantedMips = row.wantedMips;
             }
 
             // 계획 기록은 마지막으로 보인 때를 갖고 있다. 하나를 둘이 갖지 않도록 옛 것에서 뗀다.
-            if (row.planned) {
+            if (!use.planned && row.planned) {
                 use.planned = true;
                 use.planHandle = row.planHandle;
                 use.planTexture = row.planTexture;
                 row.planned = false;
-                break;
             }
         }
 
@@ -713,9 +717,11 @@ Result<void> TextureStreamer::AddUnmeasuredUser(AssetId texture) noexcept {
         return Result<void>::Failure(assetWorld.Error());
     }
 
-    if (++assets_.ElementAt(asset.Value()).unmeasured == 1) {
+    AssetRow& row = assets_.ElementAt(asset.Value());
+    if (++row.unmeasured == 1) {
         // 그 뒤의 사용자는 이미 요구한 것과 같은 mip을 쓴다.
         NoteUnmeasuredChanged(asset.Value());
+        row.wholeSerial = row.fullMips == 0 ? changeSerial_ : row.wholeSerial;
         WatchWorld(assetWorld.Value());
     }
 
