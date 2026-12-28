@@ -31,6 +31,10 @@ enum class ActorNoticeKind : uint8 {
     // handle로만 쓴다. Actor의 Component도 모두 함께 없어지며, 그 하나하나의
     // ComponentRemoving은 따로 오지 않는다.
     Ending,
+    // Ending을 알린 Actor의 정리 hook(OnDisable, OnDestroy)이 모두 돈 뒤다. Component를 놓고 기록을
+    // 지우기 앞이라 아직 Actor를 읽을 수 있다. Ending과 언제나 짝이다. hook이 Actor의 기록까지
+    // 없애도 오고, 그때는 actor로 찾을 수 있는 것이 없다. 둘 사이의 변화는 알리지 않는다.
+    Ended,
     // 알리는 Actor의 소유자(Actor::Owner)가 바뀌었다. 새 값은 Actor에서 읽는다.
     OwnerChanged,
     // 알리는 Actor에 더한 Component의 등록과 OnAwake가 끝났다. 그 OnAwake가 더한

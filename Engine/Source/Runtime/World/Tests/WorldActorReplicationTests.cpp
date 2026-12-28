@@ -346,7 +346,7 @@ TEST(WorldActorReplication_SubobjectsAreListedAndAnnounced) {
     CHECK(fixture.Remove(actor, first.Handle()).Error() == ErrorCode::Destroyed);
     REQUIRE(world.Tick(ReplicationStep));
     CHECK(fixture.notices.listed[0] == 2);
-    CHECK(fixture.notices.Are({ActorNoticeKind::Ending}));
+    CHECK(fixture.notices.Are({ActorNoticeKind::Ending, ActorNoticeKind::Ended}));
     CHECK(world.ReplicatedSubobjects(actor).IsEmpty());
 }
 
