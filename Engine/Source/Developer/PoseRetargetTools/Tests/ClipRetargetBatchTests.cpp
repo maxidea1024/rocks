@@ -112,7 +112,13 @@ void FillSettings(ClipRetargetBatchScene& scene, AnimationClip& clip) noexcept {
     clip.additive.basePose = AdditiveBasePose::LocalFrame;
     clip.additive.basePoseFrame = 2;
     clip.targetFrameRate.defaultRate = FrameRate::TryCreate(60, 1).Value();
-    scene.ready = scene.ready && clip.events.TryPushBack(Move(event)).IsOk() &&
+    ClipAttributeTrack glow(clip.source.attributes.GetAllocator());
+    glow.bone = scene.assets.Intern("root");
+    glow.name = scene.assets.Intern("Glow");
+    scene.ready = scene.ready && glow.times.TryPushBack(0.05f).IsOk() &&
+                  glow.numbers.TryPushBack(2.0f).IsOk() &&
+                  clip.source.attributes.TryPushBack(Move(glow)).IsOk() &&
+                  clip.events.TryPushBack(Move(event)).IsOk() &&
                   clip.syncMarkers.TryPushBack(marker).IsOk() &&
                   clip.eventTracks.TryPushBack(scene.assets.Intern("First")).IsOk() &&
                   clip.eventTracks.TryPushBack(scene.assets.Intern("Second")).IsOk() &&
@@ -268,6 +274,12 @@ TEST(ClipRetargetBatch_KeepsEverySetting) {
     CHECK(made->source.transformCurves.IsEmpty());
     REQUIRE(made->source.curves.Size() == 1);
     CHECK(clip_test::SameCurve(made->source.curves[0], source->source.curves[0]));
+    REQUIRE(made->source.attributes.Size() == 1);
+    const ClipAttributeTrack& glow = made->source.attributes[0];
+    CHECK(glow.bone == source->source.attributes[0].bone &&
+          glow.name == source->source.attributes[0].name);
+    REQUIRE(glow.times.Size() == 1 && glow.numbers.Size() == 1);
+    CHECK(glow.times[0] == 0.05f && glow.numbers[0] == 2.0f);
 
     // 루트를 붙잡거나 키 사이를 잇지 않는 설정은 틀 때의 일이다. 트랙은 온전하다.
     ClipRetargetScene direct(scene.assets.body);

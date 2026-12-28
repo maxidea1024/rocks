@@ -313,6 +313,8 @@ Result<void> ImportAnimationClip(AssetImportContext& context, ObjectHandle outpu
 
         clip.source.curves = Move(curves);
         clip.source.transformCurves = Move(transformCurves);
+        // 속성은 커브와 달리 편집기에서 만든 것이 없다. 새 원본의 것만 남긴다.
+        clip.source.attributes.Clear();
         if (step) {
             step = registry.SetReference(access, output, clip.skeleton, skeleton.Value());
         }

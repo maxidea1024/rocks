@@ -164,7 +164,8 @@ struct CookScene {
     bool EditorUntouched() noexcept {
         const AnimationClip* value = Clip();
         return value != nullptr && value->playback.sampleCount == 0 &&
-               value->playback.trackToBone.IsEmpty() && value->playback.tracks.IsEmpty();
+               value->playback.trackToBone.IsEmpty() && value->playback.tracks.IsEmpty() &&
+               value->playback.attributes.IsEmpty();
     }
 
     asset_test::AssetEnv env;
@@ -241,6 +242,36 @@ TEST(AnimationClipCook_CookedPackage) {
     REQUIRE(loaded != nullptr);
     CHECK(loaded->source.boneTracks.IsEmpty() && loaded->events.Size() == 2 && loaded->loop);
     CHECK(scene.EditorUntouched());
+}
+
+// 속성: 스켈레톤에 없는 본의 것은 빠지고 본 트랙의 경고에 이어 알린다. 가상 본의 것은 남는다.
+TEST(AnimationClipCook_CooksAttributes) {
+    CookScene scene;
+    REQUIRE(scene.ready);
+    Array<ClipAttributeTrack>& attributes = scene.Clip()->source.attributes;
+    REQUIRE(AddFloatAttribute(scene.env.names, "root", "Glow", 1.0f, attributes) &&
+            AddFloatAttribute(scene.env.names, "Tail", "Glow", 2.0f, attributes) &&
+            AddFloatAttribute(scene.env.names, "VB spine_head", "Glow", 3.0f, attributes));
+    AnimationClipCookProcessor processor;
+    CookOut out(scene.env.allocator);
+    REQUIRE(scene.CookAndLoad(processor, out));
+    REQUIRE(CountWarnings(out, AssetDiagnosticCode::UnknownBoneTrack) == 2);
+    CHECK(out.warnings[0].setting == TailTrack && out.warnings[1].setting == 1);
+    ClipPlayback playback(scene.env.allocator);
+    REQUIRE(scene.ValidateLoaded(playback));
+    REQUIRE(playback.attributes.Size() == 2);
+    CHECK(playback.attributes[0].bone == Intern(scene.env.names, "root") &&
+          playback.attributes[0].numbers[0] == 1.0f);
+    CHECK(playback.attributes[1].bone == Intern(scene.env.names, "VB spine_head") &&
+          playback.attributes[1].numbers[0] == 3.0f);
+    CHECK(scene.EditorUntouched() && scene.Clip()->source.attributes.Size() == 3);
+
+    // 규칙을 어긴 속성은 쿠킹하지 않는다.
+    attributes[2].times[0] = -1.0f;
+    CookOut broken(scene.env.allocator);
+    CHECK(!scene.Cook(processor, broken) &&
+          broken.failure.code == AssetDiagnosticCode::InvalidClipData &&
+          broken.failure.detail == 2);
 }
 
 // 대상 프로파일 목표 비율: Mobile 덮어쓰기 15 fps면 표본 16개로 다시 샘플링한다.

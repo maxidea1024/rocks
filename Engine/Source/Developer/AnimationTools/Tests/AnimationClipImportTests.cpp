@@ -451,6 +451,7 @@ TEST(AnimationClipImport_ReimportPreservesEdits) {
     ClipCurve authored(scene.env.allocator);
     REQUIRE(MakeCurve(scene.env.names, "Authored", authored));
     REQUIRE(clip->source.curves.TryPushBack(Move(authored)));
+    REQUIRE(AddFloatAttribute(scene.env.names, "root", "Glow", 1.0f, clip->source.attributes));
 
     // 명세 설정을 바꾸고 기준 클립을 없는 id로 둬도(보존 모드는 열지 않는다) 성공한다.
     SpecData next(scene.env.allocator);
@@ -484,6 +485,8 @@ TEST(AnimationClipImport_ReimportPreservesEdits) {
     REQUIRE(clip->source.curves.Size() == 2);
     CHECK(clip->source.curves[0].name == Intern(scene.env.names, "Blink") &&
           clip->source.curves[1].name == Intern(scene.env.names, "Authored"));
+    // 속성은 새 원본의 것만 남는다.
+    CHECK(clip->source.attributes.IsEmpty());
 
     // 짧은 원본(10프레임): 보존한 0.75초 이벤트가 길이 밖이다.
     SpecData shorter(scene.env.allocator);

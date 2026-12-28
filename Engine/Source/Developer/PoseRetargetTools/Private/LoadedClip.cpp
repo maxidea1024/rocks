@@ -25,6 +25,7 @@ Result<void> BuildPlayback(const AnimationClip& clip, const Skeleton& skeleton,
     input.source = &source;
     input.curves = clip.source.curves.View();
     input.transformCurves = clip.source.transformCurves.View();
+    input.attributes = clip.source.attributes.View();
     input.skeleton = &skeleton;
     input.targetRate = source.frameRate;
     ClipBuildReport report(out.playback.tracks.GetAllocator());
@@ -35,7 +36,8 @@ Result<void> BuildPlayback(const AnimationClip& clip, const Skeleton& skeleton,
     }
 
     if (!report.warnings.IsEmpty()) {
-        Log::Warning(LogClipRetarget, "{}: {} tracks have no bone in the skeleton and are left out",
+        Log::Warning(LogClipRetarget,
+                     "{}: {} tracks or attributes have no bone in the skeleton and are left out",
                      item.sourcePath.View(), report.warnings.Size());
     }
 

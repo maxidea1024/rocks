@@ -1,5 +1,6 @@
 #include "AnimationInternal.h"
 
+#include <Animation/ClipAttributes.h>
 #include <Animation/ClipEventSettingsRule.h>
 #include <Base/Compiler.h>
 #include <Core/Move.h>
@@ -207,6 +208,10 @@ Result<void> ValidateAnimationClip(const AnimationClip& clip, Allocator& scratch
 
     const double length =
         source.frameRate.AsSeconds(FrameTime(FrameNumber(static_cast<int32>(source.frameCount))));
+    if (auto valid = ValidateClipAttributes(source.attributes.View(), length, failure); !valid) {
+        return valid;
+    }
+
     if (auto valid = ValidateEvents(clip, length, failure); !valid) {
         return valid;
     }
@@ -324,6 +329,26 @@ const char* ClipIssueName(ClipIssue issue) noexcept {
         return "DuplicateTrackBone";
     case ClipIssue::UnknownBoneTrack:
         return "UnknownBoneTrack";
+    case ClipIssue::TooManyAttributes:
+        return "TooManyAttributes";
+    case ClipIssue::InvalidAttributeName:
+        return "InvalidAttributeName";
+    case ClipIssue::InvalidAttributeType:
+        return "InvalidAttributeType";
+    case ClipIssue::DuplicateAttribute:
+        return "DuplicateAttribute";
+    case ClipIssue::AttributeKeyCount:
+        return "AttributeKeyCount";
+    case ClipIssue::AttributeKeyTime:
+        return "AttributeKeyTime";
+    case ClipIssue::NonFiniteAttributeKey:
+        return "NonFiniteAttributeKey";
+    case ClipIssue::AttributeRotationNotNormalized:
+        return "AttributeRotationNotNormalized";
+    case ClipIssue::AttributeTextTooLong:
+        return "AttributeTextTooLong";
+    case ClipIssue::UnknownAttributeBone:
+        return "UnknownAttributeBone";
     }
 
     return "Unknown";

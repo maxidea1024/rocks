@@ -1,7 +1,9 @@
+#include "Attributes/AnimationAttributeSetAccess.h"
 #include "PoseMath.h"
 #include <Animation/ClipSource.h>
 #include <AnimationRuntime/ClipBinding.h>
 #include <AnimationRuntime/PoseSkeleton.h>
+#include <Core/Algorithms.h>
 #include <Core/Math/VectorUtility.h>
 
 namespace rocks {
@@ -104,6 +106,32 @@ bool NeedsSourcePose(BoneTranslationRetarget mode) noexcept {
            mode == BoneTranslationRetarget::OrientAndScale;
 }
 
+// 속성마다 메시 본을 찾아 열쇠의 순서로 둔다. 메시에 없는 본의 것은 뺀다.
+Result<void> BindAttributes(const PoseSkeleton& bones, Span<const ClipPlaybackAttribute> attributes,
+                            Array<ClipAttributeBinding>& out) noexcept {
+    if (auto reserved = out.TryReserve(attributes.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (uint32 index = 0; index < attributes.Size(); ++index) {
+        const int32 bone = bones.FindBone(attributes[index].bone);
+        if (bone >= 0) {
+            // 자리를 미리 잡았으므로 실패하지 않는다.
+            (void)out.TryPushBack({.attribute = index, .bone = static_cast<uint16>(bone)});
+        }
+    }
+
+    const auto keyOf = [&](const ClipAttributeBinding& entry) noexcept {
+        const ClipPlaybackAttribute& attribute = attributes[entry.attribute];
+        return AnimationAttributeKey{entry.bone, attribute.name, attribute.type};
+    };
+    algo::Sort(out.View(), [&](const ClipAttributeBinding& left,
+                               const ClipAttributeBinding& right) noexcept {
+        return animation_runtime_detail::AnimationAttributeKeyLess(keyOf(left), keyOf(right));
+    });
+    return Result<void>::Success();
+}
+
 } // namespace
 
 const char* ClipBindingWarningName(ClipBindingWarningKind kind) noexcept {
@@ -118,7 +146,7 @@ const char* ClipBindingWarningName(ClipBindingWarningKind kind) noexcept {
 }
 
 ClipBinding::ClipBinding(Allocator& allocator) noexcept
-    : tracks_(allocator), scaledTranslationRatios_(allocator) {
+    : tracks_(allocator), scaledTranslationRatios_(allocator), attributes_(allocator) {
 }
 
 Result<void> BuildClipBinding(const PoseSkeleton& bones, const Skeleton& skeleton,
@@ -225,6 +253,10 @@ Result<void> BuildClipBinding(const PoseSkeleton& bones, Span<const Transform> s
         if (scaled.retarget) {
             built.scaledTranslationRatios_[bone] = scaled.translationScale;
         }
+    }
+
+    if (auto bound = BindAttributes(bones, playback.attributes.View(), built.attributes_); !bound) {
+        return bound;
     }
 
     built.boneCount_ = bones.BoneCount();

@@ -158,6 +158,7 @@ Result<void> AnimationClipCookProcessor::Cook(CookContext& context) const noexce
         input.source = &source;
         input.curves = clip.source.curves.View();
         input.transformCurves = clip.source.transformCurves.View();
+        input.attributes = clip.source.attributes.View();
         input.skeleton = skeleton.Value();
         input.targetRate = clip.targetFrameRate.Resolve(profileName);
         input.interpolation = clip.interpolation;
@@ -167,7 +168,7 @@ Result<void> AnimationClipCookProcessor::Cook(CookContext& context) const noexce
         }
     }
 
-    // 3. 경고(원본 트랙 순, 그다음 변환 커브).
+    // 3. 경고(원본 트랙 순, 속성 순, 그다음 변환 커브).
     for (const ClipDiagnostic& warning : report.warnings) {
         if (auto warned = CookWarn(context, AssetDiagnosticCode::UnknownBoneTrack, warning.index);
             !warned) {

@@ -140,10 +140,30 @@ inline bool SameCurve(const ClipCurve& a, const ClipCurve& b) noexcept {
     return true;
 }
 
+// 속성의 열쇠, 시각, 값이 같은지 본다.
+inline bool SamePlaybackAttribute(const ClipPlaybackAttribute& a,
+                                  const ClipPlaybackAttribute& b) noexcept {
+    if (a.bone != b.bone || a.name != b.name || a.type != b.type || !SameKeys(a.times, b.times) ||
+        !SameKeys(a.numbers, b.numbers) || !SameKeys(a.integers, b.integers) ||
+        a.texts.Size() != b.texts.Size()) {
+        return false;
+    }
+
+    for (usize at = 0; at < a.texts.Size(); ++at) {
+        const StringView left = a.texts[at] ? a.texts[at]->View() : StringView();
+        const StringView right = b.texts[at] ? b.texts[at]->View() : StringView();
+        if (!(left == right)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 inline bool SamePlayback(const ClipPlayback& a, const ClipPlayback& b) noexcept {
     if (!(a.sampleRate == b.sampleRate) || a.sampleCount != b.sampleCount ||
         !SameKeys(a.trackToBone, b.trackToBone) || a.tracks.Size() != b.tracks.Size() ||
-        a.curves.Size() != b.curves.Size()) {
+        a.curves.Size() != b.curves.Size() || a.attributes.Size() != b.attributes.Size()) {
         return false;
     }
 
@@ -159,6 +179,12 @@ inline bool SamePlayback(const ClipPlayback& a, const ClipPlayback& b) noexcept 
         }
     }
 
+    for (usize at = 0; at < a.attributes.Size(); ++at) {
+        if (!SamePlaybackAttribute(a.attributes[at], b.attributes[at])) {
+            return false;
+        }
+    }
+
     return true;
 }
 
@@ -166,6 +192,16 @@ inline bool SamePlayback(const ClipPlayback& a, const ClipPlayback& b) noexcept 
 inline bool MakeCurve(NamePool& names, StringView name, ClipCurve& out) noexcept {
     out.name = Intern(names, name);
     return out.curve.TryAddKey(0.0f, 1.0f).IsOk() && out.curve.TryAddKey(1.0f, 2.0f).IsOk();
+}
+
+// 키 하나인 실수 속성을 만든다.
+inline bool AddFloatAttribute(NamePool& names, StringView bone, StringView name, float value,
+                              Array<ClipAttributeTrack>& out) noexcept {
+    ClipAttributeTrack track(out.GetAllocator());
+    track.bone = Intern(names, bone);
+    track.name = Intern(names, name);
+    return track.times.TryPushBack(0.0f).IsOk() && track.numbers.TryPushBack(value).IsOk() &&
+           out.TryPushBack(Move(track)).IsOk();
 }
 
 // 클립의 이벤트·동기 마커·설정을 채운다(길이 ≥ 1초 가정 — 정렬된 상태).
