@@ -60,7 +60,18 @@
     | 32 | 1/32 | 0.052 | 0.017 |
 
     조명 확인 방의 금속(간접광 끔, TAA)에서 많이 변하는 픽셀(상위 2%)의 변화 가운데 58–82%가 8프레임보다 긴 주기였다. 주기를 8로 되돌리면 개정 808이 고친 그물무늬가 다시 생기므로 blend를 낮춘다. 대가는 반사가 바뀔 때 따라가는 시간이 두 배가 되는 것이다(이웃 상자로 자르므로 상자 밖의 옛 값은 남지 않는다).
-  - **실제 화면의 확인(아직 하지 않음).** 조명 확인 방에서 blend 1/8과 1/16을 TAA, TSR, DLSS로 견준다. 금속은 프레임 간 변화를, 바닥은 개정 808의 값(64프레임 평균에 남은 픽셀 간 차이, 간접광 끔·Medium·TSR·1280x720)을 본다. 바닥의 값이 5.19보다 뚜렷이 커지거나 움직이는 카메라에서 반사가 끌리면 이 값을 다시 정한다. DLSS는 GTX 1060에서 돌지 않아 RTX 컴퓨터에서 본다.
+  - **실제 화면의 확인(2026-12-29).** 조명 확인 방, 간접광 끔, 1280x720, 카메라 고정, 같은 빌드에서 blend만 1/8과 1/16으로 바꿔 구웠다. 금속의 값은 많이 변하는 픽셀의 프레임 간 변화다.
+
+    | 자리 | TAA 1/8 | TAA 1/16 | 반사 끔(TAA) |
+    |---|---|---|---|
+    | 카트 손잡이 | 9.9 | 9.1 | 9.1 |
+    | 서랍 | 6.0 | 5.4 | 5.7 |
+    | 패드 | 5.5 | 4.9 | 3.8 |
+    | 난간 | 3.0 | 2.5 | 0.9 |
+    | 먼 난간 | 4.1 | 3.1 | 1.1 |
+
+    1/16은 8–24% 줄일 뿐이다. 앞의 예상(긴 주기 성분이 절반 넘게 준다)보다 작다. 손잡이와 서랍처럼 1픽셀보다 가는 밝은 선은 반사를 꺼도 같으므로 TAA의 jitter가 원인이고, 난간처럼 넓은 금속에 남은 것이 반사의 노이즈다. TSR에서는 차이가 없다(카트 13.6 대 13.8, TAA보다 심하다). 바닥의 점무늬와 움직이는 카메라의 반사 끌림은 커지지 않아 1/16을 둔다. DLSS는 RTX 컴퓨터에서 사용자가 안정적이라고 확인했다(1/8이던 빌드). 남은 일은 반사 전용 공간 노이즈 제거와 TAA·TSR의 가는 선이다.
+    - 안티에일리어싱과 간접광을 모두 끄면 High(광선 4개, 8걸음)가 Medium(1개, 16걸음)보다 더 흔들린다(표준편차 2.16 대 1.44, Ultra 1.51). High는 바닥의 먼 반사도 놓친다(평균 144, Ultra 159). 걸음 수 탓으로 보지만 걸음만 바꿔 재지는 않았다.
   - **CPU 참조**: RS10b `ComputeScreenSpaceReflectionReference`의 추적을 mobile 갈래(8 step·velocity 없음·off-specular·r ≤ Z 컷·saturate(2 − W r))로 넓힌다.
 - **contact shadow(RS10e).** Rocks Deferred는 clustered 하나라 UE의 "광원별 pass만" 규칙을 광원 표지로 옮긴다: UE가 clustered 묶음에서 빼는 광원(그림자 광원·directional·원본 길이 > 0·광원 함수 비호환 — 07절 표)만 contact shadow를 평가한다(그림자 없는 광원의 Hair·Eye 묵시 길이 포함). Forward+·반투명은 없다(UE). 세부(UE DeferredLightingCommon.ush:151–243, ScreenSpaceShadowRayCast.ush:9–100 고전 갈래, LightRendering.cpp:158–186·285–307·623–688·1492–1499, DeferredShadingCommon.ush:441–448·619, SceneData.ush:514–519):
   - **자료**: 광원 칸 `contactShadowCastingIntensity`·`contactShadowNonCastingIntensity`(기본 1·0 — `LightComponent`·`RenderLightDesc`에 더한다)와 기존 길이·WS. GPU 광원 데이터에 열째 float4(길이 — WS면 음수(UE 부호 표기), 시전 세기, 비시전 세기, 평가 대상 1·0)를 더한다(`ForwardLightFloat4Count` 10). 평가 대상 = directional ∨ 동적 그림자 ∨ 원본 길이 > 0 ∨ 광원 함수(atlas 밖)다(설정이 꺼져도 원본 길이로 정한다 — UE와 같다). 설정 `RendererGpuDesc::contactShadows`(기본 true — UE `r.ContactShadows` 1)가 꺼지면 길이 0·세기 1·0이다(Eye 묵시 길이는 남는다 — UE).
