@@ -105,7 +105,8 @@ public:
     // 거짓이면 부모 가중은 지금 것을 두었다: 되돌리면 다른 종류의 요소와 서로를 따르게 된다.
     bool ResetToInitial(RigElementKind kind) noexcept;
 
-    // 지금 자세와 부모 가중을 Initial로 삼는다. 만들기 이벤트의 끝에 쓴다.
+    // 지금 자세와 부모 가중을 Initial로 삼는다. 만들기 이벤트의 끝에는 쓰지 않는다: 거기서는
+    // ResetToInitial로 지금 자세를 Initial에 맞춘다(4.2절).
     void StoreAsInitial() noexcept;
 
     // --- 부모 ---

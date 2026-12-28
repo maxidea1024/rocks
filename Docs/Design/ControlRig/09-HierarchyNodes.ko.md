@@ -1,0 +1,302 @@
+# 9. 기본 노드: 규칙과 계층
+
+CTR4가 만드는 노드의 핀과 규칙이다. 이 장은 모두에 걸리는 규칙과 계층을 다루는 노드를, [10장](10-ValueNodes.ko.md)은 값을 다루는 노드를 정한다. UE 5.8 `RigVM/RigVMFunctions`와 `ControlRig/Units`의 낡지 않은 노드와 하나씩 견줬다. 만들지 않는 것은 9.12절과 10.10절에 까닭을 적는다.
+
+## 9.1 나누는 차례
+
+| 단계 | 내용 |
+|---|---|
+| CTR4a | 등록의 틀, 타입을 정하는 규칙(8.6절), 수와 벡터와 참·거짓의 계산, 비교, 상수, 만들기와 나누기(10.1–10.4절) |
+| CTR4b | 회전, 변환, 색, 도형(10.5절) |
+| CTR4c | 배열, 이름(10.6, 10.7절) |
+| CTR4d | 변환, 컨트롤, 부모, 커브(9.3–9.6절) |
+| CTR4e | 요소 찾기, 메타데이터와 태그, 만들기(9.7–9.9절) |
+| CTR4f | pose(9.10절) |
+| CTR4g | 시간, 곡선, 난수, 소음, 디버그 표시(10.8, 10.9, 9.11절) |
+
+단계마다 노드와 시험을 함께 넣는다. 앞 단계만으로도 rig를 만들 수 있다.
+
+## 9.2 모두에 걸리는 규칙
+
+- **자리.** 노드는 `ControlRig` 모듈의 `Private/Nodes/`에 묶음마다 파일 하나로 둔다. 모듈이 시작할 때 `RegisterBuiltInRigNodes(registry)`가 모두 등록한다. 하나라도 실패하면 모듈이 시작하지 않는다.
+- **키.** 계층 노드는 `Rig.GetTransform`처럼, 값 노드는 `Rig.Math.Add`, `Rig.Array.Insert`, `Rig.Name.Concat`처럼 적는다. 저장하는 이름이라 나중에 바꾸지 않는다.
+- **노드 하나, 타입 여럿.** 같은 일을 하는 노드는 타입마다 두지 않고 `Any` 핀 하나로 둔다. 애니메이션 그래프는 타입마다 노드가 있다(13.4절). 그쪽은 값 노드의 핀을 고정해 파라미터와 상수를 명령 없이 넘기려는 것이고, 여기는 타입을 연결이 정하는 규칙(8.6절)이 이미 있다. UE도 배열, `If`, 비교는 하나이고 수학은 화면에서 하나로 묶어 보인다.
+- **타입을 고르는 노드.** 입력이 타입을 정하지 못하는 노드는 속성 `Type`을 갖고 핀이 그 타입으로 고정된다(CTRD21). 컨트롤 값, 메타데이터, `Random`, `Constant` 등이다. 표에 `[Type]`으로 적는다. 핀에 값을 바로 적을 수 있고 성분 핀도 있다. 핀에서 끌어 만들면 그 핀의 타입을 갖는다. `Any`로 두면 핀에 적은 값만으로는 타입을 알 수 없어, 컨트롤에 1을 쓰는 노드 하나도 컴파일되지 않는다.
+- **성분.** `Any` 핀에는 성분 핀이 없다. `Lerp`의 결과에서 Z만 읽거나 `Add`에 (0, 0, h)를 넣을 때는 `Break Vector`와 `Make Vector`를 쓴다(10.4절).
+- **일부만 쓰는 노드.** 변환을 읽는 쪽은 성분 핀이 있으므로 `Get Translation` 같은 노드를 두지 않는다. 쓰는 쪽은 나머지 성분을 지켜야 하므로 따로 둔다.
+- **요소 핀**의 기본값은 빈 이름이고, 빈 이름은 없는 요소다(`MissingElement`). 원점을 뜻하지 않는다. 앞 노드가 요소를 찾지 못했을 때 무기가 조용히 원점으로 떨어지지 않게 하려는 것이다. 원점은 따로 고른다. 예외는 만들기 노드(9.9절)의 `Parent`뿐이다. 거기서는 빈 이름이 부모 없음이다.
+- **"모두"는 따로 고른다.** 요소의 목록을 받는 노드는 `All Items`(기본 참)가 거짓일 때만 `Items`를 본다. 빈 배열은 0개다. 빈 배열을 "모두"로 읽으면, 얼굴이 없는 캐릭터에서 얼굴의 목록이 비었을 때 온몸에 쓴다.
+- **실패.** 못 한 일은 `context.Fail`로 알리고 출력은 기본값으로 둔다. "없을 수 있는 것"을 묻는 노드(`Item Exists`, `Get Metadata`, `Find In Array`)는 알리지 않고 `Found`를 거짓으로 한다. 요소를 다루다 실패하면 그 요소의 키를 함께 알린다. 배열의 몇 번째가 틀렸는지 로그로 알 수 있다.
+- **하나가 틀린 배열.** 배열로 여럿을 다루는 노드는 틀린 항목만 건너뛰고 나머지를 한다. 읽는 노드는 그 자리에 기본값을 넣어 번호가 밀리지 않게 한다.
+- **유한하지 않은 값**을 요소에 쓰면 쓰지 않고 `NotFinite`다(CTRD9). `Weight`가 NaN일 때도 같다.
+- **가중.** `Weight`의 기본은 1이고 0에서 1로 자른다. 아주 작으면(1e-8 이하) 아무것도 하지 않고, 1이면 섞지 않고 그대로 쓴다. 그 사이는 앞의 값과 섞는다. 이동과 크기는 직선으로, 회전은 짧은 쪽의 slerp다(UE와 같다). 컨트롤의 각도 셋은 성분마다 직선이다. slerp로 섞으면 370°로 가는 도중에 10° 근처를 지나다 끝에서 튄다.
+- **여럿을 함께 쓰기.** 목록에 쓰는 노드(`Set Transforms`, `Set Pose`)는 모든 항목의 목표를 먼저 정한 뒤, 지금 계층에서 부모인 것부터 쓴다. 하나씩 읽고 쓰면 부모를 따라 이미 움직인 자식을 다시 섞어 두 번 움직인다. 예: 부모 0→10, 자식 10→20을 반만 쓰면 자식은 15여야 하는데 17.5가 된다.
+- **일의 셈.** 배열, 찾기, pose 노드는 다룬 만큼을 `context.Spend`로 명령에 더한다(7.6절). 그러지 않으면 긴 배열을 반복 안에서 고치는 rig가 명령의 한도에 걸리지 않고 편집기를 멈춘다.
+- **핀의 기본값**은 표에 적은 것이다. 적지 않은 것은 그 타입의 기본값이다. 나중에 바꾸면 노드의 버전을 올린다.
+
+### 새로 드는 접점
+
+```cpp
+struct RigExecuteInput {
+    double deltaSeconds = 0.0;
+    // World의 시간(초)이다. 멈추면 함께 멈춘다. 되풀이해 만든 결과가 같도록 벽시계를 쓰지 않는다.
+    double worldSeconds = 0.0;
+    // rig의 원점이 World의 어디인지다. 대개 컴포넌트의 변환이다.
+    Transform3d rigToWorld;
+    uint64 maxInstructions = 1000000;
+    // 디버그 노드가 그리는 곳이다. nullptr이면 디버그 노드는 아무 일도 하지 않는다.
+    RigDebugOutput* debug = nullptr;
+};
+```
+
+`RigNodeContext`에는 다음을 더한다.
+
+| 함수 | 하는 일 |
+|---|---|
+| `WorldSeconds()`, `RigToWorld()`, `Debug()` | 위의 입력 |
+| `Iteration()` | 반복 안의 차례 번호(7.5절). 밖이면 0 |
+| `Spend(count)` | 명령의 수를 더한다. 한도를 넘으면 거짓이고, 노드가 끝나면 이벤트가 멈춘다 |
+| `Scratch<T>(count)` | 인스턴스가 빌려주는 임시 배열. 노드의 함수가 끝나거나 다시 부를 때까지 쓴다. 커질 때만 할당하고, 실패하면 `OutOfMemory`를 알리고 비어 있다 |
+| `ElementText(element)` | 요소 이름의 글자. 계층의 구조가 바뀐 뒤 처음 부를 때 한 번 만든다. 이름 풀의 잠금을 요소마다 지나지 않는다 |
+| `Names()`, `MakeName(text)` | 이름의 글자를 읽고 새 이름을 만든다(10.7절) |
+| `Fail(error, element)` | 요소의 키를 함께 적는다(4.6절) |
+
+이름 풀은 `RigProgramRunner::Create`가 받는다. `RigNodeType`에는 다음을 더한다: 찾는 말 `keywords`(UE의 이름을 넣는다. 예: `Pivot`에 "Null", `Lerp`에 "Interpolate"), 상태의 종류 `stateUse`(4.4절), 시간이나 World에 따라 결과가 달라지는지 `changesOverTime`(6.2절), 디버그 노드인지 `isDebug`. `RigNodePin`에는 `Any` 핀의 기본값이 성분마다 1인지를 더한다. `Multiply`의 `B`가 0이면 새로 놓은 노드가 늘 0을 낸다.
+
+노드가 핀에 쓰는 열거형은 `ROCKS_ENUM`이어야 한다. `RigSpace`가 지금은 아니므로 바꾼다. 새로 드는 것은 `RigElementFilter`, `RigTextMatch`(9.7절), `RigParentTarget`(9.5절), `RigAxis`, `RigClampShape`(10.5절), `RigEaseType`(10.8절)이다.
+
+## 9.3 변환
+
+`Space`의 기본은 `Global`, `Initial`은 거짓, `Move Children`은 참이다.
+
+| 노드 | 핀 | 규칙 |
+|---|---|---|
+| `Get Transform` | `Item`, `Space`, `Initial` → `Transform` | |
+| `Set Transform` | `Item`, `Space`, `Initial`, `Value`, `Weight`, `Move Children` | 아래 |
+| `Set Translation`, `Set Rotation`, `Set Scale` | 위와 같고 `Value`가 성분 하나 | 나머지 성분은 같은 `Space`와 `Initial`로 읽은 값이다 |
+| `Get Transforms` | `Items[]`, `Space`, `Initial` → `Transforms[]` | |
+| `Set Transforms` | `Items[]`, `Space`, `Initial`, `Values[]`, `Weight`, `Move Children` | 수가 다르면 `InvalidValue`이고 아무것도 쓰지 않는다. 같은 요소가 두 번 있으면 뒤의 것 |
+| `Get Relative Transform` | `Child`, `Child Initial`, `Parent`, `Parent Initial` → `Transform` | `Parent`의 global에서 본 `Child`다. 실제 부모가 아니어도 된다 |
+| `Set Relative Transform`, `… Translation`, `… Rotation` | `Child`, `Parent`, `Parent Initial`, `Value`, `Weight`, `Move Children` | 부모가 바뀌지는 않는다 |
+| `Offset Transform` | `Item`, `Offset`, `Weight`, `Move Children` | `Offset`을 먼저, 지금 global을 나중에 한 변환을 쓴다(UE와 같다) |
+| `Project To New Parent` | `Child`, `Child Initial`, `Old Parent`, `Old Parent Initial`, `New Parent`, `New Parent Initial` → `Transform` | 옛 부모에 대한 자리를 새 부모에 옮긴 global이다 |
+| `To World Space`, `To Rig Space` | 속성 `Type`: `Position`, `Vector`, `Rotation`, `Transform`. `Value` → `Result` | `rigToWorld`로 바꾼다. 총의 조준점이나 문손잡이는 World의 자리로 온다 |
+
+**`Initial`에 쓰기.**
+
+- 컨트롤의 `Initial`에 쓰면 값이 아니라 **오프셋**이 바뀐다. 컨트롤을 손목에 놓는 일이 이것이다(UE와 같다). 만들기 이벤트면 먼저 값을 처음 값으로 돌린다: 이동과 회전 0, 크기 1을 제한으로 자른 것이다.
+- **컨트롤의 `Initial`에서 local은 `값 × 오프셋`이다.** 읽기, 쓰기, 섞기, 나머지 성분이 모두 이것을 쓴다. 쓸 때는 읽으면 그 값이 나오는 오프셋(`값⁻¹ × 목표`)을 구한다. UE는 읽으면 값을, 쓰면 오프셋을 가리켜서, 만들기에서 회전만 바꾸면 컨트롤이 부모의 원점으로 튄다. 값만 읽으려면 `Get Control Value`를 쓴다.
+- 만들기 이벤트에서 `Initial`에 쓰면 `Current`에도 쓴다. 만들기가 끝나면 `Current`가 `Initial`로 돌아가므로, 뒤의 노드가 같은 이벤트 안에서 새 자리를 읽게 하려는 것이다. 만들기에서 `Current`에만 쓴 본의 자리는 남지 않는다. 도움말에 적는다.
+- 정방향에서 `Initial`에 쓰는 것도 막지 않는다. 다음 만들기까지 남는다.
+- UE는 컨트롤의 `Initial`에서 `Weight`를 무시한다. 여기서는 다른 요소와 같이 섞는다.
+
+UE의 `Propagate Transform`은 두지 않는다. 낡은 global을 다시 계산하라는 노드인데 Rocks는 읽을 때 저절로 계산한다. UE에서도 5.0부터 낡은 노드다.
+
+## 9.4 컨트롤
+
+| 노드 | 핀 | 규칙 |
+|---|---|---|
+| `Get Control Value` | `[Type]`. `Control`, `Initial` → `Value`. `Rotator`면 `Rotation Order`도 | |
+| `Set Control Value` | `[Type]`. `Control`, `Value`, `Weight`, `Initial`, `Move Children` | 제한으로 자른다. `Bool`과 `Int`는 가중이 0.5 이상이면 쓴다. 만들기에서는 `Initial`과 `Current`에 함께 쓴다 |
+| `Get Control Limits` | `[Type]`. `Control` → `Minimum`, `Maximum` | 켜지 않은 쪽은 그 타입의 가장 작은 값과 큰 값이다. `Transform`이면 `Translation`, `Rotation`(`Rotator`), `Scale`마다 둘씩이다. 사원수로는 180°를 넘는 제한을 담지 못한다 |
+| `Get Control Offset` | `Control`, `Space`, `Initial`(기본 참) → `Offset` | |
+| `Set Control Offset` | `Control`, `Offset`, `Space`, `Move Children` | `Initial`과 `Current`에 함께 쓴다(UE와 같다) |
+| `Get Control Shape` | `Control` → `Visible`, `Color`, `Shape`, `Shape Transform` | |
+| `Set Control Shape` | 위와 같은 입력(`Visible`의 기본은 참) | 네 가지를 모두 쓴다 |
+| `Set Control Color` | `Control`, `Color` | |
+| `Set Control Visibility` | `Control`, `Visible`(기본 참) | 여럿은 `Get Items`와 `For Each`로 한다 |
+
+- `Type`은 `Bool`, `Int`, `Float`, `Vec2`, `Vec3`, `Rotator`, `Transform`이고 기본은 `Float`다. 컨트롤의 종류와 맞아야 한다: `Float`는 `Float`와 `ScaleFloat`, `Vec3`는 `Position`과 `Scale`, `Rotator`는 `Rotator`와 `Transform`이다. 다르면 `WrongElementKind`다. 저절로 바꾸지 않는다. UE는 경고 없이 뜻 없는 값을 읽는다.
+- **`Rotator`로 읽으면** 기억한 각도다. `Transform` 컨트롤의 370°도 그대로 읽는다. `Rotator`로 `Transform` 컨트롤에 쓰면 각도만 바뀐다.
+- **`Transform`으로 읽고 쓰면** 어느 종류에나 된다. 값을 local 변환으로 읽고(9.3절의 오프셋을 섞지 않는다), 쓸 때는 종류에 없는 성분을 버린다. 각도는 앞 각도에 가까운 것을 고른다.
+- 열거형을 붙인 `Int` 컨트롤은 `Int`로 읽는다. 에셋의 열거형과 핀의 열거형이 같은지를 컴파일할 때 알 수 없다.
+- 채널도 컨트롤 요소이므로 같은 노드로 읽고 쓴다. UE는 (컨트롤, 채널 이름)으로 찾는 노드를 타입마다 따로 둔다. `Get Children`(9.7절)으로 채널을 찾을 수 있다.
+- 대리 컨트롤이 움직일 컨트롤의 목록을 읽고 바꾸는 노드는 편집기가 쓰는 자료라 CTR11로 미룬다.
+
+## 9.5 부모
+
+| 노드 | 핀 | 규칙 |
+|---|---|---|
+| `Switch Parent` | 속성 `Target`: `Parent`(기본), `Default`, `Origin`. `Child`, `Parent`(`Target`이 `Parent`일 때), `Keep Global`(기본 참) | 하나만 따른다. 목록에 없던 부모는 더한다. 만들기 이벤트면 `Initial`도 바꾼다 |
+| `Get Parent Weights` | `Child`, `Initial` → `Parents[]`, `Weights[]`(`Vec3`) | 이동, 회전, 크기의 차례다. 가중이 0인 부모도 낸다 |
+| `Set Parent Weights` | 속성 `Per Component`(기본 거짓). `Child`, `Parents[]`, `Weights[]`(`Float`, 켜면 `Vec3`), `Keep Global`(기본 거짓) | `Parents`와 번호로 짝짓는다. 적히지 않은 부모의 가중은 0이다. 목록에 없던 부모는 더한다 |
+
+- 피벗과 컨트롤만 받는다. 순환은 `ParentCycle`이고 앞 부모가 남는다.
+- **`Default`는 `Initial`에서 따르던 부모**(가중까지)다. 목록의 첫째가 아니다. 부모가 없던 칼을 손에 붙이면 손이 목록의 첫째가 되어, 첫째로 돌리면 원점으로 돌아가지 못한다.
+- `Set Parent Weights`에서 `Keep Global`이 거짓인 까닭: 참이면 가중을 바꿔도 컨트롤이 제자리에 남아, 두 공간을 섞는 슬라이더가 아무 일도 하지 않는 것처럼 보인다. UE의 노드에는 이 핀이 없고 자리를 지키지 않는다.
+- 이미 그 부모만 따르고 있으면 `Switch Parent`는 아무 일도 하지 않는다. 매 프레임 불러도 된다.
+- 가중을 담는 타입을 따로 두지 않는다. UE의 구조체는 그 노드들 말고 쓰는 곳이 없다.
+
+## 9.6 커브
+
+| 노드 | 핀 | 규칙 |
+|---|---|---|
+| `Get Curve Value` | `Curve` → `Value`, `Has Value` | 값이 없으면 0과 거짓이다 |
+| `Set Curve Value` | `Curve`, `Value` | |
+| `Unset Curve Value` | `Curve` | 값을 지워 pose로 나가지 않게 한다 |
+
+커브의 핀은 `Element`이고 기본 종류가 `Curve`다. 편집기는 기본 종류로 목록을 거른다. UE는 이름만 받는다. `Element`면 `Get Items`의 결과를 `For Each`로 바로 돌 수 있고, 찾은 번호가 핀에 남고, 없는 커브를 컴파일할 때 경고한다. 다른 종류의 요소면 `WrongElementKind`다. 요소가 있는지는 `Item Exists`로 안다.
+
+## 9.7 요소 찾기
+
+| 노드 | 핀 | 결과와 차례 |
+|---|---|---|
+| `Item Exists` | `Item` → `Exists` | |
+| `Get Items` | `Name Contains`, `Kind` → `Items[]` | 이름에 글이 든 요소. 비면 모두다. `*`와 `?`가 있으면 이름 전체를 견준다. 번호의 차례이고 부모가 앞선다는 약속은 없다 |
+| `Get Children` | `Parent`, `Include Parent`(거짓), `Recursive`(거짓), `Kind` → `Items[]` | 가까운 것부터(너비 먼저). `Kind`에 맞지 않는 요소는 넣지 않지만 그 아래는 계속 찾는다 |
+| `Get Parents` | `Child`, `Include Child`(거짓), `Reverse`(거짓) → `Items[]` | 뿌리부터. `Reverse`면 가까운 것부터 |
+| `Get Parent` | `Child` → `Parent`, `Found` | 부모가 없으면 빈 이름과 거짓이고 알리지 않는다 |
+| `Get Siblings` | `Item`, `Include Item`(거짓) → `Items[]` | 부모의 자식 차례. 부모가 없으면 부모 없는 요소들. 커브는 빼고, 커브에 물으면 비어 있다 |
+| `Get Chain` | `Start`, `End`, `Include Start`(참), `Include End`(참), `Reverse`(거짓) → `Items[]` | `Start`에서 `End`까지. `End`에서 부모를 따라 `Start`를 찾는다. 닿지 못하면 비고 `InvalidValue`다. 둘이 같으면 하나다 |
+| `Find Closest Item` | `Items[]`, `Point` → `Item`, `Index`, `Distance`, `Found` | global로 잰다. 같으면 앞의 것. 목록이 비면 `Found`가 거짓이다 |
+| `Get Parent Indices` | `Items[]` → `Indices[]` | 배열 안에서 가장 가까운 조상의 자리. 없으면 −1 |
+| `Make Item`, `Break Item` | `Kind`(`RigElementKind`, 기본 `Bone`), `Name` ↔ `Item` | |
+| `Replace Items` | `Items[]`, `Old`, `New`, `Match`(기본 `Anywhere`), `Remove Missing`(거짓) → `Items[]` | 이름을 바꾼 요소의 목록. 왼쪽 rig를 오른쪽에 쓴다 |
+
+- 부모가 여럿인 요소의 부모는 지금 따르는 첫 부모(`FirstParent`)다. UE는 목록의 첫 부모이고 따르는 부모는 옵션이다. 칼을 손에 옮긴 뒤 부모를 물으면 손이 나오는 쪽을 골랐다.
+- 자식에는 가중이 있는 부모를 따르는 요소가 모두 든다. 두 부모를 반씩 따르는 요소도 **한 번만** 나온다. 처음 닿은 자리다.
+- `Kind`는 `RigElementFilter`(`All`, `Bone`, `Pivot`, `Control`, `Curve`)이고 기본은 `All`이다. UE처럼 종류 여럿을 한꺼번에 고르지는 않는다. 배열을 합치면 된다.
+- `Get Children`에서 종류가 다른 요소의 아래도 찾는 것은 UE의 기본과 다르다. UE의 기본은 거기서 멈추므로, 본 사이에 피벗이 하나 있으면 손가락이 통째로 빠진다.
+- **`Match`**는 `RigTextMatch`(`Anywhere`, `Start`, `End`)다. `_l`을 `_r`로 바꿀 때 `Anywhere`면 `upper_leg_l`이 `upper_reg_r`이 된다. `End`를 쓴다. 글은 모두 영문자의 대소문자를 구별하지 않는다. 이름도 그렇다.
+- `Remove Missing`이 거짓이면 rig에 없는 요소도 바꾼 이름으로 남는다. 왼쪽 배열과 오른쪽 배열의 번호가 맞는다. 두 항목이 같은 이름이 되어도 둘 다 남긴다.
+- 나온 요소에는 찾은 번호가 적혀 있다. 그 배열을 도는 노드는 이름을 다시 찾지 않는다.
+- **비용.** 찾는 노드는 요소의 수만큼 훑는다. UE는 결과를 계층에 기억한다. Rocks는 만들기 이벤트에서 한 번 찾아 변수에 담는 것을 권하고 기억하지 않는다. 구조는 그 뒤로 바뀌지 않는다. 노드의 도움말에 적는다.
+- 손가락마다의 사슬처럼 배열이 여럿이면, 만들기에서 `Set Metadata Array`로 손가락의 뿌리에 담는다. 배열의 배열은 없다.
+
+## 9.8 메타데이터와 태그
+
+| 노드 | 핀 | 규칙 |
+|---|---|---|
+| `Get Metadata` | `[Type]`. `Item`, `Name`, `Default` → `Value`, `Found` | 이름이 없으면 `Default`이고 알리지 않는다 |
+| `Set Metadata` | `[Type]`. `Item`, `Name`, `Value` | 담긴 것의 타입이 다르면 타입을 바꾼다 |
+| `Get Metadata Array`, `Set Metadata Array` | 위와 같고 값이 배열 | |
+| `Remove Metadata` | `Item`, `Name` → `Removed` | |
+| `Remove All Metadata` | `Item` → `Removed` | 태그는 남는다. UE는 태그도 지운다 |
+| `Has Metadata` | `Item`, `Name` → `Found` | 타입은 보지 않는다. UE는 타입을 받는다 |
+| `Get Items With Metadata` | `Name`, `Kind` → `Items[]` | |
+| `Add Tags`, `Remove Tags` | `Item`, `Tags[]` | |
+| `Has Tags` | `Item`, `Tags[]` → `Found` | 모두 있으면 참이다. 빈 배열이면 참이다 |
+| `Get Tags` | `Item` → `Tags[]` | 단 차례 |
+| `Get Items With Tags` | `Tags[]`, `Kind` → `Items[]` | 모두 가진 요소 |
+| `Filter Items By Tags` | `Items[]`, `Tags[]`, `Keep`(기본 참) → `Items[]` | `Keep`이 참이면 모두 가진 것만, 거짓이면 하나도 없는 것만 남긴다 |
+
+- `Type`은 `PoseItem`과 `Enum`을 뺀 모든 타입이다. 열거형은 `Enum To Int`(10.2절)로 담는다.
+- **읽는 타입이 담긴 타입과 다르면** 3.1절의 저절로 바꾸기가 되는 것은 바꾼다. 예: `Int`로 담은 차례를 `Float`로 읽는다. 바꿀 수 없으면 `Default`이고 `InvalidValue`를 알린다. 조용히 기본값을 주면 까닭을 찾기 어렵다.
+- 단일 값과 배열을 한 노드가 함께 받지 않으므로 두 벌이다. 이름 공간은 CTR10에서 더한다. 배열의 메타데이터를 쓸 때의 할당은 처음과 커질 때뿐이다.
+- `RigHierarchy`에 태그를 차례로 읽는 함수를 더한다. 지금은 새 태그를 앞에 끼우므로 뒤에 붙이게 바꾼다.
+
+## 9.9 만들기
+
+만들기 이벤트에서만 된다. 다른 이벤트면 `NotAllowed`다.
+
+| 노드 | 핀 |
+|---|---|
+| `Add Bone`, `Add Pivot` | `Parent`, `Name`, `Transform`, `Space` → `Item` |
+| `Add Control` | `Parent`, `Name`, `Offset`, `Offset Space`, `Value`, 켠 제한마다 `Minimum`과 `Maximum`, `Shape`, `Color`, `Shape Transform`, `Visible` → `Item` |
+| `Add Curve` | `Name` → `Item` |
+| `Add Parent` | `Child`, `Parent`, `Weight`(기본 0) |
+| `Set Parent` | `Child`, `Parent`, `Keep Global`(기본 참) |
+| `Remove Parent` | `Child`, `Parent`, `Keep Global`(기본 참) |
+| `Remove Item` | `Item` → `Removed` |
+| `Remove All Items` | |
+| `Import Bones` | `Include Curves`(기본 참) → `Items[]` |
+
+- `Parent`가 빈 이름이면 부모가 없는 요소다. 이름을 적었는데 없으면 `MissingElement`이고 만들지 않는다.
+- **`Add Control`의 속성**은 종류, 쓰임, 기준 축, 회전 차례, 최소와 최대를 켤지다. 종류에 따라 `Value`와 제한의 핀이 달라진다(`describePins`). 그 핀의 키에는 종류를 넣는다(`ValuePosition`, 화면에는 `Value`). `Position`에 적은 (0, 0, 0)이 종류를 `Scale`로 바꾼 뒤 크기 0으로 읽히지 않는다. UE는 종류마다 노드가 하나씩, 채널은 또 따로 있어 열 몇 개다.
+- 종류가 `Transform`이면 값과 제한은 이동, `Rotator`, 크기로 나뉜 핀이다.
+- 제한은 노드에서 성분 모두를 함께 켠다. 성분마다 다르게 켜는 것, 표시 이름, 열거형, 대리가 움직일 컨트롤은 에셋에 적는 컨트롤로 한다. 편집기가 쓰는 자료이기 때문이다.
+- **이름이 겹치면** 뒤에 번호를 붙인 이름을 쓰고 `Item`이 그 이름을 준다. 첫 번호는 2이고, 이름에 이미 번호가 있으면 그 번호를 올린다(`hand` 다음은 `hand_2`, `hand_3`). UE와 같아서 옮겨 온 rig의 이름이 그대로다. 반복 안에서 같은 이름으로 여럿을 만드는 rig가 흔하므로 알리지 않는다. 만드는 수가 때에 따라 달라지면 번호가 다른 요소로 옮겨 가므로, 게임이나 애니메이션이 이름으로 찾는 컨트롤은 이름을 겹치지 않게 한다. 도움말에 적는다.
+- `Value`는 `Initial`과 `Current`에 함께 넣는다. 만들기가 끝날 때 컨트롤의 앞 값을 되돌리는 규칙(4.2절)은 그대로다.
+- 커브의 값은 `Initial`이 없고 만들기가 끝날 때 지워진다. 그래서 `Add Curve`는 값을 받지 않는다. 정방향에서 쓴다.
+- **`Import Bones`**는 메시의 본(소켓과 가상 본 포함) 가운데 rig에 없는 것을 메시의 기준 자세로 더한다. 메시를 아는 것은 인스턴스이므로 `RigExecuteInput`이 본의 목록을 준다. CTR5에서 만든다.
+- 지운 뒤에 그 요소를 가리키던 값은 `MissingElement`가 된다.
+- UE의 `Reset Hierarchy`는 두지 않는다. 만들기는 늘 에셋의 계층에서 시작한다.
+
+## 9.10 pose
+
+**`Pose`는 타입이 아니라 `PoseItem`의 배열이다**(CTRD18). `RigValueType`에 `PoseItem`(12번) 하나를 더한다.
+
+```cpp
+// 요소 하나의 자세를 담은 것이다.
+struct RigPoseItem {
+    RigElementRef element;
+    Transform3d local;
+    Transform3d global;
+    // 컨트롤이 기억한 각도다. 370°가 10°로 돌아오지 않게 한다. 다른 요소면 쓰지 않는다.
+    Rotator<double> angles;
+    double curveValue = 0.0;
+    bool hasCurveValue = false;
+};
+```
+
+배열이므로 변수에 담고, `For Each`로 돌고, 길이를 재고, 합치는 것이 모두 이미 있는 노드로 된다. UE는 `FRigPose`라는 구조체를 두고 도는 노드, 비었는지 보는 노드, 요소를 얻는 노드를 따로 만든다. 화면에는 `Pose Item[]`으로 보인다.
+
+이 타입은 상수로 적을 수 없다. 수의 개수(7.1절)가 0이고, 잇지 않은 핀과 변수의 처음 값은 빈 요소와 항등 변환이다. 에셋의 메타데이터로도 적을 수 없다. 성분 핀도 없다. 값 하나가 약 250바이트라 요소 1,000개의 pose는 복사 한 번에 250KB다. 도움말에 적는다.
+
+| 노드 | 핀 | 규칙 |
+|---|---|---|
+| `Get Pose` | `All Items`, `Items[]`, `Kind`, `Initial` → `Pose` | 따르는 모든 부모가 자식보다 앞선다 |
+| `Set Pose` | `Pose`, `All Items`, `Items[]`, `Kind`, `Space`(기본 `Global`), `Weight`, `Move Children` | `All Items`면 `Pose`의 모두 |
+| `Make Pose Item` | `Item`, `Local`, `Global`, `Angles`, `Curve Value`, `Has Curve Value` → `Pose Item` | |
+| `Break Pose Item` | `Pose Item` → 위의 여섯 | |
+| `Find Pose Item` | `Pose`, `Item` → `Pose Item`, `Index`, `Found` | |
+| `Blend Poses` | `A`, `B`, `Weight`(기본 0.5) → `Pose` | `A`에 있는 요소만. `B`에 없으면 `A`의 것 |
+
+- **`Blend Poses`**는 local과 global을 저마다 섞는다. 어느 쪽을 쓸지는 `Set Pose`의 `Space`가 고른다. 커브는 둘 다 값이 없으면 없고, 한쪽만 있으면 없는 쪽을 0으로 본다.
+- **`Set Pose`의 커브**: 값이 있으면 `Weight`로 섞어 쓴다. 값이 없으면 `Weight`가 1일 때만 지운다.
+- **부모.** local은 담을 때의 부모 기준이다. 그 사이에 부모를 바꿨으면 global로 써야 제자리다. UE는 담을 때의 부모로 되돌리는데, 가중을 준 부모 여럿을 담지 못한다. 도움말에 적는다.
+- 요소를 짝지을 때는 번호로 찾는 임시 표를 써서 원소의 수에 비례한다.
+- UE의 `Pose Get Delta`(두 pose가 다른지)는 쓰는 rig를 옮길 때(CTR13) 넣는다. `Pose Get Transform Array`는 `Get Transforms`로 된다. `Pose Asset` 노드(자세 에셋의 이름과 값으로 섞기)는 자세 에셋이 Rocks에 있을 때 CTR9에서 다룬다.
+
+## 9.11 디버그 표시
+
+```cpp
+// 디버그 노드가 그리는 곳이다. 자리는 rig의 원점 기준이다. 받는 쪽이 World로 옮긴다.
+//
+// 인스턴스마다 하나이고, 그 인스턴스를 도는 스레드만 부른다. 받는 쪽은 모아 두었다가 게임
+// 스레드에서 그린다.
+class RigDebugOutput {
+public:
+    // 이어진 점 둘씩 선 하나다.
+    virtual void DrawLines(Span<const Vec3d> points, const LinearColor& color,
+                           double thickness) noexcept = 0;
+    virtual void DrawPoints(Span<const Vec3d> points, const LinearColor& color,
+                            double size) noexcept = 0;
+    // 화면이나 로그에 보일 글이다. 같은 node와 iteration의 앞 글을 바꾼다. 반복 안의 글이 마지막
+    // 차례만 남지 않는다.
+    virtual void Print(uint32 node, uint32 iteration, StringView text) noexcept = 0;
+};
+```
+
+모두 `Enabled`(참), `Color`(빨강), `Thickness`(0 — 화면에서 한 픽셀), `Space`를 갖는다. 길이는 cm다.
+
+| 노드 | 핀 |
+|---|---|
+| `Draw Point`, `Draw Points` | `Position` 또는 `Positions[]`, `Size`(10) |
+| `Draw Line`, `Draw Line Strip` | `Start`와 `End` 또는 `Positions[]` |
+| `Draw Axes` | `Transform`, `Scale`(10). 색은 X 빨강, Y 초록, Z 파랑이고 `Color`는 없다 |
+| `Draw Box`, `Draw Rectangle` | `Transform`, `Extent`(10) |
+| `Draw Sphere`, `Draw Arc` | `Transform`, `Radius`(10), `Segments`(16, 3에서 64), 호는 처음과 끝의 각도(도, 0과 360) |
+| `Draw Hierarchy` | `All Items`, `Items[]`, `Scale`(10), `Initial` |
+| `Print` | `Label`(`Name`), `Value`(`Any`), `Enabled` |
+
+- `Space`는 `Element`다. 이것만 빈 이름이 rig의 원점이다. 그 요소의 global에서 그린다. 이름을 적었는데 없으면 그리지 않는다.
+- 선의 점은 노드의 스택에 64개씩 모아 보내므로 할당하지 않는다.
+- pose는 `For Each`와 `Draw Axes`로 그린다.
+- **배포하는 빌드의 비용.** 등록은 모든 빌드에서 한다. 빌드에 따라 등록되는 노드가 다르면 쿠킹한 프로그램을 로드하지 못한다. 대신 배포용 쿠킹은 `isDebug`인 노드의 명령을 내지 않는다. 그 노드만 쓰던 값 노드도 함께 빠진다. 이 선택은 쿠킹의 설정 키에 든다. 배포 빌드에서 디버그 노드가 남은 프로그램을 돌려도 `debug`가 없어 아무 일도 하지 않는다.
+
+## 9.12 만들지 않는 것
+
+| UE | 까닭 |
+|---|---|
+| `Collection` 타입과 그 노드 | UE도 배열로 옮겨 가는 중이다. 배열로 다 된다 |
+| 여러 컨트롤의 값을 한꺼번에(`SetMultiControl*`) | `For Each`와 `Set Control Value`로 된다. UE는 반복의 비용을 피하려고 두었다 |
+| 앞뒤 이벤트(`Post Construction`, `Pre/Post Forwards Solve`) | 조립 rig에서 모듈 사이의 차례를 정하는 것이다(CTR10). rig 하나에서는 `Sequence`로 된다 |
+| `Setup Shape Library`, `Shape Exists` | 모양의 라이브러리는 편집기의 것이다(CTR11) |
+| `Get User Data`, `Component` 노드 | 게임의 자료는 변수로 넣는다. 요소에 붙는 부품(`FRigBaseComponent`)이 Rocks에 없다 |
+| `Send Event`(자동 키 요청), `Is Interacting` | 편집기와 시퀀스의 것이다(CTR11, CTR12) |
+| `Get/Set Module Metadata`, `Item`을 모듈에서 찾기 | CTR10 |
+| `Add Socket` | CTR10의 소켓 |
+| `Set Channel Hosts`, `Add Available Spaces` | 채널이 부모를 여럿 갖는 것과 편집기의 부모 메뉴다(CTR11) |
+| `Get Control Preferred Euler Angles`, `Item Type Equals` | `Rotator`로 읽는 `Get Control Value`, `Break Item`과 `Equal` |
+| `Profiling Bracket`, `Visual Log`, `Visual Debug` | 재는 것은 엔진의 trace가 노드마다 한다. 보이는 것은 9.11절로 된다 |
