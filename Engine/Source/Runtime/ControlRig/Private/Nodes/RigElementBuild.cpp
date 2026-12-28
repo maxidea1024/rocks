@@ -71,7 +71,7 @@ Name FindFreeName(RigExecutionContext& context, const RigElementKey& wanted) noe
     RigNameText name;
     name.Append(text.Value().BaseView());
     name.Append(suffix.View());
-    return context.MakeName(name.View());
+    return context.MakeName(name.View(), wanted);
 }
 
 void ReportBuild(RigNodeContext& context, const RigElementKey& element, ErrorCode error) noexcept {

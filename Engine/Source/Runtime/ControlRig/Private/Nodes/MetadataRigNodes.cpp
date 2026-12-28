@@ -128,38 +128,39 @@ void EvaluateGetArray(RigNodeContext& context, const void*, Inputs inputs,
     outputs[1].Get<bool>() = isFound;
 }
 
-// 쓸 자리를 얻는다. 거짓이면 까닭을 알렸다.
-bool EnsureSlot(RigExecutionContext& context, Inputs inputs, RigValueSlot& slot) noexcept {
-    const uint32 element = context.FindElement(inputs[0]);
-    if (element == NoElement) {
-        return false;
-    }
-
-    auto ensured = context.Hierarchy().EnsureMetadata(element, inputs[1].Get<Name>(),
-                                                      inputs[2].Type(), inputs[2].IsArray());
-    if (!ensured) {
-        context.Fail(ensured.Error() == ErrorCode::OutOfMemory ? RigNodeError::OutOfMemory
-                                                               : RigNodeError::InvalidValue,
-                     context.Hierarchy().Key(element));
-        return false;
-    }
-
-    slot = ensured.Value();
-    return true;
+void ReportMetadata(RigNodeContext& context, uint32 element, ErrorCode error) noexcept {
+    context.Fail(error == ErrorCode::OutOfMemory ? RigNodeError::OutOfMemory
+                                                 : RigNodeError::InvalidValue,
+                 context.Hierarchy().Key(element));
 }
 
+// Item, Name, Value의 순서다.
 void ExecuteSet(RigExecutionContext& context, const void*, Inputs inputs, Outputs) noexcept {
-    RigValueSlot slot;
-    if (EnsureSlot(context, inputs, slot)) {
-        MoveItems(slot.Type(), slot.Data(), inputs[2].Data(), 1);
+    const uint32 element = context.FindElement(inputs[0]);
+    if (element == NoElement) {
+        return;
+    }
+
+    const auto slot =
+        context.Hierarchy().EnsureMetadata(element, inputs[1].Get<Name>(), inputs[2].Type(), false);
+    if (slot) {
+        MoveItems(inputs[2].Type(), slot.Value().Data(), inputs[2].Data(), 1);
+    } else {
+        ReportMetadata(context, element, slot.Error());
     }
 }
 
 void ExecuteSetArray(RigExecutionContext& context, const void*, Inputs inputs, Outputs) noexcept {
     const RigArray& source = inputs[2].AsArray();
-    RigValueSlot slot;
-    if (SpendItems(context, source.Type(), source.Count()) && EnsureSlot(context, inputs, slot)) {
-        (void)context.Copy(source, slot);
+    const uint32 element = context.FindElement(inputs[0]);
+    if (element == NoElement || !SpendItems(context, source.Type(), source.Count())) {
+        return;
+    }
+
+    if (const auto set =
+            context.Hierarchy().SetMetadataArray(element, inputs[1].Get<Name>(), source);
+        !set) {
+        ReportMetadata(context, element, set.Error());
     }
 }
 

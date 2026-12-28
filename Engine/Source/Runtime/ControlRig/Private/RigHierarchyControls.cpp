@@ -56,14 +56,11 @@ void RigHierarchy::WriteControlValue(uint32 element, uint32 pose, const RigContr
 }
 
 void RigHierarchy::WriteControlLocal(uint32 element, uint32 pose, const Transform3d& local,
+                                     const Rotator<double>& nearest,
                                      RigChildMotion children) noexcept {
-    // 앞 각도를 읽기 전에 맞춘다.
-    UpdateLocal(element, pose);
-    const Control& control = ControlOf(element);
-    const RigControlValue value =
-        RigControlFromTransform(control.settings, local, control.angles[pose]);
-    const RigControlValue limited = control.settings.ApplyLimits(value);
-    WriteControlValue(element, pose, limited, children);
+    const RigControlSettings& settings = ControlOf(element).settings;
+    const RigControlValue value = RigControlFromTransform(settings, local, nearest);
+    WriteControlValue(element, pose, settings.ApplyLimits(value), children);
 }
 
 bool RigHierarchy::SetControlSettings(uint32 element, const RigControlSettings& settings) noexcept {

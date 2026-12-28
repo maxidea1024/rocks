@@ -142,6 +142,11 @@ Result<void> RigProgramLinker::LinkConstants() noexcept {
         }
 
         const RigValueLayout layout = RigValueLayoutOf(constant.type);
+        // 수로 적을 수 없는 타입의 배열은 비어 있다. 작은 파일이 큰 배열이 되지 않는다.
+        if (layout.numberCount == 0 && constant.isArray && constant.count != 0) {
+            return Corrupt();
+        }
+
         const uint64 numberCount = static_cast<uint64>(constant.count) * layout.numberCount;
         // 여러 상수가 같은 수를 가리킬 수 있다. 작은 파일이 큰 메모리가 되지 않게 합도 본다.
         readNumbers += numberCount;

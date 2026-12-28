@@ -31,22 +31,14 @@ Result<RigValueSlot> RigHierarchy::EnsureMetadata(uint32 element, Name name, Rig
         return Result<RigValueSlot>::Failure(ErrorCode::InvalidArgument);
     }
 
-    uint32 index = FindMetadataIndex(element, name);
-    const bool isNew = index == NoElement;
-    if (isNew) {
-        if (freeMetadata_ == NoElement) {
-            const uint32 added = static_cast<uint32>(metadata_.Size());
-            if (auto pushed = metadata_.TryPushBack(Metadata(elements_.GetAllocator())); !pushed) {
-                return Result<RigValueSlot>::Failure(pushed.Error());
-            }
-
-            freeMetadata_ = added;
-        }
-
-        index = freeMetadata_;
+    auto taken = TakeMetadata(element, name);
+    if (!taken) {
+        return Result<RigValueSlot>::Failure(taken.Error());
     }
 
+    const uint32 index = taken.Value();
     Metadata& entry = metadata_[index];
+    const bool isNew = index == freeMetadata_;
     if (isNew || entry.value.Type() != type || entry.isArray != isArray) {
         if (auto reset = entry.value.Reset(type, isArray ? 0 : 1); !reset) {
             return Result<RigValueSlot>::Failure(reset.Error());
@@ -56,19 +48,76 @@ Result<RigValueSlot> RigHierarchy::EnsureMetadata(uint32 element, Name name, Rig
     }
 
     if (isNew) {
-        freeMetadata_ = entry.next;
-        entry.name = name;
-        entry.next = elements_[element].firstMetadata;
-        elements_[element].firstMetadata = index;
+        LinkMetadata(element, name);
     }
 
     return Result<RigValueSlot>::Success(isArray ? RigValueSlot(entry.value)
                                                  : RigValueSlot(type, entry.value.At(0)));
 }
 
+Result<void> RigHierarchy::SetMetadataArray(uint32 element, Name name,
+                                            const RigArray& source) noexcept {
+    ROCKS_ASSERT(element < ElementCount());
+    if (!name.IsValid() || name.IsNone()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto taken = TakeMetadata(element, name);
+    if (!taken) {
+        return Result<void>::Failure(taken.Error());
+    }
+
+    // 자리를 먼저 얻는다. 그 뒤로는 실패하지 않으므로 앞의 값을 잃지 않는다.
+    Metadata& entry = metadata_[taken.Value()];
+    if (auto reserved = entry.value.ReserveFor(source); !reserved) {
+        return reserved;
+    }
+
+    if (&entry.value != &source) {
+        entry.value.Reset(source.Type());
+        const auto copied = entry.value.CopyFrom(source);
+        ROCKS_ASSERT(copied.IsOk());
+    }
+
+    entry.isArray = true;
+    if (taken.Value() == freeMetadata_) {
+        LinkMetadata(element, name);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<uint32> RigHierarchy::TakeMetadata(uint32 element, Name name) noexcept {
+    const uint32 found = FindMetadataIndex(element, name);
+    if (found != NoElement) {
+        return Result<uint32>::Success(uint32(found));
+    }
+
+    if (freeMetadata_ == NoElement) {
+        const uint32 added = static_cast<uint32>(metadata_.Size());
+        if (auto pushed = metadata_.TryPushBack(Metadata(elements_.GetAllocator())); !pushed) {
+            return Result<uint32>::Failure(pushed.Error());
+        }
+
+        freeMetadata_ = added;
+    }
+
+    return Result<uint32>::Success(uint32(freeMetadata_));
+}
+
+void RigHierarchy::LinkMetadata(uint32 element, Name name) noexcept {
+    const uint32 index = freeMetadata_;
+    Metadata& entry = metadata_[index];
+    freeMetadata_ = entry.next;
+    entry.name = name;
+    entry.next = elements_[element].firstMetadata;
+    elements_[element].firstMetadata = index;
+}
+
 bool RigHierarchy::RemoveMetadata(uint32 element, Name name) noexcept {
     uint32* previous = &elements_[element].firstMetadata;
     while (*previous != NoElement) {
+        ++visitedCount_;
         const uint32 index = *previous;
         if (metadata_[index].name == name) {
             *previous = metadata_[index].next;

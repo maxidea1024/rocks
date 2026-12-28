@@ -22,9 +22,11 @@ enum class RigValueType : uint8 {
     // rig 요소다. RigElementRef로 읽는다.
     Element = 10,
     // int32로 읽는다. 어느 열거형인지는 핀이 정한다.
-    Enum = 11
+    Enum = 11,
+    // 요소 하나의 자세다. RigPoseItem으로 읽는다. 상수와 에셋의 메타데이터로는 적을 수 없다.
+    PoseItem = 12
 };
 
-inline constexpr uint32 RigValueTypeCount = 12;
+inline constexpr uint32 RigValueTypeCount = 13;
 
 } // namespace rocks

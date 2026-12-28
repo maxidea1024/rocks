@@ -36,6 +36,7 @@ RigParentWeight RigHierarchy::ParentWeight(uint32 element, uint32 index,
 uint32 RigHierarchy::FirstParent(uint32 element, RigPoseKind pose) const noexcept {
     for (uint32 link = elements_[element].firstParent; link != NoElement;
          link = links_[link].nextParent) {
+        ++visitedCount_;
         if (links_[link].weights[IndexOf(pose)].AffectsAny()) {
             return links_[link].parent;
         }

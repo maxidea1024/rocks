@@ -157,7 +157,7 @@ Result<Name> RigNodeContext::TryMakeName(StringView text) noexcept {
     return name;
 }
 
-Name RigNodeContext::MakeName(StringView text) noexcept {
+Name RigNodeContext::MakeName(StringView text, const RigElementKey& element) noexcept {
     const auto name = TryMakeName(text);
     if (name) {
         return name.Value();
@@ -166,7 +166,8 @@ Name RigNodeContext::MakeName(StringView text) noexcept {
     const ErrorCode error = name.Error();
     Fail(error == ErrorCode::OutOfMemory        ? RigNodeError::OutOfMemory
          : error == ErrorCode::CapacityExceeded ? RigNodeError::LimitExceeded
-                                                : RigNodeError::InvalidValue);
+                                                : RigNodeError::InvalidValue,
+         element);
     return Name();
 }
 

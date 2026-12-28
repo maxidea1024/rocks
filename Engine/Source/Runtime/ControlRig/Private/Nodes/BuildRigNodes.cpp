@@ -122,24 +122,12 @@ void ExecuteAddParent(RigExecutionContext& context, const void*, Inputs inputs, 
         return;
     }
 
-    for (uint32 index = 0; index < hierarchy.ParentCount(child); ++index) {
-        if (hierarchy.Parent(child, index) != parent) {
-            continue;
-        }
-
-        // 이미 있는 부모면 가중만 바꾼다. 만들기를 다시 돌려도 같은 rig가 된다.
-        for (const RigPoseKind pose : BothPoses) {
-            ReportParentChange(context, child,
-                               hierarchy.SetParentWeight(child, parent, RigParentWeight(weight),
-                                                         RigParentChange::KeepGlobal, pose));
-        }
-
-        return;
+    const Result<void> added =
+        builder->AddParent(child, parent, RigParentWeight(weight), RigParentChange::KeepGlobal);
+    // 이미 있는 부모면 그대로 둔다. 따르던 부모를 기본값 0으로 다시 더해도 따르기를 멈추지 않는다.
+    if (added || added.Error() != ErrorCode::AlreadyExists) {
+        ReportParentChange(context, child, added);
     }
-
-    ReportParentChange(
-        context, child,
-        builder->AddParent(child, parent, RigParentWeight(weight), RigParentChange::KeepGlobal));
 }
 
 // Child, Parent, Keep Global의 순서다.
@@ -214,7 +202,7 @@ constexpr RigNodeType Nodes[] = {
                   "Space Constraint Weight Construction",
                   "Adds a parent to the list of parents of a pivot or control. With a weight of 0, "
                   "the item does not follow the parent until Switch Parent or Set Parent Weights "
-                  "selects it. When the parent is already in the list, only its weight changes. "
+                  "selects it. Does nothing when the parent is already in the list. "
                   "Works only in the construction event."),
     ExecutionNode("Rig.SetParent", "Set Parent", Category, ChangeParentPins, &ExecuteSetParent,
                   "Attach Reparent Hierarchy Construction",

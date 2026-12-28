@@ -18,6 +18,11 @@ Result<void> ReadControlRigValue(const ControlRigValue& value, RigValueType type
     // 이름은 원소마다 하나씩 따로 적는다. 나머지 수의 개수는 타입이 정한다.
     const bool hasName = type == RigValueType::Name || type == RigValueType::Element;
     const uint32 width = RigValueLayoutOf(type).numberCount;
+    if (width == 0) {
+        // 수로 적을 수 없는 타입이다.
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     const uint32 written = hasName ? width - 1 : width;
     const usize count = hasName ? value.names.Size() : value.numbers.Size() / width;
     if (value.numbers.Size() != count * written || value.names.Size() != (hasName ? count : 0) ||

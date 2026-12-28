@@ -61,6 +61,7 @@ Span<const RigComponentPath> RigComponentPaths(RigValueType type) noexcept {
     case RigValueType::Name:
     case RigValueType::Element:
     case RigValueType::Enum:
+    case RigValueType::PoseItem:
         break;
     }
 

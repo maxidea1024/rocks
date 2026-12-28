@@ -61,8 +61,7 @@ bool IsPinDefaultValid(const RigNodePin& pin) noexcept {
         return true;
     }
 
-    alignas(MaxRigValueAlignment) uint8 storage[sizeof(Transform3d)];
-    static_assert(sizeof(RigElementRef) <= sizeof(storage));
+    alignas(MaxRigValueAlignment) uint8 storage[MaxRigValueSize];
     const Name name;
     return ReadRigValue(pin.type, Span<const double>(value.numbers, used),
                         Span<const Name>(&name, 1), storage);
@@ -329,6 +328,7 @@ Result<void> RegisterBuiltInRigNodes(RigNodeRegistry& registry) noexcept {
         rig_nodes::MetadataNodes(),
         rig_nodes::TagNodes(),
         rig_nodes::BuildNodes(),
+        rig_nodes::PoseNodes(),
         rig_nodes::AddControlNodes(),
     };
 

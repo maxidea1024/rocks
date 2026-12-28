@@ -198,7 +198,10 @@ Result<RigOperand> ControlRigCompilation::AddConstant(nodegraph::PinTypeId type,
     const RigValueType valueType = RigPinValueType(type);
     const uint32 width = RigValueLayoutOf(valueType).numberCount;
     const uint32 plain = width - (HasName(valueType) ? 1 : 0);
-    const usize count = HasName(valueType) ? value.names.Size() : value.numbers.Size() / width;
+    // 자세는 적을 수가 없다. 값 하나는 기본값이고 배열은 비어 있다.
+    const usize count = width == 0           ? (IsRigArrayPinType(type) ? 0 : 1)
+                        : HasName(valueType) ? value.names.Size()
+                                             : value.numbers.Size() / width;
     pendingNumbers_.Clear();
     for (usize index = 0; index < count; ++index) {
         if (auto added = pendingNumbers_.TryAppend(

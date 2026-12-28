@@ -7,6 +7,7 @@
 #include <ControlRig/RigPoseKind.h>
 #include <ControlRig/RigSpace.h>
 #include <ControlRig/RigValueView.h>
+#include <Core/Math/Rotator.h>
 #include <Core/Math/Transform.h>
 
 // 계층의 노드가 함께 쓰는 읽기와 섞기다(Docs/Design/ControlRig 9.2, 9.3절).
@@ -35,6 +36,10 @@ bool ReadWeight(RigNodeContext& context, const RigValueView& value, double& out)
 // 노드가 보이는 변환이다. 컨트롤의 Initial에서 local은 값 × 오프셋이다. 그 밖에는 계층의 것이다.
 Transform3d ReadElement(const RigHierarchy& hierarchy, uint32 element, RigSpace space,
                         RigPoseKind pose) noexcept;
+
+// 컨트롤이 기억한 각도다. 각도가 없는 요소면 0이다.
+Rotator<double> ReadControlAngles(const RigHierarchy& hierarchy, uint32 element,
+                                  RigPoseKind pose) noexcept;
 
 // 요소에 쓸 변환의 회전을 길이 1로 한다. 거짓이면 유한하지 않거나 회전의 길이가 0이고, 요소의 키와
 // 함께 NotFinite를 알렸다.

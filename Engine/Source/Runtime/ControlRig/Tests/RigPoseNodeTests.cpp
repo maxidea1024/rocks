@@ -1,0 +1,465 @@
+#include "RigNodeCase.h"
+
+#include <Base/InitializerList.h>
+#include <ControlRig/RigElementFilter.h>
+#include <ControlRig/RigPoseItem.h>
+
+// 여러 요소의 자세를 담고 섞고 되돌리는 노드를 시험한다(Docs/Design/ControlRig 9.10절).
+using namespace rocks;
+using namespace rocks::rig_test;
+
+namespace {
+
+using Type = RigValueType;
+
+constexpr StringView PoseNodes[] = {
+    "Rig.GetPose",       "Rig.SetPose",      "Rig.MakePoseItem",
+    "Rig.BreakPoseItem", "Rig.FindPoseItem", "Rig.BlendPoses",
+};
+
+constexpr int32 LocalSpace = static_cast<int32>(RigSpace::Local);
+constexpr int32 GlobalSpace = static_cast<int32>(RigSpace::Global);
+
+enum GetPin : uint32 {
+    GetAll,
+    GetItems,
+    GetKind,
+    GetInitial
+};
+
+enum SetPin : uint32 {
+    SetPose,
+    SetAll,
+    SetItems,
+    SetKind,
+    SetSpace,
+    SetWeight,
+    SetChildren
+};
+
+// 자식을 부모보다 먼저 만든다. 번호의 차례와 부모의 차례가 다르다.
+struct PoseScene : RigNodeProbe {
+    explicit PoseScene(StringView key) noexcept : RigNodeProbe(key, Type::Float) {
+        CHECK(builder.SetParent(tip, root, RigParentChange::KeepLocal));
+        CHECK(builder.AddCurve(Text("smile")) && builder.AddCurve(Text("blink")));
+        smile = hierarchy.Find({RigElementKind::Curve, Text("smile")});
+        blink = hierarchy.Find({RigElementKind::Curve, Text("blink")});
+    }
+
+    Span<const RigPoseItem> Pose(uint32 pin = 0) noexcept {
+        return Output(pin).AsArray().Values<RigPoseItem>();
+    }
+
+    // Pose 입력을 items로 한다.
+    template <typename... Items>
+    void Give(uint32 pin, const Items&... items) noexcept {
+        const RigPoseItem list[] = {items..., RigPoseItem()};
+        CHECK(Input(pin).Resize(sizeof...(items)));
+        for (uint32 index = 0; index < sizeof...(items); ++index) {
+            Input(pin).Values<RigPoseItem>()[index] = list[index];
+        }
+    }
+
+    // 두 공간이 같은 자세다. 부모가 없는 요소에 쓴다.
+    RigPoseItem Item(uint32 element, const Transform3d& place = Transform3d::Identity(),
+                     const Rotator<double>& angles = Rotator<double>()) const noexcept {
+        RigPoseItem item;
+        item.element = RefTo(element);
+        item.local = place;
+        item.global = place;
+        item.angles = angles;
+        return item;
+    }
+
+    RigPoseItem Curve(uint32 element, double value) const noexcept {
+        RigPoseItem item = Item(element);
+        item.curveValue = value;
+        item.hasCurveValue = true;
+        return item;
+    }
+
+    // pose의 요소가 차례로 elements인지다.
+    template <typename... Elements>
+    bool Stores(Elements... elements) noexcept {
+        const uint32 list[] = {elements..., NoElement};
+        const Span<const RigPoseItem> found = Pose();
+        bool isSame = found.Size() == sizeof...(elements);
+        for (uint32 index = 0; isSame && index < found.Size(); ++index) {
+            isSame = found[index].element.key == hierarchy.Key(list[index]) &&
+                     found[index].element.lastFound == list[index];
+        }
+
+        return isSame;
+    }
+
+    double Yaw(uint32 control) const noexcept {
+        return hierarchy.ControlValue(control).AsRotator(3).yaw;
+    }
+
+    void Turn(uint32 control, double yaw) noexcept {
+        CHECK(hierarchy.SetControlValue(
+            control, RigControlValue::FromTransform(Vec3d::Zero(), Rotator<double>(0.0, yaw, 0.0),
+                                                    Vec3d::One())));
+    }
+
+    uint32 tip = Bone("tip", NoElement, At(5.0, 0.0, 0.0));
+    uint32 root = Bone("root", NoElement, Turned(0.0, 90.0, 0.0, 10.0));
+    uint32 pivot = Pivot("pivot", tip, At(0.0, 0.0, 7.0));
+    uint32 wheel = Control("wheel", root, RigControlType::Transform, At(3.0, 0.0, 0.0));
+    uint32 slider = Control("slider", NoElement, RigControlType::Float);
+    uint32 smile = NoElement;
+    uint32 blink = NoElement;
+};
+
+} // namespace
+
+namespace rocks::rig_test {
+
+Span<const StringView> PoseNodeTests() noexcept {
+    return PoseNodes;
+}
+
+} // namespace rocks::rig_test
+
+TEST(RigPoseNodes_GetStoresParentsFirst) {
+    PoseScene scene("Rig.GetPose");
+    RigHierarchy& rig = scene.hierarchy;
+    scene.Turn(scene.wheel, 370.0);
+    CHECK(rig.SetCurveValue(scene.blink, 0.25));
+    CHECK(scene.Run().failureCount == 0);
+    // tip을 root보다 먼저 만들었다. 커브는 맨 뒤다.
+    CHECK(scene.Stores(scene.root, scene.tip, scene.pivot, scene.wheel, scene.slider, scene.smile,
+                       scene.blink));
+    REQUIRE(scene.Pose().Size() == 7);
+    for (const RigPoseItem& item : scene.Pose()) {
+        const uint32 element = item.element.lastFound;
+        if (HasRigTransform(item.element.key.kind)) {
+            CHECK(NearTransform(item.local, scene.Local(element), 1.0e-12) &&
+                  NearTransform(item.global, scene.Global(element), 1.0e-12));
+        } else {
+            CHECK(IsIdentity(item.local) && IsIdentity(item.global));
+        }
+
+        CHECK(item.angles.yaw == (element == scene.wheel ? 370.0 : 0.0));
+        CHECK(item.hasCurveValue == (element == scene.blink) &&
+              item.curveValue == (element == scene.blink ? 0.25 : 0.0));
+    }
+
+    // Initial의 local도 컨트롤의 오프셋을 섞지 않고, 커브는 값이 없다.
+    scene.Input(GetInitial).Get<bool>() = true;
+    CHECK(scene.Run().failureCount == 0);
+    REQUIRE(scene.Pose().Size() == 7);
+    CHECK(IsIdentity(scene.Pose()[3].local) && scene.Pose()[3].angles.yaw == 0.0 &&
+          NearTransform(scene.Pose()[3].global,
+                        rig.Transform(scene.wheel, RigSpace::Global, RigPoseKind::Initial)));
+    CHECK(!scene.Pose()[6].hasCurveValue);
+}
+
+TEST(RigPoseNodes_GetStoresTheChosenItems) {
+    PoseScene scene("Rig.GetPose");
+    // 켜져 있으면 Items를 보지 않는다.
+    scene.AimAll(GetItems, scene.pivot);
+    CHECK(scene.Run().failureCount == 0 && scene.Pose().Size() == 7);
+    scene.Input(GetAll).Get<bool>() = false;
+    CHECK(scene.Run().failureCount == 0 && scene.Stores(scene.pivot));
+    // 두 번 주어도 한 번만 담는다. 커브는 준 차례다.
+    scene.AimAll(GetItems, scene.blink, scene.wheel, scene.tip, scene.wheel, scene.root,
+                 scene.smile);
+    CHECK(scene.Run().failureCount == 0 &&
+          scene.Stores(scene.root, scene.tip, scene.wheel, scene.blink, scene.smile));
+    scene.Input(GetKind).Get<int32>() = static_cast<int32>(RigElementFilter::Bone);
+    CHECK(scene.Run().failureCount == 0 && scene.Stores(scene.root, scene.tip));
+    scene.Input(GetAll).Get<bool>() = true;
+    scene.Input(GetKind).Get<int32>() = static_cast<int32>(RigElementFilter::Curve);
+    CHECK(scene.Run().failureCount == 0 && scene.Stores(scene.smile, scene.blink));
+
+    scene.Input(GetAll).Get<bool>() = false;
+    scene.Input(GetKind).Get<int32>() = static_cast<int32>(RigElementFilter::All);
+    scene.AimAll(GetItems, NoElement, scene.tip);
+    CHECK(IsFailure(scene.Run(), RigNodeError::MissingElement, RigElementKey()));
+    CHECK(scene.Stores(scene.tip));
+    // 찾은 것이 없어 비어 있으면 모두가 아니라 없음이다.
+    CHECK(scene.Input(GetItems).Resize(0));
+    CHECK(scene.Run().failureCount == 0 && scene.Stores());
+
+    // 넘친 것은 담지 않는다.
+    Transform3d large = Transform3d::Identity();
+    large.scale = Vec3d::Splat(1.0e200);
+    const uint32 parent = scene.Bone("large", NoElement, large);
+    const uint32 lost = scene.Bone("lost", parent, large);
+    scene.AimAll(GetItems, lost, scene.tip, parent);
+    CHECK(IsFailure(scene.Run(), RigNodeError::NotFinite, scene.hierarchy.Key(lost)));
+    CHECK(scene.Stores(scene.tip, parent));
+}
+
+// 담아 둔 자세를 어느 차례로 주어도 그대로 돌아온다.
+TEST(RigPoseNodes_SetRestoresWhatGetStored) {
+    RandomStream random(20261228);
+    for (uint32 round = 0; round < 40; ++round) {
+        PoseScene get("Rig.GetPose");
+        PoseScene set("Rig.SetPose");
+        const double yaw = 400.0 * random.NextDouble01() + 300.0;
+        for (const uint32 element : {get.tip, get.root, get.pivot}) {
+            CHECK(get.hierarchy.SetTransform(element, RandomTransform(random), RigSpace::Local));
+        }
+
+        get.Turn(get.wheel, yaw);
+        CHECK(get.hierarchy.SetControlValue(get.slider, RigControlValue::FromFloat(2.5)) &&
+              get.hierarchy.SetCurveValue(get.smile, 0.75) &&
+              set.hierarchy.SetCurveValue(set.blink, 3.0));
+        CHECK(get.Run().failureCount == 0);
+        const Span<const RigPoseItem> stored = get.Pose();
+        REQUIRE(stored.Size() == 7);
+        CHECK(set.Input(SetPose).Resize(7));
+        const uint32 shift = random.NextUInt32Below(7);
+        for (uint32 index = 0; index < 7; ++index) {
+            // 두 계층의 이름 풀이 다르므로 이름은 set의 것을 쓴다.
+            RigPoseItem item = stored[(index * 3 + shift) % 7];
+            item.element = set.RefTo(item.element.lastFound);
+            set.Input(SetPose).Values<RigPoseItem>()[index] = item;
+        }
+
+        for (const uint32 element : {set.tip, set.root, set.pivot, set.wheel}) {
+            CHECK(set.hierarchy.SetTransform(element, RandomTransform(random), RigSpace::Local));
+        }
+
+        set.Input(SetSpace).Get<int32>() = round % 2 == 0 ? GlobalSpace : LocalSpace;
+        set.Input(SetChildren).Get<bool>() = round % 4 < 2;
+        CHECK(set.Run().failureCount == 0);
+        for (const uint32 element : {get.tip, get.root, get.pivot, get.wheel, get.slider}) {
+            CHECK(NearTransform(set.Global(element), get.Global(element), 1.0e-6));
+        }
+
+        CHECK(math::Abs(set.Yaw(set.wheel) - yaw) < 1.0e-6);
+        CHECK(set.hierarchy.CurveValue(set.smile) == 0.75 &&
+              !set.hierarchy.HasCurveValue(set.blink));
+    }
+}
+
+TEST(RigPoseNodes_SetChoosesItems) {
+    PoseScene scene("Rig.SetPose");
+    const Transform3d before = scene.Global(scene.root);
+    const RigPoseItem slider = scene.Curve(scene.smile, 0.5);
+    scene.Give(SetPose, scene.Item(scene.root, At(1.0, 0.0, 0.0)), slider,
+               scene.Item(scene.wheel, At(9.0, 0.0, 0.0)));
+    scene.Input(SetAll).Get<bool>() = false;
+    CHECK(scene.Run().failureCount == 0 && NearTransform(scene.Global(scene.root), before) &&
+          !scene.hierarchy.HasCurveValue(scene.smile));
+    scene.AimAll(SetItems, scene.smile, scene.tip);
+    CHECK(scene.Run().failureCount == 0 && NearTransform(scene.Global(scene.root), before) &&
+          scene.hierarchy.CurveValue(scene.smile) == 0.5);
+    scene.AimAll(SetItems, scene.root, NoElement);
+    CHECK(IsFailure(scene.Run(), RigNodeError::MissingElement, RigElementKey()));
+    CHECK(NearTransform(scene.Global(scene.root), At(1.0, 0.0, 0.0)));
+    CHECK(!NearTransform(scene.Global(scene.wheel), At(9.0, 0.0, 0.0)));
+
+    scene.Input(SetAll).Get<bool>() = true;
+    scene.Input(SetKind).Get<int32>() = static_cast<int32>(RigElementFilter::Control);
+    CHECK(scene.Run().failureCount == 0 &&
+          NearTransform(scene.Global(scene.wheel), At(9.0, 0.0, 0.0)));
+}
+
+TEST(RigPoseNodes_SetBlendsWithTheWeight) {
+    PoseScene scene("Rig.SetPose");
+    RigHierarchy& rig = scene.hierarchy;
+    CHECK(rig.SetTransform(scene.root, At(10.0, 0.0, 0.0), RigSpace::Global) &&
+          rig.SetTransform(scene.tip, At(20.0, 0.0, 0.0), RigSpace::Global) &&
+          rig.SetCurveValue(scene.smile, 1.0) && rig.SetCurveValue(scene.blink, 1.0));
+    scene.Turn(scene.wheel, 350.0);
+    RigPoseItem wheel = scene.Item(scene.wheel, Turned(0.0, 370.0, 0.0), {0.0, 370.0, 0.0});
+    // 목표는 쓰기 전의 자리에서 정한다. 자식이 부모를 따라간 뒤에 섞으면 30이 아니다.
+    scene.Give(SetPose, scene.Item(scene.tip, At(40.0, 0.0, 0.0)),
+               scene.Item(scene.root, At(0.0, 0.0, 0.0)), scene.Curve(scene.smile, 3.0),
+               scene.Item(scene.blink));
+    scene.Input(SetWeight).Get<double>() = 0.5;
+    CHECK(scene.Run().failureCount == 0);
+    CHECK(NearTransform(scene.Global(scene.root), At(5.0, 0.0, 0.0)) &&
+          NearTransform(scene.Global(scene.tip), At(30.0, 0.0, 0.0)));
+    // 값이 없는 커브는 가중이 1일 때만 지운다.
+    CHECK(rig.CurveValue(scene.smile) == 2.0 && rig.HasCurveValue(scene.blink));
+
+    scene.Give(SetPose, wheel);
+    scene.Input(SetSpace).Get<int32>() = LocalSpace;
+    CHECK(scene.Run().failureCount == 0 && math::Abs(scene.Yaw(scene.wheel) - 360.0) < 1.0e-6);
+
+    // 0이면 아무것도 하지 않고, 1을 넘으면 1이다.
+    scene.Input(SetWeight).Get<double>() = 0.0;
+    CHECK(scene.Run().failureCount == 0 && math::Abs(scene.Yaw(scene.wheel) - 360.0) < 1.0e-6);
+    scene.Give(SetPose, wheel, scene.Item(scene.blink));
+    scene.Input(SetWeight).Get<double>() = 2.0;
+    CHECK(scene.Run().failureCount == 0 && math::Abs(scene.Yaw(scene.wheel) - 370.0) < 1.0e-6 &&
+          !rig.HasCurveValue(scene.blink));
+    scene.Input(SetWeight).Get<double>() = NotNumber;
+    CHECK(IsFailure(scene.Run(), RigNodeError::NotFinite, RigElementKey()));
+}
+
+TEST(RigPoseNodes_SetReportsBadItems) {
+    PoseScene scene("Rig.SetPose");
+    const RigPoseItem good = scene.Item(scene.root, At(1.0, 0.0, 0.0));
+    const Transform3d before = scene.Global(scene.tip);
+    RigPoseItem bad = scene.Item(scene.tip, At(1.0, 0.0, 0.0));
+    bad.angles.roll = NotNumber;
+    scene.Give(SetPose, bad, good);
+    CHECK(IsFailure(scene.Run(), RigNodeError::NotFinite, scene.hierarchy.Key(scene.tip)));
+    CHECK(NearTransform(scene.Global(scene.root), At(1.0, 0.0, 0.0)));
+    bad = scene.Item(scene.tip, At(NotNumber, 0.0, 0.0));
+    scene.Give(SetPose, bad);
+    CHECK(IsFailure(scene.Run(), RigNodeError::NotFinite, scene.hierarchy.Key(scene.tip)));
+    // 쓰지 않는 공간의 값은 보지 않는다.
+    bad.global = before;
+    scene.Give(SetPose, bad);
+    CHECK(scene.Run().failureCount == 0);
+    scene.Give(SetPose, scene.Curve(scene.smile, NotNumber));
+    CHECK(IsFailure(scene.Run(), RigNodeError::NotFinite, scene.hierarchy.Key(scene.smile)));
+    // 빈 자세 항목은 없는 요소다.
+    scene.Give(SetPose, RigPoseItem(), scene.Item(scene.root, At(2.0, 0.0, 0.0)));
+    CHECK(IsFailure(scene.Run(), RigNodeError::MissingElement, RigElementKey()));
+    CHECK(NearTransform(scene.Global(scene.root), At(2.0, 0.0, 0.0)));
+    // 같은 요소가 여럿이면 뒤의 것이다.
+    scene.Give(SetPose, scene.Item(scene.root, At(3.0, 0.0, 0.0)), scene.Curve(scene.smile, 1.0),
+               scene.Item(scene.root, At(4.0, 0.0, 0.0)), scene.Curve(scene.smile, 2.0));
+    CHECK(scene.Run().failureCount == 0 &&
+          NearTransform(scene.Global(scene.root), At(4.0, 0.0, 0.0)) &&
+          scene.hierarchy.CurveValue(scene.smile) == 2.0);
+}
+
+// 자리가 그대로여도 각도는 돌아온다.
+TEST(RigPoseNodes_ControlAnglesFollowTheGivenOnes) {
+    PoseScene scene("Rig.SetPose");
+    RigHierarchy& rig = scene.hierarchy;
+    scene.Turn(scene.wheel, 10.0);
+    const Transform3d place = scene.Global(scene.wheel);
+    const Rotator<double> twice(0.0, 725.0, 0.0);
+    CHECK(rig.SetControlTransform(scene.wheel, place, RigSpace::Global, twice));
+    CHECK(math::Abs(scene.Yaw(scene.wheel) - 730.0) < 1.0e-6 &&
+          NearTransform(scene.Global(scene.wheel), place));
+    CHECK(rig.SetControlTransform(scene.wheel, scene.Local(scene.wheel), RigSpace::Local,
+                                  Rotator<double>()));
+    CHECK(math::Abs(scene.Yaw(scene.wheel) - 10.0) < 1.0e-6);
+    CHECK(!rig.SetControlTransform(scene.wheel, place, RigSpace::Global, {0.0, NotNumber, 0.0}) &&
+          !rig.SetControlTransform(scene.wheel, At(NotNumber, 0.0, 0.0), RigSpace::Global, twice));
+    CHECK(math::Abs(scene.Yaw(scene.wheel) - 10.0) < 1.0e-6);
+
+    // 각도가 없는 컨트롤에는 뜻이 없다.
+    CHECK(rig.SetControlTransform(scene.slider, At(4.0, 0.0, 0.0), RigSpace::Local, twice) &&
+          rig.ControlValue(scene.slider).numbers[0] == 4.0);
+}
+
+TEST(RigPoseNodes_MakeAndBreak) {
+    PoseScene make("Rig.MakePoseItem");
+    CHECK(make.Run().failureCount == 0);
+    const RigPoseItem& made = make.Output(0).Get<RigPoseItem>();
+    CHECK(made.element.key.name.IsNone() && IsIdentity(made.local) && IsIdentity(made.global));
+    make.Aim(0, make.tip);
+    make.Input(1).Get<Transform3d>() = At(1.0, 0.0, 0.0);
+    make.Input(2).Get<Transform3d>() = At(2.0, 0.0, 0.0);
+    make.Input(3).Get<Rotator<double>>() = Rotator<double>(1.0, 400.0, 3.0);
+    make.Input(4).Get<double>() = 0.5;
+    CHECK(make.Run().failureCount == 0);
+    CHECK(made.element.key == make.hierarchy.Key(make.tip) && made.local.translation.x == 1.0 &&
+          made.global.translation.x == 2.0 && made.angles == Rotator<double>(1.0, 400.0, 3.0));
+    // 값이 있다고 하지 않으면 커브의 값은 없다.
+    CHECK(!made.hasCurveValue && made.curveValue == 0.0);
+    make.Input(5).Get<bool>() = true;
+    CHECK(make.Run().failureCount == 0 && made.hasCurveValue && made.curveValue == 0.5);
+
+    PoseScene split("Rig.BreakPoseItem");
+    split.Input(0).Get<RigPoseItem>() = made;
+    CHECK(split.Run().failureCount == 0);
+    CHECK(split.Output(0).Get<RigElementRef>() == made.element &&
+          split.Output(1).Get<Transform3d>().translation.x == 1.0 &&
+          split.Output(2).Get<Transform3d>().translation.x == 2.0 &&
+          split.Output(3).Get<Rotator<double>>() == made.angles &&
+          split.Output(4).Get<double>() == 0.5 && split.Output(5).Get<bool>());
+
+    // 쓸 수 없는 값이면 빈 항목이다.
+    make.Input(4).Get<double>() = NotNumber;
+    CHECK(IsFailure(make.Run(), RigNodeError::NotFinite, make.hierarchy.Key(make.tip)) &&
+          made.element.key.name.IsNone());
+    make.Input(4).Get<double>() = 0.0;
+    make.Input(2).Get<Transform3d>().rotation = Quatd(0.0, 0.0, 0.0, 0.0);
+    CHECK(IsFailure(make.Run(), RigNodeError::NotFinite, make.hierarchy.Key(make.tip)));
+}
+
+TEST(RigPoseNodes_FindTakesTheLast) {
+    PoseScene scene("Rig.FindPoseItem");
+    scene.Aim(1, scene.root);
+    CHECK(scene.Run().failureCount == 0 && scene.Output(1).Get<int32>() == -1 &&
+          !scene.Output(2).Get<bool>());
+    scene.Give(0, scene.Item(scene.root, At(1.0, 0.0, 0.0)),
+               scene.Item(scene.root, At(2.0, 0.0, 0.0)), scene.Item(scene.tip));
+    CHECK(scene.Run().failureCount == 0 && scene.Output(1).Get<int32>() == 1 &&
+          scene.Output(2).Get<bool>() &&
+          scene.Output(0).Get<RigPoseItem>().local.translation.x == 2.0);
+    scene.Aim(1, scene.wheel);
+    CHECK(scene.Run().failureCount == 0 && scene.Output(1).Get<int32>() == -1 &&
+          scene.Output(0).Get<RigPoseItem>().element.key.name.IsNone());
+}
+
+TEST(RigPoseNodes_BlendMixesTheItemsOfA) {
+    PoseScene scene("Rig.BlendPoses");
+    const uint32 root = scene.root;
+    RigPoseItem from = scene.Item(root, At(2.0, 0.0, 0.0), {0.0, 350.0, 0.0});
+    RigPoseItem to = scene.Item(root, At(4.0, 0.0, 0.0), {0.0, 370.0, 0.0});
+    from.global = Turned(0.0, 0.0, 0.0, 10.0);
+    to.global = Turned(0.0, 90.0, 0.0, 30.0);
+    scene.Give(0, scene.Item(scene.tip, At(7.0, 0.0, 0.0)), from, scene.Curve(scene.smile, 1.0),
+               scene.Item(scene.blink));
+    // B에만 있는 것은 나오지 않는다. 같은 요소가 여럿이면 뒤의 것이다.
+    scene.Give(1, scene.Item(root, At(100.0, 0.0, 0.0)), scene.Item(scene.pivot),
+               scene.Item(scene.smile), scene.Curve(scene.blink, 4.0), to);
+    CHECK(scene.Run().failureCount == 0);
+    REQUIRE(scene.Pose().Size() == 4);
+    CHECK(scene.Pose()[0].local.translation.x == 7.0);
+    const RigPoseItem& mixed = scene.Pose()[1];
+    CHECK(NearTransform(mixed.local, At(3.0, 0.0, 0.0)) &&
+          NearTransform(mixed.global, Turned(0.0, 45.0, 0.0, 20.0)) && mixed.angles.yaw == 360.0);
+    CHECK(scene.Pose()[2].hasCurveValue && scene.Pose()[2].curveValue == 0.5);
+    CHECK(scene.Pose()[3].hasCurveValue && scene.Pose()[3].curveValue == 2.0);
+
+    // 끝에서는 A와 B 그대로다.
+    scene.Input(2).Get<double>() = -1.0;
+    CHECK(scene.Run().failureCount == 0 && scene.Pose()[1].local.translation.x == 2.0 &&
+          scene.Pose()[2].curveValue == 1.0 && !scene.Pose()[3].hasCurveValue);
+    scene.Input(2).Get<double>() = 1.0;
+    CHECK(scene.Run().failureCount == 0 && scene.Pose()[1].local.translation.x == 4.0 &&
+          !scene.Pose()[2].hasCurveValue && scene.Pose()[3].curveValue == 4.0 &&
+          scene.Pose()[0].local.translation.x == 7.0);
+
+    // 섞지 못한 항목은 A의 것이다.
+    to.local.translation.x = NotNumber;
+    scene.Give(1, to);
+    scene.Input(2).Get<double>() = 0.5;
+    CHECK(IsFailure(scene.Run(), RigNodeError::NotFinite, scene.hierarchy.Key(root)));
+    CHECK(scene.Pose()[1].local.translation.x == 2.0 &&
+          scene.Pose()[1].global.translation.x == 10.0);
+    scene.Input(2).Get<double>() = NotNumber;
+    CHECK(IsFailure(scene.Run(), RigNodeError::NotFinite, RigElementKey()) &&
+          scene.Pose().IsEmpty());
+}
+
+// 긴 pose를 반복 안에서 다루는 rig가 편집기를 멈추지 않는다.
+TEST(RigPoseNodes_SpendInstructions) {
+    for (const StringView key : {"Rig.SetPose", "Rig.BlendPoses", "Rig.FindPoseItem"}) {
+        PoseScene scene(key);
+        CHECK(scene.Input(0).Resize(1000));
+        if (key == "Rig.FindPoseItem") {
+            scene.Aim(1, scene.root);
+        }
+
+        scene.input.maxInstructions = 500;
+        CHECK(!scene.Run().isComplete);
+        scene.input.maxInstructions = 100000;
+        CHECK(scene.Run().isComplete);
+    }
+
+    PoseScene get("Rig.GetPose");
+    for (uint32 index = 0; index < 300; ++index) {
+        (void)get.Bone(get.Numbered("extra", index), get.root, At(1.0, 0.0, 0.0));
+    }
+
+    get.input.maxInstructions = 1000;
+    CHECK(!get.Run().isComplete);
+    get.input.maxInstructions = 100000;
+    CHECK(get.Run().isComplete && get.Pose().Size() == 307);
+}

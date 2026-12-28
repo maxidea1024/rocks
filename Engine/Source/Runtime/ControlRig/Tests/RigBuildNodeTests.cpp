@@ -178,10 +178,22 @@ TEST(RigBuildNodes_ParentsChangeBothPoses) {
                add.hierarchy.ParentWeight(sword, 1, RigPoseKind::Current).translation == weight;
     };
     CHECK(add.Run().failureCount == 0 && isWeight(0.0));
-    // 이미 있는 부모면 가중만 바꾼다. 요소는 제자리다.
+    // 이미 있는 부모면 그대로 둔다. 따르던 부모를 다시 더해도 따르기를 멈추지 않는다.
     add.Input(2).Get<double>() = 1.0;
+    CHECK(add.Run().failureCount == 0 && isWeight(0.0));
+    for (const RigPoseKind pose : Poses) {
+        CHECK(add.hierarchy.SetParentWeight(sword, add.hand, RigParentWeight(1.0),
+                                            RigParentChange::KeepGlobal, pose));
+    }
+
+    add.Input(2).Get<double>() = 0.0;
     CHECK(add.Run().failureCount == 0 && isWeight(1.0));
     CHECK(add.IsPlaced(sword, RigSpace::Global, placed));
+    // 자신은 가중이 0이어도 부모가 되지 못한다.
+    add.Aim(1, sword);
+    CHECK(IsFailure(add.Run(), RigNodeError::ParentCycle, add.hierarchy.Key(sword)));
+    CHECK(isWeight(1.0));
+    add.Aim(1, add.hand);
     add.Input(2).Get<double>() = NotNumber;
     CHECK(IsFailure(add.Run(), RigNodeError::NotFinite, add.hierarchy.Key(sword)));
     CHECK(isWeight(1.0));

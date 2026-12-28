@@ -172,7 +172,8 @@ Result<void> WriteType(const TypeSchema& schema, T type, Allocator& allocator,
 bool FindMetadataType(const RigNodeType& node, RigValueType type, bool isArray, bool isFromOutput,
                       RigMetadataType& out) noexcept {
     // 값 하나와 배열은 노드가 따로다.
-    if (type == RigValueType::Enum || node.key.EndsWith("MetadataArray") != isArray) {
+    if (static_cast<uint32>(type) >= RigMetadataTypeCount ||
+        node.key.EndsWith("MetadataArray") != isArray) {
         return false;
     }
 

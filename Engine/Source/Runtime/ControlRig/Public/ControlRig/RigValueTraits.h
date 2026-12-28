@@ -3,6 +3,7 @@
 #include <Base/Types.h>
 #include <Base/TypeTraits.h>
 #include <ControlRig/RigElementRef.h>
+#include <ControlRig/RigPoseItem.h>
 #include <ControlRig/RigValueType.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/Color.h>
@@ -75,6 +76,11 @@ struct RigValueTraits<RigElementRef> {
     static constexpr RigValueType Type = RigValueType::Element;
 };
 
+template <>
+struct RigValueTraits<RigPoseItem> {
+    static constexpr RigValueType Type = RigValueType::PoseItem;
+};
+
 // type의 값을 T로 읽을 수 있는지다.
 template <typename T>
 constexpr bool IsRigValueOf(RigValueType type) noexcept {
@@ -83,7 +89,7 @@ constexpr bool IsRigValueOf(RigValueType type) noexcept {
 }
 
 // 값의 크기와 정렬, 상수로 적을 때 쓰는 수의 개수다. Name과 Element는 이름을 이름 표의 번호로
-// 적는다.
+// 적는다. PoseItem은 0이고 언제나 기본값이다.
 struct RigValueLayout {
     uint32 size = 0;
     uint32 alignment = 1;
@@ -100,6 +106,9 @@ constexpr RigValueLayout MakeRigValueLayout(uint32 numberCount) noexcept {
 
 // 값과 노드의 설정과 상태가 가질 수 있는 가장 큰 정렬이다.
 inline constexpr uint32 MaxRigValueAlignment = 16;
+
+// 값 하나의 가장 큰 크기다.
+inline constexpr uint32 MaxRigValueSize = sizeof(RigPoseItem);
 
 constexpr RigValueLayout RigValueLayoutOf(RigValueType type) noexcept {
     switch (type) {
@@ -126,13 +135,15 @@ constexpr RigValueLayout RigValueLayoutOf(RigValueType type) noexcept {
         return MakeRigValueLayout<LinearColor>(4);
     case RigValueType::Element:
         return MakeRigValueLayout<RigElementRef>(2);
+    case RigValueType::PoseItem:
+        return MakeRigValueLayout<RigPoseItem>(0);
     }
 
     return RigValueLayout();
 }
 
 // count개의 값을 type의 기본값으로 채운다. 사원수와 변환은 항등이고, 나머지는 0, 거짓, 빈 이름,
-// 없는 요소다. data는 초기화하지 않은 메모리여도 된다.
+// 없는 요소다. PoseItem은 없는 요소와 항등 변환이다. data는 초기화하지 않은 메모리여도 된다.
 ROCKS_CONTROLRIG_API void FillRigValueDefaults(RigValueType type, void* data, usize count) noexcept;
 
 // 상수의 수를 값으로 읽어 data에 만든다. numbers의 크기는 numberCount다. 거짓이면 type의 값이 될 수

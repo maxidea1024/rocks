@@ -196,6 +196,7 @@ void RigHierarchyBuilder::FilterLinks(Keep&& keep) noexcept {
         }
     }
 
+    rig.visitedCount_ += rig.links_.Size();
     (void)rig.links_.TryResize(count);
     rig.MarkRanksStale();
 }
@@ -206,6 +207,11 @@ Result<void> RigHierarchyBuilder::AddParent(uint32 element, uint32 parent,
     RigHierarchy& rig = hierarchy_;
     if (!rig.AllowsParentChange(element) || parent == NoElement || !weight.IsFinite()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (element == parent) {
+        // 가중이 0이어도 자신은 따를 수 없으므로 목록에 두지 않는다.
+        return Result<void>::Failure(ErrorCode::CycleDetected);
     }
 
     if (rig.FindLink(element, parent) != NoElement) {

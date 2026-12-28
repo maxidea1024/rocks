@@ -220,6 +220,7 @@ Result<void> RigHierarchy::AddTag(uint32 element, Name tag) noexcept {
 bool RigHierarchy::RemoveTag(uint32 element, Name tag) noexcept {
     uint32* previous = &elements_[element].firstTag;
     while (*previous != NoElement) {
+        ++visitedCount_;
         const uint32 index = *previous;
         if (tags_[index].name == tag) {
             *previous = tags_[index].next;

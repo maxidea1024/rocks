@@ -124,7 +124,8 @@ public:
     //
     // 이미 있는 이름은 한도에 세지 않는다. 이름은 지워지지 않으므로 프레임마다 다른 글을 만들지
     // 않는다.
-    Name MakeName(StringView text) noexcept;
+    // element는 오류와 함께 알릴 요소다.
+    Name MakeName(StringView text, const RigElementKey& element = RigElementKey()) noexcept;
 
     // MakeName과 같고 오류를 알리지 않는다. 이름이 되지 못해도 괜찮은 글에 쓴다. 오류:
     // CapacityExceeded(길거나 한도에 닿음), InvalidArgument(이름이 될 수 없는 글), OutOfMemory.

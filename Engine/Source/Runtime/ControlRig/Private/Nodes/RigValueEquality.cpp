@@ -11,6 +11,17 @@ bool AreEqual(const void* left, const void* right) noexcept {
     return *static_cast<const T*>(left) == *static_cast<const T*>(right);
 }
 
+bool AreTransformsEqual(const Transform3d& left, const Transform3d& right) noexcept {
+    return left.rotation == right.rotation && left.translation == right.translation &&
+           left.scale == right.scale;
+}
+
+bool ArePoseItemsEqual(const RigPoseItem& left, const RigPoseItem& right) noexcept {
+    return left.element == right.element && AreTransformsEqual(left.local, right.local) &&
+           AreTransformsEqual(left.global, right.global) && left.angles == right.angles &&
+           left.curveValue == right.curveValue && left.hasCurveValue == right.hasCurveValue;
+}
+
 } // namespace
 
 bool AreRigValuesEqual(RigValueType type, const void* left, const void* right) noexcept {
@@ -32,16 +43,16 @@ bool AreRigValuesEqual(RigValueType type, const void* left, const void* right) n
         return AreEqual<Rotator<double>>(left, right);
     case RigValueType::Quaternion:
         return AreEqual<Quatd>(left, right);
-    case RigValueType::Transform: {
-        const auto& first = *static_cast<const Transform3d*>(left);
-        const auto& second = *static_cast<const Transform3d*>(right);
-        return first.rotation == second.rotation && first.translation == second.translation &&
-               first.scale == second.scale;
-    }
+    case RigValueType::Transform:
+        return AreTransformsEqual(*static_cast<const Transform3d*>(left),
+                                  *static_cast<const Transform3d*>(right));
     case RigValueType::Color:
         return AreEqual<LinearColor>(left, right);
     case RigValueType::Element:
         return AreEqual<RigElementRef>(left, right);
+    case RigValueType::PoseItem:
+        return ArePoseItemsEqual(*static_cast<const RigPoseItem*>(left),
+                                 *static_cast<const RigPoseItem*>(right));
     }
 
     return false;

@@ -340,3 +340,53 @@ TEST(ControlRigValueNodes_MakeArrayTakesItsPinsFromTheCount) {
     REQUIRE(scene.Start());
     CHECK(scene.Logs(18.0, 7.0));
 }
+
+// 자세의 배열도 다른 배열처럼 변수에 담고, 세고, 돌 수 있다.
+TEST(ControlRigValueNodes_PosesAreArrays) {
+    EngineNodesEnv env;
+    REQUIRE(env.ready);
+    CompileScene scene(env);
+    scene.AddBone("root");
+    scene.AddBone("hand");
+    scene.AddVariable("kept", RigValueType::PoseItem, true);
+    scene.AddVariable("one", RigValueType::PoseItem);
+    (void)scene.MoveBone("hand", 5.0);
+    const Guid stored = scene.Add("Rig.GetPose");
+    scene.Connect(stored, "Pose", scene.Set("kept", RigValueType::PoseItem, true), "Value");
+    (void)scene.MoveBone("hand", 9.0);
+    const Guid restore = scene.Step("Rig.SetPose");
+    scene.Connect(scene.Get("kept", RigValueType::PoseItem, true), "Value", restore, "Pose");
+    scene.Log(scene.ReadBone("hand"), "Place.X");
+    const Guid length = scene.Add("Rig.Array.Length");
+    scene.Connect(scene.Get("kept", RigValueType::PoseItem, true), "Value", length, "Values");
+    scene.Log(length, "Length");
+    const Guid loop = scene.Step(ControlRigForEachNodeKey);
+    scene.Connect(scene.Get("kept", RigValueType::PoseItem, true), "Value", loop, "Array");
+    scene.From(loop, "Body");
+    const Guid parts = scene.Add("Rig.BreakPoseItem");
+    scene.Connect(loop, "Element", parts, "PoseItem");
+    scene.Log(parts, "Global.Translation.X");
+    scene.From(loop, "Completed");
+    // 잇지 않은 변수는 빈 자세다.
+    const Guid empty = scene.Add("Rig.BreakPoseItem");
+    scene.Connect(scene.Get("one", RigValueType::PoseItem), "Value", empty, "PoseItem");
+    scene.Log(empty, "Local.Scale.X");
+    REQUIRE(scene.Start());
+    CHECK(scene.Logs(5.0, 2.0, 0.0, 5.0, 1.0));
+}
+
+// 자세의 핀과 변수에는 값을 적을 수 없다.
+TEST(ControlRigValueNodes_PosesHaveNoWrittenValue) {
+    EngineNodesEnv env;
+    REQUIRE(env.ready);
+    {
+        CompileScene scene(env);
+        scene.AddVariable("one", RigValueType::PoseItem, false, Span<const double>({1.0}));
+        CHECK(scene.FailsWith(Code::InvalidVariable, Guid{}, "one"));
+    }
+    CompileScene scene(env);
+    const Guid parts = scene.Add("Rig.BreakPoseItem");
+    scene.SetNumber(parts, "PoseItem", 1.0);
+    scene.Log(parts, "CurveValue");
+    CHECK(scene.FailsWith(Code::InvalidPinValue, parts, "PoseItem"));
+}

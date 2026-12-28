@@ -1,5 +1,6 @@
 #include "RigElementAccess.h"
 
+#include "../RigControlTransform.h"
 #include "RigNumbers.h"
 #include "RigSpatialMath.h"
 
@@ -54,6 +55,18 @@ Transform3d ReadElement(const RigHierarchy& hierarchy, uint32 element, RigSpace 
     const bool isPlaced = pose == RigPoseKind::Initial && space == RigSpace::Local;
     return isPlaced ? hierarchy.PlacedLocal(element, pose)
                     : hierarchy.Transform(element, space, pose);
+}
+
+Rotator<double> ReadControlAngles(const RigHierarchy& hierarchy, uint32 element,
+                                  RigPoseKind pose) noexcept {
+    if (hierarchy.Kind(element) != RigElementKind::Control) {
+        return Rotator<double>();
+    }
+
+    const RigControlType type = hierarchy.ControlSettings(element).type;
+    return HasRigControlAngles(type)
+               ? hierarchy.ControlValue(element, pose).AsRotator(RigControlAngleIndex(type))
+               : Rotator<double>();
 }
 
 bool NormalizeTarget(RigNodeContext& context, uint32 element, Transform3d& target) noexcept {

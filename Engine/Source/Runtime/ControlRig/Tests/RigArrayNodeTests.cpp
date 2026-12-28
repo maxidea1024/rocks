@@ -74,7 +74,7 @@ void PoolNumbers(Type type, uint32 value, double* numbers) noexcept {
         const RigPinDefault initial =
             RigPinDefaultAs(RigAnyPin("Value", RigPinDirection::Input), type);
         // 회전과 변환의 기본값은 0이 아니다.
-        const uint32 count = RigValueLayoutOf(type).numberCount;
+        const uint32 count = RigNodeProbe::NumberCountOf(type);
         if (type == Type::Quaternion) {
             numbers[3] = 1.0;
         } else if (type == Type::Transform) {
@@ -87,7 +87,7 @@ void PoolNumbers(Type type, uint32 value, double* numbers) noexcept {
     }
 
     // 마지막 성분만 다른 값도 다른 값이다.
-    const uint32 count = RigValueLayoutOf(type).numberCount;
+    const uint32 count = RigNodeProbe::NumberCountOf(type);
     numbers[0] = count > 1 ? value % 2 : value;
     numbers[count - 1] = value;
 }
@@ -104,7 +104,7 @@ struct ArrayBench : RigNodeProbe {
     }
 
     bool Holds(Type valueType, const void* data, uint32 value) noexcept {
-        alignas(MaxRigValueAlignment) uint8 expected[sizeof(Transform3d)];
+        alignas(MaxRigValueAlignment) uint8 expected[MaxRigValueSize];
         double numbers[RigPinDefault::MaxNumbers];
         PoolNumbers(valueType, value, numbers);
         (void)WriteValue(valueType, numbers, expected);
@@ -201,7 +201,8 @@ struct ArrayRandom {
 
 constexpr Type AllTypes[] = {Type::Bool,      Type::Int,   Type::Float,   Type::Name,
                              Type::Vec2,      Type::Vec3,  Type::Rotator, Type::Quaternion,
-                             Type::Transform, Type::Color, Type::Element, Type::Enum};
+                             Type::Transform, Type::Color, Type::Element, Type::Enum,
+                             Type::PoseItem};
 static_assert(sizeof(AllTypes) / sizeof(AllTypes[0]) == RigValueTypeCount);
 
 constexpr uint32 Rounds = 60;

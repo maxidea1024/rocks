@@ -100,9 +100,35 @@ struct RigNodeProbe : RigScene {
         return Text(Texts[static_cast<uint32>(number)]);
     }
 
+    // 시험이 값 하나를 적는 수의 개수다. 자세는 상수로 적을 수 없지만 여기서는 번호 하나로 적는다.
+    static uint32 NumberCountOf(RigValueType type) noexcept {
+        return type == RigValueType::PoseItem ? 1 : RigValueLayoutOf(type).numberCount;
+    }
+
+    // 번호마다 한 곳만 기본값과 다른 자세다. 0은 기본값이다. TakePoseNumber가 번호를 되돌린다.
+    static RigPoseItem PoseNumber(double number) noexcept {
+        RigPoseItem item;
+        double* const places[] = {
+            &item.local.translation.x,  &item.local.scale.y, &item.global.translation.z,
+            &item.global.scale.x,       &item.angles.pitch,  &item.curveValue,
+            &item.global.translation.y, &item.local.scale.z,
+        };
+        const bool isIndex = number >= 0.0 && number < 1.0e6;
+        *places[isIndex ? static_cast<uint32>(number) % 8 : 0] += number;
+        return item;
+    }
+
+    static double TakePoseNumber(const RigPoseItem& item) noexcept {
+        const auto sum = [](const Transform3d& value) noexcept {
+            return value.translation.x + value.translation.y + value.translation.z + value.scale.x +
+                   value.scale.y + value.scale.z - 3.0;
+        };
+        return sum(item.local) + sum(item.global) + item.angles.pitch + item.curveValue;
+    }
+
     // numbers의 앞에서 값 하나를 읽어 data에 쓰고 쓴 수의 개수를 돌려준다.
     uint32 WriteValue(RigValueType type, const double* numbers, void* data) noexcept {
-        const uint32 count = RigValueLayoutOf(type).numberCount;
+        const uint32 count = NumberCountOf(type);
         const auto put = [data]<typename T>(const T& value) noexcept {
             *static_cast<T*>(data) = value;
         };
@@ -120,6 +146,9 @@ struct RigNodeProbe : RigScene {
         case RigValueType::Element:
             put(RigElementRef{{static_cast<RigElementKind>(static_cast<uint32>(numbers[0])),
                                NameOf(numbers[1])}});
+            break;
+        case RigValueType::PoseItem:
+            put(PoseNumber(numbers[0]));
             break;
         case RigValueType::Transform:
             put(Transform3d(Quatd(numbers[0], numbers[1], numbers[2], numbers[3]),
@@ -141,7 +170,7 @@ struct RigNodeProbe : RigScene {
 
     // 값 하나를 수로 읽는다. 이름과 요소는 읽지 않는다.
     static uint32 ReadValue(RigValueType type, const void* data, double* numbers) noexcept {
-        const uint32 count = RigValueLayoutOf(type).numberCount;
+        const uint32 count = NumberCountOf(type);
         switch (type) {
         case RigValueType::Bool:
             numbers[0] = *static_cast<const bool*>(data) ? 1.0 : 0.0;
@@ -149,6 +178,9 @@ struct RigNodeProbe : RigScene {
         case RigValueType::Int:
         case RigValueType::Enum:
             numbers[0] = *static_cast<const int32*>(data);
+            break;
+        case RigValueType::PoseItem:
+            numbers[0] = TakePoseNumber(*static_cast<const RigPoseItem*>(data));
             break;
         case RigValueType::Transform: {
             const auto& transform = *static_cast<const Transform3d*>(data);

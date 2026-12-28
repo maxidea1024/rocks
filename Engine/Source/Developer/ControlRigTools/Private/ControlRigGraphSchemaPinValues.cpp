@@ -59,6 +59,7 @@ GraphPinValueKind PinValueKind(nodegraph::PinTypeId type) noexcept {
     case RigValueType::Quaternion:
     case RigValueType::Transform:
     case RigValueType::Element:
+    case RigValueType::PoseItem:
         break;
     }
 

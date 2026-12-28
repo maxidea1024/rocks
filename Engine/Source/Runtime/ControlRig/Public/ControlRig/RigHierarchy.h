@@ -212,6 +212,13 @@ public:
     RigControlValue ControlValue(uint32 element,
                                  RigPoseKind pose = RigPoseKind::Current) const noexcept;
 
+    // SetTransform과 같고, 회전을 내는 각도 가운데 지금 각도가 아니라 angles에 가장 가까운 것을
+    // 기억한다. 담아 둔 자세를 되돌릴 때 370°가 10°가 되지 않게 한다. 거짓이면 바꾸지 않았다:
+    // SetTransform이 거짓일 때와, angles가 유한하지 않을 때다.
+    bool SetControlTransform(uint32 element, const Transform3d& value, RigSpace space,
+                             const Rotator<double>& angles, RigPoseKind pose = RigPoseKind::Current,
+                             RigChildMotion children = RigChildMotion::Follow) noexcept;
+
     // 제한으로 자른 값을 쓴다. 각도는 적은 대로 기억한다(370°는 370°다). 거짓이면 바꾸지 않았다:
     // 쓰는 수가 유한하지 않다.
     bool SetControlValue(uint32 element, const RigControlValue& value,
@@ -275,6 +282,10 @@ public:
     //   slot.Value().Get<double>() = length;
     Result<RigValueSlot> EnsureMetadata(uint32 element, Name name, RigValueType type,
                                         bool isArray) noexcept;
+
+    // 그 이름의 값을 source와 같은 배열로 한다. 없으면 만들고, 타입이 달라도 된다. 오류:
+    // InvalidArgument(빈 이름), OutOfMemory. 실패하면 앞의 값이 남는다.
+    Result<void> SetMetadataArray(uint32 element, Name name, const RigArray& source) noexcept;
 
     // 있던 것을 지웠으면 참이다.
     bool RemoveMetadata(uint32 element, Name name) noexcept;
@@ -394,8 +405,9 @@ private:
                      RigChildMotion children) noexcept;
     void WriteControlValue(uint32 element, uint32 pose, const RigControlValue& value,
                            RigChildMotion children) noexcept;
+    // 각도는 nearest에 가장 가까운 것이다. local이 낡았으면 먼저 맞춰 둔다.
     void WriteControlLocal(uint32 element, uint32 pose, const Transform3d& local,
-                           RigChildMotion children) noexcept;
+                           const Rotator<double>& nearest, RigChildMotion children) noexcept;
     void InvalidateGlobals(uint32 pose) noexcept;
     bool ResetParents(RigElementKind kind) noexcept;
 
@@ -425,6 +437,10 @@ private:
     // CopyFrom이 실패하지 않고 옮길 자리를 얻는다. 지금 내용은 그대로다.
     Result<void> ReserveMetadata(const RigHierarchy& source) noexcept;
     void CopyMetadata(const RigHierarchy& source) noexcept;
+    // name의 항목의 번호다. 없으면 쓰지 않는 항목(freeMetadata_)을 준다. LinkMetadata를 부르기
+    // 전에는 목록에 없다.
+    Result<uint32> TakeMetadata(uint32 element, Name name) noexcept;
+    void LinkMetadata(uint32 element, Name name) noexcept;
     // 목록에서 뺀 항목을 다시 쓸 수 있게 한다.
     void FreeMetadata(uint32 index) noexcept;
 

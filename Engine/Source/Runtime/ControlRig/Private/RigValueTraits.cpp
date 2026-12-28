@@ -93,6 +93,8 @@ void FillRigValueDefaults(RigValueType type, void* data, usize count) noexcept {
         return FillValues<LinearColor>(data, count);
     case RigValueType::Element:
         return FillValues<RigElementRef>(data, count);
+    case RigValueType::PoseItem:
+        return FillValues<RigPoseItem>(data, count);
     }
 }
 
@@ -174,6 +176,9 @@ bool ReadRigValue(RigValueType type, Span<const double> numbers, Span<const Name
         *static_cast<RigElementRef*>(data) = element;
         return true;
     }
+    case RigValueType::PoseItem:
+        // 적을 수가 없으므로 기본값이다.
+        return true;
     }
 
     return false;

@@ -257,6 +257,11 @@ TEST(ControlRigHierarchy_FindsWrongMetadata) {
     CHECK(wrong(0));
     list[0].type = static_cast<RigValueType>(RigValueTypeCount);
     CHECK(wrong(0));
+    // 자세는 비어 있어도 에셋의 메타데이터가 되지 못한다.
+    list[0].type = RigValueType::PoseItem;
+    list[0].value.numbers.Clear();
+    CHECK(wrong(0));
+    CHECK(list[0].value.numbers.TryPushBack(1.0) && list[0].value.numbers.TryPushBack(2.0));
     list[0].type = RigValueType::Float;
     ControlRigMetadata again(scene.allocator);
     again.name = scene.Text("length");
@@ -356,6 +361,14 @@ TEST(ControlRigValue_ReadsEveryType) {
         CHECK(out.Type() == type && out.Count() == 1);
         CHECK(ReadControlRigValue(value, type, true, out));
         CHECK(out.Type() == type && out.Count() == 0);
+        if (type == RigValueType::PoseItem) {
+            // 적을 수가 없으므로 비어 있을 때만 읽는다.
+            CHECK(value.numbers.TryPushBack(0.0));
+            CHECK(ReadControlRigValue(value, type, true, out).Error() ==
+                  ErrorCode::InvalidArgument);
+            continue;
+        }
+
         const RigPinDefault identity = RigPinDefault::Of(type);
         for (uint32 item = 0; item < 3; ++item) {
             CHECK(value.numbers.TryAppend(Span<const double>(identity.numbers, width)));

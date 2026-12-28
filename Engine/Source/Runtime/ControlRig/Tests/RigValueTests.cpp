@@ -1,5 +1,6 @@
 #include "RigTestHierarchy.h"
 
+#include <Base/InitializerList.h>
 #include <ControlRig/RigArray.h>
 #include <ControlRig/RigPinDefault.h>
 #include <ControlRig/RigValueComponent.h>
@@ -14,7 +15,7 @@ namespace {
 constexpr double Nan = platform::PlatformMath::QuietNaN<double>();
 
 struct ValueStorage {
-    alignas(MaxRigValueAlignment) uint8 bytes[128];
+    alignas(MaxRigValueAlignment) uint8 bytes[MaxRigValueSize];
 
     template <typename T>
     const T& As() const noexcept {
@@ -34,7 +35,10 @@ bool Reads(RigValueType type, ValueStorage& out, Span<const Name> names,
 TEST(RigValue_LayoutsFitTheirTypes) {
     for (uint32 index = 0; index < RigValueTypeCount; ++index) {
         const RigValueLayout layout = RigValueLayoutOf(static_cast<RigValueType>(index));
-        CHECK(layout.size != 0 && layout.numberCount != 0);
+        // 자세는 상수로 적을 수 없다.
+        CHECK(layout.size != 0 && layout.size <= MaxRigValueSize);
+        CHECK((layout.numberCount == 0) ==
+              (static_cast<RigValueType>(index) == RigValueType::PoseItem));
         CHECK(layout.alignment <= MaxRigValueAlignment && layout.size % layout.alignment == 0);
         CHECK(layout.numberCount <= RigPinDefault::MaxNumbers);
     }
@@ -63,6 +67,12 @@ TEST(RigValue_DefaultsMatchThePinDefaults) {
             CHECK(filled.As<Name>() == read.As<Name>());
         } else if (type == RigValueType::Element) {
             CHECK(filled.As<RigElementRef>() == read.As<RigElementRef>());
+        } else if (type == RigValueType::PoseItem) {
+            for (const ValueStorage* const each : {&filled, &read}) {
+                const RigPoseItem& item = each->As<RigPoseItem>();
+                CHECK(item.element.key.name.IsNone() && IsIdentity(item.local) &&
+                      IsIdentity(item.global) && !item.hasCurveValue && item.curveValue == 0.0);
+            }
         } else {
             CHECK(platform::MemoryCompare(filled.bytes, read.bytes, layout.size) == 0);
         }

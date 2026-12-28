@@ -8,11 +8,11 @@ namespace {
 
 // 번호는 RigPinTypeOf와 ControlRigPinType.h의 상수다.
 constexpr nodegraph::PinTypeInfo FixedPinTypes[] = {
-    {"Bool"},      {"Bool[]"},    {"Int"},        {"Int[]"},        {"Float"},     {"Float[]"},
-    {"Name"},      {"Name[]"},    {"Vec2"},       {"Vec2[]"},       {"Vec3"},      {"Vec3[]"},
-    {"Rotator"},   {"Rotator[]"}, {"Quaternion"}, {"Quaternion[]"}, {"Transform"}, {"Transform[]"},
-    {"Color"},     {"Color[]"},   {"Element"},    {"Element[]"},    {"Enum"},      {"Enum[]"},
-    {"Execution"}, {"Any"},       {"Any[]"},
+    {"Bool"},     {"Bool[]"},     {"Int"},        {"Int[]"},        {"Float"},     {"Float[]"},
+    {"Name"},     {"Name[]"},     {"Vec2"},       {"Vec2[]"},       {"Vec3"},      {"Vec3[]"},
+    {"Rotator"},  {"Rotator[]"},  {"Quaternion"}, {"Quaternion[]"}, {"Transform"}, {"Transform[]"},
+    {"Color"},    {"Color[]"},    {"Element"},    {"Element[]"},    {"Enum"},      {"Enum[]"},
+    {"PoseItem"}, {"PoseItem[]"}, {"Execution"},  {"Any"},          {"Any[]"},
 };
 static_assert(sizeof(FixedPinTypes) / sizeof(FixedPinTypes[0]) == RigFirstEnumPinType,
               "every rig pin type needs a name");

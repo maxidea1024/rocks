@@ -22,6 +22,7 @@ constexpr RigValueType AllRigTypes[] = {
     RigValueType::Bool,      RigValueType::Int,   RigValueType::Float,   RigValueType::Name,
     RigValueType::Vec2,      RigValueType::Vec3,  RigValueType::Rotator, RigValueType::Quaternion,
     RigValueType::Transform, RigValueType::Color, RigValueType::Element, RigValueType::Enum,
+    RigValueType::PoseItem,
 };
 static_assert(sizeof(AllRigTypes) / sizeof(AllRigTypes[0]) == RigValueTypeCount,
               "flow nodes accept every rig value type");

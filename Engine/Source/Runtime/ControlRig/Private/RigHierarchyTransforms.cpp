@@ -344,6 +344,7 @@ void RigHierarchy::UpdateGlobal(uint32 element, uint32 pose) const noexcept {
 void RigHierarchy::UpdateParents(uint32 element, uint32 pose) const noexcept {
     for (uint32 link = elements_[element].firstParent; link != NoElement;
          link = links_[link].nextParent) {
+        ++visitedCount_;
         if (links_[link].weights[pose].AffectsAny()) {
             UpdateGlobal(links_[link].parent, pose);
         }
@@ -352,6 +353,7 @@ void RigHierarchy::UpdateParents(uint32 element, uint32 pose) const noexcept {
 
 Transform3d RigHierarchy::LocalFromGlobal(uint32 element, uint32 pose,
                                           const Transform3d& global) const noexcept {
+    visitedCount_ += elements_[element].parentCount;
     Transform3d local = RemoveParents(element, pose, global, OffsetLocal(element, pose));
     const Element& entry = elements_[element];
     if (entry.key.kind == RigElementKind::Control) {
@@ -419,6 +421,8 @@ bool RigHierarchy::SetTransform(uint32 element, const Transform3d& value, RigSpa
 
     const uint32 index = IndexOf(pose);
     if (kind == RigElementKind::Control) {
+        // 앞 각도다. 아래에서 local을 맞추면 함께 바뀐다.
+        const Rotator<double>& angles = ControlOf(element).angles[index];
         if (space == RigSpace::Global) {
             // 되구한 local은 반올림만큼 달라서 local끼리는 같은 값인지 알 수 없다.
             const ElementPose& state = elements_[element].poses[index];
@@ -429,15 +433,42 @@ bool RigHierarchy::SetTransform(uint32 element, const Transform3d& value, RigSpa
             UpdateLocal(element, index);
             UpdateParents(element, index);
             normalized = LocalFromGlobal(element, index, normalized);
+        } else {
+            UpdateLocal(element, index);
         }
 
-        WriteControlLocal(element, index, normalized, children);
+        WriteControlLocal(element, index, normalized, angles, children);
     } else if (space == RigSpace::Local) {
         WriteLocal(element, index, normalized, children);
     } else {
         WriteGlobal(element, index, normalized, children);
     }
 
+    return true;
+}
+
+bool RigHierarchy::SetControlTransform(uint32 element, const Transform3d& value, RigSpace space,
+                                       const Rotator<double>& angles, RigPoseKind pose,
+                                       RigChildMotion children) noexcept {
+    Transform3d local;
+    if (!NormalizeRigTransform(value, local) || !angles.IsFinite()) {
+        return false;
+    }
+
+    const uint32 index = IndexOf(pose);
+    UpdateLocal(element, index);
+    if (space == RigSpace::Global) {
+        // 자리가 그대로여도 각도는 바뀔 수 있다. 되구하지 않고 지금 local을 쓴다.
+        const ElementPose& state = elements_[element].poses[index];
+        if (state.isGlobalValid && IsSameTransform(state.global, local)) {
+            local = state.local;
+        } else {
+            UpdateParents(element, index);
+            local = LocalFromGlobal(element, index, local);
+        }
+    }
+
+    WriteControlLocal(element, index, local, angles, children);
     return true;
 }
 

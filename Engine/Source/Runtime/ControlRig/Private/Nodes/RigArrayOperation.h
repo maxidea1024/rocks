@@ -13,6 +13,7 @@ inline constexpr RigValueType ArrayTypes[] = {
     RigValueType::Bool,      RigValueType::Int,   RigValueType::Float,   RigValueType::Name,
     RigValueType::Vec2,      RigValueType::Vec3,  RigValueType::Rotator, RigValueType::Quaternion,
     RigValueType::Transform, RigValueType::Color, RigValueType::Enum,    RigValueType::Element,
+    RigValueType::PoseItem,
 };
 
 // type의 원소 count개를 옮기는 만큼을 명령의 수에 더한다. 거짓이면 노드는 바로 돌아간다.

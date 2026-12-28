@@ -4,6 +4,7 @@
 #include "RigValueEquality.h"
 
 #include <ControlRig/RigElementRef.h>
+#include <ControlRig/RigPoseItem.h>
 #include <Core/Assert.h>
 #include <Core/Hash/TypeHash.h>
 #include <Core/Math/MathUtility.h>
@@ -27,6 +28,24 @@ bool MixNumbers(const double* numbers, uint32 count, uint64& hash) noexcept {
     return true;
 }
 
+bool MixTransform(const Transform3d& transform, uint64& hash) noexcept {
+    const double numbers[] = {
+        transform.rotation.x,    transform.rotation.y,    transform.rotation.z,
+        transform.rotation.w,    transform.translation.x, transform.translation.y,
+        transform.translation.z, transform.scale.x,       transform.scale.y,
+        transform.scale.z,
+    };
+    return MixNumbers(numbers, 10, hash);
+}
+
+bool MixPoseItem(const RigPoseItem& item, uint64& hash) noexcept {
+    hash = HashCombine(Hash<RigElementKey>{}(item.element.key), item.hasCurveValue ? 1 : 0);
+    const double numbers[] = {item.angles.pitch, item.angles.yaw, item.angles.roll,
+                              item.curveValue};
+    return MixTransform(item.local, hash) && MixTransform(item.global, hash) &&
+           MixNumbers(numbers, 4, hash);
+}
+
 // 같은 값은 해시도 같다. 무엇과도 같지 않은 값이면 거짓이다.
 bool HashRigValue(RigValueType type, const void* value, uint64& hash) noexcept {
     hash = 0;
@@ -44,16 +63,10 @@ bool HashRigValue(RigValueType type, const void* value, uint64& hash) noexcept {
     case RigValueType::Element:
         hash = Hash<RigElementKey>{}(static_cast<const RigElementRef*>(value)->key);
         return true;
-    case RigValueType::Transform: {
-        const auto& transform = *static_cast<const Transform3d*>(value);
-        const double numbers[] = {
-            transform.rotation.x,    transform.rotation.y,    transform.rotation.z,
-            transform.rotation.w,    transform.translation.x, transform.translation.y,
-            transform.translation.z, transform.scale.x,       transform.scale.y,
-            transform.scale.z,
-        };
-        return MixNumbers(numbers, 10, hash);
-    }
+    case RigValueType::Transform:
+        return MixTransform(*static_cast<const Transform3d*>(value), hash);
+    case RigValueType::PoseItem:
+        return MixPoseItem(*static_cast<const RigPoseItem*>(value), hash);
     default: {
         const RigNumbers numbers = ReadNumbers(type, value);
         return MixNumbers(numbers.values, numbers.count, hash);

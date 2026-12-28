@@ -195,7 +195,8 @@ constexpr RigNodeType Nodes[] = {
              "All Find Search Collection Name Bones Controls Nulls Curves Wildcard",
              "Returns the items of a kind whose names contain the text. An empty text returns "
              "every item. With * or ? the whole name must match: * is any text and ? is one "
-             "character. Upper and lower case letters are the same. The node looks at every item, "
+             "character. Upper and lower case letters are the same. A text that is only _ and a "
+             "number is an empty name: write *_2 instead of _2. The node looks at every item, "
              "so run it in the construction event and keep the result in a variable."),
     PureNode("Rig.GetChildren", "Get Children", Category, ChildrenPins, &EvaluateChildren,
              "Collection Descendants Recursive Hierarchy",

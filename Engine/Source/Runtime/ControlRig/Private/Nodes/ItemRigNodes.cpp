@@ -95,6 +95,12 @@ void EvaluateClosest(RigNodeContext& context, const void*, Inputs inputs,
         const Vec3d offset =
             context.Hierarchy().Transform(element, RigSpace::Global).translation - point;
         const double distance = LengthOf(RigNumbers{{offset.x, offset.y, offset.z}, 3});
+        if (!math::IsFinite(distance)) {
+            // 넘친 자리는 무엇과도 견줄 수 없다. 알리고 나머지에서 찾는다.
+            context.Fail(RigNodeError::NotFinite, items[item].key);
+            continue;
+        }
+
         if (closest == NoElement || distance < shortest) {
             closest = element;
             closestItem = item;
@@ -194,7 +200,7 @@ void EvaluateReplace(RigNodeContext& context, const void*, Inputs inputs,
             result.key.name = Name();
         } else if (ReplaceNameText(text.Value().View(), old.Value().View(),
                                    replacement.Value().View(), match, replaced)) {
-            result.key.name = context.MakeName(replaced.View());
+            result.key.name = context.MakeName(replaced.View(), item.key);
         }
 
         result.lastFound = context.TryFindElement(result);
@@ -231,7 +237,9 @@ constexpr RigNodeType Nodes[] = {
              "Returns the items with the text Old in their names replaced by New. Use it to get "
              "the right side from the left side. Set Match to End to change _l without changing "
              "names such as upper_leg_l in the middle. Items that the rig does not have stay in "
-             "the list unless Remove Missing is on. Run it in the construction event and keep the "
+             "the list unless Remove Missing is on. A text that is only _ and a number is an empty "
+             "name, so write more of the name, such as finger_1. Run it in the construction event "
+             "and keep the "
              "result in a variable."),
 };
 

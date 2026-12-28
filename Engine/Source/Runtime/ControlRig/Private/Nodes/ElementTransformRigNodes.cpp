@@ -5,9 +5,9 @@
 #include "RigNumbers.h"
 #include "RigSpatialMath.h"
 #include "RigTransformPart.h"
+#include "RigTransformWrite.h"
 
 #include <ControlRig/RigSpace.generated.h>
-#include <Core/Algorithms.h>
 
 // 요소의 변환을 읽고 쓰는 노드다(Docs/Design/ControlRig 9.3절).
 namespace rocks::rig_nodes {
@@ -140,31 +140,6 @@ void ExecuteSet(RigExecutionContext& context, const void*, Inputs inputs, Output
     writer.WriteBlended(element, target, weight);
 }
 
-// 쓰기로 정한 요소 하나다.
-struct TransformWrite {
-    Transform3d target;
-    uint32 element = 0;
-    // 목록에서의 번호다.
-    uint32 item = 0;
-    uint32 rank = 0;
-};
-
-// 같은 요소가 여럿이면 목록의 뒤의 것만 남긴다. 남은 수를 돌려준다.
-uint32 KeepLastWrites(Span<TransformWrite> writes) noexcept {
-    algo::Sort(writes, [](const TransformWrite& left, const TransformWrite& right) noexcept {
-        return left.element != right.element ? left.element < right.element
-                                             : left.item < right.item;
-    });
-    uint32 count = 0;
-    for (usize index = 0; index < writes.Size(); ++index) {
-        if (index + 1 == writes.Size() || writes[index + 1].element != writes[index].element) {
-            writes[count++] = writes[index];
-        }
-    }
-
-    return count;
-}
-
 void ExecuteSetAll(RigExecutionContext& context, const void*, Inputs inputs, Outputs) noexcept {
     const Span<const RigElementRef> items = inputs[0].Values<RigElementRef>();
     const Span<const Transform3d> values = inputs[3].Values<Transform3d>();
@@ -183,12 +158,11 @@ void ExecuteSetAll(RigExecutionContext& context, const void*, Inputs inputs, Out
         return;
     }
 
-    const Span<TransformWrite> memory = context.Scratch<TransformWrite>(count);
+    const Span<RigTransformWrite> memory = context.Scratch<RigTransformWrite>(count);
     if (memory.Size() != count) {
         return;
     }
 
-    // 쓰기 전에 목표를 모두 정한다. 하나씩 읽고 쓰면 부모를 따라 이미 움직인 자식을 다시 섞는다.
     const RigElementWriter writer(context, ReadSpace(inputs[1]), ReadPose(inputs[2]),
                                   ReadChildMotion(inputs[5]));
     uint32 used = 0;
@@ -200,19 +174,13 @@ void ExecuteSetAll(RigExecutionContext& context, const void*, Inputs inputs, Out
         }
 
         target = weight < 1.0 ? BlendTransforms(writer.Read(element), target, weight) : target;
-        memory[used++] = TransformWrite{target, element, item, 0};
+        memory[used++] = RigTransformWrite{target, Rotator<double>(), element, item, 0};
     }
 
-    const Span<TransformWrite> writes = memory.Left(KeepLastWrites(memory.Left(used)));
+    const Span<RigTransformWrite> writes = memory.Left(KeepLastWrites(memory.Left(used)));
     for (const RigPoseKind pose : writer.Poses()) {
-        for (TransformWrite& write : writes) {
-            write.rank = context.Hierarchy().ParentRank(write.element, pose);
-        }
-
-        algo::Sort(writes, [](const TransformWrite& left, const TransformWrite& right) noexcept {
-            return left.rank < right.rank;
-        });
-        for (const TransformWrite& write : writes) {
+        SortWrites(context.Hierarchy(), pose, writes);
+        for (const RigTransformWrite& write : writes) {
             writer.Write(write.element, write.target, pose);
         }
     }

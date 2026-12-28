@@ -4,6 +4,7 @@
 #include <ControlRig/RigExecutionContext.h>
 #include <ControlRig/RigHierarchy.h>
 #include <Core/Containers/Span.h>
+#include <Core/Math/Rotator.h>
 #include <Core/Math/Transform.h>
 
 namespace rocks::rig_nodes {
@@ -30,6 +31,11 @@ public:
     // 자세 하나에 쓴다. target은 유한하고 회전의 길이가 1이어야 한다. 쓰지 못하면 NotFinite를
     // 알린다.
     void Write(uint32 element, const Transform3d& target, RigPoseKind pose) const noexcept;
+
+    // Current에 쓰고, 컨트롤이면 angles에 가장 가까운 각도를 기억한다. 담아 둔 자세를 되돌릴 때
+    // 쓴다. target의 조건과 오류는 Write와 같다.
+    void WriteCurrent(uint32 element, const Transform3d& target,
+                      const Rotator<double>& angles) const noexcept;
 
     // 지금 변환에서 target으로 weight만큼 간 것을 쓴다. 쓸 수 없는 target이면 NotFinite를 알리고
     // 아무것도 쓰지 않는다.

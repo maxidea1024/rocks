@@ -70,6 +70,43 @@ TEST(RigMetadata_ChangesTheType) {
     CHECK(NumberOf(rig, bone, name) == 4.0);
 }
 
+// 배열을 쓰다가 메모리가 모자라면 앞의 값이 남고, 없던 이름은 생기지 않는다.
+TEST(RigMetadata_FailedArraysKeepTheOldValue) {
+    RigScene scene;
+    NFailAllocator failing(scene.allocator);
+    RigHierarchy rig(failing);
+    RigHierarchyBuilder builder(rig);
+    REQUIRE(builder.AddBone(scene.Text("bone"), NoElement, At(0.0, 0.0, 0.0)));
+    const Name name = scene.Text("value");
+    RigArray places(RigValueType::Vec3, scene.allocator);
+    REQUIRE(places.Resize(2));
+    places.Values<Vec3d>()[1] = Vec3d(1.0, 2.0, 3.0);
+    REQUIRE(rig.SetMetadataArray(0, name, places));
+    RigArray numbers(RigValueType::Float, scene.allocator);
+    REQUIRE(numbers.Resize(100));
+    numbers.Values<double>()[99] = 7.0;
+    const Name other = scene.Text("other");
+    failing.FailFromAttempt(1);
+    CHECK(rig.SetMetadataArray(0, name, numbers).Error() == ErrorCode::OutOfMemory);
+    CHECK(rig.SetMetadataArray(0, other, numbers).Error() == ErrorCode::OutOfMemory);
+    RigValueView value;
+    REQUIRE(rig.FindMetadata(0, name, value) && value.Type() == RigValueType::Vec3);
+    CHECK(value.Values<Vec3d>().Size() == 2 && value.Values<Vec3d>()[1] == Vec3d(1.0, 2.0, 3.0));
+    CHECK(!rig.HasMetadata(0, other) && rig.MetadataCount(0) == 1);
+
+    failing.DisableFailure();
+    REQUIRE(rig.SetMetadataArray(0, name, numbers) && rig.SetMetadataArray(0, other, places));
+    REQUIRE(rig.FindMetadata(0, name, value) && value.Type() == RigValueType::Float);
+    CHECK(value.IsArray() && value.Values<double>().Size() == 100 &&
+          value.Values<double>()[99] == 7.0);
+    CHECK(rig.MetadataCount(0) == 2);
+    CHECK(rig.SetMetadataArray(0, Name(), places).Error() == ErrorCode::InvalidArgument);
+    // 값 하나였던 이름도 배열이 된다.
+    SetNumber(rig, 0, name, 1.0);
+    REQUIRE(rig.SetMetadataArray(0, name, numbers) && rig.FindMetadata(0, name, value));
+    CHECK(value.IsArray() && value.Values<double>().Size() == 100);
+}
+
 TEST(RigMetadata_RemovesAndReuses) {
     RigScene scene;
     RigHierarchy& rig = scene.hierarchy;

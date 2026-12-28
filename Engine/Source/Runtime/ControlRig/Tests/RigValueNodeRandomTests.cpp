@@ -27,8 +27,54 @@ double AnyNumber(RandomStream& random) noexcept {
     return edge < Count ? Edges[edge] : Between(random, -10.0, 10.0);
 }
 
+Transform3d AnyTransform(RandomStream& random) noexcept {
+    // 절반은 쓸 수 있는 변환이다. 모두 아무 수면 거의 다 거절되어 섞고 쓰는 데까지 가지 못한다.
+    if (random.NextInt32InRange(0, 1) == 0) {
+        return RandomTransform(random);
+    }
+
+    const auto number = [&random]() noexcept { return AnyNumber(random); };
+    return Transform3d(Quatd(number(), number(), number(), number()),
+                       Vec3d(number(), number(), number()), Vec3d(number(), number(), number()));
+}
+
+RigPoseItem AnyPoseItem(RigNodeProbe& probe, RandomStream& random) noexcept {
+    RigPoseItem item;
+    item.element.key.kind = static_cast<RigElementKind>(random.NextInt32InRange(0, 3));
+    item.element.key.name = probe.NameOf(random.NextInt32InRange(0, 2));
+    item.local = AnyTransform(random);
+    item.global = AnyTransform(random);
+    item.angles = Rotator<double>(AnyNumber(random), AnyNumber(random), AnyNumber(random));
+    item.curveValue = AnyNumber(random);
+    item.hasCurveValue = random.NextInt32InRange(0, 1) == 0;
+    return item;
+}
+
+bool IsFinitePose(const RigPoseItem& item) noexcept {
+    const auto isFinite = [](const Transform3d& value) noexcept {
+        return value.rotation.IsFinite() && value.translation.IsFinite() && value.scale.IsFinite();
+    };
+    return isFinite(item.local) && isFinite(item.global) && item.angles.IsFinite() &&
+           math::IsFinite(item.curveValue);
+}
+
+// 유한하지만 부모와 곱하면 넘칠 만큼 큰 수가 있는지다.
+bool IsHuge(const Transform3d& value) noexcept {
+    const auto isHuge = [](double number) noexcept {
+        return math::IsFinite(number) && math::Abs(number) > 1.0e60;
+    };
+    return isHuge(value.translation.x) || isHuge(value.translation.y) ||
+           isHuge(value.translation.z) || isHuge(value.scale.x) || isHuge(value.scale.y) ||
+           isHuge(value.scale.z);
+}
+
 void Randomize(RigNodeProbe& probe, const RigValueSlot& slot, RandomStream& random,
                void* data) noexcept {
+    if (slot.Type() == Type::PoseItem) {
+        *static_cast<RigPoseItem*>(data) = AnyPoseItem(probe, random);
+        return;
+    }
+
     double numbers[10] = {};
     for (double& number : numbers) {
         number = AnyNumber(random);
@@ -88,7 +134,9 @@ void AddElements(RigNodeProbe& probe) noexcept {
 
 // 받은 값을 그대로 옮기는 노드다. NaN을 넣으면 NaN이 나온다. 계산하거나 요소에 쓰는 노드가 막는다.
 bool MovesValues(StringView key) noexcept {
-    return key.StartsWith("Rig.Array.") || key.StartsWith("Rig.GetMetadata");
+    // Blend Poses는 짝이 없거나 섞지 못한 항목을 A의 것 그대로 낸다.
+    return key.StartsWith("Rig.Array.") || key.StartsWith("Rig.GetMetadata") ||
+           key == "Rig.BreakPoseItem" || key == "Rig.FindPoseItem" || key == "Rig.BlendPoses";
 }
 
 } // namespace
@@ -132,12 +180,17 @@ TEST(RigValueNodes_ResultsAreAlwaysFinite) {
                             continue;
                         }
 
-                        double found[10] = {};
-                        const uint32 count = RigNodeProbe::ReadValue(
-                            output.Type(),
+                        const void* const data =
                             output.IsArray() ? output.AsArray().At(static_cast<uint32>(item))
-                                             : output.Data(),
-                            found);
+                                             : output.Data();
+                        if (output.Type() == Type::PoseItem) {
+                            isFinite =
+                                isFinite && IsFinitePose(*static_cast<const RigPoseItem*>(data));
+                            continue;
+                        }
+
+                        double found[10] = {};
+                        const uint32 count = RigNodeProbe::ReadValue(output.Type(), data, found);
                         for (uint32 number = 0; number < count; ++number) {
                             isFinite = isFinite && math::IsFinite(found[number]);
                         }
@@ -154,6 +207,61 @@ TEST(RigValueNodes_ResultsAreAlwaysFinite) {
             }
         }
     }
+}
+
+// 무엇을 되돌려도 본에 NaN이 들어가지 않고, 섞은 자세는 A의 것이거나 유한하다.
+TEST(RigValueNodes_PosesNeverPoisonTheRig) {
+    RandomStream random(4217);
+    RigNodeProbe set("Rig.SetPose", Type::Float);
+    RigNodeProbe blend("Rig.BlendPoses", Type::Float);
+    AddElements(set);
+    AddElements(blend);
+    uint32 cleanRuns = 0;
+    for (uint32 round = 0; round < 2000; ++round) {
+        for (RigNodeProbe* const probe : {&set, &blend}) {
+            for (uint32 pin = 0; pin < probe->inputs.Size(); ++pin) {
+                const RigValueSlot slot = probe->Input(pin);
+                if (!slot.IsArray()) {
+                    Randomize(*probe, slot, random, slot.Data());
+                    continue;
+                }
+
+                const uint32 count = static_cast<uint32>(random.NextInt32InRange(0, 6));
+                CHECK(slot.Resize(count));
+                for (uint32 item = 0; item < count; ++item) {
+                    Randomize(*probe, slot, random, slot.Item(item));
+                }
+            }
+        }
+
+        // 아주 큰 수는 받지만 부모와 곱하다 넘칠 수 있다(9.2절). NaN과 무한대는 언제나 막는다.
+        bool canOverflow = false;
+        for (const RigPoseItem& item : set.Input(0).Values<RigPoseItem>()) {
+            canOverflow = canOverflow || IsHuge(item.local) || IsHuge(item.global);
+        }
+
+        cleanRuns += set.Run().failureCount == 0 ? 1 : 0;
+        for (uint32 element = 0; element < set.hierarchy.ElementCount(); ++element) {
+            if (HasRigTransform(set.hierarchy.Kind(element))) {
+                const Transform3d local = set.Local(element);
+                CHECK(canOverflow || (local.rotation.IsFinite() && local.translation.IsFinite() &&
+                                      local.scale.IsFinite()));
+            } else {
+                CHECK(math::IsFinite(set.hierarchy.CurveValue(element)));
+            }
+        }
+
+        set.hierarchy.ResetToInitial();
+        CHECK(blend.Run().isComplete);
+        const Span<const RigPoseItem> from = blend.Input(0).Values<RigPoseItem>();
+        const Span<const RigPoseItem> mixed = blend.Output(0).AsArray().Values<RigPoseItem>();
+        CHECK(mixed.Size() == from.Size() || mixed.IsEmpty());
+        for (usize index = 0; index < mixed.Size(); ++index) {
+            CHECK(mixed[index].element == from[index].element);
+        }
+    }
+
+    CHECK(cleanRuns > 100);
 }
 
 // 만들기에서 무엇을 넣어도 계층이 온전하다: 요소마다 이름으로 찾히고, 부모가 먼저인 차례가 있다.

@@ -2,7 +2,6 @@
 
 #include <ControlRig/RigValueTraits.h>
 #include <Core/Assert.h>
-#include <Core/Math/Transform.h>
 #include <Platform/Memory.h>
 
 namespace rocks::rig_nodes {
@@ -11,9 +10,6 @@ namespace {
 
 // 이만큼 옮길 때마다 명령 하나로 센다(7.6절).
 constexpr uint64 BytesPerInstruction = 64;
-
-// 값 하나의 크기의 상한이다.
-constexpr uint32 MaxValueBytes = sizeof(Transform3d);
 
 } // namespace
 
@@ -46,10 +42,10 @@ void MoveItems(const RigValueSlot& target, uint32 targetFirst, const RigArray& s
 void ReverseItems(const RigValueSlot& target, const RigArray& source) noexcept {
     const uint32 count = source.Count();
     const uint32 size = RigValueLayoutOf(source.Type()).size;
-    ROCKS_ASSERT(size <= MaxValueBytes);
+    ROCKS_ASSERT(size <= MaxRigValueSize);
     for (uint32 front = 0; front < (count + 1) / 2; ++front) {
         // 같은 배열이면 한쪽을 쓰기 전에 두 원소를 모두 읽어야 한다.
-        alignas(MaxRigValueAlignment) uint8 first[MaxValueBytes];
+        alignas(MaxRigValueAlignment) uint8 first[MaxRigValueSize];
         const uint32 back = count - 1 - front;
         platform::MemoryCopy(first, source.At(front), size);
         platform::MemoryMove(target.Item(front), source.At(back), size);

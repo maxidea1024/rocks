@@ -53,6 +53,20 @@ void RigElementWriter::Write(uint32 element, const Transform3d& target,
     }
 }
 
+void RigElementWriter::WriteCurrent(uint32 element, const Transform3d& target,
+                                    const Rotator<double>& angles) const noexcept {
+    RigHierarchy& hierarchy = context_.Hierarchy();
+    if (hierarchy.Kind(element) != RigElementKind::Control) {
+        Write(element, target, RigPoseKind::Current);
+        return;
+    }
+
+    if (!hierarchy.SetControlTransform(element, target, space_, angles, RigPoseKind::Current,
+                                       children_)) {
+        context_.Fail(RigNodeError::NotFinite, hierarchy.Key(element));
+    }
+}
+
 void RigElementWriter::WriteBlended(uint32 element, Transform3d target,
                                     double weight) const noexcept {
     if (!NormalizeTarget(context_, element, target)) {

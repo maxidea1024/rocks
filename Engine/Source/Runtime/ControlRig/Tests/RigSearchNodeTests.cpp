@@ -236,6 +236,23 @@ TEST(RigItemNodes_ClosestItem) {
           !scene.Output(3).Get<bool>());
 }
 
+// 넘친 자리가 앞에 있어도 고르지 않는다.
+TEST(RigItemNodes_ClosestSkipsOverflow) {
+    SearchScene scene("Rig.FindClosestItem");
+    Transform3d large = Transform3d::Identity();
+    large.scale = Vec3d::Splat(1.0e200);
+    const uint32 parent = scene.Bone("large", NoElement, large);
+    const uint32 lost = scene.Bone("lost", parent, At(1.0e200, 0.0, 0.0));
+    REQUIRE(!scene.Global(lost).translation.IsFinite());
+    scene.AimAll(0, lost, scene.arm);
+    CHECK(IsFailure(scene.Run(), RigNodeError::NotFinite, scene.hierarchy.Key(lost)));
+    CHECK(scene.Output(0).Get<RigElementRef>().key == scene.hierarchy.Key(scene.arm) &&
+          scene.Output(1).Get<int32>() == 1 && scene.Output(2).Get<double>() == 1.0);
+    scene.AimAll(0, lost);
+    CHECK(scene.Run().failureCount == 1 && !scene.Output(3).Get<bool>() &&
+          scene.Output(1).Get<int32>() == -1);
+}
+
 TEST(RigItemNodes_ParentIndices) {
     SearchScene scene("Rig.GetParentIndices");
     // knuckle이 없으므로 finger의 조상은 arm이다. arm이 두 번 있으면 앞의 자리다.
@@ -274,6 +291,17 @@ TEST(RigItemNodes_ReplaceNames) {
 
     scene.Input(4).Get<bool>() = true;
     CHECK(scene.Run().failureCount == 0 && scene.Gives(0, right, scene.sword));
+}
+
+// 이름이 되지 못하는 글이면 어느 항목인지 함께 알린다.
+TEST(RigItemNodes_ReplaceReportsTheItem) {
+    SearchScene scene("Rig.ReplaceItems");
+    const uint32 numbered = scene.Bone("hand_7", scene.root, At(0.0, 0.0, 0.0));
+    scene.AimAll(0, scene.arm, numbered);
+    scene.Input(1).Get<Name>() = scene.Text("hand");
+    CHECK(IsFailure(scene.Run(), RigNodeError::InvalidValue, scene.hierarchy.Key(numbered)));
+    // "_7"은 이름 풀에서 빈 이름이다.
+    CHECK(scene.Text("_7").IsNone());
 }
 
 // 찾는 노드는 훑은 만큼을 센다.

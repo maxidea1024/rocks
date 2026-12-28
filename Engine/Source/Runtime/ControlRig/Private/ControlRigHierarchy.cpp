@@ -370,7 +370,8 @@ Result<void> HierarchyReader::AddMetadata(uint32 index, uint32 item) noexcept {
     const uint32 element = added_[index];
     const ControlRigMetadata& source = rig_.elements[index].metadata[item];
     RigValueView previous;
-    if (IsEmptyName(source.name) || out_.FindMetadata(element, source.name, previous)) {
+    if (IsEmptyName(source.name) || source.type == RigValueType::PoseItem ||
+        out_.FindMetadata(element, source.name, previous)) {
         return ReportElement(Kind::InvalidMetadata, index, item);
     }
 

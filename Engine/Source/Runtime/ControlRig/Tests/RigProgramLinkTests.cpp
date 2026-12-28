@@ -110,6 +110,14 @@ TEST(RigProgramLink_ChecksConstants) {
         t.constants[0].count = RigNodeContext::MaxArrayCount + 1;
     }));
     CHECK(IsCorrupt([](LinkScene&, T& t) noexcept { t.constants[0].count = 60000; }));
+    // 자세는 수로 적을 수 없다. 배열은 비어 있어야 한다.
+    CHECK(IsCorrupt([](LinkScene&, T& t) noexcept {
+        (void)t.AddConstant(RigValueType::PoseItem, true, 1, Span<const double>());
+    }));
+    CHECK(!IsCorrupt([](LinkScene&, T& t) noexcept {
+        (void)t.AddConstant(RigValueType::PoseItem, true, 0, Span<const double>());
+        (void)t.AddConstant(RigValueType::PoseItem, false, 1, Span<const double>());
+    }));
     // Bool에 0.5다.
     CHECK(IsCorrupt([](LinkScene&, T& t) noexcept { t.numbers[0] = 0.5; }));
     CHECK(IsCorrupt([](LinkScene& s, T& t) noexcept {
