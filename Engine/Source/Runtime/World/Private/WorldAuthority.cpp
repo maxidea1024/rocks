@@ -76,14 +76,14 @@ Result<void> World::DestroyFinishedComponent(ObjectHandle component) noexcept {
     return DestroyComponent(component);
 }
 
-Result<void> World::ReleaseReceivedActor(ObjectHandle actor) noexcept {
+Result<void> World::ReleaseReceivedActor(ObjectHandle actor, bool keepNetObjects) noexcept {
     ActorRecord* record = FindActorRecord(actor);
     if (record == nullptr) {
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
 
     record->netReleased = true;
-    if (record->netHeld) {
+    if (record->netHeld && !keepNetObjects) {
         record->netHeld.Reset();
         // 파괴가 아니어도 회수할 것이 생겼다. 도는 중인 수집은 이미 표시했을 수 있다.
         gcPending_ = true;

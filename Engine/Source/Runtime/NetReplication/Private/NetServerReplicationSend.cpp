@@ -258,7 +258,7 @@ NetServerReplication::WritePhase(uint32 number, Phase phase, NetPacketWriter& pa
     PendingObjects& pending = connection.pending[static_cast<usize>(phase)];
     const auto count = static_cast<uint32>(slots_.Size());
     const uint32 first = pending.cursor < count ? pending.cursor : 0;
-    // 레코드는 실었지만 RPC가 남은 첫 객체다.
+    // 다음 패킷이 시작할 첫 객체다. 레코드는 실었지만 RPC가 남았거나, 큰 파괴를 미뤘다.
     uint32 unfinished = 0;
     // first부터 끝까지 본 뒤 처음부터 first 앞까지 본다.
     for (uint32 pass = 0; pass < 2; ++pass) {
@@ -343,6 +343,13 @@ NetServerReplication::WritePhase(uint32 number, Phase phase, NetPacketWriter& pa
                 }
 
                 if (!roomy || !written_.IsEmpty()) {
+                    if (record.state == NetRecordState::Destroying &&
+                        rpcs_->IsSealed(number, index)) {
+                        // 마지막 RPC까지 실은 파괴는 클 수 있다. 이것만 다음 패킷의 앞에 싣는다.
+                        unfinished = unfinished == 0 ? index : unfinished;
+                        break;
+                    }
+
                     pending.cursor = index;
                     return PhaseEnd::Full;
                 }

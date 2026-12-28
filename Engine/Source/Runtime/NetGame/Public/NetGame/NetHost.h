@@ -168,7 +168,9 @@ public:
     Result<void> SetActorGroup(ObjectHandle actor, NetGroupId group) noexcept;
     // 그룹을 없앤다. 오류: ServerReplication이 null이면 NotReady, 없는 그룹이면 InvalidArgument,
     // 쓰는 Actor나 필드가 남았거나, 붙은 것이 아직 풀리지 않았으면(메모리가 없거나 붙은 곳의 등록을
-    // 기다린다) Busy다. 다음 송신 뒤에 다시 부른다.
+    // 기다린다) Busy다. 다음 송신 뒤에 다시 부른다. 없어지는 중인 Actor도 OnDestroy가 끝날 때까지는
+    // 쓰는 것이다. 그 안에서 부른 RPC가 이 그룹에 간다. 그래서 마지막 Actor의 OnDestroy에서 부르면
+    // Busy다.
     Result<void> RemoveGroup(NetGroupId group) noexcept;
     // 접속자(NetPlayer::ConnectionId)의 NetServerReplication 연결 번호다. 없으면 0이다.
     uint32 ReplicationLinkOf(uint32 connectionId) const noexcept;

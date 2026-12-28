@@ -15,6 +15,14 @@ namespace {
 
 constexpr uint64 NsPerMs = 1'000'000;
 
+void EndLine(NetRpcHold& hold, NetRpcHold::Line& line, NetRpcOutboxHost& host,
+             NetRpcDrop why) noexcept {
+    hold.Sift(line, [&](NetHeldRpc& call) noexcept {
+        host.OnHeldCall(call.object, call.Schema(), {.drop = why});
+        return true;
+    });
+}
+
 } // namespace
 
 // 쥔 호출 하나를 지금 어떻게 할지다.
@@ -178,14 +186,19 @@ void NetRpcOutbox::EndHeld(NetRpcDrop why) noexcept {
     }
 
     for (usize line = 0; line < hold_->Lines(); ++line) {
-        hold_->Sift(hold_->At(line), [&](NetHeldRpc& call) noexcept {
-            host_->OnHeldCall(call.object, call.Schema(), {.drop = why});
-            return true;
-        });
+        EndLine(*hold_, hold_->At(line), *host_, why);
     }
 
     hold_->Trim();
     ReportHeld();
+}
+
+void NetRpcOutbox::DropHeld(ObjectHandle object, NetRpcDrop why) noexcept {
+    if (NetRpcHold::Line* line = hold_->Find(object); line != nullptr) {
+        EndLine(*hold_, *line, *host_, why);
+        hold_->Trim();
+        ReportHeld();
+    }
 }
 
 usize NetRpcOutbox::HeldCalls() const noexcept {

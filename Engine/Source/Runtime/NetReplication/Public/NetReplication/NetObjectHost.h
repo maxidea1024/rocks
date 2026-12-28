@@ -169,7 +169,14 @@ public:
 
     // 이제 이 객체의 상태가 오지 않는다. 객체는 남기고 이쪽이 관리한다(UE TornOff). 마지막 값의
     // 통지가 끝난 뒤에 온다.
-    virtual void Detach(NetObjectId id, ObjectHandle root) noexcept = 0;
+    //
+    // keepsParts면 실행 중에 더한 부분에 아직 돌지 않은 RPC가 남았을 수 있다. 부분마다
+    // DropKeptPart가 올 때까지 살려 두고, PhaseOf에도 그대로 답한다.
+    virtual void Detach(NetObjectId id, ObjectHandle root, bool keepsParts) noexcept = 0;
+
+    // Detach의 keepsParts로 살려 둔 부분을 이제 놓는다. 기본 subobject나 이미 없는 객체에도 온다.
+    // 이쪽 게임이 가리키는 것은 남는다.
+    virtual void DropKeptPart(ObjectHandle root, ObjectHandle object) noexcept = 0;
 
     // 아래 셋은 레벨에 놓인 객체에만 온다(NetClientReplication::Levels). 그 객체는 이쪽이 이미 갖고
     // 있으므로 Spawn과 FinishSpawn이 오지 않는다. 그 뒤의 함수는 다른 객체와 같다.

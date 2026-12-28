@@ -205,6 +205,8 @@ public:
     // 복제를 끝내고, 객체를 알던 연결에 파괴를 알린다. 옛 번호면 아무것도 하지 않는다. 자리는 모든
     // 연결이 파괴를 확인한 뒤에 다시 쓴다.
     ROCKS_NETREPLICATION_API void Unregister(NetObjectId id) noexcept;
+    // 받는 쪽도 함께 내리는 레벨의 객체다. 남은 RPC를 파괴에 싣지 않고 버린다. 경고하지 않는다.
+    ROCKS_NETREPLICATION_API void UnregisterWithLevel(NetObjectId id) noexcept;
 
     // 복제를 끝내지만 받는 쪽의 객체는 남긴다(UE TearOff). 지금 값을 마지막으로 보낸 뒤 알리므로,
     // 이 함수가 돌아온 뒤에는 객체를 없애도 된다. 멈춰 있던(Paused) 연결에는 마지막 값 없이
@@ -853,6 +855,8 @@ private:
     // 잡아 둔 자리에서 복제를 시작한다. 실패하면 자리는 비어 있다.
     Result<void> FillSlot(uint32 index, const NetObjectDesc& desc,
                           const NetValueContext& context) noexcept;
+    // Unregister의 나머지다. RPC는 정리했다. id는 등록한 것이다.
+    void FinishUnregister(NetObjectId id) noexcept;
     // Live인 객체의 등록을 푼다. 아는 연결이 없으면 자리도 놓는다.
     void EndSlot(uint32 index) noexcept;
     // Dying인 객체를 아는 연결에 알릴 NetRecordEnd다.

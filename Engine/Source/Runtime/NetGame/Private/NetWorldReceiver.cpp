@@ -214,7 +214,10 @@ void NetWorldReceiver::Settle(NetStatBlock* stats, uint64 nowNs) noexcept {
 }
 
 void NetWorldReceiver::RunRpcs(NetStatBlock* stats) noexcept {
-    replication_->RunRpcs(ContextOf(stats));
+    // World가 시작하기 전에는 아무 Actor도 시작하지 않는다. 기다리던 것을 버릴 때가 아니다.
+    if (world_.State() == WorldState::Playing) {
+        replication_->RunRpcs(ContextOf(stats));
+    }
 }
 
 void NetWorldReceiver::EndRpcs(NetStatBlock* stats, NetRpcDrop why) noexcept {
@@ -457,8 +460,16 @@ void NetWorldReceiver::DestroySubobject(NetObjectId, ObjectHandle root,
     }
 }
 
-void NetWorldReceiver::Detach(NetObjectId, ObjectHandle root) noexcept {
+void NetWorldReceiver::Detach(NetObjectId, ObjectHandle root, bool keepsParts) noexcept {
+    if (Received* entry = received_.Find(root); entry != nullptr) {
+        entry->keepsParts = keepsParts;
+    }
+
     Release(root);
+}
+
+void NetWorldReceiver::DropKeptPart(ObjectHandle root, ObjectHandle object) noexcept {
+    (void)world_.DropNetObject(root, object); // component면 이쪽이 놓을 것이 없다
 }
 
 void NetWorldReceiver::Release(ObjectHandle actor) noexcept {
@@ -484,7 +495,7 @@ void NetWorldReceiver::Release(ObjectHandle actor) noexcept {
     const bool moves = world_.IsActorMovedByServer(actor) && received != nullptr &&
                        ReadPlacement(*received, state) &&
                        state.placement.mode != NetPlacementMode::None;
-    auto released = world_.ReleaseReceivedActor(actor);
+    auto released = world_.ReleaseReceivedActor(actor, received != nullptr && received->keepsParts);
     if (moves) {
         world_.SetReceivedVelocity(actor, state.velocity); // 이제 이쪽이 이어서 움직인다
     }

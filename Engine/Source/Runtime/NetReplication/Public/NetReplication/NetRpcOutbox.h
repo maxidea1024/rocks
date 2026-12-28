@@ -130,6 +130,10 @@ public:
     // 버린다. 복제의 BeginPass 바로 뒤에 부른다. nowNs는 줄지 않는다.
     ROCKS_NETREPLICATION_API void BeginPass(uint64 nowNs) noexcept;
 
+    // object에 쥔 것을 이 까닭으로 끝낸다. 레벨과 함께 없어지는 객체에 쓴다. 이미 흐름에 넣은 것은
+    // 그대로다.
+    ROCKS_NETREPLICATION_API void DropHeld(ObjectHandle object, NetRpcDrop why) noexcept;
+
     // World가 끝난다. 남은 것을 모두 버리고 world_ended로 센다. 객체의 등록을 풀기 앞에 부른다.
     // 뒤에 부르면 객체와 함께 없어진 것으로 센다. 이 뒤에는 Submit하지 않는다.
     ROCKS_NETREPLICATION_API void End() noexcept;
@@ -284,6 +288,9 @@ private:
     Array<UniquePtr<Peer>> peers_; // 연결 번호 - 1의 자리
     Array<Written> written_;
     uint64 nowNs_ = 0; // 마지막으로 받은 시각이다
+    // 묶음에 다 들어가지 않은 것을 다시 알릴 시각과, 그사이 알리지 않은 수다.
+    uint64 nextCutWarningNs_ = 0;
+    uint64 quietCuts_ = 0;
 };
 
 } // namespace rocks::net

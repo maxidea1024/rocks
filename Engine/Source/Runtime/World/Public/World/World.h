@@ -871,12 +871,12 @@ public:
 
     // 서버가 받은 Actor의 복제를 끝내고 이쪽에 남겼다고 적는다. 이제 이쪽이 없앨 수 있으므로
     // 수명(Actor::SetLifeSpan)을 지금부터 센다. 받은 Actor의 수명은 그 전에는 세지 않는다. 권한은
-    // 생기지 않는다. NewNetObject로 만든 객체를 놓는다. 이제 Actor의 강한 참조가 살려 둔다. 위치도
-    // 이제 이쪽이 정한다(SetActorMovedByServer와, 모든 component의 SetComponentMovedByServer를 끈
-    // 것과 같다).
+    // 생기지 않는다. NewNetObject로 만든 객체를 놓는다. 이제 Actor의 강한 참조가 살려 둔다.
+    // keepNetObjects면 놓지 않는다. 하나씩 DropNetObject로 놓는다. 위치도 이제 이쪽이
+    // 정한다(SetActorMovedByServer와, 모든 component의 SetComponentMovedByServer를 끈 것과 같다).
     // 오류: 이 World에 없는 handle이면 StaleHandle, 수명을 걸 메모리가 없으면 OutOfMemory(적은 것은
     // 남는다. 다시 부르면 된다).
-    Result<void> ReleaseReceivedActor(ObjectHandle actor) noexcept;
+    Result<void> ReleaseReceivedActor(ObjectHandle actor, bool keepNetObjects = false) noexcept;
 
     // 서버가 놓은 받은 Actor를 다시 받는 상태로 돌린다(ReleaseReceivedActor의 반대). 레벨에 놓인
     // Actor를 서버가 다시 복제할 때 클라이언트의 복제 계층이 부른다. 수명을 멈춘다. 놓을 때 풀린

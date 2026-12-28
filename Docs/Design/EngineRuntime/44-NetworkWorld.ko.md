@@ -323,7 +323,7 @@ NW6d3이 더하는 알림은 다음과 같다. `ActorNotice`의 `component`는 `
 | `World::IsActorHeldByServer(actor)` | 서버에서 받았고 서버가 아직 놓지 않았다. 이쪽 엔진이 스스로 없애지 않는다 |
 | `World::DestroyFinishedComponent(component)` | 할 일을 마친 component를 엔진이 없앤다. 서버가 놓지 않은 Actor의, 서버에서 받은 component면 남긴다 |
 | `World::SetComponentReceived(component, bool)`·`IsComponentReceived(component)` | 서버에서 받는 component인가. 클라이언트의 복제 계층이 적는다. 받지 않은 Actor의 것을 켜면 `InvalidArgument`다. 클래스로 가르지 않는 까닭은 필드 없는 component도 복제할 수 있기 때문이다(게임 네트워킹 6.35절) |
-| `World::ReleaseReceivedActor(actor)` | 서버가 복제를 끝내고 이쪽에 남겼다. 수명을 지금부터 센다. 메모리가 없으면 `OutOfMemory`이고 다시 부르면 된다 |
+| `World::ReleaseReceivedActor(actor, keepNetObjects = false)` | 서버가 복제를 끝내고 이쪽에 남겼다. 수명을 지금부터 센다. 메모리가 없으면 `OutOfMemory`이고 다시 부르면 된다. `keepNetObjects`면 받은 소유 객체를 놓지 않고, 부른 쪽이 `DropNetObject`로 하나씩 놓는다. 그 객체에 온 RPC가 시작을 기다릴 때 쓴다(게임 네트워킹 8.15절) |
 | `World::DidActorFail(actor)` | `FinishSpawning`이 실패해 World가 없애는 중이다. 정리가 끝나면 거짓이다 |
 | `World::DidComponentFail(component)` | 등록, `OnAwake`, Tick 설정, 외부 통로의 시작에 실패해 정리를 기다린다. 정리가 끝나면 거짓이다 |
 | `World::NewNetObject`·`DropNetObject`·`HoldsNetObject` | Component가 아닌 부분을 Actor 아래에 만들고(이름은 component처럼 자동으로 붙인다) Actor가 없어지거나 서버가 놓을 때까지 살려 둔다. World를 닫는 데 방해가 되지 않게 Actor 레코드가 갖는다. `Actor`나 `Component`를 물려받은 타입이면 `InvalidArgument`다(World의 장부에 들어야 한다) |

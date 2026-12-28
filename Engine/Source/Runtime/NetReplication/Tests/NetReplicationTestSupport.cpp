@@ -283,8 +283,13 @@ bool RegistryHost::LoseBasePart(ObjectHandle root, usize base) noexcept {
     return true;
 }
 
-void RegistryHost::Detach(NetObjectId id, ObjectHandle root) noexcept {
+void RegistryHost::DropKeptPart(ObjectHandle, ObjectHandle) noexcept {
+    ++keptPartsDropped;
+}
+
+void RegistryHost::Detach(NetObjectId id, ObjectHandle root, bool keepsParts) noexcept {
     ++detached;
+    detachedWithCalls += keepsParts ? 1 : 0;
     lastDetached = root;
     if (Made* made = FindMade(root); made != nullptr) {
         CHECK((made->finished && !made->detached &&

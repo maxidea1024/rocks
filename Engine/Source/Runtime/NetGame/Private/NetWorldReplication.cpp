@@ -568,7 +568,7 @@ void NetWorldReplication::RefuseActor(ObjectHandle actor, ErrorCode error) noexc
                ErrorCodeName(error));
 }
 
-void NetWorldReplication::EndObject(ObjectHandle actor) noexcept {
+void NetWorldReplication::EndObject(ObjectHandle actor, bool withLevel) noexcept {
     const NetObjectId object = replication_.Find(actor);
     if (object.IsNull()) {
         return;
@@ -577,7 +577,12 @@ void NetWorldReplication::EndObject(ObjectHandle actor) noexcept {
     const ObjectHandle transform = placements_.TransformOf(object);
     NetComponentStates states;
     componentStates_.Collect(object, states);
-    replication_.Unregister(object);
+    if (withLevel) {
+        replication_.UnregisterWithLevel(object);
+    } else {
+        replication_.Unregister(object);
+    }
+
     componentStates_.Drop(actor, states);
     placements_.Drop(actor, transform);
 }
@@ -630,6 +635,10 @@ void NetWorldReplication::OnEnding(ObjectHandle actor) noexcept {
         StopObject(actor);
     } else if (replication_.Find(actor).IsNull()) {
         NoteGone(actor, false);
+        if (IsInLeavingLevel(actor)) {
+            // 없어진 뒤에는 까닭을 알 수 없다.
+            replication_.Rpcs().DropHeld(actor, NetRpcDrop::WithLevel);
+        }
     }
 }
 
@@ -809,7 +818,7 @@ ObjectHandle NetWorldReplication::PendingRootOf(ObjectHandle object) noexcept {
 
 bool NetWorldReplication::MayRegister(ObjectHandle actor) noexcept {
     if (!world_.HasActor(actor) || world_.IsPendingDestroy(actor) || world_.DidActorFail(actor) ||
-        refused_.Find(actor) != nullptr) {
+        refused_.Find(actor) != nullptr || IsInLeavingLevel(actor)) {
         return false;
     }
 

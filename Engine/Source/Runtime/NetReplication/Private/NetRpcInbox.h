@@ -56,8 +56,9 @@ public:
     // 이 자리의 객체가 없어졌다. 남은 것을 버린다.
     void Remove(uint32 index, NetRpcDrop why) noexcept;
     // 이 자리는 비지만 객체는 이쪽에 남는다. 돌릴 차례인 것을 객체에 묶어 둔다. slot의 상태를
-    // 버리기 앞에 부른다.
-    void Keep(uint32 index, const NetClientReplication::Slot& slot) noexcept;
+    // 버리기 앞에 부른다. 남은 것이 있으면 참이다. dropsParts면 그 부분들을 다 돈 뒤에
+    // 놓는다(NetObjectHost::DropKeptPart).
+    bool Keep(uint32 index, const NetClientReplication::Slot& slot, bool dropsParts) noexcept;
     void Clear(NetRpcDrop why) noexcept;
     // 남은 것을 버리고, 그 뒤에 오는 것도 이 까닭으로 버린다. Clear로 푼다. 본문 안에서 부르면 그
     // 본문이 끝난 뒤부터다.
@@ -65,6 +66,8 @@ public:
 
     // 돌릴 차례인 것이 남았는지다.
     bool HasCalls(uint32 index) const noexcept;
+    // 마지막 Run에서 메모리가 없어 돌지 못한 신뢰 RPC가 남았는지다.
+    bool IsStarved(uint32 index) const noexcept;
 
     // 받은 순서로 돌린다. 게임 코드가 돈다. 대상이 시작하기를 기다리는 것은 남는다. last면 이번
     // 프레임의 마지막이라 비신뢰 RPC는 남기지 않는다.
@@ -111,10 +114,15 @@ private:
     void Enqueue(Flow& flow, UniquePtr<Call> call) noexcept;
     void DropHeld(Flow& flow, NetRpcDrop why) noexcept;
     // 끝났으면 참이다. 거짓이면 대기열에 남는다.
-    bool TryRun(const Call& call, const Flow& flow, bool last) noexcept;
+    bool TryRun(const Call& call, Flow& flow, bool last) noexcept;
     Readiness Ask(const Call& call, ObjectHandle& object) const noexcept;
     // 지금 slot의 부분을 flow에 적는다. 실패하지 않는다.
     void NoteParts(Flow& flow, const NetClientReplication::Slot& slot) const noexcept;
+    ObjectHandle RootOf(const Call& call) const noexcept;
+    // 같은 객체가 앞의 번호로 받은 것이 이번 Run에서 돌지 못했다.
+    bool IsBehindKept(const Call& call) const noexcept;
+    // 쥐고 있던 부분을 놓는다.
+    void LetGo(const Flow& flow) noexcept;
     Readiness AskHost(ObjectHandle root, ObjectHandle object) const noexcept;
     // later면 메모리가 없어 본문을 부르지 못했다.
     NetRpcDrop Invoke(const Call& call, ObjectHandle object, bool& later) noexcept;

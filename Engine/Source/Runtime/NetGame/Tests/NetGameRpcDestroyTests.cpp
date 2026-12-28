@@ -124,4 +124,91 @@ TEST(NetGameRpcDestroy_LevelsTakeTheirCallsWithThem) {
     CHECK((games.IsBalanced() && logs.warnings == 0 && logs.errors == 0));
 }
 
+// 레벨이 내려갈 때 아직 등록하지 않은 Actor다. 레벨을 다 올리기 전이거나, 방금 그 레벨에 만들었다.
+TEST(NetGameRpcDestroy_LevelsTakeHeldCallsWithThem) {
+    for (const bool placed : {true, false}) {
+        GameLogCounter logs(NetAllocator());
+        BodyLog bodies;
+        Games games;
+        games.Join();
+        TypeRegistry& types = games.server.engine->Types();
+        SavedLevel saved(
+            NetAllocator(), types,
+            [](World& author, SavedLevel& level, ObjectHandle root) noexcept {
+                SpawnParams params;
+                params.level = root;
+                auto actor = author.SpawnActor<RpcActor>(params);
+                REQUIRE(actor);
+                CHECK(author.With<Actor>(actor.Value(), [](Actor& value) noexcept {
+                    return value.SetReplicated(true);
+                }));
+                level.extra = author.GetEntityId(actor.Value());
+            },
+            nullptr);
+        rules = &games.server.state;
+        World& world = *games.server.Current();
+        const ObjectHandle level = placed ? saved.Adopt(world, types) : saved.Open(world, types);
+        REQUIRE(!level.IsNull());
+        ObjectHandle actor = world.FindActorByEntityId(saved.extra);
+        if (!placed) {
+            games.Run(3);
+            rules = &games.server.state;
+            SpawnParams params;
+            params.level = level;
+            auto made = world.SpawnActor<RpcActor>(params);
+            REQUIRE(made);
+            actor = made.Value();
+            CHECK(world.With<Actor>(
+                actor, [](Actor& value) noexcept { return value.SetReplicated(true); }));
+        }
+
+        const NetRpcOutbox& rpcs = games.server.Host().ServerReplication()->Rpcs();
+        games.Tell(actor, [](RpcActor& value) noexcept { value.SendShout(1); });
+        REQUIRE(rpcs.HeldCalls() == 1);
+        REQUIRE(world.DestroyLevel(level));
+        games.Run(5);
+        CHECK((rpcs.HeldCalls() == 0 && CallDrops(games, NetRpcDrop::WithLevel) == 1));
+        CHECK((CallDrops(games, NetRpcDrop::NotRegistered) == 0 && bodies.count == 0));
+        CHECK((games.IsBalanced() && logs.warnings == 0 && logs.errors == 0));
+    }
+}
+
+// 없어지는 Actor는 마지막 말을 보낼 때까지 자기 그룹을 쓴다.
+TEST(NetGameRpcDestroy_GroupsLastUntilTheLastCalls) {
+    BodyLog bodies;
+    Games games;
+    games.Join();
+    NetHost& host = games.server.Host();
+    auto red = host.ServerReplication()->AddGroup("Red");
+    REQUIRE(red);
+    REQUIRE(host.ServerReplication()->SetGroupMember(red.Value(), LinkAt(games.server, 0), true));
+    const ObjectHandle actor = games.SpawnFor({});
+    REQUIRE(host.SetActorGroup(actor, red.Value()));
+    games.Run(5);
+    struct Last {
+        NetHost& host;
+        NetGroupId group;
+        ErrorCode error = ErrorCode::None;
+        uint32 calls = 0;
+    } last{.host = host, .group = red.Value()};
+    world_fixture::SetRpcMomentHook(
+        [](RpcActor* self, RpcComponent*, RpcMoment moment, void* user) noexcept {
+            auto& state = *static_cast<Last*>(user);
+            if (self != nullptr && moment == RpcMoment::Destroy &&
+                self->GetWorld().HasAuthority()) {
+                ++state.calls;
+                self->SendShout(1);
+                auto removed = state.host.RemoveGroup(state.group);
+                state.error = removed ? ErrorCode::None : removed.Error();
+            }
+        },
+        &last);
+    rules = &games.server.state;
+    CHECK(games.server.Current()->DestroyActor(actor));
+    games.Run(10);
+    world_fixture::SetRpcMomentHook(nullptr, nullptr);
+    CHECK((last.calls == 1 && last.error == ErrorCode::Busy && bodies.count == 1));
+    CHECK((host.RemoveGroup(red.Value()) && games.IsBalanced()));
+}
+
 } // namespace rocks::net::test::net_game_rpc_destroy_tests_file

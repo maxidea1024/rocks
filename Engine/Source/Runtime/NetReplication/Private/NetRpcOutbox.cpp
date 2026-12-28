@@ -19,6 +19,8 @@ namespace rocks::net {
 namespace {
 
 constexpr uint32 EpochShift = 16;
+// 없어지는 객체의 RPC를 잃었다는 경고의 간격이다.
+constexpr uint64 CutWarningNs = 1'000'000'000;
 static_assert(NetObjectId::IndexBits <= NetPacketItem::IdBits);
 // 흐름 안의 두 RPC가 같은 순번을 갖지 않는다.
 static_assert(NetRpcOutbox::MaxStreamCalls < (uint32{1} << 16));
@@ -782,11 +784,16 @@ void NetRpcOutbox::SealStream(Peer& peer, Stream& stream) noexcept {
             break;
         }
 
-        kept = entry.IsLive() ? at + 1 : kept;
+        // 보낸 적이 있는 빈 순번 뒤의 것은 이미 도착해 이것을 기다리고 있을 수 있다.
+        kept = entry.IsLive() || entry.sent ? at + 1 : kept;
     }
 
     NetRpcNameCounts names;
     uint64 cut = 0;
+    // 버린 것 뒤의 것 가운데 이미 도착한 것이다. 받는 쪽이 앞을 기다리므로 이것도 돌지 않는다.
+    const usize dropped = stream.reliable.Size() - kept;
+    const usize behind =
+        dropped != 0 ? static_cast<uint16>(stream.next - stream.reliable[kept].sequence) : 0;
     while (stream.reliable.Size() > kept) {
         const Entry& entry = stream.reliable.Last();
         if (entry.IsLive()) {
@@ -803,14 +810,19 @@ void NetRpcOutbox::SealStream(Peer& peer, Stream& stream) noexcept {
         CountDrop(NetRpcDrop::WithObject, lost);
     }
 
-    if (cut != 0) {
+    if (cut != 0 && nowNs_ < nextCutWarningNs_) {
+        quietCuts_ += cut;
+    } else if (cut != 0) {
         StringBuilder<> text(NetAllocator());
         (void)names.Write(text);
         Log::Warning(LogNetRepl,
                      "Object {Object} was destroyed while more reliable RPCs waited than its last "
                      "record can carry. Connection {Connection} does not get the last {Count}: "
-                     "{Rpcs}",
-                     stream.index, peer.number, cut, text.View());
+                     "{Rpcs}. {Arrived} later ones had arrived and do not run either. {Quiet} "
+                     "others were lost this way since the last warning",
+                     stream.index, peer.number, cut, text.View(), behind - dropped, quietCuts_);
+        nextCutWarningNs_ = nowNs_ + CutWarningNs;
+        quietCuts_ = 0;
     }
 
     for (Entry& entry : stream.reliable) {

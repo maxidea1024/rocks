@@ -497,7 +497,8 @@ private:
         // 복제가 끝났다. 남은 값을 다 쓰면 객체를 놓는다.
         bool detaching = false;
         // 파괴를 받았지만 그 앞의 RPC가 아직 돌지 않았다. 돌거나 NetStarted가 끝나면 없앤다
-        // (EndDoomed). 언제나 대기열에 있고, 그때까지 보통의 객체처럼 적용한다.
+        // (EndDoomed). 언제나 대기열에 있고, 그때까지 보통의 객체처럼 적용하고 가리킨다. 보내는
+        // 일에는 이미 없는 객체다(FindLive, StreamOf).
         bool doomed = false;
         NetDestroyReason doomReason = NetDestroyReason::Destroyed;
         // host에 놓았고 상태가 없다. 이 번호를 가리키는 참조를 풀 때에만 본다. 나머지는 없는
@@ -701,8 +702,11 @@ private:
     void Remove(uint32 index, Slot& slot, NetDestroyReason reason) noexcept;
     // 없앨 객체를 지금 없앤다. 돌지 못한 RPC는 버린다. host에는 TellRemovals가 넘긴다.
     void EndDoomed(uint32 index, Slot& slot) noexcept;
-    // RPC가 남지 않은 것을 없앤다. last면 남은 것도 모두 없앤다. host에도 넘긴다.
-    void EndAllDoomed(bool last) noexcept;
+    // RPC가 남지 않은 것을 없앤다. last면 메모리가 없어 돌지 못한 것 말고는 모두 없앤다. host에도
+    // 넘긴다. 없앤 것이 있으면 참이다.
+    bool EndAllDoomed(bool last) noexcept;
+    // 없앤 것을 가리키던 필드까지 쓰고 알린다.
+    void FinishDoomed(bool last, const NetValueContext& context) noexcept;
     void Drop(uint32 index, Slot& slot) noexcept;
     // 레벨에 놓인 객체를 그대로 두고 번호에서 푼다. keepTypes면 오는 레코드를 읽어서 버릴 수 있게
     // 부분의 타입을 남긴다.
@@ -798,6 +802,8 @@ private:
     bool StartRoot(Reach reach, uint32 index, Slot& slot, const NetValueContext& context) noexcept;
     // 서로를 기다리는 새 객체들의 고리마다 하나를 자리를 모르는 채 끝낸다.
     bool StartCycles(Reach reach, const NetValueContext& context) noexcept;
+    // 없애기로 한 새 객체 하나를, 부모가 없어도 끝낸다.
+    bool StartOrphan(Reach reach, const NetValueContext& context) noexcept;
     bool StartUnplaced(Reach reach, uint32 index, const NetValueContext& context) noexcept;
     // 고리 가운데 받은 배치와 다른 데 붙은 것을 다시 옮기게 한다.
     void MarkCycleBlockers(Reach reach) noexcept;

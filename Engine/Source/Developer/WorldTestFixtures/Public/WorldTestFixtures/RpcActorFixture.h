@@ -179,7 +179,14 @@ public:
     }
     ROCKS_RPC_SENDER(SendDrop, RpcItem::Drop)
 
+    ROCKS_FUNCTION(Rpc = "AllClients", Reliable) void Glow() noexcept {
+        ++glows;
+        CallRpcHook(*this);
+    }
+    ROCKS_RPC_SENDER(SendGlow, RpcItem::Glow)
+
     ROCKS_NATIVE() uint32 drops = 0;
+    ROCKS_NATIVE() uint32 glows = 0;
 };
 
 } // namespace rocks::world_fixture

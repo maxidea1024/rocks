@@ -814,7 +814,7 @@ void NetClientLevels::Tell(const Level& level, const NetPlacedObject& placed, Ne
 
     ++owner_->progress_;
     if (end == NetMemberEnd::Detached) {
-        owner_->host_->Detach(NetObjectId{}, root);
+        owner_->host_->Detach(NetObjectId{}, root, false);
     } else {
         owner_->host_->Destroy(NetObjectId{}, root, NetDestroyReason::Destroyed);
     }

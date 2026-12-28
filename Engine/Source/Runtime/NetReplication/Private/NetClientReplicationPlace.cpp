@@ -199,6 +199,10 @@ bool NetClientReplication::FinishQueued(Reach reach, const NetValueContext& cont
         }
 
         if (progress_ == before) {
+            failed = StartOrphan(reach, context) || failed;
+        }
+
+        if (progress_ == before) {
             break;
         }
     }
@@ -309,6 +313,32 @@ bool NetClientReplication::FinishReadyRoots(Reach reach, const NetValueContext& 
     }
 
     return failed;
+}
+
+// 없애기로 한 새 객체 하나다. 기다리는 부모가 함께 없어졌으면 새 자리는 오지 않는다. 시작하지
+// 않으면 받은 RPC가 돌지 못하므로 자리를 모르는 채 시작한다. 다른 것이 모두 나아가지 못할 때만
+// 한다.
+bool NetClientReplication::StartOrphan(Reach reach, const NetValueContext& context) noexcept {
+    if (doomedCount_ == 0) {
+        return false;
+    }
+
+    uint32 chosen = 0;
+    for (const uint32 index : queue_) {
+        Slot& slot = *FindSlot(index);
+        if (!slot.doomed || !Includes(reach, slot) || !WantsStart(slot)) {
+            continue;
+        }
+
+        // 위의 것이 먼저 시작하면 이것은 제자리에서 시작한다.
+        chosen = index;
+        const Slot* above = FindSlot(AskPlacement(index, slot).blocker);
+        if (above == nullptr || !above->doomed || !WantsStart(*above)) {
+            break;
+        }
+    }
+
+    return chosen != 0 && StartRoot(reach, chosen, *FindSlot(chosen), context);
 }
 
 bool NetClientReplication::StartRoot(Reach reach, uint32 index, Slot& slot,

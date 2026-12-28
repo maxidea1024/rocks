@@ -2798,6 +2798,13 @@
     },
     {
       "kind": "function",
+      "name": "rocks::world_fixture::RpcItem::Glow",
+      "id": "b905e66ddac34ac8963df582b4f68622",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::world_fixture::ScriptTagActor::Echo",
       "id": "6cbe0d2d0eb74780bacceb4df785ac74",
       "aliases": [],

@@ -271,8 +271,8 @@ TEST(NetRpcDestroy_ObjectsStartBeforeTheyEnd) {
         bed.Server(object).SendTell(2);
         bed.server.replication.Unregister(object.id);
         (void)bed.Sync();
-        // 남에게는 이미 없는 객체다.
-        CHECK((bed.Client().replication.Find(object.id).IsNull() &&
+        // 없앨 때까지는 있지만 서버로 보내는 일에는 이미 없다.
+        CHECK((!bed.Client().replication.Find(object.id).IsNull() &&
                !bed.Client().replication.StreamOf(object.id)));
         CHECK((bed.Client().host.spawned == 1 && bed.Client().host.destroyed == 0));
         CHECK(bed.Client().replication.WaitingRpcCount() == 2);
@@ -322,8 +322,8 @@ TEST(NetRpcDestroy_UnknownObjectsLeaveNothing) {
     CHECK(bed.Client().host.spawned == 0);
 }
 
-// 자기 자신은 도는 동안 있고, 남에게는 없다.
-TEST(NetRpcDestroy_OnlyTheObjectItselfCanBeNamed) {
+// 마지막 RPC가 자기를 가리킨다. 서버가 없앤 뒤에 부른 것에는 null로 간다.
+TEST(NetRpcDestroy_LastCallsMayNameTheirObject) {
     ReplicationTypes types;
     RpcEventBed bed(types);
     const auto object = bed.Add();
@@ -359,14 +359,13 @@ TEST(NetRpcDestroy_ReturningObjectsAreKept) {
         (void)bed.Sync();
         CHECK(bed.server.replication.SetOwner(object.id, 0));
         (void)bed.Sync();
-        CHECK((bed.Client().host.destroyed == 0 &&
-               bed.Client().replication.Find(object.id).IsNull()));
+        CHECK((bed.Client().host.destroyed == 0 && !bed.Client().replication.StreamOf(object.id)));
         if (returns) {
             CHECK(bed.server.replication.SetOwner(object.id, bed.Connection()));
             bed.Pass();
             bed.Server(object).SendTell(2);
             (void)bed.Sync();
-            CHECK(!bed.Client().replication.Find(object.id).IsNull());
+            CHECK(bed.Client().replication.StreamOf(object.id));
         }
 
         bed.Client().host.playing = true;

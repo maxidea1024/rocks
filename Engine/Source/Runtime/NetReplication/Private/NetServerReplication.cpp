@@ -438,13 +438,26 @@ void NetServerReplication::Unregister(NetObjectId id) noexcept {
         return;
     }
 
-    const uint32 index = id.Index();
     if (!slot->keptWhenDying) {
         // 부분과 연결마다의 기록이 있는 동안 한다.
         rpcs_->ReleaseHeld(slot->parts[0].object);
-        rpcs_->Seal(index);
+        rpcs_->Seal(id.Index());
     }
 
+    FinishUnregister(id);
+}
+
+void NetServerReplication::UnregisterWithLevel(NetObjectId id) noexcept {
+    RequireNotSending();
+    if (const Slot* slot = SlotOf(id); slot != nullptr) {
+        rpcs_->DropHeld(slot->parts[0].object, NetRpcDrop::WithLevel);
+        FinishUnregister(id);
+    }
+}
+
+void NetServerReplication::FinishUnregister(NetObjectId id) noexcept {
+    const uint32 index = id.Index();
+    Slot* slot = &slots_[index];
     if (slot->level != 0) {
         levels_->NoteEnd(index,
                          slot->keptWhenDying ? NetMemberEnd::Detached : NetMemberEnd::Destroyed);

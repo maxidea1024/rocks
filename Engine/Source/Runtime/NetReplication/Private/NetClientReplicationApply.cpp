@@ -68,7 +68,7 @@ void NetClientReplication::ApplyGroup(Reach reach, const NetValueContext& contex
     if (reach == Reach::All) {
         if (rpcs_) {
             rpcs_->Run(false);
-            EndAllDoomed(false);
+            FinishDoomed(false, context);
         }
 
         SettleQueue(context);
@@ -80,6 +80,14 @@ void NetClientReplication::ApplyGroup(Reach reach, const NetValueContext& contex
         if (writeGuard_) {
             context.stats->Add(StatReplClientWrites, writeGuard_->TakeCount());
         }
+    }
+}
+
+// 없앤 것을 가리키던 필드는 그 자리에서 null이 된다. 다음 프레임까지 없어진 객체를 가리키지 않는다.
+void NetClientReplication::FinishDoomed(bool last, const NetValueContext& context) noexcept {
+    if (EndAllDoomed(last)) {
+        WriteQueued(Reach::All, context);
+        TellChanges(Reach::All);
     }
 }
 
@@ -785,12 +793,11 @@ void NetClientReplication::Release(uint32 index, Slot& slot,
     }
 
     CountApplied(context, StatReplDetached);
-    if (rpcs_) {
-        rpcs_->Keep(index, slot); // 번호를 급히 비우는 때에만 남아 있다
-    }
-
+    // 번호를 급히 비우는 때에만 남아 있다.
+    const bool keepsParts = rpcs_ && rpcs_->Keep(index, slot, true);
     UnwatchParts(slot); // 이제 이쪽의 객체다
-    host_->Detach(NetObjectId(index, slot.generation), store_.Object(slot.parts[0].ref));
+    host_->Detach(NetObjectId(index, slot.generation), store_.Object(slot.parts[0].ref),
+                  keepsParts);
     NoteStep("released", NetObjectId(index, slot.generation));
     for (Part& part : slot.parts) {
         if (part.ref.IsValid()) {
@@ -1035,8 +1042,9 @@ void NetClientReplication::RunRpcs(const NetValueContext& given) noexcept {
     stepRevision_ = 0;
     rpcs_->SetStats(given.stats);
     rpcs_->Run(true);
-    EndAllDoomed(true);
-    ReleaseSettled(WithReferences(given));
+    const NetValueContext context = WithReferences(given);
+    FinishDoomed(true, context);
+    ReleaseSettled(context);
 }
 
 void NetClientReplication::EndRpcs(const NetValueContext& given, NetRpcDrop why) noexcept {

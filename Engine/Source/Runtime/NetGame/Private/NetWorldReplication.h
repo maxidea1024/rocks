@@ -300,7 +300,8 @@ private:
     NetGroupId GroupOf(ObjectHandle actor) const noexcept;
     void Unregister(ObjectHandle actor) noexcept;
     // 등록을 풀고 NetTransform과 상태 객체를 놓는다. 등록하지 않은 것이면 아무것도 하지 않는다.
-    void EndObject(ObjectHandle actor) noexcept;
+    // withLevel이면 받는 쪽도 그 레벨을 내린다. 남은 RPC를 보내지 않는다.
+    void EndObject(ObjectHandle actor, bool withLevel = false) noexcept;
     void StopObject(ObjectHandle actor) noexcept;
     // actor의 복제를 끝내고 클라이언트에 남긴다. 거기에 붙은 딸린 것도 함께 끝낸다. 등록한 적이
     // 없으면 클라이언트에 남을 것도 없으므로 딸린 것은 그 위의 것을 따른다.

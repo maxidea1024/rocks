@@ -122,7 +122,8 @@ public:
     Result<void> FinishSubobject(NetObjectId id, ObjectHandle root,
                                  ObjectHandle object) noexcept override;
     void DestroySubobject(NetObjectId id, ObjectHandle root, ObjectHandle object) noexcept override;
-    void Detach(NetObjectId id, ObjectHandle root) noexcept override;
+    void Detach(NetObjectId id, ObjectHandle root, bool keepsParts) noexcept override;
+    void DropKeptPart(ObjectHandle root, ObjectHandle object) noexcept override;
     ObjectHandle FindPlaced(const NetPlacedObject& placed) const noexcept override;
     Result<void> Bind(NetObjectId id, const NetPlacedObject& placed, uint64 partsHash,
                       Span<ObjectHandle> parts) noexcept override;
@@ -229,6 +230,8 @@ public:
     uint32 subobjectsFinished = 0;
     uint32 subobjectsDestroyed = 0;
     uint32 detached = 0;
+    uint32 detachedWithCalls = 0; // keepsParts인 것
+    uint32 keptPartsDropped = 0;
     uint32 bound = 0;
     uint32 unbound = 0;
     uint64 lastPartsHash = 0;
