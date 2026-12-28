@@ -104,7 +104,7 @@ RenderTargetTextureIssue CheckRenderTargetDesc(const RenderTargetTextureDesc& de
     }
 
     if (RenderTargetPixelFormat(desc.format) == graphics::PixelFormat::Unknown ||
-        desc.mipsFilter > TextureFilter::Trilinear) {
+        desc.mipsFilter > TextureFilter::Default) {
         return RenderTargetTextureIssue::Value;
     }
 
