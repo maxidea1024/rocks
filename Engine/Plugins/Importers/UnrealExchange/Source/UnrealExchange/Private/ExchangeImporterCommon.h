@@ -52,14 +52,15 @@ Result<void> ApplyExchangeSettings(AssetImportContext& context, const ExchangeAs
                                    Span<const ExchangeSettingRow> rows, ObjectHandle output,
                                    Allocator& allocator) noexcept;
 
-// output의 참조 필드 field 하나를 objectPath 대상에 Hard로 건다(19.3절): {field: objectPath}를
-// ImportJson하고 게시한다(참조는 ApplyExchangeSettings와 같은 resolver — options.references의
-// AssetId). objectPath가 비었거나(UE null) references에 없으면 필드를 비운다(재임포트가 옛 참조를
-// 남기지 않게 — 누락 진단은 계획이 냈다). 실패: 대상 클래스가 필드 타입이 아님 등 ImportJson 거부
-// InvalidSource / CorruptData, 그 밖은 진단 없이 그 오류다.
+// output의 참조 필드 field 하나를 덤프의 참조 값 reference({"objectPath": 경로})의 대상에 Hard로
+// 건다(19.3절): {field: 경로}를 ImportJson하고 게시한다(참조는 ApplyExchangeSettings와 같은
+// resolver — options.references의 AssetId). reference가 없거나 null이거나 references에 없으면
+// 필드를 비운다(재임포트가 옛 참조를 남기지 않게 — 누락 진단은 계획이 냈다). 실패: 참조 모양이
+// 아님, 대상 클래스가 필드 타입이 아님 등 ImportJson 거부 InvalidSource / CorruptData, 그 밖은 진단
+// 없이 그 오류다.
 Result<void> ImportReferenceField(AssetImportContext& context,
                                   const UnrealExchangeImportOptions& options, ObjectHandle output,
-                                  StringView field, StringView objectPath,
+                                  StringView field, JsonValue reference,
                                   Allocator& allocator) noexcept;
 
 // settings.PhysicalMaterialMap(UE 물리 재질 여덟 칸 — EPhysicalMaterialMaskColor 순)을 output의

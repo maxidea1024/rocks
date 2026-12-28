@@ -21,23 +21,22 @@ constexpr StringView InstanceAsset = "/Game/Unreal/Game/P/MI";
 constexpr StringView NoMap = "[null, null, null, null, null, null, null, null]";
 // 빨강과 검정만 재질이 있다.
 constexpr StringView EndsMap =
-    R"([{"objectPath": "/Game/P/PM_A.PM_A", "class": "PhysicalMaterial", "kind": "hard"}, null, )"
-    R"(null, null, null, null, null, )"
-    R"({"objectPath": "/Game/P/PM_B.PM_B", "class": "PhysicalMaterial", "kind": "hard"}])";
+    R"([{"objectPath": "/Game/P/PM_A.PM_A"}, null, null, null, null, null, null, )"
+    R"({"objectPath": "/Game/P/PM_B.PM_B"}])";
 // 초록만 재질이 있다.
 constexpr StringView GreenMap =
-    R"([null, {"objectPath": "/Game/P/PM_B.PM_B", "class": "PhysicalMaterial", "kind": )"
-    R"("hard"}, null, null, null, null, null, null])";
-constexpr StringView MaskReference =
-    R"({"objectPath": "/Game/P/PMM.PMM", "class": "PhysicalMaterialMask", "kind": "hard"})";
+    R"([null, {"objectPath": "/Game/P/PM_B.PM_B"}, null, null, null, null, null, null])";
+constexpr StringView MaskReference = R"({"objectPath": "/Game/P/PMM.PMM"})";
 // 머티리얼과 인스턴스의 의존이다(실행마다 같다).
 constexpr StringView MaterialDependencies =
     R"({"objectPath": "/Game/P/PMM.PMM", "class": "PhysicalMaterialMask", "kind": "hard"}, )"
     R"({"objectPath": "/Game/P/PM_A.PM_A", "class": "PhysicalMaterial", "kind": "hard"}, )"
     R"({"objectPath": "/Game/P/PM_B.PM_B", "class": "PhysicalMaterial", "kind": "hard"})";
 
-// 묶음의 머티리얼과 인스턴스 설정이다.
+// 묶음의 머티리얼과 인스턴스 설정이다. maskChannel은 마스크의 UV 채널이다.
 struct Links {
+    int32 maskChannel = 1;
+    StringView materialSurface = "null";
     StringView materialMask = "null";
     StringView materialMap = NoMap;
     StringView instanceMask = "null";
@@ -75,6 +74,7 @@ bool WriteBundle(Scene& scene, const Links& links, StringBuilderBase& path) noex
     picture.mips = mips;
     StringBuilder<1024> mask(scene.allocator);
     StringBuilder<1024> data(scene.allocator);
+    StringBuilder<256> maskSettings(scene.allocator);
     StringBuilder<2048> material(scene.allocator);
     StringBuilder<2048> instance(scene.allocator);
     StringBuilder<2048> instanceDependencies(scene.allocator);
@@ -82,12 +82,16 @@ bool WriteBundle(Scene& scene, const Links& links, StringBuilderBase& path) noex
     StringBuilder<256> manifestFile(scene.allocator);
     if (!AppendMaskPicture(picture, mask) ||
         !data.TryAppendFormat("{{\"mask\": {}}}", mask.View()) ||
-        !material.TryAppendFormat("{{\"PhysMaterialMask\": {}, \"PhysicalMaterialMap\": {}}}",
-                                  links.materialMask, links.materialMap) ||
-        !instance.TryAppendFormat(
-            "{{\"Parent\": {{\"objectPath\": \"/Game/P/M.M\", \"class\": \"Material\", \"kind\": "
-            "\"hard\"}}, \"PhysMaterialMask\": {}, \"PhysicalMaterialMap\": {}}}",
-            links.instanceMask, links.instanceMap) ||
+        !maskSettings.TryAppendFormat(
+            "{{\"AssetImportData\": null, \"UVChannelIndex\": {}, \"AddressX\": \"TA_Clamp\", "
+            "\"AddressY\": \"TA_Mirror\"}}",
+            links.maskChannel) ||
+        !material.TryAppendFormat(
+            "{{\"PhysMaterial\": {}, \"PhysMaterialMask\": {}, \"PhysicalMaterialMap\": {}}}",
+            links.materialSurface, links.materialMask, links.materialMap) ||
+        !instance.TryAppendFormat("{{\"Parent\": {{\"objectPath\": \"/Game/P/M.M\"}}, "
+                                  "\"PhysMaterialMask\": {}, \"PhysicalMaterialMap\": {}}}",
+                                  links.instanceMask, links.instanceMap) ||
         !instanceDependencies.TryAppendFormat(
             "{{\"objectPath\": \"/Game/P/M.M\", \"class\": \"Material\", \"kind\": \"hard\"}}, {}",
             MaterialDependencies)) {
@@ -95,10 +99,7 @@ bool WriteBundle(Scene& scene, const Links& links, StringBuilderBase& path) noex
     }
 
     if (!WriteBlob(scene, Span<const uint8>(MaskPixels)) ||
-        !WriteAsset(scene, "PMM", "PhysicalMaterialMask", "",
-                    R"({"AssetImportData": null, "UVChannelIndex": 1, "AddressX": "TA_Clamp", )"
-                    R"("AddressY": "TA_Mirror"})",
-                    data.View()) ||
+        !WriteAsset(scene, "PMM", "PhysicalMaterialMask", "", maskSettings.View(), data.View()) ||
         !WriteAsset(scene, "PM_A", "PhysicalMaterial", "", "{}", "{}") ||
         !WriteAsset(scene, "PM_B", "PhysicalMaterial", "", "{}", "{}") ||
         !WriteAsset(scene, "M", "Material", MaterialDependencies, material.View(),
@@ -225,7 +226,58 @@ TEST(UnrealExchangePhysicalMaterialMask_ImportCommand) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
-// 물리 재질 배열이 배열이 아니거나 여덟 칸이 아니거나 참조가 아니면 그 에셋만 실패한다.
+// 마스크가 실패하면 그것을 쓰는 머티리얼과 인스턴스도 실패한다(19.6절 1번 — 비우지 않는다).
+TEST(UnrealExchangePhysicalMaterialMask_FailedMask) {
+    SystemAllocator allocator;
+    {
+        REQUIRE(StartExchangeModule());
+        Scene scene(allocator, "ux15-failed");
+        REQUIRE(scene.ready);
+        Tool tool(allocator);
+        StringBuilder<512> bundle(allocator);
+        Links links;
+        links.maskChannel = 8;
+        links.materialMask = MaskReference;
+        links.instanceMask = MaskReference;
+        REQUIRE(WriteBundle(scene, links, bundle));
+        const StringView run[] = {bundle.View(), scene.project.View()};
+        CHECK(tool.Unreal(run) == 1);
+        CHECK(tool.Error("InvalidSource") && tool.Error("MissingDependency"));
+        CHECK(tool.Out("2 created, 0 reimported, 3 failed"));
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 머티리얼의 참조 값이 참조 모양이 아니면 비우지 않고 실패한다.
+TEST(UnrealExchangePhysicalMaterialMask_InvalidReferences) {
+    SystemAllocator allocator;
+    {
+        REQUIRE(StartExchangeModule());
+        for (const StringView reference :
+             {StringView("3"), StringView("{}"),
+              StringView(R"({"objectPath": "/Game/P/PMM.PMM", "kind": "hard"})")}) {
+            for (const bool onMask : {false, true}) {
+                Scene scene(allocator, "ux15-reference");
+                REQUIRE(scene.ready);
+                Tool tool(allocator);
+                StringBuilder<512> bundle(allocator);
+                Links links;
+                (onMask ? links.materialMask : links.materialSurface) = reference;
+                REQUIRE(WriteBundle(scene, links, bundle));
+                const StringView run[] = {bundle.View(), scene.project.View()};
+                CHECK(tool.Unreal(run) == 1);
+                CHECK(tool.Error("InvalidSource"));
+                CHECK(tool.Out("3 created, 0 reimported, 2 failed"));
+            }
+        }
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 물리 재질 배열이 배열이 아니거나 여덟 칸이 아니거나 참조가 아니면 그 에셋만 실패한다. 올바른
+// 배열은 다섯 에셋이 모두 들어온다(위 ImportCommand).
 TEST(UnrealExchangePhysicalMaterialMask_InvalidMaps) {
     SystemAllocator allocator;
     {
@@ -233,6 +285,8 @@ TEST(UnrealExchangePhysicalMaterialMask_InvalidMaps) {
         for (const StringView map :
              {StringView("{}"), StringView("[null]"),
               StringView("[null, null, null, null, null, null, null, 3]"),
+              StringView(R"([{"objectPath": "/Game/P/PM_A.PM_A", "kind": "hard"}, null, null, )"
+                         R"(null, null, null, null, null])"),
               StringView("[null, null, null, null, null, null, null, null, null]")}) {
             for (const bool onInstance : {false, true}) {
                 Scene scene(allocator, "ux15-invalid");

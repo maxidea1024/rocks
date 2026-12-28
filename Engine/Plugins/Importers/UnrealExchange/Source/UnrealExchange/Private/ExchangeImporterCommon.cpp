@@ -428,10 +428,36 @@ Result<void> ApplyExchangeSettings(AssetImportContext& context, const ExchangeAs
     return Result<void>::Success();
 }
 
+namespace {
+
+// 덤프의 참조 값에서 objectPath를 읽는다. 값이 없거나 null이면 빈 경로다. 참조 모양
+// ({"objectPath": 문자열} — 다른 멤버 없음)이 아니면 거짓이다.
+bool ReadReferencePath(JsonValue reference, StringView& path) noexcept {
+    path = StringView();
+    if (!reference.IsValid() || reference.IsNull()) {
+        return true;
+    }
+
+    const JsonValue text = Member(reference, ObjectPathKey);
+    if (!text.IsString() || reference.Size() != 1) {
+        return false;
+    }
+
+    path = text.GetString();
+    return true;
+}
+
+} // namespace
+
 Result<void> ImportReferenceField(AssetImportContext& context,
                                   const UnrealExchangeImportOptions& options, ObjectHandle output,
-                                  StringView field, StringView objectPath,
+                                  StringView field, JsonValue reference,
                                   Allocator& allocator) noexcept {
+    StringView objectPath;
+    if (!ReadReferencePath(reference, objectPath)) {
+        return context.Fail(AssetDiagnosticCode::InvalidSource, ErrorCode::CorruptData);
+    }
+
     // 대상이 없거나(빈 objectPath — UE null) references에 없으면 비운다(재임포트가 옛 참조를 남기지
     // 않게 — 누락 진단은 계획이 냈다).
     const bool linked = !objectPath.IsEmpty() && options.references.Find(objectPath) != nullptr;
@@ -483,10 +509,11 @@ Result<void> WriteMaterialMap(JsonWriter& writer, JsonValue slots,
             return key;
         }
 
-        const JsonValue path =
-            slots.IsArray() ? Member(slots.At(index), ObjectPathKey) : JsonValue();
-        const bool linked = path.IsString() && options.references.Find(path.GetString()) != nullptr;
-        if (auto value = linked ? writer.String(path.GetString()) : writer.Null(); !value) {
+        // 모양은 호출한 쪽이 보았다.
+        StringView path;
+        (void)ReadReferencePath(slots.IsArray() ? slots.At(index) : JsonValue(), path);
+        const bool linked = !path.IsEmpty() && options.references.Find(path) != nullptr;
+        if (auto value = linked ? writer.String(path) : writer.Null(); !value) {
             return value;
         }
     }
@@ -510,8 +537,8 @@ Result<void> ImportPhysicalMaterialMap(AssetImportContext& context,
     }
 
     for (usize index = 0; slots.IsValid() && index < MaskColorFieldCount; ++index) {
-        const JsonValue slot = slots.At(index);
-        if (!slot.IsNull() && !Member(slot, ObjectPathKey).IsString()) {
+        StringView path;
+        if (!ReadReferencePath(slots.At(index), path)) {
             return context.Fail(AssetDiagnosticCode::InvalidSource, ErrorCode::CorruptData, index);
         }
     }

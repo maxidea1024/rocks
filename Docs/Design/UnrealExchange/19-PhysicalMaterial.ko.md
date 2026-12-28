@@ -62,14 +62,16 @@ UE `UPhysicalMaterialMask`(그림의 색으로 물리 재질을 나누는 에셋
 1. **머티리얼과 인스턴스.** `PhysMaterialMask` → `physicalMaterialMask`(Hard). `PhysicalMaterialMap`은 물리 재질 여덟 칸의 배열이고 `physicalMaterialMap`의 `red`, `green`, `blue`, `cyan`, `magenta`, `yellow`, `white`, `black`으로 간다(UE `EPhysicalMaterialMaskColor` 순서).
    - 빈 칸과 묶음·기존 에셋에 없는 재질은 null이다. 재임포트도 여덟 칸을 모두 쓴다.
    - 배열이 아니거나 칸이 여덟이 아니거나 참조 모양이 아니면 `InvalidSource` / `CorruptData`다. 키가 없으면 모두 비운다.
-   - 마스크는 비워 둘 수 있는 대상이다(9.3절). 없으면 경고 뒤 비우고, 표면의 물리 재질을 쓴다.
+   - `PhysMaterialMask`와 `PhysMaterial`도 null이 아니면서 참조 모양(`objectPath` 하나인 객체)이 아니면 같은 오류다.
+   - 마스크는 비워 둘 수 있는 대상이다(9.3절). 묶음과 기존 에셋에 없으면 경고 뒤 비우고, 표면의 물리 재질을 쓴다.
+   - 이번 실행에서 임포트가 실패한 마스크는 비우지 않는다. 물리 재질이나 텍스처처럼 그것을 쓰는 머티리얼, 인스턴스, 메시도 `MissingDependency`로 실패한다(10.5절 8번).
 2. **정적 메시.** `bSupportPhysicalMaterialMasks` → `supportPhysicalMaterialMasks`(설정 표 36번 행, 명세 `StaticMeshImportSpec::supportPhysicalMaterialMasks`).
 3. 값이 늘었으므로 머티리얼, 인스턴스, 정적 메시 임포터의 버전을 3으로 올린다.
 
 ### 19.7 마스크의 시험
 
 - 임포터(`UnrealExchangePhysicalMaterialMask_*`): BGRA8 그림의 색과 자리, mip이 여럿인 그림, 회색과 16 bit 그림, 모르는 색의 경고와 수, 설정 값, 그림이 없는 마스크로 재임포트, 형식 위반마다 실패, 할당 실패.
-- 명령: 마스크, 물리 재질, 머티리얼, 인스턴스를 한 묶음으로 임포트한다. 두 칸의 참조, 빈 칸, 재임포트가 옛 참조를 지움, 틀린 배열의 거부.
+- 명령: 마스크, 물리 재질, 머티리얼, 인스턴스를 한 묶음으로 임포트한다. 두 칸의 참조, 빈 칸, 재임포트가 옛 참조를 지움, 틀린 배열과 참조 모양의 거부, 실패한 마스크를 쓰는 에셋의 실패.
 - 정적 메시: `bSupportPhysicalMaterialMasks`가 명세로 가고 경고가 없다.
 - 계획: 마스크가 머티리얼보다 먼저이고, 없는 마스크는 경고다.
 - golden: `make_golden_content.py mask`가 만드는 `/Game/RxGoldenMask`의 묶음 `GoldenMask.rxbundle`이다. UE를 실행할 수 있을 때 만들고, 그때 `UnrealExchange_GoldenPhysicalMaterialMask`를 더한다.

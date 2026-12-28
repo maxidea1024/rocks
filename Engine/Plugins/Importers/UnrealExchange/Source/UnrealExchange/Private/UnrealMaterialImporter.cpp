@@ -623,23 +623,18 @@ Result<void> UnrealMaterialImporter::Import(AssetImportContext& context) noexcep
     }
 
     // 물리 재질 Hard 참조(19.3절 1번 — 쓰기 borrow를 놓은 뒤).
-    const JsonValue physicalMaterial = exchange_detail::Member(
-        exchange_detail::Member(asset.settings, PhysMaterialKey), ObjectPathKey);
     // null·대상 없음이면 비운다(재임포트도 새 값 — 19.3절 1번).
-    const StringView physicalPath =
-        physicalMaterial.IsString() ? physicalMaterial.GetString() : StringView();
     if (auto linked = exchange_detail::ImportReferenceField(
-            context, *options, output.Value(), PhysicalMaterialField, physicalPath, allocator);
+            context, *options, output.Value(), PhysicalMaterialField,
+            exchange_detail::Member(asset.settings, PhysMaterialKey), allocator);
         !linked) {
         return linked;
     }
 
     // 마스크와 색마다의 물리 재질이다(19.6절 1번 — 비우는 규칙은 물리 재질과 같다).
-    const JsonValue mask = exchange_detail::Member(
-        exchange_detail::Member(asset.settings, PhysMaterialMaskKey), ObjectPathKey);
     if (auto linked = exchange_detail::ImportReferenceField(
             context, *options, output.Value(), PhysicalMaterialMaskField,
-            mask.IsString() ? mask.GetString() : StringView(), allocator);
+            exchange_detail::Member(asset.settings, PhysMaterialMaskKey), allocator);
         !linked) {
         return linked;
     }
