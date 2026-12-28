@@ -333,7 +333,7 @@ Polyte 조합에는 벡터 `TerrainWeightmapUvScaleBias`가 하나 더 있다. �
 - 유효 목록이 비지 않은 변형은 `Gather`가 이 텍스처를 추가 참조로 연다. 그래서 텍스처 사실, 번역 의존 대조, artifact의 텍스처 번호가 노드 참조와 같은 길을 탄다.
 - 번호 공간에 들어가려면 instance가 하드 참조를 쥐어야 한다. `SyncMaterialInstanceReferences`는 레이어 스택을 덮는 instance와 함께 `staticLayerWeights`가 있는 instance도 다룬다. 조상의 테이블에 없는 것만 `layerTextures`에 넣는다. 목록을 물려받기만 하는 자식은 부모의 테이블을 쓴다.
 - 목록을 비우면 다음 동기화가 참조를 지운다.
-- 부모의 목록을 비우거나 채우면 자기 목록을 가진 자식의 `layerTextures`도 낡는다(조상 테이블에 있던 것이 사라지거나 생긴다). 자식을 다시 동기화할 때까지 자식 쿠킹은 MaterialReferencesOutOfSync로 실패한다. 조용히 틀린 번호로 읽지 않는다. 조합은 파생 에셋이라 부모가 바뀌면 다시 만들며 동기화한다(TN5d1).
+- 부모의 목록을 비우거나 채우면 자기 목록을 가진 자식의 `layerTextures`도 낡는다(조상 테이블에 있던 것이 사라지거나 생긴다). 쿠킹은 조상부터 테이블을 다시 만들어 번호를 매기므로 틀린 번호로 읽지 않는다(MaterialSystem 12.8절 개정 184). 저장된 테이블은 자식을 다시 동기화할 때 맞는다. 조합은 파생 에셋이라 부모가 바뀌면 다시 만들며 동기화한다(TN5d1).
 - 빈 weightmap을 열 수 없으면 동기화는 Error를 남기고 NotFound로 실패한다. 참조가 빠진 채 저장하지 않는다. 쿠킹은 번역의 InvalidProperty 진단이 같은 에셋을 이름으로 알린다.
 - 저장하지 않고 만들어진 instance(파생 에셋)도 같은 함수를 부른다(TN5d1).
 
@@ -351,7 +351,7 @@ Polyte 조합에는 벡터 `TerrainWeightmapUvScaleBias`가 하나 더 있다. �
 | 키 | 조합마다 다르고, 대소문자와 순서만 다르면 같음. `preview`가 다르면 다름. 빈 weightmap의 사실이 바뀌면 다름. 모르는 정적 종류는 InvalidArgument |
 | 상속 | 부모의 목록을 자식이 물려받음. 자식 목록이 있으면 부모 항목은 하나도 남지 않음 |
 | 너겟 | 만들어진 출처의 왕복. 손상된 owner·종류·쓰지 않는 칸은 CorruptData |
-| 쿠킹 | 형식 넷(D3D12·Vulkan·D3D11·GL ES)이 컴파일됨. 쿠킹한 테이블에 두 파라미터와 기본값이 있음. 예약된 이름과 겹치면 ParameterConflict. 참조가 빠지면 MaterialReferencesOutOfSync |
+| 쿠킹 | 형식 넷(D3D12·Vulkan·D3D11·GL ES)이 컴파일됨. 쿠킹한 테이블에 두 파라미터와 기본값이 있음. 예약된 이름과 겹치면 ParameterConflict. 저장된 참조가 빠져도 다시 만든 테이블로 쿠킹됨 |
 | 참조 | 목록을 넣고 동기화하면 `layerTextures`에 빈 weightmap 하나, 비우면 0. 자식은 0 |
 | GL ES | weightmap을 하나씩 늘려 처음 실패하는 수를 재고 그 수를 고정. 실패는 예산 오류 |
 

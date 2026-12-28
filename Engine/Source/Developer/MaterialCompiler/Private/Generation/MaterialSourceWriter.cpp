@@ -882,8 +882,9 @@ Result<void> SourceWriter::CustomFunctions() noexcept {
         step(Raw(" "));
         step(CustomName(static_cast<uint32>(index)));
         step(Raw(function.context == IrCustomContext::Vertex
-                     ? StringView("(in MaterialVertexInputs c")
-                     : StringView("(in MaterialInputs c")));
+                     ? StringView("(in MaterialVertexInputs ")
+                     : StringView("(in MaterialInputs ")));
+        step(Raw(IrCustomContextName));
         for (const IrCustomItem& argument : table.Arguments(function)) {
             const StringView name = table.Text(argument.name);
             step(Raw(", "));

@@ -712,7 +712,8 @@ constexpr float ColorTolerance = 0.01f;
 // 엔진 기본 머티리얼(M_DefaultSurface)의 격자다: 칸 parity(floor(x/100)+floor(y/100)+floor(z/100))
 // 짝수 0.2, 홀수 0.5의 diffuse albedo다(DefaultLit — Engine/SourceArt/Materials/
 // M_DefaultSurface.rmaterial). 장면 D에는 광원·sky light가 없어 두 칸 모두 검정이다(emissive
-// 없음 — 격자 parity는 경계 판정의 id로만 쓴다).
+// 없음 — 격자 parity는 경계 판정의 id로만 쓴다). 원본은 위치를 법선 반대쪽으로 1cm 민 뒤 칸을
+// 고르는데, 그 차이는 아래 DefaultGridMargin 안이라 여기서는 밀지 않는다.
 constexpr double DefaultGridCell = 100.0;
 constexpr float DefaultGridColors[2] = {0.0f, 0.0f};
 // 격자선에서 이 거리(cm — 300~550 cm 앞에서 한두 픽셀) 안은 경계로 본다.
@@ -17274,6 +17275,8 @@ void RunRayHitScene(graphics::Device& device, Allocator& allocator,
                 Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
             packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
             packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.toonProfileAdds = content.toonProfileAdds.View();
+            packet.changes.specularProfileAdds = content.specularProfileAdds.View();
             packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
             packet.changes.adds = Span<const render::RenderInstanceAdd>(objects, objectCount);
         }
@@ -17615,6 +17618,8 @@ void RunLayeredRadiaScene(graphics::Device& device, Allocator& allocator,
                 Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
             packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
             packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.toonProfileAdds = content.toonProfileAdds.View();
+            packet.changes.specularProfileAdds = content.specularProfileAdds.View();
             packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
             packet.changes.adds = instances;
             packet.changes.lightAdds = lightAdds;
