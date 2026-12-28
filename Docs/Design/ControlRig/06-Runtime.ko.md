@@ -2,30 +2,31 @@
 
 ## 6.1 애니메이션 그래프 노드(CTR5)
 
-`ControlRig` 노드는 pose 하나를 받아 rig의 정방향을 실행한 pose를 낸다.
+`ControlRig` 노드는 pose 하나를 받아 rig의 이벤트를 실행한 pose를 낸다. 세부는 11.7절과 11.8절이다.
 
 | 핀·속성 | 기본 | UE |
 |---|---|---|
-| 입력 `Pose`. 잇지 않으면 기준 pose | | `Source` |
+| 입력 `Pose` | | `Source` |
 | `Weight` | 1 | `Alpha` |
-| rig 변수의 값 입력(밖에서 쓸 수 있는 것. 속성에 따라 핀이 생긴다) | 변수의 기본값 | `InputMapping` |
-| 컨트롤의 값 입력(고른 것만 핀이 된다) | 앞의 값 | `InputMapping` |
+| rig 변수의 값 입력(밖에서 쓸 수 있는 것 가운데 고른 것만 핀이 된다) | 핀에 적은 값 | `InputMapping` |
+| 컨트롤의 값 입력(고른 것만 핀이 된다) | 핀에 적은 값 | `InputMapping` |
 | `rig` | | `ControlRigClass` |
+| `events[]` | `Forward` 하나 | `EventQueue` |
 | `transfersPose`, `transfersCurves` | 참 | `bTransferInputPose`, `bTransferInputCurves` |
 | `resetsToInitial` | 참 | `bResetInputPoseToInitial` |
 | `inputBones`, `outputBones` | 비움(모두) | `InputBonesToTransfer`, `OutputBonesToTransfer` |
 | `maxLod` | −1(항상) | `LODThreshold` |
-| `resetsReferencePose` | 거짓 | `bSetRefPoseFromSkeleton` |
+| `usesMeshReferencePose` | 거짓 | `bSetRefPoseFromSkeleton` |
 
 **한 프레임.**
 
-1. 게임 스레드: 변수와 컨트롤의 값을 모은다. 만들기가 필요한지 표시한다. 다른 컴포넌트와 충돌이 필요한 rig면 읽을 것을 모은다.
-2. 작업 스레드: `resetsToInitial`이면 본의 `Current`를 `Initial`로 되돌리고, 입력 pose의 본과 커브를 rig에 넣는다. 이벤트를 실행한다. 스켈레톤의 본과 커브를 꺼낸다.
-3. `Weight`가 1보다 작으면 입력과 결과의 차이를 local 가산으로 더한다(UE와 같다). 0이면 실행하지 않는다.
+1. 게임 스레드: 변수와 컨트롤의 값을 모은다. 다른 컴포넌트와 충돌이 필요한 rig면 읽을 것을 모은다.
+2. 작업 스레드: 변수를 넣고, 필요하면 만들고, 컨트롤을 넣는다. `resetsToInitial`이면 본의 `Current`를 `Initial`로 되돌리고, 입력 pose의 본과 커브를 rig에 넣는다. 이벤트를 실행한다. 바뀐 본과 커브를 꺼낸다.
+3. `Weight`가 1보다 작으면 입력과 결과를 본마다 local에서 섞는다. 0이면 실행하지 않는다.
 
 - 노드가 바꾸지 않은 본은 받은 값 그대로 나간다. `double`로 바꿨다가 돌아온 값이 아니다.
 - 결과는 본마다 정규화하고, 유한하지 않으면 받은 값을 쓴다.
-- pose를 다시 계산하지 않는 프레임([애니메이션 예산](../AnimationBudget.ko.md))에는 rig도 실행하지 않는다. 다음에 실행할 때 그동안 지난 시간을 한꺼번에 준다. 스프링이 늦어지지 않는다.
+- pose를 다시 계산하지 않는 프레임([애니메이션 예산](../AnimationBudget.ko.md))에는 rig도 실행하지 않는다. 다음에 실행할 때 그동안 지난 시간을 한꺼번에 준다. 스프링이 늦어지지 않는다. 0.5초를 넘으면 버리고 상태를 끊는다(CTRD31).
 - LOD로 빠진 본은 rig에서도 `Initial`에 부모를 따른 자리다. 그 본에 쓰는 노드는 일하지만 결과는 나가지 않는다.
 - 본을 몇 개만 묻는 질의에도 모든 본이 필요하다(`needsEveryBone`).
 - 가산 pose는 받지 않는다. 컴파일 오류다.
@@ -46,14 +47,14 @@ Sparks에는 이 함수들과 변수의 읽기와 쓰기, `Execute(eventName)`, 
 ## 6.3 에셋과 쿠킹
 
 - 에셋의 종류는 `ControlRig`다. 원본은 문서이고 쿠킹한 것은 계층, 변수, 프로그램이다. 문서, 노드의 버전, 스켈레톤의 본이 파생 키에 든다.
-- rig는 스켈레톤 하나를 고르지만 본의 이름이 같은 다른 메시에도 쓸 수 있다. 잇지 못한 본은 `Bind`가 알린다.
+- rig는 스켈레톤 하나를 고르지만 본의 이름이 같은 다른 메시에도 쓸 수 있다. 잇지 못한 스켈레톤 본은 그래프 노드가 연결할 때 알린다.
 - 편집기 밖에서는 문서를 읽지 않는다.
 
 ## 6.4 성능
 
 - 할당은 `Bind`와 만들기, 배열과 상태가 처음 커질 때만 한다. 시험이 센다.
 - 목표: 본 100, 컨트롤 40, 노드 300인 rig가 데스크톱 한 코어에서 100µs 안쪽. CTR5가 끝나면 같은 rig를 UE와 나란히 잰다. 실행기와 노드의 몫을 나눠 적는다.
-- 통계: `control_rig.instances`, `control_rig.execute`, `control_rig.instructions`. Trace에 이벤트마다 구간 하나를 적는다. 노드마다의 시간은 편집기에서 켤 때만 잰다.
+- 통계와 Trace는 그래프가 노드마다 재게 될 때 함께 한다(11.9절). 통계: `control_rig.instances`, `control_rig.execute`, `control_rig.instructions`. Trace에 이벤트마다 구간 하나를 적는다. 노드마다의 시간은 편집기에서 켤 때만 잰다.
 
 ## 6.5 시험
 

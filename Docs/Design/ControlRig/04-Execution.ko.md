@@ -7,13 +7,16 @@
 ```cpp
 ControlRigInstance rig(allocator);
 if (auto bound = rig.Bind(data, bones); !bound) { return bound; }
-rig.SetVariable("DoorHandle", handle);
+if (const uint32 handle = rig.FindVariable(doorHandle); handle != RigProgram::NoIndex) {
+    rig.Variable(handle).Get<Vec3d>() = handlePosition;
+}
+
 RigExecuteInput input;
 input.deltaSeconds = deltaSeconds;
 const RigExecuteResult result = rig.Execute(RigEvent::Forward, input);
 ```
 
-- `Bind`는 메시의 본과 rig의 본을 이름으로 잇고, 메모리를 모두 잡고, 만들기를 예약한다. 메시에 없는 본은 rig 안에만 있다. 실패하면 앞의 연결이 남는다.
+- `Bind`는 메모리를 모두 잡고 만들기를 예약한다. 실패하면 앞의 연결이 남는다. pose와 주고받는 것은 `RigPoseTransfer`가 따로 한다. 메시의 본과 rig의 본을 이름으로 잇고, 메시에 없는 본은 rig 안에만 있다. 세부는 11장이다.
 - 인스턴스 하나는 한 번에 한 스레드만 쓴다. World를 모른다. World에서 필요한 것(충돌, 다른 컴포넌트의 자리)은 `RigExecuteInput`의 인터페이스로 받는다.
 
 ## 4.2 이벤트
@@ -26,7 +29,7 @@ const RigExecuteResult result = rig.Execute(RigEvent::Forward, input);
 | `Interaction` | 편집기에서 컨트롤을 끄는 동안, `Forward`보다 먼저 | 못 바꾼다 |
 | 이름을 붙인 이벤트 | 게임이나 다른 이벤트가 부를 때 | 못 바꾼다 |
 
-**만들기의 순서.** 계층을 에셋의 것으로 되돌리고, 메시의 기준 pose를 스켈레톤 본의 `Initial`에 넣고, 이벤트를 실행하고, `Current`를 `Initial`과 같게 한다. 컨트롤의 값은 지킨다. 같은 키의 컨트롤이 다시 생기면 앞의 값을 넣는다. 컨트롤의 종류가 달라졌으면 넣지 않는다. 이벤트가 없어도 나머지는 한다.
+**만들기의 순서.** 계층을 에셋의 것으로 되돌리고, 골랐으면 메시의 기준 pose를 본의 `Initial`에 넣고, 이벤트를 실행하고, `Current`를 `Initial`과 같게 한다. `Initial`과 다르게 바뀐 컨트롤은 지킨다. 같은 키의 컨트롤이 다시 생기면 앞의 부모와 값을 넣는다. 컨트롤의 종류가 달라졌거나 부모가 없어졌으면 넣지 않는다. 이벤트가 없어도 나머지는 한다. 세부는 11.4절이다.
 
 한 프레임에 이벤트 여럿을 차례로 실행할 수 있다. 예: 편집기에서 `Backward` 다음에 `Forward`를 해서 되돌아오는지 본다.
 
@@ -51,8 +54,8 @@ const RigExecuteResult result = rig.Execute(RigEvent::Forward, input);
 스프링, 누적, 앞 값과의 차이처럼 프레임을 넘는 노드는 상태를 갖는다.
 
 - 반복 안의 노드는 차례마다 다른 상태를 쓴다. 손가락 다섯의 스프링을 반복 하나로 적을 수 있다(UE의 slice와 같다). 자리는 차례의 수만큼 처음 닿을 때 늘리고 줄이지 않는다. 반복 안의 반복은 두 차례의 조합마다 따로다.
-- 상태는 만들기와 `ResetSimulation()`에서 처음으로 돌아간다. 메시가 순간 이동했거나 rig가 다시 켜졌을 때 부른다.
-- 한 프레임에 이벤트를 두 번 실행하면 상태도 두 번 나아간다. 두 번째부터 멈춰 두려면 `deltaSeconds`에 0을 준다.
+- 상태는 만들기와 `ResetSimulation()`에서 모두 처음으로 돌아간다. `InterruptState()`는 아래의 `Continuous`만 처음부터 하게 한다. 메시가 순간 이동했거나 rig가 다시 켜졌을 때 부른다.
+- 한 프레임에 이벤트를 두 번 실행하면 상태도 두 번 나아간다. 두 번째부터 멈춰 두려면 `deltaSeconds`에 0을 준다. 서로 다른 이벤트는 노드가 다르므로 저마다 시간을 준다. 두 이벤트가 함께 부르는 이벤트 안의 노드는 두 번 나아간다.
 - 상태를 갖는 노드가 이번 프레임에 실행되지 않았으면 다음에 실행될 때 처음부터 시작한다. 오래전 속도로 튀지 않게 하려는 것이다. UE는 옛 상태를 그대로 쓴다(CTRD11).
 
 상태의 종류는 노드의 서술(`RigNodeType::stateUse`)이 정한다.
@@ -71,7 +74,7 @@ const RigExecuteResult result = rig.Execute(RigEvent::Forward, input);
 | 반복 안에서 상태를 갖는 노드의 자리 | 노드마다 65,536 | 그 노드를 건너뛴다 |
 | 배열의 길이 | 65,536 | 늘리지 않고 노드가 실패한다 |
 
-명령의 한도는 CVar `control_rig.max_instructions`로 바꾼다. 명령마다 세지 않고 반복의 차례와 함수를 부를 때 그 몸통의 명령 수를 더한다. 앞으로만 가는 구간은 길이가 정해져 있다.
+명령의 한도는 CVar `animation.control_rig.max_instructions`로 바꾼다. 명령마다 세지 않고 반복의 차례와 함수를 부를 때 그 몸통의 명령 수를 더한다. 앞으로만 가는 구간은 길이가 정해져 있다.
 
 ## 4.6 오류
 
@@ -86,6 +89,6 @@ const RigExecuteResult result = rig.Execute(RigEvent::Forward, input);
 | 할 수 없는 곳 | 정방향에서 요소 더하기 |
 | 한도, 메모리 | 4.5절 |
 
-노드와 오류의 종류마다 한 번 로그에 적고, 같은 것은 만들기를 다시 할 때까지 적지 않는다. 노드의 이름과 요소의 이름이 함께 나온다. 요소는 그 노드가 처음 실패한 것의 키다(`RigNodeFailure::element`). `RigExecuteResult`가 오류의 수와 첫 오류를 준다. 편집기는 노드에 표시한다.
+노드와 오류의 종류마다 한 번 로그에 적고, 같은 것은 만들기를 다시 할 때까지 적지 않는다. 만들기에서 난 것도 적는다. 노드의 이름과 요소의 이름이 함께 나온다. 요소는 그 노드가 처음 실패한 것의 키다(`RigNodeFailure::element`). `RigExecuteResult`가 오류의 수와 첫 오류를 준다. 편집기는 노드에 표시한다.
 
 이벤트가 도중에 멈췄으면 그때까지 쓴 pose를 그대로 내보내지 않고, 그 프레임의 입력 pose를 낸다. 반만 푼 팔이 보이지 않게 한다.
