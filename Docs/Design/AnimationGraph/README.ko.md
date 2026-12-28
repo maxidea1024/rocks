@@ -27,4 +27,5 @@
 | [19. AG7 세부](19-GraphCallDetail.ko.md) | 그래프 부르기, 레이어, 후처리 그래프의 구현 방법: 노드와 서명, 컴파일, 실행 단위, 바꾸기, 경로, 시험 |
 | [20. Sparks와 진단](20-ScriptDebugDetail.ko.md) | AG8의 세부: Sparks 함수와 이벤트, 실행 상태 모으기, 글, 디버거 항목 |
 | [21. AG9 세부](21-EditorDetail.ko.md) | 편집기: 창, 검사와 적용, 미리 보기, 실행 표시, 상태 기계 화면, 조작, 시험 |
-| [22. AG9b 세부](22-EditorWindowDetail.ko.md) | 그래프 창: 나누는 단계, 클래스, 만들기와 저장 전 hook, 창, 검사와 적용의 순서 |
+| [24. AG9b 세부](24-EditorWindowDetail.ko.md) | 그래프 창: 나누는 단계, 클래스, 만들기와 저장 전 hook, 창, 검사와 적용의 순서 |
+| [23. AG9c 세부](23-EditorPreviewDetail.ko.md) | 미리 보기: 나누는 단계, 클래스, 메시 고르기, 진행의 순서, Preview Parameters |

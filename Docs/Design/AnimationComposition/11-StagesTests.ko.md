@@ -21,7 +21,7 @@
 | ACM9b | `CurveFloat` 추출과 임포트 | 없음 |
 | ACM9c | UE 플러그인의 AnimMontage 추출 | 없음 |
 | ACM9d | 컴포지션 임포트 서비스와 교환 임포터 | ACM9a–c |
-| ACM10a | 편집 계산(`AnimationCompositionDraft`), 연결 방법 필드와 임포트, 재생 옵션 `autoBlendOut`([13.4·13.7절](13-EditorDetail.ko.md)) | ACM6b |
+| ACM10a | 편집 계산(`AnimationCompositionDraft`), 연결 방법 필드와 임포트, 재생 옵션 `autoBlendOut`([13.4·13.7절](13-EditorDetail/README.ko.md)) | ACM6b |
 | ACM10b | `TrackLaneView`의 확장(13.5절) | UiToolkit UH7f |
 | ACM10c–ACM10f | Strata 편집기: 타임라인, 미리 보기, 이벤트와 커브, Slot Manager(13.1절) | ACM10a, ACM10b, 애니메이션 그래프의 AG9b·AG9c |
 | ACM11a1 | 본별 블렌드(7.3절): 스켈레톤의 `blendProfiles`, 블렌드의 `boneProfile`, 본별 슬롯 블렌드 | ACM6b |

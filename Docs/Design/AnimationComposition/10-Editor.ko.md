@@ -1,6 +1,6 @@
 # 10. 편집기
 
-무엇을 할 수 있는지를 적는다. 단계, 계산, 미리 보기, 시험은 [13장](13-EditorDetail.ko.md)에 있다.
+무엇을 할 수 있는지를 적는다. 단계, 계산, 미리 보기, 시험은 [13장](13-EditorDetail/README.ko.md)에 있다.
 
 Strata의 화면 배치와 조작은 [UE Animation Montage Editor 문서](https://dev.epicgames.com/documentation/unreal-engine/animation-montage-editor-in-unreal-engine)를 따른다. 문서에 없는 메뉴는 UE 5.8 소스로 확인했다. 화면 문구는 Rocks 용어를 영어로 쓴다.
 
