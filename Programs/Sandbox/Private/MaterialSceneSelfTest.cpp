@@ -5420,6 +5420,26 @@ void ReferenceNoiseUv(const render::RenderView& view, Array<double>& out) noexce
     }
 }
 
+// sky light 조도 SH 텍스처(8×1 RGBA32F)를 읽는다. 실패: handle이 null이거나 읽지 못함.
+bool ReadSkyIrradiance(graphics::Device& device, Allocator& allocator,
+                       render::RenderHandleTable& handles, render::RenderHandle irradiance,
+                       Vec4d (&out)[render::SkyIrradianceElementCount]) noexcept {
+    auto texture = handles.Texture(irradiance);
+    Array<uint8> bytes(allocator);
+    if (!texture || !bytes.TryResize(render::SkyIrradianceElementCount * 4 * sizeof(float)) ||
+        !device.ReadTexture(texture.Value(), 0, 0, bytes.View()).IsOk()) {
+        return false;
+    }
+
+    for (uint32 element = 0; element < render::SkyIrradianceElementCount; ++element) {
+        float values[4] = {};
+        memcpy(values, bytes.Data() + element * sizeof(values), sizeof(values));
+        out[element] = Vec4d(values[0], values[1], values[2], values[3]);
+    }
+
+    return true;
+}
+
 // noise LUT 장면을 그려 마지막 프레임의 두 view 장면 색을 읽는다(6.13절 MS2f3). view는 Forward+와
 // 같은 카메라 Deferred이고(AA 없음) 광원이 없다(Unlit). 렌더러 GPU desc가 내장 팩을 받아 메시
 // pass가 noise 시스템 텍스처를 묶는다(Renderer 21.13절).
@@ -8107,21 +8127,12 @@ void RunVolumetricFogScene(graphics::Device& device, Allocator& allocator,
     // sky run은 마지막 조도 SH와 셰이딩 sky 색을 읽는다(CPU 열의 sky 항 — 40.5b절 VF2r).
     if (skyRun && out.present) {
         const render::SkyLightFrame& skyFrame = renderer.SkyLight();
-        const render::RendererGpu::SkyLightHandles skyHandles =
-            gpu.LatestSkyLight(VolumetricFogSceneId);
-        auto irradiance = handles.Texture(skyHandles.irradiance);
-        Array<uint8> bytes(allocator);
-        const bool read = skyFrame.present && irradiance &&
-                          bytes.TryResize(render::SkyIrradianceElementCount * 4 * sizeof(float)) &&
-                          device.ReadTexture(irradiance.Value(), 0, 0, bytes.View()).IsOk();
+        const bool read = skyFrame.present &&
+                          ReadSkyIrradiance(device, allocator, handles,
+                                            gpu.LatestSkyLight(VolumetricFogSceneId).irradiance,
+                                            out.skyIrradiance);
         Check(read, "scene Y sky irradiance reads back");
         if (read) {
-            for (uint32 element = 0; element < render::SkyIrradianceElementCount; ++element) {
-                float values[4] = {};
-                memcpy(values, bytes.Data() + element * sizeof(values), sizeof(values));
-                out.skyIrradiance[element] = Vec4d(values[0], values[1], values[2], values[3]);
-            }
-
             out.skyColor = skyFrame.desc.color * static_cast<double>(skyFrame.colorScale);
             out.skyIntensity = skyFrame.desc.volumetricScatteringIntensity;
             out.sky = true;
@@ -18619,6 +18630,7 @@ void RunVolumeLightmapScene(graphics::Device& device, Allocator& allocator,
     Array<Array<uint8>> images(allocator);
     bool readsMasks = false;
     render::VolumetricFogView fogVolume;
+    VolumeLightmapSceneSkySh sky;
     for (uint32 step = 0; complete && step < VolumeLightmapSceneFrameCount; ++step) {
         const VolumeLightmapSceneFrame sceneFrame = static_cast<VolumeLightmapSceneFrame>(step);
         const render::RenderLightUpdate lightUpdate{lightId,
@@ -18750,6 +18762,13 @@ void RunVolumeLightmapScene(graphics::Device& device, Allocator& allocator,
             Check(ok, "scene VL scene color reads back");
         }
 
+        if (ok && sceneFrame == VolumeLightmapSceneFrame::SkyDynamic) {
+            ok =
+                ReadSkyIrradiance(device, allocator, handles,
+                                  gpu.LatestSkyLight(VolumeLightmapSceneId).irradiance, sky.packed);
+            Check(ok, "scene VL sky irradiance reads back");
+        }
+
         RetireHandle(device, handles, exported, removals);
         for (const render::RenderHandle handle : frameRetired) {
             RetireHandle(device, handles, handle, removals);
@@ -18762,7 +18781,8 @@ void RunVolumeLightmapScene(graphics::Device& device, Allocator& allocator,
         printf("    scene VL %s at (%.0f, %.0f, %.0f)\n",
                path == render::RenderPath::Deferred ? "Deferred" : "Forward+", origin.x, origin.y,
                origin.z);
-        CheckVolumeLightmapScene(images, base, part, origin, layeredStorage, readsMasks, &Check);
+        CheckVolumeLightmapScene(images, base, part, sky, origin, layeredStorage, readsMasks,
+                                 &Check);
         CheckVolumeLightmapSceneSamples(images, base, part, origin, path, &Check);
         CheckVolumeLightmapSceneFog(images, base, fogVolume, origin, readsMasks, &Check);
     }
@@ -19033,6 +19053,13 @@ void RunBakedTranslucencyScene(graphics::Device& device, Allocator& allocator,
             ok = ReadExported(device, handles, exported, bytes, pixels) &&
                  images.TryPushBack(Move(pixels)).IsOk();
             Check(ok, "scene BT scene color reads back");
+        }
+
+        if (ok && !isUpload && sceneFrame == BakedTranslucencyFrame::SkyDynamic) {
+            ok = ReadSkyIrradiance(device, allocator, handles,
+                                   gpu.LatestSkyLight(BakedTranslucencySceneId).irradiance,
+                                   traits.sky.packed);
+            Check(ok, "scene BT sky irradiance reads back");
         }
 
         RetireHandle(device, handles, exported, removals);
