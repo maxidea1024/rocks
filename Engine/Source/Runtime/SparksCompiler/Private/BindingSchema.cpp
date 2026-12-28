@@ -34,7 +34,8 @@ constexpr StringView TypeKeys[] = {"name",
                                    "held",
                                    "interfaces",
                                    "scriptImplementable",
-                                   "worldAccess"};
+                                   "worldAccess",
+                                   "hiddenNames"};
 constexpr StringView FieldKeys[] = {"name",     "id",     "type",   "access",
                                     "computed", "getter", "setter", "changed"};
 constexpr StringView FunctionKeys[] = {"name",           "id",         "static",  "async",
@@ -56,6 +57,19 @@ constexpr StringView HostFunctionKeys[] = {"name",           "id",         "stat
                                            "typeParameters", "parameters", "returns",  "effects",
                                            "pure",           "oneShot",    "deferred", "fullOnly"};
 
+// `hiddenNames`의 이름 하나로 쓸 수 있는지다. Sparks 멤버 이름과 견줄 이름이라 영문자와 숫자뿐이다.
+bool IsHiddenName(StringView text) noexcept {
+    for (usize index = 0; index < text.ByteCount(); ++index) {
+        const char c = text.Data()[index];
+        const bool letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+        if (!letter && (index == 0 || c < '0' || c > '9')) {
+            return false;
+        }
+    }
+
+    return text.ByteCount() != 0;
+}
+
 // 한 ID와 그 위치다(파일 안 중복 검사).
 struct IdUse {
     SchemaText id;
@@ -73,7 +87,7 @@ struct NameUse {
 BindingSchema::BindingSchema(Allocator& allocator) noexcept
     : text_(allocator), types_(allocator), fields_(allocator), functions_(allocator),
       parameters_(allocator), typeParameters_(allocator), events_(allocator), cases_(allocator),
-      implemented_(allocator), extensions_(allocator) {
+      implemented_(allocator), hiddenNames_(allocator), extensions_(allocator) {
 }
 
 bool IsStableIdText(StringView text) noexcept {
@@ -116,6 +130,7 @@ public:
         out_.events_.Clear();
         out_.cases_.Clear();
         out_.implemented_.Clear();
+        out_.hiddenNames_.Clear();
         out_.extensions_.Clear();
         out_.hostDefined_ = hostDefined_;
         out_.package_ = SchemaText{};
@@ -549,6 +564,7 @@ private:
 
             if (!allowInterfaces) {
                 RejectKey(object, "interfaces", "object and asset");
+                RejectKey(object, "hiddenNames", "object and asset");
             }
 
             if (!allowImplementable) {
@@ -622,6 +638,12 @@ private:
                       type.firstFunction, type.functionCount);
         ReadEvents(allowEvents ? ArrayOf(object, "events") : JsonValue(), type.firstEvent,
                    type.eventCount);
+        type.firstHiddenName = static_cast<uint32>(out_.hiddenNames_.Size());
+        if (allowInterfaces && !hostDefined_) {
+            ReadHiddenNames(object, type);
+        }
+
+        type.hiddenNameCount = static_cast<uint32>(out_.hiddenNames_.Size()) - type.firstHiddenName;
         type.firstCase = static_cast<uint32>(out_.cases_.Size());
         if (allowCases) {
             ReadCases(object, isEnum);
@@ -711,6 +733,63 @@ private:
             item.span = SpanOf(element);
             if (Store(element.GetString(), item.name)) {
                 if (auto pushed = out_.implemented_.TryPushBack(item); !pushed) {
+                    error_ = pushed.Error();
+                }
+            }
+        }
+    }
+
+    // name과 대소문자를 무시하고 같은, type이 노출한 필드·이벤트가 있는지다.
+    bool ExposesFieldOrEvent(const SchemaType& type, StringView name) const noexcept {
+        for (uint32 field = type.firstField; field < type.firstField + type.fieldCount; ++field) {
+            if (EqualsIgnoringAsciiCase(out_.Text(out_.fields_[field].name), name)) {
+                return true;
+            }
+        }
+
+        for (uint32 event = type.firstEvent; event < type.firstEvent + type.eventCount; ++event) {
+            if (EqualsIgnoringAsciiCase(out_.Text(out_.events_[event].name), name)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // `hiddenNames`: Sparks에 보이지 않는 엔진 필드의 이름 배열이다(SparksBinding 13절 B45). 필드와
+    // 이벤트를 읽은 뒤에 부른다.
+    void ReadHiddenNames(JsonValue object, const SchemaType& type) noexcept {
+        const JsonValue names = ArrayOf(object, "hiddenNames");
+        const uint32 first = type.firstHiddenName;
+        for (usize index = 0; index < names.Size() && error_ == ErrorCode::None; ++index) {
+            const JsonValue element = names.At(index);
+            if (!element.IsString() || !IsHiddenName(element.GetString())) {
+                ReportAt(element, "Each hidden name must be ASCII letters and digits that start "
+                                  "with a letter.");
+                continue;
+            }
+
+            const StringView name = element.GetString();
+            bool duplicate = false;
+            for (uint32 existing = first; existing < out_.hiddenNames_.Size() && !duplicate;
+                 ++existing) {
+                duplicate = EqualsIgnoringAsciiCase(out_.Text(out_.hiddenNames_[existing]), name);
+            }
+
+            if (duplicate) {
+                ReportNamed(SpanOf(element), "Hidden name", name, " is listed twice.");
+                continue;
+            }
+
+            if (ExposesFieldOrEvent(type, name)) {
+                ReportNamed(SpanOf(element), "Hidden name", name,
+                            " is a visible field or event of this type.");
+                continue;
+            }
+
+            SchemaText item;
+            if (Store(name, item)) {
+                if (auto pushed = out_.hiddenNames_.TryPushBack(item); !pushed) {
                     error_ = pushed.Error();
                 }
             }

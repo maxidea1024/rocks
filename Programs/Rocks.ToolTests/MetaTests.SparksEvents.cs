@@ -49,7 +49,9 @@ internal static partial class MetaTests
             {
                 JsonElement thing = BindingType(schema, "Thing");
                 Verify.That(thing.EnumerateObject().Select(property => property.Name).SequenceEqual(
-                    ["name", "id", "kind", "scriptExtensible", "fields", "functions", "events"]), "events follow fields and functions");
+                    ["name", "id", "kind", "scriptExtensible", "fields", "functions", "events", "hiddenNames"]), "events follow fields and functions, hidden names come last");
+                // 노출하지 않은 이벤트의 이름이다. `place_it`은 `_` 때문에 Sparks 이름과 겹칠 수 없어 없다(13절 B40).
+                Verify.That(BindingHiddenNames(thing).SequenceEqual(["hidden"]), "hidden events: " + string.Join(",", BindingHiddenNames(thing)));
                 JsonElement[] events = [.. thing.GetProperty("events").EnumerateArray()];
                 string Shape(JsonElement entry)
                 {

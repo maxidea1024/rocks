@@ -675,6 +675,33 @@ internal static partial class SparksBinding
         return remaining.Where(face => !reachable.Contains(face.Name)).ToList();
     }
 
+    // 이 타입을 상속한 Sparks class의 필드·이벤트가 쓸 수 없는 이름이다(`hiddenNames` — SparksBinding 13절 B40). 등록부는 상속 필드의 도구 이름과
+    // 대소문자를 무시하고 견주지만, 노출하지 않은 필드는 schema의 `fields`·`events`에 없어 컴파일러가 모른다. 기반이 노출되지 않아 schema의
+    // 사슬이 끊긴 타입은 기반의 필드까지 모두 본다(편집 전용 필드도 — B41).
+    private static List<string> HiddenNames(SchemaModel schema, ClassModel type)
+    {
+        HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
+        foreach (FieldModel field in type.OwnFields.Where(field => field.Spec.ScriptVisible || IsScriptEvent(field)))
+        {
+            seen.Add(FieldName(field) ?? "");
+        }
+
+        seen.UnionWith(ComputedOf(type).Select(property => property.Name));
+        bool chained = type.Base.Length == 0 || type.Base == ObjectRoot || schema.Find(type.Base).ScriptType;
+        List<string> names = [];
+        foreach (FieldModel field in chained ? type.OwnFields : type.Fields)
+        {
+            string name = field.EffectiveToolName;
+            if (name.Length != 0 && name.All(char.IsAsciiLetterOrDigit) && char.IsAsciiLetter(name[0]) && seen.Add(name))
+            {
+                names.Add(name);
+            }
+        }
+
+        names.Sort(StringComparer.Ordinal);
+        return names;
+    }
+
     // Sparks가 `T(Field: value)`로 만들 수 있는 struct인지다(B3): 노출 필드가 하나 이상이고 기반의 것까지 모두 ScriptWritable이다. 스크립트가 채워
     // 엔진에 넘기는 값만 해당하고, handle처럼 엔진이 만들어 주는 값은 읽기 전용 필드나 필드 없음으로 갈린다.
     private static bool IsConstructible(SchemaModel schema, ClassModel type)
@@ -788,6 +815,16 @@ internal static partial class SparksBinding
 
             WriteFunctions(json, schema, type);
             WriteEvents(json, schema, type);
+            if (type.IsClass && HiddenNames(schema, type) is { Count: > 0 } hidden)
+            {
+                json.WriteStartArray("hiddenNames");
+                foreach (string name in hidden)
+                {
+                    json.WriteStringValue(name);
+                }
+
+                json.WriteEndArray();
+            }
         }
 
         json.WriteEndObject();

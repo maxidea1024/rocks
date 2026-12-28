@@ -659,7 +659,8 @@ TEST(ScriptClassEvent_CorruptNamesRefuseClass) {
 }
 
 // 상속한 엔진 필드와 (대소문자 무시로) 이름이 겹치는 이벤트는 TypeRegistry가 거부하고 사유가
-// 남는다(컴파일러는 엔진 필드 schema 없이 이 이름을 모른다).
+// 남는다. 보통은 컴파일러가 먼저 알린다(schema `hiddenNames` — SparksBinding 13절). 이 시험의
+// schema에는 그 key가 없어 등록부의 마지막 검사(B44)에 닿는다.
 TEST(ScriptClassEvent_NameClashRefusesClass) {
     SystemAllocator allocator;
     Scene scene(allocator);
