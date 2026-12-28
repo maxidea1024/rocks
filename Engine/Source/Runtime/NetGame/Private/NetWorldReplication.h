@@ -111,6 +111,10 @@ public:
     // (NetRpcOutboxHost::PendingRootOf). object는 Actor, component, 함께 복제할 객체다. 거의 언제나
     // 다음 Prepare까지 등록된다.
     ObjectHandle PendingRootOf(ObjectHandle object) noexcept;
+    // 등록하지 않은 object에 앞으로 번호가 생길 수 있는지다. 딸린 Actor도 번호는 있다.
+    bool WillHaveNumber(ObjectHandle object) noexcept;
+    // object(Actor, component, 함께 복제할 객체)가 내리는 중인 Level의 것인지다.
+    bool IsInLeavingLevel(ObjectHandle object) const noexcept;
 
     // 레벨에 저장된 객체의 이름이다. RPC 인자가 쓴다.
     NetPlacedDirectory& Placed() noexcept {
@@ -301,7 +305,9 @@ private:
     // actor의 복제를 끝내고 클라이언트에 남긴다. 거기에 붙은 딸린 것도 함께 끝낸다. 등록한 적이
     // 없으면 클라이언트에 남을 것도 없으므로 딸린 것은 그 위의 것을 따른다.
     void LeaveOnClients(ObjectHandle actor) noexcept;
+    // 정리 hook이 돌기 앞이다. 그 안에서 부른 RPC도 가도록 등록은 그대로 둔다.
     void OnEnding(ObjectHandle actor) noexcept;
+    void OnEnded(ObjectHandle actor) noexcept;
     // 모든 component를 SyncComponent로 맞추고 게임이 더한 객체 가운데 아직 없는 것을 더한다.
     // 클래스가 선언한 component의 상태 객체를 메모리가 없어 만들지 못했으면 거짓이다. 다음
     // Prepare가 다시 한다.
@@ -313,8 +319,10 @@ private:
     void RemovePart(ObjectHandle part) noexcept;
     // 등록하지 않은 actor가 등록될 수 있는지다. 딸린 것은 아니다.
     bool MayRegister(ObjectHandle actor) noexcept;
-    // 등록하지 않은 component가 그 Actor의 부분이 될 수 있는지다.
-    bool MayAddComponent(ObjectHandle component) noexcept;
+    // 등록하지 않은 component가 actor의 부분이 될 수 있는지다.
+    bool MayAddComponent(ObjectHandle actor, ObjectHandle component) noexcept;
+    // object가 속한 Actor다. Actor면 자신이고, 없으면 null이다.
+    ObjectHandle ActorOf(ObjectHandle object) const noexcept;
     // 부분 하나를 더하지 못했다. 다시 하면 될 수 있으면 다음 Prepare가 하게 하고 참이다. 아니면 한
     // 번 알린다.
     bool NoteRefusal(ObjectHandle actor, ObjectHandle part, ErrorCode error) noexcept;

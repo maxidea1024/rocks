@@ -338,6 +338,9 @@ void NetWorldReplication::OnActor(void* context, World&, const ActorNotice& noti
     case ActorNoticeKind::Ending:
         self.OnEnding(notice.actor);
         break;
+    case ActorNoticeKind::Ended:
+        self.OnEnded(notice.actor);
+        break;
     case ActorNoticeKind::OwnerChanged:
         self.owners_.OnOwnerChanged(notice.actor);
         break;
@@ -627,10 +630,11 @@ void NetWorldReplication::OnEnding(ObjectHandle actor) noexcept {
         StopObject(actor);
     } else if (replication_.Find(actor).IsNull()) {
         NoteGone(actor, false);
-    } else {
-        EndObject(actor);
     }
+}
 
+void NetWorldReplication::OnEnded(ObjectHandle actor) noexcept {
+    EndObject(actor); // 등록하지 않았거나 앞에서 끝냈으면 하는 일이 없다
     (void)refused_.Erase(actor);
     (void)groups_.Erase(actor);
     owners_.OnEnding(actor);
@@ -759,26 +763,38 @@ void NetWorldReplication::AddPart(ObjectHandle actor, NetObjectId object,
     }
 }
 
+ObjectHandle NetWorldReplication::ActorOf(ObjectHandle object) const noexcept {
+    // 함께 복제할 객체는 component나 다른 객체의 안에 있을 수 있다.
+    while (!object.IsNull() && !world_.HasActor(object)) {
+        const auto outer = world_.Objects().GetOuter(world_.Access(), object);
+        object = outer ? outer.Value() : ObjectHandle{};
+    }
+
+    return object;
+}
+
+bool NetWorldReplication::IsInLeavingLevel(ObjectHandle object) const noexcept {
+    const ObjectHandle actor = ActorOf(object);
+    const auto level = world_.GetActorLevel(actor);
+    const auto leaving =
+        level ? world_.IsLevelPendingDestroy(level.Value()) : Result<bool>::Failure(level.Error());
+    return leaving && leaving.Value();
+}
+
 ObjectHandle NetWorldReplication::PendingRootOf(ObjectHandle object) noexcept {
     if (world_.HasActor(object)) {
         return MayRegister(object) ? object : ObjectHandle{};
     }
 
-    ObjectHandle actor;
+    const ObjectHandle actor = ActorOf(object);
     bool may = false;
-    if (auto owner = world_.With<Component>(
-            object, [](Component& value) noexcept { return value.GetOwner(); });
-        owner) {
-        actor = owner.Value();
-        may = MayAddComponent(object);
-    } else if (auto outer = world_.Objects().GetOuter(world_.Access(), object); outer) {
-        actor = outer.Value();
-        const Span<const ObjectHandle> listed = world_.ReplicatedSubobjects(actor);
-        for (usize index = 0; index < listed.Size() && !may; ++index) {
-            may = listed[index] == object;
+    if (world_.GetComponentState(object)) {
+        may = MayAddComponent(actor, object);
+    } else if (const auto type = world_.Objects().AcquireType(world_.Access(), object);
+               type && types_.Contains(type.Value().Id()) && !toldParts_.Contains(object)) {
+        for (const ObjectHandle listed : world_.ReplicatedSubobjects(actor)) {
+            may = may || listed == object;
         }
-
-        may = may && !toldParts_.Contains(object);
     }
 
     if (!may) {
@@ -801,17 +817,31 @@ bool NetWorldReplication::MayRegister(ObjectHandle actor) noexcept {
     return !world_.IsActorAnnounced(actor) || CanReplicate(actor);
 }
 
-bool NetWorldReplication::MayAddComponent(ObjectHandle component) noexcept {
+bool NetWorldReplication::MayAddComponent(ObjectHandle actor, ObjectHandle component) noexcept {
     const auto state = world_.GetComponentState(component);
     if (!state || state.Value() == ComponentState::PendingDestroy ||
         world_.DidComponentFail(component)) {
         return false;
     }
 
-    // 끝내면 ComponentAdded가 온다.
+    if (state.Value() == ComponentState::Constructed) {
+        return true; // 끝내면 ComponentAdded가 온다
+    }
+
     const auto type = world_.Objects().AcquireType(world_.Access(), component);
-    return state.Value() == ComponentState::Constructed ||
-           (type && types_.Contains(type.Value().Id()) && !toldParts_.Contains(component));
+    if (!type || toldParts_.Contains(component)) {
+        return false;
+    }
+
+    if (types_.Contains(type.Value().Id())) {
+        return true;
+    }
+
+    // SyncComponent가 더하는 것과 같다. 자기 복제 필드가 없어도 복제를 켜면 부분이다.
+    const auto flagged = world_.With<Component>(
+        component, [](Component& value) noexcept { return value.IsReplicated(); });
+    return flagged && flagged.Value() && !world_.IsReplicatedClass(component) &&
+           FindDeclared(world_, actor, component) == NetComponentState::NotDeclared;
 }
 
 void NetWorldReplication::ReportUnlisted(const TypeLease& type) noexcept {

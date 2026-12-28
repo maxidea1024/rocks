@@ -122,6 +122,18 @@ TEST(NetGameRpcHold_NewComponentsCall) {
     const ObjectHandle actor = games.SpawnFor({});
     MomentCalls moments;
     moments.actors = false;
+    // 본문이 돈 Actor의 차례다.
+    struct Order {
+        ObjectHandle actor;
+        uint32 calls = 0;
+        uint32 actorAt = 0;
+    } order{.actor = games.Remote(actor)};
+    bodies.user = &order;
+    bodies.react = [](Object& object, void* user) noexcept {
+        auto& seen = *static_cast<Order*>(user);
+        ++seen.calls;
+        seen.actorAt = object.Handle() == seen.actor ? seen.calls : seen.actorAt;
+    };
     rules = &games.server.state;
     auto part = games.server.Current()->AddComponent<RpcComponent>(actor);
     REQUIRE(part);
@@ -135,6 +147,8 @@ TEST(NetGameRpcHold_NewComponentsCall) {
     CHECK(games.client.Current()->With<RpcComponent>(
         here, [&](RpcComponent& value) noexcept { CHECK(value.rings == moments.calls); }));
     CHECK((moments.calls == 3 && bodies.count == 4 && Held(games) == 0));
+    // component가 Awake와 Enable에서 부른 것 뒤, Start에서 부른 것 앞이다.
+    CHECK((order.calls == 4 && order.actorAt == 3));
     CHECK((games.IsBalanced() && logs.warnings == 0 && logs.errors == 0));
 }
 
@@ -187,6 +201,27 @@ TEST(NetGameRpcHold_TheEndOfTheWorldDropsThem) {
         CHECK(Held(games) == 1);
     }
 
+    CHECK((bodies.count == 0 && logs.warnings == 0 && logs.errors == 0));
+    CHECK((logs.replicationErrors == 0 && logs.replicationWarnings == 0));
+}
+
+// 다른 World로 옮긴다. 끝나는 Actor가 첫 패스 전에 부른 것까지 하나의 까닭으로 센다.
+TEST(NetGameRpcHold_TravelCountsThem) {
+    GameLogCounter logs(NetAllocator());
+    BodyLog bodies;
+    Games games;
+    games.Join();
+    rules = &games.server.state;
+    const ObjectHandle actor = SpawnReplicated<RpcActor>(games.server, {});
+    games.Tell(actor, [](RpcActor& value) noexcept {
+        value.SendShout(1);
+        value.SendShout(2);
+    });
+    CHECK(Held(games) == 2);
+    CHECK(games.server.Open("Harbor"));
+    games.StepServer();
+    CHECK((CallDrops(games, NetRpcDrop::WorldEnded) == 2 && Held(games) == 0));
+    games.Run(Second);
     CHECK((bodies.count == 0 && logs.warnings == 0 && logs.errors == 0));
     CHECK((logs.replicationErrors == 0 && logs.replicationWarnings == 0));
 }

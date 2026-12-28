@@ -20,7 +20,7 @@ StringView WhyDropped(NetRpcDrop reason) noexcept {
     case NetRpcDrop::NotRegistered:
         return "the object is not replicated now";
     case NetRpcDrop::TooEarly:
-        return "too many calls wait for the object to be registered";
+        return "it waited too long for the object to be registered, or too many calls did";
     case NetRpcDrop::UnreliableExpired:
         return "the object was not registered in time, and only reliable RPCs wait for that";
     case NetRpcDrop::NotStarted:

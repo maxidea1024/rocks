@@ -50,7 +50,8 @@ RpcRoute NetServerCalls::Route(ObjectHandle object, uint32 rpc) noexcept {
         return RpcRoute::Local;
     }
 
-    const NetRpcDrop drop = type ? rpcs_.Check(object, rpc) : NetRpcDrop::NoObject;
+    const NetRpcDrop drop =
+        type ? WithLevelOr(rpcs_.Check(object, rpc), object) : NetRpcDrop::NoObject;
     if (drop != NetRpcDrop::None) {
         Drop(object, rpc, {.drop = drop});
         return RpcRoute::Dropped;
@@ -80,22 +81,33 @@ void NetServerCalls::Drop(ObjectHandle object, uint32 rpc, const NetRpcSubmit& d
     }
 }
 
+NetRpcDrop NetServerCalls::WithLevelOr(NetRpcDrop drop, ObjectHandle object) const noexcept {
+    return drop == NetRpcDrop::NotRegistered && replication_.IsInLeavingLevel(object)
+               ? NetRpcDrop::WithLevel
+               : drop;
+}
+
 bool NetServerCalls::CountDrop(NetRpcDrop drop) noexcept {
     CountRpcDrop(&Stats(), NetRpcStage::Call, drop);
-    // 아무도 접속하지 않은 서버나 AI가 조종하는 Pawn에서는 정상이다. World가 끝나는 것도 그렇다.
+    // 아무도 접속하지 않은 서버나 AI가 조종하는 Pawn에서는 정상이다. World가 끝나거나 레벨을 내리는
+    // 것도 그렇다.
     return drop != NetRpcDrop::NoOwner && drop != NetRpcDrop::NoRecipient &&
-           drop != NetRpcDrop::WorldEnded;
+           drop != NetRpcDrop::WorldEnded && drop != NetRpcDrop::WithLevel;
 }
 
 ObjectHandle NetServerCalls::PendingRootOf(ObjectHandle object) noexcept {
     return replication_.PendingRootOf(object);
 }
 
-void NetServerCalls::OnHeldCall(ObjectHandle, const NetRpcSchema& rpc,
+bool NetServerCalls::WillHaveNumber(ObjectHandle object) noexcept {
+    return replication_.WillHaveNumber(object);
+}
+
+void NetServerCalls::OnHeldCall(ObjectHandle object, const NetRpcSchema& rpc,
                                 const NetRpcSubmit& result) noexcept {
     if (result.drop == NetRpcDrop::None) {
         Stats().Add(StatRpcQueued);
-    } else if (CountDrop(result.drop)) {
+    } else if (CountDrop(WithLevelOr(result.drop, object))) {
         log_.Note(rpc.function->id, rpc.FullName(), result, endpoint_.NowNs());
     }
 }

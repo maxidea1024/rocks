@@ -298,6 +298,26 @@ bool NetWorldReplication::IsOrBecomesCompanion(ObjectHandle actor) const noexcep
     return origin != nullptr && origin->instance->replicated;
 }
 
+bool NetWorldReplication::WillHaveNumber(ObjectHandle object) noexcept {
+    if (!PendingRootOf(object).IsNull()) {
+        return true;
+    }
+
+    const PrefabActorOrigin* origin = net_world_companions_detail::FindCandidate(world_, object);
+    if (origin == nullptr || !replication_.Find(object).IsNull() ||
+        !WhyPrefabRefused(object).IsEmpty()) {
+        return false;
+    }
+
+    // 함께 만든 것 가운데 복제하는 것이 등록되면 딸린 것이 된다.
+    bool will = origin->instance->replicated;
+    for (const ObjectHandle other : origin->instance->actors) {
+        will = will || MayRegister(other);
+    }
+
+    return will;
+}
+
 ObjectHandle NetWorldReplication::LeaderOf(ObjectHandle actor) const noexcept {
     ObjectHandle last = actor;
     ObjectHandle companion;

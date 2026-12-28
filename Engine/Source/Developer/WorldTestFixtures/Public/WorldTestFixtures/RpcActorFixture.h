@@ -24,6 +24,7 @@ enum class RpcMoment : uint8 {
     Awake,
     Enable,
     Start,
+    Destroy, // RpcActor만 부른다
 };
 
 // RpcActor와 RpcComponent의 수명 함수 안에서 불린다. 시험이 끝나면 null로 돌려놓는다.
@@ -109,6 +110,7 @@ public:
     }
 
     void OnDestroy(EndPlayReason) noexcept override {
+        CallRpcMomentHook(this, nullptr, RpcMoment::Destroy);
         if (usesOnDestroy) {
             SendUse(lastAmount);
         }

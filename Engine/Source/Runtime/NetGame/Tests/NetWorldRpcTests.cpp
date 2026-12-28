@@ -130,6 +130,48 @@ TEST(NetWorldRpc_CallsWaitForTheNumber) {
     CHECK(link.server.Server().Rpcs().PendingCalls(link.connection) == 0);
 }
 
+// 번호를 보내는 사이에 없앤 Actor다. 클라이언트의 레벨에 있던 그 Actor가 듣고 없어진다.
+TEST(NetWorldRpc_ActorsMayEndBeforeTheNumberArrives) {
+    RpcLevelLink link;
+    struct Heard {
+        Heard() noexcept {
+            world_fixture::SetRpcHook(
+                [](Object&, void* user) noexcept { ++static_cast<Heard*>(user)->calls; }, this);
+        }
+
+        ~Heard() {
+            world_fixture::SetRpcHook(nullptr, nullptr);
+        }
+
+        uint32 calls = 0;
+    } heard;
+    REQUIRE(!link.OpenServer().IsNull());
+    link.Settle();
+    REQUIRE(!link.OpenClient().IsNull());
+    {
+        DirectReports reports(link.server, link.connection);
+        link.client.receiver->SendLevelReports(reports, true);
+    }
+
+    link.server.Send();
+    DirectMessages messages(link.client, link.server.allocator);
+    link.server.replication->SendMessages(link.connection, messages);
+    const NetObjectId id = link.server.Find(link.SpeakerThere());
+    REQUIRE(link.server.Server().RpcPeerOf(link.connection, id).state == NetRecordState::Binding);
+    CHECK(link.Shout(1) == NetRpcDrop::None);
+    CHECK(link.Shout(2) == NetRpcDrop::None);
+    CHECK(link.Server().DestroyActor(link.SpeakerThere()));
+    CHECK(link.server.Server().Rpcs().PendingCalls(link.connection) == 2);
+    for (const uint32 sequence : messages.delivered) {
+        link.server.Server().OnMessageDelivered(link.connection, sequence);
+    }
+
+    link.Settle();
+    CHECK((heard.calls == 2 && link.SpeakerHere().IsNull()));
+    CHECK(link.server.Server().Rpcs().PendingCalls(link.connection) == 0);
+    CHECK((link.error == ErrorCode::None && IsQuiet(link.logs)));
+}
+
 // 이쪽이 레벨을 내린 것을 서버가 아직 모른다. 온 것은 버리고, 다시 올리면 새 회차로 듣는다.
 TEST(NetWorldRpc_CallsForAnUnloadedLevelAreDropped) {
     RpcLevelLink link;

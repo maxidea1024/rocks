@@ -37,12 +37,15 @@ public:
     uint64 ServerTick() const noexcept override;
 
     ObjectHandle PendingRootOf(ObjectHandle object) noexcept override;
+    bool WillHaveNumber(ObjectHandle object) noexcept override;
     void OnHeldCall(ObjectHandle object, const NetRpcSchema& rpc,
                     const NetRpcSubmit& result) noexcept override;
 
 private:
     NetStatBlock& Stats() noexcept;
     void Drop(ObjectHandle object, uint32 rpc, const NetRpcSubmit& drop) noexcept;
+    // 레벨을 내리느라 등록을 끝낸 것이면 그 까닭으로 바꾼다.
+    NetRpcDrop WithLevelOr(NetRpcDrop drop, ObjectHandle object) const noexcept;
     // 센다. 알릴 까닭이면 참이다.
     bool CountDrop(NetRpcDrop drop) noexcept;
 
