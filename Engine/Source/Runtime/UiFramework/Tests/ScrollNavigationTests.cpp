@@ -11,11 +11,11 @@
 namespace rocks::ui::scroll_navigation_test {
 
 // 초점을 받는 한 칸이다.
-class Cell final : public Frame {
-    ROCKS_UI_ELEMENT(Cell, Frame)
+class ScrollNavigationCell final : public Frame {
+    ROCKS_UI_ELEMENT(ScrollNavigationCell, Frame)
 
 public:
-    explicit Cell(Allocator& allocator) noexcept : Frame(allocator) {
+    explicit ScrollNavigationCell(Allocator& allocator) noexcept : Frame(allocator) {
     }
 
     bool SupportsKeyboardFocus() const noexcept override {
@@ -23,14 +23,14 @@ public:
     }
 };
 
-SharedPtr<Cell> AddCell(Allocator& allocator, Element& parent, Vec2 size) noexcept {
-    auto cell = SharedPtr<Cell>::TryMake(allocator, allocator);
+SharedPtr<ScrollNavigationCell> AddCell(Allocator& allocator, Element& parent, Vec2 size) noexcept {
+    auto cell = SharedPtr<ScrollNavigationCell>::TryMake(allocator, allocator);
     if (!cell) {
         return {};
     }
 
     cell.Value()->SetDesiredSize(size);
-    return parent.TryAddChild(cell.Value()) ? cell.Value() : SharedPtr<Cell>{};
+    return parent.TryAddChild(cell.Value()) ? cell.Value() : SharedPtr<ScrollNavigationCell>{};
 }
 
 // 스크롤 영역 하나와 그 안에 쌓은 칸들이다.
@@ -265,7 +265,7 @@ TEST(UiFramework_NestedScrollViewsBothRevealTheFocus) {
     REQUIRE(outer.Make(1, {100, 20}));
     // 바깥 내용(높이 100): 칸 0(0-20), 빈 곳 20, 칸 1(40-60), 높이 40인 안쪽 영역(60-100).
     // 안쪽 내용은 칸 넷(80)이다.
-    auto second = SharedPtr<Cell>::TryMake(allocator, allocator);
+    auto second = SharedPtr<ScrollNavigationCell>::TryMake(allocator, allocator);
     auto inner = SharedPtr<ScrollView>::TryMake(allocator, allocator);
     auto stack = SharedPtr<StackPanel>::TryMake(allocator, allocator, StackDirection::Vertical);
     REQUIRE(second && inner && stack);
