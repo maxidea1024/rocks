@@ -10,10 +10,17 @@
 
 namespace rocks::editor {
 
-Result<void> MapEditorViewportDisplayCommands(ui::CommandList& list,
-                                              EditorViewportDisplay& display) noexcept {
+namespace {
+
+// group의 보기 모드를 넣는다.
+Result<void> MapViewModes(ui::CommandList& list, EditorViewportDisplay& display,
+                          EditorViewportViewModeGroup group) noexcept {
     EditorViewportDisplay* target = &display;
     for (const EditorViewportViewModeCommand& command : EditorViewportViewModeCommands) {
+        if (command.group != group) {
+            continue;
+        }
+
         const render::RenderViewMode mode = command.mode;
         auto mapped = list.Map(
             command.id, {.execute = Delegate<void()>::CreateLambda([target, mode]() noexcept {
@@ -31,6 +38,18 @@ Result<void> MapEditorViewportDisplayCommands(ui::CommandList& list,
         }
     }
 
+    return Result<void>::Success();
+}
+
+} // namespace
+
+Result<void> MapEditorViewportDisplayCommands(ui::CommandList& list,
+                                              EditorViewportDisplay& display) noexcept {
+    if (auto mapped = MapViewModes(list, display, EditorViewportViewModeGroup::Common); !mapped) {
+        return mapped;
+    }
+
+    EditorViewportDisplay* target = &display;
     return list.Map(EditorViewportUseDefaultShowFlagsCommand,
                     {.execute = Delegate<void()>::CreateLambda(
                          [target]() noexcept { target->UseDefaultShowFlags(); })});
@@ -94,6 +113,23 @@ Result<void> MapEditorViewportViewCommands(ui::CommandList& list,
                          [target]() noexcept { target->SetGridVisible(!target->IsGridVisible()); }),
                      .isChecked = Delegate<bool()>::CreateLambda(
                          [target]() noexcept { return target->IsGridVisible(); })});
+}
+
+Result<void> MapEditorViewportLightingCommands(ui::CommandList& list,
+                                               EditorViewportView& view) noexcept {
+    if (auto mapped = MapViewModes(list, view, EditorViewportViewModeGroup::Optimization);
+        !mapped) {
+        return mapped;
+    }
+
+    EditorViewportView* target = &view;
+    return list.Map(
+        EditorViewportToggleVolumeLightmapSamplesCommand,
+        {.execute = Delegate<void()>::CreateLambda([target]() noexcept {
+             target->SetVolumeLightmapSamplesVisible(!target->IsVolumeLightmapSamplesVisible());
+         }),
+         .isChecked = Delegate<bool()>::CreateLambda(
+             [target]() noexcept { return target->IsVolumeLightmapSamplesVisible(); })});
 }
 
 } // namespace rocks::editor

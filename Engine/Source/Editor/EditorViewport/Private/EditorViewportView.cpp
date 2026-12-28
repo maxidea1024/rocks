@@ -85,6 +85,21 @@ void EditorViewportView::SetGridVisible(bool visible) noexcept {
     onViewChanged_.ExecuteIfBound();
 }
 
+void EditorViewportView::SetVolumeLightmapSamplesVisible(bool visible) noexcept {
+    if (volumeLightmapSamplesVisible_ == visible) {
+        return;
+    }
+
+    volumeLightmapSamplesVisible_ = visible;
+    MarkChanged();
+    onShowOptionChanged_.ExecuteIfBound();
+    onViewChanged_.ExecuteIfBound();
+}
+
+void EditorViewportView::SetOnShowOptionChanged(ShowOptionChangedHandler&& handler) noexcept {
+    onShowOptionChanged_ = Move(handler);
+}
+
 void EditorViewportView::CommitExposure() noexcept {
     onExposureCommitted_.ExecuteIfBound();
 }
@@ -158,6 +173,7 @@ void EditorViewportView::SetShowFlags(const EditorViewportShowFlags& flags) noex
 void EditorViewportView::UseDefaultShowFlags() noexcept {
     SetShowFlags(EditorViewportShowFlags::EditorDefaults());
     SetGridVisible(true);
+    SetVolumeLightmapSamplesVisible(false);
 }
 
 Result<void> EditorViewportView::SetExposure(const EditorViewportExposure& exposure) noexcept {
@@ -248,6 +264,7 @@ bool EditorViewportView::FillView(render::ViewDesc& view, render::ViewId id,
     FillEditorViewSettings(view);
     // 게임 view는 늘 이어서 갱신된다(Docs/Design/Renderer 51.6.2절 PP3).
     view.realtimeUpdate = IsRealtime() || !editorView;
+    view.showVolumeLightmapSamples = volumeLightmapSamplesVisible_ && editorView;
     if (editorView) {
         ApplyEditorViewportShowFlags(showFlags_, view);
     }

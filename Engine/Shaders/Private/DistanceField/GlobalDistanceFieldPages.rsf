@@ -1,6 +1,7 @@
 // 갱신하는 page마다 표면이 가까운지 보고 page를 잡거나 놓는 CS다(엔진 셰이더 타입
 // GlobalDistanceFieldPagesCompute — Docs/Design/Renderer 37.5c절 3.3, UE AllocatePagesCS). 스레드 하나가 page
 // 하나다(간접, 64개씩).
+//   - globalFieldTerrainPages: 지형이 가까운 page다(표의 자리마다 word 하나, 지형을 표시했을 때만 읽는다),
 //   - globalFieldPageTableOutput: 층마다의 표와 읽는 표. coverage bit는 지우고 합치기가 다시 쓴다(RDD21),
 //   - globalFieldFreePagesOutput: 빈 page의 수(word 0)와 번호. 여기서는 꺼내기만 한다,
 //   - globalFieldReturnedOutput: 놓은 page의 수(word 0)와 번호,
@@ -42,9 +43,12 @@ void GlobalDistanceFieldPagesCompute(uint3 threadId : SV_DispatchThreadID) {
         const float3 center = GlobalFieldPageCorner(page) + pageExtent;
         const float nearest =
             NearestSurfaceToPage(page, center, pageExtent, influence + pageRadius + GlobalFieldVoxelLength());
-        const bool needed = nearest - pageRadius <= influence && nearest + pageRadius >= -influence;
-
         const uint slot = GlobalFieldPageSlot(page);
+        bool needed = nearest - pageRadius <= influence && nearest + pageRadius >= -influence;
+        if (GlobalDistanceFieldUpdateRoot.terrains.z != 0u) {
+            needed = needed || globalFieldTerrainPages.Load(slot * 4u) != 0u;
+        }
+
         const uint4 tables = GlobalDistanceFieldUpdateRoot.pageTables;
         const uint existing = globalFieldPageTableOutput.Load((tables.x + slot) * 4u);
         uint number =

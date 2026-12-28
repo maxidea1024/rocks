@@ -12,7 +12,8 @@
 // 장면 RL(surface cache 조명과 그 표본 — Docs/Design/Renderer 37.5j절 6, 간접광은 37.5k절 6)이다.
 // 바닥, 벽, 상자에 해 하나를 비추고, 카메라 광선이 거리장에서 맞은 자리를 surface cache에서 읽은
 // 그림을 CPU 식과 견준다. 카드 캡처, 직접광(37.5h절), 두 거리장의 그림자(37.5i절), 객체 격자, 표본
-// 함수, 여러 번 튕긴 간접광(37.5k절)을 끝까지 지난다.
+// 함수, 여러 번 튕긴 간접광(37.5k절)을 끝까지 지난다. 바닥을 지형으로 바꾼 판이 장면 GT의 앞
+// 절반이다(MaterialSceneRadiaTerrain.h).
 namespace sandbox {
 
 inline constexpr rocks::uint32 RadiaLightingSceneObjects = radia_test::RadiaSceneObjects;
@@ -32,12 +33,14 @@ struct RadiaLightingSceneStep {
     bool compares = true;
     // 화면이 읽은 자리를 되먹여 고해상도 페이지를 찍는다(37.5l절).
     bool feedback = false;
+    // 바닥 위에 지형을 띄운다(지형 바닥에서만). 한번 띄우면 끝까지 있다.
+    bool canopy = false;
 };
 
 // 거리장 mip이 모두 올라오고 카드를 찍을 때까지의 프레임, 직접광만 견주는 프레임, 간접광이 쌓일
 // 때까지의 프레임, 간접광을 견주는 프레임, 되먹임이 돌 때까지의 프레임, 고해상도 페이지로 직접광을
-// 견주는 프레임이 이어진다.
-rocks::uint32 RadiaLightingSceneFrames() noexcept;
+// 견주는 프레임이 이어진다. 지형 바닥에서는 떠 있는 지형의 그림자를 견주는 프레임이 끝에 더 있다.
+rocks::uint32 RadiaLightingSceneFrames(radia_test::RadiaRoomFloor floor) noexcept;
 RadiaLightingSceneStep RadiaLightingSceneStepOf(rocks::uint32 frame) noexcept;
 
 rocks::render::ViewDesc MakeRadiaLightingSceneView(const RadiaLightingSceneStep& step) noexcept;

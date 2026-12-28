@@ -16,7 +16,7 @@ constexpr uint32 NoVertex = NumericLimits<uint32>::Max();
 
 // 삼각형의 UV 채널마다의 거울 표시다(UE — 넓이의 부호).
 uint32 MirrorBits(const WorkSource& source, const uint32* corners) noexcept {
-    const usize stride = source.format.AttributeCount();
+    const usize stride = source.format.Stride();
     uint32 bits = 0;
     for (uint32 channel = 0; channel < source.format.texCoordChannels; ++channel) {
         const uint32 at = source.format.UvAt(channel);
@@ -55,7 +55,7 @@ Result<void> BuildWorkMesh(const WorkSource& source, WorkMesh& work) noexcept {
     work.indices.Clear();
     Allocator& allocator = work.positions.GetAllocator();
     const usize vertices = source.positions.Size();
-    const usize stride = source.format.AttributeCount();
+    const usize stride = source.format.Stride();
     // 위치 정점 → 그 위치에 마지막으로 만든 정점, 만든 정점 → 같은 위치에 앞서 만든 정점이다.
     Array<uint32> owners(allocator);
     Array<uint32> chain(allocator);

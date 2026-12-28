@@ -124,7 +124,8 @@ struct LayeredWater {
 struct LayeredHeader {
     uint kind;
     uint flags;
-    float ambientOcclusion;
+    // GBuffer C 알파와 같은 부호의 값이다(EncodeGBufferOcclusion). AO로 바로 읽지 않는다.
+    float occlusionCode;
     uint closureCount;
     uint basisCount;
     // 기저마다 1 bit(LayeredBasisNormal·LayeredBasisTangent)다.

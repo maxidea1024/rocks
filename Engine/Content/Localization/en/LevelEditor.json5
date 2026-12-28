@@ -308,6 +308,9 @@
     "LevelEditor.TryoutViewportToolbar.SettingsToolTip": {
       "source": "Viewport-related settings"
     },
+    "LevelEditor.Viewport.MissingTexelStates": {
+      "source": "Lightmap texel states are missing. Build lighting on this computer to see them."
+    },
     "LevelEditor.Viewport.NoGameLevel": {
       "source": "The game has no level open."
     },
@@ -317,11 +320,53 @@
     "LevelEditor.Viewport.NoScene": {
       "source": "Scene rendering needs the editor asset source"
     },
+    "LevelEditor.Viewport.OverlapFive": {
+      "source": "5 lights: 1 without a shadow map channel"
+    },
+    "LevelEditor.Viewport.OverlapFour": {
+      "source": "4 lights"
+    },
+    "LevelEditor.Viewport.OverlapNone": {
+      "source": "0 lights"
+    },
+    "LevelEditor.Viewport.OverlapOne": {
+      "source": "1 light"
+    },
+    "LevelEditor.Viewport.OverlapSix": {
+      "source": "6 lights: 2 without a shadow map channel"
+    },
+    "LevelEditor.Viewport.OverlapThree": {
+      "source": "3 lights"
+    },
+    "LevelEditor.Viewport.OverlapTwo": {
+      "source": "2 lights"
+    },
     "LevelEditor.Viewport.RebuildLighting": {
       "source": "LIGHTING NEEDS TO BE REBUILT ({N, plural, one {# unbuilt object} other {# unbuilt objects}})",
       "args": {
         "N": "number"
       }
+    },
+    "LevelEditor.Viewport.TexelBorder": {
+      "source": "Border"
+    },
+    "LevelEditor.Viewport.TexelEmpty": {
+      "source": "Empty"
+    },
+    "LevelEditor.Viewport.TexelInvalid": {
+      "source": "Invalid"
+    },
+    "LevelEditor.Viewport.TexelNoLightmap": {
+      "source": "No lightmap"
+    },
+    "LevelEditor.Viewport.TexelUnknown": {
+      "source": "Unknown"
+    },
+    "LevelEditor.Viewport.TexelUnused": {
+      "source": "Unused"
+    },
+    "LevelEditor.Viewport.TexelValid": {
+      "source": "Valid"
     },
     "LevelEditor.ViewportToolbar.CoordinateSystem": {
       "source": "Coordinate System"

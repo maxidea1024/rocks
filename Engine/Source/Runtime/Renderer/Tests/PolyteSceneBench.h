@@ -10,6 +10,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Renderer/GpuScene.h>
+#include <Renderer/RenderLightmapAtlasTable.h>
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/RenderScene.h>
 #include <Renderer/RendererPolyte.h>
@@ -39,7 +40,14 @@ struct PolyteSceneBench {
     static constexpr render::RenderMaterialId WorldOffsetId{SlotHandle{6, 1}};
     static constexpr render::RenderMaterialId ResponsiveId{SlotHandle{7, 1}};
     static constexpr render::RenderMaterialId MaskedAnimatedId{SlotHandle{8, 1}};
+    static constexpr render::RenderMaterialId DisplacedId{SlotHandle{9, 1}};
+    // 정적 조명을 받는 머티리얼이다(나머지는 Unlit이다).
+    static constexpr render::RenderMaterialId LitId{SlotHandle{10, 1}};
+    static constexpr uint32 AtlasCount = 2;
     static constexpr uint32 FrameSlots = 2;
+    // 메시의 한 섹션이 갖는 UV 밀도다.
+    static constexpr float UvDensities[render::RenderMeshPolyteUvChannels] = {128.0f, 0.5f, 0.0f,
+                                                                              1.0e6f};
     // 묶음 몇 개와 낱개 물체가 들어간다.
     static constexpr uint32 GpuRows = 1024;
 
@@ -48,9 +56,11 @@ struct PolyteSceneBench {
     PolyteSceneBench() noexcept
         : encoded(allocator), source(allocator, encoded), mesh(50.0), meshes(allocator),
           materials(allocator), scene(allocator, Scene),
-          gpu(allocator, render::GpuSceneDesc{GpuRows, FrameSlots}), polyte(allocator) {
+          gpu(allocator, render::GpuSceneDesc{GpuRows, FrameSlots}), polyte(allocator),
+          atlases(allocator) {
         BuildPolyteSphere(encoded);
         desc = encoded.Desc(&source);
+        desc.uvDensities = Span<const float>(UvDensities, render::RenderMeshPolyteUvChannels);
         render::RenderMeshDesc withPolyte = mesh.desc;
         withPolyte.polyte = &desc;
         // 라이트맵을 가진 인스턴스도 이 메시를 쓴다.
@@ -80,6 +90,20 @@ struct PolyteSceneBench {
                     options.usesOpacityMask = true;
                     options.hasPixelAnimation = true;
                 });
+        ready = ready &&
+                AddMaterial(DisplacedId, [](Options& options) { options.usesDisplacement = true; });
+        ready = ready && AddMaterial(LitId, [](Options& options) {
+                    options.shadingModels = 1u << static_cast<uint32>(ShadingModel::DefaultLit);
+                });
+        for (uint32 index = 0; index < AtlasCount; ++index) {
+            render::RenderLightmapAtlasDesc atlas;
+            atlas.coefficients = render::RenderTextureRef{SlotHandle{index, 1}};
+            atlas.width = 64;
+            atlas.height = 64;
+            ready = ready && atlases.Add(AtlasId(index), atlas).IsOk();
+        }
+
+        scene.SetLightmapAtlases(&atlases);
         ready = ready && meshes.Add(renderer_test::BoxMeshId(), withPolyte).IsOk() &&
                 meshes.Add(renderer_test::BoxMeshId(1), mesh.desc).IsOk() &&
                 polyte.TrackMesh(0, desc).IsOk();
@@ -109,15 +133,20 @@ struct PolyteSceneBench {
         return true;
     }
 
-    // 인스턴스 하나를 더한다.
+    static constexpr render::RenderLightmapAtlasId AtlasId(uint32 index) noexcept {
+        return render::RenderLightmapAtlasId{SlotHandle{index, 1}};
+    }
+
+    // 인스턴스 하나를 더한다. atlas가 null이 아니면 라이트맵을 가진 인스턴스다.
     bool Add(uint32 index, render::RenderMaterialId material,
              uint32 flags = renderer_test::PlainInstanceFlags, uint32 meshIndex = 0,
-             uint32 generation = 1) noexcept {
+             uint32 generation = 1, render::RenderLightmapAtlasId atlas = {}) noexcept {
         render::RenderInstanceAdd add =
             renderer_test::InstanceAddOf(index, renderer_test::TranslationOf(200.0 * index), flags,
                                          renderer_test::BoxMeshId(meshIndex));
         add.id = renderer_test::InstanceId(index, generation);
         add.desc.sectionMaterials = Span<const render::RenderMaterialId>(&material, 1);
+        add.desc.staticLighting.atlas = atlas;
         render::SceneChangeList changes;
         changes.adds = Span<const render::RenderInstanceAdd>(&add, 1);
         return Apply(changes);
@@ -137,13 +166,15 @@ struct PolyteSceneBench {
         return Apply(renderer_test::GroupChanges(update, &add));
     }
 
-    // 스플라인 메시 하나를 더한다.
+    // 스플라인 메시 하나를 더한다. atlas가 null이 아니면 라이트맵을 가진 인스턴스다.
     bool AddSpline(uint32 index, render::RenderMaterialId material,
-                   uint32 flags = renderer_test::PlainInstanceFlags) noexcept {
+                   uint32 flags = renderer_test::PlainInstanceFlags,
+                   render::RenderLightmapAtlasId atlas = {}) noexcept {
         render::RenderInstanceAdd add =
             renderer_test::SplineAddOf(index, renderer_test::TranslationOf(200.0 * index),
                                        renderer_test::BentSpline(100.0f), flags);
         add.desc.sectionMaterials = Span<const render::RenderMaterialId>(&material, 1);
+        add.desc.staticLighting.atlas = atlas;
         render::SceneChangeList changes;
         changes.adds = Span<const render::RenderInstanceAdd>(&add, 1);
         return Apply(changes);
@@ -163,8 +194,9 @@ struct PolyteSceneBench {
         return Apply(changes);
     }
 
-    bool Remove(uint32 index) noexcept {
-        const render::RenderInstanceId id = renderer_test::InstanceId(index);
+    // generation은 그 인스턴스를 더할 때의 것이다. 다르면 장면이 제거를 무시한다.
+    bool Remove(uint32 index, uint32 generation = 1) noexcept {
+        const render::RenderInstanceId id = renderer_test::InstanceId(index, generation);
         render::SceneChangeList changes;
         changes.removes = Span<const render::RenderInstanceId>(&id, 1);
         return Apply(changes);
@@ -188,6 +220,7 @@ struct PolyteSceneBench {
     render::RenderScene scene;
     render::GpuScene gpu;
     render::RendererPolyte polyte;
+    render::RenderLightmapAtlasTable atlases;
     uint64 frame = 0;
     bool ready = false;
 

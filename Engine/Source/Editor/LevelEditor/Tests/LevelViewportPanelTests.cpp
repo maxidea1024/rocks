@@ -8,6 +8,7 @@
 #include "../Private/Viewport/LevelThumbnail.h"
 #include "../Private/Viewport/LevelViewportAssetDrop.h"
 #include "../Private/Viewport/LevelViewportGizmo.h"
+#include "../Private/Viewport/LevelViewportLegendView.h"
 #include "../Private/Viewport/LevelViewportPanel.h"
 #include "../Private/Viewport/LevelViewportTryoutBar.h"
 #include "../Private/Viewport/LevelViewportToolbar.h"
@@ -34,6 +35,7 @@
 #include <EditorFramework/Rendering/ShellSceneRendering.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellLightingState.h>
+#include <EditorFramework/Shell/ShellLightingViews.h>
 #include <EditorFramework/Shell/ShellTryoutState.h>
 #include <EditorFramework/Shell/TryoutViewports.h>
 #include <EditorViewport/EditorViewportCommands.h>
@@ -109,6 +111,44 @@ struct ViewportPanelLighting final : ShellLightingState {
     }
 
     usize count = 0;
+    MulticastDelegate<void()> changed;
+};
+
+// 패널이 알린 보기 모드를 기억하고, texel 상태가 없는지는 시험이 정하는 셸이다.
+struct ViewportPanelLightingViews final : ShellLightingViews {
+    explicit ViewportPanelLightingViews(Allocator& allocator) noexcept : changed(allocator) {
+    }
+
+    Result<void> SetViewMode(const void* viewport, render::RenderViewMode value) noexcept override {
+        user = viewport;
+        mode = value;
+        ++told;
+        return Result<void>::Success();
+    }
+
+    void RemoveViewport(const void* viewport) noexcept override {
+        if (user == viewport) {
+            user = nullptr;
+        }
+    }
+
+    bool IsMissingTexelStates() const noexcept override {
+        return missing;
+    }
+
+    MulticastDelegate<void()>& OnTexelStatesChanged() noexcept override {
+        return changed;
+    }
+
+    void SetMissing(bool value) noexcept {
+        missing = value;
+        changed.Broadcast();
+    }
+
+    const void* user = nullptr;
+    render::RenderViewMode mode = render::RenderViewMode::Wireframe;
+    int32 told = 0;
+    bool missing = false;
     MulticastDelegate<void()> changed;
 };
 
@@ -650,6 +690,81 @@ TEST(LevelViewportPanel_ShowsUnbuiltLighting) {
 
     // 패널이 사라진 뒤의 알림은 아무도 받지 않는다.
     lighting.Set(1);
+}
+
+// 구운 조명을 보는 보기 모드(Docs/Design/Ignis 14.19.7절): 명령이 이어지고, 모드가 바뀔 때마다
+// 셸에 알리며, 범례와 안내 글이 모드를 따른다. 볼륨 표본 표시는 체크 명령이다.
+TEST(LevelViewportPanel_LightingViews) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ViewportPanelScene scene(env);
+    REQUIRE(scene.Start(env));
+    auto shaper =
+        SharedPtr<ui::test::ToolElementsTestShaper>::TryMake(env.allocator, env.allocator);
+    REQUIRE(shaper);
+    ViewportPanelLightingViews lighting(env.allocator);
+    const LevelViewportPanelArgs args{.views = &scene.views,
+                                      .commands = &scene.commands,
+                                      .lightingViews = &lighting,
+                                      .tracker = &scene.tracker};
+    {
+        auto made = SharedPtr<LevelViewportPanel>::TryMake(env.allocator, env.allocator,
+                                                           *scene.levels, shaper.Value(), args);
+        REQUIRE(made);
+        LevelViewportPanel& panel = *made.Value();
+        REQUIRE(panel.Initialize());
+        // 시작할 때의 모드도 알린다.
+        CHECK(lighting.user == &panel);
+        CHECK(lighting.mode == render::RenderViewMode::Lit);
+        const LevelViewportLegendView* legend = panel.Legend();
+        REQUIRE(legend != nullptr);
+        CHECK(legend->GetVisibility() == ui::Visibility::Collapsed);
+
+        const ui::CommandList* commands = panel.Commands();
+        REQUIRE(commands != nullptr);
+        CHECK(commands->Execute(EditorViewportLightmapDensityModeCommand));
+        CHECK(lighting.mode == render::RenderViewMode::LightmapDensity);
+        // 밀도는 격자 색이 뜻을 보이므로 범례가 없다.
+        CHECK(legend->RowCount() == 0);
+        CHECK(legend->GetVisibility() == ui::Visibility::Collapsed);
+
+        CHECK(commands->Execute(EditorViewportStationaryLightOverlapModeCommand));
+        CHECK(lighting.mode == render::RenderViewMode::StationaryLightOverlap);
+        REQUIRE(legend->RowCount() == 7);
+        CHECK(legend->GetVisibility() == ui::Visibility::HitTestInvisible);
+        CHECK(legend->RowText(0) == "0 lights");
+        CHECK(legend->RowText(4) == "4 lights");
+        CHECK(legend->RowText(6) == "6 lights: 2 without a shadow map channel");
+        CHECK(legend->RowColor(3) != legend->RowColor(4));
+
+        // 안내 글은 texel 상태를 볼 때만 뜬다.
+        lighting.SetMissing(true);
+        CHECK(!legend->IsNoteShown());
+        CHECK(commands->Execute(EditorViewportLightmapTexelsModeCommand));
+        CHECK(lighting.mode == render::RenderViewMode::LightmapTexels);
+        REQUIRE(legend->RowCount() == 7);
+        CHECK(legend->RowText(0) == "Valid");
+        CHECK(legend->RowText(6) == "No lightmap");
+        CHECK(legend->RowColor(0) != legend->RowColor(1));
+        CHECK(legend->IsNoteShown());
+        lighting.SetMissing(false);
+        CHECK(!legend->IsNoteShown());
+
+        // 표본 표시는 보기 모드와 따로 켜고 끈다.
+        CHECK(!commands->IsChecked(EditorViewportToggleVolumeLightmapSamplesCommand));
+        CHECK(commands->Execute(EditorViewportToggleVolumeLightmapSamplesCommand));
+        CHECK(panel.Viewport().IsVolumeLightmapSamplesVisible());
+        CHECK(commands->IsChecked(EditorViewportToggleVolumeLightmapSamplesCommand));
+        CHECK(panel.Viewport().ViewMode() == render::RenderViewMode::LightmapTexels);
+
+        CHECK(commands->Execute(EditorViewportLitModeCommand));
+        CHECK(lighting.mode == render::RenderViewMode::Lit);
+        CHECK(legend->GetVisibility() == ui::Visibility::Collapsed);
+    }
+
+    // 사라진 viewport는 세지 않고, 그 뒤의 알림은 아무도 받지 않는다.
+    CHECK(lighting.user == nullptr);
+    lighting.SetMissing(true);
 }
 
 // Outliner Actor 줄 더블클릭의 길이다(37.15절 3 — UE MoveViewportCamerasToActor, 모든 viewport):

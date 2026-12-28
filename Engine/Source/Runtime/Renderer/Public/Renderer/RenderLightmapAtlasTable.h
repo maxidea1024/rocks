@@ -34,8 +34,10 @@ public:
     // 할당 실패.
     Result<void> Add(RenderLightmapAtlasId id, const RenderLightmapAtlasDesc& desc) noexcept;
 
-    // 살아 있는 atlas의 텍스처를 바꾼다(id와 사용자 수는 그대로). 오류: StaleHandle(살아 있지 않은
-    // id), InvalidArgument(계수 텍스처 없음, 품질이 다름 — 행이 그대로다).
+    // 살아 있는 atlas의 텍스처를 바꾼다(id와 사용자 수는 그대로). 크기가 달라지면 이미 올린
+    // 인스턴스의 밀도 보기 값은 인스턴스를 다시 만들 때 따라온다(배치가 달라진 atlas는 조명 자료도
+    // 바뀐다). 오류: StaleHandle(살아 있지 않은 id), InvalidArgument(계수 텍스처나 크기 없음,
+    // 품질이 다름 — 행이 그대로다).
     Result<void> Replace(RenderLightmapAtlasId id, const RenderLightmapAtlasDesc& desc) noexcept;
 
     // atlas를 지운다. 오류: StaleHandle(살아 있지 않은 id), Busy(쓰는 인스턴스가 있음 — 남는다).

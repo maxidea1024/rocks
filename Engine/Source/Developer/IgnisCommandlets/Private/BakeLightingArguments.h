@@ -31,7 +31,8 @@ struct BakeLightingArguments {
 
 // 명령줄을 읽는다. 잘못된 것이 있으면 거짓이고 problem이 까닭(영어)이거나 잘못된 인자다.
 // 오류: OutOfMemory.
-Result<bool> ParseBakeLightingArguments(Span<const StringView> args, BakeLightingArguments& out,
-                                        StringView& problem) noexcept;
+ROCKS_IGNISCOMMANDLETS_API Result<bool> ParseBakeLightingArguments(Span<const StringView> args,
+                                                                   BakeLightingArguments& out,
+                                                                   StringView& problem) noexcept;
 
 } // namespace rocks::commandlet_host

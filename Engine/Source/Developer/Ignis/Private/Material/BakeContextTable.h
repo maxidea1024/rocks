@@ -19,7 +19,7 @@
 // 스레드: Build 뒤에는 읽기만 하므로 평가 작업들이 하나를 나눠 쓴다.
 namespace rocks::bake_material {
 
-class BakeContextTable {
+class ROCKS_IGNIS_API BakeContextTable {
 public:
     explicit BakeContextTable(Allocator& allocator) noexcept;
 

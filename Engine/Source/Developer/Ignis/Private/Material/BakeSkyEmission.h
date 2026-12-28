@@ -38,7 +38,7 @@ struct BakeSkyEmissionInput {
     Span<const float> barycentrics;
 };
 
-class BakeSkyEmission {
+class ROCKS_IGNIS_API BakeSkyEmission {
 public:
     BakeSkyEmission(Allocator& allocator, const BakeSkyProgram& program) noexcept;
 

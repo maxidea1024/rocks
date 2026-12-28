@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Math/Vector4.h>
@@ -10,6 +11,7 @@
 #include <Renderer/RenderLightTable.h>
 #include <Renderer/RenderView.h>
 #include <Renderer/Renderer.h>
+#include <Renderer/SkyLight.h>
 #include <Task/WorkerScheduler.h>
 #include <TestSupport/Test.h>
 
@@ -307,6 +309,39 @@ TEST(LightGrid_PackForwardLightData) {
     CHECK(data[9].x == 0.0f && data[9].w == 1.0f);
 }
 
+// 구운 그림자 채널은 칸 5.z의 bit 3–6이고, 그런 directional의 칸 7.xy는 CSM이 없을 때의 거리
+// fade(0, 1)다(30.6.6절 RS7e2b).
+TEST(LightGrid_PackStaticShadowChannel) {
+    constexpr int32 ChannelCount = 4;
+    shader::ShaderFloat4 data[render::ForwardLightFloat4Count];
+    for (const RenderLightKind kind : {RenderLightKind::Directional, RenderLightKind::Point}) {
+        RenderLightDesc desc;
+        desc.kind = kind;
+        desc.attenuationRadius = 100.0f;
+        desc.castShadows = true;
+        render::PackForwardLightData(desc, Vec3d(), data);
+        const shader::ShaderFloat4 plain = data[7];
+        CHECK(data[5].z == static_cast<float>(render::ForwardLightFlagShadows));
+        for (int32 channel = 0; channel < ChannelCount; ++channel) {
+            desc.shadowMapChannel = channel;
+            render::PackForwardLightData(desc, Vec3d(), data);
+            const uint32 bit =
+                1u << (render::ForwardLightStaticShadowShift + static_cast<uint32>(channel));
+            CHECK(data[5].z == static_cast<float>(render::ForwardLightFlagShadows | bit));
+            if (kind == RenderLightKind::Directional) {
+                CHECK(data[7].x == 0.0f && data[7].y == 1.0f);
+            } else {
+                CHECK(data[7].x == plain.x && data[7].y == plain.y);
+            }
+        }
+
+        // 그림자가 없는 광원에는 채널이 없다.
+        desc.castShadows = false;
+        render::PackForwardLightData(desc, Vec3d(), data);
+        CHECK(data[5].z == 0.0f);
+    }
+}
+
 // 장면 광원 표와 가시 목록을 만든다.
 struct LightScene {
     explicit LightScene(Allocator& allocator) noexcept : table(allocator), visible(allocator) {
@@ -413,9 +448,14 @@ TEST(LightGrid_BuildViewLightGridReflectionCaptures) {
                                        Span<const render::ReflectionCaptureSlotUse>(slots, 2),
                                        settings, DeviceLimit, grid));
     REQUIRE(grid.localCount == 1 && grid.captureCount == 2);
-    CHECK(grid.captureDataStart == render::ForwardLightFloat4Count);
-    CHECK(grid.forwardLightData.Size() ==
-          render::ForwardLightFloat4Count + 2 * render::ReflectionCaptureDataFloat4Count);
+    // capture 행 앞에 sky 조도 행이 있다(0으로 채운다 — 30.6.12절).
+    CHECK(grid.skyIrradianceStart == render::ForwardLightFloat4Count);
+    CHECK(grid.captureDataStart == grid.skyIrradianceStart + render::SkyIrradianceElementCount);
+    CHECK(grid.forwardLightData.Size() == render::ForwardLightFloat4Count +
+                                              render::SkyIrradianceElementCount +
+                                              2 * render::ReflectionCaptureDataFloat4Count + 1);
+    // 구운 조명이 없는 view는 섞기 계수 한 행만 두고 평균 밝기 행을 두지 않는다.
+    CHECK(grid.reflectionBrightnessRows == 0);
     const shader::ShaderFloat4* first = &grid.forwardLightData[grid.captureDataStart];
     CHECK(first[0].x == 1000.0f && first[0].w == 400.0f);
     CHECK(first[1].x == 2.0f && first[1].y == 3.0f && first[1].z == 0.0f && first[1].w == 0.5f);
@@ -486,7 +526,8 @@ TEST(LightGrid_BuildViewLightGrid) {
         render::BuildViewLightGrid(view, scene.visible, scene.table, settings, DeviceLimit, grid));
     CHECK(grid.directionalCount == 1);
     REQUIRE(grid.localCount == 3);
-    CHECK(grid.forwardLightData.Size() == 4 * render::ForwardLightFloat4Count);
+    CHECK(grid.forwardLightData.Size() ==
+          4 * render::ForwardLightFloat4Count + render::SkyIrradianceElementCount + 1);
     // 첫 광원 칸은 directional(역반경 0)이다.
     CHECK(grid.forwardLightData[0].w == 0.0f);
     // local 0(행 0): 카메라 상대 +X 2000 → view z 2000.
@@ -755,18 +796,87 @@ TEST(LightGrid_LocalLightLimit) {
     REQUIRE(scene.Add(adds, view));
     REQUIRE(scene.visible.local.Size() == LightCount);
     ViewLightGrid grid(allocator);
-    // 상한 150: 광원 데이터 150 / 6 = 25개(셀 32 × 3 = 96 ≤ 150이라 pixel size는 그대로).
-    constexpr uint32 Limit = 150;
+    // sky 조도 여덟 행과 섞기 계수 한 행을 뺀 나머지가 광원 몫이다. 셀 32 × 3 = 96 ≤ 162라 pixel
+    // size는 그대로다. 162는 조도 행만 빼면 광원 데이터 칸 수의 배수라서, 두 가지 행 가운데
+    // 하나라도 세지 않으면 광원이 하나 더 들어간다.
+    constexpr uint32 OtherRows = render::SkyIrradianceElementCount + 1;
+    constexpr uint32 Limit =
+        14 * render::ForwardLightFloat4Count + render::SkyIrradianceElementCount;
+    constexpr uint32 Kept = (Limit - OtherRows) / render::ForwardLightFloat4Count;
+    static_assert(Limit == 162 && Kept == 13);
     REQUIRE(render::BuildViewLightGrid(view, scene.visible, scene.table, LightGridSettings{}, Limit,
                                        grid));
     CHECK(!grid.pixelSizeRaised);
-    CHECK(grid.localCount == Limit / render::ForwardLightFloat4Count);
-    CHECK(grid.droppedLocal == LightCount - Limit / render::ForwardLightFloat4Count);
-    CHECK(grid.forwardLightData.Size() == grid.localCount * render::ForwardLightFloat4Count);
+    CHECK(grid.localCount == Kept);
+    CHECK(grid.droppedLocal == LightCount - Kept);
+    CHECK(grid.forwardLightData.Size() ==
+          grid.localCount * render::ForwardLightFloat4Count + OtherRows);
     CHECK(grid.localLights.Size() == grid.localCount);
     REQUIRE(render::BuildViewLightGrid(view, scene.visible, scene.table, LightGridSettings{},
                                        1u << 20, grid));
     CHECK(grid.localCount == LightCount && grid.droppedLocal == 0);
+}
+
+// 구운 조명이 있는 view는 capture 행 뒤에 섞기 계수와 slot 평균 밝기 행을 둔다(30.6.8절 RS7e3). 행
+// 수는 slot 넷마다 하나이고 장치 상한 계산에 들어간다. capture가 없으면 계수 행만 있다.
+TEST(LightGrid_ReflectionMixingRows) {
+    SystemAllocator allocator;
+    const RenderView view = MakeView(Vec3d(), 64, 64);
+    constexpr uint32 LightCount = 40;
+    RenderLightAdd adds[LightCount];
+    for (uint32 index = 0; index < LightCount; ++index) {
+        adds[index] = {Light(index), PointLight(Vec3d(500.0 + index * 10.0, 0.0, 0.0), 100.0)};
+    }
+
+    LightScene scene(allocator);
+    REQUIRE(scene.Add(adds, view));
+    render::RenderReflectionCaptureDesc capture;
+    capture.position = Vec3d(1000.0, 0.0, 0.0);
+    capture.influenceRadius = 400.0;
+    render::ReflectionCaptureSlotUse slot;
+    slot.slot = 5;
+    LightGridSettings settings;
+    settings.reflectionMixing = render::ReflectionMixing{5.0f, -0.5f, 100.0f};
+    settings.reflectionCaptureSlots = 6;
+    ViewLightGrid grid(allocator);
+    // sky 조도 8 + capture 7 + 계수 1 + 평균 2 = 18행을 빼면 광원은 (17 × 11 + 8 − 18) / 11 =
+    // 16개다.
+    constexpr uint32 Rows =
+        render::SkyIrradianceElementCount + render::ReflectionCaptureDataFloat4Count + 1 + 2;
+    constexpr uint32 Limit =
+        17 * render::ForwardLightFloat4Count + render::SkyIrradianceElementCount;
+    REQUIRE(render::BuildViewLightGrid(view, scene.visible, scene.table,
+                                       Span<const render::RenderReflectionCaptureDesc>(&capture, 1),
+                                       Span<const render::ReflectionCaptureSlotUse>(&slot, 1),
+                                       settings, Limit, grid));
+    REQUIRE(grid.captureCount == 1);
+    CHECK(grid.localCount == 16 && grid.droppedLocal == LightCount - 16);
+    CHECK(grid.reflectionBrightnessRows == 2);
+    REQUIRE(grid.forwardLightData.Size() == 16 * render::ForwardLightFloat4Count + Rows);
+    // 조도 행은 CPU가 0으로 채우고 capture 행 바로 앞에서 끝난다.
+    REQUIRE(grid.captureDataStart == grid.skyIrradianceStart + render::SkyIrradianceElementCount);
+    for (uint32 row = 0; row < render::SkyIrradianceElementCount; ++row) {
+        const shader::ShaderFloat4& empty = grid.forwardLightData[grid.skyIrradianceStart + row];
+        CHECK(empty.x == 0.0f && empty.y == 0.0f && empty.z == 0.0f && empty.w == 0.0f);
+    }
+
+    const uint32 mixingRow = grid.captureDataStart + render::ReflectionCaptureDataFloat4Count;
+    CHECK(grid.reflectionBrightnessStart == mixingRow + 1);
+    const shader::ShaderFloat4& mixing = grid.forwardLightData[mixingRow];
+    CHECK(mixing.x == 5.0f && mixing.y == -0.5f && mixing.z == 100.0f);
+    for (uint32 row = 0; row < grid.reflectionBrightnessRows; ++row) {
+        // GPU 복사 전에는 모두 빈 slot이다.
+        const shader::ShaderFloat4& brightness =
+            grid.forwardLightData[grid.reflectionBrightnessStart + row];
+        CHECK(brightness.x == render::ReflectionCaptureEmptyBrightness);
+        CHECK(brightness.w == render::ReflectionCaptureEmptyBrightness);
+    }
+
+    REQUIRE(render::BuildViewLightGrid(view, scene.visible, scene.table, settings, Limit, grid));
+    CHECK(grid.captureCount == 0 && grid.reflectionBrightnessRows == 0);
+    REQUIRE(grid.forwardLightData.Size() ==
+            16 * render::ForwardLightFloat4Count + render::SkyIrradianceElementCount + 1);
+    CHECK(grid.forwardLightData[grid.captureDataStart].x == 5.0f);
 }
 
 // 시험 7: 렌더러가 view마다 light grid 입력을 채운다(설정은 RendererDesc::lightGrid).

@@ -170,6 +170,7 @@ Result<void> KeepExpanded(const PolyteDag& dag, Span<const uint8> expanded,
     out.boxMax = dag.boxMax;
     out.surfaceArea = dag.surfaceArea;
     out.rootClusters = dag.rootClusters;
+    out.boneCount = dag.boneCount;
     uint32 groupCount = 0;
     for (usize group = 0; group < dag.groups.Size(); ++group) {
         newGroups[group] = expanded[group] != 0 ? groupCount++ : PolyteNoGroup;

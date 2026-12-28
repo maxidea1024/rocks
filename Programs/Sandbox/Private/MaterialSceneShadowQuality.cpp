@@ -21,6 +21,9 @@ constexpr double BoxWidth = 1000.0;
 // M_LitOccluded의 자체 발광이다.
 constexpr double Emissive = 0.01;
 constexpr double CubeSize = 100.0;
+constexpr double SunShadowDistance = 1500.0;
+// 벽 가운데(약 1.5 × 10⁶ cm²)에서 태양과 비슷한 밝기가 되는 세기다.
+constexpr double SpotIntensity = 6.0e6;
 // 빛이 45°로 내려가 상자 가운데(벽에서 300 cm)의 그림자는 벽의 z = −300 cm다.
 constexpr double ShadowCenterZ = BoxDistance - WallDistance;
 constexpr double PixelsPerCm = ShadowQualitySceneSize.x * 0.5 / WallDistance;
@@ -30,6 +33,8 @@ constexpr double LitTolerance = 0.02;
 constexpr double WidthTolerance = 2.5;
 // 가시도를 제곱하므로(26.7절) 선형인 경계가 그 폭의 1/6만큼 그림자를 넓힌다.
 constexpr double SquaredEdgeGrowth = 1.0 / 6.0;
+constexpr uint32 BakedFlags =
+    render::RenderInstanceCastsStaticShadow | render::RenderInstanceBakedOccluder;
 // 그림자 줄마다 재는 줄 수의 반이다.
 constexpr int32 RowRadius = 6;
 
@@ -46,6 +51,21 @@ double Visibility(const Array<uint8>& image, const Array<uint8>& unshadowed, int
                   int32 y) noexcept {
     const double lit = Green(unshadowed, x, y) - Emissive;
     return lit > 0.0 ? (Green(image, x, y) - Emissive) / lit : -1.0;
+}
+
+// 한 프레임에서 굽기에 든 물체다.
+struct BakedObjects {
+    bool isBoxBaked = false;
+    bool isWallBaked = false;
+};
+
+BakedObjects BakedObjectsOf(ShadowQualityFrame frame) noexcept {
+    BakedObjects baked;
+    baked.isBoxBaked = frame == ShadowQualityFrame::StationaryPreshadow ||
+                       frame == ShadowQualityFrame::SpotBakedBox;
+    baked.isWallBaked =
+        frame == ShadowQualityFrame::StationaryObject || frame == ShadowQualityFrame::SpotMovingBox;
+    return baked;
 }
 
 struct ShadowMeasure {
@@ -97,6 +117,23 @@ ShadowMeasure Measure(const Array<uint8>& image, const Array<uint8>& unshadowed)
     return result;
 }
 
+// 두 프레임의 가시도 차이의 최댓값이다. 빛이 거의 닿지 않는 화소는 뺀다.
+double VisibilityDifference(const Array<uint8>& left, const Array<uint8>& right,
+                            const Array<uint8>& unshadowed) noexcept {
+    constexpr double MinLit = 0.05;
+    double difference = 0.0;
+    for (int32 y = 0; y < ShadowQualitySceneSize.y; ++y) {
+        for (int32 x = 0; x < ShadowQualitySceneSize.x; ++x) {
+            if (Green(unshadowed, x, y) - Emissive >= MinLit) {
+                difference = math::Max(difference, math::Abs(Visibility(left, unshadowed, x, y) -
+                                                             Visibility(right, unshadowed, x, y)));
+            }
+        }
+    }
+
+    return difference;
+}
+
 } // namespace
 
 render::ViewDesc MakeShadowQualityView(render::RenderPath path) noexcept {
@@ -115,14 +152,34 @@ render::ViewDesc MakeShadowQualityView(render::RenderPath path) noexcept {
     return view;
 }
 
-render::RenderLightDesc ShadowQualitySun() noexcept {
+render::RenderLightDesc ShadowQualityLight(ShadowQualityFrame frame) noexcept {
     render::RenderLightDesc light;
     light.kind = render::RenderLightKind::Directional;
     light.direction = Vec3d(-1.0, 0.0, 1.0).TryNormalize().Value();
     light.tangent = Vec3d(0.0, 1.0, 0.0);
     light.color = Vec3d(3.0, 3.0, 3.0);
     light.castShadows = true;
-    light.dynamicShadowDistance = 1500.0;
+    light.dynamicShadowDistance = SunShadowDistance;
+    const BakedObjects baked = BakedObjectsOf(frame);
+    if (baked.isBoxBaked || baked.isWallBaked) {
+        light.mobility = render::RenderLightMobility::Stationary;
+        light.castStaticShadows = true;
+        light.precomputedValid = true;
+        light.shadowMapChannel = 0;
+        // CSM 없이 물체별 그림자만 남긴다.
+        light.dynamicShadowDistance = 0.0;
+    }
+
+    if (static_cast<uint32>(frame) >= ShadowQualitySunFrameCount) {
+        // 태양과 같이 45°로 내려가 상자 가운데의 그림자가 같은 자리에 진다.
+        light.kind = render::RenderLightKind::Spot;
+        light.position = Vec3d(0.0, 0.0, BoxDistance);
+        light.color = Vec3d(SpotIntensity, SpotIntensity, SpotIntensity);
+        light.attenuationRadius = 5000.0;
+        light.cosOuterCone = 0.3f;
+        light.invCosConeDifference = 10.0f;
+    }
+
     return light;
 }
 
@@ -146,13 +203,16 @@ uint32 ShadowQualityBoxFlags(ShadowQualityFrame frame) noexcept {
         flags |= render::RenderInstanceSelfShadowOnly;
     }
 
-    return flags;
+    return BakedObjectsOf(frame).isBoxBaked ? flags | BakedFlags : flags;
 }
 
 uint32 ShadowQualityWallFlags(ShadowQualityFrame frame) noexcept {
-    const uint32 flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
-    return frame == ShadowQualityFrame::SelfOnlyWall ? flags | render::RenderInstanceSelfShadowOnly
-                                                     : flags;
+    uint32 flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
+    if (frame == ShadowQualityFrame::SelfOnlyWall) {
+        flags |= render::RenderInstanceSelfShadowOnly;
+    }
+
+    return BakedObjectsOf(frame).isWallBaked ? flags | BakedFlags : flags;
 }
 
 render::RendererSystemSettings ShadowQualitySettings(ShadowQualityFrame frame) noexcept {
@@ -162,8 +222,11 @@ render::RendererSystemSettings ShadowQualitySettings(ShadowQualityFrame frame) n
     // 화면이 작아 상자의 그림자가 해상도 fade에 걸리지 않게 낮춘다.
     settings.shadows.minResolution = 16;
     settings.shadows.fadeResolution = 32;
+    // mask를 읽지 못하는 형식이 Stationary 태양에 쓰는 거리다.
+    settings.shadows.unbuilt.distance = static_cast<float>(SunShadowDistance);
     switch (frame) {
     case ShadowQualityFrame::Quality0:
+    case ShadowQualityFrame::SpotUnshadowed:
         settings.shadows.quality = 0;
         break;
     case ShadowQualityFrame::Quality1:
@@ -185,10 +248,10 @@ render::RendererSystemSettings ShadowQualitySettings(ShadowQualityFrame frame) n
 
 void CheckShadowQualityScene(const Array<Array<uint8>>& images, ShadowQualityCheck check) noexcept {
     const Array<uint8>& unshadowed = images[static_cast<usize>(ShadowQualityFrame::Quality0)];
-    ShadowMeasure measures[ShadowQualityFrameCount];
+    ShadowMeasure measures[ShadowQualitySunFrameCount];
     double wallError = 0.0;
     double boxError = 0.0;
-    for (uint32 frame = 1; frame < ShadowQualityFrameCount; ++frame) {
+    for (uint32 frame = 1; frame < ShadowQualitySunFrameCount; ++frame) {
         const ShadowMeasure& measure = measures[frame] = Measure(images[frame], unshadowed);
         wallError = math::Max(wallError, measure.wallError);
         boxError = math::Max(boxError, measure.boxError);
@@ -225,6 +288,27 @@ void CheckShadowQualityScene(const Array<Array<uint8>>& images, ShadowQualityChe
           "scene OS self shadow only box leaves the wall lit");
     check(hasShadow(ShadowQualityFrame::SelfOnlyWall),
           "scene OS self shadow only wall receives the self shadow only box");
+    check(hasShadow(ShadowQualityFrame::StationaryObject),
+          "scene OS stationary sun casts the shadow of a movable box beyond its cascades");
+    check(hasShadow(ShadowQualityFrame::StationaryPreshadow),
+          "scene OS movable wall receives the shadow of a baked box beyond the cascades");
+
+    const auto imageOf = [&](ShadowQualityFrame frame) noexcept -> const Array<uint8>& {
+        return images[static_cast<usize>(frame)];
+    };
+    const Array<uint8>& spotUnshadowed = imageOf(ShadowQualityFrame::SpotUnshadowed);
+    const Array<uint8>& spotWhole = imageOf(ShadowQualityFrame::SpotWhole);
+    const double spotCenter = Measure(spotWhole, spotUnshadowed).center;
+    const double bakedBox =
+        VisibilityDifference(imageOf(ShadowQualityFrame::SpotBakedBox), spotWhole, spotUnshadowed);
+    const double movingBox =
+        VisibilityDifference(imageOf(ShadowQualityFrame::SpotMovingBox), spotWhole, spotUnshadowed);
+    printf("    scene OS spot: center %.4f, baked box difference %.4f, moving box difference "
+           "%.4f\n",
+           spotCenter, bakedBox, movingBox);
+    check(math::Abs(spotCenter) <= LitTolerance, "scene OS spot shadow falls on the wall");
+    check(bakedBox <= LitTolerance && movingBox <= LitTolerance,
+          "scene OS stationary spot draws the same shadow whichever object is baked");
 }
 
 } // namespace sandbox

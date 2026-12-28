@@ -31,6 +31,7 @@ graphics::PipelineBindingNames MeshPassBindingNames() noexcept {
     names.bufferViews[RadiaTranslucencyProbeCellsSlot] = "forwardLight_radiaWorldProbeCells";
     names.bufferViews[InstanceGroupsSlot] = "sceneResources_instanceGroups";
     names.bufferViews[InstanceCustomDataSlot] = "sceneResources_instanceCustomData";
+    names.bufferViews[LightmapTexelMarksSlot] = "lightmapTexelMarks";
     return names;
 }
 
@@ -41,6 +42,8 @@ graphics::PipelineBindingNames PolyteMeshPassBindingNames() noexcept {
     names.bufferViews[PolyteBinStateSlot] = "polyteBinStateRead";
     names.bufferViews[PolyteTileListSlot] = "polyteTileListRead";
     names.bufferViews[PolyteSectionsSlot] = PolyteSectionsName;
+    names.bufferViews[PolyteTessellationReadSlot] = PolyteTessellationReadName;
+    names.bufferViews[PolyteDisplacementSlot] = PolyteDisplacementName;
     // 다층 저장의 base pass는 이 자리를 자기 이미지로 바꾼다.
     names.writableTextures[0] = PolyteVisibilityName;
     return names;
@@ -68,7 +71,14 @@ bool IsMeshPassExternalResource(const shader::ShaderBindingResource& resource) n
 
 bool IsStaticLightingResource(const shader::ShaderBindingResource& resource) noexcept {
     const StringView name = resource.name;
-    return name == StaticLightingCoefficientsName || name == StaticLightingCoefficientsSamplerName;
+    for (uint32 index = 0; index < StaticLightingTextureCount; ++index) {
+        if (name == StaticLightingTextureNames[index] ||
+            name == StaticLightingSamplerNames[index]) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 bool IsPolyteMeshPassExternalResource(const shader::ShaderBindingResource& resource) noexcept {
@@ -129,10 +139,10 @@ bool BindMaterial(GraphPassContext& pass, const MaterialDraw& material) noexcept
         }
     }
 
-    if (material.lightmapSamplerSlot != NoMaterialBindingSlot) {
-        const graphics::SamplerDesc lightmap = LightmapSamplerDesc();
-        if (!commands.SetSampler(graphics::ShaderStage::Pixel, material.lightmapSamplerSlot,
-                                 &lightmap)) {
+    for (const uint32 slot : material.staticLightingSlots.samplers) {
+        const graphics::SamplerDesc sampler = StaticLightingSamplerDesc();
+        if (slot != NoMaterialBindingSlot &&
+            !commands.SetSampler(graphics::ShaderStage::Pixel, slot, &sampler)) {
             return false;
         }
     }
@@ -190,7 +200,7 @@ graphics::SamplerDesc SparseVolumeTileSamplerDesc() noexcept {
     return desc;
 }
 
-graphics::SamplerDesc LightmapSamplerDesc() noexcept {
+graphics::SamplerDesc StaticLightingSamplerDesc() noexcept {
     graphics::SamplerDesc desc;
     desc.filter = graphics::Filter::Trilinear;
     desc.addressU = graphics::AddressMode::Clamp;

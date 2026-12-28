@@ -120,11 +120,13 @@ private:
         uint64 preparedFrame = NumericLimits<uint64>::Max();
     };
 
-    Result<void> PrepareShared(const SceneGpuFrame& frame,
-                               MeshDistanceFieldStreaming& streaming) noexcept;
+    // keepsEmptyTables면 메시가 하나도 없어도 atlas와 표를 만든다(지형만 있는 장면).
+    Result<void> PrepareShared(const SceneGpuFrame& frame, MeshDistanceFieldStreaming& streaming,
+                               bool keepsEmptyTables) noexcept;
     Result<void> PrepareAtlas(const SceneGpuFrame& frame, uint32 depth) noexcept;
     Result<void> UploadBricks(const SceneGpuFrame& frame,
-                              const MeshDistanceFieldStreaming& streaming) noexcept;
+                              const MeshDistanceFieldStreaming& streaming,
+                              bool createsAtlas) noexcept;
     void ReportSettled(const MeshDistanceFieldStreaming& streaming) noexcept;
 
     Allocator* allocator_;

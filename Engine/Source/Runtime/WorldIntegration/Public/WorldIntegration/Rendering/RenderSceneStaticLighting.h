@@ -4,13 +4,20 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Memory/FrameArena.h>
+#include <Core/Result.h>
 #include <Object/ObjectHandle.h>
 #include <RenderData/RenderIds.h>
 #include <WorldIntegration/Rendering/RenderLightmapAtlasKey.h>
 #include <WorldIntegration/Rendering/RenderSceneInstanceLighting.h>
 #include <WorldIntegration/Rendering/RenderSceneLightLighting.h>
+#include <WorldIntegration/Rendering/RenderSceneVolumeLightmaps.h>
 
 namespace rocks {
+
+namespace render {
+struct SceneChangeList;
+}
 
 class LevelLightingRegistry;
 class RenderSceneConnection;
@@ -21,8 +28,8 @@ struct LightingAtlasTextures;
 struct RenderSceneLightingChange {
     // 인스턴스나 광원이 받을 답이 달라졌을 수 있다(다시 묻는다).
     bool answers = false;
-    // 구운 결과를 쓰기 시작했거나 놓았다(반사 capture를 다시 찍는다). 스트리밍 셀의 몫은 들고 날
-    // 때마다 다시 찍을 수 없어 세지 않는다.
+    // 구운 결과나 볼륨 라이트맵을 쓰기 시작했거나 놓았다(반사 capture를 다시 찍는다). 스트리밍 셀의
+    // 몫은 들고 날 때마다 다시 찍을 수 없어 세지 않는다.
     bool usedLevels = false;
     // 스트리밍 셀의 몫을 쓰기 시작했다(그 셀의 인스턴스만 다시 묻는다 — IsReadyCell).
     bool cells = false;
@@ -38,6 +45,9 @@ struct RenderSceneLightingChange {
 // 스트리밍 셀의 몫은 주 Level의 자료까지 준비되어야 쓴다. 광원 항목은 주 Level에만 있어, 셀만 먼저
 // 쓰면 Static 광원이 라이트맵과 동적 조명으로 두 번 비춘다. 파괴 대기인 Level의 atlas는 그 Level이
 // 사라질 때까지 쥔다. 인스턴스가 그때까지 atlas를 가리키기 때문이다.
+//
+// 주 Level의 자료는 볼륨 라이트맵의 바탕이 정해진 뒤에 쓴다(RS7e4). 볼륨이 켜지는 packet과 Static
+// 광원이 빠지는 packet이 같아야 이동 물체의 간접광이 비거나 겹치지 않는다.
 //
 // RenderSceneSubsystem이 하나씩 갖는다. 등록부가 없는 World는 늘 굽지 않은 것으로 답한다.
 //
@@ -59,15 +69,25 @@ public:
     // 실패하면 Warning을 한 번 내고 그 자료는 굽지 않은 것으로 남는다.
     RenderSceneLightingChange Prepare(World& world, RenderSceneConnection& connection) noexcept;
 
+    // 이번 packet에 실을 볼륨 라이트맵 변경이다. 오류: arena 할당 실패.
+    Result<void> BuildChanges(FrameArena& arena, render::SceneChangeList& out) noexcept {
+        return volumes_.BuildChanges(arena, out);
+    }
+
+    // 마지막 BuildChanges의 packet이 받아들여졌는지다.
+    void Commit(bool accepted, RenderSceneConnection& connection) noexcept {
+        volumes_.Commit(accepted, connection);
+    }
+
     // 모두 놓는다(연결을 떼기 전).
     void Clear(RenderSceneConnection& connection) noexcept;
 
     // 마지막 Prepare가 몫을 쓰기 시작한 스트리밍 셀인가다.
     bool IsReadyCell(ObjectHandle level) const noexcept;
 
-    // component의 라이트맵이다. 유효한 결과가 없거나 준비 전이면 atlas가 null이다. lod는 읽을
-    // 라이트맵의 LOD 번호(MeshRenderInfo::lightmapLod)이고, texCoordIndex는 메시의 라이트맵 UV
-    // 채널이다.
+    // component의 구운 조명이다. 유효한 결과가 없거나 준비 전이면 빈 값이다. 라이트맵 없이 빛을
+    // 가리기만 한 물체는 isBaked만 참이고 atlas가 null이다. lod는 읽을 라이트맵의 LOD
+    // 번호(MeshRenderInfo::lightmapLod)이고, texCoordIndex는 메시의 라이트맵 UV 채널이다.
     RenderSceneInstanceLighting FindInstance(World& world, ObjectHandle component, uint32 lod,
                                              uint32 texCoordIndex) const noexcept;
 
@@ -85,8 +105,13 @@ public:
     // 준비를 기다리는 atlas 수다.
     uint32 PendingAtlases() const noexcept;
 
-    // 기다리는 것 전부다: 등록부가 아직 올리지 못한 자료와 준비 중인 atlas(반사·sky light capture가
-    // 기다리게 한다 — SceneChangeList::pendingLoads). 마지막 Prepare가 본 값이다.
+    // 켜져 있는 볼륨 라이트맵 수다.
+    uint32 UsedVolumes() const noexcept {
+        return volumes_.UsedVolumes();
+    }
+
+    // 기다리는 것 전부다: 등록부가 아직 올리지 못한 자료, 준비 중인 atlas와 볼륨(반사·sky light
+    // capture가 기다리게 한다 — SceneChangeList::pendingLoads). 마지막 Prepare가 본 값이다.
     uint32 PendingLoads() const noexcept;
 
 private:
@@ -134,6 +159,7 @@ private:
 
     Allocator& allocator_;
     Array<Data> data_;
+    RenderSceneVolumeLightmaps volumes_;
     // 마지막 Prepare가 쓰기 시작한 셀이다.
     Array<ObjectHandle> readyCells_;
     uint64 revision_ = 0;

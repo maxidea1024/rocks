@@ -16,6 +16,9 @@ namespace rocks {
 // - skyBentNormal: bent normal × 0.5 + 0.5(a = 255).
 // - directionalLightShadowing: Stationary directional 광원 가림 × 255.
 struct VolumeLightmapTexel {
+    friend constexpr bool operator==(const VolumeLightmapTexel&,
+                                     const VolumeLightmapTexel&) noexcept = default;
+
     Float3Packed ambient;
     Color shCoefficients[VolumeLightmapShLayerCount];
     Color skyBentNormal;

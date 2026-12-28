@@ -27,8 +27,10 @@ struct BakeTextureInput {
 
 // source(failure가 없는 검사 결과)의 byte를 out에 복사한다(앞 값은 지운다). 읽을 수 없으면
 // failure에 남기고 성공을 돌려준다. 오류: 할당 실패. 스레드: 게임 스레드.
-Result<void> ReadBakeTextureInput(EditorPackageSet& packages, const BakeTextureSource& source,
-                                  const BakeTextureOptions& options, BakeTextureInput& out,
-                                  BakeTextureFailure& failure) noexcept;
+ROCKS_IGNIS_API Result<void> ReadBakeTextureInput(EditorPackageSet& packages,
+                                                  const BakeTextureSource& source,
+                                                  const BakeTextureOptions& options,
+                                                  BakeTextureInput& out,
+                                                  BakeTextureFailure& failure) noexcept;
 
 } // namespace rocks::bake_texture

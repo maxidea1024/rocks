@@ -71,7 +71,7 @@ void LayeredScatterProbe(uint3 thread : SV_DispatchThreadID) {
     LayeredHeader header;
     header.kind = testCase == 0u ? LayeredKindSingle : LayeredKindComplex;
     header.flags = 0u;
-    header.ambientOcclusion = 0.6;
+    header.occlusionCode = 0.6;
     header.closureCount = testCase + 1u;
     header.basisCount = 1u;
     header.basisTypes = 0u;
@@ -101,7 +101,7 @@ void LayeredScatterProbe(uint3 thread : SV_DispatchThreadID) {
     topLayer.normal = float3(0.0, 0.0, 1.0);
     topLayer.roughness = 0.5;
     const GBufferTargets targets = LayeredGBufferFromPixel(uint2(0u, 0u), topLayer, uint2(0u, 0u));
-    const GBufferData gbuffer = DecodeGBuffer(targets.a, targets.b, targets.c, targets.d);
+    const GBufferData gbuffer = DecodeGBuffer(targets.a, targets.b, targets.c, targets.d, PlainGBufferOcclusion());
     ProbeRecords[ScatterTermRecords + testCase] = asuint(targets.d);
     ProbeRecords[ScatterTermRecords + ScatterPixelCount + testCase] =
         asuint(float4(gbuffer.baseColor, float(gbuffer.shadingModel)));

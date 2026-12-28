@@ -132,6 +132,8 @@ struct FakeResources final : public RenderSceneResources {
         const render::RenderMaterialDesc* nextDesc = nullptr;
         // Ready 머티리얼의 첫 SVT 파라미터 값이다(Renderer 47.5g절 6).
         AssetId firstVolume{};
+        // Ready 머티리얼을 Polyte로 그릴 수 있는지다(Docs/Design/Polyte 8.1.1절).
+        material::PolyteMaterialSupport polyte = material::PolyteMaterialSupport::Opaque;
     };
 
     bool UsesAssetManager(const AssetManager& manager) const noexcept override {
@@ -148,10 +150,18 @@ struct FakeResources final : public RenderSceneResources {
         }
 
         lastMeshKey = mesh;
+        if (mesh.kind == RenderMeshKind::Skinned && mesh.lod < MaxSkinnedLods) {
+            ++skinnedLodUsers[mesh.lod];
+        }
+
         return Acquire(mesh.asset);
     }
 
     void ReleaseMesh(const RenderMeshKey& mesh) noexcept override {
+        if (mesh.kind == RenderMeshKind::Skinned && mesh.lod < MaxSkinnedLods) {
+            --skinnedLodUsers[mesh.lod];
+        }
+
         Release(mesh.asset);
     }
 
@@ -165,6 +175,11 @@ struct FakeResources final : public RenderSceneResources {
 
     bool FindMesh(const RenderMeshKey& mesh, MeshRenderInfo& out) const noexcept override {
         const Entry* entry = Find(mesh.asset);
+        if (hidesUnused && mesh.kind == RenderMeshKind::Skinned && mesh.lod < MaxSkinnedLods &&
+            skinnedLodUsers[mesh.lod] <= 0) {
+            return false;
+        }
+
         const bool waits =
             mesh.lod == waitingLod && (waitingAsset.IsNull() || mesh.asset == waitingAsset);
         if (entry == nullptr || !meshReady || (waits && !waitingLodFailed && !waitingLodEmpty)) {
@@ -193,6 +208,7 @@ struct FakeResources final : public RenderSceneResources {
             skinned.boneCount = skinnedBoneCount;
             skinned.influencesPerVertex = render::RenderMeshInfluencesLow;
             skinned.morphTargetCount = mesh.lod + 1;
+            skinned.polyte = mesh.lod == 0 ? skinnedPolyte : nullptr;
             out.desc = &skinned;
         }
 
@@ -217,7 +233,8 @@ struct FakeResources final : public RenderSceneResources {
 
     bool FindMaterial(AssetId material, MaterialRenderInfo& out) const noexcept override {
         const Entry* entry = Find(material);
-        if (entry == nullptr) {
+        if (entry == nullptr ||
+            (hidesUnused && entry->users <= 0 && material != EngineDefaultSurfaceMaterialId)) {
             return false;
         }
 
@@ -260,6 +277,7 @@ struct FakeResources final : public RenderSceneResources {
         out.sparseVolumeTextureAssets =
             Span<const AssetId>(entry->volumes, ready ? entry->volumeCount : 0);
         out.firstSparseVolumeTexture = ready ? entry->firstVolume : AssetId{};
+        out.polyte = entry->polyte;
         return true;
     }
 
@@ -479,6 +497,12 @@ struct FakeResources final : public RenderSceneResources {
     uint32 skinnedBoneCount = 2;
     mutable render::RenderMeshDesc skinnedDescs[MaxSkinnedLods];
     Span<const uint32> lodSectionSlots[MaxSkinnedLods];
+    // skinned 메시 LOD마다 잡은 수다(모든 메시 합).
+    int32 skinnedLodUsers[MaxSkinnedLods] = {};
+    // 참이면 캐시처럼 잡지 않은 skinned LOD와 머티리얼을 찾지 못한다.
+    bool hidesUnused = false;
+    // skinned 메시 LOD 0의 Polyte다(null이면 없다).
+    const render::RenderMeshPolyteDesc* skinnedPolyte = nullptr;
     RenderMeshKey lastMeshKey{};
     render::RenderMaterialDesc materialDesc;
     render::RenderSparseVolumeTextureDesc svtDesc;

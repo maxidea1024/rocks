@@ -34,7 +34,8 @@ Result<void> RenderLightmapAtlasTable::Reserve(Span<const RenderLightmapAtlasAdd
 
 Result<void> RenderLightmapAtlasTable::Add(RenderLightmapAtlasId id,
                                            const RenderLightmapAtlasDesc& desc) noexcept {
-    if (id.IsNull() || id.slot.index >= RenderIdIndexLimit || desc.coefficients.IsNull()) {
+    if (id.IsNull() || id.slot.index >= RenderIdIndexLimit || desc.coefficients.IsNull() ||
+        desc.width == 0 || desc.height == 0) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -68,7 +69,8 @@ Result<void> RenderLightmapAtlasTable::Replace(RenderLightmapAtlasId id,
     }
 
     Row& row = rows_[id.slot.index];
-    if (desc.coefficients.IsNull() || desc.highQuality != row.desc.highQuality) {
+    if (desc.coefficients.IsNull() || desc.width == 0 || desc.height == 0 ||
+        desc.highQuality != row.desc.highQuality) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
