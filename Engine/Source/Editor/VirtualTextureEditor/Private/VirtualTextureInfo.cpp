@@ -36,6 +36,8 @@ constexpr TextLiteral ByteUnits[] = {
     Loc("VirtualTextureEditor.Info.Gigabytes", "{Whole}.{Tenth} GB"),
     Loc("VirtualTextureEditor.Info.Terabytes", "{Whole}.{Tenth} TB"),
 };
+constexpr TextLiteral PageTableSize =
+    Loc("VirtualTextureEditor.Info.PageTableEntries", "{Side} ({Memory})");
 constexpr usize TexelUnitCount = sizeof(TexelUnits) / sizeof(TexelUnits[0]);
 constexpr usize ByteUnitCount = sizeof(ByteUnits) / sizeof(ByteUnits[0]);
 
@@ -64,7 +66,9 @@ Text VirtualTexturePageTableText(const RuntimeVirtualTextureValues& values) noex
     const render::VirtualTextureTableExtent extent = render::MakeVirtualTextureTableExtent(
         static_cast<uint32>(tiles.x), static_cast<uint32>(tiles.y),
         RuntimeVirtualTextureMaxLevel(values, tiles), values.isAdaptive);
-    return Text::Integer(static_cast<int64>(extent.width));
+    return Text::Format(Text(PageTableSize),
+                        {{"Side", Text::Integer(static_cast<int64>(extent.width))},
+                         {"Memory", VirtualTextureByteText(extent.ByteCount())}});
 }
 
 Result<Text> VirtualTexturePriorityText(const RuntimeVirtualTextureValues& values) noexcept {

@@ -1781,6 +1781,15 @@ TEST(MaterialCook_VirtualTextureKeySites) {
     REQUIRE(sample);
     REQUIRE(sampleTwin);
     CHECK(!(sample.Value() == sampleTwin.Value()));
+
+    // 이름이 없어도, 파라미터가 아니어도 방식을 바꾸면 키가 다르다.
+    REQUIRE(setTwinAdaptive(true));
+    auto unnamedAdaptive = parameterKey(TwinIdValue, "");
+    auto sampleAdaptive = sampleKey(TwinIdValue);
+    REQUIRE(unnamedAdaptive);
+    REQUIRE(sampleAdaptive);
+    CHECK(!(unnamedTwin.Value() == unnamedAdaptive.Value()));
+    CHECK(!(sampleTwin.Value() == sampleAdaptive.Value()));
 }
 
 } // namespace material_cook_sources_tests_file

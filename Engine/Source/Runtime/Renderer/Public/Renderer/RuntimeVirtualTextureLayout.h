@@ -44,7 +44,7 @@ ROCKS_RENDERER_API graphics::PixelFormat
 RuntimeVirtualTextureHeightFormat(const graphics::Device& device) noexcept;
 
 // 모든 level의 모든 타일을 담는다면 드는 byte다(테두리 포함). 풀은 그 일부만 담는다. tiles는
-// level 0의 타일 수다.
+// level 0의 타일 수다. 2^64를 넘으면 가장 큰 값이다.
 ROCKS_RENDERER_API uint64 RuntimeVirtualTextureByteCount(const VirtualTexturePoolLayout& layout,
                                                          IntVec2 tiles, uint32 maxLevel) noexcept;
 

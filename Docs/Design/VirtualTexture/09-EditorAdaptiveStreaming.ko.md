@@ -68,7 +68,7 @@
 - **만들기.** 만들기 메뉴의 Texture 묶음에 넣는 일은 VT3에서 했다.
 - **속성 창.** `Size`와 `Layout` 묶음에 읽기만 하는 행을 더한다. 값은 정사각형 볼륨으로 세고, 고치는 동안 따라 바뀐다. 실제 볼륨이 길쭉하면 짧은 쪽이 줄어든다. 에셋을 여럿 고르면 행이 없다(UE와 같다). 형식과 메모리는 에디터의 장치가 없으면 없다.
   - Virtual Texture Size: 긴 쪽의 texel 수. 1024 이상이면 Ki, Mi, Gi로 줄여 적는다.
-  - Page Table Size: 긴 쪽의 칸 수.
+  - Page Table Size: 페이지 테이블 텍스처의 긴 쪽과 메모리. adaptive면 전체의 타일 수가 아니라 11.2절의 크기다.
   - Current Priority(`Performance`, 고급): 종류가 정하거나 사용자가 정한 우선순위.
   - Layers: 층마다의 형식. 지금 에디터가 쓰는 장치의 것이다. 배치는 렌더러의 `RuntimeVirtualTextureLayout`이 정한다.
   - Memory When Fully Resident: 모든 level의 타일을 담을 때의 크기. 실제로는 풀의 크기를 넘지 않는다는 말을 툴팁에 적는다.

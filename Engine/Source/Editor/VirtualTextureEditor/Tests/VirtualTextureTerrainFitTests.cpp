@@ -76,6 +76,15 @@ TEST(VirtualTextureTerrainFit_CentersTexelsOnVertices) {
     CHECK(fit.size == Vec2d(51200.0, 51200.0));
     CHECK(fit.corner == Vec2d(-0.390625, -0.390625));
     CHECK(IsFitted(fit, grid, values));
+
+    // 타일이 2^16개인 adaptive도 같다. 칸마다 32768 texel이다.
+    RuntimeVirtualTextureValues adaptive = ValuesOf(16);
+    adaptive.isAdaptive = true;
+    const VirtualTextureTerrainFit fine =
+        FitVirtualTextureToTerrain(BoundsOf(grid), grid, adaptive);
+    CHECK(fine.coversBounds && fine.hasTexelPerVertex);
+    CHECK(fine.size == Vec2d(51200.0, 51200.0));
+    CHECK(IsFitted(fine, grid, adaptive));
 }
 
 // 지형의 칸 수가 2의 거듭제곱이면 구석을 내린 만큼 끝이 모자란다. 그때는 두 배로 키운다.

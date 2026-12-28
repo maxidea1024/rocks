@@ -82,6 +82,7 @@ inline constexpr uint64 TwinFunctionId = 4309;
 inline constexpr uint64 RenderTargetId = 4310;
 inline constexpr uint64 SrgbRenderTargetId = 4311;
 inline constexpr uint64 GroundTextureId = 4312;
+inline constexpr uint64 PlainGroundTextureId = 4313;
 inline constexpr uint64 AbsentAssetId = 4399;
 
 inline constexpr Guid NodeAssetsGraph{0x4e41, 1};

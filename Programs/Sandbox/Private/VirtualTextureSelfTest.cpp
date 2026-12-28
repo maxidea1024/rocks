@@ -332,7 +332,8 @@ public:
         : backend_(backend), shape_(shape), device_(device), allocator_(allocator), set_(set),
           handles_(allocator), pool_(allocator, device), arena_(allocator),
           cache_(allocator, device), retired_(allocator), textures_(allocator),
-          producer_(allocator, device, shape), page_(allocator), level_(allocator) {
+          producer_(allocator, device, shape), earlier_(allocator), page_(allocator),
+          level_(allocator) {
         hasFeedback_ =
             device.Caps().features.pixelStores && device.Caps().limits.pixel.storageImages > 0;
     }
@@ -412,9 +413,12 @@ public:
         region.max = Vec2d((edit.x + 0.6) / pages.x, (edit.y + 0.6) / pages.y);
         textures_.Invalidate(texture_, region, render::VirtualTextureDirty::Normal, frame_ + 1);
         Settle();
-        Check(producer_.EpochOf(edit) == 1 &&
-                  producer_.EpochOf({edit.level + 1, edit.x >> 1, edit.y >> 1}) == 1,
-              "the changed pages are drawn again");
+        // 화면이 읽지 않는 조상은 다시 그리지 않고 풀에서 뺄 수 있다.
+        const VirtualTexturePage parent{edit.level + 1, edit.x >> 1, edit.y >> 1};
+        const bool isParentCurrent =
+            producer_.EpochOf(parent) == 1 || textures_.System().Pages(texture_)->Find(parent) ==
+                                                  render::VirtualTexturePageMap::NoTile;
+        Check(producer_.EpochOf(edit) == 1 && isParentCurrent, "the changed pages are drawn again");
         Check(producer_.EpochOf({edit.level, edit.x - 1, edit.y}) == 0 &&
                   producer_.EpochOf({edit.level, edit.x + 1, edit.y}) == 0,
               "the pages around them are not");
@@ -425,6 +429,7 @@ public:
         render::VirtualTextureSettings settings = textures_.Settings();
         settings.poolSizeMegabytes = 2;
         textures_.SetSettings(settings);
+        earlier_.Clear();
         Frame(false);
         Check(!shown_, "nothing is shown while the pool is empty");
         Settle();
@@ -471,6 +476,16 @@ private:
     void Look(const TestView& view) noexcept {
         step_ = view.step;
         camera_ = shape_.CameraOf(view);
+        earlier_.Clear();
+        bool noted = true;
+        const auto note = [&](const VirtualTexturePage& page, uint32) noexcept {
+            noted = earlier_.Add(page.Key()).IsOk() && noted;
+        };
+        if (const auto* const pages = textures_.System().Pages(texture_); pages != nullptr) {
+            pages->ForEach(note);
+        }
+
+        Check(noted, "the pages of the last view are noted");
     }
 
     // 프레임 하나를 그린다. capture면 화면을 읽는다.
@@ -816,7 +831,8 @@ private:
 
         uint32 extra = 0;
         pages.ForEach([&](const VirtualTexturePage& page, uint32) noexcept {
-            extra += page.level == level && !wanted.Contains(page.Key()) ? 1 : 0;
+            const bool isNew = page.level == level && !earlier_.Contains(page.Key());
+            extra += isNew && !wanted.Contains(page.Key()) ? 1 : 0;
         });
         Check(present, "every page the screen wants is in the pool");
         Check(extra == 0, "no other page of that level was asked for");
@@ -838,6 +854,8 @@ private:
     graphics::PipelineHandle pipeline_;
     render::VirtualTextureId texture_;
     TestCamera camera_;
+    // 이 화면으로 바꿀 때 풀에 있던 페이지다.
+    HashSet<uint64> earlier_;
     // 마지막으로 읽은 화면이다.
     Array<uint8> page_;
     Array<uint8> level_;

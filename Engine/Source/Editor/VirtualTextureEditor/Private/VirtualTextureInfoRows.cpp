@@ -46,8 +46,8 @@ constexpr InfoRowDesc InfoRows[] = {
      .category = "Size",
      .name = Loc("VirtualTextureEditor.Info.PageTableSize", "Page Table Size"),
      .toolTip = Loc("VirtualTextureEditor.Info.PageTableSizeTip",
-                    "Entries along the longest side of the page table. Each entry points to one "
-                    "tile.")},
+                    "Entries along the longest side of the page table, and its memory. Each entry "
+                    "points to one tile. The page table is not part of the pool.")},
     {.row = VirtualTextureInfoRow::Layers,
      .tag = "Layers",
      .category = "Layout",
