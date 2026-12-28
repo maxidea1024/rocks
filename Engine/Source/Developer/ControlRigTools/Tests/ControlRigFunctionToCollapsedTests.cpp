@@ -11,38 +11,6 @@ namespace {
 
 using Problem = ControlRigConversionProblem;
 
-constexpr Guid ThirdRig{0x5249474f54484552ull, 8};
-
-// 문서 둘과 그 배치를 아는 곳이다.
-class TwoRigs final : public ControlRigFunctionSource {
-public:
-    explicit TwoRigs(GraphScene& first, GraphScene* second = nullptr) noexcept
-        : first_(first), second_(second) {
-        RecordCalls(first, OtherRig, this);
-        first.Canonicalize();
-        if (second != nullptr) {
-            RecordCalls(*second, ThirdRig, this);
-            second->Canonicalize();
-        }
-    }
-
-    const nodegraph::GraphDocument* Find(Guid rig) const noexcept override {
-        return rig == OtherRig                         ? &first_.document
-               : rig == ThirdRig && second_ != nullptr ? &second_->document
-                                                       : nullptr;
-    }
-
-    const nodegraph::GraphDocumentLayout* FindLayout(Guid rig) const noexcept override {
-        return rig == OtherRig ? layout : nullptr;
-    }
-
-    const nodegraph::GraphDocumentLayout* layout = nullptr;
-
-private:
-    GraphScene& first_;
-    GraphScene* second_;
-};
-
 // graph의 경계의 이름을 차례대로 쉼표로 이은 것이다.
 String Boundaries(const GraphScene& scene, Guid graph, bool isInput) noexcept {
     String names(scene.env.allocator);

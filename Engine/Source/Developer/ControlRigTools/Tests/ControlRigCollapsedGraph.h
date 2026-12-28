@@ -9,7 +9,7 @@ namespace rocks::rig_tools_test {
 
 // 접힌 그래프 하나를 만드는 도우미다. Close가 문서에 넣는다.
 struct Inner {
-    Inner(CompileScene& target, uint64 number) noexcept
+    Inner(GraphScene& target, uint64 number) noexcept
         : scene(target), graph(target.env.allocator), none(target.env.allocator) {
         graph.id = Guid{0x5249474756414c55ull, number};
         graph.role = nodegraph::GraphRole::Collapsed;
@@ -53,14 +53,14 @@ struct Inner {
         return owner;
     }
 
-    CompileScene& scene;
+    GraphScene& scene;
     nodegraph::Graph graph;
     const Array<uint8> none;
     Guid entry;
     Guid exit;
 };
 
-inline void Store(CompileScene& scene, Inner& inner) noexcept {
+inline void Store(GraphScene& scene, Inner& inner) noexcept {
     CHECK(scene.document.graphs.TryPushBack(Move(inner.graph)));
 }
 

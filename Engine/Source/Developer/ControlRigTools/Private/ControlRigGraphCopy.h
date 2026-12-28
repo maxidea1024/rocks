@@ -37,10 +37,15 @@ public:
                                                Span<const Guid> skipped,
                                                const ControlRigFunctionRebase& rebase) noexcept;
 
+    // 옮길 노드 from의 속성을 rebase가 정한 것 대신 properties로 한다. 오류: 옮기지 않는 노드
+    // NotFound.
+    Result<void> SetProperties(Guid from, Array<uint8> properties) noexcept;
+
     // 옮긴 노드의 새 id다. 옮기지 않은 노드면 비어 있다. Prepare 뒤에 부른다.
     Guid NodeOf(Guid from) const noexcept;
 
-    // 접힌 그래프와 노드와 연결과 주석을 더하는 명령이다. 오류: 발급과 할당의 오류.
+    // 접힌 그래프와 노드와 연결과 주석을 더하는 명령이다. Prepare에 준 to는 앞에서 만든다. 오류:
+    // 발급과 할당의 오류.
     Result<void> Write(nodegraph::GraphCommandList& out) noexcept;
 
 private:
@@ -63,6 +68,8 @@ private:
         Array<uint8> properties;
     };
 
+    // 옮길 노드 from의 자리다. 없으면 nodes_의 크기다.
+    usize IndexOf(Guid from) const noexcept;
     Result<void> WriteNode(const NodeEntry& entry, nodegraph::GraphCommandList& out) noexcept;
     Result<void> WriteGraph(const GraphEntry& entry, nodegraph::GraphCommandList& out) noexcept;
     Result<void> WriteComments(const GraphEntry& entry, nodegraph::GraphCommandList& out) noexcept;

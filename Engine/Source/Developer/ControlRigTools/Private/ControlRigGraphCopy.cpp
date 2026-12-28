@@ -73,12 +73,27 @@ ControlRigGraphCopy::Prepare(const nodegraph::Graph& from, Guid to, Span<const G
     return Prepared::Success(ControlRigConversionResult());
 }
 
-Guid ControlRigGraphCopy::NodeOf(Guid from) const noexcept {
+usize ControlRigGraphCopy::IndexOf(Guid from) const noexcept {
     const usize at =
         algo::LowerBound(nodes_.View(), from, [](const NodeEntry& entry, Guid key) noexcept {
             return GuidLess(entry.from->id, key);
         });
-    return at < nodes_.Size() && nodes_[at].from->id == from ? nodes_[at].to : Guid{};
+    return at < nodes_.Size() && nodes_[at].from->id == from ? at : nodes_.Size();
+}
+
+Guid ControlRigGraphCopy::NodeOf(Guid from) const noexcept {
+    const usize at = IndexOf(from);
+    return at < nodes_.Size() ? nodes_[at].to : Guid{};
+}
+
+Result<void> ControlRigGraphCopy::SetProperties(Guid from, Array<uint8> properties) noexcept {
+    const usize at = IndexOf(from);
+    if (at == nodes_.Size()) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    nodes_[at].properties = Move(properties);
+    return Result<void>::Success();
 }
 
 Result<void> ControlRigGraphCopy::WriteNode(const NodeEntry& entry,

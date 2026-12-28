@@ -51,6 +51,25 @@ struct Conversion {
                IsRefused(problem, at, pin) && result.at.asset == asset;
     }
 
+    // 부르는 노드 call의 다른 rig의 함수를 이 rig로 복사한다.
+    bool Localize(Guid graph, Guid call) noexcept {
+        commands.Clear();
+        return Take(BuildLocalizeFunctionCommands(edit.mutator.View(), scene.env.Catalog(),
+                                                  RigAssetId, scene.functions, graph, call,
+                                                  edit.ids, commands)) &&
+               IsMade() && result.node == call && edit.Execute(commands);
+    }
+
+    // 복사하지 않고 asset의 at에 problem이 있다고 알리는지다.
+    bool RefusesLocalize(Guid call, ControlRigConversionProblem problem, Guid at,
+                         Guid asset = Guid{}) noexcept {
+        commands.Clear();
+        return Take(BuildLocalizeFunctionCommands(edit.mutator.View(), scene.env.Catalog(),
+                                                  RigAssetId, scene.functions, MainGraphId, call,
+                                                  edit.ids, commands)) &&
+               IsRefused(problem, at, {}) && result.at.asset == asset;
+    }
+
     bool Take(const Result<ControlRigConversionResult>& made) noexcept {
         if (!made) {
             return false;

@@ -530,39 +530,24 @@ Result<ControlRigConversionResult> BuildFunctionToCollapsedCommands(
     Guid graph, Guid call, nodegraph::GraphIdSource& ids,
     nodegraph::GraphCommandList& out) noexcept {
     using Built = Result<ControlRigConversionResult>;
-    const nodegraph::Graph* const parent = view.FindGraph(graph);
-    const nodegraph::GraphNode* const node =
-        parent != nullptr ? view.FindNode(*parent, call) : nullptr;
-    if (node == nullptr || node->type != catalog.FindName(ControlRigCallFunctionNodeKey)) {
-        return Built::Failure(ErrorCode::NotFound);
+    auto called = ControlRigCalledFunction::Find(view, catalog, self, functions, graph, call,
+                                                 out.GetAllocator());
+    if (!called) {
+        return Built::Failure(called.Error());
     }
 
-    auto target = ControlRigCallTarget::Read(node->properties.bytes.View(), out.GetAllocator());
-    if (!target) {
-        return Built::Failure(target.Error());
-    }
-
-    const Guid rig = target.Value().rig;
-    const bool isOwn = rig == Guid{} || rig == self;
-    const nodegraph::GraphDocument* const document = isOwn                  ? &view.Document()
-                                                     : functions != nullptr ? functions->Find(rig)
-                                                                            : nullptr;
-    ControlRigFunctionNodes function;
-    if (document != nullptr && document->domain == catalog.Domain()) {
-        function = FindControlRigFunction(*document, target.Value().function, catalog);
-    }
-
-    if (!function.isValid) {
+    const ControlRigCalledFunction& found = called.Value();
+    if (!found.nodes.isValid) {
         return Built::Success(
             ControlRigConversionFailure(ControlRigConversionProblem::FunctionMissing, graph, call));
     }
 
-    const nodegraph::GraphReadView functionView(*document, view.Registry());
-    ControlRigFunctionToCollapsed conversion(catalog,
-                                             {view, layout, *parent, *node, functionView,
-                                              isOwn ? layout : functions->FindLayout(rig),
-                                              function},
-                                             self, rig, ids, out);
+    const nodegraph::GraphReadView functionView(*found.document, view.Registry());
+    ControlRigFunctionToCollapsed conversion(
+        catalog,
+        {view, layout, *found.graph, *found.call, functionView,
+         found.rig == Guid{} ? layout : functions->FindLayout(found.rig), found.nodes},
+        self, found.rig, ids, out);
     return conversion.Build();
 }
 

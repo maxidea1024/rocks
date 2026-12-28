@@ -1,8 +1,10 @@
 #include "ControlRigConversion.h"
+#include "ControlRigCallTarget.h"
 
 #include <ControlRig/RigNodeRegistry.h>
 #include <ControlRig/RigValueTraits.h>
 #include <ControlRigTools/ControlRigCatalog.h>
+#include <ControlRigTools/ControlRigFunctionSource.h>
 #include <ControlRigTools/ControlRigNodeKeys.h>
 #include <ControlRigTools/ControlRigNodePinList.h>
 #include <ControlRigTools/ControlRigPinPath.h>
@@ -119,6 +121,36 @@ Result<ControlRigVariableUse> ControlRigVariableUse::Read(const ControlRigCatalo
     }
 
     return Found::Success(ControlRigVariableUse{name.Value(), isLocal.Value()});
+}
+
+Result<ControlRigCalledFunction>
+ControlRigCalledFunction::Find(const nodegraph::GraphReadView& view,
+                               const ControlRigCatalog& catalog, Guid self,
+                               const ControlRigFunctionSource* functions, Guid graph, Guid call,
+                               Allocator& allocator) noexcept {
+    using Found = Result<ControlRigCalledFunction>;
+    ControlRigCalledFunction found;
+    found.graph = view.FindGraph(graph);
+    found.call = found.graph != nullptr ? view.FindNode(*found.graph, call) : nullptr;
+    if (found.call == nullptr ||
+        found.call->type != catalog.FindName(ControlRigCallFunctionNodeKey)) {
+        return Found::Failure(ErrorCode::NotFound);
+    }
+
+    auto target = ControlRigCallTarget::Read(found.call->properties.bytes.View(), allocator);
+    if (!target) {
+        return Found::Failure(target.Error());
+    }
+
+    found.rig = target.Value().rig == self ? Guid{} : target.Value().rig;
+    found.document = found.rig == Guid{}    ? &view.Document()
+                     : functions != nullptr ? functions->Find(found.rig)
+                                            : nullptr;
+    if (found.document != nullptr && found.document->domain == catalog.Domain()) {
+        found.nodes = FindControlRigFunction(*found.document, target.Value().function, catalog);
+    }
+
+    return Found::Success(found);
 }
 
 const nodegraph::GraphLayout*

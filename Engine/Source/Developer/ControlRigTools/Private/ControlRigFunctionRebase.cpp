@@ -65,18 +65,26 @@ Result<void> ControlRigFunctionRebase::ReadLinks(Span<const uint8> call) noexcep
     return asset_ != Guid{} ? ReadLinks(call, links_) : Result<void>::Success();
 }
 
-Result<void> ControlRigFunctionRebase::AddMoved(Guid from, Guid to) noexcept {
-    return moved_.TryPushBack(MovedFunction{from, to});
+Result<void> ControlRigFunctionRebase::AddMoved(Guid from, Guid to, StringView name) noexcept {
+    MovedFunction moved{from, to, String(moved_.GetAllocator())};
+    auto named = moved.name.TryAssign(name);
+    return named ? moved_.TryPushBack(Move(moved)) : Move(named);
 }
 
-Guid ControlRigFunctionRebase::MovedTo(Guid from) const noexcept {
+const ControlRigFunctionRebase::MovedFunction*
+ControlRigFunctionRebase::FindMoved(Guid from) const noexcept {
     for (const MovedFunction& moved : moved_) {
         if (moved.from == from) {
-            return moved.to;
+            return &moved;
         }
     }
 
-    return Guid{};
+    return nullptr;
+}
+
+Guid ControlRigFunctionRebase::MovedTo(Guid from) const noexcept {
+    const MovedFunction* const moved = FindMoved(from);
+    return moved != nullptr ? moved->to : Guid{};
 }
 
 const ControlRigFunctionRebase::Link*
@@ -193,79 +201,101 @@ Rewritten ControlRigFunctionRebase::RewriteCall(const nodegraph::GraphNode& node
     }
 
     const bool isSibling = target.Value().rig == Guid{} || target.Value().rig == asset_;
-    const Guid moved = isSibling ? MovedTo(target.Value().function) : Guid{};
+    if (isSibling && FindMoved(target.Value().function) != nullptr) {
+        auto written = Retarget(bytes, target.Value().function, out);
+        return written ? Rewritten::Success(Problem::None) : Rewritten::Failure(written.Error());
+    }
+
     Guid rig = isSibling ? asset_ : target.Value().rig;
     Array<Link> links(allocator);
-    if (isSibling && moved == Guid{}) {
+    if (isSibling) {
         // 같은 rig 안의 부르기는 이음을 물려받았다. 이제 에셋이 바뀌므로 적는다.
         if (auto copied = links.TryAppend(links_.View()); !copied) {
             return Rewritten::Failure(copied.Error());
         }
-    } else if (!isSibling) {
-        if (auto read = ReadLinks(bytes, links); !read) {
-            return Rewritten::Failure(read.Error());
+    } else if (auto read = ReadLinks(bytes, links); !read) {
+        return Rewritten::Failure(read.Error());
+    }
+
+    for (Link& link : links) {
+        // 물려받은 이음은 이미 이쪽 변수를 가리킨다. 비어 있는 것은 잇지 않은 채 둔 것이다.
+        if (isSibling || link.outer.IsEmpty()) {
+            continue;
         }
 
-        for (Link& link : links) {
-            // 잇지 않은 채 둔 것이다.
-            if (link.outer.IsEmpty()) {
-                continue;
-            }
+        const Link* const outer = Find(link.outer);
+        if (outer == nullptr) {
+            return Rewritten::Success(Problem::VariableNotLinked);
+        }
 
-            const Link* const outer = Find(link.outer);
-            if (outer == nullptr) {
-                return Rewritten::Success(Problem::VariableNotLinked);
-            }
-
-            link.outer = outer->outer;
-            if (rig == self_ && !IsSameName(link.inner, link.outer)) {
-                return Rewritten::Success(Problem::VariableLinkedOtherwise);
-            }
+        link.outer = outer->outer;
+        if (rig == self_ && !IsSameName(link.inner, link.outer)) {
+            return Rewritten::Success(Problem::VariableLinkedOtherwise);
         }
     }
 
     // 이 문서의 함수를 부르는 노드에는 rig와 이음이 없다.
-    if (moved != Guid{} || rig == self_) {
+    if (rig == self_) {
         rig = Guid{};
         links.Clear();
     }
 
+    auto written = WriteCall(bytes, Target{rig, target.Value().function, links.View(), {}}, out);
+    return written ? Rewritten::Success(Problem::None) : Rewritten::Failure(written.Error());
+}
+
+Result<void> ControlRigFunctionRebase::Retarget(Span<const uint8> call, Guid from,
+                                                Array<uint8>& out) const noexcept {
+    const MovedFunction* const moved = FindMoved(from);
+    return moved != nullptr
+               ? WriteCall(call, Target{Guid{}, moved->to, {}, moved->name.View()}, out)
+               : Result<void>::Failure(ErrorCode::NotFound);
+}
+
+Result<void> ControlRigFunctionRebase::WriteCall(Span<const uint8> call, const Target& target,
+                                                 Array<uint8>& out) const noexcept {
+    Allocator& allocator = out.GetAllocator();
     const TypeSchema& schema = GeneratedType<ControlRigCallFunctionProperties>::Schema();
-    auto properties = OpenRigNodeProperties(schema, bytes, allocator);
-    auto records = LinkRecords(links.View());
-    if (!properties || !records) {
-        return Rewritten::Failure(!properties ? properties.Error() : records.Error());
+    auto properties = OpenRigNodeProperties(schema, call, allocator);
+    auto records = LinkRecords(target.links);
+    auto name = properties ? properties.Value().ReadText("name")
+                           : Result<StringView>::Failure(properties.Error());
+    if (!name || !records) {
+        return Result<void>::Failure(!name ? name.Error() : records.Error());
     }
 
     nodegraph::NodePropertyWriter writer(allocator, schema);
-    constexpr StringView Taken[] = {"rig", "function", "variables"};
+    constexpr StringView Taken[] = {"rig", "function", "name", "variables"};
     if (auto copied = writer.CopyFieldsExcept(properties.Value(), Taken); !copied) {
-        return Rewritten::Failure(copied.Error());
+        return copied;
     }
 
-    if (auto written = writer.WriteGuid("rig", rig); !written) {
-        return Rewritten::Failure(written.Error());
+    if (auto written = writer.WriteGuid("rig", target.rig); !written) {
+        return written;
     }
 
-    if (auto written =
-            writer.WriteGuid("function", moved != Guid{} ? moved : target.Value().function);
-        !written) {
-        return Rewritten::Failure(written.Error());
+    if (auto written = writer.WriteGuid("function", target.function); !written) {
+        return written;
+    }
+
+    const StringView title = target.name.IsEmpty() ? name.Value() : target.name;
+    if (auto written = writer.WriteText("name", title); !written) {
+        return written;
     }
 
     if (auto written = writer.WriteRecordArray(
             "variables", GeneratedType<ControlRigVariableLink>::Schema(), records.Value().View());
         !written) {
-        return Rewritten::Failure(written.Error());
+        return written;
     }
 
-    auto rewritten = writer.Finish();
-    if (!rewritten) {
-        return Rewritten::Failure(rewritten.Error());
+    auto written = writer.Finish();
+    if (!written) {
+        return Result<void>::Failure(written.Error());
     }
 
-    out = Move(rewritten.Value());
-    return Rewritten::Success(Problem::None);
+    out = Move(written.Value());
+    return Result<void>::Success();
 }
 
 Rewritten ControlRigFunctionRebase::Rewrite(const nodegraph::GraphNode& node,

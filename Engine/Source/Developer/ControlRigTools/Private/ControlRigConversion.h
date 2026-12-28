@@ -4,6 +4,7 @@
 
 #include <Base/Guid.h>
 #include <ControlRigTools/ControlRigFunctionConversion.h>
+#include <ControlRigTools/ControlRigFunctionNodes.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
@@ -19,6 +20,7 @@
 namespace rocks {
 
 class ControlRigCatalog;
+class ControlRigFunctionSource;
 
 // scope와 그 안의 접힌 그래프를 모두 out의 끝에 더한다. 첫째가 scope다. 오류: 할당 실패.
 Result<void> CollectControlRigGraphs(const nodegraph::GraphReadView& view,
@@ -44,6 +46,24 @@ struct ControlRigVariableUse {
     static Result<ControlRigVariableUse> Read(const ControlRigCatalog& catalog,
                                               const nodegraph::GraphNode& node,
                                               Allocator& allocator) noexcept;
+};
+
+// 부르는 노드와 그것이 부르는 함수다. 문서들을 가리킨다.
+struct ControlRigCalledFunction {
+    const nodegraph::Graph* graph = nullptr;
+    const nodegraph::GraphNode* call = nullptr;
+    // 함수가 든 rig다. 부르는 문서의 함수면 비어 있다.
+    Guid rig;
+    // 함수를 찾지 못하면 nullptr이고 nodes는 isValid가 아니다.
+    const nodegraph::GraphDocument* document = nullptr;
+    ControlRigFunctionNodes nodes;
+
+    // self는 view의 문서가 든 rig다. 오류: 없는 그래프나 부르는 노드가 아님 NotFound, 할당 실패.
+    static Result<ControlRigCalledFunction> Find(const nodegraph::GraphReadView& view,
+                                                 const ControlRigCatalog& catalog, Guid self,
+                                                 const ControlRigFunctionSource* functions,
+                                                 Guid graph, Guid call,
+                                                 Allocator& allocator) noexcept;
 };
 
 // 배치에서 그래프와 노드를 찾는다. 없으면 nullptr이다.

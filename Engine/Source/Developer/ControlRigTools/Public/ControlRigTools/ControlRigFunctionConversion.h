@@ -115,4 +115,20 @@ ROCKS_CONTROLRIGTOOLS_API Result<ControlRigConversionResult> BuildFunctionToColl
     Guid graph, Guid call, nodegraph::GraphIdSource& ids,
     nodegraph::GraphCommandList& out) noexcept;
 
+// graph의 노드 call이 부르는 다른 rig의 함수를 이 문서에 복사하고 그 사본을 부르게 한다. 그 rig의
+// 문서는 고치지 않는다. 결과의 graph는 사본이고 node는 call이다.
+//
+// - 그 함수가 부르는 같은 rig의 함수들도 함께 복사한다. 셋째 rig의 함수는 그대로 부른다.
+// - 변수의 이름은 부르는 노드의 이음대로 바꾼다. 이 문서에서 복사한 함수를 같은 이음으로 부르는
+// 다른
+//   노드도 사본을 부른다. 이음이 다르면 두므로 따로 복사해야 한다.
+// - 이 문서의 함수와 겹치는 이름에는 번호를 붙인다. 부르는 노드의 핀은 함수의 지금 핀에 맞춘다.
+//
+// 인자는 BuildFunctionToCollapsedCommands와 같다. 오류: 없는 그래프, 부르는 노드가 아님, 이미 이
+// 문서의 함수 NotFound, 발급과 할당의 오류.
+ROCKS_CONTROLRIGTOOLS_API Result<ControlRigConversionResult> BuildLocalizeFunctionCommands(
+    const nodegraph::GraphReadView& view, const ControlRigCatalog& catalog, Guid self,
+    const ControlRigFunctionSource* functions, Guid graph, Guid call, nodegraph::GraphIdSource& ids,
+    nodegraph::GraphCommandList& out) noexcept;
+
 } // namespace rocks

@@ -7,6 +7,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
+#include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <NodeGraph/GraphDocument.h>
 
@@ -31,9 +32,9 @@ public:
     // 오류: 읽을 수 없는 속성, 할당 실패.
     Result<void> ReadLinks(Span<const uint8> call) noexcept;
 
-    // asset의 함수 from을 이 문서의 to로 복사한다. 그것을 부르는 노드는 to를 부른다. 오류: 할당
-    // 실패.
-    Result<void> AddMoved(Guid from, Guid to) noexcept;
+    // asset의 함수 from을 이 문서의 to로 복사하고 name이라고 부른다. from을 부르는 노드는 to를
+    // 부른다. 오류: 할당 실패.
+    Result<void> AddMoved(Guid from, Guid to, StringView name) noexcept;
 
     // from을 복사한 함수다. 없으면 비어 있다.
     Guid MovedTo(Guid from) const noexcept;
@@ -42,6 +43,10 @@ public:
     // 할당 실패.
     Result<ControlRigConversionProblem> Rewrite(const nodegraph::GraphNode& node,
                                                 Array<uint8>& out) const noexcept;
+
+    // AddMoved로 더한 from을 부르는 속성 call을 그 사본을 부르게 바꿔 out에 쓴다. 핀은 그대로 둔다.
+    // 오류: 더하지 않은 함수 NotFound, 읽을 수 없는 속성, 할당 실패.
+    Result<void> Retarget(Span<const uint8> call, Guid from, Array<uint8>& out) const noexcept;
 
     // 이 문서의 함수면 비어 있다.
     Guid Asset() const noexcept {
@@ -60,10 +65,23 @@ private:
     struct MovedFunction {
         Guid from;
         Guid to;
+        String name;
+    };
+
+    // 부르는 노드에 새로 적을 것이다.
+    struct Target {
+        Guid rig;
+        Guid function;
+        Span<const Link> links;
+        // 비어 있으면 적힌 이름을 둔다.
+        StringView name;
     };
 
     Result<void> ReadLinks(Span<const uint8> call, Array<Link>& out) const noexcept;
     Result<Array<Array<uint8>>> LinkRecords(Span<const Link> links) const noexcept;
+    const MovedFunction* FindMoved(Guid from) const noexcept;
+    Result<void> WriteCall(Span<const uint8> call, const Target& target,
+                           Array<uint8>& out) const noexcept;
     // inner에 이은 이쪽 변수다. 없으면 nullptr이다.
     const Link* Find(StringView inner) const noexcept;
     Result<ControlRigConversionProblem> RewriteVariable(const nodegraph::GraphNode& node,
