@@ -39,6 +39,9 @@ namespace {
 
 constexpr float DetailsPadding = 8.0f;
 constexpr float DetailsGap = 4.0f;
+// 버튼 줄이 받은 폭을 알기 전 첫 측정의 줄 폭이다. 작게 두면 첫 프레임에 여러 줄로 재어 아래
+// 글상자가 밀렸다 돌아온다(UE PropertyCustomizationHelpers도 같은 까닭으로 2000을 준다).
+constexpr float DetailsButtonsFirstMeasureExtent = 2000.0f;
 constexpr float MinTextBoxHeight = 40.0f;
 constexpr float SourceBoxShare = 1.0f;
 constexpr float TranslationBoxShare = 1.4f;
@@ -320,6 +323,10 @@ Result<SharedPtr<ui::Element>> TranslationDetailsView::MakeButtons() noexcept {
 
     row.Value()->SetUseAllottedSize(true);
     Result<void> built = row.Value()->SetSpacing({DetailsGap, DetailsGap});
+    if (built) {
+        built = row.Value()->SetPreferredExtent(DetailsButtonsFirstMeasureExtent);
+    }
+
     for (usize index = 0; built && index < TranslationDetailsCommandCount; ++index) {
         auto button = SharedPtr<ui::ActionButton>::TryMake(allocator_, allocator_, shaper_);
         if (!button) {
