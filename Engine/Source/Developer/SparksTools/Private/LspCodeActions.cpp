@@ -1,8 +1,9 @@
 #include <SparksCompiler/LanguageCatalog.h>
 #include "LspServer.h"
+#include "SourceEdits.h"
 
-// 빠른 수정 편집 생성기다(Docs/Design/SparksTools.ko.md 11.7절 표 Q1–Q10). 진단 문구를 해석하지
-// 않고 진단의 코드·위치와 그 컴파일의 구문 트리·심볼·타입으로 편집을 만든다.
+// 빠른 수정 편집 생성기다(Docs/Design/SparksTools/07-EditorFeatures.ko.md 11.7절 표 Q1–Q10). 진단
+// 문구를 해석하지 않고 진단의 코드·위치와 그 컴파일의 구문 트리·심볼·타입으로 편집을 만든다.
 namespace rocks::sparks::tools::detail {
 
 namespace {
@@ -12,17 +13,11 @@ constexpr StringView LspExitReturnText = " ?? return";
 constexpr StringView LspNullConditionalText = "?.";
 constexpr StringView LspDiscardText = "_ = ";
 constexpr StringView LspAsyncText = "async ";
-constexpr StringView LspImportKeyword = "import ";
-constexpr StringView LspImportEnd = ";";
-constexpr StringView LspPackageSeparator = ".";
 // 재진입 정책 attribute다(Q5 — 수정 순서).
 constexpr StringView LspReentrancyAttributes[] = {"@skipWhileBusy", "@restart"};
-constexpr StringView LspLineFeed = "\n";
-constexpr StringView LspCrLf = "\r\n";
 constexpr usize LspFixTextBytes = 256;
 
 // 구문 트리 자식 자리다(SyntaxTree.h 배치).
-constexpr uint32 LspFileImportsChild = 0;
 constexpr uint32 LspDeclarationNameChild = 2;
 constexpr uint32 LspHandlerPathChild = 2;
 constexpr uint32 LspFunctionReturnChild = 4;
@@ -38,7 +33,6 @@ constexpr uint32 LspBinaryRightChild = 1;
 constexpr uint32 LspClassMembersChild = 4;
 constexpr uint32 LspHandlerParametersChild = 3;
 
-constexpr StringView LspLineComment = "//";
 constexpr StringView LspFixActorTypeName = "Actor";
 constexpr StringView LspFixWorldName = "World";
 constexpr StringView LspRpcAttribute = "rpc";
@@ -64,7 +58,7 @@ class LspFixBuilder final {
 public:
     LspFixBuilder(Allocator& allocator, const Compilation& compilation, const SourceSet& sources,
                   uint32 module, const Diagnostic& diagnostic, Array<LspFix>& fixes) noexcept
-        : allocator_(allocator), compilation_(compilation), module_(module),
+        : allocator_(allocator), compilation_(compilation), sources_(sources), module_(module),
           diagnostic_(diagnostic), fixes_(fixes), parents_(allocator),
           text_(sources.Get(compilation.ModuleSource(module)).Text()),
           contentBegin_(sources.Get(compilation.ModuleSource(module)).ContentBegin()) {
@@ -110,6 +104,7 @@ private:
 
     Allocator& allocator_;
     const Compilation& compilation_;
+    const SourceSet& sources_;
     const uint32 module_;
     const Diagnostic& diagnostic_;
     Array<LspFix>& fixes_;
@@ -164,44 +159,22 @@ uint32 LspFixBuilder::TokenAt(uint32 begin) const noexcept {
 }
 
 uint32 LspFixBuilder::LineStart(uint32 offset) const noexcept {
-    uint32 at = offset;
-    while (at > contentBegin_ && text_.Data()[at - 1] != '\n') {
-        --at;
-    }
-
-    return at;
+    return SourceLineStart(text_, contentBegin_, offset);
 }
 
 // offset 뒤 첫 LF 다음 자리다(없으면 원문 끝).
 uint32 LspFixBuilder::NextLineStart(uint32 offset) const noexcept {
-    uint32 at = offset;
-    while (at < text_.ByteCount() && text_.Data()[at] != '\n') {
-        ++at;
-    }
-
-    return at < text_.ByteCount() ? at + 1 : at;
+    return SourceNextLineStart(text_, offset);
 }
 
 // 문서의 첫 줄 끝 모양이다(없으면 LF).
 StringView LspFixBuilder::LineEnding() const noexcept {
-    for (usize at = contentBegin_; at < text_.ByteCount(); ++at) {
-        if (text_.Data()[at] == '\n') {
-            return at > contentBegin_ && text_.Data()[at - 1] == '\r' ? LspCrLf : LspLineFeed;
-        }
-    }
-
-    return LspLineFeed;
+    return SourceLineEnding(text_, contentBegin_);
 }
 
 // offset이 있는 줄의 들여쓰기다.
 StringView LspFixBuilder::Indent(uint32 offset) const noexcept {
-    const uint32 begin = LineStart(offset);
-    uint32 end = begin;
-    while (end < text_.ByteCount() && LspIsBlank(text_.Data()[end])) {
-        ++end;
-    }
-
-    return StringView(text_.Data() + begin, end - begin);
+    return SourceIndent(text_, contentBegin_, offset);
 }
 
 void LspFixBuilder::Add(StringView title, uint32 begin, uint32 end, StringView text) noexcept {
@@ -245,62 +218,19 @@ void LspFixBuilder::AddDeletion(StringView title, SourceSpan span) noexcept {
     }
 }
 
-// target 모듈의 import 한 줄을 마지막 import 뒤(없으면 원문 처음)에 넣는다(Q3·Q4). 마지막 import
-// 뒤 같은 줄에 공백·줄 주석 밖의 것(선언·블록 주석)이 있으면 그 import 바로 뒤에 줄을 바꿔 넣는다.
+// target 모듈의 import 한 줄을 넣는다(Q3·Q4 — 자리는 PlanImports).
 void LspFixBuilder::AddImport(uint32 target) noexcept {
-    const uint32 package = compilation_.ModulePackage(module_);
-    const uint32 targetPackage = compilation_.ModulePackage(target);
-    const StringView path = compilation_.ModuleImportPath(target);
-    if (path.IsEmpty() || package == NoPackage || targetPackage == NoPackage) {
+    StringBuilder<LspFixTextBytes> line(allocator_);
+    StringBuilder<LspFixTextBytes> title(allocator_);
+    StringBuilder<LspFixTextBytes> inserted(allocator_);
+    const uint32 targets[] = {target};
+    uint32 at = 0;
+    if (!AppendImportStatement(compilation_, module_, target, line) ||
+        !PlanImports(compilation_, sources_, module_, targets, at, inserted)) {
         return;
     }
 
-    StringBuilder<LspFixTextBytes> line(allocator_);
-    StringBuilder<LspFixTextBytes> title(allocator_);
-    line.Append(LspImportKeyword);
-    if (targetPackage != package) {
-        line.Append(compilation_.Manifest(targetPackage).Name()).Append(LspPackageSeparator);
-    }
-
-    line.Append(path).Append(LspImportEnd);
     title.Append("Add '").Append(line.View()).Append("'");
-    const StringView ending = LineEnding();
-    uint32 last = NoNode;
-    const uint32 imports = tree_->Child(tree_->Root(), LspFileImportsChild);
-    if (imports != NoNode) {
-        for (const uint32 node : tree_->Children(imports)) {
-            last = node != NoNode && tree_->Node(node).kind == SyntaxKind::Import ? node : last;
-        }
-    }
-
-    StringBuilder<LspFixTextBytes> inserted(allocator_);
-    uint32 at = contentBegin_;
-    if (last != NoNode) {
-        const uint32 end = tree_->Node(last).span.end;
-        uint32 rest = end;
-        while (rest < text_.ByteCount() && LspIsBlank(text_.Data()[rest])) {
-            ++rest;
-        }
-
-        const StringView tail(text_.Data() + rest, text_.ByteCount() - rest);
-        const bool lineEnds = rest == text_.ByteCount() || text_.Data()[rest] == '\n' ||
-                              text_.Data()[rest] == '\r' ||
-                              tail.StartsWith(LspLineComment, StringComparison::CaseSensitive);
-        if (!lineEnds) {
-            at = end;
-            inserted.Append(ending).Append(line.View());
-        } else {
-            at = NextLineStart(end);
-            if (at == text_.ByteCount() && (at == 0 || text_.Data()[at - 1] != '\n')) {
-                inserted.Append(ending); // 마지막 import가 원문 끝 줄이다
-            }
-
-            inserted.Append(line.View()).Append(ending);
-        }
-    } else {
-        inserted.Append(line.View()).Append(ending).Append(ending);
-    }
-
     if (line.HasFailed() || title.HasFailed() || inserted.HasFailed()) {
         error_ = ErrorCode::OutOfMemory;
         return;

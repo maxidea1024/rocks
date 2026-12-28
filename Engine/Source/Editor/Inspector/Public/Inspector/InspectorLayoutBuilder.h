@@ -138,6 +138,12 @@ struct InspectorRowMenuItem {
 // hidesToggle은 이름 앞의 조건 체크를 보이지 않는다. 조건이 거짓이면 행이 꺼진다. 값을 보이기만
 // 하는 화면에 쓴다. 필드 경로 행만 받는다.
 //
+// fieldGroup은 행이 들어갈 범주 안 하위 묶음의 경로다("Build", 더 깊으면 "Build|Tools"). 필드의
+// 하위 범주와 같은 묶음이고, 행은 그 묶음의 맨 앞에 온다. 그 묶음에 필드가 없으면 새로 만든다.
+// 필드 경로 행, 묶음의 자식, afterFields인 행에는 줄 수 없다. categoryName은 필드 없이 이런 행만
+// 있는 범주의 표시 이름이다. 범주의 우선순위를 정하는 EditCategory와 달리 순서에 영향을 주지 않고,
+// EditCategory가 이름을 주면 그것이 먼저다. 묶음의 자식에는 줄 수 없다.
+//
 // 사용 예(LOD 1의 화면 크기 행):
 //   InspectorCustomRow row;
 //   row.tag = "ScreenSize";
@@ -182,6 +188,8 @@ struct InspectorCustomRow {
     bool nameWarningIsError = false;
     Delegate<bool(AssetId)> acceptsAsset{};
     bool hidesToggle = false;
+    StringView fieldGroup{};
+    Text categoryName{};
 };
 
 // 사용자 정의 행 공장이 보기와 같은 모양으로 위젯을 만들 재료다(29장 ST6d5 — UE
@@ -544,6 +552,9 @@ public:
         String tag;
         // 필드 경로 행의 경로 글이다(아니면 빈 글자 — 기록의 row.field는 비운다).
         String field;
+        // 하위 묶음까지의 범주 경로다("Preview|Build" — row.fieldGroup이 비면 빈 글자, 기록의
+        // row.fieldGroup은 비운다).
+        String groupPath;
         // 묶음 자식이면 묶음 기록 번호다(맨 위면 NoCustomParent).
         uint32 parent = NoCustomParent;
         bool group = false;

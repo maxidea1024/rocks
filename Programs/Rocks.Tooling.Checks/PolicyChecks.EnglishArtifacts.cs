@@ -7,7 +7,7 @@ public static partial class PolicyChecks
 {
     // 실행 중에 사용자·개발자에게 보이는 문자열(로그·추적·진단·오류·도움말)이 들어가는 소스의 루트다. 주석은 한국어로 둘 수 있고
     // 주석 밖의 한글만 금지한다. Build/ 아래 파일은 빌드 설정이라 주석까지 영어다(IsEnglishBuildFile). Tools/는 편집기 연동(VS Code
-    // 확장 — Docs/Design/SparksTools.ko.md 12.5절)이다.
+    // 확장 — Docs/Design/SparksTools/08-VSCodeExtension.ko.md 12.5절)이다.
     private static readonly string[] EnglishMessageRoots =
         ["Core/Source/Runtime", "Core/Source/Developer", "Engine/Source/Runtime", "Engine/Source/Developer", "Engine/Source/Editor", "Engine/Plugins", "Programs",
             "Build", ToolsRoot];

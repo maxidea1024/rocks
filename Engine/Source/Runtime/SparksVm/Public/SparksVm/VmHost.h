@@ -343,6 +343,20 @@ public:
     virtual void OnFieldWritten(uint64 handle, const VmLinkedModule& module, uint32 classIndex,
                                 uint32 field) noexcept;
 
+    // ---- ScriptRuntime 55장 13b-D6 — 기본 구현은 None이다. ----
+    // 켜져 있으면 OnFieldWritten을 부를 쓰기마다, 값을 바꾸기 직전에 OnFieldWriting을 부른다. 게임
+    // World의 쓰기는 이 분기 하나만 더 치른다.
+    bool WatchesFieldWrites() const noexcept {
+        return watchesFieldWrites_;
+    }
+
+    void SetWatchesFieldWrites(bool watches) noexcept {
+        watchesFieldWrites_ = watches;
+    }
+
+    // None이 아니면 값을 바꾸지 않고 실행이 그 fault로 끝난다. VM을 다시 부르지 않는다.
+    virtual VmFaultKind OnFieldWriting(uint64 handle) noexcept;
+
     // ---- ScriptRuntime 12절 EI2f9(f9-D3) — 기본 구현은 0(component 초안을 받지 않는다). ----
     // 초기값 캡처 중 `NEWC`(소유 component 필드 초기값)가 만드는 초안 index(캡처 한 번 안에서
     // 0부터)의 handle이다. Registry handle이 될 수 없는 0 아닌 값이어야 하고(IsAlive가 거짓 — VM은
@@ -401,6 +415,9 @@ public:
     // VM·시험 host). message는 스크립트 문자열 그대로이고 이 호출 동안만 유효하다. VM을 다시 부르지
     // 않는다.
     virtual bool OnScriptLog(const VmLogSite& site, VmLogLevel level, StringView message) noexcept;
+
+private:
+    bool watchesFieldWrites_ = false;
 };
 
 // 링크된 모듈이다: 모듈과 host, 참조 번호별 묶음. 모듈과 host는 이 객체보다 오래 살아야 한다.

@@ -47,6 +47,36 @@
     "Inspector.Asset.PasteToolTip": {
       "source": "Pastes an asset from the clipboard to this field"
     },
+    "Inspector.Buttons.Busy": {
+      "source": "Another edit is still in progress."
+    },
+    "Inspector.Buttons.Error": {
+      "source": "Error: {Error}."
+    },
+    "Inspector.Buttons.Failed": {
+      "source": "{Name} failed"
+    },
+    "Inspector.Buttons.NotReverted": {
+      "source": "{Cause} Some changed values could not be restored."
+    },
+    "Inspector.Buttons.OpenEdit": {
+      "source": "The function left an edit open."
+    },
+    "Inspector.Buttons.Package": {
+      "source": "An object the button uses or changes cannot be saved."
+    },
+    "Inspector.Buttons.ReadOnly": {
+      "source": "The document is read-only."
+    },
+    "Inspector.Buttons.Row": {
+      "source": "Buttons"
+    },
+    "Inspector.Buttons.Stopped": {
+      "source": "The function stopped with an error."
+    },
+    "Inspector.Buttons.Structure": {
+      "source": "The function tried a change that editor buttons do not support."
+    },
     "Inspector.Category.Transform": {
       "source": "Transform"
     },

@@ -351,6 +351,10 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/Plume/Private/PlumeParticleReadPortRuntime.h",
         // 시험이 Camera 실행 객체를 실패하는 할당자로 직접 만든다(Plume PU8g1 — 9.18.10절, 위 ParticleRead와 같은 까닭).
         "Engine/Source/Runtime/EnginePlume/Private/CameraPortRuntime.h",
+        // 시험이 DebugDraw 실행 객체를 실패하는 할당자로 직접 만들고 World 공급자 목록·CVar를 본다(Plume PU8g2 — 9.19.11절, 위와 같은 까닭).
+        "Engine/Source/Runtime/EnginePlume/Private/DebugDrawPortRuntime.h",
+        "Engine/Source/Runtime/EnginePlume/Private/EnginePlumeVariables.h",
+        "Engine/Source/Runtime/EnginePlume/Private/PlumeDebugLineSource.h",
         "Engine/Source/Developer/TextureTools/Private/TextureBuildSteps.h",
         "Engine/Source/Developer/TextureTools/Private/TextureImportInternal.h",
         "Engine/Source/Developer/ToolElements/Private/Charts/ChartLegendItem.h",

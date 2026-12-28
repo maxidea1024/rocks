@@ -256,6 +256,7 @@ Vec2 ToolPartsGallery::ComputeDesiredSize(float) const noexcept {
 }
 
 Result<void> ToolPartsGallery::Arrange(const ui::Geometry& geometry) noexcept {
+    SetGeometry(geometry);
     if (!stack_) {
         return Result<void>::Success();
     }

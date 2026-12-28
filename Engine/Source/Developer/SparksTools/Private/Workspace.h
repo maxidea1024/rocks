@@ -6,8 +6,8 @@
 #include <Platform/File.h>
 #include <SparksCompiler/Compilation.h>
 
-// 작업 공간 적재다(Docs/Design/SparksTools.ko.md T3): 명령 인자 경로에서 패키지 뿌리를 찾아 그
-// 아래 원문·manifest·ID manifest를, schema 폴더에서 binding schema를 읽는다.
+// 작업 공간 적재다(Docs/Design/SparksTools/02-StagesStructure.ko.md T3): 명령 인자 경로에서 패키지
+// 뿌리를 찾아 그 아래 원문·manifest·ID manifest를, schema 폴더에서 binding schema를 읽는다.
 namespace rocks::sparks::tools::detail {
 
 // 폴더 훑기 깊이 상한이다(링크 순환·지나친 중첩 방어).
@@ -104,9 +104,9 @@ public:
         return rootDisplays_[package].View();
     }
 
-    // 열린 문서 내용으로 덮는다(언어 서버 — Docs/Design/SparksTools.ko.md 10.4절). key는 경로 비교
-    // key(LspPathKey — `/` 구분·드라이브 소문자)다. 같은 경로의 파일이 있으면 그 내용을 바꾸고,
-    // 없고
+    // 열린 문서 내용으로 덮는다(언어 서버 —
+    // Docs/Design/SparksTools/06-LanguageServer.ko.md 10.4절). key는 경로 비교 key(LspPathKey — `/`
+    // 구분·드라이브 소문자)다. 같은 경로의 파일이 있으면 그 내용을 바꾸고, 없고
     // `.spark`가 어떤 패키지 뿌리 아래면 그 패키지 모듈로 더한다(저장 전 새 파일). 값은 덮었는지다.
     // fileKey는 Files()의 파일마다 비교 key를 만드는 함수다. 실패: 할당 실패.
     template <typename KeyOf>

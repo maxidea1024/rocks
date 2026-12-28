@@ -24,6 +24,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::inspector_gallery::InspectorGalleryComponent::batchRuns",
+      "id": "2c5a66b080d84e828d6b2cf66d2b3429",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::inspector_gallery::InspectorGalleryComponent::bigCount",
       "id": "2e55f3ec48dc4d048b6c349f32819561",
       "aliases": [],
@@ -192,6 +199,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::inspector_gallery::InspectorGalleryComponent::pressCount",
+      "id": "4f8d2de93e0f4eea9a69cb44ecf7810d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::inspector_gallery::InspectorGalleryComponent::radius",
       "id": "0c96af281bf447bdab2799188855e0e4",
       "aliases": [],
@@ -292,6 +306,62 @@
       "kind": "field",
       "name": "rocks::inspector_gallery::InspectorGalleryPulse::repeats",
       "id": "34cc3df18a414e98a52b6855274f6573",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::inspector_gallery::InspectorGalleryComponent::AddOne",
+      "id": "73134f4f92684e9a84a1b7846f2629c8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::inspector_gallery::InspectorGalleryComponent::AlwaysFail",
+      "id": "aeb87e4a0666482aba681faed12ab6a7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::inspector_gallery::InspectorGalleryComponent::BuildLighting",
+      "id": "ebb668b1aee141cb92ad7344cd1a17f5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::inspector_gallery::InspectorGalleryComponent::CollectReferences",
+      "id": "d4a21b067a884e08add4faa35431e519",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::inspector_gallery::InspectorGalleryComponent::ExportPreview",
+      "id": "4480ebec7e5445efb355d9515023abdb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::inspector_gallery::InspectorGalleryComponent::RefreshThumbnails",
+      "id": "0c1f89ec37cf4442bfc80a2ead2384eb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::inspector_gallery::InspectorGalleryComponent::ResetCount",
+      "id": "7ff51e0f39f64214a6ac9181535f87eb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::inspector_gallery::InspectorGalleryComponent::ValidateLinks",
+      "id": "bc05e890bd474eeb99581c45b71b267d",
       "aliases": [],
       "retired": false
     },
