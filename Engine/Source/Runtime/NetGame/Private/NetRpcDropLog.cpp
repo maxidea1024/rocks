@@ -17,6 +17,8 @@ StringView WhyDropped(NetRpcDrop reason) noexcept {
         return "this client does not own the object";
     case NetRpcDrop::NoObject:
         return "the server does not replicate the object to this client";
+    case NetRpcDrop::NotRegistered:
+        return "the object is not replicated now";
     case NetRpcDrop::NotStarted:
         return "the player has not started, and only reliable RPCs wait for that";
     case NetRpcDrop::Rate:

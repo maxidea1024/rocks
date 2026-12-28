@@ -423,6 +423,10 @@ Result<void> NetHost::OpenWorld(GameInstance& game, World& world, const MapDesc&
         staged = world.SetEngineStage(EngineStage::NetStepBegin, &NetHost::RunStepBegin, this);
     }
 
+    if (staged && joins) {
+        staged = world.SetEngineStage(EngineStage::NetStarted, &NetHost::RunStarted, this);
+    }
+
     if (staged) {
         staged = world.SetEngineStage(EngineStage::NetSend, &NetHost::RunSend, this);
     }
@@ -466,6 +470,7 @@ void NetHost::CloseWorld(GameInstance& game, World& world) noexcept {
     if (world.State() != WorldState::Destroyed) {
         world.ClearEngineStage(EngineStage::NetReceive);
         world.ClearEngineStage(EngineStage::NetStepBegin);
+        world.ClearEngineStage(EngineStage::NetStarted);
         world.ClearEngineStage(EngineStage::NetSend);
     }
 
@@ -592,6 +597,16 @@ Result<void> NetHost::RunReceive(World& world, const TickContext&, void* user) n
         (void)received;
         // GameInstance를 빌리지 않는다. 본문이 GameInstance를 쓸 수 있다.
         host.server_->RunCallsWithoutSteps();
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> NetHost::RunStarted(World& world, const TickContext&, void* user) noexcept {
+    NetHost& host = *static_cast<NetHost*>(user);
+    // 접속이 끝났으면 받은 RPC는 이미 버렸다.
+    if (host.client_ && host.client_->IsAttachedTo(world)) {
+        host.client_->RunStarted();
     }
 
     return Result<void>::Success();

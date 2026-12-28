@@ -62,6 +62,13 @@ public:
     }
     ROCKS_RPC_SENDER(SendFlash, RpcActor::Flash)
 
+    ROCKS_FUNCTION(Rpc = "AllClients", Reliable) void Shout(int32 amount) noexcept {
+        ++shouts;
+        lastAmount = amount;
+        CallRpcHook(*this);
+    }
+    ROCKS_RPC_SENDER(SendShout, RpcActor::Shout)
+
     void OnDestroy(EndPlayReason) noexcept override {
         if (usesOnDestroy) {
             SendUse(lastAmount);
@@ -74,6 +81,7 @@ public:
     ROCKS_NATIVE() uint32 waves = 0;
     ROCKS_NATIVE() uint32 tells = 0;
     ROCKS_NATIVE() uint32 flashes = 0;
+    ROCKS_NATIVE() uint32 shouts = 0;
     ROCKS_NATIVE() int32 lastAmount = 0;
 };
 
@@ -90,7 +98,14 @@ public:
     }
     ROCKS_RPC_SENDER(SendPress, RpcComponent::Press)
 
+    ROCKS_FUNCTION(Rpc = "AllClients", Reliable) void Ring() noexcept {
+        ++rings;
+        CallRpcHook(*this);
+    }
+    ROCKS_RPC_SENDER(SendRing, RpcComponent::Ring)
+
     ROCKS_NATIVE() uint32 presses = 0;
+    ROCKS_NATIVE() uint32 rings = 0;
 };
 
 // Actor와 함께 복제하는 소유 객체다(6.23절).

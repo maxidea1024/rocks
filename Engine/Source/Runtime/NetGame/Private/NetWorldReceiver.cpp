@@ -213,6 +213,14 @@ void NetWorldReceiver::Settle(NetStatBlock* stats, uint64 nowNs) noexcept {
     world_.FlushDeferredEditEffects();
 }
 
+void NetWorldReceiver::RunRpcs(NetStatBlock* stats) noexcept {
+    replication_->RunRpcs(ContextOf(stats));
+}
+
+void NetWorldReceiver::EndRpcs(NetStatBlock* stats, NetRpcDrop why) noexcept {
+    replication_->EndRpcs(ContextOf(stats), why);
+}
+
 NetObjectId NetWorldReceiver::Find(ObjectHandle actor) const noexcept {
     const Received* entry = received_.Find(actor);
     return entry != nullptr && !entry->releasing ? entry->id : NetObjectId{};
@@ -529,6 +537,12 @@ NetObjectPhase NetWorldReceiver::PhaseOf(ObjectHandle root, ObjectHandle part) c
 
     return component.Value() == ComponentState::Playing ? NetObjectPhase::Playing
                                                         : NetObjectPhase::BeforePlay;
+}
+
+bool NetWorldReceiver::WaitsToStart(ObjectHandle root, ObjectHandle part) const noexcept {
+    // component가 아닌 부분은 Actor와 함께 시작한다.
+    const bool component = part != root && !world_.HoldsNetObject(root, part);
+    return world_.WaitsToStart(component ? part : root);
 }
 
 bool NetWorldReceiver::IsReceivedPart(ObjectHandle actor, ObjectHandle object) const noexcept {

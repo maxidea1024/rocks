@@ -9,6 +9,7 @@
 #include <Core/Containers/InlineArray.h>
 #include <NetBase/NetMemory.h>
 #include <NetReplication/NetReplicationStats.h>
+#include <NetReplication/NetRpcOutbox.h>
 #include <NetReplication/NetTypeNames.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/Clock.h>
@@ -43,6 +44,7 @@ NetWorldReplication::~NetWorldReplication() noexcept {
 
     if (observing_) {
         (void)world_.RemoveActorObserver(&OnActor, this);
+        replication_.Rpcs().End();
         // World는 남는다. 더 읽지 않을 추적과 NetTransform을 놓는다.
         world_.ForEachActor([this](ObjectHandle actor) noexcept { EndObject(actor); });
     }

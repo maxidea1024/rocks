@@ -460,9 +460,7 @@ void NetClientHost::HandleSocketFailure(ErrorCode error) noexcept {
         (void)end_.text.TryAssign(closing_ ? closeText_.View()
                                            : StringView("The network connection failed"));
         sessionClosed_ = true;
-        if (calls_) {
-            calls_->Close();
-        }
+        EndCalls();
     }
 }
 
@@ -548,6 +546,10 @@ void NetClientHost::SettleReceiver() noexcept {
                    ErrorCodeName(stateError_));
         CloseSession(NetCloseReason::ProtocolViolation,
                      "The replicated state of the server cannot be read");
+    } else if (receiver_->Replication().HasRpcOverflow()) {
+        // 까닭은 그것이 난 자리에서 남겼다.
+        CloseSession(NetCloseReason::ReliableOverflow,
+                     "Too many reliable RPCs of the server wait for an object to start");
     } else if (receiver_->Replication().HasTypeMismatch()) {
         WriteRosters();
         CloseSession(NetCloseReason::ContentMismatch,
@@ -555,6 +557,32 @@ void NetClientHost::SettleReceiver() noexcept {
     } else if (!CloseWithoutEssential()) {
         RequestMismatched();
         ReportLevels();
+    }
+}
+
+void NetClientHost::RunStarted() noexcept {
+    if (receiver_ != nullptr) {
+        receiver_->RunRpcs(Stats());
+    }
+}
+
+void NetClientHost::ReleaseReceiver() noexcept {
+    if (receiver_ != nullptr) {
+        receiver_->EndRpcs(Stats(), NetRpcDrop::WorldEnded);
+    }
+
+    calls_.Reset();
+    receiver_ = nullptr;
+}
+
+void NetClientHost::EndCalls() noexcept {
+    if (calls_) {
+        calls_->Close();
+    }
+
+    // 닫히기로 한 접속의 RPC로 게임 코드를 돌리지 않는다.
+    if (receiver_ != nullptr) {
+        receiver_->EndRpcs(Stats(), NetRpcDrop::Disconnected);
     }
 }
 
@@ -639,9 +667,7 @@ void NetClientHost::OnSessionClosed(const NetSessionEnd& end) noexcept {
     }
 
     sessionClosed_ = true;
-    if (calls_) {
-        calls_->Close();
-    }
+    EndCalls();
 
     // 응답이 없던 주소면 다음 주소로 간다. 답이 있었으면 다른 주소도 같은 서버다.
     retries_ = end.beforeJoin && end.reason == NetCloseReason::Timeout && !handshakeDone_ &&
@@ -855,9 +881,7 @@ void NetClientHost::CloseSession(NetCloseReason reason, StringView text) noexcep
         closing_ = true;
         closeReason_ = reason;
         (void)closeText_.TryAssign(text);
-        if (calls_) {
-            calls_->Close();
-        }
+        EndCalls();
 
         session_->Disconnect(reason, text);
     }

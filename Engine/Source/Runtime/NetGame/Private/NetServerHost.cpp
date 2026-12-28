@@ -26,6 +26,7 @@
 #include <NetReplication/NetClientReplication.h>
 #include <NetReplication/NetReplicationMessages.h>
 #include <NetReplication/NetReplicationStats.h>
+#include <NetReplication/NetRpcOutbox.h>
 #include <NetReplication/NetServerLevels.h>
 #include <NetSession/NetSessionSettings.h>
 #include <NetTransport/NetTransportStats.h>
@@ -174,7 +175,9 @@ Result<void> NetServerHost::TryOpenReplication(World& world) noexcept {
         return Result<void>::Failure(rpcs.Error());
     }
 
-    auto calls = UniquePtr<NetServerCalls>::TryMake(NetAllocator(), world, tick_, stats);
+    made.Value()->Replication().Rpcs().Configure(settings.rpc, &stats);
+    auto calls = UniquePtr<NetServerCalls>::TryMake(
+        NetAllocator(), world, made.Value()->Replication().Rpcs(), session_.Endpoint(), tick_);
     if (!calls) {
         return Result<void>::Failure(calls.Error());
     }
@@ -580,7 +583,10 @@ void NetServerHost::Replicate() noexcept {
 
     const NetReplicationSettings settings = shared_.Replication();
     rpcs_->SetSettings(settings.rpc);
+    NetRpcOutbox& sent = replication_->Replication().Rpcs();
+    sent.Configure(settings.rpc, &session_.Endpoint().Stats().Host());
     replication_->Capture(tick_.ToWire());
+    sent.BeginPass(session_.Endpoint().NowNs());
     replication_->VerifyDirty(settings.verifyDirty);
     replication_->Replication().SetTrafficDetail(settings.fieldStats);
     replication_->Replication().AdvanceTraffic(session_.Endpoint().NowNs());
@@ -596,6 +602,12 @@ void NetServerHost::Replicate() noexcept {
                 WriteRoster(mismatch->key);
                 // 다른 내용의 레벨로는 이어 갈 수 없다. 까닭은 등록한 쪽이 남겼다.
                 player->Connection().Close(NetCloseReason::ContentMismatch);
+            } else if (const NetRpcOutboxFailure failure = sent.FailureOf(entry.link);
+                       failure != NetRpcOutboxFailure::None) {
+                // 닿는다고 약속한 RPC를 잃었다. 까닭은 그것이 난 자리에서 남겼다.
+                player->Connection().Close(failure == NetRpcOutboxFailure::Overflow
+                                               ? NetCloseReason::ReliableOverflow
+                                               : NetCloseReason::InternalError);
             } else {
                 entry.start.Advance(*replication_, entry.link, session_.Endpoint().NowNs());
             }

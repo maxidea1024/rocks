@@ -59,10 +59,7 @@ public:
     // 밖의 오류: GameClock::SetPolicy, NetWorldReceiver::TryOpen, NetSchemaDigest::TryBuild의 것.
     Result<UniquePtr<NetWorldReceiver>> AttachWorld(World& world) noexcept;
     // World가 끝나기 시작한다. 그 뒤에 온 상태는 읽지 않고 RPC도 보내지 않는다.
-    void ReleaseReceiver() noexcept {
-        calls_.Reset();
-        receiver_ = nullptr;
-    }
+    void ReleaseReceiver() noexcept;
 
     // world의 단계가 이 접속을 돌리는지다. 아니면 UpdateSession이 돌린다.
     bool IsAttachedTo(const World& world) const noexcept {
@@ -75,6 +72,9 @@ public:
 
     // 수신 단계의 끝이다. 못 한 적용을 다시 하고, 이 접속으로는 이어 갈 수 없으면 닫는다.
     void SettleReceiver() noexcept;
+
+    // 시작 처리 바로 뒤다. 대상이 시작하기를 기다린 RPC를 돌린다. 게임 코드가 돈다.
+    void RunStarted() noexcept;
 
     // World가 끝났다. 붙은 World가 아니면 아무것도 하지 않는다(앞 접속의 것일 수 있다). 여는 데
     // 실패한 것이 아니면 게임이 세션을 떠난 것이다.
@@ -157,6 +157,8 @@ private:
     Result<void> TryOpenSessionWorld(GameInstance& game, const char*& failure) noexcept;
     void ReturnToStandalone(GameInstance& game) noexcept;
     void CloseSession(NetCloseReason reason, StringView text) noexcept;
+    // 닫히기 시작했거나 닫혔다. 두 방향의 RPC를 버리고 더 받지 않는다.
+    void EndCalls() noexcept;
     // 보낼 RPC를 고른다. 신뢰 RPC를 지킬 수 없게 됐으면 닫는다.
     void PrepareCalls() noexcept;
 

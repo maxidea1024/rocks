@@ -2742,6 +2742,13 @@
     },
     {
       "kind": "function",
+      "name": "rocks::world_fixture::RpcActor::Shout",
+      "id": "1f836a5d151c47398cebf5e04984171d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::world_fixture::RpcActor::Tell",
       "id": "8a305f1883de4f9bbef8bd5416ee3cc7",
       "aliases": [],
@@ -2765,6 +2772,13 @@
       "kind": "function",
       "name": "rocks::world_fixture::RpcComponent::Press",
       "id": "c10197a293234e7a9d186436f1739c3e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::world_fixture::RpcComponent::Ring",
+      "id": "7958d849d2e94883a4ee51ca4b53515a",
       "aliases": [],
       "retired": false
     },
