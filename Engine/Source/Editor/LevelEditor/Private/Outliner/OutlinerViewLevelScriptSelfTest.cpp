@@ -12,6 +12,7 @@
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <Input/InputEvent.h>
+#include <Localization/Loc.h>
 #include <Object/ClassRef.h>
 #include <UiCore/DragEvent.h>
 #include <UiFramework/Application/Application.h>
@@ -109,8 +110,7 @@ bool OutlinerView::CheckLevelScriptRow(ObjectHandle parent, ObjectHandle child,
            "the level script row can't be dragged");
     auto operation = SharedPtr<OutlinerDragOperation>::TryMake(allocator_, allocator_, shaper_);
     const ObjectHandle dragged[] = {child};
-    if (expect(operation &&
-                   operation.Value()->Initialize(dragged, {}, Text::FromValue("Child")).IsOk(),
+    if (expect(operation && operation.Value()->Initialize(dragged, {}, Invariant("Child")).IsOk(),
                "a level script row drag operation is made")) {
         ui::DragEvent event{.pointer = {}, .modifiers = {}, .operation = operation.Value()};
         expect(DragOverRow(key, event) == ui::DragOverReply::Reject,

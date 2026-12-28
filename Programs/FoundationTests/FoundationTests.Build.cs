@@ -274,8 +274,8 @@ public abstract class TestsModule : ModuleRules
         ["DynamicMeshFramework"] = ["MeshTools"],
         ["EditorProceduralMesh"] = ["AssetTestFixtures", "ContentHashing", "MeshTools", "Physics", "Task"],
         // The input asset duplicate tests (Docs/Design/InputActions/09-Editor.ko.md section 9.10) create and copy assets in the editor asset
-        // session test scene of EditorBackend.
-        ["EditorInputActions"] = ["AssetTestFixtures", "ContentHashing", "EditorBackend"],
+        // session test scene of EditorBackend. The mapping row and cell tests measure text with the GraphView test shaper (GraphViewTestShaper.h).
+        ["EditorInputActions"] = ["AssetTestFixtures", "ContentHashing", "EditorBackend", "GraphView"],
         // The shell autosave tests write copies of test asset packages from an editor package set (Docs/Design/RocksStrata section 32.5).
         // The shell Sparks reload test (Docs/Design/ScriptRuntime/35-EI6f.ko.md section 32.98) starts a Tryout session with the EditorBackend
         // session test support and the script game service.
@@ -737,7 +737,8 @@ public abstract class TestsModule : ModuleRules
         ["LevelEditor"] = ["AssetRuntime", "EditorFramework"],
         ["EditorThumbnails"] = ["AssetRuntime"],
         ["EditorProceduralMesh"] = ["AssetRuntime"],
-        ["EditorInputActions"] = ["AssetRuntime"],
+        // InspectorAssetMenu.h: the curve and action cell tests pick assets from the open asset menu of the Inspector.
+        ["EditorInputActions"] = ["AssetRuntime", "Inspector"],
         ["AssetCooker"] = ["AssetRuntime"],
         ["EditorAssetSource"] = ["AssetRuntime"],
         ["EditorAssetSourceHost"] = ["AssetRuntime", "EditorAssetSource"],
