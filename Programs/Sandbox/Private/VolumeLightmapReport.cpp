@@ -1,6 +1,7 @@
 #include "VolumeLightmapReport.h"
 
 #include <AssetRuntime/AssetManager.h>
+#include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssets/LevelAsset.h>
@@ -25,7 +26,7 @@ bool TakeNumber(StringView& text, StringView name, uint32& value) noexcept {
         return false;
     }
 
-    constexpr uint64 Limit = 0xFFFFFFFF;
+    constexpr uint64 Limit = NumericLimits<uint32>::Max();
     uint64 number = 0;
     usize index = name.ByteCount();
     const usize first = index;
