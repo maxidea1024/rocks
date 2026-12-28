@@ -1,0 +1,190 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Containers/SlotArray.h>
+#include <Core/Containers/Span.h>
+#include <Core/Math/Shapes.h>
+#include <Core/Math/Vector3.h>
+
+namespace rocks::streaming {
+
+// 상주 계획에 등록한 텍스처와 사용 기록을 가리킨다. 지운 뒤 같은 자리를 다시 써도 옛 핸들은 듣지
+// 않는다.
+struct StreamingTextureHandle {
+    SlotHandle slot;
+
+    friend constexpr bool operator==(const StreamingTextureHandle&,
+                                     const StreamingTextureHandle&) noexcept = default;
+};
+
+struct TextureUseHandle {
+    SlotHandle slot;
+
+    friend constexpr bool operator==(const TextureUseHandle&,
+                                     const TextureUseHandle&) noexcept = default;
+};
+
+// "한 번도 그리지 않음"을 뜻하는 프레임 번호다. 실제 프레임 번호는 1부터 쓴다.
+inline constexpr uint64 NeverDrawnFrame = 0;
+
+// 사용 기록이 필요한 크기를 정하는 방식이다.
+enum class StreamingUseKind : uint8 {
+    // 크기 = texelFactor × 화면 크기 ÷ bounds까지의 거리다. 보통의 메시가 쓴다.
+    Distance,
+    // 거리와 상관없이 texelFactor가 곧 필요한 크기(texel)다. 지형 heightmap이 쓴다.
+    FixedSize,
+    // 관찰 지점이 하나라도 있으면 모든 mip이 필요하다.
+    FullMips,
+};
+
+// 텍스처가 장면에서 쓰이는 한 곳이다.
+struct TextureUseDesc {
+    StreamingUseKind kind = StreamingUseKind::Distance;
+    // 보이는 mip을 먼저 올린 뒤 모든 mip을 올린다. Distance에서만 쓴다.
+    bool loadFully = false;
+    // Distance는 UV 밀도 × 객체 scale ÷ 머티리얼 표본 배율이고, FixedSize는 texel 크기다. 0 이상의
+    // 유한 값이어야 한다.
+    float texelFactor = 0.0f;
+    // 물체의 world bounds(cm)다. Distance만 쓴다. 다른 종류에서는 읽지도 확인하지도 않는다.
+    Box<double> bounds;
+};
+
+// 화면을 보는 한 지점이다. view마다 하나씩 넣는다.
+struct StreamingViewpoint {
+    Vector3<double> position;
+    // 표본 해상도의 가로 texel 수다. 렌더 폭 × 2^(−텍스처 mip bias)로 구한다. 0보다 커야 한다.
+    float sampleWidth = 0.0f;
+    // 요구를 키우는 배율이다. 좁은 FOV로 확대해 볼 때 1보다 크다. 0보다 커야 한다.
+    float boost = 1.0f;
+};
+
+// 상주 계획의 설정이다. 기본값은 UE 5.8과 같다. 창은 모두 프레임 수이며 기본은 초당 60프레임으로
+// 바꾼 값이다.
+struct ResidencySettings {
+    // 계산 한 번을 나눠 하는 프레임 수다. 1 이상이다.
+    uint32 framesPerUpdate = 5;
+
+    // 스트리밍 텍스처와 비스트리밍 텍스처가 함께 쓰는 풀이다.
+    uint64 poolBytes = 1000ull * 1024 * 1024;
+    // 풀에서 늘 비워 두는 양이다.
+    uint64 marginBytes = 5ull * 1024 * 1024;
+    // 진행 중인 전송이 새로 만드는 텍스처를 합친 크기의 상한이다. 0보다 커야 한다.
+    uint64 temporaryBytes = 50ull * 1024 * 1024;
+
+    // 숨은 것의 요구 크기에 곱하는 값이다(0 초과 1 이하). 0.5이면 숨은 것은 한 mip 낮게 둔다.
+    float hiddenScale = 0.5f;
+    // 관찰 지점의 boost 가운데 이 값을 넘는 부분은 보이는 것에만 적용한다. 0보다 커야 한다.
+    float maxHiddenBoost = 1.5f;
+    // 표본 해상도의 상한이다. 0이면 상한이 없다.
+    float maxEffectiveScreenSize = 0.0f;
+
+    // 마지막으로 그린 지 이 프레임 수 안이면 "보임"이다(0.5초).
+    uint32 visibleFrames = 30;
+    // 요구 크기를 모르는 텍스처(사용 기록이나 관찰 지점이 없다)의 두 창이다(5초와 90초). 짧은 창
+    // 안에 그렸으면 보이는 것으로, 긴 창 안이면 숨은 것으로 보고 최대 크기를 요구한다. 짧은 창이 긴
+    // 창보다 길 수 없다.
+    uint32 unknownVisibleFrames = 300;
+    uint32 unknownKeepFrames = 5400;
+    // 숨은 텍스처의 우선순위가 1씩 떨어지는 간격이다(1초). 1 이상이다.
+    uint32 priorityDecayFrames = 60;
+};
+
+// 계산 한 번의 입력이다. Begin이 필요한 값을 복사하므로 viewpoints는 Begin이 끝날 때까지만 살아
+// 있으면 된다.
+struct ResidencyInput {
+    Span<const StreamingViewpoint> viewpoints;
+    // 화면에 그린 결과가 확정된 마지막 프레임 번호다. 지금까지 알린 그린 신호의 프레임보다 작을 수
+    // 없다.
+    uint64 confirmedFrame = 0;
+    // 렌더러가 그린 신호를 보내는지다. 거짓이면 모두 보이는 것으로 본다.
+    bool drawnFramesKnown = false;
+    // 비스트리밍 텍스처가 쓰는 바이트다. 풀에서 먼저 뺀다.
+    uint64 nonStreamingBytes = 0;
+};
+
+// mip 전송 요청 하나다.
+struct MipTransferRequest {
+    StreamingTextureHandle texture;
+    // 지금 상주하는 mip 수와 바꿀 mip 수다. target이 크면 올림, 작으면 내림이다.
+    uint32 residentMips = 0;
+    uint32 targetMips = 0;
+    // 클수록 먼저 처리한다.
+    int32 priority = 0;
+    // 요청을 만들 때의 StreamingTextureDesc::revision이다. 처리할 때 텍스처의 판이 이와 다르면
+    // 버린다.
+    uint64 revision = 0;
+};
+
+// 최대 mip 수를 낮춘 이유다. 여럿이 함께 켜질 수 있다.
+enum class MipLimitReason : uint8 {
+    None = 0,
+    // 품질·메모리 등급이나 시네마틱 mip을 뺀 것이다.
+    Bias = 1 << 0,
+    // 선택 mip을 읽을 수 없거나, 필수 mip이 아직 다 상주하지 않았다.
+    OptionalMips = 1 << 1,
+    // 전송이 실패한 mip이다. 텍스처의 판이 바뀌거나 ClearFailures를 부르면 풀린다.
+    Failure = 1 << 2,
+    // 전송 한 번이 임시 상한(ResidencySettings::temporaryBytes)보다 크다.
+    TemporaryLimit = 1 << 3,
+};
+
+constexpr MipLimitReason operator|(MipLimitReason left, MipLimitReason right) noexcept {
+    return static_cast<MipLimitReason>(static_cast<uint8>(left) | static_cast<uint8>(right));
+}
+
+// value에 reason이 들어 있는지다.
+constexpr bool HasLimit(MipLimitReason value, MipLimitReason reason) noexcept {
+    return (static_cast<uint8>(value) & static_cast<uint8>(reason)) != 0;
+}
+
+// 마지막으로 끝난 계산이 텍스처 하나에 내린 결정이다(진단용).
+struct TextureResidency {
+    // 허용 범위와, 최대를 낮춘 이유다.
+    uint32 minMips = 0;
+    uint32 maxMips = 0;
+    MipLimitReason limits = MipLimitReason::None;
+
+    // 보이는 쓰임과 숨은 쓰임이 요구한 mip 수다. 이상적 mip 수는 둘 가운데 큰 값이다.
+    uint32 visibleMips = 0;
+    uint32 hiddenMips = 0;
+    uint32 idealMips = 0;
+    // 예산을 나눈 뒤의 mip 수다. 이상적 mip 수보다 작으면 예산이 모자라 깎은 것이고, 크면 이미
+    // 상주한 mip을 남겨 둔 것이다.
+    uint32 budgetedMips = 0;
+
+    // 계산할 때의 상주 mip 수와 진행 중인 전송의 목표다.
+    uint32 residentMips = 0;
+    uint32 requestedMips = 0;
+
+    int32 retentionPriority = 0;
+    int32 loadPriority = 0;
+    // 요구가 최대 해상도를 크게 넘어서, 다 올려도 흐릿하게 보인다.
+    bool looksLowResolution = false;
+    // 요구 크기를 알 수 없어서(사용 기록이나 관찰 지점이 없다) 그린 신호만으로 정했다.
+    bool unknownUse = false;
+
+    constexpr uint32 DroppedMips() const noexcept {
+        return idealMips > budgetedMips ? idealMips - budgetedMips : 0;
+    }
+};
+
+// 마지막으로 끝난 계산의 전체 값이다(진단용).
+struct ResidencyStats {
+    usize textureCount = 0;
+    usize useCount = 0;
+    // 이상적 mip, 예산을 나눈 mip, 상주 mip이 차지하는 바이트다.
+    uint64 requiredBytes = 0;
+    uint64 budgetedBytes = 0;
+    uint64 residentBytes = 0;
+    // 스트리밍 텍스처가 쓸 수 있는 양이다. 비스트리밍과 여유분을 뺀 값이며 천천히 는다.
+    uint64 effectiveBudgetBytes = 0;
+    // 예산 때문에 깎은 mip의 수와, 필요 없지만 예산이 남아 그대로 둔 mip의 수다.
+    uint64 droppedMips = 0;
+    uint64 keptMips = 0;
+    // 임시 상한 때문에 이번에 내지 못한 전송의 수다.
+    usize deferredTransfers = 0;
+    // 내려야 하지만 앞서 내림이 실패해 요청하지 않은 텍스처의 수다.
+    usize failedStreamOuts = 0;
+};
+
+} // namespace rocks::streaming

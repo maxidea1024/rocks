@@ -1,0 +1,168 @@
+#include "ResidencyMath.h"
+
+// 풀 예산을 텍스처에 나눈다(Docs/Design/TextureStreaming 4.5·4.10절).
+namespace rocks::streaming {
+
+namespace {
+
+using detail::PlannedTexture;
+
+// 깎는 순서를 정하는 가중치다. 큰 것이 늘 앞선다(UE와 같은 값).
+constexpr int32 RetentionKeep = 2048;
+constexpr int32 RetentionVisible = 1024;
+constexpr int32 RetentionNotHuge = 512;
+constexpr int32 RetentionCheapOrImportant = 256;
+
+int32 RetentionPriorityOf(const PlannedTexture& texture, uint64 framesSinceDrawn,
+                          uint32 decayFrames) noexcept {
+    const StreamingTextureDesc& desc = texture.desc;
+    const TextureResidency& result = texture.result;
+    const uint64 bytes = desc.BytesFor(result.idealMips);
+    const bool huge = bytes >= detail::HugeTextureBytes && !desc.lightmap;
+    const bool keep = desc.terrain || texture.forcedFull || (result.looksLowResolution && !huge);
+    // 처음 깎을 mip이 보이는 mip인지다.
+    const bool visible = result.visibleMips >= result.hiddenMips;
+
+    int32 priority = 0;
+    priority += keep ? RetentionKeep : 0;
+    priority += visible ? RetentionVisible : 0;
+    priority += huge ? 0 : RetentionNotHuge;
+    priority +=
+        desc.highPriority || bytes <= detail::SmallTextureBytes ? RetentionCheapOrImportant : 0;
+    priority += visible ? 0 : detail::HiddenPriority(framesSinceDrawn, decayFrames);
+    return priority;
+}
+
+} // namespace
+
+void ResidencyPlanner::UpdateEffectiveBudget(uint64 nonStreamingBytes) noexcept {
+    const uint64 pool = cycleSettings_.poolBytes;
+    const uint64 margin = cycleSettings_.marginBytes;
+    uint64 available = pool > nonStreamingBytes ? pool - nonStreamingBytes : 0;
+    available = available > margin ? available - margin : 0;
+
+    // 줄 때는 바로 줄인다. 늘 때는 임시 할당이나 여유분 때문에 잠깐 흔들린 것이 아닌지 보고 늘린다.
+    const bool grows = available > effectiveBudget_ &&
+                       available - effectiveBudget_ > cycleSettings_.temporaryBytes &&
+                       available - effectiveBudget_ - cycleSettings_.temporaryBytes > margin;
+    const bool settingsChanged = !budgetKnown_ || pool != budgetPoolBytes_ ||
+                                 margin != budgetMarginBytes_ ||
+                                 cycleSettings_.temporaryBytes != budgetTemporaryBytes_;
+    if (settingsChanged || available < effectiveBudget_ || grows) {
+        effectiveBudget_ = available;
+    }
+
+    budgetPoolBytes_ = pool;
+    budgetMarginBytes_ = margin;
+    budgetTemporaryBytes_ = cycleSettings_.temporaryBytes;
+    budgetKnown_ = true;
+
+    stats_.effectiveBudgetBytes = effectiveBudget_;
+}
+
+void ResidencyPlanner::DistributeBudget() noexcept {
+    // 유지 우선순위가 큰 것부터 늘어놓는다. 같으면 번호가 큰 것이 먼저라 순서가 늘 하나로 정해진다.
+    const auto sortByRetention = [this]() noexcept {
+        order_.Sort([this](uint32 left, uint32 right) noexcept {
+            const int32 leftPriority = plannedTextures_[left].result.retentionPriority;
+            const int32 rightPriority = plannedTextures_[right].result.retentionPriority;
+            return leftPriority != rightPriority ? leftPriority > rightPriority : left > right;
+        });
+    };
+
+    uint64 budgeted = stats_.requiredBytes;
+    order_.Clear();
+    for (usize index = 0; index < cycleTextures_; ++index) {
+        PlannedTexture& texture = plannedTextures_[index];
+        if (!texture.alive) {
+            continue;
+        }
+
+        const uint64 sinceDrawn =
+            drawnFramesKnown_ ? detail::FramesSince(texture.usedFrame, confirmedFrame_) : 0;
+        texture.result.retentionPriority =
+            RetentionPriorityOf(texture, sinceDrawn, cycleSettings_.priorityDecayFrames);
+        const bool canDrop = !texture.desc.terrain && !texture.desc.hierarchicalLod &&
+                             texture.result.budgetedMips > texture.result.minMips;
+        if (canDrop) {
+            (void)order_.TryPushBack(static_cast<uint32>(index));
+        }
+    }
+
+    // 넘치면 우선순위가 낮은 것부터 한 mip씩 깎는다. 숨은 축소로 이미 양보한 텍스처는 그만큼
+    // 건너뛴다.
+    if (budgeted > effectiveBudget_) {
+        sortByRetention();
+        bool changed = true;
+        while (changed && budgeted > effectiveBudget_) {
+            changed = false;
+            for (usize at = order_.Size(); at > 0 && budgeted > effectiveBudget_; --at) {
+                PlannedTexture& texture = plannedTextures_[order_[at - 1]];
+                TextureResidency& result = texture.result;
+                if (result.budgetedMips <= result.minMips) {
+                    continue;
+                }
+
+                changed = true;
+                if (texture.missingMips > 0) {
+                    --texture.missingMips;
+                    continue;
+                }
+
+                budgeted -= texture.desc.BytesFor(result.budgetedMips) -
+                            texture.desc.BytesFor(result.budgetedMips - 1);
+                --result.budgetedMips;
+            }
+        }
+    }
+
+    // 남으면 이미 상주한 mip을 그대로 둔다. 잠깐 필요 없어진 것을 내렸다가 다시 올리는 일을 막는다.
+    if (budgeted < effectiveBudget_) {
+        order_.Clear();
+        for (usize index = 0; index < cycleTextures_; ++index) {
+            const PlannedTexture& texture = plannedTextures_[index];
+            if (texture.alive && texture.result.budgetedMips <
+                                     math::Min(texture.residentMips, texture.result.maxMips)) {
+                (void)order_.TryPushBack(static_cast<uint32>(index));
+            }
+        }
+
+        sortByRetention();
+        // 한 바퀴에 텍스처마다 한 mip씩 돌려준다. 자리가 없거나 다 돌려준 것은 목록에서 뺀다.
+        while (!order_.IsEmpty() && budgeted < effectiveBudget_) {
+            usize remaining = 0;
+            for (usize at = 0; at < order_.Size(); ++at) {
+                const uint32 index = order_[at];
+                PlannedTexture& texture = plannedTextures_[index];
+                TextureResidency& result = texture.result;
+                const uint64 added = texture.desc.BytesFor(result.budgetedMips + 1) -
+                                     texture.desc.BytesFor(result.budgetedMips);
+                if (added > effectiveBudget_ - budgeted) {
+                    continue;
+                }
+
+                budgeted += added;
+                ++result.budgetedMips;
+                if (result.budgetedMips < math::Min(texture.residentMips, result.maxMips)) {
+                    order_[remaining] = index;
+                    ++remaining;
+                }
+            }
+
+            (void)order_.TryResize(remaining);
+        }
+    }
+
+    stats_.budgetedBytes = budgeted;
+    for (usize index = 0; index < cycleTextures_; ++index) {
+        const PlannedTexture& texture = plannedTextures_[index];
+        if (texture.alive) {
+            const TextureResidency& result = texture.result;
+            stats_.droppedMips += result.DroppedMips();
+            stats_.keptMips +=
+                result.budgetedMips > result.idealMips ? result.budgetedMips - result.idealMips : 0;
+        }
+    }
+}
+
+} // namespace rocks::streaming

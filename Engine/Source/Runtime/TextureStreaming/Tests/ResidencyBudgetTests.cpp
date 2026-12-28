@@ -1,0 +1,491 @@
+#include "ResidencyTestSupport.h"
+
+using namespace rocks;
+// 예산 배분과 전송 요청 시험이다(Docs/Design/TextureStreaming 4.5·4.7·4.10절).
+namespace texture_streaming_budget_tests_file {
+
+using namespace rocks::streaming;
+using namespace rocks::streaming::residency_test;
+
+namespace {
+
+// 여유분 없이 풀 바이트를 그대로 예산으로 쓰는 설정이다.
+ResidencySettings PoolOf(uint64 bytes) noexcept {
+    ResidencySettings settings;
+    settings.poolBytes = bytes;
+    settings.marginBytes = 0;
+    return settings;
+}
+
+} // namespace
+
+TEST(TextureStreaming_BudgetDropsLowestPriorityFirst) {
+    Fixture fixture;
+    fixture.input.drawnFramesKnown = true;
+    fixture.input.confirmedFrame = 10000;
+    const StreamingTextureDesc desc = SquareTexture(11, 1);
+    const auto visible = fixture.Add(desc);
+    const auto recent = fixture.Add(desc);
+    const auto old = fixture.Add(desc);
+    REQUIRE(fixture.planner.ReportUseDrawn(fixture.Use(visible, UseAt(1.0, 1024.0f)), 10000));
+    REQUIRE(fixture.planner.ReportUseDrawn(fixture.Use(recent, UseAt(1.0, 1024.0f)), 9000));
+    REQUIRE(fixture.planner.ReportUseDrawn(fixture.Use(old, UseAt(1.0, 1024.0f)), 2000));
+    fixture.Run();
+    CHECK(fixture.Get(visible).retentionPriority > fixture.Get(recent).retentionPriority);
+    CHECK(fixture.Get(recent).retentionPriority > fixture.Get(old).retentionPriority);
+    const uint64 all = desc.BytesFor(11) + 2 * desc.BytesFor(10);
+    CHECK(fixture.planner.Stats().requiredBytes == all);
+    CHECK(fixture.planner.Stats().budgetedBytes == all);
+
+    // 숨은 둘은 이미 한 mip 양보했으므로 첫 바퀴에는 보이는 것이 깎인다.
+    fixture.Configure(PoolOf(all - 1));
+    fixture.Run();
+    CHECK(fixture.Get(visible).budgetedMips == 10);
+    CHECK(fixture.Get(recent).budgetedMips == 10 && fixture.Get(old).budgetedMips == 10);
+    // 더 줄이면 가장 오래된 것부터다.
+    fixture.Configure(PoolOf(3 * desc.BytesFor(10) - 1));
+    fixture.Run();
+    CHECK(fixture.Get(visible).budgetedMips == 10);
+    CHECK(fixture.Get(recent).budgetedMips == 10 && fixture.Get(old).budgetedMips == 9);
+    CHECK(fixture.planner.Stats().droppedMips == 2);
+    CHECK(fixture.planner.Stats().budgetedBytes <= 3 * desc.BytesFor(10) - 1);
+    // 풀이 없으면 모두 최소다.
+    fixture.Configure(PoolOf(0));
+    fixture.Run();
+    CHECK(fixture.Get(visible).budgetedMips == 1 && fixture.Get(recent).budgetedMips == 1 &&
+          fixture.Get(old).budgetedMips == 1);
+}
+
+TEST(TextureStreaming_RetentionPriorityTable) {
+    Fixture fixture;
+    fixture.input.drawnFramesKnown = true;
+    fixture.input.confirmedFrame = 10000;
+    const auto priority = [&fixture](const StreamingTextureDesc& desc, const TextureUseDesc& use,
+                                     bool drawn) noexcept {
+        const auto texture = fixture.Add(desc);
+        const auto handle = fixture.Use(texture, use);
+        if (drawn) {
+            CHECK(fixture.planner.ReportUseDrawn(handle, 10000));
+        }
+
+        fixture.Run();
+        const int32 value = fixture.Get(texture).retentionPriority;
+        CHECK(fixture.planner.RemoveUse(handle));
+        CHECK(fixture.planner.RemoveTexture(texture));
+        return value;
+    };
+
+    const TextureUseDesc top = UseAt(1.0, 1024.0f);
+    const StreamingTextureDesc middle = SquareTexture(11);
+    const StreamingTextureDesc small = SquareTexture(8);
+    StreamingTextureDesc huge = SquareTexture(11, 1, 16);
+    CHECK(priority(middle, top, true) == 1024 + 512);
+    CHECK(priority(middle, top, false) == 512 + 1);
+    CHECK(priority(small, UseAt(1.0, 128.0f), true) == 1024 + 512 + 256);
+    CHECK(priority(huge, top, true) == 1024);
+    huge.lightmap = true;
+    CHECK(priority(huge, top, true) == 1024 + 512);
+    huge.lightmap = false;
+    huge.highPriority = true;
+    CHECK(priority(huge, top, true) == 1024 + 256);
+    huge.highPriority = false;
+    // 저해상도로 보이는 것은 지키지만, 아주 큰 것은 그렇지 않다.
+    const TextureUseDesc beyond = UseAt(1.0, 4096.0f);
+    CHECK(priority(middle, beyond, true) == 2048 + 1024 + 512);
+    CHECK(priority(huge, beyond, true) == 1024);
+    huge.forceResident = true;
+    CHECK(priority(huge, top, true) == 2048 + 1024);
+    huge.forceResident = false;
+    huge.terrain = true;
+    CHECK(priority(huge, top, true) == 2048 + 1024);
+}
+
+TEST(TextureStreaming_TerrainAndHlodAreNeverDropped) {
+    Fixture fixture;
+    StreamingTextureDesc terrain = SquareTexture(11);
+    terrain.terrain = true;
+    StreamingTextureDesc hlod = SquareTexture(11);
+    hlod.hierarchicalLod = true;
+    StreamingTextureDesc forced = SquareTexture(11);
+    forced.forceResident = true;
+    const auto terrainTexture = fixture.Add(terrain);
+    const auto hlodTexture = fixture.Add(hlod);
+    const auto forcedTexture = fixture.Add(forced);
+    fixture.Configure(PoolOf(0));
+    fixture.Run();
+    CHECK(fixture.Get(terrainTexture).budgetedMips == 11);
+    CHECK(fixture.Get(hlodTexture).budgetedMips == 11);
+    // 강제 상주는 마지막까지 지키지만 풀이 없으면 깎인다.
+    CHECK(fixture.Get(forcedTexture).budgetedMips == 1);
+}
+
+TEST(TextureStreaming_ResidentMipsAreKeptWhileTheyFit) {
+    Fixture fixture;
+    const StreamingTextureDesc desc = SquareTexture(11);
+    const auto first = fixture.Add(desc, 11);
+    const auto second = fixture.Add(desc, 11);
+    fixture.Use(first, UseAt(1.0, 16.0f));
+    fixture.Use(second, UseAt(1.0, 16.0f));
+    fixture.Run();
+    CHECK(fixture.Get(first).idealMips == 5 && fixture.Get(first).budgetedMips == 11);
+    CHECK(fixture.Get(second).budgetedMips == 11);
+    CHECK(fixture.planner.Stats().keptMips == 12);
+    CHECK(fixture.planner.StreamOuts().Size() == 0);
+
+    // 한 바퀴에 한 mip씩 돌려준다. 하나만 끝까지 남길 수 있으면 번호가 큰 것이 남는다.
+    fixture.Configure(PoolOf(desc.BytesFor(11) + desc.BytesFor(10)));
+    fixture.Run();
+    CHECK(fixture.Get(first).budgetedMips == 10 && fixture.Get(second).budgetedMips == 11);
+    REQUIRE(fixture.planner.StreamOuts().Size() == 1);
+    CHECK(fixture.planner.StreamOuts()[0].texture == first);
+    CHECK(fixture.planner.StreamOuts()[0].targetMips == 10);
+
+    // 허용 최대를 넘는 상주 mip은 남기지 않는다.
+    fixture.Configure(ResidencySettings{});
+    StreamingTextureDesc biased = desc;
+    biased.mipBias = 3;
+    REQUIRE(fixture.planner.UpdateTexture(first, biased));
+    fixture.Run();
+    CHECK(fixture.Get(first).budgetedMips == 8);
+}
+
+TEST(TextureStreaming_EffectiveBudgetShrinksAtOnceAndGrowsSlowly) {
+    Fixture fixture;
+    ResidencySettings settings;
+    settings.poolBytes = 1000 * Mebibyte;
+    settings.marginBytes = 5 * Mebibyte;
+    settings.temporaryBytes = 50 * Mebibyte;
+    fixture.Configure(settings);
+    const auto budget = [&fixture](uint64 nonStreaming) noexcept {
+        fixture.input.nonStreamingBytes = nonStreaming;
+        fixture.Run();
+        return fixture.planner.Stats().effectiveBudgetBytes;
+    };
+    CHECK(budget(100 * Mebibyte) == 895 * Mebibyte);
+    CHECK(budget(200 * Mebibyte) == 795 * Mebibyte);
+    // 증가분이 임시 상한 + 여유분(55 MiB)을 넘어야 는다.
+    CHECK(budget(145 * Mebibyte) == 795 * Mebibyte);
+    CHECK(budget(145 * Mebibyte - 1) == 850 * Mebibyte + 1);
+    CHECK(budget(2000 * Mebibyte) == 0);
+    CHECK(budget(996 * Mebibyte) == 0);
+    // 풀 설정을 바꾸면 작은 증가도 바로 듣는다.
+    settings.poolBytes = 1010 * Mebibyte;
+    fixture.Configure(settings);
+    CHECK(budget(996 * Mebibyte) == 9 * Mebibyte);
+    // 풀과 상관없는 설정은 유효 예산을 새로 정하지 않는다.
+    settings.hiddenScale = 1.0f;
+    fixture.Configure(settings);
+    CHECK(budget(990 * Mebibyte) == 9 * Mebibyte);
+
+    // 계산 도중에 바꾼 풀은 그 계산에는 듣지 않지만, 다음 계산에서는 바로 듣는다.
+    REQUIRE(fixture.planner.Begin(fixture.input));
+    REQUIRE(fixture.planner.Advance());
+    settings.poolBytes = 1020 * Mebibyte;
+    fixture.Configure(settings);
+    fixture.Finish();
+    CHECK(fixture.planner.Stats().effectiveBudgetBytes == 9 * Mebibyte);
+    CHECK(budget(990 * Mebibyte) == 25 * Mebibyte);
+}
+
+TEST(TextureStreaming_SmallPoolIsUsedFromTheStart) {
+    // 풀이 임시 상한 + 여유분보다 작아도 첫 계산부터 쓴다.
+    Fixture fixture;
+    fixture.Configure(PoolOf(2 * Mebibyte));
+    const auto texture = fixture.Add(SquareTexture(11));
+    fixture.Use(texture, FixedUse(1024.0f));
+    fixture.Run();
+    CHECK(fixture.Get(texture).budgetedMips == 11);
+}
+
+TEST(TextureStreaming_RequestsAreOrderedByLoadPriority) {
+    Fixture fixture;
+    fixture.input.drawnFramesKnown = true;
+    fixture.input.confirmedFrame = 10000;
+    const StreamingTextureDesc desc = SquareTexture(9, 1);
+    StreamingTextureDesc first = desc;
+    first.highPriority = true;
+    const auto visibleFar = fixture.Add(desc, 7);
+    const auto visibleMissing = fixture.Add(desc, 2);
+    const auto visibleFirst = fixture.Add(first, 7);
+    const auto hiddenRecent = fixture.Add(desc, 7);
+    const auto hiddenOld = fixture.Add(desc, 7);
+    const auto useAndDraw = [&fixture](StreamingTextureHandle texture, float size,
+                                       uint64 frame) noexcept {
+        REQUIRE(fixture.planner.ReportUseDrawn(fixture.Use(texture, UseAt(1.0, size)), frame));
+    };
+    useAndDraw(visibleFar, 256.0f, 10000);
+    useAndDraw(visibleMissing, 256.0f, 10000);
+    useAndDraw(visibleFirst, 256.0f, 10000);
+    useAndDraw(hiddenRecent, 256.0f, 9900);
+    useAndDraw(hiddenOld, 256.0f, 5000);
+    fixture.Run();
+
+    const Span<const MipTransferRequest> requests = fixture.planner.StreamIns();
+    REQUIRE(requests.Size() == 5);
+    CHECK(requests[0].texture == visibleFirst && requests[0].priority == 1024 + 512);
+    CHECK(requests[1].texture == visibleMissing && requests[1].priority == 1024 + 256);
+    CHECK(requests[2].texture == visibleFar && requests[2].priority == 1024);
+    CHECK(requests[3].texture == hiddenRecent && requests[3].priority == 254);
+    CHECK(requests[4].texture == hiddenOld && requests[4].priority == 255 - 5000 / 60);
+    CHECK(requests[1].residentMips == 2 && requests[1].targetMips == 9);
+    CHECK(requests[3].targetMips == 8);
+}
+
+TEST(TextureStreaming_StreamOutOrder) {
+    Fixture fixture;
+    StreamingTextureDesc desc = SquareTexture(9, 1);
+    desc.mipBias = 2;
+    StreamingTextureDesc first = desc;
+    first.highPriority = true;
+    const auto important = fixture.Add(first, 9);
+    const auto normal = fixture.Add(desc, 9);
+    fixture.Run();
+    const Span<const MipTransferRequest> requests = fixture.planner.StreamOuts();
+    REQUIRE(requests.Size() == 2);
+    CHECK(requests[0].texture == normal && requests[0].priority == 1024 + 512);
+    CHECK(requests[1].texture == important && requests[1].priority == 512);
+    CHECK(requests[0].targetMips == 7 && requests[0].residentMips == 9);
+    CHECK(fixture.planner.StreamIns().Size() == 0);
+}
+
+TEST(TextureStreaming_TemporaryLimitHoldsBackTransfers) {
+    Fixture fixture;
+    const StreamingTextureDesc desc = SquareTexture(11, 1);
+    const uint64 full = desc.BytesFor(11);
+    ResidencySettings settings;
+    settings.temporaryBytes = 2 * full;
+    fixture.Configure(settings);
+    StreamingTextureHandle textures[3];
+    for (StreamingTextureHandle& texture : textures) {
+        texture = fixture.Add(desc);
+        fixture.Use(texture, UseAt(1.0, 1024.0f));
+    }
+
+    fixture.Run();
+    REQUIRE(fixture.planner.StreamIns().Size() == 2);
+    CHECK(fixture.planner.StreamIns()[0].texture == textures[2]);
+    CHECK(fixture.planner.StreamIns()[1].texture == textures[1]);
+    CHECK(fixture.planner.Stats().deferredTransfers == 1);
+
+    // 둘이 진행 중이면 자리가 없다. 하나가 끝나면 나머지가 나간다.
+    REQUIRE(fixture.planner.SetResidency(textures[2], 1, 11));
+    REQUIRE(fixture.planner.SetResidency(textures[1], 1, 11));
+    fixture.Run();
+    CHECK(fixture.planner.StreamIns().Size() == 0);
+    CHECK(fixture.planner.Stats().deferredTransfers == 1);
+    REQUIRE(fixture.planner.SetResidency(textures[2], 11, 11));
+    fixture.Run();
+    REQUIRE(fixture.planner.StreamIns().Size() == 1);
+    CHECK(fixture.planner.StreamIns()[0].texture == textures[0]);
+}
+
+TEST(TextureStreaming_LargeTransferIsNotStarvedBySmallOnes) {
+    Fixture fixture;
+    const StreamingTextureDesc large = SquareTexture(11, 1);
+    const StreamingTextureDesc small = SquareTexture(6, 1);
+    ResidencySettings settings;
+    settings.temporaryBytes = large.BytesFor(11);
+    fixture.Configure(settings);
+    StreamingTextureDesc important = large;
+    important.highPriority = true;
+    const auto largeTexture = fixture.Add(important);
+    const auto pending = fixture.Add(small);
+    const auto waiting = fixture.Add(small);
+    fixture.Use(largeTexture, UseAt(1.0, 1024.0f));
+    fixture.Use(pending, UseAt(1.0, 32.0f));
+    fixture.Use(waiting, UseAt(1.0, 32.0f));
+    REQUIRE(fixture.planner.SetResidency(pending, 1, 6));
+    fixture.Run();
+    // 큰 전송이 들 자리가 없으므로, 들 수 있는 작은 것도 앞지르지 않는다.
+    CHECK(fixture.planner.StreamIns().Size() == 0);
+    CHECK(fixture.planner.Stats().deferredTransfers == 2);
+    REQUIRE(fixture.planner.SetResidency(pending, 6, 6));
+    fixture.Run();
+    REQUIRE(fixture.planner.StreamIns().Size() == 1);
+    CHECK(fixture.planner.StreamIns()[0].texture == largeTexture);
+}
+
+TEST(TextureStreaming_StreamOutIsNotStarvedByStreamIns) {
+    // 작은 올림이 끊이지 않아도 큰 내림이 나가야 한다. 전송 하나는 계산 두 번 동안 진행된다.
+    const StreamingTextureDesc large = SquareTexture(10, 1);
+    const StreamingTextureDesc small = SquareTexture(8, 1);
+    Fixture fixture;
+    ResidencySettings settings;
+    settings.temporaryBytes = large.BytesFor(9);
+    fixture.Configure(settings);
+    StreamingTextureDesc biased = large;
+    biased.mipBias = 1;
+    const auto falls = fixture.Add(biased, 10);
+    constexpr usize SmallCount = 40;
+    StreamingTextureHandle textures[SmallCount];
+    uint32 age[SmallCount] = {};
+    for (StreamingTextureHandle& texture : textures) {
+        texture = fixture.Add(small);
+        fixture.Use(texture, UseAt(1.0, 128.0f));
+    }
+
+    REQUIRE(fixture.planner.SetResidency(textures[0], 1, 8));
+    uint32 cycles = 0;
+    for (; cycles < 10; ++cycles) {
+        fixture.Run();
+        if (fixture.planner.StreamOuts().Size() == 1) {
+            break;
+        }
+
+        // 막힌 내림이 자리를 모두 쓰므로 새 올림이 없다.
+        CHECK(fixture.planner.StreamIns().Size() == 0);
+        for (usize index = 0; index < SmallCount; ++index) {
+            const TextureResidency found = fixture.Get(textures[index]);
+            if (found.requestedMips != found.residentMips && ++age[index] == 2) {
+                REQUIRE(fixture.planner.SetResidency(textures[index], 8, 8));
+            }
+        }
+    }
+
+    CHECK(cycles == 2);
+    REQUIRE(fixture.planner.StreamOuts().Size() == 1);
+    CHECK(fixture.planner.StreamOuts()[0].texture == falls);
+    // 내림이 나갔으므로 올림도 다시 나간다.
+    CHECK(fixture.planner.StreamIns().Size() == 4);
+}
+
+TEST(TextureStreaming_BlockedStreamOutReservesOnlyItsSize) {
+    // 막힌 내림이 쓸 만큼만 남기고, 나머지 자리로는 올린다.
+    const StreamingTextureDesc small = SquareTexture(8, 1);
+    Fixture fixture;
+    ResidencySettings settings;
+    settings.temporaryBytes = 4 * small.BytesFor(8);
+    fixture.Configure(settings);
+    StreamingTextureDesc biased = SquareTexture(9, 1);
+    biased.mipBias = 1;
+    for (uint32 index = 0; index < 3; ++index) {
+        (void)fixture.Add(biased, 9);
+        const auto pending = fixture.Add(small);
+        fixture.Use(pending, UseAt(1.0, 128.0f));
+        if (index < 2) {
+            REQUIRE(fixture.planner.SetResidency(pending, 1, 8));
+        } else {
+            fixture.Use(fixture.Add(small), UseAt(1.0, 128.0f));
+        }
+    }
+
+    fixture.Run();
+    // 진행 중 둘을 빼면 내림은 둘이 들고 셋째가 막힌다. 올림의 자리 둘 가운데 하나를 남겨 둔다.
+    CHECK(fixture.planner.StreamOuts().Size() == 2);
+    CHECK(fixture.planner.StreamIns().Size() == 1);
+    CHECK(fixture.planner.Stats().deferredTransfers == 2);
+}
+
+TEST(TextureStreaming_FailedStreamOutIsNotRepeated) {
+    Fixture fixture;
+    StreamingTextureDesc desc = SquareTexture(11, 3);
+    desc.mipBias = 2;
+    const auto texture = fixture.Add(desc, 11);
+    fixture.Run();
+    REQUIRE(fixture.planner.StreamOuts().Size() == 1);
+    CHECK(fixture.planner.StreamOuts()[0].targetMips == 9);
+    REQUIRE(fixture.planner.ReportFailure(texture, 9));
+    fixture.Run();
+    // 최대 mip 수는 그대로이고 같은 요청만 내지 않는다.
+    CHECK(fixture.Get(texture).maxMips == 9 && fixture.Get(texture).budgetedMips == 9);
+    CHECK(!HasLimit(fixture.Get(texture).limits, MipLimitReason::Failure));
+    CHECK(fixture.planner.StreamOuts().Size() == 0);
+    CHECK(fixture.planner.Stats().failedStreamOuts == 1);
+
+    // 더 작은 목표는 해 본다. 그것이 성공하면 실패를 잊는다.
+    desc.mipBias = 3;
+    REQUIRE(fixture.planner.UpdateTexture(texture, desc));
+    fixture.Run();
+    REQUIRE(fixture.planner.StreamOuts().Size() == 1);
+    CHECK(fixture.planner.StreamOuts()[0].targetMips == 8);
+    REQUIRE(fixture.planner.SetResidency(texture, 8, 8));
+    REQUIRE(fixture.planner.SetResidency(texture, 11, 11));
+    desc.mipBias = 2;
+    REQUIRE(fixture.planner.UpdateTexture(texture, desc));
+    const auto requestsAgain = [&fixture]() noexcept {
+        fixture.Run();
+        return fixture.planner.StreamOuts().Size() == 1;
+    };
+    CHECK(requestsAgain());
+
+    // 새 판, 명시한 지우기, 모두 지우기로도 풀린다.
+    REQUIRE(fixture.planner.ReportFailure(texture, 9));
+    CHECK(!requestsAgain());
+    REQUIRE(fixture.planner.ClearFailures(texture));
+    CHECK(requestsAgain());
+    REQUIRE(fixture.planner.ReportFailure(texture, 9));
+    fixture.planner.ClearAllFailures();
+    CHECK(requestsAgain());
+    REQUIRE(fixture.planner.ReportFailure(texture, 9));
+    desc.revision = 1;
+    REQUIRE(fixture.planner.UpdateTexture(texture, desc));
+    CHECK(requestsAgain());
+    CHECK(fixture.planner.StreamOuts()[0].revision == 1);
+}
+
+TEST(TextureStreaming_PendingTransfersUseTheRightLimit) {
+    const StreamingTextureDesc desc = SquareTexture(9, 1);
+    const uint64 full = desc.BytesFor(9);
+    // 내리는 중인 전송은 올림의 자리를 뺏지 않는다. 올리는 중인 전송은 둘 다에서 뺀다.
+    const auto counts = [&](uint32 pendingResident, uint32 pendingRequested, usize& ins,
+                            usize& outs) noexcept {
+        Fixture fixture;
+        ResidencySettings settings;
+        settings.temporaryBytes = full;
+        fixture.Configure(settings);
+        const auto pending = fixture.Add(desc, pendingResident);
+        fixture.Use(pending, UseAt(1.0, 256.0f));
+        REQUIRE(fixture.planner.SetResidency(pending, pendingResident, pendingRequested));
+        const auto rises = fixture.Add(desc, 1);
+        fixture.Use(rises, UseAt(1.0, 256.0f));
+        StreamingTextureDesc biased = desc;
+        biased.mipBias = 1;
+        (void)fixture.Add(biased, 9);
+        fixture.Run();
+        ins = fixture.planner.StreamIns().Size();
+        outs = fixture.planner.StreamOuts().Size();
+    };
+    usize ins = 0;
+    usize outs = 0;
+    counts(9, 9, ins, outs);
+    CHECK(ins == 1 && outs == 1);
+    counts(8, 9, ins, outs);
+    CHECK(ins == 0 && outs == 0);
+    counts(9, 8, ins, outs);
+    CHECK(ins == 1 && outs == 1);
+}
+
+TEST(TextureStreaming_CancelsTransfersThatNoLongerFit) {
+    const auto cancels = [](uint32 target, uint32 resident, uint32 requested) noexcept {
+        Fixture fixture;
+        // 예산이 상주 mip을 남기지 않도록 고정 크기 요구와 꼭 맞는 풀을 쓴다.
+        const StreamingTextureDesc desc = SquareTexture(11, 1);
+        fixture.Configure(PoolOf(desc.BytesFor(target)));
+        const auto texture = fixture.Add(desc, resident);
+        fixture.Use(texture, FixedUse(static_cast<float>(1u << (target - 1))));
+        CHECK(fixture.planner.SetResidency(texture, resident, requested));
+        fixture.Run();
+        CHECK(fixture.Get(texture).budgetedMips == target);
+        CHECK(fixture.planner.StreamIns().Size() == 0 && fixture.planner.StreamOuts().Size() == 0);
+        if (fixture.planner.Cancellations().Size() == 1) {
+            CHECK(fixture.planner.Cancellations()[0] == texture);
+            return true;
+        }
+
+        CHECK(fixture.planner.Cancellations().Size() == 0);
+        return false;
+    };
+    // 목표와 같거나 한 mip 더 올리는 것은 둔다. 두 mip이면 취소한다.
+    CHECK(!cancels(8, 5, 8));
+    CHECK(!cancels(8, 5, 9));
+    CHECK(cancels(8, 5, 10));
+    // 모자라게 올리는 것은 끝난 뒤 다시 올린다.
+    CHECK(!cancels(8, 5, 6));
+    // 필요한 상주 mip을 내리면 취소한다.
+    CHECK(cancels(8, 9, 7));
+    CHECK(cancels(8, 8, 7));
+    CHECK(!cancels(8, 10, 8));
+    CHECK(!cancels(8, 10, 9));
+}
+
+} // namespace texture_streaming_budget_tests_file
