@@ -3,6 +3,7 @@
 #include "RigElementAccess.h"
 #include "RigElementBuild.h"
 #include "RigNodeTable.h"
+#include "RigPropertyFields.h"
 
 #include <ControlRig/RigAddControlProperties.generated.h>
 #include <ControlRig/RigSettingsReader.h>
@@ -92,58 +93,17 @@ struct AddControlSettings {
     bool hasMaximum = false;
 };
 
-template <typename E>
-Result<void> ReadEnum(nodegraph::NodePropertyReader& properties, StringView field, E last,
-                      E& out) noexcept {
-    auto value = properties.ReadInteger(field, static_cast<int64>(out));
-    if (!value) {
-        return Result<void>::Failure(value.Error());
-    }
-
-    if (value.Value() < 0 || value.Value() > static_cast<int64>(last)) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    out = static_cast<E>(value.Value());
-    return Result<void>::Success();
-}
-
-Result<void> ReadBool(nodegraph::NodePropertyReader& properties, StringView field,
-                      bool& out) noexcept {
-    auto value = properties.ReadBool(field, out);
-    if (!value) {
-        return Result<void>::Failure(value.Error());
-    }
-
-    out = value.Value();
-    return Result<void>::Success();
-}
-
 Result<void> ReadProperties(nodegraph::NodePropertyReader& properties,
                             AddControlSettings& out) noexcept {
-    if (auto read = ReadEnum(properties, "type", RigControlType::Transform, out.type); !read) {
-        return read;
-    }
-
-    if (auto read = ReadEnum(properties, "role", RigControlRole::Display, out.role); !read) {
-        return read;
-    }
-
-    if (auto read = ReadEnum(properties, "primaryAxis", RigControlAxis::Z, out.primaryAxis);
-        !read) {
-        return read;
-    }
-
-    if (auto read = ReadEnum(properties, "rotationOrder", RigRotationOrder::ZYX, out.rotationOrder);
-        !read) {
-        return read;
-    }
-
-    if (auto read = ReadBool(properties, "hasMinimum", out.hasMinimum); !read) {
-        return read;
-    }
-
-    if (auto read = ReadBool(properties, "hasMaximum", out.hasMaximum); !read) {
+    auto read = RigPropertyFields(properties)
+                    .Enum("type", RigControlType::Transform, out.type)
+                    .Enum("role", RigControlRole::Display, out.role)
+                    .Enum("primaryAxis", RigControlAxis::Z, out.primaryAxis)
+                    .Enum("rotationOrder", RigRotationOrder::ZYX, out.rotationOrder)
+                    .Bool("hasMinimum", out.hasMinimum)
+                    .Bool("hasMaximum", out.hasMaximum)
+                    .Finish();
+    if (!read) {
         return read;
     }
 

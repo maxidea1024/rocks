@@ -97,6 +97,43 @@ inline void ExecuteCacheCount(RigExecutionContext& context, const void*, Span<co
     outputs[1].Get<bool>() = context.IsFirstRun();
 }
 
+struct HistoryState {
+    int32 count = 0;
+};
+
+inline constexpr RigNodePin HistoryPins[] = {
+    RigExecuteInputPin(),
+    RigInputPin("Count", RigValueType::Int),
+    RigInputPin("Owner", RigValueType::Int),
+    RigOutputPin("Last", RigValueType::Float),
+    RigOutputPin("Runs", RigValueType::Float),
+    RigExecuteOutputPin(),
+};
+
+// Count개를 기억하고 실행할 때마다 하나씩 올린다. Last는 마지막 원소이고, 기억이 없으면 -1이다.
+// Runs는 State가 센 것이다.
+inline void ExecuteHistory(RigExecutionContext& context, const void*,
+                           Span<const RigValueView> inputs,
+                           Span<const RigValueSlot> outputs) noexcept {
+    const usize count = static_cast<usize>(inputs[0].Get<int32>());
+    bool isNew = false;
+    const Span<double> values =
+        context.History<double>(count, static_cast<uint64>(inputs[1].Get<int32>()), isNew);
+    HistoryState* const state = context.Cache<HistoryState>();
+    CHECK(values.Size() == count || (values.IsEmpty() && isNew));
+    CHECK(isNew || !context.IsFirstRun());
+    CHECK(!isNew || state == nullptr || state->count == 0);
+    bool isSame = true;
+    for (double& value : values) {
+        isSame = isSame && value == (isNew ? 0.0 : values[0] - (&value == values.Data() ? 0 : 1));
+        ++value;
+    }
+
+    CHECK(isSame);
+    outputs[0].Get<double>() = values.IsEmpty() ? -1.0 : values[values.Size() - 1];
+    outputs[1].Get<double>() = state != nullptr ? ++state->count : 0;
+}
+
 inline constexpr RigNodePin PlacePins[] = {
     RigExecuteInputPin(),
     RigInputPin("Item", RigValueType::Element),
@@ -339,6 +376,18 @@ inline void RegisterTestNodes(RigNodeRegistry& nodes) noexcept {
     cache.stateUse = RigStateUse::Cache;
     cache.execute = &ExecuteCacheCount;
     add(cache);
+    RigNodeType history = ExecutionNode("Test.History", HistoryPins, &ExecuteHistory);
+    history.stateSize = sizeof(HistoryState);
+    history.stateAlign = alignof(HistoryState);
+    add(history);
+    RigNodeType keptHistory = history;
+    keptHistory.key = "Test.KeptHistory";
+    keptHistory.stateUse = RigStateUse::Kept;
+    add(keptHistory);
+    RigNodeType cacheHistory = history;
+    cacheHistory.key = "Test.CacheHistory";
+    cacheHistory.stateUse = RigStateUse::Cache;
+    add(cacheHistory);
     RigNodeType pass = PureNode("Test.Pass", PassPins, &EvaluatePass);
     pass.anyTypes = PassTypes;
     add(pass);

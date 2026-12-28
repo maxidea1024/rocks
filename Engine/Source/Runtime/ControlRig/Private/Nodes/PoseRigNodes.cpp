@@ -259,7 +259,8 @@ void ExecuteSet(RigExecutionContext& context, const void*, Inputs inputs, Output
     Span<bool> isWanted;
     if ((count == 0 && items.IsEmpty()) || !context.Spend(count + items.Size() + markCount) ||
         !SpendItems(context, Type::PoseItem, count) ||
-        !SplitScratch(context, count, markCount, memory, isWanted)) {
+        !SplitScratch(context, RigScratchPart{memory, count},
+                      RigScratchPart{isWanted, markCount})) {
         return;
     }
 

@@ -79,6 +79,23 @@ struct RigNodeSettings {
               });
     }
 
+    // Properties의 필드를 fill이 적는다.
+    //
+    // 사용 예:
+    //   RigNodeSettings::With<RigConstraintProperties>([](auto& writer) noexcept {
+    //       CHECK(writer.WriteBool("followsX", false));
+    //   });
+    template <typename Properties, typename Fill>
+    static RigNodeSettings With(Fill fill) noexcept {
+        RigNodeSettings settings;
+        settings.Write(GeneratedType<Properties>::Schema(),
+                       [&fill](nodegraph::NodePropertyWriter& writer) noexcept {
+                           fill(writer);
+                           return Result<void>::Success();
+                       });
+        return settings;
+    }
+
     // Set Parent Weights의 Per Component다.
     static RigNodeSettings PerComponent() noexcept {
         RigNodeSettings settings;

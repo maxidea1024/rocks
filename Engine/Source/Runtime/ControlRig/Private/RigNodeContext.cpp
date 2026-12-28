@@ -5,6 +5,7 @@
 #include <Core/Assert.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
+#include <Platform/Memory.h>
 
 namespace rocks {
 
@@ -98,6 +99,30 @@ void* RigNodeContext::ScratchBytes(usize count, usize size) noexcept {
     }
 
     return memory;
+}
+
+void* RigNodeContext::HistoryBytes(usize count, usize size, uint64 owner, bool& isNew) noexcept {
+    ROCKS_ASSERT(stateSize_ != 0);
+    isNew = true;
+    const uint32 state = runner_->program_->nodes_[node_].state;
+    const auto memory = count <= RigProgramRunner::MaxNodeHistoryBytes / size
+                            ? runner_->HistoryMemory(state, iteration_, count * size, owner, isNew)
+                            : Result<void*>::Failure(ErrorCode::CapacityExceeded);
+    // 처음 도는 노드의 상태는 이미 0이다. 메모리를 얻지 못했으면 다음에 처음부터 시작한다.
+    if (isNew && state_ != nullptr) {
+        platform::MemoryZero(state_, stateSize_);
+    }
+
+    if (memory) {
+        return memory.Value();
+    }
+
+    if (runner_->states_[state].use != RigStateUse::Cache) {
+        Fail(memory.Error() == ErrorCode::CapacityExceeded ? RigNodeError::LimitExceeded
+                                                           : RigNodeError::OutOfMemory);
+    }
+
+    return nullptr;
 }
 
 Result<NameLease> RigNodeContext::NameText(Name name) noexcept {

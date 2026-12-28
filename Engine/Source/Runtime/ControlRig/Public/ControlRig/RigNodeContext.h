@@ -195,6 +195,31 @@ public:
         return static_cast<T*>(state_);
     }
 
+    // 요소나 표본의 수만큼 이어지는 배열이다. State<T>에 딸린다: 반복의 차례마다 따로 있고, 상태가
+    // 처음부터 시작하면 이것도 0이다. stateSize가 있는 노드만 부른다.
+    //
+    // owner는 누구의 기억인지다. 요소 키들의 해시를 준다. count나 owner가 앞과 다르면 State<T>와 이
+    // 배열을 모두 0으로 채우고 isNew가 참이다. 수만 같은 다른 사슬이 앞 사슬의 속도를 이어받지 않게
+    // 하려는 것이다. 한 노드가 한 번 도는 동안 한 번만, State<T>를 고치기 전에 부른다.
+    //
+    // 메모리가 모자라면 OutOfMemory를, 노드의 한도(RigProgramRunner::MaxNodeHistoryBytes)나
+    // 인스턴스의 한도를 넘으면 LimitExceeded를 알리고 비어 있다. stateUse가 Cache면 알리지 않는다.
+    // count가 0이어도 비어 있고, 이때는 늘 isNew가 참이다.
+    //
+    // 사용 예(본마다 앞 프레임의 속도를 기억하는 노드):
+    //   bool isNew = false;
+    //   const Span<Vec3d> velocities = context.History<Vec3d>(bones.Size(), owner, isNew);
+    //   if (velocities.Size() != bones.Size()) { return; }
+    //   if (isNew) { context.State<SpringState>().remaining = 0.0; }
+    template <typename T>
+    Span<T> History(usize count, uint64 owner, bool& isNew) noexcept {
+        static_assert(IsTriviallyCopyableV<T> && IsTriviallyDestructibleV<T> &&
+                          alignof(T) <= MaxRigValueAlignment,
+                      "Rig node history is moved as bytes and never destroyed");
+        void* const memory = HistoryBytes(count, sizeof(T), owner, isNew);
+        return Span<T>(static_cast<T*>(memory), memory != nullptr ? count : 0);
+    }
+
     // 상태를 방금 0으로 채웠는지다. 처음 실행했거나, Continuous인 상태를 갖고 바로 앞 실행에서 이
     // 노드를 건너뛰었다.
     bool IsFirstRun() const noexcept {
@@ -212,6 +237,8 @@ private:
 
     // 넘치거나 할당하지 못하면 오류를 알리고 nullptr이다. count가 0이면 nullptr이다.
     void* ScratchBytes(usize count, usize size) noexcept;
+    // 얻지 못하면 nullptr이다.
+    void* HistoryBytes(usize count, usize size, uint64 owner, bool& isNew) noexcept;
 
     RigProgramRunner* runner_ = nullptr;
     RigDebugOutput* debug_ = nullptr;

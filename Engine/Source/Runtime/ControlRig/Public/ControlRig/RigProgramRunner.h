@@ -44,6 +44,11 @@ public:
     // 실패한다.
     static constexpr uint32 MaxStatesPerNode = 65536;
 
+    // RigNodeContext::History가 갖는 메모리의 상한이다. 노드 하나의 모든 차례를 더한 것과, 실행기
+    // 하나의 모든 노드를 더한 것이다. 다른 실행기로 옮길 때(CopyFrom) 옮기는 양이기도 하다.
+    static constexpr usize MaxNodeHistoryBytes = 16 * 1024 * 1024;
+    static constexpr usize MaxHistoryBytes = 64 * 1024 * 1024;
+
     // 만들기가 아닌 이벤트에서 노드가 새로 만들 수 있는 이름의 수다(10.7절). 만들기를 실행하면 다시
     // 센다. 넘으면 이름을 만드는 노드가 LimitExceeded로 실패한다.
     static constexpr uint32 MaxNewNames = 1024;
@@ -125,14 +130,31 @@ private:
         uint32 slices = RigProgram::NoIndex;
     };
 
+    // 차례 하나의 기억이다(RigNodeContext::History).
+    struct StateHistory {
+        explicit StateHistory(Allocator& allocator) noexcept : memory(allocator) {
+        }
+
+        // 가장 길었을 때의 크기다. 짧아져도 줄이지 않는다.
+        Array<Block> memory;
+        uint64 owner = 0;
+        // 쓰는 바이트의 수다. 0이면 이어지는 것이 없다.
+        usize bytes = 0;
+    };
+
     // 노드 하나의 상태들이다. 차례 번호로 고른다.
     struct NodeState {
-        explicit NodeState(Allocator& allocator) noexcept : memory(allocator), lastRuns(allocator) {
+        explicit NodeState(Allocator& allocator) noexcept
+            : memory(allocator), lastRuns(allocator), histories(allocator) {
         }
 
         Array<Block> memory;
         // 차례마다 마지막으로 실행한 회차다. 0이면 실행한 적이 없다.
         Array<uint64> lastRuns;
+        // 기억을 쓴 차례까지만 있다.
+        Array<StateHistory> histories;
+        // histories의 메모리를 더한 것이다.
+        usize historyBlocks = 0;
         uint32 blockCount = 0;
         RigStateUse use = RigStateUse::Continuous;
     };
@@ -177,6 +199,12 @@ private:
     // 거짓이면 상태를 얻지 못해 노드를 부르지 않는다. 오류를 알렸다.
     bool SelectState(uint32 index, uint32 slice, uint64 eventRun,
                      RigExecutionContext& context) noexcept;
+    // state의 차례 slice가 갖는 기억이다. 앞과 이어지지 않으면 0으로 채우고 isNew가 참이다. 오류:
+    // OutOfMemory, CapacityExceeded. 그때 isNew는 참이고 다음에 처음부터 시작한다.
+    Result<void*> HistoryMemory(uint32 state, uint32 slice, usize bytes, uint64 owner,
+                                bool& isNew) noexcept;
+    Result<void> GrowHistory(NodeState& state, StateHistory& history, usize blockCount) noexcept;
+    Result<void> CopyHistories(NodeState& state, const NodeState& source) noexcept;
     // 거짓이면 명령의 한도를 넘었다.
     bool RunCopy(const Copy& copy, Run& run) noexcept;
     uint32 FindJump(const RigInstruction& instruction, uint32 next) const noexcept;
@@ -200,6 +228,8 @@ private:
     Array<Loop> loops_;
     Array<SliceMap> slices_;
     Array<NodeState> states_;
+    // 모든 노드의 historyBlocks를 더한 것이다.
+    usize historyBlocks_ = 0;
     // 이벤트마다 실행한 회차다.
     Array<uint64> eventRuns_;
     Array<RigNodeFailure> failures_;

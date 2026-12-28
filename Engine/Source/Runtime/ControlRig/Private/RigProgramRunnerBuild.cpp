@@ -31,6 +31,7 @@ void RigProgramRunner::Clear() noexcept {
     loops_.Clear();
     slices_.Clear();
     states_.Clear();
+    historyBlocks_ = 0;
     eventRuns_.Clear();
     failures_.Clear();
     recordedErrors_.Clear();
@@ -308,6 +309,10 @@ Result<void> RigProgramRunner::CopyFrom(const RigProgramRunner& source) noexcept
     }
 
     for (usize index = 0; index < states_.Size(); ++index) {
+        if (auto copied = CopyHistories(states_[index], source.states_[index]); !copied) {
+            return copied;
+        }
+
         if (auto copied = copy(states_[index].memory, source.states_[index].memory); !copied) {
             return copied;
         }

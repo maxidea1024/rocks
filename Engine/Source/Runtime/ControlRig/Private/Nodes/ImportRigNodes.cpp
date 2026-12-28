@@ -82,7 +82,7 @@ void ExecuteImport(RigExecutionContext& context, const void*, Inputs inputs,
     Span<uint32> elements;
     Span<uint32> added;
     if (count == 0 || !context.Spend(count) ||
-        !SplitScratch(context, boneCount, count, elements, added)) {
+        !SplitScratch(context, RigScratchPart{elements, boneCount}, RigScratchPart{added, count})) {
         return;
     }
 

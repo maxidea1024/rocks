@@ -60,6 +60,10 @@ Span<const RigNodeType> AddControlNodes() noexcept;
 Span<const RigNodeType> TimeNodes() noexcept;
 // 난수와 소음이다.
 Span<const RigNodeType> RandomNodes() noexcept;
+// 다른 요소를 가중으로 따르기다.
+Span<const RigNodeType> ConstraintNodes() noexcept;
+// 축을 목표로 돌리기다.
+Span<const RigNodeType> AimNodes() noexcept;
 // 화면에 그리고 적기다.
 Span<const RigNodeType> DebugNodes() noexcept;
 

@@ -257,6 +257,9 @@ bool RigProgramRunner::SelectState(uint32 index, uint32 slice, uint64 eventRun,
         state.use == RigStateUse::Continuous ? lastRun + 1 != eventRun : lastRun == 0;
     if (context.isFirstRun_) {
         platform::MemoryZero(memory, static_cast<usize>(state.blockCount) * sizeof(Block));
+        if (slice < state.histories.Size()) {
+            state.histories[slice].bytes = 0;
+        }
     }
 
     lastRun = eventRun;
