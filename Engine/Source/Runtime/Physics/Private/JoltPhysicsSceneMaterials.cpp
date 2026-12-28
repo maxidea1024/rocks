@@ -166,7 +166,7 @@ Result<Vec2> JoltPhysicsScene::FindHitUv(const HitResult& hit, uint32 uvChannel)
         return Result<Vec2>::Failure(ErrorCode::NotFound);
     }
 
-    // 시작 겹침이다.
+    // 질의한 때에 UV가 없었거나 넓이가 없는 삼각형이다.
     if (hit.triangleWeights == Vec3::Zero()) {
         return Result<Vec2>::Failure(ErrorCode::InvalidArgument);
     }

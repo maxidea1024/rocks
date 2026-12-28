@@ -466,7 +466,7 @@ TEST(PhysicsMaterialMask_ReplacesTheTable) {
     CHECK(material() == MaterialOf(SurfaceNumber));
 }
 
-// sweep은 닿은 점의 색이다. 겹친 채 시작하면 삼각형의 재질이다.
+// sweep은 닿은 점의 색이다. 겹친 채 시작해도 같다.
 TEST(PhysicsMaterialMask_Sweep) {
     MaskScene scene;
     REQUIRE(scene.scene);
@@ -491,9 +491,11 @@ TEST(PhysicsMaterialMask_Sweep) {
         CHECK(!hit.startPenetrating && hit.physicalMaterial == MaterialOf(sample.material));
     }
 
-    HitResult inside;
-    REQUIRE(sweep(Vec3d(-50.0, -60.0, 0.5 * Radius), inside));
-    CHECK(inside.startPenetrating && inside.physicalMaterial == MaterialOf(SurfaceNumber));
+    for (const Sample& sample : Samples) {
+        HitResult inside;
+        REQUIRE(sweep(Vec3d(sample.x, sample.y, 0.5 * Radius), inside));
+        CHECK(inside.startPenetrating && inside.physicalMaterial == MaterialOf(sample.material));
+    }
 }
 
 // 접촉의 마찰은 마스크와 상관없다. 마찰이 없는 색 위에서도 마스크가 없을 때와 똑같이 느려진다.
@@ -644,7 +646,7 @@ TEST(PhysicsHitUv_SweepAndErrors) {
     HitResult inside;
     REQUIRE(sweep(0.5 * Radius, inside));
     CHECK(inside.startPenetrating);
-    CHECK(scene.scene->FindHitUv(inside, 1).Error() == ErrorCode::InvalidArgument);
+    CheckHitUv(*scene.scene, inside, -50.0, -60.0);
 
     const auto line = [&](double x, const QueryParams& params) noexcept {
         HitResult hit;

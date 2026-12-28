@@ -565,11 +565,9 @@ void JoltPhysicsScene::FillHitDetails(const QueryHitRecord& record, const QueryP
     const BodySlot& slot = slots_[record.slot];
     if (params.returnPhysicalMaterial) {
         const BodyPart& part = PartOf(slot, record.part);
-        // 시작부터 겹친 hit에는 맞은 점이 없어 마스크를 찾지 않는다(14.8절 3).
+        // 시작부터 겹친 sweep도 닿은 점의 색이다(14.8절 3).
         const BodyMaterial* masked =
-            hit.startPenetrating
-                ? nullptr
-                : MaskMaterialAt(slot, part, lock.GetBody(), record.subShape, hit.impactPoint);
+            MaskMaterialAt(slot, part, lock.GetBody(), record.subShape, hit.impactPoint);
         const BodyMaterial& material =
             masked != nullptr ? *masked : PartMaterialAt(part, shape, record.subShape);
         hit.physicalMaterial = material.source;
@@ -580,8 +578,7 @@ void JoltPhysicsScene::FillHitDetails(const QueryHitRecord& record, const QueryP
         hit.faceIndex = FaceIndexAt(shape, record.subShape);
         uint32 triangle = 0;
         Vec3d weights;
-        if (!hit.startPenetrating &&
-            HitTriangleUvs(slot, shape, record.subShape, triangle) != nullptr &&
+        if (HitTriangleUvs(slot, shape, record.subShape, triangle) != nullptr &&
             HitTriangleWeights(lock.GetBody(), record.subShape, hit.impactPoint, weights)) {
             hit.triangleWeights = Vec3(weights);
         }

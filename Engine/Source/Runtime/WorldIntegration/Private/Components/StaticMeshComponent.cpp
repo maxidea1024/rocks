@@ -3,6 +3,7 @@
 #include <AssetRuntime/Package.h>
 #include <Collision/BodySettings.generated.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Hash/TypeHash.h>
 #include <Core/Math/MathUtility.h>
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
@@ -1041,14 +1042,48 @@ Result<void> StaticMeshComponent::BuildTriangleMaterials(Array<BodyMaterial>& ou
     return Result<void>::Success();
 }
 
+uint64 StaticMeshComponent::UnusableMaskKey() const noexcept {
+    const TriangleUvData* uvs = loadedMesh_.triangleUvs.Get();
+    uint64 key = 0;
+    for (usize slot = 0; slot < loadedMesh_.slotMaterials.Size(); ++slot) {
+        const SharedPtr<const TriangleMaterialMask> mask = OverrideSlotMaterialMask(slot);
+        if (!mask || HasMaskUvs(*mask, uvs)) {
+            continue;
+        }
+
+        const SoftObjectRef<MaterialBase>* material = OverrideMaterial(static_cast<int32>(slot));
+        key = HashCombine(key, MixHash(static_cast<uint64>(slot) + 1));
+        key = HashCombine(key, Hash<Guid>{}(staticMesh_.asset.value));
+        key = HashCombine(key, material != nullptr ? Hash<Guid>{}(material->asset.value) : 0);
+        key = HashCombine(key, MixHash(mask->mask ? mask->mask->uvChannel : 0u));
+        key = HashCombine(key, MixHash(uvs != nullptr ? uvs->channelCount : 0u));
+    }
+
+    return key;
+}
+
 Result<void> StaticMeshComponent::BuildTriangleMasks(
     Array<SharedPtr<const TriangleMaterialMask>>& out) const noexcept {
-    if (!loadedMeshInfo_ || HasOverrideBodyMaterial() ||
-        (!loadedMesh_.triangles && !loadedMesh_.cookedTriangles)) {
+    if (!loadedMeshInfo_ || HasOverrideBodyMaterial()) {
+        return Result<void>::Success();
+    }
+
+    const Result<StaticMeshCollisionShapes> shapes = CollisionShapes();
+    if (!shapes) {
+        return Result<void>::Failure(shapes.Error());
+    }
+
+    if (!shapes.Value().HasTriangles()) {
         return Result<void>::Success();
     }
 
     const TriangleUvData* uvs = loadedMesh_.triangleUvs.Get();
+    const uint64 unusable = UnusableMaskKey();
+    const bool reports = unusable != 0 && unusable != reportedMaskKey_;
+    if (reports) {
+        reportedMaskKey_ = unusable;
+    }
+
     const usize first = out.Size();
     for (usize slot = 0; slot < loadedMesh_.slotMaterials.Size(); ++slot) {
         // override 머티리얼이 있으면 마스크가 없어도 메시 슬롯의 마스크를 쓰지 않는다.
@@ -1062,8 +1097,7 @@ Result<void> StaticMeshComponent::BuildTriangleMasks(
         }
 
         if (!HasMaskUvs(*mask, uvs)) {
-            if (!hasReportedMaskUvs_) {
-                hasReportedMaskUvs_ = true;
+            if (reports) {
                 WarnMissingMaskUvs(LogStaticMeshLoad, staticMesh_.asset, slot, *mask, uvs);
             }
 

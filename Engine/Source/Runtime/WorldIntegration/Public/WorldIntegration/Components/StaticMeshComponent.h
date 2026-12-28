@@ -656,8 +656,12 @@ private:
     // 로드 사본(저장하지 않는다 — 30.3절).
     ROCKS_NATIVE() bool loadedMeshInfo_ = false;
     ROCKS_NATIVE() StaticMeshLoadInfo loadedMesh_;
-    // override 머티리얼의 마스크를 메시 UV로 쓸 수 없음을 알렸는지다(컴포넌트마다 한 번).
-    ROCKS_NATIVE() mutable bool hasReportedMaskUvs_ = false;
+    // 메시 UV로 쓸 수 없는 override 마스크들의 키다(슬롯·메시·머티리얼·UV 채널). 없으면 0이다.
+    uint64 UnusableMaskKey() const noexcept;
+
+    // 메시 UV로 쓸 수 없다고 알린 override 마스크들의 키다(UnusableMaskKey — 같은 것을 다시 알리지
+    // 않는다). 0이면 알린 적이 없다.
+    ROCKS_NATIVE() mutable uint64 reportedMaskKey_ = 0;
     // 렌더 장면이 화면 크기로 고른 LOD다(30.9.3절).
     ROCKS_NATIVE() int32 desiredLodFromRender_ = 0;
 };

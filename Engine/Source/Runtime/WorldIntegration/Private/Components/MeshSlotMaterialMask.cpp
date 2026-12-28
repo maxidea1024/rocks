@@ -99,13 +99,11 @@ MaskDataResult AcquireMaskData(const MeshSlotMaskContext& context, ObjectHandle 
 
     shared.Value()->cells = mask.cells;
     shared.Value()->data = Move(data.Value());
-    // 바뀌기 전의 값을 아직 쥔 곳이 있으면 자리가 차 있다. 그때는 나누지 않는다.
-    if (!found) {
-        if (auto added = context.loader.AddObjectShared(object, shared.Value()); !added) {
-            Log::Warning(context.category,
-                         "Physical material mask of asset {Asset} is not shared: {Error}",
-                         context.asset, ErrorCodeName(added.Error()));
-        }
+    // 바뀌기 전의 값을 아직 쥔 곳이 있어도 다음에 읽는 쪽은 새 값을 나눈다.
+    if (auto added = context.loader.ReplaceObjectShared(object, shared.Value()); !added) {
+        Log::Warning(context.category,
+                     "Physical material mask of asset {Asset} is not shared: {Error}",
+                     context.asset, ErrorCodeName(added.Error()));
     }
 
     return MaskDataResult::Success(

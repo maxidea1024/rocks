@@ -907,7 +907,7 @@ struct LoadRig {
         }
 
         if (id == MeshTriOnly || id == MeshTriBare || id == MeshCookedTri ||
-            id == MeshCookedTriStale || IsMaskMesh(id)) {
+            id == MeshCookedTriStale || IsMaskMesh(id) || HasMaskedSlot(id)) {
             return true;
         }
 
@@ -3546,7 +3546,7 @@ TEST(MeshMask_InstancedBodies) {
 }
 
 // 메시에 마스크의 UV가 없으면 삼각형의 재질이고 Warning을 남긴다. 메시 슬롯은 메시를 로드할 때 한
-// 번, override 머티리얼은 컴포넌트마다 한 번이다.
+// 번, override 머티리얼은 메시와 마스크의 짝이 바뀔 때마다 한 번이다.
 TEST(MeshMask_WarnsWithoutUvs) {
     MeshLoadLogs logs;
     LogInstallScope installed(logs.logs);
@@ -3580,6 +3580,9 @@ TEST(MeshMask_WarnsWithoutUvs) {
     REQUIRE(rig.SetSurface(mesh, 0, 0) && rig.SetSurface(mesh, 0, MaterialMaskedFar));
     REQUIRE(rig.Settle());
     CHECK(logs.Warnings() == warnings + 1);
+    // 다른 메시에서는 다시 알린다. 이 메시는 로드할 때 자기 슬롯의 마스크도 한 번 알린다.
+    REQUIRE(rig.SetMesh(mesh, MeshMaskedNoUv) && rig.Settle());
+    CHECK(logs.Warnings() == warnings + 3);
 }
 
 // PhysicsModule 7.1.32절 PH7b1b override 머티리얼: 등록 때 요청이 대기면 시작을 미루고 body를

@@ -53,7 +53,7 @@ ROCKS_WORLD_API Result<bool> LineTraceAll(const World& world, const Vec3d& start
 // 바뀐 뒤에는 삼각형 번호가 맞지 않는다.
 //
 // 오류: 맞은 삼각형이 없는 hit(InvalidArgument — returnFaceIndex를 켜지 않았거나, 삼각형 메시가
-// 아니거나, 시작 겹침이다), body가 없어짐(StaleHandle), 메시에 그 채널의 UV가 없음(NotFound).
+// 아니다), body가 없어짐(StaleHandle), 메시에 그 채널의 UV가 없음(NotFound).
 //
 // 사용 예:
 //   QueryParams params;
