@@ -355,6 +355,12 @@ private:
     float weight_ = 0.0f;
 };
 
+// 노드 타입은 constexpr이라 다른 DLL의 함수 주소를 담을 수 없다. 그래서 이 모듈의 함수로 부른다.
+Result<void> CollectIkRigReferences(nodegraph::NodePropertyReader& properties,
+                                    AnimationReferenceSink& references) noexcept {
+    return animation_nodes::CollectWeightReference(properties, references);
+}
+
 constexpr AnimationNodeType MakeType() noexcept {
     using namespace animation_nodes;
     AnimationNodeType type = WithReferences(
@@ -364,7 +370,7 @@ constexpr AnimationNodeType MakeType() noexcept {
                                AnimationPoseRule::Pose, "Moves bones to the goals of an IK rig."),
                 &GeneratedType<AnimationIkRigProperties>::Schema),
             &DescribeIkRigPins),
-        &CollectWeightReference);
+        &CollectIkRigReferences);
     type.assetFields = AssetFields;
     type.usesInputs = true;
     type.needsEveryBone = true;

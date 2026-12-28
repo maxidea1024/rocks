@@ -48,8 +48,8 @@ float LoadComponent(const uint8* data, uint32 componentBytes) noexcept;
 
 // Blosc 1.x frame 하나를 output에 푼다. output 크기는 원본 크기와 같아야 한다. scratch는 shuffle을
 // 되돌리는 작업 메모리다. LZ4가 아닌 codec·bit shuffle은 Unsupported다.
-Result<void> DecodeBlosc(Span<const uint8> frame, Span<uint8> output, Decompressor& lz4,
-                         Array<uint8>& scratch) noexcept;
+ROCKS_VDBCODEC_API Result<void> DecodeBlosc(Span<const uint8> frame, Span<uint8> output,
+                                            Decompressor& lz4, Array<uint8>& scratch) noexcept;
 
 // 트리를 훑는 방법이다.
 enum class TreePass : uint8 {
