@@ -24,6 +24,7 @@
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Camera/CameraComponent.h>
+#include <World/Camera/NearClipPlane.h>
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
 
@@ -297,8 +298,7 @@ bool ReadsView(CameraHarness& harness, const CameraView& view, const Vec3& tile,
     return state.cameraLocation == Simulation(view.location, tile) &&
            state.cameraRotation == view.rotation &&
            state.cameraFov == static_cast<float>(view.fov) && state.viewportSize == viewport &&
-           state.nearClipPlane ==
-               static_cast<float>(CameraViewInfo::GlobalPerspectiveNearClipPlane) &&
+           state.nearClipPlane == static_cast<float>(GlobalPerspectiveNearClipPlane()) &&
            state.splitScreen == PlumeSplitScreenType::None;
 }
 

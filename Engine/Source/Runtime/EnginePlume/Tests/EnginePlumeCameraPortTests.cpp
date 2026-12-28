@@ -27,6 +27,7 @@
 #include <Platform/PlatformMath.h>
 #include <TestSupport/Test.h>
 #include <World/Camera/CameraComponent.h>
+#include <World/Camera/NearClipPlane.h>
 
 #include "EnginePlumeCameraHarness.h"
 #include "EnginePlumeEffectFixture.h"
@@ -682,8 +683,7 @@ TEST(EnginePlumeCameraPort_NoCameraAndEditorView) {
     CHECK(state.cameraRotation == view.rotation);
     CHECK(harness.FieldOfView() == static_cast<float>(EditorFov));
     CHECK(state.viewportSize == TestViewport);
-    CHECK(state.nearClipPlane ==
-          static_cast<float>(CameraViewInfo::GlobalPerspectiveNearClipPlane));
+    CHECK(state.nearClipPlane == static_cast<float>(GlobalPerspectiveNearClipPlane()));
     CHECK(logs.Count(NoCameraWarning) == 0);
 
     PlumeEditorView broken = view;
@@ -696,7 +696,7 @@ TEST(EnginePlumeCameraPort_NoCameraAndEditorView) {
     CHECK(fixture.plume->EditorView() == nullptr);
 #else
     state.viewportSize = TestViewport;
-    state.nearClipPlane = static_cast<float>(CameraViewInfo::GlobalPerspectiveNearClipPlane);
+    state.nearClipPlane = static_cast<float>(GlobalPerspectiveNearClipPlane());
 #endif
     state.splitScreen = PlumeSplitScreenType::TwoPlayerVertical;
     CHECK(!harness.Tick());
@@ -705,8 +705,7 @@ TEST(EnginePlumeCameraPort_NoCameraAndEditorView) {
     CHECK(state.cameraRotation == Rotator<double>());
     CHECK(harness.FieldOfView() == 0.0f);
     CHECK(state.viewportSize == TestViewport);
-    CHECK(state.nearClipPlane ==
-          static_cast<float>(CameraViewInfo::GlobalPerspectiveNearClipPlane));
+    CHECK(state.nearClipPlane == static_cast<float>(GlobalPerspectiveNearClipPlane()));
     CHECK(state.splitScreen == PlumeSplitScreenType::TwoPlayerVertical);
     CHECK(logs.Count(NoCameraWarning) == 1);
     CHECK(logs.Count(NoWorldWarning) == 0);

@@ -134,9 +134,6 @@ struct ScreenView {
     bool mirrored = false;
 };
 
-// near 평면 거리다(cm, UE BaseEngine.ini NearClipPlane 10 — 무한 원평면 reversed-Z).
-inline constexpr double ScreenNearPlane = 10.0;
-
 // 카메라 결과와 화면 크기로 view를 만든다. 실패: 크기 0·FOV 범위 밖 InvalidArgument.
 Result<ScreenView> MakeScreenView(const CameraView& camera, uint32 width, uint32 height) noexcept;
 

@@ -41,7 +41,8 @@ struct CameraViewInfo {
     // off-center 투영 오프셋이다(UE OffCenterProjectionOffset — 시네마틱 카메라 센서
     // 오프셋, 37.11.5절).
     Vec2d offCenterProjectionOffset;
-    // 원근 near clip(cm)이다. 0 이하면 전역 값이다(UE PerspectiveNearClipPlane −1).
+    // 원근 near clip(cm)이다. 0 이하면 전역 값이다(UE PerspectiveNearClipPlane −1). 실제로 쓸
+    // 거리는 ResolvePerspectiveNearClipPlane(World/Camera/NearClipPlane.h)이 구한다.
     double perspectiveNearClipPlane = DefaultPerspectiveNearClipPlane;
     // 카메라 후처리다(UE FMinimalViewInfo PostProcessSettings·PostProcessBlendWeight — Renderer
     // 51.9.4절). 표지가 켜진 필드만 볼륨 위에 섞인다. 시네마틱 카메라는 렌즈(DOF) 값을 여기에
@@ -52,10 +53,6 @@ struct CameraViewInfo {
     ObjectHandle postProcessSource;
 
     static constexpr double DefaultPerspectiveNearClipPlane = -1.0;
-    // 전역 원근 near clip(cm)이다(UE GNearClippingPlane 기본 10 — r.SetNearClipPlane). near clip이
-    // 0 이하인 카메라가 뜻하는 값이다. 전역 near clip 설정은 아직 없다(설정이 생기면 그 값이 이
-    // 상수를 대신한다 — Docs/Design/Plume/09-DataPorts/09.18-Pu8g1CameraPort.ko.md 9.18.8절).
-    static constexpr double GlobalPerspectiveNearClipPlane = 10.0;
 };
 
 // 카메라 시점 Component다(UE UCameraComponent, 23.4절). Actor에 붙이면 그 Actor가 view target일 때

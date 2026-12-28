@@ -15,6 +15,7 @@
 #include <UiWorld/GameViewportUiSubsystem.h>
 #include <UiWorld/ShowDebugTexts.h>
 #include <UiWorld/WorldWidgetSubsystem.h>
+#include <World/Camera/NearClipPlane.h>
 #include <World/World.h>
 
 // Tryout의 게임 UI 그림이다(Docs/Design/RocksStrata 53.5a절).
@@ -22,15 +23,10 @@ namespace rocks::editor {
 
 namespace {
 
-// 카메라가 가까운 평면을 정하지 않았을 때다(ViewDesc::nearPlane 기본과 같다 — cm).
-constexpr double DefaultNearPlane = 10.0;
-
 // 플레이어 카메라가 size 크기의 화면에 투영하는 시점이다. 게임 장면의 view와 같은 규칙이다.
 Result<ui::WorldWidgetPlayerView> MakePlayerView(const PlayerCamera& camera,
                                                  IntVec2 size) noexcept {
-    const double nearPlane = camera.view.perspectiveNearClipPlane > 0.0
-                                 ? camera.view.perspectiveNearClipPlane
-                                 : DefaultNearPlane;
+    const double nearPlane = ResolvePerspectiveNearClipPlane(camera.view.perspectiveNearClipPlane);
     const Result<Mat4d> projection =
         TryMakePerspective(math::DegreesToRadians(camera.view.fov) * 0.5,
                            static_cast<double>(size.x), static_cast<double>(size.y), nearPlane);

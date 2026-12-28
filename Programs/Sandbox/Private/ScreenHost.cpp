@@ -26,6 +26,7 @@
 #include <UiWorld/GameViewportUi.h>
 #include <UiWorld/ShowDebugTexts.h>
 #include <UiWorld/WorldWidgetSubsystem.h>
+#include <World/Camera/NearClipPlane.h>
 #include <VulkanGraphics/VulkanDevice.h>
 #include <WorldIntegration/Materials/MaterialRenderCache.h>
 #include <WorldIntegration/Meshes/MeshRenderCache.h>
@@ -395,7 +396,8 @@ Result<ScreenView> MakeScreenView(const CameraView& camera, uint32 width, uint32
     // UE 기본 종횡비 축(수평 FOV 유지): 화면 비율로 세로 계수를 정한다(18.5절 2항).
     auto projection =
         TryMakePerspective(math::DegreesToRadians(camera.fov) * 0.5, static_cast<double>(width),
-                           static_cast<double>(height), ScreenNearPlane);
+                           static_cast<double>(height),
+                           ResolvePerspectiveNearClipPlane(camera.perspectiveNearClipPlane));
     if (!projection) {
         return Result<ScreenView>::Failure(projection.Error());
     }
@@ -853,7 +855,7 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
     out.cameraRotation = host.sceneCamera_.rotation;
     out.horizontalFov = math::DegreesToRadians(host.sceneCamera_.fov);
     out.lodDistanceFactor = host.sceneLodDistanceFactor_;
-    out.nearPlane = ScreenNearPlane;
+    out.nearPlane = ResolvePerspectiveNearClipPlane(host.sceneCamera_.perspectiveNearClipPlane);
     out.viewRectMin = rect.min;
     out.renderSize = rect.size;
     out.bufferSize = IntVec2(rect.min.x + rect.size.x, rect.min.y + rect.size.y);
