@@ -60,7 +60,7 @@ inline constexpr usize InspectorMaxObjectFields = MaxClassSubobjects;
 inline constexpr usize InspectorMaxCustomRows = 2560;
 inline constexpr usize InspectorMaxCustomGroups = 320;
 
-// 짓기 한 번에 작성기 하나가 EditField로 꾸밀 수 있는 필드 수 상한이다(29장 ST6d19 — 넘으면
+// 짓기 한 번에 작성기 하나가 EditField로 꾸밀 수 있는 필드 수 상한이다(29장 ST6d25 — 넘으면
 // CapacityExceeded).
 inline constexpr usize InspectorMaxFieldEdits = 1024;
 
@@ -197,7 +197,7 @@ struct InspectorCustomRow {
     Text categoryName{};
 };
 
-// 필드의 보통 행을 제자리에서 꾸미는 것들이다(29장 ST6d19 — UE IDetailPropertyRow). 뜻은
+// 필드의 보통 행을 제자리에서 꾸미는 것들이다(29장 ST6d25 — UE IDetailPropertyRow). 뜻은
 // InspectorCustomRow의 같은 이름과 같다. 비운 것은 필드의 것 그대로다. 이름을 바꾼 행은 필드 표시
 // 이름으로도 찾는다. enabled가 거짓이면 행과 자식이 꺼지고 쓰기를 거절한다. hidden이면 행과 자식을
 // 만들지 않고 나머지는 쓰지 않는다. HideField와 달리 struct 안의 필드도 숨긴다. 같은 필드의 경로
@@ -476,7 +476,7 @@ public:
     // 전에 검사한다).
     Result<void> AddCustomGroup(StringView category, InspectorCustomGroup&& group) noexcept;
     // path(ParsePropertyPath 문법 — 기준 타입의 필드나 배열 원소)의 보통 행을 제자리에서
-    // 꾸민다(29장 ST6d19 — UE IDetailLayoutBuilder::EditDefaultProperty). 행의 자리·값
+    // 꾸민다(29장 ST6d25 — UE IDetailLayoutBuilder::EditDefaultProperty). 행의 자리·값
     // 칸·되돌리기·메뉴는 그대로다. 행이 없으면(숨긴 필드, 없는 원소, 빈 InstancedStruct) 아무 일도
     // 없고, 없는 이름이나 Set·Map 키를 지나는 경로는 짓기가 Warning이다. 오류: 빈 path
     // InvalidArgument, 원소로 끝나는 path에 hidden InvalidArgument, 같은 path를 두 번

@@ -37,7 +37,7 @@ constexpr uint64 MoreKeyTag = 0x4d4f5245ull;
 constexpr uint64 CustomKeyTag = 0x43555354ull;
 // 필드 경로 행 키 씨앗 표시다(29장 ST6d7 — "PATH").
 constexpr uint64 PathKeyTag = 0x50415448ull;
-// 제자리에서 꾸미는 기록의 Warning 표시다(29장 ST6d19 — "EDIT").
+// 제자리에서 꾸미는 기록의 Warning 표시다(29장 ST6d25 — "EDIT").
 constexpr uint64 EditKeyTag = 0x45444954ull;
 // 객체 필드 묶음 행의 키 씨앗 표지다(47장 CT2 — "INST").
 constexpr uint64 InstanceKeyTag = 0x494e5354ull;
