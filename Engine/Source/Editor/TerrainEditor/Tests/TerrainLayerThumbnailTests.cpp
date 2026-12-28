@@ -20,6 +20,7 @@
 #include <TerrainTools/Display/TerrainWorldDisplay.h>
 #include <TestSupport/Test.h>
 
+#include "../Private/Layers/TerrainLayerEntry.h"
 #include "../Private/Panel/Layers/TerrainLayerCommands.h"
 #include "../Private/Panel/Layers/TerrainLayerListView.h"
 #include "../Private/Panel/Layers/TerrainLayerRow.h"
