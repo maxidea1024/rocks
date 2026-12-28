@@ -33,6 +33,8 @@ public:
     // 타일 하나에 보일 값이다.
     struct Content {
         Text name;
+        // 이름 칸 맨 아래의 엔진 버전이다. 비면(Text()) 그 줄을 두지 않는다 — 새 프로젝트 창의
+        // 템플릿 타일이다.
         Text version;
         bool missing = false;
         // 그림 칸의 그림이다(색 있는 SVG — 새 프로젝트 창의 템플릿). 비면 Rocks 로고다.

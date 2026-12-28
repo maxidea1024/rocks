@@ -104,7 +104,11 @@ Result<void> HomeTile::Bind(ui::TableItem item, const Content& content) noexcept
     image_ = content.image;
     ApplyTextColors();
     Result<void> bound = name_->BindText(content.name, shaper_, HomeTileFont);
-    if (bound) {
+    // 버전이 없는 타일은 그 줄을 접는다(UE STemplateTile). 빈 Text는 묶을 수 없다.
+    const bool versioned = content.version.IsValid();
+    version_->SetVisibility(versioned ? ui::Visibility::HitTestInvisible
+                                      : ui::Visibility::Collapsed);
+    if (bound && versioned) {
         bound = version_->BindText(content.version, shaper_, HomeTileFont);
     }
 
@@ -162,17 +166,19 @@ Result<void> HomeTile::Arrange(const ui::Geometry& geometry) noexcept {
     const float width = HomeThumbnailSize - 2 * HomeTileNamePadding;
     const float bottom =
         geometry.size.y - HomeTilePadding - HomeTileShadowSpace - HomeTileNamePadding;
-    const float versionHeight = version_->GetDesiredSize().y;
+    const bool versioned = version_->GetVisibility() != ui::Visibility::Collapsed;
+    const float versionHeight = versioned ? version_->GetDesiredSize().y : 0.0f;
     // 이름은 버전 줄을 뺀 높이 안에서 줄을 바꾼다(넘치면 칸 경계에서 자른다).
-    const float nameRoom = bottom - top - HomeTileVersionGap - versionHeight;
+    const float versionRoom = versioned ? HomeTileVersionGap + versionHeight : 0.0f;
+    const float nameRoom = bottom - top - versionRoom;
     const float nameHeight = name_->MeasureText(width).y;
     const float nameShown = nameHeight < nameRoom ? nameHeight : (nameRoom > 0 ? nameRoom : 0.0f);
     auto arranged = name_->ArrangeIfNeeded(
         geometry.MakeChild({width, nameShown}, {1, 0, 0, 1, left, top}, {}, {}));
-    if (arranged) {
-        arranged = version_->ArrangeIfNeeded(
-            geometry.MakeChild({width, versionHeight},
-                               {1, 0, 0, 1, left, top + nameShown + HomeTileVersionGap}, {}, {}));
+    // 버전은 이름 칸 맨 아래에 붙는다(UE는 이름 slot이 남는 높이를 채운다).
+    if (arranged && versioned) {
+        arranged = version_->ArrangeIfNeeded(geometry.MakeChild(
+            {width, versionHeight}, {1, 0, 0, 1, left, bottom - versionHeight}, {}, {}));
     }
 
     return arranged;
