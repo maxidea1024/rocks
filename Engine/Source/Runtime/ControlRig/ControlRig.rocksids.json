@@ -647,6 +647,41 @@
     },
     {
       "kind": "field",
+      "name": "rocks::RigMakeSplineProperties::frames",
+      "id": "f67fd2bbb9e04bf4b0e7bda0b212b75e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigMakeSplineProperties::isClosed",
+      "id": "1a92de3338d143aaa143f14ab7604334",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigMakeSplineProperties::limitsLength",
+      "id": "5f48458c2c7b486e8f8c8a863c85c8b7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigMakeSplineProperties::pointType",
+      "id": "16f7e67b093745a0a9475882d7098622",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigMakeSplineProperties::splineType",
+      "id": "065547ce9994423c92a00ee00a6db9f2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::RigMetadataProperties::type",
       "id": "87ab9aaebae046d091febd9041d3915b",
       "aliases": [],
@@ -773,6 +808,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::RigPointsFromChainProperties::isClosed",
+      "id": "57fc50a7b85f4cceaaa108b428155342",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::RigPoseReaderProperties::isInSpace",
       "id": "08c3a48a3385437587566dc4053c87f7",
       "aliases": [],
@@ -878,8 +920,36 @@
     },
     {
       "kind": "field",
+      "name": "rocks::RigSampleSplineProperties::ratioBy",
+      "id": "814ddfaf55174874b36692370b0d2460",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigSampleSplineProperties::upKind",
+      "id": "91e24450fcea4d3db5649503a6d8bab5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::RigSpaceValueProperties::type",
       "id": "dd154d340dd1410babd2d633608fb96c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigSplineConstraintProperties::alignment",
+      "id": "0de5c5d589d04ac99b6f980ac5cec2fd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigSplineConstraintProperties::ratioBy",
+      "id": "30a1cf45573648359957cca273769e18",
       "aliases": [],
       "retired": false
     },
@@ -1200,6 +1270,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::RigMakeSplineProperties",
+      "id": "3c4701ad89b14614a9ecec3cd240010e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::RigMathConstant",
       "id": "dbb8777bb0564678b4011067e0fa4a21",
       "aliases": [],
@@ -1279,6 +1356,13 @@
       "kind": "type",
       "name": "rocks::RigPinCountProperties",
       "id": "92344cd3eac54ebc8ddd570769cdf717",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigPointsFromChainProperties",
+      "id": "6217fc561e454bfb9b8811930a555f35",
       "aliases": [],
       "retired": false
     },
@@ -1382,6 +1466,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::RigSampleSplineProperties",
+      "id": "4b73d2741c604988a2119679a6d893ed",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::RigSpace",
       "id": "e9e79a60966d4780a0d3e01906513a2b",
       "aliases": [],
@@ -1398,6 +1489,48 @@
       "kind": "type",
       "name": "rocks::RigSpaceValueType",
       "id": "01326f49d94146c98da46c3ec9805551",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigSplineConstraintProperties",
+      "id": "83f5bfc3629845d7947479592d1770b3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigSplineFrames",
+      "id": "088353fe56d9454d8d6d04b8e5d35e3c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigSplinePointType",
+      "id": "d6ad47ae2f814df0a6b9b73f63629def",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigSplineRatio",
+      "id": "f190cc7d4d974ae8b3265f4d67314f9f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigSplineType",
+      "id": "0701591fa44245b5aba215444d44e4bf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigSplineUp",
+      "id": "bc45082726194c75b36d1253be18b810",
       "aliases": [],
       "retired": false
     },

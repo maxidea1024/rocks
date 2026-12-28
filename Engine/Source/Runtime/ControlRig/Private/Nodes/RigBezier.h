@@ -26,8 +26,12 @@ public:
     // samples는 MinSamples에서 MaxSamples다.
     RigBezierPath(const RigBezier& curve, int32 samples) noexcept;
 
-    const RigBezier& Curve() const noexcept {
-        return curve_;
+    Vec3d At(double ratio) const noexcept {
+        return curve_.At(ratio);
+    }
+
+    Vec3d DirectionAt(double ratio) const noexcept {
+        return curve_.DirectionAt(ratio);
     }
 
     int32 Samples() const noexcept {

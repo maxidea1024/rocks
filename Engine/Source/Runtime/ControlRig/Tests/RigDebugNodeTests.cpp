@@ -14,10 +14,10 @@ namespace {
 using Type = RigValueType;
 
 constexpr StringView DebugNodeKeys[] = {
-    "Rig.Debug.DrawPoint",     "Rig.Debug.DrawPoints", "Rig.Debug.DrawLine",
-    "Rig.Debug.DrawLineStrip", "Rig.Debug.DrawAxes",   "Rig.Debug.DrawBox",
-    "Rig.Debug.DrawRectangle", "Rig.Debug.DrawSphere", "Rig.Debug.DrawArc",
-    "Rig.Debug.DrawHierarchy", "Rig.Debug.Print",
+    "Rig.Debug.DrawPoint",     "Rig.Debug.DrawPoints",    "Rig.Debug.DrawLine",
+    "Rig.Debug.DrawLineStrip", "Rig.Debug.DrawSpline",    "Rig.Debug.DrawAxes",
+    "Rig.Debug.DrawBox",       "Rig.Debug.DrawRectangle", "Rig.Debug.DrawSphere",
+    "Rig.Debug.DrawArc",       "Rig.Debug.DrawHierarchy", "Rig.Debug.Print",
 };
 
 // 노드가 그린 것을 모두 모은다.
@@ -271,6 +271,20 @@ TEST(RigDebugNodes_ManyPositionsAreSentInParts) {
         }
     }
 
+    // 스플라인은 표본의 자리를 잇는다.
+    DebugProbe spline("Rig.Debug.DrawSpline");
+    CHECK(spline.Draw().IsEmpty());
+    CHECK(spline.Input(0).Resize(131));
+    for (uint32 index = 0; index < 131; ++index) {
+        spline.Input(0).Values<Transform3d>()[index].translation = positions[index];
+    }
+
+    CHECK(spline.Draw().lines.Size() == 130);
+    for (uint32 index = 0; index < 130; ++index) {
+        CHECK(spline.recorder.lines[index].from == positions[index] &&
+              spline.recorder.lines[index].to == positions[index + 1]);
+    }
+
     positions[70].y = NotNumber;
     points.Give(0, positions);
     points.recorder.Clear();
@@ -285,7 +299,8 @@ TEST(RigDebugNodes_ManyPositionsAreSentInParts) {
 // 그린 만큼 명령의 한도에 든다. 배열이 긴 rig가 편집기를 멈추지 않는다.
 TEST(RigDebugNodes_LongArraysCountAsWork) {
     for (const StringView key :
-         {StringView("Rig.Debug.DrawPoints"), StringView("Rig.Debug.DrawLineStrip")}) {
+         {StringView("Rig.Debug.DrawPoints"), StringView("Rig.Debug.DrawLineStrip"),
+          StringView("Rig.Debug.DrawSpline")}) {
         DebugProbe probe(key);
         CHECK(probe.Input(0).Resize(5000));
         probe.input.maxInstructions = 4000;

@@ -94,6 +94,10 @@ Span<const RigNodeType> ClockNodes() noexcept;
 Span<const RigNodeType> RbfNodes() noexcept;
 // 방향의 가까움을 읽기다.
 Span<const RigNodeType> PoseReaderNodes() noexcept;
+// 스플라인을 만들고 읽기다.
+Span<const RigNodeType> SplineNodes() noexcept;
+// 사슬을 스플라인의 틀에 붙이기다.
+Span<const RigNodeType> SplineChainNodes() noexcept;
 // 화면에 그리고 적기다.
 Span<const RigNodeType> DebugNodes() noexcept;
 

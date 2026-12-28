@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <ControlRig/RigHierarchy.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/Transform.h>
 
@@ -13,6 +14,10 @@ struct RigChainPath {
     Span<double> distances;
 
     void Measure(Span<const Transform3d> places) noexcept;
+
+    // Initial에서 잰 마디를 앞 요소의 지금 크기에 맞춘 거리다. 노드가 앞서 놓은 자리에 흔들리지
+    // 않는다.
+    void MeasureRest(const RigHierarchy& hierarchy, Span<const uint32> elements) noexcept;
 
     double Length() const noexcept {
         return distances.Last();

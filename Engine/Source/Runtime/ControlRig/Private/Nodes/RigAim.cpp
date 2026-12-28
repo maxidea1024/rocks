@@ -50,6 +50,20 @@ bool ReadAimAxis(RigNodeContext& context, const RigValueView& value, Vec3d& out)
     return RequireDirection(context, out);
 }
 
+bool ReadAimAxes(RigNodeContext& context, const RigValueView& primary,
+                 const RigValueView& secondary, RigAimAxes& out) noexcept {
+    if (!ReadAimAxis(context, primary, out.primary)) {
+        return false;
+    }
+
+    if (secondary.Get<Vec3d>() == Vec3d()) {
+        out.secondaryWeight = 0.0;
+        return true;
+    }
+
+    return ReadAimAxis(context, secondary, out.secondary);
+}
+
 bool ReadAimGoal(RigNodeContext& context, const RigValueView& value, RigTargetKind kind,
                  RigAimGoal& out) noexcept {
     out = RigAimGoal{value.Get<Vec3d>(), kind};
@@ -86,6 +100,12 @@ Quatd AimRotation(const Quatd& rotation, const Vec3d& place, const RigAimAxes& a
 
     const double angle = math::Atan2(Dot(Cross(from, to), roll), Dot(from, to));
     return NormalizedRigRotation(RotationAround(roll, angle * axes.secondaryWeight) * turned);
+}
+
+Quatd TurnFromFrame(const RigAimAxes& axes) noexcept {
+    return AimRotation(Quatd::Identity(), Vec3d(), axes,
+                       RigAimGoal{Vec3d(1.0, 0.0, 0.0), RigTargetKind::Direction},
+                       RigAimGoal{Vec3d(0.0, 0.0, 1.0), RigTargetKind::Direction});
 }
 
 } // namespace rocks::rig_nodes

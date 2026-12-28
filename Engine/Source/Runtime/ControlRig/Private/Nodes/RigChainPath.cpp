@@ -1,5 +1,7 @@
 #include "RigChainPath.h"
 
+#include "RigChain.h"
+
 #include <Core/Math/MathUtility.h>
 
 namespace rocks::rig_nodes {
@@ -9,6 +11,15 @@ void RigChainPath::Measure(Span<const Transform3d> places) noexcept {
     for (usize index = 1; index < places.Size(); ++index) {
         distances[index] = distances[index - 1] +
                            Distance(places[index - 1].translation, places[index].translation);
+    }
+}
+
+void RigChainPath::MeasureRest(const RigHierarchy& hierarchy,
+                               Span<const uint32> elements) noexcept {
+    distances[0] = 0.0;
+    for (usize index = 1; index < elements.Size(); ++index) {
+        distances[index] =
+            distances[index - 1] + RestLength(hierarchy, elements[index - 1], elements[index]);
     }
 }
 

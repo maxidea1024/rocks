@@ -36,6 +36,10 @@ struct RigAimAxes {
 // 축 핀이다. 거짓이면 축이 0이거나 유한하지 않아 InvalidValue나 NotFinite를 알렸다.
 bool ReadAimAxis(RigNodeContext& context, const RigValueView& value, Vec3d& out) noexcept;
 
+// 축 핀 둘이다. 둘째가 0이면 굴리지 않게 한다. 규칙은 ReadAimAxis와 같다.
+bool ReadAimAxes(RigNodeContext& context, const RigValueView& primary,
+                 const RigValueView& secondary, RigAimAxes& out) noexcept;
+
 // 값 핀이다. 거짓이면 NotFinite를 알렸다.
 bool ReadAimGoal(RigNodeContext& context, const RigValueView& value, RigTargetKind kind,
                  RigAimGoal& out) noexcept;
@@ -44,5 +48,9 @@ bool ReadAimGoal(RigNodeContext& context, const RigValueView& value, RigTargetKi
 // 회전이다. 목표가 place에 있으면 첫 번째를, 위쪽이 첫째 축과 나란하면 두 번째를 건너뛴다.
 Quatd AimRotation(const Quatd& rotation, const Vec3d& place, const RigAimAxes& axes,
                   const RigAimGoal& target, const RigAimGoal& up) noexcept;
+
+// X축이 앞이고 Z축이 위인 틀에 오른쪽에서 곱하면, 첫째 축이 앞으로 가고 둘째 축이 위쪽으로 가는
+// 회전이다. 틀이 어디를 보든 같으므로 틀이 이어지면 결과도 이어진다.
+Quatd TurnFromFrame(const RigAimAxes& axes) noexcept;
 
 } // namespace rocks::rig_nodes

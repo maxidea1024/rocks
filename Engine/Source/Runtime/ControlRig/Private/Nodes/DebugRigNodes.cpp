@@ -53,6 +53,13 @@ constexpr RigNodePin LinePins[] = {RigExecuteInputPin(),
 constexpr RigNodePin StripPins[] = {RigExecuteInputPin(), PositionsPin, ColorPin,
                                     ThicknessPin,         SpacePin,     EnabledPin,
                                     RigExecuteOutputPin()};
+constexpr RigNodePin SplinePins[] = {RigExecuteInputPin(),
+                                     RigArrayPin(RigInputPin("Spline", Type::Transform)),
+                                     ColorPin,
+                                     ThicknessPin,
+                                     SpacePin,
+                                     EnabledPin,
+                                     RigExecuteOutputPin()};
 constexpr RigNodePin AxesPins[] = {RigExecuteInputPin(), TransformPin, ScalePin,
                                    ThicknessPin,         SpacePin,     EnabledPin,
                                    RigExecuteOutputPin()};
@@ -260,6 +267,19 @@ void ExecuteStrip(RigExecutionContext& context, const void*, Inputs inputs, Outp
     RigDebugLines lines(context, style.color, style.width, style.space);
     for (usize index = 1; index < positions.Size(); ++index) {
         lines.Add(positions[index - 1], positions[index]);
+    }
+}
+
+void ExecuteSpline(RigExecutionContext& context, const void*, Inputs inputs, Outputs) noexcept {
+    DrawStyle style;
+    const Span<const Transform3d> samples = inputs[0].Values<Transform3d>();
+    if (!ReadColoredStyle(context, inputs, style) || !context.Spend(samples.Size())) {
+        return;
+    }
+
+    RigDebugLines lines(context, style.color, style.width, style.space);
+    for (usize index = 1; index < samples.Size(); ++index) {
+        lines.Add(samples[index - 1].translation, samples[index].translation);
     }
 }
 
@@ -513,6 +533,9 @@ constexpr RigNodeType Nodes[] = {
               "Draws a line from Start to End. A Thickness of 0 is one pixel wide."),
     DebugNode("Rig.Debug.DrawLineStrip", "Draw Line Strip", StripPins, &ExecuteStrip,
               "Polyline Path Chain Array", "Draws lines that connect the positions in order."),
+    DebugNode("Rig.Debug.DrawSpline", "Draw Spline", SplinePins, &ExecuteSpline,
+              "Curve Path Transforms Array",
+              "Draws a spline as lines between its samples. A Thickness of 0 is one pixel wide."),
     DebugNode("Rig.Debug.DrawAxes", "Draw Axes", AxesPins, &ExecuteAxes,
               "Transform Gizmo Orientation Frame",
               "Draws the axes of a transform: X red, Y green, Z blue. Scale is their length."),

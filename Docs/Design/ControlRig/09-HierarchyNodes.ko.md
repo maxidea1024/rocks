@@ -303,6 +303,7 @@ public:
 |---|---|
 | `Draw Point`, `Draw Points` | `Position` 또는 `Positions[]` |
 | `Draw Line`, `Draw Line Strip` | `Start`와 `End` 또는 `Positions[]` |
+| `Draw Spline` | `Spline[]`(15장). 표본의 자리를 선으로 잇는다 |
 | `Draw Axes` | `Transform`, `Scale`(10). 색은 X 빨강, Y 초록, Z 파랑이고 `Color`는 없다 |
 | `Draw Box`, `Draw Rectangle` | `Transform`, `Extent`(10). 크기의 절반이다. 사각형은 XY 평면이고 `Extent`가 `Vec2`다 |
 | `Draw Sphere` | `Transform`, `Radius`(10), `Segments`(16, 3에서 64로 자른다). 원 셋이다 |
