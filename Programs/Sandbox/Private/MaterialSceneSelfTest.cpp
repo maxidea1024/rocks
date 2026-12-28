@@ -13402,6 +13402,34 @@ void RunRadiaCardScene(graphics::Device& device, Allocator& allocator,
     close();
 }
 
+// 깊이 스텐실 텍스처의 두 plane을 읽는다. 깊이는 장치 깊이의 float로 푼다.
+bool ReadExportedDepthStencil(graphics::Device& device, render::RenderHandleTable& handles,
+                              render::RenderHandle handle, graphics::PixelFormat format,
+                              usize pixels, Array<float>& depth, Array<uint8>& stencil) noexcept {
+    auto texture = handles.Texture(handle);
+    if (!texture || !depth.TryResize(pixels) || !stencil.TryResize(pixels)) {
+        return false;
+    }
+
+    const Span<uint8> bytes(reinterpret_cast<uint8*>(depth.Data()), pixels * sizeof(float));
+    if (!device.ReadTexture(texture.Value(), 0, 0, bytes) ||
+        !device.ReadTexture(texture.Value(), 0, 1, stencil.View())) {
+        return false;
+    }
+
+    if (format != graphics::PixelFormat::D24UnormS8Uint) {
+        return format == graphics::PixelFormat::D32FloatS8Uint;
+    }
+
+    constexpr uint32 Unorm24Max = 0xFFFFFFu;
+    for (float& value : depth) {
+        value = static_cast<float>(platform::BitCast<uint32>(value) & Unorm24Max) /
+                static_cast<float>(Unorm24Max);
+    }
+
+    return true;
+}
+
 #if SANDBOX_POLYTE_BUILD
 // 구운 변위 그림에서 보통 메시로 그릴 모양이다.
 enum class PolyteScenePushed : uint8 {
@@ -13658,34 +13686,6 @@ bool PolyteSceneCardsFollow(const render::Renderer& renderer, Allocator& allocat
     }
 
     return follows;
-}
-
-// 깊이 스텐실 텍스처의 두 plane을 읽는다. 깊이는 장치 깊이의 float로 푼다.
-bool ReadExportedDepthStencil(graphics::Device& device, render::RenderHandleTable& handles,
-                              render::RenderHandle handle, graphics::PixelFormat format,
-                              usize pixels, Array<float>& depth, Array<uint8>& stencil) noexcept {
-    auto texture = handles.Texture(handle);
-    if (!texture || !depth.TryResize(pixels) || !stencil.TryResize(pixels)) {
-        return false;
-    }
-
-    const Span<uint8> bytes(reinterpret_cast<uint8*>(depth.Data()), pixels * sizeof(float));
-    if (!device.ReadTexture(texture.Value(), 0, 0, bytes) ||
-        !device.ReadTexture(texture.Value(), 0, 1, stencil.View())) {
-        return false;
-    }
-
-    if (format != graphics::PixelFormat::D24UnormS8Uint) {
-        return format == graphics::PixelFormat::D32FloatS8Uint;
-    }
-
-    constexpr uint32 Unorm24Max = 0xFFFFFFu;
-    for (float& value : depth) {
-        value = static_cast<float>(platform::BitCast<uint32>(value) & Unorm24Max) /
-                static_cast<float>(Unorm24Max);
-    }
-
-    return true;
 }
 
 // 장면 PY의 라이트맵 텍스처 하나를 mip까지 만들어 등록한다. 실패하면 null이다.
