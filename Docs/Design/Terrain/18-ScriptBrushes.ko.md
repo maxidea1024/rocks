@@ -1,6 +1,6 @@
 # 지형 — 18. 스크립트 brush(TN15s)
 
-[지형 설계](README.ko.md)의 일부. 앞 장: [17. render target](17-RenderTargets.ko.md). Sparks로 render target에 그리는 함수는 [Render target 텍스처 13장](../RenderTargetTexture/07-Sparks.ko.md), 편집 World에서 스크립트를 부르는 구간은 [ScriptRuntime 55장](../ScriptRuntime/55-EI13.ko.md)이다. 상태: 설계 확정(교차 검증 반영 — 18.13절), s1과 s2 작성(아직 빌드하지 않음).
+[지형 설계](README.ko.md)의 일부. 앞 장: [17. render target](17-RenderTargets.ko.md). Sparks로 render target에 그리는 함수는 [Render target 텍스처 13장](../RenderTargetTexture/07-Sparks.ko.md), 편집 World에서 스크립트를 부르는 구간은 [ScriptRuntime 55장](../ScriptRuntime/55-EI13.ko.md)이다. 상태: 설계 확정(교차 검증 반영 — 18.13절), s1–s4 작성(아직 빌드하지 않음).
 
 ## 18.1 하는 일
 
@@ -11,19 +11,19 @@ UE의 `ALandscapeBlueprintBrushBase`에 대응한다. UE의 "Blueprint 사용자
 ```
 class RaiseBrush : TerrainBrush {
     var Strength: float = 500.0;             // cm
-    var Material: DynamicMaterial? = null;
+    var Paint: DynamicMaterial? = null;
     var InputTarget: RenderTarget? = null;
     var OutputTarget: RenderTarget? = null;
 
     override fn ReceiveRenderLayer(layer: TerrainBrushLayer) {
-        if (Material == null) {
-            Material = World.Rendering.CreateMaterial(Asset("/Game/Terrain/M_RaiseBrush"));
+        if (Paint == null) {
+            Paint = World.Rendering.CreateMaterial(Asset("/Game/Terrain/M_RaiseBrush"));
         }
         InputTarget = Input();
         OutputTarget = Output();
-        Material?.SetRenderTarget("Input", InputTarget);
-        Material?.SetScalar("Strength", Strength);
-        OutputTarget?.Draw(Material);
+        Paint?.SetRenderTarget("Input", InputTarget);
+        Paint?.SetScalar("Strength", Strength);
+        OutputTarget?.Draw(Paint);
     }
 }
 ```
@@ -150,13 +150,14 @@ class RaiseBrush : TerrainBrush {
 `RenderTargetScene`에 **묶음**을 더한다: `BeginGroup()`과 `EndGroup(done)`. 그 사이에 부른 올리기, 복사, 그리기, 지우기, 읽기는 모두 부른 순서로 줄에 선다. 지금은 `Upload`가 줄에 그리기가 있으면 `Busy`이고 `Read`는 그리기보다 앞설 수 있다. 묶음 밖의 동작은 바꾸지 않는다. `done`은 묶음의 요청이 모두 끝나면 첫 오류를 준다. 줄에 넣지 못하고 곧바로 거절된 그리기도 오류로 센다. 이미 묶음 안이면 `BeginGroup`은 `Busy`다. render target은 높이와 weight에 한 쌍씩이면 되고, 앞 대상의 읽기가 줄에서 끝난 뒤 다시 쓴다.
 
 - **결과가 온 때.**
-  - brush의 상태가 부른 때와 다르면 버리고 다시 돈다. undo로 지운 brush의 결과가 들어가지 않는다.
+  - 단의 brush가 더해지거나 없어지거나 순서가 바뀌었으면 버리고 다시 돈다. undo로 지운 brush의 결과가 들어가지 않는다.
+  - brush는 같고 상태만 바뀌었으면 부른 때의 상태로 넣는다. 행의 상태가 지금과 달라 낡은 채이므로 이어서 다시 돈다. 버리면 `EditorTick`에서 프레임마다 옮기는 brush의 결과가 영영 들어가지 않는다.
   - 입력만 바뀌었으면 넣는다. 행이 자기 입력의 해시를 가지므로 낡은 component는 그대로 낡았고, 다음에 다시 돈다. 프레임마다 `RequestUpdate`를 부르는 brush도 결과가 들어간다.
   - 다른 component의 입력만 바뀌었어도 지형 전체를 다시 그린다. brush가 이웃 정점을 읽을 수 있다. 그래서 단이 낡았는지는 단 전체로 본다.
 - **붓을 누르는 동안.** 병합은 임시 값으로 프레임마다 따라온다. 손을 떼면 단이 돌고 맞는 값이 된다. brush나 지형을 gizmo로 끄는 동안도 같다: 놓은 뒤에 돈다.
 - **위의 단.** 아래 단의 값이 바뀌면 위 단의 입력 해시가 달라져 저절로 낡는다. 결과가 같으면 거기서 멈춘다.
 - **실패.** fault, 거절된 그리기, `Input()`에 그리기, NaN이나 무한대, 읽기 실패는 단의 실패다. 앞의 좋은 결과가 남고 낡음도 남는다. brush의 이름과 까닭을 한 번 알린다. brush의 상태가 바뀌거나, 갱신을 요청받거나, 프로그램을 다시 불러오면 다시 해 본다. 입력만 바뀐 것으로는 다시 하지 않는다. 장치를 잃어 버려진 묶음은 알리지 않고 다시 한다. 세 번 다시 해도 잃으면 연결을 새로 이을 때까지 기다린다. 패치의 텍스처를 기다리는 것처럼 입력을 만들지 못한 단은 그 텍스처나 병합이 바뀌면 다시 한다.
-- **실패를 거두는 때.** brush를 되돌려 앞의 결과가 다시 맞으면 실패도 목록에서 사라진다. 입력을 만들지 못하는 단은 병합마다 다시 해 보므로 같은 까닭을 거듭 알리지 않는다. 상태를 읽지 못한 지형도 갱신을 요청받으면 다시 읽는다.
+- **실패를 거두는 때.** brush를 되돌려 앞의 결과가 다시 맞으면 실패도 목록에서 사라진다. 같은 brush가 같은 까닭으로 또 실패한 것은, 그 사이에 성공하거나 사용자가 다시 해 보게 하지 않았으면 알리지 않는다. 입력을 만들지 못하는 단은 병합마다, 스스로 바뀌는 brush는 프레임마다 다시 해 본다. 상태를 읽지 못한 지형도 갱신을 요청받으면 다시 읽는다.
 - **막힌 병합.** 이미 예약한 병합은 다시 예약하지 않는다. 막히거나 실패한 병합의 예약은 남아 있다.
 - **저장.** 낡은 종류를 행에 적는다(18.5절 `staleInputs`, `staleStates`). 다시 열면 이어서 돈다. 맞는 값이 되면 레벨이 바뀐 것으로 표시된다.
 - **쿠킹**은 낡은 행이 있는 지형을 남은 병합처럼 거절한다(`TerrainComponentDataCooker`). 까닭에 "에디터에서 레벨을 열어 brush가 끝난 뒤 저장하라"와 layer의 GUID를 적는다. 쿠킹은 brush의 상태를 다시 계산하지 않는다. 스크립트가 돌아야 알 수 있는 값이 있어서다.
@@ -180,7 +181,7 @@ class RaiseBrush : TerrainBrush {
 - **프로그램을 다시 불러오면** 코드의 해시가 달라진 brush만 낡는다. 실패한 단은 모두 다시 해 본다. `ScriptWorldSubsystem::Session()`과 `ScriptRuntime::ReloadCount()`를 견주어 안다. host를 새로 만들기도 하므로 번호만 보지 않는다. 다시 불러오면 저장하지 않는 필드가 처음 값일 수 있으므로 모든 brush의 `Initialize`부터 다시 부른다.
 - brush가 읽는 머티리얼이나 텍스처를 고치면 저절로 알지 못한다(UE와 같다). Update를 쓴다.
 - **`EditorTick`**은 `EditorScriptScope` 안에서 편집 World가 그려지는 프레임마다 부른다. 다른 Actor를 따라가는 brush가 여기서 자리를 견주고 `RequestUpdate()`를 부른다. fault가 난 brush의 `EditorTick`은 프로그램을 다시 불러오거나 `terrain.update_brushes`를 부를 때까지 부르지 않는다. 열린 Transaction이나 진행 중인 편집이 있는 프레임에는 부르지 않는다. 그때는 단도 돌지 않으므로 놓은 뒤에 불러도 결과가 같다. 지나간 시간은 다음 부름이 받는다.
-- **스스로 바꾸는 brush.** 필드나 자리를 `RenderLayer`와 `EditorTick`이 바꾸면 편집 기록에 남지 않는다(EI13a 13a-D6). 상태 해시는 부른 뒤에 다시 내서 행에 적는다. 부른 뒤의 상태가 다음 판정의 기준이므로 한 번 바꾸고 마는 brush는 더 돌지 않는다. 부를 때마다 바꾸는 brush도 그 까닭으로는 돌지 않는다. 한 종류만 그린 부름이 다른 종류의 상태까지 바꾸면 다음에는 둘을 함께 그린다. 따로 그리면 서로를 번갈아 낡게 해 끝나지 않는다. 다만 도는 동안 사용자가 고친 것과 가르려고, 결과를 넣을 때 견주는 값은 부른 직후의 상태다.
+- **스스로 바꾸는 brush.** 필드나 자리를 `RenderLayer`와 `EditorTick`이 바꾸면 편집 기록에 남지 않는다(EI13a 13a-D6). 상태 해시는 부른 뒤에 다시 내서 행에 적는다. 부른 뒤의 상태가 다음 판정의 기준이므로 한 번 바꾸고 마는 brush는 더 돌지 않는다. 부를 때마다 바꾸는 brush도 그 까닭으로는 돌지 않는다. 한 종류만 그린 부름이 다른 종류의 상태까지 바꾸면 다음에는 둘을 함께 그린다. 따로 그리면 서로를 번갈아 낡게 해 끝나지 않는다. `EditorTick`에서 프레임마다 저장하는 값을 바꾸는 brush는 멈출 때까지 돈다. 결과는 도는 대로 들어간다(18.6절). 그동안 낡은 채이므로 쿠킹할 수 없다. 저장하지 않는 필드를 바꾸는 것은 상태에 들지 않는다.
 
 ## 18.8 Sparks
 

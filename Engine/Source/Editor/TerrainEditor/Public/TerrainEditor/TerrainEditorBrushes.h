@@ -137,8 +137,10 @@ private:
         // 미룬 때의 값이다.
         TerrainBrushStageState holdState;
         uint64 holdSerial = 0;
-        // 실패해서 미뤘으면 그 오류다. 같은 까닭을 거듭 알리지 않는다.
-        ErrorCode holdError = ErrorCode::None;
+        // 마지막으로 알린 실패다. 성공하거나 다시 해 보라고 하기 전에는 같은 것을 또 알리지 않는다.
+        ObjectHandle toldBrush{};
+        TerrainBrushFailureReason toldReason = TerrainBrushFailureReason::Input;
+        ErrorCode toldError = ErrorCode::None;
     };
 
     // 지형과 병합의 번호다. 같으면 component의 행도 같다.
@@ -205,6 +207,8 @@ private:
         Array<uint64> reads{TerrainAllocator()};
         // 대상의 순서다.
         Array<render::RenderBlob> images{TerrainAllocator()};
+        // 부른 단의 brush다.
+        Array<ObjectHandle> brushes{TerrainAllocator()};
         // brush가 하나뿐이면 그것이다.
         ObjectHandle onlyBrush{};
         ErrorCode error = ErrorCode::None;
@@ -251,14 +255,15 @@ private:
     ErrorCode CallBrush(ObjectHandle brush, usize target, const RenderTargetRef& input,
                         const RenderTargetRef& output) noexcept;
     void HandleDrawn(uint64 group, Result<void> result) noexcept;
-    // 끝난 단의 결과를 넣는다. 병합을 예약했으면 참이다.
+    // 끝난 단의 결과를 넣는다. 병합을 예약했으면 참이다. 도는 동안 brush가 바뀌었으면 부른 때의
+    // 상태로 넣고 낡은 채로 둔다. 단의 brush가 달라졌으면 버린다.
     bool Finish() noexcept;
     // 도는 단을 잊고, 요청이었으면 다시 요청해 둔다.
     void DropRun(bool keepsRequest) noexcept;
     void HoldStage(const Guid& terrainGuid, const Guid& layer, Hold hold,
                    const TerrainBrushStageState& state) noexcept;
-    // 단을 실패로 두고 까닭을 한 번 알린다. hold가 다시 해 볼 때를 정한다. 입력을 기다리는 단이
-    // 같은 까닭으로 또 실패하면 알리지 않는다.
+    // 단을 실패로 두고 까닭을 한 번 알린다. hold가 다시 해 볼 때를 정한다. 다시 해 보아 같은
+    // 까닭으로 또 실패하면 알리지 않는다. 스스로 바뀌는 brush는 프레임마다 다시 실패할 수 있다.
     void Fail(const TerrainBrushFailure& failure, const TerrainBrushStageState& state,
               Hold hold = Hold::Failed) noexcept;
     // brush들의 지금 RequestUpdate 횟수를 그린 것으로 적는다.

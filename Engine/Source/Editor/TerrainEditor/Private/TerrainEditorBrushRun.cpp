@@ -41,6 +41,15 @@ bool IsSameBrushArea(const TerrainBrushArea& left, const TerrainBrushArea& right
            left.toWorld.scale == right.toWorld.scale;
 }
 
+bool HasSameBrushes(Span<const ObjectHandle> left, Span<const ObjectHandle> right) noexcept {
+    bool isSame = left.Size() == right.Size();
+    for (usize index = 0; isSame && index < left.Size(); ++index) {
+        isSame = left[index] == right[index];
+    }
+
+    return isSame;
+}
+
 // kinds의 상태가 모두 같은지다.
 bool IsSameBrushState(const TerrainBrushStageState& left, const TerrainBrushStageState& right,
                       TerrainMergeKind kinds) noexcept {
@@ -88,6 +97,13 @@ void TerrainEditorBrushes::Start() noexcept {
     run_.work = Move(made.Value());
     run_.isRequested = stage.isRequested;
     run_.onlyBrush = failure.brush;
+    if (auto kept = run_.brushes.TryAppend(source.brushes.View()); !kept) {
+        run_ = Run{};
+        failure.error = kept.Error();
+        Fail(failure, before);
+        return;
+    }
+
     stage.isRequested = false;
     const bool isDrawn = DrawAll(failure);
     // brush가 스스로 바꾼 값은 다음 판정의 기준이 된다.
@@ -346,13 +362,18 @@ bool TerrainEditorBrushes::Finish() noexcept {
     const Guid layer = run_.work.Layer();
     Member* const member = FindMember(terrainGuid);
     Stage* const stage = member != nullptr ? FindStage(*member, layer) : nullptr;
-    // 도는 동안 brush를 고치거나 지웠으면 버린다.
+    // 도는 동안 brush가 더해지거나 없어졌거나 순서가 바뀌었으면 버린다.
     if (stage == nullptr || member->failure != ErrorCode::None ||
-        !IsSameBrushState(member->states.States()[member->states.IndexOf(layer)], run_.state,
-                          run_.work.Kinds())) {
+        !HasSameBrushes(member->states.Stages()[member->states.IndexOf(layer)].brushes.View(),
+                        run_.brushes.View())) {
         DropRun(true);
         return false;
     }
+
+    // 도는 동안 바뀐 brush의 결과도 넣는다. 버리면 EditorTick에서 프레임마다 바뀌는 brush의 결과가
+    // 영영 들어가지 않는다. 행에는 부른 때의 상태가 남아 낡은 채이므로 다음에 다시 돈다.
+    const bool isCurrent = IsSameBrushState(member->states.States()[member->states.IndexOf(layer)],
+                                            run_.state, run_.work.Kinds());
 
     if (run_.error == ErrorCode::Cancelled || run_.error == ErrorCode::Destroyed) {
         if (++lostGroups_ > BrushRunMaxLostGroups) {
@@ -400,9 +421,16 @@ bool TerrainEditorBrushes::Finish() noexcept {
         return true;
     }
 
-    stage->stale = static_cast<TerrainMergeKind>(static_cast<uint8>(stage->stale) &
-                                                 ~static_cast<uint8>(kinds));
+    if (isCurrent) {
+        stage->stale = static_cast<TerrainMergeKind>(static_cast<uint8>(stage->stale) &
+                                                     ~static_cast<uint8>(kinds));
+    } else {
+        // 행의 상태가 바뀌었다. 다음 견주기가 낡음을 다시 적는다.
+        member->hasRows = false;
+    }
+
     stage->hold = Hold::None;
+    stage->toldError = ErrorCode::None;
     return stored.Value() > 0;
 }
 
@@ -429,18 +457,19 @@ void TerrainEditorBrushes::HoldStage(const Guid& terrainGuid, const Guid& layer,
     stage->hold = hold;
     stage->holdState = state;
     stage->holdSerial = HoldSerial(hold);
-    stage->holdError = ErrorCode::None;
 }
 
 void TerrainEditorBrushes::Fail(const TerrainBrushFailure& failure,
                                 const TerrainBrushStageState& state, Hold hold) noexcept {
     Member* const member = FindMember(failure.terrainGuid);
     Stage* const stage = member != nullptr ? FindStage(*member, failure.layer) : nullptr;
-    const bool isKnown = stage != nullptr && hold == Hold::Input && stage->hold == Hold::Input &&
-                         stage->holdError == failure.error && stage->holdState == state;
+    const bool isKnown = stage != nullptr && stage->toldError == failure.error &&
+                         stage->toldReason == failure.reason && stage->toldBrush == failure.brush;
     HoldStage(failure.terrainGuid, failure.layer, hold, state);
     if (stage != nullptr) {
-        stage->holdError = failure.error;
+        stage->toldBrush = failure.brush;
+        stage->toldReason = failure.reason;
+        stage->toldError = failure.error;
     }
 
     if (auto added = failures_.TryPushBack(failure); !added) {

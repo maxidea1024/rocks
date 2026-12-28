@@ -155,8 +155,6 @@ public:
     // world의 표시가 보기 모드 콘솔 변수를 따르는지다. 렌더 연결이 있는 World만 따른다
     // (TerrainWorldSubsystem::IsTickable과 같은 까닭 — 그리지 않는 World에는 설정 문맥이 없을 수
     // 있다).
-    // 스크립트 brush의 프레임 일이다. 병합보다 먼저 부른다.
-    static void TickBrushes(Entry& entry) noexcept;
     static bool FollowsViewMode(const World& world) noexcept;
 
     // 보기 모드가 바뀌어 화면을 다시 그려야 할 때 부를 콜백이다. 콘솔, 메뉴, 편집 모드 어디에서
@@ -269,6 +267,9 @@ private:
     // Tryout 동안 grass map 만들기의 프레임 요구와 배경 작업 표시를 거두고, 도는 스크립트 brush를
     // 버린다.
     static void Suspended(void* context, World& world) noexcept;
+
+    // 스크립트 brush의 프레임 일이다. 병합보다 먼저 부른다.
+    static void TickBrushes(Entry& entry) noexcept;
 
     // 낡은 grass map을 조금 만들고 상태 표시줄의 작업을 맞춘다.
     void TickGrass(World& world, Entry& entry) noexcept;

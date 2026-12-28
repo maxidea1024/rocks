@@ -255,13 +255,6 @@
     },
     {
       "kind": "field",
-      "name": "Game/Terrain/RaiseBrush.RaiseBrush.Material",
-      "id": "ce7e47d55bae49c4ac75391ab9c96f6d",
-      "aliases": [],
-      "retired": false
-    },
-    {
-      "kind": "field",
       "name": "Game/Terrain/RaiseBrush.RaiseBrush.Moved",
       "id": "72e9510f6a9b4b6f83b8de2c4f83bfd3",
       "aliases": [],
@@ -271,6 +264,13 @@
       "kind": "field",
       "name": "Game/Terrain/RaiseBrush.RaiseBrush.OutputTarget",
       "id": "157f03a85d8945ce8cacf28ce9d6f949",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "Game/Terrain/RaiseBrush.RaiseBrush.Paint",
+      "id": "ce7e47d55bae49c4ac75391ab9c96f6d",
       "aliases": [],
       "retired": false
     },

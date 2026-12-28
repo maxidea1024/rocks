@@ -287,7 +287,7 @@ void TerrainEditorBrushes::ClearOldHold(Member& member, usize index) noexcept {
     }
 
     stage.hold = Hold::None;
-    stage.holdError = ErrorCode::None;
+    stage.toldError = ErrorCode::None;
     ClearFailure(member.terrainGuid, stage.layer);
 }
 
@@ -396,6 +396,7 @@ void TerrainEditorBrushes::RetryFailed() noexcept {
         member.retriesFailure = member.failure != ErrorCode::None;
         for (Stage& stage : member.stages) {
             stage.hold = stage.hold == Hold::Device ? Hold::Device : Hold::None;
+            stage.toldError = ErrorCode::None;
         }
     }
 

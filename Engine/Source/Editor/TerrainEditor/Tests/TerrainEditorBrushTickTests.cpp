@@ -12,6 +12,7 @@ namespace rocks::test::terrain_editor::brush_tick_tests_file {
 namespace {
 
 constexpr int32 TickRaise = 40;
+constexpr uint32 TickMovingFrames = 8;
 
 struct TickSeen {
     uint32 ticked = 0;
@@ -96,6 +97,40 @@ TEST(TerrainEditorBrushes_TickMovesBrush) {
     scene.Settle();
     CHECK(scene.Rendered(brush) == 2);
     CHECK(scene.IsFlat(BrushRunFlat + TickRaise) && scene.IsCurrent(1));
+}
+
+// 프레임마다 옮기는 brush의 결과도 들어간다. 멈추면 맞는 결과로 끝난다.
+TEST(TerrainEditorBrushes_BrushMovingEveryFrameIsApplied) {
+    BrushRunScene scene;
+    REQUIRE(scene.ready);
+    const ObjectHandle brush = scene.AddRaise(OpsBase, TickRaise);
+    scene.Change(brush, [](TestTerrainBrush& value) noexcept { value.tickMove = 100.0; });
+    const auto run = [&]() noexcept {
+        for (uint32 frame = 0; frame < TickMovingFrames; ++frame) {
+            scene.Brushes().TickBrushes(0.5);
+            scene.Frame();
+        }
+    };
+    run();
+    CHECK(scene.IsFlat(BrushRunFlat + TickRaise));
+    CHECK(scene.renderer.cancelled == 0 && scene.renderer.groups > 1);
+    usize rows = 0;
+    CHECK(scene.StaleKinds(rows) == TerrainMergeKind::Heightmap && rows == 1);
+
+    // 프레임마다 다시 실패해도 한 번 알린다.
+    scene.OnRender(brush, [](TestTerrainBrush&, const TerrainBrushLayer&) noexcept -> Result<void> {
+        return Result<void>::Failure(ErrorCode::DependencyFailed);
+    });
+    run();
+    CHECK(scene.Brushes().Failures().Size() == 1 && scene.editor.EditorWarnings() == 1);
+    CHECK(scene.IsFlat(BrushRunFlat + TickRaise));
+
+    scene.Raise(brush, TickRaise * 2);
+    scene.Change(brush, [](TestTerrainBrush& value) noexcept { value.tickMove = 0.0; });
+    scene.Brushes().RequestAll();
+    scene.Settle();
+    CHECK(scene.IsFlat(BrushRunFlat + TickRaise * 2) && scene.IsCurrent(1));
+    CHECK(scene.Brushes().Failures().IsEmpty());
 }
 
 // 다시 불러와도 코드가 그대로면 그리지 않는다. 다음에 그릴 때는 Initialize부터 부른다.

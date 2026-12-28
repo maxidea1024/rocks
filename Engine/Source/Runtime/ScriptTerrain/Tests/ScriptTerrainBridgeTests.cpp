@@ -63,7 +63,7 @@ constexpr StringView BrushProgram = R"(class Probe : TerrainBrush {
     }
 
     override fn ReceiveInitialize(area: TerrainBrushArea) {
-        Side = area.SizeX;
+        Side = int(area.SizeX);
     }
 
     override fn ReceiveRenderLayer(layer: TerrainBrushLayer) {
@@ -198,7 +198,7 @@ struct BrushFixture {
         const PathStep step{BrushSource.IdOf(field)};
         FieldValue value(allocator);
         CHECK((PathRead(world->Objects(), world->Access(), brush,
-                       PropertyPath{Span<const PathStep>(&step, 1)}, value)));
+                        PropertyPath{Span<const PathStep>(&step, 1)}, value)));
         return value.signedInteger;
     }
 
@@ -325,13 +325,14 @@ TEST(ScriptTerrain_FaultFailsTheCall) {
     CHECK(fixture.Targets().Release(output));
 }
 
-// 편집 호출 구간 밖에서는 Sparks가 돌지 않으므로 그릴 것이 없는 brush와 같다.
+// 편집 호출 구간 밖에서는 Sparks가 돌지 않는다. fault가 난 것과 같은 실패다.
 TEST(ScriptTerrain_BrushNeedsEditorScope) {
     BrushFixture fixture;
     REQUIRE(fixture.ready);
     const ObjectHandle brush = fixture.Spawn();
     REQUIRE(!brush.IsNull());
-    CHECK((fixture.Render(brush, TerrainBrushTarget::Height, {}, {}) == ErrorCode::Unsupported));
+    CHECK(
+        (fixture.Render(brush, TerrainBrushTarget::Height, {}, {}) == ErrorCode::DependencyFailed));
 }
 
 // 렌더링 bridge가 먼저 없으면 편집 World는 스크립트 없이 열리고 까닭이 남는다.

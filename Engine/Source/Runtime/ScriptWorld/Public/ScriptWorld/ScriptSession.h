@@ -191,7 +191,7 @@ public:
                             StringBuilderBase& reason) noexcept;
 
     // 확장 상한이다.
-    static constexpr usize MaxSessionExtensions = 8;
+    static constexpr usize MaxSessionExtensions = 16;
 
     // runtime 확장을 더한다(c2-D3). BindWorld가 runtime을 새로 만들 때 넣은 순서로 install한다
     // (travel의 다시 묶기는 install하지 않는다 — runtime이 등록을 지닌다). 실패(모두 원인 Error

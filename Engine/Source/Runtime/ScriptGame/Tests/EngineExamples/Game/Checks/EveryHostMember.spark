@@ -11,7 +11,7 @@ class EveryHostMember : Actor {
     @edit var Mark: Texture?;
     @edit var Board: RenderTargetTexture2D?;
     var Music: LoopHandle?;
-    var Screen: RenderTarget?;
+    var Drawn: RenderTarget?;
     var Copy: RenderTarget?;
     var Brush: DynamicMaterial?;
     var Menu: InputContextHold?;
@@ -62,17 +62,17 @@ class EveryHostMember : Actor {
 
     fn Draws() {
         let parent = Paint ?? return;
-        let mark = Mark ?? return;
-        let board = Board ?? return;
-        Screen = World.Rendering.OpenRenderTarget(board);
+        let stamp = Mark ?? return;
+        let shown = Board ?? return;
+        Drawn = World.Rendering.OpenRenderTarget(shown);
         Copy = World.Rendering.CreateRenderTarget(64, 32, RenderTargetTextureFormat.RGBA8);
         Brush = World.Rendering.CreateMaterial(parent);
         Brush?.SetScalar("Strength", 0.5);
         Brush?.SetVector("Tint", Color(R: 1.0, G: 0.5, B: 0.0, A: 1.0));
-        Brush?.SetTexture("Mark", mark);
-        Brush?.SetRenderTarget("Source", Screen);
-        if (Screen?.IsReady() ?? false) { Screen?.Resize(64, 32); }
-        Copy?.Resize(Screen?.Width() ?? 1, Screen?.Height() ?? 1);
+        Brush?.SetTexture("Mark", stamp);
+        Brush?.SetRenderTarget("Source", Drawn);
+        if (Drawn?.IsReady() ?? false) { Drawn?.Resize(64, 32); }
+        Copy?.Resize(Drawn?.Width() ?? 1, Drawn?.Height() ?? 1);
         Copy?.Clear(Color(R: 0.0, G: 0.0, B: 0.0, A: 0.0));
         Copy?.Draw(Brush);
     }

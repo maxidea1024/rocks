@@ -273,8 +273,8 @@ TEST(TerrainEditorBrushes_WaitsForConnectionAfterLoss) {
     CHECK(scene.IsCurrent(1));
 }
 
-// 도는 동안 brush가 바뀌면 결과를 버리고 다시 돈다. 지워지면 버리기만 한다.
-TEST(TerrainEditorBrushes_DropsResultOfChangedBrush) {
+// 도는 동안 brush가 바뀌면 부른 때의 결과를 넣고 다시 돈다. 지워지거나 하나가 더해지면 버린다.
+TEST(TerrainEditorBrushes_KeepsResultOfChangedBrush) {
     BrushRunScene scene;
     REQUIRE(scene.ready);
     const ObjectHandle brush = scene.AddRaise(OpsBase, BrushesRaise);
@@ -284,11 +284,24 @@ TEST(TerrainEditorBrushes_DropsResultOfChangedBrush) {
     scene.Change(brush, [](TestTerrainBrush& value) noexcept {
         CHECK(value.SetActorLocation(Vec3d(100.0, 0.0, 0.0)));
     });
-    scene.Frame();
-    CHECK(scene.IsFlat(BrushRunFlat));
     scene.Settle();
     CHECK(scene.renderer.groups == 2);
     CHECK(scene.IsFlat(BrushRunFlat + BrushesRaise * 2) && scene.IsCurrent(1));
+
+    // brush가 늘면 앞의 결과에는 그것이 없다.
+    scene.Brushes().RequestAll();
+    scene.Frame();
+    REQUIRE(scene.renderer.IsDrawing());
+    const ObjectHandle second = scene.AddRaise(OpsBase, BrushesRaise, 1);
+    scene.Frame();
+    CHECK(scene.IsFlat(BrushRunFlat + BrushesRaise * 2));
+    scene.Settle();
+    CHECK(scene.renderer.groups == 4);
+    CHECK(scene.IsFlat(BrushRunFlat + BrushesRaise * 3) && scene.IsCurrent(1));
+    REQUIRE(scene.GetWorld().DestroyActor(second));
+    REQUIRE(scene.GetWorld().Settle());
+    scene.Settle();
+    REQUIRE(scene.renderer.groups == 5);
 
     scene.Brushes().RequestAll();
     scene.Frame();
@@ -297,7 +310,7 @@ TEST(TerrainEditorBrushes_DropsResultOfChangedBrush) {
     REQUIRE(scene.GetWorld().Settle());
     scene.Settle();
     CHECK(scene.IsFlat(BrushRunFlat) && scene.IsCurrent(0));
-    CHECK(scene.renderer.groups == 3 && scene.renderer.LiveCount() == 0);
+    CHECK(scene.renderer.groups == 6 && scene.renderer.LiveCount() == 0);
 }
 
 // 도는 동안 입력만 바뀌면 결과를 넣고 다시 돈다.
