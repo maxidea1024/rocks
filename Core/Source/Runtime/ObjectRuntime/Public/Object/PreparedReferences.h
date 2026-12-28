@@ -3,6 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Text/StringView.h>
 #include <Object/ObjectBatchPublish.h>
 #include <Object/PathTarget.h>
 
@@ -64,6 +65,9 @@ struct ReferenceStageOps {
     // 그대로 — undo 참조 기록의 강제 끊기·교체, 배열은 nullptr).
     usize (*replaceMatching)(void* clone, ObjectHandle (*replace)(void*, ObjectHandle) noexcept,
                              void* user) noexcept = nullptr;
+    // 컨테이너 형식의 이름이다(NativeTypeName — RuntimeValueOps::typeName과 같은 규칙). 같은 형식의
+    // 표를 모듈마다 따로 만들므로 undo 참조 기록이 표 주소 대신 견준다.
+    StringView typeName{};
 };
 
 // 형식별 thunk가 준비 사본의 내용에 닿는 통로다(사용자 코드는 쓰지 않는다).
