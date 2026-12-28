@@ -16,6 +16,7 @@
 #include <Plume/PlumePortBindInfo.h>
 #include <Plume/PlumePortInstanceContext.h>
 #include <Plume/PlumeSystemInstance.h>
+#include <Platform/Fatal.h>
 #include <PlumeTestFixtures/PlumeHandSystem.h>
 #include <TestSupport/Test.h>
 
@@ -85,6 +86,31 @@ inline bool LinesMatchGolden(Span<const DebugDrawPortLine> actual, uint32 first,
     }
 
     return true;
+}
+
+// 이름이 name인 golden 즉시 경우다(없으면 Fatal).
+inline const plume_debug_draw_goldens::ImmediateCase& ImmediateCaseNamed(StringView name) noexcept {
+    for (const plume_debug_draw_goldens::ImmediateCase& golden :
+         plume_debug_draw_goldens::ImmediateCases) {
+        if (golden.name == name) {
+            return golden;
+        }
+    }
+
+    platform::Fatal("DebugDraw immediate golden case is missing");
+}
+
+// 이름이 name인 golden 지속 경우다(없으면 Fatal).
+inline const plume_debug_draw_goldens::PersistentCase&
+PersistentCaseNamed(StringView name) noexcept {
+    for (const plume_debug_draw_goldens::PersistentCase& golden :
+         plume_debug_draw_goldens::PersistentCases) {
+        if (golden.name == name) {
+            return golden;
+        }
+    }
+
+    platform::Fatal("DebugDraw persistent golden case is missing");
 }
 
 struct DebugDrawHarness {

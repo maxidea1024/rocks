@@ -30,6 +30,7 @@
 
 #include "../Private/EnginePlumeVariables.h"
 #include "EnginePlumeDebugDrawHarness.h"
+#include "EnginePlumeDebugDrawSwitchAllocator.h"
 #include "EnginePlumeEffectFixture.h"
 
 #include <string.h>
@@ -181,42 +182,6 @@ constexpr ExpectedFunction ExpectedFunctions[FunctionCount] = {
       "RotationCoordinateSpace", "Extents", "NumCellsX", "NumCellsY", "NumCellsZ", "Color"}},
 };
 
-// failing이 참이면 할당을 거절하는 allocator다(놓기는 늘 안쪽으로).
-class DebugDrawSwitchAllocator final : public Allocator {
-public:
-    explicit DebugDrawSwitchAllocator(Allocator& inner) noexcept : inner_(inner) {
-    }
-
-    Result<void*> Allocate(usize bytes, usize alignment, uint32 tag = 0) noexcept override {
-        if (failing) {
-            return Result<void*>::Failure(ErrorCode::OutOfMemory);
-        }
-
-        return inner_.Allocate(bytes, alignment, tag);
-    }
-
-    Result<void> Deallocate(void* address) noexcept override {
-        return inner_.Deallocate(address);
-    }
-
-    void TrimMemory() noexcept override {
-        inner_.TrimMemory();
-    }
-
-    void MarkThreadIdle() noexcept override {
-        inner_.MarkThreadIdle();
-    }
-
-    void MarkThreadActive() noexcept override {
-        inner_.MarkThreadActive();
-    }
-
-    bool failing = false;
-
-private:
-    Allocator& inner_;
-};
-
 // EnginePlume CVar를 콘솔로 바꾸는 설정이다(AiVariablesTestSupport.h와 같은 틀).
 struct DebugDrawVariables {
     DebugDrawVariables() noexcept : fixture(rocks::test::config::DevelopmentRules()) {
@@ -242,26 +207,6 @@ const PlumePortClassDesc* DebugDrawDesc(PlumeTypeId& type) noexcept {
     plume_hand_test::Need(static_cast<bool>(found), "DebugDrawPort type is missing");
     type = found.Value();
     return PlumePortRegistry::Find(type);
-}
-
-const goldens::ImmediateCase& ImmediateCaseNamed(StringView name) noexcept {
-    for (const goldens::ImmediateCase& golden : goldens::ImmediateCases) {
-        if (golden.name == name) {
-            return golden;
-        }
-    }
-
-    platform::Fatal("DebugDraw immediate golden case is missing");
-}
-
-const goldens::PersistentCase& PersistentCaseNamed(StringView name) noexcept {
-    for (const goldens::PersistentCase& golden : goldens::PersistentCases) {
-        if (golden.name == name) {
-            return golden;
-        }
-    }
-
-    platform::Fatal("DebugDraw persistent golden case is missing");
 }
 
 bool MatchesImmediate(DebugDrawHarness& harness, const goldens::ImmediateCase& golden) noexcept {
