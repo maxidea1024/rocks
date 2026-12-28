@@ -231,14 +231,14 @@ constexpr Choice ContactShadows[] = {{"Off", "render.contact_shadows=0"},
                                      {"On", "render.contact_shadows=1"}};
 
 // 광선이다. Default는 장면(후처리 볼륨이나 광원)이 정한 값을 쓴다.
-constexpr Choice RayTracedShadows[] = {{"Off", "render.ray_shadows.enabled=0"},
-                                       {"On (Experimental)", "render.ray_shadows.enabled=1"}};
+constexpr Choice RayTracedShadows[] = {{"Off", "render.ray_shadows.enabled=false"},
+                                       {"On (Experimental)", "render.ray_shadows.enabled=true"}};
 constexpr Choice ShadowRays[] = {
     {"Default", "render.ray_shadows.samples=-1"}, {"1", "render.ray_shadows.samples=1"},
     {"2", "render.ray_shadows.samples=2"},        {"4", "render.ray_shadows.samples=4"},
     {"8", "render.ray_shadows.samples=8"},        {"16", "render.ray_shadows.samples=16"}};
-constexpr Choice ShadowNoiseFilter[] = {{"Off", "render.ray_shadows.denoiser.enabled=0"},
-                                        {"On", "render.ray_shadows.denoiser.enabled=1"}};
+constexpr Choice ShadowNoiseFilter[] = {{"Off", "render.ray_shadows.denoiser.enabled=false"},
+                                        {"On", "render.ray_shadows.denoiser.enabled=true"}};
 constexpr Choice ReflectionDetails[] = {
     {"Half Resolution", "render.radia.reflection.downsample=2"},
     {"Full Resolution", "render.radia.reflection.downsample=1"}};
@@ -255,10 +255,10 @@ constexpr Choice RayTracedBounces[] = {{"Default", "render.ray_traced_gi.max_bou
                                        {"3", "render.ray_traced_gi.max_bounces=3"},
                                        {"4", "render.ray_traced_gi.max_bounces=4"},
                                        {"8", "render.ray_traced_gi.max_bounces=8"}};
-constexpr Choice RayTracedNoiseFilter[] = {{"Off", "render.ray_traced_gi.filter=0"},
-                                           {"On", "render.ray_traced_gi.filter=1"}};
-constexpr Choice RadiaRays[] = {{"Distance Fields", "render.radia.hardware_ray_tracing=0"},
-                                {"Hardware", "render.radia.hardware_ray_tracing=1"}};
+constexpr Choice RayTracedNoiseFilter[] = {{"Off", "render.ray_traced_gi.filter=false"},
+                                           {"On", "render.ray_traced_gi.filter=true"}};
+constexpr Choice RadiaRays[] = {{"Distance Fields", "render.radia.hardware_ray_tracing=false"},
+                                {"Hardware", "render.radia.hardware_ray_tracing=true"}};
 constexpr Choice RadiaHitLighting[] = {
     {"Surface Cache", "render.radia.hardware_ray_tracing.lighting_mode=0"},
     {"Reflections", "render.radia.hardware_ray_tracing.lighting_mode=2"},
@@ -277,8 +277,8 @@ constexpr Choice PathBounces[] = {
 constexpr Choice BrightDotFilter[] = {{"Off", "render.path_tracing.max_path_intensity=0"},
                                       {"Default", "render.path_tracing.max_path_intensity=-1"},
                                       {"Strong", "render.path_tracing.max_path_intensity=8"}};
-constexpr Choice AdaptiveSampling[] = {{"Off", "render.path_tracing.adaptive_sampling=0"},
-                                       {"On", "render.path_tracing.adaptive_sampling=1"}};
+constexpr Choice AdaptiveSampling[] = {{"Off", "render.path_tracing.adaptive_sampling=false"},
+                                       {"On", "render.path_tracing.adaptive_sampling=true"}};
 
 // 하늘이다.
 constexpr Choice Clouds[] = {{"Off", "render.volumetric_cloud=0"},
@@ -485,9 +485,9 @@ constexpr Option Options[] = {
     {Tab::RayTracing, "Ray Traced Shadows", "Rays instead of shadow maps for the lights.",
      RayTracedShadows, "debug.path_tracing=0"},
     {Tab::RayTracing, "Shadow Rays", "Rays per pixel for each light. More are smoother and slower.",
-     ShadowRays, "debug.path_tracing=0 render.ray_shadows.enabled=1"},
+     ShadowRays, "debug.path_tracing=0 render.ray_shadows.enabled=true"},
     {Tab::RayTracing, "Shadow Noise Filter", "Removes the grain of soft traced shadows.",
-     ShadowNoiseFilter, "debug.path_tracing=0 render.ray_shadows.enabled=1"},
+     ShadowNoiseFilter, "debug.path_tracing=0 render.ray_shadows.enabled=true"},
     {Tab::RayTracing, "Reflection Detail", "Rays for every pixel, or for every second one.",
      ReflectionDetails, "debug.path_tracing=0 post.reflections!=0 post.reflections!=1"},
     {Tab::RayTracing, "Reflection Bounces", "2 and more show reflections inside reflections.",
@@ -502,7 +502,7 @@ constexpr Option Options[] = {
      "debug.path_tracing=0 post.gi=2"},
     {Tab::RayTracing, "Radia Hit Lighting",
      "Where the real materials are lit instead of a stored copy of them.", RadiaHitLighting,
-     "debug.path_tracing=0 post.gi=2 render.radia.hardware_ray_tracing=1"},
+     "debug.path_tracing=0 post.gi=2 render.radia.hardware_ray_tracing=true"},
     {Tab::RayTracing, "Path Samples", "Samples per pixel until the picture is finished.",
      PathSamples, "debug.path_tracing=1"},
     {Tab::RayTracing, "Path Bounces", "Number of times each path bounces.", PathBounces,

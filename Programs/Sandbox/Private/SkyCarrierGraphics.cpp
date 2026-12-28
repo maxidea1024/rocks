@@ -118,7 +118,12 @@ bool Same(StringView left, StringView right) noexcept {
     return left == right;
 }
 
+// 참·거짓 설정의 true는 1, false는 0이다.
 double NumberOf(StringView text) noexcept {
+    if (Same(text, "true")) {
+        return 1.0;
+    }
+
     const auto number = TryParseDouble(text);
     return number ? number.Value() : 0.0;
 }
