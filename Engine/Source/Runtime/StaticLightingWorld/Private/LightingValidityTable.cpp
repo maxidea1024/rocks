@@ -22,6 +22,7 @@ Result<void> LightingValidityTable::Assign(const LevelLightingData& data) noexce
     }
 
     fingerprintVersion_ = data.fingerprintVersion;
+    publishId_ = data.publishId;
     return Result<void>::Success();
 }
 
@@ -42,6 +43,7 @@ LightingValidityTable::FindVolume(const Guid& levelInstance) const noexcept {
 
 void LightingValidityTable::Clear() noexcept {
     fingerprintVersion_ = 0;
+    publishId_ = Guid{};
     bakedLevels_.Clear();
     bakedLevelInstances_.Clear();
     instances_.Clear();

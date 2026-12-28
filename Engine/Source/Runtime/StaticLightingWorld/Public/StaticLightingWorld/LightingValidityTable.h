@@ -43,6 +43,12 @@ public:
         return fingerprintVersion_;
     }
 
+    // 자료를 게시한 번호다(LevelLightingData::publishId). 등록부가 올린 자료와 다르면 그 자료는
+    // 지난 자료다(14.16.3절). 이 칸이 생기기 전에 구운 자료면 비어 있다.
+    const Guid& PublishId() const noexcept {
+        return publishId_;
+    }
+
     // 굽기 때 World에 있던 Level의 에셋 id다(오름차순).
     Span<const Guid> BakedLevels() const noexcept {
         return bakedLevels_.View();
@@ -75,6 +81,7 @@ private:
     Result<void> Copy(const LevelLightingData& data) noexcept;
 
     uint32 fingerprintVersion_ = 0;
+    Guid publishId_;
     Array<Guid> bakedLevels_;
     Array<Guid> bakedLevelInstances_;
     Array<LightmapInstanceEntry> instances_;

@@ -3,8 +3,10 @@
 #include "../../AssetRuntime/Tests/AssetTestSupport.h"
 #include "../../AssetRuntime/Tests/GateStreamedIoTestSupport.h"
 #include "../../AssetRuntime/Tests/ManagerTestSupport.h"
+#include "../../AssetRuntime/Tests/SavedEntriesPreparer.h"
 
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <CoreTypeBindings/CoreValueTypes.generated.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
@@ -60,6 +62,8 @@ inline constexpr uint64 LitCId = 5703;
 inline constexpr uint64 LitMissingId = 5799;
 inline constexpr uint64 LitTextureIds[] = {5711, 5712, 5713, 5714};
 inline constexpr usize LitTextureCount = 4;
+// 다시 구운 자료의 텍스처 id다. 굽기는 텍스처를 늘 새 id로 만든다(14.16.2절).
+inline constexpr uint64 LitNextTextureIds[] = {5721, 5722, 5723, 5724};
 
 // 깊이 맵(2 × 2 half)과 그 bulk id다.
 inline constexpr uint32 LitDepthSize = 2;
@@ -68,9 +72,9 @@ inline constexpr uint32 LitDepthBulkId = 1;
 // 셀 몫의 벽돌 bulk id다(MakePart).
 inline constexpr uint32 LitPackedBulkId = 2;
 
-// 자료 id의 LevelLightingData::publishId다.
-inline constexpr Guid LitPublishId(uint64 id) noexcept {
-    return Guid{0x5055424c, id};
+// 자료 id를 round번 다시 구운 것의 LevelLightingData::publishId다.
+inline constexpr Guid LitPublishId(uint64 id, uint64 round = 0) noexcept {
+    return Guid{0x5055424c + round, id};
 }
 
 // 시험 굽기 키의 high다.
@@ -138,10 +142,14 @@ struct LitSpec {
     // 광원 항목의 값이다. 기본은 Static 광원이다.
     bool hasStaticLighting = true;
     int32 shadowMapChannel = 0;
+    // 다시 구운 횟수다(publishId가 달라진다).
+    uint64 round = 0;
+    // 거짓이면 publishId가 비어 있다(이 칸이 생기기 전에 구운 자료).
+    bool hasPublishId = true;
 };
 
-// 등록부 Warning을 센다("could not be loaded"·"already provided"·"could not be used"). 렌더 장면이
-// 볼륨을 쓰지 않는다는 Warning("The volume lightmap of level")도 센다.
+// 등록부 Warning을 센다("could not be loaded"·"already provided"·"could not be used"·"did not
+// arrive"). 렌더 장면이 볼륨을 쓰지 않는다는 Warning("The volume lightmap of level")도 센다.
 class RegistryWarningCounter final : public RuntimeLogSink {
 public:
     Result<void> Write(const LogEvent& event) noexcept override {
@@ -161,6 +169,8 @@ public:
             ++duplicates;
         } else if (Contains(event.messageTemplate, "could not be used")) {
             ++unusable;
+        } else if (Contains(event.messageTemplate, "did not arrive")) {
+            ++undelivered;
         }
 
         return Result<void>::Success();
@@ -180,6 +190,7 @@ public:
     uint32 unloadable = 0;
     uint32 duplicates = 0;
     uint32 unusable = 0;
+    uint32 undelivered = 0;
     uint32 unusedVolumes = 0;
 };
 
@@ -211,6 +222,11 @@ struct RegistryLogs {
         return counter.unusable;
     }
 
+    uint32 Undelivered() noexcept {
+        (void)logs.Pump();
+        return counter.undelivered;
+    }
+
     uint32 UnusedVolumes() noexcept {
         (void)logs.Pump();
         return counter.unusedVolumes;
@@ -236,7 +252,8 @@ struct ChangeRecord {
         ++record->count;
         auto* registry = world.GetSubsystem<LevelLightingRegistry>();
         if (registry != nullptr) {
-            // 알림 안에서는 찾기만 된다(더하기·지우기는 Busy).
+            // 알림 안에서는 찾기만 된다(더하기·지우기는 Busy, 새 판 요청은 무동작).
+            registry->RequestChangedData();
             auto added = registry->AddChangeListener(&Record, nullptr);
             record->addBusy = !added && added.Error() == ErrorCode::Busy;
             auto removed = registry->RemoveChangeListener(&Record, owner);
@@ -286,7 +303,8 @@ struct AuthoredLevel {
 // 쿠킹 조명 자료를 올린 AssetManager와 등록부를 가진 대상 World, Level을 짓는 author World다.
 struct RegistryScene {
     explicit RegistryScene(AssetEnv& sceneEnv) noexcept
-        : env(sceneEnv), rig(sceneEnv), depth(sceneEnv.allocator), volumeBytes(sceneEnv.allocator) {
+        : env(sceneEnv), preparer(sceneEnv.allocator), rig(sceneEnv), depth(sceneEnv.allocator),
+          volumeBytes(sceneEnv.allocator) {
     }
 
     ~RegistryScene() {
@@ -387,7 +405,7 @@ struct RegistryScene {
     bool WriteTextures() noexcept {
         ObjectRegistry& registry = *env.source;
         for (usize index = 0; index < LitTextureCount; ++index) {
-            auto made = NewPackage(registry, registry.OwnerAccess(), FixedId(LitTextureIds[index]),
+            auto made = NewPackage(registry, registry.OwnerAccess(), FixedId(textureIds[index]),
                                    PackageKind::Cooked);
             if (!made) {
                 return false;
@@ -399,7 +417,7 @@ struct RegistryScene {
             if (textures[index].IsNull() ||
                 !Keep(asset_test::Write(env.allocator, registry, texturePackages[index].Handle(),
                                         asset_test::CookedOptions()),
-                      LitTextureIds[index])) {
+                      textureIds[index])) {
                 return false;
             }
         }
@@ -443,7 +461,7 @@ struct RegistryScene {
         const BulkDataRef depthRef = bulkSource.Add(LitDepthBulkId, depth.View());
         const bool filled = asset_test::WithBorrow<LevelLightingData>(
             registry, handle, [&](LevelLightingData& value) noexcept {
-                value.publishId = LitPublishId(spec.id);
+                value.publishId = spec.hasPublishId ? LitPublishId(spec.id, spec.round) : Guid{};
                 auto at = registry.AddElement(access, handle, value.atlases);
                 if (!at) {
                     return false;
@@ -602,8 +620,8 @@ struct RegistryScene {
         return true;
     }
 
-    // 텍스처와 specs를 쓰고 AssetManager를 시작한다.
-    bool Cook(Span<const LitSpec> specs) noexcept {
+    // 텍스처와 specs를 쿠킹한다(AssetManager는 시작하지 않는다).
+    bool Write(Span<const LitSpec> specs) noexcept {
         if (!WriteTextures()) {
             return false;
         }
@@ -614,8 +632,23 @@ struct RegistryScene {
             }
         }
 
-        if (!rig.Cook()) {
+        return rig.Cook();
+    }
+
+    // 텍스처와 specs를 쿠킹하고 AssetManager를 시작한다.
+    bool Cook(Span<const LitSpec> specs) noexcept {
+        if (!Write(specs)) {
             return false;
+        }
+
+        if (isRefreshable) {
+            for (const CookedManifestEntry& entry : rig.scene.manifest.entries) {
+                if (!preparer.Save(entry)) {
+                    return false;
+                }
+            }
+
+            rig.config.preparer = &preparer;
         }
 
         if (streamedIo != nullptr) {
@@ -632,11 +665,66 @@ struct RegistryScene {
         return rig.Start();
     }
 
+    // 디스크의 파일을 version의 것으로 바꾼다(isRefreshable). AssetManager는 아직 모른다. version은
+    // Write만 한 다른 장면이고 이 장면이 쓰는 동안 산다(LitVersion).
+    bool SaveFiles(RegistryScene& version) noexcept {
+        if (!rig.io.AddScene(version.rig.scene)) {
+            return false;
+        }
+
+        for (const CookedManifestEntry& entry : version.rig.scene.manifest.entries) {
+            if (!preparer.Save(entry)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    // ids의 파일이 바뀌었다고 AssetManager에 알린다. 로드 중인 에셋은 다 읽은 뒤에 바뀐다.
+    bool Refresh(std::initializer_list<uint64> ids) noexcept {
+        Array<AssetId> assets(env.allocator);
+        for (const uint64 id : ids) {
+            if (!assets.TryPushBack(FixedId(id))) {
+                return false;
+            }
+        }
+
+        return rig.manager->RefreshAssets(assets.View()).IsOk() && rig.Pump();
+    }
+
+    bool Save(RegistryScene& version, std::initializer_list<uint64> ids) noexcept {
+        return SaveFiles(version) && Refresh(ids);
+    }
+
+    // 바뀐 에셋이 모두 새 판이 되고 등록부가 그것을 올릴 때까지 프레임을 돌린다.
+    bool SettleChanges() noexcept {
+        // 바꾸기 → 요청 → 옛 판 놓기 → 로드 중에 또 바뀐 것의 요청 → 옛 판 놓기 순이다.
+        constexpr uint32 Frames = 5;
+        for (uint32 frame = 0; frame < Frames; ++frame) {
+            registry->RequestChangedData();
+            if (!rig.Settle()) {
+                return false;
+            }
+        }
+
+        return rig.manager->PendingRefreshes() == 0;
+    }
+
     // 등록부를 가진 대상 World를 만든다. bind면 AssetManager에 묶는다.
     // isOuter면 묶는 대신 World 바깥 조회 창에 AssetManager를 둔다(에디터 편집 World와 같다).
     // extraSubsystem이 있으면 등록부 뒤에 함께 넣는다.
     bool MakeWorld(bool bind, bool isOuter = false,
                    const WorldSubsystemType* extraSubsystem = nullptr) noexcept {
+        world = NewWorld(1, isOuter, extraSubsystem);
+        registry = world.Get() != nullptr ? world->GetSubsystem<LevelLightingRegistry>() : nullptr;
+        return registry != nullptr && (!bind || registry->BindManager(*rig.manager).IsOk());
+    }
+
+    // MakeWorld와 같은 World를 하나 더 만든다(실패하면 null). context는 World마다 다르다. 받은 쪽이
+    // Shutdown한다.
+    UniquePtr<World> NewWorld(uint64 context, bool isOuter = false,
+                              const WorldSubsystemType* extraSubsystem = nullptr) noexcept {
         subsystems[0] = LevelLightingRegistry::Type();
         if (extraSubsystem != nullptr) {
             subsystems[1] = *extraSubsystem;
@@ -645,7 +733,7 @@ struct RegistryScene {
         WorldDesc desc;
         desc.name = "LightingTarget";
         desc.kind = worldKind;
-        desc.context = {0x4c5447ull, 1};
+        desc.context = {0x4c5447ull, context};
         desc.timeStep = {1.0 / 60.0, 0.25, 8};
         desc.subsystems =
             Span<const WorldSubsystemType>(subsystems, extraSubsystem != nullptr ? 2 : 1);
@@ -659,12 +747,10 @@ struct RegistryScene {
 
         auto made = UniquePtr<World>::TryMake(env.allocator, env.allocator, env.types, desc);
         if (!made || !made.Value()->Initialize()) {
-            return false;
+            return {};
         }
 
-        world = Move(made.Value());
-        registry = world->GetSubsystem<LevelLightingRegistry>();
-        return registry != nullptr && (!bind || registry->BindManager(*rig.manager).IsOk());
+        return Move(made.Value());
     }
 
     // authored Level을 대상 World로 옮겨 편입한다(lighting이 0이면 자료 없음).
@@ -907,9 +993,16 @@ struct RegistryScene {
     usize packageCount = 0;
     // 볼륨 층을 sidecar에 두는 시험이 Cook 앞에 채운다. 장면보다 오래 살아야 한다.
     asset_test::GateStreamedIo* streamedIo = nullptr;
+    // 다시 저장하는 시험이 Cook 앞에 켠다. 에디터처럼 준비자가 에셋을 넘긴다(Save·Refresh).
+    bool isRefreshable = false;
+    // AssetManager(rig)보다 오래 살아야 한다.
+    asset_test::SavedEntriesPreparer preparer;
     asset_test::ManagerRig rig;
     Array<uint8> depth;
     Array<uint8> volumeBytes;
+    // atlas 텍스처의 id다(hq·lq·sky·shadow 순). 다시 구운 장면은 LitNextTextureIds를 쓴다.
+    uint64 textureIds[LitTextureCount] = {LitTextureIds[0], LitTextureIds[1], LitTextureIds[2],
+                                          LitTextureIds[3]};
     RootRef<Package> texturePackages[LitTextureCount];
     ObjectHandle textures[LitTextureCount];
     WorldSubsystemType subsystems[2];
@@ -934,5 +1027,28 @@ inline LitSpec SpecOf(uint64 id, uint64 keyLow, bool instanceVolume = false) noe
     spec.instanceVolume = instanceVolume;
     return spec;
 }
+
+// 다시 구운 파일이다. 같은 id의 패키지를 다시 만들려면 Registry가 따로 있어야 하므로 장면을 하나 더
+// 쓴다. 저장받는 장면보다 나중에 선언해도 된다(byte는 읽는 동안만 있으면 된다).
+struct LitVersion {
+    LitVersion() noexcept : scene(env) {
+    }
+
+    // specs를 새 텍스처로 쿠킹한다. keepsTextures면 앞 판의 텍스처 id를 그대로 쓴다.
+    bool Write(Span<const LitSpec> specs, bool keepsTextures = false) noexcept {
+        for (usize index = 0; index < LitTextureCount && !keepsTextures; ++index) {
+            scene.textureIds[index] = LitNextTextureIds[index];
+        }
+
+        return RegisterRegistryTypes(env) && scene.Write(specs);
+    }
+
+    bool Write(const LitSpec& spec, bool keepsTextures = false) noexcept {
+        return Write(Span<const LitSpec>(&spec, 1), keepsTextures);
+    }
+
+    AssetEnv env;
+    RegistryScene scene;
+};
 
 } // namespace rocks::lighting_registry_test
