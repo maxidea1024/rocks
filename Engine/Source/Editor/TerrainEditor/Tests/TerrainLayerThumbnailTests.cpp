@@ -11,6 +11,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <EditorFramework/Panels/PanelContext.h>
 #include <EngineAssets/ComponentAssetLoader.h>
+#include <Terrain/Layers/TerrainLayerInfo.h>
 #include <Terrain/Render/TerrainViewMode.h>
 #include <Terrain/TerrainSettings.generated.h>
 #include <Terrain/TerrainSettings.h>
@@ -19,9 +20,11 @@
 #include <TerrainTools/Display/TerrainWorldDisplay.h>
 #include <TestSupport/Test.h>
 
+#include "../Private/Layers/TerrainLayerEntry.h"
 #include "../Private/Panel/Layers/TerrainLayerCommands.h"
 #include "../Private/Panel/Layers/TerrainLayerListView.h"
 #include "../Private/Panel/Layers/TerrainLayerRow.h"
+#include "../Private/Panel/Layers/TerrainLayerText.h"
 #include "../Private/Panel/Layers/TerrainLayerThumbnail.h"
 #include "TerrainHoleMaterialTestSupport.h"
 #include "TerrainLayerPreviewTestSupport.h"
@@ -105,6 +108,18 @@ AssetId PreviewOf(const AssetId& material, StringView layer) noexcept {
 }
 
 } // namespace
+
+// 묶음 색은 이름의 ASCII 대소문자만 가리지 않는다. 여러 byte 글자도 이름에 들어, 그런 이름끼리 같은
+// 색이 되지 않는다.
+TEST(TerrainLayerThumbnail_GroupColorKeepsNonAsciiNames) {
+    TerrainLayerEntry entry;
+    entry.hasLayerInfo = true;
+    entry.blendMethod = TerrainLayerBlendMethod::PremultipliedAlphaBlending;
+    REQUIRE(entry.blendGroup.TryAssign("\uBC14\uC704Rock\uC0B0B"));
+    const Optional<LinearColor> color = TerrainLayerGroupColor(entry);
+    REQUIRE(color.HasValue());
+    CHECK(color.Value() == TerrainLayerInfo::MakeUsageDebugColor("2:\uBC14\uC704rock\uC0B0b"));
+}
 
 // 셸이 준 것이 하나도 빠지지 않고 줄까지 간다.
 TEST(TerrainLayerThumbnail_ShellServicesReachThePanel) {

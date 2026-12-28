@@ -1106,56 +1106,76 @@ Result<ConsoleLineResult> ExecuteOffOwner(WriteChannel& channel, StringView line
     return succeed(result);
 }
 
-// JSON 문자열 하나를 붙인다(따옴표·escape).
-void AppendJsonString(StringBuilderBase& out, StringView text) noexcept {
-    static_cast<void>(out.TryAppend("\""));
-    for (const char c : text) {
-        switch (c) {
-        case '"':
-            static_cast<void>(out.TryAppend("\\\""));
-            break;
-        case '\\':
-            static_cast<void>(out.TryAppend("\\\\"));
-            break;
-        case '\n':
-            static_cast<void>(out.TryAppend("\\n"));
-            break;
-        case '\r':
-            static_cast<void>(out.TryAppend("\\r"));
-            break;
-        case '\t':
-            static_cast<void>(out.TryAppend("\\t"));
-            break;
-        default:
-            if (static_cast<unsigned char>(c) < 0x20) {
-                constexpr char Digits[] = "0123456789abcdef";
-                const char escaped[] = {'\\',           'u', '0', '0', Digits[(c >> 4) & 0xF],
-                                        Digits[c & 0xF]};
-                static_cast<void>(out.TryAppend(StringView(escaped, 6)));
-            } else {
-                const char single[] = {c};
-                static_cast<void>(out.TryAppend(StringView(single, 1)));
-            }
-
-            break;
-        }
+// JSON 문자열 안에서 그대로 쓸 수 없는 글자를 escape로 붙인다. 그대로 쓸 글자면 거짓이고 아무것도
+// 붙이지 않는다.
+bool AppendJsonEscape(StringBuilderBase& out, char c) noexcept {
+    switch (c) {
+    case '"':
+        out.Append("\\\"");
+        return true;
+    case '\\':
+        out.Append("\\\\");
+        return true;
+    case '\n':
+        out.Append("\\n");
+        return true;
+    case '\r':
+        out.Append("\\r");
+        return true;
+    case '\t':
+        out.Append("\\t");
+        return true;
+    default:
+        break;
     }
 
-    static_cast<void>(out.TryAppend("\""));
+    if (static_cast<unsigned char>(c) >= 0x20) {
+        return false;
+    }
+
+    constexpr char Digits[] = "0123456789abcdef";
+    const char escaped[] = {'\\', 'u', '0', '0', Digits[(c >> 4) & 0xF], Digits[c & 0xF]};
+    out.Append(StringView(escaped, sizeof(escaped)));
+    return true;
 }
 
-// 줄 주석에 넣을 텍스트를 붙인다(제어 문자는 escape — 줄바꿈이 주석을 끝내지 않게).
-void AppendCommentText(StringBuilderBase& out, StringView text) noexcept {
-    for (const char c : text) {
-        if (static_cast<unsigned char>(c) < 0x20 || c == 0x7F) {
-            constexpr char Digits[] = "0123456789abcdef";
-            const char escaped[] = {'\\', 'x', Digits[(c >> 4) & 0xF], Digits[c & 0xF]};
-            static_cast<void>(out.TryAppend(StringView(escaped, 4)));
-        } else {
-            const char single[] = {c};
-            static_cast<void>(out.TryAppend(StringView(single, 1)));
+// JSON 문자열 하나를 붙인다(따옴표·escape). escape할 글자 사이의 구간은 통째로 붙인다(byte 하나씩
+// 붙이면 여러 byte 글자가 잘못된 UTF-8로 거절된다). 실패는 out이 기억한다(Status).
+void AppendJsonString(StringBuilderBase& out, StringView text) noexcept {
+    StringBuilder<16> escape(out.GetAllocator());
+    out.Append("\"");
+    usize start = 0;
+    for (usize index = 0; index < text.ByteCount(); ++index) {
+        escape.Clear();
+        if (!AppendJsonEscape(escape, text.Data()[index])) {
+            continue;
         }
+
+        out.Append(text.SliceBytes(start, index - start)).Append(escape.View());
+        start = index + 1;
     }
+
+    out.Append(text.SliceBytes(start, text.ByteCount() - start)).Append("\"");
+}
+
+// 줄 주석에 넣을 텍스트를 붙인다(제어 문자는 escape — 줄바꿈이 주석을 끝내지 않게). 나머지 구간은
+// 통째로 붙인다. 실패는 out이 기억한다(Status).
+void AppendCommentText(StringBuilderBase& out, StringView text) noexcept {
+    usize start = 0;
+    for (usize index = 0; index < text.ByteCount(); ++index) {
+        const char c = text.Data()[index];
+        if (static_cast<unsigned char>(c) >= 0x20 && c != 0x7F) {
+            continue;
+        }
+
+        constexpr char Digits[] = "0123456789abcdef";
+        const char escaped[] = {'\\', 'x', Digits[(c >> 4) & 0xF], Digits[c & 0xF]};
+        out.Append(text.SliceBytes(start, index - start))
+            .Append(StringView(escaped, sizeof(escaped)));
+        start = index + 1;
+    }
+
+    out.Append(text.SliceBytes(start, text.ByteCount() - start));
 }
 
 } // namespace
@@ -1484,38 +1504,37 @@ Result<void> ConfigContext::DumpConsoleValues(String& out, bool overridesOnly) c
         return detail::LessBytes(left->name.View(), right->name.View());
     });
     StringBuilder<1024> text(*allocator_);
-    static_cast<void>(text.TryAppend("{\n  \"Settings\": {\n"));
+    text.Append("{\n  \"Settings\": {\n");
     for (usize index = 0; index < settings.Size(); ++index) {
         const detail::ConsoleSettingState& setting = *settings[index];
         const Span<const uint64> sources = detail::SourcesOf(*state, setting);
         const detail::ConfigEntry* top =
             sources.IsEmpty() ? nullptr : state->FindEntry(sources[sources.Size() - 1]);
-        static_cast<void>(text.TryAppendFormat(
-            "    // {}{} ", detail::HasBootFlags(setting.flags) ? "[boot] " : "",
-            top != nullptr ? ConfigLayerName(top->layer) : StringView("Default")));
+        text.AppendFormat("    // {}{} ", detail::HasBootFlags(setting.flags) ? "[boot] " : "",
+                          top != nullptr ? ConfigLayerName(top->layer) : StringView("Default"));
         detail::AppendCommentText(text,
                                   top != nullptr ? top->sourceName.View() : StringView("code"));
-        static_cast<void>(text.TryAppend("\n"));
-        static_cast<void>(text.TryAppend("    "));
+        text.Append("\n");
+        text.Append("    ");
         detail::AppendJsonString(text, setting.name.View());
-        static_cast<void>(text.TryAppend(": "));
+        text.Append(": ");
         switch (setting.kind) {
         case ValueKind::Bool:
         case ValueKind::Int32:
         case ValueKind::Int64:
         case ValueKind::Float32:
         case ValueKind::Float64:
-            static_cast<void>(text.TryAppend(setting.text.View()));
+            text.Append(setting.text.View());
             break;
         default:
             detail::AppendJsonString(text, setting.text.View());
             break;
         }
 
-        static_cast<void>(text.TryAppend(index + 1 < settings.Size() ? ",\n" : "\n"));
+        text.Append(index + 1 < settings.Size() ? ",\n" : "\n");
     }
 
-    static_cast<void>(text.TryAppend("  }\n}\n"));
+    text.Append("  }\n}\n");
     if (auto status = text.Status(); !status) {
         return status;
     }

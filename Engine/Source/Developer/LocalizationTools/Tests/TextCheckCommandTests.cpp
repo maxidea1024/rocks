@@ -119,7 +119,7 @@ TEST(TextCheckCommand_ProjectRootRules) {
 // 코드 문구 검사와 언어 검사: 대소문자만 다른 키(루트 사이 — 자리마다), 엔진 플러그인 접두,
 // CommonText와 같은 원문(키마다 한 번), 문장 조각(끝 공백 — 인자가 있어도, 문장 부호만 — 인자가
 // 있거나 따옴표 인용 안에 숫자가 있으면 아님), 항목 검사 발견, 확정 전 낡은 항목과 개수 줄,
-// --invariants 목록(원문 이스케이프).
+// --invariants 목록(원문 이스케이프, 여러 byte 글자는 그대로).
 TEST(TextCheckCommand_ReportsCodeAndCultureProblems) {
     CommandScratch scratch;
     MakeCleanRepository(scratch);
@@ -133,7 +133,9 @@ TEST(TextCheckCommand_ReportsCodeAndCultureProblems) {
                   "auto i = Invariant(\"i\\\"d\\tz\");\n"
                   "auto h = Loc(\"Alpha.Okay\", \"OK\");\n"
                   "auto j = Loc(\"Alpha.Label\", \"{Count} items: \");\n"
-                  "auto k = Loc(\"Alpha.Brace\", \"'{'1'}'\");\n");
+                  "auto k = Loc(\"Alpha.Brace\", \"'{'1'}'\");\n"
+                  "auto l = Invariant(\"\u2022\");\n"
+                  "auto m = Invariant(\"a\u2026\\n\u00B7\");\n");
     scratch.Write("Engine/Plugins/Tools/Zed/Zed.rocksplugin", PluginDescriptorText);
     scratch.Write("Engine/Plugins/Tools/Zed/Source/ZedMod/ZedMod.Build.cs", "// rules\n");
     scratch.Write("Engine/Plugins/Tools/Zed/Source/ZedMod/Zed.cpp",
@@ -190,8 +192,61 @@ TEST(TextCheckCommand_ReportsCodeAndCultureProblems) {
     CHECK(captured.out.View() ==
           "text-check ko: 11 texts, current 0, stale 1, new 8, unaccepted 1, rejected 1, "
           "waived 0\n"
-          "Core/Source/Runtime/Alpha/Private/Alpha.cpp:7:10: invariant \"i\\\"d\\tz\"\n");
+          "Core/Source/Runtime/Alpha/Private/Alpha.cpp:7:10: invariant \"i\\\"d\\tz\"\n"
+          "Core/Source/Runtime/Alpha/Private/Alpha.cpp:11:10: invariant \"\u2022\"\n"
+          "Core/Source/Runtime/Alpha/Private/Alpha.cpp:12:10: invariant "
+          "\"a\u2026\\n\u00B7\"\n");
     if (!err.EndsWith("text-check: 4 errors, 6 warnings\n", StringComparison::CaseSensitive)) {
+        Show(captured);
+    }
+}
+
+// 인자 자리를 따옴표로 인용한 원문(LZ20)은 키마다 첫 자리에 오류다: 닫지 않은 인용, 공백과 형식이
+// 있는 자리, case 본문과 태그 안도 본다. 따옴표를 보이는 `''{Name}''`, 중괄호만 인용한 것, 이름
+// 문법 밖의 글자는 아니다.
+TEST(TextCheckCommand_ReportsQuotedArguments) {
+    CommandScratch scratch;
+    MakeCleanRepository(scratch);
+    scratch.Write("Core/Source/Runtime/Alpha/Private/Alpha.cpp",
+                  "auto a = Loc(\"Alpha.Quoted\", \"Curve '{Name}' of {Owner}\");\n"
+                  "auto b = Loc(\"Alpha.Open\", \"Curve '{Name} is missing\");\n"
+                  "auto c = Loc(\"Alpha.Typed\", \"Total '{ Count , number}'\");\n"
+                  "auto d = Loc(\"Alpha.Case\", "
+                  "\"{Count, plural, one {'{Name}' is used} other {# are used}}\");\n"
+                  "auto e = Loc(\"Alpha.Tag\", \"Open <b>'{Path}'</b> now\");\n"
+                  "auto f = Loc(\"Alpha.Quoted\", \"Curve '{Name}' of {Owner}\");\n"
+                  "auto g = Loc(\"Alpha.Marks\", \"Curve ''{Name}''\");\n"
+                  "auto h = Loc(\"Alpha.Shown\", \"Write '{'Name'}' here\");\n"
+                  "auto i = Loc(\"Alpha.Brace\", \"Type '{' first\");\n"
+                  "auto j = Loc(\"Alpha.Lower\", \"Type '{name}' first\");\n"
+                  "auto k = Loc(\"Alpha.Half\", \"Type '{Name' first\");\n"
+                  "auto l = Loc(\"Alpha.Under\", \"Type '{A_B}' first\");\n"
+                  "auto m = Loc(\"Alpha.TagInside\", \"Delete '<b>{Name}</b>'?\");\n"
+                  "auto n = Loc(\"Alpha.Link\", \"<a href=\\\"'{Url}'\\\">Open</a>\");\n");
+    const String root = RootArgument(scratch);
+    Sync(root);
+
+    const StringView args[] = {root.View()};
+    CapturedOutput captured;
+    CHECK(RunCheck(Span<const StringView>(args), captured) == TextCheckCommandFailed);
+    const StringView err = captured.err.View();
+    CHECK(err.Contains("Core/Source/Runtime/Alpha/Private/Alpha.cpp:1:10: error: text "
+                       "'Alpha.Quoted' quotes the argument 'Name', so its value is not shown "
+                       "there; remove the single quotes, or double them ('') to show quotation "
+                       "marks\n",
+                       StringComparison::CaseSensitive));
+    CHECK(err.Contains("Alpha.cpp:2:10: error: text 'Alpha.Open' quotes the argument 'Name'",
+                       StringComparison::CaseSensitive));
+    CHECK(err.Contains("Alpha.cpp:3:10: error: text 'Alpha.Typed' quotes the argument 'Count'",
+                       StringComparison::CaseSensitive));
+    CHECK(err.Contains("Alpha.cpp:4:10: error: text 'Alpha.Case' quotes the argument 'Name'",
+                       StringComparison::CaseSensitive));
+    CHECK(err.Contains("Alpha.cpp:5:10: error: text 'Alpha.Tag' quotes the argument 'Path'",
+                       StringComparison::CaseSensitive));
+    CHECK(err.Contains("Alpha.cpp:14:10: error: text 'Alpha.Link' quotes the argument 'Url'",
+                       StringComparison::CaseSensitive));
+    CHECK(err.EndsWith("text-check: 6 errors, 0 warnings\n", StringComparison::CaseSensitive));
+    if (!err.EndsWith("text-check: 6 errors, 0 warnings\n", StringComparison::CaseSensitive)) {
         Show(captured);
     }
 }
