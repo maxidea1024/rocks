@@ -1356,8 +1356,10 @@ public:
     // 다른 객체가 된다. 도는 재생은 시작할 때의 자료를 끝까지 쓰므로, 편집기는 이것을
     // FindAnimationCompositionSource의 data와 견주어 다시 시작할지 정한다.
     //
-    // 오류: 로드하는 중이면 NotReady, 요청하지 않았거나 로드하지 못했거나 놓았으면 NotFound, 같은
-    // id를 PlayClipInSlot의 클립으로 쓰고 있으면 TypeMismatch.
+    // 새 판을 로드하지 못하면 앞의 자료가 그대로 나온다. 까닭은 로그에 남는다.
+    //
+    // 오류: 처음 로드하는 중이면 NotReady, 요청하지 않았거나 처음부터 로드하지 못했거나 놓았으면
+    // NotFound, 같은 id를 PlayClipInSlot의 클립으로 쓰고 있으면 TypeMismatch.
     Result<SharedPtr<const AnimationCompositionShared>>
     LoadedAnimationComposition(AssetId composition) const noexcept;
     // 재생 하나의 자료와, 그것을 메시와 이은 것이다. 특정 자리까지의 root motion을 미리 뽑을 때

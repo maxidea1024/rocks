@@ -25,8 +25,10 @@ PreviewFloorPlace PlaceOnPreviewFloor(Vec2d at, double radius) noexcept {
 
 Vec2d PreviewFloorPath::Follow(Vec2d moved, double radius, bool isContinuous) noexcept {
     const PreviewFloorPlace place = PlaceOnPreviewFloor(moved, radius);
-    hasJumped_ = !isContinuous || !laps_ || *laps_ != place.laps;
+    const bool isResized = place.laps != 0.0 && radius != radius_;
+    hasJumped_ = !isContinuous || !laps_ || *laps_ != place.laps || isResized;
     laps_ = place.laps;
+    radius_ = radius;
     return place.at;
 }
 

@@ -50,17 +50,41 @@ AnimationCompositionPlayState::SetContent(const AnimationCompositionPlayContent&
     rateScale_ = content.rateScale;
     frameRate_ = content.frameRate;
     needsStart_ = true;
-    if (waiting_) {
-        const Waiting waiting = *waiting_;
-        waiting_.Reset();
-        if (FindNumber(waiting.number) != AnimationCompositionNoSection) {
+    if (startsAtEntry_) {
+        startsAtEntry_ = false;
+        place_ = PathEntry();
+    }
+
+    ResumeWaiting(content.isLatest);
+    return Result<void>::Success();
+}
+
+void AnimationCompositionPlayState::ResumeWaiting(bool isLatest) noexcept {
+    if (!waiting_) {
+        return;
+    }
+
+    const Waiting waiting = *waiting_;
+    const uint32 section = FindNumber(waiting.number);
+    const bool isReady = section != AnimationCompositionNoSection &&
+                         (!waiting.head || IsInChain(section, *waiting.head));
+    if (!isReady && !isLatest) {
+        return;
+    }
+
+    if (!waiting.hasMoved) {
+        if (section != AnimationCompositionNoSection) {
             GoToSection(waiting.number, waiting.head);
-        } else if (!content.isLatest) {
-            waiting_ = waiting;
+        }
+    } else if (isReady) {
+        // 옮긴 뒤로 재생이 이어졌으면 그 자리를 지킨다.
+        ChoosePath(section, FindNumber(*waiting.head));
+        if (!path_.Contains(place_.section)) {
+            place_ = EntryOf(section);
         }
     }
 
-    return Result<void>::Success();
+    waiting_.Reset();
 }
 
 uint32 AnimationCompositionPlayState::NumberOf(uint32 section) const noexcept {
@@ -68,6 +92,10 @@ uint32 AnimationCompositionPlayState::NumberOf(uint32 section) const noexcept {
 }
 
 bool AnimationCompositionPlayState::See(const AnimationCompositionPlace& place) noexcept {
+    if (needsStart_) {
+        return false;
+    }
+
     const uint32 step = path_.StepOf(place.section);
     if (step == AnimationCompositionNoSection) {
         // 길을 다시 짓지 못했다(ChoosePath).
@@ -84,7 +112,7 @@ bool AnimationCompositionPlayState::See(const AnimationCompositionPlace& place) 
     if (isPlaying_ && path_.IsAtEnd(place_, isForward)) {
         // 순환이 중간으로 돌아가는 길을 거꾸로 갈 때만 반복인데도 끝이 있다.
         if (isLooping_) {
-            MoveTo(isForward ? path_.Start() : path_.End());
+            RestartAt(isForward ? path_.Start() : path_.End());
         } else {
             isPlaying_ = false;
         }
@@ -101,6 +129,7 @@ void AnimationCompositionPlayState::Seek(double seconds) noexcept {
     isPlaying_ = false;
     if (!HasContent()) {
         waiting_.Reset();
+        startsAtEntry_ = false;
         place_.time = static_cast<float>(math::Max(seconds, 0.0));
         return;
     }
@@ -139,7 +168,7 @@ void AnimationCompositionPlayState::GoToSection(uint32 number,
                                                 const Optional<uint32>& head) noexcept {
     const uint32 section = FindNumber(number);
     if (section == AnimationCompositionNoSection) {
-        waiting_ = Waiting{.number = number, .head = head};
+        waiting_ = Waiting{.number = number, .head = head, .hasMoved = false};
         return;
     }
 
@@ -151,15 +180,21 @@ void AnimationCompositionPlayState::GoToSection(uint32 number,
     }
 
     MoveTo(EntryOf(section));
+    if (head && !IsInChain(section, *head)) {
+        waiting_ = Waiting{.number = number, .head = head, .hasMoved = true};
+    }
 }
 
 void AnimationCompositionPlayState::PreviewAll() noexcept {
     isAll_ = true;
     waiting_.Reset();
-    if (HasContent()) {
-        ChoosePath(0, AnimationCompositionNoSection);
-        MoveTo(isPlaying_ && !MovesForward() ? path_.End() : path_.Start());
+    if (!HasContent()) {
+        startsAtEntry_ = true;
+        return;
     }
+
+    ChoosePath(0, AnimationCompositionNoSection);
+    MoveTo(PathEntry());
 }
 
 void AnimationCompositionPlayState::Play(AnimationPreviewDirection direction) noexcept {
@@ -170,7 +205,7 @@ void AnimationCompositionPlayState::Play(AnimationPreviewDirection direction) no
 
     const bool isForward = MovesForward();
     if (!isPlaying_ && HasContent() && path_.IsAtEnd(place_, isForward)) {
-        MoveTo(isForward ? path_.Start() : path_.End());
+        RestartAt(isForward ? path_.Start() : path_.End());
     }
 
     isPlaying_ = true;
@@ -262,10 +297,23 @@ Result<void> AnimationCompositionPlayState::BuildPath(AnimationCompositionPrevie
     return out.Build(sections_.View(), order, loopsTo);
 }
 
+bool AnimationCompositionPlayState::IsInChain(uint32 section, uint32 head) const noexcept {
+    const uint32 chain = chains_.FindHead(FindNumber(head));
+    return chain != AnimationCompositionChains::NoChain && chains_.Contains(chain, section);
+}
+
 void AnimationCompositionPlayState::MoveTo(const AnimationCompositionPlace& place) noexcept {
-    place_ = place;
     waiting_.Reset();
+    RestartAt(place);
+}
+
+void AnimationCompositionPlayState::RestartAt(const AnimationCompositionPlace& place) noexcept {
+    place_ = place;
     needsStart_ = true;
+}
+
+AnimationCompositionPlace AnimationCompositionPlayState::PathEntry() const noexcept {
+    return isPlaying_ && !MovesForward() ? path_.End() : path_.Start();
 }
 
 AnimationCompositionPlace AnimationCompositionPlayState::EntryOf(uint32 section) const noexcept {

@@ -151,6 +151,17 @@ TEST(EditorAnimation_PreviewFloorPathJumps) {
     path.Forget();
     (void)path.Follow(Vec2d(960.0, 0.0), Radius, true);
     CHECK(path.HasJumped());
+
+    // 접히지 않았으면 바닥의 크기가 바뀌어도 자리가 그대로다. 접힌 채로는 같은 바퀴여도 건너뛴다.
+    constexpr double Wider = 1100.0;
+    (void)path.Follow(Vec2d(960.0, 0.0), Wider, true);
+    CHECK(!path.HasJumped());
+    const Vec2d narrow = path.Follow(Vec2d(2500.0, 0.0), Radius, true);
+    CHECK(path.HasJumped() && Near(narrow.x, 500.0));
+    const Vec2d wide = path.Follow(Vec2d(2500.0, 0.0), Wider, true);
+    CHECK(path.HasJumped() && Near(wide.x, 300.0));
+    (void)path.Follow(Vec2d(2501.0, 0.0), Wider, true);
+    CHECK(!path.HasJumped());
 }
 
 } // namespace animation_preview_clock_tests_file

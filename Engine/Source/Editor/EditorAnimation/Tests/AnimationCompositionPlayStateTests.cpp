@@ -89,6 +89,18 @@ TEST(EditorAnimation_CompositionPlayStateRemembersEarlyMoves) {
     third.state.Seek(0.5);
     REQUIRE(third.GiveThree());
     CHECK(third.IsPlaced(0, 0.5f));
+
+    // 모두 보기는 고른 시간을 버리고 길의 처음에서 시작한다. 거꾸로 가면 끝이다.
+    StateBench fourth;
+    fourth.state.Seek(1.5);
+    fourth.state.PreviewAll();
+    REQUIRE(fourth.GiveThree());
+    CHECK(fourth.IsPlaced(0, 0.0f) && fourth.state.IsPreviewingAll());
+
+    StateBench fifth;
+    fifth.state.Play(Reverse);
+    REQUIRE(fifth.GiveThree());
+    CHECK(fifth.IsPlaced(2, 3.0f));
 }
 
 TEST(EditorAnimation_CompositionPlayStateSeeks) {
@@ -212,6 +224,7 @@ TEST(EditorAnimation_CompositionPlayStateStopsAtTheEnd) {
 TEST(EditorAnimation_CompositionPlayStateKnowsWhenItWentRound) {
     StateBench bench;
     REQUIRE(bench.GiveThree());
+    (void)bench.TakeStart();
     CHECK(bench.state.See({1, 1.5f}) && bench.state.See({1, 1.5f}) && !bench.state.See({1, 1.2f}));
     CHECK(bench.state.See({2, 2.0f}) && !bench.state.See({0, 0.1f}));
     bench.state.Play(Reverse);
@@ -326,6 +339,73 @@ TEST(EditorAnimation_CompositionPlayStateWaitsForNewSections) {
     REQUIRE(bench.GiveThree());
     REQUIRE(bench.Give({1, 2, 3, None}, {10, 11, 12, 15}));
     CHECK(bench.IsPlaced(0, 0.5f));
+}
+
+// 연결을 고치고 바로 그 줄을 누르면, 섹션은 도는 판에 있어도 줄의 사슬은 아직 없다.
+TEST(EditorAnimation_CompositionPlayStateWaitsForTheChain) {
+    // N(12)을 만들어 B(11)로 잇고 N 줄의 B를 누른다.
+    StateBench bench;
+    REQUIRE(bench.Give({1, None}, {10, 11}));
+    (void)bench.TakeStart();
+    bench.state.GoToSection(11, Optional<uint32>(12u));
+    CHECK(bench.IsPlaced(1, 1.0f) && bench.TakeStart());
+    CHECK(IsSamePlay(bench.state.Path().Steps(), {0, 1}));
+    // 밀린 앞 판이 먼저 와도 기다린다. 그동안 재생한 자리는 지킨다.
+    REQUIRE(bench.Give({1, None}, {10, 11}, 1.0f, false));
+    (void)bench.TakeStart();
+    (void)bench.state.See({1, 1.5f});
+    REQUIRE(bench.Give({1, None, 1}, {10, 11, 12}));
+    CHECK(IsSamePlay(bench.state.Path().Steps(), {2, 1}) && bench.IsPlaced(1, 1.5f));
+
+    // 따로 있던 C(12)를 B로 잇고 C 줄의 B를 누른다. 재생이 A로 넘어갔으면 B로 돌아온다.
+    StateBench second;
+    REQUIRE(second.Give({1, None, None}, {10, 11, 12}));
+    (void)second.TakeStart();
+    second.state.GoToSection(11, Optional<uint32>(12u));
+    (void)second.TakeStart();
+    (void)second.state.See({0, 0.5f});
+    REQUIRE(second.Give({1, None, 1}, {10, 11, 12}));
+    CHECK(IsSamePlay(second.state.Path().Steps(), {2, 1}) && second.IsPlaced(1, 1.0f));
+
+    // 가장 새 판에서도 이어지지 않으면 버린다.
+    StateBench third;
+    REQUIRE(third.Give({1, None, None}, {10, 11, 12}));
+    third.state.GoToSection(11, Optional<uint32>(12u));
+    REQUIRE(third.Give({1, None, None}, {10, 11, 12}));
+    REQUIRE(third.Give({1, None, 1}, {10, 11, 12}));
+    CHECK(IsSamePlay(third.state.Path().Steps(), {0, 1}));
+
+    // 다른 곳으로 옮기면 버린다.
+    StateBench fourth;
+    REQUIRE(fourth.Give({1, None, None}, {10, 11, 12}));
+    fourth.state.GoToSection(11, Optional<uint32>(12u));
+    fourth.state.Seek(0.5);
+    REQUIRE(fourth.Give({1, None, 1}, {10, 11, 12}));
+    CHECK(IsSamePlay(fourth.state.Path().Steps(), {0, 1}) && fourth.IsPlaced(0, 0.5f));
+}
+
+// 반복이 되감은 것은 옮긴 것이 아니라 기다리던 섹션을 버리지 않는다.
+TEST(EditorAnimation_CompositionPlayStateWaitsThroughALoop) {
+    StateBench bench;
+    // C→B→A→B를 거꾸로 가면 C의 시작에서 되감는다.
+    REQUIRE(bench.Give({1, 0, 1}, {10, 11, 12}));
+    bench.state.GoToSection(12);
+    bench.state.Play(Reverse);
+    (void)bench.TakeStart();
+    bench.state.GoToSection(13);
+    (void)bench.state.See({2, 2.0f});
+    REQUIRE(bench.TakeStart() && bench.IsPlaced(0, 1.0f));
+    REQUIRE(bench.Give({1, 0, 1, None}, {10, 11, 12, 13}));
+    CHECK(bench.IsPlaced(3, 4.0f));
+}
+
+// 옮긴 뒤 새로 시작하기 전에 온 자리는 앞 재생의 것이다.
+TEST(EditorAnimation_CompositionPlayStateIgnoresTheOldPlayback) {
+    StateBench bench;
+    REQUIRE(bench.GiveThree());
+    (void)bench.TakeStart();
+    bench.state.GoToSection(12);
+    CHECK(!bench.state.See({0, 0.5f}) && bench.IsPlaced(2, 2.0f) && bench.state.NeedsStart());
 }
 
 TEST(EditorAnimation_CompositionPlayStateRejectsBadContent) {

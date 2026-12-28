@@ -12,6 +12,15 @@ constexpr uint32 None = AnimationCompositionNoSection;
 // 눈금과 이만큼(한 프레임의 비율) 가까우면 같은 자리다. 시간이 float이라 눈금에 꼭 맞지 않는다.
 constexpr double FrameTolerance = 1.0e-3;
 
+// 시각 seconds에서 눈금을 견줄 때의 허용 오차(프레임)다. 긴 컴포지션에서는 float의 간격이 위의
+// 비율보다 크다. 그대로 두면 같은 시간을 돌려줘 한 프레임 단추가 그 자리에 멈춘다.
+double ToleranceAt(float seconds, double frameRate) noexcept {
+    // float의 간격은 값의 2^-23배를 넘지 않는다.
+    constexpr double FloatSpacing = 1.0 / 8388608.0;
+    return math::Max(FrameTolerance,
+                     math::Abs(static_cast<double>(seconds)) * FloatSpacing * frameRate);
+}
+
 } // namespace animation_composition_preview_path
 
 Result<void>
@@ -129,9 +138,9 @@ AnimationCompositionPreviewPath::StepForward(const AnimationCompositionPlace& fr
     using namespace animation_composition_preview_path;
     const Section& section = sections_[from.section];
     const double end = static_cast<double>(section.end) * frameRate;
-    const double frame =
-        math::Floor(static_cast<double>(from.time) * frameRate + FrameTolerance) + 1.0;
-    if (frame < end - FrameTolerance) {
+    const double tolerance = ToleranceAt(section.end, frameRate);
+    const double frame = math::Floor(static_cast<double>(from.time) * frameRate + tolerance) + 1.0;
+    if (frame < end - tolerance) {
         return {.section = from.section, .time = static_cast<float>(frame / frameRate)};
     }
 
@@ -162,10 +171,11 @@ AnimationCompositionPlace
 AnimationCompositionPreviewPath::LastBefore(uint32 section, float time,
                                             double frameRate) const noexcept {
     using namespace animation_composition_preview_path;
-    const double frame = math::Ceil(static_cast<double>(time) * frameRate - FrameTolerance) - 1.0;
+    const double tolerance = ToleranceAt(time, frameRate);
+    const double frame = math::Ceil(static_cast<double>(time) * frameRate - tolerance) - 1.0;
     // 시작이 눈금에 꼭 맞으면 둘 가운데 시작이다.
     const float start = sections_[section].start;
-    const double first = static_cast<double>(start) * frameRate + FrameTolerance;
+    const double first = static_cast<double>(start) * frameRate + tolerance;
     return {.section = section,
             .time = frame <= first ? start : static_cast<float>(frame / frameRate)};
 }

@@ -180,6 +180,30 @@ TEST(EditorAnimation_CompositionPathStepsOnFrames) {
     CHECK(bench.Steps({0, 0.3f}, 0, {0, 0.3f}));
 }
 
+// float의 간격이 눈금의 허용 오차보다 큰 긴 섹션에서도 누를 때마다 한 눈금씩 간다.
+TEST(EditorAnimation_CompositionPathStepsThroughLongSections) {
+    PathBench bench;
+    constexpr float Length = 1200.0f;
+    REQUIRE(bench.Build({0.0f, Length}, {0}, None).IsOk());
+    constexpr double Rate = 120.0;
+    constexpr int32 FirstFrame = 1000 * 120;
+    constexpr int32 Count = 256;
+    AnimationCompositionPlace place{.section = 0, .time = static_cast<float>(FirstFrame / Rate)};
+    bool isEven = true;
+    for (int32 frame = FirstFrame + 1; frame <= FirstFrame + Count; ++frame) {
+        place = bench.path.Step(place, 1, Rate);
+        isEven = isEven && place.time == static_cast<float>(frame / Rate);
+    }
+
+    CHECK(isEven);
+    for (int32 frame = FirstFrame + Count - 1; frame >= FirstFrame; --frame) {
+        place = bench.path.Step(place, -1, Rate);
+        isEven = isEven && place.time == static_cast<float>(frame / Rate);
+    }
+
+    CHECK(isEven);
+}
+
 // 이어지는 섹션의 끝은 다음 섹션의 시작이라 보이지 않는다.
 TEST(EditorAnimation_CompositionPathStepsAcrossSections) {
     PathBench bench;

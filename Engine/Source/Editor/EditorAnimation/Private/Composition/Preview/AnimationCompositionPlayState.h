@@ -106,7 +106,8 @@ public:
     }
 
     // 진행한 뒤의 자리를 적는다. 가는 방향의 끝이면 멈추고, 반복이면 반대쪽 끝에서 다시 시작하게
-    // 한다. 앞 자리에서 이어서 왔으면 참이다. 길을 돌아왔으면 거짓이다.
+    // 한다. 앞 자리에서 이어서 왔으면 참이다. 길을 돌아왔으면 거짓이다. NeedsStart가 참이면 그
+    // 자리는 옮기기 전의 재생의 것이므로 적지 않고 거짓을 준다.
     bool See(const AnimationCompositionPlace& place) noexcept;
 
     // 멈추고 seconds로 간다. 범위 밖은 끝에 맞추고, 유한하지 않은 값은 무시한다. 그 섹션이 길에
@@ -121,9 +122,12 @@ public:
     // --- 섹션과 길. 재생하던 중이면 이어서 재생하고 멈춰 있으면 멈춘 채다 ---
     // number의 섹션으로 간다. 거꾸로 가는 중이면 섹션의 끝이다. head가 있으면 그 섹션에서 시작하는
     // 사슬을 보고, 없으면 길에 든 섹션일 때 길을 그대로 둔다. 지금 판에 없는 섹션이면 새 판을
-    // 기다린다. 그동안 다른 곳으로 옮기면 버린다.
+    // 기다린다. 섹션은 있는데 head의 사슬이 아직 그것을 담지 않으면 먼저 옮겨 놓고, 담는 판이 오면
+    // 그 사슬로 바꾼다. 그동안 부르는 쪽이 다른 곳으로 옮기면 버린다. 반복이 되감은 것은 옮긴 것이
+    // 아니다.
     void GoToSection(uint32 number, const Optional<uint32>& head = {}) noexcept;
-    // 연결을 무시하고 놓인 순서로 모두 본다. 처음에서 시작한다.
+    // 연결을 무시하고 놓인 순서로 모두 본다. 시간이 가는 방향의 처음에서 시작한다. 멈춰 있으면
+    // 시작이다.
     void PreviewAll() noexcept;
 
     bool IsPreviewingAll() const noexcept {
@@ -180,7 +184,16 @@ private:
     void ChoosePath(uint32 section, uint32 head) noexcept;
     Result<void> BuildPath(AnimationCompositionPreviewPath& out, uint32 section,
                            uint32 head) const noexcept;
+    // section이 head(섹션의 번호)에서 시작하는 사슬에 들었는지다.
+    bool IsInChain(uint32 section, uint32 head) const noexcept;
+    // 새 판에서 기다리던 섹션으로 옮긴다.
+    void ResumeWaiting(bool isLatest) noexcept;
+    // 부르는 쪽이 옮긴 것이다. 기다리던 섹션을 버린다.
     void MoveTo(const AnimationCompositionPlace& place) noexcept;
+    // place에서 다시 시작한다. 기다리던 섹션은 그대로다.
+    void RestartAt(const AnimationCompositionPlace& place) noexcept;
+    // 시간이 가는 방향의 처음이다. 멈춰 있으면 시작이다.
+    AnimationCompositionPlace PathEntry() const noexcept;
     // 가는 방향의 처음이다. 멈춰 있으면 시작이다.
     AnimationCompositionPlace EntryOf(uint32 section) const noexcept;
     // 길의 첫 섹션이다. 판이 없으면 AnimationCompositionNoSection이다.
@@ -190,6 +203,8 @@ private:
     struct Waiting {
         uint32 number = 0;
         Optional<uint32> head;
+        // 섹션으로는 이미 옮겼고 head의 사슬만 기다린다.
+        bool hasMoved = false;
     };
 
     Array<AnimationCompositionTimelineSection> sections_;
@@ -206,6 +221,8 @@ private:
     bool isLooping_ = true;
     bool isAll_ = false;
     bool needsStart_ = false;
+    // 판이 오기 전에 자리를 고르지 않았다. 첫 판에서 길의 처음에 놓는다.
+    bool startsAtEntry_ = true;
 };
 
 } // namespace rocks::editor

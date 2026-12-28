@@ -33,7 +33,7 @@ PreviewFloorPlace PlaceOnPreviewFloor(Vec2d at, double radius) noexcept;
 class PreviewFloorPath {
 public:
     // moved(원점에서 움직인 거리)를 바닥 안으로 접은 자리를 준다. isContinuous는 앞의 자리에서
-    // 이어서 움직인 것인지다.
+    // 이어서 움직인 것인지다. 접힌 채 바닥의 크기가 바뀌어도 자리가 건너뛴다.
     Vec2d Follow(Vec2d moved, double radius, bool isContinuous) noexcept;
 
     // 다른 것이 캐릭터를 옮겼다. 다음 자리는 이어진 것이 아니다.
@@ -48,6 +48,7 @@ public:
 
 private:
     Optional<double> laps_;
+    double radius_ = 0.0;
     bool hasJumped_ = false;
 };
 
