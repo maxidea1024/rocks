@@ -18,6 +18,7 @@
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/World/TerrainMergeKind.h>
 #include <TerrainEditor/TerrainBrushFailure.h>
+#include <TerrainEditor/TerrainBrushRunTimes.h>
 #include <TerrainEditor/TerrainBrushStageStatus.h>
 #include <TerrainTools/ScriptBrush/TerrainBrushStageRun.h>
 #include <TerrainTools/ScriptBrush/TerrainBrushStageState.h>
@@ -135,6 +136,12 @@ public:
     // 정한다. 처음 쓰는 머티리얼의 셰이더를 컴파일하면 이렇다.
     bool IsRunSlow(uint64 now) const noexcept;
 
+    // 마지막으로 결과를 넣은 단에 든 시간이다. 같은 값을 Debug 로그에도 적는다. 버리거나 실패한
+    // 단은 들지 않는다.
+    const TerrainBrushRunTimes& LastRun() const noexcept {
+        return lastRun_;
+    }
+
     // 지금 실패한 채인 단이다. 다시 그리는 동안에도 남고, 성공하거나 다시 해 보라고 하면 없어진다.
     Span<const TerrainBrushFailure> Failures() const noexcept {
         return failures_.View();
@@ -244,6 +251,7 @@ private:
         // brush가 하나뿐이면 그것이다.
         ObjectHandle onlyBrush{};
         ErrorCode error = ErrorCode::None;
+        TerrainBrushRunTimes times;
     };
 
     // --- 견주기 ---
@@ -323,6 +331,7 @@ private:
     Array<Brush> brushes_{TerrainAllocator()};
     Array<TerrainBrushFailure> failures_{TerrainAllocator()};
     Run run_;
+    TerrainBrushRunTimes lastRun_;
     Targets heights_;
     Targets weights_;
     // 다음에 먼저 볼 지형이다.

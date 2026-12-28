@@ -7,13 +7,13 @@ class RaiseBrush : TerrainBrush {
     var OutputTarget: RenderTarget? = null;
     var Moved: float = 0.0;
 
-    override fn ReceiveInitialize(area: TerrainBrushArea) {
+    override fn ReceiveInitialize(area: TerrainBrushArea): Result<void> {
         let source = Shape ?? return;
         Paint = World.Rendering.CreateMaterial(source);
         Paint?.SetScalar("TexelSize", 1.0 / float(area.SizeX));
     }
 
-    override fn ReceiveRenderLayer(layer: TerrainBrushLayer) {
+    override fn ReceiveRenderLayer(layer: TerrainBrushLayer): Result<void> {
         InputTarget = Input();
         OutputTarget = Output();
         Paint?.SetRenderTarget("Input", InputTarget);
@@ -27,7 +27,7 @@ class RaiseBrush : TerrainBrush {
     }
 
     // 1초마다 다시 그린다.
-    override fn ReceiveEditorTick(seconds: float32) {
+    override fn ReceiveEditorTick(seconds: float32): Result<void> {
         Moved += float(seconds);
         if (Moved >= 1.0) {
             Moved = 0.0;

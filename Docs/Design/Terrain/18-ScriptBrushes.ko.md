@@ -15,7 +15,7 @@ class RaiseBrush : TerrainBrush {
     var InputTarget: RenderTarget? = null;
     var OutputTarget: RenderTarget? = null;
 
-    override fn ReceiveRenderLayer(layer: TerrainBrushLayer) {
+    override fn ReceiveRenderLayer(layer: TerrainBrushLayer): Result<void> {
         if (Paint == null) {
             Paint = World.Rendering.CreateMaterial(Asset("/Game/Terrain/M_RaiseBrush"));
         }
@@ -164,6 +164,7 @@ class RaiseBrush : TerrainBrush {
 - **GPU가 없으면**(명령줄, 셸이 떨어짐) 돌리지 않는다. 저장한 값과 임시 값으로 병합하고 낡음을 남긴다.
 - **높이의 형식.** 섞기를 받는 R32Float가 없는 장치에서는 단이 실패이고 까닭을 알린다. 지형의 한 변이 render target의 상한보다 커도 같다.
 - **render target의 메모리.** 8129² 높이 한 쌍은 529 MB다. 단이 도는 동안만 있다. 스크립트의 필드와 머티리얼의 값도 사용자로 남으므로, 놓기 전에 1×1로 줄인다. 그 뒤에 스크립트가 옛 값에 그려도 결과에 들지 않는다.
+- **걸린 시간.** 결과를 넣은 단마다 `TerrainEditorBrushes::LastRun()`과 Debug 로그에 구간별 시간을 적는다: 준비(아래 layer를 합침), 입력(픽셀로 바꿈), 기록(render target 만들기와 brush 부르기), 그리기(묶음을 보낸 때부터 알림까지 — 올리기, 복사, 그리기, 읽기), 넣기. 병합의 시간은 병합을 처리한 로그에 적는다.
 
 ## 18.7 다시 그리는 때
 
@@ -281,7 +282,7 @@ class RaiseBrush : TerrainBrush {
 
 GPU 접점은 가상 클래스 `TerrainBrushRenderer`이고 s3에 둔다. s3의 시험은 메모리 구현으로 돈다. s2에는 그리는 쪽이 없다: 시험이 `StoreTerrainBrushHeights`와 `StoreTerrainBrushWeights`로 결과를 적는다. s2만 있으면 brush가 있는 지형은 Resize와 Collapse All을 할 수 없으므로 s3과 함께 push한다.
 
-측정(s6): 2017², 4033² 지형에서 brush 하나의 갱신 시간을 입력 만들기, 올리기, 그리기, 읽기, 병합으로 나눠 잰다. 레벨 파일이 커지는 크기도 잰다. 늦음이 눈에 띄면 바뀐 사각형만 그리는 길(UE의 `FInputWorldArea`처럼 brush가 읽는 여백을 스스로 밝힌다)을 더한다. `TerrainBrushArea`가 이미 영역을 받으므로 스크립트는 바뀌지 않는다.
+측정(s6): 2017², 4033² 지형에서 brush 하나의 갱신 시간을 18.6절의 구간과 병합으로 나눠 잰다. 묶음 안의 올리기와 읽기는 따로 알 수 없으므로 아무것도 그리지 않는 brush의 시간으로 본다. 그 시간을 뺀 나머지가 그리기다. 레벨 파일이 커지는 크기도 잰다. 늦음이 눈에 띄면 바뀐 사각형만 그리는 길(UE의 `FInputWorldArea`처럼 brush가 읽는 여백을 스스로 밝힌다)을 더한다. `TerrainBrushArea`가 이미 영역을 받으므로 스크립트는 바뀌지 않는다.
 
 ## 18.12 시험
 

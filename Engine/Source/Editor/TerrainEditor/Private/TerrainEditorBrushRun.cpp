@@ -32,6 +32,8 @@ namespace {
 // 장치를 잃어 버린 묶음을 이만큼 잇달아 다시 하면 새 연결을 기다린다.
 constexpr uint32 BrushRunMaxLostGroups = 3;
 
+constexpr uint64 BrushRunMicrosecond = 1'000;
+
 constexpr TerrainMergeKind BrushRunBothKinds =
     TerrainMergeKind::Heightmap | TerrainMergeKind::Weightmap;
 
@@ -78,6 +80,7 @@ void TerrainEditorBrushes::Start() noexcept {
     failure.terrainGuid = member.terrainGuid;
     failure.layer = stage.layer;
     failure.brush = source.brushes.Size() == 1 ? source.brushes[0] : ObjectHandle{};
+    const uint64 madeAt = platform::MonotonicNanoseconds();
     auto made = TerrainBrushStageRun::Make(world_, member.terrainGuid, source,
                                            stage.isRequested ? BrushRunBothKinds : stage.stale,
                                            paintLayers_);
@@ -105,7 +108,10 @@ void TerrainEditorBrushes::Start() noexcept {
     }
 
     stage.isRequested = false;
+    const uint64 drawnAt = platform::MonotonicNanoseconds();
+    run_.times.prepare = drawnAt - madeAt;
     const bool isDrawn = DrawAll(failure);
+    run_.times.record = platform::MonotonicNanoseconds() - drawnAt - run_.times.input;
     // brush가 스스로 바꾼 값은 다음 판정의 기준이 된다.
     world_.FlushDeferredEditEffects();
     MarkServed(source.brushes.View());
@@ -190,9 +196,11 @@ bool TerrainEditorBrushes::DrawTarget(usize target, TerrainBrushFailure& failure
     const TerrainBrushRunTarget& item = run_.work.Targets()[target];
     Targets& pair = TargetsOf(item.kind);
     failure.reason = TerrainBrushFailureReason::Input;
+    const uint64 filledAt = platform::MonotonicNanoseconds();
     auto pixels = render::RenderBlob::TryAllocate(TerrainAllocator(), run_.work.ImageBytes(target));
     auto filled = pixels ? run_.work.FillInput(target, pixels.Value().MutableView())
                          : Result<void>::Failure(pixels.Error());
+    run_.times.input += platform::MonotonicNanoseconds() - filledAt;
     if (!filled) {
         failure.error = filled.Error();
         return false;
@@ -338,6 +346,7 @@ void TerrainEditorBrushes::HandleDrawn(uint64 group, Result<void> result) noexce
 
     // 결과는 편집할 수 있는 때(Advance)에 넣는다.
     run_.phase = Phase::Drawn;
+    run_.times.draw = platform::MonotonicNanoseconds() - run_.startedAt;
     run_.group = 0;
     run_.error = result ? ErrorCode::None : result.Error();
     for (const uint64 read : run_.reads) {
@@ -387,6 +396,7 @@ bool TerrainEditorBrushes::Finish() noexcept {
     }
 
     lostGroups_ = 0;
+    const uint64 storedAt = platform::MonotonicNanoseconds();
     TerrainBrushFailure failure;
     failure.terrainGuid = terrainGuid;
     failure.layer = layer;
@@ -412,6 +422,13 @@ bool TerrainEditorBrushes::Finish() noexcept {
 
     auto stored = run_.work.Store(world_, state);
     const TerrainMergeKind kinds = run_.work.Kinds();
+    TerrainBrushRunTimes times = run_.times;
+    times.terrainGuid = terrainGuid;
+    times.layer = layer;
+    times.sizeX = run_.work.Area().sizeX;
+    times.sizeY = run_.work.Area().sizeY;
+    times.targets = static_cast<uint32>(run_.work.Targets().Size());
+    times.store = platform::MonotonicNanoseconds() - storedAt;
     DropRun(false);
     MarkModifiedTerrainProxies(world_, history_);
     if (!stored) {
@@ -433,6 +450,15 @@ bool TerrainEditorBrushes::Finish() noexcept {
     stage->hold = Hold::None;
     stage->toldError = ErrorCode::None;
     ClearFailure(terrainGuid, layer);
+    lastRun_ = times;
+    Log::Debug(LogTerrainEditor,
+               "Applied the script brushes of terrain {Terrain}, edit layer {Layer} "
+               "({Width} x {Height}, {Targets} targets) in microseconds: prepare {Prepare}, input "
+               "{Input}, record {Record}, draw {Draw}, store {Store}",
+               terrainGuid, layer, times.sizeX, times.sizeY, times.targets,
+               times.prepare / BrushRunMicrosecond, times.input / BrushRunMicrosecond,
+               times.record / BrushRunMicrosecond, times.draw / BrushRunMicrosecond,
+               times.store / BrushRunMicrosecond);
     return stored.Value() > 0;
 }
 

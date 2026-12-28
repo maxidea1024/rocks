@@ -29,7 +29,7 @@ inline constexpr Guid ScriptBrushOutputFunctionId{0x53545242ull, 0x4f55545001ull
 // 때마다 다시 받는다.
 //
 // 사용 예(Sparks):
-//   override fn ReceiveRenderLayer(layer: TerrainBrushLayer) {
+//   override fn ReceiveRenderLayer(layer: TerrainBrushLayer): Result<void> {
 //       InputTarget = Input();
 //       OutputTarget = Output();
 //       Material?.SetRenderTarget("Input", InputTarget);

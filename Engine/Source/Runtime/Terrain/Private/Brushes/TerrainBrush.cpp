@@ -33,7 +33,7 @@ TerrainBrush::TerrainBrush(Allocator& allocator) noexcept
 }
 
 Result<void> TerrainBrush::InitSubobjectDefaults(SubobjectDefaultsContext& context) noexcept {
-    return context.With(&TerrainBrush::sceneRoot_, [](SceneComponent& root) noexcept {
+    return context.With(&TerrainBrush::sceneRoot, [](SceneComponent& root) noexcept {
         root.SetMobility(ComponentMobility::Static);
         return Result<void>::Success();
     });

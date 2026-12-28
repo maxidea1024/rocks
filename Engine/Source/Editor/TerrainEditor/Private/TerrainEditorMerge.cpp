@@ -25,6 +25,7 @@
 #include <Object/ObjectRegistry.h>
 #include <Object/PropertyPath.h>
 #include <Object/TypeLease.h>
+#include <Platform/Clock.h>
 #include <Terrain/Actors/Terrain.generated.h>
 #include <Terrain/Actors/TerrainProxy.generated.h>
 #include <Terrain/Components/TerrainCollisionComponent.generated.h>
@@ -593,6 +594,7 @@ Result<usize> TerrainEditorMerge::ProcessPending() noexcept {
         deferredPending_ = false;
     }
 
+    const uint64 startedAt = platform::MonotonicNanoseconds();
     Array<Guid> groupTerrains(TerrainAllocator());
     options.groupTerrains = &groupTerrains;
     options.missingPatchLevels = &missingPatchLevels_;
@@ -635,6 +637,8 @@ Result<usize> TerrainEditorMerge::ProcessPending() noexcept {
     // 병합이 실패해도 바뀐 component가 있을 수 있다.
     if (!pending.IsEmpty()) {
         brushes_.NoteMerged();
+        Log::Debug(LogTerrainEditor, "Merged {Count} terrains in {Time} microseconds", processed,
+                   (platform::MonotonicNanoseconds() - startedAt) / 1'000);
     }
 
     ProcessRenderData();

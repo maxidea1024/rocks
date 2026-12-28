@@ -36,10 +36,14 @@ TEST(TerrainEditorBrushes_AppliesAndStops) {
     CHECK(scene.IsFlat(BrushRunFlat));
     usize rows = 0;
     CHECK(scene.StaleKinds(rows) == TerrainMergeKind::Heightmap && rows == 1);
+    CHECK(scene.Brushes().LastRun().targets == 0);
     scene.Settle();
     CHECK(scene.IsFlat(BrushRunFlat + BrushesRaise));
     CHECK(scene.IsCurrent(1));
     CHECK(scene.Rendered(brush) == 1);
+    const TerrainBrushRunTimes& times = scene.Brushes().LastRun();
+    CHECK(times.targets == 1 && times.sizeX > 1 && times.sizeY > 1);
+    CHECK(times.terrainGuid == OpsTerrainGuid() && times.layer == OpsLayerGuid(OpsBase));
     CHECK(scene.renderer.groups == 1 && scene.renderer.taken == 1);
     CHECK(scene.renderer.LiveCount() == 0);
     CHECK(!subsystem.WantsEditorFrame());

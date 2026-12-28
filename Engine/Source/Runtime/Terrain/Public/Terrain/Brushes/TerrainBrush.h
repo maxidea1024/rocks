@@ -38,7 +38,7 @@ namespace rocks {
 //       var InputTarget: RenderTarget? = null;
 //       var OutputTarget: RenderTarget? = null;
 //
-//       override fn ReceiveRenderLayer(layer: TerrainBrushLayer) {
+//       override fn ReceiveRenderLayer(layer: TerrainBrushLayer): Result<void> {
 //           if (Material == null) {
 //               Material = World.Rendering.CreateMaterial(Asset("/Game/Terrain/M_RaiseBrush"));
 //           }
@@ -196,7 +196,7 @@ public:
     // 바꾸고, 저장하지 않는 필드에 여기서 넣은 값에 기대지 않는다.
     //
     // 사용 예(Sparks — 칠 layer "Rock"만 바꾼다):
-    //   override fn ReceivePlaced() {
+    //   override fn ReceivePlaced(): Result<void> {
     //       AffectHeight = false;
     //       AffectWeights = true;
     //       AffectedLayers = ["Rock"];
@@ -224,6 +224,8 @@ protected:
     virtual Result<void> RenderLayer(const TerrainBrushLayer& layer) noexcept;
     virtual Result<void> EditorTick(double seconds) noexcept;
 
+    ROCKS_PROPERTY(Subobject, Root) ObjectRef<SceneComponent> sceneRoot;
+
     // 필드 setter의 Apply다. 붙은 곳을 다시 검사하게 한다. 다시 그릴지는 에디터가 값으로 정한다.
     void OnBrushValueAssigned() noexcept;
 
@@ -236,8 +238,6 @@ protected:
 private:
     // Sparks가 name을 재정의했는지다.
     bool HasScript(StringView name) const noexcept;
-
-    ROCKS_PROPERTY(Subobject, Root) ObjectRef<SceneComponent> sceneRoot_;
 
     ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnBrushValueAssigned", Name = "affectHeight",
                    ScriptWritable, Edit, Category = "Settings", DisplayName = "Affect Height",

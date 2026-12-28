@@ -58,24 +58,24 @@ constexpr StringView BrushProgram = R"(class Probe : TerrainBrush {
     var InputTarget: RenderTarget? = null;
     var OutputTarget: RenderTarget? = null;
 
-    override fn ReceivePlaced() {
+    override fn ReceivePlaced(): Result<void> {
         Placed += 1;
     }
 
-    override fn ReceiveInitialize(area: TerrainBrushArea) {
+    override fn ReceiveInitialize(area: TerrainBrushArea): Result<void> {
         Side = int(area.SizeX);
     }
 
-    override fn ReceiveRenderLayer(layer: TerrainBrushLayer) {
+    override fn ReceiveRenderLayer(layer: TerrainBrushLayer): Result<void> {
         InputTarget = Input();
         OutputTarget = Output();
         InputWide = InputTarget?.Width() ?? -1;
         OutputHigh = OutputTarget?.Height() ?? -1;
         if (layer.Target == TerrainBrushTarget.Visibility) { Holes += 1; }
-        if (Mode == 1) { Side = Side / (Mode - 1); }
+        if (Mode == 1) { Side = Math.Div(Side, Mode - 1); }
     }
 
-    override fn ReceiveEditorTick(seconds: float32) {
+    override fn ReceiveEditorTick(_: float32): Result<void> {
         Ticks += 1;
         InputTarget = Input();
         OutputTarget = Output();
@@ -139,7 +139,7 @@ struct BrushFixture {
         }
 
         for (const StringView file : BrushSchemas) {
-            if (!detail::AddSchemaFile(allocator, compiled, file)) {
+            if (!rocks::test::script_runtime::detail::AddSchemaFile(allocator, compiled, file)) {
                 return false;
             }
         }

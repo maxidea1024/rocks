@@ -101,13 +101,6 @@
     },
     {
       "kind": "field",
-      "name": "rocks::TerrainBrush::sceneRoot_",
-      "id": "e2474bf4f6d04cd6babac40c96889c63",
-      "aliases": [],
-      "retired": false
-    },
-    {
-      "kind": "field",
       "name": "rocks::TerrainBrush::terrain_",
       "id": "05372fe5f09547408ef01d9522fdd100",
       "aliases": [],
@@ -2166,7 +2159,7 @@
     },
     {
       "kind": "subobject",
-      "name": "rocks::TerrainBrush::sceneRoot_",
+      "name": "rocks::TerrainBrush::sceneRoot",
       "id": "53b1c6b66fb44268aeabad9fcc480a1e",
       "aliases": [],
       "retired": false
