@@ -8,10 +8,12 @@ namespace rocks::detail {
 void WriteRigInputs(RigHierarchy& rig, Span<ControlRigElementInput> inputs) noexcept {
     // 앞 프레임에 쓴 값이 남아 있으면 부모와 자식의 바탕이 섞인다.
     for (ControlRigElementInput& input : inputs) {
-        const ControlRigElementValue current = ReadRigElement(rig, input.element);
-        const ControlRigElementValue base = input.base->Take(current);
-        if (!(base == current)) {
-            WriteRigElement(rig, input.element, base);
+        if (input.base != nullptr) {
+            const ControlRigElementValue current = ReadRigElement(rig, input.element);
+            const ControlRigElementValue base = input.base->Take(current);
+            if (!(base == current)) {
+                WriteRigElement(rig, input.element, base);
+            }
         }
 
         input.rank = rig.ParentRank(input.element);
@@ -27,7 +29,9 @@ void WriteRigInputs(RigHierarchy& rig, Span<ControlRigElementInput> inputs) noex
                                               {.target = input.target, .weight = input.weight});
         }
 
-        input.base->Remember(ReadRigElement(rig, input.element));
+        if (input.base != nullptr) {
+            input.base->Remember(ReadRigElement(rig, input.element));
+        }
     }
 }
 

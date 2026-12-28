@@ -9,7 +9,9 @@
 #include <ControlRig/RigPoseKind.h>
 #include <ControlRig/RigValueView.h>
 #include <ControlRigAnimation/ControlRigLink.h>
+#include <ControlRigAnimation/ControlRigLinkDirection.h>
 #include <ControlRigAnimation/ControlRigLinkState.h>
+#include <ControlRigAnimation/ControlRigMeshLink.h>
 #include <ControlRigAnimation/ControlRigSetOptions.h>
 #include <ControlRigAnimation/ControlRigSpace.h>
 #include <Core/Containers/Array.h>
@@ -60,7 +62,8 @@ enum class ControlRigRunPhase : uint8;
 //
 // - 게임을 돌리는 World에서만 돈다. 편집기에서 돌면 저장되는 자리를 덮어쓴다.
 // - 이 컴포넌트를 rig가 움직이는 것에 붙이지 않는다. 둘을 나란히 붙인다.
-// - 끄거나 rig를 비우면 출력은 마지막 자리에 남는다.
+// - 끄거나 rig를 비우면 출력은 마지막 자리에 남는다. 자세를 주던 스켈레탈 메시는 자기 재생으로
+//   돌아간다.
 // - 이벤트의 처리기나, 출력이 옮겨지며 난 알림에서 이 컴포넌트를 부를 때 되는 일은 12.3절의 표를
 //   따른다. 되지 않는 일은 Busy나 NotReady다.
 //
@@ -104,6 +107,23 @@ public:
     Result<void> SetLinks(Span<const ControlRigLink> links) noexcept;
     // 마지막으로 돌 때의 상태다. 없는 번호거나 rig를 연결하기 전이면 NotReady다.
     ControlRigLinkState LinkState(uint32 index) const noexcept;
+
+    // 스켈레탈 메시의 본과 커브를 이름으로 한꺼번에 잇는다. 출력이면 메시는 재생하던 것 대신
+    // rig의 자세를 쓰고, 잇기를 지우거나 rig가 멈추면 처음부터 다시 재생한다. 메시에 붙일 때는
+    // 본이나 소켓이 아니라 메시 자신에 붙인다. 오류는 위의 같은 함수와 같다.
+    //
+    // 사용 예:
+    //   ControlRigMeshLink body;
+    //   body.componentName = names.body;
+    //   (void)rig.AddMeshLink(body);
+    Span<const ControlRigMeshLink> MeshLinks() const noexcept {
+        return meshLinks_.View();
+    }
+
+    Result<uint32> AddMeshLink(const ControlRigMeshLink& link) noexcept;
+    Result<void> RemoveMeshLink(uint32 index) noexcept;
+    Result<void> SetMeshLinks(Span<const ControlRigMeshLink> links) noexcept;
+    ControlRigLinkState MeshLinkState(uint32 index) const noexcept;
 
     // --- 값 ---
 
@@ -188,6 +208,14 @@ public:
                    Help = "Puts the bones back to the initial pose before each solve.")
     bool resetsToInitial = true;
 
+    // 이 Actor에 있는 스켈레탈 메시의 이름이다. rig를 만들 때 그 메시의 기준 자세를 이름이 같은
+    // 본의 처음 자세로 쓰고, Import Bones 노드가 그 메시의 본을 읽는다. 비우면 처음 자세는 rig의
+    // 것이고, Import Bones는 첫 메시 잇기의 메시를 읽는다.
+    ROCKS_PROPERTY(Edit, Category = "Control Rig",
+                   Help = "Skeletal mesh of this actor whose reference pose becomes the initial "
+                          "pose of the bones.")
+    Name referenceMesh;
+
     // 켜면 입력이나 이 컴포넌트의 자리가 마지막으로 풀 때보다 문턱을 넘게 바뀌었거나, 함수로 값을
     // 바꾼 프레임에만 푼다(UE lazy evaluation). 풀지 않는 프레임에는 beforeSolve와 solveFinished를
     // 내지 않고, 앞의 결과를 출력에 쓴다. 시간이나 상태에 따라 달라지는 rig와, resetsToInitial을
@@ -236,6 +264,8 @@ private:
     void ReleaseRig() noexcept;
     // data가 비었으면 멈춘다.
     void ApplyLoadedRig(const AssetId& asset, SharedPtr<const ControlRigData> data) noexcept;
+    // 기준 메시가 바뀌었으면 다시 연결하게 한다.
+    void RefreshReference() noexcept;
     // data_를 연결한다. 도는 중이거나 메모리가 모자라면 다음 프레임에 한다.
     void BindRig() noexcept;
     // 자료와 실행 상태를 버린다. 도는 중이면 남은 일을 하지 않게 한다.
@@ -246,6 +276,9 @@ private:
     void OnLinksAssigned() noexcept;
     // 잇기를 다시 찾고 Tick 순서를 맞춘다. 오류: OutOfMemory.
     Result<void> RefreshLinks() noexcept;
+    void OnMeshLinksChanged() noexcept;
+    // 자세를 주던 메시를 놓는다. 다시 돌면 잡는다.
+    void ReleasePoses() noexcept;
     Result<void> UpdateTickOrder() noexcept;
 
     // --- 한 프레임(ControlRigComponentUpdate.cpp) ---
@@ -280,9 +313,14 @@ private:
     bool Solve(double seconds) noexcept;
     void WriteInputs() noexcept;
     // 출력할 요소의 자리를 적어 둔다.
-    void KeepOutputs() noexcept;
+    void KeepOutputs(bool isSolvedNow) noexcept;
     Result<void> SortOutputs() noexcept;
     void WriteOutputs(TeleportMode teleport) noexcept;
+    // 스켈레탈 메시의 자세를 준다. 거짓이면 남은 일을 하지 않는다.
+    bool WritePoses() noexcept;
+    // 메시 잇기의 상태를 이번 프레임에 쓴 결과로 적는다.
+    void ClearRefusedMeshes(ControlRigLinkDirection direction) noexcept;
+    void NoteMeshes(ControlRigLinkDirection direction) noexcept;
     // 거짓이면 쓸 수 없는 자리다.
     bool WriteComponent(uint32 index, TeleportMode teleport) noexcept;
     bool WriteInstance(uint32 index, TeleportMode teleport) noexcept;
@@ -303,6 +341,13 @@ private:
                           "links use the same target, the later one is used.")
     Array<ControlRigLink> links_;
     ROCKS_SETTER(AssignLinks, links_)
+
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnLinksAssigned", Name = "meshLinks", Edit,
+                   Category = "Control Rig",
+                   Help = "Skeletal meshes whose bones and curves are linked to the rig elements "
+                          "with the same names.")
+    Array<ControlRigMeshLink> meshLinks_;
+    ROCKS_SETTER(AssignMeshLinks, meshLinks_)
 
     ROCKS_NATIVE() Allocator* allocator_ = nullptr;
     // 읽기를 요청했거나 읽은 에셋이다.

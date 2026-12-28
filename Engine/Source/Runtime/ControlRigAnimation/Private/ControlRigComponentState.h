@@ -2,6 +2,8 @@
 
 #include "ControlRigInputWriter.h"
 #include "ControlRigLinkTable.h"
+#include "ControlRigMeshRows.h"
+#include "ControlRigReferenceMesh.h"
 #include "ControlRigTickOrder.h"
 
 #include <Base/Types.h>
@@ -34,12 +36,16 @@ struct ControlRigOutputOrder {
 // ControlRigComponent의 실행 상태다.
 struct ControlRigComponentState {
     explicit ControlRigComponentState(Allocator& allocator) noexcept
-        : rig(allocator), links(allocator), order(allocator), inputs(allocator), outputs(allocator),
-          inputComponents(allocator), outputComponents(allocator) {
+        : rig(allocator), links(allocator), meshes(allocator), reference(allocator),
+          order(allocator), inputs(allocator), outputs(allocator), inputComponents(allocator),
+          outputComponents(allocator), posedMeshes(allocator), curves(allocator) {
     }
 
     ControlRigInstance rig;
     ControlRigLinkTable links;
+    // 스켈레탈 메시와 주고받는 본과 커브다.
+    ControlRigMeshRows meshes;
+    ControlRigReferenceMesh reference;
     ControlRigTickOrder order;
 
     ControlRigRunPhase phase = ControlRigRunPhase::Idle;
@@ -47,6 +53,8 @@ struct ControlRigComponentState {
     bool needsBind = false;
     // links_가 바뀌었다. 표를 처음부터 다시 만든다.
     bool needsLinks = true;
+    // meshLinks_가 바뀌었다.
+    bool needsMeshLinks = true;
     // 도는 중에 만들기를 요청했다. 다음 프레임에 한다.
     bool wantsConstruction = false;
     // 입력이 그대로여도 다음에는 풀어야 한다(12.5절).
@@ -69,6 +77,8 @@ struct ControlRigComponentState {
     Array<ControlRigOutputOrder> outputs;
     Array<ObjectHandle> inputComponents;
     Array<ObjectHandle> outputComponents;
+    Array<ObjectHandle> posedMeshes;
+    Array<ControlRigCurveInput> curves;
 };
 
 } // namespace rocks::detail

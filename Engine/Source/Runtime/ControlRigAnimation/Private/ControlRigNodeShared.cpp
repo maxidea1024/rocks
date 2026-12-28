@@ -1,8 +1,8 @@
 #include "ControlRigNodeShared.h"
 
+#include "ControlRigMeshBones.h"
+
 #include <AnimationGraph/AnimationBindContext.h>
-#include <AnimationRuntime/PoseSkeleton.h>
-#include <ControlRig/ControlRigBone.h>
 #include <ControlRig/RigProgram.h>
 #include <ControlRigAnimation/ControlRigNodeAsset.h>
 #include <Core/Move.h>
@@ -75,34 +75,7 @@ Result<void> ControlRigNodeShared::Bind(AnimationBindContext& context,
 }
 
 Result<void> ControlRigNodeShared::MakeBones(AnimationBindContext& context) noexcept {
-    const PoseSkeleton& bones = context.Bones();
-    Array<ControlRigBone> list(allocator_);
-    if (auto reserved = list.TryReserve(bones.BoneCount() + bones.Sockets().Size()); !reserved) {
-        return reserved;
-    }
-
-    const Span<const Transform3f> reference = bones.ReferenceLocal();
-    for (uint32 bone = 0; bone < bones.BoneCount(); ++bone) {
-        const ControlRigBone entry{bones.BoneName(bone), bones.ParentIndex(bone),
-                                   reference[bone].ToTransform3d(), false};
-        if (auto added = list.TryPushBack(entry); !added) {
-            return added;
-        }
-    }
-
-    for (const PoseSocket& socket : bones.Sockets()) {
-        // 본이 없는 소켓은 메시를 읽을 때 알렸다.
-        if (socket.bone < 0) {
-            continue;
-        }
-
-        const ControlRigBone entry{socket.name, socket.bone, socket.local.ToTransform3d(), true};
-        if (auto added = list.TryPushBack(entry); !added) {
-            return added;
-        }
-    }
-
-    auto made = ControlRigBones::Create(list.View(), context.CurveNames(), allocator_);
+    auto made = detail::MakeMeshRigBones(context.Bones(), context.CurveNames(), allocator_);
     if (!made) {
         return Result<void>::Failure(made.Error());
     }

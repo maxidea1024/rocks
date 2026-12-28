@@ -1,11 +1,13 @@
 #include "ControlRigLinkTable.h"
 
 #include "ControlRigAnimationLog.h"
+#include "ControlRigElementValue.h"
+#include "ControlRigLinkTarget.h"
 
+#include <Base/InitializerList.h>
 #include <ControlRig/ControlRigInstance.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
-#include <Object/ObjectRegistry.h>
 #include <World/Actor.generated.h>
 #include <World/Actor.h>
 #include <World/Component.generated.h>
@@ -17,6 +19,10 @@
 #include <WorldIntegration/Components/InstancedStaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/InstancedStaticMeshComponent.h>
 #include <WorldIntegration/Components/MeshComponent.generated.h>
+#include <WorldIntegration/Components/SkeletalMeshComponent.generated.h>
+#include <WorldIntegration/Components/SkeletalMeshComponent.h>
+#include <WorldIntegration/Components/SkeletalMeshPoseView.h>
+#include <WorldIntegration/Components/SkinnedMeshShared.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 
 namespace rocks::detail {
@@ -42,6 +48,22 @@ const char* ReasonOf(State state) noexcept {
     case State::CarriesTheRig:
         return "the rig component is attached to it and would move with it; attach both side by "
                "side";
+    case State::NotSkeletalMesh:
+        return "bones and curves need a skeletal mesh component";
+    case State::MissingBone:
+        return "the mesh has no such bone";
+    case State::NothingInCommon:
+        return "no bone or curve of the mesh has the name of a rig element";
+    case State::PosedByAnother:
+        return "another component poses the mesh";
+    case State::FollowsAnotherMesh:
+        return "the mesh follows the pose of another mesh";
+    case State::ReadsOwnPose:
+        return "this component poses the mesh and would read its own result; use a Control Rig "
+               "node in the animation graph of the mesh";
+    case State::AttachedToBone:
+        return "the rig component is attached to a bone or socket of the mesh it poses; attach it "
+               "to the mesh itself";
     case State::NotMovable:
         return "the component is not movable";
     case State::Simulating:
@@ -53,31 +75,43 @@ const char* ReasonOf(State state) noexcept {
     case State::Linked:
     case State::NotReady:
     case State::WaitingForActor:
+    case State::WaitingForMesh:
         break;
     }
 
     return nullptr;
 }
 
-bool IsUsableScene(World& world, ObjectHandle component) noexcept {
-    bool isUsable = false;
-    (void)world.With<SceneComponent>(component, [&](const SceneComponent& value) noexcept {
-        isUsable = value.IsRegistered() && value.GetState() != ComponentState::PendingDestroy;
-    });
-    return isUsable;
+// 본이나 커브를 잇는 줄인지다.
+bool UsesPose(const ControlRigLink& link) noexcept {
+    return !link.bone.IsNone() || link.elementKind == RigElementKind::Curve;
+}
+
+// 커브 줄이 쓰는 메시의 커브다.
+Name CurveOf(const ControlRigLink& link) noexcept {
+    return link.bone.IsNone() ? link.element : link.bone;
 }
 
 bool LinksTheSame(const ControlRigLink& left, const ControlRigLink& right) noexcept {
-    return left.usesOtherActor == right.usesOtherActor &&
-           (!left.usesOtherActor || left.actor.Handle() == right.actor.Handle()) &&
-           left.componentName == right.componentName && left.instance == right.instance &&
-           left.elementKind == right.elementKind && left.element == right.element &&
-           left.direction == right.direction;
+    return TargetOf(left) == TargetOf(right) && left.bone == right.bone &&
+           left.instance == right.instance && left.elementKind == right.elementKind &&
+           left.element == right.element && left.direction == right.direction;
 }
 
-// 자리가 있는 요소인지다.
-bool HasPlace(const ControlRigInstance& rig, uint32 element) noexcept {
-    return HasRigTransform(rig.Hierarchy().Kind(element)) && !rig.Hierarchy().IsChannel(element);
+// 두 줄이 World의 같은 것을 움직이는지다.
+bool MovesTheSame(const ControlRigLink& left, const ControlRigLinkSlot& leftSlot,
+                  const ControlRigLink& right, const ControlRigLinkSlot& rightSlot) noexcept {
+    if (leftSlot.component != rightSlot.component || leftSlot.usesPose != rightSlot.usesPose) {
+        return false;
+    }
+
+    if (!leftSlot.usesPose) {
+        return leftSlot.instance == rightSlot.instance;
+    }
+
+    const bool isCurve = left.elementKind == RigElementKind::Curve;
+    return isCurve == (right.elementKind == RigElementKind::Curve) &&
+           (isCurve ? CurveOf(left) == CurveOf(right) : leftSlot.bone == rightSlot.bone);
 }
 
 } // namespace control_rig_link_table
@@ -90,6 +124,16 @@ Result<void> ControlRigLinkTable::Reset(usize count) noexcept {
     isEdited_ = true;
     slots_.Clear();
     return slots_.TryResize(count);
+}
+
+Result<void> ControlRigLinkTable::ResetMeshes(usize count) noexcept {
+    if (auto reserved = meshes_.TryReserve(count); !reserved) {
+        return reserved;
+    }
+
+    isEdited_ = true;
+    meshes_.Clear();
+    return meshes_.TryResize(count);
 }
 
 Result<void> ControlRigLinkTable::Rearrange(Span<const ControlRigLink> before,
@@ -113,72 +157,13 @@ Result<void> ControlRigLinkTable::Rearrange(Span<const ControlRigLink> before,
     return Result<void>::Success();
 }
 
-ObjectHandle ControlRigLinkTable::FindNamed(World& world, ObjectHandle actor, Name name) noexcept {
-    ObjectHandle found;
-    NamePool* const names = world.Objects().Names();
-    const auto wanted =
-        names != nullptr ? names->Acquire(name) : Result<NameLease>::Failure(ErrorCode::NotReady);
-    if (!wanted) {
-        return found;
-    }
-
-    (void)world.With<Actor>(actor, [&](const Actor& value) noexcept {
-        for (const ObjectHandle component : value.Components()) {
-            // 이름을 바꾸거나 지우는 중인 것은 건너뛴다.
-            if (found.IsNull() && world.Objects().GetName(world.Access(), component, nameText_) &&
-                NameTextEquals(nameText_.View(), wanted.Value().View()) &&
-                control_rig_link_table::IsUsableScene(world, component)) {
-                found = component;
-            }
-        }
-    });
-    return found;
-}
-
-ControlRigLinkState ControlRigLinkTable::FindComponent(World& world, ObjectHandle self,
-                                                       const ControlRigLink& link,
-                                                       ControlRigLinkSlot& slot) noexcept {
-    if (!control_rig_link_table::IsUsableScene(world, slot.component)) {
-        slot.component = {};
-        slot.instance = {};
-        ObjectHandle actor = link.actor.Handle();
-        if (!link.usesOtherActor) {
-            const auto owner = world.With<Component>(
-                self, [](const Component& value) noexcept { return value.GetOwner(); });
-            actor = owner ? owner.Value() : ObjectHandle{};
-        }
-
-        const auto root = world.With<Actor>(
-            actor, [](const Actor& value) noexcept { return value.RootComponent(); });
-        if (!root) {
-            return ControlRigLinkState::WaitingForActor;
-        }
-
-        if (!link.componentName.IsNone()) {
-            slot.component = FindNamed(world, actor, link.componentName);
-        } else if (link.usesOtherActor &&
-                   control_rig_link_table::IsUsableScene(world, root.Value())) {
-            slot.component = root.Value();
-        }
-
-        if (slot.component.IsNull()) {
-            return ControlRigLinkState::MissingComponent;
-        }
-    }
-
-    if (slot.component == self) {
-        return ControlRigLinkState::OwnComponent;
-    }
-
-    if (link.instance < 0) {
-        return ControlRigLinkState::Linked;
-    }
-
+ControlRigLinkState ControlRigLinkTable::FindInstance(World& world, int32 instance,
+                                                      ControlRigLinkSlot& slot) noexcept {
     bool isFound = false;
     (void)world.With<InstancedStaticMeshComponent>(
         slot.component, [&](const InstancedStaticMeshComponent& mesh) noexcept {
             if (slot.instance.IsNull()) {
-                if (const auto id = mesh.GetInstanceId(link.instance)) {
+                if (const auto id = mesh.GetInstanceId(instance)) {
                     slot.instance = id.Value();
                 }
             }
@@ -186,6 +171,97 @@ ControlRigLinkState ControlRigLinkTable::FindComponent(World& world, ObjectHandl
             isFound = mesh.FindInstance(slot.instance).IsOk();
         });
     return isFound ? ControlRigLinkState::Linked : ControlRigLinkState::MissingInstance;
+}
+
+ControlRigLinkState ControlRigLinkTable::CheckPose(World& world, ObjectHandle self,
+                                                   ObjectHandle component,
+                                                   ControlRigLinkDirection direction,
+                                                   uint64& generation) const noexcept {
+    generation = 0;
+    const bool isOutput = direction == ControlRigLinkDirection::Output;
+    ErrorCode error = ErrorCode::None;
+    const auto found = world.With<SkeletalMeshComponent>(
+        component, [&](const SkeletalMeshComponent& mesh) noexcept {
+            const SkeletalMeshPoseView pose = mesh.PoseView();
+            generation = pose.IsReady() ? pose.mesh->generation : 0;
+            if (isOutput) {
+                const auto allowed = mesh.CanTakePose(self);
+                error = allowed ? ErrorCode::None : allowed.Error();
+            }
+        });
+    if (!found) {
+        return ControlRigLinkState::NotSkeletalMesh;
+    }
+
+    if (generation == 0 || error == ErrorCode::NotReady) {
+        return ControlRigLinkState::WaitingForMesh;
+    }
+
+    if (error != ErrorCode::None) {
+        return error == ErrorCode::AlreadyExists ? ControlRigLinkState::PosedByAnother
+                                                 : ControlRigLinkState::FollowsAnotherMesh;
+    }
+
+    if (!isOutput) {
+        return GivesPose(component) ? ControlRigLinkState::ReadsOwnPose
+                                    : ControlRigLinkState::Linked;
+    }
+
+    for (const Ancestor& ancestor : ancestors_) {
+        if (ancestor.component == component && ancestor.isBySocket) {
+            return ControlRigLinkState::AttachedToBone;
+        }
+    }
+
+    return ControlRigLinkState::Linked;
+}
+
+ControlRigLinkState ControlRigLinkTable::FindBone(World& world, const ControlRigLink& link,
+                                                  ControlRigLinkSlot& slot) noexcept {
+    if (link.elementKind == RigElementKind::Curve) {
+        return ControlRigLinkState::Linked;
+    }
+
+    if (slot.bone != ControlRigLinkSlot::UnknownBone) {
+        return slot.bone < 0 ? ControlRigLinkState::MissingBone : ControlRigLinkState::Linked;
+    }
+
+    (void)world.With<SkeletalMeshComponent>(
+        slot.component, [&](const SkeletalMeshComponent& mesh) noexcept {
+            const SkeletalMeshPoseView pose = mesh.PoseView();
+            slot.bone =
+                pose.IsReady() ? pose.mesh->bones.FindBone(link.bone) : ControlRigLinkSlot::NoBone;
+        });
+    return slot.bone < 0 ? ControlRigLinkState::MissingBone : ControlRigLinkState::Linked;
+}
+
+bool ControlRigLinkTable::GivesPose(ObjectHandle component) const noexcept {
+    for (const ControlRigMeshLinkSlot& mesh : meshes_) {
+        if (mesh.component == component && mesh.givesPose) {
+            return true;
+        }
+    }
+
+    for (const ControlRigLinkSlot& slot : slots_) {
+        if (slot.component == component && slot.givesPose) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+ControlRigLinkState ControlRigLinkTable::FindMesh(World& world, ObjectHandle self,
+                                                  const ControlRigMeshLink& link,
+                                                  ControlRigMeshLinkSlot& slot) noexcept {
+    slot.meshGeneration = 0;
+    ControlRigLinkState state =
+        FindLinkTarget(world, self, TargetOf(link), nameText_, slot.component);
+    if (state == ControlRigLinkState::Linked) {
+        state = CheckPose(world, self, slot.component, link.direction, slot.meshGeneration);
+    }
+
+    return state;
 }
 
 ControlRigLinkState
@@ -197,8 +273,8 @@ ControlRigLinkTable::CheckOutput(World& world, const ControlRigLink& link,
         return state;
     }
 
-    for (const ObjectHandle ancestor : ancestors_) {
-        if (ancestor == slot.component) {
+    for (const Ancestor& ancestor : ancestors_) {
+        if (ancestor.component == slot.component) {
             return ControlRigLinkState::CarriesTheRig;
         }
     }
@@ -224,16 +300,31 @@ ControlRigLinkState ControlRigLinkTable::Find(World& world, ObjectHandle self,
                                               const ControlRigInstance& rig,
                                               const ControlRigLink& link,
                                               ControlRigLinkSlot& slot) noexcept {
-    if (const auto state = FindComponent(world, self, link, slot);
-        state != ControlRigLinkState::Linked) {
-        return state;
+    const ObjectHandle before = slot.component;
+    const bool isOutput = link.direction == ControlRigLinkDirection::Output;
+    slot.usesPose = control_rig_link_table::UsesPose(link);
+    ControlRigLinkState state =
+        FindLinkTarget(world, self, TargetOf(link), nameText_, slot.component);
+    if (slot.component != before) {
+        slot.instance = {};
     }
 
-    if (link.direction == ControlRigLinkDirection::Output) {
-        if (const auto state = CheckOutput(world, link, slot);
-            state != ControlRigLinkState::Linked) {
-            return state;
+    if (state == ControlRigLinkState::Linked && slot.usesPose) {
+        const uint64 generation = slot.meshGeneration;
+        state = CheckPose(world, self, slot.component, link.direction, slot.meshGeneration);
+        slot.bone = generation == slot.meshGeneration ? slot.bone : ControlRigLinkSlot::UnknownBone;
+        if (state == ControlRigLinkState::Linked) {
+            state = FindBone(world, link, slot);
         }
+    } else if (state == ControlRigLinkState::Linked) {
+        state = link.instance >= 0 ? FindInstance(world, link.instance, slot) : state;
+        if (state == ControlRigLinkState::Linked && isOutput) {
+            state = CheckOutput(world, link, slot);
+        }
+    }
+
+    if (state != ControlRigLinkState::Linked) {
+        return state;
     }
 
     // 아직 만들지 않은 rig다. 순서를 정할 수 있게 컴포넌트는 찾아 두었다.
@@ -245,23 +336,26 @@ ControlRigLinkState ControlRigLinkTable::Find(World& world, ObjectHandle self,
         return ControlRigLinkState::MissingElement;
     }
 
-    return control_rig_link_table::HasPlace(rig, slot.element)
-               ? ControlRigLinkState::Linked
-               : ControlRigLinkState::WrongElementKind;
+    // 종류가 Curve면 usesPose다. 남은 것은 채널 컨트롤이다.
+    return rig.Hierarchy().IsChannel(slot.element) ? ControlRigLinkState::WrongElementKind
+                                                   : ControlRigLinkState::Linked;
 }
 
 Result<void> ControlRigLinkTable::CollectAncestors(World& world, ObjectHandle self) noexcept {
     ancestors_.Clear();
     ObjectHandle scene = self;
     while (true) {
-        const auto parent = world.With<SceneComponent>(
-            scene, [](const SceneComponent& value) noexcept { return value.Parent(); });
-        if (!parent || parent.Value().IsNull()) {
+        Ancestor ancestor;
+        (void)world.With<SceneComponent>(scene, [&](const SceneComponent& value) noexcept {
+            ancestor.component = value.Parent();
+            ancestor.isBySocket = !value.AttachSocketName().IsEmpty();
+        });
+        if (ancestor.component.IsNull()) {
             return Result<void>::Success();
         }
 
-        scene = parent.Value();
-        if (auto added = ancestors_.TryPushBack(scene); !added) {
+        scene = ancestor.component;
+        if (auto added = ancestors_.TryPushBack(ancestor); !added) {
             return added;
         }
     }
@@ -286,8 +380,9 @@ void ControlRigLinkTable::ReplaceEarlier(Span<const ControlRigLink> links) noexc
             const bool isSame =
                 other.found == ControlRigLinkState::Linked &&
                 links[later].direction == links[index].direction &&
-                (isOutput ? other.component == slot.component && other.instance == slot.instance
-                          : other.element == slot.element);
+                (isOutput
+                     ? control_rig_link_table::MovesTheSame(links[index], slot, links[later], other)
+                     : other.element == slot.element);
             if (isSame) {
                 slot.state = ControlRigLinkState::Replaced;
                 break;
@@ -298,40 +393,119 @@ void ControlRigLinkTable::ReplaceEarlier(Span<const ControlRigLink> links) noexc
 
 Result<void> ControlRigLinkTable::Refresh(World& world, ObjectHandle self,
                                           const ControlRigInstance& rig,
-                                          Span<const ControlRigLink> links) noexcept {
-    ROCKS_ASSERT(links.Size() == slots_.Size());
+                                          Span<const ControlRigLink> links,
+                                          Span<const ControlRigMeshLink> meshLinks) noexcept {
+    ROCKS_ASSERT(links.Size() == slots_.Size() && meshLinks.Size() == meshes_.Size());
     if (auto collected = CollectAncestors(world, self); !collected) {
         return collected;
     }
 
     const bool isRebuilt = elementSerial_ != rig.ConstructionSerial();
-    bool isChanged = isRebuilt || isEdited_;
+    isChanged_ = isRebuilt || isEdited_;
+    if (isRebuilt) {
+        for (ControlRigLinkSlot& slot : slots_) {
+            slot.element = RigHierarchy::NoElement;
+        }
+    }
+
+    // 자세를 주는 메시를 먼저 알아야 그 메시를 읽는 입력을 거른다.
+    for (const auto direction : {ControlRigLinkDirection::Output, ControlRigLinkDirection::Input}) {
+        RefreshMeshes(world, self, rig, meshLinks, direction);
+        RefreshLinks(world, self, rig, links, direction);
+    }
+
+    isEdited_ = false;
+    elementSerial_ = rig.ConstructionSerial();
+    if (!isChanged_) {
+        return Result<void>::Success();
+    }
+
+    ++serial_;
+    ReplaceEarlier(links);
+    for (usize index = 0; index < slots_.Size(); ++index) {
+        Report(self, rig, links[index], slots_[index], slots_[index].state);
+    }
+
+    return Result<void>::Success();
+}
+
+void ControlRigLinkTable::RefreshMeshes(World& world, ObjectHandle self,
+                                        const ControlRigInstance& rig,
+                                        Span<const ControlRigMeshLink> links,
+                                        ControlRigLinkDirection direction) noexcept {
+    for (usize index = 0; index < meshes_.Size(); ++index) {
+        const ControlRigMeshLink& link = links[index];
+        if (link.direction != direction) {
+            continue;
+        }
+
+        ControlRigMeshLinkSlot& slot = meshes_[index];
+        const ControlRigMeshLinkSlot before = slot;
+        slot.found = FindMesh(world, self, link, slot);
+        slot.givesPose = slot.found == ControlRigLinkState::Linked &&
+                         direction == ControlRigLinkDirection::Output;
+        // 아직 만들지 않은 rig다.
+        if (slot.found == ControlRigLinkState::Linked && rig.ConstructionSerial() == 0) {
+            slot.found = ControlRigLinkState::NotReady;
+        }
+
+        const bool isChanged = slot.found != before.found || slot.component != before.component ||
+                               slot.meshGeneration != before.meshGeneration;
+        isChanged_ = isChanged_ || isChanged;
+        // 이름이 같은 것이 있는지와 쓸 수 없는 자리였는지는 쓰는 쪽이 적는다.
+        if (isChanged) {
+            NoteMesh(self, rig, link, slot, slot.found);
+        }
+    }
+}
+
+void ControlRigLinkTable::RefreshLinks(World& world, ObjectHandle self,
+                                       const ControlRigInstance& rig,
+                                       Span<const ControlRigLink> links,
+                                       ControlRigLinkDirection direction) noexcept {
     for (usize index = 0; index < slots_.Size(); ++index) {
         const ControlRigLink& link = links[index];
+        if (link.direction != direction) {
+            continue;
+        }
+
         ControlRigLinkSlot& slot = slots_[index];
-        // 새 줄은 아직 요소를 찾지 않았다.
-        if (isRebuilt || slot.found == ControlRigLinkState::NotReady) {
+        // 새 줄과 다시 만든 rig는 아직 요소를 찾지 않았다.
+        if (isChanged_ && slot.element == RigHierarchy::NoElement) {
             slot.element = rig.Hierarchy().Find({link.elementKind, link.element});
         }
 
         const ObjectHandle component = slot.component;
         const PrimitiveInstanceId instance = slot.instance;
+        const uint64 generation = slot.meshGeneration;
         const ControlRigLinkState found = Find(world, self, rig, link, slot);
-        isChanged = isChanged || found != slot.found || component != slot.component ||
-                    !(instance == slot.instance);
+        isChanged_ = isChanged_ || found != slot.found || component != slot.component ||
+                     !(instance == slot.instance) || generation != slot.meshGeneration;
         slot.found = found;
+        // 가중이 0이면 잇지 않은 것과 같으므로 메시의 재생을 바꾸지 않는다.
+        slot.givesPose = slot.usesPose && found == ControlRigLinkState::Linked &&
+                         direction == ControlRigLinkDirection::Output &&
+                         RigLinkWeight(link.weight) > 0.0f;
+    }
+}
+
+void ControlRigLinkTable::NoteMesh(ObjectHandle self, const ControlRigInstance& rig,
+                                   const ControlRigMeshLink& link, ControlRigMeshLinkSlot& slot,
+                                   ControlRigLinkState state) const noexcept {
+    slot.state = state;
+    if (state == slot.reported) {
+        return;
     }
 
-    isEdited_ = false;
-    elementSerial_ = rig.ConstructionSerial();
-    if (isChanged) {
-        ReplaceEarlier(links);
-        for (usize index = 0; index < slots_.Size(); ++index) {
-            Report(self, rig, links[index], slots_[index], slots_[index].state);
-        }
+    slot.reported = state;
+    if (const char* const reason = control_rig_link_table::ReasonOf(state)) {
+        const auto component = rig.Rig().program->Names().Acquire(link.componentName);
+        Log::Warning(LogControlRigAnimation,
+                     "Control rig component #{Slot}: the link to mesh \"{Component}\" is not used: "
+                     "{Reason}",
+                     self.slot, component ? component.Value().View() : StringView("root"),
+                     StringView(reason));
     }
-
-    return Result<void>::Success();
 }
 
 void ControlRigLinkTable::NoteTransform(ObjectHandle self, const ControlRigInstance& rig,

@@ -15,7 +15,7 @@ enum class ControlRigLinkState : uint8 {
     MissingComponent,
     MissingInstance,
     MissingElement,
-    // 자리가 없는 요소다: 커브와 채널.
+    // 자리가 없는 채널 컨트롤이다.
     WrongElementKind,
     // 뒤의 줄이 같은 요소에 쓰거나 같은 대상을 움직인다.
     Replaced,
@@ -25,6 +25,21 @@ enum class ControlRigLinkState : uint8 {
     CarriesTheRig,
     // 시작한 뒤에 움직일 수 없는 컴포넌트다(Static, Stationary).
     NotMovable,
+    // 본이나 커브를 잇는데 스켈레탈 메시가 아니다.
+    NotSkeletalMesh,
+    // 메시를 아직 로드하지 않았다.
+    WaitingForMesh,
+    MissingBone,
+    // 메시 잇기인데 메시와 rig에 이름이 같은 본도 커브도 없다.
+    NothingInCommon,
+    // 다른 컴포넌트가 이 메시의 자세를 준다.
+    PosedByAnother,
+    // 다른 메시의 자세를 따르는 메시다.
+    FollowsAnotherMesh,
+    // 이 컴포넌트가 자세를 주는 메시의 본이나 커브를 읽으려 한다.
+    ReadsOwnPose,
+    // 이 컴포넌트가, 자세를 주려는 메시의 본이나 소켓에 붙어 있다.
+    AttachedToBone,
     // 물리가 움직인다.
     Simulating,
     // 서버가 움직인다.

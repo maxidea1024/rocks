@@ -22,7 +22,8 @@ using detail::ControlRigRunPhase;
 namespace control_rig_component {
 
 // 순서를 정하는 데 쓰는 잇기인지다. 만들기를 기다리는 동안에도 컴포넌트는 안다.
-bool IsOrdered(const detail::ControlRigLinkSlot& slot) noexcept {
+template <class Slot>
+bool IsOrdered(const Slot& slot) noexcept {
     return !slot.component.IsNull() && (slot.state == ControlRigLinkState::Linked ||
                                         slot.state == ControlRigLinkState::UnusableTransform ||
                                         slot.state == ControlRigLinkState::NotReady);
@@ -33,7 +34,7 @@ bool IsOrdered(const detail::ControlRigLinkSlot& slot) noexcept {
 ControlRigComponent::ControlRigComponent(Allocator& allocator) noexcept
     : SceneComponent(allocator), beforeConstruction(allocator), constructionFinished(allocator),
       beforeSolve(allocator), solveFinished(allocator), rig_(allocator), links_(allocator),
-      allocator_(&allocator) {
+      meshLinks_(allocator), allocator_(&allocator) {
     PrimaryTick().tick = true;
 }
 
@@ -60,6 +61,7 @@ void ControlRigComponent::OnStart() noexcept {
 void ControlRigComponent::OnDisable() noexcept {
     if (state_) {
         state_->isInterrupted = true;
+        ReleasePoses();
     }
 
     SceneComponent::OnDisable();
@@ -84,6 +86,15 @@ uint32 ControlRigComponent::RemapRegenerationHandles(ActorRegenerationRemap rema
         for (detail::ControlRigLinkSlot& slot : state_->links.Slots()) {
             changed += RemapRegenerationHandle(slot.component, remap, user);
         }
+
+        for (detail::ControlRigMeshLinkSlot& slot : state_->links.Meshes()) {
+            changed += RemapRegenerationHandle(slot.component, remap, user);
+        }
+
+        state_->meshes.ForEachComponent([&](ObjectHandle& component) noexcept {
+            changed += RemapRegenerationHandle(component, remap, user);
+        });
+        changed += RemapRegenerationHandle(state_->reference.Component(), remap, user);
 
         state_->order.Invalidate();
     }
@@ -190,7 +201,83 @@ ControlRigLinkState ControlRigComponent::LinkState(uint32 index) const noexcept 
     return state_->links.Slots()[index].state;
 }
 
+Result<uint32> ControlRigComponent::AddMeshLink(const ControlRigMeshLink& link) noexcept {
+    if (IsRunning()) {
+        return Result<uint32>::Failure(ErrorCode::Busy);
+    }
+
+    if (auto added = meshLinks_.TryPushBack(link); !added) {
+        return Result<uint32>::Failure(added.Error());
+    }
+
+    OnMeshLinksChanged();
+    return Result<uint32>::Success(static_cast<uint32>(meshLinks_.Size() - 1));
+}
+
+Result<void> ControlRigComponent::RemoveMeshLink(uint32 index) noexcept {
+    if (IsRunning()) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (index >= meshLinks_.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    (void)meshLinks_.TryRemoveAt(index);
+    OnMeshLinksChanged();
+    return Result<void>::Success();
+}
+
+Result<void> ControlRigComponent::SetMeshLinks(Span<const ControlRigMeshLink> links) noexcept {
+    if (IsRunning()) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    Array<ControlRigMeshLink> copy(meshLinks_.GetAllocator());
+    if (auto copied = copy.TryAppend(links); !copied) {
+        return copied;
+    }
+
+    meshLinks_ = Move(copy);
+    OnMeshLinksChanged();
+    return Result<void>::Success();
+}
+
+void ControlRigComponent::OnMeshLinksChanged() noexcept {
+    if (state_) {
+        state_->needsMeshLinks = true;
+        state_->needsSolve = true;
+    }
+
+    if (auto notified = NotifyChanged<&ControlRigComponent::meshLinks_>(); !notified) {
+        WarnFieldNotify(notified.Error());
+    }
+}
+
+ControlRigLinkState ControlRigComponent::MeshLinkState(uint32 index) const noexcept {
+    if (!state_ || state_->needsLinks || state_->needsMeshLinks || index >= meshLinks_.Size()) {
+        return ControlRigLinkState::NotReady;
+    }
+
+    return state_->links.Meshes()[index].state;
+}
+
+void ControlRigComponent::ReleasePoses() noexcept {
+    if (state_ && HasWorld()) {
+        state_->meshes.Release(GetWorld(), Handle());
+    }
+}
+
 Result<void> ControlRigComponent::RefreshLinks() noexcept {
+    if (state_->needsLinks || state_->needsMeshLinks) {
+        // 메시 잇기에는 지킬 바탕이 없으므로 언제나 처음부터 찾는다.
+        if (auto reset = state_->links.ResetMeshes(meshLinks_.Size()); !reset) {
+            return reset;
+        }
+
+        state_->needsMeshLinks = false;
+    }
+
     if (state_->needsLinks) {
         if (auto reset = state_->links.Reset(links_.Size()); !reset) {
             return reset;
@@ -199,9 +286,16 @@ Result<void> ControlRigComponent::RefreshLinks() noexcept {
         state_->needsLinks = false;
     }
 
-    if (auto refreshed = state_->links.Refresh(GetWorld(), Handle(), state_->rig, links_.View());
+    if (auto refreshed = state_->links.Refresh(GetWorld(), Handle(), state_->rig, links_.View(),
+                                               meshLinks_.View());
         !refreshed) {
         return refreshed;
+    }
+
+    if (auto matched = state_->meshes.Refresh(GetWorld(), Handle(), state_->rig, state_->links,
+                                              links_.View(), meshLinks_.View());
+        !matched) {
+        return matched;
     }
 
     return UpdateTickOrder();
@@ -210,16 +304,40 @@ Result<void> ControlRigComponent::RefreshLinks() noexcept {
 Result<void> ControlRigComponent::UpdateTickOrder() noexcept {
     Array<ObjectHandle>& inputs = state_->inputComponents;
     Array<ObjectHandle>& outputs = state_->outputComponents;
+    Array<ObjectHandle>& posed = state_->posedMeshes;
     inputs.Clear();
     outputs.Clear();
+    posed.Clear();
+    // 자세를 주는 메시는 rig가 거기에 붙어 있어도 rig 뒤에 돈다.
+    const auto addPosed = [&](ObjectHandle mesh) noexcept {
+        auto added = outputs.TryPushBack(mesh);
+        return added ? posed.TryPushBack(mesh) : Move(added);
+    };
     const Span<const detail::ControlRigLinkSlot> slots = state_->links.Slots();
     for (usize index = 0; index < slots.Size(); ++index) {
         if (!control_rig_component::IsOrdered(slots[index])) {
             continue;
         }
 
+        const ObjectHandle component = slots[index].component;
         const bool isInput = links_[index].direction == ControlRigLinkDirection::Input;
-        if (auto added = (isInput ? inputs : outputs).TryPushBack(slots[index].component); !added) {
+        if (auto added = isInput                 ? inputs.TryPushBack(component)
+                         : slots[index].usesPose ? addPosed(component)
+                                                 : outputs.TryPushBack(component);
+            !added) {
+            return added;
+        }
+    }
+
+    const Span<const detail::ControlRigMeshLinkSlot> meshes = state_->links.Meshes();
+    for (usize index = 0; index < meshes.Size(); ++index) {
+        if (!control_rig_component::IsOrdered(meshes[index])) {
+            continue;
+        }
+
+        const ObjectHandle component = meshes[index].component;
+        const bool isInput = meshLinks_[index].direction == ControlRigLinkDirection::Input;
+        if (auto added = isInput ? inputs.TryPushBack(component) : addPosed(component); !added) {
             return added;
         }
     }
@@ -231,7 +349,7 @@ Result<void> ControlRigComponent::UpdateTickOrder() noexcept {
         }
     }
 
-    return state_->order.Update(world, Handle(), inputs.View(), outputs.View());
+    return state_->order.Update(world, Handle(), inputs.View(), outputs.View(), posed.View());
 }
 
 // --- 값 ---

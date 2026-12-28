@@ -26,6 +26,16 @@ ObjectHandle ParentOf(World& world, ObjectHandle scene) noexcept {
     return parent ? parent.Value() : ObjectHandle{};
 }
 
+bool Has(Span<const ObjectHandle> handles, ObjectHandle handle) noexcept {
+    for (const ObjectHandle value : handles) {
+        if (value == handle) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 uint64 Mix(uint64 seed, ObjectHandle handle) noexcept {
     return HashCombine(seed, Hash<ObjectHandle>{}(handle));
 }
@@ -56,7 +66,8 @@ bool ControlRigTickOrder::Contains(const Array<Edge>& edges, const Edge& edge) n
 
 uint64 ControlRigTickOrder::SignatureOf(World& world, ObjectHandle rig,
                                         Span<const ObjectHandle> inputs,
-                                        Span<const ObjectHandle> outputs) noexcept {
+                                        Span<const ObjectHandle> outputs,
+                                        Span<const ObjectHandle> posed) noexcept {
     const auto* const drivers = world.GetSubsystem<ControlRigDriverSubsystem>();
     uint64 seed = drivers != nullptr ? drivers->Serial() : 0;
     seed = control_rig_tick_order::MixChain(world, seed, rig);
@@ -67,6 +78,11 @@ uint64 ControlRigTickOrder::SignatureOf(World& world, ObjectHandle rig,
     seed = HashCombine(seed, inputs.Size());
     for (const ObjectHandle output : outputs) {
         seed = control_rig_tick_order::Mix(seed, output);
+    }
+
+    seed = HashCombine(seed, outputs.Size());
+    for (const ObjectHandle mesh : posed) {
+        seed = control_rig_tick_order::Mix(seed, mesh);
     }
 
     return seed;
@@ -103,7 +119,8 @@ Result<void> ControlRigTickOrder::CollectMovers(World& world, ObjectHandle scene
 
 Result<void> ControlRigTickOrder::CollectWanted(World& world, ObjectHandle rig,
                                                 Span<const ObjectHandle> inputs,
-                                                Span<const ObjectHandle> outputs) noexcept {
+                                                Span<const ObjectHandle> outputs,
+                                                Span<const ObjectHandle> posed) noexcept {
     wanted_.Clear();
     before_.Clear();
     if (auto collected = CollectMovers(world, rig); !collected) {
@@ -119,7 +136,9 @@ Result<void> ControlRigTickOrder::CollectWanted(World& world, ObjectHandle rig,
     for (const ObjectHandle before : before_) {
         const Edge edge{rig, before, TickEdgeSource::Target};
         // 뒤의 단계에 있는 것을 기다리면 rig와 출력까지 그 단계로 밀린다.
-        if (before == rig || Contains(wanted_, edge) || !CanTickBefore(world, before, rig)) {
+        // 자세를 줄 메시는 rig가 거기에 붙어 있어도 뒤에 돈다.
+        if (before == rig || control_rig_tick_order::Has(posed, before) ||
+            Contains(wanted_, edge) || !CanTickBefore(world, before, rig)) {
             continue;
         }
 
@@ -151,13 +170,14 @@ Result<void> ControlRigTickOrder::CollectWanted(World& world, ObjectHandle rig,
 
 Result<void> ControlRigTickOrder::Update(World& world, ObjectHandle rig,
                                          Span<const ObjectHandle> inputs,
-                                         Span<const ObjectHandle> outputs) noexcept {
-    const uint64 signature = SignatureOf(world, rig, inputs, outputs);
+                                         Span<const ObjectHandle> outputs,
+                                         Span<const ObjectHandle> posed) noexcept {
+    const uint64 signature = SignatureOf(world, rig, inputs, outputs, posed);
     if (isCurrent_ && signature == signature_) {
         return Result<void>::Success();
     }
 
-    if (auto collected = CollectWanted(world, rig, inputs, outputs); !collected) {
+    if (auto collected = CollectWanted(world, rig, inputs, outputs, posed); !collected) {
         return collected;
     }
 
@@ -174,6 +194,8 @@ Result<void> ControlRigTickOrder::Update(World& world, ObjectHandle rig,
         }
     }
 
+    const ObjectHandle parent = control_rig_tick_order::ParentOf(world, rig);
+    WaitForParent(world, rig, control_rig_tick_order::Has(posed, parent) ? parent : ObjectHandle{});
     for (const Edge& edge : wanted_) {
         if (!Contains(edges_, edge) &&
             world.AddTickPrerequisite({edge.after}, {edge.before}, edge.source)) {
@@ -192,7 +214,28 @@ void ControlRigTickOrder::Clear(World& world) noexcept {
     }
 
     edges_.Clear();
+    WaitForParent(world, rig_, {});
     isCurrent_ = false;
+}
+
+void ControlRigTickOrder::WaitForParent(World& world, ObjectHandle rig,
+                                        ObjectHandle posedParent) noexcept {
+    if (posedParent == ignoredParent_) {
+        return;
+    }
+
+    // 그 사이에 떼었거나 다시 붙였으면 World가 이미 맞췄다.
+    if (!ignoredParent_.IsNull() &&
+        control_rig_tick_order::ParentOf(world, rig) == ignoredParent_) {
+        (void)world.AddTickPrerequisite({rig}, {ignoredParent_}, TickEdgeSource::Attachment);
+    }
+
+    if (!posedParent.IsNull()) {
+        (void)world.RemoveTickPrerequisite({rig}, {posedParent}, TickEdgeSource::Attachment);
+    }
+
+    ignoredParent_ = posedParent;
+    rig_ = rig;
 }
 
 } // namespace rocks::detail

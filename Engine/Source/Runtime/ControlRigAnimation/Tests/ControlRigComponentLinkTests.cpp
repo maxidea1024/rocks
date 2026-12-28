@@ -325,7 +325,7 @@ TEST(ControlRigComponent_RefusesElementsWithoutAPlace) {
     (void)scene.Link(scene.Input("Part", RigElementKind::Control, "channel"));
     (void)scene.Link(scene.Input("Part", RigElementKind::Bone, "nothing"));
     scene.Step(2);
-    CHECK(scene.State(0) == ControlRigLinkState::WrongElementKind);
+    CHECK(scene.State(0) == ControlRigLinkState::NotSkeletalMesh);
     CHECK(scene.State(1) == ControlRigLinkState::WrongElementKind);
     CHECK(scene.State(2) == ControlRigLinkState::MissingElement);
     CHECK(log.Count("is not used") == 3);

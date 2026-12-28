@@ -1454,6 +1454,9 @@ public:
     // 다른 컴포넌트가 주고 있으면 AlreadyExists, 다른 메시의 pose를 따르면 Unsupported, 끝을 받은
     // 처리기가 자리를 놓으면 StaleHandle, 할당 실패.
     Result<void> TakePose(ObjectHandle source) noexcept;
+    // TakePose를 부르면 될지다. 아무것도 바꾸지 않는다. 오류는 TakePose와 같다(StaleHandle과 할당
+    // 실패는 빼고).
+    Result<void> CanTakePose(ObjectHandle source) const noexcept;
 
     // 본마다의 local과 커브를 준다. 복사하므로 부른 뒤에 지워도 된다. 메시를 바꾸면 버리므로 새
     // 메시에 맞춰 다시 준다. 오류: source가 주는 쪽이 아니면 StaleHandle, 메시를 로드하지 않았으면

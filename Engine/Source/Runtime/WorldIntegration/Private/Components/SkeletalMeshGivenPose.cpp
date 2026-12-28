@@ -69,7 +69,7 @@ void SkeletalMeshGivenPose::CopyTo(const RequiredBones& required,
 
 // --- 컴포넌트 ---
 
-Result<void> SkeletalMeshComponent::TakePose(ObjectHandle source) noexcept {
+Result<void> SkeletalMeshComponent::CanTakePose(ObjectHandle source) const noexcept {
     if (source.IsNull() || source == Handle()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -89,6 +89,14 @@ Result<void> SkeletalMeshComponent::TakePose(ObjectHandle source) noexcept {
 
     if (!LeaderPoseComponent().IsNull()) {
         return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> SkeletalMeshComponent::TakePose(ObjectHandle source) noexcept {
+    if (auto allowed = CanTakePose(source); !allowed || PoseSource() == source) {
+        return allowed;
     }
 
     Allocator& allocator = clipLocal_.GetAllocator();

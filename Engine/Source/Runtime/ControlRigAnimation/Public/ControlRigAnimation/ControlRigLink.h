@@ -36,6 +36,13 @@ struct ControlRigLink {
     ROCKS_PROPERTY(Edit, Category = "Target",
                    Help = "Name of the component; empty means the root of the other actor.")
     Name componentName;
+    // 스켈레탈 메시의 본이다. 비면 컴포넌트 자신이다. elementKind가 Curve면 메시의 커브 이름이고,
+    // 비면 요소와 같은 이름이다. 본이나 커브를 출력으로 이으면 그 메시는 재생하던 것 대신 rig의
+    // 자세를 쓴다.
+    ROCKS_PROPERTY(Edit, Category = "Target", DisplayName = "Bone or Curve",
+                   Help = "Bone of a skeletal mesh, or its curve when the element is a curve; "
+                          "empty means the component, or the curve named like the element.")
+    Name bone;
     // 0 이상이면 인스턴스 메시의 그 번호다. 처음 이을 때의 인스턴스를 기억하므로, 다른 것을 지워
     // 번호가 밀려도 같은 것을 움직인다.
     ROCKS_PROPERTY(Edit, Category = "Target", Min = -1,

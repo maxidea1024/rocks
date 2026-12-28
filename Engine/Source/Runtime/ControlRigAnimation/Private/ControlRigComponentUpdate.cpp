@@ -25,7 +25,11 @@ using detail::ControlRigRunPhase;
 
 namespace control_rig_component_update {
 
-bool IsUsable(const ControlRigLinkSlot& slot) noexcept {
+// 커브의 입력이 이보다 많이 달라야 다시 푼다(12.5절).
+constexpr double CurveThreshold = 0.001;
+
+template <class Slot>
+bool IsUsable(const Slot& slot) noexcept {
     return slot.state == ControlRigLinkState::Linked ||
            slot.state == ControlRigLinkState::UnusableTransform;
 }
@@ -81,6 +85,8 @@ void ControlRigComponent::OnTick(const TickContext& context) noexcept {
     SceneComponent::OnTick(context);
     if (updatesOnTick) {
         (void)RunFrame(context.paused ? 0.0 : context.deltaSeconds);
+    } else if (!IsControlRigEnabled()) {
+        ReleasePoses();
     }
 }
 
@@ -151,6 +157,10 @@ void ControlRigComponent::ResetSimulation() noexcept {
 // --- 한 프레임 ---
 
 bool ControlRigComponent::BeginRun() noexcept {
+    if (data_ && state_ && !state_->needsBind) {
+        RefreshReference();
+    }
+
     if (data_ && (!state_ || state_->needsBind)) {
         BindRig();
     }
@@ -158,6 +168,10 @@ bool ControlRigComponent::BeginRun() noexcept {
     if (!CanRun()) {
         if (state_) {
             state_->isInterrupted = true;
+            // 메모리가 모자라거나 크기가 0인 동안에는 마지막 자세가 남는다.
+            if (!IsControlRigEnabled() || !IsEnabled()) {
+                ReleasePoses();
+            }
         }
 
         return false;
@@ -193,7 +207,8 @@ bool ControlRigComponent::RunFrame(double seconds) noexcept {
 }
 
 bool ControlRigComponent::RunSteps(double seconds) noexcept {
-    if (!CheckMemory(RefreshLinks()) || !Construct(seconds)) {
+    // 이제 자세를 주지 않는 메시를 놓으며 게임의 코드가 돌 수 있다.
+    if (!CheckMemory(RefreshLinks()) || !CanContinue() || !Construct(seconds)) {
         return false;
     }
 
@@ -206,17 +221,22 @@ bool ControlRigComponent::RunSteps(double seconds) noexcept {
         state.needsSolve = true;
     }
 
-    if (!CheckMemory(ReadInputs()) || (NeedsSolve() && !Solve(seconds))) {
+    if (!CheckMemory(ReadInputs())) {
         return false;
     }
 
-    KeepOutputs();
+    const bool isSolving = NeedsSolve();
+    if (isSolving && !Solve(seconds)) {
+        return false;
+    }
+
+    KeepOutputs(isSolving);
     if (!CheckMemory(SortOutputs())) {
         return false;
     }
 
     WriteOutputs(isInterrupted ? TeleportMode::TeleportPhysics : TeleportMode::None);
-    return true;
+    return CanContinue() && WritePoses();
 }
 
 bool ControlRigComponent::Solve(double seconds) noexcept {
@@ -280,18 +300,23 @@ bool ControlRigComponent::NeedsSolve() noexcept {
         return true;
     }
 
-    const Span<const ControlRigLinkSlot> slots = state_->links.Slots();
-    usize solved = 0;
-    for (const ControlRigLinkSlot& slot : slots) {
-        solved += slot.hasSolvedInput ? 1 : 0;
+    usize solved = state_->meshes.SolvedCount();
+    for (const ControlRigLinkSlot& slot : state_->links.Slots()) {
+        solved += slot.solved.isSolved ? 1 : 0;
     }
 
     // 이어지거나 끊긴 입력이 있으면 수가 다르거나, 견줄 것이 없다.
-    bool isChanged = solved != state_->inputs.Size();
+    bool isChanged = solved != state_->inputs.Size() + state_->curves.Size();
     for (const detail::ControlRigElementInput& input : state_->inputs) {
-        const ControlRigLinkSlot& slot = slots[input.link];
-        isChanged = isChanged || !slot.hasSolvedInput ||
-                    detail::HasMoved(slot.solvedInput, input.target, thresholds);
+        isChanged = isChanged || !input.solved->isSolved ||
+                    detail::HasMoved(input.solved->place, input.target, thresholds);
+    }
+
+    for (const detail::ControlRigCurveInput& input : state_->curves) {
+        // 수가 아니면 바뀐 것이다.
+        isChanged = isChanged || !input.solved->isSolved ||
+                    !(math::Abs(input.solved->curve - input.value) <=
+                      control_rig_component_update::CurveThreshold);
     }
 
     return isChanged;
@@ -299,14 +324,19 @@ bool ControlRigComponent::NeedsSolve() noexcept {
 
 void ControlRigComponent::RememberInputs() noexcept {
     state_->solvedPlace = WorldTransformOrComponents().ToTransform3d();
-    const Span<ControlRigLinkSlot> slots = state_->links.Slots();
-    for (ControlRigLinkSlot& slot : slots) {
-        slot.hasSolvedInput = false;
+    state_->meshes.ForgetSolved();
+    for (ControlRigLinkSlot& slot : state_->links.Slots()) {
+        slot.solved.isSolved = false;
     }
 
     for (const detail::ControlRigElementInput& input : state_->inputs) {
-        slots[input.link].solvedInput = input.target;
-        slots[input.link].hasSolvedInput = true;
+        input.solved->place = input.target;
+        input.solved->isSolved = true;
+    }
+
+    for (const detail::ControlRigCurveInput& input : state_->curves) {
+        input.solved->curve = input.value;
+        input.solved->isSolved = true;
     }
 }
 
@@ -368,7 +398,7 @@ bool ControlRigComponent::Construct(double seconds) noexcept {
     // 다시 만든 계층에는 푼 결과가 없다.
     state_->needsSolve = true;
     state_->isSolved = false;
-    return CheckMemory(RefreshLinks()) &&
+    return CheckMemory(RefreshLinks()) && CanContinue() &&
            Notify(constructionFinished, ControlRigRunPhase::AfterConstruction);
 }
 
@@ -378,6 +408,7 @@ Result<void> ControlRigComponent::ReadInputs() noexcept {
     Array<detail::ControlRigElementInput>& inputs = state_->inputs;
     const Span<ControlRigLinkSlot> slots = state_->links.Slots();
     inputs.Clear();
+    state_->curves.Clear();
     if (auto reserved = inputs.TryReserve(slots.Size()); !reserved) {
         return reserved;
     }
@@ -386,7 +417,7 @@ Result<void> ControlRigComponent::ReadInputs() noexcept {
     for (usize index = 0; index < slots.Size(); ++index) {
         const ControlRigLink& link = links_[index];
         ControlRigLinkSlot& slot = slots[index];
-        if (link.direction != ControlRigLinkDirection::Input ||
+        if (link.direction != ControlRigLinkDirection::Input || slot.usesPose ||
             !control_rig_component_update::IsUsable(slot)) {
             continue;
         }
@@ -425,24 +456,66 @@ Result<void> ControlRigComponent::ReadInputs() noexcept {
                                                 rigToWorld, link.space);
         input.weight = detail::RigLinkWeight(link.weight);
         input.base = &slot.base;
+        input.solved = &slot.solved;
         input.link = static_cast<uint32>(index);
         (void)inputs.TryPushBack(input);
     }
 
-    return Result<void>::Success();
+    return state_->meshes.Read(GetWorld(), rigToWorld, state_->links, inputs, state_->curves);
 }
 
 void ControlRigComponent::WriteInputs() noexcept {
-    detail::WriteRigInputs(state_->rig.Hierarchy(), state_->inputs.View());
+    RigHierarchy& rig = state_->rig.Hierarchy();
+    detail::WriteRigInputs(rig, state_->inputs.View());
+    ClearRefusedMeshes(ControlRigLinkDirection::Input);
     for (const detail::ControlRigElementInput& input : state_->inputs) {
-        state_->links.NoteTransform(Handle(), state_->rig, links_[input.link],
-                                    state_->links.Slots()[input.link], !input.isRefused);
+        if (input.link != detail::ControlRigElementInput::NoLink) {
+            state_->links.NoteTransform(Handle(), state_->rig, links_[input.link],
+                                        state_->links.Slots()[input.link], !input.isRefused);
+        } else if (input.isRefused) {
+            state_->links.Meshes()[input.meshLink].hasRefused = true;
+        }
+    }
+
+    NoteMeshes(ControlRigLinkDirection::Input);
+    for (const detail::ControlRigCurveInput& input : state_->curves) {
+        double value = input.value;
+        if (input.base != nullptr) {
+            const double base = input.base->Take(rig.CurveValue(input.element));
+            value = base + (value - base) * input.weight;
+        }
+
+        (void)rig.SetCurveValue(input.element, value);
+        if (input.base != nullptr) {
+            input.base->Remember(rig.CurveValue(input.element));
+        }
+    }
+}
+
+void ControlRigComponent::ClearRefusedMeshes(ControlRigLinkDirection direction) noexcept {
+    const Span<detail::ControlRigMeshLinkSlot> meshes = state_->links.Meshes();
+    for (usize index = 0; index < meshes.Size(); ++index) {
+        meshes[index].hasRefused =
+            meshes[index].hasRefused && meshLinks_[index].direction != direction;
+    }
+}
+
+void ControlRigComponent::NoteMeshes(ControlRigLinkDirection direction) noexcept {
+    const Span<detail::ControlRigMeshLinkSlot> meshes = state_->links.Meshes();
+    for (usize index = 0; index < meshes.Size(); ++index) {
+        detail::ControlRigMeshLinkSlot& slot = meshes[index];
+        if (meshLinks_[index].direction == direction &&
+            control_rig_component_update::IsUsable(slot)) {
+            state_->links.NoteMesh(Handle(), state_->rig, meshLinks_[index], slot,
+                                   slot.hasRefused ? ControlRigLinkState::UnusableTransform
+                                                   : ControlRigLinkState::Linked);
+        }
     }
 }
 
 // --- 출력 ---
 
-void ControlRigComponent::KeepOutputs() noexcept {
+void ControlRigComponent::KeepOutputs(bool isSolvedNow) noexcept {
     // 풀지 않은 프레임에도 한다. 그 사이에 이어진 출력이 있을 수 있다.
     if (!state_->isSolved) {
         return;
@@ -452,12 +525,39 @@ void ControlRigComponent::KeepOutputs() noexcept {
     const Span<ControlRigLinkSlot> slots = state_->links.Slots();
     for (usize index = 0; index < slots.Size(); ++index) {
         ControlRigLinkSlot& slot = slots[index];
-        if (links_[index].direction == ControlRigLinkDirection::Output &&
+        if (links_[index].direction == ControlRigLinkDirection::Output && !slot.usesPose &&
             control_rig_component_update::IsUsable(slot)) {
             slot.value = rig.Transform(slot.element, RigSpace::Global);
             slot.hasValue = true;
         }
     }
+
+    state_->meshes.Keep(state_->rig, isSolvedNow);
+}
+
+bool ControlRigComponent::WritePoses() noexcept {
+    detail::ControlRigMeshRows& meshes = state_->meshes;
+    const Transform3d rigToWorld = WorldTransformOrComponents().ToTransform3d();
+    ClearRefusedMeshes(ControlRigLinkDirection::Output);
+    for (usize index = 0; index < meshes.OutputCount(); ++index) {
+        const auto written = meshes.Write(GetWorld(), Handle(), index, rigToWorld);
+        // 메시가 하던 재생을 끝내면서 게임의 코드가 돌았을 수 있다.
+        if (!CheckMemory(written) || !CanContinue()) {
+            return false;
+        }
+
+        for (const detail::ControlRigMeshRow& row : meshes.OutputRows(index)) {
+            if (row.link != detail::ControlRigElementInput::NoLink) {
+                state_->links.NoteTransform(Handle(), state_->rig, links_[row.link],
+                                            state_->links.Slots()[row.link], !row.isRefused);
+            } else if (row.isRefused) {
+                state_->links.Meshes()[row.meshLink].hasRefused = true;
+            }
+        }
+    }
+
+    NoteMeshes(ControlRigLinkDirection::Output);
+    return true;
 }
 
 Result<void> ControlRigComponent::SortOutputs() noexcept {
@@ -470,8 +570,8 @@ Result<void> ControlRigComponent::SortOutputs() noexcept {
 
     for (usize index = 0; index < slots.Size(); ++index) {
         const ControlRigLink& link = links_[index];
-        if (link.direction != ControlRigLinkDirection::Output || !slots[index].hasValue ||
-            !control_rig_component_update::IsUsable(slots[index])) {
+        if (link.direction != ControlRigLinkDirection::Output || slots[index].usesPose ||
+            !slots[index].hasValue || !control_rig_component_update::IsUsable(slots[index])) {
             continue;
         }
 

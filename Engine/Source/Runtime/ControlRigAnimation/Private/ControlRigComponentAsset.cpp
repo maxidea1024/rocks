@@ -230,7 +230,10 @@ void ControlRigComponent::BindRig() noexcept {
 
     // 도는 중이거나 메모리가 모자라면 다음 프레임에 한다. 그동안 앞의 연결이 남는다.
     state_->needsBind = true;
-    if (IsRunning() || !state_->rig.Bind(data_, {})) {
+    if (IsRunning() || !HasWorld() ||
+        !state_->reference.Refresh(GetWorld(), Handle(), referenceMesh, meshLinks_.View()) ||
+        !state_->rig.Bind(data_, state_->reference.Bones(),
+                          {.usesMeshReferencePose = state_->reference.ReplacesInitialPose()})) {
         return;
     }
 
@@ -243,6 +246,13 @@ void ControlRigComponent::BindRig() noexcept {
         // 다음 프레임부터 입력 뒤에 돌게 한다. 실패하면 그때 다시 한다.
         (void)RefreshLinks();
     }
+}
+
+void ControlRigComponent::RefreshReference() noexcept {
+    const auto changed =
+        state_->reference.Refresh(GetWorld(), Handle(), referenceMesh, meshLinks_.View());
+    // 메모리가 모자라면 BindRig이 다시 한다.
+    state_->needsBind = state_->needsBind || !changed || changed.Value();
 }
 
 void ControlRigComponent::StopRig() noexcept {
@@ -262,8 +272,14 @@ void ControlRigComponent::StopRig() noexcept {
     // 도는 중이면 다 돈 뒤에 지운다.
     if (IsRunning()) {
         state_->isStopped = true;
-    } else {
-        state_.Reset();
+        ReleasePoses();
+        return;
+    }
+
+    // 메시를 놓으면 게임의 코드가 돌아 이 컴포넌트를 다시 부를 수 있다.
+    const UniquePtr<detail::ControlRigComponentState> state = Move(state_);
+    if (HasWorld()) {
+        state->meshes.Release(GetWorld(), Handle());
     }
 }
 
