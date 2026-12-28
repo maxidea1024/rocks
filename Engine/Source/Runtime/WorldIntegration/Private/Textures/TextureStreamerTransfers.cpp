@@ -1,0 +1,218 @@
+#include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
+#include <RenderData/RenderStreamSource.h>
+#include <WorldIntegration/Textures/TextureStreamer.h>
+
+// 전송의 시작과 결과다(Docs/Design/TextureStreaming 5.7.2절).
+namespace rocks {
+
+namespace {
+
+constexpr LogCategory LogTextureStreamer{"WorldIntegration.TextureStreamer"};
+
+} // namespace
+
+// ---- 결과 ----
+
+void TextureStreamer::CollectTransfers() noexcept {
+    results_.Clear();
+    // 결과의 자리는 전송을 시작할 때 잡아 두었으므로 실패하지 않는다.
+    (void)transfers_.Update(results_);
+    for (const streaming::MipTransferResult& result : results_) {
+        const usize slot = result.transfer.slot.index;
+        if (slot >= activeTransfers_.Size()) {
+            // 자리를 잡지 못해 바로 취소한 전송이다(StartTransfer).
+            continue;
+        }
+
+        ActiveTransfer& active = activeTransfers_[slot];
+        const uint32 index = active.texture;
+        fixedTransferBytes_ -= active.fixedBytes;
+        active = {};
+
+        // 그 사이 지운 등록의 결과면 버린다. 같은 자리를 다시 썼으면 전송 번호가 다르다.
+        TextureRow* row = textures_.FindAt(index);
+        if (row == nullptr || !row->transferring || row->transfer != result.transfer) {
+            continue;
+        }
+
+        row->transferring = false;
+        row->residentMips = result.residentMips;
+        row->requestedMips = result.residentMips;
+        if (result.error == ErrorCode::None) {
+            (void)changes_.TryPushBack({.texture = StreamedTextureId{textures_.HandleAt(index)},
+                                        .residentMips = result.residentMips,
+                                        .error = ErrorCode::None});
+        } else if (result.error != ErrorCode::Cancelled) {
+            (void)FailTransfer(index, result.targetMips, result.error);
+        }
+
+        UpdateTarget(index);
+    }
+}
+
+TextureStreamer::TransferStart TextureStreamer::FailTransfer(uint32 index, uint32 targetMips,
+                                                             ErrorCode error) noexcept {
+    TextureRow& row = textures_.ElementAt(index);
+    row.failedMips = targetMips;
+    if (targetMips > row.residentMips && FixedTarget(row) != 0) {
+        row.fixedFailed = true;
+    }
+
+    (void)changes_.TryPushBack({.texture = StreamedTextureId{textures_.HandleAt(index)},
+                                .residentMips = row.residentMips,
+                                .error = error});
+    MarkTexture(index);
+    Log::Warning(LogTextureStreamer,
+                 "Texture {Asset} could not change from {Resident} to {Target} mips: {Error}",
+                 row.desc.asset, row.residentMips, targetMips, ErrorCodeName(error));
+    return TransferStart::Failed;
+}
+
+// ---- 시작 ----
+
+TextureStreamer::TransferStart TextureStreamer::StartTransfer(uint32 index, uint32 targetMips,
+                                                              bool fixed) noexcept {
+    TextureRow& row = textures_.ElementAt(index);
+    // 결과를 받는 일이 실패하지 않도록 자리를 먼저 잡는다.
+    if (!results_.TryEnsureCapacity(transfers_.Stats().active + 1)) {
+        LogPlanFailure(ErrorCode::OutOfMemory);
+        return TransferStart::Later;
+    }
+
+    streaming::MipTransferDesc desc;
+    desc.texture = row.desc.handle;
+    desc.fullDesc = row.desc.fullDesc;
+    desc.residentMips = row.residentMips;
+    desc.targetMips = targetMips;
+    desc.critical = fixed;
+    const bool grows = targetMips > row.residentMips;
+    if (grows) {
+        auto source =
+            provider_.OpenMips(row.desc.asset, row.desc.handle, row.desc.plan.mipCount - targetMips,
+                               targetMips - row.residentMips);
+        if (!source) {
+            return FailTransfer(index, targetMips, source.Error());
+        }
+
+        desc.source = source.Value();
+    }
+
+    // 새 mip들이 staging 예산보다 크면 들어가는 만큼만 올린다. 소스는 더 큰 mip까지 열려 있어도
+    // 된다.
+    auto begun = transfers_.Begin(desc);
+    while (!begun && begun.Error() == ErrorCode::InvalidArgument && grows &&
+           desc.targetMips > row.residentMips + 1) {
+        --desc.targetMips;
+        begun = transfers_.Begin(desc);
+    }
+
+    if (!begun) {
+        if (desc.source != nullptr) {
+            desc.source->OnRendererReleased();
+        }
+
+        const ErrorCode error = begun.Error();
+        if (error == ErrorCode::OutOfMemory) {
+            LogPlanFailure(ErrorCode::OutOfMemory);
+        }
+
+        // 줄여 본 것까지 모두 안 되므로 가장 작은 mip 수를 실패로 적는다.
+        const bool later = error == ErrorCode::CapacityExceeded || error == ErrorCode::OutOfMemory;
+        return later ? TransferStart::Later : FailTransfer(index, desc.targetMips, error);
+    }
+
+    const streaming::MipTransferHandle transfer = begun.Value();
+    const usize slot = transfer.slot.index;
+    if (slot >= activeTransfers_.Size() && !activeTransfers_.TryResize(slot + 1)) {
+        // 결과를 등록에 이을 수 없으므로 되돌린다. 자리가 없는 결과는 CollectTransfers가 버린다.
+        transfers_.Cancel(transfer);
+        LogPlanFailure(ErrorCode::OutOfMemory);
+        return TransferStart::Later;
+    }
+
+    ActiveTransfer& active = activeTransfers_[slot];
+    active.texture = index;
+    active.fixedBytes = fixed ? row.desc.plan.BytesFor(desc.targetMips) : 0;
+    fixedTransferBytes_ += active.fixedBytes;
+    row.transfer = transfer;
+    row.requestedMips = desc.targetMips;
+    row.transferring = true;
+    // 진행 중인 전송의 목표를 다음 계산이 알게 한다.
+    MarkTexture(index);
+    return TransferStart::Started;
+}
+
+bool TextureStreamer::StartFixedTransfers() noexcept {
+    bool roomLeft = true;
+    bool blocked = false;
+    usize kept = 0;
+    for (usize position = 0; position < waitingFixed_.Size(); ++position) {
+        const StreamedTextureId id = waitingFixed_[position];
+        TextureRow* row = textures_.Find(id.slot);
+        if (row == nullptr) {
+            continue;
+        }
+
+        const uint32 target = FixedTarget(*row);
+        bool waits = target != 0 && !row->fixedFailed && row->residentMips < target;
+        if (waits && !row->transferring && roomLeft) {
+            // 하나도 없을 때는 상한보다 큰 것도 하나 시작한다.
+            const uint64 bytes = row->desc.plan.BytesFor(target);
+            roomLeft = fixedTransferBytes_ == 0 ||
+                       (fixedTransferBytes_ < settings_.temporaryBytes &&
+                        bytes <= settings_.temporaryBytes - fixedTransferBytes_);
+            if (roomLeft) {
+                const TransferStart started = StartTransfer(id.slot.index, target, true);
+                blocked = started == TransferStart::Later;
+                roomLeft = !blocked;
+                waits = started != TransferStart::Failed;
+            }
+        }
+
+        row->waitingFixed = waits;
+        if (waits) {
+            waitingFixed_[kept++] = id;
+        }
+    }
+
+    (void)waitingFixed_.TryRemoveAt(kept, waitingFixed_.Size() - kept);
+    return !blocked;
+}
+
+// ---- 계획의 요청 ----
+
+uint32 TextureStreamer::FindPlanned(streaming::StreamingTextureHandle texture) const noexcept {
+    const usize slot = texture.slot.index;
+    const uint32 index = slot < texturesByPlan_.Size() ? texturesByPlan_[slot] : NoIndex;
+    const TextureRow* row = textures_.FindAt(index);
+    const bool matches =
+        row != nullptr && row->planned && row->planHandle == texture && FixedTarget(*row) == 0;
+    return matches ? index : NoIndex;
+}
+
+void TextureStreamer::CancelRequested() noexcept {
+    for (const streaming::StreamingTextureHandle texture : planner_.Cancellations()) {
+        const uint32 index = FindPlanned(texture);
+        if (index != NoIndex && textures_.ElementAt(index).transferring) {
+            transfers_.Cancel(textures_.ElementAt(index).transfer);
+        }
+    }
+}
+
+void TextureStreamer::StartRequests(Span<const streaming::MipTransferRequest> requests) noexcept {
+    for (const streaming::MipTransferRequest& request : requests) {
+        // 계산하는 동안 상주 mip 수가 바뀌었으면 버린다. 다음 계산이 새로 정한다.
+        const uint32 index = FindPlanned(request.texture);
+        if (index == NoIndex || textures_.ElementAt(index).transferring ||
+            textures_.ElementAt(index).residentMips != request.residentMips) {
+            continue;
+        }
+
+        if (StartTransfer(index, request.targetMips, false) == TransferStart::Later) {
+            break;
+        }
+    }
+}
+
+} // namespace rocks

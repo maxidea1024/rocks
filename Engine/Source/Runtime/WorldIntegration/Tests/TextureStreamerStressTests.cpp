@@ -1,0 +1,346 @@
+#include "TextureStreamerTestSupport.h"
+
+#include <Base/InitializerList.h>
+#include <Core/Math/RandomStream.h>
+#include <Core/Memory/UniquePtr.h>
+#include <TestSupport/NFailAllocator.h>
+
+using namespace rocks;
+using namespace rocks::texture_streamer_test;
+
+// TextureStreamer를 무작위 변경, worker, 메모리 부족으로 돌린다(Docs/Design/TextureStreaming
+// 5.7.8절).
+namespace {
+
+constexpr uint32 TextureCount = 12;
+constexpr uint32 UserCount = 40;
+
+// 무작위 장면이다. 같은 씨앗이면 같은 변경을 같은 Tick에 한다.
+class RandomScene {
+public:
+    RandomScene(StreamerRig& rig, uint64 seed) noexcept : rig_(rig), random_(seed) {
+        for (uint32 index = 0; index < TextureCount; ++index) {
+            descs_[index] = rig.Describe(AssetOf(index + 1), 7 + random_.NextUInt32Below(4), 3);
+        }
+    }
+
+    // 변경 하나를 하고 모형에도 적는다.
+    void Step() noexcept {
+        const uint32 user = random_.NextUInt32Below(UserCount);
+        const uint32 texture = random_.NextUInt32Below(TextureCount);
+        switch (random_.NextUInt32Below(8)) {
+        case 0:
+            if (textures_[texture].IsNull()) {
+                StreamedTextureDesc& desc = descs_[texture];
+                desc.residentMips = resident_[texture] != 0 ? resident_[texture] : 3;
+                textures_[texture] = rig_.Add(desc);
+            }
+            break;
+        case 1:
+            if (!textures_[texture].IsNull() && random_.NextUInt32Below(3) == 0) {
+                Remove(texture);
+            }
+            break;
+        case 2:
+            rig_.streamer.SetFixedMips(textures_[texture],
+                                       random_.NextBool() ? random_.NextUInt32Below(12) : 0);
+            break;
+        case 3:
+            rig_.streamer.RemoveUser(users_[user]);
+            users_[user] = {};
+            useCounts_[user] = 0;
+            break;
+        case 4:
+            if (!users_[user].IsNull()) {
+                bounds_[user] = StreamerRig::At(1.0 + random_.NextDouble01() * 299.0);
+                CHECK(rig_.streamer.MoveUser(users_[user], bounds_[user]));
+            }
+            break;
+        default:
+            SetUses(user);
+            break;
+        }
+    }
+
+    // 계획이 본 요구가, 지금의 장면을 처음부터 넣은 계획의 것과 같은지다.
+    void CheckAgainstFreshPlan() noexcept {
+        SystemAllocator allocator;
+        streaming::ResidencyPlanner planner(allocator);
+        streaming::ResidencySettings settings = rig_.settings;
+        settings.framesPerUpdate = 1;
+        REQUIRE(planner.SetSettings(settings));
+        usize planned = 0;
+        usize measured = 0;
+        for (uint32 index = 0; index < TextureCount; ++index) {
+            const StreamedTextureId id = textures_[index];
+            if (id.IsNull()) {
+                continue;
+            }
+
+            const uint32 resident = rig_.streamer.ResidentMips(id);
+            CHECK(rig_.DeviceMips(descs_[index].handle) == resident);
+            auto actual = rig_.streamer.FindResidency(id);
+            if (!actual) {
+                CHECK(actual.Error() == ErrorCode::NotFound);
+                continue;
+            }
+
+            ++planned;
+            streaming::StreamingTextureDesc desc = descs_[index].plan;
+            usize uses = 0;
+            for (uint32 user = 0; user < UserCount; ++user) {
+                for (uint32 use = 0; use < useCounts_[user]; ++use) {
+                    const TextureUse& each = uses_[user][use];
+                    const bool same = each.texture == descs_[index].asset;
+                    desc.forceResident = desc.forceResident || (same && !each.measured);
+                }
+            }
+
+            auto texture = planner.AddTexture(desc, resident);
+            REQUIRE(texture);
+            for (uint32 user = 0; user < UserCount; ++user) {
+                for (uint32 use = 0; use < useCounts_[user]; ++use) {
+                    const TextureUse& each = uses_[user][use];
+                    if (each.texture == descs_[index].asset && each.measured) {
+                        streaming::TextureUseDesc described;
+                        described.texelFactor = each.texelFactor;
+                        described.bounds = bounds_[user];
+                        CHECK(planner.AddUse(texture.Value(), described));
+                        ++uses;
+                    }
+                }
+            }
+
+            measured += uses;
+            streaming::ResidencyInput input;
+            input.viewpoints = rig_.input.viewpoints;
+            REQUIRE(planner.Begin(input));
+            REQUIRE(planner.Advance());
+            // 기록이 없는 텍스처의 크기는 전에 쓰인 적이 있는지에 달려 있어 견주지 않는다.
+            if (uses != 0) {
+                auto expected = planner.FindResidency(texture.Value());
+                REQUIRE(expected);
+                CHECK(actual.Value().idealMips == expected.Value().idealMips);
+            }
+        }
+
+        const TextureStreamerStats stats = rig_.streamer.Stats();
+        CHECK(stats.plannedTextures == planned && stats.pendingChanges == 0);
+        CHECK(planned == 0 ||
+              (stats.plan.textureCount == planned && stats.plan.useCount == measured));
+    }
+
+    // 지금까지의 상주 mip 수를 하나의 값으로 섞는다. 두 실행이 같은지 Tick마다 견준다.
+    uint64 Digest() const noexcept {
+        uint64 digest = 1469598103934665603ull;
+        for (const StreamedTextureId texture : textures_) {
+            digest = (digest ^ rig_.streamer.ResidentMips(texture)) * 1099511628211ull;
+        }
+
+        return digest;
+    }
+
+private:
+    void Remove(uint32 texture) noexcept {
+        rig_.streamer.Remove(textures_[texture]);
+        textures_[texture] = {};
+        // 취소가 늦어 전송이 끝까지 가면 장치 텍스처가 바뀐다. 다시 등록할 때는 장치의 값을 쓴다.
+        rig_.Tick(2);
+        resident_[texture] = rig_.DeviceMips(descs_[texture].handle);
+    }
+
+    void SetUses(uint32 user) noexcept {
+        TextureUse next[4];
+        const uint32 count = random_.NextUInt32Below(5);
+        for (uint32 index = 0; index < count; ++index) {
+            next[index].texture = AssetOf(random_.NextUInt32Below(TextureCount) + 1);
+            next[index].texelFactor = random_.NextFloatInRange(1.0f, 2000.0f);
+            next[index].measured = random_.NextUInt32Below(12) != 0;
+        }
+
+        const Span<const TextureUse> uses(next, count);
+        if (users_[user].IsNull()) {
+            bounds_[user] = StreamerRig::At(1.0 + random_.NextDouble01() * 299.0);
+            auto added = rig_.streamer.AddUser(bounds_[user], uses);
+            REQUIRE(added);
+            users_[user] = added.Value();
+        } else {
+            CHECK(rig_.streamer.SetUses(users_[user], uses));
+        }
+
+        useCounts_[user] = count;
+        for (uint32 index = 0; index < count; ++index) {
+            uses_[user][index] = next[index];
+        }
+    }
+
+    StreamerRig& rig_;
+    RandomStream random_;
+    StreamedTextureDesc descs_[TextureCount];
+    StreamedTextureId textures_[TextureCount];
+    uint32 resident_[TextureCount] = {};
+    TextureUserId users_[UserCount];
+    Box<double> bounds_[UserCount];
+    TextureUse uses_[UserCount][4];
+    uint32 useCounts_[UserCount] = {};
+};
+
+void ConfigureScene(StreamerRig& rig) noexcept {
+    rig.settings.framesPerUpdate = 3;
+    rig.settings.poolBytes = 4 * Mebibyte;
+    rig.settings.marginBytes = 0;
+    rig.settings.temporaryBytes = 2 * Mebibyte;
+    rig.Configure();
+}
+
+} // namespace
+
+TEST(TextureStreamer_RandomChangesReachTheSamePlan) {
+    for (uint64 seed = 1; seed <= 12; ++seed) {
+        StreamerRig rig;
+        ConfigureScene(rig);
+        RandomScene scene(rig, seed);
+        for (uint32 round = 0; round < 6; ++round) {
+            for (uint32 step = 0; step < 60; ++step) {
+                scene.Step();
+                if (step % 4 == 0) {
+                    rig.Tick();
+                }
+            }
+
+            rig.Settle();
+            scene.CheckAgainstFreshPlan();
+        }
+    }
+}
+
+// 계산을 worker가 하든 게임 lane이 하든, worker가 몇이든 Tick마다의 상주가 같다.
+TEST(TextureStreamer_WorkersDoNotChangeTheResult) {
+    constexpr uint32 Steps = 240;
+    for (uint64 seed = 21; seed <= 23; ++seed) {
+        uint64 expected[Steps] = {};
+        for (const uint32 workers : {0u, 1u, 6u}) {
+            SystemAllocator allocator;
+            WorkerScheduler scheduler(allocator);
+            WorkerSchedulerConfig config;
+            config.workerCount = workers == 0 ? 1 : workers;
+            REQUIRE(scheduler.Start(config));
+            {
+                StreamerRig rig(workers == 0 ? nullptr : &scheduler);
+                ConfigureScene(rig);
+                RandomScene scene(rig, seed);
+                for (uint32 step = 0; step < Steps; ++step) {
+                    scene.Step();
+                    rig.Tick();
+                    const uint64 digest = scene.Digest();
+                    CHECK(workers == 0 || digest == expected[step]);
+                    expected[step] = workers == 0 ? digest : expected[step];
+                }
+            }
+
+            CHECK(scheduler.Shutdown());
+        }
+    }
+}
+
+// scheduler가 작업을 받지 않거나 취소해도 거두는 Tick이 계산한다.
+TEST(TextureStreamer_StoppedSchedulerStillPlans) {
+    SystemAllocator allocator;
+    WorkerScheduler scheduler(allocator);
+    REQUIRE(scheduler.Start());
+    StreamerRig rig(&scheduler);
+    const StreamedTextureId texture = rig.Add(AssetOf(1));
+    const TextureUserId user = rig.Use(AssetOf(1), 4.0, 128.0f);
+    rig.Tick();
+    REQUIRE(scheduler.Shutdown(WorkerShutdownMode::Cancel));
+    rig.Settle();
+    CHECK(rig.streamer.ResidentMips(texture) == 6);
+    REQUIRE(rig.streamer.MoveUser(user, StreamerRig::At(1.0)));
+    rig.Settle();
+    CHECK(rig.streamer.ResidentMips(texture) == 8);
+}
+
+// 예산이 모자라 깎이는 텍스처는 등록한 순서와 상관이 없다.
+TEST(TextureStreamer_RegistrationOrderDoesNotMatter) {
+    uint32 expected[6] = {};
+    for (const bool reversed : {false, true}) {
+        StreamerRig rig;
+        rig.settings.poolBytes = 13 * Mebibyte;
+        rig.settings.marginBytes = 0;
+        rig.Configure();
+        StreamedTextureId textures[6];
+        for (uint32 index = 0; index < 6; ++index) {
+            const uint32 which = reversed ? 5 - index : index;
+            textures[which] = rig.Add(AssetOf(which + 1));
+            rig.Use(AssetOf(which + 1), 1.0, 1024.0f);
+        }
+
+        rig.Settle();
+        uint32 full = 0;
+        for (uint32 index = 0; index < 6; ++index) {
+            const uint32 resident = rig.streamer.ResidentMips(textures[index]);
+            full += resident == 11 ? 1u : 0u;
+            CHECK(!reversed || resident == expected[index]);
+            expected[index] = resident;
+        }
+
+        CHECK(full != 0 && full != 6);
+    }
+}
+
+// 할당이 하나씩 실패해도 상태가 앞뒤가 맞고, 메모리가 돌아오면 같은 곳에 닿는다.
+TEST(TextureStreamer_RecoversFromEveryFailedAllocation) {
+    bool finished = false;
+    for (uint64 attempt = 1; !finished && attempt < 400; ++attempt) {
+        SystemAllocator system;
+        test::NFailAllocator allocator(system);
+        StreamerRig rig(nullptr, allocator);
+        const StreamedTextureDesc descs[2] = {rig.Describe(AssetOf(1), 9, 3),
+                                              rig.Describe(AssetOf(2), 9, 3)};
+        const TextureUse uses[] = {{.texture = AssetOf(1), .texelFactor = 128.0f},
+                                   {.texture = AssetOf(2), .texelFactor = 64.0f},
+                                   {.texture = AssetOf(3), .measured = false}};
+        const TextureUse fewer[] = {{.texture = AssetOf(2), .texelFactor = 256.0f}};
+        allocator.FailOnAttempt(attempt);
+
+        StreamedTextureId textures[2];
+        for (uint32 index = 0; index < 2; ++index) {
+            auto added = rig.streamer.Add(descs[index]);
+            if (!added) {
+                CHECK(added.Error() == ErrorCode::OutOfMemory);
+                CHECK(rig.streamer.Stats().textures == index);
+                added = rig.streamer.Add(descs[index]);
+            }
+
+            REQUIRE(added);
+            textures[index] = added.Value();
+        }
+
+        auto user = rig.streamer.AddUser(StreamerRig::At(1.0), uses);
+        if (!user) {
+            CHECK(user.Error() == ErrorCode::OutOfMemory);
+            CHECK(rig.streamer.Stats().users == 0 && rig.streamer.Stats().uses == 0);
+            user = rig.streamer.AddUser(StreamerRig::At(1.0), uses);
+        }
+
+        REQUIRE(user);
+        rig.Settle();
+        CHECK(rig.streamer.ResidentMips(textures[0]) == 8);
+        CHECK(rig.streamer.ResidentMips(textures[1]) == 7);
+
+        rig.streamer.SetFixedMips(textures[0], 9);
+        if (auto changed = rig.streamer.SetUses(user.Value(), fewer); !changed) {
+            CHECK(changed.Error() == ErrorCode::OutOfMemory);
+            CHECK(rig.streamer.Stats().uses == 3);
+            REQUIRE(rig.streamer.SetUses(user.Value(), fewer));
+        }
+
+        rig.Settle();
+        CHECK(rig.streamer.ResidentMips(textures[0]) == 9);
+        CHECK(rig.streamer.ResidentMips(textures[1]) == 9);
+        finished = allocator.Attempts() < attempt;
+        allocator.DisableFailure();
+    }
+
+    CHECK(finished);
+}

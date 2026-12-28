@@ -1,0 +1,329 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Containers/HashMap.h>
+#include <Core/Hash/TypeHash.h>
+#include <Core/Memory/Allocator.h>
+#include <Task/WorkerScheduler.h>
+#include <TextureStreaming/ResidencyPlanner.h>
+#include <WorldIntegration/Textures/TextureStreamerTypes.h>
+
+namespace rocks::graphics {
+class Device;
+} // namespace rocks::graphics
+
+namespace rocks::render {
+class RenderLane;
+} // namespace rocks::render
+
+namespace rocks {
+
+// 텍스처의 상주 mip을 프레임마다 맞춘다(Docs/Design/TextureStreaming 5.7.2절). 상주 계획
+// (ResidencyPlanner)과 전송 큐(MipTransferQueue)를 하나씩 갖고, 장면의 사용 기록을 계획에 넣고,
+// 계획이 정한 전송을 시작한다. 전송이 끝나도 렌더 handle은 그대로이고 가리키는 장치 텍스처만
+// 바뀐다.
+//
+// 사용 예(게임 lane):
+//
+//   TextureStreamer streamer(allocator, &scheduler, lane, device, provider);
+//   auto id = streamer.Add({.asset = asset, .handle = handle, .fullDesc = full, .plan = plan,
+//                           .residentMips = tail});
+//   auto user = streamer.AddUser(worldBounds, uses);      // 컴포넌트 하나
+//   // 프레임마다:
+//   streamer.Tick({.viewpoints = viewpoints});
+//   for (const StreamedTextureChange& change : streamer.Changes()) { ... }
+//   // 물체가 움직이면: streamer.MoveUser(user.Value(), newBounds);
+//   // 텍스처를 놓을 때(handle을 Retire하기 전): streamer.Remove(id.Value());
+//   // 끝낼 때(렌더 lane의 종료보다 먼저): streamer.Shutdown();
+//
+// 등록과 사용 기록은 따로다. 기록은 AssetId를 가리키므로 텍스처를 등록하기 전에 넣어도 되고,
+// 등록을 지웠다 다시 해도 남는다.
+//
+// 등록마다 목표를 정하는 방법이 하나다:
+// - 계획: 사용 기록과 관찰 지점, 예산으로 정한다.
+// - 고정: SetFixedMips로 준 mip 수까지 올리고 내리지 않는다. 스트리밍을 끄면(SetEnabled) 모든
+//   등록의 고정 목표가 읽을 수 있는 mip 전부다.
+//
+// 결정성: 계산은 시작한 뒤 framesPerUpdate번째 Tick에서 거둔다. worker의 빠르기와 수, 등록한
+// 순서는 결과를 바꾸지 않는다. 전송이 끝나는 프레임은 IO와 장치에 달려 있다.
+//
+// 스레드: 모든 함수는 게임 lane(RenderLane을 시작한 스레드)에서 부른다.
+// 수명: scheduler, lane, device, provider, allocator는 streamer보다 오래 산다. allocator는 다른
+// 스레드의 해제를 지원해야 한다. 파괴하기 전에 Shutdown을 부른다(파괴자도 부른다).
+class ROCKS_WORLDINTEGRATION_API TextureStreamer {
+public:
+    // scheduler가 null이면 계산을 거두는 Tick에서 바로 한다.
+    TextureStreamer(Allocator& allocator, WorkerScheduler* scheduler, render::RenderLane& lane,
+                    graphics::Device& device, TextureMipProvider& provider) noexcept;
+    ~TextureStreamer() noexcept;
+
+    TextureStreamer(const TextureStreamer&) = delete;
+    TextureStreamer& operator=(const TextureStreamer&) = delete;
+
+    // ---- 설정 ----
+
+    // 다음 계산부터 쓸 설정이다. framesPerUpdate는 계산을 시작해서 거둘 때까지의 Tick 수다. 오류:
+    // 값의 범위가 틀리면 InvalidArgument(ResidencyPlanner::SetSettings와 같다. 설정은 그대로다).
+    Result<void> SetSettings(const streaming::ResidencySettings& settings) noexcept;
+    const streaming::ResidencySettings& Settings() const noexcept {
+        return settings_;
+    }
+
+    // 거짓이면 모든 등록을 전체 상주로 올린다. 처음 값은 거짓이다. 실행 중에 바꿀 수 있다.
+    void SetEnabled(bool enabled) noexcept;
+    bool IsEnabled() const noexcept {
+        return enabled_;
+    }
+
+    // ---- 텍스처 ----
+
+    // 텍스처를 등록한다. 오류: asset이나 handle이 null, mip 수가 앞뒤가 맞지 않음, plan이 틀림
+    // InvalidArgument, primary인데 같은 asset의 primary 등록이 이미 있음 AlreadyExists, Shutdown
+    // 뒤 ShuttingDown, 할당 실패 OutOfMemory.
+    Result<StreamedTextureId> Add(const StreamedTextureDesc& desc) noexcept;
+
+    // 등록을 지운다. 진행 중인 전송은 취소하고 결과는 버린다. 부른 뒤 바로 handle을 Retire해도
+    // 된다. 사용 기록은 남는다. 죽은 id는 무시한다.
+    void Remove(StreamedTextureId texture) noexcept;
+
+    // asset의 사용 기록을 이 등록으로 옮긴다. 전의 primary 등록은 기록이 없는 등록이 된다. 죽은
+    // id는 무시한다.
+    void MakePrimary(StreamedTextureId texture) noexcept;
+
+    // 고정 목표를 정한다. 0이면 계획으로 돌아간다. 읽을 수 있는 mip 수보다 크면 그 수로 본다. 이미
+    // 더 많이 상주하면 내리지 않는다. 전에 실패해 멈춘 등록은 다시 시도한다. 죽은 id는 무시한다.
+    void SetFixedMips(StreamedTextureId texture, uint32 mips) noexcept;
+
+    // 지금 상주하는 mip 수다. 죽은 id는 0이다.
+    uint32 ResidentMips(StreamedTextureId texture) const noexcept;
+    // 고정 목표에 닿았는지, 닿지 못하고 멈췄는지다. 고정 목표가 없거나 죽은 id면 둘 다 거짓이다.
+    bool HasReachedFixedMips(StreamedTextureId texture) const noexcept;
+    bool HasFixedFailed(StreamedTextureId texture) const noexcept;
+
+    // 실패한 전송을 모두 잊고 다시 시도하게 한다(장치를 다시 만든 뒤).
+    void ClearFailures() noexcept;
+
+    // ---- 사용 기록 ----
+
+    // 컴포넌트 하나를 더한다. bounds는 그 컴포넌트의 world bounds(cm)다. 같은 텍스처가 여러 번
+    // 있으면 가장 큰 요구가 듣는다. 오류: bounds나 texelFactor가 틀리거나 texture가 null이면
+    // InvalidArgument, Shutdown 뒤 ShuttingDown, 할당 실패 OutOfMemory.
+    Result<TextureUserId> AddUser(const Box<double>& bounds, Span<const TextureUse> uses) noexcept;
+    // 쓰는 텍스처의 목록을 바꾼다. 실패하면 전의 목록이 남는다. 오류는 AddUser와 같고, 죽은 id는
+    // StaleHandle이다.
+    Result<void> SetUses(TextureUserId user, Span<const TextureUse> uses) noexcept;
+    // bounds만 바꾼다. 오류: 틀린 bounds InvalidArgument, 죽은 id StaleHandle.
+    Result<void> MoveUser(TextureUserId user, const Box<double>& bounds) noexcept;
+    // 죽은 id는 무시한다.
+    void RemoveUser(TextureUserId user) noexcept;
+
+    // 크기를 재지 않는 사용자(데칼, 후처리, UI 머티리얼 등)를 하나 더하고 뺀다. 하나라도 있으면 그
+    // 텍스처는 관찰 지점이 없어도 모든 mip을 요구한다. 오류: null InvalidArgument, 할당 실패.
+    // 없는 것을 빼면 무시한다.
+    Result<void> AddUnmeasuredUser(AssetId texture) noexcept;
+    void RemoveUnmeasuredUser(AssetId texture) noexcept;
+
+    // ---- 진행 ----
+
+    // 프레임마다 한 번 부른다. 끝난 전송을 받고, 거둘 때가 된 계산의 요청을 시작하고, 새 계산을
+    // 낸다. Shutdown 뒤에는 아무것도 하지 않는다.
+    void Tick(const TextureStreamerInput& input) noexcept;
+
+    // 마지막 Tick에서 끝난 전송이다. 다음 Tick이나 Add까지 유효하다.
+    Span<const StreamedTextureChange> Changes() const noexcept {
+        return changes_.View();
+    }
+
+    // 더 바뀔 것이 없는지다: 진행 중인 전송과 넣지 않은 변경이 없고, 고정 목표에 모두 닿았고(실패한
+    // 것은 뺀다), 마지막 변경과 마지막 Tick의 관찰 지점으로 한 계산이 새 요청을 내지 않았다. 화면
+    // 시험, 썸네일, 반사 캡처가 이것을 기다린다.
+    bool IsSettled() const noexcept;
+
+    // 모든 전송을 취소하고 끝날 때까지 기다린 뒤 등록과 기록을 지운다. handle은 놓지 않는다. 렌더
+    // lane이 멈추기 전에 부른다. 두 번째 호출은 무동작이다.
+    void Shutdown() noexcept;
+
+    TextureStreamerStats Stats() const noexcept;
+    // 마지막 계산이 텍스처에 내린 결정이다(진단). 계획에 없으면 NotFound, 죽은 id는
+    // StaleHandle이다. 계산 작업이 도는 동안에는 끝나기를 기다린다.
+    Result<streaming::TextureResidency> FindResidency(StreamedTextureId texture) noexcept;
+
+private:
+    static constexpr uint32 NoIndex = NumericLimits<uint32>::Max();
+
+    struct AssetIdHash {
+        uint64 operator()(const AssetId& id) const noexcept {
+            return Hash<Guid>{}(id.value);
+        }
+    };
+
+    // 전송을 시작하려 한 결과다. Later면 이번 프레임에는 더 시작하지 않는다(staging이나 메모리가
+    // 모자란다). Failed면 다시 해도 안 되는 것이고 실패를 이미 적었다.
+    enum class TransferStart : uint8 {
+        Started,
+        Later,
+        Failed
+    };
+
+    // 등록 하나다.
+    struct TextureRow {
+        StreamedTextureDesc desc;
+        uint32 asset = NoIndex;
+        uint32 residentMips = 0;
+        // 진행 중인 전송이다. transferring이 참일 때만 뜻이 있다.
+        streaming::MipTransferHandle transfer;
+        uint32 requestedMips = 0;
+        bool transferring = false;
+        // 고정 목표로 올리다 실패했다.
+        bool fixedFailed = false;
+        // waitingFixed_에 들어 있다.
+        bool waitingFixed = false;
+        // 계획에 알릴 실패다. 0이면 없다.
+        uint32 failedMips = 0;
+        // 계획에 등록한 핸들이다. planned가 참일 때만 뜻이 있다.
+        streaming::StreamingTextureHandle planHandle;
+        bool planned = false;
+        bool dirty = false;
+        // 등록한 뒤 desc(재지 않는 사용자 포함)가 바뀌었다.
+        bool descChanged = false;
+    };
+
+    // 등록이나 기록이 가리키는 에셋 하나다. 둘 다 없으면 지운다.
+    struct AssetRow {
+        AssetId id;
+        StreamedTextureId primary;
+        // 이 에셋의 등록 수다(primary가 아닌 것 포함).
+        uint32 textures = 0;
+        uint32 unmeasured = 0;
+        uint32 firstUse = NoIndex;
+    };
+
+    struct UseRow {
+        uint32 user = NoIndex;
+        uint32 asset = NoIndex;
+        float texelFactor = 0.0f;
+        bool measured = true;
+        bool dirty = false;
+        // 계획에 넣은 기록과 그 텍스처다. planned가 참일 때만 뜻이 있다.
+        bool planned = false;
+        streaming::TextureUseHandle planHandle;
+        streaming::StreamingTextureHandle planTexture;
+        // 같은 에셋의 기록과, 같은 사용자의 기록을 잇는다.
+        uint32 previousOfAsset = NoIndex;
+        uint32 nextOfAsset = NoIndex;
+        uint32 nextOfUser = NoIndex;
+    };
+
+    struct UserRow {
+        Box<double> bounds;
+        uint32 firstUse = NoIndex;
+    };
+
+    // 큐가 진행하는 전송 하나다. 등록을 지운 뒤에도 결과를 받을 때까지 남는다.
+    struct ActiveTransfer {
+        uint32 texture = NoIndex;
+        // 고정 목표의 전송이 만드는 텍스처의 바이트다. 계획의 전송이면 0이다.
+        uint64 fixedBytes = 0;
+    };
+
+    // ---- 표 ----
+    static bool AreUsesValid(Span<const TextureUse> uses) noexcept;
+    Result<uint32> FindOrAddAsset(AssetId id) noexcept;
+    void ReleaseAssetIfUnused(uint32 asset) noexcept;
+    Result<uint32> AddUses(uint32 user, Span<const TextureUse> uses) noexcept;
+    void RemoveUses(uint32 first) noexcept;
+    void ChangeUnmeasured(uint32 asset, bool add) noexcept;
+    void MarkTexture(uint32 index) noexcept;
+    void MarkUse(uint32 index) noexcept;
+    void MarkUsesOfAsset(uint32 asset) noexcept;
+    uint32 IndexOf(StreamedTextureId texture) const noexcept;
+
+    // ---- 목표 ----
+    static uint32 AvailableMips(const TextureRow& row) noexcept;
+    // 고정 목표다. 계획이 정하는 등록이면 0이다.
+    uint32 FixedTarget(const TextureRow& row) const noexcept;
+    // 목표의 방법이나 값이 바뀐 뒤 부른다.
+    void UpdateTarget(uint32 index) noexcept;
+
+    // ---- 전송 ----
+    void CollectTransfers() noexcept;
+    TransferStart StartTransfer(uint32 index, uint32 targetMips, bool fixed) noexcept;
+    TransferStart FailTransfer(uint32 index, uint32 targetMips, ErrorCode error) noexcept;
+    // 거짓이면 staging이나 메모리가 모자라 멈췄다.
+    bool StartFixedTransfers() noexcept;
+    void CancelRequested() noexcept;
+    void StartRequests(Span<const streaming::MipTransferRequest> requests) noexcept;
+    // 계획의 핸들이 가리키는 등록이다. 그 사이 지웠거나 고정 목표가 되었으면 NoIndex다.
+    uint32 FindPlanned(streaming::StreamingTextureHandle texture) const noexcept;
+
+    // ---- 계산 ----
+    // 관찰 지점을 옮겨 적는다. 전과 다르면 변경으로 센다. 할당에 실패하면 거짓이다.
+    bool StoreInput(const TextureStreamerInput& input) noexcept;
+    void RunCycle() noexcept;
+    void WaitForCycle() noexcept;
+    // 거둘 Tick이면 끝나기를 기다려 거두고 참을 돌려준다.
+    bool CollectCycle() noexcept;
+    void StartCycle(const TextureStreamerInput& input) noexcept;
+    // 모아 둔 변경을 계획에 넣는다. 메모리가 모자라면 거짓이고, 넣지 못한 것은 다음에 다시 한다.
+    bool SyncPlan() noexcept;
+    bool SyncTexture(uint32 index) noexcept;
+    bool SyncUse(uint32 index) noexcept;
+    // 계획이나 전송을 준비하지 못한 까닭을 적는다. 다시 성공할 때까지 한 번만 적는다.
+    void LogPlanFailure(ErrorCode error) noexcept;
+
+    Allocator& allocator_;
+    WorkerScheduler* scheduler_ = nullptr;
+    render::RenderLane& lane_;
+    TextureMipProvider& provider_;
+    streaming::ResidencySettings settings_;
+    // 계산 작업이 도는 동안(cycleRunning_)에는 만지지 않는다.
+    streaming::ResidencyPlanner planner_;
+    streaming::MipTransferQueue transfers_;
+
+    SlotArray<TextureRow> textures_;
+    SlotArray<AssetRow> assets_;
+    SlotArray<UserRow> users_;
+    SlotArray<UseRow> uses_;
+    HashMap<AssetId, uint32, AssetIdHash> assetIndices_;
+
+    // 계획에 넣을 변경이다. 등록이나 기록을 더할 때 자리를 미리 잡으므로 넣는 일은 실패하지 않는다.
+    Array<uint32> dirtyTextures_;
+    Array<uint32> dirtyUses_;
+    Array<streaming::StreamingTextureHandle> removedTextures_;
+    Array<streaming::TextureUseHandle> removedUses_;
+    // 고정 목표에 닿지 못한 등록이다(들어온 순서).
+    Array<StreamedTextureId> waitingFixed_;
+    // 계획의 자리 번호를 등록의 자리 번호로 바꾼다.
+    Array<uint32> texturesByPlan_;
+    // 전송의 자리 번호로 찾는다.
+    Array<ActiveTransfer> activeTransfers_;
+
+    Array<streaming::MipTransferResult> results_;
+    Array<StreamedTextureChange> changes_;
+    // 마지막 Tick의 입력이다.
+    Array<streaming::StreamingViewpoint> viewpoints_;
+    uint64 nonStreamingBytes_ = 0;
+    bool drawnFramesKnown_ = false;
+
+    // 작업이 없는데 cycleRunning_이면 거두는 Tick이 바로 계산한다.
+    WorkerTaskHandle cycleTask_;
+    // 계산을 거둘 때까지 남은 Tick 수다.
+    uint32 cycleTicks_ = 0;
+    bool cycleRunning_ = false;
+    // 계산이 끝났는지와 그 오류다. 작업이 쓰고, 작업을 기다린 뒤에 읽는다.
+    bool cycleDone_ = false;
+    ErrorCode cycleError_ = ErrorCode::None;
+    // 변경마다 는다. 계산이 마지막 변경을 보았는지 이것으로 안다.
+    uint64 changeSerial_ = 1;
+    uint64 cycleSerial_ = 0;
+    // 새 요청을 내지 않은 마지막 계산이 본 변경이다.
+    uint64 settledSerial_ = 0;
+    streaming::ResidencyStats planStats_;
+    // 진행 중인 고정 전송이 만드는 텍스처의 바이트다(지운 등록의 것도 끝날 때까지 센다).
+    uint64 fixedTransferBytes_ = 0;
+    bool enabled_ = false;
+    bool shutDown_ = false;
+    bool planFailureLogged_ = false;
+};
+
+} // namespace rocks

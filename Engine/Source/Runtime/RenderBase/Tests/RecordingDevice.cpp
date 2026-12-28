@@ -61,6 +61,8 @@ void RecordingDevice::CpuStaging::DestroyStaging(const StagingMemory& memory) no
 // 제출 하나를 만든다(시험이 완료를 미루면 Complete까지 끝나지 않는다).
 uint64 RecordingDevice::SubmitInternal() noexcept {
     const uint64 value = ++fenceValue_;
+    // 실제 backend처럼, 앞서 기록한 staging 업로드는 다음 제출의 fence 뒤에 돌아간다.
+    staging_.AssignPending(value);
     timeline_.Submitted(value, nullptr);
     bool hold = false;
     {
@@ -251,10 +253,8 @@ Result<ReadbackRequest> RecordingDevice::RequestReadback(TextureHandle target) n
                                                            : ErrorCode::StaleHandle);
     }
 
-    // 앞서 기록한 staging 업로드도 이 제출의 fence 뒤에 돌아간다.
     Record(Op::RequestReadback);
     const uint64 value = SubmitInternal();
-    staging_.AssignPending(value);
     Readback readback;
     readback.fenceValue = value;
     readback.bytes = 16;
@@ -1164,6 +1164,7 @@ Result<GpuFencePoint> RecordingDevice::EndFrame() noexcept {
     pendingSplits_.Clear();
     pendingUpload_ = false;
     const uint64 value = ++fenceValue_;
+    staging_.AssignPending(value);
     for (Retired& entry : retired_) {
         if (entry.pending) {
             entry.pending = false;

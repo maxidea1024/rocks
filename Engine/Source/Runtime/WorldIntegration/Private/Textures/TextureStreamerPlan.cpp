@@ -1,0 +1,376 @@
+#include <Core/Diagnostics/Log.h>
+#include <Core/Function.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Move.h>
+#include <RenderBase/RenderLane.h>
+#include <WorldIntegration/Textures/TextureStreamer.h>
+
+// 프레임의 순서와 상주 계산이다(Docs/Design/TextureStreaming 5.7.2절).
+namespace rocks {
+
+namespace {
+
+constexpr LogCategory LogTextureStreamer{"WorldIntegration.TextureStreamer"};
+
+bool AreSame(const streaming::StreamingViewpoint& left,
+             const streaming::StreamingViewpoint& right) noexcept {
+    return left.position == right.position && left.sampleWidth == right.sampleWidth &&
+           left.boost == right.boost && left.fixedDistance == right.fixedDistance;
+}
+
+bool AreSame(Span<const streaming::StreamingViewpoint> left,
+             Span<const streaming::StreamingViewpoint> right) noexcept {
+    if (left.Size() != right.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.Size(); ++index) {
+        if (!AreSame(left[index], right[index])) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+} // namespace
+
+void TextureStreamer::Tick(const TextureStreamerInput& input) noexcept {
+    changes_.Clear();
+    if (shutDown_) {
+        return;
+    }
+
+    const bool stored = StoreInput(input);
+    const bool collected = CollectCycle();
+    CollectTransfers();
+
+    // 내림이 메모리를 먼저 돌려준다. 고정 목표가 자리가 없어 멈췄으면 계획의 올림은 이번에 하지
+    // 않는다: 작은 올림이 staging을 계속 나눠 가져 큰 고정 전송이 끝내 시작하지 못하는 일을 막는다.
+    if (collected) {
+        CancelRequested();
+        StartRequests(planner_.StreamOuts());
+    }
+
+    if (StartFixedTransfers() && collected) {
+        StartRequests(planner_.StreamIns());
+    }
+
+    if (!cycleRunning_ && stored) {
+        StartCycle(input);
+    }
+}
+
+bool TextureStreamer::StoreInput(const TextureStreamerInput& input) noexcept {
+    if (input.nonStreamingBytes != nonStreamingBytes_ ||
+        input.drawnFramesKnown != drawnFramesKnown_) {
+        nonStreamingBytes_ = input.nonStreamingBytes;
+        drawnFramesKnown_ = input.drawnFramesKnown;
+        ++changeSerial_;
+    }
+
+    if (AreSame(viewpoints_.View(), input.viewpoints)) {
+        return true;
+    }
+
+    ++changeSerial_;
+    viewpoints_.Clear();
+    if (!viewpoints_.TryAppend(input.viewpoints)) {
+        LogPlanFailure(ErrorCode::OutOfMemory);
+        return false;
+    }
+
+    return true;
+}
+
+// ---- 계산 ----
+
+void TextureStreamer::RunCycle() noexcept {
+    // worker 안에서는 ParallelFor가 나누지 않으므로 scheduler를 주지 않는다.
+    Result<bool> done = planner_.Advance();
+    while (done && !done.Value()) {
+        done = planner_.Advance();
+    }
+
+    cycleError_ = done ? ErrorCode::None : done.Error();
+    cycleDone_ = true;
+}
+
+void TextureStreamer::WaitForCycle() noexcept {
+    if (!cycleRunning_) {
+        return;
+    }
+
+    if (cycleTask_.IsValid()) {
+        // worker가 아직 꺼내지 않았으면 도로 가져와 여기서 한다. 바쁜 worker를 기다리지 않는다.
+        auto revoked = cycleTask_.TryRevoke();
+        if (!revoked || !revoked.Value()) {
+            (void)cycleTask_.Wait();
+        }
+
+        cycleTask_.Reset();
+    }
+
+    // 작업이 없었거나, 회수했거나, scheduler가 작업을 취소했다.
+    if (!cycleDone_) {
+        RunCycle();
+    }
+}
+
+bool TextureStreamer::CollectCycle() noexcept {
+    if (!cycleRunning_ || --cycleTicks_ != 0) {
+        return false;
+    }
+
+    WaitForCycle();
+    cycleRunning_ = false;
+    if (cycleError_ != ErrorCode::None) {
+        LogPlanFailure(cycleError_);
+        return false;
+    }
+
+    planFailureLogged_ = false;
+
+    planStats_ = planner_.Stats();
+    if (planner_.Cancellations().IsEmpty() && planner_.StreamOuts().IsEmpty() &&
+        planner_.StreamIns().IsEmpty() && planStats_.deferredTransfers == 0) {
+        settledSerial_ = cycleSerial_;
+    }
+
+    return true;
+}
+
+void TextureStreamer::StartCycle(const TextureStreamerInput& input) noexcept {
+    if (!SyncPlan()) {
+        LogPlanFailure(ErrorCode::OutOfMemory);
+        return;
+    }
+
+    streaming::ResidencyInput plan;
+    plan.viewpoints = viewpoints_.View();
+    plan.confirmedFrame = input.confirmedFrame;
+    plan.drawnFramesKnown = input.drawnFramesKnown;
+    plan.nonStreamingBytes = input.nonStreamingBytes;
+    bool anyPlanned = false;
+    for (const TextureRow& row : textures_) {
+        anyPlanned = anyPlanned || row.planned;
+        if (FixedTarget(row) != 0) {
+            const uint32 mips = row.transferring ? math::Max(row.residentMips, row.requestedMips)
+                                                 : row.residentMips;
+            plan.nonStreamingBytes += row.desc.plan.BytesFor(mips);
+        }
+    }
+
+    cycleSerial_ = changeSerial_;
+    if (!anyPlanned) {
+        // 스트리밍이 꺼져 있으면 여기다. 정할 것이 없으므로 계산하지 않는다.
+        planStats_ = {};
+        settledSerial_ = cycleSerial_;
+        return;
+    }
+
+    // 작업 하나가 끝까지 계산하므로 계획 안에서는 나누지 않는다.
+    streaming::ResidencySettings settings = settings_;
+    settings.framesPerUpdate = 1;
+    Result<void> begun = planner_.SetSettings(settings);
+    begun = begun ? planner_.Begin(plan) : Move(begun);
+    if (!begun) {
+        LogPlanFailure(begun.Error());
+        return;
+    }
+
+    cycleRunning_ = true;
+    cycleDone_ = false;
+    cycleError_ = ErrorCode::None;
+    cycleTicks_ = settings_.framesPerUpdate;
+    if (scheduler_ != nullptr) {
+        // 내지 못하면 거두는 Tick이 바로 계산한다. 결과와 거두는 때는 같다.
+        auto body = Function<void(WorkerTaskContext&)>::TryCreate(
+            allocator_, [this](WorkerTaskContext&) noexcept { RunCycle(); });
+        if (body) {
+            if (auto task = scheduler_->Submit(Move(body.Value()))) {
+                cycleTask_ = Move(task.Value());
+            }
+        }
+    }
+}
+
+// ---- 계획에 넣기 ----
+
+bool TextureStreamer::SyncPlan() noexcept {
+    for (const streaming::TextureUseHandle use : removedUses_) {
+        (void)planner_.RemoveUse(use);
+    }
+
+    removedUses_.Clear();
+    for (const streaming::StreamingTextureHandle texture : removedTextures_) {
+        (void)planner_.RemoveTexture(texture);
+    }
+
+    removedTextures_.Clear();
+
+    // 텍스처를 먼저 넣는다. 기록은 텍스처의 계획 핸들을 가리킨다.
+    usize done = 0;
+    while (done < dirtyTextures_.Size() && SyncTexture(dirtyTextures_[done])) {
+        ++done;
+    }
+
+    (void)dirtyTextures_.TryRemoveAt(0, done);
+    if (!dirtyTextures_.IsEmpty()) {
+        return false;
+    }
+
+    done = 0;
+    while (done < dirtyUses_.Size() && SyncUse(dirtyUses_[done])) {
+        ++done;
+    }
+
+    (void)dirtyUses_.TryRemoveAt(0, done);
+    return dirtyUses_.IsEmpty();
+}
+
+bool TextureStreamer::SyncTexture(uint32 index) noexcept {
+    TextureRow* row = textures_.FindAt(index);
+    if (row == nullptr || !row->dirty) {
+        return true;
+    }
+
+    const bool primary = assets_.ElementAt(row->asset).primary.slot == textures_.HandleAt(index);
+    if (FixedTarget(*row) != 0) {
+        if (row->planned) {
+            (void)planner_.RemoveTexture(row->planHandle);
+            row->planned = false;
+            if (primary) {
+                MarkUsesOfAsset(row->asset);
+            }
+        }
+
+        row->dirty = false;
+        return true;
+    }
+
+    streaming::StreamingTextureDesc desc = row->desc.plan;
+    desc.forceResident =
+        desc.forceResident || (primary && assets_.ElementAt(row->asset).unmeasured != 0);
+    if (!row->planned) {
+        auto added = planner_.AddTexture(desc, row->residentMips);
+        if (!added) {
+            return false;
+        }
+
+        const usize slot = added.Value().slot.index;
+        if (slot >= texturesByPlan_.Size() && !texturesByPlan_.TryResize(slot + 1)) {
+            (void)planner_.RemoveTexture(added.Value());
+            return false;
+        }
+
+        texturesByPlan_[slot] = index;
+        row->planHandle = added.Value();
+        row->planned = true;
+        if (primary) {
+            MarkUsesOfAsset(row->asset);
+        }
+    } else if (row->descChanged && !planner_.UpdateTexture(row->planHandle, desc)) {
+        return false;
+    }
+
+    (void)planner_.SetResidency(row->planHandle, row->residentMips,
+                                row->transferring ? row->requestedMips : row->residentMips);
+    if (row->failedMips != 0) {
+        // 그 사이 상주 mip 수가 같은 값이 되었으면 계획이 거절하고, 그때는 알릴 것도 없다.
+        (void)planner_.ReportFailure(row->planHandle, row->failedMips);
+        row->failedMips = 0;
+    }
+
+    row->descChanged = false;
+    row->dirty = false;
+    return true;
+}
+
+bool TextureStreamer::SyncUse(uint32 index) noexcept {
+    UseRow* row = uses_.FindAt(index);
+    if (row == nullptr || !row->dirty) {
+        return true;
+    }
+
+    const TextureRow* texture = textures_.Find(assets_.ElementAt(row->asset).primary.slot);
+    const bool wanted = texture != nullptr && texture->planned;
+    if (row->planned && (!wanted || row->planTexture != texture->planHandle)) {
+        (void)planner_.RemoveUse(row->planHandle);
+        row->planned = false;
+    }
+
+    if (wanted) {
+        streaming::TextureUseDesc desc;
+        desc.texelFactor = row->texelFactor;
+        desc.bounds = users_.ElementAt(row->user).bounds;
+        if (row->planned) {
+            (void)planner_.UpdateUse(row->planHandle, desc);
+        } else {
+            auto added = planner_.AddUse(texture->planHandle, desc);
+            if (!added) {
+                return false;
+            }
+
+            row->planHandle = added.Value();
+            row->planTexture = texture->planHandle;
+            row->planned = true;
+        }
+    }
+
+    row->dirty = false;
+    return true;
+}
+
+// ---- 상태 ----
+
+bool TextureStreamer::IsSettled() const noexcept {
+    return shutDown_ || (settledSerial_ == changeSerial_ && waitingFixed_.IsEmpty() &&
+                         transfers_.Stats().active == 0);
+}
+
+void TextureStreamer::LogPlanFailure(ErrorCode error) noexcept {
+    if (!planFailureLogged_) {
+        planFailureLogged_ = true;
+        Log::Error(LogTextureStreamer,
+                   "The texture residency could not be updated: {Error}; textures keep their "
+                   "current mips until it can",
+                   ErrorCodeName(error));
+    }
+}
+
+void TextureStreamer::Shutdown() noexcept {
+    if (shutDown_) {
+        return;
+    }
+
+    shutDown_ = true;
+    WaitForCycle();
+    cycleRunning_ = false;
+
+    // 전송 큐가 정한 순서다(MipTransferQueue.h). 결과의 자리는 전송을 시작할 때 잡아 두었다.
+    transfers_.CancelAll();
+    transfers_.WaitForReads();
+    results_.Clear();
+    (void)transfers_.Update(results_);
+    (void)lane_.Drain(render::RenderDrainReason::Shutdown);
+    (void)transfers_.Update(results_);
+
+    results_.Clear();
+    changes_.Clear();
+    activeTransfers_.Clear();
+    fixedTransferBytes_ = 0;
+    waitingFixed_.Clear();
+    dirtyTextures_.Clear();
+    dirtyUses_.Clear();
+    removedTextures_.Clear();
+    removedUses_.Clear();
+    texturesByPlan_.Clear();
+    uses_.Clear();
+    users_.Clear();
+    textures_.Clear();
+    assets_.Clear();
+    assetIndices_.Clear();
+}
+
+} // namespace rocks

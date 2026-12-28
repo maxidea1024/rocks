@@ -1,0 +1,522 @@
+#include "TextureStreamerTestSupport.h"
+
+#include <Base/InitializerList.h>
+#include <Base/NumericLimits.h>
+#include <Graphics/DeviceTypes.h>
+
+using namespace rocks;
+using namespace rocks::texture_streamer_test;
+
+// 등록, 사용 기록, 고정 목표다. 되풀이와 worker, 메모리 부족은 TextureStreamerStressTests.cpp에
+// 있다.
+
+TEST(TextureStreamer_NearTexturesGrowAndFarOnesGiveWay) {
+    StreamerRig rig;
+    // 1024 텍스처 하나는 전부 올릴 수 있지만 둘은 안 되는 풀이다.
+    rig.settings.poolBytes = 6 * Mebibyte;
+    rig.settings.marginBytes = 0;
+    rig.Configure();
+    const StreamedTextureDesc firstDesc = rig.Describe(AssetOf(1), 11, 4);
+    const StreamedTextureDesc secondDesc = rig.Describe(AssetOf(2), 11, 4);
+    const StreamedTextureId first = rig.Add(firstDesc);
+    const StreamedTextureId second = rig.Add(secondDesc);
+    const TextureUserId firstUser = rig.Use(AssetOf(1), 1.0, 1024.0f);
+    const TextureUserId secondUser = rig.Use(AssetOf(2), 64.0, 1024.0f);
+    rig.Settle();
+    // 1024 ÷ 64 = 16 texel이면 mip 5개다.
+    CHECK(rig.streamer.ResidentMips(first) == 11);
+    CHECK(rig.streamer.ResidentMips(second) == 5);
+    CHECK(rig.DeviceMips(firstDesc.handle) == 11 && rig.DeviceMips(secondDesc.handle) == 5);
+
+    REQUIRE(rig.streamer.MoveUser(firstUser, StreamerRig::At(64.0)));
+    REQUIRE(rig.streamer.MoveUser(secondUser, StreamerRig::At(1.0)));
+    CHECK(!rig.streamer.IsSettled());
+    rig.Settle();
+    const uint32 left = rig.streamer.ResidentMips(first);
+    CHECK(left >= 5 && left < 11);
+    CHECK(rig.streamer.ResidentMips(second) == 11);
+    CHECK(rig.DeviceMips(firstDesc.handle) == left && rig.DeviceMips(secondDesc.handle) == 11);
+}
+
+TEST(TextureStreamer_ChangesReportWhatFinished) {
+    StreamerRig rig;
+    const StreamedTextureId texture = rig.Add(AssetOf(1), 8, 4);
+    rig.Use(AssetOf(1), 1.0, 64.0f);
+    uint32 changes = 0;
+    for (uint32 tick = 0; tick < 10; ++tick) {
+        rig.Tick();
+        for (const StreamedTextureChange& change : rig.streamer.Changes()) {
+            ++changes;
+            CHECK(change.texture == texture && change.error == ErrorCode::None);
+            CHECK(change.residentMips == 7);
+        }
+    }
+
+    CHECK(changes == 1);
+    // 8개 사슬에서 mip 1(64×64)부터 3(16×16)까지 읽는다.
+    CHECK(rig.mips.lastAsset == AssetOf(1));
+    CHECK(rig.mips.lastFirstMip == 1 && rig.mips.lastMipCount == 3);
+}
+
+TEST(TextureStreamer_CycleIsCollectedOnTheConfiguredTick) {
+    StreamerRig rig;
+    rig.settings.framesPerUpdate = 4;
+    rig.Configure();
+    rig.Add(AssetOf(1), 8, 4);
+    rig.Use(AssetOf(1), 1.0, 128.0f);
+    // 첫 Tick이 시작하고, 네 번째 뒤의 Tick이 거두어 전송을 시작한다.
+    rig.Tick(4);
+    CHECK(rig.mips.opened == 0);
+    rig.Tick();
+    CHECK(rig.mips.opened == 1);
+}
+
+TEST(TextureStreamer_UsesMayArriveBeforeTheTexture) {
+    StreamerRig rig;
+    rig.Use(AssetOf(1), 1.0, 1024.0f);
+    rig.Settle();
+    const StreamedTextureId texture = rig.Add(AssetOf(1));
+    rig.Settle();
+    CHECK(rig.streamer.ResidentMips(texture) == 11);
+    CHECK(rig.streamer.Stats().plan.useCount == 1);
+}
+
+TEST(TextureStreamer_UsesSurviveRegisteringAgain) {
+    StreamerRig rig;
+    StreamedTextureId texture = rig.Add(AssetOf(1));
+    const TextureUserId user = rig.Use(AssetOf(1), 2.0, 128.0f);
+    rig.Settle();
+    CHECK(rig.streamer.ResidentMips(texture) == 7);
+    rig.streamer.Remove(texture);
+    CHECK(rig.streamer.ResidentMips(texture) == 0);
+    rig.Settle();
+    CHECK(rig.streamer.Stats().textures == 0 && rig.streamer.Stats().uses == 1);
+    texture = rig.Add(AssetOf(1));
+    rig.Settle();
+    CHECK(rig.streamer.ResidentMips(texture) == 7);
+
+    // 지우고 같은 Tick 안에 다시 등록해도 같다.
+    rig.streamer.Remove(texture);
+    texture = rig.Add(AssetOf(1));
+    rig.Settle();
+    CHECK(rig.streamer.ResidentMips(texture) == 7);
+    CHECK(rig.streamer.Stats().plan.textureCount == 1 && rig.streamer.Stats().plan.useCount == 1);
+    rig.streamer.RemoveUser(user);
+    rig.Settle();
+    CHECK(rig.streamer.Stats().users == 0 && rig.streamer.Stats().uses == 0);
+}
+
+TEST(TextureStreamer_SetUsesReplacesTheList) {
+    StreamerRig rig;
+    const StreamedTextureId first = rig.Add(AssetOf(1));
+    const StreamedTextureId second = rig.Add(AssetOf(2));
+    const TextureUserId user = rig.Use(AssetOf(1), 1.0, 64.0f);
+    rig.Settle();
+    CHECK(rig.streamer.ResidentMips(first) == 7);
+    const TextureUse uses[] = {{.texture = AssetOf(2), .texelFactor = 32.0f},
+                               {.texture = AssetOf(2), .texelFactor = 256.0f},
+                               {.texture = AssetOf(3), .texelFactor = 8.0f}};
+    REQUIRE(rig.streamer.SetUses(user, uses));
+    rig.Settle();
+    // 같은 텍스처는 가장 큰 요구가 듣는다.
+    auto residency = rig.streamer.FindResidency(second);
+    REQUIRE(residency);
+    CHECK(residency.Value().idealMips == 9);
+    CHECK(rig.streamer.Stats().uses == 3 && rig.streamer.Stats().plan.useCount == 2);
+
+    // 틀린 목록은 전의 것을 그대로 둔다.
+    const TextureUse wrong{.texture = AssetOf(1), .texelFactor = 0.0f};
+    CHECK(rig.streamer.SetUses(user, Span<const TextureUse>(&wrong, 1)).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(rig.streamer.Stats().uses == 3);
+    REQUIRE(rig.streamer.SetUses(user, {}));
+    rig.Settle();
+    CHECK(rig.streamer.Stats().uses == 0 && rig.streamer.Stats().plan.useCount == 0);
+}
+
+// 계산하는 동안의 변경은 다음 계산이 본다. 지운 것의 요청은 버린다.
+TEST(TextureStreamer_ChangesDuringACycleAreKept) {
+    StreamerRig rig;
+    rig.settings.framesPerUpdate = 3;
+    rig.Configure();
+    const StreamedTextureId removed = rig.Add(AssetOf(1));
+    const TextureUserId removedUser = rig.Use(AssetOf(1), 1.0, 1024.0f);
+    const TextureUserId moved = rig.Use(AssetOf(2), 512.0, 1024.0f);
+    rig.Tick();
+    // 계산이 도는 중이다.
+    const StreamedTextureId late = rig.Add(AssetOf(2));
+    rig.streamer.Remove(removed);
+    rig.streamer.RemoveUser(removedUser);
+    REQUIRE(rig.streamer.MoveUser(moved, StreamerRig::At(1.0)));
+    rig.Tick(3);
+    CHECK(rig.mips.opened == 0);
+    rig.Settle();
+    CHECK(rig.mips.opened == 1);
+    CHECK(rig.streamer.ResidentMips(late) == 11);
+    CHECK(rig.streamer.Stats().plan.textureCount == 1 && rig.streamer.Stats().plan.useCount == 1);
+}
+
+// 읽는 중에 지우고 handle을 회수한다. 옛 결과는 같은 자리에 온 새 등록에 듣지 않는다.
+TEST(TextureStreamer_RemoveWhileReadingDropsTheResult) {
+    for (const bool sourceCancels : {true, false}) {
+        StreamerRig rig;
+        rig.mips.source.immediate = false;
+        rig.mips.source.cancelCompletes = sourceCancels;
+        const StreamedTextureId old = rig.Add(AssetOf(1), 8, 4);
+        rig.Use(AssetOf(1), 1.0, 128.0f);
+        rig.Tick(2);
+        REQUIRE(rig.mips.opened == 1);
+        rig.streamer.Remove(old);
+        const StreamedTextureId next = rig.Add(AssetOf(1), 8, 5);
+        CHECK(next.slot.index == old.slot.index);
+        rig.mips.source.CompleteAll();
+        rig.Tick();
+        CHECK(rig.streamer.Changes().IsEmpty());
+        CHECK(rig.streamer.ResidentMips(next) == 5);
+        rig.mips.source.immediate = true;
+        rig.mips.source.CompleteAll();
+        rig.Settle();
+        CHECK(rig.streamer.ResidentMips(next) == 8);
+    }
+}
+
+// 새 판을 옆에서 채운 뒤 바꾼다. 사용 기록은 새 판으로 옮겨 간다.
+TEST(TextureStreamer_NewVersionTakesTheUses) {
+    StreamerRig rig;
+    const StreamedTextureId current = rig.Add(AssetOf(1), 11, 4);
+    rig.Use(AssetOf(1), 1.0, 128.0f);
+    rig.Settle();
+    CHECK(rig.streamer.ResidentMips(current) == 8);
+
+    StreamedTextureDesc desc = rig.Describe(AssetOf(1), 10, 3);
+    CHECK(rig.streamer.Add(desc).Error() == ErrorCode::AlreadyExists);
+    desc.primary = false;
+    desc.fixedMips = 8;
+    const StreamedTextureId next = rig.Add(desc);
+    CHECK(!rig.streamer.HasReachedFixedMips(next));
+    rig.Settle();
+    CHECK(rig.streamer.HasReachedFixedMips(next) && !rig.streamer.HasFixedFailed(next));
+    CHECK(rig.streamer.ResidentMips(next) == 8);
+    CHECK(rig.streamer.Stats().plan.textureCount == 1);
+
+    rig.streamer.MakePrimary(next);
+    rig.streamer.SetFixedMips(next, 0);
+    rig.streamer.Remove(current);
+    REQUIRE(rig.streamer.AddUnmeasuredUser(AssetOf(1)));
+    rig.Settle();
+    CHECK(rig.streamer.ResidentMips(next) == 10);
+    CHECK(rig.streamer.Stats().plan.textureCount == 1 && rig.streamer.Stats().plan.useCount == 1);
+}
+
+TEST(TextureStreamer_UnmeasuredUserNeedsEveryMip) {
+    StreamerRig rig;
+    rig.input.viewpoints = {};
+    // 등록보다 먼저 온 사용자도 센다.
+    REQUIRE(rig.streamer.AddUnmeasuredUser(AssetOf(1)));
+    const StreamedTextureId first = rig.Add(AssetOf(1));
+    const StreamedTextureId second = rig.Add(AssetOf(2));
+    // 거리가 멀어 보통이면 mip을 올리지 않는다. 재지 않는 기록 하나가 모두 올린다.
+    const TextureUse uses[] = {{.texture = AssetOf(2), .texelFactor = 1.0f},
+                               {.texture = AssetOf(2), .measured = false}};
+    auto user = rig.streamer.AddUser(StreamerRig::At(1000.0), uses);
+    REQUIRE(user);
+    rig.Settle();
+    CHECK(rig.streamer.ResidentMips(first) == 11 && rig.streamer.ResidentMips(second) == 11);
+
+    // 사용자가 모두 떠나면 강제 상주도 풀린다.
+    rig.streamer.RemoveUnmeasuredUser(AssetOf(1));
+    rig.streamer.RemoveUnmeasuredUser(AssetOf(1));
+    rig.streamer.RemoveUser(user.Value());
+    rig.input.viewpoints = Span<const streaming::StreamingViewpoint>(&rig.view, 1);
+    rig.Use(AssetOf(1), 1.0, 64.0f);
+    rig.Use(AssetOf(2), 1.0, 64.0f);
+    rig.Settle();
+    for (const StreamedTextureId texture : {first, second}) {
+        auto residency = rig.streamer.FindResidency(texture);
+        REQUIRE(residency);
+        CHECK(residency.Value().idealMips == 7);
+    }
+}
+
+// ---- 고정 목표 ----
+
+TEST(TextureStreamer_FixedTargetGrowsAndReturnsToThePlan) {
+    StreamerRig rig;
+    const StreamedTextureDesc desc = rig.Describe(AssetOf(1), 11, 4);
+    const StreamedTextureId texture = rig.Add(desc);
+    rig.Use(AssetOf(1), 1.0, 32.0f);
+    rig.Settle();
+    CHECK(rig.streamer.ResidentMips(texture) == 6);
+    CHECK(rig.streamer.FindResidency(texture));
+
+    rig.streamer.SetFixedMips(texture, 9);
+    CHECK(!rig.streamer.HasReachedFixedMips(texture));
+    rig.Settle();
+    CHECK(rig.streamer.ResidentMips(texture) == 9);
+    CHECK(rig.streamer.HasReachedFixedMips(texture));
+    CHECK(rig.streamer.FindResidency(texture).Error() == ErrorCode::NotFound);
+    CHECK(rig.streamer.Stats().fixedBytes == desc.plan.BytesFor(9));
+
+    // 이미 더 많이 상주하면 내리지 않는다. 전체보다 큰 값은 전체다.
+    rig.streamer.SetFixedMips(texture, 5);
+    rig.Settle();
+    CHECK(rig.streamer.ResidentMips(texture) == 9 && rig.streamer.HasReachedFixedMips(texture));
+    rig.streamer.SetFixedMips(texture, 100);
+    rig.Settle();
+    CHECK(rig.streamer.ResidentMips(texture) == 11 && rig.streamer.HasReachedFixedMips(texture));
+
+    // 계획으로 돌아가면 예산이 정한다.
+    rig.settings.poolBytes = 1 * Mebibyte;
+    rig.settings.marginBytes = 0;
+    rig.Configure();
+    rig.streamer.SetFixedMips(texture, 0);
+    CHECK(!rig.streamer.HasReachedFixedMips(texture));
+    rig.Settle();
+    CHECK(rig.streamer.ResidentMips(texture) >= 6 && rig.streamer.ResidentMips(texture) < 10);
+    CHECK(rig.DeviceMips(desc.handle) == rig.streamer.ResidentMips(texture));
+}
+
+TEST(TextureStreamer_TurningOffLoadsEverything) {
+    StreamerRig rig;
+    StreamedTextureId textures[5];
+    for (uint32 index = 0; index < 5; ++index) {
+        textures[index] = rig.Add(AssetOf(index + 1), 9, 3);
+        rig.Use(AssetOf(index + 1), 1.0, 8.0f);
+    }
+
+    rig.Settle();
+    CHECK(rig.streamer.ResidentMips(textures[4]) == 4);
+    rig.streamer.SetEnabled(false);
+    CHECK(!rig.streamer.IsSettled());
+    rig.Settle();
+    for (const StreamedTextureId texture : textures) {
+        CHECK(rig.streamer.ResidentMips(texture) == 9);
+        CHECK(rig.streamer.HasReachedFixedMips(texture));
+    }
+
+    CHECK(rig.streamer.Stats().plannedTextures == 0);
+    CHECK(rig.streamer.Stats().plan.textureCount == 0);
+    rig.streamer.SetEnabled(true);
+    rig.Settle();
+    CHECK(rig.streamer.Stats().plannedTextures == 5);
+    CHECK(rig.streamer.Stats().plan.useCount == 5);
+}
+
+// 고정 전송이 함께 만드는 텍스처는 임시 상한까지다. 상한보다 큰 것은 혼자 나간다.
+TEST(TextureStreamer_FixedTransfersStayUnderTheTemporaryLimit) {
+    StreamerRig rig;
+    rig.mips.source.immediate = false;
+    // 9개 사슬은 349,524바이트다. 둘은 들어가고 셋은 넘는다.
+    rig.settings.temporaryBytes = 800'000;
+    rig.Configure();
+    const StreamedTextureId large = rig.Add(AssetOf(100), 11, 4);
+    StreamedTextureId small[4];
+    for (uint32 index = 0; index < 4; ++index) {
+        small[index] = rig.Add(AssetOf(index + 1), 9, 3);
+        rig.streamer.SetFixedMips(small[index], 9);
+    }
+
+    rig.streamer.SetFixedMips(large, 11);
+    uint32 peak = 0;
+    uint32 largeStarts = 0;
+    for (uint32 tick = 0; tick < 40 && !rig.streamer.IsSettled(); ++tick) {
+        rig.Tick();
+        const streaming::MipTransferStats stats = rig.streamer.Stats().transfers;
+        peak = stats.active > peak ? static_cast<uint32>(stats.active) : peak;
+        if (rig.mips.lastAsset == AssetOf(100) && stats.reading != 0) {
+            ++largeStarts;
+            CHECK(stats.active == 1);
+        }
+
+        rig.mips.source.CompleteAll();
+    }
+
+    CHECK(peak == 2);
+    CHECK(largeStarts == 1);
+    CHECK(rig.streamer.ResidentMips(large) == 11);
+    for (const StreamedTextureId texture : small) {
+        CHECK(rig.streamer.ResidentMips(texture) == 9);
+    }
+}
+
+// 새 mip들이 staging 예산보다 크면 들어가는 만큼 나눠 올린다.
+TEST(TextureStreamer_LargeTexturesGrowInSteps) {
+    StreamerRig rig;
+    rig.mips.source.immediate = false;
+    StreamedTextureDesc desc = rig.Describe(AssetOf(1), 14, 5);
+    desc.fixedMips = 14;
+    const StreamedTextureId texture = rig.Add(desc);
+    // 가장 큰 mip(8192×8192, 256 MiB)이 staging 예산 전부다. 나머지를 먼저 올린다.
+    rig.Tick();
+    CHECK(rig.mips.opened == 1 && rig.mips.source.pending.Size() == 8);
+    rig.mips.source.CompleteAll();
+    rig.Tick();
+    CHECK(rig.streamer.ResidentMips(texture) == 13);
+    CHECK(!rig.streamer.HasReachedFixedMips(texture) && !rig.streamer.HasFixedFailed(texture));
+    // 앞 전송의 staging을 장치가 되찾은 다음 Tick에 마지막 mip을 읽는다.
+    rig.Tick();
+    REQUIRE(rig.mips.source.pending.Size() == 1);
+    CHECK(rig.mips.source.pending[0]->part == 0);
+}
+
+// 다른 쪽이 staging을 쥐고 있으면 기다렸다 다시 한다. 실패로 적지 않는다.
+TEST(TextureStreamer_FullStagingIsTriedAgain) {
+    StreamerRig rig;
+    const StreamedTextureId planned = rig.Add(AssetOf(1), 11, 4);
+    rig.Use(AssetOf(1), 1.0, 1024.0f);
+    auto held = rig.transfer.device.AcquireStaging(graphics::DefaultStagingBudgetBytes);
+    REQUIRE(held);
+    const StreamedTextureId fixed = rig.Add(AssetOf(2), 11, 4);
+    rig.streamer.SetFixedMips(fixed, 11);
+    rig.Tick(6);
+    CHECK(rig.streamer.ResidentMips(planned) == 4 && rig.streamer.ResidentMips(fixed) == 4);
+    CHECK(!rig.streamer.IsSettled() && !rig.streamer.HasFixedFailed(fixed));
+    rig.transfer.device.ReleaseStaging(held.Value().handle);
+    rig.transfer.device.ReclaimCompleted();
+    rig.Settle();
+    CHECK(rig.streamer.ResidentMips(planned) == 11 && rig.streamer.ResidentMips(fixed) == 11);
+}
+
+// ---- 실패 ----
+
+TEST(TextureStreamer_FailedTransfersAreNotRepeated) {
+    StreamerRig rig;
+    const StreamedTextureId planned = rig.Add(AssetOf(1), 8, 4);
+    rig.Use(AssetOf(1), 1.0, 128.0f);
+    const StreamedTextureId fixed = rig.Add(AssetOf(2), 8, 4);
+    rig.streamer.SetFixedMips(fixed, 8);
+    // mip 0만 읽지 못한다. 계획은 그보다 작은 데까지 올리고, 고정 목표는 멈춘다.
+    rig.mips.source.failPart = 0;
+    bool plannedFailed = false;
+    bool fixedFailed = false;
+    for (uint32 tick = 0; tick < 20; ++tick) {
+        rig.Tick();
+        for (const StreamedTextureChange& change : rig.streamer.Changes()) {
+            plannedFailed |= change.texture == planned && change.error == ErrorCode::NotFound;
+            fixedFailed |= change.texture == fixed && change.error == ErrorCode::NotFound;
+        }
+    }
+
+    CHECK(plannedFailed && fixedFailed);
+    CHECK(rig.streamer.IsSettled());
+    CHECK(rig.streamer.ResidentMips(planned) == 7);
+    CHECK(rig.streamer.ResidentMips(fixed) == 4);
+    CHECK(rig.streamer.HasFixedFailed(fixed) && !rig.streamer.HasReachedFixedMips(fixed));
+    CHECK(rig.streamer.Stats().fixedFailed == 1 && rig.streamer.Stats().fixedWaiting == 0);
+    const uint32 opened = rig.mips.opened;
+    rig.Tick(20);
+    CHECK(rig.mips.opened == opened);
+
+    rig.mips.source.failPart = ~0u;
+    rig.streamer.ClearFailures();
+    rig.Settle();
+    CHECK(rig.streamer.ResidentMips(planned) == 8 && rig.streamer.ResidentMips(fixed) == 8);
+    CHECK(!rig.streamer.HasFixedFailed(fixed));
+}
+
+TEST(TextureStreamer_SourcesThatCannotOpenFail) {
+    StreamerRig rig;
+    rig.mips.openError = ErrorCode::NotFound;
+    const StreamedTextureId planned = rig.Add(AssetOf(1), 8, 4);
+    rig.Use(AssetOf(1), 1.0, 128.0f);
+    const StreamedTextureId fixed = rig.Add(AssetOf(2), 8, 4);
+    rig.streamer.SetFixedMips(fixed, 8);
+    rig.Settle();
+    CHECK(rig.streamer.ResidentMips(planned) == 4 && rig.streamer.ResidentMips(fixed) == 4);
+    CHECK(rig.streamer.HasFixedFailed(fixed));
+    const uint32 attempts = rig.mips.attempts;
+    rig.Tick(10);
+    CHECK(rig.mips.attempts == attempts);
+
+    // 목표를 다시 주면 한 번 더 해 본다.
+    rig.mips.openError = ErrorCode::None;
+    rig.streamer.SetFixedMips(fixed, 8);
+    rig.Settle();
+    CHECK(rig.streamer.ResidentMips(fixed) == 8 && rig.streamer.ResidentMips(planned) == 4);
+}
+
+TEST(TextureStreamer_RejectsWrongInput) {
+    StreamerRig rig;
+    const StreamedTextureDesc good = rig.Describe(AssetOf(1), 8, 4);
+    const auto rejects = [&rig](const StreamedTextureDesc& desc) noexcept {
+        return rig.streamer.Add(desc).Error() == ErrorCode::InvalidArgument;
+    };
+    StreamedTextureDesc wrong = good;
+    wrong.asset = {};
+    CHECK(rejects(wrong));
+    wrong = good;
+    wrong.handle = {};
+    CHECK(rejects(wrong));
+    wrong = good;
+    wrong.fullDesc.mipLevels = 7;
+    CHECK(rejects(wrong));
+    wrong = good;
+    wrong.residentMips = 3;
+    CHECK(rejects(wrong));
+    wrong = good;
+    wrong.residentMips = 9;
+    CHECK(rejects(wrong));
+    wrong = good;
+    wrong.plan.assetScale = 0.0f;
+    CHECK(rejects(wrong));
+    CHECK(rig.streamer.Stats().textures == 0);
+
+    TextureUse use{.texture = AssetOf(1), .texelFactor = 1.0f};
+    const Span<const TextureUse> uses(&use, 1);
+    const Box<double> bounds = StreamerRig::At(1.0);
+    const Box<double> reversed(Vector3<double>(1.0, 0.0, 0.0), Vector3<double>(0.0, 0.0, 0.0));
+    CHECK(rig.streamer.AddUser(reversed, uses).Error() == ErrorCode::InvalidArgument);
+    use.texelFactor = NumericLimits<float>::Max() * 2.0f;
+    CHECK(rig.streamer.AddUser(bounds, uses).Error() == ErrorCode::InvalidArgument);
+    use = {.texture = {}, .texelFactor = 1.0f};
+    CHECK(rig.streamer.AddUser(bounds, uses).Error() == ErrorCode::InvalidArgument);
+    CHECK(rig.streamer.AddUnmeasuredUser({}).Error() == ErrorCode::InvalidArgument);
+    CHECK(rig.streamer.Stats().users == 0 && rig.streamer.Stats().uses == 0);
+
+    streaming::ResidencySettings settings;
+    settings.framesPerUpdate = 0;
+    CHECK(rig.streamer.SetSettings(settings).Error() == ErrorCode::InvalidArgument);
+    CHECK(rig.streamer.Settings().framesPerUpdate == 1);
+
+    // 죽은 번호다.
+    const StreamedTextureId texture = rig.Add(good);
+    const TextureUserId user = rig.Use(AssetOf(1), 1.0, 1.0f);
+    rig.streamer.Remove(texture);
+    rig.streamer.RemoveUser(user);
+    rig.streamer.Remove(texture);
+    rig.streamer.RemoveUser(user);
+    rig.streamer.MakePrimary(texture);
+    rig.streamer.SetFixedMips(texture, 8);
+    CHECK(rig.streamer.MoveUser(user, bounds).Error() == ErrorCode::StaleHandle);
+    CHECK(rig.streamer.SetUses(user, {}).Error() == ErrorCode::StaleHandle);
+    CHECK(rig.streamer.FindResidency(texture).Error() == ErrorCode::StaleHandle);
+}
+
+// ---- 끝내기 ----
+
+TEST(TextureStreamer_ShutdownCancelsWhatIsRunning) {
+    for (const bool sourceCancels : {true, false}) {
+        StreamerRig rig;
+        rig.mips.source.immediate = false;
+        rig.mips.source.cancelCompletes = sourceCancels;
+        rig.Add(AssetOf(1), 8, 4);
+        rig.Use(AssetOf(1), 1.0, 128.0f);
+        // 전송이 읽는 중이고, 다음 계산도 시작했다.
+        rig.Tick(2);
+        REQUIRE(rig.mips.source.pending.Size() == 4);
+        if (!sourceCancels) {
+            // 취소를 듣지 않는 소스는 읽기를 끝까지 한다.
+            rig.mips.source.CompleteAll();
+        }
+
+        rig.streamer.Shutdown();
+        CHECK(rig.mips.source.releases == 1);
+        rig.streamer.Shutdown();
+        rig.Tick();
+        CHECK(rig.streamer.IsSettled() && rig.streamer.Stats().textures == 0);
+        StreamedTextureDesc desc = rig.Describe(AssetOf(2), 8, 4);
+        CHECK(rig.streamer.Add(desc).Error() == ErrorCode::ShuttingDown);
+        CHECK(rig.streamer.AddUser(StreamerRig::At(1.0), {}).Error() == ErrorCode::ShuttingDown);
+        CHECK(rig.streamer.AddUnmeasuredUser(AssetOf(1)).Error() == ErrorCode::ShuttingDown);
+    }
+}

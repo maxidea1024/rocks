@@ -27,11 +27,13 @@ public sealed class WorldIntegration : EngineModuleRules
     // component plays (Docs/Design/AnimationGraph chapter 15). Cloth: the cloth collision data the skinned
     // mesh load copy carries (Docs/Design/ClothSimulation section 13.3.14) and the runtime settings and solver iteration types the
     // public cloth interactors expose (section 13.6).
-    protected override string[] PublicDependencies => ["World", "Mesh", "Material", "Texture", "RenderBase", "RenderData", "CurveAssets", "EngineAssets", "PhysicsAssets", "Animation", "AnimationRuntime", "AnimationGraph", "Cloth"];
+    // TextureStreaming and Task: TextureStreamer holds the residency planner, the mip transfer queue and the worker task of the running plan
+    // (Docs/Design/TextureStreaming section 5.7.2).
+    protected override string[] PublicDependencies => ["World", "Mesh", "Material", "Texture", "RenderBase", "RenderData", "CurveAssets", "EngineAssets", "PhysicsAssets", "Animation", "AnimationRuntime", "AnimationGraph", "Cloth", "TextureStreaming", "Task"];
 
     // MaterialRuntime: the shared material artifact selection the render scene connection uses to find the engine default material bundle
     // while the project shaders come from the provider (Docs/Design/MaterialSystem section 11.6, MDS-3c). Not used by the public headers.
     // ContentHashing: the key that matches cooked spline mesh collision to its curve (Docs/Design/EngineRuntime section 46.6).
     // StaticLightingWorld: the per-World baked lighting registry the render scene reads its lightmaps from (Docs/Design/Renderer section 30.6.11).
-    protected override string[] PrivateDependencies => ["ContentHashing", "MaterialRuntime", "StaticLightingWorld", "Task"];
+    protected override string[] PrivateDependencies => ["ContentHashing", "MaterialRuntime", "StaticLightingWorld"];
 }
