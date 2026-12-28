@@ -556,14 +556,15 @@ TEST(CVar_ConsoleDumpRoundTrip) {
                                       "true"));
         REQUIRE(ConsoleGroup.Set(0));
         REQUIRE(context.AddAssignment(ConfigLayer::Session, "--set", "game.rules.title",
-                                      "line\nbreak"));
-        REQUIRE(ConsoleTitle.Set("x\\y"));
+                                      "line\nbreak\uAE00"));
+        // 값과 출처 주석의 여러 byte 글자는 그대로다.
+        REQUIRE(ConsoleTitle.Set("\uD55C\\\uAE00"));
         REQUIRE(context.Sync());
         REQUIRE(context.DumpConsoleValues(dumped, true));
         CHECK(dumped.View().Contains("// [boot] Session game.console.workers=6",
                                      StringComparison::CaseSensitive));
         // 출처 주석의 줄바꿈은 escape한다(주석이 다음 줄로 새지 않는다).
-        CHECK(dumped.View().Contains("// Session game.rules.title=line\\x0abreak",
+        CHECK(dumped.View().Contains("// Session game.rules.title=line\\x0abreak\uAE00",
                                      StringComparison::CaseSensitive));
         REQUIRE(context.DumpConsoleValues(expected, false));
     }
@@ -582,7 +583,7 @@ TEST(CVar_ConsoleDumpRoundTrip) {
     StripComments(again.View(), right);
     CHECK(left.View() == right.View());
     CHECK(ConsoleTierVar.Get() == ConsoleTier::Low && ConsoleLeaf.Get() == 10 &&
-          ConsoleTitle.Get() == "x\\y" && fixture.Graph().immediate);
+          ConsoleTitle.Get() == "\uD55C\\\uAE00" && fixture.Graph().immediate);
 }
 
 namespace {

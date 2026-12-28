@@ -160,6 +160,15 @@ TEST(CurveImport_TableCsvModes) {
             CHECK(table.FindPlainRow(env.Of("AB")) != nullptr);
         }));
     }
+
+    {
+        // 여러 byte 글자 이름은 금지 문자만 빠지고 그대로다.
+        Run run(env, importer, "---,1\n\"\uCCB4\uB825 \uCD5C\uB300\",1\n");
+        REQUIRE(run.result);
+        CHECK(run.context.With<CurveTableAsset>([&](CurveTableAsset& table) noexcept {
+            CHECK(table.FindPlainRow(env.Of("\uCCB4\uB825\uCD5C\uB300")) != nullptr);
+        }));
+    }
 }
 
 // 재임포트: 실패하면 기존 표가 그대로이고, 모드를 바꾸는 성공은 반대쪽 맵을 비운다.
