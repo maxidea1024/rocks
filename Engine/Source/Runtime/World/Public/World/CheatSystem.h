@@ -5,6 +5,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
+#include <Core/Text/StringBuilder.h>
 #include <Core/Text/StringView.h>
 #include <Meta/TypeSchema.h>
 #include <Object/ObjectRefs.h>
@@ -37,6 +38,18 @@ inline constexpr usize ObjectConsoleMaxLines = 1000;
 //   // "Teleport2D" -> "cheat.teleport2_d"
 ROCKS_WORLD_API Result<void> CheatConsoleName(StringView toolName, String& out) noexcept;
 
+// 클라이언트에서 부른 Authority 치트를 서버로 넘기는 곳이다(Docs/Design/GameNetworking 8.18절).
+// 네트워크가 구현해 CheatSystem::SetForwarder로 건다.
+class CheatForwarder {
+public:
+    // line은 이름과 인자다. 인자는 서버가 읽는다. 넘겼는지, 못 넘겼으면 왜인지를 out에 줄로 쓴다.
+    // 오류: out의 것.
+    virtual Result<void> ForwardCheat(StringView line, StringBuilderBase& out) noexcept = 0;
+
+protected:
+    ~CheatForwarder() = default;
+};
+
 // 게임 World의 치트 집합과 치트 콘솔 명령이다(UE UCheatManager 생성·확장 수집 대응 —
 // Docs/Design/CVarSystem/24-CheatSetDesign.ko.md 24.4절). World 모듈 Startup이 World Subsystem
 // catalog에 올리고, Game·Tryout World(WorldSubsystemGameOnly)이고 출시 빌드가 아닐 때 만든다.
@@ -52,7 +65,7 @@ ROCKS_WORLD_API Result<void> CheatConsoleName(StringView toolName, String& out) 
 //   앞 World로 돌아간다(설정 문맥의 처리기 쌓기 — 24.3절).
 // - 실행(설정 Sync 5단계, 게임 lane): 순서는 다음과 같다.
 //   1. 치트 허용(ConfigContext::CheatsAllowed(World 범위))
-//   2. Authority 함수면 네트워크 역할이 Client가 아님
+//   2. Authority 함수면 네트워크 역할이 Client가 아님(Client면 SetForwarder의 것에 넘긴다)
 //   3. 인자 읽기
 //   4. FunctionCall 호출
 //   거부는 그 입력의 콘솔 출력에 `<이름> <사유>` 줄로 쓴다. 인자 값 오류는
@@ -91,6 +104,12 @@ public:
 
     Result<void> Initialize(World& world) noexcept override;
     void Deinitialize(World& world) noexcept override;
+
+    // 네트워크 역할이 Client인 동안 Authority 치트를 넘길 곳이다. null이면 거부한다. forwarder는 이
+    // World보다 오래 살거나 먼저 뗀다.
+    void SetForwarder(CheatForwarder* forwarder) noexcept {
+        forwarder_ = forwarder;
+    }
 
     // 만든 치트 집합 인스턴스 수다(TypeId 순서).
     usize CheatSetCount() const noexcept {
@@ -156,6 +175,7 @@ private:
     Allocator* allocator_;
     World* world_ = nullptr;
     config::ConfigContext* config_ = nullptr;
+    CheatForwarder* forwarder_ = nullptr;
     Array<Instance> instances_;
     Array<Command> commands_;
     // 더한 객체 콘솔 명령의 비트다(obj.list·obj.get·obj.set 순서).

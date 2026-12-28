@@ -1,5 +1,6 @@
 ## 23. 개정 이력
 
+- 개정 30(2026-12-28): 게임 네트워킹 NW7d(8.18절)에 맞췄다. 클라이언트의 `Authority` 치트를 `CheatForwarder`로 서버에 넘긴다. 줄을 낸 플레이어를 `ConsoleSink::Caller()`·`CommandContext::Caller()`·`CheatSet::Caller()`로 전한다. 이름이 치트인지 `ConfigContext::HasCheatFlag`로 묻는다(24.3·24.4·24.7절).
 - 개정 29(2026-12-22): 7.1절 `CVar<T>::GetOrDefault()`. 설정 문맥 없이도 도는 코드가 Fatal 없이 기본값을 읽는다(첫 쓰는 곳은 StateTree 12.3절 스키마).
 - 개정 28(2026-12-18): CVR8c 구현 리뷰 반영(24.5·24.7절). 바뀐 것:
   - `obj.set` 성공 출력을 테이블과 bullet 모두 `obj.get` 규칙으로 맞췄고, 고를 줄이 없으면 값 없음 줄을 쓴다.

@@ -124,6 +124,7 @@ Result<void> NetServerHost::TryOpenWorld(World& world, const MapDesc& map) noexc
     }
 
     world_ = &world;
+    commands_.Attach(world);
     UpdateTick();
     return opened;
 }
@@ -196,6 +197,7 @@ Result<void> NetServerHost::TryOpenReplication(World& world) noexcept {
 }
 
 void NetServerHost::EndWorld() noexcept {
+    commands_.Detach();
     // 이어지는 Actor의 정리와 로그아웃은 복제하지 않는다. 접속자는 이 World를 떠난다.
     calls_.Reset();
     rpcs_.Reset();
@@ -567,6 +569,7 @@ void NetServerHost::Send() noexcept {
     }
 
     if (replication_) {
+        commands_.SendReplies();
         Replicate();
     }
 
@@ -655,6 +658,19 @@ ObjectHandle NetServerHost::ControllerOf(uint32 connectionId) const noexcept {
     }
 
     return {};
+}
+
+NetSessionPlayer* NetServerHost::PlayerOf(ObjectHandle controller) noexcept {
+    for (const Entry& entry : players_) {
+        if (!entry.left && ControllerOf(entry) == controller) {
+            NetSessionPlayer* player = session_.FindPlayer(entry.connectionId);
+            return player != nullptr && player->Connection().State() == NetConnectionState::Open
+                       ? player
+                       : nullptr;
+        }
+    }
+
+    return nullptr;
 }
 
 void NetServerHost::SyncPlayer(const Entry& entry) noexcept {

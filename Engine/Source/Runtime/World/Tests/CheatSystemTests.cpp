@@ -512,6 +512,129 @@ TEST(CheatSystem_AuthorityNeedsServerRole) {
     CHECK(record.calls == 3 && record.i32 == 6);
 }
 
+// 넘긴 줄을 적고 시킨 답을 한다.
+struct LineForwarder final : CheatForwarder {
+    explicit LineForwarder(Allocator& allocator) noexcept : last(allocator) {
+    }
+
+    Result<void> ForwardCheat(StringView line, StringBuilderBase& out) noexcept override {
+        ++calls;
+        CHECK(last.TryAssign(line));
+        return fails ? Result<void>::Failure(ErrorCode::OutOfMemory) : out.TryAppend("sent\n");
+    }
+
+    uint32 calls = 0;
+    bool fails = false;
+    String last;
+};
+
+// 줄을 낸 사람이 있는 sink다.
+struct CallerText final : rocks::config::ConsoleSink {
+    Result<void> Write(StringView) noexcept override {
+        return Result<void>::Success();
+    }
+
+    ObjectHandle Caller() const noexcept override {
+        return caller;
+    }
+
+    ObjectHandle caller;
+};
+
+// 클라이언트의 Authority 치트는 SetForwarder의 것으로 간다(Docs/Design/GameNetworking 8.18절).
+TEST(CheatSystem_ClientsForwardAuthorityCheats) {
+    ConfigFixture fixture(DevelopmentRules());
+    ConfigContext& settings = fixture.Context();
+    REQUIRE(settings.Sync());
+    CheatScene scene;
+    REQUIRE(scene.registered);
+    UniquePtr<World> world = scene.MakeWorld("Cheats", FirstWorldContext, &settings);
+    REQUIRE(world);
+    if constexpr (IsReleaseBuild) {
+        return;
+    }
+
+    SystemAllocator allocator;
+    auto made = SharedPtr<ConsoleText>::TryMake(allocator, allocator);
+    REQUIRE(made);
+    SharedPtr<ConsoleText> console = Move(made.Value());
+    const CheatRecord& record = LastCheat();
+    LineForwarder forwarder(allocator);
+    CheatSystem* cheats = world->GetSubsystem<CheatSystem>();
+    REQUIRE(cheats != nullptr);
+    cheats->SetForwarder(&forwarder);
+
+    // 단독 실행과 서버에서는 넘기지 않는다.
+    CHECK(Run(settings, console, "cheat.grant 4") == ConsoleLineResult::CommandQueued);
+    CHECK((record.calls == 1 && forwarder.calls == 0));
+
+    REQUIRE(settings.SetNetworkRole(NetworkRole::Client));
+    REQUIRE(settings.Sync());
+    CHECK(Run(settings, console, "cheat.grant 5") == ConsoleLineResult::CommandQueued);
+    CHECK((forwarder.calls == 1 && forwarder.last.View() == "cheat.grant 5"));
+    CHECK(console->text.View() == "sent\n");
+    // 인자는 이쪽에서 읽지 않는다.
+    CHECK(Run(settings, console, "cheat.grant") == ConsoleLineResult::CommandQueued);
+    CHECK((forwarder.calls == 2 && forwarder.last.View() == "cheat.grant"));
+    CHECK((record.calls == 1 && Lacks(console->text.View(), "needs server authority")));
+
+    // 넘기지 못한 오류는 콘솔에 남는다.
+    forwarder.fails = true;
+    CHECK(Run(settings, console, "cheat.grant 6") == ConsoleLineResult::CommandQueued);
+    CHECK(Contains(console->text.View(), "command failed (OutOfMemory)"));
+
+    // 치트가 꺼졌으면 넘기지 않는다.
+    forwarder.fails = false;
+    REQUIRE(settings.AddAssignment(rocks::config::ConfigLayer::Session, "test", "cheat.enabled",
+                                   "false"));
+    REQUIRE(settings.Sync());
+    (void)settings.ExecuteConsoleLine("cheat.grant 7", console);
+    REQUIRE(settings.Sync());
+    CHECK((forwarder.calls == 3 && record.calls == 1));
+    REQUIRE(settings.AddAssignment(rocks::config::ConfigLayer::Session, "test", "cheat.enabled",
+                                   "true"));
+    REQUIRE(settings.Sync());
+
+    cheats->SetForwarder(nullptr);
+    CHECK(Run(settings, console, "cheat.grant 8") == ConsoleLineResult::CommandQueued);
+    CHECK(Contains(console->text.View(), "cheat.grant needs server authority"));
+    CHECK(forwarder.calls == 3);
+}
+
+TEST(CheatSystem_CheatsKnowTheirCaller) {
+    ConfigFixture fixture(DevelopmentRules());
+    ConfigContext& settings = fixture.Context();
+    REQUIRE(settings.Sync());
+    CheatScene scene;
+    REQUIRE(scene.registered);
+    UniquePtr<World> world = scene.MakeWorld("Cheats", FirstWorldContext, &settings);
+    REQUIRE(world);
+    if constexpr (IsReleaseBuild) {
+        return;
+    }
+
+    SystemAllocator allocator;
+    auto made = SharedPtr<CallerText>::TryMake(allocator);
+    REQUIRE(made);
+    auto actor = world->SpawnActor(ObjectTypeIdOf<Actor>());
+    REQUIRE(actor);
+    made.Value()->caller = actor.Value();
+    REQUIRE(settings.ExecuteConsoleLine("cheat.grant 4", made.Value()));
+    REQUIRE(settings.Sync());
+    CHECK((LastCheat().i32 == 4 && LastCheat().caller == actor.Value()));
+
+    // 다음 줄에 남지 않는다.
+    REQUIRE(settings.ExecuteConsoleLine("cheat.grant 5", {}));
+    REQUIRE(settings.Sync());
+    CHECK((LastCheat().i32 == 5 && LastCheat().caller.IsNull()));
+    auto* cheats = world->GetSubsystem<CheatSystem>();
+    auto set = world->Objects().Resolve<CheatSet>(world->Access(), cheats->CheatSetAt(0));
+    REQUIRE(set);
+    auto object = set.Value().Get();
+    REQUIRE(object);
+    CHECK(object.Value()->Caller().IsNull()); // 도는 중이 아니다
+}
+
 // 인자 오류는 `<이름> <사유>` 줄과 usage 줄이고 치트를 부르지 않는다.
 TEST(CheatSystem_ArgumentErrorsExplainAndSkipTheCall) {
     ConfigFixture fixture(DevelopmentRules());

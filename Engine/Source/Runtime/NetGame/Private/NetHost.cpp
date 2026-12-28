@@ -233,7 +233,8 @@ Result<void> NetHost::TryKick(uint32 connectionId, StringView text) noexcept {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    Log::Info(LogNetGame, "Player {Player} is kicked: '{Text}'", connectionId, text);
+    Log::Info(LogNetAudit, "Player {Player} ({Account}) is kicked: '{Text}'", connectionId,
+              player->Account(), text);
     player->Connection().Close(NetCloseReason::Kicked, text);
     return Result<void>::Success();
 }
@@ -340,6 +341,16 @@ Result<void> NetHost::DescribeStatus(StringBuilderBase& out) noexcept {
     return out.TryAppendFormat("in {:.1f} kbps, out {:.1f} kbps\n",
                                static_cast<double>(received) * KilobitsPerByte,
                                static_cast<double>(sent) * KilobitsPerByte);
+}
+
+Result<void> NetHost::SendServerLine(StringView line, StringBuilderBase& out) noexcept {
+    if (server_) {
+        return out.TryAppend("this is the server; type the line without net.server.exec\n");
+    }
+
+    return client_ ? client_->SendServerLine(line, out)
+                   : out.TryAppend("this game is not connected to a server; type the line "
+                                   "without net.server.exec\n");
 }
 
 void NetHost::SetTickStatsSource(NetTickStatsSource source, void* context) noexcept {

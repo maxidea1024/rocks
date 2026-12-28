@@ -74,6 +74,8 @@ struct CheatRecord {
     char instance = '-';
     // 치트를 실행한 인스턴스의 World다(CheatSet::GetWorld).
     const World* world = nullptr;
+    // 마지막 Grant의 CheatSet::Caller다.
+    ObjectHandle caller;
     bool flag = false;
     int8 i8 = 0;
     int16 i16 = 0;

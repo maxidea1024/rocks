@@ -746,6 +746,10 @@ public:
     //   if (!config.CheatsAllowed(world.CVarScope())) { /* cheats are disabled */ }
     bool CheatsAllowed(cvar::CVarScopeId scope) const noexcept;
 
+    // name이 치트로 표시된 변수나 명령인지다(VarFlags::Cheat). 없는 이름이면 거짓이다. 치트가 지금
+    // 허용되는지는 보지 않는다. 다른 스레드면 Fatal이다.
+    bool HasCheatFlag(StringView name) const noexcept;
+
     // 다른 스레드의 콘솔 입구를 만든다(CVar 10.1·15절 — 쓰기 통로를 참조 계수로 쥔다). 입구는
     // 문맥보다 오래 살아도 되고, 문맥이 없어진 뒤의 입력은 ShuttingDown이다. 초기화 전이면 빈
     // 입구(모든 입력이 ShuttingDown)다.

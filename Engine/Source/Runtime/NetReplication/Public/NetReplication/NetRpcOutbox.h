@@ -153,6 +153,10 @@ public:
     // 이 연결에서 확정되지 않았거나 아직 보내지 않은 것의 수다.
     ROCKS_NETREPLICATION_API usize PendingCalls(uint32 connection) const noexcept;
 
+    // 이 연결에서 확정되지 않은 신뢰 RPC의 인자 byte다. NetRpcSettings::maxPendingBytes를 넘으면
+    // 연결이 닫힌다.
+    ROCKS_NETREPLICATION_API usize PendingBytes(uint32 connection) const noexcept;
+
     // 등록을 기다리며 쥔 호출의 수다. 받을 연결은 아직 정하지 않았다.
     ROCKS_NETREPLICATION_API usize HeldCalls() const noexcept;
 

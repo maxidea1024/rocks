@@ -62,6 +62,11 @@ public:
         return sink_ == nullptr ? Result<void>::Success() : sink_->Write(text);
     }
 
+    // 줄을 낸 플레이어의 객체다(ConsoleSink::Caller). 이 프로세스에서 쳤으면 null이다.
+    ObjectHandle Caller() const noexcept {
+        return sink_ == nullptr ? ObjectHandle{} : sink_->Caller();
+    }
+
     // ConfigContext::BindCommand로 묶은 대상이다(묶지 않았으면 null). T가 묶을 때의 타입과 다르면
     // Fatal이다(잘못된 형 변환을 조용히 넘기지 않는다).
     template <class T>

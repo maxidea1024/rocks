@@ -1324,6 +1324,11 @@ usize NetRpcOutbox::PendingCalls(uint32 connection) const noexcept {
     return count;
 }
 
+usize NetRpcOutbox::PendingBytes(uint32 connection) const noexcept {
+    const Peer* peer = FindPeer(connection);
+    return peer != nullptr ? peer->pendingBytes : 0;
+}
+
 Result<void> NetRpcOutbox::DescribePending(uint32 connection,
                                            StringBuilderBase& out) const noexcept {
     NetRpcNameCounts names;

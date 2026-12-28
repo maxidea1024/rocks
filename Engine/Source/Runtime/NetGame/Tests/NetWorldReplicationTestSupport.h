@@ -44,6 +44,8 @@ public:
     // 비어 있지 않으면 이 글이 든 NetGame의 Info를 notes로 센다.
     StringView noteText;
     uint32 notes = 0;
+    // 정하면 게임의 로그(LogGameplay)와 감사 기록(LogNetAudit)을 한 줄씩 더한다.
+    String* transcript = nullptr;
     // 마지막 경고나 오류의 글이다. 길면 자른다.
     char last[320] = {};
 

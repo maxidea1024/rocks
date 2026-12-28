@@ -70,13 +70,30 @@ struct BodyLog {
     void* user = nullptr;
 };
 
+// 두 엔진에 줄 것이다. CVar의 값은 프로세스에 하나라 문맥을 둘 둘 수 없다. 콘솔을 보는 시험은 한
+// 쪽에만 준다.
+struct GamesSetup {
+    config::ConfigContext* server = nullptr;
+    config::ConfigContext* client = nullptr;
+    // null이면 누구나 권한 없이 들어온다.
+    NetAuthProvider* auth = nullptr;
+    // 두 쪽의 World에 더할 Subsystem이다.
+    Span<const WorldSubsystemType> subsystems{};
+};
+
 // 메모리 망으로 이은 전용 서버 엔진과 클라이언트 엔진이다. 시각은 Step으로만 흐른다.
 struct Games {
-    // CVar의 값은 프로세스에 하나라 두 엔진이 설정을 나누어 가질 수 없다.
     explicit Games(config::ConfigContext* settings = nullptr) noexcept
+        : Games(GamesSetup{.server = settings, .client = settings}) {
+    }
+
+    explicit Games(const GamesSetup& setup) noexcept
         : server(NetMode::DedicatedServer), client(NetMode::Standalone) {
-        server.config.settings = settings;
-        client.config.settings = settings;
+        server.config.settings = setup.server;
+        client.config.settings = setup.client;
+        server.state.host.auth = setup.auth != nullptr ? setup.auth : server.state.host.auth;
+        server.game.worldSubsystems = setup.subsystems;
+        client.game.worldSubsystems = setup.subsystems;
         client.state.host.memoryNetwork = &server.network;
         rules = &server.state;
         REQUIRE(server.Start());

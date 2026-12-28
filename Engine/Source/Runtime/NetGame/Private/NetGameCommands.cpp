@@ -261,6 +261,20 @@ Result<void> RunPlayer(cvar::CommandContext& context, StringView arguments) noex
     return Finish(context, host->DescribePlayers(connection, text), text);
 }
 
+Result<void> RunServerExec(cvar::CommandContext& context, StringView line) noexcept {
+    NetHost* host = HostOf(context);
+    if (host == nullptr) {
+        return Result<void>::Success();
+    }
+
+    if (line.IsEmpty()) {
+        return context.Write("usage: net.server.exec <console line>\n");
+    }
+
+    StringBuilder<> text(context.GetAllocator());
+    return Finish(context, host->SendServerLine(line, text), text);
+}
+
 constinit cvar::ConsoleCommand OpenCommand =
     cvar::Command<&RunOpen>("net.open").Help("Join a server: net.open 127.0.0.1:7777");
 constinit cvar::ConsoleCommand DisconnectCommand =
@@ -301,20 +315,25 @@ constinit cvar::ConsoleCommand PlayerCommand =
     cvar::Command<&RunPlayer>("net.player")
         .Help("Print the controller, player state and pawn of each player and how far this side "
               "has linked them: net.player, net.player 3 for connection 3");
+constinit cvar::ConsoleCommand ServerExecCommand =
+    cvar::Command<&RunServerExec>("net.server.exec")
+        .Help("Run a console line on the server this game is connected to. The account needs the "
+              "right to do so: net.server.exec net.status");
 
 } // namespace
 
 Result<void> RegisterCommands(config::ConfigContext& context) noexcept {
     return context.Register(OpenCommand, DisconnectCommand, StatusCommand, KickCommand,
                             SchemaCommand, ObjectCommand, SchemasCommand, TopCommand,
-                            DumpStateCommand, LevelsCommand, AssetsCommand, PlayerCommand);
+                            DumpStateCommand, LevelsCommand, AssetsCommand, PlayerCommand,
+                            ServerExecCommand);
 }
 
 Span<const cvar::ConsoleCommand* const> Commands() noexcept {
     static const cvar::ConsoleCommand* const List[] = {
-        &OpenCommand,      &DisconnectCommand, &StatusCommand,  &KickCommand,
-        &SchemaCommand,    &ObjectCommand,     &SchemasCommand, &TopCommand,
-        &DumpStateCommand, &LevelsCommand,     &AssetsCommand,  &PlayerCommand};
+        &OpenCommand,   &DisconnectCommand, &StatusCommand,    &KickCommand,      &SchemaCommand,
+        &ObjectCommand, &SchemasCommand,    &TopCommand,       &DumpStateCommand, &LevelsCommand,
+        &AssetsCommand, &PlayerCommand,     &ServerExecCommand};
     return Span<const cvar::ConsoleCommand* const>(List);
 }
 

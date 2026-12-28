@@ -137,6 +137,15 @@ public:
     // 것과 게임이 아는 것이 다르면 그 차이도 적는다. 계정은 적지 않는다.
     Result<void> DescribePlayers(uint32 connectionId, StringBuilderBase& out) noexcept;
 
+    // 접속한 서버의 콘솔에서 line을 돌려 달라고 한다(net.server.exec). 서버는 이 계정의 권한을 보고
+    // 돌리고, 출력을 로그로 돌려준다. 보냈는지, 보내지 않았으면 왜인지를 out에 쓴다. 오류: out의
+    // 것.
+    //
+    // 사용 예:
+    //   StringBuilder<> text(allocator);
+    //   host.SendServerLine("net.kick 3 Too many team kills", text);
+    Result<void> SendServerLine(StringView line, StringBuilderBase& out) noexcept;
+
     // 서버의 net.tick.* 통계를 읽을 곳이다. tick마다 부른다. null이면 뗀다. context는 NetHost보다
     // 오래 살거나 먼저 뗀다. DedicatedServer가 부르므로 스스로 루프를 돌리는 서버만 쓴다.
     void SetTickStatsSource(NetTickStatsSource source, void* context) noexcept;

@@ -6,6 +6,10 @@
 // 치트 집합 기반의 출력이다(Docs/Design/CVarSystem/24-CheatSetDesign.ko.md 24.4절).
 namespace rocks {
 
+ObjectHandle CheatSet::Caller() const noexcept {
+    return console_ != nullptr ? console_->Caller() : ObjectHandle{};
+}
+
 Result<void> CheatSet::Print(StringView text) const noexcept {
     if (console_ == nullptr) {
         return Result<void>::Success();

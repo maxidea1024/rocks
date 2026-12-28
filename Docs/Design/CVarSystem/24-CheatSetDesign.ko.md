@@ -55,6 +55,10 @@ bool CheatsAllowed(cvar::CVarScopeId scope) const noexcept;   // 새 공개 — 
 
 // Config/CVarCommand.h — CommandContext에 새 공개 접근자
 StringView Command() const noexcept;                          // 실행 중인 명령 이름
+ObjectHandle Caller() const noexcept;                         // 줄을 낸 플레이어(ConsoleSink::Caller), 로컬이면 null
+
+// Config/ConfigContext.h — 이름이 치트로 등록된 변수나 명령인지
+bool HasCheatFlag(StringView name) const noexcept;
 ```
 
 - **처음 더하기**는 명령을 등록한다(문맥이 정의를 복사한다). 이름·도움말·텍스트 규칙은 `cvar::Command`와 같다(콘솔 이름 문법·영역 테이블·빈 help·길이·UTF-8, 모르는 flag, invoke 없음 — InvalidArgument). 같은 이름이 변수·설정 필드·핸들 명령이면 AlreadyExists다. 등록은 이름 공간을 바꾸므로 정적 등록과 같이 그 자리에서 snapshot을 게시한다(VD17 — 그래서 바로 다른 스레드 입구·자동완성에 보인다).
@@ -89,7 +93,7 @@ StringView Command() const noexcept;                          // 실행 중인 �
 - **대상 World**(CV8-D2): 게임 World가 여럿이면 마지막에 처리기를 더한 World(나중에 만든 World)가 실행한다. 그 World가 끝나면 앞 World로 돌아간다. 플레이어 단계·네트워크 단계가 대상 규칙(초점 플레이어, 권한 World)을 다시 정한다.
 - **실행**(Sync 5단계, 게임 lane): `CommandContext::Command()`로 항목을 찾는다.
   1. `CheatsAllowed(world.CVarScope())`가 false면 핸들 명령과 같은 문구(`<이름> is a cheat and cheats are disabled (cheat.enabled is false)`)를 쓴다. Sync 5단계의 판정 snapshot은 그 Sync가 게시한 것이다.
-  2. `Authority`이고 문맥의 네트워크 역할(`ConfigContext::GetNetworkRole` — 13.2절)이 `Client`면 `<이름> needs server authority`를 쓴다(CV8-D6).
+  2. `Authority`이고 문맥의 네트워크 역할(`ConfigContext::GetNetworkRole` — 13.2절)이 `Client`면 줄을 그대로 `CheatForwarder`(`CheatSystem::SetForwarder` — 넷 모듈이 접속하는 동안 건다)에 넘기고 그 답을 쓴다. 건 것이 없으면 `<이름> needs server authority`를 쓴다(CV8-D6). 인자는 서버가 읽는다. 서버의 권한 확인과 답은 게임 네트워킹 8.18절이다. 서버에서 도는 치트는 `CheatSet::Caller()`로 누가 불렀는지 안다. 로컬 콘솔의 것은 null이고 로컬 플레이어를 뜻한다.
   3. 인자를 읽는다(아래). 실패하면 사유 줄과 `usage: <이름> <usage>` 줄을 쓴다(usage가 비면 `usage: <이름>`).
      - 수·토큰 문제: `<이름> <사유>`(`has too few arguments`·`has an unclosed quote` 등).
      - 값 문제: `<이름> <매개변수>: <사유>`. struct 대입 진단은 `<이름> <매개변수>.<경로>: <사유>`다(매개변수 자체의 진단이면 경로 없이).
@@ -162,7 +166,7 @@ StringView Command() const noexcept;                          // 실행 중인 �
   - 처리기 더하기의 할당 실패 위치마다 World 생성 실패와 남은 처리기 없음.
   - 사망 시험(`cheat-death`): 치트가 자기 World를 끝내면 Fatal.
   - 치트 판정: Global false + World 범위 true → 거부, Global true + World 범위 false → 거부.
-  - `Client` 역할의 `Authority` 거부, `Standalone`·`Server` 실행.
+  - `Client` 역할의 `Authority` 거부와 넘기기(줄 그대로, 넘기기 실패, 치트가 꺼졌으면 넘기지 않음), `Standalone`·`Server` 실행, 부른 사람(`Caller`)이 다음 줄에 남지 않음.
   - 인자 오류 사유: 수 부족·초과, 형식, 닫히지 않은 따옴표·괄호, 따옴표 안의 `)`·`,`, 중첩 struct, 중첩 깊이 상한(16단 통과·17단 거부), struct 검증 hook 거부, `ClassRef` 기반 아님, 16개 매개변수.
   - World 둘의 쌓기와 뒤 World 종료 뒤 앞 World로 돌아감, 종료 뒤 처리기 없음.
   - 설정 문맥 없는 World, 출시 규칙 문맥에서 명령·인스턴스 없음.
@@ -184,5 +188,5 @@ StringView Command() const noexcept;                          // 실행 중인 �
 | CV8-D3 | 매개변수마다 토큰, 따옴표 문자열, 괄호 struct 대입, 마지막 문자열은 나머지 | 공백으로 나눈 struct 성분(14.1절 초안) | 매개변수 수와 토큰 수가 언제나 1:1이라 오류 사유가 분명하다. 괄호 안은 ReflectionText 대입 묶음이 그대로 읽는다 |
 | CV8-D4 | 객체 지정은 `#slot:generation`, `<outermost 이름>`, `<outermost 이름>:<경로>` — `obj.list` 출력과 왕복 | 객체 id만 / 최상위부터 점 경로 | 이름 있는 객체는 사람이 경로로, 이름 없는 Actor는 id로 쓴다. 세대가 있어 회수된 자리를 다른 객체로 착각하지 않는다. `GetObjectPath`는 outermost 이름을 넣지 않으므로 구분자로 나눠야 출력과 왕복한다 |
 | CV8-D5 | 출시 빌드에서 치트 함수 schema는 남고 help만 비운다 | 치트 함수를 출시 빌드 schema에서 빼기(EditorOnly처럼 두 변형) | 함수 이름은 다른 리플렉션 함수처럼 이미 실행 파일에 있다(C++ 함수 자체가 남는다). 두 변형 비교·ID 명세를 늘리는 비용에 비해 얻는 것이 도움말 문자열뿐이라 help만 뺀다. 실행 경로(인스턴스·명령)는 출시 빌드에 없다 |
-| CV8-D6 | `Authority`는 문맥 네트워크 역할이 `Client`면 거부 | 클라이언트에서도 로컬 실행 / World에 역할 칸을 새로 둠 | 서버 권한 치트를 클라이언트가 로컬로 바꾸면 상태가 갈린다. 역할의 출처는 이미 있는 `ConfigContext` 네트워크 역할(13.2절 — 넷 모듈이 정한다)이다. 서버로 보내는 경로는 네트워크 모듈이 붙인다 |
+| CV8-D6 | `Authority`는 문맥 네트워크 역할이 `Client`면 거부 | 클라이언트에서도 로컬 실행 / World에 역할 칸을 새로 둠 | 서버 권한 치트를 클라이언트가 로컬로 바꾸면 상태가 갈린다. 역할의 출처는 이미 있는 `ConfigContext` 네트워크 역할(13.2절 — 넷 모듈이 정한다)이다. 서버로 보내는 경로는 네트워크 모듈이 `CheatForwarder`로 붙인다(개정 30) |
 | CV8-D7 | 등록된 가장 파생된 구체 `CheatSet` 클래스를 자동으로 하나씩 만들고 같은 함수는 한 번만 등록 | UE처럼 게임 코드가 확장을 붙임 / 모든 구체 클래스를 만듦 | 모듈은 클래스를 등록만 하면 된다(14.3절). 기반·파생 구체 클래스를 둘 다 만들면 기반 치트가 구조적으로 겹친다 |

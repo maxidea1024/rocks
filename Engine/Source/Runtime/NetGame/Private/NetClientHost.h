@@ -11,6 +11,7 @@
 #include <NetGame/NetHostTypes.h>
 #include <NetSession/NetServerBrowser.h>
 #include <NetSession/NetSessionClient.h>
+#include <World/CheatSystem.h>
 
 namespace rocks {
 class GameInstance;
@@ -25,7 +26,9 @@ struct NetHostShared;
 
 // 클라이언트 쪽 NetHost다: 접속 한 번(Docs/Design/GameNetworking 5.11.3절). 주소와 공개키, 비밀번호
 // 키를 차례로 준비한 뒤 세션을 열고, 받아들여지면 서버의 월드를 연다. 끝나면(IsDone) 버린다.
-class NetClientHost final : private NetSessionClientHandler, private NetServerBrowserHandler {
+class NetClientHost final : private NetSessionClientHandler,
+                            private NetServerBrowserHandler,
+                            private CheatForwarder {
 public:
     explicit NetClientHost(NetHostShared& shared) noexcept;
     ~NetClientHost() noexcept;
@@ -44,6 +47,10 @@ public:
 
     // OnInstanceTick에서 부른다. World에 붙어 있으면 송수신은 하지 않는다.
     void Tick(GameInstance& game) noexcept;
+
+    // 서버에서 돌려 달라고 콘솔 줄을 보낸다. 보냈는지, 아니면 왜인지를 out에 쓴다. 답은 나중에
+    // 로그로 온다(PlayerController::ShowServerReply). 오류: out의 것.
+    Result<void> SendServerLine(StringView line, StringBuilderBase& out) noexcept;
 
     // 세션 World의 NetReceive·NetSend에서 부른다.
     void Receive() noexcept;
@@ -125,6 +132,13 @@ private:
                               Span<const uint8> message) noexcept override;
     void OnServerFound(uint32 query, const NetFoundServer& server) noexcept override;
     void OnQueryFinished(uint32 query, uint32 serverCount) noexcept override;
+
+    Result<void> ForwardCheat(StringView line, StringBuilderBase& out) noexcept override {
+        return SendServerLine(line, out);
+    }
+
+    // 붙은 World의 Authority 치트를 이쪽으로 받거나 그만 받는다.
+    void ForwardCheats(bool enabled) noexcept;
 
     // 상태를 읽은 결과를 세션에 돌려줄 답으로 바꾼다. 틀린 내용이면 접속을 닫게 적어 둔다.
     NetFrameOutcome Judge(const Result<void>& read) noexcept;

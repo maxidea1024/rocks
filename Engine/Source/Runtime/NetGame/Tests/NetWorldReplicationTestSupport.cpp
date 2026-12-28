@@ -53,6 +53,12 @@ Result<void> GameLogCounter::Write(const LogEvent& event) noexcept {
         return Result<void>::Success();
     }
 
+    if (transcript != nullptr &&
+        (event.category == StringView("Gameplay") || event.category == StringView("NetAudit"))) {
+        CHECK((transcript->TryAppend(event.category) && transcript->TryAppend(": ") &&
+               transcript->TryAppend(event.message) && transcript->TryAppend("\n")));
+    }
+
     notes += ours && event.level == LogLevel::Info && !noteText.IsEmpty() &&
              event.message.Contains(noteText, StringComparison::CaseSensitive);
     warnings += ours && event.level == LogLevel::Warning;

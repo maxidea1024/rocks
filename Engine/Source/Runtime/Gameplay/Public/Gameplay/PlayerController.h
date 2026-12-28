@@ -3,6 +3,7 @@
 #include <AssetRuntime/AssetManager.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/Vector3.h>
+#include <Core/Text/StringView.h>
 #include <Gameplay/Camera/CameraDirector.h>
 #include <Gameplay/Controller.h>
 #include <Gameplay/PlayerInputInterceptor.h>
@@ -53,6 +54,26 @@ public:
     // Controller는 위치로 죽지 않는다, Docs/Design/WorldSettings 3.4.4절).
     void FellOutOfWorld() noexcept override {
     }
+
+    // ---- 서버의 콘솔(Docs/Design/GameNetworking 8.18절) ----
+
+    // 콘솔 한 줄의 최대 byte 수와, 서버의 답 하나의 최대 byte 수다.
+    static constexpr uint32 MaxServerCommandBytes = 1024;
+    static constexpr uint32 MaxServerReplyBytes = 16'000;
+
+    // 서버에서 콘솔 줄을 돌려 달라고 한다(SendServerCommand로 부른다). 서버는 확인된 계정의 권한을
+    // 보고, 결과를 ShowServerReply로 돌려준다. 콘솔에서는 net.server.exec가 이것을 부른다.
+    //
+    // 사용 예(관리자 화면의 단추):
+    //   controller.SendServerCommand("net.kick 3 Too many team kills");
+    ROCKS_FUNCTION(Rpc = "Server", Reliable, NetRateLimit = 10)
+    void RunServerCommand(ROCKS_PARAMETER(NetMaxCount = 1024) StringView line) noexcept;
+    ROCKS_RPC_SENDER(SendServerCommand, PlayerController::RunServerCommand)
+
+    // 서버의 답이다. 줄마다 로그에 쓰므로 콘솔 화면에 보인다.
+    ROCKS_FUNCTION(Rpc = "OwnerClient", Reliable)
+    void ShowServerReply(ROCKS_PARAMETER(NetMaxCount = 16000) StringView text) noexcept;
+    ROCKS_RPC_SENDER(SendServerReply, PlayerController::ShowServerReply)
 
     // ---- 월드 스트리밍 소스(Docs/Design/WorldStreaming 2.6.3절) ----
 

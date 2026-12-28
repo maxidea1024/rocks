@@ -2,6 +2,7 @@
 
 #include "NetSchemaDigest.h"
 #include "NetServerCalls.h"
+#include "NetServerCommands.h"
 #include "NetServerStart.h"
 #include "NetWorldReplication.h"
 
@@ -78,6 +79,8 @@ public:
 
     // 이 접속자의 PlayerController다. 아직 없으면 null이다.
     ObjectHandle ControllerOf(uint32 connectionId) const noexcept;
+    // 이 PlayerController로 플레이하는 접속자다. 없거나 나가는 중이면 null이다.
+    NetSessionPlayer* PlayerOf(ObjectHandle controller) noexcept;
     // 세션 연결의 복제 연결 번호다. 없으면 0이다.
     uint32 ReplicationLinkOf(uint32 connectionId) const noexcept;
     // 복제 연결 번호 - 1의 자리마다 세션 연결의 번호를 채운다. 없는 자리는 0이다. 오류:
@@ -156,6 +159,7 @@ private:
     // RPC다.
     UniquePtr<NetServerRpcs> rpcs_;
     UniquePtr<NetServerCalls> calls_;
+    NetServerCommands commands_{*this, shared_};
     // 마지막으로 연 World가 복제하는 타입이다.
     NetSchemaDigest schema_;
     World* world_ = nullptr;

@@ -14,6 +14,8 @@
 #include <Engine/Engine.h>
 #include <Gameplay/GameInstance.h>
 #include <Gameplay/GameplayWorldSubsystem.h>
+#include <Gameplay/PlayerController.generated.h>
+#include <Gameplay/PlayerController.h>
 #include <NetReplication/NetReplicationMessages.h>
 #include <NetSession/NetSessionSettings.h>
 #include <NetTransport/NetTransportSettings.h>
@@ -289,6 +291,7 @@ void NetClientHost::ReleaseSession() noexcept {
     if (session_) {
         // 통계가 세션의 것이다. World는 남을 수 있고, 거기서 부른 RPC는 Registry가 버린다.
         calls_.Reset();
+        ForwardCheats(false);
         shared_.diagnostics.Remove(session_->Endpoint());
         session_.Reset();
     }
@@ -584,9 +587,44 @@ void NetClientHost::ReleaseReceiver() noexcept {
 
     calls_.Reset();
     receiver_ = nullptr;
+    ForwardCheats(false);
+}
+
+void NetClientHost::ForwardCheats(bool enabled) noexcept {
+    if (world_ == nullptr || world_->State() == WorldState::Destroyed) {
+        return;
+    }
+
+    // 배포 빌드와 설정 문맥이 없는 엔진에는 치트가 없다.
+    if (auto* cheats = world_->GetSubsystem<CheatSystem>()) {
+        cheats->SetForwarder(enabled ? this : nullptr);
+    }
+}
+
+Result<void> NetClientHost::SendServerLine(StringView line, StringBuilderBase& out) noexcept {
+    if (line.TrimAscii().IsEmpty() ||
+        !IsNetSessionText(line, PlayerController::MaxServerCommandBytes)) {
+        return out.TryAppendFormat("a line for the server must have 1 to {} bytes and no control "
+                                   "characters\n",
+                                   PlayerController::MaxServerCommandBytes);
+    }
+
+    const auto* gameplay = world_ != nullptr && receiver_ != nullptr
+                               ? world_->GetSubsystem<GameplayWorldSubsystem>()
+                               : nullptr;
+    if (gameplay == nullptr || State() != NetHostState::Started) {
+        return out.TryAppend("this game is not playing on a server yet\n");
+    }
+
+    const auto sent = world_->With<PlayerController>(
+        gameplay->ReceivedPlayerController(),
+        [line](PlayerController& controller) noexcept { controller.SendServerCommand(line); });
+    return out.TryAppend(sent ? "sent to the server\n"
+                              : "the server has not given this game a player controller yet\n");
 }
 
 void NetClientHost::EndCalls() noexcept {
+    ForwardCheats(false);
     if (calls_) {
         calls_->Close();
     }
@@ -818,6 +856,7 @@ Result<UniquePtr<NetWorldReceiver>> NetClientHost::AttachWorld(World& world) noe
     world_ = &world;
     receiver_ = receiver.Value().Get();
     calls_ = Move(calls.Value());
+    ForwardCheats(true);
     return receiver;
 }
 
