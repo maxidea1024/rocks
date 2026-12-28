@@ -75,6 +75,7 @@
 | 옵션을 적용하는 순간 값이 잠깐 옛 값으로 보인다 | 6.9 |
 | `Fullscreen`으로 저장한 뒤 시작하자마자 화면이 멈추고 앱이 최소화된다 | 6.10 |
 | 간접광을 끄거나 SVOTI로 두면 반사가 디더처럼 깨진다. 간접광을 껐는데 반사가 Radia로 보인다 | 6.11 |
+| World Position Offset이 있는 스플라인 메시가 가만히 있어도 번지거나 잔상이 남는다. 장면 SM의 velocity만 실패한다 | 6.12 |
 | glTF 메시가 90도 돌아가 있거나 요철이 뒤집혔다 | 7.1 |
 | 쿠킹이나 셰이더 시험이 멈춘 듯하다 | 7.2 |
 | 빌드가 오류 없이 종료 코드 1로 끝난다 | 7.3 |
@@ -496,6 +497,16 @@
 - **가리는 법:** 연속 프레임을 평균한다(`--capture-video`). 평균에도 무늬가 남으면 노이즈가 굳은 것이라 필터를 세게 해도 지워지지 않는다. 평균에서 사라지면 필터의 문제다.
 - **교훈:** 품질을 정하는 값이 둘이면 둘 다 확인한다. 거울 같은 면에서는 High와 Ultra도 광선이 하나라 단계를 올리는 것으로는 점무늬가 없어지지 않는다.
 - **스펙:** [RS10 설계](../Design/Renderer/34-RS10Design.ko.md) 34.2절, [공중 항모 데모](../Design/SkyCarrierDemo.ko.md) "그래픽스 옵션".
+
+### 6.12 World Position Offset이 있는 스플라인 메시가 멈춰 있어도 번진다
+
+- **증상:** Polyte로 그린 스플라인 메시가 움직이지 않는데도 TAA와 motion blur에서 번진다. self-test 장면 SM이 `spline meshes write the same velocity as baked meshes`로 실패한다. 화면, 깊이, 그림자는 맞다.
+- **조건:** 머티리얼이 velocity를 바꾸는 것(World Position Offset 등)이고 메시가 Polyte일 때다. 장치와 상관없다. 정점 셰이더로 그리면 맞다.
+- **원인:** 머티리얼 pass의 이전 위치(`GetVertexInputPreviousLocalPosition`)가 Polyte에서는 이전 pose의 위치를 그대로 돌려주고, 이전 곡선으로 휘지 않았다. 스킨 메시와 스플라인 메시를 합칠 때 생겼다.
+- **확인한 방법:** 틀린 값의 수(약 1615)가 매 프레임 velocity를 쓰는 World Position Offset 조각의 화소 수(약 809)에 성분 둘을 곱한 것과 맞는다. 하드웨어 Vulkan과 WARP에서 값이 같다.
+- **고침:** 이전 pose의 위치도 이전 곡선으로 휜다(`StaticMeshVertexFetch.rsh`).
+- **교훈:** 기능 둘을 합친 뒤에는 두 기능의 장면 시험을 모두 돌린다. 장면 SM은 합친 묶음에서 돌리지 않았다.
+- **스펙:** [스플라인 메시](../Design/Renderer/56-SplineMeshDesign.ko.md) 56.10.4절.
 
 ### 7.1 glTF 메시가 90도 돌아가 있거나 요철이 뒤집혔다
 
