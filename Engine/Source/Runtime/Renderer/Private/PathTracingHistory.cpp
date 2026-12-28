@@ -9,7 +9,7 @@ namespace rocks::render {
 
 namespace {
 
-constexpr usize PathTracingHistoryResources = 8;
+constexpr usize PathTracingHistoryResources = 9;
 constexpr char PathTracingHistoryLabel[] = "Path tracing history";
 
 void HandBackPathTracingHistory(PathTracingHistory& history,
@@ -22,14 +22,16 @@ void HandBackPathTracingHistory(PathTracingHistory& history,
     HandBackResource(history.denoised, retired, PathTracingHistoryLabel);
     HandBackResource(history.medium, retired, PathTracingHistoryLabel);
     HandBackResource(history.skyTable, retired, PathTracingHistoryLabel);
+    HandBackResource(history.cloudMap, retired, PathTracingHistoryLabel);
 }
 
 bool IsReadyPathTracingHistory(const RenderHandleTable& handles,
                                const PathTracingHistory& history) noexcept {
     bool ready =
         IsReadyResource(handles, history.color) && IsReadyResource(handles, history.background);
-    for (const RenderHandle optional : {history.stats, history.albedo, history.normal,
-                                        history.denoised, history.medium, history.skyTable}) {
+    for (const RenderHandle optional :
+         {history.stats, history.albedo, history.normal, history.denoised, history.medium,
+          history.skyTable, history.cloudMap}) {
         ready = ready && (optional.IsNull() || IsReadyResource(handles, optional));
     }
 
@@ -87,6 +89,10 @@ Result<void> PathTracingHistoryList::Record(const PathTracingHistory& history,
 
     if (previous->skyTable == history.skyTable) {
         previous->skyTable = RenderHandle{};
+    }
+
+    if (previous->cloudMap == history.cloudMap) {
+        previous->cloudMap = RenderHandle{};
     }
 
     HandBackPathTracingHistory(*previous, retired);

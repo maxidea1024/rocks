@@ -48,6 +48,7 @@
 #include <Renderer/PolyteListGpu.h>
 #include <Renderer/PolyteListRows.h>
 #include <Renderer/PolyteStatistics.h>
+#include <Renderer/PolyteTessellateGpu.h>
 #include <Renderer/PolyteViewGpu.h>
 #include <Renderer/DistortionGpu.h>
 #include <Renderer/EditorPickGpu.h>
@@ -2494,6 +2495,8 @@ private:
               volumetricCloudMinMaxCompute(allocator), volumetricCloudComputeLocalLights(allocator),
               volumetricCloudMinMaxComputeLocalLights(allocator),
               volumetricCloudEmptySpaceSkipping(allocator), volumetricCloudShadow(allocator),
+              pathTracingClouds{MaterialPassShaders(allocator), MaterialPassShaders(allocator),
+                                MaterialPassShaders(allocator)},
               heterogeneousVolume(allocator), heterogeneousVolumeCache(allocator),
               heterogeneousVolumeShadow(allocator), heterogeneousVolumeAvsmShadow(allocator),
               heterogeneousVolumeGridRasterize(allocator), heterogeneousVolumeBakeR16(allocator),
@@ -2675,6 +2678,13 @@ private:
         // 볼륨 구름 그림자 맵 추적 PS(44.5d절 VC4 — Volume 영역만)다.
         MaterialPassShaders volumetricCloudShadow;
         bool hasVolumetricCloudShadow = false;
+        // 경로가 지나는 구름의 CS 셋과 PathTracingCloud 상수의 지도다(PathTracingCloudPass 순서 —
+        // Docs/Design/RayScene 13.9절). 경로 추적이 있는 형식의 Volume 머티리얼만 갖는다. 없다고
+        // 알렸는가는 구조가 바뀔 때마다 한 번이다.
+        MaterialPassShaders pathTracingClouds[PathTracingCloudPassCount];
+        ShaderBindingMap pathTracingCloudConstants[PathTracingCloudPassCount];
+        bool hasPathTracingClouds = false;
+        bool pathTracingCloudFailureReported = false;
         // 이종 볼륨 단일 산란 CS(47.5b절 HV2 — Volume 영역, 형식이 compute·typed UAV load를
         // 컴파일했을 때만)와 HeterogeneousVolume 상수 지도, 없다고 알렸는가(구조가 바뀔 때마다 한
         // 번)다.
@@ -2811,12 +2821,13 @@ private:
     static MaterialGpu* RayMeshPassesOf(MaterialGpu* owner, RayMeshInput input) noexcept;
 
     // 광선 추적 장면이 쓰는 머티리얼 CS 하나를 연다. 묶음에 없거나 RayMaterialConstants에 없는
-    // 공유 상수를 읽으면 ready는 거짓 그대로이고, 쓸 때 알린다. 실패 원인 또는 nullptr이다.
+    // 공유 상수를 읽으면 ready는 거짓 그대로이고, 쓸 때 알린다. 부르는 쪽이 공유 상수를 하나 더
+    // 묶으면 그 이름이 ownConstant다. 실패 원인 또는 nullptr이다.
     const char* PrepareRayMaterialPass(const RenderMaterial& material, uint64 shaderType,
                                        uint64 meshInput,
                                        const graphics::PipelineBindingNames& names,
                                        uint32 textureCount, MaterialPassShaders& shaders,
-                                       bool& ready) noexcept;
+                                       bool& ready, const char* ownConstant = nullptr) noexcept;
 
     // 광선 추적 장면의 머티리얼 CS가 묶는 공유 상수(viewIndex번째 view의 View와 Scene, SkyLight)다.
     // 값은 그래프를 실행하기 전에 view 기록이 채운다.
@@ -3068,6 +3079,9 @@ private:
         bool responsiveStencil = false;
         bool roughDistortion = false;
         bool layered = false;
+        // custom depth pass의 stencil 상태와 기준 값(37.5s절 6)이다.
+        CustomDepthStencil customStencil;
+        uint8 customStencilValue = 0;
         bool shadowCache = false;
         bool skipUnready = false;
         TerrainDrawPhase phase = TerrainDrawPhase::Direct;
@@ -3242,6 +3256,10 @@ private:
     // 영어 이유다.
     const char* PrepareVolumetricCloudPass(const RenderMaterial& material, uint32 textureCount,
                                            MaterialGpu& entry) noexcept;
+    // Volume 머티리얼에서 경로가 지나는 구름의 CS 셋을 연다(Docs/Design/RayScene 13.9절 —
+    // RendererGpuPathTracingClouds.cpp). 형식에 없으면 열지 않고 성공이다. 실패면 영어 이유다.
+    const char* PreparePathTracingCloudPasses(const RenderMaterial& material, uint32 textureCount,
+                                              MaterialGpu& entry) noexcept;
     // Volume 머티리얼의 이종 볼륨 CS와 상수 지도를 연다(47.5b절 HV2 —
     // RendererHeterogeneousVolume.cpp). 형식에 CS가 없으면 열지 않고 성공이다. 실패면 영어 이유다.
     const char* PrepareHeterogeneousVolumePass(const RenderMaterial& material, uint32 textureCount,
@@ -3335,7 +3353,7 @@ private:
         const RenderViewResult& view, const MeshPassParameters& sceneParameters,
         const SharedConstantBindings& bindings, GraphBufferView lightData, GraphTexture sceneDepth,
         HeterogeneousVolumeVoxelGridResources& voxelGrid) noexcept;
-    // 장면 렌더의 voxel 격자(Renderer::GetHeterogeneousVolumeVoxelGrid)를 GPU에 만든다(47.5f절
+    // voxel 격자 grid(장면 렌더의 그림자 격자나 경로 추적 view의 격자)를 GPU에 만든다(47.5f절
     // HV7b1 — RendererHeterogeneousVolumeVoxelGrid.cpp): 만들기 테이블을 올리고 top·indirection을
     // 빈 값, 할당자를 0으로 지운 뒤 voxel 크기·할당·raster tile·간접 인자 CS와 볼륨마다 머티리얼
     // 래스터 CS 간접 dispatch를 넣고 majorant 격자(47.5f절 HV7b2 — 칸 CS, 켜졌으면 줄이기·복사)를
@@ -3343,12 +3361,14 @@ private:
     // 된다. 빈 격자·엔진 CS 없음(Warning 한 번)·top·indirection·raster tile이
     // 장치 typed buffer 상한을 넘음(Warning — 바뀔 때)이면 자원 없이 성공이다. bottom voxel 수가
     // 상한을 넘으면 줄이고 Warning 한 번이다. 머티리얼에 래스터 CS가 없으면 그 볼륨을 뺀다(머티리얼
-    // 마다 Warning 한 번). 오류: 할당 실패.
+    // 마다 Warning 한 번). jitterFrame은 grid.options.jitter가 참일 때 칸 안에서 재는 자리를 고르는
+    // 번호다. 오류: 할당 실패.
     Result<void> AddHeterogeneousVolumeVoxelGridPasses(
         graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
         PipelineCache& cache, Array<ImportedTexture>& importedTextures,
         const RenderViewResult& view, const MeshPassParameters& sceneParameters,
         const SharedConstantBindings& bindings, GraphTexture blueNoise,
+        const HeterogeneousVolumeVoxelGrid& grid, uint32 jitterFrame,
         HeterogeneousVolumeVoxelGridResources& out) noexcept;
     // 격자 광원·카메라 맵 하나의 list를 만든다(47.5f절 HV7b1 — 격자 그림자 CS를 (⌈w/8⌉, ⌈h/8⌉,
     // 면 수)로 dispatch한다, 기록 recordOffset, list 원소 listElements, cameraTraceDistance는
@@ -3495,6 +3515,11 @@ private:
     // view의 bin 가운데 머티리얼 래스터가 필요한 것이 있는가다. 머티리얼을 준비한다.
     bool NeedsPolyteMaterialRaster(graphics::Device& device,
                                    Span<const PolyteShadingBin> bins) noexcept;
+    // Polyte로 그릴 때 표면을 미는 머티리얼인가다(Docs/Design/Polyte 9장).
+    bool IsPolyteDisplaced(RenderMaterialId id) const noexcept;
+    // 표면을 미는 머티리얼이면 column이 쓰는 변위 값을 out에 더한다. 오류: 할당 실패.
+    Result<void> AppendPolyteDisplacedColumn(RenderMaterialId id, uint32 column,
+                                             Array<PolyteDisplacedColumn>& out) const noexcept;
     // 고정 기능 래스터 바로 뒤에 부른다(PolyteMaterialRasterHook). accesses에는 부르는 쪽이
     // parameters가 읽는 자원을 미리 선언한다. 오류: 할당·그래프 기록 실패.
     Result<void> AddPolyteMaterialRaster(const SceneGpuFrame& frame,
@@ -3517,7 +3542,8 @@ private:
 
     // culling 한 번으로 고른 view들의 목록과, 셰이딩 bin의 칸이다.
     struct PolyteListPlan {
-        explicit PolyteListPlan(Allocator& allocator) noexcept : binColumns(allocator) {
+        explicit PolyteListPlan(Allocator& allocator) noexcept
+            : binColumns(allocator), displaced(allocator) {
         }
 
         bool IsEmpty() const noexcept {
@@ -3529,6 +3555,8 @@ private:
         // 셰이딩 bin 번호마다의 칸(0은 고정 기능)과 view 하나의 칸 수다.
         Array<uint32> binColumns;
         uint32 columns = 1;
+        // 변위 머티리얼의 칸들이다(PolyteListInputs::displaced).
+        Array<PolyteDisplacedColumn> displaced;
     };
 
     // 그림자 묶음 하나의 목록이다(5.8.2절).
@@ -3596,8 +3624,9 @@ private:
 
     // Polyte cluster 목록을 만드는 쪽이 읽는 장면 버퍼다.
     struct PolyteSceneBuffers {
-        // GPU Scene 항목, 인스턴스 묶음의 값, InstanceCustomData다.
+        // GPU Scene 항목, skin 자료, 인스턴스 묶음의 값, InstanceCustomData다.
         GraphBufferView instances;
+        GraphBufferView skin;
         GraphBufferView instanceGroups;
         GraphBufferView instanceCustomData;
         // 섹션 상태 표다.
@@ -3841,12 +3870,21 @@ private:
                                 RenderSceneId scene, const RenderViewResult& view,
                                 const RayHitContext& context, PathTracingInputs& inputs,
                                 PathTracingCompositeInputs& composite) noexcept;
-    // 누적을 이을지 정하는 이번 프레임의 값이다.
-    Result<PathTracingFrame> PathTracingFrameOf(const SceneGpuFrame& frame,
-                                                const SceneBuffers& buffers, RenderSceneId scene,
-                                                const RenderViewResult& view,
-                                                const RayHitContext& context,
-                                                const RaySceneBinding& rays) noexcept;
+    // 경로가 걸을 이질 볼륨의 격자를 만든다(13.8절). 만들 수 없으면 inputs.volumes.heterogeneous를
+    // 거짓으로 바꾼다.
+    Result<void> AddPathTracingVoxelGrid(const SceneGpuFrame& frame, const RenderViewResult& view,
+                                         const RayHitContext& context,
+                                         PathTracingInputs& inputs) noexcept;
+    // 격자의 지문이다(HeterogeneousVolumeVoxelGridContents). 볼륨의 머티리얼이 준비되면 바뀐다.
+    uint64 PathTracingVoxelGridContents(graphics::Device& device,
+                                        const HeterogeneousVolumeVoxelGrid& grid) noexcept;
+    // 경로가 걷는 구름의 머티리얼을 부른다(13.9절).
+    class PathTracingClouds;
+    // 누적을 이을지 정하는 이번 프레임의 값이다. clouds는 구름을 걸을 수 있을 때만 있다.
+    Result<PathTracingFrame>
+    PathTracingFrameOf(const SceneGpuFrame& frame, const SceneBuffers& buffers, RenderSceneId scene,
+                       const RenderViewResult& view, const RayHitContext& context,
+                       const RaySceneBinding& rays, const PathTracingClouds* clouds) noexcept;
     // 다 쌓은 그림의 잡음을 없앤 것이다. 끄거나 아직 쌓는 중이거나 실패했으면 null이다. 그림마다 한
     // 번만 구해 이력에 담는다(RayScene 11.5절).
     Result<GraphTexture> DenoisePathTracing(const SceneGpuFrame& frame, SceneBuffers& buffers,

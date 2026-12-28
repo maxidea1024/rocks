@@ -40,10 +40,14 @@ struct PolyteSceneBench {
     static constexpr render::RenderMaterialId WorldOffsetId{SlotHandle{6, 1}};
     static constexpr render::RenderMaterialId ResponsiveId{SlotHandle{7, 1}};
     static constexpr render::RenderMaterialId MaskedAnimatedId{SlotHandle{8, 1}};
+    static constexpr render::RenderMaterialId DisplacedId{SlotHandle{9, 1}};
     // 정적 조명을 받는 머티리얼이다(나머지는 Unlit이다).
-    static constexpr render::RenderMaterialId LitId{SlotHandle{9, 1}};
+    static constexpr render::RenderMaterialId LitId{SlotHandle{10, 1}};
     static constexpr uint32 AtlasCount = 2;
     static constexpr uint32 FrameSlots = 2;
+    // 메시의 한 섹션이 갖는 UV 밀도다.
+    static constexpr float UvDensities[render::RenderMeshPolyteUvChannels] = {128.0f, 0.5f, 0.0f,
+                                                                              1.0e6f};
     // 묶음 몇 개와 낱개 물체가 들어간다.
     static constexpr uint32 GpuRows = 1024;
 
@@ -56,6 +60,7 @@ struct PolyteSceneBench {
           atlases(allocator) {
         BuildPolyteSphere(encoded);
         desc = encoded.Desc(&source);
+        desc.uvDensities = Span<const float>(UvDensities, render::RenderMeshPolyteUvChannels);
         render::RenderMeshDesc withPolyte = mesh.desc;
         withPolyte.polyte = &desc;
         // 라이트맵을 가진 인스턴스도 이 메시를 쓴다.
@@ -85,6 +90,8 @@ struct PolyteSceneBench {
                     options.usesOpacityMask = true;
                     options.hasPixelAnimation = true;
                 });
+        ready = ready &&
+                AddMaterial(DisplacedId, [](Options& options) { options.usesDisplacement = true; });
         ready = ready && AddMaterial(LitId, [](Options& options) {
                     options.shadingModels = 1u << static_cast<uint32>(ShadingModel::DefaultLit);
                 });

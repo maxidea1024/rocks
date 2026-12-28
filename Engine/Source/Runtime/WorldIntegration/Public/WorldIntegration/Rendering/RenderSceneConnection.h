@@ -12,6 +12,7 @@
 #include <Object/AssetId.h>
 #include <RenderBase/RenderLane.h>
 #include <RenderData/RendererFramePacket.h>
+#include <RenderData/RenderPolyteReport.h>
 #include <World/Materials/SceneMaterialRef.h>
 #include <WorldIntegration/Materials/RuntimeMaterialRenderCache.h>
 #include <WorldIntegration/Rendering/RenderLightmapAtlasKey.h>
@@ -178,6 +179,11 @@ public:
     // --- 월드(RenderSceneSubsystem이 부른다) ---
     Result<render::RenderSceneId> AddWorld(RenderSceneSubsystem& world) noexcept;
     void RemoveWorld(RenderSceneSubsystem& world) noexcept;
+
+    // 렌더러가 world의 스킨 메시를 Polyte로 그릴 수 있는지다. view의 렌더 경로는 보지
+    // 않는다(Docs/Design/Polyte 8.1.1절). 렌더러가 앞 packet들을 적용하며 적은 답이다. 아직 답이
+    // 없으면 그린다고 본다.
+    render::RenderPolyteUse PolyteUseOf(const RenderSceneSubsystem& world) const noexcept;
 
     // --- 전역 id(월드 프리미티브가 쓴다 — 사용자 수) ---
     // 렌더 자원이 에셋을 manager에서 읽는가다. World가 다른 manager를 쓰면(에디터의 Tryout은
@@ -790,6 +796,16 @@ private:
     Array<VolumeRelease> volumeReleases_;
     uint32 liveVolumeLightmaps_ = 0;
     Array<render::RenderSceneId> removedScenes_;
+    // 렌더 lane이 World마다 답을 적는 자리다. 보낸 packet이 가리키므로 연결이 사라질 때 놓고,
+    // 떠난 World의 자리(world가 null)는 다음 World가 쓴다.
+    struct PolyteReportSlot {
+        const RenderSceneSubsystem* world = nullptr;
+        UniquePtr<render::RenderPolyteReport> report;
+    };
+    Result<void> AttachPolyteReport(const RenderSceneSubsystem& world) noexcept;
+    void DetachPolyteReport(const RenderSceneSubsystem& world) noexcept;
+    const PolyteReportSlot* FindPolyteReport(const RenderSceneSubsystem& world) const noexcept;
+    Array<PolyteReportSlot> polyteReports_;
     // PublishRefreshed가 다시 쓰는 목록이다.
     RenderResourceSwap swap_;
     // DeliverTerrainGrassMaps가 본, lane이 메모리 부족으로 버린 통지 수다.

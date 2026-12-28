@@ -44,7 +44,8 @@ TEST(NetWorldSession_LevelsJoinOverTheSession) {
                 game.Step();
             }
 
-            CHECK(game.table.Host().ClientReplication()->ObjectCount() == 0);
+            // 남은 하나는 GameState다.
+            CHECK(game.table.Host().ClientReplication()->ObjectCount() == 1);
         }
     }
 
@@ -78,7 +79,7 @@ TEST(NetWorldSession_ServersCloseConnectionsWithOtherLevels) {
                      .IsNull());
         REQUIRE(peer.session.Connection() != nullptr);
         SessionSender sender(*peer.session.Connection());
-        view.client.receiver->SendLevelReports(sender);
+        view.client.receiver->SendLevelReports(sender, true);
         if (!sameContent) {
             REQUIRE(table.RunUntil([&]() noexcept { return peer.closed == 1; }));
             CHECK(peer.reason == NetCloseReason::ContentMismatch);

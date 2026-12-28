@@ -14,8 +14,8 @@
 #include <stdio.h>
 
 // 렌더러 설정 시험이다(Docs/Design/Renderer 22.9.2절, 결정 RA4): render.gpu_scene.max_instances의
-// 기본값 2,097,152와 장치 typed buffer 원소 수 ÷ 12와의 작은 값, render.depth_prepass(23.5절 개정
-// 33)의 기본 켬과 끔.
+// 기본값 2,097,152와 장치 typed buffer 원소 수를 항목의 float4 수로 나눈 값과의 작은 값,
+// render.depth_prepass(23.5절 개정 33)의 기본 켬과 끔.
 using namespace rocks;
 
 namespace renderer_settings_tests_file {
@@ -29,8 +29,8 @@ TEST(RendererSettings_GpuSceneCapacityIsTheSmallerLimit) {
     CHECK(render::GpuSceneMaxInstancesSetting() == render::DefaultGpuSceneMaxInstances);
     // D3D 2^27 원소면 설정이, GLES 최소 보장 65536이면 장치가 작다.
     CHECK(render::GpuSceneCapacityFor(1u << 27) == render::DefaultGpuSceneMaxInstances);
-    // 인스턴스 하나가 float4 12개다.
-    CHECK(render::GpuSceneCapacityFor(65536) == 65536 / 12);
+    // 인스턴스 하나가 float4 13개다.
+    CHECK(render::GpuSceneCapacityFor(65536) == 65536 / 13);
     CHECK(render::GpuSceneCapacityFor(10) == 0);
 }
 
@@ -46,7 +46,7 @@ TEST(RendererSettings_AssignedGpuSceneLimitIsRead) {
     CHECK(render::GpuSceneMaxInstancesSetting() == 1000);
     CHECK(render::GpuSceneCapacityFor(1u << 27) == 1000);
     CHECK(render::GpuSceneCapacityFor(65536) == 1000);
-    CHECK(render::GpuSceneCapacityFor(1200) == 100);
+    CHECK(render::GpuSceneCapacityFor(1300) == 100);
 }
 
 // whole-scene 그림자 캐시(43.5c절 BW3a·43.5d절 BW3b)는 local 켬·150 MiB·CSM 끔이 기본(UE 기본)이고

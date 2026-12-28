@@ -822,6 +822,30 @@ private:
         Array<SceneMaterialRef> materials;
     };
 
+    // LOD 0의 Polyte를 쓰지 못하게 하는 것이다(Docs/Design/Polyte 8.1.1절). 다른 LOD를 그리는
+    // 동안에도 기억해, LOD 0을 올렸다가 내리기를 되풀이하지 않는다.
+    struct SkinnedPolyteBlocker {
+        // LOD 0의 메시다. 새 판이 오면 다시 본다.
+        RenderMeshKey mesh{};
+        // 막은 머티리얼과 그 슬롯이다. 사용자를 하나 잡는다. null이면 메시를 올리지 못했거나
+        // 메시에 그릴 Polyte가 없다.
+        SceneMaterialRef material;
+        uint32 slot = 0;
+        // 마지막으로 필요했던 PrepareMeshLods다(lodSerial_).
+        uint32 serial = 0;
+    };
+
+    // LOD를 함께 바꾸는 메시 하나다. leader와, 그 LOD를 따르는 follower들이 한 묶음이다.
+    struct SkinnedLodMember {
+        ObjectHandle component;
+        // 그리고 있는 LOD, 앞서 알린 값으로 다음에 그릴 LOD, 이번에 고른 LOD다.
+        int32 current = 0;
+        int32 told = 0;
+        int32 wanted = 0;
+        // 이번에 고른 LOD를 Polyte로 그린다.
+        bool polyte = false;
+    };
+
     // LOD를 고를 view를 KeepLodView로 남긴 것과 views로 바꾼다. 오류: 할당 실패(앞 목록 그대로).
     Result<void> SetLodViews(Span<const render::ViewDesc> views) noexcept;
     void ClearLodViews() noexcept;
@@ -831,11 +855,28 @@ private:
     void RefreshStaticLod(uint32 index) noexcept;
     // 스킨 메시의 원하는 LOD를 고르고, 자기와 follower의 새 LOD가 모두 준비되면 컴포넌트에 알린다.
     void PrepareSkinnedLod(const Primitive& primitive) noexcept;
+    // leader가 앞서 알린 값으로 고를 평가 LOD(told)와 이번에 고른 평가 LOD(wanted)로 묶음의
+    // follower들을 lodMembers_에 더한다. 오류: 할당 실패.
+    Result<void> AppendLodFollowers(Span<const ObjectHandle> followers, int32 told,
+                                    int32 wanted) noexcept;
+    // component를 지금 Polyte로 그릴 수 있는지다. 아직 올라오지 않은 것은 그릴 수 있다고 본다.
+    // 막는 것을 찾으면 polyteBlockers_에 적는다.
+    bool DecideSkinnedPolyte(ObjectHandle component) noexcept;
+    // 적어 둔 것이 아직 막고 있는지다. 막지 않으면 지운다.
+    bool IsPolyteStillBlocked(ObjectHandle component, const RenderMeshKey& mesh,
+                              bool allowsMasked) noexcept;
+    // 막는 것을 적는다. material이 null이면 메시가 막는다. 메모리가 모자라면 알리고, 다음
+    // 프레임에 다시 찾는다.
+    void BlockSkinnedPolyte(ObjectHandle component, const RenderMeshKey& mesh,
+                            const SceneMaterialRef& material, uint32 slot) noexcept;
     RenderMeshKey SkinnedMeshKeyOf(ObjectHandle component, int32 lod) const noexcept;
     // 컴포넌트가 이미 lod로 바뀌었지만 아직 그리지 않으면 올린 자원을 계속 쥔다.
     void KeepPreload(const Primitive& primitive, int32 lod) noexcept;
     // 컴포넌트에 알렸지만 아직 쓰지 않은 lod를 올려 두었으면 계속 쥔다.
     void KeepToldPreload(ObjectHandle component, int32 lod) noexcept;
+    // leader와 follower 모두에 KeepToldPreload를 한다. renderLod는 leader가 그릴 LOD, told는
+    // leader가 평가할 LOD다. 할당하지 않는다.
+    void KeepToldPreloads(ObjectHandle leader, int32 renderLod, int32 told) noexcept;
     // component의 lod를 잡고 메시·머티리얼·셰이더가 모두 준비됐는지 본다.
     bool PreloadSkinnedLod(ObjectHandle component, int32 lod) noexcept;
     // section 머티리얼을 컴포넌트의 지금 값으로 맞춘다. 요청하지 못한 것이 있으면 거짓이다.
@@ -1103,8 +1144,13 @@ private:
     Array<MeshLodView> lodViews_;
     Array<render::ViewId> lodViewIds_;
     Array<bool> lodViewsKept_;
+    // lodViews_ 가운데 Polyte를 그리는 것이 있는지다. 아직 view가 없으면 그린다고 본다.
+    bool lodViewsDrawPolyte_ = true;
     MeshLodTable meshLods_;
     HashMap<ObjectHandle, SkinnedLodPreload> lodPreloads_;
+    HashMap<ObjectHandle, SkinnedPolyteBlocker> polyteBlockers_;
+    // PrepareSkinnedLod가 다시 쓰는 목록이다. 첫 칸이 leader다.
+    Array<SkinnedLodMember> lodMembers_;
     uint32 lodSerial_ = 0;
     int32 forcedLod_ = -1;
     // 이번 PrepareMeshLods에 메모리가 모자랐는지와 그것을 이미 알렸는지다.

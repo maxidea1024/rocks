@@ -11,25 +11,32 @@
 #include <RenderData/RenderInstanceGroupUpdate.h>
 #include <RenderData/RenderInstanceMatrix.h>
 #include <RenderData/RenderLightDesc.h>
+#include <RenderData/RenderSkinBone.h>
 #include <RenderData/RenderStaticLightingDesc.h>
 #include <RenderData/ViewDesc.h>
 #include <Renderer/RadiaScene.h>
 #include <Renderer/RendererSystemSettings.h>
 
 #include "MaterialSceneRadiaCards.h"
+#include "PolyteTestShape.h"
 
 // 장면 PY(Polyte 셰이딩 — Docs/Design/Polyte 6.2.3절과 6.1.2절)다. 같은 구 둘을 보통 메시와
 // Polyte로 그려 GBuffer, 장면 색, velocity를 대조한다. 왼쪽 구는 tangent를 담았고, 오른쪽 구는
 // tangent를 UV에서 만들며 뒤집힌 변환이다. 그림자를 보는 그림에만 광원이 있다(5.8.2절). 편집
 // 그림은 custom depth와 스텐실, hit proxy, 선택 코드도 대조한다(5.8.3절). 카드 그림은 두 구의
 // Radia 카드를 찍은 atlas도 대조한다(5.8.4절). 묶음 그림은 물체마다 인스턴스 묶음으로 놓는다. 구운
-// 그림은 정적 조명 표지와 간접 조도도 대조한다.
+// 그림은 정적 조명 표지와 간접 조도도 대조한다. 스킨 그림은 같은 구를 본 여덟로 굽힌다(8.9절).
+// 변위 그림은 성긴 구의 위 반구를 밀고, CPU로 나눠 민 보통 메시와 대조한다(9.9절). 굽는 변위
+// 그림은 같은 구를 쿠킹처럼 미리 밀어 보통 머티리얼로 그린다(9.8절).
 namespace sandbox {
 
 inline constexpr rocks::render::RenderSceneId PolyteSceneId{76, 1, 0};
 inline constexpr rocks::uint32 PolyteSceneObjects = 2;
-// 그림자를 보는 그림은 그림자를 받을 벽(왼쪽 구를 누른 것)을 더 놓는다.
+// 그림자를 보는 그림은 그림자를 받을 벽(구를 누른 것)을 더 놓는다.
 inline constexpr rocks::uint32 PolyteSceneMaxInstances = PolyteSceneObjects + 1;
+// 벽은 왼쪽 구의 메시를 쓴다. 변위 그림의 벽만 제 메시가 있다: 벽의 머티리얼에는 변위가 없어
+// Polyte는 밀지 않은 구를 그리므로, CPU로 민 보통 메시와는 견줄 수 없다.
+inline constexpr rocks::uint32 PolyteSceneMeshCount = PolyteSceneObjects + 1;
 inline constexpr rocks::uint32 PolyteSceneLights = 3;
 inline constexpr rocks::IntVec2 PolyteSceneSize{512, 256};
 // 움직임이 되풀이되는 프레임 수다. 다층 저장이 값을 흩는 잡음의 주기(프레임 번호의 8주기)와 같다.
@@ -62,6 +69,25 @@ enum class PolyteSceneCase : rocks::uint8 {
     LightmapOnly
 };
 
+// cluster를 어느 래스터로 그리게 하는가다.
+enum class PolyteSceneRaster : rocks::uint8 {
+    Auto,
+    Software,
+    Hardware
+};
+
+// 두 구의 메시다.
+enum class PolyteSceneMeshKind : rocks::uint8 {
+    Static,
+    // PolyteScenePose로 굽힌 스킨 메시다.
+    Skinned,
+    // 위 반구가 변위 머티리얼(왼쪽은 마스크와 식, 오른쪽은 WPO와 텍스처)인 성긴 구다. 보통 메시는
+    // PolyteTestShape::MakeDisplaced가 CPU에서 민 것이다.
+    Displaced,
+    // Displaced와 같은 모양을 BakePolyteDisplacement로 빌드할 때 민 구다. 머티리얼은 Static과 같다.
+    Baked
+};
+
 struct PolyteSceneRun {
     PolyteSceneCase scene = PolyteSceneCase::Still;
     bool layered = false;
@@ -74,6 +100,10 @@ struct PolyteSceneRun {
     bool groups = false;
     // 참이면 Editor 그림에서 섹션을 숨기고 외곽선에서 뺀다(PolyteSceneSectionStates).
     bool sectionStates = false;
+    PolyteSceneRaster raster = PolyteSceneRaster::Auto;
+    PolyteSceneMeshKind meshes = PolyteSceneMeshKind::Static;
+    // 거짓이면 변위를 끈다(render.polyte.tessellation). CheckPolyteSceneDisplacement가 쓴다.
+    bool tessellation = true;
 };
 
 inline constexpr PolyteSceneRun PolyteSceneRuns[] = {
@@ -87,6 +117,36 @@ inline constexpr PolyteSceneRun PolyteSceneRuns[] = {
     {PolyteSceneCase::Editor, false, true, "hidden and not outlined sections", false, false, true},
     {PolyteSceneCase::Cards, false, true, "Radia cards"},
     {PolyteSceneCase::Still, false, true, "still, pages on request", true},
+    {PolyteSceneCase::Still, false, true, "still, hardware raster", false, false, false,
+     PolyteSceneRaster::Hardware},
+    {PolyteSceneCase::Still, false, true, "skinned, software raster", false, false, false,
+     PolyteSceneRaster::Software, PolyteSceneMeshKind::Skinned},
+    {PolyteSceneCase::Still, false, true, "skinned, hardware raster", false, false, false,
+     PolyteSceneRaster::Hardware, PolyteSceneMeshKind::Skinned},
+    {PolyteSceneCase::Moving, false, true, "skinned and moving, software raster", false, false,
+     false, PolyteSceneRaster::Software, PolyteSceneMeshKind::Skinned},
+    {PolyteSceneCase::Moving, true, true, "skinned and moving, hardware raster, layered storage",
+     false, false, false, PolyteSceneRaster::Hardware, PolyteSceneMeshKind::Skinned},
+    {PolyteSceneCase::Shadowed, false, true, "skinned with shadows", false, false, false,
+     PolyteSceneRaster::Auto, PolyteSceneMeshKind::Skinned},
+    {PolyteSceneCase::Editor, false, true, "skinned, custom depth, picking and selection", false,
+     false, false, PolyteSceneRaster::Auto, PolyteSceneMeshKind::Skinned},
+    {PolyteSceneCase::Still, false, true, "skinned, pages on request", true, false, false,
+     PolyteSceneRaster::Auto, PolyteSceneMeshKind::Skinned},
+    {PolyteSceneCase::Still, false, true, "displaced", false, false, false, PolyteSceneRaster::Auto,
+     PolyteSceneMeshKind::Displaced},
+    {PolyteSceneCase::Moving, false, true, "displaced and moving", false, false, false,
+     PolyteSceneRaster::Auto, PolyteSceneMeshKind::Displaced},
+    {PolyteSceneCase::Moving, true, true, "displaced and moving, layered storage", false, false,
+     false, PolyteSceneRaster::Auto, PolyteSceneMeshKind::Displaced},
+    {PolyteSceneCase::Shadowed, false, true, "displaced with shadows", false, false, false,
+     PolyteSceneRaster::Auto, PolyteSceneMeshKind::Displaced},
+    {PolyteSceneCase::Editor, false, true, "displaced, custom depth, picking and selection", false,
+     false, false, PolyteSceneRaster::Auto, PolyteSceneMeshKind::Displaced},
+    {PolyteSceneCase::Still, false, true, "baked displacement", false, false, false,
+     PolyteSceneRaster::Auto, PolyteSceneMeshKind::Baked},
+    {PolyteSceneCase::Shadowed, false, true, "baked displacement with shadows", false, false, false,
+     PolyteSceneRaster::Auto, PolyteSceneMeshKind::Baked},
     {PolyteSceneCase::Moving, false, true, "moving, instance groups", false, true},
     {PolyteSceneCase::Shadowed, false, true, "with shadows, instance groups", false, true},
     {PolyteSceneCase::Editor, false, true, "custom depth, picking and selection, instance groups",
@@ -139,8 +199,9 @@ constexpr bool PolyteSceneIsBaked(PolyteSceneCase scene) noexcept {
 // view에 쓰인 셰이딩 bin의 수다. 머티리얼과 라이트맵 atlas의 쌍마다 하나이고, 숨긴 섹션 하나의
 // 머티리얼은 그리지 않는다.
 constexpr rocks::uint32 PolyteSceneBinCount(const PolyteSceneRun& run) noexcept {
-    const rocks::uint32 count =
-        run.scene == PolyteSceneCase::Still || run.scene == PolyteSceneCase::Baked ? 2 : 4;
+    // 두 구가 머티리얼을 나눠 쓰는 그림이다. 변위 머티리얼만 구마다 다르다.
+    const bool shares = run.scene == PolyteSceneCase::Still || run.scene == PolyteSceneCase::Baked;
+    const rocks::uint32 count = !shares ? 4 : run.meshes == PolyteSceneMeshKind::Displaced ? 3 : 2;
     return run.sectionStates ? count - 1 : count;
 }
 
@@ -160,9 +221,35 @@ rocks::uint32 PolyteSceneEditorFlags(PolyteSceneCase scene, rocks::uint32 object
 // run.sectionStates인 그림에서 구의 섹션 상태(RenderSectionStateFlag)다. 다른 그림은 비어 있다.
 rocks::Span<const rocks::uint8> PolyteSceneSectionStates(const PolyteSceneRun& run,
                                                          rocks::uint32 object) noexcept;
+// 벽이 제 메시(PolyteSceneMeshCount의 마지막)를 쓰는 메시 종류인가다.
+constexpr bool PolyteSceneWallHasMesh(PolyteSceneMeshKind meshes) noexcept {
+    return meshes == PolyteSceneMeshKind::Displaced;
+}
+
+// run에 놓는 메시의 수다. 벽의 메시는 벽이 있는 그림에만 놓는다(page는 그리는 메시만 올라온다).
+constexpr rocks::uint32 PolyteSceneMeshesOf(const PolyteSceneRun& run) noexcept {
+    return PolyteSceneWallHasMesh(run.meshes) &&
+                   PolyteSceneInstanceCount(run.scene) > PolyteSceneObjects
+               ? PolyteSceneMeshCount
+               : PolyteSceneObjects;
+}
+
 // phase는 PolyteScenePhases보다 작다.
 rocks::Mat4d PolyteSceneTransform(PolyteSceneCase scene, rocks::uint32 object,
                                   rocks::uint32 phase) noexcept;
+// 스킨 그림에서 구의 pose다. 위쪽 절반을 굽히고 들어 올리며, Moving에서는 굽힌 각이 phase마다
+// 다르다. 그림자를 받는 벽은 bind pose다. 서 있는 그림의 오른쪽 구만 굽히지 않고 통째로 돌려
+// 옮긴다: 이 그림은 굽히는 섹션에 tangent 공간 법선을 쓰는데, 오른쪽 구는 tangent를 자세가 정해진
+// 삼각형의 위치와 UV에서 만든다. 굽는 자리의 삼각형은 늘어나므로 그 tangent가 본이 옮긴 tangent와
+// 다르다(UE도 같다). 통째로 옮긴 구에서는 둘이 같다.
+struct PolyteScenePose {
+    rocks::render::RenderSkinBone bones[PolyteTestShape::BoneCount];
+};
+
+PolyteScenePose PolyteScenePoseOf(PolyteSceneCase scene, rocks::uint32 object,
+                                  rocks::uint32 phase) noexcept;
+// 스킨 그림에서 pose가 구를 벗어나게 하는 최대 거리(cm)다. 메시의 bounds가 이만큼 크다.
+inline constexpr double PolyteScenePoseReach = 30.0;
 // 묶음 그림에서 object의 묶음을 놓는 변환이다. 자리 0을 이 변환에 놓으면 PolyteSceneTransform이다.
 rocks::Mat4d PolyteSceneGroupTransform(PolyteSceneCase scene, rocks::uint32 object,
                                        rocks::uint32 phase) noexcept;
@@ -234,5 +321,8 @@ void CheckPolyteSceneBaked(const PolyteSceneImages& polyte, const PolyteSceneIma
 // 그림자가 화면에서 뚜렷한지 본다. 그렇지 않으면 위의 대조가 그림자를 보지 않는다.
 void CheckPolyteSceneShadows(const PolyteSceneImages& shadowed, const PolyteSceneImages& unshadowed,
                              PolyteSceneCheck check) noexcept;
+// 변위를 끈 그림이 보통 메시와 뚜렷이 다른지 본다. 그렇지 않으면 위의 대조가 변위를 보지 않는다.
+void CheckPolyteSceneDisplacement(const PolyteSceneImages& flat, const PolyteSceneImages& meshes,
+                                  PolyteSceneCheck check) noexcept;
 
 } // namespace sandbox

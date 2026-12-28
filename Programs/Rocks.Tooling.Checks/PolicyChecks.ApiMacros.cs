@@ -76,6 +76,8 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/NetGame/Private/NetPlacedParts.h",
         "Engine/Source/Runtime/NetGame/Private/NetPrefabStore.h",
         "Engine/Source/Runtime/NetGame/Private/NetRosterText.h",
+        "Engine/Source/Runtime/NetGame/Private/NetSchemaCompare.h",
+        "Engine/Source/Runtime/NetGame/Private/NetSchemaDigest.h",
         "Engine/Source/Runtime/NetGame/Private/NetWorldReceiver.h",
         "Engine/Source/Runtime/NetGame/Private/NetWorldReplication.h",
         // 시험이 OS 파일 끌기 단계 규칙(Enter·Over·Leave·Drop)을 OLE 없이 직접 돌린다(UiToolkit 36장).
@@ -125,6 +127,9 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/LevelAssets/Private/LevelLoaderComponentData.h",
         // 시험이 에셋 bounds 읽기를 레벨 저장 없이 직접 돌린다(WorldStreaming 2.5.1절 — EngineModular 링크).
         "Engine/Source/Developer/LevelAssetsEditor/Private/LevelStreamingAssetBounds.h",
+        // 시험이 접속할 때 견주는 콘텐츠 해시를 칸마다 바꿔 본다(GameNetworking 6.69절 — EngineModular 링크).
+        "Engine/Source/Developer/LevelAssetsEditor/Private/LevelContentHash.h",
+        "Engine/Source/Developer/PrefabEditor/Private/PrefabContentHash.h",
         // 시험이 레벨 메시 묶기의 기록과 묶는 규칙, 명령 인수를 직접 돌린다(Prefab 35장 — EngineModular 링크).
         "Engine/Source/Developer/LevelMeshBatching/Private/MeshBatchGroups.h",
         "Engine/Source/Developer/LevelMeshBatching/Private/MeshBatchRecord.h",
@@ -242,11 +247,14 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/MeshTools/Private/MeshBuildInternal.h",
         // 시험이 천 매핑의 삼각형 격자와 Polyte 짓기를 직접 돌린다(EngineModular 링크).
         "Engine/Source/Developer/MeshTools/Private/Clothing/ClothTriangleGrid.h",
-        "Engine/Source/Developer/MeshTools/Private/StaticMeshPolyteBuild.h",
+        "Engine/Source/Developer/MeshTools/Private/MeshPolyteBuild.h",
         // 시험이 라이트맵 UV 배치를 빌더 없이 직접 돌린다(Ignis IG2a — 14.7.5절).
         "Engine/Source/Developer/MeshTools/Private/LightmapUvLayout.h",
         // 시험이 cluster 삼각형의 줄세우기를 부호화 없이 직접 본다(Docs/Design/Polyte 4장).
         "Engine/Source/Developer/PolyteBuild/Private/PolyteWindowOrder.h",
+        // 시험이 본 집합과 영향의 양자화를 page 없이 직접 본다(Docs/Design/Polyte 8.3절).
+        "Engine/Source/Developer/PolyteBuild/Private/PolyteBoneSet.h",
+        "Engine/Source/Developer/PolyteBuild/Private/PolyteInfluenceCode.h",
         // 시험이 Plume 컴파일러 내부 단계(보간 생성 link·즉시 상수 읽기·수 출력 타입·시스템 결합·컴파일 키 byte)를 직접 부른다
         // (Plume PU5g·PU4 — 공유 라이브러리 빌드에서도 시험이 링크되게, BD27).
         "Engine/Source/Developer/PlumeCompiler/Private/PlumeInterpolatedSpawnLink.h",
@@ -261,6 +269,12 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/PlumeCook/Private/PlumeNuggetCompileCache.h",
         // 시험이 ParticleRead 실행 객체를 실패하는 할당자로 직접 만든다(Plume PU8f5 — 9.16.11절, EngineModular 링크).
         "Engine/Source/Runtime/Plume/Private/PlumeParticleReadPortRuntime.h",
+        // 시험이 Camera 실행 객체를 실패하는 할당자로 직접 만든다(Plume PU8g1 — 9.18.10절, 위 ParticleRead와 같은 까닭).
+        "Engine/Source/Runtime/EnginePlume/Private/CameraPortRuntime.h",
+        // 시험이 DebugDraw 실행 객체를 실패하는 할당자로 직접 만들고 World 공급자 목록·CVar를 본다(Plume PU8g2 — 9.19.11절, 위와 같은 까닭).
+        "Engine/Source/Runtime/EnginePlume/Private/DebugDrawPortRuntime.h",
+        "Engine/Source/Runtime/EnginePlume/Private/EnginePlumeVariables.h",
+        "Engine/Source/Runtime/EnginePlume/Private/PlumeDebugLineSource.h",
         "Engine/Source/Developer/TextureTools/Private/TextureBuildSteps.h",
         "Engine/Source/Developer/TextureTools/Private/TextureImportInternal.h",
         "Engine/Source/Developer/ToolElements/Private/Charts/ChartLegendItem.h",

@@ -43,6 +43,8 @@ struct PathTracingHistory {
     // null이고 0이다.
     RenderHandle skyTable;
     uint32 skyLevels = 0;
+    // 첫 표본이 만든 구름 맵이다(RayScene 13.9절). 구름을 걷지 않으면 null이다.
+    RenderHandle cloudMap;
     PathTracingAccumulation accumulation;
 };
 
@@ -63,8 +65,8 @@ public:
     PathTracingHistory* Find(ViewId view) noexcept;
 
     // view의 그림을 바꾼다. 전의 handle은 retired에 넣는다(이번 그래프가 다 읽은 뒤 놓는다).
-    // medium과 skyTable은 전과 같은 handle이어도 된다. 오류: 할당 실패(새 handle은 부른 쪽의 것으로
-    // 남는다).
+    // medium과 skyTable, cloudMap은 전과 같은 handle이어도 된다. 오류: 할당 실패(새 handle은 부른
+    // 쪽의 것으로 남는다).
     Result<void> Record(const PathTracingHistory& history, Array<RenderHandle>& retired) noexcept;
 
     // 장면을 뺄 때 담은 handle을 모두 retired로 넘긴다.

@@ -8,6 +8,7 @@
 #include <Core/Math/Vector2.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Math/Vector4.h>
+#include <RenderData/RenderCustomDepth.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/RenderMeshDesc.h>
 #include <RenderData/TerrainHeightBlocks.h>
@@ -83,6 +84,11 @@ struct TerrainRenderDesc {
     // — weightmap 텍스처는 머티리얼 파라미터다)이다.
     Vec4 weightmapScaleBias{1.0f, 1.0f, 0.0f, 0.0f};
     Vec2 weightmapSubsectionOffset{0.0f, 0.0f};
+    // 구멍의 무게가 있는 weightmap 삽입 텍스처와 그 channel(R·G·B·A = 0–3)이다. 전역 거리장과
+    // Radia 카드가 읽는다(37.5s절 RDD161 — 화면의 구멍은 머티리얼이 뚫는다). UV는 위
+    // weightmapScaleBias·weightmapSubsectionOffset을 쓴다. null이면 구멍이 없는 것으로 본다.
+    RenderTextureRef holeWeightmap;
+    uint32 holeChannel = 0;
 
     // --- 머티리얼 ---
     // 머티리얼 목록과 LOD마다 그 목록 번호(UE LODIndexToMaterialIndex — 수가 lastLodIndex + 1)다.
@@ -121,8 +127,10 @@ struct TerrainRenderDesc {
     bool castShadow = true;
     // 그림자를 양면으로 드리우는가다(UE bCastShadowAsTwoSided — Renderer 53.3절).
     bool castShadowTwoSided = false;
+    // custom depth pass에 그리는가와 그때 쓰는 stencil 값, 쓰는 방식이다(Renderer 37.5s절 6).
     bool renderCustomDepth = false;
     uint8 customDepthStencilValue = 0;
+    RenderStencilMask customDepthStencilMask = RenderStencilMask::Default;
     bool visibleInMainPass = true;
     // 광선 추적 장면에 넣는가다(UE bVisibleInRayTracing — Docs/Design/RayScene 4.11절).
     bool visibleInRayTracing = true;
@@ -130,6 +138,8 @@ struct TerrainRenderDesc {
     // bCastContactShadow — 둘 다 기본 참, base pass 스텐실 기준 값·그리기 flag가 읽는다, 45.2.9절).
     bool receivesDecals = true;
     bool castContactShadow = true;
+    // 전역 거리장과 Radia 장면에 넣는가다(UE bAffectDistanceFieldLighting — 37.5s절 3.1).
+    bool affectDistanceFieldLighting = true;
     // 장면에서 뚫린 자리로 그린다(UE ALandscapeProxy::bHoldout — Renderer 46.5절 HO2). view가
     // primitive alpha holdout을 켰을 때만 뜻이 있다.
     bool holdout = false;

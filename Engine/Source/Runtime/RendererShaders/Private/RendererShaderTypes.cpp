@@ -14,6 +14,7 @@
 
 #include "DepthOfFieldShaderTypeDescs.h"
 #include "DistanceFieldTraceShaderTypeDescs.h"
+#include "GlobalDistanceFieldTerrainShaderTypeDescs.h"
 #include "FsrShaderTypeDescs.h"
 #include "BloomShaderTypeDescs.h"
 #include "ColorShaderTypeDescs.h"
@@ -584,7 +585,8 @@ bool PolyteMaterialRasterShouldCompile(Span<const uint8> traitsBytes,
     }
 
     material::MaterialShaderTraitsFixed traits;
-    return ReadTraits(traitsBytes, traits) && DepthPassVertexNeeded(traits);
+    return ReadTraits(traitsBytes, traits) &&
+           DepthPassVertexNeeded(MaterialTraitsForVertexInput(traits, vertexInputType));
 }
 
 // Polyte는 Deferred view만 그린다. 저장 이미지는 PS만 쓴다.
@@ -628,7 +630,8 @@ bool PolyteShadowMaterialShouldCompile(Span<const uint8> traitsBytes,
     }
 
     material::MaterialShaderTraitsFixed traits;
-    return ReadTraits(traitsBytes, traits) && PolyteMaterialShadowNeeded(traits);
+    return ReadTraits(traitsBytes, traits) &&
+           PolyteMaterialShadowNeeded(MaterialTraitsForVertexInput(traits, vertexInputType));
 }
 
 constexpr shader::ShaderTypeDesc MakePolyteShadowMaterial(shader::ShaderTypeName name,
@@ -723,7 +726,9 @@ constexpr shader::ShaderTypeDesc VelocityPositionOnlyPixelDesc = MakeVelocityPas
 bool PolyteVelocityShouldCompile(Span<const uint8> traitsBytes) noexcept {
     material::MaterialShaderTraitsFixed traits;
     return ReadTraits(traitsBytes, traits) &&
-           (traits.engineDefaultMaterial || PolyteMaterialVelocityNeeded(traits));
+           (traits.engineDefaultMaterial ||
+            PolyteMaterialVelocityNeeded(
+                MaterialTraitsForVertexInput(traits, PolyteVertexInputName.hash)));
 }
 
 // 머티리얼 velocity의 거르기다(53.5절 FU5·54.6절 TS5a): 메시와 입자 정점 입력만이다(지형은
@@ -878,13 +883,18 @@ constexpr shader::ShaderTypeDesc VoxelMaterialVertexDesc =
 constexpr shader::ShaderTypeDesc VoxelMaterialPixelDesc =
     VoxelMaterialPass(VoxelMaterialPixelType, "VoxelMaterialPixel", shader::ShaderStagePixel);
 
-// Radia 카드 캡처(37.5g절 3.1)의 거르기다. 카드는 정적 메시에만 있고(지형은 RD2d), OpenGL에는
-// Radia가 없다.
+// 카드를 갖는 정점 입력이다: 정적 메시와 지형(37.5s절 4).
+constexpr bool IsRadiaCardVertexInput(uint64 vertexInputType) noexcept {
+    return vertexInputType == StaticMeshVertexInputName.hash ||
+           vertexInputType == TerrainVertexInputName.hash;
+}
+
+// Radia 카드 캡처(37.5g절 3.1)의 거르기다. OpenGL에는 Radia가 없다.
 bool RadiaCardCaptureShouldCompile(Span<const uint8> traitsBytes,
                                    shader::VertexInputTypeId vertexInputType, uint32 permutationId,
                                    const shader::ShaderFormatFacts& format) noexcept {
     return format.backend != shader::ShaderBackend::OpenGL &&
-           vertexInputType == StaticMeshVertexInputName.hash &&
+           IsRadiaCardVertexInput(vertexInputType) &&
            MaterialPassShouldCompile<&OpaquePassNeeded>(traitsBytes, vertexInputType, permutationId,
                                                         format);
 }
@@ -2211,6 +2221,41 @@ constexpr shader::ShaderTypeDesc VolumetricCloudTraceMinMaxComputeDesc =
 // 빈 공간 건너뛰기 CS(44.5h절 VC7a — UE FRenderVolumetricCloudEmptySpaceSkippingCS)다.
 constexpr shader::ShaderTypeDesc VolumetricCloudEmptySpaceSkippingComputeDesc =
     MakeVolumetricCloudTraceCompute(VolumetricCloudEmptySpaceSkippingComputeType, false);
+
+// 경로가 지나는 구름의 CS 셋(Docs/Design/RayScene 13.9절)이다. 구름을 추적할 수 있는 머티리얼을
+// 경로 추적이 있는 형식에만 컴파일한다.
+constexpr shader::ShaderParameterLayout PathTracingCloudLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SceneConstants>(),
+    shader::ShaderParameterLayoutOf<MeshPassParameters>(),
+    shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
+    shader::ShaderParameterLayoutOf<VolumetricCloudConstants>(),
+    shader::ShaderParameterLayoutOf<PathTracingCloudConstants>()};
+
+bool PathTracingCloudShouldCompile(Span<const uint8> traits, shader::VertexInputTypeId vertexInput,
+                                   uint32 permutation,
+                                   const shader::ShaderFormatFacts& format) noexcept {
+    return format.rayHitMaterials &&
+           VolumetricCloudTraceShouldCompile(traits, vertexInput, permutation, format);
+}
+
+constexpr shader::ShaderTypeDesc MakePathTracingCloudCompute(shader::ShaderTypeName type) noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        type, "/Engine/Private/PathTracing/PathTracingCloud.rsf", type.name,
+        shader::ShaderStageCompute, shader::ShaderTypeOwner::Engine);
+    desc.requiredFeatures = shader::ShaderFeatureCompute | shader::ShaderFeatureRayQuery;
+    desc.flags = shader::ShaderTypeMaterialShader | shader::ShaderTypeDomainSpecific;
+    desc.materialShouldCompile = &PathTracingCloudShouldCompile;
+    desc.parameterLayouts = PathTracingCloudLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc PathTracingCloudMapComputeDesc =
+    MakePathTracingCloudCompute(PathTracingCloudMapComputeType);
+constexpr shader::ShaderTypeDesc PathTracingCloudWalkComputeDesc =
+    MakePathTracingCloudCompute(PathTracingCloudWalkComputeType);
+constexpr shader::ShaderTypeDesc PathTracingCloudShadowComputeDesc =
+    MakePathTracingCloudCompute(PathTracingCloudShadowComputeType);
 
 // 이종 볼륨 단일 산란 CS(47.5b절 HV2)다: 파라미터는 메시 pass 넷(장면 깊이는 sceneDepth, 광원은
 // forwardLight, 광원 번호 목록은
@@ -3855,6 +3900,9 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &VolumetricCloudTraceComputeDesc,
     &VolumetricCloudTraceMinMaxComputeDesc,
     &VolumetricCloudEmptySpaceSkippingComputeDesc,
+    &PathTracingCloudMapComputeDesc,
+    &PathTracingCloudWalkComputeDesc,
+    &PathTracingCloudShadowComputeDesc,
     &HeterogeneousVolumeSingleScatteringComputeDesc,
     &HeterogeneousVolumeLightingCacheComputeDesc,
     &HeterogeneousVolumeShadowMapComputeDesc,
@@ -3908,6 +3956,10 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &distance_field_trace::VisualizeGlobalComputeDesc,
     &distance_field_trace::VisualizeMeshComputeDesc,
     &distance_field_trace::VisualizeApplyPixelDesc,
+    // 지형을 전역 거리장에 합치는 CS다(37.5s절).
+    &global_field_terrain::PagesComputeDesc,
+    &global_field_terrain::CompositeComputeDesc,
+    &global_field_terrain::ObjectsComputeDesc,
     // 광선 추적 장면을 만들고 대조하고 그리는 CS, 히트의 표면 CS, 그림자의
     // CS다(Docs/Design/RayScene 4·7·8장).
     &ray_scene::TriangleBuildComputeDesc,
@@ -3932,6 +3984,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &ray_scene::ShadowResolveComputeDesc,
     &path_tracing::CameraRaysComputeDesc,
     &path_tracing::TraceComputeDesc,
+    &path_tracing::SegmentLightsComputeDesc,
     &path_tracing::ShadeComputeDesc,
     &path_tracing::AccumulateComputeDesc,
     &path_tracing::StartMediumTraceComputeDesc,
@@ -4043,6 +4096,12 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &polyte::MaterialClusterCountComputeDesc,
     &polyte::MaterialClusterArgsComputeDesc,
     &polyte::MaterialClusterListComputeDesc,
+    &polyte::TessellateClustersComputeDesc,
+    &polyte::TessellateArgsComputeDesc,
+    &polyte::TessellateTrianglesComputeDesc,
+    &polyte::TessellateSplitComputeDesc,
+    &polyte::TessellateRowsComputeDesc,
+    &polyte::TessellateListComputeDesc,
     &polyte::DepthExportPixelDesc,
     &polyte::VelocityExportPixelDesc,
     &polyte::MaterialDepthPixelDesc,
@@ -4309,7 +4368,7 @@ bool MaterialVertexInputShouldCompile(const shader::ShaderTypeDesc& type, uint32
 
     if (type.nameHash == RadiaCardCaptureVertexType.hash ||
         type.nameHash == RadiaCardCapturePixelType.hash) {
-        return radia && Input == StaticMeshVertexInputName.hash;
+        return radia && IsRadiaCardVertexInput(Input);
     }
 
     if (type.nameHash == RayVertexDeformComputeType.hash) {
@@ -4697,6 +4756,13 @@ MaterialTraitsForVertexInput(const material::MaterialShaderTraitsFixed& traits,
                              shader::VertexInputTypeId vertexInputType) noexcept {
     material::MaterialShaderTraitsFixed result = traits;
     result.usesWpo = traits.usesWpo || IsParticleVertexInput(vertexInputType);
+    if (vertexInputType == PolyteVertexInputName.hash) {
+        result.usesWpo = result.usesWpo || traits.usesDisplacement;
+        result.usesPdo = traits.usesPdo && !traits.usesDisplacement;
+    } else {
+        result.usesDisplacement = false;
+    }
+
     return result;
 }
 
@@ -4833,7 +4899,9 @@ MaterialBundlePasses(const ShaderSet& set, uint64 bundleId,
 }
 
 bool MaterialHasPolytePasses(const ShaderSet& set, uint64 bundleId,
-                             const material::MaterialShaderTraitsFixed& traits) noexcept {
+                             const material::MaterialShaderTraitsFixed& materialTraits) noexcept {
+    const material::MaterialShaderTraitsFixed traits =
+        MaterialTraitsForVertexInput(materialTraits, PolyteVertexInputName.hash);
     const shader::ShaderFormatFacts& facts = set.Library().Facts();
     if (!polyte::FormatHasPolyte(facts) || traits.domain != MaterialDomain::Surface ||
         !OpaquePassNeeded(traits)) {

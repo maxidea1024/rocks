@@ -14,11 +14,11 @@ namespace rocks::render {
 #endif
 
 // 인스턴스 하나의 float4 수다.
-ROCKS_GPU_SCENE_CONSTANT GpuSceneInstanceFloat4Count = 12;
+ROCKS_GPU_SCENE_CONSTANT GpuSceneInstanceFloat4Count = 13;
 // float4 번호: 현재 위치 상위·표시 비트, 현재 행렬 열 셋, 이전 위치 상위·local 구 반지름, 이전 행렬
 // 열 셋, local bounds 중심·random, local bounds 반 크기·딸린 자료(양수면 인스턴스 묶음 번호 + 1,
 // 음수면 −(스플라인 메시 값의 첫 원소 + 1), 없으면 0 — GpuSceneRowLink.rsh), actor 상대 위치·편집
-// Wireframe 색, WPO 한도.
+// Wireframe 색, WPO 한도·Polyte, bounds 여유·skin 헤더.
 ROCKS_GPU_SCENE_CONSTANT GpuSceneCurrentPositionFloat4 = 0;
 ROCKS_GPU_SCENE_CONSTANT GpuSceneCurrentMatrixFloat4 = 1;
 ROCKS_GPU_SCENE_CONSTANT GpuScenePreviousPositionFloat4 = 4;
@@ -31,6 +31,10 @@ ROCKS_GPU_SCENE_CONSTANT GpuSceneActorFloat4 = 10;
 // Polyte 메시 행 + 1, 아니면 0이다. w = Polyte 머티리얼 표의 시작이다(Docs/Design/Polyte 4.1절).
 // 둘 다 정수값 float다.
 ROCKS_GPU_SCENE_CONSTANT GpuSceneWorldOffsetFloat4 = 11;
+// x = culling이 bounds를 축마다 늘리는 길이(cm)다. WPO의 최대 변위에 머티리얼 변위가 미는 길이를
+// 더한 값이라(Docs/Design/Polyte 9.5절) WPO를 자르는 한도로 쓰면 안 된다. y = skinned 인스턴스의
+// skin 헤더 번호 + 1이다(아니면 0 — Docs/Design/Polyte 8.5절, 정수값 float). 나머지는 0이다.
+ROCKS_GPU_SCENE_CONSTANT GpuSceneBoundsPadFloat4 = 12;
 // 라이트맵 행의 배치다(30.6.3절 RS7e1). GpuSceneInstanceFlagLightmap이 있는 인스턴스 행의 바로 다음
 // 행이고, float4 0의 w에 GpuSceneInstanceFlagFree를 두어 인스턴스가 아님을 알린다. 0 = x 그림자
 // 채널 bit 0–3과 GpuSceneLightmapHighQualityBit(정수값 float), y·z atlas의 논리 texel 크기, 1 =
@@ -95,8 +99,8 @@ ROCKS_SHADER_STATIC_ASSERT(GpuSceneLightmapMeshFloat4 < GpuSceneInstanceFloat4Co
                            "the lightmap row must fit in one GPU Scene row");
 ROCKS_SHADER_STATIC_ASSERT(GpuSceneVolumeLightmapStackFloat4 < GpuSceneInstanceFloat4Count,
                            "the volume lightmap row must fit in one GPU Scene row");
-ROCKS_SHADER_STATIC_ASSERT(GpuSceneWorldOffsetFloat4 + 1 == GpuSceneInstanceFloat4Count,
-                           "the GPU Scene instance layout must end with the world offset float4");
+ROCKS_SHADER_STATIC_ASSERT(GpuSceneBoundsPadFloat4 + 1 == GpuSceneInstanceFloat4Count,
+                           "the GPU Scene instance layout must end with the bounds pad float4");
 
 #undef ROCKS_GPU_SCENE_CONSTANT
 

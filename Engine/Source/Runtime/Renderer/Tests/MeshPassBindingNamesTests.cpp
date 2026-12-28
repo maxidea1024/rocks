@@ -14,7 +14,8 @@ namespace mesh_pass_binding_names_tests_file {
 namespace {
 
 // 자기 이름 표를 가진 CS만 읽는 버퍼다. 그 표가 skin·morph 자리(RendererVolumetricCloud·
-// RendererHeterogeneousVolume)나 Forward+ 광원·간접광 볼륨 자리(광선 추적)를 이 이름으로 바꾼다.
+// RendererHeterogeneousVolume)나 Forward+ 광원·간접광 볼륨 자리(광선 추적, 경로 추적의 구름 —
+// RendererGpuPathTracingClouds)를 이 이름으로 바꾼다.
 constexpr StringView ComputeOnlyBuffers[] = {"cloudLocalFogVolumeData",
                                              "cloudLocalFogVolumeTiles",
                                              "heterogeneousVolumeLights",
@@ -22,7 +23,15 @@ constexpr StringView ComputeOnlyBuffers[] = {"cloudLocalFogVolumeData",
                                              "rayDeformRecords",
                                              "rayDeformIndices",
                                              "rayHits",
-                                             "rayHitLists"};
+                                             "rayHitLists",
+                                             "pathTracingVolumes",
+                                             "pathTracingGridTop",
+                                             "pathTracingGridIndirection",
+                                             "pathTracingGridDensest",
+                                             "pathTracingGridExtinction",
+                                             "pathTracingGridScattering",
+                                             "pathTracingGridEmission",
+                                             "pathTracingCloudMap"};
 
 bool IsNamed(const graphics::PipelineBindingNames& names, StringView name) noexcept {
     for (const StringView& slot : names.bufferViews) {

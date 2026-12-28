@@ -96,6 +96,8 @@ UE_ENUMS = {
     "ENiagaraRendererSourceDataMode": "PlumeRendererSourceMode",
     "ENiagaraSpriteAlignment": "PlumeSpriteAlignment",
     "ENiagaraSpriteFacingMode": "PlumeSpriteFacing",
+    # Camera 포트 GetSplitscreenInfo 출력 enum(09.18.9 PU8g1 — EnginePlume 엔진 enum 테이블).
+    "ESplitScreenType": "PlumeSplitScreenType", "ENiagaraOrientationAxis": "PlumeOrientationAxis",
 }
 # 패키지가 없는 UE C++ enum의 항목 이름(차례 = 값): NiagaraTypes.h 582·632, NiagaraCommon.h 1173·1189.
 NATIVE_ENUMS = {
@@ -112,6 +114,12 @@ NATIVE_ENUMS = {
     "ENiagaraSpriteAlignment": ["Unaligned", "VelocityAligned", "CustomAlignment", "Automatic"],
     "ENiagaraSpriteFacingMode": ["FaceCamera", "FaceCameraPlane", "CustomFacingVector", "FaceCameraPosition",
                                  "FaceCameraDistanceBlend", "Automatic"],
+    # ViewportSplitScreen.h 21(09.18.9 PU8g1 — 끝의 SplitTypeCount는 개수 마커라 뺀다).
+    "ESplitScreenType": ["None", "TwoPlayer_Horizontal", "TwoPlayer_Vertical", "ThreePlayer_FavorTop",
+                         "ThreePlayer_FavorBottom", "ThreePlayer_Vertical", "ThreePlayer_Horizontal",
+                         "ThreePlayer_Grid", "FourPlayer_Grid", "FourPlayer_Vertical", "FourPlayer_Horizontal"],
+    # NiagaraTypes.h 656(DebugDraw 지속 원기둥 축 — 09.19.9 PU8g2).
+    "ENiagaraOrientationAxis": ["XAxis", "YAxis", "ZAxis"],
 }
 # C++로 옮긴 옛 콘텐츠 enum의 기본값 문자열 대응(DefaultNiagara.ini EnumRedirects ValueChanges — UE
 # UEnum::GetIndexByNameString이 CoreRedirects로 푼다, 06.12.24 PUD126): C++ enum 이름 → {옛 이름: 항목}.
@@ -165,7 +173,9 @@ DATA_PORTS = {"NiagaraDataInterfaceCurlNoise": "CurlNoisePort",
               "NiagaraDataInterfaceSpriteRendererInfo": "SpriteRendererInfoPort",
               "NiagaraDataInterfaceMeshRendererInfo": "MeshRendererInfoPort",
               "NiagaraDataInterfaceExport": "ExportPort",
-              "NiagaraDataInterfaceParticleRead": "ParticleReadPort"}
+              "NiagaraDataInterfaceParticleRead": "ParticleReadPort",
+              "NiagaraDataInterfaceCamera": "CameraPort",
+              "NiagaraDataInterfaceDebugDraw": "DebugDrawPort"}
 # 렌더러 정보 DI class → 렌더러 참조 UE 칸(09.14.11 PU8f3). 스크립트 원본은 렌더러가 없어 빈 참조만 옮긴다.
 RENDERER_INFO_FIELDS = {"NiagaraDataInterfaceSpriteRendererInfo": "SpriteRenderer",
                         "NiagaraDataInterfaceMeshRendererInfo": "MeshRenderer"}
@@ -227,6 +237,17 @@ UE_CURVE_EXTRAPOLATION = {"RCCE_Cycle": "Cycle", "RCCE_CycleWithOffset": "CycleW
                           "RCCE_Oscillate": "Oscillate", "RCCE_Linear": "Linear", "RCCE_Constant": "Constant",
                           "RCCE_None": "Cycle"}  # RCCE_None은 동작이 Cycle(CurveData 2절)
 ROCKS_ENUM_SOURCES = ("Runtime/Plume/Private/PlumeLibraryEnums.cpp", "Runtime/Plume/Private/PlumeEngineConstants.cpp")
+# 엔진 모듈 포트가 RegisterEnum으로 올리는 enum: Rocks enum 이름 → (소스, 값 배열 이름)(09.18.9 PU8g1).
+ROCKS_MODULE_ENUM_TABLES = {
+    "PlumeSplitScreenType": ("Runtime/EnginePlume/Private/EnginePlumePorts.cpp", "CameraSplitScreenValues"),
+}
+# Camera DI 칸 → (Rocks 칸, 생략된 태그의 UE 기본값 — UNiagaraDataInterfaceCamera 칸 초기값, 09.18.9 PU8g1).
+CAMERA_PORT_FIELDS = {"PlayerControllerIndex": ("playerControllerIndex", 0),
+                      "bRequireCurrentFrameData": ("requireCurrentFrameData", True)}
+# DebugDraw DI 칸 → (Rocks 칸, 생략된 태그의 UE 기본값 — UNiagaraDataInterfaceDebugDraw 칸 초기값, 09.19.10 PU8g2).
+DEBUG_DRAW_PORT_FIELDS = {"OverrideMaxLineInstances": ("overrideMaxLineInstances", 0)}
+# 번역이 더하는 specifier다(UE FNiagaraHlslTranslator — 저장하지 않는다, 09.19.10 PU8g2). 저장된 값은 옮기지 않는다.
+TRANSLATOR_SPECIFIERS = ("CompilerTagKey",)
 # UE 구조체 → Rocks 엔진 구조체(06.12.23 PU4f5a — RegisterPlumeEngineTypes)와 값 byte 수.
 UE_STRUCTS = {"NiagaraSpawnInfo": "PlumeSpawnInfo", "NiagaraRandInfo": "PlumeRandInfo"}
 STRUCT_BYTES = {"PlumeSpawnInfo": 16, "PlumeRandInfo": 12}
@@ -475,6 +496,10 @@ def convert_data_port(di_class, props, where):
             raise ConvertError(f"{where}.{field}: renderer {renderer['ref']!r} cannot be carried "
                                "(renderer references are converted with systems, PU20)")
         return port, {}
+    if di_class == "NiagaraDataInterfaceCamera":
+        return port, convert_camera_port(props, where)
+    if di_class == "NiagaraDataInterfaceDebugDraw":
+        return port, convert_debug_draw_port(props, where)
     if di_class == "NiagaraDataInterfaceParticleRead":
         # 옛 칸 EmitterName(FString)이 비지 않으면 UE PostLoad처럼 Other 결합으로 이긴다(09.16.9 PU8f5).
         unknown = set(props) - {"EmitterBinding", "EmitterName"}
@@ -491,6 +516,35 @@ def convert_data_port(di_class, props, where):
     if unknown:
         raise ConvertError(f"{where}: unknown {di_class} fields {sorted(unknown)}")
     return port, {"emitterBinding": convert_emitter_binding(props, where)}
+
+
+def convert_camera_port(props, where):
+    """Camera DI 칸 → CameraPort 속성(09.18.9 PU8g1). 생략된 태그는 UE 기본값(0, 참)이다. 번호는 int32, 이번 프레임
+    칸은 bool이 아니면 ConvertError고, 모르는 칸도 ConvertError다."""
+    unknown = set(props) - set(CAMERA_PORT_FIELDS)
+    if unknown:
+        raise ConvertError(f"{where}: unknown NiagaraDataInterfaceCamera fields {sorted(unknown)}")
+    index = props.get("PlayerControllerIndex", CAMERA_PORT_FIELDS["PlayerControllerIndex"][1])
+    if not isinstance(index, int) or isinstance(index, bool) or not INT32_MIN <= index < INT32_LIMIT:
+        raise ConvertError(f"{where}.PlayerControllerIndex: {index!r} is not an int32")
+    current = props.get("bRequireCurrentFrameData", CAMERA_PORT_FIELDS["bRequireCurrentFrameData"][1])
+    if not isinstance(current, bool):
+        raise ConvertError(f"{where}.bRequireCurrentFrameData: {current!r} is not a bool")
+    return {CAMERA_PORT_FIELDS["PlayerControllerIndex"][0]: index,
+            CAMERA_PORT_FIELDS["bRequireCurrentFrameData"][0]: current}
+
+
+def convert_debug_draw_port(props, where):
+    """DebugDraw DI 칸 → DebugDrawPort 속성(09.19.10 PU8g2). 생략된 태그는 UE 기본값 0(모듈 설정값을 쓴다)이다.
+    uint32가 아닌 값과 모르는 칸은 ConvertError다."""
+    unknown = set(props) - set(DEBUG_DRAW_PORT_FIELDS)
+    if unknown:
+        raise ConvertError(f"{where}: unknown NiagaraDataInterfaceDebugDraw fields {sorted(unknown)}")
+    field, default = DEBUG_DRAW_PORT_FIELDS["OverrideMaxLineInstances"]
+    count = props.get("OverrideMaxLineInstances", default)
+    if not isinstance(count, int) or isinstance(count, bool) or not 0 <= count < UINT32_LIMIT:
+        raise ConvertError(f"{where}.OverrideMaxLineInstances: {count!r} is not a uint32")
+    return {field: count}
 
 
 def convert_emitter_binding(props, where):
@@ -513,10 +567,11 @@ def convert_emitter_binding(props, where):
     return {"mode": UE_EMITTER_BINDING_MODES[mode], "emitterName": name}
 
 
-def convert_function_specifiers(props, where):
+def convert_function_specifiers(props, where, warnings):
     """포트 호출 노드 칸 FunctionSpecifiers(TMap<FName, FName> — [key, value] 쌍 목록) → 노드 specifiers
     ([{key, value}], 원본 차례 — 09.16.9 PU8f5). 칸이 없거나 빈 map이면 None이다(노드에 적지 않는다). FName
-    None 값은 빈 글이다."""
+    None 값은 빈 글이다. 번역이 더하는 key(TRANSLATOR_SPECIFIERS — 09.19.10 PU8g2)는 옮기지 않고 warnings에
+    경고를 더한다."""
     pairs = props.get("FunctionSpecifiers")
     if pairs is None:
         return None
@@ -531,6 +586,9 @@ def convert_function_specifiers(props, where):
             raise ConvertError(f"{where}.FunctionSpecifiers: {pair!r} is not a pair of names")
         if key in ("", "None"):
             raise ConvertError(f"{where}.FunctionSpecifiers: {pair!r} has no key")
+        if key in TRANSLATOR_SPECIFIERS:
+            warnings.append(f"{where}: stored specifier {key} is not carried (the compiler adds it)")
+            continue
         specifiers.append({"key": key, "value": "" if value == "None" else value})
     return specifiers or None
 
@@ -795,25 +853,36 @@ def load_engine_constants(engine):
     return set(re.findall(r'\{"([^"]+)", ', table.group(1)))
 
 
+def load_enum_arrays(text):
+    """PlumeEnumValue 배열 이름 → {값: 항목 이름}(소스 글 하나)."""
+    arrays = {}
+    for match in re.finditer(r"constexpr PlumeEnumValue (\w+)\[\] = \{(.*?)\n\};", text, re.S):
+        # clang-format이 긴 항목의 값을 다음 줄로 넘기므로 쉼표 뒤 공백은 줄바꿈도 받는다.
+        rows = re.findall(r'\{"([^"]+)",\s+([^}]+)\}', match.group(2))
+        entries = {}
+        for index, (name, value) in enumerate(rows):
+            # 값이 enum 상수(static_cast)인 테이블은 배열 차례가 값이다.
+            number = value.strip()
+            entries[int(number) if re.fullmatch(r"-?\d+", number) else index] = name
+        arrays[match.group(1)] = entries
+    return arrays
+
+
 def load_rocks_enums(engine):
     """Rocks enum type name → entry names by value, from the Plume enum registration tables."""
     tables = {}
     for rel in ROCKS_ENUM_SOURCES:
         text = (Path(engine) / "Source" / rel).read_text(encoding="utf-8")
-        arrays = {}
-        for match in re.finditer(r"constexpr PlumeEnumValue (\w+)\[\] = \{(.*?)\n\};", text, re.S):
-            # clang-format이 긴 항목의 값을 다음 줄로 넘기므로 쉼표 뒤 공백은 줄바꿈도 받는다.
-            rows = re.findall(r'\{"([^"]+)",\s+([^}]+)\}', match.group(2))
-            entries = {}
-            for index, (name, value) in enumerate(rows):
-                # 값이 enum 상수(static_cast)인 테이블은 배열 차례가 값이다.
-                number = value.strip()
-                entries[int(number) if re.fullmatch(r"-?\d+", number) else index] = name
-            arrays[match.group(1)] = entries
+        arrays = load_enum_arrays(text)
         for type_name, array in re.findall(r"\{(Plume\w+)TypeName,\s*Span<const PlumeEnumValue>\((\w+)\)\}", text):
             if array not in arrays:
                 raise ConvertError(f"{rel}: {type_name} table {array} not found")
             tables[type_name] = arrays[array]
+    for type_name, (rel, array) in ROCKS_MODULE_ENUM_TABLES.items():
+        arrays = load_enum_arrays((Path(engine) / "Source" / rel).read_text(encoding="utf-8"))
+        if array not in arrays:
+            raise ConvertError(f"{rel}: {type_name} table {array} not found")
+        tables[type_name] = arrays[array]
     return tables
 
 
@@ -1620,7 +1689,7 @@ def convert(spec):
                 raise ConvertError(f"{name}: function version {version!r} is not a uint32")
             if version:
                 call["functionVersion"] = version
-            specifiers = convert_function_specifiers(props, name)
+            specifiers = convert_function_specifiers(props, name, warnings)
             if specifiers:
                 call["specifiers"] = specifiers
             add(name, "Plume.Call", "PlumeCallNodeProperties", call, export, defaults or None)

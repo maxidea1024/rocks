@@ -4,9 +4,11 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <MaterialSchema/PolyteMaterialSupport.h>
 #include <Renderer/BasePassDrawState.h>
 #include <Renderer/InstanceVisibility.h>
 #include <Renderer/MaterialVertexLayout.h>
+#include <Renderer/PolyteDisplacement.h>
 #include <Renderer/RenderLightmapAtlasTable.h>
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/RendererLog.h>
@@ -168,12 +170,13 @@ RenderScene::RenderScene(Allocator& allocator, RenderSceneId id) noexcept
       dirtyPending_(allocator), sectionsChanged_(allocator), negativeDeterminant_(allocator),
       dirtyFrame_(allocator), shapeFrame_(allocator), materialRevision_(allocator),
       transformFrame_(allocator), teleportFrame_(allocator), rows_(allocator), kind_(allocator),
-      skins_(allocator), cloths_(allocator), groups_(allocator), groupsMovedThis_(allocator),
-      groupsMovedLast_(allocator), splines_(allocator), splinesMovedThis_(allocator),
-      splinesMovedLast_(allocator), clothScratchEntries_(allocator), clothScratchValues_(allocator),
-      dirtyRows_(allocator), removedRows_(allocator), changedSectionRows_(allocator),
-      movedThisFrame_(allocator), movedLastFrame_(allocator), particleDrawRows_(allocator),
-      lights_(allocator), captures_(allocator), decals_(allocator), localFogVolumes_(allocator),
+      skins_(allocator), skinSlot_(allocator), freeSkinSlots_(allocator), cloths_(allocator),
+      groups_(allocator), groupsMovedThis_(allocator), groupsMovedLast_(allocator),
+      splines_(allocator), splinesMovedThis_(allocator), splinesMovedLast_(allocator),
+      clothScratchEntries_(allocator), clothScratchValues_(allocator), dirtyRows_(allocator),
+      removedRows_(allocator), changedSectionRows_(allocator), movedThisFrame_(allocator),
+      movedLastFrame_(allocator), particleDrawRows_(allocator), lights_(allocator),
+      captures_(allocator), decals_(allocator), localFogVolumes_(allocator),
       heterogeneousVolumes_(allocator), terrains_(allocator), volumeLightmaps_(allocator),
       lightmapTexels_(allocator) {
 }
@@ -259,6 +262,8 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ensure(rows_, rows);
     ensure(kind_, rows);
     ensure(skins_, rows);
+    ensure(skinSlot_, rows);
+    ensure(freeSkinSlots_, rows);
     ensure(cloths_, rows);
     ensure(groups_, rows);
     ensure(groupsMovedThis_, rows);
@@ -307,6 +312,9 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ResizeReserved(kind_, rows);
     ResizeReserved(groups_, rows);
     ResizeReserved(splines_, rows);
+    while (skinSlot_.Size() < rows) {
+        (void)skinSlot_.TryPushBack(NoSkinSlot);
+    }
     while (rows_.Size() < rows) {
         (void)rows_.TryEmplaceBack(*allocator_);
     }
@@ -514,6 +522,10 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         skins_[row].currentWeights.Clear();
         skins_[row].previousWeights.Clear();
         skins_[row].poseFrame = 0;
+        if (desc.kind == RenderInstanceKind::SkinnedMesh) {
+            TakeSkinSlot(row);
+        }
+
         ResetCloth(row);
         if (desc.kind == RenderInstanceKind::InstancedStaticMesh) {
             // 객체는 Reserve가 만들었다. 갱신이 오기 전에는 자리가 없다.
@@ -1391,7 +1403,17 @@ void RenderScene::UpdateWorldState(uint32 row) noexcept {
 }
 
 void RenderScene::UpdatePaddedBounds(uint32 row) noexcept {
-    const double pad = rows_[row].worldOffsetExtent;
+    RowSections& sections = rows_[row];
+    // 변위의 길이는 인스턴스에서 가장 크게 늘어난 축을 따라 커진다(PolyteLargestScale).
+    double scaleSquared = 0.0;
+    for (int axis = 0; axis < 3; ++axis) {
+        scaleSquared =
+            math::Max(scaleSquared, localToWorld_[row].GetScaledAxis(axis).LengthSquared());
+    }
+
+    sections.boundsPad = sections.worldOffsetExtent +
+                         static_cast<float>(sections.displacementReach * math::Sqrt(scaleSquared));
+    const double pad = sections.boundsPad;
     BoxSphereBounds<double>& bounds = worldBounds_[row];
     bounds = meshBounds_[row];
     if (pad > 0.0) {
@@ -1583,6 +1605,7 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
     bool polyteSupported = sections.materials.Size() != 0;
     bool maskedSection = false;
     float worldOffsetExtent = 0.0f;
+    float displacementReach = 0.0f;
     sections.items.Clear();
     const RenderMaterial* engineDefault = materials.FindEngineDefault();
     // 거울상으로 시작하는 스플라인 메시는 한 번 더 뒤집힌다(56.5절).
@@ -1703,13 +1726,21 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
                             (material->traits.usesWpo &&
                              (evaluateWorldOffset_[row] || material->traits.alwaysEvaluatesWpo));
         worldOffsetExtent = math::Max(worldOffsetExtent, material->maxWorldPositionOffset);
+        // 대체 메시로 그릴 때는 밀지 않지만, 무엇으로 그릴지는 view마다 정한다.
+        if (material->traits.usesDisplacement) {
+            displacementReach = math::Max(
+                displacementReach, PolyteDisplacementRangeOf(material->displacement).Reach());
+        }
 
         opaqueSection = opaqueSection || !TranslucentPassNeeded(material->traits);
         const bool ownPass =
             SingleLayerWaterPassNeeded(material->traits) || SkyPassNeeded(material->traits);
         excludedSection = excludedSection || ownPass;
-        polyteSupported = polyteSupported && !ownPass && !TranslucentPassNeeded(material->traits);
-        maskedSection = maskedSection || material->traits.blendMode == BlendMode::Masked;
+        const material::PolyteMaterialSupport polyteSupport =
+            material::PolyteMaterialSupportOf(material->traits);
+        polyteSupported =
+            polyteSupported && polyteSupport != material::PolyteMaterialSupport::Unsupported;
+        maskedSection = maskedSection || polyteSupport == material::PolyteMaterialSupport::Masked;
 
         // 양면 머티리얼은 컬하지 않는다(21.3절 — UE DepthRendering.cpp:1016–1017).
         const graphics::CullMode cull =
@@ -1833,12 +1864,14 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
                                    : maskedSection  ? PolyteMaterials::Masked
                                                     : PolyteMaterials::Opaque;
     const bool changed = extent != sections.worldOffsetExtent ||
+                         displacementReach != sections.displacementReach ||
                          worldOffsetActive != sections.worldOffsetActive ||
                          distanceField != sections.distanceField || polyte != sections.polyte;
     sections.polyte = polyte;
     sections.distanceField = distanceField;
     sections.worldOffsetActive = worldOffsetActive;
     sections.worldOffsetExtent = extent;
+    sections.displacementReach = displacementReach;
     if (changed) {
         UpdatePaddedBounds(row);
     }
@@ -1859,6 +1892,16 @@ void RenderScene::ClearChangedSectionRows() noexcept {
     }
 
     changedSectionRows_.Clear();
+}
+
+void RenderScene::TakeSkinSlot(uint32 row) noexcept {
+    if (freeSkinSlots_.IsEmpty()) {
+        skinSlot_[row] = skinSlotCount_++;
+        return;
+    }
+
+    skinSlot_[row] = freeSkinSlots_.Last();
+    (void)freeSkinSlots_.TryPopBack();
 }
 
 void RenderScene::RemoveRow(uint32 row, RenderMeshTable& meshes,
@@ -1895,6 +1938,11 @@ void RenderScene::RemoveRow(uint32 row, RenderMeshTable& meshes,
     skins_[row].previous.Clear();
     skins_[row].currentWeights.Clear();
     skins_[row].previousWeights.Clear();
+    if (skinSlot_[row] != NoSkinSlot) {
+        PushReserved(freeSkinSlots_, skinSlot_[row]);
+        skinSlot_[row] = NoSkinSlot;
+    }
+
     --liveCount_;
     PushReserved(removedRows_, row);
 }

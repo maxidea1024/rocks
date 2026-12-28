@@ -105,14 +105,13 @@ void PackExternalGpuSceneEntry(const GpuSceneExternalEntry& entry,
                                 static_cast<float>(actor.z), static_cast<float>(white)};
     // 바깥 행은 WPO를 늘 평가하고 자르지 않는다(53.5절).
     out[GpuSceneWorldOffsetFloat4] = {};
+    out[GpuSceneBoundsPadFloat4] = {};
 }
 
 } // namespace
 
 bool IsPolyteKind(RenderInstanceKind kind) noexcept {
-    return kind == RenderInstanceKind::StaticMesh ||
-           kind == RenderInstanceKind::InstancedStaticMesh ||
-           kind == RenderInstanceKind::SplineMesh;
+    return kind != RenderInstanceKind::Particles;
 }
 
 uint32 PolyteRowOf(const RenderScene& scene, uint32 sceneRow,
@@ -161,6 +160,12 @@ shader::ShaderFloat4 WorldOffsetFloat4(const RenderScene& scene, uint32 sceneRow
             static_cast<float>(polyteRow + 1u), static_cast<float>(sectionStart)};
 }
 
+shader::ShaderFloat4 BoundsPadFloat4(const RenderScene& scene, uint32 sceneRow) noexcept {
+    // skin 헤더 자리가 없으면(NoSkinSlot) 더해서 0이 된다.
+    return {scene.BoundsPad(sceneRow), static_cast<float>(scene.SkinSlot(sceneRow) + 1u), 0.0f,
+            0.0f};
+}
+
 } // namespace
 
 void PackGpuSceneEntry(const RenderScene& scene, uint32 sceneRow, const RenderMeshTable& meshes,
@@ -198,6 +203,7 @@ void PackGpuSceneEntry(const RenderScene& scene, uint32 sceneRow, const RenderMe
         splineElement != NoSplineMeshElement ? -static_cast<float>(splineElement + 1u) : 0.0f};
     out[GpuSceneActorFloat4] = ActorFloat4(scene, sceneRow, currentHigh);
     out[GpuSceneWorldOffsetFloat4] = WorldOffsetFloat4(scene, sceneRow, meshes, sections);
+    out[GpuSceneBoundsPadFloat4] = BoundsPadFloat4(scene, sceneRow);
 }
 
 namespace {
@@ -221,6 +227,7 @@ struct GroupEntryContext {
     shader::ShaderFloat4 boundsExtent;
     shader::ShaderFloat4 actor;
     shader::ShaderFloat4 worldOffset;
+    shader::ShaderFloat4 boundsPad;
     float sphereRadius = 0.0f;
 };
 
@@ -245,6 +252,7 @@ GroupEntryContext MakeGroupContext(const RenderScene& scene, uint32 sceneRow,
     context.sphereRadius = static_cast<float>(bounds.sphereRadius);
     context.actor = ActorFloat4(scene, sceneRow, context.currentHigh);
     context.worldOffset = WorldOffsetFloat4(scene, sceneRow, meshes, sections);
+    context.boundsPad = BoundsPadFloat4(scene, sceneRow);
     return context;
 }
 
@@ -270,6 +278,7 @@ void PackGroupEntry(const GroupEntryContext& context, uint32 slot,
     out[GpuSceneBoundsExtentFloat4] = context.boundsExtent;
     out[GpuSceneActorFloat4] = context.actor;
     out[GpuSceneWorldOffsetFloat4] = context.worldOffset;
+    out[GpuSceneBoundsPadFloat4] = context.boundsPad;
 }
 
 // 해제한 행이다: 빈 항목에 해제 표시를 단다(UE도 해제 행을 무효 값으로 지운다).

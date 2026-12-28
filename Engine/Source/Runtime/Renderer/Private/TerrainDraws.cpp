@@ -208,6 +208,25 @@ bool FindTerrainTranslucentItem(const RenderTerrainTable& table,
     return true;
 }
 
+TerrainMaterialOutcome ChooseTerrainCardItem(const RenderTerrainTable& table,
+                                             const RenderMaterialTable& materials, uint32 row,
+                                             TerrainDrawItem& out) noexcept {
+    const TerrainMaterialPick pick = table.ChooseMaterial(row, 0, materials);
+    if (pick.outcome != TerrainMaterialOutcome::Draw) {
+        return pick.outcome;
+    }
+
+    const material::MaterialShaderTraitsFixed& traits = pick.material->traits;
+    if (traits.domain == MaterialDomain::Volume || TranslucentPassNeeded(traits) ||
+        SingleLayerWaterPassNeeded(traits)) {
+        return TerrainMaterialOutcome::Skip;
+    }
+
+    out = TerrainDrawItem{row, 0, pick.id, MeshPass::RadiaCardCapture,
+                          TerrainCull(table, row, *pick.material)};
+    return TerrainMaterialOutcome::Draw;
+}
+
 uint32 CountWaitingTerrainDisplays(const RenderTerrainTable& table,
                                    const RenderMaterialTable& materials,
                                    Span<const uint32> visibleRows,
@@ -319,6 +338,44 @@ Result<void> AppendTerrainEditorBatches(const RenderTerrainTable& table,
         batch.terrainRow = row;
         batch.terrainLod = lod;
         batch.terrainLodBlock = lodBlockIndex;
+        if (auto pushed = out.TryPushBack(batch); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AppendTerrainCustomDepthBatches(const RenderTerrainTable& table,
+                                             const RenderMaterialTable& materials,
+                                             Span<const uint32> visibleRows,
+                                             Span<const float> lodBlock, uint32 lodBlockIndex,
+                                             Array<InstanceBatch>& out) noexcept {
+    for (const uint32 row : visibleRows) {
+        const TerrainRenderDesc& desc = table.Desc(row);
+        const uint32 cell = table.LodCell(row);
+        if (!desc.renderCustomDepth || cell == NoTerrainLodCell || cell >= lodBlock.Size()) {
+            continue;
+        }
+
+        const uint32 lod = TerrainDrawLod(desc, lodBlock[cell]);
+        const TerrainMaterialPick pick = table.ChooseMaterial(row, lod, materials);
+        if (pick.outcome != TerrainMaterialOutcome::Draw ||
+            !CustomDepthPassNeeded(pick.material->traits)) {
+            continue;
+        }
+
+        InstanceBatch batch;
+        batch.pass = MeshPass::CustomDepth;
+        batch.cull = TerrainCull(table, row, *pick.material);
+        batch.material =
+            CustomDepthMaterialNeeded(pick.material->traits) ? pick.id : RenderMaterialId{};
+        batch.count = 1;
+        batch.terrainRow = row;
+        batch.terrainLod = lod;
+        batch.terrainLodBlock = lodBlockIndex;
+        batch.customStencilValue = desc.customDepthStencilValue;
+        batch.customStencilMask = desc.customDepthStencilMask;
         if (auto pushed = out.TryPushBack(batch); !pushed) {
             return pushed;
         }

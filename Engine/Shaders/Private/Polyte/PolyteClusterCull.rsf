@@ -17,6 +17,37 @@ void EmitPolyteCluster(PolyteItem item, bool hardware, uint triangleCount) {
     }
 }
 
+// cluster의 상자를 이번 pose로 옮긴다(8.6절). header는 cluster 머리의 byte 자리, page는 그 page의 첫 byte다.
+PolyteSkinnedBox PolyteClusterBox(uint row, uint page, uint header, float3 center, float3 extent) {
+    PolyteSkinnedBox box = PolyteRigidBox(center, extent);
+    const uint skin = polytePages.Load(header + PolyteClusterFlagsWord * 4u);
+    uint pose = 0u;
+    if (((skin >> PolyteInfluenceCountShift) & PolyteInfluenceCountMask) != 0u) {
+        pose = LoadPolyteRowPose(polyteScene, polyteSkin, row).current;
+    }
+
+    if (pose != 0u) {
+        const uint count = polytePages.Load(header + PolyteClusterTriangleWord * 4u) >> PolyteBoneCountShift;
+        const uint list = page + ((skin >> PolyteSkinPlaceShift) & PolyteOffsetMask) * 4u;
+        if (count == 0u) {
+            box = PolyteWholeInstanceBox(row);
+        } else {
+            PolyteSkinnedBoxSum sum =
+                BeginPolyteSkinnedBox(LoadPolyteBone(polyteSkin, pose, polytePages.Load(list) & PolyteBoneListMask));
+            [loop]
+            for (uint index = 0u; index < count; ++index) {
+                const uint pair = polytePages.Load(list + index / PolyteBonesPerWord * 4u);
+                const uint bone = (pair >> (index % PolyteBonesPerWord * PolyteBoneListShift)) & PolyteBoneListMask;
+                AddPolyteSkinnedBox(sum, LoadPolyteBone(polyteSkin, pose, bone), center, extent);
+            }
+
+            box = EndPolyteSkinnedBox(sum);
+        }
+    }
+
+    return box;
+}
+
 [numthreads(64, 1, 1)]
 void PolyteClusterCullCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
     const uint index = UnwrapDispatchThreadId(groupId, groupIndex, PolyteCullGroupSize);
@@ -27,7 +58,8 @@ void PolyteClusterCullCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_G
             DecodePolyteItem(polyteClusters.Load3(PolyteItemOffset(index, PolyteCull.polyteCapacity.y, post)));
         const uint unit = item.target >> PolytePlaceUnitShift;
         const uint cluster = item.target & PolytePlaceClusterBits;
-        const uint header = (unit * PolyteRootPageWords + PolytePageHeaderWords + cluster * PolyteClusterWords) * 4u;
+        const uint page = unit * PolyteRootPageWords * 4u;
+        const uint header = page + (PolytePageHeaderWords + cluster * PolyteClusterWords) * 4u;
         const PolyteCullBend bend = LoadPolyteCullBend(item.row & PolyteRowMask, false);
         precise const float4 sphere =
             BendPolyteSphere(bend, asfloat(polytePages.Load4(header + PolyteClusterLodSphere * 4u)));
@@ -45,10 +77,13 @@ void PolyteClusterCullCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_G
         precise const float threshold = view.lodScale * smallestAxis * f16tof32(center.w & 0xFFFFu);
         const bool leaf = ((leafWord >> (cluster % 32u)) & 1u) != 0u;
         if (projected > threshold || leaf) {
-            const PolyteBoxTest box = TestPolyteBox(item, view, object, camera, bend, asfloat(center.xyz), extent);
+            const PolyteSkinnedBox posed =
+                PolyteClusterBox(item.row & PolyteRowMask, page, header, asfloat(center.xyz), extent);
+            const PolyteBoxTest box = TestPolyteBox(item, view, object, camera, bend, posed.center, posed.extent);
             if (box.visible && !box.occluded) {
-                const float edge =
-                    largestAxis * bend.maxStretch * f16tof32(center.w >> 16u) * view.hardwareScale;
+                // 뼈나 곡선이 늘린 모서리도 소프트웨어 래스터의 한계를 넘지 않아야 한다.
+                const float edge = largestAxis * bend.maxStretch *
+                                   (f16tof32(center.w >> 16u) * posed.stretch + posed.spread) * view.hardwareScale;
                 const uint counts = polytePages.Load(header + PolyteClusterTriangleWord * 4u);
                 EmitPolyteCluster(item, box.crossesNear || projected < edge,
                                   ((counts >> PolyteTriangleCountShift) & PolyteTriangleCountMask) + 1u);

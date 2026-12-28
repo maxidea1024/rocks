@@ -1,7 +1,5 @@
 #include "MaterialScenePolyte.h"
 
-#include "PolyteTestShape.h"
-
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/MatrixFactory.h>
 #include <Core/Math/Quaternion.h>
@@ -31,6 +29,11 @@ constexpr double DerivativeOutlierRatio = 0.03;
 // 왼쪽 구의 한 프레임 이동(cm)이다.
 constexpr double SceneMoveStep = 4.0;
 constexpr float SceneFrameTime = 0.1f;
+// 스킨 그림에서 굽힌 각(라디안), 프레임마다 더하는 각, 들어 올린 거리(cm)다.
+constexpr double PoseBend = 0.45;
+constexpr double PoseBendStep = 0.03;
+constexpr double PoseLift = 25.0;
+static_assert(PoseLift < PolyteScenePoseReach, "the bounds of a skinned mesh hold every pose");
 // 한쪽만 velocity를 쓴 픽셀의 차이다.
 constexpr double MissingVelocity = 10.0;
 
@@ -82,6 +85,11 @@ constexpr ValueRule ValueRules[PolyteSceneValueCount] = {
      VelocityOutlierRatio},
     {"scene PY Polyte writes the velocity flags of the ordinary mesh", 0.5, 0.001}};
 
+// 굽히지도 밀지도 않은 메시의 법선이다. 두 쪽이 같은 정점을 그리므로 섹션의 경계에서만 크게
+// 다르다. tangent의 축을 잘못 고른 정점은 가는 줄로만 드러나 다른 메시의 한도에 묻힌다(그 결함은
+// 픽셀의 0.24%였고, 고친 뒤에는 0.01%를 넘지 않는다).
+constexpr ValueRule StaticNormalRule = {"scene PY Polyte writes the normals of the ordinary mesh",
+                                        0.03, 0.006, 0.001};
 // 광원이 있는 그림에서 자체발광 대신 보는 값이다. 그림자의 경계에서만 크게 다를 수 있다.
 constexpr ValueRule ShadowedColorRule = {"scene PY Polyte casts the shadows of the ordinary mesh",
                                          0.15, 0.02, 0.03};
@@ -124,6 +132,13 @@ constexpr uint8 AtlasDirection[4] = {80, 128, 180, 0};
 constexpr float AtlasInvPenumbra = 2.0f;
 // 그림자가 이보다 많은 픽셀을 어둡게 해야 한다.
 constexpr double MinShadowRatio = 0.05;
+// 변위를 끄면 이보다 많은 픽셀의 법선이 크게 달라야 한다. 대조가 허용하는 OutlierRatio보다 크다.
+constexpr double MinDisplacedRatio = 0.05;
+static_assert(MinDisplacedRatio > OutlierRatio, "a flat image fails the comparison");
+// 변위 그림에서 작은 삼각형의 변 길이(픽셀)다. 그림자 지도에서는 구가 화면보다 훨씬 커서 더 성기게
+// 나눈다: 견줄 메시보다는 잘고, 삼각형 수는 기본 목록에 든다.
+constexpr float DisplacedPixels = 1.0f;
+constexpr float DisplacedShadowPixels = 8.0f;
 
 struct ValueSum {
     double total = 0.0;
@@ -193,13 +208,18 @@ bool IsCovered(const PolyteSceneImages& images, usize pixel) noexcept {
     return images.gbufferB[pixel * 4 + 3] != 0;
 }
 
-const ValueRule& RuleOf(PolyteSceneCase scene, uint32 value) noexcept {
+const ValueRule& RuleOf(const PolyteSceneRun& run, uint32 value) noexcept {
+    if (value == static_cast<uint32>(PolyteSceneValue::Normal) &&
+        run.meshes == PolyteSceneMeshKind::Static) {
+        return StaticNormalRule;
+    }
+
     if (value == static_cast<uint32>(PolyteSceneValue::Emissive)) {
-        if (scene == PolyteSceneCase::Shadowed) {
+        if (run.scene == PolyteSceneCase::Shadowed) {
             return ShadowedColorRule;
         }
 
-        if (PolyteSceneIsBaked(scene)) {
+        if (PolyteSceneIsBaked(run.scene)) {
             return BakedColorRule;
         }
     }
@@ -224,9 +244,10 @@ uint32 PixelsWritten(const Array<uint8>& image, usize pixels) noexcept {
 }
 
 // WPO 머티리얼을 쓰고 움직이지 않는 그림이다.
-bool HasStillOffsets(PolyteSceneCase scene) noexcept {
-    return scene == PolyteSceneCase::Shadowed || scene == PolyteSceneCase::Editor ||
-           scene == PolyteSceneCase::Cards;
+bool HasStillOffsets(const PolyteSceneRun& run) noexcept {
+    return run.scene == PolyteSceneCase::Shadowed || run.scene == PolyteSceneCase::Editor ||
+           run.scene == PolyteSceneCase::Cards ||
+           (run.scene == PolyteSceneCase::Still && run.meshes == PolyteSceneMeshKind::Displaced);
 }
 
 Vec3d DirectionToLight(const Vec3d& position, const Vec3d& target) noexcept {
@@ -252,6 +273,38 @@ Mat4d PolyteSceneTransform(PolyteSceneCase scene, uint32 object, uint32 phase) n
         scene == PolyteSceneCase::Moving && object == 0 ? SceneMoveStep * phase : 0.0;
     const Vec3d place(320.0, object == 0 ? moved - 140.0 : 140.0, moved * 0.5);
     return Mat4d::Scale(scale) * MakeRotation(turn) * Mat4d::Translation(place);
+}
+
+PolyteScenePose PolyteScenePoseOf(PolyteSceneCase scene, uint32 object, uint32 phase) noexcept {
+    Mat4d lower;
+    Mat4d upper;
+    Mat4d top;
+    if (object < PolyteSceneObjects) {
+        const double moved = scene == PolyteSceneCase::Moving ? PoseBendStep * phase : 0.0;
+        const double angle = (PoseBend + moved) * (object == 0 ? 1.0 : -1.0);
+        upper = MakeRotation(Quatd::FromUnitAxisAngle(Vec3d(0.6, 0.8, 0.0), angle)) *
+                Mat4d::Translation(Vec3d(0.0, 0.0, PoseLift));
+        // 맨 위 두 본은 제 축으로도 돈다.
+        top = MakeRotation(Quatd::FromUnitAxisAngle(Vec3d(0.0, 0.0, 1.0), angle * 0.5)) * upper;
+        if (scene == PolyteSceneCase::Still && object != 0) {
+            lower = upper;
+            top = upper;
+        }
+    }
+
+    PolyteScenePose pose;
+    for (uint32 bone = 0; bone < PolyteTestShape::BoneCount; ++bone) {
+        const Mat4d matrix = bone < PolyteTestShape::BoneCount / 2   ? lower
+                             : bone < PolyteTestShape::BoneCount - 2 ? upper
+                                                                     : top;
+        for (int32 axis = 0; axis < 3; ++axis) {
+            for (int32 row = 0; row < 4; ++row) {
+                pose.bones[bone].columns[axis][row] = static_cast<float>(matrix.At(row, axis));
+            }
+        }
+    }
+
+    return pose;
 }
 
 bool FillPolyteSceneAtlas(Array<uint8>& bytes, PolyteSceneAtlasTexture texture) noexcept {
@@ -461,6 +514,21 @@ render::RendererSystemSettings PolyteSceneSettings(const PolyteSceneRun& run,
     settings.polyte.enabled = polyte;
     settings.polyte.maxPixelsPerEdge = 0.01f;
     settings.polyte.loadAllPages = !run.streamed;
+    settings.polyte.tessellation = run.tessellation;
+    if (run.meshes == PolyteSceneMeshKind::Displaced) {
+        // 두 값의 곱이 작은 삼각형의 변 길이다.
+        const float pixels =
+            run.scene == PolyteSceneCase::Shadowed ? DisplacedShadowPixels : DisplacedPixels;
+        settings.polyte.dicingRate = pixels / settings.polyte.maxPixelsPerEdge;
+    }
+
+    if (run.raster == PolyteSceneRaster::Software) {
+        // 모서리가 이만큼 긴 cluster는 없다.
+        settings.polyte.minPixelsPerEdgeHardware = 1.0e6f;
+    } else if (run.raster == PolyteSceneRaster::Hardware) {
+        settings.polyte.minPixelsPerEdgeHardware = 0.0f;
+    }
+
     if (run.scene == PolyteSceneCase::Cards) {
         settings.radia.keepScene = true;
         settings.radia.atlasSize = 2048;
@@ -511,7 +579,7 @@ void CheckPolyteScene(const PolyteSceneImages& polyte, const PolyteSceneImages& 
             const double difference = LargestValueDifference(ValueOf(polyte, value, pixel),
                                                              ValueOf(meshes, value, pixel));
             ValueSum& sum = sums[index];
-            const bool outlier = difference > RuleOf(run.scene, index).outlier;
+            const bool outlier = difference > RuleOf(run, index).outlier;
             sum.total += outlier ? 0.0 : difference;
             sum.largest = math::Max(sum.largest, difference);
             sum.outliers += outlier ? 1u : 0u;
@@ -523,14 +591,13 @@ void CheckPolyteScene(const PolyteSceneImages& polyte, const PolyteSceneImages& 
     check(covered > pixels / 8 && edges <= covered * MaxEdgeRatio,
           "scene PY Polyte covers the pixels of the ordinary mesh");
     // 서 있는 그림에서는 WPO 머티리얼만 velocity를 쓴다.
-    check(HasStillOffsets(run.scene)
-              ? moving != 0 && moving < covered
-              : moving == (run.scene == PolyteSceneCase::Moving ? covered : 0u),
+    check(HasStillOffsets(run) ? moving != 0 && moving < covered
+                               : moving == (run.scene == PolyteSceneCase::Moving ? covered : 0u),
           "scene PY only the moving surfaces have a velocity");
     const double count = static_cast<double>(math::Max(covered, 1u));
     for (uint32 index = 0; index < PolyteSceneValueCount; ++index) {
         const ValueSum& sum = sums[index];
-        const ValueRule& rule = RuleOf(run.scene, index);
+        const ValueRule& rule = RuleOf(run, index);
         printf("    scene PY %s value %u: mean %.5f, largest %.4f, outliers %u\n", run.name, index,
                sum.total / count, sum.largest, sum.outliers);
         check(sum.total / count <= rule.mean && sum.outliers <= count * rule.outlierRatio,
@@ -809,6 +876,36 @@ void CheckPolyteSceneShadows(const PolyteSceneImages& shadowed, const PolyteScen
            covered);
     check(covered != 0 && darker >= covered * MinShadowRatio,
           "scene PY the shadows cover a visible part of the image");
+}
+
+void CheckPolyteSceneDisplacement(const PolyteSceneImages& flat, const PolyteSceneImages& meshes,
+                                  PolyteSceneCheck check) noexcept {
+    const usize pixels =
+        static_cast<usize>(PolyteSceneSize.x) * static_cast<usize>(PolyteSceneSize.y);
+    if (!HasSize(flat, pixels) || !HasSize(meshes, pixels)) {
+        check(false, "scene PY images have the view size");
+        return;
+    }
+
+    const double allowed = ValueRules[static_cast<uint32>(PolyteSceneValue::Normal)].outlier;
+    uint32 covered = 0;
+    uint32 different = 0;
+    for (usize pixel = 0; pixel < pixels; ++pixel) {
+        if (!IsCovered(flat, pixel) || !IsCovered(meshes, pixel)) {
+            continue;
+        }
+
+        ++covered;
+        const double difference =
+            LargestValueDifference(ValueOf(flat, PolyteSceneValue::Normal, pixel),
+                                   ValueOf(meshes, PolyteSceneValue::Normal, pixel));
+        different += difference > allowed ? 1u : 0u;
+    }
+
+    printf("    scene PY displaced: %u of %u pixels differ without tessellation\n", different,
+           covered);
+    check(covered != 0 && different >= covered * MinDisplacedRatio,
+          "scene PY the displacement changes a visible part of the image");
 }
 
 } // namespace sandbox

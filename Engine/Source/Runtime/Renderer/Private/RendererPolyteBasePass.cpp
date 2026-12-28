@@ -36,6 +36,8 @@ const char* RendererGpu::PreparePolytePasses(graphics::Device& device, const Ren
                                              uint32 textureCount, uint32 renderPaths,
                                              MaterialGpu& target) noexcept {
     const uint64 input = PolyteVertexInputName.hash;
+    const material::MaterialShaderTraitsFixed traits =
+        MaterialTraitsForVertexInput(found.traits, input);
     const auto open = [&](const shader::ShaderTypeName& vertexType,
                           const shader::ShaderTypeName& pixelType,
                           const shader::ShaderParameterLayout& polyte, MaterialPassShaders& out,
@@ -56,7 +58,7 @@ const char* RendererGpu::PreparePolytePasses(graphics::Device& device, const Ren
     const shader::ShaderParameterLayout& surface =
         shader::ShaderParameterLayoutOf<PolyteSurfaceParameters>();
     // 깊이를 정하는 머티리얼은 스스로 래스터한다(5.7절).
-    if (DepthPassVertexNeeded(found.traits)) {
+    if (DepthPassVertexNeeded(traits)) {
         if (const char* reason = open(
                 PolyteMaterialRasterVertexType, PolyteMaterialRasterPixelType,
                 shader::ShaderParameterLayoutOf<PolyteMaterialRasterParameters>(), target.depth)) {
@@ -84,7 +86,7 @@ const char* RendererGpu::PreparePolytePasses(graphics::Device& device, const Ren
     }
 
     // 5.8.2절
-    if (PolyteMaterialShadowNeeded(found.traits)) {
+    if (PolyteMaterialShadowNeeded(traits)) {
         if (const char* reason = open(
                 PolyteShadowMaterialVertexType, PolyteShadowMaterialPixelType,
                 shader::ShaderParameterLayoutOf<PolyteClusterListParameters>(), target.shadow)) {
@@ -95,7 +97,7 @@ const char* RendererGpu::PreparePolytePasses(graphics::Device& device, const Ren
     }
 
     // 6.1.2절
-    if (PolyteMaterialVelocityNeeded(found.traits)) {
+    if (PolyteMaterialVelocityNeeded(traits)) {
         if (const char* reason = open(VelocityMaterialVertexType, VelocityMaterialPixelType,
                                       surface, target.velocity)) {
             return reason;
@@ -143,8 +145,7 @@ const char* RendererGpu::PreparePolytePasses(graphics::Device& device, const Ren
     }
 
     if ((renderPaths & shader::ShaderRenderPathDeferred) != 0) {
-        target.gbufferUnsupported =
-            !GBufferPassFitsFormat(found.traits, project_->Library().Facts());
+        target.gbufferUnsupported = !GBufferPassFitsFormat(traits, project_->Library().Facts());
         if (!target.gbufferUnsupported) {
             return openBasePass(GBufferVertexType, GBufferPixelType, target.gbuffer,
                                 target.gbufferBaked);

@@ -439,8 +439,8 @@ TEST(MaterialAttributes_CustomAttributes) {
 }
 
 // 리뷰 반영 규칙: BlendAttributes 같은 값은 Alpha 없이도 남고, useMaterialAttributes의
-// CustomizedUv· Displacement 개별 핀은 V5, Displacement 칸은 늦은 진단, Aggregate 모르는 이름
-// 문구다.
+// CustomizedUv· Displacement 개별 핀은 V5, Displacement 칸은 tessellation이 켜졌을 때만 진입점,
+// Aggregate 모르는 이름 문구다.
 TEST(MaterialAttributes_ReviewRules) {
     TranslatorEnv env;
     REQUIRE(env.ready);
@@ -475,16 +475,24 @@ TEST(MaterialAttributes_ReviewRules) {
                                nodegraph::GraphDiagnosticSeverity::Warning) == 2);
     }
 
-    {
+    for (uint32 variant = 0; variant < 4; ++variant) {
+        const bool tessellates = (variant & 1u) != 0;
+        const bool stored = (variant & 2u) != 0;
         GraphFixture fixture(env);
         const Guid make = fixture.Add("Material.MakeAttributes");
-        fixture.Connect(AddConstant(fixture, 0.5f), "Result", make, "Displacement");
+        fixture.Connect(AddConstant(fixture, 0.5f), "Result", make,
+                        stored ? "Displacement" : "Metallic");
         fixture.Connect(make, "Result", OutputNodeId, "Attributes");
+        MaterialTraitsDesc traits = AttributesTraits();
+        traits.displacement.enableTessellation = tessellates;
         MaterialTranslation out(env.allocator);
-        REQUIRE(Translate(fixture, AttributesTraits(), out));
-        CHECK(!out.succeeded);
-        CHECK(HasOnlyErrorAt(out, MaterialDiagnosticCode::NotYetLowered, OutputNodeId));
-        CHECK(AttributesMessage(out, "Displacement attribute is not translated in this stage yet"));
+        REQUIRE(Translate(fixture, traits, out));
+        REQUIRE(out.succeeded);
+        CHECK((FindResult(out, "Displacement") != nullptr) == (tessellates && stored));
+        if (tessellates && stored) {
+            CHECK(AttributesNear(AttributesConstant(out, IrEntry::Displacement, "Displacement"),
+                                 0.5f));
+        }
     }
 
     {

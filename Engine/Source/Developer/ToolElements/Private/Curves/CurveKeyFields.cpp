@@ -16,6 +16,9 @@ namespace {
 
 constexpr LogCategory LogCurveFields{"ToolElements.Curves"};
 
+// 이름을 포함한 칸 하나의 가장 좁은 폭이다.
+constexpr float CurveFieldMinWidth = 100;
+
 constexpr TextLiteral CurveFieldTimeText =
     Loc("ToolElements.CurveKeyFields.Time", "Time", {.note = "Label: time of the selected key."});
 constexpr TextLiteral CurveFieldValueText = Loc("ToolElements.CurveKeyFields.Value", "Value",
@@ -90,6 +93,11 @@ Result<SharedPtr<NumericEntryBox>> CurveKeyFields::MakeBox(const Text& label,
 }
 
 Result<void> CurveKeyFields::Initialize(const SharedPtr<CurveView>& view, float fontSize) noexcept {
+    return Initialize(view, fontSize, {});
+}
+
+Result<void> CurveKeyFields::Initialize(const SharedPtr<CurveView>& view, float fontSize,
+                                        const Labels& labels) noexcept {
     if (view_) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
@@ -98,8 +106,10 @@ Result<void> CurveKeyFields::Initialize(const SharedPtr<CurveView>& view, float 
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto time = MakeBox(CurveFieldTimeText, fontSize);
-    auto value = MakeBox(CurveFieldValueText, fontSize);
+    const Text timeText(CurveFieldTimeText);
+    const Text valueText(CurveFieldValueText);
+    auto time = MakeBox(labels.time ? *labels.time : timeText, fontSize);
+    auto value = MakeBox(labels.value ? *labels.value : valueText, fontSize);
     if (!time || !value) {
         return Result<void>::Failure(time ? value.Error() : time.Error());
     }
@@ -162,6 +172,17 @@ void CurveKeyFields::Commit(bool time, double entered) noexcept {
 
     // 넣지 못했으면 칸을 키의 값으로 되돌린다.
     Refresh();
+}
+
+Vec2 CurveKeyFields::ComputeDesiredSize(float scale) const noexcept {
+    Vec2 size = StackPanel::ComputeDesiredSize(scale);
+    if (time_ && value_) {
+        // 두 칸은 폭을 똑같이 나눈다. 폭의 합만 바라면 긴 쪽이 잘린다.
+        const float wider = math::Max(time_->SlotDesiredSize().x, value_->SlotDesiredSize().x);
+        size.x = math::Max(wider, CurveFieldMinWidth) * 2 + GetSpacing();
+    }
+
+    return size;
 }
 
 void CurveKeyFields::ApplyStyles(const UiHostServices& host) noexcept {

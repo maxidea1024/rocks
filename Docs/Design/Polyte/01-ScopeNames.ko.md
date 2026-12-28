@@ -10,7 +10,10 @@
 | 인스턴스 메시(ISM) | 그린다. 그릴 인스턴스마다 후보 하나다(Renderer 55.5절 RSI3c, PYD42) |
 | Terrain | TN15가 정한다 |
 | 시각화, 통계, 에디터 표시 | PY10 |
-| 스킨 메시, spline, 변위 tessellation, voxel, assembly, 반투명 | PY11 이후(1.4절) |
+| 스킨 메시 | PY11([8장](08-Skinned.ko.md)) |
+| 변위 tessellation | PY12([9장](09-Displacement.ko.md)) |
+| 스플라인 메시 | 그린다(Renderer 56.10절 CM6b5) |
+| voxel, assembly, 반투명 | PY14–PY16(1.4절) |
 
 | 넣지 않는 것 | 이유 |
 |---|---|
@@ -54,12 +57,10 @@
 
 | 항목 | 전제 |
 |---|---|
-| 스킨 메시 | 뼈 bounds 계층 culling, cluster별 뼈 가중치 인코딩. `SkeletalMesh::virtualGeometry`는 이미 있다 |
-| Spline 메시 | spline 컴포넌트가 렌더러에 들어온 뒤 |
-| 변위 tessellation | `MaterialDisplacementTraits`, patch 나누기 래스터. 변위 텍스처를 빌드 때 굽는 `DisplacementMaps`도 이때 |
+| 변위 tessellation | [9장](09-Displacement.ko.md). 변위 텍스처를 빌드 때 굽는 `DisplacementMaps`도 PY12f에서 한다 |
 | Voxel(`Voxelize`) | brick 인코딩과 래스터. 그 전에는 `Voxelize` 설정을 `PreserveArea`로 빌드하고 Info를 한 번 낸다 |
 | Assembly | 인스턴스화된 부품 계층 |
 | 반투명 | UE도 기본 끔 |
 | 가상 그림자 | 별도 스펙. Polyte의 다중 view culling(5.2절)이 그 입력이다 |
 
-이 항목이 켜진 메시·머티리얼은 조용히 틀리게 그리지 않는다. 스킨 메시는 보통 경로로, 변위가 켜진 머티리얼은 변위 없이 그리고 머티리얼마다 Warning을 한 번 낸다.
+이 항목이 켜진 메시·머티리얼은 조용히 틀리게 그리지 않는다. morph나 천이 있는 스킨 메시는 보통 경로로(8.1절), 변위가 켜진 머티리얼은 PY12d가 끝날 때까지 변위 없이 그리고 머티리얼마다 Warning을 한 번 낸다.

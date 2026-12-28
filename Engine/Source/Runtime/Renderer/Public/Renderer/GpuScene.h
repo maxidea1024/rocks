@@ -360,7 +360,7 @@ private:
     bool uploaded_ = true;
 };
 
-// Polyte로 그릴 수 있는 종류인가다: 낱개 정적 메시, 그 묶음, 스플라인 메시다.
+// Polyte로 그릴 수 있는 종류인가다: 입자가 아닌 메시(정적, 묶음, 스킨, 스플라인)다.
 ROCKS_RENDERER_API bool IsPolyteKind(RenderInstanceKind kind) noexcept;
 
 // 행을 Polyte로 그릴 수 있으면 그 메시의 PolytePageStreaming 행이고, 아니면 NoPolyteMesh다. 메시,
@@ -368,7 +368,7 @@ ROCKS_RENDERER_API bool IsPolyteKind(RenderInstanceKind kind) noexcept;
 ROCKS_RENDERER_API uint32 PolyteRowOf(const RenderScene& scene, uint32 sceneRow,
                                       const RenderMeshTable& meshes) noexcept;
 
-// 장면 행 하나의 GPU Scene 항목(float4 12개 — 21.7절)을 채운다(인스턴스 묶음은 빼고). out은
+// 장면 행 하나의 GPU Scene 항목(float4 13개 — 21.7절)을 채운다(인스턴스 묶음은 빼고). out은
 // GpuSceneInstanceFloat4Count개다. splineElement는 스플라인 메시의 곡선이 놓인 자리다
 // (GpuInstanceGroups::SplineElementOf — 56.3절).
 ROCKS_RENDERER_API void PackGpuSceneEntry(const RenderScene& scene, uint32 sceneRow,

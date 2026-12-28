@@ -1583,8 +1583,9 @@ ShadowDepthMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noe
 
 // 이 정점 입력으로 그릴 때 pass를 고르는 traits다(53.13절 FU13). 입자 입력은 정점이 view마다
 // 달라 usesWpo가 켜진 머티리얼처럼 depth·velocity·그림자·hit proxy·Wireframe을 모두 머티리얼 pass로
-// 그린다(UE RendersPrimitivesAsCameraFacing). 다른 입력은 traits 그대로다. 셰이더 거르기, 묶음
-// 판정, 렌더러가 여는 pass가 이 함수를 같이 쓴다.
+// 그린다(UE RendersPrimitivesAsCameraFacing). 변위는 Polyte만 한다: 그 입력에서는 정점을 움직이는
+// 머티리얼처럼 그리고 pixel depth offset은 쓰지 않으며(Docs/Design/Polyte 9.4절), 다른 입력에서는
+// usesDisplacement가 꺼진다. 셰이더 거르기, 묶음 판정, 렌더러가 여는 pass가 이 함수를 같이 쓴다.
 ROCKS_RENDERERSHADERS_API material::MaterialShaderTraitsFixed
 MaterialTraitsForVertexInput(const material::MaterialShaderTraitsFixed& traits,
                              shader::VertexInputTypeId vertexInputType) noexcept;

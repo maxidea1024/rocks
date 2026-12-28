@@ -13,11 +13,16 @@ namespace {
 static_assert(MeshSimplifyVertexLocked == meshopt_SimplifyVertex_Lock);
 static_assert(MeshSimplifyVertexKeepSeam == meshopt_SimplifyVertex_Protect);
 
+usize AttributeStride(const MeshSimplifyInput& input) noexcept {
+    return input.attributeStride != 0 ? input.attributeStride : input.attributeWeights.Size();
+}
+
 bool ValidSimplifyInput(const MeshSimplifyInput& input) noexcept {
     const usize vertexCount = input.positions.Size();
     const usize attributeCount = input.attributeWeights.Size();
-    if (attributeCount > MeshSimplifyMaxAttributes ||
-        input.attributes.Size() != vertexCount * attributeCount ||
+    const usize stride = AttributeStride(input);
+    if (attributeCount > MeshSimplifyMaxAttributes || stride < attributeCount ||
+        input.attributes.Size() != vertexCount * stride ||
         (!input.vertexFlags.IsEmpty() && input.vertexFlags.Size() != vertexCount) ||
         !(input.maxError >= 0.0f)) {
         return false;
@@ -113,8 +118,8 @@ void RunSimplify(void* context) noexcept {
         count = meshopt_simplifyWithUpdate(
             input.indices.Data(), input.indices.Size(), positions, input.positions.Size(),
             sizeof(Vec3), attributeCount != 0 ? input.attributes.Data() : nullptr,
-            attributeCount * sizeof(float), input.attributeWeights.Data(), attributeCount, flags,
-            targetIndices, input.maxError, options, &error);
+            AttributeStride(input) * sizeof(float), input.attributeWeights.Data(), attributeCount,
+            flags, targetIndices, input.maxError, options, &error);
     }
 
     job.result.triangleCount = static_cast<uint32>(count / 3);

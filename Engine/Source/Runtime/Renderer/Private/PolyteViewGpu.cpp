@@ -50,8 +50,8 @@ Result<GraphBufferView> UploadPolyteSections(const SceneGpuFrame& frame, Allocat
 }
 
 PolyteViewGpu::PolyteViewGpu(Allocator& allocator) noexcept
-    : culling_(allocator), raster_(allocator), materialClusters_(allocator), exporter_(allocator),
-      shading_(allocator), visualizer_(allocator) {
+    : culling_(allocator), raster_(allocator), materialClusters_(allocator),
+      tessellation_(allocator), exporter_(allocator), shading_(allocator), visualizer_(allocator) {
 }
 
 Result<void> PolyteViewGpu::Open(ShaderSet& shaders) noexcept {
@@ -65,6 +65,10 @@ Result<void> PolyteViewGpu::Open(ShaderSet& shaders) noexcept {
     }
 
     if (auto opened = materialClusters_.Open(shaders); !opened) {
+        return opened;
+    }
+
+    if (auto opened = tessellation_.Open(shaders); !opened) {
         return opened;
     }
 
@@ -109,6 +113,7 @@ Result<PolyteViewOutput> PolyteViewGpu::AddMain(const SceneGpuFrame& frame,
     const PolyteCullView view = polyte_view::CullViewOf(inputs);
     PolyteCullInputs cull;
     cull.scene = inputs.scene;
+    cull.skin = inputs.skin;
     cull.instanceGroups = inputs.instanceGroups;
     cull.instanceCustomData = inputs.instanceCustomData;
     cull.meshes = inputs.meshes;
@@ -126,7 +131,7 @@ Result<PolyteViewOutput> PolyteViewGpu::AddMain(const SceneGpuFrame& frame,
     }
 
     const PolyteViewOutput drawn{culled.Value(), target.Value()};
-    if (auto added = AddRaster(frame, inputs, drawn, true); !added) {
+    if (auto added = AddRaster(frame, settings, inputs, drawn, true); !added) {
         return Out::Failure(added.Error());
     }
 
@@ -139,8 +144,8 @@ Result<PolyteViewOutput> PolyteViewGpu::AddMain(const SceneGpuFrame& frame,
     return Out::Success(drawn);
 }
 
-Result<void> PolyteViewGpu::AddPost(const SceneGpuFrame& frame, const PolyteViewInputs& inputs,
-                                    const PolyteViewOutput& drawn,
+Result<void> PolyteViewGpu::AddPost(const SceneGpuFrame& frame, const PolyteSettings& settings,
+                                    const PolyteViewInputs& inputs, const PolyteViewOutput& drawn,
                                     GraphTextureView currentHzb) noexcept {
     if (!drawn.culled.needsPost) {
         return Result<void>::Success();
@@ -150,7 +155,7 @@ Result<void> PolyteViewGpu::AddPost(const SceneGpuFrame& frame, const PolyteView
         return added;
     }
 
-    if (auto added = AddRaster(frame, inputs, drawn, false); !added) {
+    if (auto added = AddRaster(frame, settings, inputs, drawn, false); !added) {
         return added;
     }
 
@@ -193,8 +198,9 @@ void PolyteViewGpu::Release(graphics::Device& device, Array<RenderHandle>& retir
     open_ = false;
 }
 
-Result<void> PolyteViewGpu::AddRaster(const SceneGpuFrame& frame, const PolyteViewInputs& inputs,
-                                      const PolyteViewOutput& drawn, bool clearDepth) noexcept {
+Result<void> PolyteViewGpu::AddRaster(const SceneGpuFrame& frame, const PolyteSettings& settings,
+                                      const PolyteViewInputs& inputs, const PolyteViewOutput& drawn,
+                                      bool clearDepth) noexcept {
     PolyteRasterInputs raster;
     raster.culled = &drawn.culled;
     raster.meshes = inputs.meshes;
@@ -220,9 +226,22 @@ Result<void> PolyteViewGpu::AddRaster(const SceneGpuFrame& frame, const PolyteVi
             return Result<void>::Failure(clusters.Error());
         }
 
-        if (!clusters.Value().IsEmpty()) {
-            if (auto added =
-                    inputs.materialRaster.add(inputs.materialRaster.user, drawn, clusters.Value());
+        PolyteMaterialClusterOutput lists = clusters.Value();
+        if (!lists.IsEmpty() && !inputs.displaced.IsEmpty()) {
+            const PolyteCullView view = polyte_view::CullViewOf(inputs);
+            const auto displaced = tessellation_.AddTessellation(
+                frame, settings,
+                PolyteTessellateInputs{material, Span<const PolyteCullView>(&view, 1),
+                                       inputs.displaced, false});
+            if (!displaced) {
+                return Result<void>::Failure(displaced.Error());
+            }
+
+            lists.displaced = displaced.Value();
+        }
+
+        if (!lists.IsEmpty()) {
+            if (auto added = inputs.materialRaster.add(inputs.materialRaster.user, drawn, lists);
                 !added) {
                 return added;
             }

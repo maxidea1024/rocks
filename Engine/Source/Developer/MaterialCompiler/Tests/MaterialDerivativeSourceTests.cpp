@@ -42,8 +42,8 @@ MaterialTextureFacts Facts(Guid asset, IrTextureKind kind = IrTextureKind::Textu
 const MaterialTextureFacts TestTextures[] = {Facts(BrickId), Facts(NoiseId),
                                              Facts(SkyId, IrTextureKind::TextureCube)};
 
-bool Generate(GraphFixture& fixture, MaterialGeneratedSource& source) noexcept {
-    const MaterialTraitsDesc traits = Traits();
+bool Generate(GraphFixture& fixture, MaterialGeneratedSource& source,
+              const MaterialTraitsDesc& traits = Traits()) noexcept {
     MaterialTranslation translation(fixture.env.allocator);
     MaterialTranslationInput input{fixture.document, fixture.env.catalog, fixture.env.names,
                                    traits,           TestAssetId,         {}};
@@ -268,6 +268,31 @@ TEST(MaterialDerivativeSource_CustomCallsRepeatWithTheirOutputs) {
     CHECK(Contains(blocks.analytic, "x_0 = 0;\n"));
     CHECK(Contains(blocks.analytic, "y_0 = 0;\n"));
     CHECK(!Contains(blocks.implicit, "x_0"));
+}
+
+// 변위의 텍스처는 VS가 읽는다. 기울기를 직접 계산하는 판이 변위만 켠 pass에서도 열리고, 다른 함수의
+// 조건은 그대로다.
+TEST(MaterialDerivativeSource_DisplacementOpensForItsOwnPass) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    GraphFixture fixture(env);
+    const Guid sample =
+        fixture.Add("Material.TextureSample", env.Save(SampleOf(env, BrickId, false)));
+    fixture.Connect(sample, "R", OutputNodeId, "Displacement");
+    fixture.Connect(sample, "RGB", OutputNodeId, "BaseColor");
+    MaterialTraitsDesc traits = Traits();
+    traits.displacement.enableTessellation = true;
+    MaterialGeneratedSource source(env.allocator);
+    REQUIRE(Generate(fixture, source, traits));
+    const StringView text = source.text.View();
+    const usize function = Find(text, "float EvaluateMaterialDisplacement(in MaterialInputs c)");
+    REQUIRE(function != text.ByteCount());
+    const usize body = Find(text, "{\n", function) + 2;
+    constexpr StringView Open =
+        "#if MATERIAL_ANALYTIC_DERIVATIVES || MATERIAL_DISPLACEMENT_DERIVATIVES\n";
+    CHECK(Find(text, Open, body) == body);
+    CHECK(Find(text, Open, body + 1) == text.ByteCount() && Find(text, Open) == body);
+    CHECK(Contains(text, AnalyticOpen));
 }
 
 } // namespace material_derivative_source_tests_file

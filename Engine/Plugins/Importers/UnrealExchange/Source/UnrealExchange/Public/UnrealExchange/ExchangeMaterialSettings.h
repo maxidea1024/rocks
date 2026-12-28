@@ -14,8 +14,8 @@
 // 플래그(bUsedWith*)는 Material.usage, 미리보기 카메라(EditorPitch·EditorYaw)는 Material.preview에
 // 옮긴다. 표는 MaterialSystem 19.9–19.11절 대응을 따른다: "필드"는 옮기고, "필드 + TODO"는
 // Unsupported(값이 UE 기본값과 다르면 경고 뒤 버림), "다른 곳"·"에디터 데이터"·"제외"는 Ignore다.
-// traits의 하위 struct 칸(translucency·forward·postProcess)은 행 묶음으로 쓴다. 경고 detail은 이
-// 표의 행 번호다(모르는 키는 ExchangeUnknownSettingDetail).
+// traits의 하위 struct 칸(translucency·forward·postProcess·displacement)은 행 묶음으로 쓴다. 경고
+// detail은 이 표의 행 번호다(모르는 키는 ExchangeUnknownSettingDetail).
 //
 // 사용 예(UX4b1b 머티리얼 임포터 안):
 //   ExchangeMaterialSettingsInput input;
@@ -32,7 +32,7 @@
 //   }
 namespace rocks {
 
-// 표의 행 수다(옮김 78, 버림 29, Rocks 필드 없음 42 — UE 5.8 UMaterial 덤프 키 전부, PreviewMesh는
+// 표의 행 수다(옮김 82, 버림 29, Rocks 필드 없음 38 — UE 5.8 UMaterial 덤프 키 전부, PreviewMesh는
 // 임포터가 옮긴다).
 inline constexpr usize ExchangeMaterialSettingRowCount = 149;
 
@@ -50,7 +50,8 @@ enum class ExchangeMaterialSettingGroup : uint8 {
     Traits = 0,
     Translucency = 1,
     Forward = 2,
-    PostProcess = 3
+    PostProcess = 3,
+    Displacement = 4
 };
 
 // 머티리얼 표다(정적 수명).
@@ -68,7 +69,8 @@ DropExchangeShadingModelSetting(material::MaterialTraitsDesc& traits,
                                 Array<ExchangeSettingWarning>& warnings,
                                 usize settingWarnings) noexcept;
 
-// 행 묶음의 출력 키다(translucency·forward·postProcess — 묶음 n의 키는 n - 1 번째, 정적 수명).
+// 행 묶음의 출력 키다(translucency·forward·postProcess·displacement — 묶음 n의 키는 n - 1 번째,
+// 정적 수명).
 ROCKS_UNREALEXCHANGE_API Span<const StringView> ExchangeMaterialSettingGroups() noexcept;
 
 struct ExchangeMaterialSettingsInput {

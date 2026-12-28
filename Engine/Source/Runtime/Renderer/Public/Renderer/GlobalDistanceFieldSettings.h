@@ -36,6 +36,10 @@ struct GlobalDistanceFieldSettings {
     uint32 mipFactor = 4;
     // 메시 거리장의 고운 mip이 올라오면 가까운 clipmap 둘을 다시 합친다.
     bool recompositeStreamed = true;
+    // 지형을 넣는다(37.5s절). 지형은 껍질이라 표면 아래로 terrainThickness voxel보다 깊은 곳은 다시
+    // 바깥으로 본다.
+    bool terrain = true;
+    float terrainThickness = 4.0f;
     // 빠르게 움직이는 카메라에 맞춘다: 더 적게 갱신하고, 더 넓게 덮고, 움직이는 쪽으로 민다.
     bool fastCamera = false;
     // 빠른 카메라에서 민 거리가 1초에 남는 비율이다.

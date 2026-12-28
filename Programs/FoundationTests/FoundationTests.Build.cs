@@ -448,8 +448,8 @@ public abstract class TestsModule : ModuleRules
         // The world replication tests (Docs/Design/GameNetworking section 6.23) spawn the replicated fixture actors and place actors in a level
         // through the graph codec. A type registered after the world opened comes from the reflection fixture. The transform tests (section 6.36)
         // put the PhysicsWorldSubsystem in both worlds. The prefab tests (section 6.59) expand nested prefabs with the Prefab test scene, which
-        // holds AssetTestFixtures packages.
-        ["NetGame"] = ["AssetTestFixtures", "Config", "ConfigTestFixtures", "Engine", "Gameplay", "Input", "NetReplication", "ObjectSerialization", "Physics", "ReflectionTestFixtures", "World", "WorldTestFixtures"],
+        // holds AssetTestFixtures packages. The content hash tests (section 6.70) start the engine on the cooked disk scene of the EngineAssets tests.
+        ["NetGame"] = ["AssetTestFixtures", "Config", "ConfigTestFixtures", "ContentHashing", "Engine", "EngineAssets", "Gameplay", "Input", "NetReplication", "ObjectSerialization", "Physics", "ReflectionTestFixtures", "World", "WorldTestFixtures"],
         // The component request tests (Docs/Design/ModularGameplay section 3.8, MG2) run a game with the engine and the dump command in a
         // settings context. The init state tests (section 4.8, MG3) use the participants of the fixture module and
         // the script tests (MG4) compile Sparks sources against a session subsystem shared with the GameplayInteractions tests.
@@ -650,7 +650,7 @@ public abstract class TestsModule : ModuleRules
         // The EnginePlume runtime data and World subsystem tests convert and run the hand assembled system (PlumeTestFixtures — section 8.22.11);
         // the PU7a renderer tests make mesh renderers and static meshes with the asset test rig (AssetTestFixtures, ContentHashing —
         // Docs/Design/Plume/10-Renderers/10.14-Pu7RibbonMeshLight.ko.md section 10.14.9).
-        ["EnginePlume"] = ["PlumeTestFixtures", "AssetTestFixtures", "ContentHashing"],
+        ["EnginePlume"] = ["PlumeTestFixtures", "AssetTestFixtures", "ConfigTestFixtures", "ContentHashing"],
         // The Plume schema tests write node property records (Docs/Design/Plume/06-ScriptGraphAndCompile.ko.md section 6.11.6); the PU8a
         // port tests use the shared fixture ports and save graph owners with the asset test rig (Docs/Design/Plume/09-DataPorts/
         // 09.7-Pu8aPortFoundation.ko.md section 9.7.7).
@@ -783,7 +783,7 @@ public abstract class TestsModule : ModuleRules
         ["Inspector"] = ["EditorFramework"],
         // LevelStripAccess.h: the placed reference tests edit the saved entity links of a level (Docs/Design/GameNetworking section 6.51).
         // PackageInternal.h: the Prefab test scene of the prefab tests.
-        ["NetGame"] = ["AssetRuntime", "World"],
+        ["NetGame"] = ["AssetRuntime", "Gameplay", "World"],
         // LevelGraphTestAccess.h: the level body tests build level graphs the World edit path rejects (Docs/Design/LevelScript section 11.8).
         ["LevelAssets"] = ["World"],
         // VirtualMemoryTestAccess.h: the access overlap checker tests drive the virtual memory backend.

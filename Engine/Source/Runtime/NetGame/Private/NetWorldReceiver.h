@@ -55,8 +55,29 @@ public:
     void Settle(NetStatBlock* stats, uint64 nowNs) noexcept;
 
     // 올리고 내린 레벨을 서버에 알리고, 서버가 다시 올리라고 한 레벨을 올린 곳에 부탁한다. 서버가
-    // 이 World의 메시지를 받을 때부터, 수신 단계마다 Settle 뒤에 부른다.
-    void SendLevelReports(NetMessageSender& sender) noexcept;
+    // 이 World의 메시지를 받을 때부터, 수신 단계마다 Settle 뒤에 부른다. ready는 시작하는 데 필요한
+    // 레벨을 다 올렸는지다(IsReadyToStart). 처음 참일 때 한 번만 서버에 알린다.
+    void SendLevelReports(NetMessageSender& sender, bool ready) noexcept;
+
+    // World가 시작했고, 이 연결의 PlayerController가 왔고, 그 둘레의 레벨을 다 읽었는지다(6.67절).
+    // 앞의 것이 참이라고 알린 뒤로는 묻지 않고 참이다.
+    bool IsReadyToStart() const noexcept;
+
+    // 이것 없이는 접속을 이어 갈 수 없는 객체다(6.66절).
+    enum class Essential : uint8 {
+        None,
+        GameState,
+        PlayerController,
+        PlayerState, // 이 연결의 것이다
+    };
+
+    // 그 가운데 만들지 못하고 포기한 첫 번째다. 까닭은 이미 Error로 남았다.
+    Essential FailedEssential() const noexcept {
+        return failedEssential_;
+    }
+
+    // controller의 PlayerState를 서버가 알렸지만 그 객체가 아직 이쪽에 없는지다.
+    bool IsPlayerStateMissing(ObjectHandle controller) const noexcept;
 
     // NetClientReplication의 같은 이름 함수다.
     void SetApplyLog(bool on) noexcept {
@@ -251,6 +272,7 @@ private:
     NetPlacementAnswer PartPlacementOf(NetObjectId id, ObjectHandle root,
                                        ObjectHandle object) const noexcept override;
     bool HoldParts(NetObjectId id, ObjectHandle root, const NetFieldMask& parts) noexcept override;
+    void OnGivenUp(NetObjectId id, TypeId type, bool owned, ErrorCode error) noexcept override;
 
     static void OnActor(void* context, World& world, const ActorNotice& notice) noexcept;
     // 연결이 이 자리를 채워도 되는지다(World::SetEntityLinkFilter). 서버에서 받은 자리는 서버의
@@ -431,6 +453,9 @@ private:
     HashSet<ObjectHandle> releasedCompanions_;
     // NetComponentState::placement다.
     Guid partPlacementField_{};
+    // Controller::playerState_다.
+    Guid playerStateField_{};
+    Essential failedEssential_ = Essential::None;
     Array<ReceivedLevel> levels_;
     // TryAddLevel이 쓰는 자리다.
     Array<TypeId> memberTypes_;

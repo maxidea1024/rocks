@@ -22,7 +22,8 @@ enum class PolyteFallbackReason : uint8 {
     None,
     // 이 화면이나 장면이 Polyte를 쓰지 않는다: 꺼짐, Forward+, Wireframe.
     Off,
-    NotStaticMesh,
+    // 스킨 메시이고 render.polyte.skinned가 꺼졌다.
+    Skinned,
     // 메시에 Polyte 데이터가 없다.
     NoData,
     // 루트 page가 아직 올라오지 않았다.

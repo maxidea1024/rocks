@@ -215,9 +215,9 @@ TEST(DrawBufferSlots_AddSlotAndStructureStride) {
     CHECK(!AddDrawBufferSlot(slots, 0, BufferViewKind::Raw, PixelShaderType::None));
     CHECK(
         !AddDrawBufferSlot(slots, MaxDrawBufferViews, BufferViewKind::Raw, PixelShaderType::None));
-    // 마지막 slot(15 — Renderer 45.2.10절 TNR1b3b0)까지 받는다.
+    // 마지막 slot(23)까지 받는다.
     DrawBufferSlots high;
-    CHECK(MaxDrawBufferViews == 16u);
+    CHECK(MaxDrawBufferViews == 24u);
     CHECK(AddDrawBufferSlot(high, MaxDrawBufferViews - 1, BufferViewKind::Typed,
                             PixelShaderType::Float));
     CHECK(high.usedMask == (1u << (MaxDrawBufferViews - 1)));

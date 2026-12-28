@@ -103,12 +103,13 @@ RenderSceneSubsystem::RenderSceneSubsystem(Allocator& allocator) noexcept
       instancePrimitives_(allocator), freeInstances_(allocator), removes_(allocator),
       sparseVolumeTextureRequests_(allocator), streamingViews_(allocator), lodViews_(allocator),
       lodViewIds_(allocator), lodViewsKept_(allocator), meshLods_(allocator),
-      lodPreloads_(allocator), lights_(allocator), freeLights_(allocator),
-      lightIdGenerations_(allocator), freeLightIds_(allocator), lightRemoves_(allocator),
-      captureRemoves_(allocator), localFogVolumeRemoves_(allocator),
-      heterogeneousVolumeRemoves_(allocator), visualizers_(allocator), freeVisualizers_(allocator),
-      visualizerLines_(allocator), visualizerForegroundLines_(allocator),
-      visualizerPoints_(allocator), visualizerTriangles_(allocator), visualizerSprites_(allocator),
+      lodPreloads_(allocator), polyteBlockers_(allocator), lodMembers_(allocator),
+      lights_(allocator), freeLights_(allocator), lightIdGenerations_(allocator),
+      freeLightIds_(allocator), lightRemoves_(allocator), captureRemoves_(allocator),
+      localFogVolumeRemoves_(allocator), heterogeneousVolumeRemoves_(allocator),
+      visualizers_(allocator), freeVisualizers_(allocator), visualizerLines_(allocator),
+      visualizerForegroundLines_(allocator), visualizerPoints_(allocator),
+      visualizerTriangles_(allocator), visualizerSprites_(allocator),
       visualizerShapeLines_(allocator), visualizerPickFrames_(allocator),
       visualizerBuiltComponents_(allocator), editorSelections_(allocator),
       editorOutlines_(allocator), editorSections_(allocator), stationaryLightOverlap_(allocator),
@@ -1902,7 +1903,14 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                     flags |= render::RenderInstanceEmissiveLightSource;
                 }
             });
-        // Polyte를 쓰지 않거나 Masked 머티리얼에도 쓴다(Docs/Design/Polyte 1.3절 — 정적 메시만).
+        // Polyte를 쓰지 않거나 Masked 머티리얼에도 쓴다(Docs/Design/Polyte 1.3절). Masked를
+        // 강제하는 설정은 정적 메시에만 있다(UE와 같다).
+        (void)world_->With<SkinnedMeshComponent>(
+            primitive.component, [&](SkinnedMeshComponent& component) noexcept {
+                if (component.DisallowsNanite() || component.ForcesDisableNanite()) {
+                    flags |= render::RenderInstanceNoPolyte;
+                }
+            });
         (void)world_->With<StaticMeshComponent>(
             primitive.component, [&](StaticMeshComponent& component) noexcept {
                 if (component.DisallowsNanite() || component.ForcesDisableNanite()) {

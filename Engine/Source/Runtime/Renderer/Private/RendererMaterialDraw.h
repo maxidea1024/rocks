@@ -54,13 +54,16 @@ inline constexpr uint32 InstanceCustomDataSlot = 14;
 // Docs/Design/Ignis 14.19.6절)다.
 inline constexpr uint32 LightmapTexelMarksSlot = 15;
 // Polyte 정점 입력의 버퍼(PolyteSurfaceParameters와 PolyteMaterialRasterParameters —
-// Docs/Design/Polyte 6.2.3절과 5.7절)다. 그 정점 입력이 쓰지 않는 메시 자료의 slot을 다시
-// 쓴다(PolyteMeshPassBindingNames의 표에서만).
-inline constexpr uint32 PolytePagesSlot = SkinDataSlot;
+// Docs/Design/Polyte 6.2.3절과 5.7절)다. 그 정점 입력이 쓰지 않는 메시 자료의 slot을 다시 쓰고,
+// 모자란 것은 뒤에 잇는다(PolyteMeshPassBindingNames의 표에서만). 13–15는 보통 메시 자료의 몫으로
+// 비워 둔다. skin 자료는 Polyte도 읽는다.
+inline constexpr uint32 PolytePagesSlot = 16;
 inline constexpr uint32 PolyteVisibleSlot = MorphDeltasSlot;
 inline constexpr uint32 PolyteBinStateSlot = ClothVerticesSlot;
 inline constexpr uint32 PolyteTileListSlot = TerrainDataSlot;
 inline constexpr uint32 PolyteSectionsSlot = ParticleDataSlot;
+inline constexpr uint32 PolyteTessellationReadSlot = 17;
+inline constexpr uint32 PolyteDisplacementSlot = 18;
 // 지형 정점 입력의 heightmap 텍스처·샘플러 이름이다(TerrainVertexFetch.rsh — 그리기마다 묶는다).
 inline constexpr StringView TerrainHeightmapName("TerrainHeightmap");
 inline constexpr StringView TerrainHeightmapSamplerName("TerrainHeightmapSampler");

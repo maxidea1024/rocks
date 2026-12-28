@@ -45,6 +45,7 @@
 #include <Renderer/RectLightAtlas.h>
 #include <Renderer/RendererDistanceFields.h>
 #include <Renderer/RendererPolyte.h>
+#include <Renderer/RadiaCaptureDraws.h>
 #include <Renderer/RadiaLightingUpdate.h>
 #include <Renderer/RendererRadia.h>
 #include <Renderer/RayShadowLights.h>
@@ -405,7 +406,7 @@ struct TranslucentShadowFrame {
 // view 하나의 프레임 결과다(packet view 순서).
 struct RenderViewResult {
     explicit RenderViewResult(Allocator& allocator) noexcept
-        : localFogVolumes(allocator), heterogeneousVolumes(allocator),
+        : pathTracingGrid(allocator), localFogVolumes(allocator), heterogeneousVolumes(allocator),
           heterogeneousVolumeShadows(allocator), lightShaftBlooms(allocator),
           visibleRows(allocator), visibleInstances(allocator), polyte(allocator),
           polyteLists(allocator), batches(allocator), velocityBatches(allocator),
@@ -442,9 +443,10 @@ struct RenderViewResult {
     // 같음)이다. GPU 쪽이 depth prepass·직전 HZB 있음을 더 본다.
     bool occlusionFromHistory = false;
     ViewConstants constants;
-    // 경로 추적이 경로 안에서 적분하는 안개와 대기다(Docs/Design/RayScene 13장). 든 것은 아래의
-    // 안개와 하늘 값에서 빠진다. 경로 추적하지 않는 view면 비었다.
+    // 경로 추적이 경로 안에서 적분하는 안개, 대기, 이질 볼륨이다(Docs/Design/RayScene 13장). 든
+    // 것은 아래의 안개와 하늘, 이질 볼륨 값에서 빠진다. 경로 추적하지 않는 view면 비었다.
     PathTracingVolumes pathTracingVolumes;
+    HeterogeneousVolumeVoxelGrid pathTracingGrid;
     // 장면에 height fog가 있는가와 그 view 상수(28.2절 RS5a — 없으면 NoHeightFogConstants)다.
     bool fog = false;
     // 장면 height fog를 그리는가다(fog는 지역 안개 볼륨만 있어도 참 — 44.5f절 VC6b 구름 추적 안
@@ -1107,6 +1109,12 @@ public:
         return static_cast<uint32>(viewCount_) + level;
     }
 
+    // Radia의 지형 카드를 찍는 LOD 블록 번호다(37.5s절 RDD163 — 모든 칸이 0이라 가장 고운 LOD다).
+    // 찍을 지형 카드가 없거나, 블록까지 넣으면 자료 상한을 넘으면 NoRadiaTerrainLodBlock이다.
+    uint32 TerrainCardLodBlock() const noexcept {
+        return terrainCardLodBlock_;
+    }
+
     // 마지막 ApplyFrame의 입자 그리기와 올릴 자료다(53.13절 — 다음 ApplyFrame 전까지 유효).
     const ParticleDrawTable& Particles() const noexcept {
         return particles_;
@@ -1365,6 +1373,9 @@ private:
     // usesPolyte면 메시가 대신 드리우는 행을 뺀다(지형 16.6절).
     Result<void> AddShadowTerrain(const RenderScene& scene, const ShadowViewSetup& setup,
                                   bool split, bool usesPolyte, ShadowViewBatches& range) noexcept;
+    // 이번 프레임에 찍을 지형 카드가 있으면 그 LOD 블록을 blocks 끝에 붙인다(37.5s절 4).
+    Result<void> AddTerrainCardLods(const RenderScene& scene,
+                                    Array<Span<const float>>& blocks) noexcept;
     // 지형 프레임 자료를 만든다(45.2.9절 — 모든 view·그림자 목록 뒤).
     Result<void> BuildTerrain(const RenderScene& scene) noexcept;
     Result<void> SelectViewRayShadows(const RenderScene& scene, bool capture,
@@ -1586,6 +1597,10 @@ private:
     Array<float> terrainVoxelLods_;
     // voxel 블록만 상한에 걸린 Error를 냈다(걸리는 동안 한 번).
     bool terrainVoxelOverLimitLogged_ = false;
+    // 지형 카드의 LOD 블록(모두 0)과 그 번호, 그 블록만 상한에 걸린 Error를 냈는가다.
+    Array<float> terrainCardLods_;
+    uint32 terrainCardLodBlock_ = NoRadiaTerrainLodBlock;
+    bool terrainCardOverLimitLogged_ = false;
     ParticleDrawTable particles_;
     SkyLightFrame skyLight_;
     ReflectionCapturePlan capturePlan_;

@@ -177,10 +177,15 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // RT6b), 마스크의 불투명도 CS(8.2절 RT7a), 히트를 모으고 표면을 구하고 그리는 CS 여섯(8.3절
     // RT7b), 히트를 비추는 CS(8.4절 RT7c), 튕긴 광선을 쏘는 CS(8.4.7절 RT7e), 선형
     // 깊이를 적는 CS(9.2.4절 RT9a), 광선 추적 GI의 CS 다섯(9.3절 RT9b), 경로 추적의 CS 넷과 PS
-    // 하나(10장 PT1), 히트에 데칼을 쌓는 CS 둘(10.15절 PT2c)이 더해졌다.
+    // 하나(10장 PT1), 히트에 데칼을 쌓는 CS 둘(10.15절 PT2c), 경로가 지나는 구름의 CS 셋(머티리얼
+    // — 13.9절 PT5c), 광선 위의 광원을 고르는 CS(13.10절 PT5d), 지형을 전역
+    // 거리장에 합치는 CS 셋(37.5s절 RD2d1), 미는 표면을 나누는 CS 여섯(Polyte 9.4절)이 더해졌다.
     // 지형 grass map VS·PS(Renderer 55.7절)와 볼륨 라이트맵·보기 모드의 타입 열셋(30.6.10절 RS7e4,
     // Ignis 14.19절)이 더해졌다.
-    REQUIRE(types.Size() == 515);
+    REQUIRE(types.Size() == 528);
+    CHECK(FindType("GlobalDistanceFieldTerrainPagesCompute") != nullptr);
+    CHECK(FindType("GlobalDistanceFieldTerrainCompositeCompute") != nullptr);
+    CHECK(FindType("GlobalDistanceFieldTerrainObjectsCompute") != nullptr);
     CHECK(FindType("RadiaSceneDepthCompute") != nullptr);
     // 광선을 추적하지 못하는 형식은 광선 추적 GI와 경로 추적의 셰이더를 굽지 않는다.
     const StringView rayTraced[] = {"RayTracedGiRaysCompute",
@@ -190,13 +195,17 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
                                     "RayTracedGiFilterCompute",
                                     "PathTracingCameraRaysCompute",
                                     "PathTracingTraceCompute",
+                                    "PathTracingSegmentLightsCompute",
                                     "PathTracingShadeCompute",
                                     "PathTracingAccumulateCompute",
                                     "PathTracingCompositePixel",
                                     "PathTracingStartMediumTraceCompute",
                                     "PathTracingStartMediumGatherCompute",
                                     "PathTracingSkyTableCompute",
-                                    "PathTracingStatsReduceCompute"};
+                                    "PathTracingStatsReduceCompute",
+                                    "PathTracingCloudMapCompute",
+                                    "PathTracingCloudWalkCompute",
+                                    "PathTracingCloudShadowCompute"};
     for (const StringView name : rayTraced) {
         const shader::ShaderTypeDesc* type = FindType(name);
         REQUIRE(type != nullptr);
@@ -734,10 +743,10 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // reflection capture 밝기 CS(30.6.8절 RS7e3)와 볼륨 라이트맵 올리기·옮기기·색인
         // CS(30.6.10절 RS7e4)다. GLES는 올리기와 옮기기가 퍼뮤테이션 하나씩이다.
         usize bakedLightingCombinations;
-        // 광선 장면·그림자·간접광 CS 스물하나(RayScene)와 path tracing 열(RayScene 10장)이다. ray
-        // query가 있는 형식에만 있다.
+        // 광선 장면·그림자·간접광 CS 스물하나(RayScene)와 path tracing 열하나(RayScene 10장)이다.
+        // ray query가 있는 형식에만 있다.
         usize rayTracingCombinations;
-    } enumerations[] = {{"D3D12_SM6", 2, 11, 37, 80, 20, 31, 18, 13, 2, 23, 6, 31},
+    } enumerations[] = {{"D3D12_SM6", 2, 11, 37, 80, 23, 37, 18, 13, 2, 23, 6, 32},
                         {"GLES31_PC", 1, 0, 0, 0, 0, 0, 8, 6, 1, 0, 4, 0}};
     for (const auto& expected : enumerations) {
         const shader::ShaderFormatFacts facts = FormatFacts(expected.format);
@@ -2031,6 +2040,23 @@ TEST(RendererShaders_MaterialFilterTable) {
                                     bytes.View(), render::TerrainVertexInputName.hash, 0, facts));
                             }
 
+                            // 변위 머티리얼은 Polyte에서만 정점을 움직인다.
+                            material::MaterialShaderTraitsFixed displacing = fixed;
+                            displacing.usesDisplacement = true;
+                            const material::MaterialShaderTraitsFixed plain =
+                                render::MaterialTraitsForVertexInput(displacing, staticMesh);
+                            CHECK(!plain.usesDisplacement && plain.usesWpo == fixed.usesWpo &&
+                                  plain.usesPdo == fixed.usesPdo);
+                            const material::MaterialShaderTraitsFixed diced =
+                                render::MaterialTraitsForVertexInput(
+                                    displacing, render::PolyteVertexInputName.hash);
+                            CHECK(diced.usesDisplacement && diced.usesWpo && !diced.usesPdo);
+                            const material::MaterialShaderTraitsFixed undiced =
+                                render::MaterialTraitsForVertexInput(
+                                    fixed, render::PolyteVertexInputName.hash);
+                            CHECK(undiced.usesWpo == fixed.usesWpo &&
+                                  undiced.usesPdo == fixed.usesPdo);
+
                             // 입자는 WPO 머티리얼처럼 고른다(53.13절 FU13).
                             CHECK(render::MaterialTraitsForVertexInput(fixed, staticMesh).usesWpo ==
                                   fixed.usesWpo);
@@ -2206,7 +2232,8 @@ TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
          8,
          29,
          6}};
-    // 메시 정점 입력마다 같은 조합이고, 카드 캡처 VS·PS(37.5g절)는 StaticMesh에만 있다.
+    // 메시 정점 입력마다 같은 조합이고, 카드 캡처 VS·PS(37.5g절)는 StaticMesh와
+    // 지형에만 있다.
     const auto countOf = [](Span<const shader::ShaderLibraryCombination> plans,
                             shader::VertexInputTypeId input) noexcept {
         usize count = 0;
@@ -2256,7 +2283,9 @@ TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
         for (const shader::ShaderLibraryCombination& plan : plans) {
             const bool cardCapture = plan.type->name == StringView("RadiaCardCaptureVertex") ||
                                      plan.type->name == StringView("RadiaCardCapturePixel");
-            CHECK(!cardCapture || plan.vertexInputType == render::StaticMeshVertexInputName.hash);
+            const bool cardInput = plan.vertexInputType == render::StaticMeshVertexInputName.hash ||
+                                   plan.vertexInputType == render::TerrainVertexInputName.hash;
+            CHECK(!cardCapture || cardInput);
             const bool voxelized = plan.type->name == StringView("VoxelMaterialVertex") ||
                                    plan.type->name == StringView("VoxelMaterialPixel");
             CHECK(!voxelized || plan.vertexInputType != render::SplineMeshVertexInputName.hash);
@@ -2273,7 +2302,7 @@ TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
               expected.defaultCount + DefaultVelocityTypes + DefaultRayDeformTypes);
         CHECK(countOf(defaults.View(), render::TerrainVertexInputName.hash) ==
               expected.defaultCount + DefaultRayDeformTypes + DefaultRayOpacityTypes +
-                  DefaultTerrainGrassTypes);
+                  CardCaptureTypes + DefaultTerrainGrassTypes);
         CHECK(countOf(defaults.View(), render::SplineMeshVertexInputName.hash) ==
               expected.defaultCount + DefaultVelocityTypes + DefaultRayDeformTypes -
                   VoxelMaterialTypes);
@@ -2319,6 +2348,8 @@ struct MaterialVariant {
     // Forward+ screen-space 반사 설정(FORWARD_SCREEN_SPACE_REFLECTIONS 1 — Renderer 34.2절
     // RS10d)이다.
     bool forwardScreenSpaceReflections = false;
+    // Polyte가 표면을 밀어낸다(Docs/Design/Polyte 9장). 이 변형은 정점 입력 Polyte로만 컴파일한다.
+    bool displacement = false;
 };
 
 constexpr MaterialVariant Variants[] = {
@@ -2328,7 +2359,8 @@ constexpr MaterialVariant Variants[] = {
     {"MaskedWpoPdo", true, true, true, true, 1, 0},
     // coverage와 PDO SV_Depth를 함께 낸다.
     {"MaskedCoveragePdo", true, false, false, true, 1, 0, true},
-    {"OpaqueForwardSsr", false, false, false, false, 1, 0, false, true}};
+    {"OpaqueForwardSsr", false, false, false, false, 1, 0, false, true},
+    {"DisplacedMaskedUv", true, true, false, true, 3, 1, false, false, true}};
 
 // 함수형 값의 시험 인자다(테이블의 모든 인자 있는 함수 — 없으면 시험 실패).
 struct ArgumentRule {
@@ -2433,6 +2465,11 @@ bool BuildMaterialSource(const MaterialVariant& variant, String& out) noexcept {
         }
     }
 
+    // 생성기처럼 변위를 쓰는 머티리얼에만 정의한다.
+    if (variant.displacement) {
+        text << "#define MATERIAL_USES_DISPLACEMENT 1\n";
+    }
+
     text << "#define MATERIAL_NUM_CONSTANT_VECTORS 0\n#define MATERIAL_NUM_COLLECTIONS 0\n"
          << "#define MATERIAL_NUM_TEXTURES 0\n\n";
     // 값 타입마다 float4로 줄이는 시험 보조다.
@@ -2510,6 +2547,17 @@ bool BuildMaterialSource(const MaterialVariant& variant, String& out) noexcept {
          << "    return " << (variant.pdo ? "MaterialTestPixelTotal(c).y" : "0.0") << ";\n}\n\n"
          << "float4 EvaluateMaterialPreview(in MaterialInputs c) {\n"
          << "    return float4(0.0, 0.0, 0.0, 0.0);\n}\n";
+    if (variant.displacement) {
+        // 텍스처의 기울기를 구하는 생성 소스처럼 이웃 두 자리의 UV도 읽는다. 변위를 평가하지 않는
+        // pass에는 이웃이 없다.
+        text << "\nfloat EvaluateMaterialDisplacement(in MaterialInputs c) {\n"
+             << "    float2 uv = MaterialContextTexCoord(c, 0u);\n"
+             << "#if MATERIAL_ANALYTIC_DERIVATIVES || MATERIAL_DISPLACEMENT_DERIVATIVES\n"
+             << "    uv += MaterialContextTexCoord(MaterialNeighborX, 1u) - "
+                "MaterialContextTexCoord(MaterialNeighborY, 1u);\n"
+             << "#endif\n    return frac(uv.x + uv.y);\n}\n";
+    }
+
     if (!text.Status()) {
         return false;
     }
@@ -2603,7 +2651,7 @@ struct JobInfo {
     const shader::ShaderTypeDesc* type;
 };
 
-// 네 머티리얼 pass 타입(시험 머티리얼 변형과 생성기 골든 원문마다)과 세 엔진 타입을 형식 하나로
+// 머티리얼 pass 타입(시험 머티리얼 변형과 생성기 골든 원문마다)과 세 엔진 타입을 형식 하나로
 // 컴파일한다. 형식마다 시험이 따로라 나란히 돌릴 수 있다. 머티리얼 job은 쿠킹과 같은
 // 옵션이다(경고는 오류가 아니라 진단 — 셰이더 시스템 SSD79). 대신 생성 머티리얼 원문 밖의 경고가
 // 없어야 한다(렌더러 pass·공급·정점 입력 원문의 경고를 잡는다). 이 호스트가 만들지 못하는
@@ -2612,12 +2660,15 @@ void CompileMeshPassTypes(StringView formatId) noexcept {
     Allocator& allocator = manager_test::TestAllocator();
     Array<UniquePtr<String>> sources(allocator);
     Array<const char*> sourceNames(allocator);
+    // 소스마다 변위 머티리얼인가다.
+    Array<bool> displaced(allocator);
     for (const MaterialVariant& variant : Variants) {
         auto source = UniquePtr<String>::TryMake(allocator, allocator);
         REQUIRE(source);
         REQUIRE(BuildMaterialSource(variant, *source.Value()));
         REQUIRE(sources.TryPushBack(Move(source.Value())));
         REQUIRE(sourceNames.TryPushBack(variant.name));
+        REQUIRE(displaced.TryPushBack(variant.displacement));
     }
 
     for (const char* golden : GoldenMaterials) {
@@ -2626,6 +2677,7 @@ void CompileMeshPassTypes(StringView formatId) noexcept {
         REQUIRE(ReadGolden(golden, *source.Value()));
         REQUIRE(sources.TryPushBack(Move(source.Value())));
         REQUIRE(sourceNames.TryPushBack(golden));
+        REQUIRE(displaced.TryPushBack(false));
     }
 
     char worker[manager_test::ManagerPathBytes];
@@ -2660,6 +2712,9 @@ void CompileMeshPassTypes(StringView formatId) noexcept {
     // 타입)으로 컴파일한다.
     const shader::ShaderVertexInputType& terrainInput = render::RendererVertexInputTypes()[4];
     REQUIRE(terrainInput.id == render::TerrainVertexInputName.hash);
+    // 변위 머티리얼은 Polyte로만 컴파일한다. 다른 정점 입력은 변위를 평가하지 않는다.
+    const shader::ShaderVertexInputType& polyteInput = render::RendererVertexInputTypes()[8];
+    REQUIRE(polyteInput.id == render::PolyteVertexInputName.hash);
     // 정점 입력 축과 퍼뮤테이션을 함께 가진 머티리얼 타입(정적 조명 정책)은 pass마다 받는
     // 머티리얼이 쓰는 조합만 쿠킹된다. 조명을 받는 불투명·투명(표면 조명·볼륨 조명)·물이 그 pass를
     // 모두 덮는다.
@@ -2704,6 +2759,8 @@ void CompileMeshPassTypes(StringView formatId) noexcept {
     Array<shader::ShaderCompileJob> jobs(allocator);
     Array<JobInfo> infos(allocator);
     Array<usize> formatBegins(allocator);
+    // 변위 머티리얼로 만든 job의 수다.
+    usize displacedJobs = 0;
     // 퍼뮤테이션 정의다(job이 끝날 때까지 산다 — 차원 하나·정수 값, 엔진 compute 타입 HZB_FORMAT).
     struct PermutationDefine {
         char value[16] = {};
@@ -2785,6 +2842,18 @@ void CompileMeshPassTypes(StringView formatId) noexcept {
                         }
 
                         const JobInfo info{materialType ? sourceNames[index] : "", type};
+                        if (materialType && displaced[index]) {
+                            if (vertexInputAxis &&
+                                fitsVertexInput(*type, polyteInput, permutation, facts)) {
+                                job.vertexInputSource = polyteInput.sourcePath;
+                                REQUIRE(jobs.TryPushBack(job));
+                                REQUIRE(infos.TryPushBack(info));
+                                ++displacedJobs;
+                            }
+
+                            continue;
+                        }
+
                         if (!vertexInputAxis) {
                             REQUIRE(jobs.TryPushBack(job));
                             REQUIRE(infos.TryPushBack(info));
@@ -2866,6 +2935,18 @@ void CompileMeshPassTypes(StringView formatId) noexcept {
                     job.options.warningsAsErrors = false;
                 }
 
+                if (materialType && displaced[index]) {
+                    if (vertexInputAxis &&
+                        fitsVertexInput(*type, polyteInput, permutation, facts)) {
+                        job.vertexInputSource = polyteInput.sourcePath;
+                        REQUIRE(jobs.TryPushBack(job));
+                        REQUIRE(infos.TryPushBack(JobInfo{sourceNames[index], type}));
+                        ++displacedJobs;
+                    }
+
+                    continue;
+                }
+
                 REQUIRE(jobs.TryPushBack(job));
                 REQUIRE(infos.TryPushBack(JobInfo{materialType ? sourceNames[index] : "", type}));
                 const bool terrainEngineType =
@@ -2889,6 +2970,12 @@ void CompileMeshPassTypes(StringView formatId) noexcept {
 
             REQUIRE(defineLists.TryPushBack(Move(permutationDefines.Value())));
         }
+
+        // Polyte를 그리는 형식이면 변위의 정점 단계 셋(래스터, 그림자, 깊이 목록)이 빠지지 않아야
+        // 한다.
+        const shader::ShaderTypeDesc* raster = FindType("PolyteMaterialRasterVertex");
+        REQUIRE(raster != nullptr);
+        CHECK((displacedJobs >= 3) == polyteInput.shouldCompile(*raster, 0, facts));
     }
 
     REQUIRE(formatBegins.TryPushBack(jobs.Size()));

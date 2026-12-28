@@ -53,6 +53,12 @@
 #define VERTEX_INPUT_MATERIAL_PASS 1
 #include "/Engine/Generated/VertexInput.rsh"
 
+// Polyte가 미는 표면에는 pixel depth offset을 쓰지 않는다(Docs/Design/Polyte 9.1절).
+#if MATERIAL_USES_DISPLACEMENT && (defined(MESH_PASS_POLYTE) || defined(MESH_PASS_POLYTE_RASTER))
+#undef MATERIAL_USES_PIXEL_DEPTH_OFFSET
+#define MATERIAL_USES_PIXEL_DEPTH_OFFSET 0
+#endif
+
 // PS가 깊이를 내는가다. Polyte는 래스터가 이미 옮긴 깊이를 남겼고 이 pass의 깊이 대상은 머티리얼 깊이라 내지 않는다.
 #if MATERIAL_USES_PIXEL_DEPTH_OFFSET && !defined(MESH_PASS_POLYTE)
 #define MESH_PASS_WRITES_DEPTH 1

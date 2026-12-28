@@ -11,6 +11,8 @@ PolyteTableCounts PolyteTableCountsOf(const PolyteEncodedMesh& mesh) noexcept {
     counts.dependencies = static_cast<uint32>(mesh.pageDependencies.Size());
     counts.parents = static_cast<uint32>(mesh.groupParents.Size());
     counts.nodes = static_cast<uint32>(mesh.hierarchyWords.Size() / PolyteHierarchyNodeWords);
+    counts.bones = mesh.boneCount;
+    counts.nodeBoneWords = static_cast<uint32>(mesh.nodeBones.Size());
     return counts;
 }
 
@@ -47,6 +49,7 @@ Result<void> AppendPolyteTables(const PolyteEncodedMesh& mesh, Array<uint32>& ou
     (void)out.TryAppend(mesh.pageDependencies.View());
     (void)out.TryAppend(mesh.groupParents.View());
     (void)out.TryAppend(mesh.hierarchyWords.View());
+    (void)out.TryAppend(mesh.nodeBones.View());
     return Result<void>::Success();
 }
 

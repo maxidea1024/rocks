@@ -1,5 +1,6 @@
 #include <Core/Diagnostics/Log.h>
 #include <Renderer/IndirectLighting.h>
+#include <Renderer/RadiaScene.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/SceneVisibility.h>
@@ -185,7 +186,44 @@ Result<void> Renderer::AddShadowTerrain(const RenderScene& scene, const ShadowVi
     return Result<void>::Success();
 }
 
+Result<void> Renderer::AddTerrainCardLods(const RenderScene& scene,
+                                          Array<Span<const float>>& blocks) noexcept {
+    const RenderTerrainTable& table = scene.Terrains();
+    const RadiaScene* radia = radia_.FindScene(scene.Id());
+    if (radia == nullptr || !radia->CapturesTerrain() || table.LodCellCount() == 0) {
+        return Result<void>::Success();
+    }
+
+    // 이 블록 때문에만 상한을 넘으면 카드만 뒤로 미룬다. 앞 블록만으로도 넘으면 BuildTerrain이
+    // 알린다.
+    if (TerrainFrameElementCount(table, blocks.Size() + 1) > maxTerrainDataElements_) {
+        if (!terrainCardOverLimitLogged_ &&
+            TerrainFrameElementCount(table, blocks.Size()) <= maxTerrainDataElements_) {
+            terrainCardOverLimitLogged_ = true;
+            Log::Error(LogRenderer,
+                       "Terrain data with the Radia card LOD block exceeds the device typed buffer "
+                       "limit of {Limit} elements; the surface cache has no terrain",
+                       maxTerrainDataElements_);
+        }
+
+        return Result<void>::Success();
+    }
+
+    terrainCardOverLimitLogged_ = false;
+    if (auto sized = terrainCardLods_.TryResize(table.LodCellCount()); !sized) {
+        return sized;
+    }
+
+    for (float& lod : terrainCardLods_) {
+        lod = 0.0f;
+    }
+
+    terrainCardLodBlock_ = static_cast<uint32>(blocks.Size());
+    return blocks.TryPushBack(terrainCardLods_.View());
+}
+
 Result<void> Renderer::BuildTerrain(const RenderScene& scene) noexcept {
+    terrainCardLodBlock_ = NoRadiaTerrainLodBlock;
     const RenderTerrainTable& table = scene.Terrains();
     if (table.LiveCount() == 0) {
         terrain_.Clear();
@@ -207,6 +245,11 @@ Result<void> Renderer::BuildTerrain(const RenderScene& scene) noexcept {
 
     for (usize level = 0; level < voxelBlocks; ++level) {
         (void)blocks.TryPushBack(terrainVoxelLods_.View().Slice(level * cells, cells));
+    }
+
+    if (auto added = AddTerrainCardLods(scene, blocks); !added) {
+        terrain_.Clear();
+        return added;
     }
 
     if (auto built = BuildTerrainFrame(table, blocks.View(), maxTerrainDataElements_, terrain_);

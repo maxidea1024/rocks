@@ -80,14 +80,14 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
       shadowAtlasMaxSize_(desc.shadows.atlasMaxSize), lightAtlases_(desc.lightAtlases),
       shadows_(allocator), translucentShadows_(allocator), terrain_(allocator),
       terrainPolyte_(allocator), rayTerrainLods_(allocator), rayShadowViews_(allocator),
-      terrainVoxelLods_(allocator), particles_(allocator), capturePlan_(allocator),
-      reflectionCaptures_(allocator), rectLightAtlasSources_(allocator), rectLightAtlas_(allocator),
-      rectLightAtlasSlotOfRow_(allocator), lightProfileAtlas_(allocator),
-      lightProfileSliceOfRow_(allocator), lightFunctionSlots_(allocator),
-      lightFunctionSlotOfRow_(allocator), lightFunctionCandidates_(allocator),
-      lightFunctionReported_(allocator), postMaterialReported_(allocator),
-      maxReflectionCaptures_(desc.maxReflectionCaptures), reflectionCaptureResolution_(0),
-      reflectionCapturesPerFrame_(desc.reflectionCapturesPerFrame),
+      terrainVoxelLods_(allocator), terrainCardLods_(allocator), particles_(allocator),
+      capturePlan_(allocator), reflectionCaptures_(allocator), rectLightAtlasSources_(allocator),
+      rectLightAtlas_(allocator), rectLightAtlasSlotOfRow_(allocator),
+      lightProfileAtlas_(allocator), lightProfileSliceOfRow_(allocator),
+      lightFunctionSlots_(allocator), lightFunctionSlotOfRow_(allocator),
+      lightFunctionCandidates_(allocator), lightFunctionReported_(allocator),
+      postMaterialReported_(allocator), maxReflectionCaptures_(desc.maxReflectionCaptures),
+      reflectionCaptureResolution_(0), reflectionCapturesPerFrame_(desc.reflectionCapturesPerFrame),
       reflectionCaptureUpdate_(desc.reflectionCaptureUpdate) {
     materials_.SetSubsurfaceProfiles(&subsurfaceProfiles_);
     materials_.SetToonProfiles(&toonProfiles_);
@@ -465,7 +465,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     }
 
     // Radia 장면(37.5f절 3.5)이다. 전역 거리장의 범위를 쓰므로 그 갱신 뒤다.
-    if (auto updated = radia_.Update(scene, distanceFields_, views, frame); !updated) {
+    if (auto updated = radia_.Update(scene, materials_, distanceFields_, views, frame); !updated) {
         return updated;
     }
 
@@ -516,6 +516,10 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         shadows_.terrainDraws.Clear();
         terrain_.Clear();
         return built;
+    }
+
+    if (packet.polyteReport != nullptr) {
+        packet.polyteReport->Write(packet.scene.index, polyte_.Use());
     }
 
     if (auto lit = BuildRadiaLighting(scene); !lit) {
@@ -2013,6 +2017,22 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
             ? MakePathTracingVolumes(scene.Lights(), result.view.cameraLocation,
                                      PathTracingSettingsOf(result.view.post, pathTracing_))
             : PathTracingVolumes{};
+    if (result.view.pathTraced && heterogeneousVolume_.enabled &&
+        result.view.heterogeneousVolumes) {
+        if (auto built = SetupHeterogeneousVolumePathTracingGrid(
+                heterogeneousVolume_, scene.HeterogeneousVolumes(), result.view,
+                pathTracing_.heterogeneousVoxelSize, result.pathTracingGrid);
+            !built) {
+            return built;
+        }
+
+        SetPathTracingVoxelGrid(result.pathTracingGrid, result.view.cameraLocation,
+                                result.pathTracingVolumes);
+    } else {
+        // 앞 프레임의 격자가 남으면 끈 볼륨이 경로 추적에 계속 보인다.
+        result.pathTracingGrid.Clear();
+    }
+
     const bool fogDrawn = fog.present && result.view.lighting && !result.pathTracingVolumes.fog &&
                           (!skyMeshes || fog.visibleInRealTimeSkyCaptures);
     result.fog = fogDrawn;
@@ -2088,8 +2108,9 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     }
 
     // Forward+ view는 그리지 않는다(UE는 Deferred만 — 47.5b절, 조용히 빠지지 않게 한 번 알린다).
+    // 경로 추적 view는 렌더 경로와 상관없이 그린다(RayScene 13.8절).
     if (result.view.renderPath == RenderPath::ForwardPlus && heterogeneousVolume_.enabled &&
-        result.view.heterogeneousVolumes && !reflectionCapture &&
+        result.view.heterogeneousVolumes && !reflectionCapture && !result.view.pathTraced &&
         scene.HeterogeneousVolumes().LiveCount() > 0 && !heterogeneousVolumeForwardReported_) {
         heterogeneousVolumeForwardReported_ = true;
         Log::Warning(LogRenderer, "Renderer heterogeneous volumes are drawn only in Deferred "
@@ -2149,8 +2170,13 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         // 하늘 메시 capture는 실시간 capture 표시를 본다(53.2절).
         const bool cloudShown = skyMeshes ? cloud.visibleInRealTimeSkyCaptures
                                           : cloud.renderInMainPass || reflectionCapture;
-        result.volumetricCloud = cloud.present && cloudShown && volumetricCloud_.enabled &&
-                                 result.view.lighting && !cloud.material.IsNull();
+        const bool cloudDrawn = cloud.present && cloudShown && volumetricCloud_.enabled &&
+                                result.view.lighting && !cloud.material.IsNull();
+        // 경로가 구름을 지나는 view는 구름도 그 그림자 맵도 그리지 않는다(Docs/Design/RayScene
+        // 13.9절).
+        const bool cloudWalked =
+            cloudDrawn && result.pathTracingVolumes.atmosphere && pathTracing_.referenceClouds;
+        result.volumetricCloud = cloudDrawn && !cloudWalked;
         result.volumetricCloudMaterial = cloud.material;
         // 볼륨 렌더 타깃 방식과 추적 크기다(44.5c절 VC3 — 오프셋·history는 GPU가 정한다).
         result.volumetricCloudMode =
@@ -2177,7 +2203,8 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
             const RenderLightDesc* light = cloudLights.AtmosphereLight(index);
             result.volumetricCloudShadowWanted[index] =
                 cloud.present && volumetricCloud_.enabled && result.view.lighting &&
-                !cloud.material.IsNull() && VolumetricCloudShadowMapWanted(light, volumetricCloud_);
+                !cloud.material.IsNull() && !cloudWalked &&
+                VolumetricCloudShadowMapWanted(light, volumetricCloud_);
             result.volumetricCloudShadowLights[index] =
                 light != nullptr ? *light : RenderLightDesc{};
             result.volumetricCloudShadowDirectional[index] = -1;
@@ -2195,6 +2222,13 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
                 result.volumetricCloudShadow || result.volumetricCloudShadowWanted[index];
         }
 
+        if (cloudWalked) {
+            SetPathTracingClouds(
+                cloudLights, result.volumetricCloudLayer, result.view.cameraLocation,
+                result.volumetricCloudShadowDirectional,
+                PathTracingSettingsOf(result.view.post, pathTracing_), result.pathTracingVolumes);
+        }
+
         // 구름 sky AO 맵(44.5e절 VC5 — 대기 광원 조건 없음, 세기 0도 만든다).
         result.volumetricCloudSkyAoLight = cloudLights.SkyLight();
         result.volumetricCloudSkyAo =
@@ -2202,7 +2236,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
             !cloud.material.IsNull() &&
             VolumetricCloudSkyAoWanted(result.volumetricCloudSkyAoLight, volumetricCloud_);
 
-        if (result.volumetricCloud) {
+        if (result.volumetricCloud || cloudWalked) {
             VolumetricCloudViewInputs cloudView;
             cloudView.cameraLocationCm = result.view.cameraLocation;
             cloudView.traceSize = result.volumetricCloudTraceSize;
@@ -2604,6 +2638,13 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         }
 
         undrawn += customDepth.Value();
+        if (auto terrain = AppendTerrainCustomDepthBatches(
+                scene.Terrains(), materials_, result.visibleTerrain.View(),
+                result.terrainLods.View(), static_cast<uint32>(&result - views_.Data()),
+                result.customDepthBatches);
+            !terrain) {
+            return terrain;
+        }
     }
 
     return AppendFogVoxelizeBatches(scene, gpuScene, terrainBatches, result, undrawn);

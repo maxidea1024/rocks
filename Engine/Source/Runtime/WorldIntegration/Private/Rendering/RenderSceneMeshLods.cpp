@@ -21,18 +21,21 @@ namespace {
 
 constexpr LogCategory LogMeshLod{"WorldIntegration.MeshLod"};
 
-// leader가 leaderLod를 쓸 때 follower가 바꿀 LOD다. 바꾸지 않거나 leader를 따르지 않거나 그리지
-// 않는 메시면 NoMeshLod다.
-int32 NextFollowerLod(World& world, ObjectHandle follower, int32 leaderLod) noexcept {
-    int32 next = NoMeshLod;
-    (void)world.With<SkinnedMeshComponent>(
-        follower, [leaderLod, &next](SkinnedMeshComponent& component) noexcept {
-            if (component.FollowsLeaderLod() && component.HasRenderPrimitive()) {
-                const int32 followed = component.LodForLeader(leaderLod);
-                next = followed == component.RenderLod() ? NoMeshLod : followed;
-            }
-        });
-    return next;
+// Polyte가 머티리얼을 그리지 못하는가다.
+bool BlocksPolyte(const MaterialRenderInfo& info, bool allowsMasked) noexcept {
+    // 쓸 수 없는 머티리얼은 엔진 기본 머티리얼(불투명)로 바뀐다.
+    if (info.state != MaterialRenderState::Ready) {
+        return false;
+    }
+
+    return info.polyte == material::PolyteMaterialSupport::Unsupported ||
+           (info.polyte == material::PolyteMaterialSupport::Masked && !allowsMasked);
+}
+
+// view가 스킨 메시를 Polyte로 그리는 경로인가다. 렌더러는 경로 추적 view를 Forward+로 다룬다.
+bool DrawsPolyteViews(const render::ViewDesc& view) noexcept {
+    return view.renderPath == render::RenderPath::Deferred &&
+           view.renderMode != render::RenderMode::PathTracing;
 }
 
 } // namespace
@@ -84,9 +87,19 @@ Result<void> RenderSceneSubsystem::SetLodViews(Span<const render::ViewDesc> view
     (void)lodViewIds_.TryResize(kept);
     (void)lodViewsKept_.TryResize(kept);
     for (const render::ViewDesc& view : views) {
-        (void)lodViews_.TryPushBack(MeshLodViewOf(view));
+        MeshLodView made = MeshLodViewOf(view);
+        made.drawsPolyte = DrawsPolyteViews(view);
+        (void)lodViews_.TryPushBack(made);
         (void)lodViewIds_.TryPushBack(view.id);
         (void)lodViewsKept_.TryPushBack(false);
+    }
+
+    // view가 없으면 LOD를 고르지 않으므로 앞 값을 둔다.
+    if (!lodViews_.IsEmpty()) {
+        lodViewsDrawPolyte_ = false;
+        for (const MeshLodView& view : lodViews_) {
+            lodViewsDrawPolyte_ = lodViewsDrawPolyte_ || view.drawsPolyte;
+        }
     }
 
     return Result<void>::Success();
@@ -96,6 +109,7 @@ void RenderSceneSubsystem::ClearLodViews() noexcept {
     lodViews_.Clear();
     lodViewIds_.Clear();
     lodViewsKept_.Clear();
+    lodViewsDrawPolyte_ = true;
 }
 
 void RenderSceneSubsystem::PrepareMeshLods() noexcept {
@@ -158,6 +172,19 @@ void RenderSceneSubsystem::PrepareMeshLods() noexcept {
             });
     }
 
+    if (!polyteBlockers_.IsEmpty()) {
+        polyteBlockers_.ForEach(
+            [this](const ObjectHandle&, SkinnedPolyteBlocker& blocker) noexcept {
+                if (blocker.serial != lodSerial_) {
+                    ReleasePreloadMaterial(blocker.material);
+                }
+            });
+        (void)polyteBlockers_.EraseIf(
+            [this](const ObjectHandle&, const SkinnedPolyteBlocker& blocker) noexcept {
+                return blocker.serial != lodSerial_;
+            });
+    }
+
     lodFailureReported_ = lodFailureReported_ && lodFailed_;
 }
 
@@ -195,19 +222,16 @@ void RenderSceneSubsystem::RefreshStaticLod(uint32 index) noexcept {
 }
 
 void RenderSceneSubsystem::PrepareSkinnedLod(const Primitive& primitive) noexcept {
-    // 아직 그린 것이 없으면 멈출 자세도 없으므로 바로 정한다.
-    const bool drawn = primitive.IsDrawn() || primitive.predecessor != NoPrimitive;
-    int32 current = 0;
-    // 화면 크기로 고른 값과, 컴포넌트가 그 값으로 고를 LOD다.
+    // 화면 크기로 고른 값과, leader가 앞서 알린 값과 이번 값으로 고를 평가 LOD다.
     int32 desired = NoMeshLod;
-    int32 wanted = 0;
-    // 앞서 알린 값으로 컴포넌트가 고를 LOD다. 아직 Tick하지 않았으면 지금 LOD와 다르다.
+    int32 current = 0;
     int32 told = 0;
+    int32 wanted = 0;
+    bool follows = false;
     bool posed = false;
-    // 알린 LOD를 계속 쥔다 / wanted를 올린다. 둘 다 거짓이면 올릴 것이 없다.
-    bool holds = false;
-    bool loads = false;
-    bool ready = true;
+    lodMembers_.Clear();
+    SkinnedLodMember self;
+    self.component = primitive.component;
     const Result<bool> read = world_->With<SkinnedMeshComponent>(
         primitive.component, [&](SkinnedMeshComponent& component) noexcept {
             const SkinnedMeshShared* mesh = component.LoadedSkinnedMesh();
@@ -215,16 +239,16 @@ void RenderSceneSubsystem::PrepareSkinnedLod(const Primitive& primitive) noexcep
                 return false;
             }
 
-            current = component.RenderLod();
-            wanted = current;
-            told = current;
-            posed = component.HasSkinningFrame();
-            // leader의 LOD를 따르는 메시는 leader가 바꾼다.
-            if (component.FollowsLeaderLod()) {
+            self.current = component.RenderLod();
+            follows = component.FollowsLeaderLod();
+            if (follows) {
                 return true;
             }
 
+            posed = component.HasSkinningFrame();
+            current = component.PredictedLod();
             told = component.LodForDesired(component.DesiredLodFromRender());
+            wanted = told;
             const ComponentBounds& bounds = component.Bounds();
             desired = SelectSkinnedMeshLod(lodViews_.View(), bounds.origin, bounds.sphereRadius,
                                            mesh->lodThresholds.View(), current,
@@ -233,28 +257,7 @@ void RenderSceneSubsystem::PrepareSkinnedLod(const Primitive& primitive) noexcep
                 wanted = component.LodForDesired(desired);
             }
 
-            // 알린 LOD를 놓으면 Tick이 올라와 있지 않은 LOD로 바꾼다. 지금 LOD로 돌아왔을 때만
-            // 알린 것을 거둔다.
-            const bool withdraws = desired != NoMeshLod && wanted == current;
-            holds = drawn && told != current && !withdraws;
-            loads = drawn && told == current && wanted != current;
-            if (!holds && !loads) {
-                return true;
-            }
-
-            for (const ObjectHandle follower : component.FollowerPoseComponents()) {
-                const int32 next = NextFollowerLod(*world_, follower, holds ? told : wanted);
-                if (next == NoMeshLod) {
-                    continue;
-                }
-
-                if (holds) {
-                    KeepToldPreload(follower, next);
-                } else {
-                    ready = PreloadSkinnedLod(follower, next) && ready;
-                }
-            }
-
+            self.told = component.RenderLodFor(told, component.DrawsPolyteFromRender());
             return true;
         });
     if (!read || !read.Value()) {
@@ -262,17 +265,86 @@ void RenderSceneSubsystem::PrepareSkinnedLod(const Primitive& primitive) noexcep
     }
 
     // 컴포넌트가 LOD를 바꾼 뒤 그 LOD를 그릴 때까지는 올린 것을 놓지 않는다.
-    KeepPreload(primitive, current);
-    if (holds) {
-        KeepToldPreload(primitive.component, told);
-        // 컴포넌트가 알린 LOD를 쓴 뒤에 다른 LOD를 본다.
-        desired = wanted == told ? desired : NoMeshLod;
-    } else if (loads && !(PreloadSkinnedLod(primitive.component, wanted) && ready)) {
+    KeepPreload(primitive, self.current);
+    // leader의 LOD를 따르는 메시는 leader가 바꾼다.
+    if (follows) {
         return;
     }
 
+    self.polyte = DecideSkinnedPolyte(primitive.component);
+    Result<void> collected = Result<void>::Success();
+    (void)world_->With<SkinnedMeshComponent>(
+        primitive.component, [&](SkinnedMeshComponent& component) noexcept {
+            self.wanted = component.RenderLodFor(wanted, self.polyte);
+            collected = lodMembers_.TryPushBack(self);
+            if (collected) {
+                collected = AppendLodFollowers(component.FollowerPoseComponents(), told, wanted);
+            }
+        });
+    if (!collected) {
+        KeepToldPreloads(primitive.component, self.told, told);
+        ReportLodFailure(primitive.component, collected.Error());
+        return;
+    }
+
+    // 알린 LOD를 아직 쓰지 않은 메시, 지금과 다른 LOD를 그릴 메시, 알린 것과 다른 LOD를 그릴
+    // 메시가 있는가다.
+    bool waits = false;
+    bool switches = false;
+    bool differs = false;
+    for (const SkinnedLodMember& member : lodMembers_) {
+        waits = waits || member.told != member.current;
+        switches = switches || member.wanted != member.current;
+        differs = differs || member.wanted != member.told;
+    }
+
+    // 아직 그린 것이 없으면 멈출 자세도 없으므로 바로 정한다.
+    const bool drawn = primitive.IsDrawn() || primitive.predecessor != NoPrimitive;
+    bool tells = true;
+    if (drawn && waits && switches) {
+        // 알린 LOD를 놓으면 Tick이 올라와 있지 않은 LOD로 바꾼다. 그래서 계속 쥐고, 컴포넌트가 그
+        // LOD를 쓴 뒤에 다른 LOD를 본다. 모두 지금 LOD로 돌아왔을 때만 알린 것을 거둔다.
+        for (const SkinnedLodMember& member : lodMembers_) {
+            if (member.told != member.current) {
+                KeepToldPreload(member.component, member.told);
+            }
+        }
+
+        tells = !differs;
+    } else if (drawn && switches) {
+        bool ready = true;
+        for (const SkinnedLodMember& member : lodMembers_) {
+            if (member.wanted != member.current) {
+                ready = PreloadSkinnedLod(member.component, member.wanted) && ready;
+            }
+        }
+
+        // 방금 올린 머티리얼은 고를 때 몰랐다. Polyte를 막으면 다음 프레임에 다시 고른다.
+        for (const SkinnedLodMember& member : lodMembers_) {
+            if (ready && member.polyte && member.wanted != member.current) {
+                ready = DecideSkinnedPolyte(member.component);
+            }
+        }
+
+        if (!ready) {
+            return;
+        }
+    }
+
+    if (tells) {
+        for (const SkinnedLodMember& member : lodMembers_) {
+            const bool polyte = member.polyte;
+            (void)world_->With<SkinnedMeshComponent>(
+                member.component, [polyte](SkinnedMeshComponent& component) noexcept {
+                    component.SetDrawsPolyteFromRender(polyte);
+                });
+        }
+    } else {
+        desired = NoMeshLod;
+    }
+
     // 자세를 구한 적이 없으면 Tick을 기다리지 않는다(Tick하지 않는 편집 World).
-    const bool applies = !posed && (told != current || wanted != current);
+    const bool applies = !posed && (waits || switches || told != current || wanted != current);
     if (desired == NoMeshLod && !applies) {
         return;
     }
@@ -287,6 +359,163 @@ void RenderSceneSubsystem::PrepareSkinnedLod(const Primitive& primitive) noexcep
                 (void)component.UpdateLodStatus();
             }
         });
+}
+
+Result<void> RenderSceneSubsystem::AppendLodFollowers(Span<const ObjectHandle> followers,
+                                                      int32 told, int32 wanted) noexcept {
+    for (const ObjectHandle follower : followers) {
+        SkinnedLodMember member;
+        member.component = follower;
+        const Result<bool> followed = world_->With<SkinnedMeshComponent>(
+            follower, [&member, told](SkinnedMeshComponent& component) noexcept {
+                if (!component.FollowsLeaderLod() || !component.HasRenderPrimitive()) {
+                    return false;
+                }
+
+                member.current = component.RenderLod();
+                member.told = component.RenderLodFor(component.LodForLeader(told),
+                                                     component.DrawsPolyteFromRender());
+                return true;
+            });
+        if (!followed || !followed.Value()) {
+            continue;
+        }
+
+        member.polyte = DecideSkinnedPolyte(follower);
+        (void)world_->With<SkinnedMeshComponent>(
+            follower, [&member, wanted](SkinnedMeshComponent& component) noexcept {
+                member.wanted =
+                    component.RenderLodFor(component.LodForLeader(wanted), member.polyte);
+            });
+        if (auto pushed = lodMembers_.TryPushBack(member); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void RenderSceneSubsystem::KeepToldPreloads(ObjectHandle leader, int32 renderLod,
+                                            int32 told) noexcept {
+    KeepToldPreload(leader, renderLod);
+    (void)world_->With<SkinnedMeshComponent>(leader, [&](SkinnedMeshComponent& component) noexcept {
+        for (const ObjectHandle follower : component.FollowerPoseComponents()) {
+            const Result<int32> lod = world_->With<SkinnedMeshComponent>(
+                follower, [told](SkinnedMeshComponent& mesh) noexcept {
+                    return mesh.FollowsLeaderLod() ? mesh.RenderLodFor(mesh.LodForLeader(told),
+                                                                       mesh.DrawsPolyteFromRender())
+                                                   : NoMeshLod;
+                });
+            if (lod && lod.Value() != NoMeshLod) {
+                KeepToldPreload(follower, lod.Value());
+            }
+        }
+    });
+}
+
+bool RenderSceneSubsystem::DecideSkinnedPolyte(ObjectHandle component) noexcept {
+    const render::RenderPolyteUse use = connection_->PolyteUseOf(*this);
+    const Result<bool> supported =
+        world_->With<SkinnedMeshComponent>(component, [](SkinnedMeshComponent& mesh) noexcept {
+            // 고정 LOD와 최소 LOD는 RenderLodFor가 본다. 여기서 함께 보면 고정을 풀 때 고른 LOD를
+            // 한 번 거쳐 LOD 0으로 돌아온다.
+            return mesh.HasPolyte() && !mesh.DisallowsNanite() && !mesh.ForcesDisableNanite();
+        });
+    if (!use.drawsSkinned || !lodViewsDrawPolyte_ || !supported || !supported.Value()) {
+        return false;
+    }
+
+    const RenderMeshKey mesh = SkinnedMeshKeyOf(component, 0);
+    if (IsPolyteStillBlocked(component, mesh, use.allowsMasked)) {
+        return false;
+    }
+
+    MeshRenderInfo info;
+    if (!connection_->FindMesh(mesh, info)) {
+        return true;
+    }
+
+    const bool failed =
+        info.state == MeshRenderState::Failed || info.state == MeshRenderState::Empty;
+    if (failed || (info.desc != nullptr && info.desc->polyte == nullptr)) {
+        BlockSkinnedPolyte(component, mesh, SceneMaterialRef{}, 0);
+        return false;
+    }
+
+    if (info.desc == nullptr) {
+        return true;
+    }
+
+    SceneMaterialRef blocking;
+    uint32 blockingSlot = 0;
+    (void)world_->With<SkinnedMeshComponent>(component, [&](SkinnedMeshComponent& value) noexcept {
+        for (const uint32 slot : info.sectionMaterialIndices) {
+            const SceneMaterialRef material = value.RenderMaterial(slot);
+            MaterialRenderInfo materialInfo;
+            if (!material.IsNull() && connection_->FindMaterial(material, materialInfo) &&
+                BlocksPolyte(materialInfo, use.allowsMasked)) {
+                blocking = material;
+                blockingSlot = slot;
+                return;
+            }
+        }
+    });
+    if (blocking.IsNull()) {
+        return true;
+    }
+
+    BlockSkinnedPolyte(component, mesh, blocking, blockingSlot);
+    return false;
+}
+
+bool RenderSceneSubsystem::IsPolyteStillBlocked(ObjectHandle component, const RenderMeshKey& mesh,
+                                                bool allowsMasked) noexcept {
+    SkinnedPolyteBlocker* blocker = polyteBlockers_.Find(component);
+    if (blocker == nullptr) {
+        return false;
+    }
+
+    bool blocks = blocker->mesh == mesh;
+    if (blocks && !blocker->material.IsNull()) {
+        MaterialRenderInfo info;
+        const Result<bool> used = world_->With<SkinnedMeshComponent>(
+            component, [blocker](SkinnedMeshComponent& value) noexcept {
+                return value.RenderMaterial(blocker->slot) == blocker->material;
+            });
+        blocks = used && used.Value() && connection_->FindMaterial(blocker->material, info) &&
+                 BlocksPolyte(info, allowsMasked);
+    }
+
+    if (blocks) {
+        blocker->serial = lodSerial_;
+        return true;
+    }
+
+    ReleasePreloadMaterial(blocker->material);
+    (void)polyteBlockers_.Erase(component);
+    return false;
+}
+
+void RenderSceneSubsystem::BlockSkinnedPolyte(ObjectHandle component, const RenderMeshKey& mesh,
+                                              const SceneMaterialRef& material,
+                                              uint32 slot) noexcept {
+    SkinnedPolyteBlocker blocker;
+    blocker.mesh = mesh;
+    blocker.slot = slot;
+    blocker.serial = lodSerial_;
+    if (!material.IsNull()) {
+        if (auto used = connection_->UseMaterial(material); !used) {
+            ReportLodFailure(component, used.Error());
+            return;
+        }
+
+        blocker.material = material;
+    }
+
+    if (auto added = polyteBlockers_.Insert(component, blocker); !added) {
+        ReleasePreloadMaterial(blocker.material);
+        ReportLodFailure(component, added.Error());
+    }
 }
 
 RenderMeshKey RenderSceneSubsystem::SkinnedMeshKeyOf(ObjectHandle component,
@@ -468,6 +697,10 @@ void RenderSceneSubsystem::ClearMeshLods() noexcept {
         ReleasePreload(preload);
     });
     lodPreloads_.Clear();
+    polyteBlockers_.ForEach([this](const ObjectHandle&, SkinnedPolyteBlocker& blocker) noexcept {
+        ReleasePreloadMaterial(blocker.material);
+    });
+    polyteBlockers_.Clear();
     for (uint32 index = 0; index < static_cast<uint32>(primitives_.Size()); ++index) {
         meshLods_.Remove(index);
     }

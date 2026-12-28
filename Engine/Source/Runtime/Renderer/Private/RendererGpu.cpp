@@ -105,6 +105,7 @@ uint32 HitProxySectionValue(MeshPass pass, uint32 section) noexcept {
     const bool hitProxy = pass == MeshPass::HitProxy || pass == MeshPass::HitProxyTranslucent;
     return hitProxy && section < EditorPickMaxSectionValue ? section + 1u : 0u;
 }
+
 // 위치 전용·편집 pass의 로그 이름이다.
 const char* PositionPassLabel(MeshPass pass) noexcept {
     switch (pass) {
@@ -5368,6 +5369,11 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
             return fail(reason);
         }
 
+        // 경로가 지나는 구름의 CS도 연다(Docs/Design/RayScene 13.9절).
+        if (const char* reason = PreparePathTracingCloudPasses(*found, textureCount, *entry)) {
+            return fail(reason);
+        }
+
         // 이종 볼륨 CS도 연다(47.5b절 HV2).
         if (const char* reason = PrepareHeterogeneousVolumePass(*found, textureCount, *entry)) {
             return fail(reason);
@@ -5723,7 +5729,7 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
                 target->hasVoxel = true;
             }
 
-            // Radia 카드 캡처(37.5g절 3.1)도 같은 머티리얼이다. 정적 메시 입력에만 있다.
+            // Radia 카드 캡처(37.5g절 3.1)도 같은 머티리얼이다. 정적 메시와 지형 입력에만 있다.
             auto cardVertex = project_->FindMaterialEntry(
                 found->bundleId, RadiaCardCaptureVertexType.hash, meshInput);
             auto cardPixel = project_->FindMaterialEntry(found->bundleId,
@@ -7409,8 +7415,6 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     parameters->sceneResources.instanceData.view = instanceDataView.Value();
     parameters->sceneResources.instanceGroups.view = groupViews.groups;
     parameters->sceneResources.instanceCustomData.view = groupViews.custom;
-    const PolyteSceneBuffers polyteScene{instanceDataView.Value(), groupViews.groups,
-                                         groupViews.custom, polyteSections};
     parameters->sceneResources.instanceIndices.view = instanceIndicesView.Value();
     // InstanceIndices와 나란한 후보 목록(27.4절 — 간추리기 입력)이다.
     auto entryCandidates =
@@ -7425,9 +7429,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    // skin 레코드(38.5a절 RS12a — skinned 행마다 헤더 + 현재·이전 본, RGBA32Float typed)다. 원소가
-    // 장치 typed buffer 상한을 넘으면 skinned를 그리지 않는다(Error 한 번 — 조용히 빼지 않는다,
-    // RenderBase 결정 R18). 비면 0 하나를 올린다(view는 0원소일 수 없다).
+    // skin 레코드(38.5a절 RS12a — 헤더들 + skinned 행마다 현재·이전 본, RGBA32Float typed)다.
+    // 원소가 장치 typed buffer 상한을 넘으면 skinned를 그리지 않는다(Error 한 번 — 조용히 빼지
+    // 않는다, RenderBase 결정 R18). 비면 0 하나를 올린다(view는 0원소일 수 없다).
     Array<float> skinValues(*allocator_);
     Array<uint32> skinRows(*allocator_);
     MorphFrameData morphFrame(*allocator_);
@@ -7445,8 +7449,16 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             skinCapacityReported_ = true;
             Log::Error(LogRenderer,
                        "Skinned mesh bone matrices or morph deltas exceed the device typed buffer "
-                       "limit ({Limit} elements); skinned meshes are not drawn (reported once)",
+                       "limit ({Limit} elements); skinned meshes are not drawn, and those that use "
+                       "Polyte keep their bind pose (reported once)",
                        device.Caps().limits.texelBufferElements);
+        }
+
+        const uint64 slots = math::Min(uint64{renderScene->SkinSlotCount()},
+                                       uint64{device.Caps().limits.texelBufferElements});
+        if (auto emptied = BuildEmptySkinRecords(static_cast<uint32>(slots), skinValues);
+            !emptied) {
+            return emptied;
         }
     }
 
@@ -7504,6 +7516,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     }
 
     parameters->sceneResources.skinData.view = skinDataView.Value();
+    const PolyteSceneBuffers polyteScene{instanceDataView.Value(), skinDataView.Value(),
+                                         groupViews.groups, groupViews.custom, polyteSections};
     // 지형 자료(45.2.9·45.2.10절 TNR1b3b1 — LOD 블록 + 레코드, RGBA32Float typed)다. 비었거나
     // 상한을 넘은 프레임(overLimit — 렌더러가 이미 알렸다)은 0 float4 하나다(skin 자료와 같다 —
     // 그래프는 만든 pass 없는 버퍼 읽기를 거부한다).
@@ -8225,6 +8239,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                                    translucentResponsivePass &&
                                                    usesResponsiveAA(batch.material);
                 terrainRequest.roughDistortion = distortionRoughPass;
+                terrainRequest.customStencil =
+                    CustomDepthStencil{customDepthWritesStencil, batch.customStencilMask};
+                terrainRequest.customStencilValue = batch.customStencilValue;
                 TerrainDrawOutcome outcome;
                 auto recorded =
                     RecordTerrainDraw(terrainDraw, terrainRequest, item, accesses, declared,
@@ -8235,6 +8252,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
                 captureDrawsPending =
                     captureDrawsPending || (recordingCaptureView && outcome.pending);
+                radiaDrawsPending = radiaDrawsPending || (recordingRadiaCards && outcome.pending);
                 translucentVolumeDrawn = translucentVolumeDrawn || outcome.translucentVolume;
                 translucencyVolumeMarkIncomplete =
                     translucencyVolumeMarkIncomplete || outcome.translucencyVolumeMarkMissing;
@@ -8892,8 +8910,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                               Span<const PolyteListTile> tiles) noexcept {
                 GraphPassAccesses accesses(graph);
                 declareMeshInputs(accesses);
-                accesses.BufferView(instanceDataView.Value(),
-                                    graphics::ResourceAccess::SrvGraphics);
+                accesses.BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics);
                 PolyteListPassInputs inputs;
                 inputs.pass = PolyteListPass::Shadow;
                 inputs.plan = &polytePlan.clusters;
@@ -9528,9 +9546,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // Polyte를 그리는 화면이 있으면 카드도 Polyte로 찍는다(Docs/Design/Polyte 5.8.4절).
         const PolyteRowSource polyteRows(*renderScene, *gpuScene, renderer_->Meshes(),
                                          renderer_->Polyte());
-        if (auto built = BuildRadiaCaptureDraws(*radiaScene, *renderScene, *gpuScene,
-                                                AnyViewDrawsPolyte(views) ? &polyteRows : nullptr,
-                                                *allocator_, captureDraws);
+        if (auto built = BuildRadiaCaptureDraws(
+                *radiaScene, *renderScene, *gpuScene,
+                AnyViewDrawsPolyte(views) ? &polyteRows : nullptr, *allocator_, captureDraws,
+                RadiaMaxPolytePages,
+                RadiaCaptureTerrain{&renderer_->Materials(), renderer_->TerrainCardLodBlock()});
             !built) {
             return built;
         }
@@ -9764,8 +9784,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         if (!polytePages.IsEmpty()) {
             GraphPassAccesses polyteAccesses(graph);
             declareMeshInputs(polyteAccesses);
-            polyteAccesses.BufferView(instanceDataView.Value(),
-                                      graphics::ResourceAccess::SrvGraphics);
+            polyteAccesses
+                .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics);
             PolyteListPassInputs polyteTargets;
             polyteTargets.colors =
                 Span<const GraphTexture>(captureTargets.colors, RadiaCaptureColorCount);
@@ -11142,6 +11163,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // 프레임에는 빠지고 다음 프레임부터 대체 메시로 그린다(PYD24).
         PolyteViewInputs polyteInputs;
         PolyteViewOutput polyteDrawn;
+        // AddPost까지 살아 있어야 한다.
+        Array<PolyteDisplacedColumn> polyteDisplaced(*allocator_);
         PolyteMaterialRasterInputs polyteMaterialRaster;
         // AddMain과 AddPost가 고정 기능 래스터 뒤에 부른다.
         auto addPolyteMaterialRaster =
@@ -11149,7 +11172,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 const PolyteMaterialClusterOutput& clusters) noexcept -> Result<void> {
             GraphPassAccesses accesses(graph);
             declareMeshInputs(accesses);
-            accesses.BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics);
+            accesses.BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics);
             return AddPolyteMaterialRaster(sceneFrame, polyteMaterialRaster, drawn, clusters,
                                            accesses, importedTextures);
         };
@@ -11163,6 +11187,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             polyteInputs.renderSize = view.view.renderSize;
             polyteInputs.candidates = view.polyte.candidates.View();
             polyteInputs.scene = polyteScene.instances;
+            polyteInputs.skin = polyteScene.skin;
             polyteInputs.instanceGroups = polyteScene.instanceGroups;
             polyteInputs.instanceCustomData = polyteScene.instanceCustomData;
             polyteInputs.sections = polyteScene.sections;
@@ -11178,6 +11203,15 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             if (NeedsPolyteMaterialRaster(device, view.polyte.bins.View())) {
                 polyteInputs.materialRaster = PolyteMaterialRasterHook::Of(addPolyteMaterialRaster);
                 polyteInputs.binLimit = PolyteBinLimitOf(view.polyte.bins.View());
+                for (const PolyteShadingBin& bin : view.polyte.bins) {
+                    if (auto pushed = AppendPolyteDisplacedColumn(bin.key.material, bin.number,
+                                                                  polyteDisplaced);
+                        !pushed) {
+                        return pushed;
+                    }
+                }
+
+                polyteInputs.displaced = polyteDisplaced.View();
             }
 
             auto drawn =
@@ -11231,7 +11265,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             GraphPassAccesses accesses(graph);
             declareMeshInputs(accesses);
-            accesses.BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics);
+            accesses.BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics);
             if (auto added = AddPolyteMaterialVelocity(
                     sceneFrame, *tiles, targets, motionVectorOffset, accesses, importedTextures);
                 !added) {
@@ -11486,8 +11521,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             // 실패해도 앞 단계에서 그린 것은 남는다.
-            if (auto added = polyteViews_.AddPost(sceneFrame, polyteInputs, polyteDrawn,
-                                                  currentView.Value());
+            if (auto added = polyteViews_.AddPost(sceneFrame, renderer_->Polyte().Settings(),
+                                                  polyteInputs, polyteDrawn, currentView.Value());
                 !added) {
                 renderer_->Polyte().MarkUnavailable(ErrorCodeName(added.Error()));
             }
@@ -12840,7 +12875,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             inputs.sections = polyteSections;
             GraphPassAccesses accesses(graph);
             declareMeshInputs(accesses);
-            accesses.BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics);
+            accesses.BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics);
             if (auto added = AddPolyteViewList(sceneFrame, view.polyteLists, polyteViewPlan, inputs,
                                                accesses, importedTextures);
                 !added) {
@@ -12883,8 +12919,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             Array<InstanceBatch> engineBatches(*allocator_);
             Array<InstanceBatch> materialBatches(*allocator_);
             for (const InstanceBatch& batch : view.customDepthBatches.View()) {
+                // 지형 묶음은 엔진 셰이더로 그려도 지형 기록이 만든다(37.5s절 6).
                 Array<InstanceBatch>& target =
-                    batch.material.IsNull() ? engineBatches : materialBatches;
+                    batch.material.IsNull() && batch.terrainRow == NoTerrainRow ? engineBatches
+                                                                                : materialBatches;
                 if (auto pushed = target.TryPushBack(batch); !pushed) {
                     return Result<void>::Failure(pushed.Error());
                 }

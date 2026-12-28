@@ -1,6 +1,7 @@
 #include "PolyteSceneBench.h"
 
 #include <Core/Memory/SystemAllocator.h>
+#include <Platform/PlatformMath.h>
 #include <Renderer/InstanceBatches.h>
 #include <Renderer/PolyteSectionTable.h>
 #include <Renderer/PolyteViewRows.h>
@@ -25,6 +26,9 @@ using renderer_test::TranslationOf;
 
 // 섹션 상태의 아래 16 bit다. 위는 셰이딩 bin이다.
 constexpr uint32 StateBits = (1u << polyte_layout::PolyteSectionBinShift) - 1u;
+// 섹션 하나의 줄 수(UV 밀도와 상태)다. 상태 앞에 밀도가 온다.
+constexpr uint32 SectionElements = polyte_layout::PolyteSectionDensityWords + 1u;
+constexpr uint32 FirstStart = SectionElements;
 
 bool SetFlags(PolyteSceneBench& bench, uint32 index, uint32 flags) {
     const RenderInstanceFlagsUpdate update{InstanceId(index), flags};
@@ -98,18 +102,36 @@ TEST(PolyteSectionTable_StatesFollowTheMaterials) {
          polyte_layout::PolyteSectionMaterialRaster | polyte_layout::PolyteSectionPixelAnimation,
          true},
         {PolyteSceneBench::WorldOffsetId, polyte_layout::PolyteSectionMaterialRaster, true},
-        {PolyteSceneBench::ResponsiveId, 0, true}};
+        {PolyteSceneBench::ResponsiveId, 0, true},
+        {PolyteSceneBench::DisplacedId,
+         polyte_layout::PolyteSectionMaterialRaster | polyte_layout::PolyteSectionDisplaced, true}};
     PolyteSceneBench bench;
     REQUIRE(bench.ready && bench.Add(0, DrawMaterialId));
     PolyteSectionTable* sections = bench.Sections();
     REQUIRE(sections != nullptr);
     const uint32 start = sections->StartOf(0);
-    REQUIRE(start == 1);
+    REQUIRE(start == FirstStart);
     for (const Case& value : cases) {
         REQUIRE(bench.Assign(0, value.material));
         CHECK(sections->StartOf(0) == start);
         CHECK((sections->States()[start - 1] & StateBits) == value.state);
         CHECK(sections->IsDrawable(0) == value.drawable);
+    }
+}
+
+// 섹션의 UV 밀도 넷은 상태 바로 앞의 두 줄에 half로 들어간다. half보다 큰 값은 잘린다.
+TEST(PolyteSectionTable_HoldsTheUvDensities) {
+    PolyteSceneBench bench;
+    REQUIRE(bench.ready && bench.Add(0, DrawMaterialId) && bench.Add(1, DrawMaterialId));
+    const PolyteSectionTable& sections = *bench.Sections();
+    const float expected[] = {128.0f, 0.5f, 0.0f, 65504.0f};
+    for (uint32 row = 0; row < 2; ++row) {
+        const uint32 first = sections.StartOf(row) - SectionElements;
+        for (uint32 channel = 0; channel < 4; ++channel) {
+            const uint32 word = sections.States()[first + channel / 2];
+            const auto half = static_cast<uint16>(channel % 2 == 0 ? word : word >> 16u);
+            CHECK(platform::PlatformMath::HalfToFloat(half) == expected[channel]);
+        }
     }
 }
 
@@ -183,17 +205,18 @@ TEST(PolyteSectionTable_ReusesRemovedRows) {
     const PolyteSectionTable& sections = *bench.Sections();
     CHECK(sections.StartOf(0) == 0);
     REQUIRE(bench.Add(2, DrawMaterialId));
-    CHECK(sections.StartOf(2) == 1);
-    CHECK((sections.States()[0] & StateBits) == 0 && sections.States().Size() == 2);
+    CHECK(sections.StartOf(2) == FirstStart);
+    CHECK((sections.States()[FirstStart - 1] & StateBits) == 0);
+    CHECK(sections.States().Size() == SectionElements * 2);
     REQUIRE(bench.Add(0, DrawMaterialId, PlainInstanceFlags, 0, 2));
-    CHECK(sections.StartOf(0) == 3);
+    CHECK(sections.StartOf(0) == FirstStart + SectionElements * 2);
 }
 
 // 자리가 모자란 행은 줄이 없고, 자리가 생긴 뒤 다시 만든 행은 줄을 갖는다.
 TEST(PolyteSectionTable_FullTableFallsBack) {
     PolyteSceneBench bench;
     REQUIRE(bench.ready && bench.Add(0, DrawMaterialId));
-    PolyteSectionTable small(bench.allocator, 1);
+    PolyteSectionTable small(bench.allocator, SectionElements);
     RenderScene scene(bench.allocator, PolyteSceneBench::Scene);
     RenderInstanceAdd adds[] = {renderer_test::InstanceAddOf(0, TranslationOf(0.0)),
                                 renderer_test::InstanceAddOf(1, TranslationOf(0.0))};

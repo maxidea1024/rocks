@@ -110,7 +110,7 @@ TEST(RendererSystemSettings_DefaultsMatchTheDescs) {
     CHECK(system.volumeLightmapSamples.radiusScale == gpuDesc.volumeLightmapSamples.radiusScale);
     CHECK(system.volumeLightmapSamples.minScreenFraction ==
           gpuDesc.volumeLightmapSamples.minScreenFraction);
-    CHECK(system.polyte.enabled && system.polyte.allowMasked);
+    CHECK(system.polyte.enabled && system.polyte.allowMasked && system.polyte.allowSkinned);
     CHECK(system.polyte.streamingPoolMb == render::PolyteSettings{}.streamingPoolMb &&
           !system.polyte.loadAllPages && system.polyte.streamingQuality == 1.0f);
     CHECK(system.polyte.maxPixelsPerEdge == render::PolyteSettings{}.maxPixelsPerEdge &&
@@ -120,6 +120,10 @@ TEST(RendererSystemSettings_DefaultsMatchTheDescs) {
           system.polyte.maxCandidateClusters == render::PolyteSettings{}.maxCandidateClusters &&
           system.polyte.maxVisibleClusters == render::PolyteSettings{}.maxVisibleClusters &&
           system.polyte.maxMaterialClusters == render::PolyteSettings{}.maxMaterialClusters);
+    CHECK(system.polyte.tessellation &&
+          system.polyte.dicingRate == render::PolyteSettings{}.dicingRate &&
+          system.polyte.maxPatches == render::PolyteSettings{}.maxPatches &&
+          system.polyte.maxMicroTriangles == render::PolyteSettings{}.maxMicroTriangles);
     const render::DistanceFieldSettings distanceFields;
     CHECK(system.distanceFields.enabled && !system.distanceFields.keepScene);
     CHECK(system.distanceFields.atlasMaxDepth == distanceFields.atlasMaxDepth);
@@ -213,6 +217,7 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.depth_prepass", "0"));
     REQUIRE(Assign(context, "render.polyte.enabled", "0"));
     REQUIRE(Assign(context, "render.polyte.allow_masked", "0"));
+    REQUIRE(Assign(context, "render.polyte.skinned", "0"));
     REQUIRE(Assign(context, "render.polyte.streaming.pool_mb", "64"));
     REQUIRE(Assign(context, "render.polyte.streaming.load_all_pages", "1"));
     REQUIRE(Assign(context, "render.polyte.max_pixels_per_edge", "2"));
@@ -221,6 +226,10 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.polyte.max_candidate_clusters", "8192"));
     REQUIRE(Assign(context, "render.polyte.max_visible_clusters", "2048"));
     REQUIRE(Assign(context, "render.polyte.max_material_clusters", "1024"));
+    REQUIRE(Assign(context, "render.polyte.tessellation", "0"));
+    REQUIRE(Assign(context, "render.polyte.dicing_rate", "4"));
+    REQUIRE(Assign(context, "render.polyte.max_patches", "2048"));
+    REQUIRE(Assign(context, "render.polyte.max_micro_triangles", "8192"));
     REQUIRE(Assign(context, "render.distance_fields.enabled", "0"));
     REQUIRE(Assign(context, "render.distance_fields.keep_scene", "1"));
     REQUIRE(Assign(context, "render.distance_fields.atlas_max_depth", "16"));
@@ -244,6 +253,8 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.distance_fields.global.objects_per_cell", "64"));
     REQUIRE(Assign(context, "render.distance_fields.global.mip_factor", "2"));
     REQUIRE(Assign(context, "render.distance_fields.global.recomposite_streamed", "false"));
+    REQUIRE(Assign(context, "render.distance_fields.global.terrain", "false"));
+    REQUIRE(Assign(context, "render.distance_fields.global.terrain_thickness", "6"));
     REQUIRE(Assign(context, "render.distance_fields.global.fast_camera", "true"));
     REQUIRE(Assign(context, "render.distance_fields.global.camera_offset_decay", "0.25"));
     REQUIRE(Assign(context, "render.distance_fields.global.covered_expand_scale", "2"));
@@ -272,12 +283,16 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.radia.surface_cache.recapture_every_frame", "true"));
     REQUIRE(Assign(context, "render.radia.surface_cache.freeze", "true"));
     REQUIRE(Assign(context, "render.radia.surface_cache.dilation", "1"));
+    REQUIRE(Assign(context, "render.radia.surface_cache.terrain_margin", "25"));
     REQUIRE(Assign(context, "render.radia.cached_exposure", "3"));
     REQUIRE(Assign(context, "render.radia.direct_lighting", "false"));
     REQUIRE(Assign(context, "render.radia.direct_lighting.update_factor", "8"));
     REQUIRE(Assign(context, "render.radia.direct_lighting.shadow_bias", "2"));
     REQUIRE(Assign(context, "render.radia.direct_lighting.mesh_distance_fields", "false"));
     REQUIRE(Assign(context, "render.radia.direct_lighting.mesh_shadow_bias", "3"));
+    REQUIRE(Assign(context, "render.radia.direct_lighting.terrain_shadow_bias", "1.5"));
+    REQUIRE(Assign(context, "render.radia.trace.terrain_steps", "48"));
+    REQUIRE(Assign(context, "render.radia.trace.terrain_bias", "0.5"));
     REQUIRE(Assign(context, "render.radia.direct_lighting.shadow_tile_size", "400"));
     REQUIRE(Assign(context, "render.radia.direct_lighting.objects_per_shadow_tile", "64"));
     REQUIRE(Assign(context, "render.radia.lighting.frustum_distance", "-1"));
@@ -452,12 +467,14 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     CHECK(system.lightDistance.minScreenRadius == 0.5f);
     CHECK(system.lightDistance.maxDrawDistanceScale == 0.25f);
     CHECK(system.viewDistanceScale == 0.5);
-    CHECK(!system.polyte.enabled && !system.polyte.allowMasked &&
+    CHECK(!system.polyte.enabled && !system.polyte.allowMasked && !system.polyte.allowSkinned &&
           system.polyte.streamingPoolMb == 64 && system.polyte.loadAllPages);
     CHECK(system.polyte.maxPixelsPerEdge == 2.0f &&
           system.polyte.minPixelsPerEdgeHardware == 16.0f);
     CHECK(system.polyte.maxNodes == 4096 && system.polyte.maxCandidateClusters == 8192 &&
           system.polyte.maxVisibleClusters == 2048 && system.polyte.maxMaterialClusters == 1024);
+    CHECK(!system.polyte.tessellation && system.polyte.dicingRate == 4.0f &&
+          system.polyte.maxPatches == 2048 && system.polyte.maxMicroTriangles == 8192);
     CHECK(!system.distanceFields.enabled && system.distanceFields.keepScene);
     CHECK(system.distanceFields.atlasMaxDepth == 16 && system.distanceFields.forceMips == 2);
     CHECK(system.distanceFields.uploadLimitBytes == 65536);
@@ -480,6 +497,8 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     globalField.objectsPerCell = 64;
     globalField.mipFactor = 2;
     globalField.recompositeStreamed = false;
+    globalField.terrain = false;
+    globalField.terrainThickness = 6.0f;
     globalField.fastCamera = true;
     globalField.cameraOffsetDecay = 0.25f;
     globalField.coveredExpandScale = 2.0f;
@@ -507,6 +526,9 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     radia.maxResolution = 256;
     radia.fixedResolution = 64;
     radia.keepUnusedFrames = 32;
+    radia.terrainMargin = 25.0f;
+    radia.terrainTraceSteps = 48;
+    radia.terrainTraceBias = 0.5f;
     radia.recaptureEveryFrame = true;
     radia.placement = render::RadiaPlacementSettings{750.0f, 4, 2};
     radia.visualize = render::RadiaVisualizeSettings{0.0f, false};
@@ -515,8 +537,8 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     radia.cachedExposure = 3.0f;
     radia.traceDistanceScale = 0.5f;
     radia.layeredClosures = 2;
-    radia.lighting =
-        render::RadiaLightingSettings{false, 8.0f, 2.0f, false, 3.0f, 400.0f, 64, -1.0f, true};
+    radia.lighting = render::RadiaLightingSettings{false, 8.0f,   2.0f, false, 3.0f,
+                                                   1.5f,  400.0f, 64,   -1.0f, true};
     radia.radiosity = render::RadiaRadiositySettings{false, 16.0f, 2,    8,     2, false, 50.0f,
                                                      10.0f, 3.0f,  6.0f, false, 8, 1};
     radia.feedback = render::RadiaFeedbackSettings{false, 8, 0.5f, 4};
