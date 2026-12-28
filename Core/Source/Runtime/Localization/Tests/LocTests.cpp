@@ -6,7 +6,6 @@
 #include <Localization/Loc.h>
 #include <Localization/TextAllocatorOverride.h>
 #include <Localization/TextMemory.h>
-#include <Platform/Memory.h>
 #include "TextContextTestSupport.h"
 
 // 코드 문구 Loc·Invariant와 intern 표(Docs/Design/Localization 4.2–4.4절, LZ1b). 컴파일 때 거부는
@@ -58,7 +57,8 @@ constexpr LiteralSet<sizeof...(Indices)> MakeLiterals(IndexSequence<Indices...>)
 constexpr usize ManyLiterals = 600;
 constexpr LiteralSet<ManyLiterals> GrowthLiterals =
     MakeLiterals<'G'>(MakeIndexSequence<ManyLiterals>{});
-// 경합 시험의 개수다.
+// 경합 시험의 개수다. 시험이 먼저 표를 문턱에서 이 절반만큼 앞까지 채우므로(FillBeforeGrowth)
+// 경합 중에 반드시 한 번 더 자란다 — 잠그지 않는 읽기 중 새 표 게시를 거친다.
 constexpr usize RaceLiteralCount = 2000;
 constexpr LiteralSet<RaceLiteralCount> RaceLiterals =
     MakeLiterals<'R'>(MakeIndexSequence<RaceLiteralCount>{});
@@ -262,6 +262,29 @@ TEST(Loc_ForgottenAddressesFallBackToTheSameNode) {
 
 namespace {
 
+// 표를 채울 때 쓰는 주소의 최대 수다(칸 262,144개인 표의 문턱까지 — 전체 실행의 표보다 훨씬 크다).
+constexpr usize MaxFillerAddresses = 128 * 1024;
+
+// 다음 RaceLiteralCount개를 더하는 동안 주소 표가 반드시 자라게, 남은 자리가 그 절반 이하가 될
+// 때까지 주소 항목을 더한다. 앞선 시험이 표를 얼마나 키웠는지와 상관없다: 쓴 칸은 살아 있는 항목
+// 수 이상이므로(지운 표지도 센다) 살아 있는 항목이 칸의 절반을 넘기 전에 자란다. 채우는 중에 표가
+// 자라면 새 칸 수로 이어서 채운다. 자리가 모자라면 false다.
+bool FillBeforeGrowth() noexcept {
+    // 글자가 같아 노드는 하나이고 주소만 다르다. 주소 항목은 프로세스 끝까지 남으므로 정적이다.
+    static char fillers[MaxFillerAddresses];
+    for (char& filler : fillers) {
+        const TextMemoryStats stats = GetTextMemoryStats();
+        if (stats.literalAddresses + RaceLiteralCount / 2 >= stats.literalAddressCapacity / 2) {
+            return true;
+        }
+
+        filler = 'f';
+        const Text text = detail::InternTextLiteral({}, StringView(&filler, 1));
+    }
+
+    return false;
+}
+
 struct RaceShared {
     platform::Mutex start;
 };
@@ -288,45 +311,10 @@ void ConvertRace(void* raw) noexcept {
     }
 }
 
-// 주소 표가 자라기까지 남은 칸을 RaceLiteralCount보다 적게 채운다. 앞서 변환한 문구가 몇 개든
-// 경합 중에 표가 자라게 한다. 표는 키와 원문의 주소 쌍으로 세므로, 내용이 같은 배열들의 쌍으로
-// 노드 하나에 주소를 많이 더한다. 소멸할 때 그 주소를 잊는다.
-struct AddressFill {
-    static constexpr usize Copies = 256;
-    static constexpr char Key[] = "LocTest.RaceFill";
-    static constexpr char Source[] = "Fill";
-
-    AddressFill() noexcept {
-        for (usize copy = 0; copy < Copies; ++copy) {
-            platform::MemoryCopy(keys[copy], Key, sizeof(Key));
-            platform::MemoryCopy(sources[copy], Source, sizeof(Source));
-        }
-
-        for (usize pair = 0; pair < Copies * Copies && !IsNearlyFull(); ++pair) {
-            (void)detail::InternTextLiteral(StringView(keys[pair / Copies], sizeof(Key) - 1),
-                                            StringView(sources[pair % Copies], sizeof(Source) - 1));
-        }
-    }
-
-    ~AddressFill() noexcept {
-        ForgetTextLiteralAddresses(keys, keys + Copies);
-    }
-
-    static bool IsNearlyFull() noexcept {
-        // 표는 쓴 칸이 절반을 넘으면 자란다.
-        const TextMemoryStats stats = GetTextMemoryStats();
-        return (stats.literalAddresses + RaceLiteralCount) * 2 > stats.literalAddressCapacity;
-    }
-
-    char keys[Copies][sizeof(Key)];
-    char sources[Copies][sizeof(Source)];
-};
-
 } // namespace
 
 TEST(Loc_ConcurrentConversionsMakeOneNodePerLiteral) {
-    const AddressFill fill;
-    REQUIRE(AddressFill::IsNearlyFull());
+    REQUIRE(FillBeforeGrowth());
     const TextMemoryStats before = GetTextMemoryStats();
     RaceShared shared;
     RaceContext contexts[NativeWorkers::Capacity];
