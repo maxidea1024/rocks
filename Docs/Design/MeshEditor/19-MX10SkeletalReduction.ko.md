@@ -110,6 +110,7 @@ Skeleton 탭 문맥 메뉴에서 본을 골랐을 때 있는 묶음이다. 자�
 3. **Remove All Unused**(BR 399행): LOD마다의 원본에서 영향이 있는 본과 그 조상을 뺀 나머지를 LOD 0부터 모두에 더한다. 가중치 프로필의 영향과 천이 쓰는 본도 쓰는 것으로 센다. baked 원본도 본다. 원본을 읽지 못한 LOD가 있으면 Warning을 남기고 하지 않는다. 뺄 본이 없으면 알린다.
 4. UE는 되돌릴 수 없다고 먼저 묻는다. Rocks는 실행 취소가 되므로 묻지 않는다. UE는 소켓만 골라도 이 묶음을 보이지만, Rocks는 본을 골랐을 때만 보인다.
 5. 되돌리기는 LOD Info의 `bonesToRemove` 행이다.
+6. 고칠 LOD 가운데 LOD 설정 에셋이 정하는 것이 있으면([MeshAnimationAssets 6.9.4절](../MeshAnimationAssets/06-SkeletonSkinned.ko.md) 4) 아무것도 고치지 않고 에셋에서 고치라고 알린다. UE는 메시에 쓰지만 다음 적용에서 사라진다.
 
 ## 19.9 UE와 다른 점
 
@@ -117,7 +118,7 @@ Skeleton 탭 문맥 메뉴에서 본을 골랐을 때 있는 묶음이다. 자�
 2. LOD 단추의 Apply Changes가 그 LOD만이 아니라 모은 것을 모두 적용한다.
 3. 늘린 LOD의 정점 비율도 절반이 된다. UE는 삼각형 비율만 줄여, 종료 기준이 정점이면 새 LOD가 앞 LOD와 같다.
 4. 늘린 LOD의 우선 본 가중치와 머티리얼 맵도 앞 LOD에서 온다.
-5. LOD Settings 에셋(`USkeletalMeshLODSettings`)이 없어 그 행과 "Generate Asset..."이 없다.
+5. LOD 설정 에셋이 정하는 LOD에는 본 줄이기 메뉴가 쓰지 않는다(19.8절 6). "LOD Settings" 행과 "Generate Asset..."은 [MeshAnimationAssets 6.9.4절](../MeshAnimationAssets/06-SkeletonSkinned.ko.md)에 있다.
 6. LOD나 형상을 지울 때의 비율(19.4절).
 7. 늘린 LOD는 바로 앞 LOD의 설정만 본다. UE는 가장 가까운 줄인 LOD의 설정을 베낀다(제 원본을 줄인 LOD도). 그러면 직접 만든 LOD를 건너뛰어 더 앞의 LOD를 줄이게 된다.
 

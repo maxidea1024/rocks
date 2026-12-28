@@ -68,6 +68,8 @@ struct LodFieldRow {
     StringView member;
     // 메시와 같은 스켈레톤의 클립만 받는다(UE P FilterOutBakePose).
     bool ownClips = false;
+    // LOD 설정 에셋이 정하지 않는 값이다. 에셋을 써도 고칠 수 있다.
+    bool ownValue = false;
 };
 
 // 스킨 메시 LOD Info 묶음의 행 차례다(UE P 2801–2835행).
@@ -78,7 +80,7 @@ constexpr LodFieldRow LodInfoRows[] = {
     {"SectionsToPrioritize", "sectionsToPrioritize"},
     {"WeightOfPrioritization", "weightOfPrioritization"},
     {"BakePose", "bakePose", true},
-    {"BakePoseOverride", "bakePoseOverride", true},
+    {"BakePoseOverride", "bakePoseOverride", true, true},
     {"BonesToRemove", "bonesToRemove"},
 };
 constexpr usize LodInfoRowCount = sizeof(LodInfoRows) / sizeof(LodInfoRows[0]);
@@ -521,6 +523,14 @@ Result<void> MeshDetailsLayout::AddLodSettings(InspectorLayoutBuilder& layout, S
         (void)paths.TryPushBack(Move(path));
         rows[index].tag = LodInfoRows[index].tag;
         rows[index].field = paths[index].View();
+        if (!LodInfoRows[index].ownValue) {
+            rows[index].enabled =
+                Delegate<bool()>::CreateLambda([weak = WeakFromThis(), lod]() noexcept {
+                    const SharedPtr<MeshDetailsLayout> self = weak.Lock();
+                    return self && !self->IsLodLocked(lod);
+                });
+        }
+
         if (LodInfoRows[index].ownClips) {
             rows[index].acceptsAsset = Delegate<bool(AssetId)>::CreateLambda(
                 [weak = WeakFromThis()](AssetId clip) noexcept {

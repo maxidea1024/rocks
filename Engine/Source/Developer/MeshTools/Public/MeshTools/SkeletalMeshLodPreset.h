@@ -40,6 +40,25 @@ ROCKS_MESHTOOLS_API bool
 SkeletalMeshLodPresetsChangeReduction(const SkeletalMesh& mesh,
                                       const SkeletalMeshLodSettings& settings) noexcept;
 
+// ApplySkeletalMeshLodPresets가 메시에서 무엇이라도 바꿀지다. 메시의 값이 에셋보다 낡았는지 볼 때
+// 쓴다. 메시는 그대로다.
+//
+// 사용 예:
+//   auto stale = SkeletalMeshLodPresetsDiffer(mesh, settings);
+//   if (stale && stale.Value()) { ... } // 다시 적용한다
+//
+// 오류: 할당 실패 OutOfMemory.
+ROCKS_MESHTOOLS_API Result<bool>
+SkeletalMeshLodPresetsDiffer(const SkeletalMesh& mesh,
+                             const SkeletalMeshLodSettings& settings) noexcept;
+
+// 새 에셋의 기본값을 settings에 쓴다(UE BaseEngine.ini의 SkeletalMeshLODSettings). LOD 넷이고 뒤로
+// 갈수록 화면 크기와 삼각형 비율이 작다.
+//
+// 오류: 할당 실패 OutOfMemory(settings는 그대로다).
+ROCKS_MESHTOOLS_API Result<void>
+MakeDefaultSkeletalMeshLodPresets(SkeletalMeshLodSettings& settings) noexcept;
+
 // 거꾸로 메시의 값을 settings에 쓴다(UE SetLODSettingsFromMesh). lods는 메시의 LOD 수가 되고, 뺄
 // 본은 Remove 목록이 된다. bakePoseOverride는 메시에 남으므로 옮기지 않는다.
 //

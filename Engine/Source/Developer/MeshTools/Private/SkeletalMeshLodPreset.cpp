@@ -19,6 +19,19 @@ namespace {
 
 namespace skeletal_mesh_lod_preset {
 
+struct DefaultLod {
+    float screenSize;
+    float percentTriangles;
+};
+
+// 새 에셋의 LOD다(UE BaseEngine.ini).
+constexpr DefaultLod DefaultLods[] = {
+    {1.0f, 0.5f},
+    {0.3f, 0.25f},
+    {0.15f, 0.125f},
+    {0.1f, 0.06f},
+};
+
 // 저장 byte가 같은지다(-0.0과 NaN도 값으로 본다).
 template <class T>
 bool SameBits(const T& left, const T& right) noexcept {
@@ -56,59 +69,6 @@ bool SameElements(const Array<T>& left, const Array<T>& right) noexcept {
 
     return true;
 }
-
-// 값이 다를 때만 쓰고 changed를 참으로 둔다.
-class ValueWriter {
-public:
-    void Write(float& target, float value) noexcept {
-        if (!SameBits(target, value)) {
-            target = value;
-            changed_ = true;
-        }
-    }
-
-    template <class PerPlatform>
-    Result<void> WritePerPlatform(PerPlatform& target, const PerPlatform& value) noexcept {
-        if (SamePerPlatform(target, value)) {
-            return Result<void>::Success();
-        }
-
-        changed_ = true;
-        return mesh_import::CopyPerPlatform(value, target);
-    }
-
-    template <class T>
-    Result<void> WriteArray(Array<T>& target, const Array<T>& value) noexcept {
-        if (SameElements(target, value)) {
-            return Result<void>::Success();
-        }
-
-        changed_ = true;
-        target.Clear();
-        return target.TryAppend(value.View());
-    }
-
-    Result<void> WriteClip(SoftObjectRef<AnimationClip>& target,
-                           const SoftObjectRef<AnimationClip>& value) noexcept {
-        if (target == value) {
-            return Result<void>::Success();
-        }
-
-        changed_ = true;
-        return target.TryAssign(value);
-    }
-
-    void MarkChanged(bool changed) noexcept {
-        changed_ = changed_ || changed;
-    }
-
-    bool IsChanged() const noexcept {
-        return changed_;
-    }
-
-private:
-    bool changed_ = false;
-};
 
 usize PresetLodCount(const SkeletalMesh& mesh, const SkeletalMeshLodSettings& settings) noexcept {
     return math::Min(mesh.sourceLods.Size(), settings.lods.Size());
@@ -233,47 +193,81 @@ Result<void> CollectSections(const SkeletalMesh& mesh, usize lod, const Array<in
     return Result<void>::Success();
 }
 
-// 축소 설정을 뺀 LOD 하나의 값을 쓴다. 섹션은 축소 설정을 쓴 뒤의 원본으로 본다.
-Result<void> WriteLod(SkeletalMesh& mesh, usize lod, const SkeletalMeshLodPreset& preset,
-                      ValueWriter& writer) noexcept {
-    Allocator& allocator = mesh.sourceLods.GetAllocator();
-    Array<Name> removed(allocator);
-    Array<Name> prioritized(allocator);
-    Array<int32> sections(allocator);
-    if (auto collected = CollectRemovedBones(mesh.bones, preset, removed); !collected) {
+// 메시에 맞춰 고른 목록이다.
+struct LodLists {
+    explicit LodLists(Allocator& allocator) noexcept
+        : bonesToRemove(allocator), bonesToPrioritize(allocator), sectionsToPrioritize(allocator) {
+    }
+
+    Array<Name> bonesToRemove;
+    Array<Name> bonesToPrioritize;
+    Array<int32> sectionsToPrioritize;
+};
+
+Result<void> CollectLists(const SkeletalMesh& mesh, usize lod, const SkeletalMeshLodPreset& preset,
+                          LodLists& out) noexcept {
+    if (auto collected = CollectRemovedBones(mesh.bones, preset, out.bonesToRemove); !collected) {
         return collected;
     }
 
-    if (auto collected = CollectBones(mesh.bones, preset.bonesToPrioritize, prioritized);
+    if (auto collected = CollectBones(mesh.bones, preset.bonesToPrioritize, out.bonesToPrioritize);
         !collected) {
         return collected;
     }
 
-    if (auto collected = CollectSections(mesh, lod, preset.sectionsToPrioritize, sections);
-        !collected) {
-        return collected;
+    return CollectSections(mesh, lod, preset.sectionsToPrioritize, out.sectionsToPrioritize);
+}
+
+// 축소 설정을 뺀 LOD의 값이 preset과 같은지다.
+bool IsSameLod(const SkeletalMeshSourceLod& source, const SkeletalMeshLodPreset& preset,
+               const LodLists& lists) noexcept {
+    return SameBits(source.lodHysteresis, preset.lodHysteresis) &&
+           SameBits(source.weightOfPrioritization, preset.weightOfPrioritization) &&
+           SamePerPlatform(source.screenSize, preset.screenSize) &&
+           SameElements(source.bonesToRemove, lists.bonesToRemove) &&
+           SameElements(source.bonesToPrioritize, lists.bonesToPrioritize) &&
+           SameElements(source.sectionsToPrioritize, lists.sectionsToPrioritize) &&
+           source.bakePose == preset.bakePose;
+}
+
+template <class T>
+Result<void> CopyElements(const Array<T>& from, Array<T>& to) noexcept {
+    to.Clear();
+    return to.TryAppend(from.View());
+}
+
+// 축소 설정을 뺀 LOD 하나의 값을 쓴다. 섹션은 축소 설정을 쓴 뒤의 원본으로 본다. 바꿨으면 참이다.
+Result<bool> WriteLod(SkeletalMesh& mesh, usize lod, const SkeletalMeshLodPreset& preset) noexcept {
+    LodLists lists(mesh.sourceLods.GetAllocator());
+    if (auto collected = CollectLists(mesh, lod, preset, lists); !collected) {
+        return Result<bool>::Failure(collected.Error());
     }
 
     SkeletalMeshSourceLod& source = mesh.sourceLods[lod];
-    writer.Write(source.lodHysteresis, preset.lodHysteresis);
-    writer.Write(source.weightOfPrioritization, preset.weightOfPrioritization);
-    if (auto written = writer.WritePerPlatform(source.screenSize, preset.screenSize); !written) {
-        return written;
+    if (IsSameLod(source, preset, lists)) {
+        return Result<bool>::Success(false);
     }
 
-    if (auto written = writer.WriteArray(source.bonesToRemove, removed); !written) {
-        return written;
+    source.lodHysteresis = preset.lodHysteresis;
+    source.weightOfPrioritization = preset.weightOfPrioritization;
+    Result<void> copied = mesh_import::CopyPerPlatform(preset.screenSize, source.screenSize);
+    if (copied) {
+        copied = CopyElements(lists.bonesToRemove, source.bonesToRemove);
     }
 
-    if (auto written = writer.WriteArray(source.bonesToPrioritize, prioritized); !written) {
-        return written;
+    if (copied) {
+        copied = CopyElements(lists.bonesToPrioritize, source.bonesToPrioritize);
     }
 
-    if (auto written = writer.WriteArray(source.sectionsToPrioritize, sections); !written) {
-        return written;
+    if (copied) {
+        copied = CopyElements(lists.sectionsToPrioritize, source.sectionsToPrioritize);
     }
 
-    return writer.WriteClip(source.bakePose, preset.bakePose);
+    if (copied) {
+        copied = source.bakePose.TryAssign(preset.bakePose);
+    }
+
+    return copied ? Result<bool>::Success(true) : Result<bool>::Failure(copied.Error());
 }
 
 Result<void> MakePreset(const SkeletalMesh& mesh, usize lod, SkeletalMeshLodPreset& out) noexcept {
@@ -347,19 +341,63 @@ Result<bool> ApplySkeletalMeshLodPresets(SkeletalMesh& mesh,
         return reduced;
     }
 
-    ValueWriter writer;
-    writer.MarkChanged(reduced.Value());
-    if (auto written = writer.WritePerPlatform(mesh.minLod, settings.minLod); !written) {
-        return Result<bool>::Failure(written.Error());
-    }
-
-    for (usize lod = 0; lod < count; ++lod) {
-        if (auto written = WriteLod(mesh, lod, settings.lods[lod], writer); !written) {
-            return Result<bool>::Failure(written.Error());
+    bool changed = reduced.Value();
+    if (!SamePerPlatform(mesh.minLod, settings.minLod)) {
+        changed = true;
+        if (auto copied = mesh_import::CopyPerPlatform(settings.minLod, mesh.minLod); !copied) {
+            return Result<bool>::Failure(copied.Error());
         }
     }
 
-    return Result<bool>::Success(writer.IsChanged());
+    for (usize lod = 0; lod < count; ++lod) {
+        auto written = WriteLod(mesh, lod, settings.lods[lod]);
+        if (!written) {
+            return written;
+        }
+
+        changed = changed || written.Value();
+    }
+
+    return Result<bool>::Success(changed);
+}
+
+Result<bool> SkeletalMeshLodPresetsDiffer(const SkeletalMesh& mesh,
+                                          const SkeletalMeshLodSettings& settings) noexcept {
+    using namespace skeletal_mesh_lod_preset;
+    // 축소 설정이 같으면 섹션이 읽는 원본도 적용한 뒤와 같다.
+    if (!SamePerPlatform(mesh.minLod, settings.minLod) ||
+        SkeletalMeshLodPresetsChangeReduction(mesh, settings)) {
+        return Result<bool>::Success(true);
+    }
+
+    for (usize lod = 0; lod < PresetLodCount(mesh, settings); ++lod) {
+        LodLists lists(mesh.sourceLods.GetAllocator());
+        if (auto collected = CollectLists(mesh, lod, settings.lods[lod], lists); !collected) {
+            return Result<bool>::Failure(collected.Error());
+        }
+
+        if (!IsSameLod(mesh.sourceLods[lod], settings.lods[lod], lists)) {
+            return Result<bool>::Success(true);
+        }
+    }
+
+    return Result<bool>::Success(false);
+}
+
+Result<void> MakeDefaultSkeletalMeshLodPresets(SkeletalMeshLodSettings& settings) noexcept {
+    using namespace skeletal_mesh_lod_preset;
+    Array<SkeletalMeshLodPreset> lods(settings.lods.GetAllocator());
+    for (const DefaultLod& values : DefaultLods) {
+        SkeletalMeshLodPreset preset(settings.lods.GetAllocator());
+        preset.screenSize.defaultValue = values.screenSize;
+        preset.reduction.percentTriangles = values.percentTriangles;
+        if (auto pushed = lods.TryPushBack(Move(preset)); !pushed) {
+            return pushed;
+        }
+    }
+
+    settings.lods = Move(lods);
+    return Result<void>::Success();
 }
 
 Result<void> MakeSkeletalMeshLodPresets(const SkeletalMesh& mesh,

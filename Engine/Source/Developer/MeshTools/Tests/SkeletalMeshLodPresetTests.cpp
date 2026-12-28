@@ -37,6 +37,13 @@ Result<bool> Apply(SkeletalMesh& mesh, const SkeletalMeshLodSettings& settings) 
     return applied;
 }
 
+// 적용하면 메시가 바뀌는지다.
+bool Differs(const SkeletalMesh& mesh, const SkeletalMeshLodSettings& settings) noexcept {
+    auto differs = SkeletalMeshLodPresetsDiffer(mesh, settings);
+    CHECK(differs);
+    return differs && differs.Value();
+}
+
 // 본 번호 둘이다. 두 번째 칸은 excludeSelf다.
 struct FilterBone {
     int32 bone = 0;
@@ -71,10 +78,10 @@ TEST(SkeletalMeshLodPreset_AppliesSharedLods) {
     }));
     REQUIRE(EditMesh(scene, [&](SkeletalMesh& mesh) noexcept {
         mesh.sourceLods[2].screenSize.defaultValue = 0.1f;
-        CHECK(SkeletalMeshLodPresetsChangeReduction(mesh, settings));
+        CHECK(SkeletalMeshLodPresetsChangeReduction(mesh, settings) && Differs(mesh, settings));
         auto applied = Apply(mesh, settings);
         REQUIRE(applied && applied.Value());
-        CHECK(!SkeletalMeshLodPresetsChangeReduction(mesh, settings));
+        CHECK(!SkeletalMeshLodPresetsChangeReduction(mesh, settings) && !Differs(mesh, settings));
         const SkeletalMeshSourceLod& lod = mesh.sourceLods[1];
         CHECK(mesh.minLod.defaultValue == 1);
         CHECK(lod.screenSize.defaultValue == 0.25f && lod.screenSize.Resolve(profile) == 0.4f);
@@ -333,6 +340,74 @@ TEST(SkeletalMeshLodPreset_MakeRoundTrip) {
         CHECK(lod.screenSize.Resolve(profile) == 0.6f && lod.reduction.lockEdges &&
               lod.bonesToRemove.Size() == 1 && mesh.minLod.defaultValue == 1);
     }));
+}
+
+// 어느 값 하나만 달라도 다르다고 하고, 메시는 그대로 둔다.
+TEST(SkeletalMeshLodPreset_DiffersInAnyValue) {
+    CookScene scene;
+    REQUIRE(scene.ready && MakeReduced(scene, 9));
+    const Name profile = scene.names.TryIntern("Android").Value();
+    REQUIRE(EditMesh(scene, [&](SkeletalMesh& mesh) noexcept {
+        SkeletalMeshLodSettings settings(scene.allocator);
+        REQUIRE(MakeSkeletalMeshLodPresets(mesh, settings));
+        REQUIRE(settings.lods.Size() == 3 && !Differs(mesh, settings));
+        using Change = Delegate<bool(SkeletalMeshLodSettings&)>;
+        const Change changes[] = {
+            Change::CreateLambda([](SkeletalMeshLodSettings& value) noexcept {
+                value.minLod.defaultValue = 1;
+                return true;
+            }),
+            Change::CreateLambda([](SkeletalMeshLodSettings& value) noexcept {
+                value.lods[1].reduction.lockEdges = true;
+                return true;
+            }),
+            Change::CreateLambda([profile](SkeletalMeshLodSettings& value) noexcept {
+                return value.lods[2].screenSize.perPlatform.Insert(profile, 0.7f).IsOk();
+            }),
+            Change::CreateLambda([](SkeletalMeshLodSettings& value) noexcept {
+                value.lods[2].lodHysteresis = 0.03f;
+                return true;
+            }),
+            Change::CreateLambda([](SkeletalMeshLodSettings& value) noexcept {
+                value.lods[2].weightOfPrioritization = 4.0f;
+                return true;
+            }),
+            Change::CreateLambda([&mesh](SkeletalMeshLodSettings& value) noexcept {
+                return value.lods[2].bonesToPrioritize.TryPushBack(mesh.bones.bones[1].name).IsOk();
+            }),
+            Change::CreateLambda([](SkeletalMeshLodSettings& value) noexcept {
+                return value.lods[2].sectionsToPrioritize.TryPushBack(1).IsOk();
+            }),
+            Change::CreateLambda([](SkeletalMeshLodSettings& value) noexcept {
+                return value.lods[2].bakePose.TryAssign(ClipAsset, "").IsOk();
+            })};
+        for (const Change& change : changes) {
+            SkeletalMeshLodSettings other(scene.allocator);
+            REQUIRE(MakeSkeletalMeshLodPresets(mesh, other));
+            REQUIRE(change.Execute(other));
+            CHECK(Differs(mesh, other));
+            CHECK(!Differs(mesh, settings));
+        }
+    }));
+}
+
+// 새 에셋의 기본값은 UE와 같다. 할당에 실패하면 에셋은 그대로다.
+TEST(SkeletalMeshLodPreset_Defaults) {
+    SystemAllocator allocator;
+    test::NFailAllocator failing(allocator);
+    SkeletalMeshLodSettings settings(failing);
+    failing.FailOnAttempt(1);
+    auto failed = MakeDefaultSkeletalMeshLodPresets(settings);
+    failing.DisableFailure();
+    CHECK(!failed && failed.Error() == ErrorCode::OutOfMemory && settings.lods.IsEmpty());
+    REQUIRE(MakeDefaultSkeletalMeshLodPresets(settings));
+    REQUIRE(settings.lods.Size() == 4);
+    const float screenSizes[] = {1.0f, 0.3f, 0.15f, 0.1f};
+    const float percents[] = {0.5f, 0.25f, 0.125f, 0.06f};
+    for (usize lod = 0; lod < 4; ++lod) {
+        CHECK(settings.lods[lod].screenSize.defaultValue == screenSizes[lod]);
+        CHECK(settings.lods[lod].reduction.percentTriangles == percents[lod]);
+    }
 }
 
 // 할당에 실패한 되돌려 쓰기는 에셋을 바꾸지 않는다.

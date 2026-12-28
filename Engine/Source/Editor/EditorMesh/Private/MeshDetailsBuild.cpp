@@ -9,6 +9,7 @@
 
 #include <EditorBackend/Documents/EditDocument.h>
 #include <Inspector/InspectorLayoutBuilder.h>
+#include <Inspector/InspectorObjectEntryBox.h>
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -319,6 +320,16 @@ void MeshDetailsLayout::SyncLodSettings() noexcept {
         }
 
         shownLodCount_ = count;
+    }
+
+    if (const SharedPtr<InspectorObjectEntryBox> box = lodSettingsBox_.Lock()) {
+        if (auto shown = box->Refresh(); !shown) {
+            Warn("refresh the LOD settings asset", shown.Error());
+        }
+    }
+
+    if (const SharedPtr<ui::Button> button = generateLodSettingsButton_.Lock()) {
+        button->SetEnabled(CanEdit() && LodCount() > 0);
     }
 
     SyncLodGroup();

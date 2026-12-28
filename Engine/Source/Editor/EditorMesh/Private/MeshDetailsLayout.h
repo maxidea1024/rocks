@@ -7,6 +7,7 @@
 #include "Preview/MeshPreviewState.h"
 
 #include <EditorBackend/Documents/DocumentListener.h>
+#include <EditorBackend/Transactions/TransactionListener.h>
 #include <Inspector/InspectorAssetContext.h>
 #include <Inspector/InspectorLayoutBuilder.h>
 
@@ -33,6 +34,7 @@ namespace rocks {
 class JsonValue;
 class JsonWriter;
 class SkeletalMesh;
+class SkeletalMeshLodSettings;
 class StaticMesh;
 struct MeshMaterialSlot;
 struct MeshSectionInfoEntry;
@@ -89,7 +91,8 @@ class InspectorObjectEntryBox;
 // 정체(위상과 묶음 이름 속성의 bulk 내용)로 기억해 이름·머티리얼 바꾸기에 원본을 다시 열지 않는다.
 //
 // 쓰기: 모두 EditFields 한 번(UE Transaction 제목 — 8.3절 6 표)이다. 같은 값이면 기록이 없다.
-// 명령이 Success가 아니면 Warning 로그다.
+// 명령이 Success가 아니면 Warning 로그다. LOD 설정 에셋의 값을 메시에 옮기는 일만 기록이 없다
+// (FollowLodSettings).
 //
 // 수명: SharedPtr::TryMake로 만든다. Start부터 Release까지 문서·편집 명령을 빌린다. Release는 세부
 // 내용 release 뒤에 창이 부른다. 행 요소는 그 뒤에도 격자가 다음 배치까지 쥐므로 행 delegate는 이
@@ -104,7 +107,8 @@ class InspectorObjectEntryBox;
 //   layouts_[0] = {.type = meshType, .customize = Delegate<Result<void>(InspectorLayoutBuilder&)>::
 //                      CreateRaw(layout.Value().Get(), &MeshDetailsLayout::Customize)};
 class MeshDetailsLayout final : public EnableSharedFromThis<MeshDetailsLayout>,
-                                private DocumentListener {
+                                private DocumentListener,
+                                private TransactionListener {
 public:
     // 지우기 경고의 답이다(참이면 지운다).
     using ConfirmReply = MeshDialogReply;
@@ -121,6 +125,11 @@ public:
     // LOD 그룹의 두 물음(바꾸기 YesNo, LOD Import OkCancel)을 묻는 hook이다(시험 — 비었으면
     // MessageDialog).
     using LodGroupHook = Delegate<void(const Text& message, ConfirmReply&&)>;
+    // 새 LOD 설정 에셋의 경로를 묻는 hook이다(시험 — 비었으면 경로 대화상자). folder와 name은
+    // 처음에 보일 폴더와 이름이고, 고른 논리 경로를 답으로 부른다.
+    using LodSettingsPathReply = Delegate<void(StringView path)>;
+    using LodSettingsPathHook =
+        Delegate<void(StringView folder, StringView name, LodSettingsPathReply&&)>;
     // 호스트 프로파일을 읽는 함수다. LOD 그룹 테이블을 얻는다.
     using ProfileReader = Delegate<Result<void>(TargetProfile& profile)>;
 
@@ -169,6 +178,10 @@ public:
 
     void SetLodGroupHook(LodGroupHook&& hook) noexcept {
         lodGroupHook_ = Move(hook);
+    }
+
+    void SetLodSettingsPathHook(LodSettingsPathHook&& hook) noexcept {
+        lodSettingsPathHook_ = Move(hook);
     }
 
     // LOD 그룹이 처음 필요할 때 한 번 부르고 결과를 창이 닫힐 때까지 쓴다. Start 뒤, 세부를 짓기
@@ -350,6 +363,17 @@ public:
     // 먼저 묻고, 모아 둔 LOD 설정을 버린다. None은 묻지 않고 이름만 지운다. 답하기 전에 메시가
     // 바뀌었으면 Warning 뒤 그대로다. 테이블에 없는 이름은 Warning이다.
     void ChooseLodGroup(StringView name) noexcept;
+    // 스킨 메시의 LOD 설정 에셋을 asset으로 바꾸고 그 값을 LOD에 쓴다(실행 취소 하나). null이면
+    // 참조만 지우고 값은 남긴다. 지금과 같으면 아무 일도 하지 않는다. 고칠 수 없는 문서나 정적
+    // 메시면 Warning이다.
+    void SetLodSettings(ObjectHandle asset) noexcept;
+    // 메시의 LOD 값으로 새 LOD 설정 에셋을 만들어 지정한다. 경로를 먼저 묻는다. 이미 쓰는 경로면
+    // 알리고 만들지 않는다. LOD가 없거나 고칠 수 없는 메시면 Warning이다.
+    void GenerateLodSettings() noexcept;
+    // 메시의 LOD 설정 에셋이다. 없거나 정적 메시면 null이다.
+    ObjectHandle LodSettingsAsset() const noexcept;
+    // LOD lod의 값을 LOD 설정 에셋이 정하는지다. 그 LOD의 축소 설정과 LOD Info는 고칠 수 없다.
+    bool IsLodLocked(uint32 lod) const noexcept;
     // 문서를 고칠 수 있는지다(읽기 전용이 아니다).
     bool CanEdit() const noexcept;
 
@@ -677,6 +701,7 @@ private:
     void SyncHeaders() noexcept;
 
     void OnRevisionChanged(const EditDocument& document, uint64 revision) noexcept override;
+    void OnTransactionEvent(const TransactionEvent& event) noexcept override;
 
     // 지금 모양을 out에 구한다(사용 표 — 원본 LOD마다 ResolveSectionSlots). resolved가 있으면
     // LOD마다 섹션 슬롯도 남긴다(지우기 번호 고침).
@@ -906,19 +931,40 @@ private:
     using SkeletalLodWrite =
         Delegate<Result<bool>(SkeletalMesh& mesh, Span<const SkeletalLodGroupNames> groups,
                               Array<LostClothBinding>& lost)>;
-    bool EditSkeletalLods(StringView title, const SkeletalLodWrite& write) noexcept;
+    // extraFields는 sourceLods·sectionInfo·clothing 말고 write가 더 고치는 필드다.
+    bool EditSkeletalLods(StringView title, const SkeletalLodWrite& write,
+                          Span<const StringView> extraFields = {}) noexcept;
     // 스킨 메시의 ApplyChanges다.
     bool ApplySkeletalChanges() noexcept;
     // 모은 LOD 설정을 쓴 뒤에 모두 지운다(Polyte 설정은 남긴다).
     void ClearStagedLods() noexcept;
-    // LOD Settings 범주에 LOD Import, Number of LODs, Apply Changes 행을 더한다. 행 자리가 모자라면
-    // Warning 뒤 빠진다.
+    // LOD Settings 범주에 LOD Import, Number of LODs, Apply Changes, LOD Settings, Minimum LOD 행을
+    // 더한다. 행 자리가 모자라면 Warning 뒤 빠진다.
     Result<void> AddSkeletalLodSettings(InspectorLayoutBuilder& layout, usize& rowsLeft) noexcept;
     // LOD 범주 끝의 단추 행이 있는지다.
     bool HasLodButtons(uint32 lod) const noexcept;
     // Apply Changes, Remove this LOD, Remove Geometry, Reimport, Reimport (New File) 단추의 행이다.
     InspectorCustomRow MakeLodButtonsRow(uint32 lod) noexcept;
     Result<SharedPtr<ui::Element>> MakeLodButtonsCell(Allocator& allocator, uint32 lod) noexcept;
+
+    // ---- LOD 설정 에셋(MeshDetailsLodSettings.cpp — MeshAnimationAssets 6.9절) ----
+
+    // LOD Settings·Minimum LOD 행을 더하고 두 필드의 기본 행을 숨긴다.
+    Result<void> AddLodSettingsAssetRows(InspectorLayoutBuilder& layout) noexcept;
+    Result<SharedPtr<ui::Element>> MakeLodSettingsAssetCell(Allocator& allocator) noexcept;
+    // 메시의 값이 에셋과 다르면 다시 옮긴다. 실행 취소·다시 실행·LOD 지우기·에셋 편집이 끝날 때마다
+    // 불린다. 기록하지 않으므로 어느 시점으로 되돌려도 값은 그때의 에셋과 같다.
+    void FollowLodSettings() noexcept;
+    Result<void> CopyFromLodSettings(ObjectHandle asset) noexcept;
+    // 에셋이 정하는 LOD의 수다. 메시의 LOD 수보다 클 수 있다.
+    usize LockedLods() const noexcept;
+    // 잠긴 LOD의 수가 바뀌었으면 그 LOD에 모아 둔 축소 설정을 버리고 행을 다시 짓는다.
+    void SyncLockedLods() noexcept;
+    // 새 에셋의 처음 폴더와 이름이다.
+    Result<void> SuggestLodSettingsPath(String& folder, String& name) const noexcept;
+    void CreateLodSettings(StringView path) noexcept;
+    // 에셋을 만들지 못한 까닭을 로그와 알림으로 남긴다.
+    void ReportLodSettingsFailure(Text&& notice, StringView path, ErrorCode error) noexcept;
 
     // ---- LOD 임포트 행(MeshDetailsLodImport.cpp — 10.14절 6) ----
 
@@ -1071,6 +1117,8 @@ private:
     WeakPtr<ui::TextComboBox> lodGroupCombo_;
     WeakPtr<ui::ComboButton> lodImportCombo_;
     WeakPtr<ui::NumericEntryBox> lodCountBox_;
+    WeakPtr<InspectorObjectEntryBox> lodSettingsBox_;
+    WeakPtr<ui::Button> generateLodSettingsButton_;
     // LOD마다 축소 묶음 요소다(Customize가 모양대로 잡는다).
     Array<SettingWidgets> reductionWidgets_;
     SettingWidgets polyteWidgets_{};
@@ -1101,10 +1149,17 @@ private:
     CloseHook closeHook_{};
     RemoveLodHook removeLodHook_{};
     LodGroupHook lodGroupHook_{};
+    LodSettingsPathHook lodSettingsPathHook_{};
     ProfileReader profileReader_{};
     // 읽은 호스트 프로파일이다. 읽기는 한 번만 해 본다.
     UniquePtr<TargetProfile> profile_;
     bool profileAsked_ = false;
+    // 메시에 에셋의 값을 옮기는 동안이다(그 쓰기의 통지가 다시 부르지 않게 한다).
+    bool followingLodSettings_ = false;
+    // 마지막으로 옮기지 못한 까닭이다(같은 까닭의 Warning을 되풀이하지 않는다).
+    ErrorCode followError_ = ErrorCode::None;
+    // 지금 행이 잠근 LOD 수다.
+    usize shownLockedLods_ = 0;
     // 바꾸기를 묻고 있는 그룹이다.
     Name askedLodGroup_;
     // 닫기 물음이 열린 동안 답할 곳이다.

@@ -152,6 +152,12 @@ Result<void> MeshDetailsLayout::Start(const StartArgs& args) noexcept {
         return added;
     }
 
+    if (auto added = args.document->History().AddListener(*this); !added) {
+        args.document->RemoveListener(*this);
+        (void)args.preview->OnChanged().Remove(heard.Value());
+        return added;
+    }
+
     preview_ = args.preview;
     previewChanged_ = heard.Value();
 
@@ -163,6 +169,8 @@ Result<void> MeshDetailsLayout::Start(const StartArgs& args) noexcept {
     lodImport_ = args.lodImport;
     window_ = args.window;
     started_ = true;
+    // 닫혀 있는 동안 에셋이 바뀌었을 수 있다.
+    FollowLodSettings();
     return Result<void>::Success();
 }
 
@@ -172,6 +180,7 @@ void MeshDetailsLayout::Release() noexcept {
     }
 
     started_ = false;
+    document_->History().RemoveListener(*this);
     document_->RemoveListener(*this);
     document_ = nullptr;
     (void)preview_->OnChanged().Remove(previewChanged_);
@@ -188,6 +197,10 @@ void MeshDetailsLayout::Release() noexcept {
     lodCountBox_ = {};
     lodGroupCombo_ = {};
     lodImportCombo_ = {};
+    lodSettingsBox_ = {};
+    generateLodSettingsButton_ = {};
+    followError_ = ErrorCode::None;
+    shownLockedLods_ = 0;
     profileReader_ = {};
     reductionWidgets_.Clear();
     polyteWidgets_ = SettingWidgets{};
@@ -243,6 +256,8 @@ Result<void> MeshDetailsLayout::Customize(InspectorLayoutBuilder& layout) noexce
     applyButton_ = {};
     autoScreenSizeCheck_ = {};
     lodCountBox_ = {};
+    lodSettingsBox_ = {};
+    generateLodSettingsButton_ = {};
     reductionWidgets_.Clear();
     headerWidgets_.Clear();
     if (!buildWidgets_.TryResize(shape_.lods.Size()) ||
