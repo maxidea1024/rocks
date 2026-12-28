@@ -234,6 +234,35 @@ ObjectHandle NetWorldReplication::FindReplicatedLevel(const Guid& key) const noe
     return ObjectHandle{};
 }
 
+bool NetWorldReplication::IsRegisteringLevelOf(uint32 connection,
+                                               StringBuilderBase* name) const noexcept {
+    if (rescanLevels_) {
+        if (name != nullptr) {
+            name->Append("a level that has not been read yet");
+        }
+
+        return true;
+    }
+
+    for (const PlacedLevel& entry : levels_) {
+        const bool waitsForRoom = entry.toldFull && entry.id.IsNull();
+        if (entry.published || entry.refused || waitsForRoom ||
+            replication_.Levels().LinkOf(connection, entry.facts.key) != NetLevelLink::Waiting) {
+            continue;
+        }
+
+        if (name != nullptr) {
+            (void)world_.With<Level>(entry.level, [name](Level& level) noexcept {
+                AppendQuoted(name->Append("level "), level.Name());
+            });
+        }
+
+        return true;
+    }
+
+    return false;
+}
+
 void NetWorldReplication::SyncLevel(ObjectHandle level) noexcept {
     ForEachActorIn(world_, level, [this](ObjectHandle actor) noexcept {
         if (replication_.Find(actor).IsNull() == world_.WantsActorReplication(actor)) {

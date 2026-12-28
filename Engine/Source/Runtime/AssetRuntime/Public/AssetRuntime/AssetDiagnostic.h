@@ -503,6 +503,10 @@ enum class AssetDiagnosticCode : uint16 {
     // 않았다(setting 0), 높이 그림의 sRGB가 켜져 있어 머티리얼이 읽는 값과 다르다(1), 삼각형이
     // 너무 많아 목표에 이르기 전에 멈췄다(2).
     PolyteDisplacement,
+    // 쿠킹한 레벨이나 prefab에 콘텐츠 해시가 없거나, 갖지 않을 타입에 있다(쿠킹 처리기나 게시의
+    // 결함이다 — 오류, Docs/Design/GameNetworking 6.69절). 그대로 게시하면 서버와 클라이언트가
+    // 서로 다른 콘텐츠를 알아채지 못한다.
+    InvalidContentHash,
     // 물리 재질 마스크 임포트의 경고다(Docs/Design/PhysicsModule 14.12절 — detail = 텍셀 수): 여덟
     // 색이 아닌 텍셀이 있다. 그 자리는 머티리얼의 물리 재질을 쓴다.
     UnknownMaskColors

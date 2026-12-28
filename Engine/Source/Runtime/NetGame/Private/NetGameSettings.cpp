@@ -31,6 +31,20 @@ constinit CVar<String> ConnectVar =
     cvar::Var("net.connect", "")
         .Help("Server to join once the default map is open, such as 127.0.0.1:7777.")
         .ConsoleReadOnly();
+constinit CVar<int32> StartTimeoutVar =
+    cvar::Var("net.client.start_timeout_ms", static_cast<int32>(NetDefaultStartTimeoutMs))
+        .Help("Milliseconds a client waits for its player controller and its assets after the "
+              "server let it start. It starts without the assets that are left, and leaves the "
+              "server when anything else is missing. 0 waits forever.")
+        .Range(0, 3'600'000)
+        .Clamp();
+constinit CVar<int32> ServerStartTimeoutVar =
+    cvar::Var("net.session.start_timeout_ms", static_cast<int32>(NetDefaultServerStartTimeoutMs))
+        .Help("Milliseconds a server waits for a player that entered the world to load its levels "
+              "and to receive the first state. A player that takes longer is removed. 0 waits "
+              "forever and is meant for development; release servers use the default instead.")
+        .Range(0, 3'600'000)
+        .Clamp();
 constinit CVar<int32> OverlayVar =
     cvar::Var("net.overlay", 0)
         .Help("Network information on the screen: 0 off, 1 one line, 2 connections, 3 details.")
@@ -41,6 +55,13 @@ constinit CVar<bool> TrustAnyKeyVar =
         .Help("Connect with the public key the server itself reports when none is known. Open to "
               "a man in the middle; meant for development and LAN play.")
         .ConsoleReadOnly();
+#if !ROCKS_BUILD_RELEASE
+constinit CVar<bool> SkipContentCheckVar =
+    cvar::Var("net.dev.skip_content_check", false)
+        .Help("Let clients join whose levels and prefabs were cooked from other content, or whose "
+              "content cannot be compared because it is not cooked. Objects placed in levels may "
+              "then be missing or wrong. Applies to servers started afterwards.");
+#endif
 
 constexpr NetReplicationSettings Defaults{};
 
@@ -123,12 +144,18 @@ constinit CVar<bool> FieldStatsVar =
 Result<void> RegisterNetGameSettings(config::ConfigContext& context) noexcept {
     auto registered = context.Register(
         ServerPortVar, AllowUnverifiedPlayersVar, TrustAnyKeyVar, ServerNameVar, PlayerNameVar,
-        ConnectVar, OverlayVar, MaxObjectsVar, MaxGroupsVar, MaxTokensVar, SkipUntouchedVar,
-        MaxNewNamesVar, AssetWaitWarnVar, RecordGuardsVar, ChecksumVar, VerifyDirtyVar,
-        WarnClientWriteVar, LogApplyVar, FieldStatsVar);
+        ConnectVar, StartTimeoutVar, ServerStartTimeoutVar, OverlayVar, MaxObjectsVar, MaxGroupsVar,
+        MaxTokensVar, SkipUntouchedVar, MaxNewNamesVar, AssetWaitWarnVar, RecordGuardsVar,
+        ChecksumVar, VerifyDirtyVar, WarnClientWriteVar, LogApplyVar, FieldStatsVar);
     if (!registered) {
         return registered;
     }
+
+#if !ROCKS_BUILD_RELEASE
+    if (auto development = context.Register(SkipContentCheckVar); !development) {
+        return development;
+    }
+#endif
 
     return net_game_detail::RegisterCommands(context);
 }
@@ -153,12 +180,28 @@ StringView NetConnectSetting() noexcept {
     return ConnectVar.Get();
 }
 
+uint32 NetStartTimeoutSetting() noexcept {
+    return static_cast<uint32>(StartTimeoutVar.Get());
+}
+
+uint32 NetServerStartTimeoutSetting() noexcept {
+    return static_cast<uint32>(ServerStartTimeoutVar.Get());
+}
+
 uint32 NetOverlaySetting() noexcept {
     return static_cast<uint32>(OverlayVar.Get());
 }
 
 bool NetTrustAnyKeySetting() noexcept {
     return TrustAnyKeyVar.Get();
+}
+
+bool NetSkipContentCheckSetting() noexcept {
+#if ROCKS_BUILD_RELEASE
+    return false;
+#else
+    return SkipContentCheckVar.Get();
+#endif
 }
 
 NetReplicationSettings NetReplicationSetting() noexcept {
