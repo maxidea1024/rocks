@@ -301,9 +301,6 @@ DisplacedCorner RandomCorner(Random& random, const Vec3d& position, const Vec3d&
 }
 
 } // namespace
-} // namespace polyte_tessellation_tests
-
-using namespace polyte_tessellation_tests;
 
 // 바탕 삼각형의 격자는 factor의 모든 조합에서 빈틈없이 patch를 덮고, 뒤집힌 삼각형이 없고, 변마다
 // 그 변의 토막 점만 쓴다.
@@ -525,3 +522,5 @@ TEST(PolyteTessellation_PlacesTheLists) {
     const auto none = PlacePolyteTessellation(Rows, Clusters, 64, 1024, Least - 1);
     CHECK(!none && none.Error() == ErrorCode::CapacityExceeded);
 }
+
+} // namespace polyte_tessellation_tests

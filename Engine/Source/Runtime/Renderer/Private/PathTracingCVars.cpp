@@ -199,10 +199,11 @@ Result<void> RegisterPathTracingCVars(config::ConfigContext& context) noexcept {
         cvars::MaxSubsurfaceBouncesVar, cvars::SubsurfaceGuidingRatioVar,
         cvars::EnergyConservationVar, cvars::DecalRoughnessCutoffVar, cvars::SkyLightSamplingVar,
         cvars::ReferenceAtmosphereVar, cvars::AtmosphereGroundVar, cvars::AnalyticTransmittanceVar,
-        cvars::MaxVolumeStepsVar, cvars::FogDensityClampVar, cvars::HeterogeneousVoxelSizeVar,
-        cvars::ReferenceCloudsVar, cvars::CloudMapResolutionVar, cvars::CloudMapSamplesVar,
-        cvars::CloudMultipleScatteringVar, cvars::CloudRoughnessCutoffVar,
-        cvars::AdaptiveSamplingVar, cvars::AdaptiveErrorThresholdVar, cvars::DenoiserVar);
+        cvars::MaxVolumeStepsVar, cvars::FogDensityClampVar, cvars::VolumeLightSamplingVar,
+        cvars::HeterogeneousVoxelSizeVar, cvars::ReferenceCloudsVar, cvars::CloudMapResolutionVar,
+        cvars::CloudMapSamplesVar, cvars::CloudMultipleScatteringVar,
+        cvars::CloudRoughnessCutoffVar, cvars::AdaptiveSamplingVar,
+        cvars::AdaptiveErrorThresholdVar, cvars::DenoiserVar);
 }
 
 PathTracingSystemSettings PathTracingSystemSettingsFromCVars() noexcept {
