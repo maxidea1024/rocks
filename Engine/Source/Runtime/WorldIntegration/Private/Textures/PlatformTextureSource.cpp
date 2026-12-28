@@ -101,7 +101,8 @@ graphics::TextureDimension GraphicsTextureDimension(TextureDimension dimension) 
 }
 
 Result<void> MakePlatformTextureSource(const TexturePlatformData& data, PlatformBulkReader reader,
-                                       void* context, PlatformTextureSource& out) noexcept {
+                                       void* context, PlatformTextureSource& out,
+                                       uint32 firstMip) noexcept {
     out.mips.Clear();
     out.source = render::CookedTextureSource{};
     const graphics::TextureDimension dimension = GraphicsTextureDimension(data.dimension);
@@ -147,24 +148,29 @@ Result<void> MakePlatformTextureSource(const TexturePlatformData& data, Platform
         return Corrupt();
     }
 
-    // 맨 위 물리 mip(mip O)의 크기가 텍스처 크기다. O = 0이면 메타 크기 그대로다.
-    if (optional == 0) {
+    if (firstMip > streamed) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 맨 위 물리 mip의 크기가 텍스처 크기다. 건너뛴 mip이 없으면 메타 크기 그대로다.
+    const uint32 skipped = firstMip > optional ? firstMip : optional;
+    if (skipped == 0) {
         source.width = data.sizeX;
         source.height = data.sizeY;
         source.depth = volume ? data.sizeZ : 1u;
     } else {
-        const TextureMipData& top = data.mips[optional];
+        const TextureMipData& top = data.mips[skipped];
         source.width = top.sizeX;
         source.height = top.sizeY;
         source.depth = volume ? top.sizeZ : 1u;
     }
 
     source.residentTailMips = data.residentTailMips;
-    if (auto reserved = out.mips.TryReserve(count - optional); !reserved) {
+    if (auto reserved = out.mips.TryReserve(count - skipped); !reserved) {
         return reserved;
     }
 
-    for (uint32 level = optional; level < count; ++level) {
+    for (uint32 level = skipped; level < count; ++level) {
         const TextureMipData& mip = data.mips[level];
         render::CookedTextureMip converted;
         converted.width = mip.sizeX;

@@ -44,6 +44,22 @@ uint64 BytesPerImageOf(const TextureRecord& record, uint64 image) noexcept {
     }
 }
 
+// CheckTextureMipCopy에 줄 텍스처 모양이다. arraySize는 slice 수를 그대로 둔다: 차원이 같은 두
+// 텍스처의 slice 수 비교만 하므로 cube의 6배수도 같은 결과다.
+TextureDesc MipCopyDescOf(const TextureRecord& record) noexcept {
+    TextureDesc desc;
+    desc.dimension = record.dimension;
+    desc.width = record.width;
+    desc.height = record.height;
+    desc.depth = record.depth;
+    desc.arraySize = record.slices;
+    desc.format = record.format;
+    desc.usage = record.usage;
+    desc.mipLevels = record.mipLevels;
+    desc.sampleCount = record.sampleCount;
+    return desc;
+}
+
 } // namespace
 
 Result<void> MetalDevice::UpdateBuffer(BufferHandle handle, uint64 offset,
@@ -225,6 +241,38 @@ Result<void> MetalDevice::UploadBufferFromStaging(BufferHandle handle, uint64 de
     op.target = record->buffer.Get();
     op.targetOffset = destinationOffset;
     op.size = size;
+    return PushUpload(op);
+}
+
+Result<void> MetalDevice::CopyTextureMips(TextureHandle destination, uint32 destinationMip,
+                                          TextureHandle source, uint32 sourceMip,
+                                          uint32 mipCount) noexcept {
+    platform::LockGuard lock(gate_);
+    const TextureRecord* to = textures_.Find(destination.slot);
+    const TextureRecord* from = textures_.Find(source.slot);
+    if (to == nullptr || from == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (destination == source || to->view || from->view) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto valid = CheckTextureMipCopy(MipCopyDescOf(*to), destinationMip, MipCopyDescOf(*from),
+                                     sourceMip, mipCount);
+    if (!valid) {
+        return valid;
+    }
+
+    // 3D의 slice 수는 1이고 blit 하나가 모든 깊이 면이다.
+    UploadOp op;
+    op.kind = UploadOp::Kind::TextureToTexture;
+    op.texture = from->texture.Get();
+    op.level = sourceMip;
+    op.targetTexture = to->texture.Get();
+    op.targetLevel = destinationMip;
+    op.sliceCount = from->slices;
+    op.mipCount = mipCount;
     return PushUpload(op);
 }
 
@@ -600,6 +648,16 @@ Result<uint64> MetalDevice::FlushUploadsLocked() noexcept {
                           destinationBytesPerRow:static_cast<NSUInteger>(op.bytesPerRow)
                         destinationBytesPerImage:static_cast<NSUInteger>(op.bytesPerImage)
                                          options:op.options];
+                    break;
+                case UploadOp::Kind::TextureToTexture:
+                    [blit copyFromTexture:op.texture
+                              sourceSlice:0
+                              sourceLevel:op.level
+                                toTexture:op.targetTexture
+                         destinationSlice:0
+                         destinationLevel:op.targetLevel
+                               sliceCount:op.sliceCount
+                               levelCount:op.mipCount];
                     break;
                 }
             }

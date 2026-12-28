@@ -58,6 +58,8 @@ public:
         // value는 (mip << 32) | 원본 byte다. 사각형은 LastTextureRegion()이다.
         UpdateTextureRegion,
         UploadFromStaging,
+        // value는 MipCopies()의 순번이다.
+        CopyTextureMips,
         RequestReadback,
         WriteTimestamp,
         PushMarker,
@@ -458,6 +460,9 @@ public:
     Result<graphics::GpuFencePoint> SubmitUploads() noexcept override;
     graphics::UploadStats UploadStatistics() const noexcept override;
     Result<graphics::StagingBuffer> AcquireStaging(uint64 bytes) noexcept override;
+    Result<void> CopyTextureMips(graphics::TextureHandle destination, uint32 destinationMip,
+                                 graphics::TextureHandle source, uint32 sourceMip,
+                                 uint32 mipCount) noexcept override;
     Result<void> UploadTextureFromStaging(graphics::TextureHandle texture, uint32 mipLevel,
                                           graphics::StagingHandle staging,
                                           uint64 offset) noexcept override;
@@ -473,6 +478,19 @@ public:
     usize CollectTimestamps(Span<graphics::TimestampSample> out) noexcept override;
     Result<graphics::ClockCalibration>
     CalibrateClocks(graphics::QueueKind queue = graphics::QueueKind::Graphics) noexcept override;
+
+    // 받아들인 CopyTextureMips 하나다(부른 순서).
+    struct MipCopy {
+        graphics::TextureHandle destination;
+        uint32 destinationMip = 0;
+        graphics::TextureHandle source;
+        uint32 sourceMip = 0;
+        uint32 mipCount = 0;
+    };
+
+    Span<const MipCopy> MipCopies() const noexcept {
+        return mipCopies_.View();
+    }
 
     // 마지막 UpdateTextureRegion의 사각형과 원본 행 간격이다(시험이 lane 전달을 확인한다).
     graphics::TextureRegion2D LastTextureRegion() const noexcept {
@@ -724,6 +742,8 @@ private:
         graphics::PixelFormat format = graphics::PixelFormat::Unknown;
         uint32 sampleCount = 1;
         bool comparison = false;
+        // 만든 설정이다(view는 원 텍스처의 것 — CopyTextureMips 규칙 검사).
+        graphics::TextureDesc desc;
     };
 
     // view가 묶이는 원 텍스처 범위의 상태가 모두 allowed 가운데 하나인지 본다(아니면 검증 오류).
@@ -939,6 +959,7 @@ private:
     graphics::StagingPool staging_;
     uint8 readbackFill_ = 0;
     graphics::TextureRegion2D lastRegion_{};
+    Array<MipCopy> mipCopies_;
     uint64 lastRegionPitch_ = 0;
     graphics::TimestampRing timestamps_;
     Array<uint64> timestampPool_;

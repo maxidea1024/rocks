@@ -6,6 +6,26 @@
 // 업로드·readback(GX8)·GPU 계측(GX9)·fence·소유권(GX10)이다(GlesDevice.h).
 namespace rocks::graphics::gles {
 
+namespace {
+
+// CheckTextureMipCopy에 줄 텍스처 모양이다. arraySize는 slice 수를 그대로 둔다: 차원이 같은 두
+// 텍스처의 slice 수 비교만 하므로 cube의 6배수도 같은 결과다.
+TextureDesc MipCopyDescOf(const TextureRecord& record) noexcept {
+    TextureDesc desc;
+    desc.dimension = record.dimension;
+    desc.width = record.width;
+    desc.height = record.height;
+    desc.depth = record.depth;
+    desc.arraySize = record.slices;
+    desc.format = record.format;
+    desc.usage = record.usage;
+    desc.mipLevels = record.mipLevels;
+    desc.sampleCount = record.sampleCount;
+    return desc;
+}
+
+} // namespace
+
 TimestampReadState GlesTimestampSource::ReadTimestamps(TimestampRange range,
                                                        uint64* ticks) noexcept {
     for (uint32 index = 0; index < range.count; ++index) {
@@ -169,6 +189,50 @@ Result<void> GlesDevice::UpdateTextureRegion(TextureHandle handle, uint32 mipLev
                       format->externalFormat, format->externalType, source);
     if (rowLength) {
         gl_.PixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> GlesDevice::CopyTextureMips(TextureHandle destination, uint32 destinationMip,
+                                         TextureHandle source, uint32 sourceMip,
+                                         uint32 mipCount) noexcept {
+    auto owner = ownership_.Check();
+    if (!owner) {
+        return owner;
+    }
+
+    const TextureRecord* to = textures_.Find(destination.slot);
+    const TextureRecord* from = textures_.Find(source.slot);
+    if (to == nullptr || from == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (destination == source || to->isView || from->isView) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto valid = CheckTextureMipCopy(MipCopyDescOf(*to), destinationMip, MipCopyDescOf(*from),
+                                     sourceMip, mipCount);
+    if (!valid) {
+        return valid;
+    }
+
+    if (!MakeCurrentForResources()) {
+        return Fail("cannot make the OpenGL context current");
+    }
+
+    // mip마다 한 번이다. 배열 layer·cube 면·3D 깊이 면은 모두 z 구간이다(ES 3.2 18.4절).
+    for (uint32 index = 0; index < mipCount; ++index) {
+        const uint32 level = sourceMip + index;
+        const uint32 layers = from->dimension == TextureDimension::Texture3D
+                                  ? MipExtent(from->depth, level)
+                                  : from->slices;
+        gl_.CopyImageSubData(from->texture, from->target, static_cast<GLint>(level), 0, 0, 0,
+                             to->texture, to->target, static_cast<GLint>(destinationMip + index), 0,
+                             0, 0, static_cast<GLsizei>(MipExtent(from->width, level)),
+                             static_cast<GLsizei>(MipExtent(from->height, level)),
+                             static_cast<GLsizei>(layers));
     }
 
     return Result<void>::Success();

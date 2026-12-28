@@ -759,6 +759,10 @@ public:
 
     Result<StagingBuffer> AcquireStaging(uint64 bytes) noexcept override;
 
+    Result<void> CopyTextureMips(TextureHandle destination, uint32 destinationMip,
+                                 TextureHandle source, uint32 sourceMip,
+                                 uint32 mipCount) noexcept override;
+
     Result<void> UploadTextureFromStaging(TextureHandle handle, uint32 mipLevel,
                                           StagingHandle staging, uint64 offset) noexcept override;
 

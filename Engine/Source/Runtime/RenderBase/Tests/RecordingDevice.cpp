@@ -22,7 +22,7 @@ RecordingDevice::RecordingDevice(Allocator& allocator) noexcept
       shaders_(allocator), bufferViews_(allocator), constantBuffers_(allocator),
       retired_(allocator), readbacks_(allocator),
       staging_(allocator, stagingSource_, graphics::DefaultStagingBudgetBytes),
-      timestamps_(allocator), timestampPool_(allocator) {
+      mipCopies_(allocator), timestamps_(allocator), timestampPool_(allocator) {
     stagingSource_.allocator = &allocator;
     tickSource_.pool = &timestampPool_;
     // compute 그룹 수 한도는 D3D12와 같은 축별 65535다(SetComputeGroupLimit로 바꾼다).
@@ -162,6 +162,35 @@ Result<void> RecordingDevice::UploadTextureFromStaging(TextureHandle texture, ui
     pendingUpload_ = pendingUpload_ || marked.IsOk();
     Record(Op::UploadFromStaging, mipLevel);
     return marked;
+}
+
+Result<void> RecordingDevice::CopyTextureMips(TextureHandle destination, uint32 destinationMip,
+                                              TextureHandle source, uint32 sourceMip,
+                                              uint32 mipCount) noexcept {
+    const TextureState* to = textures_.Find(destination.slot);
+    const TextureState* from = textures_.Find(source.slot);
+    if (to == nullptr || from == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (destination == source || to->view || from->view) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto valid = CheckTextureMipCopy(to->desc, destinationMip, from->desc, sourceMip, mipCount);
+    if (!valid) {
+        return valid;
+    }
+
+    auto pushed =
+        mipCopies_.TryPushBack(MipCopy{destination, destinationMip, source, sourceMip, mipCount});
+    if (!pushed) {
+        return Result<void>::Failure(pushed.Error());
+    }
+
+    pendingUpload_ = true;
+    Record(Op::CopyTextureMips, mipCopies_.Size() - 1);
+    return Result<void>::Success();
 }
 
 Result<void> RecordingDevice::UploadBufferFromStaging(BufferHandle buffer, uint64 destinationOffset,
@@ -724,7 +753,13 @@ Result<TextureHandle> RecordingDevice::CreateTexture(const TextureDesc& desc,
         return Result<TextureHandle>::Failure(createTextureError_);
     }
 
+    // 나중에 채우는 텍스처에 초기 픽셀을 주는 것은 모든 장치가 거부한다.
+    if (desc.deferredContents && !pixels.IsEmpty()) {
+        return Result<TextureHandle>::Failure(ErrorCode::InvalidArgument);
+    }
+
     TextureState state;
+    state.desc = desc;
     const uint32 mipLevels =
         desc.mipLevels == 0 || desc.mipLevels > MaxTrackedMips ? 1u : desc.mipLevels;
     const uint32 slices = TextureSliceCount(desc) == 0 ? 1u : TextureSliceCount(desc);

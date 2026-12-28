@@ -2,6 +2,68 @@
 
 namespace rocks::graphics::d3d12 {
 
+namespace {
+
+// CheckTextureMipCopy에 줄 텍스처 모양이다. arraySize는 slice 수를 그대로 둔다: 차원이 같은 두
+// 텍스처의 slice 수 비교만 하므로 cube의 6배수도 같은 결과다.
+TextureDesc MipCopyDescOf(const TextureRecord& record) noexcept {
+    TextureDesc desc;
+    desc.dimension = record.dimension;
+    desc.width = record.width;
+    desc.height = record.height;
+    desc.depth = record.depth;
+    desc.arraySize = record.slices;
+    desc.format = record.format;
+    desc.usage = record.usage;
+    desc.mipLevels = record.mipLevels;
+    desc.sampleCount = record.sampleCount;
+    return desc;
+}
+
+// CopyTextureMips의 상태 전이를 모아 한 번에 낸다. 가득 차면 나눠 낸다.
+class MipCopyBarriers {
+public:
+    explicit MipCopyBarriers(ID3D12GraphicsCommandList& list) noexcept : list_(list) {
+    }
+
+    // subresource 하나를 제출한 상태에서 copy로(toResting이면 거꾸로) 바꾼다. 이미 같은 상태면
+    // 넣지 않는다.
+    void Add(const TextureRecord& record, uint32 mipLevel, uint32 slice, D3D12_RESOURCE_STATES copy,
+             bool toResting) noexcept {
+        const D3D12_RESOURCE_STATES resting = record.committed.At(mipLevel, slice);
+        if (resting == copy) {
+            return;
+        }
+
+        if (count_ == Capacity) {
+            Flush();
+        }
+
+        const uint32 subresource =
+            d3d12::SubresourceIndex(mipLevel, slice, 0, record.mipLevels, record.slices);
+        barriers_[count_] =
+            TransitionSubresource(record.resource.Get(), subresource, toResting ? copy : resting,
+                                  toResting ? resting : copy);
+        ++count_;
+    }
+
+    void Flush() noexcept {
+        if (count_ != 0) {
+            list_.ResourceBarrier(count_, barriers_);
+            count_ = 0;
+        }
+    }
+
+private:
+    static constexpr uint32 Capacity = 32;
+
+    ID3D12GraphicsCommandList& list_;
+    D3D12_RESOURCE_BARRIER barriers_[Capacity] = {};
+    uint32 count_ = 0;
+};
+
+} // namespace
+
 // 버퍼 구간을 동기로 읽는다(시험·캡처용). 업로드 기록 뒤에 복사를 붙여 앞선 갱신 뒤의 내용을
 // 본다. 버퍼는 COMMON에서 복사 원본으로 암묵 승격된다.
 Result<void> D3D12Device::ReadBuffer(BufferHandle handle, uint64 offset, Span<uint8> out) noexcept {
@@ -364,6 +426,69 @@ Result<void> D3D12Device::UploadBufferFromStaging(BufferHandle handle, uint64 de
     uploadList_->CopyBufferRegion(record->resource.Get(), destinationOffset,
                                   static_cast<ID3D12Resource*>(memory.Value().resource),
                                   sourceOffset, size);
+    return Result<void>::Success();
+}
+
+Result<void> D3D12Device::CopyTextureMips(TextureHandle destination, uint32 destinationMip,
+                                          TextureHandle source, uint32 sourceMip,
+                                          uint32 mipCount) noexcept {
+    platform::LockGuard lock(gate_);
+    const TextureRecord* to = textures_.Find(destination.slot);
+    const TextureRecord* from = textures_.Find(source.slot);
+    if (to == nullptr || from == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (destination == source || to->view || from->view) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto valid = CheckTextureMipCopy(MipCopyDescOf(*to), destinationMip, MipCopyDescOf(*from),
+                                     sourceMip, mipCount);
+    if (!valid) {
+        return valid;
+    }
+
+    auto opened = OpenUploadList();
+    if (!opened) {
+        return opened;
+    }
+
+    // 업로드 기록은 프레임 기록보다 먼저 실행되므로 제출한 상태(committed)에서 복사 상태로
+    // 바꿨다가 되돌린다(CopyTextureFrom과 같은 규칙). barrier를 한데 모아 복사끼리 기다리지 않게
+    // 한다.
+    MipCopyBarriers barriers(*uploadList_.Get());
+    const auto transition = [&](bool toResting) noexcept {
+        for (uint32 index = 0; index < mipCount; ++index) {
+            for (uint32 slice = 0; slice < from->slices; ++slice) {
+                barriers.Add(*to, destinationMip + index, slice, D3D12_RESOURCE_STATE_COPY_DEST,
+                             toResting);
+                barriers.Add(*from, sourceMip + index, slice, D3D12_RESOURCE_STATE_COPY_SOURCE,
+                             toResting);
+            }
+        }
+
+        barriers.Flush();
+    };
+    transition(false);
+    for (uint32 index = 0; index < mipCount; ++index) {
+        for (uint32 slice = 0; slice < from->slices; ++slice) {
+            // 3D는 subresource 하나가 모든 깊이 면이다.
+            D3D12_TEXTURE_COPY_LOCATION target = {};
+            target.pResource = to->resource.Get();
+            target.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+            target.SubresourceIndex = d3d12::SubresourceIndex(destinationMip + index, slice, 0,
+                                                              to->mipLevels, to->slices);
+            D3D12_TEXTURE_COPY_LOCATION origin = {};
+            origin.pResource = from->resource.Get();
+            origin.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+            origin.SubresourceIndex =
+                d3d12::SubresourceIndex(sourceMip + index, slice, 0, from->mipLevels, from->slices);
+            uploadList_->CopyTextureRegion(&target, 0, 0, 0, &origin, nullptr);
+        }
+    }
+
+    transition(true);
     return Result<void>::Success();
 }
 

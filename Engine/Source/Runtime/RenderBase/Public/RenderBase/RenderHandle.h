@@ -122,6 +122,20 @@ public:
                              RenderRetireSink* sink = nullptr) noexcept;
     Result<void> BindPipeline(RenderHandle handle, graphics::PipelineHandle pipeline) noexcept;
 
+    // Ready 텍스처 handle이 가리키는 장치 텍스처를 texture로 바꾸고 옛 것을 돌려준다
+    // (TextureStreaming 5.6절 — mip 전송의 게시). handle 값은 그대로라 프레임 packet·머티리얼
+    // 텍스처 표·UI 등록을 다시 만들지 않아도 다음 조회부터 새 텍스처를 본다. 옛 텍스처의 Retire는
+    // 호출자가 한다(GPU가 다 쓴 뒤의 해제는 장치가 맡는다). 렌더 lane에서 기록 중이 아닐 때 부른다.
+    // 실패(표는 바뀌지 않는다): 모르는 handle StaleHandle, 텍스처가 아니면 TypeMismatch, lease가
+    // 남아 있으면 Busy(기록이 옛 텍스처를 쓰고 있다 — 다음 lane 작업에서 다시 한다),
+    // Pending·Failed는 NotFound, Retired면 ShuttingDown(호출자가 새 텍스처를 Retire한다), null
+    // texture이거나 Retire 대행자가 있는 handle이면 InvalidArgument(그 장치 텍스처의 소유자가 따로
+    // 있다). 사용 예:
+    //   auto old = handles.ExchangeTexture(handle, grown);
+    //   device.Retire(old ? old.Value() : grown);
+    Result<graphics::TextureHandle> ExchangeTexture(RenderHandle handle,
+                                                    graphics::TextureHandle texture) noexcept;
+
     // Pending handle을 Failed로 바꾼다(error는 진단용으로 남는다).
     Result<void> MarkFailed(RenderHandle handle, ErrorCode error) noexcept;
 

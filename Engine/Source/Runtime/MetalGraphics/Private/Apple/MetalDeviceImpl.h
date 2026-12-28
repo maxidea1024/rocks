@@ -209,7 +209,10 @@ struct UploadOp {
         // buffer(bufferOffset, bytesPerRow, bytesPerImage) → texture(slice, level, origin, extent)
         BufferToTexture,
         // texture(slice, level, extent) → buffer(bufferOffset, bytesPerRow, bytesPerImage)
-        TextureToBuffer
+        TextureToBuffer,
+        // texture(sourceSlice 0부터, level부터) → targetTexture(targetLevel부터), 모든 slice와
+        // mipCount개의 mip
+        TextureToTexture
     };
 
     Kind kind = Kind::BufferToBuffer;
@@ -228,6 +231,11 @@ struct UploadOp {
     // 쓴다).
     MTLOrigin origin = {0, 0, 0};
     MTLBlitOption options = MTLBlitOptionNone;
+    // TextureToTexture의 대상과 구간이다.
+    id<MTLTexture> targetTexture = nil;
+    uint32 targetLevel = 0;
+    uint32 sliceCount = 1;
+    uint32 mipCount = 1;
 };
 
 // 스트리밍 staging 메모리(Shared MTLBuffer)를 만들고 없앤다(StagingPool의 backend).
@@ -325,6 +333,9 @@ public:
     Result<GpuFencePoint> SubmitUploads() noexcept override;
     UploadStats UploadStatistics() const noexcept override;
     Result<StagingBuffer> AcquireStaging(uint64 bytes) noexcept override;
+    Result<void> CopyTextureMips(TextureHandle destination, uint32 destinationMip,
+                                 TextureHandle source, uint32 sourceMip,
+                                 uint32 mipCount) noexcept override;
     Result<void> UploadTextureFromStaging(TextureHandle texture, uint32 mipLevel,
                                           StagingHandle staging, uint64 offset) noexcept override;
     Result<void> UploadBufferFromStaging(BufferHandle buffer, uint64 destinationOffset,

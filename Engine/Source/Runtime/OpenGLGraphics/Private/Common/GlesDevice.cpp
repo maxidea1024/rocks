@@ -519,8 +519,8 @@ Result<TextureHandle> GlesDevice::CreateTexture(const TextureDesc& desc,
     // 대신하지 않고 Unsupported다(Docs/Design/PixelFormat 8.3절). 다른 인자 검사보다 먼저 한다.
     const bool renderTarget = HasTextureUsage(desc.usage, TextureUsage::RenderTarget);
     const bool depthTarget = HasTextureUsage(desc.usage, TextureUsage::DepthStencil);
-    // 렌더 타깃·깊이·Storage 비트는 초기 픽셀이 없다(업로드하지 않는다).
-    const bool attachment = desc.usage != TextureUsage::Sampled;
+    // 초기 픽셀이 없는 텍스처다(업로드하지 않는다).
+    const bool empty = TextureStartsEmpty(desc);
     const GlesTextureFormat* format = FindTextureFormat(desc.format, features_);
     if (IsValidPixelFormat(desc.format) && IsValidTextureDimension(desc.dimension) &&
         !HasPixelFormatCaps(GetPixelFormatCaps(desc.format), RequiredPixelFormatCaps(desc))) {
@@ -575,7 +575,7 @@ Result<TextureHandle> GlesDevice::CreateTexture(const TextureDesc& desc,
                          (desc.width % info.blockWidth == 0 && desc.height % info.blockHeight == 0);
     if (format == nullptr || desc.width > MaxTextureExtent || desc.height > MaxTextureExtent ||
         size == 0 || !aligned || desc.mipLevels > MaxMipLevels ||
-        (attachment ? pixels.Size() != 0 : pixels.Size() != size)) {
+        (empty ? pixels.Size() != 0 : pixels.Size() != size)) {
         return Result<TextureHandle>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -652,7 +652,7 @@ Result<TextureHandle> GlesDevice::CreateTexture(const TextureDesc& desc,
         HasPixelFormatCaps(GetPixelFormatCaps(desc.format), PixelFormatCaps::Filterable) ||
         (desc.sampler.comparison && depthFormat);
     record.sampler = CreateSampler(desc.sampler, record.samplerFilterable);
-    if (!attachment) {
+    if (!empty) {
         // 첫 행을 v = 0에 둔다. UV (0,0)이 이미지 좌상단이 되어 D3D12와 결과가 같다.
         usize offset = 0;
         for (uint32 level = 0; level < desc.mipLevels; ++level) {

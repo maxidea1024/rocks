@@ -562,7 +562,8 @@ Result<TextureHandle> MetalDevice::CreateTexture(const TextureDesc& desc,
     const bool renderTarget = HasTextureUsage(desc.usage, TextureUsage::RenderTarget);
     const bool depthTarget = HasTextureUsage(desc.usage, TextureUsage::DepthStencil);
     const bool storage = HasTextureUsage(desc.usage, TextureUsage::Storage);
-    const bool attachment = renderTarget || depthTarget || storage;
+    // 초기 픽셀이 없는 텍스처다(업로드하지 않는다).
+    const bool empty = TextureStartsEmpty(desc);
     const PixelFormatInfo& info = GetPixelFormatInfo(desc.format);
     const bool depth =
         info.kind == PixelFormatKind::Depth || info.kind == PixelFormatKind::DepthStencil;
@@ -570,7 +571,7 @@ Result<TextureHandle> MetalDevice::CreateTexture(const TextureDesc& desc,
     const bool aligned = !info.topLevelBlockAligned ||
                          (desc.width % info.blockWidth == 0 && desc.height % info.blockHeight == 0);
     if (size == 0 || !aligned || desc.mipLevels > MaxMipLevels ||
-        (attachment ? pixels.Size() != 0 : pixels.Size() != size) || (depthTarget && !depth)) {
+        (empty ? pixels.Size() != 0 : pixels.Size() != size) || (depthTarget && !depth)) {
         return Result<TextureHandle>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -660,7 +661,7 @@ Result<TextureHandle> MetalDevice::CreateTexture(const TextureDesc& desc,
         return FailWith<TextureHandle>("newTextureWithDescriptor");
     }
 
-    if (!attachment) {
+    if (!empty) {
         usize offset = 0;
         for (uint32 level = 0; level < desc.mipLevels; ++level) {
             const uint64 bytes = MipBytes(record, level);

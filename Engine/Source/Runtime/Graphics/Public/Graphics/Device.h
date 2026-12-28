@@ -902,6 +902,19 @@ public:
                                              const TextureRegion2D& region, uint64 sourceRowPitch,
                                              Span<const uint8> pixels) noexcept = 0;
 
+    // 텍스처 mip 구간을 다른 텍스처로 복사한다(GPU 복사, 모든 slice·깊이 면 — TextureStreaming
+    // 5.6절, UE CopySharedMips). 상주 mip 수를 바꾼 새 텍스처에 옛 텍스처의 공유 mip을 옮길 때
+    // 쓴다. 프레임 기록이 아니라 업로드 기록에 쌓이므로 프레임 밖에서 부르고, 실행 순서는
+    // UploadTextureFromStaging과 같다: 앞서 부른 업로드 뒤, 다음 제출 앞이다. 부른 뒤 source를 바로
+    // Retire해도 된다(복사가 끝날 때까지 장치가 붙든다).
+    // 실패: 모르는 handle StaleHandle, view·같은 텍스처·CheckTextureMipCopy 규칙 위반
+    // InvalidArgument.
+    // 사용 예(256×256 9-mip을 512×512 10-mip으로 올림 — 옛 mip 0–8이 새 mip 1–9다):
+    //   device.CopyTextureMips(grown, 1, current, 0, 9);
+    virtual Result<void> CopyTextureMips(TextureHandle destination, uint32 destinationMip,
+                                         TextureHandle source, uint32 sourceMip,
+                                         uint32 mipCount) noexcept = 0;
+
     // 쌓인 업로드 기록을 지금 제출하고 그 완료 지점을 돌려준다(소유 스레드). 쌓인 것이 없으면 null
     // 지점이다. 기록 중이면 Busy다.
     virtual Result<GpuFencePoint> SubmitUploads() noexcept = 0;
