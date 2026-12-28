@@ -94,7 +94,7 @@ RenderSceneConnection::RenderSceneConnection(Allocator& allocator, RenderSceneRe
       subsurfaceProfileSlots_(allocator), toonProfileSlots_(allocator),
       specularProfileSlots_(allocator), sparseVolumeTextureSlots_(allocator),
       lightmapAtlasSlots_(allocator), releases_(allocator), removedScenes_(allocator),
-      swap_(allocator) {
+      polyteReports_(allocator), swap_(allocator) {
 }
 
 RenderSceneConnection::~RenderSceneConnection() noexcept {
@@ -195,7 +195,12 @@ RenderSceneConnection::AddWorld(RenderSceneSubsystem& world) noexcept {
         return Result<render::RenderSceneId>::Failure(ErrorCode::ShuttingDown);
     }
 
+    if (auto attached = AttachPolyteReport(world); !attached) {
+        return Result<render::RenderSceneId>::Failure(attached.Error());
+    }
+
     if (auto pushed = worlds_.TryPushBack(&world); !pushed) {
+        DetachPolyteReport(world);
         return Result<render::RenderSceneId>::Failure(pushed.Error());
     }
 
@@ -204,6 +209,7 @@ RenderSceneConnection::AddWorld(RenderSceneSubsystem& world) noexcept {
             world.RuntimeMaterials(), host != nullptr ? host->Objects().Names() : nullptr);
         !attached) {
         (void)worlds_.TryPopBack();
+        DetachPolyteReport(world);
         return Result<render::RenderSceneId>::Failure(attached.Error());
     }
 
@@ -223,10 +229,56 @@ void RenderSceneConnection::RemoveWorld(RenderSceneSubsystem& world) noexcept {
             }
 
             runtimeMaterials_.DetachStore(world.RuntimeMaterials());
+            DetachPolyteReport(world);
             (void)worlds_.TryRemoveAt(index);
             return;
         }
     }
+}
+
+Result<void> RenderSceneConnection::AttachPolyteReport(const RenderSceneSubsystem& world) noexcept {
+    for (PolyteReportSlot& slot : polyteReports_) {
+        if (slot.world == nullptr) {
+            slot.world = &world;
+            return Result<void>::Success();
+        }
+    }
+
+    auto made = UniquePtr<render::RenderPolyteReport>::TryMake(allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    PolyteReportSlot slot;
+    slot.world = &world;
+    slot.report = Move(made.Value());
+    return polyteReports_.TryPushBack(Move(slot));
+}
+
+void RenderSceneConnection::DetachPolyteReport(const RenderSceneSubsystem& world) noexcept {
+    for (PolyteReportSlot& slot : polyteReports_) {
+        if (slot.world == &world) {
+            slot.world = nullptr;
+            return;
+        }
+    }
+}
+
+const RenderSceneConnection::PolyteReportSlot*
+RenderSceneConnection::FindPolyteReport(const RenderSceneSubsystem& world) const noexcept {
+    for (const PolyteReportSlot& slot : polyteReports_) {
+        if (slot.world == &world) {
+            return &slot;
+        }
+    }
+
+    return nullptr;
+}
+
+render::RenderPolyteUse
+RenderSceneConnection::PolyteUseOf(const RenderSceneSubsystem& world) const noexcept {
+    const PolyteReportSlot* slot = FindPolyteReport(world);
+    return slot != nullptr ? slot->report->Read(world.SceneId().index) : render::RenderPolyteUse{};
 }
 
 Result<SlotHandle> RenderSceneConnection::Allocate(SlotPool& pool) noexcept {
@@ -2129,6 +2181,10 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
         }
 
         packet.scene = world.SceneId();
+        if (const PolyteReportSlot* slot = FindPolyteReport(world); slot != nullptr) {
+            packet.polyteReport = slot->report.Get();
+        }
+
         if (index == 0) {
             carryAdds(packet.changes);
         }

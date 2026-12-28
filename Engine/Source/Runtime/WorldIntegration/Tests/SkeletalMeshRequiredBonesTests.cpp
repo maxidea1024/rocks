@@ -75,6 +75,32 @@ struct BonesRig : SlotRig {
                });
     }
 
+    // Polyte가 있는 메시다.
+    SharedPtr<const SkinnedMeshShared> PolyteMesh() noexcept {
+        auto mesh = Mesh();
+        if (mesh) {
+            // 방금 만든 사본이라 아직 아무도 읽지 않는다.
+            const_cast<SkinnedMeshShared&>(*mesh).hasPolyte = true;
+        }
+
+        return mesh;
+    }
+
+    // 렌더 장면이 고른 값이다. 고정 LOD와 달리 Polyte를 끄지 않는다.
+    bool Select(int32 lod, bool drawsPolyte) noexcept {
+        return With([&](SkeletalMeshComponent& c) noexcept {
+            c.SetDesiredLodFromRender(lod);
+            c.SetDrawsPolyteFromRender(drawsPolyte);
+            return true;
+        });
+    }
+
+    bool HasLods(int32 predicted, int32 drawn) noexcept {
+        return With([&](SkeletalMeshComponent& c) noexcept {
+            return c.PredictedLod() == predicted && c.RenderLod() == drawn;
+        });
+    }
+
     bool ForceLod(int32 lod) noexcept {
         return With(
             [&](SkeletalMeshComponent& c) noexcept { return c.SetForcedLodModel(lod + 1).IsOk(); });
@@ -253,6 +279,48 @@ TEST(SkeletalMeshRequiredBones_FollowerChanges) {
                 rig.fixture.world->Tick(0.0).IsOk() && rig.Tick(StepSeconds));
         CHECK(rig.IsPose(0.0f, ClipArm(3.0f * Step)));
     }
+}
+
+// Polyte로 LOD 0을 그리면 평가하지 않는 본도 기준 local로 부모를 따른다. 움직이던 자세에 멈추지
+// 않는다. 같은 LOD를 보통 메시로 그리면 멈춘다(Docs/Design/Polyte 8.1.1절).
+TEST(SkeletalMeshRequiredBones_PolyteDrawsRemovedBone) {
+    for (const bool drawsPolyte : {true, false}) {
+        BonesRig rig;
+        REQUIRE(rig.ready && rig.Use(HeroAsset, rig.PolyteMesh()) && rig.PlayMoving());
+        REQUIRE(rig.Select(0, drawsPolyte) && rig.Tick(StepSeconds));
+        CHECK(rig.IsPose(0.0f, ClipArm(Step)) && rig.HasLods(0, 0));
+
+        REQUIRE(rig.Select(FarLod, drawsPolyte) && rig.Tick(StepSeconds));
+        CHECK(rig.HasLods(FarLod, drawsPolyte ? 0 : FarLod));
+        CHECK(rig.IsPose(0.0f, drawsPolyte ? ReferenceArm : ClipArm(Step)));
+
+        // 그리는 LOD만 바뀌어도 다시 만든다. 가까워지면 다시 평가한다.
+        REQUIRE(rig.Select(FarLod, true) && rig.Tick(StepSeconds));
+        CHECK(rig.IsReference() && rig.HasLods(FarLod, 0));
+        REQUIRE(rig.Select(0, drawsPolyte) && rig.Tick(StepSeconds));
+        CHECK(rig.IsPose(0.0f, ClipArm(4.0f * Step)));
+    }
+}
+
+// 보통 메시인 leader를 따르는 follower가 Polyte로 LOD 0을 그리면 leader가 그 본을 채운다.
+TEST(SkeletalMeshRequiredBones_PolyteFollower) {
+    BonesRig rig;
+    REQUIRE(rig.ready && rig.Use(HeroAsset, rig.Mesh()) && rig.PlayMoving());
+    const ObjectHandle follower = rig.AddFollower(rig.PolyteMesh());
+    REQUIRE(!follower.IsNull() && rig.Select(0, false) && rig.Tick(StepSeconds));
+    CHECK(rig.IsPose(0.0f, ClipArm(Step)));
+
+    REQUIRE(rig.WithOther(follower, [&]() noexcept { return rig.Select(-1, true); }));
+    REQUIRE(rig.Select(FarLod, false) && rig.Tick(StepSeconds));
+    CHECK(rig.HasLods(FarLod, FarLod) && rig.IsReference());
+    CHECK(rig.WithOther(follower, [&]() noexcept { return rig.HasLods(FarLod, 0); }));
+
+    // follower가 보통 메시로 돌아가면 더하지 않는다.
+    REQUIRE(rig.WithOther(follower, [&]() noexcept { return rig.Select(-1, false); }));
+    REQUIRE(rig.Select(0, false) && rig.Tick(StepSeconds));
+    REQUIRE(rig.Select(FarLod, false) && rig.Tick(StepSeconds));
+    CHECK(rig.IsPose(0.0f, ClipArm(3.0f * Step)));
+    CHECK(rig.WithOther(follower, [&]() noexcept { return rig.HasLods(FarLod, FarLod); }));
 }
 
 // 숨긴 본은 body가 있어도 계산하지 않는다. 기본 옵션은 숨긴 본도 계산한다.
