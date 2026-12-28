@@ -2,6 +2,7 @@
 #include "ControlRigAnimationSettings.h"
 #include "ControlRigComponentState.h"
 #include "ControlRigLinkMath.h"
+#include "ControlRigMoveCheck.h"
 
 #include <Base/NumericLimits.h>
 #include <ControlRig/RigExecuteInput.h>
@@ -113,6 +114,7 @@ Result<RigExecuteResult> ControlRigComponent::Execute(Name event, double seconds
 
     auto ran = Ran::Failure(ErrorCode::NotFound);
     if (state_->rig.HasEvent(RigEvent::Named, event)) {
+        state_->needsSolve = true;
         ran = !isIdle || Construct(seconds)
                   ? Ran::Success(state_->rig.Execute(event, MakeInput(seconds)))
                   : Ran::Failure(ErrorCode::NotReady);
@@ -142,6 +144,7 @@ void ControlRigComponent::RequestConstruction() noexcept {
 void ControlRigComponent::ResetSimulation() noexcept {
     if (Instance() != nullptr) {
         state_->rig.ResetSimulation();
+        state_->needsSolve = true;
     }
 }
 
@@ -200,13 +203,26 @@ bool ControlRigComponent::RunSteps(double seconds) noexcept {
     wasTeleported_ = false;
     if (isInterrupted) {
         state.rig.InterruptState();
+        state.needsSolve = true;
     }
 
-    if (!CheckMemory(ReadInputs())) {
+    if (!CheckMemory(ReadInputs()) || (NeedsSolve() && !Solve(seconds))) {
         return false;
     }
 
+    KeepOutputs();
+    if (!CheckMemory(SortOutputs())) {
+        return false;
+    }
+
+    WriteOutputs(isInterrupted ? TeleportMode::TeleportPhysics : TeleportMode::None);
+    return true;
+}
+
+bool ControlRigComponent::Solve(double seconds) noexcept {
+    detail::ControlRigComponentState& state = *state_;
     RigHierarchy& rig = state.rig.Hierarchy();
+    RememberInputs();
     if (resetsToInitial) {
         (void)rig.ResetToInitial(RigElementKind::Bone);
     }
@@ -216,24 +232,82 @@ bool ControlRigComponent::RunSteps(double seconds) noexcept {
         return false;
     }
 
-    if (state.rig.Execute(RigEvent::Forward, MakeInput(seconds)).isComplete) {
-        if (!Notify(solveFinished, ControlRigRunPhase::AfterSolve)) {
-            return false;
-        }
-
-        KeepOutputs();
-    } else {
-        // 반만 풀린 자세를 다음 프레임이 이어받지 않게 한다. 출력은 앞에 적어 둔 것이다.
-        (void)rig.ResetToInitial(RigElementKind::Bone);
-        state.rig.InterruptState();
+    // beforeSolve까지 바꾼 것은 이번 풀이가 읽는다. 뒤에 바꾼 것은 다음에 푼다.
+    state.needsSolve = !CanRest();
+    state.isSolved = state.rig.Execute(RigEvent::Forward, MakeInput(seconds)).isComplete;
+    if (state.isSolved) {
+        return Notify(solveFinished, ControlRigRunPhase::AfterSolve);
     }
 
-    if (!CheckMemory(SortOutputs())) {
+    // 반만 풀린 자세를 다음 프레임이 이어받지 않게 한다. 출력은 앞에 적어 둔 것이다.
+    (void)rig.ResetToInitial(RigElementKind::Bone);
+    state.rig.InterruptState();
+    state.needsSolve = true;
+    return true;
+}
+
+bool ControlRigComponent::CanRest() noexcept {
+    if (!evaluatesOnlyWhenMoved) {
         return false;
     }
 
-    WriteOutputs(isInterrupted ? TeleportMode::TeleportPhysics : TeleportMode::None);
-    return true;
+    const bool changes = state_->rig.Rig().program->ChangesWithoutInput();
+    if (!changes && resetsToInitial) {
+        return true;
+    }
+
+    if (!state_->hasReportedNoRest) {
+        state_->hasReportedNoRest = true;
+        Log::Warning(LogControlRigAnimation, "Control rig {Asset} is solved every frame: {Reason}",
+                     state_->rig.Rig().asset,
+                     changes ? StringView("its result changes over time, or it writes a variable")
+                             : StringView("its bones are not reset to the initial pose"));
+    }
+
+    return false;
+}
+
+bool ControlRigComponent::NeedsSolve() noexcept {
+    // 켜고 끄는 것과 resetsToInitial은 언제든 바뀐다.
+    if (state_->needsSolve || !CanRest()) {
+        return true;
+    }
+
+    const detail::ControlRigMoveThresholds thresholds{positionThreshold, rotationThreshold,
+                                                      scaleThreshold};
+    if (detail::HasMoved(state_->solvedPlace, WorldTransformOrComponents().ToTransform3d(),
+                         thresholds)) {
+        return true;
+    }
+
+    const Span<const ControlRigLinkSlot> slots = state_->links.Slots();
+    usize solved = 0;
+    for (const ControlRigLinkSlot& slot : slots) {
+        solved += slot.hasSolvedInput ? 1 : 0;
+    }
+
+    // 이어지거나 끊긴 입력이 있으면 수가 다르거나, 견줄 것이 없다.
+    bool isChanged = solved != state_->inputs.Size();
+    for (const detail::ControlRigElementInput& input : state_->inputs) {
+        const ControlRigLinkSlot& slot = slots[input.link];
+        isChanged = isChanged || !slot.hasSolvedInput ||
+                    detail::HasMoved(slot.solvedInput, input.target, thresholds);
+    }
+
+    return isChanged;
+}
+
+void ControlRigComponent::RememberInputs() noexcept {
+    state_->solvedPlace = WorldTransformOrComponents().ToTransform3d();
+    const Span<ControlRigLinkSlot> slots = state_->links.Slots();
+    for (ControlRigLinkSlot& slot : slots) {
+        slot.hasSolvedInput = false;
+    }
+
+    for (const detail::ControlRigElementInput& input : state_->inputs) {
+        slots[input.link].solvedInput = input.target;
+        slots[input.link].hasSolvedInput = true;
+    }
 }
 
 bool ControlRigComponent::CheckMemory(const Result<void>& result) noexcept {
@@ -287,9 +361,15 @@ bool ControlRigComponent::Construct(double seconds) noexcept {
         return false;
     }
 
-    return rig.ConstructionSerial() == serial ||
-           (CheckMemory(RefreshLinks()) &&
-            Notify(constructionFinished, ControlRigRunPhase::AfterConstruction));
+    if (rig.ConstructionSerial() == serial) {
+        return true;
+    }
+
+    // 다시 만든 계층에는 푼 결과가 없다.
+    state_->needsSolve = true;
+    state_->isSolved = false;
+    return CheckMemory(RefreshLinks()) &&
+           Notify(constructionFinished, ControlRigRunPhase::AfterConstruction);
 }
 
 // --- 입력 ---
@@ -363,6 +443,11 @@ void ControlRigComponent::WriteInputs() noexcept {
 // --- 출력 ---
 
 void ControlRigComponent::KeepOutputs() noexcept {
+    // 풀지 않은 프레임에도 한다. 그 사이에 이어진 출력이 있을 수 있다.
+    if (!state_->isSolved) {
+        return;
+    }
+
     const RigHierarchy& rig = state_->rig.Hierarchy();
     const Span<ControlRigLinkSlot> slots = state_->links.Slots();
     for (usize index = 0; index < slots.Size(); ++index) {

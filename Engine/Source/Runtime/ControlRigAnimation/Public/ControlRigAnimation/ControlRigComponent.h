@@ -188,6 +188,26 @@ public:
                    Help = "Puts the bones back to the initial pose before each solve.")
     bool resetsToInitial = true;
 
+    // 켜면 입력이나 이 컴포넌트의 자리가 마지막으로 풀 때보다 문턱을 넘게 바뀌었거나, 함수로 값을
+    // 바꾼 프레임에만 푼다(UE lazy evaluation). 풀지 않는 프레임에는 beforeSolve와 solveFinished를
+    // 내지 않고, 앞의 결과를 출력에 쓴다. 시간이나 상태에 따라 달라지는 rig와, resetsToInitial을
+    // 끈 rig는 경고하고 매 프레임 푼다. 컨트롤이나 피벗에 프레임마다 쌓는 rig는 알아내지 못한다.
+    ROCKS_PROPERTY(Edit, Category = "Control Rig|Evaluation", DisplayName = "Only When Moved",
+                   Help = "Solves the rig only when an input, this component or a value changed.")
+    bool evaluatesOnlyWhenMoved = false;
+    // 셋 모두 0이면 조금만 달라도 풀고, 음수면 그 성분은 보지 않는다. 자리는 rig 기준이다.
+    ROCKS_PROPERTY(Edit, Category = "Control Rig|Evaluation", EnableIf = "evaluatesOnlyWhenMoved",
+                   Units = "Centimeters",
+                   Help = "Movement that solves the rig again; negative ignores movement.")
+    float positionThreshold = 0.1f;
+    ROCKS_PROPERTY(Edit, Category = "Control Rig|Evaluation", EnableIf = "evaluatesOnlyWhenMoved",
+                   Units = "Degrees",
+                   Help = "Rotation that solves the rig again; negative ignores rotation.")
+    float rotationThreshold = 0.5f;
+    ROCKS_PROPERTY(Edit, Category = "Control Rig|Evaluation", EnableIf = "evaluatesOnlyWhenMoved",
+                   Help = "Scale change that solves the rig again; negative ignores scale.")
+    float scaleThreshold = 0.01f;
+
 protected:
     Result<void> OnRegister() noexcept override;
     void OnStart() noexcept override;
@@ -250,6 +270,14 @@ private:
     // 예약된 만들기를 한다. 거짓이면 이번에는 더 하지 않는다.
     bool Construct(double seconds) noexcept;
     Result<void> ReadInputs() noexcept;
+    // 읽은 입력으로 풀지다(12.5절).
+    bool NeedsSolve() noexcept;
+    // 입력이 그대로면 쉬어도 되는 rig인지다. 아니면 한 번 알린다.
+    bool CanRest() noexcept;
+    // 지금의 입력을 다음에 견줄 것으로 적는다.
+    void RememberInputs() noexcept;
+    // 거짓이면 남은 일을 하지 않는다.
+    bool Solve(double seconds) noexcept;
     void WriteInputs() noexcept;
     // 출력할 요소의 자리를 적어 둔다.
     void KeepOutputs() noexcept;

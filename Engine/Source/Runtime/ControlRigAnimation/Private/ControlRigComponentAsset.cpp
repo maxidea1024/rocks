@@ -237,6 +237,8 @@ void ControlRigComponent::BindRig() noexcept {
     state_->needsBind = false;
     state_->wantsConstruction = false;
     state_->isInterrupted = true;
+    state_->needsSolve = true;
+    state_->hasReportedNoRest = false;
     if (GetState() == ComponentState::Playing) {
         // 다음 프레임부터 입력 뒤에 돌게 한다. 실패하면 그때 다시 한다.
         (void)RefreshLinks();

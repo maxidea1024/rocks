@@ -58,7 +58,7 @@ Result<void> RigProgramLinker::Link() noexcept {
         &RigProgramLinker::LinkVariables,    &RigProgramLinker::FillInstanceImage,
         &RigProgramLinker::LinkEvents,       &RigProgramLinker::LinkNodes,
         &RigProgramLinker::LinkCopies,       &RigProgramLinker::LinkLoops,
-        &RigProgramLinker::LinkInstructions,
+        &RigProgramLinker::LinkInstructions, &RigProgramLinker::FindChanges,
     };
     for (const Step step : Steps) {
         if (auto done = (this->*step)(); !done) {
@@ -219,6 +219,8 @@ Result<void> RigProgramLinker::LinkVariables() noexcept {
         return reserved;
     }
 
+    firstVariableByte_ = instanceBytes_;
+    firstVariableArray_ = static_cast<uint32>(program_.instanceArrays_.Size());
     HashMap<Name, uint32> used(allocator_);
     uint64 initialNumbers = 0;
     for (const RigProgramVariable& variable : tables_.variables) {

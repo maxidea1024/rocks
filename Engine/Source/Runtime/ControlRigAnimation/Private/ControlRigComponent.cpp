@@ -5,9 +5,11 @@
 #include <ControlRig/ControlRigInstance.h>
 #include <ControlRig/RigProgram.h>
 #include <ControlRig/RigTransformMath.h>
+#include <ControlRig/RigValueTraits.h>
 #include <ControlRigAnimation/ControlRigComponent.generated.h>
 #include <ControlRigAnimation/ControlRigComponent.h>
 #include <Core/Move.h>
+#include <Platform/Memory.h>
 #include <World/Actor.generated.h>
 #include <World/Actor.h>
 #include <World/World.h>
@@ -102,6 +104,7 @@ bool ControlRigComponent::IsRunning() const noexcept {
 void ControlRigComponent::OnLinksAssigned() noexcept {
     if (state_) {
         state_->needsLinks = true;
+        state_->needsSolve = true;
     }
 }
 
@@ -115,8 +118,9 @@ Result<uint32> ControlRigComponent::AddLink(const ControlRigLink& link) noexcept
     }
 
     // 표에 더하지 못하면 다음에 처음부터 만든다.
-    if (state_ && !state_->needsLinks) {
-        state_->needsLinks = !state_->links.Append();
+    if (state_) {
+        state_->needsLinks = state_->needsLinks || !state_->links.Append();
+        state_->needsSolve = true;
     }
 
     if (auto notified = NotifyChanged<&ControlRigComponent::links_>(); !notified) {
@@ -136,8 +140,11 @@ Result<void> ControlRigComponent::RemoveLink(uint32 index) noexcept {
     }
 
     (void)links_.TryRemoveAt(index);
-    if (state_ && !state_->needsLinks) {
-        state_->links.Remove(index);
+    if (state_) {
+        state_->needsSolve = true;
+        if (!state_->needsLinks) {
+            state_->links.Remove(index);
+        }
     }
 
     if (auto notified = NotifyChanged<&ControlRigComponent::links_>(); !notified) {
@@ -161,6 +168,10 @@ Result<void> ControlRigComponent::SetLinks(Span<const ControlRigLink> links) noe
         if (auto kept = state_->links.Rearrange(links_.View(), links); !kept) {
             return kept;
         }
+    }
+
+    if (state_) {
+        state_->needsSolve = true;
     }
 
     links_ = Move(copy);
@@ -227,8 +238,24 @@ Result<void> ControlRigComponent::UpdateTickOrder() noexcept {
 
 Result<void> ControlRigComponent::SetControlValue(Name control, RigControlType type,
                                                   const RigControlValue& value) noexcept {
-    return Instance() != nullptr ? state_->rig.SetControlValue(control, type, value)
-                                 : Result<void>::Failure(ErrorCode::NotReady);
+    if (Instance() == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    // 만들기를 기다리는 동안의 값은 만든 뒤에 들어가고, 만들면 어차피 푼다.
+    ControlRigInstance& rig = state_->rig;
+    const uint32 element = rig.IsConstructionRequested()
+                               ? RigHierarchy::NoElement
+                               : rig.Hierarchy().Find({RigElementKind::Control, control});
+    if (element == RigHierarchy::NoElement) {
+        return rig.SetControlValue(control, type, value);
+    }
+
+    // 게임이 프레임마다 같은 값을 주어도 rig는 쉴 수 있다.
+    const RigControlValue before = rig.Hierarchy().ControlValue(element);
+    auto set = rig.SetControlValue(control, type, value);
+    state_->needsSolve = state_->needsSolve || !(rig.Hierarchy().ControlValue(element) == before);
+    return set;
 }
 
 Result<void> ControlRigComponent::SetVariable(Name variable, const RigValueView& value) noexcept {
@@ -245,7 +272,13 @@ Result<void> ControlRigComponent::SetVariable(Name variable, const RigValueView&
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
-    return detail::WriteRigVariable(value, state_->rig.Variable(index));
+    const RigValueSlot slot = state_->rig.Variable(index);
+    const bool isSame =
+        !value.IsArray() && !slot.IsArray() && value.Type() == slot.Type() &&
+        platform::MemoryEquals(value.Data(), slot.Data(), RigValueLayoutOf(slot.Type()).size);
+    auto written = detail::WriteRigVariable(value, slot);
+    state_->needsSolve = state_->needsSolve || (written && !isSame);
+    return written;
 }
 
 Result<uint32> ControlRigComponent::FindPlacedElement(const RigElementKey& key) const noexcept {
@@ -338,9 +371,18 @@ ControlRigComponent::SetElementTransform(const RigElementKey& element, const Tra
             rig.Transform(found.Value(), RigSpace::Global, options.pose));
     }
 
+    const detail::ControlRigElementValue before = detail::ReadRigElement(rig, found.Value());
     if (!detail::MoveRigElement(rig, found.Value(), move)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
+
+    // solveFinished에서 옮긴 본은 이번 출력만 바꾼다. 다음 풀이가 처음 자세로 되돌린다.
+    const bool isOutputOnly = state_->phase == ControlRigRunPhase::AfterSolve &&
+                              element.kind == RigElementKind::Bone &&
+                              options.pose == RigPoseKind::Current;
+    const bool isChanged = options.pose != RigPoseKind::Current ||
+                           !(detail::ReadRigElement(rig, found.Value()) == before);
+    state_->needsSolve = state_->needsSolve || (isChanged && !isOutputOnly);
 
     // 만들기를 기다리는 동안 먼저 준 값보다 이것이 뒤다.
     return isWaiting

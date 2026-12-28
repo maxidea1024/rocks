@@ -67,6 +67,12 @@ private:
     Result<void> AddCondition(uint32& operand, bool isSwitch) noexcept;
     bool AreJumpsValid(uint32 index, const RigProgram::Event& event) noexcept;
     bool AreEventCallsValid() noexcept;
+    // RigProgram::ChangesWithoutInput를 정한다.
+    Result<void> FindChanges() noexcept;
+    // 이 자리가 변수인지다.
+    bool IsVariable(const Location& location) const noexcept;
+    // 프레임이 지난 것만으로 다른 결과를 남기는 명령인지다.
+    bool ChangesByItself(const RigInstruction& instruction) const noexcept;
 
     // 인스턴스의 블록이나 배열 표에 자리를 잡는다.
     Result<void> PlaceValue(RigValueType type, bool isArray, uint32 constant,
@@ -92,6 +98,9 @@ private:
     OpenLoop openLoops_[RigProgramLimits::LoopDepth];
     uint32 openLoopCount_ = 0;
     uint64 instanceBytes_ = 0;
+    // 인스턴스의 블록과 배열 표에서 변수가 시작하는 곳이다. 작업이 그 앞에 있다.
+    uint64 firstVariableByte_ = 0;
+    uint32 firstVariableArray_ = 0;
     // JumpTable들이 쓰는 항목의 합이다.
     uint64 jumpEntries_ = 0;
 };

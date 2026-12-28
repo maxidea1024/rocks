@@ -7,6 +7,7 @@
 #include <Base/Types.h>
 #include <ControlRig/ControlRigInstance.h>
 #include <Core/Containers/Array.h>
+#include <Core/Math/Transform.h>
 #include <Core/Memory/Allocator.h>
 #include <Object/ObjectHandle.h>
 
@@ -48,6 +49,14 @@ struct ControlRigComponentState {
     bool needsLinks = true;
     // 도는 중에 만들기를 요청했다. 다음 프레임에 한다.
     bool wantsConstruction = false;
+    // 입력이 그대로여도 다음에는 풀어야 한다(12.5절).
+    bool needsSolve = true;
+    // 계층에 온전히 푼 결과가 있다.
+    bool isSolved = false;
+    // 쉬지 못하는 rig라고 알렸다. 다시 연결하면 지운다.
+    bool hasReportedNoRest = false;
+    // 마지막으로 풀 때의 이 컴포넌트의 자리다.
+    Transform3d solvedPlace;
     // 돌 수 없던 프레임이 있었다.
     bool isInterrupted = true;
     // 도는 중에 rig를 놓았거나 등록을 풀었거나 잇기를 바꿨다. 남은 일을 하지 않는다.

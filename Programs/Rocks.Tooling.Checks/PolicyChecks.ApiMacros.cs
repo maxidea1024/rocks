@@ -148,6 +148,7 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/ControlRigAnimation/Private/ControlRigElementValue.h",
         "Engine/Source/Runtime/ControlRigAnimation/Private/ControlRigInputWriter.h",
         "Engine/Source/Runtime/ControlRigAnimation/Private/ControlRigLinkMath.h",
+        "Engine/Source/Runtime/ControlRigAnimation/Private/ControlRigMoveCheck.h",
         // 시험이 클립 리타깃 명령의 인수와 게임 값 읽기를 직접 돌린다(PoseRetarget 6.5절 — EngineModular 링크).
         "Engine/Source/Developer/PoseRetargetCommandlets/Private/ClipRetargetArguments.h",
         "Engine/Source/Developer/PoseRetargetCommandlets/Private/RetargetGameValueText.h",

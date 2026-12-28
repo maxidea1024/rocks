@@ -30,6 +30,9 @@ struct ControlRigLinkSlot {
     // 출력할 요소의 rig 기준 자리다. rig를 풀지 않은 프레임에도 쓴다.
     Transform3d value;
     bool hasValue = false;
+    // 마지막으로 풀 때 넣은 요소의 자리다(12.5절). 입력에만 있다.
+    Transform3d solvedInput;
+    bool hasSolvedInput = false;
 };
 
 } // namespace rocks::detail

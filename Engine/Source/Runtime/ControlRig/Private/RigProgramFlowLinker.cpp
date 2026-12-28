@@ -184,6 +184,82 @@ bool RigProgramLinker::AreEventCallsValid() noexcept {
     return true;
 }
 
+bool RigProgramLinker::IsVariable(const Location& location) const noexcept {
+    // 쓸 수 있는 자리는 작업과 변수뿐이다.
+    return location.home == RigProgram::Home::InstanceArrays
+               ? location.offset >= firstVariableArray_
+               : location.home == RigProgram::Home::Instance &&
+                     location.offset >= firstVariableByte_;
+}
+
+bool RigProgramLinker::ChangesByItself(const RigInstruction& instruction) const noexcept {
+    switch (instruction.opcode) {
+    case RigOpcode::Call: {
+        const RigProgram::Node& node = program_.nodes_[instruction.first];
+        const RigNodeType& type = node.registered.type;
+        if (type.changesOverTime || (type.stateSize != 0 && type.stateUse != RigStateUse::Cache)) {
+            return true;
+        }
+
+        for (uint32 index = 0; index < node.outputCount; ++index) {
+            if (IsVariable(program_.outputs_[node.firstOutput + index].location)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+    case RigOpcode::Copy:
+        return IsVariable(program_.copies_[instruction.first].target);
+    case RigOpcode::LoopBegin: {
+        const RigProgram::Loop& loop = program_.loops_[instruction.first];
+        return (loop.hasIndex && IsVariable(loop.index)) ||
+               (loop.hasRatio && IsVariable(loop.ratio)) ||
+               (loop.hasElement && IsVariable(loop.element));
+    }
+    default:
+        return false;
+    }
+}
+
+Result<void> RigProgramLinker::FindChanges() noexcept {
+    const uint32 forward = program_.FindEvent(RigEvent::Forward);
+    if (forward == RigProgram::NoIndex) {
+        return Result<void>::Success();
+    }
+
+    // Forward와 그것이 부르는 이벤트다. 저마다 한 번만 본다.
+    Array<uint32> found(allocator_);
+    Array<bool> isFound(allocator_);
+    if (auto resized = isFound.TryResize(program_.events_.Size()); !resized) {
+        return resized;
+    }
+
+    if (auto reserved = found.TryReserve(program_.events_.Size()); !reserved) {
+        return reserved;
+    }
+
+    isFound[forward] = true;
+    (void)found.TryPushBack(forward);
+    for (usize next = 0; next < found.Size(); ++next) {
+        const RigProgram::Event& event = program_.events_[found[next]];
+        for (uint32 index = event.firstInstruction; index < event.endInstruction; ++index) {
+            const RigInstruction& instruction = program_.instructions_[index];
+            if (ChangesByItself(instruction)) {
+                program_.changesWithoutInput_ = true;
+                return Result<void>::Success();
+            }
+
+            if (instruction.opcode == RigOpcode::CallEvent && !isFound[instruction.first]) {
+                isFound[instruction.first] = true;
+                (void)found.TryPushBack(instruction.first);
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> RigProgramLinker::LinkInstructions() noexcept {
     if (auto added = program_.instructions_.TryAppend(tables_.instructions); !added) {
         return added;

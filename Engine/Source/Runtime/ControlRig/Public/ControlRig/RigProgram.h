@@ -93,6 +93,13 @@ public:
         return static_cast<uint32>(nodes_.Size());
     }
 
+    // 입력, 변수, 컨트롤이 그대로여도 Forward의 결과가 달라질 수 있는지다. 이런 rig는 매 프레임
+    // 푼다: 시간을 읽거나 상태를 갖는 노드(RigStateUse::Cache는 빼고)가 있거나, 변수에 쓴다.
+    // Forward가 부르는 이벤트도 본다. 컨트롤, 피벗, 메타데이터에 프레임마다 쌓는 것은 알지 못한다.
+    bool ChangesWithoutInput() const noexcept {
+        return changesWithoutInput_;
+    }
+
     // 노드 종류의 키다. 등록한 모듈의 글자다.
     StringView NodeKey(uint32 node) const noexcept {
         return nodes_[node].registered.type.key;
@@ -213,6 +220,7 @@ private:
     // 표의 이름이 든 풀이다. 노드가 이름의 글자를 읽고 새 이름을 만들 때 쓴다.
     NamePool* names_ = nullptr;
     bool isLinked_ = false;
+    bool changesWithoutInput_ = false;
 };
 
 } // namespace rocks

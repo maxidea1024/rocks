@@ -157,8 +157,22 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ControlRigComponent::evaluatesOnlyWhenMoved",
+      "id": "6130b91c98ad43369d821096e7c052e7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ControlRigComponent::links_",
       "id": "72486de8d84143b69e99da9fc0265b3d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigComponent::positionThreshold",
+      "id": "c9ab4da2a59048dd8b3d77949f9029f6",
       "aliases": [],
       "retired": false
     },
@@ -173,6 +187,20 @@
       "kind": "field",
       "name": "rocks::ControlRigComponent::rig_",
       "id": "cebd91e2d1974395b3c75b2d146338b3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigComponent::rotationThreshold",
+      "id": "8471a74e11e140c98b96423ef72801e6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigComponent::scaleThreshold",
+      "id": "29ff9ef08279455eac01571ebd5805bb",
       "aliases": [],
       "retired": false
     },
