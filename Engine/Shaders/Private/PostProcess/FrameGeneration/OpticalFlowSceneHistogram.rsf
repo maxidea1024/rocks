@@ -1,4 +1,4 @@
-// 장면 바뀜 히스토그램 CS다(엔진 셰이더 타입 OpticalFlowSceneHistogramCompute — Docs/Design/Renderer 55.5절
+// 장면 바뀜 히스토그램 CS다(엔진 셰이더 타입 OpticalFlowSceneHistogramCompute — Docs/Design/Renderer 57.5절
 // FG1b, FidelityFX v1.1.4 ffx_opticalflow_generate_scd_histogram_pass.hlsl). 화면을 3×3으로 나눠(묶음 z) 칸
 // 256개를 센다. 32×8 묶음이고 thread 하나가 가로 네 픽셀을 128줄 간격으로 읽는다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"

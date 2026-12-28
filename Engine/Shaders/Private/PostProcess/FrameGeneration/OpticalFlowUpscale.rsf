@@ -1,4 +1,4 @@
-// optical flow 늘리기 CS다(엔진 셰이더 타입 OpticalFlowUpscaleCompute — Docs/Design/Renderer 55.5절 FG1b,
+// optical flow 늘리기 CS다(엔진 셰이더 타입 OpticalFlowUpscaleCompute — Docs/Design/Renderer 57.5절 FG1b,
 // FidelityFX v1.1.4 ffx_opticalflow_scale_optical_flow_advanced_pass_v5.hlsl). 둘레 네 움직임 가운데 luma가 가장
 // 비슷한 것을 두 배로 늘려 다음(더 고운) 단계의 예측으로 쓴다. 4×4×4 묶음이다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"

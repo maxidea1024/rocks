@@ -1,4 +1,4 @@
-// optical flow field CS다(엔진 셰이더 타입 FrameInterpolationFlowFieldCompute — Docs/Design/Renderer 55.5절 FG2,
+// optical flow field CS다(엔진 셰이더 타입 FrameInterpolationFlowFieldCompute — Docs/Design/Renderer 57.5절 FG2,
 // FidelityFX v1.1.4 ffx_frameinterpolation_optical_flow_vector_field_pass.hlsl). 블록의 움직임을 둘레와 섞어 고르고
 // 가운데 시각의 블록에 쓴다. 8×8 묶음이다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"

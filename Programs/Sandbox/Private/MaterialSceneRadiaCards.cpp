@@ -6,6 +6,8 @@
 #include <Core/Math/Vector3.h>
 #include <Platform/Memory.h>
 #include <Platform/PlatformMath.h>
+#include <RenderData/RenderInstanceSlotFlag.h>
+#include <Renderer/InstanceChunk.h>
 #include <stdio.h>
 
 using namespace rocks;
@@ -33,6 +35,18 @@ constexpr double RadiaSceneRoughSpecular = 0.45;
 constexpr double RadiaSceneDielectricF0 = 0.04;
 // 기본 cached exposure 4 EV의 배율이다.
 constexpr double RadiaScenePreExposure = 1.0 / 16.0;
+
+// 묶음 컴포넌트의 변환이다. 배율이 균일해서 회전한 자식에 shear가 없다. 앞의 두 물체는 서로 다른
+// chunk의 자리에 있다.
+constexpr double RadiaSceneComponentScale = 2.0;
+constexpr uint32 RadiaSceneSharedGroup = 0;
+constexpr uint32 RadiaSceneMirroredSlot = render::InstanceChunkSlots + 1;
+
+Mat4d RadiaSceneComponent() noexcept {
+    return Mat4d::Scale(Vec3d::Splat(RadiaSceneComponentScale)) *
+           MakeRotation(Quatd::FromUnitAxisAngle(Vec3d(0.0, 0.6, 0.8), 0.4)) *
+           Mat4d::Translation(Vec3d(250.0, -40.0, 30.0));
+}
 
 // 가장자리에서 이만큼(texel) 안의 texel은 대조하지 않는다.
 constexpr double RadiaSceneEdgeMargin = 0.05;
@@ -361,6 +375,62 @@ Mat4d RadiaCardSceneTransform(RadiaCardSceneObject object) noexcept {
     return MakeRotation(turn) * Mat4d::Translation(Vec3d(700.0, 0.0, 200.0));
 }
 
+render::SceneInstance RadiaCardSceneInstance(RadiaCardSceneMode mode,
+                                             RadiaCardSceneObject object) noexcept {
+    const uint32 index = static_cast<uint32>(object);
+    if (mode != RadiaCardSceneMode::Groups) {
+        return render::SceneInstance{index, 0};
+    }
+
+    if (object == RadiaCardSceneObject::Position) {
+        return render::SceneInstance{RadiaSceneSharedGroup, 0};
+    }
+
+    return object == RadiaCardSceneObject::MirroredPosition
+               ? render::SceneInstance{RadiaSceneSharedGroup, RadiaSceneMirroredSlot}
+               : render::SceneInstance{index - 1, 0};
+}
+
+RadiaCardSceneGroups::RadiaCardSceneGroups(
+    render::RenderMeshId mesh, Span<const render::RenderMaterialId> materials) noexcept {
+    const Mat4d component = RadiaSceneComponent();
+    const Mat4d toComponent = component.TryInverse().Value();
+    for (uint32 index = 0; index < RadiaCardSceneObjectCount; ++index) {
+        const RadiaCardSceneObject object = static_cast<RadiaCardSceneObject>(index);
+        const render::SceneInstance instance =
+            RadiaCardSceneInstance(RadiaCardSceneMode::Groups, object);
+        const Mat4d local = RadiaCardSceneTransform(object) * toComponent;
+        for (int column = 0; column < 3; ++column) {
+            for (int row = 0; row < 4; ++row) {
+                locals[index].columns[column][row] = static_cast<float>(local.At(row, column));
+            }
+        }
+
+        slots[index] = instance.slot;
+        flags[index] = static_cast<uint8>(render::RenderInstanceSlotReset);
+        generations[index] = 1;
+        render::RenderInstanceAdd& add = adds[instance.row];
+        add.id = render::RenderInstanceId{SlotHandle{instance.row, 1}};
+        add.desc.kind = render::RenderInstanceKind::InstancedStaticMesh;
+        add.desc.mesh = mesh;
+        add.desc.localToWorld = component;
+        add.desc.actorWorldPosition = component.GetTranslation();
+        add.desc.sectionMaterials = materials.Slice(index, 1);
+        render::RenderInstanceGroupUpdate& update = updates[instance.row];
+        update.id = add.id;
+        update.values.slotCount = instance.slot + 1;
+        // 묶음의 물체는 이어져 있다.
+        const usize count = update.transformSlots.Size() + 1;
+        const usize first = index + 1 - count;
+        update.transformSlots = Span<const uint32>(slots + first, count);
+        update.transforms = Span<const render::RenderInstanceMatrix>(locals + first, count);
+        update.transformFlags = Span<const uint8>(flags + first, count);
+        update.generations = Span<const uint32>(generations + first, count);
+        update.randomSlots = update.transformSlots;
+        update.randoms = Span<const float>(randoms + first, count);
+    }
+}
+
 render::ViewDesc MakeRadiaCardSceneView() noexcept {
     render::ViewDesc view;
     view.id = render::ViewId{SlotHandle{0, 1}};
@@ -391,8 +461,9 @@ render::RendererSystemSettings RadiaCardSceneSettings(uint32 frame) noexcept {
     return settings;
 }
 
-void CheckRadiaCardScene(const render::RadiaScene& radia, const RadiaCardSceneReadback& read,
-                         bool dilated, RadiaCardSceneCheck check) noexcept {
+void CheckRadiaCardScene(const render::RadiaScene& radia, RadiaCardSceneMode mode,
+                         const RadiaCardSceneReadback& read, bool dilated,
+                         RadiaCardSceneCheck check) noexcept {
     const usize texels = static_cast<usize>(read.size) * read.size;
     const bool sized = texels > 0 && read.depth.Size() == texels * 2 &&
                        read.albedo.Size() == texels * 4 && read.normal.Size() == texels * 2 &&
@@ -404,7 +475,8 @@ void CheckRadiaCardScene(const render::RadiaScene& radia, const RadiaCardSceneRe
 
     for (uint32 index = 0; index < RadiaCardSceneObjectCount; ++index) {
         const RadiaCardSceneObject object = static_cast<RadiaCardSceneObject>(index);
-        const uint32 placed = radia.MeshCardsOf(index);
+        const render::SceneInstance instance = RadiaCardSceneInstance(mode, object);
+        const uint32 placed = radia.MeshCardsOf(instance.row, instance.slot);
         check(placed != render::NoRadiaMeshCards, "scene RD the object has cards");
         if (placed == render::NoRadiaMeshCards) {
             continue;
@@ -421,13 +493,14 @@ void CheckRadiaCardScene(const render::RadiaScene& radia, const RadiaCardSceneRe
                         result);
         }
 
-        printf("    scene RD object %u, dilation %u: %u cards, %u pages (%u unmapped), %u surface, "
-               "%u filled, %u empty and %u wrong texels, depth %.6f, color %.4f (mean %.4f, filled "
-               "%.4f), normal %.4f, emissive %.4f\n",
-               index, dilated ? 1u : 0u, result.cards, result.pages, result.unmapped,
-               result.surface, result.filled, result.empty, result.wrongCoverage, result.depthError,
-               result.colorError, result.meanError, result.filledColorError, result.normalError,
-               result.emissiveError);
+        printf(
+            "    scene RD %s object %u, dilation %u: %u cards, %u pages (%u unmapped), %u surface, "
+            "%u filled, %u empty and %u wrong texels, depth %.6f, color %.4f (mean %.4f, filled "
+            "%.4f), normal %.4f, emissive %.4f\n",
+            mode == RadiaCardSceneMode::Groups ? "groups," : "meshes,", index, dilated ? 1u : 0u,
+            result.cards, result.pages, result.unmapped, result.surface, result.filled,
+            result.empty, result.wrongCoverage, result.depthError, result.colorError,
+            result.meanError, result.filledColorError, result.normalError, result.emissiveError);
         check(result.cards == render::RenderMeshCardDirections && result.unmapped == 0,
               "scene RD every card of the object is captured");
         check(result.surface > 0 && result.empty > 0 && (result.filled > 0) == dilated &&

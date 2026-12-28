@@ -15,6 +15,13 @@
 #define MATERIAL_SUPPLY_PRIMITIVE 1
 #define MATERIAL_SUPPLY_LIGHT 1
 #define MATERIAL_SUPPLY_SKY 1
+// 라이트맵 공급은 라이트맵 정책의 base pass만이다(30.7.8절). 나머지는 UE처럼 (0, 0)이다.
+#include "/Engine/Shared/StaticLightingPolicy.h"
+#if defined(STATIC_LIGHTING_POLICY)
+#if STATIC_LIGHTING_POLICY == STATIC_LIGHTING_POLICY_LIGHTMAP
+#define MATERIAL_SUPPLY_LIGHTMAP 1
+#endif
+#endif
 // 이 pass에는 물체 경계의 구 불투명도 함수(MaterialPassSphericalObjectOpacity)가 있다. 함수는 머티리얼 문맥 뒤에
 // 정의되므로 문맥의 생성 표가 이 표시를 보고 부른다. 표시가 없는 pass는 기본값 0을 쓴다.
 #define MATERIAL_PASS_HAS_OBJECT_SPHERE 1
@@ -40,10 +47,17 @@
 #endif
 #include "/Engine/Private/Material/MaterialCommon.rsh"
 #include "/Engine/Private/Common/AlphaHoldout.rsh"
+#include "/Engine/Private/Scene/InstanceViewDistance.rsh"
 
 #define VERTEX_INPUT_POSITION_ONLY 0
 #define VERTEX_INPUT_MATERIAL_PASS 1
 #include "/Engine/Generated/VertexInput.rsh"
+
+// Polyte가 미는 표면에는 pixel depth offset을 쓰지 않는다(Docs/Design/Polyte 9.1절).
+#if MATERIAL_USES_DISPLACEMENT && (defined(MESH_PASS_POLYTE) || defined(MESH_PASS_POLYTE_RASTER))
+#undef MATERIAL_USES_PIXEL_DEPTH_OFFSET
+#define MATERIAL_USES_PIXEL_DEPTH_OFFSET 0
+#endif
 
 // PS가 깊이를 내는가다. Polyte는 래스터가 이미 옮긴 깊이를 남겼고 이 pass의 깊이 대상은 머티리얼 깊이라 내지 않는다.
 #if MATERIAL_USES_PIXEL_DEPTH_OFFSET && !defined(MESH_PASS_POLYTE)
@@ -105,9 +119,10 @@ float4 MeshPassClipPosition(float3 translated) {
 }
 
 // 정점 입력이 정한 래스터 위치의 clip 위치다(구 불투명도 sprite만 표면 위치와 다르다 — 53.13절, UE
-// VertexFactoryGetRasterizedWorldPosition).
+// VertexFactoryGetRasterizedWorldPosition). 그리기 거리 밖의 인스턴스는 clip 공간 밖으로 보낸다(55.5절).
 float4 MeshPassRasterClipPosition(VertexInputIntermediates intermediates, float3 translated) {
-    return MeshPassClipPosition(VertexInputGetRasterPosition(intermediates, translated));
+    const float4 clipPosition = MeshPassClipPosition(VertexInputGetRasterPosition(intermediates, translated));
+    return InstanceClipInView(intermediates.instance, VertexInputDrawLimits(intermediates.instance), clipPosition);
 }
 
 // 머티리얼 VS의 픽셀 입력 전체다.
@@ -142,6 +157,9 @@ float4 MeshPassMaterialClipPosition(VertexInputAttributes input, uint instanceId
 // 픽셀 문맥 구조체(노멀·반사 벡터까지)다.
 MaterialInputs MeshPassMaterialPixelInputs(VertexInputVaryings varyings, bool isFrontFace) {
     MaterialInputs inputs = VertexInputGetMaterialInputs(varyings, isFrontFace);
+#if MATERIAL_SUPPLY_LIGHTMAP && !MATERIAL_ANALYTIC_DERIVATIVES
+    MaterialPassLightmapUv = VertexInputGetLightmapUv(varyings);
+#endif
     VertexInputFinishMaterialInputs(inputs);
     return inputs;
 }

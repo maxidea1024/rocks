@@ -1,7 +1,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <UiRender/UiLaneRenderer.h>
 
-// 프레임 생성을 켠 창이다(Docs/Design/Renderer 55.7절): 장치가 빌려준 표시 텍스처 두 장에 생성
+// 프레임 생성을 켠 창이다(Docs/Design/Renderer 57.7절): 장치가 빌려준 표시 텍스처 두 장에 생성
 // 프레임과 그린 프레임을 합성하고 함께 넘긴다.
 namespace rocks::ui {
 

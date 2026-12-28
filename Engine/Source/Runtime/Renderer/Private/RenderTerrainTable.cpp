@@ -28,6 +28,8 @@ GpuSceneExternalEntry TerrainGpuEntry(const TerrainRenderDesc& desc) noexcept {
     entry.localToWorld = desc.localToWorld;
     entry.actorWorldPosition = desc.actorWorldPosition;
     entry.localBounds = desc.localBounds;
+    // 지형은 정적이고 라이트맵이 없어(Ignis IG10 전) CSM 밖의 정적 그림자를 받을 다른 길이 없다.
+    entry.singleSampleStationaryShadow = true;
     entry.editorFlags = desc.editorFlags;
     return entry;
 }
@@ -77,6 +79,14 @@ const char* RenderTerrainTable::ValidateDesc(const TerrainRenderDesc& desc) noex
         local.sphereRadius < 0.0 || world.boxExtent.x < 0.0 || world.boxExtent.y < 0.0 ||
         world.boxExtent.z < 0.0 || world.sphereRadius < 0.0) {
         return "terrain bounds have a negative size";
+    }
+
+    if (static_cast<uint32>(desc.customDepthStencilMask) >= RenderStencilMaskCount) {
+        return "terrain custom depth stencil mask is out of range";
+    }
+
+    if (desc.holeChannel > 3) {
+        return "terrain hole channel is not one of the four weightmap channels";
     }
 
     const uint32 subsection = desc.subsectionSizeQuads;
@@ -412,6 +422,15 @@ void RenderTerrainTable::Apply(const SceneChangeList& changes, RenderMaterialTab
         SyncGpuRow(row, gpuScene);
     }
 
+    for (const RenderTerrainPolyteUpdate& update : changes.terrainPolyteUpdates) {
+        if (!IsLive(update.id)) {
+            Violation("Polyte update", update.id, "terrain id is not live");
+            continue;
+        }
+
+        rows_[update.id.slot.index].desc.polyteInstance = update.instance;
+    }
+
     for (const RenderTerrainEditorDisplayUpdate& update : changes.terrainEditorDisplayUpdates) {
         ApplyEditorDisplay(update, materials);
     }
@@ -425,12 +444,16 @@ void RenderTerrainTable::Apply(const SceneChangeList& changes, RenderMaterialTab
         }
     }
 
-    if (waitingCount_ != 0) {
+    // 버퍼가 늘 수 있으면 한두 프레임 뒤에 행을 받는다(55.4절).
+    const uint32 stuck = gpuScene.CanGrow() ? 0u : waitingCount_;
+    if (stuck != 0 && stuck != reportedWaitingCount_) {
         Log::Error(LogRenderer,
                    "GPU Scene is full: {Waiting} terrain components wait for a row (capacity "
                    "{Capacity})",
-                   waitingCount_, gpuScene.Capacity());
+                   stuck, gpuScene.Capacity());
     }
+
+    reportedWaitingCount_ = stuck;
 
     if (lodGroupsDirty_) {
         RebuildLodGroups();

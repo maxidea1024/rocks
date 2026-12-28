@@ -19,7 +19,7 @@
 #include <ShaderCore/ShaderTypeRegistry.h>
 #include <TestSupport/Test.h>
 
-// 창의 프레임 생성 시험이다(Docs/Design/Renderer 55.7절 FG4): 건너뛰는 이유의 표와 차례, 밝기
+// 창의 프레임 생성 시험이다(Docs/Design/Renderer 57.7절 FG4): 건너뛰는 이유의 표와 차례, 밝기
 // 범위, 지원하지 않는 이유, 이어지는 실패, view 고르기, 설정. 생성한 그림은 Sandbox
 // FrameGenerationSelfTest가 본다.
 using namespace rocks;

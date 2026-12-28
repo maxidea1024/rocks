@@ -1,4 +1,4 @@
-// optical flow 블록 검색의 본문이다(Docs/Design/Renderer 55.5절 FG1b). 진입점이 둘이라 나눴다: 엔진
+// optical flow 블록 검색의 본문이다(Docs/Design/Renderer 57.5절 FG1b). 진입점이 둘이라 나눴다: 엔진
 // CS(OpticalFlowSearch.rsf)와 groupshared 경로를 강제하는 Sandbox 시험(OpticalFlowProbes.rsf — wave 경로와 bit까지
 // 같은지 본다).
 //

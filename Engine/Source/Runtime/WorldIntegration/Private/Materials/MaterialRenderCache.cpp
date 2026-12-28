@@ -7,6 +7,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
+#include <Material/MaterialDisplacementResolution.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
 #include <Material/MaterialBase.generated.h>
@@ -16,6 +17,9 @@
 #include <Material/MaterialInstanceParameters.h>
 #include <Material/MaterialPostProcessResolution.h>
 #include <Material/MaterialWorldOffsetResolution.h>
+#include <MaterialSchema/MaterialDisplacementTraits.h>
+#include <MaterialSchema/MaterialShaderTraits.h>
+#include <MaterialSchema/MaterialShaderTraitsFixed.h>
 #include <Material/MaterialReferenceTables.h>
 #include <Material/MaterialSparseVolumeTextureParameter.h>
 #include <Meta/GeneratedType.h>
@@ -32,6 +36,20 @@ namespace rocks {
 namespace {
 
 inline constexpr LogCategory LogMaterialRenderCache{"WorldIntegration.Materials"};
+
+// 쿠킹한 셰이더 특성으로 Polyte로 그릴 수 있는지 정한다. 읽지 못하면 렌더러가 엔진 기본
+// 머티리얼(불투명)로 바꾸므로 Opaque다.
+material::PolyteMaterialSupport
+PolyteSupportOf(Span<const material::MaterialArtifact> artifacts) noexcept {
+    material::MaterialShaderTraitsFixed traits;
+    usize consumed = 0;
+    if (artifacts.IsEmpty() ||
+        !material::ReadMaterialShaderTraitsFixed(artifacts[0].traits.View(), traits, consumed)) {
+        return material::PolyteMaterialSupport::Opaque;
+    }
+
+    return material::PolyteMaterialSupportOf(traits);
+}
 
 // 화면에 같은 값이다(NaN은 NaN과 같다).
 bool SameNumber(double left, double right) noexcept {
@@ -127,6 +145,7 @@ Result<void> MaterialRenderCache::Acquire(AssetId material) noexcept {
 
     Entry entry;
     entry.users = 1;
+    entry.revision = nextRevision_++;
     entry.watch.Note(manager_, material);
     if (auto inserted = entries_.Insert(material, Move(entry)); !inserted) {
         return Result<void>::Failure(inserted.Error());
@@ -324,6 +343,7 @@ uint32 MaterialRenderCache::Advance(AssetId material, const Entry& entry,
             profiles.specularOverride.IsNull() ? nullptr : &profiles.specularOverrideProfile;
         info.sparseVolumeTextureAssets = storage.sparseVolumeTextureAssets.View();
         info.firstSparseVolumeTexture = storage.firstSparseVolumeTexture;
+        info.polyte = storage.polyte;
         if (storage.hasPostProcess) {
             info.rootMaterial = storage.rootMaterial;
             info.isInstance = storage.isInstance;
@@ -361,6 +381,7 @@ uint32 MaterialRenderCache::PublishNext(Span<const AssetId> changedTextures,
                     entry.current = Move(*entry.next);
                     entry.next.Reset();
                     entry.refreshFailed = false;
+                    entry.revision = nextRevision_++;
                     ++count;
                     // 자리는 부르는 쪽이 잡았다.
                     (void)published.TryPushBack(material);
@@ -375,6 +396,7 @@ uint32 MaterialRenderCache::PublishNext(Span<const AssetId> changedTextures,
         }
 
         if (filled) {
+            entry.revision = nextRevision_++;
             (void)refilled.TryPushBack(material);
         }
     });
@@ -596,16 +618,30 @@ uint32 MaterialRenderCache::NextCount() const noexcept {
     return count;
 }
 
+bool MaterialRenderCache::IsRefreshPending(AssetId material, const Entry& entry) const noexcept {
+    const bool failed = entry.nextFailed || entry.current.info.state == MaterialRenderState::Failed;
+    return entry.next || HasBlankTexture(entry) ||
+           entry.watch.NeedsRequest(manager_, material, failed) || manager_.PendingRefreshes() != 0;
+}
+
+bool MaterialRenderCache::HasBlankTexture(const Entry& entry) noexcept {
+    if (entry.current.info.state != MaterialRenderState::Ready) {
+        return false;
+    }
+
+    for (const TextureShape& shape : entry.current.storage->textureShapes) {
+        if (shape.waiting) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 bool MaterialRenderCache::HasBlankTextures() const noexcept {
     bool blank = false;
     entries_.ForEach([&blank](const AssetId&, const Entry& entry) noexcept {
-        if (blank || entry.current.info.state != MaterialRenderState::Ready) {
-            return;
-        }
-
-        for (const TextureShape& shape : entry.current.storage->textureShapes) {
-            blank = blank || shape.waiting;
-        }
+        blank = blank || HasBlankTexture(entry);
     });
     return blank;
 }
@@ -670,6 +706,8 @@ void MaterialRenderCache::Resolve(AssetId material, const Entry& entry, Version&
             desc.formatArtifacts = ownerValue.Value()->staticPermutation.formatArtifacts.View();
             ownerParameters = ownerValue.Value()->staticPermutation.parameters.View();
         }
+
+        storage.polyte = PolyteSupportOf(desc.artifacts);
 
         // artifact 주인의 텍스처·컬렉션 번호 공간(루트 ++ 사슬 레이어 — MS7a 5항)에 parameter 단위
         // override를 덧붙인 표를 만들고 칸마다 에셋 id를 얻는다.
@@ -779,6 +817,17 @@ void MaterialRenderCache::Resolve(AssetId material, const Entry& entry, Version&
             return;
         }
 
+        auto displacement = ResolveMaterialDisplacement(registry, access, object);
+        if (!displacement) {
+            error = displacement.Error();
+            return;
+        }
+
+        const material::MaterialDisplacementTraits& traits = displacement.Value();
+        desc.displacement.magnitude = traits.magnitude;
+        desc.displacement.center = traits.center;
+        desc.displacement.fadeStartSizePixels = traits.enableFade ? traits.fadeStartSizePixels : 0;
+        desc.displacement.fadeEndSizePixels = traits.enableFade ? traits.fadeEndSizePixels : 0;
         desc.maxWorldPositionOffset = worldOffset.Value();
         desc.parameters = storage.parameters.View();
         desc.subsurfaceProfileCount = static_cast<uint32>(storage.profiles.assets.Size());
@@ -1129,6 +1178,8 @@ bool MaterialRenderCache::Find(AssetId material, MaterialRenderInfo& out) const 
     out = entry->current.info;
     out.version = entry->current.shown;
     out.refreshFailed = entry->refreshFailed;
+    out.refreshPending = IsRefreshPending(material, *entry);
+    out.revision = entry->revision;
     out.isRefreshing = static_cast<bool>(entry->next);
     return true;
 }

@@ -177,6 +177,34 @@ TEST(RaySceneTerrain_DecalFlagReachesTheRecords) {
     CHECK(records[bench.RecordOf(1)].y == (RayGeometryCastShadow | RayGeometryNoDecals));
 }
 
+// 광선 추적에서 뺀 지형은 장면에 없다(4.11절).
+TEST(RaySceneTerrain_HiddenFromRayTracing) {
+    Bench bench;
+    REQUIRE(bench.ready && bench.AddPair());
+    TerrainRenderDesc desc = TerrainAt(200.0);
+    desc.materials = Span<const RenderMaterialId>(&bench.material, 1);
+    desc.visibleInRayTracing = false;
+    REQUIRE(bench.Change(1, desc));
+    REQUIRE(bench.instances.Candidates().Size() == 1);
+    CHECK(bench.geometries.Slot(bench.SlotOf(0)).row == 0);
+    desc.visibleInRayTracing = true;
+    REQUIRE(bench.Change(1, desc));
+    CHECK(bench.instances.Candidates().Size() == 2);
+}
+
+// holdout인 지형도 기록의 flag로 안다(13.12절).
+TEST(RaySceneTerrain_HoldoutFlagReachesTheRecords) {
+    Bench bench;
+    REQUIRE(bench.ready && bench.AddPair());
+    TerrainRenderDesc desc = TerrainAt(200.0);
+    desc.materials = Span<const RenderMaterialId>(&bench.material, 1);
+    desc.holdout = true;
+    REQUIRE(bench.Change(1, desc));
+    const Span<const shader::ShaderUint4> records = bench.instances.Records();
+    CHECK(records[bench.RecordOf(0)].y == RayGeometryCastShadow);
+    CHECK(records[bench.RecordOf(1)].y == (RayGeometryCastShadow | RayGeometryHoldout));
+}
+
 // 바뀐 것이 없으면 갱신하지 않고도 장면에 있다. 자기 LOD나 더 거친 이웃의 LOD가 바뀌면 고친다.
 TEST(RaySceneTerrain_UpdatesOnlyWhenTheShapeChanges) {
     Bench bench;

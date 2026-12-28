@@ -14,6 +14,7 @@
 #include <Renderer/RenderDecalTable.h>
 #include <Renderer/RenderView.h>
 #include <Renderer/Renderer.h>
+#include <Shared/GpuSceneLayout.h>
 #include <Task/WorkerScheduler.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
@@ -316,6 +317,73 @@ TEST(RenderMaterial_TerrainOnlyShaders) {
     CHECK(bench.materials.Find(Material(1))->reason == RenderMaterialReason::Incomplete);
     CHECK(StringView(render::RenderMaterialReasonName(RenderMaterialReason::NoMeshShaders)) ==
           StringView("NoMeshShaders"));
+}
+
+// Polyte 셰이더만 가진 머티리얼(지형의 Polyte 조합)은 RenderInstancePolyteOnly 행만 그린다. 보통
+// 행은 엔진 기본 머티리얼로 바꾼다. 플래그가 바뀌면 다시 고른다.
+TEST(RenderMaterial_PolyteOnlyShaders) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterialOptions fallbackOptions;
+    fallbackOptions.shaderSet = 0x5B;
+    renderer_test::TestMaterial fallback(bench.allocator, fallbackOptions);
+    renderer_test::TestMaterialOptions combinationOptions;
+    combinationOptions.shaderSet = 0x5C;
+    renderer_test::TestMaterial combination(bench.allocator, combinationOptions);
+    renderer_test::TestMaterialOptions engineOptions;
+    engineOptions.shaderSet = 0x5D;
+    engineOptions.engineDefaultMaterial = true;
+    renderer_test::TestMaterial engine(bench.allocator, engineOptions);
+    REQUIRE(bench.AddMaterial(Material(0), fallback));
+    REQUIRE(bench.AddMaterial(Material(1), combination));
+    REQUIRE(bench.AddMaterial(Material(2), engine));
+    REQUIRE(bench.materials.SetEngineDefault(Material(0)));
+    bench.context.polyteOnlyBundle = bench.materials.Find(Material(1))->bundleId;
+    REQUIRE(bench.context.polyteOnlyBundle != 0);
+    bench.materials.SetContext(&bench.context.context);
+    const render::RenderMaterial* const material = bench.materials.Find(Material(1));
+    CHECK(material->verdict == RenderMaterialVerdict::Draw && material->polyteShaders);
+    CHECK(!material->meshReady && !material->terrainReady);
+
+    const RenderMaterialId sections[] = {Material(1), Material(1)};
+    RenderInstanceAdd adds[] = {{Instance(0), InstanceWith(sections)},
+                                {Instance(1), InstanceWith(sections)}};
+    adds[1].desc.flags |= render::RenderInstancePolyteOnly;
+    REQUIRE(bench.Add(adds));
+    CHECK(bench.scene.SectionStates(0)[0].choice == render::SectionMaterialChoice::EngineDefault);
+    CHECK(bench.scene.SectionStates(0)[0].reason == RenderMaterialReason::NoMeshShaders);
+    CHECK(bench.scene.SectionStates(1)[0].choice == render::SectionMaterialChoice::Own);
+
+    const uint32 plain = adds[0].desc.flags;
+    const render::RenderInstanceFlagsUpdate swap[] = {
+        {Instance(0), plain | render::RenderInstancePolyteOnly}, {Instance(1), plain}};
+    SceneChangeList changes;
+    changes.flagUpdates = swap;
+    REQUIRE(bench.Apply(changes));
+    CHECK(bench.scene.SectionStates(0)[0].choice == render::SectionMaterialChoice::Own);
+    CHECK(bench.scene.SectionStates(1)[0].choice == render::SectionMaterialChoice::EngineDefault);
+
+    // Polyte 셰이더가 없으면 그 행도 기본 머티리얼이고, 셰이더가 하나도 없는 묶음은 불완전이다.
+    bench.context.polyteShaders = false;
+    bench.materials.SetContext(&bench.context.context);
+    REQUIRE(bench.Apply(SceneChangeList{}));
+    CHECK(material->reason == RenderMaterialReason::Incomplete && !material->polyteShaders);
+    CHECK(bench.scene.SectionStates(0)[0].choice == render::SectionMaterialChoice::EngineDefault);
+    bench.context.polyteOnlyBundle = 0;
+    bench.materials.SetContext(&bench.context.context);
+    REQUIRE(bench.Apply(SceneChangeList{}));
+    CHECK(material->meshReady && !material->polyteShaders);
+    CHECK(bench.scene.SectionStates(0)[0].choice == render::SectionMaterialChoice::EngineDefault);
+    CHECK(bench.scene.SectionStates(0)[0].reason == RenderMaterialReason::NoPolyteShaders);
+    CHECK(StringView(render::RenderMaterialReasonName(RenderMaterialReason::NoPolyteShaders)) ==
+          StringView("NoPolyteShaders"));
+
+    // 엔진 기본 머티리얼은 메시의 대체라 Polyte 셰이더만으로는 불완전이다.
+    bench.context.polyteShaders = true;
+    CHECK(bench.materials.Find(Material(2))->verdict == RenderMaterialVerdict::Draw);
+    bench.context.polyteOnlyBundle = bench.materials.Find(Material(2))->bundleId;
+    bench.materials.SetContext(&bench.context.context);
+    CHECK(bench.materials.Find(Material(2))->reason == RenderMaterialReason::Incomplete);
 }
 
 // 묶음 공급 상태(MaterialSystem 11.6절 MDS-3 세부 MDS7): 묶음이 완결이면 공급자 상태와 무관하게
@@ -764,6 +832,76 @@ TEST(RenderMaterial_WorldOffsetBoundsAndVelocity) {
     CHECK(bench.scene.DirtyRows().Size() == 2);
     CHECK(bench.scene.DirtyRows()[0] == 0 && bench.scene.DirtyRows()[1] == 2);
     CHECK(bench.scene.DirtyRows().Size() == 2);
+}
+
+// 변위 머티리얼을 쓰는 행의 bounds는 미는 가장 긴 거리에 인스턴스의 가장 큰 배율을 곱한 만큼
+// 커진다. WPO처럼 velocity나 occlusion을 바꾸지는 않고, WPO를 자르는 한도도 그대로다. 값이 바뀌면
+// bounds와 그림자가 따라간다.
+TEST(RenderMaterial_DisplacementGrowsTheBounds) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterialOptions options;
+    options.usesDisplacement = true;
+    options.displacement.magnitude = 8.0f;
+    options.displacement.center = 0.25f;
+    renderer_test::TestMaterial displacing(bench.allocator, options);
+    renderer_test::TestMaterial plain(bench.allocator, {});
+    REQUIRE(bench.AddMaterial(Material(0), displacing));
+    REQUIRE(bench.AddMaterial(Material(1), plain));
+    const RenderMaterialId mixed[] = {Material(1), Material(0)};
+    render::RenderInstanceDesc scaled = InstanceWith(mixed);
+    scaled.localToWorld = Mat4d::Scale(Vec3d(1.0, 3.0, 2.0));
+    const RenderInstanceAdd adds[] = {{Instance(0), InstanceWith(mixed)}, {Instance(1), scaled}};
+    REQUIRE(bench.Add(adds));
+    CHECK(bench.scene.BoundsPad(0) == 6.0f);
+    CHECK(bench.scene.WorldBounds(0).boxExtent == Vec3d(56.0, 56.0, 56.0));
+    CHECK(math::Abs(bench.scene.BoundsPad(1) - 18.0f) < 1e-4f);
+    CHECK(bench.scene.WorldOffsetExtent(0) == 0.0f && !bench.scene.WorldOffsetActive(0));
+    CHECK(!render::HasInstanceVelocity(bench.scene, 0) && !bench.scene.OcclusionExempt(0));
+
+    // GPU Scene도 여유와 WPO 한도를 따로 갖는다. 한도 0은 자르지 않는다는 뜻이다.
+    // 올릴 자료에는 바뀐 행만 들어 있으므로, 행이 든 구간에서 자리를 찾는다. 없으면 nullptr다.
+    const auto entry = [&](uint32 row) noexcept -> const shader::ShaderFloat4* {
+        const uint32 gpuRow = bench.gpu.GpuRowOf(row);
+        for (const render::GpuSceneUploadRange& range : bench.gpu.UploadRanges()) {
+            if (gpuRow >= range.firstRow && gpuRow - range.firstRow < range.rowCount) {
+                return bench.gpu.UploadData().Data() + range.firstFloat4 +
+                       usize{gpuRow - range.firstRow} * render::GpuSceneInstanceFloat4Count;
+            }
+        }
+
+        return nullptr;
+    };
+    const shader::ShaderFloat4* displaced = entry(0);
+    REQUIRE(displaced != nullptr);
+    CHECK(displaced[render::GpuSceneBoundsPadFloat4].x == 6.0f);
+    CHECK(displaced[render::GpuSceneWorldOffsetFloat4].x == 0.0f);
+
+    const uint64 shadow = bench.materials.Find(Material(0))->shadowRevision;
+    const uint64 structure = bench.materials.Find(Material(0))->structureRevision;
+    render::RenderMaterialUpdate update;
+    update.id = Material(0);
+    update.displacement.magnitude = 8.0f;
+    update.displacement.center = 1.0f;
+    REQUIRE(bench.materials.Update(update));
+    CHECK(bench.materials.Find(Material(0))->shadowRevision != shadow);
+    CHECK(bench.materials.Find(Material(0))->structureRevision == structure);
+    REQUIRE(bench.Apply(SceneChangeList{}));
+    CHECK(bench.scene.BoundsPad(0) == 8.0f && bench.scene.DirtyRows().Size() == 2);
+
+    // WPO에 한도가 있으면 여유는 둘의 합이고 한도는 그대로다.
+    options.usesWpo = true;
+    options.maxWorldPositionOffset = 5.0f;
+    renderer_test::TestMaterial moving(bench.allocator, options);
+    REQUIRE(bench.AddMaterial(Material(2), moving));
+    const RenderMaterialId both[] = {Material(2), Material(2)};
+    const RenderInstanceAdd more[] = {{Instance(2), InstanceWith(both)}};
+    REQUIRE(bench.Add(more));
+    CHECK(bench.scene.WorldOffsetExtent(2) == 5.0f && bench.scene.BoundsPad(2) == 11.0f);
+    const shader::ShaderFloat4* limited = entry(2);
+    REQUIRE(limited != nullptr);
+    CHECK(limited[render::GpuSceneWorldOffsetFloat4].x == 5.0f);
+    CHECK(limited[render::GpuSceneBoundsPadFloat4].x == 11.0f);
 }
 
 // 투명 section(28.3절 RS5b)은 Translucent 항목 하나다(depth·velocity·base·그림자 없음). 투명 묶음은

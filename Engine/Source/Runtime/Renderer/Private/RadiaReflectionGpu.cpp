@@ -260,7 +260,7 @@ MakeRadiaReflectionParameters(RenderGraph& graph, const RadiaReflectionInputs& i
         *surface = *screen;
         surface->sceneDepth.texture = inputs.surface.depth;
         surface->gbufferB.view = views.Read(inputs.surface.gbufferB);
-        surface->gbufferD.view = views.Read(missing.Value());
+        surface->gbufferD.view = views.ReadArray(missing.Value());
         surface->radiaPreviousSceneDepth.view =
             views.Read(previous ? inputs.previousDepth : missing.Value());
         sets.screen = screen;

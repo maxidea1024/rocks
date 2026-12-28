@@ -61,6 +61,7 @@ public:
     using RealtimeChangedHandler = Delegate<void(bool)>;
     using ViewChangedHandler = Delegate<void()>;
     using ExposureCommittedHandler = Delegate<void()>;
+    using ShowOptionChangedHandler = Delegate<void()>;
 
     // Realtime 초깃값은 UE 기본이다(원근 켬·직교 끔 — STD197).
     EditorViewportView(Allocator& allocator, ShellSceneRendering* scenes,
@@ -95,6 +96,18 @@ public:
 
     // 바닥 격자 보임을 바꾼다(같으면 아무 일도 없다). 바뀌면 다시 그리고 바뀜 처리기를 부른다.
     void SetGridVisible(bool visible) noexcept;
+
+    // 볼륨 라이트맵의 표본을 구로 보이는가다(Docs/Design/Ignis 14.19.5·14.19.7절 — UE Show >
+    // Visualize > Volumetric Lightmap, 기본 끔). 저장은 레벨 viewport가 한다.
+    bool IsVolumeLightmapSamplesVisible() const noexcept {
+        return volumeLightmapSamplesVisible_;
+    }
+
+    // 표본의 보임을 바꾼다(같으면 아무 일도 없다). 바뀌면 다시 그리고, 표시 설정 처리기와 바뀜
+    // 처리기를 부른다.
+    void SetVolumeLightmapSamplesVisible(bool visible) noexcept;
+    // 저장하는 표시 설정이 바뀌면 부른다(레벨 viewport가 저장한다). 빈 처리기는 뗀다.
+    void SetOnShowOptionChanged(ShowOptionChangedHandler&& handler) noexcept;
 
     EditorViewportType ViewportType() const noexcept {
         return navigation_.Camera().type;
@@ -166,6 +179,19 @@ public:
     // 입력 hook을 건다(42.8절 2 STD251 — null이면 뗀다). hook은 요소보다 오래 살거나 부서지기 전에
     // null로 풀어야 한다. 받은 누름이 진행 중이면 그 누름을 잃음으로 끝낸 뒤 바꾼다.
     void SetInteraction(EditorViewportInteraction* interaction) noexcept;
+
+    // 이 화면의 gizmo 모드다. 편집 모드가 화면마다 자기 손잡이를 보일지 정할 때 읽는다. hook이
+    // 없거나 gizmo가 없는 화면이면 빈 값이다. 바꾸는 것은 EditorModeManager::TakeGizmoMode다.
+    Optional<EditorViewportGizmoMode> GizmoMode() const noexcept;
+
+    // 이 화면을 마지막으로 누른 사용자가 지금 누르고 있는 수정키다. 모드가 누름을 받은 동안 새로
+    // 누른 키는 모드의 OnKey에 오지 않으므로, 포인터가 멈춘 프레임에는 이것을 읽는다.
+    //
+    // 사용 예(모드의 Tick):
+    //   stroke.Tick(seconds, view.HeldModifiers().shift);
+    EditorViewportModifiers HeldModifiers() const noexcept {
+        return ModifiersOf(user_);
+    }
 
     // 사각형 선택이 켜져 있는가다(끌기 문턱을 넘은 사각형 — 42.9절 2, 시험·진단).
     bool IsMarqueeActive() const noexcept {
@@ -317,6 +343,7 @@ private:
     RealtimeChangedHandler onRealtimeChanged_{};
     ExposureCommittedHandler onExposureCommitted_{};
     ViewChangedHandler onViewChanged_{};
+    ShowOptionChangedHandler onShowOptionChanged_{};
     ViewChangedHandler onCameraChanged_{};
     // 마지막으로 알린 카메라의 Revision이다.
     uint64 notifiedCamera_ = 0;
@@ -335,7 +362,7 @@ private:
     IntVec2 pointerPixel_{-1, -1};
     // 끌기 직전 포인터 자리(창 좌표 — 잠그지 않은 직교 끌기의 이동량)다.
     Vec2 lastPointer_{};
-    // 끌기를 시작한 사용자다(프레임 Tick의 수정키).
+    // 마지막으로 누른 사용자다(프레임 Tick의 수정키).
     uint32 user_ = 0;
     uint32 frameIndex_ = 0;
     uint64 drawnSceneFrames_ = 0;
@@ -346,6 +373,7 @@ private:
     bool realtime_ = false;
     bool keepsDrawing_ = false;
     bool gridVisible_ = true;
+    bool volumeLightmapSamplesVisible_ = false;
     // 이번 끌기에서 커서 잠금을 요청했는가다(처음 Move에 한 번 — capture가 풀리면 지운다).
     bool cursorLocked_ = false;
     // 입력 hook과 그것이 받은 누름이 진행 중인가다.

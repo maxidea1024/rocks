@@ -41,10 +41,9 @@ bool SameMaterials(Span<const BodyMaterial> left, Span<const BodyMaterial> right
 } // namespace
 
 bool InstancedStaticMeshComponent::WantsSystemState(SystemStateKind kind) const noexcept {
-    // 렌더는 CM6a4 전에는 만들지 않는다(ERD155 — 컴포넌트 위치에 메시 하나로 그리는 잘못을
-    // 막는다).
+    // 인스턴스가 없으면 장면에 넣지 않는다(UE CreateSceneProxy — ISM.cpp:2611–2624).
     if (kind == SystemStateKind::Render) {
-        return false;
+        return !perInstanceSmData_.IsEmpty() && StaticMeshComponent::WantsSystemState(kind);
     }
 
     if (kind != SystemStateKind::Physics) {
@@ -66,7 +65,12 @@ bool InstancedStaticMeshComponent::WantsSystemState(SystemStateKind kind) const 
 
 Result<void> InstancedStaticMeshComponent::CreateSystemState(SystemStateKind kind) noexcept {
     if (kind != SystemStateKind::Physics) {
-        return StaticMeshComponent::CreateSystemState(kind);
+        auto created = StaticMeshComponent::CreateSystemState(kind);
+        if (created && kind == SystemStateKind::Render && HasRenderPrimitive()) {
+            StartRenderChanges();
+        }
+
+        return created;
     }
 
     // 기반 자기 body·자동 weld는 부르지 않는다(UE USceneComponent::OnCreatePhysicsState —
@@ -76,6 +80,10 @@ Result<void> InstancedStaticMeshComponent::CreateSystemState(SystemStateKind kin
 
 void InstancedStaticMeshComponent::DestroySystemState(SystemStateKind kind) noexcept {
     if (kind != SystemStateKind::Physics) {
+        if (kind == SystemStateKind::Render && HasRenderPrimitive()) {
+            StopRenderChanges();
+        }
+
         StaticMeshComponent::DestroySystemState(kind);
         return;
     }

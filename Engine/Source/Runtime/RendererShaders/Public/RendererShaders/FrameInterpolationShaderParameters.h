@@ -7,7 +7,7 @@
 #include <ShaderCore/ShaderParameterTypes.h>
 #include <ShaderCore/ShaderResourceTypes.h>
 
-// 프레임 생성 보간 pass의 상수와 자원이다(Docs/Design/Renderer 55.5절 FG2). 셰이더 원문은
+// 프레임 생성 보간 pass의 상수와 자원이다(Docs/Design/Renderer 57.5절 FG2). 셰이더 원문은
 // /Engine/Private/PostProcess/FrameGeneration/이고, FidelityFX v1.1.4 논리 헤더가 부르는
 // 콜백(FrameInterpolationCallbacks.rsh)이 아래 이름을 읽는다. 읽는 자원은 interpolation<이름>, 쓰는
 // 자원은 그 뒤에 Target을 붙인다.

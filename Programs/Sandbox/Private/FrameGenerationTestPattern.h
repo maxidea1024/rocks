@@ -5,7 +5,7 @@
 #include <Core/Math/IntVector.h>
 #include <Core/Memory/Allocator.h>
 
-// 프레임 생성 self-test(optical flow, 보간)가 같이 쓰는 그림이다(Docs/Design/Renderer 55.9절).
+// 프레임 생성 self-test(optical flow, 보간)가 같이 쓰는 그림이다(Docs/Design/Renderer 57.9절).
 // 창보다 크게 만들어 두고 창이 보여 주는 자리를 옮기면 움직임의 정답을 아는 프레임 열이 된다.
 //
 // 사용 예:

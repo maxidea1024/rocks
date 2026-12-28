@@ -47,8 +47,16 @@ bool SameState(const material::MaterialRenderState& left,
            left.twoSided == right.twoSided && left.shadingModels == right.shadingModels &&
            left.usesOpacityMask == right.usesOpacityMask && left.usesWpo == right.usesWpo &&
            left.usesPdo == right.usesPdo && left.castsShadow == right.castsShadow &&
+           left.castsRayTracedShadow == right.castsRayTracedShadow &&
            left.engineDefaultMaterial == right.engineDefaultMaterial &&
            left.floatVectors == right.floatVectors && left.textureSlots == right.textureSlots;
+}
+
+bool IsValidDisplacement(const RenderMaterialDisplacement& displacement) noexcept {
+    return math::IsFinite(displacement.magnitude) && math::IsFinite(displacement.center) &&
+           math::IsFinite(displacement.fadeStartSizePixels) &&
+           math::IsFinite(displacement.fadeEndSizePixels) &&
+           displacement.fadeStartSizePixels >= 0.0f && displacement.fadeEndSizePixels >= 0.0f;
 }
 
 bool SamePostProcess(const material::MaterialPostProcessTraits& left,
@@ -173,6 +181,8 @@ const char* RenderMaterialReasonName(RenderMaterialReason reason) noexcept {
         return "NoTerrainShaders";
     case RenderMaterialReason::NoMeshShaders:
         return "NoMeshShaders";
+    case RenderMaterialReason::NoPolyteShaders:
+        return "NoPolyteShaders";
     }
 
     return "Unknown";
@@ -403,7 +413,8 @@ Result<void> RenderMaterialTable::Update(const RenderMaterialUpdate& update) noe
         update.toonProfiles.Size() != material.toonProfileCount ||
         update.specularProfiles.Size() != material.specularProfileCount ||
         update.sparseVolumeTextures.Size() != material.referencedSparseVolumeTextureCount ||
-        !math::IsFinite(update.maxWorldPositionOffset) || update.maxWorldPositionOffset < 0.0f) {
+        !math::IsFinite(update.maxWorldPositionOffset) || update.maxWorldPositionOffset < 0.0f ||
+        !IsValidDisplacement(update.displacement)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -453,8 +464,12 @@ Result<void> RenderMaterialTable::Update(const RenderMaterialUpdate& update) noe
     texturesChanged =
         texturesChanged || !(material.sceneColorTextureName == update.sceneColorTextureName);
     material.sceneColorTextureName = update.sceneColorTextureName;
-    const bool extentChanged = material.maxWorldPositionOffset != update.maxWorldPositionOffset;
+    const bool displacementChanged =
+        material.traits.usesDisplacement && !(material.displacement == update.displacement);
+    const bool extentChanged =
+        material.maxWorldPositionOffset != update.maxWorldPositionOffset || displacementChanged;
     material.maxWorldPositionOffset = update.maxWorldPositionOffset;
+    material.displacement = update.displacement;
 
     if (auto copied = CopyTextures(material, update.textures, update.textureExtents); !copied) {
         return copied;
@@ -487,6 +502,11 @@ Result<void> RenderMaterialTable::Update(const RenderMaterialUpdate& update) noe
              texturesChanged ? EvaluateCause::Textures : EvaluateCause::Values);
     // 최대 변위는 셰이더가 읽지 않지만 쓰는 행의 bounds와 GPU Scene 항목을 바꾼다. 행을 다시
     // 만들게 적는다(structureRevision은 그대로라 셰이더는 다시 열지 않는다).
+    if (displacementChanged) {
+        // 민 표면의 그림자가 달라진다.
+        material.shadowRevision = ++shadowRevisionCounter_;
+    }
+
     if (extentChanged) {
         MarkChanged(update.id.slot.index, RenderMaterialChange::Structure);
     }
@@ -644,7 +664,8 @@ Result<void> RenderMaterialTable::CheckDesc(const RenderMaterialDesc& desc) cons
         desc.toonProfiles.Size() != desc.toonProfileCount ||
         desc.specularProfiles.Size() != desc.specularProfileCount ||
         desc.sparseVolumeTextures.Size() != desc.referencedSparseVolumeTextureCount ||
-        !math::IsFinite(desc.maxWorldPositionOffset) || desc.maxWorldPositionOffset < 0.0f) {
+        !math::IsFinite(desc.maxWorldPositionOffset) || desc.maxWorldPositionOffset < 0.0f ||
+        !IsValidDisplacement(desc.displacement)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -705,6 +726,7 @@ Result<void> RenderMaterialTable::StoreDesc(RenderMaterial& material,
                              postProcessChanged);
     material.sceneColorTextureName = desc.sceneColorTextureName;
     material.maxWorldPositionOffset = desc.maxWorldPositionOffset;
+    material.displacement = desc.displacement;
     material.sparseVolumeTextures.Clear();
     (void)material.sparseVolumeTextures.TryAppend(desc.sparseVolumeTextures);
     material.referencedSparseVolumeTextureCount = desc.referencedSparseVolumeTextureCount;
@@ -945,7 +967,7 @@ void RenderMaterialTable::Evaluate(uint32 row, EvaluateCause cause) noexcept {
         }
 
         // 값만 바뀌었다. 그림자 깊이를 이 머티리얼의 셰이더로 그릴 때만 장면이 본다.
-        if (ShadowDepthMaterialNeeded(material.traits)) {
+        if (ShadowDepthMaterialNeeded(material.traits) || material.traits.usesDisplacement) {
             material.shadowRevision = ++shadowRevisionCounter_;
             MarkChanged(row, RenderMaterialChange::ShadowValues);
         }
@@ -1087,9 +1109,9 @@ void RenderMaterialTable::Evaluate(uint32 row, EvaluateCause cause) noexcept {
         return;
     }
 
-    // 지형 조합 머티리얼은 Terrain 셰이더만 갖는다(지형 14.6절). 정점 입력마다 따로 보고, 쓰는 쪽
-    // (메시 section·지형)이 자기 정점 입력을 확인한다. 엔진 기본 머티리얼은 메시의 대체라
-    // StaticMesh가 있어야 한다.
+    // 지형 조합 머티리얼은 Terrain 셰이더만(지형 14.6절), 그 Polyte 조합은 Polyte 셰이더만
+    // 갖는다(지형 16.5절). 정점 입력마다 따로 보고, 쓰는 쪽(메시 section·지형)이 자기 정점 입력을
+    // 확인한다. 엔진 기본 머티리얼은 메시의 대체라 StaticMesh가 있어야 한다.
     const auto complete = [&](shader::VertexInputTypeId vertexInput) noexcept {
         return context_.bundleState != nullptr &&
                context_.bundleState(context_.user, material.bundleId, vertexInput,
@@ -1099,12 +1121,18 @@ void RenderMaterialTable::Evaluate(uint32 row, EvaluateCause cause) noexcept {
     const bool terrainComplete = material.traits.domain == MaterialDomain::Surface
                                      ? complete(TerrainVertexInputName.hash)
                                      : meshComplete;
+    const bool polyteComplete =
+        material.traits.domain == MaterialDomain::Surface &&
+        (context_.polyteShaders != nullptr
+             ? context_.polyteShaders(context_.user, material.bundleId, material.traits)
+             : meshComplete);
 
     if (artifact.collections.Size() != 0) {
         SetVerdict(row, RenderMaterialVerdict::Skip, RenderMaterialReason::Collections);
     } else if (!RendererSupportsMaterial(material.traits, context_.format)) {
         SetVerdict(row, RenderMaterialVerdict::Skip, RenderMaterialReason::Unsupported);
-    } else if (!meshComplete && (!terrainComplete || material.traits.engineDefaultMaterial)) {
+    } else if (!meshComplete &&
+               ((!terrainComplete && !polyteComplete) || material.traits.engineDefaultMaterial)) {
         // 공급자 상태(MaterialSystem 11.6절 MDS7): 컴파일 중이면 조용히 기본 머티리얼, 빠졌으면
         // Error 한 번, 모르면 지금 규칙(Incomplete)이다.
         const MaterialBundleProvision provision =
@@ -1133,10 +1161,7 @@ void RenderMaterialTable::Evaluate(uint32 row, EvaluateCause cause) noexcept {
             SetVerdict(row, RenderMaterialVerdict::Wait, RenderMaterialReason::PendingTexture);
         } else {
             SetVerdict(row, RenderMaterialVerdict::Draw, RenderMaterialReason::None);
-            material.polyteShaders =
-                meshComplete &&
-                (context_.polyteShaders == nullptr ||
-                 context_.polyteShaders(context_.user, material.bundleId, material.traits));
+            material.polyteShaders = polyteComplete;
         }
     }
 

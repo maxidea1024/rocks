@@ -1,4 +1,4 @@
-// 채움 CS다(엔진 셰이더 타입 FrameInterpolationFillCompute — Docs/Design/Renderer 55.5절 FG2, FidelityFX v1.1.4
+// 채움 CS다(엔진 셰이더 타입 FrameInterpolationFillCompute — Docs/Design/Renderer 57.5절 FG2, FidelityFX v1.1.4
 // ffx_frameinterpolation_inpainting_pass.hlsl). 두 프레임에서 모두 가려진 자리를 둘레의 색으로 채우고 생성 프레임의
 // 장면 층을 쓴다(선형 색, alpha 1). 8×8 묶음이다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
@@ -22,7 +22,7 @@ void StoreFrameinterpolationOutput(FfxInt32x2 position, FfxFloat32x4 value) {
     interpolationFilledColor = value.rgb;
 }
 
-// UI가 섞인 그림에서 UI를 되살리는 길과 진단 그림은 쓰지 않는다(보간 입력에 UI가 없다 — 55.3절 D4).
+// UI가 섞인 그림에서 UI를 되살리는 길과 진단 그림은 쓰지 않는다(보간 입력에 UI가 없다 — 57.3절 D4).
 FfxInt32 GetHUDLessAttachedFactor() {
     return 0;
 }

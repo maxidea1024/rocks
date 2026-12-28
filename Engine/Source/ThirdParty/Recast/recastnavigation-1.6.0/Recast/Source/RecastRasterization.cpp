@@ -141,6 +141,20 @@ static bool addSpan(rcHeightfield& hf,
 		else
 		{
 			// The new span overlaps with an existing span.  Merge them.
+			// ROCKS: Merge flags before the height intervals (Rocks.patch, Docs/Design/Navigation 10.3; the order of
+			// mergeSpanData in Unreal Engine). Upstream compares the tops after raising the new one, so a lower span
+			// added later gives its area to a higher top.
+			if (rcAbs((int)newSpan->smax - (int)currentSpan->smax) <= flagMergeThreshold)
+			{
+				// Higher area ID numbers indicate higher resolution priority.
+				newSpan->area = rcMax(newSpan->area, currentSpan->area);
+			}
+			else if (currentSpan->smax > newSpan->smax)
+			{
+				// The existing span stays the top.
+				newSpan->area = currentSpan->area;
+			}
+			
 			if (currentSpan->smin < newSpan->smin)
 			{
 				newSpan->smin = currentSpan->smin;
@@ -148,13 +162,6 @@ static bool addSpan(rcHeightfield& hf,
 			if (currentSpan->smax > newSpan->smax)
 			{
 				newSpan->smax = currentSpan->smax;
-			}
-			
-			// Merge flags.
-			if (rcAbs((int)newSpan->smax - (int)currentSpan->smax) <= flagMergeThreshold)
-			{
-				// Higher area ID numbers indicate higher resolution priority.
-				newSpan->area = rcMax(newSpan->area, currentSpan->area);
 			}
 			
 			// Remove the current span since it's now merged with newSpan.

@@ -363,6 +363,8 @@ struct TranslucencyVolumeInjectSamplers {
                                  const Vec3d& position) noexcept = nullptr;
     double (*heterogeneousVolume)(const void* context, uint32 record,
                                   const Vec3d& position) noexcept = nullptr;
+    // 볼륨 라이트맵에 구운 채널 0 directional의 가림이다(30.7.4절 RS7e5b — 볼륨이 없으면 null).
+    double (*sunVisibility)(const void* context, const Vec3d& position) noexcept = nullptr;
 };
 
 struct TranslucencyVolumeInjectOptions {

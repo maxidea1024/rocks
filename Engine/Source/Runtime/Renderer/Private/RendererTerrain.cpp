@@ -1,5 +1,6 @@
 #include <Core/Diagnostics/Log.h>
 #include <Renderer/IndirectLighting.h>
+#include <Renderer/RadiaScene.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/SceneVisibility.h>
@@ -14,16 +15,18 @@ namespace rocks::render {
 
 void Renderer::ClearViewTerrain(RenderViewResult& result) noexcept {
     result.visibleTerrain.Clear();
+    result.editorTerrain.Clear();
     result.terrainLods.Clear();
     result.terrainDraws.Clear();
     result.terrainBatchDraws.Clear();
     result.terrainCullRows.Clear();
     result.terrainWaiting = 0;
+    result.terrainPolyteRows = 0;
     result.terrainDisplaysWaiting = 0;
 }
 
 Result<void> Renderer::AddViewTerrain(const RenderScene& scene, RenderViewResult& result,
-                                      bool editorView) noexcept {
+                                      bool editorView, bool usesPolyte) noexcept {
     ClearViewTerrain(result);
     const RenderTerrainTable& table = scene.Terrains();
     if (table.LiveCount() == 0) {
@@ -57,15 +60,29 @@ Result<void> Renderer::AddViewTerrain(const RenderScene& scene, RenderViewResult
         return visible;
     }
 
-    auto appended = AppendTerrainViewDraws(
-        table, materials_, result.visibleTerrain.View(), result.terrainLods.View(),
-        result.view.wireframe, result.terrainDraws, result.terrainBatchDraws, editorView);
+    if (editorView) {
+        if (auto copied = result.editorTerrain.TryAppend(result.visibleTerrain.View()); !copied) {
+            return copied;
+        }
+    }
+
+    const usize visibleRows = result.visibleTerrain.Size();
+    terrainPolyte_.FilterTerrain(usesPolyte, result.visibleTerrain);
+    result.terrainPolyteRows = static_cast<uint32>(visibleRows - result.visibleTerrain.Size());
+    const TerrainViewDrawMode mode = result.view.wireframe ? TerrainViewDrawMode::Wireframe
+                                     : result.view.lightmapDensity
+                                         ? TerrainViewDrawMode::LightmapDensity
+                                         : TerrainViewDrawMode::Surface;
+    auto appended = AppendTerrainViewDraws(table, materials_, result.visibleTerrain.View(),
+                                           result.terrainLods.View(), mode, result.terrainDraws,
+                                           result.terrainBatchDraws, editorView);
     if (!appended) {
         return Result<void>::Failure(appended.Error());
     }
 
     result.terrainWaiting = appended.Value();
-    if (!editorView) {
+    // Lightmap Density view에는 편집 덧그리기가 없다(색을 가린다 — Ignis 14.19.3절).
+    if (!editorView || mode == TerrainViewDrawMode::LightmapDensity) {
         return Result<void>::Success();
     }
 
@@ -124,11 +141,14 @@ Result<void> Renderer::BuildTerrainVoxelLods(const RenderScene& scene) noexcept 
 }
 
 Result<void> Renderer::AddShadowTerrain(const RenderScene& scene, const ShadowViewSetup& setup,
-                                        bool split, ShadowViewBatches& range) noexcept {
+                                        bool split, bool usesPolyte,
+                                        ShadowViewBatches& range) noexcept {
     range.terrainOffset = static_cast<uint32>(shadows_.terrainDraws.Size());
     range.terrainCount = 0;
-    // 물체별 그림자에는 그 물체만 있다(53.3절).
-    if (!terrainSettings_.allowShadows || setup.kind == ShadowViewKind::Object || viewCount_ == 0) {
+    // 물체별 그림자에는 그 물체만 있다(53.3절). 지형은 아직 굽지 않은 정적 물체다(30.6.6절 RS7e2c).
+    if (!terrainSettings_.allowShadows || setup.kind == ShadowViewKind::Object ||
+        setup.casters == ShadowCasterSet::Baked ||
+        setup.unbuiltCasters != UnbuiltCasterRule::Draw || viewCount_ == 0) {
         return Result<void>::Success();
     }
 
@@ -155,9 +175,9 @@ Result<void> Renderer::AddShadowTerrain(const RenderScene& scene, const ShadowVi
         range.terrainLodBlock = lodView;
     }
 
-    if (auto appended =
-            AppendTerrainShadowDraws(scene.Terrains(), materials_, setup, lodBlock, split,
-                                     shadows_.terrainDraws, shadows_.staticCasters);
+    if (auto appended = AppendTerrainShadowDraws(
+            scene.Terrains(), materials_, setup, lodBlock, split, shadows_.terrainDraws,
+            shadows_.staticCasters, usesPolyte ? &terrainPolyte_ : nullptr);
         !appended) {
         return appended;
     }
@@ -166,7 +186,44 @@ Result<void> Renderer::AddShadowTerrain(const RenderScene& scene, const ShadowVi
     return Result<void>::Success();
 }
 
+Result<void> Renderer::AddTerrainCardLods(const RenderScene& scene,
+                                          Array<Span<const float>>& blocks) noexcept {
+    const RenderTerrainTable& table = scene.Terrains();
+    const RadiaScene* radia = radia_.FindScene(scene.Id());
+    if (radia == nullptr || !radia->CapturesTerrain() || table.LodCellCount() == 0) {
+        return Result<void>::Success();
+    }
+
+    // 이 블록 때문에만 상한을 넘으면 카드만 뒤로 미룬다. 앞 블록만으로도 넘으면 BuildTerrain이
+    // 알린다.
+    if (TerrainFrameElementCount(table, blocks.Size() + 1) > maxTerrainDataElements_) {
+        if (!terrainCardOverLimitLogged_ &&
+            TerrainFrameElementCount(table, blocks.Size()) <= maxTerrainDataElements_) {
+            terrainCardOverLimitLogged_ = true;
+            Log::Error(LogRenderer,
+                       "Terrain data with the Radia card LOD block exceeds the device typed buffer "
+                       "limit of {Limit} elements; the surface cache has no terrain",
+                       maxTerrainDataElements_);
+        }
+
+        return Result<void>::Success();
+    }
+
+    terrainCardOverLimitLogged_ = false;
+    if (auto sized = terrainCardLods_.TryResize(table.LodCellCount()); !sized) {
+        return sized;
+    }
+
+    for (float& lod : terrainCardLods_) {
+        lod = 0.0f;
+    }
+
+    terrainCardLodBlock_ = static_cast<uint32>(blocks.Size());
+    return blocks.TryPushBack(terrainCardLods_.View());
+}
+
 Result<void> Renderer::BuildTerrain(const RenderScene& scene) noexcept {
+    terrainCardLodBlock_ = NoRadiaTerrainLodBlock;
     const RenderTerrainTable& table = scene.Terrains();
     if (table.LiveCount() == 0) {
         terrain_.Clear();
@@ -188,6 +245,11 @@ Result<void> Renderer::BuildTerrain(const RenderScene& scene) noexcept {
 
     for (usize level = 0; level < voxelBlocks; ++level) {
         (void)blocks.TryPushBack(terrainVoxelLods_.View().Slice(level * cells, cells));
+    }
+
+    if (auto added = AddTerrainCardLods(scene, blocks); !added) {
+        terrain_.Clear();
+        return added;
     }
 
     if (auto built = BuildTerrainFrame(table, blocks.View(), maxTerrainDataElements_, terrain_);

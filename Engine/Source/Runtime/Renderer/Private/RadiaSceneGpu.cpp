@@ -3,6 +3,7 @@
 #include <Core/Move.h>
 #include <RenderBase/ComputeDispatch.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/InstanceCullingGpu.h>
 #include <Renderer/RadiaScene.h>
 #include <Renderer/RendererRadia.h>
 #include <RendererShaders/RadiaShaderParameters.h>
@@ -152,6 +153,14 @@ Result<void> RadiaSceneGpu::Prepare(const SceneGpuFrame& frame, RendererRadia& r
         return uploaded;
     }
 
+    auto heightfields = UploadUintBuffer(frame.graph, tables.Heightfields(), "RadiaHeightfields");
+    if (!heightfields) {
+        return Result<void>::Failure(heightfields.Error());
+    }
+
+    binding.heightfields = heightfields.Value();
+    binding.heightfieldCount =
+        static_cast<uint32>(tables.Heightfields().Size() / RadiaHeightfieldUints);
     tables.MarkUploaded();
     source->MarkUploaded();
     binding.cardCount = source->CardSlotCount();

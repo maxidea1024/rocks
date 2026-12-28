@@ -316,7 +316,9 @@ Result<void> SkeletalMeshComponent::EnsureClipRequiredBones() noexcept {
     const int32 lodCount = static_cast<int32>(mesh->lods.Size());
     int32 lod = PredictedLod();
     lod = lodCount == 0 ? 0 : (lod < 0 ? 0 : (lod >= lodCount ? lodCount - 1 : lod));
-    if (lod == clipRequiredLod_ && BoneVisibilityVersion() == clipRequiredVisibility_ &&
+    const int32 renderLod = RenderLod();
+    if (lod == clipRequiredLod_ && renderLod == clipRequiredRenderLod_ &&
+        BoneVisibilityVersion() == clipRequiredVisibility_ &&
         VisibilityBasedPoseTick() == clipRequiredPoseTick_ &&
         FollowerRevision() == clipRequiredFollowers_) {
         return Result<void>::Success();
@@ -355,7 +357,11 @@ Result<void> SkeletalMeshComponent::EnsureClipRequiredBones() noexcept {
         }
     }
 
-    if (auto collected = CollectClipExtraBones(lod); !collected) {
+    if (auto collected = CollectClipExtraBones(); !collected) {
+        return collected;
+    }
+
+    if (auto collected = CollectClipComponentBones(lod); !collected) {
         return collected;
     }
 
@@ -365,6 +371,7 @@ Result<void> SkeletalMeshComponent::EnsureClipRequiredBones() noexcept {
                                  ? clipAllBones_.View()
                                  : mesh->lods[static_cast<usize>(lod)].requiredBones.View();
     input.excludedBones = clipExcludedBones_.View();
+    input.componentBones = clipComponentBones_.View();
     if (auto built = BuildRequiredBones(mesh->bones, input, clipRequired_); !built) {
         return built;
     }
@@ -378,13 +385,14 @@ Result<void> SkeletalMeshComponent::EnsureClipRequiredBones() noexcept {
     }
 
     clipRequiredLod_ = lod;
+    clipRequiredRenderLod_ = renderLod;
     clipRequiredVisibility_ = BoneVisibilityVersion();
     clipRequiredPoseTick_ = VisibilityBasedPoseTick();
     clipRequiredFollowers_ = FollowerRevision();
     return Result<void>::Success();
 }
 
-Result<void> SkeletalMeshComponent::CollectClipExtraBones(int32 lod) noexcept {
+Result<void> SkeletalMeshComponent::CollectClipExtraBones() noexcept {
     clipExtraBones_.Clear();
     const SkinnedMeshShared* mesh = LoadedSkinnedMesh();
     if (mesh->lods.IsEmpty()) {
@@ -403,17 +411,36 @@ Result<void> SkeletalMeshComponent::CollectClipExtraBones(int32 lod) noexcept {
         }
     }
 
-    if (auto cloth = AppendClothCollisionBones(*mesh, lod, nullptr, clipExtraBones_); !cloth) {
+    if (auto cloth = AppendClothCollisionBones(*mesh, RenderLod(), nullptr, clipExtraBones_);
+        !cloth) {
         return cloth;
     }
 
     return AppendFollowerRequiredBones(clipExtraBones_);
 }
 
+Result<void> SkeletalMeshComponent::CollectClipComponentBones(int32 lod) noexcept {
+    clipComponentBones_.Clear();
+    const SkinnedMeshShared* mesh = LoadedSkinnedMesh();
+    if (mesh->lods.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    const int32 renderLod = RenderLod();
+    if (renderLod != lod) {
+        const Span<const uint16> drawn = mesh->lods[static_cast<usize>(renderLod)].boneMap.View();
+        if (auto appended = clipComponentBones_.TryAppend(drawn); !appended) {
+            return appended;
+        }
+    }
+
+    return AppendFollowerDrawnBones(clipComponentBones_);
+}
+
 Result<void>
 SkeletalMeshComponent::AppendRequiredBonesForLeader(Array<uint16>& bones) const noexcept {
     const SkinnedMeshShared* mesh = LoadedSkinnedMesh();
-    const int32 lod = PredictedLod();
+    const int32 lod = RenderLod();
     if (mesh == nullptr || lod < 0 || static_cast<usize>(lod) >= mesh->lods.Size() ||
         mesh->lods[static_cast<usize>(lod)].clothDataIndices.IsEmpty()) {
         return Result<void>::Success();

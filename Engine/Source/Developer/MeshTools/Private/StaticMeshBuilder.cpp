@@ -126,8 +126,8 @@ Result<void> BuildInEnvironment(const StaticMeshBuildInput& input, Allocator& sc
         return copied;
     }
 
-    if (auto sanitized =
-            mesh_build::SanitizeWorkMesh(work, attributes, options, result.warnings, failure);
+    if (auto sanitized = mesh_build::SanitizeWorkMesh(work, attributes, input.settings, options,
+                                                      result.warnings, failure);
         !sanitized) {
         return sanitized;
     }

@@ -384,7 +384,7 @@ TEST(InstancedStaticMeshPhysics_BodiesPerInstance) {
             REQUIRE(Populate(ism, cube, allocator, 3));
             REQUIRE(ism.AddInstance(Flat(Spacing * 3)));
             CHECK(ism.HasSystemState(SystemStateKind::Physics));
-            CHECK(!ism.HasSystemState(SystemStateKind::Render));
+            CHECK(ism.HasSystemState(SystemStateKind::Render));
             CHECK(ism.PhysicsBody().IsNull());
             CHECK(!ism.IsSimulatingPhysics());
             for (int32 index = 0; index < 3; ++index) {

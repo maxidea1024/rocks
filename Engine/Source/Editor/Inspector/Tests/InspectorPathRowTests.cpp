@@ -62,6 +62,8 @@ struct RowSpec {
     StringView name{};
     StringView filter{};
     bool advanced = false;
+    // 값 칸을 배치가 만든다.
+    bool hasOwnCell = false;
     Span<const ObjectHandle> objects{};
     uint32* doubleClicks = nullptr;
 };
@@ -75,6 +77,8 @@ struct PathLayout {
     bool shown = true;
     Optional<bool> pathsAdvanced{};
     uint32 customizes = 0;
+    uint32 cellsMade = 0;
+    const ui::Element* lastCell = nullptr;
 
     bool Enabled() noexcept {
         return enabled;
@@ -82,6 +86,19 @@ struct PathLayout {
 
     bool Shown() noexcept {
         return shown;
+    }
+
+    // 배치가 만드는 값 칸이다.
+    Result<SharedPtr<ui::Element>> MakeCell(Allocator& allocator) noexcept {
+        using Made = Result<SharedPtr<ui::Element>>;
+        ++cellsMade;
+        auto made = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
+        if (!made) {
+            return Made::Failure(made.Error());
+        }
+
+        lastCell = made.Value().Get();
+        return Made::Success(made.Value());
     }
 
     InspectorCustomRow Make(const RowSpec& spec) noexcept {
@@ -103,6 +120,10 @@ struct PathLayout {
 
         if (!spec.filter.IsEmpty()) {
             row.filterText = Text::FromValue(spec.filter);
+        }
+
+        if (spec.hasOwnCell) {
+            row.makeValue = InspectorRowFactory::CreateRaw(this, &PathLayout::MakeCell);
         }
 
         return row;
@@ -623,6 +644,61 @@ TEST(InspectorPathRow_EnabledAndConditions) {
     CHECK(logs.Take() == 0u);
 }
 
+// 값 칸만 배치가 만든 행은 이름, 편집 조건, 되돌리기, 쓰기가 필드 행 그대로다. 자식 행은 보통
+// 칸이다.
+TEST(InspectorPathRow_OwnValueCell) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe<InspectorPathProbeComponent>();
+    REQUIRE(!probe.IsNull());
+    AddEntries(fixture, probe, 1);
+    const RowSpec rows[] = {{.tag = "Active", .field = "entries[0].active"},
+                            {.tag = "Count", .field = "entries[0].count", .hasOwnCell = true},
+                            {.tag = "Limits", .field = "single.limits", .hasOwnCell = true},
+                            {.tag = "Plain", .field = "plain", .hasOwnCell = true}};
+    PathLayout layout{.rows = rows};
+    SourceSetup setup(fixture, layout);
+    Editors editors(fixture);
+    REQUIRE(editors.ready);
+    InspectorSource& source = setup.source;
+    source.SetValueEditors(&editors.registry, editor::InspectorUiContext{.shaper = editors.shaper});
+    const ObjectHandle targets[] = {probe};
+    REQUIRE(source.SetTargets(fixture.Targets(targets)).IsOk());
+    const uint64 count = RowKey(source, "LOD/Count");
+    const uint64 limits = RowKey(source, "LOD/Limits");
+    const uint64 low = RowKey(source, "LOD/Limits/low");
+    REQUIRE(count != 0u && limits != 0u && low != 0u);
+
+    const ui::PropertyGridItem item = Describe(source, count);
+    CHECK(item.displayName.text.SourcePattern() == StringView("Count"));
+    auto cell = source.MakeValueElement(item, fixture.allocator);
+    REQUIRE(cell.IsOk());
+    CHECK(cell.Value().Get() == layout.lastCell && layout.cellsMade == 1u);
+    auto parent = source.MakeValueElement(Describe(source, limits), fixture.allocator);
+    REQUIRE(parent.IsOk());
+    CHECK(parent.Value().Get() == layout.lastCell && layout.cellsMade == 2u);
+    auto child = source.MakeValueElement(Describe(source, low), fixture.allocator);
+    REQUIRE(child.IsOk());
+    CHECK(layout.cellsMade == 2u);
+
+    REQUIRE(source.Handle(count).Set(Int32Value(fixture.allocator, 7)).IsOk());
+    FieldValue read(fixture.allocator);
+    REQUIRE(source.ReadField(count, read).IsOk());
+    CHECK(read.signedInteger == 7);
+    const uint64 plain = RowKey(source, "LOD/Plain");
+    REQUIRE(source.Handle(plain).Set(Int32Value(fixture.allocator, 9)).IsOk());
+    source.OnResetToDefault(plain);
+    REQUIRE(source.ReadField(plain, read).IsOk());
+    CHECK(read.signedInteger == 5);
+
+    // 편집 조건은 필드의 것이다.
+    FieldValue off(fixture.allocator);
+    off.kind = ValueKind::Bool;
+    off.boolean = false;
+    REQUIRE(source.Handle(RowKey(source, "LOD/Active")).Set(off).IsOk());
+    CHECK(!Describe(source, count).enabled);
+}
+
 // 대상마다 원소 수가 달라도 모두 있는 번호면 행이 있고, 하나라도 없으면 행이 없다(Warning은 한 번).
 TEST(InspectorPathRow_TargetsWithDifferentCounts) {
     Fixture fixture;
@@ -1061,9 +1137,6 @@ TEST(InspectorPathRow_BuilderRules) {
     const auto yes = []() noexcept { return true; };
     InspectorCustomRow row;
     row.makeName = InspectorRowFactory::CreateLambda(blank);
-    CHECK(errorOf(Move(row)) == ErrorCode::InvalidArgument);
-    row = InspectorCustomRow{};
-    row.makeValue = InspectorRowFactory::CreateLambda(blank);
     CHECK(errorOf(Move(row)) == ErrorCode::InvalidArgument);
     row = InspectorCustomRow{};
     row.makeWholeRow = InspectorRowFactory::CreateLambda(blank);

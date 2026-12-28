@@ -94,6 +94,9 @@ struct RadiaGatherSceneStep {
 struct RadiaGatherSceneRays {
     bool traces = false;
     bool shadesHits = false;
+    // 바닥이 지형이면(장면 GT — MaterialSceneRadiaTerrain.h) 바닥의 간접광을 보는 앞의 세 단계만
+    // 그린다: Bounce, NoScreenTraces, DistanceFields.
+    radia_test::RadiaRoomFloor floor = radia_test::RadiaRoomFloor::Mesh;
 };
 
 rocks::uint32 RadiaGatherSceneFrames(const RadiaGatherSceneRays& rays) noexcept;

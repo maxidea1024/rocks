@@ -99,12 +99,12 @@ struct TerrainSettings {
                           "(e.g. when changing an edit layer's alpha).")
     bool updateEditLayersDuringInteractiveChanges = false;
 
-    // spline 점 아이콘의 world Z 오프셋이다(UE SplineIconWorldZOffset, 0 이상 — TN12).
+    // spline 점 아이콘의 world Z 오프셋이다(UE SplineIconWorldZOffset, 0 이상).
     ROCKS_PROPERTY(Edit, Category = "Spline", Min = 0, Units = "Centimeters",
                    Help = "Offset in Z for the Terrain spline point icon in world space.")
     float splineIconWorldZOffset = 100.0f;
 
-    // spline 조절점 아이콘의 화면 크기다(UE SplineIconScale, 32 이상 — TN12).
+    // spline 조절점 아이콘의 화면 크기다(UE SplineIconScale, 32 이상).
     ROCKS_PROPERTY(Edit, Category = "Spline", Min = 32,
                    Help = "Size of the Terrain spline control point icon in the viewport.")
     float splineIconScale = 125.0f;

@@ -59,7 +59,7 @@
   },
   "pragmaDirectives": [],
   "notes": [
-    "Optical flow and frame interpolation shader sources of FSR 3 frame generation (Docs/Design/Renderer/55-FrameGenerationDesign.ko.md section 55.5, FG1a): the shader source tree mounts fidelityfx-sdk-v1.1.4/sdk/include/FidelityFX/gpu as the virtual root /ThirdParty/FidelityFXFrameGeneration (EngineThirdPartyShaderDirectories in ShaderSourceTree.h).",
+    "Optical flow and frame interpolation shader sources of FSR 3 frame generation (Docs/Design/Renderer/57-FrameGenerationDesign.ko.md section 55.5, FG1a): the shader source tree mounts fidelityfx-sdk-v1.1.4/sdk/include/FidelityFX/gpu as the virtual root /ThirdParty/FidelityFXFrameGeneration (EngineThirdPartyShaderDirectories in ShaderSourceTree.h).",
     "This is a separate library from FidelityFX (v2.4.0, the upscaler) because the MIT sources of these effects are in v1.1.4. Both have an ffx_core.h with the include guard FFX_CORE_H, so one shader entry file includes headers from only one of the two virtual roots.",
     "The FFX callbacks headers (HLSL and GLSL), the CPU and GLSL core headers and the debug view are not imported: Rocks passes declare their resources and constants in Rocks callbacks headers, and the host side is Rocks code, not the FFX runtime.",
     "Installed SDKs and cook layouts copy the mounted shader directory next to Engine/Shaders (EngineThirdPartyShaderSources in Rocks.Tooling.Common)."

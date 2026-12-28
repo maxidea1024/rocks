@@ -8,8 +8,9 @@
 //                                      빛은 pass가 result.diffuseColor에 한 번 곱한다(LSD28).
 //   LAYERED_FORWARD_SPECULAR           환경 반사(기본 1).
 //   LAYERED_FORWARD_SCREEN_INDIRECT    화면 간접 확산광(기본 0 — 불투명만 1).
-//   LAYERED_FORWARD_STATIC_LIGHTING    라이트맵(기본 0). 1이면 pass가 StaticLighting/LightmapSample.rsh를 먼저 넣고
-//                                      input.staticLighting을 채운다.
+//   LAYERED_FORWARD_STATIC_LIGHTING    구운 조명(기본 0). 정적 조명 정책이 있는 pass는 1로 정의하고, 그 앞에서
+//                                      FORWARD_STATIC_LIGHTING_MARKS와 BasePass/BasePassStaticLighting.rsh를 준비한다.
+//                                      input.staticLighting과 input.staticShadows를 pass가 채운다.
 //
 // 사용 예:
 //   LayeredMaterialClosures closures = EvaluateForwardClosures(inputs);
@@ -49,8 +50,10 @@ struct LayeredForwardInput {
     // 화면 반사다(rgb는 노출을 뺀 값, a는 환경을 가리는 비율). 맨 위 closure의 첫 lobe만 받는다.
     float4 ssr;
 #if LAYERED_FORWARD_STATIC_LIGHTING
-    // 이 화소의 라이트맵 표본이다. closure마다 자기 법선으로 푼다.
+    // 이 화소의 구운 조명 표본이다. closure마다 자기 법선으로 푼다.
     StaticLightingSample staticLighting;
+    // 구운 그림자 채널 넷이다(SampleStaticShadows). 직접광을 하지 않는 pass는 1로 둔다.
+    float4 staticShadows;
 #endif
 };
 
@@ -89,6 +92,7 @@ LayeredForwardInput MakeLayeredForwardInput(MaterialInputs inputs) {
     input.ssr = float4(0.0, 0.0, 0.0, 0.0);
 #if LAYERED_FORWARD_STATIC_LIGHTING
     input.staticLighting = (StaticLightingSample)0;
+    input.staticShadows = float4(1.0, 1.0, 1.0, 1.0);
 #endif
     return input;
 }
@@ -127,10 +131,10 @@ void ApplyCaptureFaceToSlab(inout LayeredSlab slab) {
 }
 
 #if LAYERED_FORWARD_SPECULAR
-// GGX lobe와 흐린 광택의 환경 반사다. ao는 재질 AO다. 두 lobe를 한 반복으로 평가한다(FXC는 호출 자리마다 합성을
-// 펼친다).
+// GGX lobe와 흐린 광택의 환경 반사다. ao는 재질 AO, indirectIrradiance는 반사 capture와 섞는 간접 조도(Renderer 30.6.8절)다.
+// 두 lobe를 한 반복으로 평가한다(FXC는 호출 자리마다 합성을 펼친다).
 float3 LayeredForwardSpecular(ShadingParameters shading, LayeredForwardInput input, float3 normal, float ao,
-                              float viewDepth) {
+                              float indirectIrradiance, float viewDepth) {
     const LayeredSlab slab = shading.slab;
     const float3 f90 = LayeredSlabF90(slab);
     const float NoV = saturate(dot(normal, input.cameraVector));
@@ -151,7 +155,8 @@ float3 LayeredForwardSpecular(ShadingParameters shading, LayeredForwardInput inp
         const float3 reflection = 2.0 * dot(input.cameraVector, lobeNormal) * lobeNormal - input.cameraVector;
         const float4 screen = topLayer && !haze ? input.ssr * (1.0 - hazeWeight) : float4(0.0, 0.0, 0.0, 0.0);
         const float3 environment = ForwardReflectionEnvironment(input.position, reflection, roughness, 1.0,
-                                                                input.svPosition, viewDepth, topLayer && !haze);
+                                                                indirectIrradiance, input.svPosition, viewDepth,
+                                                                topLayer && !haze);
         const float3 radiance = environment * ((1.0 - screen.a) * occlusion) + screen.rgb;
         const float2 ab = EnvironmentBrdfApprox(NoV, roughness);
         specular += radiance * (shading.f0 * ab.x + f90 * ab.y) * (haze ? hazeWeight : 1.0 - hazeWeight) *
@@ -166,6 +171,8 @@ float3 LayeredForwardSpecular(ShadingParameters shading, LayeredForwardInput inp
 LightingSplit LayeredForwardSky(ShadingParameters shading, LayeredForwardInput input, float3 normal, float ao,
                                 float viewDepth) {
     const LayeredSlab slab = shading.slab;
+    const float NoV = saturate(dot(normal, input.cameraVector));
+    const bool bakedSky = shading.hasBakedSkyDiffuse;
     LightingSplit result = MakeLightingSplit(float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0));
 #if (MATERIAL_LAYERED_SHADING_MODELS & (1 << SHADINGMODEL_CLEAR_COAT)) != 0
     if (shading.shadingModel == ShadingModelClearCoat) {
@@ -173,21 +180,22 @@ LightingSplit LayeredForwardSky(ShadingParameters shading, LayeredForwardInput i
         const float4 ssr = topLayer ? input.ssr : float4(0.0, 0.0, 0.0, 0.0);
         result = ForwardSkyLightingSurface(shading, normal, input.cameraVector, shading.roughness, ao, input.screenAo,
                                            input.position, input.svPosition, viewDepth, true, ssr, topLayer);
-        result.specular *= LayeredSpecularProfileClearCoat(slab, saturate(dot(normal, input.cameraVector)));
+        result.specular *= LayeredSpecularProfileClearCoat(slab, NoV);
     } else
 #endif
     {
-        const bool baked = shading.staticLighting;
-        result.diffuse =
-            ForwardSkyIrradiance(normal, baked, input.svPosition, viewDepth) * LayeredSkyDiffuseColor(shading);
+        const float3 skyIrradiance = ForwardSkyIrradiance(normal, bakedSky, input.svPosition, viewDepth);
+        result.diffuse = skyIrradiance * LayeredIndirectDiffuseColor(shading, slab, NoV);
         if (shading.shadingModel == ShadingModelTwoSidedFoliage) {
             result.diffuse +=
-                ForwardSkyIrradiance(-normal, baked, input.svPosition, viewDepth) * shading.subsurfaceColor;
+                ForwardSkyIrradiance(-normal, bakedSky, input.svPosition, viewDepth) * shading.subsurfaceColor;
         }
 
         result.diffuse *= input.screenAo * AmbientOcclusionMultiBounce(shading.diffuseColor, ao);
 #if LAYERED_FORWARD_SPECULAR
-        result.specular = LayeredForwardSpecular(shading, input, normal, ao, viewDepth);
+        const float indirectIrradiance =
+            (shading.indirectIrradiance + Luminance(skyIrradiance)) * input.screenAo;
+        result.specular = LayeredForwardSpecular(shading, input, normal, ao, indirectIrradiance, viewDepth);
 #endif
     }
 
@@ -195,11 +203,9 @@ LightingSplit LayeredForwardSky(ShadingParameters shading, LayeredForwardInput i
     result.specular = float3(0.0, 0.0, 0.0);
 #endif
     if (HasLayeredState(slab.state, LayeredStateFuzz)) {
-        const float NoV = saturate(dot(normal, input.cameraVector));
         const float below = LayeredFuzzTransmission(slab.fuzzRoughness, slab.fuzzAmount, NoV);
         // fuzz의 환경광은 방향성이 약해 확산 SH로 받는다.
-        const float3 fuzz = ForwardSkyIrradiance(normal, shading.staticLighting, input.svPosition, viewDepth) *
-                            slab.fuzzColor *
+        const float3 fuzz = ForwardSkyIrradiance(normal, bakedSky, input.svPosition, viewDepth) * slab.fuzzColor *
                             (slab.fuzzAmount * LayeredFuzzAlbedo(slab.fuzzRoughness, NoV));
         result.diffuse = result.diffuse * below + min(ao, input.screenAo) * fuzz;
         result.specular *= below;
@@ -209,27 +215,26 @@ LightingSplit LayeredForwardSky(ShadingParameters shading, LayeredForwardInput i
 }
 
 #if LAYERED_FORWARD_STATIC_LIGHTING
-// closure 하나가 라이트맵에서 받는 확산이다(closure 무게를 곱하기 전 — Renderer 30.6.5절의 식). fuzz는 하늘과 같이
-// 확산 조도를 받고, 그만큼 아래 확산을 줄인다.
-float3 LayeredForwardStaticDiffuse(ShadingParameters shading, LayeredForwardInput input, float3 normal, float ao) {
+// closure 하나가 구운 조명에서 받는 확산이다(closure 무게를 곱하기 전 — Renderer 30.6.5·30.7.6절의 식). baked는 확산이 보는
+// 법선으로 푼 값이다. fuzz는 하늘과 같이 closure 법선의 확산 조도를 받고, 그만큼 아래 확산을 줄인다.
+float3 LayeredForwardStaticDiffuse(ShadingParameters shading, LayeredForwardInput input, LightmapLighting baked,
+                                   float3 normal, float ao) {
     const LayeredSlab slab = shading.slab;
-    const LightmapLighting lighting =
-        StaticIrradiance(input.staticLighting, SkyLightingBottomNormal(shading, normal));
-    float3 diffuse = lighting.diffuse * LayeredSkyDiffuseColor(shading);
+    const float NoV = saturate(dot(normal, input.cameraVector));
+    float3 diffuse = baked.diffuse * LayeredIndirectDiffuseColor(shading, slab, NoV);
     if (shading.shadingModel == ShadingModelTwoSidedFoliage) {
-        diffuse += lighting.subsurface * shading.subsurfaceColor;
+        diffuse += baked.subsurface * shading.subsurfaceColor;
     }
 
     diffuse *= input.screenAo * AmbientOcclusionMultiBounce(shading.diffuseColor, ao);
     if (HasLayeredState(slab.state, LayeredStateFuzz)) {
-        const float NoV = saturate(dot(normal, input.cameraVector));
-        const float3 fuzz =
-            lighting.diffuse * slab.fuzzColor * (slab.fuzzAmount * LayeredFuzzAlbedo(slab.fuzzRoughness, NoV));
+        const float3 onFuzz = StaticIncomingLighting(input.staticLighting, normal).diffuse;
+        const float3 fuzz = onFuzz * slab.fuzzColor * (slab.fuzzAmount * LayeredFuzzAlbedo(slab.fuzzRoughness, NoV));
         diffuse = diffuse * LayeredFuzzTransmission(slab.fuzzRoughness, slab.fuzzAmount, NoV) +
                   min(ao, input.screenAo) * fuzz;
     }
 
-    return diffuse * StaticLightingIndirectScale();
+    return diffuse;
 }
 #endif
 
@@ -258,16 +263,19 @@ LayeredForwardResult ShadeForwardClosures(LayeredMaterialClosures closures, Plac
             result.emissive += max(closures.items[index].emissive, 0.0) * slab.weight;
             result.albedo += slab.diffuseAlbedo * slab.weight;
             result.f0 += slab.f0 * slab.weight * LayeredGlintMean(slab);
-            if (any(slab.transmittanceAbove < 1.0)) {
-                slab.state |= LayeredStateTransmittanceAbove;
-            }
-
             const float occlusion = GBufferAmbientOcclusion(slab.f0, ao);
             ApplyCaptureFaceToSlab(slab);
             const uint basis = LayeredBasisIndex(slab.state);
             const float3 normal = placed.bases.normals[basis];
             ShadingParameters shading = LayeredSlabShadingParameters(slab, normal, placed.bases.tangents[basis]);
-            shading.staticLighting = LAYERED_FORWARD_STATIC_LIGHTING != 0;
+#if LAYERED_FORWARD_STATIC_LIGHTING
+            ApplyStaticLightingMarks(shading, FORWARD_STATIC_LIGHTING_MARKS);
+            shading.staticShadows = input.staticShadows;
+            // 반사가 구운 간접 조도를 읽으므로 먼저 푼다(Renderer 30.6.8절).
+            const LightmapLighting baked =
+                StaticIncomingLighting(input.staticLighting, SkyLightingBottomNormal(shading, normal));
+            shading.indirectIrradiance = Luminance(baked.diffuse);
+#endif
             result.diffuseColor += shading.diffuseColor * slab.weight;
             float3 light = float3(0.0, 0.0, 0.0);
 #if LAYERED_FORWARD_DIRECT_LIGHTING
@@ -296,7 +304,7 @@ LayeredForwardResult ShadeForwardClosures(LayeredMaterialClosures closures, Plac
                 LayeredScreenIndirect(shading, normal, input.cameraVector, ao, input.svPosition));
 #endif
 #if LAYERED_FORWARD_STATIC_LIGHTING
-            light += LayeredForwardStaticDiffuse(shading, input, normal, ao);
+            light += LayeredForwardStaticDiffuse(shading, input, baked, normal, ao);
 #endif
             result.light += light * slab.weight;
         }

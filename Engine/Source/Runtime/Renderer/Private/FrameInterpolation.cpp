@@ -11,8 +11,8 @@
 #include <RendererShaders/FrameInterpolationShaderParameters.h>
 #include <RendererShaders/FrameInterpolationShaderParameters.shaderparams.h>
 
-// 프레임 생성 보간의 host다(Docs/Design/Renderer 55.5절 FG2). FFX1 dispatch와 다른 점은 같은 절
-// 개정 811에 있다.
+// 프레임 생성 보간의 host다(Docs/Design/Renderer 57.5절 FG2). FFX1 dispatch와 다른 점은 같은 절
+// 개정 823에 있다.
 namespace rocks::render {
 
 namespace {

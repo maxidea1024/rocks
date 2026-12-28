@@ -105,3 +105,22 @@ SurfaceAttributes LayeredSurfaceFromSlab(LayeredSlab slab, out float2 bottomNorm
     LayeredMetallicFromSlab(slab.diffuseAlbedo, f0, surface);
     return surface;
 }
+
+// closure 하나의 셰이딩 값이다. 확산색과 F0는 slab의 값 그대로다. normal은 이 closure의 법선이고, 보기 모드 재정의는
+// 부르는 쪽이 건다.
+ShadingParameters LayeredClosureShading(LayeredSlab slab, float3 normal) {
+    SurfaceAttributes surface = LayeredClosureModel(slab);
+    LayeredMetallicFromSlab(slab.diffuseAlbedo, slab.f0, surface);
+#if CLEAR_COAT_BOTTOM_NORMAL
+    surface.clearCoatBottomNormal = DecodeClearCoatBottomNormal(slab.clearCoatBottomNormal, normal);
+#endif
+    ShadingParameters shading = MakeShadingParameters(surface);
+    shading.diffuseColor = slab.diffuseAlbedo;
+    shading.f0 = slab.f0;
+    return shading;
+}
+
+// 화면 공간 산란으로 보내는 closure의 확산색이다. 재합성이 GBuffer base color를 곱하므로 그 색을 뺀다.
+float3 LayeredScatterDiffuseColor(LayeredSlab slab, float3 gbufferBaseColor) {
+    return saturate(slab.weight * slab.diffuseAlbedo / max(gbufferBaseColor, 1.0 / 255.0));
+}

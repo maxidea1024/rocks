@@ -319,6 +319,27 @@ ROCKS_ASSETCOMMANDLETS_API bool ResolveAssetArgument(CommandletOutput& output, A
                                                      StringView argument, AssetId& id,
                                                      Result<int32>& failure) noexcept;
 
+// 레벨에 놓는 타입을 가졌지만 에셋 타입 모듈(AssetTypeModules)만으로는 올라온다고 볼 수 없는
+// 모듈이다. 레벨에 놓는 Actor나 Component를 가진 모듈을 새로 만들면 여기와
+// AssetCommandlets.Build.cs의 의존에 더한다. 빠지면 그 타입이 있는 레벨이 읽기 전용으로 열려,
+// 레벨을 여는 명령이 거절한다.
+inline constexpr StringView LevelTypeModules[] = {"Ai", "EnginePlume", "ScriptWorld",
+                                                  "WorldStreaming"};
+
+// 레벨을 여는 명령이 레벨을 열기 전에 부른다. commandModule(명령 자신의 타입이 있는 모듈)과
+// LevelTypeModules를 시작해 그 타입을 세션에 등록한다. 거짓이면 `<명령>: <코드>: <모듈>: cannot
+// start the module` 줄을 쓰고 failure에 종료 코드 1을 두었다(할당·출력 쓰기 실패는 그 오류).
+//
+// 예:
+//   if (!StartLevelTypeModules(output, allocator, "bake-lighting", session, "Ignis", failure)) {
+//       return failure;
+//   }
+ROCKS_ASSETCOMMANDLETS_API bool StartLevelTypeModules(CommandletOutput& output,
+                                                      Allocator& allocator, StringView command,
+                                                      const EditSession& session,
+                                                      StringView commandModule,
+                                                      Result<int32>& failure) noexcept;
+
 // 쓰기 명령이 끝날 때 색인 캐시를 쓴다(Docs/Design/AssetSystem 7.1절 16). 실패는 경고
 // CacheNotWritten 한 줄과 0이다(캐시는 정확성에 필요 없다 — 할당 실패만 실행 오류).
 ROCKS_ASSETCOMMANDLETS_API Result<int32> FlushCache(CommandletOutput& output, Allocator& allocator,

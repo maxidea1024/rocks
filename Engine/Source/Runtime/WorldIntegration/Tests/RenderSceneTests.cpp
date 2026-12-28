@@ -552,22 +552,37 @@ TEST(WorldIntegration_RenderSceneFillsInstanceFlags) {
         value.SetMobility(ComponentMobility::Static);
     }));
     REQUIRE(addedFlags(flags));
-    CHECK(flags == (render::RenderInstanceVisible | render::RenderInstanceCastShadow));
+    constexpr uint32 StaticCaster = render::RenderInstanceVisible |
+                                    render::RenderInstanceCastShadow |
+                                    render::RenderInstanceCastsStaticShadow |
+                                    render::RenderInstanceSingleSampleStationaryShadow;
+    CHECK(flags == StaticCaster);
 
-    // 주 pass·capture 표시 셋(Renderer 53.2절 FU2)은 끌 때만 플래그가 켜진다.
+    // 정적 그림자(Renderer 30.6.6절 RS7e2c — castShadow ∧ castStaticShadow)를 끈다.
+    REQUIRE(edit([](StaticMeshComponent& value) noexcept { value.SetCastStaticShadow(false); }));
+    REQUIRE(addedFlags(flags));
+    CHECK(flags == (StaticCaster & ~render::RenderInstanceCastsStaticShadow));
+    REQUIRE(edit([](StaticMeshComponent& value) noexcept { value.SetCastStaticShadow(true); }));
+    REQUIRE(addedFlags(flags));
+
+    // 주 pass·capture 표시 셋(Renderer 53.2절 FU2)과 광선 추적(RayScene 4.11절)은 끌 때만 플래그가
+    // 켜진다.
     REQUIRE(edit([](StaticMeshComponent& value) noexcept {
         value.SetRenderInMainPass(false);
         value.SetVisibleInReflectionCaptures(false);
         value.SetVisibleInRealTimeSkyCaptures(false);
+        value.SetVisibleInRayTracing(false);
     }));
     REQUIRE(addedFlags(flags));
-    CHECK(flags == (render::RenderInstanceVisible | render::RenderInstanceCastShadow |
-                    render::RenderInstanceNoMainPass | render::RenderInstanceNoReflectionCapture |
-                    render::RenderInstanceNoRealTimeSkyCapture));
+    CHECK(flags ==
+          (StaticCaster | render::RenderInstanceNoMainPass |
+           render::RenderInstanceNoReflectionCapture | render::RenderInstanceNoRealTimeSkyCapture |
+           render::RenderInstanceNoRayTracing));
     REQUIRE(edit([](StaticMeshComponent& value) noexcept {
         value.SetRenderInMainPass(true);
         value.SetVisibleInReflectionCaptures(true);
         value.SetVisibleInRealTimeSkyCaptures(true);
+        value.SetVisibleInRayTracing(true);
     }));
     REQUIRE(addedFlags(flags));
 
@@ -578,8 +593,7 @@ TEST(WorldIntegration_RenderSceneFillsInstanceFlags) {
         value.SetSelfShadowOnly(true);
     }));
     REQUIRE(addedFlags(flags));
-    CHECK(flags == (render::RenderInstanceVisible | render::RenderInstanceCastShadow |
-                    render::RenderInstanceCastShadowTwoSided |
+    CHECK(flags == (StaticCaster | render::RenderInstanceCastShadowTwoSided |
                     render::RenderInstanceCastInsetShadow | render::RenderInstanceSelfShadowOnly));
     REQUIRE(edit([](StaticMeshComponent& value) noexcept {
         value.SetCastShadowAsTwoSided(false);
@@ -597,9 +611,9 @@ TEST(WorldIntegration_RenderSceneFillsInstanceFlags) {
     }));
     REQUIRE(addedFlags(flags));
     CHECK(flags ==
-          (render::RenderInstanceVisible | render::RenderInstanceCastShadow |
-           render::RenderInstanceNoDistanceField | render::RenderInstanceNoDynamicIndirect |
-           render::RenderInstanceIndirectWhileHidden | render::RenderInstanceEmissiveLightSource));
+          (StaticCaster | render::RenderInstanceNoDistanceField |
+           render::RenderInstanceNoDynamicIndirect | render::RenderInstanceIndirectWhileHidden |
+           render::RenderInstanceEmissiveLightSource));
     REQUIRE(edit([](StaticMeshComponent& value) noexcept {
         value.SetEmissiveLightSource(false);
         value.SetAffectDistanceFieldLighting(true);
@@ -616,16 +630,15 @@ TEST(WorldIntegration_RenderSceneFillsInstanceFlags) {
         value.SetForceNaniteForMasked(true);
     }));
     REQUIRE(addedFlags(flags));
-    CHECK(flags == (render::RenderInstanceVisible | render::RenderInstanceCastShadow |
-                    render::RenderInstanceNoPolyte | render::RenderInstancePolyteForceMasked));
+    CHECK(flags == (StaticCaster | render::RenderInstanceNoPolyte |
+                    render::RenderInstancePolyteForceMasked));
     REQUIRE(edit([](StaticMeshComponent& value) noexcept {
         value.SetDisallowNanite(false);
         value.SetForceNaniteForMasked(false);
         value.SetForceDisableNanite(true);
     }));
     REQUIRE(addedFlags(flags));
-    CHECK(flags == (render::RenderInstanceVisible | render::RenderInstanceCastShadow |
-                    render::RenderInstanceNoPolyte));
+    CHECK(flags == (StaticCaster | render::RenderInstanceNoPolyte));
     REQUIRE(edit([](StaticMeshComponent& value) noexcept { value.SetForceDisableNanite(false); }));
     REQUIRE(addedFlags(flags));
 
@@ -636,7 +649,7 @@ TEST(WorldIntegration_RenderSceneFillsInstanceFlags) {
     rig.connection->Commit(true);
     REQUIRE(edit([](StaticMeshComponent& value) noexcept { value.SetCastHiddenShadow(true); }));
     REQUIRE(addedFlags(flags));
-    CHECK(flags == render::RenderInstanceCastShadow);
+    CHECK(flags == (StaticCaster & ~render::RenderInstanceVisible));
     // 숨은 caster도 그림자를 끄면 장면에서 빠진다.
     REQUIRE(edit([](StaticMeshComponent& value) noexcept { value.SetCastShadow(false); }));
     REQUIRE(rig.Frame(frame));
@@ -647,7 +660,8 @@ TEST(WorldIntegration_RenderSceneFillsInstanceFlags) {
         value.SetAffectIndirectLightingWhileHidden(true);
     }));
     REQUIRE(addedFlags(flags));
-    CHECK(flags == render::RenderInstanceIndirectWhileHidden);
+    CHECK(flags == (render::RenderInstanceIndirectWhileHidden |
+                    render::RenderInstanceSingleSampleStationaryShadow));
     REQUIRE(edit([](StaticMeshComponent& value) noexcept {
         value.SetAffectDynamicIndirectLighting(false);
     }));
@@ -991,7 +1005,8 @@ TEST(WorldIntegration_RenderSceneFillsViewTimeFromWorldClock) {
 
 // World당 view 목록(Docs/Design/Renderer 41.6b절 RS14b): view 둘은 순서대로 실리고 둘 다 월드
 // 시간을 받는다. 0개면 view가 없다. 칸 수를 넘기면 BuildFrame이 InvalidArgument이고, 다음 프레임은
-// 다시 만들어진다.
+// 다시 만들어진다. 그린 view의 카메라 위치가 World에 남고(엔진 런타임 43.12절 ERD235), view가 없는
+// 프레임은 마지막 값을 지우지 않는다.
 TEST(WorldIntegration_RenderSceneViewListPerWorld) {
     SceneRig rig;
     REQUIRE(rig.Begin());
@@ -1008,12 +1023,15 @@ TEST(WorldIntegration_RenderSceneViewListPerWorld) {
     CHECK(frame.packets[0].views[1].cameraLocation.z == 200.0);
     CHECK(NearSeconds(frame.packets[0].views[1].time, rig.world->Clock().GameTimeSeconds()));
     CHECK(NearSeconds(frame.packets[0].views[1].deltaTime, Step));
+    REQUIRE(rig.world->ViewLocations().Size() == 2);
+    CHECK(rig.world->ViewLocations()[0].z == 100.0 && rig.world->ViewLocations()[1].z == 200.0);
     rig.connection->Commit(true);
 
     (void)rig.arena.Reset();
     rig.connection->Update();
     REQUIRE(rig.connection->BuildFrame(rig.arena, &NoViews, nullptr, frame));
     CHECK(frame.packets[0].views.IsEmpty());
+    CHECK(rig.world->ViewLocations().Size() == 2);
     rig.connection->Commit(true);
 
     (void)rig.arena.Reset();
@@ -1179,6 +1197,7 @@ TEST(WorldIntegration_RenderSceneSendsSpotDirectionalAndRect) {
             (void)value.SetCloudShadowMapResolutionScale(2.0f);
             (void)value.SetCloudShadowRaySampleCountScale(0.5f);
             (void)value.SetCastShadowsOnClouds(true);
+            (void)value.SetUseInsetShadowsForMovableObjects(false);
             (void)value.SetCastShadowsOnAtmosphere(true);
             (void)value.SetPerPixelAtmosphereTransmittance(true);
             (void)value.SetShadowDistanceFadeoutFraction(0.3f);
@@ -1247,6 +1266,7 @@ TEST(WorldIntegration_RenderSceneSendsSpotDirectionalAndRect) {
     CHECK(sunDesc->shadowDistanceFadeoutFraction == 0.3f &&
           spotDesc->shadowDistanceFadeoutFraction ==
               render::RenderLightDefaultShadowDistanceFadeoutFraction);
+    CHECK(!sunDesc->insetShadowsForMovableObjects && spotDesc->insetShadowsForMovableObjects);
     CHECK(!spotDesc->castCloudShadows && spotDesc->cloudShadowExtent == 150.0f);
     CHECK(Near(sunDesc->color.x, DirectionalLightComponent::DefaultDirectionalIntensity));
     // 반투명 조명 볼륨 주입(Renderer 52.6절 TLV2)은 값 그대로다(기본 참).
@@ -1440,6 +1460,80 @@ TEST(WorldIntegration_RenderSceneHeightFog) {
     REQUIRE(rig.Frame(frame));
     CHECK(frame.packets[0].changes.fogChanged);
     CHECK(!frame.packets[0].changes.fog.present);
+    rig.connection->Commit(true);
+}
+
+// Stationary Light Overlap 목록(Ignis 14.19.4절): 준 것만 보낸다. 같은 목록은 다시 보내지 않고,
+// 받아들여지지 않으면 다음 packet에 다시 보내며, 빈 목록과 "없음"을 가린다. 연결 하나의 World
+// 둘에서 섞이지 않고, 연결을 다시 붙이면 새 장면에 다시 보낸다.
+TEST(WorldIntegration_RenderSceneStationaryLightOverlap) {
+    SceneRig rig;
+    REQUIRE((rig.Begin() && rig.AttachSecondWorld()));
+    RenderSceneFrame frame;
+    const auto changes = [&frame](const RenderSceneSubsystem& scene) noexcept {
+        const render::SceneChangeList* found = nullptr;
+        for (const render::RendererFramePacket& packet : frame.packets) {
+            if (packet.scene == scene.SceneId()) {
+                found = &packet.changes;
+            }
+        }
+
+        return found;
+    };
+    const auto sends = [&](const RenderSceneSubsystem& scene) noexcept {
+        const render::SceneChangeList* list = changes(scene);
+        return list != nullptr && list->stationaryLightOverlapChanged;
+    };
+    REQUIRE(rig.Frame(frame));
+    CHECK((!sends(*rig.scene) && !sends(*rig.secondScene)));
+    rig.connection->Commit(true);
+
+    render::RenderOverlapLight lights[2];
+    lights[0].position = Vec3d(100.0, 0.0, 0.0);
+    lights[0].attenuationRadius = 500.0;
+    lights[0].shadowMapChannel = 2;
+    lights[1].kind = render::RenderLightKind::Directional;
+    const Span<const render::RenderOverlapLight> both(lights, 2);
+    REQUIRE(rig.scene->SetStationaryLightOverlap(both));
+    for (const bool accepted : {false, true}) {
+        REQUIRE(rig.Frame(frame));
+        REQUIRE(sends(*rig.scene));
+        const render::SceneChangeList& sent = *changes(*rig.scene);
+        CHECK(sent.hasStationaryLightOverlap);
+        REQUIRE(sent.stationaryLightOverlap.Size() == 2);
+        CHECK((sent.stationaryLightOverlap[0] == lights[0] &&
+               sent.stationaryLightOverlap[1] == lights[1]));
+        CHECK(!sends(*rig.secondScene));
+        rig.connection->Commit(accepted);
+    }
+
+    REQUIRE(rig.scene->SetStationaryLightOverlap(both));
+    REQUIRE(rig.Frame(frame));
+    CHECK(!sends(*rig.scene));
+    rig.connection->Commit(true);
+
+    REQUIRE(rig.scene->AttachConnection(nullptr));
+    REQUIRE(rig.scene->AttachConnection(rig.connection.Get()));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(sends(*rig.scene));
+    CHECK(changes(*rig.scene)->stationaryLightOverlap.Size() == 2);
+    rig.connection->Commit(true);
+
+    REQUIRE(rig.scene->SetStationaryLightOverlap({}));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(sends(*rig.scene));
+    CHECK((changes(*rig.scene)->hasStationaryLightOverlap &&
+           changes(*rig.scene)->stationaryLightOverlap.IsEmpty()));
+    rig.connection->Commit(true);
+
+    rig.scene->ClearStationaryLightOverlap();
+    rig.scene->ClearStationaryLightOverlap();
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(sends(*rig.scene));
+    CHECK(!changes(*rig.scene)->hasStationaryLightOverlap);
+    rig.connection->Commit(true);
+    REQUIRE(rig.Frame(frame));
+    CHECK(!sends(*rig.scene));
     rig.connection->Commit(true);
 }
 

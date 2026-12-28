@@ -103,9 +103,9 @@ using AssetThumbnailSubjectFinder =
 //               .lease = context.Lease()});
 struct AssetThumbnailExtension {
     AssetThumbnailMaker make{};
-    // 비워도 된다. 찾은 에셋과 그 의존도 열쇠에 들어간다.
+    // 비워도 된다. 찾은 에셋과 그 의존도 키에 들어간다.
     AssetThumbnailSubjectFinder findSubject{};
-    // 참이면 대상과, 닿은 에셋 가운데 대상과 같은 타입인 것의 Soft 의존도 열쇠에 넣는다(늦게
+    // 참이면 대상과, 닿은 에셋 가운데 대상과 같은 타입인 것의 Soft 의존도 키에 넣는다(늦게
     // 로드하는 메시 필드를 담은 Prefab).
     bool followsSoftDependencies = false;
     // 참이면 그림은 찍어 둔 한 장이다(레벨 — 52.4절 16). 에셋 내용이 바뀌어도 그대로 두고,

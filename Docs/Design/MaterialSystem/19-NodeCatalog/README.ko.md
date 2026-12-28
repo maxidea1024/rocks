@@ -198,7 +198,7 @@ lowering(펼치기·layout 결합·커브 구간식)은 이 interface 위에서 
 - `expectedClass`는 기대 클래스의 도구 이름이다(예: `"Texture2D"`, `"SubsurfaceProfile"`).
 - 참조 대상 클래스가 아직 없어도 형식은 같다. 그래서 그 클래스가 생겨도 속성 struct의 schemaVersion을 올리거나 migration할 필요가 없다.
 - 번역은 snapshot provider로 대상을 찾는다. 클래스가 아직 없으면 그 속성은 속성 TODO 진단이 된다.
-- **참조 선언(MS3c).** 노드 정의는 최상위 `MaterialAssetReference` 속성 필드를 역할(`MaterialAssetReferenceRole` — Texture·Function·Material·ColorCurve·CurveAtlas·Collection)과 함께 선언한다(`MaterialNodeDefinition::AssetReferences` — 등록 검사가 필드 이름·타입을 본다). 에셋 Build 의존 hook(4.6.1절)과 쿠킹 참조 동기화·번역 입력 모으기(12.8절)가 이 선언 하나를 읽는다(노드 이름 하드코딩 없음). 레이어 스택의 중첩 참조(`LayerStackLayer.layer`·`blend`)는 배열 안이라 선언 밖이고 Material 모듈의 그래프 참조 수집이 따로 읽는다. 선언하지 않은 역할(Font·SubsurfaceProfile 등 선행 TODO)은 그 에셋 모듈이 생길 때 더한다.
+- **참조 선언(MS3c).** 노드 정의는 최상위 `MaterialAssetReference` 속성 필드를 역할(`MaterialAssetReferenceRole` — Texture·Function·Material·ColorCurve·CurveAtlas·Collection. 뒤에 더한 값은 헤더에 있다. `Opaque`는 머티리얼 모듈이 클래스를 모르는 에셋이다 — 지형 6.8.1절. 선언이 `assetType`으로 클래스를 주고, 에디터의 참조 칸과 노드 만들기가 그 클래스의 에셋만 받는다)과 함께 선언한다(`MaterialNodeDefinition::AssetReferences` — 등록 검사가 필드 이름·타입을 본다). 에셋 Build 의존 hook(4.6.1절)과 쿠킹 참조 동기화·번역 입력 모으기(12.8절)가 이 선언 하나를 읽는다(노드 이름 하드코딩 없음). 레이어 스택의 중첩 참조(`LayerStackLayer.layer`·`blend`)는 배열 안이라 선언 밖이고 Material 모듈의 그래프 참조 수집이 따로 읽는다. 선언하지 않은 역할(Font·SubsurfaceProfile 등 선행 TODO)은 그 에셋 모듈이 생길 때 더한다.
 - **lowering 버전.** 노드 정의의 `loweringVersion`(기본 1, `LoweringVersion(n)`)은 lowering 규칙이 바뀌면 올린다. 번역 너겟 키의 노드 타입 목록에 든다(12.2절).
 
 ### 19.5 이름 규칙
@@ -274,7 +274,7 @@ UE도 Landscape·MaterialX·Paper2D 노드는 엔진 머티리얼 모듈 밖에 
 | `MP_CustomizedUVs0–7` | `CustomizedUv0`–`7` | 구현(MS2b) |
 | `MP_Refraction` | `Refraction` | 구현(MS2d). 공급은 `scene`(반투명 RS5) |
 | `MP_SurfaceThickness` | `SurfaceThickness` | 구현(MS2d) |
-| `MP_Displacement` | `Displacement` | 구현(MS2d). 쓰는 pass(가상화 geometry·테셀레이션 — `MPQ-VirtualizedGeometry`)가 생기기 전에는 정보 진단 |
+| `MP_Displacement` | `Displacement` | 구현(Polyte 9장) |
 | `MP_ShadingModel` | `ShadingModel`(결과 노드 핀 — MS11) 또는 `ShadingModel` 노드 → `SurfaceFromShadingModel` | 구현(MS2d), 결과 노드 핀은 MS11 |
 | `MP_MaterialAttributes` | `Attributes`(속성 `useMaterialAttributes`일 때) | 구현(MS2e) |
 | `MP_CustomOutput` | 추가 출력 노드(19.6절 "추가 출력") | 구현(MS2d) |

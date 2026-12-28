@@ -3,10 +3,10 @@
 #include <Base/Types.h>
 #include <ShaderCore/ShaderType.h>
 
-// 프레임 생성 보간의 엔진 CS 타입 이름이다(Docs/Design/Renderer 55.5절 FG2). 원문은
+// 프레임 생성 보간의 엔진 CS 타입 이름이다(Docs/Design/Renderer 57.5절 FG2). 원문은
 // /Engine/Private/PostProcess/FrameGeneration/이고 FidelityFX v1.1.4 논리
 // 헤더(/ThirdParty/FidelityFXFrameGeneration)를 include한다. compute 형식 기능을 요구하고
-// D3D11·GLES 형식에서는 컴파일하지 않는다(55.3절 D12). 파라미터 구조체는
+// D3D11·GLES 형식에서는 컴파일하지 않는다(57.3절 D12). 파라미터 구조체는
 // RendererShaders/FrameInterpolationShaderParameters.h다.
 //
 // 사용 예(host):
@@ -45,7 +45,7 @@ ROCKS_SHADER_TYPE_NAME(FrameInterpolationVisualizeComputeType,
 
 // 픽셀 pass의 thread group 한 변이다.
 inline constexpr uint32 FrameInterpolationTileSize = 8;
-// 한 pyramid dispatch가 만드는 단계 수의 최대다. 넘으면 두 번에 나눈다(55.5절 개정 811).
+// 한 pyramid dispatch가 만드는 단계 수의 최대다. 넘으면 두 번에 나눈다(57.5절 개정 823).
 inline constexpr uint32 FrameInterpolationPyramidLevels = 6;
 
 } // namespace rocks::render

@@ -18,9 +18,9 @@ struct TableCase {
     explicit TableCase(Allocator& allocator) noexcept : encoded(allocator), words(allocator) {
     }
 
-    bool Make(Allocator& allocator, const TestMesh& mesh) noexcept {
+    bool Make(Allocator& allocator, const PolyteDagInput& input) noexcept {
         PolyteDag dag(allocator);
-        if (!BuildPolyteDag(mesh.Input(), dag) || !EncodePolyteDag(dag, {}, encoded) ||
+        if (!BuildPolyteDag(input, dag) || !EncodePolyteDag(dag, {}, encoded) ||
             !AppendPolyteTables(encoded, words)) {
             return false;
         }
@@ -65,7 +65,7 @@ TEST(PolyteTables_ReadsTheEncoderResult) {
         }
 
         TableCase made(allocator);
-        REQUIRE(made.Make(allocator, mesh));
+        REQUIRE(made.Make(allocator, mesh.Input()));
         CHECK(made.words.Size() == made.counts.Words());
         auto opened = PolyteTablesView::Open(made.words.View(), made.counts);
         REQUIRE(opened);
@@ -114,7 +114,7 @@ TEST(PolyteTables_RejectsBrokenTables) {
     TestMesh mesh(allocator);
     MakeSphere(mesh, 120, 240);
     TableCase made(allocator);
-    REQUIRE(made.Make(allocator, mesh));
+    REQUIRE(made.Make(allocator, mesh.Input()));
     const TableStarts starts(made.counts);
     const uint32 streaming = made.counts.rootPages;
     REQUIRE(streaming < made.counts.pages && made.counts.dependencies != 0);
@@ -164,13 +164,71 @@ TEST(PolyteTables_RejectsBrokenTables) {
     CHECK(PolyteTablesView::Open(made.words.View(), made.counts));
 }
 
+// 노드 칸의 본 목록은 배열 안에 있고 오름차순이며 메시의 본만 적는다.
+TEST(PolyteTables_RejectsBrokenBoneLists) {
+    using namespace polyte_layout;
+    SystemAllocator allocator;
+    TestMesh mesh(allocator);
+    MakeSphere(mesh, 60, 120);
+    TestSkin skin(allocator);
+    skin.Fill(mesh, 2, 12);
+    TableCase made(allocator);
+    REQUIRE(made.Make(allocator, skin.InputOf(mesh)));
+    CHECK(made.counts.bones == 12);
+    REQUIRE(made.counts.nodeBoneWords != 0);
+    REQUIRE(PolyteTablesView::Open(made.words.View(), made.counts));
+
+    const TableStarts starts(made.counts);
+    const usize info = starts.nodes + PolyteNodeChildInfo + 2;
+    const uint32 list = made.words[info];
+    const uint32 count = list >> PolyteNodeBoneCountShift;
+    REQUIRE(count >= 2);
+    const usize bones = starts.nodes + usize{made.counts.nodes} * PolyteNodeWords +
+                        (list & PolyteNodeBonePlaceMask);
+    const uint32 pair = made.words[bones];
+
+    struct Change {
+        usize word;
+        uint32 value;
+    };
+    const uint32 place = list & PolyteNodeBonePlaceMask;
+    const Change changes[] = {
+        // 열여섯보다 많다. 배열을 벗어난다. 목록이 없는데 자리가 있다.
+        {info, place | ((PolyteLayoutMaxBones + 1) << PolyteNodeBoneCountShift)},
+        {info, made.counts.nodeBoneWords | (count << PolyteNodeBoneCountShift)},
+        {info, place + 1},
+        // 차례가 뒤바뀌었다. 같은 본이 두 번이다. 없는 본이다.
+        {bones, (pair << PolyteBoneListShift) | (pair >> PolyteBoneListShift)},
+        {bones, (pair & PolyteBoneListMask) * ((1u << PolyteBoneListShift) + 1u)},
+        {bones, (pair & PolyteBoneListMask) | (made.counts.bones << PolyteBoneListShift)},
+        // 쓰지 않는 word다.
+        {info + 1, 1},
+    };
+    for (const Change& change : changes) {
+        const uint32 before = made.words[change.word];
+        REQUIRE(before != change.value);
+        made.words[change.word] = change.value;
+        CHECK(!PolyteTablesView::Open(made.words.View(), made.counts));
+        made.words[change.word] = before;
+    }
+
+    PolyteTableCounts counts = made.counts;
+    counts.bones = 1;
+    CHECK(!PolyteTablesView::Open(made.words.View(), counts));
+    counts.bones = 0;
+    CHECK(!PolyteTablesView::Open(made.words.View(), counts));
+    CHECK(PolyteTablesView::Open(made.words.View(), made.counts));
+}
+
 // 아무 word나 망가져도 열기가 거부하거나, 열린 표의 읽기가 범위를 벗어나지 않는다.
 TEST(PolyteTables_SurvivesCorruptWords) {
     SystemAllocator allocator;
     TestMesh mesh(allocator);
     MakeSphere(mesh, 60, 120);
+    TestSkin skin(allocator);
+    skin.Fill(mesh, 4, 30);
     TableCase made(allocator);
-    REQUIRE(made.Make(allocator, mesh));
+    REQUIRE(made.Make(allocator, skin.InputOf(mesh)));
     render::LcgFractionStream random(7);
     for (uint32 round = 0; round < 4000; ++round) {
         const auto word =
@@ -197,6 +255,19 @@ TEST(PolyteTables_SurvivesCorruptWords) {
             }
 
             CHECK(sum != 0);
+            for (usize slot = 0;
+                 slot < usize{made.counts.nodes} * polyte_layout::PolyteNodeChildren; ++slot) {
+                const uint32 list =
+                    tables.HierarchyWords()[slot / polyte_layout::PolyteNodeChildren *
+                                                polyte_layout::PolyteNodeWords +
+                                            polyte_layout::PolyteNodeChildInfo +
+                                            slot % polyte_layout::PolyteNodeChildren *
+                                                polyte_layout::PolyteNodeChildInfoWords +
+                                            2];
+                const uint32 count = list >> polyte_layout::PolyteNodeBoneCountShift;
+                REQUIRE((list & polyte_layout::PolyteNodeBonePlaceMask) + (count + 1) / 2 <=
+                        tables.NodeBoneWords().Size());
+            }
         }
 
         made.words[word] = before;

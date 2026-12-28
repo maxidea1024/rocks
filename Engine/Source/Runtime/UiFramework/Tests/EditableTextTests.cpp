@@ -1654,6 +1654,98 @@ TEST(UiFramework_EditableTextCommitHandlerMayReleaseTheEditor) {
     app.Shutdown();
 }
 
+// 조합 중에 눌러 확정한 글자의 처리기가 입력란을 버리면 서비스는 그 문맥을 다시 켜지 않는다.
+TEST(UiFramework_EditableTextPressDoesNotReviveAReleasedEditor) {
+    SystemAllocator allocator;
+    EditBench bench(allocator);
+    REQUIRE(MakeEditor(allocator, bench));
+    REQUIRE(bench.editor->Initialize("ab", EditFontSize));
+    auto service = SharedPtr<CompletingTextInput>::TryMake(allocator);
+    auto root = SharedPtr<Overlay>::TryMake(allocator, allocator);
+    REQUIRE(service && root);
+    REQUIRE(root.Value()->TryAddChild(bench.editor));
+    Application app(allocator);
+    REQUIRE(app.SetTextInputService(service.Value()));
+    app.SetRoot(root.Value());
+    REQUIRE(app.PrepareLayout(Geometry::Root({400, 40}, {}), 1));
+    REQUIRE(app.SetFocus(EditUser, bench.editor));
+    REQUIRE(service.Value()->active == bench.editor.Get());
+    const Vec2 press = bench.editor->Label().GetGeometry().render.Apply({1, 2});
+    const WeakPtr<EditableText> watched(bench.editor);
+    uint32 changes = 0;
+    bench.editor->SetOnTextChanged(
+        Delegate<void(StringView)>::CreateLambda([&bench, &root, &changes](StringView) noexcept {
+            ++changes;
+            (void)root.Value()->RemoveChild(*bench.editor);
+            bench.editor = {};
+        }));
+    const char16_t composing[] = {u'x'};
+    bench.editor->BeginComposition();
+    bench.editor->SetText(2, 0, composing);
+    bench.editor->UpdateCompositionRange(2, 1);
+    REQUIRE(bench.editor->IsComposing());
+    // 누른 칸이 사라졌으므로 누름의 결과는 보지 않는다.
+    (void)app.RoutePointer({PointerEventType::Down, press, 0});
+    CHECK(changes == 1 && service.Value()->active == nullptr);
+    CHECK(!watched.Lock());
+    app.Shutdown();
+}
+
+namespace {
+
+// IME 기록을 자기가 맡는 초점 요소다(안에 다른 Application을 돌리는 게임 화면 — 53.19절).
+class RecordTaker final : public Element {
+    ROCKS_UI_ELEMENT(RecordTaker, Element)
+
+public:
+    explicit RecordTaker(Allocator& allocator) noexcept : Element(allocator) {
+    }
+
+    bool SupportsKeyboardFocus() const noexcept override {
+        return true;
+    }
+
+    bool OnTextInputRecord(uint32 user, uint32 record) noexcept override {
+        lastUser = user;
+        lastRecord = record;
+        ++asked;
+        return takes;
+    }
+
+    bool takes = true;
+    uint32 asked = 0;
+    uint32 lastUser = 0;
+    uint32 lastRecord = 0;
+};
+
+} // namespace
+
+// 초점 요소가 기록을 맡으면 서비스를 부르지 않고, 맡지 않으면 한 번 부른다.
+TEST(UiFramework_FocusedElementMayTakeTextInputRecords) {
+    constexpr uint32 FirstRecord = 7;
+    SystemAllocator allocator;
+    auto service = SharedPtr<CompletingTextInput>::TryMake(allocator);
+    auto taker = SharedPtr<RecordTaker>::TryMake(allocator, allocator);
+    REQUIRE(service && taker);
+    Application app(allocator);
+    REQUIRE(app.SetTextInputService(service.Value()));
+    app.SetRoot(taker.Value());
+    REQUIRE(app.PrepareLayout(Geometry::Root({400, 40}, {}), 1));
+    // 초점이 없으면 묻지 않는다.
+    REQUIRE(app.ProcessTextInput(FirstRecord));
+    CHECK(taker.Value()->asked == 0 && service.Value()->processed == 1);
+
+    REQUIRE(app.SetFocus(EditUser, taker.Value()));
+    REQUIRE(app.ProcessTextInput(FirstRecord + 1));
+    CHECK(taker.Value()->asked == 1 && service.Value()->processed == 1);
+    CHECK(taker.Value()->lastUser == EditUser && taker.Value()->lastRecord == FirstRecord + 1);
+
+    taker.Value()->takes = false;
+    REQUIRE(app.ProcessTextInput(FirstRecord + 2));
+    CHECK(taker.Value()->asked == 2 && service.Value()->processed == 2);
+    app.Shutdown();
+}
+
 // 조합 중인 입력란 앞에서 게임 구간 전처리기는 키 누름·뗌만 보고 IME 기록과 Text 사건은 보지
 // 않는다(48.4절 UV3 — UE IInputProcessor에 문자 처리기가 없다). 그래서 모든 것을 소비하는
 // 전처리기도 입력란 글자를 가로채지 못한다.

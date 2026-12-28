@@ -18,7 +18,7 @@
 #include <Renderer/UpscalerInputPasses.h>
 #include <RendererShaders/FrameInterpolationShaderTypes.h>
 
-// 프레임 생성의 보간이다(Docs/Design/Renderer 55.5절 FG2, FidelityFX v1.1.4
+// 프레임 생성의 보간이다(Docs/Design/Renderer 57.5절 FG2, FidelityFX v1.1.4
 // ffx_frameinterpolation.cpp dispatch를 Rocks 렌더 그래프로 다시 쓴 것). 앞 프레임과 이번 프레임의
 // 장면 층(UI를 그리기 전의 창 색)에서 두 프레임 가운데 시각의 장면 층을 만든다. optical flow도
 // 여기서 함께 돌린다. 만든 그림을 언제 내보내는지는 호출자가 정한다.

@@ -4,7 +4,7 @@
 #include <Renderer/FrameGeneration.h>
 #include <Renderer/RendererSettings.h>
 
-// 프레임 생성 설정이다(Docs/Design/Renderer 55.7절 FG4). 범위 밖 대입은 거부한다.
+// 프레임 생성 설정이다(Docs/Design/Renderer 57.7절 FG4). 범위 밖 대입은 거부한다.
 namespace rocks::render {
 
 namespace frame_generation_cvars_detail {

@@ -525,7 +525,7 @@ public:
     virtual Result<void> SetSwapChainColorSpace(SwapChainHandle swapChain,
                                                 SwapChainColorSpace colorSpace) noexcept = 0;
 
-    // 스왑체인을 내보내는 방식을 바꾼다(Renderer 55.6절 — 프레임 생성). 만든 직후는 Direct다. GPU를
+    // 스왑체인을 내보내는 방식을 바꾼다(Renderer 57.6절 — 프레임 생성). 만든 직후는 Direct다. GPU를
     // 비우고 스왑체인을 다시 만들므로 호출 규칙은 ResizeSwapChain과 같고 내용은 정의되지 않는다.
     // handle은 그대로다. 지금과 같은 값이면 아무것도 하지 않고 성공이다.
     //

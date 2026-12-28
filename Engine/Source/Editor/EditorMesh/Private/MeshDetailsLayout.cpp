@@ -71,6 +71,12 @@ uint32 SectionLodOf(const SkeletalMesh& mesh, uint32 lod) noexcept {
 } // namespace
 
 bool MeshDetailsLayout::Shape::SameRows(const Shape& other) const noexcept {
+    // 상한을 넘는지에 따라 Polyte 범주가 기본 필드 행으로 보인다(18.7절 7).
+    if ((displacement.Size() > MaxDisplacementMaps) !=
+        (other.displacement.Size() > MaxDisplacementMaps)) {
+        return false;
+    }
+
     if (slots != other.slots || overlay.Size() != other.overlay.Size() ||
         lods.Size() != other.lods.Size() || cloths.Size() != other.cloths.Size()) {
         return false;
@@ -123,8 +129,9 @@ bool MeshDetailsLayout::Shape::SameRows(const Shape& other) const noexcept {
 MeshDetailsLayout::MeshDetailsLayout(Allocator& allocator) noexcept
     : allocator_(allocator), shape_(allocator), lodNames_(allocator), slotWidgets_(allocator),
       sectionWidgets_(allocator), buildWidgets_(allocator), reductionWidgets_(allocator),
-      headerWidgets_(allocator), stagedBuilds_(allocator), stagedSettings_(allocator),
-      builtLods_(allocator), lodUnchecked_(allocator) {
+      displacementWidgets_(allocator), headerWidgets_(allocator), stagedBuilds_(allocator),
+      stagedSettings_(allocator), stagedDisplacement_(allocator), builtLods_(allocator),
+      lodUnchecked_(allocator) {
 }
 
 MeshDetailsLayout::~MeshDetailsLayout() noexcept {
@@ -187,6 +194,8 @@ void MeshDetailsLayout::Release() noexcept {
     lodCountBox_ = {};
     reductionWidgets_.Clear();
     polyteWidgets_ = SettingWidgets{};
+    displacementWidgets_.Reset();
+    ClearStagedDisplacement();
     headerWidgets_.Clear();
     stagedBuilds_.Clear();
     stagedSettings_.Clear();
@@ -213,7 +222,12 @@ Result<void> MeshDetailsLayout::Customize(InspectorLayoutBuilder& layout) noexce
         return read;
     }
 
-    DropStaleSettings(next);
+    if (!writing_) {
+        DropStaleSettings(shape_, next, SlotEdit{});
+    } else if (!beforeWrite_.HasValue()) {
+        beforeWrite_ = Move(shape_);
+    }
+
     shape_ = Move(next);
     ++rowGeneration_;
     if (auto dropped = DropMissing(); !dropped) {
@@ -384,6 +398,12 @@ bool MeshDetailsLayout::IsOverlayShown(uint32 slot) const noexcept {
 void MeshDetailsLayout::OnRevisionChanged(const EditDocument& document, uint64 revision) noexcept {
     (void)document;
     (void)revision;
+    if (!writing_) {
+        ReadMesh(SlotEdit{});
+    }
+}
+
+void MeshDetailsLayout::ReadMesh(const SlotEdit& slots) noexcept {
     if (!started_) {
         return;
     }
@@ -398,7 +418,8 @@ void MeshDetailsLayout::OnRevisionChanged(const EditDocument& document, uint64 r
     // 행 구성이 바뀌면 다시 짓는다(UE OnMaterialListDirty·ForceRefreshDetails). 그대로면 값만
     // 맞춘다.
     const bool sameRows = next.SameRows(shape_);
-    DropStaleSettings(next);
+    DropStaleSettings(beforeWrite_.HasValue() ? beforeWrite_.Value() : shape_, next, slots);
+    beforeWrite_.Reset();
     shape_ = Move(next);
     if (auto dropped = DropMissing(); !dropped) {
         Warn("clear the marks of missing sections", dropped.Error());
@@ -421,6 +442,7 @@ void MeshDetailsLayout::OnRevisionChanged(const EditDocument& document, uint64 r
         }
 
         polyteWidgets_ = SettingWidgets{};
+        displacementWidgets_.Reset();
         lodCountBox_ = {};
         refresh_.Request();
         return;
@@ -570,9 +592,11 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
         bool autoScreenSize = false;
         VirtualGeometrySettings polyte{};
         Array<ClothState> cloths;
+        Array<DisplacementEntry> displacement;
     };
 
-    SourceMesh whole{.cloths = Array<ClothState>(allocator_)};
+    SourceMesh whole{.cloths = Array<ClothState>(allocator_),
+                     .displacement = Array<DisplacementEntry>(allocator_)};
     Array<SourceLod> lods(allocator_);
     Array<MeshSectionInfoEntry> table(allocator_);
     Array<SourceSlot> sourceSlots(allocator_);
@@ -598,6 +622,9 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
                     whole.collisionLod = mesh.lodForCollision;
                     whole.autoScreenSize = mesh.autoComputeLodScreenSize;
                     whole.polyte = mesh.virtualGeometry;
+                    if (auto maps = CopyDisplacementMaps(mesh, whole.displacement); !maps) {
+                        return Result<bool>::Failure(maps.Error());
+                    }
                 }
 
                 if constexpr (requires { mesh.clothing; }) {
@@ -710,6 +737,8 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
     out.autoScreenSize = whole.autoScreenSize;
     out.polyte.polyte = whole.polyte;
     out.cloths = Move(whole.cloths);
+    IdentifyDisplacementTextures(whole.displacement);
+    out.displacement = Move(whole.displacement);
     out.used.Clear();
     out.overlay.Clear();
     out.lods.Clear();

@@ -1,4 +1,4 @@
-// 보간 CS다(엔진 셰이더 타입 FrameInterpolationBlendCompute — Docs/Design/Renderer 55.5절 FG2, FidelityFX v1.1.4
+// 보간 CS다(엔진 셰이더 타입 FrameInterpolationBlendCompute — Docs/Design/Renderer 57.5절 FG2, FidelityFX v1.1.4
 // ffx_frameinterpolation_pass.hlsl). 앞·이번 장면 층을 두 움직임으로 옮겨 섞는다. 출력은 부호화한 색이고 alpha는
 // 채움 pass가 채울 정도다. 8×8 묶음이다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"

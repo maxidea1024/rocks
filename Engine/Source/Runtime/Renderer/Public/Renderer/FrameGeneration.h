@@ -14,7 +14,7 @@
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/FrameInterpolation.h>
 
-// 창 하나의 프레임 생성이다(Docs/Design/Renderer 55.7절 FG4). 이번 프레임에 생성할지를 정하고,
+// 창 하나의 프레임 생성이다(Docs/Design/Renderer 57.7절 FG4). 이번 프레임에 생성할지를 정하고,
 // 생성하면 보간 pass를 넣어 생성 프레임의 장면 층을 준다. 두 장을 합성하고 내보내는 것은 창을 가진
 // ui::UiLaneRenderer가 한다. 편집 viewport는 쓰지 않는다.
 //
@@ -61,7 +61,7 @@ struct FrameGenerationSettings {
     bool operator==(const FrameGenerationSettings&) const noexcept = default;
 };
 
-// 생성하지 않은 이유다(55.7절의 표).
+// 생성하지 않은 이유다(57.7절의 표).
 enum class FrameGenerationSkipReason : uint8 {
     // 생성했다.
     None,
@@ -104,7 +104,7 @@ struct FrameGenerationFacts {
 ROCKS_RENDERER_API FrameGenerationSkipReason
 EvaluateFrameGeneration(const FrameGenerationFacts& facts) noexcept;
 
-// HDR 창의 optical flow가 쓰는 (최소, 최대) 휘도다(55.3절 D6). 장면 층은 1.0이 paper white라, 이
+// HDR 창의 optical flow가 쓰는 (최소, 최대) 휘도다(57.3절 D6). 장면 층은 1.0이 paper white라, 이
 // 최대값을 주면 화면이 낼 수 있는 가장 밝은 값이 1이 된다. 화면 최대 휘도(nit)가 0 이하이거나
 // 유한하지 않으면 1000을, paper white가 그러면 ViewDisplayOutput의 기본값을 쓴다.
 ROCKS_RENDERER_API Vec2 FrameGenerationLuminance(float peakNits, float paperWhiteNits) noexcept;

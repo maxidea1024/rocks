@@ -1,13 +1,15 @@
 #include "TerrainMaterialTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Text/StringBuilder.h>
 #include <TerrainMaterial/Nodes/TerrainGrassInput.generated.h>
 #include <TerrainMaterial/Nodes/TerrainGrassOutputProperties.generated.h>
 #include <TerrainMaterial/Nodes/TerrainPhysicalMaterialInput.generated.h>
 #include <TerrainMaterial/Nodes/TerrainPhysicalMaterialOutputProperties.generated.h>
 
 // 지형 출력 노드(grass, 물리 재질)의 번역 시험이다(Docs/Design/Terrain 14.6.3절): 번호와 연결 없는
-// 입력, 최대 수, 물리 재질이 빈 원소, 읽는 곳이 없다는 Warning.
+// 입력, 최대 수, 물리 재질이 빈 원소, 물리 재질의 출력을 읽는 곳이 없다는 Warning.
 namespace rocks::terrain_material_test {
 
 namespace terrain_output_tests_file {
@@ -16,16 +18,30 @@ namespace {
 
 constexpr float OutputValue = 0.75f;
 constexpr Guid PhysicalMaterialAsset{0x504859534d4154ull, 1};
+constexpr Guid GrassTypeAsset{0x4752415353ull, 1};
 constexpr usize NoOpenInput = static_cast<usize>(-1);
 
-// grass 종류가 count개인 출력이다. open 번호만 연결하지 않는다.
-Guid AddGrassOutput(GraphFixture& fixture, usize count, usize open = NoOpenInput) noexcept {
+// index번째 grass 입력의 이름이다("Grass0", "Grass1", …).
+Name GrassName(TranslatorEnv& env, usize index) noexcept {
+    SystemAllocator scratch;
+    StringBuilder<> text(scratch);
+    text << "Grass" << index;
+    return text.Status() ? env.Intern(text.View()) : Name{};
+}
+
+// grass 종류가 count개인 출력이다. open은 연결하지 않고 empty는 에셋을 비운다.
+Guid AddGrassOutput(GraphFixture& fixture, usize count, usize open = NoOpenInput,
+                    usize empty = NoOpenInput) noexcept {
     TranslatorEnv& env = fixture.env;
     TerrainGrassOutputProperties properties(env.allocator);
     for (usize index = 0; index < count; ++index) {
         TerrainGrassInput input;
         input.id = ElementId(index);
-        input.name = env.Intern("Grass");
+        input.name = GrassName(env, index);
+        if (index != empty) {
+            input.grassType.assetId = AssetId{GrassTypeAsset};
+        }
+
         fixture.ready = properties.grassTypes.TryPushBack(input).IsOk() && fixture.ready;
     }
 
@@ -66,8 +82,8 @@ Guid AddPhysicalOutput(GraphFixture& fixture, usize count, usize open = NoOpenIn
     return node;
 }
 
-usize UnreadWarnings(const MaterialTranslation& out) noexcept {
-    return CountDiagnostics(out, MaterialDiagnosticCode::PrerequisiteMissing,
+usize UnsetWarnings(const MaterialTranslation& out) noexcept {
+    return CountDiagnostics(out, MaterialDiagnosticCode::InvalidProperty,
                             nodegraph::GraphDiagnosticSeverity::Warning);
 }
 
@@ -81,7 +97,7 @@ float OutputConstant(const MaterialTranslation& out, StringView slot) noexcept {
 
 } // namespace
 
-// grass의 번호는 배열 순서이고 연결이 없는 입력은 0이다. 이름이 겹쳐도 따로 낸다.
+// grass의 번호는 배열 순서이고 연결이 없는 입력은 0이다.
 TEST(TerrainOutputs_GrassWeights) {
     TerrainNodeEnv scene;
     REQUIRE(scene.ready);
@@ -93,7 +109,52 @@ TEST(TerrainOutputs_GrassWeights) {
     CHECK(OutputConstant(out, "GrassWeight0") == OutputValue);
     CHECK(OutputConstant(out, "GrassWeight1") == 0.0f);
     CHECK(OutputConstant(out, "GrassWeight2") == OutputValue);
-    CHECK(UnreadWarnings(out) == 1);
+    CHECK(UnsetWarnings(out) == 0);
+}
+
+// 종류가 빈 원소는 지형이 이름으로 채울 수 있으므로 Warning이고 번역은 된다.
+TEST(TerrainOutputs_GrassTypeNotSet) {
+    TerrainNodeEnv scene;
+    REQUIRE(scene.ready);
+    GraphFixture fixture(scene.env);
+    AddGrassOutput(fixture, 3, NoOpenInput, 1);
+    MaterialTranslation out(scene.env.allocator);
+    REQUIRE(scene.Translate(fixture, out));
+    CHECK(out.succeeded);
+    CHECK(OutputConstant(out, "GrassWeight1") == OutputValue);
+    CHECK(UnsetWarnings(out) == 1);
+    CHECK(HasMessage(out, "Grass type not set."));
+}
+
+// 겹친 이름은 대소문자를 가리지 않고 뒤의 입력마다 알린다. 이름이 빈 입력은 겹치지 않는다. 출력은
+// 그대로 낸다.
+TEST(TerrainOutputs_RepeatedGrassNames) {
+    TerrainNodeEnv scene;
+    REQUIRE(scene.ready);
+    TranslatorEnv& env = scene.env;
+    GraphFixture fixture(env);
+    TerrainGrassOutputProperties properties(env.allocator);
+    const StringView names[] = {"Meadow", "", "Fern", "", "mEADOW", "Meadow"};
+    for (const StringView name : names) {
+        TerrainGrassInput input;
+        input.id = ElementId(properties.grassTypes.Size());
+        input.name = name.IsEmpty() ? Name{} : env.Intern(name);
+        input.grassType.assetId = AssetId{GrassTypeAsset};
+        REQUIRE(properties.grassTypes.TryPushBack(input));
+    }
+
+    const Guid node = fixture.Add(TerrainGrassOutputNodeType, env.Save(properties));
+    for (usize index = 0; index < properties.grassTypes.Size(); ++index) {
+        fixture.Connect(AddConstant(fixture, OutputValue), "Result", node,
+                        TerrainPinKey(env, GrassPinPrefix, index));
+    }
+
+    MaterialTranslation out(env.allocator);
+    REQUIRE(scene.Translate(fixture, out));
+    CHECK(out.succeeded);
+    CHECK(UnsetWarnings(out) == 2);
+    CHECK(HasMessage(out, "Another input has the same grass name, so terrain ignores this input."));
+    CHECK(OutputConstant(out, "GrassWeight5") == OutputValue);
 }
 
 // 물리 재질의 입력은 모두 연결해야 하고 재질이 비면 오류다.
@@ -107,7 +168,7 @@ TEST(TerrainOutputs_PhysicalMaterials) {
     REQUIRE(out.succeeded);
     CHECK(OutputConstant(out, "PhysicalMaterial0") == OutputValue);
     CHECK(OutputConstant(out, "PhysicalMaterial1") == OutputValue);
-    CHECK(UnreadWarnings(out) == 1);
+    CHECK(out.diagnostics.items.IsEmpty());
 
     GraphFixture open(scene.env);
     const Guid openNode = AddPhysicalOutput(open, 2, 1);
@@ -122,7 +183,6 @@ TEST(TerrainOutputs_PhysicalMaterials) {
     REQUIRE(scene.Translate(empty, emptyOut));
     CHECK(HasOnlyErrorAt(emptyOut, MaterialDiagnosticCode::InvalidProperty, emptyNode));
     CHECK(HasMessage(emptyOut, "Physical material not set."));
-    CHECK(UnreadWarnings(emptyOut) == 0);
 }
 
 // 최대 수까지는 되고 하나라도 넘으면 오류다.
@@ -139,7 +199,6 @@ TEST(TerrainOutputs_InputLimits) {
             MaterialTranslation out(scene.env.allocator);
             REQUIRE(scene.Translate(fixture, out));
             CHECK(out.succeeded == (count == maximum));
-            CHECK(UnreadWarnings(out) == (count == maximum ? 1u : 0u));
             if (count > maximum) {
                 CHECK(HasOnlyErrorAt(out, MaterialDiagnosticCode::BudgetExceeded, node));
             }

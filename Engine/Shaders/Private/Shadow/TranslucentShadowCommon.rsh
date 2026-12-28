@@ -1,8 +1,8 @@
 // 물체별 반투명 그림자 읽기다(Docs/Design/Renderer 52.12절 TLV6c3·c4 — UE ShadowProjectionCommon.ush
-// CalculateTranslucencyShadowingDensity·CalculateTranslucencyShadowing). 그림자 표는 광원 데이터 buffer 안
+// CalculateTranslucencyShadowingDensity·CalculateTranslucencyShadowing). 그림자 테이블은 광원 데이터 buffer 안
 // TranslucentShadowFloat4Count씩이다(Renderer/TranslucentShadows.h PackTranslucentShadowData — 행 0–2 clip x·y·w,
-// 3 선형 정규화 깊이, 4 atlas uv 사상, 5 uv 범위, 6 광원 진행 방향, 7 (색 × fade ÷ π, fade), 8 (atlas, 광원 행, 인스턴스
-// 행, GPU Scene 행)). atlas는 Fourier 계수 두 면을 담은 2D 배열 하나(translucentShadow_atlas, 층 = 2 × atlas 번호 +
+// 3 선형 정규화 깊이, 4 atlas uv 사상, 5 uv 범위, 6 광원 진행 방향, 7 (색 × fade ÷ π, fade), 8 (atlas, 광원 행, GPU Scene
+// 행 수, 첫 GPU Scene 행)). atlas는 Fourier 계수 두 면을 담은 2D 배열 하나(translucentShadow_atlas, 층 = 2 × atlas 번호 +
 // 면)이다.
 //
 // 들이는 쪽 조건: DIRECT_LIGHTING_LIGHT_DATA(광원 데이터 buffer)와 View 상수 forwardLightCounts.w(그림자 수)·
@@ -106,7 +106,7 @@ float TranslucentShadowLightVisibility(float4 lightCell10, float sharpen, float3
     return visibility;
 }
 
-// GPU Scene 행의 self-shadow 그림자 base를 찾는다(표의 마지막 일치 — UE 프리미티브의 마지막 반투명 그림자). 없으면
+// GPU Scene 행의 self-shadow 그림자 base를 찾는다(테이블의 마지막 일치 — UE 프리미티브의 마지막 반투명 그림자). 없으면
 // 거짓이다.
 bool FindTranslucentSelfShadow(uint instanceIndex, out uint base) {
     const uint count = forwardLightCounts.w;
@@ -115,8 +115,10 @@ bool FindTranslucentSelfShadow(uint instanceIndex, out uint base) {
     bool found = false;
     for (uint index = 0u; index < count; ++index) {
         const uint candidate = start + index * TranslucentShadowFloat4Count;
-        const float gpuRow = DIRECT_LIGHTING_LIGHT_DATA[candidate + TranslucentShadowIdentityRow].w;
-        if (gpuRow >= 0.0 && (uint)(gpuRow + 0.5) == instanceIndex) {
+        // 인스턴스 묶음은 GPU 행이 여럿이다: z = 행 수, w = 첫 행이다.
+        const float4 identity = DIRECT_LIGHTING_LIGHT_DATA[candidate + TranslucentShadowIdentityRow];
+        const uint first = (uint)(identity.w + 0.5);
+        if (identity.w >= 0.0 && instanceIndex >= first && instanceIndex - first < (uint)(identity.z + 0.5)) {
             base = candidate;
             found = true;
         }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
@@ -7,6 +8,7 @@
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/SceneChangeList.h>
@@ -17,8 +19,11 @@
 #include <Renderer/ReflectionCaptureTable.h>
 #include <Renderer/RenderDecalTable.h>
 #include <Renderer/RenderHeterogeneousVolumeTable.h>
+#include <Renderer/RenderInstanceGroup.h>
 #include <Renderer/RenderLocalFogVolumeTable.h>
 #include <Renderer/RenderTerrainTable.h>
+#include <Renderer/RenderLightmapTexelTable.h>
+#include <Renderer/RenderVolumeLightmapTable.h>
 #include <Renderer/RenderMaterialTable.h>
 
 // 렌더러 장면이다(Docs/Design/Renderer 22.3절, 4.2절). 렌더 lane 소유 SoA 테이블이고 행 =
@@ -46,6 +51,9 @@ namespace rocks::render {
 
 class RenderLightmapAtlasTable;
 class RenderMeshTable;
+
+// skin 헤더 자리가 없는 행의 값이다.
+inline constexpr uint32 NoSkinSlot = NumericLimits<uint32>::Max();
 
 // 장면 capture sky light(실시간이 아닌 CapturedScene — Docs/Design/Renderer 30.3절 RS7b5c2)를
 // 마지막으로 찍게 한 값이다. Renderer가 다시 찍을지 정하는 데 쓴다(captured가 거짓이면 다음 준비된
@@ -128,7 +136,8 @@ public:
     }
 
     // 그리기 거리와 WPO 끄기 거리의 배율이다(render.view_distance_scale — 53.5절). 바뀌면 다음
-    // 적용이 끄기 거리가 있는 행을 변경 행으로 둔다(GPU Scene 항목이 배율을 곱한 값이다).
+    // 적용이 끄기 거리가 있는 행과 거리로 자르는 묶음을 변경 행으로 둔다(GPU Scene 항목과 묶음 값이
+    // 배율을 곱한 값이다).
     void SetViewDistanceScale(double scale) noexcept {
         viewDistanceScaleChanged_ = viewDistanceScaleChanged_ || viewDistanceScale_ != scale;
         viewDistanceScale_ = scale;
@@ -162,6 +171,51 @@ public:
     // 인스턴스 종류다(38.5a절 RS12a).
     RenderInstanceKind Kind(uint32 row) const noexcept {
         return kind_[row];
+    }
+
+    // skin 레코드 머리의 자리다(SkinRecords.h). skinned 행은 추가할 때 받아 지울 때까지 바꾸지
+    // 않고, 다른 행은 NoSkinSlot이다. GPU Scene 항목이 이 번호를 담는다.
+    uint32 SkinSlot(uint32 row) const noexcept {
+        return skinSlot_[row];
+    }
+
+    // 지금까지 쓴 자리의 수다. 자리 번호는 이보다 작고, 빈 자리가 섞일 수 있다.
+    uint32 SkinSlotCount() const noexcept {
+        return skinSlotCount_;
+    }
+
+    // 묶음을 고칠 때 상자 계산을 나눠 할 scheduler다(없으면 호출 스레드가 모두 한다). 장면보다 오래
+    // 살아야 한다.
+    void SetScheduler(WorkerScheduler* scheduler) noexcept {
+        scheduler_ = scheduler;
+    }
+
+    // 살아 있는 InstancedStaticMesh 행의 묶음 자료다(55.3절). 다른 종류의 행이면 nullptr이다.
+    const RenderInstanceGroup* InstanceGroup(uint32 row) const noexcept {
+        return alive_[row] && kind_[row] == RenderInstanceKind::InstancedStaticMesh
+                   ? groups_[row].Get()
+                   : nullptr;
+    }
+
+    // 살아 있는 SplineMesh 행의 곡선이다(56장). 다른 종류의 행이면 nullptr이다.
+    const RenderSplineMeshDesc* SplineMesh(uint32 row) const noexcept {
+        return IsSplineMesh(row) ? &splines_[row]->current : nullptr;
+    }
+
+    // 이전 프레임의 곡선이다. 이번 프레임에 갱신이 없었으면 지금 곡선과 같다.
+    const RenderSplineMeshDesc* PreviousSplineMesh(uint32 row) const noexcept {
+        return IsSplineMesh(row) ? &splines_[row]->previous : nullptr;
+    }
+
+    // 이번 프레임에 곡선이 바뀐 스플라인 메시인가다.
+    bool IsSplineMeshMoving(uint32 row) const noexcept {
+        return IsSplineMesh(row) && !(splines_[row]->previous == splines_[row]->current);
+    }
+
+    // 그릴 인스턴스가 있는 살아 있는 행인가다. 인스턴스가 없는 묶음만 거짓이다(상자도 없다).
+    bool HasInstances(uint32 row) const noexcept {
+        const RenderInstanceGroup* group = InstanceGroup(row);
+        return group == nullptr || group->LiveCount() != 0;
     }
 
     // skinned 인스턴스의 현재·이전 pose다(메시 bone map 순 — 38.5a절 RS12a). pose가 한 번도 오지
@@ -225,7 +279,8 @@ public:
         return mesh_[row];
     }
 
-    // 인스턴스의 local bounds다(메시 행은 메시 bounds, Particles 행은 호출자가 준 값 — 53.13절).
+    // 인스턴스의 local bounds다(메시 행은 메시 bounds, Particles와 SplineMesh 행은 호출자가 준 값
+    // — 53.13절, 56.2절).
     const RenderLocalBounds& LocalBounds(uint32 row) const noexcept {
         return localBounds_[row];
     }
@@ -270,13 +325,30 @@ public:
         return staticLighting_[row];
     }
 
+    // 굽기 전 라이트맵 해상도다(Ignis 14.19.3절). 라이트맵을 가진 행에서는 쓰지 않는다.
+    const RenderUnbuiltLightmapDesc& UnbuiltLightmap(uint32 row) const noexcept {
+        return unbuiltLightmap_[row];
+    }
+
+    // 메시의 라이트맵 UV 채널이다(라이트맵을 받지 않으면 0).
+    uint32 LightmapTexCoordIndex(uint32 row) const noexcept {
+        return HasLightmap(row)                             ? staticLighting_[row].texCoordIndex
+               : unbuiltLightmap_[row].innerResolution != 0 ? unbuiltLightmap_[row].texCoordIndex
+                                                            : 0u;
+    }
+
     // 라이트맵을 가진 행인가다.
     bool HasLightmap(uint32 row) const noexcept {
         return !staticLighting_[row].atlas.IsNull();
     }
 
-    // 그 행의 라이트맵 atlas가 고품질(HQ) 인코딩인가다(라이트맵이 없으면 거짓).
-    bool IsLightmapHighQuality(uint32 row) const noexcept;
+    // 라이트맵을 가진 인스턴스가 하나라도 있는가다(View ViewFlagBakedLighting — 30.6.8절 RS7e3).
+    bool HasLightmapInstances() const noexcept {
+        return lightmapInstanceCount_ > 0;
+    }
+
+    // 그 행의 라이트맵 atlas다. 라이트맵을 가진 행에만 부른다.
+    const RenderLightmapAtlasDesc& LightmapAtlasOf(uint32 row) const noexcept;
 
     const DrawDistanceRange& DrawDistance(uint32 row) const noexcept {
         return drawDistance_[row];
@@ -295,6 +367,11 @@ public:
     // 켜진 WPO의 최대 변위(cm)다. WPO가 꺼져 있거나 제한이 없으면 0이다.
     float WorldOffsetExtent(uint32 row) const noexcept {
         return rows_[row].worldOffsetExtent;
+    }
+
+    // bounds에 더한 길이(cm)다: WPO의 최대 변위와 Polyte가 표면을 미는 가장 긴 거리의 합이다.
+    float BoundsPad(uint32 row) const noexcept {
+        return rows_[row].boundsPad;
     }
 
     // 인스턴스가 WPO를 평가하는가다(RenderInstanceDesc::evaluateWorldPositionOffset).
@@ -500,6 +577,24 @@ public:
         return captures_;
     }
 
+    // 볼륨 라이트맵 테이블이다(30.6.10절 RS7e4).
+    RenderVolumeLightmapTable& VolumeLightmaps() noexcept {
+        return volumeLightmaps_;
+    }
+
+    const RenderVolumeLightmapTable& VolumeLightmaps() const noexcept {
+        return volumeLightmaps_;
+    }
+
+    // 라이트맵 texel 상태다(42.5g절 — 편집기가 준 장면만 비어 있지 않다).
+    RenderLightmapTexelTable& LightmapTexels() noexcept {
+        return lightmapTexels_;
+    }
+
+    const RenderLightmapTexelTable& LightmapTexels() const noexcept {
+        return lightmapTexels_;
+    }
+
     // 장면 decal 테이블이다(30.5절 RS7d — 렌더러가 반사 capture 뒤에 Apply한다).
     RenderDecalTable& Decals() noexcept {
         return decals_;
@@ -564,6 +659,8 @@ private:
     // 항목과 bounds가 바뀐다 — 53.5절).
     bool RebuildDrawItems(uint32 row, const RenderMaterialTable& materials) noexcept;
     void MarkSectionsChanged(uint32 row) noexcept;
+    // skinned 행에 skin 헤더 자리를 준다. 용량은 Reserve가 확보했다.
+    void TakeSkinSlot(uint32 row) noexcept;
     void RemoveRow(uint32 row, RenderMeshTable& meshes, RenderMaterialTable& materials) noexcept;
 
     // 인스턴스 추가의 종류·메시·section 머티리얼 검사다(위반이면 이유 — 통과면 nullptr).
@@ -593,6 +690,9 @@ private:
         // 켜진 WPO 머티리얼이 있는가와 그 최대 변위(cm, 0이면 제한 없음 — 53.5절)다.
         bool worldOffsetActive = false;
         float worldOffsetExtent = 0.0f;
+        // 변위 머티리얼이 표면을 미는 가장 긴 거리(인스턴스 배율 1의 cm)와, bounds에 더한 길이다.
+        float displacementReach = 0.0f;
+        float boundsPad = 0.0f;
         // 화소 애니메이션 머티리얼의 불투명 section이 있는가다(54.1절 5).
         bool pixelAnimation = false;
         // 거리장에 넣을 수 있는 머티리얼 구성인가다(37.5b절 1).
@@ -615,6 +715,16 @@ private:
         Array<float> previousWeights;
         // pose 갱신을 받은 마지막 프레임이다(그 프레임에만 이전이 따로 있다).
         uint64 poseFrame = 0;
+    };
+
+    // 스플라인 메시 행의 곡선이다(56.4절).
+    struct RowSplineMesh {
+        RenderSplineMeshDesc current;
+        RenderSplineMeshDesc previous;
+        // 갱신을 받은 마지막 프레임이다(같은 프레임 두 번째 갱신 구분).
+        uint64 updateFrame = 0;
+        // 이어지지 않는 변화(추가, teleport)가 온 마지막 프레임이다. 그 프레임 동안 이전 = 현재다.
+        uint64 resetFrame = 0;
     };
 
     // 천 결과 하나의 자리다(38.5e절 RS12e). 값은 행 값 배열의 [start, start + count)가 위치,
@@ -654,6 +764,24 @@ private:
     // 행렬·섞기 무게·world scale) true다(그때만 ShapeFrame을 올린다 — 천 14.3절).
     bool ApplyClothUpdate(const RenderClothUpdate& update, uint64 frame) noexcept;
     void ResetCloth(uint32 row) noexcept;
+    Result<void> ReserveInstanceGroups(const SceneChangeList& changes) noexcept;
+    void ApplyInstanceGroupUpdates(const SceneChangeList& changes, uint64 frame) noexcept;
+    void SettleInstanceGroups(uint64 frame) noexcept;
+    bool IsSplineMesh(uint32 row) const noexcept {
+        return alive_[row] && kind_[row] == RenderInstanceKind::SplineMesh;
+    }
+
+    // 추가할 스플라인 메시 행의 자료를 만든다.
+    Result<void> ReserveSplineMeshes(const SceneChangeList& changes) noexcept;
+    void ApplySplineMeshUpdates(const SceneChangeList& changes,
+                                const RenderMaterialTable& materials, uint64 frame) noexcept;
+    // 직전 프레임에 휘었고 이번에 갱신이 없는 행은 이전 = 현재로 바꾼다.
+    void SettleSplineMeshes(uint64 frame) noexcept;
+    // 그림자나 깊이 그리기가 행의 머티리얼을 쓰는가다(random과 custom data가 그림자 모양을 바꿀 수
+    // 있다).
+    bool DepthUsesMaterial(uint32 row) const noexcept;
+    // GPU 행 목록에 행을 넣는다(MarkDirty와 달리 묶음의 모든 자리를 표시하지 않는다).
+    void ListDirty(uint32 row, uint64 frame) noexcept;
 
     Allocator* allocator_;
     RenderSceneId id_;
@@ -668,6 +796,7 @@ private:
     Array<Color> wireframeColor_;
     Array<RenderCustomDepthDesc> customDepth_;
     Array<RenderStaticLightingDesc> staticLighting_;
+    Array<RenderUnbuiltLightmapDesc> unbuiltLightmap_;
     Array<DrawDistanceRange> drawDistance_;
     Array<float> distanceFieldSelfShadowBias_;
     Array<bool> evaluateWorldOffset_;
@@ -693,7 +822,20 @@ private:
     Array<RowSections> rows_;
     Array<RenderInstanceKind> kind_;
     Array<RowSkin> skins_;
+    Array<uint32> skinSlot_;
+    Array<uint32> freeSkinSlots_;
     Array<RowCloth> cloths_;
+    // InstancedStaticMesh 행의 자료다. 다른 행은 null이다.
+    Array<UniquePtr<RenderInstanceGroup>> groups_;
+    // 이번 프레임과 직전 프레임에 자리가 움직인 묶음 행이다.
+    Array<uint32> groupsMovedThis_;
+    Array<uint32> groupsMovedLast_;
+    // SplineMesh 행의 자료다. 한 번도 그 종류가 아니었던 행은 null이다.
+    Array<UniquePtr<RowSplineMesh>> splines_;
+    // 이번 프레임과 직전 프레임에 휜 행이다.
+    Array<uint32> splinesMovedThis_;
+    Array<uint32> splinesMovedLast_;
+    WorkerScheduler* scheduler_ = nullptr;
     // 천 갱신 적용 중 이전 값을 모으는 자리다(행 사이 공용).
     Array<ClothEntry> clothScratchEntries_;
     Array<Vec3> clothScratchValues_;
@@ -710,9 +852,13 @@ private:
     RenderLocalFogVolumeTable localFogVolumes_;
     RenderHeterogeneousVolumeTable heterogeneousVolumes_;
     RenderTerrainTable terrains_;
+    RenderVolumeLightmapTable volumeLightmaps_;
+    RenderLightmapTexelTable lightmapTexels_;
     SkySceneCaptureState skySceneCapture_;
     RenderLightmapAtlasTable* lightmapAtlases_ = nullptr;
+    uint32 skinSlotCount_ = 0;
     uint32 liveCount_ = 0;
+    uint32 lightmapInstanceCount_ = 0;
     uint64 lastFrame_ = 0;
     uint64 clothChangeFrame_ = 0;
     uint64 applyCount_ = 0;

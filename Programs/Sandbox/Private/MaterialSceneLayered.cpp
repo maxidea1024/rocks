@@ -4,6 +4,7 @@
 
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
+#include <Renderer/GBufferEncoding.h>
 #include <stdio.h>
 
 namespace sandbox {
@@ -38,6 +39,8 @@ constexpr double UnlitTransmittance[3] = {0.8, 0.4, 0.2};
 // M_LayerMix의 가로 비율(B)과 M_LayerCoat의 겉층 coverage(B)다.
 constexpr double MixForeground = 0.25;
 constexpr double CoatCoverage = 0.4;
+// M_LayerTiltMix의 가로 비율(M_LayerTiltB)이다.
+constexpr double TiltForeground = 0.5;
 
 // 자리를 이 비율만큼 안으로 줄여 읽는다(가장자리 화소는 두 면이 섞이지 않지만 상자 옆면이 든다).
 constexpr double RegionInset = 0.85;
@@ -88,6 +91,19 @@ constexpr double BrightnessFloor = 0.02;
 // 자리마다 최소 밝기와, A와 B 벽이 서로 다른 정도의 하한이다.
 constexpr double MinimumBrightness = 0.01;
 constexpr double MinimumContrast = 0.2;
+// GBuffer C 알파의 간접 조도는 8 bit log2라 한 칸이 4.4 %이고 dither가 반 칸을 더한다.
+constexpr double IrradianceMeanTolerance = 0.03;
+constexpr double IrradiancePixelTolerance = 0.1;
+
+// Baked의 광원 색이다. 채널을 갈라 두어 광원마다의 몫을 따로 볼 수 있다. 채널 번호는 장면 LM의 정적
+// 그림자 texel을 따른다: 2는 중간 값이고 1은 완전히 가려졌다.
+constexpr Vec3d BakedSunColor(4.0, 0.0, 0.0);
+constexpr Vec3d BakedPointColor(0.0, 0.0, 140000.0);
+constexpr int32 BakedSunChannel = 2;
+constexpr int32 BakedPointChannel = 1;
+// 가려진 point가 더하는 색의 한도와, 가려지지 않은 광원이 적어도 더해야 하는 색의 비율이다.
+constexpr double OccludedTolerance = 0.01;
+constexpr double MinimumLightShare = 0.1;
 
 struct Region {
     const char* name;
@@ -102,6 +118,10 @@ struct Difference {
     double mean = 0.0;
     double worst = 0.0;
     double brightness = 0.0;
+    // 채널마다 두 화면의 평균과, 화소마다의 차이가 그 평균에서 흩어진 표준편차다.
+    double actualMean[3] = {};
+    double expectedMean[3] = {};
+    double deviation[3] = {};
     uint32 pixels = 0;
 };
 
@@ -125,12 +145,19 @@ const char* BoxName(LayeredSceneBox box) noexcept {
         return "Hair";
     case LayeredSceneBox::SubsurfaceProfile:
         return "SubsurfaceProfile";
+    case LayeredSceneBox::ClothUnbaked:
+        return "Cloth without a lightmap";
     default:
         return "";
     }
 }
 
 Vec3d BoxFront(LayeredSceneBox box) noexcept {
+    // 격자 밖, 맨 윗줄의 오른쪽이다.
+    if (box == LayeredSceneBox::ClothUnbaked) {
+        return Vec3d(BoxDistance, 2.0 * BoxSpacingY, BoxTopZ);
+    }
+
     const uint32 index = static_cast<uint32>(box);
     const double column = static_cast<double>(index % BoxColumns) - 1.0;
     const double row = static_cast<double>(index / BoxColumns);
@@ -162,9 +189,10 @@ Region WallRegion(uint32 index) noexcept {
     return Region{"bare wall", WallDistance, DecalSpacingY * 0.5, WallCenterZ, gap, WallHalf.z};
 }
 
-// region 안 화소마다 expected(열, 행)와 actual의 상대 오차다. 채널마다 재고 큰 쪽의 밝기로 나눈다.
-template <typename Expected>
-Difference CompareRegion(const Region& region, const Array<uint8>& actual,
+// region 안 화소마다 expected(texel)와 actual(texel)의 상대 오차다. 채널마다 재고 큰 쪽의 밝기로
+// 나눈다.
+template <typename Actual, typename Expected>
+Difference CompareRegion(const Region& region, const Actual& actual,
                          const Expected& expected) noexcept {
     const double half = LayeredSceneSize.x * 0.5;
     const double scale = half / region.distance;
@@ -181,7 +209,7 @@ Difference CompareRegion(const Region& region, const Array<uint8>& actual,
         for (int32 column = left; column < right; ++column) {
             const usize texel = static_cast<usize>(row) * static_cast<usize>(LayeredSceneSize.x) +
                                 static_cast<usize>(column);
-            const LinearColor got = MsaaSceneColor(actual, texel);
+            const LinearColor got = actual(texel);
             const LinearColor want = expected(texel);
             const double gotChannels[] = {got.r, got.g, got.b};
             const double wantChannels[] = {want.r, want.g, want.b};
@@ -197,6 +225,13 @@ Difference CompareRegion(const Region& region, const Array<uint8>& actual,
             // NaN도 실패로 남도록 뒤집어 비교한다.
             result.worst = relative <= result.worst ? result.worst : relative;
             result.brightness += math::Max(want.r, math::Max(want.g, want.b));
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                const double difference = gotChannels[channel] - wantChannels[channel];
+                result.actualMean[channel] += gotChannels[channel];
+                result.expectedMean[channel] += wantChannels[channel];
+                result.deviation[channel] += difference * difference;
+            }
+
             ++result.pixels;
         }
     }
@@ -204,9 +239,26 @@ Difference CompareRegion(const Region& region, const Array<uint8>& actual,
     if (result.pixels != 0) {
         result.mean /= result.pixels;
         result.brightness /= result.pixels;
+        for (uint32 channel = 0; channel < 3; ++channel) {
+            result.actualMean[channel] /= result.pixels;
+            result.expectedMean[channel] /= result.pixels;
+            const double shift = result.actualMean[channel] - result.expectedMean[channel];
+            const double variance = result.deviation[channel] / result.pixels - shift * shift;
+            result.deviation[channel] = math::Sqrt(math::Max(variance, 0.0));
+        }
     }
 
     return result;
+}
+
+auto ColorsOf(const Array<uint8>& image) noexcept {
+    return [&image](usize texel) noexcept { return MsaaSceneColor(image, texel); };
+}
+
+template <typename Expected>
+Difference CompareRegion(const Region& region, const Array<uint8>& actual,
+                         const Expected& expected) noexcept {
+    return CompareRegion(region, ColorsOf(actual), expected);
 }
 
 void Expect(const char* what, const Region& region, const Difference& difference,
@@ -245,18 +297,32 @@ double PanelNoV(usize texel) noexcept {
     return 1.0 / math::Sqrt(1.0 + x * x + y * y);
 }
 
-// slab 둘 사이의 무게 합이다.
-auto WeightedSlabs(const LayeredSceneImages& images, double weightB) noexcept {
-    return [&images, weightB](usize texel) noexcept {
-        const LinearColor a = MsaaSceneColor(images.At(LayeredSceneWall::SlabA), texel);
-        const LinearColor b = MsaaSceneColor(images.At(LayeredSceneWall::SlabB), texel);
-        const float share = static_cast<float>(weightB);
-        return LinearColor(a.r + (b.r - a.r) * share, a.g + (b.g - a.g) * share,
-                           a.b + (b.b - a.b) * share, 1.0f);
+LinearColor MixColors(const LinearColor& a, const LinearColor& b, double weightB) noexcept {
+    const float share = static_cast<float>(weightB);
+    return LinearColor(a.r + (b.r - a.r) * share, a.g + (b.g - a.g) * share,
+                       a.b + (b.b - a.b) * share, 1.0f);
+}
+
+// 벽 둘의 무게 합이다.
+auto WeightedWalls(const LayeredSceneImages& images, LayeredSceneWall a, LayeredSceneWall b,
+                   double weightB) noexcept {
+    return [&imageA = images.At(a), &imageB = images.At(b), weightB](usize texel) noexcept {
+        return MixColors(MsaaSceneColor(imageA, texel), MsaaSceneColor(imageB, texel), weightB);
     };
 }
 
-// 겉층 c가 불투명하면 아래층의 직접광은 (1 − c)², 하늘빛과 발광은 1 − c가 남는다.
+// 어느 채널이 어느 쪽으로 다른지, 화소마다 흩어진 차이인지 고르게 치우친 차이인지를 낸다.
+void PrintChannels(const Difference& difference) noexcept {
+    const double* actual = difference.actualMean;
+    const double* expected = difference.expectedMean;
+    const double* deviation = difference.deviation;
+    printf("        channel means (%.5f, %.5f, %.5f), expected (%.5f, %.5f, %.5f), deviation of "
+           "the difference (%.5f, %.5f, %.5f)\n",
+           actual[0], actual[1], actual[2], expected[0], expected[1], expected[2], deviation[0],
+           deviation[1], deviation[2]);
+}
+
+// 겉층 c가 불투명하면 아래층의 직접광은 (1 − c)², 하늘빛과 발광, 구운 확산은 1 − c가 남는다.
 auto CoatedSlab(const LayeredSceneImages& images) noexcept {
     return [&images](usize texel) noexcept {
         const LinearColor a = MsaaSceneColor(images.At(LayeredSceneWall::SlabA), texel);
@@ -272,25 +338,38 @@ auto CoatedSlab(const LayeredSceneImages& images) noexcept {
     };
 }
 
-auto ColorsOf(const Array<uint8>& image) noexcept {
-    return [&image](usize texel) noexcept { return MsaaSceneColor(image, texel); };
-}
-
-// 층을 가진 벽 둘을 같은 실행의 slab 벽 둘과 대조한다.
+// 층을 가진 벽들을 같은 실행의 slab 벽들과 대조한다.
 void CheckLayeredWalls(const LayeredSceneImages& images, uint32 region,
                        LayeredSceneCheck check) noexcept {
     const Region wall = WallRegion(region);
-    // 두 slab이 비슷해 보이면 아래 무게 합 비교가 아무것도 말하지 않는다(decal이 없는 자리).
     if (region == LayeredSceneDecalCount) {
-        const Difference contrast = CompareRegion(wall, images.At(LayeredSceneWall::SlabA),
-                                                  ColorsOf(images.At(LayeredSceneWall::SlabB)));
-        check(contrast.mean >= MinimumContrast, "scene LS slabs look different from each other");
+        // 두 slab이 비슷해 보이면 아래 무게 합 비교가 아무것도 말하지 않는다(decal이 없는 자리).
+        const auto differ = [&images, &wall](LayeredSceneWall a, LayeredSceneWall b) noexcept {
+            return CompareRegion(wall, images.At(a), ColorsOf(images.At(b))).mean >=
+                   MinimumContrast;
+        };
+        check(differ(LayeredSceneWall::SlabA, LayeredSceneWall::SlabB) &&
+                  differ(LayeredSceneWall::TiltA, LayeredSceneWall::TiltB) &&
+                  differ(LayeredSceneWall::Profile, LayeredSceneWall::ProfileB),
+              "scene LS slabs look different from each other");
+        // 산란이 decal 경계를 번지게 하므로 decal이 없는 자리만 본다.
+        Expect("horizontal mix of two scattering slabs", wall,
+               CompareRegion(wall, images.At(LayeredSceneWall::ProfileMix),
+                             WeightedWalls(images, LayeredSceneWall::Profile,
+                                           LayeredSceneWall::ProfileB, MixForeground)),
+               MeanTolerance, PixelTolerance, check);
     }
 
-    Expect(
-        "horizontal mix of two slabs", wall,
-        CompareRegion(wall, images.At(LayeredSceneWall::Mix), WeightedSlabs(images, MixForeground)),
-        MeanTolerance, PixelTolerance, check);
+    Expect("horizontal mix of two slabs", wall,
+           CompareRegion(wall, images.At(LayeredSceneWall::Mix),
+                         WeightedWalls(images, LayeredSceneWall::SlabA, LayeredSceneWall::SlabB,
+                                       MixForeground)),
+           MeanTolerance, PixelTolerance, check);
+    Expect("horizontal mix of two tilted slabs", wall,
+           CompareRegion(wall, images.At(LayeredSceneWall::TiltMix),
+                         WeightedWalls(images, LayeredSceneWall::TiltA, LayeredSceneWall::TiltB,
+                                       TiltForeground)),
+           MeanTolerance, PixelTolerance, check);
     Expect("coat that covers part of the base", wall,
            CompareRegion(wall, images.At(LayeredSceneWall::Coat), CoatedSlab(images)),
            MeanTolerance, PixelTolerance, check);
@@ -487,19 +566,118 @@ void CheckLayeredScattering(const LayeredSceneImages& images, LayeredSceneCheck 
            MeanTolerance, PixelTolerance, check);
 }
 
-bool ImagesReady(const LayeredSceneImages& images) noexcept {
-    const usize bytes =
-        static_cast<usize>(LayeredSceneSize.x) * static_cast<usize>(LayeredSceneSize.y) * 8;
+bool ImagesReady(const LayeredSceneImages& images, bool deferred) noexcept {
+    const usize pixels =
+        static_cast<usize>(LayeredSceneSize.x) * static_cast<usize>(LayeredSceneSize.y);
     bool ready = true;
     for (const Array<uint8>& wall : images.walls) {
-        ready = ready && wall.Size() == bytes;
+        ready = ready && wall.Size() == pixels * 8;
     }
 
     for (const Array<uint8>& panel : images.panels) {
-        ready = ready && panel.Size() == bytes;
+        ready = ready && panel.Size() == pixels * 8;
+    }
+
+    for (const Array<uint8>& wall : images.gbufferC) {
+        ready = ready && wall.Size() == (deferred ? pixels * 4 : 0);
     }
 
     return ready;
+}
+
+// GBuffer C 알파에 담긴 간접 조도다. 비교에 쓰기 쉽게 세 채널에 같은 값을 둔다.
+LinearColor SceneIrradiance(const Array<uint8>& gbufferC, usize texel, float preExposure) noexcept {
+    constexpr float UnormScale = 1.0f / 255.0f;
+    const float value = render::DecodeGBufferIrradiance(
+        static_cast<float>(gbufferC[texel * 4 + 3]) * UnormScale, preExposure);
+    return LinearColor(value, value, value, 1.0f);
+}
+
+// 같은 자리의 간접 조도가 expected(texel)와 같은가다.
+template <typename Expected>
+void ExpectIrradiance(const char* what, const Region& region, const Array<uint8>& gbufferC,
+                      float preExposure, const Expected& expected,
+                      LayeredSceneCheck check) noexcept {
+    const Difference difference = CompareRegion(
+        region,
+        [&gbufferC, preExposure](usize texel) noexcept {
+            return SceneIrradiance(gbufferC, texel, preExposure);
+        },
+        expected);
+    Expect(what, region, difference, IrradianceMeanTolerance, IrradiancePixelTolerance, check);
+}
+
+// 구운 장면에만 있는 관계다: 정적 그림자가 광원마다 자기 채널로 들어가고, 간접 조도가 두 저장에서
+// 같으며 closure가 여럿이면 무게 평균이다.
+void CheckBakedLayeredScene(const LayeredSceneImages& gbuffer, const LayeredSceneImages& layered,
+                            LayeredSceneCheck check) noexcept {
+    check(gbuffer.readsStaticShadows == layered.readsStaticShadows,
+          "scene LS reads static shadows with both storages");
+    const Region bare = WallRegion(LayeredSceneDecalCount);
+    if (layered.readsStaticShadows) {
+        double sun = 1.0;
+        double point = 0.0;
+        double visiblePoint = 1.0;
+        const Array<uint8>& lit = layered.At(LayeredSceneWall::SlabA);
+        const Array<uint8>& unlit = layered.At(LayeredSceneWall::SlabASky);
+        const Array<uint8>& pointLit = layered.At(LayeredSceneWall::SlabAPoint);
+        const Difference difference = CompareRegion(
+            bare,
+            [&](usize texel) noexcept {
+                const LinearColor with = MsaaSceneColor(lit, texel);
+                const LinearColor without = MsaaSceneColor(unlit, texel);
+                sun = math::Min(sun, static_cast<double>((with.r - without.r) / with.r));
+                point = math::Max(point, static_cast<double>((with.b - without.b) / with.b));
+                const LinearColor visible = MsaaSceneColor(pointLit, texel);
+                visiblePoint = math::Min(visiblePoint,
+                                         static_cast<double>((visible.b - without.b) / visible.b));
+                return with;
+            },
+            [&unlit](usize texel) noexcept { return MsaaSceneColor(unlit, texel); });
+        printf("    scene LS baked lights: the sun adds at least %.4f of the red channel, the "
+               "occluded point light at most %.4f of the blue channel and the visible one at least "
+               "%.4f, %u pixels\n",
+               sun, point, visiblePoint, difference.pixels);
+        check(difference.pixels != 0 && sun >= MinimumLightShare,
+              "scene LS stationary sun lights the layered wall through its shadow channel");
+        check(point <= OccludedTolerance,
+              "scene LS stationary point light is occluded by its shadow channel");
+        // 광원이 비추지 않아서 0인 것과 구별한다.
+        check(difference.pixels != 0 && visiblePoint >= MinimumLightShare,
+              "scene LS stationary point light reaches the wall through a visible channel");
+    }
+
+    const auto irradianceOf = [](const LayeredSceneImages& images, LayeredSceneWall wall) noexcept {
+        return [&image = images.GBufferCOf(wall), preExposure = images.preExposure](
+                   usize texel) noexcept { return SceneIrradiance(image, texel, preExposure); };
+    };
+    for (uint32 index = 0; index < LayeredSceneBoxCount; ++index) {
+        // Unlit과 라이트맵이 없는 물체는 간접 조도가 없다.
+        const LayeredSceneBox box = static_cast<LayeredSceneBox>(index);
+        if (box != LayeredSceneBox::Unlit && box != LayeredSceneBox::ClothUnbaked) {
+            ExpectIrradiance("baked irradiance of a shading model", BoxRegion(box),
+                             layered.GBufferCOf(LayeredSceneWall::DefaultLit), layered.preExposure,
+                             irradianceOf(gbuffer, LayeredSceneWall::DefaultLit), check);
+        }
+    }
+
+    const LayeredSceneWall singles[] = {LayeredSceneWall::SlabA, LayeredSceneWall::TiltA,
+                                        LayeredSceneWall::TiltB, LayeredSceneWall::Profile,
+                                        LayeredSceneWall::ProfileB};
+    for (const LayeredSceneWall wall : singles) {
+        ExpectIrradiance("baked irradiance of a slab", bare, layered.GBufferCOf(wall),
+                         layered.preExposure, irradianceOf(gbuffer, wall), check);
+    }
+
+    const auto tiltA = irradianceOf(layered, LayeredSceneWall::TiltA);
+    const auto tiltB = irradianceOf(layered, LayeredSceneWall::TiltB);
+    check(CompareRegion(bare, tiltA, tiltB).mean >= MinimumContrast,
+          "scene LS tilted slabs receive different baked irradiance");
+    ExpectIrradiance(
+        "baked irradiance of two mixed slabs", bare, layered.GBufferCOf(LayeredSceneWall::TiltMix),
+        layered.preExposure,
+        [&](usize texel) noexcept { return MixColors(tiltA(texel), tiltB(texel), TiltForeground); },
+        check);
 }
 
 } // namespace
@@ -509,10 +687,19 @@ LayeredSceneImages::LayeredSceneImages(Allocator& allocator) noexcept
             Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator),
             Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator),
             Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator),
-            Array<uint8>(allocator), Array<uint8>(allocator)},
+            Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator),
+            Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator),
+            Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator)},
       panels{Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator),
-             Array<uint8>(allocator), Array<uint8>(allocator)} {
-    static_assert(LayeredSceneWallCount == 14 && LayeredScenePanelCount == 5,
+             Array<uint8>(allocator), Array<uint8>(allocator)},
+      gbufferC{Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator),
+               Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator),
+               Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator),
+               Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator),
+               Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator),
+               Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator),
+               Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator)} {
+    static_assert(LayeredSceneWallCount == 21 && LayeredScenePanelCount == 5,
                   "LayeredSceneImages initializes one image per wall material and panel");
 }
 
@@ -570,9 +757,17 @@ render::ViewDesc MakeLayeredSceneView(LayeredSceneRun run, LayeredSceneFrame fra
     return view;
 }
 
-render::RenderLightDesc LayeredSceneLight(uint32 index) noexcept {
+render::RenderLightDesc LayeredSceneLight(uint32 index, LayeredSceneLighting lighting) noexcept {
+    const bool baked = lighting == LayeredSceneLighting::Baked;
     render::RenderLightDesc desc;
-    desc.castShadows = false;
+    desc.castShadows = baked;
+    if (baked) {
+        desc.mobility = render::RenderLightMobility::Stationary;
+        desc.castStaticShadows = true;
+        desc.precomputedValid = true;
+        desc.shadowMapChannel = index == 0 ? BakedSunChannel : BakedPointChannel;
+    }
+
     if (index == 0) {
         desc.kind = render::RenderLightKind::Directional;
         desc.direction = Vec3d(-1.0, -0.4, 0.6).TryNormalize().Value();
@@ -580,14 +775,23 @@ render::RenderLightDesc LayeredSceneLight(uint32 index) noexcept {
             (Vec3d(0.0, 0.0, 1.0) - desc.direction * Dot(Vec3d(0.0, 0.0, 1.0), desc.direction))
                 .TryNormalize()
                 .Value();
-        desc.color = Vec3d(2.0, 1.9, 1.7);
+        desc.color = baked ? BakedSunColor : Vec3d(2.0, 1.9, 1.7);
         return desc;
     }
 
     desc.position = Vec3d(120.0, 60.0, -60.0);
     desc.attenuationRadius = 2000.0;
     desc.sourceRadius = 3.0f;
-    desc.color = Vec3d(60000.0, 65000.0, 70000.0);
+    desc.color = baked ? BakedPointColor : Vec3d(60000.0, 65000.0, 70000.0);
+    return desc;
+}
+
+render::RenderLightDesc LayeredSceneVisiblePoint(LayeredSceneLighting lighting) noexcept {
+    render::RenderLightDesc desc = LayeredSceneLight(LayeredScenePointLight, lighting);
+    if (lighting == LayeredSceneLighting::Baked) {
+        desc.shadowMapChannel = BakedSunChannel;
+    }
+
     return desc;
 }
 
@@ -615,13 +819,15 @@ Mat4d LayeredSceneDecalTransform(LayeredSceneDecal decal) noexcept {
 }
 
 void CheckLayeredScene(const LayeredSceneImages& gbuffer, const LayeredSceneImages& layered,
-                       LayeredSceneCheck check) noexcept {
-    const bool ready = ImagesReady(gbuffer) && ImagesReady(layered);
+                       LayeredSceneLighting lighting, LayeredSceneCheck check) noexcept {
+    const bool ready = ImagesReady(gbuffer, true) && ImagesReady(layered, true);
     check(ready, "scene LS frames of both storages read back");
     if (!ready) {
         return;
     }
 
+    const bool baked = lighting == LayeredSceneLighting::Baked;
+    printf("    scene LS with %s lighting\n", baked ? "baked" : "dynamic");
     // 셰이딩 모델 상자는 모든 프레임이 같은 장면이라 첫 프레임만 본다.
     for (uint32 index = 0; index < LayeredSceneBoxCount; ++index) {
         const LayeredSceneBox box = static_cast<LayeredSceneBox>(index);
@@ -635,20 +841,39 @@ void CheckLayeredScene(const LayeredSceneImages& gbuffer, const LayeredSceneImag
 
     for (uint32 index = 0; index < WallRegionCount; ++index) {
         const Region region = WallRegion(index);
+        const bool bare = index == LayeredSceneDecalCount;
         const struct {
             LayeredSceneWall wall;
             const char* name;
-        } singles[] = {{LayeredSceneWall::DefaultLit, "layered storage of a DefaultLit wall"},
-                       {LayeredSceneWall::SlabA, "layered storage of a dielectric slab"},
-                       {LayeredSceneWall::SlabB, "layered storage of a metal slab"}};
+            bool everywhere;
+        } singles[] = {
+            {LayeredSceneWall::DefaultLit, "layered storage of a DefaultLit wall", true},
+            {LayeredSceneWall::SlabA, "layered storage of a dielectric slab", true},
+            {LayeredSceneWall::SlabB, "layered storage of a metal slab", true},
+            {LayeredSceneWall::TiltA, "layered storage of a tilted slab", true},
+            {LayeredSceneWall::TiltB, "layered storage of an oppositely tilted slab", true},
+            // 산란이 decal 경계를 번지게 한다.
+            {LayeredSceneWall::Profile, "layered storage of a scattering slab", false},
+            {LayeredSceneWall::ProfileB, "layered storage of another scattering slab", false}};
         for (const auto& single : singles) {
-            Expect(
-                single.name, region,
-                CompareRegion(region, layered.At(single.wall), ColorsOf(gbuffer.At(single.wall))),
-                MeanTolerance, PixelTolerance, check);
+            // GBuffer 저장의 decal은 base pass 뒤에 GBuffer를 바꾸므로 구운 확산에는 들어가지
+            // 않는다. 다층 저장의 DBuffer decal은 들어간다.
+            if (bare || (single.everywhere && !baked)) {
+                const Difference difference = CompareRegion(region, layered.At(single.wall),
+                                                            ColorsOf(gbuffer.At(single.wall)));
+                Expect(single.name, region, difference, MeanTolerance, PixelTolerance, check);
+                if (bare) {
+                    PrintChannels(difference);
+                }
+            }
         }
 
         CheckLayeredWalls(layered, index, check);
+    }
+
+    if (baked) {
+        CheckBakedLayeredScene(gbuffer, layered, check);
+        return;
     }
 
     CheckLayeredScattering(layered, check);
@@ -660,25 +885,35 @@ void CheckLayeredScene(const LayeredSceneImages& gbuffer, const LayeredSceneImag
 }
 
 void CheckForwardLayeredScene(const LayeredSceneImages& gbuffer, const LayeredSceneImages& forward,
-                              bool closures, bool dualSource, LayeredSceneCheck check) noexcept {
-    const bool ready = ImagesReady(gbuffer) && ImagesReady(forward);
+                              LayeredSceneLighting lighting, bool closures, bool dualSource,
+                              LayeredSceneCheck check) noexcept {
+    const bool ready = ImagesReady(gbuffer, true) && ImagesReady(forward, false);
     check(ready, "scene LS Forward+ frames read back");
     if (!ready) {
         return;
     }
 
-    // decal은 두 경로의 섞는 식이 달라 decal이 없는 자리만 GBuffer 저장과 견준다.
+    // decal은 두 경로의 섞는 식이 달라 decal이 없는 자리만 GBuffer 저장과 견준다. 구운 장면의
+    // 금속은 거의 환경 반사뿐이라 반사 근사식의 차가 그대로 남으므로 뺀다. 정적 그림자를 한 경로만
+    // 읽는 장치도 견주지 않는다.
+    const bool baked = lighting == LayeredSceneLighting::Baked;
+    printf("    scene LS Forward+ with %s lighting\n", baked ? "baked" : "dynamic");
     const Region bare = WallRegion(LayeredSceneDecalCount);
     const struct {
         LayeredSceneWall wall;
         const char* name;
         double meanTolerance;
         double pixelTolerance;
+        bool metal;
     } singles[] = {
-        {LayeredSceneWall::SlabA, "Forward+ dielectric slab", MeanTolerance, PixelTolerance},
+        {LayeredSceneWall::SlabA, "Forward+ dielectric slab", MeanTolerance, PixelTolerance, false},
         {LayeredSceneWall::SlabB, "Forward+ metal slab", ForwardMetalMeanTolerance,
-         ForwardMetalPixelTolerance}};
+         ForwardMetalPixelTolerance, true}};
     for (const auto& single : singles) {
+        if (baked && (single.metal || gbuffer.readsStaticShadows != forward.readsStaticShadows)) {
+            continue;
+        }
+
         Expect(single.name, bare,
                CompareRegion(bare, forward.At(single.wall), ColorsOf(gbuffer.At(single.wall))),
                single.meanTolerance, single.pixelTolerance, check);
@@ -688,6 +923,10 @@ void CheckForwardLayeredScene(const LayeredSceneImages& gbuffer, const LayeredSc
         for (uint32 index = 0; index < WallRegionCount; ++index) {
             CheckLayeredWalls(forward, index, check);
         }
+    }
+
+    if (baked) {
+        return;
     }
 
     CheckRoughDiffuseWall(gbuffer, forward, "Forward+ rough diffuse", check);

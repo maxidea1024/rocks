@@ -8,12 +8,12 @@
 #include <ShaderCore/ShaderParameterLayout.h>
 #include <ShaderCore/ShaderType.h>
 
-// 프레임 생성 보간의 엔진 CS 타입 desc다(Docs/Design/Renderer 55.5절 FG2).
+// 프레임 생성 보간의 엔진 CS 타입 desc다(Docs/Design/Renderer 57.5절 FG2).
 // RendererShaderTypes.cpp만 include해 타입 목록에 넣는다.
 namespace rocks::render::frame_interpolation {
 
 // GLES는 optical flow(R8Uint·RG16Sint storage image)를 돌리지 못하고, D3D11은 표시 queue를 나눌 수
-// 없어 프레임 생성을 받지 않는다(55.3절 D12).
+// 없어 프레임 생성을 받지 않는다(57.3절 D12).
 inline bool ShouldCompile(shader::VertexInputTypeId, uint32,
                           const shader::ShaderFormatFacts& format) noexcept {
     return format.backend == shader::ShaderBackend::D3D12 ||

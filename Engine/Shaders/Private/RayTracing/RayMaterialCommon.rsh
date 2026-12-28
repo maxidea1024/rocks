@@ -14,6 +14,7 @@
 #define RENDER_PATH_FORWARD_PLUS 0
 #define VERTEX_INPUT_DIRECT_INSTANCE 1
 #define VERTEX_INPUT_INTERPOLATES 1
+#define MATERIAL_PASS_OBJECT_FACING 1
 #include "/Engine/Private/RayTracing/RayMaterialDerivatives.rsh"
 // 지형이 화면의 LOD에 더하는 값이다. main이 레코드에서 채운다.
 static float RayTerrainLodBias = 0.0;

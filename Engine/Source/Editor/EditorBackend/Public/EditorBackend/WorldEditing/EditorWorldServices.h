@@ -126,6 +126,14 @@ public:
     // 없으면 할 일이 없다. 서비스 콜백 안에서 부르면 Fatal이다.
     void Tick() noexcept;
 
+    // 셸 프레임이 Tick을 부르지 않는 동안 대신 부른다(40.19절 3 — Tryout 세션). Tick 뒤의 첫
+    // 호출만 시작한 서비스의 suspended를 등록 순서대로 부르고(비운 것은 건너뛴다), 나머지는
+    // 아무것도 하지 않는다. 열린 World가 없으면 할 일이 없다. 서비스 콜백 안에서 부르면 Fatal이다.
+    //
+    // 사용 예(셸 프레임):
+    //   if (tryout.HasSession()) { services.Suspend(); } else { services.Tick(); }
+    void Suspend() noexcept;
+
     // 서비스 콜백을 부르는 중인지다(세션이 Open·Close·ClosePackage를 막는다).
     bool IsCalling() const noexcept {
         return calling_;
@@ -157,6 +165,7 @@ private:
         void (*packagesChanged)(void* context, World& world,
                                 Span<const AssetId> packages) noexcept = nullptr;
         void (*tick)(void* context, World& world) noexcept = nullptr;
+        void (*suspended)(void* context, World& world) noexcept = nullptr;
         void* context = nullptr;
         ModuleLease lease{};
         // 열린 World에 started가 성공했는지다.
@@ -189,6 +198,8 @@ private:
     EditorAssetSession* assets_ = nullptr;
     uint64 nextHandle_ = EditorWorldServiceToken::NoHandle + 1;
     bool calling_ = false;
+    // 마지막 Tick 뒤에 Suspend가 왔다.
+    bool suspended_ = false;
     // ended를 부르는 중인지다(OpenAsset Busy — 40.18절 3).
     bool ending_ = false;
     // 콜백 안에서 온 변경 알림이다(40.19절 2): 모은 패키지, 모은 것이 있는지, "모름"인지.

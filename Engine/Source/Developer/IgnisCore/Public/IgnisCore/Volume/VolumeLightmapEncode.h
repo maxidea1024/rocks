@@ -1,5 +1,6 @@
 #pragma once
 
+#include <StaticLighting/Volume/VolumeLightmapFilteredTexel.h>
 #include <StaticLighting/Volume/VolumeLightmapSample.h>
 #include <StaticLighting/Volume/VolumeLightmapTexel.h>
 
@@ -17,5 +18,10 @@ namespace rocks::ignis {
 // 디코딩은 StaticLighting DecodeVolumeLightmapTexel이다. 실패하지 않는다.
 ROCKS_IGNISCORE_API VolumeLightmapTexel
 EncodeVolumeLightmapTexel(const VolumeLightmapSample& sample) noexcept;
+
+// 저장된 texel을 거른 값을 다시 저장할 texel로 반올림한다. 고운 벽돌의 가장자리를 거친 이웃이
+// 화면에 내는 값에 맞출 때 쓴다(14.18.7절 6). 실패하지 않는다.
+ROCKS_IGNISCORE_API VolumeLightmapTexel
+QuantizeVolumeLightmapTexel(const VolumeLightmapFilteredTexel& texel) noexcept;
 
 } // namespace rocks::ignis

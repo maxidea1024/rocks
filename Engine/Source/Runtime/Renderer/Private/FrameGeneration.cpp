@@ -9,7 +9,7 @@
 #include <Renderer/RendererLog.h>
 #include <TraceCapture/TraceCounter.h>
 
-// 창 하나의 프레임 생성이다(Docs/Design/Renderer 55.7절 FG4).
+// 창 하나의 프레임 생성이다(Docs/Design/Renderer 57.7절 FG4).
 namespace rocks::render {
 
 namespace {

@@ -81,7 +81,7 @@ ShellTryout::ShellTryout(Allocator& allocator, ModuleLoader& modules, ShellLevel
       scripts_(scripts), sparksReload_(allocator, &ShellTryout::NotifySparksReload, this),
       engineSubsystems_(allocator), sessionExtensions_(allocator, extensions),
       preferences_(settings), gameWindow_(allocator), projectName_(allocator),
-      backendName_(allocator) {
+      backendName_(allocator), changed_(allocator) {
     // 레벨 재료의 New Level·Open Level 켜짐이 Tryout 상태를 본다(38장 세부 4).
     levels_.SetTryout(this);
 }
@@ -476,6 +476,12 @@ void ShellTryout::SetGameUi(const TryoutGameUiArgs& args,
 
 Result<void> ShellTryout::SetWindows(ui::UiWindowSet* windows) noexcept {
     if (windows_ != nullptr) {
+        if (screen_) {
+            // 창은 사라지며 만들던 글자를 확정한다. 게임의 처리기가 세션 밖에서 돌지 않게 먼저
+            // 뗀다.
+            screen_->Input().ReleaseToEditor();
+        }
+
         gameWindow_.Detach();
         windows_->RemoveListener(*this);
     }
@@ -613,6 +619,10 @@ void ShellTryout::Tick() noexcept {
     TickSession();
     ticking_ = false;
     reentryReported_ = false;
+    if (const bool inProgress = IsTryoutInProgress(); inProgress != reportedInProgress_) {
+        reportedInProgress_ = inProgress;
+        changed_.Broadcast();
+    }
 }
 
 void ShellTryout::TickSession() noexcept {

@@ -15,9 +15,11 @@ struct TerrainDisplayFacts {
     static constexpr rocks::usize ComponentCount = 9;
 
     TerrainDisplayComponentFacts components[ComponentCount];
-    // Brush와 BrushHard 화면의 붓이다.
+    // Brush, BrushHard, BrushAlpha, BrushPattern 화면의 붓이다.
     rocks::TerrainBrushDisplay softBrush;
     rocks::TerrainBrushDisplay hardBrush;
+    rocks::TerrainBrushDisplay alphaBrush;
+    rocks::TerrainBrushDisplay patternBrush;
 };
 
 } // namespace sandbox

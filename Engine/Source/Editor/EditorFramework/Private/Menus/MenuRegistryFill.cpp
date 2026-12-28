@@ -47,6 +47,10 @@ ui::MenuAction ForwardAction(const SharedPtr<detail::MenuEntryRecord>& entry) no
 
     action.check = entry->action.check;
     action.icon = entry->action.icon;
+    if (entry->action.describe.IsBound()) {
+        action.describe = Delegate<Text()>::CreateWeak(entry, &detail::MenuEntryRecord::Describe);
+    }
+
     action.toolTip = entry->action.toolTip.Clone();
     action.overlayIcon = entry->action.overlayIcon;
     action.overlayColor = entry->action.overlayColor;
@@ -230,7 +234,7 @@ Result<void> MenuRegistry::Fill(StringView menu, ui::MenuBuilder& builder,
                     return Result<void>::Failure(fill.Error());
                 }
 
-                builder.AddSubMenu(entry->label, Move(fill.Value()));
+                builder.AddSubMenu(entry->label, Move(fill.Value()), ForwardAction(entry));
                 break;
             }
             case MenuEntryKind::Separator:
@@ -283,11 +287,12 @@ Result<void> MenuRegistry::FillToolBar(StringView menu, ui::ToolBarBuilder& buil
                 continue;
             }
 
-            // 칸 스타일·겹침 아이콘은 이 항목이 만드는 블록 하나에 준다(44.4.1 1·5 — 뺀 항목이면
-            // 빌더가 다음 블록에 넘기지 않도록 Add 바로 앞에서 준다).
+            // 칸 스타일·겹침 아이콘·글자 보이기는 이 항목이 만드는 블록 하나에 준다(44.4.1 1·5 — 뺀
+            // 항목이면 빌더가 다음 블록에 넘기지 않도록 Add 바로 앞에서 준다).
             const auto applyBlockLook = [&builder, &entry]() noexcept {
                 builder.SetNextBlockStyle(entry->styleName.View());
                 builder.SetNextBlockOverlay(entry->action.overlayIcon, entry->action.overlayColor);
+                builder.SetNextBlockLabelVisibility(entry->showLabel);
                 builder.SetNextBlockDownArrow(entry->downArrow);
             };
 

@@ -16,7 +16,7 @@
 #include <RendererShaders/OpticalFlowShaderTypes.h>
 #include <ShaderCore/ShaderType.h>
 
-// 프레임 생성이 쓰는 optical flow다(Docs/Design/Renderer 55.5절 FG1b, FidelityFX v1.1.4
+// 프레임 생성이 쓰는 optical flow다(Docs/Design/Renderer 57.5절 FG1b, FidelityFX v1.1.4
 // ffx_opticalflow.cpp dispatch를 Rocks 렌더 그래프로 다시 쓴 것). 이번 창 색과 앞 프레임의 창
 // 색에서 8×8 픽셀 블록마다의 움직임과 장면이 바뀌었는지를 구한다. 셰이더는 엔진 CS 일곱
 // 개(OpticalFlow*Compute)다.

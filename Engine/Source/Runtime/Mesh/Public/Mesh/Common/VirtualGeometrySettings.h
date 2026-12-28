@@ -5,9 +5,10 @@
 #include <Meta/Annotations.h>
 
 // 가상 기하(VirtualGeometry — UE Nanite 대응) 빌드 설정이다(Docs/Design/MeshAnimationAssets
-// 5.5.1절 5, UE FMeshNaniteSettings — EngineTypes.h). 정적 메시의 Polyte 쿠킹이
-// 읽는다(Docs/Design/Polyte 1.4절). voxel 설정과 스킨 메시의 값은 보존이다. UE의
-// DisplacementMaps(텍스처 참조 배열)와 NaniteAssemblyData는 쓰는 단계에서 더한다.
+// 5.5.1절 5, UE FMeshNaniteSettings — EngineTypes.h). 정적 메시와 스킨 메시의 Polyte
+// 쿠킹이 읽는다(Docs/Design/Polyte 1.4절, 8.4절). voxel 설정은 보존이다. UE가
+// 여기에 두는 DisplacementMaps는 StaticMesh::displacementMaps다(Docs/Design/Polyte 9.8.1절).
+// NaniteAssemblyData는 쓰는 단계에서 더한다.
 namespace rocks {
 
 // 먼 거리에서 형상을 지키는 방식이다(UE ENaniteShapePreservation — 값 순서가 같다).

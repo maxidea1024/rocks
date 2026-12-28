@@ -1,4 +1,4 @@
-// 보간 준비 CS다(엔진 셰이더 타입 FrameInterpolationPrepareCompute — Docs/Design/Renderer 55.5절 FG2, FidelityFX
+// 보간 준비 CS다(엔진 셰이더 타입 FrameInterpolationPrepareCompute — Docs/Design/Renderer 57.5절 FG2, FidelityFX
 // v1.1.4 ffx_frameinterpolation_reconstruct_and_dilate_pass.hlsl). 둘레 3×3에서 가장 가까운 깊이와 그 자리의
 // motion을 렌더 픽셀마다 쓰고, 그 깊이를 앞 프레임의 자리로 옮겨 앞 프레임의 깊이를 짐작한다. 8×8 묶음이다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"

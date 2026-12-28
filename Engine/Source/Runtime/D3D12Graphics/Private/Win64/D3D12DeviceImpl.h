@@ -44,7 +44,7 @@
 // - D3D12Common.cpp: 상태·형식·barrier 도우미
 // - D3D12Resources.cpp: 스왑체인·버퍼·버퍼 view·텍스처·텍스처 view·샘플러·Retire
 // - D3D12Pipeline.cpp: 셰이더 컴파일·리플렉션·root signature·파이프라인
-// - D3D12PacedPresenter.cpp: Paced 스왑체인의 표시 queue와 스레드(Renderer 55.6절)
+// - D3D12PacedPresenter.cpp: Paced 스왑체인의 표시 queue와 스레드(Renderer 57.6절)
 // - D3D12Frame.cpp: 프레임 시작·제출과 기록(CommandContext)·명시 전이
 // - D3D12Commands.cpp: 패스 attachment·compute·간접 명령·복사·UAV clear·버퍼 상태 추적(GX3·GX4)
 // - D3D12Upload.cpp: 업로드 기록·ring·staging·readback

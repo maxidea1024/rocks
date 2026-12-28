@@ -10,8 +10,8 @@
 #include <RendererShaders/OpticalFlowShaderParameters.h>
 #include <RendererShaders/OpticalFlowShaderParameters.shaderparams.h>
 
-// optical flow host다(Docs/Design/Renderer 55.5절 FG1b). FFX1 dispatch와 다른 점은 같은 절
-// 개정 810에 있다. host 쪽은 네 가지다: 히스토그램 두 벌, 검색의 입력과 출력 분리, 흐름 크기로 센
+// optical flow host다(Docs/Design/Renderer 57.5절 FG1b). FFX1 dispatch와 다른 점은 같은 절
+// 개정 822에 있다. host 쪽은 네 가지다: 히스토그램 두 벌, 검색의 입력과 출력 분리, 흐름 크기로 센
 // 검색 범위, 이력이 없을 때의 대신 입력.
 namespace rocks::render {
 

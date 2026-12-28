@@ -1,4 +1,4 @@
-// 가운데 시각의 깊이 CS다(엔진 셰이더 타입 FrameInterpolationMiddleDepthCompute — Docs/Design/Renderer 55.5절 FG2,
+// 가운데 시각의 깊이 CS다(엔진 셰이더 타입 FrameInterpolationMiddleDepthCompute — Docs/Design/Renderer 57.5절 FG2,
 // FidelityFX v1.1.4 ffx_frameinterpolation_reconstruct_previous_depth_pass.hlsl). 이번 깊이를 motion의 절반만큼 옮겨
 // 생성 프레임의 깊이를 짐작한다. 8×8 묶음이다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"

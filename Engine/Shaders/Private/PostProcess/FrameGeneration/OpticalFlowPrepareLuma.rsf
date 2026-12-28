@@ -1,4 +1,4 @@
-// optical flow luma 준비 CS다(엔진 셰이더 타입 OpticalFlowPrepareLumaCompute — Docs/Design/Renderer 55.5절
+// optical flow luma 준비 CS다(엔진 셰이더 타입 OpticalFlowPrepareLumaCompute — Docs/Design/Renderer 57.5절
 // FG1b, FidelityFX v1.1.4 ffx_opticalflow_prepare_luma_pass.hlsl). 창 색을 8 bit luma로 바꾼다. thread 하나가
 // 2×2 픽셀을 맡고 16×16 묶음이다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"

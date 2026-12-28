@@ -162,31 +162,32 @@ UE 정의(`BaseMaterialExpressions.ini:1038–1140`, `MaterialTemplate.ush`, `Sc
 | `ObjectBounds` | world 경계 반 크기 = Σ\|extent_i × M 행 i\| | 같음 | `ObjectBoundsX/Y/Z` = world BoxExtent(Builder:196–198) |
 | `ObjectRadius` | min(local 구 반지름 × √max(열 길이²), \|world 반 크기\|) | 같음 | `FBoxSphereBounds::TransformBy`(`BoxSphereBounds.h:529–537`) |
 | `ObjectOrientation` | normalize(M 행 2)(local Z축) | 같음 | `ObjectOrientation` |
-| `ObjectLocalBounds*`·`InstanceLocalBounds*`·`PreSkinnedLocalBounds*` | local 경계(중심 ± 반 크기, Full = 2 × 반). 정적 메시 단일 인스턴스는 셋이 같다 | 같음 | ini 1115–1126 |
+| `ObjectLocalBounds*`·`InstanceLocalBounds*`·`PreSkinnedLocalBounds*` | local 경계(중심 ± 반 크기, Full = 2 × 반). 정적 메시 단일 인스턴스는 셋이 같다. 인스턴스 묶음의 Object 값은 묶음 전체다(55.4절) | 같음 | ini 1115–1126 |
 | `ActorPosition`·`ActorTranslatedPosition`(이전) | 항목 actor 상대 위치 + h. 이전 = actor의 local 좌표를 이전 변환으로(UE와 같은 식) | 같음 | `MaterialTemplate.ush:1460–1462` |
 | `PerInstanceRandom` | 항목 칸(RS0 CPU는 0 — UE 비인스턴스 `RandomID` 0) | 인스턴스 번호로 같은 칸 | `:1982–1990` |
-| `PerInstanceFadeAmount` | 1(UE 비인스턴스 `PerInstanceParams.x` = 1 — ISM 단계에서 칸) | 같음 | `:1994–2010` |
-| `PerInstanceCustomData*(i, 기본값)` | 기본값 인자(custom data 없음 — UE 범위 밖이면 기본값) | 같음 | `:1501–1593` |
+| `PerInstanceFadeAmount` | 1(UE 비인스턴스 `PerInstanceParams.x` = 1). 인스턴스 묶음은 55.4절 | 같음 | `:1994–2010` |
+| `PerInstanceCustomData*(i, 기본값)` | 기본값 인자(custom data 없음 — UE 범위 밖이면 기본값). 인스턴스 묶음은 55.4절 | 같음 | `:1501–1593` |
 | `CustomPrimitiveData1·4` | 0(UE custom data 없는 primitive) — MS4·RS 후속에서 칸 | 같음 | |
 | `DistanceCullFade` | 1 | 1(UE fade 없는 primitive는 `FadeTimeScaleBias` (0, 1)) — fade 단계에서 칸 | `:2013–2020` |
 
 - **양면 픽셀 노멀.** UE는 tangent 공간 노멀 머티리얼의 world 노멀을 `TwoSidedSign`으로 뒤집는다(`MaterialTemplate.ush:4378–4381`). 뒤집을지는 머티리얼 속성(`tangentSpaceNormal`)이 정하므로 생성 원문 `EvaluateMaterialNormal`이 뒤집어야 한다(MSR21, 21.9절). pass는 `EvaluateMaterialNormal` 결과를 그대로 `pixelNormal`에 넣고 그 뒤 `ReflectionVector`를 채운다. MSR21 전에는 양면 머티리얼의 뒷면 노멀이 뒤집히지 않는다(RS0 Unlit에서 노멀은 PixelNormal·ReflectionVector 노드만 읽는다).
-- **단일 인스턴스 가정.** RS0 GPU Scene 항목은 primitive 하나 = 인스턴스 하나다(UE 비 ISM 정적 메시와 같다). ISM(인스턴스 여럿)이 오면 primitive 값(Object·Actor·local 경계)을 별도 표로 나누고 이 표를 고친다.
+- **단일 인스턴스 가정.** RS0 GPU Scene 항목은 primitive 하나 = 인스턴스 하나다(UE 비 ISM 정적 메시와 같다). 인스턴스 여럿(ISM)은 primitive 값을 묶음 테이블로 나눈다: [55.4절](55-InstancedMeshDesign.ko.md).
 
 ### 21.7 GPU Scene 인스턴스 항목(MRD7 확정)
 
-`RGBA32Float` typed buffer에서 인스턴스마다 `float4` 12개다(RenderBase 10.5절 추정 10–12 안, 개정 20에서 10 → 11, 개정 652에서 11 → 12). 용량은 `texelBufferElements ÷ 12`다(최소 보장 65536이면 5,461 인스턴스).
+`RGBA32Float` typed buffer에서 인스턴스마다 `float4` 13개다(RenderBase 10.5절 추정 10–12, 개정 20에서 10 → 11, 개정 652에서 11 → 12, Polyte 개정 57에서 12 → 13). 용량은 `texelBufferElements ÷ 13`이다(최소 보장 65536이면 5,461 인스턴스).
 
 | float4 | 내용 |
 |---|---|
-| 0 | 현재 위치 상위(DF high) xyz, w = 표시 비트를 정수값 float로(`uint(w)` — 비트 0 행렬식 음수, 1 해제된 행, 2·3 편집 선택·하위 선택, 4 WPO 끔(53.5절), 5 Masked Polyte(Polyte 4.1절), 나머지 예약, 2^24 미만). 비트 패턴(`asuint`)으로 담지 않는다: 작은 정수 비트는 float denormal이라 typed·texel buffer fetch(GLES·모바일)가 0으로 내릴 수 있다(개정 20 리뷰) |
+| 0 | 현재 위치 상위(DF high) xyz, w = 표시 비트를 정수값 float로(`uint(w)` — 비트 0 행렬식 음수, 1 해제된 행, 2·3 편집 선택·하위 선택, 4 WPO 끔(53.5절), 5 Masked Polyte(Polyte 4.1절), 7 한 점 정적 그림자(30.6.10절), 나머지 예약, 2^24 미만). 비트 패턴(`asuint`)으로 담지 않는다: 작은 정수 비트는 float denormal이라 typed·texel buffer fetch(GLES·모바일)가 0으로 내릴 수 있다(개정 20 리뷰) |
 | 1–3 | 현재 local → 상대 world 행렬의 열 셋(행 벡터 `p·M`의 열 — `dot(float4(p, 1), 열 j)` = world j − 상위 j) |
 | 4 | 이전 위치 상위 xyz, w = local 경계 구 반지름(메시 에셋 bounds — `ObjectRadius`, 21.6.1절) |
 | 5–7 | 이전 local → 상대 world 행렬의 열 셋 |
 | 8 | local bounds 중심 xyz, w = per-instance random(RS0 CPU는 0) |
-| 9 | local bounds 반 크기(half extent) xyz, w = 라이트맵 행 번호 + 1(0이면 라이트맵 없음, 30.6.3절) |
+| 9 | local bounds 반 크기(half extent) xyz, w = 인스턴스 묶음 행이나 스플라인 행의 번호 + 1(0이면 없음, 55·56장). 라이트맵 행은 인스턴스 표지로 안다(30.6.3절) |
 | 10 | actor world 위치 − 현재 위치 상위 xyz(UE `ActorWorldPosition`), w = 편집 Wireframe 색(42.5c절) |
 | 11 | WPO 한도(53.5절 FU5): x = 최대 변위(cm, 0이면 제한 없음), y = 끄기 거리의 제곱(cm², 0이면 없음), z = Polyte 메시 행 + 1(0이면 Polyte로 그리지 않음), w = Polyte 머티리얼 표의 시작(Polyte 4.1절) |
+| 12 | x = culling이 bounds를 축마다 늘리는 길이(cm — 최대 WPO + 머티리얼 변위, Polyte 9.5절), y = 스킨 메시의 skin 레코드 자리 + 1(아니면 0, 38.5a절). 나머지는 0 |
 
 - **큰 월드: UE와 같은 double-float(MRD6 확정, 개정 18).** UE 5.8 GPU Scene은 격자가 아니라 double-float다: CPU에서 원점을 double로 만들고 `PositionHigh = float(원점)`, 행렬은 그 상위 기준의 상대 값이다(`Engine/Public/PrimitiveUniformShaderParametersBuilder.h:313–323`, `Core/Public/Math/DoubleFloat.h:22–25`, `Shaders/Private/SceneData.ush:153–155`). Rocks도 같다. 격자(tile) 방식은 버린다: 2^21 cm 격자면 격자 가장자리에서 하위 값이 2^20 cm까지 커져 정점이 약 0.125 cm 간격으로 양자화된다. DF는 위치와 무관하게 국소 정밀도가 유지된다.
 - 카메라 상대 위치 = `(인스턴스 상위 − View.cameraPositionHigh) + (p·M − View.cameraPositionLow)`이고(5.1절), 이전 프레임도 같은 식이다. 계산은 21.5절 공용 함수 하나로만 한다(21.3절 위치 불변).

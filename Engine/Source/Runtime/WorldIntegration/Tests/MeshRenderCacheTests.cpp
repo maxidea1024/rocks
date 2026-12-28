@@ -17,6 +17,7 @@
 #include <Object/ObjectRegistry.h>
 #include <RenderBase/RenderLane.h>
 #include <TestSupport/Test.h>
+#include <Mesh/Common/MeshUvDensity.h>
 #include <Mesh/MeshBuildSettings.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.h>
@@ -158,7 +159,7 @@ struct MeshRig {
     }
 
     // 루트 page 하나와 스트리밍 page 둘이다. byte의 내용은 보지 않는다.
-    static bool FillPolyte(StaticMeshPolyte& polyte, FieldKind kind, const BulkDataRef& tables,
+    static bool FillPolyte(MeshPolyte& polyte, FieldKind kind, const BulkDataRef& tables,
                            const BulkDataRef& root, const BulkDataRef& page) noexcept {
         polyte.positionPrecision = -2;
         polyte.normalBits = 9;
@@ -174,6 +175,11 @@ struct MeshRig {
             polyte.rootPageCount = 4;
         }
 
+        if (!polyte.uvDensities.TryResize(MeshUvDensityChannels)) {
+            return false;
+        }
+
+        polyte.uvDensities[0] = 32.0f;
         return polyte.pages.TryPushBack(root).IsOk() && polyte.pages.TryPushBack(page).IsOk() &&
                polyte.pages.TryPushBack(page).IsOk();
     }
@@ -277,7 +283,49 @@ struct MeshRig {
 
             return true;
         };
-        const bool filled = node.skinned || WithBorrow<StaticMesh>(registry, mesh, fill);
+        // 본 하나에 묶인 LOD다. 본 번호와 가중치는 tangent stream의 앞을 읽는다(값은 보지 않는다).
+        const auto fillSkinned = [&](SkeletalMesh& value) {
+            if (node.noLods) {
+                return true;
+            }
+
+            for (uint32 index = 0; index < node.lods; ++index) {
+                auto added = value.renderData.lods.TryEmplaceBack(allocator);
+                if (!added) {
+                    return false;
+                }
+
+                SkinnedRenderLod& lod = *added.Value();
+                constexpr uint64 InfluenceBytes = uint64{VertexCount} * 4;
+                lod.vertexCount = VertexCount;
+                lod.data = lodRef;
+                lod.positions = Stream(graphics::VertexFormat::Float3, PositionsOffset,
+                                       BasisOffset - PositionsOffset);
+                lod.tangentBasis = Stream(graphics::VertexFormat::Byte4Snorm, BasisOffset,
+                                          TexCoordOffset - BasisOffset);
+                lod.indexFormat = static_cast<uint32>(graphics::IndexFormat::UInt16);
+                lod.indices = Stream(graphics::VertexFormat{}, IndicesOffset, IndexBytes);
+                lod.influencesPerVertex = render::RenderMeshInfluencesLow;
+                lod.boneIndices =
+                    Stream(graphics::VertexFormat::UByte4, BasisOffset, InfluenceBytes);
+                lod.boneWeights =
+                    Stream(graphics::VertexFormat::UByte4Unorm, BasisOffset, InfluenceBytes);
+                MeshRenderSection section;
+                section.materialIndex = FirstLodMaterial + index;
+                section.triangleCount = 2;
+                if (!lod.texCoords.TryPushBack(Stream(graphics::VertexFormat::Half4, TexCoordOffset,
+                                                      IndicesOffset - TexCoordOffset)) ||
+                    !lod.sections.TryPushBack(section) || !lod.boneMap.TryPushBack(uint16{0})) {
+                    return false;
+                }
+            }
+
+            value.polyte.boneCount = 1;
+            return node.polyte == FieldKind::None ||
+                   FillPolyte(value.polyte, node.polyte, polyteTables, polyteRoot, polytePage);
+        };
+        const bool filled = node.skinned ? WithBorrow<SkeletalMesh>(registry, mesh, fillSkinned)
+                                         : WithBorrow<StaticMesh>(registry, mesh, fill);
         if (!filled) {
             return false;
         }
@@ -571,6 +619,7 @@ TEST(WorldIntegration_MeshRenderCacheEmptyMesh) {
     still.noLods = true;
     MeshNode skinned{MeshB};
     skinned.skinned = true;
+    skinned.noLods = true;
     REQUIRE(rig.AddMesh(still));
     REQUIRE(rig.AddMesh(skinned));
     REQUIRE(rig.Start());
@@ -821,6 +870,8 @@ TEST(WorldIntegration_MeshRenderCachePolyte) {
     CHECK(polyte->positionPrecision == -2 && polyte->normalBits == 9 &&
           polyte->texCoordChannels == 1 && polyte->sectionCount == 1 && !polyte->colors);
     REQUIRE(polyte->pageBytes.Size() == 3);
+    REQUIRE(polyte->uvDensities.Size() == MeshUvDensityChannels);
+    CHECK(polyte->uvDensities[0] == 32.0f && polyte->uvDensities[1] == 0.0f);
     CHECK(polyte->pageBytes[0] == CoarseFieldBytes && polyte->pageBytes[2] == FineFieldBytes);
     REQUIRE(polyte->tables.Size() == LodBytes && polyte->rootPages.Size() == CoarseFieldBytes);
     CHECK(platform::MemoryEquals(polyte->tables.Data(), rig.lodBytes.Data(), LodBytes));
@@ -873,6 +924,53 @@ TEST(WorldIntegration_MeshRenderCachePolyteFallback) {
     CHECK(cache.PolyteSourceOf(StaticKey(FixedId(MeshA))) == nullptr);
     const MeshRenderInfo broken = rig.InfoOf(MeshB);
     CHECK(broken.state == MeshRenderState::Failed && broken.error == ErrorCode::CorruptData);
+}
+
+// 스킨 메시(Docs/Design/Polyte 8.1절): LOD 0의 기술에 본 수가 같은 Polyte가 붙고 다른 LOD에는
+// 없다. page를 스트리밍할 수 없으면 보통 메시로만 그리고, 기록이 틀리면 메시가 실패한다.
+TEST(WorldIntegration_MeshRenderCacheSkinnedPolyte) {
+    MeshRig rig;
+    REQUIRE(rig.ready);
+    constexpr uint64 MeshC = MeshB + 1;
+    MeshNode streamed{.id = MeshA, .skinned = true};
+    streamed.polyte = FieldKind::Streamed;
+    streamed.lods = 2;
+    MeshNode inPackage{.id = MeshB, .skinned = true};
+    inPackage.polyte = FieldKind::InPackage;
+    MeshNode wrong{.id = MeshC, .skinned = true};
+    wrong.polyte = FieldKind::WrongSize;
+    REQUIRE(rig.AddMesh(streamed) && rig.AddMesh(inPackage) && rig.AddMesh(wrong));
+    REQUIRE(rig.Start());
+    MeshRenderCache& cache = *rig.cache;
+    const RenderMeshKey keys[] = {{FixedId(MeshA), 0, RenderMeshKind::Skinned},
+                                  {FixedId(MeshA), 1, RenderMeshKind::Skinned},
+                                  {FixedId(MeshB), 0, RenderMeshKind::Skinned},
+                                  {FixedId(MeshC), 0, RenderMeshKind::Skinned}};
+    for (const RenderMeshKey& key : keys) {
+        REQUIRE(cache.Acquire(key));
+    }
+
+    REQUIRE(rig.Settle());
+    REQUIRE(cache.Update() == 4);
+    MeshRenderInfo info;
+    REQUIRE(cache.Find(keys[0], info) && info.desc != nullptr);
+    REQUIRE(info.desc->polyte != nullptr);
+    CHECK(info.desc->boneCount == 1 && info.desc->polyte->counts.bones == 1 &&
+          info.desc->polyte->counts.pages == 3);
+    const StreamedBulkRenderStreamSource* source = cache.PolyteSourceOf(keys[0]);
+    REQUIRE(source != nullptr && info.desc->polyte->source == source);
+    cache.NoteAddSent(keys[0]);
+    CHECK(source->References() == 2);
+    cache.NoteAddUnsent(keys[0]);
+    CHECK(source->References() == 1);
+
+    REQUIRE(cache.Find(keys[1], info) && info.desc != nullptr);
+    CHECK(info.desc->polyte == nullptr && cache.PolyteSourceOf(keys[1]) == nullptr);
+    REQUIRE(cache.Find(keys[2], info) && info.desc != nullptr);
+    CHECK(info.state != MeshRenderState::Failed && info.desc->polyte == nullptr &&
+          cache.PolyteSourceOf(keys[2]) == nullptr);
+    REQUIRE(cache.Find(keys[3], info));
+    CHECK(info.state == MeshRenderState::Failed && info.error == ErrorCode::CorruptData);
 }
 
 // 컴포넌트가 쥔 lease로 잡으면 그 객체를 올리고 에셋을 다시 요청하지 않는다: 키의 판이 lease의

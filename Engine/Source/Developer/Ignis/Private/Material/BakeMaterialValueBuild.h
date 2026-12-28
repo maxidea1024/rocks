@@ -47,8 +47,8 @@ struct BakeMaterialValueInputs {
 //   auto status = BuildBakeMaterialValues(allocator, inputs, values);
 //   if (!status) { return ... }
 //   if (status.Value() != BakeMaterialValueStatus::Ready) { ... IGN033 ... }
-Result<BakeMaterialValueStatus> BuildBakeMaterialValues(Allocator& allocator,
-                                                        const BakeMaterialValueInputs& inputs,
-                                                        BakeMaterialValues& out) noexcept;
+ROCKS_IGNIS_API Result<BakeMaterialValueStatus>
+BuildBakeMaterialValues(Allocator& allocator, const BakeMaterialValueInputs& inputs,
+                        BakeMaterialValues& out) noexcept;
 
 } // namespace rocks::bake_material

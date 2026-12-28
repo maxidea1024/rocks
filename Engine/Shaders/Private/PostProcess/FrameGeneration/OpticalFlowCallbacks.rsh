@@ -1,4 +1,4 @@
-// 프레임 생성 optical flow의 Rocks 콜백이다(Docs/Design/Renderer 55.5절 FG1b). FidelityFX SDK v1.1.4
+// 프레임 생성 optical flow의 Rocks 콜백이다(Docs/Design/Renderer 57.5절 FG1b). FidelityFX SDK v1.1.4
 // ffx_opticalflow_callbacks_hlsl.h(MIT, Copyright (C) 2024 Advanced Micro Devices, Inc. — 고지는
 // Engine/Source/ThirdParty/FidelityFXFrameGeneration)를 바탕으로 다시 썼다: 함수 이름·의미는 같고, 자원과
 // 상수는 Rocks 파라미터 구조체(RendererShaders/OpticalFlowShaderParameters.h)의 생성 선언을 읽는다.
@@ -10,8 +10,8 @@
 // - OPTICAL_FLOW_LOAD_LUMA·LOAD_PREVIOUS_LUMA: 이 단계의 이번·앞 luma.
 // - OPTICAL_FLOW_LOAD_SCENE_CHANGE: 장면 바뀜 읽기(IsSceneChanged).
 //
-// FFX1과 다른 점(55.5절 개정 810): 음수 색은 0으로, luma는 255로 자른다. 텍스처 밖을 읽으면 0을 직접
-// 돌려준다. SDR 색은 여기서 sRGB로 부호화한다(55.3절 D6).
+// FFX1과 다른 점(57.5절 개정 822): 음수 색은 0으로, luma는 255로 자른다. 텍스처 밖을 읽으면 0을 직접
+// 돌려준다. SDR 색은 여기서 sRGB로 부호화한다(57.3절 D6).
 //
 // 한 .rsf는 FidelityFX 가상 루트 둘(/ThirdParty/FidelityFX, 이 파일의 v1.1.4) 가운데 하나만
 // include한다(FFX_CORE_H guard가 같다).
@@ -70,7 +70,7 @@ FfxFloat32x2 MinMaxLuminance() {
     return OpticalFlow.luminance.xy;
 }
 
-// 이력을 비운 첫 프레임은 견줄 앞 그림이 없으므로 장면 바뀜이 아니다(55.5절 개정 811).
+// 이력을 비운 첫 프레임은 견줄 앞 그림이 없으므로 장면 바뀜이 아니다(57.5절 개정 823).
 FfxBoolean CrossedSceneChangeThreshold(FfxFloat32 sceneChangeValue) {
     return FrameIndex() != 0u && sceneChangeValue > OpticalFlowSceneChangeThreshold;
 }

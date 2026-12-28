@@ -52,8 +52,9 @@ uint32 RayGeometryFlagsOf(const RenderMaterial* material, bool pathTraced) noexc
         flags |= RayGeometryTwoSided;
     }
 
-    // 물은 그림자를 드리우지 않는다(10.14.5절).
-    if (material->state.castsShadow && !water &&
+    // 물은 그림자를 드리우지 않는다(10.14.5절). 그림자 맵의 설정(castsShadow)은 보지 않는다. 그것은
+    // 반투명이면 마스크처럼 드리우는가라서 색 있는 그림자가 사라진다.
+    if (material->state.castsRayTracedShadow && !water &&
         material->traits.blendMode != BlendMode::Additive) {
         flags |= RayGeometryCastShadow;
     }
@@ -120,8 +121,9 @@ void AddRaySection(uint32 sectionFlags, uint32 rowFlags, bool first, uint32& fir
 
 graphics::RayInstanceFlags RayInstanceFlagsOf(const RayInstanceTraits& traits) noexcept {
     using Flags = graphics::RayInstanceFlags;
-    // 앞면은 늘 반시계다. 거울상 변환이어도 두 API가 물체 공간에서 정하므로 뒤집지 않는다(RYD18).
-    return Flags::FrontCounterClockwise |
+    // 앞면은 반시계다. 거울상 변환이어도 두 API가 물체 공간에서 정하므로 뒤집지 않는다. 정점을
+    // 물체 공간에서 거울상으로 놓은 것만 시계 방향이다(RYD18).
+    return (traits.mirrored ? Flags::None : Flags::FrontCounterClockwise) |
            (traits.twoSided ? Flags::DisableTriangleCull : Flags::None) |
            (traits.forceNonOpaque ? Flags::ForceNonOpaque : Flags::None);
 }

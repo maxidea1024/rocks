@@ -1,4 +1,4 @@
-// 프레임 생성 보간의 Rocks 콜백이다(Docs/Design/Renderer 55.5절 FG2). FidelityFX SDK v1.1.4
+// 프레임 생성 보간의 Rocks 콜백이다(Docs/Design/Renderer 57.5절 FG2). FidelityFX SDK v1.1.4
 // ffx_frameinterpolation_callbacks_hlsl.h(MIT, Copyright (C) 2024 Advanced Micro Devices, Inc. — 고지는
 // Engine/Source/ThirdParty/FidelityFXFrameGeneration)를 바탕으로 다시 썼다: 함수 이름·의미는 같고, 자원과
 // 상수는 Rocks 파라미터 구조체(RendererShaders/FrameInterpolationShaderParameters.h)의 생성 선언을 읽는다.
@@ -13,7 +13,7 @@
 // - INTERPOLATION_LOAD_PYRAMID: 만든 pyramid(움직임이나 채움 색).
 // - INTERPOLATION_BUILD_PYRAMID: pyramid 만들기(SPD가 부르는 함수).
 //
-// FFX1과 다른 점은 55.5절 개정 811에 있다. 텍스처 밖을 읽으면 0을 직접 돌려준다(D3D12의 규칙).
+// FFX1과 다른 점은 57.5절 개정 823에 있다. 텍스처 밖을 읽으면 0을 직접 돌려준다(D3D12의 규칙).
 //
 // 한 .rsf는 FidelityFX 가상 루트 둘(/ThirdParty/FidelityFX, 이 파일의 v1.1.4) 가운데 하나만
 // include한다(FFX_CORE_H guard가 같다).
@@ -174,7 +174,7 @@ FfxUInt32x2 LoadGameFieldMv(FfxInt32x2 position) {
 
 #if defined(INTERPOLATION_LOAD_FLOW_FIELD)
 // 이 field의 움직임은 창의 UV인데, 이것을 읽는 ffx_frameinterpolation.h는 장면 사각형의 UV인 게임 움직임과
-// 똑같이 (장면 사각형 ÷ 창)을 곱한다. 그만큼 먼저 나눈다(55.5절 개정 811의 9). 위 16 bit는 우선순위다.
+// 똑같이 (장면 사각형 ÷ 창)을 곱한다. 그만큼 먼저 나눈다(57.5절 개정 823의 9). 위 16 bit는 우선순위다.
 FfxUInt32x2 LoadOpticalFlowFieldMv(FfxInt32x2 position) {
     const uint2 packed = uint2(interpolationFlowFieldX.Load(int3(position, 0)),
                                interpolationFlowFieldY.Load(int3(position, 0)));

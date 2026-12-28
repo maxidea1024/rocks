@@ -180,7 +180,7 @@ struct SwapChainDesc {
     SwapChainColorSpace colorSpace = SwapChainColorSpace::Srgb;
 };
 
-// 스왑체인을 내보내는 방식이다(Renderer 55.6절).
+// 스왑체인을 내보내는 방식이다(Renderer 57.6절).
 enum class SwapChainPresentMode : uint8 {
     // 백버퍼에 그리고 EndFrame이 내보낸다(BeginFrame).
     Direct,
@@ -393,7 +393,7 @@ ROCKS_GRAPHICS_API Result<void> CheckBufferViewLimits(const DeviceLimits& limits
 // 그리기에 묶는 버퍼 view slot 수다(GX6 파라미터 바인딩 전의 개발 경로 고정 slot, PipelineDesc
 // 주석). slot과 셰이더 자원은 이름 테이블(PipelineBindingNames)로 잇고 backend 위치는 셰이더
 // layout이 정한다.
-inline constexpr uint32 MaxDrawBufferViews = 16;
+inline constexpr uint32 MaxDrawBufferViews = 24;
 static_assert(MaxDrawBufferViews == MaxPipelineNamedSlots,
               "named pipeline slots must cover every draw buffer view slot");
 

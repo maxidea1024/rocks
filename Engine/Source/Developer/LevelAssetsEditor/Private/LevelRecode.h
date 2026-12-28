@@ -109,8 +109,14 @@ struct LevelRecodeCells {
     LevelSaveConfig config = LevelSaveConfig::Cooked;
     // split을 주고 splitOnly가 아니면 null이 아니다.
     Array<LevelRecodePart>* parts = nullptr;
+    // 인코딩한 본문마다 한 번 부른다(null이면 건너뛴다): 주 본문이 먼저이고 셀은 parts 순서다.
+    // 나누지 않아도 주 본문으로 한 번 불린다. nodes는 그 본문에 실린 노드이고 임시 Registry의
+    // 것이라 부른 동안만 유효하다. 실패하면 다시 쓰기가 그 오류로 실패한다.
+    Result<void> (*visitNodes)(ObjectRegistry& registry, const ObjectAccessContext& access,
+                               Span<const ObjectHandle> nodes, void* user) noexcept = nullptr;
+    void* visitUser = nullptr;
     // 참이면 split까지만 하고 어떤 본문도 인코딩하지 않는다(셀 번호만 알고 싶을 때). out은
-    // 그대로이고 nodeCheck·componentData->cook도 부르지 않는다.
+    // 그대로이고 visitNodes·nodeCheck·componentData->cook도 부르지 않는다.
     bool splitOnly = false;
 };
 

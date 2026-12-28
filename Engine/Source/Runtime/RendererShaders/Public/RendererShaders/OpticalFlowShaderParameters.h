@@ -7,7 +7,7 @@
 #include <ShaderCore/ShaderParameterTypes.h>
 #include <ShaderCore/ShaderResourceTypes.h>
 
-// 프레임 생성 optical flow pass의 상수와 자원이다(Docs/Design/Renderer 55.5절 FG1b). 셰이더 원문은
+// 프레임 생성 optical flow pass의 상수와 자원이다(Docs/Design/Renderer 57.5절 FG1b). 셰이더 원문은
 // /Engine/Private/PostProcess/FrameGeneration/이고, FidelityFX v1.1.4 논리 헤더가 부르는
 // 콜백(OpticalFlowCallbacks.rsh)이 아래 이름을 읽는다. 읽는 자원은 opticalFlow<이름>, 쓰는 자원은
 // 그 뒤에 Target을 붙인다.
@@ -64,7 +64,7 @@ struct alignas(16) OpticalFlowSceneHistogramParameters {
 };
 
 // 장면 바뀜 판정 자원이다. 앞 프레임의 거른 히스토그램을 읽고 다음 프레임이 읽을 것에 쓴다(두 벌 —
-// 55.5절 개정 810). 합과 결과는 마지막 묶음이 다른 묶음의 값을 읽으므로 globallycoherent다.
+// 57.5절 개정 822). 합과 결과는 마지막 묶음이 다른 묶음의 값을 읽으므로 globallycoherent다.
 ROCKS_SHADER_PARAMETERS(Name = "OpticalFlowSceneChangeResources")
 struct alignas(16) OpticalFlowSceneChangeParameters {
     GraphTextureParameter<shader::ShaderTexture2D<uint32>> opticalFlowHistogram;

@@ -7,7 +7,7 @@
 #include <Renderer/OpticalFlow.h>
 #include <TestSupport/Test.h>
 
-// optical flow host의 장치 없는 계약 시험이다(Docs/Design/Renderer 55.5절 FG1b): 단계의 크기와
+// optical flow host의 장치 없는 계약 시험이다(Docs/Design/Renderer 57.5절 FG1b): 단계의 크기와
 // dispatch 수, 작은 창 거부, 지원 조건, 빈 이력의 놓기. 움직임의 값은 Sandbox GPU 시험
 // (OpticalFlowSelfTest)이 본다.
 using namespace rocks;
@@ -59,7 +59,7 @@ TEST(OpticalFlow_PlanDispatches) {
 }
 
 // 여러 크기에서 모든 단계의 모든 블록을 검색·거르기·늘리기가 쓴다(FFX1은 luma 크기로 세어 높이
-// 1080의 6단계 마지막 줄을 검색하지 않는다 — 개정 810).
+// 1080의 6단계 마지막 줄을 검색하지 않는다 — 개정 822).
 TEST(OpticalFlow_PlanCoversEveryBlock) {
     const IntVec2 sizes[] = {
         IntVec2(64, 64),     IntVec2(65, 127),    IntVec2(1280, 720),  FullHd,

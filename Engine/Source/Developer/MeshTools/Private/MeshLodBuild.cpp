@@ -293,8 +293,8 @@ Result<void> CopyBuildMesh(const MeshSource& source, bool copyWeights, MeshSourc
 }
 
 Result<void> SanitizeWorkMesh(MeshSource& work, const WorkAttributes& attributes,
-                              const MeshValidateOptions& options, Array<MeshDiagnostic>& out,
-                              MeshDiagnostic* failure) noexcept {
+                              const MeshBuildSettings& settings, const MeshValidateOptions& options,
+                              Array<MeshDiagnostic>& out, MeshDiagnostic* failure) noexcept {
     Array<MeshDiagnostic> warnings(*options.scratch);
     if (auto sanitized = SanitizeMeshSource(work, options, warnings, failure); !sanitized) {
         failure->attribute = attributes.ToSource(failure->attribute);
@@ -302,6 +302,10 @@ Result<void> SanitizeWorkMesh(MeshSource& work, const WorkAttributes& attributes
     }
 
     for (MeshDiagnostic warning : warnings) {
+        if (settings.useFullPrecisionUVs && warning.issue == MeshIssue::UvOutOfRange) {
+            continue;
+        }
+
         warning.attribute = attributes.ToSource(warning.attribute);
         if (auto pushed = out.TryPushBack(warning); !pushed) {
             return pushed;

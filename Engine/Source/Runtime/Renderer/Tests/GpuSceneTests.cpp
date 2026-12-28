@@ -244,7 +244,7 @@ TEST(GpuScene_EntryLayoutAndDirtyOnlyUpload) {
     CHECK(bench.gpu.UploadRanges().IsEmpty());
 }
 
-// 시험 4: UploadGpuScene은 구간마다 UpdateBuffer를 부른다(offset = 첫 행 × 192 byte, 크기·내용
+// 시험 4: UploadGpuScene은 구간마다 UpdateBuffer를 부른다(offset = 첫 행 × 항목 byte, 크기·내용
 // 일치).
 TEST(GpuScene_UploadRecordsBufferUpdates) {
     Bench bench;
@@ -282,7 +282,7 @@ TEST(GpuScene_UploadRecordsBufferUpdates) {
 }
 
 // 시험 5: InstanceIndices 묶음 — (메시, 컬 방향) 키 순, 묶음 안 장면 행 순, GPU 행 없는(대기) 행
-// 제외, 상한 초과 묶음은 건너뛴다.
+// 제외, 상한에 닿은 목록에는 더 넣지 않는다.
 TEST(GpuScene_InstanceBatchesGroupByKey) {
     Bench bench(3);
     const Mat4d mirrored = Mat4d::Scale(Vec3d(-1.0, 1.0, 1.0));
@@ -311,7 +311,7 @@ TEST(GpuScene_InstanceBatchesGroupByKey) {
     CHECK(indices[0] == bench.gpu.GpuRowOf(1) && indices[1] == bench.gpu.GpuRowOf(2) &&
           indices[2] == bench.gpu.GpuRowOf(0));
 
-    // 상한 2: 이미 3개가 있어 새 묶음은 모두 건너뛴다.
+    // 상한 2: 이미 3개가 있어 새 묶음의 인스턴스 셋을 모두 그리지 못한다.
     auto limited =
         render::AppendInstanceBatches(bench.scene, bench.gpu, visible, render::MeshPass::Velocity,
                                       2, bench.allocator, indices, batches);
@@ -505,8 +505,9 @@ TEST(GpuScene_PreviousColumnsRelativeToPreviousHigh) {
     CHECK(entry[render::GpuScenePreviousMatrixFloat4].w == 0.25f);
 }
 
-// 시험 10: 상한을 넘는 묶음만 건너뛰고 뒤의 맞는 묶음은 넣는다(키 순서라 결정적).
-TEST(GpuScene_InstanceBatchesGreedyLimit) {
+// 시험 10: 상한을 넘는 묶음은 들어가는 데까지 자르고, 그리지 못한 인스턴스를 센다(키 순서라
+// 결정적).
+TEST(GpuScene_InstanceBatchesCutAtTheLimit) {
     Bench bench;
     REQUIRE(bench.meshes.Add(RenderMeshId{SlotHandle{2, 1}}, bench.mesh.desc));
     const RenderInstanceAdd adds[] = {
@@ -518,13 +519,13 @@ TEST(GpuScene_InstanceBatchesGreedyLimit) {
     const uint32 visible[] = {0, 1, 2, 3};
     Array<uint32> indices(bench.allocator);
     Array<render::InstanceBatch> batches(bench.allocator);
-    // 상한 2: 메시 0 묶음(3개)은 넘어서 건너뛰고 메시 2 묶음(1개)은 들어간다.
-    auto skipped = render::AppendInstanceBatches(bench.scene, bench.gpu, visible,
+    // 상한 2: 메시 0 묶음(3개)에서 둘을 그리고, 그 하나와 메시 2 묶음(1개)이 남는다.
+    auto undrawn = render::AppendInstanceBatches(bench.scene, bench.gpu, visible,
                                                  render::MeshPass::PositionDepth, 2,
                                                  bench.allocator, indices, batches);
-    REQUIRE(skipped && skipped.Value() == 1);
+    REQUIRE(undrawn && undrawn.Value() == 2);
     REQUIRE(batches.Size() == 1);
-    CHECK(batches[0].mesh == (RenderMeshId{SlotHandle{2, 1}}) && batches[0].count == 1);
+    CHECK(batches[0].mesh == MeshId() && batches[0].count == 2 && indices.Size() == 2);
 }
 
 // 시험 11(22.11절 (c) 업로드 관찰): 격리가 끝난 프레임에 다시 배정된 행이 기록 장치의 UpdateBuffer
@@ -657,6 +658,7 @@ TEST(GpuScene_WorldOffsetEntryFollowsScale) {
                                 {Instance(1), InstanceAt(Mat4d::Identity())}};
     adds[0].desc.worldPositionOffsetDisableDistance = 100.0;
     adds[1].desc.evaluateWorldPositionOffset = false;
+    adds[1].desc.flags |= render::RenderInstanceSingleSampleStationaryShadow;
     REQUIRE(bench.Add(adds));
     const uint32 stride = render::GpuSceneInstanceFloat4Count;
     const shader::ShaderFloat4* data = bench.gpu.UploadData().Data();
@@ -665,7 +667,8 @@ TEST(GpuScene_WorldOffsetEntryFollowsScale) {
     CHECK(data[render::GpuSceneCurrentPositionFloat4].w == 0.0f);
     CHECK(data[stride + render::GpuSceneWorldOffsetFloat4].y == 0.0f);
     CHECK(data[stride + render::GpuSceneCurrentPositionFloat4].w ==
-          static_cast<float>(render::GpuSceneInstanceFlagWorldOffsetOff));
+          static_cast<float>(render::GpuSceneInstanceFlagWorldOffsetOff |
+                             render::GpuSceneInstanceFlagSingleSampleShadow));
 
     REQUIRE(bench.Apply(SceneChangeList{}));
     CHECK(bench.gpu.UploadRanges().IsEmpty());
@@ -711,6 +714,47 @@ TEST(GpuScene_EditorSelectionFlagBits) {
     REQUIRE(bench.Apply(changes));
     REQUIRE(bench.gpu.UploadRanges().Size() == 1);
     CHECK(bench.gpu.UploadData()[render::GpuSceneCurrentPositionFloat4].w == 0.0f);
+}
+
+// RS7e4(30.6.10절): 볼륨 라이트맵 행으로 셰이더와 같은 식을 쓰면 원점에서 먼 볼륨에서도 색인 칸과
+// 벽돌 안 위치가 CPU 배치와 맞는다.
+TEST(GpuScene_VolumeLightmapRow) {
+    render::VolumeLightmapLayout layout;
+    layout.brickSize = 4;
+    layout.bricks = IntVec3(32, 16, 3);
+    layout.indirectionDimensions = IntVec3(8, 20, 5);
+    const Box<double> bounds{Vec3d(12345678.25, -300.5, 1000.0),
+                             Vec3d(12345678.25 + 800.0, -300.5 + 1000.0, 1000.0 + 1000.0)};
+    shader::ShaderFloat4 row[render::GpuSceneInstanceFloat4Count];
+    for (shader::ShaderFloat4& value : row) {
+        value = {-1.0f, -1.0f, -1.0f, -1.0f};
+    }
+
+    render::PackGpuSceneVolumeLightmapRow(bounds, layout, row);
+    const shader::ShaderFloat4 high = row[render::GpuSceneVolumeLightmapOriginHighFloat4];
+    const shader::ShaderFloat4 low = row[render::GpuSceneVolumeLightmapOriginLowFloat4];
+    CHECK(high.w == static_cast<float>(render::GpuSceneInstanceFlagFree));
+    CHECK(static_cast<double>(high.x) + static_cast<double>(low.x) == bounds.min.x);
+    CHECK(static_cast<double>(high.y) + static_cast<double>(low.y) == bounds.min.y);
+    CHECK(static_cast<double>(high.z) + static_cast<double>(low.z) == bounds.min.z);
+    CHECK(low.w == 4.0f);
+    const shader::ShaderFloat4 cells = row[render::GpuSceneVolumeLightmapCellsFloat4];
+    CHECK(cells.x == 0.01f && cells.y == 0.02f && cells.z == 0.005f);
+    CHECK(cells.w == static_cast<float>(layout.IndirectionFirstZ()));
+    const shader::ShaderFloat4 dimensions = row[render::GpuSceneVolumeLightmapIndirectionFloat4];
+    CHECK(dimensions.x == 8.0f && dimensions.y == 20.0f && dimensions.z == 5.0f);
+    CHECK(dimensions.w == 15.0f);
+    const IntVec3 stack = layout.StackSize();
+    const shader::ShaderFloat4 texel = row[render::GpuSceneVolumeLightmapTexelFloat4];
+    CHECK(texel.x == 1.0f / 160.0f && texel.y == 1.0f / 80.0f);
+    CHECK(texel.z == 1.0f / static_cast<float>(stack.z) && texel.w == 1.0f / 15.0f);
+    const shader::ShaderFloat4 size = row[render::GpuSceneVolumeLightmapStackFloat4];
+    CHECK(size.x == 160.0f && size.y == 80.0f);
+    // 나머지는 앞 프레임 값이 남지 않게 지운다.
+    for (uint32 index = render::GpuSceneVolumeLightmapStackFloat4 + 1;
+         index < render::GpuSceneInstanceFloat4Count; ++index) {
+        CHECK(row[index].x == 0.0f && row[index].w == 0.0f);
+    }
 }
 
 } // namespace gpu_scene_tests_file

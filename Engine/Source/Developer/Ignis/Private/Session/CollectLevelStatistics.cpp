@@ -4,6 +4,7 @@
 
 #include <Core/Algorithms.h>
 #include <Ignis/BakeExtractResult.h>
+#include <Ignis/BakedVolumeParts.h>
 #include <IgnisCore/Backend/BakeResultFile.h>
 
 namespace rocks::bake_session {
@@ -47,9 +48,10 @@ Result<void> CollectLevelStatistics(const BakeExtractResult& extracted,
                                     const ignis::BakeResultFile& result,
                                     Span<const BakedLightmapAtlas> atlases,
                                     Span<const BakedLightmapEntry> entries,
+                                    const BakedVolumeParts& volume,
                                     Array<LightBakeLevelStatistics>& out) noexcept {
     const usize allocationCount = extracted.scene.allocations.Size();
-    if (entries.IsEmpty() || entries.Size() != allocationCount ||
+    if ((entries.IsEmpty() && volume.IsEmpty()) || entries.Size() != allocationCount ||
         result.allocations.Size() != allocationCount) {
         return Result<void>::Success();
     }
@@ -85,6 +87,12 @@ Result<void> CollectLevelStatistics(const BakeExtractResult& extracted,
             atlases, out.View().Slice(first, extracted.publishLevels.Size()));
         !counted) {
         return counted;
+    }
+
+    for (const BakedVolumePart& part : volume.parts) {
+        LightBakeLevelStatistics& level = out[first + part.level];
+        level.volumeBricks += part.brickCount;
+        level.volumeBytes += part.LayerBytes() + (part.isMain ? volume.mainIndirection.Size() : 0);
     }
 
     for (usize index = 0; index < allocationCount; ++index) {

@@ -1,6 +1,5 @@
 #include "../../../Developer/ToolElements/Tests/ToolElementsTestShaper.h"
 #include "../../../Runtime/RenderBase/Tests/RecordingDevice.h"
-#include "../../EditorBackend/Tests/EditorAssetSessionTestSupport.h"
 #include "../../EditorFramework/Tests/TexturePreviewTestBench.h"
 #include "../Private/Outliner/OutlinerActions.h"
 #include "../Private/Outliner/OutlinerLevelTarget.h"
@@ -8,10 +7,12 @@
 #include "../Private/Viewport/LevelThumbnail.h"
 #include "../Private/Viewport/LevelViewportAssetDrop.h"
 #include "../Private/Viewport/LevelViewportGizmo.h"
+#include "../Private/Viewport/LevelViewportLegendView.h"
 #include "../Private/Viewport/LevelViewportPanel.h"
 #include "../Private/Viewport/LevelViewportTryoutBar.h"
 #include "../Private/Viewport/LevelViewportToolbar.h"
 #include "../Private/Viewport/LevelViewportTracker.h"
+#include "LevelViewportTestSupport.h"
 
 #include <Base/Compiler.h>
 #include <Config/Tests/ConfigTestSupport.h>
@@ -31,11 +32,13 @@
 #include <EditorFramework/Rendering/ShellSceneRendering.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellLightingState.h>
+#include <EditorFramework/Shell/ShellLightingViews.h>
 #include <EditorFramework/Shell/ShellTryoutState.h>
 #include <EditorFramework/Shell/TryoutViewports.h>
 #include <EditorViewport/EditorViewportCommands.h>
 #include <EditorViewport/EditorViewportGizmoGuideView.h>
 #include <EditorViewport/EditorViewportProjection.h>
+#include <LevelEditor/LevelEditorIds.h>
 #include <LevelAssets/LevelAssetsModule.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <Localization/Loc.h>
@@ -76,25 +79,12 @@ namespace level_viewport_panel_tests_file {
 using namespace rocks;
 using namespace rocks::editor;
 using namespace rocks::editor_session_test;
+using namespace rocks::level_viewport_test;
 
 namespace {
 
-constexpr uint64 ViewportPanelLevelId = 3390;
-constexpr StringView ViewportPanelLevelPath = "/Game/Maps/ViewportPanel";
 // 배치 위치다(Frame Selected가 이 점으로 카메라를 옮긴다).
 constexpr double ViewportPanelActorX = 1500.0;
-// 창 배치 시험의 창 크기·프레임 간격이다.
-constexpr Vec2 ViewportPanelFrameSize{640.0f, 480.0f};
-constexpr double ViewportPanelFrameSeconds = 1.0 / 60.0;
-
-// 시험용 Tryout 상태다(시험이 inProgress를 바꾼다).
-struct ViewportPanelTryout final : ShellTryoutState {
-    bool IsTryoutInProgress() const noexcept override {
-        return inProgress;
-    }
-
-    bool inProgress = false;
-};
 
 // 다시 구울 물체 수를 시험이 정하는 조명 상태다.
 struct ViewportPanelLighting final : ShellLightingState {
@@ -118,6 +108,44 @@ struct ViewportPanelLighting final : ShellLightingState {
     MulticastDelegate<void()> changed;
 };
 
+// 패널이 알린 보기 모드를 기억하고, texel 상태가 없는지는 시험이 정하는 셸이다.
+struct ViewportPanelLightingViews final : ShellLightingViews {
+    explicit ViewportPanelLightingViews(Allocator& allocator) noexcept : changed(allocator) {
+    }
+
+    Result<void> SetViewMode(const void* viewport, render::RenderViewMode value) noexcept override {
+        user = viewport;
+        mode = value;
+        ++told;
+        return Result<void>::Success();
+    }
+
+    void RemoveViewport(const void* viewport) noexcept override {
+        if (user == viewport) {
+            user = nullptr;
+        }
+    }
+
+    bool IsMissingTexelStates() const noexcept override {
+        return missing;
+    }
+
+    MulticastDelegate<void()>& OnTexelStatesChanged() noexcept override {
+        return changed;
+    }
+
+    void SetMissing(bool value) noexcept {
+        missing = value;
+        changed.Broadcast();
+    }
+
+    const void* user = nullptr;
+    render::RenderViewMode mode = render::RenderViewMode::Wireframe;
+    int32 told = 0;
+    bool missing = false;
+    MulticastDelegate<void()> changed;
+};
+
 // 키 F 누름을 패널에 보낸다(실제 키 경로 — 패널 OnKeyEvent).
 ui::KeyReply PressViewportPanelFrameKey(LevelViewportPanel& panel) noexcept {
     return panel.OnKeyEvent(ui::KeyEvent{.input = input::InputEvent::KeyDown(input::Key::F),
@@ -133,8 +161,6 @@ constexpr double ViewportPanelGizmoParentYaw = 90.0;
 constexpr double ViewportPanelGizmoChildYaw = 30.0;
 constexpr double ViewportPanelGizmoParentScale = 2.0;
 constexpr double ViewportPanelGizmoChildX = 100.0;
-// 이동 축 손잡이 가운데(gizmo 단위 — 축 시작 20 + 길이 49 + 화살표 절반 10)다.
-constexpr double ViewportPanelTranslateHandleUnits = 79.0;
 // 회전 고리 반지름(gizmo 단위)과 잡을 고리 점을 카메라 쪽에서 돌린 각(도)이다.
 constexpr double ViewportPanelRingUnits = 70.0;
 constexpr double ViewportPanelRingTurnDegrees = 30.0;
@@ -176,125 +202,10 @@ bool ViewportPanelNear(const Vec3d& left, const Vec3d& right) noexcept {
            math::Abs(left.z - right.z) <= ViewportPanelGizmoTolerance;
 }
 
-// origin에서 direction으로 units(gizmo 단위) 떨어진 점의 픽셀이다.
-Optional<Vec2d> ViewportPanelGizmoPixel(const EditorViewportProjection& projection,
-                                        const Vec3d& origin, const Vec3d& direction, double units,
-                                        float dpiScale) noexcept {
-    const double unitWorld = projection.WorldPerPixel(origin) * EditorViewportGizmoSizeCoefficient *
-                             static_cast<double>(dpiScale);
-    return projection.WorldToPixel(origin + direction * (units * unitWorld));
-}
-
 // 안내 글 원문이다(빈 Text면 빈 글자).
 StringView ViewportPanelHintSource(const Text& text, TextPersistentView& view) noexcept {
     return text.TryGetPersistentForm(view) ? view.source : StringView();
 }
-
-// 에셋 세션(레벨 하나)과 레벨 세션, 명령 등록부(셋 "EditorViewport"와 F를 묶은 시험용 Play World
-// 셋 — Tryout 양보 확인용)다. 소멸: 명령 토큰 → 레벨 세션 → 에셋 세션.
-struct ViewportPanelScene {
-    explicit ViewportPanelScene(AssetEnv& env) noexcept
-        : allocator(env.allocator), base(env, "viewport-panel-project", "viewport-panel-engine"),
-          commands(env.allocator), set(env.allocator), play(env.allocator), generic(env.allocator),
-          level(env.allocator), views(env.allocator), tracker(env.allocator) {
-    }
-
-    ~ViewportPanelScene() {
-        levelToken.Reset();
-        genericToken.Reset();
-        playToken.Reset();
-        token.Reset();
-        levels.Reset();
-    }
-
-    // meshActors면 Static Mesh Actor 타입도 등록한다.
-    bool Start(AssetEnv& env, bool meshActors = false) noexcept {
-        if (!RegisterWorldTypes(env.modules) || !RegisterLevelAssetsTypes(env.modules) ||
-            (meshActors && !RegisterWorldIntegrationTypes(env.modules)) ||
-            !base.Prepare(env, nullptr) || !RegisterLevelAssetHooks(base.hooks) ||
-            !base.Open(env) || !MakeLevel(env)) {
-            return false;
-        }
-
-        EditorLevelSessionConfig config;
-        config.assets = &base.session;
-        config.types = &env.types;
-        auto made = UniquePtr<EditorLevelSession>::TryMake(allocator, allocator, config);
-        if (!made || !DefineEditorViewportCommands(set)) {
-            return false;
-        }
-
-        levels = Move(made.Value());
-        auto registered = commands.RegisterSet(EditorViewportCommandSetName, set);
-        if (!registered) {
-            return false;
-        }
-
-        token = Move(registered.Value());
-        if (!play.Add(PlayWorldStopCommand, Invariant("Stop"), Invariant("Stops the test play"),
-                      {.primary = EditorViewportFrameSelectedChord, .secondary = {}},
-                      Invariant("Test"))) {
-            return false;
-        }
-
-        auto playRegistered = commands.RegisterSet(PlayWorldCommandSetName, play);
-        if (!playRegistered) {
-            return false;
-        }
-
-        playToken = Move(playRegistered.Value());
-        if (!generic.Add(GenericDeleteCommand, Invariant("Delete"), Invariant("Deletes"),
-                         {.primary = {.key = input::Key::Delete}, .secondary = {}},
-                         Invariant("Test")) ||
-            !generic.Add(GenericSelectAllCommand, Invariant("Select All"), Invariant("Selects"),
-                         {.primary = {.key = input::Key::A, .control = true}, .secondary = {}},
-                         Invariant("Test")) ||
-            !DefineLevelEditorCommands(level)) {
-            return false;
-        }
-
-        auto levelRegistered = commands.RegisterSet(LevelEditorCommandSetName, level);
-        if (!levelRegistered) {
-            return false;
-        }
-
-        levelToken = Move(levelRegistered.Value());
-
-        auto genericRegistered = commands.RegisterSet(GenericCommandSetName, generic);
-        if (!genericRegistered) {
-            return false;
-        }
-
-        genericToken = Move(genericRegistered.Value());
-        return true;
-    }
-
-    bool MakeLevel(AssetEnv& env) noexcept {
-        auto path = ParseLogicalPath(allocator, ViewportPanelLevelPath);
-        auto scope = base.session.BeginWrite();
-        return path && scope &&
-               NewLevelAsset(allocator, base.session.Packages(), env.types, path.Value(),
-                             FixedId(ViewportPanelLevelId)) &&
-               base.session.Packages().Save(FixedId(ViewportPanelLevelId), scope.Value().Lock(),
-                                            EditorSaveOptions{}) &&
-               base.session.Packages().Close(FixedId(ViewportPanelLevelId));
-    }
-
-    Allocator& allocator;
-    SessionScene base;
-    EditorCommands commands;
-    ui::CommandSet set;
-    ui::CommandSet play;
-    ui::CommandSet generic;
-    ui::CommandSet level;
-    CommandSetToken token;
-    CommandSetToken playToken;
-    CommandSetToken genericToken;
-    CommandSetToken levelToken;
-    SceneViewRegistry views;
-    LevelViewportTracker tracker;
-    UniquePtr<EditorLevelSession> levels;
-};
 
 } // namespace
 
@@ -608,6 +519,81 @@ TEST(LevelViewportPanel_ShowsUnbuiltLighting) {
     lighting.Set(1);
 }
 
+// 구운 조명을 보는 보기 모드(Docs/Design/Ignis 14.19.7절): 명령이 이어지고, 모드가 바뀔 때마다
+// 셸에 알리며, 범례와 안내 글이 모드를 따른다. 볼륨 표본 표시는 체크 명령이다.
+TEST(LevelViewportPanel_LightingViews) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ViewportPanelScene scene(env);
+    REQUIRE(scene.Start(env));
+    auto shaper =
+        SharedPtr<ui::test::ToolElementsTestShaper>::TryMake(env.allocator, env.allocator);
+    REQUIRE(shaper);
+    ViewportPanelLightingViews lighting(env.allocator);
+    const LevelViewportPanelArgs args{.views = &scene.views,
+                                      .commands = &scene.commands,
+                                      .lightingViews = &lighting,
+                                      .tracker = &scene.tracker};
+    {
+        auto made = SharedPtr<LevelViewportPanel>::TryMake(env.allocator, env.allocator,
+                                                           *scene.levels, shaper.Value(), args);
+        REQUIRE(made);
+        LevelViewportPanel& panel = *made.Value();
+        REQUIRE(panel.Initialize());
+        // 시작할 때의 모드도 알린다.
+        CHECK(lighting.user == &panel);
+        CHECK(lighting.mode == render::RenderViewMode::Lit);
+        const LevelViewportLegendView* legend = panel.Legend();
+        REQUIRE(legend != nullptr);
+        CHECK(legend->GetVisibility() == ui::Visibility::Collapsed);
+
+        const ui::CommandList* commands = panel.Commands();
+        REQUIRE(commands != nullptr);
+        CHECK(commands->Execute(EditorViewportLightmapDensityModeCommand));
+        CHECK(lighting.mode == render::RenderViewMode::LightmapDensity);
+        // 밀도는 격자 색이 뜻을 보이므로 범례가 없다.
+        CHECK(legend->RowCount() == 0);
+        CHECK(legend->GetVisibility() == ui::Visibility::Collapsed);
+
+        CHECK(commands->Execute(EditorViewportStationaryLightOverlapModeCommand));
+        CHECK(lighting.mode == render::RenderViewMode::StationaryLightOverlap);
+        REQUIRE(legend->RowCount() == 7);
+        CHECK(legend->GetVisibility() == ui::Visibility::HitTestInvisible);
+        CHECK(legend->RowText(0) == "0 lights");
+        CHECK(legend->RowText(4) == "4 lights");
+        CHECK(legend->RowText(6) == "6 lights: 2 without a shadow map channel");
+        CHECK(legend->RowColor(3) != legend->RowColor(4));
+
+        // 안내 글은 texel 상태를 볼 때만 뜬다.
+        lighting.SetMissing(true);
+        CHECK(!legend->IsNoteShown());
+        CHECK(commands->Execute(EditorViewportLightmapTexelsModeCommand));
+        CHECK(lighting.mode == render::RenderViewMode::LightmapTexels);
+        REQUIRE(legend->RowCount() == 7);
+        CHECK(legend->RowText(0) == "Valid");
+        CHECK(legend->RowText(6) == "No lightmap");
+        CHECK(legend->RowColor(0) != legend->RowColor(1));
+        CHECK(legend->IsNoteShown());
+        lighting.SetMissing(false);
+        CHECK(!legend->IsNoteShown());
+
+        // 표본 표시는 보기 모드와 따로 켜고 끈다.
+        CHECK(!commands->IsChecked(EditorViewportToggleVolumeLightmapSamplesCommand));
+        CHECK(commands->Execute(EditorViewportToggleVolumeLightmapSamplesCommand));
+        CHECK(panel.Viewport().IsVolumeLightmapSamplesVisible());
+        CHECK(commands->IsChecked(EditorViewportToggleVolumeLightmapSamplesCommand));
+        CHECK(panel.Viewport().ViewMode() == render::RenderViewMode::LightmapTexels);
+
+        CHECK(commands->Execute(EditorViewportLitModeCommand));
+        CHECK(lighting.mode == render::RenderViewMode::Lit);
+        CHECK(legend->GetVisibility() == ui::Visibility::Collapsed);
+    }
+
+    // 사라진 viewport는 세지 않고, 그 뒤의 알림은 아무도 받지 않는다.
+    CHECK(lighting.user == nullptr);
+    lighting.SetMissing(true);
+}
+
 // Outliner Actor 줄 더블클릭의 길이다(37.15절 3 — UE MoveViewportCamerasToActor, 모든 viewport):
 // 고른 Actor에 모든 레벨 viewport가 맞추고, 선택이 없으면 카메라가 그대로다.
 TEST(LevelViewportPanel_FrameSelectionInAllViewports) {
@@ -795,6 +781,8 @@ TEST(LevelViewportPanel_ToolBarArrangesOnFirstFrame) {
     REQUIRE(owner);
     LevelViewportToolbar toolbar(env.allocator);
     REQUIRE(toolbar.Register(menus, owner.Value()));
+    // View Modes 콤보에 다른 모듈이 항목을 더하는 메뉴다(51장 — 지형 보기).
+    CHECK(menus.IsRegistered(LevelViewportViewModesMenuName));
     ViewportPanelTryout tryout;
     const LevelViewportPanelArgs args{.views = &scene.views,
                                       .commands = &scene.commands,

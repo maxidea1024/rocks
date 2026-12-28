@@ -131,6 +131,9 @@
     "Gallery.EditorBasics.NameIsRequired": {
       "source": "Name is required"
     },
+    "Gallery.EditorBasics.Notice": {
+      "source": "Unsaved changes will be lost when the editor closes."
+    },
     "Gallery.EditorBasics.Revert": {
       "source": "Revert"
     },

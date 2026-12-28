@@ -7,7 +7,7 @@
 
 namespace rocks::graphics {
 
-// 그리는 스레드와 표시 스레드가 표시 텍스처 쌍을 주고받는 상태다(Docs/Design/Renderer 55.6절 FG3).
+// 그리는 스레드와 표시 스레드가 표시 텍스처 쌍을 주고받는 상태다(Docs/Design/Renderer 57.6절 FG3).
 // GPU와 창을 모르며, backend의 표시 스레드(D3D12PacedPresenter)가 하나씩 가진다.
 //
 // 쌍 하나의 상태: 비어 있음 → 빌림(Acquire) → 넘김(Submit) → 표시 중(Take) → 비어 있음(Complete).

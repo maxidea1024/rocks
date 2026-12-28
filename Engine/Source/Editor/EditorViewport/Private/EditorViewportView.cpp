@@ -71,6 +71,21 @@ void EditorViewportView::SetGridVisible(bool visible) noexcept {
     onViewChanged_.ExecuteIfBound();
 }
 
+void EditorViewportView::SetVolumeLightmapSamplesVisible(bool visible) noexcept {
+    if (volumeLightmapSamplesVisible_ == visible) {
+        return;
+    }
+
+    volumeLightmapSamplesVisible_ = visible;
+    MarkChanged();
+    onShowOptionChanged_.ExecuteIfBound();
+    onViewChanged_.ExecuteIfBound();
+}
+
+void EditorViewportView::SetOnShowOptionChanged(ShowOptionChangedHandler&& handler) noexcept {
+    onShowOptionChanged_ = Move(handler);
+}
+
 void EditorViewportView::CommitExposure() noexcept {
     onExposureCommitted_.ExecuteIfBound();
 }
@@ -144,6 +159,7 @@ void EditorViewportView::SetShowFlags(const EditorViewportShowFlags& flags) noex
 void EditorViewportView::UseDefaultShowFlags() noexcept {
     SetShowFlags(EditorViewportShowFlags::EditorDefaults());
     SetGridVisible(true);
+    SetVolumeLightmapSamplesVisible(false);
 }
 
 Result<void> EditorViewportView::SetExposure(const EditorViewportExposure& exposure) noexcept {
@@ -211,6 +227,7 @@ bool EditorViewportView::FillView(render::ViewDesc& view, render::ViewId id,
     FillEditorViewSettings(view);
     // 게임 view는 늘 이어서 갱신된다(Docs/Design/Renderer 51.6.2절 PP3).
     view.realtimeUpdate = realtime_ || !editorView;
+    view.showVolumeLightmapSamples = volumeLightmapSamplesVisible_ && editorView;
     if (editorView) {
         ApplyEditorViewportShowFlags(showFlags_, view);
     }
@@ -438,6 +455,7 @@ ui::PointerReply EditorViewportView::OnPointerEvent(const ui::PointerEvent& even
             // 부르기 전에 표시한다.
             interactionPress_ = true;
             interactionButton_ = *button;
+            user_ = event.userId;
             const bool taken = interaction_->OnPress(*pointer);
             const bool kept = interactionPress_;
             if (taken) {
@@ -721,6 +739,11 @@ void EditorViewportView::SetInteraction(EditorViewportInteraction* interaction) 
     interaction_ = interaction;
 }
 
+Optional<EditorViewportGizmoMode> EditorViewportView::GizmoMode() const noexcept {
+    return interaction_ != nullptr ? interaction_->GizmoMode()
+                                   : Optional<EditorViewportGizmoMode>();
+}
+
 bool EditorViewportView::GiveKeyToInteraction(const ui::KeyEvent& key) noexcept {
     const bool down = key.input.type == input::InputEventType::KeyDown;
     if (interaction_ == nullptr || (!down && key.input.type != input::InputEventType::KeyUp)) {
@@ -907,7 +930,7 @@ EditorViewportModifiers EditorViewportView::ModifiersOf(uint32 user) const noexc
     }
 
     return EditorViewportModifiers{app->IsControlDown(user), app->IsShiftDown(user),
-                                   app->IsAltDown(user)};
+                                   app->IsAltDown(user), app->IsSuperDown(user)};
 }
 
 void EditorViewportView::SetKeepsDrawing(bool keeps) noexcept {

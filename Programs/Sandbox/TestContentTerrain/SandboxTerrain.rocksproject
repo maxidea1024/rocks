@@ -1,0 +1,6 @@
+{
+  "fileVersion": 1,
+  "engineVersion": "0.1",
+  "description": "Sandbox terrain test content: the levels that Sources/Terrain saves from the terrain showcases, cooked only for the shipping backends (Docs/Design/Terrain section 12.1.1)",
+  "modules": []
+}

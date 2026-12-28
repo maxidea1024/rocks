@@ -30,6 +30,8 @@ struct Item {
     // half로 올린 오차의 bit다. 음수가 없으므로 정수로 견줘도 된다.
     uint32 minError = 0;
     uint32 maxParentError = 0;
+    // 아래 cluster가 쓰는 본이다.
+    BoneSet bones;
 };
 
 struct Node {
@@ -155,6 +157,7 @@ public:
         for (uint32 index = 0; index < node.count; ++index) {
             const Item& child = node.children[index];
             Grow(item.boxMin, item.boxMax, child.boxMin, child.boxMax);
+            item.bones.Merge(child.bones);
             item.minError = math::Min(item.minError, child.minError);
             item.maxParentError = math::Max(item.maxParentError, child.maxParentError);
             spheres[index] = child.lodSphere;
@@ -199,6 +202,24 @@ uint32 FloatBits(float value) noexcept {
     return platform::BitCast<uint32>(value);
 }
 
+// 목록을 이어 적고 그 자리(word)를 돌려준다.
+Result<uint32> AppendBones(const BoneSet& bones, Array<uint32>& out) noexcept {
+    const usize first = out.Size();
+    const uint32 words = BoneWords(bones);
+    if (first + words > PolyteNodeBonePlaceMask) {
+        return Result<uint32>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    for (uint32 index = 0; index < words; ++index) {
+        if (auto added = out.TryPushBack(0u); !added) {
+            return Result<uint32>::Failure(added.Error());
+        }
+    }
+
+    WriteBones(bones, out.View().Slice(first, words));
+    return Result<uint32>::Success(static_cast<uint32>(first));
+}
+
 void WriteItem(const Item& item, uint32 childNode, const PolyteEncodedMesh& mesh, uint32 slot,
                Span<uint32> words) noexcept {
     Vec3 center;
@@ -219,7 +240,7 @@ void WriteItem(const Item& item, uint32 childNode, const PolyteEncodedMesh& mesh
     reach[1] = FloatBits(extent.y);
     reach[2] = FloatBits(extent.z);
     reach[3] = item.part == NoItem ? childNode : PolyteNodeNotLoaded;
-    uint32* info = words.Data() + PolyteNodeChildInfo + slot * 2;
+    uint32* info = words.Data() + PolyteNodeChildInfo + slot * PolyteNodeChildInfoWords;
     if (item.part == NoItem) {
         info[1] = PolyteNodeInterior;
         return;
@@ -264,6 +285,7 @@ Result<void> BuildHierarchy(const PolyteDag& dag, Span<const ClusterCode> codes,
                 const uint32 piece = plan.pieces[first + index];
                 const PolyteCluster& cluster = dag.set.clusters[codes[piece].source];
                 Grow(item.boxMin, item.boxMax, codes[piece].boxMin, codes[piece].boxMax);
+                item.bones.Merge(codes[piece].bones);
                 // 더 자세한 것이 없으면 자기 오차와 관계없이 그린다. 0으로 적어야 이 값으로 거르는
                 // 쪽이 가장 자세한 cluster를 버리지 않는다.
                 const uint32 error =
@@ -337,6 +359,17 @@ Result<void> BuildHierarchy(const PolyteDag& dag, Span<const ClusterCode> codes,
             }
 
             WriteItem(item, child, out, slot, words);
+            if (item.bones.Count() == 0) {
+                continue;
+            }
+
+            auto place = AppendBones(item.bones, out.nodeBones);
+            if (!place) {
+                return Result<void>::Failure(place.Error());
+            }
+
+            words[PolyteNodeChildInfo + slot * PolyteNodeChildInfoWords + 2] =
+                place.Value() | (item.bones.Count() << PolyteNodeBoneCountShift);
         }
     }
 

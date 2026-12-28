@@ -2,6 +2,7 @@
 #include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Math/RandomStream.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Platform/PlatformMath.h>
@@ -9,7 +10,9 @@
 #include <Renderer/PolyteCullReference.h>
 #include <Renderer/PolyteCullView.h>
 #include <Renderer/PolytePageStreaming.h>
+#include <RendererShaders/RendererShaderParameters.h>
 #include <Shared/GpuSceneLayout.h>
+#include <Shared/InstanceGroupLayout.h>
 #include <Shared/PolyteCullLayout.h>
 #include <TestSupport/Test.h>
 
@@ -51,6 +54,8 @@ TEST(PolyteCullView_EncodesTheRows) {
     view.previous.translatedToClip[3][0] = 0.25f;
     view.previous.hzbMips = 9;
     view.occlusion = true;
+    view.cullCameraCount = 2;
+    view.cullCameras[1] = shader::ShaderFloat4{30.0f, 40.0f, 50.0f, 0.0f};
     PolyteSettings settings;
     settings.maxPixelsPerEdge = 2.0f;
     settings.minPixelsPerEdgeHardware = 16.0f;
@@ -77,6 +82,20 @@ TEST(PolyteCullView_EncodesTheRows) {
     CHECK(rows[polyte_layout::PolyteViewProjection].y == CullNearPlane);
     CHECK(rows[polyte_layout::PolyteViewMips].x == 10.0f);
     CHECK(rows[polyte_layout::PolyteViewMips].y == 9.0f);
+    CHECK(rows[polyte_layout::PolyteViewMips].z == 2.0f);
+    CHECK(rows[polyte_layout::PolyteViewCullCameras].x == 0.0f);
+    CHECK(rows[polyte_layout::PolyteViewCullCameras + 1].y == 40.0f);
+}
+
+// 원근 view와 직교 view 모두 자기 카메라에서 인스턴스의 거리를 잰다.
+TEST(PolyteCullView_MeasuresFromItsCamera) {
+    ViewConstants constants;
+    const shader::ShaderFloat3 forward{1.0f, 0.0f, 0.0f};
+    constants.viewToClip = MakeCullView(Vec3(0.0f, 0.0f, 0.0f)).current.viewToClip;
+    const PolyteCullView view = MakePolyteCullView(constants, forward, CullViewSize);
+    CHECK(view.cullCameraCount == 1 && view.cullCameras[0].x == 0.0f);
+    constants.viewToClip = MakeCullOrthoView().current.viewToClip;
+    CHECK(MakePolyteCullView(constants, forward, CullViewSize).cullCameraCount == 1);
 }
 
 TEST(PolyteCullView_FlagsFollowTheProjection) {
@@ -119,6 +138,8 @@ TEST(PolyteCullCounters_DecodesThePlaces) {
     CHECK(counters.softwareClusters == 0x01000000u + polyte_layout::PolyteStateSoftware);
     CHECK(counters.hardwareClusters == 0x01000000u + polyte_layout::PolyteStateHardware);
     CHECK(counters.materialClusters == 0x01000000u + polyte_layout::PolyteStateMaterialClusters);
+    CHECK(counters.patches == 0x01000000u + polyte_layout::PolyteStatePatches);
+    CHECK(counters.microTriangles == 0x01000000u + polyte_layout::PolyteStateMicroTriangles);
     CHECK(counters.softwareTriangles == 0x01000000u + polyte_layout::PolyteStateSoftwareTriangles);
     CHECK(counters.hardwareTriangles == 0x01000000u + polyte_layout::PolyteStateHardwareTriangles);
     CHECK(counters.instances == 0x01000000u + polyte_layout::PolyteStateInstances);
@@ -131,16 +152,21 @@ TEST(PolyteCullCounters_GrowsUntilTheListsFit) {
     settings.maxCandidateClusters = 4096;
     settings.maxVisibleClusters = 4096;
     settings.maxMaterialClusters = 400;
-    PolyteCullCapacity capacity{100, 100, 100, 100};
+    settings.maxPatches = 4096;
+    settings.maxMicroTriangles = 1u << 20;
+    PolyteCullCapacity capacity{100, 100, 100, 100, 100, 1000};
     PolyteCullCounters counters;
     counters.nodes = 100;
     counters.clusters = 101;
     counters.visible = 1601;
     counters.materialClusters = 300;
+    counters.patches = 201;
+    counters.microTriangles = 2000;
     PolyteCullGrowth grown = GrowPolyteCullCapacity(capacity, counters, settings);
     CHECK(!grown.overflow);
     CHECK(grown.capacity.nodes == 100 && grown.capacity.clusters == 200 &&
           grown.capacity.visible == 3200 && grown.capacity.material == 400);
+    CHECK(grown.capacity.patches == 400 && grown.capacity.microTriangles == 2000);
 
     // 상한에서 멈추고 넘침을 알린다.
     counters.nodes = 1001;
@@ -219,6 +245,48 @@ TEST(PolyteCullReference_CullsTheScreenAndTheOccluder) {
     CHECK(SelectPolyteClusters(scene.Inputs(front), choices).Error() == ErrorCode::CorruptData);
 }
 
+// 묶음의 인스턴스는 거리 카메라 가운데 하나에서라도 그리기 거리 안이어야 한다.
+TEST(PolyteCullReference_CullsByTheDrawDistance) {
+    SystemAllocator allocator;
+    CullScene scene(allocator);
+    scene.Finish();
+    AppendCullInstance(scene.scene, Vec3(0.0f, 0.0f, 0.0f), Vec3(1.0f, 1.0f, 1.0f));
+    scene.scene[GpuSceneBoundsExtentFloat4].w = 2.0f;
+    shader::ShaderFloat4 groups[2 * InstanceGroupFloat4Count] = {};
+    shader::ShaderFloat4& limits = groups[InstanceGroupFloat4Count + InstanceGroupDistanceFloat4];
+    // 카메라에서 500 cm다.
+    PolyteCullView view = MakeCullView(Vec3(-500.0f, 0.0f, 0.0f));
+    view.cullCameraCount = 1;
+    const auto count = [&](float least, float most) {
+        limits.z = least * least;
+        limits.w = most * most;
+        PolyteCullReferenceInputs inputs = scene.Inputs(view);
+        inputs.instanceGroups = Span<const shader::ShaderFloat4>(groups);
+        Array<PolyteCullChoice> choices(allocator);
+        CHECK(SelectPolyteClusters(inputs, choices));
+        return choices.Size();
+    };
+    const usize all = count(0.0f, 0.0f);
+    CHECK(all > 0 && count(0.0f, 501.0f) == all && count(499.0f, 600.0f) == all);
+    CHECK(count(0.0f, 499.0f) == 0 && count(501.0f, 600.0f) == 0);
+    // 늘 보이는 물체도 거리로는 뺀다.
+    scene.candidate.row |= polyte_layout::PolyteAlwaysVisible;
+    CHECK(count(0.0f, 499.0f) == 0);
+    scene.candidate.row = 0;
+
+    // 둘째 카메라는 300 cm 앞에 있다.
+    view.cullCameras[1] = shader::ShaderFloat4{300.0f, 0.0f, 0.0f, 0.0f};
+    CHECK(count(0.0f, 201.0f) == 0);
+    view.cullCameraCount = 2;
+    CHECK(count(0.0f, 201.0f) == all && count(0.0f, 199.0f) == 0);
+    CHECK(count(400.0f, 600.0f) == all);
+    view.cullCameraCount = 0;
+    CHECK(count(0.0f, 10.0f) == all);
+
+    Array<PolyteCullChoice> choices(allocator);
+    CHECK(SelectPolyteClusters(scene.Inputs(view), choices).Error() == ErrorCode::CorruptData);
+}
+
 // 화면이 요청한 page만 올려도 모두 올렸을 때와 같은 cluster를 고른다. 멀면 일부만 요청한다.
 TEST(PolyteCullReference_RequestsWhatTheViewNeeds) {
     SystemAllocator allocator;
@@ -277,5 +345,130 @@ TEST(PolyteCullReference_ChoosesHardwareForLargeTriangles) {
     // 구의 모서리는 2 cm 남짓이다: 붙어서 보면 32 픽셀을 넘고, 멀면 한 픽셀 남짓이다.
     CHECK(hardware(103.0f, total) > 0 && total > 0);
     CHECK(hardware(2000.0f, total) == 0 && total > 0);
+}
+
+// 휘어도 고른 cluster들이 한 겹이다: 옮긴 LOD 구가 포함 관계를 지킨다(Renderer 56.10.2절).
+TEST(PolyteCullReference_CoversBentMeshes) {
+    SystemAllocator allocator;
+    CullScene scene(allocator);
+    AppendCullInstance(scene.scene, Vec3(0.0f, 0.0f, 0.0f), Vec3(1.0f, 1.2f, 0.8f));
+    RandomStream random(5610);
+    const auto between = [&random](double low, double high) {
+        return static_cast<float>(low + (high - low) * random.NextDouble01());
+    };
+    constexpr uint32 Curves = 12;
+    RenderSplineMeshDesc splines[Curves + 1] = {BentSphereSpline()};
+    for (uint32 index = 1; index <= Curves; ++index) {
+        RenderSplineMeshDesc& spline = splines[index];
+        spline = StraightSphereSpline();
+        // 접선이 0을 지나지 않는 범위다. 그런 곡선은 배율에 상한이 없다.
+        for (Vec3* vector : {&spline.startPosition, &spline.endPosition, &spline.startTangent,
+                             &spline.endTangent}) {
+            const float x = between(-40.0, 40.0);
+            const float y = between(-60.0, 60.0);
+            *vector = *vector + Vec3(x, y, between(-60.0, 60.0));
+        }
+
+        spline.startScale = Vec2(between(0.3, 1.5), between(-1.5, -0.3));
+        spline.endScale = Vec2(between(0.3, 1.5), between(-1.5, 1.5));
+        spline.endRoll = between(-3.0, 3.0);
+        spline.polyteErrorScale = between(0.2, 1.5);
+        spline.smoothInterpolation = index % 2 == 0;
+    }
+
+    constexpr float Distances[] = {1600.0f, 4000.0f, 20000.0f};
+    for (const bool loaded : {false, true}) {
+        if (loaded) {
+            scene.Finish();
+        }
+
+        for (RenderSplineMeshDesc& spline : splines) {
+            MeasureSphereSpline(spline);
+            scene.Bend(spline);
+            for (const float distance : Distances) {
+                (void)CheckCullCovers(scene, MakeCullView(Vec3(-distance, 0.0f, 0.0f)));
+            }
+        }
+    }
+}
+
+// 상자, 오차, 모서리가 휜 메시의 것이다.
+TEST(PolyteCullReference_FollowsTheSpline) {
+    SystemAllocator allocator;
+    CullScene scene(allocator);
+    scene.Finish();
+    AppendCullInstance(scene.scene, Vec3(0.0f, 0.0f, 0.0f), Vec3(1.0f, 1.0f, 1.0f));
+    struct Counts {
+        usize chosen = 0;
+        usize hardware = 0;
+    };
+
+    const auto count = [&](float distance, float occluder) {
+        const PolyteCullView view = MakeCullView(Vec3(-distance, 0.0f, 0.0f));
+        PolyteCullReferenceInputs inputs = scene.Inputs(view);
+        inputs.occluderDepth = occluder;
+        Array<PolyteCullChoice> choices(allocator);
+        CHECK(SelectPolyteClusters(inputs, choices));
+        Counts result;
+        result.chosen = choices.Size();
+        for (const PolyteCullChoice& choice : choices) {
+            result.hardware += choice.hardware == PolyteCullAnswer::Yes ? 1 : 0;
+        }
+
+        return result;
+    };
+    const Counts flat = count(2000.0f, 0.0f);
+    const usize finest = count(250.0f, 0.0f).chosen;
+    RenderSplineMeshDesc spline = StraightSphereSpline();
+    scene.Bend(spline);
+    CHECK(count(2000.0f, 0.0f).chosen == flat.chosen);
+    CHECK(count(250.0f, 0.0f).chosen == finest);
+
+    // 늘어난 모서리는 하드웨어가 그린다. 오차 배율이 커지면 더 자세한 cluster를 고른다.
+    CHECK(flat.hardware == 0);
+    spline.polyteMaxStretch = 60.0f;
+    scene.Bend(spline);
+    CHECK(count(2000.0f, 0.0f).hardware > 0);
+    spline.polyteMaxStretch = 1.0f;
+    spline.polyteErrorScale = 0.25f;
+    scene.Bend(spline);
+    const usize coarser = count(2000.0f, 0.0f).chosen;
+    spline.polyteErrorScale = 4.0f;
+    scene.Bend(spline);
+    CHECK(coarser <= flat.chosen && flat.chosen <= count(2000.0f, 0.0f).chosen);
+    CHECK(coarser < count(2000.0f, 0.0f).chosen);
+    spline.polyteErrorScale = 1.0f;
+
+    // 곡선이 물체를 가림 앞으로(카메라 쪽 400 cm), 화면 밖으로, 카메라 뒤로 옮긴다. 물체의 x축은
+    // (0.8, 0.6)이다.
+    const float occluder = CullNearPlane / 1700.0f;
+    const auto moved = [&](const Vec3& world) {
+        RenderSplineMeshDesc shifted = spline;
+        const Vec3 local(0.8f * world.x + 0.6f * world.y, -0.6f * world.x + 0.8f * world.y,
+                         world.z);
+        shifted.startPosition = shifted.startPosition + local;
+        shifted.endPosition = shifted.endPosition + local;
+        scene.Bend(shifted);
+        // 행의 상자는 늘 보이게 둔다: 노드와 cluster의 상자가 답을 정한다.
+        scene.scene[GpuSceneBoundsCenterFloat4] = shader::ShaderFloat4{-240.0f, 180.0f, 0.0f, 0.0f};
+        scene.scene[GpuSceneBoundsExtentFloat4].x = 3000.0f;
+        scene.scene[GpuSceneBoundsExtentFloat4].y = 3000.0f;
+        scene.scene[GpuSceneBoundsExtentFloat4].z = 3000.0f;
+    };
+    moved(Vec3(0.0f, 0.0f, 0.0f));
+    CHECK(count(2000.0f, occluder).chosen == 0 && count(2000.0f, 0.0f).chosen > 0);
+    moved(Vec3(-400.0f, 0.0f, 0.0f));
+    CHECK(count(2000.0f, occluder).chosen > 0);
+    moved(Vec3(0.0f, 2600.0f, 0.0f));
+    CHECK(count(2000.0f, 0.0f).chosen == 0);
+    moved(Vec3(-2400.0f, 0.0f, 0.0f));
+    CHECK(count(2000.0f, 0.0f).chosen == 0);
+
+    // 값의 자리가 버퍼를 벗어났다.
+    const PolyteCullView view = MakeCullView(Vec3(-2000.0f, 0.0f, 0.0f));
+    PolyteCullReferenceInputs inputs = scene.Inputs(view);
+    inputs.instanceCustomData = scene.custom.View().Left(scene.custom.Size() - 1);
+    Array<PolyteCullChoice> choices(allocator);
+    CHECK(SelectPolyteClusters(inputs, choices).Error() == ErrorCode::CorruptData);
 }
 } // namespace polyte_cull_tests_file

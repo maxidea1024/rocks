@@ -11,6 +11,8 @@
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
+#include <WorldIntegration/Components/InstancedStaticMeshComponent.generated.h>
+#include <WorldIntegration/Components/InstancedStaticMeshComponent.h>
 #include <WorldIntegration/Components/MeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.h>
@@ -33,6 +35,66 @@ constexpr uint32 SelectionBits =
     render::RenderInstanceEditorSelected | render::RenderInstanceEditorSubdued;
 
 } // namespace
+
+// 묶음의 자리를 함께 주면 그 인스턴스가 살아 있을 때만 컴포넌트를 찾는다(Renderer 55.5절 RSI3a).
+// 지운 자리를 새 인스턴스가 받아도 세대가 달라 옛 결과와 맞지 않는다.
+TEST(WorldIntegration_RenderSceneFindsPickedInstances) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    rig.resources.meshReady = true;
+    rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
+    ObjectHandle actor;
+    const ObjectHandle component =
+        rig.AddMeshTo<InstancedStaticMeshComponent>(*rig.world, actor, MaterialAsset);
+    REQUIRE(!component.IsNull());
+    PrimitiveInstanceId ids[2];
+    REQUIRE(rig.world->With<InstancedStaticMeshComponent>(
+        component, [&ids](InstancedStaticMeshComponent& ism) noexcept {
+            for (int32 index = 0; index < 2; ++index) {
+                REQUIRE(ism.AddInstance(Transform::Identity()));
+                auto id = ism.GetInstanceId(index);
+                REQUIRE(id);
+                ids[index] = id.Value();
+            }
+        }));
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets.Size() == 1 && frame.packets[0].changes.adds.Size() == 1);
+    const render::RenderInstanceId instance = frame.packets[0].changes.adds[0].id;
+    rig.connection->Commit(true);
+
+    const render::EditorPickInstanceSlot last{ids[1].slot, ids[1].generation};
+    CHECK(rig.scene->FindComponent(instance, last).HasValue());
+    CHECK(rig.scene->FindComponent(instance, render::EditorPickInstanceSlot{}).HasValue());
+    CHECK(!rig.scene->FindComponent(render::RenderInstanceId{SlotHandle{999, 1}}, last).HasValue());
+
+    REQUIRE(rig.world->With<InstancedStaticMeshComponent>(
+        component,
+        [](InstancedStaticMeshComponent& ism) noexcept { REQUIRE(ism.RemoveInstance(1)); }));
+    CHECK(!rig.scene->FindComponent(instance, last).HasValue());
+    CHECK(rig.scene
+              ->FindComponent(instance,
+                              render::EditorPickInstanceSlot{ids[0].slot, ids[0].generation})
+              .HasValue());
+    REQUIRE(rig.world->With<InstancedStaticMeshComponent>(
+        component, [&last](InstancedStaticMeshComponent& ism) noexcept {
+            REQUIRE(ism.AddInstance(Transform::Identity()));
+            auto id = ism.GetInstanceId(1);
+            REQUIRE(id);
+            CHECK(id.Value().slot == last.slot && id.Value().generation != last.generation);
+        }));
+    CHECK(!rig.scene->FindComponent(instance, last).HasValue());
+
+    // 묶음이 아닌 컴포넌트에는 자리가 없다.
+    const ObjectHandle mesh = rig.AddMesh(actor);
+    REQUIRE(!mesh.IsNull());
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.adds.Size() == 1);
+    const render::RenderInstanceId single = frame.packets[0].changes.adds[0].id;
+    rig.connection->Commit(true);
+    CHECK(rig.scene->FindComponent(single).HasValue());
+    CHECK(!rig.scene->FindComponent(single, last).HasValue());
+}
 
 TEST(WorldIntegration_RenderSceneEditorSelectionFlags) {
     SceneRig rig;

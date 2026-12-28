@@ -117,11 +117,23 @@ struct FakeResources final : public RenderSceneResources {
         usize volumeCount = 0;
         // 이 머티리얼만의 기술이다(null이면 공용 materialDesc).
         const render::RenderMaterialDesc* desc = nullptr;
+        // 머티리얼의 새 판을 준비하고 있거나 마지막 새 판이 실패했다.
+        bool refreshPending = false;
+        bool refreshFailed = false;
+        // 머티리얼이 보이는 값의 번호다.
+        uint64 revision = 1;
+        // Ready 머티리얼의 텍스처 칸이다(desc의 textures와 같은 순서).
+        Span<const AssetId> textures;
+        // 텍스처의 새 판을 준비하고 있거나 마지막 새 판이 실패했다.
+        bool textureRefreshing = false;
+        bool textureRefreshFailed = false;
         // listedMaterials로 알리는 새 판의 기술이다. 내보내기 전에는 desc가 보인다(캐시와 같다).
         // null이면 시험이 desc를 이미 바꿔 둔 것이다.
         const render::RenderMaterialDesc* nextDesc = nullptr;
         // Ready 머티리얼의 첫 SVT 파라미터 값이다(Renderer 47.5g절 6).
         AssetId firstVolume{};
+        // Ready 머티리얼을 Polyte로 그릴 수 있는지다(Docs/Design/Polyte 8.1.1절).
+        material::PolyteMaterialSupport polyte = material::PolyteMaterialSupport::Opaque;
     };
 
     bool UsesAssetManager(const AssetManager& manager) const noexcept override {
@@ -138,10 +150,18 @@ struct FakeResources final : public RenderSceneResources {
         }
 
         lastMeshKey = mesh;
+        if (mesh.kind == RenderMeshKind::Skinned && mesh.lod < MaxSkinnedLods) {
+            ++skinnedLodUsers[mesh.lod];
+        }
+
         return Acquire(mesh.asset);
     }
 
     void ReleaseMesh(const RenderMeshKey& mesh) noexcept override {
+        if (mesh.kind == RenderMeshKind::Skinned && mesh.lod < MaxSkinnedLods) {
+            --skinnedLodUsers[mesh.lod];
+        }
+
         Release(mesh.asset);
     }
 
@@ -155,6 +175,11 @@ struct FakeResources final : public RenderSceneResources {
 
     bool FindMesh(const RenderMeshKey& mesh, MeshRenderInfo& out) const noexcept override {
         const Entry* entry = Find(mesh.asset);
+        if (hidesUnused && mesh.kind == RenderMeshKind::Skinned && mesh.lod < MaxSkinnedLods &&
+            skinnedLodUsers[mesh.lod] <= 0) {
+            return false;
+        }
+
         const bool waits =
             mesh.lod == waitingLod && (waitingAsset.IsNull() || mesh.asset == waitingAsset);
         if (entry == nullptr || !meshReady || (waits && !waitingLodFailed && !waitingLodEmpty)) {
@@ -183,6 +208,7 @@ struct FakeResources final : public RenderSceneResources {
             skinned.boneCount = skinnedBoneCount;
             skinned.influencesPerVertex = render::RenderMeshInfluencesLow;
             skinned.morphTargetCount = mesh.lod + 1;
+            skinned.polyte = mesh.lod == 0 ? skinnedPolyte : nullptr;
             out.desc = &skinned;
         }
 
@@ -207,7 +233,8 @@ struct FakeResources final : public RenderSceneResources {
 
     bool FindMaterial(AssetId material, MaterialRenderInfo& out) const noexcept override {
         const Entry* entry = Find(material);
-        if (entry == nullptr) {
+        if (entry == nullptr ||
+            (hidesUnused && entry->users <= 0 && material != EngineDefaultSurfaceMaterialId)) {
             return false;
         }
 
@@ -222,6 +249,10 @@ struct FakeResources final : public RenderSceneResources {
             entry->desc != nullptr ? entry->desc : &materialDesc;
         out.state = entry->state;
         out.desc = ready ? desc : nullptr;
+        out.refreshPending = entry->refreshPending;
+        out.refreshFailed = entry->refreshFailed;
+        out.revision = entry->revision;
+        out.textureAssets = ready ? entry->textures : Span<const AssetId>{};
         out.subsurfaceProfileAssets =
             Span<const AssetId>(entry->profiles, ready ? entry->profileCount : 0);
         out.subsurfaceProfileSettings = Span<const material::SubsurfaceProfileSettings>(
@@ -246,6 +277,7 @@ struct FakeResources final : public RenderSceneResources {
         out.sparseVolumeTextureAssets =
             Span<const AssetId>(entry->volumes, ready ? entry->volumeCount : 0);
         out.firstSparseVolumeTexture = ready ? entry->firstVolume : AssetId{};
+        out.polyte = entry->polyte;
         return true;
     }
 
@@ -264,6 +296,8 @@ struct FakeResources final : public RenderSceneResources {
         }
 
         out.state = entry->textureState;
+        out.refreshing = entry->textureRefreshing;
+        out.refreshFailed = entry->textureRefreshFailed;
         out.dimension = entry->dimension;
         out.mips = entry->textureMips;
         out.baseMip = entry->textureBaseMip;
@@ -463,6 +497,12 @@ struct FakeResources final : public RenderSceneResources {
     uint32 skinnedBoneCount = 2;
     mutable render::RenderMeshDesc skinnedDescs[MaxSkinnedLods];
     Span<const uint32> lodSectionSlots[MaxSkinnedLods];
+    // skinned 메시 LOD마다 잡은 수다(모든 메시 합).
+    int32 skinnedLodUsers[MaxSkinnedLods] = {};
+    // 참이면 캐시처럼 잡지 않은 skinned LOD와 머티리얼을 찾지 못한다.
+    bool hidesUnused = false;
+    // skinned 메시 LOD 0의 Polyte다(null이면 없다).
+    const render::RenderMeshPolyteDesc* skinnedPolyte = nullptr;
     RenderMeshKey lastMeshKey{};
     render::RenderMaterialDesc materialDesc;
     render::RenderSparseVolumeTextureDesc svtDesc;
@@ -606,8 +646,9 @@ struct SceneRig {
         return AddMeshTo(*world, actor, MaterialAsset);
     }
 
-    // target 월드에 메시(slot 0 머티리얼 material)를 가진 컴포넌트를 더한다. Actor는 params로
-    // 만든다.
+    // target 월드에 메시(slot 0 머티리얼 material)를 가진 컴포넌트를 더한다. T는
+    // StaticMeshComponent이거나 그 파생이다. Actor는 params로 만든다.
+    template <class T = StaticMeshComponent>
     ObjectHandle AddMeshTo(World& target, ObjectHandle& actor, AssetId material,
                            const SpawnParams& params = {}) noexcept {
         auto spawned = target.SpawnActor<SceneActor>(params);
@@ -616,7 +657,7 @@ struct SceneRig {
         }
 
         actor = spawned.Value();
-        auto added = target.AddComponent<StaticMeshComponent>(actor);
+        auto added = target.AddComponent<T>(actor);
         if (!added) {
             return {};
         }

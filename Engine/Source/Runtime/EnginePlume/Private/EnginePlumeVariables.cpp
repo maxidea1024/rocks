@@ -1,0 +1,23 @@
+#include "EnginePlumeVariables.h"
+
+#include <Config/ConfigContext.h>
+
+// EnginePlume 모듈의 CVar다(Docs/Design/Plume/09-DataPorts/09.19-Pu8g2DebugDrawPort.ko.md 9.19.9절
+// — CVar 이름은 snake_case).
+namespace rocks::engine_plume_variables {
+
+constinit CVar<int32> DebugDrawEnabledVar =
+    cvar::Var("plume.debug_draw.enabled", 1)
+        .Help("Enables the debug lines of Plume DebugDraw ports. 0 draws nothing.");
+
+Result<void> Register(config::ConfigContext& context) noexcept {
+    // 다른 Plume 모듈도 이 영역을 쓸 수 있다. 먼저 등록한 쪽의 것을 그대로 쓴다.
+    if (auto region = context.RegisterConsoleRegion("plume");
+        !region && region.Error() != ErrorCode::AlreadyExists) {
+        return region;
+    }
+
+    return context.Register(DebugDrawEnabledVar);
+}
+
+} // namespace rocks::engine_plume_variables

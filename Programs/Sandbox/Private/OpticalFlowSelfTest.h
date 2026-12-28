@@ -6,7 +6,7 @@
 
 namespace sandbox {
 
-// 프레임 생성 optical flow의 그림 self-test다(Docs/Design/Renderer 55.5절 FG1b — Sandbox
+// 프레임 생성 optical flow의 그림 self-test다(Docs/Design/Renderer 57.5절 FG1b — Sandbox
 // --renderer-self-test). 잡음 그림을 정수 픽셀만큼 옮겨 render::OpticalFlow를 프레임마다 돌리고,
 // 읽은 움직임이 옮긴 거리와 같은 블록의 몫을 잰다.
 // - 처음 여섯 프레임과 다시 시작한 뒤에는 움직임이 모두 0이다.

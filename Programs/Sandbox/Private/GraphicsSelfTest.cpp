@@ -76,6 +76,7 @@
 #include "SwapChainColorSpaceSelfTest.h"
 #include "SwapChainShareSelfTest.h"
 #include "ViewDimensionSelfTest.h"
+#include "VolumeLightmapSelfTest.h"
 #include "TextureViewSelfTest.h"
 #include "ToonProfileAtlasSelfTest.h"
 #include "TransientHeapSelfTest.h"
@@ -658,6 +659,7 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
         failures += RunRendererChecks(name, device, result.triangle.GetAllocator());
         failures += RunLightGridChecks(name, device, result.triangle.GetAllocator());
         failures += RunSparseVolumeTextureChecks(name, device, result.triangle.GetAllocator());
+        failures += RunVolumeLightmapChecks(name, device, result.triangle.GetAllocator());
         failures += RunDistanceFieldChecks(name, device, result.triangle.GetAllocator());
         failures += RunGlobalDistanceFieldChecks(name, device, result.triangle.GetAllocator());
         failures += RunRadiaSceneChecks(name, device, result.triangle.GetAllocator());
@@ -1000,7 +1002,7 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
     failures += RunSwapChainShareChecks(name, device, result.triangle.GetAllocator());
     // 스왑체인 색 공간(Renderer 51.8.16절): sRGB·HDR10·scRGB 백버퍼의 값과 화면 조회.
     failures += RunSwapChainColorSpaceChecks(name, device, result.triangle.GetAllocator());
-    // 프레임 생성의 표시(Renderer 55.6절 FG3): Paced 방식의 차례·수·크기·색 공간·전환·최소화.
+    // 프레임 생성의 표시(Renderer 57.6절 FG3): Paced 방식의 차례·수·크기·색 공간·전환·최소화.
     failures += RunPacedPresentChecks(name, device, result.triangle.GetAllocator());
     // 렌더 쪽 compute(GX3·GX4 compute 연결): 파이프라인 캐시·그래프 버퍼 view·직접·간접 dispatch.
     failures += RunComputeChecks(name, device, result.triangle.GetAllocator());
@@ -1296,7 +1298,7 @@ int RunGraphicsSelfTest(Allocator& allocator, ModuleLoader& modules, bool gpuVal
     const bool probes = !engineShadersOnly && !texturesOnly && selectedDevice == nullptr;
     if (probes) {
         RunD3D12CreateReportProbe(allocator);
-        // 표시가 남은 채 장치를 닫는다(Renderer 55.6절 FG3).
+        // 표시가 남은 채 장치를 닫는다(Renderer 57.6절 FG3).
         for (const graphics::DeviceDesc* closing : {&desc, &software}) {
             if (auto device = graphics::CreateD3D12Device(allocator, *closing, &report); device) {
                 failures +=

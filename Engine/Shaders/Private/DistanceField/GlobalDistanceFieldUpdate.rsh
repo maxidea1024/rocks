@@ -7,6 +7,7 @@
 //   clipmapScroll: page 표를 감싸 읽는 시작 xyz, 축마다 page 수
 //   pageTables: 이 층·움직이지 않는 층·읽는 표의 시작(word), 층(GlobalDistanceFieldLayer*)
 //   counts: 객체 수, 갱신 상자 수, 칸 객체 목록의 크기, atlas의 page 수
+//   terrains: 이 pass가 보는 지형의 수와 목록에서의 시작, 지형이 가까운 page를 표시했으면 1, 0
 //
 // 위치는 clipmap 중심에 상대적인 world(cm)다.
 #pragma once

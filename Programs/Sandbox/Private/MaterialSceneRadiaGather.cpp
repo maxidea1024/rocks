@@ -329,6 +329,13 @@ struct GatherFrameCounts {
 
 // 이 장치가 그리는 단계인가다.
 bool DrawsPhase(const GatherPhase& phase, const RadiaGatherSceneRays& rays) noexcept {
+    if (rays.floor == radia_test::RadiaRoomFloor::Terrain &&
+        phase.step.check != RadiaGatherCheck::Bounce &&
+        phase.step.check != RadiaGatherCheck::NoScreenTraces &&
+        (phase.step.check != RadiaGatherCheck::DistanceFields || phase.step.reflection > 0)) {
+        return false;
+    }
+
     if (phase.step.check == RadiaGatherCheck::HitLighting || phase.step.rayTracedBounces > 0) {
         return rays.traces && rays.shadesHits;
     }

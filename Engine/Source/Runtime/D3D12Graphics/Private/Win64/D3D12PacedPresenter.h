@@ -20,7 +20,7 @@
 
 namespace rocks::graphics::d3d12 {
 
-// Paced 스왑체인 하나의 표시 스레드다(Docs/Design/Renderer 55.6절 FG3). 자기 DIRECT queue에서 표시
+// Paced 스왑체인 하나의 표시 스레드다(Docs/Design/Renderer 57.6절 FG3). 자기 DIRECT queue에서 표시
 // 텍스처를 백버퍼로 복사하고 간격을 맞춰 Present한다. 스왑체인은 이 queue로 만든다. 장치의
 // 잠금(gate_)을 잡지 않으므로, 장치가 잠금을 쥔 채 이 스레드를 기다려도 된다.
 //

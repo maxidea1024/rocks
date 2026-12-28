@@ -481,7 +481,7 @@ uint32 RunOpticalFlowChecks(const char* name, graphics::Device& device,
     }
 
     if (!render::OpticalFlow::IsSupported(device.Caps(), *set)) {
-        // D3D11과 OpenGL ES는 프레임 생성을 받지 않는다(55.3절 D12). 다른 장치는 받아야 한다.
+        // D3D11과 OpenGL ES는 프레임 생성을 받지 않는다(57.3절 D12). 다른 장치는 받아야 한다.
         const graphics::Backend backend = device.Info().backend;
         OpticalFlowCheck(backend == graphics::Backend::OpenGL ||
                              backend == graphics::Backend::D3D11,

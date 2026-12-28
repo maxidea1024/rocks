@@ -40,7 +40,7 @@ private:
     PacedFrameGate* gate_ = nullptr;
 };
 
-// 게임 프레임이 입력을 읽기 앞에서 표시를 기다리는 자리다(Docs/Design/Renderer 55.7절 FG4). 렌더
+// 게임 프레임이 입력을 읽기 앞에서 표시를 기다리는 자리다(Docs/Design/Renderer 57.7절 FG4). 렌더
 // lane의 Device::AcquirePacedFrame에서 기다리면 이미 읽은 입력이 그만큼 낡는다. 게임 lane은 장치를
 // 만질 수 없으므로, 아직 화면에 나가지 않은 프레임의 수를 두 쪽이 함께 센다. 창마다 하나다.
 //

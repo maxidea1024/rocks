@@ -50,7 +50,7 @@ struct ShaderImageR64ui {};
 // unorm 8 bit 한 채널이다(원소 float — ShaderSystem 개정 85).
 struct ShaderImageR8 {};
 // 8 bit 부호 없는 정수 한 채널(원소 uint32)과 16 bit 정수 두 채널(원소 ShaderInt2)이다. OpenGL
-// ES에는 없다(ShaderSystem 개정 106).
+// ES에는 없다(ShaderSystem 개정 110).
 struct ShaderImageR8ui {};
 struct ShaderImageRg16i {};
 

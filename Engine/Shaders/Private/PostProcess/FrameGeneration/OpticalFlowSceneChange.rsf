@@ -1,9 +1,9 @@
-// 장면 바뀜 판정 CS다(엔진 셰이더 타입 OpticalFlowSceneChangeCompute — Docs/Design/Renderer 55.5절 FG1b,
+// 장면 바뀜 판정 CS다(엔진 셰이더 타입 OpticalFlowSceneChangeCompute — Docs/Design/Renderer 57.5절 FG1b,
 // FidelityFX v1.1.4 ffx_opticalflow_compute_scd_divergence_pass.hlsl). 히스토그램 아홉(묶음 x)을 앞 프레임의
 // 것과 세 가지 밝기 이동(묶음 y)으로 비교하고, 마지막으로 끝난 묶음이 판정을 쓴다. 256 thread 묶음이다.
 //
 // 앞 히스토그램은 읽기만 하고 다음 것에 쓴다(두 벌). FFX1은 한 벌이라 묶음 하나가 덮는 동안 다른 묶음이
-// 읽는다(55.5절 개정 810).
+// 읽는다(57.5절 개정 822).
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/OpticalFlowConstants.rsh"
 #include "/Engine/Generated/RendererShaders/OpticalFlowSceneChangeParameters.rsh"

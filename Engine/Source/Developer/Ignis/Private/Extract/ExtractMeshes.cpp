@@ -1,3 +1,4 @@
+#include "ExtractBentMeshes.h"
 #include "ExtractParallel.h"
 #include "ExtractState.h"
 #include "LightmapReceiver.h"
@@ -18,7 +19,8 @@
 
 // 메시 단계다(Docs/Design/Ignis 14.8.4절 "원본 열기"·"메시 인스턴스" 2–5항): 메시 에셋마다 에디터
 // 패키지 집합에서 열어 굽기 LOD를 빌드하고(게임 스레드), 라이트맵 UV 검사·LOD 공유 대조를
-// 나눠 돌린 뒤(scheduler), 컴포넌트마다 라이트맵 조건을 판정해 인스턴스를 만든다.
+// 나눠 돌리고(scheduler), 스플라인으로 휘는 컴포넌트의 메시를 만든 뒤, 컴포넌트마다 라이트맵 조건을
+// 판정해 인스턴스를 만든다.
 namespace rocks::bake_extract {
 
 namespace extract_meshes {
@@ -107,6 +109,7 @@ Result<void> ReadMesh(MeshAsset& asset, const StaticMesh& mesh, const Package& p
         asset.adjusted |= AdjustedResolution;
     }
 
+    asset.materialBounds = asset.lods[0].bounds;
     asset.shareLods = StaticMeshLodsShareStaticLighting(mesh);
     const usize lodCount = asset.lods.Size();
     if (!asset.checks.TryResize(lodCount) || !asset.checkNeeded.TryResize(lodCount) ||
@@ -163,6 +166,22 @@ bool MayReceiveLightmap(const ExtractState& state, const MeshComponent& componen
     return !component.skyOnly && !component.instanced && component.inBuildSet &&
            CanReceiveLightmap(component.lightmapType, state.settings.forceVolumeLightmapsOnly,
                               ResolutionOf(state, component));
+}
+
+// 굽기 집합과 관계없이 컴포넌트의 LOD 하나가 받을 수 있는 라이트맵의 해상도다. 받을 수 없으면
+// 0이다.
+uint32 ReceivableResolution(const ExtractState& state, const MeshComponent& component,
+                            uint32 lod) noexcept {
+    const MeshAsset& mesh = state.meshes[component.mesh];
+    const int32 resolution = ResolutionOf(state, component);
+    if (!CanReceiveLightmap(component.lightmapType, state.settings.forceVolumeLightmapsOnly,
+                            resolution) ||
+        mesh.lightmapChannel >= mesh.lods[lod].texCoordChannels) {
+        return 0;
+    }
+
+    return static_cast<uint32>(lod == 0 ? resolution
+                                        : StaticMeshLodLightmapResolution(resolution, lod));
 }
 
 // 나눠 돌릴 일 하나다: 메시의 LOD 검사(compare 거짓) 또는 LOD 0과의 대조(compare 참).
@@ -425,15 +444,18 @@ Result<void> DecideComponent(ExtractState& state, uint32 componentNumber, Array<
         record.component = componentNumber;
         record.lod = lod;
         record.flags = lod == 0 ? flags | SkyCaptureFlag(state, component, 0) : flags;
+        record.receivableResolution = ReceivableResolution(state, component, lod);
         if (receives) {
             // 5) 좌표 번호 채널이 없는 LOD는 가림·반사만이다. 7) 겹침·범위 밖은 굽고 알린다.
             const LightmapUvCheck& check = mesh.checks[lod];
             if (check.status == LightmapUvCheckStatus::Missing) {
                 missingChannel = true;
             } else {
-                record.resolution = static_cast<uint32>(
-                    lod == 0 ? resolution : StaticMeshLodLightmapResolution(resolution, lod));
-                uint8& reported = reportedBad[badBase[component.mesh] + lod];
+                record.resolution = record.receivableResolution;
+                // 휘어도 UV는 같으므로 곧은 메시의 자리에 적는다.
+                const uint32 checkedMesh =
+                    mesh.straightMesh == MeshAsset::NotBent ? component.mesh : mesh.straightMesh;
+                uint8& reported = reportedBad[badBase[checkedMesh] + lod];
                 if (check.status == LightmapUvCheckStatus::Bad && reported == 0) {
                     reported = 1;
                     const uint64 detail =
@@ -496,7 +518,12 @@ Result<void> ResolveMeshes(ExtractState& state) noexcept {
         return added;
     }
 
-    // 3) 컴포넌트마다 인스턴스를 만든다. IGN003은 (메시, LOD)마다 한 번이다.
+    // 3) 스플라인으로 휘는 컴포넌트는 휜 메시로 바꾼다.
+    if (auto bent = BendMeshes(state); !bent) {
+        return bent;
+    }
+
+    // 4) 컴포넌트마다 인스턴스를 만든다. IGN003은 (메시, LOD)마다 한 번이다.
     Array<usize> badBase(state.allocator);
     usize badCount = 0;
     if (auto reserved = badBase.TryReserve(state.meshes.Size()); !reserved) {

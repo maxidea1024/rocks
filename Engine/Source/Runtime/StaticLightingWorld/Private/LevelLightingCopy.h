@@ -9,10 +9,10 @@
 // 시험(StaticLightingWorld_RegistryCopiesEveryField)이 칸마다 원본과 비교한다. 오류: 할당 실패.
 namespace rocks {
 
-Result<void> CopyLightmapInstanceEntry(LightmapInstanceEntry& to,
-                                       const LightmapInstanceEntry& from) noexcept;
+ROCKS_STATICLIGHTINGWORLD_API Result<void>
+CopyLightmapInstanceEntry(LightmapInstanceEntry& to, const LightmapInstanceEntry& from) noexcept;
 
-Result<void> CopyVolumeLightmapEntry(VolumeLightmapEntry& to,
-                                     const VolumeLightmapEntry& from) noexcept;
+ROCKS_STATICLIGHTINGWORLD_API Result<void>
+CopyVolumeLightmapEntry(VolumeLightmapEntry& to, const VolumeLightmapEntry& from) noexcept;
 
 } // namespace rocks

@@ -8,7 +8,7 @@
 #include <Renderer/FrameInterpolation.h>
 #include <TestSupport/Test.h>
 
-// 프레임 생성 보간 host의 장치 없는 계약 시험이다(Docs/Design/Renderer 55.5절 FG2): dispatch 수,
+// 프레임 생성 보간 host의 장치 없는 계약 시험이다(Docs/Design/Renderer 57.5절 FG2): dispatch 수,
 // pyramid를 두 번에 나누는 규칙, 작은 크기 거부, 지원 조건, 빈 이력의 놓기. 그림의 값은 Sandbox GPU
 // 시험(FrameInterpolationSelfTest)이 본다.
 using namespace rocks;

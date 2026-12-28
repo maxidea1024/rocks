@@ -3,6 +3,8 @@
 #include <Core/Error.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Ignis/BakeDiagnosticText.h>
+#include <IgnisCore/Worker/BakeSampleSource.h>
+#include <IgnisCore/Volume/BakeVolumeGrid.h>
 #include <IgnisCore/Worker/BakeWorkerFailure.h>
 #include <Localization/TextContext.h>
 #include <TestSupport/Test.h>
@@ -84,6 +86,38 @@ TEST(BakeDiagnosticText_FillsArguments) {
     CHECK(ShowsAs(diagnostic, "The level could not be split into streaming cells (CorruptData), so "
                               "its cells share lightmap textures and use more memory. Fix the "
                               "errors in the log and build lighting again."));
+
+    diagnostic.code = IgnisDiagnosticCode::SamplesDiscarded;
+    diagnostic.detail = 3;
+    diagnostic.values[0] = 40;
+    diagnostic.values[1] = static_cast<uint64>(ignis::BakeSampleSource::Lightmap);
+    CHECK(ShowsAs(diagnostic, "Samples with invalid values were discarded (3 of 40)."));
+    diagnostic.values[1] = static_cast<uint64>(ignis::BakeSampleSource::Volume);
+    CHECK(ShowsAs(diagnostic,
+                  "Volume lightmap samples with invalid values were discarded (3 of 40)."));
+
+    diagnostic.code = IgnisDiagnosticCode::TranslucentLayersExceeded;
+    diagnostic.values[0] = 0;
+    CHECK(ShowsAs(diagnostic, "Some rays of the volume lightmap crossed too many translucent "
+                              "layers and were treated as blocked (count: 3)."));
+    diagnostic.values[1] = static_cast<uint64>(ignis::BakeSampleSource::Lightmap);
+    CHECK(ShowsAs(diagnostic, "Some rays crossed too many translucent layers and were treated as "
+                              "blocked (count: 3)."));
+
+    diagnostic.code = IgnisDiagnosticCode::VolumeBricksDropped;
+    diagnostic.detail = 12;
+    diagnostic.values[0] = 7600;
+    diagnostic.values[1] = (uint64{1} << 20) * 5 / 2;
+    CHECK(ShowsAs(diagnostic, "Volume lightmap bricks were dropped to stay inside the 2.5 MiB "
+                              "memory limit (dropped: 12, kept: 7,600)."));
+
+    diagnostic.code = IgnisDiagnosticCode::VolumeCellSizeIncreased;
+    diagnostic.detail = static_cast<uint64>(ignis::BakeVolumeGrowth::Index);
+    diagnostic.values[0] = 12500;
+    diagnostic.values[1] = 25000;
+    CHECK(ShowsAs(diagnostic, "The level is too large for a volume lightmap with 12.5 cm cells, so "
+                              "25 cm cells were used. Use a larger cell size, or add importance "
+                              "volumes around the parts that need it."));
 }
 
 } // namespace rocks::bake_diagnostic_text_tests

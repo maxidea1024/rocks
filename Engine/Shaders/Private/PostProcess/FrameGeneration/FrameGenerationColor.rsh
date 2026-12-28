@@ -1,4 +1,4 @@
-// 프레임 생성이 장면 층의 색을 읽고 쓰는 식이다(Docs/Design/Renderer 55.3절 D6, 55.5절). optical flow와 보간이
+// 프레임 생성이 장면 층의 색을 읽고 쓰는 식이다(Docs/Design/Renderer 57.3절 D6, 57.5절). optical flow와 보간이
 // 같은 값을 보도록 두 콜백이 함께 쓴다. 장면 층은 선형 sRGB 원색이고, SDR 창에서는 1.0이 paper white다.
 #pragma once
 

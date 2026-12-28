@@ -3,6 +3,27 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::CameraPort::playerControllerIndex",
+      "id": "2a0267ee2ede46bd9e147d0bc9b755c3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraPort::requireCurrentFrameData",
+      "id": "99ac474caeae44b4ad80113bfc7d4970",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::DebugDrawPort::overrideMaxLineInstances",
+      "id": "67296a95724c47c39d88221fa420b55f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::EffectComponent::ageUpdateMode",
       "id": "e73b2f6639ab4ca8a6533a2640fc6ba3",
       "aliases": [],
@@ -211,6 +232,20 @@
     },
     {
       "kind": "type",
+      "name": "rocks::CameraPort",
+      "id": "5e66f1c2f2ce4051904f22410fb07f87",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::DebugDrawPort",
+      "id": "d51c1a0563494be48ac94664a774bb68",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::EffectActor",
       "id": "0f9ea7b205f949e8a7ae9673133f43ec",
       "aliases": [],
@@ -255,6 +290,13 @@
       "kind": "type",
       "name": "rocks::EffectWarmupOverride",
       "id": "c59c0176617a4783a8e900ce188c42dd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeSplitScreenType",
+      "id": "26d1c18844284f4f9bfb38393557b82f",
       "aliases": [],
       "retired": false
     }

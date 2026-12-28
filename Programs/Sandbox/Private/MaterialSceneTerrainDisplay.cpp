@@ -363,8 +363,11 @@ render::TerrainRenderDesc TerrainDisplaySceneDesc(TerrainDisplaySceneMode mode,
     render::TerrainRenderDesc desc = TerrainSceneDesc(0, 0, heightmap, materials, lodToMaterial);
     PlaceTerrainSceneUpright(Vec3d(TerrainDisplayX, 0.0, 0.0), TerrainDisplayQuad, desc);
     desc.castShadow = mode != Mode::NoShadow;
-    // wireframe 선의 간격이 정해지도록 LOD를 고정한다.
+    // wireframe 선의 간격이 정해지도록 LOD 0으로 고정한다. 강제 LOD는 마지막 LOD와 같아야 하므로
+    // 지형의 LOD를 하나만 둔다.
+    desc.lastLodIndex = 0;
     desc.forcedLod = 0;
+    desc.lodToMaterial = lodToMaterial.Slice(0, 1);
     return desc;
 }
 

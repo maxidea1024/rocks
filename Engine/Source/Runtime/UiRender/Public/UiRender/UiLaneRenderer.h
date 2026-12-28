@@ -298,7 +298,7 @@ public:
     Result<void> AddWindowComposite(render::RenderGraph& graph, graphics::Device& device,
                                     UiWindowSurfaceId id, const UiWindowLayers& layers) noexcept;
 
-    // --- 프레임 생성(UiLaneRendererPaced.cpp — Docs/Design/Renderer 55.7절) ---
+    // --- 프레임 생성(UiLaneRendererPaced.cpp — Docs/Design/Renderer 57.7절) ---
 
     // 창을 내보내는 방식을 정하고 실제로 쓰는 방식을 돌려준다. 같은 방식이면 아무 일도 없다. 그
     // 프레임의 다른 함수보다 먼저 부른다. 장치나 셰이더가 Paced를 받지 않으면 Warning을 한 번

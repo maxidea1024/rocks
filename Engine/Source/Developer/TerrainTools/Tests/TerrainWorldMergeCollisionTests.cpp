@@ -12,6 +12,8 @@
 #include <Core/Math/Vector2.h>
 #include <Terrain/Components/TerrainCollisionData.h>
 #include <Terrain/Components/TerrainWeightmapAllocation.generated.h>
+#include <Terrain/Edit/TerrainCollisionMap.h>
+#include <Terrain/Edit/TerrainStoredGrassMap.h>
 #include <Terrain/Query/TerrainHeightfieldSource.h>
 #include <Terrain/World/TerrainInfo.h>
 #include <TerrainTools/Collision/TerrainCollisionBuild.h>
@@ -483,6 +485,83 @@ TEST(TerrainTools_WorldMergeCollisionQueryMatchesMergedHeights) {
     REQUIRE(rock.HasValue());
     CHECK(rock->IsNull());
     CHECK(materialAt(CollisionQueryGrassX) == Optional<AssetId>(CollisionGrassMaterial));
+    CHECK(test.scene.logs.ToolErrors() == 0 && test.scene.logs.ToolWarnings() == 0);
+}
+
+// 머티리얼로 만든 값은 병합 높이와 칠 layer 위에 얹힌다(4.7.4절). 질의는 옮긴 높이와 출력의 물리
+// 머티리얼을 준다. 병합이 다시 돌아도 다음 그림이 올 때까지 저장된 값을 쓴다.
+TEST(TerrainTools_WorldMergeCollisionUsesTheMaterialMap) {
+    CollisionScene test;
+    REQUIRE(test.ready);
+    World& world = test.scene.GetWorld();
+    REQUIRE(test.Process());
+    CHECK(test.Data() != nullptr && test.Data()->mapHash == ContentHash{});
+
+    // 모든 정점을 local로 2 올리고, 출력의 첫 물리 머티리얼을 쓴다.
+    constexpr int16 RaisedUnits = 256;
+    constexpr double RaisedLocal = 2.0;
+    Array<int16> offsets(TerrainAllocator());
+    Array<uint8> numbers(TerrainAllocator());
+    Array<AssetId> materials(TerrainAllocator());
+    REQUIRE(offsets.TryResize(OpsVertices) && numbers.TryResize(OpsVertices) &&
+            materials.TryPushBack(CollisionProxyMaterial));
+    for (usize vertex = 0; vertex < OpsVertices; ++vertex) {
+        offsets[vertex] = RaisedUnits;
+        numbers[vertex] = 1;
+    }
+
+    auto map =
+        TerrainCollisionMap::TryCreate(OpsQuads, Move(offsets), Move(numbers), Move(materials));
+    auto grass = TerrainGrassMap::TryCreateEmpty(OpsQuads);
+    REQUIRE(map && map.Value() && grass);
+    const ContentHash hash = map.Value()->Hash();
+    REQUIRE(
+        world.With<TerrainComponent>(test.scene.component, [&](TerrainComponent& value) noexcept {
+            TerrainStoredGrassMap stored;
+            stored.map = Move(grass.Value());
+            stored.collision = Move(map.Value());
+            CHECK(value.StoreGrassMap(Move(stored),
+                                      Array<TerrainNamedGrassType>(TerrainAllocator())));
+        }));
+    REQUIRE(test.Request(TerrainMergeKind::Collision));
+    auto merged = test.Process();
+    REQUIRE(merged);
+    CHECK(merged.Value().collisionComponents == 1u);
+    REQUIRE(test.Data() != nullptr);
+    CHECK(test.Data()->mapHash == hash);
+
+    TerrainWorldSubsystem& subsystem = test.scene.Subsystem();
+    const Optional<Transform> frame = subsystem.TerrainToWorld(OpsTerrainGuid());
+    REQUIRE(frame.HasValue());
+    const auto check = [&]() noexcept {
+        for (const Vec2d local : CollisionQueryPoints) {
+            const Vec3d location = frame->TransformPoint(Vec3d(local.x, local.y, 0.0));
+            const Optional<double> edited = subsystem.HeightAtLocation(OpsTerrainGuid(), location);
+            REQUIRE(edited.HasValue());
+            const double raised = frame->TransformPoint(Vec3d(0.0, 0.0, RaisedLocal)).z -
+                                  frame->TransformPoint(Vec3d(0.0, 0.0, 0.0)).z;
+            CHECK(world.With<TerrainProxy>(test.scene.owner, [&](TerrainProxy& proxy) noexcept {
+                const Optional<double> height = proxy.GetHeightAtLocation(location);
+                REQUIRE(height.HasValue());
+                CHECK(math::Abs(*height - *edited - raised) <= CollisionQueryTolerance);
+                CHECK(proxy.GetPhysicalMaterialAtLocation(location) ==
+                      Optional<AssetId>(CollisionProxyMaterial));
+            }));
+        }
+    };
+    check();
+
+    // 높이를 깎아도 차이는 그대로 얹힌다.
+    CHECK(world.With<TerrainComponent>(test.scene.component, [](TerrainComponent& value) noexcept {
+        TerrainEditLayerData* base = value.EditData()->FindLayer(OpsLayerGuid(OpsBase));
+        REQUIRE(base != nullptr);
+        for (uint16& height : base->heights) {
+            height = static_cast<uint16>(CollisionQueryBumpBase + 512);
+        }
+    }));
+    REQUIRE(test.Request(TerrainMergeKind::Heightmap) && test.Process());
+    CHECK(test.Data()->mapHash == hash);
+    check();
     CHECK(test.scene.logs.ToolErrors() == 0 && test.scene.logs.ToolWarnings() == 0);
 }
 

@@ -1,4 +1,4 @@
-// 채움 색의 pyramid CS다(엔진 셰이더 타입 FrameInterpolationFillPyramidCompute — Docs/Design/Renderer 55.5절 FG2,
+// 채움 색의 pyramid CS다(엔진 셰이더 타입 FrameInterpolationFillPyramidCompute — Docs/Design/Renderer 57.5절 FG2,
 // FidelityFX v1.1.4 ffx_frameinterpolation_compute_inpainting_pyramid_pass.hlsl). 채울 자리를 뺀 색을 줄여 간다.
 // dispatch 하나가 여섯 단계까지 만들고, 둘째 dispatch는 첫째가 쓴 마지막 단계를 읽는다. 묶음 하나(256 thread)가
 // 원본의 64×64를 맡는다.

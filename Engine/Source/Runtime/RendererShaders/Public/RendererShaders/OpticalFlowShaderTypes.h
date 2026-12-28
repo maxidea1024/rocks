@@ -3,10 +3,10 @@
 #include <Base/Types.h>
 #include <ShaderCore/ShaderType.h>
 
-// 프레임 생성 optical flow의 엔진 CS 타입 이름이다(Docs/Design/Renderer 55.5절 FG1b). 원문은
+// 프레임 생성 optical flow의 엔진 CS 타입 이름이다(Docs/Design/Renderer 57.5절 FG1b). 원문은
 // /Engine/Private/PostProcess/FrameGeneration/이고 FidelityFX v1.1.4 논리
 // 헤더(/ThirdParty/FidelityFXFrameGeneration)를 include한다. compute 형식 기능을 요구하고
-// D3D11·GLES 형식에서는 컴파일하지 않는다(55.3절 D12). 파라미터 구조체는
+// D3D11·GLES 형식에서는 컴파일하지 않는다(57.3절 D12). 파라미터 구조체는
 // RendererShaders/OpticalFlowShaderParameters.h다.
 //
 // 사용 예(host):
@@ -49,7 +49,7 @@ inline constexpr uint32 OpticalFlowSceneChangeHistoryMask = 0xF;
 // 이력을 비운 뒤 장면 바뀜으로 다루는 프레임 수(번호 0–5)다.
 inline constexpr uint32 OpticalFlowWarmupFrames = 6;
 
-// 전달 함수 번호다(FFX1 backbufferTransferFunction — PQ 1은 쓰지 않는다, 55.3절 D6).
+// 전달 함수 번호다(FFX1 backbufferTransferFunction — PQ 1은 쓰지 않는다, 57.3절 D6).
 inline constexpr uint32 OpticalFlowTransferSdr = 0;
 inline constexpr uint32 OpticalFlowTransferScRgb = 2;
 

@@ -46,6 +46,12 @@ struct RasterScene {
         SelectClusters();
     }
 
+    // 지금 보는 구를 spline을 따라 휘고 다시 고른다.
+    void Bend(const RenderSplineMeshDesc& spline) {
+        cull.Bend(spline);
+        SelectClusters();
+    }
+
     // 고른 cluster를 셰이더처럼 양 끝에서 적는다. 가운데 몇 칸은 비운다.
     void SelectClusters() {
         Array<PolyteCullChoice> choices(allocator);
@@ -72,6 +78,7 @@ struct RasterScene {
         inputs.pages = cull.gpu.pages.View();
         inputs.sectionCount = RasterSections;
         inputs.scene = cull.scene.View();
+        inputs.instanceCustomData = cull.custom.View();
         inputs.sections = sections.View();
         inputs.view = &view;
         inputs.visible = visible.View();
@@ -164,6 +171,54 @@ TEST(PolyteRasterReference_MirroredInstancesKeepTheirFront) {
     CHECK(scene.Compare().wrongSurface > 0);
     scene.Draw();
     CHECK(math::Abs(scene.DistanceAt(RasterScene::Center()) - 600.0f) < 5.0f);
+}
+
+// 휜 자리에 그리고, 거울상으로 시작하는 곡선은 앞뒤를 뒤집는다.
+TEST(PolyteRasterReference_DrawsBentMeshes) {
+    SystemAllocator allocator;
+    RasterScene scene(allocator);
+    scene.Look(500.0f, Vec3(1.0f, 1.0f, 1.0f));
+    const auto centerDistance = [&](const RenderSplineMeshDesc& spline) {
+        scene.Bend(spline);
+        scene.Draw();
+        CHECK(scene.Compare().IsMatch());
+        return scene.DistanceAt(RasterScene::Center());
+    };
+    RenderSplineMeshDesc spline = StraightSphereSpline();
+    CHECK(math::Abs(centerDistance(spline) - 400.0f) < 5.0f);
+
+    // 카메라 쪽으로 50 cm 옮긴다. 물체의 x축은 world의 (0.8, 0.6)이다.
+    const Vec3 toward(-40.0f, 30.0f, 0.0f);
+    spline.startPosition = spline.startPosition + toward;
+    spline.endPosition = spline.endPosition + toward;
+    CHECK(math::Abs(centerDistance(spline) - 350.0f) < 5.0f);
+
+    // 단면이나 구간을 뒤집어도 바깥쪽이 보인다. 음수 배율과 함께면 다시 바로다.
+    spline = StraightSphereSpline();
+    spline.startScale = spline.endScale = Vec2(-1.0f, 1.0f);
+    spline.polyteMaxStretch = 1.0f;
+    CHECK(math::Abs(centerDistance(spline) - 400.0f) < 5.0f);
+    scene.cull.scene[GpuSceneCurrentPositionFloat4].w =
+        static_cast<float>(GpuSceneInstanceFlagNegativeDeterminant);
+    CHECK(math::Abs(centerDistance(spline) - 600.0f) < 5.0f);
+    scene.cull.scene[GpuSceneCurrentPositionFloat4].w = 0.0f;
+    spline = StraightSphereSpline();
+    spline.meshLow = 100.0f;
+    spline.meshRange = -200.0f;
+    CHECK(math::Abs(centerDistance(spline) - 400.0f) < 5.0f);
+
+    // 고친 곡선은 예전 그림과 다르다.
+    spline = BentSphereSpline();
+    MeasureSphereSpline(spline);
+    CHECK(centerDistance(spline) > 0.0f);
+    scene.cull.Bend(StraightSphereSpline());
+    CHECK(!scene.Compare().IsMatch());
+
+    const PolyteRasterReferenceInputs whole = scene.Inputs();
+    PolyteRasterReferenceInputs cut = whole;
+    cut.instanceCustomData = whole.instanceCustomData.Left(whole.instanceCustomData.Size() - 1);
+    CHECK(ComparePolyteRaster(cut, allocator, scene.pixels.View()).Error() ==
+          ErrorCode::CorruptData);
 }
 
 TEST(PolyteRasterReference_CutsAtTheNearPlane) {

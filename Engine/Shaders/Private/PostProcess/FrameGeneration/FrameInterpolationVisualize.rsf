@@ -1,4 +1,4 @@
-// 보간의 진단 그림 CS다(엔진 셰이더 타입 FrameInterpolationVisualizeCompute — Docs/Design/Renderer 55.5절 FG2,
+// 보간의 진단 그림 CS다(엔진 셰이더 타입 FrameInterpolationVisualizeCompute — Docs/Design/Renderer 57.5절 FG2,
 // render.frame_generation.visualize 2·3). 생성 프레임 자리에 가운데 시각의 움직임이나 가림 마스크를 그린다. 장면
 // 사각형 밖은 이번 장면이다. 8×8 묶음이다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
