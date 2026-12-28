@@ -30,7 +30,8 @@ enum class ExchangeStaticMeshSettingRow : uint32 {
     LodForCollision = 13,
     ComplexCollisionMesh = 14,
     DistanceFieldSelfShadowBias = 32,
-    GenerateMeshDistanceField = 33
+    GenerateMeshDistanceField = 33,
+    SupportUniformlyDistributedSampling = 35
 };
 
 // 정적 메시 표다(정적 수명).

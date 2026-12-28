@@ -110,8 +110,9 @@ Result<void> WeightedAliasTable::Build(Span<const float> weights) noexcept {
     return Result<void>::Success();
 }
 
-int32 WeightedAliasTable::Pick(float r0, float r1) const noexcept {
-    const int32 count = Count();
+int32 PickWeightedAlias(Span<const float> probabilities, Span<const int32> aliases, float r0,
+                        float r1) noexcept {
+    const auto count = static_cast<int32>(probabilities.Size());
     if (count == 0) {
         return -1;
     }
@@ -126,7 +127,11 @@ int32 WeightedAliasTable::Pick(float r0, float r1) const noexcept {
         index = Min(static_cast<int32>(slot), count - 1);
     }
 
-    return r1 < probabilities_[index] ? index : aliases_[index];
+    return r1 < probabilities[index] ? index : aliases[index];
+}
+
+int32 WeightedAliasTable::Pick(float r0, float r1) const noexcept {
+    return PickWeightedAlias(probabilities_.View(), aliases_.View(), r0, r1);
 }
 
 Result<void> WeightedAliasTable::Assign(Span<const float> probabilities, Span<const int32> aliases,

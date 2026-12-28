@@ -105,6 +105,7 @@ TEST(WeightedAliasTable_Empty) {
     CHECK(table.Count() == 0);
     CHECK(table.TotalWeight() == 0.0f);
     CHECK(table.Pick(0.0f, 0.0f) == -1);
+    CHECK(math::PickWeightedAlias(Span<const float>(), Span<const int32>(), 0.5f, 0.5f) == -1);
 }
 
 TEST(WeightedAliasTable_PickBoundaries) {
@@ -216,6 +217,9 @@ TEST(WeightedAliasTable_Assign) {
     for (uint32 step = 0; step < GridSide; ++step) {
         const float r = (static_cast<float>(step) + 0.5f) / static_cast<float>(GridSide);
         CHECK(stored.Pick(r, 1.0f - r) == built.Pick(r, 1.0f - r));
+        // 저장 값을 표 객체 없이 읽어도 같다(메시 면적 표의 읽기 길).
+        CHECK(math::PickWeightedAlias(built.Probabilities(), built.Aliases(), r, 1.0f - r) ==
+              built.Pick(r, 1.0f - r));
     }
 
     const Span<const float> probabilities = built.Probabilities();

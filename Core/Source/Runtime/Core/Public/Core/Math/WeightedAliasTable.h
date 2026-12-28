@@ -8,6 +8,18 @@
 
 namespace rocks::math {
 
+// 저장한 표 값(probabilities·aliases — 같은 길이, WeightedAliasTable이 만든 것)에서 원소 번호를
+// 뽑는다(UE GetEntryIndex). WeightedAliasTable::Pick과 같은 찾기이고, 쿠킹 데이터를 표 객체로
+// 옮기지 않고 읽는 쪽(메시 면적 가중 표)이 쓴다. r0·r1과 자르기는 Pick과 같다. 빈 표는 −1이다.
+//
+// 사용 예:
+//   const int32 triangle = PickWeightedAlias(data.probabilities.View(), data.aliases.View(), r0,
+//   r1);
+//
+// 스레드: 읽기만 한다.
+ROCKS_CORE_API int32 PickWeightedAlias(Span<const float> probabilities, Span<const int32> aliases,
+                                       float r0, float r1) noexcept;
+
 // 가중치 n개에서 원소 하나를 O(1)로 뽑는 alias 표다(UE FWeightedRandomSampler — Vose 방법,
 // Docs/Design/Plume/09-DataPorts/09.20.8-Pu8g3SampleTables.ko.md). 원소 i가 뽑힐 확률은
 // 가중치 i / 가중치 합이다. 만들기는 O(n)이고 찾기는 난수 둘로 한 칸을 본다. 정적 메시 면적 가중

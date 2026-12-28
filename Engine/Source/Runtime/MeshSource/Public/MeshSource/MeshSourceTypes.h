@@ -221,7 +221,11 @@ enum class MeshIssue : uint8 {
     ClothEditRemap,  // 마스크를 옮길 수 없음: 원본에 삼각형이 없거나 옮긴 값이 비유한(index = 원본
                      // 천 LOD)
     ClothEditBone,   // 경고: 복사한 천의 본이 메시에 없어 루트로 둠(index = 천, count = 본 수)
-    ClothLodVertexBudget // 경고: 정점 수가 예산을 넘음(index = 정점 수)
+    ClothLodVertexBudget, // 경고: 정점 수가 예산을 넘음(index = 정점 수)
+    // 정적 메시 쿠킹 면적 가중 표(Mesh ValidateStaticMeshRenderData — Docs/Design/Plume 9.20.8절).
+    // CorruptPackage, index = LOD, count = 섹션(섹션 표·표 수 위반은 섹션 수). 표 수·원소 수가
+    // 섹션·삼각형 수와 다름, 확률·alias·합이 범위 밖, data 없는 LOD에 표가 있음.
+    RenderAreaSampling
 };
 
 // name이 prefix(엔진 접두 이름 — MeshAttributeName::SkinWeightsPrefix·MorphPrefix·

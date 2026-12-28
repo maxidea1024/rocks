@@ -5,6 +5,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Mesh/Common/MeshRenderSection.h>
 #include <Mesh/Common/MeshRenderStream.h>
+#include <Mesh/StaticMesh/StaticMeshAreaSampling.h>
 
 // 정적 메시 쿠킹 LOD 하나다(Docs/Design/MeshAnimationAssets 5.3절·5.5.2절 1, UE
 // FStaticMeshLODResources). LOD 하나가 스트리밍 단위이고 그 stream·index를 bulk 하나(data)에
@@ -29,7 +30,7 @@ struct StaticMeshRenderLod {
     ROCKS_GENERATED_BODY()
 
     explicit StaticMeshRenderLod(Allocator& allocator) noexcept
-        : texCoords(allocator), sections(allocator) {
+        : texCoords(allocator), sections(allocator), areaWeightedSampling(allocator) {
     }
 
     // 쿠킹 프로파일의 화면 크기다(5.5.2절 8).
@@ -49,6 +50,9 @@ struct StaticMeshRenderLod {
     ROCKS_PROPERTY() MeshRenderStream indices;
     ROCKS_PROPERTY() MeshRenderStream clusters;
     ROCKS_PROPERTY() Array<MeshRenderSection> sections;
+    // 면적 가중 표본 표다(메시 supportUniformlyDistributedSampling — Docs/Design/Plume 9.20.8절).
+    // LOD data와 같은 단위로 상주한다. 비어 있을 수 있다(StaticMeshAreaSampling 주석).
+    ROCKS_PROPERTY() StaticMeshAreaSampling areaWeightedSampling;
 };
 
 } // namespace rocks
