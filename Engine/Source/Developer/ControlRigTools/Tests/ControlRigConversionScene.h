@@ -32,6 +32,25 @@ struct Conversion {
                IsRefused(problem, at, pin);
     }
 
+    // 부르는 노드 call을 접은 그래프로 편다.
+    bool ToCollapsed(Guid graph, Guid call) noexcept {
+        commands.Clear();
+        return Take(BuildFunctionToCollapsedCommands(
+                   edit.mutator.View(), &edit.layout, scene.env.Catalog(), RigAssetId,
+                   scene.functions, graph, call, edit.ids, commands)) &&
+               IsMade() && edit.Execute(commands);
+    }
+
+    // 펴지 않고 asset의 at에 problem이 있다고 알리는지다. asset이 비어 있으면 이 rig다.
+    bool RefusesCall(Guid graph, Guid call, ControlRigConversionProblem problem, Guid at,
+                     StringView pin = {}, Guid asset = Guid{}) noexcept {
+        commands.Clear();
+        return Take(BuildFunctionToCollapsedCommands(
+                   edit.mutator.View(), &edit.layout, scene.env.Catalog(), RigAssetId,
+                   scene.functions, graph, call, edit.ids, commands)) &&
+               IsRefused(problem, at, pin) && result.at.asset == asset;
+    }
+
     bool Take(const Result<ControlRigConversionResult>& made) noexcept {
         if (!made) {
             return false;

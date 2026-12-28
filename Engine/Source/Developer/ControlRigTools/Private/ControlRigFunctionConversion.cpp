@@ -25,6 +25,8 @@ StringView ControlRigConversionMessage(ControlRigConversionProblem problem) noex
     case ControlRigConversionProblem::VariableNotLinked:
         return "The function uses a variable of its rig that is not linked to a variable of this "
                "rig";
+    case ControlRigConversionProblem::VariableLinkedOtherwise:
+        return "The function calls a function of this rig with other variables";
     case ControlRigConversionProblem::HasOrphanedPin:
         return "The node has a pin that no longer exists";
     case ControlRigConversionProblem::FunctionMissing:

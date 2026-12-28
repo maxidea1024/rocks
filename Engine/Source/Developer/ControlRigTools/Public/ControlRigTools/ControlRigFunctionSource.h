@@ -20,6 +20,12 @@ public:
     // id가 rig인 에셋의 문서다. 지금 버전으로 옮긴 것이고 정규 순서다. 없으면 nullptr이고, 부르는
     // 노드에 FunctionMissing을 알린다. 준 문서는 컴파일이 끝날 때까지 바뀌지 않는다.
     virtual const nodegraph::GraphDocument* Find(Guid rig) const noexcept = 0;
+
+    // 그 문서의 배치다. 함수를 다른 문서로 복사할 때 노드의 자리를 여기서 가져온다. nullptr이면
+    // 원점에 놓는다. 컴파일은 부르지 않는다.
+    virtual const nodegraph::GraphDocumentLayout* FindLayout(Guid /*rig*/) const noexcept {
+        return nullptr;
+    }
 };
 
 } // namespace rocks

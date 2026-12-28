@@ -51,6 +51,8 @@ enum class ControlRigConversionProblem : uint8 {
     UsesLocalVariable,
     // 다른 rig의 변수가 이쪽 변수에 이어지지 않았다.
     VariableNotLinked,
+    // 다른 rig의 함수가 이 rig의 함수를 다른 변수로 부른다. 이 rig 안에서는 그렇게 부를 수 없다.
+    VariableLinkedOtherwise,
     // 없어진 핀에 연결이나 값이 남아 있다.
     HasOrphanedPin,
     // 함수가 없거나 읽을 수 없다.
@@ -96,5 +98,21 @@ ROCKS_CONTROLRIGTOOLS_API Result<ControlRigConversionResult> BuildCollapsedToFun
     const nodegraph::GraphReadView& view, const nodegraph::GraphDocumentLayout* layout,
     const ControlRigCatalog& catalog, Guid graph, Guid collapsed, StringView name,
     nodegraph::GraphIdSource& ids, nodegraph::GraphCommandList& out) noexcept;
+
+// graph의 노드 call이 부르는 함수를 접은 그래프로 펴서 그 자리에 둔다. 함수는 그대로 둔다. 안의
+// 노드는 복사하고 id는 새로 만든다.
+//
+// - 부르는 노드와 함수의 두 노드에서 핀의 성분에 이은 것은 Constant 노드를 거친다.
+// - 다른 rig의 함수면 변수의 이름을 부르는 노드의 이음대로 바꾼다.
+// - 함수의 입력은 부를 때 계산하고 접은 그래프의 입력은 쓰일 때 계산한다. 출력도 읽을 때의 값이
+//   된다.
+//
+// 인자: self는 문서가 든 rig다. functions는 다른 rig의 문서와 배치를 찾는다. 없으면 이 문서의
+// 함수만 본다. 오류: 없는 그래프나 부르는 노드가 아님 NotFound, 발급과 할당의 오류.
+ROCKS_CONTROLRIGTOOLS_API Result<ControlRigConversionResult> BuildFunctionToCollapsedCommands(
+    const nodegraph::GraphReadView& view, const nodegraph::GraphDocumentLayout* layout,
+    const ControlRigCatalog& catalog, Guid self, const ControlRigFunctionSource* functions,
+    Guid graph, Guid call, nodegraph::GraphIdSource& ids,
+    nodegraph::GraphCommandList& out) noexcept;
 
 } // namespace rocks
