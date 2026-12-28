@@ -262,7 +262,13 @@ enum class ScreenFeature : uint8 {
     // 쿠킹이 메시 거리장을 담았다(Radia가 쓴다).
     MeshDistanceFields,
     // 장치가 Polyte를 그릴 수 있다.
-    Polyte
+    Polyte,
+    // 장치와 엔진 셰이더가 광선 추적 장면을 만들 수 있다.
+    RayTracing,
+    // 쿠킹이 광선이 맞은 자리의 머티리얼 셰이더를 담았다(광선 추적과 경로 추적이 쓴다).
+    RayHitMaterials,
+    // 엔진 셰이더에 경로 추적이 있다.
+    PathTracing
 };
 
 // 렌더 lane 처리기다. 엔진 렌더 자원·파이프라인 캐시·그래프 풀·UI 렌더러를 lane에서 만들고 lane에서

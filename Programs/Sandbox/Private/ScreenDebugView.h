@@ -30,8 +30,15 @@ struct ScreenDebugView {
     rocks::render::DistanceFieldVisualization distanceField =
         rocks::render::DistanceFieldVisualization::None;
     PostProcessView postProcess = PostProcessView::None;
+    // 장면을 경로 추적으로 그린다. 쓸 수 없는 장치에서 켜면 장면이 그려지지 않으므로
+    // ScreenFeature::PathTracing을 먼저 본다.
+    bool pathTracing = false;
 
     void ApplyTo(rocks::render::ViewDesc& view) const noexcept {
+        if (pathTracing) {
+            view.renderMode = rocks::render::RenderMode::PathTracing;
+        }
+
         view.viewMode = mode;
         view.polyteVisualization = polyte;
         view.radiaVisualization = radia;

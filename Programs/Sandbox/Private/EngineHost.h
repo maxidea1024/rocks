@@ -100,7 +100,7 @@ struct EngineHostOptions {
     rocks::uint64 showcaseTourStart = 0;
     // 공중 항모 데모의 투어가 시작 단추를 기다린다(`--showcase-wait-start`).
     bool showcaseWaitStart = false;
-    // 공중 항모 데모의 그래픽스 옵션창을 이 탭(1–6)으로 연 채 시작한다(`--graphics-menu <1-6>` —
+    // 공중 항모 데모의 그래픽스 옵션창을 이 탭(1–10)으로 연 채 시작한다(`--graphics-menu <1-10>` —
     // capture에도 보인다). 0이면 닫힌 채다.
     rocks::uint32 graphicsMenu = 0;
     // 그래픽스 옵션의 값을 하나씩 적용해 보고 끝낸다(`--graphics-options-check` —

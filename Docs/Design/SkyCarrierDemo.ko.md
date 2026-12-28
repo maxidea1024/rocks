@@ -288,10 +288,11 @@ Sandbox --engine --window --showcase sky-carrier [--showcase-tour [--showcase-to
 
 | 탭 | 옵션 |
 | --- | --- |
-| Display | 품질 묶음(Low–Ultra), 창 모드(Fullscreen, Borderless, Windowed), 모니터(둘 이상 연결된 때만 보인다), 해상도, HDR 출력, 밝기 |
-| FPS | 수직 동기화, 프레임 상한. 화질이 아니므로 품질 묶음에 들지 않고, 바꿔도 묶음이 Custom이 되지 않는다 |
+| Display | 품질 묶음(Low–Ultra), 그리는 방식(Real-Time, Path Tracing), 창 모드(Fullscreen, Borderless, Windowed), 모니터(둘 이상 연결된 때만 보인다), 해상도, HDR 출력, 밝기 |
+| FPS | 수직 동기화, 트리플 버퍼(시작은 켬), 프레임 상한. 화질이 아니므로 품질 묶음에 들지 않고, 바꿔도 묶음이 Custom이 되지 않는다 |
 | Scaling | 업스케일러(Off, Rocks TSR, Rocks TAA, FSR, DLSS, XeSS), 품질 모드, 렌더 배율, FSR 선명도, 안티에일리어싱(Off, FXAA, SMAA, TAA, TSR, DLAA, FSR Native, XeSS Native), SMAA 품질, TSR 품질 |
-| Lighting | 간접광(Off, SVOTI 세 방식, Radia), SVOTI의 voxel 크기·도달 거리·반사 횟수, Radia 품질, 반사(Off, 화면 공간 네 단계, Radia 세 단계), AO 세기, 그림자 필터, 그림자 해상도, cascade 수, 그림자 거리, 접촉 그림자 |
+| Lighting | 간접광(Off, SVOTI 세 방식, Radia, Ray Traced), SVOTI의 voxel 크기·도달 거리·반사 횟수, Radia 품질, 반사(Off, 화면 공간 네 단계, Radia 세 단계, Ray Traced), AO 세기, 그림자 필터, 그림자 해상도, cascade 수, 그림자 거리, 접촉 그림자 |
+| Ray Tracing | 그리는 방식·간접광·반사(Display와 Lighting의 줄을 그대로 다시 보인다), 광선 추적 그림자와 그 광선 수·노이즈 제거, 추적하는 반사의 세밀함·튕김 수, Ray Traced 간접광의 세밀함·튕김 수·노이즈 제거, Radia의 광선(거리장, 하드웨어)과 맞은 자리의 조명, 경로 추적의 표본 수·튕김 수·밝은 점 제거·적응 표본 |
 | Sky | 구름 켬·끔, 구름 표본 수, 구름 해상도, 구름 그림자, 볼륨 안개, 광선 축, 반투명 조명 볼륨 |
 | Effects | bloom, 렌즈 플레어, 모션 블러, 피사계 심도, 필름 그레인, 색수차, 비네트, 자동 노출 |
 | Detail | 비등방 필터, 그리기 거리, Polyte 켬·끔, Polyte의 삼각형 크기, 가림 제거, 표면 아래 산란, 거친 굴절 |
@@ -302,7 +303,7 @@ Sandbox --engine --window --showcase sky-carrier [--showcase-tour [--showcase-to
 
 - 설정 이름(`render.*`, 품질 묶음 `quality.*`): 콘솔 층에 태그 `graphics-options`로 쓴다. 다음 프레임부터 적용된다. 적용될 때까지 옵션창은 보이던 값을 그대로 둔다: 그 프레임에 다시 읽으면 옛 값이 비친다. 적용할 때마다 고른 줄을 모두 로그에 남긴다.
 - 후처리 값(간접광 방식, 반사 방식, AO, bloom 등): 옵션 전용 `PostProcessComponent`(범위 없음, 우선순위 100)에 고른 값만 덮어쓴다. 데모의 후처리와 터널의 노출 조정은 건드리지 않는다.
-- 창 값: 창 모드와 크기는 `platform::Window`가 함께 바꾼다. Fullscreen은 모니터의 해상도를 고른 크기로 바꾸고, Borderless는 늘 모니터의 지금 해상도다. 그래서 Borderless에서 해상도를 고르면 Fullscreen이 되고, Borderless를 고르면 해상도 선택이 지워진다. 모니터에 없는 해상도는 Windowed에서만 쓸 수 있다. 모니터를 바꾸면 창 모드를 지킨 채 옮기고, 해상도는 새 모니터의 것으로 판단한다. 번호는 OS가 붙인 장치 번호의 순서다. 끌어서 옮긴 창은 모니터 줄을 바꿀 때만 다시 옮긴다. 수직 동기화는 창 표면을 다시 만들어 바꾼다. 프레임 상한은 호스트 루프가 지킨다(기본 60). 데모 프로세스는 DPI를 스스로 다룬다고 알린다(`EnableHighDpiAwareness`). 알리지 않으면 배율이 100 %보다 큰 화면에서 OS가 작게 그린 창을 늘려 흐려진다.
+- 창 값: 창 모드와 크기는 `platform::Window`가 함께 바꾼다. Fullscreen은 모니터의 해상도를 고른 크기로 바꾸고, Borderless는 늘 모니터의 지금 해상도다. 그래서 Borderless에서 해상도를 고르면 Fullscreen이 되고, Borderless를 고르면 해상도 선택이 지워진다. 모니터에 없는 해상도는 Windowed에서만 쓸 수 있다. 모니터를 바꾸면 창 모드를 지킨 채 옮기고, 해상도는 새 모니터의 것으로 판단한다. 번호는 OS가 붙인 장치 번호의 순서다. 끌어서 옮긴 창은 모니터 줄을 바꿀 때만 다시 옮긴다. 수직 동기화와 트리플 버퍼는 창 표면을 다시 만들어 바꾼다. 프레임 상한은 호스트 루프가 지킨다(기본 60). 데모 프로세스는 DPI를 스스로 다룬다고 알린다(`EnableHighDpiAwareness`). 알리지 않으면 배율이 100 %보다 큰 화면에서 OS가 작게 그린 창을 늘려 흐려진다.
 
 안티에일리어싱의 DLAA, FSR Native, XeSS Native는 외부 업스케일러를 화면 해상도 그대로 돌리는 방식이다(`render.temporal_upscaler`와 `render.upscaler_quality=1`). 업스케일러를 고르면 그 업스케일러가 안티에일리어싱을 맡으므로 이 값들은 업스케일러가 Off일 때 쓴다. 구름 해상도에는 16프레임에 걸쳐 나눠 그리는 방식(`render.volumetric_render_target.mode=2`)을 넣지 않는다. 가까운 구름을 뚫고 나는 장면에서 구름이 길게 끌린다.
 
@@ -317,7 +318,20 @@ TSR(`render.anti_aliasing.method=4`)은 엔진의 기본 안티에일리어싱�
 | 3 | 18.4 ms |
 | 4 | 19.1 ms |
 
-Radia는 메시 거리장을 쿠킹한 프로젝트에서만 돈다. 그래서 데모의 `TargetProfiles/Windows.json5`가 `meshDistanceFields.generate`를 켠다. 같은 파일의 `shaderSettings.rayHitMaterials`는 광선이 맞은 자리의 머티리얼 셰이더를 함께 굽는다. 광선 추적 간접광·반사와 경로 추적이 쓴다(RayScene 8.3.4절). 이를 고르는 옵션은 아직 없다. 품질은 `quality.global_illumination`(1–4)과 `quality.reflections`(2–4) 묶음이다. Radia 반사는 간접광이 Radia일 때만 쓸 수 있으므로, 간접광을 다른 방식으로 바꾸면 렌더러가 화면 공간 반사를 그린다. 옵션은 고른 값을 지우지 않고 실제로 그리는 단계를 보인다(라이팅 룸은 Radia 반사로 시작하지만 간접광을 끄면 Screen High로 보인다). 간접광을 Radia로 되돌리면 창을 닫았거나 다시 시작한 뒤에도 고른 Radia 반사로 돌아온다. 간접광 없이 시작하는 항모 데모에서 시작 인자로 Radia 반사만 고르면 화면 공간 반사로 돈다.
+Radia는 메시 거리장을 쿠킹한 프로젝트에서만 돈다. 그래서 데모의 `TargetProfiles/Windows.json5`가 `meshDistanceFields.generate`를 켠다. 같은 파일의 `shaderSettings.rayHitMaterials`는 광선이 맞은 자리의 머티리얼 셰이더를 함께 굽는다. 광선 추적 간접광·반사와 경로 추적이 쓴다(RayScene 8.3.4절). 품질은 `quality.global_illumination`(1–4)과 `quality.reflections`(2–4) 묶음이다. Radia 반사는 간접광이 Radia일 때만 쓸 수 있으므로, 간접광을 다른 방식으로 바꾸면 렌더러가 화면 공간 반사를 그린다. 옵션은 고른 값을 지우지 않고 실제로 그리는 단계를 보인다(라이팅 룸은 Radia 반사로 시작하지만 간접광을 끄면 Screen High로 보인다). 간접광을 Radia로 되돌리면 창을 닫았거나 다시 시작한 뒤에도 고른 Radia 반사로 돌아온다. 간접광 없이 시작하는 항모 데모에서 시작 인자로 Radia 반사만 고르면 화면 공간 반사로 돈다.
+
+Ray Traced는 간접광(`post.gi=3`)과 반사(`post.reflections=3`)에서 따로 고른다. Radia 반사와 달리 반사만 골라도 된다. Path Tracing은 view의 `RenderMode::PathTracing`이다. 느리지만 정확한 기준 그림이고, 카메라가 멈춰 있는 동안 표본을 쌓는다. 화질 설정이 아니므로 저장하지 않는다: 다음 실행은 늘 Real-Time으로 시작한다. 하드웨어 광선 추적이 없는 장치나 맞은 자리의 머티리얼 셰이더 없이 쿠킹한 콘텐츠에서는 창이 이 값들을 막고 이유를 보인다(`ScreenFeature::RayTracing`·`RayHitMaterials`·`PathTracing`). 막지 않으면 경로 추적은 장면을 그리지 않고, 광선 추적은 말없이 Radia로 바뀐다. RTX 장치에서 확인하기 전이라 이름에 Experimental을 붙인다.
+
+Ray Tracing 탭은 광선에 관한 것을 한자리에 모은다. 줄 하나를 두 탭에 보일 수 있다(`SkyCarrierGraphicsOption::alsoIn`): 같은 줄이라 어느 탭에서 바꿔도 하나의 값이고 저장도 한 번이다. 경로 추적의 줄은 경로 추적일 때만, 나머지 세부는 실시간일 때만 보인다. 표본 수와 튕김 수의 Default는 장면(후처리 볼륨, 광원)이 정한 값이다.
+
+| 줄 | 설정 | 막는 조건 |
+| --- | --- | --- |
+| Ray Traced Shadows | `render.ray_shadows.enabled`. 프로젝트 설정을 따르는 광원의 그림자 맵을 광선으로 바꾼다 | 광선 추적 장치 |
+| Shadow Rays, Shadow Noise Filter | `render.ray_shadows.samples`, `.denoiser.enabled` | |
+| Reflection Detail, Reflection Bounces | `render.radia.reflection.downsample`, `.max_bounces`. Ray Traced 반사도 Radia 반사의 추적을 쓴다 | |
+| Ray Traced Detail, Bounces, Noise Filter | `render.ray_traced_gi.downsample`, `.max_bounces`, `.filter` | |
+| Radia Rays, Radia Hit Lighting | `render.radia.hardware_ray_tracing`, `.lighting_mode`. 장치가 광선 추적을 받지 않으면 렌더러가 거리장을 추적한다 | 광선 추적 장치, 맞은 자리의 머티리얼 셰이더 |
+| Path Samples, Path Bounces, Bright Dot Filter, Adaptive Sampling | `render.path_tracing.samples_per_pixel`, `.max_bounces`, `.max_path_intensity`, `.adaptive_sampling` | |
 
 화면 공간 반사의 단계는 `render.ssr.quality`(1–4)가 정한다. 렌더러는 이 값과 후처리 볼륨의 `screenSpaceReflectionQuality` 가운데 낮은 쪽을 쓰므로, 두 데모의 후처리가 볼륨 값을 100으로 둔다. 볼륨의 기본값 50에서는 High와 Ultra가 Medium으로 돈다. Medium은 광선 1개를 16단계로 쫓는다. High는 광선 4개, Ultra는 12개다. 거칠기가 0.1보다 작은 거울 같은 면에서는 둘 다 광선 1개를 24단계로 쫓는다. 라이팅 룸에서 잰 반사 패스의 GPU 시간은 Low 0.6 ms, Medium 0.6 ms, High 3.5 ms, Ultra 10–14 ms다(GTX 1060 3GB, 1920×1080, Debug, 2026-12-28. 시간 필터 0.5 ms는 따로다). 그래서 두 데모는 단계와 상관없이 반사 전용 시간 필터를 켠다(`render.ssr.temporal=1`). 렌더러의 노이즈 주기 32프레임(Renderer 34.2절)과 함께 바닥의 점무늬를 지운다. AO 세기는 Radia일 때 Radia의 AO에 적용한다(100 %와 140 %가 같다. Radia의 상한이 1이다).
 
@@ -340,7 +354,7 @@ Debug 탭은 장면 대신 렌더러의 중간 결과를 보인다(`ScreenDebugV
 
 시작할 때 값을 읽어 표에서 맞는 칸을 고른다. 맞는 칸이 없으면 "Custom"이고, 아직 아무것도 고르지 않았으면 "Default"다. Reset은 이 창이 쓴 값을 모두 지워 시작할 때의 값으로 돌린다. 고른 값은 사용자 폴더의 `SkyCarrierGraphics.json`에 저장해 다음 실행에 되살린다. 저장은 실행이 정상으로 끝날 때만 한다: 실행을 멈추게 한 값은 되살아나지 않는다. `--showcase-tour-start`처럼 시험 인자를 준 실행과 capture는 읽지도 쓰지도 않는다.
 
-시험 인자는 셋이다. `--graphics-choice "<옵션>=<값>"`은 창에 보이는 이름의 값을 고른 채 시작한다(예 `"Global Illumination=SVOTI Diffuse"`, 여러 번 줄 수 있다). `--graphics-menu <1-9>`은 그 탭을 연 채 시작하고 capture에도 보인다. `--graphics-options-check`는 표의 모든 값을 하나씩 적용해 네 프레임씩 그린 뒤 값이 그대로인지 보고, 끝에 Reset까지 확인한다. 모니터보다 큰 창 크기는 OS가 줄이므로 실패로 세지 않고 로그만 남긴다.
+시험 인자는 셋이다. `--graphics-choice "<옵션>=<값>"`은 창에 보이는 이름의 값을 고른 채 시작한다(예 `"Global Illumination=SVOTI Diffuse"`, 여러 번 줄 수 있다). `--graphics-menu <1-10>`은 그 탭을 연 채 시작하고 capture에도 보인다. `--graphics-options-check`는 표의 모든 값을 하나씩 적용해 네 프레임씩 그린 뒤 값이 그대로인지 보고, 끝에 Reset까지 확인한다. 모니터보다 큰 창 크기는 OS가 줄이므로 실패로 세지 않고 로그만 남긴다.
 
 ## Release 묶음
 

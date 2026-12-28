@@ -312,13 +312,17 @@ Result<void> ScreenRenderer::OnLaneStart(render::RenderLaneContext& context) noe
 
         upscalerSupport_.Store<platform::MemoryOrder::Release>(support);
         const render::IndirectLightingCaps lighting = scenes_.IndirectLightingSupport(device);
+        const render::RaySceneCaps rays = scenes_.RayTracingSupport(device);
         const auto bit = [](ScreenFeature feature, bool on) noexcept {
             return (on ? 1u : 0u) << static_cast<uint32>(feature);
         };
         features_.Store<platform::MemoryOrder::Release>(
             bit(ScreenFeature::Radia, lighting.radiaDevice) |
             bit(ScreenFeature::MeshDistanceFields, lighting.meshDistanceFields) |
-            bit(ScreenFeature::Polyte, render::PolyteCapsOf(device).supported));
+            bit(ScreenFeature::Polyte, render::PolyteCapsOf(device).supported) |
+            bit(ScreenFeature::RayTracing, rays.supported) |
+            bit(ScreenFeature::RayHitMaterials, rays.hitMaterials) |
+            bit(ScreenFeature::PathTracing, rays.pathTracing));
     }
 
     // 자기 그래프에 UI pass를 더하므로 집합 판으로 열고 교체는 프레임 처음에 스스로

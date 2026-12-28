@@ -46,17 +46,20 @@ struct SkyCarrierDebug {
         Radia,
         DistanceField,
         PostProcess,
+        // 1이면 장면을 경로 추적으로 그린다. 보기 모드와 따로 고른다.
+        PathTracing,
         ItemCount
     };
 
-    rocks::uint32 values[ItemCount] = {0, 1, 3, 1, 1};
+    rocks::uint32 values[ItemCount] = {0, 1, 3, 1, 1, 0};
 };
 
 // 장면이 스스로 정한 후처리 값과 고른 값을 저장할 파일이다. 옵션창이 아무것도 고르지 않은 동안
 // 무엇이 켜져 있는지 안다.
 struct SkyCarrierGraphicsStart {
     const char* saveFile = "SkyCarrierGraphics.json";
-    // post.gi(0 끔, 1 SVOTI, 2 Radia)와 post.reflections(0 끔, 1 화면 공간, 2 Radia)다.
+    // post.gi(0 끔, 1 SVOTI, 2 Radia, 3 광선 추적)와 post.reflections(0 끔, 1 화면 공간, 2 Radia,
+    // 3 광선 추적)다.
     float globalIllumination = 0.0f;
     float reflections = 1.0f;
 };

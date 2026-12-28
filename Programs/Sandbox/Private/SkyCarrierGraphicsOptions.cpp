@@ -60,6 +60,11 @@ constexpr Choice Presets[] = {
               "render.depth_of_field.quality=4 "
               "render.max_anisotropy=16 render.contact_shadows=1"}};
 
+// 장면을 그리는 방식이다. 경로 추적은 느리지만 정확한 기준 그림이고, 카메라가 멈춰 있는 동안
+// 표본을 쌓는다. 저장하지 않는다(SkyCarrierGraphics::Save): 다음 실행은 늘 Real-Time으로 시작한다.
+constexpr Choice RenderModes[] = {{"Real-Time", "debug.path_tracing=0"},
+                                  {"Path Tracing (Experimental)", "debug.path_tracing=1"}};
+
 // 화면이다. 크기는 Fullscreen에서 모니터의 해상도, Windowed에서 창의 크기다. Borderless는 늘
 // 모니터의 지금 해상도다: 그때 크기를 고르면 Fullscreen이 된다(SkyCarrierGraphics::Stage).
 constexpr Choice WindowModes[] = {{"Fullscreen", "window.mode=2"},
@@ -77,6 +82,9 @@ constexpr Choice WindowSizes[] = {
     {"2560 x 1440", "window.size=2560x1440"}, {"3440 x 1440", "window.size=3440x1440"},
     {"3840 x 2160", "window.size=3840x2160"}};
 constexpr Choice VerticalSync[] = {{"Off", "window.vsync=0"}, {"On", "window.vsync=1"}};
+// 셋이면 화면에 나갈 차례를 기다리는 그림이 있어도 다음 그림을 그린다.
+constexpr Choice TripleBuffering[] = {{"Off", "window.triple_buffer=0"},
+                                      {"On", "window.triple_buffer=1"}};
 constexpr Choice FrameLimits[] = {
     {"30", "window.frame_limit=30"},   {"60", "window.frame_limit=60"},
     {"120", "window.frame_limit=120"}, {"144", "window.frame_limit=144"},
@@ -165,7 +173,8 @@ constexpr Choice GlobalIllumination[] = {
      "post.gi=1 render.voxel_gi.integration_mode=2 render.voxel_gi.relight_budget=64 "
      "render.voxel_gi.directional=1",
      DiffuseCompanions},
-    {"Radia", "post.gi=2"}};
+    {"Radia", "post.gi=2"},
+    {"Ray Traced (Experimental)", "post.gi=3"}};
 constexpr Choice RadiaQualities[] = {{"Low", "quality.global_illumination=1"},
                                      {"Medium", "quality.global_illumination=2"},
                                      {"High", "quality.global_illumination=3"},
@@ -193,7 +202,8 @@ constexpr Choice Reflections[] = {
     {"Screen Ultra", "post.reflections=1 render.ssr.quality=4"},
     {"Radia Medium", "post.reflections=2 quality.reflections=2", "", "post.gi=2"},
     {"Radia High", "post.reflections=2 quality.reflections=3", "", "post.gi=2"},
-    {"Radia Cinematic", "post.reflections=2 quality.reflections=4", "", "post.gi=2"}};
+    {"Radia Cinematic", "post.reflections=2 quality.reflections=4", "", "post.gi=2"},
+    {"Ray Traced (Experimental)", "post.reflections=3"}};
 constexpr Choice AmbientOcclusion[] = {{"Off", "post.ao=0"},
                                        {"50 %", "post.ao=0.35"},
                                        {"100 %", "post.ao=0.7"},
@@ -219,6 +229,56 @@ constexpr Choice ShadowDistances[] = {{"50 %", "render.shadow.distance_scale=0.5
                                       {"200 %", "render.shadow.distance_scale=2"}};
 constexpr Choice ContactShadows[] = {{"Off", "render.contact_shadows=0"},
                                      {"On", "render.contact_shadows=1"}};
+
+// 광선이다. Default는 장면(후처리 볼륨이나 광원)이 정한 값을 쓴다.
+constexpr Choice RayTracedShadows[] = {{"Off", "render.ray_shadows.enabled=0"},
+                                       {"On (Experimental)", "render.ray_shadows.enabled=1"}};
+constexpr Choice ShadowRays[] = {
+    {"Default", "render.ray_shadows.samples=-1"}, {"1", "render.ray_shadows.samples=1"},
+    {"2", "render.ray_shadows.samples=2"},        {"4", "render.ray_shadows.samples=4"},
+    {"8", "render.ray_shadows.samples=8"},        {"16", "render.ray_shadows.samples=16"}};
+constexpr Choice ShadowNoiseFilter[] = {{"Off", "render.ray_shadows.denoiser.enabled=0"},
+                                        {"On", "render.ray_shadows.denoiser.enabled=1"}};
+constexpr Choice ReflectionDetails[] = {
+    {"Half Resolution", "render.radia.reflection.downsample=2"},
+    {"Full Resolution", "render.radia.reflection.downsample=1"}};
+constexpr Choice ReflectionBounces[] = {{"Default", "render.radia.reflection.max_bounces=0"},
+                                        {"1", "render.radia.reflection.max_bounces=1"},
+                                        {"2", "render.radia.reflection.max_bounces=2"},
+                                        {"4", "render.radia.reflection.max_bounces=4"},
+                                        {"8", "render.radia.reflection.max_bounces=8"}};
+constexpr Choice RayTracedDetails[] = {{"Half Resolution", "render.ray_traced_gi.downsample=2"},
+                                       {"Full Resolution", "render.ray_traced_gi.downsample=1"}};
+constexpr Choice RayTracedBounces[] = {{"Default", "render.ray_traced_gi.max_bounces=-1"},
+                                       {"1", "render.ray_traced_gi.max_bounces=1"},
+                                       {"2", "render.ray_traced_gi.max_bounces=2"},
+                                       {"3", "render.ray_traced_gi.max_bounces=3"},
+                                       {"4", "render.ray_traced_gi.max_bounces=4"},
+                                       {"8", "render.ray_traced_gi.max_bounces=8"}};
+constexpr Choice RayTracedNoiseFilter[] = {{"Off", "render.ray_traced_gi.filter=0"},
+                                           {"On", "render.ray_traced_gi.filter=1"}};
+constexpr Choice RadiaRays[] = {{"Distance Fields", "render.radia.hardware_ray_tracing=0"},
+                                {"Hardware", "render.radia.hardware_ray_tracing=1"}};
+constexpr Choice RadiaHitLighting[] = {
+    {"Surface Cache", "render.radia.hardware_ray_tracing.lighting_mode=0"},
+    {"Reflections", "render.radia.hardware_ray_tracing.lighting_mode=2"},
+    {"Light and Reflections", "render.radia.hardware_ray_tracing.lighting_mode=1"}};
+constexpr Choice PathSamples[] = {{"Default", "render.path_tracing.samples_per_pixel=-1"},
+                                  {"64", "render.path_tracing.samples_per_pixel=64"},
+                                  {"256", "render.path_tracing.samples_per_pixel=256"},
+                                  {"1024", "render.path_tracing.samples_per_pixel=1024"},
+                                  {"4096", "render.path_tracing.samples_per_pixel=4096"},
+                                  {"16384", "render.path_tracing.samples_per_pixel=16384"}};
+constexpr Choice PathBounces[] = {
+    {"Default", "render.path_tracing.max_bounces=-1"}, {"1", "render.path_tracing.max_bounces=1"},
+    {"2", "render.path_tracing.max_bounces=2"},        {"4", "render.path_tracing.max_bounces=4"},
+    {"8", "render.path_tracing.max_bounces=8"},        {"16", "render.path_tracing.max_bounces=16"},
+    {"64", "render.path_tracing.max_bounces=64"}};
+constexpr Choice BrightDotFilter[] = {{"Off", "render.path_tracing.max_path_intensity=0"},
+                                      {"Default", "render.path_tracing.max_path_intensity=-1"},
+                                      {"Strong", "render.path_tracing.max_path_intensity=8"}};
+constexpr Choice AdaptiveSampling[] = {{"Off", "render.path_tracing.adaptive_sampling=0"},
+                                       {"On", "render.path_tracing.adaptive_sampling=1"}};
 
 // 하늘이다.
 constexpr Choice Clouds[] = {{"Off", "render.volumetric_cloud=0"},
@@ -368,6 +428,9 @@ constexpr Choice DebugPost[] = {{"Local Exposure", "debug.post=1", "debug.view=1
 constexpr Option Options[] = {
     {Tab::Display, "Quality Preset", "Sets shadows, clouds, reflections and effects together.",
      Presets},
+    {Tab::Display, "Render Mode",
+     "Path tracing is a slow reference picture. Hold the camera still to clean it.", RenderModes,
+     "", Tab::RayTracing},
     {Tab::Display, "Window Mode",
      "Fullscreen switches the monitor to the resolution below. Borderless keeps it.", WindowModes},
     {Tab::Display, "Monitor", "Shows the demo on another monitor.", Monitors, "window.monitors!=1"},
@@ -378,6 +441,9 @@ constexpr Option Options[] = {
 
     {Tab::FrameRate, "Vertical Sync", "Waits for the monitor. Turn it off to measure speed.",
      VerticalSync},
+    {Tab::FrameRate, "Triple Buffering",
+     "Keeps the graphics card busy with a third picture. Off can lower the delay.",
+     TripleBuffering},
     {Tab::FrameRate, "Frame Rate Limit", "Highest number of frames per second.", FrameLimits},
 
     {Tab::Scaling, "Upscaler",
@@ -396,7 +462,8 @@ constexpr Option Options[] = {
      TsrQualities, "render.anti_aliasing.method=4 render.temporal_upscaler=0"},
 
     {Tab::Lighting, "Global Illumination",
-     "Light that bounces between surfaces. Clearest inside the tunnel.", GlobalIllumination},
+     "Light that bounces between surfaces. Clearest inside the tunnel.", GlobalIllumination, "",
+     Tab::RayTracing},
     {Tab::Lighting, "SVOTI Voxels", "Smaller voxels are sharper and reach less far.", VoxelSizes,
      "post.gi=1"},
     {Tab::Lighting, "SVOTI Reach", "How far bounced light is searched for.", VoxelReach,
@@ -406,13 +473,44 @@ constexpr Option Options[] = {
     {Tab::Lighting, "Radia Quality", "Detail and update speed of Radia global illumination.",
      RadiaQualities, "post.gi=2"},
     {Tab::Lighting, "Reflections",
-     "Radia reflections also show what is off the screen. They need Radia light.", Reflections},
+     "Radia reflections also show what is off the screen. They need Radia light.", Reflections, "",
+     Tab::RayTracing},
     {Tab::Lighting, "Ambient Occlusion", "Darkens corners and gaps.", AmbientOcclusion},
     {Tab::Lighting, "Shadow Filter", "Softness of shadow edges.", ShadowFilters},
     {Tab::Lighting, "Shadow Resolution", "Detail of shadows.", ShadowResolutions},
     {Tab::Lighting, "Shadow Cascades", "Steps of detail in the shadow of the sun.", ShadowCascades},
     {Tab::Lighting, "Shadow Distance", "How far the sun casts shadows.", ShadowDistances},
     {Tab::Lighting, "Contact Shadows", "Fine shadows where things touch.", ContactShadows},
+
+    {Tab::RayTracing, "Ray Traced Shadows", "Rays instead of shadow maps for the lights.",
+     RayTracedShadows, "debug.path_tracing=0"},
+    {Tab::RayTracing, "Shadow Rays", "Rays per pixel for each light. More are smoother and slower.",
+     ShadowRays, "debug.path_tracing=0 render.ray_shadows.enabled=1"},
+    {Tab::RayTracing, "Shadow Noise Filter", "Removes the grain of soft traced shadows.",
+     ShadowNoiseFilter, "debug.path_tracing=0 render.ray_shadows.enabled=1"},
+    {Tab::RayTracing, "Reflection Detail", "Rays for every pixel, or for every second one.",
+     ReflectionDetails, "debug.path_tracing=0 post.reflections!=0 post.reflections!=1"},
+    {Tab::RayTracing, "Reflection Bounces", "2 and more show reflections inside reflections.",
+     ReflectionBounces, "debug.path_tracing=0 post.reflections=3"},
+    {Tab::RayTracing, "Ray Traced Detail", "Rays for every pixel, or for every second one.",
+     RayTracedDetails, "debug.path_tracing=0 post.gi=3"},
+    {Tab::RayTracing, "Ray Traced Bounces", "Number of times light bounces.", RayTracedBounces,
+     "debug.path_tracing=0 post.gi=3"},
+    {Tab::RayTracing, "Ray Traced Noise Filter", "Blends each pixel with its neighbors.",
+     RayTracedNoiseFilter, "debug.path_tracing=0 post.gi=3"},
+    {Tab::RayTracing, "Radia Rays", "Hardware rays hit the real triangles of the scene.", RadiaRays,
+     "debug.path_tracing=0 post.gi=2"},
+    {Tab::RayTracing, "Radia Hit Lighting",
+     "Where the real materials are lit instead of a stored copy of them.", RadiaHitLighting,
+     "debug.path_tracing=0 post.gi=2 render.radia.hardware_ray_tracing=1"},
+    {Tab::RayTracing, "Path Samples", "Samples per pixel until the picture is finished.",
+     PathSamples, "debug.path_tracing=1"},
+    {Tab::RayTracing, "Path Bounces", "Number of times each path bounces.", PathBounces,
+     "debug.path_tracing=1"},
+    {Tab::RayTracing, "Bright Dot Filter", "Removes bright dots. Strong also loses some light.",
+     BrightDotFilter, "debug.path_tracing=1"},
+    {Tab::RayTracing, "Adaptive Sampling", "Stops at pixels that are already smooth.",
+     AdaptiveSampling, "debug.path_tracing=1"},
 
     {Tab::Sky, "Volumetric Clouds", "Turns the clouds on or off.", Clouds},
     {Tab::Sky, "Cloud Samples", "Fewer samples are faster and grainier.", CloudSamples,
@@ -461,8 +559,8 @@ constexpr Option Options[] = {
 
 static_assert(sizeof(Options) / sizeof(Options[0]) == SkyCarrierGraphicsOptionCount);
 
-constexpr const char* TabNames[] = {"DISPLAY", "FPS",    "SCALING", "LIGHTING", "SKY",
-                                    "EFFECTS", "DETAIL", "OSD",     "DEBUG"};
+constexpr const char* TabNames[] = {"DISPLAY", "FPS",     "SCALING", "LIGHTING", "RAY TRACING",
+                                    "SKY",     "EFFECTS", "DETAIL",  "OSD",      "DEBUG"};
 static_assert(sizeof(TabNames) / sizeof(TabNames[0]) == SkyCarrierGraphicsTabCount);
 
 } // namespace

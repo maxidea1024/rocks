@@ -1376,6 +1376,18 @@ void ScreenHost::SetVerticalSync(bool enabled) noexcept {
     }
 }
 
+void ScreenHost::SetTripleBuffer(bool enabled) noexcept {
+    if (tripleBuffer_ == enabled) {
+        return;
+    }
+
+    tripleBuffer_ = enabled;
+    if (started_ && !surfaceLost_ && window_ != nullptr) {
+        ReleaseSurface();
+        RecreateSurface(*window_);
+    }
+}
+
 Result<void> ScreenHost::CreateWindowSurface(platform::Window& window) noexcept {
     const platform::NativeWindowHandle native = window.NativeHandle();
     ui::UiWindowSurfaceDesc desc;
@@ -1385,6 +1397,7 @@ Result<void> ScreenHost::CreateWindowSurface(platform::Window& window) noexcept 
     desc.height = window.Height();
     // 게임 창은 장치 스왑체인 기본(수직 동기화)이다(UI 창 표면 기본은 에디터 창 값이라 끔).
     desc.vsync = verticalSync_;
+    desc.tripleBuffer = tripleBuffer_;
     auto created = ui_.CreateWindowSurface(desc);
     if (!created) {
         Log::Error(LogSandboxScreen,

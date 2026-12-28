@@ -133,7 +133,7 @@
 //                                  --showcase-focus <name>은 그 전시물(머티리얼 이름 — 예
 //                                  MI_WaterClear) 앞에서 자유 이동으로 시작한다(20.23절 — 투어와
 //                                  같이 줄 수 없다)
-//                                  --graphics-menu <1-9>는 공중 항모 데모의 그래픽스 옵션창을
+//                                  --graphics-menu <1-10>은 공중 항모 데모의 그래픽스 옵션창을
 //                                  그 탭으로 연 채 시작한다(capture에도 보인다)
 //                                  --graphics-choice "<option>=<value>"는 옵션창에 보이는 이름의
 //                                  값을 고른 채 시작한다(예 "Global Illumination=SVOTI Diffuse")
@@ -263,7 +263,7 @@ int Usage() noexcept {
             "--showcase-focus <name> [--showcase-focus-recolor]] | "
             "--showcase sky-carrier|lighting-room [--showcase-tour "
             "[--showcase-tour-start <seconds>] [--showcase-wait-start] | --showcase-focus <name>] "
-            "[--graphics-menu <1-9>] [--graphics-options-check] "
+            "[--graphics-menu <1-10>] [--graphics-options-check] "
             "[--graphics-choice <option>=<value>]... | --showcase terrain-holes | "
             "--showcase terrain-mountain | --showcase terrain-display] [--radia-view <1-13>] "
             "[--sky hdri|atmosphere] [--editor-source=<project>] "

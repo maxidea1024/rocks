@@ -12,6 +12,7 @@ enum class SkyCarrierGraphicsTab : rocks::uint8 {
     FrameRate,
     Scaling,
     Lighting,
+    RayTracing,
     Sky,
     Effects,
     Detail,
@@ -19,7 +20,7 @@ enum class SkyCarrierGraphicsTab : rocks::uint8 {
     // 장면 대신 렌더러의 중간 결과를 보인다. 저장하지 않는다.
     Debug
 };
-inline constexpr rocks::usize SkyCarrierGraphicsTabCount = 9;
+inline constexpr rocks::usize SkyCarrierGraphicsTabCount = 10;
 
 // 옵션의 값 하나다. assignments는 이 값이 바꿀 설정을 빈칸으로 이은 `이름=값` 목록이다. 이름은
 // 여섯 가지다: `render.*`는 엔진 설정, `quality.*`는 엔진의 품질 묶음, `post.*`는 옵션 전용 후처리
@@ -36,17 +37,19 @@ struct SkyCarrierGraphicsChoice {
 
 // 옵션 한 줄이다. hint는 창 아래에 보이는 설명이다. shownWhen은 이 줄이 뜻을 갖는 조건이다:
 // 빈칸으로 이은 `이름=값`과 `이름!=값`이 모두 맞을 때만 보인다(DLSS를 고르지 않았는데 업스케일러의
-// 품질이 보이지 않는다). 비었으면 늘 보인다.
+// 품질이 보이지 않는다). 비었으면 늘 보인다. alsoIn은 이 줄을 한 번 더 보일 탭이다(간접광은
+// Lighting과 Ray Tracing에 있다). 같은 줄이라 값은 하나다.
 struct SkyCarrierGraphicsOption {
     SkyCarrierGraphicsTab tab;
     const char* label;
     const char* hint;
     rocks::Span<const SkyCarrierGraphicsChoice> choices;
     const char* shownWhen = "";
+    SkyCarrierGraphicsTab alsoIn = tab;
 };
 
 // 옵션의 수다.
-inline constexpr rocks::usize SkyCarrierGraphicsOptionCount = 58;
+inline constexpr rocks::usize SkyCarrierGraphicsOptionCount = 74;
 
 // 옵션 전부다(Docs/Design/SkyCarrierDemo.ko.md "그래픽스 옵션"). 탭의 순서대로 이어져 있다. 엔진
 // 설정이 늘면 표에 줄을 더한다.
