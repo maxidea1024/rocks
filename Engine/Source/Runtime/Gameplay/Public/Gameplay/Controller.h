@@ -3,9 +3,17 @@
 #include <Core/Math/Rotator.h>
 #include <Gameplay/GameplayTypes.h>
 #include <Meta/Annotations.h>
+#include <Object/ObjectRefs.h>
 #include <World/Actor.h>
 
 namespace rocks {
+
+namespace detail {
+struct ReceivedPlayTestAccess;
+} // namespace detail
+
+class Pawn;
+class PlayerState;
 
 // Controller 상태다(UE NAME_Inactive·Playing·Spectating, Docs/Design/EngineRuntime 20.3절).
 enum class ControllerState : uint8 {
@@ -38,11 +46,11 @@ public:
     ~Controller() noexcept override;
 
     ObjectHandle PawnHandle() const noexcept {
-        return pawn_;
+        return pawn_.Handle();
     }
 
     ObjectHandle PlayerStateHandle() const noexcept {
-        return playerState_;
+        return playerState_.Handle();
     }
 
     ControllerState State() const noexcept {
@@ -141,7 +149,7 @@ public:
     Result<void> Possess(ObjectHandle pawn) noexcept;
 
     // 조종을 그만둔다(UE UnPossess): Pawn이 없으면 아무것도 하지 않는다. Pawn이 바뀌었으면
-    // OnPossessedPawnChanged.
+    // OnPossessedPawnChanged. 권한이 없으면(Client World) 경고하고 아무것도 하지 않는다.
     void UnPossess() noexcept;
 
     // Pawn이 파괴될 때 Pawn이 부른다(UE PawnPendingDestroy): UnPossess → Inactive → PlayerState가
@@ -215,6 +223,19 @@ protected:
     // Controller::OnUnPossess를 불러야 한다.
     virtual void OnUnPossess() noexcept;
 
+    // Possess의 뒷부분이다. 서버의 Possess와 클라이언트가 받은 조종이 함께 쓴다(Docs/Design/
+    // GameNetworking 6.65절). RestartPawn: controlRotation을 pawn의 회전으로 맞추고
+    // pawn.Restart를 부른다. BeginControl: 그 뒤 이 Controller가 할 일이다(PlayerController는 상태,
+    // 입력 막기, view target, 입력 컴포넌트).
+    void RestartPawn(ObjectHandle pawn) noexcept;
+    virtual void BeginControl(ObjectHandle pawn) noexcept {
+        (void)pawn;
+    }
+
+    // UnPossess의 뒷부분이다(PlayerController는 view target을 자신으로 되돌린다).
+    virtual void EndControl() noexcept {
+    }
+
     // 조종 Pawn이 바뀌었다(UE OnNewPawn 알림 — Controller.cpp:349·403): Possess·UnPossess가 Pawn이
     // 바뀌었을 때 OnPossessedPawnChanged 앞에 부른다. pawn은 새 Pawn(없으면 null)이다.
     virtual void OnNewPawn(ObjectHandle pawn) noexcept {
@@ -232,10 +253,11 @@ protected:
     // 두 간선을 뗀다(UE RemovePawnTickDependency).
     virtual void RemovePawnTickDependency(ObjectHandle pawn) noexcept;
 
-    // PlayerState 생성(wantsPlayerState) → GameplayWorldSubsystem 등록.
+    // PlayerState 생성(wantsPlayerState — 권한이 있는 World만) → GameplayWorldSubsystem 등록.
     // PlayerController·AiController가 이어 쓰고 닫는다.
     Result<void> OnFrameworkPostAwake() noexcept override;
-    // Logout(Director가 있으면) → PlayerState 파괴 → UnPossess(Pawn은 남는다) → 등록 해제.
+    // Logout(Director가 있으면) → PlayerState 파괴 → UnPossess(Pawn은 남는다) → 등록 해제. 권한이
+    // 없는 World에서는 이쪽 연결만 풀고 등록을 해제한다.
     void OnFrameworkEndPlay(EndPlayReason reason) noexcept override;
 
     void SetState(ControllerState state) noexcept {
@@ -250,9 +272,29 @@ protected:
         return false;
     }
 
+    // 받은 조종에 이쪽 상태를 맞춘다(GameNetworking 6.65절). ending은 지금 끝나는 중인 Pawn이다.
+    // 복제하는 Controller는 PlayerController뿐이라 그것만 재정의한다.
+    virtual void LinkReplicated(ObjectHandle ending) noexcept {
+        (void)ending;
+    }
+
+    // 이쪽 연결을 모두 푼다(권한이 없는 World의 EndPlay).
+    virtual void ReleaseReplicated() noexcept {
+    }
+
 private:
     friend class GameDirector;
     friend class GameInstance;
+    friend class PlayerController;
+    // 시험이 서버의 번호와 받은 값을 바로 쓴다(Private/ReceivedPlayTestAccess.h — Tests/ 전용).
+    friend struct detail::ReceivedPlayTestAccess;
+
+    void OnPossessionReplicated() noexcept {
+        LinkReplicated({});
+    }
+
+    // 쓰고 바뀌었다고 알린다.
+    void SetPlayerState(ObjectHandle playerState) noexcept;
 
     // GameDirector::Logout을 부르고 PlayerState를 간직하게 넘긴다(한 번만). 간직하지 않으면
     // PlayerState는 EndPlay가 파괴한다. ending이면 World가 끝나는 중이라 간직하지 않는다.
@@ -261,8 +303,17 @@ private:
     // Pawn을 바꾸고 Tick 간선을 옮긴다(UE SetPawn).
     void SetPawn(ObjectHandle pawn) noexcept;
 
-    ROCKS_NATIVE() ObjectHandle pawn_;
-    ROCKS_NATIVE() ObjectHandle playerState_;
+    // 받는 쪽은 이 값을 바로 쓰지 않고 LinkReplicated가 잇는다. 소유 연결만 받는다
+    // (PlayerController의 필터).
+    ROCKS_PROPERTY(ReadOnly, Replicated, Transient, OnReplicated = "OnPossessionReplicated",
+                   Name = "pawn")
+    WeakObjectRef<Pawn> pawn_;
+    // Possess가 성공할 때마다 는다. 같은 Pawn을 놓았다 다시 조종한 것을 받는 쪽이 안다.
+    ROCKS_PROPERTY(ReadOnly, Replicated, Transient, OnReplicated = "OnPossessionReplicated",
+                   Name = "possessCount")
+    uint16 possessCount_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Replicated, Transient, Name = "playerState")
+    WeakObjectRef<PlayerState> playerState_;
     // Tick 간선을 건 Pawn 이동 component다(재생성 때 간선을 다시 건다 — EngineRuntime 41.2절).
     ROCKS_NATIVE() ObjectHandle tickMovement_;
     ROCKS_NATIVE() Rotator<double> controlRotation_;

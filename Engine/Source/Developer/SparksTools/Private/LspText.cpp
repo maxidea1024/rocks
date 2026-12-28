@@ -3,7 +3,7 @@
 #include <Platform/Path.h>
 #include "LspText.h"
 
-// 언어 서버의 위치·URI 변환이다(Docs/Design/SparksTools.ko.md 10.6절).
+// 언어 서버의 위치·URI 변환이다(Docs/Design/SparksTools/06-LanguageServer.ko.md 10.6절).
 namespace rocks::sparks::tools::detail {
 
 namespace {
@@ -26,6 +26,8 @@ constexpr uint8 LspFourSecondMax = 0x8F; // F4 뒤는 8F 이하
 
 constexpr StringView LspFileScheme = "file";
 constexpr StringView LspUriPrefix = "file:///";
+constexpr StringView LspServerUriPrefix = "file://";
+constexpr StringView LspServerPathPrefix = "//";
 constexpr StringView LspLocalHost = "localhost";
 constexpr usize LspEscapeBytes = 3;  // `%XX`
 constexpr usize LspPathBytes = 4096; // 작업 디렉터리 경로 버퍼
@@ -86,6 +88,83 @@ bool LspDrive(StringView path) noexcept {
             (path.Data()[0] >= 'A' && path.Data()[0] <= 'Z'));
 }
 
+bool LspSeparator(char value) noexcept {
+    return value == '/' || value == '\\';
+}
+
+// 네트워크 경로 `//서버/…`면 서버 이름의 byte 수, 아니면 0이다.
+usize LspServerBytes(StringView path) noexcept {
+    if (path.ByteCount() < 3 || !LspSeparator(path.Data()[0]) || !LspSeparator(path.Data()[1])) {
+        return 0;
+    }
+
+    usize end = 2;
+    while (end < path.ByteCount() && !LspSeparator(path.Data()[end])) {
+        ++end;
+    }
+
+    return end - 2;
+}
+
+// 서버 이름인지다: 글자·숫자·비 ASCII와 `-`·`_`·`$`(`wsl$`)·`.`. 장치 이름(`.`·`?`)과 userinfo·
+// 포트·IPv6 표기는 아니다.
+bool LspIsServerName(StringView name) noexcept {
+    if (name.IsEmpty() || name.Data()[0] == '.') {
+        return false;
+    }
+
+    for (usize at = 0; at < name.ByteCount(); ++at) {
+        const char value = name.Data()[at];
+        const bool letter = (value >= 'a' && value <= 'z') || (value >= 'A' && value <= 'Z') ||
+                            static_cast<uint8>(value) >= LspAsciiLimit;
+        const bool digit = value >= '0' && value <= '9';
+        if (!letter && !digit && value != '-' && value != '_' && value != '$' && value != '.') {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// text를 ASCII 대문자만 소문자로 바꿔 붙인다(그 사이 구간은 통째로 — UTF-8 sequence를 쪼개지
+// 않는다).
+Result<void> LspAppendLower(StringView text, String& out) noexcept {
+    usize run = 0;
+    for (usize at = 0; at <= text.ByteCount(); ++at) {
+        const char value = at < text.ByteCount() ? text.Data()[at] : 'A';
+        if (value < 'A' || value > 'Z') {
+            continue;
+        }
+
+        if (auto appended = out.TryAppend(StringView(text.Data() + run, at - run)); !appended) {
+            return appended;
+        }
+
+        if (at < text.ByteCount()) {
+            const char lower = static_cast<char>(value - 'A' + 'a');
+            if (auto appended = out.TryAppend(StringView(&lower, 1)); !appended) {
+                return appended;
+            }
+        }
+
+        run = at + 1;
+    }
+
+    return Result<void>::Success();
+}
+
+// percent로 쓴 경로 구분자(`%2F`·`%5C`)가 있는지다.
+bool LspHasEscapedSeparator(StringView encoded) noexcept {
+    for (usize at = 0; at + LspEscapeBytes <= encoded.ByteCount(); ++at) {
+        const StringView escape(encoded.Data() + at, LspEscapeBytes);
+        if (EqualsIgnoringAsciiCase(escape, "%2F") || EqualsIgnoringAsciiCase(escape, "%5C")) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 } // namespace
 
 uint32 LspUtf16Units(StringView bytes) noexcept {
@@ -141,22 +220,27 @@ uint32 LspOffsetOf(const SourceFile& file, LspPosition position) noexcept {
 }
 
 Result<bool> LspPathFromUri(StringView uri, String& path) noexcept {
-    // authority는 비었거나 `localhost`(RFC 8089 — 같은 기기)만 받는다.
     auto parsed = TryParseUri(uri);
     if (!parsed || !EqualsIgnoringAsciiCase(parsed.Value().scheme, LspFileScheme) ||
-        (parsed.Value().hasAuthority && !parsed.Value().authority.IsEmpty() &&
-         !EqualsIgnoringAsciiCase(parsed.Value().authority, LspLocalHost)) ||
         parsed.Value().hasQuery || parsed.Value().hasFragment) {
         return Result<bool>::Success(false);
     }
 
-    // percent로 쓴 경로 구분자(`%2F`·`%5C`)는 segment 안 글자일 수 없다 — 받지 않는다.
-    const StringView encoded = parsed.Value().path;
-    for (usize at = 0; at + LspEscapeBytes <= encoded.ByteCount(); ++at) {
-        const StringView escape(encoded.Data() + at, LspEscapeBytes);
-        if (EqualsIgnoringAsciiCase(escape, "%2F") || EqualsIgnoringAsciiCase(escape, "%5C")) {
-            return Result<bool>::Success(false);
-        }
+    // authority가 비었거나 `localhost`(RFC 8089 — 같은 기기)면 경로만, 서버 이름이면 `//` 뒤
+    // 전부(`//서버/공유/…`)가 경로다. 구분자가 percent로 쓴 것이면 이름 안 글자일 수 없다.
+    const StringView authority = parsed.Value().authority;
+    StringView encoded = parsed.Value().path;
+    const bool remote = parsed.Value().hasAuthority && !authority.IsEmpty() &&
+                        !EqualsIgnoringAsciiCase(authority, LspLocalHost);
+    if (remote) {
+        // `//`, authority, 경로는 uri 안에서 이어져 있다.
+        encoded = StringView(authority.Data() - LspServerPathPrefix.ByteCount(),
+                             LspServerPathPrefix.ByteCount() + authority.ByteCount() +
+                                 encoded.ByteCount());
+    }
+
+    if (LspHasEscapedSeparator(encoded)) {
+        return Result<bool>::Success(false);
     }
 
     Array<char> decoded(path.GetAllocator());
@@ -174,6 +258,26 @@ Result<bool> LspPathFromUri(StringView uri, String& path) noexcept {
         return Result<bool>::Success(false);
     }
 
+    // 네트워크 경로는 서버와 공유 이름이 있어야 한다. 경로 부분에 적은 것(`file:////서버/…`)도
+    // 같다.
+    path.Clear();
+    if (text.StartsWith(LspServerPathPrefix)) {
+        const usize bytes = LspServerBytes(text);
+        const usize end = LspServerPathPrefix.ByteCount() + bytes;
+        const StringView server(text.Data() + LspServerPathPrefix.ByteCount(), bytes);
+        if (!LspIsServerName(server) || end + 1 >= text.ByteCount()) {
+            return Result<bool>::Success(false);
+        }
+
+        if (!path.TryAppend(LspServerPathPrefix) || !LspAppendLower(server, path) ||
+            !path.TryAppend(StringView(text.Data() + end, text.ByteCount() - end))) {
+            path.Clear();
+            return Result<bool>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        return Result<bool>::Success(true);
+    }
+
     // `/c:/…`의 드라이브 앞 `/`를 뗀다.
     if (text.ByteCount() >= 3 && text.Data()[0] == '/' &&
         LspDrive(StringView(text.Data() + 1, text.ByteCount() - 1))) {
@@ -181,7 +285,6 @@ Result<bool> LspPathFromUri(StringView uri, String& path) noexcept {
     }
 
     // 드라이브 글자는 소문자로 둔다(VS Code의 URI와 같은 모양).
-    path.Clear();
     if (LspDrive(text)) {
         const char drive = text.Data()[0] >= 'A' && text.Data()[0] <= 'Z'
                                ? static_cast<char>(text.Data()[0] - 'A' + 'a')
@@ -201,7 +304,9 @@ Result<bool> LspPathFromUri(StringView uri, String& path) noexcept {
 }
 
 Result<void> LspUriFromPath(StringView path, String& uri) noexcept {
-    if (auto assigned = uri.TryAssign(LspUriPrefix); !assigned) {
+    // 네트워크 경로의 첫 이름은 서버(authority)다.
+    const bool remote = LspServerBytes(path) != 0;
+    if (auto assigned = uri.TryAssign(remote ? LspServerUriPrefix : LspUriPrefix); !assigned) {
         return assigned;
     }
 
@@ -272,6 +377,13 @@ Result<void> LspPathKey(StringView path, String& key) noexcept {
         }
 
         run = 1;
+    } else if (const usize bytes = LspServerBytes(path); bytes != 0) {
+        const StringView server(path.Data() + LspServerPathPrefix.ByteCount(), bytes);
+        if (!key.TryAppend(LspServerPathPrefix) || !LspAppendLower(server, key)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        run = LspServerPathPrefix.ByteCount() + bytes;
     }
 
     for (usize at = run; at <= count; ++at) {

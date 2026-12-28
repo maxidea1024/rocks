@@ -221,13 +221,13 @@ void NetWorldReceiver::RescanLevels() noexcept {
     });
 }
 
-void NetWorldReceiver::SendLevelReports(NetMessageSender& sender) noexcept {
+void NetWorldReceiver::SendLevelReports(NetMessageSender& sender, bool ready) noexcept {
     if (rescanLevels_) {
         RescanLevels();
     }
 
     NetClientLevels& levels = replication_->Levels();
-    levels.SendReports(sender, !rescanLevels_);
+    levels.SendReports(sender, ready && !rescanLevels_);
     for (uint32 serial = levels.TakeReload(); serial != 0; serial = levels.TakeReload()) {
         const ReceivedLevel* entry = FindLevel(serial);
         if (entry == nullptr) {

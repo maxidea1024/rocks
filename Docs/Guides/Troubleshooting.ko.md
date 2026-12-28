@@ -100,6 +100,9 @@
 | 에셋은 멀쩡한데 편집기 기능이 `WrongContext`로 실패한다 | 7.22 |
 | 물음이나 알림을 띄우다 `Text format arguments do not match the pattern`로 끝난다 | 7.23 |
 | Custom HLSL 노드가 `redefinition of 'c'`로 컴파일되지 않는다 | 7.24 |
+| 편집 World에서 Sparks 클래스를 만들 수 없다(`NotFound`) | 7.30 |
+| 시험 묶음 하나가 관련 없는 셰이더 시험에서 오래 걸린다 | 7.31 |
+| text-check가 고치지 않은 번역 파일을 틀렸다고 한다 | 7.32 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -110,6 +113,8 @@
 | 시험용 머티리얼이 연결했는데도 검다 | 8.8 |
 | self-test가 화면 해상도에 따라 실패한다 | 8.9 |
 | 문구에 `{Name}`이 그대로 나오거나 "Text format arguments do not match the source"로 끝난다 | 8.10 |
+| 새 Element의 `GetGeometry()` 크기가 늘 0이다 | 8.11 |
+| self-test에서 패널을 닫고 다시 여는 검사만 실패한다 | 8.14 |
 
 ### 2.1 구름이 눈꽃이나 거친 유리 같다
 
@@ -669,6 +674,28 @@
 - **고침:** 인자 이름을 UE와 같은 `Parameters`로 바꿨다. 문맥 값은 `MaterialContextTime(Parameters)`처럼 읽는다.
 - **스펙:** [머티리얼 6장](../Design/MaterialSystem/06-IR/AdvancedNodes.ko.md) 6.13절 MS2f5.
 
+### 7.30 편집 World에서 Sparks 클래스를 만들 수 없다(`NotFound`)
+
+- **증상:** 편집 World는 열리는데 Sparks 클래스의 객체를 만들면 `NotFound`다. Game World는 `Initialize`부터 `InvalidArgument`로 실패한다.
+- **원인:** ID manifest에 클래스나 필드 하나의 ID가 빠지면 모듈의 클래스를 하나도 등록하지 않는다. 편집 World는 스크립트를 고칠 수 있게 스크립트 없이 열리고, 까닭은 로그에만 남는다: `a field has no stable FieldId (the manifest entry is still pending)`.
+- **확인한 방법:** 시험이 로그를 가로채 원인이 보이지 않았다. 디버거로 로그 글을 꺼내 빠진 필드를 찾았다. ID를 더한 뒤 `ScriptWorldEditorScope` 시험 3개가 통과했다.
+- **고침:** manifest에 필드의 ID를 더한다. 편집 World를 여는 시험은 연 직후 `ScriptSession::BoundWorld()`가 그 World인지 본다. 보지 않으면 `Runtime()`이 null이라 엉뚱한 자리에서 죽는다.
+- **스펙:** [ScriptRuntime 55장](../Design/ScriptRuntime/55-EI13.ko.md) 55.3절.
+
+### 7.31 시험 묶음 하나가 관련 없는 셰이더 시험에서 오래 걸린다
+
+- **증상:** `EngineTests --filter Type`이 47분이 지나도 끝나지 않는다.
+- **원인:** `--filter`는 이름의 앞부분이 아니라 아무 자리의 부분 문자열이다. `Type`은 `RendererShaders_CompilesMeshPassTypes` 같은 셰이더 컴파일 시험까지 454개를 골랐다.
+- **확인한 방법:** `--list` 결과에서 이름에 `Type`이 든 시험을 세고, 로그의 마지막 시험 다음 이름을 봤다. `TypeRegistry_`처럼 좁힌 네 묶음은 모두 합쳐 2분 안에 끝났다.
+- **고침:** 묶음 이름에 밑줄까지 붙인다(`TypeRegistry_`). 돌리기 전에 `--list`로 고른 시험을 본다.
+
+### 7.32 text-check가 고치지 않은 번역 파일을 틀렸다고 한다
+
+- **증상:** `RocksCommandlet text-check`가 건드리지 않은 `en/Sandbox.json5`와 `en/UiDemo.json5`에 `the file does not match the code`를 낸다.
+- **원인:** 병합 전에 만든 `RocksCommandlet`을 썼다. 번역 파일의 내용을 정하는 코드가 도구 안에 있어서, 트렁크에서 그 코드가 바뀌면 옛 도구는 새 파일을 틀렸다고 한다.
+- **확인한 방법:** 같은 트리로 만든 EngineTests의 `TextCheckCommand_RepositoryHasNoErrors`와 `TextSyncCommand_RepositoryFilesMatchTheCode`는 통과했다.
+- **고침:** 병합한 뒤에는 도구를 다시 빌드하거나 위의 두 시험으로 본다. 옛 도구로 `text-sync`를 실행해 파일을 되돌려 쓰지 않는다.
+
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 
 - **원인:** 여백과 정렬은 자식 Element가 든다. 내용을 바꿀 때 새 자식에 슬롯의 배치를 넣지 않았다.
@@ -722,6 +749,22 @@
 
 - **원인:** `Loc` 문구에서 중괄호 바로 앞의 작은따옴표는 이스케이프다. `'{Name}'`은 인자가 아니라 글자 `{Name}`이 되고, 넘긴 인자는 쓰이지 않은 것이 된다. 코드의 문구면 그 자리에서 프로세스를 멈추고(Fatal), 에셋의 문구면 Error 로그를 남기고 원문을 그대로 보인다. 컴파일은 통과하므로 그 문구를 띄워야 드러난다.
 - **고침:** 따옴표를 보이려면 `''{Name}''`처럼 두 번 쓴다. 고친 뒤 `text-sync`로 영어 테이블을 맞춘다. 로그 문구(`Log::Error` 등)는 이 규칙과 상관없다.
+
+### 8.11 새 Element의 `GetGeometry()` 크기가 늘 0이다
+
+- **증상:** 화면에는 제대로 보이는데 그 요소의 `GetGeometry().size`를 쓰는 계산만 틀린다. 부품 갤러리 self-test가 `the Inspector gallery view gets narrow`에서 실패했다.
+- **원인:** `Arrange`를 재정의하면서 `SetGeometry(geometry)`를 부르지 않았다. 기본 `Element::Arrange`가 하는 일이 그것뿐이라, 재정의하면 직접 불러야 한다.
+- **확인한 방법:** `Arrange` 재정의 가운데 `SetGeometry`도 기본 `Arrange`도 부르지 않는 것을 찾았다. `InspectorGalleryPage`와 `ToolPartsGallery` 둘이었다.
+- **고침:** 두 `Arrange`의 첫 줄에서 `SetGeometry(geometry)`를 부른다. 시험은 `InspectorGallery_PageKeepsItsSize`와 `ToolPartsGallery_KeepsItsSize`다.
+
+### 8.14 self-test에서 패널을 닫고 다시 여는 검사만 실패한다
+
+- **증상:** 손으로 해 보면 패널이 잘 닫히고 제자리에 다시 열리는데, self-test는 `the Modes panel closes in Selection`이나 `the reopened level viewport returns to its place in the panel layout`에서 실패한다.
+- **원인:** 둘 다 검사 코드의 결함이었다.
+  - 앞의 것은 패널 내용이 풀렸는지를 약한 참조로 보면서, 검사 함수가 같은 내용의 강한 참조를 지역 변수로 계속 들고 있었다. 그래서 약한 참조가 비지 않았다.
+  - 뒤의 것은 비교할 배치를 너무 일찍 읽었다. 그 뒤에 Modes 탭이 처음 열리면서 배치가 바뀌었고, 바뀐 배치를 옛 배치와 견주었다.
+- **고침:** 강한 참조를 따로 블록에 넣어 닫기 전에 놓는다(`LevelViewportPanelModeCheck.cpp`). 배치는 패널을 닫기 바로 전에 읽고, 다시 연 뒤의 것과 견준다(`ShellSelfTestScenes.cpp`).
+- **확인한 방법:** 고치기 전에는 self-test가 두 항목에서 실패해 종료 코드 9로 끝났다. 고친 뒤에는 실패 없이 종료 코드 0이다.
 
 ## 3. 항목을 더하는 방법
 

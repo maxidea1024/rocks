@@ -1,6 +1,6 @@
 # Sparks 디버거(DAP)
 
-기준일: 2026-12-23 · 개정 1 · 상위 문서: [Sparks 언어](SparksLanguage/README.ko.md)(이하 SL) §6·§8·§9.4·§11·§12.4·§13, [bytecode](SparksBytecode.ko.md)(BC), [VM](SparksVm.ko.md), [실행 문맥](SparksRuntime.ko.md)(SR), [도구](SparksTools.ko.md)(ST), 요구 항목 SE-B10
+기준일: 2026-12-23 · 개정 1 · 상위 문서: [Sparks 언어](SparksLanguage/README.ko.md)(이하 SL) §6·§8·§9.4·§11·§12.4·§13, [bytecode](SparksBytecode.ko.md)(BC), [VM](SparksVm.ko.md), [실행 문맥](SparksRuntime.ko.md)(SR), [도구](SparksTools/README.ko.md)(ST), 요구 항목 SE-B10
 
 VS Code에서 실행 중인 게임이나 Tryout의 Sparks 코드를 멈추고, 한 문장씩 진행하고, 값을 본다. 이 문서는 VM의 정지 지점부터 편집기 확장까지의 설계와 단계(DB1–DB6)를 정한다.
 

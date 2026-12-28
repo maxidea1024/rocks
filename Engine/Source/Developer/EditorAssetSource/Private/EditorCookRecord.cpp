@@ -155,6 +155,8 @@ Result<usize> DropCookRecordEntries(CookedManifest& record, Span<uint8> drop,
         }
     }
 
+    // 전체 해시는 남은 항목의 것이다. 어긋나면 기록을 쓰지도 읽지도 못한다.
+    record.contentHash = ComputeCookedContentHash(record);
     return Result<usize>::Success(removed);
 }
 

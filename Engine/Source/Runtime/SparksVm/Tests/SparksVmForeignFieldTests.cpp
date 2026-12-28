@@ -75,6 +75,15 @@ public:
         writtenModule = &module;
         writtenClass = classIndex;
         writtenField = field;
+        ++written;
+    }
+
+    VmFaultKind OnFieldWriting(uint64 handle) noexcept override {
+        ++writings;
+        writingHandle = handle;
+        writingValue = watched != nullptr ? *watched : 0;
+        writingReleases = releases;
+        return refusal;
     }
 
     uint64 released = 0;
@@ -83,6 +92,14 @@ public:
     const VmLinkedModule* writtenModule = nullptr;
     uint32 writtenClass = NoBytecodeIndex;
     uint32 writtenField = NoBytecodeIndex;
+    uint32 written = 0;
+    // OnFieldWriting이 부를 때 본 것이다: watched가 가리키는 저장소 값과 그때까지의 해제 수.
+    uint32 writings = 0;
+    uint64 writingHandle = 0;
+    const uint64* watched = nullptr;
+    uint64 writingValue = 0;
+    uint32 writingReleases = 0;
+    VmFaultKind refusal = VmFaultKind::None;
 };
 
 // 경로 Game/Lib에 클래스 Box(Count: Scalar 1, Hum: Ref 1 유지 자원)를 둔 모듈을 조립한다.
@@ -335,6 +352,84 @@ TEST(SparksVmForeignField_RunsOnOwnerStorage) {
             session.CheckModuleRemoval(Span<const VmLinkedModule* const>(removing, 1), {}, why);
         CHECK(!removal && removal.Error() == ErrorCode::InvalidArgument);
         CHECK(why.View() == "module Game/Use imports removed module Game/Lib");
+    }
+}
+
+TEST(SparksVmForeignField_NoticesBeforeWriting) {
+    // SetWatchesFieldWrites를 켜면 값이 바뀌는 쓰기마다 옛 값이 남아 있을 때 OnFieldWriting을 한 번
+    // 부른다(ScriptRuntime 55장 13b-D6): 같은 값 쓰기와 꺼진 host는 부르지 않는다. fault를
+    // 돌려주면 저장소·쓰기 통지는 그대로이고 유지 자원 새 값은 멈춘다.
+    SystemAllocator allocator;
+    BoxHost host;
+    Assembler owner(allocator);
+    Assembler use(allocator);
+    BuildOwner(owner);
+    BuildUser(use, "Game/Lib:Box.Count", ">i64");
+    StringBuilder<256> reason(allocator);
+    REQUIRE(LinkModule(owner.module, &host, owner.linked, reason));
+    REQUIRE(LinkModule(use.module, &host, use.linked, reason));
+    REQUIRE(Resolve(use.linked, owner.linked, reason));
+    VmLinkedModule* ownerOnly[] = {&owner.linked};
+    REQUIRE(LinkImports(Span<VmLinkedModule* const>(ownerOnly, 1), reason));
+    {
+        VmSession session(allocator, &host);
+        REQUIRE(session.AddModule(owner.linked));
+        REQUIRE(session.AddModule(use.linked));
+        VmCallResult init;
+        auto created = session.CreateInstance(BoxHandle, owner.linked, 0, init);
+        REQUIRE(created);
+        host.watched = &session.InstanceStorage(created.Value()).scalars[0];
+        const auto touch = [&](uint64 value) noexcept {
+            const uint64 box[] = {BoxHandle};
+            auto called = session.CallFunction(use.linked, 0, Span<const uint64>(&value, 1),
+                                               Span<const uint64>(box, 1), {});
+            return called ? called.Value().fault.kind : VmFaultKind::ContractViolation;
+        };
+        const auto hold = [&](uint64 value) noexcept {
+            const uint64 refs[] = {BoxHandle, value};
+            auto called = session.CallFunction(use.linked, 1, {}, Span<const uint64>(refs, 2), {});
+            return called ? called.Value().fault.kind : VmFaultKind::ContractViolation;
+        };
+
+        CHECK(!host.WatchesFieldWrites());
+        CHECK(touch(7) == VmFaultKind::None);
+        CHECK(host.writings == 0);
+        CHECK(host.written == 1);
+
+        host.SetWatchesFieldWrites(true);
+        CHECK(touch(9) == VmFaultKind::None);
+        CHECK(host.writings == 1);
+        CHECK(host.writingHandle == BoxHandle);
+        CHECK(host.writingValue == 7);
+        CHECK(host.written == 2);
+        CHECK(touch(9) == VmFaultKind::None);
+        CHECK(host.writings == 1);
+        CHECK(host.written == 2);
+
+        // 유지 자원 필드는 옛 자원을 놓기 전에 부른다.
+        CHECK(hold(FirstHeld) == VmFaultKind::None);
+        CHECK(hold(SecondHeld) == VmFaultKind::None);
+        CHECK(host.writings == 3);
+        CHECK(host.writingReleases == 0);
+        CHECK(host.releases == 1);
+        CHECK(host.released == FirstHeld);
+
+        host.refusal = VmFaultKind::EditRefused;
+        CHECK(touch(11) == VmFaultKind::EditRefused);
+        CHECK(session.InstanceStorage(created.Value()).scalars[0] == 9);
+        CHECK(host.written == 4);
+        constexpr uint64 Refused = 0x300;
+        CHECK(hold(Refused) == VmFaultKind::EditRefused);
+        CHECK(host.releases == 2);
+        CHECK(host.released == Refused);
+        CHECK(session.InstanceStorage(created.Value()).refs[0] == SecondHeld);
+        CHECK(host.written == 4);
+
+        host.SetWatchesFieldWrites(false);
+        CHECK(touch(11) == VmFaultKind::None);
+        CHECK(session.InstanceStorage(created.Value()).scalars[0] == 11);
+        host.watched = nullptr;
+        session.DetachAll();
     }
 }
 

@@ -19,6 +19,7 @@
 #include <Gameplay/PlayerController.generated.h>
 #include <Gameplay/PlayerController.h>
 #include <Input/InputSettings.h>
+#include <NetBase/NetBitWriter.h>
 #include <NetDiagnostics/NetDiagnostics.h>
 #include <NetGame/NetGameSettings.h>
 #include <NetGame/NetGameStats.h>
@@ -44,6 +45,11 @@ namespace rocks::test {
 ModuleLoader& ProcessModules() noexcept;
 } // namespace rocks::test
 
+namespace rocks::net::test::player {
+// NetPlayerTestSupport가 정의한다.
+Result<void> RegisterPlayerTypes(TypeRegistry& types) noexcept;
+} // namespace rocks::net::test::player
+
 // GameInstance와 세션을 잇는 시험의 도구다(Docs/Design/GameNetworking 5.11절). 엔진 하나와 엔진
 // 없는 상대 세션을 메모리 망으로 잇는다. 시각은 Step으로만 흐른다.
 namespace rocks::net::test::net_game {
@@ -58,7 +64,13 @@ struct Rules {
     bool failLogin = false;
     bool kickInPostLogin = false;
     void (*onPostLogin)(World& world, ObjectHandle controller) noexcept = nullptr;
+    void (*onPlayerStarted)(World& world, ObjectHandle controller) noexcept = nullptr;
+    // 비지 않으면 이 클래스의 PlayerController로 로그인시킨다.
+    TypeId controllerType;
     uint32 logins = 0;
+    // OnPlayerStarted를 부른 수와 마지막 것이다.
+    uint32 starts = 0;
+    ObjectHandle startedController;
     uint32 logouts = 0;
     // 그 가운데 서버의 복제가 살아 있을 때 불린 수다.
     uint32 replicatingLogouts = 0;
@@ -93,6 +105,19 @@ public:
     Result<void> InitNewPlayer(ObjectHandle controller) noexcept override {
         return rules->failLogin ? Result<void>::Failure(ErrorCode::DependencyFailed)
                                 : GameDirector::InitNewPlayer(controller);
+    }
+
+    Result<ObjectHandle> Login(ObjectHandle player) noexcept override {
+        playerControllerType = rules->controllerType;
+        return GameDirector::Login(player);
+    }
+
+    void OnPlayerStarted(ObjectHandle controller) noexcept override {
+        ++rules->starts;
+        rules->startedController = controller;
+        if (rules->onPlayerStarted != nullptr) {
+            rules->onPlayerStarted(GetWorld(), controller);
+        }
     }
 
     void PostLogin(ObjectHandle controller) noexcept override {
@@ -145,8 +170,11 @@ inline Result<void> RegisterTestTypes(TypeRegistry& types) noexcept {
         return Result<void>::Failure(game.Error());
     }
 
-    auto director = RegisterNativeClass<NetTestDirector>(types);
-    return director ? Result<void>::Success() : Result<void>::Failure(director.Error());
+    if (auto director = RegisterNativeClass<NetTestDirector>(types); !director) {
+        return Result<void>::Failure(director.Error());
+    }
+
+    return player::RegisterPlayerTypes(types);
 }
 
 inline Result<void> FailPopulate(World&, PreparedLevel*, void*) noexcept {
@@ -182,16 +210,44 @@ struct PeerClient final : public NetSessionClientHandler {
 
         CHECK(worldName.TryAssign(message.worldName));
         CHECK(session.TryReportWorldReady());
+        if (reportsReady) {
+            ReportReady();
+        }
     }
 
-    void OnPlayerStart() noexcept override {
+    // 올린 레벨이 없고 더 올릴 것도 없다고 알린다. 서버는 이것을 받아야 시작시킨다. state의 World가
+    // 레벨을 올리면 그것은 뒤에 따로 알린다.
+    void ReportReady() noexcept {
+        uint8 bytes[8]{};
+        NetBitWriter writer{Span<uint8>(bytes)};
+        writer.WriteBits(NetLevelReportMessageKind, 8);
+        writer.WriteBits(worldNumber & NetWorldEpochMask, 8);
+        writer.WriteBool(true);
+        writer.WriteBits(0, 16); // 레벨의 수
+        writer.AlignToByte();
+        CHECK(session.Connection()->TrySendMessage(writer.View()));
+    }
+
+    void OnPlayerStart(const NetPlayerStart& start) noexcept override {
         ++started;
+        hasPlayerState = start.hasPlayerState;
     }
 
     void OnSessionClosed(const NetSessionEnd& end) noexcept override {
         ++closed;
         reason = end.reason;
         CHECK(text.TryAssign(end.text));
+        CHECK(detail.TryAssign(end.detail));
+    }
+
+    bool ListSchemaTypes(Array<NetSchemaListType>& types) noexcept override {
+        return state != nullptr && state->ListSchemaTypes(types);
+    }
+
+    void OnSchemaDiff(const NetSchemaDiff& diff) noexcept override {
+        if (state != nullptr) {
+            state->OnSchemaDiff(diff);
+        }
     }
 
     // 엔진이 없으므로 state가 없으면 받은 상태를 읽지 않고 받았다고만 한다.
@@ -215,9 +271,11 @@ struct PeerClient final : public NetSessionClientHandler {
 
     String worldName{NetAllocator()};
     String text{NetAllocator()};
+    String detail{NetAllocator()};
     NetCloseReason reason = NetCloseReason::None;
     uint32 accepted = 0;
     uint32 started = 0;
+    bool hasPlayerState = false;
     uint32 closed = 0;
     uint32 worldNumber = 0;
     uint32 serverTick = 0;
@@ -225,6 +283,8 @@ struct PeerClient final : public NetSessionClientHandler {
     uint32 messages = 0;
     uint32 refused = 0;
     uint8 stateChecks = 0;
+    // 거짓이면 시험이 ReportReady를 부르거나 state의 World가 알린다.
+    bool reportsReady = true;
     // 받지 못한 것으로 한다. 서버는 그 패킷을 잃은 것으로 안다.
     bool refusesFrames = false;
     bool connected = false;
@@ -248,6 +308,12 @@ struct PeerServer final : public NetSessionServerHandler {
         return Result<void>::Failure(ErrorCode::PermissionDenied);
     }
 
+    Result<void> DescribeSchemaDiff(NetSessionPlayer& player, const NetSchemaList& theirs,
+                                    NetSchemaDiff& diff) noexcept override {
+        return state != nullptr ? state->DescribeSchemaDiff(player, theirs, diff)
+                                : Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
     void OnPlayerReady(NetSessionPlayer& player) noexcept override {
         ++ready;
         if (state != nullptr) {
@@ -255,7 +321,7 @@ struct PeerServer final : public NetSessionServerHandler {
         }
 
         if (startPlayers) {
-            CHECK(session.TryStartPlayer(player));
+            CHECK(session.TryStartPlayer(player, true));
         }
     }
 
@@ -375,6 +441,15 @@ inline const GameInstanceSubsystemType netSubsystems[] = {NetInstanceSubsystem::
 
 // WorldTestFixtures의 타입을 등록한다.
 Result<void> RegisterTestModules(ModuleRegistration& modules) noexcept;
+// 지금 이 엔진에 등록된 타입의 schema 묶음 해시다.
+NetSessionHash SchemaHashOf(Engine& engine) noexcept;
+
+// 엔진과 상대가 같이 쿠킹한 콘텐츠의 해시다.
+inline NetSessionHash CookedContent() noexcept {
+    NetSessionHash hash;
+    hash.bytes[0] = 0xC0;
+    return hash;
+}
 
 // 엔진 하나와 상대들이다. 시험은 game·config·rules.host를 고치고 Start한다.
 struct Table {
@@ -398,6 +473,9 @@ struct Table {
         state.host.auth = &openAuth;
         state.host.handler = &log;
         state.host.port = GamePort;
+        state.host.contentHash = CookedContent();
+        // 상대 서버는 대개 PlayerController를 보내지 않는다.
+        state.host.startTimeoutMs = 0;
     }
 
     ~Table() {
@@ -416,7 +494,17 @@ struct Table {
         engine = Move(madeEngine.Value());
         state.client = client.Get();
         config.client = client.Get();
-        return engine->Initialize(config);
+        auto started = engine->Initialize(config);
+        if (started && server.running) {
+            ShareSchema(server.session);
+        }
+
+        return started;
+    }
+
+    // 상대 서버를 이 엔진과 같은 타입으로 빌드한 것으로 한다.
+    void ShareSchema(NetSessionServer& session) noexcept {
+        session.SetSchemaHash(SchemaHashOf(*engine));
     }
 
     void Stop() noexcept {
@@ -522,6 +610,15 @@ struct Table {
         desc.endpoint.stats.role = NetStatRole::Client;
         desc.address = session->Endpoint().LocalAddress();
         desc.serverPublicKey = session->Endpoint().PublicKey();
+        // 정하지 않으면 같은 빌드다.
+        if (desc.request.schemaHash == NetSessionHash{}) {
+            desc.request.schemaHash = session->SchemaHash();
+        }
+
+        if (desc.request.contentHash == NetSessionHash{} && !peersAreUncooked) {
+            desc.request.contentHash = session->ContentHash();
+        }
+
         if (desc.request.playerName.IsEmpty()) {
             desc.request.playerName = "Kim";
         }
@@ -530,7 +627,7 @@ struct Table {
         peer.connected = true;
     }
 
-    // 상대 서버를 띄운다. stateChecks는 접속하는 쪽에 알리기만 한다.
+    // 상대 서버를 띄운다. stateChecks는 접속하는 쪽에 알리기만 한다. 엔진보다 먼저 띄워도 된다.
     void Serve(StringView world, uint16 tickRate = 30, uint8 stateChecks = 0) noexcept {
         NetSessionServerDesc desc;
         desc.endpoint.serverKey = MakeServerKey();
@@ -541,9 +638,15 @@ struct Table {
         desc.worldOptions = "?mode=ctf";
         desc.tickRate = tickRate;
         desc.stateChecks = stateChecks;
+        desc.contentHash = servedContent;
+        desc.describeMismatch = describesMismatch;
         desc.auth = &server.openAuth;
         REQUIRE(server.session.TryInitialize(Move(desc), server));
         server.running = true;
+        if (engine) {
+            ShareSchema(server.session);
+        }
+
         connect.address = server.session.Endpoint().LocalAddress();
         connect.serverKey = server.session.Endpoint().PublicKey();
         connect.playerName = "Mina";
@@ -577,6 +680,12 @@ struct Table {
     PeerClient peers[3];
     // 셋보다 많이 접속하는 시험이 채운다.
     PeerClient* extra = nullptr;
+    // 참이면 상대 클라이언트가 콘텐츠 해시 없이 접속한다.
+    bool peersAreUncooked = false;
+    // 상대 서버의 콘텐츠다.
+    NetSessionHash servedContent = CookedContent();
+    // 상대 서버가 어느 타입이 다른지 답한다. server.state가 답을 만든다.
+    bool describesMismatch = false;
     // Serve가 채운다.
     NetConnectDesc connect;
     NetTick tick{1};
