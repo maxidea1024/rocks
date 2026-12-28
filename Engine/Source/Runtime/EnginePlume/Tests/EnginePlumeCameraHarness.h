@@ -2,7 +2,7 @@
 
 #include "../Private/CameraPortInstanceData.h"
 #include "../Private/CameraPortNames.h"
-#include "../Private/CameraPortRuntime.h"
+#include <EnginePlume/CameraPortRuntime.h>
 #include "EnginePlumeCameraVm.h"
 
 #include <Base/Types.h>

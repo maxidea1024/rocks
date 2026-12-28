@@ -17,7 +17,9 @@ namespace rocks {
 //
 // 수명: 이 소유자를 넣은 인스턴스보다 오래 살아야 한다.
 // 스레드: 묶음 소유 스레드에서만 읽는다.
-class ROCKS_PLUME_API IPlumeInstanceOwner {
+// 내보내지 않는다: 모든 멤버가 헤더 안 정의라 Plume 라이브러리가 낼 몸체가 없다(내보내면 모듈
+// 빌드의 사용 쪽이 가져올 생성자·소멸자를 찾지 못한다 — IAbilityCueSink와 같다).
+class IPlumeInstanceOwner {
 public:
     virtual ~IPlumeInstanceOwner() noexcept = default;
 

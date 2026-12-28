@@ -1,5 +1,7 @@
 #include <EnginePlume/PlumeWorldSubsystem.h>
 
+#include <Base/Compiler.h>
+#include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Math/MathUtility.h>
@@ -35,7 +37,7 @@ constexpr int32 PlumeFrameStartPriority = -2;
 constexpr char PlumeWorldOwnerKind = 0;
 // 소유자 tag의 효과 번호 자리다(위 32 bit 번호, 아래 32 bit 세대).
 constexpr uint32 PlumeOwnerTagIndexShift = 32;
-constexpr uint64 PlumeOwnerTagGenerationMask = 0xFFFFFFFFull;
+constexpr uint64 PlumeOwnerTagGenerationMask = NumericLimits<uint32>::Max();
 
 constexpr uint64 PlumeOwnerTag(uint32 index, uint32 generation) noexcept {
     return (static_cast<uint64>(index) << PlumeOwnerTagIndexShift) | generation;

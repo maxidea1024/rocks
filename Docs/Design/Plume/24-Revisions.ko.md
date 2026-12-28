@@ -257,3 +257,4 @@
 - [24.145 PU8g·PU8g1 설계 점검](24-Revisions/24.145-Pu8gDesignSelfCheck.ko.md)
 - [24.146 PU8g0·PU8g1 구현 중 정정](24-Revisions/24.146-Pu8g1ImplementationNotes.ko.md)
 - [24.147 PU8g0·PU8g1 시험 작성 중 정정](24-Revisions/24.147-Pu8g1TestNotes.ko.md)
+- [24.148 PU8g0·PU8g1 빌드·실행 중 정정](24-Revisions/24.148-Pu8g1BuildFixes.ko.md)

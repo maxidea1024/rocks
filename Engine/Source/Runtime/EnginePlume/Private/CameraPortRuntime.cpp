@@ -1,8 +1,10 @@
+#include <EnginePlume/CameraPortRuntime.h>
+
 #include "CameraPortInstanceData.h"
 #include "CameraPortNames.h"
-#include "CameraPortRuntime.h"
 #include "EnginePlumeLog.h"
 
+#include <Base/Compiler.h>
 #include <Base/PlacementNew.h>
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>

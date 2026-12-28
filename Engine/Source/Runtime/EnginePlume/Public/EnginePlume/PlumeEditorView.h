@@ -1,5 +1,7 @@
 #pragma once
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include <Core/Math/Rotator.h>

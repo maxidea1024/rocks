@@ -1,3 +1,5 @@
+#include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
@@ -158,13 +160,16 @@ Result<void> RegisterCameraTestTypes(TypeRegistry& types) noexcept {
     return Result<void>::Success();
 }
 
-// CameraDirectorTests.cpp의 Fixture와 같은 수명 순서다(Engine + GameInstanceClient, 엔진 모듈이
-// PlumeWorldSubsystem을 게임 World에 올린다).
+// CameraDirectorTests.cpp의 Fixture와 같은 수명 순서다(Engine + GameInstanceClient). 시험
+// 프로세스는 EnginePlume 모듈 시작의 catalog offer를 거치지 않으니 게임 World의 subsystem 목록에
+// PlumeWorldSubsystem을 직접 넣는다(AiPerceptionTests.cpp의 PerceptionFixture와 같다).
 struct Fixture {
     Fixture() noexcept {
         game.defaultDirectorType = ObjectTypeIdOf<GameDirector>();
         game.timeStep = {Step, 0.25, 8};
         game.defaultMap.name = "PlumeCamera";
+        subsystems[0] = PlumeWorldSubsystem::Type();
+        game.worldSubsystems = Span<const WorldSubsystemType>(subsystems, 1);
         config.modules = &test::ProcessModules();
         config.fixedFrameDeltaSeconds = Step;
         config.registerTypes = &RegisterCameraTestTypes;
@@ -269,6 +274,7 @@ struct Fixture {
     }
 
     SystemAllocator allocator;
+    WorldSubsystemType subsystems[1];
     GameInstanceConfig game;
     EngineConfig config;
     UniquePtr<GameInstanceClient> client;
@@ -392,8 +398,10 @@ TEST(EnginePlumeCameraPort_LocalPlayers) {
     fixture.Plume()->ClearEditorView();
 #endif
 
-    // CameraDirector 없는 local player: 경고 한 줄 뒤 0이다.
+    // CameraDirector 없는 local player: 경고 한 줄 뒤 0이다(파괴는 안전 지점까지 미뤄지니 Settle로
+    // 정리한다 — World::DestroyActor).
     REQUIRE(world.DestroyActor(secondDirector));
+    REQUIRE(world.Settle());
     CHECK(!second.Tick());
     CHECK(!second.Tick());
     CHECK(ReadsZero(second));
