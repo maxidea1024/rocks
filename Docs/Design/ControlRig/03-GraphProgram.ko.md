@@ -8,7 +8,7 @@
 | `Name` | `Name` | 요소, 커브, 메타데이터의 이름 |
 | `Vec2`, `Vec3`, `Quaternion`, `Transform` | `double`로 된 수학 타입 | |
 | `Rotator` | 각도 셋(`double`) | 축의 차례는 노드가 따로 받는다 |
-| `Color` | `Color` | 컨트롤 모양과 디버그 표시 |
+| `Color` | `LinearColor` | 컨트롤 모양과 디버그 표시 |
 | `Element` | 종류와 이름, 찾아 둔 번호 | `RigElementKey`에 번호 기억을 더한 값 |
 | `Enum` | `int32`와 열거형 | 핀이 열거형을 정한다. 다른 열거형끼리 잇지 못한다 |
 | 위 타입의 배열 | 배열 자리의 번호 | 배열의 배열은 없다 |
@@ -40,7 +40,7 @@
 `RigNodeRegistry` 하나가 원본이고 도구가 그 내용으로 문서의 노드를 만든다. 애니메이션 그래프의 등록과 모양과 수명이 같다(CTRD4).
 
 ```cpp
-void SetControlWeight(RigNodeContext& context, const void*, Span<const RigValueView> inputs,
+void SetControlWeight(RigExecutionContext& context, const void*, Span<const RigValueView> inputs,
                       Span<RigValueSlot> outputs) noexcept;
 
 constexpr RigNodePin SetControlWeightPins[] = {
@@ -64,7 +64,7 @@ auto registered = EngineRigNodes().Register(type, moduleLease);
 | `Event` | 실행의 시작. 엔진만 등록한다 |
 | `Flow` | 분기와 반복. 컴파일러가 점프로 바꾼다. 엔진만 등록한다 |
 
-- **타입을 받는 노드**: 핀의 타입을 `Any`로 적고 받을 수 있는 타입을 나열한다. 한 노드의 `Any` 핀은 모두 같은 타입이고, 처음 이은 핀이 정한다. 컴파일러가 타입을 넣어 함수를 고른다. 배열의 노드와 `If`, `Select`, 비교가 이렇게 하나씩이다.
+- **타입을 받는 노드**: 핀의 타입을 `Any`로 적고 받을 수 있는 타입을 나열한다. 한 노드의 `Any` 핀은 모두 같은 타입이고, 처음 이은 핀이 정한다. 고른 타입은 프로그램에 적고, 노드의 함수 하나가 값의 타입을 보고 나눈다. 배열의 노드와 `If`, `Select`, 비교가 이렇게 하나씩이다.
 - **노드의 상태**: 인스턴스마다 갖는 메모리의 크기를 적는다. 반복 안의 노드는 차례마다 따로 갖는다(4.4절).
 - **속성**: 핀이 아니라 편집기에서만 정하는 값이다. 애니메이션 그래프와 같은 방법으로 읽는다.
 - 노드의 함수는 할당하거나 기다리지 않는다. 배열 출력을 키우는 것만 문맥의 함수로 한다. 실패는 문맥에 적는다(4.6절).
@@ -91,17 +91,19 @@ auto registered = EngineRigNodes().Register(type, moduleLease);
 | `Jump`, `JumpIfFalse`, `JumpTable` | 분기. 앞으로만 간다 |
 | `LoopBegin`, `LoopEnd` | 반복. 뒤로 가는 점프는 `LoopEnd`뿐이다 |
 | `LoopExit`, `LoopContinue` | 반복에서 나가거나 다음 차례로 간다 |
+| `CallEvent` | 같은 rig의 다른 이벤트를 부르고 돌아온다 |
 | `CallFunction`, `Return` | 함수(CTR8) |
 | `End` | 이벤트를 끝낸다 |
 
-피연산자는 네 곳을 가리킨다.
+피연산자는 세 곳을 가리킨다.
 
 | 곳 | 내용 | 수명 |
 |---|---|---|
 | 상수 | 잇지 않은 입력의 값 | 프로그램 |
 | 작업 | 노드의 출력 | 이벤트 하나 |
-| 상태 | 프레임을 넘는 노드의 값 | 인스턴스 |
 | 변수 | rig의 변수 | 인스턴스 |
+
+프레임을 넘는 노드의 상태는 피연산자가 아니다. 노드의 문맥이 준다(4.4절).
 
 프로그램에는 이벤트마다 시작 명령, 노드의 키와 버전의 표, 요소 이름의 표, 메모리의 크기가 있다. 명령마다 문서의 노드를 가리키는 표는 따로 두고, 배포하는 빌드에서는 뺀다.
 

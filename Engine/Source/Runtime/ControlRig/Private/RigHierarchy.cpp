@@ -9,6 +9,40 @@ RigHierarchy::RigHierarchy(Allocator& allocator) noexcept
       tags_(allocator), indices_(allocator), stack_(allocator), visits_(allocator) {
 }
 
+RigHierarchy::RigHierarchy(RigHierarchy&& other) noexcept
+    : elements_(Move(other.elements_)), links_(Move(other.links_)),
+      controls_(Move(other.controls_)), curves_(Move(other.curves_)), tags_(Move(other.tags_)),
+      freeTag_(other.freeTag_), indices_(Move(other.indices_)),
+      topologyVersion_(other.topologyVersion_), stack_(Move(other.stack_)),
+      visits_(Move(other.visits_)), visit_(other.visit_) {
+    other.freeTag_ = NoElement;
+    other.visit_ = 0;
+    ++other.topologyVersion_;
+}
+
+RigHierarchy& RigHierarchy::operator=(RigHierarchy&& other) noexcept {
+    if (this == &other) {
+        return *this;
+    }
+
+    elements_ = Move(other.elements_);
+    links_ = Move(other.links_);
+    controls_ = Move(other.controls_);
+    curves_ = Move(other.curves_);
+    tags_ = Move(other.tags_);
+    freeTag_ = other.freeTag_;
+    indices_ = Move(other.indices_);
+    stack_ = Move(other.stack_);
+    visits_ = Move(other.visits_);
+    visit_ = other.visit_;
+    // 번호를 기억한 쪽이 어느 객체에서 왔든 다시 찾게 한다.
+    topologyVersion_ = math::Max(topologyVersion_, other.topologyVersion_) + 1;
+    other.freeTag_ = NoElement;
+    other.visit_ = 0;
+    ++other.topologyVersion_;
+    return *this;
+}
+
 Result<void> RigHierarchy::CopyFrom(const RigHierarchy& source) noexcept {
     if (this == &source) {
         return Result<void>::Success();

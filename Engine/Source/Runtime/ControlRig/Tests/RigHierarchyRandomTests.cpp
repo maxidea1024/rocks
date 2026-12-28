@@ -171,10 +171,27 @@ TEST(RigHierarchyRandom_MixedChangesStayConsistent) {
                 }
 
                 break;
-            default:
-                CHECK(scene.hierarchy.SetTransform(element, RandomTransform(random), space, pose,
-                                                   children));
+            default: {
+                // 쓴 값이 읽힌다. 함께 옮기면 다른 요소의 local이, 두고 옮기면 global이 그대로다.
+                const Transform3d value = RandomTransform(random);
+                const RigSpace kept =
+                    children == RigChildMotion::Stay ? RigSpace::Global : RigSpace::Local;
+                Transform3d before[Count];
+                for (uint32 other = 0; other < Count; ++other) {
+                    before[other] = scene.hierarchy.Transform(other, kept, pose);
+                }
+
+                CHECK(scene.hierarchy.SetTransform(element, value, space, pose, children));
+                CHECK(
+                    NearTransform(scene.hierarchy.Transform(element, space, pose), value, 1.0e-3));
+                for (uint32 other = 0; other < Count; ++other) {
+                    CHECK(other == element ||
+                          NearTransform(scene.hierarchy.Transform(other, kept, pose), before[other],
+                                        1.0e-3));
+                }
+
                 break;
+            }
             }
 
             if (random.NextUInt32Below(6) == 0) {

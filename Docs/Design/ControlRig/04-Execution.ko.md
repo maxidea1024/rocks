@@ -30,7 +30,7 @@ const RigExecuteResult result = rig.Execute(RigEvent::Forward, input);
 
 한 프레임에 이벤트 여럿을 차례로 실행할 수 있다. 예: 편집기에서 `Backward` 다음에 `Forward`를 해서 되돌아오는지 본다.
 
-같은 이벤트가 자기를 다시 부르면 거절한다. 이벤트가 이벤트를 부르는 깊이는 16까지다.
+이벤트가 돌고 돌아 자기를 다시 부르면 컴파일할 때 거절한다. 이벤트가 이벤트를 부르는 깊이는 16까지다.
 
 ## 4.3 흐름
 

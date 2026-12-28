@@ -18,7 +18,7 @@ Result<uint32> RigHierarchyBuilder::Add(RigElementKind kind, Name name, uint32 p
     RigHierarchy& rig = hierarchy_;
     const auto rotation = local.rotation.TryNormalize();
     if (!name.IsValid() || name.IsNone() || !rotation || !local.translation.IsFinite() ||
-        !local.scale.IsFinite() || (parent != NoElement && !HasRigTransform(rig.Kind(parent)))) {
+        !local.scale.IsFinite() || (parent != NoElement && !rig.AllowsChildren(parent))) {
         return Result<uint32>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -140,7 +140,7 @@ Result<uint32> RigHierarchyBuilder::AddCurve(Name name) noexcept {
 Result<void> RigHierarchyBuilder::CheckParent(uint32 element, uint32 parent,
                                               bool isFollowed) const noexcept {
     if (!HasRigTransform(hierarchy_.Kind(element)) ||
-        (parent != NoElement && !HasRigTransform(hierarchy_.Kind(parent)))) {
+        (parent != NoElement && !hierarchy_.AllowsChildren(parent))) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -158,6 +158,11 @@ Result<void> RigHierarchyBuilder::CheckParent(uint32 element, uint32 parent,
 template <class Edit>
 void RigHierarchyBuilder::ChangeParents(uint32 element, RigParentChange change,
                                         Edit&& edit) noexcept {
+    // 채널은 자리가 아니라 값이므로 부모가 바뀌어도 local을 지킨다.
+    if (hierarchy_.IsChannel(element)) {
+        change = RigParentChange::KeepLocal;
+    }
+
     // edit는 두 자세의 부모를 함께 바꾼다. 안쪽이 바꾼 뒤에 바깥쪽이 마저 맞춘다.
     hierarchy_.ChangeParents(
         element, 0, change, [&]() noexcept { hierarchy_.ChangeParents(element, 1, change, edit); });

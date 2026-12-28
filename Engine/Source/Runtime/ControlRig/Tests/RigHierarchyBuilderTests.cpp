@@ -208,3 +208,57 @@ TEST(RigHierarchyBuilder_FailedChangesLeaveNothing) {
 
     CHECK(succeeded && failures > 4);
 }
+
+TEST(RigHierarchyBuilder_FailedParentChangesLeaveNothing) {
+    SystemAllocator system;
+    uint32 failures = 0;
+    for (uint32 action = 0; action < 4; ++action) {
+        bool succeeded = false;
+        for (uint64 attempt = 1; attempt < 16 && !succeeded; ++attempt) {
+            RigScene names;
+            NFailAllocator limited(system);
+            RigHierarchy hierarchy(limited);
+            RigHierarchyBuilder builder(hierarchy);
+            // 링크의 용량이 꽉 찬 때를 지나도록 요소의 수를 늘려 간다.
+            const uint32 count = static_cast<uint32>(attempt) + 2;
+            for (uint32 element = 0; element < count; ++element) {
+                REQUIRE(builder.AddPivot(names.Numbered("p", element), element == 0 ? NoElement : 0,
+                                         At(1.0 * element, 0.0, 0.0)));
+            }
+
+            // 태그는 처음에 언제나 할당한다.
+            limited.FailOnAttempt(action == 3 ? attempt : 1);
+            const uint32 last = count - 1;
+            const uint32 version = hierarchy.TopologyVersion();
+            const Result<void> result = action == 0
+                                            ? builder.AddParent(last, 1, RigParentWeight(1.0))
+                                        : action == 1 ? builder.SetParent(last, 1)
+                                        : action == 2 ? hierarchy.SwitchParent(last, 1)
+                                                      : hierarchy.AddTag(last, names.Text("tag"));
+            limited.DisableFailure();
+            succeeded = result.IsOk();
+            if (!succeeded) {
+                ++failures;
+                CHECK(result.Error() == ErrorCode::OutOfMemory);
+                CHECK(hierarchy.TopologyVersion() == version);
+                CHECK(hierarchy.ParentCount(last) == 1 && hierarchy.FirstParent(last) == 0);
+                CHECK(!hierarchy.HasTag(last, names.Text("tag")));
+            }
+        }
+
+        CHECK(succeeded);
+    }
+
+    CHECK(failures > 0);
+}
+
+TEST(RigHierarchyBuilder_LimitsTheElements) {
+    RigScene scene;
+    for (uint32 element = 0; element < RigHierarchy::MaxElements; ++element) {
+        const Name name = scene.Numbered("e", element);
+        REQUIRE(scene.builder.AddBone(name, NoElement, At(0.0, 0.0, 0.0)));
+    }
+
+    CHECK(scene.builder.AddCurve(scene.Numbered("e", 0)).Error() == ErrorCode::CapacityExceeded);
+    CHECK(scene.hierarchy.ElementCount() == RigHierarchy::MaxElements);
+}

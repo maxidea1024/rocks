@@ -4,6 +4,7 @@
 #include <Base/Types.h>
 #include <ControlRig/RigChildMotion.h>
 #include <ControlRig/RigControlSettings.h>
+#include <ControlRig/RigControlShape.h>
 #include <ControlRig/RigControlValue.h>
 #include <ControlRig/RigElementKey.h>
 #include <ControlRig/RigParentChange.h>
@@ -13,6 +14,7 @@
 #include <Core/Assert.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
+#include <Core/Containers/Span.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Math/Transform.h>
 #include <Core/Memory/Allocator.h>
@@ -20,10 +22,13 @@
 
 namespace rocks {
 
+struct RigParentBlend;
+
 // rig의 요소(본, 피벗, 컨트롤, 커브)와 그 자세다(Docs/Design/ControlRig 2장, UE URigHierarchy).
 //
 // 요소는 0부터의 번호로 부른다. 더하고 빼는 일은 RigHierarchyBuilder가 하고, 그때마다
-// TopologyVersion이 오른다. 그 밖에는 번호가 바뀌지 않는다. 번호가 범위 밖이면 debug에서 멈춘다.
+// TopologyVersion이 오른다. 그 밖에는 번호가 바뀌지 않는다. 번호가 범위 밖이면
+// 멈춘다(ROCKS_ASSERT).
 //
 // 변환은 Initial과 Current 두 벌이고 벌마다 local과 global이 있다. 쓴 쪽이 원본이고 짝은 읽을 때
 // 구한다. 그래서 읽는 함수도 안의 값을 고친다: 한 객체는 한 번에 한 스레드만 쓴다.
@@ -43,8 +48,9 @@ public:
     static constexpr uint32 MaxParents = 255;
 
     explicit RigHierarchy(Allocator& allocator) noexcept;
-    RigHierarchy(RigHierarchy&&) noexcept = default;
-    RigHierarchy& operator=(RigHierarchy&&) noexcept = default;
+    // 옮겨 간 other는 빈 계층이다. 대입하면 TopologyVersion이 두 객체의 앞 값과 다르다.
+    RigHierarchy(RigHierarchy&& other) noexcept;
+    RigHierarchy& operator=(RigHierarchy&& other) noexcept;
 
     // source와 같게 한다. 자리가 남아 있으면 할당하지 않는다. 오류: OutOfMemory(앞의 내용이
     // 남는다).
@@ -87,8 +93,9 @@ public:
     // 모든 요소의 지금 자세와 부모 가중을 Initial과 같게 한다. 커브는 지운다.
     void ResetToInitial() noexcept;
 
-    // kind의 요소만 Initial의 local로 되돌린다. 다른 요소는 local을 지키고 따라간다.
-    void ResetToInitial(RigElementKind kind) noexcept;
+    // kind의 요소만 Initial의 local과 부모 가중으로 되돌린다. 다른 요소는 local을 지키고 따라간다.
+    // 거짓이면 부모 가중은 지금 것을 두었다: 되돌리면 다른 종류의 요소와 서로를 따르게 된다.
+    bool ResetToInitial(RigElementKind kind) noexcept;
 
     // 지금 자세와 부모 가중을 Initial로 삼는다. 만들기 이벤트의 끝에 쓴다.
     void StoreAsInitial() noexcept;
@@ -107,8 +114,13 @@ public:
     // 실제로 따르는 첫 부모다. 없으면 NoElement다.
     uint32 FirstParent(uint32 element, RigPoseKind pose = RigPoseKind::Current) const noexcept;
 
-    // 지금 따르는 자식을 더한 차례로 out에 담는다. out의 앞 내용은 지운다. 오류: OutOfMemory.
-    Result<void> GatherChildren(uint32 element, Array<uint32>& out) const noexcept;
+    // 따르는 자식을 더한 차례로 out에 담는다. out의 앞 내용은 지운다. 오류: OutOfMemory.
+    Result<void> GatherChildren(uint32 element, Array<uint32>& out,
+                                RigPoseKind pose = RigPoseKind::Current) const noexcept;
+
+    // 따르는 부모들을 섞은 global이다. 부모가 없으면 항등이다. 커브가 아닌 요소에만 쓴다.
+    Transform3d ParentTransform(uint32 element,
+                                RigPoseKind pose = RigPoseKind::Current) const noexcept;
 
     // element가 other를 직접 또는 거쳐서 따르거나 둘이 같으면 참이다. 가중이 0인 부모는 보지
     // 않는다.
@@ -121,8 +133,14 @@ public:
                                  RigParentChange change = RigParentChange::KeepGlobal,
                                  RigPoseKind pose = RigPoseKind::Current) noexcept;
 
+    // 부모 모두의 가중을 한꺼번에 바꾼다. weights는 부모 목록과 같은 차례이고 수가 같아야 한다.
+    // 오류는 SetParentWeight와 같다.
+    Result<void> SetParentWeights(uint32 element, Span<const RigParentWeight> weights,
+                                  RigParentChange change = RigParentChange::KeepGlobal,
+                                  RigPoseKind pose = RigPoseKind::Current) noexcept;
+
     // parent 하나만 따르게 한다. NoElement면 rig의 원점을 따른다. 목록에 없던 부모는 더한다. 오류:
-    // SetParentWeight와 같고, 커브인 부모는 InvalidArgument, 부모가 MaxParents를 넘으면
+    // SetParentWeight와 같고, 커브나 채널인 부모는 InvalidArgument, 부모가 MaxParents를 넘으면
     // CapacityExceeded, OutOfMemory.
     Result<void> SwitchParent(uint32 element, uint32 parent,
                               RigParentChange change = RigParentChange::KeepGlobal,
@@ -135,8 +153,11 @@ public:
     }
 
     // 제한과 모양을 바꾼다. 지금 값과 Initial을 새 제한으로 자른다. 거짓이면 바꾸지 않았다: 종류,
-    // 축, 회전 차례가 다르거나 값이 유한하지 않다.
+    // 쓰임, 축, 회전 차례가 다르거나 값이 유한하지 않다.
     bool SetControlSettings(uint32 element, const RigControlSettings& settings) noexcept;
+
+    // 모양만 바꾼다. 값을 자르지 않는다. 거짓이면 바꾸지 않았다: 모양의 변환이 유한하지 않다.
+    bool SetControlShape(uint32 element, const RigControlShape& shape) noexcept;
 
     RigControlValue ControlValue(uint32 element,
                                  RigPoseKind pose = RigPoseKind::Current) const noexcept;
@@ -247,6 +268,8 @@ private:
 
     // 요소의 local에 오프셋을 더한 것이다.
     Transform3d OffsetLocal(uint32 element, uint32 pose) const noexcept;
+    // 부모의 global은 이미 구한 것이어야 한다.
+    RigParentBlend BlendParents(uint32 element, uint32 pose) const noexcept;
     // base를 부모들의 global에 붙인다. 부모의 global은 이미 구한 것이어야 한다.
     Transform3d ApplyParents(uint32 element, uint32 pose, const Transform3d& base) const noexcept;
     // ApplyParents의 역이다. 되구할 수 없는 성분은 previous의 것이다.
@@ -272,10 +295,14 @@ private:
     void WriteControlLocal(uint32 element, uint32 pose, const Transform3d& local,
                            RigChildMotion children) noexcept;
     void InvalidateGlobals(uint32 pose) noexcept;
+    bool ResetParents(RigElementKind kind) noexcept;
 
     uint32 FindLink(uint32 element, uint32 parent) const noexcept;
     uint32 LinkAt(uint32 element, uint32 index) const noexcept;
+    bool IsChannel(uint32 element) const noexcept;
     bool AllowsParentChange(uint32 element) const noexcept;
+    // 다른 요소가 따를 수 있는지다. 커브와 채널은 자리가 없다.
+    bool AllowsChildren(uint32 element) const noexcept;
     // 요소의 부모 가중을 바꾸는 edit를 앞뒤로 감싼다.
     template <class Edit>
     void ChangeParents(uint32 element, uint32 pose, RigParentChange change, Edit&& edit) noexcept;

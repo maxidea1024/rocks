@@ -28,14 +28,8 @@ RigControlValue RigHierarchy::ControlValue(uint32 element, RigPoseKind pose) con
     const uint32 index = IndexOf(pose);
     UpdateLocal(element, index);
     const Control& control = ControlOf(element);
-    RigControlValue value = RigControlFromTransform(
-        control.settings, elements_[element].poses[index].local, control.angles[index]);
-    if (HasRigControlAngles(control.settings.type)) {
-        // 회전에서 되구한 값의 반올림을 피한다.
-        value.SetRotator(RigControlAngleIndex(control.settings.type), control.angles[index]);
-    }
-
-    return value;
+    return RigControlFromAngles(control.settings, elements_[element].poses[index].local,
+                                control.angles[index]);
 }
 
 bool RigHierarchy::SetControlValue(uint32 element, const RigControlValue& value, RigPoseKind pose,
@@ -75,6 +69,7 @@ void RigHierarchy::WriteControlLocal(uint32 element, uint32 pose, const Transfor
 bool RigHierarchy::SetControlSettings(uint32 element, const RigControlSettings& settings) noexcept {
     Control& control = ControlOf(element);
     if (!settings.IsValid() || settings.type != control.settings.type ||
+        settings.role != control.settings.role ||
         settings.primaryAxis != control.settings.primaryAxis ||
         settings.rotationOrder != control.settings.rotationOrder) {
         return false;
@@ -90,6 +85,15 @@ bool RigHierarchy::SetControlSettings(uint32 element, const RigControlSettings& 
         }
     }
 
+    return true;
+}
+
+bool RigHierarchy::SetControlShape(uint32 element, const RigControlShape& shape) noexcept {
+    if (!shape.transform.IsValid()) {
+        return false;
+    }
+
+    ControlOf(element).settings.shape = shape;
     return true;
 }
 

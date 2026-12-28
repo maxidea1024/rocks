@@ -44,11 +44,12 @@ uint32 RigHierarchy::FirstParent(uint32 element, RigPoseKind pose) const noexcep
     return NoElement;
 }
 
-Result<void> RigHierarchy::GatherChildren(uint32 element, Array<uint32>& out) const noexcept {
+Result<void> RigHierarchy::GatherChildren(uint32 element, Array<uint32>& out,
+                                          RigPoseKind pose) const noexcept {
     out.Clear();
     for (uint32 link = elements_[element].firstChild; link != NoElement;
          link = links_[link].nextChild) {
-        if (links_[link].weights[IndexOf(RigPoseKind::Current)].AffectsAny()) {
+        if (links_[link].weights[IndexOf(pose)].AffectsAny()) {
             if (auto added = out.TryPushBack(links_[link].child); !added) {
                 return added;
             }
@@ -113,11 +114,24 @@ void RigHierarchy::AppendLink(uint32 link) noexcept {
     parent.lastChild = link;
 }
 
+bool RigHierarchy::IsChannel(uint32 element) const noexcept {
+    return Kind(element) == RigElementKind::Control &&
+           ControlOf(element).settings.role == RigControlRole::Channel;
+}
+
 bool RigHierarchy::AllowsParentChange(uint32 element) const noexcept {
-    const RigElementKind kind = Kind(element);
-    return HasRigParentWeights(kind) &&
-           (kind != RigElementKind::Control ||
-            ControlOf(element).settings.role != RigControlRole::Channel);
+    return HasRigParentWeights(Kind(element)) && !IsChannel(element);
+}
+
+bool RigHierarchy::AllowsChildren(uint32 element) const noexcept {
+    return HasRigTransform(Kind(element)) && !IsChannel(element);
+}
+
+Transform3d RigHierarchy::ParentTransform(uint32 element, RigPoseKind pose) const noexcept {
+    ROCKS_ASSERT(HasRigTransform(Kind(element)));
+    const uint32 index = IndexOf(pose);
+    UpdateParents(element, index);
+    return ApplyParents(element, index, Transform3d::Identity());
 }
 
 Result<void> RigHierarchy::SetParentWeight(uint32 element, uint32 parent,
@@ -133,13 +147,54 @@ Result<void> RigHierarchy::SetParentWeight(uint32 element, uint32 parent,
     }
 
     const uint32 index = IndexOf(pose);
+    if (links_[link].weights[index] == weight) {
+        return Result<void>::Success();
+    }
+
     ChangeParents(element, index, change, [&]() noexcept { links_[link].weights[index] = weight; });
+    return Result<void>::Success();
+}
+
+Result<void> RigHierarchy::SetParentWeights(uint32 element, Span<const RigParentWeight> weights,
+                                            RigParentChange change, RigPoseKind pose) noexcept {
+    if (!AllowsParentChange(element) || weights.Size() != ParentCount(element)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const uint32 slot = IndexOf(pose);
+    bool isSame = true;
+    usize next = 0;
+    for (uint32 link = elements_[element].firstParent; link != NoElement;
+         link = links_[link].nextParent) {
+        const RigParentWeight& weight = weights[next++];
+        if (!weight.IsFinite()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (weight.AffectsAny() && DependsOn(links_[link].parent, element, pose)) {
+            return Result<void>::Failure(ErrorCode::CycleDetected);
+        }
+
+        isSame = isSame && links_[link].weights[slot] == weight;
+    }
+
+    if (isSame) {
+        return Result<void>::Success();
+    }
+
+    ChangeParents(element, slot, change, [&]() noexcept {
+        next = 0;
+        for (uint32 link = elements_[element].firstParent; link != NoElement;
+             link = links_[link].nextParent) {
+            links_[link].weights[slot] = weights[next++];
+        }
+    });
     return Result<void>::Success();
 }
 
 Result<void> RigHierarchy::SwitchParent(uint32 element, uint32 parent, RigParentChange change,
                                         RigPoseKind pose) noexcept {
-    if (!AllowsParentChange(element) || (parent != NoElement && !HasRigTransform(Kind(parent)))) {
+    if (!AllowsParentChange(element) || (parent != NoElement && !AllowsChildren(parent))) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -170,6 +225,18 @@ Result<void> RigHierarchy::SwitchParent(uint32 element, uint32 parent, RigParent
     }
 
     const uint32 index = IndexOf(pose);
+    bool isSame = true;
+    for (uint32 current = elements_[element].firstParent; current != NoElement;
+         current = links_[current].nextParent) {
+        isSame = isSame &&
+                 links_[current].weights[index] == RigParentWeight(current == link ? 1.0 : 0.0);
+    }
+
+    // 부모를 바꾸는 노드는 매 프레임 같은 부모로 돈다.
+    if (isSame) {
+        return Result<void>::Success();
+    }
+
     ChangeParents(element, index, change, [&]() noexcept {
         for (uint32 current = elements_[element].firstParent; current != NoElement;
              current = links_[current].nextParent) {

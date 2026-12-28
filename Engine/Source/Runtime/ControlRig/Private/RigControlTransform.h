@@ -32,4 +32,8 @@ RigControlValue RigControlFromTransform(const RigControlSettings& settings,
                                         const Transform3d& local,
                                         const Rotator<double>& previous) noexcept;
 
+// 위와 같고, local의 회전에 맞는 각도를 이미 알 때 쓴다.
+RigControlValue RigControlFromAngles(const RigControlSettings& settings, const Transform3d& local,
+                                     const Rotator<double>& angles) noexcept;
+
 } // namespace rocks

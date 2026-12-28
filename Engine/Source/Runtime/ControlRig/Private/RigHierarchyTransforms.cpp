@@ -1,4 +1,5 @@
 #include "RigControlTransform.h"
+#include "RigParentBlend.h"
 
 #include <ControlRig/RigHierarchy.h>
 #include <Core/Math/MathUtility.h>
@@ -68,6 +69,10 @@ public:
         ++count_;
     }
 
+    bool IsEmpty() const noexcept {
+        return count_ == 0;
+    }
+
     Quatd Result() const noexcept {
         if (count_ <= 1) {
             return first_;
@@ -105,9 +110,158 @@ double SafeRigDivide(double value, double divisor) noexcept {
     return IsZeroRigScale(divisor) ? 0.0 : value / divisor;
 }
 
-bool HasValidRigTransform(const Transform3d& value) noexcept {
-    return value.translation.IsFinite() && value.scale.IsFinite() &&
-           value.rotation.TryNormalize().IsOk();
+bool HasZeroRigScale(const Vec3d& scale) noexcept {
+    return IsZeroRigScale(scale.x) || IsZeroRigScale(scale.y) || IsZeroRigScale(scale.z);
+}
+
+double RigSign(double value) noexcept {
+    return value < 0.0 ? -1.0 : 1.0;
+}
+
+Vec3d RigScaleSigns(const Vec3d& scale) noexcept {
+    return Vec3d(RigSign(scale.x), RigSign(scale.y), RigSign(scale.z));
+}
+
+// signs로 뒤집은 공간에서 본 회전이다. 두 번 하면 처음으로 돌아온다. 예: x만 뒤집으면 왼손의 회전이
+// 오른손의 회전이 된다.
+Quatd MirroredRigRotation(const Quatd& rotation, const Vec3d& signs) noexcept {
+    return Quatd(rotation.x * signs.y * signs.z, rotation.y * signs.x * signs.z,
+                 rotation.z * signs.x * signs.y, rotation.w);
+}
+
+// base를 parent에 붙인다. 엔진의 본과 같은 규칙이고, 크기가 0인 축이 있을 때만 다르다. 그때는
+// 행렬에서 회전을 되찾을 수 없으므로 회전끼리 곱한다.
+Transform3d PlaceRigTransform(const Transform3d& base, const Transform3d& parent) noexcept {
+    Transform3d placed;
+    if (HasZeroRigScale(base.scale) || HasZeroRigScale(parent.scale)) {
+        placed.translation =
+            parent.rotation.RotateVector(base.translation * parent.scale) + parent.translation;
+        placed.rotation =
+            parent.rotation * MirroredRigRotation(base.rotation, RigScaleSigns(parent.scale));
+        placed.scale = base.scale * parent.scale;
+    } else {
+        placed = Transform3d::MultiplyDiscardShear(base, parent);
+    }
+
+    placed.rotation = NormalizedRigRotation(placed.rotation);
+    return placed;
+}
+
+// PlaceRigTransform의 역이다. 크기가 0인 축은 previous의 것이다.
+Transform3d RemoveRigTransform(const Transform3d& placed, const Transform3d& parent,
+                               const Transform3d& previous) noexcept {
+    Transform3d base;
+    if (HasZeroRigScale(placed.scale) || HasZeroRigScale(parent.scale)) {
+        const Quatd inverse = parent.rotation.Conjugate();
+        const Vec3d offset = inverse.RotateVector(placed.translation - parent.translation);
+        base.translation =
+            Vec3d(SafeRigDivide(offset.x, parent.scale.x), SafeRigDivide(offset.y, parent.scale.y),
+                  SafeRigDivide(offset.z, parent.scale.z));
+        base.rotation = MirroredRigRotation(inverse * placed.rotation, RigScaleSigns(parent.scale));
+        base.scale = Vec3d(SafeRigDivide(placed.scale.x, parent.scale.x),
+                           SafeRigDivide(placed.scale.y, parent.scale.y),
+                           SafeRigDivide(placed.scale.z, parent.scale.z));
+        base.translation = KeepZeroScaleAxes(base.translation, parent.scale, previous.translation);
+        base.scale = KeepZeroScaleAxes(base.scale, parent.scale, previous.scale);
+    } else {
+        base = placed.RelativeToDiscardShear(parent);
+    }
+
+    base.rotation = NormalizedRigRotation(base.rotation);
+    return base;
+}
+
+double& RigAxis(Vec3d& vector, uint32 axis) noexcept {
+    return axis == 0 ? vector.x : axis == 1 ? vector.y : vector.z;
+}
+
+// 대칭 행렬의 고유벡터를 Jacobi 회전으로 구한다. rows는 고윳값이 대각에 남고 vectors[i]가 i번째
+// 고유벡터다.
+void DiagonalizeRigMatrix(Vec3d (&rows)[3], Vec3d (&vectors)[3]) noexcept {
+    vectors[0] = Vec3d(1.0, 0.0, 0.0);
+    vectors[1] = Vec3d(0.0, 1.0, 0.0);
+    vectors[2] = Vec3d(0.0, 0.0, 1.0);
+    constexpr uint32 Sweeps = 12;
+    for (uint32 step = 0; step < Sweeps * 3; ++step) {
+        const uint32 first = step % 3 == 2 ? 1 : 0;
+        const uint32 second = step % 3 == 0 ? 1 : 2;
+        const double shared = RigAxis(rows[first], second);
+        if (shared == 0.0) {
+            continue;
+        }
+
+        const double angle = 0.5 * math::Atan2(2.0 * shared, RigAxis(rows[first], first) -
+                                                                 RigAxis(rows[second], second));
+        const double cosine = math::Cos(angle);
+        const double sine = math::Sin(angle);
+        for (Vec3d& row : rows) {
+            const double left = RigAxis(row, first);
+            const double right = RigAxis(row, second);
+            RigAxis(row, first) = left * cosine + right * sine;
+            RigAxis(row, second) = right * cosine - left * sine;
+        }
+
+        const auto rotate = [cosine, sine](Vec3d& left, Vec3d& right) noexcept {
+            const Vec3d kept = left;
+            left = kept * cosine + right * sine;
+            right = right * cosine - kept * sine;
+        };
+        rotate(rows[first], rows[second]);
+        rotate(vectors[first], vectors[second]);
+    }
+}
+
+// columns × x = target인 x다. 공간이 눌려 답이 여럿이면 previous에 가장 가까운 것이다. reach는
+// 섞기 전의 축의 길이다. 눌린 축에도 1e-16쯤의 길이가 남으므로 섞은 축의 길이로는 눌렸는지 알 수
+// 없다.
+Vec3d SolveRigTranslation(const Vec3d (&columns)[3], const Vec3d& reach, const Vec3d& target,
+                          const Vec3d& previous) noexcept {
+    constexpr double Flattened = 1.0e-6;
+    const Vec3d normal = Cross(columns[1], columns[2]);
+    const double determinant = Dot(columns[0], normal);
+    if (!HasZeroRigScale(reach) &&
+        math::Abs(determinant) > reach.x * reach.y * reach.z * Flattened) {
+        return Vec3d(Dot(target, normal), Dot(target, Cross(columns[2], columns[0])),
+                     Dot(target, Cross(columns[0], columns[1]))) /
+               determinant;
+    }
+
+    // 축의 길이를 1로 맞춘 식의 최소 변화 해다. 눌리지 않은 방향으로만 previous를 고친다.
+    const Vec3d axes[3] = {columns[0] * SafeRigDivide(1.0, reach.x),
+                           columns[1] * SafeRigDivide(1.0, reach.y),
+                           columns[2] * SafeRigDivide(1.0, reach.z)};
+    const Vec3d missing =
+        target - columns[0] * previous.x - columns[1] * previous.y - columns[2] * previous.z;
+    const Vec3d pull(Dot(axes[0], missing), Dot(axes[1], missing), Dot(axes[2], missing));
+    Vec3d rows[3];
+    for (uint32 row = 0; row < 3; ++row) {
+        rows[row] =
+            Vec3d(Dot(axes[row], axes[0]), Dot(axes[row], axes[1]), Dot(axes[row], axes[2]));
+    }
+
+    Vec3d vectors[3];
+    DiagonalizeRigMatrix(rows, vectors);
+    Vec3d change = Vec3d::Zero();
+    for (uint32 index = 0; index < 3; ++index) {
+        const double strength = RigAxis(rows[index], index);
+        if (strength > Flattened * Flattened) {
+            change = change + vectors[index] * (Dot(vectors[index], pull) / strength);
+        }
+    }
+
+    return previous + Vec3d(SafeRigDivide(change.x, reach.x), SafeRigDivide(change.y, reach.y),
+                            SafeRigDivide(change.z, reach.z));
+}
+
+// 회전을 정규화한 value를 out에 적는다. 거짓이면 쓸 수 없는 변환이다.
+bool NormalizeRigTransform(const Transform3d& value, Transform3d& out) noexcept {
+    const auto rotation = value.rotation.TryNormalize();
+    if (!rotation || !value.translation.IsFinite() || !value.scale.IsFinite()) {
+        return false;
+    }
+
+    out = Transform3d(rotation.Value(), value.translation, value.scale);
+    return true;
 }
 
 } // namespace
@@ -116,59 +270,30 @@ Transform3d RigHierarchy::OffsetLocal(uint32 element, uint32 pose) const noexcep
     const Element& entry = elements_[element];
     const Transform3d& local = entry.poses[pose].local;
     return entry.key.kind == RigElementKind::Control
-               ? Transform3d::MultiplyDiscardShear(local, controls_[entry.detail].offsets[pose])
+               ? PlaceRigTransform(local, controls_[entry.detail].offsets[pose])
                : local;
 }
 
 Transform3d RigHierarchy::ApplyParents(uint32 element, uint32 pose,
                                        const Transform3d& base) const noexcept {
-    RigWeightSum sum;
-    const uint32 firstLink = elements_[element].firstParent;
-    for (uint32 link = firstLink; link != NoElement; link = links_[link].nextParent) {
-        sum.Add(links_[link].weights[pose]);
+    const RigParentBlend blend = BlendParents(element, pose);
+    if (blend.single != NoElement) {
+        return PlaceRigTransform(base, elements_[blend.single].poses[pose].global);
     }
 
     Transform3d result = base;
-    Vec3d translation = Vec3d::Zero();
-    Vec3d scale = Vec3d::Zero();
-    RigRotationBlend rotation(sum.rotationCount);
-    for (uint32 link = firstLink; link != NoElement; link = links_[link].nextParent) {
-        const RigParentWeight& weight = links_[link].weights[pose];
-        if (!weight.AffectsAny()) {
-            continue;
-        }
-
-        Transform3d placed = Transform3d::MultiplyDiscardShear(
-            base, elements_[links_[link].parent].poses[pose].global);
-        placed.rotation = NormalizedRigRotation(placed.rotation);
-        if (sum.IsSingleParent()) {
-            return placed;
-        }
-
-        if (RigParentWeight::Affects(weight.translation)) {
-            translation =
-                translation + placed.translation * (weight.translation / sum.total.translation);
-        }
-
-        if (RigParentWeight::Affects(weight.rotation)) {
-            rotation.Add(placed.rotation, weight.rotation / sum.total.rotation);
-        }
-
-        if (RigParentWeight::Affects(weight.scale)) {
-            scale = scale + placed.scale * (weight.scale / sum.total.scale);
-        }
+    if (blend.followsTranslation) {
+        result.translation = blend.columns[0] * base.translation.x +
+                             blend.columns[1] * base.translation.y +
+                             blend.columns[2] * base.translation.z + blend.origin;
     }
 
-    if (sum.translationCount != 0) {
-        result.translation = translation;
+    if (blend.followsRotation) {
+        result.rotation = blend.rotation * MirroredRigRotation(base.rotation, blend.signs);
     }
 
-    if (sum.rotationCount != 0) {
-        result.rotation = rotation.Result();
-    }
-
-    if (sum.scaleCount != 0) {
-        result.scale = scale;
+    if (blend.followsScale) {
+        result.scale = base.scale * blend.scale;
     }
 
     result.rotation = NormalizedRigRotation(result.rotation);
@@ -177,19 +302,44 @@ Transform3d RigHierarchy::ApplyParents(uint32 element, uint32 pose,
 
 Transform3d RigHierarchy::RemoveParents(uint32 element, uint32 pose, const Transform3d& global,
                                         const Transform3d& previous) const noexcept {
+    const RigParentBlend blend = BlendParents(element, pose);
+    if (blend.single != NoElement) {
+        return RemoveRigTransform(global, elements_[blend.single].poses[pose].global, previous);
+    }
+
+    Transform3d base = global;
+    if (blend.followsTranslation) {
+        base.translation = SolveRigTranslation(
+            blend.columns, blend.reach, global.translation - blend.origin, previous.translation);
+    }
+
+    if (blend.followsRotation) {
+        base.rotation =
+            MirroredRigRotation(blend.rotation.Conjugate() * global.rotation, blend.signs);
+    }
+
+    if (blend.followsScale) {
+        base.scale = KeepZeroScaleAxes(Vec3d(SafeRigDivide(global.scale.x, blend.scale.x),
+                                             SafeRigDivide(global.scale.y, blend.scale.y),
+                                             SafeRigDivide(global.scale.z, blend.scale.z)),
+                                       blend.scale, previous.scale);
+    }
+
+    base.rotation = NormalizedRigRotation(base.rotation);
+    return base;
+}
+
+RigParentBlend RigHierarchy::BlendParents(uint32 element, uint32 pose) const noexcept {
     RigWeightSum sum;
     const uint32 firstLink = elements_[element].firstParent;
     for (uint32 link = firstLink; link != NoElement; link = links_[link].nextParent) {
         sum.Add(links_[link].weights[pose]);
     }
 
-    // 이동은 base의 이동에 대해 선형이다: Σ 가중 × (부모의 회전 × (부모의 크기 × 이동) + 부모의
-    // 이동). 축마다의 합이 columns이고 상수의 합이 origin이다. 회전과 크기는 곱이라 섞은 부모로
-    // 나누면 된다.
-    Vec3d columns[3];
-    Vec3d origin = Vec3d::Zero();
-    Vec3d reach = Vec3d::Zero();
-    Vec3d scale = Vec3d::Zero();
+    RigParentBlend blend;
+    blend.followsTranslation = sum.translationCount != 0;
+    blend.followsRotation = sum.rotationCount != 0;
+    blend.followsScale = sum.scaleCount != 0;
     RigRotationBlend rotation(sum.rotationCount);
     for (uint32 link = firstLink; link != NoElement; link = links_[link].nextParent) {
         const RigParentWeight& weight = links_[link].weights[pose];
@@ -197,66 +347,42 @@ Transform3d RigHierarchy::RemoveParents(uint32 element, uint32 pose, const Trans
             continue;
         }
 
-        const Transform3d& parent = elements_[links_[link].parent].poses[pose].global;
         if (sum.IsSingleParent()) {
-            Transform3d base = global.RelativeToDiscardShear(parent);
-            base.rotation = NormalizedRigRotation(base.rotation);
-            base.translation =
-                KeepZeroScaleAxes(base.translation, parent.scale, previous.translation);
-            base.scale = KeepZeroScaleAxes(base.scale, parent.scale, previous.scale);
-            return base;
+            blend.single = links_[link].parent;
+            return blend;
         }
 
+        const Transform3d& parent = elements_[links_[link].parent].poses[pose].global;
         if (RigParentWeight::Affects(weight.translation)) {
             const double share = weight.translation / sum.total.translation;
-            columns[0] =
-                columns[0] + parent.rotation.RotateVector(Vec3d(parent.scale.x, 0.0, 0.0)) * share;
-            columns[1] =
-                columns[1] + parent.rotation.RotateVector(Vec3d(0.0, parent.scale.y, 0.0)) * share;
-            columns[2] =
-                columns[2] + parent.rotation.RotateVector(Vec3d(0.0, 0.0, parent.scale.z)) * share;
-            origin = origin + parent.translation * share;
-            reach = reach + parent.scale.GetAbs() * share;
+            blend.columns[0] =
+                blend.columns[0] +
+                parent.rotation.RotateVector(Vec3d(parent.scale.x, 0.0, 0.0)) * share;
+            blend.columns[1] =
+                blend.columns[1] +
+                parent.rotation.RotateVector(Vec3d(0.0, parent.scale.y, 0.0)) * share;
+            blend.columns[2] =
+                blend.columns[2] +
+                parent.rotation.RotateVector(Vec3d(0.0, 0.0, parent.scale.z)) * share;
+            blend.origin = blend.origin + parent.translation * share;
+            blend.reach = blend.reach + parent.scale.GetAbs() * share;
         }
 
         if (RigParentWeight::Affects(weight.rotation)) {
+            if (rotation.IsEmpty()) {
+                blend.signs = RigScaleSigns(parent.scale);
+            }
+
             rotation.Add(parent.rotation, weight.rotation / sum.total.rotation);
         }
 
         if (RigParentWeight::Affects(weight.scale)) {
-            scale = scale + parent.scale * (weight.scale / sum.total.scale);
+            blend.scale = blend.scale + parent.scale * (weight.scale / sum.total.scale);
         }
     }
 
-    Transform3d base = global;
-    if (sum.translationCount != 0) {
-        const Vec3d offset = global.translation - origin;
-        const Vec3d normal = Cross(columns[1], columns[2]);
-        const double determinant = Dot(columns[0], normal);
-        // 마주 보는 부모를 섞으면 공간이 눌려 되구할 수 없다. 눌린 축에도 1e-16쯤의 길이가 남으므로
-        // 섞은 축이 아니라 섞기 전의 길이와 견준다.
-        const double size = reach.x * reach.y * reach.z;
-        base.translation =
-            math::Abs(determinant) > size * 1.0e-6 && size > 0.0
-                ? Vec3d(Dot(offset, normal), Dot(offset, Cross(columns[2], columns[0])),
-                        Dot(offset, Cross(columns[0], columns[1]))) /
-                      determinant
-                : previous.translation;
-    }
-
-    if (sum.rotationCount != 0) {
-        base.rotation = rotation.Result().Conjugate() * global.rotation;
-    }
-
-    if (sum.scaleCount != 0) {
-        base.scale = KeepZeroScaleAxes(Vec3d(SafeRigDivide(global.scale.x, scale.x),
-                                             SafeRigDivide(global.scale.y, scale.y),
-                                             SafeRigDivide(global.scale.z, scale.z)),
-                                       scale, previous.scale);
-    }
-
-    base.rotation = NormalizedRigRotation(base.rotation);
-    return base;
+    blend.rotation = rotation.Result();
+    return blend;
 }
 
 void RigHierarchy::UpdateGlobal(uint32 element, uint32 pose) const noexcept {
@@ -268,6 +394,7 @@ void RigHierarchy::UpdateGlobal(uint32 element, uint32 pose) const noexcept {
     stack_.Clear();
     (void)stack_.TryPushBack(element);
     while (!stack_.IsEmpty()) {
+        ROCKS_ASSERT(stack_.Size() <= elements_.Size());
         const uint32 current = stack_.Last();
         uint32 waiting = NoElement;
         for (uint32 link = elements_[current].firstParent; link != NoElement;
@@ -309,11 +436,7 @@ Transform3d RigHierarchy::LocalFromGlobal(uint32 element, uint32 pose,
     if (entry.key.kind == RigElementKind::Control) {
         const Transform3d& offset = controls_[entry.detail].offsets[pose];
         const Transform3d& previous = entry.poses[pose].local;
-        local = local.RelativeToDiscardShear(offset);
-        local.rotation = NormalizedRigRotation(local.rotation);
-        local.translation =
-            KeepZeroScaleAxes(local.translation, offset.scale, previous.translation);
-        local.scale = KeepZeroScaleAxes(local.scale, offset.scale, previous.scale);
+        local = RemoveRigTransform(local, offset, previous);
     }
 
     return local;
@@ -342,15 +465,20 @@ Transform3d RigHierarchy::Transform(uint32 element, RigSpace space,
 bool RigHierarchy::SetTransform(uint32 element, const Transform3d& value, RigSpace space,
                                 RigPoseKind pose, RigChildMotion children) noexcept {
     const RigElementKind kind = Kind(element);
-    if (!HasRigTransform(kind) || !HasValidRigTransform(value)) {
+    Transform3d normalized;
+    if (!HasRigTransform(kind) || !NormalizeRigTransform(value, normalized)) {
         return false;
     }
 
     const uint32 index = IndexOf(pose);
-    Transform3d normalized = value;
-    normalized.rotation = NormalizedRigRotation(value.rotation);
     if (kind == RigElementKind::Control) {
         if (space == RigSpace::Global) {
+            // 되구한 local은 반올림만큼 달라서 local끼리는 같은 값인지 알 수 없다.
+            const ElementPose& state = elements_[element].poses[index];
+            if (state.isGlobalValid && IsSameTransform(state.global, normalized)) {
+                return true;
+            }
+
             UpdateLocal(element, index);
             UpdateParents(element, index);
             normalized = LocalFromGlobal(element, index, normalized);
@@ -400,19 +528,23 @@ void RigHierarchy::InvalidateFollowers(uint32 element, uint32 pose) noexcept {
 void RigHierarchy::HoldChildren(uint32 element, uint32 pose) noexcept {
     for (uint32 link = elements_[element].firstChild; link != NoElement;
          link = links_[link].nextChild) {
-        if (links_[link].weights[pose].AffectsAny()) {
+        if (links_[link].weights[pose].AffectsAny() && !IsChannel(links_[link].child)) {
             UpdateGlobal(links_[link].child, pose);
         }
     }
 
     for (uint32 link = elements_[element].firstChild; link != NoElement;
          link = links_[link].nextChild) {
-        if (links_[link].weights[pose].AffectsAny()) {
-            const uint32 child = links_[link].child;
-            // 커브는 자식이 되지 못하고, local을 되구할 때 앞 local을 쓴다.
-            UpdateLocal(child, pose);
-            elements_[child].poses[pose].isLocalValid = false;
+        if (!links_[link].weights[pose].AffectsAny()) {
+            continue;
         }
+
+        // 앞 local은 되구할 수 없는 축에 쓴다.
+        const uint32 child = links_[link].child;
+        UpdateLocal(child, pose);
+        ElementPose& state = elements_[child].poses[pose];
+        // 채널은 자리가 아니라 값이므로 부모가 움직여도 local을 지킨다. 채널을 따르는 요소는 없다.
+        (IsChannel(child) ? state.isGlobalValid : state.isLocalValid) = false;
     }
 }
 
@@ -451,8 +583,8 @@ void RigHierarchy::WriteGlobal(uint32 element, uint32 pose, const Transform3d& g
         InvalidateFollowers(element, pose);
     }
 
-    // global이 맞는 요소는 부모의 global도 맞아야 한다. 앞 local은 되구할 수 없는 축에 쓴다.
-    UpdateLocal(element, pose);
+    // global이 맞는 요소는 부모의 global도 맞아야 한다. 낡은 local을 새로 구하지 않아도 된다.
+    // 부모가 바뀔 때는 먼저 구하므로, 되구할 수 없는 축의 값은 낡은 local에 그대로 있다.
     UpdateParents(element, pose);
     state.global = global;
     state.isGlobalValid = true;
@@ -486,13 +618,13 @@ void RigHierarchy::ResetToInitial() noexcept {
     }
 }
 
-void RigHierarchy::ResetToInitial(RigElementKind kind) noexcept {
+bool RigHierarchy::ResetToInitial(RigElementKind kind) noexcept {
     if (kind == RigElementKind::Curve) {
         for (Curve& curve : curves_) {
             curve = Curve{};
         }
 
-        return;
+        return true;
     }
 
     constexpr uint32 Initial = IndexOf(RigPoseKind::Initial);
@@ -516,13 +648,45 @@ void RigHierarchy::ResetToInitial(RigElementKind kind) noexcept {
             control.offsets[Current] = control.offsets[Initial];
             control.angles[Current] = control.angles[Initial];
         }
-
-        for (uint32 link = element.firstParent; link != NoElement; link = links_[link].nextParent) {
-            links_[link].weights[Current] = links_[link].weights[Initial];
-        }
     }
 
     InvalidateGlobals(Current);
+    return ResetParents(kind);
+}
+
+bool RigHierarchy::ResetParents(RigElementKind kind) noexcept {
+    constexpr uint32 Initial = IndexOf(RigPoseKind::Initial);
+    constexpr uint32 Current = IndexOf(RigPoseKind::Current);
+    // 두 벌을 맞바꾼 채로 순환을 본다. 앞 가중을 따로 담아 둘 자리가 없다.
+    const auto exchange = [this, kind]() noexcept {
+        for (Link& link : links_) {
+            if (Kind(link.child) == kind) {
+                const RigParentWeight kept = link.weights[Initial];
+                link.weights[Initial] = link.weights[Current];
+                link.weights[Current] = kept;
+            }
+        }
+    };
+    exchange();
+    bool hasCycle = false;
+    for (const Link& link : links_) {
+        hasCycle = hasCycle || (Kind(link.child) == kind && link.weights[Current].AffectsAny() &&
+                                !(link.weights[Current] == link.weights[Initial]) &&
+                                DependsOn(link.parent, link.child));
+    }
+
+    if (hasCycle) {
+        exchange();
+        return false;
+    }
+
+    for (Link& link : links_) {
+        if (Kind(link.child) == kind) {
+            link.weights[Initial] = link.weights[Current];
+        }
+    }
+
+    return true;
 }
 
 void RigHierarchy::StoreAsInitial() noexcept {

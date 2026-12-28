@@ -81,6 +81,15 @@ Transform3d RigControlToTransform(const RigControlSettings& settings,
 RigControlValue RigControlFromTransform(const RigControlSettings& settings,
                                         const Transform3d& local,
                                         const Rotator<double>& previous) noexcept {
+    return RigControlFromAngles(
+        settings, local,
+        HasRigControlAngles(settings.type)
+            ? RigAnglesFromRotation(local.rotation, settings.rotationOrder, previous)
+            : previous);
+}
+
+RigControlValue RigControlFromAngles(const RigControlSettings& settings, const Transform3d& local,
+                                     const Rotator<double>& angles) noexcept {
     const uint32 axis = static_cast<uint32>(settings.primaryAxis);
     switch (settings.type) {
     case RigControlType::Bool:
@@ -102,12 +111,9 @@ RigControlValue RigControlFromTransform(const RigControlSettings& settings,
     case RigControlType::Scale:
         return RigControlValue::FromVec3(local.scale);
     case RigControlType::Rotator:
-        return RigControlValue::FromRotator(
-            RigAnglesFromRotation(local.rotation, settings.rotationOrder, previous));
+        return RigControlValue::FromRotator(angles);
     case RigControlType::Transform:
-        return RigControlValue::FromTransform(
-            local.translation,
-            RigAnglesFromRotation(local.rotation, settings.rotationOrder, previous), local.scale);
+        return RigControlValue::FromTransform(local.translation, angles, local.scale);
     }
 
     return RigControlValue();

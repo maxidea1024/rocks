@@ -206,3 +206,115 @@ TEST(RigControl_RejectsInvalidValues) {
     REQUIRE(scene.hierarchy.SetTransform(count, At(2.9999999, 0.0, 0.0), RigSpace::Local));
     CHECK(scene.hierarchy.ControlValue(count).AsInt() == 3);
 }
+
+TEST(RigControl_UsesItsRotationOrder) {
+    RigScene scene;
+    RigControlSettings settings;
+    settings.type = RigControlType::Rotator;
+    settings.rotationOrder = RigRotationOrder::ZYX;
+    auto added = scene.builder.AddControl(scene.Text("control"), NoElement, settings);
+    REQUIRE(added);
+    const Rotator<double> angles(0.0, 90.0, 90.0);
+    REQUIRE(scene.hierarchy.SetControlValue(added.Value(), RigControlValue::FromRotator(angles)));
+    // yaw가 먼저라 앞 방향은 오른쪽을 거쳐 아래로 간다.
+    const Vec3d forward = scene.Local(added.Value()).rotation.RotateVector(Vec3d(1.0, 0.0, 0.0));
+    CHECK((forward - Vec3d(0.0, 0.0, -1.0)).Length() < 1.0e-9);
+    REQUIRE(
+        scene.hierarchy.SetTransform(added.Value(), scene.Local(added.Value()), RigSpace::Global));
+    const Rotator<double> found = scene.hierarchy.ControlValue(added.Value()).AsRotator();
+    CHECK(math::Abs(found.yaw - 90.0) < 1.0e-6 && math::Abs(found.roll - 90.0) < 1.0e-6);
+}
+
+TEST(RigControl_WholeNumberLimits) {
+    RigScene scene;
+    RigControlSettings settings;
+    settings.type = RigControlType::Int;
+    settings.limits[0] = Between(-1.5, 2.5);
+    auto count = scene.builder.AddControl(scene.Text("count"), NoElement, settings);
+    settings.type = RigControlType::Bool;
+    auto flag = scene.builder.AddControl(scene.Text("flag"), NoElement, settings);
+    REQUIRE(count && flag);
+    REQUIRE(scene.hierarchy.SetControlValue(count.Value(), RigControlValue::FromInt(5)));
+    CHECK(scene.hierarchy.ControlValue(count.Value()).AsInt() == 2);
+    REQUIRE(scene.hierarchy.SetControlValue(count.Value(), RigControlValue::FromInt(-5)));
+    CHECK(scene.hierarchy.ControlValue(count.Value()).AsInt() == -1);
+
+    // Bool은 제한을 보지 않는다.
+    settings.limits[0] = Between(0.0, 0.0);
+    REQUIRE(scene.hierarchy.SetControlSettings(flag.Value(), settings));
+    REQUIRE(scene.hierarchy.SetControlValue(flag.Value(), RigControlValue::FromBool(true)));
+    CHECK(scene.hierarchy.ControlValue(flag.Value()).AsBool());
+
+    // 쓰지 않는 칸은 유한하지 않아도 된다.
+    settings.limits[5].maximum = platform::PlatformMath::Infinity<double>();
+    CHECK(scene.hierarchy.SetControlSettings(flag.Value(), settings));
+}
+
+// 제자리에 남느라 제한을 넘은 컨트롤은 모양을 바꾸거나 같은 자리를 다시 써도 움직이지 않는다.
+TEST(RigControl_HeldControlIsNotClampedByAccident) {
+    RigScene scene;
+    const uint32 bone = scene.Bone("bone", NoElement, At(0.0, 0.0, 0.0));
+    RigControlSettings settings;
+    settings.limits[0] = Between(-5.0, 5.0);
+    auto added = scene.builder.AddControl(scene.Text("control"), bone, settings);
+    REQUIRE(added);
+    REQUIRE(scene.hierarchy.SetTransform(bone, At(20.0, 0.0, 0.0), RigSpace::Local,
+                                         RigPoseKind::Current, RigChildMotion::Stay));
+    RigControlShape shape;
+    shape.color = Color::Green();
+    shape.isVisible = false;
+    CHECK(scene.hierarchy.SetControlShape(added.Value(), shape));
+    CHECK(scene.hierarchy.ControlSettings(added.Value()).shape.color == Color::Green());
+    CHECK(!scene.hierarchy.ControlSettings(added.Value()).shape.isVisible);
+    CHECK(
+        scene.hierarchy.SetTransform(added.Value(), scene.Global(added.Value()), RigSpace::Global));
+    CHECK(scene.hierarchy.ControlValue(added.Value()).numbers[0] == -20.0);
+    shape.transform.translation.x = platform::PlatformMath::QuietNaN<double>();
+    CHECK(!scene.hierarchy.SetControlShape(added.Value(), shape));
+
+    // 다른 자리를 쓰면 자른다.
+    CHECK(scene.hierarchy.SetTransform(added.Value(), At(1.0, 0.0, 0.0), RigSpace::Global));
+    CHECK(scene.hierarchy.ControlValue(added.Value()).numbers[0] == -5.0);
+}
+
+// 채널은 자리가 아니라 값이다. 부모를 어떻게 옮기거나 없애도 값이 그대로다.
+TEST(RigControl_ChannelsKeepTheirValue) {
+    RigScene scene;
+    const uint32 left = scene.Control("left", NoElement, RigControlType::Transform);
+    const uint32 right =
+        scene.Control("right", NoElement, RigControlType::Transform, At(100.0, 0.0, 0.0));
+    RigControlSettings settings;
+    settings.type = RigControlType::Float;
+    settings.role = RigControlRole::Channel;
+    auto added = scene.builder.AddControl(scene.Text("open"), left, settings);
+    REQUIRE(added);
+    const uint32 open = added.Value();
+    REQUIRE(scene.hierarchy.SetControlValue(open, RigControlValue::FromFloat(0.5)));
+    const auto isKept = [&](uint32 element) noexcept {
+        return scene.hierarchy.ControlValue(element).AsFloat() == 0.5;
+    };
+    REQUIRE(scene.hierarchy.SetTransform(left, At(10.0, 0.0, 0.0), RigSpace::Local,
+                                         RigPoseKind::Current, RigChildMotion::Stay));
+    CHECK(isKept(open));
+    CHECK(NearTransform(scene.Global(open), At(10.5, 0.0, 0.0)));
+    REQUIRE(scene.builder.SetParent(open, right));
+    CHECK(isKept(open) && NearTransform(scene.Global(open), At(100.5, 0.0, 0.0)));
+    REQUIRE(scene.hierarchy.SetControlOffset(right, At(0.0, 9.0, 0.0), RigSpace::Local,
+                                             RigPoseKind::Current, RigChildMotion::Stay));
+    CHECK(isKept(open) && NearTransform(scene.Global(open), At(0.5, 9.0, 0.0)));
+    REQUIRE(scene.builder.RemoveParent(open, right));
+    CHECK(isKept(open));
+    REQUIRE(scene.builder.SetParent(open, right));
+    scene.builder.Remove(right);
+    CHECK(isKept(open - 1));
+
+    // 채널을 따르는 요소는 없다.
+    const uint32 channel = open - 1;
+    CHECK(scene.builder.AddBone(scene.Text("bone"), channel, At(0.0, 0.0, 0.0)).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(scene.builder.SetParent(left, channel).Error() == ErrorCode::InvalidArgument);
+    CHECK(scene.builder.AddParent(left, channel).Error() == ErrorCode::InvalidArgument);
+    CHECK(scene.hierarchy.SwitchParent(left, channel).Error() == ErrorCode::InvalidArgument);
+    settings.role = RigControlRole::Animated;
+    CHECK(!scene.hierarchy.SetControlSettings(channel, settings));
+}

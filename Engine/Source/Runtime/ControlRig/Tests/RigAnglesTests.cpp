@@ -43,6 +43,23 @@ TEST(RigAngles_OrderDecidesTheResult) {
     CHECK((yawFirst - Vec3d(0.0, 0.0, -1.0)).Length() < 1.0e-12);
 }
 
+// 여섯 차례를 한 축씩 돌린 것의 곱과 견준다. 먼저 돌리는 것이 오른쪽이다.
+TEST(RigAngles_EveryOrderIsItsAxesInTurn) {
+    const Quatd x = Rotator<double>(0.0, 0.0, 25.0).ToQuaternion();
+    const Quatd y = Rotator<double>(-40.0, 0.0, 0.0).ToQuaternion();
+    const Quatd z = Rotator<double>(0.0, 65.0, 0.0).ToQuaternion();
+    const Rotator<double> angles(-40.0, 65.0, 25.0);
+    const auto rotated = [&angles](RigRotationOrder order) noexcept {
+        return RigRotationFromAngles(angles, order);
+    };
+    CHECK(NearRotation(rotated(RigRotationOrder::XYZ), z * y * x));
+    CHECK(NearRotation(rotated(RigRotationOrder::XZY), y * z * x));
+    CHECK(NearRotation(rotated(RigRotationOrder::YXZ), z * x * y));
+    CHECK(NearRotation(rotated(RigRotationOrder::YZX), x * z * y));
+    CHECK(NearRotation(rotated(RigRotationOrder::ZXY), y * x * z));
+    CHECK(NearRotation(rotated(RigRotationOrder::ZYX), x * y * z));
+}
+
 TEST(RigAngles_RoundTripKeepsTheTurns) {
     RandomStream random(11);
     const auto number = [&random](double range) noexcept {

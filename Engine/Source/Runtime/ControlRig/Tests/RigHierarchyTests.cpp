@@ -211,6 +211,135 @@ TEST(RigHierarchy_RandomWritesMatchASimpleModel) {
     }
 }
 
+// 컨트롤만 되돌리면 가중, 오프셋, 각도가 함께 돌아오고 본은 그대로다.
+TEST(RigHierarchy_ResetsControls) {
+    ArmScene scene;
+    const uint32 wheel =
+        scene.Control("wheel", scene.hand, RigControlType::Rotator, At(1.0, 0.0, 0.0));
+    REQUIRE(scene.builder.AddParent(wheel, scene.other));
+    REQUIRE(scene.hierarchy.SetControlValue(
+        wheel, RigControlValue::FromRotator(Rotator<double>(0.0, 370.0, 0.0)),
+        RigPoseKind::Initial));
+    const auto change = [&]() noexcept {
+        CHECK(scene.hierarchy.SwitchParent(wheel, scene.other));
+        CHECK(scene.hierarchy.SetControlOffset(wheel, At(0.0, 7.0, 0.0)));
+        CHECK(scene.hierarchy.SetControlValue(
+            wheel, RigControlValue::FromRotator(Rotator<double>(0.0, 730.0, 0.0))));
+        CHECK(scene.hierarchy.SetTransform(scene.hand, At(3.0, 0.0, 0.0), RigSpace::Local));
+    };
+    const auto isReset = [&]() noexcept {
+        return scene.hierarchy.FirstParent(wheel) == scene.hand &&
+               NearTransform(scene.hierarchy.ControlOffset(wheel), At(1.0, 0.0, 0.0)) &&
+               scene.hierarchy.ControlValue(wheel).AsRotator().yaw == 370.0;
+    };
+    change();
+    CHECK(scene.hierarchy.ResetToInitial(RigElementKind::Control));
+    CHECK(isReset());
+    CHECK(NearTransform(scene.Local(scene.hand), At(3.0, 0.0, 0.0)));
+    change();
+    scene.hierarchy.ResetToInitial();
+    CHECK(isReset() && NearTransform(scene.Local(scene.hand), At(25.0, 0.0, 0.0)));
+
+    // 지금 것을 Initial로 삼으면 셋 다 따라간다.
+    change();
+    scene.hierarchy.StoreAsInitial();
+    CHECK(scene.hierarchy.FirstParent(wheel, RigPoseKind::Initial) == scene.other);
+    CHECK(NearTransform(scene.hierarchy.ControlOffset(wheel, RigSpace::Local, RigPoseKind::Initial),
+                        At(0.0, 7.0, 0.0)));
+    CHECK(scene.hierarchy.ControlValue(wheel, RigPoseKind::Initial).AsRotator().yaw == 730.0);
+}
+
+// 한 종류만 되돌리면 다른 종류와 서로를 따르게 될 수 있다. 그때 가중은 지금 것이 남는다.
+TEST(RigHierarchy_ResetNeverMakesACycle) {
+    RigScene scene;
+    const uint32 pivot = scene.Pivot("pivot", NoElement, At(1.0, 0.0, 0.0));
+    const uint32 control = scene.Control("control", NoElement, RigControlType::Transform);
+    REQUIRE(scene.builder.AddParent(pivot, control, RigParentWeight(1.0)) &&
+            scene.builder.AddParent(control, pivot));
+    REQUIRE(scene.hierarchy.SwitchParent(pivot, NoElement) &&
+            scene.hierarchy.SwitchParent(control, pivot));
+    CHECK(!scene.hierarchy.ResetToInitial(RigElementKind::Pivot));
+    CHECK(scene.hierarchy.FirstParent(pivot) == NoElement);
+    CHECK(scene.hierarchy.FirstParent(pivot, RigPoseKind::Initial) == control);
+    CHECK(scene.hierarchy.FirstParent(control) == pivot);
+    CHECK(NearTransform(scene.Global(pivot), At(1.0, 0.0, 0.0)));
+
+    // 같은 종류끼리 뒤집힌 것은 함께 되돌아온다.
+    RigScene pair;
+    const uint32 hand = pair.Pivot("hand", NoElement, At(1.0, 0.0, 0.0));
+    const uint32 sword = pair.Pivot("sword", hand, At(5.0, 0.0, 0.0));
+    REQUIRE(pair.builder.AddParent(hand, sword));
+    REQUIRE(pair.hierarchy.SwitchParent(sword, NoElement) &&
+            pair.hierarchy.SwitchParent(hand, sword));
+    CHECK(pair.hierarchy.ResetToInitial(RigElementKind::Pivot));
+    CHECK(pair.hierarchy.FirstParent(sword) == hand &&
+          pair.hierarchy.FirstParent(hand) == NoElement);
+    CHECK(NearTransform(pair.Global(sword), At(6.0, 0.0, 0.0)));
+}
+
+// 크기가 0인 축과 음수인 축이 함께 있어도 0이 아닌 축은 정확히 되구한다.
+TEST(RigHierarchy_ZeroAndNegativeScale) {
+    RigScene scene;
+    Transform3d flat = Turned(0.0, 90.0, 0.0, 100.0);
+    flat.scale = Vec3d(-2.0, 0.0, 1.0);
+    const uint32 root = scene.Bone("root", NoElement, flat);
+    const uint32 child = scene.Bone("child", root, At(1.0, 2.0, 3.0));
+    Transform3d target = Turned(0.0, 30.0, 0.0, 110.0);
+    target.scale = Vec3d(-1.0, 1.0, 1.0);
+    REQUIRE(scene.hierarchy.SetTransform(child, target, RigSpace::Global));
+    const Transform3d local = scene.Local(child);
+    // 부모의 앞은 +Y, 오른쪽은 −X다. 오른쪽은 납작해서 앞 값이 남는다.
+    CHECK((local.translation - Vec3d(0.0, 2.0, 0.0)).Length() < 1.0e-9);
+    CHECK((local.scale - Vec3d(0.5, 1.0, 1.0)).Length() < 1.0e-9);
+    REQUIRE(scene.hierarchy.SetTransform(root, flat, RigSpace::Local, RigPoseKind::Initial) &&
+            scene.hierarchy.SetTransform(child, local, RigSpace::Local, RigPoseKind::Initial));
+    CHECK(NearRotation(
+        scene.hierarchy.Transform(child, RigSpace::Global, RigPoseKind::Initial).rotation,
+        target.rotation));
+
+    // 제자리에 남는 자식과 부모를 바꾸는 자식도 앞 값을 지킨다.
+    flat.scale = Vec3d(1.0, 0.0, 1.0);
+    REQUIRE(scene.hierarchy.SetTransform(child, At(1.0, 2.0, 3.0), RigSpace::Local) &&
+            scene.hierarchy.SetTransform(root, flat, RigSpace::Local, RigPoseKind::Current,
+                                         RigChildMotion::Stay));
+    CHECK(math::Abs(scene.Local(child).translation.y - 2.0) < 1.0e-9);
+    const uint32 pivot = scene.Pivot("pivot", NoElement, At(4.0, 5.0, 6.0));
+    REQUIRE(scene.hierarchy.SwitchParent(pivot, root));
+    CHECK(math::Abs(scene.Local(pivot).translation.y - 5.0) < 1.0e-9);
+
+    // 납작한 오프셋도 같다.
+    const uint32 control = scene.Control("control", NoElement, RigControlType::Transform);
+    REQUIRE(scene.hierarchy.SetTransform(control, At(1.0, 2.0, 3.0), RigSpace::Local) &&
+            scene.hierarchy.SetControlOffset(control, flat));
+    REQUIRE(scene.hierarchy.SetTransform(control, At(100.0, 8.0, 9.0), RigSpace::Global));
+    CHECK((scene.Local(control).translation - Vec3d(8.0, 2.0, 9.0)).Length() < 1.0e-9);
+}
+
+// 번호를 기억한 쪽은 옮겨 온 계층에서도 다시 찾아야 한다.
+TEST(RigHierarchy_MoveChangesTheVersion) {
+    RigScene first;
+    (void)first.Bone("a", NoElement, At(0.0, 0.0, 0.0));
+    REQUIRE(first.hierarchy.AddTag(0, first.Text("tag")) &&
+            first.hierarchy.RemoveTag(0, first.Text("tag")));
+    RigHierarchy target(first.allocator);
+    RigHierarchyBuilder builder(target);
+    REQUIRE(builder.AddBone(first.Text("b"), NoElement, At(0.0, 0.0, 0.0)));
+    const uint32 before = target.TopologyVersion();
+    const uint32 moved = first.hierarchy.TopologyVersion();
+    CHECK(before == moved);
+    target = Move(first.hierarchy);
+    CHECK(target.TopologyVersion() != before && target.TopologyVersion() != moved);
+    CHECK(target.Find({RigElementKind::Bone, first.Text("a")}) == 0);
+    CHECK(first.hierarchy.TopologyVersion() != moved && first.hierarchy.ElementCount() == 0);
+
+    // 옮겨 간 객체를 다시 쓸 수 있다.
+    (void)first.Bone("c", NoElement, At(0.0, 0.0, 0.0));
+    CHECK(first.hierarchy.AddTag(0, first.Text("tag")) &&
+          first.hierarchy.HasTag(0, first.Text("tag")));
+    RigHierarchy made(Move(target));
+    CHECK(made.ElementCount() == 1 && target.ElementCount() == 0);
+}
+
 // 아주 긴 사슬도 스택을 쓰지 않는다.
 TEST(RigHierarchy_LongChain) {
     constexpr uint32 Length = 20000;
