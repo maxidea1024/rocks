@@ -29,8 +29,15 @@ public:
         return true;
     }
 
-    // object를 package에 둔다. 표가 차면 거짓이다.
+    // object를 package에 둔다(이미 다른 패키지에 있으면 옮긴다). 표가 차면 거짓이다.
     bool Assign(ObjectHandle object, AssetId package) noexcept {
+        for (usize index = 0; index < objectCount_; ++index) {
+            if (objects_[index].object == object) {
+                objects_[index].package = package;
+                return true;
+            }
+        }
+
         if (objectCount_ == MaxObjects) {
             return false;
         }
@@ -45,6 +52,13 @@ public:
             ++entry->state.saves;
             entry->state.dirty = false;
             entry->state.unsaved = false;
+        }
+    }
+
+    // 고칠 수 없는 패키지로 둔다(읽기 전용 파일이나 plugin).
+    void SetReadOnly(AssetId package, bool readOnly) noexcept {
+        if (Entry* entry = Find(package)) {
+            entry->state.readOnly = readOnly;
         }
     }
 

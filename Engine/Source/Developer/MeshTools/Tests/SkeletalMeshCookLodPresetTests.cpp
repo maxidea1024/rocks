@@ -289,6 +289,9 @@ TEST(SkeletalMeshCookLodPreset_RestoresMovedCloth) {
 TEST(SkeletalMeshLodPresetValues_SwapsAroundApply) {
     CookScene scene;
     REQUIRE(scene.ready && MakeMovedCape(scene, 6, "Body"));
+    // MovedCapeUntouched는 메시가 설정 에셋을 가리키는지도 본다.
+    LodSettingsAsset asset(scene);
+    REQUIRE(asset.ready && asset.Assign());
     SkeletalMeshLodSettings settings(scene.allocator);
     Array<LostClothBinding> lost(scene.allocator);
     REQUIRE(FillPresets(scene, settings));

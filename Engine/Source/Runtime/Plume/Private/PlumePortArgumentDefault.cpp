@@ -1,6 +1,7 @@
 #include <Core/Math/Float16.h>
 #include <Platform/Memory.h>
 #include <Plume/PlumePortArgumentDefault.h>
+#include <Plume/PlumeTypeEditorDefault.h>
 #include <Plume/PlumeTypeRegistry.h>
 
 // 포트 함수 입력 기본값 byte다(Docs/Design/Plume/09-DataPorts/09.7-Pu8aPortFoundation.ko.md
@@ -24,13 +25,17 @@ Result<void> PlumePortArgumentDefaultBytes(const PlumePortArgument& argument, Pl
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 빈 기본값은 모든 성분 0이다. 성분이 있으면 layout 수와 같아야 한다(등록 검사와 같은 규칙).
+    // 빈 기본값은 타입 편집기 기본값이다(UE 핀 기본값 — 09.19.9절 PUD340). 성분이 있으면 layout
+    // 수와 같아야 한다(등록 검사와 같은 규칙).
+    const bool empty = argument.defaultFloats.IsEmpty() && argument.defaultInts.IsEmpty();
+    if (empty) {
+        return PlumeTypeEditorDefaultBytes(type, out);
+    }
+
     const usize floats = layout->floatOffsets.Size();
     const usize halves = layout->halfOffsets.Size();
     const usize ints = layout->int32Offsets.Size();
-    const bool empty = argument.defaultFloats.IsEmpty() && argument.defaultInts.IsEmpty();
-    if (!empty &&
-        (argument.defaultFloats.Size() != floats + halves || argument.defaultInts.Size() != ints)) {
+    if (argument.defaultFloats.Size() != floats + halves || argument.defaultInts.Size() != ints) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -40,10 +45,6 @@ Result<void> PlumePortArgumentDefaultBytes(const PlumePortArgument& argument, Pl
 
     for (usize index = 0; index < layout->valueBytes; ++index) {
         out[index] = 0;
-    }
-
-    if (empty) {
-        return Result<void>::Success();
     }
 
     for (usize index = 0; index < floats; ++index) {

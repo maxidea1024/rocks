@@ -199,7 +199,10 @@ TEST(AssetFirstImport_RefusesUnreadableRecord) {
         options.importRecord = record.View();
         const Array<uint8> leaf =
             Write(env.allocator, *env.source, sources.packages[4].Handle(), options);
-        REQUIRE(!leaf.IsEmpty() && at.scene.files.AddFile("Content/Leaf.rasset", leaf.View()));
+        REQUIRE(!leaf.IsEmpty());
+        // 장면이 기록 없는 Leaf를 이미 두었다.
+        at.scene.files.Remove("Content/Leaf.rasset");
+        REQUIRE(at.scene.files.AddFile("Content/Leaf.rasset", leaf.View()));
         const AssetImportSourceInput single[] = {{StringView(), at.source.View()}};
         AssetService service(env.allocator, at.scene.layout, at.scene.Config(env));
         REQUIRE(service.Initialize());

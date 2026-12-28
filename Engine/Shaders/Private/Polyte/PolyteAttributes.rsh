@@ -73,16 +73,27 @@ float3 DecodePolyteNormal(uint packed, uint bits) {
     return normalize(float3(x, y, height));
 }
 
-// 법선과 수직인 단위 벡터다. tangent 각이 0인 방향이다.
+// 법선과 수직인 단위 벡터다.
 float3 PolytePerpendicular(float3 normal) {
     return abs(normal.z) > abs(normal.x) ? normalize(float3(0.0, normal.z, -normal.y))
                                          : normalize(float3(-normal.y, normal.x, 0.0));
 }
 
-float3 DecodePolyteTangent(uint angle, float3 normal, uint bits) {
-    const float3 first = PolytePerpendicular(normal);
+// 저장한 법선이 |z| > |x|인가다. tangent 각을 재는 축을 정한다. 팔면체 격자에는 둘이 꼭 같은 법선이 많아 float로 견주면
+// 인코더와 다른 축을 고를 수 있으므로, 푼 좌표에 격자의 가장 큰 번호를 곱한 정수로 견준다(C++ PolyteTangentFrameOf와 같은 식).
+bool PolyteSwapsTangentAxes(uint packed, uint bits) {
+    const uint last = PolyteBitMask(bits);
+    const int2 place = abs(int2(uint2(packed, packed >> bits) & last) * 2 - int(last));
+    const int height = int(last) - place.x - place.y;
+    return abs(height) > abs(place.x - max(-height, 0));
+}
+
+// swapsAxes는 PolyteSwapsTangentAxes의 답이다.
+float3 DecodePolyteTangent(uint angle, float3 normal, bool swapsAxes, uint bits) {
+    const float3 first =
+        swapsAxes ? normalize(float3(0.0, normal.z, -normal.y)) : normalize(float3(-normal.y, normal.x, 0.0));
     // C++는 z가 큰 법선의 축을 뒤집어 구한다. 외적의 부호도 따라 뒤집힌다.
-    const float3 second = abs(normal.z) > abs(normal.x) ? cross(first, normal) : cross(normal, first);
+    const float3 second = swapsAxes ? cross(first, normal) : cross(normal, first);
     const float radians = float(angle) * (6.283185307179586 / float(1u << bits));
     return first * cos(radians) + second * sin(radians);
 }
@@ -90,13 +101,15 @@ float3 DecodePolyteTangent(uint angle, float3 normal, uint bits) {
 PolyteVertexFrame LoadPolyteVertexFrame(ByteAddressBuffer pages, PolyteAttributeLayout attributes, uint vertexIndex) {
     uint bit = vertexIndex * attributes.stride;
     PolyteVertexFrame frame;
-    frame.normal = DecodePolyteNormal(TakePolyteAttributeBits(pages, attributes, bit, attributes.normalBits * 2u),
-                                      attributes.normalBits);
+    const uint normalCode = TakePolyteAttributeBits(pages, attributes, bit, attributes.normalBits * 2u);
+    frame.normal = DecodePolyteNormal(normalCode, attributes.normalBits);
     frame.tangent = 0.0.xxx;
     frame.binormalSign = 1.0;
     if (attributes.tangentBits != 0u) {
         const uint angle = TakePolyteAttributeBits(pages, attributes, bit, attributes.tangentBits);
-        frame.tangent = DecodePolyteTangent(angle, frame.normal, attributes.tangentBits);
+        frame.tangent =
+            DecodePolyteTangent(angle, frame.normal, PolyteSwapsTangentAxes(normalCode, attributes.normalBits),
+                                attributes.tangentBits);
         frame.binormalSign = TakePolyteAttributeBits(pages, attributes, bit, 1u) != 0u ? -1.0 : 1.0;
     }
 

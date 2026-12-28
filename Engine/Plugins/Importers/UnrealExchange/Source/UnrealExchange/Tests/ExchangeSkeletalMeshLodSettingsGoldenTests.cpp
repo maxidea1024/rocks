@@ -104,7 +104,7 @@ TEST(UnrealExchange_GoldenSkeletalMeshLodSettings) {
         CHECK(tool.Info(info) == 0);
         CHECK(tool.Out("lodHysteresis=0.0625") && tool.Out("weightOfPrioritization=2.5") &&
               tool.Out("bone=Tip") && tool.Out("percentTriangles=0.5") &&
-              tool.Out("minLod.defaultValue=1") && tool.Out("lods[1].sectionsToPrioritize[0]=0") &&
+              tool.Out("minLod.defaultValue=1") && tool.Out("lods[1].sectionsToPrioritize=0") &&
               tool.Out("lods[1].bakePose=/Game/Unreal/Game/RxGoldenLods/SK_Column/SkeletalMeshes/"
                        "SK_Column_Anim"));
         String before(allocator);

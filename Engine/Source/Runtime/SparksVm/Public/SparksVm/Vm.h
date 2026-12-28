@@ -78,7 +78,9 @@ enum class VmFaultKind : uint8 {
     // 없으므로 엔진 구현의 오류다).
     StrippedCode,
     // 시계가 멈춘 session(VmSession::SetClockStopped)에서 기다리거나 실행을 떼어 냈다.
-    ClockStopped
+    ClockStopped,
+    // 에디터 버튼이 부른 코드가 되돌릴 수 없는 것을 바꾸려 했다(host — ScriptRuntime 55장 13b-D6).
+    EditRefused
 };
 
 ROCKS_SPARKSVM_API const char* VmFaultKindName(VmFaultKind kind) noexcept;
