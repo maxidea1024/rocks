@@ -51,7 +51,7 @@ World 모듈은 에셋 모듈에 의존하지 않으므로 목록의 칸은 `Sof
 4. 판정은 볼륨을 고른 뒤, Polyte 섹션과 GPU Scene을 갱신하기 전에 한다. 볼륨의 선택, 기능의 켜짐, show flag가 그대로고 목록이 있는 행이 더해지지 않았으면 바로 돌아온다. 판정이 바뀐 행은 모양이 바뀐 행이 된다.
 5. 편집 선택 bit가 켜진 행은 빼지 않는다. 선택은 에디터의 장면에만 있다. UE는 다르다. 고른 물체를 투명한 머티리얼로 바꾸어 윤곽선만 보이고(`E/Private/StaticMeshSceneProxy.cpp:1851`), 그림자는 선택을 보지 않는다. Rocks는 고른 물체를 머티리얼과 그림자까지 그대로 보인다. 가상 텍스처에 그려지기 전의 모양을 확인하면서 옮길 수 있어야 하기 때문이다.
 6. show flag는 `ViewDesc::showVirtualTexturePrimitives`이고 에디터 view에서만 뜻이 있다. 한 packet의 view 가운데 하나라도 켜면 3의 플래그를 지우지 않고, 켜지 않은 view는 자기 보이는 행에서 그 물체를 뺀다. 경로 추적 view는 화면에서 나간 광선에만 보이지 않게 한다. 이때 그림자와 간접 조명은 두 view에 모두 남는다. 켜는 쪽이 진단용이라 장면을 둘로 나누지 않는다.
-7. 지형도 같은 판정(`VirtualTexturePrimitives`)을 쓴다. `RenderTerrainTable`은 게임이 보낸 `visibleInMainPass`와 `castShadow`를 따로 갖고, `Desc(row)`에는 판정을 거친 값을 둔다. 그림자, voxel, 광선 추적, Polyte의 선택이 모두 이 값을 읽으므로 자리마다 분기를 두지 않는다. Polyte 지형은 묶음의 component 하나라도 주 pass에서 빠지면 묶음 전체를 heightmap으로 그리는 기존 규칙(지형 16.6절)을 따른다.
+7. 지형도 같은 판정(`VirtualTexturePrimitives`)을 쓴다. `RenderTerrainTable`은 게임이 보낸 `visibleInMainPass`와 `castShadow`를 따로 갖고, `Desc(row)`에는 판정을 거친 값을 둔다. 그림자, voxel, 광선 추적, Polyte의 선택이 모두 이 값을 읽는다. 지형의 값 교체와 선택 표시의 변경은 같은 행을 고쳐 쓰므로, 그때마다 판정을 다시 한다. 판정이 바뀐 행은 행의 revision이 오른다. show flag를 켠 view가 있으면(6) 켜지 않은 view는 보이는 지형과 광선 추적의 지형에서 그 component를 스스로 뺀다. 그런 component가 있는 묶음은 view마다 모양이 다르므로 Polyte 메시로 대신하지 않는다. Polyte 지형은 묶음의 component 하나라도 주 pass에서 빠지면 묶음 전체를 heightmap으로 그리는 기존 규칙(지형 16.6절)을 따른다.
 
 ## 8.3 다시 그리기
 
@@ -82,16 +82,28 @@ World 모듈은 에셋 모듈에 의존하지 않으므로 목록의 칸은 `Sof
 - 각 level에서 겹치는 이은 타일을 다시 그리기에 넣는다(3.4절).
 - 우선순위: 에디터에서 고른 물체와 `Invalidate(High)`가 먼저다. UE는 물체의 변경이 늘 보통이다.
 
-**지형.** 렌더 장면(`RenderSceneSubsystem`)은 지형의 heightmap과 weightmap에서 고친 사각형을 이미 받는다(`UpdateTextureRegion`, Renderer 45장). 그 사각형을 component의 칸으로 바꿔 packet의 `terrainTextureEdits`에 싣는다. Terrain 모듈이 따로 알릴 것은 없다.
+**지형.** 렌더 장면(`RenderSceneSubsystem`)은 지형의 heightmap과 weightmap에서 고친 사각형을 이미 받는다(`UpdateTextureRegion`, Renderer 45장). 그 사각형을 component의 정점 범위로 바꿔 그 component의 **값 교체에 함께 싣는다**(`TerrainRenderDesc::virtualTextureEdit`). 높이를 고친 component는 원래 값 교체를 보내고, weight를 고친 것은 가상 텍스처에 그릴 때만 보낸다. 고친 범위와 새 bounds가 다른 packet으로 갈라지지 않는다. 갈라지면 옛 bounds로 정한 범위가 볼륨의 다른 자리를 가리킨다.
 
-1. heightmap은 그 texel을 읽는 component의 것이고, weightmap은 그 텍스처를 읽는 머티리얼을 쓰는 component의 것이다. `virtualTextures`가 빈 component에는 만들지 않는다.
-2. **mip 0의 사각형만 본다.** 낮은 mip은 mip 0에서 만들므로 mip 0이 그대로면 바뀌지 않는다. 낮은 mip의 texel은 넓어서, 그것까지 칸으로 바꾸면 붓을 댈 때마다 component 전체가 된다.
-3. subsection의 경계에서는 texel이 겹치므로 texel마다 자기 subsection의 칸으로 바꾼다. bilinear 필터가 옆 칸까지 닿으므로 사방으로 한 칸 넓힌다.
-4. component마다 사각형 하나로 합쳐 다음 packet에 싣는다. packet이 거부되면 다음에 싣는다. 아직 보내지 않은 component의 것은 버린다. 추가가 전체를 다시 그린다.
+1. heightmap은 그 texel을 읽는 component의 것이고, weightmap은 자기 텍스처 목록(`TerrainRenderDesc::weightmaps`)에 그것이 있는 component의 것이다. `virtualTextures`가 빈 component에는 만들지 않는다.
+2. **mip 0의 사각형으로 정한다.** 낮은 mip은 mip 0에서 만든다. 낮은 mip의 texel은 넓어서, 그것까지 범위로 바꾸면 붓을 댈 때마다 component 전체가 된다. 낮은 mip의 갱신이 이미 모은 범위 밖에 닿으면 그 texel이 덮는 자리도 넣는다. mip 0만 올라가고 낮은 mip이 실패했다가 뒤늦게 올라가는 때다.
+3. subsection의 경계에서는 texel이 겹치므로 texel마다 자기 subsection의 정점으로 바꾼다.
+4. component마다 사각형 하나로 합친다. packet이 거부되면 다음에 싣고, 받아들여지면 비운다. 아직 보내지 않은 component의 것은 버린다. 추가가 전체를 다시 그린다.
 5. 렌더러는 사각형에 component의 높이 범위를 더해 세계 상자로 바꾼다. 높이 범위는 값 교체의 앞과 뒤를 합친 것이다.
-6. component의 해시에는 변환, Actor의 위치, 칸 수와 시작 칸, heightmap의 id와 배치, weightmap의 배치, 고른 머티리얼과 그 구조 번호와 텍스처 목록, LOD 범위와 높이 방식과 `lodBias`, 정렬 우선순위가 들어간다. **bounds와 heightmap의 내용 번호는 넣지 않는다.** 높이를 고치면 둘 다 바뀌는데, 넣으면 붓이 닿은 자리만 다시 그리는 뜻이 없어진다.
-7. 붓이 새 텍스처를 만드는 때(layer의 첫 칠, heightmap 교체)에는 해시가 달라져 component 전체를 다시 그린다.
+6. component의 해시에는 변환, Actor의 위치, 칸 수와 시작 칸, heightmap의 id와 배치, weightmap의 배치, 고른 머티리얼과 그 구조 번호와 고른 까닭, 그리는 LOD의 범위와 높이 방식, `virtualTexture.lodBias`와 `cullMips`와 `minCoverage`, heightmap의 mip bias(`TerrainRenderDesc::lodBias`), 정렬 우선순위가 들어간다. **bounds와 heightmap의 내용 번호는 넣지 않는다.** 높이를 고치면 둘 다 바뀌는데, 넣으면 붓이 닿은 자리만 다시 그리는 뜻이 없어진다. 머티리얼의 텍스처 파라미터도 넣지 않는다. 넣으면 다른 까닭으로 해시를 다시 볼 때만 반영되어 결과가 편집 순서에 달린다.
+7. 붓이 새 텍스처를 만드는 때(layer의 첫 칠, heightmap 교체)에는 머티리얼이나 heightmap의 id가 달라져 component 전체를 다시 그린다.
 8. 지형을 고르고 편집하면 우선순위가 `High`다. 고른 물체의 규칙 그대로다.
+
+고친 높이가 닿는 거리는 그리는 LOD에 달렸다. 정점은 그 LOD의 heightmap mip에서 높이를 읽는다. texel 하나를 고치면 LOD L의 정점 하나가 움직이고, 그 정점을 쓰는 삼각형이 격자 두 칸까지 바뀐다. LOD L의 격자 한 칸은 2^(L+1)칸을 넘지 않는다. 둘로 나누어 넓힌다.
+
+- 가장 자세한 LOD(강제 LOD가 있으면 그 LOD)가 0이면 사각형을 한 칸, 아니면 2^(L+2)칸 넓히고 component 안으로 자른다.
+- 더 거친 LOD는 거친 페이지에서만 고른다. 6.2절 3의 식에서 그 거리는 페이지 폭의 2^(`lodBias` + 2) × q ÷ d배를 넘지 않는다(q는 칸 하나의 세계 크기, d는 component의 지름). 다시 그릴 상자마다 이 비율(`pageMargin`)을 함께 적고, level마다 그 level의 페이지 폭을 곱해 더 넓힌다. 63칸 component에 `lodBias` 0이면 페이지 폭의 4%다. 가장 거친 LOD의 거리를 모든 level에 쓰면 붓을 댈 때마다 component 전체를 다시 그린다.
+- weight만 고쳤거나 사각형으로 그리는 지형은 정점의 높이가 바뀌지 않는다. 한 칸만 넓힌다. bilinear 필터가 옆 칸까지 닿기 때문이다.
+
+지형은 추가하고 빼는 대신 값을 그 자리에서 바꾼다. 그래서 행마다 기억하는 것을 이렇게 다룬다.
+
+- `virtualTextures` 목록이 바뀌면 옛 목록의 옛 상자를 다시 그리고 새로 그리는 것으로 친다. 목록에서 뺀 가상 텍스처에 지형이 남지 않는다.
+- 해시는 지형 표가 바뀌었거나 머티리얼의 판이나 상태가 바뀐 적용에서 가상 텍스처에 그리는 **모든** 지형 행을 다시 본다. LOD 격자의 칸은 다른 component가 들고 날 때도 바뀌기 때문이다. 지형의 행은 많아야 수천이다.
+- 그림이 있는 조건은 "살아 있고, 게임이 보이게 했고, LOD 격자의 칸이 있고, 직전 프레임에 지형 자료가 상한을 넘지 않았다"이다. 조건이 바뀌면 옛 상자나 새 상자를 다시 그린다.
 
 머티리얼의 파라미터만 바꾼 것(`SetMaterialParameter…`)은 물체와 같이 다시 그리지 않는다.
 
