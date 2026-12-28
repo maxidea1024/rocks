@@ -21,6 +21,10 @@ VertexInputVaryings RadiaCardCaptureVertex(VertexInputAttributes input, uint ins
 void RadiaCardCapturePixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace,
                            out float4 albedo : SV_Target0, out float4 normal : SV_Target1,
                            out float4 emissive : SV_Target2) {
+#if defined(VERTEX_INPUT_TERRAIN)
+    // 지형의 마스크는 구멍이다. 전역 거리장도 구멍에는 표면이 없다(37.5s절 1).
+    MeshPassClipMask(MeshPassMaterialPixelInputs(varyings, isFrontFace));
+#endif
     const RadiaCardTexel texel = MakeRadiaCardTexel(varyings, isFrontFace);
     albedo = texel.albedo;
     normal = texel.normal;

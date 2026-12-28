@@ -43,7 +43,12 @@ enum class PathTranslucencyMaterial : rocks::uint8 {
     // 빛을 흡수하지 않는 거친 판(MaterialScenePathEnergy.h)이다.
     RoughMetal,
     White,
-    RoughGlass
+    RoughGlass,
+    // 볼륨 조명을 받는 반투명 판(MaterialScenePathVolumeLit.h)이다.
+    VolumeLitNonDirectional,
+    VolumeLitDirectional,
+    // 블렌드가 holdout인 판(MaterialScenePathHoldout.h)이다.
+    AlphaHoldout
 };
 
 struct PathTranslucencyBox {
@@ -51,9 +56,11 @@ struct PathTranslucencyBox {
     rocks::Vec3d half;
     PathTranslucencyMaterial material = PathTranslucencyMaterial::LitConstant;
     bool receivesDecals = true;
+    // holdout인 인스턴스다.
+    bool holdout = false;
 };
 
-inline constexpr rocks::uint32 PathTranslucencyMaxBoxes = 6;
+inline constexpr rocks::uint32 PathTranslucencyMaxBoxes = 7;
 
 // 광선이 상자의 앞면으로 들어가는 거리와 그 면의 축이다. 만나지 않으면 거리가 음수, 상자 안에서
 // 시작하면 0이다.
@@ -70,6 +77,13 @@ PathBoxFace EnterPathBox(const PathTranslucencyBox& box, const rocks::Vec3d& sta
 bool PathBoxFillsPixel(const PathTranslucencyBox& box, const radia_test::RadiaCameraRays& rays,
                        const rocks::Vec3d& start, rocks::uint32 column, rocks::uint32 row,
                        rocks::uint32 axis) noexcept;
+
+// 상자의 모서리 하나라도 픽셀 필터를 지나는가다. 거짓이면 상자가 필터를 모두 덮거나 전혀 덮지
+// 않는다. 가려진 모서리도 센다. 얇은 판의 귀는 필터의 네 귀 사이로 들어올 수 있어 네 귀만 봐서는
+// 모른다.
+bool PathBoxEdgeCrossesPixel(const PathTranslucencyBox& box,
+                             const radia_test::RadiaCameraRays& rays, const rocks::Vec3d& start,
+                             rocks::uint32 column, rocks::uint32 row) noexcept;
 
 // 자기 상자를 그리지 않는 내용이면 비어 있다.
 rocks::Span<const PathTranslucencyBox>

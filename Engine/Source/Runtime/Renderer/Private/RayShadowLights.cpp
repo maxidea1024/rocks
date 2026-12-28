@@ -10,8 +10,7 @@ namespace rocks::render {
 
 namespace {
 
-// 광원 데이터에서 그림자 표지와 contact shadow·층의 칸이다(LightGrid.h의 표).
-constexpr uint32 LightFlagsRow = 5;
+// 광원 데이터에서 contact shadow·층의 칸이다(LightGrid.h의 표).
 constexpr uint32 LightContactRow = 9;
 
 // 고를 광원 하나와 그 순서다.
@@ -68,7 +67,7 @@ bool RayShadowLightHasSize(const RenderLightDesc& light) noexcept {
 
 bool ViewReadsRayShadows(const RenderView& view) noexcept {
     return view.renderPath == RenderPath::Deferred && view.lighting && view.directLighting &&
-           !view.wireframe && !view.pathTraced;
+           !view.IsViewModePass() && !view.pathTraced;
 }
 
 Result<void> SelectRayShadowLights(const RenderView& view, const ViewLights& lights,
@@ -87,9 +86,12 @@ Result<void> SelectRayShadowLights(const RenderView& view, const ViewLights& lig
             directional ? lights.directional[index] : lights.local[index - grid.directionalCount];
         const RenderLightDesc& light = table.Desc(row);
         const float packedFlags =
-            grid.forwardLightData[index * ForwardLightFloat4Count + LightFlagsRow].z;
+            grid.forwardLightData[index * ForwardLightFloat4Count + ForwardLightFlagsRow].z;
         const uint32 flags = static_cast<uint32>(packedFlags + 0.5f);
-        if (!LightTracesRayShadow(light, (flags & ForwardLightFlagShadows) != 0, settings)) {
+        // 그림자가 구운 mask뿐인 광원은 동적 그림자가 없다(Docs/Design/RayScene 7.1절).
+        const bool castsDynamicShadows =
+            (flags & ForwardLightFlagShadows) != 0 && (flags & ForwardLightFlagMaskOnly) == 0;
+        if (!LightTracesRayShadow(light, castsDynamicShadows, settings)) {
             continue;
         }
 

@@ -16,6 +16,7 @@ namespace {
 
 constexpr double NanosecondsPerSecond = 1e9;
 constexpr double PercentScale = 100.0;
+constexpr double BytesPerMebibyte = 1024.0 * 1024.0;
 
 StringView SeverityName(IgnisDiagnosticSeverity severity) noexcept {
     switch (severity) {
@@ -51,6 +52,10 @@ StringView ResultName(LightBakeResult result) noexcept {
 
 double Seconds(uint64 nanoseconds) noexcept {
     return static_cast<double>(nanoseconds) / NanosecondsPerSecond;
+}
+
+double Mebibytes(uint64 bytes) noexcept {
+    return static_cast<double>(bytes) / BytesPerMebibyte;
 }
 
 } // namespace
@@ -103,6 +108,10 @@ Result<void> BakeLightingReport::Write(const LightBakeOutcome& outcome) noexcept
         if (auto written = WriteStatistics(level); !written) {
             return written;
         }
+    }
+
+    if (auto written = WriteVolume(outcome.volume); !written) {
+        return written;
     }
 
     return WriteSummary(outcome);
@@ -175,10 +184,39 @@ Result<void> BakeLightingReport::WriteStatistics(const LightBakeLevelStatistics&
         }
     }
 
-    if (auto ended = line.TryAppendFormat(", {} of {} texels invalid\n", level.invalidTexels,
-                                          level.coveredTexels);
-        !ended) {
+    if (auto counted = line.TryAppendFormat(", {} of {} texels invalid", level.invalidTexels,
+                                            level.coveredTexels);
+        !counted) {
+        return counted;
+    }
+
+    if (level.volumeBricks != 0) {
+        if (auto counted = line.TryAppendFormat(", {} volume lightmap bricks ({:.1f} MiB)",
+                                                level.volumeBricks, Mebibytes(level.volumeBytes));
+            !counted) {
+            return counted;
+        }
+    }
+
+    if (auto ended = line.TryAppend("\n"); !ended) {
         return ended;
+    }
+
+    return output.write(output.context, results, line.View());
+}
+
+Result<void> BakeLightingReport::WriteVolume(const LightBakeVolumeStatistics& volume) noexcept {
+    if (volume.bricks == 0) {
+        return Result<void>::Success();
+    }
+
+    StringBuilder<LineBytes> line(allocator);
+    if (auto formatted = line.TryAppendFormat(
+            "volume lightmap: {} bricks, {} samples invalid, {} buried and {} redundant bricks "
+            "removed\n",
+            volume.bricks, volume.invalidSamples, volume.buriedBricks, volume.trimmedBricks);
+        !formatted) {
+        return formatted;
     }
 
     return output.write(output.context, results, line.View());

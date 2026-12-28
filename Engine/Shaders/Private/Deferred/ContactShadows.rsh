@@ -97,13 +97,14 @@ float ContactShadowRayCast(float3 P, float3 L, float rayLength, float dither, bo
 
 // 광원 하나의 contact shadow 가림이다(0이면 없음 — UE ApplyContactShadowWithShadowTerms의 ContactShadowOcclusion, 호출자가
 // SurfaceShadow·TransmissionShadow에 1 − 가림을 곱한다). lengthField는 광원 데이터 칸 9 x(WS면 음수), eligible은 UE가
-// clustered 묶음에서 빼는 광원(칸 9 w), castsShadows는 동적 그림자(UE ShadowedBits > 1)다. opacity는 GBuffer D a(UE
+// clustered 묶음에서 빼는 광원(칸 9 w)이다. castsShadows는 구운 그림자까지 포함한 그림자(UE ShadowedBits != 0),
+// castsDynamicShadows는 동적 그림자(UE ShadowedBits > 1)다. opacity는 GBuffer D a(UE
 // ContactShadowOpacity), viewDepth는 장면 깊이다. 머티리얼 규칙(DIRECT_LIGHTING_MATERIAL_CONTACT_SHADOWS — 34.2절
 // RS10f)은 평가 대상 표지를 보지 않고(UE forward 경로는 광원별 pass 구분이 없다) Deferred view(VIEW_FLAG_DEFERRED —
 // UE !FORWARD_SHADING)에서만 모든 광원을 0.2 × 화면 배율로 추적한다.
 float ContactShadowOcclusion(float lengthField, float castingIntensity, float nonCastingIntensity, bool eligible,
-                             bool castsShadows, uint shadingModel, float opacity, float3 P, float3 L, float viewDepth,
-                             float4 svPosition) {
+                             bool castsShadows, bool castsDynamicShadows, uint shadingModel, float opacity, float3 P,
+                             float3 L, float viewDepth, float4 svPosition) {
 #if DIRECT_LIGHTING_MATERIAL_CONTACT_SHADOWS
     if ((viewFlags & VIEW_FLAG_DEFERRED) == 0u) {
         return 0.0;
@@ -117,11 +118,11 @@ float ContactShadowOcclusion(float lengthField, float castingIntensity, float no
     // UE GetScreenRayLengthMultiplierForProjectionType(SceneDepth).y — 원근은 tan(반 FOV y) × 깊이, 직교는 1이다.
     const float screenScale = CONTACT_SHADOW_ORTHOGRAPHIC() ? 1.0 : clipToView[1][1] * viewDepth;
     float rayLength = 0.0;
-    if (castsShadows && lengthField != 0.0) {
+    if (castsDynamicShadows && lengthField != 0.0) {
         rayLength = lengthField < 0.0 ? -lengthField : lengthField * screenScale;
     }
 
-    if (!castsShadows && shadingModel == ShadingModelHair) {
+    if (!castsDynamicShadows && shadingModel == ShadingModelHair) {
         rayLength = ContactShadowHairScreenLength * screenScale;
     }
 

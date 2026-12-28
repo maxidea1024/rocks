@@ -1,3 +1,5 @@
+#include <Base/InitializerList.h>
+#include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -125,6 +127,111 @@ TEST(VolumetricFog_SkyLightingColumnMatchesAnalytic) {
     CHECK(math::Abs(column.x - 0.5 * covered) <= FogTolerance);
     CHECK(math::Abs(column.y - 1.0 * covered) <= FogTolerance);
     CHECK(math::Abs(column.z - 1.5 * covered) <= FogTolerance);
+}
+
+// 구운 산란광의 위상(30.7.3절 RL16): 한 방향에서 오는 빛의 SH 계수를 넣으면 g가 양일 때 그 빛을
+// 바라보는 쪽이 가장 밝고, 두 band의 합(band 0 + g × band 1 × cos)과 같다. UE의 부호는 x·y축에서
+// 어긋난다.
+TEST(VolumetricFog_BakedPhaseFollowsTheLight) {
+    constexpr double Band0 = 0.282095;
+    constexpr double Band1 = 0.488603;
+    constexpr double Distribution = 0.3;
+    const Vec3d axes[] = {Vec3d(1.0, 0.0, 0.0), Vec3d(0.0, 1.0, 0.0), Vec3d(0.0, 0.0, 1.0),
+                          Vec3d(-0.48, 0.6, -0.64)};
+    for (const Vec3d& toLight : axes) {
+        const float value[] = {static_cast<float>(Band0), static_cast<float>(-Band1 * toLight.y),
+                               static_cast<float>(Band1 * toLight.z),
+                               static_cast<float>(-Band1 * toLight.x)};
+        const Vec3 coefficients[] = {
+            Vec3(value[0], 2.0f * value[0], 0.0f), Vec3(value[1], 2.0f * value[1], 0.0f),
+            Vec3(value[2], 2.0f * value[2], 0.0f), Vec3(value[3], 2.0f * value[3], 0.0f)};
+        const auto lightAlong = [&](const Vec3d& direction) noexcept {
+            return render::EvaluateVolumetricFogBakedLight(coefficients, Distribution, direction,
+                                                           2.0);
+        };
+        const Vec3d toward = lightAlong(toLight);
+        const Vec3d away = lightAlong(-toLight);
+        const double pi = math::Pi<double>;
+        CHECK(math::Abs(toward.x - (Band0 + Distribution * Band1) * 2.0 / pi) <= FogTolerance);
+        CHECK(math::Abs(away.x - (Band0 - Distribution * Band1) * 2.0 / pi) <= FogTolerance);
+        CHECK(math::Abs(toward.y - 2.0 * toward.x) <= FogTolerance);
+        CHECK(toward.z == 0.0);
+    }
+
+    // 음수가 되는 방향은 0에서 자른다.
+    const Vec3 backward[] = {Vec3(0.1f, 0.1f, 0.1f), Vec3(), Vec3(1.0f, 1.0f, 1.0f), Vec3()};
+    CHECK(render::EvaluateVolumetricFogBakedLight(backward, 0.9, Vec3d(0.0, 0.0, -1.0), 1.0).x ==
+          0.0);
+}
+
+// 볼륨 라이트맵 상수(30.7.3절): 볼륨이 없으면 배율과 가림 스위치가 0이고, 있으면 안개의 배율을
+// 그대로 두며 가림은 그림자를 드리우는 Stationary sky light일 때만 켠다.
+TEST(VolumetricFog_VolumeLightmapConstants) {
+    render::RenderHeightFogDesc fog = UniformFog(1.0e-5);
+    fog.volumetricFogStaticLightingScatteringIntensity = 1.5f;
+    const render::VolumetricFogSettings settings;
+    const render::VolumetricFogView volume =
+        render::ComputeVolumetricFogView(fog, settings, TestView());
+    render::HeightFogConstants constants{};
+    render::ApplyVolumetricFogConstants(fog, settings, volume, 1.0f, constants);
+    const float bias = constants.volumetricFogLighting.x;
+    using Sky = render::RenderSkyLightDiffuse;
+    struct SkyCase {
+        Sky diffuse;
+        bool isStationary;
+    };
+    const SkyCase skies[] = {{Sky::Dynamic, false},
+                             {Sky::Baked, false},
+                             {Sky::BakedInLightmap, true},
+                             {Sky::OccludedInLightmap, true}};
+    for (const SkyCase& sky : skies) {
+        for (const bool castsShadows : {false, true}) {
+            render::ApplyVolumetricFogVolumeLightmap(true, sky.diffuse, castsShadows, constants);
+            CHECK(constants.volumetricFogLighting.z == 1.5f);
+            CHECK(constants.volumetricFogLighting.w ==
+                  (sky.isStationary && castsShadows ? 1.0f : 0.0f));
+        }
+    }
+
+    render::ApplyVolumetricFogVolumeLightmap(false, Sky::OccludedInLightmap, true, constants);
+    CHECK(constants.volumetricFogLighting.z == 0.0f && constants.volumetricFogLighting.w == 0.0f);
+    CHECK(constants.volumetricFogLighting.x == bias);
+}
+
+// 구운 셀 값(30.7.3절): 구운 빛은 sky 산란광과 같은 자리에 더하고, 두 가림은 sky와 광원에만
+// 곱한다. 목록보다 뒤의 slice는 기본값이다.
+TEST(VolumetricFog_BakedCellsLightTheColumn) {
+    const render::RenderHeightFogDesc fog = UniformFog(2.0e-4);
+    const render::VolumetricFogSettings settings;
+    const render::VolumetricFogView volume =
+        render::ComputeVolumetricFogView(fog, settings, TestView());
+    REQUIRE(volume.enabled);
+    render::VolumetricFogColumnInputs inputs;
+    inputs.rayDirection = Vec3d(1.0, 0.0, 0.0);
+    inputs.cosToForward = 1.0;
+    inputs.toLight = Vec3d(0.0, 0.0, 1.0);
+    inputs.skyLighting = Vec3d(0.5, 1.0, 1.5);
+    const Vec4d sky = render::EvaluateVolumetricFogColumn(fog, volume, inputs);
+
+    SystemAllocator allocator;
+    Array<render::VolumetricFogBakedCell> cells(allocator);
+    REQUIRE(cells.TryResize(static_cast<usize>(volume.grid.z)).IsOk());
+    for (render::VolumetricFogBakedCell& cell : cells) {
+        cell.light = Vec3d(0.25, 0.5, 0.75);
+        cell.skyVisibility = 0.5;
+        cell.sunVisibility = 0.0;
+    }
+
+    inputs.lightColor = Vec3d(4.0, 4.0, 4.0);
+    inputs.bakedCells = cells.View();
+    const Vec4d baked = render::EvaluateVolumetricFogColumn(fog, volume, inputs);
+    CHECK(math::Abs(baked.x - sky.x) <= FogTolerance);
+    CHECK(math::Abs(baked.y - sky.y) <= FogTolerance);
+    CHECK(math::Abs(baked.z - sky.z) <= FogTolerance);
+    CHECK(baked.w == sky.w);
+
+    inputs.bakedCells = cells.View().Left(1);
+    CHECK(render::EvaluateVolumetricFogColumn(fog, volume, inputs).x > baked.x);
 }
 
 // Volume 머티리얼 입자의 구(53.13d절 FU13d): 열 전체를 덮는 구는 균일 매질의 해석 해와 같고, 열을

@@ -9,6 +9,7 @@
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/RenderScene.h>
 #include <Renderer/Renderer.h>
+#include <RenderData/RenderPolyteReport.h>
 #include <Shared/GpuSceneLayout.h>
 #include <Task/WorkerScheduler.h>
 #include <TestSupport/Test.h>
@@ -124,6 +125,36 @@ TEST(RenderMeshTable_PolyteAndEmptySections) {
     CHECK(ValidateRenderMeshDesc(mesh).Error() == ErrorCode::InvalidArgument);
 }
 
+// 스킨 메시의 Polyte는 본 수가 메시와 같아야 하고, morph나 천과 함께 있을 수 없다(8.1절).
+TEST(RenderMeshTable_SkinnedPolyte) {
+    constexpr uint32 Bones = 6;
+    SystemAllocator allocator;
+    polyte_test::TestMesh sphere(allocator);
+    polyte_test::MakeSphere(sphere, 24, 48, 1);
+    polyte_test::TestSkin skin(allocator);
+    skin.Fill(sphere, 4, Bones);
+    StreamedMesh polyte(allocator);
+    polyte.Build(sphere, 1, 1, &skin);
+    PageSource source(allocator, polyte);
+    const RenderMeshPolyteDesc desc = polyte.Desc(&source);
+    CHECK(desc.counts.bones == Bones);
+    renderer_test::SkinnedBoxMesh box(50.0, Bones);
+    box.desc.polyte = &desc;
+    CHECK(ValidateRenderMeshDesc(box.desc));
+
+    RenderMeshDesc wrong = box.desc;
+    wrong.boneCount = Bones + 1;
+    CHECK(ValidateRenderMeshDesc(wrong).Error() == ErrorCode::InvalidArgument);
+
+    RenderMeshDesc morphed = box.desc;
+    morphed.morphTargetCount = 1;
+    morphed.morphOffsets.buffer = RenderBufferRef{SlotHandle{4, 1}};
+    morphed.morphEntries.buffer = RenderBufferRef{SlotHandle{5, 1}};
+    CHECK(ValidateRenderMeshDesc(morphed).Error() == ErrorCode::InvalidArgument);
+    morphed.polyte = nullptr;
+    CHECK(ValidateRenderMeshDesc(morphed));
+}
+
 struct RendererBench {
     RendererBench() noexcept
         : scheduler(allocator), polyte(allocator), source(allocator, polyte), mesh(50.0),
@@ -225,5 +256,69 @@ TEST(Renderer_RejectedPolyteMeshesReleaseTheSource) {
     REQUIRE(bench.Frame(changes));
     CHECK(broken.releases == 1 && polyte.RowOf(4) == NoPolyteMesh);
     CHECK(bench.renderer.Meshes().Find(BoxMeshId(4)) == nullptr);
+}
+
+// 스킨 메시를 Polyte로 그리는지를 packet의 자리에 적는다(8.1.1절). Polyte 메시가 없어도 답한다.
+TEST(Renderer_ReportsPolyteUse) {
+    RendererBench bench;
+    REQUIRE(bench.ready);
+    RenderPolyteReport report;
+    ViewDesc views[2];
+    for (uint32 index = 0; index < 2; ++index) {
+        views[index].id = ViewId{SlotHandle{index, 1}};
+        views[index].renderSize = IntVec2(64, 64);
+        views[index].bufferSize = views[index].renderSize;
+        views[index].outputSize = views[index].renderSize;
+        views[index].renderPath = RenderPath::ForwardPlus;
+    }
+
+    uint32 viewCount = 2;
+    RenderSceneId scene = Scene;
+    const auto frame = [&]() noexcept {
+        RendererFramePacket packet;
+        packet.scene = scene;
+        packet.views = Span<const ViewDesc>(views, viewCount);
+        packet.polyteReport = &report;
+        return bench.renderer.ApplyFrame(packet, bench.renderer.FrameNumber() + 1).IsOk();
+    };
+    constexpr RenderPolyteUse All{true, true};
+    constexpr RenderPolyteUse Nothing{false, true};
+    CHECK(report.Read(Scene.index) == All);
+    // view의 렌더 경로는 게임 lane이 본다. 렌더러가 버린 view도 답을 바꾸지 않는다.
+    REQUIRE(frame());
+    CHECK(report.Read(Scene.index) == All);
+
+    PolyteSettings settings;
+    settings.allowMasked = false;
+    bench.renderer.Polyte().SetSettings(settings);
+    REQUIRE(frame());
+    CHECK(report.Read(Scene.index) == (RenderPolyteUse{true, false}));
+    settings.allowMasked = true;
+    settings.allowSkinned = false;
+    bench.renderer.Polyte().SetSettings(settings);
+    REQUIRE(frame());
+    CHECK(report.Read(Scene.index) == Nothing);
+    // view가 없는 packet도 답을 적는다.
+    bench.renderer.Polyte().SetSettings(PolyteSettings{});
+    viewCount = 0;
+    REQUIRE(frame());
+    CHECK(report.Read(Scene.index) == All);
+    viewCount = 2;
+    REQUIRE(frame());
+    CHECK(report.Read(Scene.index) == All);
+
+    PolyteCaps caps;
+    caps.supported = true;
+    caps.deferredShaders = false;
+    caps.maxBufferBytes = 64ull * 1024ull * 1024ull;
+    bench.renderer.SetPolyteCaps(caps);
+    REQUIRE(frame());
+    CHECK(report.Read(Scene.index) == Nothing);
+
+    // 다른 장면의 답은 읽지 않는다.
+    CHECK(report.Read(Scene.index + 1) == All);
+    scene.index = Scene.index + 1;
+    REQUIRE(frame());
+    CHECK(report.Read(Scene.index) == All && report.Read(scene.index) == Nothing);
 }
 } // namespace renderer_polyte_tests_file

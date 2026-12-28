@@ -11,7 +11,7 @@ namespace rocks::bake_session {
 // 진행 창을 띄우는 작업(Blocking)이고, 그 뒤는 단계마다 하위 작업이 있는 배경 작업이다. 진행 창은
 // 최상위 작업만 보이므로 둘을 차례로 연다. 둘 다 사용자가 취소할 수 있다. 진행 중계가 꺼져
 // 있으면(시험) 아무것도 보이지 않는다. 굽기의 결과는 진행 보고와 관계없다.
-class BakeSessionProgress {
+class ROCKS_IGNIS_API BakeSessionProgress {
 public:
     BakeSessionProgress() noexcept = default;
     BakeSessionProgress(const BakeSessionProgress&) = delete;

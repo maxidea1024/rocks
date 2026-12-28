@@ -27,7 +27,8 @@ namespace rocks::render {
 struct RenderMesh {
     explicit RenderMesh(Allocator& allocator) noexcept
         : streams(allocator), sections(allocator), clusters(allocator), firstClusters(allocator),
-          clusterGroups(allocator), firstClusterGroups(allocator), clothSections(allocator) {
+          clusterGroups(allocator), firstClusterGroups(allocator), clothSections(allocator),
+          polyteUvDensities(allocator) {
     }
 
     Array<RenderVertexStreamDesc> streams;
@@ -56,6 +57,9 @@ struct RenderMesh {
     uint32 polyteRow = NoPolyteMesh;
     // 정점이 바뀔 수 있어 인스턴스가 bounds 갱신을 받는다(Docs/Design/DynamicMesh 4.4절).
     bool hasDynamicVertices = false;
+    // 섹션마다 UV 밀도 넷을 half로 담은 uint 둘이다(Shared/PolyteVisibilityLayout.h의 배치). 메시에
+    // Polyte가 없거나 밀도를 모르면 비어 있다.
+    Array<uint32> polyteUvDensities;
 };
 
 // 메시의 section번 구획이 천이면 그 천 자료이고, 아니면 null이다(38.5e절 RS12e).
@@ -131,8 +135,9 @@ private:
 // 1·5, 정점 구간이 비지 않고 메시 정점 안, requiredSimVertices > 0, 매핑 버퍼 있음·시작 byte 4의
 // 배수여야 한다. 거리장(37.5b절 RD2a)은 정적 메시만이고 ValidateRenderMeshDistanceField를 통과해야
 // 한다. 카드(37.5f절 RD3b)는 거리장이 있는 메시만이고 ValidateRenderMeshCards를 통과해야 한다.
-// Polyte는 정적 메시만이고 ValidateRenderMeshPolyte를 통과해야 한다. 묶음(36.7.2절
-// VC8b)은 정적 메시만 갖고, 수가 section 묶음 수의 합이며 상자가 유한하고 min ≤ max여야 한다.
+// Polyte는 ValidateRenderMeshPolyte를 통과하고 본의 수가 메시와 같아야 하며, morph와 천 섹션이 있는
+// 메시에는 붙지 않는다(Docs/Design/Polyte 8.1절). 묶음(36.7.2절 VC8b)은 정적 메시만 갖고, 수가
+// section 묶음 수의 합이며 상자가 유한하고 min ≤ max여야 한다.
 ROCKS_RENDERER_API Result<void> ValidateRenderMeshDesc(const RenderMeshDesc& desc) noexcept;
 
 } // namespace rocks::render

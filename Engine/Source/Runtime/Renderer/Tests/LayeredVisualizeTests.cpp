@@ -69,6 +69,15 @@ TEST(LayeredVisualize_Labels) {
                                      render::LayeredVisualizeRowStep));
     CHECK(FindLine(canvas, "Rough refraction") != nullptr);
     CHECK(FindLine(canvas, "GBuffer") == nullptr);
+
+    // 구운 조명이 있는 view는 AO 줄의 이름이 바뀐다.
+    render::LayeredVisualizeStorage baked = Layered;
+    baked.irradianceExposure = 1.0f;
+    canvas.Clear();
+    (void)render::AddLayeredVisualizationLabels(canvas, LayeredVisualization::Properties, FullSize,
+                                                baked);
+    CHECK(FindLine(canvas, "Indirect irradiance") != nullptr);
+    CHECK(FindLine(canvas, "Ambient occlusion") == nullptr);
 }
 
 // 화면 폭이 열의 수를 정하고, 넘치는 closure는 다음 묶음으로 간다.
@@ -134,24 +143,43 @@ TEST(LayeredVisualize_InputsFromTheView) {
     output.gbufferB = render::GraphTexture{2};
     output.gbufferC = render::GraphTexture{3};
     render::LayeredVisualizeInputs inputs =
-        render::MakeLayeredVisualizeInputs(view.Value(), output);
+        render::MakeLayeredVisualizeInputs(view.Value(), output, 0.0f);
     CHECK(inputs.mode == LayeredVisualization::Properties);
     CHECK(!inputs.storage.layered && inputs.storage.bytesPerPixel == 12);
     CHECK(inputs.probe == IntVec2(50, 20));
     CHECK(inputs.viewRectSize == IntVec2(64, 32));
     output.gbufferD = render::GraphTexture{4};
-    CHECK(render::MakeLayeredVisualizeInputs(view.Value(), output).storage.bytesPerPixel == 16);
+    CHECK(render::MakeLayeredVisualizeInputs(view.Value(), output, 0.0f).storage.bytesPerPixel ==
+          16);
 
     // 단어 열에 산란 데이터 둘과 최상층 데이터 하나를 더한다.
     output.layeredSurface = render::GraphTexture{5};
     output.layeredWords = 10;
     output.layeredClosureCount = 3;
     view.Value().layeredVisualizationPixel = IntVec2(128, 3);
-    inputs = render::MakeLayeredVisualizeInputs(view.Value(), output);
+    inputs = render::MakeLayeredVisualizeInputs(view.Value(), output, 0.0f);
     CHECK(inputs.storage.layered && inputs.storage.bytesPerPixel == 52);
     CHECK(inputs.storage.closures == 3);
     // 출력 밖이면 자리가 없다.
     CHECK(inputs.probe == IntVec2(-1, -1));
+}
+
+// 구운 조명이 있는 view는 노출 배율을 옮기고, 구운 그림자 단어를 센다.
+TEST(LayeredVisualize_InputsFromABakedView) {
+    auto view = render::MakeRenderView(SampleView());
+    REQUIRE(view.IsOk());
+    render::RendererSceneOutput output;
+    output.gbufferD = render::GraphTexture{4};
+    output.gbufferStaticShadow = true;
+    render::LayeredVisualizeInputs inputs =
+        render::MakeLayeredVisualizeInputs(view.Value(), output, 0.5f);
+    CHECK(inputs.storage.irradianceExposure == 0.5f && inputs.storage.staticShadow);
+    CHECK(inputs.storage.bytesPerPixel == 20);
+
+    output.layeredSurface = render::GraphTexture{5};
+    output.layeredWords = 10;
+    inputs = render::MakeLayeredVisualizeInputs(view.Value(), output, 0.5f);
+    CHECK(inputs.storage.layered && inputs.storage.bytesPerPixel == 56);
 }
 
 } // namespace layered_visualize_tests_file

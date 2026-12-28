@@ -19,6 +19,6 @@ struct BakeGridGeometry {
 };
 
 // 재질 공간 캔버스의 삼각형 둘이다(BakeCanvasUvs와 같은 꼭짓점 순서).
-BakeGridGeometry BakeCanvasGeometry() noexcept;
+ROCKS_IGNIS_API BakeGridGeometry BakeCanvasGeometry() noexcept;
 
 } // namespace rocks::bake_surface

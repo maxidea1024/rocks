@@ -17,7 +17,7 @@ void RadiaShadowTilesCompute(uint3 groupId : SV_GroupID, uint3 thread : SV_Group
         const uint2 corner =
             uint2(block.y & RadiaShadowBlockMask, (block.y >> RadiaShadowBlockYShift) & RadiaShadowBlockMask);
         const uint2 tile = corner * RadiaShadowBlockTiles + thread.xy;
-        if (RadiaShadowTilesTouch(grid, LoadRadiaShadowBox(grid, block.x), tile, 1u)) {
+        if (RadiaShadowTilesTouch(grid, LoadRadiaShadowCasterBox(grid, block.x), tile, 1u)) {
             const uint address = RadiaShadowTileIndex(grid, tile) * RadiaShadowTileUints * 4u;
             if (RadiaShadowRoot.shadowLimits.z == 0u) {
                 radiaShadowTiles.InterlockedAdd(address + RadiaShadowTileCount * 4u, 1u);

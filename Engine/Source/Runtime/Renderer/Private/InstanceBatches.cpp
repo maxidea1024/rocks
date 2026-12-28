@@ -390,6 +390,8 @@ Result<uint32> AppendTranslucentBatches(
             batch.cull = part.cull;
             batch.material = key.material;
             batch.section = key.section;
+            batch.lightmapAtlas = key.lightmapAtlas;
+            batch.lightmapTexCoordPair = key.lightmapTexCoordPair;
             batch.cameraToBounds = scene.WorldBounds(entry.row).origin - cameraLocation;
             batch.skinRow =
                 scene.Kind(entry.row) == RenderInstanceKind::SkinnedMesh ? entry.row : NoSkinRow;

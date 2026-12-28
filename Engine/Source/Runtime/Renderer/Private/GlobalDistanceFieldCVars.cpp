@@ -103,6 +103,17 @@ constinit CVar<bool> RecompositeStreamedVar =
               "distance field mips were streamed in (UE "
               "r.AOGlobalDistanceField.RecacheClipmapsWithPendingStreaming).");
 
+constinit CVar<bool> TerrainVar =
+    cvar::Var("render.distance_fields.global.terrain", Defaults.terrain)
+        .Help("Put terrain into the global distance field (UE "
+              "r.AOGlobalDistanceFieldRepresentHeightfields).");
+
+constinit CVar<float> TerrainThicknessVar =
+    cvar::Var("render.distance_fields.global.terrain_thickness", Defaults.terrainThickness)
+        .Help("Thickness of the terrain in the global distance field, in voxels of the clipmap "
+              "(UE r.GlobalDistanceFieldHeightFieldThicknessScale).")
+        .Range(1.0f, 64.0f);
+
 constinit CVar<bool> FastCameraVar =
     cvar::Var("render.distance_fields.global.fast_camera", Defaults.fastCamera)
         .Help("Tune the global distance field for a fast camera: fewer updates, a larger area, "
@@ -155,15 +166,16 @@ constinit CVar<float> DitheredTraceThresholdVar =
 
 Result<void> RegisterGlobalDistanceFieldCVars(config::ConfigContext& context) noexcept {
     namespace cvars = global_distance_field_cvars_detail;
-    return context.Register(
-        cvars::KeepVar, cvars::KeepObjectGridVar, cvars::ResolutionVar, cvars::ClipmapExtentVar,
-        cvars::ClipmapsVar, cvars::UpdatesPerFrameVar, cvars::StaggeredUpdatesVar,
-        cvars::PartialUpdatesVar, cvars::FreezeVar, cvars::SeparateStaticVar, cvars::OccupancyVar,
-        cvars::MinMeshRadiusVar, cvars::MinMeshRadiusVoxelsVar, cvars::ObjectsPerCellVar,
-        cvars::MipFactorVar, cvars::RecompositeStreamedVar, cvars::FastCameraVar,
-        cvars::CameraOffsetDecayVar, cvars::CoveredExpandScaleVar, cvars::NotCoveredExpandScaleVar,
-        cvars::NotCoveredMinStepScaleVar, cvars::DitheredStepThresholdVar,
-        cvars::DitheredTraceThresholdVar);
+    return context.Register(cvars::KeepVar, cvars::KeepObjectGridVar, cvars::ResolutionVar,
+                            cvars::ClipmapExtentVar, cvars::ClipmapsVar, cvars::UpdatesPerFrameVar,
+                            cvars::StaggeredUpdatesVar, cvars::PartialUpdatesVar, cvars::FreezeVar,
+                            cvars::SeparateStaticVar, cvars::OccupancyVar, cvars::MinMeshRadiusVar,
+                            cvars::MinMeshRadiusVoxelsVar, cvars::ObjectsPerCellVar,
+                            cvars::MipFactorVar, cvars::RecompositeStreamedVar, cvars::TerrainVar,
+                            cvars::TerrainThicknessVar, cvars::FastCameraVar,
+                            cvars::CameraOffsetDecayVar, cvars::CoveredExpandScaleVar,
+                            cvars::NotCoveredExpandScaleVar, cvars::NotCoveredMinStepScaleVar,
+                            cvars::DitheredStepThresholdVar, cvars::DitheredTraceThresholdVar);
 }
 
 GlobalDistanceFieldSettings GlobalDistanceFieldSettingsFromCVars() noexcept {
@@ -185,6 +197,8 @@ GlobalDistanceFieldSettings GlobalDistanceFieldSettingsFromCVars() noexcept {
     settings.objectsPerCell = static_cast<uint32>(cvars::ObjectsPerCellVar.Get());
     settings.mipFactor = static_cast<uint32>(cvars::MipFactorVar.Get());
     settings.recompositeStreamed = cvars::RecompositeStreamedVar.Get();
+    settings.terrain = cvars::TerrainVar.Get();
+    settings.terrainThickness = cvars::TerrainThicknessVar.Get();
     settings.fastCamera = cvars::FastCameraVar.Get();
     settings.cameraOffsetDecay = cvars::CameraOffsetDecayVar.Get();
     settings.coveredExpandScale = cvars::CoveredExpandScaleVar.Get();

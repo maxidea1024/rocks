@@ -455,10 +455,10 @@ Result<void> RendererGpu::AddHeterogeneousVolumeVoxelGridPasses(
     graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
     PipelineCache& cache, Array<ImportedTexture>& importedTextures, const RenderViewResult& view,
     const MeshPassParameters& sceneParameters, const SharedConstantBindings& bindings,
-    GraphTexture blueNoise, HeterogeneousVolumeVoxelGridResources& out) noexcept {
+    GraphTexture blueNoise, const HeterogeneousVolumeVoxelGrid& grid, uint32 jitterFrame,
+    HeterogeneousVolumeVoxelGridResources& out) noexcept {
     out = HeterogeneousVolumeVoxelGridResources{};
     out.built = true;
-    const HeterogeneousVolumeVoxelGrid& grid = renderer_->GetHeterogeneousVolumeVoxelGrid();
     if (grid.IsEmpty() || grid.views.IsEmpty()) {
         return Result<void>::Success();
     }
@@ -467,9 +467,10 @@ Result<void> RendererGpu::AddHeterogeneousVolumeVoxelGridPasses(
         if (!heterogeneousVolumeVoxelGridMissingReported_) {
             heterogeneousVolumeVoxelGridMissingReported_ = true;
             Log::Warning(LogRenderer,
-                         "Renderer heterogeneous volume voxel grid shadows need the voxel grid "
-                         "compute shaders (recook the engine shaders); heterogeneous volumes cast "
-                         "no shadows with the voxel grid shadow pipeline (reported once)");
+                         "Renderer heterogeneous volume voxel grids need the voxel grid compute "
+                         "shaders (recook the engine shaders); heterogeneous volumes cast no "
+                         "voxel grid shadows and are missing from path traced views (reported "
+                         "once)");
         }
 
         return Result<void>::Success();
@@ -487,9 +488,8 @@ Result<void> RendererGpu::AddHeterogeneousVolumeVoxelGridPasses(
         if (cells != lastHeterogeneousVolumeVoxelGridTooLarge_) {
             Log::Warning(LogRenderer,
                          "Renderer heterogeneous volume voxel grid of {Cells} top cells needs "
-                         "buffers larger than the device typed buffer of {Limit} elements; "
-                         "heterogeneous volumes cast no voxel grid shadows (raise the minimum "
-                         "voxel sizes)",
+                         "buffers larger than the device typed buffer of {Limit} elements; the "
+                         "grid is left empty (raise the minimum voxel sizes)",
                          cells, elementLimit);
         }
 
@@ -825,9 +825,9 @@ Result<void> RendererGpu::AddHeterogeneousVolumeVoxelGridPasses(
         volumeConstants.hvGridTop = {
             static_cast<uint32>(grid.topResolution.x), static_cast<uint32>(grid.topResolution.y),
             static_cast<uint32>(grid.topResolution.z), static_cast<uint32>(voxels)};
-        volumeConstants.hvGridControl = {static_cast<uint32>(options.bottomLevelResolution),
-                                         options.indirection ? 1u : 0u, options.jitter ? 1u : 0u,
-                                         options.homogeneousAggregation ? 1u : 0u};
+        volumeConstants.hvGridControl = {
+            static_cast<uint32>(options.bottomLevelResolution), options.indirection ? 1u : 0u,
+            options.jitter ? jitterFrame + 1u : 0u, options.homogeneousAggregation ? 1u : 0u};
         const HeterogeneousVolumeBounds& bounds = item.worldBounds;
         volumeConstants.hvGridVolumeMin =
             HeterogeneousVolumeGridFloat4(bounds.origin - bounds.extent - camera, 0.0f);
@@ -1053,7 +1053,8 @@ Result<void> RendererGpu::AddHeterogeneousVolumeVoxelGridDebug(
     if (!voxelGrid.built) {
         if (auto built = AddHeterogeneousVolumeVoxelGridPasses(
                 device, handles, graph, cache, importedTextures, view, sceneParameters, bindings,
-                blueNoise, voxelGrid);
+                blueNoise, renderer_->GetHeterogeneousVolumeVoxelGrid(),
+                view.constants.stateFrameIndex, voxelGrid);
             !built) {
             return built;
         }

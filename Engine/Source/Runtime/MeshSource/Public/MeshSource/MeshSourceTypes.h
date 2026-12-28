@@ -206,7 +206,7 @@ enum class MeshIssue : uint8 {
     // 정적 메시 쿠킹 카드(Mesh ValidateStaticMeshCards — Docs/Design/Renderer 37.5e절).
     // CorruptPackage, index = 카드(상자·카드 수는 MeshNoIndex).
     RenderCards,
-    // 정적 메시 쿠킹 Polyte(Mesh ValidateStaticMeshPolyte — Docs/Design/Polyte 3.1절).
+    // 정적 메시 쿠킹 Polyte(Mesh ValidateMeshPolyte — Docs/Design/Polyte 3.1절).
     // CorruptPackage, index = page(그 밖은 MeshNoIndex).
     RenderPolyte,
     // 천 편집(MeshTools ClothingEditing — Docs/Design/MeshEditor 5.5절). 실패는 InvalidSetting,

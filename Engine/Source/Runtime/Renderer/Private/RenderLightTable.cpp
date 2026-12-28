@@ -35,7 +35,8 @@ bool IsFrame(const Vec3d& direction, const Vec3d& tangent) noexcept {
 } // namespace
 
 RenderLightTable::RenderLightTable(Allocator& allocator) noexcept
-    : generations_(allocator), alive_(allocator), descs_(allocator) {
+    : generations_(allocator), alive_(allocator), descs_(allocator),
+      stationaryLightOverlap_(allocator) {
 }
 
 const char* RenderLightTable::ValidateDesc(const RenderLightDesc& desc) noexcept {
@@ -172,6 +173,13 @@ Result<void> RenderLightTable::Reserve(const SceneChangeList& changes) noexcept 
         const uint32 index = add.id.slot.index;
         if (!add.id.IsNull() && index < RenderIdIndexLimit && index + usize{1} > rows) {
             rows = index + usize{1};
+        }
+    }
+
+    if (changes.stationaryLightOverlapChanged) {
+        const usize lights = changes.stationaryLightOverlap.Size();
+        if (auto reserved = stationaryLightOverlap_.TryEnsureCapacity(lights); !reserved) {
+            return reserved;
         }
     }
 
@@ -337,7 +345,52 @@ void RenderLightTable::Apply(const SceneChangeList& changes) noexcept {
         }
     }
 
+    if (changes.stationaryLightOverlapChanged) {
+        ApplyStationaryLightOverlap(changes);
+    }
+
     RefreshAtmosphereLights();
+}
+
+void RenderLightTable::ApplyStationaryLightOverlap(const SceneChangeList& changes) noexcept {
+    for (const RenderOverlapLight& light : changes.stationaryLightOverlap) {
+        if (const char* reason = ValidateOverlapLight(light)) {
+            Violation("stationary light overlap", RenderLightId{}, reason);
+            return;
+        }
+    }
+
+    hasStationaryLightOverlap_ = changes.hasStationaryLightOverlap;
+    stationaryLightOverlap_.Clear();
+    if (hasStationaryLightOverlap_) {
+        // 자리는 Reserve가 잡았다.
+        (void)stationaryLightOverlap_.TryAppend(changes.stationaryLightOverlap);
+    }
+}
+
+const char* RenderLightTable::ValidateOverlapLight(const RenderOverlapLight& light) noexcept {
+    if (light.kind > RenderLightKind::Rect) {
+        return "overlap light kind is unknown";
+    }
+
+    if (light.shadowMapChannel < RenderNoShadowMapChannel ||
+        light.shadowMapChannel >= RenderShadowMapChannelCount) {
+        return "overlap light shadow map channel is outside [-1, 3]";
+    }
+
+    const bool isLocal = light.kind != RenderLightKind::Directional;
+    if (isLocal && (!IsFinite(light.position) || !math::IsFinite(light.attenuationRadius) ||
+                    !(light.attenuationRadius > 0.0))) {
+        return "overlap light position is not finite or attenuation radius is not positive";
+    }
+
+    if (light.kind == RenderLightKind::Spot &&
+        (!IsFinite(light.direction) || !IsUnit(light.direction) ||
+         !(light.cosOuterConeAngle >= 0.0f && light.cosOuterConeAngle <= 1.0f))) {
+        return "overlap spot light direction is not a unit vector or cone cosine is outside [0, 1]";
+    }
+
+    return nullptr;
 }
 
 const char* RenderLightTable::ValidateSkyLightCloudAo(const RenderSkyLightDesc& sky) noexcept {

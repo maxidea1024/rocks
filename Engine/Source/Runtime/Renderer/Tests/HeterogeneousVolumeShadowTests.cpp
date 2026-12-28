@@ -278,6 +278,13 @@ TEST(Renderer_HeterogeneousVolumeShadowLights) {
                                                        settings, view, true, built));
     REQUIRE(built.maps.Size() == 1);
     CHECK(built.maps[0].casterCount == 1 && built.casters[built.maps[0].casterOffset].row == 3);
+    // 구운 물체 타일은 앞 타일과 같은 투영이라 세지 않는다(30.6.6절 RS7e2c).
+    ShadowViewSetup baked = cascade;
+    baked.casters = render::ShadowCasterSet::Baked;
+    REQUIRE(render::BuildHeterogeneousVolumeShadowView(table, lights, visible, grid,
+                                                       Span<const ShadowViewSetup>(&baked, 1), 0,
+                                                       settings, view, true, built));
+    CHECK(built.maps.IsEmpty());
 }
 
 // directional 방식 0(globalBounds 중심 → uv (0.5, 0.5)·깊이 0.5, 광원 쪽 끝 → 깊이 1, 원점·평면),

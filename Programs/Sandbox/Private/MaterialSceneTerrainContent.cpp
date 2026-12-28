@@ -21,6 +21,8 @@ constexpr double TerrainSceneHillHeight = 3.0;
 constexpr double TerrainSceneWaveX = 0.35;
 constexpr double TerrainSceneWaveY = 0.3;
 constexpr double TerrainSceneSlope = 0.08;
+// 평평한 지형의 local 상자가 높이의 위아래로 갖는 여유다.
+constexpr double TerrainSceneFlatExtent = 0.5;
 // heightmap 16 bit 높이의 0 높이 값과 local 단위당 값이다(UE DecodePackedHeight — TERRAIN_ZSCALE
 // 1/128).
 constexpr double TerrainSceneHeightZero = 32768.0;
@@ -61,6 +63,15 @@ Vec3d TerrainSceneRidgeNormal(double x, double) noexcept {
     const double slope = TerrainSceneRidgeHeight / half;
     const double dx = x < half ? slope : x > half ? -slope : 0.0;
     return Vec3d(-dx, 0.0, 1.0).TryNormalize().Value();
+}
+
+// 평평한 지형의 local 높이와 법선이다(자리는 읽지 않는다).
+double TerrainSceneFlat(double, double) noexcept {
+    return TerrainSceneFlatHeight;
+}
+
+Vec3d TerrainSceneFlatNormal(double, double) noexcept {
+    return Vec3d(0.0, 0.0, 1.0);
 }
 
 uint16 PackTerrainSceneHeight(double height) noexcept {
@@ -152,6 +163,10 @@ bool FillTerrainSceneRidgeHeightmap(Array<uint8>& out) noexcept {
     return FillHeightmapOf(&TerrainSceneRidge, &TerrainSceneRidgeNormal, 0, 0, out);
 }
 
+bool FillTerrainSceneFlatHeightmap(Array<uint8>& out) noexcept {
+    return FillHeightmapOf(&TerrainSceneFlat, &TerrainSceneFlatNormal, 0, 0, out);
+}
+
 render::TerrainRenderDesc TerrainSceneDesc(uint32 cx, uint32 cy, render::RenderHandle heightmap,
                                            Span<const render::RenderMaterialId> materials,
                                            Span<const uint8> lodToMaterial) noexcept {
@@ -188,6 +203,26 @@ render::TerrainRenderDesc TerrainSceneDesc(uint32 cx, uint32 cy, render::RenderH
     desc.lodToMaterial = lodToMaterial;
     desc.lastLodIndex = TerrainSceneLastLod;
     return desc;
+}
+
+render::TerrainRenderDesc TerrainSceneFlatDesc(render::RenderHandle heightmap,
+                                               Span<const render::RenderMaterialId> materials,
+                                               Span<const uint8> lodToMaterial) noexcept {
+    render::TerrainRenderDesc desc = TerrainSceneDesc(0, 0, heightmap, materials, lodToMaterial);
+    desc.localBounds.center.z = TerrainSceneFlatHeight;
+    desc.localBounds.extent.z = TerrainSceneFlatExtent;
+    desc.localBounds.sphereRadius = desc.localBounds.extent.Length();
+    return desc;
+}
+
+void PlaceTerrainSceneFlat(const Vec3d& center, double quad,
+                           render::TerrainRenderDesc& desc) noexcept {
+    const Vec3d origin = center - desc.localBounds.center * quad;
+    desc.localToWorld = Mat4d::Scale(Vec3d(quad, quad, quad)) * Mat4d::Translation(origin);
+    desc.actorWorldPosition = origin;
+    desc.bounds.origin = center;
+    desc.bounds.boxExtent = desc.localBounds.extent * quad;
+    desc.bounds.sphereRadius = desc.localBounds.sphereRadius * quad;
 }
 
 void PlaceTerrainSceneUpright(const Vec3d& center, double quad,

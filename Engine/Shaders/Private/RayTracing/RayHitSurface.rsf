@@ -9,7 +9,8 @@
 //
 // 데칼의 기록(RayDecals.rsh)이 있으면 머티리얼을 평가한 바로 뒤에 래스터의 base pass처럼 섞는다(10.15.1절).
 //
-// 여러 겹 머티리얼은 씨가 있으면 closure 하나를 확률로 고르고(12.4절), 없으면 모든 closure를 섞은 표면 하나를 낸다.
+// 여러 겹 머티리얼은 씨가 있으면 closure 하나를 확률로 고르고(12.4절), 없으면 모든 closure를 섞은 표면 하나를 낸다. 씨는 경로 추적만
+// 준다. 볼륨 조명을 받는 반투명은 씨가 있을 때 모델 대신 확산하는 lobe 하나가 된다(13.11절).
 #define MATERIAL_PASS_LAYERED_SURFACE 1
 #define MESH_PASS_RAY_DECALS 1
 #include "/Engine/Private/RayTracing/RayMaterialCommon.rsh"
@@ -95,6 +96,23 @@ struct RayHitLook {
     RayMaterialTransparency transparency;
     RaySurfaceDetail detail;
 };
+
+#if RAY_MATERIAL_VOLUME_LIT
+// 볼륨 조명의 표면으로 바꾼다. color는 opacity를 곱하지 않은 색이다. 방향성의 절반을 투과의 detail에 담는다.
+void LightRayHitAsVolume(float3 color, inout RaySurface surface, inout RayHitLook look) {
+    float directionality = 0.0;
+#if defined(MATERIAL_TRANSLUCENCY_DIRECTIONAL_LIGHTING_INTENSITY_BITS)
+    directionality = clamp(asfloat(uint(MATERIAL_TRANSLUCENCY_DIRECTIONAL_LIGHTING_INTENSITY_BITS)), 0.0, 2.0);
+#endif
+    surface.shadingModel = RaySurfaceModelVolumetric;
+    surface.diffuse = color;
+    surface.f0 = float3(0.0, 0.0, 0.0);
+    surface.roughness = 1.0;
+    surface.subsurface = float3(0.0, 0.0, 0.0);
+    surface.opacity = 1.0;
+    look.transparency.behind.detail = 0.5 * directionality;
+}
+#endif
 
 // Subsurface의 평균 자유 경로(cm)의 최댓값이다. 불투명도 0의 것이다.
 static const float RayHitWrapRadius = 10.0;
@@ -249,6 +267,13 @@ RayHitLook EvaluateRayHitMaterial(MaterialInputs inputs, uint slot, uint seed, i
     RayHitLook look;
     look.transparency = OpaqueRayMaterial();
     look.detail = DefaultRaySurfaceDetail(surface.normal);
+#if RAY_MATERIAL_VOLUME_LIT
+    look.transparency = LayeredRayMaterialTransparency(inputs, placed.root, look.detail.slab);
+    if (seed != 0u) {
+        // 합친 색에는 closure마다의 무게가 이미 들어 있다.
+        LightRayHitAsVolume(surface.diffuse, surface, look);
+    }
+#else
     if (seed != 0u) {
         look.detail =
             ChooseLayeredClosure(placed, inputs, LayeredChoiceRandom(slot, seed), surface);
@@ -256,6 +281,7 @@ RayHitLook EvaluateRayHitMaterial(MaterialInputs inputs, uint slot, uint seed, i
 
 #if RAY_MATERIAL_TRANSLUCENT
     look.transparency = LayeredRayMaterialTransparency(inputs, placed.root, look.detail.slab);
+#endif
 #endif
     return look;
 }
@@ -324,6 +350,11 @@ RayHitLook EvaluateRayHitMaterial(MaterialInputs inputs, uint slot, uint seed, i
     look.transparency = EvaluateRayMaterialTransparency(inputs, attributes);
     look.detail = RayHitDetailOf(attributes, inputs.pixelNormal);
     PrepareRayHitSubsurface(inputs, true, look.detail.slab);
+#if RAY_MATERIAL_VOLUME_LIT
+    if (seed != 0u) {
+        LightRayHitAsVolume(attributes.baseColor, surface, look);
+    }
+#endif
     return look;
 }
 #endif
@@ -356,6 +387,9 @@ RaySurface EvaluateRayHit(uint4 source, RayHitRecord hit, uint slot, uint seed, 
 
     RaySurface surface = (RaySurface)0;
     surface.found = true;
+#if MATERIAL_BLEND_ALPHA_HOLDOUT
+    surface.holdout = true;
+#endif
     surface.opacity = 1.0;
     look = EvaluateRayHitMaterial(inputs, slot, seed, surface);
     surface.normal = all(MaterialIsFinite(surface.normal)) ? surface.normal : geometryNormal;

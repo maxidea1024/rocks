@@ -29,6 +29,12 @@ inline constexpr shader::ShaderParameterLayout ShadeLayouts[] = {
     shader::ShaderParameterLayoutOf<CloudShadowSamplingConstants>(),
     shader::ShaderParameterLayoutOf<PathTracingParameters>(),
     shader::ShaderParameterLayoutOf<PathTracingConstants>()};
+// 광원에 드리운 구름의 그림자를 읽는다.
+inline constexpr shader::ShaderParameterLayout SegmentLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<CloudShadowSamplingConstants>(),
+    shader::ShaderParameterLayoutOf<PathTracingParameters>(),
+    shader::ShaderParameterLayoutOf<PathTracingConstants>()};
 inline constexpr shader::ShaderParameterLayout SkyTableLayouts[] = {
     shader::ShaderParameterLayoutOf<SkyLightConstants>(),
     shader::ShaderParameterLayoutOf<PathTracingParameters>(),
@@ -61,6 +67,9 @@ inline constexpr shader::ShaderTypeDesc TraceComputeDesc =
 inline constexpr shader::ShaderTypeDesc ShadeComputeDesc =
     MakeType(PathTracingShadeComputeType, "/Engine/Private/PathTracing/PathTracingShade.rsf",
              shader::ShaderStageCompute, ShadeLayouts);
+inline constexpr shader::ShaderTypeDesc SegmentLightsComputeDesc = MakeType(
+    PathTracingSegmentLightsComputeType, "/Engine/Private/PathTracing/PathTracingSegmentLights.rsf",
+    shader::ShaderStageCompute, SegmentLayouts);
 inline constexpr shader::ShaderTypeDesc SubsurfaceComputeDesc = MakeType(
     PathTracingSubsurfaceComputeType, "/Engine/Private/PathTracing/PathTracingSubsurface.rsf",
     shader::ShaderStageCompute, SampleLayouts);

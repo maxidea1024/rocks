@@ -10,6 +10,7 @@
 #include <Ignis/BakedLightmapBuilder.h>
 #include <IgnisCore/Lightmap/BakePostProcessVersion.h>
 #include <IgnisCore/Lightmap/BakedAllocationFile.h>
+#include <IgnisCore/Lightmap/LightmapTexelMarkFile.h>
 #include <IgnisCore/Worker/BakeWorkerFiles.h>
 #include <Task/WorkerScheduler.h>
 #include <TestSupport/Test.h>
@@ -117,6 +118,41 @@ struct BuildScene {
         Array<uint8> bytes(allocator);
         return isFilled && ignis::WriteBakedAllocationFile(baked, bytes) &&
                WriteBytes(index, bytes.View());
+    }
+
+    // 지금 있는 할당 파일의 texel 상태를 쓴다. 할당마다 다르고 행마다 다르다.
+    bool WriteMarks(uint32 index) noexcept {
+        auto name = NameOf(index);
+        auto marksName = MarksNameOf(index);
+        Array<uint8> bytes(allocator);
+        if (!name || !marksName || !folder.Read(name.Value().View(), bytes)) {
+            return false;
+        }
+
+        auto file = ignis::ReadBakedAllocationFile(bytes.View(), LightCount, allocator);
+        const uint32 side = extracted.scene.allocations[index].resolution;
+        Array<uint8> marks(allocator);
+        if (!file || !marks.TryResize(usize{side} * side)) {
+            return false;
+        }
+
+        for (usize texel = 0; texel < marks.Size(); ++texel) {
+            marks[texel] = MarkOf(index, static_cast<uint32>(texel / side));
+        }
+
+        return ignis::WriteLightmapTexelMarkFile({file.Value().hash, side, side}, marks.View(),
+                                                 bytes) &&
+               folder.WriteOut(marksName.Value().View(), bytes.View());
+    }
+
+    // Outside와 Unknown은 worker가 쓰지 않는다.
+    static uint8 MarkOf(uint32 allocation, uint32 row) noexcept {
+        return static_cast<uint8>(1 + (allocation + row) % 4);
+    }
+
+    Result<String> MarksNameOf(uint32 index) noexcept {
+        return TryFormat(allocator, "{}/{:08x}{}", ignis::BakeAllocationFolderName, index,
+                         ignis::BakeTexelMarkFileExtension);
     }
 
     bool WriteBytes(uint32 index, Span<const uint8> bytes) noexcept {
@@ -347,6 +383,65 @@ TEST(BakedLightmapBuilder_SeparatesGroups) {
     REQUIRE(scene.extracted.allocationGroups.TryPopBack());
     Built wrong(scene.allocator);
     CHECK(!wrong.Build(scene.Desc(), scene.allocator));
+}
+
+// 할당의 texel 상태를 atlas의 자리로 옮긴다. 상태 파일이 없거나, 상했거나, 다른 굽기의 것이면 그
+// 할당만 모름이고 게시는 그대로 이어진다.
+TEST(BakedLightmapBuilder_CollectsTexelMarks) {
+    constexpr uint32 Count = 5;
+    constexpr uint32 MissingMarks = 1;
+    constexpr uint32 DamagedMarks = 2;
+    constexpr uint32 StaleMarks = 3;
+    BuildScene scene;
+    for (uint32 index = 0; index < Count; ++index) {
+        REQUIRE(scene.Add(BakeTargetLevel{MainLevel, Guid{}}, LitLayers));
+        REQUIRE((index == MissingMarks || scene.WriteMarks(index)));
+    }
+
+    auto damaged = scene.MarksNameOf(DamagedMarks);
+    auto stale = scene.MarksNameOf(StaleMarks);
+    auto other = scene.MarksNameOf(0);
+    REQUIRE((damaged && stale && other));
+    Array<uint8> bytes(scene.allocator);
+    REQUIRE(scene.folder.Read(damaged.Value().View(), bytes));
+    bytes[bytes.Size() - 1] ^= 1;
+    REQUIRE(scene.folder.WriteOut(damaged.Value().View(), bytes.View()));
+    REQUIRE(scene.folder.Read(other.Value().View(), bytes));
+    REQUIRE(scene.folder.WriteOut(stale.Value().View(), bytes.View()));
+
+    Built built(scene.allocator);
+    REQUIRE(built.Build(scene.Desc(), scene.allocator));
+    CHECK(built.builder.Diagnostics().IsEmpty());
+    REQUIRE(built.images.Size() == 3);
+    uint32 outsideCount = 0;
+    for (const BakedLightmapImages& atlas : built.images) {
+        REQUIRE(atlas.texelMarks.Size() ==
+                usize{atlas.images.size.width} * atlas.images.size.height);
+        for (const uint8 mark : atlas.texelMarks) {
+            outsideCount += mark == static_cast<uint8>(ignis::LightmapTexelMark::Outside) ? 1 : 0;
+        }
+    }
+
+    // 할당 다섯이 세 atlas(자리 여섯)에 들어간다.
+    CHECK(outsideCount == Side * Side);
+    for (uint32 index = 0; index < Count; ++index) {
+        const BakedLightmapEntry& entry = built.builder.Entries()[index];
+        const BakedLightmapImages& atlas = built.images[entry.atlas];
+        const auto width = static_cast<float>(atlas.images.size.width);
+        const auto height = static_cast<float>(atlas.images.size.height);
+        // 테두리 1 texel을 뺀 안쪽의 시작이다.
+        const auto x = static_cast<uint32>(entry.coordinateScaleBias.z * width + 0.5f) - 1;
+        const auto y = static_cast<uint32>(entry.coordinateScaleBias.w * height + 0.5f) - 1;
+        const bool isKnown = index == 0 || index == Count - 1;
+        for (uint32 row = 0; row < Side; ++row) {
+            for (uint32 column = 0; column < Side; ++column) {
+                const uint8 mark =
+                    atlas.texelMarks[usize{y + row} * atlas.images.size.width + x + column];
+                CHECK(mark == (isKnown ? BuildScene::MarkOf(index, row)
+                                       : static_cast<uint8>(ignis::LightmapTexelMark::Unknown)));
+            }
+        }
+    }
 }
 
 // 할당이 없거나 라이트맵이 하나도 없으면 atlas가 없다. 광원 목록은 그래도 읽는다.

@@ -8,3 +8,6 @@ static const uint ViewModeWireframe = 2u;
 static const uint ViewModeDetailLighting = 3u;
 static const uint ViewModeLightingOnly = 4u;
 static const uint ViewModeReflections = 5u;
+static const uint ViewModeLightmapDensity = 6u;
+static const uint ViewModeStationaryLightOverlap = 7u;
+static const uint ViewModeLightmapTexels = 8u;

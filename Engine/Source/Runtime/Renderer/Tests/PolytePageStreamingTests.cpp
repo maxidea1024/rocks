@@ -1,4 +1,5 @@
 #include <Core/Memory/SystemAllocator.h>
+#include <Platform/PlatformMath.h>
 #include <RenderBase/LcgFractionStream.h>
 #include <Renderer/PolytePageAllocator.h>
 #include <Renderer/PolytePageStreaming.h>
@@ -419,7 +420,8 @@ TEST(PolyteStreaming_RejectsBrokenDescriptions) {
     const auto rejected = [&](auto change) {
         RenderMeshPolyteDesc desc = good;
         change(desc);
-        return ValidateRenderMeshPolyte(desc, mesh.sections).Error() == ErrorCode::InvalidArgument;
+        auto checked = ValidateRenderMeshPolyte(desc, mesh.sections);
+        return !checked && checked.Error() == ErrorCode::InvalidArgument;
     };
     CHECK(rejected([](RenderMeshPolyteDesc& desc) { desc.source = nullptr; }));
     CHECK(rejected([](RenderMeshPolyteDesc& desc) { desc.normalBits = 0; }));
@@ -432,6 +434,19 @@ TEST(PolyteStreaming_RejectsBrokenDescriptions) {
     CHECK(rejected([](RenderMeshPolyteDesc& desc) {
         desc.pageBytes = desc.pageBytes.Left(desc.pageBytes.Size() - 1);
     }));
+    // UV 밀도는 없거나, 섹션마다 넷이고 음수가 아닌 유한한 값이다.
+    static constexpr float Densities[] = {1.0f, 0.0f, 2.0f, 3.0f};
+    static constexpr float Negative[] = {1.0f, 0.0f, 2.0f, -3.0f};
+    static const float NotFinite[] = {1.0f, platform::PlatformMath::Infinity<float>(), 2.0f, 3.0f};
+    REQUIRE(mesh.sections == 1);
+    CHECK(!rejected(
+        [](RenderMeshPolyteDesc& desc) { desc.uvDensities = Span<const float>(Densities, 4); }));
+    CHECK(rejected(
+        [](RenderMeshPolyteDesc& desc) { desc.uvDensities = Span<const float>(Densities, 3); }));
+    CHECK(rejected(
+        [](RenderMeshPolyteDesc& desc) { desc.uvDensities = Span<const float>(Negative, 4); }));
+    CHECK(rejected(
+        [](RenderMeshPolyteDesc& desc) { desc.uvDensities = Span<const float>(NotFinite, 4); }));
 
     // 표의 내용은 Track이 본다. 거절하면 소스를 받지 않는다.
     PolytePageStreaming streaming(allocator);

@@ -14,9 +14,11 @@ TerrainPolyteDrawSettings::Of(const TerrainComponent& component) noexcept {
     settings.castContactShadow = component.CastsContactShadow();
     settings.castVolumetricTranslucentShadow =
         settings.castShadow && component.CastsVolumetricTranslucentShadow();
+    settings.castShadowAsTwoSided = component.CastsShadowAsTwoSided();
     settings.receivesDecals = component.ReceivesDecals();
     settings.holdout = component.IsHoldout();
     settings.renderCustomDepth = component.RendersCustomDepth();
+    settings.customDepthStencilWriteMask = component.CustomDepthStencilWriteMask();
     settings.customDepthStencilValue = component.CustomDepthStencilValue();
     settings.maxDrawDistance = component.EffectiveMaxDrawDistance();
     return settings;
@@ -27,9 +29,14 @@ Result<void> TerrainPolyteDrawSettings::ApplyTo(StaticMeshComponent& mesh) const
     mesh.SetCastDynamicShadow(castShadow);
     mesh.SetCastContactShadow(castContactShadow);
     mesh.SetCastVolumetricTranslucentShadow(castVolumetricTranslucentShadow);
+    mesh.SetCastShadowAsTwoSided(castShadowAsTwoSided);
     mesh.SetReceivesDecals(receivesDecals);
     mesh.SetHoldout(holdout);
     mesh.SetRenderCustomDepth(renderCustomDepth);
+    if (auto applied = mesh.SetCustomDepthStencilWriteMask(customDepthStencilWriteMask); !applied) {
+        return applied;
+    }
+
     return mesh.SetCustomDepthStencilValue(customDepthStencilValue);
 }
 
