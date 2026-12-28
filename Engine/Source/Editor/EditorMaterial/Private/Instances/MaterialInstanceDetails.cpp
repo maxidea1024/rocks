@@ -157,6 +157,7 @@ constexpr UsageName UsageNames[] = {
     {material::SkinnedMeshMorphVertexInputName,
      Loc("MaterialEditor.Usage.MorphTargets", "Morph Targets")},
     {material::SkinnedMeshClothVertexInputName, Loc("MaterialEditor.Usage.Clothing", "Clothing")},
+    {material::SplineMeshVertexInputName, Loc("MaterialEditor.Usage.SplineMesh", "Spline Mesh")},
     {material::TerrainVertexInputName, Loc("MaterialEditor.Usage.Terrain", "Terrain")},
     {material::PlumeSpriteVertexInputName,
      Loc("MaterialEditor.Usage.PlumeSprites", "Plume Sprites")},
