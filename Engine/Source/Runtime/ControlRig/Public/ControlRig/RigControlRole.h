@@ -1,10 +1,12 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Meta/Annotations.h>
 
 namespace rocks {
 
 // 컨트롤의 쓰임이다(UE ERigControlAnimationType).
+ROCKS_ENUM()
 enum class RigControlRole : uint8 {
     // 움직이고 키를 넣는 컨트롤이다.
     Animated,

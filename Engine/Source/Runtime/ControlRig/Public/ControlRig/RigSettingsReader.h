@@ -44,7 +44,8 @@ public:
     }
 
     // 설정이 가리킬 배열이다. 값 초기화되어 있고 프로그램과 함께 없어진다. T는 소멸자가 없어야
-    // 한다.
+    // 한다. count가 속성에서 온 수면 부르기 전에 노드의 한도를 넘는지 본다. 쿠킹한 파일의 수를
+    // 그대로 넘기면 손상된 파일이 메모리를 모두 차지한다.
     template <typename T>
     Result<Span<T>> NewArray(usize count) noexcept {
         static_assert(IsTriviallyDestructibleV<T>, "Rig settings have no destructor");

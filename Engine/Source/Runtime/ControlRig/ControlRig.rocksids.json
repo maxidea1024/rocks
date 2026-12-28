@@ -1,0 +1,425 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::ControlRig::controls",
+      "id": "74b46fb64c1a4899902d0214cd60da63",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRig::document",
+      "id": "3a4441c0610a4bed9e290f8b61832608",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRig::elements",
+      "id": "6ac9467e64f248cebabd5286b4d00a4b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRig::layout",
+      "id": "f4af798ad0b04aeb996697c7cf1ea33d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRig::previewMesh",
+      "id": "e4b1a26d7d0345a2a8f57fd76c8a9a42",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRig::program",
+      "id": "a5b4e7b9d1ed4d0183677c4cb36d8b03",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRig::skeletonSource",
+      "id": "9d3e6c9295684068ac92d141ca5bfcb5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRig::variables",
+      "id": "77418224c7684dcfb3f7dd1303f93409",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigControl::isShapeVisible",
+      "id": "24b310de65c14b5f921e6fd4d3722227",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigControl::limits",
+      "id": "cf423c5a286945078be15046ae05ba8e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigControl::name",
+      "id": "9de1d62d980b4501b8fa54282fb36817",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigControl::primaryAxis",
+      "id": "ea8e72e47a274b60a55275ac77245100",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigControl::role",
+      "id": "730f1542b9504175b676420fef821cc7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigControl::rotationOrder",
+      "id": "4d566c3908a7428595ff145b83e28799",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigControl::shapeColor",
+      "id": "b9704fb7a38e49e0aa985884b572906d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigControl::shapeName",
+      "id": "f04c0a51bd6e44888ec33baf504cf10b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigControl::shapeTransform",
+      "id": "4209e63f9cc549ffab8d47800bf21b75",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigControl::type",
+      "id": "0a3c502507054ec39222d31e6dca72dd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigControl::value",
+      "id": "a3efb663de5b44fda34566f5e5de4ccc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigElement::isFromSkeleton",
+      "id": "5ed6132d4cfe4bfea3d6bf16b6ccc0b0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigElement::kind",
+      "id": "fcd1ee5e0e314bbd9438876822cac6f7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigElement::metadata",
+      "id": "a50b9936b9e44e6ab06cdb19697418f5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigElement::name",
+      "id": "b12bad678aa84f5b9e8e75871ac59503",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigElement::parents",
+      "id": "78c45ae8e15c4a4a81ae32497cbf1d8d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigElement::tags",
+      "id": "8edc1ec1594842c1b878c86bc7bdf989",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigElement::transform",
+      "id": "ee15b5f6f6b44b28b844054b140db72e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigLimit::hasMaximum",
+      "id": "0c4095c54fa5495bb99f8bd2c89feca1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigLimit::hasMinimum",
+      "id": "e349818650dc46eeb6095e875a221312",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigLimit::maximum",
+      "id": "dc006abb4c554cc4b529b4c6ff35c26f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigLimit::minimum",
+      "id": "685ffc23b2e14e10a51b5babc8ffd9ca",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigMetadata::isArray",
+      "id": "b4fb11bb30094c29ac9e2a9ff63b54c4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigMetadata::name",
+      "id": "cef2ccc3e6854850aa1995353e64da9b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigMetadata::type",
+      "id": "971cbd670b9f48a7a75082d404a71c88",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigMetadata::value",
+      "id": "51eccb53e3534623872bfffe48e27ad9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigParent::kind",
+      "id": "2abab444076f47b191b6878dcc103698",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigParent::name",
+      "id": "0e5b27cb7f2a4e9f9c6e460e758ef933",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigParent::weight",
+      "id": "161dac767f294cec90714ce6793b54a7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigValue::names",
+      "id": "5f11b42de0b4468bb0c24ebf6babff19",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigValue::numbers",
+      "id": "b5877fe78ae44125942afd43963efda8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigVariable::defaultValue",
+      "id": "735a66ddfa644f7eb793c180c8bfb7fb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigVariable::enumType",
+      "id": "055c09a0ac52458faaf99f8f774fa4b5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigVariable::isArray",
+      "id": "fb128c719d9d43d2ad673f1a46afe77a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigVariable::isPublic",
+      "id": "599ff7e9264b4fbbb334608a9a582982",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigVariable::name",
+      "id": "ea7aa46b52b14dcaa2b0d25e10cc192d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigVariable::tooltip",
+      "id": "22776b0694524592939d495b1ee32a8a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigVariable::type",
+      "id": "d8dd818c5e70408685d979147eca9c67",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlRig",
+      "id": "a854d77c5a2442cda00db35e0f3e410a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlRigControl",
+      "id": "d46839a91f56459b81ddcac2e540ad3c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlRigElement",
+      "id": "181be96211d7440590a982f3a45d9c4c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlRigLimit",
+      "id": "0b1ff28c03e84f8cbb4a007cde9603fe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlRigMetadata",
+      "id": "7d0a687ad08c48589d3eafa08e76eabd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlRigParent",
+      "id": "e9b00dc4fbc1459e902e7293dce12aa0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlRigValue",
+      "id": "c9353dc1c4a84b9ebfec06d9fd903a4f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlRigVariable",
+      "id": "56982c61ba1c4653875c73b3cf276d8d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigControlAxis",
+      "id": "c1c1309325f64904812f189d2a6bf7ad",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigControlRole",
+      "id": "f8abb1e50fdf4660b90418ca03e99a3c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigControlType",
+      "id": "de7504d9ad9144bfb3bfd1a7c0b07a8d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigElementKind",
+      "id": "e5bc8d32a2c246858f3df7a58a1a2063",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigRotationOrder",
+      "id": "fae80427df77488eb03fe9442d4b6e82",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigValueType",
+      "id": "79161860a0734b28a5d8877c995e7c25",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

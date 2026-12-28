@@ -56,6 +56,10 @@ public:
     RigHierarchy(RigHierarchy&& other) noexcept;
     RigHierarchy& operator=(RigHierarchy&& other) noexcept;
 
+    Allocator& GetAllocator() const noexcept {
+        return elements_.GetAllocator();
+    }
+
     // source와 같게 한다. 자리가 남아 있으면 할당하지 않는다. 오류: OutOfMemory(앞의 내용이
     // 남는다).
     Result<void> CopyFrom(const RigHierarchy& source) noexcept;

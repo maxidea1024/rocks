@@ -200,6 +200,10 @@ inline Result<void> ReadSumSettings(RigSettingsReader& reader, SumSettings& out)
         return Result<void>::Failure(count.Error());
     }
 
+    if (count.Value() < 0 || count.Value() > static_cast<int64>(RigNodePinList::MaxPins)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     auto name = reader.ReadName("fromPin");
     if (!name) {
         return Result<void>::Failure(name.Error());

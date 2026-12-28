@@ -1,0 +1,464 @@
+#include <ControlRig/ControlRig.h>
+#include <ControlRig/ControlRigHierarchy.h>
+#include <ControlRig/RigHierarchyBuilder.h>
+#include <Core/Containers/HashMap.h>
+#include <Core/Math/MathUtility.h>
+#include <Platform/Memory.h>
+
+namespace rocks {
+
+namespace {
+
+using Kind = ControlRigProblem::Kind;
+
+constexpr uint32 NoElement = RigHierarchy::NoElement;
+
+bool IsEmptyName(Name name) noexcept {
+    return !name.IsValid() || name.IsNone();
+}
+
+template <typename Enum>
+bool IsWithin(Enum value, Enum last) noexcept {
+    return static_cast<uint32>(value) <= static_cast<uint32>(last);
+}
+
+RigParentWeight ToWeight(const Vec3d& weight) noexcept {
+    return RigParentWeight(weight.x, weight.y, weight.z);
+}
+
+// 에셋의 컨트롤을 실행용 설정으로 바꾼다. 거짓이면 kind에 까닭을 적는다.
+bool ReadControlSettings(const ControlRigControl& control, RigControlSettings& settings,
+                         Kind& kind) noexcept {
+    if (!IsWithin(control.type, RigControlType::Transform) ||
+        !IsWithin(control.role, RigControlRole::Display) ||
+        !IsWithin(control.primaryAxis, RigControlAxis::Z) ||
+        !IsWithin(control.rotationOrder, RigRotationOrder::ZYX)) {
+        kind = Kind::InvalidKind;
+        return false;
+    }
+
+    settings.type = control.type;
+    settings.role = control.role;
+    settings.primaryAxis = control.primaryAxis;
+    settings.rotationOrder = control.rotationOrder;
+    const uint32 count = RigControlNumberCount(control.type);
+    kind = Kind::InvalidLimits;
+    if (!control.limits.IsEmpty() && control.limits.Size() != count) {
+        return false;
+    }
+
+    for (usize index = 0; index < control.limits.Size(); ++index) {
+        const ControlRigLimit& limit = control.limits[index];
+        settings.limits[index] = {.minimum = limit.minimum,
+                                  .maximum = limit.maximum,
+                                  .hasMinimum = limit.hasMinimum,
+                                  .hasMaximum = limit.hasMaximum};
+        if (!settings.limits[index].IsFinite()) {
+            return false;
+        }
+    }
+
+    kind = Kind::InvalidValue;
+    if (!control.value.IsEmpty() && control.value.Size() != count) {
+        return false;
+    }
+
+    for (const double number : control.value) {
+        if (!math::IsFinite(number)) {
+            return false;
+        }
+    }
+
+    settings.shape = {.isVisible = control.isShapeVisible,
+                      .color = control.shapeColor,
+                      .name = control.shapeName,
+                      .transform = control.shapeTransform};
+    kind = Kind::InvalidTransform;
+    return settings.IsValid();
+}
+
+// 잘못을 만나면 적고 다음으로 간다. 돌려주는 오류는 할당처럼 에셋을 고쳐도 남는 것뿐이다.
+class HierarchyReader {
+public:
+    HierarchyReader(const ControlRig& rig, RigHierarchy& out,
+                    Array<ControlRigProblem>* problems) noexcept
+        : rig_(rig), out_(out), builder_(out), problems_(problems), controls_(out.GetAllocator()),
+          usedControls_(out.GetAllocator()), added_(out.GetAllocator()),
+          value_(RigValueType::Float, out.GetAllocator()) {
+    }
+
+    Result<void> Read() noexcept;
+
+private:
+    Result<void> Report(const ControlRigProblem& problem) noexcept {
+        hasProblems_ = true;
+        return problems_ != nullptr ? problems_->TryPushBack(problem) : Result<void>::Success();
+    }
+
+    Result<void> ReportElement(Kind kind, uint32 element,
+                               uint32 item = ControlRigProblem::None) noexcept {
+        return Report({.kind = kind, .element = element, .item = item});
+    }
+
+    Result<void> ReportControl(Kind kind, uint32 control) noexcept {
+        return Report({.kind = kind, .control = control});
+    }
+
+    Result<void> IndexControls() noexcept;
+    Result<void> AddElements() noexcept;
+    Result<void> AddParents() noexcept;
+    Result<void> AddDetails() noexcept;
+    Result<void> FindUnusedControls() noexcept;
+
+    // index번째 요소를 더하고 added_에 적는다.
+    Result<void> AddElement(uint32 index) noexcept;
+    // 설정이 없거나 틀렸으면 알리고 거짓이다.
+    Result<bool> FindControlSettings(uint32 index, RigControlSettings& settings) noexcept;
+    Result<void> AddParent(uint32 index, uint32 item) noexcept;
+    void SetControlValue(uint32 index) noexcept;
+    Result<void> AddMetadata(uint32 index, uint32 item) noexcept;
+
+    const ControlRig& rig_;
+    RigHierarchy& out_;
+    RigHierarchyBuilder builder_;
+    Array<ControlRigProblem>* problems_ = nullptr;
+    // 이름마다 rig_.controls의 번호다.
+    HashMap<Name, uint32> controls_;
+    Array<bool> usedControls_;
+    // rig_.elements의 번호마다 계층의 번호다. 잘못이 있어 더하지 않았으면 NoElement다.
+    Array<uint32> added_;
+    RigArray value_;
+    bool hasProblems_ = false;
+};
+
+Result<void> HierarchyReader::Read() noexcept {
+    if (rig_.elements.Size() > RigHierarchy::MaxElements) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    using Step = Result<void> (HierarchyReader::*)() noexcept;
+    constexpr Step Steps[] = {&HierarchyReader::IndexControls, &HierarchyReader::AddElements,
+                              &HierarchyReader::AddParents, &HierarchyReader::AddDetails,
+                              &HierarchyReader::FindUnusedControls};
+    for (const Step step : Steps) {
+        if (auto done = (this->*step)(); !done) {
+            return done;
+        }
+    }
+
+    return hasProblems_ ? Result<void>::Failure(ErrorCode::InvalidArgument)
+                        : Result<void>::Success();
+}
+
+Result<void> HierarchyReader::IndexControls() noexcept {
+    if (auto resized = usedControls_.TryResize(rig_.controls.Size()); !resized) {
+        return resized;
+    }
+
+    for (uint32 index = 0; index < rig_.controls.Size(); ++index) {
+        const Name name = rig_.controls[index].name;
+        if (!IsEmptyName(name) && !controls_.Contains(name)) {
+            if (auto inserted = controls_.Insert(name, index); !inserted) {
+                return Result<void>::Failure(inserted.Error());
+            }
+
+            continue;
+        }
+
+        // 쓰는 요소가 없다고 다시 알리지 않는다.
+        usedControls_[index] = true;
+        const Kind kind = IsEmptyName(name) ? Kind::EmptyName : Kind::RepeatedName;
+        if (auto reported = ReportControl(kind, index); !reported) {
+            return reported;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> HierarchyReader::AddElements() noexcept {
+    if (auto reserved = added_.TryReserve(rig_.elements.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (uint32 index = 0; index < rig_.elements.Size(); ++index) {
+        (void)added_.TryPushBack(NoElement);
+        if (auto added = AddElement(index); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> HierarchyReader::AddElement(uint32 index) noexcept {
+    const ControlRigElement& element = rig_.elements[index];
+    if (!IsWithin(element.kind, RigElementKind::Curve)) {
+        return ReportElement(Kind::InvalidKind, index);
+    }
+
+    if (IsEmptyName(element.name)) {
+        return ReportElement(Kind::EmptyName, index);
+    }
+
+    if (out_.Find({element.kind, element.name}) != NoElement) {
+        return ReportElement(Kind::RepeatedName, index);
+    }
+
+    Result<uint32> added = Result<uint32>::Failure(ErrorCode::InvalidArgument);
+    switch (element.kind) {
+    case RigElementKind::Bone:
+        added = builder_.AddBone(element.name, NoElement, element.transform);
+        break;
+    case RigElementKind::Pivot:
+        added = builder_.AddPivot(element.name, NoElement, element.transform);
+        break;
+    case RigElementKind::Curve:
+        added = builder_.AddCurve(element.name);
+        break;
+    case RigElementKind::Control: {
+        RigControlSettings settings;
+        auto found = FindControlSettings(index, settings);
+        if (!found) {
+            return Result<void>::Failure(found.Error());
+        }
+
+        if (!found.Value()) {
+            return Result<void>::Success();
+        }
+
+        added = builder_.AddControl(element.name, NoElement, settings, element.transform);
+        break;
+    }
+    }
+
+    if (added) {
+        added_[index] = added.Value();
+        return Result<void>::Success();
+    }
+
+    return added.Error() == ErrorCode::InvalidArgument
+               ? ReportElement(Kind::InvalidTransform, index)
+               : Result<void>::Failure(added.Error());
+}
+
+Result<bool> HierarchyReader::FindControlSettings(uint32 index,
+                                                  RigControlSettings& settings) noexcept {
+    const auto reject = [](Result<void> reported) noexcept {
+        return reported ? Result<bool>::Success(false) : Result<bool>::Failure(reported.Error());
+    };
+    const uint32* const found = controls_.Find(rig_.elements[index].name);
+    if (found == nullptr) {
+        return reject(ReportElement(Kind::MissingControl, index));
+    }
+
+    usedControls_[*found] = true;
+    Kind kind = Kind::InvalidKind;
+    return ReadControlSettings(rig_.controls[*found], settings, kind)
+               ? Result<bool>::Success(true)
+               : reject(ReportControl(kind, *found));
+}
+
+Result<void> HierarchyReader::AddParents() noexcept {
+    for (uint32 index = 0; index < rig_.elements.Size(); ++index) {
+        const usize count = added_[index] != NoElement ? rig_.elements[index].parents.Size() : 0;
+        for (uint32 item = 0; item < count; ++item) {
+            if (auto added = AddParent(index, item); !added) {
+                return added;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> HierarchyReader::AddParent(uint32 index, uint32 item) noexcept {
+    const uint32 element = added_[index];
+    const ControlRigParent& parent = rig_.elements[index].parents[item];
+    if (!IsWithin(parent.kind, RigElementKind::Curve)) {
+        return ReportElement(Kind::InvalidKind, index, item);
+    }
+
+    const uint32 target = out_.Find({parent.kind, parent.name});
+    if (target == NoElement) {
+        return ReportElement(Kind::UnknownParent, index, item);
+    }
+
+    // 본과 채널은 부모 하나를 그대로 따른다.
+    const RigElementKind kind = out_.Kind(element);
+    const bool hasWeights = HasRigParentWeights(kind) &&
+                            !(kind == RigElementKind::Control &&
+                              out_.ControlSettings(element).role == RigControlRole::Channel);
+    if (!hasWeights && item != 0) {
+        return ReportElement(Kind::InvalidParent, index, item);
+    }
+
+    const RigParentWeight weight = ToWeight(parent.weight);
+    if (hasWeights && !weight.IsFinite()) {
+        return ReportElement(Kind::InvalidTransform, index, item);
+    }
+
+    // 적힌 변환은 부모 기준이다.
+    auto added = hasWeights
+                     ? builder_.AddParent(element, target, weight, RigParentChange::KeepLocal)
+                     : builder_.SetParent(element, target, RigParentChange::KeepLocal);
+    if (added) {
+        return added;
+    }
+
+    switch (added.Error()) {
+    case ErrorCode::AlreadyExists:
+        return ReportElement(Kind::RepeatedParent, index, item);
+    case ErrorCode::CycleDetected:
+        return ReportElement(Kind::ParentCycle, index, item);
+    case ErrorCode::InvalidArgument:
+    case ErrorCode::CapacityExceeded:
+        return ReportElement(Kind::InvalidParent, index, item);
+    default:
+        return added;
+    }
+}
+
+Result<void> HierarchyReader::AddDetails() noexcept {
+    for (uint32 index = 0; index < rig_.elements.Size(); ++index) {
+        const uint32 element = added_[index];
+        if (element == NoElement) {
+            continue;
+        }
+
+        if (out_.Kind(element) == RigElementKind::Control) {
+            SetControlValue(index);
+        }
+
+        const ControlRigElement& source = rig_.elements[index];
+        for (uint32 item = 0; item < source.tags.Size(); ++item) {
+            auto added = IsEmptyName(source.tags[item]) ? ReportElement(Kind::EmptyTag, index, item)
+                                                        : out_.AddTag(element, source.tags[item]);
+            if (!added) {
+                return added;
+            }
+        }
+
+        for (uint32 item = 0; item < source.metadata.Size(); ++item) {
+            if (auto added = AddMetadata(index, item); !added) {
+                return added;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void HierarchyReader::SetControlValue(uint32 index) noexcept {
+    const uint32 element = added_[index];
+    const ControlRigControl& control = rig_.controls[*controls_.Find(rig_.elements[index].name)];
+    if (control.value.IsEmpty()) {
+        return;
+    }
+
+    RigControlValue value;
+    for (usize number = 0; number < control.value.Size(); ++number) {
+        value.numbers[number] = control.value[number];
+    }
+
+    // 수가 유한한지는 FindControlSettings가 보았다.
+    (void)out_.SetControlValue(element, value, RigPoseKind::Initial);
+    (void)out_.SetControlValue(element, value, RigPoseKind::Current);
+}
+
+Result<void> HierarchyReader::AddMetadata(uint32 index, uint32 item) noexcept {
+    const uint32 element = added_[index];
+    const ControlRigMetadata& source = rig_.elements[index].metadata[item];
+    RigValueView previous;
+    if (IsEmptyName(source.name) || out_.FindMetadata(element, source.name, previous)) {
+        return ReportElement(Kind::InvalidMetadata, index, item);
+    }
+
+    auto read = ReadControlRigValue(source.value, source.type, source.isArray, value_);
+    if (!read) {
+        return read.Error() == ErrorCode::InvalidArgument
+                   ? ReportElement(Kind::InvalidMetadata, index, item)
+                   : Result<void>::Failure(read.Error());
+    }
+
+    auto slot = out_.EnsureMetadata(element, source.name, source.type, source.isArray);
+    if (!slot) {
+        return Result<void>::Failure(slot.Error());
+    }
+
+    if (source.isArray) {
+        return slot.Value().CopyFrom(value_);
+    }
+
+    platform::MemoryCopy(slot.Value().Data(), value_.At(0), value_.ByteCount());
+    return Result<void>::Success();
+}
+
+Result<void> HierarchyReader::FindUnusedControls() noexcept {
+    for (uint32 index = 0; index < usedControls_.Size(); ++index) {
+        if (usedControls_[index]) {
+            continue;
+        }
+
+        if (auto reported = ReportControl(Kind::UnusedControl, index); !reported) {
+            return reported;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace
+
+const char* DescribeControlRigProblem(ControlRigProblem::Kind kind) noexcept {
+    switch (kind) {
+    case Kind::InvalidKind:
+        return "a type or an option has an unknown value";
+    case Kind::EmptyName:
+        return "the name is empty";
+    case Kind::RepeatedName:
+        return "an earlier entry of the same type has the same name";
+    case Kind::InvalidTransform:
+        return "a transform or a weight is not finite or has no rotation";
+    case Kind::UnknownParent:
+        return "the parent is not in the rig";
+    case Kind::InvalidParent:
+        return "the element cannot follow this parent";
+    case Kind::RepeatedParent:
+        return "the parent is already in the list";
+    case Kind::ParentCycle:
+        return "the parent follows this element";
+    case Kind::MissingControl:
+        return "the control has no settings";
+    case Kind::UnusedControl:
+        return "no control element uses the settings";
+    case Kind::InvalidLimits:
+        return "the limits do not match the control type";
+    case Kind::InvalidValue:
+        return "the initial value does not match the control type";
+    case Kind::EmptyTag:
+        return "a tag is empty";
+    case Kind::InvalidMetadata:
+        return "the metadata has no name, repeats a name or has a value of another type";
+    }
+
+    return "";
+}
+
+Result<void> BuildRigHierarchy(const ControlRig& rig, RigHierarchy& out,
+                               Array<ControlRigProblem>* problems) noexcept {
+    if (problems != nullptr) {
+        problems->Clear();
+    }
+
+    RigHierarchyBuilder(out).Clear();
+    HierarchyReader reader(rig, out, problems);
+    auto read = reader.Read();
+    if (!read) {
+        RigHierarchyBuilder(out).Clear();
+    }
+
+    return read;
+}
+
+} // namespace rocks

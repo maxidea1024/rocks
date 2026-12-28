@@ -1,11 +1,13 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Meta/Annotations.h>
 
 namespace rocks {
 
 // rig 그래프의 핀이 나르는 값의 타입이다(Docs/Design/ControlRig 3.1절). 번호는 저장하는 값이라
 // 바꾸지 않는다.
+ROCKS_ENUM()
 enum class RigValueType : uint8 {
     Bool = 0,
     Int = 1,

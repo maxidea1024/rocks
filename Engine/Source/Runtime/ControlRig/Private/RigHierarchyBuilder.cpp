@@ -241,8 +241,13 @@ Result<void> RigHierarchyBuilder::SetParent(uint32 element, uint32 parent,
     }
 
     ChangeParents(element, change, [&]() noexcept {
-        FilterLinks(
-            [element](const RigHierarchy::Link& link) noexcept { return link.child != element; });
+        // 에셋을 읽을 때는 부모 없이 더한 요소를 하나씩 잇는다. 그때마다 모든 연결을 훑지 않는다.
+        if (rig.ParentCount(element) != 0) {
+            FilterLinks([element](const RigHierarchy::Link& link) noexcept {
+                return link.child != element;
+            });
+        }
+
         if (parent != NoElement) {
             RigHierarchy::Link link;
             link.parent = parent;

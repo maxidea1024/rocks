@@ -1,10 +1,12 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Meta/Annotations.h>
 
 namespace rocks {
 
 // 컨트롤이 갖는 값의 종류다(UE ERigControlType).
+ROCKS_ENUM()
 enum class RigControlType : uint8 {
     Bool,
     Int,
