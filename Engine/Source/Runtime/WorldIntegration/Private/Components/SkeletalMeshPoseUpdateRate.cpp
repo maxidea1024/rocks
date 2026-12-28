@@ -28,6 +28,7 @@ namespace rocks {
 
 namespace {
 
+#if ROCKS_DEBUG_DRAWING
 // UE FAnimUpdateRateParameters::GetUpdateRateDebugColor다.
 Color PoseUpdateRateColor(int32 interval) noexcept {
     switch (interval) {
@@ -41,6 +42,7 @@ Color PoseUpdateRateColor(int32 interval) noexcept {
         return Color::Black();
     }
 }
+#endif
 
 } // namespace
 
@@ -81,7 +83,7 @@ PoseUpdateStep SkeletalMeshComponent::AdvancePoseUpdateRate(double deltaSeconds)
     view.isSeen = rendered.isSeen;
     view.screenSize = rendered.screenSize;
     view.isPlayerControlled = IsOwnedByPlayer();
-    view.lod = PredictedLod();
+    view.lod = rendered.lod;
 
     PoseUpdateRate::Overrides overrides;
     overrides.interpolates = pose_update_rate_settings::Interpolates();
@@ -95,7 +97,7 @@ bool SkeletalMeshComponent::IsOwnedByPlayer() noexcept {
     ObjectHandle instigator;
     const auto isControlled = [&instigator](Actor& actor) noexcept {
         instigator = actor.Instigator();
-        return actor.IsPlayerControlled();
+        return actor.HasPlayerController();
     };
     auto owner = GetWorld().With<Actor>(GetOwner(), isControlled);
     if (!owner || owner.Value() || instigator.IsNull()) {
@@ -108,7 +110,7 @@ bool SkeletalMeshComponent::IsOwnedByPlayer() noexcept {
 
 void SkeletalMeshComponent::DrawPoseUpdateRate() noexcept {
 #if ROCKS_DEBUG_DRAWING
-    if (!UsesPoseUpdateRate() || !poseUpdateRate_ ||
+    if (!isPoseStepFromRate_ || !poseUpdateRate_ ||
         !(DisplaysDebugUpdateRateOptimizations() || pose_update_rate_settings::Draws())) {
         return;
     }

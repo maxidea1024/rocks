@@ -1,5 +1,6 @@
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
+#include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <EngineAssets/ComponentAssetLoader.h>
@@ -93,6 +94,23 @@ Result<void> RenderSceneSubsystem::SetLodViews(Span<const render::ViewDesc> view
     return Result<void>::Success();
 }
 
+void RenderSceneSubsystem::MeasureMeshes() noexcept {
+    // 그린 view가 없으면 아무 메시도 보이지 않았다.
+    if (lodViews_.IsEmpty()) {
+        return;
+    }
+
+    const double margin = pose_update_rate_settings::VisibilityMargin();
+    for (const ObjectHandle mesh : measuredMeshes_) {
+        (void)world_->With<SkinnedMeshComponent>(
+            mesh, [this, margin](SkinnedMeshComponent& component) noexcept {
+                const ComponentBounds& bounds = component.Bounds();
+                component.SetRenderedScreenSize(static_cast<float>(ShownMeshScreenSize(
+                    lodViews_.View(), bounds.origin, bounds.sphereRadius, margin)));
+            });
+    }
+}
+
 void RenderSceneSubsystem::ClearLodViews() noexcept {
     lodViews_.Clear();
     lodViewIds_.Clear();
@@ -105,6 +123,7 @@ void RenderSceneSubsystem::PrepareMeshLods() noexcept {
     forcedLod_ = forcedLod;
     ++lodSerial_;
     lodFailed_ = false;
+    measuredMeshes_.Clear();
     const uint32 count = static_cast<uint32>(primitives_.Size());
     for (uint32 index = 0; index < count; ++index) {
         Primitive& primitive = primitives_[index];
@@ -220,13 +239,10 @@ void RenderSceneSubsystem::PrepareSkinnedLod(const Primitive& primitive) noexcep
             wanted = current;
             told = current;
             posed = component.HasSkinningFrame();
-            const ComponentBounds& bounds = component.Bounds();
-            // 따르는 메시의 값은 leader가 가져간다.
-            if (component.EnablesUpdateRateOptimizations() ||
-                !component.LeaderPoseComponent().IsNull()) {
-                component.SetRenderedScreenSize(static_cast<float>(
-                    ShownMeshScreenSize(lodViews_.View(), bounds.origin, bounds.sphereRadius,
-                                        pose_update_rate_settings::VisibilityMargin())));
+            if (component.WantsRenderedScreenSize() &&
+                !measuredMeshes_.TryPushBack(primitive.component)) {
+                // 재지 못한 메시는 가까이 있는 것으로 본다.
+                component.SetRenderedScreenSize(NumericLimits<float>::Max());
             }
 
             // leader의 LOD를 따르는 메시는 leader가 바꾼다.
@@ -234,6 +250,7 @@ void RenderSceneSubsystem::PrepareSkinnedLod(const Primitive& primitive) noexcep
                 return true;
             }
 
+            const ComponentBounds& bounds = component.Bounds();
             told = component.LodForDesired(component.DesiredLodFromRender());
             desired = SelectSkinnedMeshLod(lodViews_.View(), bounds.origin, bounds.sphereRadius,
                                            mesh->lodThresholds.View(), current,

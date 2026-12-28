@@ -40,10 +40,16 @@ void SkeletalMeshComponent::SetPoseUpdateStep(const PoseUpdateStep& step) noexce
 }
 
 void SkeletalMeshComponent::BeginPoseStep(double deltaSeconds) noexcept {
-    if (hasNextPoseStep_ || !UsesPoseUpdateRate()) {
-        poseStep_ = nextPoseStep_;
-    } else {
+    const bool usesRate = UsesPoseUpdateRate();
+    isPoseStepFromRate_ = usesRate && !hasNextPoseStep_ && !ShouldBlendPhysicsBones();
+    if (usesRate && !hasNextPoseStep_) {
         poseStep_ = AdvancePoseUpdateRate(deltaSeconds);
+    } else {
+        poseStep_ = nextPoseStep_;
+    }
+
+    if (!usesRate) {
+        StopTakingRenderedViews();
     }
 
     nextPoseStep_ = PoseUpdateStep{};

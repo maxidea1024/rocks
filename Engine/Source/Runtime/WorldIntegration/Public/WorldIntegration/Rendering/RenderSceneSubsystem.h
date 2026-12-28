@@ -788,6 +788,9 @@ private:
     // LOD를 고를 view를 KeepLodView로 남긴 것과 views로 바꾼다. 오류: 할당 실패(앞 목록 그대로).
     Result<void> SetLodViews(Span<const render::ViewDesc> views) noexcept;
     void ClearLodViews() noexcept;
+    // 화면 크기로 pose 계산의 간격을 정하는 메시에 이번 view에서의 크기를 알린다
+    // (Docs/Design/AnimationBudget 6.1절).
+    void MeasureMeshes() noexcept;
     // 화면 크기로 메시 LOD를 고른다(RenderSceneMeshLods.cpp — EngineRuntime 30.9절).
     void PrepareMeshLods() noexcept;
     // 정적 메시의 LOD 표 항목을 컴포넌트에서 다시 읽는다.
@@ -1074,6 +1077,8 @@ private:
     Array<MeshLodView> lodViews_;
     Array<render::ViewId> lodViewIds_;
     Array<bool> lodViewsKept_;
+    // 이번 프레임에 MeasureMeshes가 잴 메시다.
+    Array<ObjectHandle> measuredMeshes_;
     MeshLodTable meshLods_;
     HashMap<ObjectHandle, SkinnedLodPreload> lodPreloads_;
     uint32 lodSerial_ = 0;

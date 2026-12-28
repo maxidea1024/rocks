@@ -47,6 +47,13 @@ PoseUpdateStep PoseUpdateRate::Advance(double deltaSeconds, const View& view, ui
         screenSize_ = view.screenSize;
     }
 
+    if (view.isDrawn && !wasDrawn_) {
+        // 숨어 있던 동안에는 화면 크기를 듣지 못했다. 보인 Tick부터 다시 센다.
+        unseenSeconds_ = 0.0;
+    }
+
+    wasDrawn_ = view.isDrawn;
+
     const bool isOnScreen = view.isDrawn && (!view.isMeasured || unseenSeconds_ <= UnseenSeconds);
     const bool isBack = isOnScreen && !wasOnScreen_;
     wasOnScreen_ = isOnScreen;

@@ -211,13 +211,18 @@ public:
     }
 
     // 렌더 장면이 프레임마다 알리는 화면 크기(경계 구의 지름)다. 어느 시점에도 들지 않았으면
-    // 음수다. enableUpdateRateOptimizations를 켠 메시만 듣는다(Docs/Design/AnimationBudget 6.1절).
+    // 음수다. WantsRenderedScreenSize인 메시만 듣는다(Docs/Design/AnimationBudget 6.1절).
     void SetRenderedScreenSize(float size) noexcept {
         isScreenSizeMeasured_ = true;
         if (size >= 0.0f) {
             isSeen_ = true;
             renderedScreenSize_ = size;
         }
+    }
+
+    // 화면 크기로 pose 계산의 간격을 정하는 메시이거나, 그런 leader를 따르는 메시다.
+    bool WantsRenderedScreenSize() const noexcept {
+        return leader_.IsNull() ? enableUpdateRateOptimizations_ : isMeasuredForLeader_;
     }
 
     // SetDesiredLodFromRender(desired) 뒤의 UpdateLodStatus가 고를 LOD다. 렌더 장면이 그 LOD를 먼저
@@ -688,8 +693,12 @@ protected:
         bool isMeasured = false;
         bool isSeen = false;
         float screenSize = 0.0f;
+        // 그려지는 것 가운데 가장 세밀한 LOD다. 그려지는 것이 없으면 자기 LOD다.
+        int32 lod = 0;
     };
     RenderedView TakeRenderedView() noexcept;
+    // TakeRenderedView를 더 부르지 않는다. 따르는 메시의 화면 크기를 재지 않게 한다.
+    void StopTakingRenderedViews() noexcept;
 
     // pose나 보이기 상태가 바뀐 뒤 부른다. skinning을 다시 계산하고(다음 Tick 두 번), 따르는
     // 컴포넌트가 pose를 다시 복사하게 한다.
@@ -1116,6 +1125,9 @@ private:
     ROCKS_NATIVE() float renderedScreenSize_ = 0.0f;
     ROCKS_NATIVE() bool isScreenSizeMeasured_ = false;
     ROCKS_NATIVE() bool isSeen_ = false;
+    // leader가 이 메시의 화면 크기를 가져간다.
+    ROCKS_NATIVE() bool isMeasuredForLeader_ = false;
+    ROCKS_NATIVE() bool takesRenderedViews_ = false;
     // LodSync streaming 요청 LOD + 1(38.12절 — 0이면 요청 없음, UE ForceStreamedLodModel)이다.
     ROCKS_NATIVE() int32 syncStreamedLodModel_ = 0;
     // skinning 행렬 이력과 마지막 갱신 frame·배치다.

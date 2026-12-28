@@ -13,6 +13,8 @@ using namespace animation_budget_fixture;
 constexpr float Far = 0.1f;
 
 struct UpdateRateScene : BudgetScene {
+    using BudgetScene::BudgetScene;
+
     // 화면 크기로 간격을 정하고 보간하지 않는 메시를 actor에 단다.
     ObjectHandle AddRated(ObjectHandle actor) noexcept {
         return AddTo(actor, InView, [](BudgetedSkeletalMeshComponent& mesh) noexcept {
@@ -66,7 +68,7 @@ TEST(AnimationUpdateRate_PlayerMeshes) {
 
     const auto isPlayers = [&]() noexcept {
         auto controlled = scene.Current().With<Actor>(
-            pawn.Value(), [](Actor& actor) noexcept { return actor.IsPlayerControlled(); });
+            pawn.Value(), [](Actor& actor) noexcept { return actor.HasPlayerController(); });
         return controlled && controlled.Value();
     };
     CHECK(!isPlayers());
@@ -118,6 +120,18 @@ TEST(AnimationUpdateRate_CountsTheTicksOfTheMesh) {
     CHECK(evaluated == 6);
 }
 
+// 전용 서버는 그리지 않으므로 숨긴 메시와 같다. 본을 계산하라고 한 메시만 네 Tick에 한 번 한다.
+TEST(AnimationUpdateRate_DedicatedServer) {
+    UpdateRateScene scene(true);
+    REQUIRE(scene.ready);
+    const ObjectHandle mesh = scene.AddRated(scene.SpawnEmpty());
+    REQUIRE(!mesh.IsNull());
+    REQUIRE(scene.Mesh(mesh, [](BudgetedSkeletalMeshComponent& value) noexcept {
+        value.SetVisibilityBasedPoseTick(VisibilityBasedPoseTick::AlwaysTickPoseAndRefreshBones);
+    }));
+    CHECK(scene.CountFar(mesh, 12) == 3);
+}
+
 #if ROCKS_DEBUG_DRAWING
 // CVar나 컴포넌트의 필드로 켠다. 이 기능을 쓰지 않는 메시에는 적지 않는다.
 TEST(AnimationUpdateRate_DrawsTheInterval) {
@@ -142,6 +156,18 @@ TEST(AnimationUpdateRate_DrawsTheInterval) {
     texts->Clear();
     scene.RunFar(mesh);
     CHECK(texts->Texts().IsEmpty());
+    // 예산이 정한 step을 쓰는 동안에는 적지 않는다.
+    REQUIRE(scene.settings.Assign("animation_update_rate.debug_draw", "true"));
+    AnimationBudgetParameters plenty;
+    plenty.budgetMs = 1000.0f;
+    scene.Enable(plenty);
+    scene.Run(2);
+    texts->Clear();
+    scene.RunFar(mesh);
+    CHECK(texts->Texts().IsEmpty());
+    scene.Budget().SetEnabled(false);
+    REQUIRE(scene.settings.Assign("animation_update_rate.debug_draw", "false"));
+    scene.Run(2);
     REQUIRE(scene.Mesh(mesh, [](BudgetedSkeletalMeshComponent& value) noexcept {
         CHECK(value.SetPoseUpdateRateParameters(PoseUpdateRateParameters{}));
         value.SetDisplayDebugUpdateRateOptimizations(true);

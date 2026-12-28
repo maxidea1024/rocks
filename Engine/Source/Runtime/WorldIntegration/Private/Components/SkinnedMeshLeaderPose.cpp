@@ -191,6 +191,7 @@ SkinnedMeshComponent::AppendFollowerRequiredBones(Array<uint16>& bones) const no
 void SkinnedMeshComponent::ApplyLeaderChange() noexcept {
     leaderBoneMap_.Clear();
     followerVisibility_.Clear();
+    isMeasuredForLeader_ = false;
     if (leader_.IsNull()) {
         // 끊어도 물리 상태를 다시 만든다(UE :3269 RecreatePhysicsState).
         DetachFromLeader(false);
@@ -427,11 +428,18 @@ SkinnedMeshComponent::RenderedView SkinnedMeshComponent::TakeRenderedView() noex
     view.isMeasured = isScreenSizeMeasured_;
     view.isSeen = isSeen_;
     view.screenSize = isSeen_ ? renderedScreenSize_ : 0.0f;
+    view.lod = PredictedLod();
     isSeen_ = false;
+    takesRenderedViews_ = true;
     for (const ObjectHandle follower : followers_) {
         (void)GetWorld().With<SkinnedMeshComponent>(
             follower, [&view](SkinnedMeshComponent& component) noexcept {
+                component.isMeasuredForLeader_ = true;
                 const RenderedView other = component.TakeRenderedView();
+                if (other.isDrawn) {
+                    view.lod = view.isDrawn ? math::Min(view.lod, other.lod) : other.lod;
+                }
+
                 view.isDrawn |= other.isDrawn;
                 view.isMeasured |= other.isMeasured;
                 view.isSeen |= other.isSeen;
@@ -440,6 +448,20 @@ SkinnedMeshComponent::RenderedView SkinnedMeshComponent::TakeRenderedView() noex
     }
 
     return view;
+}
+
+void SkinnedMeshComponent::StopTakingRenderedViews() noexcept {
+    if (!takesRenderedViews_) {
+        return;
+    }
+
+    takesRenderedViews_ = false;
+    for (const ObjectHandle follower : followers_) {
+        (void)GetWorld().With<SkinnedMeshComponent>(follower,
+                                                    [](SkinnedMeshComponent& component) noexcept {
+                                                        component.isMeasuredForLeader_ = false;
+                                                    });
+    }
 }
 
 void SkinnedMeshComponent::ReleaseLeaderLinks() noexcept {

@@ -135,6 +135,31 @@ TEST(PoseUpdateRate_LeavesTheScreenAfterASecond) {
     CHECK(step.mode == PoseUpdateMode::Interpolate && rate.Interval() == 2);
 }
 
+// 오래 숨었다가 보인 메시는 화면 크기를 듣기 전이라도 그 Tick에 계산한다. 끝내 화면에 없으면
+// 1초 뒤에 다시 드물게 계산한다.
+TEST(PoseUpdateRate_ShownAgainAfterHiding) {
+    constexpr double Quarter = 0.25;
+    PoseUpdateRate rate;
+    (void)rate.Advance(Quarter, Seen(0.8f), 0, {});
+    PoseUpdateRate::View hidden = Unseen();
+    hidden.isDrawn = false;
+    for (int32 frame = 0; frame < 9; ++frame) {
+        (void)rate.Advance(Quarter, hidden, 0, {});
+        CHECK(rate.Interval() == 4);
+    }
+
+    while (rate.Advance(Quarter, hidden, 0, {}).evaluatesPose) {
+    }
+
+    const PoseUpdateStep step = rate.Advance(Quarter, Unseen(), 0, {});
+    CHECK(step.evaluatesPose && step.mode == PoseUpdateMode::Hold && rate.Interval() == 2);
+    for (int32 frame = 0; frame < 4; ++frame) {
+        (void)rate.Advance(Quarter, Unseen(), 0, {});
+    }
+
+    CHECK(rate.Interval() == 4);
+}
+
 TEST(PoseUpdateRate_PlayerMeshesAreAlwaysEvaluated) {
     PoseUpdateRate rate;
     PoseUpdateRate::View view = Seen(0.1f);

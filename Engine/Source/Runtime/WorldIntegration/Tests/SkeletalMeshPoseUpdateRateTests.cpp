@@ -102,6 +102,66 @@ TEST(SkeletalMeshPoseUpdateRate_OffScreenMesh) {
     CHECK(rig.IsStill());
 }
 
+// 숨겼다가 보인 Tick에는 화면 크기를 듣기 전이라도 지금 pose가 보인다.
+TEST(SkeletalMeshPoseUpdateRate_ShownAgain) {
+    RateRig rig;
+    REQUIRE(rig.ready);
+    CHECK(rig.TickAt(Close));
+    REQUIRE(rig.Edit([](SkeletalMeshComponent& mesh) noexcept { mesh.SetVisibility(false); }));
+    (void)rig.CountFresh(OutOfView, 12);
+    CHECK(rig.CountFresh(OutOfView, 12) == 3);
+    while (rig.TickAt(OutOfView)) {
+    }
+
+    REQUIRE(rig.Edit([](SkeletalMeshComponent& mesh) noexcept { mesh.SetVisibility(true); }));
+    REQUIRE(rig.Tick(Step));
+    CHECK(rig.IsArm(10.0f + 30.0f * rig.ClipTime()) && rig.IsStill());
+}
+
+// 숨겨도 그림자를 드리우는 메시는 그림자가 보이므로 화면 크기로 정한다.
+TEST(SkeletalMeshPoseUpdateRate_HiddenShadow) {
+    RateRig rig;
+    REQUIRE(rig.ready && rig.Hold());
+    REQUIRE(rig.Edit([](SkeletalMeshComponent& mesh) noexcept {
+        mesh.SetVisibility(false);
+        mesh.SetCastHiddenShadow(true);
+    }));
+    (void)rig.CountFresh(Close, 12);
+    CHECK(rig.CountFresh(Close, 12) == 12);
+    (void)rig.CountFresh(Far, 12);
+    CHECK(rig.CountFresh(Far, 12) == 4);
+    REQUIRE(
+        rig.Edit([](SkeletalMeshComponent& mesh) noexcept { mesh.SetCastHiddenShadow(false); }));
+    (void)rig.CountFresh(Close, 12);
+    CHECK(rig.CountFresh(Close, 12) == 3);
+}
+
+// 간격이 바뀌어도 시간과 이벤트는 매 Tick 계산할 때와 같다.
+TEST(SkeletalMeshPoseUpdateRate_EventsKeepTheirFrames) {
+    PoseRig plain;
+    RateRig rated;
+    REQUIRE(plain.ready && rated.ready);
+    for (PoseRig* rig : {&plain, static_cast<PoseRig*>(&rated)}) {
+        REQUIRE(rig->PlayMoving(true));
+        const MutableComposition data = rig->Pose("Body", "DefaultSlot", PlayedRoot, PlayedArm);
+        REQUIRE(data && rig->AddEvent(data, "hit", 0.5f, 0.0f, false) &&
+                rig->AddEvent(data, "trail", 0.25f, 1.25f, false) && rig->Apply(Attack, data) &&
+                !rig->Play(Attack).IsNull());
+    }
+
+    constexpr float Sizes[] = {Close, 0.8f, Far, OutOfView, Far};
+    for (const float size : Sizes) {
+        for (int32 tick = 0; tick < 10; ++tick) {
+            REQUIRE(plain.Tick(Step));
+            (void)rated.TickAt(size);
+            CHECK(plain.ClipTime() == rated.ClipTime());
+            CHECK(SameRecords(plain, rated, {"A", "B", "step", "swing", "hit", "trail"}));
+        }
+    }
+
+    CHECK(plain.recorder.Has(AllEnded()));
+}
+
 // 숨긴 leader는 그려지는 follower의 화면 크기를 쓴다. 모두 숨기면 화면에 없는 것이다.
 TEST(SkeletalMeshPoseUpdateRate_LeaderUsesItsFollowers) {
     RateRig rig;

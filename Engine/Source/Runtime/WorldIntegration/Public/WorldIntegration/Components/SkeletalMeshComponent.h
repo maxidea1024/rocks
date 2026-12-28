@@ -3115,6 +3115,8 @@ private:
     ROCKS_NATIVE() PoseUpdateStep poseStep_;
     // nextPoseStep_을 바깥이 정했다.
     ROCKS_NATIVE() bool hasNextPoseStep_ = false;
+    // 이번 Tick의 step을 화면 크기로 정했다.
+    ROCKS_NATIVE() bool isPoseStepFromRate_ = false;
     // 화면 크기로 정하는 간격이다. 처음 쓸 때 만든다.
     ROCKS_NATIVE() UniquePtr<PoseUpdateRate> poseUpdateRate_;
     // 보간하는 동안 보이는 pose다. 처음 보간할 때 만든다.

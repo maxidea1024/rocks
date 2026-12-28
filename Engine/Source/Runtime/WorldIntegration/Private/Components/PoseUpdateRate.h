@@ -67,6 +67,7 @@ private:
     float screenSize_ = 0.0f;
     bool interpolates_ = false;
     bool wasOnScreen_ = true;
+    bool wasDrawn_ = true;
 };
 
 } // namespace rocks

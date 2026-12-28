@@ -2,6 +2,7 @@
 
 #include "SlotLayerRig.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Delegate.h>
 #include <WorldIntegration/Components/PoseUpdateStep.h>
 
@@ -128,5 +129,33 @@ struct StepRig : Base {
 };
 
 using PoseRig = StepRig<SlotRig>;
+
+// 두 기록이 이벤트의 종류, 차례, 이름까지 같은지다. 이름의 번호와 핸들은 rig마다 다르다.
+template <class Left, class Right>
+bool SameRecords(Left& left, Right& right, std::initializer_list<StringView> names) noexcept {
+    if (left.recorder.seen.Size() != right.recorder.seen.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.recorder.seen.Size(); ++index) {
+        Seen first = left.recorder.seen[index];
+        Seen second = right.recorder.seen[index];
+        for (const StringView name : names) {
+            if ((first.name == left.N(name)) != (second.name == right.N(name))) {
+                return false;
+            }
+        }
+
+        first.name = Name{};
+        second.name = Name{};
+        first.handle = 0;
+        second.handle = 0;
+        if (!(first == second)) {
+            return false;
+        }
+    }
+
+    return true;
+}
 
 } // namespace rocks::test::pose_update_fixture

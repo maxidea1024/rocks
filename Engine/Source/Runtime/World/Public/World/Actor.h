@@ -746,8 +746,10 @@ public:
         return true;
     }
 
-    // 플레이어가 조종하는 Actor인지다(기본 거짓, UE APawn::IsPlayerControlled). Pawn이 답한다.
-    virtual bool IsPlayerControlled() const noexcept {
+    // 이 World에 있는 PlayerController가 조종하는 Actor인지다. 기본은 거짓이고 Pawn이 답한다. 원격
+    // 플레이어의 Pawn은 그 Controller가 없는 클라이언트에서 거짓이다(UE
+    // GetInstigatorController<APlayerController>).
+    virtual bool HasPlayerController() const noexcept {
         return false;
     }
 

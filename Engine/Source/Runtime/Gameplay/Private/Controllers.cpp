@@ -712,7 +712,7 @@ void Pawn::Restart() noexcept {
     OnRestart();
 }
 
-bool Pawn::IsPlayerControlled() const noexcept {
+bool Pawn::HasPlayerController() const noexcept {
     return !controller_.IsNull() && HasWorld() &&
            GetWorld().With<PlayerController>(controller_, [](PlayerController&) noexcept {}).IsOk();
 }

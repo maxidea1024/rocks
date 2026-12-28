@@ -6,8 +6,6 @@
 #include <World/SceneComponent.h>
 #include <WorldIntegration/Components/VisibilityBasedPoseTick.generated.h>
 
-#include <Base/InitializerList.h>
-
 // pose를 몇 프레임에 한 번만 계산하고 그 사이를 보간하거나 그대로 두는 시험이다
 // (Docs/Design/AnimationBudget 2.4, 5.1절). 움직이는 단일 클립의 arm 이동은 10 + 30 × 초다.
 namespace rocks::test {
@@ -17,34 +15,6 @@ using namespace pose_update_fixture;
 using ragdoll_test_support::Ragdoll;
 using Mode = PoseUpdateMode;
 using Option = VisibilityBasedPoseTick;
-
-// 두 기록이 이벤트의 종류, 차례, 이름까지 같은지다. 이름의 번호와 핸들은 rig마다 다르다.
-template <class Left, class Right>
-bool SameRecords(Left& left, Right& right, std::initializer_list<StringView> names) noexcept {
-    if (left.recorder.seen.Size() != right.recorder.seen.Size()) {
-        return false;
-    }
-
-    for (usize index = 0; index < left.recorder.seen.Size(); ++index) {
-        Seen first = left.recorder.seen[index];
-        Seen second = right.recorder.seen[index];
-        for (const StringView name : names) {
-            if ((first.name == left.N(name)) != (second.name == right.N(name))) {
-                return false;
-            }
-        }
-
-        first.name = Name{};
-        second.name = Name{};
-        first.handle = 0;
-        second.handle = 0;
-        if (!(first == second)) {
-            return false;
-        }
-    }
-
-    return true;
-}
 
 TEST(PoseUpdateStep_Rules) {
     static_assert(PoseUpdateStep{}.IsValid());
