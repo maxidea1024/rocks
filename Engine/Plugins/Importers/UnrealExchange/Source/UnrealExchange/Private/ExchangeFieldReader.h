@@ -199,7 +199,7 @@ private:
 //       ExchangeField::Ignored("BoneName"),
 //   };
 //   if (auto read = reader.Read(object, fields); !read) { return read; }
-class ExchangeFieldReader {
+class ROCKS_UNREALEXCHANGE_API ExchangeFieldReader {
 public:
     // detail은 경고와 오류의 번호다. asset과 place는 로그에 적을 글이고, 이 객체보다 오래 살아야
     // 한다.
