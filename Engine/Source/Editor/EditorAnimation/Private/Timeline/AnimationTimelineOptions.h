@@ -10,6 +10,7 @@ struct AnimationTimelineOptions {
     bool snapsToFrames = false;
     bool snapsToSections = true;
     bool snapsToSegments = true;
+    bool snapsToEvents = false;
 
     bool operator==(const AnimationTimelineOptions&) const noexcept = default;
 };

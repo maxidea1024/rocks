@@ -2,8 +2,10 @@
 
 #include "../Private/Composition/AnimationCompositionCommands.h"
 #include "../Private/Composition/AnimationCompositionDropTarget.h"
+#include "../Private/Composition/AnimationCompositionEventEditing.h"
 #include "../Private/Composition/AnimationCompositionRows.h"
 #include "../Private/Composition/AnimationCompositionTracks.h"
+#include "../Private/Events/AnimationEventTracks.h"
 #include "../Private/Timeline/AnimationTimelineRowStack.h"
 #include "../Private/Timeline/AnimationTimelineTrackArea.h"
 #include "../Private/Timeline/AnimationTimelineView.h"
@@ -21,15 +23,17 @@ namespace rocks::editor::animation_composition_commands_test_support {
 using namespace animation_composition_editor_test_support;
 using Kind = AnimationTimelineItemKind;
 
-// 줄의 번호다: 머리, DefaultSlot, UpperBody.
+// 줄의 번호다: 머리, DefaultSlot, UpperBody, Events 머리, Combat.
 inline constexpr usize Header = 0;
 inline constexpr usize Base = 1;
 inline constexpr usize Upper = 2;
+inline constexpr usize EventsHeader = 3;
+inline constexpr usize Combat = 4;
 
 struct CommandsBench {
     CommandsBench() noexcept
         : ownSet(screen.allocator), shell(screen.allocator), tracks(assets.edits),
-          rows(screen.allocator) {
+          eventEditing(assets.edits), eventTracks(eventEditing), rows(screen.allocator) {
         TestClipboard::Get().Reset();
         ready = assets.ready && shell.ready && Make();
     }
@@ -63,8 +67,9 @@ struct CommandsBench {
         view->SetOnOptionsChanged(AnimationTimelineView::OptionsHandler::CreateLambda(
             [this](const AnimationTimelineOptions& options) noexcept {
                 tracks.SetTimeDisplay(options.display);
+                eventTracks.SetTimeDisplay(options.display);
             }));
-        return ConnectAnimationCompositionRows(rows, assets.edits, tracks) &&
+        return ConnectAnimationCompositionRows(rows, assets.edits, tracks, eventTracks) &&
                view->Initialize({.source = &rows,
                                  .listener = &rows,
                                  .shaper = screen.MakeShaper(),
@@ -156,10 +161,10 @@ struct CommandsBench {
             static_cast<float>((time - range.min) / (range.max - range.min)) * geometry.size.x;
         float y = static_cast<float>(-Lanes().ScrollOffset());
         for (usize above = 0; above < lane; ++above) {
-            y += tracks.LaneAt(above).height;
+            y += rows.LaneAt(above).height;
         }
 
-        return geometry.render.Apply({x, y + tracks.LaneAt(lane).height * height});
+        return geometry.render.Apply({x, y + rows.LaneAt(lane).height * height});
     }
 
     // 트랙의 줄 아래 빈 곳이다.
@@ -173,6 +178,10 @@ struct CommandsBench {
 
     ui::TrackItemId Segment(uint32 track, uint32 index) const noexcept {
         return ToTrackItemId(Kind::Segment, assets.edits.SegmentNumber(track, index));
+    }
+
+    ui::TrackItemId Event(uint32 index) const noexcept {
+        return ToTrackItemId(Kind::Event, assets.edits.EventNumber(index));
     }
 
     ui::TrackItemId Section(uint32 index) const noexcept {
@@ -305,6 +314,8 @@ public:
     TestShellCommands shell;
     CommandSetToken ownToken;
     AnimationCompositionTracks tracks;
+    AnimationCompositionEventEditing eventEditing;
+    AnimationEventTracks eventTracks;
     AnimationTimelineRowStack rows;
     AnimationTimelinePreferences preferences;
     SharedPtr<RecordingModals> modals;

@@ -1,5 +1,6 @@
 #include "AnimationCompositionRows.h"
 
+#include "../Events/AnimationEventTracks.h"
 #include "../Timeline/AnimationTimelineItem.h"
 #include "../Timeline/AnimationTimelineRowStack.h"
 #include "AnimationCompositionEdits.h"
@@ -16,17 +17,70 @@ constexpr StringView DeleteSectionTitle = "Delete Section";
 constexpr StringView DeleteSectionsTitle = "Delete Sections";
 constexpr StringView DeleteSegmentTitle = "Delete Segment";
 constexpr StringView DeleteSegmentsTitle = "Delete Segments";
+constexpr StringView DeleteEventTitle = "Delete Event";
+constexpr StringView DeleteEventsTitle = "Delete Events";
 constexpr StringView DeleteItemsTitle = "Delete Items";
+
+// 저장된 자리로 나눈 지울 것이다.
+struct Removed {
+    explicit Removed(Allocator& allocator) noexcept
+        : events(allocator), sections(allocator), segments(allocator) {
+    }
+
+    Array<uint32> events;
+    Array<uint32> sections;
+    Array<AnimationCompositionSegmentIndex> segments;
+};
+
+Result<void> Collect(const AnimationCompositionEdits& edits, ui::TrackItemId id,
+                     Removed& out) noexcept {
+    const uint32 number = NumberOfTrackItem(id);
+    auto done = Result<void>::Failure(ErrorCode::NotFound);
+    if (KindOfTrackItem(id) == AnimationTimelineItemKind::Event) {
+        const auto event = edits.FindStoredEvent(number);
+        done = event ? out.events.TryPushBack(*event) : Move(done);
+    } else if (KindOfTrackItem(id) == AnimationTimelineItemKind::Section) {
+        const auto section = edits.FindStoredSection(number);
+        done = section ? out.sections.TryPushBack(*section) : Move(done);
+    } else if (KindOfTrackItem(id) == AnimationTimelineItemKind::Segment) {
+        const auto segment = edits.FindStoredSegment(number);
+        done = segment ? out.segments.TryPushBack(*segment) : Move(done);
+    }
+
+    return done;
+}
+
+StringView TitleOf(const Removed& removed) noexcept {
+    const usize events = removed.events.Size();
+    const usize sections = removed.sections.Size();
+    const usize segments = removed.segments.Size();
+    const usize total = events + sections + segments;
+    if (events == total) {
+        return events > 1 ? DeleteEventsTitle : DeleteEventTitle;
+    }
+
+    if (sections == total) {
+        return sections > 1 ? DeleteSectionsTitle : DeleteSectionTitle;
+    }
+
+    if (segments == total) {
+        return segments > 1 ? DeleteSegmentsTitle : DeleteSegmentTitle;
+    }
+
+    return DeleteItemsTitle;
+}
 
 } // namespace animation_composition_rows
 
 Result<void> ConnectAnimationCompositionRows(AnimationTimelineRowStack& rows,
                                              AnimationCompositionEdits& edits,
-                                             AnimationCompositionTracks& tracks) noexcept {
+                                             AnimationCompositionTracks& tracks,
+                                             AnimationEventTracks& events) noexcept {
     using Kind = AnimationTimelineItemKind;
     const AnimationTimelineRowStack::Part parts[] = {
         {.source = &tracks,
-         .kinds = AnimationTimelineKinds(Kind::Section, Kind::Segment, Kind::Track)}};
+         .kinds = AnimationTimelineKinds(Kind::Section, Kind::Segment, Kind::Track)},
+        {.source = &events, .kinds = AnimationTimelineKinds(Kind::Event, Kind::EventTrack)}};
     return rows.Initialize(
         {.parts = Span<const AnimationTimelineRowStack::Part>(parts),
          .beginGroup =
@@ -51,38 +105,32 @@ Result<void> RemoveAnimationCompositionItems(AnimationCompositionEdits& edits,
     }
 
     // Preview는 늘 처음 값에서 시작하므로 처음 자리로 찾는다.
-    Array<uint32> sections(edits.GetAllocator());
-    Array<AnimationCompositionSegmentIndex> segments(edits.GetAllocator());
+    Removed removed(edits.GetAllocator());
     for (const ui::TrackItemId id : items) {
-        const uint32 number = NumberOfTrackItem(id);
-        auto added = Result<void>::Failure(ErrorCode::NotFound);
-        if (KindOfTrackItem(id) == AnimationTimelineItemKind::Section) {
-            const auto section = edits.FindStoredSection(number);
-            added = section ? sections.TryPushBack(*section) : Move(added);
-        } else if (KindOfTrackItem(id) == AnimationTimelineItemKind::Segment) {
-            const auto segment = edits.FindStoredSegment(number);
-            added = segment ? segments.TryPushBack(*segment) : Move(added);
-        }
-
-        if (!added) {
+        if (auto added = Collect(edits, id, removed); !added) {
             return added;
         }
     }
 
-    const bool isMixed = !sections.IsEmpty() && !segments.IsEmpty();
-    const StringView title = isMixed ? DeleteItemsTitle
-                             : !sections.IsEmpty()
-                                 ? (sections.Size() > 1 ? DeleteSectionsTitle : DeleteSectionTitle)
-                                 : (segments.Size() > 1 ? DeleteSegmentsTitle : DeleteSegmentTitle);
-    // 세그먼트를 지우면 연결된 섹션이 움직이므로 섹션을 먼저 지운다.
-    return edits.Preview(
-        title, AnimationCompositionDraftEdit::CreateLambda(
-                   [&sections, &segments](AnimationCompositionDraft& draft) noexcept {
-                       auto removed = sections.IsEmpty() ? Result<void>::Success()
-                                                         : draft.RemoveSections(sections.View());
-                       return removed && !segments.IsEmpty() ? draft.RemoveSegments(segments.View())
-                                                             : Move(removed);
-                   }));
+    // 세그먼트를 지우면 연결된 이벤트와 섹션이 움직이므로 세그먼트를 마지막에 지운다.
+    return edits.Preview(TitleOf(removed),
+                         AnimationCompositionDraftEdit::CreateLambda(
+                             [&removed](AnimationCompositionDraft& draft) noexcept {
+                                 auto done = Result<void>::Success();
+                                 if (!removed.events.IsEmpty()) {
+                                     done = draft.Events().RemoveEvents(removed.events.View());
+                                 }
+
+                                 if (done && !removed.sections.IsEmpty()) {
+                                     done = draft.RemoveSections(removed.sections.View());
+                                 }
+
+                                 if (done && !removed.segments.IsEmpty()) {
+                                     done = draft.RemoveSegments(removed.segments.View());
+                                 }
+
+                                 return done;
+                             }));
 }
 
 Optional<uint32> FindAnimationCompositionTrack(const AnimationTimelineRowSource& rows,

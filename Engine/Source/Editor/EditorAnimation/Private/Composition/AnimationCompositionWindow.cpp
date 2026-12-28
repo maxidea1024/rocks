@@ -151,8 +151,8 @@ bool IsFixedByEditing(AnimationCompositionIssue issue) noexcept {
 } // namespace animation_composition_window
 
 AnimationCompositionWindow::AnimationCompositionWindow(Allocator& allocator) noexcept
-    : allocator_(allocator), edits_(allocator), tracks_(edits_), rows_(allocator),
-      cells_(allocator) {
+    : allocator_(allocator), edits_(allocator), tracks_(edits_), eventEditing_(edits_),
+      eventTracks_(eventEditing_), rows_(allocator), cells_(allocator) {
 }
 
 AnimationCompositionWindow::~AnimationCompositionWindow() noexcept {
@@ -238,8 +238,11 @@ AnimationCompositionWindow::BuildTimeline(const AnimationCompositionWindowArgs& 
             tracks_.SetTimeDisplay(options.display);
             tracks_.SetSnapping(
                 {.sections = options.snapsToSections, .segments = options.snapsToSegments});
+            eventTracks_.SetTimeDisplay(options.display);
+            eventTracks_.SetSnapsToEvents(options.snapsToEvents);
         }));
-    if (auto connected = ConnectAnimationCompositionRows(rows_, edits_, tracks_); !connected) {
+    if (auto connected = ConnectAnimationCompositionRows(rows_, edits_, tracks_, eventTracks_);
+        !connected) {
         return connected;
     }
 
@@ -642,6 +645,12 @@ AnimationCompositionWindow::CollectProblemItems(const AnimationCompositionProble
                    : Result<void>::Success();
     }
 
+    if (problem.kind == AnimationTimelineItemKind::Event) {
+        return edits_.FindEvent(problem.number)
+                   ? out.TryPushBack(ToTrackItemId(problem.kind, problem.number))
+                   : Result<void>::Success();
+    }
+
     const AnimationCompositionDraft& draft = edits_.Draft();
     for (uint32 track = 0; track < draft.TrackCount(); ++track) {
         for (uint32 segment = 0; segment < draft.SegmentCount(track); ++segment) {
@@ -686,7 +695,8 @@ void AnimationCompositionWindow::ShowProblem(const AnimationCompositionProblem& 
         ShowTab(AnimationCompositionTimelineTab);
         SelectAnimationTimelineItems(*timeline_, rows_, items.View());
     } else if (problem.kind != AnimationTimelineItemKind::Section &&
-               problem.kind != AnimationTimelineItemKind::Segment) {
+               problem.kind != AnimationTimelineItemKind::Segment &&
+               problem.kind != AnimationTimelineItemKind::Event) {
         ShowTab(AnimationCompositionAssetDetailsTab);
     }
 }

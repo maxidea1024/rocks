@@ -1,13 +1,13 @@
 #pragma once
 
-#include "../Timeline/AnimationTimelineRowSource.h"
 #include "../Timeline/AnimationTimelineItem.h"
+#include "../Timeline/AnimationTimelineRowGroup.h"
+#include "../Timeline/AnimationTimelineRowSource.h"
 
 #include <AnimationTools/AnimationCompositionSegmentIndex.h>
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
 #include <Core/Optional.h>
-#include <Core/Text/String.h>
 #include <ToolElements/Time/TimeDisplay.h>
 
 namespace rocks::editor {
@@ -111,7 +111,6 @@ private:
     };
 
     Allocator& GetAllocator() const noexcept;
-    Result<void> BuildRows() noexcept;
     // 줄의 이름에 거르는 글이 있는지다.
     bool PassesFilter(uint32 track) const noexcept;
     bool HeaderPassesFilter() const noexcept;
@@ -140,11 +139,8 @@ private:
 
     // ---- 줄 ----
 
-    // 보이는 줄마다 슬롯 줄의 자리나 HeaderRow다.
-    Array<uint32> rows_;
-    String filter_;
-    bool isCollapsed_ = false;
-    bool needsRows_ = true;
+    // 딸린 줄의 번호가 슬롯 줄의 자리다.
+    AnimationTimelineRowGroup group_;
     uint64 revision_ = 0;
     uint64 editsRevision_ = 0;
     bool canEdit_ = false;

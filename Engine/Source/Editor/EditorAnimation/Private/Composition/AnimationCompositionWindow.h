@@ -2,8 +2,10 @@
 
 #include "../Details/AnimationCells.h"
 #include "AnimationCompositionEdits.h"
+#include "../Events/AnimationEventTracks.h"
 #include "../Timeline/AnimationTimelineItem.h"
 #include "../Timeline/AnimationTimelineRowStack.h"
+#include "AnimationCompositionEventEditing.h"
 #include "AnimationCompositionStatus.h"
 #include "AnimationCompositionTracks.h"
 
@@ -109,6 +111,10 @@ public:
         return tracks_;
     }
 
+    AnimationEventTracks& EventTracks() noexcept {
+        return eventTracks_;
+    }
+
     AnimationTimelineRowStack& Rows() noexcept {
         return rows_;
     }
@@ -140,8 +146,8 @@ public:
     // Release 뒤에는 Empty다.
     AnimationCompositionStatus Status() noexcept;
 
-    // 문제가 있는 자리로 간다(13.14.9절). 세그먼트와 섹션은 고르고 첫째가 보이게 옮긴다. 줄은
-    // 보이게 넘긴다. 고칠 자리가 없으면 아무 일도 하지 않고, 나머지는 Asset Details를 보인다.
+    // 문제가 있는 자리로 간다(13.14.9절). 세그먼트와 섹션과 이벤트는 고르고 첫째가 보이게 옮긴다.
+    // 줄은 보이게 넘긴다. 고칠 자리가 없으면 아무 일도 하지 않고, 나머지는 Asset Details를 보인다.
     void ShowProblem(const AnimationCompositionProblem& problem) noexcept;
 
     // 프레임마다 하는 일이다(시험이 바로 부른다): 길이와 상태와 클립 목록을 에셋에 맞춘다.
@@ -218,6 +224,8 @@ private:
     // 트랙과 화면이 빌린다. 먼저 선언해 나중에 부순다.
     AnimationCompositionEdits edits_;
     AnimationCompositionTracks tracks_;
+    AnimationCompositionEventEditing eventEditing_;
+    AnimationEventTracks eventTracks_;
     // 화면이 보이는 소스다.
     AnimationTimelineRowStack rows_;
     SharedPtr<AnimationTimelineView> timeline_;

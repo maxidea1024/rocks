@@ -2,8 +2,10 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Private/Composition/AnimationCompositionEventEditing.h"
 #include "../Private/Composition/AnimationCompositionRows.h"
 #include "../Private/Composition/AnimationCompositionTracks.h"
+#include "../Private/Events/AnimationEventTracks.h"
 #include "../Private/Timeline/AnimationTimelineReveal.h"
 #include "AnimationTimelineRowsTestBench.h"
 
@@ -158,25 +160,31 @@ TEST(EditorAnimation_RowStackKeepsOutOfOtherGroups) {
     CHECK(bench.ends == 0 && bench.curves.editingChanges == 1);
 }
 
-// 컴포지션의 소스를 이은 것에서 섹션과 세그먼트를 한 단계로 지우고 되돌린다.
-TEST(EditorAnimation_RowStackRemovesSectionsAndSegments) {
+// 컴포지션의 소스를 이은 것에서 섹션과 세그먼트와 이벤트를 한 단계로 지우고 되돌린다.
+TEST(EditorAnimation_RowStackRemovesEveryKind) {
     CompositionBench assets;
     AnimationCompositionTracks tracks(assets.edits);
+    AnimationCompositionEventEditing eventEditing(assets.edits);
+    AnimationEventTracks eventTracks(eventEditing);
     AnimationTimelineRowStack rows(assets.env.allocator);
-    REQUIRE(assets.ready && ConnectAnimationCompositionRows(rows, assets.edits, tracks));
+    REQUIRE(assets.ready &&
+            ConnectAnimationCompositionRows(rows, assets.edits, tracks, eventTracks));
     (void)rows.Revision();
     const TrackItemId items[] = {ToTrackItemId(Kind::Section, assets.edits.SectionNumber(1)),
-                                 ToTrackItemId(Kind::Segment, assets.edits.SegmentNumber(0, 0))};
+                                 ToTrackItemId(Kind::Segment, assets.edits.SegmentNumber(0, 0)),
+                                 ToTrackItemId(Kind::Event, assets.edits.EventNumber(0))};
     const usize steps = assets.History().UndoCount();
     rows.BeginEdit(Text());
     REQUIRE(rows.RemoveItems(Span<const TrackItemId>(items)));
     rows.EndEdit(true);
     CHECK(assets.Order(0, "Run,Jog") && assets.edits.Stored().Sections().Size() == 1);
+    CHECK(assets.edits.Stored().Events().Events().IsEmpty());
     CHECK(assets.History().UndoCount() == steps + 1);
     CHECK(assets.History().NextUndoTitle() == "Delete Items");
     REQUIRE(assets.History().Undo());
     (void)rows.Revision();
-    CHECK(assets.Order(0, "Walk,Run,Jog") && assets.edits.Stored().Sections().Size() == 2);
+    CHECK(assets.Order(0, "Walk,Run,Jog") && assets.edits.Stored().Sections().Size() == 2 &&
+          assets.edits.Stored().Events().Events().Size() == 1);
     // 줄은 고를 수 있는 항목이 아니다.
     CHECK(KindOfTrackItem(rows.RowAt(1).id) == Kind::Track &&
           FindAnimationCompositionTrack(rows, 1) == Optional<uint32>(assets.edits.TrackNumber(0)) &&

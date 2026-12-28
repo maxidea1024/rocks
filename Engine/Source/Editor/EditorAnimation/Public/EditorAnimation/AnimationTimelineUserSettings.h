@@ -31,6 +31,11 @@ struct AnimationTimelineUserSettings {
     ROCKS_PROPERTY(Edit, UserConfig, Category = "Snapping", DisplayName = "Snap to Segments",
                    Help = "Moves dragged items to the start or the end of a nearby segment.")
     bool snapToSegments = true;
+
+    ROCKS_PROPERTY(Edit, UserConfig, Category = "Snapping", DisplayName = "Snap to Events",
+                   Help = "Moves dragged items to a nearby event, or to its end if it has a "
+                          "duration.")
+    bool snapToEvents = false;
 };
 
 } // namespace rocks::editor

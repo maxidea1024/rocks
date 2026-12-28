@@ -11,6 +11,7 @@ constexpr StringView TimeFormatTarget = "Editor.AnimationTimeline.timeFormat";
 constexpr StringView SnapToFramesTarget = "Editor.AnimationTimeline.snapToFrames";
 constexpr StringView SnapToSectionsTarget = "Editor.AnimationTimeline.snapToSections";
 constexpr StringView SnapToSegmentsTarget = "Editor.AnimationTimeline.snapToSegments";
+constexpr StringView SnapToEventsTarget = "Editor.AnimationTimeline.snapToEvents";
 
 } // namespace animation_timeline_preferences
 
@@ -21,7 +22,8 @@ AnimationTimelineOptions AnimationTimelinePreferences::Options() const noexcept 
                            : ui::TimeDisplay::Frames,
             .snapsToFrames = values.snapToFrames,
             .snapsToSections = values.snapToSections,
-            .snapsToSegments = values.snapToSegments};
+            .snapsToSegments = values.snapToSegments,
+            .snapsToEvents = values.snapToEvents};
 }
 
 Result<void> AnimationTimelinePreferences::SetDisplay(ui::TimeDisplay display) noexcept {
@@ -73,6 +75,11 @@ Result<void> AnimationTimelinePreferences::SetSnapsToSections(bool snaps) noexce
 Result<void> AnimationTimelinePreferences::SetSnapsToSegments(bool snaps) noexcept {
     return SetFlag(&AnimationTimelineUserSettings::snapToSegments,
                    animation_timeline_preferences::SnapToSegmentsTarget, snaps);
+}
+
+Result<void> AnimationTimelinePreferences::SetSnapsToEvents(bool snaps) noexcept {
+    return SetFlag(&AnimationTimelineUserSettings::snapToEvents,
+                   animation_timeline_preferences::SnapToEventsTarget, snaps);
 }
 
 Result<void> AnimationTimelinePreferences::Attach(config::ConfigContext& config,

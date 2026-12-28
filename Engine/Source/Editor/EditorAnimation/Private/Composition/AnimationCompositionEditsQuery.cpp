@@ -192,6 +192,10 @@ bool AnimationCompositionEdits::HasUnevenFrameRates() const noexcept {
 
 // ---- 이름 ----
 
+NamePool* AnimationCompositionEdits::Names() const noexcept {
+    return args_.packages != nullptr ? args_.packages->Registry().Names() : nullptr;
+}
+
 Text AnimationCompositionEdits::NameText(Name name) const noexcept {
     return args_.packages != nullptr ? ReadNameText(*args_.packages, name) : Text();
 }

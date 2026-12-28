@@ -9,20 +9,22 @@ namespace rocks::editor {
 
 class AnimationCompositionEdits;
 class AnimationCompositionTracks;
+class AnimationEventTracks;
 class AnimationTimelineRowSource;
 class AnimationTimelineRowStack;
 
 // 컴포지션의 소스를 위에서부터 rows에 잇는다(Docs/Design/AnimationComposition 13.16.6절). 편집
-// 묶음은 edits의 것이다. edits와 tracks가 rows보다 오래 산다. rows마다 한 번만 부른다. 오류:
-// AnimationTimelineRowStack::Initialize의 것.
+// 묶음은 edits의 것이다. events도 그 edits의 이벤트를 보여야 한다. 모두 rows보다 오래 산다.
+// rows마다 한 번만 부른다. 오류: AnimationTimelineRowStack::Initialize의 것.
 //
 // 사용 예:
 //   AnimationTimelineRowStack rows(allocator);
-//   (void)ConnectAnimationCompositionRows(rows, edits, tracks);
+//   (void)ConnectAnimationCompositionRows(rows, edits, tracks, events);
 //   (void)view->Initialize({.source = &rows, .listener = &rows, ...});
 Result<void> ConnectAnimationCompositionRows(AnimationTimelineRowStack& rows,
                                              AnimationCompositionEdits& edits,
-                                             AnimationCompositionTracks& tracks) noexcept;
+                                             AnimationCompositionTracks& tracks,
+                                             AnimationEventTracks& events) noexcept;
 
 // 항목을 종류와 관계없이 편집 하나로 지운다. 열린 묶음 안에서 부른다. 오류: 고칠 수 없음
 // Unsupported, 없는 항목 NotFound, 초안의 오류. 이때 아무것도 지우지 않는다.

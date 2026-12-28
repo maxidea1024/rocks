@@ -334,6 +334,13 @@ TEST(EditorAnimation_CompositionWindowShowsEveryKindOfProblem) {
     CHECK(bench.SelectedCount() == 1 &&
           bench.IsSelected(ToTrackItemId(Kind::Section, section.number)));
 
+    AnimationCompositionProblem event;
+    event.diagnostic.issue = AnimationCompositionIssue::Event;
+    event.kind = Kind::Event;
+    event.number = bench.editor->Edits().EventNumber(0);
+    bench.editor->ShowProblem(event);
+    CHECK(bench.SelectedCount() == 1 && bench.IsSelected(ToTrackItemId(Kind::Event, event.number)));
+
     // 다음 편집이 고치는 것은 갈 자리가 없다.
     AnimationCompositionProblem unused;
     unused.diagnostic.issue = AnimationCompositionIssue::UnusedClip;

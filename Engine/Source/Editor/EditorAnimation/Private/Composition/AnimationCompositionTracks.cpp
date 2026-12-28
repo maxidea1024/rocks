@@ -1,17 +1,15 @@
 #include "AnimationCompositionTracks.h"
 
-#include "../EditorAnimationLog.h"
+#include "../Timeline/AnimationTimelineTimeText.h"
 #include "AnimationCompositionEdits.h"
 #include "AnimationCompositionIssueTexts.h"
 
 #include <Base/InitializerList.h>
-#include <Core/Diagnostics/Log.h>
 #include <Core/Math/Interval.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
 #include <Localization/Loc.h>
-#include <ToolElements/Time/TimeFormat.h>
 #include <UiCore/Styles/CoreIcons.h>
 
 // 줄과 항목을 만드는 곳이다. 끌기와 지우기는 AnimationCompositionTracksEdit.cpp에 있다.
@@ -23,12 +21,6 @@ constexpr float HeaderHeight = 24.0f;
 constexpr float SlotHeight = 48.0f;
 // 이어진 막대를 번갈아 놓는 단의 수다.
 constexpr uint8 SlotTiers = 2;
-
-// rows_에서 머리 줄이다.
-constexpr uint32 HeaderRow = AnimationCompositionDraft::NoId;
-
-// 툴팁의 초를 보일 때 구별하는 가장 짧은 시간이다.
-constexpr double ToolTipResolution = 0.01;
 
 constexpr ui::VectorImageKey LoopIcon = ui::VectorImageKey::FromPath("AnimationPreview/Loop");
 
@@ -77,8 +69,7 @@ ui::ColorRef ColorOf(AnimationCompositionSegmentState state) noexcept {
 } // namespace animation_composition_tracks
 
 AnimationCompositionTracks::AnimationCompositionTracks(AnimationCompositionEdits& edits) noexcept
-    : edits_(edits), rows_(edits.GetAllocator()), filter_(edits.GetAllocator()),
-      moving_(edits.GetAllocator()) {
+    : edits_(edits), group_(edits.GetAllocator()), moving_(edits.GetAllocator()) {
 }
 
 AnimationCompositionTracks::~AnimationCompositionTracks() noexcept = default;
@@ -105,21 +96,17 @@ uint64 AnimationCompositionTracks::Revision() noexcept {
     const bool hasChanged = edited != editsRevision_ || canEdit != canEdit_;
     editsRevision_ = edited;
     canEdit_ = canEdit;
-    needsRows_ = needsRows_ || hasChanged;
-    bool isBuilt = false;
-    // 묶음이 열린 동안 줄의 수가 바뀌면 화면이 되돌릴 줄을 잃는다.
-    if (needsRows_ && !edits_.IsEditing()) {
-        const auto built = BuildRows();
-        isBuilt = built.IsOk();
-        needsRows_ = !isBuilt;
-        if (!isBuilt) {
-            // 다음 프레임에 다시 만든다.
-            rows_.Clear();
-            Log::Warning(LogEditorAnimation, "The timeline rows could not be built: {Error}",
-                         ErrorCodeName(built.Error()));
-        }
+    if (hasChanged) {
+        group_.Invalidate();
     }
 
+    // 묶음이 열린 동안에는 짓지 않는다. 줄의 수가 바뀌면 화면이 되돌릴 줄을 잃는다.
+    const auto passes =
+        AnimationTimelineRowGroup::RowFilter::CreateLambda([this](uint32 row) noexcept {
+            return row == AnimationTimelineRowGroup::Header ? HeaderPassesFilter()
+                                                            : PassesFilter(row);
+        });
+    const bool isBuilt = !edits_.IsEditing() && group_.Update(edits_.Draft().TrackCount(), passes);
     revision_ += hasChanged || isBuilt ? 1u : 0u;
     return revision_;
 }
@@ -141,7 +128,7 @@ bool AnimationCompositionTracks::PassesFilter(uint32 track) const noexcept {
     shown.Append(group.SourcePattern());
     shown.Append(group.IsEmpty() ? StringView() : StringView("."));
     shown.Append(name.SourcePattern());
-    return shown.View().Contains(filter_.View());
+    return group_.Matches(shown.View());
 }
 
 bool AnimationCompositionTracks::HeaderPassesFilter() const noexcept {
@@ -156,58 +143,29 @@ bool AnimationCompositionTracks::HeaderPassesFilter() const noexcept {
         shown.Append(")");
     }
 
-    return shown.View().Contains(filter_.View());
-}
-
-Result<void> AnimationCompositionTracks::BuildRows() noexcept {
-    using namespace animation_composition_tracks;
-    rows_.Clear();
-    auto done = rows_.TryPushBack(HeaderRow);
-    const bool isFiltering = !filter_.IsEmpty();
-    const uint32 count = isCollapsed_ && !isFiltering ? 0u : edits_.Draft().TrackCount();
-    for (uint32 track = 0; done && track < count; ++track) {
-        if (!isFiltering || PassesFilter(track)) {
-            done = rows_.TryPushBack(track);
-        }
-    }
-
-    // 맞는 줄이 있으면 그 머리 줄은 남는다.
-    if (done && isFiltering && rows_.Size() == 1 && !HeaderPassesFilter()) {
-        rows_.Clear();
-    }
-
-    return done;
+    return group_.Matches(shown.View());
 }
 
 Optional<uint32> AnimationCompositionTracks::TrackAt(usize lane) const noexcept {
-    return lane < rows_.Size() && rows_[lane] != animation_composition_tracks::HeaderRow
-               ? Optional<uint32>(rows_[lane])
-               : Optional<uint32>();
+    return group_.RowAt(lane);
 }
 
 Optional<usize> AnimationCompositionTracks::LaneOfTrack(uint32 track) const noexcept {
-    for (usize lane = 0; lane < rows_.Size(); ++lane) {
-        if (rows_[lane] == track && track != animation_composition_tracks::HeaderRow) {
-            return Optional<usize>(lane);
-        }
-    }
-
-    return {};
+    return group_.LaneOf(track);
 }
 
 Optional<usize> AnimationCompositionTracks::HeaderLane() const noexcept {
-    return !rows_.IsEmpty() ? Optional<usize>(usize{0}) : Optional<usize>();
+    return group_.HeaderLane();
 }
 
 AnimationTimelineRow AnimationCompositionTracks::RowAt(usize lane) const noexcept {
     using namespace animation_composition_tracks;
     AnimationTimelineRow row;
-    if (lane >= rows_.Size()) {
+    if (lane >= group_.Count()) {
         return row;
     }
 
-    const uint32 track = rows_[lane];
-    if (track == HeaderRow) {
+    if (group_.IsHeader(lane)) {
         Text group = GroupName();
         if (group.IsEmpty()) {
             row.name = Text(HeaderText);
@@ -216,12 +174,12 @@ AnimationTimelineRow AnimationCompositionTracks::RowAt(usize lane) const noexcep
             row.toolTip = HeaderToolTip.Format({{"Group", group}});
         }
 
-        // 거르는 동안에는 접은 것도 펼쳐 보이므로 화살표가 없다.
-        row.hasChildren = filter_.IsEmpty() && edits_.Draft().TrackCount() > 0;
-        row.isCollapsed = row.hasChildren && isCollapsed_;
+        row.hasChildren = group_.HasArrow(edits_.Draft().TrackCount());
+        row.isCollapsed = row.hasChildren && group_.IsCollapsed();
         return row;
     }
 
+    const uint32 track = *group_.RowAt(lane);
     const Name slot = edits_.Draft().TrackSlot(track);
     const Text group = edits_.SlotGroupName(slot);
     Text name = edits_.NameText(slot);
@@ -252,28 +210,15 @@ AnimationTimelineRow AnimationCompositionTracks::RowAt(usize lane) const noexcep
 }
 
 void AnimationCompositionTracks::SetCollapsed(usize lane, bool collapsed) noexcept {
-    // 거르는 동안에는 접는 화살표가 없다.
-    if (lane < rows_.Size() && rows_[lane] == animation_composition_tracks::HeaderRow &&
-        filter_.IsEmpty() && isCollapsed_ != collapsed) {
-        isCollapsed_ = collapsed;
-        needsRows_ = true;
-    }
+    group_.SetCollapsed(lane, collapsed);
 }
 
 Result<void> AnimationCompositionTracks::SetFilter(StringView text) noexcept {
-    if (text == filter_.View()) {
-        return Result<void>::Success();
-    }
-
-    auto assigned = filter_.TryAssign(text);
-    needsRows_ = needsRows_ || assigned.IsOk();
-    return assigned;
+    return group_.SetFilter(text);
 }
 
 void AnimationCompositionTracks::ShowAllRows() noexcept {
-    needsRows_ = needsRows_ || isCollapsed_ || !filter_.IsEmpty();
-    filter_.Clear();
-    isCollapsed_ = false;
+    group_.ShowAll();
 }
 
 Result<void> AnimationCompositionTracks::FillRowMenu(usize lane, ui::MenuBuilder& menu) noexcept {
@@ -283,7 +228,7 @@ Result<void> AnimationCompositionTracks::FillRowMenu(usize lane, ui::MenuBuilder
 }
 
 usize AnimationCompositionTracks::LaneCount() const noexcept {
-    return rows_.Size();
+    return group_.Count();
 }
 
 ui::TrackLane AnimationCompositionTracks::LaneAt(usize lane) const noexcept {
@@ -304,11 +249,7 @@ ui::TrackLane AnimationCompositionTracks::LaneAt(usize lane) const noexcept {
 // ---- 항목 ----
 
 Text AnimationCompositionTracks::TimeText(double seconds) const noexcept {
-    String text(GetAllocator());
-    const ui::TimeFormat format{.display = timeDisplay_, .rate = edits_.TimelineRate()};
-    // 문제가 있는 세그먼트의 시간은 유한하지 않을 수 있다. 그때는 빈 글이고 까닭이 따로 보인다.
-    (void)ui::FormatTime(format, seconds, animation_composition_tracks::ToolTipResolution, text);
-    return Text::FromValue(text.View());
+    return AnimationTimelineTimeText(GetAllocator(), seconds, timeDisplay_, edits_.TimelineRate());
 }
 
 AnimationCompositionTracks::Place
@@ -451,7 +392,7 @@ ui::TrackItem AnimationCompositionTracks::SectionItem(uint32 section) const noex
 
 Result<void> AnimationCompositionTracks::ReadItems(usize lane, const Interval<double>& time,
                                                    Array<ui::TrackItem>& out) noexcept {
-    if (lane >= rows_.Size()) {
+    if (lane >= group_.Count()) {
         return Result<void>::Success();
     }
 

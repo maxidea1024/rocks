@@ -51,6 +51,7 @@ constexpr TextLiteral SnappingText = Loc("AnimationTimeline.Options.Snapping", "
 constexpr TextLiteral SnapFramesText = Loc("AnimationTimeline.Options.SnapFrames", "Frames");
 constexpr TextLiteral SnapSectionsText = Loc("AnimationTimeline.Options.SnapSections", "Sections");
 constexpr TextLiteral SnapSegmentsText = Loc("AnimationTimeline.Options.SnapSegments", "Segments");
+constexpr TextLiteral SnapEventsText = Loc("AnimationTimeline.Options.SnapEvents", "Events");
 constexpr TextLiteral FormatText = Loc("AnimationTimeline.Options.TimeFormat", "Time Format");
 constexpr TextLiteral SecondsText = Loc("AnimationTimeline.Options.Seconds", "Seconds");
 constexpr TextLiteral FramesText = Loc("AnimationTimeline.Options.Frames", "Frames");
@@ -82,7 +83,9 @@ constexpr SnapRow SnapRows[] = {{SnapFramesText, &AnimationTimelineOptions::snap
                                 {SnapSectionsText, &AnimationTimelineOptions::snapsToSections,
                                  &AnimationTimelinePreferences::SetSnapsToSections},
                                 {SnapSegmentsText, &AnimationTimelineOptions::snapsToSegments,
-                                 &AnimationTimelinePreferences::SetSnapsToSegments}};
+                                 &AnimationTimelinePreferences::SetSnapsToSegments},
+                                {SnapEventsText, &AnimationTimelineOptions::snapsToEvents,
+                                 &AnimationTimelinePreferences::SetSnapsToEvents}};
 
 struct FormatRow {
     TextLiteral label;

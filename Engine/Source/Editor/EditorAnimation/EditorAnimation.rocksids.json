@@ -3,6 +3,13 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::editor::AnimationTimelineUserSettings::snapToEvents",
+      "id": "1bd0fc618c75432882a23efa17be50ce",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::AnimationTimelineUserSettings::snapToFrames",
       "id": "4f6dfad6098040da92f2e184fe9732a4",
       "aliases": [],

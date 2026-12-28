@@ -2,8 +2,10 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Private/Composition/AnimationCompositionEventEditing.h"
 #include "../Private/Composition/AnimationCompositionRows.h"
 #include "../Private/Composition/AnimationCompositionTracks.h"
+#include "../Private/Events/AnimationEventTracks.h"
 #include "../Private/Timeline/AnimationTimelineRowCell.h"
 #include "../Private/Timeline/AnimationTimelineRowList.h"
 #include "../Private/Timeline/AnimationTimelineRowStack.h"
@@ -36,9 +38,13 @@ namespace {
 constexpr usize Header = 0;
 constexpr usize Base = 1;
 constexpr usize Upper = 2;
+// Events 머리 줄과 이벤트 트랙 하나다.
+constexpr usize EventRows = 2;
 
 struct TimelineBench {
-    TimelineBench() noexcept : tracks(assets.edits), rows(screen.allocator) {
+    TimelineBench() noexcept
+        : tracks(assets.edits), eventEditing(assets.edits), eventTracks(eventEditing),
+          rows(screen.allocator) {
         ready = assets.ready && Make();
     }
 
@@ -66,7 +72,7 @@ struct TimelineBench {
                 lastTime = time;
                 evaluates = evaluate;
             }));
-        if (!ConnectAnimationCompositionRows(rows, assets.edits, tracks) ||
+        if (!ConnectAnimationCompositionRows(rows, assets.edits, tracks, eventTracks) ||
             !view->Initialize({.source = &rows,
                                .listener = &rows,
                                .shaper = screen.MakeShaper(),
@@ -118,6 +124,8 @@ struct TimelineBench {
     CompositionBench assets;
     GridBenchBase screen;
     AnimationCompositionTracks tracks;
+    AnimationCompositionEventEditing eventEditing;
+    AnimationEventTracks eventTracks;
     AnimationTimelineRowStack rows;
     AnimationTimelinePreferences preferences;
     SharedPtr<AnimationTimelineView> view;
@@ -136,7 +144,7 @@ TEST(EditorAnimation_TimelineViewLinesUpNamesAndTracks) {
     TimelineBench bench;
     REQUIRE(bench.ready);
     CHECK(bench.optionChanges == 1 && bench.shown == AnimationTimelineOptions{});
-    REQUIRE(bench.view->Rows()->CellCount() == 3);
+    REQUIRE(bench.view->Rows()->CellCount() == 3 + EventRows);
     const float tracksTop = bench.Lanes().GetGeometry().render.Apply({0, 0}).y;
     float top = tracksTop;
     for (usize lane = 0; lane < 3; ++lane) {
@@ -156,7 +164,7 @@ TEST(EditorAnimation_TimelineViewCollapsesAndFilters) {
     REQUIRE(bench.ready);
     REQUIRE(bench.screen.Click(bench.At(*bench.Cell(Header).Arrow(), 0.5f, 0.5f)));
     REQUIRE(bench.Refresh());
-    CHECK(bench.tracks.LaneCount() == 1 && bench.view->Rows()->CellCount() == 1);
+    CHECK(bench.tracks.LaneCount() == 1 && bench.view->Rows()->CellCount() == 1 + EventRows);
     REQUIRE(bench.screen.Click(bench.At(*bench.Cell(Header).Arrow(), 0.5f, 0.5f)));
     REQUIRE(bench.Refresh());
     CHECK(bench.tracks.LaneCount() == 3);
@@ -167,7 +175,7 @@ TEST(EditorAnimation_TimelineViewCollapsesAndFilters) {
     CHECK(!bench.tracks.LaneOfTrack(0).HasValue() && bench.tracks.LaneOfTrack(1).HasValue());
     bench.tracks.ShowAllRows();
     REQUIRE(bench.Refresh());
-    CHECK(bench.tracks.LaneCount() == 3 && bench.view->Rows()->CellCount() == 3);
+    CHECK(bench.tracks.LaneCount() == 3 && bench.view->Rows()->CellCount() == 3 + EventRows);
 }
 
 // 막대를 끌면 놓을 때 한 단계로 쓰고, Esc를 누르면 그대로다.
@@ -353,6 +361,12 @@ TEST(EditorAnimation_TimelineViewOptionsMenu) {
     seconds->Invoke();
     CHECK(bench.shown.display == ui::TimeDisplay::Seconds);
     CHECK(bench.view->Scale().Format().display == ui::TimeDisplay::Seconds);
+    // 이벤트에 붙는 것은 처음에 꺼져 있다.
+    CHECK(!bench.shown.snapsToEvents);
+    ui::MenuRow* const events = row("Events");
+    REQUIRE(events != nullptr);
+    events->Invoke();
+    CHECK(bench.preferences.Options().snapsToEvents && bench.shown.snapsToEvents);
 }
 
 // 줄의 단추와 오른쪽 클릭은 같은 메뉴를 연다. 포인터가 줄 위에 있을 때만 단추가 보인다.

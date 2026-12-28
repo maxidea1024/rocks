@@ -45,6 +45,7 @@ public:
     Result<void> SetSnapsToFrames(bool snaps) noexcept;
     Result<void> SetSnapsToSections(bool snaps) noexcept;
     Result<void> SetSnapsToSegments(bool snaps) noexcept;
+    Result<void> SetSnapsToEvents(bool snaps) noexcept;
 
     // 설정 문맥을 붙인다(같은 문맥이면 무동작). 문맥은 Detach까지 산다. 오류: 다른 문맥이 붙어 있음
     // InvalidArgument, 문맥에 AnimationTimelineUserSettings가 없음 NotFound(Warning).

@@ -225,11 +225,13 @@ AnimationCompositionDropTarget::FindSpot(Vec2 position) const noexcept {
     }
 
     const Spot first{.track = 0, .time = math::Max(*time, 0.0)};
+    const Optional<usize> lane = lanes.FindLane(position);
+    // 섹션과 슬롯의 줄은 맨 위에 있다. 그 아래의 이벤트 줄은 클립을 받지 않는다.
+    const bool isOther = lane && *lane >= workspace_.tracks->LaneCount();
     if (workspace_.edits->Draft().TrackCount() <= 1) {
-        return Optional<Spot>(first);
+        return !isOther ? Optional<Spot>(first) : Optional<Spot>();
     }
 
-    const Optional<usize> lane = lanes.FindLane(position);
     const Optional<uint32> number =
         lane ? FindAnimationCompositionTrack(*workspace_.rows, *lane) : Optional<uint32>();
     const Optional<uint32> track =

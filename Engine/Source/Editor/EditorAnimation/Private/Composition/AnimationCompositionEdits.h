@@ -22,6 +22,7 @@ namespace rocks {
 
 class AnimationComposition;
 class EditorPackageSet;
+class NamePool;
 
 } // namespace rocks
 
@@ -146,6 +147,8 @@ public:
     // 어떤 클립의 frame rate가 눈금의 frame rate를 나누지 못하는지다.
     bool HasUnevenFrameRates() const noexcept;
 
+    // 새 이름을 만드는 곳이다. Start 전이거나 Release 뒤면 null이다.
+    NamePool* Names() const noexcept;
     // 이름의 글이다. None이거나 Release 뒤면 빈 Text다.
     Text NameText(Name name) const noexcept;
     // 클립의 이름이다. 없는 클립이면 빈 Text다.

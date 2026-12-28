@@ -110,7 +110,7 @@ TEST(EditorAnimation_CompositionDropAddsMany) {
     CHECK(bench.Lanes().SelectedCount() == 2);
 }
 
-// 줄이 하나거나 없으면 트랙의 어디에 놓아도 된다.
+// 줄이 하나거나 없으면 섹션 줄이나 빈 곳에 놓아도 된다. 이벤트 줄은 받지 않는다.
 TEST(EditorAnimation_CompositionDropAnywhereWithOneSlot) {
     DropBench bench;
     REQUIRE(bench.ready);
@@ -124,6 +124,11 @@ TEST(EditorAnimation_CompositionDropAnywhereWithOneSlot) {
         return composition.slotTracks.TryPopBack();
     }) && bench.Refresh());
     CHECK(bench.Hovers(drag, bench.Empty(0.5), Accept, "Add Run to DefaultSlot"));
+    CHECK(bench.Hovers(drag, bench.At(0.5, Header, 0.5f), Accept, "Add Run to DefaultSlot"));
+    // 슬롯 줄이 하나 줄었으므로 이벤트의 줄도 한 줄씩 위에 있다.
+    CHECK(
+        bench.Hovers(drag, bench.At(0.5, EventsHeader - 1, 0.5f), Reject, "Drop on a slot track"));
+    CHECK(bench.Hovers(drag, bench.At(0.5, Combat - 1, 0.5f), Reject, "Drop on a slot track"));
     REQUIRE(bench.Drop(drag, bench.Empty(2.4)));
     CHECK(bench.assets.Order(0, "Walk,Run,Jog,Run"));
 

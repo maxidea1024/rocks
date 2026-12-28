@@ -143,7 +143,7 @@ Result<void> AnimationCompositionTracks::MoveItems(Span<const ui::TrackItemPlace
     const ui::TrackItemPlace* lead = &places[0];
     for (const ui::TrackItemPlace& place : places) {
         if (!math::IsFinite(place.start) || !math::IsFinite(place.end) || place.end < place.start ||
-            place.lane >= rows_.Size()) {
+            place.lane >= group_.Count()) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
