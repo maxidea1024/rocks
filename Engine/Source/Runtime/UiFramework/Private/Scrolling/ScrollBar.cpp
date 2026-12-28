@@ -74,8 +74,13 @@ void ScrollBar::SetOnScrolled(Delegate<void(float)>&& callback) noexcept {
     scrolled_ = Move(callback);
 }
 
+float ScrollThumbLength(float track, float fraction) noexcept {
+    const float minimum = math::Min(MinScrollThumbLength, track * MaxMinimumThumbFraction);
+    return math::Min(track, math::Max(minimum, track * fraction));
+}
+
 float ScrollBar::ThumbLength(float track) const noexcept {
-    return math::Min(track, math::Max(MinScrollThumbLength, track * thumbSize_));
+    return ScrollThumbLength(track, thumbSize_);
 }
 
 float ScrollBar::ThumbStart(float track, float thumb) const noexcept {

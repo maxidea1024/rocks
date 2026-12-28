@@ -89,8 +89,11 @@ public:
     void RequestScrollIntoView(const SharedPtr<Element>& child, ScrollIntoViewAlignment alignment,
                                float padding = 0) noexcept;
     void ScrollToEnd() noexcept;
-    // 다음 배치에서 child가 보이게 한다(판독기의 ScrollIntoView 부탁 — 가장 적게 옮긴다).
+    // 다음 배치에서 child가 보이게 한다(키보드·게임패드로 옮긴 초점과 판독기의 ScrollIntoView
+    // 부탁 — 가장 적게 옮긴다).
     bool RevealDescendant(const SharedPtr<Element>& child) noexcept override;
+    // 스크롤 축의 direction 쪽으로 더 스크롤할 수 있으면 참이다.
+    bool HasClippedContentToward(FocusDirection direction) const noexcept override;
     float GetMaxScrollOffset() const noexcept;
 
 private:

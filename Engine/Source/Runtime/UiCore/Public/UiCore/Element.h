@@ -268,6 +268,11 @@ public:
     // 스크롤하는 요소가 자손 child를 보이는 자리로 옮긴다. 옮겼거나 옮기기로 했으면 참이다. 기본은
     // 거짓이다(스크롤하지 않는 요소).
     virtual bool RevealDescendant(const SharedPtr<Element>& child) noexcept;
+    // direction 쪽에 스크롤로 가려진 내용이 남았으면 참이다. 참이면 방향 탐색이 화면에 보이는
+    // 후보보다 이 요소 안의 후보를 먼저 찾는다(Docs/Design/UiToolkit 53.20절). 기본은 거짓이다
+    // (스크롤하지 않는 요소). 재정의는 RevealDescendant와 짝으로 한다. OnNavigation에서 방향을
+    // 스스로 처리하는 요소(목록·메뉴)는 재정의하지 않는다.
+    virtual bool HasClippedContentToward(FocusDirection direction) const noexcept;
     // 요소가 스스로 주는 화면 판독기 글자다(behavior가 Auto일 때). 보이는 글자를 주는 요소는 이미
     // 푼 글자를 Text::FromValue로 감싸 주고, 고정 문구는 Loc을 준다. 빈 Text·빈 글자면 자식 글자를
     // 잇는다.

@@ -453,6 +453,10 @@ bool Element::RevealDescendant(const SharedPtr<Element>&) noexcept {
     return false;
 }
 
+bool Element::HasClippedContentToward(FocusDirection) const noexcept {
+    return false;
+}
+
 Result<void> Element::ResolveAccessibleText(const Text& text, String& output) const noexcept {
     // 해석 실패(한도 초과)는 ResolveDisplayText가 Error를 남기고 원문 패턴을 담았다 — 요소 하나
     // 때문에 접근성 트리 전체가 끊기지 않게 질의는 성공으로 둔다(Docs/Design/Localization 9.2b절).

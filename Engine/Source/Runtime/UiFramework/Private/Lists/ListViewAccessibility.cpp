@@ -151,7 +151,8 @@ bool ListView::RevealDescendant(const SharedPtr<Element>& child) noexcept {
         }
 
         const Optional<uint32> index = RowIndex(row);
-        return index && ScrollIndexIntoView(*index);
+        // 이미 보이는 행이 목록의 정렬 설정 때문에 움직이지 않게 가장 적게 옮긴다(53.20절).
+        return index && ScrollIndexIntoView(*index, ScrollIntoViewAlignment::Nearest);
     }
 
     return false;
