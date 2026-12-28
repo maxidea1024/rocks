@@ -1,6 +1,7 @@
 #include <ControlRigTools/Tests/ControlRigCompileTestScene.h>
 
 #include <Base/InitializerList.h>
+#include <ControlRig/RigProgramLimits.h>
 #include <ContentHashing/ContentHasher.h>
 #include <TestSupport/NFailAllocator.h>
 
@@ -152,6 +153,110 @@ TEST(ControlRigUnusedFunction_ReportsSharedMistakesOnce) {
     spare.Store();
     (void)scene.Call(1);
     CHECK(WarnsInside(scene, 1, Code::NodeNotExecuted, loose));
+}
+
+// 부르는 함수가 틀려 끝까지 보지 못했어도, 부른 함수의 경고는 그래프의 차례와 상관없이 나온다.
+TEST(ControlRigUnusedFunction_MistakesOfTheCallerHideNothing) {
+    ToolsEnv env;
+    REQUIRE(env.ready);
+    for (const uint64 callee : {1ull, 3ull}) {
+        CompileScene scene(env);
+        FunctionGraph inner(scene, callee);
+        const Guid loose = inner.Add("Test.Append");
+        inner.Store();
+        FunctionGraph outer(scene, 2);
+        outer.Join(outer.Call(callee));
+        const Guid missing = outer.Join(outer.Add("Test.Missing"));
+        outer.Store();
+        REQUIRE(scene.Compile() == ErrorCode::None);
+        const bool isRight = scene.diagnostics.items.Size() == 2 &&
+                             scene.Has(Code::NodeNotExecuted, loose) &&
+                             scene.Has(Code::UnknownNodeType, missing);
+        if (!isRight) {
+            scene.PrintDiagnostics();
+        }
+
+        CHECK(isRight);
+    }
+}
+
+// 돌지 않는 부르기가 하나 있어도, 다른 자리에서 도는 함수 안의 노드는 잘못이 아니다.
+TEST(ControlRigUnusedFunction_NodesThatRunSomewhereAreFine) {
+    ToolsEnv env;
+    REQUIRE(env.ready);
+    CompileScene scene(env);
+    FunctionGraph reach(scene, 1);
+    reach.Output(11);
+    const Guid echo = reach.Step("Test.Echo");
+    reach.Return(11, echo, "Result");
+    reach.Store();
+    scene.Log(scene.Call(1), PinKey(11));
+    // 이벤트에 닿지 않는 줄이 부른다.
+    const Guid idle = scene.AddCall(1);
+    REQUIRE(scene.Compile() == ErrorCode::None);
+    const bool isRight =
+        scene.diagnostics.items.Size() == 1 && scene.Has(Code::NodeNotExecuted, idle);
+    if (!isRight) {
+        scene.PrintDiagnostics();
+    }
+
+    CHECK(isRight);
+}
+
+// 명령이 꼭 한도만큼이면 끝내는 명령이 넘친다. 그것은 함수의 노드가 아니라 검사하려고 만든 이벤트의
+// 것이므로 함수의 시작 노드에 알린다.
+TEST(ControlRigUnusedFunction_AsLargeAsAProgramCanBe) {
+    ToolsEnv env;
+    REQUIRE(env.ready);
+    // If가 If를 두 갈래에서 쓰면 깊이마다 명령이 두 배가 된다.
+    constexpr uint32 MaxDepth = 12;
+    const auto addLine = [](FunctionGraph& function, uint32 depth) noexcept {
+        Guid value = function.Add("Test.Add");
+        for (uint32 level = 0; level < depth; ++level) {
+            const Guid choose = function.Add(ControlRigIfNodeKey);
+            function.Connect(value, "Result", choose, "True");
+            function.Connect(value, "Result", choose, "False");
+            value = choose;
+        }
+
+        function.Connect(value, "Result", function.Step("Test.Echo"), "Value");
+    };
+    // 앞의 줄을 모두 만든 함수를 이벤트에서 불렀을 때의 명령의 수다.
+    const auto measure = [&](Span<const uint32> depths) noexcept {
+        CompileScene scene(env);
+        FunctionGraph function(scene, 1);
+        for (const uint32 depth : depths) {
+            addLine(function, depth);
+        }
+
+        function.Store();
+        (void)scene.Call(1);
+        CHECK(scene.Compile() == ErrorCode::None);
+        return static_cast<uint32>(scene.map.instructions.Size());
+    };
+    const uint32 empty = measure({});
+    uint32 sizes[MaxDepth + 1]{};
+    for (uint32 depth = 0; depth <= MaxDepth; ++depth) {
+        sizes[depth] = measure(Span<const uint32>(&depth, 1)) - empty;
+    }
+
+    CompileScene scene(env);
+    FunctionGraph function(scene, 1);
+    uint32 left = RigProgramLimits::Instructions - (empty - 1);
+    for (uint32 depth = MaxDepth + 1; depth-- > 0;) {
+        for (; left >= sizes[depth]; left -= sizes[depth]) {
+            addLine(function, depth);
+        }
+    }
+
+    // Echo 하나는 명령 하나다.
+    for (; left > 0; --left) {
+        (void)function.Step("Test.Echo");
+    }
+
+    const Guid entry = function.entry;
+    function.Store();
+    CHECK(WarnsInside(scene, 1, Code::ProgramTooLarge, entry));
 }
 
 // 부르는 rig의 것일 수 있는 이름은 알리지 않는다.

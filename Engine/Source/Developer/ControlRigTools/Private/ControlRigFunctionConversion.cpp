@@ -35,6 +35,17 @@ StringView ControlRigConversionMessage(ControlRigConversionProblem problem) noex
         return "The function calls itself";
     case ControlRigConversionProblem::OutputIsConditional:
         return "The outputs are set inside a branch, a loop or a sequence";
+    case ControlRigConversionProblem::OutputReadBeforeCall:
+        return "The node reads an output where the function may not have run yet";
+    case ControlRigConversionProblem::OutputFeedsInput:
+        return "An output comes back into this input. A function needs all of its inputs before "
+               "it runs";
+    case ControlRigConversionProblem::InputNotReady:
+        return "The node that makes the value of this input does not run before the function";
+    case ControlRigConversionProblem::VariableChangedAcross:
+        return "A node changes a variable through this pin. A function would change a copy. Put "
+               "the "
+               "Get Variable node on the same side as the node that changes it";
     case ControlRigConversionProblem::None:
         break;
     }

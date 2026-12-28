@@ -1,6 +1,7 @@
 #include "ControlRigCallTarget.h"
 #include "ControlRigCallUpdate.h"
 #include "ControlRigFunctionNames.h"
+#include "ControlRigFunctionPinRecord.h"
 #include "ControlRigNodeBuilder.h"
 
 #include <ControlRig/ControlRigVariable.generated.h>
@@ -53,6 +54,65 @@ Result<void> ChooseFunctionName(const nodegraph::GraphDocument& document,
     return added ? names.Choose(name, ControlRigDefaultFunctionName, out) : Move(added);
 }
 
+bool Contains(Span<const Guid> ids, Guid id) noexcept {
+    for (const Guid& each : ids) {
+        if (each == id) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 함수의 출력에 그대로 남는 핀의 id다. 새 입력에 같은 것이 있으면 출력을 복사한 것이다. 없는 노드의
+// 속성은 비어 있다.
+Result<void> CollectKeptOutputs(Span<const uint8> oldInput, Span<const uint8> oldOutput,
+                                Span<const uint8> output, Array<Guid>& out) noexcept {
+    if (oldOutput.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    Allocator& allocator = out.GetAllocator();
+    Array<ControlRigFunctionPinRecord> inputs(allocator);
+    Array<ControlRigFunctionPinRecord> before(allocator);
+    Array<ControlRigFunctionPinRecord> after(allocator);
+    if (auto read = ReadControlRigFunctionPins(InputSchema(), oldInput, InputsField, inputs);
+        !read) {
+        return read;
+    }
+
+    if (auto read = ReadControlRigFunctionPins(OutputSchema(), oldOutput, OutputsField, before);
+        !read) {
+        return read;
+    }
+
+    if (auto read = ReadControlRigFunctionPins(OutputSchema(), output, OutputsField, after);
+        !read) {
+        return read;
+    }
+
+    const auto has = [](const Array<ControlRigFunctionPinRecord>& pins, Guid id) noexcept {
+        for (const ControlRigFunctionPinRecord& pin : pins) {
+            if (pin.id == id) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+    for (const ControlRigFunctionPinRecord& pin : after) {
+        if (!has(before, pin.id) || has(inputs, pin.id)) {
+            continue;
+        }
+
+        if (auto added = out.TryPushBack(pin.id); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 // 속성에 적힌 핀의 목록이다. 빈 id와 앞에서 쓴 id를 새것으로 바꾼다.
 class PinIdFixer {
 public:
@@ -60,8 +120,10 @@ public:
         : ids_(ids), used_(allocator), records_(allocator) {
     }
 
-    // field의 핀들을 Records에 담는다. 하나라도 바꿨으면 참이다. 오류: 속성, 발급, 할당의 오류.
-    Result<bool> Read(NodePropertyReader& properties, StringView field) noexcept {
+    // field의 핀들을 Records에 담는다. taken은 다른 목록의 핀이 갖는 id다. 하나라도 바꿨으면
+    // 참이다. 오류: 속성, 발급, 할당의 오류.
+    Result<bool> Read(NodePropertyReader& properties, StringView field,
+                      Span<const Guid> taken) noexcept {
         records_.Clear();
         const TypeSchema& schema = GeneratedType<ControlRigFunctionPin>::Schema();
         auto list = properties.OpenStructArray(field, schema);
@@ -77,7 +139,8 @@ public:
                 return Result<bool>::Failure(id.Error());
             }
 
-            if (id.Value() == Guid{} || IsUsed(id.Value())) {
+            if (id.Value() == Guid{} || Contains(used_.View(), id.Value()) ||
+                Contains(taken, id.Value())) {
                 isChanged = true;
                 id = ids_.Next();
                 if (!id) {
@@ -117,16 +180,6 @@ public:
     }
 
 private:
-    bool IsUsed(Guid id) const noexcept {
-        for (const Guid& used : used_) {
-            if (used == id) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
     nodegraph::GraphIdSource& ids_;
     Array<Guid> used_;
     Array<Array<uint8>> records_;
@@ -142,14 +195,15 @@ struct SignatureSide {
 };
 
 Result<void> WriteSignatureSide(const SignatureSide& side, Span<const uint8> given,
-                                PinIdFixer& pins, Array<uint8>& out) noexcept {
+                                Span<const Guid> taken, PinIdFixer& pins,
+                                Array<uint8>& out) noexcept {
     Allocator& allocator = out.GetAllocator();
     auto properties = OpenRigNodeProperties(side.schema, given, allocator);
     if (!properties) {
         return Result<void>::Failure(properties.Error());
     }
 
-    auto hasNewIds = pins.Read(properties.Value(), side.pinsField);
+    auto hasNewIds = pins.Read(properties.Value(), side.pinsField, taken);
     auto isPure = properties.Value().ReadBool(PureField, false);
     auto name = side.name.IsEmpty() ? Result<StringView>::Success(StringView())
                                     : properties.Value().ReadText(NameField);
@@ -456,9 +510,14 @@ Result<void> BuildFunctionSignatureCommands(const nodegraph::GraphReadView& view
     input.type = old.input->type;
     nodegraph::GraphNode output(allocator);
     PinIdFixer pins(ids, allocator);
+    Array<Guid> kept(allocator);
+    if (auto collected = CollectKeptOutputs(oldInput, oldOutput, givenOutput, kept); !collected) {
+        return collected;
+    }
+
     if (auto written =
             WriteSignatureSide({InputSchema(), InputsField, chosen.View(), isPure.Value()},
-                               givenInput, pins, input.properties.bytes);
+                               givenInput, kept.View(), pins, input.properties.bytes);
         !written) {
         return written;
     }
@@ -475,7 +534,7 @@ Result<void> BuildFunctionSignatureCommands(const nodegraph::GraphReadView& view
         output.type = catalog.FindName(ControlRigFunctionOutputNodeKey);
         if (auto written =
                 WriteSignatureSide({OutputSchema(), OutputsField, StringView(), isPure.Value()},
-                                   givenOutput, pins, output.properties.bytes);
+                                   givenOutput, {}, pins, output.properties.bytes);
             !written) {
             return written;
         }

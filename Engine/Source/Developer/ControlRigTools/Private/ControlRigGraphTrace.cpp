@@ -182,6 +182,24 @@ ControlRigGraphPin ControlRigGraphTrace::SourceOf(const ControlRigGraphPin& to,
     return {};
 }
 
+Result<ControlRigGraphPin>
+ControlRigGraphTrace::ExecutionInputOf(const ControlRigGraphPin& node) const noexcept {
+    using Found = Result<ControlRigGraphPin>;
+    nodegraph::PinList pins(edges_.GetAllocator());
+    if (auto collected = view_.CollectPins(*node.graph, *node.node, pins); !collected) {
+        return Found::Failure(collected.Error());
+    }
+
+    for (const nodegraph::PinDescriptor& pin : pins.View()) {
+        if (pin.direction == nodegraph::PinDirection::Input &&
+            pin.kind == nodegraph::PinKind::Flow) {
+            return Found::Success(ControlRigGraphPin{node.graph, node.node, pin.key});
+        }
+    }
+
+    return Found::Success(ControlRigGraphPin());
+}
+
 Result<ControlRigGraphPin> ControlRigGraphTrace::LineEnd(ControlRigGraphPin from) noexcept {
     using Ended = Result<ControlRigGraphPin>;
     nodegraph::PinList pins(edges_.GetAllocator());

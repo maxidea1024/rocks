@@ -41,6 +41,10 @@ public:
     ControlRigGraphPin SourceOf(const ControlRigGraphPin& to,
                                 ControlRigGraphPin& last) const noexcept;
 
+    // node의 실행 입력이다. 값 노드와 이벤트처럼 없는 노드면 비어 있다. 오류: 핀을 셀 수 없는 노드,
+    // 할당 실패.
+    Result<ControlRigGraphPin> ExecutionInputOf(const ControlRigGraphPin& node) const noexcept;
+
     // 실행 출력 from에서 시작하는 줄의 끝이다. 갈라지는 노드에서는 마지막 출력으로 간다. 그 앞의
     // 출력들을 모두 돈 뒤에 도는 것이다.
     //

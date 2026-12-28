@@ -30,6 +30,19 @@ Result<void> CollectControlRigGraphs(const nodegraph::GraphReadView& view,
 // 노드의 핀에 적은 값의 Record다. 없으면 비어 있다.
 Span<const uint8> FindControlRigPinValue(const nodegraph::GraphNode& node, Name pin) noexcept;
 
+// 값을 주는 출력 from을 target에 바로 이으면 target의 노드가 변수를 제자리에서 고치는지다: from이
+// 변수를 읽는 노드이고 target이 InOut 핀이다. 오류: 할당 실패.
+Result<bool> ChangesControlRigVariable(const ControlRigCatalog& catalog,
+                                       const ControlRigGraphPin& from,
+                                       const ControlRigGraphPin& target,
+                                       Allocator& allocator) noexcept;
+
+// graph의 연결 edge에서 moved의 반대쪽 핀이 없어진 핀이면 그것이다. 아니면 비어 있다. 그런 핀은
+// 연결을 끊으면 함께 없어지므로 다시 이을 수 없다.
+ControlRigGraphPin FindControlRigOrphan(const nodegraph::GraphReadView& view,
+                                        const nodegraph::Graph& graph,
+                                        const nodegraph::GraphEdge& edge, Guid moved) noexcept;
+
 // 이어지지 않은 입력 핀이 갖는 값의 Record다. 적은 값이거나 타입이 type일 때의 기본값이다. 성분의
 // 핀이거나 핀을 알 수 없으면 비어 있다. 오류: 할당 실패.
 Result<Array<uint8>> ControlRigPinValueOf(const ControlRigCatalog& catalog,

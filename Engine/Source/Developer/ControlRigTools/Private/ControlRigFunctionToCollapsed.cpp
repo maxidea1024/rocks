@@ -2,6 +2,7 @@
 #include "ControlRigCallTarget.h"
 #include "ControlRigConversion.h"
 #include "ControlRigFunctionNames.h"
+#include "ControlRigValueOrder.h"
 
 #include <Base/InitializerList.h>
 #include <ControlRig/RigNodeRegistry.h>
@@ -26,10 +27,11 @@ ControlRigFunctionToCollapsed::ControlRigFunctionToCollapsed(
     const ControlRigCatalog& catalog, const Source& source, Guid self, Guid asset,
     nodegraph::GraphIdSource& ids, nodegraph::GraphCommandList& out) noexcept
     : catalog_(catalog), source_(source), ids_(ids), out_(out), allocator_(out.GetAllocator()),
-      rebase_(catalog, self, asset, allocator_),
+      rig_(asset != Guid{} ? asset : self), rebase_(catalog, self, asset, allocator_),
       copy_(source.functionView, source.functionLayout, ids, allocator_),
-      trace_(source.functionView, *source.function.graph, allocator_), call_(allocator_),
-      inputs_(allocator_), outputs_(allocator_) {
+      trace_(source.functionView, *source.function.graph, allocator_),
+      outside_(source.view, source.context, allocator_), call_(allocator_), inputs_(allocator_),
+      outputs_(allocator_) {
 }
 
 ControlRigFunctionToCollapsed::Checked
@@ -88,17 +90,15 @@ ControlRigFunctionToCollapsed::Checked ControlRigFunctionToCollapsed::CheckConte
                 return Checked::Failure(target.Error());
             }
 
-            // 그래프의 id는 문서 사이에서도 겹치지 않는다.
-            if (target.Value().function == function.graph->id) {
+            const Guid rig = target.Value().rig;
+            if (target.Value().function == function.graph->id && (rig == Guid{} || rig == rig_)) {
                 return Refuse(ControlRigConversionProblem::FunctionCallsItself, at,
                               rebase_.Asset());
             }
         }
     }
 
-    const nodegraph::Graph* const context =
-        nodegraph::FindContextGraph(source_.view.Document(), source_.graph);
-    return context != nullptr && context->id == function.graph->id
+    return rebase_.Asset() == Guid{} && source_.context.id == function.graph->id
                ? Refuse(ControlRigConversionProblem::FunctionCallsItself,
                         {&source_.graph, &source_.call, Name()}, Guid{})
                : Checked::Success(true);
@@ -374,6 +374,24 @@ Result<void> ControlRigFunctionToCollapsed::MarkPart(Array<Pin>& pins, Name key,
     return Result<void>::Success();
 }
 
+bool ControlRigFunctionToCollapsed::HasSource(const ControlRigGraphTrace& trace,
+                                              const ControlRigGraphPin& to) const noexcept {
+    ControlRigGraphPin last;
+    return !trace.SourceOf(to, last).IsNone() ||
+           (last.node != to.node && !FindControlRigPinValue(*last.node, last.pin).IsEmpty());
+}
+
+bool ControlRigFunctionToCollapsed::HasInnerSource(
+    const nodegraph::GraphEdge& edge) const noexcept {
+    const ControlRigFunctionNodes& function = source_.function;
+    return HasSource(trace_, {function.graph, function.output, edge.toPin});
+}
+
+bool ControlRigFunctionToCollapsed::HasOuterSource(
+    const nodegraph::GraphEdge& edge) const noexcept {
+    return HasSource(outside_, {&source_.graph, &source_.call, edge.toPin});
+}
+
 Result<void> ControlRigFunctionToCollapsed::FindParts() noexcept {
     const ControlRigFunctionNodes& function = source_.function;
     for (const nodegraph::GraphEdge& edge : function.graph->edges) {
@@ -383,7 +401,8 @@ Result<void> ControlRigFunctionToCollapsed::FindParts() noexcept {
             }
         }
 
-        if (function.output != nullptr && edge.toNode == function.output->id) {
+        if (function.output != nullptr && edge.toNode == function.output->id &&
+            HasInnerSource(edge)) {
             if (auto marked = MarkPart(outputs_, edge.toPin, true); !marked) {
                 return marked;
             }
@@ -391,7 +410,7 @@ Result<void> ControlRigFunctionToCollapsed::FindParts() noexcept {
     }
 
     for (const nodegraph::GraphEdge& edge : source_.graph.edges) {
-        if (edge.toNode == source_.call.id) {
+        if (edge.toNode == source_.call.id && HasOuterSource(edge)) {
             if (auto marked = MarkPart(inputs_, edge.toPin, false); !marked) {
                 return marked;
             }
@@ -401,6 +420,68 @@ Result<void> ControlRigFunctionToCollapsed::FindParts() noexcept {
             if (auto marked = MarkPart(outputs_, edge.fromPin, false); !marked) {
                 return marked;
             }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ControlRigFunctionToCollapsed::Separate(const ControlRigGraphPin& from,
+                                                     Span<const ControlRigGraphPin> targets,
+                                                     Guid& constant) noexcept {
+    for (const ControlRigGraphPin& target : targets) {
+        auto isChanged = ChangesControlRigVariable(catalog_, from, target, allocator_);
+        if (!isChanged) {
+            return Result<void>::Failure(isChanged.Error());
+        }
+
+        if (!isChanged.Value() || constant != Guid{}) {
+            continue;
+        }
+
+        auto id = ids_.Next();
+        if (!id) {
+            return Result<void>::Failure(id.Error());
+        }
+
+        constant = id.Value();
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ControlRigFunctionToCollapsed::SeparateVariables() noexcept {
+    const ControlRigFunctionNodes& function = source_.function;
+    Array<ControlRigGraphPin> targets(allocator_);
+    ControlRigGraphPin last;
+    for (Pin& pin : inputs_) {
+        const ControlRigGraphPin from =
+            outside_.SourceOf({&source_.graph, &source_.call, pin.key}, last);
+        targets.Clear();
+        if (auto traced = trace_.TargetsOf({function.graph, function.input, pin.key}, targets);
+            !traced) {
+            return traced;
+        }
+
+        if (auto separated = Separate(from, targets.View(), pin.outside); !separated) {
+            return separated;
+        }
+    }
+
+    for (Pin& pin : outputs_) {
+        ControlRigGraphPin from = trace_.SourceOf({function.graph, function.output, pin.key}, last);
+        if (from.node == function.input) {
+            from = outside_.SourceOf({&source_.graph, &source_.call, from.pin}, last);
+        }
+
+        targets.Clear();
+        if (auto traced = outside_.TargetsOf({&source_.graph, &source_.call, pin.key}, targets);
+            !traced) {
+            return traced;
+        }
+
+        if (auto separated = Separate(from, targets.View(), pin.inside); !separated) {
+            return separated;
         }
     }
 
@@ -423,6 +504,12 @@ ControlRigFunctionToCollapsed::Checked ControlRigFunctionToCollapsed::CheckCall(
         }
 
         at.pin = isIn ? edge.toPin : edge.fromPin;
+        const ControlRigGraphPin orphan =
+            FindControlRigOrphan(source_.view, source_.graph, edge, call.id);
+        if (!orphan.IsNone()) {
+            return Refuse(ControlRigConversionProblem::HasOrphanedPin, orphan, Guid{});
+        }
+
         if (!isPure_ && at.pin == (isIn ? execute_ : then_)) {
             continue;
         }
@@ -438,6 +525,63 @@ ControlRigFunctionToCollapsed::Checked ControlRigFunctionToCollapsed::CheckCall(
     }
 
     return Checked::Success(true);
+}
+
+ControlRigFunctionToCollapsed::Checked ControlRigFunctionToCollapsed::CheckOrder() noexcept {
+    // 값 함수의 출력은 읽을 때 계산하던 것이다.
+    if (isPure_) {
+        return Checked::Success(true);
+    }
+
+    const ControlRigFunctionNodes& function = source_.function;
+    if (function.output != nullptr) {
+        for (Pin& pin : outputs_) {
+            ControlRigGraphPin last;
+            const ControlRigGraphPin from =
+                trace_.SourceOf({function.graph, function.output, pin.key}, last);
+            auto execute = from.IsNone() ? Result<ControlRigGraphPin>::Success(ControlRigGraphPin())
+                                         : trace_.ExecutionInputOf(from);
+            if (!execute && execute.Error() == ErrorCode::OutOfMemory) {
+                return Checked::Failure(execute.Error());
+            }
+
+            pin.isExecuted = execute && !execute.Value().IsNone();
+        }
+    }
+
+    Array<ControlRigValueOrder::Output> outputs(allocator_);
+    for (const nodegraph::GraphEdge& edge : source_.graph.edges) {
+        if (edge.fromNode != source_.call.id || edge.fromPin == then_) {
+            continue;
+        }
+
+        auto use = Find(outputs_, edge.fromPin, StringView());
+        if (!use) {
+            return Checked::Failure(use.Error());
+        }
+
+        const Pin* const pin = use.Value().pin;
+        if (pin == nullptr) {
+            continue;
+        }
+
+        // 성분은 Constant 노드를 거친다.
+        const bool isExecuted = pin->isExecuted && use.Value().part.IsNone();
+        if (auto added = outputs.TryPushBack({edge.fromPin, isExecuted}); !added) {
+            return Checked::Failure(added.Error());
+        }
+    }
+
+    ControlRigValueOrder order(source_.view, catalog_, outside_,
+                               {&source_.graph, &source_.call, execute_}, allocator_);
+    auto checked = order.CheckOutputs(outputs.View(), {});
+    if (!checked) {
+        return Checked::Failure(checked.Error());
+    }
+
+    return checked.Value().problem == ControlRigConversionProblem::None
+               ? Checked::Success(true)
+               : Refuse(checked.Value().problem, checked.Value().at, Guid{});
 }
 
 Result<ControlRigConversionResult> ControlRigFunctionToCollapsed::Build() noexcept {
@@ -482,7 +626,8 @@ Result<ControlRigConversionResult> ControlRigFunctionToCollapsed::Build() noexce
     using Step = Checked (ControlRigFunctionToCollapsed::*)() noexcept;
     constexpr Step Steps[] = {
         &ControlRigFunctionToCollapsed::CheckContents, &ControlRigFunctionToCollapsed::ReadPins,
-        &ControlRigFunctionToCollapsed::CheckCall, &ControlRigFunctionToCollapsed::CheckExecution};
+        &ControlRigFunctionToCollapsed::CheckCall, &ControlRigFunctionToCollapsed::CheckExecution,
+        &ControlRigFunctionToCollapsed::CheckOrder};
     for (const Step step : Steps) {
         auto checked = (this->*step)();
         if (!checked) {
@@ -520,6 +665,10 @@ Result<ControlRigConversionResult> ControlRigFunctionToCollapsed::Build() noexce
         return Built::Failure(found.Error());
     }
 
+    if (auto separated = SeparateVariables(); !separated) {
+        return Built::Failure(separated.Error());
+    }
+
     auto written = Write();
     return written ? Built::Success(result_) : Built::Failure(written.Error());
 }
@@ -542,11 +691,14 @@ Result<ControlRigConversionResult> BuildFunctionToCollapsedCommands(
             ControlRigConversionFailure(ControlRigConversionProblem::FunctionMissing, graph, call));
     }
 
+    const nodegraph::Graph* const context =
+        nodegraph::FindContextGraph(view.Document(), *found.graph);
     const nodegraph::GraphReadView functionView(*found.document, view.Registry());
     ControlRigFunctionToCollapsed conversion(
         catalog,
-        {view, layout, *found.graph, *found.call, functionView,
-         found.rig == Guid{} ? layout : functions->FindLayout(found.rig), found.nodes},
+        {view, layout, *found.graph, context != nullptr ? *context : *found.graph, *found.call,
+         functionView, found.rig == Guid{} ? layout : functions->FindLayout(found.rig),
+         found.nodes},
         self, found.rig, ids, out);
     return conversion.Build();
 }

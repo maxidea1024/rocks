@@ -36,6 +36,8 @@ public:
         const nodegraph::GraphReadView& view;
         const nodegraph::GraphDocumentLayout* layout;
         const nodegraph::Graph& graph;
+        // graph가 놓인, 접히지 않은 그래프다.
+        const nodegraph::Graph& context;
         const nodegraph::GraphNode& call;
         // 함수가 든 문서와 그 배치다. 부르는 문서와 같을 수 있다.
         const nodegraph::GraphReadView& functionView;
@@ -68,6 +70,8 @@ private:
         Guid outside;
         bool isInsideConnected = false;
         bool isOutsideConnected = false;
+        // 함수 안의 실행 노드가 낸 값 그대로인 출력인지다.
+        bool isExecuted = false;
     };
 
     // 함수 핀의 이름이 가리키는 핀이다.
@@ -90,11 +94,24 @@ private:
                            Pin& pin) noexcept;
     Result<void> NameBoundaries() noexcept;
     Checked CheckCall() noexcept;
+    // 바깥에서 출력을 읽는 차례를 본다.
+    Checked CheckOrder() noexcept;
     Result<void> FindParts() noexcept;
+    // 함수의 입력과 출력은 변수의 사본이지만 접은 그래프를 지나면 변수를 고친다. 그런 핀은
+    // Constant를 거친다.
+    Result<void> SeparateVariables() noexcept;
+    // targets 가운데 from의 변수를 고치는 것이 있으면 constant에 id를 준다. 있던 것은 둔다.
+    Result<void> Separate(const ControlRigGraphPin& from, Span<const ControlRigGraphPin> targets,
+                          Guid& constant) noexcept;
 
     // side는 Constant 노드에서 성분을 찾을 핀이다("Value"나 "Result").
     Result<PinUse> Find(Array<Pin>& pins, Name key, StringView side) noexcept;
     Result<void> MarkPart(Array<Pin>& pins, Name key, bool isInside) noexcept;
+    // 이은 핀 to가 실제로 값을 받는지다. 재경유나 경계의 끝에 아무것도 없으면 컴파일은 핀에 적은
+    // 값을 쓴다.
+    bool HasSource(const ControlRigGraphTrace& trace, const ControlRigGraphPin& to) const noexcept;
+    bool HasInnerSource(const nodegraph::GraphEdge& edge) const noexcept;
+    bool HasOuterSource(const nodegraph::GraphEdge& edge) const noexcept;
 
     Result<void> Write() noexcept;
     Result<Array<nodegraph::GraphBoundaryPin>> Boundary(const Array<Pin>& pins,
@@ -116,9 +133,13 @@ private:
     nodegraph::GraphIdSource& ids_;
     nodegraph::GraphCommandList& out_;
     Allocator& allocator_;
+    // 함수가 든 rig다.
+    const Guid rig_;
     ControlRigFunctionRebase rebase_;
     ControlRigGraphCopy copy_;
+    // 함수 안과 부르는 노드의 둘레에서 핀을 찾는다.
     ControlRigGraphTrace trace_;
+    ControlRigGraphTrace outside_;
     ControlRigConversionResult result_;
     // 속성을 함수의 지금 것으로 맞춘 부르는 노드다.
     nodegraph::GraphNode call_;

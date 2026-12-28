@@ -45,7 +45,10 @@ public:
     // 어느 이벤트에서도 부르지 않는 함수 하나를 이벤트에서 부른 것처럼 컴파일해 본다(16.7절).
     // library는 Run이 성공한 것이다. 함수의 잘못은 모두 경고로 적고 성공한다. 오류: 할당처럼 문서와
     // 상관없는 것.
-    Result<void> CheckFunction(Guid function) noexcept;
+    //
+    // 끝까지 검사했으면 함께 본 이 문서의 함수들을 checked의 끝에 더한다. 앞 단계에서 멈췄으면 부른
+    // 함수의 잘못이 남아 있을 수 있어 더하지 않는다.
+    Result<void> CheckFunction(Guid function, Array<Guid>& checked) noexcept;
 
     // Run이 성공한 뒤에 부른다.
     Result<void> FillSourceMap(Span<const uint8> program, ControlRigSourceMap& out) const noexcept;

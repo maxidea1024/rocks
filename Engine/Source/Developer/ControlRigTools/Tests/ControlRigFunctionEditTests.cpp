@@ -415,6 +415,50 @@ TEST(ControlRigFunctionEdit_SignatureReachesEveryCall) {
     CHECK(s.scene.Main().edges.Size() == 3);
 }
 
+TEST(ControlRigFunctionEdit_CopiedPinsGetTheNewId) {
+    ToolsEnv env;
+    REQUIRE(env.ready);
+    // 출력을 입력에 복사하거나 입력을 출력에 복사한다. 원래 핀의 id는 그대로여야 연결이 남는다.
+    for (const bool isToInput : {true, false}) {
+        SignatureScene s(env);
+        EditScene edit(s.scene);
+        REQUIRE(edit.ready);
+        Array<Array<uint8>> inputs(env.allocator);
+        Array<Array<uint8>> outputs(env.allocator);
+        REQUIRE(inputs.TryPushBack(s.Pin(FunctionPinId(1))));
+        REQUIRE(inputs.TryPushBack(s.Pin(FunctionPinId(isToInput ? 3 : 2))));
+        REQUIRE(outputs.TryPushBack(s.Pin(FunctionPinId(isToInput ? 3 : 1))));
+        REQUIRE(outputs.TryPushBack(s.Pin(FunctionPinId(3))));
+        const Array<uint8> input = s.Input("Reach", inputs.View());
+        const Array<uint8> output =
+            env.Properties<ControlRigFunctionOutputProperties>([&](auto& writer) noexcept {
+                CHECK(writer.WriteRecordArray(
+                    "outputs", GeneratedType<ControlRigFunctionPin>::Schema(), outputs.View()));
+            });
+        nodegraph::GraphCommandList list(env.allocator);
+        REQUIRE(BuildFunctionSignatureCommands(edit.mutator.View(), env.Catalog(), TestAssetId,
+                                               FunctionId(1), {input.View(), output.View()},
+                                               edit.ids, list));
+        REQUIRE(edit.Execute(list));
+        const ControlRigFunctionNodes function =
+            FindControlRigFunction(s.scene.document, FunctionId(1), env.Catalog());
+        const Array<Guid> in = PinIds(
+            env,
+            Read<ControlRigFunctionInputProperties>(env, function.input->properties.bytes.View()),
+            "inputs");
+        const Array<Guid> out = PinIds(
+            env,
+            Read<ControlRigFunctionOutputProperties>(env, function.output->properties.bytes.View()),
+            "outputs");
+        REQUIRE(in.Size() == 2 && out.Size() == 2);
+        CHECK(in[0] == FunctionPinId(1));
+        CHECK(isToInput ? in[1] != FunctionPinId(3) && out[0] == FunctionPinId(3)
+                        : in[1] == FunctionPinId(2) && out[1] == FunctionPinId(3));
+        CHECK(in[1] != out[0] && in[1] != out[1] && out[0] != out[1] && out[0] != in[0]);
+        CHECK(NodeOf(s.scene, s.exit).retainedPins.IsEmpty());
+    }
+}
+
 TEST(ControlRigFunctionEdit_PureReachesBothNodes) {
     ToolsEnv env;
     REQUIRE(env.ready);

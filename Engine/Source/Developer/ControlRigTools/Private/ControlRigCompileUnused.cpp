@@ -76,9 +76,19 @@ Result<void> BuildProbe(const ControlRigCompileInput& input,
     return out.graphs.TryPushBack(Move(graph));
 }
 
+bool Contains(const Array<Guid>& ids, Guid id) noexcept {
+    for (const Guid& each : ids) {
+        if (each == id) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 } // namespace
 
-Result<void> ControlRigCompilation::CheckFunction(Guid function) noexcept {
+Result<void> ControlRigCompilation::CheckFunction(Guid function, Array<Guid>& checked) noexcept {
     const ControlRigCompileDocument& document = library_.Main();
     checked_ = FindControlRigFunction(document.Document(), function, input_.catalog);
     if (!checked_.isValid) {
@@ -137,10 +147,22 @@ Result<void> ControlRigCompilation::CheckFunction(Guid function) noexcept {
         &ControlRigCompilation::CheckEventCalls,  &ControlRigCompilation::WarnUnexecuted,
         &ControlRigCompilation::MarkLive,         &ControlRigCompilation::EmitEvents,
     };
-    auto done = RunSteps(Steps);
     // 노드는 여기서 끝나는 probe의 그래프를 가리킨다.
-    return !done && done.Error() == ErrorCode::InvalidArgument ? Result<void>::Success()
-                                                               : Move(done);
+    if (auto done = RunSteps(Steps); !done) {
+        return done.Error() == ErrorCode::InvalidArgument ? Result<void>::Success() : Move(done);
+    }
+
+    for (const Scope& scope : scopes_) {
+        if (&scope.graph->Document() != &document) {
+            continue;
+        }
+
+        if (auto added = checked.TryPushBack(scope.graph->Id()); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> CheckUnusedControlRigFunctions(ControlRigCompileLibrary& library,
@@ -148,15 +170,27 @@ Result<void> CheckUnusedControlRigFunctions(ControlRigCompileLibrary& library,
                                             Allocator& allocator,
                                             nodegraph::GraphDiagnosticList& diagnostics) noexcept {
     const ControlRigCompileDocument& document = library.Main();
+    // 이벤트에서 부른 함수는 컴파일이 성공했으므로 끝까지 본 것이다.
+    Array<Guid> checked(allocator);
+    for (const nodegraph::Graph& graph : document.Document().graphs) {
+        if (!library.IsOpen(document, graph.id)) {
+            continue;
+        }
+
+        if (auto added = checked.TryPushBack(graph.id); !added) {
+            return added;
+        }
+    }
+
     for (const nodegraph::Graph& graph : document.Document().graphs) {
         // 앞에서 검사한 함수가 부른 것도 이미 보았다.
-        if (!IsControlRigFunction(graph) || library.IsOpen(document, graph.id)) {
+        if (!IsControlRigFunction(graph) || Contains(checked, graph.id)) {
             continue;
         }
 
         ControlRigCompilation compilation(library, reported, allocator, diagnostics);
-        if (auto checked = compilation.CheckFunction(graph.id); !checked) {
-            return checked;
+        if (auto done = compilation.CheckFunction(graph.id, checked); !done) {
+            return done;
         }
     }
 

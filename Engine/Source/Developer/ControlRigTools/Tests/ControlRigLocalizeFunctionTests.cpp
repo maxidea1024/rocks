@@ -180,8 +180,9 @@ TEST(ControlRigLocalize_KeepsTheOtherRigs) {
     distant.Store();
     GraphScene library(env);
     FunctionGraph reach(library, 1);
-    const VariableLink toThird{"c", "speed"};
-    reach.Join(reach.Call(3, ThirdRig, Span<const VariableLink>(&toThird, 1)));
+    // 둘째는 그 함수가 더는 쓰지 않는 옛 이음이다. 이을 것이 없어도 된다.
+    const VariableLink toThird[] = {{"c", "speed"}, {"gone", "lost"}};
+    reach.Join(reach.Call(3, ThirdRig, toThird));
     const VariableLink toMain{"fast", "speed"};
     reach.Join(reach.Call(5, RigAssetId, Span<const VariableLink>(&toMain, 1)));
     reach.Store();

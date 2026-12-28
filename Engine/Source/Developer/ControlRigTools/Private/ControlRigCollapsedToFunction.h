@@ -62,6 +62,8 @@ private:
         Array<uint8> preset;
         // 부르는 노드나 끝의 노드에 적을 값의 Record다.
         Array<uint8> written;
+        // 안의 실행 노드가 낸 값 그대로인 출력인지다.
+        bool isExecuted = false;
         // 이름을 가져올 안의 핀이다.
         ControlRigGraphPin inner;
         Guid id;
@@ -82,10 +84,19 @@ private:
     Checked PlanExecution() noexcept;
     Checked PlanInputs() noexcept;
     Checked PlanInput(Name boundary) noexcept;
+    // targets 가운데 from의 변수를 제자리에서 고치는 것이 있는지다.
+    Result<bool> IsVariableChanged(const ControlRigGraphPin& from,
+                                   Span<const ControlRigGraphPin> targets) noexcept;
     // 이어지지도 적히지도 않은 입력이다. 받는 핀들의 값이 모두 같으면 남긴다.
     Result<void> PlanPreset(Span<const ControlRigGraphPin> targets, Pin& pin) noexcept;
     Checked PlanOutputs() noexcept;
     Checked PlanOutput(Name boundary) noexcept;
+    // 값을 주고받는 차례가 부르는 노드로도 지켜지는지 본다.
+    Checked CheckOrder() noexcept;
+    // 다시 이을 연결의 반대쪽 핀이 없어진 것인지 본다.
+    Checked CheckNeighbors() noexcept;
+    Checked CheckNeighbor(const nodegraph::Graph& graph, const nodegraph::GraphEdge& edge,
+                          Guid moved) noexcept;
     // 문서에 적힌 핀의 타입이다. 모르는 타입이면 UnresolvedPinType이다.
     Result<nodegraph::PinTypeId> WrittenType(const ControlRigGraphPin& pin) noexcept;
     Result<void> NamePins(Array<Pin>& pins, StringView prefix) noexcept;
@@ -103,6 +114,7 @@ private:
     Result<void> Connect(Guid graph, Guid from, Name fromPin, Guid to, Name toPin) noexcept;
 
     const Pin* FindPin(const Array<Pin>& pins, Name boundary) const noexcept;
+    bool IsKept(const Array<Pin>& pins, Name boundary) const noexcept;
     // 경계 노드의 핀이 옮겨 갈 핀이다. 없어지는 것이면 비어 있다.
     Name InputPin(Name boundary) const noexcept;
     Name OutputPin(Name boundary) const noexcept;

@@ -6,6 +6,7 @@
 #include <ControlRig/RigProgramLimits.h>
 #include <ControlRigTools/ControlRigPinType.h>
 #include <Core/Algorithms.h>
+#include <Core/Containers/HashSet.h>
 #include <Core/Math/MathUtility.h>
 #include <NodeGraph/NodePropertyReader.h>
 
@@ -341,8 +342,15 @@ Result<uint32> ControlRigCompilation::FindStorage(uint32 node, uint32& reportAt)
         nodes_[node].type->Properties()(), nodes_[node].graph->properties.bytes.View(), allocator_);
     auto isLocal = properties ? properties.Value().ReadBool("isLocal", false)
                               : Result<bool>::Failure(properties.Error());
-    if (!text || !isLocal) {
-        return Found::Failure(!text ? text.Error() : isLocal.Error());
+    if (!text) {
+        return Found::Failure(text.Error());
+    }
+
+    if (!isLocal) {
+        return IsControlRigDocumentError(isLocal.Error())
+                   ? reject(Report(Code::InvalidProperties, node, Name(),
+                                   "The properties of the node cannot be read"))
+                   : Found::Failure(isLocal.Error());
     }
 
     if (isLocal.Value()) {
@@ -368,7 +376,10 @@ Result<uint32> ControlRigCompilation::FindStorage(uint32 node, uint32& reportAt)
 
         auto outer = FindOuterVariable(call, name);
         if (!outer) {
-            return Found::Failure(outer.Error());
+            return IsControlRigDocumentError(outer.Error())
+                       ? reject(Report(Code::InvalidProperties, call, Name(),
+                                       "The properties of the node cannot be read"))
+                       : Found::Failure(outer.Error());
         }
 
         reportAt = call;
@@ -608,8 +619,21 @@ Result<void> ControlRigCompilation::CheckEventDepths() noexcept {
 }
 
 Result<void> ControlRigCompilation::WarnUnexecuted() noexcept {
+    // 함수의 노드는 부르는 자리마다 하나씩 있다. 어느 한 자리에서라도 돌면 문서에는 잘못이 없다.
+    HashSet<usize> executed(allocator_);
+    for (const Node& node : nodes_) {
+        if (node.event == None) {
+            continue;
+        }
+
+        if (auto added = executed.Add(reinterpret_cast<usize>(node.graph)); !added) {
+            return Result<void>::Failure(added.Error());
+        }
+    }
+
     for (uint32 node = 0; node < nodes_.Size(); ++node) {
-        if (nodes_[node].type == nullptr || nodes_[node].event != None) {
+        if (nodes_[node].type == nullptr ||
+            executed.Contains(reinterpret_cast<usize>(nodes_[node].graph))) {
             continue;
         }
 

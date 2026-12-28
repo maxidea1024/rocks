@@ -187,6 +187,11 @@ Result<void> ControlRigFunctionToCollapsed::ConnectInside() noexcept {
             moved.toNode = output_;
             moved.toPin = thenBoundary_;
         } else if (isOut) {
+            // 값을 주는 것이 없는 연결이다. 경계에 적은 값을 쓴다.
+            if (!HasInnerSource(edge)) {
+                continue;
+            }
+
             auto use = Find(outputs_, edge.toPin, "Value");
             if (!use) {
                 return Result<void>::Failure(use.Error());
@@ -232,6 +237,8 @@ Result<void> ControlRigFunctionToCollapsed::ConnectOutside() noexcept {
         if (!isPure_ && pin == (isIn ? execute_ : then_)) {
             node = result_.node;
             pin = isIn ? executeBoundary_ : thenBoundary_;
+        } else if (isIn && !HasOuterSource(edge)) {
+            continue;
         } else {
             auto use = Find(isIn ? inputs_ : outputs_, pin, isIn ? "Value" : "Result");
             if (!use) {

@@ -60,7 +60,17 @@ enum class ControlRigConversionProblem : uint8 {
     // 함수가 자기를 부른다.
     FunctionCallsItself,
     // 출력이 갈래나 반복의 안에서 정해진다.
-    OutputIsConditional
+    OutputIsConditional,
+    // 부르는 노드가 아직 돌지 않았을 수 있는 곳에서 출력을 읽는다. 접은 그래프의 값은 읽을 때
+    // 계산하지만 함수의 출력은 부른 뒤에만 있다.
+    OutputReadBeforeCall,
+    // 출력이 바깥의 노드를 거쳐 입력으로 돌아온다. 함수는 입력이 모두 있어야 부를 수 있다.
+    OutputFeedsInput,
+    // 입력의 값을 주는 노드가 부르기 앞에 돌지 않는다.
+    InputNotReady,
+    // Get Variable과 그 변수를 제자리에서 고치는 노드 사이에 경계가 있다. 함수의 입력과 출력은
+    // 사본이라 변수가 바뀌지 않는다. 두 노드를 같은 쪽에 두면 바꿀 수 있다.
+    VariableChangedAcross
 };
 
 // 화면에 보이는 영어 설명이다. None이면 비어 있다.

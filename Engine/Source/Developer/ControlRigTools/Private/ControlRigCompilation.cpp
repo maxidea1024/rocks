@@ -368,8 +368,14 @@ Result<void> ControlRigCompilation::Report(Code code, uint32 node, Name pin, Str
 
     // 편집기가 열고 있는 문서의 노드라야 찾아갈 수 있다.
     uint32 place = node;
-    while (!IsProbe(place) && !IsOwnNode(place)) {
+    while (place != None && !IsProbe(place) && !IsOwnNode(place)) {
         place = scopes_[nodes_[place].scope].call;
+    }
+
+    if (place == None) {
+        // 검사하려고 만든 이벤트다. 함수 전체의 잘못이므로 시작 노드에 알린다.
+        node = probe_;
+        place = probe_;
     }
 
     // 없는 요소는 부르는 rig의 것이라 그 rig를 컴파일해서는 알 수 없다.

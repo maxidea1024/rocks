@@ -1,4 +1,5 @@
 #include "ControlRigCollapsedToFunction.h"
+#include "ControlRigValueOrder.h"
 
 #include <ControlRigTools/ControlRigCatalog.h>
 #include <ControlRigTools/ControlRigPinType.h>
@@ -38,25 +39,16 @@ ControlRigCollapsedToFunction::IsLoopInside(ControlRigGraphPin node) noexcept {
         left += graph.nodes.Size();
     }
 
-    nodegraph::PinList pins(allocator_);
     for (; left > 0; --left) {
-        pins.Clear();
-        if (auto collected = view_.CollectPins(*node.graph, *node.node, pins); !collected) {
-            return collected.Error() == ErrorCode::OutOfMemory ? Checked::Failure(collected.Error())
-                                                               : Checked::Success(true);
-        }
-
-        node.pin = Name();
-        for (const nodegraph::PinDescriptor& pin : pins.View()) {
-            if (pin.direction == nodegraph::PinDirection::Input &&
-                pin.kind == nodegraph::PinKind::Flow) {
-                node.pin = pin.key;
-            }
+        auto input = inside_.ExecutionInputOf(node);
+        if (!input) {
+            return input.Error() == ErrorCode::OutOfMemory ? Checked::Failure(input.Error())
+                                                           : Checked::Success(true);
         }
 
         ControlRigGraphPin last;
         const ControlRigGraphPin from =
-            node.pin.IsNone() ? ControlRigGraphPin() : inside_.SourceOf(node, last);
+            input.Value().IsNone() ? ControlRigGraphPin() : inside_.SourceOf(input.Value(), last);
         if (from.IsNone()) {
             break;
         }
@@ -241,6 +233,19 @@ Result<void> ControlRigCollapsedToFunction::PlanPreset(Span<const ControlRigGrap
     return Result<void>::Success();
 }
 
+Result<bool>
+ControlRigCollapsedToFunction::IsVariableChanged(const ControlRigGraphPin& from,
+                                                 Span<const ControlRigGraphPin> targets) noexcept {
+    for (const ControlRigGraphPin& target : targets) {
+        auto isChanged = ChangesControlRigVariable(catalog_, from, target, allocator_);
+        if (!isChanged || isChanged.Value()) {
+            return isChanged;
+        }
+    }
+
+    return Result<bool>::Success(false);
+}
+
 ControlRigCollapsedToFunction::Checked
 ControlRigCollapsedToFunction::PlanInput(Name boundary) noexcept {
     Pin pin(allocator_);
@@ -253,6 +258,7 @@ ControlRigCollapsedToFunction::PlanInput(Name boundary) noexcept {
     }
 
     const bool isUsed = !targets.IsEmpty();
+    const usize reached = targets.Size();
     for (usize index = targets.Size(); index-- > 0;) {
         if (inside_.IsBoundary(targets[index])) {
             if (auto removed = targets.TryRemoveAt(index); !removed) {
@@ -262,6 +268,7 @@ ControlRigCollapsedToFunction::PlanInput(Name boundary) noexcept {
     }
 
     // 받는 핀들의 타입이 모두 같으면 그것이다.
+    const bool isPassedThrough = targets.Size() != reached;
     bool isSame = !targets.IsEmpty();
     nodegraph::PinTypeId common = nodegraph::UnresolvedPinType;
     for (usize index = 0; index < targets.Size() && isSame; ++index) {
@@ -284,8 +291,9 @@ ControlRigCollapsedToFunction::PlanInput(Name boundary) noexcept {
     pin.hasOuter = !from.IsNone() || !written.IsEmpty();
     if (isUsed && pin.hasOuter) {
         pin.isKept = true;
-        // 적은 값은 경계의 타입으로 읽는다. 이은 값은 받는 핀의 타입으로 바뀐다.
-        if (!written.IsEmpty() || pin.type == nodegraph::UnresolvedPinType) {
+        // 적은 값은 경계의 타입으로 읽는다. 이은 값은 받는 핀의 타입으로 바뀐다. 그대로 나가기도
+        // 하는 값은 바뀌면 안 된다.
+        if (!written.IsEmpty() || isPassedThrough || pin.type == nodegraph::UnresolvedPinType) {
             auto type = from.IsNone() ? WrittenType(last) : types_.TypeOf(from.node->id, from.pin);
             if (!type) {
                 return Checked::Failure(type.Error());
@@ -296,6 +304,15 @@ ControlRigCollapsedToFunction::PlanInput(Name boundary) noexcept {
 
         if (pin.type == nodegraph::UnresolvedPinType) {
             return Refuse(ControlRigConversionProblem::TypeUnknown, outer);
+        }
+
+        auto isChanged = IsVariableChanged(from, targets.View());
+        if (!isChanged) {
+            return isChanged;
+        }
+
+        if (isChanged.Value()) {
+            return Refuse(ControlRigConversionProblem::VariableChangedAcross, outer);
         }
 
         if (last.node == outer.node && !written.IsEmpty()) {
@@ -371,13 +388,41 @@ ControlRigCollapsedToFunction::PlanOutput(Name boundary) noexcept {
             return Checked::Failure(type.Error());
         }
 
+        auto execute = inside_.ExecutionInputOf(from);
+        if (!execute && execute.Error() == ErrorCode::OutOfMemory) {
+            return Checked::Failure(execute.Error());
+        }
+
         pin.isKept = true;
+        pin.isExecuted = execute && !execute.Value().IsNone();
         pin.type = type.Value();
         pin.inner = from;
     }
 
     if (pin.isKept && pin.type == nodegraph::UnresolvedPinType) {
         return Refuse(ControlRigConversionProblem::TypeUnknown, outer);
+    }
+
+    if (pin.isKept && !from.IsNone()) {
+        const ControlRigGraphPin source =
+            inside_.IsBoundary(from)
+                ? outside_.SourceOf({&source_.graph, &source_.collapsed, from.pin}, last)
+                : from;
+        Array<ControlRigGraphPin> readers(allocator_);
+        if (auto traced =
+                outside_.TargetsOf({&source_.graph, &source_.collapsed, boundary}, readers);
+            !traced) {
+            return Checked::Failure(traced.Error());
+        }
+
+        auto isChanged = IsVariableChanged(source, readers.View());
+        if (!isChanged) {
+            return isChanged;
+        }
+
+        if (isChanged.Value()) {
+            return Refuse(ControlRigConversionProblem::VariableChangedAcross, outer);
+        }
     }
 
     auto added = outputs_.TryPushBack(Move(pin));
@@ -409,6 +454,93 @@ ControlRigCollapsedToFunction::Checked ControlRigCollapsedToFunction::PlanOutput
     return Checked::Success(true);
 }
 
+ControlRigCollapsedToFunction::Checked ControlRigCollapsedToFunction::CheckOrder() noexcept {
+    Array<ControlRigValueOrder::Output> outputs(allocator_);
+    for (const Pin& pin : outputs_) {
+        if (!pin.isKept) {
+            continue;
+        }
+
+        if (auto added = outputs.TryPushBack({pin.boundary, pin.isExecuted}); !added) {
+            return Checked::Failure(added.Error());
+        }
+    }
+
+    Array<Name> inputs(allocator_);
+    for (const Pin& pin : inputs_) {
+        if (!pin.isKept) {
+            continue;
+        }
+
+        if (auto added = inputs.TryPushBack(pin.boundary); !added) {
+            return Checked::Failure(added.Error());
+        }
+    }
+
+    ControlRigValueOrder order(view_, catalog_, outside_,
+                               {&source_.graph, &source_.collapsed, executeBoundary_}, allocator_);
+    auto checked = order.CheckOutputs(outputs.View(), inputs.View());
+    if (checked && checked.Value().problem == ControlRigConversionProblem::None) {
+        checked = order.CheckInputs(inputs.View());
+    }
+
+    if (!checked) {
+        return Checked::Failure(checked.Error());
+    }
+
+    return checked.Value().problem == ControlRigConversionProblem::None
+               ? Checked::Success(true)
+               : Refuse(checked.Value().problem, checked.Value().at);
+}
+
+ControlRigCollapsedToFunction::Checked ControlRigCollapsedToFunction::CheckNeighbor(
+    const nodegraph::Graph& graph, const nodegraph::GraphEdge& edge, Guid moved) noexcept {
+    const ControlRigGraphPin at = FindControlRigOrphan(view_, graph, edge, moved);
+    return at.IsNone() ? Checked::Success(true)
+                       : Refuse(ControlRigConversionProblem::HasOrphanedPin, at);
+}
+
+ControlRigCollapsedToFunction::Checked ControlRigCollapsedToFunction::CheckNeighbors() noexcept {
+    for (const nodegraph::GraphEdge& edge : source_.child.edges) {
+        const bool isIn = edge.fromNode == source_.input.id;
+        const bool isOut = edge.toNode == source_.output.id;
+        const bool isMoved = isIn
+                                 ? edge.fromPin == executeBoundary_ || IsKept(inputs_, edge.fromPin)
+                                 : edge.toPin == thenBoundary_ || IsKept(outputs_, edge.toPin);
+        if (isIn == isOut || !isMoved) {
+            continue;
+        }
+
+        auto checked =
+            CheckNeighbor(source_.child, edge, isIn ? source_.input.id : source_.output.id);
+        if (!checked.Value()) {
+            return checked;
+        }
+    }
+
+    const Guid old = source_.collapsed.id;
+    for (const nodegraph::GraphEdge& edge : source_.graph.edges) {
+        const bool isIn = edge.toNode == old;
+        const bool isMoved = isIn ? edge.toPin == executeBoundary_ || IsKept(inputs_, edge.toPin)
+                                  : edge.fromPin == thenBoundary_ || IsKept(outputs_, edge.fromPin);
+        if (isIn == (edge.fromNode == old) || !isMoved) {
+            continue;
+        }
+
+        auto checked = CheckNeighbor(source_.graph, edge, old);
+        if (!checked.Value()) {
+            return checked;
+        }
+    }
+
+    return Checked::Success(true);
+}
+
+bool ControlRigCollapsedToFunction::IsKept(const Array<Pin>& pins, Name boundary) const noexcept {
+    const Pin* const pin = FindPin(pins, boundary);
+    return pin != nullptr && pin->isKept;
+}
+
 const ControlRigCollapsedToFunction::Pin*
 ControlRigCollapsedToFunction::FindPin(const Array<Pin>& pins, Name boundary) const noexcept {
     for (const Pin& pin : pins) {
@@ -437,7 +569,9 @@ Result<ControlRigConversionResult> ControlRigCollapsedToFunction::Build(StringVi
     constexpr Step Steps[] = {&ControlRigCollapsedToFunction::CheckContents,
                               &ControlRigCollapsedToFunction::PlanExecution,
                               &ControlRigCollapsedToFunction::PlanInputs,
-                              &ControlRigCollapsedToFunction::PlanOutputs};
+                              &ControlRigCollapsedToFunction::PlanOutputs,
+                              &ControlRigCollapsedToFunction::CheckNeighbors,
+                              &ControlRigCollapsedToFunction::CheckOrder};
     for (const Step step : Steps) {
         auto checked = (this->*step)();
         if (!checked) {

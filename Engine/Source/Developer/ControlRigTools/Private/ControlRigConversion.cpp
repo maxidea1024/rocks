@@ -52,6 +52,52 @@ Span<const uint8> FindControlRigPinValue(const nodegraph::GraphNode& node, Name 
     return {};
 }
 
+Result<bool> ChangesControlRigVariable(const ControlRigCatalog& catalog,
+                                       const ControlRigGraphPin& from,
+                                       const ControlRigGraphPin& target,
+                                       Allocator& allocator) noexcept {
+    if (from.IsNone() || from.node->type != catalog.FindName(ControlRigGetVariableNodeKey)) {
+        return Result<bool>::Success(false);
+    }
+
+    ControlRigNodePinList pins(allocator, catalog.PinTypes());
+    auto key = catalog.Names().Acquire(target.pin);
+    if (!key) {
+        return Result<bool>::Failure(key.Error());
+    }
+
+    if (auto collected = catalog.CollectPins(*target.node, allocator, pins); !collected) {
+        return collected.Error() == ErrorCode::OutOfMemory
+                   ? Result<bool>::Failure(collected.Error())
+                   : Result<bool>::Success(false);
+    }
+
+    // 성분만 이은 것은 사본을 고친다.
+    ControlRigPinPath path;
+    return Result<bool>::Success(FindControlRigPin(pins.View(), key.Value().View(), path) &&
+                                 path.component == RigValueComponent::Whole &&
+                                 pins.View()[path.pin].pin.direction == RigPinDirection::InOut);
+}
+
+ControlRigGraphPin FindControlRigOrphan(const nodegraph::GraphReadView& view,
+                                        const nodegraph::Graph& graph,
+                                        const nodegraph::GraphEdge& edge, Guid moved) noexcept {
+    const bool isTo = edge.fromNode == moved;
+    const ControlRigGraphPin other{&graph, view.FindNode(graph, isTo ? edge.toNode : edge.fromNode),
+                                   isTo ? edge.toPin : edge.fromPin};
+    if (other.IsNone()) {
+        return other;
+    }
+
+    for (const nodegraph::RetainedPin& pin : other.node->retainedPins) {
+        if (pin.key == other.pin) {
+            return other;
+        }
+    }
+
+    return {};
+}
+
 Result<Array<uint8>> ControlRigPinValueOf(const ControlRigCatalog& catalog,
                                           const nodegraph::GraphNode& node, Name pin,
                                           nodegraph::PinTypeId type,
@@ -86,7 +132,10 @@ Result<Array<uint8>> ControlRigPinValueOf(const ControlRigCatalog& catalog,
     }
 
     const RigValueType valueType = RigPinValueType(type);
-    const RigPinDefault preset = RigPinDefaultAs(pins.View()[path.pin].pin, valueType);
+    // 빈 값을 적었으면 노드가 아니라 타입의 기본값이다. 컴파일도 그렇게 읽는다.
+    const RigPinDefault preset = written.IsEmpty()
+                                     ? RigPinDefaultAs(pins.View()[path.pin].pin, valueType)
+                                     : RigPinDefault::Of(valueType);
     const uint32 nameCount =
         valueType == RigValueType::Name || valueType == RigValueType::Element ? 1 : 0;
     const uint32 numberCount = RigValueLayoutOf(valueType).numberCount - nameCount;

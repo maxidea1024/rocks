@@ -225,7 +225,14 @@ Rewritten ControlRigFunctionRebase::RewriteCall(const nodegraph::GraphNode& node
 
         const Link* const outer = Find(link.outer);
         if (outer == nullptr) {
-            return Rewritten::Success(Problem::VariableNotLinked);
+            // 셋째 rig의 함수가 더는 쓰지 않는 옛 이음일 수 있다. 비워 두면 쓰는 것만 컴파일이
+            // 알린다. 이 rig의 함수면 이음을 적을 곳이 없다.
+            if (rig == self_) {
+                return Rewritten::Success(Problem::VariableNotLinked);
+            }
+
+            link.outer = StringView();
+            continue;
         }
 
         link.outer = outer->outer;
