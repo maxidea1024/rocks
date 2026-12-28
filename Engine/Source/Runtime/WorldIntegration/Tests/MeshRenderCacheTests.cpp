@@ -619,6 +619,7 @@ TEST(WorldIntegration_MeshRenderCacheEmptyMesh) {
     still.noLods = true;
     MeshNode skinned{MeshB};
     skinned.skinned = true;
+    skinned.noLods = true;
     REQUIRE(rig.AddMesh(still));
     REQUIRE(rig.AddMesh(skinned));
     REQUIRE(rig.Start());
