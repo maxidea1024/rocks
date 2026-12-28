@@ -485,7 +485,8 @@ TEST(MaterialVirtualTexture_Coordinates) {
             auto properties = roughness;
             properties.textureAddressMode = mode;
             const Guid node = AddSample(fixture, properties);
-            fixture.Connect(fixture.Add(source), "Result", node, "Coordinates");
+            const StringView output = source == "Material.WorldPosition" ? "XYZ" : "Result";
+            fixture.Connect(fixture.Add(source), output, node, "Coordinates");
             GroundToAo(fixture, node, Property::Roughness);
             MaterialTranslation out(env.allocator);
             REQUIRE(TranslateGrounds(fixture, out));
