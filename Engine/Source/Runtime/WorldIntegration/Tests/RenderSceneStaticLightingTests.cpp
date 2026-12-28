@@ -1,5 +1,4 @@
-#include "../../StaticLightingWorld/Tests/LevelLightingRegistryFixture.h"
-#include "RenderSceneTestSupport.h"
+#include "RenderSceneLitTestSupport.h"
 
 #include <Base/InitializerList.h>
 #include <World/Lights/DirectionalLightComponent.generated.h>
@@ -13,8 +12,7 @@
 using namespace rocks;
 namespace render_scene_static_lighting_tests {
 
-using namespace rocks::lighting_registry_test;
-using namespace rocks::test::render_scene_test_support;
+using namespace rocks::render_scene_lit_test;
 
 RenderLightmapAtlasKey HighQualityKey() noexcept {
     RenderLightmapAtlasKey key;
@@ -23,117 +21,6 @@ RenderLightmapAtlasKey HighQualityKey() noexcept {
     key.staticShadow = FixedId(LitTextureIds[3]);
     return key;
 }
-
-void SetTextureState(FakeResources& resources, uint64 id, TextureRenderState state) noexcept {
-    FakeResources::Entry& entry = resources.Ensure(FixedId(id));
-    entry.textureState = state;
-    entry.dimension = graphics::TextureDimension::Texture2D;
-}
-
-constexpr uint64 HighQualityTextures[] = {LitTextureIds[0], LitTextureIds[2], LitTextureIds[3]};
-constexpr uint64 LowQualityTextures[] = {LitTextureIds[1], LitTextureIds[3]};
-
-void MakeTexturesReady(FakeResources& resources, bool highQuality = true) noexcept {
-    const Span<const uint64> textures = highQuality ? Span<const uint64>(HighQualityTextures)
-                                                    : Span<const uint64>(LowQualityTextures);
-    for (const uint64 texture : textures) {
-        SetTextureState(resources, texture, TextureRenderState::Ready);
-    }
-}
-
-// 등록부 World와 가짜 렌더 자원·연결을 묶는다.
-struct LitRenderRig {
-    explicit LitRenderRig(AssetEnv& env) noexcept : scene(env) {
-        render::RenderLaneConfig config;
-        config.mode = render::RenderLaneMode::Inline;
-        config.hangTimeoutMs = 0;
-        laneStarted = lane.Start(config).IsOk();
-    }
-
-    ~LitRenderRig() {
-        // 장면이 연결을 가리키므로 World를 먼저 없앤다.
-        if (scene.world.Get() != nullptr) {
-            CHECK(scene.world->Shutdown());
-        }
-
-        scene.world.Reset();
-        connection.Reset();
-        if (laneStarted) {
-            CHECK(lane.Shutdown());
-        }
-    }
-
-    bool Connect(bool highQuality = true) noexcept {
-        auto made =
-            UniquePtr<RenderSceneConnection>::TryMake(allocator, allocator, resources, lane);
-        if (!laneStarted || !made || !made.Value()->Start()) {
-            return false;
-        }
-
-        connection = Move(made.Value());
-        connection->SetHighQualityLightmaps(highQuality);
-        return true;
-    }
-
-    // 연결을 한 프레임 돌린다(accepted면 받아들인다).
-    bool Frame(RenderSceneFrame& frame, bool accepted = true) noexcept {
-        (void)arena.Reset();
-        connection->Update();
-        const bool built = connection->BuildFrame(arena, nullptr, nullptr, frame).IsOk();
-        connection->Commit(built && accepted);
-        return built;
-    }
-
-    // lane이 지금까지 받은 일을 끝낸 뒤 끝난 자원을 놓는다.
-    bool SettleLane() noexcept {
-        auto marker = lane.PostMarker();
-        const bool reached = marker && lane.WaitMarker(marker.Value());
-        connection->Update();
-        return reached;
-    }
-
-    // source Level에 메시 MeshAsset을 가진 Static 메시 컴포넌트를 더한다(실패하면 null). 편입된
-    // Static 컴포넌트는 메시를 바꿀 수 없으므로 여기서 정한다. 편입한 뒤의 SetTestMesh는 적재
-    // 결과만 넣는다.
-    ObjectHandle AuthorStaticMesh(const AuthoredLevel& source) noexcept {
-        const ObjectHandle mesh = scene.AuthorLight<StaticMeshComponent>(source);
-        const bool made = !mesh.IsNull() &&
-                          SetTestMesh(*scene.author, allocator, mesh, MaterialAsset) &&
-                          scene.MakeStatic(mesh);
-        return made ? mesh : ObjectHandle{};
-    }
-
-    // 자료 LitAId를 쿠킹하고, source를 편입한 World에 렌더 장면을 붙여 시작한다. 편입한 Level이다.
-    // beforePlay(ObjectHandle level)는 시작하기 전에 장면을 고친다.
-    template <class Fn>
-    ObjectHandle Play(const AuthoredLevel& source, const LitSpec& spec, Fn&& beforePlay) noexcept {
-        if (!scene.Cook(Span<const LitSpec>(&spec, 1)) || !scene.MakeWorld(true, false, &render)) {
-            return {};
-        }
-
-        World& world = *scene.world;
-        subsystem = world.GetSubsystem<RenderSceneSubsystem>();
-        if (subsystem == nullptr || !subsystem->AttachConnection(connection.Get())) {
-            return {};
-        }
-
-        const ObjectHandle level = scene.Adopt(source, LitAId, {}, true);
-        const bool played = !level.IsNull() && beforePlay(level) && world.BeginPlay().IsOk() &&
-                            scene.rig.Settle() && world.Tick(1.0 / 60.0).IsOk();
-        return played ? level : ObjectHandle{};
-    }
-
-    SystemAllocator allocator;
-    WorldSubsystemType render = RenderSceneSubsystem::Type();
-    RenderSceneSubsystem* subsystem = nullptr;
-    render::testing::RecordingDevice device{allocator};
-    render::RenderLane lane{allocator, device};
-    bool laneStarted = false;
-    FakeResources resources;
-    FrameArena arena{allocator};
-    UniquePtr<RenderSceneConnection> connection;
-    RegistryScene scene;
-};
 
 // 같은 atlas를 두 번 잡으면 id가 같고 텍스처는 한 번만 요청한다. 텍스처가 모두 준비돼야 추가가
 // 실린다. 마지막 사용자가 놓으면 제거가 실리고, 받아들여진 뒤에 텍스처를 놓는다.
@@ -240,7 +127,7 @@ TEST(WorldIntegration_StaticLightingWaitsForEveryAtlasTexture) {
     CHECK((change.answers && change.usedLevels));
     CHECK(lighting.PendingAtlases() == 0u);
     const RenderSceneInstanceLighting found = lighting.FindInstance(world, component, 0, 1);
-    CHECK((found.serial != 0u && !found.desc.atlas.IsNull()));
+    CHECK((found.serial != 0u && !found.desc.atlas.IsNull() && found.isBaked));
     CHECK(found.desc.texCoordIndex == 1u);
     CHECK((found.desc.coordinateScaleBias == Vec4(0.5f, 0.5f, 0.25f, 0.0f)));
     CHECK(found.desc.shadowChannelMask == 1u);
@@ -502,8 +389,32 @@ TEST(WorldIntegration_StationaryLightGetsShadowChannel) {
     REQUIRE(rig.subsystem->AttachConnection(nullptr));
 }
 
+// 라이트맵 없이 빛을 가리기만 한 물체는 라이트맵이 없고, 구운 결과에 있다는 답만 있다.
+TEST(WorldIntegration_StaticLightingFindsOccluders) {
+    AssetEnv env;
+    REQUIRE(RegisterRegistryTypes(env));
+    LitRenderRig rig(env);
+    REQUIRE((rig.Connect() && rig.scene.MakeAuthor()));
+    const AuthoredLevel source = rig.scene.Author(true);
+    LitSpec spec = SpecOf(LitAId, 1);
+    spec.instanceKey = rig.scene.AuthoredKey(source);
+    spec.occluderOnly = true;
+    REQUIRE(rig.scene.Cook(Span<const LitSpec>(&spec, 1)));
+    MakeTexturesReady(rig.resources);
+    REQUIRE(rig.scene.MakeWorld(true));
+    REQUIRE(!rig.scene.Adopt(source, LitAId, {}, true).IsNull());
+    REQUIRE(rig.scene.rig.Settle());
+    RenderSceneStaticLighting lighting(rig.allocator);
+    (void)lighting.Prepare(*rig.scene.world, *rig.connection);
+    const RenderSceneInstanceLighting found =
+        lighting.FindInstance(*rig.scene.world, rig.scene.FindComponent(spec.instanceKey), 0, 0);
+    CHECK((found.isBaked && found.serial != 0u && found.desc.atlas.IsNull()));
+    CHECK(!found.IsSame(RenderSceneInstanceLighting{}));
+    lighting.Clear(*rig.connection);
+}
+
 // 정적 메시 인스턴스는 자료가 준비되면 새 id로 다시 놓이고, 자료가 내려가면 라이트맵 없이 다시
-// 놓인다. 메시에 라이트맵 UV 채널이 없으면 처음 놓인 채 굽지 않은 것으로 남는다.
+// 놓인다. 메시에 라이트맵 UV 채널이 없으면 라이트맵 없이 놓이고 그림자를 구웠다는 표지만 받는다.
 TEST(WorldIntegration_LightmappedInstanceIsReplaced) {
     constexpr uint32 LightmapChannel = 1;
     for (const uint32 texCoordCount : {LightmapChannel + 1, LightmapChannel}) {
@@ -529,23 +440,25 @@ TEST(WorldIntegration_LightmappedInstanceIsReplaced) {
         REQUIRE(rig.Frame(frame));
         REQUIRE(frame.packets[0].changes.adds.Size() == 1u);
         const render::RenderInstanceId first = frame.packets[0].changes.adds[0].id;
+        constexpr uint32 StaticFlags =
+            render::RenderInstanceCastsStaticShadow | render::RenderInstanceBakedOccluder;
         CHECK(frame.packets[0].changes.adds[0].desc.staticLighting.atlas.IsNull());
+        CHECK((frame.packets[0].changes.adds[0].desc.flags & StaticFlags) ==
+              render::RenderInstanceCastsStaticShadow);
 
         MakeTexturesReady(rig.resources);
         REQUIRE(rig.Frame(frame));
         const render::SceneChangeList& lit = frame.packets[0].changes;
-        REQUIRE(lit.adds.Size() == (hasChannel ? 1u : 0u));
-        CHECK(lit.removes.Size() == lit.adds.Size());
-        if (!hasChannel) {
-            REQUIRE(rig.subsystem->AttachConnection(nullptr));
-            continue;
-        }
-
+        REQUIRE((lit.adds.Size() == 1u && lit.removes.Size() == 1u));
         CHECK(lit.removes[0] == first);
         const render::RenderInstanceId second = lit.adds[0].id;
         CHECK(!(second == first));
-        CHECK(!lit.adds[0].desc.staticLighting.atlas.IsNull());
-        CHECK(lit.adds[0].desc.staticLighting.texCoordIndex == LightmapChannel);
+        CHECK(lit.adds[0].desc.staticLighting.atlas.IsNull() == !hasChannel);
+        CHECK(lit.adds[0].desc.staticLighting.texCoordIndex == (hasChannel ? LightmapChannel : 0));
+        CHECK((lit.adds[0].desc.flags & StaticFlags) == StaticFlags);
+        // 라이트맵이 없는 정적 물체만 볼륨 라이트맵의 한 점 그림자를 읽는다.
+        CHECK(((lit.adds[0].desc.flags & render::RenderInstanceSingleSampleStationaryShadow) !=
+               0) == !hasChannel);
 
         REQUIRE(rig.Frame(frame));
         CHECK(frame.packets[0].changes.adds.IsEmpty());
@@ -555,6 +468,107 @@ TEST(WorldIntegration_LightmappedInstanceIsReplaced) {
         REQUIRE((unlit.adds.Size() == 1u && unlit.removes.Size() == 1u));
         CHECK(unlit.removes[0] == second);
         CHECK(unlit.adds[0].desc.staticLighting.atlas.IsNull());
+        CHECK((unlit.adds[0].desc.flags & StaticFlags) == render::RenderInstanceCastsStaticShadow);
+        REQUIRE(rig.subsystem->AttachConnection(nullptr));
+    }
+}
+
+// 편집기가 준 질의의 답은 라이트맵이 없는 정적 메시의 인스턴스에만 실린다(Ignis 14.19.3절). 답이
+// 바뀌고 다시 물으라고 해야 인스턴스를 다시 만든다. 라이트맵 UV가 없는 메시는 묻지 않는다.
+// Movable은 굽는 쪽이 정하도록 묻고, 구운 결과가 와도 그 답을 쓴다.
+TEST(WorldIntegration_UnbuiltLightmapFollowsTheQuery) {
+    struct Answers {
+        uint32 resolution = 62;
+        uint32 asked = 0;
+        render::RenderLightmapTexelMark mark = render::RenderLightmapTexelMark::Outside;
+    };
+    constexpr uint32 LightmapChannel = 1;
+    for (const uint32 step : {0u, 1u, 2u}) {
+        const bool hasChannel = step != 1;
+        const bool movable = step == 2;
+        const uint32 texCoordCount = hasChannel ? LightmapChannel + 1 : LightmapChannel;
+        AssetEnv env;
+        REQUIRE((RegisterRegistryTypes(env) && RegisterWorldIntegrationTypes(env.modules).IsOk()));
+        LitRenderRig rig(env);
+        REQUIRE((rig.Connect() && rig.scene.MakeAuthor()));
+        const AuthoredLevel source = rig.scene.Author(true);
+        const ObjectHandle authored = rig.AuthorStaticMesh(source);
+        REQUIRE(!authored.IsNull());
+        LitSpec spec = SpecOf(LitAId, 1);
+        spec.instanceKey = rig.scene.AuthoredKey(authored);
+        rig.resources.meshDesc.texCoordCount = texCoordCount;
+        rig.resources.lightmapTexCoordIndex = LightmapChannel;
+        rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
+        const ObjectHandle level = rig.Play(source, spec, [&](ObjectHandle) noexcept {
+            const ObjectHandle mesh = rig.scene.FindComponent(spec.instanceKey);
+            if (movable) {
+                (void)rig.scene.world->With<StaticMeshComponent>(
+                    mesh, [](StaticMeshComponent& component) noexcept {
+                        component.SetMobility(ComponentMobility::Movable);
+                    });
+            }
+
+            return SetTestMesh(*rig.scene.world, rig.allocator, mesh, MaterialAsset);
+        });
+        REQUIRE(!level.IsNull());
+        Answers answers;
+        RenderUnbuiltLightmapQuery query;
+        query.context = &answers;
+        query.find = [](void* context, World&, ObjectHandle) noexcept {
+            auto* const values = static_cast<Answers*>(context);
+            ++values->asked;
+            return RenderUnbuiltLightmap{values->resolution, values->mark};
+        };
+        RenderSceneFrame frame;
+        REQUIRE(rig.Frame(frame));
+        REQUIRE(frame.packets[0].changes.adds.Size() == 1u);
+        CHECK(frame.packets[0].changes.adds[0].desc.unbuiltLightmap ==
+              render::RenderUnbuiltLightmapDesc{});
+
+        rig.subsystem->SetUnbuiltLightmapQuery(query);
+        REQUIRE(rig.Frame(frame));
+        CHECK((answers.asked != 0u) == hasChannel);
+        REQUIRE(frame.packets[0].changes.adds.Size() == (hasChannel ? 1u : 0u));
+        if (hasChannel) {
+            CHECK(frame.packets[0].changes.removes.Size() == 1u);
+            CHECK((frame.packets[0].changes.adds[0].desc.unbuiltLightmap ==
+                   render::RenderUnbuiltLightmapDesc{62, LightmapChannel}));
+
+            // 다시 묻지 않으면 새 답을 모르고, 같은 답이면 다시 만들지 않는다.
+            answers.resolution = 126;
+            const uint32 asked = answers.asked;
+            REQUIRE(rig.Frame(frame));
+            CHECK((answers.asked == asked && frame.packets[0].changes.adds.IsEmpty()));
+            rig.subsystem->InvalidateUnbuiltLightmaps();
+            REQUIRE(rig.Frame(frame));
+            REQUIRE(frame.packets[0].changes.adds.Size() == 1u);
+            CHECK(frame.packets[0].changes.adds[0].desc.unbuiltLightmap.innerResolution == 126u);
+
+            // 물체의 texel 상태만 바뀌어도 다시 만든다(Ignis 14.19.6절).
+            answers.mark = render::RenderLightmapTexelMark::Invalid;
+            rig.subsystem->InvalidateUnbuiltLightmaps();
+            REQUIRE(rig.Frame(frame));
+            REQUIRE(frame.packets[0].changes.adds.Size() == 1u);
+            CHECK(frame.packets[0].changes.adds[0].desc.unbuiltLightmap.mark ==
+                  render::RenderLightmapTexelMark::Invalid);
+            rig.subsystem->InvalidateUnbuiltLightmaps();
+            REQUIRE(rig.Frame(frame));
+            CHECK(frame.packets[0].changes.adds.IsEmpty());
+
+            // 라이트맵을 쓰게 되면 비운다.
+            MakeTexturesReady(rig.resources);
+            REQUIRE(rig.Frame(frame));
+            if (movable) {
+                CHECK(frame.packets[0].changes.adds.IsEmpty());
+                REQUIRE(rig.subsystem->AttachConnection(nullptr));
+                continue;
+            }
+
+            REQUIRE(frame.packets[0].changes.adds.Size() == 1u);
+            CHECK(!frame.packets[0].changes.adds[0].desc.staticLighting.atlas.IsNull());
+            CHECK(frame.packets[0].changes.adds[0].desc.unbuiltLightmap.innerResolution == 0u);
+        }
+
         REQUIRE(rig.subsystem->AttachConnection(nullptr));
     }
 }
@@ -1066,7 +1080,7 @@ TEST(WorldIntegration_SkyDiffuseFollowsLighting) {
 
     constexpr SkyCase Cases[] = {
         {ComponentMobility::Static, true, render::RenderSkyLightDiffuse::Baked},
-        {ComponentMobility::Stationary, true, render::RenderSkyLightDiffuse::Dynamic},
+        {ComponentMobility::Stationary, true, render::RenderSkyLightDiffuse::OccludedInLightmap},
         {ComponentMobility::Stationary, false, render::RenderSkyLightDiffuse::BakedInLightmap},
         {ComponentMobility::Movable, false, render::RenderSkyLightDiffuse::Dynamic},
     };
@@ -1096,6 +1110,40 @@ TEST(WorldIntegration_SkyDiffuseFollowsLighting) {
         CHECK(frame.packets[0].changes.skyLight.captureRevision != before.captureRevision);
         REQUIRE(rig.subsystem->AttachConnection(nullptr));
     }
+}
+
+// 구운 하늘 가림은 그림자를 드리우는 sky light에만 곱한다. 그림자를 바꾸면 값만 다시 보내고 장면은
+// 다시 찍지 않는다(30.6.9절).
+TEST(WorldIntegration_SkyShadowsFollowComponent) {
+    AssetEnv env;
+    REQUIRE((RegisterRegistryTypes(env) && RegisterWorldIntegrationTypes(env.modules).IsOk()));
+    LitRenderRig rig(env);
+    REQUIRE((rig.Connect(true) && rig.scene.MakeAuthor()));
+    const AuthoredLevel source = rig.scene.Author(true);
+    const ObjectHandle light = rig.scene.AuthorLight<SkyLightComponent>(source);
+    REQUIRE(!light.IsNull());
+    const LightBakeKey key = rig.scene.AuthoredKey(light);
+    const auto setShadows = [&](bool cast) noexcept {
+        return IsTrue(rig.scene.world->With<SkyLightComponent>(
+            rig.scene.FindComponent(key), [cast](SkyLightComponent& component) noexcept {
+                return component.SetCastShadows(cast).IsOk();
+            }));
+    };
+    const ObjectHandle level = rig.Play(source, SpecOf(LitAId, 1),
+                                        [&](ObjectHandle) noexcept { return setShadows(false); });
+    REQUIRE(!level.IsNull());
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.skyLightChanged);
+    const render::RenderSkyLightDesc before = frame.packets[0].changes.skyLight;
+    CHECK((before.present && !before.castShadows));
+
+    REQUIRE(setShadows(true));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.skyLightChanged);
+    CHECK(frame.packets[0].changes.skyLight.castShadows);
+    CHECK(frame.packets[0].changes.skyLight.captureRevision == before.captureRevision);
+    REQUIRE(rig.subsystem->AttachConnection(nullptr));
 }
 
 } // namespace render_scene_static_lighting_tests

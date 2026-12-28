@@ -138,10 +138,13 @@ Result<void> MakeMaterialShaderTraits(const MaterialTranslation& translation,
         module, detail::FindIrResult(module, IrEntry::VertexPrevious, "WorldPositionOffset"));
     out.usesPdo = !detail::IsZeroIrResult(
         module, detail::FindIrResult(module, IrEntry::PixelDepthOffset, "PixelDepthOffset"));
+    out.usesDisplacement =
+        detail::FindIrResult(module, IrEntry::Displacement, "Displacement") != nullptr;
     out.usesOpacityMask = desc.blendMode == BlendMode::Masked;
     out.usesDistortion = UsesDistortion(desc);
-    // 메시 위치를 바꿀 수 있는가다(UE MaterialMayModifyMeshPosition — WPO·PDO·first person 출력,
-    // displacement는 아직 lowering하지 않는다).
+    // 메시 위치를 바꿀 수 있는가다(UE MaterialMayModifyMeshPosition — WPO·PDO·first person 출력).
+    // displacement는 Polyte 정점 입력만 움직이므로 셰이더 타입의 조건이 따로
+    // 본다(Docs/Design/Polyte 9.6절).
     bool firstPerson = false;
     out.usesTemporalResponsiveness = false;
     out.usesMotionVectorOffset = false;
@@ -167,6 +170,7 @@ Result<void> MakeMaterialShaderTraits(const MaterialTranslation& translation,
     out.castsShadow = translation.shadingModels != SingleLayerWaterModels &&
                       (!translucent ||
                        (IsTranslucentOnlyBlend(desc.blendMode) && desc.castDynamicShadowAsMasked));
+    out.castsRayTracedShadow = desc.domain != MaterialDomain::Surface || desc.castRayTracedShadows;
     out.vertexFeatures = NoMaterialContextFeatures;
     out.pixelFeatures = NoMaterialContextFeatures;
     for (uint32 entry = 0; entry < IrEntryCount; ++entry) {

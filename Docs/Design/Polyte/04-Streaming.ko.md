@@ -5,7 +5,7 @@
 | 버퍼 | 내용 | 크기 |
 |---|---|---|
 | `PolytePages` | page 내용. raw 버퍼 | 스트리밍 page는 `render.polyte.streaming.pool_mb`(기본 512)까지, 루트 page는 따로 더한다. 합은 장치의 `storageBufferBytes`를 넘지 못한다 |
-| `PolyteHierarchy` | 모든 메시의 계층 노드(노드마다 uint4 열넷) | 필요에 따라 자란다 |
+| `PolyteHierarchy` | 모든 메시의 계층 노드(노드마다 uint4 열여섯)와 스킨 메시의 본 목록(8.3절) | 필요에 따라 자란다 |
 | `PolyteMeshes` | 메시마다 uint4 하나: 계층의 첫 노드, 계층 깊이, 섹션 수, 형식 | 필요에 따라 자란다 |
 | `PolyteLeaves` | cluster마다 "지금은 잎" bit 하나(4.4절) | `PolytePages`와 함께 자란다 |
 
@@ -23,7 +23,7 @@
 
 **메시 자료의 길.** `Mesh`의 쿠킹 데이터를 `WorldIntegration`이 `RenderMeshPolyteDesc`로 바꿔 렌더 메시와 함께 넘긴다. 표와 루트 page는 byte로 넘기고, 나머지 page는 `RenderStreamSource`(조각 번호 = page 번호)로 읽는다. 렌더러는 읽은 page의 배치 버전과 cluster 수만 대조한다. 내용은 쿠킹이 검사했고 전송 손상은 bulk의 해시가 잡는다. page 소스를 열 수 없으면(범위 읽기를 지원하지 않는 저장소) Polyte를 빼고 대체 메시로 그리며 Warning을 남긴다.
 
-**GPU Scene.** 인스턴스가 Polyte로 그릴 수 있으면 `GpuSceneWorldOffsetFloat4`의 z에 메시 행 + 1을 적는다. w는 머티리얼 표의 시작 자리다(6.3절, PY7에서 채운다). 조건은 1.3절이고 머티리얼이 바뀌면 그 행을 다시 적는다. Masked 섹션이 있는 인스턴스는 플래그 32를 세운다. `render.polyte.allow_masked`가 꺼지면 이 인스턴스는 대체 메시로 그린다. 컴포넌트가 `forceNaniteForMasked`를 켰으면 이 플래그를 세우지 않는다. 인스턴스 묶음은 모든 자리에 같은 값을 적는다.
+**GPU Scene.** 인스턴스가(정적 메시와 스킨 메시) Polyte로 그릴 수 있으면 `GpuSceneWorldOffsetFloat4`의 z에 메시 행 + 1을 적는다. w는 머티리얼 표의 시작 자리다(6.3절, PY7에서 채운다). 조건은 1.3절이고 머티리얼이 바뀌면 그 행을 다시 적는다. Masked 섹션이 있는 인스턴스는 플래그 32를 세운다. `render.polyte.allow_masked`가 꺼지면 이 인스턴스는 대체 메시로 그린다. 컴포넌트가 `forceNaniteForMasked`를 켰으면 이 플래그를 세우지 않는다. 인스턴스 묶음은 모든 자리에 같은 값을 적는다.
 
 ## 4.2 요청
 

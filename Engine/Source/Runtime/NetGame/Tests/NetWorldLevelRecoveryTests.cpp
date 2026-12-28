@@ -111,6 +111,51 @@ TEST(NetWorldLevel_LevelsWaitForEveryPart) {
     CHECK((attempt > 1 && attempt < 400 && held != 0));
 }
 
+// 접속자를 시작시키기 전에 기다리는 레벨은 이쪽이 등록하는 중인 것뿐이다. 없는 것과 거절한 것은
+// 언제 될지 모르므로 기다리지 않는다.
+TEST(NetWorldLevel_OnlyLevelsBeingRegisteredAreAwaited) {
+    bool failed = true;
+    uint32 held = 0;
+    uint64 attempt = 0;
+    while (failed && ++attempt < 400) {
+        LevelLink link;
+        const NetWorldReplication& server = *link.server.replication;
+        REQUIRE(!link.OpenClient().IsNull());
+        link.Settle(3);
+        CHECK(!server.IsRegisteringLevelOf(link.connection)); // 이쪽에 없는 레벨이다
+        const Guid key = link.Client().GetLevelNetKey(link.clientLevel);
+        CHECK(link.server.Server().Levels().LinkOf(link.connection, key) == NetLevelLink::Waiting);
+
+        link.server.failing.FailFromAttempt(attempt);
+        (void)link.OpenServer();
+        link.server.Frame();
+        link.server.Send();
+        failed = link.server.failing.Attempts() >= attempt;
+        const bool published = link.server.Server().Levels().PublishedCount() == 1;
+        StringBuilder<> name(NetAllocator());
+        const bool awaited = server.IsRegisteringLevelOf(link.connection, &name);
+        link.server.failing.DisableFailure();
+        if (link.Server().HasLevel(link.serverLevel)) {
+            CHECK(awaited != published);
+            CHECK((awaited || name.View().IsEmpty()));
+            held += awaited;
+        }
+
+        // 처음 상태를 담지 못한 채 찍어도 끝난다.
+        link.server.Server().BeginInitialSync(link.connection);
+        // 다른 연결은 그 레벨을 올리지 않았다. 레벨을 다시 훑어야 하는 동안만 모두가 기다린다.
+        link.Settle(5);
+        CHECK(link.server.Server().InitialSyncOf(link.connection).remaining == 0);
+        CHECK(!server.IsRegisteringLevelOf(link.connection));
+        CHECK(!server.IsRegisteringLevelOf(link.connection + 1));
+        if (link.Server().HasLevel(link.serverLevel)) {
+            CHECK(link.Follows(LevelPlain) && link.Follows(LevelScored));
+        }
+    }
+
+    CHECK((attempt > 1 && attempt < 400 && held != 0));
+}
+
 // 묶기 전에 끈 component와, 꺼진 채 놓였던 Actor의 component를 나중에 켠다.
 TEST(NetWorldLevel_PartsTurnedOnAgain) {
     LevelLink link;

@@ -1,0 +1,728 @@
+{
+  "objectPath": "/Game/RxGoldenRetarget/SK_GoldenTall/SkeletalMeshes/SK_GoldenTall_Skeleton.SK_GoldenTall_Skeleton",
+  "class": "Skeleton",
+  "ueClass": "/Script/Engine.Skeleton",
+  "dependencies": [
+    {
+      "objectPath": "/Game/RxGoldenRetarget/SK_GoldenTall/SkeletalMeshes/SK_GoldenTall.SK_GoldenTall",
+      "class": "SkeletalMesh",
+      "kind": "soft"
+    }
+  ],
+  "diagnostics": [],
+  "settings": {
+    "BoneTree": [
+      {
+        "TranslationRetargetingMode": "Animation"
+      },
+      {
+        "TranslationRetargetingMode": "Animation"
+      },
+      {
+        "TranslationRetargetingMode": "Animation"
+      },
+      {
+        "TranslationRetargetingMode": "Animation"
+      },
+      {
+        "TranslationRetargetingMode": "Animation"
+      },
+      {
+        "TranslationRetargetingMode": "Animation"
+      },
+      {
+        "TranslationRetargetingMode": "Animation"
+      },
+      {
+        "TranslationRetargetingMode": "Animation"
+      },
+      {
+        "TranslationRetargetingMode": "Animation"
+      },
+      {
+        "TranslationRetargetingMode": "Animation"
+      },
+      {
+        "TranslationRetargetingMode": "Animation"
+      },
+      {
+        "TranslationRetargetingMode": "Animation"
+      },
+      {
+        "TranslationRetargetingMode": "Animation"
+      },
+      {
+        "TranslationRetargetingMode": "Animation"
+      },
+      {
+        "TranslationRetargetingMode": "Animation"
+      },
+      {
+        "TranslationRetargetingMode": "Animation"
+      },
+      {
+        "TranslationRetargetingMode": "Animation"
+      },
+      {
+        "TranslationRetargetingMode": "Animation"
+      },
+      {
+        "TranslationRetargetingMode": "Animation"
+      },
+      {
+        "TranslationRetargetingMode": "Animation"
+      },
+      {
+        "TranslationRetargetingMode": "Animation"
+      },
+      {
+        "TranslationRetargetingMode": "Animation"
+      },
+      {
+        "TranslationRetargetingMode": "Animation"
+      },
+      {
+        "TranslationRetargetingMode": "Animation"
+      },
+      {
+        "TranslationRetargetingMode": "Animation"
+      }
+    ],
+    "PreviewForwardAxis": "Y",
+    "VirtualBoneGuid": {
+      "A": 0,
+      "B": 0,
+      "C": 0,
+      "D": 0
+    },
+    "VirtualBones": [],
+    "CompatibleSkeletons": [],
+    "bUseRetargetModesFromCompatibleSkeleton": false,
+    "Sockets": [],
+    "BlendProfiles": [],
+    "SlotGroups": [],
+    "PreviewSkeletalMesh": {
+      "objectPath": "/Game/RxGoldenRetarget/SK_GoldenTall/SkeletalMeshes/SK_GoldenTall.SK_GoldenTall"
+    },
+    "AdditionalPreviewSkeletalMeshes": null,
+    "AnimationNotifies": [],
+    "PreviewAttachedAssetContainer": {
+      "AttachedObjects": []
+    },
+    "AssetUserData": [
+      {
+        "subobject": "AnimCurveMetaData_0",
+        "class": "/Script/Engine.AnimCurveMetaData",
+        "properties": {
+          "CurveMetaData": []
+        }
+      }
+    ],
+    "AssetUserDataEditorOnly": []
+  },
+  "data": {
+    "bones": [
+      {
+        "name": "root",
+        "exportName": "root",
+        "parent": -1,
+        "pose": {
+          "translation": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "retargetMode": "Animation"
+      },
+      {
+        "name": "pelvis",
+        "exportName": "pelvis",
+        "parent": 0,
+        "pose": {
+          "translation": [
+            0,
+            0,
+            95.999997854232788
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "retargetMode": "Animation"
+      },
+      {
+        "name": "spine_01",
+        "exportName": "spine_01",
+        "parent": 1,
+        "pose": {
+          "translation": [
+            0,
+            0,
+            9.9999964237213135
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "retargetMode": "Animation"
+      },
+      {
+        "name": "spine_02",
+        "exportName": "spine_02",
+        "parent": 2,
+        "pose": {
+          "translation": [
+            0,
+            0,
+            14.00001049041748
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "retargetMode": "Animation"
+      },
+      {
+        "name": "spine_03",
+        "exportName": "spine_03",
+        "parent": 3,
+        "pose": {
+          "translation": [
+            0,
+            0,
+            13.999998569488525
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "retargetMode": "Animation"
+      },
+      {
+        "name": "neck_01",
+        "exportName": "neck_01",
+        "parent": 4,
+        "pose": {
+          "translation": [
+            0,
+            0,
+            17.99999475479126
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "retargetMode": "Animation"
+      },
+      {
+        "name": "head",
+        "exportName": "head",
+        "parent": 5,
+        "pose": {
+          "translation": [
+            0,
+            0,
+            10.000002384185791
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "retargetMode": "Animation"
+      },
+      {
+        "name": "upperarm_l",
+        "exportName": "upperarm_l",
+        "parent": 4,
+        "pose": {
+          "translation": [
+            18.000000715255737,
+            0,
+            12.000000476837158
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "retargetMode": "Animation"
+      },
+      {
+        "name": "lowerarm_l",
+        "exportName": "lowerarm_l",
+        "parent": 7,
+        "pose": {
+          "translation": [
+            28.00000011920929,
+            -1.4999999664723873,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "retargetMode": "Animation"
+      },
+      {
+        "name": "hand_l",
+        "exportName": "hand_l",
+        "parent": 8,
+        "pose": {
+          "translation": [
+            26.000002026557922,
+            1.4999999664723873,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "retargetMode": "Animation"
+      },
+      {
+        "name": "upperarm_twist_01_l",
+        "exportName": "upperarm_twist_01_l",
+        "parent": 7,
+        "pose": {
+          "translation": [
+            13.999998569488525,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "retargetMode": "Animation"
+      },
+      {
+        "name": "upperarm_r",
+        "exportName": "upperarm_r",
+        "parent": 4,
+        "pose": {
+          "translation": [
+            -18.000000715255737,
+            0,
+            12.000000476837158
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "retargetMode": "Animation"
+      },
+      {
+        "name": "lowerarm_r",
+        "exportName": "lowerarm_r",
+        "parent": 11,
+        "pose": {
+          "translation": [
+            -28.00000011920929,
+            -1.4999999664723873,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "retargetMode": "Animation"
+      },
+      {
+        "name": "hand_r",
+        "exportName": "hand_r",
+        "parent": 12,
+        "pose": {
+          "translation": [
+            -26.000002026557922,
+            1.4999999664723873,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "retargetMode": "Animation"
+      },
+      {
+        "name": "upperarm_twist_01_r",
+        "exportName": "upperarm_twist_01_r",
+        "parent": 11,
+        "pose": {
+          "translation": [
+            -13.999998569488525,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "retargetMode": "Animation"
+      },
+      {
+        "name": "thigh_l",
+        "exportName": "thigh_l",
+        "parent": 1,
+        "pose": {
+          "translation": [
+            10.000000149011612,
+            0,
+            -1.9999980926513672
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "retargetMode": "Animation"
+      },
+      {
+        "name": "calf_l",
+        "exportName": "calf_l",
+        "parent": 15,
+        "pose": {
+          "translation": [
+            0,
+            1.9999999552965164,
+            -43.000000715255737
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "retargetMode": "Animation"
+      },
+      {
+        "name": "foot_l",
+        "exportName": "foot_l",
+        "parent": 16,
+        "pose": {
+          "translation": [
+            0,
+            -1.9999999552965164,
+            -41.999998688697815
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "retargetMode": "Animation"
+      },
+      {
+        "name": "ball_l",
+        "exportName": "ball_l",
+        "parent": 17,
+        "pose": {
+          "translation": [
+            0,
+            12.999999523162842,
+            -7.0000004023313522
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "retargetMode": "Animation"
+      },
+      {
+        "name": "thigh_twist_01_l",
+        "exportName": "thigh_twist_01_l",
+        "parent": 15,
+        "pose": {
+          "translation": [
+            0,
+            0.99999997764825821,
+            -20.999997854232788
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "retargetMode": "Animation"
+      },
+      {
+        "name": "thigh_r",
+        "exportName": "thigh_r",
+        "parent": 1,
+        "pose": {
+          "translation": [
+            -10.000000149011612,
+            0,
+            -1.9999980926513672
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "retargetMode": "Animation"
+      },
+      {
+        "name": "calf_r",
+        "exportName": "calf_r",
+        "parent": 20,
+        "pose": {
+          "translation": [
+            0,
+            1.9999999552965164,
+            -43.000000715255737
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "retargetMode": "Animation"
+      },
+      {
+        "name": "foot_r",
+        "exportName": "foot_r",
+        "parent": 21,
+        "pose": {
+          "translation": [
+            0,
+            -1.9999999552965164,
+            -41.999998688697815
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "retargetMode": "Animation"
+      },
+      {
+        "name": "ball_r",
+        "exportName": "ball_r",
+        "parent": 22,
+        "pose": {
+          "translation": [
+            0,
+            12.999999523162842,
+            -7.0000004023313522
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "retargetMode": "Animation"
+      },
+      {
+        "name": "thigh_twist_01_r",
+        "exportName": "thigh_twist_01_r",
+        "parent": 20,
+        "pose": {
+          "translation": [
+            0,
+            0.99999997764825821,
+            -20.999997854232788
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "retargetMode": "Animation"
+      }
+    ],
+    "curves": []
+  }
+}

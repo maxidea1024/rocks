@@ -15,6 +15,8 @@ enum class AssetBrowserActionKind : uint8 {
     Move,
     Import,
     Reimport,
+    // 기록 없는 에셋에 원본을 처음 넣기(23.5절 7 — "Import..."). 화면에는 임포트라고 적는다.
+    ImportInto,
     // 빈 폴더 만들기(33.12절 4 — "New Folder").
     CreateFolder,
     // 폴더와 그 안 에셋·하위 폴더 지우기(36장 36.3절 12 — 폴더 메뉴 Delete).

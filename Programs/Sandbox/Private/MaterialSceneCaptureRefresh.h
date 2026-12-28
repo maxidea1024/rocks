@@ -39,6 +39,11 @@ enum class CaptureRefreshFrame : rocks::uint8 {
     SkyScale0,
     SkyScale1,
     SkyScale2,
+    // 배율은 SkyScale0과 같고, sky light의 문턱 거리를 줄여 모든 화소를 하늘로 뺀다(30.6.8절
+    // RS7e3).
+    SkyExcluded,
+    // capture를 지운다. SkyExcluded의 기준이다.
+    SkyNoCapture,
     Count
 };
 
@@ -70,10 +75,15 @@ rocks::Mat4d CaptureRefreshTransform(CaptureRefreshObject object,
 rocks::render::RenderReflectionCaptureDesc
 CaptureRefreshCapture(CaptureRefreshFrame frame) noexcept;
 
+// SkyExcluded부터 sky light가 쓰는 문턱 거리(cm)다. 장면의 모든 물체보다 가깝다.
+inline constexpr double CaptureRefreshSkyThreshold = 1.0;
+
 using CaptureRefreshCheck = void (*)(bool, const char*) noexcept;
 
-// images는 프레임마다 장면 색(RGBA16F, CaptureRefreshSceneSize)이다.
+// images는 프레임마다 장면 색(RGBA16F, CaptureRefreshSceneSize)이고 brightness는 프레임마다
+// capture의 평균 밝기다(capture가 없으면 음수).
 void CheckCaptureRefreshScene(const rocks::Array<rocks::Array<rocks::uint8>>& images,
+                              const float (&brightness)[CaptureRefreshFrameCount],
                               CaptureRefreshCheck check) noexcept;
 
 } // namespace sandbox

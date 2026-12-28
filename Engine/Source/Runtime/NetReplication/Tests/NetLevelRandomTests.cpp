@@ -20,6 +20,8 @@ constexpr uint32 DynamicCount = 8;
 constexpr uint32 MaxNumbers = 200;
 constexpr usize MaxFlying = 24;
 constexpr LevelOptions Members{.members = 5};
+// 초기 집합을 이만큼의 단계마다 다시 찍는다.
+constexpr uint32 SyncInterval = 11;
 
 struct Flying {
     TestPacket packet;
@@ -42,6 +44,7 @@ struct Seen {
     uint32 shortages = 0;
     uint32 ended = 0;
     uint32 untouched = 0;
+    uint32 synced = 0; // 초기 집합에 들었던 객체다
     double stale = 0.0;
 };
 
@@ -106,7 +109,8 @@ public:
         seen.shortages += shortages_;
         seen.ended += ended_;
         seen.untouched += rig_.server.replication.UntouchedCount();
-        return good;
+        seen.synced += synced_;
+        return good && Holds(IsSynced(), "an initial sync did not end");
     }
 
 private:
@@ -116,6 +120,14 @@ private:
         }
 
         return condition;
+    }
+
+    // 언제 찍은 초기 집합이든 끝났고, 모두 확정한 지금은 새로 찍을 것도 없다.
+    bool IsSynced() noexcept {
+        NetServerReplication& server = rig_.server.replication;
+        const bool ended = server.InitialSyncOf(rig_.connection).remaining == 0;
+        server.BeginInitialSync(rig_.connection);
+        return ended && server.InitialSyncOf(rig_.connection).objects == 0;
     }
 
     // 두 쪽이 다 올린 레벨에서, 파괴로 끝낸 것만 받는 쪽에 없다.
@@ -366,6 +378,13 @@ private:
                                  ? random_.NextUInt32Below(4'000)
                                  : NetMaxReliableMessageBytes;
         server.Levels().SendMessages(rig_.connection, rig_.down, &rig_.server.stats);
+        if (now_ % SyncInterval == 0) {
+            server.BeginInitialSync(rig_.connection);
+            synced_ += server.InitialSyncOf(rig_.connection).objects;
+        }
+
+        // Debug에서는 묻는 동안 레코드마다의 표시와 수가 맞는지도 본다.
+        (void)server.InitialSyncOf(rig_.connection);
         (void)server.SendLargeRecords(rig_.connection, rig_.down, rig_.server.context);
         while (stamps_.Size() < rig_.down.Count()) {
             CHECK(stamps_.TryPushBack(nextNumber_++));
@@ -506,6 +525,7 @@ private:
     uint32 reloads_ = 0;
     uint32 shortages_ = 0;
     uint32 ended_ = 0;
+    uint32 synced_ = 0;
 };
 
 } // namespace
@@ -531,7 +551,7 @@ TEST(NetLevel_ConvergesAfterRandomLoadsAndLoss) {
     CHECK(logs.errors == 0);
     CHECK((seen.bound > 2'000 && seen.detached > 200 && seen.destroyed > 50));
     CHECK((seen.lates > 300 && seen.reloads > 30 && seen.shortages > 100));
-    CHECK((seen.ended > 50 && seen.untouched > 50));
+    CHECK((seen.ended > 50 && seen.untouched > 50 && seen.synced > 500));
     CHECK((seen.dynamics > 300 && seen.inherited > 30 && seen.stale > 100.0));
 }
 

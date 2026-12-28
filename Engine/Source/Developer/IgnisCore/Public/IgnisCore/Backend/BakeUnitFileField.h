@@ -16,7 +16,12 @@ enum class BakeUnitFileField : uint8 {
     TargetSamples = 6,
     // 항목은 맞지만 내용이 손상됐다(해시·크기·값 범위).
     Content = 7,
+    // 볼륨의 격자나 벽돌이 다르다.
+    VolumeTree = 8,
 };
+
+// 항목 수다(None 포함).
+inline constexpr uint32 BakeUnitFileFieldCount = 9;
 
 // 진단 문구에 쓰는 항목 이름이다(정적 문자열).
 constexpr const char* BakeUnitFileFieldName(BakeUnitFileField field) noexcept {
@@ -35,6 +40,8 @@ constexpr const char* BakeUnitFileFieldName(BakeUnitFileField field) noexcept {
         return "sample count";
     case BakeUnitFileField::Content:
         return "file content";
+    case BakeUnitFileField::VolumeTree:
+        return "volume lightmap layout";
     case BakeUnitFileField::None:
         break;
     }

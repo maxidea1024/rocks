@@ -144,10 +144,11 @@ void PolyteRasterSoftwareCompute(uint3 groupId : SV_GroupID, uint thread : SV_Gr
     if (used) {
         const PolyteTransform transform = LoadPolyteTransform(draw);
         const float2 size = float2(PolyteRaster.polyteRasterSize.xy);
+        const PolyteSkinPose pose = LoadPolyteSkinPose(polyteScene, polyteSkin, draw.row, cluster);
         [loop]
         for (uint vertex_ = thread; vertex_ < cluster.vertexCount; vertex_ += PolyteRasterGroupSize) {
-            precise const float3 local =
-                DeformPolytePosition(deform, LoadPolytePosition(polytePages, cluster, vertex_));
+            precise const float3 local = DeformPolytePosition(
+                deform, LoadPolytePosedPosition(polytePages, polyteSkin, cluster, vertex_, pose.current));
             const float4 clip = PolyteClipPosition(transform, local);
             const float3 device = clip.xyz / clip.w;
             const float2 pixel = float2(device.x * 0.5 + 0.5, device.y * -0.5 + 0.5) * size;

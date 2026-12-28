@@ -3,7 +3,8 @@
 // 526–530·968–1030·1076–, 데스크톱 경로). 기본 profile(UE r.GBufferFormat 1)의 배치:
 //   A RGB10A2Unorm  rgb = 법선·0.5 + 0.5, a = 프리미티브 GBuffer 값(RS7 전에는 0)
 //   B RGBA8Unorm    (metallic, specular, roughness, (shading model & 0xF) / 255)
-//   C RGBA8UnormSrgb rgb = base color(형식이 sRGB 인코딩), a = 머티리얼 AO
+//   C RGBA8UnormSrgb rgb = base color(형식이 sRGB 인코딩), a = 머티리얼 AO, 구운 조명이 있는 view는 간접 조도 × AO
+//                   (Deferred/GBufferOcclusion.rsh — 30.6.8절 RS7e3)
 //   D RGBA8Unorm    custom data(GBuffer D 모델만 — 32.3절 RS9a1, UE SetGBufferForShadingModel 배치):
 //                   Subsurface·TwoSidedFoliage rgb = sqrt(subsurfaceColor), a = opacity,
 //                   ClearCoat (customData0, customData1, 0, 0) — CLEAR_COAT_BOTTOM_NORMAL이면 z·a = 아래 법선
@@ -15,7 +16,7 @@
 //
 // 사용 예(GBuffer base pass PS):
 //   GBufferData data = ...;
-//   const GBufferTargets targets = EncodeGBuffer(data);
+//   const GBufferTargets targets = EncodeGBuffer(data, ViewGBufferOcclusionDithered(svPosition.xy));
 //   gbufferA = targets.a;
 #pragma once
 
@@ -23,6 +24,7 @@
 #include "/Engine/Private/Shading/ClearCoatBottomNormal.rsh"
 #include "/Engine/Private/Shading/IrisNormal.rsh"
 #include "/Engine/Private/Shading/ToonSurface.rsh"
+#include "/Engine/Private/Deferred/GBufferOcclusion.rsh"
 #include "/Engine/Private/Deferred/GBufferShadingModel.rsh"
 
 // GBuffer가 담는 표면 값이다(UE FGBufferData의 기본 profile 몫).
@@ -34,13 +36,15 @@ struct GBufferData {
     float specular;
     float roughness;
     float ambientOcclusion;
+    // base pass가 더한 구운 확산의 휘도다(확산 색을 곱하기 전). 담지 않는 view를 해독하면 1이다.
+    float indirectIrradiance;
     uint shadingModel;
     // 프리미티브 GBuffer 값(UE PerObjectGBufferData — 간접 그림자 표지, RS7)이다.
     float perObjectData;
     // D 칸 값(UE CustomData — 인코딩한 값 그대로, GBuffer D 모델이 아니면 0)이다.
     float4 customData;
-    // 라이트맵으로 그린 화소인가(B a의 GBufferStaticLightingBit — 30.6.7절 RS7e1, Unlit은 늘 거짓)다.
-    bool staticLighting;
+    // 정적 조명 표지(B a의 GBufferStaticLightingMarksMask bit — 30.6.10절 RS7e4)다. 구운 조명이 없으면 0이고 Unlit은 늘 0이다.
+    uint staticLightingMarks;
 };
 
 // 렌더 타깃 넷의 값이다(d는 D를 쓰는 머티리얼만 내보낸다).
@@ -143,7 +147,7 @@ float GBufferStoredSpecular(SurfaceAttributes surface) {
 }
 
 // return은 하나다 — FXC는 inline된 이른 return의 합류점에서 X4000(초기화 안 된 변수)을 낸다.
-GBufferTargets EncodeGBuffer(GBufferData data) {
+GBufferTargets EncodeGBuffer(GBufferData data, GBufferOcclusionStorage storage) {
     GBufferTargets targets;
     if (data.shadingModel == ShadingModelUnlit) {
         // UE SetGBufferForUnlit — 조명 pass가 B.a로 건너뛴다.
@@ -154,11 +158,9 @@ GBufferTargets EncodeGBuffer(GBufferData data) {
     } else {
         targets.a = float4(data.normal * 0.5 + 0.5, data.perObjectData);
         targets.b = float4(data.metallic, data.specular, data.roughness, EncodeGBufferShadingModel(data.shadingModel));
-        if (data.staticLighting) {
-            targets.b.w = MarkGBufferStaticLightingPixel(targets.b.w);
-        }
-
-        targets.c = float4(data.baseColor, data.ambientOcclusion);
+        targets.b.w = AddGBufferStaticLightingMarks(targets.b.w, data.staticLightingMarks);
+        targets.c = float4(data.baseColor,
+                           EncodeGBufferOcclusion(data.ambientOcclusion, data.indirectIrradiance, storage));
         targets.d = data.customData;
     }
 
@@ -166,7 +168,7 @@ GBufferTargets EncodeGBuffer(GBufferData data) {
 }
 
 // d는 D 칸 표본이다 — D가 없는 프레임은 호출자가 0을 넘긴다(그 프레임에 GBuffer D 모델 픽셀은 없다).
-GBufferData DecodeGBuffer(float4 a, float4 b, float4 c, float4 d) {
+GBufferData DecodeGBuffer(float4 a, float4 b, float4 c, float4 d, GBufferOcclusionStorage storage) {
     GBufferData data;
     data.normal = normalize(a.xyz * 2.0 - 1.0);
     data.perObjectData = a.w;
@@ -175,9 +177,11 @@ GBufferData DecodeGBuffer(float4 a, float4 b, float4 c, float4 d) {
     data.roughness = b.z;
     data.shadingModel = DecodeGBufferShadingModel(b.w);
     data.baseColor = c.xyz;
-    data.ambientOcclusion = c.w;
+    const float2 occlusion = DecodeGBufferOcclusion(c.w, storage);
+    data.ambientOcclusion = occlusion.x;
+    data.indirectIrradiance = occlusion.y;
     data.customData = ShadingModelUsesCustomData(data.shadingModel) ? d : float4(0.0, 0.0, 0.0, 0.0);
-    data.staticLighting = IsGBufferStaticLightingPixel(b.w);
+    data.staticLightingMarks = DecodeGBufferStaticLightingMarks(b.w);
     return data;
 }
 

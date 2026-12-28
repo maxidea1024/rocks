@@ -5,6 +5,7 @@
 #include <Core/FileRead.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/Json.h>
+#include <Core/Text/Name.h>
 #include <HostConfig/HostSettings.h>
 #include <Meta/GeneratedType.h>
 #include <Object/TypeRegistry.h>
@@ -122,6 +123,26 @@ Result<void> CheckLodGroups(const TargetProfile& profile, TargetProfileFailure* 
                                TargetProfileField::TextureLodGroup, ErrorCode::InvalidArgument,
                                static_cast<uint32>(entry.key));
         }
+    }
+
+    return Result<void>::Success();
+}
+
+// 메시 LOD 그룹 검증이다(Docs/Design/MeshAnimationAssets 5.8.1절). 테이블의 키는 byte로 견주므로
+// 대소문자만 다른 이름이 두 항목이 된다. 메시의 그룹 이름은 대소문자를 가리지 않아 어느 것인지 알
+// 수 없으므로 거부한다.
+Result<void> CheckMeshLodGroups(const TargetProfile& profile,
+                                TargetProfileFailure* failure) noexcept {
+    uint32 index = 0;
+    for (const auto& entry : profile.meshLodGroups) {
+        const StringView name = entry.key.View();
+        if (NameTextEquals(name, StringView()) || &entry.value != FindMeshLodGroup(profile, name) ||
+            !IsMeshLodGroupValid(entry.value)) {
+            return ProfileFail(failure, TargetProfileFile::None, TargetProfileField::MeshLodGroup,
+                               ErrorCode::InvalidArgument, index);
+        }
+
+        ++index;
     }
 
     return Result<void>::Success();
@@ -519,6 +540,10 @@ Result<void> ReadTargetProfile(const TargetProfileContext& context, StringView i
     }
 
     if (auto checked = CheckMeshDistanceFields(out, failure); !checked) {
+        return checked;
+    }
+
+    if (auto checked = CheckMeshLodGroups(out, failure); !checked) {
         return checked;
     }
 

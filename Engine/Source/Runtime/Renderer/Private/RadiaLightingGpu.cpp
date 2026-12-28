@@ -309,8 +309,8 @@ Result<void> OpenRadiaLightingShaders(Allocator& allocator, ShaderSet& shaders,
     open(RadiaTileLightsComputeType, lighting, radia_lighting::LightingNames(), opened.tileLights);
     open(RadiaLightShadowComputeType, lighting, radia_lighting::LightingNames(), opened.shadow);
     // 메시 거리장 퍼뮤테이션(RadiaMeshShadowsDimension)은 1번이다.
-    open(RadiaLightShadowComputeType, lighting, radia_lighting::LightingNames(), opened.meshShadow,
-         1);
+    open(RadiaLightShadowComputeType, lighting, radia_lighting::MeshShadowNames(),
+         opened.meshShadow, 1);
     openRays(RadiaLightRayShadowComputeType, lighting, radia_lighting::LightingNames(),
              opened.rayShadow);
     const auto& shadowGrid = shader::ShaderParameterLayoutOf<RadiaShadowGridParameters>();
@@ -653,7 +653,8 @@ Result<void> RadiaLightingGpu::RecordLighting(const SceneGpuFrame& frame,
     if (inputs.bindings == nullptr || inputs.lights == nullptr || inputs.views.IsEmpty() ||
         inputs.views.Size() > RadiaLightingMaxViews || inputs.firstClipmapExtent <= 0.0 ||
         inputs.shadowGrids.Size() > RadiaShadowGrids::MaxGrids ||
-        (!inputs.shadowGrids.IsEmpty() && inputs.meshFields.objectCount == 0)) {
+        (!inputs.shadowGrids.IsEmpty() && inputs.meshFields.objectCount == 0 &&
+         inputs.scene.heightfieldCount == 0)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

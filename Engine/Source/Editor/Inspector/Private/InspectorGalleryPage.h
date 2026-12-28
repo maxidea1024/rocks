@@ -10,6 +10,7 @@
 
 namespace rocks::ui {
 
+class SizeBox;
 class TextComboBox;
 class TextShaper;
 class VerticalStack;
@@ -18,6 +19,7 @@ class VerticalStack;
 
 namespace rocks::editor {
 
+class EditorNotifications;
 class InspectorClassLayouts;
 class InspectorSinglePropertyView;
 class InspectorValueEditors;
@@ -56,6 +58,11 @@ public:
         preferencesUse_.Attach(preferences_, settings);
     }
 
+    // 버튼 함수의 실패를 보일 셸 알림이다(null이면 로그만 남는다). Initialize 앞에 부른다.
+    void SetNotifications(EditorNotifications* notifications) noexcept {
+        notifications_ = notifications;
+    }
+
     // 보기 대상을 앞에서 count개(1·2) 컴포넌트로 바꾼다(고르기도 맞춘다). 범위 밖은
     // InvalidArgument, 초기화 전은 NotReady다.
     Result<void> ShowObjects(usize count) noexcept;
@@ -85,6 +92,8 @@ private:
     // 고르기 칸 index의 표시 문구다(한 객체·두 객체).
     Text ChoiceLabel(usize index) noexcept;
     Result<void> BuildSingles(ui::VerticalStack& column) noexcept;
+    // 버튼 줄을 넓은 폭과 좁은 폭으로, 실패 알림과 함께 찍는다(SelfCheck — 캡처가 있을 때).
+    bool CaptureButtons(const PanelSelfCheckContext& context) noexcept;
 
     static constexpr usize SingleCount = 3;
 
@@ -95,10 +104,13 @@ private:
     const InspectorClassLayouts& layouts_;
     InspectorPreferences& preferences_;
     InspectorPreferencesUse preferencesUse_;
+    EditorNotifications* notifications_ = nullptr;
     InspectorGalleryScene scene_;
     SharedPtr<ui::VerticalStack> root_;
     SharedPtr<ui::TextComboBox> choice_;
     SharedPtr<InspectorView> view_;
+    // 단일 속성 열의 폭이다(self-test가 넓혀 보기를 좁힌다).
+    SharedPtr<ui::SizeBox> columnBox_;
     SharedPtr<InspectorSinglePropertyView> singles_[SingleCount];
     usize shown_ = 0;
     bool initialized_ = false;

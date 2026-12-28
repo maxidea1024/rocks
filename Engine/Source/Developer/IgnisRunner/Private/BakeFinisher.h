@@ -71,7 +71,7 @@ public:
         return writtenCount_.Load<platform::MemoryOrder::Relaxed>();
     }
 
-    // 마지막 실패가 할당 파일을 쓰다 난 것인지다.
+    // 마지막 실패가 할당 파일이나 그 texel 상태 파일을 쓰다 난 것인지다.
     bool HasWriteFailed() const noexcept {
         return hasWriteFailed_.Load<platform::MemoryOrder::Relaxed>();
     }
@@ -93,6 +93,8 @@ private:
         uint32 allocation = 0;
         BakeWorkSplitter& splitter;
         Array<LightmapTexelValue> texels;
+        // texel마다 LightmapTexelMark다.
+        Array<uint8> marks;
         BakedAllocation baked;
     };
 
@@ -107,6 +109,8 @@ private:
     LightmapLayers LayersOf() const noexcept;
     ErrorCode Resolve(Work& work) noexcept;
     ErrorCode ResolveUnit(Work& work, uint32 unit, uint32& covered, uint32& invalid) noexcept;
+    // 할당 파일의 해시가 allocation인 texel 상태 파일을 쓴다.
+    ErrorCode WriteMarks(Work& work, const ContentHash& allocation) noexcept;
     ErrorCode Denoise(Work& work) noexcept;
     ErrorCode DenoiseTiles(Work& work) noexcept;
     ErrorCode ReadShadows(Work& work, BakeShadowUnitData& out) noexcept;

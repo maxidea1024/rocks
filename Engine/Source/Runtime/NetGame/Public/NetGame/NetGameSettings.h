@@ -32,11 +32,21 @@ ROCKS_NETGAME_API StringView NetPlayerNameSetting() noexcept;
 // 기본 맵을 연 뒤 접속할 서버다(net.connect). 비었으면 접속하지 않는다.
 ROCKS_NETGAME_API StringView NetConnectSetting() noexcept;
 
+// 클라이언트가 시작하기를 기다리는 시한(ms)이다(net.client.start_timeout_ms). 0이면 없다.
+ROCKS_NETGAME_API uint32 NetStartTimeoutSetting() noexcept;
+
+// 서버가 접속자의 시작을 기다리는 시한(ms)이다(net.session.start_timeout_ms). 0이면 없다.
+ROCKS_NETGAME_API uint32 NetServerStartTimeoutSetting() noexcept;
+
 // 화면에 띄울 네트워크 정보의 단계(0–3)다(net.overlay — Docs/Design/GameNetworking 10.7절).
 ROCKS_NETGAME_API uint32 NetOverlaySetting() noexcept;
 
 // 서버가 스스로 알린 공개키를 믿고 접속해도 되는지다(net.dev.trust_any_key).
 ROCKS_NETGAME_API bool NetTrustAnyKeySetting() noexcept;
+
+// 콘텐츠가 다른 상대도 받는지다(net.dev.skip_content_check). 배포 빌드에는 그 설정이 없고 늘
+// 거짓이다.
+ROCKS_NETGAME_API bool NetSkipContentCheckSetting() noexcept;
 
 // 복제의 상한과 검증이다(net.repl.max_objects 등과 net.debug.* —
 // Docs/Design/GameNetworking 6.40절).

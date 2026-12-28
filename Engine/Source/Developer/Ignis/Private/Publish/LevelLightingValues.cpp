@@ -98,6 +98,7 @@ Result<void> LevelLightingValues::Swap(ObjectRegistry& registry, const ObjectAcc
     // 여기부터는 실패하지 않는다.
     atlases = Move(held);
     Exchange(data.formatVersion, formatVersion);
+    Exchange(data.publishId, publishId);
     Exchange(data.bakeSceneRevision, bakeSceneRevision);
     Exchange(data.checksum, checksum);
     Exchange(data.seed, seed);

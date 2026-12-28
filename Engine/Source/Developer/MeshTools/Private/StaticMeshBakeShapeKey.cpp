@@ -2,6 +2,7 @@
 #include <Core/Text/NamePool.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
 #include <MeshTools/StaticMeshBakeShapeKey.h>
+#include <MeshTools/StaticMeshLodAdjustment.h>
 #include <Object/ObjectRegistry.h>
 
 #include "MeshBuildSettingsKey.h"
@@ -11,9 +12,10 @@
 // 정적 메시 굽기 모양 키(Docs/Design/Ignis 14.9.10절).
 namespace rocks {
 
-Result<ContentHash> ComputeStaticMeshBakeShapeKey(ObjectRegistry& registry,
-                                                  const ObjectAccessContext& access,
-                                                  const StaticMesh& mesh) noexcept {
+Result<ContentHash>
+ComputeStaticMeshBakeShapeKey(ObjectRegistry& registry, const ObjectAccessContext& access,
+                              const StaticMesh& mesh,
+                              const StaticMeshLodAdjustment& adjustment) noexcept {
     NamePool* names = registry.Names();
     if (names == nullptr) {
         return Result<ContentHash>::Failure(ErrorCode::InvalidArgument);
@@ -21,7 +23,8 @@ Result<ContentHash> ComputeStaticMeshBakeShapeKey(ObjectRegistry& registry,
 
     Allocator& allocator = mesh.sourceLods.GetAllocator();
     Array<mesh_cook::LodInput> inputs(allocator);
-    if (auto selected = mesh_cook::SelectLodInputs(mesh, Name(), inputs, nullptr); !selected) {
+    if (auto selected = mesh_cook::SelectLodInputs(mesh, Name(), adjustment, inputs, nullptr);
+        !selected) {
         return Result<ContentHash>::Failure(selected.Error());
     }
 

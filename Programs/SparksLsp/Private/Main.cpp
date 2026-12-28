@@ -5,8 +5,8 @@
 #include <SparksTools/DebugAdapter.h>
 #include <SparksTools/LanguageServer.h>
 
-// 편집기를 돕는 Sparks 프로그램이다(Docs/Design/SparksTools.ko.md 10.1절 — LC8e). 첫 인자가
-// `dap`이면 디버그 어댑터(Docs/Design/SparksDebugger.ko.md 6절), 아니면 언어 서버다. 일은
+// 편집기를 돕는 Sparks 프로그램이다(Docs/Design/SparksTools/06-LanguageServer.ko.md 10.1절 — LC8e).
+// 첫 인자가 `dap`이면 디버그 어댑터(Docs/Design/SparksDebugger.ko.md 6절), 아니면 언어 서버다. 일은
 // SparksTools가 하고 이 프로그램은 표준 입력·출력·오류(SE-B7)를 잇는다.
 namespace {
 

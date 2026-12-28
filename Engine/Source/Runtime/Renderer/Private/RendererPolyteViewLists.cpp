@@ -57,6 +57,7 @@ Result<void> RendererGpu::PreparePolyteViewLists(const SceneGpuFrame& frame,
     PolyteListInputs inputs;
     inputs.meshes = polyte_.Binding();
     inputs.scene = scene.instances;
+    inputs.skin = scene.skin;
     inputs.instanceGroups = scene.instanceGroups;
     inputs.instanceCustomData = scene.instanceCustomData;
     inputs.sections = scene.sections;
@@ -64,6 +65,7 @@ Result<void> RendererGpu::PreparePolyteViewLists(const SceneGpuFrame& frame,
     inputs.views = views.View();
     inputs.binColumns = plan.binColumns.View();
     inputs.columns = plan.columns;
+    inputs.displaced = plan.displaced.View();
     auto lists = polyteViewLists_.AddLists(frame, renderer_->Polyte().Settings(), inputs);
     if (!lists) {
         return Result<void>::Failure(lists.Error());

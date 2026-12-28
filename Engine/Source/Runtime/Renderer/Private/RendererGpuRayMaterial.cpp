@@ -132,7 +132,7 @@ const char* RendererGpu::PrepareRayMaterialPass(const RenderMaterial& material, 
                                                 uint64 meshInput,
                                                 const graphics::PipelineBindingNames& names,
                                                 uint32 textureCount, MaterialPassShaders& shaders,
-                                                bool& ready) noexcept {
+                                                bool& ready, const char* ownConstant) noexcept {
     auto entry = project_->FindMaterialEntry(material.bundleId, shaderType, meshInput);
     if (!entry || !project_->EntryFeaturesSupported(entry.Value())) {
         return nullptr;
@@ -144,9 +144,11 @@ const char* RendererGpu::PrepareRayMaterialPass(const RenderMaterial& material, 
 
     for (const SharedConstantSlotUse& use : shaders.slotMap.Uses()) {
         bool known = false;
-        for (const char* name : {"View", "Scene", "SkyLight"}) {
-            auto slot = slots_->FindByName(name);
-            known = known || (slot && slot.Value() == use.slot);
+        for (const char* name : {"View", "Scene", "SkyLight", ownConstant}) {
+            if (name != nullptr) {
+                auto slot = slots_->FindByName(name);
+                known = known || (slot && slot.Value() == use.slot);
+            }
         }
 
         if (!known) {

@@ -49,10 +49,12 @@ struct PathWalkSlab {
 
 // 매질에 들어온 자리다.
 struct PathWalkEntry {
-    // 이미 면의 안쪽이다.
+    // 면 위의 점이다.
     float3 position;
     // 바깥을 보는 셰이딩 법선이다.
     float3 normal;
+    // 들어가는 광선의 시작을 면 안쪽으로 띄우는 벡터(cm)다.
+    float3 inset;
     bool frontFace;
 };
 
@@ -200,6 +202,8 @@ PathWalkExit WalkPathMedium(PathWalkMedium medium, PathWalkEntry entry, float3 w
     slab.normal = entry.normal;
     slab.thickness = 0.0;
     float3 position = entry.position;
+    // 면을 떠나는 광선만 시작을 안쪽으로 띄운다. 걸은 자리(position)는 띄우지 않은 점에서 잰다.
+    float3 inset = entry.inset;
     float3 direction = PathWalkDirectionAround(-entry.normal, CosineHemisphere(entryRandom));
     int interfaces = entry.frontFace ? 1 : -1;
     bool measures = medium.guided > 0.0;
@@ -216,7 +220,7 @@ PathWalkExit WalkPathMedium(PathWalkMedium medium, PathWalkEntry entry, float3 w
         [branch]
         if (measures) {
             int crossed = interfaces;
-            const PathWalkHit behind = TracePathWalk(position, -slab.normal, reach, crossed);
+            const PathWalkHit behind = TracePathWalk(position + inset, -slab.normal, reach, crossed);
             slab.thickness = behind.found ? behind.distanceAlong : 0.0;
             measures = false;
         }
@@ -226,16 +230,18 @@ PathWalkExit WalkPathMedium(PathWalkMedium medium, PathWalkEntry entry, float3 w
         const float cosine = dot(direction, slab.normal);
         const float4 random = PathWalkRandom(seed, number);
         const float distanceAlong = SamplePathWalkDistance(medium, channels, cosine, back, random.x);
-        const PathWalkHit hit = TracePathWalk(position, direction, distanceAlong, interfaces);
+        const PathWalkHit hit = TracePathWalk(position + inset, direction, distanceAlong, interfaces);
         const float travelled = hit.found ? hit.distanceAlong : distanceAlong;
         weight *= PathWalkTravel(medium, channels, cosine, back, travelled, !hit.found);
         position += direction * travelled;
         if (hit.found) {
+            // 면 위의 점은 광선이 실제로 닿은 자리다.
+            position += inset;
             // 광선이 가던 쪽이 바깥이다.
             const float3 outward = dot(hit.normal, direction) < 0.0 ? -hit.normal : hit.normal;
             if (random.y < FresnelDielectric(PathWalkEta, saturate(dot(outward, direction)))) {
                 direction = ReflectDirection(direction, outward);
-                position -= outward * PathWalkBiasAt(position, travelled);
+                inset = -outward * PathWalkBiasAt(position, travelled);
                 slab.origin = position;
                 slab.normal = outward;
                 measures = medium.guided > 0.0;
@@ -251,6 +257,7 @@ PathWalkExit WalkPathMedium(PathWalkMedium medium, PathWalkEntry entry, float3 w
             const PathWalkTurn turn = SamplePathWalkTurn(medium, channels, back, slab.normal, direction, random.zw);
             direction = turn.direction;
             weight *= turn.weight;
+            inset = float3(0.0, 0.0, 0.0);
         }
     }
 

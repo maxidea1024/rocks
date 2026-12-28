@@ -1,5 +1,6 @@
 #include "EditorAssetSourceTestSupport.h"
 
+#include <AssetCooker/CookProcessor.h>
 #include <AssetTestFixtures/BundleAssets.generated.h>
 #include <AssetTestFixtures/BundleAssets.h>
 #include <Base/InitializerList.h>
@@ -120,6 +121,23 @@ usize DiskRecordEntries(SourceScene& scene) noexcept {
     return read ? read.Value().entries.Size() : NumericLimits<usize>::Max();
 }
 
+// 콘텐츠 해시가 있는 처리기다(레벨과 prefab이 그렇다). 쿠킹은 기본과 같다.
+class HashingTickProcessor final : public CookProcessor {
+public:
+    NuggetProcessorId Identity() const noexcept override {
+        return NuggetProcessorId{Guid{0x71C4, 1}, Guid{0x71C4, 2}};
+    }
+
+    bool HasContentHash() const noexcept override {
+        return true;
+    }
+
+    Result<void> Cook(CookContext& context) const noexcept override {
+        context.contentHash.bytes[0] = 1;
+        return CookProcessor::Cook(context);
+    }
+};
+
 // relative 파일 내용을 bytes로 바꾼다(색인은 그대로 — Reindex는 부른 쪽이 한다).
 bool ReplaceFile(SourceScene& scene, StringView relative, Span<const uint8> bytes) noexcept {
     Array<uint8> copy(scene.env.allocator);
@@ -173,6 +191,49 @@ struct TickRig {
     UniquePtr<EditorAssetSource> source;
     EditorAssetSourceClient* client = nullptr;
 };
+
+// 기록의 전체 콘텐츠 해시는 합친 항목의 것이다. 어긋나면 기록을 쓰지 못해 다음 실행이 처음부터
+// 쿠킹한다(Docs/Design/GameNetworking 6.69절).
+TEST(EditorAssetSource_TickRecordKeepsTheContentHash) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SourceLogs logs;
+    SourceScene scene(env, "source-tick-content");
+    REQUIRE(scene.ready);
+    const HashingTickProcessor processor;
+    const CookProcessorTable processors(env.allocator, env.types, processor);
+    EditorAssetSourceConfig config = scene.Config();
+    config.processors = &processors;
+    TickRig rig(scene);
+    REQUIRE(rig.Open(config));
+    const auto matches = [&](usize entries) noexcept {
+        const CookedManifest& record = rig.source->Record();
+        auto disk = ReadCookedManifest(env.allocator, scene.project.files.Bytes(SourceRecord));
+        return record.entries.Size() == entries && !(record.contentHash == ContentHash{}) &&
+               record.contentHash == ComputeCookedContentHash(record) && disk &&
+               disk.Value().entries.Size() == entries &&
+               disk.Value().contentHash == record.contentHash;
+    };
+    auto villain = rig.client->Begin(FixedId(VillainId), LoadPriority::Normal);
+    REQUIRE(villain);
+    REQUIRE(rig.source->Tick());
+    CHECK(matches(3));
+    const ContentHash first = rig.source->Record().contentHash;
+    // 있던 항목과 새 항목을 합친다.
+    auto leaf = rig.client->Begin(FixedId(LeafId), LoadPriority::Normal);
+    REQUIRE(leaf);
+    REQUIRE(rig.source->Tick());
+    CHECK(matches(4));
+    CHECK(rig.source->Record().contentHash != first);
+    // 다시 열어도 버리지 않는다.
+    rig.client->Release(villain.Value());
+    rig.client->Release(leaf.Value());
+    rig.Reset();
+    REQUIRE(rig.Open(config));
+    CHECK(matches(4));
+    CHECK(logs.Count(LogLevel::Info, "starting over") == 0);
+    CHECK(logs.Count(LogLevel::Warning, "Editor cook") == 0);
+}
 
 // 쿠킹 한 번: Pending 기록이 없으면 무동작이다. 기록 하나를 쿠킹하면 결과는 Cooked(handle은
 // 넘기기 전이라 Pending), 원천 루트에 패키지가 있고 기록·기록 파일은 폐포 항목이다. Describe 누계와

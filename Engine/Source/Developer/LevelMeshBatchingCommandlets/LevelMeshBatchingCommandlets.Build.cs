@@ -13,7 +13,6 @@ public sealed class LevelMeshBatchingCommandlets : EngineModuleRules
     // AssetCommandlets: the asset command context, session and output helpers.
     protected override string[] PublicDependencies => ["AssetCommandlets"];
 
-    // LevelMeshBatching: the batching itself. Prefab: the asset type of a new batch. Ai, EnginePlume and ScriptWorld: types a level can contain
-    // that no asset type module brings in; a level with unknown types is not batched.
-    protected override string[] PrivateDependencies => ["Ai", "EnginePlume", "LevelMeshBatching", "Prefab", "ScriptWorld"];
+    // LevelMeshBatching: the batching itself. Prefab: the asset type of a new batch.
+    protected override string[] PrivateDependencies => ["LevelMeshBatching", "Prefab"];
 }

@@ -55,6 +55,7 @@ struct RequiredBonesInput {
     Span<const uint16> extraBones;         // 제거 앞에 더할 본(물리 body·follower — UE 순서)
     Span<const uint16> excludedBones;      // 숨긴 본(자식 포함 — 쓰는 쪽이 가시성으로 만든다)
     Span<const uint16> extraAfterExclusion;// 제거 뒤에 더할 본(그림자 shape 등)
+    Span<const uint16> componentBones;     // component 변환만 채울 본(평가하는 LOD보다 자세한 LOD를 그릴 때)
 };
 Result<void> BuildRequiredBones(const PoseSkeleton& skeleton, const RequiredBonesInput& input,
                                 RequiredBones& out) noexcept;
@@ -66,7 +67,7 @@ UE `ComputeRequiredBones` 순서를 따른다(`SkeletalMeshComponent.cpp:2198–
 2. `excludedBones`를 뺀다(UE `ExcludeHiddenBones`).
 3. `forceAlwaysAnimated` 소켓의 본과 `extraAfterExclusion`을 더한다(UE 소켓·그림자는 제거 뒤라 숨긴 본도 다시 들어온다).
 4. 부모를 채운다(UE `EnsureParentsPresent` — 숨긴 본도 자식이 남으면 다시 들어온다).
-5. component 목록 = 평가 목록 ∪ 나머지 소켓(`forceAlwaysAnimated` 거짓)의 본, 부모 채움(UE `NeededBonesForFillComponentSpaceTransforms` — 애니메이션은 기준 pose지만 소켓 변환을 위해 component 변환은 채운다).
+5. component 목록 = 평가 목록 ∪ 나머지 소켓(`forceAlwaysAnimated` 거짓)의 본 ∪ `componentBones`, 부모 채움(UE `NeededBonesForFillComponentSpaceTransforms` — 애니메이션은 기준 pose지만 소켓 변환을 위해 component 변환은 채운다). `componentBones`는 그리는 LOD가 평가하는 LOD보다 자세할 때의 본이다(Polyte 8.1.1절).
 6. 두 목록 모두 오름차순·중복 없음이다. 부모 번호가 자식보다 작으므로 부모가 늘 앞이다.
 7. 오류: 번호가 본 수 이상이면 InvalidArgument(out 그대로). 할당 실패는 그 오류다.
 

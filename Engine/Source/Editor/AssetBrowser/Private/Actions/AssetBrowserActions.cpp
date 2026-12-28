@@ -42,6 +42,7 @@ StringView ActionName(AssetBrowserActionKind action) noexcept {
     case AssetBrowserActionKind::Move:
         return "move";
     case AssetBrowserActionKind::Import:
+    case AssetBrowserActionKind::ImportInto:
         return "import";
     case AssetBrowserActionKind::Reimport:
         return "reimport";

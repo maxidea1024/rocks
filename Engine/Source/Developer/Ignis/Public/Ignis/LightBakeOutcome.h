@@ -6,6 +6,7 @@
 #include <Ignis/BakePublishLevelResult.h>
 #include <Ignis/LightBakeLevelStatistics.h>
 #include <Ignis/LightBakeResult.h>
+#include <Ignis/LightBakeVolumeStatistics.h>
 #include <Progress/ProgressTypes.h>
 
 namespace rocks {
@@ -24,6 +25,8 @@ struct ROCKS_IGNIS_API LightBakeOutcome {
     Array<BakePublishLevelResult> levels;
     // 계산을 마친 Level마다의 통계다(에셋 id 순). 게시하지 않고 쓰기만 한 때도 있다.
     Array<LightBakeLevelStatistics> statistics;
+    // 볼륨 라이트맵 전체의 통계다. statistics와 같은 때에 있다.
+    LightBakeVolumeStatistics volume;
     // 이번에 굽지 않았는데 구운 조명이 지금 장면과 맞지 않는 Level이다(에셋 id 순). 다시 구워야
     // 한다. 구울 때와 World에 있는 Level이 다르면 견줄 수 없으므로 넣지 않는다.
     Array<AssetId> staleLevels;

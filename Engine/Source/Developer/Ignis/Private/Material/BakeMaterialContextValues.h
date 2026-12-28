@@ -30,10 +30,10 @@ struct BakeContextRule {
 };
 
 // 문맥 값 index의 규칙이다. 테이블 밖 번호는 Contract다.
-BakeContextRule ContextRule(uint32 index) noexcept;
+ROCKS_IGNIS_API BakeContextRule ContextRule(uint32 index) noexcept;
 
 // TexCoord 문맥 값의 번호다(채널 피연산자 규칙 — 14.9.1절).
-uint32 TexCoordContextIndex() noexcept;
+ROCKS_IGNIS_API uint32 TexCoordContextIndex() noexcept;
 
 // PixelNormal 문맥 값의 번호다(Normal 진입점은 이 값이 닿을 때만 훑는다 — 14.9.1절 개정 31).
 uint32 PixelNormalContextIndex() noexcept;

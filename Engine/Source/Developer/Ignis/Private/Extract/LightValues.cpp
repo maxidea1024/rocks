@@ -115,6 +115,14 @@ BakeLightMobility ToBakeMobility(ComponentMobility mobility) noexcept {
                                                      : BakeLightMobility::Static;
 }
 
+void SetBakeLightPosition(BakeLight& light, const Vec3d& position) noexcept {
+    light.position = Vec3(static_cast<float>(position.x), static_cast<float>(position.y),
+                          static_cast<float>(position.z));
+    const Vec3d remainder = position - Vec3d(light.position);
+    light.positionRemainder = Vec3(static_cast<float>(remainder.x), static_cast<float>(remainder.y),
+                                   static_cast<float>(remainder.z));
+}
+
 bool IsBakeLightComponent(World& world, ObjectHandle component) noexcept {
     return light_values::LightKindOf(world, component) != light_values::LightKind::None;
 }

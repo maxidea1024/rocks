@@ -13,12 +13,14 @@
 #include <ToolElements/Controls/SearchableComboBox.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
 #include <UiCore/Brush.h>
+#include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/ComboBox.h>
 #include <UiFramework/Controls/TextComboBox.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Layout/VerticalStack.h>
+#include <UiFramework/Text/TextLabel.h>
 
 namespace rocks::editor {
 
@@ -45,6 +47,17 @@ constexpr StringView GalleryCaptionRow = "InspectorGalleryComponent/Basic/captio
 constexpr StringView GalleryTextCaptureFileName = "GalleryInspectorText.ppm";
 constexpr StringView GalleryTextMenuCaptureFileName = "GalleryInspectorTextMenu.ppm";
 constexpr StringView GalleryTextCodesCaptureFileName = "GalleryInspectorTextCodes.ppm";
+
+// 버튼 줄 캡처다(Docs/Design/ScriptRuntime/55-EI13.ko.md "EI13b3 상세"): 넓은 폭, 여러 줄로
+// 넘어가는 좁은 폭, 실패 알림(알림은 주 창에 뜨므로 주 창을 찍는다).
+constexpr StringView GalleryButtonRow = "InspectorGalleryComponent/Buttons/EditorButtons";
+constexpr StringView GalleryBatchButtonRow =
+    "InspectorGalleryComponent/Buttons/EditorButtons|Batch";
+constexpr StringView GalleryFailButtonLabel = "Always Fail";
+constexpr StringView GalleryButtonsCaptureFileName = "GalleryInspectorButtons.ppm";
+constexpr StringView GalleryButtonsNarrowCaptureFileName = "GalleryInspectorButtonsNarrow.ppm";
+constexpr StringView GalleryButtonsFailCaptureFileName = "GalleryInspectorButtonsFail.ppm";
+constexpr float GalleryNarrowViewWidth = 260.0f;
 
 // 아래 범주 캡처다(그 행으로 스크롤해 찍는다 — 창 높이에 Basic 아래가 들지 않는다).
 struct GalleryScrollCapture {
@@ -94,6 +107,26 @@ T* FindDescendant(ui::Element* element) noexcept {
 
     for (usize index = 0; index < element->ChildCount(); ++index) {
         if (T* found = FindDescendant<T>(element->ChildAt(index))) {
+            return found;
+        }
+    }
+
+    return nullptr;
+}
+
+// element 아래에서 글이 label인 버튼이다(없으면 null).
+ui::Button* FindLabeledButton(ui::Element* element, StringView label) noexcept {
+    if (element == nullptr) {
+        return nullptr;
+    }
+
+    if (auto* button = ui::ElementCast<ui::Button>(element)) {
+        const auto* text = FindDescendant<ui::TextLabel>(button);
+        return text != nullptr && text->GetText() == label ? button : nullptr;
+    }
+
+    for (usize index = 0; index < element->ChildCount(); ++index) {
+        if (ui::Button* found = FindLabeledButton(element->ChildAt(index), label)) {
             return found;
         }
     }
@@ -184,11 +217,13 @@ Result<void> InspectorGalleryPage::Initialize() noexcept {
                                           .state = nullptr,
                                           .layouts = &layouts_,
                                           .preferences = &preferences_,
-                                          .lockable = false});
+                                          .lockable = false,
+                                          .notifications = notifications_});
     }
 
     view_ = view.Value();
     choice_ = choice.Value();
+    columnBox_ = columnBox.Value();
     if (built) {
         built = column.Value()->SetSpacing(GallerySingleSpacing);
     }
@@ -315,6 +350,67 @@ InspectorSinglePropertyView* InspectorGalleryPage::SingleAt(usize index) const n
     return index < SingleCount ? singles_[index].Get() : nullptr;
 }
 
+bool InspectorGalleryPage::CaptureButtons(const PanelSelfCheckContext& context) noexcept {
+    bool passed = true;
+    const auto expect = [&passed](bool condition, StringView what) noexcept {
+        if (!condition) {
+            Log::Error(LogInspector, "Shell self-test check failed: {Check}", what);
+            passed = false;
+        }
+
+        return condition;
+    };
+
+    ui::PropertyGrid* grid = view_->Grid();
+    const uint64 buttons = view_->FindField(GalleryButtonRow).Key();
+    const uint64 batch = view_->FindField(GalleryBatchButtonRow).Key();
+    if (!expect(grid != nullptr && buttons != 0 && batch != 0,
+                "the Inspector gallery has the editor button rows")) {
+        return false;
+    }
+
+    // 가리킨 줄은 강조 색이 버튼을 덮는다. 스크롤만 하고 강조를 지운 뒤 찍는다.
+    const auto captureRow = [&context, grid](uint64 row, StringView fileName) noexcept {
+        return grid->HighlightItem(row).IsOk() && context.capture.Execute(fileName) &&
+               grid->HighlightItem(0).IsOk() && context.capture.Execute(fileName);
+    };
+
+    // Batch 묶음은 처음에 접혀 있다. 그 줄을 가리켜 펼친다.
+    expect(captureRow(batch, GalleryButtonsCaptureFileName),
+           "the Inspector gallery editor buttons are captured");
+    const ui::Element* wideRow = grid->RowElement(batch);
+    const float wideHeight = wideRow != nullptr ? wideRow->GetGeometry().size.y : 0.0f;
+
+    // 옆 열을 넓혀 보기를 좁힌다. 묶음 버튼이 다음 줄로 넘어가 행이 높아진다.
+    const float columnWidth = GetGeometry().size.x - GalleryNarrowViewWidth;
+    if (expect(columnWidth > GallerySingleColumnWidth && columnBox_->SetWidthOverride(columnWidth),
+               "the Inspector gallery view gets narrow")) {
+        expect(captureRow(batch, GalleryButtonsNarrowCaptureFileName),
+               "the Inspector gallery narrow editor buttons are captured");
+        const ui::Element* narrowRow = grid->RowElement(batch);
+        expect(wideHeight > 0.0f && narrowRow != nullptr &&
+                   narrowRow->GetGeometry().size.y > wideHeight,
+               "the Inspector gallery editor buttons wrap to more lines");
+    }
+
+    expect(columnBox_->SetWidthOverride(GallerySingleColumnWidth).IsOk(),
+           "the Inspector gallery view gets wide again");
+
+    // 넓은 폭으로 다시 그려 버튼 줄이 화면에 있게 한 뒤 누른다.
+    expect(captureRow(buttons, GalleryButtonsCaptureFileName),
+           "the Inspector gallery editor buttons are shown again");
+    ui::Button* fail = FindLabeledButton(grid->RowElement(buttons), GalleryFailButtonLabel);
+    if (expect(fail != nullptr, "the Inspector gallery shows the failing editor button") &&
+        expect(fail->PerformAccessibleAction(ui::AccessibleAction::Invoke, {}),
+               "the Inspector gallery presses the failing editor button") &&
+        context.captureNotifications.IsBound()) {
+        expect(context.captureNotifications.Execute(GalleryButtonsFailCaptureFileName),
+               "the Inspector gallery editor button failure is captured");
+    }
+
+    return passed;
+}
+
 bool InspectorGalleryPage::SelfCheck(const PanelSelfCheckContext& context) noexcept {
     bool passed = true;
     const auto expect = [&passed](bool condition, StringView what) noexcept {
@@ -373,6 +469,8 @@ bool InspectorGalleryPage::SelfCheck(const PanelSelfCheckContext& context) noexc
             }
         }
 
+        passed = CaptureButtons(context) && passed;
+
         // Text 칸 고급 메뉴를 열어 찍는다(Docs/Design/Localization 6.4절 LZ5c1 — 메뉴 모양은 화면
         // 확인). 그 행으로 다시 올라간다.
         const uint64 caption = view_->FindField(GalleryCaptionRow).Key();
@@ -413,6 +511,7 @@ Vec2 InspectorGalleryPage::ComputeDesiredSize(float) const noexcept {
 }
 
 Result<void> InspectorGalleryPage::Arrange(const ui::Geometry& geometry) noexcept {
+    SetGeometry(geometry);
     if (!root_) {
         return Result<void>::Success();
     }

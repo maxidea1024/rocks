@@ -155,6 +155,10 @@ TEST(NetApply_FailedStartsDoNotDelayTheRest) {
     CHECK(rig.Traced("spawn:1 spawn:2 spawn:3 finish:1 finish:2 finish:3 *On.power:3 "));
     CHECK((rig.client.stats.Total(StatReplFinishFailed) == 2 &&
            rig.client.stats.Total(StatReplApplyRetry) == 0));
+    const RegistryHost::GivenUp& given = rig.client.host.lastGivenUp;
+    CHECK((rig.client.host.givenUp == 2 && given.id == next && !given.owned));
+    CHECK((given.error == ErrorCode::InvalidArgument &&
+           given.type == TypeIdOf<ApplyRig::Listener>()));
 
     // 비우면 풀지 못한 참조도 없다.
     CHECK(rig.client.stats.Value(StatReplUnresolvedRefs) == 1.0);

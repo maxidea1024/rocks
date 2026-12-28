@@ -8,6 +8,10 @@
 #include <Core/Text/String.h>
 #include <Object/AssetId.h>
 
+namespace rocks {
+class Text;
+}
+
 namespace rocks::ui {
 class CheckBox;
 class CustomDialog;
@@ -46,6 +50,11 @@ struct SaveContentFailure {
     ErrorCode error = ErrorCode::None;
     AssetDiagnostic diagnostic{};
 };
+
+// 저장하지 못한 까닭의 글이다. name은 저장하려던 에셋, first는 그보다 먼저 저장해야 하는데 저장하지
+// 못한 에셋의 경로다(없으면 비운다).
+Text SaveContentFailureText(StringView name, StringView first,
+                            const SaveContentFailure& failure) noexcept;
 
 // Save Content 물음이다(Docs/Design/RocksStrata 33.10절 10 ST8d2c — UE FEditorFileUtils::
 // SaveDirtyPackages·SPackagesDialog). 에셋 편집 세션의 dirty 패키지(레벨 밖)를 고르기 칸 행으로

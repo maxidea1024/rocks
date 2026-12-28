@@ -5,6 +5,7 @@
 #include <Mesh/StaticMesh/StaticMesh.h>
 #include <MeshSource/MeshSource.h>
 #include <MeshTools/StaticMeshBakeLods.h>
+#include <MeshTools/StaticMeshLodAdjustment.h>
 
 #include "MeshCookCommon.h"
 #include "StaticMeshLodBuild.h"
@@ -33,11 +34,12 @@ void RoundTexCoordsToHalf(StaticMeshBuildResult& built) noexcept {
 // PackageBulkSource)이다.
 template <class Bulk>
 Result<void> Build(const StaticMesh& mesh, Bulk& bulk, NamePool& names,
-                   Array<StaticMeshBuildResult>& out, MeshDiagnostic* failure,
-                   uint32* failedLod) noexcept {
+                   const StaticMeshLodAdjustment& adjustment, Array<StaticMeshBuildResult>& out,
+                   MeshDiagnostic* failure, uint32* failedLod) noexcept {
     Allocator& allocator = out.GetAllocator();
     Array<mesh_cook::LodInput> inputs(allocator);
-    if (auto selected = mesh_cook::SelectLodInputs(mesh, Name(), inputs, nullptr); !selected) {
+    if (auto selected = mesh_cook::SelectLodInputs(mesh, Name(), adjustment, inputs, nullptr);
+        !selected) {
         return selected;
     }
 
@@ -115,15 +117,17 @@ Result<void> Build(const StaticMesh& mesh, Bulk& bulk, NamePool& names,
 } // namespace
 
 Result<void> BuildStaticMeshBakeLods(const StaticMesh& mesh, const Package& package,
-                                     NamePool& names, Array<StaticMeshBuildResult>& out,
-                                     MeshDiagnostic* failure, uint32* failedLod) noexcept {
-    return static_mesh_bake_lods::Build(mesh, package, names, out, failure, failedLod);
+                                     NamePool& names, const StaticMeshLodAdjustment& adjustment,
+                                     Array<StaticMeshBuildResult>& out, MeshDiagnostic* failure,
+                                     uint32* failedLod) noexcept {
+    return static_mesh_bake_lods::Build(mesh, package, names, adjustment, out, failure, failedLod);
 }
 
 Result<void> BuildStaticMeshBakeLods(const StaticMesh& mesh, PackageBulkSource& bulk,
-                                     NamePool& names, Array<StaticMeshBuildResult>& out,
-                                     MeshDiagnostic* failure, uint32* failedLod) noexcept {
-    return static_mesh_bake_lods::Build(mesh, bulk, names, out, failure, failedLod);
+                                     NamePool& names, const StaticMeshLodAdjustment& adjustment,
+                                     Array<StaticMeshBuildResult>& out, MeshDiagnostic* failure,
+                                     uint32* failedLod) noexcept {
+    return static_mesh_bake_lods::Build(mesh, bulk, names, adjustment, out, failure, failedLod);
 }
 
 } // namespace rocks

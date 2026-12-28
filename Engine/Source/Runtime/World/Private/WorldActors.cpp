@@ -42,6 +42,10 @@ Result<ObjectHandle> World::SpawnActorPlaced(TypeId type, const SpawnParams& par
             state_ == WorldState::Created ? ErrorCode::InvalidArgument : ErrorCode::ShuttingDown);
     }
 
+    if (auto allowed = CheckEditorButtonChange("Spawning an actor"); !allowed) {
+        return Result<ObjectHandle>::Failure(allowed.Error());
+    }
+
     // 스크립트 안에서 부른 생성이면 새 객체의 생성 hook이 그 조각 안에서 돈다(17.11절).
     const ScriptCreationScope creation(*this);
     if (creation.Refusal() != ErrorCode::None) {
@@ -1054,6 +1058,10 @@ Result<void> World::ActivateActor(ObjectHandle actor) noexcept {
 }
 
 Result<void> World::DestroyActor(ObjectHandle actor) noexcept {
+    if (auto allowed = CheckEditorButtonChange("Destroying an actor"); !allowed) {
+        return allowed;
+    }
+
     // Level의 WorldSettings는 지울 수 없다(Docs/Design/WorldSettings 2.5절 — Level 파괴·World 끝이
     // 함께 정리한다).
     if (IsProtectedWorldSettings(actor)) {
@@ -1091,6 +1099,10 @@ Result<void> World::DestroyActor(ObjectHandle actor) noexcept {
 }
 
 Result<void> World::DestroyActor(ObjectHandle actor, ObjectSlotHold& hold) noexcept {
+    if (auto allowed = CheckEditorButtonChange("Destroying an actor"); !allowed) {
+        return allowed;
+    }
+
     // 편집 전용 즉시 경로다 — 스크립트 진입 안에서는 지연 규칙과 섞이지 않게 받지 않는다(7.4절
     // ERD104).
     if (scriptEntryDepth_ != 0) {
