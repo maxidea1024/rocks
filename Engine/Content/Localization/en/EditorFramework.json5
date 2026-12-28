@@ -182,6 +182,15 @@
     "BasicShapes.Sphere": {
       "source": "Sphere"
     },
+    "EditorFramework.ClassPicker.BadSearch": {
+      "source": "The search text is not complete. Check its quotes, parentheses and operators."
+    },
+    "EditorFramework.ClassPicker.Search": {
+      "source": "Search Classes"
+    },
+    "EditorFramework.ClassPicker.Select": {
+      "source": "Select"
+    },
     "EditorFramework.Menu.RedoTitle": {
       "source": "Redo {Title}"
     },
