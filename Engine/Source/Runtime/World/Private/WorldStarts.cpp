@@ -125,6 +125,32 @@ bool World::ComponentsReadyToStart(ObjectHandle actor) noexcept {
     }
 }
 
+bool World::WaitsToStart(ObjectHandle object) noexcept {
+    const ComponentRecord* component = FindComponentRecord(object);
+    const ActorRecord* actor = FindActorRecord(component != nullptr ? component->actor : object);
+    if (actor == nullptr || actor->state == ActorState::PendingDestroy) {
+        return false;
+    }
+
+    const auto actorEnabled = With<Actor>(component != nullptr ? component->actor : object,
+                                          [](Actor& value) noexcept { return value.IsEnabled(); });
+    bool enabled = actorEnabled && actorEnabled.Value();
+    if (component == nullptr) {
+        return actor->state != ActorState::Playing && (enabled || !actor->startDeferred);
+    }
+
+    const auto state = ReadComponentState(object);
+    if (!state || state.Value() == ComponentState::Playing ||
+        state.Value() == ComponentState::PendingDestroy) {
+        return false;
+    }
+
+    const auto componentEnabled =
+        With<Component>(object, [](Component& value) noexcept { return value.IsEnabled(); });
+    enabled = enabled && componentEnabled && componentEnabled.Value();
+    return enabled || (actor->state != ActorState::Playing && !actor->startDeferred);
+}
+
 void World::ProcessStarts() noexcept {
     if (state_ != WorldState::Playing) {
         return;

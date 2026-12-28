@@ -625,6 +625,12 @@ Result<void> World::Tick(double realDeltaSeconds) noexcept {
     }
 
     ProcessStarts();
+    // 시작을 기다린 네트워크 요청이다(44.2절 ERD252): OnStart 뒤, 첫 Tick 앞이다.
+    if (auto started = RunEngineStage(EngineStage::NetStarted, TickPhase::PrePhysics, frame);
+        !started && outcome) {
+        outcome = Move(started);
+    }
+
     for (uint32 phaseIndex = 0; phaseIndex < TickPhaseCount; ++phaseIndex) {
         const TickPhase phase = static_cast<TickPhase>(phaseIndex);
         const uint64 phaseStart = platform::MonotonicNanoseconds();

@@ -109,6 +109,8 @@ const char* EngineStageName(EngineStage stage) noexcept {
         return "NetSend";
     case EngineStage::NetStepBegin:
         return "NetStepBegin";
+    case EngineStage::NetStarted:
+        return "NetStarted";
     case EngineStage::Count:
         break;
     }
@@ -825,7 +827,7 @@ bool StageRunsAtStart(EngineStage stage) noexcept {
            stage == EngineStage::CameraUpdate || stage == EngineStage::ScriptInput ||
            stage == EngineStage::ScriptFixedResume || stage == EngineStage::ScriptResume ||
            stage == EngineStage::CrowdUpdate || stage == EngineStage::NetReceive ||
-           stage == EngineStage::NetStepBegin;
+           stage == EngineStage::NetStepBegin || stage == EngineStage::NetStarted;
 }
 
 // 덤프에 쓰는 자리 설명이다(15.4절).
@@ -835,6 +837,8 @@ const char* StagePlace(EngineStage stage, bool atStart) noexcept {
         return "before starts";
     case EngineStage::CrowdUpdate:
         return "after starts";
+    case EngineStage::NetStarted:
+        return "right after starts";
     case EngineStage::ScriptFixedResume:
         return "before each fixed step";
     case EngineStage::PhysicsSimulate:
@@ -867,6 +871,7 @@ bool StageBelongsTo(EngineStage stage, TickPhase phase) noexcept {
         return phase == TickPhase::LateUpdate;
     case EngineStage::NetReceive:
     case EngineStage::ScriptInput:
+    case EngineStage::NetStarted:
     case EngineStage::CrowdUpdate:
         return phase == TickPhase::PrePhysics;
     case EngineStage::NetStepBegin:

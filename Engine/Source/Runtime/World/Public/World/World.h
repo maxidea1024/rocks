@@ -2066,6 +2066,15 @@ public:
     // handle도 거짓이다.
     bool IsActorStartAnnounced(ObjectHandle actor) const noexcept;
 
+    // 아직 시작하지 않은 Actor나 Component가 곧 시작할 것인지다. 꺼진 채 첫 시작 처리를 지난 것은
+    // 켜질 때까지 시작하지 않으므로 거짓이다. Component는 자기나 Actor가 꺼졌으면 꺼진 것이다. 이미
+    // 시작했거나 끝나는 중이거나 이 World에 없는 handle도 거짓이다.
+    //
+    // 사용 예:
+    //   // 시작한 뒤에 할 일을 미룬다
+    //   if (world.WaitsToStart(actor)) { return; }
+    bool WaitsToStart(ObjectHandle object) noexcept;
+
     // actor의 변화를 관찰자에게 알리는 중인지다. Starting을 보낸 Actor와, 아직 시작하지 않았지만
     // Placed를 보냈거나 명단이 있는 Level에서 복제를 켠 Actor다. 정리가 시작되면(Ending) 거짓이다.
     bool IsActorAnnounced(ObjectHandle actor) const noexcept;
