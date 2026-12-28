@@ -1,5 +1,6 @@
 #include "RigNodeCase.h"
 
+#include <Base/InitializerList.h>
 #include <ControlRig/RigValueTraits.h>
 #include <Platform/Memory.h>
 
@@ -561,6 +562,82 @@ TEST(RigArrayNodes_LongArraysSpendInstructions) {
         input.maxInstructions = 5000;
         CHECK(probe.runner.Execute(event, input).isComplete);
     }
+}
+
+// 한도를 넘는 길이는 rig를 멈추지 않고 그 노드만 실패한다.
+TEST(RigArrayNodes_TooLongLengthsDoNotStopTheRig) {
+    for (const StringView key : {"Rig.Array.SetLength", "Rig.Array.Fill"}) {
+        for (const int32 length :
+             {static_cast<int32>(RigArray::MaxCount) + 1, 100000000, Highest}) {
+            RigNodeProbe probe(key, Type::Float);
+            CHECK(probe.Output(0).Resize(3));
+            probe.Input(0).Get<int32>() = length;
+            const RigExecuteResult result = probe.Run();
+            CHECK(result.isComplete && result.failureCount == 1 &&
+                  result.firstFailure.error == RigNodeError::LimitExceeded);
+            CHECK(probe.Output(0).AsArray().Count() == 3);
+        }
+    }
+}
+
+// 고치는 노드와 배열을 받는 셈도 다룬 만큼을 센다. 반복 안의 긴 배열이 편집기를 멈추지 않는다.
+TEST(RigArrayNodes_EditsAndSumsSpendInstructions) {
+    const struct {
+        StringView key;
+        Type type;
+    } cases[] = {
+        {"Rig.Array.Insert", Type::Vec3},
+        {"Rig.Array.Remove", Type::Vec3},
+        {"Rig.Array.Reverse", Type::Vec3},
+        {"Rig.Array.Append", Type::Vec3},
+        {"Rig.Array.Intersection", Type::Vec3},
+        {"Rig.Array.Exclude", Type::Vec3},
+        {"Rig.Logic.AnyTrue", Type::Bool},
+        {"Rig.Logic.AllTrue", Type::Bool},
+        {"Rig.Math.Average", Type::Vec3},
+        {"Rig.Math.BoundsOfPoints", Type::Vec3},
+        {"Rig.Math.AccumulateTransforms", Type::Transform},
+    };
+    for (const auto& each : cases) {
+        const RegisteredRigNode* const node = EngineRigNodes().Find(each.key);
+        CHECK(node != nullptr);
+        if (node == nullptr) {
+            fprintf(stderr, "  missing: %.*s\n", static_cast<int>(each.key.ByteCount()),
+                    each.key.Data());
+            continue;
+        }
+
+        RigNodeProbe probe(each.key, each.type);
+        for (uint32 pin = 0; pin < probe.inputs.Size(); ++pin) {
+            CHECK(!probe.Input(pin).IsArray() || probe.Input(pin).Type() == Type::Int ||
+                  probe.Input(pin).Resize(1000));
+        }
+
+        if (node->type.kind == RigNodeKind::Execution) {
+            CHECK(probe.Output(0).Resize(1000));
+        } else if (each.key == "Rig.Logic.AllTrue") {
+            for (bool& value : probe.Input(0).Values<bool>()) {
+                value = true;
+            }
+        }
+
+        probe.input.maxInstructions = 100;
+        CHECK(!probe.Run().isComplete);
+        probe.input.maxInstructions = 20000;
+        CHECK(probe.Run().isComplete);
+    }
+}
+
+// 요소가 같은지는 키로만 본다. 기억한 번호가 달라도 같은 요소다.
+TEST(RigArrayNodes_ElementsIgnoreTheRememberedPlace) {
+    RigNodeProbe probe("Rig.Array.Unique", Type::Element);
+    CHECK(probe.Input(0).Resize(3));
+    const Span<RigElementRef> items = probe.Input(0).Values<RigElementRef>();
+    const RigElementKey key{RigElementKind::Bone, probe.Text("hand")};
+    items[0] = RigElementRef{key, 4};
+    items[1] = RigElementRef{key, 9};
+    items[2] = RigElementRef{{RigElementKind::Control, key.name}, 4};
+    CHECK(probe.Run().failureCount == 0 && probe.Output(0).AsArray().Count() == 2);
 }
 
 // 할당이 어디서 실패해도 오류를 알리고, 고치던 배열은 앞의 값 그대로다.

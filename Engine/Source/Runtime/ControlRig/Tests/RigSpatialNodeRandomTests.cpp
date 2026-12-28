@@ -1,5 +1,6 @@
 #include "RigNodeProbe.h"
 
+#include <Base/InitializerList.h>
 #include <ControlRig/RigClampShape.h>
 #include <Core/Math/Rotator.h>
 #include <Platform/PlatformMath.h>
@@ -287,6 +288,40 @@ TEST(RigSpatialNodes_SpacesComeBack) {
         CHECK(GapOf(Out<Transform3d>(inverse).TransformPoint(space.TransformPoint(point)), point) <
               1.0e-9);
     }
+}
+
+// 크기가 0인 축과 음수인 축이 섞여도 회전을 잃지 않는다. UE는 항등으로 잃는다.
+TEST(RigSpatialNodes_FlatAndMirroredScalesKeepTheRotation) {
+    const Quatd turn = Rotator<double>(0.0, 90.0, 0.0).ToQuaternion();
+    const Transform3d flat(turn, Vec3d(1.0, 2.0, 3.0), Vec3d(-1.0, 1.0, 0.0));
+    const Transform3d parent(Rotator<double>(0.0, 0.0, 30.0).ToQuaternion(), Vec3d(5.0, 0.0, 0.0),
+                             Vec3d::One());
+    RigNodeProbe combine("Rig.Math.CombineTransforms", Type::Transform);
+    RigNodeProbe relative("Rig.Math.MakeRelative", Type::Transform);
+    RigNodeProbe absolute("Rig.Math.MakeAbsolute", Type::Transform);
+    for (RigNodeProbe* const probe : {&combine, &absolute}) {
+        probe->Input(0).Get<Transform3d>() = flat;
+        probe->Input(1).Get<Transform3d>() = parent;
+        CHECK(probe->Run().failureCount == 0);
+        const Transform3d& found = probe->Output(0).Get<Transform3d>();
+        CHECK(NearRotation(found.rotation, parent.rotation * turn));
+        CHECK((found.translation - parent.TransformPoint(flat.translation)).Length() < 1.0e-9 &&
+              (found.scale - flat.scale).Length() < 1.0e-9);
+    }
+
+    relative.Input(0).Get<Transform3d>() = absolute.Output(0).Get<Transform3d>();
+    relative.Input(1).Get<Transform3d>() = parent;
+    CHECK(relative.Run().failureCount == 0);
+    CHECK(NearTransform(relative.Output(0).Get<Transform3d>(), flat));
+
+    // 거울인 변환의 역도 되돌린다. UE는 회전만 뒤집어 거울이면 어긋난다.
+    RigNodeProbe inverse("Rig.Math.Inverse", Type::Transform);
+    Transform3d mirrored(turn * parent.rotation, Vec3d(1.0, 2.0, 3.0), Vec3d(-2.0, 2.0, 2.0));
+    inverse.Input(0).Get<Transform3d>() = mirrored;
+    CHECK(inverse.Run().failureCount == 0);
+    CHECK(NearTransform(
+        Transform3d::MultiplyDiscardShear(mirrored, inverse.Output(0).Get<Transform3d>()),
+        Transform3d::Identity()));
 }
 
 // UE FRigVMMirrorSettings처럼 두 축은 거울에 비치고 나머지 축은 반대로 정해진다.

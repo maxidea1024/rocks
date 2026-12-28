@@ -12,6 +12,7 @@
 #include <ControlRig/RigValueView.h>
 #include <Core/Assert.h>
 #include <Core/Containers/Span.h>
+#include <Core/Math/Transform.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/StringView.h>
@@ -55,6 +56,12 @@ public:
     // 이번 실행이 나아가는 시간(초)이다. 0 이상이고 유한하다.
     double DeltaSeconds() const noexcept {
         return deltaSeconds_;
+    }
+
+    // rig의 원점이 World의 어디인지다. 총의 조준점이나 문손잡이처럼 World의 자리로 받은 것을 rig의
+    // 자리로 바꿀 때 쓴다.
+    const Transform3d& RigToWorld() const noexcept {
+        return rigToWorld_;
     }
 
     // Element 핀이 가리키는 요소의 번호다. 찾은 번호를 핀의 값에 적어 두므로 다음에는 이름을 찾지
@@ -111,8 +118,16 @@ public:
     // 않는다.
     Name MakeName(StringView text) noexcept;
 
-    // 노드가 일을 하지 못했음을 알린다. 실행은 이어진다. 한 번 부를 때 여러 번 알려도 된다.
-    void Fail(RigNodeError error) noexcept;
+    // MakeName과 같고 오류를 알리지 않는다. 이름이 되지 못해도 괜찮은 글에 쓴다. 오류:
+    // CapacityExceeded(길거나 한도에 닿음), InvalidArgument(이름이 될 수 없는 글), OutOfMemory.
+    Result<Name> TryMakeName(StringView text) noexcept;
+
+    // 노드가 일을 하지 못했음을 알린다. 실행은 이어진다. 한 번 부를 때 여러 번 알려도 된다. 요소를
+    // 다루다 실패했으면 그 요소의 키를 준다. 같은 오류를 여러 번 알리면 처음 요소만 남는다.
+    //
+    // 사용 예:
+    //   context.Fail(RigNodeError::NotFinite, context.Hierarchy().Key(bone));
+    void Fail(RigNodeError error, const RigElementKey& element = RigElementKey()) noexcept;
 
     // 프레임을 넘는 이 노드의 상태다. T는 서술의 stateSize와 stateAlign을 정한 타입이다. 반복
     // 안에서는 차례마다 다른 상태다. 처음에는 모든 바이트가 0이다. T의 생성자는 돌지 않으므로 0인
@@ -161,8 +176,11 @@ private:
     // 실행기가 노드를 부르기 전에 채운다. 한 번의 호출에서 난 오류의 bit이다.
     void* state_ = nullptr;
     double deltaSeconds_ = 0.0;
+    Transform3d rigToWorld_;
     uint32 stateSize_ = 0;
     uint32 errors_ = 0;
+    // 오류마다 처음 알린 요소다. bit이 켜진 것만 뜻이 있다.
+    RigElementKey failedElements_[RigNodeErrorCount];
     RigEvent event_ = RigEvent::Forward;
     bool isFirstRun_ = false;
 };

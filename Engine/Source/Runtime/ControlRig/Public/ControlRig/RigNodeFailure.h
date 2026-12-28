@@ -2,6 +2,7 @@
 
 #include <Base/NumericLimits.h>
 #include <Base/Types.h>
+#include <ControlRig/RigElementKey.h>
 #include <ControlRig/RigNodeError.h>
 
 namespace rocks {
@@ -14,9 +15,11 @@ struct RigNodeFailure {
     // RigProgram의 노드 번호다. 이름은 RigProgram::NodeKey로 얻는다.
     uint32 node = NoNode;
     RigNodeError error = RigNodeError::InvalidValue;
+    // 노드가 이 오류를 처음 알린 요소다. 요소의 일이 아니면 이름이 비어 있다. 배열로 여럿을 다루는
+    // 노드에서 어느 것이 틀렸는지 안다.
+    RigElementKey element;
 
-    friend constexpr bool operator==(const RigNodeFailure&,
-                                     const RigNodeFailure&) noexcept = default;
+    friend bool operator==(const RigNodeFailure&, const RigNodeFailure&) noexcept = default;
 };
 
 } // namespace rocks

@@ -236,6 +236,34 @@ TEST(RigNodeRegistry_CollectsPinsFromProperties) {
     CHECK(!CollectRigNodePins(SumNode(), garbage, allocator, pins));
 }
 
+// 실행 핀을 속성에서 내는 노드는 고정된 핀에 실행 핀이 모자라도 되고, 모은 핀에는 하나씩 있어야
+// 한다.
+TEST(RigNodeRegistry_ExecutionPinsMayComeFromProperties) {
+    static constexpr RigNodePin Fixed[] = {RigExecuteInputPin(),
+                                           RigInputPin("Value", RigValueType::Float)};
+    static constexpr RigNodePin Doubled[] = {RigExecuteInputPin(), RigExecuteInputPin("Again")};
+    SystemAllocator allocator;
+    RigNodeType type = ExecutionNode("Test.Described", Fixed, &ExecuteAppend);
+    CHECK(IsInvalid(type, [](RigNodeType&) noexcept {}));
+    type.properties = &GeneratedType<nodegraph::GraphEdge>::Schema;
+    type.describePins = [](nodegraph::NodePropertyReader&,
+                           RigNodePinList& pins) noexcept -> Result<void> {
+        return pins.Add(RigExecuteOutputPin());
+    };
+    CHECK(RegisterChanged(type, [](RigNodeType&) noexcept {}) == ErrorCode::None);
+    CHECK(IsInvalid(type, [](RigNodeType& changed) noexcept { changed.pins = Doubled; }));
+    RigNodePinList pins(allocator);
+    CHECK(CollectRigNodePins(type, Span<const uint8>(), allocator, pins) &&
+          pins.View().Size() == 3);
+    type.describePins = [](nodegraph::NodePropertyReader&,
+                           RigNodePinList&) noexcept -> Result<void> {
+        return Result<void>::Success();
+    };
+    CHECK(RegisterChanged(type, [](RigNodeType&) noexcept {}) == ErrorCode::None);
+    CHECK(CollectRigNodePins(type, Span<const uint8>(), allocator, pins).Error() ==
+          ErrorCode::InvalidArgument);
+}
+
 TEST(RigNodeRegistry_FailsCleanlyWithoutMemory) {
     SystemAllocator allocator;
     test::NFailAllocator failing(allocator);

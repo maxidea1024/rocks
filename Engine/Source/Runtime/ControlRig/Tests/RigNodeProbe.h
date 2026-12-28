@@ -1,9 +1,7 @@
 #pragma once
 
+#include "RigNodeSettings.h"
 #include "RigTestProgram.h"
-
-#include <ControlRig/RigPinCountProperties.generated.h>
-#include <ControlRig/RigPinCountProperties.h>
 #include <TestSupport/NFailAllocator.h>
 
 namespace rocks::rig_test {
@@ -11,17 +9,17 @@ namespace rocks::rig_test {
 // 노드 하나의 입력과 출력을 모두 변수로 잇고 부른다. 연결은 한 번만 하고 값을 바꿔 여러 번 돌린다.
 // 상수로 적을 수 없는 NaN도 넣을 수 있다. 처음 입력은 핀의 기본값이다.
 struct RigNodeProbe : RigScene {
-    // valueCount는 핀의 수를 속성으로 정하는 노드(Make Array)의 것이다. 0이면 속성이 없다.
-    RigNodeProbe(StringView key, RigValueType any, uint32 valueCount = 0) noexcept
+    // settings는 노드의 속성이다. 없으면 모두 기본값이다. event는 노드를 부르는 이벤트다.
+    RigNodeProbe(StringView key, RigValueType any, const RigNodeSettings& settings = {},
+                 RigEvent runEvent = RigEvent::Forward) noexcept
         : counting(allocator), tables(allocator), program(allocator), runner(counting),
-          inputs(allocator), outputs(allocator) {
+          inputs(allocator), outputs(allocator), event(runEvent) {
         const RegisteredRigNode* node = EngineRigNodes().Find(key);
         REQUIRE(node != nullptr);
-        const Array<uint8> properties = CountProperties(valueCount);
-        const uint32 number = tables.Node(node->type.key, any, properties.View());
+        const uint32 number = tables.Node(node->type.key, any, settings.View());
         RigNodePinList pins(allocator);
-        CHECK(CollectRigNodePins(node->type, properties.View(), allocator, pins));
-        tables.Event(RigEvent::Forward);
+        CHECK(CollectRigNodePins(node->type, settings.View(), allocator, pins));
+        tables.Event(event);
         (void)tables.Emit(RigOpcode::Call, number, 0);
         for (const RigNodePin& pin : pins.View()) {
             if (pin.kind == RigPinKind::Execution) {
@@ -50,7 +48,26 @@ struct RigNodeProbe : RigScene {
     }
 
     RigExecuteResult Run() noexcept {
-        return runner.Execute(program.FindEvent(RigEvent::Forward), RigExecuteInput());
+        return runner.Execute(program.FindEvent(event), input);
+    }
+
+    // 요소의 핀에 계층의 요소를 넣는다. NoElement면 빈 이름이다.
+    void Aim(uint32 pin, uint32 element) noexcept {
+        Input(pin).Get<RigElementRef>() = RefTo(element);
+    }
+
+    template <typename... Elements>
+    void AimAll(uint32 pin, Elements... elements) noexcept {
+        const uint32 list[] = {elements...};
+        const RigValueSlot slot = Input(pin);
+        CHECK(slot.Resize(sizeof...(elements)));
+        for (uint32 index = 0; index < sizeof...(elements); ++index) {
+            slot.Values<RigElementRef>()[index] = RefTo(list[index]);
+        }
+    }
+
+    RigElementRef RefTo(uint32 element) const noexcept {
+        return element == NoElement ? RigElementRef() : RigElementRef{hierarchy.Key(element)};
     }
 
     // 이름은 번호로 적는다. 0은 빈 이름이고 나머지는 서로 다르다.
@@ -141,21 +158,10 @@ struct RigNodeProbe : RigScene {
     RigProgramRunner runner;
     Array<uint32> inputs;
     Array<uint32> outputs;
+    RigEvent event;
+    RigExecuteInput input;
 
 private:
-    Array<uint8> CountProperties(uint32 count) noexcept {
-        if (count == 0) {
-            return Array<uint8>(allocator);
-        }
-
-        nodegraph::NodePropertyWriter writer(allocator,
-                                             GeneratedType<RigPinCountProperties>::Schema());
-        CHECK(writer.WriteInteger("count", count));
-        auto bytes = writer.Finish();
-        CHECK(bytes);
-        return bytes ? Move(bytes.Value()) : Array<uint8>(allocator);
-    }
-
     RigOperand AddVariable(const RigNodePin& pin, RigValueType type) noexcept {
         const RigPinDefault initial = RigPinDefaultAs(pin, type);
         double numbers[RigPinDefault::MaxNumbers] = {};

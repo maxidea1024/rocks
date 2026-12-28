@@ -8,6 +8,7 @@ namespace rocks {
 template <class Edit>
 void RigHierarchy::ChangeParents(uint32 element, uint32 pose, RigParentChange change,
                                  Edit&& edit) noexcept {
+    MarkRanksStale();
     ElementPose& state = elements_[element].poses[pose];
     if (change == RigParentChange::KeepGlobal) {
         UpdateGlobal(element, pose);

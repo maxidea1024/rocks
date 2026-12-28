@@ -40,7 +40,8 @@ void Randomize(RigNodeProbe& probe, const RigValueSlot& slot, RandomStream& rand
         break;
     case Type::Name:
     case Type::Element:
-        numbers[0] = random.NextInt32InRange(0, 2);
+        // Element는 종류와 이름이고 Name은 이름뿐이다.
+        numbers[0] = random.NextInt32InRange(0, slot.Type() == Type::Element ? 3 : 2);
         numbers[1] = random.NextInt32InRange(0, 2);
         break;
     case Type::Enum:
@@ -71,6 +72,19 @@ bool IsClose(double found, double expected, double scale) noexcept {
     return math::Abs(found - expected) <= 1.0e-9 * math::Max(1.0, scale);
 }
 
+// 요소의 핀에 드는 이름마다 종류를 모두 만든다. 컨트롤 둘은 종류가 다르다.
+void AddElements(RigNodeProbe& probe) noexcept {
+    constexpr RigControlType Controls[] = {RigControlType::Transform, RigControlType::Float};
+    constexpr StringView Names[] = {"first", "second"};
+    uint32 parent = NoElement;
+    for (uint32 index = 0; index < 2; ++index) {
+        const uint32 bone = probe.Bone(Names[index], parent, At(1.0, 2.0, 3.0));
+        const uint32 pivot = probe.Pivot(Names[index], bone, At(4.0, 0.0, 0.0));
+        parent = probe.Control(Names[index], pivot, Controls[index], At(0.0, 5.0, 0.0));
+        CHECK(probe.builder.AddCurve(probe.Text(Names[index])));
+    }
+}
+
 // 받은 값을 그대로 옮기는 노드다. NaN을 넣으면 NaN이 나온다. 계산하거나 요소에 쓰는 노드가 막는다.
 bool MovesValues(StringView key) noexcept {
     return key.StartsWith("Rig.Array.");
@@ -91,6 +105,7 @@ TEST(RigValueNodes_ResultsAreAlwaysFinite) {
             node.type.anyTypes.IsEmpty() ? Span<const Type>(fixed) : node.type.anyTypes;
         for (const Type type : types) {
             RigNodeProbe probe(node.type.key, type);
+            AddElements(probe);
             for (uint32 round = 0; round < 200; ++round) {
                 for (uint32 pin = 0; pin < probe.inputs.Size(); ++pin) {
                     const RigValueSlot slot = probe.Input(pin);
@@ -112,6 +127,10 @@ TEST(RigValueNodes_ResultsAreAlwaysFinite) {
                     const RigValueSlot output = probe.Output(pin);
                     const usize items = output.IsArray() ? output.AsArray().Count() : 1;
                     for (usize item = 0; item < items; ++item) {
+                        if (output.Type() == Type::Element || output.Type() == Type::Name) {
+                            continue;
+                        }
+
                         double found[10] = {};
                         const uint32 count = RigNodeProbe::ReadValue(
                             output.Type(),

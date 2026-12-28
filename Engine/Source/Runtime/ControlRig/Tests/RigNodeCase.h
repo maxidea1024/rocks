@@ -133,6 +133,13 @@ inline void CheckCase(const NodeCase& each, uint32 index) noexcept {
     }
 }
 
+// 노드가 오류 하나만, 이 요소의 것으로 알렸는지다.
+inline bool IsFailure(const RigExecuteResult& result, RigNodeError error,
+                      const RigElementKey& element) noexcept {
+    return result.isComplete && result.failureCount == 1 && result.firstFailure.error == error &&
+           result.firstFailure.element == element;
+}
+
 // 파일마다 있는 표다. 노드마다, 받는 타입마다 한 줄이 넘게 있어야 한다. 빠지면
 // RigNodeCoverage_EveryNodeAndTypeHasACase가 실패한다.
 Span<const NodeCase> ValueNodeCases() noexcept;
@@ -143,5 +150,9 @@ Span<const NodeCase> SpatialNodeCases() noexcept;
 Span<const StringView> ArrayModelNodes() noexcept;
 // 글로 적은 표가 있는 이름 노드인지다.
 bool HasNameNodeCase(StringView key) noexcept;
+// 계층을 두고 따로 시험하는 노드다.
+Span<const StringView> ElementTransformNodeTests() noexcept;
+Span<const StringView> ControlNodeTests() noexcept;
+Span<const StringView> ParentNodeTests() noexcept;
 
 } // namespace rocks::rig_test

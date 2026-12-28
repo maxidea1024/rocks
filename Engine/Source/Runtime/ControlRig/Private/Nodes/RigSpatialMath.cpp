@@ -1,5 +1,6 @@
 #include "RigSpatialMath.h"
 
+#include "../RigTransformMath.h"
 #include "RigNumbers.h"
 
 #include <Core/Math/MathUtility.h>
@@ -125,33 +126,24 @@ Quatd MixedRotation(const Quatd& from, const Quatd& to, double ratio) noexcept {
 
 namespace {
 
-bool HasZeroScale(const Vec3d& scale) noexcept {
-    return scale.GetAbs().MinComponent() <= NearlyZeroNumber;
-}
-
 Vec3d DivideByScale(const Vec3d& value, const Vec3d& scale) noexcept {
-    const auto divide = [](double number, double by) noexcept {
-        return math::IsNearlyZero(by, NearlyZeroNumber) ? 0.0 : number / by;
-    };
-    return Vec3d(divide(value.x, scale.x), divide(value.y, scale.y), divide(value.z, scale.z));
+    return Vec3d(SafeRigDivide(value.x, scale.x), SafeRigDivide(value.y, scale.y),
+                 SafeRigDivide(value.z, scale.z));
 }
 
 } // namespace
 
 Transform3d InverseOf(const Transform3d& value) noexcept {
-    const bool isFlat = value.scale.GetAbs().MaxComponent() <= NearlyZeroNumber;
-    return isFlat ? Transform3d(value.rotation.Conjugate(), Vec3d::Zero(), Vec3d::Zero())
-                  : value.InverseDiscardShear();
+    return InverseRigTransform(value);
 }
 
 Transform3d RelativeTo(const Transform3d& value, const Transform3d& parent) noexcept {
-    if (!HasZeroScale(parent.scale)) {
-        return value.RelativeToDiscardShear(parent);
-    }
+    return RemoveRigTransform(value, parent,
+                              Transform3d(Quatd::Identity(), Vec3d::Zero(), Vec3d::Zero()));
+}
 
-    return Transform3d(parent.rotation.Conjugate() * value.rotation,
-                       InverseTransformPoint(parent, value.translation),
-                       DivideByScale(value.scale, parent.scale));
+Transform3d PlacedIn(const Transform3d& value, const Transform3d& parent) noexcept {
+    return PlaceRigTransform(value, parent);
 }
 
 Vec3d InverseTransformVector(const Transform3d& parent, const Vec3d& vector) noexcept {

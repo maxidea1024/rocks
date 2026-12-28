@@ -483,7 +483,7 @@ TEST(RigProgramRun_RecordsEachFailureOnce) {
     scene.Append(1.0);
     (void)t.Emit(RigOpcode::End);
     scene.Start();
-    const RigNodeFailure expected{node, RigNodeError::IndexOutOfRange};
+    const RigNodeFailure expected{node, RigNodeError::IndexOutOfRange, RigElementKey()};
     RigExecuteResult run = scene.Run();
     CHECK(run.isComplete && run.failureCount == 3 && run.firstFailure == expected);
     CHECK(scene.TakeLog(1.0));

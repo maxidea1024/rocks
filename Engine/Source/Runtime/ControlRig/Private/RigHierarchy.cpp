@@ -7,7 +7,7 @@ namespace rocks {
 RigHierarchy::RigHierarchy(Allocator& allocator) noexcept
     : elements_(allocator), links_(allocator), controls_(allocator), curves_(allocator),
       tags_(allocator), metadata_(allocator), indices_(allocator), stack_(allocator),
-      visits_(allocator) {
+      visits_(allocator), ranks_(allocator) {
 }
 
 RigHierarchy::RigHierarchy(RigHierarchy&& other) noexcept
@@ -16,7 +16,8 @@ RigHierarchy::RigHierarchy(RigHierarchy&& other) noexcept
       freeTag_(other.freeTag_), metadata_(Move(other.metadata_)),
       freeMetadata_(other.freeMetadata_), indices_(Move(other.indices_)),
       topologyVersion_(other.topologyVersion_), stack_(Move(other.stack_)),
-      visits_(Move(other.visits_)), visit_(other.visit_) {
+      visits_(Move(other.visits_)), visit_(other.visit_), ranks_(Move(other.ranks_)) {
+    other.MarkRanksStale();
     other.freeTag_ = NoElement;
     other.freeMetadata_ = NoElement;
     other.visit_ = 0;
@@ -39,6 +40,9 @@ RigHierarchy& RigHierarchy::operator=(RigHierarchy&& other) noexcept {
     indices_ = Move(other.indices_);
     stack_ = Move(other.stack_);
     visits_ = Move(other.visits_);
+    ranks_ = Move(other.ranks_);
+    MarkRanksStale();
+    other.MarkRanksStale();
     visit_ = other.visit_;
     // 번호를 기억한 쪽이 어느 객체에서 왔든 다시 찾게 한다.
     topologyVersion_ = math::Max(topologyVersion_, other.topologyVersion_) + 1;
@@ -88,6 +92,10 @@ Result<void> RigHierarchy::CopyFrom(const RigHierarchy& source) noexcept {
         return reserved;
     }
 
+    if (auto reserved = ranks_.TryEnsureCapacity(count * PoseCount); !reserved) {
+        return reserved;
+    }
+
     if (auto reserved = ReserveMetadata(source); !reserved) {
         return reserved;
     }
@@ -104,6 +112,7 @@ Result<void> RigHierarchy::CopyFrom(const RigHierarchy& source) noexcept {
     copy(tags_, source.tags_);
     copy(visits_, source.visits_);
     CopyMetadata(source);
+    MarkRanksStale();
     freeTag_ = source.freeTag_;
     visit_ = source.visit_;
     stack_.Clear();

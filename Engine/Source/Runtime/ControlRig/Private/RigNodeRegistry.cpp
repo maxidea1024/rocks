@@ -148,10 +148,14 @@ bool IsPinSetValid(const RigNodeType& type, Span<const RigNodePin> pins,
         return false;
     }
 
+    if (type.kind == RigNodeKind::Execution) {
+        return executeInputs <= 1 && executeOutputs <= 1 &&
+               (isFixedOnly || executeInputs + executeOutputs == 2);
+    }
+
     // 값 노드는 여러 곳에서 결과를 함께 쓰므로 받은 값을 고치지 않는다.
-    return type.kind == RigNodeKind::Pure ? executeInputs == 0 && executeOutputs == 0 &&
-                                                !hasInOut && (valueOutputs != 0 || isFixedOnly)
-                                          : executeInputs == 1 && executeOutputs == 1;
+    return executeInputs == 0 && executeOutputs == 0 && !hasInOut &&
+           (valueOutputs != 0 || isFixedOnly);
 }
 
 bool IsNodeDataValid(uint32 size, uint32 alignment) noexcept {
@@ -303,10 +307,23 @@ const RegisteredRigNode* RigNodeRegistry::Find(StringView key) const noexcept {
 
 Result<void> RegisterBuiltInRigNodes(RigNodeRegistry& registry) noexcept {
     const Span<const RigNodeType> groups[] = {
-        rig_nodes::ArithmeticNodes(), rig_nodes::RangeNodes(),     rig_nodes::TrigonometryNodes(),
-        rig_nodes::VectorNodes(),     rig_nodes::LogicNodes(),     rig_nodes::MakeNodes(),
-        rig_nodes::RotationNodes(),   rig_nodes::TransformNodes(), rig_nodes::GeometryNodes(),
-        rig_nodes::ArrayNodes(),      rig_nodes::ArrayEditNodes(), rig_nodes::NameNodes(),
+        rig_nodes::ArithmeticNodes(),
+        rig_nodes::RangeNodes(),
+        rig_nodes::TrigonometryNodes(),
+        rig_nodes::VectorNodes(),
+        rig_nodes::LogicNodes(),
+        rig_nodes::MakeNodes(),
+        rig_nodes::RotationNodes(),
+        rig_nodes::TransformNodes(),
+        rig_nodes::GeometryNodes(),
+        rig_nodes::ArrayNodes(),
+        rig_nodes::ArrayEditNodes(),
+        rig_nodes::NameNodes(),
+        rig_nodes::ElementTransformNodes(),
+        rig_nodes::SpaceNodes(),
+        rig_nodes::ControlNodes(),
+        rig_nodes::ParentNodes(),
+        rig_nodes::CurveNodes(),
     };
 
     const usize first = registry.nodes_.Size();

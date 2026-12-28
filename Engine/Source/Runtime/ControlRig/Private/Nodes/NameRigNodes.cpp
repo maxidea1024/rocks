@@ -20,6 +20,9 @@ constexpr uint32 MaxNameInputs = 3;
 constexpr uint32 MaxNumberInputs = 2;
 constexpr uint32 MaxNameResults = 2;
 
+// 기억한 결과를 쓰지 못할 때 명령으로 세는 양이다. 이름 풀의 잠금을 몇 번 지난다.
+constexpr uint64 NameWorkCost = 64;
+
 constexpr RigNodePin NamePin = RigInputPin("Name", Type::Name);
 constexpr RigNodePin ResultNamePin = RigOutputPin("Result", Type::Name);
 
@@ -105,6 +108,12 @@ struct NameWork {
         results.names[index] = context.MakeName(text);
         return text.IsEmpty() || !results.names[index].IsNone();
     }
+
+    // 입력의 이름을 그대로 낸다. 노드가 만들 수 있는 길이보다 긴 이름도 지나간다.
+    bool Keep(uint32 input, uint32 index = 0) const noexcept {
+        results.names[index] = given.names[input];
+        return true;
+    }
 };
 
 using NameWorkFn = bool (*)(const NameWork& work) noexcept;
@@ -128,6 +137,10 @@ void EvaluateName(RigNodeContext& context, const void*, Inputs inputs, Outputs o
     if (memory != nullptr && memory->isKnown && IsSame(memory->inputs, given)) {
         results = memory->results;
     } else {
+        if (!context.Spend(NameWorkCost)) {
+            return;
+        }
+
         // 쓰지 않는 입력은 빈 이름이라 풀에 가지 않는다.
         const Result<NameLease> leases[MaxNameInputs] = {context.NameText(given.names[0]),
                                                          context.NameText(given.names[1]),
@@ -161,6 +174,10 @@ void EvaluateName(RigNodeContext& context, const void*, Inputs inputs, Outputs o
 }
 
 bool Concat(const NameWork& work) noexcept {
+    if (work.texts[0].IsEmpty() || work.texts[1].IsEmpty()) {
+        return work.Keep(work.texts[0].IsEmpty() ? 1 : 0);
+    }
+
     NameText text;
     text.Append(work.texts[0]);
     text.Append(work.texts[1]);
@@ -192,15 +209,17 @@ bool Replace(const NameWork& work) noexcept {
     const StringView old = work.texts[1];
     const auto match = static_cast<RigTextMatch>(work.given.numbers[0]);
     StringView rest = work.texts[0];
-    NameText text;
-    if (old.IsEmpty()) {
-        return work.Make(rest);
+    const bool isFound = !old.IsEmpty() && (match == RigTextMatch::End     ? rest.EndsWith(old)
+                                            : match == RigTextMatch::Start ? rest.StartsWith(old)
+                                                                           : rest.Contains(old));
+    if (!isFound) {
+        return work.Keep(0);
     }
 
+    NameText text;
     if (match == RigTextMatch::End) {
-        const bool isFound = rest.EndsWith(old);
-        text.Append(rest.SliceBytes(0, rest.ByteCount() - (isFound ? old.ByteCount() : 0)));
-        text.Append(isFound ? work.texts[2] : StringView());
+        text.Append(rest.SliceBytes(0, rest.ByteCount() - old.ByteCount()));
+        text.Append(work.texts[2]);
         return work.Make(text.View());
     }
 
@@ -230,6 +249,14 @@ bool IsCharacterStart(char byte) noexcept {
     return (static_cast<uint8>(byte) & 0xC0) != 0x80;
 }
 
+// 떼어 낸 글이다. "_7"처럼 이름이 될 수 없는 글이면 오류가 아니라 빈 이름이다. 그것은 버리는
+// 쪽이고, 남은 이름은 온전하다.
+bool MakeRemoved(const NameWork& work, StringView removed) noexcept {
+    const auto made = work.context.TryMakeName(removed);
+    const bool isNotName = !made && made.Error() == ErrorCode::InvalidArgument;
+    return isNotName || work.Make(removed, 1);
+}
+
 bool Truncate(const NameWork& work) noexcept {
     const StringView text = work.texts[0];
     const bool isFromEnd = work.given.numbers[1] != 0;
@@ -244,10 +271,14 @@ bool Truncate(const NameWork& work) noexcept {
         } while (split != 0 && split != text.ByteCount() && !IsCharacterStart(text.Data()[split]));
     }
 
+    if (split == (isFromEnd ? text.ByteCount() : 0)) {
+        return work.Keep(0);
+    }
+
     const StringView front = text.SliceBytes(0, split);
     const StringView back = text.SliceBytes(split, text.ByteCount() - split);
     const bool isKept = work.Make(isFromEnd ? front : back, 0);
-    return work.Make(isFromEnd ? back : front, 1) && isKept;
+    return MakeRemoved(work, isFromEnd ? back : front) && isKept;
 }
 
 template <RigTextMatch Match>

@@ -1,4 +1,6 @@
+#include <ControlRig/RigControlValueProperties.generated.h>
 #include <ControlRig/RigNodeRegistry.h>
+#include <ControlRig/RigSpaceValueProperties.generated.h>
 #include <ControlRig/RigValueType.generated.h>
 #include <ControlRigTools/ControlRigCatalog.h>
 #include <ControlRigTools/ControlRigGraphSchema.h>
@@ -123,6 +125,77 @@ Result<void> RewriteFields(const TypeSchema& schema, Span<const StringView> fiel
     return properties.TryAppend(bytes.Value().View());
 }
 
+// Get Control Value와 Set Control Value에서 type과 이을 수 있는 핀의 타입이다. 없으면 거짓이다.
+bool FindControlValueType(RigValueType type, RigControlValueType& out) noexcept {
+    // 회전은 각도로 읽고 쓴다. 저절로 바뀐다.
+    const RigValueType wanted = type == RigValueType::Quaternion ? RigValueType::Rotator : type;
+    for (uint32 index = 0; index < RigControlValueTypeCount; ++index) {
+        out = static_cast<RigControlValueType>(index);
+        if (RigPinValueTypeOf(out) == wanted) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// To World Space와 To Rig Space의 것이다. 벡터는 자리로 본다.
+bool FindSpaceValueType(RigValueType type, RigSpaceValueType& out) noexcept {
+    switch (type) {
+    case RigValueType::Vec3:
+        out = RigSpaceValueType::Position;
+        return true;
+    case RigValueType::Quaternion:
+    case RigValueType::Rotator:
+        out = RigSpaceValueType::Rotation;
+        return true;
+    case RigValueType::Transform:
+        out = RigSpaceValueType::Transform;
+        return true;
+    default:
+        return false;
+    }
+}
+
+template <typename T>
+Result<void> WriteType(const TypeSchema& schema, T type, Allocator& allocator,
+                       Array<uint8>& properties) noexcept {
+    const StringView fields[] = {TypeField};
+    return RewriteFields(schema, fields, allocator, properties,
+                         [type](nodegraph::NodePropertyWriter& writer) noexcept {
+                             return writer.WriteEnum(TypeField, type);
+                         });
+}
+
+// 값의 타입을 속성으로 고르는 엔진 노드를 끌어온 핀에 맞춘다. 맞는 타입이 없으면 그대로 둔다.
+Result<void> FitValueType(const RegisteredRigNode& node, const nodegraph::PinDescriptor& from,
+                          Allocator& allocator, Array<uint8>& properties) noexcept {
+    if (node.type.properties == nullptr || !IsRigValuePinType(from.type) ||
+        IsRigArrayPinType(from.type)) {
+        return Result<void>::Success();
+    }
+
+    const TypeSchema& schema = node.type.properties();
+    const RigValueType type = RigPinValueType(from.type);
+    if (&schema == &GeneratedType<RigSpaceValueProperties>::Schema()) {
+        RigSpaceValueType found = RigSpaceValueType::Position;
+        return FindSpaceValueType(type, found) ? WriteType(schema, found, allocator, properties)
+                                               : Result<void>::Success();
+    }
+
+    // 읽는 노드의 값은 출력이고 쓰는 노드의 값은 입력이다. 반대쪽 핀에서 끌어오면 다른 핀에
+    // 이으려는 것이다.
+    const bool isWriter = node.type.kind == RigNodeKind::Execution;
+    const bool isFromOutput = from.direction == nodegraph::PinDirection::Output;
+    RigControlValueType found = RigControlValueType::Float;
+    if (&schema == &GeneratedType<RigControlValueProperties>::Schema() &&
+        isWriter == isFromOutput && FindControlValueType(type, found)) {
+        return WriteType(schema, found, allocator, properties);
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
 
 Result<void> ControlRigGraphSchema::WriteNewNodeProperties(
@@ -175,6 +248,10 @@ Result<void> ControlRigGraphSchema::FitNewNodeToPin(const nodegraph::NodeTypeDes
                                                     Allocator& allocator,
                                                     Array<uint8>& properties) const noexcept {
     const ControlRigCatalogNode* created = catalog_.Find(type.type);
+    if (created != nullptr && created->flow == nullptr) {
+        return FitValueType(created->node, from, allocator, properties);
+    }
+
     const bool picksType = IsFlow(created, Kind::GetVariable) ||
                            IsFlow(created, Kind::SetVariable) || IsFlow(created, Kind::Constant);
     const bool isSwitch = IsFlow(created, Kind::Switch);

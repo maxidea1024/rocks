@@ -50,6 +50,10 @@ Result<uint32> RigHierarchyBuilder::Add(RigElementKind kind, Name name, uint32 p
         return Result<uint32>::Failure(reserved.Error());
     }
 
+    if (auto reserved = rig.ranks_.TryEnsureCapacity(count * RigHierarchy::PoseCount); !reserved) {
+        return Result<uint32>::Failure(reserved.Error());
+    }
+
     if (auto inserted = rig.indices_.Insert(key, element); !inserted) {
         return Result<uint32>::Failure(inserted.Error());
     }
@@ -63,6 +67,7 @@ Result<uint32> RigHierarchyBuilder::Add(RigElementKind kind, Name name, uint32 p
 
     (void)rig.elements_.TryPushBack(added);
     (void)rig.visits_.TryPushBack(0);
+    rig.MarkRanksStale();
     if (parent != NoElement) {
         RigHierarchy::Link link;
         link.parent = parent;
@@ -190,6 +195,7 @@ void RigHierarchyBuilder::FilterLinks(Keep&& keep) noexcept {
     }
 
     (void)rig.links_.TryResize(count);
+    rig.MarkRanksStale();
 }
 
 Result<void> RigHierarchyBuilder::AddParent(uint32 element, uint32 parent,
@@ -357,6 +363,7 @@ void RigHierarchyBuilder::Clear() noexcept {
     rig.indices_.Clear();
     rig.stack_.Clear();
     rig.visits_.Clear();
+    rig.MarkRanksStale();
     ++rig.topologyVersion_;
 }
 

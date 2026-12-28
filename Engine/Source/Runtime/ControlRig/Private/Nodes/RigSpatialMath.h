@@ -49,10 +49,12 @@ Quatd ScaledRotation(const Quatd& rotation, double factor) noexcept;
 // 섞어 ratio가 0에서 1 밖이면 각이 어긋난다. 이것은 어디서나 각에 비례한다.
 Quatd MixedRotation(const Quatd& from, const Quatd& to, double ratio) noexcept;
 
-// 변환을 뒤집거나 parent를 기준으로 바꾼다. 크기가 0인 축은 자리도 크기도 0이다. Core의 함수는 UE와
-// 같아서 세 축이 모두 0인 것의 역이 항등이고, 음수인 크기와 0인 크기가 섞이면 부모를 무시한다.
+// 변환을 뒤집거나, value를 parent를 기준으로 바꾸거나, value를 parent에 붙인다. 크기가 0인 축은
+// 자리도 크기도 0이고 회전은 남는다. Core의 함수는 UE와 같아서 세 축이 모두 0인 것의 역이 항등이고,
+// 음수인 크기와 0인 크기가 섞이면 부모나 회전을 잃는다.
 Transform3d InverseOf(const Transform3d& value) noexcept;
 Transform3d RelativeTo(const Transform3d& value, const Transform3d& parent) noexcept;
+Transform3d PlacedIn(const Transform3d& value, const Transform3d& parent) noexcept;
 
 // 자리와 벡터를 parent의 안으로 옮긴다. 크기가 0인 축의 성분은 0이다.
 Vec3d InverseTransformVector(const Transform3d& parent, const Vec3d& vector) noexcept;

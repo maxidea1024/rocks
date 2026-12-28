@@ -32,9 +32,12 @@ TEST(RigNodeCoverage_EveryNodeAndTypeHasACase) {
             }
         }
 
-        for (const StringView model : ArrayModelNodes()) {
-            if (model == key) {
-                return true;
+        for (const Span<const StringView> tested : {ArrayModelNodes(), ElementTransformNodeTests(),
+                                                    ControlNodeTests(), ParentNodeTests()}) {
+            for (const StringView each : tested) {
+                if (each == key) {
+                    return true;
+                }
             }
         }
 
@@ -43,7 +46,13 @@ TEST(RigNodeCoverage_EveryNodeAndTypeHasACase) {
 
     for (const RegisteredRigNode& node : EngineRigNodes().Nodes()) {
         const bool usesAny = !node.type.anyTypes.IsEmpty();
-        CHECK(usesAny || isTested(node.type.key, Type::Bool, false));
+        const bool isFixedTested = usesAny || isTested(node.type.key, Type::Bool, false);
+        CHECK(isFixedTested);
+        if (!isFixedTested) {
+            fprintf(stderr, "  no case: %.*s\n", static_cast<int>(node.type.key.ByteCount()),
+                    node.type.key.Data());
+        }
+
         for (const Type type : node.type.anyTypes) {
             const bool found = isTested(node.type.key, type, true);
             CHECK(found);

@@ -45,4 +45,31 @@ constexpr RigNodeType PureAnyNode(StringView key, StringView displayName, String
     return type;
 }
 
+// 계층을 바꾸는 노드다.
+constexpr RigNodeType ExecutionNode(StringView key, StringView displayName, StringView category,
+                                    Span<const RigNodePin> pins, RigExecuteFn execute,
+                                    StringView keywords, StringView tooltip) noexcept {
+    RigNodeType type = PureNode(key, displayName, category, pins, nullptr, keywords, tooltip);
+    type.kind = RigNodeKind::Execution;
+    type.execute = execute;
+    return type;
+}
+
+// 속성에 따라 핀이 달라지는 노드로 바꾼다.
+constexpr RigNodeType WithProperties(RigNodeType type, RigPropertiesSchemaFn properties,
+                                     RigDescribePinsFn describePins) noexcept {
+    type.properties = properties;
+    type.describePins = describePins;
+    return type;
+}
+
+// 속성을 설정으로 읽는 노드로 바꾼다.
+template <typename T, Result<void> (*Read)(RigSettingsReader&, T&) noexcept>
+constexpr RigNodeType WithSettings(RigNodeType type) noexcept {
+    type.settingsSize = sizeof(T);
+    type.settingsAlign = alignof(T);
+    type.readSettings = &ReadRigSettings<T, Read>;
+    return type;
+}
+
 } // namespace rocks::rig_nodes

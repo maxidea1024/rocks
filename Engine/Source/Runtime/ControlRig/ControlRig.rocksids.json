@@ -325,8 +325,36 @@
     },
     {
       "kind": "field",
+      "name": "rocks::RigControlValueProperties::type",
+      "id": "b572cbf12a7640e193ebe00fe003027c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigParentTargetProperties::target",
+      "id": "1966fa38e40748a19efb874ffeaaf095",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigParentWeightProperties::isPerComponent",
+      "id": "0e63c1a3f0a341e5985bb36ada00a122",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::RigPinCountProperties::count",
       "id": "7a18c1fa83c74d66a680992994402cb1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RigSpaceValueProperties::type",
+      "id": "dd154d340dd1410babd2d633608fb96c",
       "aliases": [],
       "retired": false
     },
@@ -423,6 +451,20 @@
     },
     {
       "kind": "type",
+      "name": "rocks::RigControlValueProperties",
+      "id": "94ae2a543bad4c8c8dd8eb4904a66810",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigControlValueType",
+      "id": "0b9df81c07ca47e1834fec8988ec0e8f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::RigElementKind",
       "id": "e5bc8d32a2c246858f3df7a58a1a2063",
       "aliases": [],
@@ -437,6 +479,27 @@
     },
     {
       "kind": "type",
+      "name": "rocks::RigParentTarget",
+      "id": "711a112b975c4356802adc399d9fe27b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigParentTargetProperties",
+      "id": "82b754ce405a4d4a99d0122bd40094d7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigParentWeightProperties",
+      "id": "306d3bd30ae84ca1a50399c4112de92e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::RigPinCountProperties",
       "id": "92344cd3eac54ebc8ddd570769cdf717",
       "aliases": [],
@@ -446,6 +509,27 @@
       "kind": "type",
       "name": "rocks::RigRotationOrder",
       "id": "fae80427df77488eb03fe9442d4b6e82",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigSpace",
+      "id": "e9e79a60966d4780a0d3e01906513a2b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigSpaceValueProperties",
+      "id": "1b6c506a4db749168022aa45a679bfe8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RigSpaceValueType",
+      "id": "01326f49d94146c98da46c3ec9805551",
       "aliases": [],
       "retired": false
     },

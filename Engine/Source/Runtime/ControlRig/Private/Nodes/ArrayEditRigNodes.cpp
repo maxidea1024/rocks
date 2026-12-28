@@ -94,18 +94,23 @@ void ExecuteAppend(RigExecutionContext& context, const void*, Inputs inputs,
                    Outputs outputs) noexcept {
     const RigArray& items = inputs[0].AsArray();
     const uint32 count = CountOf(outputs[0]);
-    // 자기를 이으면 늘린 뒤에는 items도 길어진다.
     const uint32 added = items.Count();
     if (SpendItems(context, items.Type(), added) && context.Resize(outputs[0], count + added)) {
         MoveItems(outputs[0], count, items, 0, added);
     }
 }
 
-// 음수의 길이는 뜻이 없다.
+// 음수의 길이는 뜻이 없다. 배열의 한도를 넘는 길이는 명령으로 세기 전에 거른다. 그러지 않으면 오류
+// 대신 rig의 실행이 멈춘다.
 bool ReadLength(RigNodeContext& context, const RigValueView& value, uint32& out) noexcept {
     const int32 length = value.Get<int32>();
     if (length < 0) {
         context.Fail(RigNodeError::InvalidValue);
+        return false;
+    }
+
+    if (static_cast<uint32>(length) > RigArray::MaxCount) {
+        context.Fail(RigNodeError::LimitExceeded);
         return false;
     }
 
@@ -148,10 +153,8 @@ void ExecuteReverse(RigExecutionContext& context, const void*, Inputs, Outputs o
 
 constexpr RigNodeType Edit(StringView key, StringView displayName, Span<const RigNodePin> pins,
                            RigExecuteFn execute, StringView keywords, StringView tooltip) noexcept {
-    RigNodeType type =
-        PureAnyNode(key, displayName, "Array", pins, ArrayTypes, nullptr, keywords, tooltip);
-    type.kind = RigNodeKind::Execution;
-    type.execute = execute;
+    RigNodeType type = ExecutionNode(key, displayName, "Array", pins, execute, keywords, tooltip);
+    type.anyTypes = ArrayTypes;
     return type;
 }
 

@@ -147,10 +147,13 @@ TEST(ControlRigEdit_NewEventsAreNamed) {
 }
 
 // from에서 끌어 만든 type 노드다.
-Guid AddFitted(GraphScene& scene, StringView type, nodegraph::PinTypeId from) noexcept {
+Guid AddFitted(GraphScene& scene, StringView type, nodegraph::PinTypeId from,
+               bool isFromOutput = true) noexcept {
     ToolsEnv& env = scene.env;
     Array<uint8> bytes = NewProperties(scene, type, true);
-    const nodegraph::PinDescriptor pin = nodegraph::OutputPin(env.N("From"), from, "From");
+    const nodegraph::PinDescriptor pin = isFromOutput
+                                             ? nodegraph::OutputPin(env.N("From"), from, "From")
+                                             : nodegraph::InputPin(env.N("From"), from, "From");
     CHECK(env.Catalog().Schema().FitNewNodeToPin(Descriptor(env, type), pin, env.allocator, bytes));
     return scene.Add(type, bytes);
 }
@@ -194,6 +197,52 @@ TEST(ControlRigEdit_NewNodesFitThePin) {
         CHECK(TypeOfPin(scene, AddFitted(scene, ControlRigGetVariableNodeKey, type), "Value") ==
               usual);
     }
+}
+
+// 값의 타입을 속성으로 고르는 엔진 노드도 핀을 따른다.
+TEST(ControlRigEdit_NewEngineNodesFitThePin) {
+    ToolsEnv env;
+    REQUIRE(env.ready && RegisterBuiltInRigNodes(env.nodes) && env.documentNodes.Update());
+    GraphScene scene(env);
+    const auto pinOf = [](RigValueType type, bool isArray = false) noexcept {
+        return RigPinTypeOf(type, isArray);
+    };
+    const nodegraph::PinTypeId usual = pinOf(RigValueType::Float);
+    for (const RigValueType type :
+         {RigValueType::Bool, RigValueType::Int, RigValueType::Vec2, RigValueType::Vec3,
+          RigValueType::Rotator, RigValueType::Transform}) {
+        const nodegraph::PinTypeId pin = pinOf(type);
+        CHECK(TypeOfPin(scene, AddFitted(scene, "Rig.SetControlValue", pin), "Value") == pin);
+        CHECK(TypeOfPin(scene, AddFitted(scene, "Rig.GetControlValue", pin, false), "Value") ==
+              pin);
+        // 읽는 노드로 끌어온 출력은 Initial 같은 다른 핀에 잇는 것이다.
+        CHECK(TypeOfPin(scene, AddFitted(scene, "Rig.GetControlValue", pin), "Value") == usual);
+        CHECK(TypeOfPin(scene, AddFitted(scene, "Rig.SetControlValue", pin, false), "Value") ==
+              usual);
+    }
+
+    const nodegraph::PinTypeId turn = pinOf(RigValueType::Quaternion);
+    CHECK(TypeOfPin(scene, AddFitted(scene, "Rig.SetControlValue", turn), "Value") ==
+          pinOf(RigValueType::Rotator));
+    for (const nodegraph::PinTypeId other :
+         {pinOf(RigValueType::Name), pinOf(RigValueType::Vec3, true), RigExecutionPinType}) {
+        CHECK(TypeOfPin(scene, AddFitted(scene, "Rig.SetControlValue", other), "Value") == usual);
+        CHECK(TypeOfPin(scene, AddFitted(scene, "Rig.ToWorldSpace", other), "Value") ==
+              pinOf(RigValueType::Vec3));
+    }
+
+    for (const bool isFromOutput : {true, false}) {
+        for (const RigValueType type :
+             {RigValueType::Vec3, RigValueType::Quaternion, RigValueType::Transform}) {
+            const Guid node = AddFitted(scene, "Rig.ToRigSpace", pinOf(type), isFromOutput);
+            CHECK(TypeOfPin(scene, node, "Value") == pinOf(type) &&
+                  TypeOfPin(scene, node, "Result") == pinOf(type));
+        }
+    }
+
+    // 속성이 없는 노드는 그대로다.
+    CHECK(TypeOfPin(scene, AddFitted(scene, "Rig.GetTransform", turn), "Transform") ==
+          pinOf(RigValueType::Transform));
 }
 
 TEST(ControlRigEdit_PastedEventsGetNewNames) {

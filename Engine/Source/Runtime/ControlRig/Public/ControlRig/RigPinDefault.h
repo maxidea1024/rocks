@@ -3,6 +3,7 @@
 #include <Base/Types.h>
 #include <ControlRig/RigElementKind.h>
 #include <ControlRig/RigValueType.h>
+#include <Core/Math/Color.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Math/Vector2.h>
 #include <Core/Math/Vector3.h>
@@ -38,6 +39,10 @@ struct RigPinDefault {
 
     constexpr RigPinDefault(Rotator<double> value) noexcept
         : numbers{value.pitch, value.yaw, value.roll} {
+    }
+
+    constexpr RigPinDefault(const LinearColor& value) noexcept
+        : numbers{value.r, value.g, value.b, value.a} {
     }
 
     constexpr RigPinDefault(StringView value) noexcept : name(value) {

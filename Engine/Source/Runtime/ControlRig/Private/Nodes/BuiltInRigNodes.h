@@ -30,5 +30,15 @@ Span<const RigNodeType> ArrayNodes() noexcept;
 Span<const RigNodeType> ArrayEditNodes() noexcept;
 // 이름의 글을 다루기다.
 Span<const RigNodeType> NameNodes() noexcept;
+// 요소의 변환을 읽고 쓰기다.
+Span<const RigNodeType> ElementTransformNodes() noexcept;
+// 다른 요소나 World를 기준으로 읽고 쓰기다.
+Span<const RigNodeType> SpaceNodes() noexcept;
+// 컨트롤의 값, 제한, 오프셋, 모양이다.
+Span<const RigNodeType> ControlNodes() noexcept;
+// 따르는 부모와 가중이다.
+Span<const RigNodeType> ParentNodes() noexcept;
+// 커브의 값이다.
+Span<const RigNodeType> CurveNodes() noexcept;
 
 } // namespace rocks::rig_nodes

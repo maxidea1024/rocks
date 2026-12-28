@@ -15,7 +15,7 @@ uint32 RigNodeContext::FindElement(const RigElementRef& element) noexcept {
         last < hierarchy_->ElementCount() && hierarchy_->Key(last) == element.key;
     const uint32 found = isCurrent ? last : hierarchy_->Find(element.key);
     if (found == RigHierarchy::NoElement) {
-        Fail(RigNodeError::MissingElement);
+        Fail(RigNodeError::MissingElement, element.key);
     }
 
     return found;
@@ -38,7 +38,7 @@ uint32 RigNodeContext::FindElement(const RigValueView& element, RigElementKind k
         return found;
     }
 
-    Fail(RigNodeError::WrongElementKind);
+    Fail(RigNodeError::WrongElementKind, hierarchy_->Key(found));
     return RigHierarchy::NoElement;
 }
 
@@ -92,50 +92,52 @@ Result<NameLease> RigNodeContext::NameText(Name name) noexcept {
                          : runner_->program_->names_->Acquire(name);
 }
 
-Name RigNodeContext::MakeName(StringView text) noexcept {
+Result<Name> RigNodeContext::TryMakeName(StringView text) noexcept {
     if (text.IsEmpty()) {
-        return Name();
+        return Result<Name>::Success(Name());
     }
 
     if (text.ByteCount() > MaxNameBytes) {
-        Fail(RigNodeError::LimitExceeded);
-        return Name();
+        return Result<Name>::Failure(ErrorCode::CapacityExceeded);
     }
 
-    NamePool& names = *runner_->program_->names_;
-    auto name = names.TryFind(text);
-    if (!name && name.Error() == ErrorCode::NotFound) {
-        // 캐릭터마다 거는 한도는 만들기에 걸지 않는다. 같은 rig의 둘째 캐릭터는 첫 캐릭터가 만든
-        // 이름을 쓰므로 만들기의 이름은 캐릭터의 수만큼 늘지 않는다.
-        const bool isConstruction = event_ == RigEvent::Construction;
-        if ((!isConstruction && runner_->newNameCount_ >= RigProgramRunner::MaxNewNames) ||
-            !runner_->nameBudget_->TryTake()) {
-            Fail(RigNodeError::LimitExceeded);
-            return Name();
-        }
-
-        name = names.TryIntern(text);
-        if (!name) {
-            runner_->nameBudget_->GiveBack();
-        } else if (!isConstruction) {
-            ++runner_->newNameCount_;
-        }
+    // 캐릭터마다 거는 한도는 만들기에 걸지 않는다. 같은 rig의 둘째 캐릭터는 첫 캐릭터가 만든 이름을
+    // 쓰므로 만들기의 이름은 캐릭터의 수만큼 늘지 않는다.
+    const bool isCounted = event_ != RigEvent::Construction;
+    uint32 remaining = isCounted ? RigProgramRunner::MaxNewNames - runner_->newNameCount_ : 1;
+    auto name = runner_->nameBudget_->FindOrMake(*runner_->program_->names_, text, remaining);
+    if (isCounted) {
+        runner_->newNameCount_ = RigProgramRunner::MaxNewNames - remaining;
     }
 
-    if (name && !name.Value().IsNone()) {
+    // 풀은 "_7"과 "None"을 빈 이름으로 읽는다.
+    if (name && name.Value().IsNone()) {
+        return Result<Name>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return name;
+}
+
+Name RigNodeContext::MakeName(StringView text) noexcept {
+    const auto name = TryMakeName(text);
+    if (name) {
         return name.Value();
     }
 
-    const ErrorCode error = name ? ErrorCode::InvalidArgument : name.Error();
+    const ErrorCode error = name.Error();
     Fail(error == ErrorCode::OutOfMemory        ? RigNodeError::OutOfMemory
          : error == ErrorCode::CapacityExceeded ? RigNodeError::LimitExceeded
                                                 : RigNodeError::InvalidValue);
     return Name();
 }
 
-void RigNodeContext::Fail(RigNodeError error) noexcept {
-    ROCKS_ASSERT(static_cast<uint32>(error) < RigNodeErrorCount);
-    errors_ |= 1u << static_cast<uint32>(error);
+void RigNodeContext::Fail(RigNodeError error, const RigElementKey& element) noexcept {
+    const uint32 index = static_cast<uint32>(error);
+    ROCKS_ASSERT(index < RigNodeErrorCount);
+    if ((errors_ & (1u << index)) == 0) {
+        errors_ |= 1u << index;
+        failedElements_[index] = element;
+    }
 }
 
 RigHierarchyBuilder* RigExecutionContext::Builder() noexcept {

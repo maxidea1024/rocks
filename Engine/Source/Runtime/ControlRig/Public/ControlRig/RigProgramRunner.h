@@ -166,7 +166,9 @@ private:
     // 거짓이면 명령의 한도를 넘었다.
     bool RunCopy(const Copy& copy, Run& run) noexcept;
     uint32 FindJump(const RigInstruction& instruction, uint32 next) const noexcept;
-    void Record(uint32 node, uint32 errors, RigExecuteResult& result) noexcept;
+    // elements는 오류마다의 요소다. 비어 있으면 요소가 없는 오류다.
+    void Record(uint32 node, uint32 errors, RigExecuteResult& result,
+                Span<const RigElementKey> elements = Span<const RigElementKey>()) noexcept;
     // 실행하는 노드 하나가 쓰는 메모리다. 할당하지 못하면 nullptr이다.
     void* ScratchMemory(usize bytes) noexcept;
 

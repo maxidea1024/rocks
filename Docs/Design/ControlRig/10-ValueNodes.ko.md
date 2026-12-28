@@ -83,8 +83,8 @@
 | 노드 | 규칙 |
 |---|---|
 | `Combine Rotations`, `Combine Transforms` | `First`를 먼저, `Then`을 나중에 한다. 9.3절의 `Offset`이 `First`다 |
-| `Inverse` | `Quaternion`, `Transform`. 크기가 0인 축은 0이다. UE는 세 축이 모두 0이면 항등을 낸다 |
-| `Make Relative`, `Make Absolute` | `Vec3`, `Quaternion`, `Transform`: 부모 기준으로, 부모에서 global로. 부모의 핀은 `Transform`이고, `Quaternion`은 부모의 회전만 본다. 크기가 0인 축은 0이다. UE의 `Transform`은 음수인 크기가 섞여 있으면 0인 축이 있는 부모를 무시한다 |
+| `Inverse` | `Quaternion`, `Transform`. `Combine Transforms`로 원래 변환 뒤에 하면 항등이다. 크기가 0인 축은 0이다. UE는 세 축이 모두 0이면 항등을 내고, 거울인(음수인 크기가 홀수 개) 변환의 회전을 거꾸로 돌린다 |
+| `Make Relative`, `Make Absolute` | `Vec3`, `Quaternion`, `Transform`: 부모 기준으로, 부모에서 global로. 부모의 핀은 `Transform`이고, `Quaternion`은 부모의 회전만 본다. 크기가 0인 축은 0이다. 아래의 "0과 음수인 크기"를 본다 |
 | `Axis Angle To Rotation`(축 X), `Rotation To Axis Angle` | 라디안. 축의 길이가 0이면 항등이고 `InvalidValue`. 나오는 각은 −π보다 크고 π 이하다. 돌지 않으면 축 X와 0이다 |
 | `Euler To Rotation`, `Rotation To Euler` | `Rotator`와 `RigRotationOrder` |
 | `Rotation Between` | 벡터 둘의 가장 짧은 회전. 반대 방향이면 수직인 축 하나를 늘 같은 것으로 고른다(UE와 같은 축). UE는 약 1.4e-4 라디안 안이면 반대 방향으로 보고, 여기는 1e-8까지 정확히 돌린다. 길이가 0인 것이 있으면 항등이고 `InvalidValue` |
@@ -105,6 +105,7 @@
 | `Is In Box`, `Distance To Box` | `Point`, `Minimum`, `Maximum`. 안이면 거리는 0이다 |
 | `Axes To Rotation` | `X`, `Y` → 회전. `X`는 그대로, `Y`는 직각으로 맞춘다. 나란하면 `X`만 맞추고 `InvalidValue` |
 
+- **0과 음수인 크기.** 변환을 곱하거나 부모 기준으로 바꾸는 노드는 어느 쪽에든 크기가 0인 축이 있으면 행렬을 거치지 않고 회전끼리 곱한다. 계층의 부모와 같은 계산이다(`RigTransformMath.h`). UE는 음수인 크기와 0인 크기가 섞이면 회전을 항등으로 잃거나 부모를 무시한다.
 - **차례.** UE의 변환 곱(`A * B`)은 `A`가 먼저이고 사원수의 곱은 `B`가 먼저다. 그래서 `Multiply`라는 이름을 쓰지 않는다. UE rig를 가져올 때(CTR13) 사원수의 곱은 핀을 바꿔 잇는다.
 - **`Accumulate Transforms`**: 부모의 번호가 비면 바로 앞이 부모다. −1은 `Root`가 부모다. 자기나 뒤의 번호면 `Root`로 보고 `InvalidValue`를 알린다(UE는 알리지 않는다). 번호의 수가 변환의 수와 다르면 빈 배열을 내고 `InvalidValue`를 알린다. `To Global`이 거짓이면 global을 받아 local을 낸다. 쓸 수 없는 항목(유한하지 않거나 회전의 길이가 0)은 부모와 같은 자리로 본다. 원점으로 두면 그 자식이 모두 원점으로 튄다. local을 낼 때는 그 항목의 자식도 항등이다.
 - **상자와 반직선**은 값 타입을 두지 않는다. 상자는 최소와 최대, 반직선은 시작과 방향인 `Vec3` 둘이다. UE의 상자 노드 열한 개 가운데 나머지(밀기, 넓히기, 부피 등)는 벡터의 셈으로 된다.
@@ -135,7 +136,7 @@
 | `Add To Array` | 실행 | → `Index`. 더하지 못했으면 −1 |
 | `Insert Into Array` | 실행 | 그 번호의 앞에 넣는다. 음수는 뒤에서 세므로 −1은 마지막 원소의 앞이다. 밖이면 가까운 끝이다 |
 | `Remove From Array` | 실행 | 번호로 지운다 |
-| `Append`, `Set Array Length`, `Fill Array`, `Clear Array`, `Reverse Array` | 실행 | `Fill`은 길이와 값을 받는다. 길이가 음수면 `InvalidValue`이고 아무것도 하지 않는다. 늘어난 자리는 타입의 기본값이다 |
+| `Append`, `Set Array Length`, `Fill Array`, `Clear Array`, `Reverse Array` | 실행 | `Fill`은 길이와 값을 받는다. 길이가 음수면 `InvalidValue`, 배열의 한도를 넘으면 `LimitExceeded`이고 아무것도 하지 않는다. 한도를 명령으로 세기 전에 보므로 rig가 멈추지 않는다. 늘어난 자리는 타입의 기본값이다 |
 
 - **받는 타입.** 모든 타입이다. 견주는 노드(`Find In Array`, `Unique`, `Intersection`, `Exclude`, `Difference`)는 `PoseItem`을 뺀다. 요소로 찾는 것은 `Find Pose Item`이다.
 - UE의 `Difference`도 양쪽을 모두 낸다. 이름만 보고 앞의 것에서 뒤의 것을 뺀 것으로 알기 쉬워 `Exclude`를 따로 둔다. `Union`은 `Join Arrays`와 `Unique`다. `Clone`은 필요하지 않다. 값 노드의 결과는 늘 새 배열이다.
@@ -151,13 +152,14 @@
 | `Concat Names` | `A` 뒤에 `B` |
 | `Append Number` | `Name`, `Number`, `Digits`(1) → `Name`. 모자란 자리는 0으로 채운다. 예: `finger`, 3, 2 → `finger03`. 음수는 앞에 `-`를 붙인다. `Digits`는 0에서 10으로 자른다 |
 | `Replace In Name` | `Name`에서 `Old`를 `New`로. `Match`(9.7절): `Anywhere`면 모두, `Start`와 `End`면 그 자리만. `Old`가 비면 그대로다. 넣은 글에서는 다시 찾지 않는다 |
-| `Truncate Name` | `Count`(1) 글자를 뗀다. `From End`(참)가 거짓이면 앞에서 뗀다 → `Result`, `Removed`. `Count`가 0 이하면 그대로다 |
+| `Truncate Name` | `Count`(1) 글자를 뗀다. `From End`(참)가 거짓이면 앞에서 뗀다 → `Result`, `Removed`. `Count`가 0 이하면 그대로다. 뗀 글이 이름이 될 수 없으면(`finger_7`에서 `_7`) `Removed`는 빈 이름이고 오류가 아니다 |
 | `Name Starts With`, `Name Ends With`, `Name Contains` | 찾는 글이 비면 참이다 |
 | `Is Name Empty` | |
-| `Get Number Suffix` | 글의 끝에 이어진 숫자 → `Number`, `Found`. 예: `finger_12`와 `finger12`는 12, `finger03`은 3. `int32`를 넘으면 `Found`가 거짓이다 |
+| `Get Number Suffix` | 글의 끝에 이어진 숫자 → `Number`, `Found`. 예: `finger_12`와 `finger12`는 12, `finger03`은 3. `int32`를 넘으면 `Found`가 거짓이다. 없으면 `Number`는 0이다(UE는 −1) |
 
 - **빈 이름은 빈 글이다.** 이름 풀은 빈 이름을 "None"으로 적지만 노드는 그렇게 보지 않는다. 결과가 이름이 될 수 없는 글(예: `_7`)이면 `InvalidValue`이고 빈 이름이다.
 - 글자는 UTF-8의 코드 포인트로 센다.
+- 바뀌지 않은 이름은 다시 만들지 않고 그대로 낸다. 노드가 만들 수 있는 길이보다 긴 이름도 지나간다.
 - **한도**(CTRD19). 이름 풀의 이름은 지워지지 않고 엔진 전체에 한도가 있다(기본 65,536개, 16MB). 잘못 만든 rig 하나가 매 프레임 새 이름을 만들어 풀을 채우면 엔진의 다른 곳이 이름을 만들지 못한다. 그래서 셋을 둔다. 넘으면 `LimitExceeded`이고 빈 이름이다.
 
 | 한도 | 값 |
@@ -166,8 +168,8 @@
 | 모든 rig의 노드가 함께 새로 만드는 이름 | 16,384개 |
 | 인스턴스 하나가 만들기가 아닌 이벤트에서 새로 만드는 이름 | 만들기 한 번에 1,024개 |
 
-- 이미 있는 이름은 세지 않는다. 같은 rig의 둘째 캐릭터는 첫 캐릭터가 만든 이름을 쓰므로 캐릭터의 수만큼 늘지 않는다. 만들기 이벤트에 인스턴스의 한도를 걸지 않는 까닭도 이것이다. 걸면 깃털 5,000개를 만드는 rig의 첫 캐릭터만 실패한다.
-- **비용.** 이름 풀은 잠금 하나를 지난다. 캐릭터 수백이 매 프레임 이름을 만들면 서로 기다린다. 그래서 이름 노드는 앞의 입력과 결과를 상태에 기억하고(`Cache`, 4.4절), 입력이 같으면 풀에 가지 않는다. 실패한 결과는 기억하지 않으므로 고칠 때까지 매번 알린다.
+- 이미 있는 이름은 세지 않는다. 여러 스레드가 같은 새 이름을 함께 만들어도 한 번만 센다(`RigNameBudget::FindOrMake`). 같은 rig의 둘째 캐릭터는 첫 캐릭터가 만든 이름을 쓰므로 캐릭터의 수만큼 늘지 않는다. 만들기 이벤트에 인스턴스의 한도를 걸지 않는 까닭도 이것이다. 걸면 깃털 5,000개를 만드는 rig의 첫 캐릭터만 실패한다.
+- **비용.** 이름 풀은 잠금 하나를 지난다. 캐릭터 수백이 매 프레임 이름을 만들면 서로 기다린다. 그래서 이름 노드는 앞의 입력과 결과를 상태에 기억하고(`Cache`, 4.4절), 입력이 같으면 풀에 가지 않는다. 실패한 결과는 기억하지 않으므로 고칠 때까지 매번 알린다. 풀에 갈 때마다 명령 64개로 센다(7.6절).
 - 글자열 타입과 그 노드는 두지 않는다(3.1절). 숫자를 이름에 붙이는 일은 `Append Number`가 한다.
 
 ## 10.8 시간과 곡선

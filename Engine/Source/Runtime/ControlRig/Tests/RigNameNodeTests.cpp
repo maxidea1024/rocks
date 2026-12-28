@@ -1,7 +1,10 @@
 #include "RigNodeCase.h"
 
+#include <Base/InitializerList.h>
 #include <ControlRig/RigNameBudget.h>
 #include <ControlRig/RigTextMatch.h>
+#include <Platform/Sync.h>
+#include <Platform/Thread.h>
 
 // 이름의 글을 다루는 노드를 시험한다(Docs/Design/ControlRig 10.7절과 10.11절).
 using namespace rocks;
@@ -370,6 +373,135 @@ TEST(RigNameNodes_LimitNewNamesOfAllRigs) {
     invalid.Input(2).Get<bool>() = false;
     CHECK(ErrorOf(invalid.Run()) == RigNodeError::InvalidValue);
     CHECK(one.Count() == 1 && !invalid.Output(1).Get<Name>().IsNone());
+}
+
+// 버리는 쪽이 이름이 될 수 없는 글이어도 남은 이름은 온전하므로 오류가 아니다.
+TEST(RigNameNodes_TheRemovedTextNeedNotBeAName) {
+    RigNodeProbe probe("Rig.Name.Truncate", Type::Float);
+    probe.Input(0).Get<Name>() = probe.Text("finger_7");
+    probe.Input(1).Get<int32>() = 2;
+    for (uint32 run = 0; run < 2; ++run) {
+        CHECK(probe.Run().failureCount == 0);
+        CHECK(probe.Output(0).Get<Name>() == probe.Text("finger") &&
+              probe.Output(1).Get<Name>().IsNone());
+    }
+
+    // 한도에 걸린 것은 그대로 알린다.
+    RigNameBudget none(0);
+    REQUIRE(probe.runner.Create(probe.program, probe.hierarchy, none));
+    (void)probe.Text("gate");
+    probe.Input(0).Get<Name>() = probe.Text("gate_open");
+    probe.Input(1).Get<int32>() = 5;
+    CHECK(ErrorOf(probe.Run()) == RigNodeError::LimitExceeded);
+}
+
+// 바뀌지 않은 이름은 노드가 만들 수 있는 길이보다 길어도 그대로 나온다.
+TEST(RigNameNodes_UnchangedNamesPassThrough) {
+    char letters[RigNodeContext::MaxNameBytes + 40];
+    for (char& letter : letters) {
+        letter = 'a';
+    }
+
+    const StringView text(letters, sizeof(letters));
+    for (const StringView key : {"Rig.Name.Concat", "Rig.Name.Replace", "Rig.Name.Truncate"}) {
+        RigNodeProbe probe(key, Type::Float);
+        const Name name = probe.Text(text);
+        probe.Input(0).Get<Name>() = name;
+        if (key == "Rig.Name.Truncate") {
+            probe.Input(1).Get<int32>() = 0;
+        }
+
+        CHECK(probe.Run().failureCount == 0 && probe.Output(0).Get<Name>() == name);
+        if (key == "Rig.Name.Concat") {
+            const Name first = probe.Input(0).Get<Name>();
+            probe.Input(0).Get<Name>() = probe.Input(1).Get<Name>();
+            probe.Input(1).Get<Name>() = first;
+            CHECK(probe.Run().failureCount == 0 && probe.Output(0).Get<Name>() == name);
+        } else if (key == "Rig.Name.Replace") {
+            // 찾는 글이 없어도 그대로다.
+            probe.Input(1).Get<Name>() = probe.Text("b");
+            CHECK(probe.Run().failureCount == 0 && probe.Output(0).Get<Name>() == name);
+        } else {
+            CHECK(probe.Output(1).Get<Name>().IsNone());
+        }
+    }
+}
+
+// 이름 풀이 차서 만들지 못한 이름은 세지 않는다.
+TEST(RigNameNodes_AFullPoolIsNotCounted) {
+    SystemAllocator allocator;
+    NamePool names(allocator);
+    NamePoolConfig config;
+    config.maxEntries = 2;
+    REQUIRE(names.Initialize(config));
+    RigNameBudget budget;
+    uint32 remaining = 10;
+    CHECK(budget.FindOrMake(names, "one", remaining) && budget.FindOrMake(names, "two", remaining));
+    CHECK(budget.FindOrMake(names, "three", remaining).Error() == ErrorCode::CapacityExceeded);
+    CHECK(budget.FindOrMake(names, "ONE", remaining));
+    CHECK(budget.Count() == 2 && remaining == 8);
+    CHECK(names.Shutdown());
+}
+
+namespace {
+
+// 스레드 하나가 만드는 이름들이다. 모두 같은 때에 시작한다.
+struct NameMaker {
+    static constexpr uint32 Count = 200;
+
+    static void Run(void* data) noexcept {
+        NameMaker& self = *static_cast<NameMaker*>(data);
+        (void)self.start->Wait();
+        for (uint32 number = 0; number < Count; ++number) {
+            char text[] = "name_a000";
+            text[6] = static_cast<char>('0' + number / 100);
+            text[7] = static_cast<char>('0' + number / 10 % 10);
+            text[8] = static_cast<char>('0' + number % 10);
+            self.isDone =
+                self.budget->FindOrMake(*self.names, text, self.remaining).IsOk() && self.isDone;
+        }
+    }
+
+    RigNameBudget* budget = nullptr;
+    NamePool* names = nullptr;
+    platform::ManualResetEvent* start = nullptr;
+    uint32 remaining = Count;
+    bool isDone = true;
+};
+
+} // namespace
+
+// 여러 스레드가 같은 새 이름을 함께 만들어도 이름 하나를 한 번만 센다. 두 번 세면 한도가 모자라
+// 실패한다.
+TEST(RigNameNodes_SharedNewNamesAreCountedOnce) {
+    SystemAllocator allocator;
+    for (uint32 round = 0; round < 4; ++round) {
+        RigNameBudget budget(NameMaker::Count);
+        NamePool fresh(allocator);
+        REQUIRE(fresh.Initialize());
+        platform::ManualResetEvent start;
+        constexpr uint32 ThreadCount = 4;
+        NameMaker makers[ThreadCount];
+        platform::Thread threads[ThreadCount];
+        for (uint32 index = 0; index < ThreadCount; ++index) {
+            makers[index].budget = &budget;
+            makers[index].names = &fresh;
+            makers[index].start = &start;
+            REQUIRE(threads[index].Start(&NameMaker::Run, &makers[index]) ==
+                    platform::ThreadStatus::Success);
+        }
+
+        start.Signal();
+        uint32 made = 0;
+        for (uint32 index = 0; index < ThreadCount; ++index) {
+            CHECK(threads[index].Join() == platform::ThreadStatus::Success);
+            CHECK(makers[index].isDone);
+            made += NameMaker::Count - makers[index].remaining;
+        }
+
+        CHECK(budget.Count() == NameMaker::Count && made == NameMaker::Count);
+        CHECK(fresh.Shutdown());
+    }
 }
 
 // 만들기에서는 인스턴스의 한도를 세지 않고, 만들기를 실행하면 다시 센다.

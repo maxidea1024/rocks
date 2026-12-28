@@ -55,7 +55,7 @@ void EvaluateCombine(RigNodeContext& context, const void*, Inputs inputs,
     Transform3d then;
     if (ReadTransform(context, inputs[0].Get<Transform3d>(), first) &&
         ReadTransform(context, inputs[1].Get<Transform3d>(), then)) {
-        WriteTransform(context, Transform3d::MultiplyDiscardShear(first, then), outputs[0]);
+        WriteTransform(context, PlacedIn(first, then), outputs[0]);
     }
 }
 
@@ -101,7 +101,7 @@ void EvaluateMakeAbsolute(RigNodeContext& context, const void*, Inputs inputs,
     } else if (inputs[0].Type() == Type::Quaternion) {
         WriteRotation(context, parent.rotation * inputs[0].Get<Quatd>(), outputs[0]);
     } else if (Transform3d value; ReadTransform(context, inputs[0].Get<Transform3d>(), value)) {
-        WriteTransform(context, Transform3d::MultiplyDiscardShear(value, parent), outputs[0]);
+        WriteTransform(context, PlacedIn(value, parent), outputs[0]);
     }
 }
 
@@ -191,7 +191,7 @@ void EvaluateMirror(RigNodeContext& context, const void*, Inputs inputs, Outputs
     Transform3d local = RelativeTo(value, center);
     local.translation = MirrorPoint(local.translation, axis);
     local.rotation = MirrorRotation(local.rotation, axis, flip);
-    WriteTransform(context, Transform3d::MultiplyDiscardShear(local, center), outputs[0]);
+    WriteTransform(context, PlacedIn(local, center), outputs[0]);
 }
 
 void EvaluateAccumulate(RigNodeContext& context, const void*, Inputs inputs,
@@ -236,8 +236,7 @@ void EvaluateAccumulate(RigNodeContext& context, const void*, Inputs inputs,
         Transform3d value;
         const bool isUsable = (!isKnown || ReadTransform(context, globals[parent], space)) &&
                               ReadTransform(context, transforms[index], value);
-        const Transform3d result =
-            isToGlobal ? Transform3d::MultiplyDiscardShear(value, space) : RelativeTo(value, space);
+        const Transform3d result = isToGlobal ? PlacedIn(value, space) : RelativeTo(value, space);
         const bool isFinite =
             result.rotation.IsFinite() && result.translation.IsFinite() && result.scale.IsFinite();
         if (isUsable && isFinite) {

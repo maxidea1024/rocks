@@ -37,9 +37,11 @@ void Write(void* data, const T& value) noexcept {
 RigExecuteResult RigProgramRunner::Execute(uint32 event, const RigExecuteInput& input) noexcept {
     ROCKS_ASSERT(program_ != nullptr && event < program_->events_.Size());
     ROCKS_ASSERT(math::IsFinite(input.deltaSeconds) && input.deltaSeconds >= 0.0);
+    ROCKS_ASSERT(input.rigToWorld.IsValid());
     RigExecutionContext context(*hierarchy_);
     context.event_ = program_->events_[event].event;
     context.deltaSeconds_ = input.deltaSeconds;
+    context.rigToWorld_ = input.rigToWorld;
     context.runner_ = this;
     context.remaining_ = input.maxInstructions;
     if (context.event_ == RigEvent::Construction) {
@@ -277,7 +279,7 @@ bool RigProgramRunner::CallNode(uint32 index, uint32 slice, uint64 eventRun, Run
     }
 
     if (context.errors_ != 0) {
-        Record(index, context.errors_, run.result);
+        Record(index, context.errors_, run.result, context.failedElements_);
     }
 
     return !context.isOutOfInstructions_;
@@ -367,7 +369,8 @@ uint32 RigProgramRunner::FindJump(const RigInstruction& instruction, uint32 next
     return next;
 }
 
-void RigProgramRunner::Record(uint32 node, uint32 errors, RigExecuteResult& result) noexcept {
+void RigProgramRunner::Record(uint32 node, uint32 errors, RigExecuteResult& result,
+                              Span<const RigElementKey> elements) noexcept {
     uint16& recorded =
         recordedErrors_[node == RigNodeFailure::NoNode ? recordedErrors_.Size() - 1 : node];
     for (uint32 error = 0; error < RigNodeErrorCount; ++error) {
@@ -376,7 +379,8 @@ void RigProgramRunner::Record(uint32 node, uint32 errors, RigExecuteResult& resu
             continue;
         }
 
-        const RigNodeFailure failure{node, static_cast<RigNodeError>(error)};
+        const RigNodeFailure failure{node, static_cast<RigNodeError>(error),
+                                     elements.IsEmpty() ? RigElementKey() : elements[error]};
         if (result.failureCount++ == 0) {
             result.firstFailure = failure;
         }

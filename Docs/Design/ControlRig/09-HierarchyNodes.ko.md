@@ -21,7 +21,7 @@ CTR4가 만드는 노드의 핀과 규칙이다. 이 장은 모두에 걸리는 
 - **자리.** 노드는 `ControlRig` 모듈의 `Private/Nodes/`에 묶음마다 파일 하나로 둔다. `RegisterBuiltInRigNodes(registry)`가 모두 등록한다. 이미 있는 키는 그대로 두고, 중간에 실패하면 모두 되돌린다. 공용 등록표(`EngineRigNodes()`)는 처음 쓰일 때 이것을 부른다. 노드를 더하는 게임 모듈이 `ControlRig` 모듈보다 먼저 부를 수 있기 때문이다. 애니메이션 그래프와 같다.
 - **키.** 계층 노드는 `Rig.GetTransform`처럼, 값 노드는 `Rig.Math.Add`, `Rig.Logic.And`, `Rig.Array.Insert`, `Rig.Name.Concat`처럼 적는다. 저장하는 이름이라 나중에 바꾸지 않는다.
 - **노드 하나, 타입 여럿.** 같은 일을 하는 노드는 타입마다 두지 않고 `Any` 핀 하나로 둔다. 애니메이션 그래프는 타입마다 노드가 있다(13.4절). 그쪽은 값 노드의 핀을 고정해 파라미터와 상수를 명령 없이 넘기려는 것이고, 여기는 타입을 연결이 정하는 규칙(8.6절)이 이미 있다. UE도 배열, `If`, 비교는 하나이고 수학은 화면에서 하나로 묶어 보인다.
-- **타입을 고르는 노드.** 입력이 타입을 정하지 못하는 노드는 속성 `Type`을 갖고 핀이 그 타입으로 고정된다(CTRD21). 컨트롤 값, 메타데이터, `Random`, `Constant` 등이다. 표에 `[Type]`으로 적는다. 핀에 값을 바로 적을 수 있고 성분 핀도 있다. 핀에서 끌어 만들면 그 핀의 타입을 갖는다. `Any`로 두면 핀에 적은 값만으로는 타입을 알 수 없어, 컨트롤에 1을 쓰는 노드 하나도 컴파일되지 않는다.
+- **타입을 고르는 노드.** 입력이 타입을 정하지 못하는 노드는 속성 `Type`을 갖고 핀이 그 타입으로 고정된다(CTRD21). 컨트롤 값, 메타데이터, `Random`, `Constant` 등이다. 표에 `[Type]`으로 적는다. 핀에 값을 바로 적을 수 있고 성분 핀도 있다. 핀에서 끌어 만들면 그 핀의 타입을 갖는다. 회전 핀이면 컨트롤 값은 `Rotator`, 벡터 핀이면 `To World Space`는 `Position`이다. `Any`로 두면 핀에 적은 값만으로는 타입을 알 수 없어, 컨트롤에 1을 쓰는 노드 하나도 컴파일되지 않는다.
 - **성분.** `Any` 핀에는 성분 핀이 없다. `Lerp`의 결과에서 Z만 읽거나 `Add`에 (0, 0, h)를 넣을 때는 `Break Vector`와 `Make Vector`를 쓴다(10.4절).
 - **일부만 쓰는 노드.** 변환을 읽는 쪽은 성분 핀이 있으므로 `Get Translation` 같은 노드를 두지 않는다. 쓰는 쪽은 나머지 성분을 지켜야 하므로 따로 둔다.
 - **요소 핀**의 기본값은 빈 이름이고, 빈 이름은 없는 요소다(`MissingElement`). 원점을 뜻하지 않는다. 앞 노드가 요소를 찾지 못했을 때 무기가 조용히 원점으로 떨어지지 않게 하려는 것이다. 원점은 따로 고른다. 예외는 만들기 노드(9.9절)의 `Parent`뿐이다. 거기서는 빈 이름이 부모 없음이다.
@@ -64,7 +64,7 @@ struct RigExecuteInput {
 
 이름 풀은 프로그램을 연결할 때 받은 것이다. 프로그램의 이름과 다른 풀을 쓸 수 없으므로 실행기가 따로 받지 않는다. 새로 만드는 이름의 수는 `RigNameBudget`이 세고, 엔진의 모든 rig가 `EngineRigNameBudget()`을 함께 쓴다. `RigProgramRunner::Create`에는 시험만 다른 것을 준다. `RigNodeType`에는 다음을 더한다: 찾는 말 `keywords`(UE의 이름을 넣는다. 예: `Pivot`에 "Null", `Lerp`에 "Interpolate"), 상태의 종류 `stateUse`(4.4절), 시간이나 World에 따라 결과가 달라지는지 `changesOverTime`(6.2절), 디버그 노드인지 `isDebug`. `RigNodePin`에는 `Any` 핀의 기본값이 성분마다 1인지를 더한다. `Multiply`의 `B`가 0이면 새로 놓은 노드가 늘 0을 낸다.
 
-노드가 핀에 쓰는 열거형은 `ROCKS_ENUM`이어야 한다. `RigSpace`가 지금은 아니므로 바꾼다. 새로 드는 것은 `RigElementFilter`, `RigTextMatch`(9.7절), `RigParentTarget`(9.5절), `RigAxis`, `RigClampShape`(10.5절), `RigEaseType`(10.8절)이다.
+노드가 핀에 쓰는 열거형은 `ROCKS_ENUM`이어야 한다. 새로 드는 것은 `RigControlValueType`(9.4절), `RigSpaceValueType`(9.3절), `RigElementFilter`, `RigTextMatch`(9.7절), `RigParentTarget`(9.5절), `RigAxis`, `RigClampShape`(10.5절), `RigEaseType`(10.8절)이다.
 
 ## 9.3 변환
 
@@ -78,10 +78,13 @@ struct RigExecuteInput {
 | `Get Transforms` | `Items[]`, `Space`, `Initial` → `Transforms[]` | |
 | `Set Transforms` | `Items[]`, `Space`, `Initial`, `Values[]`, `Weight`, `Move Children` | 수가 다르면 `InvalidValue`이고 아무것도 쓰지 않는다. 같은 요소가 두 번 있으면 뒤의 것 |
 | `Get Relative Transform` | `Child`, `Child Initial`, `Parent`, `Parent Initial` → `Transform` | `Parent`의 global에서 본 `Child`다. 실제 부모가 아니어도 된다 |
-| `Set Relative Transform`, `… Translation`, `… Rotation` | `Child`, `Parent`, `Parent Initial`, `Value`, `Weight`, `Move Children` | 부모가 바뀌지는 않는다 |
+| `Set Relative Transform`, `… Translation`, `… Rotation` | `Child`, `Parent`, `Parent Initial`, `Value`, `Weight`, `Move Children` | 부모가 바뀌지는 않는다. 성분 하나를 쓰는 것은 그 성분의 global만 바꾼다. 부모 기준으로 바꿨다가 되돌리면 크기가 0인 부모에서 자식의 크기까지 0이 된다 |
 | `Offset Transform` | `Item`, `Offset`, `Weight`, `Move Children` | `Offset`을 먼저, 지금 global을 나중에 한 변환을 쓴다(UE와 같다) |
 | `Project To New Parent` | `Child`, `Child Initial`, `Old Parent`, `Old Parent Initial`, `New Parent`, `New Parent Initial` → `Transform` | 옛 부모에 대한 자리를 새 부모에 옮긴 global이다 |
 | `To World Space`, `To Rig Space` | 속성 `Type`: `Position`, `Vector`, `Rotation`, `Transform`. `Value` → `Result` | `rigToWorld`로 바꾼다. 총의 조준점이나 문손잡이는 World의 자리로 온다 |
+
+- 목록의 차례를 정하는 부모의 순위(`RigHierarchy::ParentRank`)는 따르는 부모가 바뀐 뒤 처음 읽을 때 한 번 센다.
+- `Rotation`을 World로 바꿀 때는 회전끼리만 곱한다. 크기로 거울이 된 컴포넌트는 보지 않는다(UE와 같다).
 
 **`Initial`에 쓰기.**
 
@@ -99,11 +102,11 @@ UE의 `Propagate Transform`은 두지 않는다. 낡은 global을 다시 계산�
 |---|---|---|
 | `Get Control Value` | `[Type]`. `Control`, `Initial` → `Value`. `Rotator`면 `Rotation Order`도 | |
 | `Set Control Value` | `[Type]`. `Control`, `Value`, `Weight`, `Initial`, `Move Children` | 제한으로 자른다. `Bool`과 `Int`는 가중이 0.5 이상이면 쓴다. 만들기에서는 `Initial`과 `Current`에 함께 쓴다 |
-| `Get Control Limits` | `[Type]`. `Control` → `Minimum`, `Maximum` | 켜지 않은 쪽은 그 타입의 가장 작은 값과 큰 값이다. `Transform`이면 `Translation`, `Rotation`(`Rotator`), `Scale`마다 둘씩이다. 사원수로는 180°를 넘는 제한을 담지 못한다 |
+| `Get Control Limits` | `[Type]`. `Control` → `Minimum`, `Maximum` | 켜지 않은 쪽은 그 타입의 가장 작은 값과 큰 값이다. `Int`는 값이 실제로 닿는 정수다(최대 2.5면 2). `Transform`이면 `Translation`, `Rotation`(`Rotator`), `Scale`마다 둘씩이고 `Transform` 컨트롤만 받는다. 사원수로는 180°를 넘는 제한을 담지 못한다 |
 | `Get Control Offset` | `Control`, `Space`, `Initial`(기본 참) → `Offset` | |
 | `Set Control Offset` | `Control`, `Offset`, `Space`, `Move Children` | `Initial`과 `Current`에 함께 쓴다(UE와 같다) |
 | `Get Control Shape` | `Control` → `Visible`, `Color`, `Shape`, `Shape Transform` | |
-| `Set Control Shape` | 위와 같은 입력(`Visible`의 기본은 참) | 네 가지를 모두 쓴다 |
+| `Set Control Shape` | 위와 같은 입력(`Visible`의 기본은 참) | 네 가지를 모두 쓴다. 쓸 수 없는 것이 하나라도 있으면 아무것도 바꾸지 않는다. 색은 채널마다 1바이트로 담고 0에서 1 밖은 자른다 |
 | `Set Control Color` | `Control`, `Color` | |
 | `Set Control Visibility` | `Control`, `Visible`(기본 참) | 여럿은 `Get Items`와 `For Each`로 한다 |
 
@@ -122,7 +125,9 @@ UE의 `Propagate Transform`은 두지 않는다. 낡은 global을 다시 계산�
 | `Get Parent Weights` | `Child`, `Initial` → `Parents[]`, `Weights[]`(`Vec3`) | 이동, 회전, 크기의 차례다. 가중이 0인 부모도 낸다 |
 | `Set Parent Weights` | 속성 `Per Component`(기본 거짓). `Child`, `Parents[]`, `Weights[]`(`Float`, 켜면 `Vec3`), `Keep Global`(기본 거짓) | `Parents`와 번호로 짝짓는다. 적히지 않은 부모의 가중은 0이다. 목록에 없던 부모는 더한다 |
 
-- 피벗과 컨트롤만 받는다. 순환은 `ParentCycle`이고 앞 부모가 남는다.
+- 피벗과 컨트롤만 받는다. 순환은 `ParentCycle`이고 앞 부모가 남는다. 커브와 채널은 부모가 될 수 없다(`WrongElementKind`).
+- `Set Parent Weights`도 만들기 이벤트면 `Initial`을 함께 바꾼다. 만들기가 끝나면 `Current`가 `Initial`로 돌아가기 때문이다.
+- `Set Parent Weights`는 쓸 수 없는 부모만 건너뛴다. 적은 부모를 하나도 쓸 수 없으면 앞 부모를 그대로 둔다. 손을 찾지 못한 무기가 원점으로 떨어지지 않게 하려는 것이다. 빈 목록은 원점을 따르는 것이다. 같은 부모가 둘이면 뒤의 것이다.
 - **`Default`는 `Initial`에서 따르던 부모**(가중까지)다. 목록의 첫째가 아니다. 부모가 없던 칼을 손에 붙이면 손이 목록의 첫째가 되어, 첫째로 돌리면 원점으로 돌아가지 못한다.
 - `Set Parent Weights`에서 `Keep Global`이 거짓인 까닭: 참이면 가중을 바꿔도 컨트롤이 제자리에 남아, 두 공간을 섞는 슬라이더가 아무 일도 하지 않는 것처럼 보인다. UE의 노드에는 이 핀이 없고 자리를 지키지 않는다.
 - 이미 그 부모만 따르고 있으면 `Switch Parent`는 아무 일도 하지 않는다. 매 프레임 불러도 된다.

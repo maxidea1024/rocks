@@ -1,5 +1,6 @@
 #include "RigControlTransform.h"
 #include "RigParentBlend.h"
+#include "RigTransformMath.h"
 
 #include <ControlRig/RigHierarchy.h>
 #include <Core/Math/MathUtility.h>
@@ -10,11 +11,6 @@
 namespace rocks {
 
 namespace {
-
-Quatd NormalizedRigRotation(const Quatd& rotation) noexcept {
-    const auto unit = rotation.TryNormalize();
-    return unit ? unit.Value() : Quatd::Identity();
-}
 
 // 요소가 따르는 부모들의 가중을 성분마다 더한 것이다.
 struct RigWeightSum {
@@ -94,82 +90,6 @@ private:
     uint32 count_ = 0;
     bool isPair_ = false;
 };
-
-bool IsZeroRigScale(double scale) noexcept {
-    return math::Abs(scale) <= math::SmallNumber<double>;
-}
-
-// scale이 0인 축은 되구할 수 없으므로 previous의 것을 쓴다(UE CompensateZeroScale).
-Vec3d KeepZeroScaleAxes(const Vec3d& value, const Vec3d& scale, const Vec3d& previous) noexcept {
-    return Vec3d(IsZeroRigScale(scale.x) ? previous.x : value.x,
-                 IsZeroRigScale(scale.y) ? previous.y : value.y,
-                 IsZeroRigScale(scale.z) ? previous.z : value.z);
-}
-
-double SafeRigDivide(double value, double divisor) noexcept {
-    return IsZeroRigScale(divisor) ? 0.0 : value / divisor;
-}
-
-bool HasZeroRigScale(const Vec3d& scale) noexcept {
-    return IsZeroRigScale(scale.x) || IsZeroRigScale(scale.y) || IsZeroRigScale(scale.z);
-}
-
-double RigSign(double value) noexcept {
-    return value < 0.0 ? -1.0 : 1.0;
-}
-
-Vec3d RigScaleSigns(const Vec3d& scale) noexcept {
-    return Vec3d(RigSign(scale.x), RigSign(scale.y), RigSign(scale.z));
-}
-
-// signs로 뒤집은 공간에서 본 회전이다. 두 번 하면 처음으로 돌아온다. 예: x만 뒤집으면 왼손의 회전이
-// 오른손의 회전이 된다.
-Quatd MirroredRigRotation(const Quatd& rotation, const Vec3d& signs) noexcept {
-    return Quatd(rotation.x * signs.y * signs.z, rotation.y * signs.x * signs.z,
-                 rotation.z * signs.x * signs.y, rotation.w);
-}
-
-// base를 parent에 붙인다. 엔진의 본과 같은 규칙이고, 크기가 0인 축이 있을 때만 다르다. 그때는
-// 행렬에서 회전을 되찾을 수 없으므로 회전끼리 곱한다.
-Transform3d PlaceRigTransform(const Transform3d& base, const Transform3d& parent) noexcept {
-    Transform3d placed;
-    if (HasZeroRigScale(base.scale) || HasZeroRigScale(parent.scale)) {
-        placed.translation =
-            parent.rotation.RotateVector(base.translation * parent.scale) + parent.translation;
-        placed.rotation =
-            parent.rotation * MirroredRigRotation(base.rotation, RigScaleSigns(parent.scale));
-        placed.scale = base.scale * parent.scale;
-    } else {
-        placed = Transform3d::MultiplyDiscardShear(base, parent);
-    }
-
-    placed.rotation = NormalizedRigRotation(placed.rotation);
-    return placed;
-}
-
-// PlaceRigTransform의 역이다. 크기가 0인 축은 previous의 것이다.
-Transform3d RemoveRigTransform(const Transform3d& placed, const Transform3d& parent,
-                               const Transform3d& previous) noexcept {
-    Transform3d base;
-    if (HasZeroRigScale(placed.scale) || HasZeroRigScale(parent.scale)) {
-        const Quatd inverse = parent.rotation.Conjugate();
-        const Vec3d offset = inverse.RotateVector(placed.translation - parent.translation);
-        base.translation =
-            Vec3d(SafeRigDivide(offset.x, parent.scale.x), SafeRigDivide(offset.y, parent.scale.y),
-                  SafeRigDivide(offset.z, parent.scale.z));
-        base.rotation = MirroredRigRotation(inverse * placed.rotation, RigScaleSigns(parent.scale));
-        base.scale = Vec3d(SafeRigDivide(placed.scale.x, parent.scale.x),
-                           SafeRigDivide(placed.scale.y, parent.scale.y),
-                           SafeRigDivide(placed.scale.z, parent.scale.z));
-        base.translation = KeepZeroScaleAxes(base.translation, parent.scale, previous.translation);
-        base.scale = KeepZeroScaleAxes(base.scale, parent.scale, previous.scale);
-    } else {
-        base = placed.RelativeToDiscardShear(parent);
-    }
-
-    base.rotation = NormalizedRigRotation(base.rotation);
-    return base;
-}
 
 double& RigAxis(Vec3d& vector, uint32 axis) noexcept {
     return axis == 0 ? vector.x : axis == 1 ? vector.y : vector.z;
@@ -462,6 +382,32 @@ Transform3d RigHierarchy::Transform(uint32 element, RigSpace space,
     return elements_[element].poses[index].global;
 }
 
+Transform3d RigHierarchy::PlacedLocal(uint32 element, RigPoseKind pose) const noexcept {
+    ROCKS_ASSERT(HasRigTransform(Kind(element)));
+    const uint32 index = IndexOf(pose);
+    UpdateLocal(element, index);
+    return OffsetLocal(element, index);
+}
+
+bool RigHierarchy::PlaceControl(uint32 element, const Transform3d& value, RigSpace space,
+                                RigPoseKind pose, RigChildMotion children) noexcept {
+    Transform3d placed;
+    if (!NormalizeRigTransform(value, placed)) {
+        return false;
+    }
+
+    const uint32 index = IndexOf(pose);
+    UpdateLocal(element, index);
+    if (space == RigSpace::Global) {
+        UpdateParents(element, index);
+        placed = RemoveParents(element, index, placed, OffsetLocal(element, index));
+    }
+
+    const Transform3d offset = OffsetForPlace(placed, elements_[element].poses[index].local,
+                                              ControlOf(element).offsets[index]);
+    return SetControlOffset(element, offset, RigSpace::Local, pose, children);
+}
+
 bool RigHierarchy::SetTransform(uint32 element, const Transform3d& value, RigSpace space,
                                 RigPoseKind pose, RigChildMotion children) noexcept {
     const RigElementKind kind = Kind(element);
@@ -604,7 +550,11 @@ void RigHierarchy::ResetToInitial() noexcept {
         element.poses[Current] = element.poses[Initial];
     }
 
+    // 만들 때마다가 아니라 프레임마다 부른다. 따르는 부모가 그대로면 차례도 그대로다.
     for (Link& link : links_) {
+        const bool isFollowed = link.weights[Initial].AffectsAny();
+        areRanksValid_[Current] =
+            areRanksValid_[Current] && link.weights[Current].AffectsAny() == isFollowed;
         link.weights[Current] = link.weights[Initial];
     }
 
@@ -680,6 +630,8 @@ bool RigHierarchy::ResetParents(RigElementKind kind) noexcept {
         return false;
     }
 
+    MarkRanksStale();
+
     for (Link& link : links_) {
         if (Kind(link.child) == kind) {
             link.weights[Initial] = link.weights[Current];
@@ -699,6 +651,8 @@ void RigHierarchy::StoreAsInitial() noexcept {
     for (Link& link : links_) {
         link.weights[Initial] = link.weights[Current];
     }
+
+    MarkRanksStale();
 
     for (Control& control : controls_) {
         control.offsets[Initial] = control.offsets[Current];

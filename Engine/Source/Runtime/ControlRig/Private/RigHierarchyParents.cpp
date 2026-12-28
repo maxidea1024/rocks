@@ -100,6 +100,68 @@ bool RigHierarchy::DependsOn(uint32 element, uint32 other, RigPoseKind pose) con
     return false;
 }
 
+uint32 RigHierarchy::ParentRank(uint32 element, RigPoseKind pose) const noexcept {
+    ROCKS_ASSERT(element < ElementCount());
+    const uint32 index = IndexOf(pose);
+    if (!areRanksValid_[index]) {
+        UpdateRanks(index);
+    }
+
+    return ranks_[static_cast<usize>(element) * PoseCount + index];
+}
+
+void RigHierarchy::UpdateRanks(uint32 pose) const noexcept {
+    const uint32 count = ElementCount();
+    const usize size = static_cast<usize>(count) * PoseCount;
+    if (ranks_.Size() != size) {
+        // 자리는 요소를 더할 때 얻었다. 다른 자세의 차례도 자리가 어긋난다.
+        const auto resized = ranks_.TryResize(size);
+        ROCKS_ASSERT(resized.IsOk());
+        areRanksValid_[0] = false;
+        areRanksValid_[1] = false;
+    }
+
+    const auto rankOf = [this, pose](uint32 element) noexcept -> uint32& {
+        return ranks_[static_cast<usize>(element) * PoseCount + pose];
+    };
+    for (uint32 element = 0; element < count; ++element) {
+        rankOf(element) = NoElement;
+    }
+
+    uint32 next = 0;
+    for (uint32 root = 0; root < count; ++root) {
+        if (rankOf(root) != NoElement) {
+            continue;
+        }
+
+        // 순환이 없으므로 stack_은 요소의 수를 넘지 않는다.
+        stack_.Clear();
+        (void)stack_.TryPushBack(root);
+        while (!stack_.IsEmpty()) {
+            const uint32 current = stack_.Last();
+            uint32 waiting = NoElement;
+            for (uint32 link = elements_[current].firstParent; link != NoElement;
+                 link = links_[link].nextParent) {
+                if (links_[link].weights[pose].AffectsAny() &&
+                    rankOf(links_[link].parent) == NoElement) {
+                    waiting = links_[link].parent;
+                    break;
+                }
+            }
+
+            if (waiting != NoElement) {
+                (void)stack_.TryPushBack(waiting);
+                continue;
+            }
+
+            rankOf(current) = next++;
+            (void)stack_.TryPopBack();
+        }
+    }
+
+    areRanksValid_[pose] = true;
+}
+
 void RigHierarchy::AppendLink(uint32 link) noexcept {
     Link& added = links_[link];
     added.nextParent = NoElement;
@@ -192,6 +254,93 @@ Result<void> RigHierarchy::SetParentWeights(uint32 element, Span<const RigParent
     return Result<void>::Success();
 }
 
+Result<void> RigHierarchy::SetParents(uint32 element, Span<const uint32> parents,
+                                      Span<const RigParentWeight> weights, RigParentChange change,
+                                      RigPoseKind pose) noexcept {
+    if (!AllowsParentChange(element) || parents.Size() != weights.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (parents.Size() > MaxParents) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    // 자리를 모두 얻고 검사를 마친 뒤에 바꾼다.
+    uint32 addedCount = 0;
+    for (usize index = 0; index < parents.Size(); ++index) {
+        const uint32 parent = parents[index];
+        ROCKS_ASSERT(parent < ElementCount());
+        if (!AllowsChildren(parent) || !weights[index].IsFinite()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (parent == element ||
+            (weights[index].AffectsAny() && DependsOn(parent, element, pose))) {
+            return Result<void>::Failure(ErrorCode::CycleDetected);
+        }
+
+        bool isNew = FindLink(element, parent) == NoElement;
+        for (usize before = 0; isNew && before < index; ++before) {
+            isNew = parents[before] != parent;
+        }
+
+        addedCount += isNew ? 1 : 0;
+    }
+
+    if (addedCount > MaxParents - elements_[element].parentCount) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    if (auto reserved = links_.TryEnsureCapacity(links_.Size() + addedCount); !reserved) {
+        return reserved;
+    }
+
+    for (const uint32 parent : parents) {
+        if (FindLink(element, parent) == NoElement) {
+            AddUnfollowedLink(element, parent);
+        }
+    }
+
+    const uint32 slot = IndexOf(pose);
+    const auto wanted = [&](uint32 parent) noexcept {
+        for (usize index = parents.Size(); index != 0; --index) {
+            if (parents[index - 1] == parent) {
+                return weights[index - 1];
+            }
+        }
+
+        return RigParentWeight(0.0);
+    };
+    bool isSame = true;
+    for (uint32 link = elements_[element].firstParent; link != NoElement;
+         link = links_[link].nextParent) {
+        isSame = isSame && links_[link].weights[slot] == wanted(links_[link].parent);
+    }
+
+    if (isSame) {
+        return Result<void>::Success();
+    }
+
+    ChangeParents(element, slot, change, [&]() noexcept {
+        for (uint32 link = elements_[element].firstParent; link != NoElement;
+             link = links_[link].nextParent) {
+            links_[link].weights[slot] = wanted(links_[link].parent);
+        }
+    });
+    return Result<void>::Success();
+}
+
+void RigHierarchy::AddUnfollowedLink(uint32 element, uint32 parent) noexcept {
+    Link added;
+    added.parent = parent;
+    added.child = element;
+    added.weights[0] = RigParentWeight(0.0);
+    added.weights[1] = RigParentWeight(0.0);
+    const auto pushed = links_.TryPushBack(added);
+    ROCKS_ASSERT(pushed.IsOk());
+    AppendLink(static_cast<uint32>(links_.Size() - 1));
+}
+
 Result<void> RigHierarchy::SwitchParent(uint32 element, uint32 parent, RigParentChange change,
                                         RigPoseKind pose) noexcept {
     if (!AllowsParentChange(element) || (parent != NoElement && !AllowsChildren(parent))) {
@@ -210,17 +359,12 @@ Result<void> RigHierarchy::SwitchParent(uint32 element, uint32 parent, RigParent
                 return Result<void>::Failure(ErrorCode::CapacityExceeded);
             }
 
-            link = static_cast<uint32>(links_.Size());
-            Link added;
-            added.parent = parent;
-            added.child = element;
-            added.weights[0] = RigParentWeight(0.0);
-            added.weights[1] = RigParentWeight(0.0);
-            if (auto pushed = links_.TryPushBack(added); !pushed) {
-                return pushed;
+            if (auto reserved = links_.TryEnsureCapacity(links_.Size() + 1); !reserved) {
+                return reserved;
             }
 
-            AppendLink(link);
+            link = static_cast<uint32>(links_.Size());
+            AddUnfollowedLink(element, parent);
         }
     }
 

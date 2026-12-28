@@ -98,6 +98,17 @@ public:
                       RigPoseKind pose = RigPoseKind::Current,
                       RigChildMotion children = RigChildMotion::Follow) noexcept;
 
+    // 부모 기준의 변환이다. 컨트롤이면 값에 오프셋을 더한 것이고, 그 밖에는 Local과 같다.
+    Transform3d PlacedLocal(uint32 element, RigPoseKind pose = RigPoseKind::Current) const noexcept;
+
+    // 컨트롤의 값은 그대로 두고, 놓인 자리가 value가 되는 오프셋을 쓴다. Local이면 PlacedLocal이
+    // value가 되고 Global이면 global이 value가 된다. 컨트롤을 손목에 놓을 때 쓴다. 값이나 부모의
+    // 크기가 0인 축은 앞 오프셋의 것이다. 거짓이면 바꾸지 않았다: 유한하지 않거나 회전의 길이가
+    // 0이다.
+    bool PlaceControl(uint32 element, const Transform3d& value, RigSpace space,
+                      RigPoseKind pose = RigPoseKind::Current,
+                      RigChildMotion children = RigChildMotion::Follow) noexcept;
+
     // 모든 요소의 지금 자세와 부모 가중을 Initial과 같게 한다. 커브는 지운다.
     void ResetToInitial() noexcept;
 
@@ -136,6 +147,16 @@ public:
     bool DependsOn(uint32 element, uint32 other,
                    RigPoseKind pose = RigPoseKind::Current) const noexcept;
 
+    // 부모를 바꿀 수 있는지다. 피벗과 컨트롤만 되고 채널은 안 된다.
+    bool AllowsParentChange(uint32 element) const noexcept;
+    // 다른 요소가 따를 수 있는지다. 커브와 채널은 자리가 없다.
+    bool AllowsChildren(uint32 element) const noexcept;
+
+    // 따르는 부모가 늘 자식보다 작은 차례다. 요소마다 다르다. 여러 요소의 global을 쓸 때 이 차례로
+    // 써야 부모를 쓰면서 이미 쓴 자식이 움직이지 않는다. 부모나 요소가 바뀐 뒤 처음 부를 때 모두
+    // 다시 센다.
+    uint32 ParentRank(uint32 element, RigPoseKind pose = RigPoseKind::Current) const noexcept;
+
     // 이미 있는 부모의 가중을 바꾼다. 오류: InvalidArgument(피벗이나 컨트롤이 아님, 채널, 목록에
     // 없는 부모, 유한하지 않은 가중), CycleDetected. 실패하면 바뀐 것이 없다.
     Result<void> SetParentWeight(uint32 element, uint32 parent, const RigParentWeight& weight,
@@ -147,6 +168,14 @@ public:
     Result<void> SetParentWeights(uint32 element, Span<const RigParentWeight> weights,
                                   RigParentChange change = RigParentChange::KeepGlobal,
                                   RigPoseKind pose = RigPoseKind::Current) noexcept;
+
+    // parents를 weights만큼 따르게 한다. 적지 않은 부모의 가중은 0이 되고, 목록에 없던 부모는
+    // 더한다. 같은 부모가 두 번 있으면 뒤의 것이다. 두 배열의 수는 같아야 한다. 오류는
+    // SwitchParent와 같다. 자기 자신은 가중과 관계없이 CycleDetected다. 실패하면 바뀐 것이 없다.
+    Result<void> SetParents(uint32 element, Span<const uint32> parents,
+                            Span<const RigParentWeight> weights,
+                            RigParentChange change = RigParentChange::KeepGlobal,
+                            RigPoseKind pose = RigPoseKind::Current) noexcept;
 
     // parent 하나만 따르게 한다. NoElement면 rig의 원점을 따른다. 목록에 없던 부모는 더한다. 오류:
     // SetParentWeight와 같고, 커브나 채널인 부모는 InvalidArgument, 부모가 MaxParents를 넘으면
@@ -353,13 +382,18 @@ private:
     uint32 FindLink(uint32 element, uint32 parent) const noexcept;
     uint32 LinkAt(uint32 element, uint32 index) const noexcept;
     bool IsChannel(uint32 element) const noexcept;
-    bool AllowsParentChange(uint32 element) const noexcept;
-    // 다른 요소가 따를 수 있는지다. 커브와 채널은 자리가 없다.
-    bool AllowsChildren(uint32 element) const noexcept;
+    // 따르는 관계가 바뀌었다. ParentRank가 다시 센다.
+    void MarkRanksStale() noexcept {
+        areRanksValid_[0] = false;
+        areRanksValid_[1] = false;
+    }
+    void UpdateRanks(uint32 pose) const noexcept;
     // 요소의 부모 가중을 바꾸는 edit를 앞뒤로 감싼다.
     template <class Edit>
     void ChangeParents(uint32 element, uint32 pose, RigParentChange change, Edit&& edit) noexcept;
     void AppendLink(uint32 link) noexcept;
+    // 가중이 0인 부모를 목록에 더한다. links_의 자리는 이미 얻었어야 한다.
+    void AddUnfollowedLink(uint32 element, uint32 parent) noexcept;
 
     uint32 FindMetadataIndex(uint32 element, Name name) const noexcept;
     // CopyFrom이 실패하지 않고 옮길 자리를 얻는다. 지금 내용은 그대로다.
@@ -384,6 +418,9 @@ private:
     mutable Array<uint32> stack_;
     mutable Array<uint32> visits_;
     mutable uint32 visit_ = 0;
+    // 요소마다 Initial과 Current의 차례 둘이다. 자리는 요소를 더할 때 얻고 내용은 읽을 때 채운다.
+    mutable Array<uint32> ranks_;
+    mutable bool areRanksValid_[PoseCount] = {};
 };
 
 } // namespace rocks
