@@ -496,16 +496,20 @@ MeshDetailsLayout::Materials MeshDetailsLayout::SlotMaterials(uint32 slot) const
 
 void MeshDetailsLayout::AddSlot() noexcept {
     const StringView fields[] = {"materialSlots"};
-    Edit(fields, Title("Persona editor: Add material slot", "Staticmesh editor: Add material slot"),
-         MeshVisitor::CreateLambda([this](const MeshView& view) noexcept -> Result<bool> {
-             auto added = document_->History().Registry().AddElement(document_->History().Access(),
-                                                                     mesh_, *view.slots);
-             if (!added) {
-                 return Result<bool>::Failure(added.Error());
-             }
+    writing_ = true;
+    const bool added = Edit(
+        fields, Title("Persona editor: Add material slot", "Staticmesh editor: Add material slot"),
+        MeshVisitor::CreateLambda([this](const MeshView& view) noexcept -> Result<bool> {
+            auto element = document_->History().Registry().AddElement(document_->History().Access(),
+                                                                      mesh_, *view.slots);
+            if (!element) {
+                return Result<bool>::Failure(element.Error());
+            }
 
-             return Result<bool>::Success(true);
-         }));
+            return Result<bool>::Success(true);
+        }));
+    writing_ = false;
+    ReadMesh(SlotEdit{.known = added});
 }
 
 void MeshDetailsLayout::DeleteSlot(uint32 slot) noexcept {
@@ -596,34 +600,49 @@ void MeshDetailsLayout::RemoveSlot(uint32 slot) noexcept {
 
     Array<StringView> fields(allocator_);
     if (!fields.TryPushBack("materialSlots") || !fields.TryPushBack("sectionInfo") ||
-        (kind_ == MeshEditorKind::Skeletal && !fields.TryPushBack("sourceLods"))) {
+        !fields.TryPushBack(kind_ == MeshEditorKind::Skeletal ? StringView("sourceLods")
+                                                              : StringView("displacementMaps"))) {
         Warn("delete the material slot", ErrorCode::OutOfMemory);
         return;
     }
 
-    Edit(fields.View(),
-         Title("Persona editor: Delete material slot", "Staticmesh editor: Deleted material slot"),
-         MeshVisitor::CreateLambda([&](const MeshView& view) noexcept -> Result<bool> {
-             if (slot >= view.slots->Size()) {
-                 return Result<bool>::Failure(ErrorCode::InvalidArgument);
-             }
+    writing_ = true;
+    const bool removed = Edit(
+        fields.View(),
+        Title("Persona editor: Delete material slot", "Staticmesh editor: Deleted material slot"),
+        MeshVisitor::CreateLambda([&](const MeshView& view) noexcept -> Result<bool> {
+            if (slot >= view.slots->Size()) {
+                return Result<bool>::Failure(ErrorCode::InvalidArgument);
+            }
 
-             if (auto removed = document_->History().Registry().RemoveElementAt(
-                     document_->History().Access(), mesh_, *view.slots, slot);
-                 !removed) {
-                 return Result<bool>::Failure(removed.Error());
-             }
+            ObjectRegistry& registry = document_->History().Registry();
+            const ObjectAccessContext& access = document_->History().Access();
+            if (auto erased = registry.RemoveElementAt(access, mesh_, *view.slots, slot); !erased) {
+                return Result<bool>::Failure(erased.Error());
+            }
 
-             auto shifted =
-                 view.staticMesh != nullptr
-                     ? ShiftSlotIndicesAfterRemove(*view.staticMesh, resolved.View(), slot)
-                     : ShiftSlotIndicesAfterRemove(*view.skeletalMesh, resolved.View(), slot);
-             if (!shifted) {
-                 return Result<bool>::Failure(shifted.Error());
-             }
+            // 높이 그림의 번호도 슬롯 번호다. 뒤 슬롯의 그림이 제 슬롯을 따라가게 한다(UE는 옮기지
+            // 않는다 — 18.8절).
+            if (view.staticMesh != nullptr && slot < view.staticMesh->displacementMaps.Size()) {
+                if (auto erased = registry.RemoveElementAt(access, mesh_,
+                                                           view.staticMesh->displacementMaps, slot);
+                    !erased) {
+                    return Result<bool>::Failure(erased.Error());
+                }
+            }
 
-             return Result<bool>::Success(true);
-         }));
+            auto shifted =
+                view.staticMesh != nullptr
+                    ? ShiftSlotIndicesAfterRemove(*view.staticMesh, resolved.View(), slot)
+                    : ShiftSlotIndicesAfterRemove(*view.skeletalMesh, resolved.View(), slot);
+            if (!shifted) {
+                return Result<bool>::Failure(shifted.Error());
+            }
+
+            return Result<bool>::Success(true);
+        }));
+    writing_ = false;
+    ReadMesh(removed ? SlotEdit{.known = true, .removed = slot} : SlotEdit{});
 }
 
 void MeshDetailsLayout::CommitSlotName(uint32 slot, const WeakPtr<ui::EditableTextBox>& box,

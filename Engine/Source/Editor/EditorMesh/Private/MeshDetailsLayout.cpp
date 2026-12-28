@@ -222,7 +222,12 @@ Result<void> MeshDetailsLayout::Customize(InspectorLayoutBuilder& layout) noexce
         return read;
     }
 
-    DropStaleSettings(next);
+    if (!writing_) {
+        DropStaleSettings(shape_, next, SlotEdit{});
+    } else if (!beforeWrite_.HasValue()) {
+        beforeWrite_ = Move(shape_);
+    }
+
     shape_ = Move(next);
     ++rowGeneration_;
     if (auto dropped = DropMissing(); !dropped) {
@@ -393,6 +398,12 @@ bool MeshDetailsLayout::IsOverlayShown(uint32 slot) const noexcept {
 void MeshDetailsLayout::OnRevisionChanged(const EditDocument& document, uint64 revision) noexcept {
     (void)document;
     (void)revision;
+    if (!writing_) {
+        ReadMesh(SlotEdit{});
+    }
+}
+
+void MeshDetailsLayout::ReadMesh(const SlotEdit& slots) noexcept {
     if (!started_) {
         return;
     }
@@ -407,7 +418,8 @@ void MeshDetailsLayout::OnRevisionChanged(const EditDocument& document, uint64 r
     // 행 구성이 바뀌면 다시 짓는다(UE OnMaterialListDirty·ForceRefreshDetails). 그대로면 값만
     // 맞춘다.
     const bool sameRows = next.SameRows(shape_);
-    DropStaleSettings(next);
+    DropStaleSettings(beforeWrite_.HasValue() ? beforeWrite_.Value() : shape_, next, slots);
+    beforeWrite_.Reset();
     shape_ = Move(next);
     if (auto dropped = DropMissing(); !dropped) {
         Warn("clear the marks of missing sections", dropped.Error());
