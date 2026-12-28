@@ -1,5 +1,6 @@
 #include "ControlRigComponentState.h"
 #include "ControlRigDriverSubsystem.h"
+#include "ControlRigGameValues.h"
 #include "ControlRigVariableWriter.h"
 
 #include <ControlRig/ControlRigInstance.h>
@@ -8,6 +9,7 @@
 #include <ControlRig/RigValueTraits.h>
 #include <ControlRigAnimation/ControlRigComponent.generated.h>
 #include <ControlRigAnimation/ControlRigComponent.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Platform/Memory.h>
 #include <World/Actor.generated.h>
@@ -45,6 +47,12 @@ Result<void> ControlRigComponent::OnRegister() noexcept {
         return registered;
     }
 
+    if (auto* const drivers = GetWorld().GetSubsystem<ControlRigDriverSubsystem>()) {
+        if (auto added = drivers->AddRig(Handle()); !added) {
+            return added;
+        }
+    }
+
     isActive_ = true;
     ReloadRig();
     return Result<void>::Success();
@@ -71,6 +79,12 @@ void ControlRigComponent::OnUnregister() noexcept {
     isActive_ = false;
     ReleaseRig();
     StopRig();
+    if (HasWorld()) {
+        if (auto* const drivers = GetWorld().GetSubsystem<ControlRigDriverSubsystem>()) {
+            drivers->RemoveRig(Handle());
+        }
+    }
+
     SceneComponent::OnUnregister();
 }
 
@@ -156,6 +170,33 @@ Result<void> ControlRigComponent::RemoveLink(uint32 index) noexcept {
         if (!state_->needsLinks) {
             state_->links.Remove(index);
         }
+    }
+
+    if (auto notified = NotifyChanged<&ControlRigComponent::links_>(); !notified) {
+        WarnFieldNotify(notified.Error());
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ControlRigComponent::SetLinkWeight(uint32 index, float weight) noexcept {
+    if (IsRunning()) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (index >= links_.Size() || !math::IsFinite(weight)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (links_[index].weight == weight) {
+        return Result<void>::Success();
+    }
+
+    links_[index].weight = weight;
+    if (state_) {
+        state_->links.NoteEdited();
+        state_->needsSolve =
+            state_->needsSolve || links_[index].direction == ControlRigLinkDirection::Input;
     }
 
     if (auto notified = NotifyChanged<&ControlRigComponent::links_>(); !notified) {
@@ -354,33 +395,110 @@ Result<void> ControlRigComponent::UpdateTickOrder() noexcept {
 
 // --- 값 ---
 
+bool ControlRigComponent::IsLoadingAnotherRig() const noexcept {
+    return data_ && !held_.IsNull() && held_ != data_->asset;
+}
+
+bool ControlRigComponent::CanKeepValues() const noexcept {
+    return data_ || (!rig_.IsNull() && (!isActive_ || IsRigLoadPending()));
+}
+
+bool ControlRigComponent::IsConstructed() const noexcept {
+    return Instance() != nullptr && !state_->rig.IsConstructionRequested() &&
+           !state_->rig.IsConstructionStopped();
+}
+
+Result<detail::ControlRigGameValues*> ControlRigComponent::GameValues() noexcept {
+    using Values = Result<detail::ControlRigGameValues*>;
+    if (!values_) {
+        auto made = UniquePtr<detail::ControlRigGameValues>::TryMake(*allocator_, *allocator_);
+        if (!made) {
+            return Values::Failure(made.Error());
+        }
+
+        values_ = Move(made.Value());
+    }
+
+    values_->UseRig(rig_.asset);
+    return Values::Success(values_.Get());
+}
+
 Result<void> ControlRigComponent::SetControlValue(Name control, RigControlType type,
                                                   const RigControlValue& value) noexcept {
-    if (Instance() == nullptr) {
+    if (!CanKeepValues()) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    // 만들기를 기다리는 동안의 값은 만든 뒤에 들어가고, 만들면 어차피 푼다.
+    if (control.IsNone()) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    for (uint32 index = 0; index < RigControlNumberCount(type); ++index) {
+        if (!math::IsFinite(value.numbers[index])) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    const bool isConstructed = IsConstructed();
+    if (isConstructed) {
+        // 읽고 있는 rig에 준 값이면 지금 도는 rig에 맞지 않아도 된다.
+        auto written = WriteControlValue(control, type, value);
+        if (!written && !IsLoadingAnotherRig()) {
+            return written;
+        }
+    }
+
+    auto values = GameValues();
+    return values ? values.Value()->KeepControl(control, type, value, !isConstructed)
+                  : Result<void>::Failure(values.Error());
+}
+
+Result<void> ControlRigComponent::WriteControlValue(Name control, RigControlType type,
+                                                    const RigControlValue& value) noexcept {
     ControlRigInstance& rig = state_->rig;
-    const uint32 element = rig.IsConstructionRequested()
-                               ? RigHierarchy::NoElement
-                               : rig.Hierarchy().Find({RigElementKind::Control, control});
+    const uint32 element = rig.Hierarchy().Find({RigElementKind::Control, control});
     if (element == RigHierarchy::NoElement) {
-        return rig.SetControlValue(control, type, value);
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    const RigControlType actual = rig.Hierarchy().ControlSettings(element).type;
+    if (!detail::FitsRigControl(type, actual)) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
     }
 
     // 게임이 프레임마다 같은 값을 주어도 rig는 쉴 수 있다.
     const RigControlValue before = rig.Hierarchy().ControlValue(element);
-    auto set = rig.SetControlValue(control, type, value);
+    auto set = rig.SetControlValue(control, actual, value);
     state_->needsSolve = state_->needsSolve || !(rig.Hierarchy().ControlValue(element) == before);
     return set;
 }
 
 Result<void> ControlRigComponent::SetVariable(Name variable, const RigValueView& value) noexcept {
-    if (Instance() == nullptr) {
+    if (!CanKeepValues()) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
+    if (variable.IsNone()) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (!detail::IsUsableRigValue(value)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (Instance() != nullptr) {
+        auto written = WriteVariable(variable, value);
+        if (!written && !IsLoadingAnotherRig()) {
+            return written;
+        }
+    }
+
+    auto values = GameValues();
+    return values ? values.Value()->KeepVariable(variable, value)
+                  : Result<void>::Failure(values.Error());
+}
+
+Result<void> ControlRigComponent::WriteVariable(Name variable, const RigValueView& value) noexcept {
     const uint32 index = state_->rig.FindVariable(variable);
     if (index == RigProgram::NoIndex) {
         return Result<void>::Failure(ErrorCode::NotFound);
@@ -502,11 +620,16 @@ ControlRigComponent::SetElementTransform(const RigElementKey& element, const Tra
                            !(detail::ReadRigElement(rig, found.Value()) == before);
     state_->needsSolve = state_->needsSolve || (isChanged && !isOutputOnly);
 
-    // 만들기를 기다리는 동안 먼저 준 값보다 이것이 뒤다.
-    return isWaiting
-               ? state_->rig.SetControlValue(element.name, rig.ControlSettings(found.Value()).type,
-                                             rig.ControlValue(found.Value()))
-               : Result<void>::Success();
+    if (!isControl || options.pose != RigPoseKind::Current) {
+        return Result<void>::Success();
+    }
+
+    // 컨트롤의 자리는 값이다. 먼저 준 값보다 이것이 뒤다.
+    auto values = GameValues();
+    return values
+               ? values.Value()->KeepControl(element.name, rig.ControlSettings(found.Value()).type,
+                                             rig.ControlValue(found.Value()), !IsConstructed())
+               : Result<void>::Failure(values.Error());
 }
 
 } // namespace rocks

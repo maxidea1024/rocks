@@ -18,6 +18,19 @@ WorldSubsystemType ControlRigDriverSubsystem::Type() noexcept {
     return type;
 }
 
+Result<void> ControlRigDriverSubsystem::AddRig(ObjectHandle rig) noexcept {
+    return rigs_.TryPushBack(rig);
+}
+
+void ControlRigDriverSubsystem::RemoveRig(ObjectHandle rig) noexcept {
+    for (usize index = 0; index < rigs_.Size(); ++index) {
+        if (rigs_[index] == rig) {
+            (void)rigs_.TryRemoveAtSwap(index);
+            return;
+        }
+    }
+}
+
 bool ControlRigDriverSubsystem::HasSame(ObjectHandle rig,
                                         Span<const ObjectHandle> components) const noexcept {
     usize count = 0;

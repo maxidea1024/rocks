@@ -18,7 +18,7 @@
 | `referenceMesh` | 비움 | 이 컴포넌트의 Actor에 있는 스켈레탈 메시 컴포넌트의 이름. 만들 때 그 메시의 기준 자세를 본의 처음 자세로 쓴다(11.4절). UE `SetBoneInitialTransformsFromSkeletalMesh` |
 | `evaluatesOnlyWhenMoved` | 거짓 | 12.5절 |
 | `positionThreshold`, `rotationThreshold`, `scaleThreshold` | 0.1cm, 0.5°, 0.01 | 12.5절 |
-| `drawsDebug` | 거짓 | 디버그 노드가 그린 것을 보인다. `animation.control_rig.draw`가 켜져 있어도 보인다 |
+| `drawsDebug` | 거짓 | 디버그 노드가 그린 것과 rig의 상태를 보인다(11.9절). `animation.control_rig.draw`가 켜져 있어도 보인다 |
 
 - `SceneComponent`다. rig의 공간은 이 컴포넌트의 변환이다. UE는 화면에 그리려고 `UPrimitiveComponent`지만 여기서는 디버그 Subsystem이 그린다. UE의 `bDrawBones`(기본 참)는 두지 않는다. 본은 rig의 `Draw Hierarchy` 노드로 그린다.
 - UE `bResetInitialsBeforeConstruction`은 두지 않는다. 만들기는 늘 rig의 처음 값에서 시작한다(11.4절). UE가 이것을 끄는 까닭은 메시에서 가져온 처음 자세가 지워지지 않게 하려는 것이고, 여기서는 `referenceMesh`가 만들 때마다 넣는다.
@@ -225,6 +225,7 @@ Result<void> SetElementTransform(const RigElementKey& element, const Transform& 
 Result<uint32> AddLink(const ControlRigLink& link) noexcept;          // Busy
 Result<void> RemoveLink(uint32 index) noexcept;
 Result<void> SetLinks(Span<const ControlRigLink> links) noexcept;
+Result<void> SetLinkWeight(uint32 index, float weight) noexcept;      // Busy, InvalidArgument
 ControlRigLinkState LinkState(uint32 index) const noexcept;
 
 Result<void> Update(double seconds) noexcept;
@@ -238,10 +239,24 @@ void ResetSimulation() noexcept;
 - 요소를 종류와 이름으로 가리키므로 UE의 본, 스페이스, 컨트롤 함수 쌍이 하나가 된다. `options`는 `pose`(`Current`, `Initial`), 가중, 자식을 함께 옮길지다. 컨트롤에 쓰면 제한을 지킨다. UE는 본의 가중을 셈만 하고 쓰지 않고, 스페이스를 컨트롤에서 찾고, 컨트롤의 공간을 두 번 바꾼다.
 - `Execute`는 `Named` 이벤트다. 없으면 `NotFound`다. 예약된 만들기를 먼저 하고(이벤트도 낸다), 입력을 넣지 않고 출력도 쓰지 않는다. `beforeSolve`에서 부르면 그 결과가 `Forward`로 이어진다.
 - `seconds`가 음수이거나 유한하지 않으면 `InvalidArgument`다. 메시가 이미 Tick한 뒤에 `Update`를 부르면 정적 메시는 바로, 스켈레탈 메시는 다음 프레임에 움직인다.
-- **함수로 준 값.** 컨트롤과 변수의 값은 이름마다 마지막 것을 기억한다. 로드를 기다리는 동안 준 값은 연결할 때 들어간다. 에셋을 다시 저장하거나 `referenceMesh`가 늦게 와서 다시 연결해도 게임이 준 값이 남는다. 게임이 주지 않은 값은 rig의 새 기본값이다. `SetRig`로 다른 rig를 고르면 모두 잊는다. 타입이 맞지 않으면 한 번 경고하고 버린다. 본에 쓰는 것은 기억하지 않는다. 로드 전이면 `NotReady`다. 만들기를 기다리는 동안에도 컨트롤의 `Current`가 아니면 `NotReady`다. 만들기가 지운다.
+- `SetLinkWeight`는 섞던 바탕과 잇기의 상태를 지킨다. 입력의 가중이 바뀌면 쉬는 rig도 다시 푼다. 출력의 가중은 풀지 않고 다시 쓰기만 한다.
+- **함수로 준 값.** 컨트롤과 변수의 값은 이름마다 마지막 것을 기억한다. 컨트롤의 `Current`를 `SetElementTransform`으로 옮긴 것도 값이다. 로드를 기다리는 동안 준 값은 연결할 때 들어간다. 변수는 연결할 때, 컨트롤은 만든 뒤에 넣는다. 수 하나(`Float`)는 `ScaleFloat` 컨트롤에도 넣는다. 에셋을 다시 저장하거나 `referenceMesh`가 늦게 와서 다시 연결해도 게임이 준 값이 남는다. 게임이 주지 않은 값은 rig의 새 기본값이다. `SetRig`로 다른 rig를 고르면 모두 잊는다. 새 rig에 이름이 없거나 타입이 맞지 않으면 한 번 경고하고 버린다. 메모리가 모자라 다시 연결하지 못하면 다음 프레임에 다시 하고 값은 남는다. 다른 rig를 로드하는 동안 준 값은 새 rig의 것이다. 도는 rig에도 넣어 보고, 맞지 않아도 오류가 아니다. 고른 rig가 없거나 로드에 실패했으면 `NotReady`다. 본에 쓰는 것은 기억하지 않는다. 로드 전이면 `NotReady`다. 만들기를 기다리는 동안에도 컨트롤의 `Current`가 아니면 `NotReady`다. 만들기가 지운다.
 - 새 rig를 로드하는 동안 앞의 rig가 돈다. 로드에 실패하면 멈추고 오류를 한 번 적는다. 비우면 바로 멈춘다. 다시 저장된 에셋이 틀렸으면 옛 판으로 계속한다.
 - 공통 오류: `NotReady`(연결 전), `NotFound`, `TypeMismatch`, `InvalidArgument`, `Unsupported`(변수의 `isPublic`이 거짓). UE처럼 실패를 단위 변환으로 돌려주지 않는다.
-- Sparks에는 이름을 글로 받는 같은 함수들, 컨트롤과 변수의 읽기와 쓰기(타입마다), 끝난 뒤의 이벤트 둘을 낸다. `Update`는 스크립트의 생명주기 함수와 이름이 같아 `UpdateRig`로 낸다.
+
+### Sparks
+
+이름은 글로 받는다. 대소문자를 가리지 않는다. 만든 rig에 없는 이름은 `NotFound`이고 이름 풀에 넣지 않는다. 읽는 함수는 없거나 타입이 다르면 `null`이다.
+
+| 함수 | 타입 |
+|---|---|
+| `SetControl…`, `Control…` | `Bool`, `Int`, `Float`, `Vec2`, `Position`, `Scale`, `Rotator`, `Transform` |
+| `SetVariable…`, `Variable…` | `Bool`, `Int`, `Float`, `Name`(글), `Vec2`, `Vec3`, `Rotator`, `Transform`, `Color`. 배열은 없다 |
+| `ElementTransform`, `SetElementTransform` | 종류, 이름, 공간. 쓸 때는 가중까지. `Initial`은 없다 |
+| `ExecuteRigEvent`, `UpdateRig`, `RequestConstruction`, `ResetSimulation` | `Update`는 스크립트의 생명주기 함수와 이름이 같다. 이벤트가 한도에 걸리면 오류다 |
+| `AddLink`, `AddMeshLink`, `RemoveLink`, `RemoveMeshLink`, `SetLinkWeight`, `LinkState`, `MeshLinkState` | 더하는 것은 이름이 글인 `ControlRigScriptLink`, `ControlRigScriptMeshLink`다. `Actor`는 예약된 이름이라 필드가 `OtherActor`다. `null`이면 이 컴포넌트의 Actor다 |
+
+이벤트는 `ConstructionFinished`와 `SolveFinished`다(12.3절).
 
 ## 12.7 앞서 할 일
 

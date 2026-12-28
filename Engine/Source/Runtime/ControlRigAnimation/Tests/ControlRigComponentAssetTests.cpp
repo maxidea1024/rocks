@@ -3,6 +3,8 @@
 #include <Ai/Tests/AiCookedSceneSupport.h>
 #include <ControlRig/ControlRig.generated.h>
 #include <ControlRig/ControlRig.h>
+#include <ControlRig/ControlRigControl.h>
+#include <ControlRig/ControlRigElement.h>
 #include <ControlRig/RigProgramFile.h>
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <ObjectSerialization/ObjectGraph.h>
@@ -23,9 +25,11 @@ using ai_cooked::AiCookedScene;
 constexpr uint64 RigNumber = 0x435247;
 // 컴파일하지 않은 rig다.
 constexpr uint64 EmptyNumber = RigNumber + 1;
+// RigNumber와 내용이 같은 다른 rig다.
+constexpr uint64 OtherNumber = RigNumber + 2;
 constexpr uint64 MissingNumber = RigNumber + 9;
 
-// 본 "arm"이 height에 있는 rig와 컴파일하지 않은 rig다.
+// 본 "arm"이 height에 있고 컨트롤 "dial"과 변수 "speed"가 있는 rig 둘과 컴파일하지 않은 rig다.
 struct RigContent {
     explicit RigContent(double height) noexcept : env(&names) {
         ready = env.Ready() && RegisterControlRigTypes(env.modules).IsOk();
@@ -70,7 +74,14 @@ struct RigContent {
         arm.kind = RigElementKind::Bone;
         arm.name = Text("arm");
         arm.transform = At(0.0, 0.0, height);
-        if (rig == nullptr || !rig->elements.TryPushBack(Move(arm))) {
+        ControlRigElement dial(env.allocator);
+        dial.kind = RigElementKind::Control;
+        dial.name = Text("dial");
+        ControlRigControl settings(env.allocator);
+        settings.name = dial.name;
+        settings.type = RigControlType::Float;
+        if (rig == nullptr || !rig->elements.TryPushBack(Move(arm)) ||
+            !rig->elements.TryPushBack(Move(dial)) || !rig->controls.TryPushBack(Move(settings))) {
             return false;
         }
 
@@ -79,6 +90,7 @@ struct RigContent {
         }
 
         rig_test::RigTestTables tables(env.allocator);
+        (void)tables.Variable(Text("speed"), tables.Number(1.0), true);
         tables.Event(RigEvent::Forward);
         (void)tables.Emit(RigOpcode::End);
         return WriteRigProgram(tables.View(), names, rig->program).IsOk();
@@ -96,7 +108,7 @@ struct RigContent {
         return ready;
     }
 
-    static constexpr usize PackageCount = 2;
+    static constexpr usize PackageCount = 3;
 
     SystemAllocator allocator;
     NamePool names{allocator};
@@ -201,6 +213,28 @@ struct AssetWorld {
         return height;
     }
 
+    // 변수와 컨트롤을 준다.
+    ErrorCode Give(ObjectHandle component, double speed, double dial) noexcept {
+        ErrorCode error = ErrorCode::None;
+        With(component, [&](ControlRigComponent& rig) noexcept {
+            const auto first = rig.ScriptSetVariableFloat("speed", speed);
+            const auto second = rig.ScriptSetControlFloat("dial", dial);
+            error = !first ? first.Error() : !second ? second.Error() : ErrorCode::None;
+            CHECK(first.IsOk() == second.IsOk());
+        });
+        return error;
+    }
+
+    bool Has(ObjectHandle component, double speed, double dial) noexcept {
+        bool isSame = false;
+        With(component, [&](const ControlRigComponent& rig) noexcept {
+            const auto first = rig.ScriptVariableFloat("speed");
+            const auto second = rig.ScriptControlFloat("dial");
+            isSame = first && second && *first == speed && *second == dial;
+        });
+        return isSame;
+    }
+
     static constexpr double NoRig = -1.0;
 
     SystemAllocator allocator;
@@ -281,14 +315,55 @@ TEST(ControlRigComponentAsset_FollowsTheNewVersion) {
         const ObjectHandle component = scene.AddRig();
         REQUIRE((scene.Assign(component, RigNumber) && scene.Settle()));
         CHECK(scene.HeightOf(component) == AssetWorld::Height);
+        CHECK(scene.Give(component, 3.0, 4.0) == ErrorCode::None);
         REQUIRE(scene.cooked.Save(newVersion, RigNumber));
         // 게임에서는 렌더 장면이 프레임마다 부른다.
         scene.world->GetSubsystem<ComponentAssetLoader>()->RequestChangedAssets();
         REQUIRE(scene.Settle());
         CHECK(scene.HeightOf(component) == NewHeight);
+        // 게임이 준 값은 새 판에도 들어간다.
+        CHECK(scene.Has(component, 3.0, 4.0));
     }
 
     CHECK(newVersion.manager->Shutdown());
+}
+
+// 읽는 동안 준 값은 다 읽으면 들어간다. 다른 rig를 고르면 잊는다.
+TEST(ControlRigComponentAsset_ValuesWaitForTheRig) {
+    script_world::Logs logs;
+    AssetWorld scene;
+    REQUIRE(scene.ready);
+    const auto before = logs.Warnings();
+    const ObjectHandle component = scene.AddRig();
+    CHECK(scene.Give(component, 3.0, 4.0) == ErrorCode::NotReady);
+    REQUIRE(scene.Assign(component, RigNumber));
+    REQUIRE(scene.IsPending(component));
+    CHECK(scene.Give(component, 2.0, 2.0) == ErrorCode::None);
+    CHECK(scene.Give(component, 3.0, 4.0) == ErrorCode::None);
+    CHECK(!scene.Has(component, 3.0, 4.0));
+    REQUIRE(scene.Settle());
+    CHECK(scene.Has(component, 3.0, 4.0));
+
+    // 다른 rig를 읽는 동안에는 앞의 rig가 돌고, 준 값은 둘 다에 들어간다.
+    REQUIRE(scene.Assign(component, OtherNumber));
+    REQUIRE(scene.IsPending(component));
+    CHECK(scene.Has(component, 3.0, 4.0));
+    scene.With(component, [](ControlRigComponent& rig) noexcept {
+        CHECK(rig.ScriptSetVariableFloat("speed", 5.0));
+    });
+    CHECK(scene.Has(component, 5.0, 4.0));
+    REQUIRE(scene.Settle());
+    // dial은 앞의 rig에 준 것이라 처음 값이다.
+    CHECK(scene.Has(component, 5.0, 0.0));
+    CHECK(logs.Warnings() == before);
+
+    // 읽지 못한 rig와 비운 rig에는 줄 수 없다.
+    REQUIRE((scene.Assign(component, MissingNumber) && scene.Settle()));
+    CHECK(scene.Give(component, 3.0, 4.0) == ErrorCode::NotReady);
+    REQUIRE((scene.Assign(component, RigNumber) && scene.Settle()));
+    CHECK(scene.Has(component, 1.0, 0.0));
+    REQUIRE(scene.Assign(component, 0));
+    CHECK(scene.Give(component, 3.0, 4.0) == ErrorCode::NotReady);
 }
 
 // --- 저장 ---

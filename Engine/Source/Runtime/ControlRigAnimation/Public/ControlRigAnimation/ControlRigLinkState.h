@@ -1,11 +1,13 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Meta/Annotations.h>
 
 namespace rocks {
 
 // 잇기 한 줄이 쓰이는지, 쓰이지 않으면 까닭이다(Docs/Design/ControlRig 12.2절). 돌 때마다 다시
 // 정하므로 까닭이 없어지면 이어진다.
+ROCKS_ENUM(ScriptType)
 enum class ControlRigLinkState : uint8 {
     Linked,
     // rig를 아직 쓸 수 없어서 보지 않았다.

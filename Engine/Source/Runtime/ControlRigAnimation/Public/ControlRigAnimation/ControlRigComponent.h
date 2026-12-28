@@ -5,6 +5,7 @@
 #include <ControlRig/RigControlType.h>
 #include <ControlRig/RigControlValue.h>
 #include <ControlRig/RigElementKey.h>
+#include <ControlRig/RigElementKind.h>
 #include <ControlRig/RigExecuteResult.h>
 #include <ControlRig/RigPoseKind.h>
 #include <ControlRig/RigValueView.h>
@@ -12,16 +13,25 @@
 #include <ControlRigAnimation/ControlRigLinkDirection.h>
 #include <ControlRigAnimation/ControlRigLinkState.h>
 #include <ControlRigAnimation/ControlRigMeshLink.h>
+#include <ControlRigAnimation/ControlRigScriptLink.h>
+#include <ControlRigAnimation/ControlRigScriptMeshLink.h>
 #include <ControlRigAnimation/ControlRigSetOptions.h>
 #include <ControlRigAnimation/ControlRigSpace.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Math/Color.h>
+#include <Core/Math/Rotator.h>
 #include <Core/Math/Transform.h>
+#include <Core/Math/Vector2.h>
+#include <Core/Math/Vector3.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
+#include <Core/Text/String.h>
+#include <Core/Text/StringView.h>
 #include <Meta/Annotations.h>
 #include <Object/AssetId.h>
 #include <Object/Event.h>
@@ -32,7 +42,10 @@
 
 namespace rocks {
 
+class ControlRigDebugRecorder;
+class ControlRigDebugSubsystem;
 class ControlRigInstance;
+class StringBuilderBase;
 struct ComponentAssetReady;
 struct ControlRigData;
 struct RigExecuteInput;
@@ -40,6 +53,7 @@ struct RigExecuteInput;
 namespace detail {
 struct ControlRigComponentState;
 struct ControlRigComponentTestAccess;
+class ControlRigGameValues;
 enum class ControlRigRunPhase : uint8;
 } // namespace detail
 
@@ -101,11 +115,16 @@ public:
     // 끝에 더하고 그 번호를 돌려준다. 오류: Busy, OutOfMemory.
     Result<uint32> AddLink(const ControlRigLink& link) noexcept;
     // 뒤의 번호가 하나씩 당겨진다. 오류: Busy, 없는 번호면 InvalidArgument.
-    Result<void> RemoveLink(uint32 index) noexcept;
+    ROCKS_FUNCTION(ScriptCallable) Result<void> RemoveLink(uint32 index) noexcept;
+    // 가중만 바꾼다. 매 프레임 불러도 된다. 오류: Busy, 없는 번호거나 유한하지 않으면
+    // InvalidArgument.
+    ROCKS_FUNCTION(ScriptCallable)
+    Result<void> SetLinkWeight(uint32 index, float weight) noexcept;
     // 모두 바꾼다. 요소와 대상이 같은 줄은 이어진다: 가중이나 offset만 바꿔도 된다. 오류: Busy,
     // OutOfMemory(앞의 것이 남는다).
     Result<void> SetLinks(Span<const ControlRigLink> links) noexcept;
     // 마지막으로 돌 때의 상태다. 없는 번호거나 rig를 연결하기 전이면 NotReady다.
+    ROCKS_FUNCTION(ScriptCallable, Pure)
     ControlRigLinkState LinkState(uint32 index) const noexcept;
 
     // 스켈레탈 메시의 본과 커브를 이름으로 한꺼번에 잇는다. 출력이면 메시는 재생하던 것 대신
@@ -121,24 +140,28 @@ public:
     }
 
     Result<uint32> AddMeshLink(const ControlRigMeshLink& link) noexcept;
-    Result<void> RemoveMeshLink(uint32 index) noexcept;
+    ROCKS_FUNCTION(ScriptCallable) Result<void> RemoveMeshLink(uint32 index) noexcept;
     Result<void> SetMeshLinks(Span<const ControlRigMeshLink> links) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure)
     ControlRigLinkState MeshLinkState(uint32 index) const noexcept;
 
     // --- 값 ---
 
-    // 다음 실행부터 쓴다. type은 value를 만든 종류다. 오류: NotReady(연결 전), NotFound,
-    // TypeMismatch, InvalidArgument(유한하지 않음), OutOfMemory. 만들기를 기다리는 동안에는 값을
-    // 기억만 하므로 없는 컨트롤이어도 성공하고, 만든 뒤에 경고한다.
+    // 다음 실행부터 쓴다. type은 value를 만든 종류다. Float는 ScaleFloat 컨트롤에도 쓴다. 이름마다
+    // 마지막 값을 기억해, 에셋이 바뀌거나 기준 메시가 늦게 와서 rig를 다시 연결해도 다시 넣는다.
+    // SetRig로 다른 rig를 고르면 잊는다. rig를 읽거나 만들기를 기다리는 동안에는 기억만 하므로
+    // 없는 컨트롤이어도 성공하고, 만든 뒤에 경고하고 버린다.
+    //
+    // 오류: 고른 rig가 없거나 읽지 못했으면 NotReady, NotFound, TypeMismatch,
+    // InvalidArgument(유한하지 않음), OutOfMemory. 메모리가 모자라면 이번 연결에만 쓰일 수 있다.
     //
     // 사용 예:
     //   (void)rig.SetControlValue(names.hook, RigControlType::Position,
     //                             RigControlValue::FromVec3(target));
     Result<void> SetControlValue(Name control, RigControlType type,
                                  const RigControlValue& value) noexcept;
-    // 만들기가 읽는 변수를 바꿨으면 RequestConstruction을 부른다. 오류: NotReady(연결 전),
-    // NotFound, 밖에 내놓지 않은 변수면 Unsupported, TypeMismatch, InvalidArgument(유한하지 않음),
-    // OutOfMemory.
+    // 값을 기억하는 것과 오류는 SetControlValue와 같고, 밖에 내놓지 않은 변수면 Unsupported다.
+    // 만들기가 읽는 변수를 바꿨으면 RequestConstruction을 부른다.
     //
     // 사용 예:
     //   const double reach = 250.0;
@@ -173,13 +196,102 @@ public:
     // 스프링과 난수의 차례까지 노드의 상태를 처음부터 하게 한다.
     ROCKS_FUNCTION(ScriptCallable) void ResetSimulation() noexcept;
 
+    // --- Sparks ---
+
+    // 이름을 글로 받는 것 말고는 위의 함수와 같다. 이름은 대소문자를 가리지 않는다. 읽는 함수는
+    // 만들기를 기다리는 동안이거나, 없거나 종류가 다르면 값이 없다. Transform 컨트롤의 회전은
+    // 한 바퀴를 넘지 않는다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetControlBool")
+    Result<void> ScriptSetControlBool(StringView name, bool value) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetControlInt")
+    Result<void> ScriptSetControlInt(StringView name, int32 value) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetControlFloat")
+    Result<void> ScriptSetControlFloat(StringView name, double value) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetControlVec2")
+    Result<void> ScriptSetControlVec2(StringView name, Vec2d value) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetControlPosition")
+    Result<void> ScriptSetControlPosition(StringView name, Vec3d value) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetControlScale")
+    Result<void> ScriptSetControlScale(StringView name, Vec3d value) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetControlRotator")
+    Result<void> ScriptSetControlRotator(StringView name, Rotator<double> value) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetControlTransform")
+    Result<void> ScriptSetControlTransform(StringView name, const Transform& value) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "ControlBool")
+    Optional<bool> ScriptControlBool(StringView name) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "ControlInt")
+    Optional<int32> ScriptControlInt(StringView name) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "ControlFloat")
+    Optional<double> ScriptControlFloat(StringView name) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "ControlVec2")
+    Optional<Vec2d> ScriptControlVec2(StringView name) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "ControlPosition")
+    Optional<Vec3d> ScriptControlPosition(StringView name) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "ControlScale")
+    Optional<Vec3d> ScriptControlScale(StringView name) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "ControlRotator")
+    Optional<Rotator<double>> ScriptControlRotator(StringView name) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "ControlTransform")
+    Optional<Transform> ScriptControlTransform(StringView name) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetVariableBool")
+    Result<void> ScriptSetVariableBool(StringView name, bool value) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetVariableInt")
+    Result<void> ScriptSetVariableInt(StringView name, int32 value) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetVariableFloat")
+    Result<void> ScriptSetVariableFloat(StringView name, double value) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetVariableName")
+    Result<void> ScriptSetVariableName(StringView name, StringView value) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetVariableVec2")
+    Result<void> ScriptSetVariableVec2(StringView name, Vec2d value) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetVariableVec3")
+    Result<void> ScriptSetVariableVec3(StringView name, Vec3d value) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetVariableRotator")
+    Result<void> ScriptSetVariableRotator(StringView name, Rotator<double> value) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetVariableTransform")
+    Result<void> ScriptSetVariableTransform(StringView name, const Transform& value) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetVariableColor")
+    Result<void> ScriptSetVariableColor(StringView name, const LinearColor& value) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "VariableBool")
+    Optional<bool> ScriptVariableBool(StringView name) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "VariableInt")
+    Optional<int32> ScriptVariableInt(StringView name) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "VariableFloat")
+    Optional<double> ScriptVariableFloat(StringView name) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "VariableName")
+    Optional<String> ScriptVariableName(StringView name) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "VariableVec2")
+    Optional<Vec2d> ScriptVariableVec2(StringView name) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "VariableVec3")
+    Optional<Vec3d> ScriptVariableVec3(StringView name) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "VariableRotator")
+    Optional<Rotator<double>> ScriptVariableRotator(StringView name) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "VariableTransform")
+    Optional<Transform> ScriptVariableTransform(StringView name) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "VariableColor")
+    Optional<LinearColor> ScriptVariableColor(StringView name) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "ElementTransform")
+    Optional<Transform> ScriptElementTransform(RigElementKind kind, StringView name,
+                                               ControlRigSpace space) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetElementTransform")
+    Result<void> ScriptSetElementTransform(RigElementKind kind, StringView name,
+                                           const Transform& transform, ControlRigSpace space,
+                                           float weight) noexcept;
+    // 명령의 한도에 걸려 끝내지 못했으면 CapacityExceeded다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "ExecuteRigEvent")
+    Result<void> ScriptExecute(StringView name, double seconds) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "AddLink")
+    Result<uint32> ScriptAddLink(const ControlRigScriptLink& link) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "AddMeshLink")
+    Result<uint32> ScriptAddMeshLink(const ControlRigScriptMeshLink& link) noexcept;
+
     // --- 알림 ---
 
     // 만들기 바로 앞이다(UE OnPreConstruction). 여기서 바꾼 변수를 만들기가 읽는다.
     ROCKS_PROPERTY(Category = "Control Rig", Params = "component")
     Event<WeakObjectRef<ControlRigComponent>> beforeConstruction;
-    // 만든 뒤다(UE OnPostConstruction). 처음 자세를 바꿀 수 있다.
-    ROCKS_PROPERTY(Category = "Control Rig", Params = "component")
+    // 만든 뒤다(UE OnPostConstruction). 처음 자세를 바꿀 수 있다. Sparks의 처리기는 다음 스크립트
+    // 단계에 돈다.
+    ROCKS_PROPERTY(ScriptAssignable, Category = "Control Rig", Params = "component")
     Event<WeakObjectRef<ControlRigComponent>> constructionFinished;
     // 입력을 넣은 뒤 풀기 바로 앞이다(UE OnPreForwardsSolve).
     //
@@ -195,8 +307,8 @@ public:
     ROCKS_PROPERTY(Category = "Control Rig", Params = "component")
     Event<WeakObjectRef<ControlRigComponent>> beforeSolve;
     // 푼 뒤 출력하기 앞이다(UE OnPostForwardsSolve). 여기서 바꾼 자리도 출력된다. 한도에 걸려 풀지
-    // 못했으면 내지 않는다.
-    ROCKS_PROPERTY(Category = "Control Rig", Params = "component")
+    // 못했으면 내지 않는다. Sparks의 처리기는 다음 스크립트 단계에 돌아 이번 출력을 바꾸지 못한다.
+    ROCKS_PROPERTY(ScriptAssignable, Category = "Control Rig", Params = "component")
     Event<WeakObjectRef<ControlRigComponent>> solveFinished;
 
     // 끄면 Update를 부를 때만 돈다.
@@ -236,6 +348,12 @@ public:
                    Help = "Scale change that solves the rig again; negative ignores scale.")
     float scaleThreshold = 0.01f;
 
+    // 이 rig의 디버그 노드가 그린 것과 rig의 상태를 보인다. 콘솔 변수 animation.control_rig.draw를
+    // 켜면 모든 rig를 보인다. 디버그 그리기가 없는 빌드에서는 아무 일도 하지 않는다.
+    ROCKS_PROPERTY(Edit, Category = "Control Rig|Debug", DisplayName = "Draw Debug",
+                   Help = "Shows what the debug nodes of this rig draw, and its state.")
+    bool drawsDebug = false;
+
 protected:
     Result<void> OnRegister() noexcept override;
     void OnStart() noexcept override;
@@ -247,6 +365,7 @@ protected:
     uint32 RemapRegenerationHandles(ActorRegenerationRemap remap, void* user) noexcept override;
 
 private:
+    friend class ControlRigDebugSubsystem;
     friend struct detail::ControlRigComponentTestAccess;
 
     using Phase = detail::ControlRigRunPhase;
@@ -297,7 +416,9 @@ private:
     bool RunSteps(double seconds) noexcept;
     // 메모리가 모자란 것을 한 번 알리고, 성공했는지 돌려준다.
     bool CheckMemory(const Result<void>& result) noexcept;
-    RigExecuteInput MakeInput(double seconds) const noexcept;
+    // 디버그 노드가 그린 것을 적을지다.
+    bool RecordsDebug() const noexcept;
+    RigExecuteInput MakeInput(double seconds) noexcept;
     // 알린 뒤 남은 일을 해도 되면 참이다.
     bool Notify(Event<WeakObjectRef<ControlRigComponent>>& event, Phase phase) noexcept;
     // 예약된 만들기를 한다. 거짓이면 이번에는 더 하지 않는다.
@@ -324,6 +445,41 @@ private:
     // 거짓이면 쓸 수 없는 자리다.
     bool WriteComponent(uint32 index, TeleportMode teleport) noexcept;
     bool WriteInstance(uint32 index, TeleportMode teleport) noexcept;
+
+    // SetRig로 고른 다른 rig를 읽는 동안 앞의 rig가 도는지다.
+    bool IsLoadingAnotherRig() const noexcept;
+    // 준 값을 쓸 rig가 있거나 올 것인지다.
+    bool CanKeepValues() const noexcept;
+    // 요소가 있고 만들기를 기다리지 않는지다.
+    bool IsConstructed() const noexcept;
+    // 오류: OutOfMemory.
+    Result<detail::ControlRigGameValues*> GameValues() noexcept;
+    // 지금의 rig에 바로 넣는다.
+    Result<void> WriteControlValue(Name control, RigControlType type,
+                                   const RigControlValue& value) noexcept;
+    Result<void> WriteVariable(Name variable, const RigValueView& value) noexcept;
+    // --- 디버그 표시(ControlRigComponentDebug.cpp) ---
+
+    // 돌지 않는 까닭이다(영어). 돌고 있으면 nullptr이다.
+    const char* RestReason() const noexcept;
+    // 지금 보일 그림이다. 보이지 않거나 돌지 않으면 nullptr이다.
+    const ControlRigDebugRecorder* ShownDebug() const noexcept;
+    // 보일 글자를 붙인다. 보이지 않으면 아무것도 하지 않는다.
+    void DescribeDebug(StringBuilderBase& out) const noexcept;
+
+    // --- Sparks(ControlRigComponentScript.cpp) ---
+
+    // 비었으면 빈 이름이다. 오류: Unsupported, OutOfMemory.
+    Result<Name> ScriptNameOf(StringView text) const noexcept;
+    // 컨트롤, 변수, 요소의 이름이다. 오류: NotReady, NotFound와 위의 것.
+    Result<Name> ScriptItemName(StringView text) const noexcept;
+    Result<void> SetScriptControl(StringView name, RigControlType type,
+                                  const RigControlValue& value) noexcept;
+    Optional<RigControlValue> ScriptControl(StringView name, RigControlType type) const noexcept;
+    template <class T>
+    Result<void> SetScriptVariable(StringView name, const T& value) noexcept;
+    template <class T>
+    Optional<T> ScriptVariable(StringView name) const noexcept;
 
     // 요소의 번호다. 오류: ElementTransform과 같다.
     Result<uint32> FindPlacedElement(const RigElementKey& key) const noexcept;
@@ -356,6 +512,8 @@ private:
     ROCKS_NATIVE() SharedPtr<const ControlRigData> data_;
     // rig를 처음 연결할 때 만든다.
     ROCKS_NATIVE() UniquePtr<detail::ControlRigComponentState> state_;
+    // 게임이 준 값이다. rig를 놓아도 남는다. 처음 줄 때 만든다.
+    ROCKS_NATIVE() UniquePtr<detail::ControlRigGameValues> values_;
     ROCKS_NATIVE() bool isActive_ = false;
     // 마지막으로 돈 뒤에 순간 이동했다.
     ROCKS_NATIVE() bool wasTeleported_ = false;

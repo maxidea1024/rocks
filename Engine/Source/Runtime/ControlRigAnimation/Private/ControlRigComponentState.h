@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ControlRigDebugRecorder.h"
 #include "ControlRigInputWriter.h"
 #include "ControlRigLinkTable.h"
 #include "ControlRigMeshRows.h"
@@ -38,7 +39,8 @@ struct ControlRigComponentState {
     explicit ControlRigComponentState(Allocator& allocator) noexcept
         : rig(allocator), links(allocator), meshes(allocator), reference(allocator),
           order(allocator), inputs(allocator), outputs(allocator), inputComponents(allocator),
-          outputComponents(allocator), posedMeshes(allocator), curves(allocator) {
+          outputComponents(allocator), posedMeshes(allocator), curves(allocator),
+          recorder(allocator) {
     }
 
     ControlRigInstance rig;
@@ -72,6 +74,13 @@ struct ControlRigComponentState {
     // 메모리가 모자라 돌지 못했다고 알렸다. 다시 돌면 지운다.
     bool hasReportedMemory = false;
 
+    // 이번 실행에서 앞의 그림을 지웠다.
+    bool isRecording = false;
+    // recorder에 마지막 풀이가 그린 것이 있다. 그리지 않은 것도 있는 것이다.
+    bool isRecorded = false;
+    // 마지막 풀이에서 난 노드의 오류의 수다.
+    uint32 failureCount = 0;
+
     // 아래는 작업 버퍼다.
     Array<ControlRigElementInput> inputs;
     Array<ControlRigOutputOrder> outputs;
@@ -79,6 +88,8 @@ struct ControlRigComponentState {
     Array<ObjectHandle> outputComponents;
     Array<ObjectHandle> posedMeshes;
     Array<ControlRigCurveInput> curves;
+
+    ControlRigDebugRecorder recorder;
 };
 
 } // namespace rocks::detail

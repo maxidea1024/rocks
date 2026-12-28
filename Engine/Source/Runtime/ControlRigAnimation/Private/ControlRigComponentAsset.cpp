@@ -3,6 +3,7 @@
 #include "ControlRigDataLoad.h"
 #include "ControlRigDataShared.h"
 #include "ControlRigDriverSubsystem.h"
+#include "ControlRigGameValues.h"
 
 #include <AssetRuntime/AssetManager.h>
 #include <ControlRig/ControlRig.generated.h>
@@ -41,6 +42,10 @@ Result<void> ControlRigComponent::SetRig(const SoftObjectRef<ControlRig>& rig) n
 }
 
 void ControlRigComponent::OnRigAssigned() noexcept {
+    if (values_) {
+        values_->UseRig(rig_.asset);
+    }
+
     DeferEditEffect(EditEffect::Rebuild);
 }
 
@@ -233,7 +238,8 @@ void ControlRigComponent::BindRig() noexcept {
     if (IsRunning() || !HasWorld() ||
         !state_->reference.Refresh(GetWorld(), Handle(), referenceMesh, meshLinks_.View()) ||
         !state_->rig.Bind(data_, state_->reference.Bones(),
-                          {.usesMeshReferencePose = state_->reference.ReplacesInitialPose()})) {
+                          {.usesMeshReferencePose = state_->reference.ReplacesInitialPose()}) ||
+        (values_ && !values_->WriteVariables(state_->rig))) {
         return;
     }
 

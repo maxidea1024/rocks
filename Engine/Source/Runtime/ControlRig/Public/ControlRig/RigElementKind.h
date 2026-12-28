@@ -6,7 +6,7 @@
 namespace rocks {
 
 // rig 계층의 요소가 무엇인지다(Docs/Design/ControlRig 2.1절).
-ROCKS_ENUM()
+ROCKS_ENUM(ScriptType)
 enum class RigElementKind : uint8 {
     // 스켈레톤의 본 또는 rig가 더한 본. 부모가 하나다.
     Bone,

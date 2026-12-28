@@ -280,6 +280,7 @@ TEST(ControlRigComponentEvents_WhatIsAllowed) {
             CHECK(rig.AddLink(link).Error() == ErrorCode::Busy);
             CHECK(ErrorOf(rig.RemoveLink(0)) == ErrorCode::Busy);
             CHECK(ErrorOf(rig.SetLinks({})) == ErrorCode::Busy);
+            CHECK(ErrorOf(rig.SetLinkWeight(0, 0.5f)) == ErrorCode::Busy);
             CHECK(ErrorOf(rig.Update(0.1)) == ErrorCode::Busy);
             const bool solves =
                 self.chosen == EventScene::BeforeSolve || self.chosen == EventScene::AfterSolve;

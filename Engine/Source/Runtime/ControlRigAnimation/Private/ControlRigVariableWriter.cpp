@@ -52,22 +52,24 @@ bool AreFinite(const RigValueView& value) noexcept {
     return true;
 }
 
-bool IsUsable(const RigValueView& value) noexcept {
+} // namespace control_rig_variable_writer
+
+bool IsUsableRigValue(const RigValueView& value) noexcept {
     switch (value.Type()) {
     case RigValueType::Float:
-        return AreFinite<double>(value);
+        return control_rig_variable_writer::AreFinite<double>(value);
     case RigValueType::Vec2:
-        return AreFinite<Vec2d>(value);
+        return control_rig_variable_writer::AreFinite<Vec2d>(value);
     case RigValueType::Vec3:
-        return AreFinite<Vec3d>(value);
+        return control_rig_variable_writer::AreFinite<Vec3d>(value);
     case RigValueType::Rotator:
-        return AreFinite<Rotator<double>>(value);
+        return control_rig_variable_writer::AreFinite<Rotator<double>>(value);
     case RigValueType::Quaternion:
-        return AreFinite<Quatd>(value);
+        return control_rig_variable_writer::AreFinite<Quatd>(value);
     case RigValueType::Transform:
-        return AreFinite<Transform3d>(value);
+        return control_rig_variable_writer::AreFinite<Transform3d>(value);
     case RigValueType::Color:
-        return AreFinite<LinearColor>(value);
+        return control_rig_variable_writer::AreFinite<LinearColor>(value);
     case RigValueType::Bool:
     case RigValueType::Int:
     case RigValueType::Name:
@@ -80,14 +82,12 @@ bool IsUsable(const RigValueView& value) noexcept {
     return true;
 }
 
-} // namespace control_rig_variable_writer
-
 Result<void> WriteRigVariable(const RigValueView& from, const RigValueSlot& to) noexcept {
     if (from.Type() != to.Type() || from.IsArray() != to.IsArray()) {
         return Result<void>::Failure(ErrorCode::TypeMismatch);
     }
 
-    if (!control_rig_variable_writer::IsUsable(from)) {
+    if (!IsUsableRigValue(from)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

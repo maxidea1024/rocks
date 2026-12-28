@@ -4,9 +4,12 @@
 #include "ControlRigAnimationSettings.h"
 #include "ControlRigDebugRecorder.h"
 #include "ControlRigDebugView.h"
+#include "ControlRigDriverSubsystem.h"
 
 #include <Base/Compiler.h>
 #include <ControlRig/ControlRigData.h>
+#include <ControlRigAnimation/ControlRigComponent.generated.h>
+#include <ControlRigAnimation/ControlRigComponent.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/Color.h>
 #include <Core/Math/MathUtility.h>
@@ -48,8 +51,8 @@ void ForEachNode(const SkeletalMeshComponent& mesh, Function&& function) noexcep
     }
 }
 
-Transform3d PlaceOf(const SkeletalMeshComponent& mesh) noexcept {
-    return mesh.WorldTransformOrComponents().ToTransform3d();
+Transform3d PlaceOf(const SceneComponent& scene) noexcept {
+    return scene.WorldTransformOrComponents().ToTransform3d();
 }
 
 // 글자를 놓을 자리다. 화면에 보이는 자세의 가장 높은 본 위다.
@@ -142,19 +145,38 @@ void ControlRigDebugSubsystem::ForEachShownMesh(Function&& function) noexcept {
     });
 }
 
+template <class Function>
+void ControlRigDebugSubsystem::ForEachRig(Function&& function) noexcept {
+    auto* const rigs =
+        world_ != nullptr ? world_->GetSubsystem<ControlRigDriverSubsystem>() : nullptr;
+    if (rigs == nullptr) {
+        return;
+    }
+
+    for (const ObjectHandle rig : rigs->Rigs()) {
+        (void)world_->With<ControlRigComponent>(
+            rig, [&](const ControlRigComponent& component) noexcept { function(component); });
+    }
+}
+
 void ControlRigDebugSubsystem::DrawDebug(const DebugDrawView&, LineBatcher& out) noexcept {
     ForEachShownMesh([&](const SkeletalMeshComponent& mesh) noexcept {
-        control_rig_debug::ForEachNode(
-            mesh, [&](const ControlRigDebugView& node) noexcept { DrawShapes(mesh, node, out); });
+        control_rig_debug::ForEachNode(mesh, [&](const ControlRigDebugView& node) noexcept {
+            DrawShapes(control_rig_debug::PlaceOf(mesh), *node.recorder, out);
+        });
+    });
+    ForEachRig([&](const ControlRigComponent& rig) noexcept {
+        if (const ControlRigDebugRecorder* const recorder = rig.ShownDebug()) {
+            DrawShapes(control_rig_debug::PlaceOf(rig), *recorder, out);
+        }
     });
 }
 
-void ControlRigDebugSubsystem::DrawShapes(const SkeletalMeshComponent& mesh,
-                                          const ControlRigDebugView& node,
+void ControlRigDebugSubsystem::DrawShapes(const Transform3d& toWorld,
+                                          const ControlRigDebugRecorder& recorder,
                                           LineBatcher& out) noexcept {
-    const Transform3d toWorld = control_rig_debug::PlaceOf(mesh);
-    for (const ControlRigDebugRecorder::Shape& shape : node.recorder->Shapes()) {
-        const Span<const Vec3d> points = node.recorder->PointsOf(shape);
+    for (const ControlRigDebugRecorder::Shape& shape : recorder.Shapes()) {
+        const Span<const Vec3d> points = recorder.PointsOf(shape);
         if (!shape.isLines) {
             for (const Vec3d& point : points) {
                 out.DrawPoint(toWorld.TransformPoint(point), shape.color, shape.size,
@@ -181,6 +203,15 @@ void ControlRigDebugSubsystem::DrawDebugText(const DebugDrawView&, DebugTextBatc
         if (!text.View().IsEmpty()) {
             out.AddLabel(control_rig_debug::PlaceAbove(mesh), text.View(), Color::White(),
                          DebugTextAnchor::BottomCenter);
+        }
+    });
+    ForEachRig([&](const ControlRigComponent& rig) noexcept {
+        StringBuilder<control_rig_debug::TextBytes> text(*allocator_);
+        rig.DescribeDebug(text);
+        if (!text.View().IsEmpty()) {
+            const Vec3d place = control_rig_debug::PlaceOf(rig).translation;
+            out.AddLabel(place + Vec3d(0.0, 0.0, control_rig_debug::TextLift), text.View(),
+                         Color::White(), DebugTextAnchor::BottomCenter);
         }
     });
 }

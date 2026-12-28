@@ -42,6 +42,11 @@ public:
     // 오류: OutOfMemory. 그때는 바뀌지 않는다.
     Result<void> Rearrange(Span<const ControlRigLink> before,
                            Span<const ControlRigLink> after) noexcept;
+    // 잇기의 설정이 바뀌었다. 찾은 것은 그대로다.
+    void NoteEdited() noexcept {
+        isEdited_ = true;
+    }
+
     void Remove(usize index) noexcept {
         isEdited_ = true;
         (void)slots_.TryRemoveAt(index);

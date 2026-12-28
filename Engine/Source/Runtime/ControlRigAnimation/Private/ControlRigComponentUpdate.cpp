@@ -1,9 +1,11 @@
 #include "ControlRigAnimationLog.h"
 #include "ControlRigAnimationSettings.h"
 #include "ControlRigComponentState.h"
+#include "ControlRigGameValues.h"
 #include "ControlRigLinkMath.h"
 #include "ControlRigMoveCheck.h"
 
+#include <Base/Compiler.h>
 #include <Base/NumericLimits.h>
 #include <ControlRig/RigExecuteInput.h>
 #include <ControlRig/RigTransformMath.h>
@@ -178,6 +180,7 @@ bool ControlRigComponent::BeginRun() noexcept {
     }
 
     state_->isStopped = false;
+    state_->isRecording = false;
     state_->phase = ControlRigRunPhase::Working;
     return true;
 }
@@ -254,7 +257,9 @@ bool ControlRigComponent::Solve(double seconds) noexcept {
 
     // beforeSolve까지 바꾼 것은 이번 풀이가 읽는다. 뒤에 바꾼 것은 다음에 푼다.
     state.needsSolve = !CanRest();
-    state.isSolved = state.rig.Execute(RigEvent::Forward, MakeInput(seconds)).isComplete;
+    const RigExecuteResult result = state.rig.Execute(RigEvent::Forward, MakeInput(seconds));
+    state.isSolved = result.isComplete;
+    state.failureCount = result.failureCount;
     if (state.isSolved) {
         return Notify(solveFinished, ControlRigRunPhase::AfterSolve);
     }
@@ -289,7 +294,8 @@ bool ControlRigComponent::CanRest() noexcept {
 
 bool ControlRigComponent::NeedsSolve() noexcept {
     // 켜고 끄는 것과 resetsToInitial은 언제든 바뀐다.
-    if (state_->needsSolve || !CanRest()) {
+    // 쉬는 동안 표시를 켜면 한 번 풀어 그린다.
+    if (state_->needsSolve || !CanRest() || (RecordsDebug() && !state_->isRecorded)) {
         return true;
     }
 
@@ -350,8 +356,20 @@ bool ControlRigComponent::CheckMemory(const Result<void>& result) noexcept {
     return result.IsOk();
 }
 
-RigExecuteInput ControlRigComponent::MakeInput(double seconds) const noexcept {
+bool ControlRigComponent::RecordsDebug() const noexcept {
+    return ROCKS_DEBUG_DRAWING != 0 && (drawsDebug || DrawsControlRigs());
+}
+
+RigExecuteInput ControlRigComponent::MakeInput(double seconds) noexcept {
+    // 만들기와 풀기가 그린 것을 함께 남긴다.
+    if (!state_->isRecording) {
+        state_->isRecording = true;
+        state_->isRecorded = RecordsDebug();
+        state_->recorder.Clear();
+    }
+
     RigExecuteInput input;
+    input.debug = state_->isRecorded ? &state_->recorder : nullptr;
     input.deltaSeconds = seconds;
     input.worldSeconds = GetWorld().Clock().GameTimeSeconds();
     input.rigToWorld = WorldTransformOrComponents().ToTransform3d();
@@ -376,10 +394,13 @@ bool ControlRigComponent::Construct(double seconds) noexcept {
         rig.RequestConstruction();
     }
 
-    const uint64 serial = rig.ConstructionSerial();
     if (rig.IsConstructionRequested() &&
         !Notify(beforeConstruction, ControlRigRunPhase::BeforeConstruction)) {
         return false;
+    }
+
+    if (!rig.IsConstructionRequested() && !rig.IsConstructionStopped()) {
+        return true;
     }
 
     if (!rig.ConstructIfRequested(MakeInput(seconds))) {
@@ -391,8 +412,8 @@ bool ControlRigComponent::Construct(double seconds) noexcept {
         return false;
     }
 
-    if (rig.ConstructionSerial() == serial) {
-        return true;
+    if (values_) {
+        values_->WriteControls(rig);
     }
 
     // 다시 만든 계층에는 푼 결과가 없다.

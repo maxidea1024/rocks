@@ -1,6 +1,8 @@
 #pragma once
 
 #include "../../ControlRig/Tests/RigTestProgram.h"
+#include "../Private/ControlRigComponentState.h"
+#include "../Private/ControlRigDebugSubsystem.h"
 #include "../Private/ControlRigDriverSubsystem.h"
 
 #include <AnimationGraph/AnimationGraphModule.h>
@@ -15,6 +17,8 @@
 #include <World/Actor.generated.h>
 #include <World/Actor.h>
 #include <World/ComponentCreateOptions.h>
+#include <World/Debug/DebugTextSubsystem.h>
+#include <World/Debug/LineBatchSubsystem.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
 #include <WorldIntegration/WorldIntegrationTypes.h>
@@ -31,6 +35,11 @@ struct ControlRigComponentTestAccess {
 
     static void Stop(ControlRigComponent& component) noexcept {
         component.StopRig();
+    }
+
+    // 연결한 rig다.
+    static ControlRigInstance& Rig(ControlRigComponent& component) noexcept {
+        return component.state_->rig;
     }
 };
 
@@ -142,18 +151,27 @@ struct ComponentScene : rig_test::RigScene {
 
     // rig와 World를 만들고, Actor 하나의 루트 아래에 컴포넌트를 붙인다.
     bool Start(WorldKind kind = WorldKind::Game) noexcept {
+        return Start(kind, [](WorldDesc&) noexcept {});
+    }
+
+    // edit(desc)로 만들 World를 바꾼다.
+    template <class Edit>
+    bool Start(WorldKind kind, Edit&& edit) noexcept {
         if (!data) {
             data = MakeRig();
         }
 
-        const WorldSubsystemType subsystems[] = {ControlRigDriverSubsystem::Type()};
+        const WorldSubsystemType subsystems[] = {
+            ControlRigDriverSubsystem::Type(), LineBatchSubsystem::Type(),
+            DebugTextSubsystem::Type(), ControlRigDebugSubsystem::Type()};
         WorldDesc desc;
         desc.name = "ControlRigComponent";
         desc.context = {0x43524947ull, 1};
         desc.timeStep = {FrameSeconds, 0.25, 8};
         desc.kind = kind;
         desc.objects.names = &names;
-        desc.subsystems = Span<const WorldSubsystemType>(subsystems);
+        desc.subsystems = Span<const WorldSubsystemType>(subsystems, showsDebug ? 4 : 1);
+        edit(desc);
         auto made = UniquePtr<World>::TryMake(allocator, objects, types, desc);
         if (!isRegistered || !data || !made) {
             return false;
@@ -320,6 +338,8 @@ struct ComponentScene : rig_test::RigScene {
     ObjectHandle actor;
     ObjectHandle component;
     bool isRegistered = false;
+    // Start 전에 켜면 World에 디버그 표시도 둔다.
+    bool showsDebug = false;
 };
 
 } // namespace rocks::test::control_rig_component_fixture
