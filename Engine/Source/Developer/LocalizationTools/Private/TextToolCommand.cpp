@@ -37,6 +37,9 @@ constexpr StringView ToolStableIdsSuffix = ".rocksids.json";
 // 읽는 소스 확장자다(대소문자 구분). 빌드 규칙은 묶음 문구(앱 이름 — 6.6절)를 적는다.
 constexpr StringView ToolSourceExtensions[] = {".h", ".cpp", ".inl", ".mm", ToolBuildRulesSuffix};
 
+// 다른 파일이 포함하는 소스 확장자다(인자 대조가 상수를 찾는 곳).
+constexpr StringView ToolHeaderExtensions[] = {".h", ".inl"};
+
 // 들어가지 않는 폴더 이름이다(시험 문구, 다른 엔진용 코드, 외부 코드).
 constexpr StringView ToolSkippedFolders[] = {"Tests", "Extras", "ThirdParty"};
 
@@ -166,7 +169,7 @@ TextToolCommand::TextToolCommand(StringView name, StringView usage, CommandletOu
       repository_(allocator_), project_(allocator_), engineDirectory_(allocator_),
       failedPath_(allocator_), toolModules_(allocator_), roots_(allocator_),
       metadataModules_(allocator_), pluginNames_(allocator_), invariants_(allocator_),
-      shownDiagnostics_(allocator_), bytes_(allocator_) {
+      formats_(allocator_), shownDiagnostics_(allocator_), bytes_(allocator_) {
 }
 
 Result<int32> TextToolCommand::Failed(ErrorCode error) noexcept {
@@ -888,6 +891,31 @@ Result<void> TextToolCommand::ReadIdsFile(StringView path, StringView shown,
 }
 
 // 소스 파일 하나를 읽어 Loc 문구를 domain에 더하고 lexer 오류를 알린다. shown은 출력할 경로다.
+Result<void> TextToolCommand::ScanFormats(StringView text, StringView shown, usize domain,
+                                          const CodeTextScanResult& scan) noexcept {
+    bool isHeader = false;
+    for (const StringView extension : ToolHeaderExtensions) {
+        isHeader = isHeader || shown.EndsWith(extension, StringComparison::CaseSensitive);
+    }
+
+    CodeFormatFile file;
+    if (auto scanned = ScanCodeFormats(text, scan.texts.View(), isHeader, file.scan); !scanned) {
+        return scanned;
+    }
+
+    if (file.scan.calls.IsEmpty() && file.scan.constants.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    file.root = roots_.Size() - 1;
+    file.domain = domain;
+    if (auto assigned = file.path.TryAssign(shown); !assigned) {
+        return assigned;
+    }
+
+    return formats_.TryPushBack(Move(file));
+}
+
 Result<void> TextToolCommand::ScanFile(StringView path, StringView shown, usize domain) noexcept {
     bool existed = false;
     if (auto read = ReadWholeFile(files_, path, ToolMaxSourceBytes, bytes_, existed); !read) {
@@ -906,6 +934,13 @@ Result<void> TextToolCommand::ScanFile(StringView path, StringView shown, usize 
             StringView(reinterpret_cast<const char*>(bytes_.Data()), bytes_.Size()), scan);
         !scanned) {
         return scanned;
+    }
+
+    if (collectFormats_ && !path.EndsWith(ToolBuildRulesSuffix, StringComparison::CaseSensitive)) {
+        const StringView text(reinterpret_cast<const char*>(bytes_.Data()), bytes_.Size());
+        if (auto scanned = ScanFormats(text, shown, domain, scan); !scanned) {
+            return scanned;
+        }
     }
 
     for (const CodeTextScanError& error : scan.errors) {

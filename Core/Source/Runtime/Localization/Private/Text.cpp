@@ -446,29 +446,35 @@ Text Text::Integer(int64 value) noexcept {
 }
 
 Text Text::Format(const Text& pattern, Span<const TextArgument> arguments) noexcept {
-    // 계약 검사(모든 구성에서 Fatal — Base/Compiler.h 규칙). 할당 전에 모두 본다.
+    // 계약 검사다(Release만 Error 로그를 남기고 계속한다 — Docs/Design/Localization 4.6절 "LZ21b
+    // 구현 규칙"). 할당 전에 모두 본다.
     if (!pattern.node_) {
-        platform::Fatal("Text::Format received an empty pattern");
+        detail::ReportTextContract("Text::Format received an empty pattern");
+        return Text();
     }
 
     if (arguments.Size() > MaxTextArguments) {
-        platform::Fatal("Text::Format received more than MaxTextArguments arguments");
+        detail::ReportTextContract("Text::Format received more than MaxTextArguments arguments");
+        return pattern.Clone();
     }
 
     for (usize index = 0; index < arguments.Size(); ++index) {
         const TextArgument& argument = arguments[index];
         if (!detail::IsArgumentName(argument.name)) {
-            platform::Fatal("Text::Format received an invalid argument name");
+            detail::ReportTextContract("Text::Format received an invalid argument name");
+            return pattern.Clone();
         }
 
         if (argument.value.kind_ == TextArgumentValue::Kind::Text &&
             (!argument.value.text_ || !argument.value.text_->node_)) {
-            platform::Fatal("Text::Format received an empty Text argument");
+            // 계속하면 아래에서 빈 글자를 넣는다.
+            detail::ReportTextContract("Text::Format received an empty Text argument");
         }
 
         for (usize prior = 0; prior < index; ++prior) {
             if (arguments[prior].name == argument.name) {
-                platform::Fatal("Text::Format received a duplicate argument name");
+                detail::ReportTextContract("Text::Format received a duplicate argument name");
+                return pattern.Clone();
             }
         }
     }
@@ -500,9 +506,12 @@ Text Text::Format(const Text& pattern, Span<const TextArgument> arguments) noexc
         }
     }
 
+    // 계속하는 처리에서 빼고 만들 인자다(pattern이 쓰지 않는 것).
+    bool dropped[MaxTextArguments] = {};
     if (!detail::FormatArgumentsMatchPattern(
-            *pattern.node_, arguments, Span<const TextArgumentUse>(provided, arguments.Size()))) {
-        // 데이터 pattern의 불일치다(코드 pattern은 이미 Fatal). pattern 그대로 보인다.
+            *pattern.node_, arguments, Span<const TextArgumentUse>(provided, arguments.Size()),
+            Span<bool>(dropped, arguments.Size()))) {
+        // 불일치다(이미 알렸다). pattern 그대로 보인다.
         return pattern.Clone();
     }
 
@@ -524,6 +533,10 @@ Text Text::Format(const Text& pattern, Span<const TextArgument> arguments) noexc
     }
 
     for (usize index = 0; index < arguments.Size(); ++index) {
+        if (dropped[index]) {
+            continue;
+        }
+
         const TextArgument& argument = arguments[index];
         auto added = owned.node_->arguments.TryEmplaceBack(*owned.node_->allocator);
         if (!added) {
@@ -541,11 +554,17 @@ Text Text::Format(const Text& pattern, Span<const TextArgument> arguments) noexc
                                                      argument.value.literalSource_);
             value = literal.node_;
         } else if (argument.value.kind_ == TextArgumentValue::Kind::Text) {
-            if (!detail::RetainText(argument.value.text_->node_)) {
-                platform::Fatal("Text reference count overflow");
+            // 빈 Text 인자는 빈 글자다(계속하는 처리 — 위에서 알렸다).
+            const bool given = argument.value.text_ && argument.value.text_->node_;
+            const Text blank = given ? Text() : Text::FromValue(StringView());
+            value = given ? argument.value.text_->node_ : blank.node_;
+            if (!value) {
+                return Text();
             }
 
-            value = argument.value.text_->node_;
+            if (!detail::RetainText(value)) {
+                platform::Fatal("Text reference count overflow");
+            }
         } else if (argument.value.kind_ == TextArgumentValue::Kind::UtcTime ||
                    argument.value.kind_ == TextArgumentValue::Kind::WallTime) {
             auto made = detail::NewDateTimeTextNode(

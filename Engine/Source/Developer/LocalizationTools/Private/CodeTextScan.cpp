@@ -4,20 +4,12 @@
 #include <Localization/Loc.h>
 #include <Localization/TextKey.h>
 #include <Localization/TextMemory.h>
+#include "CodeTextLexer.h"
 #include "CodeTextRules.h"
 
 namespace rocks {
 
 namespace {
-
-// raw 문자열 구분자의 최대 글자 수다(C++ [lex.string]).
-constexpr usize ScanRawDelimiterMax = 16;
-
-// 이 값 이상의 byte는 UTF-8 다중 byte 글자의 일부다(식별자 글자로 본다).
-constexpr unsigned char ScanAsciiLimit = 0x80;
-
-// UTF-8 BOM이다(파일 맨 앞에 있으면 건너뛴다).
-constexpr StringView ScanUtf8Bom = "\xEF\xBB\xBF";
 
 // 출력할 수 있는 ASCII 범위다(알 수 없는 이스케이프 글자를 메시지에 그대로 적을 때).
 constexpr char ScanPrintableFirst = 0x20;
@@ -57,47 +49,6 @@ enum class ScanValue : uint8 {
     Note
 };
 
-enum class ScanTokenKind : uint8 {
-    End,
-    Identifier,
-    String,
-    Char,
-    Number,
-    Punct,
-    // 전처리 줄의 끝(줄바꿈 앞 — 줄바꿈은 소비하지 않는다)
-    DirectiveEnd
-};
-
-struct ScanToken {
-    ScanTokenKind kind = ScanTokenKind::End;
-    usize begin = 0;
-    usize end = 0;
-    uint32 line = 0;
-    uint32 column = 0;
-    // 줄의 첫 토큰이다(`#` 전처리 줄 판정).
-    bool firstOnLine = false;
-    // String: 내용 구간과 꼴이다.
-    usize contentBegin = 0;
-    usize contentEnd = 0;
-    bool raw = false;
-    bool prefixed = false;
-    bool suffixed = false;
-    bool terminated = true;
-};
-
-bool ScanIsIdentifierStart(char c) noexcept {
-    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' ||
-           static_cast<unsigned char>(c) >= ScanAsciiLimit;
-}
-
-bool ScanIsIdentifierPart(char c) noexcept {
-    return ScanIsIdentifierStart(c) || (c >= '0' && c <= '9');
-}
-
-bool ScanIsDigit(char c) noexcept {
-    return c >= '0' && c <= '9';
-}
-
 // 16진 글자의 값이다(아니면 ScanRadixHex).
 uint32 ScanHexValue(char c) noexcept {
     if (c >= '0' && c <= '9') {
@@ -118,25 +69,20 @@ uint32 ScanHexValue(char c) noexcept {
 class CodeTextScanner {
 public:
     CodeTextScanner(StringView text, CodeTextScanResult& out) noexcept
-        : text_(text), out_(out), allocator_(TextAllocator()) {
+        : lexer_(text), out_(out), allocator_(TextAllocator()) {
     }
 
     Result<void> Run() noexcept {
-        ScanToken previous;
-        ScanToken beforePrevious;
-        if (text_.StartsWith(ScanUtf8Bom, StringComparison::CaseSensitive)) {
-            pos_ = ScanUtf8Bom.ByteCount();
-            lineStart_ = pos_;
-        }
-
+        CodeToken previous;
+        CodeToken beforePrevious;
         if (auto advanced = Advance(); !advanced) {
             return advanced;
         }
 
-        while (current_.kind != ScanTokenKind::End) {
+        while (current_.kind != CodeTokenKind::End) {
             ScannedCodeTextKind kind = ScannedCodeTextKind::Loc;
-            if (current_.kind == ScanTokenKind::Identifier && IsCallName(current_, kind)) {
-                const ScanToken name = current_;
+            if (current_.kind == CodeTokenKind::Identifier && IsCallName(current_, kind)) {
+                const CodeToken name = current_;
                 if (auto advanced = Advance(); !advanced) {
                     return advanced;
                 }
@@ -147,9 +93,9 @@ public:
                     }
 
                     // 호출 하나가 끝났다. 다음 토큰의 앞은 `)`다.
-                    beforePrevious = ScanToken{};
-                    previous = ScanToken{};
-                    previous.kind = ScanTokenKind::Punct;
+                    beforePrevious = CodeToken{};
+                    previous = CodeToken{};
+                    previous.kind = CodeTokenKind::Punct;
                     continue;
                 }
 
@@ -176,19 +122,19 @@ private:
         uint32 column = 0;
     };
 
-    StringView TokenText(const ScanToken& token) const noexcept {
-        return text_.SliceBytes(token.begin, token.end - token.begin);
+    StringView TokenText(const CodeToken& token) const noexcept {
+        return lexer_.TextOf(token);
     }
 
-    bool IsPunct(const ScanToken& token, StringView punct) const noexcept {
-        return token.kind == ScanTokenKind::Punct && TokenText(token) == punct;
+    bool IsPunct(const CodeToken& token, StringView punct) const noexcept {
+        return token.kind == CodeTokenKind::Punct && TokenText(token) == punct;
     }
 
-    bool IsIdentifier(const ScanToken& token, StringView name) const noexcept {
-        return token.kind == ScanTokenKind::Identifier && TokenText(token) == name;
+    bool IsIdentifier(const CodeToken& token, StringView name) const noexcept {
+        return token.kind == CodeTokenKind::Identifier && TokenText(token) == name;
     }
 
-    bool IsCallName(const ScanToken& token, ScannedCodeTextKind& kind) const noexcept {
+    bool IsCallName(const CodeToken& token, ScannedCodeTextKind& kind) const noexcept {
         if (IsIdentifier(token, "Loc")) {
             kind = ScannedCodeTextKind::Loc;
             return true;
@@ -203,7 +149,7 @@ private:
     }
 
     // 앞 토큰으로 호출인지 가른다(7.3절 — 멤버·다른 namespace·선언은 아니다).
-    bool IsCallSite(const ScanToken& previous, const ScanToken& beforePrevious) const noexcept {
+    bool IsCallSite(const CodeToken& previous, const CodeToken& beforePrevious) const noexcept {
         // 빌드 규칙(C#)은 `using static` 없이 PackageText.Loc로도 부른다(6.6절).
         if (IsPunct(previous, ".")) {
             return IsIdentifier(beforePrevious, "PackageText");
@@ -217,7 +163,7 @@ private:
             return IsIdentifier(beforePrevious, "rocks");
         }
 
-        if (previous.kind == ScanTokenKind::Identifier) {
+        if (previous.kind == CodeTokenKind::Identifier) {
             for (const StringView keyword : ScanCallKeywords) {
                 if (TokenText(previous) == keyword) {
                     return true;
@@ -231,256 +177,14 @@ private:
     }
 
     char At(usize index) const noexcept {
-        return index < text_.ByteCount() ? text_.Data()[index] : '\0';
-    }
-
-    void NewLine(usize next) noexcept {
-        ++line_;
-        lineStart_ = next;
-    }
-
-    // 공백·주석·줄 이어짐을 건너뛴다. 전처리 줄 안에서는 줄바꿈에서 멈춘다.
-    void SkipSpace() noexcept {
-        while (pos_ < text_.ByteCount()) {
-            const char c = At(pos_);
-            if (c == '\n') {
-                if (directive_) {
-                    return;
-                }
-
-                NewLine(pos_ + 1);
-                atLineStart_ = true;
-                ++pos_;
-            } else if (c == '\\' && At(pos_ + 1) == '\n') {
-                NewLine(pos_ + 2);
-                pos_ += 2;
-            } else if (c == '\\' && At(pos_ + 1) == '\r' && At(pos_ + 2) == '\n') {
-                NewLine(pos_ + 3);
-                pos_ += 3;
-            } else if (c == ' ' || c == '\t' || c == '\r' || c == '\v' || c == '\f') {
-                ++pos_;
-            } else if (c == '/' && At(pos_ + 1) == '/') {
-                // `\`로 끝나는 줄 주석은 다음 줄까지 이어진다.
-                while (pos_ < text_.ByteCount() && At(pos_) != '\n') {
-                    if (At(pos_) == '\\' && At(pos_ + 1) == '\n') {
-                        NewLine(pos_ + 2);
-                        pos_ += 2;
-                    } else if (At(pos_) == '\\' && At(pos_ + 1) == '\r' && At(pos_ + 2) == '\n') {
-                        NewLine(pos_ + 3);
-                        pos_ += 3;
-                    } else {
-                        ++pos_;
-                    }
-                }
-            } else if (c == '/' && At(pos_ + 1) == '*') {
-                pos_ += 2;
-                while (pos_ < text_.ByteCount() && !(At(pos_) == '*' && At(pos_ + 1) == '/')) {
-                    if (At(pos_) == '\n') {
-                        NewLine(pos_ + 1);
-                    }
-
-                    ++pos_;
-                }
-
-                pos_ = pos_ < text_.ByteCount() ? pos_ + 2 : pos_;
-            } else {
-                return;
-            }
-        }
-    }
-
-    // 따옴표 하나로 끝나는 리터럴(문자열·문자)의 끝까지 간다. pos_는 여는 따옴표다.
-    void LexQuoted(ScanToken& token, char quote) noexcept {
-        ++pos_;
-        token.contentBegin = pos_;
-        token.terminated = false;
-        while (pos_ < text_.ByteCount()) {
-            const char c = At(pos_);
-            if (c == '\\') {
-                if (At(pos_ + 1) == '\n') {
-                    NewLine(pos_ + 2);
-                } else if (At(pos_ + 1) == '\r' && At(pos_ + 2) == '\n') {
-                    NewLine(pos_ + 3);
-                    ++pos_;
-                }
-
-                pos_ += 2;
-            } else if (c == quote) {
-                token.contentEnd = pos_;
-                token.terminated = true;
-                ++pos_;
-                return;
-            } else if (c == '\n') {
-                break;
-            } else {
-                ++pos_;
-            }
-        }
-
-        pos_ = pos_ < text_.ByteCount() ? pos_ : text_.ByteCount();
-        token.contentEnd = pos_;
-    }
-
-    // raw 문자열이다. pos_는 여는 따옴표다.
-    void LexRaw(ScanToken& token) noexcept {
-        token.raw = true;
-        token.terminated = false;
-        const usize delimiterBegin = pos_ + 1;
-        usize cursor = delimiterBegin;
-        while (cursor < text_.ByteCount() && At(cursor) != '(') {
-            const char c = At(cursor);
-            if (c == ')' || c == '\\' || c == ' ' || c == '\t' || c == '\n' || c == '"' ||
-                cursor - delimiterBegin >= ScanRawDelimiterMax) {
-                pos_ = cursor;
-                token.contentBegin = cursor;
-                token.contentEnd = cursor;
-                return;
-            }
-
-            ++cursor;
-        }
-
-        if (cursor >= text_.ByteCount()) {
-            pos_ = text_.ByteCount();
-            token.contentBegin = pos_;
-            token.contentEnd = pos_;
-            return;
-        }
-
-        const StringView delimiter = text_.SliceBytes(delimiterBegin, cursor - delimiterBegin);
-        token.contentBegin = cursor + 1;
-        usize scan = token.contentBegin;
-        while (scan < text_.ByteCount()) {
-            if (At(scan) == ')' && scan + 1 + delimiter.ByteCount() < text_.ByteCount() &&
-                text_.SliceBytes(scan + 1, delimiter.ByteCount()) == delimiter &&
-                At(scan + 1 + delimiter.ByteCount()) == '"') {
-                token.contentEnd = scan;
-                token.terminated = true;
-                pos_ = scan + delimiter.ByteCount() + 2;
-                return;
-            }
-
-            if (At(scan) == '\n') {
-                NewLine(scan + 1);
-            }
-
-            ++scan;
-        }
-
-        token.contentEnd = text_.ByteCount();
-        pos_ = text_.ByteCount();
-    }
-
-    // 문자열 뒤 사용자 정의 접미다.
-    void LexSuffix(ScanToken& token) noexcept {
-        if (token.terminated && ScanIsIdentifierStart(At(pos_))) {
-            token.suffixed = true;
-            while (pos_ < text_.ByteCount() && ScanIsIdentifierPart(At(pos_))) {
-                ++pos_;
-            }
-        }
-    }
-
-    // 접두가 붙은 리터럴인지 본다(식별자 뒤 바로 따옴표). 리터럴이면 token을 채우고 참이다.
-    bool LexPrefixed(ScanToken& token, StringView identifier) noexcept {
-        const char next = At(pos_);
-        const bool raw = identifier == "R" || identifier == "u8R" || identifier == "uR" ||
-                         identifier == "UR" || identifier == "LR";
-        const bool encoded =
-            identifier == "u8" || identifier == "u" || identifier == "U" || identifier == "L";
-        if (next == '"' && raw) {
-            token.kind = ScanTokenKind::String;
-            token.prefixed = identifier != "R";
-            LexRaw(token);
-            LexSuffix(token);
-            return true;
-        }
-
-        if ((next == '"' || next == '\'') && encoded) {
-            token.kind = next == '"' ? ScanTokenKind::String : ScanTokenKind::Char;
-            token.prefixed = true;
-            LexQuoted(token, next);
-            LexSuffix(token);
-            return true;
-        }
-
-        return false;
-    }
-
-    void LexNumber() noexcept {
-        while (pos_ < text_.ByteCount()) {
-            const char c = At(pos_);
-            const char previous = At(pos_ - 1);
-            if (ScanIsIdentifierPart(c) || c == '.') {
-                ++pos_;
-            } else if (c == '\'' && ScanIsIdentifierPart(At(pos_ + 1))) {
-                ++pos_;
-            } else if ((c == '+' || c == '-') &&
-                       (previous == 'e' || previous == 'E' || previous == 'p' || previous == 'P')) {
-                ++pos_;
-            } else {
-                return;
-            }
-        }
-    }
-
-    // 토큰 하나를 읽는다(전처리 줄 처리 없음).
-    void Lex(ScanToken& token) noexcept {
-        token = ScanToken{};
-        SkipSpace();
-        token.begin = pos_;
-        token.line = line_;
-        token.column = static_cast<uint32>(pos_ - lineStart_ + 1);
-        token.firstOnLine = atLineStart_;
-        if (pos_ >= text_.ByteCount()) {
-            token.kind = directive_ ? ScanTokenKind::DirectiveEnd : ScanTokenKind::End;
-            token.end = pos_;
-            return;
-        }
-
-        const char c = At(pos_);
-        if (directive_ && c == '\n') {
-            token.kind = ScanTokenKind::DirectiveEnd;
-            token.end = pos_;
-            return;
-        }
-
-        atLineStart_ = false;
-        if (ScanIsIdentifierStart(c)) {
-            while (pos_ < text_.ByteCount() && ScanIsIdentifierPart(At(pos_))) {
-                ++pos_;
-            }
-
-            if (!LexPrefixed(token, text_.SliceBytes(token.begin, pos_ - token.begin))) {
-                token.kind = ScanTokenKind::Identifier;
-            }
-        } else if (ScanIsDigit(c) || (c == '.' && ScanIsDigit(At(pos_ + 1)))) {
-            token.kind = ScanTokenKind::Number;
-            ++pos_;
-            LexNumber();
-        } else if (c == '"') {
-            token.kind = ScanTokenKind::String;
-            LexQuoted(token, '"');
-            LexSuffix(token);
-        } else if (c == '\'') {
-            token.kind = ScanTokenKind::Char;
-            LexQuoted(token, '\'');
-        } else {
-            token.kind = ScanTokenKind::Punct;
-            // `=>`는 C#(빌드 규칙)의 식 본문·switch 식·람다다. 템플릿 인자의 `>`와 가른다.
-            const bool pair = (c == ':' && At(pos_ + 1) == ':') ||
-                              ((c == '-' || c == '=') && At(pos_ + 1) == '>');
-            pos_ += pair ? 2 : 1;
-        }
-
-        token.end = pos_;
+        return lexer_.At(index);
     }
 
     // 다음 토큰을 current_에 둔다. 줄 첫 `#`는 전처리 줄로 처리하고 건너뛴다. 괄호 깊이를 센다.
     Result<void> Advance() noexcept {
         while (true) {
-            Lex(current_);
-            if (current_.kind == ScanTokenKind::Punct && current_.firstOnLine &&
+            lexer_.Next(current_);
+            if (current_.kind == CodeTokenKind::Punct && current_.firstOnLine &&
                 IsPunct(current_, "#")) {
                 // 호출 안의 전처리 줄(`#if` 갈래)은 lexer가 두 갈래를 이어붙이게 되므로 오류다.
                 if (inCall_ && depth_ >= callDepth_) {
@@ -509,30 +213,30 @@ private:
 
     // 전처리 줄 하나를 건너뛴다. `#define` 본문의 `Loc(`·`Invariant(`는 오류다.
     Result<void> SkipDirective() noexcept {
-        directive_ = true;
-        ScanToken token;
-        Lex(token);
+        lexer_.StopAtLineEnd(true);
+        CodeToken token;
+        lexer_.Next(token);
         const bool define = IsIdentifier(token, "define");
         if (define) {
             // 매크로 이름(`#define Loc_H`, `#define Loc(k, s)`)은 본문이 아니다.
-            Lex(token);
-            if (token.kind != ScanTokenKind::DirectiveEnd && token.kind != ScanTokenKind::End) {
-                Lex(token);
+            lexer_.Next(token);
+            if (token.kind != CodeTokenKind::DirectiveEnd && token.kind != CodeTokenKind::End) {
+                lexer_.Next(token);
             }
         }
 
-        while (token.kind != ScanTokenKind::DirectiveEnd && token.kind != ScanTokenKind::End) {
+        while (token.kind != CodeTokenKind::DirectiveEnd && token.kind != CodeTokenKind::End) {
             ScannedCodeTextKind kind = ScannedCodeTextKind::Loc;
             if (define && IsCallName(token, kind)) {
-                const ScanToken name = token;
-                Lex(token);
+                const CodeToken name = token;
+                lexer_.Next(token);
                 if (IsPunct(token, "(")) {
                     if (auto reported = Report(name.line, name.column,
                                                "{} inside a macro definition: the text collector "
                                                "cannot read it; call {} directly in code",
                                                TokenText(name), TokenText(name));
                         !reported) {
-                        directive_ = false;
+                        lexer_.StopAtLineEnd(false);
                         return reported;
                     }
                 }
@@ -540,10 +244,10 @@ private:
                 continue;
             }
 
-            Lex(token);
+            lexer_.Next(token);
         }
 
-        directive_ = false;
+        lexer_.StopAtLineEnd(false);
         return Result<void>::Success();
     }
 
@@ -567,7 +271,7 @@ private:
 
     // 호출의 첫 오류를 적는다. 거짓을 돌려준다(읽기를 멈춘다).
     template <typename... Args>
-    bool Fail(const ScanToken& at, StringView format, const Args&... args) noexcept {
+    bool Fail(const CodeToken& at, StringView format, const Args&... args) noexcept {
         if (!failure_.failed) {
             failure_.failed = true;
             failure_.line = at.line;
@@ -581,8 +285,8 @@ private:
 
     // 끝난 곳이면 닫히지 않은 호출로, 아니면 format으로 실패한다.
     template <typename... Args>
-    bool FailAt(const ScanToken& at, StringView format, const Args&... args) noexcept {
-        if (at.kind == ScanTokenKind::End) {
+    bool FailAt(const CodeToken& at, StringView format, const Args&... args) noexcept {
+        if (at.kind == CodeTokenKind::End) {
             return Fail(callName_, "the {} call is not closed", TokenText(callName_));
         }
 
@@ -609,7 +313,7 @@ private:
     }
 
     // 값의 UTF-8·키 문법 오류다.
-    bool FailValue(ScanValue value, const ScanToken& at) noexcept {
+    bool FailValue(ScanValue value, const CodeToken& at) noexcept {
         switch (value) {
         case ScanValue::Key:
             return Fail(at, CodeTextKeyFormat, MaxTextKeyBytes);
@@ -623,7 +327,7 @@ private:
     }
 
     // 보통 문자열 리터럴 내용의 이스케이프를 풀어 붙인다.
-    bool DecodeEscapes(const ScanToken& token, Array<char>& value) noexcept {
+    bool DecodeEscapes(const CodeToken& token, Array<char>& value) noexcept {
         usize index = token.contentBegin;
         while (index < token.contentEnd) {
             const char c = At(index);
@@ -762,14 +466,14 @@ private:
 
     // 이웃한 문자열 리터럴의 이어붙인 값을 읽는다. what은 메시지의 인자 이름이다. 잘못된
     // UTF-8은 첫 리터럴 자리의 오류다.
-    bool ReadLiteral(StringView what, ScanValue kind, String& out, ScanToken& first) noexcept {
+    bool ReadLiteral(StringView what, ScanValue kind, String& out, CodeToken& first) noexcept {
         first = current_;
-        if (current_.kind != ScanTokenKind::String) {
+        if (current_.kind != CodeTokenKind::String) {
             return FailAt(current_, "{} of {} is not a string literal", what, TokenText(callName_));
         }
 
         Array<char> value(allocator_);
-        while (current_.kind == ScanTokenKind::String) {
+        while (current_.kind == CodeTokenKind::String) {
             if (!current_.terminated) {
                 return Fail(current_, "{} of {} is not a closed string literal", what,
                             TokenText(callName_));
@@ -811,7 +515,7 @@ private:
 
     // 정수 리터럴(10진·16진·8진·2진, `'` 구분자, u·U 접미)을 읽는다.
     bool ReadInteger(uint32& out) noexcept {
-        if (current_.kind != ScanTokenKind::Number) {
+        if (current_.kind != CodeTokenKind::Number) {
             return FailAt(current_, "LocInfo maxChars of {} is not an integer literal",
                           TokenText(callName_));
         }
@@ -951,7 +655,7 @@ private:
     // 필드 하나(`note = "..."`)를 읽는다. separator는 이름 뒤의 구두점이다.
     bool ReadInfoField(ScannedCodeText& text, StringView separator, bool& sawNote,
                        bool& sawMaxChars) noexcept {
-        const ScanToken field = current_;
+        const CodeToken field = current_;
         const bool note = IsIdentifier(field, "note");
         if (!note && !IsIdentifier(field, "maxChars")) {
             return FailAt(field, "unknown LocInfo field of {} (use note or maxChars)",
@@ -1013,7 +717,7 @@ private:
     }
 
     // 값의 자리다(오류 위치).
-    const ScanToken& PartToken(CodeTextPart part) const noexcept {
+    const CodeToken& PartToken(CodeTextPart part) const noexcept {
         switch (part) {
         case CodeTextPart::Key:
             return keyAt_;
@@ -1029,14 +733,14 @@ private:
     }
 
     // 호출 하나를 읽는다. current_는 `(`다. 끝나면 current_는 `)` 다음 토큰이다.
-    Result<void> ParseCall(const ScanToken& name, ScannedCodeTextKind kind) noexcept {
+    Result<void> ParseCall(const CodeToken& name, ScannedCodeTextKind kind) noexcept {
         callName_ = name;
         failure_ = CallFailure{};
         allocationStatus_ = Result<void>::Success();
         failureStatus_ = Result<void>::Success();
         const usize callDepth = depth_;
         bool closed = false;
-        maxCharsAt_ = ScanToken{};
+        maxCharsAt_ = CodeToken{};
         inCall_ = true;
         callDepth_ = callDepth;
 
@@ -1088,7 +792,7 @@ private:
         }
 
         // 오류 뒤에는 그 호출을 닫는 `)`까지 건너뛴다.
-        while (!closed && current_.kind != ScanTokenKind::End) {
+        while (!closed && current_.kind != CodeTokenKind::End) {
             const bool closing = IsPunct(current_, ")") && depth_ < callDepth;
             if (auto advanced = Advance(); !advanced) {
                 return advanced;
@@ -1102,23 +806,18 @@ private:
         return Result<void>::Success();
     }
 
-    StringView text_;
+    CodeTextLexer lexer_;
     CodeTextScanResult& out_;
     Allocator& allocator_;
-    usize pos_ = 0;
-    uint32 line_ = 1;
-    usize lineStart_ = 0;
-    bool atLineStart_ = true;
-    bool directive_ = false;
     usize depth_ = 0;
-    ScanToken current_;
+    CodeToken current_;
 
     // 읽는 중인 호출의 상태다.
-    ScanToken callName_;
-    ScanToken keyAt_;
-    ScanToken sourceAt_;
-    ScanToken noteAt_;
-    ScanToken maxCharsAt_;
+    CodeToken callName_;
+    CodeToken keyAt_;
+    CodeToken sourceAt_;
+    CodeToken noteAt_;
+    CodeToken maxCharsAt_;
     // 호출 안(그 `(`의 괄호 깊이 이상)인지다 — 전처리 줄 오류.
     bool inCall_ = false;
     usize callDepth_ = 0;

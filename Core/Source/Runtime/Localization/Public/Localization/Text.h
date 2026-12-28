@@ -257,10 +257,13 @@ public:
     // date·time에는 DateTime(UTC)이나 TextWallClock을, duration에는 TimeSpan을, number의
     // currency에는 TextCurrency를, select에는 Text를 넘긴다(Docs/Design/Localization 4.6절). 언어가
     // 바뀌면 같은 이력을 다시 푼다. pattern은 원문을 가진 Text여야 한다(Loc·Localized는 늘
-    // 서식으로, Invariant·FromValue는 pattern으로 쓸 때만 서식으로 읽는다). Fatal(계약 위반 — 모든
-    // 구성): pattern이 비어 있거나 원문 Text가 아님, 인자 이름 규칙 위반·중복, Text 인자가 비어
-    // 있음, 인자가 MaxTextArguments를 넘음, 그리고 pattern이 코드 문구(Loc· Invariant·FromValue)일
-    // 때의 문법 오류·인자 불일치. pattern이 데이터(에셋 문구 — Localized)이면 문법 오류·인자
+    // 서식으로, Invariant·FromValue는 pattern으로 쓸 때만 서식으로 읽는다). 계약 위반은
+    // pattern이 비어 있거나 원문 Text가 아님, 인자 이름 규칙 위반·중복, Text 인자가 비어 있음,
+    // 인자가 MaxTextArguments를 넘음, 그리고 pattern이 코드 문구(Loc·Invariant·FromValue)일 때의
+    // 문법 오류·인자 불일치다. Release가 아닌 구성은 Fatal이다. Release는 Error 로그를 남기고
+    // 계속한다(문구 때문에 프로그램이 끝나지 않게): 남는 인자는 빼고, 빈 Text 인자는 빈 글자로
+    // 넣고, 빈 pattern은 빈 Text, 그 밖은 pattern 그대로다. 소스에서 미리 찾는 것은 text-check다.
+    // pattern이 데이터(에셋 문구 — Localized)이면 문법 오류·인자
     // 불일치는 Error 로그와 pattern 그대로의 Text다(화면에 {Name}이 보여 문제가 숨지 않는다).
     //
     // 사용 예:

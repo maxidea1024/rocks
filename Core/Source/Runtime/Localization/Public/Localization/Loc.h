@@ -362,7 +362,7 @@ public:
     }
 
     // 인자를 넣은 Text다(Text::Format과 같은 계약 — 인자 이름 집합이 원문과 같아야 하고, 어기면
-    // 코드 버그라 Fatal이다. 원문의 인자 목록은 intern 때 한 번 모아 둔다).
+    // 계약 위반이다. 원문의 인자 목록은 intern 때 한 번 모아 둔다).
     //
     // 사용 예:
     //   Text line = Loc("Asset.Count", "{Count} assets").Format({{"Count", count}});
