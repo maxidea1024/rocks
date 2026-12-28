@@ -41,7 +41,7 @@ Result<void> AssetService::JudgeIndexedReimport(const AssetIndexEntry& main,
                                                 AssetImporter*& importer,
                                                 AssetDiagnostic* failure) noexcept {
     const AssetId mainId = main.id;
-    if (!main.importRecord.present && hasSources && importers_ != nullptr) {
+    if (main.importRecord.IsAbsent() && hasSources && importers_ != nullptr) {
         importer = importers_->FindFiller(main.type);
         if (importer != nullptr) {
             return WasOpenBefore(before, mainId)

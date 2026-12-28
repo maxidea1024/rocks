@@ -989,7 +989,9 @@ void AssetBrowserActions::RunReimports() noexcept {
         const auto skipRest = [this, count, &progress]() noexcept {
             progress.MarkCancelled();
             Log::Info(LogAssetBrowser,
-                      "The reimport was canceled; {Count} remaining asset(s) were skipped",
+                      "The {Operation} was canceled; {Count} remaining asset(s) were skipped",
+                      action_ == AssetBrowserActionKind::ImportInto ? StringView("import")
+                                                                    : StringView("reimport"),
                       count - next_);
             next_ = count;
         };

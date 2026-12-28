@@ -116,7 +116,9 @@ TEST(AssetFirstImport_FillsEmptyAsset) {
     CHECK(at.filler.calls == 2 && readBack(8));
 
     // 역할 이름을 준 원본도 같다(다른 빈 에셋).
-    REQUIRE(service.New(at.scene.lock, "TestAsset", "/Game/Other", {}, at.diagnostics));
+    auto other = service.New(at.scene.lock, "TestAsset", "/Game/Other", {}, at.diagnostics);
+    REQUIRE(other);
+    REQUIRE(service.Packages().Close(other.Value()));
     REQUIRE(service.Reimport(at.scene.lock, "/Game/Other", named, {}, at.diagnostics, result));
     CHECK(at.filler.calls == 3);
 }
@@ -175,6 +177,40 @@ TEST(AssetFirstImport_Rejects) {
 
     at.token.Release();
     CHECK(rejects("/Game/Empty", single, ErrorCode::InvalidArgument, AssetDiagnosticCode::None));
+}
+
+// 읽지 못하는 기록(더 새 버전, 다른 스키마, 형식 위반)은 기록 없음으로 보지 않는다. 다른 에셋의
+// 출력일 수 있다.
+TEST(AssetFirstImport_RefusesUnreadableRecord) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    const Array<uint8> records[] = {
+        OneFieldRecord(env.allocator, ImportRecordSchema, ImportRecordVersion + 1),
+        OneFieldRecord(env.allocator, Guid{0x7A, 0x6C}),
+        OneFieldRecord(env.allocator, ImportRecordSchema, ImportRecordVersion),
+    };
+    for (const Array<uint8>& record : records) {
+        REQUIRE(!record.IsEmpty());
+        FirstImportScene at(env, sources, "first-import-unreadable");
+        REQUIRE(at.ready);
+        PackageWriteOptions options = EditorOptions();
+        options.importRecord = record.View();
+        const Array<uint8> leaf =
+            Write(env.allocator, *env.source, sources.packages[4].Handle(), options);
+        REQUIRE(!leaf.IsEmpty() && at.scene.files.AddFile("Content/Leaf.rasset", leaf.View()));
+        const AssetImportSourceInput single[] = {{StringView(), at.source.View()}};
+        AssetService service(env.allocator, at.scene.layout, at.scene.Config(env));
+        REQUIRE(service.Initialize());
+        AssetImportResult result(env.allocator);
+        AssetDiagnostic failure;
+        auto done = service.Reimport(at.scene.lock, "/Game/Leaf", single, {}, at.diagnostics,
+                                     result, nullptr, &failure);
+        CHECK(!done && done.Error() == ErrorCode::InvalidArgument &&
+              failure.code == AssetDiagnosticCode::None && at.filler.calls == 0 &&
+              SameBytes(at.scene.files.Bytes("Content/Leaf.rasset"), leaf.View()));
+    }
 }
 
 // 색인한 뒤 밖에서 기록이 생긴 파일은 덮지 않는다(다른 에셋의 출력일 수 있다).

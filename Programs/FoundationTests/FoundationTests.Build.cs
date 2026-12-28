@@ -282,9 +282,9 @@ public abstract class TestsModule : ModuleRules
         // The asset thumbnail tests check thumbnail images (Docs/Design/RocksStrata section 52.6).
         // The shell WorldSettings class tests (Docs/Design/RocksStrata section 41.3) resolve the project class from a Config test fixture context.
         // The shell lighting build tests (Docs/Design/Ignis section 14.16.10) register the types a lighting build reads, copy the host target
-        // profile and make a lighting data asset.
-        ["EditorFramework"] = ["AssetCooker", "AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "Material", "RasterCodec", "ScriptDebug", "ScriptGame", "ScriptRuntime",
-            "ScriptWorld", "SparksCompiler", "StaticLighting", "Terrain", "WorldTestFixtures"],
+        // profile and make a lighting data asset. PhysicsAssets: the shell asset kind tests create physical materials and masks.
+        ["EditorFramework"] = ["AssetCooker", "AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "Material", "PhysicsAssets", "RasterCodec", "ScriptDebug", "ScriptGame",
+            "ScriptRuntime", "ScriptWorld", "SparksCompiler", "StaticLighting", "Terrain", "WorldTestFixtures"],
         ["Engine"] = ["ConfigTestFixtures", "WorldTestFixtures"],
         // The material preview tests edit a material package (EditorBackend documents) and store the preview shape in a Config test fixture
         // context (Docs/Design/MaterialEditor section 6.5).

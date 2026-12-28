@@ -405,7 +405,7 @@ bool EditorAssetSession::CanImportInto(StringView path) const noexcept {
     }
 
     auto entry = service_->Index().FindByPath(parsed.Value());
-    return entry && !entry.Value()->importRecord.present && !entry.Value()->readOnly &&
+    return entry && entry.Value()->importRecord.IsAbsent() && !entry.Value()->readOnly &&
            !entry.Value()->duplicateId && importers_->FindFiller(entry.Value()->type) != nullptr;
 }
 
@@ -435,7 +435,7 @@ Result<void> EditorAssetSession::CheckReimportable(const AssetIndexEntry& main,
     const AssetIndexImportSummary& summary = main.importRecord;
     // 기록 없는 에셋의 첫 임포트다(Docs/Design/AssetSystem 7.1절 31).
     const AssetImporter* importer =
-        summary.present || newSource.IsEmpty() ? nullptr : importers_->FindFiller(main.type);
+        summary.IsAbsent() && !newSource.IsEmpty() ? importers_->FindFiller(main.type) : nullptr;
     if (importer == nullptr) {
         if (!summary.CanReimport(id)) {
             return refuse(AssetDiagnosticCode::None, ErrorCode::InvalidArgument,
