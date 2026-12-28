@@ -1149,7 +1149,7 @@ struct alignas(16) ForwardScreenSpaceReflectionConstants {
     shader::ShaderFloat4 forwardSsrHzbUvFactor;
     // (세기 — 0이면 끔, 1/이전 preExposure, roughness 한계 Z, fade 배율 W = 2/Z)다.
     shader::ShaderFloat4 forwardSsrIntensity;
-    // (noise 번호 — 시간 AA면 프레임 mod 8, 아니면 0, 0, 0, 0)이다.
+    // (noise 번호 — 시간 AA면 프레임 mod 32, 아니면 0, 0, 0, 0)이다.
     shader::ShaderUint4 forwardSsrControl;
 };
 

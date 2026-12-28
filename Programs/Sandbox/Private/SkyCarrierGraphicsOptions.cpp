@@ -183,16 +183,17 @@ constexpr Choice VoxelBounces[] = {{"0", "render.voxel_gi.bounces=0"},
                                    {"1", "render.voxel_gi.bounces=1"},
                                    {"2", "render.voxel_gi.bounces=2"},
                                    {"3", "render.voxel_gi.bounces=3"}};
-// Radia 반사는 간접광도 Radia여야 한다. quality.reflections 2부터 Radia 반사가 켜진다.
+// Radia 반사는 간접광도 Radia일 때만 고를 수 있다. quality.reflections 2부터 Radia 반사가 켜진다.
+// 화면 공간 반사의 단계는 render.ssr.quality가 정한다: 데모의 후처리가 볼륨 쪽 상한을 100으로 연다.
 constexpr Choice Reflections[] = {
     {"Off", "post.reflections=0"},
     {"Screen Low", "post.reflections=1 render.ssr.quality=1"},
     {"Screen Medium", "post.reflections=1 render.ssr.quality=2"},
     {"Screen High", "post.reflections=1 render.ssr.quality=3"},
     {"Screen Ultra", "post.reflections=1 render.ssr.quality=4"},
-    {"Radia Medium", "post.reflections=2 quality.reflections=2", "post.gi=2"},
-    {"Radia High", "post.reflections=2 quality.reflections=3", "post.gi=2"},
-    {"Radia Cinematic", "post.reflections=2 quality.reflections=4", "post.gi=2"}};
+    {"Radia Medium", "post.reflections=2 quality.reflections=2", "", "post.gi=2"},
+    {"Radia High", "post.reflections=2 quality.reflections=3", "", "post.gi=2"},
+    {"Radia Cinematic", "post.reflections=2 quality.reflections=4", "", "post.gi=2"}};
 constexpr Choice AmbientOcclusion[] = {{"Off", "post.ao=0"},
                                        {"50 %", "post.ao=0.35"},
                                        {"100 %", "post.ao=0.7"},
@@ -405,7 +406,7 @@ constexpr Option Options[] = {
     {Tab::Lighting, "Radia Quality", "Detail and update speed of Radia global illumination.",
      RadiaQualities, "post.gi=2"},
     {Tab::Lighting, "Reflections",
-     "Radia also reflects what is off the screen. It turns on Radia light.", Reflections},
+     "Radia reflections also show what is off the screen. They need Radia light.", Reflections},
     {Tab::Lighting, "Ambient Occlusion", "Darkens corners and gaps.", AmbientOcclusion},
     {Tab::Lighting, "Shadow Filter", "Softness of shadow edges.", ShadowFilters},
     {Tab::Lighting, "Shadow Resolution", "Detail of shadows.", ShadowResolutions},

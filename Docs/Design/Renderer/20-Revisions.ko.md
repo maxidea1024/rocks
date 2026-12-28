@@ -4,6 +4,8 @@
 
 ## 20. 개정 이력
 
+- 개정 809(2026-12-28): 프레임 생성(55장)의 FidelityFX v1.1.4를 새 라이브러리 폴더 `FidelityFXFrameGeneration`에 들이는 것으로 고쳤다. 전에 적은 `FidelityFX/` 안에는 manifest와 정책 규칙 때문에 둘 수 없다. 반입 파일 28개, 패치 넷, optical flow의 고정 옵션을 정했고, 공용 헤더의 MIT 고지 확인을 마쳤다.
+- 개정 808(2026-12-28): 화면 공간 반사의 노이즈 주기를 8프레임에서 32프레임으로 늘렸다(34.2절). UE와 같은 8에서는 카메라가 멈춰도 바닥의 반사에 그물무늬가 굳어 남았다.
 - 개정 787(2026-12-27): RayScene 개정 29. OpenGL ES가 만들지 못하는 형식의 빈 그림자 마스크 때문에 직접광을 그리는 모든 view가 실패하던 결함을 고친다.
 - 개정 786(2026-12-27): RayScene 개정 28(후보 삼각형의 앞뒤). 장면 LS의 기대값: 법선 decal을 광원 반대쪽으로 기울이고, Forward+ 금속은 환경 BRDF 근사식(30.2절)의 차이를 허용한다.
 - 개정 785(2026-12-27): 경로 추적이 volumetric fog를 켠 height fog와 참조 대기를 경로 안에서 적분한다. 그때 그 view는 height fog, 볼륨 안개, 하늘 pass를 그리지 않는다. 후처리 `pathTracingEnableReferenceAtmosphere`와 CVar 다섯이 는다(RayScene 13장 PT5a).
