@@ -860,12 +860,22 @@ TEST(RenderMaterial_DisplacementGrowsTheBounds) {
     CHECK(!render::HasInstanceVelocity(bench.scene, 0) && !bench.scene.OcclusionExempt(0));
 
     // GPU Scene도 여유와 WPO 한도를 따로 갖는다. 한도 0은 자르지 않는다는 뜻이다.
-    const auto entry = [&](uint32 row) noexcept {
-        return bench.gpu.UploadData().Data() +
-               usize{bench.gpu.GpuRowOf(row)} * render::GpuSceneInstanceFloat4Count;
+    // 올릴 자료에는 바뀐 행만 들어 있으므로, 행이 든 구간에서 자리를 찾는다. 없으면 nullptr다.
+    const auto entry = [&](uint32 row) noexcept -> const shader::ShaderFloat4* {
+        const uint32 gpuRow = bench.gpu.GpuRowOf(row);
+        for (const render::GpuSceneUploadRange& range : bench.gpu.UploadRanges()) {
+            if (gpuRow >= range.firstRow && gpuRow - range.firstRow < range.rowCount) {
+                return bench.gpu.UploadData().Data() + range.firstFloat4 +
+                       usize{gpuRow - range.firstRow} * render::GpuSceneInstanceFloat4Count;
+            }
+        }
+
+        return nullptr;
     };
-    CHECK(entry(0)[render::GpuSceneBoundsPadFloat4].x == 6.0f);
-    CHECK(entry(0)[render::GpuSceneWorldOffsetFloat4].x == 0.0f);
+    const shader::ShaderFloat4* displaced = entry(0);
+    REQUIRE(displaced != nullptr);
+    CHECK(displaced[render::GpuSceneBoundsPadFloat4].x == 6.0f);
+    CHECK(displaced[render::GpuSceneWorldOffsetFloat4].x == 0.0f);
 
     const uint64 shadow = bench.materials.Find(Material(0))->shadowRevision;
     const uint64 structure = bench.materials.Find(Material(0))->structureRevision;
@@ -888,8 +898,10 @@ TEST(RenderMaterial_DisplacementGrowsTheBounds) {
     const RenderInstanceAdd more[] = {{Instance(2), InstanceWith(both)}};
     REQUIRE(bench.Add(more));
     CHECK(bench.scene.WorldOffsetExtent(2) == 5.0f && bench.scene.BoundsPad(2) == 11.0f);
-    CHECK(entry(2)[render::GpuSceneWorldOffsetFloat4].x == 5.0f);
-    CHECK(entry(2)[render::GpuSceneBoundsPadFloat4].x == 11.0f);
+    const shader::ShaderFloat4* limited = entry(2);
+    REQUIRE(limited != nullptr);
+    CHECK(limited[render::GpuSceneWorldOffsetFloat4].x == 5.0f);
+    CHECK(limited[render::GpuSceneBoundsPadFloat4].x == 11.0f);
 }
 
 // 투명 section(28.3절 RS5b)은 Translucent 항목 하나다(depth·velocity·base·그림자 없음). 투명 묶음은

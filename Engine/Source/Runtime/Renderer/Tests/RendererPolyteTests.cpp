@@ -11,6 +11,7 @@
 #include <Renderer/Renderer.h>
 #include <RenderData/RenderPolyteReport.h>
 #include <Shared/GpuSceneLayout.h>
+#include <Shared/PolyteVisibilityLayout.h>
 #include <Task/WorkerScheduler.h>
 #include <TestSupport/Test.h>
 
@@ -68,7 +69,13 @@ TEST(GpuScene_PolyteEntryFollowsTheConditions) {
         const shader::ShaderFloat4* entry = bench.gpu.UploadData().Data();
         CHECK(entry[GpuSceneWorldOffsetFloat4].z ==
               (value.drawn ? static_cast<float>(bench.PolyteRow() + 1) : 0.0f));
-        CHECK(entry[GpuSceneWorldOffsetFloat4].w == (value.drawn ? 1.0f : 0.0f));
+        // 섹션 표의 첫 자리 + 1이다. 표는 섹션 상태 앞에 UV 밀도를 두므로 그만큼 뒤에서 시작한다.
+        const PolyteSectionTable* sections = bench.Sections();
+        REQUIRE(sections != nullptr);
+        const uint32 sectionStart = sections->StartOf(0);
+        CHECK(!value.drawn || sectionStart == 1u + polyte_layout::PolyteSectionDensityWords);
+        CHECK(entry[GpuSceneWorldOffsetFloat4].w ==
+              (value.drawn ? static_cast<float>(sectionStart) : 0.0f));
         const uint32 flags = static_cast<uint32>(entry[GpuSceneCurrentPositionFloat4].w);
         CHECK(((flags & GpuSceneInstanceFlagPolyteMasked) != 0) == value.masked);
     }
