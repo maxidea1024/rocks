@@ -4,6 +4,7 @@
 #include <Terrain/Actors/Terrain.generated.h>
 #include <Terrain/Components/TerrainWeightmapAllocation.h>
 #include <Terrain/Render/TerrainWeightmaps.h>
+#include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 
 #include "TerrainPolyteSystemTestSupport.h"
 
@@ -192,6 +193,39 @@ TEST(Terrain_PolyteGroupsNeedOneDrawSetting) {
     REQUIRE(rig.Tick(2));
     CHECK(rig.AllAre(State::Loading) && rig.AllLinked(true));
     CHECK(rig.rig.logs.Warnings() == 0 && rig.rig.logs.Errors() == 0);
+}
+
+// 양면 그림자와 custom depth 설정이 메시로 간다. stencil 쓰기 마스크만 달라도 다른 설정이다.
+TEST(Terrain_PolyteMeshTakesCustomDepthAndTwoSidedShadow) {
+    PolyteRig rig;
+    REQUIRE(rig.Start(PairBases));
+    REQUIRE(rig.Save());
+    REQUIRE(rig.MakeReady());
+
+    constexpr int32 Stencil = 8;
+    REQUIRE(OnAll(rig, [](TerrainComponent& value) noexcept {
+        value.SetCastShadowAsTwoSided(true);
+        value.SetRenderCustomDepth(true);
+        return value.SetCustomDepthStencilValue(Stencil);
+    }));
+    REQUIRE(rig.rig.On(rig.components[0], [](TerrainComponent& value) noexcept {
+        return value.SetCustomDepthStencilWriteMask(RendererStencilMask::Mask8);
+    }));
+    REQUIRE(rig.Tick(2));
+    CHECK(rig.AllAre(State::Mixed) && rig.Meshes().IsEmpty());
+
+    REQUIRE(rig.rig.On(rig.components[1], [](TerrainComponent& value) noexcept {
+        return value.SetCustomDepthStencilWriteMask(RendererStencilMask::Mask8);
+    }));
+    REQUIRE(rig.Tick(2));
+    PolyteShown shown;
+    REQUIRE(ShownOnce(rig, shown));
+    REQUIRE(rig.GetWorld().With<StaticMeshComponent>(
+        shown.component, [](StaticMeshComponent& mesh) noexcept {
+            CHECK(mesh.CastsShadowAsTwoSided() && mesh.RendersCustomDepth());
+            CHECK(mesh.CustomDepthStencilWriteMask() == RendererStencilMask::Mask8);
+            CHECK(mesh.CustomDepthStencilValue() == Stencil);
+        }));
 }
 
 // enablePolyte를 끄면 메시와 그 Actor가 사라지고 묶음이 없다.

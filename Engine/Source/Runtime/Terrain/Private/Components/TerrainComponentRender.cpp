@@ -148,8 +148,10 @@ Result<void> BuildTerrainComponentRenderValues(const TerrainComponent& component
     // 전체가 늘 있다.
     desc.lodBias = 0;
     desc.castShadow = component.CastsShadow() && component.CastsDynamicShadow();
+    desc.castShadowTwoSided = component.CastsShadowAsTwoSided();
     desc.castContactShadow = component.CastsContactShadow();
     desc.receivesDecals = component.ReceivesDecals();
+    desc.affectDistanceFieldLighting = component.AffectsDistanceFieldLighting();
     desc.holdout = component.IsHoldout();
     desc.castVolumetricTranslucentShadow =
         desc.castShadow && component.CastsVolumetricTranslucentShadow();
