@@ -143,6 +143,11 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/ControlRigAnimation/Private/ControlRigDebugRecorder.h",
         "Engine/Source/Runtime/ControlRigAnimation/Private/ControlRigDebugSubsystem.h",
         "Engine/Source/Runtime/ControlRigAnimation/Private/ControlRigDebugView.h",
+        // 시험이 컴포넌트와 요소의 자리, 가중, 입력 쓰기를 World 없이 돌리고 rig의 표를 World에 넣는다(ControlRig 12.8절 — EngineModular 링크).
+        "Engine/Source/Runtime/ControlRigAnimation/Private/ControlRigDriverSubsystem.h",
+        "Engine/Source/Runtime/ControlRigAnimation/Private/ControlRigElementValue.h",
+        "Engine/Source/Runtime/ControlRigAnimation/Private/ControlRigInputWriter.h",
+        "Engine/Source/Runtime/ControlRigAnimation/Private/ControlRigLinkMath.h",
         // 시험이 클립 리타깃 명령의 인수와 게임 값 읽기를 직접 돌린다(PoseRetarget 6.5절 — EngineModular 링크).
         "Engine/Source/Developer/PoseRetargetCommandlets/Private/ClipRetargetArguments.h",
         "Engine/Source/Developer/PoseRetargetCommandlets/Private/RetargetGameValueText.h",

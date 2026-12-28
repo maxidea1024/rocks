@@ -18,6 +18,7 @@
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
 #include <WorldIntegration/Components/AnimationMode.generated.h>
+#include <WorldIntegration/Components/ComponentMovers.h>
 #include <WorldIntegration/Components/KinematicBonesUpdateToPhysics.generated.h>
 #include <WorldIntegration/Components/MeshComponent.generated.h>
 #include <WorldIntegration/Components/PhysicsTransformUpdateMode.generated.h>
@@ -151,7 +152,7 @@ void MotionWarpingComponent::FollowTicks(ObjectHandle mesh) noexcept {
     Array<ObjectHandle> leaders(*allocator_);
     // 실패하면 끊긴 재생을 한 프레임 늦게 알아챌 뿐이다.
     (void)leaders.TryPushBack(mesh);
-    (void)detail::CollectMotionWarpMovers(world, root, leaders);
+    (void)CollectComponentMovers(world, root, leaders);
     for (const ObjectHandle leader : leaders) {
         bool isFollowed = false;
         for (const ObjectHandle followed : state_->followed) {

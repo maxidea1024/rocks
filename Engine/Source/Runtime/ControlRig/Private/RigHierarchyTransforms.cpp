@@ -1,8 +1,8 @@
 #include "RigControlTransform.h"
 #include "RigParentBlend.h"
-#include "RigTransformMath.h"
 
 #include <ControlRig/RigHierarchy.h>
+#include <ControlRig/RigTransformMath.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Quaternion.h>
 #include <Core/Math/Vector3.h>

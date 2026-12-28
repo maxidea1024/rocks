@@ -1,6 +1,6 @@
-#include "RigTransformMath.h"
 
 #include <ControlRig/ControlRigBones.h>
+#include <ControlRig/RigTransformMath.h>
 #include <Core/Move.h>
 
 namespace rocks {

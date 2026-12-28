@@ -1,0 +1,65 @@
+#pragma once
+
+#include "ControlRigInputWriter.h"
+#include "ControlRigLinkTable.h"
+#include "ControlRigTickOrder.h"
+
+#include <Base/Types.h>
+#include <ControlRig/ControlRigInstance.h>
+#include <Core/Containers/Array.h>
+#include <Core/Memory/Allocator.h>
+#include <Object/ObjectHandle.h>
+
+namespace rocks::detail {
+
+// 한 프레임의 어디인지다(Docs/Design/ControlRig 12.3절). 밖에서 부른 함수가 해도 되는 일을 정한다.
+enum class ControlRigRunPhase : uint8 {
+    Idle,
+    BeforeConstruction,
+    AfterConstruction,
+    BeforeSolve,
+    AfterSolve,
+    // 알리는 중이 아니거나 출력을 쓰는 중이다.
+    Working
+};
+
+// 출력을 쓸 차례다.
+struct ControlRigOutputOrder {
+    uint32 link = 0;
+    // 부착 조상의 수다. 인스턴스는 모든 컴포넌트보다 뒤다.
+    uint32 depth = 0;
+};
+
+// ControlRigComponent의 실행 상태다.
+struct ControlRigComponentState {
+    explicit ControlRigComponentState(Allocator& allocator) noexcept
+        : rig(allocator), links(allocator), order(allocator), inputs(allocator), outputs(allocator),
+          inputComponents(allocator), outputComponents(allocator) {
+    }
+
+    ControlRigInstance rig;
+    ControlRigLinkTable links;
+    ControlRigTickOrder order;
+
+    ControlRigRunPhase phase = ControlRigRunPhase::Idle;
+    // data_가 바뀌었다. 돌기 전에 연결한다.
+    bool needsBind = false;
+    // links_가 바뀌었다. 표를 처음부터 다시 만든다.
+    bool needsLinks = true;
+    // 도는 중에 만들기를 요청했다. 다음 프레임에 한다.
+    bool wantsConstruction = false;
+    // 돌 수 없던 프레임이 있었다.
+    bool isInterrupted = true;
+    // 도는 중에 rig를 놓았거나 등록을 풀었거나 잇기를 바꿨다. 남은 일을 하지 않는다.
+    bool isStopped = false;
+    // 메모리가 모자라 돌지 못했다고 알렸다. 다시 돌면 지운다.
+    bool hasReportedMemory = false;
+
+    // 아래는 작업 버퍼다.
+    Array<ControlRigElementInput> inputs;
+    Array<ControlRigOutputOrder> outputs;
+    Array<ObjectHandle> inputComponents;
+    Array<ObjectHandle> outputComponents;
+};
+
+} // namespace rocks::detail

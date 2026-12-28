@@ -3,21 +3,10 @@
 #include <World/Actor.generated.h>
 #include <World/Actor.h>
 #include <World/Component.generated.h>
-#include <World/Movement/MovementComponent.generated.h>
-#include <World/Movement/MovementComponent.h>
-#include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
 #include <World/World.h>
-#include <WorldIntegration/Components/AnimationMode.generated.h>
-#include <WorldIntegration/Components/KinematicBonesUpdateToPhysics.generated.h>
-#include <WorldIntegration/Components/MeshComponent.generated.h>
-#include <WorldIntegration/Components/PhysicsTransformUpdateMode.generated.h>
-#include <WorldIntegration/Components/SkeletalMeshComponent.generated.h>
-#include <WorldIntegration/Components/SkeletalMeshComponent.h>
-#include <WorldIntegration/Components/SkinCacheUsage.generated.h>
-#include <WorldIntegration/Components/SkinnedMeshComponent.generated.h>
-#include <WorldIntegration/Components/VisibilityBasedPoseTick.generated.h>
+#include <WorldIntegration/Components/ComponentMovers.h>
 
 namespace rocks::detail {
 
@@ -46,56 +35,7 @@ ObjectHandle ParentOf(World& world, ObjectHandle scene) noexcept {
     return parent ? parent.Value() : ObjectHandle{};
 }
 
-// component의 OnTick이 도는 단계다. 돌지 않으면 비어 있다.
-Optional<TickPhase> PhaseOf(World& world, ObjectHandle component) noexcept {
-    Optional<TickPhase> phase;
-    (void)world.With<Component>(component, [&](const Component& value) noexcept {
-        if (value.GetTickSettings().tick) {
-            phase = value.GetTickSettings().phase;
-        }
-    });
-    return phase;
-}
-
-// 뒤의 단계에 있는 것을 먼저 돌게 하면 after가 그 단계로 밀린다.
-bool CanOrder(World& world, ObjectHandle before, ObjectHandle after) noexcept {
-    const Optional<TickPhase> first = PhaseOf(world, before);
-    const Optional<TickPhase> second = PhaseOf(world, after);
-    return first && second && *first <= *second;
-}
-
 } // namespace motion_warp_target_edges
-
-Result<void> CollectMotionWarpMovers(World& world, ObjectHandle scene,
-                                     Array<ObjectHandle>& out) noexcept {
-    const ObjectHandle owner = motion_warp_target_edges::OwnerOf(world, scene);
-    Result<void> result = Result<void>::Success();
-    (void)world.With<Actor>(owner, [&](const Actor& actor) noexcept {
-        bool hasMovement = false;
-        for (const ObjectHandle component : actor.Components()) {
-            const auto updated = world.With<MovementComponent>(
-                component,
-                [](const MovementComponent& value) noexcept { return value.UpdatedComponent(); });
-            if (updated && updated.Value() == scene && result) {
-                hasMovement = true;
-                result = out.TryPushBack(component);
-            }
-        }
-
-        // 움직임을 스스로 가져가지 않는 Actor는 이동 컴포넌트가 있어도 메시가 옮긴다.
-        if (actor.RootComponent() != scene || (hasMovement && actor.ConsumesRootMotion())) {
-            return;
-        }
-
-        for (const ObjectHandle component : actor.Components()) {
-            if (result && world.With<SkeletalMeshComponent>(
-                              component, [](const SkeletalMeshComponent&) noexcept {})) {
-                result = out.TryPushBack(component);
-            }
-        }
-    });
-    return result;
-}
 
 Result<void> MotionWarpTargetEdges::CollectWanted(World& world, ObjectHandle actor,
                                                   Span<const MotionWarpTarget> targets) noexcept {
@@ -108,7 +48,7 @@ Result<void> MotionWarpTargetEdges::CollectWanted(World& world, ObjectHandle act
         return Result<void>::Success();
     }
 
-    if (auto collected = CollectMotionWarpMovers(world, root, after_); !collected) {
+    if (auto collected = CollectComponentMovers(world, root, after_); !collected) {
         return collected;
     }
 
@@ -132,7 +72,7 @@ Result<void> MotionWarpTargetEdges::CollectWanted(World& world, ObjectHandle act
         for (ObjectHandle scene = component;
              !scene.IsNull() && motion_warp_target_edges::OwnerOf(world, scene) != actor;
              scene = motion_warp_target_edges::ParentOf(world, scene)) {
-            if (auto collected = CollectMotionWarpMovers(world, scene, before_); !collected) {
+            if (auto collected = CollectComponentMovers(world, scene, before_); !collected) {
                 return collected;
             }
         }
@@ -141,7 +81,7 @@ Result<void> MotionWarpTargetEdges::CollectWanted(World& world, ObjectHandle act
             for (const ObjectHandle after : after_) {
                 const Edge edge{after, before};
                 if (before == after || motion_warp_target_edges::Contains(wanted_, edge) ||
-                    !motion_warp_target_edges::CanOrder(world, before, after)) {
+                    !CanTickBefore(world, before, after)) {
                     continue;
                 }
 

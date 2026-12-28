@@ -527,4 +527,112 @@ TEST(ComponentAnchor_FrameRollbackAndSlotReuse) {
     REQUIRE(world.Shutdown());
 }
 
+// SetWorldTransform은 위치, 회전, scale을 한 번에 정한다. 월드의 값이 준 것과 같고 통지는 한
+// 번이다.
+TEST(ComponentAnchor_SetWorldTransformMatchesTheTarget) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    auto actor = world.SpawnActor<AnchorActor>();
+    REQUIRE(actor);
+    const Quatd yaw90 = Rotator<double>(0.0, 90.0, 0.0).ToQuaternion();
+    const ObjectHandle parent = fixture.AddScene(
+        actor.Value(), Transform(yaw90, Vec3d(10.0, 0.0, 0.0), Vec3d(2.0, 4.0, 1.0)));
+    const ObjectHandle child =
+        fixture.AddScene<AnchorCountingScene>(actor.Value(), Transform::Identity());
+    REQUIRE(!parent.IsNull() && !child.IsNull());
+    const auto on = [&](auto&& change) noexcept {
+        CHECK(world.With<AnchorCountingScene>(child, change));
+    };
+    // 부모가 없으면 준 값이 곧 상대 값이다.
+    const Transform target(yaw90, Vec3d(10.0, 100.0, 0.0), Vec3d(6.0, -8.0, 3.0));
+    on([&](AnchorCountingScene& value) noexcept {
+        CHECK(value.SetWorldTransform(target));
+        CHECK(NearVector(value.RelativeTransform().translation, 10.0, 100.0, 0.0));
+        CHECK(NearVector(value.RelativeTransform().scale, 6.0, -8.0, 3.0));
+        CHECK(value.AttachTo(parent, AttachmentRules::KeepRelativeTransform()));
+    });
+    on([&](AnchorCountingScene& value) noexcept {
+        const uint32 before = value.updateCount;
+        CHECK(value.SetWorldTransform(target));
+        CHECK(value.updateCount == before + 1);
+        // 부모 frame의 역이다: (0, 100, 0)을 yaw -90으로 (100, 0, 0), 축마다 (2, 4, 1)로 나눈다.
+        const Transform relative = value.RelativeTransform();
+        CHECK(NearVector(relative.translation, 50.0, 0.0, 0.0));
+        CHECK(NearVector(relative.rotation.RotateVector(Vec3d(1.0, 0.0, 0.0)), 1.0, 0.0, 0.0));
+        CHECK(NearVector(relative.scale, 3.0, -2.0, 3.0));
+        CHECK(NearVector(value.WorldScale3D(), 6.0, -8.0, 3.0));
+        CHECK(NearVector(value.WorldLocation(), 10.0, 100.0, 0.0));
+        // 절대 scale은 준 값 그대로다.
+        CHECK(value.SetAbsolute(false, false, true));
+        CHECK(value.SetWorldTransform(target));
+        CHECK(NearVector(value.RelativeTransform().scale, 6.0, -8.0, 3.0));
+        CHECK(NearVector(value.WorldScale3D(), 6.0, -8.0, 3.0));
+        CHECK(value.SetAbsolute(false, false, false));
+    });
+    // 앵커도 부모 frame에 든다.
+    REQUIRE(world.SetComponentAnchor(child, UniformAnchor()));
+    on([&](AnchorCountingScene& value) noexcept {
+        CHECK(value.SetWorldTransform(target));
+        CHECK(NearVector(value.RelativeTransform().scale, 1.5, -1.0, 1.5));
+        CHECK(NearVector(value.WorldScale3D(), 6.0, -8.0, 3.0));
+        CHECK(NearVector(value.WorldLocation(), 10.0, 100.0, 0.0));
+        const Vec3d forward = value.WorldQuaternion().RotateVector(Vec3d(1.0, 0.0, 0.0));
+        CHECK(NearVector(forward, 0.0, 1.0, 0.0));
+    });
+    REQUIRE(world.Shutdown());
+}
+
+// 정할 수 없는 값이면 아무것도 바뀌지 않는다.
+TEST(ComponentAnchor_SetWorldTransformKeepsThePlaceOnFailure) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    auto actor = world.SpawnActor<AnchorActor>();
+    REQUIRE(actor);
+    const ObjectHandle parent = fixture.AddScene(actor.Value(), At(10.0, 0.0, 0.0));
+    const ObjectHandle child =
+        fixture.AddScene<AnchorCountingScene>(actor.Value(), At(1.0, 2.0, 3.0));
+    REQUIRE(!parent.IsNull() && !child.IsNull());
+    REQUIRE(world.With<SceneComponent>(child, [&](SceneComponent& value) noexcept {
+        return value.AttachTo(parent, AttachmentRules::KeepRelativeTransform());
+    }));
+    const auto refuses = [&](const Transform& target) noexcept {
+        CHECK(world.With<AnchorCountingScene>(child, [&](AnchorCountingScene& value) noexcept {
+            const uint32 before = value.updateCount;
+            const auto placed = value.SetWorldTransform(target);
+            CHECK(!placed && placed.Error() == ErrorCode::InvalidArgument);
+            CHECK(value.updateCount == before);
+            CHECK(value.RelativeTransform().translation == Vec3d(1.0, 2.0, 3.0));
+            CHECK(value.RelativeTransform().scale == Vec3d::One());
+        }));
+    };
+    Transform target = At(5.0, 5.0, 5.0);
+    target.scale.y = NAN;
+    refuses(target);
+    refuses(At(INFINITY, 0.0, 0.0));
+    target = At(5.0, 5.0, 5.0);
+    target.rotation = Quatd(0.0, 0.0, 0.0, 0.0);
+    refuses(target);
+    // 위치가 절대 값이어도 부모의 scale이 0이면 scale을 정할 수 없다.
+    CHECK(world.With<SceneComponent>(child, [](SceneComponent& value) noexcept {
+        return value.SetAbsolute(true, false, false);
+    }));
+    CHECK(world.With<SceneComponent>(parent, [](SceneComponent& value) noexcept {
+        return value.SetRelativeScale(Vec3d(1.0, 0.0, 1.0));
+    }));
+    refuses(At(5.0, 5.0, 5.0));
+    CHECK(world.With<SceneComponent>(parent, [](SceneComponent& value) noexcept {
+        return value.SetRelativeScale(Vec3d::One());
+    }));
+    // 시작한 게임의 Static은 움직이지 않는다.
+    CHECK(world.With<SceneComponent>(child, [](SceneComponent& value) noexcept {
+        value.SetMobility(ComponentMobility::Static);
+    }));
+    refuses(At(5.0, 5.0, 5.0));
+    REQUIRE(world.Shutdown());
+}
+
 } // namespace world_component_anchor_tests_file

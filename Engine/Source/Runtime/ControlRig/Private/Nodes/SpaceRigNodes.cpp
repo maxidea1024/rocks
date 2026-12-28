@@ -217,10 +217,12 @@ void EvaluateToRig(RigNodeContext& context, const void* settings, Inputs inputs,
 
 constexpr RigNodeType SpaceNode(StringView key, StringView displayName, RigEvaluateFn evaluate,
                                 StringView keywords, StringView tooltip) noexcept {
-    return ChangingOverTime(WithSettings<SpaceSettings, &ReadSpaceSettings>(
+    // rig를 쓰는 컴포넌트의 자리만 읽으므로 changesOverTime이 아니다. 그 자리가 바뀌면 부르는 쪽이
+    // 다시 푼다.
+    return WithSettings<SpaceSettings, &ReadSpaceSettings>(
         WithProperties(PureNode(key, displayName, "Hierarchy|Transform", Span<const RigNodePin>(),
                                 evaluate, keywords, tooltip),
-                       &GeneratedType<RigSpaceValueProperties>::Schema, &DescribeSpacePins)));
+                       &GeneratedType<RigSpaceValueProperties>::Schema, &DescribeSpacePins));
 }
 
 constexpr StringView Category = "Hierarchy|Relative";

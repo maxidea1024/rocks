@@ -1,8 +1,8 @@
 #include "RigBoneParent.h"
-#include "RigTransformMath.h"
 
 #include <Base/NumericLimits.h>
 #include <ControlRig/RigPoseTransfer.h>
+#include <ControlRig/RigTransformMath.h>
 #include <Core/Algorithms.h>
 #include <Core/Assert.h>
 #include <Platform/Memory.h>

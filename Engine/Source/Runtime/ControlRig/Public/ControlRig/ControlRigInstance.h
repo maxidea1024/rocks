@@ -79,6 +79,9 @@ public:
     // 지킨다.
     void RequestConstruction() noexcept;
 
+    // 만들기를 기다리는지다. 다음 ConstructIfRequested나 Execute가 요소의 번호를 바꾼다.
+    bool IsConstructionRequested() const noexcept;
+
     // 예약된 만들기를 한다. 예약이 없으면 바로 돌아간다. 거짓이면 rig를 쓸 수 없다: 메모리가
     // 모자랐거나(노드가 모자랐을 때도 같다. 다음에 다시 한다) 명령의 한도에 걸렸다(다시 요청하거나
     // 한도를 올릴 때까지 하지 않는다).

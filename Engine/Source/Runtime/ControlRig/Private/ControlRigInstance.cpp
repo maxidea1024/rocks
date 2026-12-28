@@ -289,6 +289,11 @@ bool ControlRigInstance::ConstructIfRequested(const RigExecuteInput& input) noex
     return true;
 }
 
+bool ControlRigInstance::IsConstructionRequested() const noexcept {
+    ROCKS_ASSERT(IsBound());
+    return body_->state == Body::State::Requested;
+}
+
 bool ControlRigInstance::IsConstructionStopped() const noexcept {
     ROCKS_ASSERT(IsBound());
     return body_->state == Body::State::Stopped;

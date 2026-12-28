@@ -1,5 +1,6 @@
 #include "ControlRigAnimationSettings.h"
 #include "ControlRigDebugSubsystem.h"
+#include "ControlRigDriverSubsystem.h"
 
 #include <AnimationGraph/AnimationNodeRegistry.h>
 #include <ControlRigAnimation/ControlRigAnimation.module.generated.h>
@@ -30,7 +31,8 @@ public:
         }
 
         node_ = registered.Value();
-        static const WorldSubsystemType types[] = {ControlRigDebugSubsystem::Type()};
+        static const WorldSubsystemType types[] = {ControlRigDebugSubsystem::Type(),
+                                                   ControlRigDriverSubsystem::Type()};
         auto offered = offer_.Offer(context.Services().Find<WorldSubsystemCatalog>(),
                                     "ControlRigAnimation", Span<const WorldSubsystemType>(types));
         if (!offered) {

@@ -1,0 +1,291 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <ControlRig/ControlRig.h>
+#include <ControlRig/RigControlType.h>
+#include <ControlRig/RigControlValue.h>
+#include <ControlRig/RigElementKey.h>
+#include <ControlRig/RigExecuteResult.h>
+#include <ControlRig/RigPoseKind.h>
+#include <ControlRig/RigValueView.h>
+#include <ControlRigAnimation/ControlRigLink.h>
+#include <ControlRigAnimation/ControlRigLinkState.h>
+#include <ControlRigAnimation/ControlRigSetOptions.h>
+#include <ControlRigAnimation/ControlRigSpace.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Core/Math/Transform.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Result.h>
+#include <Core/Text/Name.h>
+#include <Meta/Annotations.h>
+#include <Object/AssetId.h>
+#include <Object/Event.h>
+#include <Object/ObjectRefs.h>
+#include <Object/SoftObjectRef.h>
+#include <World/Physics/TeleportMode.h>
+#include <World/SceneComponent.h>
+
+namespace rocks {
+
+class ControlRigInstance;
+struct ComponentAssetReady;
+struct ControlRigData;
+struct RigExecuteInput;
+
+namespace detail {
+struct ControlRigComponentState;
+struct ControlRigComponentTestAccess;
+enum class ControlRigRunPhase : uint8;
+} // namespace detail
+
+// 애니메이션 그래프 없이 rig 하나를 돌려 다른 컴포넌트를 움직인다(Docs/Design/ControlRig 12장, UE
+// UControlRigComponent). rig의 원점은 이 컴포넌트의 자리다. 자기 애니메이션 위에 rig를 얹는
+// 캐릭터에는 애니메이션 그래프의 Control Rig 노드를 쓴다.
+//
+// 사용 예(크레인: 짐을 놓은 자리가 갈고리 컨트롤을 정하고, 풀린 팔 본이 팔 메시를 움직인다):
+//   (void)crane.SetRig(craneRig);
+//   ControlRigLink load;
+//   load.componentName = names.loadPoint;
+//   load.elementKind = RigElementKind::Control;
+//   load.element = names.hook;
+//   load.direction = ControlRigLinkDirection::Input;
+//   (void)crane.AddLink(load);
+//   ControlRigLink arm;                         // 기본은 출력이다
+//   arm.componentName = names.armMesh;
+//   arm.element = names.arm;
+//   (void)crane.AddLink(arm);
+//
+// - 게임을 돌리는 World에서만 돈다. 편집기에서 돌면 저장되는 자리를 덮어쓴다.
+// - 이 컴포넌트를 rig가 움직이는 것에 붙이지 않는다. 둘을 나란히 붙인다.
+// - 끄거나 rig를 비우면 출력은 마지막 자리에 남는다.
+// - 이벤트의 처리기나, 출력이 옮겨지며 난 알림에서 이 컴포넌트를 부를 때 되는 일은 12.3절의 표를
+//   따른다. 되지 않는 일은 Busy나 NotReady다.
+//
+// 스레드: World의 게임 스레드 전용이다.
+ROCKS_CLASS(DisplayName = "Control Rig", Category = "Animation")
+class ROCKS_CONTROLRIGANIMATION_API ControlRigComponent : public SceneComponent {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit ControlRigComponent(Allocator& allocator) noexcept;
+    ~ControlRigComponent() noexcept override;
+
+    // --- rig ---
+
+    // 이미 올라와 있는 에셋이면 바로 쓰고, 아니면 읽는 동안 쓰던 것이 돈다. 읽지 못하면 경고하고
+    // 멈춘다. 비우면 바로 멈춘다. 오류: Busy, 할당 실패(앞의 에셋이 남는다).
+    Result<void> SetRig(const SoftObjectRef<ControlRig>& rig) noexcept;
+
+    const SoftObjectRef<ControlRig>& GetRig() const noexcept {
+        return rig_;
+    }
+
+    ROCKS_FUNCTION(Pure, ScriptCallable) bool IsRigLoadPending() const noexcept;
+
+    // 연결한 rig다. 연결하기 전이면 nullptr이다. 다음에 rig를 바꾸거나 등록을 풀기 전까지
+    // 유효하다.
+    const ControlRigInstance* Instance() const noexcept;
+
+    // --- 잇기 ---
+
+    Span<const ControlRigLink> Links() const noexcept {
+        return links_.View();
+    }
+
+    // 끝에 더하고 그 번호를 돌려준다. 오류: Busy, OutOfMemory.
+    Result<uint32> AddLink(const ControlRigLink& link) noexcept;
+    // 뒤의 번호가 하나씩 당겨진다. 오류: Busy, 없는 번호면 InvalidArgument.
+    Result<void> RemoveLink(uint32 index) noexcept;
+    // 모두 바꾼다. 요소와 대상이 같은 줄은 이어진다: 가중이나 offset만 바꿔도 된다. 오류: Busy,
+    // OutOfMemory(앞의 것이 남는다).
+    Result<void> SetLinks(Span<const ControlRigLink> links) noexcept;
+    // 마지막으로 돌 때의 상태다. 없는 번호거나 rig를 연결하기 전이면 NotReady다.
+    ControlRigLinkState LinkState(uint32 index) const noexcept;
+
+    // --- 값 ---
+
+    // 다음 실행부터 쓴다. type은 value를 만든 종류다. 오류: NotReady(연결 전), NotFound,
+    // TypeMismatch, InvalidArgument(유한하지 않음), OutOfMemory. 만들기를 기다리는 동안에는 값을
+    // 기억만 하므로 없는 컨트롤이어도 성공하고, 만든 뒤에 경고한다.
+    //
+    // 사용 예:
+    //   (void)rig.SetControlValue(names.hook, RigControlType::Position,
+    //                             RigControlValue::FromVec3(target));
+    Result<void> SetControlValue(Name control, RigControlType type,
+                                 const RigControlValue& value) noexcept;
+    // 만들기가 읽는 변수를 바꿨으면 RequestConstruction을 부른다. 오류: NotReady(연결 전),
+    // NotFound, 밖에 내놓지 않은 변수면 Unsupported, TypeMismatch, InvalidArgument(유한하지 않음),
+    // OutOfMemory.
+    //
+    // 사용 예:
+    //   const double reach = 250.0;
+    //   (void)rig.SetVariable(names.reach, RigValueView(RigValueType::Float, &reach));
+    Result<void> SetVariable(Name variable, const RigValueView& value) noexcept;
+
+    // 요소의 자리다. 오류: 한 번도 만들지 않았으면 NotReady, NotFound, 자리가 없는 요소(커브,
+    // 채널)면 TypeMismatch.
+    Result<Transform> ElementTransform(const RigElementKey& element, ControlRigSpace space,
+                                       RigPoseKind pose = RigPoseKind::Current) const noexcept;
+    // 본의 지금 자리는 resetsToInitial이 켜져 있으면 다음 프레임에 처음 자세로 돌아가므로
+    // beforeSolve나 solveFinished에서 바꾼다. 컨트롤은 자기 제한을 지킨다. 오류: 위와 같고,
+    // 유한하지 않거나 회전의 길이가 0이면 InvalidArgument, 만들기를 기다리는 동안 컨트롤의 지금
+    // 자리가 아닌 것을 쓰면 NotReady다. 만들기가 그것을 지운다.
+    Result<void> SetElementTransform(const RigElementKey& element, const Transform& transform,
+                                     ControlRigSpace space,
+                                     const ControlRigSetOptions& options = {}) noexcept;
+
+    // --- 실행 ---
+
+    // 한 프레임을 지금 돌린다. updatesOnTick을 껐을 때 부른다. 정적 메시와 인스턴스는 바로
+    // 움직인다. 오류: Busy, seconds가 음수거나 유한하지 않으면 InvalidArgument, 돌 수
+    // 없으면(12.3절) NotReady.
+    // Sparks에서는 UpdateRig다. Update는 스크립트의 생명주기 함수다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "UpdateRig")
+    Result<void> Update(double seconds) noexcept;
+    // Named 이벤트 하나를 돌린다. 입력을 넣지 않고 출력도 쓰지 않는다. beforeSolve에서 부르면
+    // 결과가 Forward로 이어진다. 오류: Update와 같고, 없는 이벤트면 NotFound.
+    Result<RigExecuteResult> Execute(Name event, double seconds) noexcept;
+    // 다음 프레임에 다시 만든다. 변수와, 바꾼 컨트롤의 값은 남는다.
+    ROCKS_FUNCTION(ScriptCallable) void RequestConstruction() noexcept;
+    // 스프링과 난수의 차례까지 노드의 상태를 처음부터 하게 한다.
+    ROCKS_FUNCTION(ScriptCallable) void ResetSimulation() noexcept;
+
+    // --- 알림 ---
+
+    // 만들기 바로 앞이다(UE OnPreConstruction). 여기서 바꾼 변수를 만들기가 읽는다.
+    ROCKS_PROPERTY(Category = "Control Rig", Params = "component")
+    Event<WeakObjectRef<ControlRigComponent>> beforeConstruction;
+    // 만든 뒤다(UE OnPostConstruction). 처음 자세를 바꿀 수 있다.
+    ROCKS_PROPERTY(Category = "Control Rig", Params = "component")
+    Event<WeakObjectRef<ControlRigComponent>> constructionFinished;
+    // 입력을 넣은 뒤 풀기 바로 앞이다(UE OnPreForwardsSolve).
+    //
+    // 사용 예(갈고리를 땅보다 높게 둔다):
+    //   (void)crane.beforeSolve.TryAddLambda([&](WeakObjectRef<ControlRigComponent>) noexcept {
+    //       auto hook = crane.ElementTransform(hookKey, ControlRigSpace::World);
+    //       if (hook && hook.Value().translation.z < ground) {
+    //           Transform raised = hook.Value();
+    //           raised.translation.z = ground;
+    //           (void)crane.SetElementTransform(hookKey, raised, ControlRigSpace::World);
+    //       }
+    //   });
+    ROCKS_PROPERTY(Category = "Control Rig", Params = "component")
+    Event<WeakObjectRef<ControlRigComponent>> beforeSolve;
+    // 푼 뒤 출력하기 앞이다(UE OnPostForwardsSolve). 여기서 바꾼 자리도 출력된다. 한도에 걸려 풀지
+    // 못했으면 내지 않는다.
+    ROCKS_PROPERTY(Category = "Control Rig", Params = "component")
+    Event<WeakObjectRef<ControlRigComponent>> solveFinished;
+
+    // 끄면 Update를 부를 때만 돈다.
+    ROCKS_PROPERTY(Edit, Category = "Control Rig", DisplayName = "Update on Tick",
+                   Help = "Runs the rig every frame; otherwise only when Update is called.")
+    bool updatesOnTick = true;
+    // 풀기 전에 본을 처음 자세로 되돌린다. 끄면 앞 프레임의 결과에서 이어진다.
+    ROCKS_PROPERTY(Edit, Category = "Control Rig", DisplayName = "Reset Bones to Initial",
+                   Help = "Puts the bones back to the initial pose before each solve.")
+    bool resetsToInitial = true;
+
+protected:
+    Result<void> OnRegister() noexcept override;
+    void OnStart() noexcept override;
+    void OnTick(const TickContext& context) noexcept override;
+    void OnDisable() noexcept override;
+    void OnUnregister() noexcept override;
+    void OnTransformUpdated() noexcept override;
+    void ApplyEditEffects(uint16 effects) noexcept override;
+    uint32 RemapRegenerationHandles(ActorRegenerationRemap remap, void* user) noexcept override;
+
+private:
+    friend struct detail::ControlRigComponentTestAccess;
+
+    using Phase = detail::ControlRigRunPhase;
+
+    // --- 에셋(ControlRigComponentAsset.cpp) ---
+
+    static void OnRigReady(const ComponentAssetReady& ready) noexcept;
+    static Result<SharedPtr<const ControlRigData>>
+    ReadRig(const ComponentAssetReady& ready) noexcept;
+    void OnRigAssigned() noexcept;
+    // rig_을 읽기 시작하거나 놓는다. 이미 읽었으면 그대로다.
+    void ReloadRig() noexcept;
+    void RequestRig() noexcept;
+    // 읽기를 그만두거나 에셋을 놓는다. 돌던 자료는 남는다.
+    void ReleaseRig() noexcept;
+    // data가 비었으면 멈춘다.
+    void ApplyLoadedRig(const AssetId& asset, SharedPtr<const ControlRigData> data) noexcept;
+    // data_를 연결한다. 도는 중이거나 메모리가 모자라면 다음 프레임에 한다.
+    void BindRig() noexcept;
+    // 자료와 실행 상태를 버린다. 도는 중이면 남은 일을 하지 않게 한다.
+    void StopRig() noexcept;
+
+    // --- 잇기 ---
+
+    void OnLinksAssigned() noexcept;
+    // 잇기를 다시 찾고 Tick 순서를 맞춘다. 오류: OutOfMemory.
+    Result<void> RefreshLinks() noexcept;
+    Result<void> UpdateTickOrder() noexcept;
+
+    // --- 한 프레임(ControlRigComponentUpdate.cpp) ---
+
+    bool IsRunning() const noexcept;
+    // 돌 수 있는 상태인지다(12.3절).
+    bool CanRun() const noexcept;
+    // 도는 중에 게임의 코드를 부른 뒤, 남은 일을 해도 되는지다.
+    bool CanContinue() const noexcept;
+    // 거짓이면 돌 수 없었다.
+    bool RunFrame(double seconds) noexcept;
+    // 거짓이면 돌 수 없다. 참이면 EndRun을 부른다.
+    bool BeginRun() noexcept;
+    void EndRun() noexcept;
+    // 거짓이면 끝까지 가지 못했다.
+    bool RunSteps(double seconds) noexcept;
+    // 메모리가 모자란 것을 한 번 알리고, 성공했는지 돌려준다.
+    bool CheckMemory(const Result<void>& result) noexcept;
+    RigExecuteInput MakeInput(double seconds) const noexcept;
+    // 알린 뒤 남은 일을 해도 되면 참이다.
+    bool Notify(Event<WeakObjectRef<ControlRigComponent>>& event, Phase phase) noexcept;
+    // 예약된 만들기를 한다. 거짓이면 이번에는 더 하지 않는다.
+    bool Construct(double seconds) noexcept;
+    Result<void> ReadInputs() noexcept;
+    void WriteInputs() noexcept;
+    // 출력할 요소의 자리를 적어 둔다.
+    void KeepOutputs() noexcept;
+    Result<void> SortOutputs() noexcept;
+    void WriteOutputs(TeleportMode teleport) noexcept;
+    // 거짓이면 쓸 수 없는 자리다.
+    bool WriteComponent(uint32 index, TeleportMode teleport) noexcept;
+    bool WriteInstance(uint32 index, TeleportMode teleport) noexcept;
+
+    // 요소의 번호다. 오류: ElementTransform과 같다.
+    Result<uint32> FindPlacedElement(const RigElementKey& key) const noexcept;
+    // space의 원점이 World의 어디인지다.
+    Transform3d OriginOf(ControlRigSpace space) const noexcept;
+
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnRigAssigned", Name = "rig", Edit,
+                   Category = "Control Rig", Help = "Control rig to run.")
+    SoftObjectRef<ControlRig> rig_;
+    ROCKS_SETTER(AssignRig, rig_)
+
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnLinksAssigned", Name = "links", Edit,
+                   Category = "Control Rig",
+                   Help = "Components that move rig elements or are moved by them. When two "
+                          "links use the same target, the later one is used.")
+    Array<ControlRigLink> links_;
+    ROCKS_SETTER(AssignLinks, links_)
+
+    ROCKS_NATIVE() Allocator* allocator_ = nullptr;
+    // 읽기를 요청했거나 읽은 에셋이다.
+    ROCKS_NATIVE() AssetId held_;
+    // 돌릴 자료다. 새 것을 읽는 동안에는 앞의 것이다.
+    ROCKS_NATIVE() SharedPtr<const ControlRigData> data_;
+    // rig를 처음 연결할 때 만든다.
+    ROCKS_NATIVE() UniquePtr<detail::ControlRigComponentState> state_;
+    ROCKS_NATIVE() bool isActive_ = false;
+    // 마지막으로 돈 뒤에 순간 이동했다.
+    ROCKS_NATIVE() bool wasTeleported_ = false;
+};
+
+} // namespace rocks

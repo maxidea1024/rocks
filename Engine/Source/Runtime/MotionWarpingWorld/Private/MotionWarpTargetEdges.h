@@ -46,10 +46,4 @@ private:
     Array<ObjectHandle> after_;
 };
 
-// scene을 옮길 수 있는 컴포넌트를 out 뒤에 덧붙인다: scene을 갱신 대상으로 갖는 이동 컴포넌트와,
-// scene이 root이고 Actor가 root motion을 스스로 가져가지 않으면(또는 그런 이동 컴포넌트가 없으면)
-// 스켈레탈 메시다. 오류: 할당 실패.
-Result<void> CollectMotionWarpMovers(World& world, ObjectHandle scene,
-                                     Array<ObjectHandle>& out) noexcept;
-
 } // namespace rocks::detail

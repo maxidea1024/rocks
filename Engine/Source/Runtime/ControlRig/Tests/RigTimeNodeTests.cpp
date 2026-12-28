@@ -224,9 +224,8 @@ TEST(RigTimeNodes_GiveTheTimesOfTheUpdate) {
 }
 
 // 입력이 그대로인 rig를 다시 풀지 않으려면 이 표시가 맞아야 한다.
-TEST(RigTimeNodes_NodesThatReadTheWorldAreMarked) {
-    constexpr StringView Changing[] = {"Rig.DeltaSeconds", "Rig.WorldSeconds", "Rig.ToWorldSpace",
-                                       "Rig.ToRigSpace"};
+TEST(RigTimeNodes_NodesThatReadTheTimeAreMarked) {
+    constexpr StringView Changing[] = {"Rig.DeltaSeconds", "Rig.WorldSeconds"};
     uint32 count = 0;
     for (const RegisteredRigNode& node : EngineRigNodes().Nodes()) {
         if (node.type.changesOverTime) {
@@ -240,7 +239,7 @@ TEST(RigTimeNodes_NodesThatReadTheWorldAreMarked) {
         }
     }
 
-    CHECK(count == 4);
+    CHECK(count == 2);
 }
 
 TEST(RigTimeNodes_EaseMatchesTheReference) {

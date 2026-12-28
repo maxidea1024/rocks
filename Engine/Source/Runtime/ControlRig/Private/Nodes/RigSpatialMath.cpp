@@ -1,8 +1,8 @@
 #include "RigSpatialMath.h"
 
-#include "../RigTransformMath.h"
 #include "RigNumbers.h"
 
+#include <ControlRig/RigTransformMath.h>
 #include <Core/Math/MathUtility.h>
 
 namespace rocks::rig_nodes {

@@ -1,0 +1,198 @@
+#include "ControlRigTickOrder.h"
+
+#include "ControlRigDriverSubsystem.h"
+
+#include <Core/Hash/TypeHash.h>
+#include <World/Actor.generated.h>
+#include <World/Actor.h>
+#include <World/Component.generated.h>
+#include <World/SceneComponent.generated.h>
+#include <World/SceneComponent.h>
+#include <WorldIntegration/Components/ComponentMovers.h>
+
+namespace rocks::detail {
+
+namespace control_rig_tick_order {
+
+ObjectHandle OwnerOf(World& world, ObjectHandle component) noexcept {
+    const auto owner = world.With<Component>(
+        component, [](const Component& value) noexcept { return value.GetOwner(); });
+    return owner ? owner.Value() : ObjectHandle{};
+}
+
+ObjectHandle ParentOf(World& world, ObjectHandle scene) noexcept {
+    const auto parent = world.With<SceneComponent>(
+        scene, [](const SceneComponent& value) noexcept { return value.Parent(); });
+    return parent ? parent.Value() : ObjectHandle{};
+}
+
+uint64 Mix(uint64 seed, ObjectHandle handle) noexcept {
+    return HashCombine(seed, Hash<ObjectHandle>{}(handle));
+}
+
+// scene에서 위로 올라가며 부모와, 이동 컴포넌트가 더해지고 빠지는 것을 섞는다.
+uint64 MixChain(World& world, uint64 seed, ObjectHandle scene) noexcept {
+    for (; !scene.IsNull(); scene = ParentOf(world, scene)) {
+        seed = Mix(seed, scene);
+        (void)world.With<Actor>(OwnerOf(world, scene), [&](const Actor& actor) noexcept {
+            seed = HashCombine(seed, actor.Components().Size());
+        });
+    }
+
+    return HashCombine(seed, 0);
+}
+
+} // namespace control_rig_tick_order
+
+bool ControlRigTickOrder::Contains(const Array<Edge>& edges, const Edge& edge) noexcept {
+    for (const Edge& existing : edges) {
+        if (existing == edge) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+uint64 ControlRigTickOrder::SignatureOf(World& world, ObjectHandle rig,
+                                        Span<const ObjectHandle> inputs,
+                                        Span<const ObjectHandle> outputs) noexcept {
+    const auto* const drivers = world.GetSubsystem<ControlRigDriverSubsystem>();
+    uint64 seed = drivers != nullptr ? drivers->Serial() : 0;
+    seed = control_rig_tick_order::MixChain(world, seed, rig);
+    for (const ObjectHandle input : inputs) {
+        seed = control_rig_tick_order::MixChain(world, seed, input);
+    }
+
+    seed = HashCombine(seed, inputs.Size());
+    for (const ObjectHandle output : outputs) {
+        seed = control_rig_tick_order::Mix(seed, output);
+    }
+
+    return seed;
+}
+
+Result<void> ControlRigTickOrder::CollectMovers(World& world, ObjectHandle scene) noexcept {
+    const auto* const drivers = world.GetSubsystem<ControlRigDriverSubsystem>();
+    for (; !scene.IsNull(); scene = control_rig_tick_order::ParentOf(world, scene)) {
+        if (auto collected = CollectComponentMovers(world, scene, before_); !collected) {
+            return collected;
+        }
+
+        // 스스로 움직이는 컴포넌트와, 자기 컴포넌트를 옮기는 Actor다.
+        Result<void> added = before_.TryPushBack(scene);
+        if (added) {
+            added = before_.TryPushBack(control_rig_tick_order::OwnerOf(world, scene));
+        }
+
+        if (drivers != nullptr) {
+            drivers->ForEachDriver(scene, [&](ObjectHandle driver) noexcept {
+                if (added) {
+                    added = before_.TryPushBack(driver);
+                }
+            });
+        }
+
+        if (!added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ControlRigTickOrder::CollectWanted(World& world, ObjectHandle rig,
+                                                Span<const ObjectHandle> inputs,
+                                                Span<const ObjectHandle> outputs) noexcept {
+    wanted_.Clear();
+    before_.Clear();
+    if (auto collected = CollectMovers(world, rig); !collected) {
+        return collected;
+    }
+
+    for (const ObjectHandle input : inputs) {
+        if (auto collected = CollectMovers(world, input); !collected) {
+            return collected;
+        }
+    }
+
+    for (const ObjectHandle before : before_) {
+        const Edge edge{rig, before, TickEdgeSource::Target};
+        // 뒤의 단계에 있는 것을 기다리면 rig와 출력까지 그 단계로 밀린다.
+        if (before == rig || Contains(wanted_, edge) || !CanTickBefore(world, before, rig)) {
+            continue;
+        }
+
+        if (auto added = wanted_.TryPushBack(edge); !added) {
+            return added;
+        }
+    }
+
+    const usize inputEdges = wanted_.Size();
+    for (const ObjectHandle output : outputs) {
+        // 입력으로도 쓰는 것이면 입력의 순서만 건다.
+        bool isInput = false;
+        for (usize index = 0; index < inputEdges; ++index) {
+            isInput = isInput || wanted_[index].before == output;
+        }
+
+        const Edge edge{output, rig, TickEdgeSource::Framework};
+        if (isInput || Contains(wanted_, edge) || !CanTickBefore(world, rig, output)) {
+            continue;
+        }
+
+        if (auto added = wanted_.TryPushBack(edge); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ControlRigTickOrder::Update(World& world, ObjectHandle rig,
+                                         Span<const ObjectHandle> inputs,
+                                         Span<const ObjectHandle> outputs) noexcept {
+    const uint64 signature = SignatureOf(world, rig, inputs, outputs);
+    if (isCurrent_ && signature == signature_) {
+        return Result<void>::Success();
+    }
+
+    if (auto collected = CollectWanted(world, rig, inputs, outputs); !collected) {
+        return collected;
+    }
+
+    // 걸 자리를 먼저 마련해야 건 간선을 잊지 않는다.
+    if (auto reserved = edges_.TryReserve(edges_.Size() + wanted_.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (usize index = edges_.Size(); index > 0; --index) {
+        const Edge edge = edges_[index - 1];
+        if (!Contains(wanted_, edge)) {
+            (void)world.RemoveTickPrerequisite({edge.after}, {edge.before}, edge.source);
+            (void)edges_.TryRemoveAtSwap(index - 1);
+        }
+    }
+
+    for (const Edge& edge : wanted_) {
+        if (!Contains(edges_, edge) &&
+            world.AddTickPrerequisite({edge.after}, {edge.before}, edge.source)) {
+            (void)edges_.TryPushBack(edge);
+        }
+    }
+
+    signature_ = signature;
+    isCurrent_ = true;
+    return Result<void>::Success();
+}
+
+void ControlRigTickOrder::Clear(World& world) noexcept {
+    for (const Edge& edge : edges_) {
+        (void)world.RemoveTickPrerequisite({edge.after}, {edge.before}, edge.source);
+    }
+
+    edges_.Clear();
+    isCurrent_ = false;
+}
+
+} // namespace rocks::detail
