@@ -479,7 +479,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     }
 
     ShellAssetKinds shellKinds(allocator);
-    if (auto registered = shellKinds.Register(kinds, assets.Types()); !registered) {
+    if (auto registered = shellKinds.Register(kinds, assets.Types(), &assetEditing); !registered) {
         Log::Error(LogEditorFramework,
                    "The engine asset kinds could not be registered ({Error}); their assets are "
                    "shown with the generic icon",

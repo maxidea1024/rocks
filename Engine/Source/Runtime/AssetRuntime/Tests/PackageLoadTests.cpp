@@ -513,6 +513,9 @@ TEST(AssetPackage_DiagnosticNames) {
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumePortDefaultUnused));
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::HardDependencyBudgetExceeded));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::EmptyMesh));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::UnknownMaskColors));
+    CHECK(StringView(AssetDiagnosticName(AssetDiagnosticCode::UnknownMaskColors)) ==
+          "UnknownMaskColors");
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::ImportedMorphDropped));
 }
 } // namespace package_load_tests_file

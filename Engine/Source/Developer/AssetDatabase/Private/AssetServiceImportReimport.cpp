@@ -37,10 +37,20 @@ Result<void> AssetService::FindRecordedImporter(Guid importerId, uint32 version,
 }
 
 Result<void> AssetService::JudgeIndexedReimport(const AssetIndexEntry& main,
-                                                Span<const AssetId> before,
+                                                Span<const AssetId> before, bool hasSources,
                                                 AssetImporter*& importer,
                                                 AssetDiagnostic* failure) noexcept {
     const AssetId mainId = main.id;
+    if (!main.importRecord.present && hasSources && importers_ != nullptr) {
+        importer = importers_->FindFiller(main.type);
+        if (importer != nullptr) {
+            return WasOpenBefore(before, mainId)
+                       ? FailImport<void>(failure, AssetDiagnosticCode::None, ErrorCode::Busy,
+                                          mainId)
+                       : Result<void>::Success();
+        }
+    }
+
     if (!main.importRecord.CanReimport(mainId)) {
         if (failure != nullptr) {
             *failure = AssetDiagnostic{};
@@ -105,6 +115,26 @@ Result<void> AssetService::JudgeIndexedReimport(const AssetIndexEntry& main,
     return Result<void>::Success();
 }
 
+Result<void> AssetService::MakeFirstRecord(ImportRun& run, TypeId type,
+                                           const AssetImporter& importer,
+                                           AssetDiagnostic* failure) noexcept {
+    const AssetImporterInfo& info = importer.Info();
+    ImportRecord& record = run.recorded;
+    record.owner = run.mainId;
+    record.importerId = info.id;
+    record.importerVersion = info.version;
+    Result<void> step = record.importerName.TryAssign(info.name);
+    if (step) {
+        ImportOutput output(*allocator_);
+        output.asset = run.mainId;
+        output.type = type;
+        step = record.outputs.TryPushBack(rocks::Move(output));
+    }
+
+    return step ? Result<void>::Success()
+                : FailImport<void>(failure, AssetDiagnosticCode::None, step.Error(), run.mainId);
+}
+
 Result<void> AssetService::PrepareReimport(ImportRun& run, Span<const AssetId> before, bool open,
                                            Array<EditorWarning>* warnings,
                                            AssetDiagnostic* failure) noexcept {
@@ -157,7 +187,9 @@ Result<void> AssetService::PrepareReimport(ImportRun& run, Span<const AssetId> b
     // 재임포트를 모른다 — MeshEditor 10.10절 2).
     AssetImporter* importer = nullptr;
     if (!open) {
-        if (auto judged = JudgeIndexedReimport(main, before, importer, failure); !judged) {
+        if (auto judged =
+                JudgeIndexedReimport(main, before, !overrides.IsEmpty(), importer, failure);
+            !judged) {
             return judged;
         }
     }
@@ -190,24 +222,46 @@ Result<void> AssetService::PrepareReimport(ImportRun& run, Span<const AssetId> b
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (open && mainInfo->importRecord.IsEmpty()) {
-        return FailImport<void>(failure, AssetDiagnosticCode::None, ErrorCode::InvalidArgument,
-                                mainId);
+    // 기록 없는 에셋의 첫 임포트다(7.1절 31). 닫힌 채면 색인이 임포터를 골랐다.
+    const bool unrecorded = mainInfo->importRecord.IsEmpty();
+    if (open && unrecorded) {
+        importer = !overrides.IsEmpty() && importers_ != nullptr ? importers_->FindFiller(main.type)
+                                                                 : nullptr;
+        if (importer == nullptr) {
+            return FailImport<void>(failure, AssetDiagnosticCode::None, ErrorCode::InvalidArgument,
+                                    mainId);
+        }
     }
 
-    auto record = ReadImportRecord(allocator, mainId, mainInfo->importRecord.View());
-    if (!record) {
-        return FailImport<void>(failure, AssetDiagnosticCode::None, record.Error(), mainId);
+    const bool first = unrecorded && (open || !main.importRecord.present);
+    if (first) {
+        if (auto made = MakeFirstRecord(run, main.type, *importer, failure); !made) {
+            return made;
+        }
+    } else {
+        // 색인 뒤에 밖에서 기록이 생겼다. 다른 에셋의 출력일 수 있어 덮지 않는다.
+        if (!open && !main.importRecord.present) {
+            return FailImport<void>(failure, AssetDiagnosticCode::ExternalModification,
+                                    ErrorCode::StaleHandle, mainId);
+        }
+
+        auto record = ReadImportRecord(allocator, mainId, mainInfo->importRecord.View());
+        if (!record) {
+            return FailImport<void>(failure, AssetDiagnosticCode::None, record.Error(), mainId);
+        }
+
+        run.recorded = rocks::Move(record.Value());
     }
 
-    run.recorded = rocks::Move(record.Value());
     const ImportRecord& recorded = run.recorded;
     // 판정은 색인 요약으로 했다 — 파일 기록이 그 요약과 다르면(색인 뒤 밖에서 바뀜) 판정하지 않은
     // 출력을 열 수 있으므로 거부한다(Open의 다른 id와 같은 ExternalModification / StaleHandle).
     // owner는 따로 보지 않는다 — 소유 기록이 아니게 바뀌면 임포터 id가 비어 다르다.
     // 열린 채 재임포트는 색인과 견주지 않고 연 기록으로 같은 판정을 한다(파일이 밖에서 바뀌었는지는
     // CheckWritable이 지문으로 본다).
-    if (open) {
+    if (first) {
+        // 방금 만든 기록이라 견줄 것이 없다.
+    } else if (open) {
         if (!recorded.OwnedBy(mainId)) {
             auto refused = FailImport<void>(failure, AssetDiagnosticCode::None,
                                             ErrorCode::InvalidArgument, mainId);
@@ -247,7 +301,7 @@ Result<void> AssetService::PrepareReimport(ImportRun& run, Span<const AssetId> b
     Array<usize> order(allocator);
     usize badRole = 0;
     const bool single = overrides.Size() == 1 && overrides[0].role.IsEmpty();
-    if (member.replaceSources) {
+    if (member.replaceSources || first) {
         // 역할 없는 원본 하나(`--source=`)는 유일한 고정 역할이다(고정 역할이 하나일 때만 —
         // 가변만 받는 임포터는 고정 역할이 없다).
         const StringView defaultRole = DefaultImportSourceRole;

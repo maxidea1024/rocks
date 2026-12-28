@@ -498,7 +498,10 @@ enum class AssetDiagnosticCode : uint16 {
     // Plume 렌더러 정보 포트 쿠킹(Docs/Design/Plume/09-DataPorts/09.14-Pu8f3RendererInfoPorts.ko.md
     // 9.14.6절 — 오류): 포트 사본이 이 시스템 활성 slot 고른 판의 렌더러가 아닌 렌더러를 가리킨다
     // (detail = 포트 근원 번호, related = 시스템 에셋 id).
-    PlumePortRendererOutsideSystem
+    PlumePortRendererOutsideSystem,
+    // 물리 재질 마스크 임포트의 경고다(Docs/Design/PhysicsModule 14.12절 — detail = 텍셀 수): 여덟
+    // 색이 아닌 텍셀이 있다. 그 자리는 머티리얼의 물리 재질을 쓴다.
+    UnknownMaskColors
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

@@ -69,7 +69,7 @@ struct MaterialMaskData {
 
 `BuildMaterialMask(image, out)`가 디코딩한 그림을 색 번호로 바꾼다.
 
-- 파일은 PNG와 JPG다(UE와 같다). ImageCodec으로 읽는다. 알파는 보지 않는다.
+- 파일은 ImageCodec이 읽는 PNG·JPG·BMP·TGA다. UE는 PNG와 JPG만 읽는다. 알파는 보지 않는다.
 - 채널마다 차이가 10보다 작으면 그 색이다(UE `Tolerance`). 16 bit 채널은 8 bit로 줄여 견준다. UE는 낮은 byte만 남겨 16 bit 그림이 틀리게 읽힌다.
 - 폭은 8의 배수가 아니어도 된다. UE는 멈춘다.
 - 여덟 색이 아닌 텍셀의 수를 돌려준다. 있으면 임포트가 Warning으로 알린다. JPG의 경계나 필터를 거친 그림에서 생긴다.
@@ -136,7 +136,7 @@ struct MaterialMaskData {
 | PH15c | 머티리얼 필드와 해석(14.7절) | PH15a. Materials 세션에 알린다 |
 | PH15d | 표와 찾기, 경고(14.8절) | PH15a–c |
 | PH15e | UV를 돌려주는 `FindCollisionUv`와 물리 설정(UE `bSupportUVFromHitResults`, `UGameplayStatics::FindCollisionUV` — 14.11절) | PH15b |
-| PH15f | 에디터: 임포트·재임포트, 새 에셋 메뉴, 썸네일, 정적 메시 창의 Physical Material Masks 보기(MeshEditor MX8h) | PH15a. 보기는 렌더러가 먼저다 |
+| PH15f | 에디터: 임포트·재임포트, 새 에셋 메뉴, 썸네일(14.12절). 정적 메시 창의 Physical Material Masks 보기는 MeshEditor MX8h가 한다 | PH15a. 보기는 렌더러가 먼저다 |
 | PH15g | Unreal 교환: 마스크 에셋과 머티리얼의 두 칸, 메시의 표지(UnrealExchange 19장) | PH15c |
 
 ## 14.10 시험
@@ -147,6 +147,8 @@ struct MaterialMaskData {
 - **메시**: UV의 차례가 삼각형의 차례와 같음, 충돌을 끈 섹션 빼기, 채널 여럿, 끈 메시에는 없음, 쿠킹과 원본의 값이 같음, 손상된 길이, 복잡 충돌 메시, 서버 프로파일, 거울상으로 휜 스플라인 메시(소스와 쿠킹한 행).
 - **머티리얼**: 마스크와 칸 읽기, 인스턴스는 부모를 보지 않음, 빈 칸.
 - **장면**: 사각형 하나에 색 넷을 칠하고 칸마다 line trace. 회전·균일하지 않은 배율·거울상 배율, 원점에서 먼 곳, weld 자식, compound, 인스턴스 메시. 모르는 색과 빈 칸은 삼각형의 재질. override가 있으면 마스크를 쓰지 않음. 접촉의 마찰은 그대로. `returnPhysicalMaterial`이 꺼지면 읽지 않음. 쿠킹 형상만 있는 원소도 같음. 경고는 한 번.
+- **임포트**: 설정(UV 채널·주소 방식)이 남음, 모르는 색의 경고와 수, 읽지 못하는 파일, 상한 넘음, 할당 실패. 빈 마스크의 첫 임포트와 재임포트(AssetSystem 7.1절 31의 시험).
+- **썸네일**: 여덟 색의 자리, 모르는 텍셀, 가로로 긴 그림의 비율, 그림이 없는 에셋.
 - **hit의 UV**: 회전·배율·거울상 배율·먼 원점, weld 자식, 쿠킹 형상만 있는 원소, sweep, 채널 둘. 설정을 켜고 끈 쿠킹과 절차 메시. 오류 셋(14.11절 3).
 
 ## 14.11 hit의 UV
@@ -164,3 +166,17 @@ struct MaterialMaskData {
    - body의 형상이 바뀐 뒤에는 원소와 삼각형 번호가 다른 것을 가리킬 수 있다. 질의한 프레임에 부른다.
 3. **오류.** 맞은 자리를 모르면(번호를 청하지 않은 질의, 상자 같은 형상, 접촉 hit, 넓이가 없는 삼각형, 질의한 때에 UV가 없던 메시, 스크립트를 지나 온 hit) `InvalidArgument`, body가 없어졌으면 `StaleHandle`, 메시에 그 채널의 UV가 없으면 `NotFound`다. UE는 이유 없이 거짓이다.
 4. Sparks의 `Raycast`는 삼각형 번호를 청하지 않는다. Sparks에서 쓰는 이름은 질의 인자를 여는 단계에서 정한다.
+
+## 14.12 에디터
+
+UE와 같은 순서로 쓴다. 새 에셋 메뉴로 빈 마스크를 만들고, 에셋 메뉴의 Import로 그림을 넣는다. 그림을 고친 뒤에는 Reimport를 부른다.
+
+1. **만들기.** 에셋 종류 "Physical Material Mask"는 Physics 묶음에 있고 새 에셋 메뉴에 나온다(RocksStrata 33.12절 13). "Physical Material"도 같은 방법으로 만든다. 열면 일반 에셋 창이다.
+2. **임포터** `PhysicalMaterialMaskImporter`(MeshTools, 이름 `physical_material_mask`)가 파일 하나를 14.5절대로 읽는다.
+   - 그림의 자료(`width`·`height`·`cells`)만 쓴다. UV 채널과 주소 방식은 에셋에 있던 값이 남는다.
+   - 기본 확장자가 없다. PNG를 놓으면 여전히 텍스처가 된다. 명령줄에서 새로 만들 때는 `asset-import --importer=physical_material_mask`다.
+   - 빈 마스크를 채울 수 있는 임포터다(`fillsExistingAsset` — AssetSystem 7.1절 31).
+   - 여덟 색이 아닌 텍셀이 있으면 Warning `UnknownMaskColors`(값 = 텍셀 수)다. 임포트는 성공한다.
+   - 읽지 못하는 그림은 디코더의 진단, 한 변이 상한을 넘거나 지원하지 않는 픽셀 형식이면 `InvalidSource`다.
+3. **메뉴.** 그림을 한 번도 임포트하지 않은 마스크에는 "Import..."가 켜지고, 임포트한 뒤에는 "Reimport"와 "Reimport with New File..."가 켜진다(RocksStrata 23.5절 7). UE는 Import 항목을 늘 둔다. Rocks에서 다시 고르는 일은 "Reimport with New File..."이 맡는다.
+4. **썸네일.** 색 번호를 그 색으로 그린다. 비율을 지키고, 줄일 때는 픽셀마다 텍셀을 4×4까지 평균한다. 여덟 색이 아닌 텍셀은 어두운 회색이다. 그림이 없으면 종류 아이콘이 보인다(RocksStrata 52.4절 17).
