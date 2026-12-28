@@ -11,6 +11,8 @@
 #   UnrealEditor-Cmd <Project>.uproject -run=pythonscript -script="make_golden_content.py blend <path to SK_Column.gltf>"
 # The terrain grass golden bundle (section 23.1) is made by one more step:
 #   UnrealEditor-Cmd <Project>.uproject -run=pythonscript -script="make_golden_content.py grass"
+# The retargeting golden bundle (sections 25.7 and 26.7) has its own step (glTF from make_biped_gltf.py tall and short):
+#   UnrealEditor-Cmd <Project>.uproject -run=pythonscript -script="make_golden_content.py retarget <folder of SK_GoldenTall.gltf and SK_GoldenShort.gltf>"
 # The glTF comes from make_column_gltf.py. The content step deletes /Game/RxGolden first, so the result does not depend
 # on earlier runs (expression and import GUIDs are new each time; the golden test does not compare them).
 #
@@ -59,6 +61,13 @@
 # - GT_Golden: grass type with two varieties. The first has a non-default value in every field Rocks maps, different per
 #   platform and per quality level densities and distances, and an empty first material override. The second has the
 #   default values and the mesh.
+#
+# Retarget step (/Game/RxGoldenRetarget):
+# - SK_GoldenTall (with the clip Step) and SK_GoldenShort: bipeds with the bone names of the UE mannequin.
+# - IK_GoldenTall, IK_GoldenShort and RTG_Golden, made by URocksExportGoldenLibrary (every solver, every retarget op, poses,
+#   profiles and override sets with values other than the defaults).
+# - GoldenRetargetPoses.txt in the glTF folder: a short motion retargeted by UE with different ops enabled, which the Rocks
+#   golden test compares (Engine/Plugins/Importers/UnrealExchange/Tests/Golden/GoldenRetargetPoses.txt).
 import sys
 
 import unreal
@@ -395,6 +404,7 @@ def make_montage(clip_path):
 
 
 BLEND_ROOT = "/Game/RxGoldenBlend"
+RETARGET_ROOT = "/Game/RxGoldenRetarget"
 
 
 def find_clip(paths):
@@ -429,6 +439,28 @@ def redirect_soft_target():
     if not library.consolidate_assets(unreal.load_asset(SOFT_NEW), [unreal.load_asset(SOFT_OLD)]):
         raise RuntimeError("cannot consolidate %s into %s" % (SOFT_OLD, SOFT_NEW))
     log("redirector %s -> %s" % (SOFT_OLD, SOFT_NEW))
+
+
+def make_retarget(folder):
+    meshes = []
+    for name in ("SK_GoldenTall", "SK_GoldenShort"):
+        paths = import_column("%s/%s.gltf" % (folder, name), RETARGET_ROOT)
+        found = [asset for asset in map(unreal.load_asset, paths) if isinstance(asset, unreal.SkeletalMesh)]
+        if len(found) != 1:
+            raise RuntimeError("expected one skeletal mesh in %s.gltf, got %s" % (name, paths))
+
+        meshes.append(found[0])
+
+    if not unreal.RocksExportGoldenLibrary.create_retarget_assets(RETARGET_ROOT, *meshes):
+        raise RuntimeError("cannot create the rigs and the retargeter of %s" % RETARGET_ROOT)
+
+    retargeter = unreal.load_asset("%s/RTG_Golden" % RETARGET_ROOT)
+    if not unreal.RocksExportGoldenLibrary.write_retarget_poses(retargeter, meshes[0], meshes[1], "%s/GoldenRetargetPoses.txt" % folder):
+        raise RuntimeError("cannot write the retargeted poses")
+
+    for name in ("IK_GoldenTall", "IK_GoldenShort", "RTG_Golden"):
+        save("%s/%s" % (RETARGET_ROOT, name))
+        log("retarget %s/%s" % (RETARGET_ROOT, name))
 
 
 step = sys.argv[1] if len(sys.argv) > 1 else ""
@@ -469,8 +501,13 @@ elif step == "grass":
         library.delete_directory(GRASS_ROOT)
 
     make_grass_type()
+elif step == "retarget" and len(sys.argv) > 2:
+    if library.does_directory_exist(RETARGET_ROOT):
+        library.delete_directory(RETARGET_ROOT)
+
+    make_retarget(sys.argv[2])
 else:
     raise RuntimeError("usage: make_golden_content.py content <path to SK_Column.gltf> | redirect | substrate"
-                       " | cloth <path to SK_GoldenCloth.gltf> | blend <path to SK_Column.gltf> | grass")
+                       " | cloth <path to SK_GoldenCloth.gltf> | blend <path to SK_Column.gltf> | grass | retarget <glTF folder>")
 
 log("done %s" % step)

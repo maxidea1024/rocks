@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/StringBuilder.h>
 #include <Gameplay/Controller.generated.h>
@@ -111,6 +112,14 @@ public:
         Record("logout");
     }
 
+    void OnPlayerStarted(ObjectHandle controller) noexcept override {
+        ++starts;
+        startedController = controller;
+        if (onStarted != nullptr) {
+            onStarted(GetWorld(), controller);
+        }
+    }
+
     Result<void> StartPlay() noexcept override {
         if (auto started = GameDirector::StartPlay(); !started) {
             return started;
@@ -137,6 +146,9 @@ public:
     using Hook = void (*)(World& world, ObjectHandle controller) noexcept;
     static inline Hook onInit = nullptr;
     static inline Hook onPostLogin = nullptr;
+    static inline Hook onStarted = nullptr;
+    static inline uint32 starts = 0;
+    static inline ObjectHandle startedController;
     static inline bool failInit = false;
     // World를 시작한 뒤 실패를 돌려준다.
     static inline bool failStart = false;
@@ -332,6 +344,8 @@ struct Fixture {
         config.fixedFrameDeltaSeconds = 1.0 / 60.0;
         config.registerTypes = &RegisterTestTypes;
         eventCount = 0;
+        SessionDirector::starts = 0;
+        SessionDirector::startedController = {};
     }
 
     Result<void> Start() noexcept {
@@ -376,6 +390,7 @@ struct Fixture {
         SessionDirector::destroyedDirectly = false;
         SessionDirector::onInit = nullptr;
         SessionDirector::onPostLogin = nullptr;
+        SessionDirector::onStarted = nullptr;
         StartActor::reopen = false;
     }
 
@@ -442,6 +457,14 @@ struct Fixture {
     Result<void> Logout(ObjectHandle player) noexcept {
         return With(
             [player](GameInstance& instance) noexcept { return instance.LogoutPlayer(player); });
+    }
+
+    // 접속한 사람이 처음 상태를 다 받았다.
+    ErrorCode NotifyStarted(ObjectHandle player) noexcept {
+        return With([player](GameInstance& instance) noexcept {
+                   return instance.NotifyPlayerStarted(player);
+               })
+            .Error();
     }
 
     ObjectHandle ControllerOf(ObjectHandle player) noexcept {
@@ -548,6 +571,37 @@ TEST(PlayerSession_RemoteLoginLinksThePlayerAndLogoutRemovesThePawn) {
     // 이미 나갔으면 아무 일도 없다.
     CHECK(fixture.Logout(player).IsOk());
     CHECK(fixture.Logout(ObjectHandle{}).Error() == ErrorCode::StaleHandle);
+}
+
+// PlayerState가 받지 못할 긴 이름과 계정은 접속 값부터 거절하고, 있던 값은 그대로다.
+TEST(PlayerSession_JoinInfoHasLimits) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    char text[PlayerState::MaxAccountIdBytes + 1];
+    for (char& letter : text) {
+        letter = 'n';
+    }
+
+    const auto fits = [&](usize account, usize name) noexcept {
+        return !fixture.Join(StringView(text, account), StringView(text, name)).IsNull();
+    };
+    CHECK(fits(PlayerState::MaxAccountIdBytes, PlayerState::MaxNameBytes));
+    CHECK(!fits(PlayerState::MaxAccountIdBytes + 1, 1));
+    CHECK(!fits(1, PlayerState::MaxNameBytes + 1));
+
+    const ObjectHandle player = fixture.Join("acct-1", "Mina");
+    REQUIRE(!player.IsNull());
+    auto kept = fixture.With([&](GameInstance& game) noexcept {
+        return game.WithPlayer(player, [&](Player& value) noexcept {
+            PlayerJoinInfo info;
+            info.accountId = "acct-2";
+            info.displayName = StringView(text, PlayerState::MaxNameBytes + 1);
+            CHECK(value.SetJoinInfo(info).Error() == ErrorCode::InvalidArgument);
+            return value.JoinInfo().accountId == StringView("acct-1") &&
+                   value.JoinInfo().displayName == StringView("Mina");
+        });
+    });
+    CHECK((kept && kept.Value()));
 }
 
 // 로그인할 수 없는 때(World 없음·Director 없음)와 실패한 로그인의 되돌리기다.
@@ -852,10 +906,18 @@ TEST(PlayerSession_RegenerationKeepsPlayersConnected) {
     const int32 id = fixture.IdOf(state);
     CHECK(world.With<PlayerState>(
         state, [](PlayerState& value) noexcept { value.SetIsOnlySpectator(true); }));
+    REQUIRE(world.With<PlayerController>(
+        fixture.ControllerOf(player), [](PlayerController& value) noexcept {
+            CHECK(value.SetStreamingOrigin(Vec3d(10.0, 20.0, 30.0)));
+        }));
     eventCount = 0;
 
     const ObjectHandle controller = Regenerate(fixture, fixture.ControllerOf(player));
     REQUIRE(!controller.IsNull());
+    // 새것도 같은 둘레의 셀을 읽는다.
+    REQUIRE(world.With<PlayerController>(controller, [](PlayerController& value) noexcept {
+        CHECK((value.HasStreamingOrigin() && value.StreamingOrigin() == Vec3d(10.0, 20.0, 30.0)));
+    }));
     CHECK(eventCount == 0);
     CHECK(fixture.ControllerOf(player) == controller && fixture.StateOf(player) == state);
     auto linked = world.With<PlayerController>(controller, [&](PlayerController& value) noexcept {
@@ -1368,6 +1430,72 @@ TEST(PlayerSession_ClientWorldWaitsForTheServerToBeginPlay) {
     REQUIRE(server.Start());
     server.Gameplay()->RequestReplicatedBeginPlay();
     CHECK(server.Gameplay()->ReplicatedBeginPlay() == ReplicatedBeginPlayState::None);
+}
+
+// 접속한 사람의 시작은 NetHost가 알릴 때, 이 기기 사람의 시작은 로그인 바로 뒤에 온다.
+TEST(PlayerSession_StartsAreToldToTheDirector) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle player = fixture.Join("acct-1", "Mina");
+    CHECK(fixture.NotifyStarted(player) == ErrorCode::NotReady); // 로그인하지 않았다
+    CHECK(fixture.NotifyStarted({}) == ErrorCode::StaleHandle);
+    REQUIRE(fixture.Login(player));
+    CHECK(SessionDirector::starts == 0);
+
+    // hook이 연 World는 다음 tick에 열린다.
+    SessionDirector::onStarted = [](World& world, ObjectHandle) noexcept {
+        CHECK(activeClient->WithInstance([&world](GameInstance& game) noexcept {
+            MapDesc map;
+            map.name = "Next";
+            CHECK((game.OpenWorld(map) && game.HasPendingOpen()));
+            CHECK(game.CurrentWorld() == &world);
+        }));
+    };
+    CHECK(fixture.NotifyStarted(player) == ErrorCode::None);
+    CHECK(SessionDirector::starts == 1);
+    CHECK(SessionDirector::startedController == fixture.ControllerOf(player));
+    SessionDirector::onStarted = nullptr;
+    REQUIRE(fixture.engine->RunFrame());
+    CHECK(fixture.Current()->Name() == StringView("Next"));
+    CHECK(fixture.NotifyStarted(player) == ErrorCode::NotReady); // World와 함께 로그아웃했다
+
+    // hook이 그 사람을 내보내도 된다.
+    REQUIRE(fixture.Login(player));
+    SessionDirector::onStarted = [](World& world, ObjectHandle controller) noexcept {
+        auto leaving = world.With<PlayerController>(
+            controller, [](PlayerController& value) noexcept { return value.PlayerHandle(); });
+        REQUIRE(leaving);
+        CHECK(activeClient->WithInstance(
+            [&](GameInstance& game) noexcept { return game.LogoutPlayer(leaving.Value()); }));
+    };
+    CHECK(fixture.NotifyStarted(player) == ErrorCode::None);
+    CHECK((SessionDirector::starts == 2 && fixture.ControllerOf(player).IsNull()));
+    CHECK(fixture.NotifyStarted(player) == ErrorCode::NotReady);
+    CHECK(SessionDirector::starts == 2);
+}
+
+TEST(PlayerSession_LocalPlayersStartWhenTheyLogIn) {
+    for (const bool leaves : {false, true}) {
+        Fixture fixture;
+        fixture.game.netMode = NetMode::Standalone;
+        SessionDirector::onPostLogin = [](World& world, ObjectHandle) noexcept {
+            CHECK(SessionDirector::starts == 0);
+            CHECK(world.State() == WorldState::Initialized);
+        };
+        if (leaves) {
+            SessionDirector::onPostLogin = [](World& world, ObjectHandle controller) noexcept {
+                CHECK(world.DestroyActor(controller));
+            };
+        }
+
+        REQUIRE(fixture.Start());
+        CHECK(SessionDirector::starts == (leaves ? 0u : 1u));
+        const ObjectHandle local =
+            fixture.With([](GameInstance& game) noexcept { return game.LocalPlayerAt(0); }).Value();
+        CHECK((leaves || SessionDirector::startedController == fixture.ControllerOf(local)));
+        REQUIRE(fixture.engine->RunFrame());
+        CHECK(SessionDirector::starts == (leaves ? 0u : 1u));
+    }
 }
 
 } // namespace gameplay_player_session_tests_file

@@ -162,23 +162,23 @@ RenderScene::RenderScene(Allocator& allocator, RenderSceneId id) noexcept
     : allocator_(&allocator), id_(id), generation_(allocator), alive_(allocator), mesh_(allocator),
       localBounds_(allocator), localToWorld_(allocator), previousLocalToWorld_(allocator),
       actorWorldPosition_(allocator), flags_(allocator), wireframeColor_(allocator),
-      customDepth_(allocator), staticLighting_(allocator), unbuiltLightmap_(allocator),
-      drawDistance_(allocator), distanceFieldSelfShadowBias_(allocator),
-      evaluateWorldOffset_(allocator), worldOffsetWritesVelocity_(allocator),
-      worldOffsetDisableDistance_(allocator), sortPriority_(allocator),
-      sortDistanceOffset_(allocator), meshBounds_(allocator), worldBounds_(allocator),
-      dirtyPending_(allocator), sectionsChanged_(allocator), negativeDeterminant_(allocator),
-      dirtyFrame_(allocator), shapeFrame_(allocator), materialRevision_(allocator),
-      transformFrame_(allocator), teleportFrame_(allocator), rows_(allocator), kind_(allocator),
-      skins_(allocator), skinSlot_(allocator), freeSkinSlots_(allocator), cloths_(allocator),
-      groups_(allocator), groupsMovedThis_(allocator), groupsMovedLast_(allocator),
-      splines_(allocator), splinesMovedThis_(allocator), splinesMovedLast_(allocator),
-      clothScratchEntries_(allocator), clothScratchValues_(allocator), dirtyRows_(allocator),
-      removedRows_(allocator), changedSectionRows_(allocator), movedThisFrame_(allocator),
-      movedLastFrame_(allocator), particleDrawRows_(allocator), lights_(allocator),
-      captures_(allocator), decals_(allocator), localFogVolumes_(allocator),
-      heterogeneousVolumes_(allocator), terrains_(allocator), volumeLightmaps_(allocator),
-      lightmapTexels_(allocator) {
+      drawsBackFaces_(allocator), customDepth_(allocator), staticLighting_(allocator),
+      unbuiltLightmap_(allocator), drawDistance_(allocator),
+      distanceFieldSelfShadowBias_(allocator), evaluateWorldOffset_(allocator),
+      worldOffsetWritesVelocity_(allocator), worldOffsetDisableDistance_(allocator),
+      sortPriority_(allocator), sortDistanceOffset_(allocator), meshBounds_(allocator),
+      worldBounds_(allocator), dirtyPending_(allocator), sectionsChanged_(allocator),
+      negativeDeterminant_(allocator), dirtyFrame_(allocator), shapeFrame_(allocator),
+      materialRevision_(allocator), transformFrame_(allocator), teleportFrame_(allocator),
+      rows_(allocator), kind_(allocator), skins_(allocator), skinSlot_(allocator),
+      freeSkinSlots_(allocator), cloths_(allocator), groups_(allocator),
+      groupsMovedThis_(allocator), groupsMovedLast_(allocator), splines_(allocator),
+      splinesMovedThis_(allocator), splinesMovedLast_(allocator), clothScratchEntries_(allocator),
+      clothScratchValues_(allocator), dirtyRows_(allocator), removedRows_(allocator),
+      changedSectionRows_(allocator), movedThisFrame_(allocator), movedLastFrame_(allocator),
+      particleDrawRows_(allocator), lights_(allocator), captures_(allocator), decals_(allocator),
+      localFogVolumes_(allocator), heterogeneousVolumes_(allocator), terrains_(allocator),
+      volumeLightmaps_(allocator), lightmapTexels_(allocator) {
 }
 
 Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
@@ -239,6 +239,7 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ensure(actorWorldPosition_, rows);
     ensure(flags_, rows);
     ensure(wireframeColor_, rows);
+    ensure(drawsBackFaces_, rows);
     ensure(customDepth_, rows);
     ensure(staticLighting_, rows);
     ensure(unbuiltLightmap_, rows);
@@ -289,6 +290,7 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ResizeReserved(actorWorldPosition_, rows);
     ResizeReserved(flags_, rows);
     ResizeReserved(wireframeColor_, rows);
+    ResizeReserved(drawsBackFaces_, rows);
     ResizeReserved(customDepth_, rows);
     ResizeReserved(staticLighting_, rows);
     ResizeReserved(unbuiltLightmap_, rows);
@@ -503,6 +505,7 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         actorWorldPosition_[row] = desc.actorWorldPosition;
         flags_[row] = desc.flags;
         wireframeColor_[row] = desc.wireframeColor;
+        drawsBackFaces_[row] = desc.drawBackFaces;
         customDepth_[row] = desc.customDepth;
         staticLighting_[row] = desc.staticLighting;
         unbuiltLightmap_[row] = desc.unbuiltLightmap;
@@ -616,17 +619,18 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
     ApplyInstanceGroupUpdates(changes, frame);
     ApplySplineMeshUpdates(changes, materials, frame);
 
-    // Particles 행의 bounds(53.13절 — 추가·변환 뒤)다.
+    // Particles 행(53.13절)과 정점이 바뀌는 메시 행의 bounds(추가·변환 뒤)다.
     for (const RenderInstanceBoundsUpdate& update : changes.boundsUpdates) {
         if (!CheckLive(update.id, "bounds")) {
             continue;
         }
 
         const uint32 row = update.id.slot.index;
-        if (kind_[row] != RenderInstanceKind::Particles ||
-            !IsValidLocalBounds(update.localBounds)) {
+        const bool changesBounds = kind_[row] == RenderInstanceKind::Particles ||
+                                   meshes.Find(mesh_[row])->hasDynamicVertices;
+        if (!changesBounds || !IsValidLocalBounds(update.localBounds)) {
             Violation("bounds", update.id,
-                      "the instance has no caller bounds or the bounds are not finite");
+                      "the bounds of the instance are fixed or the new bounds are not finite");
             continue;
         }
 

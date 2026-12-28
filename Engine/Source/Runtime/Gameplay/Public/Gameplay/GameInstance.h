@@ -342,10 +342,28 @@ public:
     Result<bool> JoinSpectator(ObjectHandle player, const Vec3d& location,
                                const Rotator<double>& rotation) noexcept;
 
+    // LoginPlayer로 들어온 접속자가 처음 상태를 다 받았다고 GameDirector::OnPlayerStarted에 알린다.
+    // NetHost가 로그인마다 한 번 부른다. LocalPlayer는 로그인이 스스로 알린다. hook 안의
+    // OpenWorld는 다음 OnEngineTick으로 미룬다. 오류: 현재 World에 로그인해 있지 않으면 NotReady,
+    // 없는 player는 StaleHandle.
+    Result<void> NotifyPlayerStarted(ObjectHandle player) noexcept;
+
     // player의 연결을 끊고 GameDirector::Logout을 부르고 PlayerState를 간직한 뒤 PlayerController와
     // Pawn을 파괴한다(파괴는 프레임 끝이다). 이 player의 로그인 hook 안이면 로그인이 끝날 때
-    // 내보낸다. PlayerController가 없으면 아무것도 하지 않는다. 오류: 없는 player는 StaleHandle.
+    // 내보낸다. PlayerController가 없으면 아무것도 하지 않는다. 오류: 없는 player는 StaleHandle,
+    // 서버에 접속한 World의 플레이어면 PermissionDenied(나가려면 NetHost::Disconnect를 부른다).
     Result<void> LogoutPlayer(ObjectHandle player) noexcept;
+
+    // 첫 LocalPlayer를 서버에서 받은 PlayerController와 잇는다: LoginPlayer처럼 서로를 가리키게 한
+    // 뒤 참가를 알리고(ControllerComponent::OnReceivedPlayer →
+    // GameInstanceSubsystem::OnPlayerJoined) 받은 조종을 알린다(Docs/Design/GameNetworking 6.66절).
+    // 서버가 PlayerController를 다시 만들었으면 새것과 잇는다. 그때 새것의 컴포넌트는
+    // OnReceivedPlayer를 받지만 OnPlayerJoined는 Subsystem마다 World에서 한 번이다. 이미 이어져
+    // 있으면 바뀐 PlayerState만 맞춘다. NetHost가 World Tick 밖에서 frame마다 부르므로 게임이 부를
+    // 일은 없다. hook 안의 OpenWorld는 다음 OnEngineTick으로 미룬다. 오류: 현재 World가 아니거나
+    // 권한이 있으면 InvalidArgument, 받은 PlayerController가 없으면 NotReady, LocalPlayer가 없으면
+    // NotFound, 로그인 hook 안이면 Busy.
+    Result<void> LinkReceivedPlayer(World& world) noexcept;
 
     // --- World(18.5절) ---
 
@@ -461,6 +479,14 @@ private:
     // Login → 잇기 → PostLogin이다. created는 만든 PlayerController다.
     Result<void> RunLogin(World& world, ObjectHandle director, ObjectHandle player,
                           ObjectHandle& created) noexcept;
+    // LogoutPlayer의 본문이다. 받은 PlayerController와의 연결도 뗀다.
+    Result<void> DetachPlayer(ObjectHandle player) noexcept;
+    // PlayerController 쪽을 player와 잇는다. LocalPlayer면 입력 원천과 키 설정도 준다.
+    Result<void> AttachPlayer(World& world, ObjectHandle player, ObjectHandle controller) noexcept;
+    // 참가를 붙은 컴포넌트와, nextSubsystem번째부터의 Subsystem에 알린다. 앞의 hook이 플레이어를
+    // 내보내면 멈춘다. nextSubsystem은 아직 알리지 않은 첫 번호가 된다.
+    void NotifyPlayerJoined(World& world, ObjectHandle player, ObjectHandle controller,
+                            uint32& nextSubsystem) noexcept;
     // world가 아직 현재 World이고 거기서 player가 그 PlayerController로 남아 있는지다.
     bool IsLoggedIn(World& world, ObjectHandle player, ObjectHandle playerController) noexcept;
     // 연결이 끊긴 PlayerController를 Logout시키고 파괴한다.
@@ -502,7 +528,7 @@ private:
     ROCKS_NATIVE() bool opening_ = false;
     // 여는 World의 모드가 정해졌다.
     ROCKS_NATIVE() bool modeFixed_ = false;
-    // 돌고 있는 LoginPlayer 수다.
+    // 돌고 있는 로그인·시작 알림의 수다. 0이 아니면 OpenWorld를 미룬다.
     ROCKS_NATIVE() uint32 loginDepth_ = 0;
 };
 

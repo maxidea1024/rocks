@@ -29,11 +29,11 @@
 // 렌더러 장면이다(Docs/Design/Renderer 22.3절, 4.2절). 렌더 lane 소유 SoA 테이블이고 행 =
 // RenderInstanceId.slot.index다(빈 행은 살아 있지 않음). 장면 id마다 하나다(결정 RA2).
 //
-// 적용(ApplyInstanceChanges)은 23.4절 순서의 인스턴스 부분이다: 제거 → 추가 → 변환 갱신 → 플래그
-// 갱신 → 섹션 상태(49.10절) → 머티리얼 배정, 각 목록은 순서대로. 메시·머티리얼 추가·제거는 렌더러가
-// 앞뒤에서 테이블에 한다. 계약 위반(없는 id·다른 generation, 살아 있는 index의 추가, 없는 메시,
-// 유한하지 않은 행렬, 잘못된 kind, section 머티리얼 수가 메시 section 수와 다름, 살아 있지 않은
-// 머티리얼, 범위 밖 section)은 그 명령만 무시하고 Log Error다.
+// 적용(ApplyInstanceChanges)은 23.4절 순서의 인스턴스 부분이다: 제거 → 추가 → 변환 갱신 → bounds
+// 갱신 → pose → 천 → 플래그 갱신 → 섹션 상태(49.10절) → 머티리얼 배정, 각 목록은 순서대로.
+// 메시·머티리얼 추가·제거는 렌더러가 앞뒤에서 테이블에 한다. 계약 위반(없는 id·다른 generation,
+// 살아 있는 index의 추가, 없는 메시, 유한하지 않은 행렬, 잘못된 kind, section 머티리얼 수가 메시
+// section 수와 다름, 살아 있지 않은 머티리얼, 범위 밖 section)은 그 명령만 무시하고 Log Error다.
 //
 // section 판정(23.4절): section마다 Draw(머티리얼 판정 Draw)·Skip(머티리얼 없음·머티리얼 Skip)·
 // Wait(머티리얼 Wait)다. Draw가 아닌 section은 모든 pass에서 빠진다. 상태가 바뀔 때 Warning(Skip)·
@@ -369,6 +369,11 @@ public:
         return rows_[row].worldOffsetExtent;
     }
 
+    // 모든 pass에서 뒷면도 그리는가다(RenderInstanceDesc::drawBackFaces — 53.3절).
+    bool DrawsBackFaces(uint32 row) const noexcept {
+        return drawsBackFaces_[row];
+    }
+
     // bounds에 더한 길이(cm)다: WPO의 최대 변위와 Polyte가 표면을 미는 가장 긴 거리의 합이다.
     float BoundsPad(uint32 row) const noexcept {
         return rows_[row].boundsPad;
@@ -437,9 +442,10 @@ public:
         return dirtyFrame_[row];
     }
 
-    // 그리는 모양(깊이)이 마지막으로 바뀐 프레임이다: 추가, 변환, skin pose, 플래그, section
-    // 머티리얼 배정 때 오른다. 직전 이동 행의 이전 = 현재 맞춤(velocity만 바뀐다)에는 오르지
-    // 않는다. 그림자 캐시의 정적 시전 서명이 쓴다(43.5c절 BW3a).
+    // 그리는 모양(깊이)이 마지막으로 바뀐 프레임이다: 추가, 변환, bounds(정점이 바뀌었다는
+    // 뜻이다), skin pose, 천, 플래그, section 머티리얼 배정, section 보이기 때 오른다. 직전 이동
+    // 행의 이전 = 현재 맞춤(velocity만 바뀐다)에는 오르지 않는다. 그림자 캐시의 정적 시전 서명이
+    // 쓴다(43.5c절 BW3a).
     uint64 ShapeFrame(uint32 row) const noexcept {
         return shapeFrame_[row];
     }
@@ -794,6 +800,7 @@ private:
     Array<Vec3d> actorWorldPosition_;
     Array<uint32> flags_;
     Array<Color> wireframeColor_;
+    Array<bool> drawsBackFaces_;
     Array<RenderCustomDepthDesc> customDepth_;
     Array<RenderStaticLightingDesc> staticLighting_;
     Array<RenderUnbuiltLightmapDesc> unbuiltLightmap_;

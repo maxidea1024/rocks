@@ -2,6 +2,7 @@
 
 #include <Object/AssetId.h>
 #include <Core/Containers/Array.h>
+#include <Core/Math/Vector3.h>
 #include <Core/Text/String.h>
 #include <Core/TypeKey.h>
 #include <Gameplay/GameplayTypes.h>
@@ -44,6 +45,12 @@ struct GameStateRecord {
     bool matchStarted = false;
 };
 
+// 재생성으로 끝난 PlayerController가 셀을 읽던 자리다. 새것이 옛 handle로 찾아 가져간다.
+struct PlayerControllerRecord {
+    ObjectHandle object;
+    Vec3d streamingOrigin;
+};
+
 } // namespace detail
 
 // 게임 World와 게임플레이 프레임워크를 잇는 WorldSubsystem이다(Docs/Design/EngineRuntime 19.5절).
@@ -62,7 +69,8 @@ class ROCKS_GAMEPLAY_API GameplayWorldSubsystem final : public WorldSubsystem,
 public:
     // allocator는 Controller 목록용이다(묶음 allocator — Type()이 넘긴다).
     explicit GameplayWorldSubsystem(Allocator& allocator) noexcept
-        : controllers_(allocator), regeneratedStates_(allocator) {
+        : controllers_(allocator), regeneratedStates_(allocator),
+          regeneratedControllers_(allocator) {
     }
 
     // World Subsystem 목록에 넣을 생성 정보다(GameInstance OpenWorld가 더한다). 묶음 allocator를
@@ -122,6 +130,12 @@ public:
     Result<void> RefreshInputContext(World& world, AssetManager& assets, AssetId asset,
                                      bool forceImmediately = false) noexcept;
 
+    // 서버에서 받은 이 연결의 PlayerController다(클라이언트 — 아직 오지 않았으면 null). 재생성
+    // 동안 둘이 함께 있으면 새것이다.
+    ObjectHandle ReceivedPlayerController() const noexcept {
+        return receivedController_;
+    }
+
     // 이 World의 GameState다(없으면 null).
     ObjectHandle GameStateHandle() const noexcept {
         return gameState_;
@@ -132,7 +146,14 @@ private:
     friend class GameDirector;
     friend class GameInstance;
     friend class GameState;
+    friend class PlayerController;
     friend class PlayerState;
+
+    // 받은 것 중 번호가 가장 큰 PlayerController를 고르고, 바뀌었으면 옛것의 연결을 푼다. 한번 고른
+    // 번호보다 작은 것으로 돌아가지 않는다.
+    void ChooseReceivedController() noexcept;
+    // 쓰던 GameState(ending)가 없어졌다. 받은 것이 더 있으면 그것을 쓴다.
+    void ChooseReceivedGameState(ObjectHandle ending) noexcept;
 
     // 엔진 단계 CameraUpdate 콜백이다.
     static Result<void> UpdateCameras(World& world, const TickContext& context,
@@ -142,8 +163,14 @@ private:
     // 재생성 한 묶음 동안만 찬다(GameInstance의 재생성 listener가 비운다).
     Array<detail::PlayerStateRecord> regeneratedStates_;
     detail::GameStateRecord regeneratedGameState_;
+    Array<detail::PlayerControllerRecord> regeneratedControllers_;
     ObjectHandle director_;
     ObjectHandle gameState_;
+    ObjectHandle receivedController_;
+    uint32 receivedSerial_ = 0;
+    // 받은 플레이어의 참가를 여기 앞의 GameInstanceSubsystem까지 알렸다. 이 World에서 다시 이을
+    // 때는 남은 것에만 알린다.
+    uint32 nextJoinedSubsystem_ = 0;
     // Initialize부터 Deinitialize까지 이 Subsystem이 붙은 World다.
     World* world_ = nullptr;
     // 클라이언트의 게임 World라 서버의 시작을 기다린다.
