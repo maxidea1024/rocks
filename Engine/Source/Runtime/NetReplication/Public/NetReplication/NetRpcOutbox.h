@@ -5,6 +5,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Core/Text/StringBuilder.h>
+#include <NetReplication/NetObjectReference.h>
 #include <NetReplication/NetRpc.h>
 #include <Object/ObjectAccessContext.h>
 #include <Object/ObjectHandle.h>
@@ -17,12 +18,33 @@ struct FunctionNetMeta;
 namespace rocks::net {
 
 class NetBitWriter;
+class NetRpcArguments;
+class NetRpcHold;
 class NetPacketWriter;
 class NetPlacedDirectory;
 class NetRpcSharedReferences;
 class NetServerReplication;
 class NetStatBlock;
+struct NetHeldRpc;
 struct NetPacketItem;
+struct NetRpcLiterals;
+struct NetRpcSchema;
+
+// 아직 등록되지 않은 객체를 만났을 때 묻고, 쥔 호출의 결과를 알리는 곳이다(8.11절의 "쥐기").
+class NetRpcOutboxHost {
+public:
+    // 등록하지 않은 object가 앞으로 등록될 수 있으면 그것이 속할 루트이고, 아니면 null이다. 이미
+    // 등록한 객체의 부분이 될 것이면 그 객체의 루트다.
+    virtual ObjectHandle PendingRootOf(ObjectHandle object) noexcept = 0;
+
+    // Submit이 held로 답한 호출이 끝났다. result.drop이 None이면 보냈다. 여기서 RPC를 부르지
+    // 않는다.
+    virtual void OnHeldCall(ObjectHandle object, const NetRpcSchema& rpc,
+                            const NetRpcSubmit& result) noexcept = 0;
+
+protected:
+    ~NetRpcOutboxHost() = default;
+};
 
 // 연결에 약속한 신뢰 RPC를 더 지킬 수 없게 된 까닭이다. 그 연결은 닫아야 한다.
 enum class NetRpcOutboxFailure : uint8 {
@@ -34,6 +56,8 @@ enum class NetRpcOutboxFailure : uint8 {
 // 서버가 클라이언트로 보내는 RPC다(Docs/Design/GameNetworking 8.15절). 인자는 부른 때에 한 번만
 // 직렬화하고, 받을 연결마다의 흐름에 넣어 그 객체의 레코드에 실어 보낸다. 신뢰 RPC는 객체마다 부른
 // 순서로 한 번씩 돌고, 비신뢰 RPC는 잃을 수 있다.
+//
+// 곧 등록될 객체에 부른 것과 그런 객체를 인자로 넘긴 것은 쥐고 있다가 BeginPass가 보낸다.
 //
 // NetServerReplication이 갖고(Rpcs()) 싣는 것과 결말도 그쪽이 다룬다. 같은 스레드에서만 쓴다.
 //
@@ -54,6 +78,12 @@ public:
     static constexpr usize MaxStreamBytes = 64 * 1024;
     // 연결 하나의 객체 하나에서 기다리는 비신뢰 RPC의 상한이다. 넘으면 오래된 것부터 버린다.
     static constexpr usize MaxUnreliable = 16;
+    // 등록을 기다리는 객체 하나에 쥐는 호출의 상한이다. 넘으면 새것을 버린다(too_early). 등록된
+    // 객체의 것이 인자만 기다리면 절반에서 풀어 등록되지 않은 인자를 null로 보낸다.
+    static constexpr usize MaxHeldCalls = 32;
+    static constexpr usize MaxHeldBytes = 16 * 1024;
+    // 인자가 등록되기를 이보다 오래 기다리지 않는다.
+    static constexpr uint32 MaxArgumentWaitMs = 5'000;
 
     // NetServerReplication이 만든다. replication·registry·placed는 이것보다 오래 살아야 한다.
     NetRpcOutbox(NetServerReplication& replication, ObjectRegistry& registry,
@@ -66,14 +96,19 @@ public:
     ROCKS_NETREPLICATION_API void Configure(const NetRpcSettings& settings,
                                             NetStatBlock* stats) noexcept;
 
-    // 지금 부르면 받을 연결이 있는지다. rpc는 RPC 번호(TypeLease::NetRpcAt)다. None이 아니면
-    // NotRegistered, WrongSide, NoOwner, NoRecipient 가운데 하나다.
+    // host는 SetHost(nullptr)까지 산다. 없으면 등록되지 않은 객체는 모두 NotRegistered다. 바꾸면
+    // 쥔 것을 앞의 host에 WorldEnded로 알리고 버린다.
+    ROCKS_NETREPLICATION_API void SetHost(NetRpcOutboxHost* host) noexcept;
+
+    // 지금 부르면 받을 연결이 있거나 쥘 수 있는지다. rpc는 RPC 번호(TypeLease::NetRpcAt)다. None이
+    // 아니면 NotRegistered, WrongSide, NoOwner, NoRecipient 가운데 하나다.
     ROCKS_NETREPLICATION_API NetRpcDrop Check(ObjectHandle object, uint32 rpc) const noexcept;
 
     // 받을 연결 모두에 보낸다. arguments는 매개변수마다 값의 주소다(NetRpcSink::Submit). drop이
-    // None이 아니면 아무 연결에도 가지 않는다: Check의 것, BadArgument, TooLarge, NoMemory. 신뢰
-    // RPC가 NoMemory면 받을 연결 모두의 FailureOf가 Memory가 된다. 어느 연결 하나에만 넣지 못한
-    // 것은 그 연결의 FailureOf로 알린다.
+    // None이 아니면 아무 연결에도 가지 않는다: Check의 것, BadArgument, TooLarge, TooEarly,
+    // NoMemory. 신뢰 RPC가 NoMemory면 받을 연결 모두의 FailureOf가 Memory가 된다. 어느 연결
+    // 하나에만 넣지 못한 것은 그 연결의 FailureOf로 알린다. 등록을 기다리는 객체의 것은 아직 약속한
+    // 연결이 없으므로 버리기만 한다.
     ROCKS_NETREPLICATION_API NetRpcSubmit Submit(ObjectHandle object, uint32 rpc,
                                                  Span<const void* const> arguments,
                                                  uint64 nowNs) noexcept;
@@ -81,7 +116,8 @@ public:
     // 메모리가 없어 인자를 만들지 못한 호출이다. 신뢰 RPC면 받을 연결의 FailureOf가 Memory가 된다.
     ROCKS_NETREPLICATION_API void FailCall(ObjectHandle object, uint32 rpc) noexcept;
 
-    // 낡은 비신뢰 RPC와, 없어진 부분에서 부른 것을 버린다. nowNs는 줄지 않는다.
+    // 쥔 호출 가운데 이제 갈 수 있는 것을 보내고, 낡은 비신뢰 RPC와 없어진 부분에서 부른 것을
+    // 버린다. 복제의 BeginPass 바로 뒤에 부른다. nowNs는 줄지 않는다.
     ROCKS_NETREPLICATION_API void BeginPass(uint64 nowNs) noexcept;
 
     // World가 끝난다. 남은 것을 모두 버리고 world_ended로 센다. 객체의 등록을 풀기 앞에 부른다.
@@ -93,6 +129,9 @@ public:
 
     // 이 연결에서 확정되지 않았거나 아직 보내지 않은 것의 수다.
     ROCKS_NETREPLICATION_API usize PendingCalls(uint32 connection) const noexcept;
+
+    // 등록을 기다리며 쥔 호출의 수다. 받을 연결은 아직 정하지 않았다.
+    ROCKS_NETREPLICATION_API usize HeldCalls() const noexcept;
 
     // 이 연결에서 확정되지 않은 신뢰 RPC를 이름마다 센 글이다: "Door::Open x3, Pawn::Hit x1". 오류:
     // out의 것.
@@ -108,6 +147,7 @@ private:
     struct Peer;
     struct Target;
     enum class Receiver : uint8;
+    enum class Verdict : uint8;
 
     // frame을 닫기 전에는 보낸 것으로 치지 않는다.
     struct Written {
@@ -151,10 +191,31 @@ private:
     Peer* FindPeer(uint32 connection) const noexcept;
     Stream* FindStream(uint32 connection, uint32 index) const noexcept;
     Target FindTarget(ObjectHandle object, uint32 rpc) const noexcept;
+    // 받을 연결이 하나도 없는 까닭이다. 있으면 None이다. target은 등록한 것이다.
+    NetRpcDrop MissingAudience(const Target& target, uint32 rpc) const noexcept;
+    // 처음 상태를 담는 패스를 지나 받을 연결이 정해졌는지다.
+    bool IsJudged(NetObjectId object) const noexcept;
     Receiver ReceiverOf(uint32 connection, uint32 index, const FunctionNetMeta& net) const noexcept;
-    NetRpcSubmit Encode(const Target& target, uint32 rpc, Span<const void* const> arguments,
-                        uint64 nowNs, SharedPtr<const Call>& out) noexcept;
-    void FailReceivers(const Target& target, const FunctionNetMeta& net) noexcept;
+    // values를 받을 연결 모두의 흐름에 넣는다. target은 준비된 것이다.
+    NetRpcSubmit Deliver(const Target& target, uint32 rpc, const NetRpcArguments& values,
+                         NetRpcLiterals& literals, uint64 calledNs) noexcept;
+    NetRpcSubmit Encode(const Target& target, uint32 rpc, const NetRpcArguments& values,
+                        NetRpcLiterals& literals, uint64 calledNs,
+                        SharedPtr<const Call>& out) noexcept;
+
+    // --- 쥐기(NetRpcOutboxHold.cpp) ---
+
+    NetRpcSubmit Hold(const Target& target, ObjectHandle object, uint32 rpc,
+                      NetRpcArguments&& values, NetRpcLiterals&& literals, uint64 nowNs) noexcept;
+    // 갈 수 있는 것을 보내고 갈 수 없게 된 것을 버린다. release면 인자를 더 기다리지 않는다.
+    void DeliverHeld(ObjectHandle root, uint64 nowNs, bool release) noexcept;
+    Verdict Judge(const NetHeldRpc& call, const Target& target, uint64 nowNs,
+                  bool release) const noexcept;
+    void EndHeld(NetRpcDrop why) noexcept;
+    void ReportHeld() const noexcept;
+
+    void FailReceivers(const Target& target, const NetRpcSchema& schema,
+                       NetRpcOutboxFailure why) noexcept;
     void FailMemory(Peer& peer, StringView name) noexcept;
     void Add(Peer& peer, uint32 index, const SharedPtr<const Call>& call) noexcept;
     Stream* OpenStream(Peer& peer, uint32 index) noexcept;
@@ -176,7 +237,9 @@ private:
     NetPlacedDirectory* placed_;
     NetStatBlock* stats_ = nullptr;
     NetRpcSettings settings_{};
+    NetRpcOutboxHost* host_ = nullptr;
     UniquePtr<NetRpcSharedReferences> references_;
+    UniquePtr<NetRpcHold> hold_;
     Array<UniquePtr<Peer>> peers_; // 연결 번호 - 1의 자리
     Array<Written> written_;
 };

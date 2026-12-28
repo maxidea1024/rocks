@@ -221,6 +221,13 @@ public:
     }
     ROCKS_RPC_SENDER(SendFlash, RpcEvents::Flash)
 
+    ROCKS_FUNCTION(Rpc = "AllClients", Unreliable)
+    void Point(WeakObjectRef<Object> other) noexcept {
+        target = other.Handle();
+        Ran(-1);
+    }
+    ROCKS_RPC_SENDER(SendPoint, RpcEvents::Point)
+
     ROCKS_FUNCTION(Rpc = "Server", Reliable)
     void Ask(int32 value) noexcept {
         Ran(value);

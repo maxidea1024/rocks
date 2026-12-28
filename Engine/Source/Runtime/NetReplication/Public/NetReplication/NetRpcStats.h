@@ -6,7 +6,7 @@
 #include <NetReplication/NetRpc.h>
 
 // RPC 통계다(Docs/Design/GameNetworking 8.19절). 쪽마다 언제나 맞는 식이 있다.
-//   부르는 쪽: called = local + queued + dropped_calls.*
+//   부르는 쪽: called = local + queued + dropped_calls.* + holding(쥔 것)
 //   보내는 쪽: enqueued = confirmed + unreliable_sent + dropped.* + 지금 흐름에 있는 것
 //   받는 쪽: received = executed + empty + received_dropped.* + 지금 붙잡거나 대기열에 있는 것
 namespace rocks::net {
@@ -30,6 +30,7 @@ extern ROCKS_NETREPLICATION_API constinit NetStat StatRpcDeferredRate;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatRpcEpochSkipped;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatRpcQueueDepth;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatRpcWaiting;
+extern ROCKS_NETREPLICATION_API constinit NetStat StatRpcHolding;
 
 // 버린 것을 세는 자리다.
 enum class NetRpcStage : uint8 {

@@ -8,6 +8,7 @@
 
 #include <NetBase/NetMemory.h>
 #include <NetReplication/NetClientReplication.h>
+#include <NetReplication/NetRpcOutbox.h>
 #include <NetReplication/NetRpcStats.h>
 #include <NetReplication/NetServerLevels.h>
 #include <NetReplication/NetServerReplication.h>
@@ -16,13 +17,15 @@
 
 namespace rocks::net {
 
+NetRpcLiterals::NetRpcLiterals() noexcept : placed(NetAllocator()), unregistered(NetAllocator()) {
+}
+
 NetRpcLiteralReferences::NetRpcLiteralReferences(ObjectRegistry& registry,
                                                  const ObjectAccessContext& access,
                                                  NetPlacedDirectory* directory,
                                                  StringView receivers) noexcept
     : NetPartialReferences(registry.Names()), registry_(&registry), access_(access),
-      directory_(directory), receivers_(receivers), placed_(NetAllocator()),
-      warned_(NetAllocator()) {
+      directory_(directory), receivers_(receivers), warned_(NetAllocator()) {
 }
 
 Result<NetObjectReference> NetRpcLiteralReferences::FindObject(ObjectHandle object,
@@ -39,12 +42,23 @@ Result<NetObjectReference> NetRpcLiteralReferences::FindObject(ObjectHandle obje
         }
 
         if (!name.Value().IsNull()) {
-            if (auto added = placed_.TryPushBack(name.Value()); !added) {
+            Array<NetPlacedName>& placed = literals_->placed;
+            if (auto added = placed.TryPushBack(name.Value()); !added) {
                 return Found::Failure(added.Error());
             }
 
-            return Found::Success(NetObjectReference{.part = static_cast<uint32>(placed_.Size())});
+            return Found::Success(NetObjectReference{.part = static_cast<uint32>(placed.Size())});
         }
+    }
+
+    if (WillHaveNumber(object)) {
+        Array<ObjectHandle>& unregistered = literals_->unregistered;
+        if (auto added = unregistered.TryPushBack(object); !added) {
+            return Found::Failure(added.Error());
+        }
+
+        return Found::Success(NetObjectReference{
+            .part = UnregisteredPart | static_cast<uint32>(unregistered.Size() - 1)});
     }
 
     NoteMissing(object);
@@ -77,13 +91,20 @@ void NetRpcLiteralReferences::WriteObject(NetBitWriter& writer,
         return;
     }
 
+    if ((reference.part & UnregisteredPart) != 0) {
+        // 그사이 번호를 얻었다. 아니면 null이다.
+        const ObjectHandle object = literals_->unregistered[reference.part & ~UnregisteredPart];
+        WriteObjectReference(writer, NumberOf(object), indexBits);
+        return;
+    }
+
     writer.WriteBool(true);
     writer.WriteBits(0, indexBits);
     WriteId(writer, NetToken::Of(PlacedNameOf(reference)));
 }
 
 NetPlacedName NetRpcLiteralReferences::PlacedNameOf(const NetObjectReference& reference) noexcept {
-    return placed_[reference.part - 1];
+    return literals_->placed[reference.part - 1];
 }
 
 Result<void> NetRpcLiteralReferences::CheckName(Name name) noexcept {
@@ -143,6 +164,28 @@ NetObjectReference NetRpcSharedReferences::NumberOf(ObjectHandle object) const n
 
 uint32 NetRpcSharedReferences::IndexBits() const noexcept {
     return replication_->IndexBits();
+}
+
+bool NetRpcSharedReferences::WillHaveNumber(ObjectHandle object) const noexcept {
+    return host_ != nullptr && !host_->PendingRootOf(object).IsNull();
+}
+
+bool NetRpcSharedReferences::MustWait(const NetRpcLiterals& literals) const noexcept {
+    for (const ObjectHandle object : literals.unregistered) {
+        if (NumberOf(object).IsNull() && WillHaveNumber(object)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+void NetRpcSharedReferences::NoteUnregistered(const NetRpcLiterals& literals) noexcept {
+    for (const ObjectHandle object : literals.unregistered) {
+        if (NumberOf(object).IsNull()) {
+            NoteMissing(object);
+        }
+    }
 }
 
 NetRpcReceivedReferences::NetRpcReceivedReferences(const NetServerReplication& replication,

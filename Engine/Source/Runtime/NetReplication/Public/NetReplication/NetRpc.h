@@ -30,6 +30,7 @@ enum class NetRpcDrop : uint8 {
     NoOwner,           // 소유한 연결이 없는 객체의 OwnerClient다
     NoRecipient,       // 받을 연결이 하나도 없다
     NotRegistered,     // 복제하지 않는 객체다
+    TooEarly,          // 등록되기 전에 너무 많이 불렀다
     OutOfScope,        // 보내기 전에 객체가 그 연결의 범위에서 나갔다
     WithObject,        // 보내기 전에 객체가 없어졌다
     ObjectTooLarge,    // 객체가 너무 커서 그 연결에 보내지 못하고 있다
@@ -43,6 +44,8 @@ ROCKS_NETREPLICATION_API StringView NetRpcDropName(NetRpcDrop reason) noexcept;
 struct NetRpcSubmit {
     // None이면 보낸다.
     NetRpcDrop drop = NetRpcDrop::None;
+    // 서버: 아직 보내지 않고 쥐었다. 결과는 NetRpcOutboxHost::OnHeldCall로 온다.
+    bool held = false;
     // BadArgument면 담지 못한 매개변수의 이름과 까닭이다. 등록한 타입이 있는 동안 유효하다.
     StringView parameter{};
     ErrorCode error = ErrorCode::None;

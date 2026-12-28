@@ -1,6 +1,8 @@
 #include "NetReplicationLog.h"
 #include "NetRpcArguments.h"
+#include "NetRpcHold.h"
 #include "NetRpcNameCounts.h"
+#include "NetRpcOutboxTarget.h"
 #include "NetRpcReferences.h"
 #include "NetRpcWire.h"
 
@@ -119,12 +121,6 @@ struct NetRpcOutbox::Peer {
     NetRpcOutboxFailure failure = NetRpcOutboxFailure::None;
 };
 
-struct NetRpcOutbox::Target {
-    NetRpcDrop drop = NetRpcDrop::None;
-    NetObjectReference reference{};
-    SharedPtr<const NetTypeSchema> type;
-};
-
 // 연결 하나가 호출 하나를 받는지다.
 enum class NetRpcOutbox::Receiver : uint8 {
     No,
@@ -144,6 +140,7 @@ NetRpcOutbox::~NetRpcOutbox() {
 
 void NetRpcOutbox::End() noexcept {
     replication_->RequireNotSending();
+    EndHeld(NetRpcDrop::WorldEnded);
     for (const UniquePtr<Peer>& peer : peers_) {
         if (peer) {
             peer->streams.ForEach([&](const uint32&, UniquePtr<Stream>& stream) noexcept {
@@ -162,6 +159,12 @@ Result<void> NetRpcOutbox::TryInitialize() noexcept {
     }
 
     references_ = Move(made.Value());
+    auto hold = UniquePtr<NetRpcHold>::TryMake(NetAllocator());
+    if (!hold) {
+        return Result<void>::Failure(hold.Error());
+    }
+
+    hold_ = Move(hold.Value());
     return written_.TryReserve(NetMaxPacketItems);
 }
 
@@ -210,42 +213,61 @@ void NetRpcOutbox::RemovePeer(uint32 connection) noexcept {
 
 NetRpcOutbox::Target NetRpcOutbox::FindTarget(ObjectHandle object, uint32 rpc) const noexcept {
     Target target;
+    target.drop = NetRpcDrop::NotRegistered;
     target.reference = replication_->FindReference(object);
     const NetObjectPart* part =
         target.reference.IsNull() ? nullptr : replication_->PartOf(target.reference);
-    if (part == nullptr) {
-        target.drop = NetRpcDrop::NotRegistered;
-        return target;
+    if (part != nullptr) {
+        // 딸린 것은 두 쪽이 저마다 움직인다. 만들기와 없애기만 보낸다(6.59절).
+        const NetObjectId id = target.reference.object;
+        if (replication_->IsCompanion(id)) {
+            return target;
+        }
+
+        target.type = replication_->Table().At(part->schema);
+        target.root = replication_->Parts(id)[0].object;
+        target.ready = IsJudged(id);
+    } else {
+        target.root = host_ != nullptr ? host_->PendingRootOf(object) : ObjectHandle{};
+        const auto type = target.root.IsNull() ? Result<TypeLease>::Failure(ErrorCode::NotFound)
+                                               : registry_->AcquireType(access_, object);
+        const uint32 schema =
+            type ? replication_->Table().Find(type.Value().Id()) : NetSchemaTable::NotFound;
+        if (schema == NetSchemaTable::NotFound) {
+            return target;
+        }
+
+        target.type = replication_->Table().At(schema);
     }
 
-    target.type = replication_->Table().At(part->schema);
     if (rpc >= target.type->Rpcs().Size()) {
-        // 받는 쪽도 이 타입으로 안다. 여기에 없는 것은 부를 수 없다.
-        target.drop = NetRpcDrop::NotRegistered;
-        return target;
+        return target; // 받는 쪽도 이 타입으로 안다. 여기에 없는 것은 부를 수 없다
     }
 
+    target.drop = target.type->Rpcs()[rpc].Net().target == RpcTarget::Server ? NetRpcDrop::WrongSide
+                                                                             : NetRpcDrop::None;
+    return target;
+}
+
+bool NetRpcOutbox::IsJudged(NetObjectId object) const noexcept {
+    const NetStateRef state = replication_->StateOf(replication_->Parts(object)[0]);
+    return state.IsValid() && replication_->store_.Creation(state) != NetRevisionPending;
+}
+
+NetRpcDrop NetRpcOutbox::MissingAudience(const Target& target, uint32 rpc) const noexcept {
     const FunctionNetMeta& net = target.type->Rpcs()[rpc].Net();
     const uint32 index = target.reference.object.Index();
-    if (net.target == RpcTarget::Server) {
-        target.drop = NetRpcDrop::WrongSide;
-        return target;
-    }
-
     if (net.target == RpcTarget::OwnerClient && replication_->slots_[index].owner == 0) {
-        target.drop = NetRpcDrop::NoOwner;
-        return target;
+        return NetRpcDrop::NoOwner;
     }
 
-    target.drop = NetRpcDrop::NoRecipient;
     for (uint32 number = 1; number <= peers_.Size(); ++number) {
         if (ReceiverOf(number, index, net) != Receiver::No) {
-            target.drop = NetRpcDrop::None;
-            break;
+            return NetRpcDrop::None;
         }
     }
 
-    return target;
+    return NetRpcDrop::NoRecipient;
 }
 
 NetRpcOutbox::Receiver NetRpcOutbox::ReceiverOf(uint32 connection, uint32 index,
@@ -279,7 +301,10 @@ NetRpcOutbox::Receiver NetRpcOutbox::ReceiverOf(uint32 connection, uint32 index,
 }
 
 NetRpcDrop NetRpcOutbox::Check(ObjectHandle object, uint32 rpc) const noexcept {
-    return FindTarget(object, rpc).drop;
+    const Target target = FindTarget(object, rpc);
+    return target.drop == NetRpcDrop::None && target.ready && hold_->Find(target.root) == nullptr
+               ? MissingAudience(target, rpc)
+               : target.drop;
 }
 
 NetRpcSubmit NetRpcOutbox::Submit(ObjectHandle object, uint32 rpc,
@@ -290,12 +315,47 @@ NetRpcSubmit NetRpcOutbox::Submit(ObjectHandle object, uint32 rpc,
         return {.drop = target.drop};
     }
 
-    const FunctionNetMeta& net = target.type->Rpcs()[rpc].Net();
+    // 같은 루트의 앞의 것이 기다리면 뒤에 선다.
+    const bool direct = target.ready && hold_->Find(target.root) == nullptr;
+    if (direct) {
+        if (const NetRpcDrop missing = MissingAudience(target, rpc); missing != NetRpcDrop::None) {
+            return {.drop = missing};
+        }
+    }
+
+    const NetRpcSchema& schema = target.type->Rpcs()[rpc];
+    NetRpcArguments values;
+    NetRpcLiterals literals;
+    references_->Begin(stats_, literals);
+    StringView failed;
+    if (auto taken =
+            values.TryCapture(schema, arguments, {.references = references_.Get()}, failed);
+        !taken) {
+        if (taken.Error() != ErrorCode::OutOfMemory) {
+            return {.drop = NetRpcDrop::BadArgument, .parameter = failed, .error = taken.Error()};
+        }
+
+        if (target.ready && schema.Net().reliable) {
+            FailReceivers(target, schema, NetRpcOutboxFailure::Memory);
+        }
+
+        return {.drop = NetRpcDrop::NoMemory};
+    }
+
+    return direct && literals.unregistered.IsEmpty()
+               ? Deliver(target, rpc, values, literals, nowNs)
+               : Hold(target, object, rpc, Move(values), Move(literals), nowNs);
+}
+
+NetRpcSubmit NetRpcOutbox::Deliver(const Target& target, uint32 rpc, const NetRpcArguments& values,
+                                   NetRpcLiterals& literals, uint64 calledNs) noexcept {
+    const NetRpcSchema& schema = target.type->Rpcs()[rpc];
+    const FunctionNetMeta& net = schema.Net();
     SharedPtr<const Call> call;
-    if (const NetRpcSubmit encoded = Encode(target, rpc, arguments, nowNs, call);
+    if (const NetRpcSubmit encoded = Encode(target, rpc, values, literals, calledNs, call);
         encoded.drop != NetRpcDrop::None) {
         if (encoded.drop == NetRpcDrop::NoMemory && net.reliable) {
-            FailReceivers(target, net);
+            FailReceivers(target, schema, NetRpcOutboxFailure::Memory);
         }
 
         return encoded;
@@ -331,25 +391,15 @@ NetRpcSubmit NetRpcOutbox::Submit(ObjectHandle object, uint32 rpc,
     return {};
 }
 
-NetRpcSubmit NetRpcOutbox::Encode(const Target& target, uint32 rpc,
-                                  Span<const void* const> arguments, uint64 nowNs,
+NetRpcSubmit NetRpcOutbox::Encode(const Target& target, uint32 rpc, const NetRpcArguments& values,
+                                  NetRpcLiterals& literals, uint64 calledNs,
                                   SharedPtr<const Call>& out) noexcept {
     const NetRpcSchema& schema = target.type->Rpcs()[rpc];
-    references_->Begin(stats_);
-    const NetValueContext context{.references = references_.Get()};
-    NetRpcArguments values;
-    StringView failed;
-    if (auto taken = values.TryCapture(schema, arguments, context, failed); !taken) {
-        return taken.Error() == ErrorCode::OutOfMemory
-                   ? NetRpcSubmit{.drop = NetRpcDrop::NoMemory}
-                   : NetRpcSubmit{.drop = NetRpcDrop::BadArgument,
-                                  .parameter = failed,
-                                  .error = taken.Error()};
-    }
-
+    references_->Begin(stats_, literals);
+    references_->NoteUnregistered(literals);
     uint8 encoded[NetGuaranteedContentBytes];
     NetBitWriter writer{Span<uint8>(encoded)};
-    values.Write(writer, context);
+    values.Write(writer, {.references = references_.Get()});
     if (writer.HasOverflowed() || writer.BitPosition() > NetStateRpcMaxArgumentBits) {
         return {.drop = NetRpcDrop::TooLarge};
     }
@@ -360,7 +410,7 @@ NetRpcSubmit NetRpcOutbox::Encode(const Target& target, uint32 rpc,
     call.part = target.reference.part;
     call.number = static_cast<uint8>(rpc);
     call.reliable = schema.Net().reliable;
-    call.calledNs = nowNs;
+    call.calledNs = calledNs;
     if (!call.bits.TryAppend(writer.View())) {
         return {.drop = NetRpcDrop::NoMemory};
     }
@@ -376,18 +426,31 @@ NetRpcSubmit NetRpcOutbox::Encode(const Target& target, uint32 rpc,
 
 void NetRpcOutbox::FailCall(ObjectHandle object, uint32 rpc) noexcept {
     const Target target = FindTarget(object, rpc);
-    if (target.drop == NetRpcDrop::None && target.type->Rpcs()[rpc].Net().reliable) {
-        FailReceivers(target, target.type->Rpcs()[rpc].Net());
+    if (target.drop == NetRpcDrop::None && target.ready &&
+        target.type->Rpcs()[rpc].Net().reliable) {
+        FailReceivers(target, target.type->Rpcs()[rpc], NetRpcOutboxFailure::Memory);
     }
 }
 
 // 도착을 약속한 것을 조용히 잃지 않는다.
-void NetRpcOutbox::FailReceivers(const Target& target, const FunctionNetMeta& net) noexcept {
+void NetRpcOutbox::FailReceivers(const Target& target, const NetRpcSchema& schema,
+                                 NetRpcOutboxFailure why) noexcept {
     const uint32 index = target.reference.object.Index();
     for (uint32 number = 1; number <= peers_.Size(); ++number) {
-        if (ReceiverOf(number, index, net) == Receiver::Yes) {
-            FailMemory(*FindPeer(number), {});
+        if (ReceiverOf(number, index, schema.Net()) != Receiver::Yes) {
+            continue;
         }
+
+        if (why == NetRpcOutboxFailure::Memory) {
+            FailMemory(*FindPeer(number), schema.FullName());
+            continue;
+        }
+
+        FindPeer(number)->failure = why;
+        Log::Error(LogNetRepl,
+                   "Too many reliable RPCs of object {Object} wait for a part of it to be "
+                   "registered. {Rpc} does not fit and connection {Connection} must close",
+                   index, schema.FullName(), number);
     }
 }
 
@@ -591,6 +654,12 @@ bool NetRpcOutbox::HasCalls(uint32 connection, uint32 index) const noexcept {
 
 void NetRpcOutbox::BeginPass(uint64 nowNs) noexcept {
     replication_->RequireNotSending();
+    for (usize line = 0; line < hold_->Lines(); ++line) {
+        DeliverHeld(hold_->At(line).root, nowNs, false);
+    }
+
+    hold_->Trim();
+    ReportHeld();
     const uint64 lifeNs = uint64{settings_.unreliableLifeMs} * 1'000'000;
     for (const UniquePtr<Peer>& entry : peers_) {
         if (!entry) {

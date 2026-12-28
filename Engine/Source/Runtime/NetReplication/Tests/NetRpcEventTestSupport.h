@@ -3,6 +3,7 @@
 #include "NetReplicationTestSupport.h"
 
 #include <ReflectionTestFixtures/RpcFixture.generated.h>
+#include <Core/Containers/HashMap.h>
 #include <Core/Memory/UniquePtr.h>
 #include <NetReplication/NetRpcOutbox.h>
 #include <NetReplication/NetRpcStats.h>
@@ -77,7 +78,7 @@ public:
     // 새 단계의 것을 모두에게 보내고 도착시킨다. 패킷의 수를 돌려준다.
     uint32 Sync(usize capacity = TestPacketBytes) noexcept;
     // 그 클라이언트로 갈 것이 남지 않을 때까지 새 단계를 이어 보낸다.
-    void Drain(uint32 at = 0) noexcept;
+    void Drain(uint32 at = 0, usize capacity = TestPacketBytes) noexcept;
     // 시작 처리 뒤의 자리다(NetStarted).
     void Started(uint32 at = 0) noexcept;
 
@@ -89,7 +90,13 @@ public:
         return clients_[at]->stats.Total(stat);
     }
 
+    // 등록하지 않은 object가 root의 것으로 곧 등록될 것이다. 정하지 않은 객체는 등록되지 않는다.
+    void Expect(ObjectHandle object, ObjectHandle root) noexcept;
+    void Forget(ObjectHandle object) noexcept;
+
     uint64 SendDrops(NetRpcDrop why) const noexcept;
+    // 부른 쪽에서 이 까닭으로 버린 수다.
+    uint64 CallDrops(NetRpcDrop why) const noexcept;
     uint64 ReceiveDrops(NetRpcDrop why, uint32 at = 0) const noexcept;
     bool IsBalanced() const noexcept;
 
@@ -101,10 +108,12 @@ public:
     uint64 now = 1'000 * MsNs;
     // 마지막 호출의 결과다. 보내기로 했으면 drop이 None이다.
     NetRpcSubmit last{};
+    // 쥔 것 가운데 마지막으로 끝난 것의 결과다.
+    NetRpcSubmit lastHeld{};
 
 private:
     // 서버의 보내는 함수가 부르는 쪽이다.
-    class Sink final : public NetRpcSink {
+    class Sink final : public NetRpcSink, public NetRpcOutboxHost {
     public:
         explicit Sink(RpcEventBed& bed) noexcept : bed_(&bed) {
         }
@@ -113,6 +122,10 @@ private:
         void Submit(ObjectHandle object, uint32 rpc,
                     Span<const void* const> arguments) noexcept override;
         void Fail(ObjectHandle object, uint32 rpc, ErrorCode error) noexcept override;
+
+        ObjectHandle PendingRootOf(ObjectHandle object) noexcept override;
+        void OnHeldCall(ObjectHandle object, const NetRpcSchema& rpc,
+                        const NetRpcSubmit& result) noexcept override;
 
         uint64 ServerTick() const noexcept override {
             return bed_->server.tick;
@@ -126,6 +139,7 @@ private:
     uint32 connections_[MaxClients]{};
     uint32 count_;
     Sink sink_;
+    HashMap<ObjectHandle, ObjectHandle> expected_;
 };
 
 } // namespace rocks::net::test

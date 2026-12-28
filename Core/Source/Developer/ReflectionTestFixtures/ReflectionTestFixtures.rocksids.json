@@ -7650,6 +7650,13 @@
     },
     {
       "kind": "function",
+      "name": "rocks::reflection_fixture::RpcEvents::Point",
+      "id": "3eb4fd8eaa8445fa9527da08ab3f0b66",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::reflection_fixture::RpcEvents::Show",
       "id": "4c9e823d794c4cc6a36fea7aa14a3c72",
       "aliases": [],

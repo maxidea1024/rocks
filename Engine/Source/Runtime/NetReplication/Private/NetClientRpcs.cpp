@@ -177,7 +177,8 @@ NetRpcSubmit NetClientRpcs::Submit(ObjectHandle object, uint32 rpc,
         return {.drop = NetRpcDrop::NoMemory};
     }
 
-    references_->Begin(stats);
+    NetRpcLiterals literals;
+    references_->Begin(stats, literals);
     const NetValueContext context{.references = references_.Get()};
     NetRpcArguments values;
     StringView failed;

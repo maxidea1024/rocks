@@ -1,5 +1,6 @@
 #include "NetRpcArguments.h"
 
+#include <Core/Move.h>
 #include <NetBase/NetMemory.h>
 #include <Object/FunctionCall.h>
 
@@ -17,6 +18,11 @@ void* AddressOf(const NetSchemaField& field, void* parameter) noexcept {
 } // namespace
 
 NetRpcArguments::NetRpcArguments() noexcept : cells_(NetAllocator()) {
+}
+
+NetRpcArguments::NetRpcArguments(NetRpcArguments&& other) noexcept
+    : schema_(other.schema_), cells_(Move(other.cells_)) {
+    other.schema_ = nullptr;
 }
 
 NetRpcArguments::~NetRpcArguments() {

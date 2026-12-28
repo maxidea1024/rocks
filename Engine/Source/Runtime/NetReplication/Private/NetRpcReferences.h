@@ -17,20 +17,32 @@ namespace rocks::net {
 struct NetToken;
 class NetClientReferences;
 class NetClientReplication;
+class NetRpcOutboxHost;
 class NetServerReplication;
+
+// 호출 하나의 인자가 번호로 가리키지 못하는 것이다. 상태의 NetObjectReference::part가 여기의 자리를
+// 적으므로 상태와 함께 둔다.
+struct NetRpcLiterals {
+    NetRpcLiterals() noexcept;
+
+    Array<NetPlacedName> placed;
+    // 서버만 쓴다. 곧 등록될 객체다.
+    Array<ObjectHandle> unregistered;
+};
 
 // 번호 없이 내용을 싣는 참조 변환이다(Docs/Design/GameNetworking 8.15·8.16절). 이름은 글자,
 // 에셋과 클래스는 ID다. 객체는 복제가 매긴 번호로, 번호가 없으면 레벨에 저장된 이름으로 가리킨다.
 //
 // 사용 예:
-//   references.Begin(&stats);
+//   references.Begin(&stats, literals);
 //   arguments.TryCapture(rpc, values, {.references = &references}, failed);
 //   arguments.Write(writer, {.references = &references});
 class NetRpcLiteralReferences : public NetPartialReferences {
 public:
-    // 호출 하나를 시작한다. 앞의 것의 상태는 이제 쓰지 못한다.
-    void Begin(NetStatBlock* stats) noexcept {
-        placed_.Clear();
+    // 호출 하나를 담거나 쓰기 앞에 부른다. literals는 이 호출의 상태와 함께 두는 것이고, 담을 때는
+    // 비어 있다.
+    void Begin(NetStatBlock* stats, NetRpcLiterals& literals) noexcept {
+        literals_ = &literals;
         stats_ = stats;
     }
 
@@ -51,9 +63,18 @@ protected:
     virtual NetObjectReference NumberOf(ObjectHandle object) const noexcept = 0;
     virtual uint32 IndexBits() const noexcept = 0;
 
-private:
-    // 상대에 없는 객체다. 타입마다 한 번 알린다.
+    // 번호가 없지만 곧 생길 객체인지다.
+    virtual bool WillHaveNumber(ObjectHandle) const noexcept {
+        return false;
+    }
+
+    // 상대에 없는 객체다. 센다. 타입마다 한 번 알린다.
     void NoteMissing(ObjectHandle object) noexcept;
+
+private:
+    // part에서 이 bit가 서면 NetRpcLiterals::unregistered의 자리다.
+    static constexpr uint32 UnregisteredPart = 0x8000'0000;
+
     static void WriteId(NetBitWriter& writer, const NetToken& token) noexcept;
 
     ObjectRegistry* registry_;
@@ -61,8 +82,7 @@ private:
     NetPlacedDirectory* directory_;
     StringView receivers_;
     NetStatBlock* stats_ = nullptr;
-    // NetObjectReference::part - 1의 이름이다.
-    Array<NetPlacedName> placed_;
+    NetRpcLiterals* literals_ = nullptr;
     HashSet<TypeId> warned_;
 };
 
@@ -87,11 +107,23 @@ public:
                            const ObjectAccessContext& access,
                            NetPlacedDirectory* directory) noexcept;
 
+    // 번호가 없는 객체를 만나면 묻는다. null이면 모두 없는 객체다.
+    void SetHost(NetRpcOutboxHost* host) noexcept {
+        host_ = host;
+    }
+
+    // 담을 때 등록되지 않았던 것 가운데 아직도 기다릴 것이 있는지다.
+    bool MustWait(const NetRpcLiterals& literals) const noexcept;
+    // 끝내 번호를 얻지 못해 null로 가는 것을 세고 알린다. 쓰기 앞에 한 번 부른다.
+    void NoteUnregistered(const NetRpcLiterals& literals) noexcept;
+
 private:
     NetObjectReference NumberOf(ObjectHandle object) const noexcept override;
     uint32 IndexBits() const noexcept override;
+    bool WillHaveNumber(ObjectHandle object) const noexcept override;
 
     const NetServerReplication* replication_;
+    NetRpcOutboxHost* host_ = nullptr;
 };
 
 // 클라이언트가 보낸 RPC 인자의 참조 변환이다. 보낸 연결이 아는 객체만 푼다. 풀지 못한 것이 하나라도

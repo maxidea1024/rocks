@@ -26,6 +26,8 @@ class NetRpcArguments {
 public:
     NetRpcArguments() noexcept;
     ~NetRpcArguments();
+    // 옮긴 뒤의 other는 없애기만 한다.
+    NetRpcArguments(NetRpcArguments&& other) noexcept;
     NetRpcArguments(const NetRpcArguments&) = delete;
     NetRpcArguments& operator=(const NetRpcArguments&) = delete;
 

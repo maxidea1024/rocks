@@ -43,6 +43,12 @@ constinit DropStat CallDrops[] = {
          "RPC calls that no connected client should receive"),
     Drop(NetRpcDrop::NotRegistered, "net.rpc.dropped_calls.not_registered",
          "RPC calls dropped because the object is not replicated"),
+    Drop(NetRpcDrop::TooEarly, "net.rpc.dropped_calls.too_early",
+         "RPC calls dropped because too many wait for the object to be registered"),
+    Drop(NetRpcDrop::UnreliableExpired, "net.rpc.dropped_calls.unreliable_expired",
+         "Unreliable RPC calls that waited too long for the object to be registered"),
+    Drop(NetRpcDrop::WorldEnded, "net.rpc.dropped_calls.world_ended",
+         "RPC calls that waited for the object to be registered when the world ended"),
 };
 
 constinit DropStat SendDrops[] = {
@@ -170,6 +176,10 @@ constinit NetStat StatRpcWaiting{
     "net.rpc.waiting", NetStatKind::Gauge, NetStatScope::Host,
     NetStatAlways,     NetStatUnit::Count, "Received reliable RPCs that wait for an earlier one"};
 
+constinit NetStat StatRpcHolding{
+    "net.rpc.holding", NetStatKind::Gauge, NetStatScope::Host,
+    NetStatAlways,     NetStatUnit::Count, "RPC calls that wait for an object to be registered"};
+
 const NetStat* FindRpcDropStat(NetRpcStage stage, NetRpcDrop reason) noexcept {
     for (const DropStat& entry : DropsOf(stage)) {
         if (entry.reason == reason) {
@@ -236,6 +246,8 @@ StringView NetRpcDropName(NetRpcDrop reason) noexcept {
         return "no_recipient";
     case NetRpcDrop::NotRegistered:
         return "not_registered";
+    case NetRpcDrop::TooEarly:
+        return "too_early";
     case NetRpcDrop::OutOfScope:
         return "out_of_scope";
     case NetRpcDrop::WithObject:
@@ -255,7 +267,7 @@ Result<void> TryRegisterNetRpcStats() noexcept {
          {&StatRpcCalled, &StatRpcLocal, &StatRpcQueued, &StatRpcEnqueued, &StatRpcConfirmed,
           &StatRpcUnreliableSent, &StatRpcResent, &StatRpcUnresolvedArg, &StatRpcReceived,
           &StatRpcExecuted, &StatRpcEmpty, &StatRpcDuplicate, &StatRpcRetried, &StatRpcDeferredRate,
-          &StatRpcEpochSkipped, &StatRpcQueueDepth, &StatRpcWaiting}) {
+          &StatRpcEpochSkipped, &StatRpcQueueDepth, &StatRpcWaiting, &StatRpcHolding}) {
         stats.PushBack(stat);
     }
 
