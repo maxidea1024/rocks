@@ -228,7 +228,7 @@ streamer.Remove(id.Value());                                 // handle을 Retire
 **쿠킹한 mip의 자리.** 텍스처 쿠킹은 스트리밍 mip을 패키지 안(`Package`)에 두었다. 패키지 안의 bulk는 패키지와 함께 메모리에 올라오므로 스트리밍할 수 없다. TS2c3에서 스트리밍 mip을 sidecar(`Sidecar`)로 옮긴다. 상주 꼬리와 비스트리밍 텍스처는 패키지 안에 그대로 있다.
 - 처리기 버전을 5에서 6으로 올린다. 너겟의 값은 그대로라 다시 압축하지 않는다.
 - sidecar를 만들지 않는 쿠킹(서버)과 저장하지 않은 편집 중의 텍스처는 전처럼 패키지 안이다. 이런 텍스처는 전체를 한 번에 올리고 스트리밍하지 않는다.
-- sidecar의 mip은 `Package::BulkBytes`로 읽을 수 없다. 모든 mip을 읽던 곳은 전송을 쓴다. CPU에서 읽는 도구와 시험은 `StreamedBulk`를 쓴다. Ignis의 `BakeTextureInput.cpp`는 에디터가 연 패키지를 읽는다. sidecar가 있는 쿠킹 패키지를 받으면 원인을 적은 오류로 끝낸다.
+- sidecar의 mip은 `Package::BulkBytes`로 읽을 수 없다. 그리는 텍스처의 mip은 전송이 읽는다. CPU에서 모든 mip을 읽는 도구와 시험은 `VisitTexturePlatformData`를 쓴다. sidecar의 mip을 미리 읽어 두고(`StreamedBulk::ReadBlocking`), 부른 스레드를 그동안 막는다. Ignis의 `BakeTextureInput.cpp`는 에디터가 연 패키지를 읽으므로 sidecar가 없다. 쿠킹 패키지를 받으면 `BulkBytes`의 `Unsupported`로 끝난다.
 - 선택 mip의 사본(`DuplicateNonOptionalMips`)은 계속 만들지 않는다. UE는 한 파일을 이어 읽으려고 사본을 둔다. 여기서는 mip마다 따로 읽으므로 이득이 없다.
 
 **사용자의 두 종류.** GPU 텍스처의 크기나 mip 수를 값으로 적어 두는 쪽과, 지금 있는 mip으로 표본하면 되는 쪽이 있다. 앞의 것은 상주 mip이 바뀌면 틀린 값을 쥐게 된다. 그래서 `Acquire`, `Release`, `Find`가 사용자의 종류를 받는다.
@@ -248,11 +248,12 @@ streamer.Remove(id.Value());                                 // handle을 Retire
 
 **올리는 mip.** 꼬리는 쿠킹이 정한 `residentTailMips`다. 블록 압축 텍스처의 꼬리는 쿠킹이 이미 블록 규칙에 맞춘다(AssetSystem 12.5.1절 7 SC1). 규칙에 맞지 않는 쿠킹 데이터는 등록할 때 `InvalidArgument`로 거른다.
 - 등록은 `ResourceReady` 통지를 받은 뒤에 한다. 그 전에는 `ExchangeTexture`를 할 수 없다.
-- 등록이 실패하거나 streamer가 없는 캐시가 sidecar 텍스처를 받으면 그 텍스처는 `Failed`다. 꼬리만으로 조용히 그리지 않는다.
+- 장치가 만들 수 있는 크기인지는 꼬리가 아니라 올릴 수 있는 가장 큰 mip으로 본다. 넘으면 처음부터 `DeviceLimit`로 실패한다.
+- 등록이 실패하면 그 텍스처는 `Failed`다. 꼬리만으로 조용히 그리지 않는다.
 
 **`TextureRenderInfo`.** `width`, `height`, `mips`는 논리 값이라 바뀌지 않는다. `baseMip`은 지금 상주한 가장 큰 mip이고, `Streamed` 텍스처에서는 프레임마다 다를 수 있다. 셰이더에 상수로 넘기지 않는다.
 
-**새 판.** 다시 저장한 텍스처의 새 판(`next`)은 따로 등록하고, 고정 목표를 `min(옛 판의 상주 mip 수, 새 판의 mip 수)`로 둔다. 거기까지 올라와야 바꿀 수 있다(`IsPublishable`). 꼬리에서 바꾸면 저장할 때마다 흐려졌다 선명해진다. 바꿀 때 `AssetId`의 기록을 새 등록에 잇고 고정 목표를 사용자 종류에 맞게 다시 정한다.
+**새 판.** 다시 저장한 텍스처의 새 판(`next`)은 따로 등록하고, 고정 목표를 `min(옛 판의 상주 mip 수, 새 판의 mip 수)`로 둔다. 거기까지 올라와야 바꿀 수 있다(`IsPublishable`). 꼬리에서 바꾸면 저장할 때마다 흐려졌다 선명해진다. 바꿀 때 `AssetId`의 기록을 새 등록에 잇고 고정 목표를 사용자 종류에 맞게 다시 정한다. 옛 판의 등록은 바꾸는 순간 지운다. 그 뒤로 놓을 때까지 옛 판의 mip 수는 바뀌지 않는다. 새 판을 그만큼 올리지 못하면 새 판을 버리고 옛 판을 그대로 둔다.
 
 **비스트리밍 텍스처의 크기.** 캐시가 전체 상주 텍스처의 바이트 합을 세어 streamer에 준다. 더하고 뺄 때만 바꾼다. 프레임마다 모두 세지 않는다.
 

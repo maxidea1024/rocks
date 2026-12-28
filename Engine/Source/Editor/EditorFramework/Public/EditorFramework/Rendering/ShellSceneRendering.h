@@ -75,9 +75,8 @@ public:
     using ContentQuery = Delegate<ShellSceneContent()>;
 
     // device는 lane의 장치다(재료의 텍스처 캐시가 쓴다 — Device()).
-    ShellSceneRendering(Allocator& allocator, render::RenderLane& lane,
-                        const graphics::Device& device, render::SceneLaneRenderer& laneRenderer,
-                        ui::LaneUiRenderer& ui) noexcept;
+    ShellSceneRendering(Allocator& allocator, render::RenderLane& lane, graphics::Device& device,
+                        render::SceneLaneRenderer& laneRenderer, ui::LaneUiRenderer& ui) noexcept;
     // 남은 렌더 타깃은 수를 Warning 한 줄로 남기고 놓는다. 연결이 아직 붙어 있으면 Error다(재료가
     // 먼저 떼야 한다 — STD201).
     ~ShellSceneRendering() noexcept;
@@ -292,7 +291,7 @@ public:
         return lane_;
     }
 
-    const graphics::Device& Device() const noexcept {
+    graphics::Device& Device() noexcept {
         return device_;
     }
 
@@ -344,7 +343,7 @@ private:
     static bool ContentLoading(void* user) noexcept;
 
     render::RenderLane& lane_;
-    const graphics::Device& device_;
+    graphics::Device& device_;
     render::LaneSceneRenderer scenes_;
     ui::LaneUiRenderer& ui_;
     RenderSceneConnection* connection_ = nullptr;

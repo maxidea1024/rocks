@@ -54,16 +54,17 @@ bool RenderSceneCaches::FindMaterial(AssetId material, MaterialRenderInfo& out) 
     return materials_.Find(material, out);
 }
 
-Result<void> RenderSceneCaches::AcquireTexture(AssetId texture) noexcept {
-    return textures_.Acquire(texture);
+Result<void> RenderSceneCaches::AcquireTexture(AssetId texture, TextureUserKind kind) noexcept {
+    return textures_.Acquire(texture, kind);
 }
 
-void RenderSceneCaches::ReleaseTexture(AssetId texture) noexcept {
-    (void)textures_.Release(texture);
+void RenderSceneCaches::ReleaseTexture(AssetId texture, TextureUserKind kind) noexcept {
+    (void)textures_.Release(texture, kind);
 }
 
-bool RenderSceneCaches::FindTexture(AssetId texture, TextureRenderInfo& out) const noexcept {
-    return textures_.Find(texture, out);
+bool RenderSceneCaches::FindTexture(AssetId texture, TextureUserKind kind,
+                                    TextureRenderInfo& out) const noexcept {
+    return textures_.Find(texture, out, kind);
 }
 
 Result<void> RenderSceneCaches::AcquireSparseVolumeTexture(AssetId svt) noexcept {

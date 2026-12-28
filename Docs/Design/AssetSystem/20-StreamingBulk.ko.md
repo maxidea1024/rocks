@@ -26,7 +26,7 @@
 7. **런타임 로드**: `Prepare`는 sidecar를 읽지 않고, `DecodePackageBulk`·Prepare SHA 확인·bulk 할당·로더 예산(11절 52·63 — 파일 크기 + bulkRawBytes)·`EstimatePrimaryAsset`(11절 107)에서 Sidecar entry를 뺀다(`EstimatePrimaryAsset`은 sidecarBytes 합을 따로 낸다). sidecar 파일 크기 대조는 로더 IO 경계 안에서 한다: `CookedPackageRead`에 sidecar 경로·기대 크기를 더하고 IO 구현이 IO 스레드에서 Stat한다(다르거나 없으면 `CorruptPackage` — Game 스레드 동기 IO 없음, 시험은 지금처럼 gate 구현을 끼운다). `Package`의 bulk 조회는 Sidecar 항목에 `Streamed`를 알린다(`BulkBytes` → `Unsupported` — 메모리에 없다).
 8. **범위 읽기**: 20.2 3. 읽은 byte는 덮는 블록 해시로 늘 검증한다(블록 단위로 읽어 대조한 뒤 요청 범위를 복사 — 서명 사슬). 그래서 소비자가 자기 해시를 따로 볼 필요가 없다(오디오 `VerifyAudioChunk`는 남겨도 되고 빼도 된다 — 오디오 세션 결정).
 9. **준비 티켓은 오디오 몫**: "frame N부터 낼 수 있다"(AudioSystem 3.12.4 `PreparePlayback`)는 청크 캐시·디코드를 아는 오디오가 범위 읽기 위에 만든다. 에셋 쪽은 읽기 요청 하나의 상태만 준다. AudioSystem 06-Phases의 PR12 행("준비 티켓·sidecar 범위 읽기")과 3.12.4를 고치도록 알린다(준비 티켓은 AU6b).
-10. **텍스처는 지금 그대로**: 스트리밍 mip을 sidecar로 옮기는 것은 렌더 스트리밍 단계가 같은 API로 할 수 있게 열어 두고, 지금 텍스처 쿠킹은 패키지 안이다(12.14절 A5j3).
+10. **텍스처**: 스트리밍 mip은 sidecar에 있다(처리기 버전 6 — [TextureStreaming 5.7.3절](../TextureStreaming/05-MipTransfer.ko.md)). 상주 꼬리와 스트리밍하지 않는 텍스처는 패키지 안이다(12.14절 A5j3).
 
 ### 20.2 API
 

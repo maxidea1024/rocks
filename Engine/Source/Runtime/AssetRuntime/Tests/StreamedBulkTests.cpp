@@ -1214,6 +1214,12 @@ TEST(StreamedBulk_DiskIo) {
             edgeRead.offset = BlockBytes - 32;
             CHECK(ReadOnDisk(bulk, edgeRead) == ErrorCode::None);
             CHECK(stream.Matches(Span<const uint8>(edge, sizeof(edge)), BlockBytes - 32));
+            memset(edge, 0, sizeof(edge));
+            CHECK(bulk.ReadBlocking(BlockBytes - 32, Span<uint8>(edge, sizeof(edge))));
+            CHECK(stream.Matches(Span<const uint8>(edge, sizeof(edge)), BlockBytes - 32));
+            CHECK(bulk.ReadBlocking(0, {}));
+            CHECK(bulk.ReadBlocking(bulk.Bytes(), Span<uint8>(edge, 1)).Error() ==
+                  ErrorCode::InvalidArgument);
 
             // 동시 읽기: 모든 스레드가 시작 gate를 지난 뒤 읽고 자기 callback을 기다린다.
             platform::ManualResetEvent start;
@@ -1252,6 +1258,8 @@ TEST(StreamedBulk_DiskIo) {
             io.InjectFault({platform::AsyncIoFaultPoint::Completion, injected, 0});
             faultRead.target = Span<uint8>(edge, 1);
             CHECK(ReadOnDisk(bulk, faultRead) == FileErrorCode(injected));
+            io.InjectFault({platform::AsyncIoFaultPoint::Completion, injected, 0});
+            CHECK(bulk.ReadBlocking(0, Span<uint8>(edge, 1)).Error() == FileErrorCode(injected));
             io.ClearFault();
 #endif
         }

@@ -64,7 +64,7 @@ Result<Span<const T>> CopyToArena(FrameArena& arena, Span<const T> source) noexc
 } // namespace
 
 ShellSceneRendering::ShellSceneRendering(Allocator& allocator, render::RenderLane& lane,
-                                         const graphics::Device& device,
+                                         graphics::Device& device,
                                          render::SceneLaneRenderer& laneRenderer,
                                          ui::LaneUiRenderer& ui) noexcept
     : lane_(lane), device_(device), scenes_(lane, laneRenderer), ui_(ui), notices_(allocator),

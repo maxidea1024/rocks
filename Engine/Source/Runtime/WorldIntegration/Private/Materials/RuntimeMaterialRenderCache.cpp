@@ -270,7 +270,7 @@ void RuntimeMaterialRenderCache::DropCells(Array<Cell>& cells) noexcept {
 
 Result<void> RuntimeMaterialRenderCache::Hold(const RuntimeMaterialTexture& texture) noexcept {
     if (!texture.asset.IsNull()) {
-        return resources_.AcquireTexture(texture.asset);
+        return resources_.AcquireTexture(texture.asset, TextureUserKind::Streamed);
     }
 
     if (!texture.lane.IsNull()) {
@@ -287,7 +287,7 @@ Result<void> RuntimeMaterialRenderCache::Hold(const RuntimeMaterialTexture& text
 
 void RuntimeMaterialRenderCache::Drop(const RuntimeMaterialTexture& texture) noexcept {
     if (!texture.asset.IsNull()) {
-        resources_.ReleaseTexture(texture.asset);
+        resources_.ReleaseTexture(texture.asset, TextureUserKind::Streamed);
         return;
     }
 
@@ -415,8 +415,9 @@ void RuntimeMaterialRenderCache::NoteRefreshed(const RenderResourceSwap& swap) n
 void RuntimeMaterialRenderCache::RefreshShown(const Entry& entry, const Layout& layout,
                                               Cell& cell) noexcept {
     TextureRenderInfo info;
-    if (resources_.FindTexture(cell.shown.asset, info) && !info.handle.IsNull() &&
-        info.state != TextureRenderState::Failed && RuntimeTextureFits(cell.kind, info.dimension)) {
+    if (resources_.FindTexture(cell.shown.asset, TextureUserKind::Streamed, info) &&
+        !info.handle.IsNull() && info.state != TextureRenderState::Failed &&
+        RuntimeTextureFits(cell.kind, info.dimension)) {
         cell.shownRef = render::RenderTextureRef{info.handle.slot};
         cell.shownExtent = MaterialTextureExtentOf(info);
         return;
@@ -881,12 +882,12 @@ bool RuntimeMaterialRenderCache::ResolveCell(const Entry& entry, Layout& layout,
     graphics::TextureDimension dimension = graphics::TextureDimension::Texture2D;
     if (!cell.wanted.asset.IsNull()) {
         TextureRenderInfo info;
-        const bool found = resources_.FindTexture(cell.wanted.asset, info);
-        // 이미 그리고 있으면 올라올 때까지 앞 텍스처를 쓴다. 올리는 중에 바꿨다가 장치가 만들지
-        // 못하면 렌더러가 머티리얼 전체를 그리지 않는다.
-        if (found &&
-            (info.state == TextureRenderState::Loading ||
-             (info.state == TextureRenderState::Uploading && static_cast<bool>(entry.current)))) {
+        const bool found =
+            resources_.FindTexture(cell.wanted.asset, TextureUserKind::Streamed, info);
+        // 올라올 때까지 기다린다. 이미 그리고 있으면 앞 텍스처를 쓴다. 올리는 중에 바꿨다가 장치가
+        // 만들지 못하면 렌더러가 머티리얼 전체를 그리지 않는다.
+        if (found && (info.state == TextureRenderState::Loading ||
+                      info.state == TextureRenderState::Uploading)) {
             return true;
         }
 

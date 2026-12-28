@@ -442,7 +442,7 @@ public:
     }
 
     // 장치다(업로드 검사의 능력 값 — Start 뒤 렌더 lane이 소유하므로 게임 lane은 능력 질의만 한다).
-    const graphics::Device& Device() const noexcept {
+    graphics::Device& Device() noexcept {
         return device_;
     }
 

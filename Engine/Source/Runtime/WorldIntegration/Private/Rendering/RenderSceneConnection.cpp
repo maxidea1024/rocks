@@ -152,8 +152,9 @@ void RenderSceneConnection::ReleaseAll() noexcept {
         [this](const RenderMeshKey& mesh, Shared&) noexcept { resources_.ReleaseMesh(mesh); });
     materials_.ForEach(
         [this](const SceneMaterialRef& material, Shared&) noexcept { ReleaseShared(material); });
-    textures_.ForEach(
-        [this](const AssetId& asset, Shared&) noexcept { resources_.ReleaseTexture(asset); });
+    textures_.ForEach([this](const AssetId& asset, Shared&) noexcept {
+        resources_.ReleaseTexture(asset, TextureUserKind::Full);
+    });
     sparseVolumeTextures_.ForEach([this](const AssetId& asset, Shared&) noexcept {
         resources_.ReleaseSparseVolumeTexture(asset);
     });
@@ -362,10 +363,11 @@ Result<void> RenderSceneConnection::AcquireShared(const RenderLightmapAtlasKey& 
             continue;
         }
 
-        if (auto acquired = resources_.AcquireTexture(textures[index]); !acquired) {
+        if (auto acquired = resources_.AcquireTexture(textures[index], TextureUserKind::Full);
+            !acquired) {
             for (usize taken = 0; taken < index; ++taken) {
                 if (!textures[taken].IsNull()) {
-                    resources_.ReleaseTexture(textures[taken]);
+                    resources_.ReleaseTexture(textures[taken], TextureUserKind::Full);
                 }
             }
 
@@ -381,7 +383,7 @@ void RenderSceneConnection::ReleaseShared(const RenderLightmapAtlasKey& atlas) n
                                                          atlas.staticShadow};
     for (const AssetId& texture : textures) {
         if (!texture.IsNull()) {
-            resources_.ReleaseTexture(texture);
+            resources_.ReleaseTexture(texture, TextureUserKind::Full);
         }
     }
 }
@@ -533,14 +535,14 @@ Result<void> RenderSceneConnection::UseTexture(AssetId texture) noexcept {
         return Result<void>::Success();
     }
 
-    if (auto acquired = resources_.AcquireTexture(texture); !acquired) {
+    if (auto acquired = resources_.AcquireTexture(texture, TextureUserKind::Full); !acquired) {
         return acquired;
     }
 
     Shared shared;
     shared.users = 1;
     if (auto inserted = textures_.Insert(texture, shared); !inserted) {
-        resources_.ReleaseTexture(texture);
+        resources_.ReleaseTexture(texture, TextureUserKind::Full);
         return Result<void>::Failure(inserted.Error());
     }
 
@@ -569,7 +571,7 @@ void RenderSceneConnection::UnuseTexture(AssetId texture) noexcept {
 }
 
 bool RenderSceneConnection::FindTexture(AssetId texture, TextureRenderInfo& out) const noexcept {
-    return resources_.FindTexture(texture, out);
+    return resources_.FindTexture(texture, TextureUserKind::Full, out);
 }
 
 Result<render::RenderHandle>
@@ -649,7 +651,7 @@ bool RenderSceneConnection::FindMaterial(const SceneMaterialRef& material,
 void RenderSceneConnection::ReleaseResource(const Retiring& entry) noexcept {
     switch (entry.kind) {
     case RetiringKind::Texture:
-        resources_.ReleaseTexture(entry.asset);
+        resources_.ReleaseTexture(entry.asset, TextureUserKind::Full);
         break;
     case RetiringKind::Mesh:
         resources_.ReleaseMesh(entry.mesh);
@@ -870,7 +872,8 @@ RenderSceneConnection::LightmapAtlasState(const RenderLightmapAtlasKey& atlas) c
         }
 
         TextureRenderInfo info;
-        if (!resources_.FindTexture(texture, info) || info.state == TextureRenderState::Failed ||
+        if (!resources_.FindTexture(texture, TextureUserKind::Full, info) ||
+            info.state == TextureRenderState::Failed ||
             info.state == TextureRenderState::CpuPlaceholder) {
             return RenderLightmapAtlasState::Failed;
         }
@@ -887,13 +890,13 @@ render::RenderLightmapAtlasDesc
 RenderSceneConnection::MakeLightmapAtlasDesc(const RenderLightmapAtlasKey& atlas) const noexcept {
     const auto reference = [this](AssetId texture) noexcept {
         TextureRenderInfo info;
-        return !texture.IsNull() && resources_.FindTexture(texture, info)
+        return !texture.IsNull() && resources_.FindTexture(texture, TextureUserKind::Full, info)
                    ? render::RenderTextureRef{info.handle.slot}
                    : render::RenderTextureRef{};
     };
     render::RenderLightmapAtlasDesc desc;
     TextureRenderInfo coefficients;
-    if (resources_.FindTexture(atlas.coefficients, coefficients)) {
+    if (resources_.FindTexture(atlas.coefficients, TextureUserKind::Full, coefficients)) {
         // 계수 텍스처는 X × 2Y다. 크기는 쿠킹한 mip 0의 것이라 스트리밍과 무관하다.
         desc.width = coefficients.width;
         desc.height = coefficients.height / LightmapCoefficientHalves;

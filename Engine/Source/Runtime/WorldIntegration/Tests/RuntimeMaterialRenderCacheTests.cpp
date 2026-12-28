@@ -197,6 +197,9 @@ TEST(WorldIntegration_RuntimeMaterialCacheTextures) {
     CHECK(bench.cache.CheckLatest(bench.id).Error() == ErrorCode::NotReady);
     bench.SetTexture(FirstTexture, TextureRenderState::Uploading);
     bench.cache.Update();
+    CHECK(bench.Info().state == MaterialRenderState::WaitingTextures);
+    bench.SetTexture(FirstTexture, TextureRenderState::Ready);
+    bench.cache.Update();
     REQUIRE(bench.Info().state == MaterialRenderState::Ready);
     CHECK(bench.cache.CheckLatest(bench.id).IsOk());
     const auto shown = [&bench]() noexcept {

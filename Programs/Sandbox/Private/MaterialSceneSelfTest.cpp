@@ -184,6 +184,7 @@
 #include <Texture/Texture.h>
 #include <WorldIntegration/Materials/MaterialProfileTable.h>
 #include <WorldIntegration/Textures/PlatformTextureSource.h>
+#include <WorldIntegration/Textures/TexturePlatformDataVisitor.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
@@ -1617,14 +1618,12 @@ Result<Span<const uint8>> ReadBulk(void* context, const BulkDataRef& ref) noexce
     return static_cast<const Package*>(context)->BulkBytes(ref);
 }
 
-Result<render::RenderHandle> UploadTexture(graphics::Device& device,
-                                           render::RenderHandleTable& handles, Allocator& allocator,
-                                           const Texture& texture, const Package& package,
-                                           uint32& outMips,
-                                           graphics::ChannelSwizzle& outSwizzle) noexcept {
+Result<render::RenderHandle>
+UploadTexture(graphics::Device& device, render::RenderHandleTable& handles, Allocator& allocator,
+              const TexturePlatformData& data, PlatformBulkReader reader, void* readerContext,
+              uint32& outMips, graphics::ChannelSwizzle& outSwizzle) noexcept {
     PlatformTextureSource converted(allocator);
-    auto made = MakePlatformTextureSource(texture.platformData, &ReadBulk,
-                                          const_cast<Package*>(&package), converted);
+    auto made = MakePlatformTextureSource(data, reader, readerContext, converted);
     if (!made) {
         return Result<render::RenderHandle>::Failure(made.Error());
     }
@@ -1657,6 +1656,30 @@ Result<render::RenderHandle> UploadTexture(graphics::Device& device,
     }
 
     return handle;
+}
+
+// VisitTexturePlatformData가 연 텍스처를 올린다. uploaded.object는 부르는 쪽이 채운다.
+struct TextureUploadVisit {
+    graphics::Device* device = nullptr;
+    render::RenderHandleTable* handles = nullptr;
+    Allocator* allocator = nullptr;
+    UploadedTexture uploaded;
+    bool created = false;
+};
+
+void UploadVisitedTexture(void* context, const TexturePlatformData& data, PlatformBulkReader reader,
+                          void* readerContext) noexcept {
+    auto& visit = *static_cast<TextureUploadVisit*>(context);
+    UploadedTexture& uploaded = visit.uploaded;
+    auto handle = UploadTexture(*visit.device, *visit.handles, *visit.allocator, data, reader,
+                                readerContext, uploaded.mips, uploaded.swizzle);
+    if (!handle) {
+        return;
+    }
+
+    uploaded.handle = handle.Value();
+    uploaded.extent = render::RenderTextureExtent{data.sizeX, data.sizeY, 1};
+    visit.created = true;
 }
 
 // lane 없는 회수 경로다(RenderHandle.h — BeginRetire → 장치 Retire, GPU 완료 뒤 Remove).
@@ -34262,34 +34285,15 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     continue;
                 }
 
-                (void)manager.With(*lease, [&](ObjectHandle object) noexcept {
-                    ObjectRegistry& registry = manager.Registry();
-                    const ObjectAccessContext access = registry.OwnerAccess();
-                    auto texture = registry.Resolve<Texture>(access, object);
-                    auto package = registry.Resolve<Package>(access, lease->Package());
-                    auto textureValue = texture ? texture.Value().Get()
-                                                : Result<Texture*>::Failure(texture.Error());
-                    auto packageValue = package ? package.Value().Get()
-                                                : Result<Package*>::Failure(package.Error());
-                    if (!textureValue || !packageValue) {
-                        loaded = false;
-                        return;
-                    }
-
-                    uint32 mips = 0;
-                    graphics::ChannelSwizzle swizzle;
-                    auto uploaded = UploadTexture(device, handles, allocator, *textureValue.Value(),
-                                                  *packageValue.Value(), mips, swizzle);
-                    loaded = loaded && uploaded.IsOk();
-                    if (uploaded) {
-                        const Texture& value = *textureValue.Value();
-                        (void)content.textures.TryPushBack(UploadedTexture{
-                            object, uploaded.Value(),
-                            render::RenderTextureExtent{value.platformData.sizeX,
-                                                        value.platformData.sizeY, 1},
-                            mips, swizzle});
-                    }
-                });
+                TextureUploadVisit upload{&device, &handles, &allocator, {}};
+                auto visited = VisitTexturePlatformData(allocator, manager, *lease,
+                                                        &UploadVisitedTexture, &upload);
+                (void)manager.With(
+                    *lease, [&](ObjectHandle object) noexcept { upload.uploaded.object = object; });
+                loaded = loaded && visited && upload.created;
+                if (upload.created) {
+                    (void)content.textures.TryPushBack(upload.uploaded);
+                }
             }
 
             // 장면 P IES profile 셋(고정 id — TestContent Sources/Ies/import_ies.sh)을 올리고 쿠킹
@@ -34325,8 +34329,8 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     const Texture& value = *textureValue.Value();
                     uint32 mips = 0;
                     graphics::ChannelSwizzle swizzle;
-                    auto uploaded = UploadTexture(device, handles, allocator, value,
-                                                  *packageValue.Value(), mips, swizzle);
+                    auto uploaded = UploadTexture(device, handles, allocator, value.platformData,
+                                                  &ReadBulk, packageValue.Value(), mips, swizzle);
                     PlatformTextureSource converted(allocator);
                     const bool made = MakePlatformTextureSource(value.platformData, &ReadBulk,
                                                                 packageValue.Value(), converted)

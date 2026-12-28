@@ -79,7 +79,7 @@ public:
 
     // i번째 요청이 올린 텍스처의 쿠킹 데이터를 visit으로 본다(self-test의 CPU 기준 — 캐시의 lease로
     // 연다). 오류: TextureRenderCache::WithPlatformData의 오류(lease 없음 NotReady 등).
-    Result<void> InspectCookedData(uint32 request, TextureRenderCache::PlatformDataVisitor visit,
+    Result<void> InspectCookedData(uint32 request, TexturePlatformDataVisitor visit,
                                    void* context) noexcept;
 
     TextureRenderCache& Cache() noexcept {

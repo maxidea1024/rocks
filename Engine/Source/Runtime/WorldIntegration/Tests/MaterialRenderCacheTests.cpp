@@ -588,6 +588,10 @@ struct MaterialCacheRig {
             }
 
             (void)textures->Update();
+            if (!DeliverNotices()) {
+                return false;
+            }
+
             (void)materials->Update();
             if (materials->Find(material, out) && out.state != MaterialRenderState::Loading &&
                 out.state != MaterialRenderState::WaitingTextures) {
@@ -605,6 +609,16 @@ struct MaterialCacheRig {
         }
 
         (void)textures->Update();
+        if (!DeliverNotices()) {
+            return false;
+        }
+
+        (void)materials->Update();
+        return true;
+    }
+
+    // 게시한 lane 작업을 끝내고 통지를 텍스처 캐시에 넘긴다.
+    bool DeliverNotices() noexcept {
         auto marker = lane.PostMarker();
         notices.Clear();
         if (!marker || !lane.WaitMarker(marker.Value()) || !lane.Notices().TakeAll(notices)) {
@@ -612,7 +626,6 @@ struct MaterialCacheRig {
         }
 
         (void)textures->HandleNotices(notices.View());
-        (void)materials->Update();
         return true;
     }
 

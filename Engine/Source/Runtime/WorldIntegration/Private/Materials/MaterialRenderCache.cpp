@@ -859,7 +859,7 @@ void MaterialRenderCache::Resolve(AssetId material, const Entry& entry, Version&
             continue;
         }
 
-        if (auto acquired = textures_.Acquire(texture); !acquired) {
+        if (auto acquired = textures_.Acquire(texture, TextureUserKind::Streamed); !acquired) {
             Log::Warning(LogMaterialRenderCache,
                          "Material {Asset} texture {Texture} could not be requested: {Error}",
                          material, texture, ErrorCodeName(acquired.Error()));
@@ -960,7 +960,8 @@ void MaterialRenderCache::ForEachProfileTexture(Storage& storage, Visitor visit)
 void MaterialRenderCache::AcquireProfileTextures(AssetId material, Storage& storage) noexcept {
     ForEachProfileTexture(
         storage, [this, &material](AssetId& asset, render::RenderProfileTexture&) noexcept {
-            if (auto acquired = textures_.Acquire(asset); !acquired) {
+            // 셰이더가 mip 수를 기술에서 읽으므로 모든 mip을 올려 둔다.
+            if (auto acquired = textures_.Acquire(asset, TextureUserKind::Full); !acquired) {
                 Log::Warning(LogMaterialRenderCache,
                              "Material {Asset} profile texture {Texture} could not be requested: "
                              "{Error}; it is drawn without that texture",
@@ -974,7 +975,8 @@ render::RenderProfileTexture MaterialRenderCache::ProfileTexture(AssetId materia
                                                                  AssetId texture) const noexcept {
     render::RenderProfileTexture out;
     TextureRenderInfo info;
-    if (texture.IsNull() || !textures_.Find(texture, info) || info.handle.IsNull()) {
+    if (texture.IsNull() || !textures_.Find(texture, info, TextureUserKind::Full) ||
+        info.handle.IsNull()) {
         return out;
     }
 
@@ -996,12 +998,13 @@ render::RenderProfileTexture MaterialRenderCache::ProfileTexture(AssetId materia
 
 bool MaterialRenderCache::ProfileTexturesSettled(AssetId material, Storage& storage) noexcept {
     bool settled = true;
-    ForEachProfileTexture(storage, [this, &settled](const AssetId& asset,
-                                                    render::RenderProfileTexture&) noexcept {
-        TextureRenderInfo info;
-        settled =
-            settled && (!textures_.Find(asset, info) || info.state != TextureRenderState::Loading);
-    });
+    ForEachProfileTexture(
+        storage, [this, &settled](const AssetId& asset, render::RenderProfileTexture&) noexcept {
+            TextureRenderInfo info;
+            settled = settled && (!textures_.Find(asset, info, TextureUserKind::Full) ||
+                                  (info.state != TextureRenderState::Loading &&
+                                   info.state != TextureRenderState::Uploading));
+        });
     if (!settled) {
         return false;
     }
@@ -1034,11 +1037,13 @@ bool MaterialRenderCache::TexturesSettled(AssetId material, Version& version, bo
         }
 
         TextureRenderInfo info;
-        if (!textures_.Find(texture, info)) {
+        if (!textures_.Find(texture, info, TextureUserKind::Streamed)) {
             continue;
         }
 
-        if (info.state == TextureRenderState::Loading) {
+        // 표에는 지금 올라온 mip의 크기를 적는다. 그릴 만큼 올라올 때까지 기다린다.
+        if (info.state == TextureRenderState::Loading ||
+            info.state == TextureRenderState::Uploading) {
             return false;
         }
 
@@ -1054,7 +1059,7 @@ bool MaterialRenderCache::TexturesSettled(AssetId material, Version& version, bo
             continue;
         }
 
-        // Uploading·Ready·Failed(장치 생성 실패)는 handle이 있다. CpuPlaceholder·로드 실패는
+        // Ready·Failed(장치 생성 실패)는 handle이 있다. CpuPlaceholder·로드 실패는
         // null이다.
         storage.textures[index] = render::RenderTextureRef{info.handle.slot};
         storage.textureExtents[index] = MaterialTextureExtentOf(info);
@@ -1097,7 +1102,8 @@ bool MaterialRenderCache::RefillTextures(AssetId material, Version& version,
 
         TextureRenderInfo info;
         TextureShape& shape = storage.textureShapes[index];
-        if (!(listed || shape.waiting) || texture.IsNull() || !textures_.Find(texture, info)) {
+        if (!(listed || shape.waiting) || texture.IsNull() ||
+            !textures_.Find(texture, info, TextureUserKind::Streamed)) {
             continue;
         }
 
@@ -1155,13 +1161,13 @@ void MaterialRenderCache::ReleaseTextures(Version& version) noexcept {
 
     for (const AssetId texture : version.storage->textureAssets) {
         if (!texture.IsNull()) {
-            (void)textures_.Release(texture);
+            (void)textures_.Release(texture, TextureUserKind::Streamed);
         }
     }
 
     ForEachProfileTexture(*version.storage,
                           [this](const AssetId& asset, render::RenderProfileTexture&) noexcept {
-                              (void)textures_.Release(asset);
+                              (void)textures_.Release(asset, TextureUserKind::Full);
                           });
 
     version.storage->textureAssets.Clear();

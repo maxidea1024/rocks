@@ -276,7 +276,7 @@ TEST(WorldIntegration_TerrainGrassMapNeedsItsTextures) {
     FakeResources& resources = grass.rig.resources;
     // 첫 칸은 비어 있다.
     const AssetId assets[] = {AssetId{}, FlatAsset};
-    REQUIRE(resources.AcquireTexture(FlatAsset));
+    REQUIRE(resources.AcquireTexture(FlatAsset, TextureUserKind::Streamed));
     render::RenderTextureRef slots[] = {{}, {resources.TextureSlot(FlatAsset)}};
     render::RenderMaterialDesc desc = resources.materialDesc;
     desc.textures = slots;

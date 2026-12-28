@@ -1,0 +1,275 @@
+#include "LeasedTexture.h"
+
+#include <Core/Math/MathUtility.h>
+#include <Core/Move.h>
+#include <TextureStreaming/StreamingTextureFromAsset.h>
+#include <WorldIntegration/Streaming/StreamedBulkRenderStreamSource.h>
+#include <WorldIntegration/Textures/TextureRenderCache.h>
+
+// 큰 mip을 sidecar에 둔 텍스처의 등록, 사용자에게 보일 상태, mip 읽기다
+// (Docs/Design/TextureStreaming 5.7.3절).
+namespace rocks {
+
+// ---- 등록 ----
+
+uint32 TextureRenderCache::StreamedMipsOf(const Texture& asset, const Package& package) noexcept {
+    const TexturePlatformData& data = asset.platformData;
+    const uint32 optional = data.streaming.numOptionalMips;
+    if (data.mips.Size() != data.numMips || data.residentTailMips >= data.numMips) {
+        return 0;
+    }
+
+    // 쿠킹은 선택이 아닌 스트리밍 mip을 모두 같은 곳에 둔다.
+    const uint32 streamed = data.numMips - data.residentTailMips;
+    const bool sidecar =
+        optional < streamed && IsStreamingSidecar(package, data.mips[optional].bulk);
+    return sidecar ? streamed : 0;
+}
+
+Result<void> TextureRenderCache::DescribeStreaming(AssetId texture, const Texture& asset,
+                                                   Version& version,
+                                                   const graphics::TextureDesc& tail,
+                                                   render::CookedTextureIssue& issue) noexcept {
+    streaming::StreamingTextureOptions options;
+    options.revision = version.serial;
+    auto plan = streaming::MakeStreamingTextureDesc(asset, options);
+    if (!plan) {
+        return Result<void>::Failure(plan.Error());
+    }
+
+    const TexturePlatformData& data = asset.platformData;
+    const auto describe = [&](uint32 firstMip) noexcept {
+        const TextureMipData& top = data.mips[firstMip];
+        graphics::TextureDesc desc = tail;
+        desc.width = top.sizeX;
+        desc.height = top.sizeY;
+        desc.depth = data.dimension == TextureDimension::Volume ? top.sizeZ : tail.depth;
+        desc.mipLevels = data.numMips - firstMip;
+        return desc;
+    };
+    // 꼬리는 작아서 한도에 걸리지 않는다. 다 올렸을 때의 크기를 지금 본다.
+    const uint32 optional = data.streaming.numOptionalMips;
+    if (!graphics::CheckTextureLimits(device_.Caps(), describe(optional))) {
+        issue = render::CookedTextureIssue::DeviceLimit;
+        return Result<void>::Failure(ErrorCode::UnsupportedCapability);
+    }
+
+    auto pending = UniquePtr<StreamedTextureDesc>::TryMake(allocator_);
+    if (!pending) {
+        return Result<void>::Failure(pending.Error());
+    }
+
+    StreamedTextureDesc& desc = *pending.Value();
+    desc.asset = texture;
+    desc.handle = version.info.handle;
+    desc.fullDesc = describe(0);
+    desc.plan = plan.Value();
+    desc.residentMips = tail.mipLevels;
+    version.availableMips = data.numMips - optional;
+    version.pending = Move(pending.Value());
+    return Result<void>::Success();
+}
+
+Result<void> TextureRenderCache::RegisterStreaming(const Entry& entry, Version& version) noexcept {
+    if (!version.pending) {
+        return Result<void>::Success();
+    }
+
+    const UniquePtr<StreamedTextureDesc> desc = Move(version.pending);
+    version.pending.Reset();
+    // 새 판은 바꿀 때(PublishNext) 사용 기록을 잇는다.
+    desc->primary = &version == &entry.current;
+    desc->fixedMips = FixedMipsOf(entry, version);
+    auto added = streamer_.Add(*desc);
+    if (!added) {
+        return Result<void>::Failure(added.Error());
+    }
+
+    version.streamed = added.Value();
+    version.fixedMips = desc->fixedMips;
+    version.shownStreamed = IsStreamedReady(version);
+    // 이제 streamer가 센다.
+    CountBytes(version, 0);
+    return Result<void>::Success();
+}
+
+void TextureRenderCache::RemoveStreaming(Version& version) noexcept {
+    version.pending.Reset();
+    if (!version.streamed.IsNull()) {
+        version.info.baseMip = version.info.mips - streamer_.ResidentMips(version.streamed);
+        streamer_.Remove(version.streamed);
+        version.streamed = {};
+    }
+}
+
+void TextureRenderCache::CountBytes(Version& version, uint64 bytes) noexcept {
+    nonStreamingBytes_ += bytes;
+    nonStreamingBytes_ -= version.countedBytes;
+    version.countedBytes = bytes;
+}
+
+// ---- 목표와 상태 ----
+
+uint32 TextureRenderCache::ResidentMipsOf(const Version& version) const noexcept {
+    const TextureRenderInfo& info = version.info;
+    if (!version.streamed.IsNull()) {
+        return streamer_.ResidentMips(version.streamed);
+    }
+
+    return info.state == TextureRenderState::Ready ? info.mips - info.baseMip : 0;
+}
+
+uint32 TextureRenderCache::FixedMipsOf(const Entry& entry, const Version& version) const noexcept {
+    if (entry.fullUsers != 0) {
+        return version.availableMips;
+    }
+
+    return &version == entry.next.Get()
+               ? math::Min(ResidentMipsOf(entry.current), version.availableMips)
+               : 0;
+}
+
+void TextureRenderCache::UpdateFixedMips(Entry& entry) noexcept {
+    const auto update = [this, &entry](Version& version) noexcept {
+        if (!version.streamed.IsNull()) {
+            version.fixedMips = FixedMipsOf(entry, version);
+            streamer_.SetFixedMips(version.streamed, version.fixedMips);
+        }
+    };
+    update(entry.current);
+    if (entry.next) {
+        update(*entry.next);
+    }
+}
+
+bool TextureRenderCache::IsStreamedReady(const Version& version) const noexcept {
+    if (version.info.state != TextureRenderState::Ready) {
+        return false;
+    }
+
+    // 꺼져 있으면 모든 mip을 기다린다. 더 올릴 수 없으면 지금 있는 mip으로 그린다.
+    return version.streamed.IsNull() || version.shownStreamed || streamer_.IsEnabled() ||
+           streamer_.ResidentMips(version.streamed) >= version.availableMips ||
+           streamer_.HasFixedFailed(version.streamed);
+}
+
+TextureRenderInfo TextureRenderCache::InfoOf(const Version& version,
+                                             TextureUserKind kind) const noexcept {
+    TextureRenderInfo info = version.info;
+    if (version.streamed.IsNull()) {
+        return info;
+    }
+
+    const uint32 resident = streamer_.ResidentMips(version.streamed);
+    info.baseMip = info.mips - resident;
+    if (resident >= version.availableMips) {
+        return info;
+    }
+
+    if (kind == TextureUserKind::Streamed) {
+        info.state =
+            IsStreamedReady(version) ? TextureRenderState::Ready : TextureRenderState::Uploading;
+        return info;
+    }
+
+    const bool failed = streamer_.HasFixedFailed(version.streamed);
+    info.state = failed ? TextureRenderState::Failed : TextureRenderState::Uploading;
+    info.error = failed ? version.streamError : ErrorCode::None;
+    return info;
+}
+
+void TextureRenderCache::CollectChanges() noexcept {
+    // 켠 뒤로 꼬리가 보인 텍스처는, 다시 꺼도 Uploading으로 돌아가지 않는다.
+    if (streamer_.IsEnabled() != streamingSeen_) {
+        streamingSeen_ = streamer_.IsEnabled();
+        entries_.ForEach([this](const AssetId&, Entry& entry) noexcept {
+            entry.current.shownStreamed = IsStreamedReady(entry.current);
+        });
+    }
+
+    for (const StreamedTextureChange& change : streamer_.Changes()) {
+        Entry* entry = entries_.Find(change.asset);
+        if (entry == nullptr) {
+            continue;
+        }
+
+        const bool next = entry->next && entry->next->streamed == change.texture;
+        Version& version = next ? *entry->next : entry->current;
+        if (version.streamed != change.texture) {
+            continue;
+        }
+
+        if (change.error != ErrorCode::None) {
+            // 까닭은 streamer가 로그에 적었다.
+            version.streamError = change.error;
+            if (next && streamer_.HasFixedFailed(version.streamed)) {
+                // 새 판을 옛 판만큼 채우지 못했다. 다음 Update가 지운다.
+                Fail(change.asset, *entry, version, change.error, render::CookedTextureIssue::None,
+                     "streamed");
+                continue;
+            }
+        }
+
+        version.shownStreamed = IsStreamedReady(version);
+    }
+}
+
+// ---- mip 읽기 ----
+
+Result<render::RenderStreamSource*>
+TextureRenderCache::MipProvider::OpenMips(AssetId asset, render::RenderHandle texture,
+                                          uint32 firstMip, uint32 mipCount) noexcept {
+    using Opened = Result<render::RenderStreamSource*>;
+    using Source = StreamedBulkRenderStreamSource;
+    const Entry* entry = cache_.entries_.Find(asset);
+    if (entry == nullptr) {
+        return Opened::Failure(ErrorCode::NotFound);
+    }
+
+    const bool next = entry->next && entry->next->info.handle == texture;
+    const Version& version = next ? *entry->next : entry->current;
+    if (!(version.info.handle == texture)) {
+        return Opened::Failure(ErrorCode::NotFound);
+    }
+
+    // 조각 번호가 mip 번호다. 읽지 않을 mip은 0바이트로 두면 열지 않는다.
+    Array<Source::Part> parts(cache_.allocator_);
+    Result<void> listed = Result<void>::Success();
+    auto opened = WithLeasedTexture(
+        cache_.manager_, version.lease,
+        [&](const Texture& value, const Package&, const TextureLightProfile*) noexcept {
+            const Array<TextureMipData>& mips = value.platformData.mips;
+            if (firstMip >= mips.Size() || mipCount > mips.Size() - firstMip) {
+                listed = Result<void>::Failure(ErrorCode::NotFound);
+                return;
+            }
+
+            listed = parts.TryResize(firstMip + mipCount);
+            for (uint32 mip = firstMip; listed && mip < firstMip + mipCount; ++mip) {
+                parts[mip] = {mips[mip].bulk, mips[mip].byteSize};
+            }
+        });
+    if (!opened || !listed) {
+        return Opened::Failure(!opened ? opened.Error() : listed.Error());
+    }
+
+    auto source = Source::Create(cache_.allocator_, cache_.manager_, version.lease, parts.View());
+    return source ? Opened::Success(source.Value()) : Opened::Failure(source.Error());
+}
+
+Result<void> TextureRenderCache::WithPlatformData(AssetId texture, TexturePlatformDataVisitor visit,
+                                                  void* context) noexcept {
+    const Entry* entry = entries_.Find(texture);
+    if (entry == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    const AssetLease& lease = entry->current.lease;
+    if (!lease.IsValid()) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    return VisitTexturePlatformData(allocator_, manager_, lease, visit, context);
+}
+
+} // namespace rocks

@@ -115,7 +115,8 @@ void CookedTextureLibrary::Update() noexcept {
     for (Entry& entry : entries_) {
         TextureRenderInfo info;
         if (entry.state != State::Requested || !cache_.Find(entry.asset, info) ||
-            info.state == TextureRenderState::Loading) {
+            info.state == TextureRenderState::Loading ||
+            info.state == TextureRenderState::Uploading) {
             continue;
         }
 
@@ -151,7 +152,7 @@ StringView CookedTextureLibrary::PathOf(uint32 request) const noexcept {
 }
 
 Result<void> CookedTextureLibrary::InspectCookedData(uint32 request,
-                                                     TextureRenderCache::PlatformDataVisitor visit,
+                                                     TexturePlatformDataVisitor visit,
                                                      void* context) noexcept {
     if (request >= entries_.Size()) {
         return Result<void>::Failure(ErrorCode::NotReady);

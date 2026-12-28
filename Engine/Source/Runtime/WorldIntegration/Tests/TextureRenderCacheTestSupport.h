@@ -20,6 +20,24 @@ inline constexpr uint32 Mip0Bytes = Side * Side * 4;
 // 꼬리: mip 1(2×2 = 16 byte) 오프셋 0, mip 2(1×1 = 4 byte) 오프셋 16(16 byte 정렬).
 inline constexpr uint32 TailBytes = 20;
 inline constexpr uint64 TailMip2Offset = 16;
+// 만들 수 있는 가장 큰 텍스처다.
+inline constexpr uint32 MaxSide = 64;
+// 텍스처마다 바뀔 수 있는 texel byte의 시작 값의 수다.
+inline constexpr uint32 MaxContentSeed = 64;
+
+// 한 변이 side인 텍스처의 mip 수와, 그 mip 하나의 byte 수다.
+inline uint32 MipCountOf(uint32 side) noexcept {
+    uint32 count = 1;
+    for (; side > 1; side >>= 1) {
+        ++count;
+    }
+
+    return count;
+}
+
+inline uint32 MipBytesOf(uint32 side, uint32 level) noexcept {
+    return (side >> level) * (side >> level) * 4;
+}
 
 // 장면 텍스처 하나의 정의다.
 struct TextureNode {
@@ -32,6 +50,13 @@ struct TextureNode {
     // 쿠킹 알파 출력이다(판을 구별하는 데 쓴다 — TextureRenderInfo::swizzle.alpha).
     TextureSwizzle alpha = TextureSwizzle::One;
     TextureDimension dimension = TextureDimension::Texture2D;
+    // mip 0의 한 변이다. 2의 거듭제곱이고 Side 이상, MaxSide 이하다. 꼬리는 늘 작은 mip 둘이다.
+    uint32 side = Side;
+    // 참이면 꼬리가 아닌 mip을 sidecar에 둔다. 큰 mip optionalMips개는 선택 sidecar에 둔다.
+    bool sidecar = false;
+    uint32 optionalMips = 0;
+    // mip byte의 시작 값이다(판을 구별하는 데 쓴다). 꼬리가 아닌 mip의 첫 byte는 seed + mip이다.
+    uint32 seed = 0;
 };
 
 // 모든 시험 텍스처가 함께 쓰는 mip byte다.
@@ -41,7 +66,8 @@ struct TexturePayload {
 
     bool Fill() noexcept {
         bool filled = true;
-        for (uint32 index = 0; index < Mip0Bytes; ++index) {
+        const uint32 bytes = MipBytesOf(MaxSide, 0) + MaxContentSeed + MipCountOf(MaxSide);
+        for (uint32 index = 0; index < bytes; ++index) {
             filled = filled && mip0.TryPushBack(static_cast<uint8>(index)).IsOk();
         }
 
@@ -52,6 +78,11 @@ struct TexturePayload {
         return filled;
     }
 
+    // node의 mip level의 byte다. 꼬리는 tail에 있다.
+    Span<const uint8> MipBytes(const TextureNode& node, uint32 level) const noexcept {
+        return mip0.View().Slice(node.seed + level, MipBytesOf(node.side, level));
+    }
+
     Array<uint8> mip0;
     Array<uint8> tail;
 };
@@ -59,32 +90,41 @@ struct TexturePayload {
 // value를 node의 텍스처로 채운다. bulk는 패키지를 쓸 때 넘기는 원천이다.
 inline bool FillTexture(Texture2D& value, const TextureNode& node, const TexturePayload& payload,
                         asset_test::TestBulkSource& bulk) noexcept {
-    const BulkDataRef mipRef = bulk.Add(1, payload.mip0.View());
+    const uint32 mipCount = MipCountOf(node.side);
     const BulkDataRef tailRef = bulk.Add(2, payload.tail.View());
     value.availability = node.availability;
     TexturePlatformData& data = value.platformData;
     data.dimension = node.dimension;
     data.pixelFormat =
         static_cast<uint8>(graphics::PixelFormatNumber(graphics::PixelFormat::RGBA8Unorm));
-    data.sizeX = Side;
-    data.sizeY = Side;
+    data.sizeX = node.side;
+    data.sizeY = node.side;
     data.sizeZ = 1;
     data.numSlices = 1;
-    data.numMips = MipCount;
+    data.numMips = mipCount;
+    data.streaming.numOptionalMips = node.optionalMips;
     data.residentTailMips = ResidentTailMips;
     data.tailBulk = tailRef;
     data.swizzleA = node.alpha;
-    const uint32 sides[MipCount] = {Side, Side / 2, Side / 4};
-    const uint64 offsets[MipCount] = {0, 0, TailMip2Offset};
-    for (uint32 level = 0; level < MipCount; ++level) {
+    for (uint32 level = 0; level < mipCount; ++level) {
         TextureMipData mip;
-        mip.sizeX = sides[level];
-        mip.sizeY = sides[level];
+        mip.sizeX = node.side >> level;
+        mip.sizeY = node.side >> level;
         mip.sizeZ = 1;
-        mip.byteSize = static_cast<uint64>(sides[level]) * sides[level] * 4;
-        mip.tailOffset = offsets[level];
+        mip.byteSize = MipBytesOf(node.side, level);
+        mip.tailOffset = level + 1 == mipCount ? TailMip2Offset : 0;
+        if (level + ResidentTailMips < mipCount) {
+            // 꼬리의 bulk 번호가 2다.
+            const PackageBulkPlacement placement = !node.sidecar ? PackageBulkPlacement::Package
+                                                   : level < node.optionalMips
+                                                       ? PackageBulkPlacement::Optional
+                                                       : PackageBulkPlacement::Sidecar;
+            mip.bulk =
+                bulk.Add(level == 0 ? 1 : level + 2, payload.MipBytes(node, level), placement);
+        }
+
         if (level == 0) {
-            mip.bulk = node.emptyMipBulk ? BulkDataRef{} : mipRef;
+            mip.bulk = node.emptyMipBulk ? BulkDataRef{} : mip.bulk;
             mip.byteSize += node.wrongByteSize ? 1u : 0u;
         }
 

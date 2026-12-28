@@ -218,8 +218,8 @@ RenderSceneConnection::CheckMaterialTextures(const MaterialRenderInfo& info) con
         }
 
         TextureRenderInfo texture;
-        if (!resources_.FindTexture(asset, texture) || texture.refreshing ||
-            texture.state == TextureRenderState::Loading ||
+        if (!resources_.FindTexture(asset, TextureUserKind::Streamed, texture) ||
+            texture.refreshing || texture.state == TextureRenderState::Loading ||
             texture.state == TextureRenderState::Uploading) {
             return Result<void>::Failure(ErrorCode::NotReady);
         }

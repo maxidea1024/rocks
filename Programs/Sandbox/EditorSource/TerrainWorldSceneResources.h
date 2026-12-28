@@ -72,17 +72,21 @@ public:
         return true;
     }
 
-    rocks::Result<void> AcquireTexture(rocks::AssetId texture) noexcept override {
+    rocks::Result<void> AcquireTexture(rocks::AssetId texture,
+                                       rocks::TextureUserKind kind) noexcept override {
+        (void)kind;
         (void)texture;
         return rocks::Result<void>::Failure(rocks::ErrorCode::NotFound);
     }
 
-    void ReleaseTexture(rocks::AssetId texture) noexcept override {
+    void ReleaseTexture(rocks::AssetId texture, rocks::TextureUserKind kind) noexcept override {
+        (void)kind;
         (void)texture;
     }
 
-    bool FindTexture(rocks::AssetId texture,
+    bool FindTexture(rocks::AssetId texture, rocks::TextureUserKind kind,
                      rocks::TextureRenderInfo& out) const noexcept override {
+        (void)kind;
         (void)texture;
         (void)out;
         return false;

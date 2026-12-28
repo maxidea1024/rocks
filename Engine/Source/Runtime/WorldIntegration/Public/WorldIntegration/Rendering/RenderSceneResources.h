@@ -78,9 +78,11 @@ public:
     virtual Result<void> AcquireMaterial(AssetId material) noexcept = 0;
     virtual void ReleaseMaterial(AssetId material) noexcept = 0;
     virtual bool FindMaterial(AssetId material, MaterialRenderInfo& out) const noexcept = 0;
-    virtual Result<void> AcquireTexture(AssetId texture) noexcept = 0;
-    virtual void ReleaseTexture(AssetId texture) noexcept = 0;
-    virtual bool FindTexture(AssetId texture, TextureRenderInfo& out) const noexcept = 0;
+    // kind는 mip이 덜 올라온 텍스처를 쓸 수 있는지다(TextureUserKind). 세 함수에 같은 값을 준다.
+    virtual Result<void> AcquireTexture(AssetId texture, TextureUserKind kind) noexcept = 0;
+    virtual void ReleaseTexture(AssetId texture, TextureUserKind kind) noexcept = 0;
+    virtual bool FindTexture(AssetId texture, TextureUserKind kind,
+                             TextureRenderInfo& out) const noexcept = 0;
     // sparse volume texture(Renderer 48.9절 10 — SVT3b)다. NoteSparseVolumeTextureAddSent는 그
     // desc를 실은 추가를 BuildFrame이 packet에 넣었을 때(제출 전) 한 번,
     // NoteSparseVolumeTextureAddUnsent는 그 packet이 거부됐을 때(Commit(false)) 한 번이다

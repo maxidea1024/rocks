@@ -68,6 +68,8 @@ struct FakeResources final : public RenderSceneResources {
     struct Entry {
         AssetId asset{};
         int32 users = 0;
+        // users 가운데 Streamed 사용자의 수다. 텍스처에만 쓴다.
+        int32 streamedUsers = 0;
         int32 releases = 0;
         MaterialRenderState state = MaterialRenderState::Loading;
         TextureRenderState textureState = TextureRenderState::Loading;
@@ -281,15 +283,26 @@ struct FakeResources final : public RenderSceneResources {
         return true;
     }
 
-    Result<void> AcquireTexture(AssetId texture) noexcept override {
-        return Acquire(texture);
+    Result<void> AcquireTexture(AssetId texture, TextureUserKind kind) noexcept override {
+        auto acquired = Acquire(texture);
+        if (acquired) {
+            Ensure(texture).streamedUsers += kind == TextureUserKind::Streamed ? 1 : 0;
+        }
+
+        return acquired;
     }
 
-    void ReleaseTexture(AssetId texture) noexcept override {
+    void ReleaseTexture(AssetId texture, TextureUserKind kind) noexcept override {
+        // 잡을 때와 같은 종류로 놓아야 한다.
+        Entry& entry = Ensure(texture);
+        const bool streamed = kind == TextureUserKind::Streamed;
+        CHECK(streamed ? entry.streamedUsers > 0 : entry.users > entry.streamedUsers);
+        entry.streamedUsers -= streamed ? 1 : 0;
         Release(texture);
     }
 
-    bool FindTexture(AssetId texture, TextureRenderInfo& out) const noexcept override {
+    bool FindTexture(AssetId texture, TextureUserKind,
+                     TextureRenderInfo& out) const noexcept override {
         const Entry* entry = Find(texture);
         if (entry == nullptr) {
             return false;

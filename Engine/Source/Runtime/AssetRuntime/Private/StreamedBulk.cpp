@@ -6,6 +6,7 @@
 #include <Core/Move.h>
 #include <Platform/Atomics.h>
 #include <Platform/Fatal.h>
+#include <Platform/Sync/ParkingLot.h>
 
 #include <string.h>
 #include <ContentHashing/ContentHasher.h>
@@ -812,6 +813,36 @@ void StreamedBulk::Drop() noexcept {
         file_ = nullptr;
         rawBytes_ = 0;
     }
+}
+
+Result<void> StreamedBulk::ReadBlocking(uint64 offset, Span<uint8> destination) noexcept {
+    // 기다리던 쪽이 돌아가면 waiter는 사라진다. 그래서 깨우는 쪽은 done을 쓴 뒤로 주소만 쓴다
+    // (ManualResetEvent는 Signal이 끝나기 전에 없애면 안 된다).
+    struct Waiter {
+        platform::Atomic<bool> done{false};
+        ErrorCode error = ErrorCode::None;
+    } waiter;
+    const auto finish = [](void* context, const BulkReadResult& result) noexcept {
+        auto& self = *static_cast<Waiter*>(context);
+        self.error = result.error;
+        self.done.Store<platform::MemoryOrder::Release>(true);
+        (void)platform::ParkingLot::WakeAll(&self.done);
+    };
+    auto handle = Read(offset, destination, BulkReadPriority::Critical, finish, &waiter);
+    if (!handle) {
+        return Result<void>::Failure(handle.Error());
+    }
+
+    // callback은 정확히 한 번 온다. 시간 제한 없이 기다린다.
+    const auto isPending = [&waiter]() noexcept {
+        return !waiter.done.Load<platform::MemoryOrder::Acquire>();
+    };
+    while (isPending()) {
+        (void)platform::ParkingLot::Wait(&waiter.done, isPending, []() noexcept {});
+    }
+
+    return waiter.error == ErrorCode::None ? Result<void>::Success()
+                                           : Result<void>::Failure(waiter.error);
 }
 
 Result<BulkReadHandle> StreamedBulk::Read(uint64 offset, Span<uint8> destination,
