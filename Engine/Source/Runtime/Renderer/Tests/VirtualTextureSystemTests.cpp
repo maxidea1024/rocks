@@ -468,6 +468,61 @@ TEST(VirtualTextureSystemUsesLeftoverBudgetForContinuousUpdates) {
     CHECK(test.Targets(id, {0, 3, 3}));
 }
 
+// 늘 갱신하는 타일을 다시 그리다 실패하면 반쯤 그린 내용일 수 있다. 차례를 기다리지 않고 다시
+// 그린다.
+TEST(VirtualTextureSystemRedrawsAFailedContinuousUpdate) {
+    Fixture test;
+    test.budget.continuousUpdates = 1;
+    VirtualTextureDesc desc = DescOf(test.pool, 4, 4, 2);
+    desc.continuousUpdate = true;
+    const VirtualTextureId id = test.AddReady(desc);
+    test.Select();
+    REQUIRE((test.targets.Size() == 1 && test.system.Statistics().continuous == 1));
+    test.system.Complete(SceneA, false);
+    const VirtualTextureTile& root = test.system.Pool(test.pool)->Tile(test.Tile(id, {2, 0, 0}));
+    CHECK((root.dirty == VirtualTextureDirty::Normal && root.dirtyFrame == test.frame));
+    test.Step();
+    CHECK((test.targets.Size() == 1 && test.system.Statistics().redrawn == 1));
+    CHECK(root.dirty == VirtualTextureDirty::None);
+}
+
+// 덜 그린 페이지의 미리 부르기는 끝나지 않는다. 그래서 보이지 않아도 다시 그릴 때까지 남는다.
+TEST(VirtualTextureSystemKeepsIncompletePagesOfAPreload) {
+    Fixture test;
+    test.budget.pages = 4;
+    test.budget.dirtyKeepFrames = 2;
+    const VirtualTextureId id = test.AddReady(DescOf(test.pool, 4, 4, 2));
+    const auto preload = test.system.Preload(id, RegionOf(0.05f, 0.05f, 0.06f, 0.06f), 0);
+    REQUIRE(preload.IsOk());
+    const VirtualTexturePage page{0, 0, 0};
+    test.Step();
+    REQUIRE(test.Targets(id, page));
+    test.system.SetIncomplete(id, page, true);
+    for (uint32 step = 0; step < 20; ++step) {
+        test.Step();
+    }
+
+    CHECK(test.system.IsPreloading(preload.Value()));
+    // 물린 다시 그리기는 덜 그린 채로 되돌린다.
+    test.system.InvalidatePage(id, page, VirtualTextureDirty::Normal, test.frame);
+    test.Select();
+    REQUIRE(test.Targets(id, page));
+    test.system.SetIncomplete(id, page, false);
+    test.system.Complete(SceneA, false);
+    CHECK(test.system.Pool(test.pool)->Tile(test.Tile(id, page)).isIncomplete);
+
+    test.Select();
+    REQUIRE(test.Targets(id, page));
+    test.system.SetIncomplete(id, page, false);
+    test.system.Complete(SceneA, true);
+    test.Step();
+    CHECK(!test.system.IsPreloading(preload.Value()) && test.Tile(id, page) != NoTile);
+    // 없는 페이지에는 아무 일도 없다.
+    test.system.SetIncomplete(id, {0, 3, 3}, true);
+    test.system.SetIncomplete(VirtualTextureId{}, page, true);
+    CHECK(!test.system.Pool(test.pool)->Tile(test.Tile(id, page)).isIncomplete);
+}
+
 TEST(VirtualTextureSystemRedoesTheWorkOfAFailedGraph) {
     Fixture test;
     const VirtualTextureId id = test.Add(DescOf(test.pool, 4, 4, 2));

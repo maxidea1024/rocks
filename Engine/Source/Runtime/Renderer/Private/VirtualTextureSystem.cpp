@@ -365,6 +365,15 @@ void VirtualTextureSystem::InvalidatePage(VirtualTextureId texture, const Virtua
     }
 }
 
+void VirtualTextureSystem::SetIncomplete(VirtualTextureId texture, const VirtualTexturePage& page,
+                                         bool isIncomplete) noexcept {
+    Texture* const entry = textures_.Find(texture.slot);
+    const uint32 tile = entry == nullptr ? VirtualTexturePageMap::NoTile : entry->pages.Find(page);
+    if (tile != VirtualTexturePageMap::NoTile) {
+        PoolOf(*entry).SetIncomplete(tile, isIncomplete);
+    }
+}
+
 Result<VirtualTexturePreloadId> VirtualTextureSystem::Preload(VirtualTextureId texture,
                                                               const VirtualTextureRegion& region,
                                                               uint32 level) noexcept {
@@ -639,8 +648,15 @@ Result<void> VirtualTextureSystem::CollectPreloads(const RenderSceneId& scene,
             ++statistics_.requested;
             if (const uint32 tile = texture.pages.Find(page);
                 tile != VirtualTexturePageMap::NoTile) {
-                PoolOf(texture).Touch(tile, frame);
-                (void)remaining.TryRemoveAtSwap(entry);
+                VirtualTexturePool& pool = PoolOf(texture);
+                pool.Touch(tile, frame);
+                if (pool.Tile(tile).isIncomplete) {
+                    // 기다리는 것이 끝나 다시 그릴 때까지 놓지 않는다.
+                    ++entry;
+                } else {
+                    (void)remaining.TryRemoveAtSwap(entry);
+                }
+
                 continue;
             }
 
@@ -727,8 +743,15 @@ Result<void> VirtualTextureSystem::Redraw(VirtualTexturePoolId poolId, uint32 ti
     const VirtualTextureTile& entry = pool.Tile(tile);
     Pending pending;
     pending.target = VirtualTexturePageTarget{entry.owner, poolId, tile, entry.page};
+    pending.isIncomplete = entry.isIncomplete;
     pending.dirty = entry.dirty;
     pending.dirtyFrame = entry.dirtyFrame;
+    if (entry.dirty == VirtualTextureDirty::None) {
+        // 늘 갱신하는 타일이다. 물리면 반쯤 그린 내용일 수 있으므로 다시 그려야 한다.
+        pending.dirty = VirtualTextureDirty::Normal;
+        pending.dirtyFrame = frame;
+    }
+
     if (auto pushed = pending_.TryPushBack(pending); !pushed) {
         return pushed;
     }
@@ -1022,6 +1045,7 @@ void VirtualTextureSystem::Abandon(const Pending& pending) noexcept {
     if (pending.mapped) {
         DropTile(pool, pending.target.tile);
     } else {
+        pool.SetIncomplete(pending.target.tile, pending.isIncomplete);
         pool.MarkDirty(pending.target.tile, pending.dirty, pending.dirtyFrame);
     }
 }

@@ -113,8 +113,8 @@ public:
         textures_.Fail(scene);
     }
 
-    // 장면의 페이지를 error로 그리지 못했다. Fail하고 Error를 남긴다. 프레임마다 이어지는 실패는
-    // 처음 한 번만 남긴다.
+    // 장면의 페이지를 error로 그리지 못했다. Fail하고 Error를 남긴다. 그 장면이 다시 성공할 때까지
+    // 이어지는 실패는 처음 한 번만 남긴다.
     void FailPages(const RenderSceneId& scene, ErrorCode error) noexcept;
 
     // 그래프의 결과를 알린다. Update하지 않은 프레임에 불러도 된다.
@@ -162,6 +162,16 @@ private:
         VirtualTexturePageRef page;
     };
 
+    // FailPages한 뒤 아직 성공하지 못한 장면이다.
+    struct FailingScene {
+        RenderSceneId scene;
+        // 이 프레임에 다시 골랐고 아직 실패하지 않았다.
+        bool isRetried = false;
+    };
+
+    // 없으면 null이다.
+    FailingScene* FindFailing(const RenderSceneId& scene) noexcept;
+
     // 프레임에 한 번 돈다.
     void BeginFrame(const SceneGpuFrame& frame) noexcept;
 
@@ -172,14 +182,12 @@ private:
     Array<RuntimeVirtualTexturePaint> paints_;
     RuntimeVirtualTextureWaits waits_;
     Array<DrawnPage> drawn_;
+    Array<FailingScene> failingScenes_;
     uint32 drawFailures_ = 0;
     // BeginFrame을 부른 프레임이다.
     uint64 frame_ = 0;
     // BeginFrame 뒤 Complete를 기다린다.
     bool isPending_ = false;
-    // FailPages를 부른 마지막 프레임이다. 없으면 hasFailedPages_가 거짓이다.
-    uint64 failedFrame_ = 0;
-    bool hasFailedPages_ = false;
     bool isOpen_ = false;
 };
 

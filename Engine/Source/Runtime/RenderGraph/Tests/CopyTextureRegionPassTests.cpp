@@ -135,10 +135,10 @@ TEST(RenderGraph_CopyTextureRegionLeavesTheAttachment) {
     CHECK(bench.device.ValidationErrorCount() == 0);
 }
 
-// 그래프 안에서 만든 압축 텍스처를 복사로 채워 읽는다. heap 자리를 나눠 쓰지 않고, 업로드와 그
-// 밖의 쓰기는 받지 않는다.
+// 그래프 안에서 만든 압축 텍스처를 복사로 채워 읽는다. heap 자리를 나눠 쓰지 않는다.
 TEST(RenderGraph_CopyFilledTexture) {
     GraphBench bench;
+    bench.device.MutableCaps().features.textureRegionCopyReinterpret = true;
     RenderGraph graph(bench.Next());
     graphics::TextureDesc filled;
     filled.width = RegionSide;
@@ -151,9 +151,6 @@ TEST(RenderGraph_CopyFilledTexture) {
     auto source = graph.CreateTexture(blocks, "Blocks");
     auto target = graph.CreateTexture(TargetDesc(RegionSide), "Target");
     REQUIRE((destination && source && target));
-    const uint8 bytes[RegionSide * RegionSide / 2] = {};
-    CHECK(graph.UploadTexture(destination.Value(), 0, Span<const uint8>(bytes)).Error() ==
-          ErrorCode::Unsupported);
     AddRegionDraw(graph, source.Value());
     const TextureCopyRegion region = Tile({0, 0}, {0, 0});
     REQUIRE(AddCopyTextureRegionPass(graph, RegionCopyName, destination.Value(), source.Value(),
@@ -168,8 +165,25 @@ TEST(RenderGraph_CopyFilledTexture) {
     CHECK(bench.device.ValidationErrorCount() == 0);
 }
 
+// 업로드와 그 밖의 쓰기는 받지 않는다.
 TEST(RenderGraph_CopyFilledTextureRejectsOtherWrites) {
     GraphBench bench;
+    {
+        RenderGraph graph(bench.Next());
+        graphics::TextureDesc blocks;
+        blocks.width = RegionSide;
+        blocks.height = RegionSide;
+        blocks.format = PixelFormat::BC1Unorm;
+        blocks.usage = graphics::TextureUsage::CopyDestination;
+        auto texture = graph.CreateTexture(blocks, "Filled");
+        REQUIRE(texture);
+        const uint8 bytes[RegionSide * RegionSide / 2] = {};
+        CHECK(graph.UploadTexture(texture.Value(), 0, Span<const uint8>(bytes)).Error() ==
+              ErrorCode::Unsupported);
+        // 거절한 선언은 그래프의 오류로 남는다.
+        CHECK(!graph.Execute());
+    }
+
     RenderGraph graph(bench.Next());
     graphics::TextureDesc filled = TargetDesc(RegionSide);
     filled.usage = graphics::TextureUsage::CopyDestination;
@@ -179,7 +193,7 @@ TEST(RenderGraph_CopyFilledTextureRejectsOtherWrites) {
     target.RenderTarget(texture.Value());
     CHECK(!graph.AddPass(RegionDrawName, GraphPassKind::Raster, GraphPassFlags::HasSideEffects,
                          target, [](GraphPassContext& pass) noexcept { pass.Commands().Draw(3); }));
-    CHECK(ContainsText(graph.LastError(), "only copy passes fill it"));
+    CHECK(ContainsText(graph.LastError(), "is not a render target graph texture"));
     GraphPassAccesses storage(graph);
     storage.Texture(texture.Value(), ResourceAccess::UavCompute);
     CHECK(!graph.AddPass(RegionDrawName, GraphPassKind::Compute, GraphPassFlags::HasSideEffects,

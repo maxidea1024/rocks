@@ -43,7 +43,20 @@ VirtualTexturePoolLayout SmallLayout(uint32 layers = 1) noexcept {
 
 // 받은 페이지를 적고, 풀에 쓰는 pass를 하나 더한다.
 struct RecordingProducer final : public VirtualTextureProducer {
-    explicit RecordingProducer(Allocator& allocator) noexcept : pages(allocator) {
+    explicit RecordingProducer(Allocator& allocator) noexcept
+        : pages(allocator), lastLayers(allocator) {
+    }
+
+    // layers에 쓰는 pass 하나를 더한다.
+    static Result<void> Write(RenderGraph& graph, Span<const GraphTexture> layers) noexcept {
+        GraphPassAccesses accesses(graph);
+        for (const GraphTexture& layer : layers) {
+            accesses.Texture(layer, graphics::ResourceAccess::CopyDestination);
+        }
+
+        auto pass = graph.AddPass(PatternName, GraphPassKind::Copy, GraphPassFlags::None, accesses,
+                                  [](GraphPassContext&) noexcept {});
+        return pass ? Result<void>::Success() : Result<void>::Failure(pass.Error());
     }
 
     bool Prepare(const VirtualTexturePage&) noexcept override {
@@ -61,29 +74,32 @@ struct RecordingProducer final : public VirtualTextureProducer {
 
             lastOrigin = context.TileOrigin(target.tile);
             lastTile = target.tile;
+            lastPool = target.pool;
+        }
+
+        lastLayers.Clear();
+        if (auto kept = lastLayers.TryAppend(context.layers); !kept) {
+            return kept;
         }
 
         if (error != ErrorCode::None) {
             return Result<void>::Failure(error);
         }
 
-        GraphPassAccesses accesses(context.graph);
-        for (const GraphTexture& layer : context.layers) {
-            accesses.Texture(layer, graphics::ResourceAccess::CopyDestination);
-        }
-
-        auto pass = context.graph.AddPass(PatternName, GraphPassKind::Copy, GraphPassFlags::None,
-                                          accesses, [](GraphPassContext&) noexcept {});
-        return pass ? Result<void>::Success() : Result<void>::Failure(pass.Error());
+        return isDeferred ? Result<void>::Success() : Write(context.graph, context.layers);
     }
 
     bool ready = true;
+    // pass를 더하지 않고 나중에 더할 것처럼 성공한다.
+    bool isDeferred = false;
     ErrorCode error = ErrorCode::None;
     uint32 calls = 0;
     usize layerCount = 0;
     IntVec2 lastOrigin{-1, -1};
     uint32 lastTile = 0;
+    VirtualTexturePoolId lastPool;
     Array<VirtualTexturePage> pages;
+    Array<GraphTexture> lastLayers;
 };
 
 struct Bench {
@@ -119,6 +135,11 @@ struct Bench {
         auto added = textures.Add(graphs.device, layout, desc, graphs.frame);
         CHECK(added.IsOk());
         return added ? added.Value() : VirtualTextureId{};
+    }
+
+    SceneGpuFrame FrameOf(RenderGraph& graph) noexcept {
+        return SceneGpuFrame{graphs.device, graphs.handles, graph,       cache,
+                             shaders.set,   retired,        graphs.frame};
     }
 
     // 프레임 하나를 돈다. shown의 묶음과 view 0의 피드백을 남긴다. 그래프까지 성공했는지를
@@ -442,6 +463,93 @@ TEST(VirtualTextureGpu_ProducerErrorsFailTheFrame) {
     REQUIRE(bench.Frame(id));
     CHECK(bench.Draws() == 3);
     REQUIRE(bench.Frame(id));
+    CHECK(bench.binding.ready);
+}
+
+// 아무도 쓰지 않은 텍스처를 내보내면 그래프 전체가 실패한다. 생산자가 새 풀에 쓰기 전에 실패하거나
+// 나중에 쓰기로 하고 쓰지 않아도 장면의 다른 pass는 돌아야 한다.
+TEST(VirtualTextureGpu_AFailureBeforeTheFirstWriteLeavesTheGraphIntact) {
+    for (const bool isDeferred : {false, true}) {
+        Bench bench;
+        REQUIRE(bench.opened);
+        RecordingProducer producer(bench.graphs.allocator);
+        producer.error = isDeferred ? ErrorCode::None : ErrorCode::IoError;
+        producer.isDeferred = isDeferred;
+        const VirtualTextureId id = bench.Add(producer, 4, 2, GpuScene, SmallLayout(2));
+        for (uint32 step = 0; step < 2; ++step) {
+            RenderGraph graph(bench.graphs.Next());
+            const SceneGpuFrame frame = bench.FrameOf(graph);
+            bench.textures.BeginFrame(frame);
+            bench.textures.Update(GpuScene, frame.number);
+            CHECK(bench.textures.AddPasses(frame, GpuScene).IsOk() == isDeferred);
+            bench.textures.Fail(GpuScene);
+            const auto bound = bench.textures.Binding(frame, id);
+            CHECK((bound.IsOk() && !bound.Value().ready));
+            const bool executed = graph.Execute().IsOk();
+            CHECK(executed);
+            bench.textures.Complete(executed);
+        }
+
+        producer.error = ErrorCode::None;
+        producer.isDeferred = false;
+        REQUIRE((bench.Frame(id) && bench.Frame(id)));
+        CHECK(bench.binding.ready);
+    }
+}
+
+// 나중에 쓰는 쪽은 쓴 layer만 다음 프레임에 이어진다.
+TEST(VirtualTextureGpu_KeepsOnlyTheLayersThatWereWritten) {
+    Bench bench;
+    REQUIRE(bench.opened);
+    RecordingProducer producer(bench.graphs.allocator);
+    producer.isDeferred = true;
+    const VirtualTextureId id = bench.Add(producer, 4, 2, GpuScene, SmallLayout(2));
+    {
+        RenderGraph graph(bench.graphs.Next());
+        const SceneGpuFrame frame = bench.FrameOf(graph);
+        bench.textures.BeginFrame(frame);
+        bench.textures.Update(GpuScene, frame.number);
+        REQUIRE(bench.textures.AddPasses(frame, GpuScene));
+        REQUIRE(producer.lastLayers.Size() == 2);
+        REQUIRE(RecordingProducer::Write(graph, producer.lastLayers.View().Left(1)));
+        REQUIRE(bench.textures.KeepLayers(frame, producer.lastPool));
+        // 두 번 불러도 한 번만 내보낸다.
+        REQUIRE(bench.textures.KeepLayers(frame, producer.lastPool));
+        bench.textures.Fail(GpuScene);
+        const bool executed = graph.Execute().IsOk();
+        CHECK(executed);
+        bench.textures.Complete(executed);
+    }
+
+    producer.isDeferred = false;
+    REQUIRE((bench.Frame(id) && bench.Frame(id)));
+    CHECK(bench.binding.ready);
+}
+
+// 잃은 풀을 비울 메모리도 없으면 그 풀만 쓰지 못하고 그래프는 돈다.
+TEST(VirtualTextureGpu_ALostPoolThatCannotBeEmptiedLeavesTheGraphIntact) {
+    Bench bench;
+    REQUIRE(bench.opened);
+    RecordingProducer producer(bench.graphs.allocator);
+    const VirtualTextureId id = bench.Add(producer);
+    bench.graphs.device.SetCreateTextureError(ErrorCode::OutOfMemory);
+    CHECK(!bench.Frame(id));
+    bench.graphs.device.SetCreateTextureError(ErrorCode::None);
+    {
+        RenderGraph graph(bench.graphs.Next());
+        const SceneGpuFrame frame = bench.FrameOf(graph);
+        bench.textureMemory.FailFromAttempt(1);
+        bench.textures.BeginFrame(frame);
+        bench.textureMemory.DisableFailure();
+        bench.textures.Update(GpuScene, frame.number);
+        CHECK(bench.textures.AddPasses(frame, GpuScene).Error() == ErrorCode::NotReady);
+        bench.textures.Fail(GpuScene);
+        const bool executed = graph.Execute().IsOk();
+        CHECK(executed);
+        bench.textures.Complete(executed);
+    }
+
+    REQUIRE((bench.Frame(id) && bench.Frame(id)));
     CHECK(bench.binding.ready);
 }
 

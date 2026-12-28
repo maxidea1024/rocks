@@ -401,6 +401,11 @@ public:
     //   }
     GraphTexture FindImportedTexture(RenderHandle handle) const noexcept;
 
+    // texture에 쓰는 pass나 업로드를 이미 선언했는가다. 들인 자원은 늘 참이다. 다른 그래프의 것과
+    // null이면 거짓이다. 만든 자원을 내보내기 전에 본다. 아무도 쓰지 않은 것을 내보내면 그래프
+    // 전체가 실패하기 때문이다.
+    bool IsProduced(GraphTexture texture) const noexcept;
+
     // 자원을 그래프 밖으로 내보낸다(7.4절, history 경로). 그래프가 끝날 때 finalAccess로 바꾸고,
     // 만든 자원이면 그 풀 자원을 새 렌더 handle에 잇는다(돌려준 handle은 Execute가 성공하면 Ready,
     // 실패하면 Failed가 된다). 자원은 풀 소속 그대로이고 풀이 그 handle의 Retire 대행자다(결정

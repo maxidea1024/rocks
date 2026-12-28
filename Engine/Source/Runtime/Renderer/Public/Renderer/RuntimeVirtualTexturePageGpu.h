@@ -6,6 +6,7 @@
 #include <Core/Result.h>
 #include <RenderData/VirtualTextureEnums.h>
 #include <RenderGraph/GraphTypes.h>
+#include <Renderer/PassFailureStreak.h>
 #include <Renderer/PostShaderPass.h>
 #include <Renderer/RuntimeVirtualTexturePageGrid.h>
 #include <Renderer/RuntimeVirtualTexturePageTargets.h>
@@ -79,7 +80,7 @@ public:
                                 Span<const VirtualTexturePageTarget> pages) noexcept;
 
     // 끝난 그래프에서 자원을 묶지 못해 건너뛴 압축과 정리의 수다. 읽으면 0이 된다. 0이 아니면 그
-    // 그래프가 풀에 넣은 타일을 믿지 않는다.
+    // 그래프가 풀에 넣은 타일을 믿지 않는다. 프레임마다 이어지면 Error는 처음 한 번만 남는다.
     uint32 TakeFailures() noexcept;
 
 private:
@@ -113,8 +114,7 @@ private:
     ShaderSet* shaders_ = nullptr;
     // 종류마다 BC 압축, ETC 압축, 정리의 순서다.
     StoreShader store_[VirtualTextureContentCount * 3];
-    // pass가 더한다(atomic).
-    uint32 failures_ = 0;
+    PassFailureStreak failures_;
 };
 
 } // namespace rocks::render

@@ -853,6 +853,16 @@ GraphTexture RenderGraph::FindImportedTexture(RenderHandle handle) const noexcep
     return {};
 }
 
+bool RenderGraph::IsProduced(GraphTexture texture) const noexcept {
+    if (state_ == nullptr || texture.graph != state_->serial ||
+        texture.index >= state_->resources.Size()) {
+        return false;
+    }
+
+    const ResourceRecord& known = state_->resources[texture.index];
+    return known.kind == GraphResourceKind::Texture && known.produced;
+}
+
 Result<RenderHandle> RenderGraph::ExportTexture(GraphTexture texture,
                                                 ResourceAccess finalAccess) noexcept {
     if (state_ == nullptr) {

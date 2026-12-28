@@ -164,11 +164,16 @@ public:
     void InvalidatePage(VirtualTextureId texture, const VirtualTexturePage& page,
                         VirtualTextureDirty dirty, uint64 frame) noexcept;
 
-    // region을 덮는 level의 페이지를 미리 만든다. 페이지마다 한 번씩 만들면 끝난다. 만든 페이지는
-    // 붙잡지 않으므로, 풀이 모자라면 끝날 때 이미 빠진 것이 있을 수 있다. 붙잡으면 뒤에 더한 가상
-    // 텍스처의 잠글 페이지와 서로 막혀 둘 다 끝나지 않는다.
-    // 오류: 없는 가상 텍스처면 StaleHandle, level이나 region이 맞지 않으면 InvalidArgument, 끝나지
-    // 않은 다른 미리 부르기와 합쳐 잠그지 않은 타일보다 많으면 CapacityExceeded, 할당 실패.
+    // 페이지를 덜 그렸는지 적는다. 덜 그린 페이지의 미리 부르기는 끝나지 않으므로, 보이지 않아도
+    // 다시 그릴 때까지 풀에 남는다. 풀에 없으면 아무것도 하지 않는다.
+    void SetIncomplete(VirtualTextureId texture, const VirtualTexturePage& page,
+                       bool isIncomplete) noexcept;
+
+    // region을 덮는 level의 페이지를 미리 만든다. 페이지마다 온전히 한 번씩 만들면 끝난다. 만든
+    // 페이지는 붙잡지 않으므로, 풀이 모자라면 끝날 때 이미 빠진 것이 있을 수 있다. 붙잡으면 뒤에
+    // 더한 가상 텍스처의 잠글 페이지와 서로 막혀 둘 다 끝나지 않는다. 오류: 없는 가상 텍스처면
+    // StaleHandle, level이나 region이 맞지 않으면 InvalidArgument, 끝나지 않은 다른 미리 부르기와
+    // 합쳐 잠그지 않은 타일보다 많으면 CapacityExceeded, 할당 실패.
     Result<VirtualTexturePreloadId>
     Preload(VirtualTextureId texture, const VirtualTextureRegion& region, uint32 level) noexcept;
 
@@ -285,6 +290,8 @@ private:
         VirtualTexturePageTarget target;
         // 새로 이은 페이지인지다. 아니면 다시 그리는 타일이다.
         bool mapped = false;
+        // 다시 그리기를 물릴 때 되돌릴 것이다.
+        bool isIncomplete = false;
         VirtualTextureDirty dirty = VirtualTextureDirty::None;
         uint64 dirtyFrame = 0;
     };

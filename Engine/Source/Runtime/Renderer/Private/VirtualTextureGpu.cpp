@@ -536,7 +536,7 @@ void VirtualTextureGpu::RefreshPools(const SceneGpuFrame& frame) noexcept {
         if (reset) {
             ReleaseLayers(pool, frame.retired);
         } else {
-            // 잃은 텍스처를 가진 채 두면 이 프레임의 그래프가 들이다가 실패하고, 다음 프레임에 다시
+            // 잃은 텍스처를 가진 채 둔다. 이 프레임에는 OpenLayers가 거절하고, 다음 프레임에 다시
             // 비운다.
             Log::Error(LogRenderer, "Virtual texture pool could not be emptied: {Error}",
                        ErrorCodeName(reset.Error()));
@@ -691,6 +691,11 @@ Result<void> VirtualTextureGpu::OpenLayers(const SceneGpuFrame& frame, PoolState
     const uint32 padded = pool.layout.PaddedTileSize();
     for (uint32 layer = 0; layer < pool.layout.layerCount; ++layer) {
         if (!pool.layers[layer].IsNull()) {
+            // 그래프의 오류는 남아 그래프 전체를 실패시키므로 들이기 전에 본다.
+            if (!IsReady(frame.handles, pool.layers[layer])) {
+                return Result<void>::Failure(ErrorCode::NotReady);
+            }
+
             auto imported = frame.graph.ImportTexture(pool.layers[layer], PoolLabel);
             if (!imported) {
                 return Result<void>::Failure(imported.Error());
@@ -710,16 +715,33 @@ Result<void> VirtualTextureGpu::OpenLayers(const SceneGpuFrame& frame, PoolState
             return Result<void>::Failure(created.Error());
         }
 
-        auto exported = frame.graph.ExportTexture(created.Value());
-        if (!exported) {
-            return Result<void>::Failure(exported.Error());
-        }
-
-        pool.layers[layer] = exported.Value();
         pool.graphLayers[layer] = created.Value();
     }
 
     pool.graphFrame = frame.number;
+    return Result<void>::Success();
+}
+
+Result<void> VirtualTextureGpu::KeepLayers(const SceneGpuFrame& frame,
+                                           VirtualTexturePoolId id) noexcept {
+    PoolState* const pool = FindPool(id);
+    if (pool == nullptr || pool->graphFrame != frame.number) {
+        return Result<void>::Success();
+    }
+
+    for (uint32 layer = 0; layer < pool->layout.layerCount; ++layer) {
+        if (!pool->layers[layer].IsNull() || !frame.graph.IsProduced(pool->graphLayers[layer])) {
+            continue;
+        }
+
+        auto exported = frame.graph.ExportTexture(pool->graphLayers[layer]);
+        if (!exported) {
+            return Result<void>::Failure(exported.Error());
+        }
+
+        pool->layers[layer] = exported.Value();
+    }
+
     return Result<void>::Success();
 }
 
@@ -747,12 +769,7 @@ Result<void> VirtualTextureGpu::OpenPageTable(const SceneGpuFrame& frame,
         return Result<void>::Failure(created.Error());
     }
 
-    auto exported = frame.graph.ExportTexture(created.Value());
-    if (!exported) {
-        return Result<void>::Failure(exported.Error());
-    }
-
-    texture.pageTable = exported.Value();
+    // 내보내는 것은 UpdatePageTable이 지우는 pass를 더한 뒤다.
     texture.graphTable = created.Value();
     texture.graphFrame = frame.number;
     system_.RequestTableRebuild(texture.id);
@@ -797,6 +814,10 @@ Result<void> VirtualTextureGpu::ProduceTiles(const SceneGpuFrame& frame,
             Log::Error(LogRenderer, "Virtual texture pages could not be drawn: {Error}",
                        ErrorCodeName(drawn.Error()));
             return drawn;
+        }
+
+        if (auto kept = KeepLayers(frame, texture.desc.pool); !kept) {
+            return kept;
         }
     }
 
@@ -873,7 +894,7 @@ Result<void> VirtualTextureGpu::UpdatePageTable(const SceneGpuFrame& frame,
         record.pipeline = pipeline.Value();
         record.resourceMap = pageTableMap_.Get();
         record.parameters = parameters;
-        record.failures = &tableFailures_;
+        record.failures = tableFailures_.Counter();
     }
 
     for (uint32 mip = 0; mip <= texture.desc.maxLevel; ++mip) {
@@ -911,6 +932,15 @@ Result<void> VirtualTextureGpu::UpdatePageTable(const SceneGpuFrame& frame,
                        frame.graph.LastError());
             return Result<void>::Failure(added.Error());
         }
+    }
+
+    if (texture.pageTable.IsNull()) {
+        auto exported = frame.graph.ExportTexture(texture.graphTable);
+        if (!exported) {
+            return Result<void>::Failure(exported.Error());
+        }
+
+        texture.pageTable = exported.Value();
     }
 
     return Result<void>::Success();
@@ -1109,7 +1139,7 @@ void VirtualTextureGpu::Fail(const RenderSceneId& scene) noexcept {
 
 void VirtualTextureGpu::Complete(bool succeeded) noexcept {
     // 그래프는 pass 안의 실패를 모른다. 고치지 못한 테이블은 실패한 그래프처럼 처음부터 다시 쓴다.
-    if (platform::AtomicExchange(&tableFailures_, 0u) != 0) {
+    if (tableFailures_.Take() != 0) {
         succeeded = false;
     }
 

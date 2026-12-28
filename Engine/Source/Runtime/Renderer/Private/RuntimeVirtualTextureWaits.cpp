@@ -84,10 +84,16 @@ RuntimeVirtualTextureWaits::FindOrAdd(const RenderSceneId& scene, const VirtualT
 }
 
 void RuntimeVirtualTextureWaits::ScheduleRetry(Entry& entry, uint64 frame) noexcept {
-    entry.canRetry = entry.retries < MaxRetries;
+    // 물체가 바뀌거나 늘 갱신해서 다시 그린 것은 우리가 그려 본 횟수가 아니다. 간격만 다시 잰다.
+    if (entry.retries == 0 || entry.isAnswer) {
+        entry.canRetry = entry.retries < MaxRetries;
+        entry.retries += entry.canRetry ? 1 : 0;
+    } else {
+        entry.canRetry = true;
+    }
+
     if (entry.canRetry) {
-        entry.retryFrame = frame + (uint64{1} << entry.retries);
-        ++entry.retries;
+        entry.retryFrame = frame + (uint64{1} << (entry.retries - 1));
     }
 }
 
@@ -106,6 +112,7 @@ Result<void> RuntimeVirtualTextureWaits::Set(const RenderSceneId& scene,
 
     Entry& kept = *entry.Value();
     kept.waits.Clear();
+    kept.isAnswer = kept.isQueued;
     kept.isQueued = false;
     kept.canRetry = false;
     bool retries = false;
@@ -143,6 +150,11 @@ Result<void> RuntimeVirtualTextureWaits::Retry(const RenderSceneId& scene,
     kept.isDone = kept.waits.IsEmpty() && !kept.canRetry;
 
     return Result<void>::Success();
+}
+
+bool RuntimeVirtualTextureWaits::IsIncomplete(const VirtualTexturePageRef& page) const noexcept {
+    const Entry* const entry = entries_.Find(KeyOf(page));
+    return entry != nullptr && entry->page == page && !entry->isDone;
 }
 
 Span<const VirtualTexturePageRef>

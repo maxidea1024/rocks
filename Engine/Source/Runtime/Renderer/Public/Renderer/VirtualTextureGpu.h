@@ -13,6 +13,7 @@
 #include <RenderBase/ShaderSet.h>
 #include <RenderData/RenderIds.h>
 #include <RenderGraph/GraphTypes.h>
+#include <Renderer/PassFailureStreak.h>
 #include <Renderer/ReadbackRing.h>
 #include <Renderer/VirtualTextureProducer.h>
 #include <Renderer/VirtualTextureSampling.h>
@@ -144,6 +145,12 @@ public:
     // 이어져 있으므로 Fail을 부른다.
     Result<void> AddPasses(const SceneGpuFrame& frame, const RenderSceneId& scene) noexcept;
 
+    // 풀에 쓰는 pass를 모두 더했다. 이 프레임에 만든 풀 텍스처를 다음 프레임에도 쓰도록 내보낸다.
+    // 아직 쓰는 pass가 없는 layer는 두고 넘어간다. 아무도 쓰지 않은 텍스처를 내보내면 그래프 전체가
+    // 실패하기 때문이다. Produce 안에서 pass를 더하는 생산자의 것은 AddPasses가 부르고, 나중에
+    // 더하는 쪽은 더한 뒤에 직접 부른다. 오류: 그래프의 오류.
+    Result<void> KeepLayers(const SceneGpuFrame& frame, VirtualTexturePoolId pool) noexcept;
+
     // 장면의 피드백 판을 만들고 비운다. renderSizes는 view마다의 렌더 크기이고 줄을 차례로 나눠
     // 갖는다. 준비된 가상 텍스처가 없으면 만들지 않는다. 오류: 그래프와 할당 오류.
     Result<void> PrepareFeedback(const SceneGpuFrame& frame, const RenderSceneId& scene,
@@ -169,6 +176,11 @@ public:
     void Invalidate(VirtualTextureId texture, const VirtualTextureRegion& region,
                     VirtualTextureDirty dirty, uint64 frame) noexcept {
         system_.Invalidate(texture, region, dirty, frame);
+    }
+
+    void SetIncomplete(VirtualTextureId texture, const VirtualTexturePage& page,
+                       bool isIncomplete) noexcept {
+        system_.SetIncomplete(texture, page, isIncomplete);
     }
 
     void InvalidatePage(VirtualTextureId texture, const VirtualTexturePage& page,
@@ -271,7 +283,8 @@ private:
     void RefreshPools(const SceneGpuFrame& frame) noexcept;
     void CollectFeedback(const SceneGpuFrame& frame, SceneFeedback& feedback) noexcept;
     void RequestFeedback(const SceneGpuFrame& frame, SceneFeedback& feedback) noexcept;
-    // 이 프레임의 그래프에 풀의 텍스처를 들이거나 만든다.
+    // 이 프레임의 그래프에 풀의 텍스처를 들이거나 만든다. 만든 것은 KeepLayers가 내보낸다. 오류:
+    // 잃은 텍스처 NotReady, 그래프의 오류.
     Result<void> OpenLayers(const SceneGpuFrame& frame, PoolState& pool) noexcept;
     Result<void> OpenPageTable(const SceneGpuFrame& frame, TextureState& texture) noexcept;
     Result<void> ProduceTiles(const SceneGpuFrame& frame, const RenderSceneId& scene) noexcept;
@@ -301,7 +314,7 @@ private:
     uint64 frame_ = 0;
     // 이 프레임의 그래프에서 페이지 테이블을 고치지 못한 pass의 수다. pass가 더하고 Complete가
     // 비운다.
-    uint32 tableFailures_ = 0;
+    PassFailureStreak tableFailures_;
     bool updateFailureReported_ = false;
     bool resizeFailureReported_ = false;
     // 풀이 모자라다고 알렸는지다. 풀의 크기를 바꾸면 다시 알린다.

@@ -295,3 +295,25 @@ TEST(RuntimeVirtualTextureWaits_CountsRetriesAcrossRedraws) {
     REQUIRE(bench.waits.Retry(OneScene, page, bench.frame));
     CHECK(bench.Step() == 1);
 }
+
+// 물체가 움직이거나 늘 갱신해 다시 그린 것은 그려 본 횟수로 세지 않는다. 세면 준비되기 전에 횟수가
+// 바닥난다.
+TEST(RuntimeVirtualTextureWaits_DoesNotCountRedrawsItDidNotAskFor) {
+    Bench bench;
+    REQUIRE(bench.isReady);
+    const VirtualTexturePageRef page{bench.texture, FirstPage};
+    CHECK(!bench.waits.IsIncomplete(page));
+    REQUIRE(bench.Draw(FirstPage, Wait{}));
+    CHECK(bench.waits.IsIncomplete(page));
+    REQUIRE(bench.Step() == 1);
+    for (uint32 step = 0; step < 100; ++step) {
+        REQUIRE(bench.Draw(FirstPage, Wait{}));
+        CHECK(bench.waits.IsIncomplete(page));
+        // 부탁한 첫 그리기만 세었으므로 다음은 늘 두 프레임 뒤다.
+        CHECK(bench.Step() == 0);
+    }
+
+    CHECK(bench.Step() == 1);
+    REQUIRE(bench.Draw(FirstPage, Span<const Wait>()));
+    CHECK(!bench.waits.IsIncomplete(page));
+}

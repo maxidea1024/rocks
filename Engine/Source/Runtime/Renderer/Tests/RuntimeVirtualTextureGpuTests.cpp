@@ -397,25 +397,43 @@ TEST(RuntimeVirtualTextureGpu_NeedsThePageTablePipeline) {
     CHECK(bench.scene.VirtualTextureVolumes().FindDrawable(Heights) == nullptr);
 }
 
-// 이어지는 실패는 한 번만 알리고, 성공한 뒤의 실패는 다시 알린다.
+// 이어지는 실패는 장면마다 한 번만 알리고, 그 장면이 성공한 뒤의 실패는 다시 알린다. 그리기 전에
+// 실패해도 그래프는 성공한다.
 TEST(RuntimeVirtualTextureGpu_ReportsAStreakOfFailuresOnce) {
     Bench bench;
-    REQUIRE((bench.isReady && Bench::AddVolume(bench.scene, VolumeOf())));
+    RenderScene other(bench.graphs.allocator, OtherScene);
+    REQUIRE((bench.isReady && Bench::AddVolume(bench.scene, VolumeOf()) &&
+             Bench::AddVolume(other, VolumeOf())));
     CapturedLogs captured;
     LogInstallScope installed(captured.logs);
-    const auto fail = [&]() noexcept {
+    const auto fail = [&](RenderScene& scene) noexcept {
+        // 에디터는 프레임을 건너뛰며 그린다.
+        bench.graphs.frame += 5;
         RenderGraph graph(bench.graphs.Next());
         const SceneGpuFrame frame = bench.FrameOf(graph);
-        CHECK(bench.textures.Update(frame, bench.scene, bench.materials, bench.meshes, true));
-        bench.textures.FailPages(OneScene, ErrorCode::OutOfMemory);
-        bench.textures.FailPages(OtherScene, ErrorCode::OutOfMemory);
-        bench.textures.Complete(graph.Execute().IsOk());
+        CHECK(bench.textures.Update(frame, scene, bench.materials, bench.meshes, true));
+        bench.textures.FailPages(scene.Id(), ErrorCode::OutOfMemory);
+        const bool executed = graph.Execute().IsOk();
+        CHECK(executed);
+        bench.textures.Complete(executed);
     };
-    fail();
-    fail();
+    fail(bench.scene);
+    fail(bench.scene);
     CHECK(captured.CountAll(LogLevel::Error) == 1);
+    fail(other);
+    CHECK(captured.CountAll(LogLevel::Error) == 2);
+    // 고르지 않은 프레임은 성공이 아니다.
+    REQUIRE(bench.Frame(false));
+    fail(bench.scene);
+    CHECK(captured.CountAll(LogLevel::Error) == 2);
     REQUIRE((bench.Frame() && bench.Frame()));
     CHECK(!bench.Visible().IsNull());
-    fail();
+    fail(other);
     CHECK(captured.CountAll(LogLevel::Error) == 2);
+    fail(bench.scene);
+    CHECK(captured.CountAll(LogLevel::Error) == 3);
+    // 장면을 없애면 잊는다.
+    bench.textures.RemoveScene(bench.graphs.device, OtherScene, bench.retired);
+    fail(other);
+    CHECK(captured.CountAll(LogLevel::Error) == 4);
 }

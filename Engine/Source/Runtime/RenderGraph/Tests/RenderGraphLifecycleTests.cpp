@@ -154,6 +154,26 @@ TEST(RenderGraph_RejectsCompressedOrUnknownTextureFormats) {
     CHECK(graph.CreateTexture(half, "HalfFloat"));
 }
 
+// 내보내기 전에 쓴 pass가 있는지 묻는다.
+TEST(RenderGraph_KnowsWhichTexturesAreProduced) {
+    GraphBench bench;
+    RenderGraph graph(bench.Next());
+    auto texture = graph.CreateTexture(TargetDesc(), "Target");
+    auto other = graph.CreateTexture(TargetDesc(), "Other");
+    REQUIRE((texture && other));
+    CHECK(!graph.IsProduced(texture.Value()) && !graph.IsProduced(GraphTexture{}));
+    GraphPassAccesses accesses(graph);
+    accesses.RenderTarget(texture.Value());
+    REQUIRE(
+        graph.AddPass(WriteName, GraphPassKind::Raster, GraphPassFlags::None, accesses, Draw()));
+    CHECK(graph.IsProduced(texture.Value()) && !graph.IsProduced(other.Value()));
+    REQUIRE(graph.ExportTexture(texture.Value()));
+    CHECK(graph.Execute());
+
+    RenderGraph next(bench.Next());
+    CHECK(!next.IsProduced(texture.Value()));
+}
+
 // (e) 생산 전 export는 Execute에서 거부한다.
 TEST(RenderGraph_RejectsExportBeforeProduce) {
     GraphBench bench;

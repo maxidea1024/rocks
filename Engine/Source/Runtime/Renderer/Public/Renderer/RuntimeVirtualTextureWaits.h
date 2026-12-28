@@ -99,6 +99,9 @@ public:
     Result<void> Retry(const RenderSceneId& scene, const VirtualTexturePageRef& page,
                        uint64 frame) noexcept;
 
+    // 덜 그린 채 남은 페이지인가다. 더 그려 보지 않기로 한 것은 아니다.
+    bool IsIncomplete(const VirtualTexturePageRef& page) const noexcept;
+
     // 장면의 페이지 가운데 이제 다시 그릴 것이다. 풀에서 빠진 페이지는 잊는다. 한 번 나온 페이지는
     // 다시 그려 Set할 때까지 나오지 않는다. 결과는 다음 Update까지 산다.
     Span<const VirtualTexturePageRef> Update(const RenderSceneId& scene,
@@ -136,6 +139,8 @@ private:
         bool isImpatient = false;
         // 다시 그리라고 알렸고 아직 그리지 않았다.
         bool isQueued = false;
+        // 마지막으로 그린 것이 우리가 다시 그리라고 한 것이었다.
+        bool isAnswer = false;
         // 마지막으로 그린 것에 남은 것이 없다. 다음 Update에서 지운다. 바로 지우면 다시 그린 것이
         // 실행하다 또 실패할 때(Retry) 이미 그려 본 횟수를 잃는다.
         bool isDone = false;
@@ -149,7 +154,8 @@ private:
     // page의 것이다. 없으면 만든다. 오류: 할당 실패.
     Result<Entry*> FindOrAdd(const RenderSceneId& scene, const VirtualTexturePageRef& page,
                              uint64 frame) noexcept;
-    // 다시 그려 볼 프레임을 정한다. 횟수를 다 썼으면 있는 그대로 둔다.
+    // 다시 그려 볼 프레임을 정한다. 우리가 부탁해 그린 것만 센다. 횟수를 다 썼으면 있는 그대로
+    // 둔다.
     static void ScheduleRetry(Entry& entry, uint64 frame) noexcept;
 
     Allocator* allocator_;

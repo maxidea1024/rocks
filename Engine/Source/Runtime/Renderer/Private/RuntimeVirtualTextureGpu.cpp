@@ -13,7 +13,7 @@ namespace rocks::render {
 
 RuntimeVirtualTextureGpu::RuntimeVirtualTextureGpu(Allocator& allocator) noexcept
     : textures_(allocator), pages_(allocator), runtimeTextures_(allocator, *this),
-      paints_(allocator), waits_(allocator), drawn_(allocator) {
+      paints_(allocator), waits_(allocator), drawn_(allocator), failingScenes_(allocator) {
 }
 
 Result<void> RuntimeVirtualTextureGpu::Open(ShaderSet& shaders) noexcept {
@@ -78,6 +78,10 @@ Result<void> RuntimeVirtualTextureGpu::Update(const SceneGpuFrame& frame, Render
         return Result<void>::Success();
     }
 
+    if (FailingScene* const failing = FindFailing(id)) {
+        failing->isRetried = true;
+    }
+
     textures_.Update(id, frame.number);
     return textures_.AddPasses(frame, id);
 }
@@ -91,7 +95,12 @@ RuntimeVirtualTextureGpu::SetMissing(const RuntimeVirtualTexturePaint& paint,
         return pushed;
     }
 
-    return waits_.Set(drawn.scene, drawn.page, missing, frame_);
+    if (auto kept = waits_.Set(drawn.scene, drawn.page, missing, frame_); !kept) {
+        return kept;
+    }
+
+    textures_.SetIncomplete(page.texture, page.page, waits_.IsIncomplete(drawn.page));
+    return Result<void>::Success();
 }
 
 Result<void>
@@ -104,20 +113,38 @@ RuntimeVirtualTextureGpu::AddStorePasses(const SceneGpuFrame& frame,
         frame.graph,       frame.device,
         shape.layout.pool, Span<const GraphTexture>(paint.layers, shape.layout.pool.layerCount),
         paint.poolColumns, frame.number};
-    return pages_.AddStorePasses(frame.cache, shape, context, textures, pages);
+    if (auto stored = pages_.AddStorePasses(frame.cache, shape, context, textures, pages);
+        !stored) {
+        return stored;
+    }
+
+    return pages.IsEmpty() ? Result<void>::Success() : textures_.KeepLayers(frame, pages[0].pool);
+}
+
+RuntimeVirtualTextureGpu::FailingScene*
+RuntimeVirtualTextureGpu::FindFailing(const RenderSceneId& scene) noexcept {
+    for (FailingScene& failing : failingScenes_) {
+        if (failing.scene == scene) {
+            return &failing;
+        }
+    }
+
+    return nullptr;
 }
 
 void RuntimeVirtualTextureGpu::FailPages(const RenderSceneId& scene, ErrorCode error) noexcept {
     Fail(scene);
-    if (!hasFailedPages_ || frame_ - failedFrame_ > 1) {
-        Log::Error(LogRenderer,
-                   "Runtime virtual texture pages of scene {Scene} could not be drawn: {Error}. "
-                   "Its materials read no virtual texture until a frame succeeds",
-                   scene.index, ErrorCodeName(error));
+    if (FailingScene* const failing = FindFailing(scene)) {
+        failing->isRetried = false;
+        return;
     }
 
-    hasFailedPages_ = true;
-    failedFrame_ = frame_;
+    Log::Error(LogRenderer,
+               "Runtime virtual texture pages of scene {Scene} could not be drawn: {Error}. Its "
+               "materials read no virtual texture until a frame succeeds",
+               scene.index, ErrorCodeName(error));
+    // 적지 못하면 다음 실패도 알릴 뿐이다.
+    (void)failingScenes_.TryPushBack(FailingScene{scene});
 }
 
 void RuntimeVirtualTextureGpu::Complete(bool executed) noexcept {
@@ -133,6 +160,9 @@ void RuntimeVirtualTextureGpu::Complete(bool executed) noexcept {
             if (!waits_.Retry(drawn.scene, drawn.page, frame_)) {
                 textures_.Fail(drawn.scene);
             }
+
+            textures_.SetIncomplete(drawn.page.texture, drawn.page.page,
+                                    waits_.IsIncomplete(drawn.page));
         }
     }
 
@@ -140,6 +170,15 @@ void RuntimeVirtualTextureGpu::Complete(bool executed) noexcept {
     // 압축하지 못한 타일에는 옛 내용이 복사됐다. 어느 장면의 것인지 모르므로 모두 버린다.
     const bool isStored = pages_.TakeFailures() == 0;
     textures_.Complete(executed && isStored);
+    for (usize index = failingScenes_.Size(); index > 0; --index) {
+        FailingScene& failing = failingScenes_[index - 1];
+        if (failing.isRetried && executed) {
+            // 이어지던 실패가 끝났다. 다음 실패는 다시 알린다.
+            (void)failingScenes_.TryRemoveAtSwap(index - 1);
+        } else {
+            failing.isRetried = false;
+        }
+    }
 }
 
 void RuntimeVirtualTextureGpu::RemoveScene(graphics::Device& device, const RenderSceneId& scene,
@@ -148,6 +187,10 @@ void RuntimeVirtualTextureGpu::RemoveScene(graphics::Device& device, const Rende
     Complete(false);
     runtimeTextures_.RemoveScene(scene);
     waits_.RemoveScene(scene);
+    if (const FailingScene* const failing = FindFailing(scene)) {
+        (void)failingScenes_.TryRemoveAtSwap(static_cast<usize>(failing - failingScenes_.Data()));
+    }
+
     textures_.RemoveScene(device, scene, retired);
 }
 
@@ -156,6 +199,7 @@ void RuntimeVirtualTextureGpu::Release(graphics::Device& device,
     Complete(false);
     runtimeTextures_.Clear();
     waits_.Clear();
+    failingScenes_.Clear();
     textures_.Release(device, retired);
     pages_.Close();
     isOpen_ = false;

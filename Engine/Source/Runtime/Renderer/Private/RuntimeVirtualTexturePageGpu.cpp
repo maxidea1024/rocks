@@ -4,7 +4,6 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <GraphicsTypes/PixelFormat.h>
-#include <Platform/Atomics.h>
 #include <RenderBase/PipelineCache.h>
 #include <RenderGraph/CopyTextureRegionPass.h>
 #include <RenderGraph/GraphPassAccesses.h>
@@ -204,7 +203,7 @@ Result<void> RuntimeVirtualTexturePageGpu::Open(PipelineCache& cache,
 }
 
 uint32 RuntimeVirtualTexturePageGpu::TakeFailures() noexcept {
-    return platform::AtomicExchange(&failures_, 0u);
+    return failures_.Take();
 }
 
 Result<RuntimeVirtualTexturePageTextures> RuntimeVirtualTexturePageGpu::CreateTextures(
@@ -277,7 +276,7 @@ Result<void> RuntimeVirtualTexturePageGpu::Compress(
     return AddComputeParametersPass(
         graph, cache, *shaders_, shader.entry, *shader.map, CompressBindingNames(), parameters,
         static_cast<const NoComputeRootConstants*>(nullptr), groups, CompressPassName,
-        "runtime virtual texture compression", &failures_);
+        "runtime virtual texture compression", failures_.Counter());
 }
 
 Result<void> RuntimeVirtualTexturePageGpu::Pack(PipelineCache& cache, RenderGraph& graph,
@@ -309,10 +308,10 @@ Result<void> RuntimeVirtualTexturePageGpu::Pack(PipelineCache& cache, RenderGrap
     constexpr uint32 GroupSize = static_cast<uint32>(RuntimeVirtualTexturePackGroupSize);
     const ComputeGroupCount groups = GroupCountFor(
         static_cast<uint32>(used.x), static_cast<uint32>(used.y), GroupSize, GroupSize);
-    return AddComputeParametersPass(graph, cache, *shaders_, shader.entry, *shader.map,
-                                    PackBindingNames(), parameters,
-                                    static_cast<const NoComputeRootConstants*>(nullptr), groups,
-                                    PackPassName, "runtime virtual texture packing", &failures_);
+    return AddComputeParametersPass(
+        graph, cache, *shaders_, shader.entry, *shader.map, PackBindingNames(), parameters,
+        static_cast<const NoComputeRootConstants*>(nullptr), groups, PackPassName,
+        "runtime virtual texture packing", failures_.Counter());
 }
 
 Result<void> RuntimeVirtualTexturePageGpu::AddStorePasses(

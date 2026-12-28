@@ -26,6 +26,8 @@ struct VirtualTextureTile {
     uint64 producedFrame = 0;
     uint64 dirtyFrame = 0;
     bool locked = false;
+    // 덜 그린 채 보이는 임시 타일이다(6.6절).
+    bool isIncomplete = false;
     VirtualTextureDirty dirty = VirtualTextureDirty::None;
 };
 
@@ -106,6 +108,10 @@ public:
 
     // 다시 그리기를 건다. 이미 걸려 있으면 높은 우선순위와 먼저 기다린 프레임이 남는다.
     void MarkDirty(uint32 tile, VirtualTextureDirty dirty, uint64 frame) noexcept;
+
+    void SetIncomplete(uint32 tile, bool isIncomplete) noexcept {
+        tiles_[tile].isIncomplete = isIncomplete;
+    }
 
     // 다시 그렸다. 기다림을 지운다.
     void MarkProduced(uint32 tile, uint64 frame) noexcept;

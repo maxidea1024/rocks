@@ -8305,10 +8305,15 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             RenderResourceState state = RenderResourceState::Ready;
+            // 기다리는 것이 이 메시의 버퍼인가다. 기본 정점 stream이나 덮어쓴 텍스처는 메시를 봐도
+            // 언제 끝나는지 알 수 없다.
+            bool isMeshPending = false;
             for (uint32 index = 0; streamsReady && index < layout.streamCount; ++index) {
                 auto streamState = handles.State(streamHandles[index]);
                 if (!streamState || streamState.Value() != RenderResourceState::Ready) {
                     state = !streamState ? RenderResourceState::Failed : streamState.Value();
+                    isMeshPending = isMeshPending || (state == RenderResourceState::Pending &&
+                                                      layout.sources[index] != DefaultStreamSource);
                 }
             }
 
@@ -8316,6 +8321,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             if (state == RenderResourceState::Ready &&
                 (!indexState || indexState.Value() != RenderResourceState::Ready)) {
                 state = !indexState ? RenderResourceState::Failed : indexState.Value();
+                isMeshPending = state == RenderResourceState::Pending;
             }
 
             if (meshDraw) {
@@ -8340,7 +8346,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             if (!streamsReady || state != RenderResourceState::Ready) {
-                notePending(state, meshDraw ? meshId : RenderMeshId{});
+                notePending(state, meshDraw && isMeshPending ? meshId : RenderMeshId{});
                 if (!streamsReady) {
                     noteRetryable();
                 }
