@@ -248,11 +248,11 @@ CommandResult MeshBatchActions::Rebuild(const ComponentEditTarget&, uint64 revis
 | 최대 그리기 거리가 카메라까지의 거리보다 짧은 큰 상자 | `instanceEndCullDistance` 보정. 놓치면 화면 가운데에 나온다 |
 | 인스턴스 다섯을 가진 `InstancedStaticMeshComponent` | 인스턴스 입력 |
 
-**도구.** 시험 `MeshBatchYardContent_SavesLevels`가 레벨을 저장하고 명령으로 묶는다. 환경 변수 `ROCKS_MESH_BATCH_PROJECT`가 있으면 그 프로젝트에 쓴다. 이미 있는 셋은 먼저 지운다. 변수가 없으면 임시 프로젝트에 써서 묶은 수와 놓인 prefab을 확인한다. Actor와 배치의 Guid는 고정이라 다시 만들어도 내용이 같다.
+**도구.** 시험 `MeshBatchYardContent_SavesLevels`가 레벨을 저장하고 명령으로 묶는다. 환경 변수 `ROCKS_MESH_BATCH_PROJECT`가 있으면 그 프로젝트에 쓴다. 셋 가운데 하나라도 이미 있으면 그 경로를 적고 실패한다. 다시 만들 때는 사람이 먼저 지운다. 변수가 없으면 임시 프로젝트에 써서 묶은 수와 놓인 prefab을 확인한다. Actor와 배치의 Guid는 고정이라 다시 만들어도 내용이 같다.
 
 **비교.** `Sandbox --self-test`의 "engine host: mesh batch"가 D3D12에서 두 레벨을 같은 프레임에 찍는다. TestContent 쿠킹이 없으면 NOT RUN이다.
 
-1. 원본 화면에 빨강과 초록 화소가 각각 1% 이상 있다. 빈 화면끼리 같다고 통과하지 않게 한다.
+1. 원본 화면에 빨강과 초록 화소(그 채널이 나머지 둘의 1.5배보다 밝다)가 각각 1% 이상 있다. 빈 화면끼리 같다고 통과하지 않게 한다.
 2. 어긋난 화소가 전체의 2% 이하다(채널 ±8, 다른 화면 시험과 같은 기준).
 3. 화면을 16×16 화소 칸으로 나눠, 절반 넘게 어긋난 칸이 없다. 변환을 float로 다시 곱해 생기는 차이는 물체 경계의 가는 선이라 칸의 절반을 채우지 못한다. 상자 하나가 빠지면 화면의 0.3%쯤이라 2번만으로는 잡지 못한다.
 

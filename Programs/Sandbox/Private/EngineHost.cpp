@@ -4107,7 +4107,8 @@ uint32 CheckStreamedCornellBox() noexcept {
 // 묶은 메시 화면 시험의 값이다(Docs/Design/Prefab/35-Pf9cMeshBatch.ko.md 16.43.10절). 자동 노출이
 // 가라앉을 만큼 기다린다.
 constexpr uint32 MeshBatchFrame = 240;
-// 빨강이나 초록 화소는 그 채널이 이 값을 넘고 나머지 둘의 두 배보다 밝다.
+// 빨강이나 초록 화소는 그 채널이 이 값을 넘고 나머지 둘의 1.5배보다 밝다. 노출이
+// 밝으면 톤 매핑이 채널 차이를 줄여, 초록 머티리얼은 두 배에 못 미친다.
 constexpr uint32 MeshBatchMinChannel = 24;
 constexpr double MeshBatchMinColorRatio = 0.01;
 constexpr uint32 MeshBatchTileSize = 16;
@@ -4119,8 +4120,8 @@ double DominantColorRatio(const raster::RasterImage& image, usize channel) noexc
     for (usize pixel = 0; pixel < pixels; ++pixel) {
         const uint8* color = image.pixels.Data() + pixel * 4;
         const uint32 value = color[channel];
-        count += value > MeshBatchMinChannel && value > 2u * color[(channel + 1) % 3] &&
-                         value > 2u * color[(channel + 2) % 3]
+        count += value > MeshBatchMinChannel && 2 * value > 3u * color[(channel + 1) % 3] &&
+                         2 * value > 3u * color[(channel + 2) % 3]
                      ? 1u
                      : 0u;
     }

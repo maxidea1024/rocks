@@ -107,10 +107,31 @@ bool FindCornellAssets(Allocator& allocator, EditSession& session, YardAssets& o
     return true;
 }
 
+// 이 시험이 만들 에셋이 이미 있으면 까닭을 적고 거짓을 돌려준다. 남의 프로젝트에서 스스로 지우지는
+// 않는다.
+bool HasNoYardAssets(Allocator& allocator, EditSession& session) noexcept {
+    const StringView paths[] = {YardLevelPath, YardPrefabPath, YardBatchedLevelPath};
+    bool isClean = true;
+    for (const StringView path : paths) {
+        auto logical = ParseLogicalPath(allocator, path);
+        if (!logical) {
+            return false;
+        }
+
+        if (session.service->Index().FindByPath(logical.Value())) {
+            printf("  %.*s already exists; delete it before running this test\n",
+                   static_cast<int>(path.ByteCount()), path.Data());
+            isClean = false;
+        }
+    }
+
+    return isClean;
+}
+
 } // namespace
 
-// ROCKS_MESH_BATCH_PROJECT가 있으면 그 프로젝트에 쓴다. 이미 있는 두 레벨과 prefab은 먼저 지운다.
-// 예:
+// ROCKS_MESH_BATCH_PROJECT가 있으면 그 프로젝트에 쓴다. 두 레벨과 prefab이 이미 있으면 실패하므로
+// 사람이 먼저 지운다. 예:
 //   ROCKS_MESH_BATCH_PROJECT=Programs/Sandbox/TestContent EngineTests --filter
 //   MeshBatchYardContent_
 TEST(MeshBatchYardContent_SavesLevels) {
@@ -122,7 +143,8 @@ TEST(MeshBatchYardContent_SavesLevels) {
     const StringView directory = isGiven ? given.View() : scene.project.root.Root();
     YardAssets assets = AbsentAssets;
     REQUIRE(scene.Open(directory, true, [&](EditSession& session) noexcept {
-        return (!isGiven || FindCornellAssets(scene.allocator, session, assets)) &&
+        return HasNoYardAssets(scene.allocator, session) &&
+               (!isGiven || FindCornellAssets(scene.allocator, session, assets)) &&
                MeshBatchYardContent(scene.allocator, session, assets).SaveOriginal();
     }));
 
@@ -158,6 +180,12 @@ TEST(MeshBatchYardContent_SavesLevels) {
         int32 batches = 0;
         int32 others = 0;
         world.Get().ForEachActor([&](ObjectHandle actor) noexcept {
+            // World의 persistent Level에도 WorldSettings가 하나 있다.
+            auto owner = world.Get().GetActorLevel(actor);
+            if (!owner || owner.Value() != level.Value().level) {
+                return;
+            }
+
             auto source = world.Get().With<LevelMeshBatchActor>(
                 actor, [](LevelMeshBatchActor& value) noexcept { return value.sourceLevel.asset; });
             batches += source && source.Value() == YardLevelId ? 1 : 0;
