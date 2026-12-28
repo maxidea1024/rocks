@@ -704,15 +704,22 @@ Result<void> OutputLog::LineText(const Line& line, String& out) const noexcept {
         return out.TryAssign(builder.View());
     }
 
-    // 탭은 공백 넷이다(UE와 같다 — 고정폭 글꼴에서 줄이 맞는다).
+    // 탭은 공백 넷이다(UE와 같다 — 고정폭 글꼴에서 줄이 맞는다). 탭 사이의 구간을 통째로 붙인다
+    // (byte 하나씩 붙이면 여러 byte 글자가 잘못된 UTF-8로 거절된다).
     const StringView text = entry.message.View().SliceBytes(line.offset, line.length);
+    usize start = 0;
     for (usize i = 0; i < text.ByteCount(); ++i) {
-        const char c = text.Data()[i];
-        auto added = c == '\t' ? builder.TryAppend(OutputLogTabSpaces)
-                               : builder.TryAppend(text.SliceBytes(i, 1));
-        if (!added) {
-            return added;
+        if (text.Data()[i] != '\t') {
+            continue;
         }
+
+        builder.Append(text.SliceBytes(start, i - start)).Append(OutputLogTabSpaces);
+        start = i + 1;
+    }
+
+    builder.Append(text.SliceBytes(start, text.ByteCount() - start));
+    if (auto status = builder.Status(); !status) {
+        return status;
     }
 
     return out.TryAssign(builder.View());

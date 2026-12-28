@@ -119,6 +119,12 @@ FieldCollector::Use FieldCollector::Choose(Level& parent) noexcept {
             name_.AppendFormat("[{}]", index);
         }
 
+        // 잘린 이름으로 견주지 않는다.
+        if (!name_.Status()) {
+            failed_ = true;
+            return Use::Nothing;
+        }
+
         const StringView name = name_.View();
         const bool dotted = parent.path != 0 && name.Data()[0] != '[';
         const usize end = parent.path + (dotted ? 1 : 0) + name.ByteCount();
@@ -146,8 +152,8 @@ FieldCollector::Use FieldCollector::Choose(Level& parent) noexcept {
         StringBuilder<128> type(objects_.allocator_);
         AppendType(types_, type);
         ScriptDebugField field(objects_.allocator_);
-        if (!field.name.TryAssign(name_.View()) || !field.type.TryAssign(type.View()) ||
-            !out_.TryPushBack(Move(field))) {
+        if (!name_.Status() || !type.Status() || !field.name.TryAssign(name_.View()) ||
+            !field.type.TryAssign(type.View()) || !out_.TryPushBack(Move(field))) {
             failed_ = true;
             return Use::Nothing;
         }
@@ -238,6 +244,11 @@ Result<void> FieldCollector::Leave() noexcept {
 
 Result<void> FieldCollector::FinishChild() noexcept {
     open_ = false;
+    // 값 글자는 연쇄로 붙였다. 잘린 값을 성공으로 내지 않는다.
+    if (auto status = text_.Status(); !status) {
+        return status;
+    }
+
     return out_[out_.Size() - 1].value.TryAssign(text_.View());
 }
 

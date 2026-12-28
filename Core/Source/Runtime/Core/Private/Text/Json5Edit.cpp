@@ -39,6 +39,13 @@ struct Replacement {
     StringView text;
 };
 
+// 읽기 오류의 엔진 오류 코드다: 할당 실패는 그대로, 나머지는 잘못된 문서다. 오류가 없어도(객체가
+// 아닌 문서) InvalidArgument다.
+ErrorCode ReadErrorCode(const JsonError& error) noexcept {
+    return error.code == JsonErrorCode::OutOfMemory ? ErrorCode::OutOfMemory
+                                                    : ErrorCode::InvalidArgument;
+}
+
 bool IsLineBreak(char c) noexcept {
     return c == '\n' || c == '\r';
 }
@@ -188,18 +195,22 @@ public:
         return end == offset ? NoOffset : end;
     }
 
-    // open('{' 위치) 객체의 멤버와 닫는 '}' 위치를 읽는다.
-    bool ReadObject(usize open, Array<Member>& members, usize& close) const noexcept {
+    // open('{' 위치) 객체의 멤버와 닫는 '}' 위치를 읽는다. 오류: 객체가 아니면 InvalidArgument,
+    // 할당 실패.
+    Result<void> ReadObject(usize open, Array<Member>& members, usize& close) const noexcept {
+        const auto invalid = []() noexcept {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        };
         members.Clear();
         if (At(open) != '{') {
-            return false;
+            return invalid();
         }
 
         usize at = SkipTrivia(open + 1);
         while (at < Size()) {
             if (At(at) == '}') {
                 close = at;
-                return true;
+                return Result<void>::Success();
             }
 
             Member member;
@@ -207,13 +218,13 @@ public:
             member.keyEnd = SkipKey(at);
             at = SkipTrivia(member.keyEnd);
             if (At(at) != ':') {
-                return false;
+                return invalid();
             }
 
             member.valueStart = SkipTrivia(at + 1);
             member.valueEnd = SkipValue(member.valueStart);
             if (member.valueEnd == NoOffset) {
-                return false;
+                return invalid();
             }
 
             at = SkipTrivia(member.valueEnd);
@@ -221,15 +232,15 @@ public:
                 member.comma = at;
                 at = SkipTrivia(at + 1);
             } else if (At(at) != '}') {
-                return false;
+                return invalid();
             }
 
-            if (!members.TryPushBack(member)) {
-                return false;
+            if (auto pushed = members.TryPushBack(member); !pushed) {
+                return pushed;
             }
         }
 
-        return false;
+        return invalid();
     }
 
     // 키 글자(따옴표면 이스케이프를 푼 내용)가 name과 같은지다.
@@ -381,7 +392,7 @@ Result<usize> RootObject(Allocator& allocator, StringView text) noexcept {
     read.syntax = JsonSyntax::Json5;
     if (const JsonError error = document.Parse(text, read);
         !error.Succeeded() || !document.Root().IsObject()) {
-        return Result<usize>::Failure(ErrorCode::InvalidArgument);
+        return Result<usize>::Failure(ReadErrorCode(error));
     }
 
     const Scanner scanner(text);
@@ -400,7 +411,7 @@ Result<void> CheckEdited(Allocator& allocator, StringView text) noexcept {
     read.syntax = JsonSyntax::Json5;
     if (const JsonError error = document.Parse(text, read);
         !error.Succeeded() || !document.Root().IsObject()) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
+        return Result<void>::Failure(ReadErrorCode(error));
     }
 
     return Result<void>::Success();
@@ -436,7 +447,7 @@ Result<void> ApplyReplacements(StringView text, Span<const Replacement> replacem
 // value(엄격한 JSON 값 하나)를 다시 읽어 둔다(여러 줄 값을 새로 쓸 때 쓴다).
 Result<void> ParseValue(StringView value, JsonDocument& out) noexcept {
     if (const JsonError error = out.Parse(value); !error.Succeeded()) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
+        return Result<void>::Failure(ReadErrorCode(error));
     }
 
     return Result<void>::Success();
@@ -473,8 +484,13 @@ Result<void> BuildMember(Span<const StringView> keys, bool withKey, JsonValue va
 
     StringBuilder<64> key(out.GetAllocator());
     JsonWriter keyWriter(key, JsonWriterOptions{});
-    if (auto keyed = keyWriter.String(keys[0]); !keyed || !keyWriter.Finish()) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    Result<void> keyed = keyWriter.String(keys[0]);
+    if (keyed) {
+        keyed = keyWriter.Finish();
+    }
+
+    if (!keyed) {
+        return keyed;
     }
 
     StringView keyText = key.View();
@@ -536,8 +552,8 @@ Result<bool> Json5SetMember(StringView text, Span<const StringView> path, String
     usize open = root.Value();
     for (usize depth = 0; depth < path.Size(); ++depth) {
         usize close = NoOffset;
-        if (!scanner.ReadObject(open, members, close)) {
-            return Result<bool>::Failure(ErrorCode::InvalidArgument);
+        if (auto read = scanner.ReadObject(open, members, close); !read) {
+            return Result<bool>::Failure(read.Error());
         }
 
         usize found = NoOffset;
@@ -699,8 +715,8 @@ Result<bool> Json5RemoveMember(StringView text, Span<const StringView> path, Str
 
         Array<Member>& members = chain[depth];
         usize close = NoOffset;
-        if (!scanner.ReadObject(open, members, close)) {
-            return Result<bool>::Failure(ErrorCode::InvalidArgument);
+        if (auto read = scanner.ReadObject(open, members, close); !read) {
+            return Result<bool>::Failure(read.Error());
         }
 
         opens[depth] = open;

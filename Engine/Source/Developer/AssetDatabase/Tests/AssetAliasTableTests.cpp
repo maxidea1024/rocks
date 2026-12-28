@@ -622,8 +622,8 @@ TEST(AssetAliasTable_Prunes) {
     const StringView boundaries[] = {".", "\"", "'", " ", "\t", "\r", "\n", ",", ")", "]"};
     const usize boundaryCount = sizeof(boundaries) / sizeof(boundaries[0]);
     // 만료 항목: Used0..Used9(경계 문자마다 쓰임), UsedEnd(파일 끝), UsedCase(대소문자 무시),
-    // UsedDeep(하위 디렉터리), Free(쓰임 없음 — 지움), Near(Free 뒤에 글자가 붙은 것만 나옴 —
-    // 지움). 만료 아님: Fresh(1 tick 덜 지남).
+    // UsedDeep(하위 디렉터리), Used한글(여러 byte 글자), Free(쓰임 없음 — 지움), Near(Free 뒤에
+    // 글자가 붙은 것만 나옴 — 지움). 만료 아님: Fresh(1 tick 덜 지남).
     Array<AssetAliasInput> inputs(env.allocator);
     Array<String> names(env.allocator);
     for (usize at = 0; at < boundaryCount; ++at) {
@@ -634,8 +634,9 @@ TEST(AssetAliasTable_Prunes) {
         REQUIRE(names.TryPushBack(Move(owned)));
     }
 
-    const StringView fixed[] = {"/Game/UsedEnd", "/Game/UsedCase", "/Game/UsedDeep",
-                                "/Game/Free",    "/Game/Near",     "/Game/Fresh"};
+    const StringView fixed[] = {
+        "/Game/UsedEnd", "/Game/UsedCase", "/Game/UsedDeep", "/Game/Used\uD55C\uAE00",
+        "/Game/Free",    "/Game/Near",     "/Game/Fresh"};
     for (StringView name : fixed) {
         String owned(env.allocator);
         REQUIRE(owned.TryAssign(name));
@@ -661,21 +662,23 @@ TEST(AssetAliasTable_Prunes) {
         REQUIRE(text.TryAppend("\n"));
     }
 
-    REQUIRE(text.TryAppend("x /Game/NearX /Game/FreeY\n/game/usedcase\n/Game/UsedEnd"));
+    REQUIRE(text.TryAppend("x /Game/NearX /Game/FreeY\n/game/usedcase\n/game/used\uD55C\uAE00\n"
+                           "/Game/UsedEnd"));
     auto bytesOf = [](StringView view) noexcept {
         return Span<const uint8>(reinterpret_cast<const uint8*>(view.Data()), view.ByteCount());
     };
     REQUIRE(scene.files.AddFile("Config/Game.ini", bytesOf(text.View())));
-    // 쓰임이 아닌 것: 논리 경로 상한(256 byte)을 넘는 후보, 마운트가 아닌 앞부분, 파일 끝에서 잘린
-    // 마운트.
+    // 쓰임이 아닌 것: 논리 경로 상한(256 byte)을 넘는 후보, 마운트가 아닌 앞부분, 잘못된 UTF-8,
+    // 파일 끝에서 잘린 마운트.
     String noise(env.allocator);
     REQUIRE(noise.TryAppend("/Game/"));
     for (usize at = 0; at < 300; ++at) {
         REQUIRE(noise.TryAppend("a"));
     }
 
-    REQUIRE(noise.TryAppend("\n/Gxme/Free\n/Game/Zzz\n/Ga"));
+    REQUIRE(noise.TryAppend("\n/Gxme/Free\n/Game/Zzz\n/Game/\uAC00\n"));
     REQUIRE(scene.files.AddFile("Config/Noise.txt", bytesOf(noise.View())));
+    REQUIRE(scene.files.AddFile("Config/Binary.txt", bytesOf("/Game/Free\xFF\xFE\n/Ga")));
     REQUIRE(scene.files.AddDirectory("Config/Sub"));
     REQUIRE(scene.files.AddFile(StringView("Config/Sub/\x01weird.txt"),
                                 bytesOf("first\n/Game/UsedDeep\n")));
@@ -728,7 +731,7 @@ TEST(AssetAliasTable_Prunes) {
 
     // prune.
     REQUIRE(table.Prune(scene.files, scene.lock, now, {}, report));
-    CHECK(report.removed == 2 && report.inUse == boundaryCount + 3 && report.kept == 1);
+    CHECK(report.removed == 2 && report.inUse == boundaryCount + 4 && report.kept == 1);
     CHECK(table.Count() == names.Size() - 2);
     auto has = [&](StringView path) noexcept {
         auto parsed = ParseLogicalPath(env.allocator, path);
@@ -778,7 +781,7 @@ TEST(AssetAliasTable_Prunes) {
         failing.DisableFailure();
         if (!triggered) {
             REQUIRE(pruned);
-            CHECK(attemptReport.inUse == boundaryCount + 4 && attemptReport.removed == 1);
+            CHECK(attemptReport.inUse == boundaryCount + 5 && attemptReport.removed == 1);
             break;
         }
 

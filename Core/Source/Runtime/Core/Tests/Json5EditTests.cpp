@@ -166,10 +166,38 @@ TEST(Json5Edit_SetReportsEveryAllocationFailure) {
                 CHECK(attempt > 1);
             }
 
-            // 실패를 삼켰으면 결과가 온전해야 한다.
+            // 실패를 삼켰으면 결과가 온전해야 하고, 알리면 메모리 부족이다(잘못된 입력이 아니다).
             CHECK((changed && changed.Value() && Same(out.View(), expected.View())) ||
-                  (!completed && !changed && out.View().IsEmpty()));
+                  (!completed && !changed && changed.Error() == ErrorCode::OutOfMemory &&
+                   out.View().IsEmpty()));
         }
+    }
+}
+
+// 멤버를 뺄 때의 할당 실패도 메모리 부족으로 알리고 out을 바꾸지 않는다.
+TEST(Json5Edit_RemoveReportsEveryAllocationFailure) {
+    SystemAllocator system;
+    const StringView source = "{\n  a: { b: 1 },\n  c: 2\n}\n";
+    const StringView path[] = {"a", "b"};
+    String expected(system);
+    auto done = Json5RemoveMember(source, path, expected, {});
+    REQUIRE(done && done.Value());
+
+    test::NFailAllocator failing(system);
+    bool completed = false;
+    for (uint64 attempt = 1; !completed; ++attempt) {
+        String out(failing);
+        failing.FailOnAttempt(attempt);
+        auto changed = Json5RemoveMember(source, path, out, {});
+        completed = failing.Attempts() < attempt;
+        failing.DisableFailure();
+        if (completed) {
+            CHECK(attempt > 1);
+        }
+
+        CHECK((changed && changed.Value() && Same(out.View(), expected.View())) ||
+              (!completed && !changed && changed.Error() == ErrorCode::OutOfMemory &&
+               out.View().IsEmpty()));
     }
 }
 
