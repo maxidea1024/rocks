@@ -145,8 +145,8 @@ Result<void> GraphCanvas::SetCommands(const ui::CommandSet* generic,
 
     if (mapped) {
         mapped = map(
-            GenericRenameCommand, [self]() noexcept { (void)self->RenameSelectedComment(); },
-            [self]() noexcept { return self->CanRenameComment(); });
+            GenericRenameCommand, [self]() noexcept { (void)self->RenameSelection(); },
+            [self]() noexcept { return self->CanRenameSelection(); });
     }
 
     if (mapped) {

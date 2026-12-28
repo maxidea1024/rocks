@@ -223,7 +223,7 @@ GraphCanvas::~GraphCanvas() noexcept {
     }
 
     // 이름 칸도 캔버스보다 오래 살 수 있다. 고치던 글은 버린다.
-    DetachCommentRename();
+    DetachRename();
 
     if (connectMove_) {
         connectMove_ = false;
@@ -253,7 +253,7 @@ Result<void> GraphCanvas::SetModel(const SharedPtr<GraphViewModel>& model) noexc
     // 옛 모델의 노드 drag는 취소한다(선택은 새 모델에서 뜻이 없다). 고치던 이름은 옛 모델에
     // 넣는다(초점을 잃을 때와 같다).
     (void)CancelInteraction();
-    CloseCommentRename(true, CommentRenameFocused());
+    CloseRename(true, RenameFocused());
     ClearSelection();
     SetMarkedPin({});
     // 메뉴 항목은 옛 문서·등록표를 빌린다. 팝업은 옛 그래프의 것이다.
@@ -356,7 +356,7 @@ Result<void> GraphCanvas::SwitchGraph(Guid graph, GraphSwitchCause cause) noexce
     // 선택은 그래프마다다(UE 패널 하나에 선택 하나 — 그래프를 바꾸면 비운다). 열린 노드 메뉴의
     // 자리·끈 핀은 예전 그래프 것이라 닫는다. 고치던 이름은 예전 그래프에 넣는다.
     (void)CancelInteraction();
-    CloseCommentRename(true, CommentRenameFocused());
+    CloseRename(true, RenameFocused());
     ClearSelection();
     SetMarkedPin({});
     CloseActionMenu();
@@ -557,6 +557,10 @@ Result<void> GraphCanvas::Arrange(const ui::Geometry& geometry) noexcept {
         return placed;
     }
 
+    if (auto placed = PlaceNodeRename(geometry); !placed) {
+        return placed;
+    }
+
     if (nodeLayer_.Get() == nullptr) {
         return Result<void>::Success();
     }
@@ -672,6 +676,11 @@ ui::PointerReply GraphCanvas::OnPointerEvent(const ui::PointerEvent& event) noex
     // 11.4.8절 GD-V64, pan 중이면 아래에서 패널 가운데로 바꾼다).
     if (event.type == ui::PointerEventType::Move) {
         pastePoint_ = view_.PanelToGraph(*local);
+    }
+
+    // 새 누름은 이름 고치기 예약을 거둔다(11.4.21절 GD-V162).
+    if (event.type == ui::PointerEventType::Down) {
+        CancelNodeRenameTimer();
     }
 
     // 왼쪽 버튼 몸짓(선택·노드 drag·marquee — NG5c)이다.
@@ -804,6 +813,7 @@ void GraphCanvas::OnModelChanged(const nodegraph::GraphChangeBatch& batch, bool)
             RequestNestedIssueSync();
         }
 
+        DropLostNodeRename(change);
         switch (change.kind) {
         case Kind::GraphRemoved:
             if (change.graph == graph_) {
@@ -885,7 +895,7 @@ void GraphCanvas::OnModelClosed() noexcept {
 
     SetMarkedPin({});
     // 고치던 이름을 넣을 문서도 없다.
-    CloseCommentRename(false, false);
+    CloseRename(false, false);
     // 닫힌 모델은 다시 읽을 수 없다 — 예전 노드를 남기지 않는다.
     ClearNodes();
     if (commentLayer_.Get() != nullptr) {

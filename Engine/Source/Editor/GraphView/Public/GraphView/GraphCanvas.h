@@ -38,6 +38,7 @@
 #include <Localization/Text.h>
 #include <NodeGraph/GraphConnectCheck.h>
 #include <NodeGraph/GraphDiagnostic.h>
+#include <NodeGraph/NodeNameCheck.h>
 #include <NodeGraphTools/GraphActions.h>
 #include <NodeGraphTools/GraphArrange.h>
 #include <UiCore/Element.h>
@@ -53,6 +54,7 @@ class MenuBuilder;
 class MenuPanel;
 class TextLabel;
 class TextShaper;
+class UiTimer;
 
 } // namespace rocks::ui
 
@@ -804,7 +806,7 @@ public:
     // 사용 예(목록 패널의 Rename):
     //   (void)canvas->RenameComment(comment);
     bool RenameComment(Guid comment, uint32 user = 0) noexcept;
-    // 고른 주석 하나의 이름을 고친다(F2). CanRenameComment는 노드 없이 주석 하나만 골랐고 고칠 수
+    // 고른 주석 하나의 이름을 고친다. CanRenameComment는 노드 없이 주석 하나만 골랐고 고칠 수
     // 있는지다.
     bool RenameSelectedComment() noexcept;
     bool CanRenameComment() const noexcept;
@@ -814,6 +816,30 @@ public:
     }
 
     ui::EditableTextBox* CommentRenameBox() const noexcept;
+    // 노드의 이름을 고친다(11.4.21절). 제목 글자 자리에 한 줄 글 칸을 열고 user의 초점을 준 뒤 글
+    // 전체를 고른다. 이름과 그 규칙은 도메인이 정한다(GraphSchema::ReadNodeName, BuildNodeRename).
+    // 규칙에 어긋나는 글은 까닭을 칸에 보인다. Enter가 확정(제목 "Rename Node" — 이름을 가리키는
+    // 노드까지 undo 하나)이고, 어긋나면 계속 고친다. 초점 잃음은 바른 이름만 넣고, Esc는 버린다.
+    // 그래프나 모델을 바꾸면 초점 잃음과 같고, 노드가 사라지거나 문서를 다시 읽거나 모델이 닫히면
+    // 버린다. 주석과 노드 가운데 하나만 고친다. 거짓: 고칠 수 없음·고칠 이름이 없는 종류(Info),
+    // 몸짓 중, 노드가 없음·칸을 열지 못함(Warning).
+    //
+    // 화면에서는 F2, 노드 메뉴, 혼자 고른 노드의 제목 글자를 다시 누르기로 연다. 메뉴·팔레트·키와
+    // 클릭으로 만든 노드에서는 저절로 열린다.
+    //
+    // 사용 예(목록 패널의 Rename):
+    //   if (canvas->CanRenameNode(node)) { (void)canvas->RenameNode(node); }
+    bool RenameNode(Guid node, uint32 user = 0) noexcept;
+    bool CanRenameNode(Guid node) const noexcept;
+    // 고른 것 하나의 이름을 고친다(F2 — 노드나 주석).
+    bool RenameSelection() noexcept;
+    bool CanRenameSelection() const noexcept;
+    // 이름을 고치는 중인 노드와 그 글 칸이다(아니면 0·null — 시험·진단).
+    Guid RenamingNode() const noexcept {
+        return renameNode_;
+    }
+
+    ui::EditableTextBox* NodeRenameBox() const noexcept;
     // 화면의 주석 수와 상자·제목 띠다(그래프 좌표 — 화면에 없으면 비었다, 시험·진단). 제목 띠
     // 높이는 측정한 뒤의 값이다.
     usize CommentElementCount() const noexcept;
@@ -1382,18 +1408,45 @@ private:
     Result<void> CopyComment(Guid comment, nodegraph::CommentBox& out) const noexcept;
     // 이름 칸을 처음 쓸 때 만든다(GraphCanvasCommentEdit.cpp — GD-V95).
     Result<void> MakeCommentRenameBox() noexcept;
-    // 이름 칸이 열려 있고 초점을 쥐었는지다.
-    bool CommentRenameFocused() const noexcept;
     // 단축키로 만들기다. 만들고 연 이름 칸이 그 키의 글자를 받지 않게 한다.
     void CreateCommentFromKey() noexcept;
     // 이름 칸을 닫는다. commit이면 바뀐 글을 명령 하나로 넣고, returnFocus면 초점을 캔버스로
     // 돌린다. 열려 있지 않으면 아무것도 하지 않는다.
     void CloseCommentRename(bool commit, bool returnFocus) noexcept;
-    // 이름 칸의 콜백을 끊는다(캔버스가 사라지기 전).
-    void DetachCommentRename() noexcept;
     ui::KeyReply OnCommentRenameKey(const ui::KeyEvent& key) noexcept;
     // 이름 칸을 주석 제목 자리에 놓는다(주석이 사라졌으면 닫는다).
     Result<void> PlaceCommentRename(const ui::Geometry& geometry) noexcept;
+
+    // 노드 이름 고치기다(GraphCanvasNodeRename.cpp — 11.4.21절). ReadNodeName은 고칠 이름이 없으면
+    // 거짓이다. 오류: NotFound, 읽기·할당 실패.
+    Result<bool> ReadNodeName(Guid node, String& out) const noexcept;
+    bool HasNodeName(Guid node) const noexcept;
+    // 고른 것이 그 노드 하나뿐인지다.
+    bool IsOnlySelected(Guid node) const noexcept;
+    Result<void> MakeNodeRenameBox() noexcept;
+    Result<nodegraph::NodeNameCheck> BuildNodeRename(Guid node, StringView name,
+                                                     nodegraph::GraphCommandList& out) noexcept;
+    // 칸의 글을 검사해 까닭을 보이거나 지운다. 문제가 있으면 거짓이다.
+    bool CheckNodeRename() noexcept;
+    void CloseNodeRename(bool commit, bool returnFocus) noexcept;
+    ui::KeyReply OnNodeRenameKey(const ui::KeyEvent& key) noexcept;
+    // 고치던 노드가 사라졌으면 칸을 닫고 글을 버린다.
+    void DropLostNodeRename(const nodegraph::GraphChange& change) noexcept;
+    // 칸을 노드 제목 자리에 놓는다.
+    Result<void> PlaceNodeRename(const ui::Geometry& geometry) noexcept;
+    // 만든 노드 가운데 고칠 이름이 있는 첫 노드의 칸을 연다.
+    void RenameNewNode(Span<const Guid> added, uint32 user) noexcept;
+    // 이 누름 뒤에 이름을 고쳐야 하는지다(혼자 고른 노드의 제목 글자를 수식키 없이 다시 누름).
+    bool PressesNodeName(const ui::PointerEvent& event, Guid node, Vec2 graphPoint) const noexcept;
+    void StartNodeRenameTimer(Guid node, uint32 user) noexcept;
+    void CancelNodeRenameTimer() noexcept;
+    void OnNodeRenameTimer() noexcept;
+    // 열린 이름 칸(주석이나 노드)을 닫고 예약을 거둔다. 인자는 CloseCommentRename과 같다.
+    void CloseRename(bool commit, bool returnFocus) noexcept;
+    // 이름 칸이 열려 있고 초점을 쥐었는지다.
+    bool RenameFocused() const noexcept;
+    // 이름 칸과 예약의 콜백을 끊는다(캔버스가 사라지기 전).
+    void DetachRename() noexcept;
 
     void OnModelChanged(const nodegraph::GraphChangeBatch& batch, bool own) noexcept override;
     void OnModelClosed() noexcept override;
@@ -1465,6 +1518,8 @@ private:
     // Delete·Cut·Copy·Duplicate 항목이다(노드 메뉴와 주석 메뉴가 함께 쓴다). 읽기 전용이면 Copy만
     // 남는다.
     void AddSelectionEntries(ui::MenuBuilder& menu, bool deletable) noexcept;
+    // Rename 항목이다(F2를 함께 보인다).
+    void AddRenameEntry(ui::MenuBuilder& menu, Delegate<void()>&& rename) noexcept;
     // 확장 처리기를 section으로 부른다.
     void ExtendContextMenu(ui::MenuBuilder& menu, StringView section) noexcept;
     // 문맥 메뉴의 문맥이다(selection은 selectionScratch_를 빌린다).
@@ -1910,8 +1965,15 @@ private:
     Guid renameComment_;
     uint32 renameUser_ = 0;
     float renameFontSize_ = 1.0f;
-    // 칸을 연 키의 글자가 아직 올 수 있는지다(OnCommentRenameKey가 버린다).
+    // 칸을 연 키의 글자가 아직 올 수 있는지다(ReadGraphRenameKey가 버린다).
     bool renameSwallowText_ = false;
+    // 노드 이름 칸이다. 주석의 칸과 함께 열리지 않으므로 사용자·글자 크기·위 표지를 함께 쓴다.
+    SharedPtr<ui::EditableTextBox> nodeRenameBox_;
+    Guid renameNode_;
+    // 제목 글자를 다시 누른 뒤 이름 칸을 열 때까지의 기다림이다(없으면 비었다).
+    SharedPtr<ui::UiTimer> renameTimer_;
+    Guid timedRenameNode_;
+    uint32 timedRenameUser_ = 0;
     Vec2 dragAnchorStart_{};
     Vec2 dragDelta_{};
     // 누른 자리의 연결선이다(자르기·Shift 클릭 — GD-V128·GD-V129).

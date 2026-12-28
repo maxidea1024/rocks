@@ -200,6 +200,7 @@ void GraphCanvas::CommitSelection(OrderedSet<Guid>&& next,
     commentSelection_ = Move(nextComments);
     ApplySelectionLook();
     if (changed) {
+        CancelNodeRenameTimer();
         onSelectionChanged_.ExecuteIfBound();
     }
 }
@@ -708,7 +709,7 @@ Optional<ui::PointerReply> GraphCanvas::HandleLeftPointer(const ui::PointerEvent
 ui::PointerReply GraphCanvas::BeginLeftGesture(const ui::PointerEvent& event, Vec2 local) noexcept {
     // 고치던 이름을 먼저 넣는다. 초점은 이 누름 뒤에 옮겨지므로, 누르자마자 bracket을 여는 연결선
     // 옮기기가 이름을 막지 않게 한다.
-    CloseCommentRename(true, false);
+    CloseRename(true, false);
     GraphHit hit = HitTestGraph(local);
     if (const Optional<GraphNodeButton> button = ButtonOfHit(hit.kind)) {
         // 단추 누름은 선택을 그대로 둔다(11.4.11절 ME0c). 누를 수 없으면 노드 누름이다.
@@ -802,6 +803,11 @@ ui::PointerReply GraphCanvas::BeginLeftGesture(const ui::PointerEvent& event, Ve
     const GraphNodeElement* pressed =
         hit.kind == GraphHitKind::Node ? FindNodeElement(hit.node) : nullptr;
     if (pressed != nullptr) {
+        // 혼자 고른 노드의 이름을 다시 누르면 조금 뒤 고친다(11.4.21절 GD-V162).
+        if (PressesNodeName(event, hit.node, graphPoint)) {
+            StartNodeRenameTimer(hit.node, event.userId);
+        }
+
         leftGesture_ = LeftGesture::NodePress;
         pressNode_ = hit.node;
         pressIsComment_ = false;
@@ -951,6 +957,7 @@ Result<void> GraphCanvas::SelectPressed(bool drag,
 }
 
 void GraphCanvas::StartNodeDrag(const GraphPointerModifiers& modifiers) noexcept {
+    CancelNodeRenameTimer();
     // 선택 먼저다(UE StartDraggingNode — 읽기 전용이어도 선택은 바뀐다).
     if (auto selected = SelectPressed(true, modifiers); !selected) {
         Log::Warning(LogGraphView, "A graph canvas could not select the dragged node ({Error})",
@@ -1272,6 +1279,8 @@ ui::KeyReply GraphCanvas::OnKeyEvent(const ui::KeyEvent& key) noexcept {
         TrackNodeKey(key);
         return Element::OnKeyEvent(key);
     }
+
+    CancelNodeRenameTimer();
 
     // 키 초점이 캔버스 안 하위 요소(핀 값 편집기)면 캔버스 명령이 아니다(거기서 올라온 Delete·
     // Ctrl+A·Ctrl+C — 11.4.7절 GD-V56).
