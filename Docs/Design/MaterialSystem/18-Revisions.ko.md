@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 208 | 2026-12-29 | 12.8절: 아직 효과가 없는 속성에 값이 있으면 쿠킹이 `PrerequisiteMissing`으로 실패하고, 파라미터 override 목록과 편집기의 다시 만들기는 경고한다. 검사 함수는 있었지만 쿠킹이 부르지 않아 Polyte Override Material 같은 값이 조용히 무시됐다. 번역 규칙 버전은 그대로다 |
 | 207 | 2026-12-28 | 6.8절·6.11절 LS-G3: subsurface profile을 가진 slab에 SSS·SecondRoughness 표지를 켠다(UE MES:1239·1244). MFP를 잇지 않은 slab은 표지가 없어, 다층 closure로 내보낼 때 profile 산란이 사라졌다(장면 LS). 번역 규칙 버전 9. 버전 8과 개정 206은 머티리얼 묶음이 쓴다 |
 | 206 | 2026-12-28 | 6장 Surface(Terrain 보고): UI 영역의 Additive에서 고전 preset(`SurfaceFromShadingModel`, `SurfaceFromAttributes`, 속성 집합 변환)도 emissive에 saturate(opacity)를 곱한다. 전에는 opacity가 사라졌다. 번역 규칙 버전 10(버전 9를 쓴 개정 207이 먼저 트렁크에 올랐다). 199–201은 Rendering, 202·204·205는 Terrain, 203은 Physics가 쓴다 |
 | 203 | 2026-12-28 | 4장·19장(PhysicsModule PH15c): 물리 재질 마스크를 `ObjectRef<PhysicalMaterialMask>`, 색마다의 물리 재질을 색 이름의 필드를 가진 `MaskPhysicalMaterials`로 바꾸고 두 필드의 선행 검사를 없앰. 셰이더 번역 키는 그대로다. 198–202는 다른 브랜치의 몫이다 |

@@ -98,7 +98,7 @@ Build 의존 순환(함수가 자기 자신을 부름, 인스턴스 부모 사�
 | `VertexInputUsage.h` | `VertexInputUsage` | 사용 대상 정점 입력 타입 이름 집합(8.4절, 19.10절) |
 
 - **번호표.** 영역·블렌드 모드·shading model 열거는 Renderer 스펙이 정의 권한을 가지며 C++ 정의는 `RenderData` 모듈에 둔다(Renderer 3.2·14.2절, 결정 RN5). `RenderData`가 아직 없으므로 MS3b에서 번호표 세 열거만 가진 `RenderData` 모듈을 만든다. 장면 기술 값 타입 등 나머지는 Renderer RS0이 더한다. 리플렉션 열거라 ObjectRuntime에 의존한다(16절 MRD15). `TranslucentColoredTransmittance`는 끝에 둔다(16절 MRD15).
-- **TODO 필드.** 대상 에셋 클래스가 없는 참조 필드는 `MaterialAssetReference`(19.4.3절)로 두어, 클래스가 생겨도 migration이 없다. 기본값이 아닌 값이 있으면 쿠킹 진단 `PrerequisiteMissing`이다(19.9절).
+- **TODO 필드.** 대상 에셋 클래스가 없는 참조 필드는 `MaterialAssetReference`(19.4.3절)로 두어, 클래스가 생겨도 migration이 없다. 기본값이 아닌 값이 있으면 쿠킹 진단 `PrerequisiteMissing`이다(19.9절, 규칙은 12.8절 "효과가 없는 속성").
 
 #### 4.6.1 MS3b 리뷰 반영(개정 11)
 
