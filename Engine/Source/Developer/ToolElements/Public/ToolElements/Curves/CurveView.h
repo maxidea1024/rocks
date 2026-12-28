@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
+#include <Core/Math/Interval.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Optional.h>
 #include <Core/Text/String.h>
@@ -20,6 +21,7 @@
 #include <ToolElements/Curves/CurveViewMode.h>
 #include <ToolElements/Time/TimeScaleChange.h>
 #include <ToolElements/Time/TimeTick.h>
+#include <ToolElements/Time/TimeFormat.h>
 #include <UiCore/Element.h>
 
 namespace rocks::ui {
@@ -80,6 +82,9 @@ public:
         float fontSize = 0;
         // 편집 묶음을 듣는 곳이다. 화면보다 오래 살아야 한다. null이면 알리지 않는다.
         EditListener* listener = nullptr;
+        // SetTimeScale을 쓰지 않을 때의 가로 눈금 표시다. 가로가 시간이 아니면
+        // {TimeDisplay::Number}다.
+        TimeFormat timeFormat{};
         // 앱이 가진 명령 정의(DefineCurveViewCommands로 채운 것)와 단축키다. 사용자가 바꾼
         // 단축키를 쓸 때 준다. 둘 다 주거나 둘 다 비우고, 화면보다 오래 살아야 한다. 비우면
         // 기본 단축키를 쓴다.
@@ -88,12 +93,15 @@ public:
     };
 
     using ChangedHandler = Delegate<void()>;
+    // 가리킨 자리의 글을 만든다. 키 위면 그 키의 시간과 값이다.
+    using HoverTextHandler =
+        Delegate<Result<Text>(const CurveSource& source, double time, double value)>;
 
     CurveView(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcept;
     ~CurveView() noexcept override;
 
     // 한 번만 부른다(AlreadyExists). 셰이퍼가 없거나, 글꼴 크기가 음수·비유한이거나, 명령 정의와
-    // 단축키 가운데 하나만 주면 InvalidArgument다.
+    // 단축키 가운데 하나만 주거나, 시간 형식이 유효하지 않으면 InvalidArgument다.
     Result<void> Initialize(const Args& args) noexcept;
 
     // 곡선을 맨 위에 더하고 번호를 돌려준다. 첫 곡선이면 다음 배치에서 전체에 맞춘다(SetView를
@@ -141,6 +149,18 @@ public:
     void SetTimeSnap(double seconds) noexcept;
     void SetValueSnap(double interval) noexcept;
     const CurveSnap& Snap() const noexcept;
+    // 넣거나 옮기는 키의 시간이 머물 범위다. 비우면 막지 않는다. 함께 끄는 키는 간격을 지킨 채
+    // 경계에서 멈추고, 이미 밖에 있는 키는 더 멀리만 못 간다. 한계 밖은 어둡게 덮는다. 끄는 중에
+    // 바꾸면 다음 끌기부터 쓴다. 오류: 비유한이거나 뒤집힌 범위 InvalidArgument(그대로 둔다).
+    //   (void)view->SetKeyTimeLimit(Interval<double>(0, 1));
+    Result<void> SetKeyTimeLimit(const Optional<Interval<double>>& limit) noexcept;
+    const Optional<Interval<double>>& KeyTimeLimit() const noexcept;
+    // 이 값에 점선을 긋는다(기본값 표시 등). 비우거나 비유한이면 긋지 않는다.
+    void SetValueGuide(const Optional<double>& value) noexcept;
+    const Optional<double>& ValueGuide() const noexcept;
+    // 가리킨 자리의 툴팁 글을 만드는 함수다. 묶지 않으면 이름·시간·값이다. 가로가 시간이 아니거나
+    // 값에 단위가 있는 곡선에 쓴다.
+    void SetHoverText(HoverTextHandler&& handler) noexcept;
     // Enter가 키를 넣는 시간이다.
     void SetCurrentTime(double time) noexcept;
 
@@ -289,6 +309,7 @@ private:
 
     Result<void> PaintLanes(PaintList& list, int32 layer) const noexcept;
     Result<void> PaintGrid(PaintList& list, int32 layer) const noexcept;
+    Result<void> PaintGuide(PaintList& list, int32 layer) const noexcept;
     Result<void> PaintTrack(PaintList& list, const Track& track, bool hovered,
                             int32 layer) const noexcept;
     Result<void> PaintKeys(PaintList& list, const Track& track, int32 layer) const noexcept;
@@ -317,6 +338,8 @@ private:
     void EndHandleDrag(bool apply) noexcept;
     void FinishMarquee(uint32 user) noexcept;
     Result<void> AddKeys(CurveId only, double at) noexcept;
+    // 새 키를 놓을 시간이다. 스냅과 시간 한계를 따른다.
+    double KeyTimeAt(double time) const noexcept;
     Result<void> SetSelectedPlace(Optional<double> time, Optional<double> value) noexcept;
     // 연 끌기(drag_)의 곡선마다 moveCurve(번호)를 부르고 겹친 키를 정리한다. 실패하면 처음 값이다.
     template <typename MoveCurve>
@@ -347,6 +370,7 @@ private:
     Allocator& allocator_;
     SharedPtr<TextShaper> shaper_;
     EditListener* listener_ = nullptr;
+    TimeFormat timeFormat_{};
     float fontSize_ = 0;
     bool initialized_ = false;
     Array<UniquePtr<Track>> tracks_;
@@ -356,6 +380,9 @@ private:
     // 다른 방식을 보는 동안의 Absolute 값 범위다.
     Interval<double> absoluteValue_;
     CurveSnap snap_;
+    Optional<Interval<double>> keyTimeLimit_;
+    Optional<double> valueGuide_;
+    HoverTextHandler hoverText_;
     SharedPtr<TimeScale> timeScale_;
     DelegateHandle timeScaleHandle_;
     double currentTime_ = 0;

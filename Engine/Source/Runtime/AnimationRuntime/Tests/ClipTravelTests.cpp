@@ -38,13 +38,13 @@ TEST(ClipTravel_Events) {
     for (const float time : {0.0f, 0.25f, 0.5f, 1.0f, 1.75f, 2.0f}) {
         ClipEvent event;
         event.time = time;
-        REQUIRE(events.TryPushBack(event));
+        REQUIRE(events.TryPushBack(Move(event)));
     }
 
     ClipEvent state;
     state.time = 0.25f;
     state.duration = 0.5f;
-    REQUIRE(events.TryPushBack(state));
+    REQUIRE(events.TryPushBack(Move(state)));
     Array<ClipEventHit> moved(allocator);
     Array<ClipEventHit> traveled(allocator);
     for (const Case& entry : Cases) {

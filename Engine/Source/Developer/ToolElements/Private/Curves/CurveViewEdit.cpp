@@ -131,8 +131,10 @@ Result<void> CurveView::MoveSelected(const Text& label, MoveCurve&& moveCurve) n
     }
 
     if (moved) {
+        // 시간 한계에 막혀 제자리면 바뀐 것 없는 되돌리기를 남기지 않는다.
+        const bool changed = drag_->HasMoved();
         moved = drag_->RemoveOverlapped();
-        EndEdit(true);
+        EndEdit(changed);
     } else {
         if (auto restored = drag_->Cancel(); !restored) {
             Log::Error(LogCurveEdit, "The moved curve keys could not be restored: {Error}",
@@ -226,7 +228,7 @@ Result<void> CurveView::AddKeys(CurveId only, double at) noexcept {
         CurveKeyRef ref;
     };
     Array<Added> added(allocator_);
-    const double time = CurveSnap::Apply(at, snap_.time);
+    const double time = KeyTimeAt(at);
     Result<void> result = Result<void>::Success();
     for (const auto& track : tracks_) {
         if ((only != CurveId::None && track->id != only) || track->source->IsReadOnly() ||

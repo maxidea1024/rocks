@@ -3,6 +3,7 @@
 #include <Animation/RootMotionMode.h>
 #include <AnimationRuntime/ClipPoseContext.h>
 #include <AnimationRuntime/Composition/AnimationCompositionRootMotionScope.h>
+#include <AnimationRuntime/Composition/AnimationCompositionRootMotionSource.h>
 #include <AnimationRuntime/RootMotion.h>
 #include <AnimationRuntime/RootMotionAccumulator.h>
 #include <Core/Assert.h>
@@ -87,9 +88,43 @@ bool SkeletalMeshComponent::IsPlayingRootMotion() const noexcept {
     return false;
 }
 
+Span<const AnimationCompositionRootMotionSource>
+SkeletalMeshComponent::RootMotionSources() const noexcept {
+    return offersRootMotionSources_ ? rootMotionSources_.View()
+                                    : Span<const AnimationCompositionRootMotionSource>();
+}
+
+void SkeletalMeshComponent::HideRootMotionSources() noexcept {
+    offersRootMotionSources_ = false;
+    if (!keptRootMotion_) {
+        rootMotionSources_.Clear();
+    }
+}
+
+void SkeletalMeshComponent::ForgetRootMotionSources() noexcept {
+    offersRootMotionSources_ = false;
+    rootMotionSources_.Clear();
+}
+
+Optional<Transform3f>
+SkeletalMeshComponent::OfferRootMotion(const Optional<Transform3f>& motion) noexcept {
+    if (!motion) {
+        ForgetRootMotionSources();
+        return {};
+    }
+
+    offersRootMotionSources_ = true;
+    return motion;
+}
+
 Optional<Transform3f> SkeletalMeshComponent::AdvanceRootMotion(double deltaSeconds) noexcept {
     ROCKS_ASSERT(math::IsFinite(deltaSeconds) && deltaSeconds >= 0.0);
     if (!IsPlayingRootMotion()) {
+        // 처리기 안에서 부른 것이면 바깥의 진행이 목록을 정한다.
+        if (!IsAdvancingAnimation()) {
+            HideRootMotionSources();
+        }
+
         return {};
     }
 
@@ -106,17 +141,20 @@ Optional<Transform3f> SkeletalMeshComponent::AdvanceRootMotion(double deltaSecon
     if (HasWorld() && tickAdvancedFrame_ == GetWorld().LastStep().frameIndex) {
         const Optional<Transform3f> ticked = keptRootMotion_;
         keptRootMotion_.Reset();
-        return ticked;
+        return OfferRootMotion(ticked);
     }
 
     // 컴포넌트의 Tick 없이 다시 불렸다. 앞 진행의 이벤트를 먼저 낸다.
     if (animationAdvance_.hasEvents) {
         SendAnimationEvents();
         if (!IsPlayingRootMotion()) {
+            HideRootMotionSources();
             return {};
         }
     }
 
+    // 갖고 있던 움직임의 항목은 이번 진행의 항목 앞에 남는다.
+    HideRootMotionSources();
     const Optional<Transform3f> kept = keptRootMotion_;
     keptRootMotion_.Reset();
     // 이 진행의 그래프가 보는 시계다. 이어지는 Tick은 다시 더하지 않는다.
@@ -128,17 +166,17 @@ Optional<Transform3f> SkeletalMeshComponent::AdvanceRootMotion(double deltaSecon
     const Optional<Transform3f> advanced = animationAdvance_.motion;
     animationAdvance_.motion.Reset();
     if (!kept) {
-        return advanced;
+        return OfferRootMotion(advanced);
     }
 
     if (!advanced) {
-        return kept;
+        return OfferRootMotion(kept);
     }
 
     RootMotionAccumulator motion;
     motion.Accumulate(*kept);
     motion.Accumulate(*advanced);
-    return motion.Transform();
+    return OfferRootMotion(motion.Transform());
 }
 
 bool SkeletalMeshComponent::IsAdvancingAnimation() const noexcept {
@@ -154,6 +192,9 @@ bool SkeletalMeshComponent::TickAnimation(const TickContext& context) noexcept {
 
     if (!animationAdvance_.isAhead) {
         tickAdvancedFrame_ = context.frameIndex;
+        // 아무도 가져가지 않은 움직임은 여기서 버린다.
+        keptRootMotion_.Reset();
+        ForgetRootMotionSources();
         AdvanceAnimation(context.deltaSeconds);
         // 옮기는 동안 겹침 처리기가 시간을 다시 진행하지 못하게 한다.
         isAnimationBusy_ = true;
@@ -202,6 +243,7 @@ void SkeletalMeshComponent::OnFollowerTick() noexcept {
     animationAdvance_.isAhead = false;
     animationAdvance_.motion.Reset();
     keptRootMotion_.Reset();
+    ForgetRootMotionSources();
     if (animationAdvance_.hasEvents) {
         SendAnimationEvents();
     }
@@ -274,7 +316,16 @@ void SkeletalMeshComponent::AdvanceAnimation(double deltaSeconds) noexcept {
     }
 
     animationAdvance_ = advance;
+    const usize earlierSources = rootMotionSources_.Size();
+    // 처리기가 등록을 해제했으면 재생 자료를 더 쥐지 않는다.
+    if (compositionsAdvanced && IsRegistered()) {
+        animationCompositions_->CollectRootMotionSources(rootMotionSources_);
+    }
+
     animationAdvance_.motion = CollectRootMotion(compositionsAdvanced);
+    if (!animationAdvance_.motion) {
+        rootMotionSources_.Truncate(earlierSources);
+    }
 }
 
 void SkeletalMeshComponent::SendAnimationEvents() noexcept {
@@ -400,10 +451,10 @@ Optional<Transform3f> SkeletalMeshComponent::ClipRootMotion() const noexcept {
 }
 
 void SkeletalMeshComponent::ApplyOwnRootMotion() noexcept {
-    keptRootMotion_.Reset();
     const Optional<Transform3f> motion = animationAdvance_.motion;
     animationAdvance_.motion.Reset();
     if (!motion || !HasWorld() || !IsRegistered()) {
+        ForgetRootMotionSources();
         return;
     }
 
@@ -412,12 +463,9 @@ void SkeletalMeshComponent::ApplyOwnRootMotion() noexcept {
     auto found = world.With<Actor>(GetOwner(), [&](const Actor& owner) noexcept {
         consumesRootMotion = owner.ConsumesRootMotion();
     });
-    if (!found) {
-        return;
-    }
-
     // Actor 하나는 목록에서 가장 앞의 컴포넌트로만 움직인다.
-    if (!FindRootMotionProvider(world, GetOwner(), Handle()).IsNull()) {
+    if (!found || !FindRootMotionProvider(world, GetOwner(), Handle()).IsNull()) {
+        ForgetRootMotionSources();
         return;
     }
 
@@ -427,6 +475,7 @@ void SkeletalMeshComponent::ApplyOwnRootMotion() noexcept {
         return;
     }
 
+    offersRootMotionSources_ = true;
     MoveOwner(*motion);
 }
 

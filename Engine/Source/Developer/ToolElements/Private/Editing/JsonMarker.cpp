@@ -1,8 +1,7 @@
-#include "JsonMarker.h"
-
 #include <Base/Types.h>
+#include <ToolElements/Editing/JsonMarker.h>
 
-namespace rocks::editor {
+namespace rocks::ui {
 
 namespace json_marker_file {
 
@@ -47,4 +46,4 @@ bool StartsWithJsonKey(StringView text, StringView key) noexcept {
     return Take(text, "\"") && Take(text, key) && Take(text, "\"");
 }
 
-} // namespace rocks::editor
+} // namespace rocks::ui

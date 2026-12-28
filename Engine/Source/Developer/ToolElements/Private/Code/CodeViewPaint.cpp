@@ -1,7 +1,7 @@
-#include "../Editing/EditPaint.h"
 #include "CodeLineLabels.h"
 #include "CodeLineWidths.h"
 
+#include <ToolElements/Editing/EditPaint.h>
 #include <ToolElements/Code/CodeView.h>
 
 #include <Core/Math/MathUtility.h>

@@ -67,6 +67,9 @@ public:
     void SetSelectAllTextOnCommit(bool enabled) noexcept;
     // 초점 시점의 내용을 Escape로 복원한다. 비밀번호의 원문은 편집 이력에 남기지 않는다.
     void SetRevertTextOnEscape(bool enabled) noexcept;
+    // 지금 글자를 Escape가 복원할 내용으로 바꾼다. 초점이 있는 동안 SetText로 새 값을 보인 뒤
+    // 부른다. 부르지 않으면 Escape가 옛 값으로 되돌린다. 초점이 없으면 하는 일이 없다.
+    void MarkRevertText() noexcept;
     void SelectAllText() noexcept;
     // 비밀번호면 비어 있다.
     StringView SelectedText() const noexcept;

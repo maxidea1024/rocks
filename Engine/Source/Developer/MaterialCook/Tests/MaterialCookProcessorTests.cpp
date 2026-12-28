@@ -4821,8 +4821,11 @@ TEST(MaterialCook_ProcessorSpecularProfiles) {
     Allocator& allocator = scene.env.allocator;
     CookOut unsynced(allocator);
     REQUIRE(scene.Cook(unsynced));
-
     REQUIRE(scene.Sync());
+    REQUIRE(asset_test::WithBorrow<Material>(
+        *scene.env.source, scene.material, [&](Material& value) noexcept {
+            return value.specularProfiles.Size() == 1 && value.specularProfiles[0] == profile;
+        }));
     CookOut material(allocator);
     CookOut brick(allocator);
     CookOut color(allocator);
