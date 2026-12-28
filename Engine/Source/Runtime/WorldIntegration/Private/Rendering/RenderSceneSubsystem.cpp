@@ -1660,8 +1660,6 @@ void RenderSceneSubsystem::UpdateLighting(uint32 index) noexcept {
     primitive.relit = false;
     if (!primitive.superseded) {
         primitive.state = PrimitiveState::Pending;
-        // 다시 보낼 때까지 머티리얼이 바뀌어도 알리지 않는다. 텍스처의 기록을 그때 다시 적는다.
-        primitive.textures.usesDirty = true;
         return;
     }
 

@@ -26,18 +26,21 @@ struct CookedSidecar {
         : sink(allocator), bytes(allocator), path(allocator) {
     }
 
-    // 쓴 byte의 크기와 해시를 entry에 적고 파일 경로를 만든다.
-    bool Fill(StringView root, uint64 id, CookedManifestEntry& entry) noexcept {
+    // 쓴 byte의 크기와 해시를 entry의 kind 칸에 적고 파일 경로를 만든다.
+    bool Fill(StringView root, uint64 id, CookedManifestEntry& entry,
+              SidecarKind kind = SidecarKind::Streaming) noexcept {
         bytes = sink.Take();
         if (bytes.IsEmpty()) {
             return true;
         }
 
-        entry.sidecarBytes = bytes.Size();
-        entry.sidecarHash = ContentHasher::Hash(bytes.View());
+        const bool optional = kind == SidecarKind::Optional;
+        const ContentHash hash = ContentHasher::Hash(bytes.View());
+        (optional ? entry.optionalSidecarBytes : entry.sidecarBytes) = bytes.Size();
+        (optional ? entry.optionalSidecarHash : entry.sidecarHash) = hash;
         StringBuilder<128> built(bytes.GetAllocator());
         return built.TryAppend(root) && built.TryAppendAscii('/') &&
-               AppendCookedSidecarPath(built, FixedId(id), entry.sidecarHash) &&
+               AppendCookedSidecarPath(built, FixedId(id), hash, kind) &&
                path.TryAssign(built.View());
     }
 

@@ -55,6 +55,8 @@ struct TextureNode {
     // 참이면 꼬리가 아닌 mip을 sidecar에 둔다. 큰 mip optionalMips개는 선택 sidecar에 둔다.
     bool sidecar = false;
     uint32 optionalMips = 0;
+    // 거짓이면 선택 sidecar가 매니페스트에만 있고 파일은 없다. 내려받지 않은 배포와 같다.
+    bool optionalInstalled = false;
     // mip byte의 시작 값이다(판을 구별하는 데 쓴다). 꼬리가 아닌 mip의 첫 byte는 seed + mip이다.
     uint32 seed = 0;
 };

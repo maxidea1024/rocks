@@ -294,8 +294,9 @@ bool RenderSceneSubsystem::AwaitsTextures(Primitive& primitive) noexcept {
         return false;
     }
 
-    // 스킨 메시의 LOD가 이미 바뀌었으면 기다리는 동안 옛 LOD의 자세가 멈춘다. 그 텍스처는 LOD를
-    // 바꾸기 전에 기다렸다(AwaitsPreloadTextures).
+    // 메시가 바뀐 스킨 메시는 여기서 기다리지 않는다. 기다리는 동안 옛 메시의 자세가 멈춘다. 화면
+    // 크기로 고르는 LOD는 바꾸기 전에 기다렸다(AwaitsPreloadTextures). 고정 LOD와 에셋을 바꾼 것은
+    // 기다리지 않고 바로 바뀐다.
     Primitive& drawn = primitives_[primitive.predecessor];
     if (primitive.kind == render::RenderInstanceKind::SkinnedMesh && drawn.mesh != primitive.mesh) {
         return false;

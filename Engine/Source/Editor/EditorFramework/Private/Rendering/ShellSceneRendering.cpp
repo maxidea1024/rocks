@@ -10,6 +10,8 @@
 #include <RenderData/RenderIds.h>
 #include <RenderData/RendererFramePacket.h>
 #include <RenderData/SceneChangeList.h>
+#include <RenderData/TextureStreamingSettings.h>
+#include <Renderer/RendererSettings.h>
 #include <UiRender/LaneUiRenderer.h>
 #include <WorldIntegration/Rendering/RenderSceneCaches.h>
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
@@ -449,6 +451,10 @@ void ShellSceneRendering::UpdateConnection() noexcept {
     (void)textures_->HandleNotices(notices_.View());
     (void)caches_->HandleNotices(notices_.View());
     connection_->DeliverTerrainGrassMaps(notices_.View());
+    render::TextureStreamingSettings settings = render::TextureStreamingSettingsFromCVars();
+    // 편집하는 텍스처가 저절로 흐려지면 안 된다(Docs/Design/TextureStreaming 5.7.5절).
+    settings.mipBias = 0;
+    (void)textures_->Streamer().ApplySettings(settings);
     TextureStreamerInput streaming;
     streaming.viewpoints = connection_->TextureViewpoints();
     (void)textures_->Update(streaming);

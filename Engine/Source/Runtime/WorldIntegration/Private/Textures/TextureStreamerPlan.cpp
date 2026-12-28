@@ -42,6 +42,7 @@ void TextureStreamer::Tick(const TextureStreamerInput& input) noexcept {
     }
 
     retryTicks_ -= retryTicks_ != 0 ? 1u : 0u;
+    shortTicks_ -= shortTicks_ != 0 ? 1u : 0u;
     const bool stored = StoreInput(input);
     const bool collected = CollectCycle();
     CollectTransfers();
@@ -174,7 +175,7 @@ void TextureStreamer::StartCycle(const TextureStreamerInput& input) noexcept {
     if (plannedTextures_ == 0) {
         // 스트리밍이 꺼져 있으면 여기다. 정할 것이 없으므로 계산하지 않고, 등록을 훑지도 않는다.
         planStats_ = {};
-        finishedSerial_ = cycleSerial_;
+        planFailureLogged_ = false;
         settledSerial_ = cycleSerial_;
         return;
     }
@@ -183,6 +184,10 @@ void TextureStreamer::StartCycle(const TextureStreamerInput& input) noexcept {
     if (!cycleViewpoints_.TryAppend(viewpoints_.View())) {
         LogPlanFailure(ErrorCode::OutOfMemory);
         return;
+    }
+
+    for (streaming::StreamingViewpoint& viewpoint : cycleViewpoints_) {
+        viewpoint.boost *= boost_;
     }
 
     streaming::ResidencyInput& plan = cycleInput_;
@@ -280,6 +285,8 @@ bool TextureStreamer::SyncTexture(uint32 index) noexcept {
 
     streaming::StreamingTextureDesc desc = row->desc.plan;
     const AssetRow& asset = assets_.ElementAt(row->asset);
+    // 지형 맵과 멀리 있는 물체를 합친 텍스처의 해상도는 전역 값으로 깎지 않는다.
+    desc.mipBias += desc.terrain || desc.hierarchicalLod ? 0 : mipBias_;
     desc.forceResident = desc.forceResident || (primary && asset.unmeasured != 0);
     // 크기를 정하지 않는 쓰임만 있는 텍스처는 그리는 동안 다 올린다. 쓰임이 없으면 올리지 않는다.
     desc.usesComplete = !primary || asset.ignored == 0;

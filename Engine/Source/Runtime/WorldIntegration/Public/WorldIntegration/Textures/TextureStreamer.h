@@ -15,6 +15,7 @@ class Device;
 
 namespace rocks::render {
 class RenderLane;
+struct TextureStreamingSettings;
 } // namespace rocks::render
 
 namespace rocks {
@@ -64,6 +65,15 @@ public:
 
     // ---- 설정 ----
 
+    // CVar에서 읽은 설정을 모두 적용한다(Docs/Design/TextureStreaming 5.7.5절). 호스트가 프레임마다
+    // 부른다. 앞에서 준 값과 같으면 아무 일도 하지 않는다.
+    //
+    //   textures.Streamer().ApplySettings(render::TextureStreamingSettingsFromCVars());
+    //
+    // 아래의 SetSettings, SetEnabled, SetMipBias, SetBoost를 한 번에 부르는 것과 같다. 오류: 값의
+    // 범위가 틀리면 InvalidArgument이고 아무것도 바꾸지 않는다. 처음 한 번은 로그에도 적는다.
+    Result<void> ApplySettings(const render::TextureStreamingSettings& settings) noexcept;
+
     // 다음 계산부터 쓸 설정이다. framesPerUpdate는 계산을 시작해서 거둘 때까지의 Tick 수다. 오류:
     // 값의 범위가 틀리면 InvalidArgument(ResidencyPlanner::SetSettings와 같다. 설정은 그대로다).
     // 지금과 같은 값이면 아무 일도 하지 않는다.
@@ -77,6 +87,13 @@ public:
     bool IsEnabled() const noexcept {
         return enabled_;
     }
+    // 모든 등록에서 빼는 위쪽 mip의 수다. 처음 값은 0이다. 지형 맵과 HierarchicalLOD 그룹, 고정
+    // 목표인 등록에서는 빼지 않는다.
+    void SetMipBias(uint32 mipBias) noexcept;
+    // 관찰 지점의 배율에 곱하는 값이다. 처음 값은 1이다. 오류: 0보다 크고 100 이하가 아니면
+    // InvalidArgument.
+    Result<void> SetBoost(float boost) noexcept;
+
     // SetEnabled가 값을 바꾼 횟수다. 적어 둔 값과 다르면 그 사이에 켜져 있던 때가 있다.
     uint32 EnabledChanges() const noexcept {
         return enabledChanges_;
@@ -194,6 +211,8 @@ private:
         bool transferring = false;
         // 고정 목표로 올리다 실패했다.
         bool fixedFailed = false;
+        // 선택 mip을 올리다 실패했다. 다시 시도하게 할 때까지 선택 mip이 없는 것으로 본다.
+        bool optionalFailed = false;
         // waitingFixed_에 들어 있다.
         bool waitingFixed = false;
         // 계획에 알릴 실패다. 0이면 없다.
@@ -277,7 +296,10 @@ private:
     void SettleWatchedUsers() noexcept;
 
     // ---- 목표 ----
+    static uint32 RequiredMips(const TextureRow& row) noexcept;
     static uint32 AvailableMips(const TextureRow& row) noexcept;
+    // 전에 멈춘 고정 목표를 다시 시도하게 한다.
+    static void ForgetFixedFailures(TextureRow& row) noexcept;
     // 진행 중인 전송이 끝나도 남아 있을 mip 수다.
     static uint32 KeptMipsOf(const TextureRow& row) noexcept;
     // 고정 목표다. 계획이 정하는 등록이면 0이다.
@@ -314,13 +336,16 @@ private:
     bool SyncUse(uint32 index) noexcept;
     // 계획이나 전송을 준비하지 못한 까닭을 적는다. 다시 성공할 때까지 한 번만 적는다.
     void LogPlanFailure(ErrorCode error) noexcept;
-    void LogTransferFailure(ErrorCode error) noexcept;
+    // 전송의 메모리가 모자란 것을 적는다. 로그는 다시 성공할 때까지 한 번이다.
+    void NoteTransferShortage(ErrorCode error) noexcept;
 
     Allocator& allocator_;
     WorkerScheduler* scheduler_ = nullptr;
     render::RenderLane& lane_;
     TextureMipProvider& provider_;
     streaming::ResidencySettings settings_;
+    float boost_ = 1.0f;
+    uint32 mipBias_ = 0;
     // 계산 작업이 도는 동안(cycleRunning_)에는 만지지 않는다.
     streaming::ResidencyPlanner planner_;
     streaming::MipTransferQueue transfers_;
@@ -378,11 +403,15 @@ private:
     uint64 fixedTransferBytes_ = 0;
     // 메모리 부족으로 끝난 전송 뒤에 새 올림을 쉬는, 남은 Tick 수다.
     uint32 retryTicks_ = 0;
+    // 전송의 메모리가 모자란 적이 있는 뒤로 남은 Tick 수다. 이 동안은 언제 올라올지 모르므로
+    // 기다리지 않는다(IsUserSettled). 전송이 끝나면 0이 된다.
+    uint32 shortTicks_ = 0;
     uint32 enabledChanges_ = 0;
     bool enabled_ = false;
     bool shutDown_ = false;
     bool planFailureLogged_ = false;
     bool transferFailureLogged_ = false;
+    bool settingsFailureLogged_ = false;
 };
 
 } // namespace rocks

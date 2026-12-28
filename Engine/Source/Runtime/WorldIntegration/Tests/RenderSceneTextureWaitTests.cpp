@@ -288,6 +288,68 @@ TEST(WorldIntegration_TextureWaitBeforeSkinnedLod) {
     CHECK(rig.SwitchesTo(1));
 }
 
+// 기다리는 LOD가 바뀌면 상한을 처음부터 다시 센다.
+TEST(WorldIntegration_TextureWaitRestartsForAnotherLod) {
+    SkinnedWaitRig rig;
+    rig.resources.lodSectionSlots[1] = Span<const uint32>(rig.slots, 2);
+    REQUIRE(rig.Open());
+    rig.recorded.settled = false;
+    REQUIRE(rig.MoveCamera(SkinnedDistances[2]));
+    constexpr int32 AlmostAll = static_cast<int32>(WaitFrames) - 10;
+    REQUIRE(rig.StaysFor(AlmostAll));
+    REQUIRE(rig.MoveCamera(SkinnedDistances[1]));
+    REQUIRE(rig.StaysFor(AlmostAll));
+    CHECK(rig.Lod(rig.component) == 0);
+    uint32 frames = 0;
+    for (; frames < WaitFrames && rig.Lod(rig.component) == 0; ++frames) {
+        REQUIRE(rig.Run(1));
+    }
+
+    CHECK(rig.Lod(rig.component) == 1 && frames < 20);
+}
+
+// 기다리는 LOD의 slot에 다른 머티리얼을 넣으면 그 텍스처로 다시 적는다.
+TEST(WorldIntegration_TextureWaitFollowsSlotMaterial) {
+    SkinnedWaitRig rig;
+    REQUIRE(rig.Open());
+    rig.recorded.settled = false;
+    REQUIRE(rig.MoveCamera(SkinnedDistances[2]));
+    REQUIRE(rig.StaysFor(3));
+    const auto records = [&rig](AssetId texture) noexcept {
+        return rig.recorded.UseOf(texture, 0) != nullptr ||
+               rig.recorded.UseOf(texture, 1) != nullptr ||
+               rig.recorded.UseOf(texture, 2) != nullptr;
+    };
+    REQUIRE(records(NewTexture) && !records(NextTexture));
+
+    // LOD 0은 slot 1을 쓰지 않는다. NextTexture는 기다리는 LOD 2의 것이다.
+    const AssetId next[] = {NextTexture};
+    FakeResources::Entry& entry = rig.resources.Ensure(LightFunctionAsset);
+    entry.state = MaterialRenderState::Ready;
+    entry.textures = next;
+    REQUIRE(rig.SetMaterial(1, LightFunctionAsset) && rig.Run(3));
+    CHECK(rig.Lod(rig.component) == 0);
+    CHECK(records(NextTexture) && !records(NewTexture));
+}
+
+// 스킨 메시 에셋을 바꾸면 텍스처를 기다리지 않는다. 기다리는 동안 옛 메시의 자세가 멈춘다.
+TEST(WorldIntegration_TextureWaitSkipsAnotherSkinnedAsset) {
+    SkinnedWaitRig rig;
+    REQUIRE(rig.Open());
+    rig.recorded.settled = false;
+    REQUIRE(rig.SetMaterial(0, OtherMaterial));
+    REQUIRE(rig.StaysFor(3));
+    REQUIRE(rig.Skinned(rig.component, [&rig](SkeletalMeshComponent& mesh) noexcept {
+        SoftObjectRef<SkinnedAsset> villain(rig.allocator);
+        return villain.TryAssign(VillainAsset, {}).IsOk() && mesh.SetSkinnedAsset(villain).IsOk() &&
+               mesh.ApplyLoadedSkinnedMesh(VillainAsset, rig.lods).IsOk();
+    }));
+    RenderSceneFrame frame;
+    REQUIRE(rig.ViewFrame(frame));
+    CHECK(Switches(frame));
+    REQUIRE(Accept(rig));
+}
+
 // 스킨 메시의 LOD도 상한 뒤에는 바뀐다. 머티리얼만 바꿀 때도 옛 모습을 그리며 기다린다.
 TEST(WorldIntegration_TextureWaitLimitsSkinned) {
     SkinnedWaitRig rig;

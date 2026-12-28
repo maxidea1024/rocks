@@ -1,6 +1,8 @@
 #include "TextureStreamerTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <TestSupport/NFailAllocator.h>
 
 // 새 모습으로 바꾸기 전의 기다림(IsUserSettled), 크기를 정하지 않는 쓰임, 바뀐 것이 없을 때 쉬는
 // 계산의 시험이다(Docs/Design/TextureStreaming 5.7.2절, 5.7.4절).
@@ -117,10 +119,78 @@ TEST(TextureStreamer_WaitSurvivesChangingUses) {
                                {.texture = AssetOf(1), .texelFactor = 1024.0f}};
     REQUIRE(rig.streamer.SetUses(user, uses));
     CHECK(!rig.streamer.IsUserSettled(user, NoUser));
-    CHECK(TicksUntilSettled(rig, user) < 40);
+    for (ticks = 0; ticks < 60 && !rig.streamer.IsUserSettled(user, NoUser); ++ticks) {
+        const TextureUse changing[] = {uses[0],
+                                       {.texture = AssetOf(1), .texelFactor = 900.0f + ticks % 7}};
+        REQUIRE(rig.streamer.SetUses(user, changing));
+        rig.Tick();
+    }
+
+    CHECK(ticks > 0 && ticks < 40);
     // 새로 쓰는 것이 없으면 그대로다.
     REQUIRE(rig.streamer.SetUses(user, Span<const TextureUse>(uses, 1)));
     CHECK(rig.streamer.IsUserSettled(user, NoUser));
+}
+
+// 쓰임을 다시 주어도 같은 텍스처의 기다림은 이어진다. 끝난 것은 끝난 채이고, 기다리는 동안 줄어든
+// 요구는 다시 늘지 않는다.
+TEST(TextureStreamer_ChangingUsesKeepsWhatWasWaited) {
+    StreamerRig rig;
+    rig.mips.source.immediate = false;
+    const auto use = [&rig](TextureUserId user, uint64 texture, float texelFactor) noexcept {
+        const TextureUse changed{.texture = AssetOf(texture), .texelFactor = texelFactor};
+        CHECK(rig.streamer.SetUses(user, Span<const TextureUse>(&changed, 1)));
+    };
+    // 8 texel이면 이미 있는 mip 4개로 충분하다.
+    const StreamedTextureId enough = rig.Add(AssetOf(1));
+    const TextureUserId done = rig.Use(AssetOf(1), 1.0, 8.0f);
+    CHECK(TicksUntilSettled(rig, done) < 20);
+    use(done, 1, 1024.0f);
+    CHECK(rig.streamer.IsUserSettled(done, NoUser));
+    rig.Tick(3);
+    use(done, 1, 1000.0f);
+    CHECK(rig.streamer.IsUserSettled(done, NoUser) && rig.streamer.ResidentMips(enough) == 4);
+    rig.streamer.RemoveUser(done);
+    rig.streamer.Remove(enough);
+
+    // 32 texel(mip 6개)을 기다리다가 전부가 필요해졌다. 올리던 6개가 오면 끝난다.
+    const StreamedTextureId texture = rig.Add(AssetOf(2));
+    const TextureUserId user = rig.Use(AssetOf(2), 1.0, 32.0f);
+    CHECK(!rig.streamer.IsUserSettled(user, NoUser));
+    rig.Tick(6);
+    REQUIRE(!rig.mips.source.pending.IsEmpty());
+    CHECK(!rig.streamer.IsUserSettled(user, NoUser));
+    use(user, 2, 1024.0f);
+    rig.Tick(6);
+    CHECK(!rig.streamer.IsUserSettled(user, NoUser));
+    for (uint32 tick = 0; tick < 20 && rig.streamer.ResidentMips(texture) == 4; ++tick) {
+        rig.mips.source.CompleteAll();
+        rig.Tick();
+    }
+
+    CHECK(rig.streamer.ResidentMips(texture) == 6);
+    CHECK(rig.streamer.IsUserSettled(user, NoUser));
+}
+
+// 곧 내려갈 mip은 있는 것으로 세지 않는다. 내린 뒤 다시 올라올 때까지 기다린다.
+TEST(TextureStreamer_WaitDoesNotCountAShrinkingTexture) {
+    StreamerRig rig;
+    rig.settings.poolBytes = 1;
+    rig.Configure();
+    const StreamedTextureId texture = rig.AddWhole(AssetOf(1), 8, 4);
+    bool shrinking = false;
+    for (uint32 tick = 0; tick < 20 && !shrinking; ++tick) {
+        rig.Tick();
+        shrinking = rig.streamer.KeptMips(texture) < rig.streamer.ResidentMips(texture);
+    }
+
+    REQUIRE(shrinking);
+    rig.streamer.SetEnabled(false);
+    const TextureUserId user = rig.Use(AssetOf(1), 1.0, 128.0f);
+    REQUIRE(rig.streamer.ResidentMips(texture) == 8);
+    CHECK(!rig.streamer.IsUserSettled(user, NoUser));
+    CHECK(TicksUntilSettled(rig, user) < 20);
+    CHECK(rig.streamer.ResidentMips(texture) == 8 && rig.streamer.KeptMips(texture) == 8);
 }
 
 // 올라올 수 없거나 기다릴 목표가 없는 것은 기다리지 않는다.
@@ -150,6 +220,54 @@ TEST(TextureStreamer_WaitEndsWhenNothingCanArrive) {
     CHECK(!rig.streamer.IsUserSettled(last, NoUser));
     rig.streamer.Shutdown();
     CHECK(rig.streamer.IsUserSettled(last, NoUser));
+}
+
+// 전송의 메모리가 모자란 동안은 기다리지 않는다. 다시 해 볼 것 없이 30 Tick이 지나면 기다린다.
+TEST(TextureStreamer_WaitResumesAfterAShortage) {
+    for (const bool fixed : {true, false}) {
+        StreamerRig rig;
+        rig.streamer.SetEnabled(!fixed);
+        const StreamedTextureId starved = rig.Add(AssetOf(1), 8, 4);
+        const TextureUserId starvedUser = rig.Use(AssetOf(1), 1.0, 128.0f);
+        CHECK(!rig.streamer.IsUserSettled(starvedUser, NoUser));
+        rig.mips.openError = ErrorCode::OutOfMemory;
+        rig.Tick(4);
+        CHECK(rig.streamer.ResidentMips(starved) == 4);
+        CHECK(rig.streamer.IsUserSettled(starvedUser, NoUser));
+
+        // 올릴 것이 없어져 성공하는 전송이 없다.
+        rig.streamer.RemoveUser(starvedUser);
+        rig.streamer.Remove(starved);
+        rig.mips.openError = ErrorCode::None;
+        rig.Tick(30);
+        rig.Add(AssetOf(2), 8, 4);
+        const TextureUserId late = rig.Use(AssetOf(2), 1.0, 128.0f);
+        CHECK(!rig.streamer.IsUserSettled(late, NoUser));
+        CHECK(TicksUntilSettled(rig, late) < 20);
+    }
+}
+
+// 계획이 메모리가 모자라 멈춘 동안도 기다리지 않는다. 계산할 텍스처가 없어진 뒤에는 잊는다.
+TEST(TextureStreamer_WaitSkipsAFailedPlan) {
+    SystemAllocator system;
+    test::NFailAllocator allocator(system);
+    StreamerRig rig(nullptr, allocator);
+    const StreamedTextureId starved = rig.Add(AssetOf(1), 8, 4);
+    const TextureUserId starvedUser = rig.Use(AssetOf(1), 1.0, 128.0f);
+    CHECK(!rig.streamer.IsUserSettled(starvedUser, NoUser));
+    allocator.FailFromAttempt(1);
+    rig.Tick(2);
+    CHECK(rig.streamer.ResidentMips(starved) == 4);
+    CHECK(rig.streamer.IsUserSettled(starvedUser, NoUser));
+
+    allocator.DisableFailure();
+    rig.streamer.RemoveUser(starvedUser);
+    rig.streamer.Remove(starved);
+    rig.Tick(2);
+    rig.Add(AssetOf(2), 8, 4);
+    const TextureUserId late = rig.Use(AssetOf(2), 1.0, 128.0f);
+    CHECK(!rig.streamer.IsUserSettled(late, NoUser));
+    CHECK(TicksUntilSettled(rig, late) < 20);
 }
 
 // 풀이 모자라 다 올리지 못하는 텍스처는 예산이 준 만큼만 기다린다.

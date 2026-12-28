@@ -597,6 +597,11 @@ TEST(SplineMesh_LargestStretch) {
     params.endTangent = Vec3d(MeshLength * 5.0, 0.0, 0.0);
     CHECK(Near(CurveOf(params, false, 0.0, MeshLength * 2.0).LargestStretch(), 1.0));
 
+    // 양 끝의 접선이 없으면 가운데가 가장 많이 늘어난다(3차 보간의 기울기 1.5배).
+    params.startTangent = params.endTangent = Vec3d();
+    params.endPos = Vec3d(MeshLength * 4.0, 0.0, 0.0);
+    CHECK(Near(CurveOf(params).LargestStretch(), 6.0));
+
     // 반지름 100인 사분원에 가까운 곡선이다. 접선의 길이는 호를 고르게 나눈 것에 가깝다.
     constexpr double Radius = 100.0;
     params = SplineMeshParams();

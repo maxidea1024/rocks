@@ -197,8 +197,8 @@ private:
         UniquePtr<StreamedTextureDesc> pending;
         // streamer의 등록이다. 스트리밍하지 않으면 null이다.
         StreamedTextureId streamed;
-        // 올릴 수 있는 mip 수다(선택 mip을 뺀다). 스트리밍하는 판만 채운다.
-        uint32 availableMips = 0;
+        // 다 올라왔다고 볼 mip 수다. 선택 mip은 세지 않는다. 스트리밍하는 판만 채운다.
+        uint32 requiredMips = 0;
         // streamer에 준 고정 목표다.
         uint32 fixedMips = 0;
         // 마지막으로 실패한 전송의 오류다.
@@ -251,8 +251,8 @@ private:
     // 큰 mip을 sidecar에서 읽어야 하는 판이면 먼저 건너뛸 mip 수, 아니면 0이다.
     static uint32 StreamedMipsOf(const Texture& asset, const Package& package) noexcept;
     // 꼬리의 업로드 값 desc에서 등록할 값을 만들어 version.pending에 둔다.
-    Result<void> DescribeStreaming(AssetId texture, const Texture& asset, Version& version,
-                                   const graphics::TextureDesc& tail,
+    Result<void> DescribeStreaming(AssetId texture, const Texture& asset, const Package& package,
+                                   Version& version, const graphics::TextureDesc& tail,
                                    render::CookedTextureIssue& issue) noexcept;
     // 장치 텍스처가 준비된 판을 streamer에 등록한다.
     Result<void> RegisterStreaming(const Entry& entry, Version& version) noexcept;

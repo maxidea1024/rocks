@@ -1,12 +1,25 @@
 #include <WorldIntegration/Textures/TextureStreamer.h>
 
+#include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <RenderBase/RenderLane.h>
+#include <RenderData/TextureStreamingSettings.h>
 
 // 등록과 사용 기록의 표, 공개 함수다. 계산은 TextureStreamerPlan.cpp, 전송은
 // TextureStreamerTransfers.cpp에 있다(Docs/Design/TextureStreaming 5.7.2절).
 namespace rocks {
+
+namespace {
+
+constexpr LogCategory LogTextureStreamer{"WorldIntegration.TextureStreamer"};
+
+bool IsBoostValid(float boost) noexcept {
+    constexpr float MaxBoost = 100.0f;
+    return boost > 0.0f && boost <= MaxBoost;
+}
+
+} // namespace
 
 TextureStreamer::TextureStreamer(Allocator& allocator, WorkerScheduler* scheduler,
                                  render::RenderLane& lane, graphics::Device& device,
@@ -25,6 +38,39 @@ TextureStreamer::~TextureStreamer() noexcept {
 }
 
 // ---- 설정 ----
+
+Result<void>
+TextureStreamer::ApplySettings(const render::TextureStreamingSettings& settings) noexcept {
+    constexpr uint64 Mebibyte = 1024ull * 1024;
+    streaming::ResidencySettings residency = settings_;
+    residency.framesPerUpdate = settings.framesPerUpdate;
+    residency.poolBytes = settings.poolMebibytes * Mebibyte;
+    residency.temporaryBytes = settings.temporaryMebibytes * Mebibyte;
+    residency.hiddenScale = settings.hiddenScale;
+    residency.maxHiddenBoost = settings.maxHiddenBoost;
+    residency.maxEffectiveScreenSize = settings.maxScreenSize;
+    // 실패하면 아무것도 바꾸지 않도록 실패할 수 있는 것을 먼저 한다. SetBoost는 여기서 실패하지
+    // 않는다.
+    const Result<void> set = IsBoostValid(settings.boost)
+                                 ? SetSettings(residency)
+                                 : Result<void>::Failure(ErrorCode::InvalidArgument);
+    if (!set) {
+        if (!settingsFailureLogged_) {
+            settingsFailureLogged_ = true;
+            Log::Error(LogTextureStreamer,
+                       "The texture streaming settings could not be applied: {Error}; the "
+                       "previous ones stay",
+                       ErrorCodeName(set.Error()));
+        }
+
+        return Result<void>::Failure(set.Error());
+    }
+
+    (void)SetBoost(settings.boost);
+    SetMipBias(settings.mipBias);
+    SetEnabled(settings.enabled);
+    return Result<void>::Success();
+}
 
 Result<void> TextureStreamer::SetSettings(const streaming::ResidencySettings& settings) noexcept {
     if (settings == settings_) {
@@ -52,10 +98,39 @@ void TextureStreamer::SetEnabled(bool enabled) noexcept {
     for (usize index = 0; index < textures_.SlotCount(); ++index) {
         if (TextureRow* row = textures_.FindAt(index)) {
             // 목표가 새로 정해지므로 전에 멈춘 것도 한 번 더 해 본다.
-            row->fixedFailed = false;
+            ForgetFixedFailures(*row);
             UpdateTarget(static_cast<uint32>(index));
         }
     }
+}
+
+void TextureStreamer::SetMipBias(uint32 mipBias) noexcept {
+    // mip 수보다 큰 값은 모두 같은 뜻이다.
+    mipBias = math::Min(mipBias, streaming::MaxStreamingMips);
+    if (mipBias_ == mipBias) {
+        return;
+    }
+
+    mipBias_ = mipBias;
+    for (usize index = 0; index < textures_.SlotCount(); ++index) {
+        if (TextureRow* row = textures_.FindAt(index)) {
+            row->descChanged = true;
+            MarkTexture(static_cast<uint32>(index));
+        }
+    }
+}
+
+Result<void> TextureStreamer::SetBoost(float boost) noexcept {
+    if (!IsBoostValid(boost)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (boost_ != boost) {
+        boost_ = boost;
+        ++changeSerial_;
+    }
+
+    return Result<void>::Success();
 }
 
 // ---- 텍스처 ----
@@ -196,7 +271,7 @@ void TextureStreamer::SetFixedMips(StreamedTextureId texture, uint32 mips) noexc
     }
 
     TextureRow& row = textures_.ElementAt(index);
-    row.fixedFailed = false;
+    ForgetFixedFailures(row);
     row.desc.fixedMips = mips;
     UpdateTarget(index);
 }
@@ -230,15 +305,24 @@ void TextureStreamer::ClearFailures() noexcept {
     for (usize index = 0; index < textures_.SlotCount(); ++index) {
         if (TextureRow* row = textures_.FindAt(index)) {
             row->failedMips = 0;
-            row->fixedFailed = false;
+            ForgetFixedFailures(*row);
             UpdateTarget(static_cast<uint32>(index));
         }
     }
 }
 
+uint32 TextureStreamer::RequiredMips(const TextureRow& row) noexcept {
+    return row.desc.plan.mipCount - row.desc.plan.optionalMips;
+}
+
 uint32 TextureStreamer::AvailableMips(const TextureRow& row) noexcept {
-    const streaming::StreamingTextureDesc& plan = row.desc.plan;
-    return plan.optionalMipsAvailable ? plan.mipCount : plan.mipCount - plan.optionalMips;
+    const bool optional = row.desc.plan.optionalMipsAvailable && !row.optionalFailed;
+    return optional ? row.desc.plan.mipCount : RequiredMips(row);
+}
+
+void TextureStreamer::ForgetFixedFailures(TextureRow& row) noexcept {
+    row.fixedFailed = false;
+    row.optionalFailed = false;
 }
 
 uint32 TextureStreamer::KeptMipsOf(const TextureRow& row) noexcept {
@@ -571,11 +655,11 @@ bool TextureStreamer::IsUseSettled(UseRow& use, const UserRow& user) const noexc
     }
 
     if (const uint32 target = FixedTarget(*row); target != 0) {
-        return kept >= target || row->fixedFailed || transferFailureLogged_;
+        return kept >= target || row->fixedFailed || shortTicks_ != 0;
     }
 
     // 계산이나 전송이 메모리가 모자라 멈췄으면 언제 올라올지 모른다.
-    if (planFailureLogged_ || transferFailureLogged_) {
+    if (planFailureLogged_ || shortTicks_ != 0) {
         return true;
     }
 

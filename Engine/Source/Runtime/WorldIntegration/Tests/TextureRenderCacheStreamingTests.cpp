@@ -717,15 +717,154 @@ TEST(WorldIntegration_TextureCacheChecksTheFullSize) {
     CHECK(rig.CountOps(RecordingDevice::Op::CreateTexture) == 0);
 }
 
-// 선택 mip은 올리지 않는다. 나머지가 모두 올라오면 Full 사용자에게 Ready다.
-TEST(WorldIntegration_TextureCacheSkipsOptionalMips) {
+// ---- 선택 mip ----
+
+TextureNode OptionalNode(uint32 optionalMips, bool installed) noexcept {
     TextureNode node = LargeNode();
-    node.optionalMips = 1;
+    node.optionalMips = optionalMips;
+    node.optionalInstalled = installed;
+    return node;
+}
+
+// 장치에 node의 mip level의 byte를 올린 적이 있는지다.
+bool HasUploaded(const TextureRenderCacheRig& rig, const TextureNode& node, uint32 level) noexcept {
+    const Span<const uint8> bytes = rig.payload.MipBytes(node, level);
+    for (const RecordingDevice::StagingUpload& upload : rig.device.StagingUploads()) {
+        if (upload.size == bytes.Size() && upload.crc == Crc32(bytes)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 선택 파일이 없으면 나머지만 올린다. 그것이 모두 올라오면 Full 사용자에게 Ready다.
+TEST(WorldIntegration_TextureCacheSkipsMissingOptionalMips) {
+    const TextureNode node = OptionalNode(1, false);
     TextureRenderCacheRig rig;
     REQUIRE(StartWith(rig, node, Full, false));
     REQUIRE(rig.SettleStreaming());
     CHECK(IsReadyWith(rig, Full, 1) && rig.DeviceMips(TextureA) == LargeMips - 1);
     CHECK(UploadedAll(rig, node, 1, rig.InfoOf(TextureA).handle));
+    CHECK(rig.cache->CountIn(TextureRenderState::Ready) == 1);
+}
+
+// 선택 파일이 있으면 필수 mip 다음에 올린다. 그것을 기다리지 않고 Ready다.
+TEST(WorldIntegration_TextureCacheLoadsOptionalMipsLast) {
+    for (const bool enabled : {false, true}) {
+        const TextureNode node = OptionalNode(1, true);
+        TextureRenderCacheRig rig;
+        REQUIRE(StartWith(rig, node, Full, enabled));
+        REQUIRE(rig.streamed.files.Size() == 2);
+        rig.streamed.hold = true;
+        REQUIRE(rig.RunFrame());
+        rig.Stream(4);
+        CHECK(StateOf(rig, Full) == TextureRenderState::Uploading);
+        // 쌓인 읽기는 필수 mip의 것뿐이다. 선택 mip의 읽기는 그 뒤에 쌓인다.
+        rig.streamed.Complete();
+        rig.Stream(8);
+        CHECK(IsReadyWith(rig, Full, 1) && IsReadyWith(rig, Streamed, 1));
+        CHECK(!rig.cache->Streamer().IsSettled() && !rig.streamed.held.IsEmpty());
+        CHECK(!HasUploaded(rig, node, 0));
+
+        rig.streamed.hold = false;
+        rig.streamed.Complete();
+        REQUIRE(rig.SettleStreaming());
+        CHECK(IsReadyWith(rig, Full, 0) && rig.DeviceMips(TextureA) == LargeMips);
+        for (uint32 level = 0; level < LargeStreamed; ++level) {
+            CHECK(HasUploaded(rig, node, level));
+        }
+    }
+}
+
+// 선택 파일을 읽지 못해도 텍스처는 실패가 아니다. 되풀이해 읽지 않고, 다시 하라고 하면 올린다.
+TEST(WorldIntegration_TextureCacheKeepsGoingWithoutOptionalMips) {
+    const TextureNode node = OptionalNode(1, true);
+    TextureRenderCacheRig rig;
+    REQUIRE(StartWith(rig, node, Full, false));
+    REQUIRE(rig.streamed.files.Size() == 2);
+    String path(rig.allocator);
+    REQUIRE(path.TryAssign(rig.streamed.files[1].path.View()));
+    REQUIRE(rig.streamed.files[1].path.TryAssign("elsewhere"));
+    REQUIRE(rig.SettleStreaming());
+    CHECK(IsReadyWith(rig, Full, 1) && IsReadyWith(rig, Streamed, 1));
+    CHECK(rig.cache->CountIn(TextureRenderState::Failed) == 0);
+    const uint64 failed = rig.cache->Streamer().Stats().transfers.failed;
+    rig.Stream(8);
+    CHECK(rig.cache->Streamer().Stats().transfers.failed == failed);
+
+    REQUIRE(rig.streamed.files[1].path.TryAssign(path.View()));
+    rig.cache->Streamer().ClearFailures();
+    REQUIRE(rig.SettleStreaming());
+    CHECK(IsReadyWith(rig, Full, 0));
+}
+
+// 장치가 선택 mip의 크기를 만들 수 없으면 필수 mip까지만 쓴다.
+TEST(WorldIntegration_TextureCacheLimitsOptionalMipsToTheDevice) {
+    TextureRenderCacheRig rig;
+    REQUIRE(StartWith(rig, OptionalNode(1, true), Full, false));
+    rig.device.MutableCaps().limits.textureSize2D = LargeSide / 2;
+    REQUIRE(rig.SettleStreaming());
+    CHECK(IsReadyWith(rig, Full, 1) && rig.DeviceMips(TextureA) == LargeMips - 1);
+}
+
+// 꼬리 말고는 모두 선택인 텍스처다. 처음부터 Ready이고, 파일이 없으면 등록하지 않는다.
+TEST(WorldIntegration_TextureCacheStreamsWhenOnlyOptionalMipsRemain) {
+    for (const bool installed : {false, true}) {
+        const TextureNode node = OptionalNode(LargeStreamed, installed);
+        TextureRenderCacheRig rig;
+        REQUIRE(StartWith(rig, node, Full, false));
+        REQUIRE(rig.streamed.files.Size() == (installed ? 1u : 0u));
+        rig.streamed.hold = true;
+        REQUIRE(rig.RunFrame());
+        CHECK(IsReadyWith(rig, Full, LargeStreamed));
+        CHECK(rig.cache->Streamer().Stats().textures == (installed ? 1u : 0u));
+        rig.streamed.hold = false;
+        rig.streamed.Complete();
+        REQUIRE(rig.SettleStreaming());
+        CHECK(IsReadyWith(rig, Full, installed ? 0 : LargeStreamed));
+    }
+}
+
+// 새 판은 옛 판이 보이던 선택 mip까지 채운 뒤에 바뀐다. 새 판의 선택 파일이 없거나 읽을 수 없으면
+// 필수 mip까지다.
+TEST(WorldIntegration_TextureCacheNextVersionFillsOptionalMips) {
+    enum class File : uint8 {
+        Installed,
+        Missing,
+        Unreadable
+    };
+    for (const File file : {File::Installed, File::Missing, File::Unreadable}) {
+        TextureNode saved = OptionalNode(1, file != File::Missing);
+        saved.seed = 7;
+        TextureRenderCacheRig version;
+        REQUIRE(version.ready && version.AddTexture(saved));
+        TextureRenderCacheRig rig;
+        REQUIRE(StartWith(rig, OptionalNode(1, true), Full, false));
+        REQUIRE(rig.SettleStreaming());
+        REQUIRE(IsReadyWith(rig, Full, 0));
+        const render::RenderHandle old = rig.InfoOf(TextureA).handle;
+        REQUIRE(rig.Save(version, {TextureA}));
+        if (file == File::Unreadable) {
+            REQUIRE(rig.streamed.files.Last().path.TryAssign("elsewhere"));
+        }
+
+        Array<AssetId> changed(rig.allocator);
+        bool published = false;
+        for (uint32 frame = 0; frame < 60 && !published; ++frame) {
+            REQUIRE(rig.Settle());
+            rig.Stream();
+            published = rig.cache->PublishNext(changed) != 0;
+        }
+
+        REQUIRE(published);
+        rig.cache->ReleaseRetired(rig.cache->RetiredCount());
+        CHECK(!(rig.InfoOf(TextureA).handle == old));
+        // 바꾸는 순간 이미 다 올라와 있다.
+        CHECK(IsReadyWith(rig, Full, file == File::Installed ? 0 : 1));
+        CHECK(HasUploaded(rig, saved, 0) == (file == File::Installed));
+        REQUIRE(rig.cache->Release(FixedId(TextureA), Full));
+    }
 }
 
 // 쿠킹 데이터 방문은 sidecar의 mip도 읽어 준다. 읽지 못한 mip과 선택 mip은 reader가 오류를 준다.

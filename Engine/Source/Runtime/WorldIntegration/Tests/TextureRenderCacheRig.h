@@ -93,13 +93,13 @@ struct TextureRenderCacheRig {
         PackageWriteOptions options = asset_test::CookedOptions();
         options.bulkSource = &bulk;
         auto sidecar = sidecars.TryEmplaceBack(allocator);
-        if (!sidecar) {
+        auto optional = optionalSidecars.TryEmplaceBack(allocator);
+        if (!sidecar || !optional) {
             return false;
         }
 
-        MemoryPackageSink optional(allocator);
         options.sidecar = &sidecar.Value()->sink;
-        options.optionalSidecar = &optional;
+        options.optionalSidecar = &optional.Value()->sink;
         Array<uint8> file =
             asset_test::Write(allocator, registry, package.Value().Handle(), options);
         if (file.IsEmpty()) {
@@ -111,15 +111,13 @@ struct TextureRenderCacheRig {
             return false;
         }
 
-        // 선택 sidecar는 매니페스트에만 있고 파일은 없다. 내려받지 않은 배포와 같다.
-        const Array<uint8> optionalBytes = optional.Take();
-        if (!optionalBytes.IsEmpty()) {
-            added.Value()->optionalSidecarBytes = optionalBytes.Size();
-            added.Value()->optionalSidecarHash = ContentHasher::Hash(optionalBytes.View());
+        if (!sidecars.Last().Fill(root, node.id, *added.Value()) ||
+            !optionalSidecars.Last().Fill(root, node.id, *added.Value(), SidecarKind::Optional)) {
+            return false;
         }
 
-        if (!sidecars.Last().Fill(root, node.id, *added.Value())) {
-            return false;
+        if (!node.optionalInstalled) {
+            optionalSidecars.Last().bytes.Clear();
         }
 
         StringBuilder<128> path(allocator);
@@ -139,7 +137,8 @@ struct TextureRenderCacheRig {
         for (usize index = 0; index < from.files.Size(); ++index) {
             if (!io.Add(from.paths[index].View(), from.files[index].View()) ||
                 !preparer.Save(from.manifest.entries[index]) ||
-                !from.sidecars[index].AddTo(io, streamed)) {
+                !from.sidecars[index].AddTo(io, streamed) ||
+                !from.optionalSidecars[index].AddTo(io, streamed)) {
                 return false;
             }
         }
@@ -361,8 +360,9 @@ struct TextureRenderCacheRig {
     CookedManifest manifest;
     Array<Array<uint8>> files;
     Array<String> paths;
-    // files와 같은 순서다. sidecar가 없으면 비어 있다.
+    // files와 같은 순서다. 파일이 없으면 비어 있다.
     Array<asset_test::CookedSidecar> sidecars{allocator};
+    Array<asset_test::CookedSidecar> optionalSidecars{allocator};
     TexturePayload payload;
     asset_test::SavedEntriesPreparer preparer;
     StringView root = "cooked";

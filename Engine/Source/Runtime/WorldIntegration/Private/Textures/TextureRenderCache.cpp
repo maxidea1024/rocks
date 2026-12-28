@@ -293,7 +293,8 @@ void TextureRenderCache::Upload(AssetId texture, const Entry& entry, Version& ve
 
             const graphics::TextureDesc resident = upload.Value().desc;
             if (streamedMips != 0) {
-                if (auto described = DescribeStreaming(texture, asset, version, resident, issue);
+                if (auto described =
+                        DescribeStreaming(texture, asset, package, version, resident, issue);
                     !described) {
                     error = described.Error();
                     return;

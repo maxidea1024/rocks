@@ -46,7 +46,8 @@ public:
     // 번호는 0이 가장 크고, 소스의 조각 번호와 같다. 전송이 끝나면 streamer가 소스의
     // OnRendererReleased를 한 번 부른다. 실패하면 부르지 않는다.
     //
-    // 오류: 그 전송의 실패가 된다. streamer는 같은 mip을 다시 요구하지 않는다.
+    // 오류: OutOfMemory는 지금 메모리가 모자란 것으로 보고 나중에 다시 연다. 그 밖의 오류는 그
+    // 전송의 실패가 되고, streamer는 같은 mip을 다시 요구하지 않는다.
     virtual Result<render::RenderStreamSource*> OpenMips(AssetId asset,
                                                          render::RenderHandle texture,
                                                          uint32 firstMip,

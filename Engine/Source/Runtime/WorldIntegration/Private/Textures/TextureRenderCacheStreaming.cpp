@@ -21,22 +21,20 @@ uint32 TextureRenderCache::StreamedMipsOf(const Texture& asset, const Package& p
 
     // 쿠킹은 선택이 아닌 스트리밍 mip을 모두 같은 곳에 둔다.
     const uint32 streamed = data.numMips - data.residentTailMips;
+    if (optional == streamed) {
+        // 꼬리 말고는 모두 선택이면, 선택 파일이 있을 때만 올릴 것이 있다.
+        return package.OptionalPayload() == OptionalPayloadState::Available ? streamed : 0;
+    }
+
     const bool sidecar =
         optional < streamed && IsStreamingSidecar(package, data.mips[optional].bulk);
     return sidecar ? streamed : 0;
 }
 
 Result<void> TextureRenderCache::DescribeStreaming(AssetId texture, const Texture& asset,
-                                                   Version& version,
+                                                   const Package& package, Version& version,
                                                    const graphics::TextureDesc& tail,
                                                    render::CookedTextureIssue& issue) noexcept {
-    streaming::StreamingTextureOptions options;
-    options.revision = version.serial;
-    auto plan = streaming::MakeStreamingTextureDesc(asset, options);
-    if (!plan) {
-        return Result<void>::Failure(plan.Error());
-    }
-
     const TexturePlatformData& data = asset.platformData;
     const auto describe = [&](uint32 firstMip) noexcept {
         const TextureMipData& top = data.mips[firstMip];
@@ -47,11 +45,22 @@ Result<void> TextureRenderCache::DescribeStreaming(AssetId texture, const Textur
         desc.mipLevels = data.numMips - firstMip;
         return desc;
     };
-    // 꼬리는 작아서 한도에 걸리지 않는다. 다 올렸을 때의 크기를 지금 본다.
+    // 꼬리는 작아서 한도에 걸리지 않는다. 필수 mip을 다 올렸을 때의 크기를 지금 본다.
     const uint32 optional = data.streaming.numOptionalMips;
     if (!graphics::CheckTextureLimits(device_.Caps(), describe(optional))) {
         issue = render::CookedTextureIssue::DeviceLimit;
         return Result<void>::Failure(ErrorCode::UnsupportedCapability);
+    }
+
+    // 선택 mip은 파일이 있고 장치가 그 크기를 만들 수 있을 때만 올린다. 아니면 필수 mip까지 쓴다.
+    streaming::StreamingTextureOptions options;
+    options.revision = version.serial;
+    options.optionalMipsAvailable =
+        optional != 0 && package.OptionalPayload() == OptionalPayloadState::Available &&
+        graphics::CheckTextureLimits(device_.Caps(), describe(0)).IsOk();
+    auto plan = streaming::MakeStreamingTextureDesc(asset, options);
+    if (!plan) {
+        return Result<void>::Failure(plan.Error());
     }
 
     auto pending = UniquePtr<StreamedTextureDesc>::TryMake(allocator_);
@@ -65,7 +74,7 @@ Result<void> TextureRenderCache::DescribeStreaming(AssetId texture, const Textur
     desc.fullDesc = describe(0);
     desc.plan = plan.Value();
     desc.residentMips = tail.mipLevels;
-    version.availableMips = data.numMips - optional;
+    version.requiredMips = data.numMips - optional;
     version.pending = Move(pending.Value());
     return Result<void>::Success();
 }
@@ -121,12 +130,13 @@ uint32 TextureRenderCache::ResidentMipsOf(const Version& version) const noexcept
 }
 
 uint32 TextureRenderCache::FixedMipsOf(const Entry& entry, const Version& version) const noexcept {
+    // 올릴 수 없는 선택 mip은 streamer가 뺀다.
     if (entry.fullUsers != 0) {
-        return version.availableMips;
+        return version.info.mips;
     }
 
     return &version == entry.next.Get()
-               ? math::Min(ResidentMipsOf(entry.current), version.availableMips)
+               ? math::Min(ResidentMipsOf(entry.current), version.info.mips)
                : 0;
 }
 
@@ -152,7 +162,7 @@ bool TextureRenderCache::IsStreamedReady(const Version& version) const noexcept 
     // 번이라도 켜져 있었으면 그때 이미 보였다.
     return version.streamed.IsNull() || version.shownStreamed || streamer_.IsEnabled() ||
            version.enabledChanges != streamer_.EnabledChanges() ||
-           streamer_.KeptMips(version.streamed) >= version.availableMips ||
+           streamer_.KeptMips(version.streamed) >= version.requiredMips ||
            streamer_.HasFixedFailed(version.streamed);
 }
 
@@ -165,7 +175,7 @@ TextureRenderInfo TextureRenderCache::InfoOf(const Version& version,
 
     info.baseMip = info.mips - streamer_.ResidentMips(version.streamed);
     // 곧 내려갈 mip은 세지 않는다. 세면 새로 온 Full 사용자가 Ready를 받았다가 잃는다.
-    if (streamer_.KeptMips(version.streamed) >= version.availableMips) {
+    if (streamer_.KeptMips(version.streamed) >= version.requiredMips) {
         return info;
     }
 
@@ -209,7 +219,7 @@ void TextureRenderCache::CollectChanges() noexcept {
         if (streamer_.HasFixedFailed(version.streamed)) {
             version.fullFailed = true;
         } else if (version.fullFailed &&
-                   streamer_.KeptMips(version.streamed) >= version.availableMips) {
+                   streamer_.KeptMips(version.streamed) >= version.requiredMips) {
             // 실패했던 텍스처가 모두 올라왔다. handle이 그대로라 쓰는 쪽은 모르므로 알린다.
             version.fullFailed = false;
             entry->recovered = true;

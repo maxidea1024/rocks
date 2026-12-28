@@ -120,7 +120,7 @@ struct MipTransferRequest {
     // 클수록 먼저 처리한다.
     int32 priority = 0;
     // 올림이 급한지다: 보이는 만큼까지만 올리고, 먼저 올릴 텍스처(고정, 지형, 우선 그룹)이거나
-    // 많이 모자란다. 저장소의 다른 읽기보다 먼저 읽게 한다.
+    // 많이 모자란다. 급하지 않은 올림보다 먼저 읽게 한다(RenderStreamPriority::Normal).
     bool urgent = false;
     // 요청을 만들 때의 StreamingTextureDesc::revision이다. 처리할 때 텍스처의 판이 이와 다르면
     // 버린다.

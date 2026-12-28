@@ -11,7 +11,7 @@ namespace {
 constexpr LogCategory LogTextureStreamer{"WorldIntegration.TextureStreamer"};
 
 // 전송이 메모리 부족으로 끝난 뒤 새로 올리지 않고 쉬는 Tick 수다. 바로 다시 하면 메모리가 돌아올
-// 때까지 매 프레임 같은 mip을 파일에서 읽는다.
+// 때까지 매 프레임 같은 mip을 파일에서 읽는다. 메모리가 모자라다고 보는 동안도 이만큼이다.
 constexpr uint32 RetryTicks = 30;
 
 } // namespace
@@ -47,12 +47,13 @@ void TextureStreamer::CollectTransfers() noexcept {
             // 전에 실패한 올림은 지금의 상주 mip 수에서는 뜻이 없다.
             row->failedMips = 0;
             transferFailureLogged_ = false;
+            shortTicks_ = 0;
             ReportChange(index, ErrorCode::None);
         } else if (result.canRetry) {
             // 메모리가 모자란 것은 그 mip의 실패가 아니다. 아래의 UpdateTarget과 다음 계산이 다시
             // 올린다.
             retryTicks_ = RetryTicks;
-            LogTransferFailure(result.error);
+            NoteTransferShortage(result.error);
         } else if (result.error != ErrorCode::Cancelled) {
             (void)FailTransfer(index, result.targetMips, result.error);
         }
@@ -77,7 +78,10 @@ TextureStreamer::TransferStart TextureStreamer::FailTransfer(uint32 index, uint3
     row.failedMips = targetMips;
     // 고정 목표보다 큰 mip을 읽던 전송이면 고정 목표까지는 아직 해 보지 않았다.
     if (targetMips > row.residentMips && targetMips <= FixedTarget(row)) {
-        row.fixedFailed = true;
+        // 선택 mip이 안 되는 것은 필수 mip까지의 목표를 실패로 만들지 않는다.
+        const bool optional = row.residentMips >= RequiredMips(row);
+        row.optionalFailed = row.optionalFailed || optional;
+        row.fixedFailed = !optional;
     }
 
     ReportChange(index, error);
@@ -95,7 +99,7 @@ TextureStreamer::TransferStart TextureStreamer::StartTransfer(uint32 index, uint
     TextureRow& row = textures_.ElementAt(index);
     // 결과를 받는 일이 실패하지 않도록 자리를 먼저 잡는다.
     if (!results_.TryEnsureCapacity(transfers_.ActiveCount() + 1)) {
-        LogTransferFailure(ErrorCode::OutOfMemory);
+        NoteTransferShortage(ErrorCode::OutOfMemory);
         return TransferStart::Later;
     }
 
@@ -115,7 +119,7 @@ TextureStreamer::TransferStart TextureStreamer::StartTransfer(uint32 index, uint
         if (!source) {
             // 메모리가 모자란 것은 그 mip의 실패가 아니다.
             if (source.Error() == ErrorCode::OutOfMemory) {
-                LogTransferFailure(source.Error());
+                NoteTransferShortage(source.Error());
                 return TransferStart::Later;
             }
 
@@ -141,7 +145,7 @@ TextureStreamer::TransferStart TextureStreamer::StartTransfer(uint32 index, uint
 
         const ErrorCode error = begun.Error();
         if (error == ErrorCode::OutOfMemory) {
-            LogTransferFailure(error);
+            NoteTransferShortage(error);
         }
 
         // 줄여 본 것까지 모두 안 되므로 가장 작은 mip 수를 실패로 적는다.
@@ -154,7 +158,7 @@ TextureStreamer::TransferStart TextureStreamer::StartTransfer(uint32 index, uint
     if (slot >= activeTransfers_.Size() && !activeTransfers_.TryResize(slot + 1)) {
         // 결과를 등록에 이을 수 없으므로 되돌린다. 자리가 없는 결과는 CollectTransfers가 버린다.
         transfers_.Cancel(transfer);
-        LogTransferFailure(ErrorCode::OutOfMemory);
+        NoteTransferShortage(ErrorCode::OutOfMemory);
         return TransferStart::Later;
     }
 
@@ -170,7 +174,8 @@ TextureStreamer::TransferStart TextureStreamer::StartTransfer(uint32 index, uint
     return TransferStart::Started;
 }
 
-void TextureStreamer::LogTransferFailure(ErrorCode error) noexcept {
+void TextureStreamer::NoteTransferShortage(ErrorCode error) noexcept {
+    shortTicks_ = RetryTicks;
     if (!transferFailureLogged_) {
         transferFailureLogged_ = true;
         Log::Error(LogTextureStreamer, "A texture mip transfer failed: {Error}; it is tried again",
@@ -200,7 +205,12 @@ bool TextureStreamer::StartFixedTransfers() noexcept {
                        (fixedTransferBytes_ < settings_.temporaryBytes &&
                         bytes <= settings_.temporaryBytes - fixedTransferBytes_);
             if (roomLeft) {
-                const TransferStart started = StartTransfer(id.slot.index, target, true, true);
+                // 필수 mip과 선택 mip은 파일이 다르다. 선택 파일의 실패가 필수 mip을 막지 않게
+                // 나눠 올린다.
+                const uint32 required = RequiredMips(*row);
+                const uint32 step =
+                    row->residentMips < required ? math::Min(target, required) : target;
+                const TransferStart started = StartTransfer(id.slot.index, step, true, true);
                 blocked = started == TransferStart::Later;
                 roomLeft = !blocked;
                 waits = started != TransferStart::Failed;

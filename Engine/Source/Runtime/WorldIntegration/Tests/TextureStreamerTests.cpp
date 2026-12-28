@@ -3,6 +3,7 @@
 #include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
 #include <Graphics/DeviceTypes.h>
+#include <RenderData/TextureStreamingSettings.h>
 
 using namespace rocks;
 using namespace rocks::texture_streamer_test;
@@ -249,11 +250,14 @@ TEST(TextureStreamer_FixedTargetGrowsAndReturnsToThePlan) {
     CHECK(rig.streamer.ResidentMips(texture) == 6);
     CHECK(rig.streamer.FindResidency(texture));
 
+    // 기다리는 쪽이 있으므로 계획의 올림보다 먼저 읽는다.
+    rig.mips.source.lastPriority = render::RenderStreamPriority::Low;
     rig.streamer.SetFixedMips(texture, 9);
     CHECK(!rig.streamer.HasReachedFixedMips(texture));
     rig.Settle();
     CHECK(rig.streamer.ResidentMips(texture) == 9);
     CHECK(rig.streamer.HasReachedFixedMips(texture));
+    CHECK(rig.mips.source.lastPriority == render::RenderStreamPriority::Normal);
     CHECK(rig.streamer.FindResidency(texture).Error() == ErrorCode::NotFound);
     CHECK(rig.streamer.Stats().fixedBytes == desc.plan.BytesFor(9));
 
@@ -703,6 +707,206 @@ TEST(TextureStreamer_KeptMipsLookAheadOfAShrink) {
     rig.Settle();
     CHECK(rig.streamer.ResidentMips(texture) == 8 && rig.streamer.KeptMips(texture) == 8);
     CHECK(rig.streamer.HasReachedFixedMips(texture));
+}
+
+// ---- 선택 mip ----
+
+// 고정 목표도 필수 mip을 다 올린 다음에 선택 mip을 올린다. 파일이 다르다.
+TEST(TextureStreamer_OptionalMipsFollowTheRequiredOnes) {
+    for (const bool available : {true, false}) {
+        StreamerRig rig;
+        rig.mips.source.immediate = false;
+        StreamedTextureDesc desc = rig.Describe(AssetOf(1), 11, 4);
+        desc.plan.optionalMips = 2;
+        desc.plan.optionalMipsAvailable = available;
+        desc.fixedMips = 11;
+        const StreamedTextureId texture = rig.Add(desc);
+        rig.Tick();
+        CHECK(rig.mips.opened == 1);
+        CHECK(rig.mips.lastFirstMip == 2 && rig.mips.lastMipCount == 5);
+        rig.mips.source.CompleteAll();
+        rig.Tick(6);
+        CHECK(rig.streamer.ResidentMips(texture) == 9);
+        CHECK(rig.streamer.HasReachedFixedMips(texture) == !available);
+        CHECK(rig.streamer.IsSettled() == !available);
+        CHECK(rig.mips.opened == (available ? 2u : 1u));
+        rig.mips.source.immediate = true;
+        rig.mips.source.CompleteAll();
+        rig.Settle();
+        CHECK(rig.mips.lastFirstMip == (available ? 0u : 2u));
+        CHECK(rig.streamer.ResidentMips(texture) == (available ? 11u : 9u));
+        CHECK(rig.streamer.HasReachedFixedMips(texture));
+    }
+}
+
+// 선택 mip을 읽지 못한 것은 고정 목표의 실패가 아니다. 세 함수가 다시 시도하게 한다.
+TEST(TextureStreamer_OptionalFailureKeepsTheRequiredMips) {
+    enum class Retry : uint8 {
+        ClearFailures,
+        SetFixedMips,
+        SetEnabled
+    };
+    for (const Retry retry : {Retry::ClearFailures, Retry::SetFixedMips, Retry::SetEnabled}) {
+        StreamerRig rig;
+        StreamedTextureDesc desc = rig.Describe(AssetOf(1), 11, 4);
+        desc.plan.optionalMips = 2;
+        desc.plan.optionalMipsAvailable = true;
+        desc.fixedMips = 11;
+        rig.mips.source.failPart = 0;
+        const StreamedTextureId texture = rig.Add(desc);
+        rig.Settle();
+        CHECK(rig.streamer.ResidentMips(texture) == 9);
+        CHECK(rig.streamer.HasReachedFixedMips(texture) && !rig.streamer.HasFixedFailed(texture));
+        CHECK(rig.streamer.Stats().fixedFailed == 0);
+        const uint32 opened = rig.mips.opened;
+        rig.Tick(10);
+        CHECK(rig.mips.opened == opened);
+
+        rig.mips.source.failPart = ~0u;
+        if (retry == Retry::ClearFailures) {
+            rig.streamer.ClearFailures();
+        } else if (retry == Retry::SetFixedMips) {
+            rig.streamer.SetFixedMips(texture, 11);
+        } else {
+            rig.streamer.SetEnabled(false);
+        }
+
+        CHECK(!rig.streamer.IsSettled());
+        rig.Settle();
+        CHECK(rig.streamer.ResidentMips(texture) == 11);
+    }
+
+    // 필수 mip을 읽지 못한 것은 실패다.
+    StreamerRig rig;
+    StreamedTextureDesc desc = rig.Describe(AssetOf(1), 11, 4);
+    desc.plan.optionalMips = 2;
+    desc.plan.optionalMipsAvailable = true;
+    desc.fixedMips = 11;
+    rig.mips.source.failPart = 3;
+    const StreamedTextureId texture = rig.Add(desc);
+    rig.Settle();
+    CHECK(rig.streamer.ResidentMips(texture) == 4 && rig.streamer.HasFixedFailed(texture));
+}
+
+// ---- 설정 ----
+
+// 전역 bias는 계획이 정하는 텍스처에서만 뺀다. 지형 맵, 합친 텍스처, 고정 목표는 그대로다.
+TEST(TextureStreamer_MipBiasLowersPlannedTextures) {
+    StreamerRig rig;
+    enum : uint32 {
+        Plain,
+        Own,
+        Terrain,
+        Merged,
+        Fixed,
+        Count
+    };
+    StreamedTextureId textures[Count];
+    for (uint32 index = 0; index < Count; ++index) {
+        StreamedTextureDesc desc = rig.Describe(AssetOf(index + 1), 9, 3);
+        desc.plan.mipBias = index == Own ? 1 : 0;
+        desc.plan.terrain = index == Terrain;
+        desc.plan.hierarchicalLod = index == Merged;
+        desc.fixedMips = index == Fixed ? 9 : 0;
+        textures[index] = rig.Add(desc);
+        rig.Use(AssetOf(index + 1), 1.0, 256.0f);
+    }
+
+    rig.Settle();
+    const auto check = [&](uint32 plain, uint32 own) noexcept {
+        CHECK(rig.streamer.ResidentMips(textures[Plain]) == plain);
+        CHECK(rig.streamer.ResidentMips(textures[Own]) == own);
+        CHECK(rig.streamer.ResidentMips(textures[Terrain]) == 9);
+        CHECK(rig.streamer.ResidentMips(textures[Merged]) == 9);
+        CHECK(rig.streamer.ResidentMips(textures[Fixed]) == 9);
+    };
+    check(9, 8);
+    rig.streamer.SetMipBias(2);
+    CHECK(!rig.streamer.IsSettled());
+    rig.Settle();
+    check(7, 6);
+    // 매우 큰 값도 꼬리는 남긴다.
+    rig.streamer.SetMipBias(~0u);
+    rig.Settle();
+    check(3, 3);
+    rig.streamer.SetMipBias(0);
+    rig.Settle();
+    check(9, 8);
+    rig.streamer.SetMipBias(0);
+    CHECK(rig.streamer.IsSettled());
+}
+
+// boost는 관찰 지점의 배율에 곱한다. 스스로 확대한 관찰 지점에도 듣는다.
+TEST(TextureStreamer_BoostScalesTheDemand) {
+    StreamerRig rig;
+    const StreamedTextureId texture = rig.Add(AssetOf(1), 11, 4);
+    rig.Use(AssetOf(1), 2.0, 256.0f);
+    const auto ideal = [&]() noexcept {
+        rig.Settle();
+        auto residency = rig.streamer.FindResidency(texture);
+        CHECK(residency);
+        return residency ? residency.Value().idealMips : 0;
+    };
+    // 256 ÷ 2 = 128 texel이면 mip 8개다.
+    CHECK(ideal() == 8);
+    REQUIRE(rig.streamer.SetBoost(2.0f));
+    CHECK(!rig.streamer.IsSettled());
+    CHECK(ideal() == 9);
+    rig.view.boost = 2.0f;
+    CHECK(ideal() == 10);
+    REQUIRE(rig.streamer.SetBoost(0.5f));
+    CHECK(ideal() == 8);
+    for (const float wrong : {0.0f, -1.0f, 101.0f, NumericLimits<float>::Max() * 2.0f}) {
+        CHECK(rig.streamer.SetBoost(wrong).Error() == ErrorCode::InvalidArgument);
+    }
+
+    CHECK(rig.streamer.IsSettled());
+}
+
+// CVar에서 읽은 묶음을 모두 적용한다. 같은 값이면 아무 일도 하지 않고, 틀린 값이면 그대로다.
+TEST(TextureStreamer_AppliesEverySetting) {
+    StreamerRig rig;
+    const StreamedTextureId texture = rig.Add(AssetOf(1), 11, 4);
+    rig.Use(AssetOf(1), 2.0, 256.0f);
+    render::TextureStreamingSettings settings;
+    settings.enabled = true;
+    settings.poolMebibytes = 7;
+    settings.temporaryMebibytes = 3;
+    settings.framesPerUpdate = 2;
+    settings.mipBias = 2;
+    settings.boost = 4.0f;
+    settings.hiddenScale = 0.25f;
+    settings.maxHiddenBoost = 2.0f;
+    settings.maxScreenSize = 4096.0f;
+    REQUIRE(rig.streamer.ApplySettings(settings));
+    const streaming::ResidencySettings& applied = rig.streamer.Settings();
+    CHECK(applied.poolBytes == 7 * Mebibyte && applied.temporaryBytes == 3 * Mebibyte);
+    CHECK(applied.framesPerUpdate == 2 && applied.hiddenScale == 0.25f);
+    CHECK(applied.maxHiddenBoost == 2.0f && applied.maxEffectiveScreenSize == 4096.0f);
+    rig.Settle();
+    // 128 texel의 네 배는 mip 10개인데, bias가 11개에서 둘을 뺀다.
+    CHECK(rig.streamer.ResidentMips(texture) == 9);
+    REQUIRE(rig.streamer.ApplySettings(settings));
+    CHECK(rig.streamer.IsSettled());
+
+    const streaming::ResidencySettings before = applied;
+    for (uint32 field = 0; field < 3; ++field) {
+        render::TextureStreamingSettings wrong = settings;
+        wrong.enabled = false;
+        wrong.poolMebibytes = 100;
+        wrong.mipBias = 0;
+        wrong.boost = field == 0 ? 0.0f : 1.0f;
+        wrong.framesPerUpdate = field == 1 ? 0 : 1;
+        wrong.hiddenScale = field == 2 ? 0.0f : 1.0f;
+        CHECK(rig.streamer.ApplySettings(wrong).Error() == ErrorCode::InvalidArgument);
+        CHECK(rig.streamer.Settings() == before && rig.streamer.IsEnabled());
+        CHECK(rig.streamer.IsSettled());
+    }
+
+    settings.enabled = false;
+    REQUIRE(rig.streamer.ApplySettings(settings));
+    rig.Settle();
+    CHECK(rig.streamer.ResidentMips(texture) == 11);
 }
 
 TEST(TextureStreamer_CountsEnabledChanges) {

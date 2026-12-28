@@ -88,6 +88,8 @@
 #include <Progress/ProgressCounter.h>
 #include <RenderBase/CookedManifestShaderLibraries.h>
 #include <RenderBase/ProjectShaderSettings.h>
+#include <RenderData/TextureStreamingSettings.h>
+#include <Renderer/RendererSettings.h>
 #include <Renderer/RendererSystemSettings.h>
 #include <SplashScreen/SplashScreen.h>
 #include <SplashScreen/StartupProgress.h>
@@ -673,6 +675,9 @@ public:
         RenderFrameAudio(engine);
         if (screen_ != nullptr) {
             if (textures_ != nullptr) {
+                // 실패는 streamer가 로그에 적는다. 콘솔에서 바꾼 값은 다음 프레임부터 듣는다.
+                (void)textures_->Cache().Streamer().ApplySettings(
+                    render::TextureStreamingSettingsFromCVars());
                 textures_->Update(sceneConnection_ != nullptr
                                       ? sceneConnection_->TextureViewpoints()
                                       : Span<const streaming::StreamingViewpoint>());
