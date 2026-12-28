@@ -360,6 +360,8 @@ private:
     void OnEditorPickResult(const render::EditorPickResult& result) noexcept override;
     void OnEditorPickResultLost() noexcept override;
 
+    // world를 보는 지금 viewport가 따로 있으면 거짓이다(그 viewport가 시점을 알린다).
+    bool SharesViewWith(const World& world) const noexcept;
     // 이 화면에 그릴 활성 모드다(없거나 조종을 놓았으면 null — 54장 STD396).
     EditorMode* ShownMode() const noexcept;
     // 조종을 놓으면 모드를 건너뛰고, 편집 화면이 돌아오면 모드로 돌아간다(IsEjected가 정한다).

@@ -41,6 +41,7 @@
 #include <EditorViewport/EditorViewportProjection.h>
 #include <EditorViewport/Modes/EditorModeManager.h>
 #include <EditorViewport/Modes/EditorModeToken.h>
+#include <EnginePlume/PlumeWorldSubsystem.h>
 #include <LevelEditor/LevelEditorIds.h>
 #include <LevelAssets/LevelAssetsModule.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
@@ -1070,6 +1071,87 @@ TEST(LevelViewportPanel_EjectShowsTheGameWorld) {
 
 // 조종을 놓은 화면에서 게임 Actor를 고르고 옮긴다(54.5절 — ST10d3): 클릭 결과가 게임 World의
 // 선택을 바꾸고, 끌기 하나가 게임 World의 undo 하나다. Movable이 아닌 것은 끌 수 없다.
+// 조종을 놓은 화면은 게임 World의 효과에 자기 시점을 알린다. 같은 World를 보는 viewport가 여럿이면
+// 지금 viewport의 시점이다(37.21절 STD414).
+TEST(LevelViewportPanel_SharesViewWithEffects) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ViewportPanelScene scene(env);
+    REQUIRE(scene.Start(env));
+    REQUIRE(scene.levels->Open(FixedId(ViewportPanelLevelId)));
+    const WorldSubsystemType subsystems[] = {PlumeWorldSubsystem::Type()};
+    WorldDesc desc;
+    desc.name = "EffectsGame";
+    desc.context = {0x454646454354ull, 1};
+    desc.kind = WorldKind::Tryout;
+    desc.subsystems = Span<const WorldSubsystemType>(subsystems);
+    auto game = UniquePtr<World>::TryMake(env.allocator, env.allocator, env.types, desc);
+    REQUIRE(game && game.Value()->Initialize() && game.Value()->BeginPlay());
+    const auto* plume = game.Value()->GetSubsystem<PlumeWorldSubsystem>();
+    REQUIRE(plume != nullptr);
+    ViewportPanelGate gate;
+    TryoutWorldSource source(env.allocator, gate);
+    source.Follow(game.Value().Get());
+    auto shaper =
+        SharedPtr<ui::test::ToolElementsTestShaper>::TryMake(env.allocator, env.allocator);
+    REQUIRE(shaper);
+    TryoutViewports firstViewports(env.allocator);
+    TryoutViewports secondViewports(env.allocator);
+    LevelViewportPanelArgs args{.views = &scene.views,
+                                .commands = &scene.commands,
+                                .tryoutViewports = &firstViewports,
+                                .tracker = &scene.tracker,
+                                .tryoutWorld = &source};
+    auto first = SharedPtr<LevelViewportPanel>::TryMake(env.allocator, env.allocator, *scene.levels,
+                                                        shaper.Value(), args);
+    args.tryoutViewports = &secondViewports;
+    auto second = SharedPtr<LevelViewportPanel>::TryMake(env.allocator, env.allocator,
+                                                         *scene.levels, shaper.Value(), args);
+    REQUIRE(first && second && first.Value()->Initialize() && second.Value()->Initialize());
+    auto firstScreen = SharedPtr<ui::Overlay>::TryMake(env.allocator, env.allocator);
+    auto secondScreen = SharedPtr<ui::Overlay>::TryMake(env.allocator, env.allocator);
+    REQUIRE(firstScreen && secondScreen);
+
+    // 조종하는 동안에는 player 카메라가 있으므로 알리지 않는다.
+    firstViewports.Show(firstScreen.Value());
+    secondViewports.Show(secondScreen.Value());
+    scene.views.NotifyWorldFrame();
+    CHECK(plume->EditorView() == nullptr);
+
+    // 지금 viewport(첫 패널)가 다른 World를 보면 둘째 패널이 알린다.
+    const Vec3d firstLocation(100.0, 200.0, 300.0);
+    const Vec3d secondLocation(-100.0, -200.0, 50.0);
+    REQUIRE(scene.tracker.Current() == first.Value().Get());
+    REQUIRE(secondViewports.Eject(
+        TryoutViewPoint{.location = secondLocation, .rotation = Rotator<double>()}));
+    scene.views.NotifyWorldFrame();
+    REQUIRE(plume->EditorView() != nullptr);
+    CHECK(plume->EditorView()->location == secondLocation);
+
+    REQUIRE(firstViewports.Eject(
+        TryoutViewPoint{.location = firstLocation, .rotation = Rotator<double>()}));
+    scene.views.NotifyWorldFrame();
+    REQUIRE(plume->EditorView() != nullptr);
+    CHECK(plume->EditorView()->location == firstLocation);
+    scene.tracker.SetCurrent(*second.Value());
+    scene.views.NotifyWorldFrame();
+    REQUIRE(plume->EditorView() != nullptr);
+    CHECK(plume->EditorView()->location == secondLocation);
+
+    // 떠난 World에는 남기지 않는다. 남은 viewport는 다음 프레임에 다시 알린다.
+    secondViewports.Possess();
+    CHECK(plume->EditorView() == nullptr);
+    scene.views.NotifyWorldFrame();
+    REQUIRE(plume->EditorView() != nullptr);
+    CHECK(plume->EditorView()->location == firstLocation);
+    first.Value().Reset();
+    CHECK(plume->EditorView() == nullptr);
+
+    second.Value().Reset();
+    source.Follow(nullptr);
+    REQUIRE(scene.levels->Close(true));
+}
+
 TEST(LevelViewportPanel_MovesActorsOfTheEjectedGame) {
     AssetEnv env;
     REQUIRE(env.Ready());

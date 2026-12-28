@@ -36,6 +36,7 @@
 #include <EditorViewport/EditorViewportGizmoGuideView.h>
 #include <EditorViewport/EditorViewportGrid.h>
 #include <EditorViewport/EditorViewportViewCommands.h>
+#include <EditorViewport/EditorViewportWorldView.h>
 #include <EditorViewport/Modes/EditorMode.h>
 #include <EditorViewport/Modes/EditorModeCall.h>
 #include <EditorViewport/Modes/EditorModeManager.h>
@@ -188,6 +189,9 @@ LevelViewportPanel::~LevelViewportPanel() noexcept {
     outline_.SetOnChanged({});
     outline_.Unbind();
     picking_.Bind(nullptr, nullptr, nullptr);
+    if (World* world = worldSource_->GetWorld(); world != nullptr) {
+        ForgetEditorViewportView(*world);
+    }
 
     if (tracked_) {
         args_.tracker->Remove(*this);
@@ -967,7 +971,11 @@ bool LevelViewportPanel::DrawsScene() const noexcept {
 }
 
 void LevelViewportPanel::OnWorldReleasing(EditorWorldSource&) noexcept {
-    // 앞 World가 살아 있을 때 거기 둔 것(미리보기 Actor·외곽선 표시·구독)을 거둔다.
+    // 앞 World가 살아 있을 때 거기 둔 것(미리보기 Actor·외곽선 표시·구독·시점)을 거둔다.
+    if (World* world = worldSource_->GetWorld(); world != nullptr) {
+        ForgetEditorViewportView(*world);
+    }
+
     assetDrop_.Clear();
     dropPreview_.End();
     gizmo_->Release();
@@ -1009,11 +1017,25 @@ void LevelViewportPanel::OnSceneViewDrawn() noexcept {
 void LevelViewportPanel::OnWorldFrameStarting() noexcept {
     World* const world = worldSource_->GetWorld();
     debugTexts_.NoteShown(world);
+    if (world == nullptr) {
+        return;
+    }
+
+    if (SharesViewWith(*world)) {
+        ShareEditorViewportView(*world, viewport_->Navigation().Camera(), viewport_->PixelSize());
+    }
+
     // 이번 World 프레임이 표시를 바꿀 수 있다(EngineRuntime 16장 ERD250). Realtime이 꺼져 있어도
     // 그린다.
-    if (world != nullptr && world->SubsystemsWantEditorFrame()) {
+    if (world->SubsystemsWantEditorFrame()) {
         viewport_->RequestRedraw();
     }
+}
+
+bool LevelViewportPanel::SharesViewWith(const World& world) const noexcept {
+    const LevelViewportPanel* current =
+        args_.tracker != nullptr ? args_.tracker->Current() : nullptr;
+    return current == nullptr || current == this || current->worldSource_->GetWorld() != &world;
 }
 
 void LevelViewportPanel::OnSceneChanged() noexcept {
