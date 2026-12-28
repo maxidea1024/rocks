@@ -17,8 +17,7 @@ class World;
 //
 // 사용 예:
 //   const AssetId layer = FindTerrainBrushPaintLayer(world, info, "Rock");
-ROCKS_TERRAINTOOLS_API AssetId FindTerrainBrushPaintLayer(World& world, const TerrainInfo& info,
-                                                          StringView name) noexcept;
+AssetId FindTerrainBrushPaintLayer(World& world, const TerrainInfo& info, StringView name) noexcept;
 
 } // namespace rocks
 

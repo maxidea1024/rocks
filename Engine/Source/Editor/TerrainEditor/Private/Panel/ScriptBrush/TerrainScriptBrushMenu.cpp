@@ -18,6 +18,7 @@
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Popups/MenuAnchor.h>
+#include <UiFramework/Text/CommonText.h>
 
 namespace rocks {
 
@@ -44,8 +45,7 @@ constexpr TextLiteral BrushMenuUpdateText = Loc("TerrainEditor.ScriptBrush.Menu.
 constexpr TextLiteral BrushMenuUpdateTip =
     Loc("TerrainEditor.ScriptBrush.Menu.Update.ToolTip",
         "Draws the brushes of this edit layer again. A brush that failed is tried once more.");
-constexpr TextLiteral BrushMenuDuplicateText =
-    Loc("TerrainEditor.ScriptBrush.Menu.Duplicate", "Duplicate");
+constexpr TextLiteral BrushMenuDuplicateText = ui::CommonText::Duplicate;
 constexpr TextLiteral BrushMenuDuplicateTip =
     Loc("TerrainEditor.ScriptBrush.Menu.Duplicate.ToolTip",
         "Makes a copy of the brush with the same settings and adds it to the end of this edit "
