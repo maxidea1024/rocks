@@ -443,8 +443,12 @@ Vec3d VolumeLightmapSceneIrradiance(const VolumeLightmapSample& sample, uint32 b
 
 // UE GetSkyLighting의 식이다.
 double VolumeLightmapSceneSkyRatio(const VolumeLightmapSample& sample,
+                                   const VolumeLightmapSceneSkySh& sky,
                                    bool ignoresNormal) noexcept {
-    using namespace material_scene_volume_lightmap_cpp;
+    // 하늘은 한 가지 색이라 채널마다 비가 같다.
+    const auto irradiance = [&sky](const Vec3d& lookup) noexcept {
+        return render::SkyShDiffuse(sky.packed, lookup).MaxAbsComponent();
+    };
     const Vec3d normal(-1.0, 0.0, 0.0);
     const Vec3d stored(static_cast<double>(sample.skyBentNormal.x),
                        static_cast<double>(sample.skyBentNormal.y),
@@ -452,13 +456,14 @@ double VolumeLightmapSceneSkyRatio(const VolumeLightmapSample& sample,
     const double visibility = stored.Length();
     const Vec3d bent = stored.NormalizedOr(normal);
     if (ignoresNormal) {
-        return SkyLobe(bent) / SkyLobe(normal) * visibility;
+        return irradiance(bent) / irradiance(normal) * visibility;
     }
 
     const double weight = 1.0 - (1.0 - visibility) * (1.0 - visibility);
     const Vec3d lookup = bent + (normal - bent) * weight;
     const double geometry = math::Clamp(Dot(bent, normal), 0.0, 1.0);
-    return SkyLobe(lookup) / SkyLobe(normal) * visibility * (geometry + (1.0 - geometry) * weight);
+    return irradiance(lookup) / irradiance(normal) * visibility *
+           (geometry + (1.0 - geometry) * weight);
 }
 
 Vec3d VolumeLightmapSceneSkyIrradiance() noexcept {
@@ -839,7 +844,8 @@ render::RenderSkyLightDesc VolumeLightmapSceneSky(VolumeLightmapSceneFrame frame
 
 void CheckVolumeLightmapScene(const Array<Array<uint8>>& frames,
                               const VolumeLightmapSceneVolume& base,
-                              const VolumeLightmapSceneVolume& part, const Vec3d& origin,
+                              const VolumeLightmapSceneVolume& part,
+                              const VolumeLightmapSceneSkySh& sky, const Vec3d& origin,
                               bool layered, bool readsMasks, DecalCheck check) noexcept {
     using namespace material_scene_volume_lightmap_cpp;
     const auto at = [&frames](Frame frame, usize pixel) noexcept {
@@ -914,7 +920,7 @@ void CheckVolumeLightmapScene(const Array<Array<uint8>>& frames,
                 const Vec3d stored = at(Frame::SkyDynamic, pixel) - skyBase;
                 const Vec3d dynamic =
                     layered ? RestoreLayeredDiffuse(stored, skyDiffuse, diffuse) : stored;
-                const double skyRatio = VolumeLightmapSceneSkyRatio(sample, false);
+                const double skyRatio = VolumeLightmapSceneSkyRatio(sample, sky, false);
                 skyDynamic = math::Max(skyDynamic, RelativeError(dynamic, skyDiffuse));
                 const Vec3d lowQuality = at(Frame::SkyLowQuality, pixel) - skyBase;
                 const Vec3d highQuality = at(Frame::SkyHighQuality, pixel) - skyBase;
