@@ -20,9 +20,10 @@ public:
         : floatSource(allocator), vectorSource(allocator), colorSource(allocator) {
     }
 
-    ROCKS_PROPERTY() FloatCurveSource floatSource;
-    ROCKS_PROPERTY() VectorCurveSource vectorSource;
-    ROCKS_PROPERTY() ColorCurveSource colorSource;
+    // 편집기의 곡선 칸 시험(EditorCurves)이 행으로 본다.
+    ROCKS_PROPERTY(Edit, Category = "Curves") FloatCurveSource floatSource;
+    ROCKS_PROPERTY(Edit, Category = "Curves") VectorCurveSource vectorSource;
+    ROCKS_PROPERTY(Edit, Category = "Curves") ColorCurveSource colorSource;
     ROCKS_PROPERTY() CurveTableRowRef tableRow;
 };
 
