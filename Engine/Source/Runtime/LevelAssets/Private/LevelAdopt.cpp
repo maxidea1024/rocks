@@ -222,8 +222,8 @@ Result<LevelAdoption> AdoptPreparedLevel(World& world, PreparedLevel&& prepared)
     // 참조는 null이라 편입 실패가 아니다.
     if (auto linked = world.AdoptEntityLinks(result.level); !linked) {
         Log::Error(LogLevelAdopt,
-                   "Level {Level} could not connect its references to other streaming cells: "
-                   "{Error}",
+                   "Level {Level} could not connect all its references to other streaming cells "
+                   "yet, and tries again in the next frame: {Error}",
                    checks.level.value, linked.Error());
     }
 

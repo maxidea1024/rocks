@@ -16,7 +16,7 @@ struct NetPlacement {
     NetPlacementTarget target;          // Attached: 부모의 어느 component인가
     WeakObjectRef<Actor> parent;        // Attached: 붙은 Actor
     WeakObjectRef<SceneComponent> part; // target이 Part: 복제 부분인 component
-    uint8 declared;                     // target이 Declared: 부모 클래스의 subobject 표에서의 자리
+    uint16 declared;                    // target이 Declared: 부모가 처음부터 갖는 component의 자리 번호(06f)
     Name socket;
     Vec3d location;                     // World: 월드 위치. Attached: 상대 위치. 0.1 cm
     Quatd rotation;                     // 32 bit
@@ -83,7 +83,7 @@ struct NetPlacement {
 **이동 말고도 배치가 바뀌는 때.** 자기와, 자기에게 붙은 Actor들을 표시한다. 사이에 다른 component를 두고 붙은 것도 든다(`World::MarkAttachedMoved`). 가리킬 수 없는 component를 지나 위의 것을 가리키는 배치(6.35절)가 있기 때문이다.
 
 - Actor를 등록하거나 등록을 풀 때, 부분을 더하거나 뺄 때: 가리킬 수 있는지가 바뀐다.
-- 필터, 소유 연결, 그룹이 바뀔 때(`SetFilter`, 소유 트리의 `SetOwner`, `SetObjectGroup`): 받는 사람이 같은지가 바뀐다(6.30절).
+- 필터, 소유 연결, 그룹이 바뀔 때(`SetFilter`, 소유 트리의 `SetOwner`, `SetActorGroup`): 받는 사람이 같은지가 바뀐다(6.30절).
 - `replicateTransform`이 바뀔 때.
 - 부모가 루트를 바꿀 때: 옛 루트와 새 루트에 붙은 Actor. World가 표시한다.
 
@@ -102,7 +102,7 @@ struct NetPlacement {
 - socket 이름을 보낼 수 없으면(`ValidateNameFieldText` — 길이, NUL, NFC가 아님) `World`로 보내고 타입마다 한 번 오류를 남긴다. 거르지 않으면 양자화가 배치 필드 전체를 거절해 그 뒤의 이동도 가지 않는다. 메모리가 없어서면 다음 패스에 다시 하고, 이름 표가 찼으면 `World`로 보내며 패스마다 다시 해 본다.
 - `absolute`는 모든 모드에서 싣고 받는 쪽이 쓴다. 뒤에 붙었을 때 뜻이 있다. `World`에서 위치를 정하는 데에는 쓰지 않는다.
 - 자기 루트가 실제로 시뮬레이션하면 붙어 있지 않다. 물리를 켤 때 떼기 때문이다. 시뮬레이션하는 부모에 용접된 자식은 붙은 채다. 3번으로 가고 `welded`가 참이다.
-- prefab의 앵커가 있는 루트는 앵커를 곱한 상대 값을 보낸다. prefab Actor는 NW6e부터 복제하므로 그때 시험한다.
+- prefab의 앵커가 있는 루트는 앵커를 곱한 상대 값을 보낸다. 실행 중에 만든 prefab Actor는 NW6e5(6.59절)부터 복제하므로 그때 시험한다.
 
 **끝낼 때(`StopReplication`).** 끝내기는 `UpdatePlacements`를 기다리지 않고 그 자리에서 마지막 값을 담는다. 담기 바로 앞에 같은 함수로 그 Actor의 배치를 새로 만든다. 만들지 않으면 같은 tick에 옮기고 끝낸 Actor가 옛 자리에 남는다. 끝낸 부모는 복제 중이 아니므로 거기에 붙은 자식은 `World`가 된다. 다음 `UpdatePlacements`가 한다.
 
@@ -305,9 +305,9 @@ struct NetPlacement {
 
 ```cpp
 class NetComponentState final : public Object {
-    // 자기 Actor의 어느 component인가. 부분이면 part, 아니면 선언 subobject의 자리다
+    // 자기 Actor의 어느 component인가. 부분이면 part, 아니면 자리 번호다(06f의 자리 번호)
     WeakObjectRef<Component> part;
-    uint16 declared;                      // part를 쓰면 256(표의 자리는 255까지다)
+    uint16 declared;                      // 0..1023. part를 쓰면 0이다
     NetPlacement placement;               // SceneComponent가 아니면 None. velocity와 finalPlace는 없다
     bool visible;
     bool hiddenInGame;
@@ -345,7 +345,7 @@ class NetComponentState final : public Object {
 
 - 3에서 바로 위의 부모가 아니면 값은 사이의 상대 변환과 socket을 곱한 것이다. 사이에 절대 플래그가 있으면 월드 값으로 나눠 구하고, 나눌 수 없으면 다음 조상으로 간다. `WithParent`로 추적하고 월드 자리를 한 번 읽는다. 타입마다 한 번 경고한다. 루트 기준으로 통일하면 안 된다. 사이의 것이 루트 아래에 있지 않으면(떨어져 나왔거나 다른 Actor에 붙음) 루트가 움직여도 표시되지 않아 옛 값이 남는다.
 - 등록하는 동안에는 뒤의 component가 아직 부분이 아니다. 경고는 `Update`에서만 한다.
-- `replicateTransform`을 끈 것은 루트와 같다. `follows`를 짝수로 하고 끄는 순간의 배치가 한 번 간다. 처음 받는 연결에는 그때의 배치가 간다(`SetInitialOnlyFields`는 배치 필드만. 보임과 `enabled`는 계속 간다). 끈 것의 부모가 다른 Actor면 `World`로 보낸다. 기다릴 부모가 없어야 한다.
+- `replicateTransform`을 끈 것은 루트와 같다. `follows`를 짝수로 하고 끄는 순간의 배치가 한 번 간다. 처음 받는 연결에는 그때의 배치가 간다. 끈 채로 레벨에 저장된 것은 가지 않는다(6.55절). (`SetInitialOnlyFields`는 배치 필드만. 보임과 `enabled`는 계속 간다). 끈 것의 부모가 다른 Actor면 `World`로 보낸다. 기다릴 부모가 없어야 한다.
 - 끝낼 때(`StopReplication`)는 상태 객체마다 새로 만들어 담은 뒤 끝낸다.
 
 ### 받는 쪽

@@ -966,6 +966,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ClipEvent::settings",
+      "id": "6266d54ba72746f8b386d678ec083a8c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ClipEvent::time",
       "id": "70d5d7c07e0241168800c854c87d875a",
       "aliases": [],
@@ -1607,6 +1614,13 @@
       "kind": "type",
       "name": "rocks::ClipEventFilterType",
       "id": "964e9be67f54421496138c768e365c3c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ClipEventSettings",
+      "id": "a0bc5684470f4c1bb8923440ec4df14c",
       "aliases": [],
       "retired": false
     },

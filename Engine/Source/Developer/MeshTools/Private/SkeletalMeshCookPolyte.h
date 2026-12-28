@@ -7,6 +7,7 @@
 #include <MeshTools/SkinnedMeshBuilder.h>
 
 #include "MeshCookPolyte.h"
+#include "SkeletalMeshLodBuild.h"
 
 // 스킨 메시 쿠킹의 Polyte 단계다(Docs/Design/Polyte 8.4절).
 namespace rocks::mesh_cook {
@@ -21,7 +22,8 @@ struct SkinnedPolyteCookInput {
     // 이미 만든 빌드 결과다. null이면 필요할 때 원본을 다시 읽어 만든다. 아래 셋은 그때 쓴다.
     const SkinnedMeshBuildResult* built = nullptr;
     const BoneHierarchy* bones = nullptr;
-    const SkinnedMeshBuildSettings* build = nullptr;
+    // 자기 원본에서 만드는 계획이다(가장 앞의 쿠킹 LOD는 앞 LOD를 줄이지 않는다).
+    const SkeletalLodPlan* plan = nullptr;
     Span<const MeshBuildSectionInfo> sections;
     Span<const StringView> slotNames;
     // 쿠킹한 LOD다. 섹션과 boneMap의 수, morph target과 천이 있는지를 본다.

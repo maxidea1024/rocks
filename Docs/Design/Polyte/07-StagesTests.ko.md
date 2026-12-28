@@ -35,6 +35,7 @@
 | PY11c | 렌더러: skin 레코드의 자리, culling, 모든 정점 읽기, velocity, 그림자(8.5–8.8절) | PY11b |
 | PY11d | 장면 PY의 스킨 그림(8.9절) | PY11c |
 | PY12 | 변위 tessellation([9장](09-Displacement.ko.md)). PY12a–f는 9.10절 | PY11 |
+| PY12g | 화면 크기로 고르는 LOD가 Polyte로 그리는 스킨 메시를 LOD 0에 둔다(8.1절, PYD57) | PY11c, EngineRuntime 30.9절 ML3 |
 | PY13 | spline 메시 | 따로 설계 |
 | PY14 | voxel | 따로 설계 |
 | PY15 | assembly | 따로 설계 |

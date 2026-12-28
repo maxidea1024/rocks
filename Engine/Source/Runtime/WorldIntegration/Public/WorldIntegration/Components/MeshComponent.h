@@ -91,6 +91,11 @@ public:
     ROCKS_FUNCTION(ScriptCallable)
     Result<void> SetMaterial(int32 index, const SoftObjectRef<MaterialBase>& material) noexcept;
 
+    // 렌더 장면에 프리미티브가 있는지다(보이지 않거나 메시가 없으면 거짓).
+    bool HasRenderPrimitive() const noexcept {
+        return renderPrimitiveGeneration_ != 0;
+    }
+
     // --- 실행 중 만든 메시(Docs/Design/UiToolkit 53.11.7절 UH6e2) ---
 
     // 이 컴포넌트가 그리는 실행 중 메시다(없으면 null). 파생이 재정의하고, 메시가 바뀌면 render

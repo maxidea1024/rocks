@@ -52,189 +52,6 @@ using namespace rocks::test::skeletal_mesh_cook_test;
 
 namespace {
 
-usize CountWarnings(const CookOut& out, AssetDiagnosticCode code) noexcept {
-    usize count = 0;
-    for (const CookDiagnostic& warning : out.warnings) {
-        count += warning.code == code && warning.warning ? 1 : 0;
-    }
-
-    return count;
-}
-
-bool SameBytes(Span<const uint8> a, Span<const uint8> b) noexcept {
-    return a.Size() == b.Size() && platform::MemoryEquals(a.Data(), b.Data(), a.Size());
-}
-
-// 천 시험 격자다(LOD 0은 3 × 3 간격 50cm — 렌더 사각형 100 × 100을 덮는다, LOD 1은 2 × 2 간격
-// 100cm). 움직이는 정점의 MaxDistance는 CapeMaxDistance, 행 0은 0(고정)이다.
-constexpr uint32 CapeLod0Side = 3;
-constexpr float CapeLod0Spacing = 50.0f;
-constexpr uint32 CapeLod1Side = 2;
-constexpr float CapeLod1Spacing = 100.0f;
-constexpr float CapeMaxDistance = 10.0f;
-// 원본 bone 영향 칸 수다(정점 0만 칸 둘 — 가중 1, 0 — 이라 쿠킹 정규화가 하나로 줄인다).
-constexpr uint32 CapeSourceInfluences = 2;
-
-// side × side 격자(xy 평면, 법선 +z)를 채운다. 정점마다 쓰는 본 0번이다.
-void CapeGrid(ClothSimMesh& mesh, uint32 side, float spacing) noexcept {
-    for (uint32 y = 0; y < side; ++y) {
-        for (uint32 x = 0; x < side; ++x) {
-            (void)mesh.positions.TryPushBack(Vec3(x * spacing, y * spacing, 0.0f));
-            (void)mesh.normals.TryPushBack(Vec3(0.0f, 0.0f, 1.0f));
-            ClothVertexBones bones;
-            bones.influenceCount = mesh.boneData.IsEmpty() ? CapeSourceInfluences : 1;
-            bones.boneIndices[0] = 0;
-            bones.boneWeights[0] = 1.0f;
-            bones.boneIndices[1] = 1;
-            (void)mesh.boneData.TryPushBack(bones);
-        }
-    }
-
-    for (uint32 y = 0; y + 1 < side; ++y) {
-        for (uint32 x = 0; x + 1 < side; ++x) {
-            const uint32 corner = y * side + x;
-            const uint32 triangle[] = {corner,     corner + 1,        corner + side,
-                                       corner + 1, corner + side + 1, corner + side};
-            for (const uint32 index : triangle) {
-                (void)mesh.indices.TryPushBack(index);
-            }
-        }
-    }
-
-    mesh.maxBoneWeights = CapeSourceInfluences;
-}
-
-// 한 줄 위 세 점과 삼각형 하나다(퇴화 — 영향 하나 매핑이 0 칸을 남긴다).
-void CapeDegenerate(ClothSimMesh& mesh) noexcept {
-    for (uint32 vertex = 0; vertex < 3; ++vertex) {
-        (void)mesh.positions.TryPushBack(Vec3(vertex * CapeLod0Spacing, 0.0f, 0.0f));
-        (void)mesh.normals.TryPushBack(Vec3(0.0f, 0.0f, 1.0f));
-        ClothVertexBones bones;
-        bones.influenceCount = 1;
-        bones.boneIndices[0] = 0;
-        bones.boneWeights[0] = 1.0f;
-        (void)mesh.boneData.TryPushBack(bones);
-        (void)mesh.indices.TryPushBack(vertex);
-    }
-
-    mesh.maxBoneWeights = 1;
-}
-
-// 칠한 map 하나를 더한다(앞 fixed개 정점은 0, 나머지는 value).
-void CapePaint(ClothingLod& lod, Allocator& allocator, ClothWeightTarget target, bool enabled,
-               usize fixed, float value) noexcept {
-    ClothWeightMap map(allocator);
-    map.target = target;
-    map.enabled = enabled;
-    for (usize vertex = 0; vertex < lod.simMesh.positions.Size(); ++vertex) {
-        (void)map.values.TryPushBack(vertex < fixed ? 0.0f : value);
-    }
-
-    (void)lod.weightMaps.TryPushBack(Move(map));
-}
-
-// AddCape가 원본 LOD lod(전체 lodCount)에 넣는 lodMap 값이다: 첫 LOD는 천 LOD 0, 마지막 LOD는 천
-// LOD 1(LOD가 하나면 0), 그 사이는 ClothNoLod(바인딩 없음 — 천 LOD 하나를 메시 LOD 둘에 묶지
-// 않는다).
-int32 CapeLodMapValue(usize lod, usize lodCount) noexcept {
-    if (lod == 0) {
-        return 0;
-    }
-
-    return lod + 1 == lodCount ? 1 : ClothNoLod;
-}
-
-// 천 Cape 하나를 더하고 lodMap 값이 ClothNoLod가 아닌 원본 LOD마다 섹션 0을 바인딩한다(lodMap은
-// CapeLodMapValue). LOD 0은 영향 다섯, 켠 MaxDistance map과 꺼진 TetherStiffness map이고, 자기
-// 충돌 구를 켠다. 쓰는 본은 본 1과 없는 이름(Warning ClothBoneMissing)이다. degenerate면 LOD 1이
-// 퇴화 삼각형 하나다.
-bool AddCape(CookScene& scene, bool degenerate = false) noexcept {
-    const Name missing = scene.names.TryIntern("NoSuchBone").Value();
-    return scene.Edit([&](SkeletalMesh& value) noexcept {
-        auto added = scene.editor->AddElement(scene.EditorAccess(), scene.mesh, value.clothing);
-        if (!added) {
-            return false;
-        }
-
-        ClothingData& cloth = value.clothing[added.Value()];
-        cloth.name = scene.names.TryIntern("Cape").Value();
-        cloth.config.useSelfCollisionSpheres = true;
-        ClothingLod lod0(scene.allocator);
-        CapeGrid(lod0.simMesh, CapeLod0Side, CapeLod0Spacing);
-        lod0.useMultipleInfluences = true;
-        CapePaint(lod0, scene.allocator, ClothWeightTarget::MaxDistance, true, CapeLod0Side,
-                  CapeMaxDistance);
-        CapePaint(lod0, scene.allocator, ClothWeightTarget::TetherStiffness, false, 0, 1.0f);
-        ClothingLod lod1(scene.allocator);
-        if (degenerate) {
-            CapeDegenerate(lod1.simMesh);
-            CapePaint(lod1, scene.allocator, ClothWeightTarget::MaxDistance, true, 1,
-                      CapeMaxDistance);
-        } else {
-            CapeGrid(lod1.simMesh, CapeLod1Side, CapeLod1Spacing);
-            CapePaint(lod1, scene.allocator, ClothWeightTarget::MaxDistance, true, CapeLod1Side,
-                      CapeMaxDistance);
-        }
-
-        if (!cloth.lods.TryPushBack(Move(lod0)) || !cloth.lods.TryPushBack(Move(lod1)) ||
-            !cloth.usedBoneNames.TryPushBack(value.bones.bones[1].name) ||
-            !cloth.usedBoneNames.TryPushBack(missing)) {
-            return false;
-        }
-
-        const usize lodCount = value.sourceLods.Size();
-        for (usize lod = 0; lod < lodCount; ++lod) {
-            const int32 clothLod = CapeLodMapValue(lod, lodCount);
-            if (!cloth.lodMap.TryPushBack(clothLod)) {
-                return false;
-            }
-
-            if (clothLod == ClothNoLod) {
-                continue;
-            }
-
-            SkeletalMeshClothBinding binding;
-            binding.section = 0;
-            binding.dataIndex = static_cast<uint32>(added.Value());
-            binding.clothLod = static_cast<uint32>(clothLod);
-            if (!value.sourceLods[lod].clothBindings.TryPushBack(binding)) {
-                return false;
-            }
-        }
-
-        return true;
-    });
-}
-
-// 에디터 천이 쿠킹 전 값 그대로인지다(쿠킹이 바꾸는 칸 — 8.9절 6, lodMap은 AddCape가 넣은 원본 LOD
-// 번호 값).
-bool CapeUntouched(CookScene& scene) noexcept {
-    return scene.Edit([](SkeletalMesh& value) noexcept {
-        if (value.clothing.Size() != 1) {
-            return false;
-        }
-
-        const ClothingData& cloth = value.clothing[0];
-        const usize lodCount = value.sourceLods.Size();
-        bool same = cloth.usedBoneIndices.IsEmpty() && cloth.referenceBoneIndex == 0 &&
-                    cloth.lodMap.Size() == lodCount;
-        for (usize lod = 0; same && lod < lodCount; ++lod) {
-            same = cloth.lodMap[lod] == CapeLodMapValue(lod, lodCount);
-        }
-
-        for (const ClothingLod& lod : cloth.lods) {
-            const ClothSimMesh& sim = lod.simMesh;
-            same = same && sim.weightMaps.IsEmpty() && sim.selfCollisionVertices.IsEmpty() &&
-                   sim.euclideanTethers.tethers.IsEmpty() &&
-                   sim.geodesicTethers.tethers.IsEmpty() &&
-                   sim.geodesicTethers.batchStarts.IsEmpty() && sim.fixedVertexCount == 0 &&
-                   lod.transitionUpSkinData.IsEmpty() && lod.transitionDownSkinData.IsEmpty();
-        }
-
-        return same && cloth.lods[0].simMesh.boneData[0].influenceCount == CapeSourceInfluences;
-    });
-}
-
 bool SameMappings(Span<const ClothRenderMapping> a, Span<const ClothRenderMapping> b) noexcept {
     if (a.Size() != b.Size()) {
         return false;
@@ -474,15 +291,14 @@ TEST(SkeletalMeshCook_ServerProfile) {
     CHECK(!mesh->renderData.inverseBindMatrices.IsEmpty() && mesh->renderData.box.max.y == 100.0);
 }
 
-// LOD 입력: 원본 없는 LOD는 빠지고(경고, minLod 옮김), 축소 활성 원본은 축소 없이 빌드(경고), 생성
-// LOD의 baked 원본은 그것으로 빌드(경고 없음).
+// LOD 입력: 원본 없는 LOD 0은 빠지고(경고, minLod 옮김), 생성 LOD의 baked 원본은 그것으로
+// 빌드한다(경고 없음). 줄이는 LOD는 SkeletalMeshCookReductionTests.cpp다.
 TEST(SkeletalMeshCook_LodInputs) {
     CookScene scene;
     REQUIRE(scene.ready);
     REQUIRE(scene.Make(4, 3));
     REQUIRE(scene.Edit([](SkeletalMesh& value) noexcept {
-        value.sourceLods[1].hasSource = false;
-        value.sourceLods[2].reduction.percentTriangles = 0.5f;
+        value.sourceLods[0].hasSource = false;
         value.minLod.defaultValue = 2;
         return true;
     }));
@@ -492,7 +308,7 @@ TEST(SkeletalMeshCook_LodInputs) {
     const SkeletalMesh* mesh = CookAndLoad(scene, processor, out, loaded);
     REQUIRE(mesh != nullptr);
     CHECK(mesh->renderData.lods.Size() == 2 && processor.Builds() == 2);
-    CHECK(CountWarnings(out, AssetDiagnosticCode::UnsupportedSetting) == 2);
+    CHECK(CountWarnings(out, AssetDiagnosticCode::UnsupportedSetting) == 1);
     CHECK(mesh->minLod.defaultValue == 1);
     CHECK(scene.EditorUntouched(2));
 
@@ -1355,7 +1171,7 @@ TEST(SkeletalMeshCook_ClothLodDrop) {
     REQUIRE(scene.Make(23, 3));
     REQUIRE(AddCape(scene));
     REQUIRE(scene.Edit([](SkeletalMesh& value) noexcept {
-        value.sourceLods[1].hasSource = false;
+        value.sourceLods[0].hasSource = false;
         return value.clothing[0].lodMap[1] == ClothNoLod && value.clothing[0].lodMap[2] == 1;
     }));
     SkeletalMeshCookProcessor processor;
@@ -1364,7 +1180,7 @@ TEST(SkeletalMeshCook_ClothLodDrop) {
     const SkeletalMesh* mesh = CookAndLoad(scene, processor, out, loaded);
     REQUIRE(mesh != nullptr && mesh->renderData.lods.Size() == 2 && mesh->clothing.Size() == 1);
     const ClothingData& cloth = mesh->clothing[0];
-    CHECK(cloth.lodMap.Size() == 2 && cloth.lodMap[0] == 0 && cloth.lodMap[1] == 1);
+    CHECK(cloth.lodMap.Size() == 2 && cloth.lodMap[0] == ClothNoLod && cloth.lodMap[1] == 1);
     REQUIRE(mesh->renderData.lods[1].clothSections.Size() == 1);
     CHECK(mesh->renderData.lods[1].clothSections[0].clothLod == 1 &&
           mesh->renderData.lods[1].clothSections[0].influenceCount == ClothRenderInfluencesSingle);
@@ -1508,13 +1324,13 @@ TEST(SkeletalMeshCook_ClothFailures) {
         },
         AssetDiagnosticCode::InvalidSource, 0);
 
-    // 뺀 원본 LOD에만 있는 lodMap 중복: 쿠킹 lodMap(0, 1)에서는 사라지지만 원본 검사가 LOD를 빼기
+    // 뺀 원본 LOD에만 있는 lodMap 중복: 쿠킹 lodMap(−1, 1)에서는 사라지지만 원본 검사가 LOD를 빼기
     // 전에 낸다(detail = 천).
     REQUIRE(scene.Make(50, 3));
     REQUIRE(AddCape(scene));
     REQUIRE(scene.Edit([](SkeletalMesh& value) noexcept {
-        value.sourceLods[1].hasSource = false;
-        value.clothing[0].lodMap[1] = 0;
+        value.sourceLods[0].hasSource = false;
+        value.clothing[0].lodMap[0] = 1;
         return true;
     }));
     CookOut dropped(scene.allocator);
@@ -1523,14 +1339,14 @@ TEST(SkeletalMeshCook_ClothFailures) {
           dropped.failure.detail == 0);
     CHECK(scene.EditorUntouched());
 
-    // 원본 LOD 셋에서 LOD 1을 빼면 쿠킹 lodMap(0, 1)과 원본(0, −1, 1)이 다르다 — 쓰기 실패 뒤 원본
+    // 원본 LOD 셋에서 LOD 0을 빼면 쿠킹 lodMap(−1, 1)과 원본(0, −1, 1)이 다르다 — 쓰기 실패 뒤 원본
     // 값으로 돌아와야 한다(미적중·적중 둘 다).
     NuggetScene nuggets(scene.allocator, "skeletal-mesh-cook-cloth-write");
     REQUIRE(nuggets.ready);
     REQUIRE(scene.Make(27, 3));
     REQUIRE(AddCape(scene));
     REQUIRE(scene.Edit([](SkeletalMesh& value) noexcept {
-        value.sourceLods[1].hasSource = false;
+        value.sourceLods[0].hasSource = false;
         return true;
     }));
     FailingSink failing;

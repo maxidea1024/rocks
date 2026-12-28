@@ -55,35 +55,6 @@ bool TypeAxis(ui::VectorInputBox& box, uint32 axis, StringView text) noexcept {
 
 } // namespace
 
-// LOD 지우기 물음 하나를 잡아 두고 시험이 답한다(9.8절).
-struct RemoveQuestion {
-    explicit RemoveQuestion(Builds& details) noexcept : layout(details.layout) {
-        layout->SetRemoveLodHook(
-            MeshDetailsLayout::RemoveLodHook::CreateRaw(this, &RemoveQuestion::Ask));
-    }
-
-    ~RemoveQuestion() noexcept {
-        layout->SetRemoveLodHook({});
-    }
-
-    void Ask(const Text& text, MeshDetailsLayout::ConfirmReply&& reply) noexcept {
-        ++asked;
-        namesLodOne = ShowsAs(text, "Are you sure you want to remove LOD 1 from Box?");
-        pending = Move(reply);
-    }
-
-    void Answer(bool accepted) noexcept {
-        MeshDetailsLayout::ConfirmReply call = Move(pending);
-        pending = {};
-        call.ExecuteIfBound(accepted);
-    }
-
-    SharedPtr<MeshDetailsLayout> layout;
-    MeshDetailsLayout::ConfirmReply pending{};
-    bool namesLodOne = false;
-    uint32 asked = 0;
-};
-
 // Box에 화면 크기로 구분되는 LOD 둘을 더해 셋으로 만든다(1은 0.5, 2는 0.25).
 bool MakeThreeLods(Scene& scene) noexcept {
     return AddLods(scene, 2) && scene.EditBox(LodFields, [](StaticMesh& mesh) noexcept {
@@ -699,19 +670,6 @@ TEST(MeshDetailsApply_RemoveLodRow) {
     CHECK(logs.Take() == 1u);
 }
 
-// 스킨 메시에는 행이 없다.
-TEST(MeshDetailsApply_RemoveLodIsStaticOnly) {
-    Scene scene;
-    REQUIRE(scene.ready);
-    Sections details(scene, MeshEditorKind::Skeletal);
-    REQUIRE(details.ready);
-    REQUIRE(details.layout->LodCount() > 1u);
-    CHECK(details.KeyOf(1, "RemoveLOD") == 0u);
-    WarningCapture logs;
-    details.layout->RemoveLod(1);
-    CHECK(logs.Take() == 1u);
-}
-
 // 단추가 묻고, No면 그대로, Yes면 지운다. 실행 취소 한 번에 LOD와 섹션 정보가 돌아온다.
 TEST(MeshDetailsApply_RemoveLodUndoRedo) {
     Scene scene;
@@ -734,7 +692,7 @@ TEST(MeshDetailsApply_RemoveLodUndoRedo) {
     const uint64 revision = scene.boxDoc->Revision();
     Press(*ButtonIn(cell));
     CHECK(question.asked == 1u);
-    CHECK(question.namesLodOne);
+    CHECK(ShowsAs(question.shown, "Are you sure you want to remove LOD 1 from Box?"));
     question.Answer(false);
     CHECK(scene.boxDoc->Revision() == revision);
     CHECK(details.layout->LodCount() == 3u);

@@ -199,7 +199,8 @@ struct CompositionScene {
         combo.type = N("ComboWindow");
         combo.immediate = true;
         // 끝이 컴포지션 길이와 같은 구간 이벤트다.
-        ClipEvent trail = combo;
+        ClipEvent trail;
+        trail.type = combo.type;
         trail.time = 1.0f;
         trail.duration = 0.5f;
         trail.track = 1;
@@ -207,7 +208,7 @@ struct CompositionScene {
         trail.immediate = false;
         ClipCurve glow(allocator);
         ClipCurve heat(allocator);
-        if (!value.events.TryPushBack(combo) || !value.events.TryPushBack(trail) ||
+        if (!value.events.TryPushBack(Move(combo)) || !value.events.TryPushBack(Move(trail)) ||
             !MakeCurve(env.names, "Glow", glow) || !MakeCurve(env.names, "Heat", heat) ||
             !value.curves.TryPushBack(Move(glow)) || !value.curves.TryPushBack(Move(heat))) {
             return false;

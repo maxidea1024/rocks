@@ -8,7 +8,6 @@
 #include <Platform/Clock.h>
 
 #include "MeshCookCommon.h"
-#include "SkeletalMeshLodChoice.h"
 
 namespace rocks::mesh_cook {
 
@@ -48,14 +47,14 @@ Result<void> RebuildLod(CookContext& context, NamePool& names, const SkinnedPoly
         }
     }
 
-    SkinnedMeshBuildInput build;
-    build.source = &source;
+    SkeletalLodBuildArgs build;
+    build.plan = input.plan;
     build.bones = input.bones;
-    build.settings = *input.build;
+    build.source = &source;
     build.slotNames = input.slotNames;
     build.sectionInfo = input.sections;
     build.scratch = context.allocator;
-    auto done = BuildSkinnedMeshLod(build, out, &failure);
+    auto done = BuildSkeletalLod(build, out, &failure);
     return done ? Result<void>::Success() : CookFail(context, failure.code, done.Error(), 0);
 }
 

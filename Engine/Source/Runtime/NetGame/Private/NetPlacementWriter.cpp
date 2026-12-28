@@ -1,8 +1,10 @@
 #include "NetPlacementWriter.h"
 
 #include "NetGameLog.h"
+#include "NetPlaceSearch.h"
 #include "NetTold.h"
 #include "NetWorldErrors.h"
+#include "NetWorldScene.h"
 
 #include <Base/InitializerList.h>
 #include <NetBase/NetMemory.h>
@@ -11,31 +13,21 @@
 #include <NetReplication/NetTypeNames.h>
 #include <Object/ObjectRegistry.h>
 #include <World/Actor.generated.h>
-#include <World/Primitives/PrimitiveComponent.generated.h>
-#include <World/Primitives/PrimitiveComponent.h>
+#include <World/PrefabOrigins.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
 
 namespace rocks::net {
-namespace {
-
-// 배치를 정하는 데 쓰는, 루트의 값이다.
-struct RootState {
-    ObjectHandle parent{};
-    Result<Name> socket = Result<Name>::Success(Name{});
-    uint8 absolute = 0;
-};
-
-} // namespace
 
 NetPlacementWriter::NetPlacementWriter(World& world, NetServerReplication& replication,
                                        const NetPlacementSource& source) noexcept
     : world_(world), replication_(replication), source_(source), moved_(NetAllocator()),
+      taken_(NetAllocator()), fields_(NetAllocator()), links_(NetAllocator()),
       recheck_(NetAllocator()), toldUnreachable_(NetAllocator()), toldInvalid_(NetAllocator()),
-      toldSocket_(NetAllocator()) {
+      toldSocket_(NetAllocator()), toldLoose_(NetAllocator()) {
 }
 
-Result<ObjectHandle> NetPlacementWriter::TryCreate(ObjectHandle actor) noexcept {
+Result<ObjectHandle> NetPlacementWriter::TryCreate(ObjectHandle actor, bool companion) noexcept {
     using Created = Result<ObjectHandle>;
     auto transform = world_.NewNetObject(actor, ObjectTypeIdOf<NetTransform>());
     if (!transform) {
@@ -47,7 +39,9 @@ Result<ObjectHandle> NetPlacementWriter::TryCreate(ObjectHandle actor) noexcept 
     }
 
     // 다음 Update가 실패해도 원점이 나가지 않게 지금 자리를 넣어 둔다.
-    if (auto written = Write(actor, NetObjectId{}, transform.Value(), false, false); !written) {
+    const WriteRequest request{
+        .actor = actor, .transform = transform.Value(), .companion = companion};
+    if (auto written = Write(request); !written) {
         Drop(actor, transform.Value());
         return Created::Failure(written.Error());
     }
@@ -72,6 +66,27 @@ void NetPlacementWriter::FindFields(ObjectHandle transform) noexcept {
 }
 
 Result<void> NetPlacementWriter::TryStart(ObjectHandle actor, ObjectHandle transform) noexcept {
+    if (replication_.IsCompanion(replication_.Find(actor))) {
+        auto written = world_.With<NetTransform>(
+            transform, [](NetTransform& value) noexcept { return value.Placement(); });
+        if (!written) {
+            return Result<void>::Failure(written.Error());
+        }
+
+        if (auto kept = links_.InsertOrAssign(actor, LinkOf(written.Value(), {})); !kept) {
+            return Result<void>::Failure(kept.Error());
+        }
+
+        for (const ObjectHandle object : {actor, transform}) {
+            if (auto limited = SendAllOnlyFirst(object); !limited) {
+                return limited;
+            }
+        }
+
+        MarkChanged(actor);
+        return Result<void>::Success();
+    }
+
     auto follows = world_.With<NetTransform>(
         transform, [](NetTransform& value) noexcept { return value.Placement().Follows(); });
     if (!follows) {
@@ -93,18 +108,37 @@ Result<void> NetPlacementWriter::SendOnlyFirst(ObjectHandle transform, bool firs
                                                               : Span<const Guid>());
 }
 
+Result<void> NetPlacementWriter::SendAllOnlyFirst(ObjectHandle object) noexcept {
+    auto type = world_.Objects().AcquireType(world_.Access(), object);
+    if (!type) {
+        return Result<void>::Failure(type.Error());
+    }
+
+    fields_.Clear();
+    const TypeLease& lease = type.Value();
+    for (uint32 number = 0; number < lease.NetFieldCount(); ++number) {
+        if (auto added = fields_.TryPushBack(lease.Schema().fields[lease.NetFieldAt(number)].id);
+            !added) {
+            return added;
+        }
+    }
+
+    return replication_.SetInitialOnlyFields(object, fields_.View());
+}
+
 void NetPlacementWriter::Drop(ObjectHandle actor, ObjectHandle transform) noexcept {
+    (void)links_.Erase(actor);
     (void)world_.TrackActorTransform(actor, ActorTransformTracking::None);
     (void)world_.DropNetObject(actor, transform);
-    MarkAttachedToActor(actor);
+    MarkAttachedTo(actor);
 }
 
 void NetPlacementWriter::MarkChanged(ObjectHandle actor) noexcept {
     world_.MarkActorMoved(actor, false);
-    MarkAttachedToActor(actor);
+    MarkAttachedTo(actor);
 }
 
-void NetPlacementWriter::MarkAttachedToActor(ObjectHandle actor) noexcept {
+void NetPlacementWriter::MarkAttachedTo(ObjectHandle actor) noexcept {
     (void)world_.With<Actor>(actor, [&](Actor& value) noexcept {
         for (const ObjectHandle component : value.Components()) {
             auto parent = world_.With<SceneComponent>(
@@ -120,33 +154,66 @@ void NetPlacementWriter::MarkAttachedToActor(ObjectHandle actor) noexcept {
     });
 }
 
-void NetPlacementWriter::Update() noexcept {
+Result<Span<const MovedActor>> NetPlacementWriter::Take() noexcept {
+    using Taken = Result<Span<const MovedActor>>;
     for (const ObjectHandle actor : recheck_) {
         world_.MarkActorMoved(actor, false);
     }
 
     recheck_.Clear();
-    if (!world_.TakeMovedActors(moved_)) {
-        return; // 적힌 것은 World에 남아 있다
+    if (auto taken = world_.TakeMovedActors(taken_); !taken) {
+        return Taken::Failure(taken.Error()); // 적힌 것은 World에 남아 있다
     }
 
+    if (auto kept = moved_.TryAppend(taken_.View()); !kept) {
+        for (const MovedActor& moved : taken_) {
+            world_.MarkActorMoved(moved.actor, moved.teleported);
+        }
+
+        return Taken::Failure(kept.Error());
+    }
+
+    return Taken::Success(taken_.View());
+}
+
+void NetPlacementWriter::Update() noexcept {
     for (const MovedActor& moved : moved_) {
         const NetObjectId object = replication_.Find(moved.actor);
         if (object.IsNull()) {
             continue;
         }
 
-        if (!Write(moved.actor, object, TransformOf(object), moved.teleported, false)) {
+        const WriteRequest request{.actor = moved.actor,
+                                   .object = object,
+                                   .transform = TransformOf(object),
+                                   .companion = replication_.IsCompanion(object),
+                                   .teleported = moved.teleported};
+        if (!Write(request)) {
             world_.MarkActorMoved(moved.actor, moved.teleported);
         }
     }
+
+    moved_.Clear();
 }
 
 void NetPlacementWriter::WriteLast(ObjectHandle actor) noexcept {
     const NetObjectId object = replication_.Find(actor);
-    if (!object.IsNull()) {
-        (void)Write(actor, object, TransformOf(object), world_.TakeActorTeleport(actor), true);
+    if (object.IsNull()) {
+        return;
     }
+
+    bool teleported = world_.TakeActorTeleport(actor);
+    // 꺼냈지만 아직 쓰지 않은 순간이동이 있을 수 있다.
+    for (const MovedActor& moved : moved_) {
+        teleported = teleported || (moved.actor == actor && moved.teleported);
+    }
+
+    (void)Write({.actor = actor,
+                 .object = object,
+                 .transform = TransformOf(object),
+                 .companion = replication_.IsCompanion(object),
+                 .teleported = teleported,
+                 .last = true});
 }
 
 ObjectHandle NetPlacementWriter::TransformOf(NetObjectId object) const noexcept {
@@ -155,9 +222,11 @@ ObjectHandle NetPlacementWriter::TransformOf(NetObjectId object) const noexcept 
     return parts.Size() > 1 ? parts[1].object : ObjectHandle{};
 }
 
-Result<void> NetPlacementWriter::Write(ObjectHandle actor, NetObjectId object,
-                                       ObjectHandle transform, bool teleported,
-                                       bool last) noexcept {
+Result<void> NetPlacementWriter::Write(const WriteRequest& request) noexcept {
+    const ObjectHandle actor = request.actor;
+    const NetObjectId object = request.object;
+    const ObjectHandle transform = request.transform;
+    const bool last = request.last;
     struct ActorState {
         ObjectHandle root{};
         bool follows = false;
@@ -180,14 +249,30 @@ Result<void> NetPlacementWriter::Write(ObjectHandle actor, NetObjectId object,
 
     const NetPlacement& current = known.Value();
     NetPlacement next = current;
-    const bool toggled = current.Follows() != state.Value().follows;
+    // 딸린 것은 받는 쪽이 옮기지만 붙은 채로 보낸다. 등록하기 앞에는 월드 자리다.
+    const bool follows = state.Value().follows && !request.companion;
+    const bool toggled = current.Follows() != follows;
     next.follows = toggled ? NetPlacement::NextCount(current.follows) : current.follows;
-    next.teleports = teleported ? NetPlacement::NextCount(current.teleports) : current.teleports;
+    next.teleports =
+        request.teleported ? NetPlacement::NextCount(current.teleports) : current.teleports;
     Transform world;
     bool hasWorld = false;
-    if (auto read = ReadRoot(actor, object, state.Value().root, state.Value().follows, last, next,
-                             world, hasWorld);
-        !read) {
+    if (current.mode == NetPlacementMode::None && !follows && IsKeptInPlace(actor)) {
+        // 받는 쪽에도 저장된 자리에 있다.
+        auto written = world_.With<NetTransform>(
+            transform, [&](NetTransform& value) noexcept { value.SetPlacement(next); });
+        if (!written) {
+            return written;
+        }
+
+        return world_.TrackActorTransform(actor, ActorTransformTracking::Own);
+    }
+
+    auto read =
+        request.companion && !object.IsNull()
+            ? ReadCompanion(actor, object, state.Value().root, last, next, world, hasWorld)
+            : ReadRoot(actor, object, state.Value().root, follows, last, next, world, hasWorld);
+    if (!read) {
         return read;
     }
 
@@ -220,6 +305,14 @@ Result<void> NetPlacementWriter::Write(ObjectHandle actor, NetObjectId object,
         next.follows = limited ? next.follows : current.follows;
     }
 
+    Link* const link = links_.Find(actor);
+    const Link now = link != nullptr ? LinkOf(next, ParentOf(world_, state.Value().root)) : Link{};
+    if (link != nullptr) {
+        if (auto linked = Relink(transform, *link, now, next); !linked && !last) {
+            return linked;
+        }
+    }
+
     auto written = world_.With<NetTransform>(transform, [&](NetTransform& value) noexcept {
         value.SetPlacement(next);
         value.SetVelocity(velocity);
@@ -237,12 +330,23 @@ Result<void> NetPlacementWriter::Write(ObjectHandle actor, NetObjectId object,
         return written;
     }
 
+    if (link != nullptr) {
+        *link = now;
+    }
+
     // 멈추는 순간에는 이동이 없다. 한 번 더 읽어야 0이 나간다.
     if (velocity != Vec3d()) {
         world_.MarkActorMoved(actor, false);
     }
 
     return Result<void>::Success();
+}
+
+bool NetPlacementWriter::IsKeptInPlace(ObjectHandle actor) const noexcept {
+    // 위치를 복제하도록 저장된 것은 그사이 껐어도 자리를 보낸다. 옮긴 뒤에 껐을 수 있다. 저장된
+    // 구성을 적어 두지 않은 것은 어느 쪽인지 모르므로 보낸다.
+    const PlacedNetActor* saved = world_.FindSavedNetActor(actor);
+    return saved != nullptr && !saved->replicateTransform;
 }
 
 Result<void> NetPlacementWriter::ReadRoot(ObjectHandle actor, NetObjectId object, ObjectHandle root,
@@ -253,11 +357,7 @@ Result<void> NetPlacementWriter::ReadRoot(ObjectHandle actor, NetObjectId object
         return world_.TrackActorTransform(actor, ActorTransformTracking::Own);
     }
 
-    auto read = world_.With<SceneComponent>(root, [this](SceneComponent& scene) noexcept {
-        return RootState{.parent = scene.Parent(),
-                         .socket = source_.NameOf(scene.AttachSocketName()),
-                         .absolute = NetPlacementSource::AbsoluteFlags(scene)};
-    });
+    auto read = NetPlacementSource::ReadValues(world_, root);
     if (!read) {
         // 없어지는 루트다. 바뀌면 World가 다시 적는다.
         return IsGoneError(read.Error())
@@ -278,25 +378,14 @@ Result<void> NetPlacementWriter::ReadRoot(ObjectHandle actor, NetObjectId object
         }
     }
 
-    if (const Result<Name>& socket = read.Value().socket; attachment.found && !socket) {
-        if (socket.Error() == ErrorCode::OutOfMemory) {
-            return Result<void>::Failure(socket.Error());
+    Name socket;
+    if (attachment.found) {
+        auto named = FindSocket(actor, root, socket);
+        if (!named) {
+            return Result<void>::Failure(named.Error());
         }
 
-        attachment.found = false;
-        // 이름 표는 잠시 찬 것일 수 있다.
-        if (socket.Error() == ErrorCode::CapacityExceeded) {
-            if (auto added = recheck_.TryPushBack(actor); !added) {
-                return added;
-            }
-        }
-
-        if (RememberFirst(toldSocket_, source_.TypeOf(actor))) {
-            Log::Error(LogNetGame,
-                       "The name of the socket actor #{Slot} is attached to cannot be sent: "
-                       "{Error}. Clients see where the actor is, but not attached",
-                       actor.slot, ErrorCodeName(socket.Error()));
-        }
+        attachment.found = named.Value();
     }
 
     // 붙은 채 월드 값으로 보내는 것만 부모의 이동도 본다. 정한 뒤에 월드 자리를 읽어야 다음 이동을
@@ -326,10 +415,192 @@ Result<void> NetPlacementWriter::ReadRoot(ObjectHandle actor, NetObjectId object
     NetPlacementSource::SetTransform(next, placed.Value());
     next.absolute = read.Value().absolute;
     if (attachment.found) {
-        NetPlacementSource::Attach(next, attachment, parent, read.Value().socket.Value());
-        auto welded = world_.With<PrimitiveComponent>(
-            root, [](PrimitiveComponent& body) noexcept { return body.IsWelded(); });
-        next.welded = welded && welded.Value();
+        NetPlacementSource::Attach(next, attachment, parent, socket);
+        next.welded = read.Value().welded;
+    }
+
+    return Result<void>::Success();
+}
+
+Result<bool> NetPlacementWriter::FindSocket(ObjectHandle actor, ObjectHandle link,
+                                            Name& name) noexcept {
+    using Found = Result<bool>;
+    auto named = world_.With<SceneComponent>(link, [&](SceneComponent& scene) noexcept {
+        auto known = source_.NameOf(scene.AttachSocketName());
+        name = known ? known.Value() : Name{};
+        return known ? ErrorCode::None : known.Error();
+    });
+    const ErrorCode error = named ? named.Value() : named.Error();
+    if (error == ErrorCode::None) {
+        return Found::Success(true);
+    }
+
+    if (error == ErrorCode::OutOfMemory) {
+        return Found::Failure(error);
+    }
+
+    // 이름 표는 잠시 찬 것일 수 있다.
+    if (error == ErrorCode::CapacityExceeded) {
+        if (auto added = recheck_.TryPushBack(actor); !added) {
+            return Found::Failure(added.Error());
+        }
+    }
+
+    if (RememberFirst(toldSocket_, source_.TypeOf(actor))) {
+        Log::Error(LogNetGame,
+                   "The name of the socket actor #{Slot} is attached to cannot be sent: "
+                   "{Error}. Clients see where the actor is, but not attached",
+                   actor.slot, ErrorCodeName(error));
+    }
+
+    return Found::Success(false);
+}
+
+NetPlacementWriter::Link NetPlacementWriter::LinkOf(const NetPlacement& placement,
+                                                    ObjectHandle parent) const noexcept {
+    Link link{.mode = placement.mode, .absolute = placement.absolute};
+    if (placement.mode == NetPlacementMode::Attached) {
+        link.target = placement.target;
+        link.parent = replication_.FindReference(placement.target == NetPlacementTarget::Part
+                                                     ? placement.part.Handle()
+                                                     : placement.parent.Handle());
+        link.declared = placement.declared;
+        link.socket = placement.socket;
+        link.welded = placement.welded;
+    } else {
+        link.hidden = parent;
+    }
+
+    return link;
+}
+
+Result<void> NetPlacementWriter::Relink(ObjectHandle transform, const Link& known, const Link& link,
+                                        NetPlacement& next) noexcept {
+    if (link == known) {
+        return Result<void>::Success();
+    }
+
+    auto resent = replication_.ResendInitialFields(transform);
+    if (resent) {
+        // 짝수인 채 숫자만 바뀐다. 받는 쪽은 숫자가 다르면 한 번 놓는다.
+        next.follows = NetPlacement::NextCount(NetPlacement::NextCount(next.follows));
+    }
+
+    return resent;
+}
+
+// 딸린 Actor가 붙을 곳이다.
+class NetPlacementWriter::CompanionRules final : public NetPlaceRules {
+public:
+    CompanionRules(NetPlacementWriter& writer, ObjectHandle actor, NetObjectId object) noexcept
+        : writer_(writer), actor_(actor), object_(object) {
+    }
+
+    NetAttachment NameOf(ObjectHandle at, ObjectHandle) noexcept override {
+        const NetServerReplication& replication = writer_.replication_;
+        const ObjectHandle owner = writer_.world_.GetOwningActor(at);
+        if (owner == actor_) {
+            return NetAttachment{.parent = owner}; // 받는 쪽은 자기를 기다릴 수 없다
+        }
+
+        NetAttachment result = writer_.source_.Find(object_, at);
+        const NetObjectId parent = replication.Find(owner);
+        isInCell_ = isInCell_ || (!result.found && replication.IsInStreamedLevel(parent));
+
+        if (result.found && writer_.WaitsFor(owner, actor_)) {
+            result.found = false;
+            if (!writer_.recheck_.TryPushBack(actor_)) {
+                lost_ = true;
+            }
+        }
+
+        return result;
+    }
+
+    Result<bool> FindSocket(ObjectHandle link, Name& socket) noexcept override {
+        return writer_.FindSocket(actor_, link, socket);
+    }
+
+    // 다른 레벨의 셀에 놓여 가리킬 수 없는 조상이 있는지다. 받는 연결이 다른 것은 묻지 않는다.
+    // 딸린 것이 곧 맞춰 따라간다.
+    bool IsInCell() const noexcept {
+        return isInCell_;
+    }
+
+    // 다시 정할 것을 적을 메모리가 없었다.
+    bool HasLost() const noexcept {
+        return lost_;
+    }
+
+private:
+    NetPlacementWriter& writer_;
+    ObjectHandle actor_;
+    NetObjectId object_;
+    bool isInCell_ = false;
+    bool lost_ = false;
+};
+
+Result<void> NetPlacementWriter::ReadCompanion(ObjectHandle actor, NetObjectId object,
+                                               ObjectHandle root, bool last, NetPlacement& next,
+                                               Transform& world, bool& hasWorld) noexcept {
+    NetPlacementSource::Clear(next);
+    if (root.IsNull()) {
+        return world_.TrackActorTransform(actor, ActorTransformTracking::Own);
+    }
+
+    auto read = NetPlacementSource::ReadValues(world_, root);
+    if (!read) {
+        return IsGoneError(read.Error())
+                   ? world_.TrackActorTransform(actor, ActorTransformTracking::Own)
+                   : Result<void>::Failure(read.Error());
+    }
+
+    const NetComponentValues& own = read.Value();
+    CompanionRules rules(*this, actor, object);
+    auto found = FindNetPlace(world_, root, own, rules);
+    if (!found || rules.HasLost()) {
+        return Result<void>::Failure(found ? ErrorCode::OutOfMemory : found.Error());
+    }
+
+    const NetFoundPlace& place = found.Value();
+    const bool attached = place.attachment.found;
+    const bool followsParent = !own.parent.IsNull() && (!attached || place.link != root);
+    if (auto tracked =
+            world_.TrackActorTransform(actor, followsParent ? ActorTransformTracking::WithParent
+                                                            : ActorTransformTracking::Own);
+        !tracked) {
+        return tracked;
+    }
+
+    // 정한 뒤에 월드 자리를 읽어야 부모의 다음 이동을 적는다.
+    auto here = world_.With<SceneComponent>(
+        root, [](SceneComponent& scene) noexcept { return scene.WorldTransformOrComponents(); });
+    if (!here) {
+        return Result<void>::Failure(here.Error());
+    }
+
+    world = here.Value();
+    hasWorld = last && attached && world.IsValid();
+    NetPlacementSource::SetTransform(next, attached ? place.place : world);
+    next.absolute = own.absolute;
+    if (attached) {
+        NetPlacementSource::Attach(next, place.attachment, place.at, place.socket);
+        next.welded = own.welded;
+        return Result<void>::Success();
+    }
+
+    next.mode = NetPlacementMode::World;
+    const PrefabActorOrigin* origin = world_.FindPrefabOrigin(actor);
+    if (rules.IsInCell() && origin != nullptr && !last &&
+        RememberFirst(toldLoose_, origin->instance->prefab.value)) {
+        auto type = world_.Objects().AcquireType(world_.Access(), actor);
+        Log::Warning(LogNetGame,
+                     "{Type} of prefab {Prefab} does not replicate and is attached to an actor "
+                     "placed in a streaming level, which some clients may not have loaded. Clients "
+                     "create it where it is now, and it does not follow that actor there. Turn on "
+                     "its replication",
+                     type ? NetTypeName(type.Value()) : StringView("An actor"),
+                     origin->instance->prefab.value);
     }
 
     return Result<void>::Success();

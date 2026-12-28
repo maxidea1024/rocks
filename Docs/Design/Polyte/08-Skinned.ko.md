@@ -12,7 +12,7 @@
 
 2와 3은 이름 붙인 차이다(PYD50). UE는 그런 메시도 Nanite로 만들고 morph와 천을 말없이 무시한다. Rocks는 보통 경로로 그리고 쿠킹할 때 이유를 Info 로그로 낸다.
 
-계층은 LOD 0에서만 만든다. 대체 메시는 따로 만들지 않는다: 메시의 LOD 목록이 그대로 대체 경로다(UE도 조립 메시가 아니면 같다). 컴포넌트가 LOD 0이 아닌 LOD를 강제하면 그 LOD를 보통 경로로 그린다. 화면 크기로 스킨 LOD를 고르는 기능은 렌더러에 아직 없다. 넣을 때 Polyte로 그리는 스킨 메시는 LOD 0에 두고, 고른 LOD에서 평가하지 않는 본은 기준 pose로 부모를 따르게 한다(PYD57, UE `UpdateBonesRemovedByLOD`).
+계층은 LOD 0에서만 만든다. LOD 0을 줄이거나 본을 빼는 메시면 그렇게 만든 결과를 쓴다(MeshAnimationAssets 6.8.3절). LOD 너겟이 적중해 LOD 0을 다시 만들 때도 같은 순서를 따르고, Polyte 너겟 키에 축소 설정과 뺄 본이 든다. 대체 메시는 따로 만들지 않는다: 메시의 LOD 목록이 그대로 대체 경로다(UE도 조립 메시가 아니면 같다). 컴포넌트가 LOD 0이 아닌 LOD를 강제하면 그 LOD를 보통 경로로 그린다. 화면 크기로 스킨 LOD를 고르는 기능(EngineRuntime 30.9절 ML3)은 아직 Polyte를 보지 않는다. 그래서 멀어진 스킨 메시는 Polyte를 켰어도 고른 LOD의 보통 메시로 바뀐다(그림은 맞고 Polyte의 이득만 없다). PY12g에서 고친다: Polyte로 그리는 스킨 메시는 LOD 0에 두고, 고른 LOD에서 평가하지 않는 본은 기준 pose로 부모를 따르게 한다(PYD57, UE `UpdateBonesRemovedByLOD`).
 
 실행 조건은 1.3절과 같고 3번의 "메시"에 스킨 메시가 든다. 라이트맵(6번)은 스킨 메시에 없다. `r.SkinnedMesh.RenderNanite`에 해당하는 `render.polyte.skinned`(기본 켬)를 끄면 스킨 메시만 보통 경로로 돌아간다.
 

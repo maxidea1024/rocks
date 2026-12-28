@@ -1,9 +1,11 @@
 #pragma once
 
+#include <Animation/ClipEventSettings.h>
 #include <Animation/Composition/AnimationCompositionHandle.h>
 #include <Base/Types.h>
 #include <Core/Text/Name.h>
 #include <Meta/Annotations.h>
+#include <Object/InstancedStruct.h>
 #include <WorldIntegration/Components/ClipEventPhase.h>
 
 namespace rocks {
@@ -19,6 +21,9 @@ namespace rocks {
 //                                        const SkeletalMeshClipEvent& event) noexcept {
 //       if (event.phase == ClipEventPhase::Triggered && event.name == footstepName) { ... }
 //   });
+//
+// 이벤트에 실은 값은 settings로 읽는다(Docs/Design/AnimationComposition 8.8절):
+//   const auto* aim = event.settings ? event.settings->Get<AimEventSettings>() : nullptr;
 //
 // 스크립트에는 name과 type이 보이지 않는다. 스크립트용 이벤트가 문자열로 함께 넘긴다
 // (Docs/Design/AnimationComposition 6.11절).
@@ -45,6 +50,9 @@ struct SkeletalMeshClipEvent {
     ROCKS_PROPERTY(ScriptReadOnly) bool immediate = false;
     // 이벤트를 낸 컴포지션 재생이다. 단일 클립의 이벤트면 null이다.
     ROCKS_PROPERTY(ScriptReadOnly) AnimationCompositionHandle composition;
+    // 이벤트의 설정이다. 설정이 없는 이벤트와 상태 기계의 알림이면 null이다. 처리기가 도는 동안만
+    // 유효하다. 더 오래 쓰려면 TryClone으로 복사한다. 스크립트에는 보이지 않는다.
+    ROCKS_NATIVE() const InstancedStruct<ClipEventSettings>* settings = nullptr;
 };
 
 } // namespace rocks

@@ -58,4 +58,5 @@
 - 개정 52(2026-12-25): MeshEditor MX9g3(물리 세션) — 임포트 명세 `SkeletalMeshImportSpec::curves`(6.7.3절 5). 스켈레톤과 함께 쓰는 `InternCurveInfos`·`MergeCurveInfos`(`AnimationTools/CurveInfoImport.h`)를 더했다.
 - 개정 53(2026-12-26): 애니메이션 블렌드 — 11장: 진단 `InvalidAnimationBlend`, `AnimationBlendNotPlayable`.
 - 개정 54(2026-12-26): 후처리 그래프(AnimationGraph AG7c) — 6.3절: `SkeletalMesh::postProcessGraph`, `postProcessMaxLod`.
-- 개정 55(2026-12-28): 빌드할 때 굽는 변위(Polyte PY12f2) — 5.1절: `StaticMesh::displacementMaps`, 5.5.3절: 임포트 명세의 `displacementMaps`.
+- 개정 55(2026-12-27): 스킨 메시 LOD 축소와 본 제거(물리 세션) — 6.8절·MA9. 생성 LOD를 축소 없이 빌드하거나 빼던 규칙(6.7.2절 7)을 기준 LOD를 줄이는 것으로 바꾼다. 섹션의 `generateUpToLodIndex`(4.4절)와 LOD의 `bonesToRemove`가 쿠킹 결과에 나타난다. 파일에서 넣은 스킨 메시 LOD는 줄이지 않게 기록한다(6.8.3절 8). 런타임은 LOD에서 뺀 본이라도 물리 body와 따라가는 천이 쓰면 계산한다(6.8.6절).
+- 개정 57(2026-12-28): 빌드할 때 굽는 변위(Polyte PY12f2) — 5.1절: `StaticMesh::displacementMaps`, 5.5.3절: 임포트 명세의 `displacementMaps`.

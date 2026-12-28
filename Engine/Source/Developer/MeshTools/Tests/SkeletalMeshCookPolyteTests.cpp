@@ -21,8 +21,8 @@ constexpr uint32 SphereTriangles = Segments * (Rings - 1) * 2;
 constexpr float SphereRadius = 50.0f;
 
 // Polyte를 켠 구 하나다. 정점은 높이에 따라 두 본에 나뉜다.
-bool MakePolyteSphere(CookScene& scene, uint64 id) noexcept {
-    return scene.Make(id) && scene.Edit([&](SkeletalMesh& value) noexcept {
+bool MakePolyteSphere(CookScene& scene, uint64 id, uint32 lods = 1) noexcept {
+    return scene.Make(id, lods) && scene.Edit([&](SkeletalMesh& value) noexcept {
         MeshSource sphere(scene.allocator);
         if (!mesh_tools_test::BuildUvSphere(sphere, SphereRadius, Segments, Rings)) {
             return false;
@@ -207,6 +207,66 @@ TEST(SkeletalMeshCookPolyte_Nuggets) {
     CookOut other(scene.allocator);
     REQUIRE(scene.Cook(processor, other, nuggets.cache.Get()));
     CHECK(processor.PolyteBuilds() == polyteBuilds);
+}
+
+// LOD 0을 줄이고 본을 빼면 Polyte도 그 결과로 만든다. LOD 너겟이 적중해 LOD 0을 다시 빌드해도
+// 같다. 뒤 LOD는 같은 LOD 0을 줄인다.
+TEST(SkeletalMeshCookPolyte_FollowsTheReducedLod) {
+    CookScene scene;
+    REQUIRE(scene.ready && MakePolyteSphere(scene, 75, 2));
+    REQUIRE(scene.Edit([&](SkeletalMesh& value) noexcept {
+        SkeletalMeshSourceLod& second = value.sourceLods[1];
+        second.hasSource = false;
+        second.source = MeshSourceData(scene.allocator);
+        second.reduction.percentTriangles = 0.5f;
+        second.reduction.baseLod = 0;
+        return true;
+    }));
+    scene.profile.polyte = true;
+    NuggetScene nuggets(scene.allocator, "skeletal-mesh-cook-polyte-reduced");
+    REQUIRE(nuggets.ready);
+    SkeletalMeshCookProcessor processor;
+    const auto cook = [&](CookOut& out, Loaded& loaded) noexcept -> const SkeletalMesh* {
+        const bool cooked = scene.Cook(processor, out, nuggets.cache.Get()).IsOk();
+        return cooked && scene.Load(out.sink.Bytes(), loaded) ? scene.LoadedMesh(loaded) : nullptr;
+    };
+    CookOut plainOut(scene.allocator);
+    Loaded plainLoaded;
+    const SkeletalMesh* const plain = cook(plainOut, plainLoaded);
+    REQUIRE(plain != nullptr && plain->renderData.lods.Size() == 2);
+    REQUIRE(plain->polyte.IsPresent());
+    CHECK(plain->polyte.triangleCount == SphereTriangles && plain->polyte.boneCount == 2);
+    CHECK(plain->renderData.lods[1].sections[0].triangleCount < SphereTriangles);
+    CHECK(processor.PolyteBuilds() == 1);
+
+    REQUIRE(scene.Edit([](SkeletalMesh& value) noexcept {
+        SkeletalMeshSourceLod& first = value.sourceLods[0];
+        first.reduction.percentTriangles = 0.5f;
+        first.reduction.baseLod = 0;
+        return first.bonesToRemove.TryPushBack(value.bones.bones[1].name).IsOk();
+    }));
+    CookOut reducedOut(scene.allocator);
+    Loaded reducedLoaded;
+    const SkeletalMesh* const reduced = cook(reducedOut, reducedLoaded);
+    REQUIRE(reduced != nullptr && reduced->polyte.IsPresent());
+    CHECK(processor.PolyteBuilds() == 2);
+    const MeshRenderSection& section = reduced->renderData.lods[0].sections[0];
+    CHECK(section.triangleCount < SphereTriangles);
+    CHECK(reduced->polyte.triangleCount == section.triangleCount);
+    CHECK(reduced->polyte.boneCount == 1 && reduced->renderData.lods[0].boneMap.Size() == 1);
+
+    // Polyte 설정만 바꾸면 LOD는 적중하고 Polyte가 LOD 0을 다시 빌드한다.
+    REQUIRE(scene.Edit([](SkeletalMesh& value) noexcept {
+        value.virtualGeometry.boneWeightPrecision = 14;
+        return true;
+    }));
+    const uint64 builds = processor.Builds();
+    CookOut rebuilt(scene.allocator);
+    REQUIRE(scene.Cook(processor, rebuilt, nuggets.cache.Get()));
+    CHECK(processor.PolyteBuilds() == 3 && processor.Builds() == builds);
+    CookOut fresh(scene.allocator);
+    REQUIRE(scene.Cook(processor, fresh));
+    CHECK(SamePackage(rebuilt, fresh));
 }
 
 } // namespace skeletal_mesh_cook_polyte_tests_file

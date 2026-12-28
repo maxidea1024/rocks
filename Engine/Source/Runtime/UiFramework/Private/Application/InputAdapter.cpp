@@ -1,5 +1,7 @@
 #include <UiFramework/Application/InputAdapter.h>
 
+#include <Input/TextInputMarker.h>
+
 namespace rocks::ui {
 
 InputAdapter::InputAdapter(Application& application) noexcept : application_(application) {
@@ -157,12 +159,9 @@ Result<void> InputAdapter::RouteBatch(Span<const input::InputEvent> events, Span
     }
 
     if (droppedCount != droppedCount_) {
-        // 배치를 버려도 IME 기록은 처리한다 — 가장 큰 마커 하나가 앞 기록을 모두 처리한다(19.2절).
-        for (usize i = events.Size(); i > 0; --i) {
-            if (events[i - 1].type == input::InputEventType::TextInputMethod) {
-                (void)application_.ProcessTextInput(events[i - 1].textInputRecord);
-                break;
-            }
+        // 배치를 버려도 IME 기록은 처리한다. 가장 나중 번호 하나가 앞 기록을 모두 맡는다(19.2절).
+        if (const auto record = input::NewestTextInputRecord(events)) {
+            (void)application_.ProcessTextInput(*record);
         }
 
         droppedCount_ = droppedCount;
