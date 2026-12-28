@@ -533,4 +533,46 @@ TEST(CurveEdit_PlainCurveOperations) {
     CHECK(ErrorOf(curve.TrySetKeys(unsorted)) == ErrorCode::InvalidArgument);
     CHECK(curve.KeyCount() == 3);
 }
+
+// IsIdenticalTo는 기본값, 외삽, 키의 모든 칸을 비트로 본다.
+TEST(CurveEdit_IdenticalComparesEveryFieldByBits) {
+    SystemAllocator allocator;
+    const float quiet = platform::PlatformMath::QuietNaN<float>();
+    TangentCurve base(allocator);
+    REQUIRE(base.TryAddKey(0.0f, 1.0f));
+    REQUIRE(base.TryAddKey(1.0f, quiet));
+    base.defaultValue = 2.0f;
+    CHECK(base.IsIdenticalTo(base));
+
+    // 바꾸는 함수마다 같던 사본이 달라진다.
+    using Change = void (*)(TangentCurve&);
+    const Change changes[] = {
+        [](TangentCurve& curve) { curve.defaultValue = {}; },
+        [](TangentCurve& curve) { curve.defaultValue = 3.0f; },
+        [](TangentCurve& curve) { curve.preExtrapolation = CurveExtrapolation::Linear; },
+        [](TangentCurve& curve) { curve.postExtrapolation = CurveExtrapolation::Cycle; },
+        [](TangentCurve& curve) { (void)curve.TryAddKey(2.0f, 0.0f); },
+        [](TangentCurve& curve) { (void)curve.TryRemoveKey(1); },
+        [](TangentCurve& curve) { (void)curve.TrySetKeyTime(0, 0.5f); },
+        [](TangentCurve& curve) { (void)curve.TrySetKeyTime(0, -0.0f); },
+        [](TangentCurve& curve) { (void)curve.TrySetKeyValue(0, 4.0f); },
+        [](TangentCurve& curve) { (void)curve.TrySetKeyInterp(0, CurveInterp::Cubic); },
+        [](TangentCurve& curve) { (void)curve.TrySetKeyTangentMode(0, CurveTangentMode::Break); },
+        [](TangentCurve& curve) {
+            (void)curve.TrySetKeyTangentWeight(0, CurveTangentWeight::Both);
+        },
+        [](TangentCurve& curve) { (void)curve.TrySetKeyTangents(0, 1.0f, 0.0f); },
+        [](TangentCurve& curve) { (void)curve.TrySetKeyTangents(0, 0.0f, 1.0f); },
+        [](TangentCurve& curve) { (void)curve.TrySetKeyTangentWeights(0, 1.0f, 0.0f); },
+        [](TangentCurve& curve) { (void)curve.TrySetKeyTangentWeights(0, 0.0f, 1.0f); },
+    };
+    for (const Change change : changes) {
+        TangentCurve copy(allocator);
+        REQUIRE(copy.TryCopyFrom(base));
+        CHECK(copy.IsIdenticalTo(base) && base.IsIdenticalTo(copy));
+        change(copy);
+        CHECK(!copy.IsIdenticalTo(base) && !base.IsIdenticalTo(copy));
+    }
+}
+
 } // namespace curve_edit_tests_file

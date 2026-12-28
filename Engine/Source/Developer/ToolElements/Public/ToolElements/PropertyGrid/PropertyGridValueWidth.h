@@ -7,15 +7,18 @@ namespace rocks::ui {
 // 디테일 행 값 칸의 최소·최대 폭이다(UE FDetailWidgetDecl MinDesiredWidth·MaxDesiredWidth —
 // Docs/Design/UiToolkit 35.16절). 값 칸은 max(min, 내용 폭)으로 왼쪽에 붙고, max가 min보다 클
 // 때만 max로 자른다(UE SConstrainedBox). 그래서 {125, 125}는 "적어도 125"이고 {0, 0}은 내용 폭
-// 그대로다. 열이 더 좁으면 열 폭으로 준다.
+// 그대로다. 열이 더 좁으면 열 폭으로 준다. fills면 최대와 내용 폭에 상관없이 열을 채운다(UE
+// HAlign_Fill). 넓을수록 좋은 칸(곡선 화면)에 쓴다.
 //
 // 사용 예(원본의 Describe):
 //   out.valueWidth = PropertyGridTextValueWidth;      // 한 줄 글자: 내용 따라 125–600
 //   out.valueWidth = PropertyGridVectorValueWidth(3); // Location: 적어도 375(최소 = 최대라 위
 //                                                     // 제한 없음)
+//   out.valueWidth = {.min = 200, .fills = true};     // 열을 채운다(적어도 200)
 struct PropertyGridValueWidth {
     float min = 0;
     float max = 0;
+    bool fills = false;
     bool operator==(const PropertyGridValueWidth&) const noexcept = default;
 };
 

@@ -525,14 +525,16 @@ PropertyGridPropertyRow::MakeValue(PropertyGrid& grid, const PropertyGridItem& i
     }
 
     // 원하는 폭은 max(min, 내용 폭)이고 max가 min보다 클 때만 max로 자른다(UE SConstrainedBox —
-    // 35.16절). 값 칸은 그 폭으로 왼쪽에 붙고 열이 좁으면 열 폭으로 준다(UE HAlign_Left).
+    // 35.16절). 값 칸은 그 폭으로 왼쪽에 붙고 열이 좁으면 열 폭으로 준다(UE HAlign_Left). 채우는
+    // 칸은 최대가 없고 열 폭을 다 쓴다(35.19절).
     const PropertyGridValueWidth width = ResolveValueWidth(item);
     if (built) {
         // 최소·최대는 유한하고 0 이상이어야 한다(NaN 최대가 비교 거짓으로 "제한 없음"이 되지 않게 —
         // 35.17절 6).
         const bool valid = math::IsFinite(width.min) && math::IsFinite(width.max) &&
                            width.min >= 0 && width.max >= 0;
-        const float widest = width.max > width.min ? width.max : NumericLimits<float>::Max();
+        const float widest =
+            !width.fills && width.max > width.min ? width.max : NumericLimits<float>::Max();
         built = valid ? limit.Value()->SetSizeRange({width.min, 0},
                                                     {widest, NumericLimits<float>::Max()})
                       : Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -548,10 +550,11 @@ PropertyGridPropertyRow::MakeValue(PropertyGrid& grid, const PropertyGridItem& i
     }
 
     if (built) {
-        built = padded.Value()->Construct({.content = limit.Value(),
-                                           .brush = TransparentBrush(),
-                                           .padding = grid.Spacing().valuePadding,
-                                           .horizontalAlignment = StackAlignment::Start});
+        built = padded.Value()->Construct(
+            {.content = limit.Value(),
+             .brush = TransparentBrush(),
+             .padding = grid.Spacing().valuePadding,
+             .horizontalAlignment = width.fills ? StackAlignment::Fill : StackAlignment::Start});
     }
 
     // 값 칸은 자기 칸 밖에 그리지 않는다(UE 값 칸 Clipping OnDemand — 584행).

@@ -53,6 +53,14 @@ public:
     // 실패(OutOfMemory)면 이 커브는 그대로다.
     Result<void> TryCopyFrom(const TangentCurve& other) noexcept;
 
+    // other와 비트까지 같은지다: 기본값(유무와 값), 앞·뒤 외삽, 키의 모든 칸. float은 비트로
+    // 비교하므로 같은 비트의 NaN은 같고 0과 -0은 다르다. 바뀐 것이 없을 때 쓰기나 다시 그리기를
+    // 건너뛰는 데 쓴다. 할당하지 않는다. allocator는 보지 않는다.
+    //
+    // 사용 예:
+    //   if (!shown.IsIdenticalTo(stored)) { (void)shown.TryCopyFrom(stored); }
+    bool IsIdenticalTo(const TangentCurve& other) const noexcept;
+
     // ---- 읽기 ----
 
     // 키 배열이 쓰는 allocator다(같은 allocator의 임시 커브를 만들 때 — 예: 원자적 복사).

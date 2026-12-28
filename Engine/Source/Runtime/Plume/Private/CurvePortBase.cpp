@@ -23,36 +23,6 @@ bool SameFloat(float left, float right) noexcept {
     return CurvePortFloatBits(left) == CurvePortFloatBits(right);
 }
 
-bool SameKey(const TangentCurveKey& left, const TangentCurveKey& right) noexcept {
-    return SameFloat(left.time, right.time) && SameFloat(left.value, right.value) &&
-           left.interp == right.interp && left.tangentMode == right.tangentMode &&
-           left.tangentWeight == right.tangentWeight &&
-           SameFloat(left.arriveTangent, right.arriveTangent) &&
-           SameFloat(left.arriveTangentWeight, right.arriveTangentWeight) &&
-           SameFloat(left.leaveTangent, right.leaveTangent) &&
-           SameFloat(left.leaveTangentWeight, right.leaveTangentWeight);
-}
-
-// 기본값 유무·값, 앞·뒤 외삽, 키 아홉 칸을 비트로 비교한다(9.11.6절 같음 칸 집합).
-bool SameCurve(const TangentCurve& left, const TangentCurve& right) noexcept {
-    if (left.defaultValue.HasValue() != right.defaultValue.HasValue() ||
-        (left.defaultValue.HasValue() && !SameFloat(*left.defaultValue, *right.defaultValue)) ||
-        left.preExtrapolation != right.preExtrapolation ||
-        left.postExtrapolation != right.postExtrapolation || left.KeyCount() != right.KeyCount()) {
-        return false;
-    }
-
-    const Span<const TangentCurveKey> leftKeys = left.Keys();
-    const Span<const TangentCurveKey> rightKeys = right.Keys();
-    for (usize index = 0; index < leftKeys.Size(); ++index) {
-        if (!SameKey(leftKeys[index], rightKeys[index])) {
-            return false;
-        }
-    }
-
-    return true;
-}
-
 StringView EffectiveExposedName(const CurvePortBase& port) noexcept {
     return port.exposedName.IsEmpty() ? port.DefaultExposedName() : port.exposedName.View();
 }
@@ -115,7 +85,7 @@ bool CurvePortBase::Equals(const PlumeDataPort& other) const noexcept {
     }
 
     for (uint32 component = 0; component < count; ++component) {
-        if (!SameCurve(*mine[component], *theirs[component])) {
+        if (!mine[component]->IsIdenticalTo(*theirs[component])) {
             return false;
         }
     }
