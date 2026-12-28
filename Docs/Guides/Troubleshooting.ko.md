@@ -105,6 +105,7 @@
 | World를 한 번에 길게 Tick한 시험에서 재생이 덜 간다 | 7.26 |
 | 콘솔 명령이 성공했다는데 아무 일도 일어나지 않는다 | 7.27 |
 | 작은 메시의 편집기 미리보기 아래쪽에 어두운 띠가 보인다 | 7.28 |
+| 번호 순서대로 선언했는데 `declared after a higher TEXCOORD`로 쿠킹이 실패한다 | 7.29 |
 | 편집 World에서 Sparks 클래스를 만들 수 없다(`NotFound`) | 7.30 |
 | 시험 묶음 하나가 관련 없는 셰이더 시험에서 오래 걸린다 | 7.31 |
 | text-check가 고치지 않은 번역 파일을 틀렸다고 한다 | 7.32 |
@@ -698,6 +699,14 @@
 - **증상:** 작은 메시나 빈 메시를 열면 화면 아래 가장자리에서 바닥이 가로로 잘려 있다. 창의 높이를 바꾸면 띠가 생기거나 없어진다.
 - **원인:** 맞춘 카메라가 바닥에서 몇 cm 위라, 앞쪽 바닥이 가까운 평면(기본 10 cm) 안에 들어왔다.
 - **고침:** `EditorPreviewViewportArgs::nearPlane`을 1로 준다(UE `OverrideNearClipPlane(1.0f)`). 정적 메시와 머티리얼 편집기는 이미 그렇다.
+
+### 7.29 번호 순서대로 선언했는데 `declared after a higher TEXCOORD`로 쿠킹이 실패한다
+
+- **증상:** D3D11_SM5만 `shader binding rules: pixel input TEXCOORD1 is declared after a higher TEXCOORD`로 실패한다. struct에는 0, 1, 2 순서로 적혀 있다.
+- **원인:** FXC는 `float2` 둘을 한 레지스터에 묶고, 리플렉션은 묶인 순서로 준다. `float2`, `float4`, `float2` 순서로 선언하면 번호가 0, 2, 1로 읽힌다.
+- **확인한 방법:** `UiRoundedImageVertex`와 `UiRoundedImagePixel`이 엔진 쿠킹에서 실패했다.
+- **고침:** `float2` 둘을 이어서 선언하고 이어지는 번호를 준다. 그러면 묶여도 번호가 오름차순이다.
+- **스펙:** [ShaderSystem 7.2절 7항](../Design/ShaderSystem/07-BindingConventions.ko.md)
 
 ### 7.30 편집 World에서 Sparks 클래스를 만들 수 없다(`NotFound`)
 

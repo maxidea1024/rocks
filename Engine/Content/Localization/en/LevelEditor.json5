@@ -65,6 +65,12 @@
     "LevelEditor.Commands.InvertSelectionToolTip": {
       "source": "Inverts the current selection"
     },
+    "LevelEditor.Commands.KeepSimulationChanges": {
+      "source": "Keep Simulation Changes"
+    },
+    "LevelEditor.Commands.KeepSimulationChangesToolTip": {
+      "source": "Saves the changes made to this actor in Simulate mode to the actor's default state."
+    },
     "LevelEditor.Commands.SelectAllDescendants": {
       "source": "Select All Descendants"
     },
@@ -131,6 +137,21 @@
     "LevelEditor.Commands.ToggleSelectedVisibilityToolTip": {
       "source": "Hides or shows the selected items"
     },
+    "LevelEditor.KeepSimulationChanges.ActorUpdated": {
+      "source": "Saved state for {Actor} ({Count, plural, one {# property} other {# properties}})",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "LevelEditor.KeepSimulationChanges.ActorsUpdated": {
+      "source": "Saved state for {Actors} actors ({Count, plural, one {# property} other {# properties}})",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "LevelEditor.KeepSimulationChanges.NothingUpdated": {
+      "source": "No properties were copied"
+    },
     "LevelEditor.MainMenu.Select": {
       "source": "Select"
     },
@@ -160,6 +181,9 @@
     },
     "LevelEditor.Outliner.ActorOptions": {
       "source": "Actor Options"
+    },
+    "LevelEditor.Outliner.ActorPreview": {
+      "source": "Preview"
     },
     "LevelEditor.Outliner.AssetOptions": {
       "source": "Asset Options"
@@ -286,6 +310,9 @@
     },
     "LevelEditor.Viewport.MissingTexelStates": {
       "source": "Lightmap texel states are missing. Build lighting on this computer to see them."
+    },
+    "LevelEditor.Viewport.NoGameLevel": {
+      "source": "The game has no level open."
     },
     "LevelEditor.Viewport.NoLevel": {
       "source": "Open a level to view it here."
@@ -429,6 +456,9 @@
     "Outliner.Drop.FolderOnActor": {
       "source": "Cannot attach folders to actors"
     },
+    "Outliner.Drop.InGame": {
+      "source": "Actors cannot be moved while the game is running"
+    },
     "Outliner.Drop.Into": {
       "source": "Move into \"{Folder}\""
     },
@@ -552,6 +582,18 @@
     "Outliner.Settings.ToolTip": {
       "source": "Outliner settings"
     },
+    "Outliner.Settings.Worlds": {
+      "source": "Worlds"
+    },
+    "Outliner.Settings.Worlds.Auto": {
+      "source": "Auto"
+    },
+    "Outliner.Settings.Worlds.Auto.ToolTip": {
+      "source": "Automatically pick the world to display based on context."
+    },
+    "Outliner.Settings.Worlds.Choose.ToolTip": {
+      "source": "Display actors for this world."
+    },
     "Outliner.Visibility.ToolTip": {
       "source": "Toggles the visibility of this object in the level editor."
     },
@@ -563,6 +605,12 @@
     },
     "Outliner.World.ToolTip": {
       "source": "The {Level} level. Double-click to edit World Settings."
+    },
+    "Outliner.World.TryoutLabel": {
+      "source": "{Level} (Tryout)"
+    },
+    "Outliner.World.TryoutPlayerLabel": {
+      "source": "{Level} (Tryout {Number})"
     },
     "Outliner.World.Type": {
       "source": "World"

@@ -3,6 +3,7 @@
 #include "HomeTiles.h"
 #include "HomeView.h"
 #include "../Projects/RecentProjects.h"
+#include "../Shell/NewProjectSelfTest.h"
 #include "../Shell/ProjectsWindow.h"
 #include "../Shell/ShellCapture.h"
 #include "../Shell/ShellExit.h"
@@ -106,10 +107,10 @@ int32 RunHomeSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWind
     expect(tiles->Select(0).IsOk(), "the first tile is selected again");
     expect(tiles->MakeToolTip(0).IsOk() && tiles->MakeToolTip(1).IsOk(),
            "the home tiles make their tooltips");
-    expect(view.NewProjectButton() != nullptr && !view.NewProjectButton()->IsEnabled() &&
+    expect(view.NewProjectButton() != nullptr && view.NewProjectButton()->IsEnabled() &&
                view.MyProjectsButton() != nullptr && view.MyProjectsButton()->IsEnabled() &&
                view.SeeAllProjectsButton() != nullptr,
-           "New Project is off and My Projects is on");
+           "New Project and My Projects are on");
 
     // 열기는 바꾸기가 꺼져 있어(실행 파일 경로 없음) 아무것도 띄우지 않는다.
     expect(!projects.CanSwitch(), "the home self-test cannot start another process");
@@ -159,6 +160,13 @@ int32 RunHomeSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWind
                "Escape closes the Project Browser");
         (void)DrawShellFrames(windows);
     }
+
+    // New Project는 만들기 모드의 창을 연다. 만들기 자체는 셸 self-test가 가짜 도구로 본다.
+    expect(view.NewProjectButton() != nullptr && ClickCenter(home, *view.NewProjectButton()) &&
+               projectsWindow.IsOpen() && projectsWindow.Mode() == ProjectsWindowMode::NewProject,
+           "New Project opens the New Project window");
+    expect(CheckNewProjectWindow(allocator, windows, projectsWindow),
+           "the New Project window checks pass");
 
     // Remove from List 뒤 타일 하나, 다 빼면 빈 목록 문구다.
     expect(tiles->Select(1).IsOk(), "the missing tile is selected");

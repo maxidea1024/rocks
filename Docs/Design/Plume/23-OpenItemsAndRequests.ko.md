@@ -69,7 +69,7 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 | PUO29 | `IdArrayPort`의 실험 표시(UE class meta `Experimental` — 포트 메뉴·Details에서 실험 기능으로 표시) | PU19 포트 메뉴·Details | 그 전엔 다른 배열 포트와 같이 보임(9.13.1절) |
 | PUO30 | UE 판 0 배열 함수 서명의 핀 이름(UE 5.8 소스에 판 0 서명이 없음 — 판 1과 다르면 Plume 판 올림에 `renames`를 더함) | 판 0 배열 자산이나 옛 판 UE 소스를 얻을 때 | 그 전엔 판 1 이름으로 잇고, 다른 핀은 retainedPins → 컴파일 오류(9.13.4절) |
 | PUO32 | Rocks 게임 viewport 분할 화면 배치(UE `GetCurrentSplitscreenConfiguration`)와 CameraPort의 분할 화면 값·viewport 전체 크기 | 분할 화면이 들어올 때(그 기능 세션) | `None`, viewport 크기는 플레이어 장면 자리(지금은 viewport 전체와 같음 — 9.18.8절) |
-| PUO33 | Strata가 World마다 `PlumeWorldSubsystem::SetEditorView`를 프레임마다 넣음(레벨 viewport·Plume 미리보기·Tryout — 9.18.7절) | PU8g1 push 뒤 Strata에 요청, 늦어도 PU16 | 편집기 World의 CameraPort는 player 카메라가 없으면 0과 경고 한 줄 |
+| PUO33 | Strata가 World마다 `PlumeWorldSubsystem::SetEditorView`를 프레임마다 넣음(레벨 viewport·Plume 미리보기·Tryout — 9.18.7절) | 구현함(2026-12-28 — RocksStrata 37.21절 STD414). 조종 중인 Tryout은 player 카메라가 있어 넣지 않음 | 편집기 World의 CameraPort는 player 카메라가 없으면 0과 경고 한 줄 |
 | PUO34 | 전역 원근 near clip 설정(UE `r.SetNearClipPlane`)과 `render::ViewDesc::nearPlane` 기본값을 `CameraViewInfo::GlobalPerspectiveNearClipPlane`에 잇기 | PU8g1 push 뒤 렌더 세션에 요청 | CameraPort는 상수 10cm(UE 기본 — 9.18.8절) |
 | PUO35 | 새 매개변수·모듈 입력 등 포트 호출 밖 편집기 길의 기본값이 타입 편집기 기본값(`PlumeTypeEditorDefaultBytes` — 9.19.9절 PUD340)을 쓰는지 확인 | PU13 편집기 단계 | 포트 호출 입력만 고침(PU8g2) |
 | PUO36 | 컴포넌트 정점 색 override(UE `LODData.OverrideVertexColors` — 메시 페인트)가 Rocks에 없어 메시 색만 읽는다(9.20.7절) | 메시 페인트 기능이 생길 때 | `GetVertexColor`·`GetTriangleColor`는 메시 색 |

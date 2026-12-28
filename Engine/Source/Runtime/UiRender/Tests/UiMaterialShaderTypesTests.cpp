@@ -124,10 +124,11 @@ TEST(UiRender_MaterialPassTypeDescs) {
     }
 }
 
-// 이미지·보관 픽셀 셰이더는 대상과 원본의 공간을, 나머지 그림 셰이더는 대상 공간만 순열로 갖는다.
-// UiPixelPermutation이 두 도메인 부호화와 같다(53.8절 4항).
+// 이미지·보관·둥근 이미지 픽셀 셰이더는 대상과 원본의 공간을, 나머지 그림 셰이더는 대상 공간만
+// 순열로 갖는다. UiPixelPermutation이 두 도메인 부호화와 같다(53.8절 4항).
 TEST(UiRender_PixelPermutationsFollowTheBlendSpace) {
-    for (const shader::ShaderTypeName& name : {ui::UiImagePixelType, ui::UiRetainedPixelType}) {
+    for (const shader::ShaderTypeName& name :
+         {ui::UiImagePixelType, ui::UiRetainedPixelType, ui::UiRoundedImagePixelType}) {
         const shader::ShaderTypeDesc* type = FindType(name);
         REQUIRE(type != nullptr);
         REQUIRE(type->permutation.dimensions.Size() == 2);

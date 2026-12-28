@@ -231,8 +231,8 @@ Result<void> DockManager::EnterSidebar(usize index, DockSidebarSide side, float 
     }
 
     const bool right = side == DockSidebarSide::Right;
-    auto button =
-        SharedPtr<DockSidebarButton>::TryMake(allocator_, allocator_, textShaper_, tabStyle_);
+    auto button = SharedPtr<DockSidebarButton>::TryMake(allocator_, allocator_, textShaper_, look_,
+                                                        tabStyle_);
     auto drawer = SharedPtr<DrawerOverlay>::TryMake(
         allocator_, allocator_,
         DefaultSidebarDrawerStyle(right ? DrawerEdge::Right : DrawerEdge::Left));

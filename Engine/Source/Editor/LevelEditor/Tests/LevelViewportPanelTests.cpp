@@ -1,5 +1,6 @@
 #include "../../../Developer/ToolElements/Tests/ToolElementsTestShaper.h"
 #include "../../../Runtime/RenderBase/Tests/RecordingDevice.h"
+#include "../../EditorFramework/Private/Tryout/TryoutWorldSource.h"
 #include "../../EditorFramework/Tests/TexturePreviewTestBench.h"
 #include "../Private/Outliner/OutlinerActions.h"
 #include "../Private/Outliner/OutlinerLevelTarget.h"
@@ -12,6 +13,7 @@
 #include "../Private/Viewport/LevelViewportTryoutBar.h"
 #include "../Private/Viewport/LevelViewportToolbar.h"
 #include "../Private/Viewport/LevelViewportTracker.h"
+#include "LevelEditorModeTestSupport.h"
 #include "LevelViewportTestSupport.h"
 
 #include <Base/Compiler.h>
@@ -28,6 +30,7 @@
 #include <EditorFramework/DragDrop/AssetDragOperation.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Menus/ShellMenuToolBar.h>
+#include <EditorFramework/Rendering/SceneViewElements.h>
 #include <EditorFramework/Rendering/SceneViewRegistry.h>
 #include <EditorFramework/Rendering/ShellSceneRendering.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
@@ -38,6 +41,9 @@
 #include <EditorViewport/EditorViewportCommands.h>
 #include <EditorViewport/EditorViewportGizmoGuideView.h>
 #include <EditorViewport/EditorViewportProjection.h>
+#include <EditorViewport/Modes/EditorModeManager.h>
+#include <EditorViewport/Modes/EditorModeToken.h>
+#include <EnginePlume/PlumeWorldSubsystem.h>
 #include <LevelEditor/LevelEditorIds.h>
 #include <LevelAssets/LevelAssetsModule.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
@@ -189,8 +195,10 @@ Transform ViewportPanelRelative(World& world, ObjectHandle root) noexcept {
     return invalid;
 }
 
-// 루트의 world 위치다(읽지 못하면 유한하지 않은 값).
+// 루트의 world 위치다(읽지 못하면 유한하지 않은 값). 편집은 다음 갱신 때 world 변환에 반영되므로
+// 그것부터 한다.
 Vec3d ViewportPanelWorldLocation(World& world, ObjectHandle root) noexcept {
+    world.FlushDeferredEditEffects();
     auto location = world.With<SceneComponent>(
         root, [](SceneComponent& scene) noexcept { return scene.WorldLocation(); });
     return location ? location.Value() : Vec3d::Splat(platform::PlatformMath::QuietNaN<double>());
@@ -206,6 +214,171 @@ bool ViewportPanelNear(const Vec3d& left, const Vec3d& right) noexcept {
 StringView ViewportPanelHintSource(const Text& text, TextPersistentView& view) noexcept {
     return text.TryGetPersistentForm(view) ? view.source : StringView();
 }
+
+// 늘 열려 있는 게임 World의 문이다.
+struct ViewportPanelGate final : EditDocumentGate {
+    Result<void> Enter() noexcept override {
+        return Result<void>::Success();
+    }
+
+    void Leave() noexcept override {
+    }
+};
+
+// 조종을 놓은 화면이다: 시작한 게임 World를 보는 레벨 viewport 패널을 창에 붙이고 조종을 놓는다.
+struct EjectedGameView {
+    explicit EjectedGameView(Allocator& memory) noexcept
+        : allocator(memory), source(memory, gate), viewports(memory), app(memory) {
+    }
+
+    ~EjectedGameView() {
+        app.SetRoot({});
+        host.Reset();
+        panel.Reset();
+        source.Follow(nullptr);
+    }
+
+    bool Start(AssetEnv& env, ViewportPanelScene& scene, EditorModeManager* modes = nullptr,
+               ShellSceneRendering* scenes = nullptr) noexcept {
+        WorldDesc desc;
+        desc.name = "EjectedGame";
+        desc.context = {0x44524147ull, 1};
+        desc.kind = WorldKind::Tryout;
+        auto world = UniquePtr<World>::TryMake(allocator, allocator, env.types, desc);
+        auto shaper = SharedPtr<ui::test::ToolElementsTestShaper>::TryMake(allocator, allocator);
+        if (!scene.levels->Open(FixedId(ViewportPanelLevelId)) || !world || !shaper ||
+            !world.Value()->Initialize() || !world.Value()->BeginPlay()) {
+            return false;
+        }
+
+        game = Move(world.Value());
+        source.Follow(game.Get());
+        auto made = SharedPtr<LevelViewportPanel>::TryMake(
+            allocator, allocator, *scene.levels, shaper.Value(),
+            LevelViewportPanelArgs{.scenes = scenes,
+                                   .views = &scene.views,
+                                   .commands = &scene.commands,
+                                   .tryoutViewports = &viewports,
+                                   .tracker = &scene.tracker,
+                                   .modes = modes,
+                                   .tryoutWorld = &source});
+        auto overlay = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
+        auto screen = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
+        if (!made || !overlay || !screen || !made.Value()->Initialize() ||
+            !overlay.Value()->TryAddChild(made.Value())) {
+            return false;
+        }
+
+        panel = made.Value();
+        host = overlay.Value();
+        app.SetClock(clock.Function());
+        app.SetRoot(host);
+        if (!DrawFrame()) {
+            return false;
+        }
+
+        viewports.Show(screen.Value());
+        return viewports.Eject(Optional<TryoutViewPoint>()).IsOk() && DrawFrame();
+    }
+
+    bool DrawFrame() noexcept {
+        clock.Advance(ViewportPanelFrameSeconds);
+        app.BeginFrame();
+        return app.PrepareLayout(ui::Geometry::Root(ViewportPanelFrameSize, {}), 1).IsOk();
+    }
+
+    // 게임 World의 location에 루트만 있는 Actor를 만든다(실패하면 null).
+    ObjectHandle SpawnActor(const Vec3d& location, ComponentMobility mobility) noexcept {
+        return SpawnActorIn(*game, location, mobility, Guid{});
+    }
+
+    // world에 entity를 Entity ID로 갖는 Actor를 만든다(비면 새 ID).
+    static ObjectHandle SpawnActorIn(World& world, const Vec3d& location,
+                                     ComponentMobility mobility, const Guid& entity) noexcept {
+        SpawnParams params;
+        params.entityGuid = entity;
+        auto actor = world.SpawnActor<Actor>(params);
+        auto root = actor ? world.AddComponent<SceneComponent>(actor.Value())
+                          : Result<ObjectHandle>::Failure(actor.Error());
+        const bool placed =
+            root &&
+            world
+                .With<Actor>(
+                    actor.Value(),
+                    [&root](Actor& value) noexcept { return value.SetRootComponent(root.Value()); })
+                .IsOk() &&
+            world
+                .With<SceneComponent>(root.Value(),
+                                      [&location](SceneComponent& value) noexcept {
+                                          return value.SetRelativeLocation(location);
+                                      })
+                .IsOk() &&
+            world
+                .With<SceneComponent>(root.Value(),
+                                      [mobility](SceneComponent& value) noexcept {
+                                          return value.SetMobility(mobility);
+                                      })
+                .IsOk();
+        return placed ? actor.Value() : ObjectHandle();
+    }
+
+    bool Select(Span<const ObjectHandle> handles) noexcept {
+        CommandHeader header;
+        header.document = source.Document()->Id();
+        return source.Commands()
+            .Select(header, SelectionEdit{.mode = SelectionMode::Replace, .handles = handles})
+            .IsSuccess();
+    }
+
+    // origin에 놓인 기즈모의 X 이동 손잡이를 누른다. 기즈모를 잡았는지를 준다(못 잡았으면 뗀다).
+    bool Press(const Vec3d& origin) noexcept {
+        const EditorViewportView& viewport = panel->Viewport();
+        auto projection =
+            EditorViewportProjection::Make(viewport.Navigation().Camera(), viewport.PixelSize());
+        const Result<Box2<float>> bounds = viewport.GetGeometry().WindowBounds();
+        if (!projection || !bounds) {
+            return false;
+        }
+
+        const Optional<Vec2d> handle =
+            ViewportPanelGizmoPixel(*projection, origin, Vec3d::UnitX(),
+                                    ViewportPanelTranslateHandleUnits, viewport.DpiScale());
+        if (!handle) {
+            return false;
+        }
+
+        pointer =
+            bounds.Value().min + Vec2(static_cast<float>(handle->x), static_cast<float>(handle->y));
+        if (!Route(ui::PointerEventType::Down, 0.0f)) {
+            return false;
+        }
+
+        if (panel->Gizmo()->IsDragging()) {
+            return true;
+        }
+
+        (void)Route(ui::PointerEventType::Up, 0.0f);
+        return false;
+    }
+
+    bool Route(ui::PointerEventType type, float moved) noexcept {
+        pointer.x += moved;
+        ui::PointerEvent event{type, pointer};
+        event.button = input::MouseButton::Left;
+        return app.RoutePointer(event).IsOk();
+    }
+
+    Allocator& allocator;
+    ViewportPanelGate gate;
+    UniquePtr<World> game;
+    TryoutWorldSource source;
+    TryoutViewports viewports;
+    ui::ManualClock clock;
+    ui::Application app;
+    SharedPtr<ui::Overlay> host;
+    SharedPtr<LevelViewportPanel> panel;
+    Vec2 pointer{};
+};
 
 } // namespace
 
@@ -903,6 +1076,510 @@ TEST(LevelViewportPanel_HostsTheTryoutView) {
     CHECK(viewports.Count() == 1 && second.Value()->IsTryoutViewShown());
     CHECK(game.Value()->Parent() == second.Value().Get());
     viewports.Hide();
+}
+
+// 조종을 놓은 화면이다(Docs/Design/RocksStrata 54.5절): 편집 화면이 플레이어가 보던 자리에서 게임
+// World를 보이고 Realtime이 켜진다. 다시 잡거나 끝나면 편집 World와 카메라, 고른 Realtime으로
+// 돌아온다.
+TEST(LevelViewportPanel_EjectShowsTheGameWorld) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ViewportPanelScene scene(env);
+    REQUIRE(scene.Start(env));
+    REQUIRE(scene.levels->Open(FixedId(ViewportPanelLevelId)));
+    WorldDesc desc;
+    desc.name = "EjectedGame";
+    desc.context = {0x454A454354ull, 1};
+    desc.kind = WorldKind::Tryout;
+    auto game = UniquePtr<World>::TryMake(env.allocator, env.allocator, env.types, desc);
+    REQUIRE(game && game.Value()->Initialize() && game.Value()->BeginPlay());
+    ViewportPanelGate gate;
+    TryoutWorldSource source(env.allocator, gate);
+    auto shaper =
+        SharedPtr<ui::test::ToolElementsTestShaper>::TryMake(env.allocator, env.allocator);
+    REQUIRE(shaper);
+    TryoutViewports viewports(env.allocator);
+    auto made = SharedPtr<LevelViewportPanel>::TryMake(
+        env.allocator, env.allocator, *scene.levels, shaper.Value(),
+        LevelViewportPanelArgs{.views = &scene.views,
+                               .commands = &scene.commands,
+                               .tryoutViewports = &viewports,
+                               .tracker = &scene.tracker,
+                               .tryoutWorld = &source});
+    REQUIRE(made);
+    LevelViewportPanel& panel = *made.Value();
+    REQUIRE(panel.Initialize());
+    EditorViewportView& viewport = panel.Viewport();
+    viewport.SetRealtime(false);
+    World& edit = *scene.levels->GetWorld();
+    CHECK(scene.views.ViewCount(edit) == 1);
+
+    auto screen = SharedPtr<ui::Overlay>::TryMake(env.allocator, env.allocator);
+    REQUIRE(screen);
+    viewports.Show(screen.Value());
+    // 게임 World가 아직 열리지 않았으면 놓을 수 없다.
+    CHECK(!viewports.CanEject());
+    source.Follow(game.Value().Get());
+    // 게임 화면을 보이는 동안 편집 화면은 편집 World에 남아 있다.
+    REQUIRE(viewports.CanEject());
+    CHECK(scene.views.ViewCount(edit) == 1 && scene.views.ViewCount(*game.Value()) == 0);
+
+    const EditorViewportCamera before = viewport.Navigation().Camera();
+    const TryoutViewPoint point{.location = Vec3d(100.0, 200.0, 300.0),
+                                .rotation = Rotator<double>(-10.0, 45.0, 30.0)};
+    REQUIRE(viewports.Eject(point));
+    CHECK(panel.IsEjected() && !panel.IsTryoutViewShown() && !screen.Value()->Parent());
+    CHECK(viewport.GetVisibility() == ui::Visibility::Visible);
+    CHECK(panel.TryoutBar()->GetVisibility() == ui::Visibility::Collapsed);
+    CHECK(scene.views.ViewCount(edit) == 0 && scene.views.ViewCount(*game.Value()) == 1);
+    CHECK(viewport.IsRealtime() && !viewport.ChosenRealtime());
+    const EditorViewportCamera ejected = viewport.Navigation().Camera();
+    CHECK(ejected.perspective.location == point.location);
+    CHECK(math::Abs(ejected.perspective.rotation.yaw - 45.0) < 1.0e-6);
+    CHECK(ejected.perspective.rotation.roll == 0.0);
+    REQUIRE(viewports.EjectedViewPoint().HasValue());
+    CHECK(viewports.EjectedViewPoint()->location == point.location);
+    CHECK(viewports.EjectedViewPoint()->rotation.yaw == ejected.perspective.rotation.yaw);
+    // 레벨 섬네일은 편집 카메라로 찍는다.
+    CHECK(panel.EditCamera().perspective.location == before.perspective.location);
+
+    // 게임이 맵을 옮기면 놓은 화면도 새 World를 따라간다.
+    source.Release(*game.Value());
+    source.Follow(nullptr);
+    // 새 World를 기다리는 동안 편집 World가 비치지 않는다.
+    CHECK(panel.IsEjected() && scene.views.ViewCount(edit) == 0);
+    desc.context.high += 1;
+    auto next = UniquePtr<World>::TryMake(env.allocator, env.allocator, env.types, desc);
+    REQUIRE(next && next.Value()->Initialize() && next.Value()->BeginPlay());
+    source.Follow(next.Value().Get());
+    CHECK(panel.IsEjected() && scene.views.ViewCount(*next.Value()) == 1);
+    CHECK(viewport.Navigation().Camera().perspective.location == point.location);
+
+    viewports.Possess();
+    CHECK(!panel.IsEjected() && panel.IsTryoutViewShown());
+    CHECK(viewport.GetVisibility() == ui::Visibility::Collapsed && !viewport.IsRealtime());
+    CHECK(scene.views.ViewCount(edit) == 1 && scene.views.ViewCount(*next.Value()) == 0);
+    CHECK(viewport.Navigation().Camera().perspective.location == before.perspective.location);
+
+    // 직교 보기에서는 자리만 옮긴다. 놓은 채 끝나도 편집 카메라가 돌아온다.
+    viewport.SetViewportType(EditorViewportType::Top);
+    const EditorViewportCamera top = viewport.Navigation().Camera();
+    REQUIRE(viewports.Eject(point));
+    CHECK(viewport.ViewportType() == EditorViewportType::Top);
+    CHECK(viewport.Navigation().Camera().ortho.location == point.location);
+    REQUIRE(viewports.EjectedViewPoint().HasValue());
+    CHECK(viewports.EjectedViewPoint()->location == point.location &&
+          viewports.EjectedViewPoint()->rotation.pitch == 0.0);
+    CHECK(viewport.Navigation().Camera().perspective.location == before.perspective.location);
+    // 놓은 동안 바꾼 보기 종류도 돌아온다.
+    viewport.SetViewportType(EditorViewportType::Left);
+    viewports.Hide();
+    CHECK(!panel.IsEjected() && viewport.GetVisibility() == ui::Visibility::Visible);
+    CHECK(viewport.ViewportType() == EditorViewportType::Top && !viewport.IsRealtime());
+    CHECK(viewport.Navigation().Camera().ortho.location == top.ortho.location);
+    CHECK(scene.views.ViewCount(edit) == 1);
+
+    made.Value().Reset();
+    source.Follow(nullptr);
+    REQUIRE(scene.levels->Close(true));
+}
+
+// 조종을 놓은 화면에서 게임 Actor를 고르고 옮긴다(54.5절 — ST10d3): 클릭 결과가 게임 World의
+// 선택을 바꾸고, 끌기 하나가 게임 World의 undo 하나다. Movable이 아닌 것은 끌 수 없다.
+// 조종을 놓은 화면은 게임 World의 효과에 자기 시점을 알린다. 같은 World를 보는 viewport가 여럿이면
+// 지금 viewport의 시점이다(37.21절 STD414).
+TEST(LevelViewportPanel_SharesViewWithEffects) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ViewportPanelScene scene(env);
+    REQUIRE(scene.Start(env));
+    REQUIRE(scene.levels->Open(FixedId(ViewportPanelLevelId)));
+    const WorldSubsystemType subsystems[] = {PlumeWorldSubsystem::Type()};
+    WorldDesc desc;
+    desc.name = "EffectsGame";
+    desc.context = {0x454646454354ull, 1};
+    desc.kind = WorldKind::Tryout;
+    desc.subsystems = Span<const WorldSubsystemType>(subsystems);
+    auto game = UniquePtr<World>::TryMake(env.allocator, env.allocator, env.types, desc);
+    REQUIRE(game && game.Value()->Initialize() && game.Value()->BeginPlay());
+    const auto* plume = game.Value()->GetSubsystem<PlumeWorldSubsystem>();
+    REQUIRE(plume != nullptr);
+    ViewportPanelGate gate;
+    TryoutWorldSource source(env.allocator, gate);
+    source.Follow(game.Value().Get());
+    auto shaper =
+        SharedPtr<ui::test::ToolElementsTestShaper>::TryMake(env.allocator, env.allocator);
+    REQUIRE(shaper);
+    TryoutViewports firstViewports(env.allocator);
+    TryoutViewports secondViewports(env.allocator);
+    LevelViewportPanelArgs args{.views = &scene.views,
+                                .commands = &scene.commands,
+                                .tryoutViewports = &firstViewports,
+                                .tracker = &scene.tracker,
+                                .tryoutWorld = &source};
+    auto first = SharedPtr<LevelViewportPanel>::TryMake(env.allocator, env.allocator, *scene.levels,
+                                                        shaper.Value(), args);
+    args.tryoutViewports = &secondViewports;
+    auto second = SharedPtr<LevelViewportPanel>::TryMake(env.allocator, env.allocator,
+                                                         *scene.levels, shaper.Value(), args);
+    REQUIRE(first && second && first.Value()->Initialize() && second.Value()->Initialize());
+    auto firstScreen = SharedPtr<ui::Overlay>::TryMake(env.allocator, env.allocator);
+    auto secondScreen = SharedPtr<ui::Overlay>::TryMake(env.allocator, env.allocator);
+    REQUIRE(firstScreen && secondScreen);
+
+    // 조종하는 동안에는 player 카메라가 있으므로 알리지 않는다.
+    firstViewports.Show(firstScreen.Value());
+    secondViewports.Show(secondScreen.Value());
+    scene.views.NotifyWorldFrame();
+    CHECK(plume->EditorView() == nullptr);
+
+    // 지금 viewport(첫 패널)가 다른 World를 보면 둘째 패널이 알린다.
+    const Vec3d firstLocation(100.0, 200.0, 300.0);
+    const Vec3d secondLocation(-100.0, -200.0, 50.0);
+    REQUIRE(scene.tracker.Current() == first.Value().Get());
+    REQUIRE(secondViewports.Eject(
+        TryoutViewPoint{.location = secondLocation, .rotation = Rotator<double>()}));
+    scene.views.NotifyWorldFrame();
+    REQUIRE(plume->EditorView() != nullptr);
+    CHECK(plume->EditorView()->location == secondLocation);
+
+    REQUIRE(firstViewports.Eject(
+        TryoutViewPoint{.location = firstLocation, .rotation = Rotator<double>()}));
+    scene.views.NotifyWorldFrame();
+    REQUIRE(plume->EditorView() != nullptr);
+    CHECK(plume->EditorView()->location == firstLocation);
+    scene.tracker.SetCurrent(*second.Value());
+    scene.views.NotifyWorldFrame();
+    REQUIRE(plume->EditorView() != nullptr);
+    CHECK(plume->EditorView()->location == secondLocation);
+
+    // 떠난 World에는 남기지 않는다. 남은 viewport는 다음 프레임에 다시 알린다.
+    secondViewports.Possess();
+    CHECK(plume->EditorView() == nullptr);
+    scene.views.NotifyWorldFrame();
+    REQUIRE(plume->EditorView() != nullptr);
+    CHECK(plume->EditorView()->location == firstLocation);
+    first.Value().Reset();
+    CHECK(plume->EditorView() == nullptr);
+
+    second.Value().Reset();
+    source.Follow(nullptr);
+    REQUIRE(scene.levels->Close(true));
+}
+
+TEST(LevelViewportPanel_MovesActorsOfTheEjectedGame) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ViewportPanelScene scene(env);
+    REQUIRE(scene.Start(env));
+    {
+        EjectedGameView view(env.allocator);
+        REQUIRE(view.Start(env, scene));
+        World& world = *view.game;
+        LevelViewportPanel& panel = *view.panel;
+        const ObjectHandle moving = view.SpawnActor(Vec3d(), ComponentMobility::Movable);
+        const ObjectHandle fixed =
+            view.SpawnActor(Vec3d(0.0, 200.0, 0.0), ComponentMobility::Static);
+        REQUIRE(!moving.IsNull() && !fixed.IsNull());
+
+        // 클릭: 칸의 인스턴스 → 컴포넌트 → 게임 World의 Actor.
+        const ObjectHandle movingRoot = ViewportPanelRoot(world, moving);
+        LevelViewportPicking& picking = panel.Picking();
+        picking.SetResolver(LevelViewportComponentResolver::CreateLambda(
+            [movingRoot](render::RenderInstanceId, render::EditorPickInstanceSlot) noexcept {
+                return Optional<ObjectHandle>(movingRoot);
+            }));
+        REQUIRE(picking.RequestClick(EditorViewportClick{}, panel.Viewport().PixelSize()));
+        Array<render::EditorPickRequest> requests(env.allocator);
+        REQUIRE(picking.Collect(requests));
+        REQUIRE(requests.Size() == 1);
+        picking.NoteDrawn();
+        render::EditorPickResult result(env.allocator);
+        result.request = requests[0].request;
+        result.kind = render::EditorPickKind::Point;
+        result.size = IntVec2(1, 1);
+        REQUIRE(result.instances.TryPushBack(render::RenderInstanceId{SlotHandle{1, 1}}));
+        picking.ApplyResult(result);
+        const SelectionSet& selection = view.source.Document()->Selection();
+        CHECK(selection.Count() == 1 && selection.Contains(moving));
+        CHECK(scene.levels->Document()->Selection().Count() == 0);
+
+        // Movable이 아닌 것만 고르면 기즈모가 없다. 함께 골라도 그것은 남는다.
+        const Vec3d fixedAt = ViewportPanelWorldLocation(world, ViewportPanelRoot(world, fixed));
+        const ObjectHandle onlyFixed[] = {fixed};
+        REQUIRE(view.Select(onlyFixed));
+        CHECK(!view.Press(fixedAt));
+        const ObjectHandle both[] = {moving, fixed};
+        REQUIRE(view.Select(both));
+        CHECK(!view.Press(fixedAt));
+
+        TransactionHistory& history = view.source.Document()->History();
+        const usize before = history.UndoCount();
+        REQUIRE(view.Press(Vec3d()));
+        CHECK(panel.Gizmo()->IsDragging() && history.IsOpen());
+        REQUIRE(view.Route(ui::PointerEventType::Move, 20.0f));
+        REQUIRE(view.Route(ui::PointerEventType::Up, 0.0f));
+        CHECK(!panel.Gizmo()->IsDragging() && history.UndoCount() == before + 1);
+        CHECK(ViewportPanelWorldLocation(world, movingRoot).x > 1.0);
+        CHECK(ViewportPanelNear(ViewportPanelWorldLocation(world, ViewportPanelRoot(world, fixed)),
+                                fixedAt));
+        CommandHeader header;
+        header.document = view.source.Document()->Id();
+        CHECK(view.source.Commands().Undo(header).IsSuccess());
+        CHECK(ViewportPanelNear(ViewportPanelWorldLocation(world, movingRoot), Vec3d()));
+        CHECK(scene.levels->Document()->History().UndoCount() == 0);
+
+        // 게임이 고른 것을 다른 고른 것에 붙이면 부모만 끈다. 문서는 바뀌지 않는다.
+        const ObjectHandle child =
+            view.SpawnActor(Vec3d(0.0, 0.0, 50.0), ComponentMobility::Movable);
+        const ObjectHandle childRoot = ViewportPanelRoot(world, child);
+        const ObjectHandle pair[] = {child, moving};
+        REQUIRE(view.Select(pair));
+        REQUIRE(view.Press(Vec3d()));
+        REQUIRE(view.Route(ui::PointerEventType::Up, 0.0f));
+        REQUIRE(world.With<SceneComponent>(childRoot, [movingRoot](SceneComponent& value) noexcept {
+            return value.AttachTo(movingRoot);
+        }));
+        const Vec3d relative = ViewportPanelRelative(world, childRoot).translation;
+        view.source.Follow(&world);
+        REQUIRE(view.Press(Vec3d()));
+        REQUIRE(view.Route(ui::PointerEventType::Move, 20.0f));
+        REQUIRE(view.Route(ui::PointerEventType::Up, 0.0f));
+        CHECK(ViewportPanelWorldLocation(world, movingRoot).x > 1.0);
+        CHECK(ViewportPanelNear(ViewportPanelRelative(world, childRoot).translation, relative));
+
+        // 끄는 동안 게임이 하나를 지우고 하나를 고정하면 남은 것만 계속 끌린다.
+        const Vec3d far(0.0, 0.0, 100.0);
+        const ObjectHandle doomed = view.SpawnActor(far, ComponentMobility::Movable);
+        const ObjectHandle frozen = view.SpawnActor(far, ComponentMobility::Movable);
+        const ObjectHandle kept = view.SpawnActor(Vec3d(), ComponentMobility::Movable);
+        const ObjectHandle frozenRoot = ViewportPanelRoot(world, frozen);
+        const ObjectHandle keptRoot = ViewportPanelRoot(world, kept);
+        const ObjectHandle three[] = {doomed, frozen, kept};
+        REQUIRE(view.Select(three));
+        const usize records = history.UndoCount();
+        REQUIRE(view.Press(Vec3d()));
+        REQUIRE(world.DestroyActor(doomed));
+        REQUIRE(world.With<SceneComponent>(frozenRoot, [](SceneComponent& value) noexcept {
+            value.SetMobility(ComponentMobility::Static);
+        }));
+        REQUIRE(view.Route(ui::PointerEventType::Move, 20.0f));
+        REQUIRE(view.Route(ui::PointerEventType::Up, 0.0f));
+        CHECK(history.UndoCount() == records + 1);
+        CHECK(ViewportPanelWorldLocation(world, keptRoot).x > 1.0);
+        CHECK(ViewportPanelNear(ViewportPanelWorldLocation(world, frozenRoot), far));
+
+        // 화면의 Undo는 이 화면이 보이는 World의 기록을 되돌린다.
+        const ui::CommandList* const generic = panel.GenericCommands();
+        REQUIRE(generic != nullptr);
+        CHECK(generic->IsEnabled(GenericUndoCommand) && generic->Execute(GenericUndoCommand));
+        CHECK(ViewportPanelNear(ViewportPanelWorldLocation(world, keptRoot), Vec3d()));
+        CHECK(generic->IsEnabled(GenericRedoCommand) && generic->Execute(GenericRedoCommand));
+        CHECK(ViewportPanelWorldLocation(world, keptRoot).x > 1.0);
+    }
+
+    REQUIRE(scene.levels->Close(true));
+}
+
+// 놓은 화면의 K가 고른 Actor의 값을 편집 레벨의 같은 Actor에 남긴다(54.7절 — ST10d4). 기록은 편집
+// 레벨의 것 하나다. 편집 World에 없는 Actor만 골랐거나 다른 값이 없으면 꺼진다.
+TEST(LevelViewportPanel_KeepsTheChangesOfTheGame) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ViewportPanelScene scene(env);
+    REQUIRE(scene.Start(env));
+    {
+        EjectedGameView view(env.allocator);
+        REQUIRE(view.Start(env, scene));
+        World& game = *view.game;
+        World& edit = *scene.levels->GetWorld();
+        constexpr Guid entity{0x4B454550ull, 1};
+        const ObjectHandle placed =
+            EjectedGameView::SpawnActorIn(edit, Vec3d(), ComponentMobility::Movable, entity);
+        const ObjectHandle playing =
+            EjectedGameView::SpawnActorIn(game, Vec3d(), ComponentMobility::Movable, entity);
+        const ObjectHandle spawned = view.SpawnActor(Vec3d(), ComponentMobility::Movable);
+        REQUIRE(!placed.IsNull() && !playing.IsNull() && !spawned.IsNull());
+        const ObjectHandle placedRoot = ViewportPanelRoot(edit, placed);
+        const ui::CommandList* const commands = view.panel->LevelCommands();
+        REQUIRE(commands != nullptr);
+        CHECK(commands->IsMapped(LevelEditorKeepSimulationChangesCommand));
+        CHECK(!commands->IsEnabled(LevelEditorKeepSimulationChangesCommand));
+
+        const ObjectHandle onlyPlaying[] = {playing};
+        REQUIRE(view.Select(onlyPlaying));
+        CHECK(!commands->IsEnabled(LevelEditorKeepSimulationChangesCommand));
+        const auto move = [&game](ObjectHandle actor, const Vec3d& to) noexcept {
+            return game
+                .With<SceneComponent>(
+                    ViewportPanelRoot(game, actor),
+                    [&to](SceneComponent& value) noexcept { return value.SetRelativeLocation(to); })
+                .IsOk();
+        };
+        const Vec3d moved(30.0, 40.0, 50.0);
+        REQUIRE(move(playing, moved) && move(spawned, moved));
+        CHECK(commands->IsEnabled(LevelEditorKeepSimulationChangesCommand));
+        const ObjectHandle onlySpawned[] = {spawned};
+        REQUIRE(view.Select(onlySpawned));
+        CHECK(!commands->IsEnabled(LevelEditorKeepSimulationChangesCommand));
+
+        const ObjectHandle both[] = {spawned, playing};
+        REQUIRE(view.Select(both));
+        TransactionHistory& history = scene.levels->Document()->History();
+        const usize gameRecords = view.source.Document()->History().UndoCount();
+        const usize records = history.UndoCount();
+        CHECK(view.panel
+                  ->OnKeyEvent(ui::KeyEvent{.input = input::InputEvent::KeyDown(input::Key::K),
+                                            .chord = {.key = input::Key::K}})
+                  .IsHandled());
+        CHECK(ViewportPanelNear(ViewportPanelRelative(edit, placedRoot).translation, moved));
+        CHECK(history.UndoCount() == records + 1);
+        CHECK(view.source.Document()->History().UndoCount() == gameRecords);
+        CHECK(!commands->IsEnabled(LevelEditorKeepSimulationChangesCommand));
+
+        CommandHeader header;
+        header.document = scene.levels->Document()->Id();
+        CHECK(scene.levels->Commands().Undo(header).IsSuccess());
+        CHECK(ViewportPanelNear(ViewportPanelRelative(edit, placedRoot).translation, Vec3d()));
+
+        // 편집 World를 보이면 가져올 것이 없다.
+        view.viewports.Possess();
+        CHECK(!commands->IsEnabled(LevelEditorKeepSimulationChangesCommand));
+    }
+
+    REQUIRE(scene.levels->Close(true));
+}
+
+// 기즈모를 끄는 도중 조종을 다시 잡으면 끌기가 게임 World의 기록에서 끝난다.
+TEST(LevelViewportPanel_PossessEndsTheGameDrag) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ViewportPanelScene scene(env);
+    REQUIRE(scene.Start(env));
+    {
+        EjectedGameView view(env.allocator);
+        REQUIRE(view.Start(env, scene));
+        const ObjectHandle actor = view.SpawnActor(Vec3d(), ComponentMobility::Movable);
+        const ObjectHandle handles[] = {actor};
+        REQUIRE(!actor.IsNull() && view.Select(handles));
+        TransactionHistory& history = view.source.Document()->History();
+        const usize records = history.UndoCount();
+        REQUIRE(view.Press(Vec3d()));
+        LevelViewportPanel& panel = *view.panel;
+        REQUIRE(panel.Gizmo()->IsDragging());
+        CHECK(history.IsOpen());
+        REQUIRE(view.Route(ui::PointerEventType::Move, 20.0f));
+
+        view.viewports.Possess();
+        CHECK(!panel.Gizmo()->IsDragging() && !history.IsOpen());
+        CHECK(history.UndoCount() == records + 1);
+        CHECK(!view.app.HasMouseCapture(panel.Viewport(), 0, 0));
+        CHECK(!scene.levels->Document()->History().IsOpen());
+    }
+
+    REQUIRE(scene.levels->Close(true));
+}
+
+// 편집 모드를 켠 채 조종을 놓으면 게임 World의 화면은 모드를 건너뛴다(54장 STD396). 다시 잡으면
+// 모드가 돌아온다.
+TEST(LevelViewportPanel_EjectSkipsTheEditorMode) {
+    // view를 채울 때 렌더러와 후처리 기본값 CVar를 읽는다.
+    rocks::test::config::ConfigFixture settings(rocks::test::config::DevelopmentRules());
+    REQUIRE(render::RegisterRendererSettings(settings.Context()) &&
+            RegisterWorldIntegrationSettings(settings.Context()));
+    REQUIRE(settings.Context().Sync() && settings.Context().CompleteStartup());
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ViewportPanelScene scene(env);
+    REQUIRE(scene.Start(env));
+    texture_preview_test::TexturePreviewTestBench rendering;
+    REQUIRE(rendering.Start());
+    ModeScript script(env.allocator);
+    EditorModeManager modes(env.allocator);
+    ProvideModeServices(modes);
+    auto token = RegisterScriptedMode(modes, script, "A", 1);
+    REQUIRE(token);
+    script.takesPress = true;
+    script.takesKey = true;
+    script.usesTransformGizmo = false;
+    REQUIRE(modes.Activate("A"));
+    {
+        EjectedGameView view(env.allocator);
+        REQUIRE(view.Start(env, scene, &modes, rendering.scenes.Get()));
+        LevelViewportPanel& panel = *view.panel;
+        const auto draw = [&scene, &env](World& world) noexcept {
+            render::ViewDesc views[1];
+            SceneViewElements elements(env.allocator);
+            const bool drawn = scene.views.FillViews(world, views) == 1 &&
+                               scene.views.DrawViewElements(views[0], elements).IsOk();
+            scene.views.NotifyDrawn();
+            return drawn;
+        };
+        REQUIRE(panel.IsEjected());
+        script.events.Clear();
+        script.drawn = 0;
+
+        // 모드가 받을 누름과 숨길 기즈모가 게임 Actor를 옮긴다.
+        const ObjectHandle actor = view.SpawnActor(Vec3d(), ComponentMobility::Movable);
+        const ObjectHandle handles[] = {actor};
+        REQUIRE(!actor.IsNull() && view.Select(handles));
+        const TransactionHistory& history = view.source.Document()->History();
+        const usize records = history.UndoCount();
+        REQUIRE(view.DrawFrame());
+        REQUIRE(draw(*view.game));
+        REQUIRE(view.Press(Vec3d()));
+        REQUIRE(view.Route(ui::PointerEventType::Move, 20.0f));
+        // 끄는 도중의 알림도 끌기를 놓지 않는다.
+        modes.RequestUpdate();
+        CHECK(panel.Gizmo()->IsDragging());
+        REQUIRE(view.Route(ui::PointerEventType::Up, 0.0f));
+        CHECK(history.UndoCount() == records + 1);
+        CHECK(script.Take("") && script.drawn == 0);
+
+        // 모드가 시작한 일은 놓은 동안에도 Tick에서 끝난다.
+        script.needsTick = true;
+        modes.RequestUpdate();
+        CHECK(panel.IsTickingMode());
+        REQUIRE(view.DrawFrame());
+        CHECK(script.Take("T"));
+        script.needsTick = false;
+
+        // 놓은 동안 켠 모드도 편집 화면이 돌아온 뒤에 나타난다.
+        REQUIRE(modes.Activate(SelectionModeId));
+        REQUIRE(modes.Activate("A"));
+        CHECK(script.Take("XE"));
+
+        // 다시 잡으면 편집 화면이 숨으므로 모드에 hover가 가지 않는다.
+        view.viewports.Possess();
+        CHECK(!panel.IsEjected() && script.Take(""));
+        view.viewports.Hide();
+        REQUIRE(view.DrawFrame());
+        REQUIRE(draw(*scene.levels->GetWorld()));
+        CHECK(script.drawn == 1);
+    }
+
+    {
+        // 놓은 채 끝나면 화면이 그대로이므로 모드가 지금 포인터 자리부터 받는다.
+        EjectedGameView view(env.allocator);
+        REQUIRE(view.Start(env, scene, &modes, rendering.scenes.Get()));
+        script.events.Clear();
+        REQUIRE(view.Route(ui::PointerEventType::Move, ViewportPanelFrameSize.x * 0.5f));
+        CHECK(script.Take(""));
+        view.viewports.Hide();
+        CHECK(!view.panel->IsEjected() && script.Take("H"));
+
+        // 게임 화면이 덮으면 hover가 끝난다.
+        auto screen = SharedPtr<ui::Overlay>::TryMake(env.allocator, env.allocator);
+        REQUIRE(screen);
+        view.viewports.Show(screen.Value());
+        CHECK(script.Take("h"));
+        view.viewports.Hide();
+        CHECK(script.Take(""));
+    }
+
+    REQUIRE(modes.Activate(SelectionModeId));
+    token.Value().Reset();
+    REQUIRE(scene.levels->Close(true));
 }
 
 // 레벨 gizmo다(Docs/Design/RocksStrata 42.8절 4·5·7 — STD245): hover, 제자리 놓기는 기록 없음,

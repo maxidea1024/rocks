@@ -1,6 +1,7 @@
 #include "ShellTryoutPreferences.h"
 
 #include <Config/ConfigContext.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Text/StringBuilder.h>
 #include <EditorBackend/Tryout/TryoutPlaySettings.generated.h>
 
@@ -10,6 +11,7 @@ namespace {
 
 // 설정 필드의 사용자 층 경로다(TryoutPlaySettings의 Settings 지정자와 같다).
 constexpr StringView TryoutPlayModeTarget = "Editor.Tryout.lastPlayMode";
+constexpr StringView TryoutPlayersTarget = "Editor.Tryout.numberOfPlayers";
 constexpr StringView TryoutWindowWidthTarget = "Editor.Tryout.newWindowWidth";
 constexpr StringView TryoutWindowHeightTarget = "Editor.Tryout.newWindowHeight";
 constexpr StringView TryoutWindowXTarget = "Editor.Tryout.newWindowPosition.x";
@@ -49,6 +51,12 @@ TryoutPlaySettings ShellTryoutPreferences::Read() const noexcept {
         values.lastPlayMode = *mode_;
     }
 
+    if (players_) {
+        values.numberOfPlayers = *players_;
+    }
+
+    // 손으로 고친 설정 파일은 범위를 벗어날 수 있다.
+    values.numberOfPlayers = math::Clamp(values.numberOfPlayers, 1, TryoutMaxPlayers);
     if (window_) {
         values.newWindowWidth = window_->size.x;
         values.newWindowHeight = window_->size.y;
@@ -71,6 +79,23 @@ void ShellTryoutPreferences::SetPlayMode(TryoutPlayMode mode) noexcept {
     mode_ = {};
     if (Read().lastPlayMode != mode) {
         mode_ = mode;
+    }
+}
+
+void ShellTryoutPreferences::SetNumberOfPlayers(int32 count) noexcept {
+    const int32 players = math::Clamp(count, 1, TryoutMaxPlayers);
+    if (Read().numberOfPlayers == players) {
+        return;
+    }
+
+    if (writer_.IsAttached()) {
+        const TryoutNumberText text(players);
+        (void)writer_.Write(TryoutPlayersTarget, text.text.View());
+    }
+
+    players_ = {};
+    if (Read().numberOfPlayers != players) {
+        players_ = players;
     }
 }
 

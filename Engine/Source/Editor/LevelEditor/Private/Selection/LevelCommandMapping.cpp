@@ -7,6 +7,8 @@
 #include "LevelVisibility.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <EditorBackend/Commands/EditCommands.h>
+#include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorBackend/WorldEditing/EditorWorldSource.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
@@ -36,6 +38,27 @@ Result<void> MapSelection(ui::CommandList& list, Guid id, Allocator& allocator,
              .canExecute = Delegate<bool()>::CreateLambda([&source, kind]() noexcept {
                  return source.IsOpen() && LevelSelection::CanApply(source.Document(), kind);
              })});
+}
+
+Result<void> MapHistoryStep(ui::CommandList& list, Guid id, EditorWorldSource& source,
+                            bool undo) noexcept {
+    return list.Map(id, {.execute = Delegate<void()>::CreateLambda([&source, undo]() noexcept {
+                             const WorldDocument* const document = source.Document();
+                             if (document == nullptr) {
+                                 return;
+                             }
+
+                             const CommandHeader header{.document = document->Id()};
+                             WarnLevelCommand(undo ? source.Commands().Undo(header)
+                                                   : source.Commands().Redo(header),
+                                              undo ? StringView("undo") : StringView("redo"));
+                         }),
+                         .canExecute = Delegate<bool()>::CreateLambda([&source, undo]() noexcept {
+                             const WorldDocument* const document = source.Document();
+                             return document != nullptr &&
+                                    (undo ? document->History().CanUndo().allowed
+                                          : document->History().CanRedo().allowed);
+                         })});
 }
 
 } // namespace
@@ -73,6 +96,15 @@ Result<void> MapLevelCommands(ui::CommandList& list, Allocator& allocator,
 Result<void> MapLevelSelectAllCommand(ui::CommandList& list, Allocator& allocator,
                                       EditorWorldSource& source) noexcept {
     return MapSelection(list, GenericSelectAllCommand, allocator, source, LevelSelectionKind::All);
+}
+
+Result<void> MapLevelHistoryCommands(ui::CommandList& list, EditorWorldSource& source) noexcept {
+    auto mapped = MapHistoryStep(list, GenericUndoCommand, source, true);
+    if (!mapped) {
+        return mapped;
+    }
+
+    return MapHistoryStep(list, GenericRedoCommand, source, false);
 }
 
 } // namespace rocks::editor

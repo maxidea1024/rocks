@@ -78,9 +78,27 @@ public:
     // (이미 있으면 AlreadyExists).
     Result<void> RegisterKind(AssetKindRegistry& kinds) noexcept;
 
-    // 명령 목록 둘을 app의 창 단위 명령으로 붙인다(주 메뉴 조립 때). 두 번 부르면
-    // AlreadyExists, 그 밖은 Application 오류다.
-    Result<void> AttachCommands(ui::Application& app) noexcept;
+    // 명령 목록 둘을 app의 창 단위 명령으로 붙인다(주 메뉴 조립 때). 단축키는 scope(레벨 탭 내용)가
+    // 보일 때만 듣는다(43.4.4절 STD394). 두 번 부르면 AlreadyExists, 그 밖은 Application 오류다.
+    Result<void> AttachCommands(ui::Application& app, const SharedPtr<ui::Element>& scope) noexcept;
+
+    // 레벨 화면을 앞으로 내는 함수다(43.4.4절 5 — 레벨을 연 뒤와 Tryout 시작이 부른다). 비우면
+    // 뗀다.
+    void SetLevelRevealer(Delegate<void()>&& revealer) noexcept {
+        levelRevealer_ = Move(revealer);
+    }
+
+    void RevealLevel() noexcept {
+        levelRevealer_.ExecuteIfBound();
+    }
+
+    // 열린 레벨이나 저장 상태가 바뀔 때 부르는 함수다(레벨 탭 이름). level은 열린 레벨의 짧은
+    // 이름이고 없으면 빈 값이다. 단 뒤 첫 Tick에서 지금 값으로 한 번 부른다. 비우면 뗀다.
+    using TitleHandler = Delegate<void(StringView level, bool dirty)>;
+    void SetTitleHandler(TitleHandler&& handler) noexcept {
+        titleHandler_ = Move(handler);
+        titled_ = false;
+    }
 
     // 제목을 맞출 창 집합·주 창과 대화상자를 띄울 부품(주 창 트리 안)을 준다. 모두 이 객체보다
     // 먼저 부서질 수 있다 — 창 집합이 부서지기 전에 DetachWindow를 부른다.
@@ -141,9 +159,10 @@ public:
         saved_ = Move(handler);
     }
 
-    // Tryout 재료를 건다(38장 세부 4 — New Level·Open Level 켜짐 판정, null이면 뗀다). Tryout
-    // 재료가 만들 때 걸고 소멸 때 뗀다.
-    void SetTryout(const ShellTryout* tryout) noexcept {
+    // Tryout 재료를 건다(38장 세부 4 — New Level·Open Level 켜짐 판정, null이면 뗀다). Undo·Redo는
+    // Tryout 재료의 패널이 보는 World의 문서에 간다(54.4절 10). Tryout 재료가 만들 때 걸고 소멸 때
+    // 뗀다.
+    void SetTryout(ShellTryout* tryout) noexcept {
         tryout_ = tryout;
     }
 
@@ -253,6 +272,10 @@ private:
     Result<void> OpenSession(AssetId id, AssetDiagnostic* failure) noexcept;
     // 지금 창 제목이다.
     Result<void> BuildTitle(String& out) const noexcept;
+    // Undo·Redo가 고칠 World다: Tryout이 도는 동안 패널이 게임 World를 보이면 그것, 아니면 편집
+    // 레벨이다.
+    EditorWorldSource& EditedWorld() noexcept;
+    const WorldDocument* EditedDocument() const noexcept;
     // Undo·Redo 공용 실행이다.
     void Step(bool undo) noexcept;
     // New Level 대화상자의 기본 폴더·이름을 정한다(38장 세부 4).
@@ -281,6 +304,8 @@ private:
     SharedPtr<ui::Element> anchor_;
     ShellAssetBrowsing* browsing_ = nullptr;
     SavedHandler saved_{};
+    Delegate<void()> levelRevealer_;
+    TitleHandler titleHandler_;
     SharedPtr<ui::CustomDialog> prompt_;
     SharedPtr<ui::MessageDialog> message_;
     Continuation pending_;
@@ -295,7 +320,7 @@ private:
     bool choosingLevel_ = false;
     // New Level 대화상자에서 고른 경로다(물음 뒤 만든다).
     String newLevelPath_;
-    const ShellTryout* tryout_ = nullptr;
+    ShellTryout* tryout_ = nullptr;
     uint64 requestId_ = 0;
 };
 

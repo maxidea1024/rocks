@@ -71,7 +71,7 @@ CommandResult EditCommands::SetInstancedType(const CommandHeader& header,
                                              Span<const ObjectHandle> targets, PropertyPath path,
                                              TypeId type, StringView title) noexcept {
     CommandResult result = StartResult(header);
-    EditDocument* document = nullptr;
+    DocumentEntry document;
     if (!CheckDocument(documents_, header, true, document, result)) {
         return result;
     }

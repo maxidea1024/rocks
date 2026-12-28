@@ -183,6 +183,80 @@ TEST(ProjectRebuild_SparksArguments) {
     CHECK(process.argumentViews[0] == "game");
 }
 
+// 새 프로젝트 만들기는 템플릿과 이름, 위치를 넘긴다(43.4.3절 6). 프로젝트 폴더와 구성은 보지
+// 않는다.
+TEST(ProjectRebuild_NewProjectArguments) {
+    FakeBuildProcess process;
+    ProjectRebuild rebuild(process);
+    const ProjectRebuildRequest request{
+        .tool = TestRequest.tool,
+        .sdkRoot = "C:/Sdk",
+        .projectName = "MyProject",
+        .command = ProjectToolCommand::NewProject,
+        .templateDirectory = "C:/Sdk/Templates/Game/Foundation",
+        .destination = "D:/Games",
+    };
+    // 빈 칸이 있으면 시작하지 않는다.
+    ProjectRebuildRequest incomplete = request;
+    incomplete.templateDirectory = {};
+    CHECK(rebuild.Start(incomplete).Error() == ErrorCode::InvalidArgument);
+    incomplete = request;
+    incomplete.destination = {};
+    CHECK(rebuild.Start(incomplete).Error() == ErrorCode::InvalidArgument);
+    incomplete = request;
+    incomplete.structuredOutput = true;
+    CHECK(rebuild.Start(incomplete).Error() == ErrorCode::InvalidArgument);
+    CHECK(process.starts == 0);
+
+    REQUIRE(rebuild.Start(request));
+    CHECK(rebuild.Command() == ProjectToolCommand::NewProject);
+    const StringView expected[] = {"new-project",
+                                   "--sdk",
+                                   "C:/Sdk",
+                                   "--template",
+                                   "C:/Sdk/Templates/Game/Foundation",
+                                   "--name",
+                                   "MyProject",
+                                   "--destination",
+                                   "D:/Games",
+                                   "--projectfiles",
+                                   "off",
+                                   "--cancel-signal",
+                                   "stdin"};
+    constexpr usize ExpectedCount = sizeof(expected) / sizeof(expected[0]);
+    REQUIRE(process.argumentCount == ExpectedCount);
+    for (usize index = 0; index < ExpectedCount; ++index) {
+        CHECK(process.argumentViews[index] == expected[index]);
+    }
+}
+
+TEST(ProjectRebuild_GeneratesTheProjectFiles) {
+    FakeBuildProcess process;
+    ProjectRebuild rebuild(process);
+    const ProjectRebuildRequest request{
+        .tool = "C:/Sdk/Tools/Rocks.Build.Cli/Rocks.Build.Cli.exe",
+        .sdkRoot = "C:/Sdk",
+        .projectDirectory = "D:/Games/MyProject",
+        .projectName = "MyProject",
+        .command = ProjectToolCommand::ProjectFiles,
+    };
+    ProjectRebuildRequest incomplete = request;
+    incomplete.projectDirectory = {};
+    CHECK(rebuild.Start(incomplete).Error() == ErrorCode::InvalidArgument);
+    incomplete = request;
+    incomplete.structuredOutput = true;
+    CHECK(rebuild.Start(incomplete).Error() == ErrorCode::InvalidArgument);
+
+    REQUIRE(rebuild.Start(request));
+    const StringView expected[] = {"projectfiles",       "--sdk",           "C:/Sdk", "--project",
+                                   "D:/Games/MyProject", "--cancel-signal", "stdin"};
+    constexpr usize ExpectedCount = sizeof(expected) / sizeof(expected[0]);
+    REQUIRE(process.argumentCount == ExpectedCount);
+    for (usize index = 0; index < ExpectedCount; ++index) {
+        CHECK(process.argumentViews[index] == expected[index]);
+    }
+}
+
 // 구조 출력(`--format json`)과 은퇴 목록(`--retire-ids` 한 인자 — 쉼표로 잇는다, 32.119절
 // c1-D1)이 고정 인자 뒤에 온다. 구조 모드의 줄은 로그에 없고 listener와 LastLine에만 있다(c1-D2).
 TEST(ProjectRebuild_StructuredOutputAndRetireIds) {

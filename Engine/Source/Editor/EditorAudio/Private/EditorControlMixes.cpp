@@ -231,15 +231,24 @@ void EditorControlMixes::OnUndoApplied(const EditBatch& batch) noexcept {
 }
 
 Result<void> EditorControlMixes::RunInTryout(const Command& command) noexcept {
-    AudioEngineSubsystem* audio = tryout_ != nullptr ? tryout_->Audio() : nullptr;
     ShellTryoutHost* host = extensions_ != nullptr ? extensions_->Tryout() : nullptr;
-    if (audio == nullptr || host == nullptr) {
+    if (tryout_ == nullptr || tryout_->AnyAudio() == nullptr || host == nullptr) {
         return Result<void>::Success();
     }
 
+    // 게임마다 한다. 하나가 실패해도 나머지에는 걸고 첫 오류를 돌려준다.
     Result<void> result = Result<void>::Success();
-    const auto ran = host->RunInSession(Delegate<void(Engine&)>::CreateLambda(
-        [&command, &result, audio](Engine&) noexcept { result = command.Execute(*audio); }));
+    const auto ran = host->RunInEverySession(
+        Delegate<void(Engine&)>::CreateLambda([this, &command, &result](Engine& engine) noexcept {
+            AudioEngineSubsystem* const audio = tryout_->AudioOf(engine);
+            if (audio == nullptr) {
+                return;
+            }
+
+            if (auto done = command.Execute(*audio); !done && result) {
+                result = Move(done);
+            }
+        }));
     // 끝내기를 요청한 세션이다. 곧 믹스와 함께 사라진다.
     if (!ran && ran.Error() != ErrorCode::NotReady) {
         return Result<void>::Failure(ran.Error());
@@ -327,7 +336,7 @@ void EditorControlMixes::DeactivateAll() noexcept {
 bool EditorControlMixes::IsActive(AssetId mix) const noexcept {
     const uint64 key = AudioObjectKey(mix);
     const AudioEngineSubsystem* preview = player_ != nullptr ? player_->Audio() : nullptr;
-    const AudioEngineSubsystem* tryout = tryout_ != nullptr ? tryout_->Audio() : nullptr;
+    const AudioEngineSubsystem* tryout = tryout_ != nullptr ? tryout_->AnyAudio() : nullptr;
     return (preview != nullptr && preview->IsControlMixActive(key)) ||
            (tryout != nullptr && tryout->IsControlMixActive(key));
 }
