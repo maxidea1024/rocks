@@ -10,6 +10,7 @@
 #include <RenderData/RenderInstanceSlotFlag.h>
 #include <Renderer/InstanceChunk.h>
 #include <Renderer/RendererGpu.h>
+#include <Renderer/VoxelRowTracker.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -42,8 +43,9 @@ constexpr uint32 RemoveStepIndex = 3;
 constexpr uint32 AddBackStepIndex = 4;
 constexpr uint32 GrowStepIndex = 1;
 constexpr uint32 MovingGroup = 1;
-const Vec3d InstanceMove(0.0, 3.0, 0.0);
-const Vec3d GroupMove(0.0, 0.0, 4.0);
+// 인스턴스는 묶음 안에서, 묶음은 world에서 이만큼 움직인다(cm).
+constexpr double InstanceMoveY = 3.0;
+constexpr double GroupMoveZ = 4.0;
 
 // 묶음 컴포넌트의 변환이다. 배율이 균일해서 회전한 자식에 shear가 없다.
 constexpr double ComponentScale = 2.0;
@@ -117,6 +119,16 @@ constexpr uint32 AlbedoBytes = 4;
 constexpr uint32 AlbedoTolerance = 3;
 // 벽과 cube가 채우는 voxel의 하한이다.
 constexpr usize MinimumSetVoxels = 1000;
+// 낱개 메시와 묶음 전체는 단계마다 voxel의 VoxelRowMoveThreshold배를 넘게 움직여야 다시 만든다.
+// 묶음 안의 인스턴스는 문턱이 없다. 두 run이 같은 voxel을 만들려면 가장 거친 단계의 문턱보다 크게
+// 움직여야 한다(Docs/Design/Renderer 55.5절).
+constexpr double VoxelRunInstanceMoveY = 12.0;
+constexpr double VoxelRunGroupMoveZ = 24.0;
+constexpr double VoxelRunMoveLimit = static_cast<double>(VoxelRunVoxelSize) *
+                                     (1u << (VoxelRunLevels - 1)) * render::VoxelRowMoveThreshold;
+static_assert(VoxelRunInstanceMoveY * ComponentScale > VoxelRunMoveLimit &&
+                  VoxelRunGroupMoveZ > VoxelRunMoveLimit,
+              "Every move of the voxel runs rebuilds the voxels of every level");
 
 Vec3d CameraAt(uint32 step) noexcept {
     return step >= AddBackStepIndex ? CameraMoved : CameraLocation;
@@ -147,21 +159,24 @@ bool IsRemoved(uint32 index) noexcept {
     return index % RemovePeriod == RemoveOffset;
 }
 
-Mat4d ComponentAt(uint32 group, uint32 step) noexcept {
+Mat4d ComponentAt(InstanceGroupSceneMode mode, uint32 group, uint32 step) noexcept {
     const bool isMoved = group == MovingGroup && step >= RemoveStepIndex;
+    const Vec3d move(0.0, 0.0,
+                     IsInstanceGroupSceneVoxelMode(mode) ? VoxelRunGroupMoveZ : GroupMoveZ);
     return Transform(ComponentRotation.ToQuaternion(),
-                     isMoved ? ComponentOrigin + GroupMove : ComponentOrigin,
+                     isMoved ? ComponentOrigin + move : ComponentOrigin,
                      Vec3d(ComponentScale, ComponentScale, ComponentScale))
         .ToMatrix();
 }
 
 // 묶음 안의 변환이다. 낱개 메시도 이 float 값에 컴포넌트 변환을 곱해 쓴다.
-render::RenderInstanceMatrix LocalAt(uint32 index, uint32 step) noexcept {
+render::RenderInstanceMatrix LocalAt(InstanceGroupSceneMode mode, uint32 index,
+                                     uint32 step) noexcept {
     const Quatd toWorld = ComponentRotation.ToQuaternion();
     Vec3d position =
         toWorld.UnrotateVector(GridPosition(index) - ComponentOrigin) * (1.0 / ComponentScale);
     if (Moves(index) && step >= MoveStepIndex) {
-        position = position + InstanceMove;
+        position.y += IsInstanceGroupSceneVoxelMode(mode) ? VoxelRunInstanceMoveY : InstanceMoveY;
     }
 
     const double size = 0.14 + 0.02 * (index % 3);
@@ -178,8 +193,8 @@ render::RenderInstanceMatrix LocalAt(uint32 index, uint32 step) noexcept {
     return local;
 }
 
-Mat4d WorldAt(uint32 index, uint32 step) noexcept {
-    const render::RenderInstanceMatrix local = LocalAt(index, step);
+Mat4d WorldAt(InstanceGroupSceneMode mode, uint32 index, uint32 step) noexcept {
+    const render::RenderInstanceMatrix local = LocalAt(mode, index, step);
     Mat4d matrix = Mat4d::Identity();
     for (int column = 0; column < 3; ++column) {
         for (int row = 0; row < 4; ++row) {
@@ -187,7 +202,7 @@ Mat4d WorldAt(uint32 index, uint32 step) noexcept {
         }
     }
 
-    return matrix * ComponentAt(GroupOf(index), step);
+    return matrix * ComponentAt(mode, GroupOf(index), step);
 }
 
 render::RenderInstanceId MeshId(uint32 index, uint32 generation) noexcept {
@@ -400,8 +415,8 @@ bool InstanceGroupSceneChanges::BuildMeshes(InstanceGroupSceneMode mode, uint32 
         bool ok = true;
         if (step == 0 || isAddedBack) {
             render::RenderInstanceDesc desc =
-                DescOf(render::RenderInstanceKind::StaticMesh, cube, WorldAt(index, step),
-                       ComponentAt(group, step).GetTranslation(),
+                DescOf(render::RenderInstanceKind::StaticMesh, cube, WorldAt(mode, index, step),
+                       ComponentAt(mode, group, step).GetTranslation(),
                        Span<const render::RenderMaterialId>(&materials.groups[group], 1));
             desc.flags |= LayerFlagOf(mode, group);
             if (IsLimitedMode(mode)) {
@@ -414,11 +429,11 @@ bool InstanceGroupSceneChanges::BuildMeshes(InstanceGroupSceneMode mode, uint32 
             ok = removes_.TryPushBack(id).IsOk();
         } else if ((step == MoveStepIndex && Moves(index)) ||
                    (step == RemoveStepIndex && group == MovingGroup)) {
-            ok =
-                transforms_
-                    .TryPushBack(render::RenderInstanceTransform{
-                        id, WorldAt(index, step), ComponentAt(group, step).GetTranslation(), false})
-                    .IsOk();
+            ok = transforms_
+                     .TryPushBack(render::RenderInstanceTransform{
+                         id, WorldAt(mode, index, step),
+                         ComponentAt(mode, group, step).GetTranslation(), false})
+                     .IsOk();
         }
 
         if (!ok) {
@@ -441,7 +456,7 @@ bool InstanceGroupSceneChanges::BuildGroups(InstanceGroupSceneMode mode, uint32 
     }
 
     for (uint32 group = 0; group < InstanceGroupSceneGroups; ++group) {
-        const Mat4d component = ComponentAt(group, step);
+        const Mat4d component = ComponentAt(mode, group, step);
         if (step == 0) {
             render::RenderInstanceDesc desc =
                 DescOf(render::RenderInstanceKind::InstancedStaticMesh, cube, component,
@@ -465,9 +480,9 @@ bool InstanceGroupSceneChanges::BuildGroups(InstanceGroupSceneMode mode, uint32 
         const uint32 slot = SlotOf(index);
         bool ok = true;
         if (step == 0 || (step == AddBackStepIndex && IsRemoved(index))) {
-            ok = arrays.Place(slot, LocalAt(index, step), true, 0.0f);
+            ok = arrays.Place(slot, LocalAt(mode, index, step), true, 0.0f);
         } else if (step == MoveStepIndex && Moves(index)) {
-            ok = arrays.Place(slot, LocalAt(index, step), false, 0.0f);
+            ok = arrays.Place(slot, LocalAt(mode, index, step), false, 0.0f);
         } else if (step == RemoveStepIndex && IsRemoved(index)) {
             ok = arrays.emptied.TryPushBack(slot).IsOk();
         }
@@ -676,7 +691,10 @@ void CheckInstanceGroupSceneRuns(Span<const InstanceGroupSceneReadback> runs,
     for (uint32 step = 0; step < InstanceGroupSceneFrames; ++step) {
         const Vec3d camera = CameraAt(step);
         for (uint32 index = 0; index < InstanceCount; ++index) {
-            const double distance = (WorldAt(index, step).GetTranslation() - camera).Length();
+            const double distance =
+                (WorldAt(InstanceGroupSceneMode::LimitedGroups, index, step).GetTranslation() -
+                 camera)
+                    .Length();
             const double end = static_cast<double>(LimitEnd);
             const double minimum = static_cast<double>(LimitMinimum);
             isClear = isClear && math::Abs(distance - end) > LimitMargin &&
