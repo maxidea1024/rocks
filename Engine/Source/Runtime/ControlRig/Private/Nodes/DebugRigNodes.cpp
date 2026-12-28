@@ -15,6 +15,8 @@
 // 없으면 틀린 입력도 알리지 않고 바로 돌아간다.
 namespace rocks::rig_nodes {
 
+namespace debug_rig_nodes_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -560,8 +562,10 @@ constexpr RigNodeType Nodes[] = {
 
 } // namespace
 
+} // namespace debug_rig_nodes_file
+
 Span<const RigNodeType> DebugNodes() noexcept {
-    return Nodes;
+    return debug_rig_nodes_file::Nodes;
 }
 
 } // namespace rocks::rig_nodes

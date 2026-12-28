@@ -17,6 +17,8 @@
 using namespace rocks;
 using namespace rocks::rig_test;
 
+namespace rig_spline_node_tests_file {
+
 namespace {
 
 constexpr StringView SplineNodes[] = {"Rig.MakeSpline", "Rig.SampleSpline", "Rig.ClosestOnSpline",
@@ -258,13 +260,17 @@ struct RandomSamples {
 
 } // namespace
 
+} // namespace rig_spline_node_tests_file
+
 namespace rocks::rig_test {
 
 Span<const StringView> SplineNodeTests() noexcept {
-    return SplineNodes;
+    return rig_spline_node_tests_file::SplineNodes;
 }
 
 } // namespace rocks::rig_test
+
+namespace rig_spline_node_tests_file {
 
 // 표본은 정의대로의 곡선 위에 있다. Hermite는 조절점을 비트까지 지난다.
 TEST(RigMakeSpline_SamplesFollowTheDefinition) {
@@ -964,3 +970,5 @@ TEST(RigPointsFromChain_FollowsTheItems) {
         CHECK(probe.Output(0).AsArray().Count() == 0);
     }
 }
+
+} // namespace rig_spline_node_tests_file

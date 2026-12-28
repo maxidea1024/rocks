@@ -11,6 +11,8 @@
 // 지난 값을 기억했다가 평균을 내거나 돌려주는 노드다(Docs/Design/ControlRig 14.3절).
 namespace rocks::rig_nodes {
 
+namespace sample_rig_nodes_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -238,8 +240,10 @@ constexpr RigNodeType Nodes[] = {
 
 } // namespace
 
+} // namespace sample_rig_nodes_file
+
 Span<const RigNodeType> SampleNodes() noexcept {
-    return Nodes;
+    return sample_rig_nodes_file::Nodes;
 }
 
 } // namespace rocks::rig_nodes

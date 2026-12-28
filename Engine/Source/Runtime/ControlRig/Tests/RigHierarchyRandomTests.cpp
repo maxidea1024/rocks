@@ -126,10 +126,6 @@ struct MixedScene : RigScene {
     }
 };
 
-} // namespace rig_hierarchy_random_tests_file
-
-using namespace rig_hierarchy_random_tests_file;
-
 // 쓰기, 오프셋, 가중, 부모 바꾸기를 마구 섞는다. 가끔만 읽어서 낡은 것이 쌓이게 한다.
 TEST(RigHierarchyRandom_MixedChangesStayConsistent) {
     RandomStream random(77);
@@ -257,3 +253,5 @@ TEST(RigHierarchyRandom_NegativeAndUnevenScale) {
                   .Length() < 1.0e-6);
     }
 }
+
+} // namespace rig_hierarchy_random_tests_file

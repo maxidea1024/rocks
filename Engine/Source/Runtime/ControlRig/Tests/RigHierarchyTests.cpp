@@ -29,10 +29,6 @@ Transform3d WalkGlobal(const RigScene& scene, uint32 element) noexcept {
     return global;
 }
 
-} // namespace rig_hierarchy_tests_file
-
-using namespace rig_hierarchy_tests_file;
-
 TEST(RigHierarchy_FindsElementsByKindAndName) {
     ArmScene scene;
     const Name hand = scene.Text("hand");
@@ -453,3 +449,5 @@ TEST(RigHierarchy_FailedCopyKeepsTheOldContent) {
 
     CHECK(succeeded);
 }
+
+} // namespace rig_hierarchy_tests_file

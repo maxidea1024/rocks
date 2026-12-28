@@ -8,6 +8,8 @@
 // 요소에 이름표를 달고 찾는 노드다(Docs/Design/ControlRig 9.8절).
 namespace rocks::rig_nodes {
 
+namespace tag_rig_nodes_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -154,8 +156,10 @@ constexpr RigNodeType Nodes[] = {
 
 } // namespace
 
+} // namespace tag_rig_nodes_file
+
 Span<const RigNodeType> TagNodes() noexcept {
-    return Nodes;
+    return tag_rig_nodes_file::Nodes;
 }
 
 } // namespace rocks::rig_nodes

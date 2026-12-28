@@ -6,6 +6,8 @@
 // 삼각 함수와 각도의 노드다(Docs/Design/ControlRig 10.3절). 각도는 라디안이다.
 namespace rocks::rig_nodes {
 
+namespace trigonometry_rig_nodes_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -185,8 +187,10 @@ constexpr RigNodeType Nodes[] = {
 
 } // namespace
 
+} // namespace trigonometry_rig_nodes_file
+
 Span<const RigNodeType> TrigonometryNodes() noexcept {
-    return Nodes;
+    return trigonometry_rig_nodes_file::Nodes;
 }
 
 } // namespace rocks::rig_nodes

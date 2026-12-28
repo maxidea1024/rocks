@@ -4,6 +4,8 @@
 using namespace rocks;
 using namespace rocks::rig_test;
 
+namespace rig_clock_node_tests_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -48,13 +50,17 @@ struct LoopProbe : TimedProbe {
 
 } // namespace
 
+} // namespace rig_clock_node_tests_file
+
 namespace rocks::rig_test {
 
 Span<const StringView> ClockNodeTests() noexcept {
-    return ClockNodes;
+    return rig_clock_node_tests_file::ClockNodes;
 }
 
 } // namespace rocks::rig_test
+
+namespace rig_clock_node_tests_file {
 
 TEST(RigAccumulatedTime_CountsFromZero) {
     TimedProbe probe("Rig.AccumulatedTime", Type::Float);
@@ -330,3 +336,5 @@ TEST(RigTimedNodes_ChooseHowTheStateLasts) {
               node->type.changesOverTime);
     }
 }
+
+} // namespace rig_clock_node_tests_file

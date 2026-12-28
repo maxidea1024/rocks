@@ -7,6 +7,8 @@
 using namespace rocks;
 using namespace rocks::rig_test;
 
+namespace rig_pendulum_node_tests_file {
+
 namespace {
 
 constexpr StringView PendulumNodes[] = {"Rig.ChainPendulum"};
@@ -63,13 +65,17 @@ double TwistBetween(const Vec3d& along, const Vec3d& left, const Vec3d& right) n
 
 } // namespace
 
+} // namespace rig_pendulum_node_tests_file
+
 namespace rocks::rig_test {
 
 Span<const StringView> PendulumNodeTests() noexcept {
-    return PendulumNodes;
+    return rig_pendulum_node_tests_file::PendulumNodes;
 }
 
 } // namespace rocks::rig_test
+
+namespace rig_pendulum_node_tests_file {
 
 // 몸이 가만히 있고 중력이 없으면 굽고 비틀린 꼬리도 그대로다.
 TEST(RigPendulum_RestsInThePose) {
@@ -337,3 +343,5 @@ TEST(RigPendulum_RecoversFromOverflow) {
     scene.Rest(StepSeconds);
     CHECK(scene.GapToRest() < 1.0e-6);
 }
+
+} // namespace rig_pendulum_node_tests_file

@@ -18,6 +18,8 @@
 // World의 충돌을 묻는 노드다(Docs/Design/ControlRig 17장).
 namespace rocks::rig_nodes {
 
+namespace collision_rig_nodes_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -25,7 +27,7 @@ using Type = RigValueType;
 // 물음 하나를 이만큼의 명령으로 센다. 큰 반복이 게임을 멈추기 전에 한도에 닿는다.
 constexpr uint64 TraceCost = 256;
 
-// 이보다 긴 물음은 물리의 float이 담지 못한다(cm).
+// 물리의 float이 담는 가장 긴 물음과 가장 큰 구다(cm).
 constexpr double MaxTraceLength = 1.0e9;
 
 // 두 노드의 핀은 고르는 핀의 자리만 빼고 같다.
@@ -163,7 +165,7 @@ bool ReadPlaces(RigNodeContext& context, Inputs inputs, bool isSphere,
     }
 
     // 긴 쪽이 넘치면 길이도 유한하지 않다.
-    if (!((trace.end - trace.start).Length() <= MaxTraceLength)) {
+    if (!((trace.end - trace.start).Length() <= MaxTraceLength) || trace.radius > MaxTraceLength) {
         context.Fail(RigNodeError::InvalidValue);
         return false;
     }
@@ -266,8 +268,10 @@ constexpr RigNodeType Nodes[] = {
 
 } // namespace
 
+} // namespace collision_rig_nodes_file
+
 Span<const RigNodeType> CollisionNodes() noexcept {
-    return Nodes;
+    return collision_rig_nodes_file::Nodes;
 }
 
 } // namespace rocks::rig_nodes

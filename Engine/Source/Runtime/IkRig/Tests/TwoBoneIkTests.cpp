@@ -18,7 +18,7 @@ using ik_test::RandomVector;
 constexpr double Tight = 1.0e-9;
 
 // 위 30, 아래 20인 팔이 X로 곧게 뻗어 있다.
-TwoBoneIkInput StraightArm(const Vec3d& goal) noexcept {
+TwoBoneIkInput StraightTwoBones(const Vec3d& goal) noexcept {
     TwoBoneIkInput input;
     input.root = Vec3d(100.0, 50.0, 10.0);
     input.joint = input.root + Vec3d(30.0, 0.0, 0.0);
@@ -71,7 +71,7 @@ TEST(TwoBoneIk_ReachesTowardTheBend) {
 
 // 굽을 쪽을 주지 않거나 선과 나란하면 관절이 있던 쪽, 그것도 없으면 뿌리 본의 축으로 정한 쪽이다.
 TEST(TwoBoneIk_ChoosesTheBend) {
-    TwoBoneIkInput input = StraightArm(Vec3d(40.0, 0.0, 0.0));
+    TwoBoneIkInput input = StraightTwoBones(Vec3d(40.0, 0.0, 0.0));
     input.joint += Vec3d(0.0, 3.0, 0.0);
     TwoBoneIkResult result;
     for (const Vec3d& bend : {Vec3d(), Vec3d(5.0, 0.0, 0.0), Vec3d(-1.0, 0.0, 0.0)}) {
@@ -89,7 +89,7 @@ TEST(TwoBoneIk_ChoosesTheBend) {
         CHECK(NearPoint(result.bend, Vec3d(0.0, 0.0, -1.0), Tight));
     }
 
-    input = StraightArm(Vec3d(40.0, 0.0, 0.0));
+    input = StraightTwoBones(Vec3d(40.0, 0.0, 0.0));
     REQUIRE(SolveTwoBoneIk(input, result));
     const Vec3d first = result.bend;
     CHECK(math::Abs(first.Length() - 1.0) < Tight && math::Abs(first.x) < Tight);
@@ -108,7 +108,7 @@ TEST(TwoBoneIk_ChoosesTheBend) {
 }
 
 TEST(TwoBoneIk_StopsAtTheEndsOfItsReach) {
-    TwoBoneIkInput input = StraightArm(Vec3d(0.0, 0.0, 80.0));
+    TwoBoneIkInput input = StraightTwoBones(Vec3d(0.0, 0.0, 80.0));
     TwoBoneIkResult result;
     REQUIRE(SolveTwoBoneIk(input, result));
     CHECK(NearPoint(result.joint, input.root + Vec3d(0.0, 0.0, 30.0), Tight));
@@ -135,7 +135,7 @@ TEST(TwoBoneIk_StopsAtTheEndsOfItsReach) {
 }
 
 TEST(TwoBoneIk_AcceptsMissingLengths) {
-    TwoBoneIkInput input = StraightArm(Vec3d(0.0, 15.0, 0.0));
+    TwoBoneIkInput input = StraightTwoBones(Vec3d(0.0, 15.0, 0.0));
     TwoBoneIkResult result;
     result.joint = Vec3d(1.0, 2.0, 3.0);
     input.upperLength = 0.0;
@@ -157,7 +157,7 @@ TEST(TwoBoneIk_AcceptsMissingLengths) {
 TEST(TwoBoneIk_StretchesWithoutJumps) {
     double last = 0.0;
     for (double distance = 0.0; distance <= 100.0; distance += 0.25) {
-        TwoBoneIkInput input = StraightArm(Vec3d(0.0, distance, 0.0));
+        TwoBoneIkInput input = StraightTwoBones(Vec3d(0.0, distance, 0.0));
         input.bend = Vec3d(0.0, 0.0, 1.0);
         input.allowsStretch = true;
         TwoBoneIkResult result;
@@ -179,7 +179,7 @@ TEST(TwoBoneIk_StretchesWithoutJumps) {
     // 시작이 끝보다 늦거나 끝이 1이면 늘이지 않는다.
     for (const Vec3d& range :
          {Vec3d(1.3, 1.2, 0.0), Vec3d(1.2, 1.2, 0.0), Vec3d(0.5, 1.0, 0.0), Vec3d(0.5, 0.8, 0.0)}) {
-        TwoBoneIkInput input = StraightArm(Vec3d(0.0, 200.0, 0.0));
+        TwoBoneIkInput input = StraightTwoBones(Vec3d(0.0, 200.0, 0.0));
         input.allowsStretch = true;
         input.stretchStart = range.x;
         input.maximumStretch = range.y;

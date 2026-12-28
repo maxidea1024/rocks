@@ -7,6 +7,8 @@
 using namespace rocks;
 using namespace rocks::rig_test;
 
+namespace rig_value_node_random_tests_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -488,3 +490,5 @@ TEST(RigValueNodes_RunsDoNotKeepResults) {
     CHECK(divide.Run().firstFailure.error == RigNodeError::InvalidValue);
     CHECK(divide.Output(0).Get<Vec3d>() == Vec3d::Zero());
 }
+
+} // namespace rig_value_node_random_tests_file

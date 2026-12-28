@@ -9,6 +9,8 @@
 using namespace rocks;
 using namespace rocks::rig_test;
 
+namespace control_rig_bones_tests_file {
+
 namespace {
 
 Result<SharedPtr<const ControlRigBones>> Make(RigScene& scene, Span<const ControlRigBone> bones,
@@ -106,3 +108,5 @@ TEST(ControlRigBones_FailedAllocationsAreReported) {
 
     CHECK(attempt > 4);
 }
+
+} // namespace control_rig_bones_tests_file

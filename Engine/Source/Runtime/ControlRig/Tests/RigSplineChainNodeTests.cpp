@@ -12,6 +12,8 @@
 using namespace rocks;
 using namespace rocks::rig_test;
 
+namespace rig_spline_chain_node_tests_file {
+
 namespace {
 
 constexpr StringView SplineChainNodes[] = {"Rig.FitChainOnSpline", "Rig.SplineConstraint"};
@@ -179,13 +181,17 @@ struct AttachScene : SplineScene {
 
 } // namespace
 
+} // namespace rig_spline_chain_node_tests_file
+
 namespace rocks::rig_test {
 
 Span<const StringView> SplineChainNodeTests() noexcept {
-    return SplineChainNodes;
+    return rig_spline_chain_node_tests_file::SplineChainNodes;
 }
 
 } // namespace rocks::rig_test
+
+namespace rig_spline_chain_node_tests_file {
 
 // 늘이는 사슬은 길이의 비율대로 놓이고 다음 요소를 본다.
 TEST(RigFitOnSpline_StretchedCoversTheSpline) {
@@ -531,3 +537,5 @@ TEST(RigSplineChain_RefusesBadInput) {
         CHECK(!scene.IsUnchanged());
     }
 }
+
+} // namespace rig_spline_chain_node_tests_file

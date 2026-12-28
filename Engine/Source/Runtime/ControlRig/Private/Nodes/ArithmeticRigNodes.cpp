@@ -9,6 +9,8 @@
 // 사칙, 거듭제곱, 배열의 합 노드다(Docs/Design/ControlRig 10.2절).
 namespace rocks::rig_nodes {
 
+namespace arithmetic_rig_nodes_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -341,8 +343,10 @@ constexpr RigNodeType Nodes[] = {
 
 } // namespace
 
+} // namespace arithmetic_rig_nodes_file
+
 Span<const RigNodeType> ArithmeticNodes() noexcept {
-    return Nodes;
+    return arithmetic_rig_nodes_file::Nodes;
 }
 
 } // namespace rocks::rig_nodes

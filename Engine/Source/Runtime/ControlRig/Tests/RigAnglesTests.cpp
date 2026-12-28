@@ -7,6 +7,8 @@
 using namespace rocks;
 using namespace rocks::rig_test;
 
+namespace rig_angles_tests_file {
+
 namespace {
 
 constexpr RigRotationOrder AllOrders[] = {RigRotationOrder::XYZ, RigRotationOrder::XZY,
@@ -117,3 +119,5 @@ TEST(RigAngles_GimbalKeepsTheFirstAxis) {
         }
     }
 }
+
+} // namespace rig_angles_tests_file

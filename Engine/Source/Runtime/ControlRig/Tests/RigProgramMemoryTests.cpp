@@ -6,6 +6,8 @@ using namespace rocks;
 using namespace rocks::rig_test;
 using rocks::test::NFailAllocator;
 
+namespace rig_program_memory_tests_file {
+
 namespace {
 
 // 배열, 요소, 상태, 겹친 반복, 속성이 모두 있는 프로그램을 적는다.
@@ -177,3 +179,5 @@ TEST(RigProgramMemory_RunsWithoutMemory) {
 
     CHECK(false);
 }
+
+} // namespace rig_program_memory_tests_file

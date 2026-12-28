@@ -19,6 +19,8 @@
 // 사슬을 비틀고 밀고 재는 노드다(Docs/Design/ControlRig 14.1절).
 namespace rocks::rig_nodes {
 
+namespace chain_shape_rig_nodes_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -270,8 +272,10 @@ constexpr RigNodeType Nodes[] = {
 
 } // namespace
 
+} // namespace chain_shape_rig_nodes_file
+
 Span<const RigNodeType> ChainShapeNodes() noexcept {
-    return Nodes;
+    return chain_shape_rig_nodes_file::Nodes;
 }
 
 } // namespace rocks::rig_nodes

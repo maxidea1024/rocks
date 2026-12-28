@@ -16,6 +16,8 @@
 // 여러 요소의 자세를 담고 섞고 되돌리는 노드다(Docs/Design/ControlRig 9.10절).
 namespace rocks::rig_nodes {
 
+namespace pose_rig_nodes_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -472,8 +474,10 @@ constexpr RigNodeType Nodes[] = {
 
 } // namespace
 
+} // namespace pose_rig_nodes_file
+
 Span<const RigNodeType> PoseNodes() noexcept {
-    return Nodes;
+    return pose_rig_nodes_file::Nodes;
 }
 
 } // namespace rocks::rig_nodes

@@ -6,6 +6,8 @@
 // 커브의 값을 읽고 쓰는 노드다(Docs/Design/ControlRig 9.6절).
 namespace rocks::rig_nodes {
 
+namespace curve_rig_nodes_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -58,8 +60,10 @@ constexpr RigNodeType Nodes[] = {
 
 } // namespace
 
+} // namespace curve_rig_nodes_file
+
 Span<const RigNodeType> CurveNodes() noexcept {
-    return Nodes;
+    return curve_rig_nodes_file::Nodes;
 }
 
 } // namespace rocks::rig_nodes

@@ -7,6 +7,8 @@
 using namespace rocks;
 using namespace rocks::rig_test;
 
+namespace rig_build_node_tests_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -56,13 +58,17 @@ RigAddControlProperties ControlOf(RigControlType type, bool hasMinimum = false,
 
 } // namespace
 
+} // namespace rig_build_node_tests_file
+
 namespace rocks::rig_test {
 
 Span<const StringView> BuildNodeTests() noexcept {
-    return BuildNodes;
+    return rig_build_node_tests_file::BuildNodes;
 }
 
 } // namespace rocks::rig_test
+
+namespace rig_build_node_tests_file {
 
 TEST(RigBuildNodes_OnlyConstructionBuilds) {
     for (const StringView key : BuildNodes) {
@@ -495,3 +501,5 @@ TEST(RigBuildNodes_ImportSurvivesFailedAllocations) {
 
     CHECK(failures > 4);
 }
+
+} // namespace rig_build_node_tests_file

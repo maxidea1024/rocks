@@ -17,6 +17,8 @@
 // 컨트롤의 값, 제한, 오프셋, 모양을 다루는 노드다(Docs/Design/ControlRig 9.4절).
 namespace rocks::rig_nodes {
 
+namespace control_rig_nodes_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -431,8 +433,10 @@ constexpr RigNodeType Nodes[] = {
 
 } // namespace
 
+} // namespace control_rig_nodes_file
+
 Span<const RigNodeType> ControlNodes() noexcept {
-    return Nodes;
+    return control_rig_nodes_file::Nodes;
 }
 
 } // namespace rocks::rig_nodes

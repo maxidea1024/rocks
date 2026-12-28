@@ -12,7 +12,7 @@ namespace {
 
 constexpr double One = 1.0;
 
-Span<const double> Single(const double& value) noexcept {
+Span<const double> OneNumber(const double& value) noexcept {
     return Span<const double>(&value, 1);
 }
 
@@ -54,7 +54,7 @@ TEST(ControlRigFunction_InputsKeepTheValueOfTheCall) {
     ToolsEnv env;
     REQUIRE(env.ready);
     CompileScene scene(env);
-    scene.AddVariable("v", RigValueType::Float, false, Single(One));
+    scene.AddVariable("v", RigValueType::Float, false, OneNumber(One));
     const double place[] = {1.0, 2.0, 3.0};
     scene.AddVariable("place", RigValueType::Vec3, false, place);
     FunctionGraph direct(scene, 1);
@@ -86,7 +86,7 @@ TEST(ControlRigFunction_OutputsKeepTheValueOfTheReturn) {
     ToolsEnv env;
     REQUIRE(env.ready);
     CompileScene scene(env);
-    scene.AddVariable("v", RigValueType::Float, false, Single(One));
+    scene.AddVariable("v", RigValueType::Float, false, OneNumber(One));
     FunctionGraph read(scene, 1);
     read.Output(11);
     // Function Output 뒤에 남은 줄은 이어서 돈다.
@@ -201,10 +201,10 @@ TEST(ControlRigFunction_LocalsStartOverAtEveryCall) {
     CompileScene scene(env);
     // 이름이 같은 rig의 변수와 섞이지 않는다.
     const double ten = 10.0;
-    scene.AddVariable("n", RigValueType::Float, false, Single(ten));
+    scene.AddVariable("n", RigValueType::Float, false, OneNumber(ten));
     FunctionGraph grow(scene, 1);
     const double start[] = {1.0, 2.0};
-    grow.Local("n", RigValueType::Float, false, Single(start[1]));
+    grow.Local("n", RigValueType::Float, false, OneNumber(start[1]));
     grow.Local("list", RigValueType::Float, true, start);
     grow.Local("unused", RigValueType::Transform);
     grow.Input(1, RigValueType::Bool);
@@ -303,7 +303,7 @@ TEST(ControlRigFunction_PureFunctionsAreValues) {
     }
 
     const double four = 4.0;
-    pure.Local("start", RigValueType::Float, false, Single(four));
+    pure.Local("start", RigValueType::Float, false, OneNumber(four));
     const Guid probe = pure.Add("Test.Probe");
     pure.Connect(pure.entry, PinKey(1), probe, "Value");
     const Guid add = pure.Add("Test.Add");
@@ -338,7 +338,7 @@ TEST(ControlRigFunction_InputsAreEvaluatedBeforeTheCall) {
     const Guid place = move.Step("Test.Place");
     const double bone = static_cast<double>(RigElementKind::Bone);
     const StringView hand = "hand";
-    scene.SetPinIn(move.graph, place, "Item", Single(bone), Span<const StringView>(&hand, 1));
+    scene.SetPinIn(move.graph, place, "Item", OneNumber(bone), Span<const StringView>(&hand, 1));
     const double nine[] = {9.0, 0.0, 0.0};
     scene.SetPinIn(move.graph, place, "Place", nine);
     move.Log(move.entry, PinKey(1));
@@ -364,10 +364,11 @@ TEST(ControlRigFunction_UnwrittenPinsUseTheDefaultOfTheFunction) {
     const double bone = static_cast<double>(RigElementKind::Bone);
     const StringView hand = "hand";
     const double list[] = {4.0, 5.0};
-    preset.Input(1, RigValueType::Float, false, Single(six));
-    preset.Input(2, RigValueType::Element, false, Single(bone), Span<const StringView>(&hand, 1));
+    preset.Input(1, RigValueType::Float, false, OneNumber(six));
+    preset.Input(2, RigValueType::Element, false, OneNumber(bone),
+                 Span<const StringView>(&hand, 1));
     preset.Input(3, RigValueType::Float, true, list);
-    preset.Output(11, RigValueType::Float, false, Single(six));
+    preset.Output(11, RigValueType::Float, false, OneNumber(six));
     preset.Output(12);
     const Guid place = preset.Step("Test.Place");
     preset.Connect(preset.entry, PinKey(2), place, "Item");

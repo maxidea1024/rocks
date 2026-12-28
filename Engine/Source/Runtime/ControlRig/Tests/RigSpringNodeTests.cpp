@@ -10,6 +10,8 @@
 using namespace rocks;
 using namespace rocks::rig_test;
 
+namespace rig_spring_node_tests_file {
+
 namespace {
 
 constexpr StringView SpringNodes[] = {"Rig.SpringIK", "Rig.SpringIKOverTime"};
@@ -136,13 +138,17 @@ const Transform3d Origin = Transform3d::Identity();
 
 } // namespace
 
+} // namespace rig_spring_node_tests_file
+
 namespace rocks::rig_test {
 
 Span<const StringView> SpringNodeTests() noexcept {
-    return SpringNodes;
+    return rig_spring_node_tests_file::SpringNodes;
 }
 
 } // namespace rocks::rig_test
+
+namespace rig_spring_node_tests_file {
 
 // 극의 면 안에서 굽은 사슬이면 스프링의 식만 남는다. 식을 따로 적어 견준다.
 TEST(RigSpringIk_FollowsTheSprings) {
@@ -562,3 +568,5 @@ TEST(RigSpringNodes_CheckTheSettings) {
         CHECK(given.GapTo(used) == 0.0);
     }
 }
+
+} // namespace rig_spring_node_tests_file

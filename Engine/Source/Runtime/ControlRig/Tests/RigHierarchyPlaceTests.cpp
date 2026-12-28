@@ -8,6 +8,8 @@
 using namespace rocks;
 using namespace rocks::rig_test;
 
+namespace rig_hierarchy_place_tests_file {
+
 namespace {
 
 constexpr RigPoseKind Poses[] = {RigPoseKind::Initial, RigPoseKind::Current};
@@ -345,3 +347,5 @@ TEST(RigHierarchyPlace_SetParentsFailsWhole) {
               rig.FirstParent(child.Value()) == first.Value());
     }
 }
+
+} // namespace rig_hierarchy_place_tests_file

@@ -6,6 +6,8 @@
 using namespace rocks;
 using namespace rocks::rig_test;
 
+namespace rig_program_link_tests_file {
+
 namespace {
 
 // 명령의 종류를 모두 쓰는 올바른 프로그램이다. 시험은 표의 수를 하나씩 틀리게 한다.
@@ -645,3 +647,5 @@ TEST(RigProgramLink_SurvivesRandomChanges) {
     // 둘 다 충분히 나와야 시험이 뜻이 있다.
     CHECK(linkedCount > 300 && linkedCount < 5000);
 }
+
+} // namespace rig_program_link_tests_file

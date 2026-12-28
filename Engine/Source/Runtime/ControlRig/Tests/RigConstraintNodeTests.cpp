@@ -14,6 +14,8 @@
 using namespace rocks;
 using namespace rocks::rig_test;
 
+namespace rig_constraint_node_tests_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -95,13 +97,17 @@ Transform3d Scaled(double x, double y, double z) noexcept {
 
 } // namespace
 
+} // namespace rig_constraint_node_tests_file
+
 namespace rocks::rig_test {
 
 Span<const StringView> ConstraintNodeTests() noexcept {
-    return Constraints;
+    return rig_constraint_node_tests_file::Constraints;
 }
 
 } // namespace rocks::rig_test
+
+namespace rig_constraint_node_tests_file {
 
 // 기대값은 UE의 시험에 적힌 것이다.
 TEST(RigConstraintNodes_MatchTheUeParentConstraint) {
@@ -444,3 +450,5 @@ TEST(RigConstraintNodes_ReportWhatTheyLeaveOut) {
     CHECK(IsFailure(math.Run(), RigNodeError::MissingElement, RigElementKey()));
     CHECK(GapOf(math.Output(0).Get<Transform3d>(), Turned(10.0, 20.0, 30.0, 5.0)) < 1.0e-12);
 }
+
+} // namespace rig_constraint_node_tests_file

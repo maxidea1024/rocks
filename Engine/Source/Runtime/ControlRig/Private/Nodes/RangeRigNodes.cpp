@@ -8,6 +8,8 @@
 // 반올림, 범위, 섞기, 수의 타입을 바꾸는 노드다(Docs/Design/ControlRig 10.2절).
 namespace rocks::rig_nodes {
 
+namespace range_rig_nodes_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -269,8 +271,10 @@ constexpr RigNodeType Nodes[] = {
 
 } // namespace
 
+} // namespace range_rig_nodes_file
+
 Span<const RigNodeType> RangeNodes() noexcept {
-    return Nodes;
+    return range_rig_nodes_file::Nodes;
 }
 
 } // namespace rocks::rig_nodes

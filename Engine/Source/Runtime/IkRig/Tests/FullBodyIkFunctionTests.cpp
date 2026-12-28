@@ -117,7 +117,7 @@ struct NodeBody {
     int32 nodeOf[BodyBone::Count] = {};
 };
 
-FullBodyIkLimit RandomLimit(RandomStream& random) noexcept {
+FullBodyIkLimit AnyLimit(RandomStream& random) noexcept {
     FullBodyIkLimit limit;
     limit.mode = static_cast<FullBodyIkLimitMode>(random.NextInt32InRange(0, 2));
     limit.minimum = -40.0f * random.NextFloat01();
@@ -153,9 +153,9 @@ struct RandomBody : BodyRig {
             FullBodyIkBone& bone = BoneSettings(RandomBone(random));
             bone.rotationStiffness = random.NextFloat01();
             bone.positionStiffness = random.NextFloat01() * 0.5f;
-            bone.limitX = RandomLimit(random);
-            bone.limitY = RandomLimit(random);
-            bone.limitZ = RandomLimit(random);
+            bone.limitX = AnyLimit(random);
+            bone.limitY = AnyLimit(random);
+            bone.limitZ = AnyLimit(random);
             bone.usesPreferredAngles = random.NextInt32InRange(0, 1) != 0;
             bone.preferredAngles = Vec3(10.0f, -20.0f, 30.0f);
         }

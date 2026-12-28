@@ -13,6 +13,8 @@
 using namespace rocks;
 using namespace rocks::rig_test;
 
+namespace rig_full_body_node_tests_file {
+
 namespace {
 
 constexpr StringView FullBodyNodes[] = {"Rig.FullBodyIK"};
@@ -150,13 +152,17 @@ RigNodeSettings Iterations(int32 count) noexcept {
 
 } // namespace
 
+} // namespace rig_full_body_node_tests_file
+
 namespace rocks::rig_test {
 
 Span<const StringView> FullBodyNodeTests() noexcept {
-    return FullBodyNodes;
+    return rig_full_body_node_tests_file::FullBodyNodes;
 }
 
 } // namespace rocks::rig_test
+
+namespace rig_full_body_node_tests_file {
 
 // 발을 바닥에 둔 채 두 손을 뻗으면 골반이 따라가고, 본은 벌어지지 않는다.
 TEST(RigFullBodyNodes_ReachWithEveryLimb) {
@@ -492,3 +498,5 @@ TEST(RigFullBodyNodes_RefuseBadSettings) {
     CHECK(behavior(2) == ErrorCode::None);
     CHECK(behavior(3) != ErrorCode::None);
 }
+
+} // namespace rig_full_body_node_tests_file

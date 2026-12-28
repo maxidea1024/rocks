@@ -7,6 +7,8 @@
 using namespace rocks;
 using namespace rocks::rig_test;
 
+namespace rig_program_history_tests_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -243,3 +245,5 @@ TEST(RigProgramHistory_RecoversWhenMemoryRunsOut) {
         CHECK(run().failureCount == 0 && wrote(2, 2));
     }
 }
+
+} // namespace rig_program_history_tests_file

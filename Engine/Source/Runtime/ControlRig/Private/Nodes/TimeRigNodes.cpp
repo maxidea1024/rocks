@@ -14,6 +14,8 @@
 // 시간과, 시간에 따라 변하는 값의 모양을 정하는 노드다(Docs/Design/ControlRig 10.8절).
 namespace rocks::rig_nodes {
 
+namespace time_rig_nodes_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -87,8 +89,10 @@ constexpr RigNodeType Nodes[] = {
 
 } // namespace
 
+} // namespace time_rig_nodes_file
+
 Span<const RigNodeType> TimeNodes() noexcept {
-    return Nodes;
+    return time_rig_nodes_file::Nodes;
 }
 
 } // namespace rocks::rig_nodes

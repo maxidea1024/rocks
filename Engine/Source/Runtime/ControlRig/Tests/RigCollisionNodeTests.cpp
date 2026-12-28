@@ -11,6 +11,8 @@
 using namespace rocks;
 using namespace rocks::rig_test;
 
+namespace rig_collision_node_tests_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -150,13 +152,17 @@ bool IsNear(const Vec3d& found, const Vec3d& expected, double tolerance = 1.0e-9
 
 } // namespace
 
+} // namespace rig_collision_node_tests_file
+
 namespace rocks::rig_test {
 
 Span<const StringView> CollisionNodeTests() noexcept {
-    return CollisionNodeNames;
+    return rig_collision_node_tests_file::CollisionNodeNames;
 }
 
 } // namespace rocks::rig_test
+
+namespace rig_collision_node_tests_file {
 
 // 핀과 속성이 물음에 그대로 간다.
 TEST(RigCollision_AsksWithThePins) {
@@ -273,6 +279,20 @@ TEST(RigCollision_RefusesPlacesThatAreNotFinite) {
     scene.input.rigToWorld.scale = Vec3d(1.0, 1.0, 1.0e10);
     scene.Input(Start).Get<Vec3d>() = Vec3d(0.0, 0.0, 1.0e300);
     CHECK(scene.Refuses(NotFinite));
+}
+
+TEST(RigCollision_RefusesSpheresThatAreTooLarge) {
+    TraceScene scene(SphereTrace);
+    scene.Input(Radius).Get<double>() = 1.0e9;
+    CHECK(scene.Hits());
+    for (const double wrong : {1.001e9, 1.0e39, 1.0e300}) {
+        scene.Input(Radius).Get<double>() = wrong;
+        CHECK(scene.Refuses(Invalid));
+    }
+
+    // 0 이하는 크기와 상관없이 선이다.
+    scene.Input(Radius).Get<double>() = -1.0e300;
+    CHECK(scene.Hits());
 }
 
 TEST(RigCollision_RefusesTracesThatAreTooLong) {
@@ -470,3 +490,5 @@ TEST(RigCollision_DoesNotAllocate) {
         CHECK(scene.counting.Attempts() == before);
     }
 }
+
+} // namespace rig_collision_node_tests_file

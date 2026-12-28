@@ -8,6 +8,8 @@
 using namespace rocks;
 using namespace rocks::rig_test;
 
+namespace control_rig_instance_tests_file {
+
 namespace {
 
 constexpr RigElementKind Bone = RigElementKind::Bone;
@@ -600,3 +602,5 @@ TEST(ControlRigInstance_SharedDataRunsOnManyThreads) {
         CHECK(runs[index].isDone && RunsTheSame(rigs[index], rigs[ThreadCount], scene.log));
     }
 }
+
+} // namespace control_rig_instance_tests_file

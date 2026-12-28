@@ -22,6 +22,8 @@
 // 스플라인을 만들고 읽는 노드다(Docs/Design/ControlRig 15장).
 namespace rocks::rig_nodes {
 
+namespace spline_rig_nodes_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -402,8 +404,10 @@ constexpr RigNodeType Nodes[] = {
 
 } // namespace
 
+} // namespace spline_rig_nodes_file
+
 Span<const RigNodeType> SplineNodes() noexcept {
-    return Nodes;
+    return spline_rig_nodes_file::Nodes;
 }
 
 } // namespace rocks::rig_nodes

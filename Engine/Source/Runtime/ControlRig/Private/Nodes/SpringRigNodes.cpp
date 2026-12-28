@@ -21,6 +21,8 @@
 // 사슬의 양끝을 붙들고 사이를 스프링으로 푸는 노드다(Docs/Design/ControlRig 14.2절).
 namespace rocks::rig_nodes {
 
+namespace spring_rig_nodes_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -296,8 +298,10 @@ constexpr RigNodeType Nodes[] = {
 
 } // namespace
 
+} // namespace spring_rig_nodes_file
+
 Span<const RigNodeType> SpringNodes() noexcept {
-    return Nodes;
+    return spring_rig_nodes_file::Nodes;
 }
 
 } // namespace rocks::rig_nodes

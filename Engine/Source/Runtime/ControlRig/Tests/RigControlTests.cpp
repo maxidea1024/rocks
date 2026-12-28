@@ -3,6 +3,8 @@
 using namespace rocks;
 using namespace rocks::rig_test;
 
+namespace rig_control_tests_file {
+
 namespace {
 
 RigControlLimit Between(double minimum, double maximum) noexcept {
@@ -318,3 +320,5 @@ TEST(RigControl_ChannelsKeepTheirValue) {
     settings.role = RigControlRole::Animated;
     CHECK(!scene.hierarchy.SetControlSettings(channel, settings));
 }
+
+} // namespace rig_control_tests_file

@@ -7,6 +7,8 @@
 using namespace rocks;
 using namespace rocks::rig_test;
 
+namespace rig_pose_reader_node_tests_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -93,13 +95,17 @@ bool IsNear(double found, double expected) noexcept {
 
 } // namespace
 
+} // namespace rig_pose_reader_node_tests_file
+
 namespace rocks::rig_test {
 
 Span<const StringView> PoseReaderNodeTests() noexcept {
-    return ReaderNodes;
+    return rig_pose_reader_node_tests_file::ReaderNodes;
 }
 
 } // namespace rocks::rig_test
+
+namespace rig_pose_reader_node_tests_file {
 
 // 기본값은 18도까지 1이고 36도에서 0이 된다. 어느 쪽으로 기울여도 같다.
 TEST(RigPoseReader_FallsOffWithTheAngle) {
@@ -288,3 +294,5 @@ TEST(RigPoseReader_ReportsWrongInputs) {
     spaced.Aim(SpaceItem, spaced.body);
     CHECK(spaced.Read() == 1.0);
 }
+
+} // namespace rig_pose_reader_node_tests_file

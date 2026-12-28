@@ -8,6 +8,8 @@
 using namespace rocks;
 using namespace rocks::rig_test;
 
+namespace rig_spatial_node_tests_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -327,13 +329,17 @@ constexpr NodeCase Cases[] = {
 
 } // namespace
 
+} // namespace rig_spatial_node_tests_file
+
 namespace rocks::rig_test {
 
 Span<const NodeCase> SpatialNodeCases() noexcept {
-    return Cases;
+    return rig_spatial_node_tests_file::Cases;
 }
 
 } // namespace rocks::rig_test
+
+namespace rig_spatial_node_tests_file {
 
 TEST(RigSpatialNodes_CasesGiveTheirResults) {
     uint32 index = 0;
@@ -341,3 +347,5 @@ TEST(RigSpatialNodes_CasesGiveTheirResults) {
         CheckCase(each, index++);
     }
 }
+
+} // namespace rig_spatial_node_tests_file

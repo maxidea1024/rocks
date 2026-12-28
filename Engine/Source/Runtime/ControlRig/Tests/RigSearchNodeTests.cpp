@@ -8,6 +8,8 @@
 using namespace rocks;
 using namespace rocks::rig_test;
 
+namespace rig_search_node_tests_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -42,13 +44,17 @@ struct SearchScene : RigNodeProbe {
 
 } // namespace
 
+} // namespace rig_search_node_tests_file
+
 namespace rocks::rig_test {
 
 Span<const StringView> SearchNodeTests() noexcept {
-    return SearchNodes;
+    return rig_search_node_tests_file::SearchNodes;
 }
 
 } // namespace rocks::rig_test
+
+namespace rig_search_node_tests_file {
 
 TEST(RigSearchNodes_ItemsByNameAndKind) {
     SearchScene scene("Rig.GetItems");
@@ -375,3 +381,5 @@ TEST(RigHierarchy_CollectFollowersMatchesTheParents) {
         }
     }
 }
+
+} // namespace rig_search_node_tests_file

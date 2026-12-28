@@ -10,6 +10,8 @@
 using namespace rocks;
 using namespace rocks::rig_test;
 
+namespace rig_name_node_tests_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -215,10 +217,12 @@ RigNodeError ErrorOf(const RigExecuteResult& result) noexcept {
 
 } // namespace
 
+} // namespace rig_name_node_tests_file
+
 namespace rocks::rig_test {
 
 bool HasNameNodeCase(StringView key) noexcept {
-    for (const NameCase& each : Cases) {
+    for (const rig_name_node_tests_file::NameCase& each : rig_name_node_tests_file::Cases) {
         if (each.key == key) {
             return true;
         }
@@ -228,6 +232,8 @@ bool HasNameNodeCase(StringView key) noexcept {
 }
 
 } // namespace rocks::rig_test
+
+namespace rig_name_node_tests_file {
 
 // 같은 입력으로 다시 돌려도, 다른 입력을 거쳐 돌아와도 같다.
 TEST(RigNameNodes_FollowTheTable) {
@@ -543,3 +549,5 @@ TEST(RigNameNodes_ConstructionDoesNotCountPerInstance) {
     CHECK(run(RigEvent::Construction, 100001).failureCount == 0);
     CHECK(run(RigEvent::Forward, 100000).failureCount == 0);
 }
+
+} // namespace rig_name_node_tests_file

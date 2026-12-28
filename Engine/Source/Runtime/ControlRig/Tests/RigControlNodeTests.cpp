@@ -6,6 +6,8 @@
 using namespace rocks;
 using namespace rocks::rig_test;
 
+namespace rig_control_node_tests_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -82,13 +84,17 @@ struct ControlNodeScene : RigNodeProbe {
 
 } // namespace
 
+} // namespace rig_control_node_tests_file
+
 namespace rocks::rig_test {
 
 Span<const StringView> ControlNodeTests() noexcept {
-    return ControlNodes;
+    return rig_control_node_tests_file::ControlNodes;
 }
 
 } // namespace rocks::rig_test
+
+namespace rig_control_node_tests_file {
 
 // 종류마다 맞는 타입으로 쓰고 읽으면 같은 값이고, 맞지 않으면 알리고 바꾸지 않는다.
 TEST(RigControlNodes_TypesMustMatch) {
@@ -359,3 +365,5 @@ TEST(RigControlNodes_ShapesAreForTheEditor) {
         CHECK(shapeOf(hide).isVisible == isVisible && shapeOf(hide).color == shape.color);
     }
 }
+
+} // namespace rig_control_node_tests_file

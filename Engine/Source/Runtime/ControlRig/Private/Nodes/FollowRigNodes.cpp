@@ -17,6 +17,8 @@
 // 목표를 뒤늦게 따라가는 노드다(Docs/Design/ControlRig 14.3절).
 namespace rocks::rig_nodes {
 
+namespace follow_rig_nodes_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -581,8 +583,10 @@ constexpr RigNodeType Nodes[] = {
 
 } // namespace
 
+} // namespace follow_rig_nodes_file
+
 Span<const RigNodeType> FollowNodes() noexcept {
-    return Nodes;
+    return follow_rig_nodes_file::Nodes;
 }
 
 } // namespace rocks::rig_nodes

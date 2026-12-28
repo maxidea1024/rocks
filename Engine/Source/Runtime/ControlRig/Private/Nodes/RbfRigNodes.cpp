@@ -21,6 +21,8 @@
 // 보기로 준 자세마다의 값을 가까움으로 섞는 노드다(Docs/Design/ControlRig 14.4절).
 namespace rocks::rig_nodes {
 
+namespace rbf_rig_nodes_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -421,8 +423,10 @@ constexpr RigNodeType Nodes[] = {WithState<RbfMemory>(
 
 } // namespace
 
+} // namespace rbf_rig_nodes_file
+
 Span<const RigNodeType> RbfNodes() noexcept {
-    return Nodes;
+    return rbf_rig_nodes_file::Nodes;
 }
 
 } // namespace rocks::rig_nodes

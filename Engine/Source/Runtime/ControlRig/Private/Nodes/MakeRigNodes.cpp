@@ -8,6 +8,8 @@
 // 성분을 값으로 묶고 값을 성분으로 나누는 노드다(Docs/Design/ControlRig 10.4절).
 namespace rocks::rig_nodes {
 
+namespace make_rig_nodes_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -138,8 +140,10 @@ constexpr RigNodeType Nodes[] = {
 
 } // namespace
 
+} // namespace make_rig_nodes_file
+
 Span<const RigNodeType> MakeNodes() noexcept {
-    return Nodes;
+    return make_rig_nodes_file::Nodes;
 }
 
 } // namespace rocks::rig_nodes

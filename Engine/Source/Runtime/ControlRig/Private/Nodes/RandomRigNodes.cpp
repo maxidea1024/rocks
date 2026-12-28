@@ -13,6 +13,8 @@
 // 난수와 소음의 노드다(Docs/Design/ControlRig 10.9절).
 namespace rocks::rig_nodes {
 
+namespace random_rig_nodes_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -283,8 +285,10 @@ constexpr RigNodeType Nodes[] = {
 
 } // namespace
 
+} // namespace random_rig_nodes_file
+
 Span<const RigNodeType> RandomNodes() noexcept {
-    return Nodes;
+    return random_rig_nodes_file::Nodes;
 }
 
 } // namespace rocks::rig_nodes

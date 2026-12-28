@@ -8,6 +8,8 @@
 using namespace rocks;
 using namespace rocks::rig_test;
 
+namespace rig_pose_node_tests_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -113,13 +115,17 @@ struct PoseScene : RigNodeProbe {
 
 } // namespace
 
+} // namespace rig_pose_node_tests_file
+
 namespace rocks::rig_test {
 
 Span<const StringView> PoseNodeTests() noexcept {
-    return PoseNodes;
+    return rig_pose_node_tests_file::PoseNodes;
 }
 
 } // namespace rocks::rig_test
+
+namespace rig_pose_node_tests_file {
 
 TEST(RigPoseNodes_GetStoresParentsFirst) {
     PoseScene scene("Rig.GetPose");
@@ -522,3 +528,5 @@ TEST(RigPoseNodes_SpendInstructions) {
     get.input.maxInstructions = 100000;
     CHECK(get.Run().isComplete && get.Pose().Size() == 307);
 }
+
+} // namespace rig_pose_node_tests_file

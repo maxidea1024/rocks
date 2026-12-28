@@ -20,6 +20,8 @@
 // 축을 목표로 돌리는 노드다(Docs/Design/ControlRig 13.5절).
 namespace rocks::rig_nodes {
 
+namespace aim_rig_nodes_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -299,8 +301,10 @@ constexpr RigNodeType Nodes[] = {
 
 } // namespace
 
+} // namespace aim_rig_nodes_file
+
 Span<const RigNodeType> AimNodes() noexcept {
-    return Nodes;
+    return aim_rig_nodes_file::Nodes;
 }
 
 } // namespace rocks::rig_nodes

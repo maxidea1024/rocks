@@ -15,6 +15,8 @@
 using namespace rocks;
 using namespace rocks::rig_test;
 
+namespace rig_harmonics_node_tests_file {
+
 namespace {
 
 constexpr StringView HarmonicsNodes[] = {"Rig.ItemHarmonics", "Rig.ChainWave", "Rig.ChainReach"};
@@ -170,13 +172,17 @@ bool Links(StringView key, StringView field, uint32 value) noexcept {
 
 } // namespace
 
+} // namespace rig_harmonics_node_tests_file
+
 namespace rocks::rig_test {
 
 Span<const StringView> HarmonicsNodeTests() noexcept {
-    return HarmonicsNodes;
+    return rig_harmonics_node_tests_file::HarmonicsNodes;
 }
 
 } // namespace rocks::rig_test
+
+namespace rig_harmonics_node_tests_file {
 
 // 물결은 적은 식 그대로이고 위상은 지난 시간만큼 나아간다. 첫 실행의 시간은 쓰지 않는다.
 TEST(RigWaveNodes_FollowTheFormula) {
@@ -521,3 +527,5 @@ TEST(RigChainMotionNodes_ChooseHowTheStateLasts) {
         CHECK((node->type.stateSize != 0) == each.hasState && node->type.stateUse == each.use);
     }
 }
+
+} // namespace rig_harmonics_node_tests_file

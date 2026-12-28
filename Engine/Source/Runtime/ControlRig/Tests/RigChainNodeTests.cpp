@@ -10,6 +10,8 @@
 using namespace rocks;
 using namespace rocks::rig_test;
 
+namespace rig_chain_node_tests_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -162,13 +164,17 @@ struct BranchScene : RigNodeProbe {
 
 } // namespace
 
+} // namespace rig_chain_node_tests_file
+
 namespace rocks::rig_test {
 
 Span<const StringView> ChainNodeTests() noexcept {
-    return ChainNodes;
+    return rig_chain_node_tests_file::ChainNodes;
 }
 
 } // namespace rocks::rig_test
+
+namespace rig_chain_node_tests_file {
 
 // 두 노드 모두 끝을 목표에 가져가고, 뿌리는 제자리이며, 본은 이어진 마디를 그대로 따라 돈다.
 TEST(RigChainNodes_ReachTheTarget) {
@@ -432,3 +438,5 @@ TEST(RigChainNodes_BranchBlendKeepsTheLengths) {
         CHECK(moved > 0.0 && (weight > 1.0e-3 || moved < 1.0e-3));
     }
 }
+
+} // namespace rig_chain_node_tests_file

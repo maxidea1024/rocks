@@ -4,6 +4,7 @@
 #include <AnimationGraph/AnimationUpdateContext.h>
 #include <AnimationGraph/Nodes/AnimationPoseNodeTable.h>
 #include <Collision/CollisionQuery.h>
+#include <World/Physics/ActorCollisionQuery.h>
 
 // 메시의 두 그래프가 평가할 때 충돌을 묻는 상대를 받는다(Docs/Design/ControlRig 17.1절).
 namespace rocks::test {
@@ -19,6 +20,8 @@ public:
     // 답이 맞은 평가와 물음의 수다. 틀리면 -1000부터다.
     static inline int32 evaluations = 0;
     static inline int32 queries = 0;
+    // 메시의 주인이다. 물음이 이 Actor에는 닿지 않아야 한다.
+    static inline ObjectHandle owner;
 
     static void Clear() noexcept {
         evaluations = 0;
@@ -43,7 +46,9 @@ private:
         CollisionTrace trace;
         trace.start = Vec3d(0.0, 0.0, 100.0);
         CollisionTraceHit hit;
-        if (query == nullptr || query->Trace(trace, hit) != CollisionTraceResult::Clear) {
+        if (query == nullptr || owner.IsNull() ||
+            static_cast<const ActorCollisionQuery*>(query)->IgnoredActor() != owner ||
+            query->Trace(trace, hit) != CollisionTraceResult::Clear) {
             return false;
         }
 
@@ -121,6 +126,10 @@ TEST(SkeletalMeshGraphCollision_BothGraphsCanAsk) {
         const MutableGraph graph = MakeAskingGraph(rig, nodes, isPostProcess);
         REQUIRE((graph && (isPostProcess ? rig.UsePost(graph) : rig.UseGraph(graph))));
         AskNode::Clear();
+        (void)rig.With([](SkeletalMeshComponent& c) noexcept {
+            AskNode::owner = c.GetOwner();
+            return true;
+        });
         REQUIRE(rig.Tick(ShortFrame));
         CHECK(rig.IsArm(isPostProcess ? ReferenceArm : AskedArm));
         CHECK(AskNode::evaluations > 0);

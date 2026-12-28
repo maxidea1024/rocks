@@ -7,6 +7,8 @@
 // 시간을 세고, 때가 되면 바뀌는 노드다(Docs/Design/ControlRig 14.3절).
 namespace rocks::rig_nodes {
 
+namespace clock_rig_nodes_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -272,8 +274,10 @@ constexpr RigNodeType Nodes[] = {
 
 } // namespace
 
+} // namespace clock_rig_nodes_file
+
 Span<const RigNodeType> ClockNodes() noexcept {
-    return Nodes;
+    return clock_rig_nodes_file::Nodes;
 }
 
 } // namespace rocks::rig_nodes

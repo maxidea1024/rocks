@@ -1,5 +1,6 @@
 #include <ControlRigTools/Tests/ControlRigCompileTestScene.h>
 
+#include <Collision/CollisionQuery.h>
 #include <ControlRig/RigNodeRegistry.h>
 #include <ControlRig/RigProgramTables.h>
 #include <ControlRigTools/ControlRigConstantProperties.generated.h>
@@ -389,4 +390,46 @@ TEST(ControlRigValueNodes_PosesHaveNoWrittenValue) {
     scene.SetNumber(parts, "PoseItem", 1.0);
     scene.Log(parts, "CurveValue");
     CHECK(scene.FailsWith(Code::InvalidPinValue, parts, "PoseItem"));
+}
+
+namespace {
+
+// 물을 때마다 하나씩 높은 곳에 닿는다.
+class RisingQuery final : public CollisionQuery {
+public:
+    CollisionTraceResult Trace(const CollisionTrace&,
+                               CollisionTraceHit& hit) const noexcept override {
+        ++count;
+        hit.position = Vec3d(0.0, 0.0, static_cast<double>(count));
+        hit.center = hit.position;
+        hit.normal = Vec3d(0.0, 0.0, 1.0);
+        return CollisionTraceResult::Hit;
+    }
+
+    mutable uint32 count = 0;
+};
+
+} // namespace
+
+// 한 블록에서는 출력을 여럿 써도 한 번만 묻고, 반복의 몸통에서는 차례마다 묻는다.
+TEST(ControlRigValueNodes_TracesAskOncePerBlock) {
+    EngineNodesEnv env;
+    REQUIRE(env.ready);
+    const RisingQuery query;
+    CompileScene scene(env);
+    scene.collision = &query;
+    const Guid trace = scene.Add("Rig.LineTrace");
+    scene.Log(trace, "Position.Z");
+    scene.Log(trace, "Normal.Z");
+    scene.Log(trace, "Position.Z");
+    const Guid loop = scene.Step(ControlRigForLoopNodeKey);
+    scene.SetNumber(loop, "Count", 2.0);
+    scene.From(loop, "Body");
+    const Guid each = scene.Add("Rig.LineTrace");
+    scene.Log(each, "Position.Z");
+    scene.Log(each, "Position.Z");
+    REQUIRE(scene.Start());
+    CHECK(scene.Logs(1.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0));
+    CHECK(query.count == 3);
+    CHECK(scene.Logs(4.0, 1.0, 4.0, 5.0, 5.0, 6.0, 6.0));
 }

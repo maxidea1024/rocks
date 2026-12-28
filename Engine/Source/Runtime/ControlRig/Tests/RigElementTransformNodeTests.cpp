@@ -6,6 +6,8 @@
 using namespace rocks;
 using namespace rocks::rig_test;
 
+namespace rig_element_transform_node_tests_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -69,13 +71,17 @@ struct TransformNodeScene : RigNodeProbe {
 
 } // namespace
 
+} // namespace rig_element_transform_node_tests_file
+
 namespace rocks::rig_test {
 
 Span<const StringView> ElementTransformNodeTests() noexcept {
-    return TransformNodes;
+    return rig_element_transform_node_tests_file::TransformNodes;
 }
 
 } // namespace rocks::rig_test
+
+namespace rig_element_transform_node_tests_file {
 
 TEST(RigTransformNodes_ReadEverySpaceAndPose) {
     TransformNodeScene scene("Rig.GetTransform");
@@ -593,3 +599,5 @@ TEST(RigTransformNodes_WorldAndRigSpaceComeBack) {
         }
     }
 }
+
+} // namespace rig_element_transform_node_tests_file

@@ -13,6 +13,8 @@
 // 요소와 요소의 배열을 다루는 노드다(Docs/Design/ControlRig 9.7절).
 namespace rocks::rig_nodes {
 
+namespace item_rig_nodes_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -242,8 +244,10 @@ constexpr RigNodeType Nodes[] = {
 
 } // namespace
 
+} // namespace item_rig_nodes_file
+
 Span<const RigNodeType> ItemNodes() noexcept {
-    return Nodes;
+    return item_rig_nodes_file::Nodes;
 }
 
 } // namespace rocks::rig_nodes

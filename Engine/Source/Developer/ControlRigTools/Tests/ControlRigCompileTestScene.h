@@ -169,6 +169,7 @@ struct CompileScene : GraphScene {
     RigExecuteResult Run(RigEvent event = RigEvent::Forward, StringView name = {}) noexcept {
         RigExecuteInput input;
         input.deltaSeconds = 0.25;
+        input.collision = collision;
         const uint32 index = program->FindEvent(event, name.IsEmpty() ? Name() : env.N(name));
         CHECK(index != RigProgram::NoIndex);
         RigExecuteResult result = runner.Execute(index, input);
@@ -262,6 +263,7 @@ struct CompileScene : GraphScene {
 
     ControlRigDebugNodes debugNodes = ControlRigDebugNodes::Keep;
     const ControlRigFunctionSource* functions = nullptr;
+    const CollisionQuery* collision = nullptr;
     Array<ControlRigVariable> variables;
     RigHierarchy hierarchy;
     RigHierarchyBuilder builder;

@@ -16,6 +16,8 @@
 // 긴 사슬을 목표로 끌고 가는 노드다(Docs/Design/ControlRig 13.7절).
 namespace rocks::rig_nodes {
 
+namespace chain_rig_nodes_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -415,8 +417,10 @@ constexpr RigNodeType Nodes[] = {
 
 } // namespace
 
+} // namespace chain_rig_nodes_file
+
 Span<const RigNodeType> ChainNodes() noexcept {
-    return Nodes;
+    return chain_rig_nodes_file::Nodes;
 }
 
 } // namespace rocks::rig_nodes

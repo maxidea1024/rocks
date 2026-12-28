@@ -9,7 +9,7 @@ namespace rocks {
 class World;
 
 // CollisionQuery를 World의 장면 질의로 답한다(Docs/Design/ControlRig 17.2절). actor의 body에는 닿지
-// 않는다. 물리 장면이 없는 World면 늘 Clear다.
+// 않는다. 물리 장면이 없는 World면 닿는 것이 없다.
 //
 // 고르는 값이 잘못됐으면 World에 묻지 않고 InvalidFilter다: 충돌 profile 표에 없는 이름, 물체
 // 종류가 하나도 없는 목록(질의 채널만 든 것도). LineTraceFirst는 이때 WorldStatic 채널로 묻는데,
@@ -29,6 +29,11 @@ public:
 
     CollisionTraceResult Trace(const CollisionTrace& trace,
                                CollisionTraceHit& hit) const noexcept override;
+
+    // 닿지 않을 Actor다.
+    ObjectHandle IgnoredActor() const noexcept {
+        return actor_;
+    }
 
 private:
     const World& world_;

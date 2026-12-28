@@ -9,6 +9,8 @@
 using namespace rocks;
 using namespace rocks::rig_test;
 
+namespace rig_debug_node_tests_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -157,13 +159,17 @@ struct DebugProbe : RigNodeProbe {
 
 } // namespace
 
+} // namespace rig_debug_node_tests_file
+
 namespace rocks::rig_test {
 
 Span<const StringView> DebugNodeTests() noexcept {
-    return DebugNodeKeys;
+    return rig_debug_node_tests_file::DebugNodeKeys;
 }
 
 } // namespace rocks::rig_test
+
+namespace rig_debug_node_tests_file {
 
 TEST(RigDebugNodes_AreMarkedForRemoval) {
     uint32 count = 0;
@@ -660,3 +666,5 @@ TEST(RigDebugNodes_DoNotAllocate) {
         CHECK(probe.counting.Attempts() == before);
     }
 }
+
+} // namespace rig_debug_node_tests_file

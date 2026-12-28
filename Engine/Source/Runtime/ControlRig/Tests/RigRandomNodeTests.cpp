@@ -7,6 +7,8 @@
 using namespace rocks;
 using namespace rocks::rig_test;
 
+namespace rig_random_node_tests_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -110,13 +112,17 @@ struct NestedRandomLoop : RigProgramScene {
 
 } // namespace
 
+} // namespace rig_random_node_tests_file
+
 namespace rocks::rig_test {
 
 Span<const StringView> RandomNodeTests() noexcept {
-    return RandomNodeKeys;
+    return rig_random_node_tests_file::RandomNodeKeys;
 }
 
 } // namespace rocks::rig_test
+
+namespace rig_random_node_tests_file {
 
 TEST(RigRandomNodes_TheSameSeedGivesTheSameSequence) {
     RandomProbe first;
@@ -462,3 +468,5 @@ TEST(RigNoiseNodes_WrongInputsAreReported) {
     CHECK(IsFailure(probe.Run(), NotFinite, RigElementKey()));
     CHECK(probe.Output(0).Get<Vec3d>() == Vec3d::Zero());
 }
+
+} // namespace rig_random_node_tests_file

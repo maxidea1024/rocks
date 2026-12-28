@@ -6,6 +6,8 @@
 // 길이, 방향, 벡터 둘의 관계를 구하는 노드다(Docs/Design/ControlRig 10.3절).
 namespace rocks::rig_nodes {
 
+namespace vector_rig_nodes_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -280,8 +282,10 @@ constexpr RigNodeType Nodes[] = {
 
 } // namespace
 
+} // namespace vector_rig_nodes_file
+
 Span<const RigNodeType> VectorNodes() noexcept {
-    return Nodes;
+    return vector_rig_nodes_file::Nodes;
 }
 
 } // namespace rocks::rig_nodes

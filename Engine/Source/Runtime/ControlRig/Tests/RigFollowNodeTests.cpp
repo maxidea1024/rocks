@@ -7,6 +7,8 @@
 using namespace rocks;
 using namespace rocks::rig_test;
 
+namespace rig_follow_node_tests_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -100,13 +102,17 @@ RigNodeSettings AlphaSettings(bool mapsRange, bool clamps, bool interpolates) no
 
 } // namespace
 
+} // namespace rig_follow_node_tests_file
+
 namespace rocks::rig_test {
 
 Span<const StringView> FollowNodeTests() noexcept {
-    return FollowNodes;
+    return rig_follow_node_tests_file::FollowNodes;
 }
 
 } // namespace rocks::rig_test
+
+namespace rig_follow_node_tests_file {
 
 TEST(RigDamp_LeavesAShareOfTheDistance) {
     for (const uint32 frames : {1u, 3u, 100u}) {
@@ -494,3 +500,5 @@ TEST(RigAlphaInterpolate_AcceptsEmptyRanges) {
     probe.Give(0, Amount(NotNumber));
     CHECK(probe.Fails(0.1, NotFinite));
 }
+
+} // namespace rig_follow_node_tests_file

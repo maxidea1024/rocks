@@ -10,6 +10,8 @@
 // 값을 쌓거나 앞 실행의 값과 견주는 노드다(Docs/Design/ControlRig 14.3절).
 namespace rocks::rig_nodes {
 
+namespace accumulate_rig_nodes_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -227,8 +229,10 @@ constexpr RigNodeType Nodes[] = {
 
 } // namespace
 
+} // namespace accumulate_rig_nodes_file
+
 Span<const RigNodeType> AccumulateNodes() noexcept {
-    return Nodes;
+    return accumulate_rig_nodes_file::Nodes;
 }
 
 } // namespace rocks::rig_nodes

@@ -10,6 +10,8 @@
 using namespace rocks;
 using namespace rocks::rig_test;
 
+namespace rig_value_tests_file {
+
 namespace {
 
 constexpr double Nan = platform::PlatformMath::QuietNaN<double>();
@@ -218,3 +220,5 @@ TEST(RigArray_KeepsContentWhenMemoryRunsOut) {
     failing.FailFromAttempt(1);
     CHECK(array.CopyFrom(large) && array.Count() == 500);
 }
+
+} // namespace rig_value_tests_file

@@ -10,6 +10,8 @@
 using namespace rocks;
 using namespace rocks::rig_test;
 
+namespace rig_rbf_node_tests_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -148,13 +150,17 @@ void CheckTwoWeights(RbfProbe& probe, Kernel kernel, double radius, double first
 
 } // namespace
 
+} // namespace rig_rbf_node_tests_file
+
 namespace rocks::rig_test {
 
 Span<const StringView> RbfNodeTests() noexcept {
-    return RbfNodes;
+    return rig_rbf_node_tests_file::RbfNodes;
 }
 
 } // namespace rocks::rig_test
+
+namespace rig_rbf_node_tests_file {
 
 // 목표 위에서는 그 값 그대로고 다른 목표의 가중은 0이다.
 TEST(RigRbf_GivesTheValueOnATarget) {
@@ -499,3 +505,5 @@ TEST(RigRbf_ChangesSmoothly) {
         }
     }
 }
+
+} // namespace rig_rbf_node_tests_file

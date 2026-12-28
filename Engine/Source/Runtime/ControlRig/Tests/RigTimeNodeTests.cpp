@@ -14,6 +14,8 @@
 using namespace rocks;
 using namespace rocks::rig_test;
 
+namespace rig_time_node_tests_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -184,13 +186,17 @@ bool MatchesCurve(const TangentCurve& curve, const RigNodeSettings& settings) no
 
 } // namespace
 
+} // namespace rig_time_node_tests_file
+
 namespace rocks::rig_test {
 
 Span<const StringView> TimeNodeTests() noexcept {
-    return TimeNodes;
+    return rig_time_node_tests_file::TimeNodes;
 }
 
 } // namespace rocks::rig_test
+
+namespace rig_time_node_tests_file {
 
 TEST(RigTimeNodes_GiveTheTimesOfTheUpdate) {
     RigNodeProbe elapsed("Rig.DeltaSeconds", Type::Float);
@@ -391,3 +397,5 @@ TEST(RigTimeNodes_WrongCurvesAreRefused) {
     curve.defaultValue = Marker;
     CHECK(refusesNotFinite(records.Save(curve)));
 }
+
+} // namespace rig_time_node_tests_file

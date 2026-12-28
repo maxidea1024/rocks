@@ -4,6 +4,8 @@
 using namespace rocks;
 using namespace rocks::rig_test;
 
+namespace rig_value_node_tests_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -378,17 +380,21 @@ constexpr NodeCase EqualCases[] = {
 
 } // namespace
 
+} // namespace rig_value_node_tests_file
+
 namespace rocks::rig_test {
 
 Span<const NodeCase> ValueNodeCases() noexcept {
-    return Cases;
+    return rig_value_node_tests_file::Cases;
 }
 
 Span<const NodeCase> EqualNodeCases() noexcept {
-    return EqualCases;
+    return rig_value_node_tests_file::EqualCases;
 }
 
 } // namespace rocks::rig_test
+
+namespace rig_value_node_tests_file {
 
 TEST(RigValueNodes_CasesGiveTheirResults) {
     uint32 index = 0;
@@ -455,3 +461,5 @@ TEST(RigValueNodes_LimitsThatAreNotNumbersAreReported) {
         CheckCase(each, index++);
     }
 }
+
+} // namespace rig_value_node_tests_file

@@ -10,6 +10,8 @@
 using namespace rocks;
 using namespace rocks::rig_test;
 
+namespace rig_list_transform_node_tests_file {
+
 namespace {
 
 constexpr StringView ListNodes[] = {"Rig.DistributeRotation", "Rig.ModifyTransforms"};
@@ -93,13 +95,17 @@ constexpr RigModifyMode Modes[] = {RigModifyMode::OverrideLocal, RigModifyMode::
 
 } // namespace
 
+} // namespace rig_list_transform_node_tests_file
+
 namespace rocks::rig_test {
 
 Span<const StringView> ListTransformNodeTests() noexcept {
-    return ListNodes;
+    return rig_list_transform_node_tests_file::ListNodes;
 }
 
 } // namespace rocks::rig_test
+
+namespace rig_list_transform_node_tests_file {
 
 // 비율을 적지 않으면 회전을 고르게 놓고 사이를 섞는다. 회전은 요소의 local 뒤에 곱한다.
 TEST(RigDistributeRotation_SpreadsEvenly) {
@@ -383,3 +389,5 @@ TEST(RigModifyTransforms_RefuseAnUnknownMode) {
     CHECK(link(3));
     CHECK(!link(4));
 }
+
+} // namespace rig_list_transform_node_tests_file

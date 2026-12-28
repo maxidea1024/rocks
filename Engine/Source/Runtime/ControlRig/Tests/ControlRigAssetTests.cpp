@@ -12,6 +12,8 @@
 using namespace rocks;
 using namespace rocks::rig_test;
 
+namespace control_rig_asset_tests_file {
+
 namespace {
 
 constexpr uint64 RigNumber = 0x435452;
@@ -120,3 +122,5 @@ TEST(ControlRigAsset_KeepsValuesThroughSaving) {
             detail::ValueSame<Array<ControlRigElement>>::Same(loaded->elements, source->elements));
     }
 }
+
+} // namespace control_rig_asset_tests_file

@@ -6,6 +6,8 @@ using namespace rocks;
 using namespace rocks::rig_test;
 using rocks::test::NFailAllocator;
 
+namespace rig_metadata_tests_file {
+
 namespace {
 
 void SetNumber(RigHierarchy& rig, uint32 element, Name name, double value) noexcept {
@@ -211,3 +213,5 @@ TEST(RigMetadata_KeepsContentWhenMemoryRunsOut) {
 
     CHECK(attempt > 1);
 }
+
+} // namespace rig_metadata_tests_file

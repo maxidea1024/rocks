@@ -20,6 +20,8 @@
 // 사슬을 곡선에 놓는 노드다(Docs/Design/ControlRig 14.1, 15.5절).
 namespace rocks::rig_nodes {
 
+namespace curve_chain_rig_nodes_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -350,8 +352,10 @@ constexpr RigNodeType Nodes[] = {
 
 } // namespace
 
+} // namespace curve_chain_rig_nodes_file
+
 Span<const RigNodeType> CurveChainNodes() noexcept {
-    return Nodes;
+    return curve_chain_rig_nodes_file::Nodes;
 }
 
 } // namespace rocks::rig_nodes

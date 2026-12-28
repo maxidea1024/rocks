@@ -14,6 +14,8 @@
 // 만들기 이벤트에서 컨트롤을 더하는 노드다(Docs/Design/ControlRig 9.9절).
 namespace rocks::rig_nodes {
 
+namespace add_control_rig_nodes_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -290,8 +292,10 @@ constexpr RigNodeType Nodes[] = {
 
 } // namespace
 
+} // namespace add_control_rig_nodes_file
+
 Span<const RigNodeType> AddControlNodes() noexcept {
-    return Nodes;
+    return add_control_rig_nodes_file::Nodes;
 }
 
 } // namespace rocks::rig_nodes

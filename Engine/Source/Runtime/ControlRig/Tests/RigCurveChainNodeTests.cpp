@@ -10,6 +10,8 @@
 using namespace rocks;
 using namespace rocks::rig_test;
 
+namespace rig_curve_chain_node_tests_file {
+
 namespace {
 
 constexpr StringView CurveNodes[] = {"Rig.FitChainOnCurve"};
@@ -143,13 +145,17 @@ constexpr Curve Line{{{0.0, 0.0, 0.0}, {20.0, 0.0, 0.0}, {40.0, 0.0, 0.0}, {60.0
 
 } // namespace
 
+} // namespace rig_curve_chain_node_tests_file
+
 namespace rocks::rig_test {
 
 Span<const StringView> CurveChainNodeTests() noexcept {
-    return CurveNodes;
+    return rig_curve_chain_node_tests_file::CurveNodes;
 }
 
 } // namespace rocks::rig_test
+
+namespace rig_curve_chain_node_tests_file {
 
 // 늘이는 사슬은 양끝에 정확히 닿고, 사이는 길이의 비율대로 놓인다.
 TEST(RigFitChain_StretchedCoversTheCurve) {
@@ -443,3 +449,5 @@ TEST(RigFitChain_RejectsBadInput) {
         CHECK(!link(field, 2));
     }
 }
+
+} // namespace rig_curve_chain_node_tests_file

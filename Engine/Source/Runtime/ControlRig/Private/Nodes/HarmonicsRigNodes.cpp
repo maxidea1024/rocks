@@ -27,6 +27,8 @@
 // 여러 요소를 물결치게 하고 목표 쪽으로 기울이는 노드다(Docs/Design/ControlRig 14.2절).
 namespace rocks::rig_nodes {
 
+namespace harmonics_rig_nodes_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -372,8 +374,10 @@ constexpr RigNodeType Nodes[] = {
 
 } // namespace
 
+} // namespace harmonics_rig_nodes_file
+
 Span<const RigNodeType> HarmonicsNodes() noexcept {
-    return Nodes;
+    return harmonics_rig_nodes_file::Nodes;
 }
 
 } // namespace rocks::rig_nodes

@@ -10,6 +10,8 @@
 // 만들기 이벤트에서 요소를 더하고 빼고 부모를 정하는 노드다(Docs/Design/ControlRig 9.9절).
 namespace rocks::rig_nodes {
 
+namespace build_rig_nodes_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -224,8 +226,10 @@ constexpr RigNodeType Nodes[] = {
 
 } // namespace
 
+} // namespace build_rig_nodes_file
+
 Span<const RigNodeType> BuildNodes() noexcept {
-    return Nodes;
+    return build_rig_nodes_file::Nodes;
 }
 
 } // namespace rocks::rig_nodes

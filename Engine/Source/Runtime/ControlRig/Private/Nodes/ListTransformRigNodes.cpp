@@ -20,6 +20,8 @@
 // 여러 요소를 한꺼번에 돌리고 고치는 노드다(Docs/Design/ControlRig 14.1절).
 namespace rocks::rig_nodes {
 
+namespace list_transform_rig_nodes_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -226,8 +228,10 @@ constexpr RigNodeType Nodes[] = {
 
 } // namespace
 
+} // namespace list_transform_rig_nodes_file
+
 Span<const RigNodeType> ListTransformNodes() noexcept {
-    return Nodes;
+    return list_transform_rig_nodes_file::Nodes;
 }
 
 } // namespace rocks::rig_nodes

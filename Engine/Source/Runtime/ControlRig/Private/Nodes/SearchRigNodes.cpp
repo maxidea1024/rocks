@@ -8,6 +8,8 @@
 // 계층에서 요소를 찾는 노드다(Docs/Design/ControlRig 9.7절).
 namespace rocks::rig_nodes {
 
+namespace search_rig_nodes_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -222,8 +224,10 @@ constexpr RigNodeType Nodes[] = {
 
 } // namespace
 
+} // namespace search_rig_nodes_file
+
 Span<const RigNodeType> SearchNodes() noexcept {
-    return Nodes;
+    return search_rig_nodes_file::Nodes;
 }
 
 } // namespace rocks::rig_nodes

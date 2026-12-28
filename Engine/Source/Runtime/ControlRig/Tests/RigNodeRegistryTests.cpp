@@ -8,6 +8,8 @@
 using namespace rocks;
 using namespace rocks::rig_test;
 
+namespace rig_node_registry_tests_file {
+
 namespace {
 
 RigNodeType AddNode() noexcept {
@@ -404,3 +406,5 @@ TEST(RigNodeRegistry_DebugNodesGiveNoValues) {
               type.pins = OutputPins;
           }) == ErrorCode::None);
 }
+
+} // namespace rig_node_registry_tests_file

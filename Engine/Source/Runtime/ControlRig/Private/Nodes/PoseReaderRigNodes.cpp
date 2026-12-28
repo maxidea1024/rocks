@@ -13,6 +13,8 @@
 // 요소가 정한 방향에 얼마나 가까운지 읽는 노드다(Docs/Design/ControlRig 14.4절).
 namespace rocks::rig_nodes {
 
+namespace pose_reader_rig_nodes_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -208,8 +210,10 @@ constexpr RigNodeType Nodes[] = {
 
 } // namespace
 
+} // namespace pose_reader_rig_nodes_file
+
 Span<const RigNodeType> PoseReaderNodes() noexcept {
-    return Nodes;
+    return pose_reader_rig_nodes_file::Nodes;
 }
 
 } // namespace rocks::rig_nodes

@@ -5,6 +5,8 @@
 using namespace rocks;
 using namespace rocks::rig_test;
 
+namespace rig_program_state_tests_file {
+
 namespace {
 
 // Test.Count를 부르고 결과를 적는다.
@@ -266,3 +268,5 @@ TEST(RigProgramState_CachesPastTheLimitAreEmpty) {
     CHECK(scene.Run().failureCount == 0);
     CHECK(scene.Variable("last").Get<double>() == -1.0);
 }
+
+} // namespace rig_program_state_tests_file

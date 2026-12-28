@@ -11,6 +11,8 @@
 // 평면, 반직선, 상자의 노드다(Docs/Design/ControlRig 10.5절).
 namespace rocks::rig_nodes {
 
+namespace geometry_rig_nodes_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -364,8 +366,10 @@ constexpr RigNodeType Nodes[] = {
 
 } // namespace
 
+} // namespace geometry_rig_nodes_file
+
 Span<const RigNodeType> GeometryNodes() noexcept {
-    return Nodes;
+    return geometry_rig_nodes_file::Nodes;
 }
 
 } // namespace rocks::rig_nodes

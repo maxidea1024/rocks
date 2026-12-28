@@ -6,6 +6,8 @@
 using namespace rocks;
 using namespace rocks::rig_test;
 
+namespace rig_parent_node_tests_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -70,13 +72,17 @@ void SetWeights(ParentNodeScene& scene, Values... values) noexcept {
 
 } // namespace
 
+} // namespace rig_parent_node_tests_file
+
 namespace rocks::rig_test {
 
 Span<const StringView> ParentNodeTests() noexcept {
-    return ParentNodes;
+    return rig_parent_node_tests_file::ParentNodes;
 }
 
 } // namespace rocks::rig_test
+
+namespace rig_parent_node_tests_file {
 
 TEST(RigParentNodes_SwitchFollowsOneParent) {
     for (const bool keepsGlobal : {true, false}) {
@@ -367,3 +373,5 @@ TEST(RigCurveNodes_SetReadAndUnset) {
     CHECK(unset.hierarchy.SetCurveValue(unset.smile, 1.0));
     CHECK(unset.Run().failureCount == 0 && !unset.hierarchy.HasCurveValue(unset.smile));
 }
+
+} // namespace rig_parent_node_tests_file

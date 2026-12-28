@@ -20,7 +20,7 @@ Checked Failed(Problem problem, const ControlRigGraphPin& at) noexcept {
     return Checked::Success(ControlRigValueOrder::Found{problem, at});
 }
 
-bool Contains(Span<const Name> names, Name name) noexcept {
+bool HasPinName(Span<const Name> names, Name name) noexcept {
     for (const Name each : names) {
         if (each == name) {
             return true;
@@ -109,7 +109,7 @@ Checked ControlRigValueOrder::CheckOutput(const Output& output, Span<const Name>
         }
 
         for (const ControlRigGraphPin& pin : passed) {
-            if (pin.node == node_.node && Contains(inputs, pin.pin)) {
+            if (pin.node == node_.node && HasPinName(inputs, pin.pin)) {
                 return Failed(Problem::OutputFeedsInput, pin);
             }
         }

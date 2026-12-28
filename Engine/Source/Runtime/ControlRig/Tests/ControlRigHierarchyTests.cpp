@@ -7,6 +7,8 @@
 using namespace rocks;
 using namespace rocks::rig_test;
 using rocks::test::NFailAllocator;
+
+namespace control_rig_hierarchy_tests_file {
 using Kind = ControlRigProblem::Kind;
 
 namespace {
@@ -399,3 +401,5 @@ TEST(ControlRigValue_ReadsEveryType) {
         }
     }
 }
+
+} // namespace control_rig_hierarchy_tests_file

@@ -8,6 +8,8 @@
 // 참·거짓과 비교의 노드다(Docs/Design/ControlRig 10.4절).
 namespace rocks::rig_nodes {
 
+namespace logic_rig_nodes_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -214,8 +216,10 @@ constexpr RigNodeType Nodes[] = {
 
 } // namespace
 
+} // namespace logic_rig_nodes_file
+
 Span<const RigNodeType> LogicNodes() noexcept {
-    return Nodes;
+    return logic_rig_nodes_file::Nodes;
 }
 
 } // namespace rocks::rig_nodes

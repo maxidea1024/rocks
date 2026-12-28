@@ -6,6 +6,8 @@
 using namespace rocks;
 using namespace rocks::rig_test;
 
+namespace rig_accumulate_node_tests_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -25,13 +27,17 @@ Transform3d PositiveValue(SpatialRandom& random) noexcept {
 
 } // namespace
 
+} // namespace rig_accumulate_node_tests_file
+
 namespace rocks::rig_test {
 
 Span<const StringView> AccumulateNodeTests() noexcept {
-    return AccumulateNodes;
+    return rig_accumulate_node_tests_file::AccumulateNodes;
 }
 
 } // namespace rocks::rig_test
+
+namespace rig_accumulate_node_tests_file {
 
 // 첫 실행은 Start이고 지난 시간을 쓰지 않는다. 멈춘 동안에는 그대로다.
 TEST(RigAccumulate_AddsEachUpdateOrEachSecond) {
@@ -271,3 +277,5 @@ TEST(RigAccumulateNodes_KeepBadValuesOut) {
         CHECK(probe.Take(1).translation == Vec3d(1.0, 2.0, 3.0));
     }
 }
+
+} // namespace rig_accumulate_node_tests_file

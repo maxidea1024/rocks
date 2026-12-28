@@ -8,6 +8,8 @@
 using namespace rocks;
 using namespace rocks::rig_test;
 
+namespace rig_array_node_tests_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -413,13 +415,17 @@ constexpr StringView ModelNodes[] = {
 
 } // namespace
 
+} // namespace rig_array_node_tests_file
+
 namespace rocks::rig_test {
 
 Span<const StringView> ArrayModelNodes() noexcept {
-    return ModelNodes;
+    return rig_array_node_tests_file::ModelNodes;
 }
 
 } // namespace rocks::rig_test
+
+namespace rig_array_node_tests_file {
 
 TEST(RigArrayNodes_ReadingFollowsTheModel) {
     ArrayRandom random(31);
@@ -705,3 +711,5 @@ TEST(RigArrayNodes_SettleWithoutAllocations) {
         CHECK(probe.counting.Attempts() == before);
     }
 }
+
+} // namespace rig_array_node_tests_file

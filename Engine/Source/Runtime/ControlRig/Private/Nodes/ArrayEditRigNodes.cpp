@@ -8,6 +8,8 @@
 // 변수의 배열을 제자리에서 고치는 노드다(Docs/Design/ControlRig 10.6절).
 namespace rocks::rig_nodes {
 
+namespace array_edit_rig_nodes_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -184,8 +186,10 @@ constexpr RigNodeType Nodes[] = {
 
 } // namespace
 
+} // namespace array_edit_rig_nodes_file
+
 Span<const RigNodeType> ArrayEditNodes() noexcept {
-    return Nodes;
+    return array_edit_rig_nodes_file::Nodes;
 }
 
 } // namespace rocks::rig_nodes

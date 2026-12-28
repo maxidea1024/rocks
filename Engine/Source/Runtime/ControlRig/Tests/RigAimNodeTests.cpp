@@ -10,6 +10,8 @@
 using namespace rocks;
 using namespace rocks::rig_test;
 
+namespace rig_aim_node_tests_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -90,13 +92,17 @@ RigNodeSettings InSpaces() noexcept {
 
 } // namespace
 
+} // namespace rig_aim_node_tests_file
+
 namespace rocks::rig_test {
 
 Span<const StringView> AimNodeTests() noexcept {
-    return AimNodes;
+    return rig_aim_node_tests_file::AimNodes;
 }
 
 } // namespace rocks::rig_test
+
+namespace rig_aim_node_tests_file {
 
 // 첫째 축은 목표를, 둘째 축은 위쪽에 가장 가까운 쪽을 본다. 자리와 크기는 그대로다.
 TEST(RigAimNodes_PointBothAxes) {
@@ -366,3 +372,5 @@ TEST(RigAimNodes_ConstraintRollsWithTheUpSpace) {
     scene.MustRun();
     CHECK(GapOf(scene.Global(child).rotation, Turned(0.0, 0.0, 30.0).rotation * start) < 1.0e-12);
 }
+
+} // namespace rig_aim_node_tests_file

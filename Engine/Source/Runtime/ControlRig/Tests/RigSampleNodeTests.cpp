@@ -6,6 +6,8 @@
 using namespace rocks;
 using namespace rocks::rig_test;
 
+namespace rig_sample_node_tests_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -50,13 +52,17 @@ void Walk(TimedProbe& probe, double seconds, uint32 frames, ValueAt valueAt) noe
 
 } // namespace
 
+} // namespace rig_sample_node_tests_file
+
 namespace rocks::rig_test {
 
 Span<const StringView> SampleNodeTests() noexcept {
-    return SampleNodes;
+    return rig_sample_node_tests_file::SampleNodes;
 }
 
 } // namespace rocks::rig_test
+
+namespace rig_sample_node_tests_file {
 
 // 직선으로 커지는 값의 평균은 구간의 가운데 값이고, 지난 값은 그 시각의 값이다. 표본의 간격보다
 // 훨씬 촘촘한 프레임이어도 구간을 다 기억한다.
@@ -183,3 +189,5 @@ TEST(RigSampleNodes_LimitTheSettings) {
         CHECK(math::Abs(probe.Take(0).translation.x - 3.0 * (2.0 - ago)) < 1.0e-6);
     }
 }
+
+} // namespace rig_sample_node_tests_file

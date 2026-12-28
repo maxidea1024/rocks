@@ -10,6 +10,8 @@
 using namespace rocks;
 using namespace rocks::rig_test;
 
+namespace rig_chain_shape_node_tests_file {
+
 namespace {
 
 constexpr StringView ShapeNodes[] = {"Rig.TwistBones", "Rig.SlideChain", "Rig.ChainInfo"};
@@ -72,13 +74,17 @@ double RollOf(TailScene& scene, uint32 link) noexcept {
 
 } // namespace
 
+} // namespace rig_chain_shape_node_tests_file
+
 namespace rocks::rig_test {
 
 Span<const StringView> ChainShapeNodeTests() noexcept {
-    return ShapeNodes;
+    return rig_chain_shape_node_tests_file::ShapeNodes;
 }
 
 } // namespace rocks::rig_test
+
+namespace rig_chain_shape_node_tests_file {
 
 // 비틀림은 요소의 수가 아니라 길이의 비율로 나뉜다. 끝은 앞 요소를 따라 돌지 않고 그대로다.
 TEST(RigTwistBones_SpreadTheRollByLength) {
@@ -460,3 +466,5 @@ TEST(RigChainInfo_HandlesPointsAndSingles) {
     scene.Input(Ratio).Get<double>() = NotNumber;
     CHECK(scene.Refuses(NotFinite));
 }
+
+} // namespace rig_chain_shape_node_tests_file

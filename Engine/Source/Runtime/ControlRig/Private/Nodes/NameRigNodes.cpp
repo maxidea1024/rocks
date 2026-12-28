@@ -12,6 +12,8 @@
 // 이름의 글을 잇고 자르고 찾는 노드다(Docs/Design/ControlRig 10.7절).
 namespace rocks::rig_nodes {
 
+namespace name_rig_nodes_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -306,8 +308,10 @@ constexpr RigNodeType Nodes[] = {
 
 } // namespace
 
+} // namespace name_rig_nodes_file
+
 Span<const RigNodeType> NameNodes() noexcept {
-    return Nodes;
+    return name_rig_nodes_file::Nodes;
 }
 
 } // namespace rocks::rig_nodes

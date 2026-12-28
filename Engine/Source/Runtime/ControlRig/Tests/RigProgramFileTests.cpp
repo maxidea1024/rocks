@@ -11,6 +11,8 @@ using namespace rocks;
 using namespace rocks::rig_test;
 using rocks::test::NFailAllocator;
 
+namespace rig_program_file_tests_file {
+
 namespace {
 
 // 표가 모두 차 있는 프로그램이다. 실행하면 log에 206, 2, 0, 1, 7을 적는다.
@@ -317,3 +319,5 @@ TEST(ControlRigData_ReadsAnAsset) {
     CHECK(copy.SetTransform(0, At(9.0, 0.0, 0.0), RigSpace::Global));
     CHECK(NearTransform(data.hierarchy.Transform(0, RigSpace::Global), At(1.0, 2.0, 3.0)));
 }
+
+} // namespace rig_program_file_tests_file

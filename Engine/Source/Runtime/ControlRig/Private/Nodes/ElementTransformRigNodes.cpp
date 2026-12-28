@@ -12,6 +12,8 @@
 // 요소의 변환을 읽고 쓰는 노드다(Docs/Design/ControlRig 9.3절).
 namespace rocks::rig_nodes {
 
+namespace element_transform_rig_nodes_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -233,8 +235,10 @@ constexpr RigNodeType Nodes[] = {
 
 } // namespace
 
+} // namespace element_transform_rig_nodes_file
+
 Span<const RigNodeType> ElementTransformNodes() noexcept {
-    return Nodes;
+    return element_transform_rig_nodes_file::Nodes;
 }
 
 } // namespace rocks::rig_nodes

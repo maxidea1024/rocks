@@ -32,7 +32,7 @@ namespace {
 using nodegraph::NodePropertyReader;
 using nodegraph::NodePropertyWriter;
 
-constexpr StringView NameField = "name";
+constexpr StringView FunctionNameField = "name";
 constexpr StringView PureField = "isPure";
 constexpr StringView InputsField = "inputs";
 constexpr StringView OutputsField = "outputs";
@@ -54,7 +54,7 @@ Result<void> ChooseFunctionName(const nodegraph::GraphDocument& document,
     return added ? names.Choose(name, ControlRigDefaultFunctionName, out) : Move(added);
 }
 
-bool Contains(Span<const Guid> ids, Guid id) noexcept {
+bool HasGuid(Span<const Guid> ids, Guid id) noexcept {
     for (const Guid& each : ids) {
         if (each == id) {
             return true;
@@ -139,8 +139,8 @@ public:
                 return Result<bool>::Failure(id.Error());
             }
 
-            if (id.Value() == Guid{} || Contains(used_.View(), id.Value()) ||
-                Contains(taken, id.Value())) {
+            if (id.Value() == Guid{} || HasGuid(used_.View(), id.Value()) ||
+                HasGuid(taken, id.Value())) {
                 isChanged = true;
                 id = ids_.Next();
                 if (!id) {
@@ -206,7 +206,7 @@ Result<void> WriteSignatureSide(const SignatureSide& side, Span<const uint8> giv
     auto hasNewIds = pins.Read(properties.Value(), side.pinsField, taken);
     auto isPure = properties.Value().ReadBool(PureField, false);
     auto name = side.name.IsEmpty() ? Result<StringView>::Success(StringView())
-                                    : properties.Value().ReadText(NameField);
+                                    : properties.Value().ReadText(FunctionNameField);
     if (!hasNewIds || !isPure || !name) {
         return Result<void>::Failure(!hasNewIds ? hasNewIds.Error()
                                      : !isPure  ? isPure.Error()
@@ -227,7 +227,7 @@ Result<void> WriteSignatureSide(const SignatureSide& side, Span<const uint8> giv
     }
 
     if (isRenamed) {
-        written[count++] = NameField;
+        written[count++] = FunctionNameField;
     }
 
     if (changesPure) {
@@ -250,7 +250,7 @@ Result<void> WriteSignatureSide(const SignatureSide& side, Span<const uint8> giv
     }
 
     if (isRenamed) {
-        if (auto added = writer.WriteText(NameField, side.name); !added) {
+        if (auto added = writer.WriteText(FunctionNameField, side.name); !added) {
             return added;
         }
     }
@@ -285,8 +285,8 @@ Result<void> ReadLocalNames(Span<const uint8> properties, Array<StringView>& out
 
     for (usize index = 0; index < locals.Value().Count(); ++index) {
         auto local = locals.Value().Element(index);
-        auto name =
-            local ? local.Value().ReadText(NameField) : Result<StringView>::Failure(local.Error());
+        auto name = local ? local.Value().ReadText(FunctionNameField)
+                          : Result<StringView>::Failure(local.Error());
         if (!name) {
             return Result<void>::Failure(name.Error());
         }
@@ -297,10 +297,6 @@ Result<void> ReadLocalNames(Span<const uint8> properties, Array<StringView>& out
     }
 
     return Result<void>::Success();
-}
-
-bool IsSameName(StringView left, StringView right) noexcept {
-    return nodegraph::CompareNameText(left, right) == 0;
 }
 
 struct LocalRename {
@@ -330,7 +326,7 @@ LocalRename FindLocalRename(Span<const StringView> before, Span<const StringView
     // 다른 변수의 이름이 되면 두 변수를 가릴 수 없다.
     uint32 count = 0;
     for (const StringView& name : after) {
-        count += IsSameName(name, found.to) ? 1 : 0;
+        count += IsSameControlRigName(name, found.to) ? 1 : 0;
     }
 
     return count == 1 ? found : LocalRename();
@@ -359,24 +355,24 @@ Result<void> AddLocalRename(const nodegraph::GraphDocument& document,
                 OpenRigNodeProperties(schema, node.properties.bytes.View(), allocator);
             auto isLocal = properties ? properties.Value().ReadBool("isLocal", false)
                                       : Result<bool>::Failure(properties.Error());
-            auto name = isLocal ? properties.Value().ReadText(NameField)
+            auto name = isLocal ? properties.Value().ReadText(FunctionNameField)
                                 : Result<StringView>::Failure(isLocal.Error());
             if (!name && name.Error() == ErrorCode::OutOfMemory) {
                 return Result<void>::Failure(name.Error());
             }
 
             // 읽을 수 없는 노드는 컴파일이 진단한다.
-            if (!name || !isLocal.Value() || !IsSameName(name.Value(), rename.from)) {
+            if (!name || !isLocal.Value() || !IsSameControlRigName(name.Value(), rename.from)) {
                 continue;
             }
 
             NodePropertyWriter writer(allocator, schema);
-            constexpr StringView Taken[] = {NameField};
+            constexpr StringView Taken[] = {FunctionNameField};
             if (auto copied = writer.CopyFieldsExcept(properties.Value(), Taken); !copied) {
                 return copied;
             }
 
-            if (auto written = writer.WriteText(NameField, rename.to); !written) {
+            if (auto written = writer.WriteText(FunctionNameField, rename.to); !written) {
                 return written;
             }
 
@@ -450,7 +446,7 @@ Result<Guid> BuildCreateFunctionCommands(const nodegraph::GraphReadView& view,
     }
 
     NodePropertyWriter writer(allocator, InputSchema());
-    if (auto written = writer.WriteText(NameField, chosen.View()); !written) {
+    if (auto written = writer.WriteText(FunctionNameField, chosen.View()); !written) {
         return Result<Guid>::Failure(written.Error());
     }
 
@@ -484,7 +480,7 @@ Result<void> BuildFunctionSignatureCommands(const nodegraph::GraphReadView& view
     const Span<const uint8> givenInput = signature.input.IsEmpty() ? oldInput : signature.input;
     const Span<const uint8> givenOutput = signature.output.IsEmpty() ? oldOutput : signature.output;
     auto properties = OpenRigNodeProperties(InputSchema(), givenInput, allocator);
-    auto name = properties ? properties.Value().ReadText(NameField)
+    auto name = properties ? properties.Value().ReadText(FunctionNameField)
                            : Result<StringView>::Failure(properties.Error());
     auto isPure =
         name ? properties.Value().ReadBool(PureField, false) : Result<bool>::Failure(name.Error());
@@ -563,8 +559,8 @@ Result<void> BuildFunctionSignatureCommands(const nodegraph::GraphReadView& view
     }
 
     auto before = OpenRigNodeProperties(InputSchema(), oldInput, allocator);
-    auto oldName =
-        before ? before.Value().ReadText(NameField) : Result<StringView>::Failure(before.Error());
+    auto oldName = before ? before.Value().ReadText(FunctionNameField)
+                          : Result<StringView>::Failure(before.Error());
     if (!oldName) {
         return Result<void>::Failure(oldName.Error());
     }

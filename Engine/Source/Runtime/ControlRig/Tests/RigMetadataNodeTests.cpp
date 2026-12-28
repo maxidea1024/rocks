@@ -7,6 +7,8 @@
 using namespace rocks;
 using namespace rocks::rig_test;
 
+namespace rig_metadata_node_tests_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -78,13 +80,17 @@ bool IsSameValue(Type type, const void* left, const void* right) noexcept {
 
 } // namespace
 
+} // namespace rig_metadata_node_tests_file
+
 namespace rocks::rig_test {
 
 Span<const StringView> MetadataNodeTests() noexcept {
-    return MetadataNodes;
+    return rig_metadata_node_tests_file::MetadataNodes;
 }
 
 } // namespace rocks::rig_test
+
+namespace rig_metadata_node_tests_file {
 
 TEST(RigMetadataNodes_EveryTypeComesBack) {
     for (uint32 number = 0; number < RigMetadataTypeCount; ++number) {
@@ -355,3 +361,5 @@ TEST(RigTagNodes_SearchAndFilter) {
     CHECK(filter.Run().firstFailure.error == RigNodeError::MissingElement &&
           filter.Gives(0, filter.root));
 }
+
+} // namespace rig_metadata_node_tests_file

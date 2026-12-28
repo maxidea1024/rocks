@@ -13,6 +13,8 @@
 // 요소에 이름으로 단 값을 읽고 쓰는 노드다(Docs/Design/ControlRig 9.8절).
 namespace rocks::rig_nodes {
 
+namespace metadata_rig_nodes_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -251,8 +253,10 @@ constexpr RigNodeType Nodes[] = {
 
 } // namespace
 
+} // namespace metadata_rig_nodes_file
+
 Span<const RigNodeType> MetadataNodes() noexcept {
-    return Nodes;
+    return metadata_rig_nodes_file::Nodes;
 }
 
 } // namespace rocks::rig_nodes

@@ -19,6 +19,8 @@
 // 사슬의 마디마다 진자를 매다는 노드다(Docs/Design/ControlRig 14.2절).
 namespace rocks::rig_nodes {
 
+namespace pendulum_rig_nodes_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -284,8 +286,10 @@ constexpr RigNodeType Nodes[] = {
 
 } // namespace
 
+} // namespace pendulum_rig_nodes_file
+
 Span<const RigNodeType> PendulumNodes() noexcept {
-    return Nodes;
+    return pendulum_rig_nodes_file::Nodes;
 }
 
 } // namespace rocks::rig_nodes

@@ -16,7 +16,7 @@ using ik_test::NearPoint;
 using ik_test::RandomRotation;
 using ik_test::RandomVector;
 
-constexpr usize MaximumJoints = 12;
+constexpr usize LongestChain = 12;
 
 struct TestChain {
     // 무작위로 굽은 사슬이다.
@@ -76,9 +76,9 @@ struct TestChain {
 
     usize count = 0;
     double total = 0.0;
-    Vec3d joints[MaximumJoints];
-    double lengths[MaximumJoints] = {};
-    Vec3d work[MaximumJoints];
+    Vec3d joints[LongestChain];
+    double lengths[LongestChain] = {};
+    Vec3d work[LongestChain];
 };
 
 } // namespace

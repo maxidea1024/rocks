@@ -12,6 +12,8 @@
 using namespace rocks;
 using namespace rocks::rig_test;
 
+namespace rig_spatial_node_random_tests_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -579,3 +581,5 @@ TEST(RigSpatialNodes_NearlyParallelRaysMeet) {
         CHECK(math::Abs(Out<Vec3d>(rays).x * slope - 0.9) < 1.0e-6);
     }
 }
+
+} // namespace rig_spatial_node_random_tests_file

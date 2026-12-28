@@ -9,8 +9,6 @@ namespace {
 
 constexpr RigPoseKind BothRigPoses[] = {RigPoseKind::Initial, RigPoseKind::Current};
 
-constexpr uint32 NoElement = RigHierarchy::NoElement;
-
 } // namespace
 
 Result<uint32> RigHierarchyBuilder::Add(RigElementKind kind, Name name, uint32 parent,
@@ -18,12 +16,13 @@ Result<uint32> RigHierarchyBuilder::Add(RigElementKind kind, Name name, uint32 p
     RigHierarchy& rig = hierarchy_;
     const auto rotation = local.rotation.TryNormalize();
     if (!name.IsValid() || name.IsNone() || !rotation || !local.translation.IsFinite() ||
-        !local.scale.IsFinite() || (parent != NoElement && !rig.AllowsChildren(parent))) {
+        !local.scale.IsFinite() ||
+        (parent != RigHierarchy::NoElement && !rig.AllowsChildren(parent))) {
         return Result<uint32>::Failure(ErrorCode::InvalidArgument);
     }
 
     const RigElementKey key{kind, name};
-    if (rig.Find(key) != NoElement) {
+    if (rig.Find(key) != RigHierarchy::NoElement) {
         return Result<uint32>::Failure(ErrorCode::AlreadyExists);
     }
 
@@ -68,7 +67,7 @@ Result<uint32> RigHierarchyBuilder::Add(RigElementKind kind, Name name, uint32 p
     (void)rig.elements_.TryPushBack(added);
     (void)rig.visits_.TryPushBack(0);
     rig.MarkRanksStale();
-    if (parent != NoElement) {
+    if (parent != RigHierarchy::NoElement) {
         RigHierarchy::Link link;
         link.parent = parent;
         link.child = element;
@@ -133,7 +132,7 @@ Result<uint32> RigHierarchyBuilder::AddCurve(Name name) noexcept {
         return Result<uint32>::Failure(reserved.Error());
     }
 
-    auto added = Add(RigElementKind::Curve, name, NoElement, Transform3d::Identity());
+    auto added = Add(RigElementKind::Curve, name, RigHierarchy::NoElement, Transform3d::Identity());
     if (added) {
         rig.elements_[added.Value()].detail = static_cast<uint32>(rig.curves_.Size());
         (void)rig.curves_.TryPushBack(RigHierarchy::Curve{});
@@ -145,11 +144,11 @@ Result<uint32> RigHierarchyBuilder::AddCurve(Name name) noexcept {
 Result<void> RigHierarchyBuilder::CheckParent(uint32 element, uint32 parent,
                                               bool isFollowed) const noexcept {
     if (!HasRigTransform(hierarchy_.Kind(element)) ||
-        (parent != NoElement && !hierarchy_.AllowsChildren(parent))) {
+        (parent != RigHierarchy::NoElement && !hierarchy_.AllowsChildren(parent))) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (parent != NoElement && isFollowed) {
+    if (parent != RigHierarchy::NoElement && isFollowed) {
         for (const RigPoseKind pose : BothRigPoses) {
             if (hierarchy_.DependsOn(parent, element, pose)) {
                 return Result<void>::Failure(ErrorCode::CycleDetected);
@@ -180,10 +179,10 @@ template <class Keep>
 void RigHierarchyBuilder::FilterLinks(Keep&& keep) noexcept {
     RigHierarchy& rig = hierarchy_;
     for (RigHierarchy::Element& element : rig.elements_) {
-        element.firstParent = NoElement;
-        element.lastParent = NoElement;
-        element.firstChild = NoElement;
-        element.lastChild = NoElement;
+        element.firstParent = RigHierarchy::NoElement;
+        element.lastParent = RigHierarchy::NoElement;
+        element.firstChild = RigHierarchy::NoElement;
+        element.lastChild = RigHierarchy::NoElement;
         element.parentCount = 0;
     }
 
@@ -205,7 +204,8 @@ Result<void> RigHierarchyBuilder::AddParent(uint32 element, uint32 parent,
                                             const RigParentWeight& weight,
                                             RigParentChange change) noexcept {
     RigHierarchy& rig = hierarchy_;
-    if (!rig.AllowsParentChange(element) || parent == NoElement || !weight.IsFinite()) {
+    if (!rig.AllowsParentChange(element) || parent == RigHierarchy::NoElement ||
+        !weight.IsFinite()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -214,7 +214,7 @@ Result<void> RigHierarchyBuilder::AddParent(uint32 element, uint32 parent,
         return Result<void>::Failure(ErrorCode::CycleDetected);
     }
 
-    if (rig.FindLink(element, parent) != NoElement) {
+    if (rig.FindLink(element, parent) != RigHierarchy::NoElement) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
@@ -262,7 +262,7 @@ Result<void> RigHierarchyBuilder::SetParent(uint32 element, uint32 parent,
             });
         }
 
-        if (parent != NoElement) {
+        if (parent != RigHierarchy::NoElement) {
             RigHierarchy::Link link;
             link.parent = parent;
             link.child = element;
@@ -275,7 +275,8 @@ Result<void> RigHierarchyBuilder::SetParent(uint32 element, uint32 parent,
 
 Result<void> RigHierarchyBuilder::RemoveParent(uint32 element, uint32 parent,
                                                RigParentChange change) noexcept {
-    if (parent == NoElement || hierarchy_.FindLink(element, parent) == NoElement) {
+    if (parent == RigHierarchy::NoElement ||
+        hierarchy_.FindLink(element, parent) == RigHierarchy::NoElement) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
@@ -295,11 +296,11 @@ Result<void> RigHierarchyBuilder::Rename(uint32 element, Name name) noexcept {
 
     const RigElementKey key{rig.Kind(element), name};
     const uint32 found = rig.Find(key);
-    if (found != NoElement && found != element) {
+    if (found != RigHierarchy::NoElement && found != element) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
-    if (found == NoElement) {
+    if (found == RigHierarchy::NoElement) {
         if (auto inserted = rig.indices_.Insert(key, element); !inserted) {
             return Result<void>::Failure(inserted.Error());
         }
@@ -319,7 +320,7 @@ void RigHierarchyBuilder::Remove(uint32 element) noexcept {
         rig.HoldChildren(element, RigHierarchy::IndexOf(pose));
     }
 
-    while (rig.elements_[element].firstTag != NoElement) {
+    while (rig.elements_[element].firstTag != RigHierarchy::NoElement) {
         (void)rig.RemoveTag(element, rig.tags_[rig.elements_[element].firstTag].name);
     }
 
@@ -337,7 +338,7 @@ void RigHierarchyBuilder::Remove(uint32 element) noexcept {
 
     for (uint32 index = 0; index < rig.ElementCount(); ++index) {
         RigHierarchy::Element& entry = rig.elements_[index];
-        if (entry.key.kind == kind && detail != NoElement && entry.detail > detail) {
+        if (entry.key.kind == kind && detail != RigHierarchy::NoElement && entry.detail > detail) {
             --entry.detail;
         }
 
@@ -365,9 +366,9 @@ void RigHierarchyBuilder::Clear() noexcept {
     rig.controls_.Clear();
     rig.curves_.Clear();
     rig.tags_.Clear();
-    rig.freeTag_ = NoElement;
+    rig.freeTag_ = RigHierarchy::NoElement;
     rig.metadata_.Clear();
-    rig.freeMetadata_ = NoElement;
+    rig.freeMetadata_ = RigHierarchy::NoElement;
     rig.indices_.Clear();
     rig.stack_.Clear();
     rig.visits_.Clear();

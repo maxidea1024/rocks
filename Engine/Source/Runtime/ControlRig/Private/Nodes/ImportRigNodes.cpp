@@ -9,6 +9,8 @@
 // 만들기 이벤트에서 메시의 본을 rig에 더하는 노드다(Docs/Design/ControlRig 11.6절).
 namespace rocks::rig_nodes {
 
+namespace import_rig_nodes_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -108,8 +110,10 @@ constexpr RigNodeType Nodes[] = {
 
 } // namespace
 
+} // namespace import_rig_nodes_file
+
 Span<const RigNodeType> ImportNodes() noexcept {
-    return Nodes;
+    return import_rig_nodes_file::Nodes;
 }
 
 } // namespace rocks::rig_nodes

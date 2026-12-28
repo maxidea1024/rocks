@@ -17,6 +17,8 @@
 // 사슬의 자리와 회전을 스플라인에서 가져오는 노드다(Docs/Design/ControlRig 15.5절).
 namespace rocks::rig_nodes {
 
+namespace spline_chain_rig_nodes_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -141,8 +143,10 @@ constexpr RigNodeType Nodes[] = {
 
 } // namespace
 
+} // namespace spline_chain_rig_nodes_file
+
 Span<const RigNodeType> SplineChainNodes() noexcept {
-    return Nodes;
+    return spline_chain_rig_nodes_file::Nodes;
 }
 
 } // namespace rocks::rig_nodes

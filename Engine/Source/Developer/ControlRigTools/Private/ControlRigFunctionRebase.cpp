@@ -1,6 +1,7 @@
 #include "ControlRigFunctionRebase.h"
 #include "ControlRigCallTarget.h"
 #include "ControlRigConversion.h"
+#include "ControlRigFunctionNames.h"
 
 #include <ControlRig/RigNodeRegistry.h>
 #include <ControlRigTools/ControlRigCallFunctionProperties.generated.h>
@@ -21,10 +22,6 @@ namespace {
 
 using Problem = ControlRigConversionProblem;
 using Rewritten = Result<ControlRigConversionProblem>;
-
-bool IsSameName(StringView left, StringView right) noexcept {
-    return nodegraph::CompareNameText(left, right) == 0;
-}
 
 } // namespace
 
@@ -91,7 +88,7 @@ const ControlRigFunctionRebase::Link*
 ControlRigFunctionRebase::Find(StringView inner) const noexcept {
     // 겹치면 앞의 것이다. 컴파일도 그렇다.
     for (const Link& link : links_) {
-        if (IsSameName(link.inner, inner) && !link.outer.IsEmpty()) {
+        if (IsSameControlRigName(link.inner, inner) && !link.outer.IsEmpty()) {
             return &link;
         }
     }
@@ -106,7 +103,7 @@ bool ControlRigFunctionRebase::HasSameLinks(const ControlRigFunctionRebase& othe
             const Link* const mine = left.Find(link.inner);
             const Link* const theirs = right.Find(link.inner);
             if ((mine != nullptr) != (theirs != nullptr) ||
-                (mine != nullptr && !IsSameName(mine->outer, theirs->outer))) {
+                (mine != nullptr && !IsSameControlRigName(mine->outer, theirs->outer))) {
                 return false;
             }
         }
@@ -236,7 +233,7 @@ Rewritten ControlRigFunctionRebase::RewriteCall(const nodegraph::GraphNode& node
         }
 
         link.outer = outer->outer;
-        if (rig == self_ && !IsSameName(link.inner, link.outer)) {
+        if (rig == self_ && !IsSameControlRigName(link.inner, link.outer)) {
             return Rewritten::Success(Problem::VariableLinkedOtherwise);
         }
     }

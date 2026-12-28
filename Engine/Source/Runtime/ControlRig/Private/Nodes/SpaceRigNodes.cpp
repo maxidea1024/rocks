@@ -14,6 +14,8 @@
 // 다른 요소나 World를 기준으로 읽고 쓰는 노드다(Docs/Design/ControlRig 9.3절).
 namespace rocks::rig_nodes {
 
+namespace space_rig_nodes_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -259,8 +261,10 @@ constexpr RigNodeType Nodes[] = {
 
 } // namespace
 
+} // namespace space_rig_nodes_file
+
 Span<const RigNodeType> SpaceNodes() noexcept {
-    return Nodes;
+    return space_rig_nodes_file::Nodes;
 }
 
 } // namespace rocks::rig_nodes

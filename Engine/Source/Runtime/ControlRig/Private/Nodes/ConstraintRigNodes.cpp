@@ -18,6 +18,8 @@
 // 다른 요소를 가중으로 따르는 노드다(Docs/Design/ControlRig 13.4절).
 namespace rocks::rig_nodes {
 
+namespace constraint_rig_nodes_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -319,8 +321,10 @@ constexpr RigNodeType Nodes[] = {
 
 } // namespace
 
+} // namespace constraint_rig_nodes_file
+
 Span<const RigNodeType> ConstraintNodes() noexcept {
-    return Nodes;
+    return constraint_rig_nodes_file::Nodes;
 }
 
 } // namespace rocks::rig_nodes

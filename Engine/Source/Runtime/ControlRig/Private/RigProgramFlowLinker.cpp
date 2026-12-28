@@ -7,7 +7,7 @@ namespace rocks {
 
 namespace {
 
-Result<void> Corrupt() noexcept {
+Result<void> CorruptFlow() noexcept {
     return Result<void>::Failure(ErrorCode::CorruptData);
 }
 
@@ -16,11 +16,11 @@ Result<void> Corrupt() noexcept {
 Result<void> RigProgramLinker::LinkEvents() noexcept {
     const uint32 count = static_cast<uint32>(tables_.instructions.Size());
     if (tables_.events.IsEmpty()) {
-        return count == 0 ? Result<void>::Success() : Corrupt();
+        return count == 0 ? Result<void>::Success() : CorruptFlow();
     }
 
     if (tables_.events[0].firstInstruction != 0) {
-        return Corrupt();
+        return CorruptFlow();
     }
 
     for (usize index = 0; index < tables_.events.Size(); ++index) {
@@ -33,7 +33,7 @@ Result<void> RigProgramLinker::LinkEvents() noexcept {
             program_.FindEvent(source.event, source.name) != RigProgram::NoIndex ||
             source.firstInstruction >= end || end > count ||
             tables_.instructions[end - 1].opcode != RigOpcode::End) {
-            return Corrupt();
+            return CorruptFlow();
         }
 
         const RigProgram::Event linked{source.event, source.name, source.firstInstruction, end};
@@ -49,13 +49,13 @@ Result<void> RigProgramLinker::AddCondition(uint32& operand, bool isSwitch) noex
     Place place;
     if (operand >= tables_.operands.Size() || !FindPlace(tables_.operands[operand], false, place) ||
         place.isArray) {
-        return Corrupt();
+        return CorruptFlow();
     }
 
     const RigValueType type = place.location.type;
     if (isSwitch ? type != RigValueType::Int && type != RigValueType::Enum
                  : type != RigValueType::Bool) {
-        return Corrupt();
+        return CorruptFlow();
     }
 
     operand = static_cast<uint32>(program_.conditions_.Size());
@@ -70,12 +70,12 @@ Result<void> RigProgramLinker::OpenLoopAt(uint32 index, const RigProgram::Event&
         openLoopCount_ == 0 ? event.endInstruction : openLoops_[openLoopCount_ - 1].end;
     if (loop >= usedLoops_.Size() || usedLoops_[loop] || end <= index || end >= outerEnd ||
         openLoopCount_ == RigProgramLimits::LoopDepth) {
-        return Corrupt();
+        return CorruptFlow();
     }
 
     const RigInstruction& closing = program_.instructions_[end];
     if (closing.opcode != RigOpcode::LoopEnd || closing.first != index) {
-        return Corrupt();
+        return CorruptFlow();
     }
 
     usedLoops_[loop] = true;
@@ -95,7 +95,8 @@ Result<void> RigProgramLinker::LinkInstruction(uint32 index, uint32 event) noexc
     case RigOpcode::Call:
         return LinkCall(instruction);
     case RigOpcode::Copy:
-        return instruction.first < program_.copies_.Size() ? Result<void>::Success() : Corrupt();
+        return instruction.first < program_.copies_.Size() ? Result<void>::Success()
+                                                           : CorruptFlow();
     case RigOpcode::JumpIfFalse:
         return AddCondition(instruction.second, false);
     case RigOpcode::JumpTable:
@@ -104,19 +105,20 @@ Result<void> RigProgramLinker::LinkInstruction(uint32 index, uint32 event) noexc
         return OpenLoopAt(index, program_.events_[event]);
     case RigOpcode::LoopEnd:
         if (openLoopCount_ == 0 || openLoops_[openLoopCount_ - 1].end != index) {
-            return Corrupt();
+            return CorruptFlow();
         }
 
         --openLoopCount_;
         return Result<void>::Success();
     case RigOpcode::LoopExit:
     case RigOpcode::LoopContinue:
-        return openLoopCount_ != 0 ? Result<void>::Success() : Corrupt();
+        return openLoopCount_ != 0 ? Result<void>::Success() : CorruptFlow();
     case RigOpcode::CallEvent:
-        return instruction.first < program_.events_.Size() ? Result<void>::Success() : Corrupt();
+        return instruction.first < program_.events_.Size() ? Result<void>::Success()
+                                                           : CorruptFlow();
     }
 
-    return Corrupt();
+    return CorruptFlow();
 }
 
 bool RigProgramLinker::AreJumpsValid(uint32 index, const RigProgram::Event& event) noexcept {
@@ -289,12 +291,12 @@ Result<void> RigProgramLinker::LinkInstructions() noexcept {
         ROCKS_ASSERT(openLoopCount_ == 0);
         for (uint32 index = range.firstInstruction; index < range.endInstruction; ++index) {
             if (!AreJumpsValid(index, range)) {
-                return Corrupt();
+                return CorruptFlow();
             }
         }
     }
 
-    return AreEventCallsValid() ? Result<void>::Success() : Corrupt();
+    return AreEventCallsValid() ? Result<void>::Success() : CorruptFlow();
 }
 
 } // namespace rocks

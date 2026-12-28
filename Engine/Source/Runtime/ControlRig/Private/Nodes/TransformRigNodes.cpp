@@ -9,6 +9,8 @@
 // 변환의 노드다(Docs/Design/ControlRig 10.5절).
 namespace rocks::rig_nodes {
 
+namespace transform_rig_nodes_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -297,8 +299,10 @@ constexpr RigNodeType Nodes[] = {
 
 } // namespace
 
+} // namespace transform_rig_nodes_file
+
 Span<const RigNodeType> TransformNodes() noexcept {
-    return Nodes;
+    return transform_rig_nodes_file::Nodes;
 }
 
 } // namespace rocks::rig_nodes

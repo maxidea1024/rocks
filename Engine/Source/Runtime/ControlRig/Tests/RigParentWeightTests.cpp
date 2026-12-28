@@ -24,10 +24,6 @@ struct BlendScene : RigScene {
     }
 };
 
-} // namespace rig_parent_weight_tests_file
-
-using namespace rig_parent_weight_tests_file;
-
 TEST(RigParentWeight_NoParentUsesTheLocal) {
     BlendScene scene;
     scene.Weigh(RigParentWeight(0.0), RigParentWeight(-1.0), RigParentWeight(1.0e-12));
@@ -284,3 +280,5 @@ TEST(RigParentWeight_SetsEveryWeightAtOnce) {
     REQUIRE(scene.hierarchy.GatherChildren(scene.a, children, RigPoseKind::Initial));
     CHECK(children.Size() == 1);
 }
+
+} // namespace rig_parent_weight_tests_file

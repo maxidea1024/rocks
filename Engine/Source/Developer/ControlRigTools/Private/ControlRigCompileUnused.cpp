@@ -76,16 +76,6 @@ Result<void> BuildProbe(const ControlRigCompileInput& input,
     return out.graphs.TryPushBack(Move(graph));
 }
 
-bool Contains(const Array<Guid>& ids, Guid id) noexcept {
-    for (const Guid& each : ids) {
-        if (each == id) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
 } // namespace
 
 Result<void> ControlRigCompilation::CheckFunction(Guid function, Array<Guid>& checked) noexcept {
@@ -184,7 +174,7 @@ Result<void> CheckUnusedControlRigFunctions(ControlRigCompileLibrary& library,
 
     for (const nodegraph::Graph& graph : document.Document().graphs) {
         // 앞에서 검사한 함수가 부른 것도 이미 보았다.
-        if (!IsControlRigFunction(graph) || Contains(checked, graph.id)) {
+        if (!IsControlRigFunction(graph) || checked.Contains(graph.id)) {
             continue;
         }
 

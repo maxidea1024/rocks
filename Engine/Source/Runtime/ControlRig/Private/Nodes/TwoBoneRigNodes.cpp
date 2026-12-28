@@ -20,6 +20,8 @@
 // 두 마디 팔다리의 노드다(Docs/Design/ControlRig 13.6절).
 namespace rocks::rig_nodes {
 
+namespace two_bone_rig_nodes_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -496,8 +498,10 @@ constexpr RigNodeType Nodes[] = {
 
 } // namespace
 
+} // namespace two_bone_rig_nodes_file
+
 Span<const RigNodeType> TwoBoneNodes() noexcept {
-    return Nodes;
+    return two_bone_rig_nodes_file::Nodes;
 }
 
 } // namespace rocks::rig_nodes

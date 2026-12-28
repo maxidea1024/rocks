@@ -11,6 +11,8 @@
 // 회전의 노드다(Docs/Design/ControlRig 10.5절).
 namespace rocks::rig_nodes {
 
+namespace rotation_rig_nodes_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -261,8 +263,10 @@ constexpr RigNodeType Nodes[] = {
 
 } // namespace
 
+} // namespace rotation_rig_nodes_file
+
 Span<const RigNodeType> RotationNodes() noexcept {
-    return Nodes;
+    return rotation_rig_nodes_file::Nodes;
 }
 
 } // namespace rocks::rig_nodes

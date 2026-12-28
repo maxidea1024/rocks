@@ -13,6 +13,8 @@
 // 따르는 부모를 읽고 바꾸는 노드다(Docs/Design/ControlRig 9.5절).
 namespace rocks::rig_nodes {
 
+namespace parent_rig_nodes_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -258,8 +260,10 @@ constexpr RigNodeType Nodes[] = {
 
 } // namespace
 
+} // namespace parent_rig_nodes_file
+
 Span<const RigNodeType> ParentNodes() noexcept {
-    return Nodes;
+    return parent_rig_nodes_file::Nodes;
 }
 
 } // namespace rocks::rig_nodes

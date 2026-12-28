@@ -10,6 +10,8 @@
 using namespace rocks;
 using namespace rocks::rig_test;
 
+namespace rig_pose_transfer_tests_file {
+
 namespace {
 
 constexpr int32 NoParent = -1;
@@ -455,3 +457,5 @@ TEST(RigPoseTransfer_AllocatesOnlyWhileBinding) {
 
     CHECK(scene.counting.Attempts() == 0);
 }
+
+} // namespace rig_pose_transfer_tests_file

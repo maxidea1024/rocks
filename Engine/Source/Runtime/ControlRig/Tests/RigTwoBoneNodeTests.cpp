@@ -11,6 +11,8 @@
 using namespace rocks;
 using namespace rocks::rig_test;
 
+namespace rig_two_bone_node_tests_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -107,13 +109,17 @@ RigNodeSettings WithPole(RigPoleKind kind, bool isInSpace = false) noexcept {
 
 } // namespace
 
+} // namespace rig_two_bone_node_tests_file
+
 namespace rocks::rig_test {
 
 Span<const StringView> TwoBoneNodeTests() noexcept {
-    return TwoBoneNodes;
+    return rig_two_bone_node_tests_file::TwoBoneNodes;
 }
 
 } // namespace rocks::rig_test
+
+namespace rig_two_bone_node_tests_file {
 
 // 닿는 목표에는 끝이 그대로 놓이고, 길이는 처음 자세의 것이며, 지금 굽은 쪽을 지킨다.
 TEST(RigTwoBoneNodes_ReachTheTarget) {
@@ -445,3 +451,5 @@ TEST(RigTwoBoneNodes_PolePositionRoundTrips) {
     straight.MustRun();
     CHECK(GapOf(straight.Output(0).Get<Vec3d>(), straight.Place(straight.lower)) < 1.0e-9);
 }
+
+} // namespace rig_two_bone_node_tests_file

@@ -13,6 +13,8 @@
 // 그대로다.
 namespace rocks::rig_nodes {
 
+namespace array_rig_nodes_file {
+
 namespace {
 
 using Type = RigValueType;
@@ -273,8 +275,10 @@ constexpr RigNodeType Nodes[] = {
 
 } // namespace
 
+} // namespace array_rig_nodes_file
+
 Span<const RigNodeType> ArrayNodes() noexcept {
-    return Nodes;
+    return array_rig_nodes_file::Nodes;
 }
 
 } // namespace rocks::rig_nodes
