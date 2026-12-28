@@ -464,7 +464,7 @@ constexpr TableGroup PathTracingModelGroups[] = {
 // 경로 추적이 표면 아래를 걷는 계산이다. 걸음 하나의 식은 셰이더가 구한 답과의 차이이고, 걷기
 // 전체는 따로 구한 기준값과의 차이다(PathTracingWalkProbes.rsf).
 constexpr uint32 PathTracingWalkStepRecords = 4;
-constexpr uint32 PathTracingWalkRecords = 11;
+constexpr uint32 PathTracingWalkRecords = 12;
 constexpr float ExpectedPathTracingWalk[PathTracingWalkRecords][TableRecordWords] = {};
 
 constexpr TableGroup PathTracingWalkGroups[] = {

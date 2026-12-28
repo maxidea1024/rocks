@@ -376,7 +376,7 @@ RayPath EnterPathSubsurface(uint slot, RayPath path, RayHitRecord record, RayHit
     const float3 cover = PathSubsurfaceCover(surface, PathTracingRandom(slot, PathRandomDirection));
     RayPath result = path;
     result.background = true;
-    result.start = place.position - place.normal * PathWalkBiasAt(place.position, record.distanceAlong);
+    result.start = place.position;
     result.direction = surface.normal;
     result.weight = path.weight * surface.weight * cover *
                     (surface.coverage * surface.diffuseKept * surface.subsurface.weight / chance);

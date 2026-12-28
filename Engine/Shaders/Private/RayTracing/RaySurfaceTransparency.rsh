@@ -38,6 +38,18 @@ RaySurfaceTransparency OpaqueRaySurface() {
     return behind;
 }
 
+// 굴절하는 표면이 덮지 않아 빛이 곧게 지나는 비율이다. 물은 표면을 모두 덮고 detail이 위상 g라서 0이다.
+float RaySurfaceUncovered(RaySurfaceTransparency behind) {
+    float uncovered = 0.0;
+    if (behind.kind == RaySurfaceKindSolid) {
+        uncovered = behind.detail;
+    } else if (behind.kind == RaySurfaceKindThin) {
+        uncovered = 1.0 - behind.detail;
+    }
+
+    return uncovered;
+}
+
 void StoreRaySurfaceTransparency(RWByteAddressBuffer output, uint firstByte, uint slot,
                                  RaySurfaceTransparency behind) {
     // half의 최댓값이다.

@@ -55,9 +55,10 @@ PathSurface MakePathGlassSurface(RaySurface stored, RaySurfaceTransparency behin
         surface.eta = view.frontFace ? behind.ior : 1.0 / max(behind.ior, 1.0e-3);
         surface.specularShare = 1.0;
         // 여러 겹 표면이 덮지 않은 만큼은 곧게 지나간다.
-        const float either = behind.detail + Luminance(weight);
-        surface.transparency = behind.detail.xxx;
-        surface.passing = either > 0.0 ? behind.detail / either : 0.0;
+        const float uncovered = RaySurfaceUncovered(behind);
+        const float either = uncovered + Luminance(weight);
+        surface.transparency = uncovered.xxx;
+        surface.passing = either > 0.0 ? uncovered / either : 0.0;
     }
 
     return surface;
@@ -151,9 +152,8 @@ PathSurface MakePathSurface(RaySurface stored, RaySurfaceDetail detail, RaySurfa
         surface.coverage = behind.coverage;
         surface.transparency = behind.color;
     } else {
-        const bool thin = behind.kind == RaySurfaceKindThin;
-        surface.coverage = thin ? behind.detail : 1.0;
-        surface.transparency = (thin ? 1.0 - behind.detail : behind.detail).xxx;
+        surface.coverage = behind.kind == RaySurfaceKindThin ? behind.detail : 1.0;
+        surface.transparency = RaySurfaceUncovered(behind).xxx;
     }
 
     const float passed = Luminance(surface.transparency);

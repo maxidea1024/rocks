@@ -258,10 +258,6 @@ LayeredForwardResult ShadeForwardClosures(LayeredMaterialClosures closures, Plac
             result.emissive += max(closures.items[index].emissive, 0.0) * slab.weight;
             result.albedo += slab.diffuseAlbedo * slab.weight;
             result.f0 += slab.f0 * slab.weight * LayeredGlintMean(slab);
-            if (any(slab.transmittanceAbove < 1.0)) {
-                slab.state |= LayeredStateTransmittanceAbove;
-            }
-
             const float occlusion = GBufferAmbientOcclusion(slab.f0, ao);
             ApplyCaptureFaceToSlab(slab);
             const uint basis = LayeredBasisIndex(slab.state);

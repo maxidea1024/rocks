@@ -148,6 +148,6 @@
 | 7 | 예약 | 머리카락, 얇은 그림자, 첫 사람 시점(UE 대응) |
 
 - 숨지 않은 인스턴스는 bit 0·1·4를 `NoDynamicIndirect`와 무관하게 켠다(UE: 이 설정은 path tracing만 지킨다. 맞은 표면이 surface cache에 없으므로 빛을 더하지 않고 가리기만 한다). 숨은 인스턴스는 `IndirectWhileHidden`일 때만 켠다.
-- bit 2·3은 인스턴스가 그림자를 드리우고, 구획의 머티리얼도 드리우고, 블렌드가 Additive가 아닐 때 켠다. 숨은 인스턴스도 같다(숨은 채 그림자를 드리우는 설정은 게임 쪽이 그림자 flag로 정해 보낸다).
+- bit 2·3은 인스턴스가 그림자를 드리우고, 구획의 머티리얼의 `castRayTracedShadows`(기본 켬, UE `bCastRayTracedShadows`)가 켜져 있고, 블렌드가 Additive가 아닐 때 켠다. 셰이더 특성 `castsShadow`는 읽지 않는다. 그것은 그림자 맵에 그리는가이고, 반투명이면 `castDynamicShadowAsMasked`를 켠 것만 참이다. 숨은 인스턴스도 같다(숨은 채 그림자를 드리우는 설정은 게임 쪽이 그림자 flag로 정해 보낸다).
 - 결과가 0이면 그 인스턴스는 장면에 없다.
 - 구획의 머티리얼이 섞이면 해당 bit를 모두 켠다. 모든 구획이 불투명이고 그림자 설정이 같고 뺀 구획이 없을 때만 opaque 그대로 두고, 아니면 `ForceNonOpaque`를 켜서 셰이더가 후보 삼각형마다 구획 정보로 가린다.
