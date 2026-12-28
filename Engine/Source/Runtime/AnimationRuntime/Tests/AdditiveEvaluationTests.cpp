@@ -425,6 +425,38 @@ TEST(AdditiveClip_SkeletonReference) {
     CHECK(NearVector(assets.local[2].translation, Vec3::Zero()));
 }
 
+// 가상 본의 기준도 스켈레톤의 비율로 구한다. 움직이지 않는 순간의 차이는 0이다.
+TEST(AdditiveClip_SkeletonReferenceVirtualBone) {
+    constexpr uint16 ChildToExtra = 3;
+    constexpr uint16 ExtraToVirtual = 4;
+    AdditiveAssets assets({.meshDiffers = true});
+    REQUIRE(assets.ready);
+    const auto addVirtualBone = [&](StringView source, StringView target,
+                                    StringView text) noexcept {
+        VirtualBone bone;
+        bone.sourceBone = assets.names.TryIntern(source).Value();
+        bone.targetBone = assets.names.TryIntern(target).Value();
+        bone.name = assets.names.TryIntern(text).Value();
+        return assets.skeleton.virtualBones.TryPushBack(bone).IsOk();
+    };
+    REQUIRE(addVirtualBone("child", "extra", "VB child_extra") &&
+            addVirtualBone("root", "VB child_extra", "VB root_extra") && assets.Bind());
+    REQUIRE(assets.bones.BoneCount() == ExtraToVirtual + 1u);
+    const Span<const Transform3f> reference = assets.bones.SkeletonReferenceLocal();
+    CHECK(NearVector(reference[ChildToExtra].translation, Vec3(3.0f, -10.0f, 0.0f)));
+    CHECK(NearVector(reference[ExtraToVirtual].translation, Vec3(3.0f, 0.0f, 0.0f)));
+    CHECK(NearVector(assets.bones.ReferenceLocal()[ChildToExtra].translation,
+                     Vec3(5.0f, -12.0f, 0.0f)));
+
+    const Transform3f none(Quat::Identity(), Vec3::Zero(), Vec3::Zero());
+    for (const AdditiveType type : {AdditiveType::LocalSpace, AdditiveType::MeshSpaceRotation}) {
+        REQUIRE(assets.Evaluate(assets.Input(type, AdditiveBasePose::RefPose), 0.0));
+        REQUIRE(assets.required.Contains(ChildToExtra) && assets.required.Contains(ExtraToVirtual));
+        CHECK(NearTransform(assets.local[ChildToExtra], none));
+        CHECK(NearTransform(assets.local[ExtraToVirtual], none));
+    }
+}
+
 // 리타깃: OrientAndScale은 additive에 하지 않고, AnimationScaled는 차이 이동에 길이 비(메시 12 ÷
 // 스켈레톤 10)를 곱한다. child 트랙 이동 (0, 15, 0) − 스켈레톤 기준 (0, 10, 0) = (0, 5, 0).
 TEST(AdditiveClip_Retarget) {

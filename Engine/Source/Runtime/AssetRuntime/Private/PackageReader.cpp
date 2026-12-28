@@ -1313,6 +1313,8 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "PolyteTooLarge";
     case AssetDiagnosticCode::PolyteUnreducible:
         return "PolyteUnreducible";
+    case AssetDiagnosticCode::PolyteDisplacement:
+        return "PolyteDisplacement";
     case AssetDiagnosticCode::InvalidAnimationBlend:
         return "InvalidAnimationBlend";
     case AssetDiagnosticCode::AnimationBlendNotPlayable:
@@ -1507,6 +1509,7 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::PolyteTooManyMaterials:
     case AssetDiagnosticCode::PolyteTooLarge:
     case AssetDiagnosticCode::PolyteUnreducible:
+    case AssetDiagnosticCode::PolyteDisplacement:
     case AssetDiagnosticCode::PlumePortDefaultUnused:
     case AssetDiagnosticCode::EmptyMesh:
     case AssetDiagnosticCode::ImportedMorphDropped:

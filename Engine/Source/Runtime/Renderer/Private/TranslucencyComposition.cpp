@@ -38,17 +38,24 @@ TranslucencyBucket TranslucencyBucketOf(material::TranslucencyPass pass, bool se
                : bucket;
 }
 
-ThinTranslucentBlend ThinTranslucentBlendOf(uint32 shadingModels,
-                                            bool formatDualSourceBlending) noexcept {
-    if ((shadingModels & (1u << static_cast<uint32>(ShadingModel::ThinTranslucent))) == 0) {
-        return ThinTranslucentBlend::None;
+TransmittanceBlend TransmittanceBlendOf(BlendMode mode, uint32 shadingModels,
+                                        bool composesTransmittance,
+                                        bool formatDualSourceBlending) noexcept {
+    const bool thin =
+        (shadingModels & (1u << static_cast<uint32>(ShadingModel::ThinTranslucent))) != 0;
+    const bool colored =
+        composesTransmittance && mode == BlendMode::TranslucentColoredTransmittance;
+    if (thin || colored) {
+        return formatDualSourceBlending ? TransmittanceBlend::DualSource
+                                        : TransmittanceBlend::GreyTransmittance;
     }
 
-    return formatDualSourceBlending ? ThinTranslucentBlend::DualSource
-                                    : ThinTranslucentBlend::GreyTransmittance;
+    return composesTransmittance && mode == BlendMode::Translucent
+               ? TransmittanceBlend::GreyTransmittance
+               : TransmittanceBlend::None;
 }
 
-graphics::ColorTargetBlend TranslucentBlendFor(BlendMode mode, ThinTranslucentBlend thin,
+graphics::ColorTargetBlend TranslucentBlendFor(BlendMode mode, TransmittanceBlend transmittance,
                                                TranslucentBlendPass pass) noexcept {
     using graphics::BlendFactor;
     graphics::ColorTargetBlend blend;
@@ -63,8 +70,8 @@ graphics::ColorTargetBlend TranslucentBlendFor(BlendMode mode, ThinTranslucentBl
         return blend;
     }
 
-    if (thin == ThinTranslucentBlend::DualSource) {
-        // UE TranslucentRendering.cpp:2385–2417(ThinTranslucent 갈래).
+    if (transmittance == TransmittanceBlend::DualSource) {
+        // UE TranslucentRendering.cpp:2385–2417(ThinTranslucent 갈래 — 색 투과 블렌드도 같다).
         blend.sourceColor =
             pass == TranslucentBlendPass::Modulate ? BlendFactor::Zero : BlendFactor::One;
         blend.destinationColor = BlendFactor::Source1Color;
@@ -77,7 +84,7 @@ graphics::ColorTargetBlend TranslucentBlendFor(BlendMode mode, ThinTranslucentBl
 
     blend.sourceAlpha = BlendFactor::Zero;
     blend.destinationAlpha = BlendFactor::InverseSourceAlpha;
-    if (thin == ThinTranslucentBlend::GreyTransmittance) {
+    if (transmittance == TransmittanceBlend::GreyTransmittance) {
         // UE :2420–2422 — dual이 아니면 premultiplied(셰이더가 회색 투과 α를 낸다).
         blend.sourceColor = BlendFactor::One;
         blend.destinationColor = BlendFactor::InverseSourceAlpha;
@@ -116,8 +123,8 @@ graphics::ColorTargetBlend TranslucentBlendFor(BlendMode mode, ThinTranslucentBl
     return blend;
 }
 
-bool DrawsInTranslucentModulatePass(BlendMode mode, ThinTranslucentBlend thin) noexcept {
-    return mode == BlendMode::Modulate || thin == ThinTranslucentBlend::DualSource;
+bool DrawsInTranslucentModulatePass(BlendMode mode, TransmittanceBlend transmittance) noexcept {
+    return mode == BlendMode::Modulate || transmittance == TransmittanceBlend::DualSource;
 }
 
 bool AfterMotionBlurComposedInPost(uint32 sampleCount, AntiAliasingMethod antiAliasing,

@@ -23,11 +23,10 @@ constexpr double ContactScreenEdgeMargin = 1.0e-5;
 // SubsurfaceDensityFromOpacity)다.
 constexpr uint32 ContactLightPositionRow = 0;
 constexpr uint32 ContactLightDirectionRow = 2;
-constexpr uint32 ContactLightFlagsRow = 5;
+
 constexpr uint32 ContactLightContactRow = 9;
 constexpr double ContactSubsurfaceDensityScale = 0.05;
 constexpr double ContactSubsurfaceMaxOpacity = 0.99;
-constexpr float ContactEligibleThreshold = 0.5f;
 
 struct ContactVec4 {
     double x = 0.0;
@@ -132,9 +131,11 @@ ContactShadowLight ContactShadowLightFromPacked(const shader::ShaderFloat4* ligh
     light.length = contact.x;
     light.castingIntensity = contact.y;
     light.nonCastingIntensity = contact.z;
-    light.eligible = contact.w > ContactEligibleThreshold;
-    const uint32 flags = static_cast<uint32>(lightData[ContactLightFlagsRow].z + 0.5f);
+    // 위쪽 bit는 광선 추적 그림자의 층이다(RayShadowLights.h).
+    light.eligible = (static_cast<uint32>(contact.w + 0.5f) & 1u) != 0;
+    const uint32 flags = static_cast<uint32>(lightData[ForwardLightFlagsRow].z + 0.5f);
     light.castsShadows = (flags & ForwardLightFlagShadows) != 0;
+    light.castsDynamicShadows = light.castsShadows && (flags & ForwardLightFlagMaskOnly) == 0;
     const shader::ShaderFloat4& direction = lightData[ContactLightDirectionRow];
     const uint32 kind = static_cast<uint32>(direction.w + 0.5f) % ForwardLightChannelScale;
     light.directional = kind == static_cast<uint32>(RenderLightKind::Directional);
@@ -206,11 +207,11 @@ bool ComputeContactShadowReference(const ContactShadowLight& light,
                 ContactMul(ContactVec4{p.x, p.y, p.z, 1.0}, inputs.translatedWorldToView).z;
             const double screenScale = orthographic ? 1.0 : inputs.clipToView.At(1, 1) * viewDepth;
             double rayLength = 0.0;
-            if (light.castsShadows && light.length != 0.0f) {
+            if (light.castsDynamicShadows && light.length != 0.0f) {
                 rayLength = light.length < 0.0f ? -light.length : light.length * screenScale;
             }
 
-            if (!light.castsShadows && surface.shadingModel == hair) {
+            if (!light.castsDynamicShadows && surface.shadingModel == hair) {
                 rayLength = ContactShadowHairScreenLength * screenScale;
             }
 

@@ -465,7 +465,7 @@ TEST(PolyteRequests_NumbersFollowTheMesh) {
         const uint32 firstRequest = index * mesh.PageCount();
         for (uint32 slot = 0; slot < source.Size() / PolyteNodeWords * PolyteNodeChildren; ++slot) {
             const uint32 word = slot / PolyteNodeChildren * PolyteNodeWords + PolyteNodeChildInfo +
-                                slot % PolyteNodeChildren * 2;
+                                slot % PolyteNodeChildren * PolyteNodeChildInfoWords;
             if ((source[word + 1] & PolyteNodeInterior) != 0) {
                 continue;
             }

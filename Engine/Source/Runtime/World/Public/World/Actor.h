@@ -471,6 +471,29 @@ public:
     // 로드를 막는 클래스의 spatiallyLoaded를 사용자·도구 편집에서 잠근다. 파생이 자기 CanEdit을
     // 선언하면 이것을 가리므로 Actor::CanEdit(query)도 함께 본다. 편집 진입점이 부른다.
     bool CanEdit(const EditQuery& query) const noexcept;
+
+    // 에디터의 Outliner가 이 Actor를 아래에 보일 Actor다(UE AActor::GetSceneOutlinerParent —
+    // Docs/Design/RocksStrata 24.5절 세부 13). null이면 루트가 붙은 Actor 아래이거나 뿌리다.
+    // 부착하지 않았지만 다른 Actor의 일부인 클래스(지형의 region)가 재정의한다. 부착과 transform은
+    // 바꾸지 않는다.
+    virtual ObjectHandle OutlinerParent() const noexcept {
+        return {};
+    }
+
+    // 에디터의 Outliner와 레벨 선택 명령이 이 Actor를 보이고 고르는지다(UE AActor::
+    // IsListedInSceneOutliner — Docs/Design/RocksStrata 24.5절 세부 14). 거짓이면 어떤 길로도
+    // 선택되지 않는다. 사용자가 놓지 않은 Actor(맵 설정, 지형의 grass)가 재정의한다.
+    virtual bool IsListedInOutliner() const noexcept {
+        return true;
+    }
+
+    // viewport에서 이 Actor의 그림을 눌렀을 때 고를 Actor다(Docs/Design/RocksStrata 42.9절 4).
+    // 기본은 자신이다. 다른 Actor가 만들어 보이는 Actor(지형 spline의 메시)가 만든 Actor를
+    // 돌려준다. 자신이 아니면 눌린 component는 전하지 않는다. 없어진 Actor를 돌려주면 아무것도
+    // 고르지 않는다.
+    virtual ObjectHandle PickTarget() const noexcept {
+        return Handle();
+    }
 #endif
 
     // 이 클래스가 공간 로드(가까울 때만 읽기)를 받는지다(UE CanChangeIsSpatiallyLoadedFlag —
@@ -926,6 +949,16 @@ protected:
     // Component에는 부르지 않는다(그 Component의 OnUnregister가 맡는다).
     virtual void OnFrameworkComponentsUnregistering() noexcept {
     }
+
+    // 편집·undo가 navmesh에 드는 필드를 바꾼 뒤 부른다(Apply = "OnNavigationValueAssigned"인 필드 —
+    // 쓰기가 끝난 뒤 World::FlushDeferredEditEffects에서, 여러 필드를 바꿔도 한 번). 재정의가
+    // navigation에 바뀜을 알린다. 실행 중 setter는 이것을 부르지 않고 스스로 알린다. 기본은
+    // 아무것도 하지 않는다.
+    virtual void OnNavigationValuesEdited() noexcept {
+    }
+
+    // navmesh에 드는 필드의 Apply다(파생 클래스가 필드에 단다). OnNavigationValuesEdited를 미룬다.
+    void OnNavigationValueAssigned() noexcept;
 
 private:
     // 뿌리 SceneComponent의 월드 회전이다. 뿌리가 없거나 World 밖이면 단위 회전이다.

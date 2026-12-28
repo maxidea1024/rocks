@@ -1,0 +1,150 @@
+// Path tracing self-test material (Docs/Design/RayScene 12.8): DefaultLit, Translucent, base color 0, specular 0.5, roughness 0.6, opacity 0, refraction IndexOfRefraction = 1.5, no absorption.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "traits.blendMode": "Translucent",
+    "traits.refractionMethod": "IndexOfRefraction",
+    "traits.translucency.lightingMode": "SurfacePerPixelLighting",
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-10b2-0001-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-10b2-0001-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-10b2-0001-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-10b2-0001-000000000002",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "DefaultLit"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-10b2-0001-000000000003",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.0,
+                  "g": 0.0,
+                  "b": 0.0,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-10b2-0001-000000000004",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.6
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-10b2-0001-000000000005",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.0
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-10b2-0001-000000000006",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 1.5,
+                  "g": 0.0,
+                  "b": 0.0,
+                  "a": 1.0
+                }
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-10b2-0001-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-10b2-0001-000000000001",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-10b2-0001-000000000003",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-10b2-0001-000000000002",
+              "BaseColor"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-10b2-0001-000000000004",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-10b2-0001-000000000002",
+              "Roughness"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-10b2-0001-000000000005",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-10b2-0001-000000000002",
+              "Opacity"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-10b2-0001-000000000006",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-10b2-0001-000000000001",
+              "Refraction"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

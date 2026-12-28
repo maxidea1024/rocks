@@ -6,6 +6,7 @@
 
 #include "RadiaOcclusionCVars.h"
 #include "RadiaProbeCVars.h"
+#include "RadiaRayTracingCVars.h"
 #include "RadiaReflectionCVars.h"
 #include "RadiaTranslucencyCVars.h"
 #include "RadiaWorldProbeCVars.h"
@@ -62,6 +63,13 @@ constinit CVar<float> CaptureMarginVar =
         .Help("Distance in centimeters beyond the global distance field where cards are "
               "still placed (UE r.LumenScene.SurfaceCache.CardCaptureMargin).")
         .Range(0.0f, 1000000.0f);
+
+constinit CVar<float> TerrainMarginVar =
+    cvar::Var("render.radia.surface_cache.terrain_margin", Defaults.terrainMargin)
+        .Help("Centimeters added around the box of a terrain component to make its card. A change "
+              "captures every card again (UE "
+              "r.Lumen.SurfaceCache.HeightfieldCaptureMargin).")
+        .Range(0.0f, 10000.0f);
 
 constinit CVar<int32> RemovesPerFrameVar =
     cvar::Var("render.radia.surface_cache.removes_per_frame",
@@ -183,6 +191,26 @@ constinit CVar<float> MeshShadowBiasVar =
               "r.LumenScene.DirectLighting.MeshSDF.ShadowRayBias).")
         .Range(0.0f, 100.0f);
 
+constinit CVar<float> TerrainShadowBiasVar =
+    cvar::Var("render.radia.direct_lighting.terrain_shadow_bias",
+              Defaults.lighting.terrainShadowBias)
+        .Help("Length of the start of a shadow ray that ignores the terrain it leaves, in texels "
+              "of the terrain card (UE r.LumenScene.DirectLighting.Heightfield.ShadowRayBias, "
+              "which counts half texels).")
+        .Range(0.0f, 16.0f);
+
+constinit CVar<int32> TerrainTraceStepsVar =
+    cvar::Var("render.radia.trace.terrain_steps", static_cast<int32>(Defaults.terrainTraceSteps))
+        .Help("Steps of a ray across the card of a terrain component (UE "
+              "r.LumenScene.Heightfield.MaxTracingSteps).")
+        .Range(1, 256);
+
+constinit CVar<float> TerrainTraceBiasVar =
+    cvar::Var("render.radia.trace.terrain_bias", Defaults.terrainTraceBias)
+        .Help("Length of the start of an indirect ray that ignores the terrain it leaves, in "
+              "texels of the terrain card.")
+        .Range(0.0f, 16.0f);
+
 constinit CVar<float> ShadowTileSizeVar =
     cvar::Var("render.radia.direct_lighting.shadow_tile_size", Defaults.lighting.shadowTileSize)
         .Help("Target size, in centimeters, of the tiles that collect the shadow casters of a "
@@ -212,6 +240,12 @@ constinit CVar<float> TraceDistanceScaleVar =
         .Help("Scales the longest distance a Radia ray travels, which the post process settings "
               "of the view set (UE r.Lumen.TraceDistanceScale).")
         .Range(0.0001f, 100.0f);
+
+constinit CVar<int32> LayeredClosuresVar =
+    cvar::Var("render.radia.layered_closures", static_cast<int32>(Defaults.layeredClosures))
+        .Help("The most closures of a layered pixel that get their own indirect light and traced "
+              "reflections; the rest reuse those of the first. 1 traces every pixel once.")
+        .Range(1, 8);
 
 constinit CVar<bool> RadiosityVar =
     cvar::Var("render.radia.radiosity", Defaults.radiosity.enabled)
@@ -374,27 +408,33 @@ Result<void> RegisterRadiaCVars(config::ConfigContext& context) noexcept {
         return translucency;
     }
 
+    if (auto rayTracing = RegisterRadiaRayTracingCVars(context); !rayTracing) {
+        return rayTracing;
+    }
+
     return context.Register(
         cvars::EnabledVar, cvars::KeepSceneVar, cvars::FastCameraVar, cvars::MinSizeVar,
         cvars::AtlasSizeVar, cvars::CapturesPerFrameVar, cvars::CaptureFactorVar,
-        cvars::CaptureMarginVar, cvars::RemovesPerFrameVar, cvars::RefreshFractionVar,
-        cvars::InvalidationVar, cvars::TexelDensityScaleVar, cvars::MaxTexelDensityVar,
-        cvars::MinResolutionVar, cvars::OrthographicMinResolutionVar, cvars::MaxResolutionVar,
-        cvars::FixedResolutionVar, cvars::KeepUnusedFramesVar, cvars::RecaptureEveryFrameVar,
-        cvars::FreezeVar, cvars::DilationVar, cvars::CachedExposureVar, cvars::DirectLightingVar,
-        cvars::DirectUpdateFactorVar, cvars::ShadowBiasVar, cvars::MeshDistanceFieldsVar,
-        cvars::MeshShadowBiasVar, cvars::ShadowTileSizeVar, cvars::ObjectsPerShadowTileVar,
-        cvars::LightingFrustumDistanceVar, cvars::LightingUpdateAllVar,
-        cvars::TraceDistanceScaleVar, cvars::RadiosityVar, cvars::RadiosityUpdateFactorVar,
-        cvars::RadiosityProbeSpacingVar, cvars::RadiosityProbeResolutionVar,
-        cvars::RadiosityFilterKernelVar, cvars::RadiosityPlaneWeightingVar,
-        cvars::RadiosityPlaneWeightingScaleVar, cvars::RadiosityMaxRayIntensityVar,
-        cvars::RadiositySurfaceBiasVar, cvars::RadiosityMinTraceDistanceVar,
-        cvars::RadiosityTemporalVar, cvars::RadiosityMaxFramesVar, cvars::RadiosityFixedJitterVar,
-        cvars::FeedbackVar, cvars::FeedbackTileSizeVar, cvars::FeedbackLevelBiasVar,
-        cvars::FeedbackMinPageHitsVar, cvars::VisualizeCardDistanceVar,
-        cvars::VisualizeCardIndexVar, cvars::VisualizeCardDirectionVar,
-        cvars::VisualizeMeshTraceDistanceVar, cvars::VisualizeFinestPagesVar);
+        cvars::CaptureMarginVar, cvars::TerrainMarginVar, cvars::RemovesPerFrameVar,
+        cvars::RefreshFractionVar, cvars::InvalidationVar, cvars::TexelDensityScaleVar,
+        cvars::MaxTexelDensityVar, cvars::MinResolutionVar, cvars::OrthographicMinResolutionVar,
+        cvars::MaxResolutionVar, cvars::FixedResolutionVar, cvars::KeepUnusedFramesVar,
+        cvars::RecaptureEveryFrameVar, cvars::FreezeVar, cvars::DilationVar,
+        cvars::CachedExposureVar, cvars::DirectLightingVar, cvars::DirectUpdateFactorVar,
+        cvars::ShadowBiasVar, cvars::MeshDistanceFieldsVar, cvars::MeshShadowBiasVar,
+        cvars::TerrainShadowBiasVar, cvars::TerrainTraceStepsVar, cvars::TerrainTraceBiasVar,
+        cvars::ShadowTileSizeVar, cvars::ObjectsPerShadowTileVar, cvars::LightingFrustumDistanceVar,
+        cvars::LightingUpdateAllVar, cvars::TraceDistanceScaleVar, cvars::LayeredClosuresVar,
+        cvars::RadiosityVar, cvars::RadiosityUpdateFactorVar, cvars::RadiosityProbeSpacingVar,
+        cvars::RadiosityProbeResolutionVar, cvars::RadiosityFilterKernelVar,
+        cvars::RadiosityPlaneWeightingVar, cvars::RadiosityPlaneWeightingScaleVar,
+        cvars::RadiosityMaxRayIntensityVar, cvars::RadiositySurfaceBiasVar,
+        cvars::RadiosityMinTraceDistanceVar, cvars::RadiosityTemporalVar,
+        cvars::RadiosityMaxFramesVar, cvars::RadiosityFixedJitterVar, cvars::FeedbackVar,
+        cvars::FeedbackTileSizeVar, cvars::FeedbackLevelBiasVar, cvars::FeedbackMinPageHitsVar,
+        cvars::VisualizeCardDistanceVar, cvars::VisualizeCardIndexVar,
+        cvars::VisualizeCardDirectionVar, cvars::VisualizeMeshTraceDistanceVar,
+        cvars::VisualizeFinestPagesVar);
 }
 
 RadiaSettings RadiaSettingsFromCVars() noexcept {
@@ -408,6 +448,7 @@ RadiaSettings RadiaSettingsFromCVars() noexcept {
     settings.capturesPerFrame = static_cast<uint32>(cvars::CapturesPerFrameVar.Get());
     settings.captureFactor = cvars::CaptureFactorVar.Get();
     settings.captureMargin = cvars::CaptureMarginVar.Get();
+    settings.terrainMargin = cvars::TerrainMarginVar.Get();
     settings.removesPerFrame = static_cast<uint32>(cvars::RemovesPerFrameVar.Get());
     settings.refreshFraction = cvars::RefreshFractionVar.Get();
     settings.invalidation = cvars::InvalidationVar.Get();
@@ -428,12 +469,16 @@ RadiaSettings RadiaSettingsFromCVars() noexcept {
     settings.lighting.shadowBias = cvars::ShadowBiasVar.Get();
     settings.lighting.meshDistanceFields = cvars::MeshDistanceFieldsVar.Get();
     settings.lighting.meshShadowBias = cvars::MeshShadowBiasVar.Get();
+    settings.lighting.terrainShadowBias = cvars::TerrainShadowBiasVar.Get();
     settings.lighting.shadowTileSize = cvars::ShadowTileSizeVar.Get();
     settings.lighting.objectsPerShadowTile =
         static_cast<uint32>(cvars::ObjectsPerShadowTileVar.Get());
     settings.lighting.frustumDistance = cvars::LightingFrustumDistanceVar.Get();
     settings.lighting.updateAll = cvars::LightingUpdateAllVar.Get();
     settings.traceDistanceScale = cvars::TraceDistanceScaleVar.Get();
+    settings.terrainTraceSteps = static_cast<uint32>(cvars::TerrainTraceStepsVar.Get());
+    settings.terrainTraceBias = cvars::TerrainTraceBiasVar.Get();
+    settings.layeredClosures = static_cast<uint32>(cvars::LayeredClosuresVar.Get());
     settings.radiosity.enabled = cvars::RadiosityVar.Get();
     settings.feedback.enabled = cvars::FeedbackVar.Get();
     settings.feedback.tileSize = static_cast<uint32>(cvars::FeedbackTileSizeVar.Get());
@@ -462,6 +507,7 @@ RadiaSettings RadiaSettingsFromCVars() noexcept {
     settings.occlusion = RadiaOcclusionSettingsFromCVars();
     settings.reflection = RadiaReflectionSettingsFromCVars();
     settings.translucency = RadiaTranslucencySettingsFromCVars();
+    settings.rayTracing = RadiaRayTracingSettingsFromCVars();
     return settings;
 }
 

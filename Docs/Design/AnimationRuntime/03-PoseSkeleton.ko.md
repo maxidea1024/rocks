@@ -29,7 +29,7 @@ Result<void> BuildPoseSkeleton(const Skeleton& skeleton, PoseSkeleton& out,
                                SkeletonDiagnostic* failure = nullptr) noexcept;
 ```
 
-둘째는 메시 없이 스켈레톤만으로 만든다(UE `FBoneContainer`를 `USkeleton`으로 초기화한 것). 스켈레톤의 본이 메시의 본을 대신하고 메시 소켓은 없다. 본 번호가 스켈레톤 본 번호와 같고, 차례와 오류는 첫째와 같다. 메시를 고르지 않은 편집기 계산(애니메이션 블렌드의 [클립 분석](../AnimationBlend/10-EditorDetail.ko.md))이 쓴다.
+둘째는 메시 없이 스켈레톤만으로 만든다(UE `FBoneContainer`를 `USkeleton`으로 초기화한 것). 스켈레톤의 본이 메시의 본을 대신하고 메시 소켓은 없다. 본 번호가 스켈레톤 본 번호와 같고, 차례와 오류는 첫째와 같다. 메시를 고르지 않은 편집기 계산(애니메이션 블렌드의 [클립 분석](../AnimationBlend/10-EditorDetail/10.04-ClipAnalysis.ko.md))이 쓴다.
 
 1. **호환성.** `MergeBoneHierarchy(skeleton.bones, mesh.bones, merged)`로 판정한다(MA 6.4절 — UE `IsCompatibleMesh` 부모 사슬 검사 켬). 실패는 그 진단 그대로다(메시 본 0개 `EmptyMeshHierarchy` 포함). Merge와 다른 점 둘: 스켈레톤 본이 0개면 Merge는 통과하지만 UE는 일치 본 0개라 거부하므로(`Skeleton.cpp:722`) `SkeletonMismatch`·`MissingAncestor`(index 0)로 실패한다. Merge는 합친 본 수(스켈레톤 + 메시 고유 본)가 `MeshMaxBones`를 넘어도 실패한다(그런 메시는 임포트가 이미 거부한다). 메시 본 m의 스켈레톤 번호는 `merged.meshToMerged[m]`이 스켈레톤 본 수보다 작으면 그 값, 아니면 없음(−1 — 스켈레톤에 없는 메시 본은 애니메이션 없이 기준 pose를 쓴다, UE와 같다).
 2. **원본 본.** 메시 본 순서 그대로 이름·부모·기준 local pose(`mesh.bones.referencePose`를 `RoundToTransform3f`)를 넣는다.
@@ -43,7 +43,7 @@ Result<void> BuildPoseSkeleton(const Skeleton& skeleton, PoseSkeleton& out,
 9. **본별 블렌드 프로필.** 스켈레톤 `blendProfiles`를 순서대로 옮긴다([AnimationComposition](../AnimationComposition/07-SlotBlend.ko.md) 7.3절). 프로필마다 이름, 방식, 본 번호 순서의 `scale`(적지 않은 본은 1)이다. 본 표에 없는 이름은 경고 없이 건너뛴다. 스켈레톤에는 있고 이 메시에는 없는 본이 흔하기 때문이다(UE `FillBoneScalesArray`와 같다).
 10. 실패하면 out은 그대로다. 할당 실패는 그 오류다. `report.warnings`는 시작할 때 비운다(실패하면 그때까지의 경고만 남는다).
 
-질의(모두 O(1) 또는 이름 찾기 O(n)): `BoneCount()`, `RawBoneCount()`(원본 본 수 — 가상 본은 그 뒤), `ParentIndex(b)`, `BoneName(b)`, `FindBone(name)`(없으면 −1), `ReferenceLocal()`·`ReferenceComponent()`(`Span<const Transform3f>`), `SkeletonReferenceLocal()`(스켈레톤에 대응하는 메시 본은 스켈레톤 기준 pose, 나머지는 메시 기준 local — additive 클립 평가의 기준, 7.6.3절), `MeshToSkeleton(b)`, `SkeletonToMesh(s)`, `SkeletonBoneCount()`, `RetargetMode(b)`, `Sockets()`, `FindSocket(name)`, `FindBlendProfile(name)`(없으면 null), `VirtualBones()`(`PoseVirtualBone { bone, source, target }` 목록 — 본 번호 오름차순).
+질의(모두 O(1) 또는 이름 찾기 O(n)): `BoneCount()`, `RawBoneCount()`(원본 본 수 — 가상 본은 그 뒤), `ParentIndex(b)`, `BoneName(b)`, `FindBone(name)`(없으면 −1), `ReferenceLocal()`·`ReferenceComponent()`(`Span<const Transform3f>`), `SkeletonReferenceLocal()`(스켈레톤에 대응하는 메시 본은 스켈레톤 기준 pose, 스켈레톤에 없는 메시 본은 메시 기준 local, 가상 본은 이 값들로 만든 component pose에서 구한 원본→대상 — additive 클립 평가의 기준, 7.6.3절), `MeshToSkeleton(b)`, `SkeletonToMesh(s)`, `SkeletonBoneCount()`, `RetargetMode(b)`, `Sockets()`, `FindSocket(name)`, `FindBlendProfile(name)`(없으면 null), `VirtualBones()`(`PoseVirtualBone { bone, source, target }` 목록 — 본 번호 오름차순).
 
 `PoseSkeletonReport`는 경고 배열(`PoseSkeletonWarning { kind, index, related }`)이다. 연결을 만드는 쪽(CM7 컴포넌트)이 경고를 로그로 남긴다.
 
@@ -55,6 +55,7 @@ struct RequiredBonesInput {
     Span<const uint16> extraBones;         // 제거 앞에 더할 본(물리 body·follower — UE 순서)
     Span<const uint16> excludedBones;      // 숨긴 본(자식 포함 — 쓰는 쪽이 가시성으로 만든다)
     Span<const uint16> extraAfterExclusion;// 제거 뒤에 더할 본(그림자 shape 등)
+    Span<const uint16> componentBones;     // component 변환만 채울 본(평가하는 LOD보다 자세한 LOD를 그릴 때)
 };
 Result<void> BuildRequiredBones(const PoseSkeleton& skeleton, const RequiredBonesInput& input,
                                 RequiredBones& out) noexcept;
@@ -66,7 +67,7 @@ UE `ComputeRequiredBones` 순서를 따른다(`SkeletalMeshComponent.cpp:2198–
 2. `excludedBones`를 뺀다(UE `ExcludeHiddenBones`).
 3. `forceAlwaysAnimated` 소켓의 본과 `extraAfterExclusion`을 더한다(UE 소켓·그림자는 제거 뒤라 숨긴 본도 다시 들어온다).
 4. 부모를 채운다(UE `EnsureParentsPresent` — 숨긴 본도 자식이 남으면 다시 들어온다).
-5. component 목록 = 평가 목록 ∪ 나머지 소켓(`forceAlwaysAnimated` 거짓)의 본, 부모 채움(UE `NeededBonesForFillComponentSpaceTransforms` — 애니메이션은 기준 pose지만 소켓 변환을 위해 component 변환은 채운다).
+5. component 목록 = 평가 목록 ∪ 나머지 소켓(`forceAlwaysAnimated` 거짓)의 본 ∪ `componentBones`, 부모 채움(UE `NeededBonesForFillComponentSpaceTransforms` — 애니메이션은 기준 pose지만 소켓 변환을 위해 component 변환은 채운다). `componentBones`는 그리는 LOD가 평가하는 LOD보다 자세할 때의 본이다(Polyte 8.1.1절).
 6. 두 목록 모두 오름차순·중복 없음이다. 부모 번호가 자식보다 작으므로 부모가 늘 앞이다.
 7. 오류: 번호가 본 수 이상이면 InvalidArgument(out 그대로). 할당 실패는 그 오류다.
 

@@ -40,6 +40,8 @@ graphics::PipelineBindingNames BindingNames() noexcept {
     names.bufferViews[2] = PolyteSectionsName;
     names.bufferViews[3] = PolyteVisibleReadName;
     names.bufferViews[4] = PolyteExportCameraName;
+    names.bufferViews[5] = PolyteInstanceCustomDataName;
+    names.bufferViews[6] = PolyteSkinName;
     return names;
 }
 
@@ -262,6 +264,8 @@ Result<void> PolyteExportGpu::AddVelocity(const SceneGpuFrame& frame,
 
     radia_lighting::GraphViews views(graph);
     parameters->polyteScene.view = inputs.culled->scene;
+    parameters->polyteSkin.view = inputs.culled->skin;
+    parameters->polyteInstanceCustomData.view = inputs.culled->instanceCustomData;
     parameters->polytePages.view = inputs.meshes->pages;
     parameters->polyteSections.view = inputs.sections;
     parameters->polyteVisibleRead.view = views.Read(inputs.culled->visible);

@@ -16,11 +16,11 @@ using material::MaterialDiagnosticCode;
 using material::MaterialLoweringContext;
 using material::NoIrValue;
 
-// 지형 정점의 텍스처 좌표 배치다(03-Rendering 3.1절): 0 = layer XY, 1 = XZ, 2 = YZ, 3 = weightmap.
+// 지형 정점의 텍스처 좌표 배치다(03-Rendering 3.1절): 0 = layer XY, 1 = XZ, 2 = YZ. 3은
+// weightmap이고 MaterialLoweringContext::WeightmapTextureCoordinate가 읽는다.
 constexpr int64 LayerXyCoordinate = 0;
 constexpr int64 LayerXzCoordinate = 1;
 constexpr int64 LayerYzCoordinate = 2;
-constexpr int64 WeightmapCoordinate = 3;
 constexpr double HalfTurnDegrees = 180.0;
 
 struct CoordsSettings {
@@ -60,26 +60,23 @@ Result<bool> ReadCoordsSettings(MaterialLoweringContext& context, CoordsSettings
     return Result<bool>::Success(valid);
 }
 
-// 그대로 낼 좌표 번호다. 값이 enum 밖이면 거짓이다.
-bool CustomCoordinate(TerrainCustomUvType type, int64& out) noexcept {
+// 그대로 낼 좌표다. 값이 enum 밖이면 NoIrValue다(부르는 쪽이 진단한다).
+Result<IrValueId> CustomCoordinate(MaterialLoweringContext& context,
+                                   TerrainCustomUvType type) noexcept {
     switch (type) {
     case TerrainCustomUvType::CustomUv0:
-        out = LayerXyCoordinate;
-        return true;
+        return context.TextureCoordinate(LayerXyCoordinate);
     case TerrainCustomUvType::CustomUv1:
-        out = LayerXzCoordinate;
-        return true;
+        return context.TextureCoordinate(LayerXzCoordinate);
     case TerrainCustomUvType::CustomUv2:
-        out = LayerYzCoordinate;
-        return true;
+        return context.TextureCoordinate(LayerYzCoordinate);
     case TerrainCustomUvType::WeightmapUv:
-        out = WeightmapCoordinate;
-        return true;
+        return context.WeightmapTextureCoordinate();
     case TerrainCustomUvType::None:
         break;
     }
 
-    return false;
+    return Result<IrValueId>::Success(NoIrValue);
 }
 
 // 변환하기 전의 좌표다. 값이 enum 밖이면 NoIrValue다(부르는 쪽이 진단한다).
@@ -115,14 +112,15 @@ Result<void> LowerLayerCoords(MaterialLoweringContext& context) noexcept {
 
     const auto customUv = static_cast<TerrainCustomUvType>(settings.customUv);
     if (customUv != TerrainCustomUvType::None) {
-        int64 coordinate = 0;
-        if (!CustomCoordinate(customUv, coordinate)) {
-            return context.Error(MaterialDiagnosticCode::InvalidProperty, StringView(),
-                                 "Custom UV type is out of range");
+        auto uv = CustomCoordinate(context, customUv);
+        if (!uv) {
+            return Result<void>::Failure(uv.Error());
         }
 
-        auto uv = context.TextureCoordinate(coordinate);
-        return uv ? context.Output("Result", uv.Value()) : Result<void>::Failure(uv.Error());
+        return uv.Value() != NoIrValue
+                   ? context.Output("Result", uv.Value())
+                   : context.Error(MaterialDiagnosticCode::InvalidProperty, StringView(),
+                                   "Custom UV type is out of range");
     }
 
     LoweringValues values;

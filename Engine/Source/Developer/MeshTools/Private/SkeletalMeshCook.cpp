@@ -13,13 +13,16 @@
 #include <MeshSource/MeshSource.h>
 #include <MeshTools/StaticMeshBuilder.h>
 #include <MeshTools/StaticMeshCook.h>
+#include <PolyteBuild/PolyteDag.h>
+#include <PolyteBuild/PolyteEncode.h>
 #include <Meta/GeneratedType.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/Memory.h>
 
 #include "MeshCookCommon.h"
 #include "SkeletalMeshClothCook.h"
-#include "SkeletalMeshLodChoice.h"
+#include "SkeletalMeshCookPolyte.h"
+#include "SkeletalMeshLodBuild.h"
 
 // 스킨 메시 쿠킹 처리기다(Docs/Design/MeshAnimationAssets 6.7.2절 — MA5b2). 흐름은 정적 처리기
 // (StaticMeshCook.cpp)와 같고 같은 단계는 MeshCookCommon.h다.
@@ -43,18 +46,20 @@ constexpr uint32 PartFirstLod = 3;
 
 constexpr LogCategory LogSkeletalMeshCook{"SkeletalMeshCook"};
 
-// 쿠킹 LOD 하나의 입력이다(원본 LOD 번호, 고른 원본, baked를 쓰는지, 유효 빌드 설정, 너겟 밖 값,
-// 머티리얼 맵, 원본 LOD의 천 바인딩 — 빌드는 읽기 Borrow 밖이라 복사해 둔다). data는 메시의 원본
-// 칸을 가리킨다(쿠킹 중 메시가 바뀌지 않는다).
+// 쿠킹 LOD 하나의 입력이다(원본 LOD 번호, 만드는 방법, 너겟 밖 값, 머티리얼 맵, 원본 LOD의 천
+// 바인딩 — 빌드는 읽기 Borrow 밖이라 복사해 둔다). plan의 원본 자료는 메시의 원본 칸을
+// 가리킨다(쿠킹 중 메시가 바뀌지 않는다).
 struct LodInput {
     explicit LodInput(Allocator& allocator) noexcept
-        : materialMap(allocator), clothBindings(allocator) {
+        : plan(allocator), materialMap(allocator), clothBindings(allocator) {
     }
 
     uint32 sourceLod = 0;
-    const MeshSourceData* data = nullptr;
-    bool baked = false;
-    SkinnedMeshBuildSettings build;
+    mesh_cook::SkeletalLodPlan plan;
+    // 결과를 줄일 앞 입력의 번호다. MeshNoIndex면 원본을 빌드한다.
+    uint32 reduceFrom = MeshNoIndex;
+    // 원본을 읽는 입력의 번호다. 자기 원본을 빌드하면 자기 번호다.
+    uint32 dataInput = 0;
     float screenSize = 0.0f;
     float lodHysteresis = 0.0f;
     Array<int32> materialMap;
@@ -79,18 +84,96 @@ Result<void> CopyBones(const BoneHierarchy& source, BoneHierarchy& out) noexcept
     return out.referencePose.TryAppend(source.referencePose.View());
 }
 
+// 메시 본(이름 원문·부모·기준 pose 비트)을 키에 쓴다.
+Result<void> WriteBonesKey(NuggetKeyWriter& writer, NamePool& names,
+                           const BoneHierarchy& bones) noexcept {
+    writer.WriteList(bones.bones.Size());
+    for (usize index = 0; index < bones.bones.Size(); ++index) {
+        const BoneInfo& bone = bones.bones[index];
+        auto name = names.Acquire(bone.name);
+        if (!name) {
+            return Result<void>::Failure(name.Error());
+        }
+
+        writer.WriteString(name.Value().View());
+        writer.WriteI64(bone.parentIndex);
+        const Transform& pose = bones.referencePose[index];
+        const double components[] = {pose.rotation.x,    pose.rotation.y,    pose.rotation.z,
+                                     pose.rotation.w,    pose.translation.x, pose.translation.y,
+                                     pose.translation.z, pose.scale.x,       pose.scale.y,
+                                     pose.scale.z};
+        for (const double component : components) {
+            writer.WriteU64(platform::BitCast<uint64>(component));
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 쿠킹 LOD 하나의 빌드를 정하는 값(고른 원본·빌드 설정·섹션 정보·축소·뺄 본)을 키에 쓴다.
+Result<void> WriteLodInputKey(NuggetKeyWriter& writer, const CookContext& context, NamePool& names,
+                              const SkeletalMesh& mesh, const LodInput& input) noexcept {
+    auto lease = context.registry->Types().AcquireValueType(
+        GeneratedType<SkinnedMeshBuildSettings>::Id(), TypeKind::Struct);
+    if (!lease) {
+        return Result<void>::Failure(lease.Error());
+    }
+
+    const SkeletalLodBuildChoice& choice = input.plan.choice;
+    const MeshSourceData& data = *choice.data;
+    writer.WriteBool(choice.baked);
+    if (auto written = mesh_cook::WriteSourceKey(writer, names, data); !written) {
+        return written;
+    }
+
+    SkinnedMeshBuildSettings keyed = choice.settings;
+    const AssignmentTarget target = AssignmentTarget::Value(
+        *context.registry, context.access, lease.Value(), &keyed, *context.allocator);
+    if (auto written = WriteReflected(writer, target); !written) {
+        return written;
+    }
+
+    mesh_cook::WriteSectionKey(writer, mesh.sectionInfo.View(), choice.sectionLod,
+                               data.polygonGroupCount);
+    mesh_cook::WriteSkeletalLodKey(writer, input.plan, mesh.bones, input.reduceFrom);
+    return Result<void>::Success();
+}
+
+// Polyte 너겟의 지역 키다(Docs/Design/Polyte 8.4절). 쿠킹 LOD 0의 빌드를 정하는 값과 Polyte
+// 설정이다.
+Result<ContentHash> PolyteLocalKey(const CookContext& context, NamePool& names,
+                                   const SkeletalMesh& mesh, const LodInput& input,
+                                   Span<const StringView> slots) noexcept {
+    NuggetKeyWriter writer;
+    WriteNuggetKeyHeader(writer, SkeletalMeshPolyteNuggetProcessorId,
+                         context.nuggets->ProjectGeneration());
+    writer.WriteU32(StaticMeshBuildVersion);
+    writer.WriteU32(SkinnedMeshBuildVersion);
+    writer.WriteU32(MeshMikkTSpacePatchVersion);
+    writer.WriteU32(MeshBuildThresholdVersion);
+    writer.WriteList(slots.Size());
+    for (StringView slot : slots) {
+        writer.WriteString(slot);
+    }
+
+    if (auto written = WriteBonesKey(writer, names, mesh.bones); !written) {
+        return Result<ContentHash>::Failure(written.Error());
+    }
+
+    if (auto written = WriteLodInputKey(writer, context, names, mesh, input); !written) {
+        return Result<ContentHash>::Failure(written.Error());
+    }
+
+    mesh_cook::WritePolyteKey(writer, mesh.virtualGeometry);
+    return writer.Finish();
+}
+
 // 지역 키다(6.7.2절 7 — 정적 키 항목 + 스킨 빌드 버전, 메시 본, LOD마다 머티리얼 맵, 천 항목 —
 // Docs/Design/ClothSimulation 8.10절). 스켈레톤은 넣지 않는다(6.7.2절 3).
 Result<ContentHash> LocalKey(const CookContext& context, NamePool& names, const SkeletalMesh& mesh,
                              Span<const LodInput> inputs, Span<const uint32> sourceLods,
                              Span<const StringView> slots, MeshColorFormat color,
                              bool device) noexcept {
-    auto lease = context.registry->Types().AcquireValueType(
-        GeneratedType<SkinnedMeshBuildSettings>::Id(), TypeKind::Struct);
-    if (!lease) {
-        return Result<ContentHash>::Failure(lease.Error());
-    }
-
     NuggetKeyWriter writer;
     WriteNuggetKeyHeader(writer, SkeletalMeshNuggetProcessorId,
                          context.nuggets->ProjectGeneration());
@@ -107,44 +190,16 @@ Result<ContentHash> LocalKey(const CookContext& context, NamePool& names, const 
         writer.WriteString(slot);
     }
 
-    // 메시 본(이름 원문·부모·기준 pose 비트).
-    writer.WriteList(mesh.bones.bones.Size());
-    for (usize index = 0; index < mesh.bones.bones.Size(); ++index) {
-        const BoneInfo& bone = mesh.bones.bones[index];
-        auto name = names.Acquire(bone.name);
-        if (!name) {
-            return Result<ContentHash>::Failure(name.Error());
-        }
-
-        writer.WriteString(name.Value().View());
-        writer.WriteI64(bone.parentIndex);
-        const Transform& pose = mesh.bones.referencePose[index];
-        const double components[] = {pose.rotation.x,    pose.rotation.y,    pose.rotation.z,
-                                     pose.rotation.w,    pose.translation.x, pose.translation.y,
-                                     pose.translation.z, pose.scale.x,       pose.scale.y,
-                                     pose.scale.z};
-        for (const double component : components) {
-            writer.WriteU64(platform::BitCast<uint64>(component));
-        }
+    if (auto written = WriteBonesKey(writer, names, mesh.bones); !written) {
+        return Result<ContentHash>::Failure(written.Error());
     }
 
     writer.WriteList(inputs.Size());
     for (const LodInput& input : inputs) {
-        const MeshSourceData& data = *input.data;
-        writer.WriteBool(input.baked);
-        if (auto written = mesh_cook::WriteSourceKey(writer, names, data); !written) {
+        if (auto written = WriteLodInputKey(writer, context, names, mesh, input); !written) {
             return Result<ContentHash>::Failure(written.Error());
         }
 
-        SkinnedMeshBuildSettings keyed = input.build;
-        const AssignmentTarget target = AssignmentTarget::Value(
-            *context.registry, context.access, lease.Value(), &keyed, *context.allocator);
-        if (auto written = WriteReflected(writer, target); !written) {
-            return Result<ContentHash>::Failure(written.Error());
-        }
-
-        mesh_cook::WriteSectionKey(writer, mesh.sectionInfo.View(), input.sourceLod,
-                                   data.polygonGroupCount);
         writer.WriteList(input.materialMap.Size());
         for (const int32 slot : input.materialMap) {
             writer.WriteI64(slot);
@@ -153,6 +208,78 @@ Result<ContentHash> LocalKey(const CookContext& context, NamePool& names, const 
 
     skeletal_mesh_cloth_cook::WriteClothKey(writer, mesh, sourceLods);
     return writer.Finish();
+}
+
+// 앞 LOD를 줄이는 입력의 번호를 inputs 안에서 찾는다. 앞 입력은 이미 들어 있다.
+void LinkReduction(Span<const LodInput> inputs, LodInput& input) noexcept {
+    input.dataInput = static_cast<uint32>(inputs.Size());
+    for (usize index = 0; index < inputs.Size(); ++index) {
+        if (inputs[index].sourceLod == input.plan.choice.reduceFrom) {
+            input.reduceFrom = static_cast<uint32>(index);
+            input.dataInput = inputs[index].dataInput;
+        }
+    }
+}
+
+// index번 입력의 결과를 뒤 입력이 줄이는지다.
+bool IsReductionBase(Span<const LodInput> inputs, usize index) noexcept {
+    for (usize later = index + 1; later < inputs.Size(); ++later) {
+        if (inputs[later].reduceFrom == index) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 본을 빼는 LOD에 묶인 천이 읽는 본을 모은다(쓰는 본과 기준 본 — 본 번호는 쿠킹 천 값의 것이다).
+Result<void> CollectClothBones(const ClothCookValues& cloth, LodInput& input) noexcept {
+    if (input.plan.bonesToRemove.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    const auto add = [&](int32 bone) noexcept -> Result<void> {
+        return bone < 0 ? Result<void>::Success()
+                        : input.plan.clothBones.TryPushBack(static_cast<uint16>(bone));
+    };
+    for (const SkeletalMeshClothBinding& binding : input.clothBindings) {
+        // 범위 밖 번호는 BindClothSections가 알린다.
+        if (binding.dataIndex >= cloth.cloths.Size()) {
+            continue;
+        }
+
+        const ClothingData& data = *cloth.cloths[binding.dataIndex];
+        auto added = add(data.referenceBoneIndex);
+        for (usize index = 0; added && index < data.usedBoneIndices.Size(); ++index) {
+            added = add(data.usedBoneIndices[index]);
+        }
+
+        if (!added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 삼각형이 있는 섹션의 천 바인딩만 out에 담는다. 줄이면서 섹션이 비면 그 바인딩을 빼고 empty가
+// 참이다. 줄이지 않는 LOD는 그대로 담는다(빈 섹션은 BindClothSections의 오류다).
+Result<void> KeepClothBindings(const LodInput& input, const StaticMeshBuildResult& built,
+                               Array<SkeletalMeshClothBinding>& out, bool& empty) noexcept {
+    empty = false;
+    for (const SkeletalMeshClothBinding& binding : input.clothBindings) {
+        if (input.plan.choice.reduces && binding.section < built.sections.Size() &&
+            built.sections[binding.section].triangleCount == 0) {
+            empty = true;
+            continue;
+        }
+
+        if (auto pushed = out.TryPushBack(binding); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 // 쿠킹 LOD 하나의 결과다(빌드·패킹 또는 적중 값 — bytes는 data 덩어리).
@@ -471,6 +598,7 @@ Result<void> Restore(ObjectRegistry& registry, const ObjectAccessContext& access
     SkeletalMesh& mesh = *value.Value();
     SkeletalMeshRenderData empty(mesh.renderData.lods.GetAllocator());
     mesh.renderData = Move(empty);
+    mesh.polyte.Reset();
     mesh.minLod.defaultValue = savedMinLod;
     if (swapped != nullptr) {
         if (auto restored = skeletal_mesh_cloth_cook::SwapClothValues(mesh, *swapped); !restored) {
@@ -531,6 +659,8 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
     int32 minLod = 0;
     NuggetCache* nuggets = context.nuggets;
     ContentHash sccKey{};
+    VirtualGeometrySettings polyteSettings;
+    ContentHash polyteKey{};
     NuggetCacheGetResult got(allocator);
     CookedMesh hitMesh(allocator);
     bool hit = false;
@@ -564,6 +694,7 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
             return CookFail(context, AssetDiagnosticCode::None, copied.Error());
         }
 
+        polyteSettings = mesh.virtualGeometry;
         savedMinLod = mesh.minLod.defaultValue;
         minLod = mesh.minLod.Resolve(profileName);
         for (uint32 index = 0; index < mesh.sourceLods.Size(); ++index) {
@@ -580,12 +711,15 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
                 return CookFail(context, AssetDiagnosticCode::None, copied.Error());
             }
 
-            const SkeletalLodBuildChoice choice = ChooseSkeletalLodBuild(mesh, index);
-            input.data = choice.data;
-            input.baked = choice.baked;
-            input.build = choice.settings;
-            if (!choice.hasInput || choice.unreducedGenerated) {
-                // 뺀 LOD·축소 없이 빌드한 LOD의 경고다(쿠킹 LOD 번호 — 뺀 LOD는 다음 쿠킹 LOD).
+            if (auto read = mesh_cook::ReadSkeletalLodPlan(mesh, index, input.plan); !read) {
+                return CookFail(context, AssetDiagnosticCode::None, read.Error());
+            }
+
+            LinkReduction(inputs.View(), input);
+            const SkeletalLodBuildChoice& choice = input.plan.choice;
+            if (!choice.hasInput || choice.replacedBase) {
+                // 뺀 LOD와 축소 기준을 LOD 0으로 바꾼 LOD의 경고다(쿠킹 LOD 번호 — 뺀 LOD는 다음
+                // 쿠킹 LOD).
                 const MeshCookWarning warning{AssetDiagnosticCode::UnsupportedSetting,
                                               static_cast<uint32>(inputs.Size())};
                 if (!selection.TryPushBack(warning)) {
@@ -630,6 +764,12 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
             return prepared;
         }
 
+        for (LodInput& input : inputs) {
+            if (auto collected = CollectClothBones(cloth, input); !collected) {
+                return CookFail(context, AssetDiagnosticCode::None, collected.Error());
+            }
+        }
+
         if (auto acquired =
                 mesh_cook::AcquireSlotNames(*names, mesh.materialSlots, slotLeases, slots);
             !acquired) {
@@ -639,8 +779,9 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
         for (const LodInput& input : inputs) {
             Array<MeshBuildSectionInfo> build(allocator);
             Array<MeshSectionInfo> pack(allocator);
-            if (auto chosen = mesh_cook::ChooseSections(mesh.sectionInfo.View(), input.sourceLod,
-                                                        input.data->polygonGroupCount, build, pack);
+            if (auto chosen = mesh_cook::ChooseSections(
+                    mesh.sectionInfo.View(), input.plan.choice.sectionLod,
+                    input.plan.choice.data->polygonGroupCount, build, pack);
                 !chosen) {
                 return CookFail(context, AssetDiagnosticCode::None, chosen.Error());
             }
@@ -655,6 +796,15 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
                                      slots.View(), color, device);
             if (!localKey) {
                 return CookFail(context, AssetDiagnosticCode::None, localKey.Error());
+            }
+
+            if (!inputs.IsEmpty() && mesh_cook::CooksMeshPolyte(*context.profile, polyteSettings)) {
+                auto made = PolyteLocalKey(context, *names, mesh, inputs[0], slots.View());
+                if (!made) {
+                    return CookFail(context, AssetDiagnosticCode::None, made.Error());
+                }
+
+                polyteKey = made.Value();
             }
 
             const NuggetSccMember member{assetId, localKey.Value()};
@@ -697,8 +847,12 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
             for (const LodInput& input : inputs) {
                 MeshSource source(allocator);
                 MeshDiagnostic failure;
-                if (auto loaded = source.Load(*input.data, *context.bulkSource, *names, &failure);
-                    !loaded) {
+                // 앞 입력을 줄이면 원본을 읽지 않는다.
+                auto loaded = input.reduceFrom != MeshNoIndex
+                                  ? Result<void>::Success()
+                                  : source.Load(*input.plan.choice.data, *context.bulkSource,
+                                                *names, &failure);
+                if (!loaded) {
                     return CookFail(context, AssetDiagnosticCode::InvalidSource, loaded.Error(),
                                     input.sourceLod);
                 }
@@ -713,6 +867,9 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
     Array<uint8> builtHeader(allocator);
     Array<uint8> builtCloth(allocator);
     const bool rebuild = !hit || context.verifyNuggets;
+    const bool cooksPolyte = mesh_cook::CooksMeshPolyte(*context.profile, polyteSettings);
+    // 뒤 입력이 줄일 결과와 Polyte가 읽을 LOD 0의 결과다(그 밖은 빈다). 빌드하지 않으면 비어 있다.
+    Array<SkinnedMeshBuildResult> bases(allocator);
     if (rebuild) {
         if (auto reserved = builtMesh.lods.TryReserve(inputs.Size()); !reserved) {
             return CookFail(context, AssetDiagnosticCode::None, reserved.Error());
@@ -724,18 +881,24 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
             return computed;
         }
 
+        if (auto reserved = bases.TryReserve(inputs.Size()); !reserved) {
+            return CookFail(context, AssetDiagnosticCode::None, reserved.Error());
+        }
+
         for (usize index = 0; index < inputs.Size(); ++index) {
-            SkinnedMeshBuildInput build;
-            build.source = &sources[index];
+            const LodInput& input = inputs[index];
+            mesh_cook::SkeletalLodBuildArgs build;
+            build.plan = &input.plan;
             build.bones = &bones;
-            build.settings = inputs[index].build;
+            build.source = &sources[index];
+            build.base = input.reduceFrom != MeshNoIndex ? &bases[input.reduceFrom] : nullptr;
             build.slotNames = slots.View();
             build.sectionInfo = buildSections[index].View();
             build.scratch = &allocator;
             SkinnedMeshBuildResult built(allocator);
             MeshDiagnostic failure;
             ++builds_;
-            if (auto done = BuildSkinnedMeshLod(build, built, &failure); !done) {
+            if (auto done = mesh_cook::BuildSkeletalLod(build, built, &failure); !done) {
                 return CookFail(context, failure.code, done.Error(), index);
             }
 
@@ -749,25 +912,41 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
 
             Array<Name> profileNames(allocator);
             Array<Name> morphNames(allocator);
-            if (auto named = BuildNames(*names, sources[index], built, profileNames, morphNames);
+            if (auto named =
+                    BuildNames(*names, sources[input.dataInput], built, profileNames, morphNames);
                 !named) {
                 return CookFail(context, AssetDiagnosticCode::None, named.Error());
             }
 
             // 천 섹션 바인딩과 렌더 매핑(ClothSimulation 8.9절 3).
+            Array<SkeletalMeshClothBinding> clothBindings(allocator);
+            bool emptyCloth = false;
+            if (auto kept = KeepClothBindings(input, built.mesh, clothBindings, emptyCloth);
+                !kept) {
+                return CookFail(context, AssetDiagnosticCode::None, kept.Error());
+            }
+
+            if (emptyCloth) {
+                if (auto pushed = builtMesh.warnings.TryPushBack(MeshCookWarning{
+                        AssetDiagnosticCode::UnsupportedSetting, static_cast<uint32>(index)});
+                    !pushed) {
+                    return CookFail(context, AssetDiagnosticCode::None, pushed.Error());
+                }
+            }
+
             Array<Array<ClothRenderMapping>> clothMappings(allocator);
             Array<SkinnedClothSectionPack> clothPacks(allocator);
             if (auto bound = skeletal_mesh_cloth_cook::BindClothSections(
-                    context, inputs[index].clothBindings.View(), static_cast<uint32>(index),
-                    built.mesh, cloth, clothMappings, clothPacks);
+                    context, clothBindings.View(), static_cast<uint32>(index), built.mesh, cloth,
+                    clothMappings, clothPacks);
                 !bound) {
                 return bound;
             }
 
             CookedLod lod(allocator);
             if (auto packed = PackSkinnedMeshLod(
-                    built, inputs[index].build, packSections[index].View(),
-                    inputs[index].materialMap.View(), static_cast<uint32>(slots.Size()), color,
+                    built, input.plan.choice.settings, packSections[index].View(),
+                    input.materialMap.View(), static_cast<uint32>(slots.Size()), color,
                     profileNames.View(), morphNames.View(), clothPacks.View(), lod.bytes, lod.lod);
                 !packed) {
                 return CookFail(context, AssetDiagnosticCode::None, packed.Error(), index);
@@ -792,6 +971,8 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
             }
 
             (void)builtMesh.lods.TryPushBack(Move(lod));
+            const bool kept = IsReductionBase(inputs.View(), index) || (index == 0 && cooksPolyte);
+            (void)bases.TryPushBack(kept ? Move(built) : SkinnedMeshBuildResult(allocator));
         }
 
         SkeletalMeshRenderData shape(allocator);
@@ -867,6 +1048,27 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
         return warned;
     }
 
+    // 4b. Polyte(Docs/Design/Polyte 8.4절). LOD 0에서만 만들고 LOD는 그대로 둔다.
+    mesh_cook::CookedPolyte polyte(allocator);
+    if (cooksPolyte && !cooked.lods.IsEmpty()) {
+        mesh_cook::SkinnedPolyteCookInput input;
+        input.mesh = asset.Value();
+        input.sourceLod = inputs[0].sourceLod;
+        input.settings = polyteSettings;
+        input.key = nuggets != nullptr ? &polyteKey : nullptr;
+        input.built = bases.IsEmpty() ? nullptr : &bases[0];
+        input.bones = &bones;
+        input.plan = &inputs[0].plan;
+        input.sections = buildSections[0].View();
+        input.slotNames = slots.View();
+        input.lod = &cooked.lods[0].lod;
+        if (auto made =
+                mesh_cook::CookSkinnedMeshPolyte(context, *names, input, polyte, polyteBuilds_);
+            !made) {
+            return made;
+        }
+    }
+
     // 5. renderData·inverse-bind·플랫폼 값·쿠킹 천 값을 채우고 쓰고, 성공·실패 모두 되돌린다. 화면
     // 크기는 LOD 정보 값이다(자동 계산 없음 — 6.7.2절 2). 천 칸은 맞바꾸고 되돌릴 때 다시
     // 맞바꾼다(ClothSimulation 8.9절 6).
@@ -925,6 +1127,10 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
                 filled = Result<void>::Failure(added.Error());
             }
         }
+
+        if (filled) {
+            filled = mesh_cook::StoreMeshPolyte(polyte, bulk, mesh.polyte);
+        }
     }
 
     Result<void> written = Result<void>::Success();
@@ -975,6 +1181,19 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
     }
 
     return mesh_cook::PutNuggets(context, sccKey, assetId, values.View());
+}
+
+void SkeletalMeshCookProcessor::WriteSettingsKey(NuggetKeyWriter& writer,
+                                                 const AssetIndexEntry& entry) const noexcept {
+    (void)entry;
+    // 너겟 키에 넣는 빌드 규칙의 버전들이다. 여기에도 있어야 버전만 올렸을 때 이미 쿠킹한 패키지를
+    // 다시 만든다.
+    writer.WriteU32(StaticMeshBuildVersion);
+    writer.WriteU32(SkinnedMeshBuildVersion);
+    writer.WriteU32(MeshMikkTSpacePatchVersion);
+    writer.WriteU32(MeshBuildThresholdVersion);
+    writer.WriteU32(PolyteBuildVersion);
+    writer.WriteU32(PolytePageLayoutVersion);
 }
 
 Result<void> RegisterSkeletalMeshCookProcessors(void* state, CookProcessorTable& table) noexcept {

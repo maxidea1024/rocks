@@ -37,7 +37,7 @@ struct FullscreenPixelShader {
 };
 
 // 1표본 PS와 그 표본별 판 둘(번호는 MsaaSampleCountPermutation)이다.
-struct SampledFullscreenPixelShaders {
+struct ROCKS_RENDERER_API SampledFullscreenPixelShaders {
     FullscreenPixelShader single;
     FullscreenPixelShader msaa[MsaaShaderSampleCountCount];
 

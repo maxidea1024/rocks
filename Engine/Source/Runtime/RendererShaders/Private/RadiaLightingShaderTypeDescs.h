@@ -31,6 +31,20 @@ inline constexpr shader::ShaderParameterLayout LightingLayouts[] = {
     shader::ShaderParameterLayoutOf<CloudShadowSamplingConstants>(),
     shader::ShaderParameterLayoutOf<RadiaLightingParameters>(),
     shader::ShaderParameterLayoutOf<RadiaLightingConstants>()};
+inline constexpr shader::ShaderParameterLayout RayHitLightingLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SkyLightConstants>(),
+    shader::ShaderParameterLayoutOf<CloudShadowSamplingConstants>(),
+    shader::ShaderParameterLayoutOf<RadiaRayHitLightingParameters>(),
+    shader::ShaderParameterLayoutOf<RadiaRayHitLightingConstants>()};
+inline constexpr shader::ShaderPermutationDimension RayHitLightingDimensions[] = {
+    shader::ShaderPermutationDimension::Bool(RadiaRayPathsDimension)};
+// 튕긴 광선은 빛 대신 하늘을 읽는다.
+inline constexpr shader::ShaderParameterLayout RayBounceTraceLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SkyLightConstants>(),
+    shader::ShaderParameterLayoutOf<RadiaRayHitLightingParameters>(),
+    shader::ShaderParameterLayoutOf<RadiaRayHitLightingConstants>()};
 inline constexpr shader::ShaderParameterLayout LightingCombineLayouts[] = {
     shader::ShaderParameterLayoutOf<RadiaLightingCombineParameters>(),
     shader::ShaderParameterLayoutOf<RadiaLightingCombineConstants>()};
@@ -68,6 +82,18 @@ constexpr shader::ShaderTypeDesc MakeLightingCombineType() noexcept {
     return desc;
 }
 
+constexpr shader::ShaderTypeDesc MakeRayHitLightingType() noexcept {
+    shader::ShaderTypeDesc desc =
+        MakeRayType(RadiaRayHitLightingComputeType, "/Engine/Private/Radia/RadiaRayHitLighting.rsf",
+                    RayHitLightingLayouts);
+    desc.permutation.dimensions = RayHitLightingDimensions;
+    return desc;
+}
+
+inline constexpr shader::ShaderTypeDesc RayHitLightingComputeDesc = MakeRayHitLightingType();
+inline constexpr shader::ShaderTypeDesc RayBounceTraceComputeDesc =
+    MakeRayType(RadiaRayBounceTraceComputeType, "/Engine/Private/Radia/RadiaRayBounceTrace.rsf",
+                RayBounceTraceLayouts);
 inline constexpr shader::ShaderTypeDesc LightingMoveComputeDesc =
     MakeType(RadiaLightingMoveComputeType, "/Engine/Private/Radia/RadiaLightingMove.rsf",
              shader::ShaderStageCompute, LightingMoveLayouts);
@@ -90,6 +116,9 @@ inline constexpr shader::ShaderTypeDesc TileLightsComputeDesc =
     MakeType(RadiaTileLightsComputeType, "/Engine/Private/Radia/RadiaTileLights.rsf",
              shader::ShaderStageCompute, LightingLayouts);
 inline constexpr shader::ShaderTypeDesc LightShadowComputeDesc = MakeLightShadowType();
+inline constexpr shader::ShaderTypeDesc LightRayShadowComputeDesc =
+    MakeRayType(RadiaLightRayShadowComputeType, "/Engine/Private/Radia/RadiaLightRayShadow.rsf",
+                LightingLayouts);
 inline constexpr shader::ShaderTypeDesc DirectLightingComputeDesc =
     MakeType(RadiaDirectLightingComputeType, "/Engine/Private/Radia/RadiaDirectLighting.rsf",
              shader::ShaderStageCompute, LightingLayouts);
@@ -100,6 +129,9 @@ inline constexpr shader::ShaderTypeDesc RadiosityTilesComputeDesc =
 inline constexpr shader::ShaderTypeDesc RadiosityTraceComputeDesc =
     MakeType(RadiaRadiosityTraceComputeType, "/Engine/Private/Radia/RadiaRadiosityTrace.rsf",
              shader::ShaderStageCompute, RadiosityTraceLayouts);
+inline constexpr shader::ShaderTypeDesc RadiosityRayTraceComputeDesc =
+    MakeRayType(RadiaRadiosityRayTraceComputeType,
+                "/Engine/Private/Radia/RadiaRadiosityRayTrace.rsf", RadiosityTraceLayouts);
 inline constexpr shader::ShaderTypeDesc RadiosityFilterComputeDesc =
     MakeType(RadiaRadiosityFilterComputeType, "/Engine/Private/Radia/RadiaRadiosityFilter.rsf",
              shader::ShaderStageCompute, RadiosityLayouts);

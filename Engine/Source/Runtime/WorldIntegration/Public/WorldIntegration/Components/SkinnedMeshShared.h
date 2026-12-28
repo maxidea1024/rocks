@@ -14,6 +14,7 @@
 #include <World/SceneComponent.h>
 #include <WorldIntegration/Components/SkinnedMeshCloth.h>
 #include <WorldIntegration/Components/TriangleMeshDeferral.h>
+#include <WorldIntegration/Meshes/MeshLodSelection.h>
 #include <WorldIntegration/Physics/PhysicsAssetShared.h>
 
 namespace rocks {
@@ -61,8 +62,8 @@ struct SkinnedMeshShared final : ComponentAssetShared {
     explicit SkinnedMeshShared(Allocator& allocator) noexcept
         : bones(allocator), skeletonBones(allocator), linkedCurves(allocator), boneMasks(allocator),
           slotGroups(allocator), renderSlotMaterials(allocator), morphCurves(allocator),
-          lods(allocator), inverseBindMatrices(allocator), slotBodyMaterials(allocator),
-          cloth(allocator) {
+          lods(allocator), lodThresholds(allocator), inverseBindMatrices(allocator),
+          slotBodyMaterials(allocator), cloth(allocator) {
     }
 
     // 렌더 몫이 있는지다(LOD가 하나 이상).
@@ -92,6 +93,10 @@ struct SkinnedMeshShared final : ComponentAssetShared {
     Array<Name> morphCurves;
     // 쿠킹 LOD 순 렌더 몫이다.
     Array<SkinnedMeshLodInfo> lods;
+    // 쿠킹 LOD 순 화면 크기 문턱이다(EngineRuntime 30.9.4절 — lods와 길이가 같다).
+    Array<SkinnedMeshLodThreshold> lodThresholds;
+    // LOD 0에 Polyte가 있다(렌더 몫이 있을 때만 — Docs/Design/Polyte 8.1절).
+    bool hasPolyte = false;
     // 메시 본 수 × SkinnedInverseBindMatrixBytes byte다(렌더 몫이 있을 때만).
     Array<uint8> inverseBindMatrices;
     // 만들 때마다 늘어나는 프로세스 단위 번호다(skinning 이력 키 — ERD109). 0은 쓰지 않는다.

@@ -14,8 +14,9 @@ public sealed class ProductAssetHooks : EngineModuleRules
     // AssetRuntime: the type hook table in the public signature.
     protected override string[] PublicDependencies => ["Core", "AssetRuntime"];
 
-    // The modules that define the hooks (PlumeSchema: the Plume call Build dependencies, Plume 8.22.12 PU5h3b2). Terrain defines no hook yet;
-    // Terrain and PlumeSchema are also linked so that every host of the asset type
+    // The modules that define the hooks. TerrainTools defines the terrain hooks (level tags and the paint layer name
+    // tag of layer info assets — Docs/Design/Terrain 8.10.4), MeshComponentCook the spline mesh tags (Docs/Design/Renderer 56.8) and PlumeSchema the Plume call Build dependencies (Plume 8.22.12 PU5h3b2). Terrain
+    // defines no hook itself: Terrain and PlumeSchema are linked so that every host of the asset type
     // module list (AssetTypeSession AssetTypeModules — the command-line tool, the editor shell and the Sandbox editor asset source) links
     // the terrain asset types and the Plume graph record and asset types (Docs/Design/Plume/06-ScriptGraphAndCompile/
     // 06.12.13-BasicModules.ko.md PU4f1a). InputActions, UiScreens and UiWorld are asset type modules too (input action and context
@@ -27,6 +28,6 @@ public sealed class ProductAssetHooks : EngineModuleRules
     // AbilityCues: the ability cue asset (section 8.4); AbilitiesCook defines its hook. AbilityFeatures: the ability actions that game feature data
     // holds (section 11.2.2).
     protected override string[] PrivateDependencies =>
-        ["AbilitiesCook", "AnimationGraph", "AnimationGraphTools", "AnimationTools", "AudioAssets", "CurveAtlasTools", "LevelAssetsEditor", "Material", "MeshTools", "PrefabEditor", "SoundGraph", "StaticLightingCook", "Terrain", "TerrainMaterial", "TerrainTools", "PlumeSchema", "TextureTools",
+        ["AbilitiesCook", "AnimationGraph", "AnimationGraphTools", "AnimationTools", "AudioAssets", "CurveAtlasTools", "LevelAssetsEditor", "Material", "MeshComponentCook", "MeshTools", "PrefabEditor", "SoundGraph", "StaticLightingCook", "Terrain", "TerrainMaterial", "TerrainTools", "PlumeSchema", "TextureTools",
             "InputActions", "UiScreens", "UiWorld", "SubtitleUi", "Abilities", "AbilityCues", "AbilityFeatures", "GameFeatures", "GameplayInteractions"];
 }

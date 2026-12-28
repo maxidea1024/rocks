@@ -27,7 +27,7 @@ constexpr StringView CubePath = "/Engine/BasicShapes/Cube.Cube";
 constexpr StringView LightFunctionPath =
     "/Engine/EngineMaterials/DefaultLightFunctionMaterial.DefaultLightFunctionMaterial";
 // 묶음 이름 수다(translucency·forward·postProcess).
-constexpr usize MaterialGroupCount = 3;
+constexpr usize MaterialGroupCount = 4;
 
 // 접두만 다른 enum 행(Enum)과 그 UE 5.8 값 이름 전부다(EngineTypes.h·Material.h).
 struct EnumCase {
@@ -166,7 +166,8 @@ TEST(UnrealExchange_MaterialSettingRows) {
     const Span<const StringView> groups = ExchangeMaterialSettingGroups();
     CHECK(rows.Size() == ExchangeMaterialSettingRowCount);
     REQUIRE(groups.Size() == MaterialGroupCount);
-    CHECK(groups[0] == "translucency" && groups[1] == "forward" && groups[2] == "postProcess");
+    CHECK(groups[0] == "translucency" && groups[1] == "forward" && groups[2] == "postProcess" &&
+          groups[3] == "displacement");
     for (usize index = 0; index < rows.Size(); ++index) {
         CHECK(rows[index].group <= groups.Size());
         for (usize other = 0; other < index; ++other) {
@@ -246,8 +247,8 @@ TEST(UnrealExchange_MaterialSettingsGolden) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
-// 값 대응: 최상위 칸·묶음 하위 칸(translucency·forward·postProcess)·Flatten·이름 다른 enum·Name·색,
-// 사용 플래그 거짓 → 빈 usage, 미리보기 카메라.
+// 값 대응: 최상위 칸·묶음 하위 칸(translucency·forward·postProcess·displacement)·Flatten·이름 다른
+// enum·Name·색, 사용 플래그 거짓 → 빈 usage, 미리보기 카메라.
 TEST(UnrealExchange_MaterialSettingsValues) {
     SystemAllocator allocator;
     {
@@ -280,6 +281,10 @@ TEST(UnrealExchange_MaterialSettingsValues) {
             {"settings.UserTextureDivisor", R"({"X": 2, "Y": 3})"},
             {"settings.StencilCompare", R"("MSC_Greater")"},
             {"settings.StencilRefValue", "9"},
+            {"settings.bEnableTessellation", "true"},
+            {"settings.DisplacementScaling", R"({"Magnitude": 12, "Center": 0.25})"},
+            {"settings.bEnableDisplacementFade", "true"},
+            {"settings.DisplacementFadeRange", R"({"StartSizePixels": 6, "EndSizePixels": 2})"},
             {"settings.bUsedWithStaticMesh", "false"},
             {"settings.EditorPitch", "10"},
             {"settings.EditorYaw", "-20"},
@@ -317,6 +322,10 @@ TEST(UnrealExchange_MaterialSettingsValues) {
               traits.postProcess.userTextureDivisorY == 3);
         CHECK(traits.postProcess.stencilCompare == material::StencilCompare::Greater);
         CHECK(traits.postProcess.stencilRef == 9);
+        CHECK(traits.displacement.enableTessellation && traits.displacement.enableFade);
+        CHECK(Near(traits.displacement.magnitude, 12.0) && Near(traits.displacement.center, 0.25));
+        CHECK(Near(traits.displacement.fadeStartSizePixels, 6.0) &&
+              Near(traits.displacement.fadeEndSizePixels, 2.0));
         CHECK(attempt.usage.vertexInputs.IsEmpty());
         CHECK(attempt.preview.cameraPitch == 10 && attempt.preview.cameraYaw == -20);
     }
@@ -511,7 +520,7 @@ TEST(UnrealExchange_MaterialSettingsSubstrateShading) {
         const uint32 asset = FindAsset(bundle, GoldenMaterialPath);
         REQUIRE(asset != ExchangeNoIndex);
         const JsonEdit unsupported[] = {{"settings.ShadingModel", R"("MSM_Strata")"},
-                                        {"settings.bEnableTessellation", "true"}};
+                                        {"settings.bUsedWithMeshDeformer", "true"}};
         Attempt strata(allocator);
         Run(env, allocator, bundle.Assets()[asset], Span<const JsonEdit>(unsupported), strata);
         REQUIRE(strata.error == ErrorCode::None);
@@ -524,7 +533,7 @@ TEST(UnrealExchange_MaterialSettingsSubstrateShading) {
         DropExchangeShadingModelSetting(strata.traits, strata.warnings, settingWarnings);
         CHECK(strata.traits.shadingModel == material::ShadingModelPreset::DefaultLit);
         REQUIRE(strata.warnings.Size() == 2);
-        CHECK(strata.warnings[0].detail == RowOf("bEnableTessellation"));
+        CHECK(strata.warnings[0].detail == RowOf("bUsedWithMeshDeformer"));
         CHECK(strata.warnings[1].detail == ExchangeMaterialShadingModelRow());
 
         const JsonEdit unlit[] = {{"settings.ShadingModel", R"("MSM_Unlit")"}};
@@ -593,9 +602,9 @@ TEST(UnrealExchange_MaterialSettingsEnumTables) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
-// 경고: 필드 + TODO 칸(테셀레이션·물리 재질·조명 굽기·미리보기 메시)과 TODO 사용 플래그의 기본값
+// 경고: 필드 + TODO 칸(물리 재질·조명 굽기·미리보기 메시)과 TODO 사용 플래그의 기본값
 // 아닌 값, 모르는 키, Flatten의 모르는 멤버, Rocks에 없는 값(MD_RuntimeVirtualTexture — 기본
-// Surface가 남는다), ColoredTransmittance는 Substrate 프로젝트에서만 경고하고 둘 다 Translucent다.
+// Surface가 남는다). ColoredTransmittance는 경고 없이 Substrate 프로젝트에서만 그대로 옮긴다.
 TEST(UnrealExchange_MaterialSettingsWarnings) {
     SystemAllocator allocator;
     {
@@ -608,7 +617,7 @@ TEST(UnrealExchange_MaterialSettingsWarnings) {
         const ExchangeAsset& base = bundle.Assets()[asset];
         {
             const JsonEdit edits[] = {
-                {"settings.bEnableTessellation", "true"},
+                {"settings.bUsedWithMeshDeformer", "true"},
                 {"settings.bUsedWithNanite", "true"},
                 {"settings.LightmassSettings.EmissiveBoost", "2"},
                 {"settings.MaterialDomain", R"("MD_RuntimeVirtualTexture")"},
@@ -621,12 +630,9 @@ TEST(UnrealExchange_MaterialSettingsWarnings) {
             REQUIRE(attempt.prepared);
             REQUIRE(attempt.error == ErrorCode::None);
             // 최상위 경고(설정 순서) 뒤에 묶음 행(postProcess의 UserTextureDivisor)의 경고가 온다.
-            const uint64 expected[] = {
-                RowOf("MaterialDomain"),
-                RowOf("bEnableTessellation"),
-                RowOf("bUsedWithNanite"),
-                RowOf("LightmassSettings"),   ExchangeUnknownSettingDetail,
-                RowOf("UserTextureDivisor")};
+            const uint64 expected[] = {RowOf("MaterialDomain"),      RowOf("bUsedWithMeshDeformer"),
+                                       RowOf("bUsedWithNanite"),     RowOf("LightmassSettings"),
+                                       ExchangeUnknownSettingDetail, RowOf("UserTextureDivisor")};
             REQUIRE(attempt.warnings.Size() == sizeof(expected) / sizeof(expected[0]));
             for (usize index = 0; index < attempt.warnings.Size(); ++index) {
                 CHECK(attempt.warnings[index].code == AssetDiagnosticCode::UnsupportedSetting);
@@ -644,13 +650,10 @@ TEST(UnrealExchange_MaterialSettingsWarnings) {
             Run(env, allocator, base, Span<const JsonEdit>(edits), attempt, substrate);
             REQUIRE(attempt.prepared);
             REQUIRE(attempt.error == ErrorCode::None);
-            CHECK(attempt.traits.blendMode == BlendMode::Translucent);
-            REQUIRE(attempt.warnings.Size() == (substrate ? 1u : 0u));
-            if (substrate) {
-                CHECK(attempt.warnings[0].code == AssetDiagnosticCode::UnsupportedSetting &&
-                      attempt.warnings[0].detail ==
-                          static_cast<uint64>(ExchangeMaterialSettingRow::BlendMode));
-            }
+            CHECK(
+                attempt.traits.blendMode ==
+                (substrate ? BlendMode::TranslucentColoredTransmittance : BlendMode::Translucent));
+            CHECK(attempt.warnings.IsEmpty());
         }
     }
 

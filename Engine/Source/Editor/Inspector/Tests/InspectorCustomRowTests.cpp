@@ -137,6 +137,7 @@ struct LayoutState {
         whole.tag = "Whole";
         whole.name = Text::FromValue("Whole");
         whole.makeWholeRow = InspectorRowFactory::CreateStatic(&MakeBlank);
+        whole.editsTargets = true;
         if (auto added = layout.AddCustomRow("LOD0", Move(whole)); !added) {
             return added;
         }
@@ -732,6 +733,15 @@ TEST(InspectorCustomRow_FactoriesActionsAndVisibility) {
     state.rowEnabled = false;
     CHECK(!Describe(source, counted).enabled);
     state.rowEnabled = true;
+
+    // 대상을 고치는 행은 고칠 수 없는 문서에서 꺼진다. 다른 행은 그대로다.
+    CHECK(Describe(source, whole).enabled);
+    editor::InspectorTargets readOnly = fixture.Targets(targets);
+    readOnly.commands = nullptr;
+    REQUIRE(source.SetTargets(readOnly).IsOk());
+    CHECK(!Describe(source, source.FindKey("InspectorProbeComponent/LOD0/Whole")).enabled);
+    CHECK(Describe(source, counted).enabled);
+    REQUIRE(source.SetTargets(fixture.Targets(targets)).IsOk());
 
     // 복사·붙여넣기(canPaste가 거짓이면 붙여넣지 않는다). 다른 사용자 정의 행은 동작이 없다.
     CHECK(source.CanCopy(counted));

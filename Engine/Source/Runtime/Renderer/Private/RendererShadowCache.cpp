@@ -151,9 +151,7 @@ Result<void> RendererGpu::PrepareShadowCache(RenderHandleTable& handles, RenderG
             frame.staticCasters.View().Slice(range.staticCasterOffset, range.staticCasterCount);
         uint32 found = NoShadowCacheEntry;
         for (usize entryIndex = 0; entryIndex < buffers.shadowCache.Size(); ++entryIndex) {
-            const ShadowViewSetup& cached = buffers.shadowCache[entryIndex]->projection;
-            if (cached.kind == setup.kind && cached.lightRow == setup.lightRow &&
-                cached.viewIndex == setup.viewIndex && cached.index == setup.index) {
+            if (SameShadowCacheKey(buffers.shadowCache[entryIndex]->projection, setup)) {
                 found = static_cast<uint32>(entryIndex);
                 break;
             }

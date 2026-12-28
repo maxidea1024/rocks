@@ -34,6 +34,8 @@ public:
                          bool judge) noexcept;
 
     rocks::Result<void> Populate(rocks::World& world) noexcept override;
+    // 구멍을 칠한 모습을 저장한다.
+    rocks::Result<void> Complete(rocks::World& world) noexcept override;
     bool Update(const SourceShowcaseFrame& frame) noexcept override;
     bool Finish(const screen::ScreenRenderer& renderer) noexcept override;
 

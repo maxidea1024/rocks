@@ -22,18 +22,29 @@
 //   render::AddLayeredGBufferResolvePass(graph, cache, engineSet, resolve, inputs);
 namespace rocks::render {
 
-// 연 해독 셰이더다. 두 판(GBuffer D 없음·있음)은 자원이 같다.
+// 쓰는 타깃으로 갈리는 셰이더 판의 수다: A–C, D까지, D·E 배열의 두 층까지.
+inline constexpr uint32 LayeredGBufferResolveVariants = 3;
+
+// 연 해독 셰이더다. 세 판은 읽는 자원이 같다.
 struct LayeredGBufferResolveShaders {
     uint32 vertexEntry = NoShaderSetEntry;
-    uint32 pixelEntries[2] = {NoShaderSetEntry, NoShaderSetEntry};
-    UniquePtr<ShaderResourceMap> resourceMaps[2];
+    uint32 pixelEntries[LayeredGBufferResolveVariants] = {NoShaderSetEntry, NoShaderSetEntry,
+                                                          NoShaderSetEntry};
+    UniquePtr<ShaderResourceMap> resourceMaps[LayeredGBufferResolveVariants];
 
     bool IsOpen() const noexcept {
-        return resourceMaps[0] != nullptr && resourceMaps[1] != nullptr;
+        for (const UniquePtr<ShaderResourceMap>& map : resourceMaps) {
+            if (map == nullptr) {
+                return false;
+            }
+        }
+
+        return true;
     }
 };
 
-// view 하나의 입력과 타깃이다. gbufferD는 null일 수 있고, 그러면 GBuffer D 모델이 없는 view다.
+// view 하나의 입력과 타깃이다. gbufferD는 null일 수 있고, 그러면 GBuffer D 모델도
+// 구운 조명도 없는 view다.
 struct LayeredGBufferResolveInputs {
     GraphTexture surface;
     GraphTexture topLayer;
@@ -44,6 +55,9 @@ struct LayeredGBufferResolveInputs {
     // view 사각형(픽셀)이다. 밖은 0으로 지운다.
     IntVec2 viewRectMin;
     IntVec2 viewRectSize;
+    // gbufferD 배열의 둘째 층(GBuffer E)에 정적 그림자 채널 넷을 쓴다. surface에 그 장이 있어야
+    // 한다(LayeredSurfaceTargets::staticShadowSlice).
+    bool staticShadow = false;
 };
 
 // 엔진 집합에서 해독 셰이더를 연다. 실패: 집합에 LayeredGBufferResolvePixel이

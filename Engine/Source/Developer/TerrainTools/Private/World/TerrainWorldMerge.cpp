@@ -5,6 +5,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Edit/TerrainEditDataInternal.h"
+#include "../Patch/TerrainPatchInputs.h"
 #include "../TerrainToolsLog.h"
 #include "TerrainWorldMergeInputs.h"
 #include "TerrainWorldMergeState.h"
@@ -26,6 +27,7 @@
 #include <TerrainTools/Merge/TerrainMerge.h>
 #include <TerrainTools/Merge/TerrainNormalGrid.h>
 #include <TerrainTools/RenderData/TerrainRenderData.h>
+#include <TerrainTools/World/TerrainGroupNeighbors.h>
 #include <TerrainTools/World/TerrainWorldEdit.h>
 #include <TerrainTools/World/TerrainWorldMerge.h>
 #include <World/World.h>
@@ -60,14 +62,15 @@ bool TerrainWorldHasVertex(const TerrainInfo& info, int32 x, int32 y) noexcept {
     return false;
 }
 
-// 처리하지 못한 예약을 되돌린다(실패는 Error 로그 — 예약을 잃는다). 칸 테이블에서 이미 빠진
-// component(World API 밖 파괴 — 정리가 Warning을 남겼다)의 예약은 처리할 곳이 없어 버린다.
-void TerrainWorldRequestAgain(TerrainWorldSubsystem& subsystem, const Guid& terrainGuid,
+// 처리하지 못한 예약을 되돌린다. 되돌리지 못하면 Error 로그를 남기고 false다(부르는 쪽이 남은
+// 종류를 다른 곳에 두지 않으면 예약을 잃는다). 칸 테이블에서 이미 빠진 component(World API 밖
+// 파괴 — 정리가 Warning을 남겼다)의 예약은 처리할 곳이 없어 버리고 true다.
+bool TerrainWorldRequestAgain(TerrainWorldSubsystem& subsystem, const Guid& terrainGuid,
                               ObjectHandle component, TerrainMergeKind kind) noexcept {
     if (!component.IsNull()) {
         const TerrainInfo* info = subsystem.FindInfo(terrainGuid);
         if (info != nullptr && !info->ComponentKey(component).HasValue()) {
-            return;
+            return true;
         }
     }
 
@@ -75,10 +78,28 @@ void TerrainWorldRequestAgain(TerrainWorldSubsystem& subsystem, const Guid& terr
                                         : subsystem.RequestMerge(terrainGuid, component, kind);
     if (!requested) {
         Log::Error(LogTerrainTools,
-                   "Terrain {Terrain} merge request (component slot {Slot}, kind {Kind}) was "
-                   "lost: {Error}",
+                   "Terrain {Terrain} merge request (component slot {Slot}, kind {Kind}) could "
+                   "not be put back: {Error}",
                    terrainGuid, component.slot, static_cast<uint32>(kind),
                    ErrorCodeName(requested.Error()));
+    }
+
+    return requested.IsOk();
+}
+
+// 저장된 남은 병합을 꺼낸 component의 proxy를 재저장 목록에 넣는다. 병합한 결과가 저장되지 않으면
+// 디스크에는 남은 병합이 그대로여서 쿠킹이 계속 거부한다. 실패는 Warning이고 병합은 계속한다.
+void TerrainWorldNotePendingTaken(World& world, TerrainWorldSubsystem& subsystem,
+                                  const Guid& terrainGuid, ObjectHandle component) noexcept {
+    auto owner = world.With<TerrainComponent>(
+        component, [](TerrainComponent& value) noexcept { return value.GetOwner(); });
+    auto noted = owner ? subsystem.NoteProxyModified(terrainGuid, owner.Value())
+                       : Result<void>::Failure(owner.Error());
+    if (!noted) {
+        Log::Warning(LogTerrainTools,
+                     "Terrain {Terrain} finishes a saved merge of component slot {Slot}, but its "
+                     "actor could not be marked for saving: {Error}",
+                     terrainGuid, component.slot, ErrorCodeName(noted.Error()));
     }
 }
 
@@ -86,11 +107,11 @@ void TerrainWorldRequestAgain(TerrainWorldSubsystem& subsystem, const Guid& terr
 void TerrainWorldRestoreBatch(TerrainWorldSubsystem& subsystem, const Guid& terrainGuid,
                               const TerrainMergeBatch& batch) noexcept {
     if (batch.full != TerrainMergeKind::None) {
-        TerrainWorldRequestAgain(subsystem, terrainGuid, ObjectHandle{}, batch.full);
+        (void)TerrainWorldRequestAgain(subsystem, terrainGuid, ObjectHandle{}, batch.full);
     }
 
     for (const TerrainMergeRequest& request : batch.components) {
-        TerrainWorldRequestAgain(subsystem, terrainGuid, request.component, request.kind);
+        (void)TerrainWorldRequestAgain(subsystem, terrainGuid, request.component, request.kind);
     }
 }
 
@@ -232,21 +253,10 @@ void TerrainWorldMergeLogFailure(const TerrainWorldMergeState& state, usize inde
 void TerrainWorldMergeHeights(TerrainWorldMergeState& state) noexcept {
     TerrainWorldEdit& edit = state.edit;
     Array<TerrainHeightMergeLayer> layers(TerrainAllocator());
+    TerrainPatchInputs patches(state.patches);
     // alpha 평면이 없는 비Additive layer가 읽는 alpha 0 평면이다(HeightAlphaInput — 처음 필요할 때
     // 만든다).
     Array<uint16> zeroAlpha(TerrainAllocator());
-    if (auto reserved = layers.TryReserve(edit.LayerCount()); !reserved) {
-        // 높이 예약 component 모두가 처리되지 않는다(예약을 되돌린다).
-        for (usize index = 0; index < state.entries.Size(); ++index) {
-            if (HasTerrainMergeKind(state.entries[index].requested, TerrainMergeKind::Heightmap)) {
-                TerrainWorldMergeLogFailure(state, index, "heights", reserved.Error());
-            }
-        }
-
-        state.Fail(reserved.Error());
-        return;
-    }
-
     for (usize index = 0; index < state.entries.Size(); ++index) {
         TerrainWorldMergeEntry& entry = state.entries[index];
         if (!HasTerrainMergeKind(entry.requested, TerrainMergeKind::Heightmap)) {
@@ -255,13 +265,22 @@ void TerrainWorldMergeHeights(TerrainWorldMergeState& state) noexcept {
 
         TerrainComponentEditData& data = edit.EditData(index);
         layers.Clear();
+        patches.Begin(edit.ComponentKey(index), data.VertexCount());
         ErrorCode failure = ErrorCode::None;
         for (usize layerIndex = 0; layerIndex < edit.LayerCount(); ++layerIndex) {
             const TerrainWorldEditLayer& layer = edit.LayerAt(layerIndex);
-            const TerrainEditLayerData* layerData = data.FindLayer(layer.state.layerGuid);
-            if (layerData == nullptr) {
-                // 묶음 열기(TerrainEditData::Create)가 모든 layer 데이터를 확인했다.
-                failure = ErrorCode::InvalidArgument;
+            if (!layer.state.storesData) {
+                if (auto added = patches.AddHeights(layer.state, layers); !added) {
+                    failure = added.Error();
+                    break;
+                }
+
+                continue;
+            }
+
+            const TerrainEditLayerData* layerData = nullptr;
+            failure = TerrainWorldFindEntry(data, layer, layerData);
+            if (failure != ErrorCode::None) {
                 break;
             }
 
@@ -271,7 +290,10 @@ void TerrainWorldMergeHeights(TerrainWorldMergeState& state) noexcept {
                 break;
             }
 
-            (void)layers.TryPushBack(input.Value());
+            if (auto added = layers.TryPushBack(input.Value()); !added) {
+                failure = added.Error();
+                break;
+            }
         }
 
         Array<uint16> merged(TerrainAllocator());
@@ -282,6 +304,11 @@ void TerrainWorldMergeHeights(TerrainWorldMergeState& state) noexcept {
                        !blended) {
                 failure = blended.Error();
             }
+        }
+
+        if (patches.IsTextureMissing()) {
+            entry.isBlocked = true;
+            continue;
         }
 
         if (failure != ErrorCode::None) {
@@ -356,11 +383,14 @@ void TerrainWorldMergeNormals(TerrainWorldMergeState& state) noexcept {
             grid.scale = frame.Value().scale;
             if (auto read = edit.Data().ReadMergedHeights(gridRect, heights.View()); !read) {
                 failure = read.Error();
-            } else if (auto computed = TerrainMerge::ComputeNormals(
-                           grid, TerrainWorldNormalMargin, TerrainWorldNormalMargin, inner, inner,
-                           normalX.View(), normalY.View());
-                       !computed) {
-                failure = computed.Error();
+            } else {
+                TerrainWorldMergeFillGroup(state, key, origin, side, heights.View(), valid.View());
+                if (auto computed = TerrainMerge::ComputeNormals(
+                        grid, TerrainWorldNormalMargin, TerrainWorldNormalMargin, inner, inner,
+                        normalX.View(), normalY.View());
+                    !computed) {
+                    failure = computed.Error();
+                }
             }
         }
 
@@ -546,12 +576,24 @@ TerrainWorldMerge::Process(World& world, const Guid& terrainGuid,
     auto texels = info != nullptr ? TerrainComponentTexels::Create(info->SubsectionSizeQuads(),
                                                                    info->NumSubsections())
                                   : Result<TerrainComponentTexels>::Failure(ErrorCode::NotFound);
-    if (!opened || !texels) {
+    auto group = options.holdGroups
+                     ? Result<TerrainGroupNeighbors>::Success(TerrainGroupNeighbors::Held())
+                     : TerrainGroupNeighbors::Find(world, terrainGuid);
+    if (!opened || !texels || !group) {
         TerrainWorldRestoreBatch(*subsystem, terrainGuid, batch);
-        return ProcessResult::Failure(!opened ? opened.Error() : texels.Error());
+        return ProcessResult::Failure(!opened   ? opened.Error()
+                                      : !texels ? texels.Error()
+                                                : group.Error());
     }
 
     TerrainWorldEdit& edit = opened.Value();
+    auto patches = edit.PatchesBelow(edit.LayerCount());
+    auto appliedPatches = edit.AppliedPatches();
+    if (!patches || !appliedPatches) {
+        TerrainWorldRestoreBatch(*subsystem, terrainGuid, batch);
+        return ProcessResult::Failure(!patches ? patches.Error() : appliedPatches.Error());
+    }
+
     TerrainWorldMergeState state{
         .world = world,
         .subsystem = *subsystem,
@@ -559,11 +601,16 @@ TerrainWorldMerge::Process(World& world, const Guid& terrainGuid,
         .edit = edit,
         .access = access,
         .texels = texels.Value(),
+        .group = group.Value(),
+        .patches = patches.Value(),
+        .appliedPatches = appliedPatches.Value(),
         .entries = Array<TerrainWorldMergeEntry>(TerrainAllocator()),
         .indices = HashMap<ObjectHandle, usize>(TerrainAllocator()),
         .firstError = ErrorCode::None,
         .outcome = TerrainMergeOutcome{},
         .deferFieldWrites = options.deferFieldWrites,
+        .groupTerrains = options.groupTerrains,
+        .missingPatchLevels = options.missingPatchLevels,
     };
     TerrainWorldMergeEntry initial;
     initial.requested = batch.full;
@@ -597,12 +644,34 @@ TerrainWorldMerge::Process(World& world, const Guid& terrainGuid,
         }
     }
 
+    // 되살릴 때 예약하지 못해 편집 소스에 남은 병합도 함께 한다(5.4절 "남은 병합의 저장"). 못
+    // 끝낸 종류는 아래에서 예약으로 되돌아간다.
+    for (usize index = 0; index < state.entries.Size(); ++index) {
+        TerrainMergeKind& pending = edit.EditData(index).merged.pending;
+        if (pending == TerrainMergeKind::None) {
+            continue;
+        }
+
+        state.entries[index].requested = state.entries[index].requested | pending;
+        pending = TerrainMergeKind::None;
+        TerrainWorldNotePendingTaken(world, *subsystem, terrainGuid, edit.ComponentAt(index));
+    }
+
+    if (auto loaded = TerrainWorldLoadPatchImages(state); !loaded) {
+        Log::Error(LogTerrainTools,
+                   "Terrain {Terrain} could not prepare the textures of its patches: {Error}",
+                   terrainGuid, ErrorCodeName(loaded.Error()));
+        state.Fail(loaded.Error());
+    }
+
     TerrainWorldMergeHeights(state);
     TerrainWorldMergeNormals(state);
+    TerrainWorldMergeGroupRows(state);
     TerrainWorldMergeBounds(state);
     TerrainWorldMergeWeights(state, paintLayers);
     TerrainWorldMergeAllocations(state, paintLayers);
     TerrainWorldMergeCollision(state, collision);
+    TerrainWorldMergeStorePatches(state);
 
     for (usize index = 0; index < state.entries.Size(); ++index) {
         TerrainWorldMergeEntry& entry = state.entries[index];
@@ -638,6 +707,8 @@ TerrainWorldMerge::Process(World& world, const Guid& terrainGuid,
             ++state.outcome.deferredComponents;
         }
 
+        state.outcome.blockedComponents += entry.isBlocked ? 1 : 0;
+
         TerrainMergeKind remaining = TerrainMergeKind::None;
         if (HasTerrainMergeKind(entry.requested, TerrainMergeKind::Heightmap) &&
             (!entry.heightsMerged || entry.heightsFailed || entry.heightsDeferred)) {
@@ -653,11 +724,16 @@ TerrainWorldMerge::Process(World& world, const Guid& terrainGuid,
             remaining = remaining | TerrainMergeKind::Collision;
         }
 
-        if (remaining != TerrainMergeKind::None) {
-            TerrainWorldRequestAgain(*subsystem, terrainGuid, edit.ComponentAt(index), remaining);
+        if (remaining != TerrainMergeKind::None &&
+            !TerrainWorldRequestAgain(*subsystem, terrainGuid, edit.ComponentAt(index),
+                                      remaining)) {
+            // 예약하지 못한 종류는 편집 소스에 남긴다. 다음 저장에 적히고 다음 처리가 다시 한다.
+            TerrainMergeKind& pending = edit.EditData(index).merged.pending;
+            pending = pending | remaining;
         }
     }
 
+    TerrainWorldMergeGroupRequests(state);
     if (state.firstError != ErrorCode::None) {
         return ProcessResult::Failure(state.firstError);
     }

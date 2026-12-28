@@ -191,11 +191,14 @@ TEST(WorldIntegration_RuntimeMaterialCacheTextures) {
     bench.SetTexture(FirstTexture, TextureRenderState::Loading);
     const RuntimeMaterialParameter weights = bench.parent.Named("Weights");
     REQUIRE(bench.store.SetTexture(bench.id, weights, RuntimeMaterialTexture(FirstTexture)));
+    CHECK(bench.cache.CheckLatest(bench.id).Error() == ErrorCode::NotFound);
     REQUIRE(bench.cache.Acquire(bench.id));
     CHECK(bench.Info().state == MaterialRenderState::WaitingTextures);
+    CHECK(bench.cache.CheckLatest(bench.id).Error() == ErrorCode::NotReady);
     bench.SetTexture(FirstTexture, TextureRenderState::Uploading);
     bench.cache.Update();
     REQUIRE(bench.Info().state == MaterialRenderState::Ready);
+    CHECK(bench.cache.CheckLatest(bench.id).IsOk());
     const auto shown = [&bench]() noexcept {
         const render::RenderMaterialDesc& desc = *bench.Info().desc;
         return desc.textures[desc.parameters[WeightsParameter].texture].slot;
@@ -216,11 +219,15 @@ TEST(WorldIntegration_RuntimeMaterialCacheTextures) {
     bench.SetTexture(SecondTexture, TextureRenderState::Loading);
     REQUIRE(bench.store.SetTexture(bench.id, weights, RuntimeMaterialTexture(SecondTexture)));
     REQUIRE(bench.store.SetScalar(bench.id, bench.parent.Named("Wetness"), 0.75f));
+    CHECK(bench.cache.CheckLatest(bench.id).Error() == ErrorCode::NotReady);
     bench.cache.Update();
     CHECK(shown() == bench.resources.TextureSlot(FirstTexture));
     CHECK(bench.Info().desc->parameters[WetnessParameter].defaults[0] == 0.75);
+    // 값은 새것이지만 텍스처는 아직 앞 것이다.
+    CHECK(bench.cache.CheckLatest(bench.id).Error() == ErrorCode::NotReady);
     bench.SetTexture(SecondTexture, TextureRenderState::Ready);
     bench.cache.Update();
+    CHECK(bench.cache.CheckLatest(bench.id).IsOk());
     CHECK(shown() == bench.resources.TextureSlot(SecondTexture));
     CHECK(shownExtent() == extentOf(SecondTexture));
     CHECK(bench.resources.Find(FirstTexture)->users == 0);
@@ -231,6 +238,7 @@ TEST(WorldIntegration_RuntimeMaterialCacheTextures) {
     REQUIRE(bench.store.SetTexture(bench.id, weights, RuntimeMaterialTexture(FirstTexture)));
     bench.cache.Update();
     CHECK(shown() == bench.resources.TextureSlot(SecondTexture));
+    CHECK(bench.cache.CheckLatest(bench.id).Error() == ErrorCode::DependencyFailed);
 
     // 삽입 텍스처: 쓰는 동안 UsesLaneTexture가 참이다.
     const render::RenderHandle lane{SlotHandle{70, 3}};
@@ -273,6 +281,27 @@ TEST(WorldIntegration_RuntimeMaterialCacheTextures) {
     REQUIRE(bench.store.SetTexture(bench.id, weights, RuntimeMaterialTexture{}));
     bench.cache.Update();
     CHECK(bench.Info().desc->parameters[WeightsParameter].texture == material::NoMaterialReference);
+    bench.cache.Release(bench.id);
+}
+
+// 쿠킹한 셰이더가 읽지 않는 텍스처 파라미터(접힌 분기의 것)는 종류를 모르므로 어떤 차원이든 받는다.
+TEST(WorldIntegration_RuntimeMaterialCacheUnreadTexture) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    // Detail의 자리가 마지막이다.
+    REQUIRE(bench.parent.artifacts[0].textures.Last().parameter == DetailParameter);
+    (void)bench.parent.artifacts[0].textures.TryPopBack();
+    bench.ParentReady();
+    bench.SetTexture(FirstTexture, TextureRenderState::Ready,
+                     graphics::TextureDimension::TextureCube);
+    REQUIRE(bench.store.SetTexture(bench.id, bench.parent.Named("Detail"),
+                                   RuntimeMaterialTexture(FirstTexture)));
+    REQUIRE(bench.cache.Acquire(bench.id));
+    bench.cache.Update();
+    REQUIRE(bench.Info().state == MaterialRenderState::Ready);
+    const render::RenderMaterialDesc& desc = *bench.Info().desc;
+    CHECK(desc.textures[desc.parameters[DetailParameter].texture].slot ==
+          bench.resources.TextureSlot(FirstTexture));
     bench.cache.Release(bench.id);
 }
 

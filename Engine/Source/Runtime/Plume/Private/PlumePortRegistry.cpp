@@ -7,6 +7,7 @@
 #include <Platform/Atomics.h>
 #include <Platform/Sync.h>
 #include <Plume/PlumeDataPort.generated.h>
+#include <Plume/PlumeEngineModulePorts.h>
 #include <Plume/PlumeEngineTypes.h>
 #include <Plume/PlumePortLimits.h>
 #include <Plume/PlumePortRegistry.h>
@@ -332,6 +333,17 @@ Result<PlumeTypeId> RegisterEnginePort(const PlumePortClassDesc& desc, StringVie
     }
 
     return PublishDesc(name, desc, true);
+}
+
+Result<PlumeTypeId> RegisterPlumeEngineModulePortClass(const PlumePortClassDesc& desc,
+                                                       TypeId classType, StringView name) noexcept {
+    if (desc.objectType != classType) {
+        Log::Error(LogPlume, "Plume engine module port {Port} has a description for another class",
+                   name);
+        return Result<PlumeTypeId>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return RegisterEnginePort(desc, name);
 }
 
 } // namespace detail

@@ -36,7 +36,7 @@ namespace unreal_material_import {
 
 // 임포터 id·버전이다(8.7절 14번 UX4b1b2 1).
 constexpr Guid ImporterId{0x6a4f1c3e2b7d4e95ull, 0x9c18d3a07b5e41f2ull};
-constexpr uint32 ImporterVersion = 1;
+constexpr uint32 ImporterVersion = 2;
 constexpr StringView AssetRoles[] = {UnrealExchangeAssetRole};
 constexpr StringView BlobRolePrefixes[] = {UnrealExchangeBlobRolePrefix};
 constexpr StringView PreviewMeshKey = "PreviewMesh";

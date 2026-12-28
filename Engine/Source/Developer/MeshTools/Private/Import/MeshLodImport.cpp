@@ -11,6 +11,7 @@
 #include <Mesh/StaticMesh/StaticMesh.h>
 #include <MeshSource/MeshSource.h>
 
+#include "../StaticMeshLodInputs.h"
 #include "MeshLodImportSections.h"
 #include "StagedBulk.h"
 
@@ -89,6 +90,20 @@ Result<void> ImportStaticMeshLod(StaticMesh& mesh, const MeshLodImportContext& c
                                                      previousOf.View(), slots.View(), sections);
         !built) {
         return built;
+    }
+
+    // lod를 줄여 만드는 LOD의 묶음도 바뀐다.
+    for (uint32 other = lod + 1; other < count; ++other) {
+        if (!mesh_cook::FollowsLod(mesh, other, lod)) {
+            continue;
+        }
+
+        if (auto rebuilt = mesh_import::RebuildFollowerSections(
+                sections, other, StaticMeshSectionLod(mesh, other) == other, previousOf.View(),
+                slots.View());
+            !rebuilt) {
+            return rebuilt;
+        }
     }
 
     const bool added = lod == count;

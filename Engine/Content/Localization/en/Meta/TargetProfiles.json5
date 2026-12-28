@@ -60,6 +60,10 @@
       "source": "Duplicate Non Optional Mips",
       "context": "rocks::TextureLodGroup::duplicateNonOptionalMips DisplayName"
     },
+    "23644a80-f664-3f8e-3ccb-be854655d08f": {
+      "source": "Ray Hit Materials",
+      "context": "rocks::ShaderSettings::rayHitMaterials DisplayName"
+    },
     "26ac5372-4ad2-248f-3c35-b457ef429c0e": {
       "source": "Cook Platform Tiling Disabled",
       "context": "rocks::TextureLodGroup::cookPlatformTilingDisabled DisplayName"

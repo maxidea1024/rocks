@@ -181,6 +181,10 @@ Result<void> ReadSkinnedRenderData(const SkeletalMesh& mesh, const Package* pack
         return reserved;
     }
 
+    if (auto reserved = out.lodThresholds.TryReserve(render.lods.Size()); !reserved) {
+        return reserved;
+    }
+
     for (const SkinnedRenderLod& source : render.lods) {
         SkinnedMeshLodInfo lod(out.lods.GetAllocator());
         if (!lod.requiredBones.TryAppend(source.requiredBones.View()) ||
@@ -196,8 +200,11 @@ Result<void> ReadSkinnedRenderData(const SkeletalMesh& mesh, const Package* pack
                                lod.morphDriven.View());
         // 용량을 앞에서 잡았다.
         (void)out.lods.TryPushBack(Move(lod));
+        (void)out.lodThresholds.TryPushBack(
+            SkinnedMeshLodThreshold{source.screenSize, source.lodHysteresis});
     }
 
+    out.hasPolyte = mesh.polyte.IsPresent();
     return Result<void>::Success();
 }
 
@@ -726,6 +733,7 @@ Result<void> SkinnedMeshComponent::OnLoadedMeshChanged() noexcept {
     // 예측 LOD 0에서 다시 고르고(UE PredictedLODLevel = 0 뒤 UpdateLODStatus), 이력은 비우고(옛
     // 메시 행렬을 남기지 않는다), morph는 새 LOD의 0, skinning은 다시 계산한다(38.5절 1·3).
     predictedLod_ = 0;
+    renderLod_ = 0;
     skinningHistory_.Clear();
     hasSkinningFrame_ = false;
     morphWeights_.Clear();
@@ -825,6 +833,39 @@ int32 SkinnedMeshComponent::ComputeMinLod() const noexcept {
     return ClampLodIndex(first < count ? first : -1, 0, count - 1);
 }
 
+int32 SkinnedMeshComponent::ChooseLod(int32 desiredFromRender, int32 leaderLod) const noexcept {
+    const int32 count = NumLods();
+    if (count == 0) {
+        return 0;
+    }
+
+    const int32 minLod = ComputeMinLod();
+    const int32 maxLod = MaxLodIndex(count - 1, minLod);
+    if (forcedLodModel_ > 0) {
+        return ClampLodIndex(forcedLodModel_ - 1, minLod, maxLod);
+    }
+
+    // LOD streaming이 없어 부착 트리 첫 LOD 최대값은 0이다(38.7절 3).
+    constexpr int32 maxFirstLodInAttachmentTree = 0;
+    const int32 parentLod = syncAttachParentLod_ ? AttachParentPredictedLod() : -1;
+    int32 next = 0;
+    if (leaderLod != NoLeaderLod && !ignoreLeaderPoseComponentLod_) {
+        next = ClampLodIndex(leaderLod, 0, maxLod);
+    } else if (parentLod >= 0) {
+        next = MinLodIndex(MaxLodIndex(parentLod, maxFirstLodInAttachmentTree), maxLod);
+    } else if (desiredFromRender != NoRenderLod) {
+        next = ClampLodIndex(desiredFromRender + skinned_mesh_settings::LodBias(), 0, maxLod);
+    } else {
+        next = ClampLodIndex(predictedLod_, minLod, maxLod);
+    }
+
+    if (minLod > 0) {
+        next = minLod <= maxLod ? ClampLodIndex(next, minLod, maxLod) : maxLod;
+    }
+
+    return next;
+}
+
 bool SkinnedMeshComponent::UpdateLodStatus() noexcept {
     return UpdateLodStatusInternal(NoLeaderLod, false);
 }
@@ -838,39 +879,23 @@ bool SkinnedMeshComponent::UpdateLodStatusInternal(int32 leaderLod,
     }
 
     const int32 old = predictedLod_;
-    int32 next = 0;
-    const int32 count = NumLods();
-    if (count > 0) {
-        const int32 minLod = ComputeMinLod();
-        const int32 maxLod = MaxLodIndex(count - 1, minLod);
-        if (forcedLodModel_ > 0) {
-            next = ClampLodIndex(forcedLodModel_ - 1, minLod, maxLod);
-        } else {
-            // LOD streaming이 없어 부착 트리 첫 LOD 최대값은 0이다(38.7절 3).
-            constexpr int32 maxFirstLodInAttachmentTree = 0;
-            const int32 parentLod = syncAttachParentLod_ ? AttachParentPredictedLod() : -1;
-            if (leaderLod != NoLeaderLod && !ignoreLeaderPoseComponentLod_) {
-                next = ClampLodIndex(leaderLod, 0, maxLod);
-            } else if (parentLod >= 0) {
-                next = MinLodIndex(MaxLodIndex(parentLod, maxFirstLodInAttachmentTree), maxLod);
-            } else if (desiredLodFromRender_ != NoRenderLod) {
-                next = ClampLodIndex(desiredLodFromRender_ + skinned_mesh_settings::LodBias(), 0,
-                                     maxLod);
-            } else {
-                next = ClampLodIndex(old, minLod, maxLod);
-            }
-
-            if (minLod > 0) {
-                next = minLod <= maxLod ? ClampLodIndex(next, minLod, maxLod) : maxLod;
-            }
-        }
+    const int32 oldRender = RenderLod();
+    const int32 next = ChooseLod(desiredLodFromRender_, leaderLod);
+    predictedLod_ = next;
+    renderLod_ = RenderLodFor(next, drawsPolyteFromRender_);
+    if (renderLod_ != oldRender) {
+        RemapMorphWeights(oldRender);
     }
 
-    predictedLod_ = next;
-    bool changed = next != old;
+    bool changed = next != old || renderLod_ != oldRender;
     if (changed) {
-        RemapMorphWeights(old);
         MarkSkinningDirty();
+    }
+
+    // 스스로 LOD를 바꾼 follower는 leader에게 알린다(leader가 부르면 아래에서 leader가 센다).
+    if (changed && !requestedByLeader && !leader_.IsNull() && HasWorld()) {
+        (void)GetWorld().With<SkinnedMeshComponent>(
+            leader_, [](SkinnedMeshComponent& leader) noexcept { ++leader.followerRevision_; });
     }
 
     // follower도 이 값으로 다시 고른다(UE :4846–4852).
@@ -879,7 +904,10 @@ bool SkinnedMeshComponent::UpdateLodStatusInternal(int32 leaderLod,
             follower, [next](SkinnedMeshComponent& component) noexcept {
                 return component.UpdateLodStatusInternal(next, true);
             });
-        changed = (followed && followed.Value()) || changed;
+        if (followed && followed.Value()) {
+            ++followerRevision_;
+            changed = true;
+        }
     }
 
     return changed;
@@ -935,8 +963,7 @@ void SkinnedMeshComponent::RemapMorphWeights(int32 fromLod) noexcept {
 
     // 지금 가중치가 fromLod 순서일 때만 옮긴다(아니면 모두 0 — 메시 교체).
     const Span<const SkinnedMorphTarget> to =
-        loaded_->lods[static_cast<usize>(ClampLodIndex(predictedLod_, 0, count - 1))]
-            .morphTargets.View();
+        loaded_->lods[static_cast<usize>(RenderLod())].morphTargets.View();
     Span<const SkinnedMorphTarget> from;
     if (fromLod >= 0 && fromLod < count) {
         const Span<const SkinnedMorphTarget> candidate =
@@ -975,7 +1002,24 @@ void SkinnedMeshComponent::RemapMorphWeights(int32 fromLod) noexcept {
 
 int32 SkinnedMeshComponent::RenderLod() const noexcept {
     const int32 count = NumLods();
-    return count == 0 ? 0 : ClampLodIndex(predictedLod_, 0, count - 1);
+    return count == 0 ? 0 : ClampLodIndex(renderLod_, 0, count - 1);
+}
+
+bool SkinnedMeshComponent::SupportsPolyteLod() const noexcept {
+    return HasPolyte() && forcedLodModel_ <= 0 && ComputeMinLod() == 0;
+}
+
+bool SkinnedMeshComponent::HasPolyte() const noexcept {
+    return loaded_ && loaded_->hasPolyte;
+}
+
+int32 SkinnedMeshComponent::RenderLodFor(int32 predicted, bool drawsPolyte) const noexcept {
+    const int32 count = NumLods();
+    if (count == 0 || (drawsPolyte && SupportsPolyteLod())) {
+        return 0;
+    }
+
+    return ClampLodIndex(predicted, 0, count - 1);
 }
 
 bool SkinnedMeshComponent::WantsSystemState(SystemStateKind kind) const noexcept {

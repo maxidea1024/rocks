@@ -63,6 +63,9 @@ constexpr rocks::AssetId OtherClipAsset{rocks::Guid{0x434c495000000000ull, 2}};
 constexpr rocks::AssetId ThirdClipAsset{rocks::Guid{0x434c495000000000ull, 3}};
 constexpr rocks::AssetId SkeletonAsset{rocks::Guid{0x534b454c00000000ull, 1}};
 constexpr rocks::AssetId OtherSkeletonAsset{rocks::Guid{0x534b454c00000000ull, 2}};
+// ReadWithLods가 주는 LOD 화면 크기 문턱이다. LOD 0이 1이고 LOD마다 절반이다.
+constexpr float FirstLodScreenSize = 1.0f;
+constexpr float LodHysteresis = 0.05f;
 constexpr int32 TooManyLods = static_cast<int32>(rocks::SkeletalMeshMaxLods);
 
 template <typename T>
@@ -303,12 +306,20 @@ struct SkinnedAssets {
 
         rocks::SkinnedMeshShared& shared = *made.Value();
         shared.skeleton = skeletonId;
+        float screenSize = FirstLodScreenSize;
         for (uint32 lod = 0; lod < lodCount; ++lod) {
+            if (!shared.lodThresholds.TryPushBack(
+                    rocks::SkinnedMeshLodThreshold{screenSize, LodHysteresis})) {
+                return {};
+            }
+
+            screenSize *= 0.5f;
             rocks::SkinnedMeshLodInfo info(allocator);
+            // skinning 본은 늘 필요 본 안에 있다.
             const uint16 bones[] = {0, 1};
-            if (!info.boneMap.TryAppend(rocks::Span<const uint16>(bones, 2)) ||
-                !info.requiredBones.TryAppend(rocks::Span<const uint16>(
-                    bones, rootOnlyLastLod && lod + 1 == lodCount ? 1 : 2)) ||
+            const rocks::Span<const uint16> used(bones,
+                                                 rootOnlyLastLod && lod + 1 == lodCount ? 1 : 2);
+            if (!info.boneMap.TryAppend(used) || !info.requiredBones.TryAppend(used) ||
                 !info.morphTargets.TryResize(lod + 1) || !info.morphDriven.TryResize(lod + 1)) {
                 return {};
             }
@@ -532,7 +543,8 @@ MakeAnimatedClip(rocks::Allocator& allocator, const rocks::Skeleton& skeleton,
         swing.name = swingName;
         swing.time = 0.5f;
         swing.duration = 0.2f;
-        if (!clip.events.TryPushBack(step) || !clip.events.TryPushBack(swing)) {
+        if (!clip.events.TryPushBack(rocks::Move(step)) ||
+            !clip.events.TryPushBack(rocks::Move(swing))) {
             return {};
         }
     }

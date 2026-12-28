@@ -91,6 +91,15 @@ public static partial class PolicyChecks
         // 시험이 Send·Receive 채널 표를 직접 잡는다(AU10f7b — EngineModular 링크).
         "Engine/Source/Runtime/EngineAudio/Private/AudioGraphTransmitter.h",
         "Engine/Source/Runtime/EngineAudio/Private/StreamedBulkPayload.h",
+        // 시험이 감쇠 모양을 직접 구한다(EngineModular 링크).
+        "Engine/Source/Runtime/EngineAudio/Private/AttenuationArea.h",
+        // 시험이 문화권 CVar를 직접 등록한다(EngineModular 링크).
+        "Engine/Source/Runtime/TextCatalog/Private/TextCatalogSettings.h",
+        // 시험이 임포터의 읽기 함수를 직접 부른다(EngineModular 링크).
+        "Engine/Plugins/Importers/GltfImporter/Source/GltfImporter/Private/GltfDocument.h",
+        "Engine/Plugins/Importers/GltfImporter/Source/GltfImporter/Private/GltfMeshReader.h",
+        "Engine/Plugins/Importers/UnrealExchange/Source/UnrealExchange/Private/ExchangePhysicsAsset.h",
+        "Engine/Plugins/Importers/UsdImporter/Source/UsdImporter/Private/UsdMeshReader.h",
         // 시험이 콘솔 영역과 CVar를 직접 등록한다(StateTree SR6a — EngineModular 링크).
         "Engine/Source/Runtime/GameplayStateTree/Private/GameplayStateTreeSettings.h",
         // 시험이 게임플레이 디버거의 AI 항목을 모듈 로드 없이 만든다(AiRuntime 15.10절).
@@ -195,12 +204,57 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/IgnisCpu/Private/CpuRayScene.h",
         "Engine/Source/Developer/IgnisRunner/Private/BakeDenoiser.h",
         "Engine/Source/Developer/IgnisRunner/Private/BakeFinisher.h",
+        "Engine/Source/Developer/IgnisRunner/Private/BakeVolumeFinisher.h",
+        // 시험이 머티리얼 계산·표면·텍스처·지문·굽기 세션의 조각을 직접 돌린다(EngineModular 링크).
+        "Engine/Source/Developer/Ignis/Private/Extract/ExtractSurfaceNuggets.h",
+        "Engine/Source/Developer/Ignis/Private/Fingerprint/BakeFingerprints.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeCloudMedium.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeCloudProgram.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeCloudSupply.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeContextTable.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeMaterialConstantBlock.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeMaterialContextValues.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeMaterialEvalFunctions.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeMaterialEvaluator.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeMaterialNoise.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeMaterialOperations.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeMaterialScan.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeMaterialStageReach.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeMaterialSupply.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeMaterialValueBuild.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeSkyCamera.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeSkyEmission.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeSkyProgram.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeSkySupply.h",
+        "Engine/Source/Developer/Ignis/Private/Session/ApplyLightingData.h",
+        "Engine/Source/Developer/Ignis/Private/Session/BakeSessionProgress.h",
+        "Engine/Source/Developer/Ignis/Private/Surface/BakeGridGeometry.h",
+        "Engine/Source/Developer/Ignis/Private/Surface/BakeGridTriangle.h",
+        "Engine/Source/Developer/Ignis/Private/Surface/BakeSurfaceEvaluate.h",
+        "Engine/Source/Developer/Ignis/Private/Surface/BakeSurfaceGrid.h",
+        "Engine/Source/Developer/Ignis/Private/Surface/BakeSurfaceNeighbors.h",
+        "Engine/Source/Developer/Ignis/Private/Surface/BakeSurfacePlan.h",
+        "Engine/Source/Developer/Ignis/Private/Surface/BakeSurfaceTexel.h",
+        "Engine/Source/Developer/Ignis/Private/Surface/BakeSurfaceVertices.h",
+        "Engine/Source/Developer/Ignis/Private/Texture/BakeTextureBatches.h",
+        "Engine/Source/Developer/Ignis/Private/Texture/BakeTextureBuild.h",
+        "Engine/Source/Developer/Ignis/Private/Texture/BakeTextureInput.h",
+        "Engine/Source/Developer/Ignis/Private/Texture/BakeTextureSample.h",
+        "Engine/Source/Developer/Ignis/Private/Texture/BakeTextureSampler.h",
+        "Engine/Source/Developer/Ignis/Private/Texture/BakeTextureSource.h",
+        "Engine/Source/Developer/IgnisCommandlets/Private/BakeLightingArguments.h",
+        "Engine/Source/Developer/IgnisCommandlets/Private/BakeLightingReport.h",
         "Engine/Source/Developer/MeshTools/Private/MeshBuildInternal.h",
         // 시험이 천 매핑의 삼각형 격자와 Polyte 짓기를 직접 돌린다(EngineModular 링크).
         "Engine/Source/Developer/MeshTools/Private/Clothing/ClothTriangleGrid.h",
-        "Engine/Source/Developer/MeshTools/Private/StaticMeshPolyteBuild.h",
+        "Engine/Source/Developer/MeshTools/Private/MeshPolyteBuild.h",
         // 시험이 라이트맵 UV 배치를 빌더 없이 직접 돌린다(Ignis IG2a — 14.7.5절).
         "Engine/Source/Developer/MeshTools/Private/LightmapUvLayout.h",
+        // 시험이 cluster 삼각형의 줄세우기를 부호화 없이 직접 본다(Docs/Design/Polyte 4장).
+        "Engine/Source/Developer/PolyteBuild/Private/PolyteWindowOrder.h",
+        // 시험이 본 집합과 영향의 양자화를 page 없이 직접 본다(Docs/Design/Polyte 8.3절).
+        "Engine/Source/Developer/PolyteBuild/Private/PolyteBoneSet.h",
+        "Engine/Source/Developer/PolyteBuild/Private/PolyteInfluenceCode.h",
         // 시험이 Plume 컴파일러 내부 단계(보간 생성 link·즉시 상수 읽기·수 출력 타입·시스템 결합·컴파일 키 byte)를 직접 부른다
         // (Plume PU5g·PU4 — 공유 라이브러리 빌드에서도 시험이 링크되게, BD27).
         "Engine/Source/Developer/PlumeCompiler/Private/PlumeInterpolatedSpawnLink.h",
@@ -215,6 +269,8 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/PlumeCook/Private/PlumeNuggetCompileCache.h",
         // 시험이 ParticleRead 실행 객체를 실패하는 할당자로 직접 만든다(Plume PU8f5 — 9.16.11절, EngineModular 링크).
         "Engine/Source/Runtime/Plume/Private/PlumeParticleReadPortRuntime.h",
+        // 시험이 Camera 실행 객체를 실패하는 할당자로 직접 만든다(Plume PU8g1 — 9.18.10절, 위 ParticleRead와 같은 까닭).
+        "Engine/Source/Runtime/EnginePlume/Private/CameraPortRuntime.h",
         "Engine/Source/Developer/TextureTools/Private/TextureBuildSteps.h",
         "Engine/Source/Developer/TextureTools/Private/TextureImportInternal.h",
         "Engine/Source/Developer/ToolElements/Private/Charts/ChartLegendItem.h",
@@ -229,6 +285,8 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/ToolElements/Private/PropertyGrid/PropertyGridRow.h",
         // 시험이 Tryout 셀 공급자를 직접 만든다(WorldStreaming 4.12절).
         "Engine/Source/Editor/EditorBackend/Private/Tryout/TryoutCellSource.h",
+        // 시험이 라이트맵 항목의 깊은 복사를 직접 돌린다.
+        "Engine/Source/Runtime/StaticLightingWorld/Private/LevelLightingCopy.h",
         "Engine/Source/Runtime/UiFramework/Private/Text/Markdown/Md4cFaults.h",
         // 시험이 에셋을 만들지 않고 파일 해석과 메시 변환만 직접 본다(GltfDocumentTests·GltfGeometryTests·UsdGeometryTests).
         "Engine/Plugins/Importers/GltfImporter/Source/GltfImporter/Private/GltfDocument.h",
@@ -237,6 +295,8 @@ public static partial class PolicyChecks
         // 시험이 객체 배열 필드 읽기와 접근성 형식 옮기기를 직접 부른다(UiToolkit 53.7.4·53.14.5절).
         "Engine/Source/Runtime/UiWidget/Private/Core/ObjectArrayField.h",
         "Engine/Source/Runtime/UiWindowHost/Private/Services/AccessibilityConversion.h",
+        // 시험이 지형 pass의 자원 자리 찾기를 장치 없이 직접 본다(Renderer 45.2.10절).
+        "Engine/Source/Runtime/Renderer/Private/RendererMaterialDraw.h",
         // 시험이 천 솔버의 단계와 볼록 껍질 셈을 하나씩 직접 부른다(Cloth — EngineModular 링크).
         "Engine/Source/Runtime/Cloth/Private/ClothCollisionCcd.h",
         "Engine/Source/Runtime/Cloth/Private/ClothConvexBuilder.h",

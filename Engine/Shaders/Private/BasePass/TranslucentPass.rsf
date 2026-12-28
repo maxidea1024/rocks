@@ -17,6 +17,12 @@
 // MATERIAL_ENABLE_TRANSLUCENCY_CLOUD_FOGGING)은 안개 위에 자기 앞 구름(볼륨 렌더 타깃 버퍼)을 덮는다.
 // TRANSLUCENCY_VOLUME_LIGHTING 1(TranslucentVolumePass.rsf — 52.12절 TLV6a)은 픽셀 직접광 대신 반투명 조명 볼륨
 // 확산을 더한다(UE !FORWARD_SHADING 갈래 — 방식은 번역 정의 TRANSLUCENCY_LIGHTING_MODE).
+//
+// closure를 낸 머티리얼(MATERIAL_LAYERED_CLOSURES)은 closure마다 조명하고, 번역 정의 MATERIAL_COMPOSES_TRANSMITTANCE
+// 1인 머티리얼은 표면 뒤의 빛을 색으로 통과시켜 합성한다(Docs/Design/LayeredSurface 10절 LS3).
+//
+// 퍼뮤테이션 STATIC_LIGHTING_POLICY(30.7.4절 RS7e5b)가 "없음"이 아니면 구운 확산과 정적 그림자를 화소에서 더한다. 볼륨
+// 정책의 SH band 수는 조명 방식이 정한다. 16장 형식의 TranslucentPass는 정책을 컴파일하지 않는다(30.7.9절).
 
 #ifndef TRANSLUCENCY_VOLUME_LIGHTING
 #define TRANSLUCENCY_VOLUME_LIGHTING 0
@@ -37,8 +43,14 @@
 #define RENDER_PATH_DEFERRED 0
 #define RENDER_PATH_FORWARD_PLUS 1
 #define MATERIAL_SUPPLY_SCENE 1
+#define MATERIAL_PASS_LAYERED_SURFACE 1
+#define MATERIAL_PASS_LAYERED_LIGHTING 1
 // 머티리얼의 하늘 값을 LUT에서 준다(53.6절).
 #define MESH_PASS_SKY_VALUES 1
+#include "/Engine/Shared/StaticLightingPolicy.h"
+#ifndef STATIC_LIGHTING_POLICY
+#define STATIC_LIGHTING_POLICY STATIC_LIGHTING_POLICY_NONE
+#endif
 #include "/Engine/Private/BasePass/MeshPassCommon.rsh"
 #include "/Engine/Private/Distortion/DistortionCommon.rsh"
 #include "/Engine/Private/Common/ViewMode.rsh"
@@ -47,6 +59,14 @@
 #endif
 #ifndef MATERIAL_CLOUD_FOGGING
 #define MATERIAL_CLOUD_FOGGING 0
+#endif
+// 불투명 머티리얼은 이 정의를 내지 않지만, 대신 그리는 엔진 기본 머티리얼은 이 pass로도 컴파일한다. closure를 냈으면 같은
+// 합성으로 쓴다(불투명이라 어느 블렌드에서도 결과가 같다).
+#if defined(MATERIAL_LAYERED_CLOSURES) && !defined(MATERIAL_COMPOSES_TRANSMITTANCE)
+#define MATERIAL_COMPOSES_TRANSMITTANCE 1
+#endif
+#ifndef MATERIAL_COMPOSES_TRANSMITTANCE
+#define MATERIAL_COMPOSES_TRANSMITTANCE 0
 #endif
 #if MATERIAL_CONTACT_SHADOWS
 #define DIRECT_LIGHTING_CONTACT_SHADOWS 1
@@ -58,12 +78,14 @@
 #endif
 #define DIRECT_LIGHTING_CLOUD_SHADOW 2
 // 이종 볼륨은 그 CS가 요구하는 typed UAV load 형식(지금 D3D12_SM6)에서만 그려지므로 다른 형식의 반투명 pass는 HV
-// 그림자·합성 자원을 읽지 않는다(16장 형식 D3D11·GLES의 렌더러 텍스처 예산 — 결정 RN13, 47.5e절 개정 514).
+// 그림자·합성 자원을 읽지 않는다(16장 형식 GLES의 렌더러 텍스처 예산 — 결정 RN13, 47.5e절 개정 514).
 #define TRANSLUCENT_HETEROGENEOUS_VOLUMES ROCKS_FEATURE_TYPED_UAV_LOAD
 // 이종 볼륨 Beer 그림자(47.5e절 HV6a — UE 반투명 조명 볼륨 주입 대응, 픽셀마다)다.
 #define DIRECT_LIGHTING_HETEROGENEOUS_VOLUME_SHADOW TRANSLUCENT_HETEROGENEOUS_VOLUMES
 #include "/Engine/Generated/RendererShaders/CloudShadowSamplingConstants.rsh"
 #include "/Engine/Private/Fog/VolumetricCloudShadowSample.rsh"
+// 이 정책의 화소가 갖는 정적 조명 표지다(StaticLighting/StaticLightingMarks.rsh).
+#define FORWARD_STATIC_LIGHTING_MARKS StaticLightingPolicyMarks(MaterialPassInstance.flags)
 // Radia view의 간접광 볼륨과 그 world probe다(37.5p절). 방향을 쓰지 않는 조명 방식은 확산이 법선을 보지 않는다.
 #if !ROCKS_BACKEND_GLES
 #define SKY_LIGHTING_RADIA_TRANSLUCENCY 1
@@ -72,6 +94,32 @@
 #endif
 #endif
 #include "/Engine/Private/Lighting/ForwardLighting.rsh"
+#if STATIC_LIGHTING_POLICY != STATIC_LIGHTING_POLICY_NONE
+// 방식 0·2(NonDirectional)는 상수 항, 1·3(Directional)은 두 band, Surface 둘은 세 band다.
+#if TRANSLUCENCY_LIGHTING_MODE == 0 || TRANSLUCENCY_LIGHTING_MODE == 2
+#define VOLUME_LIGHTMAP_BANDS 1
+#if MATERIAL_BLEND_TRANSLUCENT || MATERIAL_BLEND_TRANSLUCENT_COLORED_TRANSMITTANCE || MATERIAL_BLEND_ADDITIVE
+#define OCCLUDED_SKY_LIGHT_IGNORES_NORMAL 1
+#endif
+#elif TRANSLUCENCY_LIGHTING_MODE == 1 || TRANSLUCENCY_LIGHTING_MODE == 3
+#define VOLUME_LIGHTMAP_BANDS 2
+#endif
+#include "/Engine/Private/BasePass/BasePassStaticLighting.rsh"
+#endif
+#if defined(MATERIAL_LAYERED_CLOSURES)
+// 조명 볼륨과 정점 조명은 closure마다의 직접광 대신 무게로 더한 확산색에 한 번 곱한다(LSD28). 환경 반사는 픽셀 조명과
+// Surface TranslucencyVolume만 더한다.
+#if TRANSLUCENCY_VOLUME_LIGHTING || VERTEX_INPUT_TRANSLUCENCY_VARYINGS == 3
+#define LAYERED_FORWARD_DIRECT_LIGHTING 0
+#if !TRANSLUCENCY_VOLUME_LIGHTING || TRANSLUCENCY_LIGHTING_MODE != 4
+#define LAYERED_FORWARD_SPECULAR 0
+#endif
+#endif
+#if STATIC_LIGHTING_POLICY != STATIC_LIGHTING_POLICY_NONE
+#define LAYERED_FORWARD_STATIC_LIGHTING 1
+#endif
+#include "/Engine/Private/Layered/LayeredForwardLighting.rsh"
+#endif
 #include "/Engine/Private/Fog/HeightFog.rsh"
 // 볼륨 안개 적분 볼륨(Renderer 40.5b절 VF2)이다.
 #define VOLUMETRIC_FOG_INTEGRATED volumetricFogIntegrated
@@ -107,7 +155,12 @@
 #ifndef THIN_TRANSLUCENT_MATERIAL
 #define THIN_TRANSLUCENT_MATERIAL 0
 #endif
-#if THIN_TRANSLUCENT_MATERIAL && DUAL_SOURCE_COLOR_BLENDING_ENABLED
+// 색 투과를 둘째 출력으로 곱하는 합성인가다. 형식이 dual-source 블렌드를 지원하는 얇은 투명과 색 투과 블렌드만이다.
+#define TRANSLUCENT_DUAL_SOURCE                                                                                        \
+    (DUAL_SOURCE_COLOR_BLENDING_ENABLED &&                                                                             \
+     (THIN_TRANSLUCENT_MATERIAL ||                                                                                     \
+      (MATERIAL_COMPOSES_TRANSMITTANCE && MATERIAL_BLEND_TRANSLUCENT_COLORED_TRANSMITTANCE)))
+#if TRANSLUCENT_DUAL_SOURCE
 ROCKS_PIXEL_OUTPUT_DUAL_SOURCE(TranslucentPixelOutput, float4, float4)
 #else
 ROCKS_PIXEL_OUTPUT_1(TranslucentPixelOutput, float4)
@@ -161,6 +214,35 @@ float4 TranslucentHoldoutAccumulation(bool holdout, float coverage, float fogTra
     const float fogAdd = HeightFogHoldoutActive() ? fogCoverage * (1.0 - fogThroughput) : 0.0;
     const float visibility = fogAdd + visibilityAdd * fogThroughput;
     return float4(visibility, visibility, visibility, throughput);
+}
+
+// 구운 조명이 이 화소에 주는 값이다. 정책이 없으면 빛 0, 그림자 1이다.
+struct TranslucentBakedLighting {
+    float3 diffuse;
+    // 반사 capture와 섞는 조도 휘도다(30.6.8절).
+    float irradiance;
+    float4 staticShadows;
+};
+
+TranslucentBakedLighting EvaluateTranslucentBakedLighting(VertexInputVaryings varyings, MaterialInputs inputs,
+                                                          SurfaceAttributes surface, ShadingParameters shading) {
+    TranslucentBakedLighting baked;
+    baked.diffuse = float3(0.0, 0.0, 0.0);
+    baked.irradiance = 0.0;
+    baked.staticShadows = float4(1.0, 1.0, 1.0, 1.0);
+#if STATIC_LIGHTING_POLICY != STATIC_LIGHTING_POLICY_NONE
+    const StaticLightingSource source = BasePassStaticLightingSource(varyings, inputs);
+    const StaticSurfaceLighting lighting =
+        EvaluateStaticLighting(shading, surface.baseColor, inputs.pixelNormal, inputs.cameraVector,
+                              saturate(surface.ambientOcclusion), source);
+    baked.diffuse = lighting.diffuse;
+    baked.irradiance = lighting.irradiance;
+#if !TRANSLUCENCY_VOLUME_LIGHTING
+    // 볼륨 조명 투명의 직접광은 반투명 조명 볼륨에 있다. 그 정적 그림자는 주입이 곱한다.
+    baked.staticShadows = SampleStaticShadows(source);
+#endif
+#endif
+    return baked;
 }
 
 #if TRANSLUCENCY_VOLUME_LIGHTING && !VERTEX_INPUT_TRANSLUCENCY_VARYINGS
@@ -245,19 +327,19 @@ float3 TranslucentSelfShadowDiffuse(float4 volume, MaterialInputs inputs, Shadin
 // NonDirectional은 ambient 둘만, Directional·Surface는 directional도 읽는다. PerVertex 둘(TLV6b1)은 VS 보간 값으로 같은
 // 식을 푼다(UE float4(AmbientLightingVector, 1) — BasePassPixelShader.usf:278–284).
 float3 TranslucentVolumeDiffuse(MaterialInputs inputs, ShadingParameters shading, VertexInputVaryings varyings) {
-#if MATERIAL_BLEND_TRANSLUCENT || MATERIAL_BLEND_ADDITIVE
+#if MATERIAL_BLEND_TRANSLUCENT || MATERIAL_BLEND_TRANSLUCENT_COLORED_TRANSMITTANCE || MATERIAL_BLEND_ADDITIVE
     if (!shading.supported ||
         (shading.shadingModel != ShadingModelDefaultLit && shading.shadingModel != ShadingModelSubsurface)) {
         return float3(0.0, 0.0, 0.0);
     }
 
 #if VERTEX_INPUT_TRANSLUCENCY_VARYINGS
-    const float4 vertexAmbient = float4(varyings.translucencyVolumeAmbient, 1.0);
+    const float4 vertexAmbient = float4(varyings.translucencyVolumeAmbient.xyz, 1.0);
 #if TRANSLUCENCY_LIGHTING_VOLUMETRIC_PERVERTEX_NONDIRECTIONAL
     return GetTranslucencyVolumeLightingNonDirectional(vertexAmbient).rgb * shading.diffuseColor;
 #else
     return GetTranslucencyVolumeLightingDirectional(
-               vertexAmbient, varyings.translucencyVolumeDirectional, inputs.pixelNormal,
+               vertexAmbient, varyings.translucencyVolumeDirectional.xyz, inputs.pixelNormal,
                asfloat(uint(MATERIAL_TRANSLUCENCY_DIRECTIONAL_LIGHTING_INTENSITY_BITS)))
                .rgb *
            shading.diffuseColor;
@@ -301,13 +383,15 @@ float3 TranslucentVolumeDiffuse(MaterialInputs inputs, ShadingParameters shading
 #endif
 }
 
-// 볼륨 갈래의 표면 빛이다: emissive + sky 확산 + SVOTI 확산 + 볼륨 확산, Surface TranslucencyVolume이면 IBL 반사(sky
+// 볼륨 갈래의 표면 빛이다: emissive + sky 확산 + 구운 확산 + SVOTI 확산 + 볼륨 확산, Surface TranslucencyVolume이면 IBL 반사(sky
 // 반사 + 반사 capture)를 더한다. 픽셀 직접광·contact shadow·구름·HV 그림자는 없다(볼륨 주입이 담았다 — 52.8절).
 float3 TranslucentVolumeSurfaceColor(MaterialInputs inputs, SurfaceAttributes surface, ShadingParameters shading,
-                                     float3 voxelDiffuse, VertexInputVaryings varyings) {
-    const LightingSplit sky = ForwardSkyLightSplit(inputs, surface, 1.0, float4(0.0, 0.0, 0.0, 0.0));
-    float3 color =
-        surface.emissive + sky.diffuse + voxelDiffuse + TranslucentVolumeDiffuse(inputs, shading, varyings);
+                                     TranslucentBakedLighting baked, float3 voxelDiffuse,
+                                     VertexInputVaryings varyings) {
+    const LightingSplit sky =
+        ForwardSkyLightSplit(inputs, surface, baked.irradiance, 1.0, float4(0.0, 0.0, 0.0, 0.0));
+    float3 color = surface.emissive + sky.diffuse + baked.diffuse + voxelDiffuse +
+                   TranslucentVolumeDiffuse(inputs, shading, varyings);
 #if TRANSLUCENCY_LIGHTING_SURFACE_LIGHTINGVOLUME
     color += sky.specular;
 #endif
@@ -325,14 +409,14 @@ void TranslucentVolumeVertexLighting(inout VertexInputVaryings varyings) {
     float lerpFactor;
     ComputeTranslucencyVolumeUvs(space, VertexInputGetVertexLightingPosition(varyings), float3(0.0, 0.0, 0.0),
                                  innerUv, outerUv, lerpFactor);
-    varyings.translucencyVolumeAmbient =
+    varyings.translucencyVolumeAmbient.xyz =
         SampleTranslucencyVolumeAmbient(translucencyLightingVolume_ambientInner,
                                         translucencyLightingVolume_ambientInnerSampler,
                                         translucencyLightingVolume_ambientOuter,
                                         translucencyLightingVolume_ambientOuterSampler, innerUv, outerUv, lerpFactor)
             .rgb;
 #if VERTEX_INPUT_TRANSLUCENCY_VARYINGS == 2
-    varyings.translucencyVolumeDirectional = SampleTranslucencyVolumeDirectional(
+    varyings.translucencyVolumeDirectional.xyz = SampleTranslucencyVolumeDirectional(
         translucencyLightingVolume_directionalInner, translucencyLightingVolume_directionalInnerSampler,
         translucencyLightingVolume_directionalOuter, translucencyLightingVolume_directionalOuterSampler, innerUv,
         outerUv, lerpFactor);
@@ -343,16 +427,24 @@ void TranslucentVolumeVertexLighting(inout VertexInputVaryings varyings) {
 
 #if VERTEX_INPUT_TRANSLUCENCY_VARYINGS == 3
 // 정점 forward 갈래의 표면 빛이다(52.12절 TLV6b2 — UE BasePassPixelShader.usf:1387): emissive + sky 확산 + SVOTI
-// 확산 + 정점 확산 직접광 × 확산 색이다. IBL 반사·픽셀 직접광은 없다(UE 갈래가 FORWARD_SHADING 갈래 앞).
+// 확산 + 구운 확산 + 정점 확산 직접광 × 확산 색이다. 구운 mask를 쓰는 directional은 정점이 빼고 여기서 더한다. IBL 반사·픽셀 직접광은 없다(UE 갈래가 FORWARD_SHADING 갈래 앞).
 float3 TranslucentVertexForwardSurfaceColor(MaterialInputs inputs, SurfaceAttributes surface, ShadingParameters shading,
-                                            float3 voxelDiffuse, VertexInputVaryings varyings) {
-    const LightingSplit sky = ForwardSkyLightSplit(inputs, surface, 1.0, float4(0.0, 0.0, 0.0, 0.0));
+                                            TranslucentBakedLighting baked, float3 voxelDiffuse,
+                                            VertexInputVaryings varyings) {
+    const LightingSplit sky =
+        ForwardSkyLightSplit(inputs, surface, baked.irradiance, 1.0, float4(0.0, 0.0, 0.0, 0.0));
     float3 vertexDiffuse = float3(0.0, 0.0, 0.0);
     if (shading.supported && shading.shadingModel != ShadingModelUnlit) {
-        vertexDiffuse = varyings.translucencyVertexDiffuse * shading.diffuseColor;
+        float3 direct = varyings.translucencyVertexDiffuse;
+#if STATIC_LIGHTING_POLICY != STATIC_LIGHTING_POLICY_NONE
+        ShadingParameters masked = shading;
+        masked.staticShadows = baked.staticShadows;
+        direct += ForwardMaskedDirectionalDiffuse(inputs, masked, varyings.tangentToWorld0.w);
+#endif
+        vertexDiffuse = direct * shading.diffuseColor;
     }
 
-    return surface.emissive + sky.diffuse + voxelDiffuse + vertexDiffuse;
+    return surface.emissive + sky.diffuse + baked.diffuse + voxelDiffuse + vertexDiffuse;
 }
 #endif
 
@@ -476,6 +568,148 @@ float4 TranslucentFog(MaterialInputs inputs) {
     return fog;
 }
 
+// VoxelConeTracing 반투명 GI 볼륨(36.4e절 VC7a — sky 확산과 같은 조건, 볼륨이 없으면 0)이다. Radia view에서는 같은 칸에
+// Radia의 볼륨이 있고, sky 확산이 그것을 읽는다. 구운 조명만 쓰는 형식의 정적 조명 정책은 읽지 않는다.
+float3 TranslucentVoxelDiffuse(MaterialInputs inputs, float3 diffuseColor) {
+#if STATIC_LIGHTING_POLICY != STATIC_LIGHTING_POLICY_NONE && STATIC_LIGHTING_IGNORES_DYNAMIC_GI
+    return float3(0.0, 0.0, 0.0);
+#else
+#if SKY_LIGHTING_RADIA_TRANSLUCENCY
+    if (ForwardRadiaTranslucencyPresent()) {
+        return float3(0.0, 0.0, 0.0);
+    }
+#endif
+    return ForwardVoxelTranslucencyDiffuse(diffuseColor, inputs.svPosition, inputs.translatedWorldPosition);
+#endif
+}
+
+#if !THIN_TRANSLUCENT_MATERIAL && !defined(MATERIAL_LAYERED_CLOSURES)
+// 표면 하나인 머티리얼의 빛이다(노출 전, opacity를 곱하기 전). Unlit 보기 모드(42.5a절 RN6a)는 조명 대신 확산 +
+// 0.45·F0다(얇은 투명은 후속 — 주의).
+float3 TranslucentSurfaceColor(MaterialInputs inputs, SurfaceAttributes surface, ShadingParameters shading,
+                               TranslucentBakedLighting baked, float3 voxelDiffuse, float cloudShadow,
+                               VertexInputVaryings varyings) {
+    float3 color = surface.emissive;
+    if (ViewModeUnlit()) {
+        color += ViewModeUnlitColor(shading);
+    } else {
+#if TRANSLUCENCY_VOLUME_LIGHTING
+        color = TranslucentVolumeSurfaceColor(inputs, surface, shading, baked, voxelDiffuse, varyings);
+#elif VERTEX_INPUT_TRANSLUCENCY_VARYINGS == 3
+        color = TranslucentVertexForwardSurfaceColor(inputs, surface, shading, baked, voxelDiffuse, varyings);
+#else
+        color += ForwardDirectLightingWithCloudShadow(inputs, surface, cloudShadow, baked.staticShadows) +
+                 ForwardSkyLight(inputs, surface, baked.irradiance, 1.0, float4(0.0, 0.0, 0.0, 0.0)) +
+                 baked.diffuse + voxelDiffuse;
+#endif
+    }
+
+    return color;
+}
+#endif
+
+#if MATERIAL_COMPOSES_TRANSMITTANCE && !THIN_TRANSLUCENT_MATERIAL
+// 표면이 배경에 하는 일이다(LayeredSurface 10.3절).
+struct TranslucentComposition {
+    // 내는 빛이다(노출 전, coverage를 이미 곱했다).
+    float3 luminance;
+    // 덮는 비율과, 덮인 부분이 뒤의 빛을 통과시키는 비율이다.
+    float coverage;
+    float3 transmittance;
+};
+
+#if defined(MATERIAL_LAYERED_CLOSURES)
+// closure마다 조명한 표면이다. shading은 접은 표면의 값이고 조명 볼륨의 Subsurface 산란과 정적 조명 마커만 읽는다.
+TranslucentComposition ComposeTranslucentClosures(MaterialInputs inputs, ShadingParameters shading, float opacity,
+                                                  float cloudShadow, VertexInputVaryings varyings) {
+    LayeredForwardInput input = MakeLayeredForwardInput(inputs);
+    input.cloudShadow = cloudShadow;
+#if LAYERED_FORWARD_STATIC_LIGHTING
+    const StaticLightingSource staticLightingSource = BasePassStaticLightingSource(varyings, inputs);
+    input.staticLighting = SampleStaticLighting(staticLightingSource);
+#if !TRANSLUCENCY_VOLUME_LIGHTING
+    // 볼륨 조명 투명의 직접광은 반투명 조명 볼륨에 있다. 그 정적 그림자는 주입이 곱한다.
+    input.staticShadows = SampleStaticShadows(staticLightingSource);
+#endif
+#endif
+    const LayeredForwardResult lit = EvaluateLayeredForwardLighting(EvaluateForwardClosures(inputs), input);
+    TranslucentComposition composition;
+    composition.luminance = lit.emissive;
+    composition.coverage = lit.coverage;
+    composition.transmittance = lit.transmittance;
+    if (ViewModeUnlit()) {
+        composition.luminance += LayeredForwardUnlitColor(lit);
+    } else {
+        composition.luminance += lit.light + TranslucentVoxelDiffuse(inputs, lit.diffuseColor);
+#if TRANSLUCENCY_VOLUME_LIGHTING
+        ShadingParameters weighted = shading;
+        weighted.supported = true;
+        weighted.shadingModel =
+            shading.shadingModel == ShadingModelSubsurface ? ShadingModelSubsurface : ShadingModelDefaultLit;
+        weighted.diffuseColor = lit.diffuseColor;
+        weighted.subsurfaceColor = shading.subsurfaceColor * lit.coverage;
+        composition.luminance += TranslucentVolumeDiffuse(inputs, weighted, varyings);
+#elif VERTEX_INPUT_TRANSLUCENCY_VARYINGS == 3
+        float3 direct = varyings.translucencyVertexDiffuse;
+#if LAYERED_FORWARD_STATIC_LIGHTING
+        // 구운 mask를 쓰는 directional은 정점이 빼고 여기서 더한다.
+        ShadingParameters masked = shading;
+        masked.staticShadows = input.staticShadows;
+        direct += ForwardMaskedDirectionalDiffuse(inputs, masked, cloudShadow);
+#endif
+        composition.luminance += direct * lit.diffuseColor;
+#endif
+    }
+
+#if MATERIAL_BLEND_ALPHA_COMPOSITE
+    // Opacity 핀만큼 가린다.
+    composition.coverage = opacity;
+    composition.transmittance = float3(0.0, 0.0, 0.0);
+#endif
+    return composition;
+}
+#else
+// 표면 하나의 합성이다. 투과 색은 Unlit 노드만 낸다.
+TranslucentComposition ComposeTranslucentSurface(MaterialInputs inputs, float3 surfaceColor, float opacity) {
+    TranslucentComposition composition;
+#if MATERIAL_BLEND_ALPHA_COMPOSITE
+    composition.luminance = surfaceColor;
+#else
+    composition.luminance = surfaceColor * opacity;
+#endif
+    composition.coverage = opacity;
+#if defined(MATERIAL_HAS_TRANSMITTANCE)
+    composition.transmittance = EvaluateMaterialTransmittance(inputs);
+#else
+    composition.transmittance = float3(0.0, 0.0, 0.0);
+#endif
+    return composition;
+}
+#endif
+
+// 안개를 얹어 블렌드 모드의 출력을 쓴다: 결과 = add + mul × 배경이다.
+void WriteTranslucentComposition(TranslucentComposition composition, float4 fog, inout TranslucentPixelOutput output) {
+    const float3 luminance = composition.luminance * (fog.a * preExposure);
+#if MATERIAL_BLEND_ADDITIVE
+    // 안개 색을 더하지 않는다(LSD26).
+    output.target0 = float4(luminance, 0.0);
+#elif MATERIAL_BLEND_MODULATE
+    // 곱하기만 한다. 안개가 가린 만큼 배경을 그대로 둔다.
+    output.target0 =
+        float4(lerp(float3(1.0, 1.0, 1.0), composition.transmittance, fog.a * composition.coverage), 1.0);
+#else
+    const float3 add = composition.coverage * fog.rgb + luminance;
+    const float3 multiply = lerp(float3(1.0, 1.0, 1.0), fog.a * composition.transmittance, composition.coverage);
+#if TRANSLUCENT_DUAL_SOURCE
+    output.target0 = float4(add, 0.0);
+    output.target1 = float4(multiply, 1.0);
+#else
+    output.target0 = float4(add, saturate(1.0 - dot(multiply, float3(1.0, 1.0, 1.0) / 3.0)));
+#endif
+#endif
+}
+#endif
+
 TranslucentPixelOutput TranslucentPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace) {
     MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings, isFrontFace);
     // 대표 directional 광원의 정점 구름 그림자(보간 값)다.
@@ -488,57 +722,53 @@ TranslucentPixelOutput TranslucentPixel(VertexInputVaryings varyings, bool isFro
     EvaluateMaterialEyeCodes(inputs, surface);
     const float opacity = saturate(EvaluateMaterialOpacity(inputs));
     const float4 fog = TranslucentFog(inputs);
-    // VoxelConeTracing 반투명 GI 볼륨(36.4e절 VC7a — sky 확산과 같은 조건, 볼륨이 없으면 0)이다.
-    const ShadingParameters giShading = ForwardShadingParameters(inputs, surface);
-    // Radia view에서는 같은 칸에 Radia의 볼륨이 있고, sky 확산이 그것을 읽는다.
-    bool readsVoxels = giShading.shadingModel != ShadingModelUnlit && giShading.supported;
-#if SKY_LIGHTING_RADIA_TRANSLUCENCY
-    readsVoxels = readsVoxels && !ForwardRadiaTranslucencyPresent();
+    const ShadingParameters shading = ForwardShadingParameters(inputs, surface);
+#if !defined(MATERIAL_LAYERED_CLOSURES)
+    float3 voxelDiffuse = float3(0.0, 0.0, 0.0);
+    if (shading.shadingModel != ShadingModelUnlit && shading.supported) {
+        voxelDiffuse = TranslucentVoxelDiffuse(inputs, shading.diffuseColor);
+    }
+
+    const TranslucentBakedLighting baked = EvaluateTranslucentBakedLighting(varyings, inputs, surface, shading);
 #endif
-    const float3 voxelDiffuse = readsVoxels
-                                    ? ForwardVoxelTranslucencyDiffuse(giShading.diffuseColor, inputs.svPosition,
-                                                                      inputs.translatedWorldPosition)
-                                    : float3(0.0, 0.0, 0.0);
     TranslucentPixelOutput output;
     // holdout 덮개다(46.7절 HO4 — ThinTranslucent는 아래에서 surface coverage로 바꾼다).
     float holdoutCoverage = opacity;
 #if THIN_TRANSLUCENT_MATERIAL
-    const LightingSplit direct = ForwardDirectLightingSplitWithCloudShadow(inputs, surface, cloudShadow);
-    const LightingSplit sky = ForwardSkyLightSplit(inputs, surface, 1.0, float4(0.0, 0.0, 0.0, 0.0));
+    const LightingSplit direct = ForwardDirectLightingSplitWithCloudShadow(inputs, surface, cloudShadow, baked.staticShadows);
+    const LightingSplit sky =
+        ForwardSkyLightSplit(inputs, surface, baked.irradiance, 1.0, float4(0.0, 0.0, 0.0, 0.0));
     float3 transmittanceColor;
     float surfaceCoverage;
     EvaluateMaterialThinTranslucent(inputs, transmittanceColor, surfaceCoverage);
     const ThinTranslucentSurface thin = AccumulateThinTranslucent(
         inputs.pixelNormal, inputs.cameraVector, MakeViewShadingParameters(surface).f0,
-        direct.diffuse + sky.diffuse + voxelDiffuse,
+        direct.diffuse + sky.diffuse + baked.diffuse + voxelDiffuse,
         direct.specular + sky.specular, surface.emissive, opacity, transmittanceColor, saturate(surfaceCoverage));
     // 안개를 coverage만큼 더하고 표면 휘도를 안개 투과로 줄인다(UE :2262–2264).
     const float3 add = thin.coverage * fog.rgb + fog.a * thin.luminance * preExposure;
     const float3 mul = lerp(float3(1.0, 1.0, 1.0), fog.a * thin.transmittance, thin.coverage);
     holdoutCoverage = thin.coverage;
-#if DUAL_SOURCE_COLOR_BLENDING_ENABLED
+#if TRANSLUCENT_DUAL_SOURCE
     output.target0 = float4(add, 0.0);
     output.target1 = float4(mul, 1.0);
 #else
     output.target0 = float4(add, saturate(1.0 - dot(mul, float3(1.0, 1.0, 1.0) / 3.0)));
 #endif
 #else
-    // Unlit 보기 모드(42.5a절 RN6a)는 조명 대신 확산 + 0.45·F0다(얇은 투명은 후속 — 주의).
-#if TRANSLUCENCY_VOLUME_LIGHTING
-    const float3 surfaceColor =
-        ViewModeUnlit() ? surface.emissive + ViewModeUnlitColor(giShading)
-                        : TranslucentVolumeSurfaceColor(inputs, surface, giShading, voxelDiffuse, varyings);
-#elif VERTEX_INPUT_TRANSLUCENCY_VARYINGS == 3
-    const float3 surfaceColor =
-        ViewModeUnlit() ? surface.emissive + ViewModeUnlitColor(giShading)
-                        : TranslucentVertexForwardSurfaceColor(inputs, surface, giShading, voxelDiffuse, varyings);
+#if MATERIAL_COMPOSES_TRANSMITTANCE
+#if defined(MATERIAL_LAYERED_CLOSURES)
+    const TranslucentComposition composition =
+        ComposeTranslucentClosures(inputs, shading, opacity, cloudShadow, varyings);
+#else
+    const TranslucentComposition composition = ComposeTranslucentSurface(
+        inputs, TranslucentSurfaceColor(inputs, surface, shading, baked, voxelDiffuse, cloudShadow, varyings), opacity);
+#endif
+    WriteTranslucentComposition(composition, fog, output);
+    holdoutCoverage = composition.coverage;
 #else
     const float3 surfaceColor =
-        ViewModeUnlit() ? surface.emissive + ViewModeUnlitColor(giShading)
-                        : surface.emissive +
-                              ForwardDirectLightingWithCloudShadow(inputs, surface, cloudShadow) +
-                              ForwardSkyLight(inputs, surface, 1.0, float4(0.0, 0.0, 0.0, 0.0)) + voxelDiffuse;
-#endif
+        TranslucentSurfaceColor(inputs, surface, shading, baked, voxelDiffuse, cloudShadow, varyings);
     const float3 color = surfaceColor * preExposure;
 #if MATERIAL_BLEND_ADDITIVE
     output.target0 = float4(color * fog.a * opacity, 0.0);
@@ -549,6 +779,7 @@ TranslucentPixelOutput TranslucentPixel(VertexInputVaryings varyings, bool isFro
     output.target0 = float4(color * fog.a + fog.rgb * opacity, opacity);
 #else
     output.target0 = float4(color * fog.a + fog.rgb, opacity);
+#endif
 #endif
 #if !MATERIAL_BLEND_ADDITIVE && !MATERIAL_BLEND_MODULATE && !MATERIAL_BLEND_ALPHA_COMPOSITE && \
     !MATERIAL_BLEND_ALPHA_HOLDOUT
@@ -562,7 +793,7 @@ TranslucentPixelOutput TranslucentPixel(VertexInputVaryings varyings, bool isFro
     const bool holdout = TranslucentHoldout();
     if ((MeshDraw.drawFlags & MESH_DRAW_FLAG_TRANSLUCENT_HOLDOUT_PASS) != 0u) {
         output.target0 = TranslucentHoldoutAccumulation(holdout, holdoutCoverage, fog.a);
-#if THIN_TRANSLUCENT_MATERIAL && DUAL_SOURCE_COLOR_BLENDING_ENABLED
+#if TRANSLUCENT_DUAL_SOURCE
         output.target1 = float4(1.0, 1.0, 1.0, 1.0);
 #endif
     } else if (holdout) {

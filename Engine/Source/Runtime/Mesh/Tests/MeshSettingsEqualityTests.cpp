@@ -2,6 +2,8 @@
 #include <Mesh/Common/MeshReductionSettings.h>
 #include <Mesh/Common/VirtualGeometrySettings.generated.h>
 #include <Mesh/Common/VirtualGeometrySettings.h>
+#include <Mesh/SkeletalMesh/SkeletalMeshReductionSettings.generated.h>
+#include <Mesh/SkeletalMesh/SkeletalMeshReductionSettings.h>
 #include <TestSupport/Test.h>
 
 // 축소·Polyte 설정의 비교 함수가 모든 필드를 보는지의 시험이다(Docs/Design/MeshEditor 18.2절 5).
@@ -53,6 +55,39 @@ TEST(MeshSettingsEquality_Reduction) {
     Settings negative;
     negative.weldingThreshold = -0.0f;
     CHECK(!AreMeshReductionSettingsEqual(negative, Settings{}));
+}
+
+TEST(MeshSettingsEquality_SkeletalReduction) {
+    using Settings = SkeletalMeshReductionSettings;
+    void (*const edits[])(Settings&) = {
+        [](Settings& value) {
+            value.terminationCriterion = SkeletalMeshReductionTermination::Vertices;
+        },
+        [](Settings& value) { value.percentTriangles = 0.25f; },
+        [](Settings& value) { value.percentVertices = 0.25f; },
+        [](Settings& value) { value.maxTriangles = 9; },
+        [](Settings& value) { value.maxVertices = 9; },
+        [](Settings& value) { value.maxTrianglesFromPercent = 9; },
+        [](Settings& value) { value.maxVerticesFromPercent = 9; },
+        [](Settings& value) { value.maxDeviationPercent = 0.25f; },
+        [](Settings& value) { value.reductionMethod = SkeletalMeshReductionMethod::MaxDeviation; },
+        [](Settings& value) { value.silhouetteImportance = MeshFeatureImportance::High; },
+        [](Settings& value) { value.textureImportance = MeshFeatureImportance::High; },
+        [](Settings& value) { value.shadingImportance = MeshFeatureImportance::High; },
+        [](Settings& value) { value.skinningImportance = MeshFeatureImportance::High; },
+        [](Settings& value) { value.remapMorphTargets = true; },
+        [](Settings& value) { value.recalculateNormals = false; },
+        [](Settings& value) { value.weldingThreshold = 0.5f; },
+        [](Settings& value) { value.normalsThreshold = 1.0f; },
+        [](Settings& value) { value.maxBonesPerVertex = 8; },
+        [](Settings& value) { value.enforceBoneBoundaries = true; },
+        [](Settings& value) { value.mergeCoincidentVertexBones = false; },
+        [](Settings& value) { value.volumeImportance = 2.0f; },
+        [](Settings& value) { value.lockEdges = true; },
+        [](Settings& value) { value.lockColorBoundaries = true; },
+        [](Settings& value) { value.improveTrianglesForCloth = false; },
+        [](Settings& value) { value.baseLod = 1; }};
+    CheckEveryField(edits, AreSkeletalMeshReductionSettingsEqual);
 }
 
 TEST(MeshSettingsEquality_VirtualGeometry) {

@@ -9,32 +9,40 @@
 #include <RenderData/RenderCustomDepth.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/RenderLightDesc.h>
+#include <RenderData/RenderLightmapTexelMarks.h>
+#include <RenderData/RenderOverlapLight.h>
 #include <RenderData/RenderMaterialDesc.h>
 #include <RenderData/RenderMeshDesc.h>
 #include <RenderData/RenderDecalDesc.h>
+#include <RenderData/RenderInstanceGroupUpdate.h>
 #include <RenderData/RenderHeterogeneousVolumeDesc.h>
 #include <RenderData/RenderSparseVolumeTextureDesc.h>
+#include <RenderData/RenderSplineMeshDesc.h>
+#include <RenderData/RenderSplineMeshUpdate.h>
 #include <RenderData/RenderLocalFogVolumeDesc.h>
 #include <RenderData/RenderReflectionCaptureDesc.h>
 #include <RenderData/RenderSkinBone.h>
 #include <RenderData/RenderStaticLightingDesc.h>
 #include <RenderData/RenderSubsurfaceProfileDesc.h>
+#include <RenderData/RenderSpecularProfileDesc.h>
 #include <RenderData/RenderToonProfileDesc.h>
 #include <RenderData/RenderTerrainDesc.h>
+#include <RenderData/RenderVolumeLightmapDesc.h>
 #include <RenderData/TerrainEditorDisplay.h>
 
 // 장면 변경 목록이다(Docs/Design/Renderer 22.2·22.3절, 23.4절, 4.2절). 게임 lane이 프레임마다
 // 프레임 arena에 만들어 프레임 packet으로 넘긴다. 렌더러의 적용 순서는 멤버 순서와 같다: subsurface
 // profile 추가 → profile 갱신 → 머티리얼 추가 → 머티리얼 갱신 → 메시 추가 → 인스턴스 제거 →
-// 인스턴스 추가 → 변환 갱신 → 플래그 갱신 → 머티리얼 배정 → 메시 제거 → 머티리얼 제거 → profile
-// 제거(23.4절 테이블·32.6.5절 — 같은 packet에서 인스턴스를 지우거나 다른 머티리얼로 다시 묶은 뒤 옛
-// 머티리얼을 지우고, 그 머티리얼이 놓은 profile을 지울 수 있다). 같은 목록 안 같은 id 명령은 목록
-// 순서다. 머티리얼·메시는 장면이 아니라 렌더러 전역 테이블이다(장면 여럿이 같이 쓴다).
+// 인스턴스 추가 → 변환 갱신 → 묶음 갱신 → 스플라인 메시 갱신 → 플래그 갱신 → 머티리얼 배정 → 메시
+// 제거 → 머티리얼 제거 → profile 제거(23.4절 테이블·32.6.5절 — 같은 packet에서 인스턴스를 지우거나
+// 다른 머티리얼로 다시 묶은 뒤 옛 머티리얼을 지우고, 그 머티리얼이 놓은 profile을 지울 수 있다).
+// 같은 목록 안 같은 id 명령은 목록 순서다. 머티리얼·메시는 장면이 아니라 렌더러 전역
+// 테이블이다(장면 여럿이 같이 쓴다).
 //
 // 변환은 행 벡터 p·M(cm)이다(UE와 같다 — Renderer 1절).
 namespace rocks::render {
 
-// 인스턴스 종류다(종류마다 렌더러 처리기 — 4.2절). RS0은 정적 메시만이다.
+// 인스턴스 종류다(종류마다 렌더러 처리기 — 4.2절). 값 2는 입자(Plume)의 몫이다.
 enum class RenderInstanceKind : uint8 {
     StaticMesh = 0,
     // skinned 메시다(Docs/Design/Renderer 38.5a절 RS12a — 메시가 skin 메시여야 한다, pose는
@@ -42,8 +50,19 @@ enum class RenderInstanceKind : uint8 {
     SkinnedMesh = 1,
     // 입자 물체다(53.13절 FU13 — 메시와 section 머티리얼이 없고 localBounds를 호출자가 준다). 그릴
     // 것은 프레임마다 RendererFramePacket::particles의 묶음이 정한다.
-    Particles = 2
+    Particles = 2,
+    // 정적 메시 하나를 여러 변환으로 그리는 묶음이다(Docs/Design/Renderer 55장). 장면 인스턴스
+    // 하나가 묶음 하나이고, 자리마다의 값은 instanceGroupUpdates로 온다.
+    InstancedStaticMesh = 3,
+    // 정적 메시 하나를 곡선을 따라 휘어 그린다(Docs/Design/Renderer 56장). 곡선은
+    // RenderInstanceDesc::splineMesh와 splineMeshUpdates로, 휜 상자는 localBounds로 온다.
+    SplineMesh = 4
 };
+
+// 구운 라이트맵을 가질 수 있는 종류인가다. 인스턴스 묶음은 굽지 않는다.
+constexpr bool CanHaveLightmap(RenderInstanceKind kind) noexcept {
+    return kind == RenderInstanceKind::StaticMesh || kind == RenderInstanceKind::SplineMesh;
+}
 
 // 인스턴스 플래그 비트다.
 enum RenderInstanceFlagBits : uint32 {
@@ -109,7 +128,18 @@ enum RenderInstanceFlagBits : uint32 {
     // 편집 picking이 고르지 않는다(UE bSelectable 거짓 — Renderer 49.5절). hit proxy에서만 빠지고
     // 다른 pass와 선택 외곽선은 그대로다. 비트 21–25는 선택 외곽선 묶음
     // 번호(RenderInstanceEditorOutlineMask)다.
-    RenderInstanceEditorUnpickable = 1u << 26
+    RenderInstanceEditorUnpickable = 1u << 26,
+    // 정적 조명을 쓰고 정적 그림자를 드리운다(UE HasStaticLighting ∧ CastsStaticShadow — 움직이지
+    // 않는 정적 메시의 castShadow ∧ castStaticShadow, Renderer 30.6.6절 RS7e2c). 굽지 않은 그림자의
+    // 미리 보기를 끈 게임이 본다.
+    RenderInstanceCastsStaticShadow = 1u << 28,
+    // 그림자가 구운 결과에 있다(RenderInstanceCastsStaticShadow이고, 쓰는 구운 결과에 유효한 항목이
+    // 있다). Stationary 광원이 정적 caster로 본다.
+    RenderInstanceBakedOccluder = 1u << 29,
+    // 볼륨 라이트맵으로 그릴 때 채널 0인 directional 광원의 정적 그림자를 볼륨에서 한 점으로 읽는다
+    // (UE bSingleSampleShadowFromStationaryLights — Renderer 30.6.10절 RS7e4c). 켜진 볼륨이 없거나
+    // 라이트맵이 있으면 뜻이 없다.
+    RenderInstanceSingleSampleStationaryShadow = 1u << 30
 };
 
 // 선택 외곽선 묶음 번호(Renderer 45.2.13절 TNR1e — UE GetStencilValue의 고유 id)가 플래그에서
@@ -121,6 +151,14 @@ enum RenderInstanceFlagBits : uint32 {
 inline constexpr uint32 RenderInstanceEditorOutlineShift = 21;
 inline constexpr uint32 RenderInstanceEditorOutlineMask = 31u << RenderInstanceEditorOutlineShift;
 inline constexpr uint32 RenderInstanceEditorOutlineCount = 28;
+// Polyte로만 그리는 인스턴스다(지형의 Polyte 메시 — Docs/Design/Terrain 16.6절). section
+// 머티리얼은 메시 셰이더 대신 Polyte 셰이더로 고른다. 이 인스턴스를 가리키는 지형
+// component(TerrainRenderDesc::polyteInstance)가 있고 Polyte를 그리는 view에만 보인다. 거리장,
+// Radia 카드, voxel, 물체별 그림자에는 들어가지 않는다.
+inline constexpr uint32 RenderInstancePolyteOnly = 1u << 27;
+// 광선 추적 장면에 넣지 않는다(UE bVisibleInRayTracing 거짓 — Docs/Design/RayScene 4.11절). 비트
+// 28–30은 라이트맵이 쓴다(Docs/Design/Ignis).
+inline constexpr uint32 RenderInstanceNoRayTracing = 1u << 31;
 // 편집 선택이 쓰는 비트 전체다(TerrainRenderDesc::editorFlags가 받는 비트이기도 하다).
 inline constexpr uint32 RenderInstanceEditorSelectionMask =
     RenderInstanceEditorSelected | RenderInstanceEditorSubdued | RenderInstanceEditorOutlineMask;
@@ -146,8 +184,10 @@ struct RenderInstanceDesc {
     // Particles는 비운다.
     RenderMeshId mesh;
     Mat4d localToWorld;
-    // Particles 행의 local bounds(cm)다. 메시 행은 메시 bounds를 쓰므로 읽지 않는다.
+    // Particles와 SplineMesh 행의 local bounds(cm)다. 다른 행은 메시 bounds를 쓰므로 읽지 않는다.
     RenderLocalBounds localBounds;
+    // SplineMesh 행의 곡선이다. 다른 행은 읽지 않는다.
+    RenderSplineMeshDesc splineMesh;
     // actor world 위치(cm — UE ActorWorldPosition)다.
     Vec3d actorWorldPosition;
     uint32 flags = RenderInstanceVisible;
@@ -178,9 +218,12 @@ struct RenderInstanceDesc {
     // 이 거리(cm) 안의 자기 표면은 거리장 그림자를 드리우지 않는다(UE DistanceFieldSelfShadowBias
     // — Renderer 37.5i절, 0 이상). 바꾸려면 인스턴스를 다시 추가한다.
     float distanceFieldSelfShadowBias = 0.0f;
-    // 구운 정적 조명(Renderer 30.6.3절 RS7e1)이다. StaticMesh만 가질 수 있다. 바꾸려면 인스턴스를
-    // 다시 추가한다.
+    // 구운 정적 조명(Renderer 30.6.3절 RS7e1)이다. CanHaveLightmap이 참인 종류만 가질 수 있다.
+    // 바꾸려면 인스턴스를 다시 추가한다.
     RenderStaticLightingDesc staticLighting;
+    // 굽지 않은 물체의 라이트맵 해상도(Ignis 14.19.3절 — 밀도 보기)다. staticLighting에 atlas가
+    // 있으면 읽지 않는다. 바꾸려면 인스턴스를 다시 추가한다.
+    RenderUnbuiltLightmapDesc unbuiltLightmap;
     // section 순 머티리얼이다(UE GetMaterial(sectionIndex) — 메시 section은 slot 번호를 갖지
     // 않는다). 수가 메시 section 수와 같아야 한다(다르면 계약 위반 — 그 추가를 거부). null은
     // 머티리얼 없음이다. 장면이 복사한다(packet arena 수명). Particles는 비운다.
@@ -249,6 +292,9 @@ struct SceneChangeList {
     // 같다).
     Span<const RenderToonProfileAdd> toonProfileAdds;
     Span<const RenderToonProfileUpdate> toonProfileUpdates;
+    // specular profile 추가·갱신이다(Docs/Design/LayeredSurface 12.3절 — 순서 규칙은 같다).
+    Span<const RenderSpecularProfileAdd> specularProfileAdds;
+    Span<const RenderSpecularProfileUpdate> specularProfileUpdates;
     // sparse volume texture 추가(렌더러 전역 표 — Docs/Design/Renderer 48.8절 2)다. 머티리얼
     // 추가 앞이라 머티리얼이 같은 packet의 새 SVT를 가리킬 수 있다. 값 교체는 없다(제거 + 추가).
     Span<const RenderSparseVolumeTextureAdd> sparseVolumeTextureAdds;
@@ -266,9 +312,20 @@ struct SceneChangeList {
     // 인스턴스는 그대로고, 품질은 바꿀 수 없다. 추가 다음에 적용한다.
     Span<const RenderLightmapAtlasAdd> lightmapAtlasReplaces;
     Span<const RenderMeshAdd> meshAdds;
+    // 장면의 볼륨 라이트맵(Docs/Design/Renderer 30.6.10절 RS7e4)이다. 인스턴스 변경 앞에서 조각
+    // 제거 → 바탕 제거 → 바탕 추가 → 조각 추가 → 켜기 순으로 적용한다. 그래서 한 packet에서
+    // 바탕을 바꿀 수 있다.
+    Span<const RenderVolumeLightmapId> volumeLightmapRemoves;
+    Span<const RenderVolumeLightmapAdd> volumeLightmapAdds;
+    Span<const RenderVolumeLightmapUse> volumeLightmapUses;
     Span<const RenderInstanceId> removes;
     Span<const RenderInstanceAdd> adds;
     Span<const RenderInstanceTransform> transforms;
+    // 인스턴스 묶음 갱신(55.2절 — 인스턴스 추가와 변환 뒤에 적용)이다. 추가한 packet에 갱신이
+    // 없으면 자리가 0개인 묶음이다.
+    Span<const RenderInstanceGroupUpdate> instanceGroupUpdates;
+    // 스플라인 메시의 곡선과 휜 상자다(56.2절 — 추가와 변환 뒤에 적용한다).
+    Span<const RenderSplineMeshUpdate> splineMeshUpdates;
     // 변환과 같은 단계에 적용한다(추가 뒤).
     Span<const RenderInstanceBoundsUpdate> boundsUpdates;
     Span<const RenderInstanceFlagsUpdate> flagUpdates;
@@ -286,6 +343,7 @@ struct SceneChangeList {
     // subsurface profile 제거다. 머티리얼 제거 뒤라 지운 머티리얼이 놓은 profile을 지울 수 있다.
     Span<const RenderSubsurfaceProfileId> subsurfaceProfileRemoves;
     Span<const RenderToonProfileId> toonProfileRemoves;
+    Span<const RenderSpecularProfileId> specularProfileRemoves;
     // sparse volume texture 제거다(머티리얼 제거 뒤).
     Span<const RenderSparseVolumeTextureId> sparseVolumeTextureRemoves;
     // sparse volume texture 스트리밍 요청이다(48.9절 2 — SVT 추가 뒤 렌더러 전역 스트리밍 관리자에
@@ -326,6 +384,9 @@ struct SceneChangeList {
     // 지형 component의 편집 선택 표시만 바꾼다(값 교체 다음에 적용한다). 행 revision이 오르지 않아
     // 그림자 캐시가 그대로다(Docs/Design/Renderer 45.2.13절).
     Span<const RenderTerrainEditorFlagsUpdate> terrainEditorFlagUpdates;
+    // 지형 component를 대신 그리는 Polyte 메시만 바꾼다(값 교체 다음에 적용한다). 행 revision은
+    // 오르지 않는다: 무엇으로 그리는지가 바뀌면 그림자의 정적 caster 목록이 바뀐다(지형 16.6절).
+    Span<const RenderTerrainPolyteUpdate> terrainPolyteUpdates;
     // 지형 component의 편집 표시를 바꾼다(지형 명령의 마지막). editor view에만 보이고 행 revision은
     // 오르지 않는다(Docs/Design/Renderer 45.2.14절).
     Span<const RenderTerrainEditorDisplayUpdate> terrainEditorDisplayUpdates;
@@ -341,6 +402,15 @@ struct SceneChangeList {
     // 참이면 volumetricCloud로 장면 볼륨 구름 값을 바꾼다(present 거짓이면 없앰 — 44.5a절 VC1).
     bool volumetricCloudChanged = false;
     RenderVolumetricCloudDesc volumetricCloud;
+    // 참이면 보기 모드 Stationary Light Overlap이 세는 광원 목록을 통째로 바꾼다(Docs/Design/Ignis
+    // 14.19.4절). hasStationaryLightOverlap이 거짓이면 목록이 "없음"이 된다(광원 0개와 다르다).
+    bool stationaryLightOverlapChanged = false;
+    bool hasStationaryLightOverlap = false;
+    Span<const RenderOverlapLight> stationaryLightOverlap;
+    // 참이면 보기 모드 LightmapTexels가 보이는 texel 상태를 통째로 바꾼다(Docs/Design/Ignis
+    // 14.19.6절). 목록에 없는 atlas는 "모름"이다.
+    bool lightmapTexelMarksChanged = false;
+    Span<const RenderLightmapTexelMarks> lightmapTexelMarks;
     // 게임 lane이 아직 보내지 않은 적재 중 항목 수다 — 메시·머티리얼 에셋을 기다리는 인스턴스와
     // 텍스처를 기다리는 지정 cube(sky light·반사 capture)다(Renderer 30.3절 RS7b4·RS7b5a — 0보다
     // 크면 장면이 적재 중이라 렌더러가 반사 capture를 미룬다). packet마다 지금 값을 보낸다.
@@ -371,17 +441,20 @@ inline bool HasSceneChanges(const SceneChangeList& changes) noexcept {
     const bool lists =
         !changes.subsurfaceProfileAdds.IsEmpty() || !changes.subsurfaceProfileUpdates.IsEmpty() ||
         !changes.toonProfileAdds.IsEmpty() || !changes.toonProfileUpdates.IsEmpty() ||
-        !changes.toonProfileRemoves.IsEmpty() || !changes.materialAdds.IsEmpty() ||
-        !changes.materialReplaces.IsEmpty() || !changes.materialUpdates.IsEmpty() ||
-        !changes.meshAdds.IsEmpty() || !changes.removes.IsEmpty() || !changes.adds.IsEmpty() ||
-        !changes.transforms.IsEmpty() || !changes.boundsUpdates.IsEmpty() ||
-        !changes.flagUpdates.IsEmpty() || !changes.sectionStateUpdates.IsEmpty() ||
-        !changes.skinPoses.IsEmpty() || !changes.materialAssignments.IsEmpty() ||
-        !changes.meshRemoves.IsEmpty() || !changes.materialRemoves.IsEmpty() ||
-        !changes.subsurfaceProfileRemoves.IsEmpty() || !changes.lightRemoves.IsEmpty() ||
-        !changes.lightAdds.IsEmpty() || !changes.lightUpdates.IsEmpty() ||
-        !changes.lightTransforms.IsEmpty() || !changes.reflectionCaptureRemoves.IsEmpty() ||
-        !changes.reflectionCaptureAdds.IsEmpty() || !changes.reflectionCaptureUpdates.IsEmpty() ||
+        !changes.toonProfileRemoves.IsEmpty() || !changes.specularProfileAdds.IsEmpty() ||
+        !changes.specularProfileUpdates.IsEmpty() || !changes.specularProfileRemoves.IsEmpty() ||
+        !changes.materialAdds.IsEmpty() || !changes.materialReplaces.IsEmpty() ||
+        !changes.materialUpdates.IsEmpty() || !changes.meshAdds.IsEmpty() ||
+        !changes.removes.IsEmpty() || !changes.adds.IsEmpty() || !changes.transforms.IsEmpty() ||
+        !changes.instanceGroupUpdates.IsEmpty() || !changes.splineMeshUpdates.IsEmpty() ||
+        !changes.boundsUpdates.IsEmpty() || !changes.flagUpdates.IsEmpty() ||
+        !changes.sectionStateUpdates.IsEmpty() || !changes.skinPoses.IsEmpty() ||
+        !changes.materialAssignments.IsEmpty() || !changes.meshRemoves.IsEmpty() ||
+        !changes.materialRemoves.IsEmpty() || !changes.subsurfaceProfileRemoves.IsEmpty() ||
+        !changes.lightRemoves.IsEmpty() || !changes.lightAdds.IsEmpty() ||
+        !changes.lightUpdates.IsEmpty() || !changes.lightTransforms.IsEmpty() ||
+        !changes.reflectionCaptureRemoves.IsEmpty() || !changes.reflectionCaptureAdds.IsEmpty() ||
+        !changes.reflectionCaptureUpdates.IsEmpty() ||
         !changes.reflectionCaptureRefreshes.IsEmpty() || !changes.decalRemoves.IsEmpty() ||
         !changes.decalAdds.IsEmpty() || !changes.decalUpdates.IsEmpty() ||
         !changes.localFogVolumeRemoves.IsEmpty() || !changes.localFogVolumeAdds.IsEmpty() ||
@@ -389,12 +462,15 @@ inline bool HasSceneChanges(const SceneChangeList& changes) noexcept {
         !changes.heterogeneousVolumeAdds.IsEmpty() ||
         !changes.heterogeneousVolumeUpdates.IsEmpty() || !changes.terrainRemoves.IsEmpty() ||
         !changes.terrainAdds.IsEmpty() || !changes.terrainUpdates.IsEmpty() ||
-        !changes.terrainEditorFlagUpdates.IsEmpty() ||
+        !changes.terrainEditorFlagUpdates.IsEmpty() || !changes.terrainPolyteUpdates.IsEmpty() ||
         !changes.terrainEditorDisplayUpdates.IsEmpty() || !changes.lightmapAtlasAdds.IsEmpty() ||
         !changes.lightmapAtlasReplaces.IsEmpty() || !changes.lightmapAtlasRemoves.IsEmpty() ||
-        !changes.sparseVolumeTextureAdds.IsEmpty() || !changes.sparseVolumeTextureRemoves.IsEmpty();
+        !changes.volumeLightmapAdds.IsEmpty() || !changes.volumeLightmapUses.IsEmpty() ||
+        !changes.volumeLightmapRemoves.IsEmpty() || !changes.sparseVolumeTextureAdds.IsEmpty() ||
+        !changes.sparseVolumeTextureRemoves.IsEmpty();
     return lists || changes.skyLightChanged || changes.fogChanged || changes.skyAtmosphereChanged ||
-           changes.volumetricCloudChanged || !changes.engineDefaultMaterial.IsNull() ||
+           changes.volumetricCloudChanged || changes.stationaryLightOverlapChanged ||
+           changes.lightmapTexelMarksChanged || !changes.engineDefaultMaterial.IsNull() ||
            changes.releaseEngineDefaultMaterial;
 }
 
@@ -404,7 +480,7 @@ inline bool HasSceneChanges(const SceneChangeList& changes) noexcept {
 inline bool HasSharedContentChanges(const SceneChangeList& changes) noexcept {
     return !changes.materialReplaces.IsEmpty() || !changes.materialUpdates.IsEmpty() ||
            !changes.subsurfaceProfileUpdates.IsEmpty() || !changes.toonProfileUpdates.IsEmpty() ||
-           !changes.lightmapAtlasReplaces.IsEmpty();
+           !changes.specularProfileUpdates.IsEmpty() || !changes.lightmapAtlasReplaces.IsEmpty();
 }
 
 } // namespace rocks::render

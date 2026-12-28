@@ -1,13 +1,17 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Containers/Span.h>
+#include <Core/Error.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
 #include <Meta/TypeSchema.h>
 #include <Object/ObjectHandle.h>
+#include <TerrainTools/Edit/TerrainActorSpawn.h>
 #include <TerrainTools/Edit/TerrainChangeRecord.h>
+#include <TerrainTools/Edit/TerrainComponentAdd.h>
 #include <TerrainTools/Edit/TerrainComponentPrepare.h>
 #include <TerrainTools/Edit/TerrainLayerEntryRecord.h>
 #include <TerrainTools/Edit/TerrainSpawnPrepare.h>
@@ -16,6 +20,9 @@ namespace rocks {
 
 class World;
 struct SpawnParams;
+#if ROCKS_WITH_EDITOR_DATA
+struct TerrainWeightPlaneRecord;
+#endif
 
 // TerrainEditData 쓰기의 변경 기록 받는 쪽이다(Docs/Design/Terrain 5.5절, TND10). 에디터는
 // Transaction에 사각형 차이 단계를 쌓는 sink(TerrainEditor — 5.7절)를, commandlet·쿠커는
@@ -27,9 +34,11 @@ struct SpawnParams;
 //       Result<void> RecordLayerEntry(const TerrainLayerEntryRecord& entry) noexcept override;
 //   };
 //
-// 구조 함수 여섯(CreateSubobject·DestroySubobjects — 5.5절 TN2d2a3, SpawnActor — 8.5절 TN2d3,
-// DestroyActor — 5.7절 TN2d4d, AddComponent·DestroyComponents — 7.9.3절)은 기록하지 않는 기본
-// 구현이 있다. 실행 취소가 있는 sink만 바꾼다.
+// 구조 함수 여섯(CreateSubobject·DestroySubobjects — 5.5절 TN2d2a3, SpawnActors — 8.5절 TN2d3,
+// DestroyActors — 5.7절 TN2d4d, AddComponents·DestroyComponents — 7.9.3절)은 기록하지 않는 기본
+// 구현이 있다. 실행 취소가 있는 sink만 바꾼다. 뒤의 넷은 목록을 받고, 에디터 sink는 호출 한 번을
+// 구조 단계 하나로 기록한다. 단계마다 undo가 전체 GC를 하므로, 도구는 많은 대상을 한 번에
+// 넘긴다(9.8.3절).
 //
 // 수명: TerrainEditData가 사는 동안 빌린다. 같은 스레드에서만 불린다.
 class ROCKS_TERRAINTOOLS_API TerrainChangeSink {
@@ -46,6 +55,17 @@ public:
     // 돌려주면 조작은 그 오류로 끝나고 아무 component도 바꾸지 않는다. entry.removed와
     // entry.added는 이 호출 동안만 유효하다(sink가 복사한다).
     virtual Result<void> RecordLayerEntry(const TerrainLayerEntryRecord& entry) noexcept = 0;
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 칠 layer 조작이 component의 weight 평면 하나를 통째로 옮기거나 빼기 전에 부른다(8.10.4절).
+    // 실패를 돌려주면 조작은 그 오류로 끝나고 아무 평면도 바꾸지 않는다. record.removed는 이 호출
+    // 동안만 유효하다. 기본 구현은 Unsupported다 — 이 기록을 모르는 sink로 칠 layer를 바꾸면 되돌릴
+    // 수 없는 변경이 되므로 거부한다.
+    virtual Result<void> RecordWeightPlane(const TerrainWeightPlaneRecord& record) noexcept {
+        (void)record;
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+#endif
 
     // 한 조작이 남길 수 있는 기록 byte 예산이다(5.5절 TN2d2b1 — 큰 Clear·Delete가 넘으면
     // Warning). 에디터 sink는 TransactionLimits::maxSnapshotBytes를 돌려준다(그 Transaction은
@@ -86,8 +106,16 @@ public:
     // 남는 것이 없다. 파괴 요청이 실패하면 Error를 남긴다). 조작이 원인을 적은 Error를 남긴다.
     // prepare는 이 호출 동안만 쓴다. 예:
     //   auto spawned = sink.SpawnActor(world, ObjectTypeIdOf<Terrain>(), params, prepare);
-    virtual Result<ObjectHandle> SpawnActor(World& world, TypeId type, const SpawnParams& params,
-                                            TerrainSpawnPrepare& prepare) noexcept;
+    Result<ObjectHandle> SpawnActor(World& world, TypeId type, const SpawnParams& params,
+                                    TerrainSpawnPrepare& prepare) noexcept;
+
+    // SpawnActor를 spawns의 차례로 하고 handle을 spawned의 같은 자리에 둔다. spawned의 크기는
+    // spawns와 같다. 하나라도 실패하면 앞에 만든 것도 모두 없애고 그 오류이며 spawned는 모두
+    // null이다. 에디터 sink는 Strata SpawnActorsRecorded로 단계 하나를 남긴다. 빈 목록과 크기가
+    // 다른 spawned는 InvalidArgument다. 예:
+    //   auto made = sink.SpawnActors(world, spawns.View(), regions.View());
+    virtual Result<void> SpawnActors(World& world, Span<const TerrainActorSpawn> spawns,
+                                     Span<ObjectHandle> spawned) noexcept;
 
     // 새 지형 만들기가 등록되지 못한 Actor를 없앤다(8.5절 TN2d3 "실패", 5.7절 TN2d4d — SpawnActor가
     // 성공한 뒤의 정리). 기본 구현은 기록하지 않고 World::DestroyActor다(파괴 요청 — 이미 정리
@@ -95,7 +123,12 @@ public:
     // 한다(기록된 생성 단계의 Actor를 기록 밖에서 없애지 않는다). 오류는 그 함수의 오류다(조작이
     // 원인을 적은 Error를 남긴다). 예:
     //   auto destroyed = sink.DestroyActor(world, terrain);
-    virtual Result<void> DestroyActor(World& world, ObjectHandle actor) noexcept;
+    Result<void> DestroyActor(World& world, ObjectHandle actor) noexcept;
+
+    // actors를 모두 없앤다. 기본 구현은 먼저 모두 이 World의 Actor인지 보고, 아니면 아무것도 없애지
+    // 않는다. 에디터 sink는 DestroyActorsRecorded로 단계 하나를 남긴다. 빈 목록은
+    // InvalidArgument다.
+    virtual Result<void> DestroyActors(World& world, Span<const ObjectHandle> actors) noexcept;
 
     // component 더하기가 actor에 component 하나를 만든다(7.9.3절 — 구조 함수). type component를
     // 미뤄 추가하고 prepare.Prepare(world, component)로 채운 뒤 등록한다. 기본 구현은 기록하지
@@ -104,8 +137,16 @@ public:
     // prepare, FinishAddingComponent의 오류이고 만든 component는 파괴 요청한다. 조작이 원인을 적은
     // Error를 남긴다. prepare는 이 호출 동안만 쓴다. 예:
     //   auto added = sink.AddComponent(world, terrain, ObjectTypeIdOf<TerrainComponent>(), tile);
-    virtual Result<ObjectHandle> AddComponent(World& world, ObjectHandle actor, TypeId type,
-                                              TerrainComponentPrepare& prepare) noexcept;
+    Result<ObjectHandle> AddComponent(World& world, ObjectHandle actor, TypeId type,
+                                      TerrainComponentPrepare& prepare) noexcept;
+
+    // AddComponent를 adds의 차례로 하고 handle을 added의 같은 자리에 둔다. added의 크기는 adds와
+    // 같다. Actor는 서로 달라도 되고 모두 루트가 있어야 한다. 하나라도 실패하면 앞에 더한 것도 모두
+    // 없애고 그 오류이며 added는 모두 null이다. 에디터 sink는 Strata AddComponentsRecorded로 단계
+    // 하나를 남긴다. 빈 목록과 크기가 다른 added는 InvalidArgument다. 예:
+    //   auto made = sink.AddComponents(world, adds.View(), handles.View());
+    virtual Result<void> AddComponents(World& world, Span<const TerrainComponentAdd> adds,
+                                       Span<ObjectHandle> added) noexcept;
 
     // component 지우기가 component들을 없앤다(7.9.3절 — 구조 함수). 성공하면 색인에서도 빠져 있다.
     // 기본 구현은 기록하지 않고, 정리할 수 있는지 먼저 본 뒤(World::CheckSettle의 오류면 아무것도

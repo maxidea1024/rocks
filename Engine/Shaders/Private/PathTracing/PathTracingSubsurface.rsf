@@ -1,0 +1,83 @@
+// 표면 아래로 들어간 경로를 나올 때까지 걷게 한다(엔진 셰이더 타입 PathTracingSubsurfaceCompute — Docs/Design/RayScene 12.5.2절).
+// 나간 삼각형을 바깥에서 똑바로 본 히트로 적는다. 이어지는 표면의 평가와 PathTracingShade가 보통 히트처럼 읽는다. 나가지 못한
+// 경로는 맞은 것이 없는 히트다. thread 하나가 광선 하나이고, 걷지 않는 경로는 건드리지 않는다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Generated/RendererShaders/PathTracingParameters.rsh"
+#include "/Engine/Generated/RendererShaders/PathTracingConstants.rsh"
+
+#include "/Engine/Private/PathTracing/PathTracingCommon.rsh"
+#include "/Engine/Private/PathTracing/PathTracingWalkEntry.rsh"
+#include "/Engine/Private/RayTracing/RayHitPlace.rsh"
+#include "/Engine/Private/RayTracing/RayPath.rsh"
+#include "/Engine/Private/RayTracing/RaySceneCommon.rsh"
+#include "/Engine/Private/RayTracing/RayHitRecord.rsh"
+
+// 걸음 하나가 세며 지나치는 겹친 면의 상한이다.
+static const uint PathWalkMostCrossings = 32u;
+#define PathWalkHit RaySceneHit
+
+// 경로를 여기까지 보낸 광선의 마스크다.
+static uint PathWalkMask = RayMaskPathIndirect;
+
+PathWalkHit TracePathWalk(float3 start, float3 direction, float reach, inout int interfaces) {
+    PathWalkHit hit = (PathWalkHit)0;
+    float nearest = 0.0;
+    bool searches = true;
+    [loop]
+    for (uint crossing = 0u; crossing < PathWalkMostCrossings && searches; ++crossing) {
+        hit = TraceRayScene(MakeRay(start, nearest, direction, reach), RAY_FLAG_NONE, PathWalkMask);
+        interfaces += hit.found ? (hit.frontFace ? 1 : -1) : 0;
+        nearest = hit.distanceAlong + PathWalkBiasAt(start, hit.distanceAlong);
+        searches = hit.found && interfaces != 0;
+        hit.found = hit.found && interfaces == 0;
+        searches = searches && nearest < reach;
+    }
+
+    return hit;
+}
+
+#include "/Engine/Private/PathTracing/PathTracingWalk.rsh"
+
+[numthreads(64, 1, 1)]
+void PathTracingSubsurfaceCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint slot = UnwrapDispatchThreadId(groupId, groupIndex, RayHitGroupSize);
+    if (slot < PathTracingRoot.pathTracingState.y) {
+        RayPath path = LoadRayPath(rayPathsOutput, slot);
+        [branch]
+        if (IsWalkingRayPath(path)) {
+            const PathWalkState state = LoadPathWalkState(rayPathsOutput, PathWalkAddress(slot));
+            const PathWalkMedium medium = MakePathWalkMedium(state.color, state.radius, state.phaseG,
+                                                             PathTracingRoot.pathTracingAdaptive.z);
+            PathWalkEntry entry;
+            entry.position = path.start;
+            entry.normal = path.direction;
+            // 걷는 경로는 추적을 건너뛰므로 들어간 히트가 남아 있다.
+            entry.inset = LoadRayHitPlace(rayHitPlacesOutput, slot).normal *
+                          -PathWalkBiasAt(path.start, LoadRayHitRecord(rayHitsOutput, slot).distanceAlong);
+            entry.frontFace = state.frontFace;
+            PathWalkMask = path.scatter != RayPathScatterNone ? RayMaskPathIndirect : RayMaskCamera;
+            const uint2 pixel = PathTracingPixelOf(slot);
+            const uint seed = HashCombine(HashCombine(HashCombine(pixel.x, pixel.y), PathTracingSampleOf(pixel)),
+                                          PathTracingRoot.pathTracingControl.w);
+            const PathWalkExit left =
+                WalkPathMedium(medium, entry, path.weight, PathTracingRandom(slot, PathRandomSubsurface), seed,
+                               (uint)PathTracingRoot.pathTracingAdaptive.y);
+            if (left.found) {
+                RayHitRecord record = MakeRayHitRecord(left.hit, -left.normal, path.width);
+                record.frontFace = !left.hit.frontFace;
+                record.distanceAlong = 0.0;
+                RayHitPlace place = NoRayHitPlace();
+                place.position = left.position;
+                place.normal = left.normal;
+                StoreRayHitRecord(rayHitsOutput, slot, record);
+                StoreRayHitPlace(rayHitPlacesOutput, slot, place);
+                path.weight = left.weight;
+                StoreRayPath(rayPathsOutput, slot, path);
+            } else {
+                rayHitsOutput.Store(slot * RayHitRecordBytes, RayHitNone);
+            }
+        }
+    }
+}

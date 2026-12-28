@@ -405,14 +405,30 @@ bool BuildToonSceneHatching(Array<uint8>& out) noexcept {
     return true;
 }
 
+bool ToonSceneRunDrawn(ToonSceneRun run, const ToonSceneStorages& storages) noexcept {
+    switch (run) {
+    case ToonSceneRun::GBuffer:
+    case ToonSceneRun::Options:
+        return storages.gbuffer;
+    case ToonSceneRun::Layered:
+        return storages.layered;
+    case ToonSceneRun::ForwardPlus:
+        return true;
+    case ToonSceneRun::Count:
+        break;
+    }
+
+    return false;
+}
+
 void CheckToonScene(Span<const render::RenderToonRampSample> ramp,
-                    const ToonSceneImages* const (&images)[ToonSceneRunCount], bool layeredDrawn,
-                    ToonSceneCheck check) noexcept {
+                    const ToonSceneImages* const (&images)[ToonSceneRunCount],
+                    const ToonSceneStorages& storages, ToonSceneCheck check) noexcept {
     const usize bytes =
         static_cast<usize>(ToonSceneSize.x) * static_cast<usize>(ToonSceneSize.y) * 8;
     bool ready = ramp.Size() == render::RenderToonRampSamples;
     for (uint32 run = 0; run < ToonSceneRunCount; ++run) {
-        if (run == static_cast<uint32>(ToonSceneRun::Layered) && !layeredDrawn) {
+        if (!ToonSceneRunDrawn(static_cast<ToonSceneRun>(run), storages)) {
             continue;
         }
 
@@ -448,50 +464,59 @@ void CheckToonScene(Span<const render::RenderToonRampSample> ramp,
         };
     };
 
-    const ToonSceneImages& gbuffer = runImages(ToonSceneRun::GBuffer);
-    const ToonSceneImages& options = runImages(ToonSceneRun::Options);
+    // CPU 식과 견주고 다른 실행의 기준이 되는 실행이다.
+    const ToonSceneImages& base =
+        runImages(storages.gbuffer ? ToonSceneRun::GBuffer : ToonSceneRun::ForwardPlus);
     const uint32 steps = CountDiffuseSteps(ramp);
     printf("    scene TN point light shows %u diffuse steps\n", steps);
     check(steps >= MinimumDiffuseSteps, "scene TN point light crosses several ramp steps");
     Expect("direct light of a toon surface", "each light reads the ramp",
-           Compare(WholeRect(), directOf(gbuffer, ToonSceneFrame::LightsLit),
+           Compare(WholeRect(), directOf(base, ToonSceneFrame::LightsLit),
                    referenceOf(ToonSceneFrame::LightsLit, false)),
            check);
-    Expect("direct light of a toon surface", "the lights share one ramp read",
-           Compare(WholeRect(), directOf(options, ToonSceneFrame::LightsLit),
-                   referenceOf(ToonSceneFrame::LightsLit, true)),
-           check);
-    const Difference merged = Compare(WholeRect(), referenceOf(ToonSceneFrame::LightsLit, true),
-                                      referenceOf(ToonSceneFrame::LightsLit, false));
-    check(merged.mean >= MinimumChange, "scene TN sharing the ramp changes the picture");
+    // 두 설정은 Deferred 조명 pass에만 있다.
+    if (storages.gbuffer) {
+        const ToonSceneImages& options = runImages(ToonSceneRun::Options);
+        Expect("direct light of a toon surface", "the lights share one ramp read",
+               Compare(WholeRect(), directOf(options, ToonSceneFrame::LightsLit),
+                       referenceOf(ToonSceneFrame::LightsLit, true)),
+               check);
+        const Difference merged = Compare(WholeRect(), referenceOf(ToonSceneFrame::LightsLit, true),
+                                          referenceOf(ToonSceneFrame::LightsLit, false));
+        check(merged.mean >= MinimumChange, "scene TN sharing the ramp changes the picture");
 
-    const Array<uint8>& smooth = gbuffer.frames[IndexOf(ToonSceneFrame::SkyMetal)];
-    const Array<uint8>& stepped = options.frames[IndexOf(ToonSceneFrame::SkyMetal)];
-    const auto quantized = [ramp, &smooth](int32 column, int32 row) noexcept {
-        return ReferenceToonQuantize(ramp, render::DefaultToonProfileResolution,
-                                     ReflectionRepetition, ColorAt(smooth, TexelOf(column, row)));
-    };
-    Expect("reflection split into steps", FrameName(ToonSceneFrame::SkyMetal),
-           Compare(WholeRect(), colorOf(stepped), quantized), check);
-    check(Compare(WholeRect(), colorOf(stepped), colorOf(smooth)).mean >= MinimumChange,
-          "scene TN splitting the reflection changes the picture");
+        const Array<uint8>& smooth = base.frames[IndexOf(ToonSceneFrame::SkyMetal)];
+        const Array<uint8>& stepped = options.frames[IndexOf(ToonSceneFrame::SkyMetal)];
+        const auto quantized = [ramp, &smooth](int32 column, int32 row) noexcept {
+            return ReferenceToonQuantize(ramp, render::DefaultToonProfileResolution,
+                                         ReflectionRepetition,
+                                         ColorAt(smooth, TexelOf(column, row)));
+        };
+        Expect("reflection split into steps", FrameName(ToonSceneFrame::SkyMetal),
+               Compare(WholeRect(), colorOf(stepped), quantized), check);
+        check(Compare(WholeRect(), colorOf(stepped), colorOf(smooth)).mean >= MinimumChange,
+              "scene TN splitting the reflection changes the picture");
+    }
 
     const PixelRect open = WallRect(OpenLeftY, OpenRightY, OpenBottomZ, OpenTopZ);
     const ToonSceneFrame shadowFrames[] = {ToonSceneFrame::ShadowHatch, ToonSceneFrame::ShadowRamp};
     for (const ToonSceneFrame frame : shadowFrames) {
         Expect("lit wall beside a shadow", FrameName(frame),
-               Compare(open, directOf(gbuffer, frame), referenceOf(frame, false)), check);
+               Compare(open, directOf(base, frame), referenceOf(frame, false)), check);
     }
 
-    const Array<uint8>& sky = gbuffer.frames[IndexOf(ToonSceneFrame::SkyLit)];
+    const Array<uint8>& sky = base.frames[IndexOf(ToonSceneFrame::SkyLit)];
     const double darkTone = HatchingDark / 255.0;
     const double lightTone = HatchingLight / 255.0;
-    CheckShadowTones("hatched shadow", ramp, gbuffer.frames[IndexOf(ToonSceneFrame::ShadowHatch)],
-                     sky, darkTone, lightTone, check);
+    CheckShadowTones("hatched shadow", ramp, base.frames[IndexOf(ToonSceneFrame::ShadowHatch)], sky,
+                     darkTone, lightTone, check);
     // ramp 자리 0.155와 0.466의 단계(0, 0.25)를 그림자 없는 단계(0.75)로 나눈 값이다.
-    CheckShadowTones("shadow in the ramp", ramp,
-                     gbuffer.frames[IndexOf(ToonSceneFrame::ShadowRamp)], sky, 0.0, 1.0 / 3.0,
-                     check);
+    CheckShadowTones("shadow in the ramp", ramp, base.frames[IndexOf(ToonSceneFrame::ShadowRamp)],
+                     sky, 0.0, 1.0 / 3.0, check);
+
+    if (!storages.gbuffer) {
+        return;
+    }
 
     const struct {
         ToonSceneRun run;
@@ -499,7 +524,7 @@ void CheckToonScene(Span<const render::RenderToonRampSample> ramp,
     } others[] = {{ToonSceneRun::Layered, "layered storage of a toon surface"},
                   {ToonSceneRun::ForwardPlus, "Forward+ toon surface"}};
     for (const auto& other : others) {
-        if (other.run == ToonSceneRun::Layered && !layeredDrawn) {
+        if (!ToonSceneRunDrawn(other.run, storages)) {
             continue;
         }
 
@@ -508,7 +533,7 @@ void CheckToonScene(Span<const render::RenderToonRampSample> ramp,
                                 frame == IndexOf(ToonSceneFrame::SkyMetal);
             Expect(other.name, FrameName(static_cast<ToonSceneFrame>(frame)),
                    Compare(WholeRect(), colorOf(runImages(other.run).frames[frame]),
-                           colorOf(gbuffer.frames[frame]),
+                           colorOf(base.frames[frame]),
                            mirror ? ReflectionDirectionPixel : PixelTolerance),
                    check, mirror ? ReflectionDirectionMean : MeanTolerance);
         }

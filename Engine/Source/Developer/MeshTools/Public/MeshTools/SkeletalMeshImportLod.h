@@ -19,6 +19,7 @@ struct SkeletalMeshImportLod {
     const MeshSource* source = nullptr;
     const MeshSource* bakedSource = nullptr;
     SkinnedMeshBuildSettings build;
+    // 기본값은 절반으로 줄이는 설정이다(UE와 같다). 줄이지 않을 LOD면 비율을 1로 준다.
     SkeletalMeshReductionSettings reduction;
     float screenSize = SkeletalMeshSourceLod::DefaultScreenSize;
     Span<const StaticMeshImportFloat> screenSizePerPlatform{};

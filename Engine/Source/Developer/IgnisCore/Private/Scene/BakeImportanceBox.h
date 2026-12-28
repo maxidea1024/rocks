@@ -15,4 +15,7 @@ namespace rocks::ignis {
 // 결정적 부동소수점 상태에서 쓴다. 장면의 모든 정점을 읽을 수 있다.
 BakeBox BakeImportanceBox(const BakeScene& scene) noexcept;
 
+// 형상을 감싼 축에 나란한 상자다.
+BakeBox BakeShapeBox(const VolumeShape& shape) noexcept;
+
 } // namespace rocks::ignis

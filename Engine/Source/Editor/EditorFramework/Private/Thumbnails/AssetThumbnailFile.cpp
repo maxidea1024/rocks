@@ -16,7 +16,7 @@ namespace rocks::editor {
 namespace {
 
 constexpr StringView ThumbnailExtension = ".png";
-// 열쇠 앞 글자 몇 개로 폴더를 나누는가다(폴더 하나에 파일이 너무 많지 않게).
+// 키 앞 글자 몇 개로 폴더를 나누는가다(폴더 하나에 파일이 너무 많지 않게).
 constexpr usize ThumbnailFolderChars = 2;
 // 256 × 256 RGBA8의 압축하지 않은 크기보다 넉넉한 파일 상한이다.
 constexpr uint64 ThumbnailMaxFileBytes = 1024 * 1024;

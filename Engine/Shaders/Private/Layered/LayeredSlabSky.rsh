@@ -3,14 +3,8 @@
 // 두 층은 GBuffer 모델의 식(DeferredSkyLighting)을 쓴다.
 #pragma once
 
-#include "/Engine/Private/Layered/LayeredFuzz.rsh"
-#include "/Engine/Private/Layered/LayeredOperators.rsh"
-#include "/Engine/Private/Layered/LayeredVolumeAlbedo.rsh"
-
-// 흐린 광택이 다 켜지는 무게다. 그 아래에서는 화면 반사를 서서히 줄인다.
-static const float LayeredHazeFadeWeight = 0.1;
-// 이방성 반사가 법선을 다 꺾는 거칠기의 역수다.
-static const float LayeredAnisotropicStretchRate = 5.0;
+#include "/Engine/Private/Layered/LayeredIndirectDiffuse.rsh"
+#include "/Engine/Private/Layered/LayeredSlabIndirect.rsh"
 
 struct LayeredSkyInput {
     float3 normal;
@@ -20,38 +14,19 @@ struct LayeredSkyInput {
     float viewDepth;
     float gbufferAo;
     float screenAo;
-    // 화면 반사다(맨 위 closure만 받는다).
+    // 화면 반사다. reflectsEveryClosure가 거짓이면 맨 위 closure만 받는다.
     float4 ssr;
-    // GBuffer에 담긴 맨 위의 거칠기다. 화면 probe의 거친 반사는 이 거칠기로 구한 것이다.
+    bool reflectsEveryClosure;
+    // 묶은 화면 probe의 거친 반사를 구한 거칠기다. closure마다 구하지 않은 view는 GBuffer에 담긴 맨 위의 것이다.
     float screenRoughness;
 };
 
-// 이방성 lobe가 늘어나는 방향으로 법선을 꺾는다. 반사 방향만 이 법선을 쓴다(UE ModifyGGXAnisotropicNormalRoughness).
-float3 LayeredAnisotropicNormal(float3 N, float3 tangent, float3 V, float roughness, float anisotropy) {
-    const float3 bitangent = normalize(cross(N, tangent));
-    const float3 axis = anisotropy >= 0.0 ? bitangent : tangent;
-    const float3 bent = cross(cross(axis, V), axis);
-    return normalize(lerp(N, bent, abs(anisotropy) * saturate(LayeredAnisotropicStretchRate * roughness)));
+// closure가 묶은 화면 반사를 받는가다.
+bool LayeredReceivesScreenReflection(LayeredSkyInput sky, LayeredSlab slab) {
+    return sky.reflectsEveryClosure || HasLayeredState(slab.state, LayeredStateTopLayer);
 }
 
-// sky 확산에 곱하는 색이다. 뒷면(양면 wrap)은 SkyLightingBackfaceDiffuse가 더한다.
-float3 LayeredSkyDiffuseColor(ShadingParameters shading) {
-    const LayeredSlab slab = shading.slab;
-    float3 color = shading.diffuseColor;
-    if (LayeredScatterKind(slab.state) == LayeredScatterSimpleVolume) {
-        // 표는 반구 전체의 응답이고 SH 확산은 cos 가중이라 2를 곱한다. 부피가 확산 표면보다 밝아지지 않게 자른다.
-        const float3 meanFreePath = slab.meanFreePath * LayeredCentimeterToMeter;
-        float3 volume = 2.0 * LayeredVolumeEnvironmentAlbedo(shading.diffuseColor, meanFreePath);
-        const float largest = max(volume.r, max(volume.g, volume.b));
-        const float limit = max(color.r, max(color.g, color.b));
-        volume *= limit < largest ? limit / max(largest, 1.0e-6) : 1.0;
-        color = lerp(color, volume, LayeredVolumeBlend(meanFreePath));
-    }
-
-    return SkyLightingIndirectDiffuseColor(shading, color);
-}
-
-// 화면 probe로 구한 거친 반사에서 이 lobe의 몫이다. 픽셀마다 하나뿐이라, 맨 위보다 거친 lobe는 확산 간접광 쪽으로 옮긴다
+// 화면 probe로 구한 거친 반사에서 이 lobe의 몫이다. 한 거칠기로 구한 것이라, 그보다 거친 lobe는 확산 간접광 쪽으로 옮긴다
 // (Docs/Design/Renderer 37.5o절 RDD126).
 float3 LayeredRoughReflection(LayeredSkyInput sky, float roughness) {
     const float widest = 0.8;
@@ -59,18 +34,18 @@ float3 LayeredRoughReflection(LayeredSkyInput sky, float roughness) {
     return lerp(ScreenIndirectRoughReflection(sky.svPosition), ScreenIndirectDiffuseRadiance(sky.svPosition), share);
 }
 
-// GGX lobe와 흐린 광택의 반사 합성이다. 두 lobe를 한 반복으로 평가한다(FXC는 호출 자리마다 합성을 펼친다).
-float3 LayeredSkySpecular(ShadingParameters shading, LayeredSkyInput sky, float NoV, bool skyPresent) {
+// GGX lobe와 흐린 광택의 반사 합성이다. indirectIrradiance는 실행 중 하늘빛까지 더한 간접 조도다. 두 lobe를 한 반복으로 평가한다(FXC는 호출 자리마다 합성을 펼친다).
+float3 LayeredSkySpecular(ShadingParameters shading, LayeredSkyInput sky, float NoV, bool skyPresent,
+                           float indirectIrradiance) {
     const LayeredSlab slab = shading.slab;
     const float3 f90 = LayeredSlabF90(slab);
     const float ao = sky.gbufferAo * sky.screenAo;
-    const bool hazy = HasLayeredState(slab.state, LayeredStateHaze) && slab.hazeWeight > 0.0;
-    const float hazeWeight = hazy ? slab.hazeWeight * saturate(slab.hazeWeight / LayeredHazeFadeWeight) : 0.0;
-    const float ssrWeight = HasLayeredState(slab.state, LayeredStateTopLayer) ? 1.0 - hazeWeight : 0.0;
+    const float hazeWeight = LayeredHazeShare(slab);
+    const float ssrWeight = LayeredReceivesScreenReflection(sky, slab) ? 1.0 - hazeWeight : 0.0;
     const bool fromScreen = ScreenIndirectFromRadia();
     float3 specular = float3(0.0, 0.0, 0.0);
     [loop]
-    for (uint lobe = 0u; lobe < (hazy ? 2u : 1u); ++lobe) {
+    for (uint lobe = 0u; lobe < (hazeWeight > 0.0 ? 2u : 1u); ++lobe) {
         const bool haze = lobe == 1u;
         const float roughness = haze ? max(slab.hazeRoughness, MinimumGgxRoughness) : shading.roughness;
         float3 lobeNormal = sky.normal;
@@ -94,15 +69,17 @@ float3 LayeredSkySpecular(ShadingParameters shading, LayeredSkyInput sky, float 
             }
 
             environment = ReflectionCaptureComposite(sky.position, reflection, roughness, (1.0 - screen.a) * occlusion,
-                                                     skyReflection, sky.svPosition, sky.viewDepth);
+                                                     indirectIrradiance, skyReflection, sky.svPosition,
+                                                     sky.viewDepth);
         }
 
         const float3 radiance = screen.rgb / preExposure + environment;
         const float2 ab = PreintegratedGfLookup(NoV, roughness);
-        specular += radiance * (shading.f0 * ab.x + f90 * ab.y) * (haze ? hazeWeight : 1.0 - hazeWeight);
+        specular += radiance * (shading.f0 * ab.x + f90 * ab.y) * (haze ? hazeWeight : 1.0 - hazeWeight) *
+                    LayeredSpecularProfileEnvironment(slab, NoV, roughness);
     }
 
-    return specular;
+    return specular * LayeredGlintMean(slab);
 }
 
 // closure 하나의 sky light·반사 capture 기여다(closure 무게를 곱하기 전).
@@ -110,20 +87,24 @@ LightingSplit LayeredSkyLighting(ShadingParameters shading, LayeredSkyInput sky)
     const LayeredSlab slab = shading.slab;
     const float NoV = saturate(dot(sky.normal, sky.cameraVector));
     const bool skyPresent = SkyLightingPresent();
-    const bool skyDiffusePresent = SkyLightingSurfaceDiffusePresent(shading.staticLighting);
+    const bool skyDiffusePresent = SkyLightingSurfaceDiffusePresent(shading.hasBakedSkyDiffuse);
     const float skyVisibility = min(sky.gbufferAo, sky.screenAo);
     LightingSplit result = MakeLightingSplit(float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0));
     if (shading.shadingModel == ShadingModelClearCoat) {
-        const float4 ssr = HasLayeredState(slab.state, LayeredStateTopLayer) ? sky.ssr : float4(0.0, 0.0, 0.0, 0.0);
+        const float4 ssr = LayeredReceivesScreenReflection(sky, slab) ? sky.ssr : float4(0.0, 0.0, 0.0, 0.0);
         result = DeferredSkyLightingSurface(shading, sky.normal, sky.cameraVector, shading.roughness, sky.gbufferAo,
                                             sky.screenAo, sky.position, sky.svPosition, sky.viewDepth, ssr);
+        result.specular *= LayeredSpecularProfileClearCoat(slab, NoV);
     } else {
+        float indirectIrradiance = shading.indirectIrradiance;
         if (skyDiffusePresent) {
-            const float3 front = SkyLightingShDiffuse(sky.normal) * skyLightColor.rgb * LayeredSkyDiffuseColor(shading);
+            const float3 skyIrradiance = SkyLightingShDiffuse(sky.normal) * skyLightColor.rgb;
+            const float3 front = skyIrradiance * LayeredIndirectDiffuseColor(shading, slab, NoV);
             result.diffuse = skyVisibility * (front + SkyLightingBackfaceDiffuse(shading, sky.normal));
+            indirectIrradiance += Luminance(skyIrradiance);
         }
 
-        result.specular = LayeredSkySpecular(shading, sky, NoV, skyPresent);
+        result.specular = LayeredSkySpecular(shading, sky, NoV, skyPresent, indirectIrradiance);
     }
 
     if (HasLayeredState(slab.state, LayeredStateFuzz)) {
@@ -135,35 +116,6 @@ LightingSplit LayeredSkyLighting(ShadingParameters shading, LayeredSkyInput sky)
             result.specular += skyVisibility * SkyLightingShDiffuse(sky.normal) * skyLightColor.rgb * slab.fuzzColor *
                                (slab.fuzzAmount * LayeredFuzzAlbedo(slab.fuzzRoughness, NoV));
         }
-    }
-
-    return result;
-}
-
-// closure 하나가 화면 간접 확산광으로 내는 빛이다(closure 무게를 곱하기 전). fuzz의 몫은 sky와 같이 반사에 더한다.
-LightingSplit LayeredScreenIndirect(ShadingParameters shading, LayeredSkyInput sky) {
-    const LayeredSlab slab = shading.slab;
-    LightingSplit result = MakeLightingSplit(float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0));
-    if (ScreenIndirectFromRadia()) {
-        const float NoV = saturate(dot(sky.normal, sky.cameraVector));
-        float3 diffuseColor = LayeredSkyDiffuseColor(shading);
-        if (shading.shadingModel == ShadingModelClearCoat) {
-            diffuseColor = SkyLightingSurfaceColors(shading, shading.roughness, NoV, true).diffuse;
-        }
-
-        const float3 backfaceColor = shading.shadingModel == ShadingModelTwoSidedFoliage ? shading.subsurfaceColor
-                                                                                         : float3(0.0, 0.0, 0.0);
-        const bool foliage = ScreenIndirectIsFoliage(shading.shadingModel);
-        result.diffuse = ShadeRadiaGather(diffuseColor, backfaceColor, foliage, sky.gbufferAo, sky.svPosition);
-        if (HasLayeredState(slab.state, LayeredStateFuzz)) {
-            result.diffuse *= LayeredFuzzTransmission(slab.fuzzRoughness, slab.fuzzAmount, NoV);
-            result.specular = ShadeRadiaGather(slab.fuzzColor, float3(0.0, 0.0, 0.0), foliage, sky.gbufferAo,
-                                               sky.svPosition) *
-                              (slab.fuzzAmount * LayeredFuzzAlbedo(slab.fuzzRoughness, NoV));
-        }
-    } else {
-        result.diffuse =
-            ForwardVoxelIndirectDiffuse(shading.diffuseColor * SkyLightingDiffuseScale(shading), sky.svPosition);
     }
 
     return result;

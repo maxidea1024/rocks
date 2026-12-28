@@ -1,4 +1,5 @@
 #include <AssetCooker/CookTargets.h>
+#include <AssetCooker/CookDerivedEdges.h>
 #include <AssetCooker/CookProcessor.h>
 #include <AssetDatabase/LocalizedAssetPath.h>
 #include <AssetDatabase/LogicalPath.h>
@@ -1157,9 +1158,10 @@ private:
         return found.Value();
     }
 
-    // entry가 선언한 파생 에셋 하나다(24.5절). 풀린 것은 Hard처럼 따라가고, 풀리지 않은 것은
-    // entry의 오류다. 원본의 문제는 파생 항목 자신의 Hard 간선이 진단하고, 여기서는 어느 패키지의
-    // 선언인지를 로그로 남긴다.
+    // entry가 선언한 파생 에셋 하나다(24.5절). 풀린 것은 Hard처럼 따라가고(이 프로파일이 쿠킹하지
+    // 않는 생성기의 것은 빼고), 풀리지 않은 것은 프로파일과 무관하게 entry의 오류다. 원본을
+    // 원본의 문제는 파생 항목이 진단하고(CheckDerivedSource), 여기서는 어느 패키지의 선언인지를
+    // 로그로 남긴다.
     void FollowDerived(const AssetIndexEntry& entry, const DerivedAssetEdge& edge) noexcept {
         AssetDiagnosticCode code = AssetDiagnosticCode::None;
         StringView reason;
@@ -1197,16 +1199,48 @@ private:
             return;
         }
 
+        if (!CookDerivedEdges(*request_.index, request_.processors, request_.profile)
+                 .Follows(edge)) {
+            return;
+        }
+
         Follow(entry.id, edge.derived, PackageDependencyKind::Hard);
         const DerivedAssetRecipe& recipe = *request_.index->FindDerivedRecipe(edge.derived);
         auto source = request_.index->FindById(recipe.source);
-        if (!source || IsNever(*source.Value())) {
+        auto derived = request_.index->FindById(edge.derived);
+        const bool dependsOnSource = derived && HasDependency(*derived.Value(), recipe.source);
+        if (!source || (dependsOnSource && IsNever(*source.Value()))) {
             Log::Error(LogCookTargets,
                        "The derived asset {Id} (generator {Generator}) declared by {Path} cannot "
                        "be cooked because its source {Source} {Reason}",
                        edge.derived, recipe.generator.View(), entry.path.View(), recipe.source,
                        source ? StringView("is never cooked")
                               : StringView("is missing or shares its id"));
+        }
+    }
+
+    static bool HasDependency(const AssetIndexEntry& entry, AssetId asset) noexcept {
+        for (const PackageDependencyEntry& dependency : entry.dependencies) {
+            if (dependency.asset == asset) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // entry가 원본을 의존으로 내지 않는 파생 에셋이면 원본이 있는지 본다. 의존으로 내면 그 간선이
+    // 진단한다. 쿠킹하지 않는 원본도 열어서 만들므로 있기만 하면 된다.
+    void CheckDerivedSource(const AssetIndexEntry& entry) noexcept {
+        const DerivedAssetRecipe* recipe = request_.index->FindDerivedRecipe(entry.id);
+        if (recipe == nullptr || HasDependency(entry, recipe->source)) {
+            return;
+        }
+
+        if (auto source = request_.index->FindById(recipe->source); !source) {
+            Diagnose(source.Error() == ErrorCode::NotFound ? AssetDiagnosticCode::MissingDependency
+                                                           : AssetDiagnosticCode::DuplicateAssetId,
+                     false, entry.id, recipe->source);
         }
     }
 
@@ -1232,6 +1266,8 @@ private:
         if (first.Value() != InsertOutcome::Inserted) {
             return;
         }
+
+        CheckDerivedSource(entry);
 
         // 소스는 Soft를 따라가지 않는다(로더가 Soft 대상을 로드하지 않는다 — 22.4절 3). 처리기가
         // Follow로 답한 Soft는 소스에서도 따라간다.

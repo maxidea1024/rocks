@@ -6,6 +6,7 @@
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Documents/EditDocuments.h>
 #include <EditorBackend/Selection/SelectionSet.h>
+#include <EditorBackend/WorldEditing/ActorListing.h>
 #include <EditorBackend/WorldEditing/WorldCommands.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <EditorBackend/WorldEditing/WorldSettingsActorCheck.h>
@@ -39,6 +40,7 @@ using editor::CommandResult;
 using editor::CommandStatus;
 using editor::EditCommands;
 using editor::EditDocuments;
+using editor::IsListedInEditor;
 using editor::IsWorldSettingsActor;
 using editor::SelectionMode;
 using editor::SelectionOutcome;
@@ -51,7 +53,7 @@ namespace {
 constexpr double SettingsCommandFrameSeconds = 1.0 / 60.0;
 // 명령의 Warning 원문이다(EditCommands::Select·WorldCommands — 41.5절 1·2).
 constexpr StringView UnselectableWarning =
-    "{Count} objects cannot be selected (a level's world settings)";
+    "{Count} objects cannot be selected (world settings or generated actors)";
 constexpr StringView UndeletableWarning = "Can't delete or replace a level's world settings.";
 constexpr StringView UnspawnableWarning =
     "A level's world settings are created with the level and can't be spawned.";
@@ -219,6 +221,17 @@ TEST(WorldSettingsActorCheck_Judges) {
     CHECK(!fixture.document->IsSelectable(settings));
     CHECK(fixture.document->IsSelectable(plain) && fixture.document->IsSelectable(part.Value()));
     CHECK(!fixture.document->IsSelectable(ObjectHandle{}));
+
+    // 보이는 Actor의 판정이다(24.5절 세부 14): Component는 소유 Actor를 따르고 Level 같은 다른
+    // 객체는 참이다. 빈 handle은 "보임"이 되지 않는다.
+    auto listed = IsListedInEditor(*fixture.world, settings);
+    CHECK(listed && !listed.Value());
+    for (const ObjectHandle shown : {plain, part.Value(), fixture.world->PersistentLevel()}) {
+        auto answer = IsListedInEditor(*fixture.world, shown);
+        CHECK(answer && answer.Value());
+    }
+
+    CHECK(!IsListedInEditor(*fixture.world, ObjectHandle{}));
 
     Fixture arena(ObjectTypeIdOf<ArenaWorldSettings>());
     REQUIRE(arena.Start());

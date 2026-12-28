@@ -113,12 +113,14 @@ TEST(PostProcessView_FilmBloomVignetteAoCopy) {
     settings.vignetteIntensity = 0.0f;
     settings.overrideAmbientOcclusionIntensity = true;
     settings.ambientOcclusionIntensity = 1.0f;
+    settings.overrideAmbientOcclusionStaticFraction = true;
+    settings.ambientOcclusionStaticFraction = 0.25f;
     settings.overrideAmbientOcclusionRadius = true;
     settings.ambientOcclusionRadius = 50.0f;
     rocks::render::PostSettings post = post_process_view_tests_file::HostPost();
     post.exposureMethod = rocks::render::AutoExposureMethod::Manual;
     const rocks::PostProcessViewApply result = rocks::ApplyPostProcessToView(settings, post);
-    CHECK(result.applied == 14u);
+    CHECK(result.applied == 15u);
     CHECK(post.filmSlope == 0.7f);
     CHECK(post.filmToe == 0.4f);
     CHECK(post.filmShoulder == 0.3f);
@@ -130,6 +132,7 @@ TEST(PostProcessView_FilmBloomVignetteAoCopy) {
     CHECK(post.exposureMethod == rocks::render::AutoExposureMethod::Histogram);
     CHECK(post.vignetteIntensity == 0.0f);
     CHECK(post.ambientOcclusionIntensity == 1.0f);
+    CHECK(post.ambientOcclusionStaticFraction == 0.25f);
     CHECK(post.ambientOcclusionRadius == 50.0f);
     // 노출 bias는 override가 없어 호스트 값이다.
     CHECK(post.exposureBias == post_process_view_tests_file::HostExposureBias);
@@ -286,7 +289,87 @@ TEST(PostProcessView_EveryOverrideIsCopied) {
     CHECK(post.ambientOcclusionMipBlend == initial.ambientOcclusionMipBlend);
     CHECK(post.reflectionMethod == initial.reflectionMethod);
     CHECK(post.radia == initial.radia);
-    CHECK(post.pathTracingSamplesPerPixel == initial.pathTracingSamplesPerPixel);
+    CHECK(post.pathTracing == initial.pathTracing);
+}
+
+TEST(PostProcessView_CopiesTheRayTracedReflectionSettings) {
+    rocks::PostProcessSettings settings;
+    settings.radiaRayLightingMode = rocks::RadiaRayLightingMode::HitLighting;
+    settings.radiaReflectionMaxBounces = 3;
+    rocks::render::PostSettings post;
+    CHECK(rocks::ApplyPostProcessToView(settings, post).applied == 0u);
+    CHECK(post.radia == rocks::render::PostRadiaSettings{});
+    settings.overrideRadiaRayLightingMode = true;
+    settings.overrideRadiaReflectionMaxBounces = true;
+    CHECK(rocks::ApplyPostProcessToView(settings, post).applied == 2u);
+    CHECK(post.radia.rayLighting == rocks::render::RadiaRayLightingMode::HitLighting);
+    CHECK(post.radia.reflectionMaxBounces == 3u);
+}
+
+TEST(PostProcessView_CopiesTheRayTracedGiBounces) {
+    rocks::PostProcessSettings settings;
+    settings.rayTracedGiMaxBounces = 4;
+    rocks::render::PostSettings post;
+    CHECK(rocks::ApplyPostProcessToView(settings, post).applied == 0u);
+    CHECK(post.rayTracedGiMaxBounces == 1u);
+    settings.overrideRayTracedGiMaxBounces = true;
+    CHECK(rocks::ApplyPostProcessToView(settings, post).applied == 1u);
+    CHECK(post.rayTracedGiMaxBounces == 4u);
+}
+
+// 몫은 저마다 켜고 끈다. 서로 바뀌어 옮겨지지 않는지도 하나씩 꺼 보며 확인한다.
+TEST(PostProcessView_CopiesThePathTracingSettings) {
+    rocks::PostProcessSettings settings;
+    settings.pathTracingMaxPathIntensity = 8.0f;
+    settings.pathTracingEnableEmissiveMaterials = false;
+    settings.pathTracingEnableReferenceDepthOfField = true;
+    settings.pathTracingEnableReferenceAtmosphere = true;
+    settings.pathTracingEnableDenoiser = false;
+    rocks::render::PostSettings post;
+    CHECK(rocks::ApplyPostProcessToView(settings, post).applied == 0u);
+    CHECK(post.pathTracing == rocks::render::PostPathTracingSettings{});
+    settings.overridePathTracingMaxPathIntensity = true;
+    settings.overridePathTracingEnableEmissiveMaterials = true;
+    settings.overridePathTracingEnableReferenceDepthOfField = true;
+    settings.overridePathTracingEnableReferenceAtmosphere = true;
+    settings.overridePathTracingEnableDenoiser = true;
+    CHECK(rocks::ApplyPostProcessToView(settings, post).applied == 5u);
+    CHECK(post.pathTracing.maxPathIntensity == 8.0f && !post.pathTracing.emissiveMaterials);
+    CHECK(post.pathTracing.referenceDepthOfField && !post.pathTracing.denoiser);
+    CHECK(post.pathTracing.referenceAtmosphere);
+
+    using Parts = rocks::render::PostPathTracingParts;
+    using Settings = rocks::PostProcessSettings;
+    struct Pair {
+        bool Settings::* overridden;
+        bool Settings::* value;
+        bool Parts::* part;
+    };
+
+    const Pair pairs[] = {{&Settings::overridePathTracingIncludeEmissive,
+                           &Settings::pathTracingIncludeEmissive, &Parts::emissive},
+                          {&Settings::overridePathTracingIncludeDiffuse,
+                           &Settings::pathTracingIncludeDiffuse, &Parts::diffuse},
+                          {&Settings::overridePathTracingIncludeSpecular,
+                           &Settings::pathTracingIncludeSpecular, &Parts::specular},
+                          {&Settings::overridePathTracingIncludeVolume,
+                           &Settings::pathTracingIncludeVolume, &Parts::volume},
+                          {&Settings::overridePathTracingIncludeIndirectDiffuse,
+                           &Settings::pathTracingIncludeIndirectDiffuse, &Parts::indirectDiffuse},
+                          {&Settings::overridePathTracingIncludeIndirectSpecular,
+                           &Settings::pathTracingIncludeIndirectSpecular, &Parts::indirectSpecular},
+                          {&Settings::overridePathTracingIncludeIndirectVolume,
+                           &Settings::pathTracingIncludeIndirectVolume, &Parts::indirectVolume}};
+    for (const Pair& pair : pairs) {
+        Settings one;
+        one.*pair.overridden = true;
+        one.*pair.value = false;
+        rocks::render::PostSettings view;
+        CHECK(rocks::ApplyPostProcessToView(one, view).applied == 1u);
+        Parts expected;
+        expected.*pair.part = false;
+        CHECK(view.pathTracing.parts == expected);
+    }
 }
 
 // 렌더러가 거부하는 값은 받는 가장 가까운 값이 된다(Docs/Design/Renderer 51.9.2절).

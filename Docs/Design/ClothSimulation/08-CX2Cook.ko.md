@@ -193,7 +193,7 @@ UE `ClothingMeshUtils::GenerateMeshToMeshVertData`(`CRC/Private/Utils/ClothingMe
   - i > 0이면 위 전환 자료다. 대상은 LOD i(위치·저장된 sim 법선, tangent 없음·삼각형), 원천은 LOD i − 1이다.
   - i < 마지막이면 아래 전환 자료다. 원천은 LOD i + 1이다.
   - 둘 다 MaxDistance 없음·`smoothTransition` 거짓·영향 하나·반경 0이다. 그래서 비율 칸은 모두 0이다.
-- UE는 바인딩 때 천 사용 본을 섹션 bone map·`RequiredBones`에 더한다(`:656–709`). Rocks 스킨 LOD의 필요 본은 메시 본 전체이고(MeshAnimationAssets 6.5절 11), 천 skin은 `usedBoneIndices`로 본 행렬을 직접 읽으므로 더할 것이 없다. LOD 본 지우기(`bonesToRemove` — MA5b 축소)가 들어오면 천 사용 본은 지우지 않는다(그 단계에서 MeshAnimationAssets 6.5절 11에 더한다).
+- UE는 바인딩 때 천 사용 본을 섹션 bone map·`RequiredBones`에 더한다(`:656–709`). Rocks 스킨 LOD의 필요 본은 메시 본 전체이고(MeshAnimationAssets 6.5절 11), 천 skin은 `usedBoneIndices`로 본 행렬을 직접 읽으므로 더할 것이 없다. LOD에서 본을 뺄 때(`bonesToRemove`) 천이 쓰는 본은 필요 본에 남긴다(MeshAnimationAssets 6.8.2절 3).
 - UE는 메시가 ray tracing을 지원하면 LOD bias 매핑(`ClothMappingDataLODs[1..]` — `ClothingAsset.cpp:712–723` → `UpdateLODBiasMappings` `:340–460`)을 더 만든다. Rocks는 bias 0만 굽고 나머지는 ray tracing 단계로 미룬다(CXD9).
 
 ### 8.8 CX2a 함수와 시험

@@ -8,6 +8,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Math/Vector3.h>
 #include <Mesh/Common/MeshMaterialSlot.h>
+#include <Mesh/Common/MeshPolyte.h>
 #include <Mesh/Common/MeshSectionInfoEntry.h>
 #include <Mesh/Common/VirtualGeometrySettings.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothingData.h>
@@ -53,7 +54,8 @@ public:
           contentSources(allocator), sourceLods(allocator), sectionInfo(allocator),
 #endif
           materialSlots(allocator), sockets(allocator), curves(allocator),
-          skinWeightProfiles(allocator), minLod(allocator), renderData(allocator) {
+          skinWeightProfiles(allocator), minLod(allocator), renderData(allocator),
+          polyte(allocator) {
     }
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -113,7 +115,7 @@ public:
     ROCKS_PROPERTY(EditorOnly, Edit, Category = "LOD Settings", DisplayName = "Sections", FixedSize,
                    ElementTitle = "LOD {lod} Section {section}")
     Array<MeshSectionInfoEntry> sectionInfo;
-    // 가상 기하 설정이다(UE NaniteSettings — 보존).
+    // 가상 기하 설정이다(UE NaniteSettings). 대체 메시 설정은 쓰지 않는다(Docs/Design/Polyte 8.1절).
     ROCKS_PROPERTY(EditorOnly, Edit, Category = "Polyte Settings", FlattenStruct)
     VirtualGeometrySettings virtualGeometry;
 #endif
@@ -138,6 +140,9 @@ public:
 
     // ---- 쿠킹 데이터(쿠킹 처리기가 채운다 — MA5b2) ----
     ROCKS_PROPERTY() SkeletalMeshRenderData renderData;
+    // 작은 삼각형 묶음의 계층이다(LOD 0에서 만든다 — Docs/Design/Polyte 8장). 본 번호는 LOD 0
+    // boneMap 안의 자리다. 이것이 있어도 renderData의 LOD는 그대로이고 다른 경로가 그린다.
+    ROCKS_PROPERTY() MeshPolyte polyte;
 
 private:
     // 편집 전 공통값이다(편집 빌드의 BeforeEdit가 두고 AfterEdit가 읽는다 — 저장하지 않는다.

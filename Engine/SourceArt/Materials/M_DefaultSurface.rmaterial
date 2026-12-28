@@ -1,6 +1,7 @@
 // Engine default surface material (Docs/Design/MaterialSystem 11.3 EC4b): DefaultLit slab, opaque,
 // one-sided, diffuse albedo = two grays chosen by a 100 cm world grid (checker over
-// floor(world / 100)), like the UE WorldGridMaterial.
+// floor((world - normal * 1 cm) / 100)), like the UE WorldGridMaterial. The 1 cm step into the
+// surface keeps a face that lies exactly on a cell boundary (a floor at z = 0) inside one cell.
 {
   "format": "rocks.material-source",
   "formatVersion": 1,
@@ -24,9 +25,16 @@
             "properties": {"type": "SurfaceSlabProperties", "value": {}}
           },
           {
-            "id": "00000000-0000-0ec4-0001-000000000003", "type": "Material.WorldPosition", "typeVersion": 1, "layout": {"x": -2310.0, "y": 40.0},
+            "id": "00000000-0000-0ec4-0001-000000000003", "type": "Material.WorldPosition", "typeVersion": 1, "layout": {"x": -2790.0, "y": 40.0},
             "properties": {"type": "WorldPositionProperties", "value": {"worldPositionShaderOffset": "Default"}}
           },
+          {"id": "00000000-0000-0ec4-0001-000000000011", "type": "Material.VertexNormal", "typeVersion": 1, "layout": {"x": -2790.0, "y": 260.0}},
+          {
+            "id": "00000000-0000-0ec4-0001-000000000012", "type": "Material.Constant", "typeVersion": 1, "layout": {"x": -2790.0, "y": 380.0},
+            "properties": {"type": "ConstantProperties", "value": {"r": 1.0}}
+          },
+          {"id": "00000000-0000-0ec4-0001-000000000013", "type": "Material.Multiply", "typeVersion": 1, "layout": {"x": -2550.0, "y": 260.0}},
+          {"id": "00000000-0000-0ec4-0001-000000000014", "type": "Material.Subtract", "typeVersion": 1, "layout": {"x": -2310.0, "y": 40.0}},
           {
             "id": "00000000-0000-0ec4-0001-000000000004", "type": "Material.Constant", "typeVersion": 1, "layout": {"x": -2310.0, "y": 220.0},
             "properties": {"type": "ConstantProperties", "value": {"r": 100.0}}
@@ -61,7 +69,11 @@
         ],
         "edges": [
           {"from": ["00000000-0000-0ec4-0001-000000000002", "Result"], "to": ["00000000-0000-0ec4-0001-000000000001", "Surface"]},
-          {"from": ["00000000-0000-0ec4-0001-000000000003", "XYZ"], "to": ["00000000-0000-0ec4-0001-000000000005", "A"]},
+          {"from": ["00000000-0000-0ec4-0001-000000000011", "Result"], "to": ["00000000-0000-0ec4-0001-000000000013", "A"]},
+          {"from": ["00000000-0000-0ec4-0001-000000000012", "Result"], "to": ["00000000-0000-0ec4-0001-000000000013", "B"]},
+          {"from": ["00000000-0000-0ec4-0001-000000000003", "XYZ"], "to": ["00000000-0000-0ec4-0001-000000000014", "A"]},
+          {"from": ["00000000-0000-0ec4-0001-000000000013", "Result"], "to": ["00000000-0000-0ec4-0001-000000000014", "B"]},
+          {"from": ["00000000-0000-0ec4-0001-000000000014", "Result"], "to": ["00000000-0000-0ec4-0001-000000000005", "A"]},
           {"from": ["00000000-0000-0ec4-0001-000000000004", "Result"], "to": ["00000000-0000-0ec4-0001-000000000005", "B"]},
           {"from": ["00000000-0000-0ec4-0001-000000000005", "Result"], "to": ["00000000-0000-0ec4-0001-000000000006", "Input"]},
           {"from": ["00000000-0000-0ec4-0001-000000000006", "Result"], "to": ["00000000-0000-0ec4-0001-000000000008", "A"]},

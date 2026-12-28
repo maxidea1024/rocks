@@ -272,6 +272,27 @@ TEST(ShaderBindings_RejectsStageRulesAndMatchesVertexInputs) {
     const DeviceShaderCode* mixed[] = {&floats.code, &uints.code};
     CHECK(!ResolvePipelineSlots(mixed, codes, 0, slots, error));
 
+    // 가속 구조는 버퍼 읽기 이름 표를 쓰고 가속 구조 view만 받는다(Docs/Design/RayScene 3장).
+    Stage trace(shader::ShaderStageCompute);
+    REQUIRE(
+        trace.Add(Resource(ShaderResourceKind::StorageBufferRead, 3, "RayScene",
+                           ShaderResourceShape::AccelerationStructure, ShaderComponentType::None)));
+    REQUIRE(trace.Load(ShaderStage::Compute));
+    PipelineBindingNames rays;
+    rays.bufferViews[2] = "RayScene";
+    const DeviceShaderCode* tracer[] = {&trace.code};
+    REQUIRE(ResolvePipelineSlots(tracer, rays, 0, slots, error));
+    CHECK(slots.count == 1 && slots.bindings[0].role == PipelineSlotRole::BufferView &&
+          slots.bindings[0].slot == 2 && slots.bindings[0].location == 3 &&
+          slots.bindings[0].shape == ShaderResourceShape::AccelerationStructure);
+    CHECK(slots.bufferSlots.usedMask == 0b100 &&
+          slots.bufferSlots.kinds[2] == BufferViewKind::AccelerationStructure);
+    BoundBufferViewInfo boundViews[MaxDrawBufferViews] = {};
+    boundViews[2] = {true, BufferViewKind::Raw, PixelShaderType::None, 0};
+    CHECK(!DrawBufferSlotsSatisfied(slots.bufferSlots, boundViews));
+    boundViews[2].kind = BufferViewKind::AccelerationStructure;
+    CHECK(DrawBufferSlotsSatisfied(slots.bufferSlots, boundViews));
+
     // compute 쓰기 slot 하나에 버퍼와 텍스처를 함께 두지 못한다.
     Stage compute(shader::ShaderStageCompute);
     REQUIRE(compute.Add(Resource(ShaderResourceKind::StorageBufferReadWrite, 0, "Items",

@@ -6,7 +6,7 @@
 
 레벨 편집기에서 한 가지 일에 집중하는 상태(지형 편집, 식생 칠하기 등)를 기능 모듈이 더하는 틀이다. 모드는 viewport 입력을 먼저 받고, 자기 화면을 Modes 패널에 넣고, 장면 위에 표시를 그리고, 편집 명령을 가로챌 수 있다. 첫 사용자는 지형 편집 모드다([지형](../Terrain/07-EditorMode.ko.md) 7.3절의 요구, 요청 번호 TNR11).
 
-상태: 개정 2(2026-12-23 — 리뷰 반영: 모든 단추를 모드가 먼저 받음, 모드 전용 gizmo 대상, 커서, 켤 때 셸 재료, 레벨 닫기 순서, 누름·키의 주인). 개정 1(2026-12-23 — 첫 판, 지형 세션이 쓰고 구현한다). 결정 번호는 STD330부터 쓴다.
+상태: 개정 12(2026-12-25 — 모드가 받지 않은 클릭의 picking 결과를 모드에 먼저 물음 `OnPicked`: 지형 spline의 메시). 개정 11(2026-12-24 — 모드가 viewport의 gizmo 모드를 읽고 잠깐 바꿈: 지형 spline의 접선). 개정 10(2026-12-24 — `RequestInspect`가 Actor나 컴포넌트가 아닌 레벨 객체도 보임: 지형의 edit layer). 개정 9(2026-12-23 — 편집 명령이 명령을 낸 요소를 함께 넘김: 모드가 까닭을 창으로 보임). 개정 8(2026-12-23 — 모드의 gizmo 대상을 끄는 동안 Esc는 끌기를 되돌림). 개정 7(2026-12-23 — gizmo 대상이 자기에게 보일 gizmo의 모드를 정함). 개정 6(2026-12-23 — TNR11c 리뷰 반영: Selection을 떠날 때의 알림, 움직이는 기본 단축키. 모드가 고른 것을 Inspector에 보이는 `RequestInspect`). 개정 5(2026-12-23 — TNR11c 구현: 모드 명령과 콤보, Modes 패널과 탭, 이 셋의 단위 시험과 실제 셸 검사). 개정 4(2026-12-23 — TNR11b 구현: 숨긴 gizmo 부위, Tryout이 바뀐 알림, 편집 명령을 묻는 곳 하나, View Modes 메뉴에 항목 더하기). 개정 3(2026-12-23 — 모드가 자기 gizmo 대상을 주면 gizmo가 모드보다 먼저). 개정 2(2026-12-23 — 리뷰 반영: 모든 단추를 모드가 먼저 받음, 모드 전용 gizmo 대상, 커서, 켤 때 셸 재료, 레벨 닫기 순서, 누름·키의 주인). 개정 1(2026-12-23 — 첫 판, 지형 세션이 쓰고 구현한다). 결정 번호는 STD330부터 쓴다.
 
 ### 51.1 확인한 UE 5.8 사실
 
@@ -50,8 +50,8 @@
 - **STD332 모드 객체의 수명.** 처음 켤 때 만들고, 등록을 뗄 때까지 보관한다. 도구에서 고른 값이 모드를 바꿔도 남는다. `Enter`는 셸 재료 `PanelServices`를 받는다(편집 세션, 에셋, 설정, 알림). `Enter`가 실패하면 Selection으로 돌아가고 Error와 알림을 남긴다. 객체를 만들지 못하면 앞 모드가 남는다. 열린 레벨이 없으면 Selection 말고는 켤 수 없다(`NotReady`, 명령도 꺼진다).
 - **STD333 레벨이 바뀌면 Selection이다.** 레벨을 열거나 새로 만들거나 닫으면, 앞 World를 놓기 전에 활성 모드를 끝낸다. 자리는 레벨 세션 관찰자의 `OnLevelClosing`이다(새로 더한다). 이것은 편집 World 서비스의 `ended`보다 먼저다. 그래서 지형 병합 같은 서비스가 살아 있을 때 모드가 끝난다. 저장 물음은 이미 끝났으므로 `Exit`에서 문서를 새로 편집하지 않는다. 진행 중이던 누름은 물음 창이 뜰 때 이미 끝난다(초점을 잃는다). 새 레벨에서 다시 켜지 않는다(UE와 같다). 셸이 끝날 때는 창과 패널을 부수기 전에 Selection으로 돌아간다(`ShellExtensions::OnDetaching`).
 - **STD334 Tryout 중에도 모드는 남는다.** 입력도 준다. 모드는 `EditorModeManager::Block()`이 `None`이 아니면 편집하지 않고 그 까닭을 자기 화면에 보인다. 까닭은 `NoLevel`과 `Tryout`이다. 까닭이 바뀌면 관찰자의 `OnUpdateRequested`가 불린다. 모드마다 거절하는 방법이 다르므로 틀이 입력을 막지 않는다. 단, Tryout이 쓰는 키(Esc = Stop 등)는 모드보다 Tryout이 먼저다.
-- **STD335 입력은 모드가 먼저다.** 순서는 모드 → gizmo → picking → 카메라다. 왼쪽, 오른쪽, 가운데 단추 모두 그렇다. 지형은 Ctrl+Alt+오른쪽 끌기로 붓 크기를 바꾼다. 누름을 받은 쪽이 그 단추를 뗄 때까지 주인이다. 카메라를 끄는 중에 누른 키는 모드에 주지 않는다. 비행 키(WASD)와 도구 단축키가 겹치기 때문이다(UE는 준다).
-- **STD336 편집 명령은 모드에 먼저 묻는다.** 다섯 명령(Delete, Cut, Copy, Paste, Duplicate)이다. viewport, Modes 패널, Outliner 모두 묻는다. 넘기면 지금의 동작을 한다: Delete는 Strata의 `LevelSelection::Delete`이고, 나머지 넷은 Actor 복사가 생길 때까지 꺼져 있다. gizmo를 끄는 동안과 Tryout 중에는 묻지 않고 끈다.
+- **STD335 입력은 모드가 먼저다.** 순서는 모드 → gizmo → picking → 카메라다. 모드가 `GizmoTarget()`을 주는 동안만 gizmo가 모드보다 먼저다. 모드의 표시(새 지형의 테두리)가 gizmo 축과 겹치면 위에 그려진 gizmo를 잡아야 하기 때문이다. 왼쪽, 오른쪽, 가운데 단추 모두 그렇다. 지형은 Ctrl+Alt+오른쪽 끌기로 붓 크기를 바꾼다. 누름을 받은 쪽이 그 단추를 뗄 때까지 주인이다. 카메라를 끄는 중에 누른 키는 모드에 주지 않는다. 비행 키(WASD)와 도구 단축키가 겹치기 때문이다(UE는 준다).
+- **STD336 편집 명령은 모드에 먼저 묻는다.** 다섯 명령(Delete, Cut, Copy, Paste, Duplicate)이다. viewport, Modes 패널, Outliner 모두 묻는다. 넘기면 지금의 동작을 한다: Delete는 Strata의 `LevelSelection::Delete`이고, 나머지 넷은 Actor 복사가 생길 때까지 꺼져 있다. gizmo를 끄는 동안과 Tryout 중에는 묻지 않고 끈다. 묻고 실행하는 코드는 `LevelEditCommands` 하나이고 세 곳이 모두 이것을 쓴다.
 - **STD337 선택 막기는 선택 명령이 거른다.** 새로 고르려는 대상을 하나씩 모드에 묻고, 거부된 것만 뺀다. 화면과 Outliner는 모두 `EditCommands::Select`를 쓰므로 한 곳에서 거른다. 묻지 않는 것은 셋이다: 이미 고른 것을 빼기, 실행 취소, 새로 만든 Actor를 고르기(`WorldCommands` — 만든 쪽의 뜻이다). 고른 Actor를 따라 자기 대상을 바꾸는 모드(지형)는 문서의 선택을 구독한다.
 - **STD338 화면은 Modes 패널 하나다.** 패널 id는 `EditorModes`이고 탭 이름은 활성 모드의 것이다. 화면이 있는 모드를 켜면 열고, 끝내면 닫는다. 사용자가 탭을 닫아도 모드는 그대로이고 Window 메뉴로 다시 연다.
 - **STD339 화면 자리는 UE와 같다.** viewport 왼쪽의 닫힌 자리, 몫 0.23(0.3 ÷ 1.3)이다. 모드 콤보는 `Shell.MainToolBar`의 File 묶음과 Content 묶음 사이다. 하위 도구 묶음(UE integrated palette)은 모드 화면이 `SegmentedControl`로 직접 그린다.
@@ -90,6 +90,8 @@ public:
     virtual void OnHover(EditorViewportView&, const Optional<EditorViewportPointer>&) noexcept;
     virtual bool OnClick(EditorViewportView&, const EditorViewportClick&) noexcept;
     virtual bool OnMarquee(EditorViewportView&, const EditorViewportMarquee&) noexcept;
+    // OnClick이 받지 않은 클릭에 맞은 컴포넌트다(빈 곳이면 null). 받으면 Actor 선택은 없다.
+    virtual bool OnPicked(EditorViewportView&, const EditorViewportClick&, ObjectHandle) noexcept;
     virtual Optional<input::MouseCursor> Cursor(const EditorViewportView&,
                                                 const EditorViewportPointer&) const noexcept;
 
@@ -100,7 +102,8 @@ public:
     virtual EditorViewportGizmoTarget* GizmoTarget() noexcept;        // Actor 대신 움직일 것. 기본 없음
     virtual bool AllowsSelection(ObjectHandle actor) const noexcept;  // 기본 참
     virtual EditorModeEditState EditCommandState(EditorModeEdit) const noexcept;  // 기본 Skip
-    virtual void RunEditCommand(EditorModeEdit) noexcept;             // Process일 때만 온다
+    // Process일 때만 온다. from은 명령을 낸 요소다(창을 띄울 자리).
+    virtual void RunEditCommand(EditorModeEdit, const ui::Element& from) noexcept;
 
     virtual Result<void> AppendElements(const EditorViewportView&, SceneViewElements&) noexcept;
     virtual SharedPtr<const ui::CommandList> Commands() const noexcept;  // null이면 없음
@@ -112,7 +115,8 @@ public:
 - `EditorViewportPointer`에 단추 `button`과 펜 압력 `pressure`(없으면 1)를 더한다. 지금 UI는 마우스만 viewport에 주므로 압력은 늘 1이다. 펜 입력은 지형 TN7의 태블릿 지원 때 UI 쪽부터 더한다.
 - `EditorModeEditState`는 Skip(지금 동작을 한다), Process(모드가 한다), Halt(명령을 끈다)다.
 - `Tick`은 포인터를 주지 않는다. 누르고 있는 붓은 마지막으로 받은 포인터를 기억해 쓴다. 수정키도 `OnKey`로 온다.
-- `EditorViewportGizmoTarget`은 spline 점, 복사 영역, 새 지형의 자리를 gizmo로 움직이는 길이다. `Frame(좌표계)`, `AllowsPart`, `Begin(부위, 수정키)`, `Apply(시작 대비 변화)`, `End`, `Cancel`이 있다. gizmo의 모드 단축키, 좌표계, 가이드 그림은 레벨 viewport의 것을 같이 쓴다. Alt 누름도 `Begin`에 묻는다(복제 끌기).
+- `EditorViewportGizmoTarget`은 spline 점, 복사 영역, 새 지형의 자리를 gizmo로 움직이는 길이다. `Frame(좌표계)`, `ModeFor`, `AllowsPart`, `Begin(부위, 수정키)`, `Apply(시작 대비 변화)`, `End`, `Cancel`이 있다. gizmo의 모드 단축키, 좌표계, 가이드 그림은 레벨 viewport의 것을 같이 쓴다. Alt 누름도 `Begin`에 묻는다(복제 끌기). 한 가지로만 움직이는 대상(지형 경사로의 점)은 `ModeFor(viewport의 모드)`로 자기에게 보일 모드를 정한다. viewport의 모드는 바뀌지 않는다. `AllowsPart`가 거부한 부위는 그리지도 맞히지도 않는다(`EditorViewportGizmoState::hiddenParts`).
+- `EditorViewportModifiers`에 `super`(Windows 키, Mac Cmd)를 더한다. 모드가 Ctrl과 함께 눌린 다른 수정키를 가릴 수 있어야 한다.
 
 `EditorViewport/Modes/EditorModeManager.h`:
 
@@ -130,13 +134,16 @@ public:
     void SetBlockQuery(Delegate<EditorModeBlock()>&&) noexcept;
     EditorModeBlock Block() const noexcept;       // None, NoLevel, Tryout
     void RequestUpdate() noexcept;                // 다시 그리기와 Tick 여부 다시 보기
+    void TakeGizmoMode(EditorViewportGizmoMode) noexcept;  // 모든 viewport의 gizmo를 잠깐 바꾼다
+    void ReturnGizmoMode() noexcept;              // 바꾸기 전의 것으로
     Result<void> AddListener(EditorModeListener&) noexcept;
     void RemoveListener(EditorModeListener&) noexcept;
 };
 ```
 
-- 셸 재료와 까닭은 `LevelEditor` 모듈이 Startup에서 달고 Shutdown에서 뗀다. 셸 재료는 `ShellExtensions::Services()`(새로 더한다 — 패널 등록부가 쥔 `PanelServices`)다. 까닭은 셸 재료의 레벨 세션과 Tryout 상태로 정한다.
-- `EditorModeListener`는 다섯을 받는다: `OnModesChanged`(목록), `OnActiveModeLeaving`(끝내기 전 — 받은 누름, 키, hover를 끝낸다), `OnActiveModeChanged(previous)`, `OnUpdateRequested`, `OnModeActivationFailed`(실패 알림을 띄운다).
+- 셸 재료와 까닭은 `LevelEditor` 모듈이 Startup에서 달고 Shutdown에서 뗀다. 셸 재료는 `ShellExtensions::Services()`(새로 더한다 — 패널 등록부가 쥔 `PanelServices`)다. 까닭은 셸 재료의 레벨 세션과 Tryout 상태로 정한다. Tryout이 시작되고 끝난 것은 `ShellTryoutState::OnChanged()`로 듣는다. 셸은 프레임 갱신 끝에 값이 바뀌었을 때만 부른다.
+- `EditorModeListener`는 여섯을 받는다: `OnModesChanged`(목록), `OnActiveModeLeaving`(끝내기 전 — 받은 누름, 키, hover, gizmo 끌기를 끝낸다. Selection을 떠날 때도 오고 그때 모드는 null이다. 다음 모드의 `Enter`보다 먼저다), `OnActiveModeChanged(previous)`, `OnUpdateRequested`, `OnGizmoModeTaken`, `OnModeActivationFailed`(실패 알림을 띄운다).
+- **gizmo 모드.** 모드는 `EditorViewportView::GizmoMode()`로 그 화면의 gizmo 모드를 읽는다(gizmo가 없는 화면은 빈 값). 고른 것에 따라 쓸 만한 gizmo가 다르면 `TakeGizmoMode`로 바꾼다. viewport마다 바꾸기 전의 모드를 기억하고 `ReturnGizmoMode`가 되돌린다. 바꾼 채로 또 바꾸면 처음 것을 그대로 기억하고, 사용자가 그사이 다른 모드로 갔으면 그것이 처음이 된다. gizmo를 끄는 중인 viewport는 두 부름을 무시한다. 활성 모드가 바뀌면 기억을 잊는다. 첫 사용자는 지형의 Splines 도구다(UE `LandscapeSplineSelection.cpp:36–110`).
 - 토큰을 놓으면 그 모드가 켜져 있을 때 Selection으로 돌아간 뒤 객체를 부순다.
 - 모드의 함수 안에서 `Activate`를 불러도 된다(예: Esc로 모드 끝내기). 바꾸기는 그 함수가 끝난 뒤에 한다. 부르는 쪽은 `EditorModeCall` 범위 안에서 모드의 입력 함수를 부르고, 가장 바깥 범위가 끝날 때 마지막 요청 하나만 한다. `Enter`, `Exit`, 관찰자 알림 안의 `Activate`는 `Busy`다. 모드의 함수 안에서 자기 토큰을 놓거나 레벨을 닫으면 Fatal이다.
 - 소유 스레드(셸 UI 스레드) 전용이다.
@@ -153,34 +160,40 @@ public:
 | 입력 | 순서 |
 |---|---|
 | 키 | Tryout 키(세션 중) → 모드 `OnKey` → 모드 명령 목록 → 비행 키 → viewport 명령 목록 |
-| 누름 | 모드 → gizmo(왼쪽) → 사각형·클릭 후보 → 카메라 |
+| 누름 | 모드 → gizmo(왼쪽) → 사각형·클릭 후보 → 카메라. 모드의 gizmo 대상이 있으면 gizmo(왼쪽) → 모드 |
 | 끌기·뗌·잃음 | 누름을 받은 쪽만 |
-| hover·커서 | 모드 → gizmo |
-| 클릭·사각형 | 모드 → picking |
+| hover·커서 | 모드 → gizmo. 모드의 gizmo 대상이 있으면 gizmo → 모드 |
+| 클릭 | 모드 `OnClick` → picking(다음 프레임들) → 모드 `OnPicked` → Actor 선택 |
+| 사각형 | 모드 → picking |
 
 - **누름의 주인.** 누름을 받은 쪽(모드 또는 gizmo)을 적어 둔다. 모드가 바뀌면 끝나는 모드에 `OnPressLost`를 주고, gizmo 끌기 중이었으면 지금 값으로 닫는다(UE도 전환할 때 끌기를 끝낸다). 그 뒤 단추를 뗄 때까지 끌기와 뗌은 아무에게도 주지 않는다.
 - **키의 주인.** 모드가 바뀌면 쥔 키의 뗌을 끝나는 모드에 준다. 그 키를 실제로 뗄 때까지 되풀이와 뗌은 버린다. 새 모드가 앞 모드의 키를 받지 않는다.
-- **gizmo 끌기 중.** 모드의 키, 모드의 명령, 편집 명령을 모두 막는다. 그 편집이 gizmo의 Transaction에 섞이기 때문이다(Strata 44장과 같은 규칙).
+- **gizmo 끌기 중.** 모드의 키, 모드의 명령, 편집 명령을 모두 막는다. 그 편집이 gizmo의 Transaction에 섞이기 때문이다(Strata 44장과 같은 규칙). 끌기 전에 쥔 키의 되풀이도 막고 뗌만 준다. Esc만 다르다: 모드의 gizmo 대상을 끄는 중이면 그 끌기를 되돌리고, 단추를 뗄 때까지 버린다(모드에는 주지 않는다).
+- **끌기 중에 편집이 막힐 때.** 모드의 gizmo 대상을 끄는 중에 `Block()`이 `None`이 아니게 되면(Tryout 시작) 끌기를 되돌리고, 단추를 뗄 때까지 버린다. 선택을 끄는 것은 셸이 레벨 문서에서 거두지만 모드의 대상은 자기 문서를 쓰기 때문이다. 알림이 오기 전의 걸음도 하나씩 본다.
+- **클릭에 맞은 것(개정 12).** picking은 GPU가 하므로 답이 몇 프레임 뒤에 온다. 모드가 `OnClick`에서 받지 않으면 요청하고, 답이 오면 `OnPicked`에 먼저 묻는다. 맞은 컴포넌트를 그대로 준다: `Actor::PickTarget`(42.9절 4)으로 바꾸기 전이고, 지워지는 중인 것은 빈 곳이다. 그사이 모드가 한 번이라도 바뀌었으면 묻지 않고 보통 선택을 한다. 렌더가 요청을 거부했거나 답을 잃었으면 아무 일도 없다. UE의 `HandleClick`은 누른 자리에서 바로 hit proxy를 읽어 한 번에 준다.
 - `UsesTransformGizmo`가 거짓이고 `GizmoTarget`이 없으면 gizmo를 그리지도, 맞히지도 않는다.
 - **장면 위 표시.** 격자 → 모드 → gizmo 순서로 낸다. 모드가 실패하면 같은 오류는 한 번만 Error로 남기고 gizmo는 그대로 그린다.
-- **Tick.** 레벨 viewport 패널이 돌린다. `NeedsTick`이 참이면 프레임 타이머를 건다. 입력을 준 뒤, Tick 뒤, `OnUpdateRequested` 때 다시 본다. 거짓이면 타이머를 놓아 편집기가 쉴 때 프레임을 돌리지 않는다. viewport가 여럿이면 지금 viewport(`LevelViewportTracker`)만 Tick한다.
+- **Tick.** 레벨 viewport 패널이 돌린다. `NeedsTick`이 참이면 프레임 타이머를 건다. 입력을 준 뒤, Tick 뒤, `OnUpdateRequested` 때 다시 본다. 거짓이면 타이머를 놓아 편집기가 쉴 때 프레임을 돌리지 않는다. viewport가 여럿이면 지금 viewport(`LevelViewportTracker`)만 Tick한다. 지금 viewport가 바뀌면 추적기가 앞뒤 패널에 알려 타이머를 옮긴다.
 - **다시 그리기.** 모드가 바뀌거나, 누름과 키를 받거나, `RequestUpdate`가 오면 다시 그린다(Realtime이 꺼져 있어도). hover는 잦으므로 모드가 표시를 바꿨을 때만 `view.RequestRedraw()`를 부른다.
+
+- **View Modes 메뉴.** 레벨 편집기는 이름 붙은 메뉴 `LevelEditor.Viewport.ViewModes`(`LevelViewportViewModesMenuName`)를 등록한다. View Modes 콤보는 자기 항목 뒤에 이 메뉴를 채운다. 기능 모듈은 셸의 `Menus()`로 여기에 묶음과 항목을 더한다. 첫 사용자는 지형의 Visualizers다(지형 7.9.7절).
 
 ### 51.6 명령과 콤보
 
 - 명령 셋 `LevelEditor.Modes`는 `LevelEditor` 모듈이 만든다. 모드마다 명령 하나이고 글은 모드 이름, 설명은 "Activate Mode: {0}", 묶음은 "Editor Modes"다. 기본 단축키는 목록 순서대로 Shift+1…Shift+9이고 열째부터는 없다. 부모 셋은 `Strata.Generic`이다.
-- 모드 목록이 바뀌면 셋과 명령 목록을 새로 만든다. 앞의 셋을 먼저 뗀다. 사용자가 고친 단축키는 명령 id로 남는다(51.2절).
-- 이 명령은 주 창 어디서든 듣는다. `ShellExtensions::RegisterWindowCommands(SharedPtr<ui::CommandList>, ModuleLease) → ShellExtensionToken`을 더한다. 셸이 창을 만들면 걸고 끝나면 뗀다. 목록을 새로 만들 때는 앞 목록의 토큰을 먼저 놓고 명령 셋을 부순다. 떼어 낸 창의 viewport는 그 창의 초점 경로가 듣는다(패널의 명령 목록에도 같은 명령을 잇는다). 글자 입력 칸은 키를 먼저 받으므로 Shift+1은 글자로 들어간다.
-- 콤보는 메뉴 `LevelEditor.ModesMenu`를 여는 SubMenu 항목이다. 글은 "{0} Mode", 아이콘은 활성 모드의 것이다. 글이 보이는 칸 스타일을 쓴다(44.4.1절 `styleName`). 활성 모드가 바뀌면 항목을 다시 등록해 툴바를 새로 짓는다.
-- 메뉴는 동적 묶음이다. 열 때마다 `LevelEditor` 모듈이 자기 명령 목록으로 모드 명령을 넣고 활성 모드에 라디오 표시를 한다. 셸이 채울 때 쓰는 명령 목록에는 이 명령이 없기 때문이다.
-- 콤보 묶음 이름은 `ShellToolBarModesSection`("EditorModes")이다.
+- 모드 목록이 바뀌면 셋과 명령 목록을 새로 만든다. 앞의 셋을 먼저 뗀다. 사용자가 고친 단축키는 명령 id로 남는다(51.2절). 기본이 목록의 자리에서 나오므로 사용자가 고른 키가 잠깐 기본과 같아질 수 있다. 그래도 지우지 않는다(`CommandSet::SetDefaultsMove`).
+- 이 명령은 주 창 어디서든 듣는다. `ShellExtensions::RegisterWindowCommands(SharedPtr<ui::CommandList>, ModuleLease) → ShellExtensionToken`을 더한다. 셸이 창을 만들면 걸고 끝나면 뗀다. 목록을 새로 만들 때는 앞 목록의 토큰을 먼저 놓고 명령 셋을 부순다. 떼어 낸 창에서는 레벨 viewport 패널이 받지 않은 키를 `LevelModeCommands::Process`에 준다. Outliner, Inspector, Modes 패널은 받지 않은 키를 지금 viewport에 넘기므로(37.17절) 같은 길로 닿는다. 글자 입력 칸은 키를 먼저 받으므로 Shift+1은 글자로 들어간다.
+- 콤보는 메뉴 `LevelEditor.ModesMenu`를 여는 SubMenu 항목이다. 글은 "{0} Mode", 아이콘은 활성 모드의 것이다. 주 툴바는 글을 숨기므로 이 칸만 글을 보인다(`MenuEntryDesc::showLabel` → `ToolBarBuilder::SetNextBlockLabelVisibility`). 칸 스타일은 `Toolbar.EditorModes`다(44.4.1절 `styleName`). UE처럼 바탕이 있는 보통 콤보이고 아이콘 16, 글과의 사이 6, 좌우 10이다. 활성 모드가 바뀌면 항목을 다시 등록해 툴바를 새로 짓는다.
+- 메뉴는 동적 묶음이다. 열 때마다 `LevelEditor` 모듈이 자기 명령 목록으로 모드 명령을 넣고 활성 모드에 라디오 표시를 한다. 셸이 채울 때 쓰는 명령 목록에는 이 명령이 없기 때문이다. 메뉴 줄은 명령 셋과 목록을 함께 쥔다. 메뉴가 열린 동안 모드 목록이 바뀌어도 줄이 가리키는 목록이 남고, 사라진 모드의 줄은 아무 일도 하지 않는다.
+- 콤보 묶음 이름은 `ShellToolBarModesSection`("EditorModes")이다. 셸이 File과 Content 사이에 선언하고, 비어 있으면 툴바에 아무것도 남지 않는다.
 
 ### 51.7 Modes 패널
 
 - `EditorModesPanel`(LevelEditor)은 활성 모드가 만든 화면 하나를 담는다. 모드가 바뀌면 다음 프레임에 `MakePanel`로 바꿔 끼운다. 화면의 단추가 모드를 바꿔도 그 단추가 자기 이벤트 중에 부서지지 않는다. 등록이 빠질 때는 `OnModesChanged`에서 바로 뗀다(모듈 코드가 내려간다). 모드 객체는 그 알림이 끝난 뒤에 부서진다. 실패하면 Error를 남기고 그 까닭을 글로 보인다.
-- 패널 안에서 받지 않은 키는 모드 명령 목록이 먼저 듣고, 편집 명령 다섯은 STD336대로 모드에 묻는다.
+- 패널 안에서 받지 않은 키는 모드 명령 목록, 편집 명령 다섯(STD336대로 모드에 묻는다), 지금 레벨 viewport의 차례로 듣는다. gizmo를 끄는 동안은 모드 명령을 실행하지 않는다. Tryout 키는 창이 받도록 넘긴다.
+- **모드가 고른 것의 속성.** 레벨 선택이 아닌 것(지형의 고른 component 등)은 `EditorLevelSession::RequestInspect(objects)`로 Inspector에 보인다(UE `FPropertyEditorModule::UpdatePropertyViews` — `LandscapeEdModeComponentTools.cpp:118–122`). 잠기지 않은 Inspector마다 그 객체의 속성을 보이고, 소유 Actor가 하나면 컴포넌트 트리에서 그 줄들을 고른 것으로 표시한다. Actor나 컴포넌트가 하나도 없으면 나머지 객체(지형의 edit layer 같은 하위 객체)의 속성을 트리 없이 보인다. 레벨 선택은 바꾸지 않으므로 undo에 남지 않는다. 다음에 레벨 선택이 바뀌면 Inspector는 그 선택을 보인다. 컴포넌트 트리에서 레벨 선택과 같은 줄을 고른 때도 그렇다. 빈 목록이면 지금 레벨 선택으로 돌아간다. UE는 이때 빈 Details를 보이지만, Rocks는 고른 Actor가 있는데 Inspector가 비어 있지 않게 한다.
 - 활성 모드에 화면이 없으면 "This mode has no settings."를 보인다. 사용자가 Selection에서 Window 메뉴로 패널을 열었을 때다.
-- 모드를 켜면 `ShellExtensions::OpenPanel`, Selection으로 돌아가면 `ClosePanel`을 부른다. 화면이 없는 모드로 바뀌어도 닫는다.
+- 패널 등록과 열고 닫기는 `EditorModesTab`이 한다. 처음 자리는 viewport 왼쪽이고 폭의 몫은 0.23이다. 모드를 켜면 `ShellExtensions::OpenPanel`, Selection으로 돌아가면 `ClosePanel`을 부른다. 화면이 없는 모드로 바뀌어도 닫는다.
 - 탭 이름을 바꾸려고 `PanelRegistry::SetTitle(id, Text)`와 `ShellExtensions::SetPanelTitle`을 더한다. 열려 있는 탭은 바로 바뀐다. Window 메뉴와 떼어 낸 창 제목은 "Modes" 그대로다. 탭 아이콘은 넣지 않는다. 셸의 다른 패널 탭도 아이콘이 없다.
 - Window › Reset Layout은 이 패널을 닫는다. 모드는 그대로이고 Window 메뉴로 다시 연다(사용자가 탭을 닫은 것과 같다).
 - 다음 실행은 Selection으로 시작하므로 이 패널을 열린 채로 되살리지 않는다. `PanelExtension::transient`를 더한다. 셸은 끝낼 때 배치를 저장하기 전과 저장한 배치를 되살린 뒤에 transient 패널을 닫는다. 뒤의 것은 메뉴 Save Layout이 열린 상태로 저장한 배치 때문이다. 처음 열리는 자리는 등록 때 정한다(`SetClosedPlace` — 20.12절 STD168). 사용자가 옮긴 뒤 닫혔으면 옮긴 자리에 다시 열린다(독 영역이 닫힐 때 자리를 기억한다).
@@ -206,20 +219,25 @@ public:
 - **LevelEditor 단위 시험**
   - 입력 순서: 모드가 받으면 gizmo와 picking이 모름, 받지 않으면 지금과 같음, Tryout 키가 먼저, gizmo 끌기 중 키와 편집 명령 막힘.
   - 주인: 누름 중과 gizmo 끌기 중에 모드가 바뀔 때, 그 뒤의 끌기와 뗌이 버려짐, 쥔 키.
-  - gizmo 대상: 모드의 대상으로 그리고 끎, `AllowsPart`, `Begin` 거부, `Apply` 실패는 `Cancel`.
+  - 맞은 것(`OnPicked`): 원래 컴포넌트와 빈 곳, 받으면 선택이 그대로, 받지 않으면 보통 선택, 사각형은 묻지 않음, 기다리는 동안 모드가 바뀌었다 돌아와도 묻지 않음, 거부와 잃음.
+  - gizmo 모드: 바꾸고 되돌리기, 거듭 바꾸기, 사용자가 그사이 바꾼 때, 끄는 중의 무시, 모드가 바뀐 뒤의 잊기.
+  - gizmo 대상: 모드의 대상으로 그리고 끎, 모드와 겹친 자리는 gizmo가 받음, `ModeFor`, `AllowsPart`, `Begin` 거부, `Apply` 실패는 `Cancel`.
   - Tick: 타이머를 걸고 놓음, 지금 viewport만, `RequestUpdate`. Realtime이 꺼진 채 hover로 다시 그림.
   - 명령: 단축키 배정(아홉 개까지), 목록이 바뀔 때 사용자 단축키 유지, 편집 명령의 Skip·Process·Halt(viewport, Outliner, 패널).
   - 패널: `MakePanel` 실패의 글, 설정이 없는 모드의 글, 탭을 닫아도 모드가 남음, 열린 채 등록을 뗌.
 - **셸 단위 시험**: transient 패널은 저장 전과 되살린 뒤에 닫히고, 다시 열면 닫힌 자리에 열린다. `SetTitle`은 열린 탭의 글을 바꾸고 Window 메뉴 이름은 그대로 둔다. 창 명령은 창에 붙은 동안만 듣는다. `OnDetaching`에서는 셸 재료가 살아 있다.
-- **셸 self-test**: 시험 모드 하나를 등록한다. 콤보 글과 아이콘, 메뉴에 모드가 나오고 라디오 표시가 맞음, Shift+2로 켜기, Modes 패널이 viewport 왼쪽에 열림, 탭 이름, Selection으로 돌아가면 닫힘을 본다. 캡처 `EditorModes.ppm`을 직접 확인한다.
+- **셸 self-test**
+  - 툴바: 콤보가 File 다음이고 글을 보임. 메뉴의 첫 줄이 Selection이고 켜짐 표시가 맞음, 레벨이 없으면 나머지가 꺼짐. 캡처 `ToolBarModesMenu.ppm`.
+  - 레벨 viewport의 검사: 시험 모드 하나를 등록해 Shift+2로 켜고, Modes 패널이 viewport 왼쪽에 열림, Shift+1로 돌아가면 닫힘, 등록을 놓으면 명령이 사라짐을 본다. 캡처 `EditorModes.ppm`. Modes 패널의 검사로 두지 않는 까닭은 Selection으로 돌아갈 때 그 탭이 닫히기 때문이다.
+  - 두 캡처는 직접 확인한다.
 
 ### 51.10 단계
 
 | 단계 | 내용 | 확인 |
 |---|---|---|
 | TNR11a | `EditorViewport/Modes`(모드, 관리자, 토큰, 관찰자), `EditorViewportKey`, 모든 단추와 키와 커서 hook, `EditorViewportGizmoTarget`, `OnLevelClosing`, 셸 확장(`Services`, `OnDetaching`, 창 명령, transient, 탭 이름) | EditorTests `EditorModes_*`, `EditorViewportView_*` |
-| TNR11b | `LevelEditorModuleApi`, 입력 순서와 주인, gizmo 대상, Tick, 장면 표시, 편집 명령, 선택 거르기, 레벨 바뀜. Strata의 viewport 키 변경을 병합한 뒤에 한다 | LevelEditor 시험 |
-| TNR11c | 모드 명령 셋, 콤보, Modes 패널. Selection의 아이콘은 viewport 툴바의 `Viewport/Select`를 같이 쓴다 | 셸 self-test와 캡처 |
+| TNR11b | `LevelEditorModuleApi`, 입력 순서와 주인, gizmo 대상, Tick, 장면 표시, 편집 명령, 선택 거르기, 레벨 바뀜. Strata의 viewport 키 변경을 병합한 뒤에 한다 | EditorTests `LevelViewportMode_*`, `LevelEditorModes_*` |
+| TNR11c | 모드 명령 셋, 콤보, Modes 패널. Selection의 아이콘은 viewport 툴바의 `Viewport/Select`를 같이 쓴다 | EditorTests `LevelModeCommands_*`, `EditorModesPanel_*`, 셸 self-test와 캡처 |
 
 지형 TN6a가 바로 이 위에 `TerrainEditMode`를 등록한다.
 

@@ -18,6 +18,13 @@ ROCKS_SHADER_TYPE_NAME(PolyteRasterHardwarePixelType, "PolyteRasterHardwarePixel
 ROCKS_SHADER_TYPE_NAME(PolyteMaterialClusterCountComputeType, "PolyteMaterialClusterCountCompute");
 ROCKS_SHADER_TYPE_NAME(PolyteMaterialClusterArgsComputeType, "PolyteMaterialClusterArgsCompute");
 ROCKS_SHADER_TYPE_NAME(PolyteMaterialClusterListComputeType, "PolyteMaterialClusterListCompute");
+// 변위 섹션의 삼각형을 나눈다(9.4절).
+ROCKS_SHADER_TYPE_NAME(PolyteTessellateClustersComputeType, "PolyteTessellateClustersCompute");
+ROCKS_SHADER_TYPE_NAME(PolyteTessellateArgsComputeType, "PolyteTessellateArgsCompute");
+ROCKS_SHADER_TYPE_NAME(PolyteTessellateTrianglesComputeType, "PolyteTessellateTrianglesCompute");
+ROCKS_SHADER_TYPE_NAME(PolyteTessellateSplitComputeType, "PolyteTessellateSplitCompute");
+ROCKS_SHADER_TYPE_NAME(PolyteTessellateRowsComputeType, "PolyteTessellateRowsCompute");
+ROCKS_SHADER_TYPE_NAME(PolyteTessellateListComputeType, "PolyteTessellateListCompute");
 // 머티리얼이 깊이를 정하는 섹션을 그리는 머티리얼 셰이더 타입이다(정점 입력 Polyte만 — 5.7절).
 ROCKS_SHADER_TYPE_NAME(PolyteMaterialRasterVertexType, "PolyteMaterialRasterVertex");
 ROCKS_SHADER_TYPE_NAME(PolyteMaterialRasterPixelType, "PolyteMaterialRasterPixel");
@@ -52,12 +59,15 @@ ROCKS_SHADER_TYPE_NAME(PolyteFallbackVertexType, "PolyteFallbackVertex");
 ROCKS_SHADER_TYPE_NAME(PolyteFallbackPixelType, "PolyteFallbackPixel");
 
 inline constexpr char PolyteSceneName[] = "polyteScene";
+inline constexpr char PolyteSkinName[] = "polyteSkin";
 inline constexpr char PolyteCandidatesName[] = "polyteCandidates";
 inline constexpr char PolyteViewsName[] = "polyteViews";
 inline constexpr char PolytePagesName[] = "polytePages";
 inline constexpr char PolyteHierarchyName[] = "polyteHierarchy";
 inline constexpr char PolyteMeshesName[] = "polyteMeshes";
 inline constexpr char PolyteLeavesName[] = "polyteLeaves";
+inline constexpr char PolyteInstanceGroupsName[] = "polyteInstanceGroups";
+inline constexpr char PolyteInstanceCustomDataName[] = "polyteInstanceCustomData";
 inline constexpr char PolyteStateName[] = "polyteState";
 inline constexpr char PolyteNodesName[] = "polyteNodes";
 inline constexpr char PolyteClustersName[] = "polyteClusters";
@@ -77,6 +87,9 @@ inline constexpr char PolyteBinRemapName[] = "polyteBinRemap";
 inline constexpr char PolyteBinStateName[] = "polyteBinState";
 inline constexpr char PolyteBinStateReadName[] = "polyteBinStateRead";
 inline constexpr char PolyteBinArgumentsName[] = "polyteBinArguments";
+inline constexpr char PolyteTessellationName[] = "polyteTessellation";
+inline constexpr char PolyteTessellationReadName[] = "polyteTessellationRead";
+inline constexpr char PolyteDisplacementName[] = "polyteDisplacement";
 inline constexpr char PolyteTileListName[] = "polyteTileList";
 inline constexpr char PolyteFallbackBoxesName[] = "polyteFallbackBoxes";
 inline constexpr char PolyteFallbackCameraName[] = "polyteFallbackCamera";

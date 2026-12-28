@@ -2,7 +2,7 @@
 
 ## 3.1 담는 자리
 
-`StaticMesh`에 `polyte`(`StaticMeshPolyte`, 비어 있을 수 있음)를 둔다. 거리장·카드와 같은 자리, 같은 방식이다. 에디터 패키지에서는 늘 비어 있고 쿠킹이 채운다.
+`StaticMesh`와 `SkeletalMesh`(8.4절)에 `polyte`(`MeshPolyte`, 비어 있을 수 있음)를 둔다. 거리장·카드와 같은 자리, 같은 방식이다. 에디터 패키지에서는 늘 비어 있고 쿠킹이 채운다.
 
 | 부분 | 자리 | 내용 |
 |---|---|---|
@@ -11,7 +11,7 @@
 | 루트 page | 패키지 안 bulk, page마다 하나 | 늘 상주하는 page. 루트 묶음부터 넓이 우선으로 채운다 |
 | 스트리밍 page | 옆 파일(sidecar) bulk, page마다 하나 | 요청할 때 읽는다 |
 
-읽기는 두 단계로 검사한다. 로드 때 `ValidateStaticMeshPolyte`가 수와 크기를 본다. 내용은 쓰는 쪽이 열 때 본다: 표는 `PolyteTablesView::Open`, page는 `PolytePageView::Open`이다. 둘 다 모든 번호와 구간을 확인하므로 연 뒤의 읽기는 실패하지 않는다. 맞지 않으면 `CorruptData`다.
+읽기는 두 단계로 검사한다. 로드 때 `ValidateMeshPolyte`가 수와 크기를 본다. 내용은 쓰는 쪽이 열 때 본다: 표는 `PolyteTablesView::Open`, page는 `PolytePageView::Open`이다. 둘 다 모든 번호와 구간을 확인하므로 연 뒤의 읽기는 실패하지 않는다. 맞지 않으면 `CorruptData`다.
 
 장치가 없는 프로필(서버)에는 쿠킹하지 않는다. 대상 프로필의 `polyte`가 켬·끔이다. 필드의 기본값은 끔이고 엔진의 Windows 프로필은 켬이다(PY9d부터). 켜면 두 가지가 달라진다. Polyte를 켠 메시(`VirtualGeometrySettings::enabled`, 기본 끔)는 LOD 0이 줄인 대체 메시가 되고, StaticMesh에 쓰는 머티리얼은 모두 Polyte pass의 셰이더를 더 컴파일한다(6.2.3절). Polyte 메시가 하나도 없는 프로젝트는 자기 프로필에서 `"polyte": false`로 꺼서 셰이더 컴파일을 줄인다. D3D11만 쓰는 프로필도 켤 이유가 없다.
 
@@ -54,6 +54,7 @@ cluster 머리는 uint4 여섯(96 byte)이다: 개수·비트 수·offset, 위�
 - 아래 cluster의 최소 LOD 오차, 최대 부모 LOD 오차(half 2개, 둘 다 cluster 머리와 같은 올림). 더 자세한 것이 없는 cluster는 최소 오차에 0으로 센다. 오차와 관계없이 그리기 때문이다
 - 내부 노드면 자식 노드 번호, 잎이면 cluster 시작과 수, page 범위
 - 잎의 cluster 시작은 page가 올라올 때 CPU가 채운다. 비어 있으면 "아직 없음"이다
+- 스킨 메시면 아래 cluster가 쓰는 본의 목록(8.3절)
 
 트리는 단계마다 따로 만든 뒤 단계 트리들을 한 루트 아래에 묶는다(`NB/Encode/NaniteEncodeHierarchy.cpp`). 단계마다 따로 만들어야 오차 범위가 좁아 일찍 끊긴다. 노드 수는 메시마다 65536개 이하다.
 
@@ -79,7 +80,7 @@ cluster 머리는 uint4 여섯(96 byte)이다: 개수·비트 수·offset, 위�
 
 ## 3.6 쿠킹 단계와 너겟
 
-정적 메시 쿠킹의 4b단계다. 거리장·카드 다음, 화면 크기 앞이다. 프로필의 `polyte`와 메시의 `virtualGeometry.enabled`가 모두 참일 때만 한다.
+정적 메시 쿠킹의 4b단계다. 거리장·카드 다음, 화면 크기 앞이다. 프로필의 `polyte`와 메시의 `virtualGeometry.enabled`가 모두 참일 때만 한다. 굽는 변위가 있는 메시는 프로필과 상관없이 한다(9.8.4절).
 
 1. LOD 0 빌드 결과(정점 순서를 바꾸기 전)를 입력으로 받는다. LOD 너겟이 적중해 빌드 결과가 없고 Polyte 너겟이 미적중이면 LOD 0만 다시 빌드한다.
 2. 계층을 만들고, `keepPercentTriangles`·`trimRelativeError`가 정하면 자르고, 인코딩하고, 대체 메시를 만든다.
@@ -94,5 +95,6 @@ cluster 머리는 uint4 여섯(96 byte)이다: 개수·비트 수·offset, 위�
 | `PolyteTooManyMaterials` | 한 cluster에 섹션이 64개를 넘는다 |
 | `PolyteTooLarge` | page나 노드가 65536개를 넘거나(0), 위치를 격자에 담을 수 없다(1) |
 | `PolyteUnreducible` | 가장 거친 단계에 cluster가 64개보다 많이 남았다. 만들기는 한다. 떨어진 조각이 많아 멀리서도 비싸다 |
+| `PolyteDisplacement` | 빌드할 때 굽는 변위(9.8절)의 경고다. setting 0은 `trimRelativeError`가 0이라 밀지 않음, 1은 높이 텍스처의 sRGB가 켜져 있음, 2는 삼각형이 한도에 이르러 목표 오차 전에 멈춤, 3은 Polyte를 만들 수 없어 밀지 못함 |
 
 `shapePreservation`이 `Voxelize`이면 아직 `PreserveArea`로 만들고 로그에 남긴다(PY11+).

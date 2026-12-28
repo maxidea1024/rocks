@@ -25,7 +25,7 @@
 namespace rocks::render {
 
 // 복사한 프레임 하나다.
-struct RenderSparseVolumeTextureFrame {
+struct ROCKS_RENDERER_API RenderSparseVolumeTextureFrame {
     explicit RenderSparseVolumeTextureFrame(Allocator& allocator) noexcept;
 
     IntVec3 pageTableResolution;

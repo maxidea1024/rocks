@@ -142,7 +142,7 @@ struct EditConditionTarget {
 - **열거자 이름 토큰:** `::` 뒤는 `[A-Za-z0-9_]+`를 이름으로 읽는다(숫자로 시작하는 열거자 도구 이름 `8BitData` — `Specifiers.IsEnumToolName`이 받는다). 열거자는 도구 이름(ToolPrefix 없이)으로만 찾는다.
 - **enum 리터럴의 타입 이름**은 상대 필드 enum의 도구 이름, C++ 정규 이름(`rocks::LightMode`), 한정하지 않은 C++ 이름(`LightMode`) 셋 중 하나다. Flags enum은 `&`만 받는다(`==`는 오류). 값이 0인 열거자와의 비트 시험은 늘 거짓이라 오류다.
 - **대상 필드:** 컨테이너(배열·Map·Set·Optional·정적 배열)·struct·문자열 필드는 식에 쓸 수 없다. 자기 자신을 가리키는 식은 오류다(RMC3411 — 거짓이 되면 다시 켤 수 없다).
-- **`NoInlineToggle`**은 `EnableIf`가 있는 필드에만 쓴다. `EnableIf`가 `InlineToggle` bool 하나만 가리키는 필드에 `NoInlineToggle`을 쓰면 그 bool을 편집할 곳이 없으므로 오류다(RMC3413).
+- **`NoInlineToggle`**은 `EnableIf`가 있는 필드에만 쓴다. 그 행에는 `InlineToggle` bool의 체크 상자가 없다. 같은 bool 하나만 가리키는 다른 필드가 체크 상자를 보이면 함께 쓸 수 있다(UE `HideEditConditionToggle` — Flatten 목표 높이와 그 격자 설정). `InlineToggle` bool을 보이는 필드가 하나도 없으면 편집할 곳이 없으므로 오류다(RMC3413, bool 자리에 난다). `EditScope`가 맞아야 하는 규칙은 체크 상자를 보이는 필드에만 있다.
 - **`InlineToggle` bool 자신**에는 `EnableIf`·`ShowIf`를 쓸 수 없다(행이 숨으므로 뜻이 없다 — RMC3413).
 - **상속 필드:** 식은 필드를 선언한 타입(기반 포함) 기준으로 푼다. 파생 모듈은 descriptor의 원문(`editor.enableIf`·`showIf` — descriptor 18)을 같은 규칙으로 다시 컴파일해 같은 표를 낸다(필드·함수·열거자 ID와 값은 descriptor에서 온다).
 - **원문 한도:** 256 byte(`MaxEditConditionBytes`), 제어 문자 없음. 넘으면 RMC3410이다. 표 길이 64 초과는 RMC3412다.

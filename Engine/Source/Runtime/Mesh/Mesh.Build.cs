@@ -27,6 +27,6 @@ public sealed class Mesh : EngineModuleRules
     // mesh compares its pages with (Docs/Design/Polyte section 3.2).
     protected override IReadOnlyList<string> PrivateIncludeDirectories(BuildContext context) => [context.PathInRoot("Engine/Shaders")];
 
-    // PolyteData: the tables and page reader of the cooked Polyte data (StaticMeshPolyte).
-    protected override string[] PublicDependencies => ["PolyteData", "ObjectRuntime", "CoreTypeBindings", "AssetRuntime", "Collision", "PhysicsAssets", "MeshSource", "Material", "GraphicsTypes", "Animation"];
+    // PolyteData: the tables and page reader of the cooked Polyte data (MeshPolyte).
+    protected override string[] PublicDependencies => ["PolyteData", "ObjectRuntime", "CoreTypeBindings", "AssetRuntime", "Collision", "PhysicsAssets", "MeshSource", "Material", "Texture", "GraphicsTypes", "Animation"];
 }

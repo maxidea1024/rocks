@@ -6,6 +6,7 @@
 #include "Physics/RagdollSettings.h"
 #include "RenderLodSettings.h"
 #include "Rendering/PostProcessDefaultSettings.h"
+#include "Rendering/ShadowSettings.h"
 #include "Rendering/SparseVolumeStreamingSettings.h"
 
 namespace rocks {
@@ -41,10 +42,43 @@ namespace render_lod_settings {
 
 constinit CVar<int32> ForceLodVar =
     cvar::Var("render.force_lod", DefaultForceLod)
-        .Help("Forces every synced mesh to this LOD when 0 or greater; -1 disables (UE "
-              "r.ForceLOD).");
+        .Help("Forces static meshes, synced meshes and terrain to this LOD when 0 or greater; -1 "
+              "disables (UE r.ForceLOD).");
+
+constinit CVar<float> StaticMeshDistanceScaleVar =
+    cvar::Var("render.static_mesh.lod_distance_scale", DefaultStaticMeshDistanceScale)
+        .Help("Scale of the distance used to select static mesh LODs; 2 switches at half the "
+              "distance (UE r.StaticMeshLODDistanceScale).");
+
+constinit CVar<float> SkeletalMeshRadiusScaleVar =
+    cvar::Var("render.skeletal_mesh.lod_radius_scale", DefaultSkeletalMeshRadiusScale)
+        .Help("Scale of the screen radius used to select skeletal mesh LODs, 0.25 to 1 (UE "
+              "r.SkeletalMeshLODRadiusScale).");
+
+int32 ForcedLod() noexcept {
+    const int32 value = CanReadSettings() ? ForceLodVar.Get() : DefaultForceLod;
+    return value < 0 ? DefaultForceLod : value;
+}
+
+float StaticMeshDistanceScale() noexcept {
+    return CanReadSettings() ? StaticMeshDistanceScaleVar.Get() : DefaultStaticMeshDistanceScale;
+}
+
+float SkeletalMeshRadiusScale() noexcept {
+    return CanReadSettings() ? SkeletalMeshRadiusScaleVar.Get() : DefaultSkeletalMeshRadiusScale;
+}
 
 } // namespace render_lod_settings
+
+namespace shadow_settings {
+
+constinit CVar<bool> ForceSingleSampleStationaryVar =
+    cvar::Var("render.shadow.force_single_sample_stationary", DefaultForceSingleSampleStationary)
+        .Help("Objects without a lightmap read the baked shadow of the first stationary "
+              "directional light from one volume lightmap sample instead of a per-object shadow "
+              "map (UE r.Shadow.ForceSingleSampleShadowingFromStationary).");
+
+} // namespace shadow_settings
 
 namespace sparse_volume_streaming_settings {
 
@@ -246,8 +280,11 @@ constinit CVar<float> LocalExposureShadowContrastVar =
 Result<void> RegisterWorldIntegrationSettings(config::ConfigContext& context) noexcept {
     return context.Register(
         skinned_mesh_settings::LodBiasVar, skinned_mesh_settings::MorphTargetMaxBlendWeightVar,
-        render_lod_settings::ForceLodVar, sparse_volume_streaming_settings::RequestMipBiasVar,
-        ragdoll_settings::RagdollEnabledVar, skeletal_mesh_cloth_settings::ClothEnabledVar,
+        render_lod_settings::ForceLodVar, render_lod_settings::StaticMeshDistanceScaleVar,
+        render_lod_settings::SkeletalMeshRadiusScaleVar,
+        shadow_settings::ForceSingleSampleStationaryVar,
+        sparse_volume_streaming_settings::RequestMipBiasVar, ragdoll_settings::RagdollEnabledVar,
+        skeletal_mesh_cloth_settings::ClothEnabledVar,
         skeletal_mesh_cloth_settings::LodThresholdVar,
         skeletal_mesh_cloth_settings::UseWorkerThreadVar,
         skeletal_mesh_cloth_settings::WaitForTaskVar,

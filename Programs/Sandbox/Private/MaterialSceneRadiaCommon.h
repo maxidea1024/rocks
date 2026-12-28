@@ -33,8 +33,19 @@ inline constexpr double RadiaSceneMirrorRoughness = 0.05;
 inline constexpr rocks::uint32 RadiaGatherImageRoughRow = 2;
 rocks::uint32 RadiaGatherImageOcclusionRow(rocks::render::RenderPath path) noexcept;
 
+// 방의 바닥을 무엇으로 두는가다. 윗면은 같다.
+enum class RadiaRoomFloor : rocks::uint8 {
+    Mesh,
+    // 평평한 지형이다(장면 GT — MaterialSceneRadiaTerrain.h).
+    Terrain
+};
+
 rocks::Mat4d RadiaSceneTransform(rocks::uint32 object) noexcept;
+rocks::Vec3d RadiaSceneHalfSize(rocks::uint32 object) noexcept;
 rocks::render::RenderLightDesc RadiaSceneSun() noexcept;
+// 이 방향의 광원에 줄 수 있는 접선이다. direction은 단위 벡터다. 방향만 바꾸고 접선을 그대로 두면
+// 렌더러가 그 광원을 받지 않는다.
+rocks::Vec3d RadiaLightTangent(const rocks::Vec3d& direction) noexcept;
 // 세 물체와 상자의 그림자가 보이는 카메라다. 시간 AA와 화면 효과를 끄고 노출은 1이다.
 rocks::render::ViewDesc MakeRadiaSceneView(rocks::IntVec2 size) noexcept;
 
@@ -87,6 +98,9 @@ struct RadiaSceneLight {
     // 바닥이 M_SsrMirror(금속, 자체발광 없음)다. 튕긴 빛에서는 확산으로 어림한다(surface cache와
     // 같다).
     bool mirrorFloor = false;
+    // 처음 맞은 자리부터 이 수까지는 해의 정반사(GGX)를 거친 어림(0.45 × F0) 대신 그대로 센다.
+    // 히트의 머티리얼을 비추는 방식의 답이다(RayScene 8.4절).
+    rocks::uint32 glossyHits = 0;
 };
 
 // 자리에 닿는 조도다. 간접광은 여러 번 튕긴 빛과 하늘빛의 합이고, seed가 같으면 값이 같다.

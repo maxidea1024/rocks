@@ -1,11 +1,14 @@
 #include "EngineShaderComputeProbes.h"
+#include "PolyteTessellationProbe.h"
 #include "SandboxShaders.h"
 
 #include <Core/Math/MathUtility.h>
 
 // 미리 푼 표와 대조하는 다층 표면 probe의 CPU 쪽이다(Docs/Design/LayeredSurface 8.5–8.7절 LS2b·
 // LS2c1·LS2f, 8.9절 LS2g1). 기대값은 셰이더 식을 옮기지 않고 따로 푼 값이다. 연산 트리는 위층과
-// 아래층이 덮거나 덮지 않는 네 조각의 빛을 하나씩 더했고, 모델 변환은 모델 정의에서 바로 냈다.
+// 아래층이 덮거나 덮지 않는 네 조각의 빛을 하나씩 더했고, 모델 변환은 모델 정의에서 바로 냈다. 경로
+// 추적의 유리와 매질의 식(Docs/Design/RayScene 10.14.8절)과 Polyte 변위의 격자(Docs/Design/Polyte
+// 9.9절)도 같은 방식의 표라 여기서 돌린다.
 namespace sandbox::engine_shaders {
 
 namespace {
@@ -241,6 +244,18 @@ constexpr float ExpectedExports[][TableRecordWords] = {
     {0.0f, 0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f, 0.0f},
+    {2.0f, 1.0f, 1.0f, 0.0f},
+    {1.0f, 0.0f, 0.0f, 0.2f},
+    {0.0f, 0.0f, 1.0f, 1.0f},
+    {1.0f, 1.0f, 1.0f, 0.3f},
+    {0.0f, 0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f, 0.0f},
+    {0.8f, 0.4f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f, 0.0f},
+    {1.0f, 1.0f, 1.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f, 0.0f},
 };
 
 constexpr uint32 ExportRecords =
@@ -251,7 +266,8 @@ constexpr TableGroup ExportGroups[] = {
     {"three closures", 12},
     {"bottom only", 24},
     {"opaque coat only", 36},
-    {"nothing visible", ExportRecords},
+    {"nothing visible", 48},
+    {"clear coat over scattering", ExportRecords},
 };
 
 // LayeredDecals.rsh의 식(base color·metallic·specular로 바꿔 블렌드하고, 바꾸며 생긴 차이는 덮지
@@ -302,6 +318,229 @@ constexpr TableGroup DecalGroups[] = {
     {"roughness and normal", DecalRecords},
 };
 
+// 11.1절의 식을 따로 계산한 값이다(LayeredScatterProbes.rsf). 화소의 값은 8 bit와 색 부호의 오차를
+// 갖는다.
+constexpr float ExpectedScatters[][TableRecordWords] = {
+    {15.87302f, 3.06711f, 36.79176f, 25.13904f},
+    {0.0f, 0.375f, 1.0f, 0.55424f},
+    {0.06271f, 0.02151f, 0.12029f, 0.0f},
+    {0.00335f, 0.06595f, 0.00002f, 1.22749f},
+    {0.0f, 0.00727f, 0.0f, 3.27331f},
+    {0.74699f, 0.38582f, 0.02973f, 9.81994f},
+    {0.99608f, 0.62428f, 0.63340f, 0.46238f},
+    {0.99608f, 0.62428f, 0.63340f, 0.46238f},
+    {0.8f, 0.4f, 0.2f, 5.0f},
+    {0.6f, 0.3f, 0.15f, 5.0f},
+    {1.0f, 0.0f, 0.5f, 0.6f},
+    {1.0f, 0.0f, 0.5f, 0.6f},
+};
+
+constexpr uint32 ScatterRecords =
+    static_cast<uint32>(sizeof(ExpectedScatters) / sizeof(ExpectedScatters[0]));
+
+constexpr float ScatterPixelTolerance = 0.015f;
+
+constexpr TableGroup ScatterGroups[] = {
+    {"distance", 1, 2.0e-3f},
+    {"code", 2, 1.0e-3f},
+    {"kernel", 5, 1.0e-3f},
+    {"transmittance", 6, 2.0e-3f},
+    {"pixels", ScatterRecords, ScatterPixelTolerance},
+};
+
+// 11.2절의 연산마다 (두께, coverage, 거칠기)를 손으로 푼 값이다(LayeredRoughRefractionProbes.rsf).
+// 거칠기 0.5, 두께 2 cm의 표준 편차는 0.0823939 × 2 = 0.1647878 cm다.
+constexpr float ExpectedRoughRefractions[][TableRecordWords] = {
+    {2.0f, 0.8f, 0.5f, 0.0f}, {0.0f, 0.0f, 0.0f, 0.0f},         {2.0f, 0.8f, 0.5f, 0.0f},
+    {3.0f, 0.8f, 0.5f, 0.0f}, {1.5f, 0.6f, 0.375f, 0.0f},       {1.0f, 0.4f, 0.25f, 0.0f},
+    {1.0f, 0.4f, 0.5f, 0.0f}, {0.8f, 0.16479f, 0.8f, 0.16479f}, {1.0f, 0.0f, 1.0f, 0.01f},
+};
+
+constexpr uint32 RoughRefractionRecords =
+    static_cast<uint32>(sizeof(ExpectedRoughRefractions) / sizeof(ExpectedRoughRefractions[0]));
+
+constexpr TableGroup RoughRefractionGroups[] = {
+    {"operators", 7},
+    {"stored layer", 8},
+    {"smooth layer and pixel size", RoughRefractionRecords},
+};
+
+// 글린트 화소 데이터의 되돌림이다(LayeredGlintProbes.rsf). UV는 64로 나눈 나머지다.
+constexpr float ExpectedGlintPacking[][TableRecordWords] = {
+    {0.5f, 1.25f, 63.5f, 12.0f}, {0.01f, -0.002f, 0.003f, 0.02f}, {0.6f, 0.2f, 1.0f, 0.0f}};
+
+constexpr uint32 GlintPackingRecords =
+    static_cast<uint32>(sizeof(ExpectedGlintPacking) / sizeof(ExpectedGlintPacking[0]));
+
+constexpr TableGroup GlintPackingGroups[] = {
+    {"density and coordinates", 1},
+    {"derivatives", 2},
+    {"following closure", GlintPackingRecords},
+};
+
+constexpr float GlintPackingTolerance = 2.0e-5f;
+
+// 사례마다 g의 평균은 비율과 같고 분산은 조각 수가 정한다(표본 4096개의 오차까지 본다).
+constexpr float ExpectedGlintDistributions[][TableRecordWords] = {
+    {1.0f, 1.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 0.0f, 0.0f},
+    {1.0f, 1.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 0.0f, 0.0f},
+    {1.0f, 1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f, 0.0f}};
+
+constexpr uint32 GlintDistributionRecords =
+    static_cast<uint32>(sizeof(ExpectedGlintDistributions) / sizeof(ExpectedGlintDistributions[0]));
+
+constexpr TableGroup GlintDistributionGroups[] = {
+    {"footprint sizes", 4},
+    {"stretched footprints", 6},
+    {"smooth and empty", GlintDistributionRecords},
+};
+
+constexpr float GlintDistributionTolerance = 0.06f;
+
+// specular profile 화소 데이터의 되돌림이다(LayeredSpecularProfileProbes.rsf). 단어 수는 글린트만
+// 있는 closure보다 하나 많다.
+constexpr float ExpectedSpecularProfilePacking[][TableRecordWords] = {{37.0f, 0.5f, 13.0f, 0.0f},
+                                                                      {0.6f, 0.2f, 1.0f, 0.0f}};
+
+constexpr uint32 SpecularProfilePackingRecords = static_cast<uint32>(
+    sizeof(ExpectedSpecularProfilePacking) / sizeof(ExpectedSpecularProfilePacking[0]));
+
+constexpr TableGroup SpecularProfilePackingGroups[] = {
+    {"profile row", 1},
+    {"following closure", SpecularProfilePackingRecords},
+};
+
+// 찾는 각도 둘과 표 번호다. 넘는 자리는 첫·마지막 텍셀의 가운데(0.5 / 64, 63.5 / 64)다.
+constexpr float ExpectedSpecularProfileLookups[][TableRecordWords] = {
+    {0.25f, 0.75f, 0.0f, 0.0f},
+    {0.1f, 0.9f, 0.0f, 0.0f},
+    {0.3f, 0.6f, 1.0f, 0.0f},
+    {0.0078125f, 0.9921875f, 0.0f, 0.0f}};
+
+constexpr uint32 SpecularProfileLookupRecords = static_cast<uint32>(
+    sizeof(ExpectedSpecularProfileLookups) / sizeof(ExpectedSpecularProfileLookups[0]));
+
+constexpr TableGroup SpecularProfileLookupGroups[] = {
+    {"direct light angles", 2},
+    {"environment row", 3},
+    {"table edges", SpecularProfileLookupRecords},
+};
+
+constexpr float SpecularProfileLookupTolerance = 1.0e-4f;
+
+// 경로 추적의 유리다. 방향은 Snell의 법칙, 유리판은 판 안에서 되풀이하는 빛을 하나씩 더한 값,
+// 매질은 지수 감쇠의 적분이다. 거친 유리의 두 줄은 고른 방향의 평균과 확률의 적분의 차라 0이다.
+constexpr float ExpectedPathTracingGlass[][TableRecordWords] = {
+    {-0.5333333f, 0.0000000f, -0.8459052f, 1.0000000f},
+    {-0.6538348f, 0.0000000f, -0.7566373f, 1.0000000f},
+    {-0.8000000f, 0.0000000f, 0.6000000f, 0.0000000f},
+    {0.0498304f, 0.0408195f, 1.0000000f, 0.0253125f},
+    {0.0000000f, 0.0000000f, 0.0000000f, 0.0000000f},
+    {0.0000000f, 0.0000000f, 0.0000000f, 0.0000000f},
+    {0.0698986f, 0.0492197f, 0.0414747f, 0.0000000f},
+    {0.8305163f, 0.4609844f, 0.1843318f, 0.0000000f},
+    {0.1169492f, 0.0810939f, 0.0711749f, 0.0000000f},
+    {0.7630829f, 0.3703998f, 0.1204890f, 0.3464102f},
+    {0.3541224f, 0.3160603f, 0.2294788f, 0.0000000f},
+    {0.6065307f, 0.3678794f, 0.0820850f, 0.0000000f},
+    {0.6000000f, -0.3000000f, 0.7957747f, 0.0124340f},
+    {0.9540807f, 0.7492434f, 0.7619172f, 0.0000000f},
+};
+
+constexpr uint32 PathTracingGlassRecords =
+    static_cast<uint32>(sizeof(ExpectedPathTracingGlass) / sizeof(ExpectedPathTracingGlass[0]));
+
+constexpr TableGroup PathTracingGlassGroups[] = {
+    {"smooth directions", 3, 1.0e-3f},
+    {"Fresnel", 4},
+    {"rough sampling matches its density", 6, 5.0e-3f},
+    {"thin slab", 10},
+    {"medium distances", 12, 1.0e-3f},
+    {"phase function", 13, 1.0e-3f},
+    {"rough glass energy", PathTracingGlassRecords, 4.0e-3f},
+};
+
+// 경로 추적의 셰이딩 모델이다. 값은 모두 오차라 0이다: 모델마다 고른 방향의 평균과 확률의 적분의
+// 차, 그 방향으로 구한 빛과 적분의 차. 다음 두 줄은 세부 기록을 왕복한 뒤 형식의 정밀도를 넘는
+// 오차다. 마지막 셋은 흰 표면이 되비추는 빛의 합에서 1을 뺀 것이다.
+constexpr uint32 PathTracingModelDensityRecords = 18;
+constexpr uint32 PathTracingModelDetailRecords = PathTracingModelDensityRecords + 2;
+constexpr uint32 PathTracingModelRecords = PathTracingModelDetailRecords + 3;
+constexpr float ExpectedPathTracingModels[PathTracingModelRecords][TableRecordWords] = {};
+
+constexpr TableGroup PathTracingModelGroups[] = {
+    {"sampling matches its density", PathTracingModelDensityRecords, 2.0e-3f},
+    {"detail record round trip", PathTracingModelDetailRecords, 1.0e-4f},
+    {"white surfaces keep their energy", PathTracingModelRecords, 4.0e-3f},
+};
+
+// 경로 추적이 표면 아래를 걷는 계산이다. 걸음 하나의 식은 셰이더가 구한 답과의 차이이고, 걷기
+// 전체는 따로 구한 기준값과의 차이다(PathTracingWalkProbes.rsf).
+constexpr uint32 PathTracingWalkStepRecords = 4;
+constexpr uint32 PathTracingWalkRecords = 12;
+constexpr float ExpectedPathTracingWalk[PathTracingWalkRecords][TableRecordWords] = {};
+
+constexpr TableGroup PathTracingWalkGroups[] = {
+    {"steps match their density", PathTracingWalkStepRecords, 1.0e-3f},
+    {"walks match the reference", PathTracingWalkRecords, 1.0e-2f},
+};
+
+// 경로 추적이 안개와 대기를 걷는 계산이다. 셰이더가 잘게 나눈 합과의 차이다
+// (PathTracingVolumeProbes.rsf). 걷기의 표준오차는 0.001쯤이다.
+constexpr uint32 PathTracingVolumeDepthRecords = 3;
+constexpr uint32 PathTracingVolumeWalkRecords = 9;
+constexpr uint32 PathTracingVolumePhaseRecords = 11;
+constexpr uint32 PathTracingVolumeRecords = 15;
+constexpr float ExpectedPathTracingVolume[PathTracingVolumeRecords][TableRecordWords] = {};
+
+constexpr TableGroup PathTracingVolumeGroups[] = {
+    {"depths match fine sums", PathTracingVolumeDepthRecords, 5.0e-4f},
+    {"walks match the integrals", PathTracingVolumeWalkRecords, 6.0e-3f},
+    {"phase sampling matches its density", PathTracingVolumePhaseRecords, 1.0e-3f},
+    {"held volumes cover their share", PathTracingVolumeRecords, 6.0e-3f},
+};
+
+// 경로 추적이 이질 볼륨의 격자를 걷는 계산이다. 셰이더가 잘게 나눈 적분과의 차이다
+// (PathTracingVoxelGridProbes.rsf). 표준오차는 0.0015쯤이다.
+constexpr uint32 PathTracingVoxelGridRecords = 24;
+constexpr float ExpectedPathTracingVoxelGrid[PathTracingVoxelGridRecords][TableRecordWords] = {};
+
+constexpr TableGroup PathTracingVoxelGridGroups[] = {
+    {"walks match the integrals", PathTracingVoxelGridRecords, 7.0e-3f},
+};
+
+// 경로 추적이 구름을 걷는 계산과 구름이 섞인 위상 함수다. 셰이더가 잘게 나눈 적분과의 차이다
+// (PathTracingCloudProbes.rsf). 표준오차는 0.0015쯤이다.
+constexpr uint32 PathTracingCloudWalkRecords = 24;
+constexpr uint32 PathTracingCloudRecords = 27;
+constexpr float ExpectedPathTracingCloud[PathTracingCloudRecords][TableRecordWords] = {};
+
+constexpr TableGroup PathTracingCloudGroups[] = {
+    {"walks match the integrals", PathTracingCloudWalkRecords, 7.0e-3f},
+    {"phase sampling matches its density", PathTracingCloudRecords, 4.0e-3f},
+};
+
+// 경로 추적이 광선 위에서 국소 광원을 고르는 계산과 볼륨 조명 lobe, 구름 층의 아래쪽 구다. 셰이더가
+// 잘게 나눈 적분과의 차이다(PathTracingSegmentProbes.rsf).
+constexpr uint32 PathTracingSegmentRays = 16;
+constexpr uint32 PathTracingSegmentLobes = 22;
+constexpr uint32 PathTracingSegmentRecords = 24;
+constexpr float ExpectedPathTracingSegment[PathTracingSegmentRecords][TableRecordWords] = {};
+
+constexpr TableGroup PathTracingSegmentGroups[] = {
+    {"lights along rays match the integrals", PathTracingSegmentRays, 1.5e-3f},
+    {"volume lit lobe is normalized", PathTracingSegmentLobes, 1.0e-4f},
+    {"rays leave below the clouds", PathTracingSegmentRecords, 1.0e-3f},
+};
+
+// 격자의 해시와 수는 정수라 정확히 같다.
+constexpr TableGroup PolyteTessellationGroups[] = {
+    {"grids match the reference", PolyteTessellationGridRecords},
+    {"edge factors match the reference", PolyteTessellationFactorRecords},
+    {"displacement fades", PolyteTessellationLengthRecords, 1.0e-5f},
+    {"displaced places invert", PolyteTessellationRecords, 5.0e-3f},
+};
+
 void CheckTable(ProbeContext& context, const ProbeTable& table,
                 const Array<uint32>& words) noexcept {
     uint32 record = 0;
@@ -339,6 +578,13 @@ void CheckTable(ProbeContext& context, const ProbeTable& table,
 }
 
 void RunTable(ProbeContext& context, Device& device, const ProbeTable& table) noexcept {
+    // 경로 추적이 도는 장치에만 있는 셰이더다.
+    if ((table.type->requiredFeatures & shader::ShaderFeatureRayQuery) != 0 &&
+        !device.Caps().features.rayQuery) {
+        printf("    [SKIP] %s: the device has no ray queries\n", table.name);
+        return;
+    }
+
     auto pipeline = ComputePipeline(device, *table.type, 0, "ProbeRecords");
     if (!pipeline) {
         ReportProbe(context, table.name, false, "pipeline creation failed");
@@ -382,6 +628,8 @@ void RunTable(ProbeContext& context, Device& device, const ProbeTable& table) no
 } // namespace
 
 void RunLayeredTableProbes(ProbeContext& context, Device& device) noexcept {
+    float expectedTessellation[PolyteTessellationRecords][TableRecordWords] = {};
+    FillExpectedPolyteTessellation(expectedTessellation);
     const ProbeTable tables[] = {
         {"LayeredSurface.Operators", &shaders::LayeredOperatorProbe, ExpectedOperators,
          OperatorRecords, Span<const TableGroup>(OperatorGroups), OperatorTolerance},
@@ -392,7 +640,46 @@ void RunLayeredTableProbes(ProbeContext& context, Device& device) noexcept {
         {"LayeredSurface.Export", &shaders::LayeredExportProbe, ExpectedExports, ExportRecords,
          Span<const TableGroup>(ExportGroups), ConversionTolerance},
         {"LayeredSurface.Decal", &shaders::LayeredDecalProbe, ExpectedDecals, DecalRecords,
-         Span<const TableGroup>(DecalGroups), ConversionTolerance}};
+         Span<const TableGroup>(DecalGroups), ConversionTolerance},
+        {"LayeredSurface.Scatter", &shaders::LayeredScatterProbe, ExpectedScatters, ScatterRecords,
+         Span<const TableGroup>(ScatterGroups), ConversionTolerance},
+        {"LayeredSurface.RoughRefraction", &shaders::LayeredRoughRefractionProbe,
+         ExpectedRoughRefractions, RoughRefractionRecords,
+         Span<const TableGroup>(RoughRefractionGroups), OperatorTolerance},
+        {"LayeredSurface.GlintPacking", &shaders::LayeredGlintPackingProbe, ExpectedGlintPacking,
+         GlintPackingRecords, Span<const TableGroup>(GlintPackingGroups), GlintPackingTolerance},
+        {"LayeredSurface.GlintDistribution", &shaders::LayeredGlintDistributionProbe,
+         ExpectedGlintDistributions, GlintDistributionRecords,
+         Span<const TableGroup>(GlintDistributionGroups), GlintDistributionTolerance},
+        {"LayeredSurface.SpecularProfilePacking", &shaders::LayeredSpecularProfilePackingProbe,
+         ExpectedSpecularProfilePacking, SpecularProfilePackingRecords,
+         Span<const TableGroup>(SpecularProfilePackingGroups), GlintPackingTolerance},
+        {"LayeredSurface.SpecularProfileLookup", &shaders::LayeredSpecularProfileLookupProbe,
+         ExpectedSpecularProfileLookups, SpecularProfileLookupRecords,
+         Span<const TableGroup>(SpecularProfileLookupGroups), SpecularProfileLookupTolerance},
+        {"PathTracing.Glass", &shaders::PathTracingGlassProbe, ExpectedPathTracingGlass,
+         PathTracingGlassRecords, Span<const TableGroup>(PathTracingGlassGroups),
+         OperatorTolerance},
+        {"PathTracing.Models", &shaders::PathTracingModelProbe, ExpectedPathTracingModels,
+         PathTracingModelRecords, Span<const TableGroup>(PathTracingModelGroups),
+         OperatorTolerance},
+        {"PathTracing.Walk", &shaders::PathTracingWalkProbe, ExpectedPathTracingWalk,
+         PathTracingWalkRecords, Span<const TableGroup>(PathTracingWalkGroups), OperatorTolerance},
+        {"PathTracing.Volumes", &shaders::PathTracingVolumeProbe, ExpectedPathTracingVolume,
+         PathTracingVolumeRecords, Span<const TableGroup>(PathTracingVolumeGroups),
+         OperatorTolerance},
+        {"PathTracing.VoxelGrid", &shaders::PathTracingVoxelGridProbe, ExpectedPathTracingVoxelGrid,
+         PathTracingVoxelGridRecords, Span<const TableGroup>(PathTracingVoxelGridGroups),
+         OperatorTolerance},
+        {"PathTracing.Clouds", &shaders::PathTracingCloudProbe, ExpectedPathTracingCloud,
+         PathTracingCloudRecords, Span<const TableGroup>(PathTracingCloudGroups),
+         OperatorTolerance},
+        {"PathTracing.Segments", &shaders::PathTracingSegmentProbe, ExpectedPathTracingSegment,
+         PathTracingSegmentRecords, Span<const TableGroup>(PathTracingSegmentGroups),
+         OperatorTolerance},
+        {"Polyte.Tessellation", &shaders::PolyteTessellationProbe, expectedTessellation,
+         PolyteTessellationRecords, Span<const TableGroup>(PolyteTessellationGroups),
+         OperatorTolerance}};
     for (const ProbeTable& table : tables) {
         RunTable(context, device, table);
     }

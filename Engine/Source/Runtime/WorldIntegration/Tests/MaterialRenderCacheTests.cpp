@@ -19,6 +19,7 @@
 #include <Material/SubsurfaceProfile.h>
 #include <Material/ToonProfile.generated.h>
 #include <Material/ToonProfile.h>
+#include <MaterialSchema/MaterialShaderTraits.h>
 #include <Meta/GeneratedType.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
@@ -51,6 +52,9 @@ constexpr uint64 BrokenMaterial = 0x62;
 constexpr uint64 OverrideInstance = 0x63;
 constexpr uint64 PostMaterial = 0x64;
 constexpr uint64 PostInstance = 0x65;
+constexpr uint64 MaskedMaterial = 0x66;
+constexpr uint64 MaskedInstance = 0x67;
+constexpr uint64 TranslucentMaterial = 0x68;
 constexpr Guid PostParameter{0x4d5243504f5354ull, 1};
 // SVT 시험의 에셋이다(같은 순서 규칙).
 constexpr uint64 VolumeA = 0x71;
@@ -256,6 +260,46 @@ struct MaterialCacheRig {
             return true;
         });
         return linked && Publish(id, Move(package.Value()), material);
+    }
+
+    // 쿠킹한 셰이더 특성의 섞기가 blend인 머티리얼 패키지다.
+    bool AddBlendMaterial(uint64 id, BlendMode blend) noexcept {
+        ObjectRegistry& registry = *source;
+        auto package =
+            NewPackage(registry, registry.OwnerAccess(), FixedId(id), PackageKind::Cooked);
+        if (!package) {
+            return false;
+        }
+
+        const ObjectHandle material =
+            Make<Material>(registry, GeneratedType<Material>::Id(), package.Value().Handle(), "");
+        const bool filled = WithBorrow<Material>(registry, material, [&](Material& value) {
+            material::MaterialShaderTraits traits(allocator);
+            traits.blendMode = blend;
+            material::MaterialArtifact artifact(value.artifacts.GetAllocator());
+            return material::WriteMaterialShaderTraits(traits, artifact.traits).IsOk() &&
+                   value.artifacts.TryPushBack(Move(artifact)).IsOk();
+        });
+        return filled && Publish(id, Move(package.Value()), material);
+    }
+
+    // parent를 그대로 쓰는 인스턴스 패키지다.
+    bool AddPlainInstance(uint64 id, uint64 parent) noexcept {
+        ObjectRegistry& registry = *source;
+        const ObjectAccessContext access = registry.OwnerAccess();
+        auto package = NewPackage(registry, access, FixedId(id), PackageKind::Cooked);
+        if (!package) {
+            return false;
+        }
+
+        const ObjectHandle instance = Make<MaterialInstance>(
+            registry, GeneratedType<MaterialInstance>::Id(), package.Value().Handle(), "");
+        const bool linked =
+            WithBorrow<MaterialInstance>(registry, instance, [&](MaterialInstance& value) {
+                return registry.SetReference(access, instance, value.parent, HandleOf(parent))
+                    .IsOk();
+            });
+        return linked && Publish(id, Move(package.Value()), instance);
     }
 
     // parent의 인스턴스 패키지다(profile override = profile).
@@ -726,6 +770,35 @@ TEST(WorldIntegration_MaterialRenderCacheSubsurfaceProfiles) {
     CHECK(rig.materials->Release(FixedId(BrokenMaterial)));
 }
 
+// Polyte로 그릴 수 있는지를 쿠킹한 셰이더 특성에서 읽는다(Docs/Design/Polyte 8.1.1절). 인스턴스는
+// 셰이더를 가진 부모의 것이고, 셰이더가 없으면 엔진 기본 머티리얼처럼 불투명이다.
+TEST(WorldIntegration_MaterialRenderCachePolyteSupport) {
+    MaterialCacheRig rig;
+    REQUIRE(rig.ready);
+    const uint64 noProfiles[2] = {ProfileA, ProfileA};
+    REQUIRE(rig.AddProfile(ProfileA, DistanceA) && rig.AddMaterial(RootMaterial, noProfiles));
+    REQUIRE(rig.AddBlendMaterial(MaskedMaterial, BlendMode::Masked));
+    REQUIRE(rig.AddPlainInstance(MaskedInstance, MaskedMaterial));
+    REQUIRE(rig.AddBlendMaterial(TranslucentMaterial, BlendMode::Translucent));
+    REQUIRE(rig.Start());
+    struct Case {
+        uint64 id;
+        material::PolyteMaterialSupport support;
+    };
+    const Case cases[] = {{RootMaterial, material::PolyteMaterialSupport::Opaque},
+                          {MaskedMaterial, material::PolyteMaterialSupport::Masked},
+                          {MaskedInstance, material::PolyteMaterialSupport::Masked},
+                          {TranslucentMaterial, material::PolyteMaterialSupport::Unsupported}};
+    for (const Case& entry : cases) {
+        REQUIRE(rig.materials->Acquire(FixedId(entry.id)));
+        MaterialRenderInfo info;
+        REQUIRE(rig.Run(FixedId(entry.id), info));
+        REQUIRE(info.state == MaterialRenderState::Ready);
+        CHECK(info.polyte == entry.support);
+        CHECK(rig.materials->Release(FixedId(entry.id)));
+    }
+}
+
 // toon profile 머티리얼도 같은 규칙이다(Docs/Design/ToonShading 5절): 정보에 칸 에셋과 값이 실리고
 // desc는 칸 수만 갖는다. null 칸 머티리얼은 Failed다.
 TEST(WorldIntegration_MaterialRenderCacheToonProfiles) {
@@ -1010,6 +1083,7 @@ TEST(WorldIntegration_MaterialRenderCacheRefresh) {
     CHECK(fresh.version != 0 && fresh.version != old.version);
     CHECK(fresh.subsurfaceProfileSettings[0].meanFreePathDistance == DistanceB);
     CHECK(!old.refreshFailed && !fresh.refreshFailed);
+    CHECK(old.revision != 0 && fresh.revision > old.revision);
     CHECK(old.subsurfaceProfileAssets[0] == FixedId(ProfileA) &&
           old.desc->subsurfaceProfileCount == 2);
     CHECK(cache.NextCount() == 0 && cache.RetiredCount() == 1);
@@ -1167,7 +1241,10 @@ TEST(WorldIntegration_MaterialRenderCacheRefreshTexture) {
     CHECK(rig.changed.IsEmpty() && rig.refilled[0] == FixedId(TexturedMaterial));
     const render::RenderHandle newTexture = rig.TextureOf(TextureA).handle;
     CHECK(!(newTexture == oldTexture));
+    // 같은 기술의 칸만 바뀌어도 번호가 오른다. 다른 머티리얼은 그대로다.
     CHECK(rig.InfoOf(TexturedMaterial).desc == old.desc);
+    CHECK(rig.InfoOf(TexturedMaterial).revision > old.revision);
+    CHECK(rig.InfoOf(OtherMaterial).revision == other.revision);
     CHECK(old.desc->textures[0].slot == newTexture.slot);
     CHECK(old.desc->textures[1].slot == rig.TextureOf(TextureB).handle.slot);
 

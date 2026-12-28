@@ -2,12 +2,7 @@
 
 #include <Core/Text/StringView.h>
 #include <MaterialSchema/MaterialAssetReferenceRole.h>
-
-namespace rocks {
-
-struct TypeSchema;
-
-} // namespace rocks
+#include <Meta/TypeSchema.h>
 
 namespace rocks::material {
 
@@ -16,6 +11,8 @@ namespace rocks::material {
 // - "texture": 속성 struct의 최상위 MaterialAssetReference 필드.
 // - "types[].grass": struct 배열 필드 types의 원소마다의 MaterialAssetReference 필드 grass.
 //   elementSchema에 원소 struct의 schema를 준다.
+// assetType은 받는 에셋의 형식이다. 역할이 Opaque일 때만, 그리고 반드시 준다(등록 검사). 다른
+// 역할은 형식이 정해져 있다.
 //
 // 사용 예:
 //   constexpr MaterialAssetReferenceField SampleReferences[] = {
@@ -26,6 +23,7 @@ struct MaterialAssetReferenceField {
     StringView field;
     MaterialAssetReferenceRole role = MaterialAssetReferenceRole::Texture;
     const TypeSchema& (*elementSchema)() noexcept = nullptr;
+    TypeId (*assetType)() noexcept = nullptr;
 };
 
 } // namespace rocks::material

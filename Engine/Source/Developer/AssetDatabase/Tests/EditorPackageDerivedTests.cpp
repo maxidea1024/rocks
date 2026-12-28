@@ -216,6 +216,106 @@ TEST(EditorPackageDerived_OpenErrors) {
                    id, AssetId{});
 }
 
+// 참조만 하는 열기는 원본도 생성기도 부르지 않고 빈 대표 에셋을 준다. 뒤의 Open이 같은 패키지를
+// 채운다. 채우지 못하면 그 패키지만 빈 채로 남고, 다시 열 수 있다.
+TEST(EditorPackageDerived_ReferenceOpensShell) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    DerivedPackageScene scene(env);
+    REQUIRE(scene.ready);
+    EditorPackageSet& set = scene.save.set;
+    const AssetId id = DerivedTestId(LeafId, "1");
+    auto shell = set.OpenForReference(id);
+    REQUIRE(shell);
+    CHECK(set.Count() == 1 && scene.generator.builds == 0);
+    const EditorPackageInfo* info = set.Find(id);
+    REQUIRE(info != nullptr);
+    CHECK(info->unfilled && info->derived && !info->dirty && !info->unsaved);
+    auto asset = set.Registry().FindChild(set.Access(), shell.Value(), "");
+    REQUIRE(asset);
+    CHECK(AssetOf(set, shell.Value()) != nullptr);
+    auto same = set.OpenForReference(id);
+    CHECK(same && same.Value() == shell.Value() && set.Count() == 1);
+
+    // 생성기가 연 것과 원본은 닫히고 참조하던 패키지는 남는다.
+    scene.generator.openInBuild = FixedId(HeroId);
+    scene.generator.buildError = ErrorCode::Unsupported;
+    AssetDiagnostic failure;
+    auto refused = set.Open(id, nullptr, &failure);
+    REQUIRE(!refused);
+    CHECK(refused.Error() == ErrorCode::Unsupported && failure.asset == id);
+    CHECK(scene.generator.builds == 1 && set.Count() == 1);
+    REQUIRE(set.Find(id) != nullptr);
+    CHECK(set.Find(id)->unfilled && set.Find(id)->package == shell.Value());
+
+    scene.generator.openInBuild = AssetId{};
+    scene.generator.buildError = ErrorCode::None;
+    auto filled = set.Open(id);
+    REQUIRE(filled);
+    CHECK(filled.Value() == shell.Value() && scene.generator.builds == 2 && set.Count() == 2);
+    CHECK(!set.Find(id)->unfilled);
+    auto representative = set.Registry().FindChild(set.Access(), filled.Value(), "");
+    CHECK(representative && representative.Value() == asset.Value());
+    const TestAsset* value = AssetOf(set, filled.Value());
+    REQUIRE(value != nullptr);
+    CHECK(value->hard.Handle() == RepresentativeOf(set, LeafId));
+    auto again = set.OpenForReference(id);
+    CHECK(again && again.Value() == shell.Value() && scene.generator.builds == 2);
+    REQUIRE(set.CloseOpened({}));
+
+    // 디스크 에셋은 Open과 같다.
+    auto leaf = set.OpenForReference(FixedId(LeafId));
+    REQUIRE(leaf);
+    CHECK(!set.Find(FixedId(LeafId))->unfilled && !set.Find(FixedId(LeafId))->derived);
+    REQUIRE(set.CloseOpened({}));
+}
+
+// 참조만 하는 열기의 오류다. 원본이 없는 것은 채울 때에야 드러난다.
+TEST(EditorPackageDerived_ReferenceErrors) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    DerivedPackageScene scene(env);
+    REQUIRE(scene.ready);
+    EditorPackageSet& set = scene.save.set;
+    const AssetId noSource = DerivedTestId(NowhereId, "1");
+    REQUIRE(set.OpenForReference(noSource));
+    AssetDiagnostic failure;
+    CHECK(set.Open(noSource, nullptr, &failure).Error() == ErrorCode::NotFound);
+    CHECK(failure.code == AssetDiagnosticCode::MissingDependency &&
+          failure.asset == FixedId(NowhereId) && failure.related == noSource);
+    CHECK(set.Count() == 1 && set.Find(noSource)->unfilled);
+    REQUIRE(set.CloseOpened({}));
+
+    const AssetId id = DerivedTestId(LeafId, "1");
+    CHECK(set.OpenForReference(AssetId{}).Error() == ErrorCode::InvalidArgument);
+    CHECK(set.OpenForReference(FixedId(NowhereId)).Error() == ErrorCode::NotFound);
+    const DerivedAssetGeneratorTable empty(env.allocator);
+    (void)set.SetDerivedGenerators(&empty);
+    CHECK(set.OpenForReference(id, nullptr, &failure).Error() == ErrorCode::NotFound);
+    CHECK(failure.code == AssetDiagnosticCode::UnsupportedVersion && failure.asset == id);
+    (void)set.SetDerivedGenerators(nullptr);
+    CHECK(set.OpenForReference(id, nullptr, &failure).Error() == ErrorCode::PermissionDenied);
+    CHECK(failure.asset == id && set.Count() == 0);
+}
+
+// 생성기가 원본을 의존으로 내지 않아도 원본을 열어 준다.
+TEST(EditorPackageDerived_OpensUndeclaredSource) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    DerivedPackageScene scene(env);
+    scene.generator.contentOnly = true;
+    ++scene.generator.version;
+    REQUIRE(scene.ready && scene.Resolve());
+    EditorPackageSet& set = scene.save.set;
+    const AssetId id = DerivedTestId(LeafId, "1");
+    auto entry = scene.save.project.index.FindById(id);
+    REQUIRE(entry);
+    CHECK(entry.Value()->dependencies.IsEmpty());
+    REQUIRE(set.Open(id));
+    CHECK(set.Count() == 2 && set.Find(FixedId(LeafId)) != nullptr);
+    CHECK(scene.generator.builds == 1);
+}
+
 // 디스크 패키지는 파생 에셋을 의존으로 갖지 못한다. 저장은 거부하고, 다른 도구가 그런 파일을
 // 만들었으면 그 참조를 뺀다.
 TEST(EditorPackageDerived_DiskPackagesCannotDepend) {
@@ -297,6 +397,23 @@ TEST(EditorPackageDerived_AllocationFailures) {
     }
 
     CHECK(opened);
+    // 참조만 한 패키지를 채우다 실패하면 그 패키지는 빈 채로 남는다.
+    bool filled = false;
+    for (uint64 attempt = 1; attempt < MaxOpenAttempts && !filled; ++attempt) {
+        failing.FailOnAttempt(attempt);
+        const bool shell = set.OpenForReference(id).IsOk();
+        const bool result = shell && set.Open(id).IsOk();
+        const bool failed = failing.Failed();
+        const bool swallowed = failing.FailedTag() == GcReferenceTableTag;
+        failing.DisableFailure();
+        filled = result && !failed;
+        CHECK(result == (!failed || swallowed));
+        CHECK(set.Count() == (result ? 2u : shell ? 1u : 0u));
+        CHECK(!shell || set.Find(id)->unfilled != result);
+        REQUIRE(set.CloseOpened({}));
+    }
+
+    CHECK(filled);
 }
 
 } // namespace editor_package_derived_tests_file

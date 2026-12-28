@@ -5,6 +5,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Edit/TerrainEditDataInternal.h"
+#include "../Patch/TerrainPatchInputs.h"
 #include "../TerrainToolsLog.h"
 #include "TerrainWorldMergeInputs.h"
 #include "TerrainWorldMergeState.h"
@@ -71,31 +72,42 @@ Result<bool> TerrainWorldSameLayerSet(World& world, ObjectHandle component,
     });
 }
 
-// component 하나의 weight를 병합한다(실패는 그 오류 — merged.weights는 그대로).
+// component 하나의 weight를 병합한다(실패는 그 오류 — merged.weights는 그대로). 패치의 텍스처를
+// 읽지 못해 넣지 않았으면 entry의 isBlocked, 미뤘으면 weightsDeferred다. 둘 다 실패가 아니다.
 ErrorCode TerrainWorldMergeComponentWeights(TerrainWorldMergeState& state, usize index,
-                                            TerrainPaintLayerSource& paintLayers) noexcept {
+                                            TerrainPaintLayerSource& paintLayers,
+                                            bool& isMerged) noexcept {
     TerrainWorldEdit& edit = state.edit;
     TerrainComponentEditData& data = edit.EditData(index);
     const usize vertexCount = data.VertexCount();
     const usize layerCount = edit.LayerCount();
+    TerrainPatchInputs patches(state.patches);
+    patches.Begin(edit.ComponentKey(index), vertexCount);
+    Array<AssetId> patched(TerrainAllocator());
     Array<const TerrainEditLayerData*> entries(TerrainAllocator());
     if (auto reserved = entries.TryReserve(layerCount); !reserved) {
         return reserved.Error();
     }
 
     for (usize layerIndex = 0; layerIndex < layerCount; ++layerIndex) {
-        const TerrainEditLayerData* layerData =
-            data.FindLayer(edit.LayerAt(layerIndex).state.layerGuid);
-        if (layerData == nullptr) {
-            // 묶음 열기(TerrainEditData::Create)가 모든 layer 데이터를 확인했다.
-            return ErrorCode::InvalidArgument;
+        if (auto added = patches.AddPaintLayers(edit.LayerAt(layerIndex), patched); !added) {
+            return added.Error();
+        }
+
+        const TerrainEditLayerData* layerData = nullptr;
+        if (const ErrorCode found =
+                TerrainWorldFindEntry(data, edit.LayerAt(layerIndex), layerData);
+            found != ErrorCode::None) {
+            return found;
         }
 
         (void)entries.TryPushBack(layerData);
     }
 
     Array<AssetId> ids(TerrainAllocator());
-    if (auto ordered = TerrainWorldOrderPaintLayers(state.info, entries.View(), ids); !ordered) {
+    if (auto ordered =
+            TerrainWorldOrderPaintLayers(state.info, entries.View(), patched.View(), ids);
+        !ordered) {
         return ordered.Error();
     }
 
@@ -114,18 +126,33 @@ ErrorCode TerrainWorldMergeComponentWeights(TerrainWorldMergeState& state, usize
         return resized.Error();
     }
 
-    if (auto resized = layers.TryResize(layerCount); !resized) {
-        return resized.Error();
-    }
-
     if (auto resized = output.TryResize(paintCount * vertexCount); !resized) {
         return resized.Error();
     }
 
     for (usize layerIndex = 0; layerIndex < layerCount; ++layerIndex) {
+        const TerrainWorldEditLayer& layer = edit.LayerAt(layerIndex);
+        if (entries[layerIndex] == nullptr) {
+            auto added = patches.AddWeights(layer, ids.View(), layers);
+            if (patches.IsTextureMissing()) {
+                isMerged = false;
+                state.entries[index].isBlocked = true;
+                return ErrorCode::None;
+            }
+
+            if (!added) {
+                return added.Error();
+            }
+
+            continue;
+        }
+
         Span<TerrainWeightMergePlane> row(planes.Data() + layerIndex * paintCount, paintCount);
-        layers[layerIndex] = TerrainWorldWeightInput(edit.LayerAt(layerIndex), *entries[layerIndex],
-                                                     ids.View(), row);
+        if (auto added = layers.TryPushBack(
+                TerrainWorldWeightInput(layer, *entries[layerIndex], ids.View(), row));
+            !added) {
+            return added.Error();
+        }
     }
 
     if (auto merged =
@@ -165,6 +192,7 @@ ErrorCode TerrainWorldMergeComponentWeights(TerrainWorldMergeState& state, usize
 
     if (state.deferFieldWrites && !same.Value()) {
         // 배치가 바뀌는 weight는 놓을 때 배치와 함께 넣는다(평면이 배치와 어긋나지 않게).
+        isMerged = false;
         state.entries[index].weightsDeferred = true;
         return ErrorCode::None;
     }
@@ -611,14 +639,16 @@ void TerrainWorldMergeWeights(TerrainWorldMergeState& state,
             continue;
         }
 
-        const ErrorCode failure = TerrainWorldMergeComponentWeights(state, index, paintLayers);
+        bool isMerged = true;
+        const ErrorCode failure =
+            TerrainWorldMergeComponentWeights(state, index, paintLayers, isMerged);
         if (failure != ErrorCode::None) {
             TerrainWorldMergeLogFailure(state, index, "weights", failure);
             state.Fail(failure);
             continue;
         }
 
-        if (entry.weightsDeferred) {
+        if (!isMerged) {
             continue;
         }
 

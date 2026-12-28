@@ -5,6 +5,7 @@
 #if SANDBOX_POLYTE_BUILD
 #include "PolyteTestMesh.h"
 #include "PolyteTestRenderer.h"
+#include "PolyteTestSpline.h"
 #include "SandboxShaders.h"
 #include <Base/InitializerList.h>
 #include <Core/Algorithms.h>
@@ -22,8 +23,10 @@
 #include <Renderer/RendererPolyte.h>
 #include <Renderer/SceneGpuFrame.h>
 #include <Shared/GpuSceneLayout.h>
+#include <Shared/InstanceGroupLayout.h>
 #include <Shared/PolyteCullLayout.h>
 #include <Shared/PolyteLayout.h>
+#include <Shared/SplineMeshLayout.h>
 #endif
 
 namespace sandbox {
@@ -45,6 +48,14 @@ constexpr float OrthoOccluder = 0.75f;
 constexpr double CullRelativeTolerance = 2.0e-5;
 constexpr double CullPixelTolerance = 0.02;
 constexpr uint32 MaxGrowthFrames = 64;
+// 그리기 거리가 있는 묶음 둘이다: 끝 거리만 있는 것과, 최소 거리도 있는 것이다(cm).
+constexpr uint32 NearGroup = 1;
+constexpr uint32 FarGroup = 2;
+constexpr uint32 CullGroupCount = 2;
+constexpr float GroupSwitchDistance = 900.0f;
+constexpr float GroupEndDistance = 2000.0f;
+// 둘째 view의 거리를 재는 둘째 카메라가 앞으로 나가 있는 거리다(cm).
+constexpr float SecondCullCameraAhead = 1500.0f;
 
 // GPU가 고른 것이다. mainCount는 Post가 시작할 때까지의 수다.
 struct PolyteCullResult {
@@ -78,7 +89,8 @@ public:
     PolyteCullRun(PolyteTestLog& test, graphics::Device& device, Allocator& allocator,
                   render::ShaderSet& shaders) noexcept
         : test_(test), renderer_(test, device, allocator, shaders), culling_(allocator),
-          scene_(allocator), candidates_(allocator), allocator_(allocator) {
+          scene_(allocator), groups_(allocator), custom_(allocator), candidates_(allocator),
+          allocator_(allocator) {
     }
 
     bool Open(render::ShaderSet& shaders, PolyteTestMesh& large, PolyteTestMesh& small) noexcept;
@@ -87,6 +99,8 @@ public:
     // 읽은 것을 CPU 기준과 견준다. 고른 수를 돌려준다.
     usize Compare(const PolyteCullCase& drawn, const PolyteCullResult& result,
                   float occluder) noexcept;
+    // 휘는 구들의 이전 곡선을 지금과 같게 하거나, 앞쪽으로 ahead cm 옮긴 자리에 둔다.
+    void SetPreviousCurves(float ahead) noexcept;
     // 두 view가 요청하는 page가 CPU 기준과 같고 모두 올라왔는지 본다. 그 page 수를 돌려준다.
     uint32 CompareRequests() noexcept;
     void Close() noexcept;
@@ -116,6 +130,10 @@ private:
     render::PolyteCullGpu culling_;
     render::PolyteCullView views_[2];
     Array<ShaderFloat4> scene_;
+    // 묶음 값이다(묶음마다 InstanceGroupFloat4Count개).
+    Array<ShaderFloat4> groups_;
+    // 휘는 구들의 값이다(구마다 SplineMeshElementCount개).
+    Array<ShaderFloat4> custom_;
     Array<render::PolyteCullCandidate> candidates_;
     Allocator& allocator_;
 };
@@ -124,6 +142,12 @@ bool PolyteCullRun::Open(render::ShaderSet& shaders, PolyteTestMesh& large,
                          PolyteTestMesh& small) noexcept {
     views_[0] = MakePolyteTestView(false);
     views_[1] = MakePolyteTestView(true);
+    // 첫 view는 자기 카메라, 둘째 view는 그림자처럼 다른 카메라 둘에서 거리를 잰다.
+    views_[0].cullCameraCount = 1;
+    views_[1].cullCameraCount = 2;
+    views_[1].cullCameras[1] =
+        ShaderFloat4{static_cast<float>(PolyteTestForward.x) * SecondCullCameraAhead,
+                     static_cast<float>(PolyteTestForward.y) * SecondCullCameraAhead, 0.0f, 0.0f};
     return test_.Check(culling_.Open(shaders).IsOk(), "the culling shaders open") &&
            renderer_.Track(0, large) && renderer_.Track(1, small) &&
            test_.Check(AddInstances(), "the instances are written");
@@ -140,6 +164,10 @@ bool PolyteCullRun::AddInstances() noexcept {
         uint32 mesh = 0;
         float worldPad = 0.0f;
         uint32 flags = 0;
+        // 묶음 번호 + 1이고 0이면 낱개다.
+        uint32 group = 0;
+        // 인스턴스의 자리에서 bounds 중심까지다(world, cm).
+        Vec3d boundsOffset{};
     };
 
     const Instance instances[] = {
@@ -155,7 +183,43 @@ bool PolyteCullRun::AddInstances() noexcept {
         // 카메라의 뒤다.
         {turn, PolytePlace(-600.0, 0.0), large},
         // Polyte가 없다.
-        {turn, PolytePlace(600.0, 0.0), 0}};
+        {turn, PolytePlace(600.0, 0.0), 0},
+        // 두 view 모두의 거리 안이다.
+        {turn, PolytePlace(700.0, 200.0), small, 0.0f, 0, NearGroup},
+        // 둘째 view의 둘째 카메라에서만 거리 안이다.
+        {turn, PolytePlace(1400.0, -300.0), small, 0.0f, 0, NearGroup},
+        // 최소 거리보다 가깝다.
+        {turn, PolytePlace(800.0, -250.0), small, 0.0f, 0, FarGroup},
+        {turn, PolytePlace(1300.0, 500.0), small, 0.0f, 0, FarGroup},
+        // 늘 보이는 물체도 거리로는 뺀다.
+        {turn, PolytePlace(2500.0, 400.0), small, 0.0f, layout::PolyteAlwaysVisible, NearGroup},
+        // 거리는 원점이 아니라 bounds 중심에서 잰다: 원점만 밖인 것과 중심만 밖인 것이다.
+        {Mat4d::Scale(Vec3d(0.5, 0.5, 0.5)) * other, PolytePlace(980.0, 60.0), small, 0.0f, 0,
+         NearGroup, PolyteTestForward * -180.0},
+        {Mat4d::Scale(Vec3d(0.5, 0.5, 0.5)) * turn, PolytePlace(820.0, -60.0), small, 0.0f, 0,
+         NearGroup, PolyteTestForward * 180.0}};
+    // 휘는 구다. 기울이지 않아 local 방향이 world 방향이다.
+    struct Bent {
+        Vec3d position;
+        uint32 mesh = 0;
+        bool mirrored = false;
+    };
+
+    const Bent bent[] = {{PolytePlace(480.0, 260.0), large, false},
+                         {PolytePlace(580.0, -330.0), small, true},
+                         {PolytePlace(1500.0, 250.0), large, true}};
+    if (!groups_.TryResize(usize{CullGroupCount} * render::InstanceGroupFloat4Count)) {
+        return false;
+    }
+
+    const auto limitsOf = [&](uint32 group) noexcept -> ShaderFloat4& {
+        return groups_[usize{group - 1} * render::InstanceGroupFloat4Count +
+                       render::InstanceGroupDistanceFloat4];
+    };
+    constexpr float SwitchSquared = GroupSwitchDistance * GroupSwitchDistance;
+    limitsOf(NearGroup) = ShaderFloat4{0.0f, 0.0f, 0.0f, SwitchSquared};
+    limitsOf(FarGroup) =
+        ShaderFloat4{0.0f, 0.0f, SwitchSquared, GroupEndDistance * GroupEndDistance};
     uint32 row = 0;
     for (const Instance& instance : instances) {
         if (!AppendPolyteInstance(scene_, instance.linear, instance.position, instance.mesh,
@@ -163,8 +227,33 @@ bool PolyteCullRun::AddInstances() noexcept {
             return false;
         }
 
+        scene_[usize{row} * render::GpuSceneInstanceFloat4Count +
+               render::GpuSceneBoundsExtentFloat4]
+            .w = static_cast<float>(instance.group);
+        const Vec3d center =
+            instance.linear.TryInverse().Value().TransformVector(instance.boundsOffset);
+        scene_[usize{row} * render::GpuSceneInstanceFloat4Count +
+               render::GpuSceneBoundsCenterFloat4] =
+            ShaderFloat4{static_cast<float>(center.x), static_cast<float>(center.y),
+                         static_cast<float>(center.z), 0.0f};
         for (uint32 view = 0; view < 2; ++view) {
             if (!candidates_.TryPushBack(render::PolyteCullCandidate{row | instance.flags, view})) {
+                return false;
+            }
+        }
+
+        ++row;
+    }
+
+    for (const Bent& instance : bent) {
+        const render::RenderSplineMeshDesc spline = BendPolyteTestSphere(instance.mirrored);
+        if (!AppendPolyteInstance(scene_, Mat4d::Identity(), instance.position, instance.mesh) ||
+            !AppendPolyteSpline(scene_, custom_, spline, spline)) {
+            return false;
+        }
+
+        for (uint32 view = 0; view < 2; ++view) {
+            if (!candidates_.TryPushBack(render::PolyteCullCandidate{row, view})) {
                 return false;
             }
         }
@@ -175,12 +264,31 @@ bool PolyteCullRun::AddInstances() noexcept {
     return true;
 }
 
+void PolyteCullRun::SetPreviousCurves(float ahead) noexcept {
+    const Vec3 moved(PolyteTestForward * static_cast<double>(ahead));
+    for (usize first = 0; first < custom_.Size(); first += render::SplineMeshElementCount) {
+        ShaderFloat4* const previous = &custom_[first + render::SplineMeshFloat4Count];
+        for (uint32 part = 0; part < render::SplineMeshFloat4Count; ++part) {
+            previous[part] = custom_[first + part];
+        }
+
+        for (const uint32 place :
+             {render::SplineMeshStartPositionFloat4, render::SplineMeshEndPositionFloat4}) {
+            previous[place].x += moved.x;
+            previous[place].y += moved.y;
+            previous[place].z += moved.z;
+        }
+    }
+}
+
 bool PolyteCullRun::AddPasses(const render::SceneGpuFrame& frame, const PolyteCullCase& drawn,
                               render::RenderHandle& state, render::RenderHandle& visible,
                               render::PolyteCullCapacity& capacity) noexcept {
     auto scene = render::UploadFloat4Buffer(frame.graph, scene_.View(), "PolyteTestScene");
+    auto groups = render::UploadFloat4Buffer(frame.graph, groups_.View(), "PolyteTestGroups");
+    auto custom = render::UploadFloat4Buffer(frame.graph, custom_.View(), "PolyteTestCurves");
     Array<render::PolyteCullCandidate> candidates(allocator_);
-    bool ok = scene.IsOk();
+    bool ok = scene.IsOk() && groups.IsOk() && custom.IsOk();
     for (const render::PolyteCullCandidate& candidate : candidates_) {
         if (candidate.view >= drawn.firstView &&
             candidate.view < drawn.firstView + drawn.viewCount) {
@@ -212,6 +320,8 @@ bool PolyteCullRun::AddPasses(const render::SceneGpuFrame& frame, const PolyteCu
     }
 
     inputs.scene = scene.Value();
+    inputs.instanceGroups = groups.Value();
+    inputs.instanceCustomData = custom.Value();
     inputs.meshes = renderer_.Binding();
     inputs.candidates = candidates.View();
     inputs.views = Span<const render::PolyteCullView>(views, drawn.viewCount);
@@ -300,6 +410,8 @@ render::PolyteCullReferenceInputs PolyteCullRun::ReferenceInputs() const noexcep
     inputs.tables.meshes = streaming.MeshRows();
     inputs.tables.leaves = streaming.Leaves();
     inputs.scene = scene_.View();
+    inputs.instanceGroups = groups_.View();
+    inputs.instanceCustomData = custom_.View();
     inputs.candidates = candidates_.View();
     inputs.views = views_;
     inputs.settings = renderer_.Polyte().Settings();
@@ -467,6 +579,19 @@ void RunPolyteCullCases(PolyteTestLog& test, PolyteCullRun& run, Allocator& allo
             (void)test.Check(index != 0 || count < all, "the occluder hides clusters");
         }
     }
+
+    // 가림 앞의 휜 구들이 지난 프레임에는 가림 뒤에 있었다. 이전 곡선으로 가려 Post가 되살린다.
+    view.firstView = 0;
+    view.previousDepth = view.currentDepth = PerspectiveOccluder;
+    run.SetPreviousCurves(1500.0f);
+    ok = ok && run.Step(view, result);
+    if (ok) {
+        const usize count = run.Compare(view, result, view.currentDepth);
+        (void)test.Check(result.mainCount + 2 < count,
+                         "the first pass looks at the previous curve");
+    }
+
+    run.SetPreviousCurves(0.0f);
 
     // 넘친 목록은 자라서 다시 모두 담는다.
     run.Culling().SetCapacity(render::PolyteCullCapacity{8, 8, 8, 8});

@@ -1,0 +1,558 @@
+// 표면 저장의 상태를 색과 글자로 보인다(엔진 셰이더 타입 LayeredVisualizePixel — Docs/Design/LayeredSurface 13장).
+// 전체 화면 삼각형이고 입출력은 sRGB 부호 값이다.
+//
+// 다층 저장이면 단어 배열을 조명과 같은 함수로 읽고, GBuffer 저장이면 GBuffer를 slab 하나로 바꾼다. 배치의 이름과
+// 색 표본의 뜻은 후처리 글자 pass가 쓴다.
+//
+// root 상수 LayeredVisualize(uint4 넷과 float4 하나):
+// - layeredVisualizeView = (장면 텍스처 안 view 사각형의 시작 xy, 크기 zw)
+// - layeredVisualizeTarget = (출력 크기 xy, 종류 z, 다층 저장이면 w = 1)
+// - layeredVisualizeProbe = (속성을 볼 출력 픽셀 xy, GBuffer의 화소당 byte z, 다층 저장 화소마다 더하는 정적 그림자 byte w)
+// - layeredVisualizeTable = (표의 열 수 x, 묶음 수 y, 색 표본의 첫 배치 z, 색 표본의 수 w)
+// - layeredVisualizeForward = (카메라가 보는 방향(world) xyz, 구운 조명이 있는 view의 노출 배율 w — 없으면 0)
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/LayeredVisualizeConstants.rsh"
+#include "/Engine/Generated/RendererShaders/LayeredVisualizeParameters.rsh"
+#include "/Engine/Shared/LayeredVisualizeLayout.h"
+
+// 화소 데이터를 읽는 쪽이므로 모든 기능이 있을 수 있다. 배열 길이는 표면을 slab으로 바꾸는 파일이 요구한다.
+#define LAYERED_SURFACE_GLINT 1
+#define LAYERED_SURFACE_SPECULAR_PROFILE 1
+#define ROCKS_LAYERED_SURFACE_WORDS 4
+
+#include "/Engine/Private/Layered/LayeredSurfaceTypes.rsh"
+
+uint LoadLayeredWord(uint2 pixel, uint index) {
+    return layeredSurface.Load(int4(int2(pixel), int(LayeredWordSlice(index)), 0));
+}
+
+#include "/Engine/Private/Color/ColorMaps.rsh"
+#include "/Engine/Private/Color/ColorSpaces.rsh"
+#include "/Engine/Private/Color/TransferFunctions.rsh"
+#include "/Engine/Private/Deferred/GBufferEncoding.rsh"
+#include "/Engine/Private/Layered/LayeredSurfaceFromAttributes.rsh"
+#include "/Engine/Private/Layered/LayeredSurfaceUnpack.rsh"
+#include "/Engine/Private/Layered/LayeredVisualizeNames.rsh"
+
+#define MINI_FONT_TEXTURE layeredVisualizeFont
+#include "/Engine/Private/Common/MiniFont.rsh"
+
+// 표면이 없는 화소에 남기는 원래 색의 비율이다.
+static const float LayeredVisualizeDimScale = 0.25;
+// 옆에서 본 면의 밝기다.
+static const float LayeredVisualizeMinShade = 0.35;
+// 표의 뒤에 남기는 원래 색의 비율이다.
+static const float LayeredVisualizePanelScale = 0.2;
+static const float3 LayeredVisualizeTextColor = float3(1.0, 1.0, 1.0);
+static const float3 LayeredVisualizeProbeColor = float3(1.0, 1.0, 0.0);
+// 고른 화소의 테두리가 화소에서 떨어진 거리(픽셀)다.
+static const int LayeredVisualizeProbeRadius = 4;
+// 이웃한 배치의 색상이 멀어지는 간격(황금비)이다.
+static const float LayeredVisualizeHueStep = 0.61803399;
+
+// 이 view가 AO 자리에 담은 값의 규칙이다(Docs/Design/Renderer 30.6.8절).
+GBufferOcclusionStorage LayeredVisualizeOcclusionStorage() {
+    GBufferOcclusionStorage storage = PlainGBufferOcclusion();
+    const float exposure = LayeredVisualize.layeredVisualizeForward.w;
+    if (exposure > 0.0) {
+        storage.bakedLighting = true;
+        storage.preExposure = exposure;
+    }
+
+    return storage;
+}
+
+// AO 자리의 값이다. 구운 조명이 있는 view는 간접 조도, 아니면 AO다.
+float LayeredVisualizeOcclusionValue(float ambientOcclusion, float indirectIrradiance) {
+    return LayeredVisualize.layeredVisualizeForward.w > 0.0 ? indirectIrradiance : ambientOcclusion;
+}
+
+// 화소 하나와 그 화소의 closure 하나다.
+struct LayeredVisualizeSurface {
+    // LayeredVisualizeKind*다.
+    uint kind;
+    uint closureCount;
+    uint byteCount;
+    uint basisCount;
+    // LayeredVisualizeOcclusionValue다.
+    float occlusion;
+    float topRoughness;
+    float3 topNormal;
+    // slab이 아니면 slab.diffuseAlbedo에 base color가, modelValues에 고유 값이 있다.
+    bool isSlab;
+    LayeredSlab slab;
+    float3 normal;
+    float3 modelValues;
+};
+
+uint LayeredVisualizeKindOf(LayeredPixel layered) {
+    uint kind = layered.header.kind;
+    if (kind == LayeredKindSingle) {
+        const uint dedicated = ExtractBits(layered.headerWord, LayeredDedicatedShift, LayeredDedicatedBits);
+        kind = dedicated == LayeredDedicatedNone ? kind : LayeredVisualizeKindDedicated + dedicated;
+    } else if (kind == LayeredKindComplex) {
+        if ((layered.headerWord & LayeredHeaderRoughRefraction) != 0u) {
+            kind = LayeredVisualizeKindRoughRefraction;
+        } else if (layered.header.complexPath == LayeredComplexPathSpecialSlab) {
+            kind = LayeredVisualizeKindSpecial;
+        }
+    }
+
+    return kind;
+}
+
+// closure 전부를 읽어 byte를 세고 wanted번째를 준다.
+void ReadLayeredVisualizeClosures(uint2 pixel, uint wanted, inout LayeredVisualizeSurface surface) {
+    LayeredReader reader = BeginLayeredReader(pixel);
+    const LayeredPixel layered = ReadLayeredHeader(reader);
+    const uint kind = layered.header.kind;
+    surface.kind = LayeredVisualizeKindOf(layered);
+    surface.closureCount = layered.header.closureCount;
+    surface.basisCount = layered.header.basisCount;
+    const float2 occlusion =
+        DecodeGBufferOcclusion(layered.header.occlusionCode, LayeredVisualizeOcclusionStorage());
+    surface.occlusion = LayeredVisualizeOcclusionValue(occlusion.x, occlusion.y);
+    if (kind == LayeredKindHair) {
+        const LayeredHair hair = ReadLayeredHair(reader);
+        surface.isSlab = false;
+        surface.slab.diffuseAlbedo = hair.baseColor;
+        surface.slab.roughness = hair.roughness;
+        surface.modelValues = float3(hair.scatter, hair.specular, hair.backlit);
+    } else if (kind == LayeredKindEye) {
+        const LayeredEye eye = ReadLayeredEye(reader, layered);
+        surface.isSlab = false;
+        surface.slab.diffuseAlbedo = eye.diffuseAlbedo;
+        surface.slab.roughness = eye.roughness;
+        surface.modelValues = float3(eye.irisMask, eye.irisDistance, 0.0);
+    } else if (kind == LayeredKindToon) {
+        const LayeredToon toon = ReadLayeredToon(reader, layered);
+        surface.isSlab = false;
+        surface.slab.diffuseAlbedo = toon.baseColor;
+        surface.slab.roughness = toon.roughness;
+        surface.modelValues = float3(toon.metallic, toon.specular, 0.0);
+    } else if (kind == LayeredKindWater) {
+        const LayeredWater water = ReadLayeredWater(reader, layered);
+        surface.isSlab = false;
+        surface.slab.diffuseAlbedo = water.baseColor;
+        surface.slab.roughness = water.roughness;
+        surface.modelValues = float3(water.metallic, water.specular, water.topOpacity);
+    } else if (kind != LayeredKindNone) {
+        [loop]
+        for (uint index = 0u; index < min(layered.header.closureCount, LayeredMaxClosures); ++index) {
+            const LayeredSlab slab = ReadLayeredSlab(reader, layered, surface.topRoughness);
+            if (index == wanted) {
+                surface.slab = slab;
+            }
+        }
+
+        if (kind == LayeredKindComplex) {
+            float3 tangent = float3(1.0, 0.0, 0.0);
+            const uint basis = ExtractBits(surface.slab.state, LayeredStateBasisShift, LayeredStateBasisBits);
+            LoadLayeredBasis(pixel, layered, basis, surface.normal, tangent);
+        }
+    }
+
+    // 최상층 데이터는 단어 하나이고, 산란 마커나 눈·거친 굴절이 있으면 산란 데이터도 읽는다.
+    const bool scatters = (layered.header.flags & LayeredFlagSubsurface) != 0u || kind == LayeredKindEye ||
+                          surface.kind == LayeredVisualizeKindRoughRefraction;
+    const uint words = reader.next + 1u + (scatters ? LayeredScatterWords : 0u);
+    surface.byteCount = kind == LayeredKindNone ? 0u : words * 4u + LayeredVisualize.layeredVisualizeProbe.w;
+}
+
+void ReadGBufferVisualizeSurface(uint2 pixel, inout LayeredVisualizeSurface surface) {
+    const int3 place = int3(int2(pixel), 0);
+    const GBufferData data = DecodeGBuffer(layeredVisualizeGBufferA.Load(place), layeredVisualizeGBufferB.Load(place),
+                                           layeredVisualizeGBufferC.Load(place),
+                                           layeredVisualizeGBufferD.Load(int4(place.xy, GBufferCustomDataLayer, 0)),
+                                           LayeredVisualizeOcclusionStorage());
+    if (data.shadingModel != ShadingModelUnlit) {
+        const SurfaceAttributes attributes = GBufferSurfaceAttributes(data);
+        surface.kind = LayeredVisualizeKindGBuffer;
+        surface.closureCount = 1u;
+        surface.byteCount = LayeredVisualize.layeredVisualizeProbe.z;
+        surface.occlusion = LayeredVisualizeOcclusionValue(data.ambientOcclusion, data.indirectIrradiance);
+        surface.topRoughness = data.roughness;
+        surface.topNormal = data.normal;
+        surface.normal = data.normal;
+        surface.modelValues = float3(data.metallic, data.specular, float(data.shadingModel));
+        surface.slab = LayeredSlabFromSurface(attributes, data.normal);
+        if (data.shadingModel == ShadingModelHair || data.shadingModel == ShadingModelEye ||
+            data.shadingModel == ShadingModelToon) {
+            surface.isSlab = false;
+            surface.slab = DefaultLayeredSlab();
+            surface.slab.diffuseAlbedo = data.baseColor;
+            surface.slab.roughness = data.roughness;
+        }
+    }
+}
+
+// 장면 텍스처의 화소 pixel과 그 화소의 wanted번째 closure다.
+LayeredVisualizeSurface LoadLayeredVisualizeSurface(uint2 pixel, uint wanted) {
+    LayeredVisualizeSurface surface;
+    surface.kind = LayeredKindNone;
+    surface.closureCount = 0u;
+    surface.byteCount = 0u;
+    surface.basisCount = 0u;
+    surface.occlusion = 1.0;
+    surface.topRoughness = 0.0;
+    surface.topNormal = float3(0.0, 0.0, 1.0);
+    surface.isSlab = true;
+    surface.slab = DefaultLayeredSlab();
+    surface.normal = surface.topNormal;
+    surface.modelValues = float3(0.0, 0.0, 0.0);
+    if (LayeredVisualize.layeredVisualizeTarget.w != 0u) {
+        const LayeredTopLayer top = UnpackLayeredTopLayer(layeredTopLayer.Load(int3(int2(pixel), 0)));
+        surface.topRoughness = top.roughness;
+        surface.topNormal = top.normal;
+        surface.normal = top.normal;
+        ReadLayeredVisualizeClosures(pixel, wanted, surface);
+    } else {
+        ReadGBufferVisualizeSurface(pixel, surface);
+    }
+
+    return surface;
+}
+
+// 출력 픽셀이 보이는 장면 텍스처의 화소다.
+uint2 LayeredVisualizeScenePixel(uint2 place) {
+    const uint4 view = LayeredVisualize.layeredVisualizeView;
+    const float2 scale = float2(view.zw) / float2(LayeredVisualize.layeredVisualizeTarget.xy);
+    return view.xy + min(uint2((float2(place) + 0.5) * scale), view.zw - 1u);
+}
+
+// ---- 색(sRGB 부호 값) ----
+
+float3 LayeredClosureCountColor(uint count) {
+    return TurboColorMapSrgb(float(count) / float(LayeredMaxClosures));
+}
+
+// 32·64 byte에서 색 지도의 절반과 3/4에 닿는다(UE BytePerPixelToColor).
+float3 LayeredByteCountColor(uint bytes) {
+    const float count = float(bytes);
+    float place = saturate((count - 64.0) / 64.0) * 0.25 + 0.75;
+    if (bytes < 32u) {
+        place = saturate((count - 16.0) / 32.0) * 0.25 + 0.25;
+    } else if (bytes < 64u) {
+        place = saturate((count - 32.0) / 32.0) * 0.25 + 0.5;
+    }
+
+    return TurboColorMapSrgb(place);
+}
+
+float3 LayeredStorageKindColor(uint kind) {
+    const float saturation = (kind & 1u) != 0u ? 0.9 : 0.55;
+    return HsvToRgb(float3(frac(float(kind) * LayeredVisualizeHueStep), saturation, 0.95));
+}
+
+float3 LayeredVisualizeColor(LayeredVisualizeSurface surface, uint mode) {
+    float3 color = LayeredClosureCountColor(surface.closureCount);
+    if (mode == LayeredVisualizeByteCount) {
+        color = LayeredByteCountColor(surface.byteCount);
+    } else if (mode == LayeredVisualizeStorageKind) {
+        color = LayeredStorageKindColor(surface.kind);
+    } else if (mode == LayeredVisualizeClosures) {
+        color = LinearToSrgb(saturate(surface.slab.weight * (surface.slab.diffuseAlbedo + surface.slab.f0)));
+    }
+
+    return color;
+}
+
+// 색 표본 index의 색이다. 뜻은 LayeredVisualizeLabels.cpp가 쓴다.
+float3 LayeredVisualizeLegendColor(uint mode, uint index) {
+    float3 color = LayeredClosureCountColor(index + 1u);
+    if (mode == LayeredVisualizeByteCount) {
+        color = LayeredByteCountColor(index < 2u ? 16u << index : (index - 1u) * 32u + 32u);
+    } else if (mode == LayeredVisualizeStorageKind) {
+        color = LayeredStorageKindColor(LayeredVisualize.layeredVisualizeTable.z + index);
+    }
+
+    return color;
+}
+
+// ---- 속성표 ----
+
+// 표의 칸 하나다. 값은 count개이고 0이면 '-'다. text면 names의 글자다.
+struct LayeredVisualizeCell {
+    uint count;
+    float3 values;
+    bool whole;
+    bool text;
+    uint4 names;
+};
+
+static const uint LayeredPowersOfTen[5] = {1u, 10u, 100u, 1000u, 10000u};
+
+// 숫자의 index번째 글자다. 0은 부호, 1–5는 유효 숫자 넷과 소수점(1000부터는 정수 다섯 자리), 6은 빈칸이다.
+int LayeredNumberGlyph(float value, bool whole, uint index) {
+    const float magnitude = min(abs(value), 99999.0);
+    uint decimals = 0u;
+    if (!whole && magnitude < 999.95) {
+        decimals = magnitude < 9.9995 ? 3u : (magnitude < 99.995 ? 2u : 1u);
+    }
+
+    const uint scaled = uint(magnitude * float(LayeredPowersOfTen[decimals]) + 0.5);
+    const uint dotIndex = 5u - decimals;
+    int glyph = MiniFontCharSpace;
+    if (index == 0u) {
+        glyph = value < 0.0 && scaled != 0u ? MiniFontCharMinus : MiniFontCharSpace;
+    } else if (index < LayeredVisualizeNumberGlyphs - 1u) {
+        const bool fraction = decimals != 0u;
+        if (fraction && index == dotIndex) {
+            glyph = MiniFontCharDot;
+        } else {
+            const uint power = 5u - index - (fraction && index < dotIndex ? 1u : 0u);
+            const uint digit = (scaled / LayeredPowersOfTen[power]) % 10u;
+            const bool leading = !fraction && power != 0u && scaled < LayeredPowersOfTen[power];
+            glyph = leading ? MiniFontCharSpace : MiniFontChar0 + int(digit);
+        }
+    }
+
+    return glyph;
+}
+
+int LayeredNameGlyph(uint4 names, uint index) {
+    int glyph = MiniFontCharSpace;
+    if (index < 16u) {
+        const uint code = (names[index >> 2] >> ((index & 3u) * 8u)) & 0xFFu;
+        glyph = code == 0u ? MiniFontCharSpace : int(code);
+    }
+
+    return glyph;
+}
+
+int LayeredCellGlyph(LayeredVisualizeCell cell, uint index) {
+    int glyph = MiniFontCharSpace;
+    if (cell.text) {
+        // 숫자의 부호 자리만큼 들여 쓴다.
+        glyph = index == 0u ? MiniFontCharSpace : LayeredNameGlyph(cell.names, index - 1u);
+    } else if (cell.count == 0u) {
+        glyph = index == 1u ? MiniFontCharMinus : MiniFontCharSpace;
+    } else {
+        const uint number = index / LayeredVisualizeNumberGlyphs;
+        if (number < cell.count) {
+            glyph = LayeredNumberGlyph(cell.values[number], cell.whole, index % LayeredVisualizeNumberGlyphs);
+        }
+    }
+
+    return glyph;
+}
+
+LayeredVisualizeCell LayeredNumbers(uint count, float3 values) {
+    LayeredVisualizeCell cell;
+    cell.count = count;
+    cell.values = values;
+    cell.whole = false;
+    cell.text = false;
+    cell.names = uint4(0u, 0u, 0u, 0u);
+    return cell;
+}
+
+LayeredVisualizeCell LayeredWholeNumbers(uint count, float3 values) {
+    LayeredVisualizeCell cell = LayeredNumbers(count, values);
+    cell.whole = true;
+    return cell;
+}
+
+LayeredVisualizeCell LayeredName(uint4 names) {
+    LayeredVisualizeCell cell = LayeredNumbers(0u, float3(0.0, 0.0, 0.0));
+    cell.text = true;
+    cell.names = names;
+    return cell;
+}
+
+LayeredVisualizeCell LayeredPixelCell(LayeredVisualizeSurface surface, uint2 pixel, uint row) {
+    LayeredVisualizeCell cell = LayeredWholeNumbers(2u, float3(float2(pixel), 0.0));
+    if (row == LayeredVisualizeRowStorage) {
+        cell = LayeredName(LayeredKindNames[surface.kind]);
+    } else if (row == LayeredVisualizeRowClosures) {
+        cell = LayeredWholeNumbers(1u, float3(float(surface.closureCount), 0.0, 0.0));
+    } else if (row == LayeredVisualizeRowBytes) {
+        cell = LayeredWholeNumbers(1u, float3(float(surface.byteCount), 0.0, 0.0));
+    } else if (row == LayeredVisualizeRowSharedNormals) {
+        cell = LayeredWholeNumbers(1u, float3(float(surface.basisCount), 0.0, 0.0));
+    } else if (row != LayeredVisualizeRowPixel) {
+        const uint count = surface.kind == LayeredKindNone ? 0u : 1u;
+        if (row == LayeredVisualizeRowOcclusion) {
+            cell = LayeredNumbers(count, float3(surface.occlusion, 0.0, 0.0));
+        } else if (row == LayeredVisualizeRowTopRoughness) {
+            cell = LayeredNumbers(count, float3(surface.topRoughness, 0.0, 0.0));
+        } else {
+            cell = LayeredNumbers(count * 3u, surface.topNormal);
+        }
+    }
+
+    return cell;
+}
+
+// slab의 줄이다. 없는 기능의 값은 0개다.
+LayeredVisualizeCell LayeredSlabCell(LayeredSlab slab, uint row) {
+    const uint scatter = LayeredScatterKind(slab.state);
+    const bool profile = scatter == LayeredScatterProfile;
+    const uint haze = HasLayeredState(slab.state, LayeredStateHaze) ? 2u : 0u;
+    const uint above = HasLayeredState(slab.state, LayeredStateTransmittanceAbove) ? 1u : 0u;
+    const uint fuzz = HasLayeredState(slab.state, LayeredStateFuzz) ? 1u : 0u;
+    LayeredVisualizeCell cell = LayeredNumbers(3u, slab.f0);
+    if (row == LayeredVisualizeRowF90) {
+        cell = LayeredNumbers(HasLayeredState(slab.state, LayeredStateF90) ? 3u : 0u, slab.f90);
+    } else if (row == LayeredVisualizeRowAnisotropy) {
+        cell = LayeredNumbers(HasLayeredState(slab.state, LayeredStateAnisotropy) ? 1u : 0u,
+                              float3(slab.anisotropy, 0.0, 0.0));
+    } else if (row == LayeredVisualizeRowHaze) {
+        cell = LayeredNumbers(haze, float3(slab.hazeWeight, slab.hazeRoughness, 0.0));
+    } else if (row == LayeredVisualizeRowTransmittanceAbove) {
+        cell = LayeredNumbers(above * 3u, slab.transmittanceAbove);
+    } else if (row == LayeredVisualizeRowCoverageAbove) {
+        cell = LayeredNumbers(above, float3(slab.coverageAbove, 0.0, 0.0));
+    } else if (row == LayeredVisualizeRowScattering) {
+        cell = LayeredName(LayeredScatterNames[scatter]);
+    } else if (row == LayeredVisualizeRowMeanFreePath) {
+        cell = LayeredNumbers(scatter != LayeredScatterNone && !profile ? 3u : 0u, slab.meanFreePath);
+    } else if (row == LayeredVisualizeRowScatterProfile) {
+        cell = LayeredNumbers(profile ? 2u : 0u, float3(float(slab.scatterProfile), slab.scatterRadius, 0.0));
+    } else if (row == LayeredVisualizeRowPhase) {
+        cell = LayeredNumbers(scatter != LayeredScatterNone ? 1u : 0u, float3(slab.phaseAnisotropy, 0.0, 0.0));
+    } else if (row == LayeredVisualizeRowThin) {
+        cell = LayeredName(LayeredAnswerNames[HasLayeredState(slab.state, LayeredStateThin) ? 1u : 0u]);
+    } else if (row == LayeredVisualizeRowFuzzColor) {
+        cell = LayeredNumbers(fuzz * 3u, slab.fuzzColor);
+    } else if (row == LayeredVisualizeRowFuzz) {
+        cell = LayeredNumbers(fuzz * 2u, float3(slab.fuzzAmount, slab.fuzzRoughness, 0.0));
+    } else if (row == LayeredVisualizeRowGlintDensity) {
+        cell = LayeredNumbers(HasLayeredState(slab.state, LayeredStateGlint) ? 1u : 0u,
+                              float3(slab.glintDensity, 0.0, 0.0));
+    } else if (row == LayeredVisualizeRowSpecularProfile) {
+        cell = LayeredWholeNumbers(HasLayeredState(slab.state, LayeredStateSpecularProfile) ? 1u : 0u,
+                                   float3(slab.specularProfile * 255.0, 0.0, 0.0));
+    }
+
+    return cell;
+}
+
+LayeredVisualizeCell LayeredClosureCell(LayeredVisualizeSurface surface, uint closure, uint row) {
+    LayeredVisualizeCell cell = LayeredNumbers(0u, float3(0.0, 0.0, 0.0));
+    if (row == LayeredVisualizeRowClosure) {
+        cell = LayeredWholeNumbers(1u, float3(float(closure + 1u), 0.0, 0.0));
+    } else if (row == LayeredVisualizeRowWeight) {
+        cell = LayeredNumbers(3u, surface.slab.weight);
+    } else if (row == LayeredVisualizeRowDiffuse) {
+        cell = LayeredNumbers(3u, surface.slab.diffuseAlbedo);
+    } else if (row == LayeredVisualizeRowNormal) {
+        cell = LayeredNumbers(3u, surface.normal);
+    } else if (row == LayeredVisualizeRowRoughness) {
+        cell = LayeredNumbers(1u, float3(surface.slab.roughness, 0.0, 0.0));
+    } else if (row == LayeredVisualizeRowModelValues) {
+        const bool model = !surface.isSlab || surface.kind == LayeredVisualizeKindGBuffer;
+        cell = LayeredNumbers(model ? 3u : 0u, surface.modelValues);
+    } else if (surface.isSlab) {
+        cell = LayeredSlabCell(surface.slab, row);
+    }
+
+    return cell;
+}
+
+// 표의 글자 하나가 이 픽셀을 덮는 정도다. place는 출력 픽셀이다.
+float LayeredTableCoverage(uint2 place) {
+    const uint2 probe = LayeredVisualizeScenePixel(LayeredVisualize.layeredVisualizeProbe.xy);
+    const uint columns = max(LayeredVisualize.layeredVisualizeTable.x, 1u);
+    const bool pixelRows = place.y < LayeredVisualizeBlockY;
+    const uint top = pixelRows ? LayeredVisualizeTableY : LayeredVisualizeBlockY;
+    const uint below = place.y >= top ? place.y - top : 0u;
+    const uint block = pixelRows ? 0u : below / LayeredVisualizeBlockHeight;
+    const uint down = pixelRows ? below : below % LayeredVisualizeBlockHeight;
+    const uint row = down / LayeredVisualizeRowStep;
+    const uint across = place.x >= LayeredVisualizeValueX ? place.x - LayeredVisualizeValueX : 0u;
+    const uint glyphIndex = across / LayeredVisualizeGlyphSize;
+    const uint column = glyphIndex / LayeredVisualizeColumnGlyphs;
+    const uint closure = block * columns + column;
+    const uint2 inside = uint2(across % LayeredVisualizeGlyphSize, down % LayeredVisualizeRowStep);
+    const bool inTable = place.y >= top && place.x >= LayeredVisualizeValueX && inside.y < LayeredVisualizeGlyphSize &&
+                         block < LayeredVisualize.layeredVisualizeTable.y && column < (pixelRows ? 1u : columns) &&
+                         row < (pixelRows ? LayeredVisualizePixelRows : LayeredVisualizeClosureRows);
+    float coverage = 0.0;
+    if (inTable) {
+        const LayeredVisualizeSurface surface = LoadLayeredVisualizeSurface(probe, pixelRows ? 0u : closure);
+        LayeredVisualizeCell cell = LayeredName(uint4(0u, 0u, 0u, 0u));
+        if (pixelRows) {
+            cell = LayeredPixelCell(surface, probe - LayeredVisualize.layeredVisualizeView.xy, row);
+        } else if (closure < surface.closureCount) {
+            cell = LayeredClosureCell(surface, closure, row);
+        }
+
+        coverage = SampleMiniFont(LayeredCellGlyph(cell, glyphIndex % LayeredVisualizeColumnGlyphs), int2(inside));
+    }
+
+    return coverage;
+}
+
+// 표가 덮는 자리인가다.
+bool IsLayeredTablePlace(uint2 place) {
+    const uint columnWidth = LayeredVisualizeColumnGlyphs * LayeredVisualizeGlyphSize;
+    const uint width = LayeredVisualizeValueX + LayeredVisualize.layeredVisualizeTable.x * columnWidth;
+    const uint height =
+        LayeredVisualizeBlockY + LayeredVisualize.layeredVisualizeTable.y * LayeredVisualizeBlockHeight;
+    return place.x < width && place.y < height;
+}
+
+float3 LayeredPropertiesImage(uint2 place, float3 scene) {
+    float3 color = scene;
+    const int2 offset = abs(int2(place) - int2(LayeredVisualize.layeredVisualizeProbe.xy));
+    if (IsLayeredTablePlace(place)) {
+        color = lerp(scene * LayeredVisualizePanelScale, LayeredVisualizeTextColor, LayeredTableCoverage(place));
+    }
+
+    if (max(offset.x, offset.y) == LayeredVisualizeProbeRadius) {
+        color = LayeredVisualizeProbeColor;
+    }
+
+    return color;
+}
+
+// 색으로 보이는 종류의 화면이다.
+float3 LayeredSurfaceImage(uint2 place, uint mode) {
+    const uint2 size = LayeredVisualize.layeredVisualizeTarget.xy;
+    uint2 source = place;
+    uint tile = 1u;
+    if (mode == LayeredVisualizeClosures) {
+        const uint2 grid = uint2(LayeredVisualizeTileColumns, LayeredVisualizeTileRows);
+        const uint2 cell = min(place * grid / size, grid - 1u);
+        source = min(place * grid - cell * size, size - 1u);
+        tile = cell.y * grid.x + cell.x;
+    }
+
+    const uint closure = tile == 0u ? 0u : tile - 1u;
+    const float3 scene = layeredVisualizeSceneColor.Load(int3(int2(source), 0)).rgb;
+    float3 color = tile == 0u ? scene : scene * LayeredVisualizeDimScale;
+    const LayeredVisualizeSurface surface = LoadLayeredVisualizeSurface(LayeredVisualizeScenePixel(source), closure);
+    if (tile != 0u && surface.kind != LayeredKindNone) {
+        const float facing = abs(dot(surface.normal, LayeredVisualize.layeredVisualizeForward.xyz));
+        const float shade = lerp(LayeredVisualizeMinShade, 1.0, saturate(facing));
+        color = closure < surface.closureCount ? LayeredVisualizeColor(surface, mode) * shade : float3(0.0, 0.0, 0.0);
+    }
+
+    // 왼쪽 위의 색 표본이다.
+    const uint2 legend = uint2(LayeredVisualizeTextX, LayeredVisualizeTableY);
+    if (all(place >= legend) && place.x < legend.x + LayeredVisualizeSwatchSize) {
+        const uint below = place.y - legend.y;
+        const uint index = below / LayeredVisualizeRowStep;
+        if (index < LayeredVisualize.layeredVisualizeTable.w &&
+            below % LayeredVisualizeRowStep < LayeredVisualizeSwatchSize) {
+            color = LayeredVisualizeLegendColor(mode, index);
+        }
+    }
+
+    return color;
+}
+
+float4 LayeredVisualizePixel(float4 position : SV_Position) : SV_Target0 {
+    const uint2 place = uint2(position.xy);
+    const uint mode = LayeredVisualize.layeredVisualizeTarget.z;
+    const float4 scene = layeredVisualizeSceneColor.Load(int3(int2(place), 0));
+    float3 color = scene.rgb;
+    if (mode == LayeredVisualizeProperties) {
+        color = LayeredPropertiesImage(place, scene.rgb);
+    } else {
+        color = LayeredSurfaceImage(place, mode);
+    }
+
+    return float4(color, scene.a);
+}

@@ -1,4 +1,4 @@
-// component 편집 원천(Docs/Design/Terrain 2.3절).
+// component 편집 소스(Docs/Design/Terrain 2.3절).
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -58,6 +58,38 @@ Result<bool> HasDuplicateComponentIds(const Array<Entry>& entries, GetId getId) 
     return Result<bool>::Success(false);
 }
 
+Result<void> CloneComponentMerged(const TerrainMergedData& source,
+                                  TerrainMergedData& target) noexcept {
+    target.pending = source.pending;
+    if (auto copied = target.heights.TryAppend(source.heights.View()); !copied) {
+        return copied;
+    }
+
+    if (auto copied = target.normalX.TryAppend(source.normalX.View()); !copied) {
+        return copied;
+    }
+
+    if (auto copied = target.normalY.TryAppend(source.normalY.View()); !copied) {
+        return copied;
+    }
+
+    if (auto reserved = target.weights.TryReserve(source.weights.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const TerrainMergedWeights& weights : source.weights) {
+        TerrainMergedWeights cloned;
+        cloned.layerInfo = weights.layerInfo;
+        if (auto copied = cloned.weights.TryAppend(weights.weights.View()); !copied) {
+            return copied;
+        }
+
+        (void)target.weights.TryPushBack(Move(cloned));
+    }
+
+    return target.patches.TryAppend(source.patches.View());
+}
+
 Result<void> ValidateLayerWeights(const TerrainEditLayerData& layer, usize vertexCount) noexcept {
     for (const TerrainEditLayerWeights& entry : layer.weights) {
         if (entry.layerInfo.IsNull() ||
@@ -79,10 +111,24 @@ Result<void> ValidateLayerWeights(const TerrainEditLayerData& layer, usize verte
                              : Result<void>::Success();
 }
 
+// 패치 행은 순서대로이고 겹치지 않으며 빈 행이 없다.
+bool AreAppliedPatchesValid(const Array<TerrainAppliedPatch>& patches) noexcept {
+    for (usize index = 0; index < patches.Size(); ++index) {
+        const TerrainAppliedPatch& patch = patches[index];
+        if (patch.key == Guid{} || patch.layer == Guid{} || patch.IsEmpty() ||
+            (index > 0 && !TerrainAppliedPatch::Less(patches[index - 1], patch))) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 Result<void> ValidateMergedData(const TerrainMergedData& merged, usize vertexCount) noexcept {
     if (!IsComponentPlaneSize(merged.heights.Size(), vertexCount, false) ||
         !IsComponentPlaneSize(merged.normalX.Size(), vertexCount, false) ||
-        !IsComponentPlaneSize(merged.normalY.Size(), vertexCount, false)) {
+        !IsComponentPlaneSize(merged.normalY.Size(), vertexCount, false) ||
+        !AreAppliedPatchesValid(merged.patches)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -142,6 +188,40 @@ TerrainComponentEditData::TryCreate(int32 componentSizeQuads) noexcept {
     }
 
     return Result<TerrainComponentEditData>::Success(Move(data));
+}
+
+Result<TerrainComponentEditData> TerrainComponentEditData::TryClone() const noexcept {
+    using CloneResult = Result<TerrainComponentEditData>;
+    TerrainComponentEditData copy;
+    copy.componentSizeQuads = componentSizeQuads;
+    if (auto reserved = copy.layers.TryReserve(layers.Size()); !reserved) {
+        return CloneResult::Failure(reserved.Error());
+    }
+
+    for (const TerrainEditLayerData& layer : layers) {
+        auto cloned = layer.TryClone();
+        if (!cloned) {
+            return CloneResult::Failure(cloned.Error());
+        }
+
+        (void)copy.layers.TryPushBack(Move(cloned.Value()));
+    }
+
+    if (auto cloned = CloneComponentMerged(merged, copy.merged); !cloned) {
+        return CloneResult::Failure(cloned.Error());
+    }
+
+    for (usize direction = 0; direction < TerrainNeighborEdges::DirectionCount; ++direction) {
+        const TerrainNeighborEdge& edge = neighborEdges.directions[direction];
+        TerrainNeighborEdge& target = copy.neighborEdges.directions[direction];
+        target.terrainGuid = edge.terrainGuid;
+        if (auto copied = target.heights.TryAppend(edge.heights.View()); !copied) {
+            return CloneResult::Failure(copied.Error());
+        }
+    }
+
+    copy.grass = grass;
+    return CloneResult::Success(Move(copy));
 }
 
 Result<TerrainEditLayerData*>
@@ -274,11 +354,16 @@ Result<void> TerrainComponentEditData::Validate() const noexcept {
     }
 
     for (usize direction = 0; direction < TerrainNeighborEdges::DirectionCount; ++direction) {
-        const usize size = neighborEdges.directions[direction].heights.Size();
-        if (!IsComponentPlaneSize(
-                size, TerrainNeighborEdges::EdgeLength(direction, componentSizeQuads), true)) {
+        const TerrainNeighborEdge& edge = neighborEdges.directions[direction];
+        const usize length = TerrainNeighborEdges::EdgeLength(direction, componentSizeQuads);
+        if (!IsComponentPlaneSize(edge.heights.Size(), length, true) ||
+            (edge.IsEmpty() && edge.terrainGuid != Guid{})) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
+    }
+
+    if (grass.map && grass.map->ComponentSizeQuads() != componentSizeQuads) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     return Result<void>::Success();

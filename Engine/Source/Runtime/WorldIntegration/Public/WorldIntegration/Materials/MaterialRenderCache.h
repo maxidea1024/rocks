@@ -191,6 +191,7 @@ private:
         Array<AssetId> sparseVolumeTextureAssets;
         // 첫 SVT 파라미터의 유효 값이다(MaterialRenderInfo::firstSparseVolumeTexture).
         AssetId firstSparseVolumeTexture;
+        material::PolyteMaterialSupport polyte = material::PolyteMaterialSupport::Opaque;
         render::RenderMaterialDesc desc;
     };
 
@@ -216,6 +217,8 @@ private:
         // 실패한 새 판이 있은 뒤 아직 새 판을 보이지 못했다(다시 요청하는 동안에도 참이다 — 고칠
         // 때마다 안내가 깜박이지 않게).
         bool refreshFailed = false;
+        // 보이는 값의 번호다(MaterialRenderInfo::revision).
+        uint64 revision = 0;
         Version current;
         // 준비하는 새 판이다(없으면 null).
         UniquePtr<Version> next;
@@ -246,22 +249,26 @@ private:
                                     ObjectHandle material,
                                     Span<const material::MaterialParameterInfo> table,
                                     Storage& storage) noexcept;
+    // 지금 판보다 새로운 판이 있거나 있을 수 있는가다(MaterialRenderInfo::refreshPending).
+    bool IsRefreshPending(AssetId material, const Entry& entry) const noexcept;
+    // 텍스처의 새 판을 기다리며 비워 둔 칸이 지금 판에 있는지다.
+    static bool HasBlankTexture(const Entry& entry) noexcept;
     // 텍스처가 모두 정해졌으면 desc에 handle을 채우고 참이다. next는 이 판이 새 판인지다(새 판은
     // 텍스처의 새 판까지 기다린다).
     bool TexturesSettled(AssetId material, Version& version, bool next) noexcept;
-    // changedTextures를 쓰는 칸과 toon 패턴의 handle을 새로 채운다. 하나라도 채웠으면 참이다.
+    // changedTextures를 쓰는 칸과 profile 텍스처의 handle을 새로 채운다. 하나라도 채웠으면 참이다.
     bool RefillTextures(AssetId material, Version& version,
                         Span<const AssetId> changedTextures) noexcept;
-    // storage의 toon profile 값마다 visit(ToonProfileRenderData&)를 부른다(칸 순, override는 끝).
+    // storage의 profile 텍스처(toon 패턴, specular profile 텍스처)마다
+    // visit(AssetId&, render::RenderProfileTexture&)를 부른다(null 에셋은 건너뛴다).
     template <class Visitor>
-    static void ForEachToonProfile(Storage& storage, Visitor visit) noexcept;
-    // toon 패턴 텍스처의 사용자를 잡는다(실패한 패턴은 없는 것으로 둔다).
-    void AcquireToonPatterns(AssetId material, Storage& storage) noexcept;
-    // 패턴 텍스처가 모두 정해졌으면 렌더 텍스처를 채우고 참이다.
-    bool ToonPatternsSettled(AssetId material, Storage& storage) noexcept;
-    // 패턴 텍스처 하나의 지금 렌더 텍스처다(없거나 2D가 아니면 빈 값 — 그 패턴 없이 그린다).
-    render::RenderToonProfileTexture ToonPatternTexture(AssetId material,
-                                                        AssetId texture) const noexcept;
+    static void ForEachProfileTexture(Storage& storage, Visitor visit) noexcept;
+    // profile 텍스처의 사용자를 잡는다(실패한 텍스처는 없는 것으로 둔다).
+    void AcquireProfileTextures(AssetId material, Storage& storage) noexcept;
+    // profile 텍스처가 모두 정해졌으면 렌더 텍스처를 채우고 참이다.
+    bool ProfileTexturesSettled(AssetId material, Storage& storage) noexcept;
+    // profile 텍스처 하나의 지금 렌더 텍스처다(없거나 2D가 아니면 빈 값 — 그 텍스처 없이 그린다).
+    render::RenderProfileTexture ProfileTexture(AssetId material, AssetId texture) const noexcept;
     // Failed로 바꾸고 알린다(첫 판은 Warning, 새 판은 Error).
     void Fail(AssetId material, const Entry& entry, Version& version, ErrorCode error) noexcept;
     void ReleaseTextures(Version& version) noexcept;
@@ -270,6 +277,7 @@ private:
     AssetManager& manager_;
     TextureRenderCache& textures_;
     HashMap<AssetId, Entry, AssetIdHash> entries_;
+    uint64 nextRevision_ = 1;
     // 놓기를 기다리는 옛 판이다(바뀐 순서).
     Array<Version> retired_;
     // 저장하지 않은 수 기본값과, 그 가운데 값이 바뀌었거나(다음 PublishNext가 채운다) 더 주지 않는

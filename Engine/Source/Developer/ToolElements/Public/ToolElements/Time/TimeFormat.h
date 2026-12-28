@@ -11,11 +11,11 @@ namespace rocks::ui {
 // 시간 눈금과 글자를 정하는 프레임 속도와 표시 방식이다(Docs/Design/UiToolkit 53.12.8절).
 struct ROCKS_TOOLELEMENTS_API TimeFormat {
     TimeDisplay display = TimeDisplay::Seconds;
-    // 비우면 프레임이 없는 시간이다. 이때 display는 Seconds여야 한다.
+    // 비우면 프레임이 없는 시간이다. 이때 display는 Seconds나 Number여야 한다.
     Optional<FrameRate> rate{};
 
     bool IsValid() const noexcept {
-        return rate || display == TimeDisplay::Seconds;
+        return rate || display == TimeDisplay::Seconds || display == TimeDisplay::Number;
     }
 
     // seconds가 놓인 프레임 번호다(내림). 계산 오차로 프레임 바로 앞에 놓인 시간은 그 프레임으로
@@ -34,7 +34,7 @@ struct ROCKS_TOOLELEMENTS_API TimeFormat {
 };
 
 // seconds를 format대로 out 끝에 쓴다. resolution은 구별해야 하는 가장 짧은 시간(눈금 간격, 한
-// 픽셀 등)이고 Seconds의 소수 자리를 정한다.
+// 픽셀 등)이고 Seconds와 Number의 소수 자리를 정한다.
 //
 // 오류: 유효하지 않은 format이나 비유한 seconds, 0 이하인 resolution은 InvalidArgument, 할당 실패는
 // OutOfMemory다.

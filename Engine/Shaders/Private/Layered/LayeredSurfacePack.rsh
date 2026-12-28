@@ -77,9 +77,16 @@ uint ChooseLayeredDedicated(LayeredSlab slab) {
     return mode;
 }
 
+// clear coat 전용 배치가 저장하지 않는 기능(산란, fuzz, F90, 얇은 면)을 뺀 state다. 화소를 다시 읽는 조명과 base pass의
+// 구운 조명이 같은 표면을 보게 한다.
+uint LayeredClearCoatStoredState(uint state) {
+    const uint dropped = LayeredStateMeanFreePath | LayeredStateFuzz | LayeredStateF90 | LayeredStateThin;
+    return WithLayeredScatterKind(state, LayeredScatterNone) & ~dropped;
+}
+
 uint PackLayeredHeaderCommon(LayeredHeader header) {
     return (header.kind & LayeredKindMask) | (header.flags & LayeredFlagMask) |
-           (EncodeUnorm(header.ambientOcclusion, 8u) << LayeredOcclusionShift);
+           (EncodeUnorm(header.occlusionCode, 8u) << LayeredOcclusionShift);
 }
 
 // 확산색 20 bit와 F0 하위 12 bit다.
@@ -119,6 +126,23 @@ void PackSlabFeatures(inout LayeredWords words, LayeredSlab slab, float noise) {
     if (HasLayeredState(slab.state, LayeredStateTransmittanceAbove)) {
         AppendLayeredWord(words, EncodeColorAndValue(slab.transmittanceAbove, slab.coverageAbove));
     }
+
+#if LAYERED_SURFACE_GLINT
+    if (HasLayeredState(slab.state, LayeredStateGlint)) {
+        // UV 24 bit 둘의 남는 자리에 비율 16 bit를 나눠 담는다.
+        const uint2 uvCode = EncodeLayeredGlintUv(slab.glintUv);
+        const uint densityCode = EncodeUnorm(slab.glintDensity, 16u);
+        AppendLayeredWord(words, uvCode.x | ((densityCode & 0xFFu) << 24));
+        AppendLayeredWord(words, uvCode.y | ((densityCode >> 8) << 24));
+        AppendLayeredWord(words, PackHalf2(slab.glintUvDx));
+        AppendLayeredWord(words, PackHalf2(slab.glintUvDy));
+    }
+#endif
+#if LAYERED_SURFACE_SPECULAR_PROFILE
+    if (HasLayeredState(slab.state, LayeredStateSpecularProfile)) {
+        AppendLayeredWord(words, EncodeUnorm(slab.specularProfile, 8u));
+    }
+#endif
 }
 
 void PackLayeredSimple(inout LayeredWords words, LayeredHeader header, LayeredSlab slab, float noise) {

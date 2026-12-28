@@ -14,6 +14,8 @@ struct RadiaReflectionSettings {
     uint32 downsample = 1;
     // 이 거칠기까지 추적한다. 음수면 view의 설정을 쓴다(MaxRoughnessToTrace).
     float maxRoughness = -1.0f;
+    // 반사 광선이 튕기는 횟수(1–64)다. 0이면 view의 설정을 쓴다(MaxBounces).
+    uint32 maxBounces = 0;
     // 잎(양면 잎, Subsurface)은 이 값과 위의 값 가운데 작은 쪽까지다
     // (MaxRoughnessToTraceForFoliage).
     float foliageMaxRoughness = 0.4f;

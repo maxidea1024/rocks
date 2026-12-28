@@ -53,7 +53,7 @@ struct AnimationBlendBoneSpeed {
 - 참조를 가진 구조체의 배열 안에는 참조를 둘 수 없으므로 클립은 `clips`에 모으고 표본은 번호를 갖는다. [컴포지션](../AnimationComposition/04-Asset.ko.md)과 같다.
 - 한 장의 자리는 프레임 번호가 아니라 시간으로 적는다. 쿠킹이 플랫폼마다 다른 frame rate로 다시 샘플링하므로 번호는 다른 자세를 가리킬 수 있다.
 - 삼각 분할 결과는 저장하지 않고 재생 자료를 만들 때 계산한다(3.3절). 저장한 결과와 표본이 어긋날 수 없다.
-- 편집기만 쓰는 필드(`previewMesh`, `previewBaseClip`, `analysis`, 표본의 `includeInAnalyzeAll`)는 [10.3.4절](10-EditorDetail.ko.md)에 있다. 쿠킹한 패키지에 없다.
+- 편집기만 쓰는 필드(`previewMesh`, `previewBaseClip`, `analysis`, 표본의 `includeInAnalyzeAll`)는 [10.3.4절](10-EditorDetail/10.03-EditDraft.ko.md)에 있다. 쿠킹한 패키지에 없다.
 - UE는 1D, 2D, 조준용을 클래스 넷으로 나눈다. Rocks는 에셋 하나다. 축 수는 `axes`가, 조준용인지는 클립의 가산 종류가 정한다.
 
 ## 3.2 검증

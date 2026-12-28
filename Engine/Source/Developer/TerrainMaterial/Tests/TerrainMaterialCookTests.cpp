@@ -11,6 +11,8 @@
 #include <Terrain/TerrainEngineAssetIds.h>
 #include <TerrainMaterial/Nodes/TerrainBlendLayer.generated.h>
 #include <TerrainMaterial/Nodes/TerrainLayerBlendProperties.generated.h>
+#include <TerrainMaterial/Nodes/TerrainGrassInput.generated.h>
+#include <TerrainMaterial/Nodes/TerrainGrassOutputProperties.generated.h>
 #include <TerrainMaterial/Nodes/TerrainPhysicalMaterialInput.generated.h>
 #include <TerrainMaterial/Nodes/TerrainPhysicalMaterialOutputProperties.generated.h>
 #include <TerrainMaterial/TerrainMaterialModule.h>
@@ -117,6 +119,19 @@ struct TerrainMaterialScene : WeightedMaterialScene {
                             });
     }
 
+    // grass 종류 asset을 참조하는 GrassOutput 하나를 둔다. 입력은 Gloss다.
+    bool BuildGrassOutput(AssetId asset) noexcept {
+        ProcessorScene& scene = variants.scene;
+        NamePool& names = *Registry().Names();
+        TerrainGrassOutputProperties properties(scene.env.allocator);
+        TerrainGrassInput input;
+        input.id = TerrainElementId(0);
+        input.grassType.assetId = asset;
+        auto pin = material::MaterialGuidPinKey(names, "G_", TerrainElementId(0));
+        return pin && properties.grassTypes.TryPushBack(input) &&
+               AddOutput(TerrainGrassOutputNodeType, pin.Value(), properties);
+    }
+
     // 물리 재질 asset을 참조하는 PhysicalMaterialOutput 하나를 둔다. 입력은 Gloss다.
     bool BuildPhysicalOutput(AssetId asset) noexcept {
         ProcessorScene& scene = variants.scene;
@@ -126,8 +141,16 @@ struct TerrainMaterialScene : WeightedMaterialScene {
         input.id = TerrainElementId(0);
         input.physicalMaterial.assetId = asset;
         auto pin = material::MaterialGuidPinKey(names, "M_", TerrainElementId(0));
-        auto result = names.TryIntern("Result");
-        if (!pin || !result || !properties.inputs.TryPushBack(input)) {
+        return pin && properties.inputs.TryPushBack(input) &&
+               AddOutput(TerrainPhysicalMaterialOutputNodeType, pin.Value(), properties);
+    }
+
+    // type 출력 노드를 더하고 Gloss를 pin에 잇는다.
+    template <class Properties>
+    bool AddOutput(StringView type, Name pin, const Properties& properties) noexcept {
+        ProcessorScene& scene = variants.scene;
+        auto result = Registry().Names()->TryIntern("Result");
+        if (!result) {
             return false;
         }
 
@@ -137,9 +160,8 @@ struct TerrainMaterialScene : WeightedMaterialScene {
                 edge.fromNode = ParameterNodeId;
                 edge.fromPin = result.Value();
                 edge.toNode = TerrainPhysicalNodeId;
-                edge.toPin = pin.Value();
-                return scene.AddNode(value.graph, TerrainPhysicalNodeId,
-                                     TerrainPhysicalMaterialOutputNodeType, &properties) &&
+                edge.toPin = pin;
+                return scene.AddNode(value.graph, TerrainPhysicalNodeId, type, &properties) &&
                        value.graph.graphs[0].edges.TryPushBack(edge).IsOk();
             });
     }
@@ -175,52 +197,75 @@ TEST(TerrainMaterialCook_CompilesPerFormat) {
     }
 }
 
-// 물리 재질 참조는 Build 의존이고 쿠킹 입력에 모인다. 다른 클래스의 에셋이면 object가 없다. 쿠킹은
-// 둘 다 된다(번역은 에셋의 내용을 읽지 않는다).
+namespace {
+
+// 출력 노드의 참조 asset은 Build 의존이고 쿠킹 입력에 역할 role로 모인다. 쿠킹도 된다(번역은 에셋의
+// 내용을 읽지 않는다). object는 모인 참조가 가리켜야 하는 객체다.
+void CheckOutputReference(TerrainMaterialScene& scene, AssetId asset,
+                          material::MaterialAssetReferenceRole role, ObjectHandle object) noexcept {
+    ProcessorScene& base = scene.variants.scene;
+    AssetTypeHookTable table(base.env.allocator, base.env.types);
+    Array<AssetTypeHookRegistration> registrations(base.env.allocator);
+    REQUIRE(RegisterMaterialAssetHooks(table, registrations));
+    AssetDependencySink dependencies(base.env.allocator);
+    ObjectRegistry& registry = scene.Registry();
+    REQUIRE(table.CollectBuildDependencies(registry, registry.OwnerAccess(), base.material,
+                                           TypeIdOf<Material>(),
+                                           asset_test::FixedId(MaterialIdValue), dependencies));
+    REQUIRE(dependencies.Dependencies().Size() == 1);
+    CHECK(dependencies.Dependencies()[0].asset == asset);
+    CHECK(dependencies.Dependencies()[0].kind == PackageDependencyKind::Build);
+
+    auto nodes = material::MaterialNodeLibrary::Get().Current();
+    REQUIRE(nodes);
+    const MaterialCookGatherContext gather{&registry, registry.OwnerAccess(), &base.opener,
+                                           nodes.Value().Get()};
+    MaterialCookSources sources(base.env.allocator);
+    REQUIRE(
+        asset_test::WithBorrow<Material>(registry, base.material, [&](Material& value) noexcept {
+            return sources.Gather(gather, value.graph).IsOk();
+        }));
+    usize found = 0;
+    for (const MaterialCookReference& reference : sources.References()) {
+        if (reference.role == role) {
+            ++found;
+            CHECK(reference.asset == asset);
+            CHECK(reference.object == object);
+        }
+    }
+
+    CHECK(found == 1);
+    CookOut out(base.env.allocator);
+    CHECK(base.Cook(out));
+}
+
+} // namespace
+
+// 다른 클래스의 에셋이면 object가 없다.
 TEST(TerrainMaterialCook_PhysicalMaterialReference) {
     for (const bool valid : {true, false}) {
         TerrainMaterialScene scene;
         REQUIRE(scene.ready);
-        ProcessorScene& base = scene.variants.scene;
-        const ObjectHandle physical =
-            base.MakeAsset<PhysicalMaterial>(PhysicalMaterialIdValue, PhysicalMaterialSlot);
+        const ObjectHandle physical = scene.variants.scene.MakeAsset<PhysicalMaterial>(
+            PhysicalMaterialIdValue, PhysicalMaterialSlot);
         REQUIRE(!physical.IsNull());
         const AssetId asset = asset_test::FixedId(valid ? PhysicalMaterialIdValue : BrickIdValue);
         REQUIRE(scene.BuildPhysicalOutput(asset));
-
-        AssetTypeHookTable table(base.env.allocator, base.env.types);
-        Array<AssetTypeHookRegistration> registrations(base.env.allocator);
-        REQUIRE(RegisterMaterialAssetHooks(table, registrations));
-        AssetDependencySink dependencies(base.env.allocator);
-        ObjectRegistry& registry = scene.Registry();
-        REQUIRE(table.CollectBuildDependencies(registry, registry.OwnerAccess(), base.material,
-                                               TypeIdOf<Material>(),
-                                               asset_test::FixedId(MaterialIdValue), dependencies));
-        REQUIRE(dependencies.Dependencies().Size() == 1);
-        CHECK(dependencies.Dependencies()[0].asset == asset);
-        CHECK(dependencies.Dependencies()[0].kind == PackageDependencyKind::Build);
-
-        auto nodes = material::MaterialNodeLibrary::Get().Current();
-        REQUIRE(nodes);
-        const MaterialCookGatherContext gather{&registry, registry.OwnerAccess(), &base.opener,
-                                               nodes.Value().Get()};
-        MaterialCookSources sources(base.env.allocator);
-        REQUIRE(asset_test::WithBorrow<Material>(
-            registry, base.material,
-            [&](Material& value) noexcept { return sources.Gather(gather, value.graph).IsOk(); }));
-        usize found = 0;
-        for (const MaterialCookReference& reference : sources.References()) {
-            if (reference.role == material::MaterialAssetReferenceRole::PhysicalMaterial) {
-                ++found;
-                CHECK(reference.asset == asset);
-                CHECK(reference.object == (valid ? physical : ObjectHandle{}));
-            }
-        }
-
-        CHECK(found == 1);
-        CookOut out(base.env.allocator);
-        CHECK(base.Cook(out));
+        CheckOutputReference(scene, asset, material::MaterialAssetReferenceRole::PhysicalMaterial,
+                             valid ? physical : ObjectHandle{});
     }
+}
+
+// grass 종류의 클래스는 머티리얼 쿠킹이 모른다. 어떤 에셋이든 그대로 모은다.
+TEST(TerrainMaterialCook_GrassTypeReference) {
+    TerrainMaterialScene scene;
+    REQUIRE(scene.ready);
+    const ObjectHandle other = scene.variants.scene.MakeAsset<PhysicalMaterial>(
+        PhysicalMaterialIdValue, PhysicalMaterialSlot);
+    REQUIRE(!other.IsNull());
+    const AssetId asset = asset_test::FixedId(PhysicalMaterialIdValue);
+    REQUIRE(scene.BuildGrassOutput(asset));
+    CheckOutputReference(scene, asset, material::MaterialAssetReferenceRole::Opaque, other);
 }
 #endif
 

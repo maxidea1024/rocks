@@ -300,13 +300,16 @@ TEST(Clip_ValidateClipRules) {
     target->events[1].track = 41;
     CHECK(ValidateAnimationClip(*target, env.allocator));
     // 정렬 도우미: 시간·track 순(같으면 원래 순서 유지), 마커는 시간 순.
-    ClipEvent late = target->events[0];
-    late.time = 0.75f;
-    late.name = Intern(env.names, "Late");
-    ClipEvent tie = target->events[0];
-    tie.name = Intern(env.names, "Tie");
-    REQUIRE(target->events.TryInsert(late, 0));
-    REQUIRE(target->events.TryPushBack(tie));
+    auto late = CloneClipEvent(target->events[0], env.allocator);
+    auto tie = CloneClipEvent(target->events[0], env.allocator);
+    REQUIRE(late && tie);
+    const Name lateName = Intern(env.names, "Late");
+    const Name tieName = Intern(env.names, "Tie");
+    late.Value().time = 0.75f;
+    late.Value().name = lateName;
+    tie.Value().name = tieName;
+    REQUIRE(target->events.TryInsert(Move(late.Value()), 0));
+    REQUIRE(target->events.TryPushBack(Move(tie.Value())));
     ClipSyncMarker early = target->syncMarkers[0];
     early.time = 0.0f;
     REQUIRE(target->syncMarkers.TryPushBack(early));
@@ -314,8 +317,8 @@ TEST(Clip_ValidateClipRules) {
     SortClipEvents(*target);
     SortClipSyncMarkers(*target);
     CHECK(ValidateAnimationClip(*target, env.allocator));
-    CHECK(target->events[0].track == 40 && target->events[1].name == tie.name &&
-          target->events[2].track == 41 && target->events[3].name == late.name);
+    CHECK(target->events[0].track == 40 && target->events[1].name == tieName &&
+          target->events[2].track == 41 && target->events[3].name == lateName);
     CHECK(target->syncMarkers[0].time == 0.0f);
 }
 

@@ -33,11 +33,15 @@ usize RectChangeVertexCount(const TerrainVertexRect& rect) noexcept {
     return width * height;
 }
 
+usize RectChangePlaneBytes(const TerrainEditLayerWeights& plane) noexcept {
+    return plane.weights.Size() * sizeof(uint8) + plane.alpha.Size() * sizeof(uint16);
+}
+
 // layer 항목 사본이 쥔 평면 byte다.
 usize RectChangeEntryBytes(const TerrainEditLayerData& data) noexcept {
     usize bytes = (data.heights.Size() + data.heightAlpha.Size()) * sizeof(uint16);
     for (const TerrainEditLayerWeights& plane : data.weights) {
-        bytes += plane.weights.Size() * sizeof(uint8) + plane.alpha.Size() * sizeof(uint16);
+        bytes += RectChangePlaneBytes(plane);
     }
 
     return bytes;
@@ -106,7 +110,7 @@ TerrainRectChangeStep::TryAddLayerEntry(const TerrainLayerEntryRecord& entry) no
 
     Record record;
     record.component = entry.component;
-    record.entry = true;
+    record.kind = RecordKind::LayerEntry;
     record.layerEntry = entry;
     record.layerEntry.removed = nullptr;
     record.layerEntry.added = nullptr;
@@ -137,6 +141,41 @@ TerrainRectChangeStep::TryAddLayerEntry(const TerrainLayerEntryRecord& entry) no
     return Result<void>::Success();
 }
 
+Result<void>
+TerrainRectChangeStep::TryAddWeightPlane(const TerrainWeightPlaneRecord& plane) noexcept {
+    const bool isRemoved = plane.replacement.IsNull();
+    if (plane.component.IsNull() || plane.layerInfo.IsNull() ||
+        (isRemoved && plane.removed == nullptr)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto reserved = records_.TryEnsureCapacity(records_.Size() + 1); !reserved) {
+        return reserved;
+    }
+
+    Record record;
+    record.component = plane.component;
+    record.kind = RecordKind::WeightPlane;
+    record.weightPlane = plane;
+    record.weightPlane.removed = nullptr;
+    if (isRemoved) {
+        record.removedPlane.layerInfo = plane.layerInfo;
+        if (auto copied = record.removedPlane.weights.TryAppend(plane.removed->weights); !copied) {
+            return copied;
+        }
+
+        if (auto copied = record.removedPlane.alpha.TryAppend(plane.removed->alpha); !copied) {
+            return copied;
+        }
+
+        record.bytes = RectChangePlaneBytes(record.removedPlane);
+    }
+
+    snapshotBytes_ += record.bytes;
+    (void)records_.TryPushBack(Move(record)); // 자리를 확보했다
+    return Result<void>::Success();
+}
+
 Result<void> TerrainRectChangeStep::CheckApply() const noexcept {
     return world_->CheckSettle();
 }
@@ -152,18 +191,24 @@ Result<void> TerrainRectChangeStep::ApplyRecord(Record& record, bool toRedoSide,
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
 
-            if (!record.entry) {
+            if (record.kind == RecordKind::Rect) {
                 return TerrainSwapChangeRect(*data, record.rect, record.held16.View(),
                                              record.held8.View(), record.heldPlaneExists);
             }
 
             // 사본 자리는 기록 배열이 옮길 수 있어 적용 때마다 다시 잇는다.
+            const TerrainRecordDirection direction =
+                toRedoSide ? TerrainRecordDirection::Undo : TerrainRecordDirection::Redo;
+            if (record.kind == RecordKind::WeightPlane) {
+                TerrainWeightPlaneRecord plane = record.weightPlane;
+                plane.removed = plane.replacement.IsNull() ? &record.removedPlane : nullptr;
+                return TerrainApplyWeightPlane(*data, plane, direction);
+            }
+
             TerrainLayerEntryRecord entry = record.layerEntry;
             entry.removed = record.hasRemoved ? &record.removedData : nullptr;
             entry.added = record.hasAdded ? &record.addedData : nullptr;
-            return TerrainApplyLayerEntry(*data, entry,
-                                          toRedoSide ? TerrainRecordDirection::Undo
-                                                     : TerrainRecordDirection::Redo);
+            return TerrainApplyLayerEntry(*data, entry, direction);
         });
     missing = !applied && !reached;
     return applied;
@@ -180,13 +225,14 @@ void TerrainRectChangeStep::RequestMerge(const Record& record) noexcept {
     }
 
     Result<void> requested = Result<void>::Success();
-    if (record.entry) {
+    if (record.kind == RecordKind::LayerEntry) {
         requested = subsystem->RequestFullMerge(terrainGuid_, TerrainMergeKind::Heightmap |
                                                                   TerrainMergeKind::Weightmap);
     } else {
-        const TerrainMergeKind kind = record.rect.plane == TerrainChangePlane::Weights
-                                          ? TerrainMergeKind::Weightmap
-                                          : TerrainMergeKind::Heightmap;
+        const bool isWeights = record.kind == RecordKind::WeightPlane ||
+                               record.rect.plane == TerrainChangePlane::Weights;
+        const TerrainMergeKind kind =
+            isWeights ? TerrainMergeKind::Weightmap : TerrainMergeKind::Heightmap;
         requested = subsystem->RequestMerge(terrainGuid_, record.component, kind);
     }
 
@@ -285,6 +331,7 @@ Result<bool> TerrainRectChangeStep::RemapObjects(const editor::ObjectRemapTable&
         record.component = mapped;
         record.rect.component = mapped;
         record.layerEntry.component = mapped;
+        record.weightPlane.component = mapped;
         if (kept != index) {
             records_[kept] = Move(record);
         }

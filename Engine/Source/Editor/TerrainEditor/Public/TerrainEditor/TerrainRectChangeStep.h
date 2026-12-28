@@ -11,25 +11,29 @@
 #include <EditorBackend/Transactions/StructuralStep.h>
 #include <Object/ObjectHandle.h>
 #include <Terrain/Edit/TerrainEditLayerData.h>
+#include <Terrain/Edit/TerrainEditLayerWeights.h>
 #include <Terrain/TerrainAllocator.h>
 #include <TerrainTools/Edit/TerrainChangeRecord.h>
 #include <TerrainTools/Edit/TerrainLayerEntryRecord.h>
+#include <TerrainTools/Edit/TerrainWeightPlaneRecord.h>
 
 namespace rocks {
 
 class World;
 
-// 지형 편집 원천의 undo 기록 단계다(Docs/Design/Terrain 5.7절 TN2d4a2 — UE FChange 몫을 Strata
+// 지형 편집 소스의 undo 기록 단계다(Docs/Design/Terrain 5.7절 TN2d4a2 — UE FChange 몫을 Strata
 // StructuralStep으로). 한 지형 proxy Actor(owner — 주인 Terrain이나 TerrainRegion)의 component
 // 기록을 순서대로 쥔다: 사각형 기록(TerrainChangeRecord — 평면 자리와 쥔 값)과 layer 항목
-// 기록(TerrainLayerEntryRecord — 뺀·넣은 항목 사본). 기록마다 교환 상태(그 기록이 지금 redo 값을
+// 기록(TerrainLayerEntryRecord — 뺀·넣은 항목 사본)과 weight 평면 기록(TerrainWeightPlaneRecord —
+// 옮긴 평면의 두 주인, 뺀 평면의 사본). 기록마다 교환 상태(그 기록이 지금 redo 값을
 // 쥐는가)를 두어, 같은 방향을 다시 적용하면 남은 기록만 옮긴다(Strata 단계 규칙).
 //
 // 적용: undo는 뒤 기록부터, redo는 앞 기록부터 옮긴다. 사각형은 TerrainSwapChangeRect, 항목은
-// TerrainApplyLayerEntry다. 기록 밖에서 사라진 component는 Warning을 남기고 건너뛰며 첫 오류로
-// NotFound를 돌려준다. 맞바꾸기·항목 적용이 실패하면 거기서 멈추고 그 오류다(뒤 기록은 옮기지
-// 않는다 — 같은 component의 순서가 깨지지 않게). 옮긴 component마다 지형 병합을 예약한다(높이·
-// height alpha는 Heightmap, weight는 Weightmap, 항목은 지형 전체 둘 다).
+// TerrainApplyLayerEntry, weight 평면은 TerrainApplyWeightPlane이다. 기록 밖에서 사라진 component는
+// Warning을 남기고 건너뛰며 첫 오류로 NotFound를 돌려준다. 맞바꾸기·항목 적용이 실패하면 거기서
+// 멈추고 그 오류다(뒤 기록은 옮기지 않는다 — 같은 component의 순서가 깨지지 않게). 옮긴
+// component마다 지형 병합을 예약한다(높이· height alpha는 Heightmap, weight는 Weightmap, 항목은
+// 지형 전체 둘 다).
 //
 // 객체를 붙잡지 않고(TouchesObjects·Covers 거짓) 패키지 기준은 owner다. 예산은 상자 1개와 쥔 값·
 // 항목 사본 byte다.
@@ -77,6 +81,11 @@ public:
     // null이거나 Removed인데 removed가 null이면 InvalidArgument, 할당 실패 OutOfMemory(그대로다).
     Result<void> TryAddLayerEntry(const TerrainLayerEntryRecord& entry) noexcept;
 
+    // weight 평면 기록(8.10.4절)을 끝에 더한다(removed는 복사한다). 오류: component나 layerInfo가
+    // null이거나, 뺀 기록(replacement가 null)인데 removed가 null이면 InvalidArgument, 할당 실패
+    // OutOfMemory(그대로다).
+    Result<void> TryAddWeightPlane(const TerrainWeightPlaneRecord& plane) noexcept;
+
     // World::CheckSettle의 오류(Tick·hook 안 Busy 등)다.
     Result<void> CheckApply() const noexcept override;
     Result<void> Apply(bool toRedoSide) noexcept override;
@@ -104,11 +113,19 @@ public:
     }
 
 private:
-    // 기록 하나다. entry가 참이면 layer 항목 기록(layerEntry·removedData·addedData), 아니면 사각형
-    // 기록(rect·held16·held8·heldPlaneExists)이다.
+    enum class RecordKind : uint8 {
+        // rect, held16, held8, heldPlaneExists를 쓴다.
+        Rect,
+        // layerEntry, removedData, addedData를 쓴다.
+        LayerEntry,
+        // weightPlane, removedPlane을 쓴다.
+        WeightPlane,
+    };
+
+    // 기록 하나다. kind가 어느 칸을 쓰는지 정한다.
     struct Record {
         ObjectHandle component{};
-        bool entry = false;
+        RecordKind kind = RecordKind::Rect;
         // 지금 redo 값을 쥐는가다(undo를 적용하면 참 — 기록 직후는 거짓).
         bool redoSide = false;
         TerrainChangeRecord rect;
@@ -120,6 +137,8 @@ private:
         TerrainEditLayerData addedData;
         bool hasRemoved = false;
         bool hasAdded = false;
+        TerrainWeightPlaneRecord weightPlane;
+        TerrainEditLayerWeights removedPlane;
         usize bytes = 0;
     };
 

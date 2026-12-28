@@ -150,7 +150,7 @@
     - UE 최적화 pass 셋의 대응(업스트림 pass 유무)은 기기 호환성 측정 S12 뒤 정한다. 업스트림으로 안 되는 것은 추적 가능한 Rocks patch(8절 4항)로 둔다.
 12. **개발 전용 PS 진단 버퍼(개정 31·32, [엔진 셰이더](../EngineShaders/09-LimitsAndFollowups.ko.md) SLR12·결정 SLD14·SLD18).** "VS·PS는 UAV를 쓰지 않는다"(4항, `uavStages` = CS)의 유일한 예외다. PS의 GPU 메시지·셰이더 print·quad overdraw 계수가 진단 버퍼 하나에 쓴다. **PS만** 해당한다(VS는 예외가 없다).
    - **형식 기능.** 형식 정의 `features` 어휘에 `debugPixelUav`를 더한다. **런타임 확인 기능**이다(Vulkan의 PS 쓰기가 선택 기능 `fragmentStoresAndAtomics`이기 때문이며, Vulkan은 이 기능 하나만 본다). 넣는 형식은 `D3D12_SM6`·`VULKAN_SM5`·`METAL_SM5`다. `D3D11_SM5`(PS UAV가 render target 출력 슬롯을 나눈다)와 GLES(ES 3.2의 PS storage 최소 보장 0)는 넣지 않는다 — 그 형식에서 엔진 셰이더의 PS 쪽 Assert·Print는 아무것도 하지 않는다(SLD18). 정의는 SC10 `ROCKS_FEATURE_DEBUG_PIXEL_UAV`로 나온다.
-   - **선언.** 원문은 버퍼를 직접 선언하지 않는다. 개발 전용 퍼뮤테이션(셰이더 타입이나 차원의 `DevelopmentOnly` 표지, 12.2.1절 SSD2·SSD4)인 **PS** job에서 SC10이 엔진 정의 `ROCKS_DEBUG_BUFFER` = 1을 직접 넣고(작성자가 주는 정의가 아니다 — `ROCKS_` 접두 job 정의 거부 규칙은 그대로다), `Platform.rsh`가 그 정의가 있을 때 예약 위치에 `RWByteAddressBuffer RocksDebugBuffer`를 선언한다. 그 형식에 `debugPixelUav`가 없으면 그 퍼뮤테이션은 거르기에서 빠진다(요구 기능 규칙).
+   - **선언.** 원문은 버퍼를 직접 선언하지 않는다. 개발 전용 퍼뮤테이션(셰이더 타입이나 차원의 `DevelopmentOnly` 표지, 12.2.1절 SSD2·SSD4)인 **PS** job에서 SC10이 엔진 정의 `ROCKS_DEBUG_BUFFER` = 1을 직접 넣고(작성자가 주는 정의가 아니다 — `ROCKS_` 접두 job 정의 거부 규칙은 그대로다), `Platform.rsh`가 그 정의가 있을 때 예약 위치에 `RWByteAddressBuffer RocksDebugBuffer`를 선언한다. 그 형식에 `debugPixelUav`가 없으면 그 퍼뮤테이션은 거르기에서 빠진다(요구 기능 규칙). 타입에 `WithoutDebugBuffer` 표지가 있으면 정의와 요구 기능을 모두 넣지 않는다(개정 94).
    - **CS는 예외가 아니다.** CS 퍼뮤테이션에는 예약 선언을 넣지 않는다. CS의 GPU 메시지·print는 일반 UAV 바인딩(파라미터 구조체의 버퍼 멤버)으로 쓴다(엔진 셰이더 SLD14·SLD18의 "CS 경로는 그대로").
    - **예약 위치.** D3D12: `register(u0, space999)` → root UAV(visibility ALL). UE의 근거는 D3D 쪽뿐이다: 진단 버퍼 선언 `Engine/Shaders/Public/Platform/D3D/D3DCommon.ush:35–40`, root UAV `Runtime/D3D12RHI/Private/D3D12RootSignature.cpp:456`. Vulkan set 3·binding 0과 Metal buffer 22는 **Rocks가 정한 위치**다(UE 대응 없음).
      - 루트 예산: 진단 퍼뮤테이션은 root UAV 2 DWORD를 더 쓰므로 그래픽 파이프라인의 보장 root CBV는 12개다(4항 D3D12 예산식, 개정 47에서 11을 고침). CS에는 해당하지 않는다.
@@ -164,6 +164,8 @@
    - **형식 기능.** `features` 어휘에 `pixelStorage`(`ShaderFeaturePixelStorage`, SC10 `ROCKS_FEATURE_PIXEL_STORAGE`)를 더한다. **런타임 확인 기능**이다(장치 `DeviceCaps::features.pixelStores` — Vulkan `fragmentStoresAndAtomics`, ES 3.2 PS storage 최소 보장 0). 넣는 형식: `D3D12_SM6`·`D3D11_SM5`·`VULKAN_SM5`·`GLES31_PC`·`GLES31_ANDROID`(`VULKAN_ANDROID`는 placeholder라 형식을 채울 때 넣는다). Metal 형식은 SH5가 PS 쓰기 묶기를 더할 때 넣는다. `uavStages`는 CS 그대로다.
    - **워커 규칙.** 요구 기능에 `pixelStorage`를 적은 타입의 **PS** job만 storage image(`RWTexture2D`·`RWTexture2DArray`·`RWTexture3D`, `ROCKS_IMAGE_FORMAT` 필수)를 선언할 수 있다. PS RW 버퍼와 VS UAV는 그대로 컴파일 오류다. PS storage image는 형식 `storageImages`·`uavTotal`에 센다.
    - **위치.** D3D12 PS UAV table, Vulkan PS set의 storage image binding, GLES image 유닛(0부터)은 지금 규칙 그대로다. D3D11은 PS `u` register가 render target 출력과 같은 공간이다: FXC 경로는 FXC 자동 배정(가장 큰 `SV_Target` + 1부터)을 받고, SPIRV-Cross 경로는 PS `u`를 render target 수부터 매긴다(4항 D3D11 항의 "FXC가 u0을 주는 일이 없다"는 이 기능 없는 PS에만 맞다).
+
+14. **가속 구조(개정 101·102, [RayScene 3장](../RayScene/03-ShaderBinding.ko.md)).** `RaytracingAccelerationStructure`는 읽기 버퍼(`StorageBufferRead`, 모양 `AccelerationStructure`)다. 버퍼 view 이름 테이블과 t register를 함께 쓰고, 원소 타입과 stride는 없다. 형식 기능 `rayQuery`(`ShaderFeatureRayQuery`, SC10 `ROCKS_FEATURE_RAY_QUERY`)가 셰이더 타입의 요구 기능과 형식 양쪽에 있어야 선언할 수 있고, 아니면 컴파일 오류다. 생성 HLSL은 이 선언을 `#if ROCKS_FEATURE_RAY_QUERY`로 감싸므로(개정 104), 광선을 쏘지 않는 셰이더가 같은 파라미터 구조체를 모든 형식에서 쓸 수 있다. **런타임 확인 기능**이다(장치 `DeviceCaps::features.rayQuery`). 넣는 형식은 `D3D12_SM6`과 `VULKAN_SM5`다. 상한은 형식의 `storageBuffers`에 센다.
 
 ### 7.3 시험과 완료 기준
 
@@ -182,6 +184,7 @@
 | (i) | GLES 모바일 상한(샘플러 16, 에뮬레이션 `vec4` 합계, VS·PS storage block, varying 수, MRT 수) 초과와 한 슬롯에 타입을 섞은 상수 버퍼의 컴파일 오류, 바뀐 버퍼만 올리는지(호출 수 계측) | SH2(미리보기), SH6(기기) |
 | (j) | MRT: `SV_Target4`–`7`을 쓰는 PS가 render target 8 형식에서 컴파일되고 GLES 형식 job만 오류(4항 job 형식 검사). VS layer·viewport 출력: 요구 기능을 적지 않은 타입의 두 시맨틱 컴파일 오류, `vertexViewportLayerOutput`이 없는 형식에서 그 타입이 거르기로 빠짐, `DeviceCaps` 거짓 장치(GLES 미리보기)에서 장치 셰이더·파이프라인 생성 `Unsupported`, 참 장치에서 atlas 6타일 한 번 그리기(viewport)와 cube 6면 한 번 그리기(layer) 픽셀 대조(7항) | SH2(D3D12·Vulkan·GLES 미리보기), SH5(D3D11·Metal) |
 | (l) | PS storage image(13항): `pixelStorage` 요구 타입의 PS storage image 통과, 요구 없는 PS·VS UAV·PS RW 버퍼 거부, 기능 없는 형식에서 거르기, D3D11 SPIRV-Cross 경로 PS `u` = render target 수부터, 장치 넷 GPU 쓰기 대조 | Renderer TLV5b1 |
+| (m) | 가속 구조(14항): 요구 기능이 없는 타입·기능이 없는 형식의 거부, D3D12·Vulkan 리플렉션의 종류와 모양, 생성 HLSL, ray query 장치에서 빌드와 추적 대조 | RayScene RT2 |
 | (k) | PS 진단 버퍼(12항): 형식별 예약 위치(D3D12 root UAV·Vulkan set 3·Metal buffer 22), `debugPixelUav`가 없는 형식에서 그 퍼뮤테이션이 거르기로 빠짐, VS·CS에 예약 선언이 없음, 개발 전용이 아닌 퍼뮤테이션·다른 binding의 VS·PS UAV 컴파일 오류, 진단 퍼뮤테이션의 root CBV 12개 경계(개정 47), `cookDevelopmentShaders` 거짓 쿠킹에 항목 없음 | SH2 |
 
 P2 완료 기준: 이 절의 규칙과 `ShaderBindingLayout` 형식이 확정되고, 위 시험이 SH2·SH3·SH5·SH6 완료 기준에 들어 있다. 6항 행렬 규약의 형식별 확인과 8항 backend별 앞면 매핑은 측정 S5로 확인하는 SH2 산출물이며 P2 완료를 막지 않는다.

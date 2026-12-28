@@ -12,11 +12,13 @@
 #include <Renderer/RadiaMeshCardTable.h>
 #include <Renderer/RadiaScene.h>
 #include <Renderer/RadiaSettings.h>
+#include <Renderer/RadiaTerrain.h>
 #include <Renderer/RenderView.h>
 
 namespace rocks::render {
 
 class RendererDistanceFields;
+class RenderMaterialTable;
 class RenderScene;
 
 // view가 Radia를 쓰는가다(GI 방식이나 시각화). 그 view에는 전역 거리장과 surface cache 조명이
@@ -40,14 +42,15 @@ inline constexpr uint64 RadiaKeepFrames = 300;
 //
 // 사용 예(Renderer::ApplyFrame):
 //   radia.TrackMesh(index, *desc.cards);             // 메시 추가
-//   radia.Update(scene, distanceFields, packet.views, frame);
+//   radia.Update(scene, materials, distanceFields, packet.views, frame);
 //   radia.UntrackMesh(index);                        // 메시 제거
 //
 // 스레드: 렌더 lane 전용이다.
 class ROCKS_RENDERER_API RendererRadia {
 public:
     explicit RendererRadia(Allocator& allocator) noexcept
-        : allocator_(&allocator), meshes_(allocator), scenes_(allocator), views_(allocator) {
+        : allocator_(&allocator), meshes_(allocator), scenes_(allocator), views_(allocator),
+          terrains_(allocator) {
     }
 
     RendererRadia(const RendererRadia&) = delete;
@@ -82,8 +85,9 @@ public:
 
     // 장면 적용 하나를 반영한다(거리장 갱신 뒤). 필요한지 정하고, 켜져 있으면 장면을 갱신하고, 오래
     // 쓰지 않았으면 모두 놓는다. 오류: 할당 실패(다음 적용이 다시 만든다).
-    Result<void> Update(const RenderScene& scene, RendererDistanceFields& distanceFields,
-                        Span<const ViewDesc> views, uint64 frame) noexcept;
+    Result<void> Update(const RenderScene& scene, const RenderMaterialTable& materials,
+                        RendererDistanceFields& distanceFields, Span<const ViewDesc> views,
+                        uint64 frame) noexcept;
 
     void RemoveScene(RenderSceneId scene) noexcept;
 
@@ -113,7 +117,9 @@ private:
     IndirectLightingCaps indirectLightingCaps_;
     RadiaMeshCardTable meshes_;
     Array<UniquePtr<SceneEntry>> scenes_;
+    // 갱신마다 다시 채운다.
     Array<RadiaSceneView> views_;
+    Array<RadiaTerrain> terrains_;
     // surface cache 해상도 배율이다. 쓰는 view가 없는 프레임은 그대로 둔다.
     float resolution_ = 1.0f;
     uint64 lastRequestFrame_ = 0;

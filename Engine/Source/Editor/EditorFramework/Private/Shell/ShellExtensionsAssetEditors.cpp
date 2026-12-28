@@ -60,7 +60,7 @@ Result<ShellExtensionToken> ShellExtensions::RegisterAssetEditor(Span<const Type
         }
     }
 
-    // 이름은 메뉴 `AssetEditor.<name>.…`·배치 파일 `AssetEditor-<name>`의 열쇠라 등록 사이에서도
+    // 이름은 메뉴 `AssetEditor.<name>.…`·배치 파일 `AssetEditor-<name>`의 키라 등록 사이에서도
     // 하나다(타입 여럿이 한 편집기를 쓰면 types로 한 번에 등록한다).
     for (const UniquePtr<EditorEntry>& entry : editors_) {
         if (entry->name.View() == desc.name) {

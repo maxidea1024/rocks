@@ -40,7 +40,7 @@ Ignis는 Rocks의 정적 조명 베이커다. UE 5.8의 CPU Lightmass(`UnrealLig
 | indirect lighting cache(UE `VLM_SparseVolumeLightingSamples`, `LMP_CACHED_*`) | UE 5.8의 옛 방식이다. 기본은 볼륨 라이트맵이다(IGD16) | 하지 않음 |
 | 가상 텍스처 라이트맵(UE `r.VirtualTexturedLightmaps`, 기본 꺼짐) | 라이트맵을 가상 텍스처 page로 내보내는 선택 경로다. Rocks 가상 텍스처 시스템 스펙이 생길 때 그 스펙과 함께 단계로 더한다. 데이터 계산은 같고 담는 방식만 다르다 | 가상 텍스처 스펙 뒤 |
 | GPU Lightmass `BakeWhatYouSee` 모드(보이는 가상 텍스처 tile만 굽고 Save로 저장) | 가상 텍스처 feedback이 고르는 tile·mip이 기반이다. 위 가상 텍스처 라이트맵과 같은 기반을 쓴다. 전체 굽기의 진행 중 미리보기(12.7절)는 이 기반이 필요 없어 지금 범위다 | 가상 텍스처 스펙 뒤 |
-| Terrain·인스턴스 메시(ISM)·Polyte 메시 대상 | 기본 Static 메시가 먼저다. 데이터 형식은 처음부터 인스턴스별 배치를 받게 둔다(9.2절) | IG10 |
+| Terrain·인스턴스 메시(ISM) 대상 | 기본 Static 메시가 먼저다. 데이터 형식은 처음부터 인스턴스별 배치를 받게 둔다(9.2절) | IG10 |
 
 ### 1.4 이름
 

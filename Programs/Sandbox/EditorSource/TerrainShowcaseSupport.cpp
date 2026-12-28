@@ -63,7 +63,7 @@ Result<void> AddTerrainCombinations(World& world, ObjectHandle component, Alloca
 } // namespace
 
 Result<void> SpawnShowcaseSun(World& world, const Rotator<double>& rotation,
-                              Optional<float> shadowDistance) noexcept {
+                              Optional<ShowcaseSunShadow> shadow) noexcept {
     auto sun = world.SpawnActorDeferred<DirectionalLight>(SpawnParams::At(Transform::Identity()));
     if (!sun) {
         return Result<void>::Failure(sun.Error());
@@ -79,11 +79,24 @@ Result<void> SpawnShowcaseSun(World& world, const Rotator<double>& rotation,
     auto set = world.With<DirectionalLightComponent>(
         root.Value(), [&](DirectionalLightComponent& value) noexcept -> Result<void> {
             value.SetMobility(ComponentMobility::Movable);
-            if (shadowDistance) {
-                if (auto distance =
-                        value.SetDynamicShadowDistanceMovableLight(shadowDistance.Value());
-                    !distance) {
-                    return distance;
+            if (shadow) {
+                const ShowcaseSunShadow& settings = shadow.Value();
+                if (auto applied = value.SetDynamicShadowDistanceMovableLight(settings.distance);
+                    !applied) {
+                    return applied;
+                }
+
+                if (auto applied = value.SetCascadeDistributionExponent(settings.cascadeExponent);
+                    !applied) {
+                    return applied;
+                }
+
+                if (auto applied = value.SetContactShadowLengthInWorldSpace(true); !applied) {
+                    return applied;
+                }
+
+                if (auto applied = value.SetContactShadowLength(settings.contactLength); !applied) {
+                    return applied;
                 }
             }
 

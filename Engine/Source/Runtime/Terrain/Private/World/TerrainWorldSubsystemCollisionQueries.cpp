@@ -73,6 +73,8 @@ void TerrainCollisionQueryCell(double local, int32 base, int32 componentSizeQuad
 
 Optional<Transform> TerrainWorldSubsystem::FrameOf(TerrainInfo& info) noexcept {
     World& world = *world_;
+    // 프레임마다 묻는 쪽(grass)이 있으므로 이어지는 실패는 처음 한 번만 알린다.
+    const bool reports = !info.frameFailureReported_;
     for (int32 attempt = 0; attempt < TerrainCollisionQueryFrameAttempts; ++attempt) {
         ObjectHandle proxy = info.owner_;
         if (proxy.IsNull() && info.regions_.Size() != 0) {
@@ -98,19 +100,27 @@ Optional<Transform> TerrainWorldSubsystem::FrameOf(TerrainInfo& info) noexcept {
         }
 
         if (!placement) {
-            Log::Warning(terrain::LogTerrain,
-                         "Terrain {Terrain}: the terrain actor (slot {Slot}) could not be borrowed "
-                         "for the world frame: {Error}",
-                         info.TerrainGuid(), proxy.slot, ErrorCodeName(placement.Error()));
+            info.frameFailureReported_ = true;
+            if (reports) {
+                Log::Warning(terrain::LogTerrain,
+                             "Terrain {Terrain}: the terrain actor (slot {Slot}) could not be "
+                             "borrowed for the world frame: {Error}",
+                             info.TerrainGuid(), proxy.slot, ErrorCodeName(placement.Error()));
+            }
+
             return NullOpt;
         }
 
         if (placement.Value().root.IsNull()) {
-            Log::Warning(
-                terrain::LogTerrain,
-                "Terrain {Terrain}: the terrain actor (slot {Slot}) has no root component, "
-                "so world queries have no frame",
-                info.TerrainGuid(), proxy.slot);
+            info.frameFailureReported_ = true;
+            if (reports) {
+                Log::Warning(
+                    terrain::LogTerrain,
+                    "Terrain {Terrain}: the terrain actor (slot {Slot}) has no root component, "
+                    "so world queries have no frame",
+                    info.TerrainGuid(), proxy.slot);
+            }
+
             return NullOpt;
         }
 
@@ -120,13 +130,18 @@ Optional<Transform> TerrainWorldSubsystem::FrameOf(TerrainInfo& info) noexcept {
                                  scene.WorldScale3D());
             });
         if (!frame) {
-            Log::Warning(terrain::LogTerrain,
-                         "Terrain {Terrain}: the root of terrain actor (slot {Slot}) could not be "
-                         "read: {Error}",
-                         info.TerrainGuid(), proxy.slot, ErrorCodeName(frame.Error()));
+            info.frameFailureReported_ = true;
+            if (reports) {
+                Log::Warning(terrain::LogTerrain,
+                             "Terrain {Terrain}: the root of terrain actor (slot {Slot}) could not "
+                             "be read: {Error}",
+                             info.TerrainGuid(), proxy.slot, ErrorCodeName(frame.Error()));
+            }
+
             return NullOpt;
         }
 
+        info.frameFailureReported_ = false;
         // UE LandscapeActorToWorld: 이동을 TransformVector(−SectionBase)만큼 옮긴다.
         Transform result = frame.Value();
         const IntVec2 base = placement.Value().sectionBase;

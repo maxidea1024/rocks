@@ -7,6 +7,7 @@
 #include <RenderData/PostDepthOfFieldSettings.h>
 #include <RenderData/PostLensSettings.h>
 #include <RenderData/PostMotionBlurSettings.h>
+#include <RenderData/PostPathTracingSettings.h>
 #include <RenderData/PostRadiaSettings.h>
 #include <RenderData/PostSuperResolutionSettings.h>
 #include <RenderData/RenderIds.h>
@@ -375,6 +376,7 @@ struct PostSettings {
     // 화면 AO(Docs/Design/Renderer 30.4절 RS7c) 기본값이다(UE FPostProcessSettings —
     // Scene.cpp:567–581). 반경은 화면 공간이면 400 단위 기준(UE ÷ 400)이다.
     static constexpr float DefaultAmbientOcclusionIntensity = 0.5f;
+    static constexpr float DefaultAmbientOcclusionStaticFraction = 1.0f;
     static constexpr float DefaultAmbientOcclusionRadius = 200.0f;
     static constexpr float DefaultAmbientOcclusionPower = 2.0f;
     static constexpr float DefaultAmbientOcclusionBias = 3.0f;
@@ -390,6 +392,9 @@ struct PostSettings {
 
     // AO 세기(UE AmbientOcclusionIntensity — 0이면 AO pass가 없다, [0, 1])다.
     float ambientOcclusionIntensity = DefaultAmbientOcclusionIntensity;
+    // 구운 조명에 화면 AO를 곱하는 비율(UE AmbientOcclusionStaticFraction — [0, 1], 0이면 pass를
+    // 만들지 않는다, Docs/Design/Renderer 30.6.8절 RS7e3)이다. Deferred만 읽는다.
+    float ambientOcclusionStaticFraction = DefaultAmbientOcclusionStaticFraction;
     // 표본 반경(UE AmbientOcclusionRadius — 0.1 미만이면 AO pass가 없다)과 그 단위(참이면 world
     // cm, 거짓이면 화면 공간 — UE AmbientOcclusionRadiusInWS)다.
     float ambientOcclusionRadius = DefaultAmbientOcclusionRadius;
@@ -440,15 +445,12 @@ struct PostSettings {
     float indirectLightingIntensity = 1.0f;
     // GI 방식이 Radia일 때의 설정이다(37.5m절 7).
     PostRadiaSettings radia;
+    // GI 방식이 RayTraced일 때 간접광이 튕기는 횟수(1–8)다(Docs/Design/RayScene 9.3.2절). 크면 방이
+    // 밝아지고 그만큼 비싸다. render.ray_traced_gi.max_bounces가 0 이상이면 그것이 먼저다.
+    uint32 rayTracedGiMaxBounces = 1;
 
-    // PathTracing 설정 기본값(UE FPostProcessSettings
-    // PathTracingSamplesPerPixel·PathTracingMaxBounces — Scene.cpp:677–678)이다.
-    static constexpr uint32 DefaultPathTracingSamplesPerPixel = 2048;
-    static constexpr uint32 DefaultPathTracingMaxBounces = 32;
-    // PathTracing 누적 목표 표본 수(≥ 1)와 최대 bounce다(35.2절 RS11b — 바뀌면 누적을 다시
-    // 시작한다).
-    uint32 pathTracingSamplesPerPixel = DefaultPathTracingSamplesPerPixel;
-    uint32 pathTracingMaxBounces = DefaultPathTracingMaxBounces;
+    // 경로 추적 view의 설정이다(Docs/Design/RayScene 10장).
+    PostPathTracingSettings pathTracing;
 
     // ambient cubemap 목록(52.9절 TLV4b — UE FFinalPostProcessSettings::ContributingCubemaps,
     // 섞기가 끝난 목록)이다. 앞 ambientCubemapCount개만 뜻이 있다. 이름 있는 차이: UE 목록은 길이
