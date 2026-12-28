@@ -33,6 +33,10 @@ inline constexpr ui::KeyChord PlayWorldStopChord{.key = input::Key::Escape};
 inline constexpr ui::KeyChord PlayWorldTogglePauseChord{.key = input::Key::Pause};
 // 게임 화면에서 마우스를 돌려받는 단축키다(UE GetMouseControl Shift+F1).
 inline constexpr ui::KeyChord PlayWorldMouseControlChord{.key = input::Key::F1, .shift = true};
+// 조종을 놓거나 다시 잡는다(UE PossessEjectPlayer).
+inline constexpr ui::KeyChord PlayWorldPossessEjectChord{.key = input::Key::F8};
+// 조종을 놓은 화면으로 시작한다(UE Simulate).
+inline constexpr ui::KeyChord PlayWorldSimulateChord{.key = input::Key::S, .alt = true};
 // Compile Sparks Scripts 기본 단축키다(UE Live Coding Ctrl+Alt+F11 — ScriptRuntime 32.112절 f4-D7).
 inline constexpr ui::KeyChord SparksCompileScriptsChord{
     .key = input::Key::F11, .control = true, .alt = true};

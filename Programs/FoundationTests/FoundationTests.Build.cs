@@ -18,7 +18,7 @@ public abstract class TestsModule : ModuleRules
     protected enum TestLayer { Core, Foundation, Engine, Editor }
 
     // Tests of Editor group modules (Engine/Source/Editor), run by EditorTests only.
-    private static readonly string[] EditorTestModules = ["EditorBackend", "EditorFramework", "AssetBrowser", "LevelEditor", "Inspector", "SettingsEditor", "GraphView", "SourceCodeAccess", "TerrainEditor", "EditorMaterial", "EditorMesh", "EditorAnimation", "EditorTexture", "EditorAudio", "EditorThumbnails", "EditorViewport", "EditorProceduralMesh", "TranslationEditor"];
+    private static readonly string[] EditorTestModules = ["EditorBackend", "EditorFramework", "AssetBrowser", "LevelEditor", "Inspector", "SettingsEditor", "GraphView", "SourceCodeAccess", "TerrainEditor", "EditorMaterial", "EditorMesh", "EditorAnimation", "EditorTexture", "EditorAudio", "EditorThumbnails", "EditorViewport", "EditorProceduralMesh", "TranslationEditor", "LevelMeshBatchingEditor"];
 
     // Modules EditorTests compiles against beside the tested Editor modules. The asset session group copy test (Docs/Design/Prefab/31-GroupDuplicate.ko.md
     // section 16.39 PA1f3c3) registers the product type hooks like the editor shell and saves a prefab and a level that places it. The shell asset
@@ -294,6 +294,9 @@ public abstract class TestsModule : ModuleRules
         ["DynamicMeshFramework"] = ["ConfigTestFixtures", "MeshTools", "ObjectSerialization", "Physics", "Projects", "ScriptRuntime", "ScriptWorld",
             "SparksCompiler", "SparksTestHost", "Task"],
         ["EditorProceduralMesh"] = ["AssetTestFixtures", "ContentHashing", "MeshTools", "Physics", "Task"],
+        // The mesh batch job tests (Docs/Design/RocksStrata section 56.6) batch levels of the editor level session test scene of EditorBackend.
+        ["LevelMeshBatchingEditor"] = ["AssetTestFixtures", "Config", "ContentHashing", "LevelAssetsEditor", "Mesh", "PrefabEditor", "Tags", "WorldIntegration",
+            "WorldTestFixtures"],
         // The shell autosave tests write copies of test asset packages from an editor package set (Docs/Design/RocksStrata section 32.5).
         // The shell Sparks reload test (Docs/Design/ScriptRuntime/35-EI6f.ko.md section 32.98) starts a Tryout session with the EditorBackend
         // session test support and the script game service.
@@ -360,7 +363,8 @@ public abstract class TestsModule : ModuleRules
         // place a StaticMeshActor and read its root StaticMeshComponent mesh (WorldIntegration — Docs/Design/RocksStrata section 36.3 item 24).
         // The level thumbnail test draws through the shell scene service on a recording device (Docs/Design/RocksStrata section 52.6).
         // The asset drop test fills the viewport scene view, which reads the render CVars of a Config test fixture context (section 42.10).
-        ["LevelEditor"] = ["WorldTestFixtures", "AssetTestFixtures", "ConfigTestFixtures", "Gameplay", "Navigation", "WorldIntegration", "Graphics", "RenderBase",
+        // The shared view test reads the editor view of the effects World subsystem (EnginePlume — section 37.21).
+        ["LevelEditor"] = ["WorldTestFixtures", "AssetTestFixtures", "ConfigTestFixtures", "EnginePlume", "Gameplay", "Navigation", "WorldIntegration", "Graphics", "RenderBase",
             "UiRender"],
         // The metadata gather tests read the editor metadata fixture types (Docs/Design/Localization section 7.3 "LZ5a2d1 implementation rules").
         // The text-fix-ids tests compute the expected new ids with DeriveDuplicatedTextId ("LZ5c3e2a implementation rules").
@@ -764,6 +768,7 @@ public abstract class TestsModule : ModuleRules
         ["LevelEditor"] = ["AssetRuntime", "EditorFramework"],
         ["EditorThumbnails"] = ["AssetRuntime"],
         ["EditorProceduralMesh"] = ["AssetRuntime"],
+        ["LevelMeshBatchingEditor"] = ["AssetRuntime"],
         ["AssetCooker"] = ["AssetRuntime"],
         ["EditorAssetSource"] = ["AssetRuntime"],
         ["EditorAssetSourceHost"] = ["AssetRuntime", "EditorAssetSource"],

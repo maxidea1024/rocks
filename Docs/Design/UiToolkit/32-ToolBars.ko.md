@@ -1,6 +1,6 @@
 ## 32. 메뉴·툴바 빌더(UW4d1 — 9.1절)
 
-- 상태: 개정 8(2026-12-24 — 32.6절 `MenuAction::keybinding`, Terrain TN10a5). 개정 7(2026-12-27 — 상태에 따라 바뀌는 단추 아이콘 `CommandAction::icon`, Rocks Strata ST10e4b). 개정 6(2026-12-26 — 아이콘만 두는 콤보의 넘침 메뉴 이름 `AddIconComboButton`, 머티리얼 편집기 self-test). 개정 5(2026-12-24 — 상태에 따라 바뀌는 단추 글 `CommandAction::label`, MeshEditor MX6b). 개정 4(2026-12-23 — 상태를 말하는 툴팁 `CommandAction::describe`, AudioSystem AU10h3c). 개정 3(2026-12-17 — 32.6절 `MenuBuilder::AddCommand` labelOverride, Rocks Strata ME1b2a). 설계 개정 2(2026-12-02 — 개정 1 초안, 개정 2 교차 검증 반영: 넘침은 visibility가 아닌 "잘림" 상태와 MenuBar와 공용 부품, 선택 색 상수, UE 초점·키보드 사실, 명령 상태 묶음 기반(BindEnabled·BindState), 명령 API 공용화·수명, 블록 여백 사실, 아이콘 여백 필드, 넘침 버튼 사실, 넘침 메뉴 위젯 factory, 툴팁 첫 유효 chord, 접근성, 파일·상수·행 번호). 이 장이 UW4d1의 기준이다.
+- 상태: 개정 9(2026-12-29 — 숨긴 명령의 단축키, Rocks Strata ST10d2b self-test). 개정 8(2026-12-24 — 32.6절 `MenuAction::keybinding`, Terrain TN10a5). 개정 7(2026-12-27 — 상태에 따라 바뀌는 단추 아이콘 `CommandAction::icon`, Rocks Strata ST10e4b). 개정 6(2026-12-26 — 아이콘만 두는 콤보의 넘침 메뉴 이름 `AddIconComboButton`, 머티리얼 편집기 self-test). 개정 5(2026-12-24 — 상태에 따라 바뀌는 단추 글 `CommandAction::label`, MeshEditor MX6b). 개정 4(2026-12-23 — 상태를 말하는 툴팁 `CommandAction::describe`, AudioSystem AU10h3c). 개정 3(2026-12-17 — 32.6절 `MenuBuilder::AddCommand` labelOverride, Rocks Strata ME1b2a). 설계 개정 2(2026-12-02 — 개정 1 초안, 개정 2 교차 검증 반영: 넘침은 visibility가 아닌 "잘림" 상태와 MenuBar와 공용 부품, 선택 색 상수, UE 초점·키보드 사실, 명령 상태 묶음 기반(BindEnabled·BindState), 명령 API 공용화·수명, 블록 여백 사실, 아이콘 여백 필드, 넘침 버튼 사실, 넘침 메뉴 위젯 factory, 툴팁 첫 유효 chord, 접근성, 파일·상수·행 번호). 이 장이 UW4d1의 기준이다.
 - 목표: 에디터 화면의 툴바를 명령 목록으로 짓는다(UE `FToolBarBuilder`·`SToolBarButtonBlock`·`FToolBarStyle`). 메뉴 쪽(`MenuBuilder`·`MenuBar`·`MenuAnchor` 하위 메뉴 스택·문맥 메뉴 `OpenAt`)은 UW7c·UW4w8이 채웠다 — 이 단계는 툴바와, 메뉴·툴바가 공유할 기반(명령 → 동작 변환, 넘침 줄, 속성 묶음)을 더한다.
 - 위치: 툴바 클래스는 도구 부품이라 Developer `ToolElements` 모듈에 둔다(Rocks Strata ST2 — 이동이 끝난 뒤 만든다). 스타일 형식 `ToolBarStyle`·`ToolBarWrapButtonStyle`은 UiCore(StyleSet이 닫힌 구조), 공용 기반(넘침 줄·속성 묶음·명령 동작 변환)은 UiFramework(MenuBar도 쓴다).
 
@@ -98,3 +98,10 @@
 - `CommandList::IconOf(id)`는 그 아이콘이고, 묶지 않았으면 빈 키다. 빈 키면 항목이 정한 아이콘을 보인다.
 - 툴바 단추는 속성 갱신마다 묻고 아이콘이 바뀌었을 때만 그림을 바꾼다(ToolElements `IconAttribute`). 넘침 메뉴는 열 때의 아이콘이다. 아이콘 없이 만든 단추에는 생기지 않는다.
 - 시험: `ToolElements_ToolBarIconFollowsState`.
+
+**개정 9 — 숨긴 명령의 실행(2026-12-29, RocksStrata 54.6절 4)**
+
+- `CommandAction::isVisible`은 메뉴와 툴바에 자리를 둘지만 정한다. `CommandList::Execute`와 단축키는 `canExecute`만 본다. UE `FUICommandList::TryExecuteAction`이 보임을 보지 않는 것과 같다.
+- 까닭: 게임이 도는 동안 Play·Simulate 단추는 숨지만 Alt+P와 Alt+S는 조종을 잡고 놓아야 한다. 전에는 숨긴 명령을 실행하지 않아 두 단축키가 듣지 않았다.
+- 숨었을 때 실행하면 안 되는 명령은 `canExecute`에 그 조건을 둔다.
+- 시험: `UiFramework_HiddenCommandStillRuns`.

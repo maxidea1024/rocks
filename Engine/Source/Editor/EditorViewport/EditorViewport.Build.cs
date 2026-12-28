@@ -31,11 +31,12 @@ public sealed class EditorViewport : EngineModuleRules
     // WorldIntegration: the static mesh components of the preview sky and floor (section 48.4 item 3).
     // Mesh, Material and MaterialSchema: the mesh and material thumbnails (section 52.4 items 3 and 7). Animation and AnimationRuntime: the pose
     // and the bones of the skeleton and animation thumbnails (section 52.4 item 14).
+    // EnginePlume: the viewports share their camera with the effects of a World without a player camera (section 37.21).
     // SettingsEditor, EditorBackend and Inspector: the preview scene settings tab edits the user settings through the settings screen session
     // (Docs/Design/MeshEditor section 13.7).
     protected override string[] PrivateDependencies =>
     [
         "EditorShellApi", "ModuleLoader", "Config", "ToolElements", "PlatformWindow", "WorldIntegration", "Mesh", "Material", "MaterialSchema",
-        "Animation", "AnimationRuntime", "SettingsEditor", "EditorBackend", "Inspector"
+        "Animation", "AnimationRuntime", "EnginePlume", "SettingsEditor", "EditorBackend", "Inspector"
     ];
 }

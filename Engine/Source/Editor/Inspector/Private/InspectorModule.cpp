@@ -14,6 +14,7 @@
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorFramework/Shell/ShellMenuNames.h>
 #include <EditorFramework/Shell/ShellPanelIds.h>
+#include <EditorFramework/Worlds/EditorWorldView.h>
 #include <EditorShellApi/EditorShell.h>
 #include <Inspector/InspectorClassLayout.h>
 #include <Inspector/InspectorModuleApi.h>
@@ -409,9 +410,13 @@ private:
 
         const ui::Platform platform{.readClipboardText = &platform::ReadClipboardText,
                                     .writeClipboardText = &platform::WriteClipboardText};
+        // Tryout이 돌면 게임 World를 보인다(54장 STD371 — Outliner와 같은 것을 나눠 쓴다).
+        EditorWorldSource& worlds = context.worldView != nullptr
+                                        ? static_cast<EditorWorldSource&>(*context.worldView)
+                                        : static_cast<EditorWorldSource&>(*context.levels);
         auto panel = SharedPtr<InspectorPanel>::TryMake(
-            context.allocator, context.allocator, *context.levels, *context.levels, context.shaper,
-            platform, editors_, layouts_,
+            context.allocator, context.allocator, *context.levels, worlds, context.shaper, platform,
+            editors_, layouts_,
             InspectorAssetContext{.assets = context.assets,
                                   .browsing = context.assetBrowsing,
                                   .kinds = context.kinds,

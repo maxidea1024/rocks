@@ -44,8 +44,8 @@ constexpr float HomeRecentHeaderGap = 8.0f;
 constexpr float HomeTilePanelOutlineWidth = 1.0f;
 
 constexpr TextLiteral HomeNewProjectText = Loc("Shell.Home.NewProject", "New Project");
-constexpr TextLiteral HomeNewProjectOffText =
-    Loc("Shell.Home.NewProjectOff", "Creating a project is not available yet");
+constexpr TextLiteral HomeNewProjectToolTipText =
+    Loc("Shell.Home.NewProjectToolTip", "Creates a new project from a template");
 constexpr TextLiteral HomeMyProjectsText = Loc("Shell.Home.MyProjects", "My Projects");
 constexpr TextLiteral HomeMyProjectsToolTipText =
     Loc("Shell.Home.MyProjectsToolTip", "Opens the Project Browser to choose a project");
@@ -76,14 +76,16 @@ Result<SharedPtr<ui::Frame>> MakePaddedFrame(Allocator& allocator, Vec4 padding)
 
 HomeView::HomeView(Allocator& allocator, SharedPtr<ui::TextShaper> shaper, RecentProjects& recent,
                    ShellProjectSwitch& projects, EditorNotifications& notifications,
-                   StartupProject& startup) noexcept
+                   StartupProject& startup, ui::UiRenderer& renderer) noexcept
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), recent_(recent),
-      projects_(projects), editorNotifications_(notifications), startup_(startup) {
+      projects_(projects), editorNotifications_(notifications), startup_(startup),
+      renderer_(renderer) {
 }
 
 HomeView::~HomeView() noexcept = default;
 
-Result<void> HomeView::Initialize(Delegate<void()>&& onBrowse) noexcept {
+Result<void> HomeView::Initialize(Delegate<void(ProjectsWindowMode)>&& onBrowse,
+                                  HomeNotificationPlace place) noexcept {
     if (initialized_) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
@@ -96,16 +98,23 @@ Result<void> HomeView::Initialize(Delegate<void()>&& onBrowse) noexcept {
     auto root = SharedPtr<ui::Overlay>::TryMake(allocator_, allocator_);
     auto background = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
     auto row = SharedPtr<ui::HorizontalStack>::TryMake(allocator_, allocator_);
-    const ui::Platform clipboard{.readClipboardText = &platform::ReadClipboardText,
-                                 .writeClipboardText = &platform::WriteClipboardText};
-    auto notifications =
-        SharedPtr<ui::NotificationList>::TryMake(allocator_, allocator_, shaper_, clipboard);
-    if (!root || !background || !row || !notifications) {
+    if (!root || !background || !row) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
     root_ = root.Value();
-    notifications_ = notifications.Value();
+    if (place == HomeNotificationPlace::Own) {
+        const ui::Platform clipboard{.readClipboardText = &platform::ReadClipboardText,
+                                     .writeClipboardText = &platform::WriteClipboardText};
+        auto notifications =
+            SharedPtr<ui::NotificationList>::TryMake(allocator_, allocator_, shaper_, clipboard);
+        if (!notifications) {
+            return Result<void>::Failure(notifications.Error());
+        }
+
+        notifications_ = notifications.Value();
+    }
+
     auto left = BuildLeftColumn();
     if (!left) {
         return Result<void>::Failure(left.Error());
@@ -135,7 +144,7 @@ Result<void> HomeView::Initialize(Delegate<void()>&& onBrowse) noexcept {
         built = root_->TryAddSlot(background.Value(), HomeContentLayer);
     }
 
-    if (built) {
+    if (built && notifications_) {
         built = root_->TryAddSlot(notifications_, HomeNotificationLayer);
     }
 
@@ -223,12 +232,15 @@ Result<SharedPtr<ui::Element>> HomeView::BuildLeftColumn() noexcept {
                                                          .alignment = ui::StackAlignment::Center});
     }
 
-    // New Project(ST7f3까지 꺼짐 — 11장 차이표)다.
+    // New Project는 만들기 모드의 프로젝트 창을 연다(43.4.3절 8).
     if (built) {
         built = newProject.Value()->Construct(
             ui::Button::Args{.content = newContent.Value(),
                              .horizontalAlignment = ui::StackAlignment::Center,
-                             .verticalAlignment = ui::StackAlignment::Center});
+                             .verticalAlignment = ui::StackAlignment::Center,
+                             .onClicked = Delegate<void()>::CreateLambda([self]() noexcept {
+                                 self->onBrowse_.ExecuteIfBound(ProjectsWindowMode::NewProject);
+                             })});
     }
 
     if (built) {
@@ -237,8 +249,8 @@ Result<SharedPtr<ui::Element>> HomeView::BuildLeftColumn() noexcept {
     }
 
     if (built) {
-        newProject.Value()->SetEnabled(false);
-        built = ui::SetTextToolTip(*newProject.Value(), allocator_, shaper_, HomeNewProjectOffText);
+        built =
+            ui::SetTextToolTip(*newProject.Value(), allocator_, shaper_, HomeNewProjectToolTipText);
     }
 
     // My Projects는 Project Browser 창을 연다(43.4.1절 4).
@@ -247,8 +259,9 @@ Result<SharedPtr<ui::Element>> HomeView::BuildLeftColumn() noexcept {
             ui::Button::Args{.content = myContent.Value(),
                              .horizontalAlignment = ui::StackAlignment::Center,
                              .verticalAlignment = ui::StackAlignment::Center,
-                             .onClicked = Delegate<void()>::CreateLambda(
-                                 [self]() noexcept { self->onBrowse_.ExecuteIfBound(); })});
+                             .onClicked = Delegate<void()>::CreateLambda([self]() noexcept {
+                                 self->onBrowse_.ExecuteIfBound(ProjectsWindowMode::OpenProject);
+                             })});
     }
 
     if (built) {
@@ -374,7 +387,7 @@ Result<SharedPtr<ui::Element>> HomeView::BuildRecentSection() noexcept {
     auto panel = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
     auto listBox = SharedPtr<ui::SizeBox>::TryMake(allocator_, allocator_);
     auto tiles = SharedPtr<HomeTiles>::TryMake(allocator_, allocator_, shaper_, recent_, projects_,
-                                               editorNotifications_);
+                                               editorNotifications_, renderer_);
     auto listPadding = MakePaddedFrame(allocator_, {HomeTileListPadding, HomeTileListPadding,
                                                     HomeTileListPadding, HomeTileListPadding});
     auto headerSpacer = MakePaddedFrame(allocator_, {});
@@ -397,8 +410,9 @@ Result<SharedPtr<ui::Element>> HomeView::BuildRecentSection() noexcept {
                                HomeSeeAllHorizontalPadding, HomeSeeAllVerticalPadding},
             .horizontalAlignment = ui::StackAlignment::Center,
             .verticalAlignment = ui::StackAlignment::Center,
-            .onClicked = Delegate<void()>::CreateLambda(
-                [self]() noexcept { self->onBrowse_.ExecuteIfBound(); })});
+            .onClicked = Delegate<void()>::CreateLambda([self]() noexcept {
+                self->onBrowse_.ExecuteIfBound(ProjectsWindowMode::OpenProject);
+            })});
     }
 
     if (built) {
@@ -491,6 +505,12 @@ Result<SharedPtr<ui::Element>> HomeView::BuildRecentSection() noexcept {
 void HomeView::Update() noexcept {
     if (tiles_) {
         tiles_->Update();
+    }
+}
+
+void HomeView::Refresh() noexcept {
+    if (tiles_) {
+        tiles_->Refresh();
     }
 }
 

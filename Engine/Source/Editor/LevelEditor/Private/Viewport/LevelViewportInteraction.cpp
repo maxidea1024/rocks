@@ -42,7 +42,7 @@ void LevelViewportInteraction::SetOnModeInput(ModeInputHandler&& handler) noexce
 
 template <typename Call>
 void LevelViewportInteraction::WithMode(const Call& call) noexcept {
-    if (modes_ == nullptr) {
+    if (modes_ == nullptr || skipsModes_) {
         call(static_cast<EditorMode*>(nullptr));
         return;
     }
@@ -71,7 +71,24 @@ void LevelViewportInteraction::DropBlockedDrag() noexcept {
     }
 }
 
+void LevelViewportInteraction::SkipModes(bool skips) noexcept {
+    if (skips && !skipsModes_) {
+        // 끝내는 도중 모드가 다른 모드를 켜면 WithMode가 끝날 때 바뀐다. 새 모드도 건너뛴다.
+        WithMode([this](EditorMode* mode) noexcept {
+            EndMode(mode);
+            skipsModes_ = true;
+        });
+    }
+
+    skipsModes_ = skips;
+}
+
 void LevelViewportInteraction::EndMode(EditorMode* mode) noexcept {
+    // 건너뛰는 동안 모드가 쥔 것은 없다. 끌던 선택은 이어진다.
+    if (skipsModes_) {
+        return;
+    }
+
     DropBlockedDrag();
     if (press_ == PressOwner::Mode) {
         press_ = PressOwner::Dropped;
@@ -311,7 +328,7 @@ void LevelViewportInteraction::OnHover(const Optional<EditorViewportPointer>& po
 
 Optional<input::MouseCursor>
 LevelViewportInteraction::Cursor(const EditorViewportPointer& pointer) const noexcept {
-    const EditorMode* mode = modes_ != nullptr ? modes_->Active() : nullptr;
+    const EditorMode* mode = modes_ != nullptr && !skipsModes_ ? modes_->Active() : nullptr;
     const bool isGizmo =
         press_ == PressOwner::Gizmo || (press_ == PressOwner::None && HasModeTarget() &&
                                         gizmo_.Hovered() != EditorViewportGizmoPart::None);

@@ -74,18 +74,19 @@ TEST(ShellSparksReload_CompileResults) {
     SystemAllocator allocator;
     ReloadNotices notices;
     ShellSparksReload reload(allocator, &ReloadNotices::Record, &notices);
-    reload.OnCompileFinished(ProjectRebuildState::Failed, nullptr);
+    CHECK(!reload.OnCompileFinished(ProjectRebuildState::Failed));
     CHECK(notices.count == 1);
     CHECK(notices.key == "Shell.Tryout.SparksCompileFailed");
     CHECK(notices.failure);
     CHECK(!notices.restart);
     CHECK(notices.Detail().IsEmpty());
 
-    reload.OnCompileFinished(ProjectRebuildState::Cancelled, nullptr);
-    reload.OnCompileFinished(ProjectRebuildState::Idle, nullptr);
-    reload.OnCompileFinished(ProjectRebuildState::Succeeded, nullptr);
+    CHECK(!reload.OnCompileFinished(ProjectRebuildState::Cancelled));
+    CHECK(!reload.OnCompileFinished(ProjectRebuildState::Idle));
+    CHECK(reload.OnCompileFinished(ProjectRebuildState::Succeeded));
     TryoutSession idle(allocator);
-    reload.OnCompileFinished(ProjectRebuildState::Succeeded, &idle);
+    reload.ReloadGame(0, idle);
+    CHECK(!reload.HasPendingResult());
     CHECK(notices.count == 1);
     reload.Flush();
     CHECK(notices.count == 1);
@@ -108,8 +109,8 @@ TEST(ShellSparksReload_ObserverQueuesLastResult) {
     applied.report.regenerationLost = 5;
 
     CHECK(!reload.HasPendingResult());
-    ShellSparksReload::ObserveReload(&reload, rejected);
-    ShellSparksReload::ObserveReload(&reload, applied);
+    reload.NoteReload(0, rejected);
+    reload.NoteReload(0, applied);
     CHECK(reload.HasPendingResult());
     CHECK(notices.count == 0);
     reload.Flush();
@@ -127,7 +128,7 @@ TEST(ShellSparksReload_ObserverQueuesLastResult) {
     ScriptSessionReload unsupported;
     unsupported.error = ErrorCode::Unsupported;
     unsupported.reason = StringView(reason);
-    ShellSparksReload::ObserveReload(&reload, unsupported);
+    reload.NoteReload(0, unsupported);
     reason[0] = 'X';
     reload.Flush();
     CHECK(notices.count == 2);
@@ -136,7 +137,7 @@ TEST(ShellSparksReload_ObserverQueuesLastResult) {
     CHECK(!notices.failure);
     CHECK(notices.Detail() == "module Lib was removed");
 
-    ShellSparksReload::ObserveReload(&reload, rejected);
+    reload.NoteReload(0, rejected);
     reload.Flush();
     CHECK(notices.count == 3);
     CHECK(notices.key == "Shell.Tryout.SparksReloadRejected");
@@ -144,12 +145,12 @@ TEST(ShellSparksReload_ObserverQueuesLastResult) {
     CHECK(notices.Detail() == "class Hero changed a field type");
 
     // 세션을 놓으면 남은 적용 결과를 알린다(32.101절 N1). 재시작은 알리지 않는다(세션이 끝났다).
-    ShellSparksReload::ObserveReload(&reload, applied);
+    reload.NoteReload(0, applied);
     reload.OnSessionEnded();
     CHECK(!reload.HasPendingResult());
     CHECK(notices.count == 4);
     CHECK(notices.key == "Shell.Tryout.SparksReloaded");
-    ShellSparksReload::ObserveReload(&reload, unsupported);
+    reload.NoteReload(0, unsupported);
     reload.OnSessionEnded();
     CHECK(!reload.HasPendingResult());
     reload.Flush();
@@ -157,10 +158,55 @@ TEST(ShellSparksReload_ObserverQueuesLastResult) {
 
     // 바뀐 모듈이 없는 적용은 알리지 않는다(32.101절 N4).
     ScriptSessionReload unchanged;
-    ShellSparksReload::ObserveReload(&reload, unchanged);
+    reload.NoteReload(0, unchanged);
     reload.Flush();
     CHECK(!reload.HasPendingResult());
     CHECK(notices.count == 4);
+}
+
+// 플레이어가 여럿이면 알림은 하나다(Docs/Design/RocksStrata 57.4절 9): 실패, 재시작, 적용 순서로
+// 이긴다. 적용만 있으면 객체 수를 더한다.
+TEST(ShellSparksReload_OneNoticeForEveryPlayer) {
+    SystemAllocator allocator;
+    ReloadNotices notices;
+    ShellSparksReload reload(allocator, &ReloadNotices::Record, &notices);
+    ScriptSessionReload applied;
+    applied.report.modules = 1;
+    applied.report.typeRevisions = 2;
+    applied.report.replacedObjects = 3;
+    ScriptSessionReload restarts;
+    restarts.error = ErrorCode::Unsupported;
+    restarts.reason = "module Lib was removed";
+    ScriptSessionReload rejected;
+    rejected.error = ErrorCode::InvalidArgument;
+    rejected.reason = "class Hero changed a field type";
+
+    reload.NoteReload(0, applied);
+    reload.NoteReload(2, applied);
+    reload.Flush();
+    CHECK(notices.count == 1 && notices.key == "Shell.Tryout.SparksReloaded");
+    CHECK(notices.Detail() ==
+          "1 modules, 2 class revisions, 6 objects replaced, 0 regenerated, 0 lost");
+
+    reload.NoteReload(0, applied);
+    reload.NoteReload(1, restarts);
+    reload.Flush();
+    CHECK(notices.count == 2 && notices.key == "Shell.Tryout.SparksRestart" && notices.restart);
+    CHECK(notices.Detail() == "module Lib was removed");
+
+    reload.NoteReload(0, restarts);
+    reload.NoteReload(1, rejected);
+    reload.NoteReload(2, applied);
+    reload.Flush();
+    CHECK(notices.count == 3 && notices.key == "Shell.Tryout.SparksReloadRejected");
+    CHECK(notices.failure && notices.Detail() == "class Hero changed a field type");
+    reload.Flush();
+    CHECK(notices.count == 3 && !reload.HasPendingResult());
+
+    // 새 compile이 끝나면 앞 결과를 먼저 알린다.
+    reload.NoteReload(1, applied);
+    CHECK(reload.OnCompileFinished(ProjectRebuildState::Succeeded));
+    CHECK(notices.count == 4 && !reload.HasPendingResult());
 }
 
 // 실제 Tryout 세션(c-D2·c-D3): 스크립트 없이 시작한 세션은 재시작 알림이다. 모듈 없는 목록은
@@ -199,21 +245,38 @@ TEST(ShellSparksReload_TryoutSession) {
     REQUIRE(session.Start(Move(args), Move(body)));
     REQUIRE(session.State() == TryoutState::Running);
 
-    reload.OnSessionStarted(session, false);
-    reload.OnCompileFinished(ProjectRebuildState::Succeeded, &session);
+    const auto compiled = [&reload, &session]() noexcept {
+        CHECK(reload.OnCompileFinished(ProjectRebuildState::Succeeded));
+        reload.ReloadGame(0, session);
+        reload.Flush();
+    };
+    reload.OnSessionStarted(0, session, false);
+    compiled();
     CHECK(notices.count == 1);
     CHECK(notices.key == "Shell.Tryout.SparksRestart");
     CHECK(notices.restart);
     CHECK(notices.Detail() == "Tryout started without Sparks scripts");
 
-    reload.OnSessionStarted(session, true);
-    reload.OnCompileFinished(ProjectRebuildState::Succeeded, &session);
+    reload.OnSessionStarted(0, session, true);
+    compiled();
     CHECK(notices.count == 2);
     CHECK(notices.key == "Shell.Tryout.SparksRestart");
     CHECK(notices.Detail() == "the Sparks program has no modules");
 
+    // 세션이 적용한 결과는 관찰자가 그 플레이어의 칸에 넣는다. 바뀐 모듈이 없으면 알리지 않는다.
+    auto scripts = session.FindEngineSubsystem<ScriptGameSubsystem>();
+    REQUIRE(scripts);
+    reload.OnSessionStarted(2, session, true);
+    REQUIRE(scripts.Value()->Session().RequestReload({}, sparks::VmReloadExecutions::Cancel));
+    CHECK(!reload.HasPendingResult());
+    REQUIRE(session.Step());
+    CHECK(reload.HasPendingResult());
+    reload.Flush();
+    CHECK(!reload.HasPendingResult() && notices.count == 2);
+    reload.OnSessionStarted(0, session, true);
+
     REQUIRE(RewriteReloadProgram(program, BrokenSparksProgram));
-    reload.OnCompileFinished(ProjectRebuildState::Succeeded, &session);
+    compiled();
     CHECK(notices.count == 3);
     CHECK(notices.key == "Shell.Tryout.SparksReloadFailed");
     CHECK(notices.failure);
@@ -226,7 +289,7 @@ TEST(ShellSparksReload_TryoutSession) {
     session.RequestStop();
     REQUIRE(session.Step());
     CHECK(session.State() == TryoutState::Stopped);
-    reload.OnCompileFinished(ProjectRebuildState::Succeeded, &session);
+    compiled();
     CHECK(notices.count == 3);
     reload.OnSessionEnded();
 }

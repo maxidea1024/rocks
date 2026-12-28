@@ -91,8 +91,56 @@ Result<SharedPtr<ui::Element>> ShellMenuBar::Build(ui::Application& app,
     return Result<SharedPtr<ui::Element>>::Success(host_);
 }
 
+Result<void> ShellMenuBar::SetShown(bool shown) noexcept {
+    if (!host_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (shown == shown_) {
+        return Result<void>::Success();
+    }
+
+    if (!shown) {
+        // 예약한 다시 짓기도 버린다(다시 보일 때 지금 등록부에서 짓는다).
+        rebuild_.Reset();
+        (void)host_->RemoveChild(*bar_);
+        bar_.Reset();
+        signature_.Clear();
+        host_->SetVisibility(ui::Visibility::Collapsed);
+        shown_ = false;
+        return Result<void>::Success();
+    }
+
+    if (LiveApplication() == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    Array<BarItem> signature(allocator_);
+    auto bar = MakeBar(signature);
+    if (!bar) {
+        return Result<void>::Failure(bar.Error());
+    }
+
+    // 가속키는 창에 붙은 막대만 단다.
+    Result<void> placed = host_->TryAddChild(bar.Value());
+    if (placed) {
+        placed = bar.Value()->RegisterAccelerators();
+    }
+
+    if (!placed) {
+        (void)host_->RemoveChild(*bar.Value());
+        return placed;
+    }
+
+    host_->SetVisibility(ui::Visibility::Visible);
+    bar_ = Move(bar.Value());
+    signature_ = Move(signature);
+    shown_ = true;
+    return Result<void>::Success();
+}
+
 void ShellMenuBar::OnMenusChanged(MenuRegistry&, uint64) noexcept {
-    if (!host_ || rebuild_) {
+    if (!host_ || rebuild_ || !shown_) {
         return;
     }
 

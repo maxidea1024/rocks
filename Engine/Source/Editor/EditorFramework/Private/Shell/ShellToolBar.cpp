@@ -40,6 +40,8 @@ constexpr StringView ToolBarResumeEntry = "Resume";
 constexpr StringView ToolBarPauseEntry = "Pause";
 constexpr StringView ToolBarSkipEntry = "Skip";
 constexpr StringView ToolBarStopEntry = "Stop";
+constexpr StringView ToolBarSimulateEntry = "Simulate";
+constexpr StringView ToolBarPossessEjectEntry = "PossessEject";
 constexpr StringView ToolBarSettingsEntry = "LevelToolbarQuickSettings";
 
 } // namespace
@@ -138,7 +140,8 @@ Result<void> ShellToolBar::RegisterEntries() noexcept {
     // Strata.PlayWorld 명령, UE FPlayWorldCommands 툴바 순서). 보임은 명령이 정한다: 세션이
     // 없으면 Play·Skip·Stop, 돌면 Pause·Skip·Stop, pause면 Resume·Skip·Stop이다. 칸 스타일은
     // backplate 묶음이다(44.4.1 4 — UE BuildToolbar StyleNameOverride: Play LeftPlay, Resume·Pause
-    // Left, Skip Center, Stop CenterStop, 끝의 Play Options RightCombo).
+    // Left, Skip Center, Stop CenterStop, 끝의 Play Options RightCombo). Stop 뒤의 한 칸은 세션이
+    // 없으면 Simulate, 조종을 놓거나 잡을 수 있으면 Eject나 Possess다(54.5절·54.6절).
     struct PlayEntry {
         StringView name;
         ui::VectorImageKey icon;
@@ -156,7 +159,11 @@ Result<void> ShellToolBar::RegisterEntries() noexcept {
           PlayEntry{ToolBarSkipEntry, ui::icons::Skip, PlayWorldSkipCommand,
                     ui::BackplateCenterToolBarStyleName},
           PlayEntry{ToolBarStopEntry, ui::icons::Stop, PlayWorldStopCommand,
-                    ui::BackplateCenterStopToolBarStyleName}}) {
+                    ui::BackplateCenterStopToolBarStyleName},
+          PlayEntry{ToolBarSimulateEntry, ui::VectorImageKey::FromPath("Toolbar/Simulate"),
+                    PlayWorldSimulateCommand, ui::BackplateCenterToolBarStyleName},
+          PlayEntry{ToolBarPossessEjectEntry, ui::VectorImageKey::FromPath("Toolbar/Eject"),
+                    PlayWorldPossessEjectCommand, ui::BackplateCenterToolBarStyleName}}) {
         if (added) {
             added = registry_.AddEntry(owner_, ShellMainToolBarName, ShellToolBarPlaySection,
                                        {.kind = MenuEntryKind::Command,

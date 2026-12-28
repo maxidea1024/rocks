@@ -320,6 +320,12 @@ void World::OnActorRootChanged(ObjectHandle actor, ObjectHandle previous,
         return;
     }
 
+    const auto parentOf = [this](ObjectHandle component) noexcept {
+        auto parent = With<SceneComponent>(
+            component, [](SceneComponent& scene) noexcept { return scene.Parent(); });
+        return parent ? parent.Value() : ObjectHandle{};
+    };
+    const bool reparented = parentOf(previous) != parentOf(root);
     const ActorTransformTracking tracking = record->transformTracking;
     const bool moved = record->movedByServer;
     NoteRerooted(actor);
@@ -342,6 +348,10 @@ void World::OnActorRootChanged(ObjectHandle actor, ObjectHandle previous,
             scene.placementTracking_ = ActorTransformTracking::None;
             scene.SetMovedByServer(scene.rootMovedByServer_, false);
         });
+    }
+
+    if (reparented) {
+        NoticeAnnouncedActor(ActorNoticeKind::AttachmentChanged, actor, ObjectHandle{});
     }
 }
 

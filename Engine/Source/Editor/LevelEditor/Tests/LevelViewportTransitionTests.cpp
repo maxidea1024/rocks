@@ -60,6 +60,11 @@ TEST(LevelViewportTransition_ShowsWhatChangedThenFades) {
     REQUIRE(frame(TransitionFrameSeconds));
     CHECK(border.Color().a < 1.0f && border.Color().a > 0.0f);
 
+    // 조종을 놓으면 노란색이다.
+    border.Play(LevelViewportTransitionKind::EjectingPlayer);
+    const LinearColor ejected = border.Color();
+    CHECK(ejected.a == 1.0f && ejected.r == 1.0f && ejected.g == 1.0f && ejected.b < 0.5f);
+
     // 바로 끝나면 돌아오는 색으로 처음부터다.
     border.Play(LevelViewportTransitionKind::ReturningToEditor);
     const LinearColor back = border.Color();

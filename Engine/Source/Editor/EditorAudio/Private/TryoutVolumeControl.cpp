@@ -138,7 +138,7 @@ void TryoutVolumeControl::ChangeVolume(float volume) noexcept {
 
 void TryoutVolumeControl::Refresh() noexcept {
     // 메뉴를 연 채 세션이 끝났으면 다음 조작에서 꺼진다.
-    SetEnabled(tryout_.Audio() != nullptr);
+    SetEnabled(tryout_.AnyAudio() != nullptr);
     const float shown = tryout_.IsMuted() ? 0.0f : tryout_.Volume();
     if (slider_->GetValue() != shown) {
         // [0, 1] 안이라 늘 받는 값이다.

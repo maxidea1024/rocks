@@ -83,6 +83,13 @@ if (args.Length == 1 && args[0] == "--project-files")
     return 0;
 }
 
+// Visual Studio 오류 목록 한 줄의 시험만 돈다(7.1절).
+if (args.Length == 1 && args[0] == "--ide-error-line")
+{
+    IdeErrorLineTests.Run();
+    return 0;
+}
+
 // Visual Studio NMake 진입점·도구 준비·정리 시험만 돈다(16절 V6·V7·V13·V14). 현재 디렉터리가 저장소 루트여야 한다.
 if (args.Length == 1 && args[0] == "--ide-scripts")
 {
@@ -210,6 +217,7 @@ try
     TestProgramsTests.Run();
     TargetKindRulesTests.Run();
     await ProjectFilesWriterTests.RunAsync(root, toolchain);
+    IdeErrorLineTests.Run();
     await IdeScriptsTests.RunAsync(root);
     await GameProjectTests.RunAsync();
     MetadataTemporaryCleanupTests.Run();
@@ -374,6 +382,11 @@ try
             ": " + broken.StdErr);
     }
 
+    // SDK 안에는 만들지 않는다.
+    var inside = await Cli("new-project", "--template", Path.Combine(root, "Templates", "Game", "Foundation"), "--name", "InsideGame",
+        "--destination", sdk, "--sdk", sdk, "--projectfiles", "off");
+    Require(inside.ExitCode != 0 && inside.StdErr.Contains("is inside the installed SDK", StringComparison.Ordinal) &&
+        !Directory.Exists(Path.Combine(sdk, "InsideGame")), "new-project wrote into the SDK: " + inside.StdErr);
     Pass("new-project-from-template", timer.Elapsed);
     var originalFiles = Directory.GetFiles(sdk, "*", SearchOption.AllDirectories)
         .ToDictionary(path => path, Hashing.Sha256File, StringComparer.Ordinal);

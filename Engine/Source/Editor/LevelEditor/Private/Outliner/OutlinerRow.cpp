@@ -31,6 +31,8 @@ constexpr float OutlinerIconGap = 6.0f;
 // 아이콘 색은 행 글자색이다(UE UseForeground — 표 행 글자 TableRowStyle text·selectedText와 같은
 // White).
 constexpr ui::ThemeSlot OutlinerIconColor = ui::ThemeSlot::White;
+// 게임이 만든 Actor의 이름 색이다(UE FSceneOutlinerCommonLabelData::GetForegroundColor).
+constexpr LinearColor OutlinerGameOnlyColor{0.9f, 0.8f, 0.4f, 1.0f};
 // 올린 행·번갈이 행 바탕의 불투명도다(견본·Asset Browser 목록과 같다).
 constexpr float OutlinerHoveredRowOpacity = 0.45f;
 constexpr float OutlinerAlternateRowOpacity = 0.65f;
@@ -75,7 +77,7 @@ Result<void> OutlinerRow::Initialize() noexcept {
         {.text = {},
          .fontSize = ui::NormalFontSize,
          .isSelected =
-             Delegate<bool()>::CreateLambda([self]() noexcept { return self->IsOnlySelected(); }),
+             Delegate<bool()>::CreateLambda([self]() noexcept { return self->CanStartRename(); }),
          .onVerifyTextChanged = Delegate<bool(StringView, Text&)>::CreateLambda(
              [self](StringView text, Text& error) noexcept {
                  return self->view_.ValidateName(self->Key(), text, error);
@@ -233,6 +235,9 @@ Result<void> OutlinerRow::Bind(ui::TableItem item) noexcept {
             bound = BindCurrentMark(folder && view_.IsCurrentFolder(entry.folder));
         }
 
+        // 게임이 만든 Actor의 이름이다(54.4절).
+        label_->Label()->SetColor(entry.gameOnly ? ui::ColorRef::Specified(OutlinerGameOnlyColor)
+                                                 : ui::ColorRef{ui::ColorSource::Foreground});
         if (bound && !label_->IsInEditMode()) {
             bound = label_->SetText(entry.label.View());
         }
@@ -256,9 +261,8 @@ Result<void> OutlinerRow::Bind(ui::TableItem item) noexcept {
 
 Result<void> OutlinerRow::BindWorld() noexcept {
     const Text level = Text::FromValue(view_.Model().WorldLabel());
-    auto bound = ui::BindPlainLabel(
-        *worldLabel_, view_.Shaper(),
-        Text::Format(OutlinerWorldLabelText, {{"Level", level.Clone()}}), ui::NormalFontSize);
+    auto bound = ui::BindPlainLabel(*worldLabel_, view_.Shaper(), view_.WorldLabelText(),
+                                    ui::NormalFontSize);
     if (!bound) {
         return bound;
     }
@@ -311,9 +315,10 @@ void OutlinerRow::SetSelected(bool selected) noexcept {
     }
 }
 
-bool OutlinerRow::IsOnlySelected() const noexcept {
+bool OutlinerRow::CanStartRename() const noexcept {
     const ui::TreeView* tree = view_.Tree();
-    return selected_ && tree != nullptr && tree->SelectedKeys().Size() == 1;
+    return selected_ && view_.AllowsStructure() && tree != nullptr &&
+           tree->SelectedKeys().Size() == 1;
 }
 
 uint64 OutlinerRow::Key() const noexcept {
