@@ -141,6 +141,7 @@ struct CookProjectRequest {
     // 않는다 (재사용 대상은 처리기를 거치지 않아 대조가 빈다 — 10.2절 "A4e 구현 세부").
     bool verifyNuggets = false;
     // 처리기 안 병렬 실행이다(CookRunRequest로 넘긴다)(AssetSystem 12.17.9 4 — 텍스처 블록 압축).
+    // 비에셋 산출물 단계도 이것을 받는다(CookArtifactRequest::scheduler — 셰이더 전처리).
     // scheduler가 있으면 scratch는 동시 Allocate·Deallocate가 안전한 allocator여야 한다. 결과
     // byte와 무관하다(너겟 키에 넣지 않는다).
     WorkerScheduler* scheduler = nullptr;

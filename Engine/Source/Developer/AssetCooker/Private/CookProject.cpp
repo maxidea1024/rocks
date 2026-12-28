@@ -363,6 +363,8 @@ struct ArtifactStageInputs {
     EditorPackageSet* editorPackages = nullptr;
     // 이번 쿠킹의 색인이다(MaterialSystem 12.8절 MS3g — 다시 만들기의 유도 입력).
     const AssetIndex* index = nullptr;
+    // 단계 안의 병렬 실행이다(CookArtifactRequest::scheduler).
+    WorkerScheduler* scheduler = nullptr;
     // 부분 쿠킹의 병합 대상(이전 매니페스트)과 지운 에셋(AssetId 오름차순)이다. 쿠킹 패키지 목록에
     // 이전 항목을 더하는 데 쓴다(전체 쿠킹은 null·빈다).
     const CookedManifest* merge = nullptr;
@@ -486,6 +488,7 @@ Result<void> RunArtifactStages(Allocator& allocator, const ArtifactStageInputs& 
     artifactRequest.mergedPackages = merged.View();
     artifactRequest.editorPackages = request.editorPackages;
     artifactRequest.index = request.index;
+    artifactRequest.scheduler = request.scheduler;
     ArtifactStageSink sink(allocator, publisher, artifactRequest, *stage, result);
     Result<void> ran = Result<void>::Success();
     {
@@ -683,6 +686,7 @@ ArtifactStageInputs StageInputsOf(const CookProjectRequest& request) noexcept {
     inputs.stages = request.stages;
     inputs.editorPackages = request.packages;
     inputs.index = request.index;
+    inputs.scheduler = request.scheduler;
     return inputs;
 }
 

@@ -165,3 +165,4 @@
 - 개정 104(2026-12-26): 7.2절 14항 — 생성 HLSL이 가속 구조의 선언을 `#if ROCKS_FEATURE_RAY_QUERY`로 감싼다. 광선을 쏘는 CS와 쏘지 않는 CS가 파라미터 구조체 하나를 함께 쓴다(RayScene RT4b).
 - 개정 105(2026-12-26): 12.1절 — 대상 프로필 설정 `rayHitMaterials`와 형식 사실, 라이브러리 머리의 bit를 더했다(RayScene RT7b).
 - 개정 106(2026-12-25): 12.2.1절·7.2절 12항·16.1절 SSD34 — 셰이더 타입 표지 `WithoutDebugBuffer`(`ShaderTypeWithoutDebugBuffer`). 개발 전용이지만 진단 버퍼를 쓰지 않는 보기 pass(라이트맵 밀도, Ignis IG7g1)를 PS UAV가 없는 형식에서도 컴파일한다.
+- 개정 107(2026-12-28): 16.6절 SSD103 — 쿠킹의 셰이더 라이브러리 단계가 쿠킹 scheduler로 준비와 너겟 요청을 나눠 한다. 전에는 job마다의 전처리를 주 스레드 혼자 차례로 했다.

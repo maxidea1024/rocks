@@ -21,6 +21,7 @@ namespace rocks {
 
 class EditorPackageSet;
 class NuggetCache;
+class WorkerScheduler;
 
 // 단계 실행 요청이다(모두 빌림 — Run 동안 살아 있다).
 struct CookArtifactRequest {
@@ -59,6 +60,10 @@ struct CookArtifactRequest {
     // 이번 쿠킹의 색인이다(처리기 유도 입력 — 다시 만들기가 Cook과 같은 유도를 한다, MaterialSystem
     // 12.8절 MS3g). 시험은 null일 수 있다.
     const AssetIndex* index = nullptr;
+    // 단계 안의 병렬 실행에 쓰는 scheduler다(CookProjectRequest::scheduler). Run은 이 scheduler의
+    // worker가 아닌 스레드에서 불리므로 단계가 그 일을 기다려도 된다. null이면 호출 스레드 혼자
+    // 한다. 결과 byte와 cookKey는 이 값과 무관해야 한다.
+    WorkerScheduler* scheduler = nullptr;
 };
 
 // 새로 만든 artifact 하나다.
