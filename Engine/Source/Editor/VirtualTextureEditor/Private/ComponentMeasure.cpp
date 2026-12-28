@@ -18,6 +18,11 @@ Result<bool> IsWorldObjectOf(World& world, ObjectHandle object, TypeId type) noe
                  : Result<bool>::Failure(lease.Error());
 }
 
+bool IsGoneObject(ErrorCode error) noexcept {
+    return error == ErrorCode::StaleHandle || error == ErrorCode::Destroyed ||
+           error == ErrorCode::NotFound;
+}
+
 Result<Box<double>> MeasureComponents(World& world, Span<const ObjectHandle> components,
                                       const Mat4d& toFrame,
                                       ComponentAssetBoundsSource& source) noexcept {

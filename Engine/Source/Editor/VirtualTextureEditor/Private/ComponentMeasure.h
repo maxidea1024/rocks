@@ -5,6 +5,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include <Core/Containers/Span.h>
+#include <Core/Error.h>
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/Shapes.h>
 #include <Core/Result.h>
@@ -26,6 +27,9 @@ inline constexpr double FlatBoundsSize = 1.0e-4;
 
 // object가 type이나 그 파생인지다. 객체를 빌리는 범위(ObjectAccessScope) 안에서 부른다.
 Result<bool> IsWorldObjectOf(World& world, ObjectHandle object, TypeId type) noexcept;
+
+// 고르거나 모은 뒤에 지워진 객체를 읽은 오류인지다.
+bool IsGoneObject(ErrorCode error) noexcept;
 
 // 다른 좌표계에서 본 components(SceneComponent)의 상자를 합친다. toFrame은 월드에서 그 좌표계로
 // 옮기는 행렬이다. 크기가 없는 것은 세지 않는다. 하나도 없으면 Box::Empty()다.

@@ -566,7 +566,8 @@ public abstract class TestsModule : ModuleRules
         // The bounds tests of the virtual texture volume (Docs/Design/VirtualTexture section 9.1.1) place boxes and a terrain in the level scene of
         // the terrain editor tests and look at the rows with the notification test shaper.
         ["VirtualTextureEditor"] = ["AssetDatabase", "AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "EngineAssets", "LevelAssets",
-            "LevelAssetsEditor", "Material", "Mesh", "ObjectSerialization", "PhysicsAssets", "Tags", "TerrainEditor", "TerrainTools", "Texture", "WorldTestFixtures"],
+            "LevelAssetsEditor", "Material", "MaterialSchema", "Mesh", "ObjectSerialization", "PhysicsAssets", "Tags", "TerrainEditor", "TerrainTools", "Texture",
+            "ToolElements", "WorldTestFixtures"],
         // The terrain editor drag merge tests (Docs/Design/Terrain section 5.7, TN2d4c2) turn the project setting
         // TerrainSettings::updateEditLayersDuringInteractiveChanges on through a config fixture (ConfigTestSupportSource). The world
         // service tests (TN2d4c3) open levels in the EditorBackend level session scene (EditorLevelSessionTestSupport.h — asset and

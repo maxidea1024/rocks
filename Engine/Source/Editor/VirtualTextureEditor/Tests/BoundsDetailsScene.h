@@ -8,8 +8,12 @@
 #include "../Private/BoundsActions.h"
 #include "../Private/BoundsDetails.h"
 #include "../Private/TerrainVolumeDetails.h"
+#include "../Private/VirtualTextureStatus.h"
+#include "../Private/VirtualTextureStatusDetails.h"
+#include "../Private/VirtualTextureStatusQueries.h"
 #include "BoundsTestScene.h"
 
+#include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorFramework/Notifications/EditorNotifications.h>
@@ -27,6 +31,8 @@
 namespace rocks::editor::bounds_test {
 
 inline constexpr uint32 DetailsUser = 0;
+// 셰이더의 특성을 아는 하나뿐인 머티리얼이다. 나머지는 아직 컴파일하는 중으로 본다.
+inline constexpr AssetId PaintMaterial{Guid{0x626f756e64737674ull, 0x10}};
 
 // root 아래에서 index번째 T다. 깊이 우선이다.
 template <typename T>
@@ -77,6 +83,7 @@ struct DetailsScene : BoundsScene {
         inspector.Reset();
         details.Reset();
         terrainDetails.Reset();
+        statusDetails.Reset();
     }
 
     bool OpenInspector() noexcept {
@@ -86,8 +93,10 @@ struct DetailsScene : BoundsScene {
             SharedPtr<BoundsDetails>::TryMake(allocator, allocator, setup.services, notifications);
         auto terrain = SharedPtr<TerrainVolumeDetails>::TryMake(allocator, allocator,
                                                                 setup.services, notifications);
-        if (!shaper || !made || !terrain || !RegisterDefaultValueEditors(editors) ||
-            !made.Value()->Register(layouts) ||
+        auto status = SharedPtr<VirtualTextureStatusDetails>::TryMake(allocator, setup.services,
+                                                                      MakeQueries());
+        if (!shaper || !made || !terrain || !status || !status.Value()->Register(layouts) ||
+            !RegisterDefaultValueEditors(editors) || !made.Value()->Register(layouts) ||
             !terrain.Value()->Register(layouts,
                                        TerrainVolumeDetails::IsTryoutInProgress::CreateLambda(
                                            [this]() noexcept { return isTryoutInProgress; }))) {
@@ -96,6 +105,7 @@ struct DetailsScene : BoundsScene {
 
         details = made.Value();
         terrainDetails = terrain.Value();
+        statusDetails = status.Value();
         auto view =
             SharedPtr<InspectorView>::TryMake(allocator, allocator, shaper.Value(), ui::Platform{});
         if (!view || !view.Value()->Initialize({.editors = &editors, .layouts = &layouts})) {
@@ -104,6 +114,23 @@ struct DetailsScene : BoundsScene {
 
         inspector = view.Value();
         return true;
+    }
+
+    // PaintMaterial은 paintOutputs를 낸다.
+    VirtualTextureStatusQueries MakeQueries() noexcept {
+        VirtualTextureStatusQueries queries;
+        queries.findTraits = VirtualTextureStatusQueries::FindTraits::CreateLambda(
+            [this](const SceneMaterialRef& material,
+                   material::MaterialShaderTraitsFixed& traits) noexcept {
+                traits = material::MaterialShaderTraitsFixed();
+                traits.virtualTextureOutputs = paintOutputs;
+                return material == SceneMaterialRef(PaintMaterial);
+            });
+        queries.levelRevision =
+            Delegate<uint64()>::CreateLambda([this]() noexcept { return levelRevision; });
+        queries.drawsVirtualTextures =
+            Delegate<bool()>::CreateLambda([this]() noexcept { return drawsVirtualTextures; });
+        return queries;
     }
 
     bool Inspect(Span<const ObjectHandle> objects) noexcept {
@@ -171,7 +198,11 @@ struct DetailsScene : BoundsScene {
     EditorNotifications notifications;
     SharedPtr<BoundsDetails> details;
     SharedPtr<TerrainVolumeDetails> terrainDetails;
+    SharedPtr<VirtualTextureStatusDetails> statusDetails;
     SharedPtr<InspectorView> inspector;
+    uint8 paintOutputs = 0;
+    uint64 levelRevision = 1;
+    bool drawsVirtualTextures = true;
     bool isTryoutInProgress = false;
 };
 

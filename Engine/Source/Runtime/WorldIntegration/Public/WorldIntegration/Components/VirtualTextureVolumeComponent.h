@@ -3,7 +3,9 @@
 #include <AssetRuntime/PerPlatformBool.h>
 #include <Base/Compiler.h>
 #include <Base/Types.h>
+#include <Core/Containers/Array.h>
 #include <Core/Math/Shapes.h>
+#include <Core/Math/Vector3.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
@@ -16,6 +18,7 @@
 #include <VirtualTextureTypes/RuntimeVirtualTexture.h>
 #include <World/SceneComponent.h>
 #include <World/SoftEntityId.h>
+#include <WorldIntegration/Components/VirtualTexturePreloadHandle.h>
 
 namespace rocks {
 
@@ -103,6 +106,27 @@ public:
     Result<SharedPtr<render::VirtualTexturePreload>> RequestPreload(const Box<double>& world,
                                                                     uint32 level) noexcept;
 
+    // 스크립트가 부르는 것들이다(Docs/Design/VirtualTexture 9.1.3절). 위의 함수는 스크립트가 받지
+    // 못하는 형을 쓴다. low와 high는 세계 상자의 두 구석이다. isUrgent면 보통인
+    // 것보다 먼저 다시 그린다. 오류: 유한하지 않거나 low가 high보다 큰 축이 있으면
+    // InvalidArgument. 아직 장면에 없는 볼륨이면 무동작이다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "InvalidateBounds")
+    Result<void> ScriptInvalidateBounds(Vec3d low, Vec3d high, bool isUrgent) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "InvalidateAll")
+    void ScriptInvalidateAll(bool isUrgent) noexcept;
+
+    // RequestPreload와 같다. 돌려준 번호로 끝났는지 묻는다. 오류는 RequestPreload의 것이고, level이
+    // 음수여도 InvalidArgument다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "PreloadBounds")
+    Result<VirtualTexturePreloadHandle> ScriptPreloadBounds(Vec3d low, Vec3d high,
+                                                            int32 level) noexcept;
+    // 더 기다릴 것이 없는지다. 만들지 못했거나 그만둔 것, 모르는 번호, 볼륨이 장면에서 빠진 것도
+    // 끝난 것이다.
+    ROCKS_FUNCTION(Pure, ScriptCallable)
+    bool IsPreloadFinished(VirtualTexturePreloadHandle preload) const noexcept;
+    // 아직 만들지 않은 페이지는 만들지 않는다. 끝났거나 모르는 번호면 무동작이다.
+    ROCKS_FUNCTION(ScriptCallable) void CancelPreload(VirtualTexturePreloadHandle preload) noexcept;
+
     bool IsScalabilityEnabled() const noexcept {
         return enableScalability_;
     }
@@ -170,6 +194,24 @@ public:
     void AppendEditorSelectionLines(ShapeLineList& lines) const noexcept override;
 #endif
 
+    // 같은 에셋의 볼륨끼리 겨루는 순서다. 쓸 수 있는 것 가운데 가장 큰 것을 쓴다. 에셋이 없거나 이
+    // World에서 만들지 않는 볼륨이면 0이다. 렌더 연결이 없어도 정해진다.
+    uint64 SceneOrder() const noexcept {
+        return order_;
+    }
+
+    // SceneOrder와 LoadedValues의 에셋이다. 에셋을 바꾸면 다음에 렌더 상태를 다시 만들 때까지 앞의
+    // 것이다.
+    AssetId SceneTexture() const noexcept {
+        return loadedAsset_;
+    }
+
+    // 읽은 가상 텍스처의 값이다. 아직 읽지 않았거나 읽지 못했으면 비어 있다. 에디터에서는 저장하지
+    // 않은 편집도 따라간다.
+    const Optional<RuntimeVirtualTextureValues>& LoadedValues() const noexcept {
+        return values_;
+    }
+
     // 렌더 장면의 볼륨이다. 넣지 않았으면 null이다.
     render::RenderVirtualTextureVolumeId VolumeId() const noexcept {
         return volume_;
@@ -189,6 +231,12 @@ protected:
 #endif
 
 private:
+    // 스크립트가 부른 미리 부르기다.
+    struct HeldPreload {
+        uint64 id = 0;
+        SharedPtr<render::VirtualTexturePreload> preload;
+    };
+
     static void OnTextureReady(const ComponentAssetReady& ready) noexcept;
 
     RenderSceneSubsystem* RenderScene() const noexcept;
@@ -203,7 +251,7 @@ private:
     void SendVolume() noexcept;
 
     ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
-                   Name = "virtualTexture", Edit, Category = "Virtual Texture",
+                   Name = "virtualTexture", ScriptWritable, Edit, Category = "Virtual Texture",
                    Help = "The runtime virtual texture that covers this volume.")
     SoftObjectRef<RuntimeVirtualTexture> virtualTexture_;
     ROCKS_SETTER(AssignVirtualTexture, virtualTexture_)
@@ -262,6 +310,9 @@ private:
     // World 안의 등록 순서다. 장면에 넣을 볼륨이 아니면 0이다.
     ROCKS_NATIVE() uint64 order_ = 0;
     ROCKS_NATIVE() render::RenderVirtualTextureVolumeId volume_;
+    // 끝난 것은 다음에 부를 때 놓는다.
+    ROCKS_NATIVE() Array<HeldPreload> preloads_;
+    ROCKS_NATIVE() uint64 lastPreload_ = 0;
 };
 
 } // namespace rocks

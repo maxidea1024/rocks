@@ -9,6 +9,7 @@
 #include <EngineAssets/ComponentAssetSlots.h>
 #include <Platform/Atomics.h>
 #include <RenderData/RenderVirtualTextureVolumeDesc.h>
+#include <RenderData/VirtualTexturePreload.h>
 #include <VirtualTextureTypes/RuntimeVirtualTexture.generated.h>
 #include <World/Component.generated.h>
 #include <World/SceneComponent.generated.h>
@@ -26,6 +27,11 @@ namespace {
 
 constexpr LogCategory LogVirtualTextureVolume{"WorldIntegration.VirtualTextureVolume"};
 
+render::VirtualTextureInvalidatePriority ScriptPriority(bool isUrgent) noexcept {
+    return isUrgent ? render::VirtualTextureInvalidatePriority::High
+                    : render::VirtualTextureInvalidatePriority::Normal;
+}
+
 } // namespace
 
 static_assert(VirtualTextureVolumeComponent::MaxScalabilityGroup + 1 ==
@@ -37,7 +43,8 @@ VirtualTextureVolumeComponent::VirtualTextureVolumeComponent(Allocator& allocato
       ,
       boundsAlignActor_(allocator)
 #endif
-{
+      ,
+      preloads_(allocator) {
     enableInGame_.defaultValue = true;
     SetMobility(ComponentMobility::Stationary);
 }
@@ -159,6 +166,7 @@ void VirtualTextureVolumeComponent::OnUnregister() noexcept {
         scene->UnregisterVirtualTextureVolume(Handle());
     }
 
+    preloads_.Clear();
     ForgetTexture();
     SceneComponent::OnUnregister();
 }
@@ -360,6 +368,69 @@ VirtualTextureVolumeComponent::RequestPreload(const Box<double>& world, uint32 l
     }
 
     return scene->RequestVirtualTexturePreload(volume_, world, level);
+}
+
+Result<void> VirtualTextureVolumeComponent::ScriptInvalidateBounds(Vec3d low, Vec3d high,
+                                                                   bool isUrgent) noexcept {
+    const Box<double> world(low, high);
+    if (!world.IsValid()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Invalidate(world, ScriptPriority(isUrgent));
+    return Result<void>::Success();
+}
+
+void VirtualTextureVolumeComponent::ScriptInvalidateAll(bool isUrgent) noexcept {
+    InvalidateAll(ScriptPriority(isUrgent));
+}
+
+Result<VirtualTexturePreloadHandle>
+VirtualTextureVolumeComponent::ScriptPreloadBounds(Vec3d low, Vec3d high, int32 level) noexcept {
+    using HandleResult = Result<VirtualTexturePreloadHandle>;
+    if (level < 0) {
+        return HandleResult::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 묻지 않고 버린 것이 쌓이지 않게 한다.
+    for (usize index = preloads_.Size(); index > 0; --index) {
+        if (preloads_[index - 1].preload->State() != render::VirtualTexturePreloadState::Waiting) {
+            (void)preloads_.TryRemoveAtSwap(index - 1);
+        }
+    }
+
+    if (auto reserved = preloads_.TryReserve(preloads_.Size() + 1); !reserved) {
+        return HandleResult::Failure(reserved.Error());
+    }
+
+    auto requested = RequestPreload(Box<double>(low, high), static_cast<uint32>(level));
+    if (!requested) {
+        return HandleResult::Failure(requested.Error());
+    }
+
+    VirtualTexturePreloadHandle handle;
+    handle.id = ++lastPreload_;
+    (void)preloads_.TryPushBack(HeldPreload{handle.id, Move(requested.Value())});
+    return HandleResult::Success(handle);
+}
+
+bool VirtualTextureVolumeComponent::IsPreloadFinished(
+    VirtualTexturePreloadHandle preload) const noexcept {
+    for (const HeldPreload& held : preloads_) {
+        if (held.id == preload.id) {
+            return held.preload->State() != render::VirtualTexturePreloadState::Waiting;
+        }
+    }
+
+    return true;
+}
+
+void VirtualTextureVolumeComponent::CancelPreload(VirtualTexturePreloadHandle preload) noexcept {
+    for (const HeldPreload& held : preloads_) {
+        if (held.id == preload.id) {
+            held.preload->Cancel();
+        }
+    }
 }
 
 #if ROCKS_WITH_EDITOR_DATA

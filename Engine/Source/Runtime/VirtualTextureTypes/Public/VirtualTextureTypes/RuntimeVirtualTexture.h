@@ -14,7 +14,7 @@
 // 스레드: 에셋 객체 Registry의 소유 스레드(게임 스레드) 전용이다. Values의 결과는 값 타입이다.
 namespace rocks {
 
-ROCKS_CLASS()
+ROCKS_CLASS(ScriptType)
 class ROCKS_VIRTUALTEXTURETYPES_API RuntimeVirtualTexture final : public Asset {
     ROCKS_GENERATED_BODY()
 

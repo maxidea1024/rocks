@@ -287,6 +287,19 @@ public:
     // TerrainProxy::SetTerrainMaterialScalarParameterValue 등으로 준다.
     RuntimeMaterialId RuntimeMaterial(int32 index) const noexcept;
 
+    // 그리는 머티리얼의 수와 그 하나다. RuntimeMaterial과 달리 useDynamicMaterialInstance를 보지
+    // 않는다. 값을 바꾸지 않고 무엇으로 그리는지 물을 때 쓴다(에디터의 상태 행 —
+    // Docs/Design/VirtualTexture 9.1.3절). 그리지 않으면 0개다. 엔진 기본 머티리얼로 그리거나
+    // 번호가 밖이면 null이다.
+    usize RenderMaterialCount() const noexcept {
+        return renderState_.materials.Size();
+    }
+
+    RuntimeMaterialId RenderMaterial(usize index) const noexcept {
+        return index < renderState_.materials.Size() ? renderState_.materials[index].material
+                                                     : RuntimeMaterialId{};
+    }
+
     // 이 component가 든 묶음을 Polyte로 그릴 메시 component를 정한다(Docs/Design/Terrain 16.7절 —
     // RenderTerrainScene::SetPolyteMesh). null이면 heightmap으로만 그린다. TerrainPolyteSystem만
     // 부른다. component가 값을 기억해 두었다가 렌더 장면에 새로 들어갈 때 다시 보낸다. 저장하지

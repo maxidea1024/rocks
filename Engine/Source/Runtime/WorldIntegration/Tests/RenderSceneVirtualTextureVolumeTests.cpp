@@ -12,6 +12,7 @@
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <Meta/GeneratedType.h>
 #include <Object/ObjectRegistry.h>
+#include <Platform/PlatformMath.h>
 #include <VirtualTextureTypes/RuntimeVirtualTexture.generated.h>
 #include <VirtualTextureTypes/RuntimeVirtualTexture.h>
 #include <World/Primitives/ShapeLineList.h>
@@ -249,6 +250,71 @@ TEST(VirtualTextureVolume_SendsRedrawsAndPreloads) {
     CHECK(rig.changes->virtualTexturePreloads[0].level == 1);
     REQUIRE(preload);
     CHECK(preload->State() == render::VirtualTexturePreloadState::Waiting);
+}
+
+// 스크립트가 부르는 함수다. 번호로 묻고 그만두며, 모르는 번호는 끝난 것이다.
+TEST(VirtualTextureVolume_ScriptCalls) {
+    VolumeRig rig;
+    REQUIRE(rig.scene.Begin());
+    const ObjectHandle volume = rig.Spawn(VolumeTexture);
+    REQUIRE(!volume.IsNull());
+    const Vec3d low(0.0, 0.0, 0.0);
+    const Vec3d high(100.0, 100.0, 10.0);
+    REQUIRE(rig.scene.world->With<Volume>(volume, [&](Volume& component) noexcept {
+        auto early = component.ScriptPreloadBounds(low, high, 0);
+        CHECK(!early && early.Error() == ErrorCode::NotReady);
+        CHECK(component.IsPreloadFinished(VirtualTexturePreloadHandle()));
+    }));
+    REQUIRE(rig.Load(volume, VolumeTexture));
+    REQUIRE(rig.Frame());
+
+    VirtualTexturePreloadHandle first;
+    VirtualTexturePreloadHandle second;
+    REQUIRE(rig.scene.world->With<Volume>(volume, [&](Volume& component) noexcept {
+        CHECK(component.ScriptInvalidateBounds(low, high, true));
+        const double notNumber = platform::PlatformMath::QuietNaN<double>();
+        for (const Vec3d& bad : {Vec3d(200.0, 0.0, 0.0), Vec3d(notNumber, 0.0, 0.0)}) {
+            auto refused = component.ScriptInvalidateBounds(bad, high, false);
+            CHECK(!refused && refused.Error() == ErrorCode::InvalidArgument);
+            auto unheld = component.ScriptPreloadBounds(bad, high, 0);
+            CHECK(!unheld && unheld.Error() == ErrorCode::InvalidArgument);
+        }
+
+        auto negative = component.ScriptPreloadBounds(low, high, -1);
+        CHECK(!negative && negative.Error() == ErrorCode::InvalidArgument);
+        component.ScriptInvalidateAll(false);
+        auto made = component.ScriptPreloadBounds(low, high, 1);
+        auto other = component.ScriptPreloadBounds(low, high, 2);
+        CHECK(made && other);
+        if (made && other) {
+            first = made.Value();
+            second = other.Value();
+        }
+
+        CHECK(!first.IsNull() && !second.IsNull() && !(first == second));
+        CHECK(!component.IsPreloadFinished(first) && !component.IsPreloadFinished(second));
+    }));
+    REQUIRE(rig.Frame());
+    REQUIRE(rig.changes->virtualTextureInvalidates.Size() == 2);
+    // 전체를 다시 그리는 요청이 상자보다 먼저 실린다.
+    CHECK(rig.changes->virtualTextureInvalidates[0].everything);
+    CHECK(rig.changes->virtualTextureInvalidates[0].priority ==
+          render::VirtualTextureInvalidatePriority::Normal);
+    CHECK(!rig.changes->virtualTextureInvalidates[1].everything);
+    CHECK(rig.changes->virtualTextureInvalidates[1].priority ==
+          render::VirtualTextureInvalidatePriority::High);
+    CHECK(rig.changes->virtualTexturePreloads.Size() == 2);
+
+    REQUIRE(rig.scene.world->With<Volume>(volume, [&](Volume& component) noexcept {
+        component.CancelPreload(first);
+        component.CancelPreload(first);
+        CHECK(component.IsPreloadFinished(first) && !component.IsPreloadFinished(second));
+        // 새로 부르면 끝난 것을 놓는다. 놓은 번호도 끝난 것이다.
+        auto third = component.ScriptPreloadBounds(low, high, 0);
+        CHECK(third);
+        CHECK(component.IsPreloadFinished(first) && !component.IsPreloadFinished(second));
+        CHECK(third && !component.IsPreloadFinished(third.Value()));
+    }));
 }
 
 // 불러온 순서가 아니라 등록한 순서로 겨룬다. 다시 넣어도 순서를 지키고, 에셋을 바꾸거나 껐다가 켜면

@@ -61,7 +61,8 @@ constexpr MaterialNodeDefinition VirtualTextureDefinitions[] = {
         .AssetReferences(VirtualTextureReference)
         .DynamicPins(&RuntimeVirtualTextureMipPins<RuntimeVirtualTextureSampleProperties>)
         .Menu("Runtime Virtual Texture Sample", "Virtual Texture", "VirtualTexture",
-              "Material expression for sampling from a runtime virtual texture.")
+              "Material expression for sampling from a runtime virtual texture. Previews have no "
+              "volume, so they show the values of an empty virtual texture.")
         .LoweringVersion(2),
     MaterialNode("Material.RuntimeVirtualTextureSampleParameter")
         .ParameterValue(&RuntimeVirtualTextureParameterValue)
@@ -71,7 +72,9 @@ constexpr MaterialNodeDefinition VirtualTextureDefinitions[] = {
         .AssetReferences(VirtualTextureReference)
         .DynamicPins(&RuntimeVirtualTextureMipPins<RuntimeVirtualTextureSampleParameterProperties>)
         .Menu("Runtime Virtual Texture Sample Parameter", "Virtual Texture",
-              "VirtualTexture Parameters", "Runtime Virtual Texture Sample Parameter.")
+              "VirtualTexture Parameters",
+              "Runtime Virtual Texture Sample Parameter. Previews have no "
+              "volume, so they show the values of an empty virtual texture.")
         .Flags(MaterialNodeFlags::Parameter)
         .LoweringVersion(2),
     MaterialNode("Material.RuntimeVirtualTextureCustomData")

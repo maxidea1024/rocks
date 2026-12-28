@@ -1676,6 +1676,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::VirtualTexturePreloadHandle::id",
+      "id": "6a705614af9843b79532f32f28d5b1e4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::VirtualTextureVolumeComponent::boundsAlignActor_",
       "id": "aab50a91e8c943e392013e57cc579cea",
       "aliases": [],
@@ -2039,6 +2046,41 @@
       "retired": false
     },
     {
+      "kind": "function",
+      "name": "rocks::VirtualTextureVolumeComponent::CancelPreload",
+      "id": "3e6bfd424af743de8560b6c7e41b3d8d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::VirtualTextureVolumeComponent::IsPreloadFinished",
+      "id": "32b4e10993794074a5ee7dabda990237",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::VirtualTextureVolumeComponent::ScriptInvalidateAll",
+      "id": "3e6037b627f5407e96a36aa9c3c4ab1b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::VirtualTextureVolumeComponent::ScriptInvalidateBounds",
+      "id": "6db97935a5de4ae784bacb0332a8edab",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::VirtualTextureVolumeComponent::ScriptPreloadBounds",
+      "id": "6b26e32eb52a4b4d8337adb1b5aa937c",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "subobject",
       "name": "rocks::SkeletalMeshActor::skeletalMeshComponent",
       "id": "eb747d216b2d441cb82c737cea391a59",
@@ -2329,6 +2371,13 @@
       "kind": "type",
       "name": "rocks::TimelineVectorTrack",
       "id": "c40c6d76736940b9bf93285d66b4b225",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::VirtualTexturePreloadHandle",
+      "id": "33f9d6b87ba64c2a8024d14b1b76a9fc",
       "aliases": [],
       "retired": false
     },
