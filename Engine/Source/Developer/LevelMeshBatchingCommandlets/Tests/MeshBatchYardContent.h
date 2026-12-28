@@ -10,6 +10,7 @@
 #include <Prefab/PrefabPlacement.generated.h>
 #include <Prefab/PrefabPlacement.h>
 #include <PrefabEditor/EditorLevelWorld.h>
+#include <PrefabEditor/PrefabPlacementSync.h>
 #include <World/Actor.generated.h>
 #include <World/Lights/DirectionalLight.generated.h>
 #include <World/Lights/DirectionalLight.h>
@@ -108,6 +109,13 @@ public:
                     return assigned;
                 }
 
+                const PrefabPlacementArchetypes& archetypes = world.Placements().Archetypes();
+                auto source = archetypes.resolve(YardPrefabId, nullptr, archetypes.user);
+                if (!source) {
+                    return Result<void>::Failure(source.Error());
+                }
+
+                placement.baseRevision = source.Value().archetype->ResolvedRevision();
                 auto placed = SpawnPrefabPlacement(world.Placements(), level, placement);
                 return placed ? Result<void>::Success() : Result<void>::Failure(placed.Error());
             });
@@ -167,6 +175,12 @@ private:
         EditorLevelWorld world(allocator_);
         if (auto opened = world.Open(desc); !opened) {
             return opened;
+        }
+
+        // 저장이 놓은 prefab을 레벨의 배치 기록에 담게 한다. 없으면 배치가 저장되지 않는다.
+        auto sync = PrefabPlacementSync::Create(allocator_, world.Placements());
+        if (!sync) {
+            return Result<void>::Failure(sync.Error());
         }
 
         auto level = world.OpenLevel(id, true, nullptr);
