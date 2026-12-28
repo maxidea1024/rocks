@@ -1,6 +1,7 @@
 #include <Renderer/RuntimeVirtualTextureGpu.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Base/InitializerList.h>
 #include <Graphics/Device.h>
 #include <Platform/Atomics.h>
 #include <RenderGraph/RenderGraph.h>
@@ -64,9 +65,12 @@ Result<void> RuntimeVirtualTextureGpu::Update(const SceneGpuFrame& frame, Render
                                settings.enabled && !runtimeTextures_.Exists(id, choice.texture));
     }
 
-    VirtualTextureDamage& damage = scene.PendingVirtualTextureDamage();
-    runtimeTextures_.Invalidate(id, damage, textures_, frame.number);
-    damage.Clear();
+    for (VirtualTextureDamage* const damage :
+         {&scene.PendingVirtualTextureDamage(), &scene.TerrainVirtualTextures().Damage()}) {
+        runtimeTextures_.Invalidate(id, *damage, textures_, frame.number);
+        damage->Clear();
+    }
+
     const RuntimeVirtualTextureWaitSource waited{materials, meshes, frame.handles};
     for (const VirtualTexturePageRef& page :
          waits_.Update(id, waited, textures_.System(), frame.number)) {

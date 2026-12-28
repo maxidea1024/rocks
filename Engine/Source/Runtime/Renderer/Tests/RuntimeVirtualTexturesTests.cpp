@@ -33,10 +33,7 @@ constexpr char CreateError[] =
     "texels): {Error}. It keeps {Locked} coarse pages in a pool of {Megabytes} MB. Materials that "
     "read it see no page";
 
-} // namespace runtime_virtual_textures_tests_file
-
 using namespace rocks::render::virtual_texture_test;
-using namespace runtime_virtual_textures_tests_file;
 
 TEST(RuntimeVirtualTextures_MakesTheTextureOfAVolume) {
     Bench bench;
@@ -396,6 +393,36 @@ TEST(RuntimeVirtualTextures_RedrawsWhatTheDamageTouches) {
     CHECK(redrawn(damage) == 17);
 }
 
+// 페이지마다 더 넓히는 거리는 테두리를 더한 페이지 폭에서 재고, 정사각형이 아닌 페이지에서도 두
+// 축이 같다.
+TEST(RuntimeVirtualTextures_PageMarginIsADistance) {
+    Bench bench;
+    bench.settings.textures.budget.pages = 32;
+    RenderVirtualTextureVolumeDesc desc = VolumeDesc();
+    // 타일은 여전히 4 × 4개이고 페이지는 250 × 187.5 cm다. 테두리는 폭의 1/16이다.
+    desc.localToWorld.scale.y = 750.0;
+    REQUIRE(bench.opened && bench.Add(desc) && bench.Frames(3));
+    const VirtualTextureId id = bench.Visible();
+    REQUIRE(!id.IsNull() && bench.textures.Preload(id, VirtualTextureRegion{}, 0).IsOk());
+    REQUIRE(bench.Frame());
+    REQUIRE(bench.painter.painted == 17);
+    const auto redrawn = [&bench](float pageMargin) noexcept {
+        // 위쪽 페이지까지 36 cm, 왼쪽 페이지까지 50 cm다.
+        VirtualTextureDamage damage(bench.graphs.allocator);
+        damage.Add(Span<const RenderVirtualTextureId>(&Texture, 1),
+                   Box<double>(Vec3d(300.0, 223.5, 0.0), Vec3d(310.0, 225.0, 10.0)), false,
+                   pageMargin);
+        const usize before = bench.painter.painted;
+        bench.runtimeTextures.Invalidate(bench.scene, damage, bench.textures, bench.graphs.frame);
+        return bench.Frame() ? bench.painter.painted - before : ~usize{0};
+    };
+    CHECK(redrawn(0.0f) == 2);
+    // 0.1은 28.1 cm이고 테두리 11.7 cm를 더해 위쪽에 닿는다. 페이지 높이로 쟀다면 32.8 cm라 닿지
+    // 않는다.
+    CHECK(redrawn(0.1f) == 3);
+    CHECK(redrawn(0.3f) == 5);
+}
+
 // 처음 것이 보이면 시작하고, 한 번씩 다 만들면 끝난다.
 TEST(RuntimeVirtualTextures_PreloadsAWorldBox) {
     Bench bench;
@@ -562,3 +589,5 @@ TEST(RuntimeVirtualTextures_RecoversFromEveryAllocationFailure) {
 
     CHECK(false);
 }
+
+} // namespace runtime_virtual_textures_tests_file

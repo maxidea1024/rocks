@@ -10,6 +10,8 @@
 #include <Core/Math/Vector4.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/RenderMeshDesc.h>
+#include <RenderData/RenderPrimitiveVirtualTexture.h>
+#include <RenderData/RenderTerrainVirtualTexture.h>
 #include <RenderData/TerrainHeightBlocks.h>
 
 // 지형 렌더 값이다(Docs/Design/Renderer 45.2.2절 TNR1 — UE FLandscapeComponentSceneProxy가
@@ -154,6 +156,20 @@ struct TerrainRenderDesc {
     // 수는 0이거나 TerrainHeightBlockCount(componentSizeQuads)다. voxel 바뀜 추적은 이 값을
     // 비교하지 않는다: 높이가 바뀌면 heightmap 내용 번호(heightmapRevision)도 함께 올라야 한다.
     Span<const Vec2> heightBlocks;
+
+    // --- 런타임 가상 텍스처(Docs/Design/VirtualTexture 6.4절과 8.1절) ---
+    // 그려 넣을 가상 텍스처와 주 pass에서 빼는 방식이다. 최대 그리기 거리는 읽지 않는다.
+    RenderPrimitiveVirtualTextureDesc virtualTexture;
+    // 페이지에 쓸 LOD의 수에서 하나를 뺀 값이다(0–TerrainMaxVirtualTextureLods). 가장 거친 LOD부터
+    // 센다.
+    uint8 virtualTextureNumLods = 6;
+    RenderTerrainVirtualTextureHeight virtualTextureHeight =
+        RenderTerrainVirtualTextureHeight::Mesh;
+    // 이 값 교체에서 고친 자리다. 추가할 때는 읽지 않는다.
+    RenderTerrainVirtualTextureEdit virtualTextureEdit;
+    // 이 component의 머티리얼이 읽는 weightmap이다. WorldIntegration이 고친 weightmap에서
+    // virtualTextureEdit를 만들 때만 읽는다. 렌더러는 읽지 않는다.
+    Span<const RenderTextureRef> weightmaps;
 };
 
 struct RenderTerrainAdd {

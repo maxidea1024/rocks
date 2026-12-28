@@ -154,10 +154,6 @@ struct PrimitiveBench {
     bool ready = false;
 };
 
-} // namespace virtual_texture_primitives_tests_file
-
-using namespace virtual_texture_primitives_tests_file;
-
 // 세 종류 × 볼륨 없음, 있음, hidePrimitives, 기능 꺼짐.
 TEST(VirtualTexturePrimitives_MainPassRules) {
     struct Case {
@@ -554,3 +550,5 @@ TEST(VirtualTexturePrimitives_ReserveSurvivesAllocationFailure) {
 
     CHECK(succeeded);
 }
+
+} // namespace virtual_texture_primitives_tests_file

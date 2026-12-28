@@ -7,6 +7,7 @@
 #include <RenderData/RenderVirtualTextureVolumeDesc.h>
 #include <Renderer/RenderVirtualTextureVolumeTable.h>
 #include <Renderer/RendererLog.h>
+#include <Renderer/RuntimeVirtualTextureSpace.h>
 #include <Renderer/SceneGpuFrame.h>
 #include <Renderer/VirtualTextureDamage.h>
 #include <Renderer/VirtualTextureGpu.h>
@@ -45,8 +46,8 @@ RuntimeVirtualTextureShape ShapeOf(const graphics::Device& device,
     return shape;
 }
 
-VirtualTextureDesc DescOf(const RenderSceneId& scene,
-                          const RuntimeVirtualTextureShape& shape) noexcept {
+VirtualTextureDesc SystemDescOf(const RenderSceneId& scene,
+                                const RuntimeVirtualTextureShape& shape) noexcept {
     VirtualTextureDesc desc;
     desc.scene = scene;
     desc.columns = static_cast<uint32>(shape.tiles.x);
@@ -55,6 +56,24 @@ VirtualTextureDesc DescOf(const RenderSceneId& scene,
     desc.priority = static_cast<uint8>(RuntimeVirtualTexturePriority(shape.values));
     desc.continuousUpdate = shape.values.continuousUpdate;
     return desc;
+}
+
+// 테두리를 더한 페이지 폭의 비율을 축마다 페이지 크기의 비율로 바꾼다. 거리는 두 축에서 같고
+// 페이지는 정사각형이 아닐 수 있다.
+Vec2 PageMarginOf(const RuntimeVirtualTextureShape& shape, float pageMargin) noexcept {
+    if (!(pageMargin > 0.0f)) {
+        return Vec2(0.0f, 0.0f);
+    }
+
+    const VirtualTexturePoolLayout& pool = shape.layout.pool;
+    const RuntimeVirtualTextureSpace space(shape.localToWorld);
+    const double across =
+        pageMargin * (1.0 + 2.0 * static_cast<double>(pool.border) / pool.tileSize);
+    // 크기가 0인 축이 있는 볼륨은 범위를 전체로 바꾼 뒤다(RuntimeVirtualTextureDamageRegion).
+    const double width = space.size.x / shape.tiles.x;
+    const double height = space.size.y / shape.tiles.y;
+    const double down = height > 0.0 ? across * width / height : 0.0;
+    return Vec2(static_cast<float>(across), static_cast<float>(down));
 }
 
 void ReportCreated(RenderVirtualTextureId texture,
@@ -173,15 +192,19 @@ VirtualTextureId RuntimeVirtualTextures::Preparing(const RenderSceneId& scene,
 void RuntimeVirtualTextures::Invalidate(const RenderSceneId& scene,
                                         const VirtualTextureDamage& damage,
                                         VirtualTextureGpu& textures, uint64 frame) const noexcept {
-    const auto mark = [&](RenderVirtualTextureId texture, const Box<double>* world,
+    const auto mark = [&](RenderVirtualTextureId texture, const VirtualTextureDamage::Area* area,
                           VirtualTextureDirty dirty) noexcept {
         ForEach(scene, texture,
                 [&](VirtualTextureId id, const RuntimeVirtualTextureSurface& surface) noexcept {
-                    const Optional<VirtualTextureRegion> region =
-                        world == nullptr
-                            ? Optional<VirtualTextureRegion>(VirtualTextureRegion{})
-                            : RuntimeVirtualTextureDamageRegion(surface.shape.localToWorld, *world);
+                    Optional<VirtualTextureRegion> region =
+                        area == nullptr ? Optional<VirtualTextureRegion>(VirtualTextureRegion{})
+                                        : RuntimeVirtualTextureDamageRegion(
+                                              surface.shape.localToWorld, area->box);
                     if (region) {
+                        if (area != nullptr) {
+                            region->pageMargin = PageMarginOf(surface.shape, area->pageMargin);
+                        }
+
                         textures.Invalidate(id, *region, dirty, frame);
                     }
                 });
@@ -205,12 +228,12 @@ void RuntimeVirtualTextures::Invalidate(const RenderSceneId& scene,
             mark(texture.texture, nullptr, VirtualTextureDirty::Normal);
         }
 
-        for (const Box<double>& box : texture.Boxes(true)) {
-            mark(texture.texture, &box, VirtualTextureDirty::High);
+        for (const VirtualTextureDamage::Area& area : texture.Areas(true)) {
+            mark(texture.texture, &area, VirtualTextureDirty::High);
         }
 
-        for (const Box<double>& box : texture.Boxes(false)) {
-            mark(texture.texture, &box, VirtualTextureDirty::Normal);
+        for (const VirtualTextureDamage::Area& area : texture.Areas(false)) {
+            mark(texture.texture, &area, VirtualTextureDirty::Normal);
         }
     }
 }
@@ -370,7 +393,7 @@ Result<void> RuntimeVirtualTextures::Create(const SceneGpuFrame& frame, Entry& e
         return opened;
     }
 
-    VirtualTextureDesc desc = DescOf(entry.scene, entry.wanted);
+    VirtualTextureDesc desc = SystemDescOf(entry.scene, entry.wanted);
     const VirtualTexturePoolLayout& pool = entry.wanted.layout.pool;
     Result<void> room = textures.CheckRoom(frame.device, pool, desc);
     if (!room && entry.visible) {
@@ -457,7 +480,7 @@ void RuntimeVirtualTextures::UpdateEntry(const SceneGpuFrame& frame, Entry& entr
                    "{Megabytes} MB. Materials that read it see no page",
                    entry.texture.asset, shape.tiles.x, shape.tiles.y, shape.layout.pool.tileSize,
                    ErrorCodeName(created.Error()),
-                   VirtualTextureSystem::LockedPageCount(DescOf(entry.scene, shape)),
+                   VirtualTextureSystem::LockedPageCount(SystemDescOf(entry.scene, shape)),
                    textures.Settings().poolSizeMegabytes);
     }
 }

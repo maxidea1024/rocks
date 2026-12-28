@@ -95,20 +95,21 @@ struct DamageBench {
         return Step(changes);
     }
 
-    Span<const Box<double>> Boxes(bool high = false) noexcept {
+    Span<const VirtualTextureDamage::Area> Boxes(bool high = false) noexcept {
         const Span<const VirtualTextureDamage::Texture> textures =
             scene.PendingVirtualTextureDamage().Textures();
-        return textures.IsEmpty() ? Span<const Box<double>>() : textures[0].Boxes(high);
+        return textures.IsEmpty() ? Span<const VirtualTextureDamage::Area>()
+                                  : textures[0].Areas(high);
     }
 
     // 다시 그릴 것이 X가 [low, high]인 상자 하나인가다.
     bool IsOne(double low, double high) noexcept {
-        const Span<const Box<double>> boxes = Boxes();
+        const Span<const VirtualTextureDamage::Area> boxes = Boxes();
         return boxes.Size() == 1 && Matches(boxes[0], low, high);
     }
 
-    static bool Matches(const Box<double>& box, double low, double high) noexcept {
-        return math::Abs(box.min.x - low) < 0.01 && math::Abs(box.max.x - high) < 0.01;
+    static bool Matches(const VirtualTextureDamage::Area& area, double low, double high) noexcept {
+        return math::Abs(area.box.min.x - low) < 0.01 && math::Abs(area.box.max.x - high) < 0.01;
     }
 
     SystemAllocator allocator;
@@ -119,10 +120,6 @@ struct DamageBench {
     uint64 frame = 0;
     bool ready = false;
 };
-
-} // namespace virtual_texture_scene_damage_tests_file
-
-using namespace virtual_texture_scene_damage_tests_file;
 
 TEST(VirtualTextureSceneDamage_FollowsAddMoveAndRemove) {
     DamageBench bench;
@@ -378,7 +375,7 @@ TEST(VirtualTextureSceneDamage_FollowsSlotDataAndLargeUpdates) {
     // 묶음의 상자는 float로 모으므로 밖으로 조금 크다.
     REQUIRE(bench.UpdateGroup(many.View()));
     REQUIRE(bench.Boxes().Size() == 1);
-    const Box<double> all = bench.Boxes()[0];
+    const Box<double> all = bench.Boxes()[0].box;
     constexpr double End = 1000.0 * (SlotCount - 1) + 50.0;
     CHECK(all.min.x <= -50.0 && all.min.x > -51.0);
     CHECK(all.max.x >= End && all.max.x < End + 1.0);
@@ -531,3 +528,5 @@ TEST(VirtualTextureSceneDamage_SameSplineReturns) {
     REQUIRE(bench.Replace(0, 2, again, {}));
     CHECK(!bench.Boxes().IsEmpty());
 }
+
+} // namespace virtual_texture_scene_damage_tests_file

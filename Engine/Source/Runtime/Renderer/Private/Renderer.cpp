@@ -396,7 +396,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     scene.HeterogeneousVolumes().Apply(packet.changes);
     // 지형 component(45.2.3절 TNR1 — 제거 → 추가 → 값 교체, 머티리얼 제거 앞)다. GPU Scene 바깥
     // 행은 아래 gpuScene.Update가 올린다.
-    scene.Terrains().Apply(packet.changes, materials_, gpuScene);
+    scene.ApplyTerrains(packet.changes, materials_, gpuScene);
     RemoveMeshes(packet.changes);
     RemoveLightmapAtlases(packet.changes);
     RemoveMaterials(packet.changes);
@@ -598,6 +598,8 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         return terrain;
     }
 
+    // 다음 적용이 페이지의 지형을 다시 정한다(Docs/Design/VirtualTexture 8.3절).
+    scene.TerrainVirtualTextures().SetOverLimit(terrain_.overLimit);
     if (auto updated = UpdateRayScenes(views, scene, gpuScene, frame); !updated) {
         viewCount_ = 0;
         instanceIndices_.Clear();

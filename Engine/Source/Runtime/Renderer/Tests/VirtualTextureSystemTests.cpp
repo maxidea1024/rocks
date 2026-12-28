@@ -131,10 +131,6 @@ struct Fixture {
     uint64 frame = 100;
 };
 
-} // namespace virtual_texture_system_tests_file
-
-using namespace virtual_texture_system_tests_file;
-
 TEST(VirtualTextureSystemRejectsBadShapes) {
     Fixture test;
     const auto errorOf = [&test](const VirtualTextureDesc& desc) noexcept {
@@ -366,6 +362,30 @@ TEST(VirtualTextureSystemRedrawsOnlyTouchedPages) {
                            test.frame);
     test.Step();
     CHECK(test.targets.IsEmpty());
+}
+
+// 더 넓히는 비율은 축마다 그 level의 페이지 크기로 잰다.
+TEST(VirtualTextureSystemWidensTheRegionByThePageMargin) {
+    Fixture test;
+    test.budget.pages = 16;
+    const VirtualTextureId id = test.AddReady(DescOf(test.pool, 4, 4, 2));
+    for (uint32 index = 0; index < 16; ++index) {
+        test.Request(id, {0, index % 4, index / 4});
+    }
+
+    test.Submit();
+    test.Step();
+    REQUIRE(test.targets.Size() == 16);
+    VirtualTextureRegion region = RegionOf(0.3f, 0.3f, 0.4f, 0.4f);
+    region.pageMargin = Vec2(0.3f, 0.5f);
+    test.system.Invalidate(id, region, VirtualTextureDirty::Normal, test.frame);
+    test.Step();
+    // 왼쪽 한 칸, 위와 아래 한 칸이 더 든다.
+    CHECK(test.targets.Size() == 7);
+    CHECK(test.Targets(id, {0, 0, 0}) && test.Targets(id, {0, 1, 0}));
+    CHECK(test.Targets(id, {0, 0, 1}) && test.Targets(id, {0, 1, 1}));
+    CHECK(test.Targets(id, {0, 0, 2}) && test.Targets(id, {0, 1, 2}));
+    CHECK(test.Targets(id, {2, 0, 0}));
 }
 
 TEST(VirtualTextureSystemInvalidatesNonSquarePagesByTheirRealSpan) {
@@ -1119,8 +1139,6 @@ TEST(VirtualTextureSystemRefusedResetPoolChangesNothing) {
     CHECK(test.system.Pool(test.pool)->Capacity() == 63);
 }
 
-namespace virtual_texture_system_tests_file {
-
 struct LoadTexture {
     VirtualTextureDesc desc;
     VirtualTextureId id;
@@ -1307,8 +1325,6 @@ bool RunLoad(uint32 seed, uint32 steps, uint64 failAttempt, uint32& evicted) noe
     return failed;
 }
 
-} // namespace virtual_texture_system_tests_file
-
 TEST(VirtualTextureSystemTablesStayCorrectUnderRandomLoad) {
     uint32 evicted = 0;
     CHECK(!RunLoad(2027, 800, 0, evicted));
@@ -1345,3 +1361,5 @@ TEST(VirtualTextureSystemInvalidatesASinglePage) {
     fixture.Step();
     CHECK(fixture.targets.Size() == 1 && fixture.Targets(texture, page));
 }
+
+} // namespace virtual_texture_system_tests_file

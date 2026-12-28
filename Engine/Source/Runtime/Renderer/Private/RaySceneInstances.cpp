@@ -167,9 +167,17 @@ Result<void> RaySceneInstances::Update(const RenderScene& scene, const GpuScene&
     }
 
     terrain_.BeginUpdate(scene.Terrains(), views, records_);
-    const RaySceneTerrain::Input terrain{
-        scene.Id(), scene.Terrains(), materials, geometries, opacity,
-        records_,   maskedRecords_,   settings,  hitBins,    frame};
+    const RaySceneTerrain::Input terrain{scene.Id(),
+                                         scene.Terrains(),
+                                         scene.TerrainVirtualTextures().Rows(),
+                                         materials,
+                                         geometries,
+                                         opacity,
+                                         records_,
+                                         maskedRecords_,
+                                         settings,
+                                         hitBins,
+                                         frame};
     for (const RaySceneViewDesc& view : views) {
         RaySceneViewInstances out;
         out.view = view.view;

@@ -1,5 +1,7 @@
 #include <Renderer/VirtualTextureDamage.h>
 
+#include <Core/Math/MathUtility.h>
+
 // 다시 그릴 범위를 모은다(Docs/Design/VirtualTexture 8.3절, UE FRuntimeVirtualTextureSceneProxy의
 // DirtyRects).
 namespace rocks::render {
@@ -12,27 +14,33 @@ double HalfSurface(const Box<double>& box) noexcept {
     return size.x * size.y + size.y * size.z + size.z * size.x;
 }
 
-double Growth(const Box<double>& left, const Box<double>& right) noexcept {
-    return HalfSurface(left.Union(right)) - HalfSurface(left) - HalfSurface(right);
+using Area = VirtualTextureDamage::Area;
+
+double Growth(const Area& left, const Area& right) noexcept {
+    return HalfSurface(left.box.Union(right.box)) - HalfSurface(left.box) - HalfSurface(right.box);
 }
 
-void Insert(Box<double>* boxes, uint32& count, const Box<double>& added) noexcept {
+Area Union(const Area& left, const Area& right) noexcept {
+    return Area{left.box.Union(right.box), math::Max(left.pageMargin, right.pageMargin)};
+}
+
+void Insert(Area* areas, uint32& count, const Area& added) noexcept {
     // 이미 덮인 상자는 넣지 않고, 새것이 덮는 상자는 뺀다.
     uint32 kept = 0;
     for (uint32 index = 0; index < count; ++index) {
-        if (boxes[index].Contains(added)) {
+        if (areas[index].Contains(added)) {
             return;
         }
 
-        if (!added.Contains(boxes[index])) {
-            boxes[kept] = boxes[index];
+        if (!added.Contains(areas[index])) {
+            areas[kept] = areas[index];
             ++kept;
         }
     }
 
     count = kept;
     if (count < VirtualTextureDamage::MaxBoxes) {
-        boxes[count] = added;
+        areas[count] = added;
         ++count;
         return;
     }
@@ -40,10 +48,10 @@ void Insert(Box<double>* boxes, uint32& count, const Box<double>& added) noexcep
     // 꽉 찼다. 새것까지 넣어 가장 적게 커지는 쌍을 합친다. 같으면 앞의 쌍이다.
     uint32 bestLeft = 0;
     uint32 bestRight = count;
-    double best = Growth(boxes[0], added);
+    double best = Growth(areas[0], added);
     for (uint32 left = 0; left < count; ++left) {
         for (uint32 right = left + 1; right <= count; ++right) {
-            const double growth = Growth(boxes[left], right == count ? added : boxes[right]);
+            const double growth = Growth(areas[left], right == count ? added : areas[right]);
             if (growth < best) {
                 best = growth;
                 bestLeft = left;
@@ -52,9 +60,9 @@ void Insert(Box<double>* boxes, uint32& count, const Box<double>& added) noexcep
         }
     }
 
-    boxes[bestLeft] = boxes[bestLeft].Union(bestRight == count ? added : boxes[bestRight]);
+    areas[bestLeft] = Union(areas[bestLeft], bestRight == count ? added : areas[bestRight]);
     if (bestRight != count) {
-        boxes[bestRight] = added;
+        areas[bestRight] = added;
     }
 }
 
@@ -83,7 +91,7 @@ VirtualTextureDamage::FindOrAdd(RenderVirtualTextureId texture) noexcept {
 }
 
 void VirtualTextureDamage::Add(Span<const RenderVirtualTextureId> textures,
-                               const Box<double>& world, bool high) noexcept {
+                               const Box<double>& world, bool high, float pageMargin) noexcept {
     if (!world.IsValid()) {
         return;
     }
@@ -96,7 +104,7 @@ void VirtualTextureDamage::Add(Span<const RenderVirtualTextureId> textures,
 
         const usize priority = high ? 1 : 0;
         if (!target->all[priority]) {
-            Insert(target->boxes[priority], target->counts[priority], world);
+            Insert(target->areas[priority], target->counts[priority], Area{world, pageMargin});
         }
     }
 }

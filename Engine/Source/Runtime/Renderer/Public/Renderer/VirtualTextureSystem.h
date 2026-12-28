@@ -41,6 +41,9 @@ struct VirtualTextureDesc {
 struct VirtualTextureRegion {
     Vec2 min{0.0f, 0.0f};
     Vec2 max{1.0f, 1.0f};
+    // Invalidate는 level마다 그 level의 페이지 크기의 이 비율만큼 축마다 더 넓힌다. 다른 함수는
+    // 읽지 않는다.
+    Vec2 pageMargin{0.0f, 0.0f};
 };
 
 // 이 프레임에 그릴 타일 하나다. 생산자가 page의 내용을 pool의 tile에 놓는다.

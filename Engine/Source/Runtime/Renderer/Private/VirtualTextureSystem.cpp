@@ -293,12 +293,13 @@ VirtualTextureSystem::TouchedRange(const VirtualTextureDesc& desc,
     const float rows = PagesPerUnit(desc.rows, level);
     const uint32 countX = PagesAt(desc.columns, level);
     const uint32 countY = PagesAt(desc.rows, level);
+    const float reachX = desc.border + region.pageMargin.x;
+    const float reachY = desc.border + region.pageMargin.y;
     PageRange range;
-    range.firstX = PageIndex(PlatformMath::Floor(region.min.x * columns - desc.border), countX);
-    range.firstY = PageIndex(PlatformMath::Floor(region.min.y * rows - desc.border), countY);
-    range.endX =
-        PageIndex(PlatformMath::Floor(region.max.x * columns + desc.border) + 1.0f, countX);
-    range.endY = PageIndex(PlatformMath::Floor(region.max.y * rows + desc.border) + 1.0f, countY);
+    range.firstX = PageIndex(PlatformMath::Floor(region.min.x * columns - reachX), countX);
+    range.firstY = PageIndex(PlatformMath::Floor(region.min.y * rows - reachY), countY);
+    range.endX = PageIndex(PlatformMath::Floor(region.max.x * columns + reachX) + 1.0f, countX);
+    range.endY = PageIndex(PlatformMath::Floor(region.max.y * rows + reachY) + 1.0f, countY);
     return range;
 }
 

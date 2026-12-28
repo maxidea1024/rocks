@@ -231,6 +231,7 @@ void RenderScene::CollectVirtualTextureDamage(const RenderMaterialTable& materia
     }
 
     virtualTextureRows_.FinishSettling();
+    terrainVirtualTextures_.CollectDamage(terrains_, materials, virtualTextureVolumes_);
 }
 
 void RenderScene::ApplyVirtualTextureRequests(const SceneChangeList& changes) noexcept {

@@ -55,7 +55,7 @@ DrawItemKey CustomDepthItem(const material::MaterialShaderTraitsFixed& traits, R
 // 배율 0의 WPO 끄기 거리²(cm²)다(0은 끄기 거리가 없다는 뜻이다).
 constexpr double MinDisableDistanceSquared = 1e-6;
 
-Box<double> BoxOf(const BoxSphereBounds<double>& bounds) noexcept {
+Box<double> WorldBoxOf(const BoxSphereBounds<double>& bounds) noexcept {
     return Box<double>(bounds.origin - bounds.boxExtent, bounds.origin + bounds.boxExtent);
 }
 
@@ -189,7 +189,7 @@ RenderScene::RenderScene(Allocator& allocator, RenderSceneId id) noexcept
       particleDrawRows_(allocator), lights_(allocator), captures_(allocator), decals_(allocator),
       localFogVolumes_(allocator), heterogeneousVolumes_(allocator),
       virtualTextureVolumes_(allocator), virtualTextureRows_(allocator),
-      virtualTexturePreloads_(allocator), terrains_(allocator) {
+      virtualTexturePreloads_(allocator), terrains_(allocator), terrainVirtualTextures_(allocator) {
 }
 
 Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
@@ -218,6 +218,10 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     }
 
     if (auto reserved = terrains_.Reserve(changes); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = terrainVirtualTextures_.Reserve(changes, terrains_.RowCount()); !reserved) {
         return reserved;
     }
 
@@ -891,6 +895,7 @@ void RenderScene::ApplyMaterialChanges(const RenderMaterialTable& materials,
         return;
     }
 
+    terrainVirtualTextures_.MarkMaterialsChanged();
     // Skip·머티리얼 없음 section은 엔진 기본 머티리얼을 쓴다(24.6절).
     const RenderMaterialChange defaultChange = materials.ChangeOf(materials.EngineDefault());
     TouchVirtualTextureLods(materials, all || defaultChange == RenderMaterialChange::Structure);
@@ -938,12 +943,19 @@ void RenderScene::ApplyMaterialChanges(const RenderMaterialTable& materials,
     }
 }
 
+void RenderScene::ApplyTerrains(const SceneChangeList& changes, RenderMaterialTable& materials,
+                                GpuScene& gpuScene) noexcept {
+    terrains_.Apply(changes, materials, gpuScene);
+    terrainVirtualTextures_.Apply(changes, terrains_);
+}
+
 bool RenderScene::UpdateVirtualTexturePrimitives(bool enabled, bool shown) noexcept {
+    bool changed =
+        terrainVirtualTextures_.UpdateMainPass(virtualTextureVolumes_, enabled, shown, terrains_);
     if (!virtualTextureRows_.Update(virtualTextureVolumes_, enabled, shown)) {
-        return false;
+        return changed;
     }
 
-    bool changed = false;
     const usize dirtyCount = dirtyRows_.Size();
     for (const uint32 row : virtualTextureRows_.Rows()) {
         const uint32 flags = virtualTextureRows_.EffectiveFlags(row);
@@ -982,6 +994,7 @@ void RenderScene::Clear(RenderMeshTable& meshes, RenderMaterialTable& materials)
     // 지형 component도 머티리얼 사용자를 잡았다(45.2.3절 TNR1 — 같은 장면 제거의 머티리얼 제거가
     // Busy가 되지 않게 놓는다).
     terrains_.Clear(materials);
+    terrainVirtualTextures_.Clear();
     for (UniquePtr<RenderInstanceGroup>& group : groups_) {
         group.Reset();
     }
@@ -1250,7 +1263,7 @@ Box<double> RenderScene::InstanceGroupUpdateBox(uint32 row, const RenderInstance
                                                 bool whole) const noexcept {
     const RenderInstanceGroup& group = *groups_[row];
     if (whole) {
-        return group.LiveCount() == 0 ? Box<double>::Empty() : BoxOf(worldBounds_[row]);
+        return group.LiveCount() == 0 ? Box<double>::Empty() : WorldBoxOf(worldBounds_[row]);
     }
 
     const RenderLocalBounds& mesh = localBounds_[row];
@@ -1261,7 +1274,7 @@ Box<double> RenderScene::InstanceGroupUpdateBox(uint32 row, const RenderInstance
     for (const Span<const uint32> slots : lists) {
         for (const uint32 slot : slots) {
             if (group.IsOccupied(slot)) {
-                box = box.Union(BoxOf(TransformBoxSphereBounds(
+                box = box.Union(WorldBoxOf(TransformBoxSphereBounds(
                     local, InstanceWorldMatrix(group.Local(slot), localToWorld_[row]))));
             }
         }

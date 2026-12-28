@@ -69,6 +69,35 @@ bool IsEdited(const VirtualTexturePrimitive& primitive) noexcept {
     return (primitive.flags & RenderInstanceEditorSelected) != 0;
 }
 
+VirtualTexturePrimitive MakePrimitive(const VirtualTexturePrimitiveDesc& desc) noexcept {
+    const RenderPrimitiveVirtualTextureDesc& source = desc.virtualTexture;
+    VirtualTexturePrimitive primitive;
+    for (const RenderVirtualTextureId texture : source.textures) {
+        primitive.textures[primitive.textureCount++] = texture;
+    }
+
+    primitive.lodBias = source.lodBias;
+    primitive.cullMips = source.cullMips;
+    primitive.minCoverage = source.minCoverage;
+    primitive.mainPass = source.mainPass;
+    primitive.castHiddenShadow = source.castHiddenShadow;
+    primitive.canDraw = desc.canDraw;
+    primitive.flags = desc.flags;
+    primitive.maxDrawDistance = desc.maxDrawDistance;
+    primitive.mainPassMaxDrawDistance = source.mainPassMaxDrawDistance;
+    return primitive;
+}
+
+bool HasSameTextures(const VirtualTexturePrimitive& left,
+                     const VirtualTexturePrimitive& right) noexcept {
+    bool same = left.textureCount == right.textureCount;
+    for (usize index = 0; same && index < left.textureCount; ++index) {
+        same = left.textures[index] == right.textures[index];
+    }
+
+    return same;
+}
+
 } // namespace
 
 VirtualTexturePrimitives::VirtualTexturePrimitives(Allocator& allocator) noexcept
@@ -111,22 +140,9 @@ Result<void> VirtualTexturePrimitives::Reserve(const SceneChangeList& changes,
             continue;
         }
 
-        if (row >= entries_.Size()) {
-            if (auto grown = entries_.TryResize(rowCount); !grown) {
-                return grown;
-            }
+        if (auto ready = EnsureEntry(row, rowCount); !ready) {
+            return ready;
         }
-
-        if (entries_[row]) {
-            continue;
-        }
-
-        auto created = UniquePtr<Entry>::TryMake(*allocator_, *allocator_);
-        if (!created) {
-            return Result<void>::Failure(created.Error());
-        }
-
-        entries_[row] = Move(created.Value());
     }
 
     for (const RenderVirtualTextureLods& update : changes.virtualTextureLods) {
@@ -150,6 +166,52 @@ Result<void> VirtualTexturePrimitives::Reserve(const SceneChangeList& changes,
         }
     }
 
+    return EnsureLists();
+}
+
+Result<void> VirtualTexturePrimitives::ReserveTerrains(const SceneChangeList& changes,
+                                                       usize rowCount) noexcept {
+    const auto ensure = [&](RenderTerrainId id, const TerrainRenderDesc& desc) noexcept {
+        return desc.virtualTexture.textures.IsEmpty() || id.IsNull() || id.slot.index >= rowCount
+                   ? Result<void>::Success()
+                   : EnsureEntry(id.slot.index, rowCount);
+    };
+    for (const RenderTerrainAdd& add : changes.terrainAdds) {
+        if (auto ready = ensure(add.id, add.desc); !ready) {
+            return ready;
+        }
+    }
+
+    for (const RenderTerrainUpdate& update : changes.terrainUpdates) {
+        if (auto ready = ensure(update.id, update.desc); !ready) {
+            return ready;
+        }
+    }
+
+    return EnsureLists();
+}
+
+Result<void> VirtualTexturePrimitives::EnsureEntry(uint32 row, usize rowCount) noexcept {
+    if (row >= entries_.Size()) {
+        if (auto grown = entries_.TryResize(rowCount); !grown) {
+            return grown;
+        }
+    }
+
+    if (entries_[row]) {
+        return Result<void>::Success();
+    }
+
+    auto created = UniquePtr<Entry>::TryMake(*allocator_, *allocator_);
+    if (!created) {
+        return Result<void>::Failure(created.Error());
+    }
+
+    entries_[row] = Move(created.Value());
+    return Result<void>::Success();
+}
+
+Result<void> VirtualTexturePrimitives::EnsureLists() noexcept {
     if (auto grown = touched_.TryEnsureCapacity(entries_.Size()); !grown) {
         return grown;
     }
@@ -174,35 +236,44 @@ const VirtualTexturePrimitive* VirtualTexturePrimitives::Find(uint32 row) const 
 }
 
 uint32 VirtualTexturePrimitives::Add(uint32 row, const RenderInstanceDesc& desc) noexcept {
-    const RenderPrimitiveVirtualTextureDesc& source = desc.virtualTexture;
-    if (source.textures.IsEmpty()) {
-        return desc.flags;
+    if (!desc.virtualTexture.textures.IsEmpty()) {
+        Add(row, VirtualTexturePrimitiveDesc{desc.virtualTexture, desc.flags, desc.maxDrawDistance,
+                                             CanDrawInVirtualTexture(desc.kind),
+                                             desc.kind != RenderInstanceKind::InstancedStaticMesh});
     }
 
+    return desc.flags;
+}
+
+void VirtualTexturePrimitives::Add(uint32 row, const VirtualTexturePrimitiveDesc& desc) noexcept {
     Entry& entry = *entries_[row];
     entry.drawn = false;
-    entry.comparable = desc.kind != RenderInstanceKind::InstancedStaticMesh;
-    entry.primitive = VirtualTexturePrimitive{};
-    VirtualTexturePrimitive& primitive = entry.primitive;
-    for (const RenderVirtualTextureId texture : source.textures) {
-        primitive.textures[primitive.textureCount++] = texture;
-    }
-
-    primitive.lodBias = source.lodBias;
-    primitive.cullMips = source.cullMips;
-    primitive.minCoverage = source.minCoverage;
-    primitive.mainPass = source.mainPass;
-    primitive.castHiddenShadow = source.castHiddenShadow;
-    primitive.canDraw = CanDrawInVirtualTexture(desc.kind);
-    primitive.flags = desc.flags;
-    primitive.maxDrawDistance = desc.maxDrawDistance;
-    primitive.mainPassMaxDrawDistance = source.mainPassMaxDrawDistance;
+    entry.comparable = desc.comparable;
+    entry.primitive = MakePrimitive(desc);
     entry.listIndex = static_cast<uint32>(rows_.Size());
     // 자리는 Reserve가 잡았다.
     (void)rows_.TryPushBack(row);
     rowsAdded_ = true;
     Touch(row);
-    return desc.flags;
+}
+
+void VirtualTexturePrimitives::Replace(uint32 row,
+                                       const VirtualTexturePrimitiveDesc& desc) noexcept {
+    Entry& entry = *entries_[row];
+    const VirtualTexturePrimitive primitive = MakePrimitive(desc);
+    if (!HasSameTextures(entry.primitive, primitive)) {
+        if (entry.drawn) {
+            AddDamage(entry, entry.drawnBox);
+        }
+
+        entry.drawn = false;
+    }
+
+    entry.comparable = desc.comparable;
+    entry.primitive = primitive;
+    // 주 pass에서 빼는 값이 달라졌을 수 있다.
+    rowsAdded_ = true;
+    Touch(row);
 }
 
 void VirtualTexturePrimitives::Remove(uint32 row) noexcept {
@@ -328,8 +399,9 @@ void VirtualTexturePrimitives::Touch(uint32 row) noexcept {
     }
 }
 
-void VirtualTexturePrimitives::AddDamage(const Entry& entry, const Box<double>& world) noexcept {
-    damage_.Add(entry.primitive.Textures(), world, IsEdited(entry.primitive));
+void VirtualTexturePrimitives::AddDamage(const Entry& entry, const Box<double>& world,
+                                         float pageMargin) noexcept {
+    damage_.Add(entry.primitive.Textures(), world, IsEdited(entry.primitive), pageMargin);
 }
 
 bool VirtualTexturePrimitives::TakeRemoved(const Entry& entry, uint64 stamp,
@@ -366,11 +438,11 @@ bool VirtualTexturePrimitives::TakeRemoved(const Entry& entry, uint64 stamp,
     return false;
 }
 
-void VirtualTexturePrimitives::Settle(uint32 row, bool draws, uint64 stamp,
+bool VirtualTexturePrimitives::Settle(uint32 row, bool draws, uint64 stamp,
                                       const Box<double>& world) noexcept {
     Entry* const entry = FindEntry(row);
     if (entry == nullptr) {
-        return;
+        return false;
     }
 
     const bool changed = entry->drawn != draws || (draws && entry->drawnStamp != stamp);
@@ -387,6 +459,7 @@ void VirtualTexturePrimitives::Settle(uint32 row, bool draws, uint64 stamp,
     entry->drawn = draws;
     entry->drawnStamp = stamp;
     entry->drawnBox = world;
+    return changed;
 }
 
 void VirtualTexturePrimitives::FinishSettling() noexcept {
@@ -405,10 +478,11 @@ void VirtualTexturePrimitives::FinishSettling() noexcept {
     touched_.Clear();
 }
 
-void VirtualTexturePrimitives::DamagePart(uint32 row, const Box<double>& world) noexcept {
+void VirtualTexturePrimitives::DamagePart(uint32 row, const Box<double>& world,
+                                          float pageMargin) noexcept {
     Touch(row);
     if (const Entry* const entry = FindEntry(row); entry != nullptr && entry->drawn) {
-        AddDamage(*entry, world);
+        AddDamage(*entry, world, pageMargin);
     }
 }
 

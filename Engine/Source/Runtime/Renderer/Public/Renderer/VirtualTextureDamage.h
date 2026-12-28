@@ -27,17 +27,29 @@ public:
     // 합친다.
     static constexpr uint32 MaxBoxes = 16;
 
+    // 다시 그릴 세계 상자다.
+    struct Area {
+        Box<double> box;
+        // 페이지마다 그 페이지 폭(테두리 포함)의 이 비율만큼 상자를 더 넓힌다. 거친 페이지일수록
+        // 거친 LOD로 그리는 지형은 한 점을 고쳐도 더 멀리까지 바뀐다.
+        float pageMargin = 0.0f;
+
+        bool Contains(const Area& other) const noexcept {
+            return box.Contains(other.box) && pageMargin >= other.pageMargin;
+        }
+    };
+
     struct Texture {
         RenderVirtualTextureId texture;
         // [0]은 보통, [1]은 먼저 그릴 것이다. 둘을 합치지 않아 넓은 보통 범위가 먼저 그릴 것이 되지
         // 않는다.
-        Box<double> boxes[2][MaxBoxes];
+        Area areas[2][MaxBoxes];
         uint32 counts[2]{};
         // 참이면 그 우선순위로 모두 다시 그린다. 상자는 없다.
         bool all[2]{};
 
-        Span<const Box<double>> Boxes(bool high) const noexcept {
-            return Span<const Box<double>>(boxes[high ? 1 : 0], counts[high ? 1 : 0]);
+        Span<const Area> Areas(bool high) const noexcept {
+            return Span<const Area>(areas[high ? 1 : 0], counts[high ? 1 : 0]);
         }
     };
 
@@ -47,9 +59,9 @@ public:
     VirtualTextureDamage& operator=(const VirtualTextureDamage&) = delete;
 
     // textures마다 world 상자를 더한다. 비었거나 유한하지 않은 상자는 버린다. 목록을 늘리지 못하면
-    // 범위를 잃지 않도록 IsEverything이 참이 된다.
-    void Add(Span<const RenderVirtualTextureId> textures, const Box<double>& world,
-             bool high) noexcept;
+    // 범위를 잃지 않도록 IsEverything이 참이 된다. pageMargin은 Area의 것이고 0 이상이다.
+    void Add(Span<const RenderVirtualTextureId> textures, const Box<double>& world, bool high,
+             float pageMargin = 0.0f) noexcept;
 
     // texture를 모두 다시 그린다.
     void AddAll(RenderVirtualTextureId texture, bool high) noexcept;

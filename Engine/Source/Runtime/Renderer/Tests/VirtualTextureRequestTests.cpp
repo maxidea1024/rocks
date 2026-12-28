@@ -72,10 +72,6 @@ struct RequestBench {
     bool ready = false;
 };
 
-} // namespace virtual_texture_request_tests_file
-
-using namespace virtual_texture_request_tests_file;
-
 // 먼저 정한 결과가 남는다. 결과 없이 버린 것은 실패다.
 TEST(VirtualTexturePreload_SettlesOnce) {
     SystemAllocator allocator;
@@ -127,7 +123,7 @@ TEST(VirtualTextureRequests_InvalidatesBecomeDamage) {
         bench.scene.PendingVirtualTextureDamage().Textures();
     REQUIRE(textures.Size() == 1);
     CHECK(textures[0].texture == RequestedTexture);
-    CHECK(textures[0].Boxes(true).Size() == 1 && textures[0].all[0] && !textures[0].all[1]);
+    CHECK(textures[0].Areas(true).Size() == 1 && textures[0].all[0] && !textures[0].all[1]);
 
     bench.scene.PendingVirtualTextureDamage().Clear();
     bench.Invalidate({DeadVolume, RequestBox(), false, VirtualTextureInvalidatePriority::Normal});
@@ -191,3 +187,5 @@ TEST(VirtualTextureRequests_PreloadsFailWithoutMemory) {
     REQUIRE(preload);
     CHECK(preload->Error() == ErrorCode::OutOfMemory);
 }
+
+} // namespace virtual_texture_request_tests_file

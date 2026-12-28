@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
@@ -40,6 +41,20 @@ struct VirtualTexturePrimitive {
     }
 };
 
+// 표에 넣을 행의 값이다. 메시와 지형이 함께 쓴다.
+struct VirtualTexturePrimitiveDesc {
+    // textures가 비어 있지 않아야 한다.
+    RenderPrimitiveVirtualTextureDesc virtualTexture;
+    // 게임이 보낸 RenderInstanceFlagBits다. Visible과 CastShadow와 편집 선택만 읽는다.
+    uint32 flags = 0;
+    double maxDrawDistance = 0.0;
+    // 가상 텍스처에 그릴 수 있는 종류인가다.
+    bool canDraw = false;
+    // Settle에 주는 stamp가 그림을 모두 말하는가다. 거짓이면 한 적용에서 빠지고 다시 들어온 행을
+    // 같은 그림으로 보지 않는다.
+    bool comparable = true;
+};
+
 // 행을 페이지에 그릴 때 고를 LOD 하나다(RenderVirtualTextureLod의 사본). 섹션 머티리얼은
 // VirtualTexturePrimitives::LodMaterials로 읽는다.
 struct VirtualTextureLod {
@@ -49,9 +64,10 @@ struct VirtualTextureLod {
     uint32 materialCount = 0;
 };
 
-// 런타임 가상 텍스처에 그리는 장면 행의 표다(Docs/Design/VirtualTexture 8.2절). RenderScene이 갖고,
-// 행 번호는 장면의 행 번호다. 주 pass에서 뺄 행을 정하고 게임이 보낸 플래그를 그에 맞게 고친다.
-// 행의 그림이 바뀐 범위도 모은다(8.3절). 가상 텍스처를 쓰지 않는 행에는 자료가 없다.
+// 런타임 가상 텍스처에 그리는 장면 행의 표다(Docs/Design/VirtualTexture 8.2절). RenderScene이
+// 메시의 것과 지형의 것(RenderTerrainVirtualTextures)을 따로 갖고, 행 번호는 그 테이블의 행 번호다.
+// 주 pass에서 뺄 행을 정하고 게임이 보낸 플래그를 그에 맞게 고친다. 행의 그림이 바뀐 범위도
+// 모은다(8.3절). 가상 텍스처를 쓰지 않는 행에는 자료가 없다.
 //
 // 스레드: 렌더러 lane 전용이다.
 class ROCKS_RENDERER_API VirtualTexturePrimitives {
@@ -68,9 +84,20 @@ public:
     // 오류: 할당 실패.
     Result<void> Reserve(const SceneChangeList& changes, usize rowCount) noexcept;
 
+    // 지형의 추가와 값 교체가 쓸 자리를 잡는다. rowCount는 추가한 뒤의 지형 행 수다.
+    // 오류: 할당 실패.
+    Result<void> ReserveTerrains(const SceneChangeList& changes, usize rowCount) noexcept;
+
     // 살아난 행이다. 장면이 쓸 플래그를 돌려준다. 주 pass에서 빼는 일은 다음 Update가 정한다.
     // desc는 Violation을 지났고 Reserve에 있던 것이어야 한다.
     uint32 Add(uint32 row, const RenderInstanceDesc& desc) noexcept;
+
+    // 위와 같다. row에 살아 있는 자료가 없어야 한다.
+    void Add(uint32 row, const VirtualTexturePrimitiveDesc& desc) noexcept;
+
+    // 살아 있는 자료의 값을 바꾼다. 그리는 가상 텍스처의 목록이 달라졌으면 옛 목록의 옛 상자를
+    // Damage에 더하고 처음 그리는 행으로 친다. 나머지는 다음 Settle이 견준다.
+    void Replace(uint32 row, const VirtualTexturePrimitiveDesc& desc) noexcept;
 
     // 그리던 그림은 FinishSettling까지 기억한다. 같은 적용에서 같은 그림이 다시 들어오면 다시 그릴
     // 것이 없다.
@@ -121,15 +148,17 @@ public:
     // 행이 지금 그리는 그림을 적는다. draws는 가상 텍스처에 그리는가, stamp는 그림을 정하는 값들의
     // 해시, world는 그 세계 상자다. 지난번과 다르면 옛 상자와 새 상자를 Damage에 더한다. 새로
     // 그리는 행이 이번에 빠진 행과 같은 그림이면 더하지 않는다. LOD만 바뀐 물체가 그렇다. 인스턴스
-    // 묶음은 stamp에 자리마다의 값이 없어 견주지 않는다.
-    void Settle(uint32 row, bool draws, uint64 stamp, const Box<double>& world) noexcept;
+    // 묶음은 stamp에 자리마다의 값이 없어 견주지 않는다. 그림이 달라졌으면 참이다. 자료가 없는
+    // 행이면 거짓이다.
+    bool Settle(uint32 row, bool draws, uint64 stamp, const Box<double>& world) noexcept;
 
     // TouchedRows를 모두 Settle한 뒤 부른다. 빠진 채 돌아오지 않은 그림의 상자를 Damage에 더하고
     // TouchedRows를 비운다.
     void FinishSettling() noexcept;
 
-    // 행의 그림에서 world만 바뀌었다(인스턴스 묶음). Touch도 부른다.
-    void DamagePart(uint32 row, const Box<double>& world) noexcept;
+    // 행의 그림에서 world만 바뀌었다(인스턴스 묶음과 지형). Touch도 부른다. pageMargin은
+    // VirtualTextureDamage::Area의 것이다.
+    void DamagePart(uint32 row, const Box<double>& world, float pageMargin = 0.0f) noexcept;
 
     // 다시 그려야 하는 범위다. 쓰는 쪽이 비운다.
     VirtualTextureDamage& Damage() noexcept {
@@ -165,7 +194,7 @@ private:
         Array<VirtualTextureLod> lods;
         // lods의 섹션 머티리얼을 이은 것이다.
         Array<RenderMaterialId> lodMaterials;
-        // stamp가 그림을 모두 말하는가다. 인스턴스 묶음은 아니다.
+        // stamp가 그림을 모두 말하는가다. 인스턴스 묶음과 지형은 아니다.
         bool comparable = false;
         // rows_의 자리다. 죽은 행이면 NoIndex다.
         uint32 listIndex = NoIndex;
@@ -188,10 +217,14 @@ private:
         Box<double> box;
     };
 
-    static constexpr uint32 NoIndex = ~uint32{0};
+    static constexpr uint32 NoIndex = NumericLimits<uint32>::Max();
 
+    // row의 자료를 만든다. rowCount는 row보다 크다.
+    Result<void> EnsureEntry(uint32 row, usize rowCount) noexcept;
+    // 모든 자료가 살아 있고 바뀌어도 되는 만큼 목록의 자리를 잡는다.
+    Result<void> EnsureLists() noexcept;
     Entry* FindEntry(uint32 row) noexcept;
-    void AddDamage(const Entry& entry, const Box<double>& world) noexcept;
+    void AddDamage(const Entry& entry, const Box<double>& world, float pageMargin = 0.0f) noexcept;
     // 빠진 그림 가운데 같은 것이 있으면 하나를 돌아온 것으로 적고 참이다.
     bool TakeRemoved(const Entry& entry, uint64 stamp, const Box<double>& world) noexcept;
 

@@ -21,6 +21,7 @@
 #include <Renderer/RenderInstanceGroup.h>
 #include <Renderer/RenderLocalFogVolumeTable.h>
 #include <Renderer/RenderTerrainTable.h>
+#include <Renderer/RenderTerrainVirtualTextures.h>
 #include <Renderer/RenderVirtualTextureVolumeTable.h>
 #include <Renderer/RenderMaterialTable.h>
 #include <Renderer/VirtualTexturePreloadRequest.h>
@@ -610,7 +611,8 @@ public:
     // 테이블이다.
     void CollectVirtualTextureDamage(const RenderMaterialTable& materials) noexcept;
 
-    // 다시 그려야 하는 가상 텍스처의 범위다. 이 장면의 가상 텍스처를 고치는 쪽이 쓰고 비운다.
+    // 다시 그려야 하는 가상 텍스처의 범위다. 지형의 것은 TerrainVirtualTextures().Damage()에 따로
+    // 있다. 이 장면의 가상 텍스처를 고치는 쪽이 쓰고 비운다.
     VirtualTextureDamage& PendingVirtualTextureDamage() noexcept {
         return virtualTextureRows_.Damage();
     }
@@ -630,8 +632,21 @@ public:
     // 참이다. packet에 변경이 없어도 장면의 그림이 달라진다.
     bool UpdateVirtualTexturePrimitives(bool enabled, bool shown) noexcept;
 
-    // 장면 지형 테이블이다(45.2.3절 TNR1 — 렌더러가 지역 안개 볼륨 뒤, 머티리얼 제거 앞에
-    // Apply한다).
+    // 지형 component를 적용한다(45.2.3절 TNR1). 렌더러가 지역 안개 볼륨 뒤, 머티리얼 제거 앞에
+    // 부른다. Reserve가 성공한 뒤에만 부른다.
+    void ApplyTerrains(const SceneChangeList& changes, RenderMaterialTable& materials,
+                       GpuScene& gpuScene) noexcept;
+
+    // 가상 텍스처에 그리는 지형이다(Docs/Design/VirtualTexture 8.2절). 행 번호는 Terrains의 것이다.
+    RenderTerrainVirtualTextures& TerrainVirtualTextures() noexcept {
+        return terrainVirtualTextures_;
+    }
+
+    const RenderTerrainVirtualTextures& TerrainVirtualTextures() const noexcept {
+        return terrainVirtualTextures_;
+    }
+
+    // 장면 지형 테이블이다(45.2.3절 TNR1).
     RenderTerrainTable& Terrains() noexcept {
         return terrains_;
     }
@@ -870,6 +885,7 @@ private:
     VirtualTexturePrimitives virtualTextureRows_;
     Array<VirtualTexturePreloadRequest> virtualTexturePreloads_;
     RenderTerrainTable terrains_;
+    RenderTerrainVirtualTextures terrainVirtualTextures_;
     SkySceneCaptureState skySceneCapture_;
     RenderLightmapAtlasTable* lightmapAtlases_ = nullptr;
     uint32 liveCount_ = 0;

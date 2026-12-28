@@ -95,6 +95,7 @@ Result<void> TerrainPolyteChoice::Update(const RenderScene& scene, const PolyteR
     drawn_.Clear();
     replaced_.Clear();
     const RenderTerrainTable& terrains = scene.Terrains();
+    const VirtualTexturePrimitives& virtualTextureRows = scene.TerrainVirtualTextures().Rows();
     uint32 plain = 0;
     for (uint32 row = 0; row < terrains.RowCount(); ++row) {
         if (!terrains.IsRowAlive(row)) {
@@ -141,8 +142,10 @@ Result<void> TerrainPolyteChoice::Update(const RenderScene& scene, const PolyteR
         usize end = begin;
         for (; end < members_.Size() && members_[end].sceneRow == sceneRow; ++end) {
             const uint32 terrainRow = members_[end].terrainRow;
-            // 덧그리는 편집 표시는 heightmap과 깊이가 같아야 한다.
+            // 덧그리는 편집 표시는 heightmap과 깊이가 같아야 한다. view마다 따로 빼는 component가
+            // 있으면 묶음의 모양이 view마다 다르다(Docs/Design/VirtualTexture 8.2절).
             replaceable = replaceable && !terrains.EditorDisplays().Has(terrainRow) &&
+                          !virtualTextureRows.HidesPerView(terrainRow) &&
                           IsReplaceable(terrains.Desc(terrainRow), meshFlags);
         }
 
