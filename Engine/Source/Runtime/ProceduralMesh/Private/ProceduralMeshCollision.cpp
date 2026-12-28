@@ -3,7 +3,6 @@
 
 #include <Base/NumericLimits.h>
 #include <Core/Move.h>
-#include <Physics/WorldPhysicsSettings.h>
 #include <ProceduralMesh/ProceduralMeshComponent.generated.h>
 #include <ProceduralMesh/ProceduralMeshComponent.h>
 #include <ProceduralMesh/RuntimeCollisionConvex.h>
@@ -11,7 +10,6 @@
 #include <World/Physics/BodyShapeElement.h>
 #include <World/Physics/TriangleMeshData.h>
 #include <World/Physics/TriangleUvData.h>
-#include <World/World.h>
 
 namespace rocks {
 namespace {
@@ -290,10 +288,8 @@ ProceduralMeshComponent::BuildCollisionShape(RuntimeCollisionShape& shape) const
     if (auto added = AppendCollisionTriangles(shape); !added) {
         return added;
     }
-    // 등록하는 중에도 body를 만든다. 그때는 아직 IsRegistered()가 거짓이다.
-    return HasWorld() && WorldPhysicsSettings(GetWorld()).supportUvFromHitResults
-               ? AppendCollisionUvs(shape)
-               : Result<void>::Success();
+
+    return SupportsHitUvs() ? AppendCollisionUvs(shape) : Result<void>::Success();
 }
 
 } // namespace rocks

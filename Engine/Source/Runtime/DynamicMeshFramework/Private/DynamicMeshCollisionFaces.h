@@ -8,6 +8,7 @@
 #include <DynamicMesh/DynamicMesh.h>
 #include <ProceduralMesh/RuntimeCollisionShape.h>
 #include <World/Physics/TriangleMeshData.h>
+#include <World/Physics/TriangleUvData.h>
 
 namespace rocks::detail {
 
@@ -29,6 +30,18 @@ ROCKS_DYNAMICMESHFRAMEWORK_API Result<void> BuildCollisionFaces(const DynamicMes
 ROCKS_DYNAMICMESHFRAMEWORK_API bool HasSameCollisionFaces(const DynamicMesh& mesh,
                                                           const TriangleMeshData& faces,
                                                           Span<const uint32> faceIds) noexcept;
+
+// 빈 out에 면마다 세 모서리의 UV를 채운다. faceIds는 BuildCollisionFaces가 준 것이고 모서리의
+// 차례도 그것과 같다. 채널은 메시의 UV 층이고, 값이 없는 삼각형은 (0, 0)이다. 오류: 할당 실패.
+ROCKS_DYNAMICMESHFRAMEWORK_API Result<void> BuildCollisionUvs(const DynamicMesh& mesh,
+                                                              Span<const uint32> faceIds,
+                                                              TriangleUvData& out) noexcept;
+
+// BuildCollisionUvs를 지금 부르면 uvs와 같은 값이 나오는지다. faceIds의 삼각형이 모두 메시에 있어야
+// 한다(HasSameCollisionFaces가 참이다).
+ROCKS_DYNAMICMESHFRAMEWORK_API bool HasSameCollisionUvs(const DynamicMesh& mesh,
+                                                        Span<const uint32> faceIds,
+                                                        const TriangleUvData& uvs) noexcept;
 
 // shape의 면 face가 메시의 삼각형 shape.faceIds[face]와 같은 자리에 있는지다. 그 번호가 메시에
 // 있어야 한다.

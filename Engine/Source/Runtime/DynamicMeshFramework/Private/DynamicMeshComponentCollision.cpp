@@ -10,9 +10,29 @@
 #include <DynamicMeshFramework/DynamicMeshComponent.h>
 #include <Mesh/StaticMesh/StaticMeshCollisionSource.h>
 #include <ProceduralMesh/RuntimeCollisionShape.h>
+#include <World/Physics/TriangleUvData.h>
 #include <World/World.h>
 
 namespace rocks {
+namespace {
+
+Result<SharedPtr<const TriangleUvData>> MakeCollisionUvs(const DynamicMesh& mesh,
+                                                         Span<const uint32> faceIds,
+                                                         Allocator& allocator) noexcept {
+    using UvResult = Result<SharedPtr<const TriangleUvData>>;
+    auto made = SharedPtr<TriangleUvData>::TryMake(allocator, allocator);
+    if (!made) {
+        return UvResult::Failure(made.Error());
+    }
+
+    if (auto built = detail::BuildCollisionUvs(mesh, faceIds, *made.Value()); !built) {
+        return UvResult::Failure(built.Error());
+    }
+
+    return UvResult::Success(SharedPtr<const TriangleUvData>(Move(made.Value())));
+}
+
+} // namespace
 
 void DynamicMeshComponent::SetComplexCollision(bool enabled) noexcept {
     if (complexCollision_ == enabled) {
@@ -31,6 +51,17 @@ void DynamicMeshComponent::SetCollisionComplexity(CollisionComplexity complexity
     ChangeFieldNow(EditEffect::Rebuild, &DynamicMeshComponent::AssignCollisionComplexity,
                    complexity);
     NoteCollisionChange(CollisionDue::Settings);
+}
+
+void DynamicMeshComponent::SetDisableUvHitResults(bool disabled) noexcept {
+    if (disableUvHitResults_ == disabled) {
+        return;
+    }
+
+    ChangeFieldNow(EditEffect::Rebuild, &DynamicMeshComponent::AssignDisableUvHitResults, disabled);
+    // 견주어 보고, UV를 두지 않던 형상이면 그대로 쓴다. 앞에서 만들지 못했으면 다른 설정처럼 다시
+    // 만들어 본다.
+    NoteCollisionChange(IsBodyShapeStale() ? CollisionDue::Settings : CollisionDue::Attributes);
 }
 
 void DynamicMeshComponent::SetComplexAsSimpleCollision(bool enabled) noexcept {
@@ -189,12 +220,28 @@ DynamicMeshComponent::CollisionChangeFor(CollisionDue due) const noexcept {
 
     // 만드는 중인 형상은 견줄 수 없다. 끝나면 지금 값으로 다시 만든다.
     if (due == CollisionDue::Topology || !WantsCollisionFaces() || faces == nullptr ||
-        IsCollisionPending() ||
-        !detail::HasSameCollisionFaces(GetMesh(), *faces, current->faceIds.View())) {
+        IsCollisionPending() || !MatchesCollisionFaces(*current)) {
         return CollisionChange::Shape;
     }
 
     return due == CollisionDue::Positions ? CollisionChange::Vertices : CollisionChange::None;
+}
+
+bool DynamicMeshComponent::MatchesCollisionFaces(
+    const RuntimeCollisionShape& shape) const noexcept {
+    const Span<const uint32> faceIds = shape.faceIds.View();
+    if (!detail::HasSameCollisionFaces(GetMesh(), *shape.Triangles(), faceIds)) {
+        return false;
+    }
+
+    const TriangleUvData* const uvs = shape.elements.Last().triangleUvs.Get();
+    return WantsCollisionUvs()
+               ? uvs != nullptr && detail::HasSameCollisionUvs(GetMesh(), faceIds, *uvs)
+               : uvs == nullptr;
+}
+
+bool DynamicMeshComponent::WantsCollisionUvs() const noexcept {
+    return !disableUvHitResults_ && GetMesh().Attributes().UvLayerCount() != 0 && SupportsHitUvs();
 }
 
 bool DynamicMeshComponent::UsesCollisionFaces() const noexcept {
@@ -312,6 +359,15 @@ DynamicMeshComponent::BuildCollisionShape(RuntimeCollisionShape& shape) const no
     element.simpleQuery = complexAsSimple;
     element.motionRule =
         complexAsSimple ? BodyElementMotionRule::NoSimpleWhenDynamic : BodyElementMotionRule::None;
+    if (WantsCollisionUvs()) {
+        auto uvs = MakeCollisionUvs(GetMesh(), shape.faceIds.View(), allocator);
+        if (!uvs) {
+            return Result<void>::Failure(uvs.Error());
+        }
+
+        element.triangleUvs = Move(uvs.Value());
+    }
+
     return shape.elements.TryPushBack(element);
 }
 

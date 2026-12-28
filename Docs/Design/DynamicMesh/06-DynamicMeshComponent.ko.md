@@ -145,9 +145,15 @@ world.With<DynamicMeshComponent>(rock, [&](DynamicMeshComponent& component) noex
 | `simpleCollision`(빔) | 상자, 구, 캡슐, 볼록체. 정적 메시의 단순 충돌과 같은 값이다 | `AggGeom` |
 | `deferCollisionUpdates`(끔) | 메시를 고쳐도 `UpdateCollision()`을 부를 때까지 앞 형상을 둔다 | `bDeferCollisionUpdates` |
 | `useAsyncCooking`(끔) | 4.6절과 같다 | `bUseAsyncCooking` |
+| `disableUvHitResults`(끔) | 물리 설정이 켜졌어도 이 메시의 충돌에는 UV를 두지 않는다. 메모리와 만드는 시간이 준다 | `bDisableMeshUVHitResults` |
 
 - 넓이가 없는 삼각형은 뺀다. 기준은 물리 엔진이 버리는 것과 같다: 두 배 넓이가 0.02 cm² 이하(컴포넌트 배율을 곱하기 전)다. UE의 기준은 0.0001 cm²다. 한 변이 1.4 mm보다 작은 격자는 삼각형 충돌이 없으므로, 그런 메시는 배율로 키우지 말고 정점을 크게 만든다. 면의 재질 슬롯은 머티리얼 번호다. `TriangleFromCollisionFace(face)`가 맞은 면을 메시의 삼각형 번호로 바꾼다. 드릴이 맞은 자리에서 바로 고칠 수 있다. 앞 형상으로 부딪치는 동안 삼각형을 더하거나 지웠으면, 맞은 삼각형이 메시의 같은 자리에 그대로 있을 때만 번호를 주고 아니면 -1이다. 지운 번호를 새 삼각형이 다시 쓰기 때문이다.
-- 위치만 바뀌면 충돌 정점만 보낸다. 넓이가 없던 삼각형이 넓어지거나 그 반대면 형상을 다시 만든다. 어느 쪽인지는 지금 형상의 면(삼각형 번호, 정점, 재질 슬롯)을 메시와 견주어 정한다. 그래서 UV나 색만 바꾼 편집은 충돌을 건드리지 않는다. 비동기 작업이 도는 동안의 UV·색·머티리얼 번호 편집은 적어 두었다가 작업이 끝난 뒤 새 형상과 견준다. 면이 같으면 작업을 다시 보내지 않으므로, 매 프레임 색을 바꾸는 메시도 작업 하나로 끝난다.
+- 위치만 바뀌면 충돌 정점만 보낸다. 넓이가 없던 삼각형이 넓어지거나 그 반대면 형상을 다시 만든다. 어느 쪽인지는 지금 형상의 면(삼각형 번호, 정점, 재질 슬롯)을 메시와 견주어 정한다. 그래서 법선이나 색만 바꾼 편집은 충돌을 건드리지 않는다. 비동기 작업이 도는 동안의 속성 편집(UV, 법선, 색, 머티리얼 번호)은 적어 두었다가 작업이 끝난 뒤 새 형상과 견준다. 면이 같으면 작업을 다시 보내지 않으므로, 매 프레임 색을 바꾸는 메시도 작업 하나로 끝난다.
+- 물리 설정 `supportUvFromHitResults`를 켜면 충돌 메시가 UV 층을 모두 둔다. 맞은 자리의 UV를 `FindCollisionUv`가 준다(물리 모듈 14.11절). 예: 깎은 바위에 총알 자국을 그린다.
+  - 채널 번호는 UV 층 번호다. 값이 없는 삼각형은 (0, 0)이다(UE와 같다). UV 층이 없는 메시는 `NotFound`다.
+  - UV를 고치면 형상을 다시 만든다. 지금 형상의 UV를 메시와 견주므로, UV가 그대로인 편집은 다시 만들지 않는다. 설정을 실행 중에 바꾸면 다음 편집이 맞춘다. UE는 어떤 편집에도 다시 만든다.
+  - 매 프레임 UV를 바꾸면서 그 UV를 묻지 않는 메시는 `disableUvHitResults`를 켠다. 켜면 UV 편집이 충돌을 건드리지 않는다.
+  - 형상을 만들지 못한 뒤에는 UV만 고쳐도 다시 만들지 않는다(아래의 규칙). 그동안 `FindCollisionUv`는 앞 UV를 준다. `UpdateCollision()`이 지금 UV로 맞춘다.
 - `complexCollision`이 꺼졌으면 삼각형은 어느 질의에도 들지 않는다. `ComplexAsSimple`로 쓰려면 둘 다 켜야 하고, `SetComplexAsSimpleCollision(true)`가 한 번에 한다.
 - `SimpleAsComplex`에서 쓸 수 있는 단순 형상이 하나라도 있으면 그 형상이 complex 질의도 받고, 삼각형은 만들지 않는다(정적 메시와 같다). 단순 형상이 없으면 삼각형을 만들어 complex 질의에만 쓴다.
 - 볼록체는 자기 점을 갖는다. 메시의 정점 번호를 가리키지 않으므로 메시를 고쳐도 그대로다. 점이 모자라거나 크기가 0인 도형은 `SetSimpleCollision`이 거부한다. 저장 값이나 Details에서 온 것은 그 도형만 빼고 Error를 한 번 남긴다.
@@ -159,7 +165,7 @@ world.With<DynamicMeshComponent>(rock, [&](DynamicMeshComponent& component) noex
 ## 6.6 Actor·스크립트·편집기(DM9f)
 
 - `DynamicMeshActor`: 뿌리가 `DynamicMeshComponent`다. Movable, `BlockAll`, `CollisionComplexity::Default`이고 겹침 이벤트는 끈다(UE와 같다). 삼각형으로 부딪치려면 `SetComplexAsSimpleCollision(true)`를 부른다. UE의 계산용 메시 풀(`AllocateComputeMesh`)은 두지 않는다(DMD37).
-- Sparks: `ResetMesh`, `ResetMeshToCube`, `IsMeshEmpty`, `MeshTriangleCount`, 6.4·6.5절 설정의 읽기와 쓰기, `HoldCollisionUpdates`, `UpdateCollision`, `ClearSimpleCollision`, `TriangleFromCollisionFace`, `ConfigureMaterials`, `FitMaterialSlots`, `SetOverrideRenderMaterial`, `SetSecondaryRenderMaterial`. `constantColor`는 Sparks의 `Color`로 주고받고 값을 그대로 옮긴다(sRGB 변환이 없다). 함수를 받는 설정(`SetTriangleColors` 등)과 단순 형상 넣기는 C++에만 있다. 메시를 고치는 연산 묶음은 Geometry Script에 해당하고 이 문서의 범위 밖이다(1.1절).
+- Sparks: `ResetMesh`, `ResetMeshToCube`, `IsMeshEmpty`, `MeshTriangleCount`, 6.4·6.5절 설정의 읽기와 쓰기, `HoldCollisionUpdates`, `UpdateCollision`, `ClearSimpleCollision`, `SetDisableUvHitResults`, `TriangleFromCollisionFace`, `ConfigureMaterials`, `FitMaterialSlots`, `SetOverrideRenderMaterial`, `SetSecondaryRenderMaterial`. `constantColor`는 Sparks의 `Color`로 주고받고 값을 그대로 옮긴다(sRGB 변환이 없다). 함수를 받는 설정(`SetTriangleColors` 등)과 단순 형상 넣기는 C++에만 있다. 메시를 고치는 연산 묶음은 Geometry Script에 해당하고 이 문서의 범위 밖이다(1.1절).
 - `ResetMesh`와 `ResetMeshToCube`는 `DynamicMesh` 모듈의 `EnableStandardLayers`와 `BuildCubeMesh`를 쓴다: UV·법선·머티리얼·묶음 층을 켠 빈 메시, 한 변 100 cm이고 원점이 가운데인 상자(UE `FMinimalBoxMeshGenerator`와 정점·삼각형 차례가 같고 면마다 묶음이 하나다).
 - 레벨 쿠킹(`Commandlet`)과 Strata가 이 모듈의 형식을 등록한다.
 - Details는 설정만 보인다. 메시의 byte는 보이지 않는다. 단순 형상의 목록은 원소마다 `name`을 제목으로 쓴다.
@@ -172,3 +178,4 @@ world.With<DynamicMeshComponent>(rock, [&](DynamicMeshComponent& component) noex
 - 그릴 정점: 이음매, 빈 층, 면 법선, 보조 삼각형, 색 재정의, 부분 갱신이 새로 만든 것과 byte까지 같은 것.
 - 편집: 바뀐 것마다 그림이 한 일(갱신과 새로 만들기), 실패를 돌려준 편집, 겹친 편집, 메모리 부족, 되돌리기와 복사, 저장하고 읽은 World, 깨진 저장 값, 그리기 함수 안의 편집.
 - 충돌: 기반의 규칙(작업 취소, 거부된 형상, 실패한 작업)은 4.8절의 `ProceduralMeshComponent` 시험이 본다. 여기서는 이 컴포넌트의 답을 본다. 바꾼 것마다 형상을 만들거나 정점만 보내는지, 만드는 동안의 편집, 미루기, 삼각형 상한, 맞은 면의 삼각형 번호, `CollisionComplexity` 넷.
+- hit의 UV: 설정을 켜고 끈 메시, 층 둘, 없는 층, 값이 없는 삼각형, 위치만 옮긴 뒤, UV만 고친 뒤(바로 만들 때와 작업이 도는 동안), 컴포넌트에서 끄고 켠 것과 되돌리기, 만들지 못한 뒤에 끄기, 지운 삼각형 뒤의 면, 이음매, 실행 중에 바꾼 물리 설정, 메시를 가진 채 등록하기, 견주기, 할당 실패.

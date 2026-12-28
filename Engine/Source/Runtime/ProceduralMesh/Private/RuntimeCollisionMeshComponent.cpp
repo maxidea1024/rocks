@@ -6,6 +6,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <Physics/WorldPhysicsSettings.h>
 #include <ProceduralMesh/RuntimeCollisionMeshComponent.generated.h>
 #include <ProceduralMesh/RuntimeCollisionMeshComponent.h>
 #include <ProceduralMesh/RuntimeCollisionShape.h>
@@ -62,6 +63,11 @@ RuntimeCollisionMeshComponent::WithdrawCollisionUpdate() noexcept {
     const CollisionChange change = cookChange_;
     cookChange_ = CollisionChange::None;
     return change;
+}
+
+bool RuntimeCollisionMeshComponent::SupportsHitUvs() const noexcept {
+    // 등록하는 중에도 body를 만든다. 그때는 아직 IsRegistered()가 거짓이다.
+    return HasWorld() && WorldPhysicsSettings(GetWorld()).supportUvFromHitResults;
 }
 
 const RuntimeCollisionShape* RuntimeCollisionMeshComponent::BodyCollisionShape() const noexcept {

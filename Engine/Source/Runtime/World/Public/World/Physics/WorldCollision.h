@@ -47,10 +47,11 @@ ROCKS_WORLD_API Result<bool> LineTraceAll(const World& world, const Vec3d& start
                                           Array<HitResult>& hits) noexcept;
 
 // hit가 맞은 점의 메시 UV다(UE UGameplayStatics::FindCollisionUV — Docs/Design/PhysicsModule
-// 14.11절). 질의는 traceComplex와 returnFaceIndex를 켜야 한다. 메시는 물리 설정
-// supportUvFromHitResults를 켜고 쿠킹했거나 StaticMesh::supportPhysicalMaterialMasks가 켜져 있어야
-// UV를 가진다. shape trace는 닿은 점(impactPoint)의 UV다. 질의한 프레임에 부른다: body의 형상이
-// 바뀐 뒤에는 삼각형 번호가 맞지 않는다.
+// 14.11절). 질의는 traceComplex와 returnFaceIndex를 켜야 한다. 정적 메시는 물리
+// 설정 supportUvFromHitResults를 켜고 쿠킹했거나 StaticMesh::supportPhysicalMaterialMasks가 켜져
+// 있어야 UV를 가진다. 절차 메시와 편집 메시는 그 설정을 켠 채 충돌을 만들어야 한다. shape trace는
+// 닿은 점(impactPoint)의 UV다. 질의한 프레임에 부른다: body의 형상이 바뀐 뒤에는 삼각형 번호가 맞지
+// 않는다.
 //
 // 오류: 맞은 자리를 모르는 hit(InvalidArgument — returnFaceIndex를 켜지 않았거나, 삼각형 메시가
 // 아니거나, 넓이가 없는 삼각형이거나, 스크립트를 지나 온 hit다), body가 없어짐(StaleHandle), 메시에

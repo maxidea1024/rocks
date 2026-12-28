@@ -138,6 +138,7 @@ struct MaterialMaskData {
 | PH15e | UV를 돌려주는 `FindCollisionUv`와 물리 설정(UE `bSupportUVFromHitResults`, `UGameplayStatics::FindCollisionUV` — 14.11절) | PH15b |
 | PH15f | 에디터: 임포트·재임포트, 새 에셋 메뉴, 썸네일(14.12절). 정적 메시 창의 Physical Material Masks 보기는 MeshEditor MX8h가 한다 | PH15a. 보기는 렌더러가 먼저다 |
 | PH15g | Unreal 교환: 마스크 에셋과 머티리얼의 두 칸, 메시의 표지(UnrealExchange 19장) | PH15c |
+| PH15h | 편집 메시(`DynamicMeshComponent`)의 hit UV(14.11절 1, DynamicMesh 6.5절) | PH15e |
 
 ## 14.10 시험
 
@@ -149,7 +150,7 @@ struct MaterialMaskData {
 - **장면**: 사각형 하나에 색 넷을 칠하고 칸마다 line trace. 회전·균일하지 않은 배율·거울상 배율, 원점에서 먼 곳, weld 자식, compound, 인스턴스 메시. 모르는 색과 빈 칸은 삼각형의 재질. override가 있으면 마스크를 쓰지 않음. 접촉의 마찰은 그대로. `returnPhysicalMaterial`이 꺼지면 읽지 않음. 쿠킹 형상만 있는 원소도 같음. 경고는 한 번.
 - **임포트**: 설정(UV 채널·주소 방식)이 남음, 모르는 색의 경고와 수, 읽지 못하는 파일, 상한 넘음, 할당 실패. 빈 마스크의 첫 임포트와 재임포트(AssetSystem 7.1절 32의 시험).
 - **썸네일**: 여덟 색의 자리, 모르는 텍셀, 가로로 긴 그림의 비율, 그림이 없는 에셋.
-- **hit의 UV**: 회전·배율·거울상 배율·먼 원점, weld 자식, 쿠킹 형상만 있는 원소, sweep, 채널 둘. 설정을 켜고 끈 쿠킹과 절차 메시. 오류 셋(14.11절 3).
+- **hit의 UV**: 회전·배율·거울상 배율·먼 원점, weld 자식, 쿠킹 형상만 있는 원소, sweep, 채널 둘. 설정을 켜고 끈 쿠킹과 절차 메시. 오류 셋(14.11절 3). 편집 메시는 DynamicMesh 6.7절이 정한다.
 
 ## 14.11 hit의 UV
 
@@ -158,6 +159,7 @@ struct MaterialMaskData {
 1. **설정.** `PhysicsSettings::supportUvFromHitResults`(기본 거짓, Optimization 칸)를 켜면 삼각형 충돌이 있는 모든 메시가 UV를 둔다.
    - 정적 메시는 쿠킹할 때 읽는다. 값은 쿠킹 키에 들므로 바꾸면 정적 메시를 다시 쿠킹한다. 쿠킹한 충돌이 없는 메시의 삼각형을 실행 중에 읽을 때는 메시의 표지만 본다.
    - 절차 메시는 충돌을 만들 때 읽는다. UE처럼 UV 채널 0만 둔다. `UpdateMeshSection`은 정점만 보내므로 UV를 바꿔도 충돌의 UV는 그대로다(UE와 같다). 설정을 실행 중에 바꾸면 다음에 만드는 충돌부터 쓴다.
+   - 편집 메시(`DynamicMeshComponent`)는 UV 층을 모두 둔다. UV만 고쳐도 충돌의 UV가 따라온다. 컴포넌트마다 끌 수 있다(`disableUvHitResults` — UE `bDisableMeshUVHitResults`, DynamicMesh 6.5절).
    - `supportPhysicalMaterialMasks`를 켠 메시는 설정이 꺼져 있어도 UV가 있으므로 찾을 수 있다. UE는 설정이 꺼져 있으면 늘 실패한다.
    - 설정으로 UV를 둔 메시에서는 메시의 표지를 켜지 않아도 마스크가 동작한다.
 2. **찾기.** `FindCollisionUv(world, hit, channel)`이다. 질의는 `traceComplex`와 `returnFaceIndex`를 켠다.
