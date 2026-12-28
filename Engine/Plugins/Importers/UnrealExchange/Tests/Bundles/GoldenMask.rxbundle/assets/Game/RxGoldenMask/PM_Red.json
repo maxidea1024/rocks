@@ -1,0 +1,40 @@
+{
+  "objectPath": "/Game/RxGoldenMask/PM_Red.PM_Red",
+  "class": "PhysicalMaterial",
+  "ueClass": "/Script/PhysicsCore.PhysicalMaterial",
+  "dependencies": [],
+  "diagnostics": [],
+  "settings": {
+    "Friction": 0.25,
+    "StaticFriction": 0,
+    "FrictionCombineMode": "Average",
+    "bOverrideFrictionCombineMode": false,
+    "Restitution": 0.300000012,
+    "RestitutionCombineMode": "Average",
+    "bOverrideRestitutionCombineMode": false,
+    "Density": 1,
+    "SleepLinearVelocityThreshold": 1,
+    "SleepAngularVelocityThreshold": 0.0500000007,
+    "SleepCounterThreshold": 4,
+    "RaiseMassToPower": 0.75,
+    "SurfaceType": "SurfaceType_Default",
+    "Strength": {
+      "TensileStrength": 2,
+      "CompressionStrength": 20,
+      "ShearStrength": 6
+    },
+    "DamageModifier": {
+      "DamageThresholdMultiplier": 1
+    },
+    "DebugColor": {
+      "R": 0.925234556,
+      "G": 0.971959472,
+      "B": 0.257849693,
+      "A": 1
+    },
+    "SoftCollisionMode": "None",
+    "SoftCollisionThickness": 0,
+    "BaseFrictionImpulse": 0
+  },
+  "data": {}
+}

@@ -1,0 +1,61 @@
+{
+  "objectPath": "/Game/RxGoldenMask/PMM_Golden.PMM_Golden",
+  "class": "PhysicalMaterialMask",
+  "ueClass": "/Script/Engine.PhysicalMaterialMask",
+  "dependencies": [],
+  "diagnostics": [],
+  "settings": {
+    "AssetImportData": {
+      "subobject": "AssetImportData",
+      "class": "/Script/Engine.AssetImportData",
+      "properties": {
+        "SourceData": {}
+      }
+    },
+    "UVChannelIndex": 1,
+    "AddressX": "TA_Clamp",
+    "AddressY": "TA_Mirror"
+  },
+  "data": {
+    "mask": {
+      "format": "BGRA8",
+      "compression": "UEDELTA",
+      "lossyOrigin": null,
+      "longLat": false,
+      "numLayers": 1,
+      "numBlocks": 1,
+      "layers": [
+        {
+          "format": "BGRA8",
+          "gammaSpace": "sRGB"
+        }
+      ],
+      "blocks": [
+        {
+          "blockX": 0,
+          "blockY": 0,
+          "sizeX": 8,
+          "sizeY": 2,
+          "numSlices": 1,
+          "numMips": 1,
+          "mips": [
+            {
+              "sizeX": 8,
+              "sizeY": 2,
+              "numSlices": 1,
+              "pixels": [
+                {
+                  "blob": "4b3351abccf6eed4ac90367d4e66d4b31e8c1361162dec3a5253387b9d38f356",
+                  "bytes": 64,
+                  "layout": "u8",
+                  "components": 4,
+                  "count": 16
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  }
+}
