@@ -558,6 +558,10 @@ Result<void> AssetBrowserModel::SyncKinds(TypeRegistry* types,
     // 등록부가 없으면 이름을 풀 수 없어 만들지 않는다.
     if (kinds != nullptr && types != nullptr) {
         for (usize at = 0; at < kinds->Count(); ++at) {
+            if (kinds->At(at).isAbstract) {
+                continue;
+            }
+
             if (auto added = FindOrAddType(kinds->At(at).type, types, kinds); !added) {
                 return Result<void>::Failure(added.Error());
             }

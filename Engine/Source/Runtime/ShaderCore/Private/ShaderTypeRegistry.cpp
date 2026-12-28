@@ -205,6 +205,13 @@ bool ShaderTypeRegistry::Check(const ShaderTypeDesc* desc, Span<const ShaderType
         return false;
     }
 
+    if (!material && desc->materialFeatures != nullptr) {
+        Fail(ErrorCode::InvalidArgument, name,
+             "materialFeatures is for material shader types only; other shader types state their "
+             "features with requiredFeatures");
+        return false;
+    }
+
     const char* layoutReason = "";
     if (!ValidateShaderParameterLayouts(desc->parameterLayouts, &layoutReason)) {
         Fail(ErrorCode::InvalidArgument, name, layoutReason);

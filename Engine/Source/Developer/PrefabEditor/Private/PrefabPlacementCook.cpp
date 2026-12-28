@@ -10,6 +10,7 @@
 
 #include "PrefabCookShared.h"
 #include "PrefabOverrideRenumber.h"
+#include "PrefabPlatformValues.h"
 
 // 레벨 배치 prefab 쿠킹이다(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.3절 B1·B3·B5, 추가 중첩
 // 배치는 B9 6).
@@ -682,7 +683,10 @@ Result<void> PrefabCookProcessor::CookPlacement(CookContext& context,
         cookedPruneSource = Move(cookedLayered.Value());
     }
 
-    // 7: 편집기 검사 — 적용 진단은 Warning, EditorOnly 검증은 오류다.
+    // 7: 편집기 검사 — 적용 진단은 Warning, EditorOnly 검증은 오류다. 같은 원형에서 플랫폼별 값도
+    // 읽는다(VirtualTexture 5.4절 4).
+    const StringView profileId = prefab_cook::ProfileIdOf(context);
+    prefab_editor_detail::PrefabPlatformValues platform(allocator, *types_, *names, profileId);
     {
         auto expanded = ExpandPrefabOverrideSet(allocator, *types_, names, editor, set,
                                                 editorLayers.View(), &diagnostic);
@@ -701,8 +705,13 @@ Result<void> PrefabCookProcessor::CookPlacement(CookContext& context,
                          AssetDiagnosticName(found.issue.code), found.issue.entry);
         }
 
-        if (auto checked = CheckPrefabArchetypeEditorOnly(allocator, *types_, names,
-                                                          *expanded.Value(), &diagnostic);
+        if (auto collected = platform.Collect(set, *expanded.Value()); !collected) {
+            return Fail(context, AssetDiagnosticCode::None, collected.Error(), prefab);
+        }
+
+        if (auto checked =
+                CheckPrefabArchetypeEditorOnly(allocator, *types_, names, *expanded.Value(),
+                                               &diagnostic, profileId, platform.Reads());
             !checked) {
             Log::Error(prefab_cook::LogPrefabCook,
                        "Level {Level} placement {Placement} of prefab {Prefab} breaks the "
@@ -713,6 +722,15 @@ Result<void> PrefabCookProcessor::CookPlacement(CookContext& context,
             AttributeToLevel(context, prefab);
             return checked;
         }
+    }
+
+    if (auto applied = platform.Apply(set); !applied) {
+        Log::Error(prefab_cook::LogPrefabCook,
+                   "Level {Level} placement {Placement} of prefab {Prefab} has per-platform values "
+                   "that could not be resolved for profile {Profile}: {Error}",
+                   level.value, placement->instanceGuid, prefab.value, profileId,
+                   ErrorCodeName(applied.Error()));
+        return Fail(context, AssetDiagnosticCode::None, applied.Error(), prefab);
     }
 
     // 8: 쿠킹 원형에서 빠진 노드의 항목 빼기.

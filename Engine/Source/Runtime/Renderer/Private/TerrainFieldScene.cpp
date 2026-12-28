@@ -39,7 +39,8 @@ bool TerrainFieldEntry::operator==(const TerrainFieldEntry& other) const noexcep
            heightmap == other.heightmap && heightmapRevision == other.heightmapRevision &&
            heightmapScaleBias == other.heightmapScaleBias && heightmapSize == other.heightmapSize &&
            lodBias == other.lodBias && holes == other.holes && holeChannel == other.holeChannel &&
-           holeScaleBias == other.holeScaleBias && holeOffset == other.holeOffset;
+           holeRevision == other.holeRevision && holeScaleBias == other.holeScaleBias &&
+           holeOffset == other.holeOffset;
 }
 
 TerrainFieldScene::TerrainFieldScene(Allocator& allocator) noexcept
@@ -158,6 +159,7 @@ bool TerrainFieldScene::MakeEntry(const RenderTerrainTable& table, uint32 row,
     if (!desc.holeWeightmap.IsNull()) {
         out.holes = desc.holeWeightmap;
         out.holeChannel = desc.holeChannel;
+        out.holeRevision = desc.holeRevision;
         out.holeScaleBias = desc.weightmapScaleBias;
         out.holeOffset = desc.weightmapSubsectionOffset;
     }

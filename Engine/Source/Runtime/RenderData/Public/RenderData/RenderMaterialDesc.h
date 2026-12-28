@@ -115,6 +115,11 @@ struct RenderMaterialDesc {
     // binding)이다. packet arena이고 렌더러가 복사한다.
     Span<const RenderSparseVolumeTextureId> sparseVolumeTextures;
     uint32 referencedSparseVolumeTextureCount = 0;
+    // artifact 주인 번호 공간 순 런타임 가상 텍스처다(ResolveMaterialReferenceTables의
+    // virtualTextures와 그 뒤의 override — VirtualTexture 7.7절). 쿠킹 데이터 검증의 테이블 크기는
+    // 이 수다. 에셋의 id라 장면에 그 가상 텍스처가 없어도 되고(비어 있는 것으로 읽는다), null도
+    // 비어 있는 것이다. packet이 적용될 때까지만 살면 되고 렌더러가 복사한다.
+    Span<const RenderVirtualTextureId> virtualTextures;
     // textures가 가리키는 삽입 텍스처의 내용이 바뀐 번호다(45.2.12절 개정 650). 텍스처 id는
     // 그대로인데 그림이 달라졌음을 알린다. 추가 뒤의 갱신에서 값이 다르면 텍스처를 바꾼 것과 같다.
     uint64 textureContentRevision = 0;
@@ -158,6 +163,8 @@ struct RenderMaterialUpdate {
     // SVT 교체다(RenderMaterialDesc와 같은 규칙 — 수는 추가 때의
     // referencedSparseVolumeTextureCount와 같아야 한다).
     Span<const RenderSparseVolumeTextureId> sparseVolumeTextures;
+    // 런타임 가상 텍스처 교체다(RenderMaterialDesc와 같은 규칙 — 수는 추가 때와 같아야 한다).
+    Span<const RenderVirtualTextureId> virtualTextures;
     // 삽입 텍스처 내용의 번호다(RenderMaterialDesc와 같다).
     uint64 textureContentRevision = 0;
     // 후처리 속성과 이름 바꾸기 교체다(RenderMaterialDesc와 같은 규칙 — 수는 달라도 된다).

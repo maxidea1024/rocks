@@ -31,4 +31,15 @@ enum class RendererStencilMask : uint8 {
     Mask128 ROCKS_ENUMERATOR(DisplayName = "Eighth bit (128), ignore depth")
 };
 
+// 런타임 가상 텍스처에 그리는 물체를 주 pass에도 그리는지다(UE ERuntimeVirtualTextureMainPassType —
+// Docs/Design/VirtualTexture 8.2절). 저장 형식이라 순서를 바꾸지 않는다.
+ROCKS_ENUM()
+enum class VirtualTextureMainPass : uint8 {
+    // 주 pass에 그리지 않는다. 가상 텍스처가 없거나 꺼졌으면 보이지 않는다.
+    Never,
+    // 그려 넣을 가상 텍스처가 켜져 있고 그 볼륨이 물체를 숨기면 주 pass에서 뺀다.
+    FromVirtualTexture ROCKS_ENUMERATOR(DisplayName = "From Virtual Texture"),
+    Always
+};
+
 } // namespace rocks

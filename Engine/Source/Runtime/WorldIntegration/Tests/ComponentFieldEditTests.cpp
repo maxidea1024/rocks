@@ -12,6 +12,8 @@
 #include <WorldIntegration/Components/DrawFrustumComponent.h>
 #include <WorldIntegration/Components/PhysicalAnimationComponent.generated.h>
 #include <WorldIntegration/Components/PhysicalAnimationComponent.h>
+#include <WorldIntegration/Components/VirtualTextureVolumeComponent.generated.h>
+#include <WorldIntegration/Components/VirtualTextureVolumeComponent.h>
 
 // 표시 컴포넌트, LOD 맞추기, 물리 애니메이션의 필드 편집 시험이다(Docs/Design/EngineRuntime
 // 30.8절 — CR8).
@@ -68,6 +70,18 @@ TEST(ComponentFieldEdit_EveryEditFieldHasASetter) {
     CHECK(BrokenEditFields<DrawFrustumComponent>(target, FieldsWithoutApply) == 0);
     CHECK(BrokenEditFields<LodSyncComponent>(target, FieldsWithoutApply) == 0);
     CHECK(BrokenEditFields<PhysicalAnimationComponent>(target) == 0);
+    CHECK(BrokenEditFields<VirtualTextureVolumeComponent>(target) == 0);
+}
+
+TEST(ComponentFieldEdit_VirtualTextureVolumeClampsItsGroup) {
+    Fixture fixture(WorldKind::Editor);
+    REQUIRE(fixture.registered && fixture.world->Initialize());
+    ComponentEditTarget target;
+    using Volume = VirtualTextureVolumeComponent;
+    REQUIRE(AddTarget<Volume>(fixture, target));
+    constexpr uint32 Largest = Volume::MaxScalabilityGroup;
+    CHECK(Settles<Volume>(target, "scalabilityGroup", Largest + 7, Largest,
+                          [](const Volume& volume) noexcept { return volume.ScalabilityGroup(); }));
 }
 
 TEST(ComponentFieldEdit_SkeletalMeshActorNotifies) {

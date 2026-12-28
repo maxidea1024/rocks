@@ -1,0 +1,16 @@
+// 텍스처 영역 복사 self-test 셰이더다(TextureCopyRegionSelfTest.cpp). 압축 텍스처를 byte로 읽을 수
+// 없는 장치에서 mip 하나를 그려 견준다.
+struct CopyRegionConstants {
+    // x 읽을 mip, y·z 그 mip의 마지막 texel 열·행이다.
+    float4 level;
+};
+
+ROCKS_ROOT_CONSTANTS(CopyRegionConstants, Level);
+
+Texture2D<float4> Source;
+
+// 대상 pixel마다 같은 자리의 texel이다. mip 밖은 끝 texel을 되풀이한다.
+float4 LevelPS(float4 position : SV_Position) : SV_Target0 {
+    int2 texel = min(int2(position.xy), int2(Level.level.yz));
+    return Source.Load(int3(texel, int(Level.level.x)));
+}

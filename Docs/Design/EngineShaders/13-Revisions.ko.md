@@ -41,3 +41,8 @@
 - 개정 23(2026-12-24): Renderer 개정 700(37.5m절 RD6a) 반영 — `Common/SceneDepthPosition.rsh`(장면 깊이 → 카메라에 상대적인 위치, 깊이에서 구하는 법선)를 새로 두고 AO 셋이 쓴다. `Math/UnitVectorEncoding.rsh`에 넓이를 지키는 팔면체 사상 `DecodeEqualAreaOctahedral`·`EncodeEqualAreaOctahedral`(Clarberg 2008)을 더했다. `Radia/RadiaProbe*.rsf` 일곱이 엔진 타입으로 더해졌다.
 - 개정 24(2026-12-24): Renderer 개정 702(37.5m절 RD6c) 반영 — A09에 `Lighting/ScreenIndirectDiffuse.rsh`(화면 간접 확산광의 합성 — VoxelConeTracing과 Radia, 두 렌더 경로와 다층 표면이 함께 쓴다)를 더했다. `Lighting/SkyLighting.rsh`는 `SKY_LIGHTING_DIFFUSE_FROM_SCREEN`을 켠 pass에서 Radia view의 sky 확산을 뺀다. `Radia/`에 `RadiaProbeReprojection.rsh`, `RadiaProbeIntegrate.rsf`, `RadiaGatherTemporal.rsf`를 더했다.
 - 개정 25(2026-12-26): Renderer 45.2·55.7·56.5절 반영 — A05에 지형과 spline 메시의 정점 입력 파일을, 5장에 풀 무게(`TerrainGrassPass.rsf`)와 지형 voxel화(`VoxelizeTerrain.rsf`)를 적었다.
+- 개정 26(2026-12-27): `GenerateMips.rsf`에 필터 상수(면적 평균, Nearest)를 더하고, 무게가 0인 texel을 읽지 않게 했다. 그래프 pass 판은 RenderGraph의 `AddGenerateMipsPass`다([Render target 텍스처](../RenderTargetTexture/README.ko.md) 5.4절).
+- 개정 27(2026-12-27): 지형을 render target에 그리는 `Utility/TerrainTarget.rsf`를 더했다(14.4절 6항). 쓰는 쪽은 Terrain 17.9절이다.
+- 개정 28(2026-12-27): 머티리얼을 render target에 그리는 사각형의 정점 입력과 pass(`RenderTargetQuad*.rsh`, `RenderTargetQuadPass.rsf`)를 A05에 적었다. `ForwardFresnelSchlick`을 `Lighting/DirectLighting.rsh`에서 `Shading/MicrofacetTerms.rsh`로 옮겨, 얇은 투명의 표면 계산이 조명 헤더를 끌어오지 않는다.
+- 개정 29(2026-12-27): 블록 압축(4.21절)의 BC1·BC3·BC4·BC5와 ETC2·EAC를 구현하고 `Color/ScaledYCoCg.rsh`(4.3절)를 더했다. BC6H·BC7과 ASTC는 후속으로 남긴다. include 폐포 시험(7.6절)에 세 파일을 넣었다.
+- 개정 30(2026-12-28): 런타임 가상 텍스처의 페이지를 그리고 압축하는 셰이더를 A33에 적었다. World Position Offset 없이 그리는 정점 함수 `MeshPassMaterialVertexWithoutOffset`을 `BasePass/MeshPassCommon.rsh`에 두고, Radia 카드의 두 VS가 `RadiaCardVertex` 대신 이것을 쓴다.

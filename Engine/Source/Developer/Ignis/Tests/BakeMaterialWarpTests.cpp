@@ -20,7 +20,8 @@ using material::IrOp;
 using material::IrScalar;
 
 // 원문을 낼 수 있고 굽기가 정확하게 계산하는 연산 94개다. 빠지는 것은 WorldPositionTile(계약
-// 연산이라 원문이 없다), SurfaceRef·AttributesRef, Custom 셋, AggregateRef다.
+// 연산이라 원문이 없다), SurfaceRef·AttributesRef, Custom 셋, AggregateRef, SparseVolume 넷,
+// 굽기 번역이 만들지 않는 가상 텍스처 넷이다.
 constexpr uint32 WarpOpCount = 94;
 constexpr uint32 ScalarKinds = 5;
 

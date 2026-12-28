@@ -46,8 +46,10 @@ struct TerrainWeightPatch {
 
     ROCKS_PROPERTY(Edit, Category = "Weight Patch", DisplayName = "Texture Asset",
                    ShowIf = "source == TerrainPatchSourceKind::TextureAsset",
-                   Help = "Texture to use when the source mode is Texture Asset.")
-    SoftObjectRef<Texture2D> texture;
+                   AllowedTypes = "rocks::Texture2D,rocks::RenderTargetTexture2D",
+                   Help = "Texture or render target to use when the source mode is Texture Asset. "
+                          "A render target is read again whenever something draws to it.")
+    SoftObjectRef<Texture> texture;
 
     ROCKS_PROPERTY(Edit, Category = "Weight Patch", DisplayName = "Texture Transform",
                    ShowIf = "source != TerrainPatchSourceKind::None",

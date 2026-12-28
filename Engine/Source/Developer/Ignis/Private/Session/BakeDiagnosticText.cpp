@@ -286,6 +286,11 @@ Text MaterialTextureText(uint64 detail) noexcept {
     case bake_extract::MaterialTextureNoData:
         return Loc("Ignis.Diagnostic.MaterialTextureNoData",
                    "A texture of the material has no source or cooked data.");
+    case bake_extract::MaterialTextureRenderTarget:
+        return Loc(
+            "Ignis.Diagnostic.MaterialTextureRenderTarget",
+            "A texture of the material is a render target. Its contents exist only while the "
+            "game runs, so they cannot be baked.");
     default: {
         const Text pattern = Loc("Ignis.Diagnostic.MaterialTextureFailed",
                                  "A texture of the material could not be read ({Cause}).");

@@ -1,0 +1,100 @@
+// GPU 블록 압축 self-test 셰이더다(BlockCompressionSelfTest.cpp). 텍스처를 4 × 4 texel씩 읽어 블록 하나를
+// 정수 texel 하나로 적는다. 8 byte 블록은 RGBA16Uint, 16 byte 블록은 RGBA32Uint다.
+#include "/Engine/Private/Compute/BlockCompressionBc.rsh"
+#include "/Engine/Private/Compute/BlockCompressionEtc.rsh"
+
+Texture2D<float4> Source;
+ROCKS_IMAGE_FORMAT(rgba16ui) RWTexture2D<uint4> SmallBlocks;
+ROCKS_IMAGE_FORMAT(rgba32ui) RWTexture2D<uint4> LargeBlocks;
+
+void LoadColors(uint2 block, out float3 colors[16]) {
+    for (uint texel = 0u; texel < BlockTexels; ++texel) {
+        uint2 position = block * BlockSide + uint2(texel & 3u, texel >> 2u);
+        colors[texel] = Source.Load(int3(position, 0)).rgb;
+    }
+}
+
+void LoadChannel(uint2 block, uint channel, out float values[16]) {
+    for (uint texel = 0u; texel < BlockTexels; ++texel) {
+        uint2 position = block * BlockSide + uint2(texel & 3u, texel >> 2u);
+        values[texel] = Source.Load(int3(position, 0))[channel];
+    }
+}
+
+[numthreads(8, 8, 1)]
+void Bc1CS(uint3 id : SV_DispatchThreadID) {
+    float3 colors[16];
+    LoadColors(id.xy, colors);
+    SmallBlocks[id.xy] = SplitBlockWords(CompressBc1Block(colors));
+}
+
+[numthreads(8, 8, 1)]
+void Bc3CS(uint3 id : SV_DispatchThreadID) {
+    float3 colors[16];
+    float alphas[16];
+    LoadColors(id.xy, colors);
+    LoadChannel(id.xy, 3u, alphas);
+    LargeBlocks[id.xy] = CompressBc3Block(colors, alphas);
+}
+
+[numthreads(8, 8, 1)]
+void Bc3YCoCgCS(uint3 id : SV_DispatchThreadID) {
+    float3 colors[16];
+    LoadColors(id.xy, colors);
+    LargeBlocks[id.xy] = CompressBc3YCoCgBlock(colors);
+}
+
+[numthreads(8, 8, 1)]
+void Bc4CS(uint3 id : SV_DispatchThreadID) {
+    float values[16];
+    LoadChannel(id.xy, 0u, values);
+    SmallBlocks[id.xy] = SplitBlockWords(CompressBc4Block(values));
+}
+
+[numthreads(8, 8, 1)]
+void Bc5CS(uint3 id : SV_DispatchThreadID) {
+    float first[16];
+    float second[16];
+    LoadChannel(id.xy, 0u, first);
+    LoadChannel(id.xy, 1u, second);
+    LargeBlocks[id.xy] = CompressBc5Block(first, second);
+}
+
+[numthreads(8, 8, 1)]
+void Etc2RgbCS(uint3 id : SV_DispatchThreadID) {
+    float3 colors[16];
+    LoadColors(id.xy, colors);
+    SmallBlocks[id.xy] = SplitBlockWords(CompressEtc2RgbBlock(colors));
+}
+
+[numthreads(8, 8, 1)]
+void Etc2RgbaCS(uint3 id : SV_DispatchThreadID) {
+    float3 colors[16];
+    float alphas[16];
+    LoadColors(id.xy, colors);
+    LoadChannel(id.xy, 3u, alphas);
+    LargeBlocks[id.xy] = CompressEtc2RgbaBlock(colors, alphas);
+}
+
+[numthreads(8, 8, 1)]
+void Etc2YCoCgCS(uint3 id : SV_DispatchThreadID) {
+    float3 colors[16];
+    LoadColors(id.xy, colors);
+    LargeBlocks[id.xy] = CompressEtc2YCoCgBlock(colors);
+}
+
+[numthreads(8, 8, 1)]
+void EacR11CS(uint3 id : SV_DispatchThreadID) {
+    float values[16];
+    LoadChannel(id.xy, 0u, values);
+    SmallBlocks[id.xy] = SplitBlockWords(CompressEacR11Block(values));
+}
+
+[numthreads(8, 8, 1)]
+void EacRg11CS(uint3 id : SV_DispatchThreadID) {
+    float first[16];
+    float second[16];
+    LoadChannel(id.xy, 0u, first);
+    LoadChannel(id.xy, 1u, second);
+    LargeBlocks[id.xy] = CompressEacRg11Block(first, second);
+}

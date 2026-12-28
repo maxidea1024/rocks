@@ -520,6 +520,9 @@
     "LevelEditor.Viewport.NoScene": {
       "source": "Scene rendering needs the editor asset source"
     },
+    "LevelEditor.Viewport.NoVirtualTexture": {
+      "source": "No virtual texture"
+    },
     "LevelEditor.Viewport.OverlapFive": {
       "source": "5 lights: 1 without a shadow map channel"
     },
@@ -541,11 +544,41 @@
     "LevelEditor.Viewport.OverlapTwo": {
       "source": "2 lights"
     },
+    "LevelEditor.Viewport.PageLevelFive": {
+      "source": "Mip level 5 or 11"
+    },
+    "LevelEditor.Viewport.PageLevelFour": {
+      "source": "Mip level 4 or 10"
+    },
+    "LevelEditor.Viewport.PageLevelOne": {
+      "source": "Mip level 1 or 7"
+    },
+    "LevelEditor.Viewport.PageLevelThree": {
+      "source": "Mip level 3 or 9"
+    },
+    "LevelEditor.Viewport.PageLevelTwo": {
+      "source": "Mip level 2 or 8"
+    },
+    "LevelEditor.Viewport.PageLevelZero": {
+      "source": "Mip level 0, 6 or 12"
+    },
     "LevelEditor.Viewport.RebuildLighting": {
       "source": "LIGHTING NEEDS TO BE REBUILT ({N, plural, one {# unbuilt object} other {# unbuilt objects}})",
       "args": {
         "N": "number"
       }
+    },
+    "LevelEditor.Viewport.ResidencyOne": {
+      "source": "1 mip level missing"
+    },
+    "LevelEditor.Viewport.ResidencyReady": {
+      "source": "All detail loaded"
+    },
+    "LevelEditor.Viewport.ResidencyThree": {
+      "source": "3 or more mip levels missing"
+    },
+    "LevelEditor.Viewport.ResidencyTwo": {
+      "source": "2 mip levels missing"
     },
     "LevelEditor.Viewport.TexelBorder": {
       "source": "Border"

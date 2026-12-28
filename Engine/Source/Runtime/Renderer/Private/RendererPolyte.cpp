@@ -58,7 +58,7 @@ void RendererPolyte::ApplyCapacity() noexcept {
 Result<void> RendererPolyte::Update(uint64 frame) noexcept {
     streaming_.CollectReleased();
     const bool requested = settings_.enabled && streaming_.HasMeshes();
-    const bool usable = IsUsable();
+    const bool usable = HasDeviceSupport();
     if (requested && !usable && !unsupportedReported_) {
         unsupportedReported_ = true;
         Log::Info(LogRenderer, "Polyte {Reason}; its fallback meshes are drawn (reported once)",

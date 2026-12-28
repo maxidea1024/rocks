@@ -21,6 +21,7 @@
 #include <WorldIntegration/Textures/PlatformTextureSource.h>
 #include <WorldIntegration/Rendering/RenderSceneCaches.h>
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
+#include <WorldIntegration/Rendering/RenderSceneResources.h>
 #include <WorldIntegration/Textures/TextureRenderCache.h>
 
 namespace rocks {
@@ -583,6 +584,8 @@ private:
     render::RenderViewMode viewMode_ = render::RenderViewMode::Lit;
     // HUD만 그리는가다(SetHudOnly).
     bool hudOnly_ = false;
+    // HUD만 그릴 때 바꾼 새 판이다(다음 프레임에 옛 판을 놓는다).
+    RenderResourceSwap hudSwap_;
     // 이번 장면 view가 앞 프레임과 이어지지 않는가다(SceneViewOf가 ViewDesc::cut에 준다). 카메라
     // 경로의 cut과 게임 카메라의 cut(CameraView::cameraCut)이다.
     bool sceneCut_ = false;

@@ -96,6 +96,17 @@ void EditorViewportView::SetVolumeLightmapSamplesVisible(bool visible) noexcept 
     onViewChanged_.ExecuteIfBound();
 }
 
+void EditorViewportView::SetVirtualTexturePrimitivesVisible(bool visible) noexcept {
+    if (virtualTexturePrimitivesVisible_ == visible) {
+        return;
+    }
+
+    virtualTexturePrimitivesVisible_ = visible;
+    MarkChanged();
+    onShowOptionChanged_.ExecuteIfBound();
+    onViewChanged_.ExecuteIfBound();
+}
+
 void EditorViewportView::SetOnShowOptionChanged(ShowOptionChangedHandler&& handler) noexcept {
     onShowOptionChanged_ = Move(handler);
 }
@@ -174,6 +185,7 @@ void EditorViewportView::UseDefaultShowFlags() noexcept {
     SetShowFlags(EditorViewportShowFlags::EditorDefaults());
     SetGridVisible(true);
     SetVolumeLightmapSamplesVisible(false);
+    SetVirtualTexturePrimitivesVisible(false);
 }
 
 Result<void> EditorViewportView::SetExposure(const EditorViewportExposure& exposure) noexcept {
@@ -265,6 +277,7 @@ bool EditorViewportView::FillView(render::ViewDesc& view, render::ViewId id,
     // 게임 view는 늘 이어서 갱신된다(Docs/Design/Renderer 51.6.2절 PP3).
     view.realtimeUpdate = IsRealtime() || !editorView;
     view.showVolumeLightmapSamples = volumeLightmapSamplesVisible_ && editorView;
+    view.showVirtualTexturePrimitives = virtualTexturePrimitivesVisible_ && editorView;
     if (editorView) {
         ApplyEditorViewportShowFlags(showFlags_, view);
     }

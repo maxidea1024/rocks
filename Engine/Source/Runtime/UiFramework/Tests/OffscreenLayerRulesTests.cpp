@@ -57,14 +57,21 @@ public:
         InvalidatePaint();
     }
 
+    void SetMaterial(SlotHandle material) noexcept {
+        material_ = material;
+        InvalidatePaint();
+    }
+
     Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override {
         PaintBox box{GetGeometry(), color_, layer};
         box.resource = texture_;
+        box.material = material_;
         return list.TryAddBox(box);
     }
 
 private:
     SlotHandle texture_{};
+    SlotHandle material_{};
     LinearColor color_ = RuleWhite;
 };
 
@@ -372,6 +379,35 @@ TEST(UiFramework_OffscreenLayerFollowsTextureContent) {
         bench.renderer.ReleaseTexture(scene.Value());
         bench.renderer.ReleaseTexture(other.Value());
     }
+}
+
+// 머티리얼이 읽는 텍스처의 내용이 바뀌어도 그 머티리얼을 그리는 무효화 레이어를 다시 그린다.
+TEST(UiFramework_OffscreenLayerFollowsMaterialTextureContent) {
+    RuleBench bench;
+    REQUIRE(bench.ready);
+    auto read = bench.renderer.CreateRenderTarget(4, 4, UiTextureSampling::Image);
+    auto other = bench.renderer.CreateRenderTarget(4, 4, UiTextureSampling::Image);
+    REQUIRE(read && other);
+    const UiTextureId slots[] = {read.Value()};
+    UiMaterialDesc desc;
+    desc.referencedTextureCount = 1;
+    desc.textures = Span<const UiTextureId>(slots, 1);
+    auto material = bench.renderer.CreateMaterial(desc);
+    REQUIRE(material);
+    bench.probe->SetMaterial(material.Value());
+    bench.layer->SetRenderRules(false, true);
+    bench.recorder.CaptureChangedContent(false);
+    CHECK(bench.Frame(0) == 1);
+
+    bench.renderer.NoteTextureContentChanged(other.Value());
+    bench.recorder.CaptureChangedContent(false);
+    CHECK(bench.Frame(1) == 0);
+    bench.renderer.NoteTextureContentChanged(read.Value());
+    bench.recorder.CaptureChangedContent(false);
+    CHECK(bench.Frame(2) == 1);
+    bench.recorder.CaptureChangedContent(false);
+    CHECK(bench.Frame(3) == 0);
+    bench.probe->SetMaterial({});
 }
 
 // 보이지 않던 내용 그림자를 켠 뒤에도 안쪽 레이어가 다시 그려지면 마스크가 따라 그려진다.

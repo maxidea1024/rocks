@@ -101,6 +101,9 @@
     "AssetKind.PrefabAsset": {
       "source": "Prefab"
     },
+    "AssetKind.RuntimeVirtualTexture": {
+      "source": "Runtime Virtual Texture"
+    },
     "AssetKind.Skeleton": {
       "source": "Skeleton"
     },

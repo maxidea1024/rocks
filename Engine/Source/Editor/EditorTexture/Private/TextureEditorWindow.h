@@ -43,8 +43,9 @@ struct TextureEditorWindowArgs {
 
 // 창을 열 때 켜는 채널이다(Docs/Design/TextureEditor.ko.md 1장 — UE InitTextureEditor): R·G·B는
 // 켜고, 알파는 압축이 알파를 버리지 않으면 켠다. 노멀 맵·회색조·변위·알파·거리장 글꼴은 알파에
-// 그림이 없거나 뜻이 달라 끈다.
-uint32 InitialTextureChannels(const Texture& texture) noexcept;
+// 그림이 없거나 뜻이 달라 끈다. render target도 끈다 — 장면을 담은 대상의 알파는 덮은 정도가
+// 아니라서 그림이 투명하게 보인다(UE도 같다).
+uint32 InitialTextureChannels(const Texture& texture, bool isRenderTarget) noexcept;
 
 // 텍스처 편집기 창 내용이다(Docs/Design/TextureEditor.ko.md 3장 — UE FTextureEditorToolkit). 독
 // 영역 하나에 Viewport(TexturePreviewPanel, 탭 줄 숨김)와 Details(Inspector 세부 + Texture Info

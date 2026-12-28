@@ -606,16 +606,18 @@ bool PostProcessAssetCache::ResolveTexture(const RenderSceneConnection& connecti
         return false;
     }
 
-    if (texture.state != TextureRenderState::Ready || texture.dimension != info.dimension) {
+    if (texture.state != TextureRenderState::Ready || texture.dimension != info.dimension ||
+        !ReadsAsFloat(texture)) {
         if (!use.reported) {
             use.reported = true;
             Log::Warning(LogPostProcessAssets,
                          "The {Label} {Asset} of a post process source cannot be used (state "
                          "{State}, error {Error}, texture dimension {Dimension}, required "
-                         "{Required}); the setting is skipped",
+                         "{Required}, format {Format}); the setting is skipped",
                          info.label, use.asset, TextureRenderStateName(texture.state),
                          ErrorCodeName(texture.error), static_cast<uint32>(texture.dimension),
-                         static_cast<uint32>(info.dimension));
+                         static_cast<uint32>(info.dimension),
+                         graphics::PixelFormatName(texture.format));
         }
 
         return false;

@@ -35,7 +35,7 @@ enum class IrScalar : uint8 {
 };
 
 // 텍스처 자원 종류다(UE MCT_Texture2D·TextureCube·Texture2DArray·TextureCubeArray·VolumeTexture·
-// TextureExternal·SparseVolumeTexture).
+// TextureExternal·SparseVolumeTexture·TextureVirtual).
 enum class IrTextureKind : uint8 {
     None = 0,
     Texture2D = 1,
@@ -45,11 +45,20 @@ enum class IrTextureKind : uint8 {
     Texture3D = 5,
     External = 6,
     // page table·tile 둘·packed 상수를 묶은 slot이다(6.14절 — 표본은 SparseVolume* 연산만 한다).
-    SparseVolumeTexture = 7
+    SparseVolumeTexture = 7,
+    // 페이지 테이블·layer·상수를 묶은 slot이다(Docs/Design/VirtualTexture 7.6절 — 읽기는
+    // VirtualTexture* 연산만 한다). 이 값을 내는 노드 핀은 없다.
+    RuntimeVirtualTexture = 8
 };
 
 // 마지막 텍스처 종류다(범위 검사).
-inline constexpr IrTextureKind LastIrTextureKind = IrTextureKind::SparseVolumeTexture;
+inline constexpr IrTextureKind LastIrTextureKind = IrTextureKind::RuntimeVirtualTexture;
+
+// 자원 여럿을 묶은 slot인가다. TextureSample과 Custom 인자는 자원 하나인 종류만 받는다.
+constexpr bool IsBundledIrTexture(IrTextureKind kind) noexcept {
+    return kind == IrTextureKind::SparseVolumeTexture ||
+           kind == IrTextureKind::RuntimeVirtualTexture;
+}
 
 struct IrType {
     IrScalar scalar = IrScalar::Float;

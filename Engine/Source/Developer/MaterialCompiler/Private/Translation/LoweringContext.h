@@ -15,6 +15,7 @@
 #include <MaterialCompiler/MaterialStaticLayerWeight.h>
 #include <MaterialCompiler/MaterialStaticParameterValue.h>
 #include <MaterialCompiler/MaterialSparseVolumeTextureFacts.h>
+#include <MaterialCompiler/MaterialVirtualTextureFacts.h>
 #include <MaterialCompiler/MaterialTextureFacts.h>
 #include <MaterialCompiler/MaterialTargetField.h>
 #include <MaterialCompiler/MaterialTranslationTarget.h>
@@ -214,6 +215,10 @@ public:
 
     // 번역 입력의 sparse volume texture 사실이다(6.14절 6항). 없으면 nullptr이다.
     const MaterialSparseVolumeTextureFacts* FindSparseVolumeTexture(Guid asset) const noexcept;
+
+    // 번역 입력의 런타임 가상 텍스처 사실이다(Docs/Design/VirtualTexture 7.6절). 없으면
+    // nullptr이다.
+    const MaterialVirtualTextureFacts* FindVirtualTexture(Guid asset) const noexcept;
 
     // 번역 입력의 원본 공급이다(없으면 nullptr).
     const MaterialSourceProvider* Sources() const noexcept;

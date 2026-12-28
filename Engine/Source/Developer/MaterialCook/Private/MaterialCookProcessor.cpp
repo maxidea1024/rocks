@@ -49,6 +49,7 @@
 #include <Material/SpecularProfile.generated.h>
 #include <Material/ToonProfile.generated.h>
 #include <Texture/SparseVolumeTexture.generated.h>
+#include <VirtualTextureTypes/RuntimeVirtualTexture.generated.h>
 #include <Texture/Texture.generated.h>
 #include <Base/InitializerList.h>
 #include <ShaderCore/ShaderType.h>
@@ -677,6 +678,7 @@ private:
         input.overridesLayers = OverridesLayers();
         input.layerWeights = LayerWeights();
         input.sparseVolumeTextures = sources_.SparseVolumeTextures();
+        input.virtualTextures = sources_.VirtualTextures();
         input.previewNode = viewedNode_;
         input.nodes = &catalog_.Nodes();
         material::MaterialTranslation translation(allocator_);
@@ -1199,8 +1201,9 @@ MaterialCookProcessor::ClassifyBuildDependency(const AssetIndexEntry& entry,
     }
 
     for (const TypeId referenced :
-         {TypeIdOf<Texture>(), TypeIdOf<SparseVolumeTexture>(), TypeIdOf<ParameterCollection>(),
-          TypeIdOf<SubsurfaceProfile>(), TypeIdOf<ToonProfile>(), TypeIdOf<SpecularProfile>()}) {
+         {TypeIdOf<Texture>(), TypeIdOf<SparseVolumeTexture>(), TypeIdOf<RuntimeVirtualTexture>(),
+          TypeIdOf<ParameterCollection>(), TypeIdOf<SubsurfaceProfile>(), TypeIdOf<ToonProfile>(),
+          TypeIdOf<SpecularProfile>()}) {
         if (type.Value().IsA(referenced)) {
             return CookDependencyRule::Follow;
         }

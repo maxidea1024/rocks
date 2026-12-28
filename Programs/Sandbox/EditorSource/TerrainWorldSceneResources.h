@@ -81,20 +81,32 @@ public:
         return true;
     }
 
-    rocks::Result<void> AcquireTexture(rocks::AssetId texture) noexcept override {
+    rocks::Result<void> AcquireTexture(const rocks::RenderTargetRef& texture) noexcept override {
         (void)texture;
         return rocks::Result<void>::Failure(rocks::ErrorCode::NotFound);
     }
 
-    void ReleaseTexture(rocks::AssetId texture) noexcept override {
+    void ReleaseTexture(const rocks::RenderTargetRef& texture) noexcept override {
         (void)texture;
     }
 
-    bool FindTexture(rocks::AssetId texture,
+    bool FindTexture(const rocks::RenderTargetRef& texture,
                      rocks::TextureRenderInfo& out) const noexcept override {
         (void)texture;
         (void)out;
         return false;
+    }
+
+    rocks::TextureRenderCache* RenderTargetCache() noexcept override {
+        return nullptr;
+    }
+
+    // 텍스처가 없으므로 바뀌는 내용도 읽을 것도 없다.
+    rocks::uint64 TextureContentEpoch() const noexcept override {
+        return 0;
+    }
+
+    void PostTextureReads() noexcept override {
     }
 
     rocks::Result<void> AcquireSparseVolumeTexture(rocks::AssetId svt) noexcept override {

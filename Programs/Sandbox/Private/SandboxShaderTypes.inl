@@ -97,6 +97,24 @@ SANDBOX_COMPUTE(TextureViewReduceCS, "TextureView.rsf", "ReduceCS")
 SANDBOX_PIXEL(TextureViewLevelPS, "TextureView.rsf", "LevelPS")
 SANDBOX_PIXEL(TextureViewLayerPS, "TextureView.rsf", "LayerPS")
 
+SANDBOX_PIXEL(TextureCopyRegionLevelPS, "TextureCopyRegion.rsf", "LevelPS")
+
+SANDBOX_PIXEL(VirtualTexturePatternPS, "VirtualTexturePattern.rsf", "PatternPS")
+SANDBOX_PIXEL(VirtualTextureReadPS, "VirtualTextureRead.rsf", "ReadPS")
+SANDBOX_PIXEL_REQUIRES(VirtualTextureFeedbackPS, "VirtualTextureRead.rsf", "FeedbackPS",
+                       ::rocks::shader::ShaderFeaturePixelStorage)
+
+SANDBOX_COMPUTE(BlockCompressionBc1CS, "BlockCompression.rsf", "Bc1CS")
+SANDBOX_COMPUTE(BlockCompressionBc3CS, "BlockCompression.rsf", "Bc3CS")
+SANDBOX_COMPUTE(BlockCompressionBc3YCoCgCS, "BlockCompression.rsf", "Bc3YCoCgCS")
+SANDBOX_COMPUTE(BlockCompressionBc4CS, "BlockCompression.rsf", "Bc4CS")
+SANDBOX_COMPUTE(BlockCompressionBc5CS, "BlockCompression.rsf", "Bc5CS")
+SANDBOX_COMPUTE(BlockCompressionEtc2RgbCS, "BlockCompression.rsf", "Etc2RgbCS")
+SANDBOX_COMPUTE(BlockCompressionEtc2RgbaCS, "BlockCompression.rsf", "Etc2RgbaCS")
+SANDBOX_COMPUTE(BlockCompressionEtc2YCoCgCS, "BlockCompression.rsf", "Etc2YCoCgCS")
+SANDBOX_COMPUTE(BlockCompressionEacR11CS, "BlockCompression.rsf", "EacR11CS")
+SANDBOX_COMPUTE(BlockCompressionEacRg11CS, "BlockCompression.rsf", "EacRg11CS")
+
 SANDBOX_VERTEX(VertexFloatVS, "Vertex.rsf", "FloatVS")
 SANDBOX_VERTEX(VertexIntVS, "Vertex.rsf", "IntVS")
 SANDBOX_VERTEX(VertexUintVS, "Vertex.rsf", "UintVS")

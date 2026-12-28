@@ -3603,6 +3603,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::world_fixture::InspectorProbeHidingComponent",
+      "id": "c6d1e7365d934d8db7c0553d25df55bb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::world_fixture::InspectorProbeMode",
       "id": "924c21a4d0eb4a71b5f37507c8537e2b",
       "aliases": [],

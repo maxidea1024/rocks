@@ -4,6 +4,7 @@
 #include <Renderer/DecalRendering.h>
 #include <Renderer/ReflectionCapture.h>
 #include <Renderer/RenderView.h>
+#include <Renderer/RendererDecalConstants.h>
 #include <RendererShaders/RendererShaderTypes.h>
 #include <TestSupport/Test.h>
 
@@ -624,6 +625,18 @@ TEST(DecalRendering_ShaderTypeStagesMatchDesc) {
                   !DecalEmissivePassNeeded(traits) && !DecalAmbientOcclusionPassNeeded(traits));
         }
     }
+}
+
+// 겹친 데칼은 번호로 가상 텍스처의 피드백을 적을 칸을 나눈다(Docs/Design/VirtualTexture 7.8절).
+TEST(DecalRendering_ConstantsCarryTheDecalNumber) {
+    ViewDecal decal;
+    decal.id = RenderDecalId{SlotHandle{41, 3}};
+    decal.fadeAlpha = 0.5f;
+    decal.lifetimeAlpha = 0.25f;
+    decal.transforms.decalToTranslatedWorld = Mat4d::Identity();
+    const DecalConstants constants = MakeDecalConstants(decal, RenderView{});
+    CHECK(constants.decalParams.x == 0.5f && constants.decalParams.y == 0.25f);
+    CHECK(constants.decalParams.z == 41.0f);
 }
 
 } // namespace decal_rendering_tests_file
