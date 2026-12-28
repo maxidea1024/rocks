@@ -178,6 +178,50 @@ TEST(MotionWarp_DisabledWindowsStayOffUntilTheyEnd) {
     CHECK(scene.events.IsDone() && step.state.phase == MotionWarpWindowPhase::Waiting);
 }
 
+// 구간이 움직임을 정했는지를 알린다. 꺼진 구간은 범위가 여럿이어도, 벗어났다가 다시 들어와 켜지지
+// 않았으면 정하지 않는다.
+TEST(MotionWarp_ReportsWhetherWindowsChangedTheMotion) {
+    SystemAllocator allocator;
+    const MotionWarpEventSettings settings = MoveSettings(allocator);
+    const RootMotionScaleEventSettings scale;
+    const auto changes = [&](float begin, float end, auto&& prepare) noexcept {
+        Scene scene;
+        AddWalk(scene.animation);
+        MotionWarpStep& step = scene.AddWindow(0.2f, 0.6f, settings, Vec3d(200.0, 0.0, 0.0));
+        prepare(step);
+        (void)scene.Play(begin, end);
+        return step.changesMotion;
+    };
+    const auto keep = [](MotionWarpStep&) noexcept {};
+    CHECK(changes(0.1f, 0.3f, keep) && changes(0.3f, 0.4f, keep) && changes(0.1f, 0.7f, keep));
+    CHECK(!changes(0.0f, 0.2f, keep) && !changes(0.6f, 0.7f, keep) && !changes(0.5f, 0.3f, keep));
+    CHECK(!changes(0.1f, 0.3f, [](MotionWarpStep& step) noexcept { step.target.exists = false; }));
+    CHECK(!changes(0.1f, 0.3f, [](MotionWarpStep& step) noexcept {
+        step.target.mode = MotionWarpTargetMode::KeepAnimation;
+    }));
+    CHECK(changes(0.1f, 0.3f, [](MotionWarpStep& step) noexcept {
+        step.target.mode = MotionWarpTargetMode::Hold;
+    }));
+    CHECK(changes(0.1f, 0.3f, [&](MotionWarpStep& step) noexcept {
+        step.window.warp = nullptr;
+        step.window.scale = &scale;
+    }));
+
+    Scene scene;
+    AddWalk(scene.animation);
+    MotionWarpStep& step = scene.AddWindow(0.2f, 0.6f, settings, Vec3d(200.0, 0.0, 0.0));
+    (void)scene.Play(0.0f, 0.3f);
+    CHECK(step.changesMotion);
+    DisableMotionWarpWindow(scene.Steps(), 0, scene.events);
+    // 구간 안에서 자리만 옮긴 두 범위다.
+    const AnimationCompositionRange inside[] = {Range(0.3f, 0.4f), Range(0.45f, 0.5f)};
+    (void)scene.PlayRanges(Span<const AnimationCompositionRange>(inside));
+    CHECK(!step.changesMotion && step.state.phase == MotionWarpWindowPhase::Disabled);
+    const AnimationCompositionRange again[] = {Range(0.5f, 0.7f), Range(0.1f, 0.4f)};
+    (void)scene.PlayRanges(Span<const AnimationCompositionRange>(again));
+    CHECK(step.changesMotion && step.state.phase == MotionWarpWindowPhase::Active);
+}
+
 TEST(MotionWarp_TargetsComeGoAndPause) {
     SystemAllocator allocator;
     MotionWarpEventSettings settings(allocator);

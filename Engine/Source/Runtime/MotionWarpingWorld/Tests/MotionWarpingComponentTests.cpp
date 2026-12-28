@@ -169,8 +169,10 @@ TEST(MotionWarpingComponent_ScaleWindow) {
         REQUIRE(scene.ready && scene.Apply(Attack, scene.Travel(Forward, {{""}})) &&
                 !scene.Play(Attack).IsNull());
         scene.Run(StepsToEnd);
+        // 모두 섞는 방식은 블렌드 인 중인 첫 프레임의 움직임이 반이다.
+        const double faded = mode == Mode::Everything ? StepSeconds * 0.5 : 0.0;
         CHECK(IsNear(scene.Location(),
-                     Vec3d(Speed * (WindowEnd + (WindowEnd - WindowStart)), 0.0, 0.0)));
+                     Vec3d(Speed * (WindowEnd + (WindowEnd - WindowStart) - faded), 0.0, 0.0)));
     }
 }
 

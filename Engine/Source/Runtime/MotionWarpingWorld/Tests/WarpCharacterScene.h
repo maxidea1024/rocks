@@ -205,13 +205,13 @@ struct WarpCharacterScene {
                    reference.TryAssign(CompositionAsset, {});
         bool isPlaying = false;
         return isFilled &&
-               WithMesh(
-                   character,
-                   [&](SkeletalMeshComponent& c) noexcept {
-                       isPlaying =
-                           c.PlayAnimationComposition(reference).IsOk() &&
-                           c.ApplyLoadedAnimationComposition(CompositionAsset, made.Value()).IsOk();
-                   }) &&
+               WithMesh(character,
+                        [&](SkeletalMeshComponent& c) noexcept {
+                            isPlaying =
+                                c.ApplyLoadedAnimationComposition(CompositionAsset, made.Value())
+                                    .IsOk() &&
+                                c.PlayAnimationComposition(reference).IsOk();
+                        }) &&
                isPlaying;
     }
 

@@ -1,4 +1,3 @@
-#include "../Private/MotionWarpingSettings.h"
 #include "MotionWarpingScene.h"
 
 #include <Base/Compiler.h>
@@ -35,8 +34,7 @@ struct DrawScene : WarpScene {
     explicit DrawScene(bool draws = true) noexcept {
         const WorldSubsystemType subsystems[] = {LineBatchSubsystem::Type(),
                                                  DebugTextSubsystem::Type()};
-        ready = ready && settings.ready && RegisterMotionWarpingSettings(*settings.context) &&
-                settings.context->CompleteStartup() && settings.context->Sync() &&
+        ready = ready && settings.context->CompleteStartup() && settings.context->Sync() &&
                 StartWorld([&](WorldDesc& desc) noexcept { desc.subsystems = subsystems; }) &&
                 Warping([&](MotionWarpingComponent& c) noexcept { c.SetDrawsWarps(draws); });
     }
@@ -57,7 +55,9 @@ struct DrawScene : WarpScene {
     }
 
     bool Console(StringView line) noexcept {
-        return settings.context->ExecuteConsoleLine(line, {}).IsOk() &&
+        // 모르는 이름과 거부한 값도 성공으로 돌아온다.
+        const auto executed = settings.context->ExecuteConsoleLine(line, {});
+        return executed && executed.Value() == config::ConsoleLineResult::Queued &&
                settings.context->Sync().IsOk();
     }
 
@@ -106,8 +106,18 @@ Vec3d AlongX(double x) noexcept {
     return Vec3d(x, 0.0, 0.0);
 }
 
-// 끄면 애니메이션 그대로 움직이고 알림도 없다. 구간 안에서 껐다 켜면 남은 부분에서 맞춘다.
+// 끄면 애니메이션 그대로 움직이고 알림도 없다. 구간 안에서 껐다 켜면 남은 부분에서 맞춘다. 출시
+// 빌드에는 치트 변수가 없으므로 끌 수 없다.
 TEST(MotionWarpingDraw_EnabledVariable) {
+    if constexpr (IsReleaseBuild) {
+        DrawScene scene;
+        REQUIRE(scene.ready && !scene.Console("motion_warping.enabled false"));
+        REQUIRE(scene.SetTarget("Ledge", Ledge) && scene.Start());
+        scene.Run(StepsToEnd);
+        CHECK(IsNear(scene.Location(), Ledge));
+        return;
+    }
+
     DrawScene off;
     REQUIRE(off.ready && off.Console("motion_warping.enabled false"));
     REQUIRE(off.SetTarget("Ledge", Ledge) && off.Start());
@@ -159,6 +169,13 @@ TEST(MotionWarpingDraw_PathAndTarget) {
     CHECK(scene.HasLine(Ledge, Ledge + Vec3d(0.0, 0.0, 20.0), Color::Blue()));
     CHECK(scene.Lines().Size() == 2 * LinesPerStep + LinesPerTarget);
     CHECK(scene.ShowsDistance((Ledge - second).Length()));
+
+    // World가 멈춘 동안에는 목표도 그대로 보인다.
+    scene.Current().Clock().SetPaused(true);
+    scene.Run(ExpirySteps);
+    CHECK(scene.Lines().Size() == 2 * LinesPerStep + LinesPerTarget);
+    CHECK(scene.ShowsDistance((Ledge - second).Length()));
+    scene.Current().Clock().SetPaused(false);
 
     // 구간을 벗어나면 목표는 바로 사라지고 길만 남는다.
     scene.Run(StepsToEnd - StepsToMiddle);
@@ -236,6 +253,14 @@ TEST(MotionWarpingDraw_TargetTexts) {
     CHECK(missing.Shows("Warp windows without a target: Ledge", missing.Location(), Color::Red()));
     CHECK(missing.Lines().Size() == 2 * LinesPerStep);
 
+    DrawScene several;
+    REQUIRE(several.ready &&
+            several.Apply(Attack, several.Travel(Forward, {{"Ledge"}, {"Door"}})) &&
+            !several.Play(Attack).IsNull());
+    several.Run(StepsToMiddle);
+    CHECK(several.Shows("Warp windows without a target: Ledge, Door", several.Location(),
+                        Color::Red()));
+
     DrawScene held;
     MotionWarpTarget target;
     target.name = held.N("Ledge");
@@ -265,6 +290,28 @@ TEST(MotionWarpingDraw_TargetTexts) {
     Vec3d left = Ledge - flat.Location();
     left.z = 0.0;
     CHECK(flat.ShowsDistance(left.Length()));
+}
+
+// 모두 섞는 방식이면 이번에 전체를 대신한 재생의 목표만 보인다. 먼저 맞추던 재생의 구간은 끝나지
+// 않았지만 쓰지 않는다.
+TEST(MotionWarpingDraw_ReplacedPlayback) {
+    DrawScene scene;
+    REQUIRE(scene.ready);
+    scene.SetMode(Mode::Everything);
+    REQUIRE(scene.PlayMovingClip() &&
+            scene.Apply(Attack, scene.Travel(Forward, {{"Door", WindowStart, 1.5f}})) &&
+            scene.Apply(Wave, scene.Travel(Forward, {{"Ledge"}}, "Face", "Mouth")) &&
+            scene.SetTarget("Ledge", Ledge) && scene.SetTarget("Door", Vec3d(-60.0, 80.0, 0.0)));
+    const auto showsOnly = [&](StringView name) noexcept {
+        const DebugTextBatch& batch = scene.Texts();
+        return batch.Labels().Size() == 1 && batch.TextOf(batch.Labels()[0]).StartsWith(name);
+    };
+    REQUIRE(!scene.Play(Attack).IsNull());
+    scene.Run(StepsToMiddle);
+    CHECK(showsOnly("Door: "));
+    REQUIRE(!scene.Play(Wave).IsNull());
+    scene.Run(StepsToMiddle);
+    CHECK(showsOnly("Ledge: "));
 }
 
 // 구간을 끄거나 메시가 사라지면 목표도 사라진다.

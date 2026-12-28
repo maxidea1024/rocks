@@ -177,9 +177,9 @@ public abstract class TestsModule : ModuleRules
         // CompositionDataTestSupport.h: the window tests read their settings from cooked compositions (Docs/Design/MotionWarping section 4.7).
         ["MotionWarping"] = ["AnimationTestFixtures", "AssetTestFixtures", "ContentHashing", "Mesh", "ModuleLoader"],
         // The component tests move meshes with the scenes of the WorldIntegration tests and characters with the scene of the Gameplay tests, and
-        // set targets from a Sparks script.
-        ["MotionWarpingWorld"] = ["Ai", "AssetTestFixtures", "Config", "ConfigTestFixtures", "ContentHashing", "Engine", "EngineAssets", "Gameplay",
-            "Mesh", "Navigation", "ObjectSerialization", "Physics", "ReflectionTestFixtures", "ScriptRuntime", "ScriptWorld", "SparksCompiler",
+        // set targets from a Sparks script. The load tests read cooked compositions.
+        ["MotionWarpingWorld"] = ["Ai", "AnimationGraph", "AssetRuntime", "AssetTestFixtures", "Config", "ConfigTestFixtures", "ContentHashing",
+            "CurveAssets", "Engine", "EngineAssets", "Gameplay", "Mesh", "Navigation", "ObjectSerialization", "Physics", "ReflectionTestFixtures", "ScriptRuntime", "ScriptWorld", "SparksCompiler",
             "SparksTestHost"],
         // The StateTree compile tests (Docs/Design/StateTree section 3.10) build trees from the fixture nodes and round trip the asset package.
         // The trace tests (section 14.9) read the recorded runs back with StateTreeDebug.
@@ -794,6 +794,7 @@ public abstract class TestsModule : ModuleRules
         ["PoseRetargetTools"] = ["AssetRuntime"],
         ["PoseRetargetCommandlets"] = ["AssetRuntime"],
         ["WorldIntegration"] = ["AssetRuntime"],
+        ["MotionWarpingWorld"] = ["AssetRuntime"],
         ["ProceduralMesh"] = ["AssetRuntime", "Navigation"],
         ["DynamicMeshFramework"] = ["ProceduralMesh"],
         ["StaticLightingWorld"] = ["AssetRuntime"],

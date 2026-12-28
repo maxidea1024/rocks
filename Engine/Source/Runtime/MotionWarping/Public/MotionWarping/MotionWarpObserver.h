@@ -9,6 +9,7 @@ namespace rocks {
 // 부르므로 받은 것을 적어 두고, 게임의 처리기는 계산이 끝난 뒤에 부른다.
 class MotionWarpObserver {
 public:
+    // 구간의 단계는 이미 정해져 있다.
     virtual void OnWindowBegan(uint32 step) noexcept = 0;
     virtual void OnWindowEnded(uint32 step, MotionWarpWindowEnd reason) noexcept = 0;
     // 기준점으로 쓸 본이 스켈레톤에 없다. root를 기준점으로 쓴다.

@@ -1,11 +1,14 @@
 #pragma once
 
 #include "../../WorldIntegration/Tests/RootMotionRig.h"
+#include "../Private/MotionWarpingSettings.h"
 #include "WarpNoticeRecorder.h"
 
 #include <MotionWarping/MotionWarpEventSettings.generated.h>
 #include <MotionWarping/RootMotionScaleEventSettings.generated.h>
 #include <MotionWarpingWorld/MotionWarpingWorldModule.h>
+#include <World/WorldSettings.generated.h>
+#include <World/WorldSettings.h>
 
 #include <Base/InitializerList.h>
 
@@ -44,7 +47,9 @@ struct Runner {
 
 struct WarpScene : MotionRig {
     WarpScene() noexcept : notices(fixture.allocator) {
-        ready = ready && RegisterMotionWarpingWorldTypes(fixture.modules) &&
+        // Rig가 이 스레드에 설정을 묶으므로 컴포넌트가 읽는 변수도 있어야 한다.
+        ready = ready && settings.ready && RegisterMotionWarpingWorldTypes(fixture.modules) &&
+                RegisterMotionWarpingSettings(*settings.context) && settings.context->Sync() &&
                 StartWorld([](WorldDesc&) noexcept {});
     }
 
@@ -247,7 +252,13 @@ struct WarpScene : MotionRig {
         edit(desc);
         auto made = UniquePtr<World>::TryMake(fixture.allocator, fixture.worldAllocator,
                                               fixture.types, desc);
-        if (!made || !made.Value()->Initialize() || !made.Value()->BeginPlay()) {
+        // World는 한 프레임을 0.4초까지만 진행한다.
+        constexpr double LongestFrame = 2.0;
+        if (!made || !made.Value()->Initialize() ||
+            !made.Value()->WithWorldSettings<WorldSettings>([](WorldSettings& value) noexcept {
+                value.maxUndilatedFrameTime = LongestFrame;
+            }) ||
+            !made.Value()->BeginPlay()) {
             return false;
         }
 

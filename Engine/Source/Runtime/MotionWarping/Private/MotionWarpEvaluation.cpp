@@ -164,14 +164,18 @@ private:
             return;
         }
 
-        if (before == MotionWarpWindowPhase::Waiting) {
-            observer_.OnWindowBegan(index);
+        const bool isStarting = before == MotionWarpWindowPhase::Waiting;
+        if (isStarting) {
             step.state = MotionWarpWindowState();
             step.state.startedAt = time;
             step.state.pointInRoot = FindPointInRoot(index);
         }
 
         step.state.phase = PhaseOf(step);
+        if (isStarting) {
+            observer_.OnWindowBegan(index);
+        }
+
         if (step.state.phase != MotionWarpWindowPhase::Active || step.window.warp == nullptr) {
             return;
         }
@@ -266,6 +270,7 @@ private:
             if (step.window.warp == nullptr) {
                 if (step.state.phase == MotionWarpWindowPhase::Active) {
                     result.translation = result.translation * step.window.scale->scale;
+                    step.changesMotion = true;
                 }
 
                 continue;
@@ -275,6 +280,7 @@ private:
             if (step.state.phase == MotionWarpWindowPhase::Paused &&
                 step.target.mode == MotionWarpTargetMode::Hold) {
                 result.translation = settings.warpTranslation ? Vec3() : result.translation;
+                step.changesMotion = true;
                 continue;
             }
 
@@ -282,6 +288,7 @@ private:
                 continue;
             }
 
+            step.changesMotion = true;
             step.goal =
                 FindMotionWarpGoal(step, input_, frame_, TurnBetween(begin, step.window.end));
             if (settings.warpTranslation) {
@@ -311,6 +318,7 @@ Transform3f WarpRootMotion(const MotionWarpInput& input, Span<MotionWarpStep> st
                            MotionWarpObserver& observer) noexcept {
     for (MotionWarpStep& step : steps) {
         step.goal.Reset();
+        step.changesMotion = false;
         ROCKS_ASSERT(!step.target.exists ||
                      (step.target.location.IsFinite() && step.target.rotation.IsFinite()));
         ROCKS_ASSERT(step.window.start < step.window.end);

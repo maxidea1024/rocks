@@ -374,7 +374,9 @@ bool MotionWarpingComponent::SettlePlayback(detail::MotionWarpPlayback& playback
 
             // 이동이 멈춰 있으면 메시가 프레임마다 앞의 움직임을 버리고 새것을 갖는다. 두
             // 번째부터는 기다리지 않는다.
-            view.isPending = mesh.HasPendingRootMotion() && !playback.isWaitingForMove;
+            const bool hasPending = mesh.HasPendingRootMotion();
+            playback.isWaitingForMove = playback.isWaitingForMove && hasPending;
+            view.isPending = hasPending && !playback.isWaitingForMove;
             const auto status = mesh.FindAnimationComposition(playback.handle);
             if (status) {
                 view.exists = true;

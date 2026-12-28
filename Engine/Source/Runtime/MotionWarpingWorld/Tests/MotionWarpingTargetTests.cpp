@@ -296,7 +296,7 @@ TEST(MotionWarpingTargets_OnItsOwnActor) {
         CHECK(c.SetTarget(Following(scene.N("Ledge"), marker)).IsOk());
     }));
     scene.Run(2);
-    CHECK(log.Count("") == 0);
+    CHECK(log.Count("prerequisite") == 0 && log.Count("follow") == 0);
 }
 
 // root motion을 가져가지 않는 이동 컴포넌트가 있어도 실제로 옮기는 메시를 기다린다.

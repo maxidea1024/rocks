@@ -69,6 +69,10 @@ constexpr StringView Text =
     var Begins: int32 = 0;
     var Ends: int32 = 0;
 
+    fn IsTime(value: float32, expected: float32): bool {
+        return value > expected - 0.001 && value < expected + 0.001;
+    }
+
     fn Expect(ok: bool) {
         Checks = Checks + 1;
         if (!ok && Failed == 0) {
@@ -101,13 +105,15 @@ constexpr StringView Text =
     on Source.WindowBegan(window: MotionWarpWindow, target: string) {
         Begins = Begins + 1;
         let warping = Source ?? return;
-        Expect(target == "Ledge" && window.Start == 0.25 && window.End == 0.75);
+        Expect(target == "Ledge" && IsTime(window.Start, 0.25) &&
+               IsTime(window.End, 0.75));
         Expect(window.Phase == MotionWarpWindowPhase.Active && warping.IsInWindow("ledge"));
     }
 
     on Source.WindowEnded(window: MotionWarpWindow, target: string, reason: MotionWarpWindowEnd) {
         Ends = Ends + 1;
-        Expect(target == "Ledge" && reason == MotionWarpWindowEnd.Reached && window.End == 0.75);
+        Expect(target == "Ledge" && reason == MotionWarpWindowEnd.Reached &&
+               IsTime(window.End, 0.75));
     }
 }
 

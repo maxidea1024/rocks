@@ -99,6 +99,7 @@ struct AnimationScene {
         segment.length = static_cast<double>(loops);
         AnimationCompositionTrack track(allocator);
         track.length = segment.length;
+        track.additiveType = EditClip(clip).additiveType;
         data.length = static_cast<float>(loops);
         data.hasRootMotion = EditClip(clip).rootMotion.enable;
         PoseSkeletonReport poseReport(allocator);
@@ -152,10 +153,10 @@ TEST(MotionWarpCompositionAnimation_RootAndBones) {
             // arm은 root 본에서 10만큼 앞이고, root 본은 기준 회전만큼 더 돌아 있다.
             const auto arm = animation.BoneTransform(scene.N("arm"), time);
             REQUIRE(arm);
-            const Vec3 expected = Vec3(100.0f * time, 0.0f, 0.0f) +
-                                  Yaw(ReferenceYaw + 90.0f * time).RotateVector(Reach);
-            CHECK(NearPoint(arm->translation, expected) &&
-                  SameTurn(arm->rotation, Yaw(ReferenceYaw + 90.0f * time)));
+            // 키 사이의 회전은 각도가 아니라 quaternion을 고르게 섞은 것이다.
+            const Quat turned = root.rotation * Yaw(ReferenceYaw);
+            const Vec3 expected = Vec3(100.0f * time, 0.0f, 0.0f) + turned.RotateVector(Reach);
+            CHECK(NearPoint(arm->translation, expected) && SameTurn(arm->rotation, turned));
         }
 
         CHECK(!animation.BoneTransform(scene.N("tail"), 0.5f) &&
@@ -163,7 +164,8 @@ TEST(MotionWarpCompositionAnimation_RootAndBones) {
     }
 }
 
-// 가산 클립도 본은 메시가 따라가는 root에서 같은 자리에 있다.
+// 가산 클립도 본은 메시가 따라가는 root에서 같은 자리에 있다. 가산 클립의 root는 기준 자세와의
+// 차이라, 움직임이 기준 자세의 회전만큼 돌아 있다(UE ExtractRootMotionFromRange와 같다).
 TEST(MotionWarpCompositionAnimation_AdditiveBones) {
     for (const bool isAdditive : {false, true}) {
         AnimationScene scene;
@@ -178,7 +180,9 @@ TEST(MotionWarpCompositionAnimation_AdditiveBones) {
         const MotionWarpCompositionAnimation animation = scene.Animation();
         for (const float time : {0.25f, 0.5f, 1.0f}) {
             const Transform3f motion = animation.ExtractMotion(0.0f, time);
-            CHECK(NearPoint(motion.translation, Vec3(100.0f * time, 0.0f, 0.0f)) &&
+            const Vec3 straight(100.0f * time, 0.0f, 0.0f);
+            const Vec3 travel = isAdditive ? Yaw(ReferenceYaw).RotateVector(straight) : straight;
+            CHECK(NearPoint(motion.translation, travel) &&
                   SameTurn(motion.rotation, Yaw(90.0f * time)));
             const auto arm = animation.BoneTransform(scene.N("arm"), time);
             REQUIRE(arm);

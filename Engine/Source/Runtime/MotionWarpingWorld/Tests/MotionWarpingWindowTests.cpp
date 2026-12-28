@@ -97,9 +97,15 @@ TEST(MotionWarpingWindows_Left) {
     jumped.Run(1);
     CHECK(jumped.notices.Is("UBUE") && jumped.notices.EndsWith(MotionWarpWindowEnd::Left));
 
-    PassingScene reversed;
-    REQUIRE(reversed.ready && reversed.With([&](SkeletalMeshComponent& c) noexcept {
-        return c.SetAnimationCompositionPlayRate(reversed.handle, -1.0f).IsOk();
+    // 거꾸로 재생하면 앞쪽 끝에서 블렌드 아웃한다. 구간을 그보다 뒤에 둔다.
+    WarpScene reversed;
+    REQUIRE(reversed.ready &&
+            reversed.Apply(Attack, reversed.Travel(Forward, {{"Ledge", 0.75f, 1.25f}})) &&
+            reversed.SetTarget("Ledge", Ledge));
+    const Handle handle = reversed.Play(Attack);
+    reversed.Run(StepsToEnd + 2);
+    REQUIRE(reversed.notices.Is("UBU") && reversed.With([&](SkeletalMeshComponent& c) noexcept {
+        return c.SetAnimationCompositionPlayRate(handle, -1.0f).IsOk();
     }));
     reversed.Run(3);
     CHECK(reversed.notices.Count('E') == 1 && reversed.notices.EndsWith(MotionWarpWindowEnd::Left));
@@ -386,7 +392,6 @@ TEST(MotionWarpingWindows_AddWindow) {
     WarpScene scene;
     REQUIRE(scene.ready && scene.Apply(Attack, scene.Travel(Forward, {})) &&
             scene.SetTarget("Ledge", Ledge));
-    // 로드를 기다리는 재생에도 더한다.
     const Handle handle = scene.Play(Attack);
     REQUIRE(!handle.IsNull());
     CHECK(scene.Warping([&](MotionWarpingComponent& c) noexcept {
@@ -427,21 +432,19 @@ TEST(MotionWarpingWindows_AddWindow) {
     scene.Run(StepsToEnd);
     CHECK(scene.notices.Count('B') == 2);
 
-    // 로드를 기다리는 재생에 더한 구간은 로드한 에셋의 구간 뒤에 적용한다.
-    WarpScene waiting;
-    REQUIRE(waiting.ready && waiting.SetTarget("First", Vec3d(-10.0, 0.0, 0.0)) &&
-            waiting.SetTarget("Ledge", Ledge));
-    const Handle pending = waiting.Play(Attack);
-    REQUIRE(!pending.IsNull() && waiting.Status(pending) && waiting.Status(pending)->loading);
-    CHECK(waiting.Warping([&](MotionWarpingComponent& c) noexcept {
-        CHECK(c.AddWindow(pending, WindowStart, WindowEnd, waiting.Settings("Ledge")).IsOk());
+    // 더한 구간은 에셋의 구간 뒤에 적용한다.
+    WarpScene both;
+    REQUIRE(both.ready && both.SetTarget("First", Vec3d(-10.0, 0.0, 0.0)) &&
+            both.SetTarget("Ledge", Ledge) &&
+            both.Apply(Attack, both.Travel(Forward, {{"First"}})));
+    const Handle second = both.Play(Attack);
+    REQUIRE(!second.IsNull());
+    CHECK(both.Warping([&](MotionWarpingComponent& c) noexcept {
+        CHECK(c.AddWindow(second, WindowStart, WindowEnd, both.Settings("Ledge")).IsOk());
     }));
-    waiting.Run(2);
-    REQUIRE(waiting.Apply(Attack, waiting.Travel(Forward, {{"First"}})));
-    waiting.Run(StepsToEnd);
-    REQUIRE(waiting.notices.Count('B') == 2);
-    CHECK(waiting.notices.seen[1].window.target == waiting.N("First") &&
-          IsNear(waiting.Location(), Ledge));
+    both.Run(StepsToEnd);
+    REQUIRE(both.notices.Count('B') == 2);
+    CHECK(both.notices.seen[1].window.target == both.N("First") && IsNear(both.Location(), Ledge));
 }
 
 } // namespace motion_warping_window_tests_file

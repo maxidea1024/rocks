@@ -765,7 +765,8 @@ TEST(CharacterMovementRootMotion_ModifierHandler) {
                                                               value.velocity = &lastVelocity;
                                                               value.movement = rig.movement;
                                                           }));
-        rig.fixture.Frames(3);
+        // 멈춘 뒤에는 남은 속도로 미끄러지므로 한 프레임만 본다.
+        rig.fixture.Frames(destroys ? 3 : 1);
         if (destroys) {
             CHECK(!world.With<Character>(rig.character, [](Character&) noexcept {}));
             CHECK(NearVector(lastLocation, rig.origin, Tolerance) &&

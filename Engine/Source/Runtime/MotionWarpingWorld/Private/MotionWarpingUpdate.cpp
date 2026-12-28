@@ -51,19 +51,6 @@ bool FitsMesh(const AnimationCompositionRootMotionSource& source,
     return mesh != nullptr && !clips.IsEmpty() && clips[0].BoneCount() == mesh->bones.BoneCount();
 }
 
-// 움직임을 바꾸는 구간인지다. 목표가 없거나 애니메이션을 따르는 구간은 바꾸지 않는다. 꺼진 구간은
-// 범위가 여럿이면 벗어났다가 다시 들어와 켜질 수 있다.
-bool ChangesMotion(const MotionWarpStep& step,
-                   Span<const AnimationCompositionRange> ranges) noexcept {
-    if ((step.state.phase == MotionWarpWindowPhase::Disabled && ranges.Size() == 1) ||
-        !PassesMotionWarpWindow(step.window, ranges)) {
-        return false;
-    }
-
-    return step.window.scale != nullptr ||
-           (step.target.exists && step.target.mode != MotionWarpTargetMode::KeepAnimation);
-}
-
 } // namespace motion_warping_update
 
 bool MotionWarpingComponent::CopyAdvance(ObjectHandle mesh) noexcept {
@@ -279,12 +266,6 @@ Transform3f MotionWarpingComponent::WarpAdvance(const RootMotionModifierContext&
                 SettleMotionWarpWindows(playback->steps.View(), source.ranges, recorder);
             } else {
                 ReadTargetsForWindows(*playback);
-                bool isSourceChanged = false;
-                for (const MotionWarpStep& step : playback->steps) {
-                    isSourceChanged = isSourceChanged ||
-                                      motion_warping_update::ChangesMotion(step, source.ranges);
-                }
-
                 const MotionWarpCompositionAnimation animation(advance.shared->bones, *source.data,
                                                                *source.binding, playback->motionEnd,
                                                                state_->boneScratch);
@@ -294,6 +275,11 @@ Transform3f MotionWarpingComponent::WarpAdvance(const RootMotionModifierContext&
                 input.appliesHeight = context.appliesHeight;
                 input.translationScale = context.translationScale;
                 const Transform3f warped = WarpRootMotion(input, playback->steps.View(), recorder);
+                bool isSourceChanged = false;
+                for (const MotionWarpStep& step : playback->steps) {
+                    isSourceChanged = isSourceChanged || step.changesMotion;
+                }
+
                 motion = isSourceChanged ? warped : motion;
                 isChanged = isChanged || isSourceChanged;
             }
@@ -340,9 +326,13 @@ bool MotionWarpingComponent::IsAnyWindowOpen() noexcept {
 }
 
 void MotionWarpingComponent::DrawTargets(const RootMotionModifierContext& context) noexcept {
-    for (const AnimationCompositionRootMotionSource& source : state_->advance.sources.View()) {
+    const detail::MotionWarpAdvance& advance = state_->advance;
+    for (const AnimationCompositionRootMotionSource& source : advance.sources.View()) {
         const detail::MotionWarpPlayback* const playback = FindPlayback(source.handle);
-        if (playback == nullptr) {
+        // 대신한 재생이 따로 있으면 다른 재생은 이번에 맞추지 않았다.
+        const bool isUsed =
+            advance.mode != RootMotionMode::Everything || source.handle == advance.replacing;
+        if (playback == nullptr || !isUsed) {
             continue;
         }
 
