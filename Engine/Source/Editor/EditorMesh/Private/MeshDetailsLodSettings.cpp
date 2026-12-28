@@ -32,6 +32,7 @@
 #include <Mesh/SkeletalMesh/SkeletalMeshLodSettings.generated.h>
 #include <Mesh/SkeletalMesh/SkeletalMeshLodSettings.h>
 #include <MeshTools/SkeletalMeshLodPreset.h>
+#include <MeshTools/SkeletalMeshLodPresetValues.h>
 #include <Object/NativeClass.h>
 #include <Object/ObjectRegistry.h>
 #include <UiFramework/Controls/Button.h>
@@ -62,10 +63,47 @@ constexpr TextLiteral GenerateFailedText = Loc("MeshEditor.Details.LodSettings.G
                                                "The LOD settings asset could not be created.");
 
 constexpr StringView SetLodSettingsTitle = "Set LOD Settings";
+constexpr StringView FollowTitle = "Follow LOD Settings";
 constexpr StringView GenerateAction = "generate the LOD settings asset";
 // 새 에셋의 이름은 메시 이름에 이것을 붙인다(UE OnSaveLODSettings).
 constexpr StringView NewAssetSuffix = "_LODSettings";
 constexpr StringView GameFolder = "/Game";
+
+// 에셋의 값을 메시에 쓰고 baked 원본을 버린 LOD를 dropped에 적는다. 실패하면 메시는 전의 값이다.
+Result<bool> FollowSkeletalMeshLodPresets(SkeletalMesh& mesh,
+                                          const SkeletalMeshLodSettings& settings,
+                                          Span<const SkeletalLodGroupNames> groups,
+                                          Array<LostClothBinding>& lost,
+                                          Array<uint32>& dropped) noexcept {
+    SkeletalMeshLodPresetValues before(lost.GetAllocator());
+    if (auto copied = before.Copy(mesh); !copied) {
+        return Result<bool>::Failure(copied.Error());
+    }
+
+    for (usize lod = 0; lod < mesh.sourceLods.Size(); ++lod) {
+        if (mesh.sourceLods[lod].hasBakedSource) {
+            if (auto pushed = dropped.TryPushBack(static_cast<uint32>(lod)); !pushed) {
+                return Result<bool>::Failure(pushed.Error());
+            }
+        }
+    }
+
+    auto applied = ApplySkeletalMeshLodPresets(mesh, settings, groups, lost);
+    if (!applied) {
+        before.Swap(mesh);
+        lost.Clear();
+        dropped.Clear();
+        return applied;
+    }
+
+    for (usize index = dropped.Size(); index-- > 0;) {
+        if (mesh.sourceLods[dropped[index]].hasBakedSource) {
+            (void)dropped.TryRemoveAt(index);
+        }
+    }
+
+    return applied;
+}
 
 // 폴더 folder가 새 에셋을 만들 수 있는 /Game 아래인지다.
 bool IsGameFolder(StringView folder) noexcept {
@@ -119,6 +157,25 @@ void MeshDetailsLayout::OnTransactionEvent(const TransactionEvent& event) noexce
     }
 }
 
+void MeshDetailsLayout::OnTransactionClosing(TransactionHistory& history, uint64 id) noexcept {
+    (void)history;
+    (void)id;
+    if (!started_ || followingLodSettings_ || kind_ != MeshEditorKind::Skeletal || !CanEdit()) {
+        return;
+    }
+
+    const SharedPtr<MeshDetailsLayout> keep = WeakFromThis().Lock();
+    const ObjectHandle asset = LodSettingsAsset();
+    if (asset.IsNull()) {
+        return;
+    }
+
+    // 실패는 로그에 남았다. Transaction이 닫힌 뒤 FollowLodSettings가 다시 맞춘다.
+    followingLodSettings_ = true;
+    (void)CopyFromLodSettings(asset, FollowWrite::Recorded);
+    followingLodSettings_ = false;
+}
+
 void MeshDetailsLayout::FollowLodSettings() noexcept {
     if (!started_ || followingLodSettings_ || kind_ != MeshEditorKind::Skeletal) {
         return;
@@ -130,7 +187,7 @@ void MeshDetailsLayout::FollowLodSettings() noexcept {
     ErrorCode error = ErrorCode::None;
     if (!asset.IsNull() && CanEdit()) {
         followingLodSettings_ = true;
-        const auto followed = CopyFromLodSettings(asset);
+        const auto followed = CopyFromLodSettings(asset, FollowWrite::Unrecorded);
         followingLodSettings_ = false;
         error = followed ? ErrorCode::None : followed.Error();
         if (!started_) {
@@ -150,7 +207,7 @@ void MeshDetailsLayout::FollowLodSettings() noexcept {
     SyncLockedLods();
 }
 
-Result<void> MeshDetailsLayout::CopyFromLodSettings(ObjectHandle asset) noexcept {
+Result<void> MeshDetailsLayout::CopyFromLodSettings(ObjectHandle asset, FollowWrite how) noexcept {
     TransactionHistory& history = document_->History();
     ObjectRegistry& registry = history.Registry();
     const ObjectAccessContext& access = history.Access();
@@ -191,19 +248,31 @@ Result<void> MeshDetailsLayout::CopyFromLodSettings(ObjectHandle asset) noexcept
     }
 
     const StringView fields[] = {"sourceLods", "sectionInfo", "minLod", "clothing"};
+    const Span<const StringView> used(fields, hasCloth ? 4 : 3);
     Array<LostClothBinding> lost(allocator_);
-    auto written = target_.EditUnrecorded(
-        Span<const StringView>(fields, hasCloth ? 4 : 3),
-        MeshVisitor::CreateLambda([&](const MeshView& view) noexcept {
-            return readBoth(
-                view,
-                PairReader::CreateLambda([&](SkeletalMesh& mesh,
-                                             const SkeletalMeshLodSettings& settings) noexcept {
-                    return ApplySkeletalMeshLodPresets(mesh, settings, groups.lods.View(), lost);
-                }));
-        }));
-    if (written && started_) {
-        WarnUnboundCloths(allocator_, target_, *registry.Names(), lost.View());
+    Array<uint32> droppedBakes(allocator_);
+    const PairReader write = PairReader::CreateLambda(
+        [&](SkeletalMesh& mesh, const SkeletalMeshLodSettings& settings) noexcept {
+            return FollowSkeletalMeshLodPresets(mesh, settings, groups.lods.View(), lost,
+                                                droppedBakes);
+        });
+    const MeshVisitor apply = MeshVisitor::CreateLambda(
+        [&](const MeshView& view) noexcept { return readBoth(view, write); });
+    const bool recorded = how == FollowWrite::Recorded;
+    auto written =
+        recorded ? target_.Edit(used, FollowTitle, apply) : target_.EditUnrecorded(used, apply);
+    if (!written || !started_) {
+        return written;
+    }
+
+    WarnUnboundCloths(allocator_, target_, *registry.Names(), lost.View());
+    if (!recorded) {
+        for (const uint32 lod : droppedBakes) {
+            Log::Warning(LogEditorMesh,
+                         "The LOD settings asset changed the reduction of LOD {Lod}, so its baked "
+                         "geometry was dropped; undo cannot bring it back",
+                         lod);
+        }
     }
 
     return written;
@@ -424,13 +493,17 @@ void MeshDetailsLayout::ReportLodSettingsFailure(Text&& notice, StringView path,
 
 // ---- 행 ----
 
-Result<void> MeshDetailsLayout::AddLodSettingsAssetRows(InspectorLayoutBuilder& layout) noexcept {
+Result<void> MeshDetailsLayout::HideLodSettingsFields(InspectorLayoutBuilder& layout) noexcept {
     for (const StringView field : {StringView("lodSettings"), StringView("minLod")}) {
         if (auto hidden = layout.HideField(field); !hidden) {
             return hidden;
         }
     }
 
+    return Result<void>::Success();
+}
+
+Result<void> MeshDetailsLayout::AddLodSettingsAssetRows(InspectorLayoutBuilder& layout) noexcept {
     const WeakPtr<MeshDetailsLayout> weak = WeakFromThis();
     // 필드를 잇지 않는다. 필드의 되돌리기와 붙여넣기는 참조만 써서 LOD 값이 따로 움직인다.
     InspectorCustomRow asset;

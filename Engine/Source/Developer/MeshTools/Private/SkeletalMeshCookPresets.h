@@ -1,9 +1,9 @@
 #pragma once
 
 #include <AssetCooker/CookProcessor.h>
-#include <Core/Containers/Array.h>
 #include <Core/Result.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.h>
+#include <MeshTools/SkeletalMeshLodPresetValues.h>
 #include <Object/ObjectHandle.h>
 
 // 쿠킹하는 동안만 LOD 설정 에셋의 값을 메시에 둔다(Docs/Design/MeshAnimationAssets 6.9.3절 4).
@@ -33,34 +33,12 @@ public:
     Result<void> Restore() noexcept;
 
 private:
-    // Apply가 바꿀 수 있는 천 하나의 값이다. 섹션을 다시 묶으면 바뀐다.
-    struct ClothValues {
-        explicit ClothValues(Allocator& allocator) noexcept : lodMap(allocator) {
-        }
-
-        Array<int32> lodMap;
-        int32 referenceBoneIndex = 0;
-    };
-
-    // Apply가 바꿀 수 있는 메시 값이다.
-    struct Values {
-        explicit Values(Allocator& allocator) noexcept
-            : sourceLods(allocator), sectionInfo(allocator), minLod(allocator), cloths(allocator) {
-        }
-
-        Array<SkeletalMeshSourceLod> sourceLods;
-        Array<MeshSectionInfoEntry> sectionInfo;
-        PerPlatformInt32 minLod;
-        Array<ClothValues> cloths;
-    };
-
     Result<void> ApplyValues(ObjectHandle settings) noexcept;
-    Result<void> Copy(const SkeletalMesh& mesh) noexcept;
     void Swap(SkeletalMesh& mesh) noexcept;
 
     CookContext& context_;
     ObjectHandle mesh_{};
-    Values values_;
+    SkeletalMeshLodPresetValues values_;
     // values_가 메시의 원래 값인지다.
     bool swapped_ = false;
 };

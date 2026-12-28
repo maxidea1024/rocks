@@ -12,7 +12,6 @@
 #include <MeshTools/MeshSectionEditing.h>
 #include <MeshTools/SkeletalMeshLodPreset.h>
 #include <Object/ObjectRegistry.h>
-#include <Object/ValueCopy.h>
 
 #include "MeshCookCommon.h"
 
@@ -138,44 +137,8 @@ CookPresets::CookPresets(CookContext& context, ObjectHandle mesh) noexcept
     : context_(context), mesh_(mesh), values_(*context.allocator) {
 }
 
-Result<void> CookPresets::Copy(const SkeletalMesh& mesh) noexcept {
-    Allocator& allocator = *context_.allocator;
-    if (auto copied = detail::TryCopyValue(values_.sourceLods, mesh.sourceLods, allocator);
-        !copied) {
-        return copied;
-    }
-
-    if (auto copied = detail::TryCopyValue(values_.sectionInfo, mesh.sectionInfo, allocator);
-        !copied) {
-        return copied;
-    }
-
-    if (auto copied = detail::TryCopyValue(values_.minLod, mesh.minLod, allocator); !copied) {
-        return copied;
-    }
-
-    for (usize index = 0; index < mesh.clothing.Size(); ++index) {
-        ClothValues cloth(allocator);
-        cloth.referenceBoneIndex = mesh.clothing[index].referenceBoneIndex;
-        if (!cloth.lodMap.TryAppend(mesh.clothing[index].lodMap.View()) ||
-            !values_.cloths.TryPushBack(Move(cloth))) {
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
-        }
-    }
-
-    return Result<void>::Success();
-}
-
 void CookPresets::Swap(SkeletalMesh& mesh) noexcept {
-    detail::SwapValues(mesh.sourceLods, values_.sourceLods);
-    detail::SwapValues(mesh.sectionInfo, values_.sectionInfo);
-    detail::SwapValues(mesh.minLod, values_.minLod);
-    for (usize index = 0; index < values_.cloths.Size(); ++index) {
-        ClothingData& cloth = mesh.clothing[index];
-        detail::SwapValues(cloth.lodMap, values_.cloths[index].lodMap);
-        detail::SwapValues(cloth.referenceBoneIndex, values_.cloths[index].referenceBoneIndex);
-    }
-
+    values_.Swap(mesh);
     swapped_ = !swapped_;
 }
 
@@ -241,7 +204,7 @@ Result<void> CookPresets::ApplyValues(ObjectHandle settings) noexcept {
         }
 
         const SkeletalMesh& mesh = *value.Value();
-        if (auto copied = Copy(mesh); !copied) {
+        if (auto copied = values_.Copy(mesh); !copied) {
             return copied;
         }
 

@@ -234,6 +234,11 @@ bool MeshDetailsLayout::ApplySkeletalChanges() noexcept {
 
 Result<void> MeshDetailsLayout::AddSkeletalLodSettings(InspectorLayoutBuilder& layout,
                                                        usize& rowsLeft) noexcept {
+    // 기본 행은 에셋이 정하는 값도 고치게 하므로 자리가 모자라도 숨긴다.
+    if (auto hidden = HideLodSettingsFields(layout); !hidden) {
+        return hidden;
+    }
+
     const usize needed = FixedSettingRows + (reductionAvailable_ ? ReductionSettingRows : 0);
     if (rowsLeft < needed) {
         Log::Warning(LogEditorMesh,

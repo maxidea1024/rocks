@@ -358,7 +358,7 @@ TEST(MeshDetailsLodSettings_GeneratesAsset) {
 // LOD를 더하면 새 LOD도 에셋의 값을 받는다.
 TEST(MeshDetailsLodSettings_AddedLodTakesPreset) {
     Scene scene;
-    const PresetValues four[] = {TwoLods[0], TwoLods[1], {0.125f, 0.2f, 0}, {0.0625f, 0.1f, 0}};
+    const PresetValues four[] = {TwoLods[0], TwoLods[1], {0.125f, 0.2f, 0}, {0.03f, 0.05f, 0}};
     SharedLods shared(scene, four);
     REQUIRE(shared.ready);
     SkeletalLods details(scene);
@@ -366,7 +366,8 @@ TEST(MeshDetailsLodSettings_AddedLodTakesPreset) {
     details.layout->SetLodSettings(shared.asset);
     REQUIRE(details.layout->StageLodCount(4) && details.layout->ApplyChanges());
     REQUIRE(details.LodsInMesh() == 4u);
-    CHECK(StoredOf(scene, 3).percentTriangles == 0.0625f && StoredOf(scene, 3).screenSize == 0.1f);
+    // 앞 LOD의 값에서 정한 것(0.0625, 0.1)이 아니다.
+    CHECK(StoredOf(scene, 3).percentTriangles == 0.03f && StoredOf(scene, 3).screenSize == 0.05f);
     REQUIRE(details.Undo());
     CHECK(details.LodsInMesh() == 3u);
 }
@@ -397,7 +398,8 @@ TEST(MeshDetailsLodSettings_RemovalQuestion) {
     CHECK(details.LodsInMesh() == 3u && StoredOf(scene, 1).percentTriangles == 0.25f);
 }
 
-// 에셋이 LOD의 원본을 바꿔 묶음이 없어지면 천을 떼고 Warning으로 알린다.
+// 에셋이 LOD의 원본을 바꿔 묶음이 없어지면 천을 떼고 Warning으로 알린다. 에셋 편집을 되돌리면 천도
+// 돌아온다.
 TEST(MeshDetailsLodSettings_LostClothIsWarned) {
     Scene scene;
     SharedLods shared(scene, TwoLods);
@@ -422,21 +424,77 @@ TEST(MeshDetailsLodSettings_LostClothIsWarned) {
     SkeletalLods details(scene);
     REQUIRE(details.ready);
     details.layout->SetLodSettings(shared.asset);
-    const auto bindings = [&scene]() noexcept {
-        usize count = 0;
-        CHECK(scene.ReadBody([&count](const SkeletalMesh& mesh) noexcept {
-            count = mesh.sourceLods[1].clothBindings.Size();
-            return true;
+    // 섹션의 바인딩과 천의 lodMap은 늘 짝이 맞는다.
+    const auto isBound = [&scene]() noexcept {
+        bool bound = false;
+        CHECK(scene.ReadBody([&bound](const SkeletalMesh& mesh) noexcept {
+            bound = mesh.sourceLods[1].clothBindings.Size() == 1u;
+            return bound == (mesh.clothing[0].lodMap[1] != ClothNoLod);
         }));
-        return count;
+        return bound;
     };
-    CHECK(bindings() == 1u);
+    CHECK(isBound());
 
     // LOD 1이 LOD 0을 줄이면 세 번째 묶음이 없다.
     WarningCapture logs;
     const PresetValues fromBase[] = {TwoLods[0], {0.25f, 0.4f, 0}};
     REQUIRE(shared.SetPresets(fromBase, 1));
-    CHECK(bindings() == 0u && logs.Take() == 1u);
+    CHECK(!isBound() && logs.Take() == 1u);
+    REQUIRE(details.Undo());
+    CHECK(isBound() && details.Stored(1).baseLod == 1);
+    REQUIRE(details.Redo());
+    CHECK(!isBound() && details.Stored(1).baseLod == 0);
+    REQUIRE(details.Undo());
+    CHECK(isBound() && logs.Take() == 0u);
+}
+
+// 축소 설정이 바뀐 LOD는 baked 원본을 버린다. 에셋 편집을 되돌리면 돌아온다. 창을 열 때 낡아 있던
+// 값은 기록 없이 옮기므로 되돌릴 수 없다고 알린다.
+TEST(MeshDetailsLodSettings_DroppedBakeUndo) {
+    Scene scene;
+    SharedLods shared(scene, TwoLods);
+    REQUIRE(shared.ready);
+    const auto bake = [&scene]() noexcept {
+        bool made = false;
+        return scene.EditBody(SkeletalLodFields, [&made](SkeletalMesh& mesh) noexcept {
+            SkeletalMeshSourceLod& lod = mesh.sourceLods[1];
+            lod.hasBakedSource = true;
+            lod.bakedSource.topology = lod.source.topology;
+            lod.bakedSource.polygonGroupCount = lod.source.polygonGroupCount;
+            lod.bakedSource.attributes.Clear();
+            made = lod.bakedSource.attributes.TryAppend(lod.source.attributes.View()).IsOk();
+        }) && made;
+    };
+    const auto isBaked = [&scene]() noexcept {
+        bool baked = false;
+        CHECK(scene.ReadBody([&baked](const SkeletalMesh& mesh) noexcept {
+            const SkeletalMeshSourceLod& lod = mesh.sourceLods[1];
+            baked = lod.hasBakedSource &&
+                    lod.bakedSource.topology.SameContent(lod.source.topology) &&
+                    lod.bakedSource.attributes.Size() == lod.source.attributes.Size();
+            return true;
+        }));
+        return baked;
+    };
+    const PresetValues smaller[] = {TwoLods[0], {0.125f, 0.4f, 1}};
+    {
+        SkeletalLods details(scene);
+        REQUIRE(details.ready);
+        details.layout->SetLodSettings(shared.asset);
+        REQUIRE(bake() && isBaked());
+        WarningCapture logs;
+        REQUIRE(shared.SetPresets(smaller, 1));
+        CHECK(!isBaked() && StoredOf(scene, 1).percentTriangles == 0.125f);
+        REQUIRE(details.Undo());
+        CHECK(isBaked() && StoredOf(scene, 1).percentTriangles == 0.25f);
+        CHECK(logs.Take() == 0u);
+    }
+
+    REQUIRE(shared.SetPresets(smaller, 1) && isBaked());
+    WarningCapture logs;
+    SkeletalLods details(scene);
+    REQUIRE(details.ready);
+    CHECK(!isBaked() && logs.Take() == 1u);
 }
 
 // 에셋 종류: Animation 묶음에 있고, 새 에셋은 LOD 넷의 기본값을 가진다. 세션이 없으면 만들지

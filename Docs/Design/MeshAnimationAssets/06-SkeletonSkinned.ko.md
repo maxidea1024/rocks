@@ -400,9 +400,11 @@ SkeletalMesh
 1. 메시에 에셋을 지정할 때. 참조와 값을 실행 취소 기록 하나로 쓴다.
 2. 메시 편집기에 열린 메시의 값이 에셋과 달라졌을 때. 편집기가 열린 동안 메시의 값은 늘 에셋과 같다.
    - 에셋 편집, 실행 취소와 다시 실행, LOD를 더하거나 지우기, LOD 형상 지우기, 재임포트가 모두 여기에 든다. 편집기는 편집이 끝날 때마다 `SkeletalMeshLodPresetsDiffer`로 보고, 다르면 다시 적용한다. 값을 끄는 동안에는 적용하지 않는다.
-   - 이 쓰기는 실행 취소 기록을 남기지 않고 메시를 dirty로만 둔다(UE도 기록하지 않는다. 다만 dirty로 두지 않는다). 기록하면 실행 취소 바로 뒤에 새 기록이 생겨 다시 실행할 수 없게 된다. 어느 시점으로 되돌리든 값은 그때의 에셋에서 다시 나온다.
-   - 열려 있지 않은 메시는 3과 4가 맡는다. 읽기 전용 메시에는 쓰지 않는다.
-3. 메시를 메시 편집기로 열 때. 저장된 값이 낡았으면 2와 같이 쓴다. UE는 메시를 읽을 때 고친다.
+   - 편집한 Transaction이 닫히기 직전에 메시를 맞추므로(`TransactionClosingListener`) 두 변경이 한 기록에 든다. 실행 취소는 에셋과 메시를 함께 되돌린다. 에셋의 값에서 다시 만들 수 없는 것이 있어서다. 축소 설정이 바뀌면 그 LOD의 baked 원본을 버리고, 천의 바인딩과 섹션 정보도 바뀔 수 있다. UE는 기록하지 않는다.
+   - 기록에 넣지 못했거나 기록 밖에서 달라진 값은 기록 없이 쓰고 메시를 dirty로 둔다. 실행 취소의 알림 안에서 새로 기록하면 다시 실행할 수 없기 때문이다. 이때 버린 baked 원본은 되돌릴 수 없으므로 Warning으로 알린다.
+   - 쓰다가 실패하면 메시를 전의 값으로 돌려놓는다. 다음 편집이 끝날 때 다시 한다.
+   - 열려 있지 않은 메시는 3과 4가 맡는다. 읽기 전용 메시에는 쓰지 않는다. 열려 있는 동안 쓸 수 있게 되면 다음 편집이 끝날 때 맞춘다.
+3. 메시를 메시 편집기로 열 때. 저장된 값이 낡았으면 기록 없이 쓴다(2의 둘째). UE는 메시를 읽을 때 고친다.
 4. 쿠킹할 때. 처리기가 쿠킹하는 동안만 메시에 적용하고 되돌린다. 저장된 값이 낡았어도 결과는 늘 에셋을 따른다.
    - 바뀔 수 있는 값(`sourceLods`, `sectionInfo`, `minLod`, 천의 `lodMap`과 `referenceBoneIndex`)의 사본을 메시에 넣어 고치고, 원래 값은 처리기가 갖고 있다가 되돌린다. 되돌리기는 할당하지 않는다.
    - 축소 설정이 바뀔 때만 원본을 열어 묶음 이름을 읽는다. 읽지 못한 원본은 번호로 짝짓고 Warning 로그를 남긴다.
@@ -428,4 +430,4 @@ LOD를 더할 때 에셋에 그 번호가 있으면 에셋의 값이다. 없으�
 
 #### 6.9.5 시험
 
-`SkeletalMeshLodPreset_*`(적용 수, 본 필터 넷, 섹션, 기준 LOD 자르기, bakePose, baked 지우기, 되돌려 쓰기와 왕복, 다른지 보기, 기본값), `SkeletalMeshCookLodPreset_*`(낡은 메시, 섹션 옮기기, 실패해도 되돌림, 천 되돌림, 너겟 키, 에셋의 클립 굽기), `MeshTypeHooks_LodSettingsDependencies`(의존), `MeshDetailsLodSettings_*`(지정과 지우기, 만들기, 잠긴 행, 에셋 편집, 실행 취소와 다시 실행, 열 때 낡은 값, 읽기 전용, LOD 더하기, LOD 지우기 물음, 떨어진 천), `SkeletalMeshLodSettingsKind_CreatesDefaults`(종류와 새 에셋), `SkeletonBoneReduction_AssetLods`(잠긴 LOD의 본 줄이기).
+`SkeletalMeshLodPreset_*`(적용 수, 본 필터 넷, 섹션, 기준 LOD 자르기, bakePose, baked 지우기, 되돌려 쓰기와 왕복, 다른지 보기, 기본값), `SkeletalMeshCookLodPreset_*`(낡은 메시, 섹션 옮기기, 실패해도 되돌림, 천 되돌림, 너겟 키, 에셋의 클립 굽기), `SkeletalMeshLodPresetValues_SwapsAroundApply`(적용 앞뒤 맞바꾸기), `MeshTypeHooks_LodSettingsDependencies`(의존), `MeshDetailsLodSettings_*`(지정과 지우기, 만들기, 잠긴 행, 에셋 편집, 실행 취소와 다시 실행, 열 때 낡은 값, 읽기 전용, LOD 더하기, LOD 지우기 물음, 떨어진 천과 버린 baked 원본의 실행 취소), `SkeletalMeshLodSettingsKind_CreatesDefaults`(종류와 새 에셋), `SkeletonBoneReduction_AssetLods`(잠긴 LOD의 본 줄이기).

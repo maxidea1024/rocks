@@ -655,6 +655,9 @@ private:
     // dirty·저장 수), dirty를 켠다. 추적기가 없거나 추적하지 않는 객체면 아무것도 하지 않는다. 기록
     // 할당 실패는 Warning이고 dirty는 켠다(적용 뒤 처리가 그 패키지를 dirty로 둔다).
     void NotePackage(Transaction* transaction, ObjectHandle object) noexcept;
+    // 기록하지 않은 변경이 package를 바꿨다. 이미 있는 기록이 그 패키지를 깨끗하다고 되돌리지
+    // 못하게 한다(되돌린 상태에도 그 변경이 없는 디스크와 다르다 — 19.3절).
+    void MarkRecordsDirty(AssetId package) noexcept;
     // transaction에 package의 기록이 있는지다.
     static bool HasPackage(const Transaction& transaction, AssetId package) noexcept;
     // 적용 전 fence 규칙이다: 기록마다 새 dirty를 두고 지금 값을 기록에 넣는다. previous에 바꾸기

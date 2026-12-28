@@ -6,6 +6,7 @@
 
 #include <Base/InitializerList.h>
 #include <MeshTools/SkeletalMeshLodPreset.h>
+#include <MeshTools/SkeletalMeshLodPresetValues.h>
 #include <TestSupport/NFailAllocator.h>
 
 using namespace rocks;
@@ -281,6 +282,39 @@ TEST(SkeletalMeshCookLodPreset_RestoresMovedCloth) {
 
         scene.cookAllocator = nullptr;
     }
+}
+
+// 떠 둔 값과 맞바꾸면 적용하기 전의 메시이고, 다시 맞바꾸면 적용한 메시다. 뜨다가 실패해도 메시는
+// 그대로다.
+TEST(SkeletalMeshLodPresetValues_SwapsAroundApply) {
+    CookScene scene;
+    REQUIRE(scene.ready && MakeMovedCape(scene, 6, "Body"));
+    SkeletalMeshLodSettings settings(scene.allocator);
+    Array<LostClothBinding> lost(scene.allocator);
+    REQUIRE(FillPresets(scene, settings));
+    const StringView names[] = {"Body", "Hat"};
+    const SkeletalLodGroupNames groups[] = {{.source = names, .bakedSource = {}},
+                                            {.source = names, .bakedSource = {}}};
+    test::NFailAllocator failing(scene.allocator);
+    failing.FailOnAttempt(1);
+    SkeletalMeshLodPresetValues broken(failing);
+    SkeletalMeshLodPresetValues values(scene.allocator);
+    REQUIRE(scene.Edit([&](SkeletalMesh& mesh) noexcept {
+        const auto copied = broken.Copy(mesh);
+        CHECK(!copied && copied.Error() == ErrorCode::OutOfMemory);
+        return values.Copy(mesh).IsOk() &&
+               ApplySkeletalMeshLodPresets(mesh, settings, groups, lost).IsOk() &&
+               mesh.clothing[0].referenceBoneIndex != 0;
+    }));
+    CHECK(!MovedCapeUntouched(scene));
+    const auto swap = [&values](SkeletalMesh& mesh) noexcept {
+        values.Swap(mesh);
+        return true;
+    };
+    REQUIRE(scene.Edit(swap));
+    CHECK(MovedCapeUntouched(scene));
+    REQUIRE(scene.Edit(swap));
+    CHECK(!MovedCapeUntouched(scene));
 }
 
 // 에셋만 고쳐도 너겟 키가 바뀐다. 같은 값이면 적중한다. 화면 크기는 키에 없어 빌드 없이 새 값이다.

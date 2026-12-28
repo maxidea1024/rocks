@@ -7,6 +7,7 @@
 #include "Preview/MeshPreviewState.h"
 
 #include <EditorBackend/Documents/DocumentListener.h>
+#include <EditorBackend/Transactions/TransactionClosingListener.h>
 #include <EditorBackend/Transactions/TransactionListener.h>
 #include <Inspector/InspectorAssetContext.h>
 #include <Inspector/InspectorLayoutBuilder.h>
@@ -91,8 +92,8 @@ class InspectorObjectEntryBox;
 // 정체(위상과 묶음 이름 속성의 bulk 내용)로 기억해 이름·머티리얼 바꾸기에 원본을 다시 열지 않는다.
 //
 // 쓰기: 모두 EditFields 한 번(UE Transaction 제목 — 8.3절 6 표)이다. 같은 값이면 기록이 없다.
-// 명령이 Success가 아니면 Warning 로그다. LOD 설정 에셋의 값을 메시에 옮기는 일만 기록이 없다
-// (FollowLodSettings).
+// 명령이 Success가 아니면 Warning 로그다. LOD 설정 에셋의 값은 에셋을 바꾼 Transaction이 닫히기
+// 전에 메시로 옮겨 함께 기록한다. 창을 열 때 낡아 있던 값만 기록 없이 옮긴다(FollowLodSettings).
 //
 // 수명: SharedPtr::TryMake로 만든다. Start부터 Release까지 문서·편집 명령을 빌린다. Release는 세부
 // 내용 release 뒤에 창이 부른다. 행 요소는 그 뒤에도 격자가 다음 배치까지 쥐므로 행 delegate는 이
@@ -108,7 +109,8 @@ class InspectorObjectEntryBox;
 //                      CreateRaw(layout.Value().Get(), &MeshDetailsLayout::Customize)};
 class MeshDetailsLayout final : public EnableSharedFromThis<MeshDetailsLayout>,
                                 private DocumentListener,
-                                private TransactionListener {
+                                private TransactionListener,
+                                private TransactionClosingListener {
 public:
     // 지우기 경고의 답이다(참이면 지운다).
     using ConfirmReply = MeshDialogReply;
@@ -702,6 +704,9 @@ private:
 
     void OnRevisionChanged(const EditDocument& document, uint64 revision) noexcept override;
     void OnTransactionEvent(const TransactionEvent& event) noexcept override;
+    // 닫히는 Transaction이 LOD 설정 에셋이나 메시를 바꿨으면 에셋의 값을 메시로 옮긴다. 같은
+    // Transaction에 기록되므로 실행 취소가 둘을 함께 되돌린다.
+    void OnTransactionClosing(TransactionHistory& history, uint64 id) noexcept override;
 
     // 지금 모양을 out에 구한다(사용 표 — 원본 LOD마다 ResolveSectionSlots). resolved가 있으면
     // LOD마다 섹션 슬롯도 남긴다(지우기 번호 고침).
@@ -949,13 +954,23 @@ private:
 
     // ---- LOD 설정 에셋(MeshDetailsLodSettings.cpp — MeshAnimationAssets 6.9절) ----
 
-    // LOD Settings·Minimum LOD 행을 더하고 두 필드의 기본 행을 숨긴다.
+    // 두 필드의 기본 행을 숨긴다.
+    Result<void> HideLodSettingsFields(InspectorLayoutBuilder& layout) noexcept;
+    // LOD Settings·Minimum LOD 행을 더한다.
     Result<void> AddLodSettingsAssetRows(InspectorLayoutBuilder& layout) noexcept;
     Result<SharedPtr<ui::Element>> MakeLodSettingsAssetCell(Allocator& allocator) noexcept;
-    // 메시의 값이 에셋과 다르면 다시 옮긴다. 실행 취소·다시 실행·LOD 지우기·에셋 편집이 끝날 때마다
-    // 불린다. 기록하지 않으므로 어느 시점으로 되돌려도 값은 그때의 에셋과 같다.
+    // 에셋의 값을 옮기는 방법이다. Recorded는 닫히는 Transaction에 기록하고, Unrecorded는 dirty로만
+    // 둔다.
+    enum class FollowWrite : uint8 {
+        Recorded,
+        Unrecorded,
+    };
+
+    // 기록으로 맞추지 못한 값을 기록 없이 옮긴다. 창을 열 때와 기록이 바뀔 때마다 불린다. 편집은
+    // OnTransactionClosing이 이미 맞췄으므로 보통은 창을 열 때 낡은 값만 쓴다.
     void FollowLodSettings() noexcept;
-    Result<void> CopyFromLodSettings(ObjectHandle asset) noexcept;
+    // 메시의 값이 에셋과 다르면 옮긴다. 실패하면 메시는 전의 값이다.
+    Result<void> CopyFromLodSettings(ObjectHandle asset, FollowWrite how) noexcept;
     // 에셋이 정하는 LOD의 수다. 메시의 LOD 수보다 클 수 있다.
     usize LockedLods() const noexcept;
     // 잠긴 LOD의 수가 바뀌었으면 그 LOD에 모아 둔 축소 설정을 버리고 행을 다시 짓는다.

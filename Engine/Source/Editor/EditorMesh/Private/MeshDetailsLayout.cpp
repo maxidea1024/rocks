@@ -158,6 +158,13 @@ Result<void> MeshDetailsLayout::Start(const StartArgs& args) noexcept {
         return added;
     }
 
+    if (auto added = args.document->History().AddClosingListener(*this); !added) {
+        args.document->History().RemoveListener(*this);
+        args.document->RemoveListener(*this);
+        (void)args.preview->OnChanged().Remove(heard.Value());
+        return added;
+    }
+
     preview_ = args.preview;
     previewChanged_ = heard.Value();
 
@@ -180,6 +187,7 @@ void MeshDetailsLayout::Release() noexcept {
     }
 
     started_ = false;
+    document_->History().RemoveClosingListener(*this);
     document_->History().RemoveListener(*this);
     document_->RemoveListener(*this);
     document_ = nullptr;
