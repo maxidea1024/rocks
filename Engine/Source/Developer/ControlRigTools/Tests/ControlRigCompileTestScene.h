@@ -1,6 +1,7 @@
 #pragma once
 
 #include <ControlRig/Tests/RigTestHierarchy.h>
+#include <ControlRigTools/Tests/ControlRigFunctionGraph.h>
 #include <ControlRigTools/Tests/ControlRigToolsTestEnv.h>
 
 #include <ControlRig/ControlRigVariable.h>
@@ -13,6 +14,7 @@
 #include <ControlRig/RigProgramRunner.h>
 #include <ControlRig/RigProgramTables.h>
 #include <ControlRigTools/ControlRigCompiler.h>
+#include <ControlRigTools/ControlRigFunctionSource.h>
 #include <ControlRigTools/ControlRigSourceMap.h>
 #include <Core/Memory/SharedPtr.h>
 #include <NodeGraph/GraphDiagnostic.h>
@@ -132,7 +134,7 @@ struct CompileScene : GraphScene {
     ControlRigCompileInput Input() const noexcept {
         return ControlRigCompileInput{
             document,      variables.View(), &hierarchy, env.documentNodes.Registry(),
-            env.Catalog(), RigAssetId,       debugNodes};
+            env.Catalog(), RigAssetId,       debugNodes, functions};
     }
 
     Result<void> Compile(Allocator& allocator) noexcept {
@@ -141,6 +143,7 @@ struct CompileScene : GraphScene {
     }
 
     ErrorCode Compile() noexcept {
+        RecordCalls(*this, RigAssetId, functions);
         Canonicalize();
         return Compile(env.allocator).Error();
     }
@@ -247,7 +250,18 @@ struct CompileScene : GraphScene {
                map.instructions.IsEmpty();
     }
 
+    // 같은 문서의 함수를 부르는 노드를 실행 줄에 잇는다.
+    Guid Call(uint64 function, Guid rig = Guid{}, Span<const VariableLink> links = {}) noexcept {
+        return Join(AddCall(function, rig, links));
+    }
+
+    Guid AddCall(uint64 function, Guid rig = Guid{}, Span<const VariableLink> links = {}) noexcept {
+        return Add(ControlRigCallFunctionNodeKey,
+                   CallFunctionProperties(env, FunctionId(function), rig, links));
+    }
+
     ControlRigDebugNodes debugNodes = ControlRigDebugNodes::Keep;
+    const ControlRigFunctionSource* functions = nullptr;
     Array<ControlRigVariable> variables;
     RigHierarchy hierarchy;
     RigHierarchyBuilder builder;

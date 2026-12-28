@@ -1,13 +1,23 @@
+#include "ControlRigFunctionPinRecord.h"
+#include "ControlRigTypeRecord.h"
+
 #include <Base/NumericLimits.h>
+#include <ControlRig/RigPinCountProperties.generated.h>
+#include <ControlRigTools/ControlRigCallFunctionProperties.generated.h>
 #include <ControlRigTools/ControlRigConstantProperties.generated.h>
 #include <ControlRigTools/ControlRigEventProperties.generated.h>
 #include <ControlRigTools/ControlRigFlowNodeType.h>
+#include <ControlRigTools/ControlRigFunctionInputProperties.generated.h>
+#include <ControlRigTools/ControlRigFunctionOutputProperties.generated.h>
+#include <ControlRigTools/ControlRigFunctionPin.generated.h>
+#include <ControlRigTools/ControlRigFunctionPinKey.h>
 #include <ControlRigTools/ControlRigNodeKeys.h>
 #include <ControlRigTools/ControlRigNodePinList.h>
-#include <ControlRig/RigPinCountProperties.generated.h>
 #include <ControlRigTools/ControlRigSwitchProperties.generated.h>
 #include <ControlRigTools/ControlRigVariableProperties.generated.h>
 #include <Core/Assert.h>
+#include <Core/Containers/Array.h>
+#include <Core/Memory/SystemAllocator.h>
 #include <Meta/GeneratedType.h>
 #include <NodeGraph/NodePropertyReader.h>
 
@@ -186,23 +196,12 @@ Result<void> DescribeSwitchPins(nodegraph::NodePropertyReader& properties,
 // 속성이 고른 타입의 핀이다.
 Result<void> AddTypedPin(nodegraph::NodePropertyReader& properties, StringView key,
                          RigPinDirection direction, ControlRigNodePinList& pins) noexcept {
-    auto type = properties.ReadInteger("type", static_cast<int64>(RigValueType::Float));
-    auto isArray = properties.ReadBool("isArray", false);
-    auto enumType = properties.ReadText("enumType");
-    if (!type || !isArray || !enumType) {
-        return Result<void>::Failure(!type      ? type.Error()
-                                     : !isArray ? isArray.Error()
-                                                : enumType.Error());
+    auto type = ControlRigTypeRecord::Read(properties);
+    if (!type) {
+        return Result<void>::Failure(type.Error());
     }
 
-    if (type.Value() < 0 || type.Value() >= RigValueTypeCount) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    const auto valueType = static_cast<RigValueType>(type.Value());
-    const nodegraph::PinTypeId pinType =
-        valueType == RigValueType::Enum ? pins.Types().FindEnum(enumType.Value(), isArray.Value())
-                                        : RigPinTypeOf(valueType, isArray.Value());
+    const nodegraph::PinTypeId pinType = type.Value().PinType(pins.Types());
     return pins.Add(ValuePin(key, direction, pinType, pins.Types()), pinType);
 }
 
@@ -225,6 +224,122 @@ Result<void> DescribeConstantPins(nodegraph::NodePropertyReader& properties,
     return AddTypedPin(properties, "Result", RigPinDirection::Output, pins);
 }
 
+// 함수의 핀에 적은 기본값이다. 개수가 타입과 맞지 않으면 그대로 둔다. 컴파일이 진단한다. 배열의
+// 값은 핀에 담을 수 없어 컴파일러가 속성에서 바로 읽는다.
+Result<void> ReadPinDefault(nodegraph::NodePropertyReader& source, RigNodePin& pin) noexcept {
+    if (pin.isArray) {
+        return Result<void>::Success();
+    }
+
+    SystemAllocator scratch;
+    Array<double> numbers(scratch);
+    Array<StringView> names(scratch);
+    if (auto read = ReadControlRigValueField(source, "defaultValue", numbers, names); !read) {
+        return read;
+    }
+
+    const usize nameCount =
+        pin.type == RigValueType::Name || pin.type == RigValueType::Element ? 1 : 0;
+    const usize numberCount = RigValueLayoutOf(pin.type).numberCount - nameCount;
+    if ((numbers.IsEmpty() && names.IsEmpty()) || numbers.Size() != numberCount ||
+        names.Size() != nameCount || numberCount > RigPinDefault::MaxNumbers) {
+        return Result<void>::Success();
+    }
+
+    for (usize index = 0; index < numberCount; ++index) {
+        pin.defaultValue.numbers[index] = numbers[index];
+    }
+
+    pin.defaultValue.name = nameCount != 0 ? names[0] : StringView();
+    return Result<void>::Success();
+}
+
+// 속성의 배열 field에 적힌 함수의 핀들이다.
+Result<void> AddFunctionPins(nodegraph::NodePropertyReader& properties, StringView field,
+                             RigPinDirection direction, ControlRigNodePinList& pins) noexcept {
+    auto list = properties.OpenStructArray(field, GeneratedType<ControlRigFunctionPin>::Schema());
+    if (!list) {
+        return Result<void>::Failure(list.Error());
+    }
+
+    for (usize index = 0; index < list.Value().Count(); ++index) {
+        auto source = list.Value().Element(index);
+        auto record = source ? ControlRigFunctionPinRecord::Read(source.Value())
+                             : Result<ControlRigFunctionPinRecord>::Failure(source.Error());
+        if (!record) {
+            return Result<void>::Failure(record.Error());
+        }
+
+        auto key = pins.Join(ControlRigFunctionPinKey(record.Value().id).View(), StringView());
+        if (!key) {
+            return Result<void>::Failure(key.Error());
+        }
+
+        for (const ControlRigNodePin& other : pins.View()) {
+            if (other.pin.key == key.Value()) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+        }
+
+        const nodegraph::PinTypeId type = record.Value().type.PinType(pins.Types());
+        RigNodePin pin = ValuePin(key.Value(), direction, type, pins.Types());
+        pin.displayName = record.Value().name;
+        if (direction == RigPinDirection::Input) {
+            if (auto read = ReadPinDefault(source.Value(), pin); !read) {
+                return read;
+            }
+        }
+
+        if (auto added = pins.Add(pin, type); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<bool> AddExecutionPin(nodegraph::NodePropertyReader& properties, const RigNodePin& pin,
+                             ControlRigNodePinList& pins) noexcept {
+    auto isPure = properties.ReadBool("isPure", false);
+    if (!isPure || isPure.Value()) {
+        return isPure;
+    }
+
+    auto added = pins.Add(pin);
+    return added ? Move(isPure) : Result<bool>::Failure(added.Error());
+}
+
+// 핀은 Execute, 입력들, Then, 출력들의 차례다.
+Result<void> DescribeCallFunctionPins(nodegraph::NodePropertyReader& properties,
+                                      ControlRigNodePinList& pins) noexcept {
+    auto entered = AddExecutionPin(properties, RigExecuteInputPin(), pins);
+    if (!entered) {
+        return Result<void>::Failure(entered.Error());
+    }
+
+    if (auto added = AddFunctionPins(properties, "inputs", RigPinDirection::Input, pins); !added) {
+        return added;
+    }
+
+    auto left = AddExecutionPin(properties, RigExecuteOutputPin(), pins);
+    return left ? AddFunctionPins(properties, "outputs", RigPinDirection::Output, pins)
+                : Result<void>::Failure(left.Error());
+}
+
+Result<void> DescribeFunctionInputPins(nodegraph::NodePropertyReader& properties,
+                                       ControlRigNodePinList& pins) noexcept {
+    auto added = AddExecutionPin(properties, RigExecuteOutputPin(), pins);
+    return added ? AddFunctionPins(properties, "inputs", RigPinDirection::Output, pins)
+                 : Result<void>::Failure(added.Error());
+}
+
+Result<void> DescribeFunctionOutputPins(nodegraph::NodePropertyReader& properties,
+                                        ControlRigNodePinList& pins) noexcept {
+    auto added = AddExecutionPin(properties, RigExecuteInputPin(), pins);
+    return added ? AddFunctionPins(properties, "outputs", RigPinDirection::Input, pins)
+                 : Result<void>::Failure(added.Error());
+}
+
 constexpr RigPropertiesSchemaFn EventProperties = &GeneratedType<ControlRigEventProperties>::Schema;
 constexpr RigPropertiesSchemaFn CountProperties = &GeneratedType<RigPinCountProperties>::Schema;
 constexpr RigPropertiesSchemaFn SwitchProperties =
@@ -233,6 +348,12 @@ constexpr RigPropertiesSchemaFn ConstantProperties =
     &GeneratedType<ControlRigConstantProperties>::Schema;
 constexpr RigPropertiesSchemaFn VariableProperties =
     &GeneratedType<ControlRigVariableProperties>::Schema;
+constexpr RigPropertiesSchemaFn CallFunctionProperties =
+    &GeneratedType<ControlRigCallFunctionProperties>::Schema;
+constexpr RigPropertiesSchemaFn FunctionInputProperties =
+    &GeneratedType<ControlRigFunctionInputProperties>::Schema;
+constexpr RigPropertiesSchemaFn FunctionOutputProperties =
+    &GeneratedType<ControlRigFunctionOutputProperties>::Schema;
 
 constexpr ControlRigFlowNodeType FlowNodes[] = {
     {.kind = Kind::Construction,
@@ -453,6 +574,43 @@ constexpr ControlRigFlowNodeType FlowNodes[] = {
      .category = "Math",
      .keywords = "Value Literal Make",
      .tooltip = "Returns the value written on the pin. Use it to share one value between nodes."},
+    {.kind = Kind::CallFunction,
+     .key = ControlRigCallFunctionNodeKey,
+     .pins = {},
+     .describePins = &DescribeCallFunctionPins,
+     .properties = CallFunctionProperties,
+     .anyTypes = {},
+     .anyAcceptsArrays = false,
+     .isSinglePerDocument = false,
+     .displayName = "Call Function",
+     .category = "Functions",
+     .keywords = "Run Use Library",
+     .tooltip = "Runs a function of this rig or of another rig. The inputs are read once, before "
+                "the function runs."},
+    {.kind = Kind::FunctionInput,
+     .key = ControlRigFunctionInputNodeKey,
+     .pins = {},
+     .describePins = &DescribeFunctionInputPins,
+     .properties = FunctionInputProperties,
+     .anyTypes = {},
+     .anyAcceptsArrays = false,
+     .isSinglePerDocument = false,
+     .displayName = "Function Input",
+     .category = "Functions",
+     .keywords = "Entry Start Parameters",
+     .tooltip = "Starts the function and gives its inputs."},
+    {.kind = Kind::FunctionOutput,
+     .key = ControlRigFunctionOutputNodeKey,
+     .pins = {},
+     .describePins = &DescribeFunctionOutputPins,
+     .properties = FunctionOutputProperties,
+     .anyTypes = {},
+     .anyAcceptsArrays = false,
+     .isSinglePerDocument = false,
+     .displayName = "Function Output",
+     .category = "Functions",
+     .keywords = "Return Exit Result",
+     .tooltip = "Sets the outputs of the function. The nodes after it still run."},
 };
 
 constexpr usize FlowNodeCount = sizeof(FlowNodes) / sizeof(FlowNodes[0]);
@@ -464,7 +622,7 @@ constexpr bool AreFlowNodesInOrder() noexcept {
         }
     }
 
-    return FlowNodeCount == static_cast<usize>(Kind::Constant) + 1;
+    return FlowNodeCount == static_cast<usize>(Kind::FunctionOutput) + 1;
 }
 
 static_assert(AreFlowNodesInOrder(), "flow nodes are listed in the order of their kinds");

@@ -185,6 +185,12 @@ Result<void> ControlRigCompilation::Gather() noexcept {
             continue;
         }
 
+        if (IsFlow(node, Kind::CallFunction)) {
+            if (auto opened = OpenCall(node); !opened) {
+                return opened;
+            }
+        }
+
         if (auto linked = LinkInputs(node); !linked) {
             return linked;
         }
@@ -220,6 +226,13 @@ Result<void> ControlRigCompilation::Open(uint32 node) noexcept {
                             target.graph->typeSchemaVersion, target.type->Version());
     }
 
+    const Scope& scope = scopes_[target.scope];
+    if ((IsFlow(node, Kind::FunctionInput) || IsFlow(node, Kind::FunctionOutput)) &&
+        node != scope.input && node != scope.output) {
+        return Report(Code::FunctionInvalid, node, Name(),
+                      "The node only works in the graph of a function");
+    }
+
     auto pins = UniquePtr<ControlRigNodePinList>::TryMake(allocator_, allocator_,
                                                           input_.catalog.PinTypes());
     if (!pins) {
@@ -247,6 +260,21 @@ Result<void> ControlRigCompilation::Open(uint32 node) noexcept {
                 !reported) {
                 return reported;
             }
+        }
+    }
+
+    for (const ControlRigCompileDocument::DroppedValue& value :
+         GraphOf(node).Document().DroppedValues()) {
+        if (!(value.node == target.graph->id)) {
+            continue;
+        }
+
+        if (auto reported = Report(Code::FunctionPinChanged, node, value.pin,
+                                   "The function changed the type of the pin. The value written on "
+                                   "the pin is not used",
+                                   nodegraph::GraphDiagnosticSeverity::Warning);
+            !reported) {
+            return reported;
         }
     }
 

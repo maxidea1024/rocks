@@ -23,5 +23,8 @@ inline constexpr StringView ControlRigSelectNodeKey = "Rig.Select";
 inline constexpr StringView ControlRigConstantNodeKey = "Rig.Constant";
 inline constexpr StringView ControlRigGetVariableNodeKey = "Rig.GetVariable";
 inline constexpr StringView ControlRigSetVariableNodeKey = "Rig.SetVariable";
+inline constexpr StringView ControlRigCallFunctionNodeKey = "Rig.CallFunction";
+inline constexpr StringView ControlRigFunctionInputNodeKey = "Rig.FunctionInput";
+inline constexpr StringView ControlRigFunctionOutputNodeKey = "Rig.FunctionOutput";
 
 } // namespace rocks

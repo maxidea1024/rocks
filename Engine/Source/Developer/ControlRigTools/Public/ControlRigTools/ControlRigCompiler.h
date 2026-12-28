@@ -19,6 +19,7 @@ class NodeTypeRegistry;
 namespace rocks {
 
 class ControlRigCatalog;
+class ControlRigFunctionSource;
 class RigHierarchy;
 struct ControlRigSourceMap;
 
@@ -35,6 +36,8 @@ struct ControlRigCompileInput {
     // 진단에 적는 rig 에셋의 id다.
     Guid asset;
     ControlRigDebugNodes debugNodes = ControlRigDebugNodes::Keep;
+    // 다른 rig의 함수를 찾는 곳이다. 없으면 이 문서의 함수만 부를 수 있다.
+    const ControlRigFunctionSource* functions = nullptr;
 };
 
 // rig의 그래프를 프로그램의 바이트(RigProgramFile)로 컴파일한다(Docs/Design/ControlRig 8.7절).
@@ -43,6 +46,9 @@ struct ControlRigCompileInput {
 // 진단은 diagnostics 끝에 더한다. 코드는 ControlRigDiagnosticCode이고, 문서의 불변식을 어겼으면
 // NodeGraph의 규칙 번호다. 접힌 그래프 안의 노드는 원래 그래프와 노드로 적는다. 변수의 진단은 핀
 // 칸에 변수의 이름을 적는다. 경고만 있으면 컴파일은 성공한다.
+//
+// 이 문서의 함수 안의 진단은 그 함수의 노드에 한 번 적는다. 다른 rig의 함수 안의 오류는 이 문서에
+// 있는 부르는 노드에 적는다. 그 안의 경고는 그 rig를 컴파일할 때 나오므로 여기서는 적지 않는다.
 //
 // 같은 입력에서는 같은 바이트가 나온다. 노드의 id와 문서 안의 순서가 달라도 이어진 모양과 속성이
 // 같으면 같다.

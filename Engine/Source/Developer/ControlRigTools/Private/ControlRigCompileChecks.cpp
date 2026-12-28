@@ -2,10 +2,12 @@
 
 #include "ControlRigAnyResolver.h"
 
+#include <ControlRig/RigNodeRegistry.h>
 #include <ControlRig/RigProgramLimits.h>
 #include <ControlRigTools/ControlRigPinType.h>
 #include <Core/Algorithms.h>
 #include <Core/Math/MathUtility.h>
+#include <NodeGraph/NodePropertyReader.h>
 
 // 연결된 노드의 타입, 변수, 순환, 이벤트를 본다. 명령을 만들기 전에 문서의 잘못을 되도록 모두
 // 알린다.
@@ -147,14 +149,14 @@ Result<void> ControlRigCompilation::CheckVariables() noexcept {
 }
 
 Result<nodegraph::PinTypeId>
-ControlRigCompilation::CheckVariableType(const ControlRigVariable& source) noexcept {
+ControlRigCompilation::CheckVariableType(const ControlRigVariable& source, uint32 node) noexcept {
     using Checked = Result<nodegraph::PinTypeId>;
     const auto reject = [](const Result<void>& reported) noexcept {
         return reported ? Checked::Success(nodegraph::PinTypeId(nodegraph::UnresolvedPinType))
                         : Checked::Failure(reported.Error());
     };
     if (static_cast<uint32>(source.type) >= RigValueTypeCount) {
-        return reject(Report(Code::InvalidVariable, None, source.name,
+        return reject(Report(Code::InvalidVariable, node, source.name,
                              "The variable has a type that does not exist"));
     }
 
@@ -170,18 +172,82 @@ ControlRigCompilation::CheckVariableType(const ControlRigVariable& source) noexc
     const nodegraph::PinTypeId type =
         input_.catalog.PinTypes().FindEnum(text.Value().View(), source.isArray);
     return IsRigUnknownEnumPinType(type)
-               ? reject(ReportFormat(Code::UnknownEnum, None, source.name,
+               ? reject(ReportFormat(Code::UnknownEnum, node, source.name,
                                      "The enumeration '{}' of the variable is not registered",
                                      text.Value().View()))
                : Checked::Success(nodegraph::PinTypeId(type));
 }
 
-Result<void> ControlRigCompilation::AddVariable(const ControlRigVariable& source) noexcept {
+Result<ControlRigCompilation::Storage>
+ControlRigCompilation::ReadVariable(const ControlRigVariable& source, uint32 node) noexcept {
+    using Read = Result<Storage>;
+    Storage storage;
+    storage.name = source.name;
+    const auto reject = [&](const Result<void>& reported) noexcept {
+        return reported ? Read::Success(storage) : Read::Failure(reported.Error());
+    };
     if (source.name.IsNone()) {
-        return Report(Code::InvalidVariable, None, Name(), "A variable has no name");
+        return reject(Report(Code::InvalidVariable, node, Name(), "A variable has no name"));
     }
 
-    auto added = variableIndices_.FindOrAdd(source.name, static_cast<uint32>(variables_.Size()));
+    auto type = CheckVariableType(source, node);
+    if (!type) {
+        return Read::Failure(type.Error());
+    }
+
+    storage.type = type.Value();
+    if (storage.type == nodegraph::UnresolvedPinType) {
+        return Read::Success(storage);
+    }
+
+    ControlRigValue initial(allocator_);
+    if (auto copied = initial.numbers.TryAppend(source.defaultValue.numbers.View()); !copied) {
+        return Read::Failure(copied.Error());
+    }
+
+    if (auto copied = initial.names.TryAppend(source.defaultValue.names.View()); !copied) {
+        return Read::Failure(copied.Error());
+    }
+
+    if (auto filled = FillDefault(storage.type, RigPinDefault::Of(source.type), initial); !filled) {
+        return Read::Failure(filled.Error());
+    }
+
+    auto isValid = IsValueOf(storage.type, initial);
+    if (!isValid) {
+        return Read::Failure(isValid.Error());
+    }
+
+    if (!isValid.Value()) {
+        return reject(Report(Code::InvalidVariable, node, source.name,
+                             "The default value does not fit the type of the variable"));
+    }
+
+    if (auto warned = WarnUnknownElements(node, source.name, storage.type, initial); !warned) {
+        return Read::Failure(warned.Error());
+    }
+
+    auto constant = AddConstant(storage.type, initial);
+    if (!constant) {
+        return Read::Failure(constant.Error());
+    }
+
+    storage.initial = constant.Value();
+    return Read::Success(storage);
+}
+
+Result<void> ControlRigCompilation::AddVariable(const ControlRigVariable& source) noexcept {
+    const auto index = static_cast<uint32>(variables_.Size());
+    auto read = ReadVariable(source, None);
+    if (!read) {
+        return Result<void>::Failure(read.Error());
+    }
+
+    if (source.name.IsNone()) {
+        return Result<void>::Success();
+    }
+
+    auto added = variableIndices_.FindOrAdd(source.name, uint32(index));
     if (!added) {
         return Result<void>::Failure(added.Error());
     }
@@ -191,59 +257,21 @@ Result<void> ControlRigCompilation::AddVariable(const ControlRigVariable& source
                       "Another variable has the same name");
     }
 
-    auto type = CheckVariableType(source);
-    if (!type) {
-        return Result<void>::Failure(type.Error());
-    }
-
+    Storage& storage = read.Value();
+    storage.place = RigOperand::Make(RigOperandTable::Variable, index);
     RigProgramVariable variable;
     variable.name = source.name;
     variable.isArray = source.isArray;
     variable.isPublic = source.isPublic;
-    if (type.Value() != nodegraph::UnresolvedPinType) {
+    if (!storage.initial.IsNone()) {
         variable.type = source.type;
-        ControlRigValue initial(allocator_);
-        if (auto copied = initial.numbers.TryAppend(source.defaultValue.numbers.View()); !copied) {
-            return copied;
-        }
-
-        if (auto copied = initial.names.TryAppend(source.defaultValue.names.View()); !copied) {
-            return copied;
-        }
-
-        if (auto filled = FillDefault(type.Value(), RigPinDefault::Of(source.type), initial);
-            !filled) {
-            return filled;
-        }
-
-        auto isValid = IsValueOf(type.Value(), initial);
-        if (!isValid) {
-            return Result<void>::Failure(isValid.Error());
-        }
-
-        if (!isValid.Value()) {
-            return Report(Code::InvalidVariable, None, source.name,
-                          "The default value does not fit the type of the variable");
-        }
-
-        if (auto warned = WarnUnknownElements(None, source.name, type.Value(), initial); !warned) {
-            return warned;
-        }
-
-        auto constant = AddConstant(type.Value(), initial);
-        if (!constant) {
-            return Result<void>::Failure(constant.Error());
-        }
-
-        variable.initial = constant.Value().Index();
+        variable.initial = storage.initial.Index();
         // 같은 기본값은 상수 하나로 합쳐지지만 인스턴스는 변수마다 사본을 갖는다.
         variableNumbers_ += static_cast<uint64>(constants_[variable.initial].count) *
                             RigValueLayoutOf(variable.type).numberCount;
     }
 
-    const RigOperand place =
-        RigOperand::Make(RigOperandTable::Variable, static_cast<uint32>(variables_.Size()));
-    if (auto pushed = storages_.TryPushBack(Storage{place, type.Value()}); !pushed) {
+    if (auto pushed = storages_.TryPushBack(storage); !pushed) {
         return pushed;
     }
 
@@ -256,50 +284,116 @@ Result<void> ControlRigCompilation::CheckVariableNodes() noexcept {
             continue;
         }
 
-        auto name = ReadNodeName(node);
-        if (!name) {
-            return Result<void>::Failure(name.Error());
-        }
-
-        if (!name.Value().HasValue()) {
-            continue;
-        }
-
-        const uint32* const variable = variableIndices_.Find(*name.Value());
-        if (variable == nullptr) {
-            auto text = names_.Acquire(*name.Value());
-            if (!text) {
-                return Result<void>::Failure(text.Error());
-            }
-
-            auto reported =
-                name.Value()->IsNone()
-                    ? Report(Code::UnknownVariable, node, Name(), "The node has no variable")
-                    : ReportFormat(Code::UnknownVariable, node, Name(),
-                                   "The rig has no variable '{}'", text.Value().View());
-            if (!reported) {
-                return reported;
-            }
-
-            continue;
-        }
-
-        nodes_[node].reference = *variable;
-        const nodegraph::PinTypeId written = TypeOf(node, FindPinIndex(node, "Value"));
-        const nodegraph::PinTypeId actual = storages_[*variable].type;
-        if (written == actual) {
-            continue;
-        }
-
-        if (auto reported = ReportFormat(Code::VariableTypeMismatch, node, Name(),
-                                         "The node uses the type {} but the variable has {}",
-                                         TypeName(written), TypeName(actual));
-            !reported) {
-            return reported;
+        if (auto checked = CheckVariableNode(node); !checked) {
+            return checked;
         }
     }
 
     return Result<void>::Success();
+}
+
+Result<void> ControlRigCompilation::CheckVariableNode(uint32 node) noexcept {
+    uint32 reportAt = node;
+    auto found = FindStorage(node, reportAt);
+    if (!found || found.Value() == None) {
+        return found ? Result<void>::Success() : Result<void>::Failure(found.Error());
+    }
+
+    Storage& storage = storages_[found.Value()];
+    nodes_[node].reference = found.Value();
+    storage.isUsed = true;
+    const nodegraph::PinTypeId written = TypeOf(node, FindPinIndex(node, "Value"));
+    if (written == storage.type) {
+        return Result<void>::Success();
+    }
+
+    // 다른 rig의 함수면 이은 변수의 타입이 틀린 것이다.
+    return reportAt == node
+               ? ReportFormat(Code::VariableTypeMismatch, node, Name(),
+                              "The node uses the type {} but the variable has {}",
+                              TypeName(written), TypeName(storage.type))
+               : ReportFormat(Code::VariableTypeMismatch, reportAt, storage.name,
+                              "The function needs a variable of type {} but the variable has {}",
+                              TypeName(written), TypeName(storage.type));
+}
+
+Result<uint32> ControlRigCompilation::FindStorage(uint32 node, uint32& reportAt) noexcept {
+    using Found = Result<uint32>;
+    const auto reject = [](const Result<void>& reported) noexcept {
+        return reported ? Found::Success(uint32(None)) : Found::Failure(reported.Error());
+    };
+    auto written = ReadNodeName(node);
+    if (!written) {
+        return Found::Failure(written.Error());
+    }
+
+    if (!written.Value().HasValue()) {
+        return Found::Success(uint32(None));
+    }
+
+    Name name = *written.Value();
+    if (name.IsNone()) {
+        return reject(Report(Code::UnknownVariable, node, Name(), "The node has no variable"));
+    }
+
+    auto text = names_.Acquire(name);
+    auto properties = OpenRigNodeProperties(
+        nodes_[node].type->Properties()(), nodes_[node].graph->properties.bytes.View(), allocator_);
+    auto isLocal = properties ? properties.Value().ReadBool("isLocal", false)
+                              : Result<bool>::Failure(properties.Error());
+    if (!text || !isLocal) {
+        return Found::Failure(!text ? text.Error() : isLocal.Error());
+    }
+
+    if (isLocal.Value()) {
+        const Scope& scope = scopes_[nodes_[node].scope];
+        for (uint32 index = 0; index < scope.localCount; ++index) {
+            if (storages_[scope.firstLocal + index].name == name) {
+                return Found::Success(scope.firstLocal + index);
+            }
+        }
+
+        return reject(ReportFormat(Code::UnknownVariable, node, Name(),
+                                   "The function has no local variable '{}'", text.Value().View()));
+    }
+
+    // 다른 rig로 건너간 부르기마다 그 노드가 이은 이름으로 바꾼다.
+    for (uint32 scope = nodes_[node].scope; scope != 0;) {
+        const uint32 call = scopes_[scope].call;
+        scope = nodes_[call].scope;
+        if (GraphOf(call).Document().Asset() ==
+            scopes_[nodes_[call].callee].graph->Document().Asset()) {
+            continue;
+        }
+
+        auto outer = FindOuterVariable(call, name);
+        if (!outer) {
+            return Found::Failure(outer.Error());
+        }
+
+        reportAt = call;
+        if (!outer.Value().HasValue()) {
+            auto inner = names_.Acquire(name);
+            return inner ? reject(ReportFormat(Code::FunctionVariableUnmapped, call, name,
+                                               "The function uses the variable '{}' of its rig. "
+                                               "Choose the variable of this rig to use for it",
+                                               inner.Value().View()))
+                         : Found::Failure(inner.Error());
+        }
+
+        name = *outer.Value();
+    }
+
+    const uint32* const variable = variableIndices_.Find(name);
+    if (variable != nullptr) {
+        return Found::Success(uint32(*variable));
+    }
+
+    auto missing = names_.Acquire(name);
+    return missing ? reject(ReportFormat(Code::UnknownVariable, reportAt,
+                                         reportAt == node ? Name() : name,
+                                         "The rig has no variable '{}'", missing.Value().View()))
+                   : Found::Failure(missing.Error());
 }
 
 // --- 순환 ---
@@ -365,6 +459,15 @@ Result<void> ControlRigCompilation::WalkEvents() noexcept {
             const uint32 node = pending_.Last().node;
             (void)pending_.TryPopBack();
             nodes_[node].event = event;
+            // 실행 함수는 부르는 자리에서 돈다. 값 함수는 실행 줄이 없다.
+            if (nodes_[node].callee != None && !IsValueNode(node)) {
+                if (auto pushed =
+                        pending_.TryPushBack(Pending{scopes_[nodes_[node].callee].input, 0});
+                    !pushed) {
+                    return pushed;
+                }
+            }
+
             for (uint32 pin = 0; pin < PinsOf(node).Size(); ++pin) {
                 const uint32 target = uses_[nodes_[node].firstUse + pin].target;
                 if (target == None) {
@@ -500,8 +603,18 @@ Result<void> ControlRigCompilation::CheckEventDepths() noexcept {
 
 Result<void> ControlRigCompilation::WarnUnexecuted() noexcept {
     for (uint32 node = 0; node < nodes_.Size(); ++node) {
-        if (nodes_[node].type == nullptr || nodes_[node].event != None ||
-            !IsExecuted(*nodes_[node].type)) {
+        if (nodes_[node].type == nullptr || nodes_[node].event != None) {
+            continue;
+        }
+
+        auto isExecuted = IsExecuted(node);
+        if (!isExecuted) {
+            return Result<void>::Failure(isExecuted.Error());
+        }
+
+        // 출력이 없는 함수의 Function Output은 돌아도 하는 일이 없다.
+        if (!isExecuted.Value() ||
+            (IsFlow(node, Kind::FunctionOutput) && nodes_[node].pins && PinsOf(node).Size() == 1)) {
             continue;
         }
 

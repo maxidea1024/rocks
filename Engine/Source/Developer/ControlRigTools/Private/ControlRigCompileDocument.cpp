@@ -1,7 +1,15 @@
 #include "ControlRigCompileDocument.h"
 
+#include "ControlRigCompileLibrary.h"
+#include "ControlRigFunctionPinRecord.h"
+
+#include <ControlRig/RigNodeRegistry.h>
+#include <ControlRigTools/ControlRigCallFunctionProperties.generated.h>
 #include <ControlRigTools/ControlRigCatalog.h>
 #include <ControlRigTools/ControlRigConstantProperties.generated.h>
+#include <ControlRigTools/ControlRigFunctionNodes.h>
+#include <ControlRigTools/ControlRigFunctionPin.generated.h>
+#include <ControlRigTools/ControlRigFunctionPinKey.h>
 #include <ControlRigTools/ControlRigNodeKeys.h>
 #include <ControlRigTools/ControlRigPinType.h>
 #include <Core/Algorithms.h>
@@ -10,8 +18,11 @@
 #include <NodeGraph/GraphClone.h>
 #include <NodeGraph/GraphIdSource.h>
 #include <NodeGraph/GraphValidation.h>
+#include <NodeGraph/NodePropertyList.h>
+#include <NodeGraph/NodePropertyReader.h>
 #include <NodeGraph/NodePropertyWriter.h>
 #include <NodeGraph/NodeTypeRegistry.h>
+#include <Platform/Memory.h>
 
 namespace rocks {
 
@@ -53,45 +64,38 @@ bool IsConnected(const nodegraph::GraphReadView& view, const nodegraph::Graph& g
 
 } // namespace
 
-Result<void>
-ControlRigCompileDocument::Prepare(const nodegraph::GraphDocument& document,
-                                   const ControlRigCatalog& catalog,
-                                   const nodegraph::NodeTypeRegistry& registry) noexcept {
-    source_ = &document;
-    const BoundaryTypes types(registry.Names());
-    bool hasValues = false;
-    for (const nodegraph::Graph& graph : document.graphs) {
-        for (const nodegraph::GraphNode& node : graph.nodes) {
-            hasValues = hasValues || types.HasValues(node);
-        }
-    }
-
-    if (!hasValues) {
+Result<void> ControlRigCompileDocument::BeginEdit() noexcept {
+    if (isPrepared_) {
         return Result<void>::Success();
     }
 
-    if (auto cloned = nodegraph::CloneGraphDocument(document, prepared_); !cloned) {
-        return cloned;
-    }
+    isPrepared_ = true;
+    return nodegraph::CloneGraphDocument(source_, prepared_);
+}
 
-    const nodegraph::GraphReadView view(document, registry);
-    for (usize index = 0; index < document.graphs.Size(); ++index) {
-        const nodegraph::Graph& graph = document.graphs[index];
-        for (const nodegraph::GraphNode& node : graph.nodes) {
-            if (!types.HasValues(node)) {
-                continue;
-            }
-
-            if (auto moved = MoveValues(view, graph, node, catalog, prepared_.graphs[index]);
-                !moved) {
-                return moved;
+Result<void> ControlRigCompileDocument::Prepare(const ControlRigCompileLibrary& library) noexcept {
+    NamePool& names = library.Input().registry.Names();
+    const BoundaryTypes types(names);
+    const Name callType = library.Input().catalog.FindName(ControlRigCallFunctionNodeKey);
+    for (usize graph = 0; graph < source_.graphs.Size(); ++graph) {
+        const Array<nodegraph::GraphNode>& nodes = source_.graphs[graph].nodes;
+        for (usize node = 0; node < nodes.Size(); ++node) {
+            auto edited = nodes[node].type == callType   ? RefreshCall(library, graph, node)
+                          : types.HasValues(nodes[node]) ? MoveValues(library, graph, nodes[node])
+                                                         : Result<void>::Success();
+            if (!edited) {
+                return edited;
             }
         }
     }
 
-    // 찾기는 정규 순서를 쓴다.
-    if (auto sorted = nodegraph::CanonicalizeGraphDocument(prepared_, nullptr, registry.Names(),
-                                                           values_.GetAllocator());
+    if (values_.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    // 노드를 더했다. 찾기는 정규 순서를 쓴다.
+    if (auto sorted =
+            nodegraph::CanonicalizeGraphDocument(prepared_, nullptr, names, values_.GetAllocator());
         !sorted) {
         return sorted;
     }
@@ -99,15 +103,138 @@ ControlRigCompileDocument::Prepare(const nodegraph::GraphDocument& document,
     algo::Sort(values_.View(), [](const WrittenValue& left, const WrittenValue& right) noexcept {
         return GuidLess(left.node, right.node);
     });
-    isPrepared_ = true;
     return Result<void>::Success();
 }
 
-Result<void> ControlRigCompileDocument::MoveValues(const nodegraph::GraphReadView& view,
-                                                   const nodegraph::Graph& source,
-                                                   const nodegraph::GraphNode& node,
-                                                   const ControlRigCatalog& catalog,
-                                                   nodegraph::Graph& graph) noexcept {
+Result<void> ControlRigCompileDocument::RefreshCall(const ControlRigCompileLibrary& library,
+                                                    usize graph, usize node) noexcept {
+    Allocator& allocator = values_.GetAllocator();
+    const nodegraph::GraphNode& call = source_.graphs[graph].nodes[node];
+    const Span<const uint8> properties = call.properties.bytes.View();
+    // 읽을 수 없는 노드와 없는 함수는 그대로 둔다. 이벤트에서 닿으면 컴파일이 진단한다.
+    const auto isIgnored = [](ErrorCode error) noexcept { return error != ErrorCode::OutOfMemory; };
+    auto reader = OpenRigNodeProperties(GeneratedType<ControlRigCallFunctionProperties>::Schema(),
+                                        properties, allocator);
+    auto rig =
+        reader ? reader.Value().ReadGuid("rig", Guid{}) : Result<Guid>::Failure(reader.Error());
+    auto function =
+        rig ? reader.Value().ReadGuid("function", Guid{}) : Result<Guid>::Failure(rig.Error());
+    if (!function) {
+        return isIgnored(function.Error()) ? Result<void>::Success()
+                                           : Result<void>::Failure(function.Error());
+    }
+
+    const nodegraph::GraphDocument* const document = library.Find(rig.Value(), *this);
+    if (document == nullptr) {
+        return Result<void>::Success();
+    }
+
+    const ControlRigFunctionNodes found =
+        FindControlRigFunction(*document, function.Value(), library.Input().catalog);
+    if (!found.isValid) {
+        return Result<void>::Success();
+    }
+
+    auto refreshed = RefreshControlRigFunctionCall(properties, found, allocator);
+    if (!refreshed) {
+        return isIgnored(refreshed.Error()) ? Result<void>::Success()
+                                            : Result<void>::Failure(refreshed.Error());
+    }
+
+    const Array<uint8>& bytes = refreshed.Value();
+    if (bytes.Size() == properties.Size() &&
+        platform::MemoryCompare(bytes.Data(), properties.Data(), bytes.Size()) == 0) {
+        return Result<void>::Success();
+    }
+
+    if (auto begun = BeginEdit(); !begun) {
+        return begun;
+    }
+
+    nodegraph::GraphNode& edited = prepared_.graphs[graph].nodes[node];
+    edited.properties.bytes = Move(refreshed.Value());
+    return DropValues(library, properties, edited);
+}
+
+Result<void> ControlRigCompileDocument::DropValues(const ControlRigCompileLibrary& library,
+                                                   Span<const uint8> properties,
+                                                   nodegraph::GraphNode& node) noexcept {
+    if (node.inputDefaults.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    Allocator& allocator = values_.GetAllocator();
+    NamePool& names = library.Input().registry.Names();
+    // 글이 가리키는 reader가 살아 있는 동안만 쓴다.
+    const auto open = [&](Span<const uint8> bytes) noexcept {
+        auto reader = OpenRigNodeProperties(
+            GeneratedType<ControlRigCallFunctionProperties>::Schema(), bytes, allocator);
+        return reader ? reader.Value().OpenStructArray(
+                            "inputs", GeneratedType<ControlRigFunctionPin>::Schema())
+                      : Result<nodegraph::NodePropertyList>::Failure(reader.Error());
+    };
+    const auto read = [](nodegraph::NodePropertyList& list, usize index) noexcept {
+        auto pin = list.Element(index);
+        return pin ? ControlRigFunctionPinRecord::Read(pin.Value())
+                   : Result<ControlRigFunctionPinRecord>::Failure(pin.Error());
+    };
+    auto before = open(properties);
+    auto after = open(node.properties.bytes.View());
+    if (!before || !after) {
+        const ErrorCode error = !before ? before.Error() : after.Error();
+        return error == ErrorCode::OutOfMemory ? Result<void>::Failure(error)
+                                               : Result<void>::Success();
+    }
+
+    for (usize index = 0; index < before.Value().Count(); ++index) {
+        auto old = read(before.Value(), index);
+        bool isChanged = false;
+        for (usize other = 0; old && other < after.Value().Count(); ++other) {
+            auto now = read(after.Value(), other);
+            if (!now && now.Error() == ErrorCode::OutOfMemory) {
+                return Result<void>::Failure(now.Error());
+            }
+
+            isChanged = isChanged || (now && now.Value().id == old.Value().id &&
+                                      !now.Value().type.IsSame(old.Value().type));
+        }
+
+        if (!old && old.Error() == ErrorCode::OutOfMemory) {
+            return Result<void>::Failure(old.Error());
+        }
+
+        if (!isChanged) {
+            continue;
+        }
+
+        auto key = names.TryIntern(ControlRigFunctionPinKey(old.Value().id).View());
+        if (!key) {
+            return Result<void>::Failure(key.Error());
+        }
+
+        for (usize entry = node.inputDefaults.Size(); entry-- > 0;) {
+            if (!(node.inputDefaults[entry].pin == key.Value())) {
+                continue;
+            }
+
+            if (auto removed = node.inputDefaults.TryRemoveAt(entry); !removed) {
+                return removed;
+            }
+
+            if (auto added = dropped_.TryPushBack(DroppedValue{node.id, key.Value()}); !added) {
+                return added;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ControlRigCompileDocument::MoveValues(const ControlRigCompileLibrary& library,
+                                                   usize graph,
+                                                   const nodegraph::GraphNode& node) noexcept {
+    const nodegraph::GraphReadView view(source_, library.Input().registry);
+    const nodegraph::Graph& source = source_.graphs[graph];
     nodegraph::PinList pins(values_.GetAllocator());
     if (auto collected = view.CollectPins(source, node, pins); !collected) {
         return collected;
@@ -121,8 +248,11 @@ Result<void> ControlRigCompileDocument::MoveValues(const nodegraph::GraphReadVie
             continue;
         }
 
-        if (auto added =
-                AddConstant(entry, pin->type, node, catalog, view.Registry().Names(), graph);
+        if (auto begun = BeginEdit(); !begun) {
+            return begun;
+        }
+
+        if (auto added = AddConstant(library, entry, pin->type, node, prepared_.graphs[graph]);
             !added) {
             return added;
         }
@@ -131,12 +261,13 @@ Result<void> ControlRigCompileDocument::MoveValues(const nodegraph::GraphReadVie
     return Result<void>::Success();
 }
 
-Result<void> ControlRigCompileDocument::AddConstant(const nodegraph::PinValueEntry& value,
+Result<void> ControlRigCompileDocument::AddConstant(const ControlRigCompileLibrary& library,
+                                                    const nodegraph::PinValueEntry& value,
                                                     nodegraph::PinTypeId type,
                                                     const nodegraph::GraphNode& node,
-                                                    const ControlRigCatalog& catalog,
-                                                    NamePool& names,
                                                     nodegraph::Graph& graph) noexcept {
+    const ControlRigCatalog& catalog = library.Input().catalog;
+    NamePool& names = library.Input().registry.Names();
     Allocator& allocator = values_.GetAllocator();
     nodegraph::NodePropertyWriter writer(allocator,
                                          GeneratedType<ControlRigConstantProperties>::Schema());

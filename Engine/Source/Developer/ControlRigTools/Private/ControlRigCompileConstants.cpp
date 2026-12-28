@@ -110,10 +110,20 @@ Result<bool> ControlRigCompilation::ReadPinValue(uint32 node, uint32 pin,
         }
     }
 
+    // 함수의 핀은 배열의 기본값도 있어 함수가 적은 것을 그대로 읽는다.
     const RigValueType valueType = RigPinValueType(type);
-    if (auto filled = FillDefault(
-            type, isWritten ? RigPinDefault::Of(valueType) : RigPinDefaultAs(source, valueType),
-            out);
+    const bool isFunctionPin =
+        IsFlow(node, Kind::CallFunction) || IsFlow(node, Kind::FunctionOutput);
+    if (isFunctionPin && !isWritten) {
+        if (auto read = ReadFunctionDefault(node, pin, out); !read) {
+            return Result<bool>::Failure(read.Error());
+        }
+    }
+
+    if (auto filled = FillDefault(type,
+                                  isWritten || isFunctionPin ? RigPinDefault::Of(valueType)
+                                                             : RigPinDefaultAs(source, valueType),
+                                  out);
         !filled) {
         return Result<bool>::Failure(filled.Error());
     }

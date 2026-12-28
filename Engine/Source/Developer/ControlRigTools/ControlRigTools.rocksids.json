@@ -3,6 +3,55 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::ControlRigCallFunctionProperties::function",
+      "id": "4867c563f3b14f0fad645c0006382529",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigCallFunctionProperties::inputs",
+      "id": "5e4b180f20d94f9d8272624fd1515a5e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigCallFunctionProperties::isPure",
+      "id": "693dfe27bdea4a7481f49b469d2673b7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigCallFunctionProperties::name",
+      "id": "013f2d5702bf4508a6a342b613df044d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigCallFunctionProperties::outputs",
+      "id": "04ba2dde28164e71b9707f4ab700be3b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigCallFunctionProperties::rig",
+      "id": "93ef1e3399a948a4a5b496c1a31aef89",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigCallFunctionProperties::variables",
+      "id": "9383aa5b73ee43c0930f677a2da81388",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ControlRigConstantProperties::enumType",
       "id": "c4d2acb63d9c482e90437fe2036650c4",
       "aliases": [],
@@ -31,6 +80,118 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ControlRigFunctionInputProperties::category",
+      "id": "3be2568db2a645c295b2c7c94d7e92ac",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigFunctionInputProperties::inputs",
+      "id": "aceda84e3fe94ad5961b7b526e9fe0b0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigFunctionInputProperties::isPublic",
+      "id": "d7ccaa93d1134ccc9d2cae4aa9f9a05d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigFunctionInputProperties::isPure",
+      "id": "c57e57ff077d476da1bbb7f56e76cc29",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigFunctionInputProperties::keywords",
+      "id": "11b6249dc319489dbb712aed15b963bc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigFunctionInputProperties::locals",
+      "id": "2dd2f62159bb4da1b932e280596a9d17",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigFunctionInputProperties::name",
+      "id": "2466a5939a2a4874bdea21164465116f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigFunctionInputProperties::tooltip",
+      "id": "22dbe66877264c7f9396adcbb037d5da",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigFunctionOutputProperties::isPure",
+      "id": "965f0e35d7aa43ee89406ac4484b90a7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigFunctionOutputProperties::outputs",
+      "id": "d4b039583d824119bca15b3eda6a0a65",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigFunctionPin::defaultValue",
+      "id": "ba1ea3ed04334d14a8ade6e35ec11911",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigFunctionPin::enumType",
+      "id": "d837389437944c28a66b08c5f6e634e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigFunctionPin::id",
+      "id": "3ae5c0f2857d4cb4b527e17a992e9dc0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigFunctionPin::isArray",
+      "id": "42d96309be2c467b8c82bd573cc1f561",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigFunctionPin::name",
+      "id": "1f5d0d9822ba4fa69cd5190c09efacb1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigFunctionPin::type",
+      "id": "d5f6bd98e0fa41cf96d8b59cba45f181",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ControlRigSwitchProperties::count",
       "id": "c6688638ec4d4594be285e303f380977",
       "aliases": [],
@@ -40,6 +201,20 @@
       "kind": "field",
       "name": "rocks::ControlRigSwitchProperties::enumType",
       "id": "d37aaf800b6a4cabb35f2543ef1578e4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigVariableLink::inner",
+      "id": "3ac9e4f2fbf041d88543430b85d3244e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigVariableLink::outer",
+      "id": "105c7cfc7a2e452192c19a74f6a4a9b8",
       "aliases": [],
       "retired": false
     },
@@ -59,6 +234,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ControlRigVariableProperties::isLocal",
+      "id": "882f167e90884899ab37596130cf1862",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ControlRigVariableProperties::name",
       "id": "4b035a17498d4e86ab54866b4c84cc75",
       "aliases": [],
@@ -68,6 +250,13 @@
       "kind": "field",
       "name": "rocks::ControlRigVariableProperties::type",
       "id": "f3a6ba1707d046b3b9bbfcfc6400c324",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlRigCallFunctionProperties",
+      "id": "c804d25c72b347e284d304b1e425e562",
       "aliases": [],
       "retired": false
     },
@@ -87,8 +276,36 @@
     },
     {
       "kind": "type",
+      "name": "rocks::ControlRigFunctionInputProperties",
+      "id": "9fd5faff684644e8975e48d8640ab946",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlRigFunctionOutputProperties",
+      "id": "b5f968b300804087a0658743d8384340",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlRigFunctionPin",
+      "id": "fd04ce4368f548538c9e5be4fea2cb7d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::ControlRigSwitchProperties",
       "id": "f2033a3a32ae46878cfa5cfb0ff352a2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlRigVariableLink",
+      "id": "dd8a2eb54a0b49ba903c1e4287190dda",
       "aliases": [],
       "retired": false
     },

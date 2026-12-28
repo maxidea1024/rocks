@@ -45,7 +45,18 @@ enum class ControlRigDiagnosticCode : uint32 {
     LoopTooDeep,
     ProgramTooLarge,
     InvalidHierarchy,
-    InternalError
+    InternalError,
+    // 함수의 그래프에 노드가 빠졌거나 남는다.
+    FunctionInvalid,
+    FunctionMissing,
+    FunctionNotPublic,
+    // 함수가 자기를 다시 부른다.
+    FunctionCycle,
+    FunctionTooLarge,
+    // 다른 rig의 함수가 쓰는 변수를 잇지 않았다.
+    FunctionVariableUnmapped,
+    // 경고: 함수가 핀의 타입을 바꿔 적은 값을 버렸다.
+    FunctionPinChanged
 };
 
 } // namespace rocks

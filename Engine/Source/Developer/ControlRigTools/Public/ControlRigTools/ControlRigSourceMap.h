@@ -19,13 +19,14 @@ namespace rocks {
 //   }
 struct ControlRigSourceMap {
     explicit ControlRigSourceMap(Allocator& allocator) noexcept
-        : nodes(allocator), instructions(allocator) {
+        : nodes(allocator), instructions(allocator), calls(allocator) {
     }
 
     void Clear() noexcept {
         program = ContentHash();
         nodes.Clear();
         instructions.Clear();
+        calls.Clear();
     }
 
     // 프로그램 바이트의 해시다. 도는 프로그램이 이 문서의 것인지 견준다.
@@ -34,6 +35,9 @@ struct ControlRigSourceMap {
     Array<ControlRigSourceNode> nodes;
     // RigProgramTables::instructions의 순서다. 이벤트의 끝은 이벤트 노드다.
     Array<ControlRigSourceNode> instructions;
+    // 펼친 함수마다 그것을 부르는 노드다. 저마다의 call이 바깥 함수를 가리키므로 부른 길을 모두
+    // 따라갈 수 있다.
+    Array<ControlRigSourceNode> calls;
 };
 
 } // namespace rocks

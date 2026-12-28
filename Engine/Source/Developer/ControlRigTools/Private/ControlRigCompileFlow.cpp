@@ -81,6 +81,8 @@ void ControlRigCompilation::CloseBlock() noexcept {
 // --- 이벤트 ---
 
 Result<void> ControlRigCompilation::EmitEvents() noexcept {
+    // 여기까지 만든 작업 값은 지역 변수뿐이다.
+    localWorks_ = static_cast<uint32>(works_.Size());
     for (uint32 event = 0; event < events_.Size(); ++event) {
         if (auto emitted = EmitEvent(event); !emitted) {
             return emitted;
@@ -233,6 +235,13 @@ Result<void> ControlRigCompilation::EmitStep(uint32& node) noexcept {
         return ensured;
     }
 
+    if (IsFlow(node, Kind::FunctionOutput)) {
+        // 부르는 쪽이 읽는 핀만 계산한다.
+        auto emitted = EmitFunctionOutput(node);
+        node = None;
+        return emitted;
+    }
+
     if (auto ensured = EnsureInputs(node); !ensured) {
         return ensured;
     }
@@ -253,6 +262,11 @@ Result<void> ControlRigCompilation::EmitStep(uint32& node) noexcept {
         auto assigned = AssignStorage(node, FindPinIndex(node, "Value"), StorageOf(node));
         node = NextOf(node);
         return assigned;
+    }
+    case Kind::CallFunction: {
+        auto emitted = EmitCallFunction(node);
+        node = NextOf(node);
+        return emitted;
     }
     case Kind::Sequence:
         return EmitSequence(node);
@@ -279,9 +293,9 @@ Result<void> ControlRigCompilation::EmitStep(uint32& node) noexcept {
 }
 
 Result<void> ControlRigCompilation::EmitLoopExit(uint32 node, RigOpcode opcode) noexcept {
-    return loopDepth_ != 0 ? Emit(opcode)
-                           : Report(Code::OutsideLoop, node, Name(),
-                                    "The node only works inside the body of a loop");
+    return loopDepth_ != loopBase_ ? Emit(opcode)
+                                   : Report(Code::OutsideLoop, node, Name(),
+                                            "The node only works inside the body of a loop");
 }
 
 Result<void> ControlRigCompilation::EmitSequence(uint32& node) noexcept {

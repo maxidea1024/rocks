@@ -18,6 +18,8 @@ struct ControlRigVariableProperties {
     // type이 Enum일 때 열거형의 전체 이름이다.
     ROCKS_PROPERTY(Edit, Category = "Variable", EnableIf = "type == RigValueType::Enum")
     Name enumType;
+    // 이 노드가 있는 함수의 지역 변수인지다. 아니면 rig의 변수다.
+    ROCKS_PROPERTY(Edit, Category = "Variable") bool isLocal = false;
 };
 
 } // namespace rocks

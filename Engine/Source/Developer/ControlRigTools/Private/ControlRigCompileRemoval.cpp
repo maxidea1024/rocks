@@ -40,13 +40,25 @@ Result<void> ControlRigCompilation::MarkLiveInputs(uint32 node) noexcept {
     while (pending_.Size() > base) {
         const uint32 current = pending_.Last().node;
         (void)pending_.TryPopBack();
+        const bool isOutput = IsFlow(current, Kind::FunctionOutput);
         for (const Connection& connection : InputsOf(current)) {
-            if (!IsValueNode(connection.source) || nodes_[connection.source].isLive) {
+            if (!IsValueNode(connection.source) || nodes_[connection.source].isLive ||
+                (isOutput && !IsCallPinRead(current, connection.pin))) {
                 continue;
             }
 
             nodes_[connection.source].isLive = true;
             if (auto pushed = pending_.TryPushBack(Pending{connection.source, 0}); !pushed) {
+                return pushed;
+            }
+
+            // 값 함수를 쓰면 그 안에서 결과를 만드는 노드도 쓴다.
+            const uint32 callee = nodes_[connection.source].callee;
+            if (callee == None || scopes_[callee].output == None) {
+                continue;
+            }
+
+            if (auto pushed = pending_.TryPushBack(Pending{scopes_[callee].output, 0}); !pushed) {
                 return pushed;
             }
         }

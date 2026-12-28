@@ -12,13 +12,18 @@ namespace rocks::rig_tools_test {
 //
 // 실행 노드는 도는 차례로 만들고 값은 먼저 만든 노드에서만 읽으므로 언제나 컴파일된다. 닫힌 갈래의
 // 결과를 읽는 것과 갈래마다 다시 계산하는 것이 섞인다.
+//
+// functionCount를 주면 함수도 만든다(16.10절). 함수는 앞에 만든 함수만 부른다. 입력을 부를 때 한 번
+// 담는 것과 출력을 Function Output에 닿을 때 담는 것까지 정의대로 따라간다.
 class RandomGraph {
 public:
     // maxNodes는 새 갈래와 값을 만들기를 그만두는 노드 수다. debugPercent는 디버그 노드를 만들
     // 확률이다.
-    RandomGraph(ToolsEnv& env, uint64 seed, uint32 maxNodes, uint32 debugPercent = 0) noexcept
+    RandomGraph(ToolsEnv& env, uint64 seed, uint32 maxNodes, uint32 debugPercent = 0,
+                uint32 functionCount = 0) noexcept
         : scene(env), maxNodes_(maxNodes), debugPercent_(debugPercent), random_(seed),
-          nodes_(env.allocator), memos_(env.allocator), log(env.allocator) {
+          nodes_(env.allocator), memos_(env.allocator), functions_(env.allocator),
+          log(env.allocator) {
         const StringView names[] = {"v0", "v1", "v2"};
         for (const StringView name : names) {
             const double initial = Number();
@@ -26,6 +31,14 @@ public:
             scene.AddVariable(name, RigValueType::Float, false, Span<const double>(&initial, 1));
         }
 
+        for (uint32 index = 0; index < functionCount; ++index) {
+            AddFunction(index + 1);
+        }
+
+        maxNodes_ = static_cast<uint32>(nodes_.Size()) + maxNodes;
+        firstNode_ = static_cast<int32>(nodes_.Size());
+        lastLoopFirst_ = 0;
+        lastLoopEnd_ = 0;
         root_ = Line(0, false);
         Attach(scene.lineNode, "Then", root_);
     }
@@ -38,6 +51,10 @@ public:
         Reset(root_);
         (void)RunLine(root_);
     }
+
+    // 부른 실행 함수와 값 함수의 수다.
+    uint32 executedCalls = 0;
+    uint32 pureCalls = 0;
 
     double VariableValue(uint32 index) const noexcept {
         return values_[index];
@@ -59,6 +76,16 @@ private:
         Log,
         Debug,
         Set,
+        GetLocal,
+        SetLocal,
+        // 함수의 입력 하나다. 부를 때 담은 값이다.
+        Argument,
+        // 값 함수를 부르는 노드다. 바로 뒤에 출력마다 하나씩 Result가 있다.
+        PureCall,
+        PureResult,
+        Call,
+        CallResult,
+        Return,
         Branch,
         Switch,
         Loop,
@@ -87,8 +114,32 @@ private:
         // 줄을 이어 가는 노드다.
         int32 next = NoNode;
         uint32 variable = 0;
+        // 부르는 노드와 그 출력이면 함수의 번호다.
+        uint32 function = 0;
+        // Argument, PureResult, CallResult의 핀 번호다. 0부터 센다.
+        uint32 pin = 0;
+        // 출력을 읽는 노드가 있는지다.
+        bool isRead = false;
         // 실행 노드의 결과다.
         double output = 0.0;
+    };
+
+    struct Function {
+        uint64 number = 0;
+        bool isPure = false;
+        uint32 inputCount = 0;
+        uint32 outputCount = 0;
+        double inputDefaults[3] = {};
+        double outputDefaults[2] = {};
+        double localDefault = 0.0;
+        double local = 0.0;
+        // 입력마다 하나씩 이어진 Argument의 첫째다.
+        int32 firstArgument = NoNode;
+        int32 root = NoNode;
+        // Function Output이다. 입력이 출력마다 하나다.
+        int32 exit = NoNode;
+        // 부른 함수가 Function Output에 닿아 담은 값이다.
+        double results[2] = {};
     };
 
     struct Memo {
@@ -106,10 +157,29 @@ private:
         return random_.NextUInt32Below(100) < percent;
     }
 
+    // 지금 만드는 그래프에 노드를 더한다.
+    Guid AddNode(StringView type) noexcept {
+        return builder_ != nullptr ? builder_->Add(type) : scene.Add(type);
+    }
+
+    Guid AddNode(StringView type, const Array<uint8>& properties) noexcept {
+        return builder_ != nullptr ? builder_->Add(type, properties) : scene.Add(type, properties);
+    }
+
+    void ConnectNodes(Guid from, StringView fromPin, Guid to, StringView toPin) noexcept {
+        scene.ConnectIn(builder_ != nullptr ? builder_->graph : scene.Main(), from, fromPin, to,
+                        toPin);
+    }
+
+    void WriteNumber(Guid node, StringView pin, double value) noexcept {
+        scene.SetPinIn(builder_ != nullptr ? builder_->graph : scene.Main(), node, pin,
+                       Span<const double>(&value, 1));
+    }
+
     int32 AddModel(Kind kind, StringView type) noexcept {
         Model model;
         model.kind = kind;
-        model.id = scene.Add(type);
+        model.id = AddNode(type);
         CHECK(nodes_.TryPushBack(model));
         return static_cast<int32>(nodes_.Size() - 1);
     }
@@ -119,36 +189,58 @@ private:
         Model model;
         model.kind = kind;
         model.variable = random_.NextUInt32Below(variableCount_);
-        model.id = scene.Add(type, scene.env.Variable(names[model.variable], RigValueType::Float));
+        model.id = AddNode(type, scene.env.Variable(names[model.variable], RigValueType::Float));
         CHECK(nodes_.TryPushBack(model));
         return static_cast<int32>(nodes_.Size() - 1);
     }
 
-    static StringView OutputOf(Kind kind) noexcept {
-        return kind == Kind::Get ? "Value" : kind == Kind::Loop ? "Index" : "Result";
+    static bool IsFunctionPin(Kind kind) noexcept {
+        return kind == Kind::Argument || kind == Kind::PureResult || kind == Kind::CallResult;
+    }
+
+    void ConnectValue(int32 source, Guid node, StringView pin) noexcept {
+        Model& from = nodes_[source];
+        from.isRead = true;
+        if (IsFunctionPin(from.kind)) {
+            ConnectNodes(from.id, PinKey(PinNumber(from.kind == Kind::Argument, from.pin)), node,
+                         pin);
+            return;
+        }
+
+        const bool isVariable = from.kind == Kind::Get || from.kind == Kind::GetLocal;
+        ConnectNodes(from.id,
+                     isVariable                ? "Value"
+                     : from.kind == Kind::Loop ? "Index"
+                                               : "Result",
+                     node, pin);
+    }
+
+    // 함수의 입력은 1부터, 출력은 11부터다.
+    static uint64 PinNumber(bool isInput, uint32 pin) noexcept {
+        return pin + (isInput ? 1 : 11);
     }
 
     static bool HasNumber(Kind kind) noexcept {
         return kind == Kind::Add || kind == Kind::Probe || kind == Kind::If ||
                kind == Kind::Select || kind == Kind::Get || kind == Kind::Echo ||
-               kind == Kind::Loop;
+               kind == Kind::Loop || kind == Kind::GetLocal || IsFunctionPin(kind);
     }
 
     void Fill(int32 node, uint32 slot, StringView pin, int32 source, double value) noexcept {
         nodes_[node].inputs[slot] = Input{source, value};
         if (source == NoNode) {
-            scene.SetNumber(nodes_[node].id, pin, value);
+            WriteNumber(nodes_[node].id, pin, value);
         } else {
-            scene.Connect(nodes_[source].id, OutputOf(nodes_[source].kind), nodes_[node].id, pin);
+            ConnectValue(source, nodes_[node].id, pin);
         }
     }
 
     // Float를 내는 노드다. 상수를 쓸 자리면 NoNode다.
     int32 Value(uint32 depth) noexcept {
-        if (Chance(45) && !nodes_.IsEmpty()) {
+        const uint32 known = static_cast<uint32>(nodes_.Size()) - static_cast<uint32>(firstNode_);
+        if (Chance(45) && known != 0) {
             // 뒤에서부터 찾아 가까운 것을 더 자주 쓴다.
-            const uint32 back = random_.NextUInt32Below(
-                math::Min(static_cast<uint32>(nodes_.Size()), Chance(50) ? 6u : 200u));
+            const uint32 back = random_.NextUInt32Below(math::Min(known, Chance(50) ? 6u : 200u));
             const auto index = static_cast<int32>(nodes_.Size() - 1 - back);
             if (HasNumber(nodes_[index].kind)) {
                 return index;
@@ -157,6 +249,19 @@ private:
 
         if (depth == 4 || nodes_.Size() > maxNodes_ || Chance(25)) {
             return NoNode;
+        }
+
+        if (!functions_.IsEmpty() && Chance(30)) {
+            const uint32 function = random_.NextUInt32Below(static_cast<uint32>(functions_.Size()));
+            if (functions_[function].isPure && functions_[function].outputCount != 0) {
+                return AddCall(function, depth + 1) + 1 +
+                       static_cast<int32>(
+                           random_.NextUInt32Below(functions_[function].outputCount));
+            }
+        }
+
+        if (builder_ != nullptr && Chance(20)) {
+            return AddLocalModel(Kind::GetLocal, ControlRigGetVariableNodeKey);
         }
 
         switch (random_.NextUInt32Below(5)) {
@@ -195,7 +300,7 @@ private:
             const Array<uint8> count = scene.env.PinCount(3);
             Model model;
             model.kind = Kind::Select;
-            model.id = scene.Add(ControlRigSelectNodeKey, count);
+            model.id = AddNode(ControlRigSelectNodeKey, count);
             CHECK(nodes_.TryPushBack(model));
             const auto node = static_cast<int32>(nodes_.Size() - 1);
             Fill(node, 0, "Index", index, Number());
@@ -231,7 +336,7 @@ private:
 
     // Int를 내는 것은 반복의 Index뿐이다.
     int32 LoopIndex() noexcept {
-        for (int32 index = static_cast<int32>(nodes_.Size()) - 1; index >= 0; --index) {
+        for (int32 index = static_cast<int32>(nodes_.Size()) - 1; index >= firstNode_; --index) {
             if (nodes_[index].kind == Kind::Loop && Chance(70)) {
                 return index;
             }
@@ -242,33 +347,198 @@ private:
 
     void Attach(Guid from, StringView pin, int32 target) noexcept {
         if (target != NoNode) {
-            scene.Connect(from, pin, nodes_[target].id, "Execute");
+            ConnectNodes(from, pin, nodes_[target].id, "Execute");
         }
     }
 
-    // 실행 줄 하나를 만든다. 첫 노드를 돌려준다. 비어 있으면 NoNode다.
-    int32 Line(uint32 depth, bool isInLoop) noexcept {
+    int32 AddLocalModel(Kind kind, StringView type) noexcept {
+        Model model;
+        model.kind = kind;
+        model.function = static_cast<uint32>(functions_.Size());
+        model.id = AddNode(type, builder_->VariableNode("v0", RigValueType::Float, false, true));
+        CHECK(nodes_.TryPushBack(model));
+        return static_cast<int32>(nodes_.Size() - 1);
+    }
+
+    // 함수를 부르는 노드와 그 출력들을 더하고 부르는 노드의 번호를 돌려준다.
+    int32 AddCall(uint32 index, uint32 depth) noexcept {
+        const Function function = functions_[index];
+        int32 sources[3] = {NoNode, NoNode, NoNode};
+        for (uint32 pin = 0; pin < function.inputCount; ++pin) {
+            sources[pin] = Value(depth);
+        }
+
+        Model call;
+        call.kind = function.isPure ? Kind::PureCall : Kind::Call;
+        call.function = index;
+        call.id = AddNode(ControlRigCallFunctionNodeKey,
+                          CallFunctionProperties(scene.env, FunctionId(function.number)));
+        CHECK(nodes_.TryPushBack(call));
+        const auto node = static_cast<int32>(nodes_.Size() - 1);
+        for (uint32 pin = 0; pin < function.inputCount; ++pin) {
+            if (sources[pin] == NoNode && Chance(40)) {
+                // 적지 않은 입력은 함수가 정한 값이다.
+                nodes_[node].inputs[pin] = Input{NoNode, function.inputDefaults[pin]};
+            } else {
+                Fill(node, pin, PinKey(PinNumber(true, pin)), sources[pin], Number());
+            }
+        }
+
+        for (uint32 pin = 0; pin < function.outputCount; ++pin) {
+            Model result = call;
+            result.kind = function.isPure ? Kind::PureResult : Kind::CallResult;
+            result.pin = pin;
+            CHECK(nodes_.TryPushBack(result));
+        }
+
+        return node;
+    }
+
+    void AddFunction(uint64 number) noexcept {
+        Function function;
+        function.number = number;
+        function.isPure = Chance(40);
+        function.inputCount = random_.NextUInt32Below(4);
+        function.outputCount = random_.NextUInt32Below(3);
+        function.localDefault = Number();
+        FunctionGraph graph(scene, number, function.isPure);
+        for (uint32 pin = 0; pin < function.inputCount; ++pin) {
+            const double value = Number();
+            function.inputDefaults[pin] = value;
+            graph.Input(PinNumber(true, pin), RigValueType::Float, false,
+                        Span<const double>(&value, 1));
+        }
+
+        for (uint32 pin = 0; pin < function.outputCount; ++pin) {
+            const double value = Number();
+            function.outputDefaults[pin] = value;
+            graph.Output(PinNumber(false, pin), RigValueType::Float, false,
+                         Span<const double>(&value, 1));
+        }
+
+        // 이름이 rig의 변수와 같다.
+        graph.Local("v0", RigValueType::Float, false,
+                    Span<const double>(&function.localDefault, 1));
+        builder_ = &graph;
+        firstNode_ = static_cast<int32>(nodes_.Size());
+        lastLoopFirst_ = 0;
+        lastLoopEnd_ = 0;
+        maxNodes_ = static_cast<uint32>(nodes_.Size()) + 14;
+        function.firstArgument = firstNode_;
+        for (uint32 pin = 0; pin < function.inputCount; ++pin) {
+            Model argument;
+            argument.kind = Kind::Argument;
+            argument.id = graph.entry;
+            argument.pin = pin;
+            CHECK(nodes_.TryPushBack(argument));
+        }
+
+        if (function.isPure) {
+            function.exit = AddReturn(function);
+        } else {
+            function.root = Line(1, false, &function);
+            Attach(graph.entry, "Then", function.root);
+        }
+
+        builder_ = nullptr;
+        graph.Store();
+        CHECK(functions_.TryPushBack(function));
+    }
+
+    // Function Output이다.
+    int32 AddReturn(const Function& function) noexcept {
+        int32 sources[2] = {NoNode, NoNode};
+        for (uint32 pin = 0; pin < function.outputCount; ++pin) {
+            sources[pin] = Value(0);
+        }
+
+        Model model;
+        model.kind = Kind::Return;
+        model.function = static_cast<uint32>(functions_.Size());
+        model.id = builder_->exit;
+        CHECK(nodes_.TryPushBack(model));
+        const auto node = static_cast<int32>(nodes_.Size() - 1);
+        for (uint32 pin = 0; pin < function.outputCount; ++pin) {
+            if (sources[pin] == NoNode && Chance(40)) {
+                nodes_[node].inputs[pin] = Input{NoNode, function.outputDefaults[pin]};
+            } else {
+                Fill(node, pin, PinKey(PinNumber(false, pin)), sources[pin], Number());
+            }
+        }
+
+        return node;
+    }
+
+    // Function Output으로 끝나는 실행 노드다. 갈래, 반복, Sequence의 안에 있을 수도 있다.
+    int32 ReturningStatement(Function& function) noexcept {
+        switch (random_.NextUInt32Below(5)) {
+        case 0: {
+            const int32 condition = Condition(0);
+            const int32 node = AddModel(Kind::Branch, ControlRigBranchNodeKey);
+            FillCondition(node, condition);
+            function.exit = AddReturn(function);
+            nodes_[node].sides[0] = function.exit;
+            Attach(nodes_[node].id, "True", function.exit);
+            AddSide(node, 1, "False", 2, false);
+            return node;
+        }
+        case 1: {
+            const int32 node = AddModel(Kind::Loop, ControlRigForLoopNodeKey);
+            Fill(node, 0, "Count", NoNode, static_cast<double>(random_.NextUInt32Below(4)));
+            function.exit = AddReturn(function);
+            nodes_[node].sides[0] = function.exit;
+            Attach(nodes_[node].id, "Body", function.exit);
+            return node;
+        }
+        case 2: {
+            const int32 node = AddModel(Kind::Sequence, ControlRigSequenceNodeKey);
+            function.exit = AddReturn(function);
+            nodes_[node].sides[0] = function.exit;
+            Attach(nodes_[node].id, "Then0", function.exit);
+            // 출력을 담은 뒤에 변수가 바뀐다.
+            const int32 set = AddVariableModel(Kind::Set, ControlRigSetVariableNodeKey);
+            Fill(set, 0, "Value", NoNode, Number());
+            nodes_[node].next = set;
+            Attach(nodes_[node].id, "Then1", set);
+            return node;
+        }
+        default:
+            function.exit = AddReturn(function);
+            return function.exit;
+        }
+    }
+
+    // 뒤에 올 실행 노드가 이어지는 핀이다.
+    StringView NextPinOf(int32 node) const noexcept {
+        const Kind kind = nodes_[node].kind;
+        return kind == Kind::Branch || kind == Kind::Switch || kind == Kind::Loop ? "Completed"
+               : kind == Kind::Sequence                                           ? "Then1"
+                                                                                  : "Then";
+    }
+
+    // 실행 줄 하나를 만든다. 첫 노드를 돌려준다. 비어 있으면 NoNode다. function을 주면 그 함수의
+    // Function Output으로 끝난다.
+    int32 Line(uint32 depth, bool isInLoop, Function* function = nullptr) noexcept {
         const uint32 length = depth == 0 ? 6 : random_.NextUInt32Below(4);
         int32 first = NoNode;
         int32 last = NoNode;
-        for (uint32 index = 0; index < length && nodes_.Size() < maxNodes_; ++index) {
-            const int32 node = Statement(depth, isInLoop);
+        const auto append = [&](int32 node) noexcept {
             (last == NoNode ? first : nodes_[last].next) = node;
-            const Kind kind = last == NoNode ? Kind::Log : nodes_[last].kind;
             if (last != NoNode) {
-                const bool isFlow =
-                    kind == Kind::Branch || kind == Kind::Switch || kind == Kind::Loop;
-                Attach(nodes_[last].id,
-                       isFlow                   ? "Completed"
-                       : kind == Kind::Sequence ? "Then1"
-                                                : "Then",
-                       node);
+                Attach(nodes_[last].id, NextPinOf(last), node);
             }
 
             last = node;
-            if (nodes_[node].kind == Kind::Break || nodes_[node].kind == Kind::Continue) {
+        };
+        for (uint32 index = 0; index < length && nodes_.Size() < maxNodes_; ++index) {
+            append(Statement(depth, isInLoop));
+            if (nodes_[last].kind == Kind::Break || nodes_[last].kind == Kind::Continue) {
                 break;
             }
+        }
+
+        if (function != nullptr) {
+            append(ReturningStatement(*function));
         }
 
         return first;
@@ -298,8 +568,9 @@ private:
 
     int32 LogValue(int32 source) noexcept {
         const int32 node = AddModel(Kind::Log, "Test.Append");
-        scene.Connect(scene.Get("log", RigValueType::Float, true), "Value", nodes_[node].id,
-                      "Values");
+        const Guid log = AddNode(ControlRigGetVariableNodeKey,
+                                 scene.env.Variable("log", RigValueType::Float, true));
+        ConnectNodes(log, "Value", nodes_[node].id, "Values");
         Fill(node, 0, "Value", source, Number());
         return node;
     }
@@ -332,6 +603,20 @@ private:
 
         if (isInLoop && Chance(25)) {
             return LeavingBranch();
+        }
+
+        if (!functions_.IsEmpty() && Chance(25)) {
+            const uint32 function = random_.NextUInt32Below(static_cast<uint32>(functions_.Size()));
+            if (!functions_[function].isPure) {
+                return AddCall(function, 0);
+            }
+        }
+
+        if (builder_ != nullptr && Chance(15)) {
+            const int32 source = Value(0);
+            const int32 node = AddLocalModel(Kind::SetLocal, ControlRigSetVariableNodeKey);
+            Fill(node, 0, "Value", source, Number());
+            return node;
         }
 
         const uint32 choice = random_.NextUInt32Below(depth < 3 ? 13 : 7);
@@ -412,6 +697,10 @@ private:
         switch (model.kind) {
         case Kind::Get:
             return values_[model.variable];
+        case Kind::GetLocal:
+            return functions_[model.function].local;
+        case Kind::Argument:
+        case Kind::CallResult:
         case Kind::Echo:
         case Kind::Loop:
             return model.output;
@@ -424,6 +713,10 @@ private:
             if (memo.node == node) {
                 return memo.value;
             }
+        }
+
+        if (model.kind == Kind::PureResult) {
+            return ComputeCall(node);
         }
 
         double value = 0.0;
@@ -460,6 +753,69 @@ private:
         return value;
     }
 
+    // 부르는 노드의 입력을 모두 한 번 읽어 함수의 입력에 담고 지역 변수를 되돌린다.
+    void Bind(int32 call) noexcept {
+        double values[3] = {};
+        Function& function = functions_[nodes_[call].function];
+        for (uint32 pin = 0; pin < function.inputCount; ++pin) {
+            values[pin] = Read(nodes_[call].inputs[pin]);
+        }
+
+        for (uint32 pin = 0; pin < function.inputCount; ++pin) {
+            nodes_[function.firstArgument + static_cast<int32>(pin)].output = values[pin];
+        }
+
+        function.local = function.localDefault;
+    }
+
+    // 값 함수의 출력 result를 계산한다. 읽는 출력을 모두 함께 계산해 둔다.
+    double ComputeCall(int32 result) noexcept {
+        const int32 call = result - 1 - static_cast<int32>(nodes_[result].pin);
+        const Function& function = functions_[nodes_[call].function];
+        ++pureCalls;
+        Bind(call);
+        // 함수 안의 값은 이 부름에서만 다시 쓴다.
+        const usize outer = memos_.Size();
+        double values[2] = {};
+        for (uint32 pin = 0; pin < function.outputCount; ++pin) {
+            if (nodes_[call + 1 + static_cast<int32>(pin)].isRead) {
+                values[pin] = Read(nodes_[function.exit].inputs[pin]);
+            }
+        }
+
+        CHECK(memos_.TryResize(outer));
+        for (uint32 pin = 0; pin < function.outputCount; ++pin) {
+            const int32 each = call + 1 + static_cast<int32>(pin);
+            if (nodes_[each].isRead) {
+                CHECK(memos_.TryPushBack(Memo{each, values[pin]}));
+            }
+        }
+
+        return values[nodes_[result].pin];
+    }
+
+    Signal RunCall(int32 call) noexcept {
+        const Function& function = functions_[nodes_[call].function];
+        ++executedCalls;
+        Bind(call);
+        const uint32 index = nodes_[call].function;
+        const usize outer = memos_.Size();
+        Reset(function.root);
+        functions_[index].results[0] = 0.0;
+        functions_[index].results[1] = 0.0;
+        // 부르는 노드의 출력 가운데 읽는 것만 계산한다.
+        const int32 outerCall = call_;
+        call_ = call;
+        const Signal signal = RunLine(function.root);
+        call_ = outerCall;
+        CHECK(memos_.TryResize(outer));
+        for (uint32 pin = 0; pin < function.outputCount; ++pin) {
+            nodes_[call + 1 + static_cast<int32>(pin)].output = function.results[pin];
+        }
+
+        return signal;
+    }
+
     // 고른 입력은 안쪽 블록에서 계산한다.
     double Choose(const Input& input) noexcept {
         const usize outer = memos_.Size();
@@ -472,6 +828,13 @@ private:
     void Reset(int32 line) noexcept {
         for (int32 node = line; node != NoNode; node = nodes_[node].next) {
             nodes_[node].output = 0.0;
+            if (nodes_[node].kind == Kind::Call) {
+                const uint32 count = functions_[nodes_[node].function].outputCount;
+                for (uint32 pin = 0; pin < count; ++pin) {
+                    nodes_[node + 1 + static_cast<int32>(pin)].output = 0.0;
+                }
+            }
+
             for (const int32 side : nodes_[node].sides) {
                 Reset(side);
             }
@@ -512,6 +875,21 @@ private:
         case Kind::Set:
             values_[model.variable] = Read(model.inputs[0]);
             return Signal::None;
+        case Kind::SetLocal:
+            functions_[model.function].local = Read(model.inputs[0]);
+            return Signal::None;
+        case Kind::Call:
+            return RunCall(node);
+        case Kind::Return: {
+            Function& function = functions_[model.function];
+            for (uint32 pin = 0; pin < function.outputCount; ++pin) {
+                if (nodes_[call_ + 1 + static_cast<int32>(pin)].isRead) {
+                    function.results[pin] = Read(model.inputs[pin]);
+                }
+            }
+
+            return Signal::None;
+        }
         case Kind::Branch:
             return RunBlock(model.sides[Read(model.inputs[0]) != 0.0 ? 0 : 1]);
         case Kind::Switch: {
@@ -543,6 +921,12 @@ private:
         return Signal::None;
     }
 
+    // 지금 만드는 함수다. 주 그래프를 만들 때는 nullptr이다.
+    FunctionGraph* builder_ = nullptr;
+    // 지금 만드는 그래프의 첫 노드다.
+    int32 firstNode_ = 0;
+    // 지금 도는 함수를 부른 노드다.
+    int32 call_ = NoNode;
     // 마지막으로 끝난 반복의 몸통이다.
     int32 lastLoopFirst_ = 0;
     int32 lastLoopEnd_ = 0;
@@ -551,6 +935,7 @@ private:
     RandomStream random_;
     Array<Model> nodes_;
     Array<Memo> memos_;
+    Array<Function> functions_;
     double values_[3] = {};
     uint32 variableCount_ = 0;
     int32 root_ = NoNode;

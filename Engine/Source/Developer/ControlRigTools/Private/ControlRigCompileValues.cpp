@@ -62,10 +62,11 @@ Result<void> ControlRigCompilation::EnsureValue(uint32 node) noexcept {
         Pending& top = pending_.Last();
         const uint32 current = top.node;
         // If와 Select는 고르는 조건만 먼저 구한다.
-        const Span<const Connection> inputs =
-            nodes_[current].type->flow == nullptr || IsFlow(current, Kind::Constant)
-                ? InputsOf(current)
-                : Span<const Connection>();
+        const Span<const Connection> inputs = nodes_[current].type->flow == nullptr ||
+                                                      IsFlow(current, Kind::Constant) ||
+                                                      IsFlow(current, Kind::CallFunction)
+                                                  ? InputsOf(current)
+                                                  : Span<const Connection>();
         if (top.next < inputs.Size()) {
             const uint32 source = inputs[top.next++].source;
             if (!IsValueNode(source) || IsVisible(source)) {
@@ -116,10 +117,11 @@ Result<void> ControlRigCompilation::EmitValue(uint32 node) noexcept {
     // 명령마다 어느 노드의 것인지 적는다.
     const uint32 outer = current_;
     current_ = node;
-    auto emitted = IsFlow(node, Kind::If)         ? EmitIf(node)
-                   : IsFlow(node, Kind::Select)   ? EmitSelect(node)
-                   : IsFlow(node, Kind::Constant) ? EmitConstant(node)
-                                                  : EmitCall(node);
+    auto emitted = IsFlow(node, Kind::If)             ? EmitIf(node)
+                   : IsFlow(node, Kind::Select)       ? EmitSelect(node)
+                   : IsFlow(node, Kind::Constant)     ? EmitConstant(node)
+                   : IsFlow(node, Kind::CallFunction) ? EmitPureCall(node)
+                                                      : EmitCall(node);
     current_ = outer;
     return emitted;
 }
@@ -495,7 +497,7 @@ Result<void> ControlRigCompilation::AssignStorage(uint32 node, uint32 pin,
     // 다른 노드가 제자리에서 고친 변수를 그 노드의 출력으로 읽을 수도 있다.
     for (const Connection& connection : InputsOf(node, pin)) {
         readsItself = readsItself || (connection.component != RigValueComponent::Whole &&
-                                      IsExecuted(*nodes_[connection.source].type) &&
+                                      !IsValueNode(connection.source) &&
                                       nodes_[connection.source].firstPlace != None &&
                                       PlaceOf(connection.source, connection.sourcePin) == storage);
     }
@@ -547,7 +549,7 @@ Result<RigOperand> ControlRigCompilation::ReadSource(uint32 node,
         return Result<RigOperand>::Success(StorageOf(connection.source));
     }
 
-    if (IsValueNode(connection.source)) {
+    if (IsValueNode(connection.source) || IsFlow(connection.source, Kind::FunctionInput)) {
         return Result<RigOperand>::Success(
             RigOperand(PlaceOf(connection.source, connection.sourcePin)));
     }
@@ -601,27 +603,29 @@ Result<void> ControlRigCompilation::ResetOutput(const Connection& connection,
     // Continue나 Break가 되돌리는 것까지 건너뛰어, 마지막 차례에 돌지 않은 값이 앞 차례의 것으로
     // 보인다.
     const uint32 first = nodes_[connection.source].block;
+    const nodegraph::PinTypeId type = TypeOf(connection.source, connection.sourcePin);
     for (uint32 block = first;; block = blocks_[block].parent) {
         const Block& closed = blocks_[block];
         // 반복의 번호와 원소는 자기 몸통의 차례마다 LoopBegin이 새로 쓴다.
         const bool isOwnBody = block == first && IsLoop(connection.source);
         if (closed.isLoopBody && !isOwnBody) {
             // 몸통의 첫 명령은 LoopBegin의 다음이다.
-            if (auto added = InsertReset(connection, place, closed.start + 1); !added) {
+            if (auto added = InsertReset(type, connection.source, place, closed.start + 1);
+                !added) {
                 return added;
             }
         }
 
         if (blocks_[closed.parent].isOpen) {
-            return InsertReset(connection, place, closed.start);
+            return InsertReset(type, connection.source, place, closed.start);
         }
     }
 }
 
-Result<void> ControlRigCompilation::InsertReset(const Connection& connection, RigOperand place,
-                                                uint32 position) noexcept {
-    auto added = insertionKeys_.FindOrAdd((static_cast<uint64>(position) << 32) | place.bits,
-                                          uint32(connection.source));
+Result<void> ControlRigCompilation::InsertReset(nodegraph::PinTypeId type, uint32 node,
+                                                RigOperand place, uint32 position) noexcept {
+    auto added =
+        insertionKeys_.FindOrAdd((static_cast<uint64>(position) << 32) | place.bits, uint32(node));
     if (!added) {
         return Result<void>::Failure(added.Error());
     }
@@ -630,7 +634,7 @@ Result<void> ControlRigCompilation::InsertReset(const Connection& connection, Ri
         return Result<void>::Success();
     }
 
-    auto constant = DefaultConstant(TypeOf(connection.source, connection.sourcePin));
+    auto constant = DefaultConstant(type);
     if (!constant) {
         return Result<void>::Failure(constant.Error());
     }
@@ -643,7 +647,7 @@ Result<void> ControlRigCompilation::InsertReset(const Connection& connection, Ri
         return pushed;
     }
 
-    return insertions_.TryPushBack(Insertion{position, index, connection.source});
+    return insertions_.TryPushBack(Insertion{position, index, node});
 }
 
 } // namespace rocks

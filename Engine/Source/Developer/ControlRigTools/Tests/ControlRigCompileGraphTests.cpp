@@ -20,15 +20,6 @@ void Renumber(GraphScene& scene) noexcept {
         // 홀수를 곱하면 서로 다른 번호는 서로 다르게 남는다.
         id.low = id.low * 0x9E3779B97F4A7C15ull;
     };
-    for (nodegraph::GraphNode& node : scene.Main().nodes) {
-        renew(node.id);
-    }
-
-    for (nodegraph::GraphEdge& edge : scene.Main().edges) {
-        renew(edge.fromNode);
-        renew(edge.toNode);
-    }
-
     const auto reverse = [](auto& items) noexcept {
         for (usize index = 0; index < items.Size() / 2; ++index) {
             auto& last = items[items.Size() - 1 - index];
@@ -37,8 +28,19 @@ void Renumber(GraphScene& scene) noexcept {
             last = Move(moved);
         }
     };
-    reverse(scene.Main().nodes);
-    reverse(scene.Main().edges);
+    for (nodegraph::Graph& graph : scene.document.graphs) {
+        for (nodegraph::GraphNode& node : graph.nodes) {
+            renew(node.id);
+        }
+
+        for (nodegraph::GraphEdge& edge : graph.edges) {
+            renew(edge.fromNode);
+            renew(edge.toNode);
+        }
+
+        reverse(graph.nodes);
+        reverse(graph.edges);
+    }
 }
 
 bool AreBytesEqual(const Array<uint8>& left, const Array<uint8>& right) noexcept {
@@ -79,15 +81,17 @@ struct RandomTotals {
     usize logged = 0;
     // 규칙대로면 계산하는데 프로그램은 계산하지 않은 값의 수다.
     uint32 skipped = 0;
+    uint32 executedCalls = 0;
+    uint32 pureCalls = 0;
 };
 
 // 컴파일한 것이 규칙과 같은 값을 적는지다. 디버그 노드를 뺐으면 값을 덜 계산할 수 있다.
-void CheckRandomGraphs(uint32 debugPercent, ControlRigDebugNodes debugNodes,
-                       RandomTotals& totals) noexcept {
+void CheckRandomGraphs(uint32 debugPercent, ControlRigDebugNodes debugNodes, RandomTotals& totals,
+                       uint32 functionCount = 0) noexcept {
     ToolsEnv env;
     REQUIRE(env.ready);
     for (uint32 seed = 1; seed <= 400; ++seed) {
-        RandomGraph graph(env, seed, NodeCount(seed), debugPercent);
+        RandomGraph graph(env, seed, NodeCount(seed), debugPercent, functionCount);
         CompileScene& scene = graph.scene;
         scene.debugNodes = debugNodes;
         const ErrorCode compiled = scene.Compile();
@@ -125,6 +129,9 @@ void CheckRandomGraphs(uint32 debugPercent, ControlRigDebugNodes debugNodes,
             written.Clear();
         }
 
+        totals.executedCalls += graph.executedCalls;
+        totals.pureCalls += graph.pureCalls;
+
         if (debugNodes == ControlRigDebugNodes::Remove) {
             REQUIRE(scene.CountNodes("Test.Debug") == 0);
         }
@@ -152,11 +159,23 @@ TEST(ControlRigCompile_RemovingDebugNodesKeepsTheResults) {
     CHECK(removed.warned < kept.warned);
 }
 
+// 함수를 부르는 그래프도 규칙과 같다. 부르는 자리마다 입력과 출력을 한 번 담는다.
+TEST(ControlRigCompile_RandomFunctionsFollowTheRules) {
+    RandomTotals plain;
+    CheckRandomGraphs(0, ControlRigDebugNodes::Keep, plain, 4);
+    CHECK(plain.executedCalls > 500 && plain.pureCalls > 500 && plain.skipped == 0);
+    RandomTotals kept;
+    CheckRandomGraphs(35, ControlRigDebugNodes::Keep, kept, 4);
+    RandomTotals removed;
+    CheckRandomGraphs(35, ControlRigDebugNodes::Remove, removed, 4);
+    CHECK(removed.logged == kept.logged && removed.skipped > 100);
+}
+
 TEST(ControlRigCompile_TheProgramDoesNotDependOnIds) {
     ToolsEnv env;
     REQUIRE(env.ready);
     for (uint32 seed = 1; seed <= 60; ++seed) {
-        RandomGraph graph(env, seed, NodeCount(seed));
+        RandomGraph graph(env, seed, NodeCount(seed), 0, seed % 2 == 0 ? 3 : 0);
         REQUIRE(graph.scene.Compile() == ErrorCode::None);
         Array<uint8> first(env.allocator);
         REQUIRE(first.TryAppend(graph.scene.bytes.View()));
@@ -299,11 +318,12 @@ TEST(ControlRigCompile_NeedsTheCurrentCatalog) {
 
 namespace {
 
-void CheckAllocationFailures(uint32 debugPercent, ControlRigDebugNodes debugNodes) noexcept {
+void CheckAllocationFailures(uint32 debugPercent, ControlRigDebugNodes debugNodes,
+                             uint32 functionCount = 0) noexcept {
     ToolsEnv env;
     REQUIRE(env.ready);
     // 갈래, 반복, 고르기, 끼워 넣은 기본값이 모두 있는 것을 고른다.
-    RandomGraph graph(env, 7, 24, debugPercent);
+    RandomGraph graph(env, 7, 24, debugPercent, functionCount);
     CompileScene& scene = graph.scene;
     scene.debugNodes = debugNodes;
     scene.Connect(scene.Add(ControlRigNamedEventNodeKey, env.EventName("Other")), "Then",
@@ -337,4 +357,5 @@ void CheckAllocationFailures(uint32 debugPercent, ControlRigDebugNodes debugNode
 TEST(ControlRigCompile_EveryAllocationFailureIsReported) {
     CheckAllocationFailures(0, ControlRigDebugNodes::Keep);
     CheckAllocationFailures(35, ControlRigDebugNodes::Remove);
+    CheckAllocationFailures(0, ControlRigDebugNodes::Keep, 3);
 }

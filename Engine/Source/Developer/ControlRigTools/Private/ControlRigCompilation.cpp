@@ -2,6 +2,7 @@
 
 #include <ContentHashing/ContentHasher.h>
 #include <ControlRig/ControlRig.h>
+#include <ControlRig/RigNodeRegistry.h>
 #include <ControlRig/RigProgram.h>
 #include <ControlRig/RigProgramFile.h>
 #include <ControlRig/RigProgramLimits.h>
@@ -11,6 +12,7 @@
 #include <Core/Hash/TypeHash.h>
 #include <Core/Move.h>
 #include <NodeGraph/GraphValidation.h>
+#include <NodeGraph/NodePropertyReader.h>
 #include <NodeGraph/NodeTypeRegistry.h>
 
 // 문서의 확인, 그래프의 색인, 결과의 확인이다.
@@ -20,7 +22,7 @@ ControlRigCompilation::ControlRigCompilation(const ControlRigCompileInput& input
                                              Allocator& allocator,
                                              nodegraph::GraphDiagnosticList& diagnostics) noexcept
     : input_(input), allocator_(allocator), diagnostics_(diagnostics),
-      names_(input.registry.Names()), document_(allocator), graphs_(allocator), scopes_(allocator),
+      names_(input.registry.Names()), library_(input, allocator), scopes_(allocator),
       nodes_(allocator), reached_(allocator), connections_(allocator), uses_(allocator),
       ends_(allocator), events_(allocator), calls_(allocator), namedEvents_(allocator),
       variableIndices_(allocator), storages_(allocator), reported_(allocator),
@@ -86,64 +88,51 @@ Result<void> ControlRigCompilation::CheckDocument() noexcept {
 }
 
 Result<void> ControlRigCompilation::OpenDocument() noexcept {
-    if (auto prepared = document_.Prepare(input_.document, input_.catalog, input_.registry);
-        !prepared) {
-        return prepared;
+    auto document = library_.OpenMain();
+    if (!document) {
+        return Result<void>::Failure(document.Error());
     }
 
-    auto main = OpenGraph(input_.document.mainGraph);
+    const Guid mainGraph = input_.document.mainGraph;
+    nodegraph::FlattenProblem problem;
+    auto main = library_.OpenGraph(*document.Value(), mainGraph, problem);
     if (!main) {
         // 주 그래프가 있는지는 불변식(GI12)이 본다.
         return Result<void>::Failure(main.Error() == ErrorCode::NotFound ? ErrorCode::CorruptData
                                                                          : main.Error());
     }
 
-    return main.Value() != nullptr ? AddScope(*main.Value()) : Result<void>::Success();
-}
-
-Result<ControlRigCompileGraph*> ControlRigCompilation::OpenGraph(Guid id) noexcept {
-    using Opened = Result<ControlRigCompileGraph*>;
-    auto made = UniquePtr<ControlRigCompileGraph>::TryMake(allocator_, document_, id, allocator_);
-    if (!made) {
-        return Opened::Failure(made.Error());
-    }
-
-    nodegraph::FlattenProblem problem;
-    if (auto prepared = made.Value()->Prepare(input_.registry, problem); !prepared) {
-        return Opened::Failure(prepared.Error());
-    }
-
-    if (problem.kind != nodegraph::FlattenProblemKind::None) {
+    if (main.Value() == nullptr) {
         hasErrors_ = true;
-        auto reported = diagnostics_.Add(
-            nodegraph::GraphDiagnosticSeverity::Error, static_cast<uint32>(Code::CollapsedInvalid),
-            input_.asset, id, problem.node, Name(), "The collapsed graph cannot be expanded");
-        return reported ? Opened::Success(nullptr) : Opened::Failure(reported.Error());
+        return diagnostics_.Add(nodegraph::GraphDiagnosticSeverity::Error,
+                                static_cast<uint32>(Code::CollapsedInvalid), input_.asset,
+                                mainGraph, problem.node, Name(),
+                                "The collapsed graph cannot be expanded");
     }
 
-    ControlRigCompileGraph* const graph = made.Value().Get();
-    auto added = graphs_.TryPushBack(Move(made.Value()));
-    return added ? Opened::Success(graph) : Opened::Failure(added.Error());
+    return AddScope(*main.Value());
 }
 
-Result<void> ControlRigCompilation::AddScope(ControlRigCompileGraph& graph) noexcept {
+Result<void> ControlRigCompilation::AddScope(const ControlRigCompileGraph& graph,
+                                             uint32 call) noexcept {
     const auto scope = static_cast<uint32>(scopes_.Size());
-    if (auto added = scopes_.TryPushBack(Scope{&graph, static_cast<uint32>(nodes_.Size())});
-        !added) {
+    Scope opened;
+    opened.graph = &graph;
+    opened.firstNode = static_cast<uint32>(nodes_.Size());
+    opened.call = call;
+    if (auto added = scopes_.TryPushBack(opened); !added) {
         return added;
     }
 
     const Array<nodegraph::GraphNode>& sources = graph.Source().nodes;
-    if (auto reserved = nodes_.TryReserve(nodes_.Size() + sources.Size()); !reserved) {
-        return reserved;
-    }
-
     for (const nodegraph::GraphNode& source : sources) {
         Node node;
         node.graph = &source;
         node.type = input_.catalog.Find(source.type);
         node.scope = scope;
-        (void)nodes_.TryPushBack(Move(node));
+        if (auto added = nodes_.TryPushBack(Move(node)); !added) {
+            return added;
+        }
     }
 
     return Result<void>::Success();
@@ -204,6 +193,16 @@ Result<void> ControlRigCompilation::FillSourceMap(Span<const uint8> program,
         }
     }
 
+    for (const Scope& scope : scopes_) {
+        if (scope.call == None) {
+            continue;
+        }
+
+        if (auto added = out.calls.TryPushBack(SourceOf(scope.call)); !added) {
+            return added;
+        }
+    }
+
     out.program = ContentHasher::Hash(program);
     return Result<void>::Success();
 }
@@ -229,19 +228,51 @@ bool ControlRigCompilation::IsValueNode(uint32 node) const noexcept {
         return false;
     }
 
+    if (IsFlow(node, Kind::CallFunction)) {
+        return nodes_[node].pins && !HasExecutionPin(node);
+    }
+
     return type->flow != nullptr ? IsFlow(node, Kind::If) || IsFlow(node, Kind::Select) ||
                                        IsFlow(node, Kind::Constant)
                                  : type->node.type.kind == RigNodeKind::Pure;
 }
 
-bool ControlRigCompilation::IsExecuted(const ControlRigCatalogNode& type) const noexcept {
+Result<bool> ControlRigCompilation::IsExecuted(uint32 node) const noexcept {
+    const ControlRigCatalogNode& type = *nodes_[node].type;
     if (type.flow == nullptr) {
-        return type.node.type.kind == RigNodeKind::Execution;
+        return Result<bool>::Success(type.node.type.kind == RigNodeKind::Execution);
     }
 
-    return !IsControlRigEvent(type.flow->kind) && type.flow->kind != Kind::If &&
-           type.flow->kind != Kind::Select && type.flow->kind != Kind::GetVariable &&
-           type.flow->kind != Kind::Constant;
+    switch (type.flow->kind) {
+    case Kind::Construction:
+    case Kind::Forward:
+    case Kind::Backward:
+    case Kind::Interaction:
+    case Kind::NamedEvent:
+    case Kind::If:
+    case Kind::Select:
+    case Kind::GetVariable:
+    case Kind::Constant:
+    case Kind::FunctionInput:
+        return Result<bool>::Success(false);
+    case Kind::CallFunction:
+    case Kind::FunctionOutput:
+        break;
+    default:
+        return Result<bool>::Success(true);
+    }
+
+    // 닿지 않은 노드는 열지 않았으므로 핀이 없다.
+    auto properties = OpenRigNodeProperties(
+        type.Properties()(), nodes_[node].graph->properties.bytes.View(), allocator_);
+    auto isPure = properties ? properties.Value().ReadBool("isPure", false)
+                             : Result<bool>::Failure(properties.Error());
+    if (!isPure) {
+        return isPure.Error() == ErrorCode::OutOfMemory ? Move(isPure)
+                                                        : Result<bool>::Success(false);
+    }
+
+    return Result<bool>::Success(!isPure.Value());
 }
 
 Span<const ControlRigNodePin> ControlRigCompilation::PinsOf(uint32 node) const noexcept {
@@ -309,19 +340,36 @@ StringView ControlRigCompilation::TypeName(nodegraph::PinTypeId type) const noex
 }
 
 ControlRigSourceNode ControlRigCompilation::SourceOf(uint32 node, Name* pin) const noexcept {
-    return GraphOf(node).SourceOf(nodes_[node].graph->id, pin);
+    ControlRigSourceNode source = GraphOf(node).SourceOf(nodes_[node].graph->id, pin);
+    source.asset = IsOwnNode(node) ? Guid{} : GraphOf(node).Document().Asset();
+    // 첫 scope는 주 그래프라 calls에 없다.
+    source.call = nodes_[node].scope != 0 ? nodes_[node].scope - 1 : ControlRigSourceNode::NoCall;
+    return source;
 }
 
 Result<void> ControlRigCompilation::Report(Code code, uint32 node, Name pin, StringView message,
                                            nodegraph::GraphDiagnosticSeverity severity) noexcept {
-    hasErrors_ = hasErrors_ || severity == nodegraph::GraphDiagnosticSeverity::Error;
+    const bool isError = severity == nodegraph::GraphDiagnosticSeverity::Error;
+    hasErrors_ = hasErrors_ || isError;
     if (node == None) {
         return diagnostics_.Add(severity, static_cast<uint32>(code), input_.asset,
                                 input_.document.mainGraph, Guid{}, pin, message);
     }
 
-    // 값 노드는 블록마다 다시 만들므로 같은 잘못을 여러 번 만난다.
-    uint64 key = HashCombine(Hash<Name>{}(pin), static_cast<uint64>(node));
+    // 편집기가 열고 있는 문서의 노드라야 찾아갈 수 있다.
+    uint32 place = node;
+    while (!IsOwnNode(place)) {
+        place = scopes_[nodes_[place].scope].call;
+    }
+
+    // 없는 요소는 부르는 rig의 것이라 그 rig를 컴파일해서는 알 수 없다.
+    if (place != node && !isError && code != Code::UnknownElement) {
+        return Result<void>::Success();
+    }
+
+    // 값 노드는 블록마다 다시 만들고 함수는 부르는 자리마다 펼치므로 같은 잘못을 여러 번 만난다.
+    uint64 key = HashCombine(Hash<Name>{}(pin), reinterpret_cast<usize>(nodes_[node].graph));
+    key = HashCombine(key, reinterpret_cast<usize>(nodes_[place].graph));
     key = HashCombine(key, static_cast<uint64>(code));
     auto added = reported_.FindOrAdd(key, uint32(node));
     if (!added) {
@@ -332,9 +380,30 @@ Result<void> ControlRigCompilation::Report(Code code, uint32 node, Name pin, Str
         return Result<void>::Success();
     }
 
-    const ControlRigSourceNode source = SourceOf(node, &pin);
+    if (place == node) {
+        const ControlRigSourceNode source = SourceOf(node, &pin);
+        return diagnostics_.Add(severity, static_cast<uint32>(code), input_.asset, source.graph,
+                                source.node, pin, message);
+    }
+
+    auto properties =
+        OpenRigNodeProperties(nodes_[place].type->Properties()(),
+                              nodes_[place].graph->properties.bytes.View(), allocator_);
+    auto name = properties ? properties.Value().ReadText("name")
+                           : Result<StringView>::Failure(properties.Error());
+    if (!name) {
+        return Result<void>::Failure(name.Error());
+    }
+
+    StringBuilder<> text(allocator_);
+    if (auto built = text.TryAppendFormat("In the function '{}': {}", name.Value(), message);
+        !built) {
+        return built;
+    }
+
+    const ControlRigSourceNode source = SourceOf(place);
     return diagnostics_.Add(severity, static_cast<uint32>(code), input_.asset, source.graph,
-                            source.node, pin, message);
+                            source.node, Name(), text.View());
 }
 
 Result<void> ControlRigCompilation::Stop(Code code, uint32 node, StringView message) noexcept {

@@ -1,7 +1,7 @@
 #pragma once
 
-#include "ControlRigCompileDocument.h"
 #include "ControlRigCompileGraph.h"
+#include "ControlRigCompileLibrary.h"
 
 #include <Base/NumericLimits.h>
 #include <Base/Types.h>
@@ -13,6 +13,7 @@
 #include <ControlRigTools/ControlRigCatalog.h>
 #include <ControlRigTools/ControlRigCompiler.h>
 #include <ControlRigTools/ControlRigDiagnosticCode.h>
+#include <ControlRigTools/ControlRigFunctionNodes.h>
 #include <ControlRigTools/ControlRigNodePinList.h>
 #include <ControlRigTools/ControlRigPinPath.h>
 #include <ControlRigTools/ControlRigSourceNode.h>
@@ -66,16 +67,31 @@ private:
         uint32 target = None;
     };
 
-    // 그래프 하나의 노드들이 nodes_에서 차지하는 자리다. 주 그래프가 첫째다.
+    // 그래프 하나의 노드들이 nodes_에서 차지하는 자리다. 주 그래프가 첫째이고, 함수는 부르는
+    // 자리마다 하나다(16.6절).
     struct Scope {
-        ControlRigCompileGraph* graph = nullptr;
+        const ControlRigCompileGraph* graph = nullptr;
         uint32 firstNode = 0;
+        // 아래는 함수에만 있다. 이 함수를 부르는 노드다.
+        uint32 call = None;
+        // Function Input과 Function Output이다. 뒤의 것은 없을 수 있다.
+        uint32 input = None;
+        uint32 output = None;
+        // 지역 변수가 storages_에서 차지하는 자리다.
+        uint32 firstLocal = 0;
+        uint32 localCount = 0;
+        // Function Output을 도는 블록이다. 돌지 않으면 None이다.
+        uint32 outputBlock = None;
     };
 
-    // 이벤트를 넘어 값이 남는 자리다. 변수 노드가 읽고 쓴다.
+    // 여러 노드가 읽고 쓰는 자리다. rig의 변수나 함수의 지역 변수다.
     struct Storage {
+        Name name;
         RigOperand place;
         nodegraph::PinTypeId type = nodegraph::UnresolvedPinType;
+        // 처음 값인 상수다. 틀린 변수면 비어 있고 그때 진단이 있다.
+        RigOperand initial;
+        bool isUsed = false;
     };
 
     enum class Visit : uint8 {
@@ -88,6 +104,8 @@ private:
         const nodegraph::GraphNode* graph = nullptr;
         const ControlRigCatalogNode* type = nullptr;
         uint32 scope = 0;
+        // 함수를 부르는 노드가 펼친 scope다.
+        uint32 callee = None;
         // 열지 못한 노드는 nullptr이다. 그때 진단이 있다.
         UniquePtr<ControlRigNodePinList> pins;
         uint32 firstConnection = 0;
@@ -153,10 +171,8 @@ private:
     // --- 문서(ControlRigCompilation.cpp) ---
     Result<void> CheckDocument() noexcept;
     Result<void> OpenDocument() noexcept;
-    // 문서의 그래프를 준비한다. 펼 수 없으면 진단하고 nullptr이다. 오류: 없는 그래프 NotFound.
-    Result<ControlRigCompileGraph*> OpenGraph(Guid id) noexcept;
-    // 그래프의 노드를 nodes_에 더한다.
-    Result<void> AddScope(ControlRigCompileGraph& graph) noexcept;
+    // 그래프의 노드를 nodes_에 더한다. call은 함수를 부르는 노드다.
+    Result<void> AddScope(const ControlRigCompileGraph& graph, uint32 call = None) noexcept;
     Result<void> Write(Array<uint8>& out) noexcept;
     RigProgramTables Tables() const noexcept;
 
@@ -176,6 +192,28 @@ private:
     // 문서의 핀 이름이 가리키는 것이다. 없으면 진단하고 비어 있다.
     Result<Optional<ControlRigPinPath>> FindPin(uint32 node, Name name, bool isOutput) noexcept;
 
+    // --- 함수(ControlRigCompileFunctions.cpp) ---
+    // 부르는 노드의 함수를 찾아 펼친다. 없거나 틀리면 진단하고 펼치지 않는다.
+    Result<void> OpenCall(uint32 node) noexcept;
+    Result<void> OpenFunction(uint32 node, const ControlRigCompileDocument& document,
+                              const ControlRigCompileGraph& graph,
+                              const ControlRigFunctionNodes& function) noexcept;
+    Result<void> AddLocals(uint32 scope) noexcept;
+    // 부르는 노드가 밖으로 이은 변수의 이름이다. 잇지 않았으면 비어 있다.
+    Result<Optional<Name>> FindOuterVariable(uint32 call, Name inner) noexcept;
+    Result<void> EmitCallFunction(uint32 node) noexcept;
+    Result<void> EmitPureCall(uint32 node) noexcept;
+    Result<void> EmitFunctionOutput(uint32 node) noexcept;
+    // 부르는 노드의 입력을 읽어 Function Input의 자리로 삼고 지역 변수를 되돌린다.
+    Result<void> BindInputs(uint32 node) noexcept;
+    // Function Output의 핀에 맞는 부르는 노드의 핀이다.
+    uint32 CallPinOf(uint32 output, uint32 pin) const noexcept;
+    bool IsCallPinRead(uint32 output, uint32 pin) const noexcept;
+    // 실행 핀이 있는 노드인지다. 함수의 노드 셋에만 쓴다.
+    bool HasExecutionPin(uint32 node) const noexcept;
+    // 부르는 노드나 Function Output의 핀에 함수가 정한 기본값이다.
+    Result<void> ReadFunctionDefault(uint32 node, uint32 pin, ControlRigValue& out) noexcept;
+
     // --- 검사(ControlRigCompileChecks.cpp) ---
     Result<void> SettleAnyTypes() noexcept;
     Result<void> SettleAnyType(uint32 node) noexcept;
@@ -185,8 +223,15 @@ private:
     // 에셋의 변수를 모두 프로그램의 표에 더한다.
     Result<void> CheckVariables() noexcept;
     Result<void> AddVariable(const ControlRigVariable& source) noexcept;
-    Result<nodegraph::PinTypeId> CheckVariableType(const ControlRigVariable& source) noexcept;
+    Result<nodegraph::PinTypeId> CheckVariableType(const ControlRigVariable& source,
+                                                   uint32 node) noexcept;
+    // 변수의 타입과 처음 값이다. 틀리면 진단하고 initial이 비어 있다. node는 진단할 곳이다.
+    Result<Storage> ReadVariable(const ControlRigVariable& source, uint32 node) noexcept;
     Result<void> CheckVariableNodes() noexcept;
+    Result<void> CheckVariableNode(uint32 node) noexcept;
+    // 변수 노드가 가리키는 storages_의 번호다. 없으면 진단하고 None이다. reportAt은 잘못을 알릴
+    // 노드로 바뀐다.
+    Result<uint32> FindStorage(uint32 node, uint32& reportAt) noexcept;
     Result<void> CheckCycles() noexcept;
     Result<void> WalkEvents() noexcept;
     Result<void> CheckEventCalls() noexcept;
@@ -252,8 +297,8 @@ private:
     Result<RigOperand> ReadExecuted(uint32 node, const Connection& connection) noexcept;
     // 출력을 낸 블록이 돌지 않아도 기본값을 읽도록 한다.
     Result<void> ResetOutput(const Connection& connection, RigOperand place) noexcept;
-    // position의 명령 앞에 place를 기본값으로 되돌리는 복사를 끼워 넣는다.
-    Result<void> InsertReset(const Connection& connection, RigOperand place,
+    // position의 명령 앞에 place를 기본값으로 되돌리는 복사를 끼워 넣는다. node의 명령으로 적는다.
+    Result<void> InsertReset(nodegraph::PinTypeId type, uint32 node, RigOperand place,
                              uint32 position) noexcept;
     Result<RigOperand> NewWork(nodegraph::PinTypeId type) noexcept;
     // 노드의 핀마다 하나씩 빈 자리를 지금 블록에 만든다.
@@ -296,7 +341,7 @@ private:
     }
 
     // --- 노드 묻기 ---
-    ControlRigCompileGraph& GraphOf(uint32 node) const noexcept {
+    const ControlRigCompileGraph& GraphOf(uint32 node) const noexcept {
         return *scopes_[nodes_[node].scope].graph;
     }
     // node와 같은 그래프에서 id인 노드다. 없으면 None이다.
@@ -305,16 +350,17 @@ private:
     RigOperand StorageOf(uint32 node) const noexcept {
         return storages_[nodes_[node].reference].place;
     }
-    // 변수처럼 값이 남고 여러 노드가 고치는 자리인지다.
+    // rig의 변수나 지역 변수의 자리인지다. 읽은 뒤에 다른 노드가 고칠 수 있다.
     bool IsStorage(RigOperand operand) const noexcept {
-        return operand.Table() == RigOperandTable::Variable;
+        return operand.Table() == RigOperandTable::Variable ||
+               (operand.Table() == RigOperandTable::Work && operand.Index() < localWorks_);
     }
     bool IsFlow(uint32 node, Kind kind) const noexcept;
     bool IsLoop(uint32 node) const noexcept;
     // 쓰일 때 계산하는 노드인지다. 변수를 읽는 노드는 명령이 없으므로 아니다.
     bool IsValueNode(uint32 node) const noexcept;
     // 실행 입력이 있는 노드인지다. 열지 않은 노드도 된다.
-    bool IsExecuted(const ControlRigCatalogNode& type) const noexcept;
+    Result<bool> IsExecuted(uint32 node) const noexcept;
     // 노드의 결과를 지금 블록에서 읽을 수 있는지다.
     bool IsVisible(uint32 node) const noexcept {
         return nodes_[node].block != None && blocks_[nodes_[node].block].isOpen;
@@ -330,11 +376,16 @@ private:
     nodegraph::PinTypeId TypeOf(uint32 node, uint32 pin,
                                 RigValueComponent component) const noexcept;
     StringView TypeName(nodegraph::PinTypeId type) const noexcept;
+    // 컴파일하는 rig의 노드인지다. 아니면 다른 rig의 함수 안이다.
+    bool IsOwnNode(uint32 node) const noexcept {
+        return GraphOf(node).Document().Asset() == input_.asset;
+    }
     // 문서의 자리다. pin은 그 노드의 핀으로 바꾼다.
     ControlRigSourceNode SourceOf(uint32 node, Name* pin = nullptr) const noexcept;
 
     // --- 진단 ---
-    // 같은 노드의 같은 핀에 같은 코드는 한 번만 적는다. node가 None이면 문서의 진단이다.
+    // 같은 노드의 같은 핀에 같은 코드는 한 번만 적는다. node가 None이면 문서의 진단이다. 다른 rig의
+    // 노드면 오류만, 이 rig에 있는 부르는 노드에 적는다.
     Result<void> Report(Code code, uint32 node, Name pin, StringView message,
                         nodegraph::GraphDiagnosticSeverity severity =
                             nodegraph::GraphDiagnosticSeverity::Error) noexcept;
@@ -359,9 +410,7 @@ private:
     NamePool& names_;
     bool hasErrors_ = false;
 
-    ControlRigCompileDocument document_;
-    // 준비한 그래프다. 첫째가 주 그래프다.
-    Array<UniquePtr<ControlRigCompileGraph>> graphs_;
+    ControlRigCompileLibrary library_;
     Array<Scope> scopes_;
     const Optional<ControlRigPendingEdge> nothingPending_{};
 
@@ -391,7 +440,9 @@ private:
     Array<double> numbers_;
     Array<Name> constantNames_;
     HashMap<Name, uint32> nameIndices_;
+    // 앞의 localWorks_개는 지역 변수다.
     Array<RigProgramWork> works_;
+    uint32 localWorks_ = 0;
     Array<RigProgramVariable> variables_;
     // 변수들의 처음 값이 쓰는 수의 합이다.
     uint64 variableNumbers_ = 0;
@@ -415,6 +466,8 @@ private:
     uint32 event_ = 0;
     uint32 block_ = None;
     uint32 loopDepth_ = 0;
+    // 지금 함수를 부른 자리의 깊이다. Break와 Continue는 이보다 안쪽의 반복에만 듣는다.
+    uint32 loopBase_ = 0;
     uint32 nesting_ = 0;
     // 지금 명령을 만드는 노드다.
     uint32 current_ = 0;
