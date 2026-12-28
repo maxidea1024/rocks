@@ -29,6 +29,7 @@
 #include <World/Physics/QueryParams.h>
 #include <World/Physics/TeleportMode.h>
 #include <World/Physics/TraceMode.h>
+#include <World/Physics/TriangleMaterialMask.h>
 
 namespace rocks {
 
@@ -211,6 +212,13 @@ public:
     virtual void SetBodyTriangleMaterials(PhysicsBodyHandle body, ObjectHandle part,
                                           Span<const BodyMaterial> materials) noexcept = 0;
 
+    // 부분의 슬롯별 물리 재질 마스크 표를 바꾼다(PhysicsModule 14.8절 — 질의의 hit 재질만 바뀐다).
+    // 비우면 마스크를 쓰지 않는다. 없는 handle·옛 세대·body에 없는 부분은 무시한다. 표를 만들지
+    // 못하면(할당 실패) Warning을 남기고 옛 표를 둔다.
+    virtual void
+    SetBodyTriangleMasks(PhysicsBodyHandle body, ObjectHandle part,
+                         Span<const SharedPtr<const TriangleMaterialMask>> masks) noexcept = 0;
+
     // 시뮬레이션 접촉 hit를 모을지 바꾼다(BodySettings::notifyRigidBodyCollision — 7.1.12절).
     // 다음 step부터 적용된다. 없는 handle·옛 세대는 무시한다.
     virtual void SetBodyNotifyContacts(PhysicsBodyHandle body, bool notify) noexcept = 0;
@@ -355,6 +363,10 @@ public:
     virtual Result<bool> TraceLine(const Vec3d& start, const Vec3d& end, const QueryFilter& filter,
                                    const QueryParams& params, TraceMode mode, HitResult* first,
                                    Array<HitResult>* all) const noexcept = 0;
+
+    // hit가 맞은 삼각형의 UV다(PhysicsModule 14.11절 — FindCollisionUv의 구현). 오류는
+    // FindCollisionUv와 같다.
+    virtual Result<Vec2> FindHitUv(const HitResult& hit, uint32 uvChannel) const noexcept = 0;
 
     // rotation으로 놓은 shape를 start → end로 쓸고 가는 trace다(4.4·4.5절, 7.1.8절 — 시작 겹침 규칙
     // 포함). 값은 유한하고 shape는 Line이 아니며 거의 0이 아니어야 한다(World가 line trace로

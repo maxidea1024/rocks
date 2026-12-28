@@ -3,10 +3,12 @@
 #include <AssetRuntime/Package.h>
 #include <Collision/BodySettings.generated.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Hash/TypeHash.h>
 #include <Core/Math/MathUtility.h>
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMeshCollisionSource.h>
+#include <Mesh/StaticMesh/StaticMeshLightmapRestrictions.h>
 #include <Mesh/StaticMesh/StaticMeshValidation.h>
 #include <Material/MaterialBase.generated.h>
 #include <Material/MaterialBase.h>
@@ -30,6 +32,7 @@
 #include "../Physics/SimpleCollisionElements.h"
 #include "../RenderLodSettings.h"
 #include "MeshSlotBodyMaterial.h"
+#include "MeshSlotMaterialMask.h"
 #include "MeshSlotRenderMaterial.h"
 
 // 정적 메시 컴포넌트다(Docs/Design/EngineRuntime 30.3절, D2b). 메시 로드는 33장
@@ -55,6 +58,24 @@ Result<void> ReportCorruptRenderData(Result<void> failed, uint32 collisionLod,
                  collisionLod, ErrorCodeName(failed.Error()), MeshIssueName(failure.issue),
                  failure.index, failure.count);
     return failed;
+}
+
+// 모서리 UV를 로드 사본에 둔다. uvs는 비지 않았고 길이가 channelCount × 3의 배수다.
+Result<void> KeepTriangleUvs(Array<Vec2>&& uvs, uint32 channelCount,
+                             StaticMeshLoadInfo& out) noexcept {
+    Allocator& allocator = out.collisionElements.GetAllocator();
+    auto made = SharedPtr<TriangleUvData>::TryMake(allocator, allocator);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    TriangleUvData& data = *made.Value();
+    data.channelCount = channelCount;
+    data.triangleCount =
+        static_cast<uint32>(uvs.Size() / (TriangleMeshIndicesPerTriangle * channelCount));
+    data.uvs = Move(uvs);
+    out.triangleUvs = SharedPtr<const TriangleUvData>(Move(made.Value()));
+    return Result<void>::Success();
 }
 
 // 충돌 LOD의 충돌 켠 섹션 삼각형을 읽는다(7.1.29절 PH6d1b — UE GetPhysicsTriMeshData). 정점은
@@ -124,14 +145,59 @@ Result<void> ReadTriangleSource(const StaticMesh& mesh, const Package* package,
     }
 
     TriangleMeshData& triangles = *made.Value();
+    // 쿠킹한 UV가 있으면 그것을 쓴다.
+    Array<Vec2> uvs(allocator);
+    const bool readsUvs = mesh.supportPhysicalMaterialMasks && !out.triangleUvs;
     if (auto extracted = ExtractStaticMeshCollisionTriangles(
-            lod, data, triangles.vertices, triangles.indices, &triangles.materialSlots);
+            lod, data, triangles.vertices, triangles.indices, &triangles.materialSlots,
+            readsUvs ? &uvs : nullptr);
         !extracted) {
         return extracted;
     }
 
+    const usize triangleCount = triangles.indices.Size() / TriangleMeshIndicesPerTriangle;
+    if (!uvs.IsEmpty()) {
+        if (auto kept = KeepTriangleUvs(Move(uvs), StaticMeshRenderLodTexCoordCount(lod), out);
+            !kept) {
+            return kept;
+        }
+    } else if (out.triangleUvs && out.triangleUvs->triangleCount != triangleCount) {
+        Log::Warning(LogStaticMeshLoad,
+                     "Static mesh cooked collision has UVs of {Cooked} triangles for {Triangles} "
+                     "triangles",
+                     out.triangleUvs->triangleCount, static_cast<uint64>(triangleCount));
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
     out.triangles = Move(made.Value());
     return Result<void>::Success();
+}
+
+// 쿠킹한 삼각형의 모서리 UV를 읽는다(PhysicsModule 14.6절). 없으면 아무것도 하지 않는다.
+Result<void> ReadCookedTriangleUvs(const StaticMeshCookedCollision& cooked, const Package& package,
+                                   StaticMeshLoadInfo& out) noexcept {
+    if (cooked.triangleUvs.IsEmpty() && cooked.triangleUvChannels == 0) {
+        return Result<void>::Success();
+    }
+
+    auto bytes = package.BulkBytes(cooked.triangleUvs);
+    if (!bytes) {
+        Log::Warning(LogStaticMeshLoad, "Static mesh collision UV bulk could not be read: {Error}",
+                     ErrorCodeName(bytes.Error()));
+        return Result<void>::Failure(bytes.Error());
+    }
+
+    Array<Vec2> uvs(out.collisionElements.GetAllocator());
+    if (auto decoded = DecodeTriangleUvs(bytes.Value(), cooked.triangleUvChannels, uvs); !decoded) {
+        Log::Warning(LogStaticMeshLoad,
+                     "Static mesh collision UVs are not valid: {Error} ({Bytes} bytes, {Channels} "
+                     "channels)",
+                     ErrorCodeName(decoded.Error()), static_cast<uint64>(bytes.Value().Size()),
+                     cooked.triangleUvChannels);
+        return decoded;
+    }
+
+    return KeepTriangleUvs(Move(uvs), cooked.triangleUvChannels, out);
 }
 
 // 메시 complex 삼각형을 읽는다(7.1.29절 PH6d1b, 쿠킹 형상 7.1.30절 PH6e3b). 쿠킹 삼각형이 있으면
@@ -167,6 +233,10 @@ Result<void> ReadTriangleMesh(const StaticMesh& mesh, const Package* package,
     }
 
     out.cookedTriangles = Move(shape.Value());
+    if (auto read = ReadCookedTriangleUvs(cooked, *package, out); !read) {
+        return read;
+    }
+
     if constexpr (!RuntimeTriangleMeshes) {
         return Result<void>::Success();
     }
@@ -175,7 +245,8 @@ Result<void> ReadTriangleMesh(const StaticMesh& mesh, const Package* package,
     const bool reduced =
         mesh.polyte.IsPresent() &&
         StaticMeshCollisionLod(mesh.lodForCollision, mesh.renderData.lods.Size()) == 0;
-    if (!reduced) {
+    // 다른 메시의 삼각형으로 만든 쿠킹 형상도 이 메시의 LOD가 소스가 아니다.
+    if (!reduced && !cooked.trianglesFromOtherMesh) {
         if (auto read = ReadTriangleSource(mesh, package, out); !read) {
             return read;
         }
@@ -257,6 +328,79 @@ Result<void> ShareOrCopyCooked(const SharedPtr<CookedShape>& source, Allocator& 
     return Result<void>::Success();
 }
 
+// 모서리 UV를 target에 넣는다(삼각형과 같은 규칙). source가 비면 target도 빈다.
+Result<void> ShareOrCopyTriangleUvs(const SharedPtr<const TriangleUvData>& source,
+                                    Allocator& allocator,
+                                    SharedPtr<const TriangleUvData>& target) noexcept {
+    target.Reset();
+    if (!source) {
+        return Result<void>::Success();
+    }
+
+    if (&source->uvs.GetAllocator() == &allocator) {
+        target = source;
+        return Result<void>::Success();
+    }
+
+    auto made = SharedPtr<TriangleUvData>::TryMake(allocator, allocator);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    made.Value()->triangleCount = source->triangleCount;
+    made.Value()->channelCount = source->channelCount;
+    if (auto copied = made.Value()->uvs.TryAppend(source->uvs.View()); !copied) {
+        return copied;
+    }
+
+    target = SharedPtr<const TriangleUvData>(Move(made.Value()));
+    return Result<void>::Success();
+}
+
+// 슬롯 마스크 표를 target에 넣는다(삼각형과 같은 규칙 — 텍셀이 target 할당기 것이면 나누고,
+// 아니면 깊게 복사한다).
+Result<void> ShareOrCopySlotMasks(const Array<SharedPtr<const TriangleMaterialMask>>& source,
+                                  Array<SharedPtr<const TriangleMaterialMask>>& target) noexcept {
+    target.Clear();
+    if (auto sized = target.TryResize(source.Size()); !sized) {
+        return sized;
+    }
+
+    Allocator& allocator = target.GetAllocator();
+    for (usize slot = 0; slot < source.Size(); ++slot) {
+        const SharedPtr<const TriangleMaterialMask>& mask = source[slot];
+        if (!mask || !mask->mask || &mask->mask->cells.GetAllocator() == &allocator) {
+            target[slot] = mask;
+            continue;
+        }
+
+        auto texels = SharedPtr<MaterialMaskData>::TryMake(allocator, allocator);
+        if (!texels) {
+            return Result<void>::Failure(texels.Error());
+        }
+
+        MaterialMaskData& data = *texels.Value();
+        data.width = mask->mask->width;
+        data.height = mask->mask->height;
+        data.uvChannel = mask->mask->uvChannel;
+        data.addressX = mask->mask->addressX;
+        data.addressY = mask->mask->addressY;
+        if (auto copied = data.cells.TryAppend(mask->mask->cells.View()); !copied) {
+            return copied;
+        }
+
+        auto made = SharedPtr<TriangleMaterialMask>::TryMake(allocator, *mask);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        made.Value()->mask = SharedPtr<const MaterialMaskData>(Move(texels.Value()));
+        target[slot] = SharedPtr<const TriangleMaterialMask>(Move(made.Value()));
+    }
+
+    return Result<void>::Success();
+}
+
 // 원소 배열을 target 할당기로 복사한다. convex 점·쿠킹 형상은 삼각형과 같은 규칙이다(target
 // 할당기 것이면 포인터를 나누고, 아니면 깊게 복사한다).
 Result<void> CopyCollisionElements(const Array<BodyShapeElement>& source,
@@ -326,6 +470,38 @@ Result<void> ReadSlotMaterials(ObjectRegistry& registry, const StaticMesh& mesh,
     return Result<void>::Success();
 }
 
+// 메시 슬롯 머티리얼의 물리 재질 마스크를 읽는다(PhysicsModule 14.8절). 삼각형 충돌이 없는 메시는
+// 읽지 않는다. 이 메시의 UV로 쓸 수 없는 마스크는 Warning을 남기고 버린다. 오류: 할당 실패.
+Result<void> ReadSlotMasks(const MeshSlotMaskContext& context, const StaticMesh& mesh,
+                           StaticMeshLoadInfo& info) noexcept {
+    info.slotMasks.Clear();
+    if (!info.triangles && !info.cookedTriangles) {
+        return Result<void>::Success();
+    }
+
+    const TriangleUvData* uvs = info.triangleUvs.Get();
+    for (usize slot = 0; slot < mesh.materialSlots.Size(); ++slot) {
+        SharedPtr<const TriangleMaterialMask> mask =
+            ReadMeshSlotMaterialMask(context, mesh.materialSlots[slot].material.Handle());
+        if (!mask) {
+            continue;
+        }
+
+        if (!HasMaskUvs(*mask, uvs)) {
+            WarnMissingMaskUvs(context.category, context.asset, slot, *mask, uvs);
+            continue;
+        }
+
+        if (auto sized = info.slotMasks.TryResize(mesh.materialSlots.Size()); !sized) {
+            return sized;
+        }
+
+        info.slotMasks[slot] = Move(mask);
+    }
+
+    return Result<void>::Success();
+}
+
 // 같은 메시 객체를 읽은 통지들이 나누는 로드 사본이다(33.5절 공유 값, PhysicsModule 7.1.30절
 // PH6e2 — UE 컴포넌트들이 메시의 BodySetup 하나를 쓰는 자리). 넣은 뒤 바꾸지 않는다.
 struct SharedStaticMeshLoadInfo final : ComponentAssetShared {
@@ -388,6 +564,13 @@ ReadSharedMeshLoadInfo(const ComponentAssetReady& ready) noexcept {
 
         if (auto slots = ReadSlotMaterials(registry, *value.Value(), ready.asset, info); !slots) {
             error = slots.Error();
+            return;
+        }
+
+        const MeshSlotMaskContext masks{registry, *ready.loader, *ready.allocator,
+                                        LogStaticMeshLoad, ready.asset};
+        if (auto read = ReadSlotMasks(masks, *value.Value(), info); !read) {
+            error = read.Error();
             return;
         }
 
@@ -743,6 +926,21 @@ Result<void> StaticMeshComponent::ApplyLoadedMeshInfo(AssetId requested,
         return copied;
     }
 
+    if (auto copied =
+            ShareOrCopyTriangleUvs(info.triangleUvs, loadedMesh_.collisionElements.GetAllocator(),
+                                   loadedMesh_.triangleUvs);
+        !copied) {
+        loadedMesh_.Reset();
+        ClearLoadedMeshInfo();
+        return copied;
+    }
+
+    if (auto copied = ShareOrCopySlotMasks(info.slotMasks, loadedMesh_.slotMasks); !copied) {
+        loadedMesh_.Reset();
+        ClearLoadedMeshInfo();
+        return copied;
+    }
+
     if (auto copied = ShareOrCopyClothEnvironment(info.clothEnvironment,
                                                   loadedMesh_.collisionElements.GetAllocator(),
                                                   loadedMesh_.clothEnvironment);
@@ -844,6 +1042,78 @@ Result<void> StaticMeshComponent::BuildTriangleMaterials(Array<BodyMaterial>& ou
     return Result<void>::Success();
 }
 
+uint64 StaticMeshComponent::UnusableMaskKey() const noexcept {
+    const TriangleUvData* uvs = loadedMesh_.triangleUvs.Get();
+    uint64 key = 0;
+    for (usize slot = 0; slot < loadedMesh_.slotMaterials.Size(); ++slot) {
+        const SharedPtr<const TriangleMaterialMask> mask = OverrideSlotMaterialMask(slot);
+        if (!mask || HasMaskUvs(*mask, uvs)) {
+            continue;
+        }
+
+        const SoftObjectRef<MaterialBase>* material = OverrideMaterial(static_cast<int32>(slot));
+        key = HashCombine(key, MixHash(static_cast<uint64>(slot) + 1));
+        key = HashCombine(key, Hash<Guid>{}(staticMesh_.asset.value));
+        key = HashCombine(key, material != nullptr ? Hash<Guid>{}(material->asset.value) : 0);
+        key = HashCombine(key, MixHash(mask->mask ? mask->mask->uvChannel : 0u));
+        key = HashCombine(key, MixHash(uvs != nullptr ? uvs->channelCount : 0u));
+    }
+
+    return key;
+}
+
+Result<void> StaticMeshComponent::BuildTriangleMasks(
+    Array<SharedPtr<const TriangleMaterialMask>>& out) const noexcept {
+    if (!loadedMeshInfo_ || HasOverrideBodyMaterial()) {
+        return Result<void>::Success();
+    }
+
+    const Result<StaticMeshCollisionShapes> shapes = CollisionShapes();
+    if (!shapes) {
+        return Result<void>::Failure(shapes.Error());
+    }
+
+    if (!shapes.Value().HasTriangles()) {
+        return Result<void>::Success();
+    }
+
+    const TriangleUvData* uvs = loadedMesh_.triangleUvs.Get();
+    const uint64 unusable = UnusableMaskKey();
+    const bool reports = unusable != 0 && unusable != reportedMaskKey_;
+    if (reports) {
+        reportedMaskKey_ = unusable;
+    }
+
+    const usize first = out.Size();
+    for (usize slot = 0; slot < loadedMesh_.slotMaterials.Size(); ++slot) {
+        // override 머티리얼이 있으면 마스크가 없어도 메시 슬롯의 마스크를 쓰지 않는다.
+        const bool overridden = OverrideSlotBodyMaterial(slot) != nullptr;
+        const SharedPtr<const TriangleMaterialMask> mask =
+            overridden                            ? OverrideSlotMaterialMask(slot)
+            : slot < loadedMesh_.slotMasks.Size() ? loadedMesh_.slotMasks[slot]
+                                                  : SharedPtr<const TriangleMaterialMask>();
+        if (!mask) {
+            continue;
+        }
+
+        if (!HasMaskUvs(*mask, uvs)) {
+            if (reports) {
+                WarnMissingMaskUvs(LogStaticMeshLoad, staticMesh_.asset, slot, *mask, uvs);
+            }
+
+            continue;
+        }
+
+        if (auto sized = out.TryResize(first + loadedMesh_.slotMaterials.Size()); !sized) {
+            return sized;
+        }
+
+        out[first + slot] = mask;
+    }
+
+    return Result<void>::Success();
+}
+
 void StaticMeshComponent::ClearLoadedMeshInfo() noexcept {
     if (!loadedMeshInfo_) {
         return;
@@ -860,6 +1130,7 @@ Result<StaticMeshCollisionShapes> StaticMeshComponent::CollisionShapes() const n
     shapes.elements = loadedMesh_.collisionElements.View();
     shapes.triangles = loadedMesh_.triangles;
     shapes.cookedTriangles = loadedMesh_.cookedTriangles;
+    shapes.triangleUvs = loadedMesh_.triangleUvs;
     return Result<StaticMeshCollisionShapes>::Success(Move(shapes));
 }
 
@@ -980,6 +1251,7 @@ Result<void> StaticMeshComponent::BuildBodyGeometry(BodyGeometry& geometry) cons
                                     ? BodyShapeElement::TriangleMesh(shapes.triangles)
                                     : BodyShapeElement::CookedTriangleMesh(shapes.cookedTriangles);
         mesh.cooked = shapes.cookedTriangles;
+        mesh.triangleUvs = shapes.triangleUvs;
         mesh.simpleQuery = complexAsSimple;
         mesh.complexQuery = true;
         mesh.doubleSided = loadedMesh_.doubleSidedGeometry;

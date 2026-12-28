@@ -1,4 +1,4 @@
-// 서버 교체 구조의 칸(Docs/Design/SparksTools.ko.md 12.3.1절): 원본을 확장 저장소의 `server/<pid>/<해시>/`에 복사해 그
+// 서버 교체 구조의 칸(Docs/Design/SparksTools/08-VSCodeExtension.ko.md 12.3.1절): 원본을 확장 저장소의 `server/<pid>/<해시>/`에 복사해 그
 // 복사본을 실행한다. 빌드 출력은 잠기지 않으므로 서버가 켜진 채 다시 빌드할 수 있다.
 
 import * as crypto from "crypto";

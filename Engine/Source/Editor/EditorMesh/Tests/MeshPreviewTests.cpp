@@ -345,6 +345,9 @@ TEST(MeshPreview_HintWithoutWorlds) {
         REQUIRE(bench.window);
         REQUIRE(bench.Viewport() != nullptr);
         CHECK(bench.Viewport()->Hint() == editor::EditorPreviewHint::Unavailable);
+        // 정적 메시만 더 가까이까지 그린다.
+        CHECK(bench.Viewport()->View().Navigation().Camera().nearPlane ==
+              (kind == MeshEditorKind::Static ? 1.0 : 10.0));
         CHECK(!bench.window->Preview()->HasScene());
         CHECK(!bench.window->Preview()->ShownLod().HasValue());
         bench.window->PreviewState().SetLod(0);

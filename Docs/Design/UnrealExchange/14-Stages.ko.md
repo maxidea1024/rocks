@@ -46,3 +46,10 @@ ID는 이 문서가 부여한다(UX). 고정 구현 순서를 바꾸지 않으�
 | AB7a–AB7d | 양쪽 | **구현(2026-12-25, 개정 77)** 애니메이션 블렌드 추출, 임포트 서비스, 임포터, golden 비교(23.1절) | AnimationBlend AB6 |
 | UX13a | UE | 지형 grass 종류 추출(24.1절 — `data.usesQualityLevels`, 자기 시험 `RocksExport.GrassTypeExtraction`, golden `GoldenGrass.rxbundle`) | UX9a |
 | UX13b | Rocks | 지형 grass 종류 임포트(24.2절 — `unreal_grass_type`, 값 종류 `PerQualityFloat`·`ReferenceSlots`, Soft 참조, 메시가 없는 grass 종류) | UX13a, 지형 TN11a |
+| UX14a | UE | **구현(2026-12-28)** 스킨 메시 LOD 설정 에셋 추출(27.1절)과 golden 묶음 `GoldenLods.rxbundle` | UX12a |
+| UX14b | Rocks | **구현(2026-12-28, 개정 94)** 스킨 메시 LOD 설정 에셋 임포트와 메시의 참조(27.2·27.3절 — `unreal_skeletal_mesh_lod_settings`). golden 시험은 UX14a의 묶음을 쓴다 | MeshAnimationAssets MA10c |
+| UX15a | UE | 물리 재질 마스크 추출(19.4절 — `PhysicalMaterialMask`, `data.mask`, 자기 시험 `RocksExport.PhysicalMaterialMaskExtraction`)과 golden 묶음 `GoldenMask.rxbundle` | UX9a |
+| UX15b | Rocks | 물리 재질 마스크 임포트(19.5절 — `unreal_physical_material_mask`), 머티리얼·인스턴스의 두 칸과 정적 메시의 표지(19.6절) | UX15a, 물리 PH15c |
+| IK7a, IK7b | 양쪽 | **구현(2026-12-28, 개정 91)** IK rig 추출, 설정 읽기 도구, 임포터 `unreal_ik_rig`(25.1절) | IkRig IK3 |
+| RTG9a, RTG9b | 양쪽 | **구현(2026-12-28, 개정 92)** 리타기터 추출, 임포터 `unreal_ik_retargeter`(26.1절) | IK7a, IK7b, PoseRetarget RTG6d |
+| IK7c | 양쪽 | **구현(2026-12-28, 개정 92)** golden 묶음 `GoldenRetarget.rxbundle`과 UE 자세 비교(12.3절, 26.7절) | IK7a, IK7b, RTG9a, RTG9b |

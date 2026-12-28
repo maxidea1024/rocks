@@ -20,12 +20,15 @@ enum class MetadataTextKind : uint8 {
     EnumDisplayName = 5,
     EnumHelp = 6,
     EnumeratorDisplayName = 7,
-    EnumeratorHelp = 8
+    EnumeratorHelp = 8,
+    FunctionDisplayName = 9,
+    FunctionHelp = 10
 };
 
 // 메타데이터 문구의 TextId다: DeriveGuid(MetadataTextIdDomain, [GuidBytes(owner), GuidBytes(item),
 // [kind]]). owner는 선언한 타입의 TypeId(상속 필드도 기반 타입, enum이면 enum의 TypeId), item은
-// 필드면 FieldId, 타입·enum 자체면 빈 Guid, 열거자면 MetadataEnumeratorItem(값)이다. 안정 ID로
+// 필드면 FieldId, 함수(세부 패널 버튼)면 함수 ID, 타입·enum 자체면 빈 Guid, 열거자면
+// MetadataEnumeratorItem(값)이다. 안정 ID로
 // 만들므로 필드·타입 이름을 바꿔도 번역이 남는다.
 //
 // 사용 예:

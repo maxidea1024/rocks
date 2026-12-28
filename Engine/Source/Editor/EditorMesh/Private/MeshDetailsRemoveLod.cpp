@@ -33,6 +33,12 @@ constexpr TextLiteral RemoveLodToolTipText =
 constexpr TextLiteral RemoveLodQuestionText =
     Loc("MeshEditor.Details.LodSettings.RemoveLodQuestion",
         "Are you sure you want to remove LOD {Lod} from {Name}?");
+constexpr TextLiteral RemoveSharedLodQuestionText =
+    Loc("MeshEditor.Details.LodSettings.RemoveSharedLodQuestion",
+        "The LOD settings asset ''{Asset}'' sets the values of the LODs after LOD {Lod}. When LOD "
+        "{Lod} is removed, they get new numbers and new values from the asset, and are built "
+        "again. To keep their values, clear the LOD settings asset first.\n\n"
+        "Are you sure you want to remove LOD {Lod} from {Name}?");
 constexpr TextLiteral RemoveGeometryQuestionText =
     Loc("MeshEditor.Details.LodSettings.RemoveGeometryQuestion",
         "Are you sure you want to remove all geometry from LOD {Lod} on {Name}?");
@@ -159,8 +165,23 @@ void MeshDetailsLayout::AskRemoval(LodRemoval what, uint32 lod) noexcept {
         return;
     }
 
-    Text message = Text::Format(whole ? RemoveLodQuestionText : RemoveGeometryQuestionText,
-                                {{"Lod", lod}, {"Name", Text::FromValue(name.View())}});
+    // 뒤 LOD의 번호가 당겨지면 에셋이 그 번호의 값을 다시 쓴다.
+    String asset(allocator_);
+    const bool shared = whole && lod + 1 < LodCount() && IsLodLocked(lod);
+    if (shared) {
+        if (auto named = AssetNameOf(LodSettingsAsset(), asset); !named) {
+            Warn(action, named.Error());
+            return;
+        }
+    }
+
+    // 패턴이 쓰지 않는 인자를 넘기면 Text::Format이 멈춘다. Asset은 공유 물음에만 넘긴다.
+    Text message = shared ? Text::Format(RemoveSharedLodQuestionText,
+                                         {{"Lod", lod},
+                                          {"Name", Text::FromValue(name.View())},
+                                          {"Asset", Text::FromValue(asset.View())}})
+                          : Text::Format(whole ? RemoveLodQuestionText : RemoveGeometryQuestionText,
+                                         {{"Lod", lod}, {"Name", Text::FromValue(name.View())}});
     ConfirmReply reply =
         ConfirmReply::CreateLambda([weak = WeakFromThis(), what, lod,
                                     revision = document_->Revision()](bool accepted) noexcept {

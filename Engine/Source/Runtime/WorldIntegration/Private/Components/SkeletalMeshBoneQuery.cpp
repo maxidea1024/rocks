@@ -1,8 +1,11 @@
 #include "SkeletalMeshBoneQuery.h"
 
 #include "SkeletalMeshAnimationCompositions.h"
+#include "SkeletalMeshGraphPlayback.h"
+#include "SkeletalMeshPostProcess.h"
 
 #include <Animation/AnimationClip.generated.h>
+#include <AnimationGraph/AnimationGraphInstance.h>
 #include <AnimationRuntime/Pose.h>
 #include <Core/Move.h>
 #include <World/Component.generated.h>
@@ -38,6 +41,20 @@ bool IsSameList(Span<const uint16> left, Span<const uint16> right) noexcept {
     return true;
 }
 
+Result<void> BuildEveryBone(const PoseSkeleton& skeleton, Allocator& allocator,
+                            RequiredBones& out) noexcept {
+    Array<uint16> bones(allocator);
+    if (auto sized = bones.TryResize(skeleton.BoneCount()); !sized) {
+        return sized;
+    }
+
+    for (usize index = 0; index < bones.Size(); ++index) {
+        bones[index] = static_cast<uint16>(index);
+    }
+
+    return BuildBoneChains(skeleton, bones.View(), out);
+}
+
 } // namespace skeletal_mesh_bone_query
 
 SkeletalMeshBoneQuery::SkeletalMeshBoneQuery(Allocator& allocator) noexcept
@@ -46,8 +63,8 @@ SkeletalMeshBoneQuery::SkeletalMeshBoneQuery(Allocator& allocator) noexcept
 }
 
 Result<void> SkeletalMeshBoneQuery::Prepare(const SkinnedMeshShared& mesh,
-                                            Span<const uint16> boneList) noexcept {
-    if (meshGeneration == mesh.generation &&
+                                            Span<const uint16> boneList, bool everyBone) noexcept {
+    if (meshGeneration == mesh.generation && hasEveryBone == everyBone &&
         skeletal_mesh_bone_query::IsSameList(bones.View(), boneList)) {
         return Result<void>::Success();
     }
@@ -55,6 +72,14 @@ Result<void> SkeletalMeshBoneQuery::Prepare(const SkinnedMeshShared& mesh,
     meshGeneration = 0;
     if (auto built = BuildBoneChains(mesh.bones, boneList, required); !built) {
         return built;
+    }
+
+    if (everyBone) {
+        auto built =
+            skeletal_mesh_bone_query::BuildEveryBone(mesh.bones, bones.GetAllocator(), required);
+        if (!built) {
+            return built;
+        }
     }
 
     bones.Clear();
@@ -71,6 +96,7 @@ Result<void> SkeletalMeshBoneQuery::Prepare(const SkinnedMeshShared& mesh,
     }
 
     meshGeneration = mesh.generation;
+    hasEveryBone = everyBone;
     return Result<void>::Success();
 }
 
@@ -99,15 +125,18 @@ Result<void> SkeletalMeshComponent::EvaluateAnimationBones(Span<const uint16> bo
         boneQuery_ = Move(made.Value());
     }
 
-    SkeletalMeshBoneQuery& query = *boneQuery_;
-    if (auto prepared = query.Prepare(*mesh, bones); !prepared) {
-        return prepared;
-    }
-
     // 관성 블렌드를 뺀 목표 자세를 준다. 재생이 없으면 단일 클립이나 참조 pose가 목표다(7.4절).
     const bool hasCompositions = animationCompositions_ && !animationCompositions_->IsIdle();
     const bool playsGraph = IsAnimationGraphPlaying();
     const bool runsPostProcess = RunsPostProcess();
+    // IK는 다른 본의 목표로 이 본을 움직인다.
+    const bool everyBone = (playsGraph && graphPlayback_->Instance().NeedsEveryBone()) ||
+                           (runsPostProcess && postProcess_->playback.Instance().NeedsEveryBone());
+    SkeletalMeshBoneQuery& query = *boneQuery_;
+    if (auto prepared = query.Prepare(*mesh, bones, everyBone); !prepared) {
+        return prepared;
+    }
+
     if (forceRefPose_ ||
         (!hasClipBinding_ && !hasCompositions && !playsGraph && !runsPostProcess)) {
         for (usize index = 0; index < bones.Size(); ++index) {
@@ -117,14 +146,19 @@ Result<void> SkeletalMeshComponent::EvaluateAnimationBones(Span<const uint16> bo
         return Result<void>::Success();
     }
 
-    // 단일 클립의 커브는 쓰지 않는다.
-    constexpr bool UsesBaseCurves = false;
+    // 단일 클립의 커브는 후처리 그래프가 자세에 쓸 때만 구한다.
+    const bool usesBaseCurves = PoseReadsCurves();
     constexpr bool IsQuery = true;
     auto evaluated = playsGraph
                          ? EvaluateAnimationGraph(*mesh, query.required, IsQuery,
                                                   query.local.View(), query.curves)
                          : EvaluateLocalPose(*mesh, query.required, query.local.View(),
-                                             query.component.View(), query.curves, UsesBaseCurves);
+                                             query.component.View(), query.curves, usesBaseCurves);
+    // 화면의 자세와 같은 순서다(allowAnimCurveEvaluation은 후처리 앞의 커브만 막는다).
+    if (!allowAnimCurveEvaluation_) {
+        query.curves.Clear();
+    }
+
     if (evaluated && runsPostProcess) {
         evaluated = QueryPostProcess(*mesh, query.required, query.local.View(), query.curves);
     }

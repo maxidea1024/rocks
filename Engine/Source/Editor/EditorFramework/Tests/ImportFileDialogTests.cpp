@@ -90,6 +90,22 @@ TEST(ImportFileDialog_Filters) {
     REQUIRE(dialog.BuildFilters(textOwner, TestImporterInfo().outputType));
     REQUIRE(dialog.Filters().Size() == 1);
     CHECK(HasExtensions(dialog.Filters()[0], {"trock", "tcube"}));
+    // 읽을 수 있는 확장자는 타입으로 좁혔을 때만 보이고, 이미 있는 것은 더하지 않는다.
+    AssetImporterInfo readerInfo = QuietImporterInfo();
+    readerInfo.id = Guid{0x494d50540001ull, 91};
+    readerInfo.name = "ReaderImporter";
+    constexpr StringView Readable[] = {"tcube", "tmask"};
+    readerInfo.readableExtensions = Readable;
+    TestImporter reader(readerInfo);
+    auto readerToken = table.Register(reader);
+    REQUIRE(readerToken);
+    REQUIRE(dialog.BuildFilters(textOwner, readerInfo.outputType));
+    REQUIRE(dialog.Filters().Size() == 1);
+    CHECK(HasExtensions(dialog.Filters()[0], {"trock", "tcube", "tmask"}));
+    REQUIRE(dialog.BuildFilters(textOwner));
+    REQUIRE(dialog.Filters().Size() == 2);
+    CHECK(HasExtensions(dialog.Filters()[0], {"trock", "tcube"}));
+    readerToken.Value().Release();
     REQUIRE(dialog.BuildFilters(textOwner, TypeId{0x77, 0x1}));
     CHECK(dialog.Filters().IsEmpty());
 

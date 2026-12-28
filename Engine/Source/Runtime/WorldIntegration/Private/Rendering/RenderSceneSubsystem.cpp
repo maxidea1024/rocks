@@ -612,6 +612,37 @@ EditorSectionView RenderSceneSubsystem::EditorSections::View() const noexcept {
     return view;
 }
 
+uint32 RenderSceneSubsystem::EditorSections::StateOf(uint32 meshLod, usize section,
+                                                     usize slot) const noexcept {
+    // 다른 LOD를 그리는 동안에는 섹션 번호를 쓰지 않는다(새 LOD를 기다리는 동안의 앞 메시).
+    const bool numbered = lod < 0 || static_cast<uint32>(lod) == meshLod;
+    // 음수는 쓰지 않는 값이라 무엇과도 다르지 않다.
+    const auto differs = [](int32 wanted, usize actual) noexcept {
+        return wanted >= 0 && static_cast<usize>(wanted) != actual;
+    };
+    uint32 state = 0;
+    if ((numbered && differs(isolatedSection, section)) || differs(isolatedMaterial, slot)) {
+        state |= render::RenderSectionHidden;
+    }
+
+    for (const uint32 hidden : hiddenSections) {
+        if (numbered && hidden == section) {
+            state |= render::RenderSectionHidden;
+        }
+    }
+
+    // 다른 LOD의 섹션을 강조했으면 어느 섹션에도 외곽선이 없다(인스턴스 전체로 번지지 않게).
+    const bool outlined =
+        selectedMaterial >= 0
+            ? !differs(selectedMaterial, slot)
+            : selectedSection < 0 || (numbered && !differs(selectedSection, section));
+    if (!outlined) {
+        state |= render::RenderSectionNotOutlined;
+    }
+
+    return state;
+}
+
 const RenderSceneSubsystem::EditorSections*
 RenderSceneSubsystem::EditorSectionsOf(ObjectHandle component) const noexcept {
     return editorSections_.IsEmpty() ? nullptr : editorSections_.Find(component);
@@ -700,51 +731,41 @@ Result<Span<const uint8>>
 RenderSceneSubsystem::BuildSectionStates(FrameArena& arena, const Primitive& primitive,
                                          const EditorSections* sections) const noexcept {
     using States = Result<Span<const uint8>>;
+    const SceneMesh* const runtimeMesh = primitive.sceneMesh.Get();
     MeshRenderInfo info;
-    // Live 프리미티브는 메시를 잡고 있어 늘 찾는다(못 찾으면 상태 없이 보낸다).
-    if (sections == nullptr || connection_ == nullptr ||
-        !connection_->FindMesh(primitive.mesh, info)) {
+    usize count = 0;
+    if (runtimeMesh != nullptr) {
+        const bool allVisible = runtimeMesh->VisibilityRevision() == 0;
+        count = sections == nullptr && allVisible ? 0 : runtimeMesh->SectionCount();
+    } else if (sections != nullptr && connection_ != nullptr &&
+               connection_->FindMesh(primitive.mesh, info)) {
+        // Live 프리미티브는 메시를 잡고 있어 늘 찾는다(못 찾으면 상태 없이 보낸다).
+        count = info.sectionMaterialIndices.Size();
+    }
+
+    if (count == 0) {
         return States::Success(Span<const uint8>());
     }
 
-    const Span<const uint32> slots = info.sectionMaterialIndices;
-    auto states = arena.TryNewArray<uint8>(slots.Size());
+    auto states = arena.TryNewArray<uint8>(count);
     if (!states) {
         return States::Failure(states.Error());
     }
 
-    // 다른 LOD를 그리는 동안에는 섹션 번호를 쓰지 않는다(새 LOD를 기다리는 동안의 앞 메시).
-    const bool numbered =
-        sections->lod < 0 || static_cast<uint32>(sections->lod) == primitive.mesh.lod;
     uint8 used = 0;
-    for (usize section = 0; section < slots.Size(); ++section) {
-        // 음수는 쓰지 않는 값이라 무엇과도 다르지 않다.
-        const auto differs = [](int32 wanted, usize actual) noexcept {
-            return wanted >= 0 && static_cast<usize>(wanted) != actual;
-        };
-        uint8 state = 0;
-        if ((numbered && differs(sections->isolatedSection, section)) ||
-            differs(sections->isolatedMaterial, slots[section])) {
+    for (usize section = 0; section < count; ++section) {
+        // 실행 중 메시는 섹션 번호가 곧 슬롯이다.
+        const usize slot =
+            runtimeMesh != nullptr ? section : usize{info.sectionMaterialIndices[section]};
+        uint32 state =
+            sections != nullptr ? sections->StateOf(primitive.mesh.lod, section, slot) : 0u;
+        if (runtimeMesh != nullptr &&
+            !runtimeMesh->IsSectionVisible(static_cast<uint32>(section))) {
             state |= render::RenderSectionHidden;
         }
 
-        for (const uint32 hidden : sections->hiddenSections) {
-            if (numbered && hidden == section) {
-                state |= render::RenderSectionHidden;
-            }
-        }
-
-        // 다른 LOD의 섹션을 강조했으면 어느 섹션에도 외곽선이 없다(인스턴스 전체로 번지지 않게).
-        const bool outlined = sections->selectedMaterial >= 0
-                                  ? !differs(sections->selectedMaterial, slots[section])
-                                  : sections->selectedSection < 0 ||
-                                        (numbered && !differs(sections->selectedSection, section));
-        if (!outlined) {
-            state |= render::RenderSectionNotOutlined;
-        }
-
-        states.Value()[section] = state;
-        used |= state;
+        states.Value()[section] = static_cast<uint8>(state);
+        used |= states.Value()[section];
     }
 
     return States::Success(used == 0
@@ -1260,7 +1281,6 @@ bool RenderSceneSubsystem::PrepareRuntimeMesh(MeshComponent& component,
         primitive.meshId = used.Value();
     }
 
-    // section 번호가 머티리얼 슬롯이다.
     return PrepareSectionMaterials(component, primitive.sceneMesh->SectionCount(), {}, primitive);
 }
 
@@ -1276,8 +1296,10 @@ bool RenderSceneSubsystem::PrepareSectionMaterials(MeshComponent& component, usi
 
         primitive.lacksMaterial = false;
         for (usize section = 0; section < sections; ++section) {
-            const SceneMaterialRef material = component.RenderMaterial(
-                slots.IsEmpty() ? static_cast<uint32>(section) : slots[section]);
+            // slots가 없으면 실행 중 만든 메시다. 슬롯은 컴포넌트가 안다.
+            const SceneMaterialRef material =
+                slots.IsEmpty() ? component.SectionMaterial(static_cast<uint32>(section))
+                                : component.RenderMaterial(slots[section]);
             auto used = connection_->UseMaterial(material);
             if (!used) {
                 Log::Warning(LogRenderScene,
@@ -1658,21 +1680,22 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
 
     // 선택 표시나 섹션 값이 바뀌었으면(49.5절 SP-RN2b·49.10절 SP-RN2d) 보낸 인스턴스마다 다시 보고
     // 다른 것만 플래그·섹션 상태 갱신으로 싣는다(상한은 각각 보낸 인스턴스 수).
+    // 실행 중 메시가 구간을 끄고 켠 인스턴스(DynamicMesh 4.4절)도 섹션 상태를 싣는다.
     const bool selectionScan = selectionSerial_ != selectionSerialSent_;
     // 한 점 그림자 CVar(30.6.10절 RS7e4c)도 바뀌면 보낸 인스턴스의 플래그를 다시 싣는다.
     const bool forcesSingleSample = shadow_settings::ForceSingleSampleStationaryVar.GetOrDefault();
     const bool singleSampleScan = forcesSingleSample != forcesSingleSampleSent_;
     forcesSingleSampleInFlight_ = forcesSingleSample;
-    usize flagCapacity = 0;
     if (selectionScan) {
         // 지형(BuildTerrainChanges)도 여기서 정한 외곽선 번호를 쓴다.
         editorOutlines_.Assign();
     }
 
-    if (selectionScan || singleSampleScan) {
-        for (const Primitive& primitive : primitives_) {
-            flagCapacity += primitive.state == PrimitiveState::Live && primitive.addSent ? 1u : 0u;
-        }
+    usize flagCapacity = 0;
+    for (const Primitive& primitive : primitives_) {
+        const bool rereads = primitive.addSent &&
+                             (selectionScan || singleSampleScan || primitive.HasNewVisibility());
+        flagCapacity += primitive.state == PrimitiveState::Live && rereads ? 1u : 0u;
     }
 
     auto flagUpdates = arena.TryNewArray<render::RenderInstanceFlagsUpdate>(flagCapacity);
@@ -1701,6 +1724,11 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
         return Result<void>::Failure(!poses ? poses.Error() : cloths.Error());
     }
 
+    SceneMeshChanges meshChanges;
+    if (auto counted = AllocateSceneMeshChanges(arena, meshChanges); !counted) {
+        return counted;
+    }
+
     usize pose = 0;
     usize cloth = 0;
     for (Primitive& primitive : primitives_) {
@@ -1712,7 +1740,9 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
         const bool needsAdd = !primitive.addSent && IsSendable(primitive);
         Span<const uint8> sectionStates;
         const bool needsMove = primitive.addSent && primitive.transformDirty;
-        const bool readsEditor = needsAdd || (selectionScan && primitive.addSent);
+        const bool meshSectionsChanged = primitive.addSent && primitive.HasNewVisibility();
+        const bool readsEditor =
+            needsAdd || meshSectionsChanged || (selectionScan && primitive.addSent);
         const EditorSections* sections =
             readsEditor ? EditorSectionsOf(primitive.component) : nullptr;
         const uint32 selection = readsEditor ? EditorSelectionFlagsOf(primitive.component, sections)
@@ -1721,7 +1751,8 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
             primitive.addSent && (singleSampleScan || selection != primitive.selectionSent);
         const uint64 sectionRevision = sections != nullptr ? sections->revision : 0;
         const bool needsSections =
-            primitive.addSent && readsEditor && sectionRevision != primitive.sectionRevisionSent;
+            meshSectionsChanged ||
+            (primitive.addSent && readsEditor && sectionRevision != primitive.sectionRevisionSent);
         if (needsAdd || needsSections) {
             auto states = BuildSectionStates(arena, primitive, sections);
             if (!states) {
@@ -1730,6 +1761,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
 
             sectionStates = states.Value();
             primitive.sectionRevisionInFlight = sectionRevision;
+            primitive.visibilityRevisionInFlight = primitive.VisibilityRevision();
         }
 
         if (needsSections) {
@@ -1758,6 +1790,10 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
             }
         }
 
+        if (primitive.sceneMesh && (primitive.addSent || needsAdd)) {
+            AppendSceneMeshChanges(primitive, meshChanges);
+        }
+
         if (!needsAdd && !needsMove && !needsFlags) {
             continue;
         }
@@ -1783,6 +1819,9 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                     component.WorldPositionOffsetDisableDistance();
                 distances.worldPositionOffsetWritesVelocity =
                     component.WorldPositionOffsetWritesVelocity();
+                // 뒷면 그리기(Renderer 53.3절)다. 바꾸는 쪽이 render state를 다시 만들어 늘 추가로
+                // 실린다.
+                distances.drawBackFaces = component.DrawsBackFaces();
                 // 거리장 자기 그림자 거리(Renderer 37.5i절 RD4b)다. setter와 메시 로드가 render
                 // state를 다시 만들어 늘 추가로 실린다.
                 distances.distanceFieldSelfShadowBias =
@@ -1960,6 +1999,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
             entry.desc.worldPositionOffsetWritesVelocity =
                 distances.worldPositionOffsetWritesVelocity;
             entry.desc.distanceFieldSelfShadowBias = distances.distanceFieldSelfShadowBias;
+            entry.desc.drawBackFaces = distances.drawBackFaces;
             entry.desc.sectionMaterials = materials.Value();
             entry.desc.sectionStates = sectionStates;
             if (primitive.kind == render::RenderInstanceKind::SplineMesh) {
@@ -2024,6 +2064,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
     out.sectionStateUpdates = Span<const render::RenderInstanceSectionStates>(
         sectionUpdates.Value().Data(), sectionCount);
     out.removes = Span<const render::RenderInstanceId>(removes.Value().Data(), remove);
+    out.boundsUpdates = meshChanges.bounds.Left(meshChanges.boundsCount);
     out.skinPoses = Span<const render::RenderSkinPose>(poses.Value().Data(), pose);
     out.clothUpdates = Span<const render::RenderClothUpdate>(cloths.Value().Data(), cloth);
     if (auto built = BuildGroupUpdates(arena, out); !built) {
@@ -2375,8 +2416,15 @@ void RenderSceneSubsystem::Commit(bool accepted) noexcept {
             primitive.selectionSent = primitive.selectionInFlight;
         }
 
+        if (accepted && primitive.sceneMeshInFlight) {
+            primitive.vertexRevisionSent = primitive.vertexRevisionInFlight;
+        }
+
+        primitive.sceneMeshInFlight = false;
+
         if (accepted && (primitive.addInFlight || primitive.sectionUpdateInFlight)) {
             primitive.sectionRevisionSent = primitive.sectionRevisionInFlight;
+            primitive.visibilityRevisionSent = primitive.visibilityRevisionInFlight;
         }
 
         if (primitive.groupInFlight) {

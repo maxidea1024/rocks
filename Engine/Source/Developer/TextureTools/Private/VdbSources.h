@@ -36,10 +36,10 @@ struct Source {
 // 지원하는 grid의 소스를 파일 순서로 적는다. 이름은 성분이 하나면 grid 이름, 여럿이면 `.X`·`.Y`·
 // `.Z`·`.W`를 붙인 것이다. 이름이 없거나 UTF-8이 아닌 grid는 `[<파일 안 번호>]`로 부른다. 앞의
 // 소스와 이름이 같으면 겹치지 않을 때까지 `[1]`, `[2]`…를 붙인다. 오류: 할당 실패.
-Result<void> ListSources(const VdbFile& file, Array<Source>& out) noexcept;
+ROCKS_TEXTURETOOLS_API Result<void> ListSources(const VdbFile& file, Array<Source>& out) noexcept;
 
 // name인 소스의 번호다(대소문자까지 같아야 한다). 없으면 NoSource다.
-usize FindSource(Span<const Source> sources, StringView name) noexcept;
+ROCKS_TEXTURETOOLS_API usize FindSource(Span<const Source> sources, StringView name) noexcept;
 
 // 칸마다 넣을 소스와 두 속성의 형식이다.
 struct Assignment {
@@ -57,8 +57,8 @@ struct Assignment {
 
 // 옵션으로 칸을 정한다. options가 null이거나 이름이 모두 비면 자동 배정이다. 오류: 이름이 소스에
 // 없으면 NotFound(missing = 그 칸 번호).
-Result<Assignment> AssignSources(Span<const Source> sources,
-                                 const SparseVolumeTextureImportOptions* options,
-                                 usize& missing) noexcept;
+ROCKS_TEXTURETOOLS_API Result<Assignment>
+AssignSources(Span<const Source> sources, const SparseVolumeTextureImportOptions* options,
+              usize& missing) noexcept;
 
 } // namespace rocks::vdb_import

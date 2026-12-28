@@ -11,7 +11,7 @@
 #include <SparksCompiler/Source.h>
 #include <SparksVm/Vm.h>
 
-// Sparks `@test` 실행기다(Docs/Design/SparksTools.ko.md 9절, SparksLanguage 13.1절).
+// Sparks `@test` 실행기다(Docs/Design/SparksTools/05-TestRunner.ko.md 9절, SparksLanguage 13.1절).
 //
 // 언제 쓰나: 진단 없이 컴파일한 작업 공간에서 `@test fn`(인자 없는 최상위 함수 — `async`도 된다)을
 // 찾아 headless host로 돌린다. `sparks test`(SparksTools)와 시험이 쓴다. 엔진 객체·필드·native

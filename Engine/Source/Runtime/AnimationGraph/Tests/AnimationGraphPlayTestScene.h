@@ -5,6 +5,7 @@
 #include <Animation/BoneBlendProfile.h>
 #include <AnimationGraph/AnimationEvaluateContext.h>
 #include <AnimationGraph/AnimationGraphInstance.h>
+#include <AnimationGraph/AnimationNodeAsset.h>
 #include <AnimationGraph/AnimationUpdateContext.h>
 #include <AnimationGraph/Nodes/AnimationBlendNodeProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationBlendNodeProperties.h>
@@ -48,6 +49,10 @@ inline Guid GraphGuid(uint32 graph) noexcept {
     return Guid{0x504c415947525048ull, graph + 1ull};
 }
 
+inline Guid NodeAssetGuid(uint32 asset) noexcept {
+    return Guid{0x504c41594e4f4445ull, asset + 1ull};
+}
+
 inline constexpr Guid BlendGuid{0x504c4159424c4e44ull, 1};
 inline constexpr Guid CurveGuid{0x504c415943555256ull, 1};
 
@@ -82,9 +87,10 @@ struct CalledGraphTables {
 struct PlayScene {
     PlayScene() noexcept
         : clips(PlayBoneCount), nodes(clips.allocator), t(clips.allocator), values(clips.allocator),
-          curves(clips.allocator), boneCurves(clips.allocator), masks(clips.allocator),
-          slotGroups(clips.allocator), called(clips.allocator), graphs(clips.allocator),
-          calledData(clips.allocator), pose(clips.allocator), poseCurves(clips.allocator) {
+          curves(clips.allocator), nodeAssets(clips.allocator), boneCurves(clips.allocator),
+          masks(clips.allocator), slotGroups(clips.allocator), called(clips.allocator),
+          graphs(clips.allocator), calledData(clips.allocator), pose(clips.allocator),
+          poseCurves(clips.allocator) {
         ready = clips.ready && RegisterBuiltInAnimationNodes(nodes).IsOk();
     }
 
@@ -347,6 +353,8 @@ struct PlayScene {
     Array<Slot> values;
     // CurveGuid의 커브다. 하나까지다.
     Array<TangentCurve> curves;
+    // 다른 모듈의 노드가 쓰는 실행 자료다. 주 그래프만 쓴다. id는 NodeAssetGuid(번호)다.
+    Array<SharedPtr<const AnimationNodeAsset>> nodeAssets;
     Array<AnimationBoneCurve> boneCurves;
     Array<AnimationBoneMask> masks;
     // 스켈레톤의 슬롯이다.
@@ -402,6 +410,11 @@ private:
                 AnimationReference{AnimationReferenceKind::Curve, CurveGuid}));
         }
 
+        for (uint32 asset = 0; asset < nodeAssets.Size(); ++asset) {
+            CHECK(t.tables.references.TryPushBack(
+                AnimationReference{AnimationReferenceKind::NodeAsset, NodeAssetGuid(asset)}));
+        }
+
         auto built = MakeGraphData(t.tables, graphs, static_cast<uint32>(called.Size()), calledData,
                                    &curves);
         if (!built) {
@@ -437,6 +450,7 @@ private:
             SharedPtr<const AnimationBlendData>(skeletonBones, &clips.data)));
         if (ownCurves != nullptr) {
             value.curves = Move(*ownCurves);
+            value.nodeAssets = Move(nodeAssets);
         }
 
         for (const uint32 call : calls) {

@@ -32,12 +32,17 @@ Vec3d FarthestFrom(Span<const Vec3> points, const Vec3d& from) noexcept {
 
 } // namespace
 
+bool HasArea(const Vec3d& a, const Vec3d& b, const Vec3d& c) noexcept {
+    const double squared = Cross(b - a, c - a).LengthSquared();
+    return math::IsFinite(squared) && squared > MinDoubleAreaSquared;
+}
+
 bool HasSurface(const ProceduralMeshSection& section) noexcept {
     for (usize first = 0; first + 2 < section.indices.Size(); first += 3) {
         const Vec3d a(section.vertices[section.indices[first]].position);
         const Vec3d b(section.vertices[section.indices[first + 1]].position);
         const Vec3d c(section.vertices[section.indices[first + 2]].position);
-        if (Cross(b - a, c - a).LengthSquared() > MinDoubleAreaSquared) {
+        if (HasArea(a, b, c)) {
             return true;
         }
     }

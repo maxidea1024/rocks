@@ -33,15 +33,15 @@ public:
     // LOD lod부터 count개가 없어졌다. 뒤 LOD는 당겨진다.
     void RemoveLods(uint32 lod, usize count) noexcept;
 
-    // 고친 메시의 섹션 정보·머티리얼 맵·천 바인딩을 맞춘다. 이어받던 LOD는 계속 이어받지만, 제
-    // 원본으로 돌아온 LOD와 keepAll일 때의 모든 LOD는 전의 값을 적고, 전에 빠졌던 섹션이 다시
-    // 생기면 disabled로 둔다. 오류: 할당 실패.
+    // 고친 메시의 섹션 정보·머티리얼 맵·우선 섹션·천 바인딩을 맞춘다. 이어받던 LOD는 계속
+    // 이어받지만, 제 원본으로 돌아온 LOD와 keepAll일 때의 모든 LOD는 전의 값을 적고, 전에 빠졌던
+    // 섹션이 다시 생기면 disabled로 둔다. 오류: 할당 실패.
     Result<void> Write(SkeletalMesh& mesh, bool keepAll,
                        Array<LostClothBinding>& lost) const noexcept;
 
-    // 새로 더한 LOD lod에 앞 LOD의 머티리얼 맵을 준다. 두 LOD가 쓰는 원본이 다르면 묶음 이름으로
-    // 짝짓는다. Write 뒤에 부른다. 오류: 할당 실패.
-    Result<void> CopyMaterialMap(SkeletalMesh& mesh, uint32 lod) const noexcept;
+    // 새로 더한 LOD lod에 앞 LOD의 섹션 번호로 적은 값(머티리얼 맵, 우선 섹션)을 준다. 두 LOD가
+    // 쓰는 원본이 다르면 묶음 이름으로 짝짓는다. Write 뒤에 부른다. 오류: 할당 실패.
+    Result<void> CopySectionValues(SkeletalMesh& mesh, uint32 lod) const noexcept;
 
 private:
     // LOD에 든 원본 둘이다. 번호는 옮겨져도 같은 원본이면 같다.

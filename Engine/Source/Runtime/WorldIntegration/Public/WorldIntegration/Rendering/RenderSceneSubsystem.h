@@ -565,6 +565,11 @@ private:
         SharedPtr<SceneMesh> sceneMesh;
         // 실행 중 메시를 올리지 못한 까닭을 알렸다(매 프레임 다시 하므로 한 번만).
         bool sceneMeshFailureReported = false;
+        // 렌더러가 받아들인 sceneMesh의 정점 판 번호와 이번 packet에 실은 것이다(DynamicMesh
+        // 4.4절).
+        uint64 vertexRevisionSent = 0;
+        uint64 vertexRevisionInFlight = 0;
+        bool sceneMeshInFlight = false;
         render::RenderMeshId meshId;
         // section 순 머티리얼과 렌더 id다(정해지면 채운다). 준비에 실패한 머티리얼은 사용자를
         // 쥔 채 id만 null이다(엔진 기본 머티리얼로 그린다) — 고쳐 저장하면 다시 그린다.
@@ -622,6 +627,15 @@ private:
         uint64 sectionRevisionSent = 0;
         uint64 sectionRevisionInFlight = 0;
         bool sectionUpdateInFlight = false;
+        // sceneMesh의 구간 보이기 판 번호다. 섹션 값과 함께 섹션 상태에 싣는다.
+        uint64 visibilityRevisionSent = 0;
+        uint64 visibilityRevisionInFlight = 0;
+
+        uint64 VisibilityRevision() const noexcept;
+        // 렌더러가 모르는 구간 보이기가 있는가다.
+        bool HasNewVisibility() const noexcept {
+            return VisibilityRevision() != visibilityRevisionSent;
+        }
 
         // 화면에 보이고 있는가다. 다시 시작하거나 놓을 때 대신할 것이 준비될 때까지 남겨야 한다.
         bool IsDrawn() const noexcept {
@@ -648,6 +662,10 @@ private:
         bool HasHighlight() const noexcept {
             return selectedSection >= 0 || selectedMaterial >= 0;
         }
+
+        // LOD meshLod를 그리는 메시에서 머티리얼 슬롯이 slot인 섹션 하나의 상태
+        // (RenderSectionStateFlag)다.
+        uint32 StateOf(uint32 meshLod, usize section, usize slot) const noexcept;
 
         int32 lod = -1;
         int32 isolatedSection = -1;
@@ -891,7 +909,7 @@ private:
     bool PrepareRuntimeMesh(MeshComponent& component, const SharedPtr<SceneMesh>& mesh,
                             Primitive& primitive) noexcept;
     // component의 section 머티리얼을 잡고 모두 준비됐는지 본다. slots는 section마다의 머티리얼
-    // 슬롯이고 비어 있으면 section 번호가 슬롯이다.
+    // 슬롯이다. 비어 있으면 실행 중 만든 메시이고 MeshComponent::SectionMaterial을 쓴다.
     bool PrepareSectionMaterials(MeshComponent& component, usize sections, Span<const uint32> slots,
                                  Primitive& primitive) noexcept;
     // 대신하려던 옛 인스턴스를 뺀다(그릴 메시가 없다).
@@ -981,6 +999,16 @@ private:
     void FillLightBaked(const Light& light, render::RenderLightDesc& desc) const noexcept;
     // sky light의 확산을 어떻게 더하는가다(30.6.9절).
     render::RenderSkyLightDiffuse FindSkyDiffuse(ObjectHandle component) const noexcept;
+    // 이번 packet에 싣는 실행 중 메시의 bounds다(DynamicMesh 4.4절).
+    struct SceneMeshChanges {
+        Span<render::RenderInstanceBoundsUpdate> bounds;
+        usize boundsCount = 0;
+    };
+
+    // 실을 수 있는 최대 수만큼 자리를 잡는다. 오류: arena 할당 실패.
+    Result<void> AllocateSceneMeshChanges(FrameArena& arena, SceneMeshChanges& out) const noexcept;
+    // 렌더러가 모르는 변경을 싣는다. primitive는 추가가 갔거나 이번에 실린다.
+    void AppendSceneMeshChanges(Primitive& primitive, SceneMeshChanges& out) const noexcept;
     // skinned 프리미티브의 새 skinning frame을 out에 arena 복사로 채운다(실었으면 참 — 같은
     // frame·다른 LOD 배치·본·가중치 수 불일치면 거짓). 오류: arena 할당 실패.
     Result<bool> BuildSkinPose(FrameArena& arena, Primitive& primitive,
@@ -1000,8 +1028,9 @@ private:
                                   const EditorSections* sections = nullptr) const noexcept;
     // 렌더러가 받아들인 살아 있는 인스턴스의 프리미티브다(아니면 null).
     const Primitive* FindInstance(render::RenderInstanceId instance) const noexcept;
-    // sections를 프리미티브의 지금 메시 섹션 목록으로 푼 섹션 상태(RenderSectionStateFlag)다. 켜진
-    // bit가 없으면 비어 있다. 오류: arena 할당 실패.
+    // sections를 프리미티브의 지금 메시 섹션 목록으로 푼 섹션 상태(RenderSectionStateFlag)다. 실행
+    // 중 메시가 끈 구간도 숨긴다(DynamicMesh 4.4절). 켜진 bit가 없으면 비어 있다. 오류: arena 할당
+    // 실패.
     Result<Span<const uint8>> BuildSectionStates(FrameArena& arena, const Primitive& primitive,
                                                  const EditorSections* sections) const noexcept;
 

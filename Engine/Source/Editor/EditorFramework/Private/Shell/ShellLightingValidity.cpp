@@ -3,9 +3,11 @@
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorFramework/EditorFrameworkLog.h>
+#include <EditorFramework/Shell/ShellHostProfile.h>
 #include <Ignis/IgnisValidityProvider.h>
 #include <StaticLightingWorld/LevelLightingRegistry.h>
 #include <StaticLightingWorld/LightingValidityProvider.h>
+#include <TargetProfiles/TargetProfile.h>
 #include <World/World.h>
 
 namespace rocks::editor {
@@ -20,12 +22,21 @@ ShellLightingValidity::~ShellLightingValidity() {
     }
 }
 
-void ShellLightingValidity::Start(EditorAssetSession& session) noexcept {
+void ShellLightingValidity::Start(EditorAssetSession& session,
+                                  ShellHostProfile* hostProfile) noexcept {
     if (provider_ || !session.IsOpen()) {
         return;
     }
 
-    auto made = UniquePtr<IgnisValidityProvider>::TryMake(allocator_, session.Packages());
+    IgnisValidityProvider::HostProfile read;
+    if (hostProfile != nullptr) {
+        hostProfile_ = hostProfile;
+        read = IgnisValidityProvider::HostProfile::CreateRaw(this,
+                                                             &ShellLightingValidity::HostProfile);
+    }
+
+    auto made =
+        UniquePtr<IgnisValidityProvider>::TryMake(allocator_, session.Packages(), Move(read));
     if (!made) {
         Log::Error(LogEditorFramework,
                    "The baked lighting validity check could not start ({Error}); outdated baked "
@@ -38,7 +49,57 @@ void ShellLightingValidity::Start(EditorAssetSession& session) noexcept {
     previous_ = SetLightingValidityProvider(provider_.Get());
 }
 
+Result<const TargetProfile*> ShellLightingValidity::HostProfile() noexcept {
+    if (profile_) {
+        return Result<const TargetProfile*>::Success(profile_.Get());
+    }
+
+    if (hostProfile_ == nullptr) {
+        return Result<const TargetProfile*>::Failure(ErrorCode::NotReady);
+    }
+
+    const bool reads =
+        profileError_ == ErrorCode::None ||
+        (IgnisValidityProvider::IsPassingFailure(profileError_) && ticks_ >= profileRetryAt_);
+    if (!reads) {
+        return Result<const TargetProfile*>::Failure(profileError_);
+    }
+
+    ++profileReads_;
+    if (auto read = ReadProfile(); !read) {
+        const bool passing = IgnisValidityProvider::IsPassingFailure(read.Error());
+        // 끝없이 다시 읽으면 셸이 유휴로 가지 못하고 로그가 쌓인다.
+        profileError_ =
+            passing && profileReads_ >= MaxProfileReads ? ErrorCode::NotReady : read.Error();
+        profileRetryAt_ = ticks_ + ProfileRetryTicks;
+        return Result<const TargetProfile*>::Failure(profileError_);
+    }
+
+    profileError_ = ErrorCode::None;
+    return Result<const TargetProfile*>::Success(profile_.Get());
+}
+
+Result<void> ShellLightingValidity::ReadProfile() noexcept {
+    auto made = UniquePtr<TargetProfile>::TryMake(allocator_, allocator_);
+    if (!made) {
+        Log::Error(
+            LogEditorFramework,
+            "The host target profile could not be kept for the baked lighting validity check "
+            "({Error})",
+            ErrorCodeName(made.Error()));
+        return Result<void>::Failure(made.Error());
+    }
+
+    if (auto read = hostProfile_->ReadProfile(*made.Value()); !read) {
+        return read;
+    }
+
+    profile_ = Move(made.Value());
+    return Result<void>::Success();
+}
+
 void ShellLightingValidity::Tick() noexcept {
+    ++ticks_;
     if (provider_) {
         provider_->Update();
     }

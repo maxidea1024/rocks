@@ -16,7 +16,7 @@ Result<ObjectHandle> OpenMeshAsset(Allocator& allocator, EditorPackageSet& packa
     Array<EditorWarning> warnings(allocator);
     auto package = packages.Open(asset, &warnings);
     for (const EditorWarning& warning : warnings) {
-        Log::Warning(LogEditorMesh, "Opening the mesh {Asset} reported {Code}", asset.value,
+        Log::Warning(LogEditorMesh, "Opening the asset {Asset} reported {Code}", asset.value,
                      AssetDiagnosticName(warning.diagnostic.code));
     }
 

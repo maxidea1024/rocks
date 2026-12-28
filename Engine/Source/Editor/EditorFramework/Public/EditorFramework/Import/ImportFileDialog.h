@@ -93,8 +93,9 @@ public:
 
     // 임포터 표로 형식 필터를 만든다: "All Import Files"(모든 임포터 확장자 한 목록) 다음 출력
     // 타입마다 하나(등록 순서, 같은 출력 타입 임포터의 확장자를 합침, 확장자 없는 임포터는 뺀다).
-    // outputType이 있으면 그 타입의 필터 하나뿐이다. 맞는 임포터가 없으면 필터도 없다. textOwner는
-    // 필터 이름을 그 창의 언어로 푸는 요소다. 오류: 할당 실패.
+    // outputType이 있으면 그 타입의 필터 하나뿐이고, 임포터가 기본은 아니지만 읽을 수 있는
+    // 확장자(AssetImporterInfo::readableExtensions)도 넣는다. 맞는 임포터가 없으면 필터도 없다.
+    // textOwner는 필터 이름을 그 창의 언어로 푸는 요소다. 오류: 할당 실패.
     Result<void> BuildFilters(const ui::Element& textOwner, TypeId outputType = {}) noexcept;
     Span<const desktop_dialogs::FileDialogFilter> Filters() const noexcept {
         return filters_.View();

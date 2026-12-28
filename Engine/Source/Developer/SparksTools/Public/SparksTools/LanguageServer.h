@@ -6,7 +6,7 @@
 #include <Core/Text/StringView.h>
 #include <Platform/File.h>
 
-// Sparks 언어 서버 `sparks-lsp`다(Docs/Design/SparksTools.ko.md 10절 — LC8e).
+// Sparks 언어 서버 `sparks-lsp`다(Docs/Design/SparksTools/06-LanguageServer.ko.md 10절 — LC8e).
 // LSP 3.17·JSON-RPC 2.0을 Content-Length 틀로 읽고 쓰며, 열린 문서를 덮은 작업 공간을 CLI `check`와
 // 같은 Compilation으로 분석해 진단과 의미 강조를 낸다.
 //

@@ -364,6 +364,10 @@
       "source": "Type",
       "context": "rocks::LevelComponentData::type DisplayName"
     },
+    "8eedf0f4-336d-ce77-7978-a88248d24e01": {
+      "source": "Head",
+      "context": "rocks::LevelComponentData::head DisplayName"
+    },
     "904cd296-3f60-deaa-c6f6-73a27c21a980": {
       "source": "World Layer Type",
       "context": "rocks::WorldLayerType DisplayName"

@@ -20,6 +20,10 @@
       "source": "Realtime",
       "context": "rocks::editor::LevelViewportInstanceSettings::realtime DisplayName"
     },
+    "35829864-fd0d-2d6f-4e3e-19fd44b8cbe7": {
+      "source": "Volume Lightmap Samples",
+      "context": "rocks::editor::LevelViewportInstanceSettings::volumeLightmapSamples DisplayName"
+    },
     "436b01ea-d854-ae6c-e782-2e2fe96b6882": {
       "source": "Placement",
       "context": "rocks::editor::PlacementUserSettings DisplayName"
