@@ -207,6 +207,9 @@ public abstract class TestsModule : ModuleRules
         ["IkRigAnimation"] = ["AnimationGraphTools", "AnimationTools", "AssetTestFixtures", "Config", "ConfigTestFixtures", "ContentHashing",
             "ObjectSerialization", "Physics", "ReflectionTestFixtures", "ScriptRuntime", "ScriptWorld", "SparksCompiler", "SparksTestHost",
             "WorldIntegration", "WorldTestFixtures"],
+        // The control rig asset tests (Docs/Design/ControlRig section 8.11) save, cook and load rig packages with the asset test scene support.
+        ["ControlRig"] = ["AssetRuntime", "AssetTestFixtures", "ContentHashing"],
+        ["ControlRigTools"] = ["AssetTestFixtures", "ContentHashing"],
         ["PoseRetarget"] = ["PoseRetargetTestFixtures", "IkRigTestFixtures", "AssetRuntime", "AssetTestFixtures", "ContentHashing"],
         // The pose retarget node tests (Docs/Design/PoseRetarget section 5.3) play graphs with the scenes of the AnimationGraph tests, compile a graph
         // that uses a retarget asset, turn the node off through the config test support and attach meshes with the component scene of IkRigAnimation.

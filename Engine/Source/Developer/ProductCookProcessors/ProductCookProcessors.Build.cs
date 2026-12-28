@@ -20,7 +20,7 @@ public sealed class ProductCookProcessors : EngineModuleRules
 
     // The processor set members and the cook processor table in the public header.
     protected override string[] PublicDependencies =>
-        ["Core", "AbilitiesCook", "AssetCooker", "AnimationGraphTools", "AnimationTools", "AudioTools", "CurveAssetTools", "GameFeaturesCook", "LevelAssetsEditor", "MaterialCook", "MeshComponentCook", "MeshTools", "PlumeCook",
+        ["Core", "AbilitiesCook", "AssetCooker", "AnimationGraphTools", "AnimationTools", "AudioTools", "ControlRigTools", "CurveAssetTools", "GameFeaturesCook", "LevelAssetsEditor", "MaterialCook", "MeshComponentCook", "MeshTools", "PlumeCook",
             "PrefabEditor", "SoundGraphTools", "StaticLightingCook", "Tags", "TerrainMaterial", "TerrainTools", "TextureTools", "UiAssetTools"];
 
     // AssetDatabase: the project layout and its enabled plugins. Projects: the plugin set. SparksDictionaryExport: the order of the Config folders the tag

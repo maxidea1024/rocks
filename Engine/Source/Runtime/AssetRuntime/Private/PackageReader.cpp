@@ -1323,6 +1323,8 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "AnimationGraphReferencesOutOfSync";
     case AssetDiagnosticCode::AnimationGraphCompileFailed:
         return "AnimationGraphCompileFailed";
+    case AssetDiagnosticCode::ControlRigCompileFailed:
+        return "ControlRigCompileFailed";
     case AssetDiagnosticCode::HardDependencyBudgetExceeded:
         return "HardDependencyBudgetExceeded";
     case AssetDiagnosticCode::EmptyMesh:

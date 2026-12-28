@@ -1,4 +1,3 @@
-#include "AnimationDocumentMigration.h"
 #include "AnimationValueRecord.h"
 
 #include <AnimationGraph/AnimationGraph.generated.h>
@@ -12,6 +11,7 @@
 #include <AssetRuntime/Package.generated.h>
 #include <Base/Compiler.h>
 #include <Core/Math/MathUtility.h>
+#include <NodeGraph/GraphMigration.h>
 #include <NodeGraph/GraphNameOrder.h>
 #include <NodeGraph/NodePropertyReader.h>
 #include <Object/ObjectRegistry.h>
@@ -56,7 +56,8 @@ public:
             }
 
             nodegraph::GraphDocument migrated(allocator_);
-            auto document = MigrateAnimationDocument(graph.document, nodes_, migrated);
+            auto document =
+                nodegraph::MigratedGraphDocument(graph.document, nodes_.Registry(), migrated);
             if (!document) {
                 return Result<void>::Failure(document.Error());
             }
@@ -198,7 +199,8 @@ private:
         }
 
         nodegraph::GraphDocument migrated(allocator_);
-        auto document = MigrateAnimationDocument(target.document, nodes_, migrated);
+        auto document =
+            nodegraph::MigratedGraphDocument(target.document, nodes_.Registry(), migrated);
         return document ? Measure(target, *document.Value(), level, out)
                         : Result<void>::Failure(document.Error());
     }

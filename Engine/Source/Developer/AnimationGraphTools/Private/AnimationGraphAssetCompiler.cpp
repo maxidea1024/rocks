@@ -1,7 +1,5 @@
 #include <AnimationGraphTools/AnimationGraphAssetCompiler.h>
 
-#include "AnimationDocumentMigration.h"
-
 #include <Animation/AnimationClip.generated.h>
 #include <Animation/Blend/AnimationBlend.generated.h>
 #include <AnimationGraph/AnimationGraph.generated.h>
@@ -14,6 +12,7 @@
 #include <Core/Assert.h>
 #include <Core/Move.h>
 #include <CurveAssets/FloatCurveAsset.generated.h>
+#include <NodeGraph/GraphMigration.h>
 #include <Object/ObjectRegistry.h>
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -242,7 +241,7 @@ Result<void> CompileAnimationGraphAsset(ObjectRegistry& registry, const ObjectAc
     }
 
     nodegraph::GraphDocument migrated(allocator);
-    auto document = MigrateAnimationDocument(graph.document, nodes, migrated);
+    auto document = nodegraph::MigratedGraphDocument(graph.document, nodes.Registry(), migrated);
     if (!document) {
         return Result<void>::Failure(document.Error());
     }

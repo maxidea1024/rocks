@@ -498,7 +498,10 @@ enum class AssetDiagnosticCode : uint16 {
     // Plume 렌더러 정보 포트 쿠킹(Docs/Design/Plume/09-DataPorts/09.14-Pu8f3RendererInfoPorts.ko.md
     // 9.14.6절 — 오류): 포트 사본이 이 시스템 활성 slot 고른 판의 렌더러가 아닌 렌더러를 가리킨다
     // (detail = 포트 근원 번호, related = 시스템 에셋 id).
-    PlumePortRendererOutsideSystem
+    PlumePortRendererOutsideSystem,
+    // 컨트롤 rig를 컴파일하지 못했다(Docs/Design/ControlRig 8.9절 — 오류, detail = 첫 오류 진단의
+    // 코드 — ControlRigDiagnosticCode나 GI 번호, 진단은 모두 로그).
+    ControlRigCompileFailed
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

@@ -53,4 +53,22 @@ ROCKS_NODEGRAPH_API Result<void> MigrateGraphDocument(GraphDocument& document,
                                                       const NodeTypeRegistry& registry,
                                                       GraphMigrationReport& report) noexcept;
 
+// 저장된 문서를 바꾸지 않고 읽는 쪽(쿠킹, 다른 에셋의 서명 읽기)이 쓸 문서다. 옛 버전의 노드가
+// 있으면 out에 옮긴 사본을 만들어 out을, 없으면 document를 돌려준다. 결과는 document와 out이 있는
+// 동안 유효하다. 배치는 받지 않는다. 배치에 흠이 있어도 문서는 옮길 수 있기 때문이다.
+//
+// 옮기지 못한 노드는 옛 버전 그대로 남는다. 문서가 불변식을 어겨 옮길 수 없으면 document를
+// 돌려준다. 이어서 컴파일하면 그 위반이 진단으로 나온다.
+//
+// 사용 예:
+//   GraphDocument migrated(allocator);
+//   auto document = MigratedGraphDocument(asset.document, registry, migrated);
+//   if (!document) { return Result<void>::Failure(document.Error()); }
+//   Compile(*document.Value());
+//
+// 오류: 할당 실패, registry가 초기화되지 않음. 그때 out의 내용은 정해지지 않는다.
+ROCKS_NODEGRAPH_API Result<const GraphDocument*>
+MigratedGraphDocument(const GraphDocument& document, const NodeTypeRegistry& registry,
+                      GraphDocument& out) noexcept;
+
 } // namespace rocks::nodegraph
