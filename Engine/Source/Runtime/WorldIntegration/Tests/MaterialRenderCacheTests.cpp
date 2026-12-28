@@ -1,5 +1,6 @@
 #include "TextureRenderCacheTestSupport.h"
 
+#include <AssetRuntime/Tests/CookedSidecarTestSupport.h>
 #include <AssetRuntime/Tests/SavedEntriesPreparer.h>
 
 #include <AssetRuntime/AssetManager.h>
@@ -116,13 +117,20 @@ struct MaterialCacheRig {
                  TestBulkSource* bulk = nullptr) noexcept {
         PackageWriteOptions options = CookedOptions();
         options.bulkSource = bulk;
+        auto sidecar = sidecars.TryEmplaceBack(allocator);
+        if (!sidecar) {
+            return false;
+        }
+
+        options.sidecar = &sidecar.Value()->sink;
         Array<uint8> file = Write(allocator, *source, package.Handle(), options);
         if (file.IsEmpty()) {
             return false;
         }
 
         auto added = manifest.entries.TryEmplaceBack(allocator);
-        if (!added || !FillLoaderEntry(allocator, *added.Value(), file, id)) {
+        if (!added || !FillLoaderEntry(allocator, *added.Value(), file, id) ||
+            !sidecar.Value()->Fill(root, id, *added.Value())) {
             return false;
         }
 
@@ -475,7 +483,8 @@ struct MaterialCacheRig {
     bool AddFiles(const MaterialCacheRig& from) noexcept {
         for (usize index = 0; index < from.files.Size(); ++index) {
             if (!io.Add(from.paths[index].View(), from.files[index].View()) ||
-                !preparer.Save(from.manifest.entries[index])) {
+                !preparer.Save(from.manifest.entries[index]) ||
+                !from.sidecars[index].AddTo(io, streamed)) {
                 return false;
             }
         }
@@ -525,6 +534,7 @@ struct MaterialCacheRig {
         config.registryContext = ContextId{ManagerContextHigh, 1};
         config.registryOptions.names = &names;
         config.preparer = refreshable ? &preparer : nullptr;
+        config.streamedIo = &streamed;
         auto made = UniquePtr<AssetManager>::TryMake(allocator, config);
         if (!made) {
             return false;
@@ -708,12 +718,15 @@ struct MaterialCacheRig {
     CookedManifest manifest;
     Array<Array<uint8>> files;
     Array<String> paths;
+    // files와 같은 순서다. sidecar가 없으면 비어 있다.
+    Array<CookedSidecar> sidecars{allocator};
     Array<RootRef<Package>> packages;
     Array<MadeHandle> handles;
     StringView root = "cooked";
     TexturePayload payload;
     SavedEntriesPreparer preparer;
     TestPackageIo io;
+    GateStreamedIo streamed{allocator};
     TestLoaderWorker worker;
     UniquePtr<AssetManager> manager;
     RecordingDevice device;
@@ -1320,6 +1333,97 @@ TEST(WorldIntegration_MaterialRenderCacheRefreshToonPattern) {
     CHECK(cache.NextCount() == 0 && rig.textures->UsersOf(FixedId(TextureA)) == 1);
     REQUIRE(cache.Release(FixedId(RootMaterial)));
     CHECK(rig.textures->Count() == 0);
+}
+
+// 꺼져 있으면 표의 텍스처가 모두 올라올 때까지 WaitingTextures다. 켜져 있으면 꼬리만으로
+// Ready다. 나머지가 올라와도 기술과 handle은 그대로다.
+TEST(WorldIntegration_MaterialRenderCacheWaitsForStreamedTextures) {
+    for (const bool enabled : {false, true}) {
+        TextureNode node{TextureA};
+        node.side = 16;
+        node.sidecar = true;
+        MaterialCacheRig rig;
+        REQUIRE(rig.ready && rig.AddTexture(node) &&
+                rig.AddTextureMaterial(TexturedMaterial, {TextureA}) && rig.Start());
+        rig.textures->Streamer().SetEnabled(enabled);
+        rig.streamed.hold = true;
+        REQUIRE(rig.materials->Acquire(FixedId(TexturedMaterial)));
+        for (uint32 frame = 0; frame < 6; ++frame) {
+            REQUIRE(rig.RunFrame());
+        }
+
+        CHECK(rig.InfoOf(TexturedMaterial).state ==
+              (enabled ? MaterialRenderState::Ready : MaterialRenderState::WaitingTextures));
+        const render::RenderHandle handle = rig.TextureOf(TextureA).handle;
+        CHECK(!handle.IsNull());
+        rig.streamed.hold = false;
+        rig.streamed.Complete();
+        for (uint32 frame = 0; frame < 12; ++frame) {
+            REQUIRE(rig.RunFrame());
+        }
+
+        const MaterialRenderInfo info = rig.InfoOf(TexturedMaterial);
+        REQUIRE(info.state == MaterialRenderState::Ready && info.desc != nullptr);
+        CHECK(info.desc->textures[0].slot == handle.slot);
+        CHECK(rig.TextureOf(TextureA).handle == handle);
+        REQUIRE(rig.materials->Release(FixedId(TexturedMaterial)));
+        CHECK(rig.textures->Count() == 0);
+    }
+}
+
+// profile 텍스처는 켜져 있어도 모든 mip을 기다린다. 셰이더가 받는 크기와 mip 수가 원래 값이다.
+// 읽지 못한 텍스처가 뒤에 올라오면 그 값으로 다시 채운다.
+TEST(WorldIntegration_MaterialRenderCacheProfileTexturesLoadWhole) {
+    const uint64 slots[2] = {ToonA, ToonB};
+    for (const bool enabled : {false, true}) {
+        for (const bool fails : {false, true}) {
+            TextureNode node{TextureA};
+            node.side = 16;
+            node.sidecar = true;
+            MaterialCacheRig rig;
+            REQUIRE(rig.ready && rig.AddTexture(node) &&
+                    rig.AddToonProfile(ToonA, ExtinctionA, TextureA) &&
+                    rig.AddToonProfile(ToonB, ExtinctionB) &&
+                    rig.AddToonMaterial(RootMaterial, slots) && rig.Start(true));
+            rig.textures->Streamer().SetEnabled(enabled);
+            rig.streamed.hold = true;
+            REQUIRE(rig.materials->Acquire(FixedId(RootMaterial)));
+            for (uint32 frame = 0; frame < 8; ++frame) {
+                REQUIRE(rig.RunFrame());
+                if (fails) {
+                    rig.streamed.FailFirst(ErrorCode::IoError);
+                } else {
+                    CHECK(rig.InfoOf(RootMaterial).state != MaterialRenderState::Ready);
+                }
+            }
+
+            rig.streamed.hold = false;
+            rig.streamed.Complete();
+            for (uint32 frame = 0; frame < 12; ++frame) {
+                REQUIRE(rig.RunFrame());
+            }
+
+            MaterialRenderInfo info = rig.InfoOf(RootMaterial);
+            REQUIRE(info.state == MaterialRenderState::Ready && info.toonProfiles.Size() == 2);
+            if (fails) {
+                CHECK(info.toonProfiles[0]->patterns[0].width != 16);
+                rig.textures->Streamer().SetEnabled(!enabled);
+                for (uint32 frame = 0; frame < 12; ++frame) {
+                    REQUIRE(rig.RunFrame());
+                }
+
+                (void)rig.PublishAll();
+                CHECK(rig.changedTextures.Size() == 1 && rig.refilled.Size() == 1);
+                info = rig.InfoOf(RootMaterial);
+                REQUIRE(info.toonProfiles.Size() == 2);
+            }
+
+            const render::RenderProfileTexture& pattern = info.toonProfiles[0]->patterns[0];
+            CHECK(pattern.texture.slot == rig.TextureOf(TextureA).handle.slot);
+            CHECK(pattern.width == 16 && pattern.height == 16 && pattern.mips == 5);
+            REQUIRE(rig.materials->Release(FixedId(RootMaterial)));
+        }
+    }
 }
 
 // 텍스처의 차원이 바뀌면 옛 판의 칸은 비운다(옛 셰이더는 옛 차원으로 읽는다). 새 판은 새 handle을

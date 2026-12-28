@@ -66,6 +66,10 @@ public:
     // 제출 전 표시(MarkPending)된 staging에 fence 값을 준다.
     void AssignPending(uint64 fence) noexcept;
 
+    // 제출 전 표시를 모두 지운다. 표시한 뒤 기록에 실패했고 쌓인 기록이 하나도 없을 때 부른다:
+    // 제출할 것이 없어 AssignPending이 오지 않는다. 전에 받은 fence는 그대로 지킨다.
+    void ClearPending() noexcept;
+
     // 호출자가 더 쓰지 않는다. 마지막 업로드의 fence가 끝나면 재사용 목록으로 간다.
     void Release(StagingHandle handle) noexcept;
 

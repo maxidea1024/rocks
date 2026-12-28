@@ -73,6 +73,9 @@ struct FakeResources final : public RenderSceneResources {
         int32 releases = 0;
         MaterialRenderState state = MaterialRenderState::Loading;
         TextureRenderState textureState = TextureRenderState::Loading;
+        // 스트리밍 텍스처의 꼬리만 올라왔다. textureState가 Ready여도 Full 사용자는 Uploading을
+        // 본다.
+        bool textureTailOnly = false;
         // SVT 상태와 렌더러에 간·거부된 추가 수다(48.9절 10 — Ready면 svtDesc를 준다).
         SparseVolumeTextureRenderState svtState = SparseVolumeTextureRenderState::Loading;
         int32 svtAddsSent = 0;
@@ -301,14 +304,16 @@ struct FakeResources final : public RenderSceneResources {
         Release(texture);
     }
 
-    bool FindTexture(AssetId texture, TextureUserKind,
+    bool FindTexture(AssetId texture, TextureUserKind kind,
                      TextureRenderInfo& out) const noexcept override {
         const Entry* entry = Find(texture);
         if (entry == nullptr) {
             return false;
         }
 
-        out.state = entry->textureState;
+        out.state = entry->textureTailOnly && kind == TextureUserKind::Full
+                        ? TextureRenderState::Uploading
+                        : entry->textureState;
         out.refreshing = entry->textureRefreshing;
         out.refreshFailed = entry->textureRefreshFailed;
         out.dimension = entry->dimension;

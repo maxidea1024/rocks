@@ -107,6 +107,13 @@ struct StreamerRig {
         return Add(Describe(asset, mipCount, resident));
     }
 
+    // 꼬리는 tail개이고 지금은 모든 mip이 올라와 있는 텍스처다.
+    StreamedTextureId AddWhole(AssetId asset, uint32 mipCount, uint32 tail) noexcept {
+        StreamedTextureDesc desc = Describe(asset, mipCount, mipCount);
+        desc.plan = streaming::residency_test::SquareTexture(mipCount, tail, 4);
+        return Add(desc);
+    }
+
     static Box<double> At(double distance) noexcept {
         return Box<double>(Vector3<double>(distance, 0.0, 0.0),
                            Vector3<double>(distance, 0.0, 0.0));

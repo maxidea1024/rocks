@@ -203,7 +203,20 @@ Result<void> D3D11Device::UploadTextureFromStaging(TextureHandle handle, uint32 
         return marked;
     }
 
-    return RecordAnyUpload(*record, mipLevel, memory.Value().data + offset);
+    auto recorded = RecordAnyUpload(*record, mipLevel, memory.Value().data + offset);
+    if (!recorded) {
+        DropPendingWithoutRecords();
+    }
+
+    return recorded;
+}
+
+// 쌓인 기록이 하나도 없으면 staging의 제출 전 표시를 지운다(잠금 안). 기록에 실패한 뒤 그대로 두면
+// 다른 업로드가 제출될 때까지 staging이 돌아오지 않는다.
+void D3D11Device::DropPendingWithoutRecords() noexcept {
+    if (uploadOps_.IsEmpty()) {
+        staging_->ClearPending();
+    }
 }
 
 Result<void> D3D11Device::UploadBufferFromStaging(BufferHandle handle, uint64 destinationOffset,
@@ -237,7 +250,12 @@ Result<void> D3D11Device::UploadBufferFromStaging(BufferHandle handle, uint64 de
     op.box = {static_cast<UINT>(destinationOffset),        0, 0,
               static_cast<UINT>(destinationOffset + size), 1, 1};
     op.source = memory.Value().data + sourceOffset;
-    return PushUpload(op);
+    auto pushed = PushUpload(op);
+    if (!pushed) {
+        DropPendingWithoutRecords();
+    }
+
+    return pushed;
 }
 
 Result<void> D3D11Device::CopyTextureMips(TextureHandle destination, uint32 destinationMip,

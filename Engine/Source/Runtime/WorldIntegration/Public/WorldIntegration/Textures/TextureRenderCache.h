@@ -103,13 +103,14 @@ public:
     uint32 HandleNotices(Span<const render::RenderNotice> notices) noexcept;
 
     // 준비가 끝난 새 판을 모두 항목으로 옮기고 그 id를 changed 뒤에 붙인다. 옛 판의 handle과
-    // lease는 놓기 대기 줄에 넣는다. 넣은 수를 돌려준다. 할당에 실패하면 Error를 남기고 남은 것은
-    // 다음 호출에 옮긴다.
+    // lease는 놓기 대기 줄에 넣는다. 넣은 수를 돌려준다. mip을 올리다 실패했던 텍스처가 다시 해서
+    // 모두 올라왔으면, 새 판이 없어도 id를 붙인다(handle은 그대로이고 돌려주는 수에 들지 않는다).
+    // 할당에 실패하면 Error를 남기고 남은 것은 다음 호출에 옮긴다.
     uint32 PublishNext(Array<AssetId>& changed) noexcept;
     // 놓기 대기 줄의 앞 count개를 놓는다(handle Retire → lease). 옛 handle을 실은 마지막 packet이
     // 렌더 lane에서 끝난 뒤에 부른다.
     void ReleaseRetired(uint32 count) noexcept;
-    // 준비 중인 새 판 수와, 바로 옮길 수 있는 새 판이 있는지다.
+    // 준비 중인 새 판 수와, 지금 PublishNext를 부르면 바뀌는 텍스처가 있는지다.
     uint32 NextCount() const noexcept;
     bool HasReadyNext() const noexcept;
 
@@ -202,6 +203,10 @@ private:
         uint32 fixedMips = 0;
         // 마지막으로 실패한 전송의 오류다.
         ErrorCode streamError = ErrorCode::None;
+        // 등록할 때의 TextureStreamer::EnabledChanges다.
+        uint32 enabledChanges = 0;
+        // Full 사용자가 Failed를 볼 수 있었다. 뒤에 모두 올라오면 알린다(Entry::recovered).
+        bool fullFailed = false;
         // Streamed 사용자에게 Ready를 준 적이 있다. 그 뒤로 Uploading으로 돌아가지 않는다.
         bool shownStreamed = false;
         // nonStreamingBytes_에 더해 둔 바이트다.
@@ -216,6 +221,8 @@ private:
         AssetVersionWatch watch;
         // 마지막으로 요청한 새 판이 실패해 버려졌다(다음 바꾸기가 끝나면 다시 요청한다).
         bool nextFailed = false;
+        // 실패했던 지금 판이 같은 handle로 다 올라왔다. PublishNext가 알리고 지운다.
+        bool recovered = false;
         Version current;
         // 준비하는 새 판이다(없으면 null).
         UniquePtr<Version> next;
@@ -281,8 +288,6 @@ private:
     // 스트리밍하지 않는 장치 텍스처의 바이트다. 더하고 뺄 때만 바꾼다.
     uint64 nonStreamingBytes_ = 0;
     uint64 nextSerial_ = 1;
-    // 마지막 Update에서 스트리밍이 켜져 있었는지다.
-    bool streamingSeen_ = false;
     bool shutDown_ = false;
 };
 

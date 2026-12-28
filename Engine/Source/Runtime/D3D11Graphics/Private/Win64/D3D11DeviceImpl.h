@@ -624,6 +624,7 @@ private:
 
     Result<UploadSpace> StageUpload(uint64 size) noexcept;
     Result<void> PushUpload(const UploadOp& op) noexcept;
+    void DropPendingWithoutRecords() noexcept;
     Result<void> RecordBufferUpload(ID3D11Buffer* target, uint64 offset,
                                     Span<const uint8> data) noexcept;
     // 상수 버퍼의 부분 갱신을 거부한다(D3D11은 상수 버퍼 대상 구간을 받지 않는다).

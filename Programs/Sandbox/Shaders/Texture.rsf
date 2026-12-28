@@ -42,6 +42,11 @@ float4 LoadPS(float4 position : SV_Position) : SV_Target0 {
     return Source.Load(int3(1, 1, 0));
 }
 
+// 열 x가 mip이다(texel (0, 0)).
+float4 LoadMipPS(float4 position : SV_Position) : SV_Target0 {
+    return Source.Load(int3(0, 0, int(position.x)));
+}
+
 Texture3D<float4> Wrapped;
 SamplerState WrappedSampler;
 

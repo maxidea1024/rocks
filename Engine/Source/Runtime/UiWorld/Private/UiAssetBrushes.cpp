@@ -293,7 +293,8 @@ bool UiAssetBrushes::NeedsTextureUpdate(AssetId asset, const Record& record) con
     }
 
     TextureRenderInfo info;
-    return textures_.Find(asset, info) && !(info.handle == record.seenHandle);
+    return textures_.Find(asset, info) &&
+           !(info.handle == record.seenHandle && info.state == record.seenState);
 }
 
 bool UiAssetBrushes::UpdateTexture(AssetId asset, Record& record) noexcept {
@@ -308,6 +309,7 @@ bool UiAssetBrushes::UpdateTexture(AssetId asset, Record& record) noexcept {
     }
 
     record.seenHandle = info.handle;
+    record.seenState = info.state;
     if (info.state == TextureRenderState::Failed) {
         Fail(asset, record,
              info.error == ErrorCode::None ? ErrorCode::DependencyFailed : info.error,

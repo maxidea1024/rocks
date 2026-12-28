@@ -210,8 +210,21 @@ Result<void> MetalDevice::UploadTextureFromStaging(TextureHandle handle, uint32 
         return marked;
     }
 
-    return RecordTextureUpload(*record, mipLevel,
-                               static_cast<id<MTLBuffer>>(memory.Value().resource), offset);
+    auto recorded = RecordTextureUpload(
+        *record, mipLevel, static_cast<id<MTLBuffer>>(memory.Value().resource), offset);
+    if (!recorded) {
+        DropPendingWithoutRecords();
+    }
+
+    return recorded;
+}
+
+// 쌓인 기록이 하나도 없으면 staging의 제출 전 표시를 지운다(잠금 안). 기록에 실패한 뒤 그대로 두면
+// 다른 업로드가 제출될 때까지 staging이 돌아오지 않는다.
+void MetalDevice::DropPendingWithoutRecords() noexcept {
+    if (uploadOps_.IsEmpty()) {
+        staging_->ClearPending();
+    }
 }
 
 Result<void> MetalDevice::UploadBufferFromStaging(BufferHandle handle, uint64 destinationOffset,
@@ -241,7 +254,12 @@ Result<void> MetalDevice::UploadBufferFromStaging(BufferHandle handle, uint64 de
     op.target = record->buffer.Get();
     op.targetOffset = destinationOffset;
     op.size = size;
-    return PushUpload(op);
+    auto pushed = PushUpload(op);
+    if (!pushed) {
+        DropPendingWithoutRecords();
+    }
+
+    return pushed;
 }
 
 Result<void> MetalDevice::CopyTextureMips(TextureHandle destination, uint32 destinationMip,
@@ -304,6 +322,12 @@ Result<MetalDevice::UploadSpace> MetalDevice::StageUpload(uint64 size) noexcept 
             auto flushed = FlushUploadsLocked();
             if (!flushed) {
                 return Result<UploadSpace>::Failure(flushed.Error());
+            }
+
+            // 기록 없이 ring에만 남은 할당이다(기록을 쌓지 못한 뒤). 제출할 것이 없어 더 비지
+            // 않으므로 전용 공간으로 간다.
+            if (flushed.Value() == 0) {
+                break;
             }
 
             continue;

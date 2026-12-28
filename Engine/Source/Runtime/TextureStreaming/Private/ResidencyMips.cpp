@@ -94,6 +94,8 @@ void ResidencyPlanner::PlanTexture(PlannedTexture& texture) const noexcept {
     }
 
     texture.forcedFull = hiddenSize >= detail::FullMipsSize || visibleSize >= detail::FullMipsSize;
+    texture.isSeen = visibleSize > 0.0 || usesAdded;
+    texture.isWanted = hiddenSize > 0.0 || texture.isSeen;
     result.visibleMips = detail::MipsForSize(visibleSize, result.minMips, result.maxMips);
     const uint32 fullHiddenMips = detail::MipsForSize(hiddenSize, result.minMips, result.maxMips);
     if (desc.terrain || texture.forcedFull || result.looksLowResolution) {

@@ -40,6 +40,11 @@ struct PlannedTexture {
     uint32 useCount = 0;
     uint32 missingMips = 0;
     bool forcedFull = false;
+    // 보이는 쓰임이 있거나 새 기록의 크기를 아직 모른다. 거짓이면 아무도 보지 않는 텍스처다.
+    bool isSeen = false;
+    // 숨었든 보이든 이 텍스처를 바라는 크기가 있거나 아직 모른다. 거짓이면 아무도 쓰지 않는
+    // 텍스처다.
+    bool isWanted = false;
     // 이미 모은 기록을 지워서 기록을 다시 모아야 한다.
     bool usesStale = false;
     bool listed = false;

@@ -44,6 +44,7 @@ void TextureStreamer::SetEnabled(bool enabled) noexcept {
     }
 
     enabled_ = enabled;
+    ++enabledChanges_;
     for (usize index = 0; index < textures_.SlotCount(); ++index) {
         if (TextureRow* row = textures_.FindAt(index)) {
             // 목표가 새로 정해지므로 전에 멈춘 것도 한 번 더 해 본다.
@@ -201,10 +202,19 @@ uint32 TextureStreamer::ResidentMips(StreamedTextureId texture) const noexcept {
     return row != nullptr ? row->residentMips : 0;
 }
 
+uint32 TextureStreamer::KeptMips(StreamedTextureId texture) const noexcept {
+    const TextureRow* row = textures_.Find(texture.slot);
+    if (row == nullptr) {
+        return 0;
+    }
+
+    return row->transferring ? math::Min(row->residentMips, row->requestedMips) : row->residentMips;
+}
+
 bool TextureStreamer::HasReachedFixedMips(StreamedTextureId texture) const noexcept {
     const TextureRow* row = textures_.Find(texture.slot);
     const uint32 target = row != nullptr ? FixedTarget(*row) : 0;
-    return target != 0 && row->residentMips >= target;
+    return target != 0 && KeptMips(texture) >= target;
 }
 
 bool TextureStreamer::HasFixedFailed(StreamedTextureId texture) const noexcept {

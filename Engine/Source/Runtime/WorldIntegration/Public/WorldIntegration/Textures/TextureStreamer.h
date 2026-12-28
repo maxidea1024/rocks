@@ -74,6 +74,10 @@ public:
     bool IsEnabled() const noexcept {
         return enabled_;
     }
+    // SetEnabled가 값을 바꾼 횟수다. 적어 둔 값과 다르면 그 사이에 켜져 있던 때가 있다.
+    uint32 EnabledChanges() const noexcept {
+        return enabledChanges_;
+    }
 
     // ---- 텍스처 ----
 
@@ -98,6 +102,10 @@ public:
 
     // 지금 상주하는 mip 수다. 죽은 id는 0이다.
     uint32 ResidentMips(StreamedTextureId texture) const noexcept;
+    // 지금 상주하고 진행 중인 전송이 끝난 뒤에도 남을 mip 수다. 내리는 중이면 그 목표이고, 아니면
+    // ResidentMips와 같다. "모두 올라왔다"를 이것으로 판단하면 곧 내려갈 mip을 세지 않는다. 죽은
+    // id는 0이다.
+    uint32 KeptMips(StreamedTextureId texture) const noexcept;
     // 고정 목표에 닿았는지, 닿지 못하고 멈췄는지다. 고정 목표가 없거나 죽은 id면 둘 다 거짓이다.
     bool HasReachedFixedMips(StreamedTextureId texture) const noexcept;
     bool HasFixedFailed(StreamedTextureId texture) const noexcept;
@@ -254,7 +262,7 @@ private:
     TransferStart StartTransfer(uint32 index, uint32 targetMips, bool fixed) noexcept;
     void ReportChange(uint32 index, ErrorCode error) noexcept;
     TransferStart FailTransfer(uint32 index, uint32 targetMips, ErrorCode error) noexcept;
-    // 거짓이면 staging이나 메모리가 모자라 멈췄다.
+    // 거짓이면 staging이나 메모리가 모자라 멈췄거나 쉬는 중이다.
     bool StartFixedTransfers() noexcept;
     void CancelRequested() noexcept;
     void StartRequests(Span<const streaming::MipTransferRequest> requests) noexcept;
@@ -331,6 +339,9 @@ private:
     usize plannedTextures_ = 0;
     // ActiveTransfer::fixedBytes의 합이다(지운 등록의 것도 끝날 때까지 센다).
     uint64 fixedTransferBytes_ = 0;
+    // 메모리 부족으로 끝난 전송 뒤에 새 올림을 쉬는, 남은 Tick 수다.
+    uint32 retryTicks_ = 0;
+    uint32 enabledChanges_ = 0;
     bool enabled_ = false;
     bool shutDown_ = false;
     bool planFailureLogged_ = false;

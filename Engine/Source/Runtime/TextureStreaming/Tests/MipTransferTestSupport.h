@@ -47,7 +47,7 @@ public:
         ++reads;
         criticalReads += critical ? 1u : 0u;
         if (read.part == failPart) {
-            return Result<void>::Failure(ErrorCode::NotFound);
+            return Result<void>::Failure(failError);
         }
 
         if (immediate) {
@@ -91,7 +91,9 @@ public:
     Array<render::RenderStreamRead*> pending;
     bool immediate = false;
     bool cancelCompletes = false;
+    // 이 번호의 읽기는 시작하지 못하고 failError로 끝난다.
     uint32 failPart = ~0u;
+    ErrorCode failError = ErrorCode::NotFound;
     uint32 reads = 0;
     uint32 criticalReads = 0;
     uint32 cancels = 0;

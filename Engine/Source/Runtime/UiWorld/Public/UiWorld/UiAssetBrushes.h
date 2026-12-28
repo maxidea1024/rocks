@@ -106,9 +106,11 @@ private:
         Vec2 size{};
         // 텍스처의 거리장 메타다(거리장이 아니면 spread 0).
         UiAssetDistanceField distanceField{};
-        // 마지막으로 판정한 캐시의 판이다(텍스처는 handle, 머티리얼은 MaterialRenderInfo::version).
-        // 캐시 값이 이것과 다르면 다시 판정한다.
+        // 마지막으로 판정한 캐시의 판이다(텍스처는 handle과 상태, 머티리얼은
+        // MaterialRenderInfo::version). 캐시 값이 이것과 다르면 다시 판정한다. 텍스처의 mip을 다시
+        // 올려 성공하면 handle은 그대로이고 상태만 바뀐다.
         render::RenderHandle seenHandle{};
+        TextureRenderState seenState = TextureRenderState::Loading;
         uint64 seenVersion = 0;
         // 이번 Update에서 상태가 바뀐 텍스처다(이것을 쓰는 머티리얼을 다시 판정한다).
         bool changed = false;

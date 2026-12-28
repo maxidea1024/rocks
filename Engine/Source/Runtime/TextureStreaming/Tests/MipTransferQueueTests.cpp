@@ -1,5 +1,6 @@
 #include "MipTransferTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <Platform/Thread.h>
 #include <TestSupport/NFailAllocator.h>
 
@@ -196,13 +197,79 @@ TEST(MipTransfer_ReadFailureKeepsTheOldTexture) {
     source.Complete();
     rig.Settle();
     REQUIRE(rig.results.Size() == 1);
-    CHECK(rig.results[0].error == ErrorCode::CorruptData);
+    CHECK(rig.results[0].error == ErrorCode::CorruptData && !rig.results[0].canRetry);
     CHECK(rig.results[0].residentMips == 4 && rig.results[0].targetMips == 7);
     CHECK(rig.Current(handle) == before);
     CHECK(rig.device.StagingStatistics().acquired == 0);
     CHECK(rig.device.StagingUploads().IsEmpty() && rig.device.LiveTextures() == 1);
     CHECK(source.releases == 1);
     CHECK(rig.queue.Stats().failed == 1 && rig.queue.Stats().uploadedBytes == 0);
+}
+
+// 읽다가 메모리가 모자란 것은 그 mip의 실패가 아니다. 시작할 때든 끝날 때든 다시 해도 된다고
+// 알리고, 다시 하면 된다.
+TEST(MipTransfer_ReadsWithoutMemoryMayBeRetried) {
+    for (const bool atStart : {false, true}) {
+        TransferRig rig(RenderLaneMode::Inline);
+        const graphics::TextureDesc full = TextureOf(64, 64, 7);
+        const RenderHandle handle = rig.AddTexture(full, 5);
+        const graphics::TextureHandle before = rig.Current(handle);
+        MipSource source(rig.allocator);
+        source.failPart = atStart ? 0 : ~0u;
+        source.failError = ErrorCode::OutOfMemory;
+        REQUIRE(rig.queue.Begin(TransferOf(handle, full, 5, 7, &source)));
+        if (!atStart) {
+            source.Complete(ErrorCode::OutOfMemory);
+            source.Complete(ErrorCode::Cancelled);
+        }
+
+        rig.Settle();
+        REQUIRE(rig.results.Size() == 1);
+        CHECK(rig.results[0].error == ErrorCode::OutOfMemory && rig.results[0].canRetry);
+        CHECK(rig.results[0].residentMips == 5 && rig.Current(handle) == before);
+        CHECK(rig.device.StagingStatistics().acquired == 0);
+
+        source.failPart = ~0u;
+        source.immediate = true;
+        REQUIRE(rig.queue.Begin(TransferOf(handle, full, 5, 7, &source)));
+        rig.Settle();
+        REQUIRE(rig.results.Size() == 2);
+        CHECK(rig.results[1].error == ErrorCode::None && !rig.results[1].canRetry);
+        CHECK(rig.results[1].residentMips == 7);
+    }
+}
+
+// 프레임이 하나도 없어도 넘긴 복사가 제출된다. staging이 풀로 돌아오고 옛 텍스처가 사라진다.
+TEST(MipTransfer_SubmitsWithoutAFrame) {
+    for (const RenderLaneMode mode : BothModes) {
+        TransferRig rig(mode);
+        const graphics::TextureDesc full = TextureOf(64, 64, 7);
+        const RenderHandle first = rig.AddTexture(full, 5);
+        const RenderHandle second = rig.AddTexture(full, 5);
+        MipSource source(rig.allocator);
+        source.immediate = true;
+        const uint64 before = rig.device.Submitted();
+        REQUIRE(rig.queue.Begin(TransferOf(first, full, 5, 7, &source)));
+        REQUIRE(rig.queue.Begin(TransferOf(second, full, 5, 7, &source)));
+        REQUIRE(rig.queue.Update(rig.results));
+        // 표지가 끝나면 앞의 작업(전송, 제출)이 끝났고, 다음 표지는 그 완료 통지까지 처리한다.
+        for (uint32 round = 0; round < 2; ++round) {
+            auto marker = rig.lane.PostMarker();
+            REQUIRE(marker && rig.lane.WaitMarker(marker.Value()));
+        }
+
+        // 두 전송을 한 번에 제출한다.
+        CHECK(rig.device.Submitted() == before + 1);
+        CHECK(rig.device.LiveTextures() == 2);
+        const graphics::StagingStats staging = rig.device.StagingStatistics();
+        CHECK(staging.acquired == 0 && staging.waiting == 0);
+        REQUIRE(rig.queue.Update(rig.results));
+        CHECK(rig.results.Size() == 2);
+        // 넘긴 것이 없으면 제출하지 않는다.
+        auto marker = rig.lane.PostMarker();
+        REQUIRE(marker && rig.lane.WaitMarker(marker.Value()));
+        CHECK(rig.device.Submitted() == before + 1);
+    }
 }
 
 // Read의 즉시 실패도 결과로 온다. 이미 낸 읽기는 취소하고, 뒤의 읽기는 내지 않는다.
@@ -424,6 +491,8 @@ TEST(MipTransfer_DeviceFailureKeepsTheOldTexture) {
     rig.device.SetCreateTextureError(ErrorCode::None);
     REQUIRE(rig.results.Size() == 1);
     CHECK(rig.results[0].error == ErrorCode::OutOfMemory && rig.results[0].residentMips == 5);
+    // 비디오 메모리가 모자란 것은 다시 해도 같다.
+    CHECK(!rig.results[0].canRetry);
     CHECK(rig.Current(handle) == before);
     CHECK(rig.device.StagingStatistics().acquired == 0);
 
@@ -444,22 +513,22 @@ TEST(MipTransfer_FillFailureDropsTheNewTexture) {
     const graphics::TextureHandle before = rig.Current(handle);
     MipSource source(rig.allocator);
     source.immediate = true;
-    auto failsWith = [&](ErrorCode error) noexcept {
+    auto failsWith = [&](ErrorCode error, bool canRetry) noexcept {
         rig.results.Clear();
         const bool begun = rig.queue.Begin(TransferOf(handle, full, 5, 7, &source)).IsOk();
         rig.Settle();
         return begun && rig.results.Size() == 1 && rig.results[0].error == error &&
-               rig.results[0].residentMips == 5 && rig.results[0].targetMips == 7 &&
-               rig.Current(handle) == before && rig.device.LiveTextures() == 1 &&
-               rig.device.StagingStatistics().acquired == 0;
+               rig.results[0].canRetry == canRetry && rig.results[0].residentMips == 5 &&
+               rig.results[0].targetMips == 7 && rig.Current(handle) == before &&
+               rig.device.LiveTextures() == 1 && rig.device.StagingStatistics().acquired == 0;
     };
     rig.device.SetStagingUploadError(ErrorCode::OutOfMemory);
-    CHECK(failsWith(ErrorCode::OutOfMemory));
+    CHECK(failsWith(ErrorCode::OutOfMemory, true));
     CHECK(rig.device.MipCopies().IsEmpty());
     rig.device.SetStagingUploadError(ErrorCode::None);
     // 새 mip을 올린 뒤의 복사가 실패한다.
     rig.device.SetCopyTextureMipsError(ErrorCode::DependencyFailed);
-    CHECK(failsWith(ErrorCode::DependencyFailed));
+    CHECK(failsWith(ErrorCode::DependencyFailed, false));
     CHECK(rig.device.StagingUploads().Size() == 2);
     rig.device.SetCopyTextureMipsError(ErrorCode::None);
     CHECK(rig.queue.Stats().failed == 2 && source.releases == 2);

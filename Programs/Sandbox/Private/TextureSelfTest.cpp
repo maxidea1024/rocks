@@ -686,25 +686,25 @@ void RunStagingUploads(Device& device, Allocator& allocator) noexcept {
     }
 }
 
-// mip 복사 시험의 텍스처 하나다. 전체 사슬은 16×16에서 시작하는 mipLevels개다. 블록 압축은 다섯
-// 개라 블록보다 작은 mip(2×2, 1×1)도 복사한다.
+// mip 복사 시험의 텍스처 하나다. 전체 사슬은 width×height에서 시작하는 mipLevels개다. 블록 압축은
+// 1×1까지 두어 블록보다 작은 mip도 복사한다.
 struct MipCopyCase {
     const char* label;
     TextureDimension dimension;
     PixelFormat format;
+    uint32 width;
+    uint32 height;
     uint32 arraySize;
     uint32 depth;
     uint32 mipLevels;
 };
 
-constexpr uint32 MipCopyExtent = 16;
-
 // 전체 사슬에서 위 mip skipped개를 뺀 텍스처다(내용은 나중에 채운다).
 TextureDesc MipCopyDesc(const MipCopyCase& value, uint32 skipped) noexcept {
     TextureDesc desc = ColorDesc(value.dimension, value.arraySize, MipExtent(value.depth, skipped),
                                  value.mipLevels - skipped);
-    desc.width = MipExtent(MipCopyExtent, skipped);
-    desc.height = desc.width;
+    desc.width = MipExtent(value.width, skipped);
+    desc.height = MipExtent(value.height, skipped);
     desc.format = value.format;
     desc.deferredContents = true;
     return desc;
@@ -747,7 +747,8 @@ void RunMipCopy(Device& device, const MipCopyCase& value, Allocator& allocator) 
     }
     FillBytes(data.View(), 77 + static_cast<uint32>(value.dimension));
     const bool compressed = GetPixelFormatInfo(value.format).kind == PixelFormatKind::Compressed;
-    if (compressed) {
+    const bool solid = value.format == PixelFormat::BC1Unorm;
+    if (solid) {
         // 셋째 mip부터는 블록 모두가 한 색(순수한 초록, RGB565 0x07e0)인 BC1이다. 압축 텍스처를
         // 읽지 못하는 backend(OpenGL ES)도 그려서 확인한다.
         for (usize block = top + middle; block < data.Size(); block += 8) {
@@ -816,11 +817,10 @@ void RunMipCopy(Device& device, const MipCopyCase& value, Allocator& allocator) 
         Check(MipsMatch(device, shrunk.Value(), tail, data.Data() + top + middle, allocator), what);
     }
 
-    if (value.dimension == TextureDimension::Texture2D) {
+    if (value.dimension == TextureDimension::Texture2D && (!compressed || solid)) {
         // 셰이더도 복사한 mip을 읽는다(texel (1, 1)).
         const uint8 green[4] = {0, 255, 0, 255};
-        const uint8* expected =
-            compressed ? green : data.Data() + top + middle + (tail.width + 1) * 4;
+        const uint8* expected = solid ? green : data.Data() + top + middle + (tail.width + 1) * 4;
         Bench bench;
         snprintf(what, sizeof(what), "%s shrunk texture draws the copied mip", value.label);
         Check(bench.Initialize(device, 1, shaders::TextureLoadPS, "Source") &&
@@ -828,6 +828,24 @@ void RunMipCopy(Device& device, const MipCopyCase& value, Allocator& allocator) 
                   NearColor(bench.Pixel(0), expected[0], expected[1], expected[2], expected[3]),
               what);
         bench.Release();
+
+        // 큰 텍스처도 mip마다 texel (0, 0)을 그려 본다. mip 0은 staging에서, 나머지는 복사로 왔다.
+        // 압축 텍스처를 읽지 못하는 backend는 이것으로만 확인한다.
+        Bench mips;
+        snprintf(what, sizeof(what), "%s grown texture draws every mip", value.label);
+        bool same = mips.Initialize(device, value.mipLevels, shaders::TextureLoadMipPS, "Source") &&
+                    mips.Render(grown.Value());
+        usize offset = 0;
+        for (uint32 mip = 0; same && mip < value.mipLevels; ++mip) {
+            // 처음 두 mip의 블록은 색을 정하지 않았다.
+            const uint8* texel = solid ? green : data.Data() + offset;
+            same = (solid && mip < 2) ||
+                   NearColor(mips.Pixel(mip), texel[0], texel[1], texel[2], texel[3]);
+            offset += static_cast<usize>(TextureMipBytes(full, mip));
+        }
+
+        Check(same, what);
+        mips.Release();
     }
 
     states.Release();
@@ -839,14 +857,23 @@ void RunMipCopy(Device& device, const MipCopyCase& value, Allocator& allocator) 
 
 void RunMipCopies(Device& device, Allocator& allocator) noexcept {
     const MipCopyCase cases[] = {
-        {"2D", TextureDimension::Texture2D, PixelFormat::RGBA8Unorm, 1, 1, 3},
-        {"2D array", TextureDimension::Texture2DArray, PixelFormat::RGBA8Unorm, 3, 1, 3},
-        {"cube", TextureDimension::TextureCube, PixelFormat::RGBA8Unorm, 1, 1, 3},
-        {"3D", TextureDimension::Texture3D, PixelFormat::RGBA8Unorm, 1, 8, 3},
-        {"BC1 2D", TextureDimension::Texture2D, PixelFormat::BC1Unorm, 1, 1, 5},
-        {"BC1 2D array", TextureDimension::Texture2DArray, PixelFormat::BC1Unorm, 3, 1, 5},
-        {"BC1 cube", TextureDimension::TextureCube, PixelFormat::BC1Unorm, 1, 1, 5},
-        {"BC1 3D", TextureDimension::Texture3D, PixelFormat::BC1Unorm, 1, 8, 5}};
+        {"2D", TextureDimension::Texture2D, PixelFormat::RGBA8Unorm, 16, 16, 1, 1, 3},
+        {"2D array", TextureDimension::Texture2DArray, PixelFormat::RGBA8Unorm, 16, 16, 3, 1, 3},
+        {"cube", TextureDimension::TextureCube, PixelFormat::RGBA8Unorm, 16, 16, 1, 1, 3},
+        {"3D", TextureDimension::Texture3D, PixelFormat::RGBA8Unorm, 16, 16, 1, 8, 3},
+        {"BC1 2D", TextureDimension::Texture2D, PixelFormat::BC1Unorm, 16, 16, 1, 1, 5},
+        {"BC1 2D array", TextureDimension::Texture2DArray, PixelFormat::BC1Unorm, 16, 16, 3, 1, 5},
+        {"BC1 cube", TextureDimension::TextureCube, PixelFormat::BC1Unorm, 16, 16, 1, 1, 5},
+        {"BC1 3D", TextureDimension::Texture3D, PixelFormat::BC1Unorm, 16, 16, 1, 8, 5},
+        // 한 변이 먼저 1이 된다. 가로와 세로를 바꿔 쓰면 여기서 드러난다.
+        {"wide 2D", TextureDimension::Texture2D, PixelFormat::RGBA8Unorm, 32, 8, 1, 1, 6},
+        {"tall 3D", TextureDimension::Texture3D, PixelFormat::RGBA8Unorm, 8, 32, 1, 4, 6},
+        {"wide BC1 2D", TextureDimension::Texture2D, PixelFormat::BC1Unorm, 32, 16, 1, 1, 6},
+        {"tall BC7 2D", TextureDimension::Texture2D, PixelFormat::BC7Unorm, 16, 32, 1, 1, 6},
+        {"wide ETC2 2D", TextureDimension::Texture2D, PixelFormat::ETC2RGBA8Unorm, 32, 16, 1, 1, 6},
+        {"wide ASTC 2D", TextureDimension::Texture2D, PixelFormat::ASTC4x4Unorm, 32, 16, 1, 1, 6},
+        // 블록이 2의 거듭제곱이 아니라 mip이 블록에 맞지 않는다.
+        {"ASTC 6x6 2D", TextureDimension::Texture2D, PixelFormat::ASTC6x6Unorm, 32, 16, 1, 1, 6}};
     for (const MipCopyCase& value : cases) {
         const TextureDesc desc = MipCopyDesc(value, 0);
         if (HasPixelFormatCaps(device.GetPixelFormatCaps(value.format),

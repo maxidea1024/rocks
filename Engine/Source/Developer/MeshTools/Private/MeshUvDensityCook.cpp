@@ -14,12 +14,12 @@ namespace rocks::mesh_cook {
 
 namespace {
 
-// UE UE_SMALL_NUMBER다. 넓이가 이보다 작은 삼각형은 세지 않는다.
+// UE UE_SMALL_NUMBER다. 넓이의 두 배가 이보다 작은 삼각형은 세지 않는다.
 constexpr double SmallArea = 1.e-8;
 // 밀도의 양 끝에서 버리는 비율이다(UE FUVDensityAccumulator).
 constexpr double DiscardedFraction = 0.1;
 
-// 삼각형 하나의 밀도와 가중치(√넓이)다.
+// 삼각형 하나의 밀도와 가중치다. 가중치는 √(넓이 × 2)이다. 배율은 나눌 때 없어진다.
 struct TriangleDensity {
     double density = 0.0;
     double weight = 0.0;
@@ -94,8 +94,9 @@ private:
     uint32 channels_ = 0;
 };
 
-double UvArea(const Vec2d& a, const Vec2d& b, const Vec2d& c) noexcept {
-    return math::Abs((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)) * 0.5;
+// UV 삼각형 넓이의 두 배다(UE GetUVChannelArea).
+double DoubledUvArea(const Vec2d& a, const Vec2d& b, const Vec2d& c) noexcept {
+    return math::Abs((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x));
 }
 
 // 섹션 하나의 삼각형을 채널마다 모아 sums에 더한다. triangles는 채널마다의 임시 자리다.
@@ -113,13 +114,13 @@ Result<void> AddSection(const LodReader& reader, const MeshRenderSection& sectio
             const uint32 corners[3] = {reader.Index(first), reader.Index(first + 1),
                                        reader.Index(first + 2)};
             const Vec3d origin = reader.Position(corners[0]);
+            // 넓이는 둘 다 두 배다(UE GetTriangleArea).
             const double area =
                 Cross(reader.Position(corners[1]) - origin, reader.Position(corners[2]) - origin)
-                    .Length() *
-                0.5;
-            const double uvArea =
-                UvArea(reader.TexCoord(channel, corners[0]), reader.TexCoord(channel, corners[1]),
-                       reader.TexCoord(channel, corners[2]));
+                    .Length();
+            const double uvArea = DoubledUvArea(reader.TexCoord(channel, corners[0]),
+                                                reader.TexCoord(channel, corners[1]),
+                                                reader.TexCoord(channel, corners[2]));
             // NaN도 여기서 빠진다.
             if (area > SmallArea && uvArea > SmallArea) {
                 (void)triangles.TryPushBack(

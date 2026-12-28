@@ -55,6 +55,7 @@ struct MipTransferState {
     MipTransferPhase phase = MipTransferPhase::Reading;
     uint32 pendingReads = 0;
     ErrorCode error = ErrorCode::None;
+    bool canRetry = false;
     bool cancelled = false;
     // 진단용 staging 크기다. 놓으면 0이다.
     uint64 stagingBytes = 0;
@@ -156,9 +157,10 @@ ErrorCode HandleError(ErrorCode error) noexcept {
 }
 
 // 새 장치 텍스처를 만들어 채우고 handle이 가리키게 한다. 실패하면 만든 것을 놓고 handle은 옛
-// 텍스처를 그대로 가리킨다. Busy는 기록이 옛 텍스처를 쓰고 있다는 뜻이다.
-Result<void> ReplaceTexture(render::RenderLaneContext& context,
-                            const MipTransferState& transfer) noexcept {
+// 텍스처를 그대로 가리킨다. Busy는 기록이 옛 텍스처를 쓰고 있다는 뜻이다. 장치가 새 텍스처를
+// 만들었으면 allocated가 참이 된다.
+Result<void> ReplaceTexture(render::RenderLaneContext& context, const MipTransferState& transfer,
+                            bool& allocated) noexcept {
     const MipTransferDesc& desc = transfer.desc;
     render::RenderHandleTable& handles = context.Handles();
     auto current = handles.Texture(desc.texture);
@@ -177,6 +179,7 @@ Result<void> ReplaceTexture(render::RenderLaneContext& context,
         return Result<void>::Failure(created.Error());
     }
 
+    allocated = true;
     auto filled = FillTexture(device, transfer, created.Value(), current.Value());
     if (!filled) {
         device.Retire(created.Value());
@@ -391,7 +394,7 @@ void MipTransferQueue::CancelAll() noexcept {
     }
 }
 
-void MipTransferQueue::Advance(MipTransferState& transfer) noexcept {
+bool MipTransferQueue::Advance(MipTransferState& transfer) noexcept {
     MipTransferPhase phase = MipTransferPhase::Reading;
     ErrorCode error = ErrorCode::None;
     {
@@ -406,16 +409,16 @@ void MipTransferQueue::Advance(MipTransferState& transfer) noexcept {
             CancelReads(transfer);
         }
 
-        return;
+        return false;
     }
 
     if (phase != MipTransferPhase::Ready) {
-        return;
+        return false;
     }
 
     if (error != ErrorCode::None) {
-        Finish(transfer, error);
-        return;
+        Finish(transfer, error, error == ErrorCode::OutOfMemory);
+        return false;
     }
 
     // 단계를 먼저 바꾼다. Inline 모드의 lane은 PostResource 안에서 작업을 끝낸다.
@@ -426,8 +429,10 @@ void MipTransferQueue::Advance(MipTransferState& transfer) noexcept {
 
     auto posted = lane_.PostResource(MipTransferJob{&transfer}, &RunOnLane);
     if (!posted) {
-        Finish(transfer, posted.Error());
+        Finish(transfer, posted.Error(), posted.Error() == ErrorCode::OutOfMemory);
     }
+
+    return posted.IsOk();
 }
 
 void MipTransferQueue::RunOnLane(render::RenderLaneContext& context, MipTransferJob& job) noexcept {
@@ -440,11 +445,12 @@ void MipTransferQueue::RunOnLane(render::RenderLaneContext& context, MipTransfer
     }
 
     if (cancelled) {
-        queue.Finish(transfer, ErrorCode::Cancelled);
+        queue.Finish(transfer, ErrorCode::Cancelled, false);
         return;
     }
 
-    auto replaced = ReplaceTexture(context, transfer);
+    bool allocated = false;
+    auto replaced = ReplaceTexture(context, transfer, allocated);
     if (!replaced && replaced.Error() == ErrorCode::Busy) {
         // 다음 Update가 다시 낸다. 여기서 바로 다시 내면 lease가 풀릴 때까지 lane이 헛돈다.
         platform::LockGuard lock(queue.mutex_);
@@ -452,10 +458,11 @@ void MipTransferQueue::RunOnLane(render::RenderLaneContext& context, MipTransfer
         return;
     }
 
-    queue.Finish(transfer, replaced ? ErrorCode::None : replaced.Error());
+    const ErrorCode error = replaced ? ErrorCode::None : replaced.Error();
+    queue.Finish(transfer, error, allocated && error == ErrorCode::OutOfMemory);
 }
 
-void MipTransferQueue::Finish(MipTransferState& transfer, ErrorCode error) noexcept {
+void MipTransferQueue::Finish(MipTransferState& transfer, ErrorCode error, bool canRetry) noexcept {
     // 올린 staging은 pool이 업로드 fence 뒤에 다시 쓴다.
     if (transfer.staging.data != nullptr) {
         device_.ReleaseStaging(transfer.staging.handle);
@@ -476,14 +483,22 @@ void MipTransferQueue::Finish(MipTransferState& transfer, ErrorCode error) noexc
 
     transfer.stagingBytes = 0;
     transfer.error = error;
+    transfer.canRetry = canRetry;
     transfer.phase = MipTransferPhase::Done;
 }
 
 Result<void> MipTransferQueue::Update(Array<MipTransferResult>& results) noexcept {
+    bool posted = false;
     for (usize index = 0; index < transfers_.SlotCount(); ++index) {
         if (UniquePtr<MipTransferState>* found = transfers_.FindAt(index)) {
-            Advance(**found);
+            posted = Advance(**found) || posted;
         }
+    }
+
+    // 넘긴 전송이 기록한 복사를 제출한다. 게시에 실패하면(메모리 부족, 종료 중) 다음 전송이나
+    // 프레임의 제출이 함께 낸다.
+    if (posted) {
+        (void)lane_.SubmitUploads();
     }
 
     for (usize index = 0; index < transfers_.SlotCount(); ++index) {
@@ -494,6 +509,7 @@ Result<void> MipTransferQueue::Update(Array<MipTransferResult>& results) noexcep
 
         MipTransferState& transfer = **found;
         ErrorCode error = ErrorCode::None;
+        bool canRetry = false;
         {
             platform::LockGuard lock(mutex_);
             if (transfer.phase != MipTransferPhase::Done) {
@@ -501,6 +517,7 @@ Result<void> MipTransferQueue::Update(Array<MipTransferResult>& results) noexcep
             }
 
             error = transfer.error;
+            canRetry = transfer.canRetry;
         }
 
         MipTransferResult result;
@@ -510,6 +527,7 @@ Result<void> MipTransferQueue::Update(Array<MipTransferResult>& results) noexcep
             error == ErrorCode::None ? transfer.desc.targetMips : transfer.desc.residentMips;
         result.targetMips = transfer.desc.targetMips;
         result.error = error;
+        result.canRetry = canRetry;
         // 자리를 잡은 뒤에 지운다. 할당이 실패하면 결과는 다음 호출까지 남는다.
         auto pushed = results.TryPushBack(result);
         if (!pushed) {

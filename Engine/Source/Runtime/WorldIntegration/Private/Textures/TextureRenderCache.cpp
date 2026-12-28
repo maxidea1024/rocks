@@ -406,21 +406,29 @@ bool TextureRenderCache::IsPublishable(const Entry& entry) const noexcept {
 uint32 TextureRenderCache::PublishNext(Array<AssetId>& changed) noexcept {
     uint32 published = 0;
     entries_.ForEach([&](const AssetId& texture, Entry& entry) noexcept {
-        if (!IsPublishable(entry)) {
+        const bool publishable = IsPublishable(entry);
+        if (!publishable && !entry.recovered) {
             return;
         }
 
         if (!retired_.TryEnsureCapacity(retired_.Size() + 1) || !changed.TryPushBack(texture)) {
             Log::Error(LogTextureRenderCache,
-                       "The new version of texture {Asset} could not be shown (out of memory); it "
-                       "is tried again next frame",
+                       "The change of texture {Asset} could not be shown (out of memory); it is "
+                       "tried again next frame",
                        texture);
             return;
         }
 
-        // 옛 판은 놓을 때까지 지금의 mip 그대로 보인다. 등록을 지워도 handle은 산다.
+        entry.recovered = false;
+        if (!publishable) {
+            return;
+        }
+
+        // 옛 판은 놓을 때까지 지금의 mip 그대로 보인다. 등록을 지워도 handle은 산다. 그동안의
+        // 바이트는 세지 않는다. 세면 저장할 때마다 풀이 잠깐 줄어 다른 텍스처가 내려간다.
         const bool shown = IsStreamedReady(entry.current);
         RemoveStreaming(entry.current);
+        CountBytes(entry.current, 0);
         Retired retired;
         retired.texture = texture;
         retired.version = Move(entry.current);
@@ -455,7 +463,7 @@ uint32 TextureRenderCache::NextCount() const noexcept {
 bool TextureRenderCache::HasReadyNext() const noexcept {
     bool ready = false;
     entries_.ForEach([this, &ready](const AssetId&, const Entry& entry) noexcept {
-        ready = ready || IsPublishable(entry);
+        ready = ready || entry.recovered || IsPublishable(entry);
     });
     return ready;
 }

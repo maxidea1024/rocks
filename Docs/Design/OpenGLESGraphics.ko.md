@@ -1,6 +1,6 @@
 # OpenGL ES 그래픽 backend(P11)
 
-기준일: 2026-11-26, 개정 6. [셰이더 시스템](ShaderSystem/README.ko.md) 선행 작업 P11("OpenGLGraphics를 UE `OpenGLDrv` 방식으로")의 설계와 구현 상태다. `OpenGLGraphics` 모듈을 데스크톱 GL 4.5 core + DSA에서 **OpenGL ES 3.2 공통 API**로 바꾸고, Windows 개발용 미리보기(`GLES31_PC`)와 Android(`GLES31_ANDROID`)를 같은 공통 코드로 맡는다.
+기준일: 2026-12-28, 개정 8. [셰이더 시스템](ShaderSystem/README.ko.md) 선행 작업 P11("OpenGLGraphics를 UE `OpenGLDrv` 방식으로")의 설계와 구현 상태다. `OpenGLGraphics` 모듈을 데스크톱 GL 4.5 core + DSA에서 **OpenGL ES 3.2 공통 API**로 바꾸고, Windows 개발용 미리보기(`GLES31_PC`)와 Android(`GLES31_ANDROID`)를 같은 공통 코드로 맡는다.
 
 UE 근거는 UE 5.8.4(로컬 클론, `release` 브랜치)의 `Engine/Source/Runtime/OpenGLDrv`이며, 아래 경로는 `Runtime/OpenGLDrv/Private/` 기준이다(셰이더 컴파일러는 `Developer/ShaderFormatOpenGL/Private/`). 레거시·deprecated 경로와 데스크톱 GL SM5 경로는 보지 않았다.
 
@@ -162,6 +162,11 @@ Engine/Source/Runtime/OpenGLGraphics/
 
 쿠킹 보장 샘플링(개정 6, [PixelFormat](PixelFormat/07-FormatCaps.ko.md) 7.1절): Android 장치는 형식 능력을 정한 직후 표의 OpenGL·Android 열(ES 3.2 core — ETC2·EAC·ASTC LDR 포함, 32F는 샘플만)과 대조하고, 빠진 형식이 있으면 `Unsupported`(stage `CookSamplingGuarantee`)다. ES 3.2 core만 쓰므로 정상 장치에서는 실패하지 않는다(대응표 오류 검출). Windows 미리보기는 쿠킹 대상이 아니라 대조하지 않는다. Sandbox self-test가 미리보기를 Android 열과 견준 차이만 보고한다.
 
+텍스처 메모리의 오류 확인(개정 8): GL은 메모리가 모자라도 함수가 돌아오고 오류를 표지로만 남긴다. 확인하지 않으면 저장소 없는 텍스처가 성공으로 돌아가 검게 그려진다. 그래서 텍스처의 저장소를 잡은 뒤와, 전송의 복사·올리기(`CopyTextureMips`, staging에서 올리기) 뒤에 `glGetError`를 본다(`GlesTextureMemory.h`).
+- 저장소를 잡지 못하면 GL 텍스처를 지우고 `CreateTexture`가 실패한다. `GL_OUT_OF_MEMORY`는 `OutOfMemory`, 그 밖은 `DependencyFailed`다.
+- 복사와 올리기의 실패는 늘 `DependencyFailed`다. 드라이버가 저장소를 처음 채울 때 메모리를 잡을 수 있으므로 텍스처를 만들지 못한 것과 같게 본다. `OutOfMemory`로 돌려주면 부른 쪽이 CPU 메모리가 잠깐 모자란 것으로 알고 되풀이한다.
+- 앞선 호출이 남긴 표지는 먼저 버린다. context를 잃으면 오류가 끝없이 나올 수 있어 횟수를 제한한다.
+
 ### 5.8 파이프라인·패스·명령 기록 확장(GX3·GX4, 2026-11-18)
 
 - 파이프라인 상태는 프로그램과 함께 기억했다가 `SetPipeline`이 건다: 타깃별 `glEnablei`·`glBlendFuncSeparatei`·`glBlendEquationSeparatei`·`glColorMaski`(ES 3.2 core), `GL_SAMPLE_ALPHA_TO_COVERAGE`, 컬, `glPolygonOffset`(상한은 `GL_EXT_polygon_offset_clamp`의 `glPolygonOffsetClampEXT`, 없으면 `depthBiasClamp` 거짓), 깊이 clamp(`GL_EXT_depth_clamp`), 깊이 시험·쓰기(쓰기만 켜면 `GL_ALWAYS` 시험), `glStencilFuncSeparate`·`glStencilOpSeparate`·`glStencilMaskSeparate`(기준 값은 `SetStencilReference`가 다시 건다), 기본도형.
@@ -239,3 +244,4 @@ Engine/Source/Runtime/OpenGLGraphics/
 - 개정 5(2026-11-25): RenderBase GX6 반영 — 상수 버퍼 배열을 값 2 복사 표로 올리는 묶기(1·10절).
 - 개정 6(2026-11-26): Android 장치 생성의 쿠킹 보장 샘플링 대조(5.7절, PixelFormat 7.1절).
 - 개정 7(2026-12-10): RenderBase RS8c2 — BGRA8 sRGB·확장 없는 BGRA8의 샘플 전용 swizzle 흉내(PixelFormat 개정 8), 형식 찾기가 장치 확장을 받는다(`FindTextureFormat(format, features)`), 형식 요구 `GL_clip_control`.
+- 개정 8(2026-12-28): 텍스처 저장소와 mip 복사·올리기의 GL 오류 확인(5.7절). 텍스처 스트리밍의 리뷰에서 나왔다.

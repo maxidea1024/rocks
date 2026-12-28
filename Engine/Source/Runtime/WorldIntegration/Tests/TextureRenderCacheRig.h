@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../AssetRuntime/Tests/CookedSidecarTestSupport.h"
 #include "../../AssetRuntime/Tests/GateStreamedIoTestSupport.h"
 #include "../../AssetRuntime/Tests/LoaderTestSupport.h"
 #include "../../AssetRuntime/Tests/SavedEntriesPreparer.h"
@@ -91,9 +92,13 @@ struct TextureRenderCacheRig {
 
         PackageWriteOptions options = asset_test::CookedOptions();
         options.bulkSource = &bulk;
-        MemoryPackageSink sidecar(allocator);
+        auto sidecar = sidecars.TryEmplaceBack(allocator);
+        if (!sidecar) {
+            return false;
+        }
+
         MemoryPackageSink optional(allocator);
-        options.sidecar = &sidecar;
+        options.sidecar = &sidecar.Value()->sink;
         options.optionalSidecar = &optional;
         Array<uint8> file =
             asset_test::Write(allocator, registry, package.Value().Handle(), options);
@@ -113,22 +118,7 @@ struct TextureRenderCacheRig {
             added.Value()->optionalSidecarHash = ContentHasher::Hash(optionalBytes.View());
         }
 
-        Array<uint8> sidecarBytes = sidecar.Take();
-        String sidecarPath(allocator);
-        if (!sidecarBytes.IsEmpty()) {
-            added.Value()->sidecarBytes = sidecarBytes.Size();
-            added.Value()->sidecarHash = ContentHasher::Hash(sidecarBytes.View());
-            StringBuilder<128> built(allocator);
-            if (!built.TryAppend(root) || !built.TryAppendAscii('/') ||
-                !AppendCookedSidecarPath(built, asset_test::FixedId(node.id),
-                                         added.Value()->sidecarHash) ||
-                !sidecarPath.TryAssign(built.View())) {
-                return false;
-            }
-        }
-
-        if (!sidecars.TryPushBack(Move(sidecarBytes)) ||
-            !sidecarPaths.TryPushBack(Move(sidecarPath))) {
+        if (!sidecars.Last().Fill(root, node.id, *added.Value())) {
             return false;
         }
 
@@ -148,14 +138,8 @@ struct TextureRenderCacheRig {
     bool AddFiles(const TextureRenderCacheRig& from) noexcept {
         for (usize index = 0; index < from.files.Size(); ++index) {
             if (!io.Add(from.paths[index].View(), from.files[index].View()) ||
-                !preparer.Save(from.manifest.entries[index])) {
-                return false;
-            }
-
-            const StringView sidecarPath = from.sidecarPaths[index].View();
-            if (!sidecarPath.IsEmpty() &&
-                (!io.Add(sidecarPath, from.sidecars[index].View()) ||
-                 !streamed.Add(sidecarPath, from.sidecars[index].View()))) {
+                !preparer.Save(from.manifest.entries[index]) ||
+                !from.sidecars[index].AddTo(io, streamed)) {
                 return false;
             }
         }
@@ -378,8 +362,7 @@ struct TextureRenderCacheRig {
     Array<Array<uint8>> files;
     Array<String> paths;
     // files와 같은 순서다. sidecar가 없으면 비어 있다.
-    Array<Array<uint8>> sidecars{allocator};
-    Array<String> sidecarPaths{allocator};
+    Array<asset_test::CookedSidecar> sidecars{allocator};
     TexturePayload payload;
     asset_test::SavedEntriesPreparer preparer;
     StringView root = "cooked";

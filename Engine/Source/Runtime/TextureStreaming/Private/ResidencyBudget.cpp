@@ -20,15 +20,19 @@ int32 RetentionPriorityOf(const PlannedTexture& texture, uint64 framesSinceDrawn
     const uint64 bytes = desc.BytesFor(result.idealMips);
     const bool huge = bytes >= detail::HugeTextureBytes && !desc.lightmap;
     const bool keep = desc.terrain || texture.forcedFull || (result.looksLowResolution && !huge);
-    // 처음 깎을 mip이 보이는 mip인지다.
-    const bool visible = result.visibleMips >= result.hiddenMips;
+    // 처음 깎을 mip이 보이는 mip인지다. 아무도 쓰지 않는 텍스처는 두 mip 수가 모두 최소라 같지만
+    // 보이는 것이 아니다(UE는 여기서 보이는 것으로 본다). 보이는 것으로 치면 오래 쓰지 않은
+    // 텍스처가 방금 시야를 벗어난 텍스처보다 오래 남는다.
+    const bool visible = result.visibleMips >= result.hiddenMips && texture.isSeen;
 
     int32 priority = 0;
     priority += keep ? RetentionKeep : 0;
     priority += visible ? RetentionVisible : 0;
-    priority += huge ? 0 : RetentionNotHuge;
-    priority +=
-        desc.highPriority || bytes <= detail::SmallTextureBytes ? RetentionCheapOrImportant : 0;
+    // 아무도 쓰지 않는 텍스처의 바라는 크기는 늘 가장 작다. 그래서 작은 텍스처로 치지 않는다.
+    priority += texture.isWanted && !huge ? RetentionNotHuge : 0;
+    priority += desc.highPriority || (texture.isWanted && bytes <= detail::SmallTextureBytes)
+                    ? RetentionCheapOrImportant
+                    : 0;
     priority += visible ? 0 : detail::HiddenPriority(framesSinceDrawn, decayFrames);
     return priority;
 }

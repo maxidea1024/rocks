@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Graphics/StagingPool.h>
 #include <Graphics/UploadRing.h>
@@ -71,8 +72,10 @@ TEST(UploadRing_RegionsAreNotReusedBeforeTheirFence) {
     // 열린(닫히지 않은) 구간은 어떤 fence로도 회수하지 않는다.
     ring.Reclaim(1000);
     CHECK(ring.HasOpenAllocations());
-    CHECK(ring.Allocate(200, 16).Error() == ErrorCode::CapacityExceeded ||
-          ring.UsedBytes() <= ring.Capacity());
+    CHECK(ring.UsedBytes() >= 300);
+    auto after = ring.Allocate(400, 16);
+    REQUIRE(after);
+    CHECK(after.Value() >= 300);
     ring.CloseBatch(3);
     ring.Reclaim(3);
     CHECK(ring.UsedBytes() == 0);
@@ -217,5 +220,51 @@ TEST(StagingPool_OversizedStagingIsAlone) {
     CHECK(source.destroyed == 2);
     CHECK(pool.Stats().createdBytes == 0 && pool.Stats().free == 0);
     CHECK(pool.Acquire(16));
+}
+
+// 표시한 뒤 기록에 실패하면 표시만 지운다. 전에 받은 fence는 그대로 기다린다.
+TEST(StagingPool_ClearPendingKeepsEarlierFences) {
+    SystemAllocator allocator;
+    CountingSource source(allocator);
+    StagingPool pool(allocator, source, 1 << 20);
+    auto unused = pool.Acquire(64);
+    auto uploaded = pool.Acquire(64);
+    REQUIRE(unused && uploaded);
+    REQUIRE(pool.MarkPending(uploaded.Value().handle));
+    pool.AssignPending(5);
+    REQUIRE(pool.MarkPending(unused.Value().handle) && pool.MarkPending(uploaded.Value().handle));
+    pool.ClearPending();
+    pool.Release(unused.Value().handle);
+    pool.Release(uploaded.Value().handle);
+    // 한 번도 제출되지 않은 것은 바로, 제출된 것은 fence 5 뒤에 다시 쓴다.
+    pool.Reclaim(4);
+    CHECK(pool.Stats().free == 1 && pool.Stats().waiting == 1);
+    pool.Reclaim(5);
+    CHECK(pool.Stats().free == 2 && pool.Stats().waiting == 0);
+}
+
+// 자리가 모자라면 빈 staging을 필요한 만큼만 지운다. 쥐고 있는 것은 건드리지 않는다.
+TEST(StagingPool_TrimsOnlyWhatItNeeds) {
+    SystemAllocator allocator;
+    CountingSource source(allocator);
+    StagingPool pool(allocator, source, 4096);
+    StagingHandle handles[4];
+    for (StagingHandle& handle : handles) {
+        auto staging = pool.Acquire(1024);
+        REQUIRE(staging);
+        handle = staging.Value().handle;
+    }
+
+    for (const uint32 index : {0u, 2u, 3u}) {
+        pool.Release(handles[index]);
+    }
+
+    pool.Reclaim(0);
+    CHECK(pool.Stats().free == 3);
+    auto larger = pool.Acquire(2048);
+    REQUIRE(larger);
+    CHECK(source.destroyed == 2 && pool.Stats().free == 1);
+    CHECK(pool.Find(handles[1]));
+    CHECK(pool.Stats().createdBytes == 4096);
 }
 } // namespace upload_ring_tests_file

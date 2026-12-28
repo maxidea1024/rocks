@@ -14,15 +14,11 @@ void StagingPool::TrimFreeLocked(uint64 needed) noexcept {
     // 빈 staging을 지워 예산 안에 needed byte를 둘 자리를 만든다.
     for (usize index = 0; index < entries_.SlotCount() && createdBytes_ + needed > budgetBytes_;
          ++index) {
-        for (auto iterator = entries_.begin(); iterator != entries_.end(); ++iterator) {
-            Entry& entry = *iterator;
-            if (entry.state == State::Free) {
-                source_.DestroyStaging(entry.memory);
-                createdBytes_ -= entry.memory.size;
-                auto removed = entries_.TryRemove(iterator.Handle());
-                (void)removed;
-                break;
-            }
+        const Entry* entry = entries_.FindAt(index);
+        if (entry != nullptr && entry->state == State::Free) {
+            source_.DestroyStaging(entry->memory);
+            createdBytes_ -= entry->memory.size;
+            (void)entries_.TryRemove(entries_.HandleAt(index));
         }
     }
 }
@@ -114,6 +110,13 @@ void StagingPool::AssignPending(uint64 fence) noexcept {
             entry.pending = false;
             entry.fence = fence;
         }
+    }
+}
+
+void StagingPool::ClearPending() noexcept {
+    platform::LockGuard lock(gate_);
+    for (Entry& entry : entries_) {
+        entry.pending = false;
     }
 }
 

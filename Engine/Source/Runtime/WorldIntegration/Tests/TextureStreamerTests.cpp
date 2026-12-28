@@ -624,6 +624,97 @@ TEST(TextureStreamer_OpeningWithoutMemoryIsTriedAgain) {
     CHECK(rig.streamer.ResidentMips(fixed) == 8);
 }
 
+// 전송이 메모리 부족으로 끝나면 실패로 적지 않고, 30 Tick 쉬었다가 다시 한다. 쉬는 동안에도 내리는
+// 전송은 나간다. 메모리는 그렇게 돌아온다.
+TEST(TextureStreamer_RestsAfterATransferRunsOutOfMemory) {
+    for (const bool fixed : {true, false}) {
+        StreamerRig rig;
+        const StreamedTextureId texture = rig.Add(AssetOf(1), 8, 4);
+        const StreamedTextureId whole = rig.AddWhole(AssetOf(2), 8, 4);
+        if (fixed) {
+            rig.streamer.SetFixedMips(texture, 8);
+        } else {
+            rig.Use(AssetOf(1), 1.0, 128.0f);
+        }
+
+        rig.mips.source.failPart = 0;
+        rig.mips.source.failError = ErrorCode::OutOfMemory;
+        for (uint32 tick = 0; tick < 20 && rig.streamer.Stats().transfers.failed == 0; ++tick) {
+            rig.Tick();
+        }
+
+        REQUIRE(rig.streamer.Stats().transfers.failed == 1);
+        CHECK(rig.streamer.Changes().IsEmpty() && rig.streamer.ResidentMips(texture) == 4);
+        CHECK(!rig.streamer.HasFixedFailed(texture) && !rig.streamer.IsSettled());
+        const uint32 opened = rig.mips.opened;
+        if (fixed) {
+            // 예산을 없애 사용자가 없는 텍스처를 내리게 한다.
+            rig.settings.poolBytes = 1;
+            rig.Configure();
+        }
+
+        rig.Tick(29);
+        CHECK(rig.mips.opened == opened);
+        CHECK(rig.streamer.ResidentMips(whole) == (fixed ? 4 : 8));
+        // 계획의 올림은 계산이 끝나는 Tick에 나가므로 조금 늦을 수 있다.
+        rig.Tick(fixed ? 1 : 4);
+        CHECK(rig.mips.opened == opened + 1);
+
+        rig.mips.source.failPart = ~0u;
+        rig.Settle();
+        CHECK(rig.streamer.ResidentMips(texture) == 8);
+        CHECK(!rig.streamer.HasFixedFailed(texture));
+    }
+}
+
+// 비디오 메모리가 모자란 것은 그 크기의 실패다. 되풀이하지 않는다.
+TEST(TextureStreamer_DeviceOutOfMemoryIsNotRepeated) {
+    StreamerRig rig;
+    const StreamedTextureId texture = rig.Add(AssetOf(1), 8, 4);
+    rig.streamer.SetFixedMips(texture, 8);
+    rig.transfer.device.SetCreateTextureError(ErrorCode::OutOfMemory);
+    rig.Settle();
+    CHECK(rig.streamer.HasFixedFailed(texture) && rig.streamer.ResidentMips(texture) == 4);
+    const uint32 opened = rig.mips.opened;
+    rig.Tick(40);
+    CHECK(rig.mips.opened == opened);
+    rig.transfer.device.SetCreateTextureError(ErrorCode::None);
+}
+
+// 내리는 전송이 도는 동안에는 상주 mip 수보다 남을 mip 수가 적다. 고정 목표에 닿았는지는 남을
+// mip으로 판단한다.
+TEST(TextureStreamer_KeptMipsLookAheadOfAShrink) {
+    StreamerRig rig;
+    rig.settings.poolBytes = 1;
+    rig.Configure();
+    const StreamedTextureId texture = rig.AddWhole(AssetOf(1), 8, 4);
+    CHECK(rig.streamer.KeptMips(texture) == 8 && rig.streamer.KeptMips({}) == 0);
+    bool shrinking = false;
+    for (uint32 tick = 0; tick < 20 && !shrinking; ++tick) {
+        rig.Tick();
+        shrinking = rig.streamer.KeptMips(texture) < rig.streamer.ResidentMips(texture);
+    }
+
+    REQUIRE(shrinking);
+    CHECK(rig.streamer.KeptMips(texture) == 4 && rig.streamer.ResidentMips(texture) == 8);
+    // 지금 목표를 주어도 아직 닿은 것이 아니다. 내린 뒤 다시 올린다.
+    rig.streamer.SetFixedMips(texture, 8);
+    CHECK(!rig.streamer.HasReachedFixedMips(texture) && !rig.streamer.IsSettled());
+    rig.Settle();
+    CHECK(rig.streamer.ResidentMips(texture) == 8 && rig.streamer.KeptMips(texture) == 8);
+    CHECK(rig.streamer.HasReachedFixedMips(texture));
+}
+
+TEST(TextureStreamer_CountsEnabledChanges) {
+    StreamerRig rig;
+    const uint32 before = rig.streamer.EnabledChanges();
+    rig.streamer.SetEnabled(true);
+    CHECK(rig.streamer.EnabledChanges() == before);
+    rig.streamer.SetEnabled(false);
+    rig.streamer.SetEnabled(true);
+    CHECK(rig.streamer.EnabledChanges() == before + 2);
+}
+
 // 올리는 도중의 크기를 장치가 만들 수 없는 BC 텍스처는 등록하지 않는다. ASTC에는 그 규칙이 없다.
 TEST(TextureStreamer_RejectsUnalignedBlockTextures) {
     StreamerRig rig;

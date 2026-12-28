@@ -87,6 +87,7 @@ Result<void> TextureRenderCache::RegisterStreaming(const Entry& entry, Version& 
 
     version.streamed = added.Value();
     version.fixedMips = desc->fixedMips;
+    version.enabledChanges = streamer_.EnabledChanges();
     version.shownStreamed = IsStreamedReady(version);
     // 이제 streamer가 센다.
     CountBytes(version, 0);
@@ -147,9 +148,11 @@ bool TextureRenderCache::IsStreamedReady(const Version& version) const noexcept 
         return false;
     }
 
-    // 꺼져 있으면 모든 mip을 기다린다. 더 올릴 수 없으면 지금 있는 mip으로 그린다.
+    // 꺼져 있으면 모든 mip을 기다린다. 더 올릴 수 없으면 지금 있는 mip으로 그린다. 등록한 뒤 한
+    // 번이라도 켜져 있었으면 그때 이미 보였다.
     return version.streamed.IsNull() || version.shownStreamed || streamer_.IsEnabled() ||
-           streamer_.ResidentMips(version.streamed) >= version.availableMips ||
+           version.enabledChanges != streamer_.EnabledChanges() ||
+           streamer_.KeptMips(version.streamed) >= version.availableMips ||
            streamer_.HasFixedFailed(version.streamed);
 }
 
@@ -160,9 +163,9 @@ TextureRenderInfo TextureRenderCache::InfoOf(const Version& version,
         return info;
     }
 
-    const uint32 resident = streamer_.ResidentMips(version.streamed);
-    info.baseMip = info.mips - resident;
-    if (resident >= version.availableMips) {
+    info.baseMip = info.mips - streamer_.ResidentMips(version.streamed);
+    // 곧 내려갈 mip은 세지 않는다. 세면 새로 온 Full 사용자가 Ready를 받았다가 잃는다.
+    if (streamer_.KeptMips(version.streamed) >= version.availableMips) {
         return info;
     }
 
@@ -179,14 +182,6 @@ TextureRenderInfo TextureRenderCache::InfoOf(const Version& version,
 }
 
 void TextureRenderCache::CollectChanges() noexcept {
-    // 켠 뒤로 꼬리가 보인 텍스처는, 다시 꺼도 Uploading으로 돌아가지 않는다.
-    if (streamer_.IsEnabled() != streamingSeen_) {
-        streamingSeen_ = streamer_.IsEnabled();
-        entries_.ForEach([this](const AssetId&, Entry& entry) noexcept {
-            entry.current.shownStreamed = IsStreamedReady(entry.current);
-        });
-    }
-
     for (const StreamedTextureChange& change : streamer_.Changes()) {
         Entry* entry = entries_.Find(change.asset);
         if (entry == nullptr) {
@@ -211,6 +206,15 @@ void TextureRenderCache::CollectChanges() noexcept {
         }
 
         version.shownStreamed = IsStreamedReady(version);
+        if (streamer_.HasFixedFailed(version.streamed)) {
+            version.fullFailed = true;
+        } else if (version.fullFailed &&
+                   streamer_.KeptMips(version.streamed) >= version.availableMips) {
+            // 실패했던 텍스처가 모두 올라왔다. handle이 그대로라 쓰는 쪽은 모르므로 알린다.
+            version.fullFailed = false;
+            entry->recovered = true;
+        }
+
         // 새 판을 채우는 동안 옛 판이 올라갔으면 새 판도 그만큼 채운 뒤 바꾼다.
         if (!next && entry->next && !entry->next->streamed.IsNull()) {
             Version& filling = *entry->next;

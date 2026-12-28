@@ -41,12 +41,14 @@ void TextureStreamer::Tick(const TextureStreamerInput& input) noexcept {
         return;
     }
 
+    retryTicks_ -= retryTicks_ != 0 ? 1u : 0u;
     const bool stored = StoreInput(input);
     const bool collected = CollectCycle();
     CollectTransfers();
 
     // 내림이 메모리를 먼저 돌려준다. 고정 목표가 자리가 없어 멈췄으면 계획의 올림은 이번에 하지
     // 않는다: 작은 올림이 staging을 계속 나눠 가져 큰 고정 전송이 끝내 시작하지 못하는 일을 막는다.
+    // 메모리가 모자라 쉬는 동안에도 올리지 않는다.
     if (collected) {
         CancelRequested();
         StartRequests(planner_.StreamOuts());

@@ -1,5 +1,7 @@
 #include "GlesDevice.h"
 
+#include "GlesTextureMemory.h"
+
 #include <Platform/Clock.h>
 #include <Platform/Memory.h>
 
@@ -222,6 +224,7 @@ Result<void> GlesDevice::CopyTextureMips(TextureHandle destination, uint32 desti
         return Fail("cannot make the OpenGL context current");
     }
 
+    DiscardGlErrors(gl_);
     // mip마다 한 번이다. 배열 layer·cube 면·3D 깊이 면은 모두 z 구간이다(ES 3.2 18.4절).
     for (uint32 index = 0; index < mipCount; ++index) {
         const uint32 level = sourceMip + index;
@@ -235,7 +238,7 @@ Result<void> GlesDevice::CopyTextureMips(TextureHandle destination, uint32 desti
                              static_cast<GLsizei>(layers));
     }
 
-    return Result<void>::Success();
+    return CheckTextureContents("texture mip copy failed");
 }
 
 Result<GpuFencePoint> GlesDevice::SubmitUploads() noexcept {
@@ -272,9 +275,28 @@ Result<void> GlesDevice::UploadTextureFromStaging(TextureHandle handle, uint32 m
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    return UpdateTexture(
-        handle, mipLevel,
-        Span<const uint8>(memory.Value().data + offset, static_cast<usize>(bytes)));
+    if (!MakeCurrentForResources()) {
+        return Fail("cannot make the OpenGL context current");
+    }
+
+    DiscardGlErrors(gl_);
+    auto updated =
+        UpdateTexture(handle, mipLevel,
+                      Span<const uint8>(memory.Value().data + offset, static_cast<usize>(bytes)));
+    return updated ? CheckTextureContents("texture mip upload failed") : Move(updated);
+}
+
+// 드라이버는 저장소를 처음 채울 때 메모리를 잡을 수 있다. 그 실패는 텍스처를 만들지 못한 것과
+// 같으므로 OutOfMemory(잠깐 모자란 CPU 메모리)로 돌려주지 않는다.
+Result<void> GlesDevice::CheckTextureContents(const char* message) noexcept {
+    const GLenum error = gl_.GetError();
+    if (error == GL_NO_ERROR) {
+        return Result<void>::Success();
+    }
+
+    Diagnostic text;
+    text.Text(message).Text(" (").Text(GlErrorName(error)).Text(")");
+    return Reject(text, ErrorCode::DependencyFailed);
 }
 
 Result<void> GlesDevice::UploadBufferFromStaging(BufferHandle handle, uint64 destinationOffset,

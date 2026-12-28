@@ -1041,7 +1041,7 @@ bool MaterialRenderCache::TexturesSettled(AssetId material, Version& version, bo
             continue;
         }
 
-        // 표에는 지금 올라온 mip의 크기를 적는다. 그릴 만큼 올라올 때까지 기다린다.
+        // 그릴 만큼 올라올 때까지 기다린다. 표에는 상주 mip과 상관없는 원래 크기를 적는다.
         if (info.state == TextureRenderState::Loading ||
             info.state == TextureRenderState::Uploading) {
             return false;

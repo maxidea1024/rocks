@@ -91,7 +91,7 @@ void RenderSceneCaches::NoteSparseVolumeTextureAddUnsent(AssetId svt) noexcept {
 void RenderSceneCaches::PublishNext(MaterialNextJudge judge, void* context,
                                     RenderResourceSwap& out) noexcept {
     out.Clear();
-    if (textures_.NextCount() == 0 && sparseVolumeTextures_.NextCount() == 0 &&
+    if (!textures_.HasReadyNext() && sparseVolumeTextures_.NextCount() == 0 &&
         materials_.NextCount() == 0 && !materials_.HasBlankTextures() &&
         !materials_.HasDraftChanges()) {
         return;

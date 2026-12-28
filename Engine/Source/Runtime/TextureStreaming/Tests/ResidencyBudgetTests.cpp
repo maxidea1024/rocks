@@ -100,6 +100,24 @@ TEST(TextureStreaming_RetentionPriorityTable) {
     CHECK(priority(huge, top, true) == 2048 + 1024);
 }
 
+// 아무도 쓰지 않는 텍스처는 보이는 것이 아니다. 방금 시야를 벗어난 텍스처보다 먼저 깎인다.
+TEST(TextureStreaming_UnusedTextureYieldsToARecentlyHiddenOne) {
+    Fixture fixture;
+    fixture.input.drawnFramesKnown = true;
+    fixture.input.confirmedFrame = 10000;
+    const StreamingTextureDesc desc = SquareTexture(11);
+    const auto hidden = fixture.Add(desc, 11);
+    const auto unused = fixture.Add(desc, 11);
+    REQUIRE(fixture.planner.ReportUseDrawn(fixture.Use(hidden, UseAt(1.0, 1024.0f)), 9900));
+    fixture.Run();
+    CHECK(fixture.Get(hidden).retentionPriority > fixture.Get(unused).retentionPriority);
+    // 숨은 것이 원하는 만큼(mip 10개)과 조금만 남는다.
+    fixture.Configure(PoolOf(desc.BytesFor(10) + desc.BytesFor(5)));
+    fixture.Run();
+    CHECK(fixture.Get(hidden).budgetedMips == 10);
+    CHECK(fixture.Get(unused).budgetedMips <= 5);
+}
+
 TEST(TextureStreaming_TerrainAndHlodAreNeverDropped) {
     Fixture fixture;
     StreamingTextureDesc terrain = SquareTexture(11);

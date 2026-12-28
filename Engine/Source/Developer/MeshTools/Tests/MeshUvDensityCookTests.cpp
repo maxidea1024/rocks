@@ -2,6 +2,7 @@
 #include "SkeletalMeshCookScene.h"
 #include "StaticMeshCookScene.h"
 
+#include <Core/Math/Float16.h>
 #include <Core/Math/MathUtility.h>
 #include <GraphicsTypes/IndexFormat.h>
 #include <GraphicsTypes/VertexFormat.h>
@@ -206,6 +207,72 @@ TEST(MeshUvDensityCook_DiscardsTheExtremes) {
         SwapSlotUvDensities(value.materialSlots, {});
         return !value.materialSlots[0].uvDensity.initialized;
     }));
+}
+
+// 32비트 인덱스와 두 채널을 묶은 반정밀 UV(Half4)를 푼다. 채널 0은 1 UV가 40 cm, 채널 1은 20 cm다.
+// 넓이의 두 배가 하한을 넘는 삼각형은 센다. 둘째 섹션의 삼각형이 그렇다(두 배가 1.6e-8).
+TEST(MeshUvDensityCook_WideIndicesAndPackedHalfUvs) {
+    StaticScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.Make(45));
+
+    constexpr uint32 Vertices = 6;
+    constexpr uint32 Unused = 2;
+    constexpr usize UvOffset = (Vertices + Unused) * 3 * sizeof(float);
+    constexpr usize IndexOffset = UvOffset + (Vertices + Unused) * 4 * sizeof(uint16);
+    Array<uint8> bytes(scene.allocator);
+    REQUIRE(bytes.TryResize(IndexOffset + Vertices * sizeof(uint32)));
+    float* const positions = reinterpret_cast<float*>(bytes.Data());
+    uint16* const uvs = reinterpret_cast<uint16*>(bytes.Data() + UvOffset);
+    uint32* const indices = reinterpret_cast<uint32*>(bytes.Data() + IndexOffset);
+    // 다리 길이다. 둘째는 넓이가 0.8e-8이고 UV는 크다.
+    const float legs[2] = {10.0f, 1.2649e-4f};
+    const float uvLegs[2][2] = {{0.25f, 0.5f}, {0.5f, 0.25f}};
+    for (uint32 vertex = 0; vertex < Vertices; ++vertex) {
+        // 앞의 두 정점은 쓰지 않는다. 인덱스의 폭을 잘못 읽으면 이 자리를 읽는다.
+        const uint32 at = vertex + Unused;
+        const uint32 triangle = vertex / 3;
+        const float x = vertex % 3 == 1 ? 1.0f : 0.0f;
+        const float y = vertex % 3 == 2 ? 1.0f : 0.0f;
+        positions[at * 3] = x * legs[triangle];
+        positions[at * 3 + 1] = y * legs[triangle];
+        for (uint32 channel = 0; channel < 2; ++channel) {
+            const float leg = uvLegs[triangle][channel];
+            uvs[at * 4 + channel * 2] = Float16::FromFloat(x * leg).bits;
+            uvs[at * 4 + channel * 2 + 1] = Float16::FromFloat(y * leg).bits;
+        }
+
+        indices[vertex] = at;
+    }
+
+    MeshRenderStream texCoord;
+    texCoord.vertexFormat = graphics::VertexFormatNumber(graphics::VertexFormat::Half4);
+    texCoord.offset = UvOffset;
+    MeshRenderSection sections[2];
+    sections[0].triangleCount = 1;
+    sections[1].firstIndex = 3;
+    sections[1].triangleCount = 1;
+    mesh_cook::UvDensityLod lod;
+    lod.texCoords = Span<const MeshRenderStream>(&texCoord, 1);
+    lod.indices.offset = IndexOffset;
+    lod.indexFormat = graphics::IndexFormatNumber(graphics::IndexFormat::UInt32);
+    lod.bytes = bytes.View();
+    for (uint32 section = 0; section < 2; ++section) {
+        lod.sections = Span<const MeshRenderSection>(&sections[section], 1);
+        REQUIRE(scene.Edit([&](StaticMesh& value) noexcept {
+            Array<MeshUvDensity> measured(scene.allocator);
+            if (!MeasureSlotUvDensities(Span<const mesh_cook::UvDensityLod>(&lod, 1),
+                                        value.materialSlots, measured)) {
+                return false;
+            }
+
+            const float* const density = measured[0].localUvDensities;
+            CHECK(Near(density[0], static_cast<double>(legs[section] / uvLegs[section][0])));
+            CHECK(Near(density[1], static_cast<double>(legs[section] / uvLegs[section][1])));
+            CHECK(density[2] == 0.0f && density[3] == 0.0f);
+            return true;
+        }));
+    }
 }
 
 // 스킨 메시도 같은 식이다.

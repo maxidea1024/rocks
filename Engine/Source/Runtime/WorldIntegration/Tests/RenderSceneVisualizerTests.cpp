@@ -184,10 +184,17 @@ TEST(WorldIntegration_RenderSceneSendsBillboard) {
     RenderSceneFrame frame;
     REQUIRE(rig.Frame(frame));
     CHECK(frame.packets[0].simpleElements.IsEmpty());
-    CHECK(icon.users == 1);
+    CHECK(icon.users == 1 && icon.streamedUsers == 0);
     rig.connection->Commit(true);
 
+    // 꼬리만 올라온 그림은 흐리므로 더 기다린다.
     icon.textureState = TextureRenderState::Ready;
+    icon.textureTailOnly = true;
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].simpleElements.IsEmpty());
+    rig.connection->Commit(true);
+
+    icon.textureTailOnly = false;
     REQUIRE(rig.Frame(frame));
     REQUIRE(frame.packets[0].simpleElements.Size() == 1);
     const render::RenderSimpleElementSet& set = frame.packets[0].simpleElements[0];

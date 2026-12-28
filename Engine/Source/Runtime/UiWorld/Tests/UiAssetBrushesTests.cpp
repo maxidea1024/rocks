@@ -1,3 +1,4 @@
+#include <AssetRuntime/Tests/CookedSidecarTestSupport.h>
 #include <AssetRuntime/Tests/LoaderTestSupport.h>
 #include <AssetRuntime/Tests/SavedEntriesPreparer.h>
 #include <RenderBase/Tests/RecordingDevice.h>
@@ -174,13 +175,20 @@ struct BrushRig {
     bool Publish(uint64 id, RootRef<Package>&& package, TestBulkSource* bulk) noexcept {
         PackageWriteOptions options = CookedOptions();
         options.bulkSource = bulk;
+        auto sidecar = sidecars.TryEmplaceBack(allocator);
+        if (!sidecar) {
+            return false;
+        }
+
+        options.sidecar = &sidecar.Value()->sink;
         Array<uint8> file = Write(allocator, *source, package.Handle(), options);
         if (file.IsEmpty()) {
             return false;
         }
 
         auto added = manifest.entries.TryEmplaceBack(allocator);
-        if (!added || !FillLoaderEntry(allocator, *added.Value(), file, id)) {
+        if (!added || !FillLoaderEntry(allocator, *added.Value(), file, id) ||
+            !sidecar.Value()->Fill(root, id, *added.Value())) {
             return false;
         }
 
@@ -191,8 +199,10 @@ struct BrushRig {
                files.TryPushBack(Move(file)) && packages.TryPushBack(Move(package));
     }
 
-    // 2D RGBA8 텍스처 패키지다(availability가 CPU면 올리지 않는다 — CpuPlaceholder).
-    bool AddTexture(uint64 id, TextureAvailability availability) noexcept {
+    // 2D RGBA8 텍스처 패키지다(availability가 CPU면 올리지 않는다 — CpuPlaceholder). placement는
+    // 꼬리가 아닌 mip을 두는 곳이다.
+    bool AddTexture(uint64 id, TextureAvailability availability,
+                    PackageBulkPlacement placement = PackageBulkPlacement::Package) noexcept {
         ObjectRegistry& registry = *source;
         auto package =
             NewPackage(registry, registry.OwnerAccess(), FixedId(id), PackageKind::Cooked);
@@ -203,7 +213,7 @@ struct BrushRig {
         const ObjectHandle texture =
             Make<Texture2D>(registry, GeneratedType<Texture2D>::Id(), package.Value().Handle(), "");
         TestBulkSource bulk;
-        const BulkDataRef mipRef = bulk.Add(1, mip0.View());
+        const BulkDataRef mipRef = bulk.Add(1, mip0.View(), placement);
         const BulkDataRef tailRef = bulk.Add(2, tail.View());
         const bool filled = WithBorrow<Texture2D>(registry, texture, [&](Texture2D& value) {
             value.availability = availability;
@@ -351,7 +361,8 @@ struct BrushRig {
     bool AddFiles(const BrushRig& from) noexcept {
         for (usize index = 0; index < from.files.Size(); ++index) {
             if (!io.Add(from.paths[index].View(), from.files[index].View()) ||
-                !preparer.Save(from.manifest.entries[index])) {
+                !preparer.Save(from.manifest.entries[index]) ||
+                !from.sidecars[index].AddTo(io, streamed)) {
                 return false;
             }
         }
@@ -427,6 +438,7 @@ struct BrushRig {
         config.registryContext = ContextId{ManagerContextHigh, 1};
         config.registryOptions.names = &names;
         config.preparer = refreshable ? &preparer : nullptr;
+        config.streamedIo = &streamed;
         auto made = UniquePtr<AssetManager>::TryMake(allocator, config);
         if (!made) {
             return false;
@@ -567,6 +579,8 @@ struct BrushRig {
     CookedManifest manifest;
     Array<Array<uint8>> files;
     Array<String> paths;
+    // files와 같은 순서다. sidecar가 없으면 비어 있다.
+    Array<CookedSidecar> sidecars{allocator};
     Array<RootRef<Package>> packages;
     Array<TextureHandle> handles;
     Array<uint8> mip0;
@@ -574,6 +588,7 @@ struct BrushRig {
     StringView root = "cooked";
     SavedEntriesPreparer preparer;
     TestPackageIo io;
+    GateStreamedIo streamed{allocator};
     TestLoaderWorker worker;
     UniquePtr<AssetManager> manager;
     RecordingDevice device;
@@ -879,12 +894,49 @@ TEST(UiWorld_AssetBrushesFollowsTextureVersion) {
     CHECK(rig.ui->LiveTextures() == 0 && rig.ui->LiveMaterials() == 0);
 }
 
+// mip을 읽지 못해 Failed가 된 텍스처가 다시 해서 올라오면, handle이 그대로여도 Ready가 된다.
+TEST(UiWorld_AssetBrushesTextureRecoversWithTheSameHandle) {
+    BrushRig rig;
+    REQUIRE(rig.ready);
+    REQUIRE(rig.AddTexture(TextureA, TextureAvailability::GPU, PackageBulkPlacement::Sidecar));
+    REQUIRE(rig.Start());
+    REQUIRE(rig.streamed.files.Size() == 1);
+    String path(rig.allocator);
+    REQUIRE(path.TryAssign(rig.streamed.files[0].path.View()));
+    REQUIRE(rig.streamed.files[0].path.TryAssign("elsewhere"));
+    auto texture = rig.brushes->Acquire(KeyOf(TextureA));
+    REQUIRE(texture);
+    REQUIRE(rig.Run());
+    CHECK(rig.brushes->Find(KeyOf(TextureA)).status == ui::UiAssetStatus::Failed);
+    TextureRenderInfo failed;
+    REQUIRE(rig.textures->Find(FixedId(TextureA), failed));
+    CHECK(failed.state == TextureRenderState::Failed && !failed.handle.IsNull());
+
+    REQUIRE(rig.streamed.files[0].path.TryAssign(path.View()));
+    rig.textures->Streamer().SetEnabled(true);
+    rig.textures->Streamer().SetEnabled(false);
+    for (uint32 round = 0; round < MaxRounds; ++round) {
+        REQUIRE(rig.StepCaches());
+        REQUIRE(rig.PublishVersions());
+        (void)rig.brushes->Update();
+    }
+
+    TextureRenderInfo info;
+    REQUIRE(rig.textures->Find(FixedId(TextureA), info));
+    CHECK(info.state == TextureRenderState::Ready && info.handle == failed.handle);
+    const ui::UiAssetState state = rig.brushes->Find(KeyOf(TextureA));
+    CHECK(state.status == ui::UiAssetStatus::Ready);
+    CHECK(rig.ui->HandleOf(state.texture) == info.handle);
+    texture.Value().Release();
+}
+
 // 머티리얼이 다시 저장되면 새 id로 만들고 새 칸 텍스처를 쓴다. 옛 판이 놓인 뒤에도 동적 인스턴스를
 // 새 판의 기술로 만들고, 앞 판으로 만든 인스턴스의 칸 텍스처는 lease까지 산다.
 TEST(UiWorld_AssetBrushesFollowsMaterialVersion) {
     BrushRig version;
     REQUIRE(version.ready);
-    REQUIRE(version.AddTexture(TextureB, TextureAvailability::GPU));
+    // 머티리얼 캐시는 꼬리만 올라오면 새 판을 낸다. UI는 큰 mip까지 기다린다.
+    REQUIRE(version.AddTexture(TextureB, TextureAvailability::GPU, PackageBulkPlacement::Sidecar));
     REQUIRE(version.AddMaterial(MaterialGood, TextureB));
     BrushRig rig;
     REQUIRE(rig.ready);
@@ -901,6 +953,11 @@ TEST(UiWorld_AssetBrushesFollowsMaterialVersion) {
     REQUIRE(first);
     const ui::UiTextureId firstTexture = first.Value()->Textures()[0];
 
+    // 예산이 거의 없으면 머티리얼만 쓰는 텍스처는 꼬리에 머문다.
+    streaming::ResidencySettings settings;
+    settings.poolBytes = 1;
+    REQUIRE(rig.textures->Streamer().SetSettings(settings));
+    rig.textures->Streamer().SetEnabled(true);
     REQUIRE(rig.Refresh(version, MaterialGood));
     // 캐시는 바뀌었고 해석기는 아직 옛 칸을 쥐고 있다.
     auto between = rig.brushes->CreateDynamicMaterial(KeyOf(MaterialGood));

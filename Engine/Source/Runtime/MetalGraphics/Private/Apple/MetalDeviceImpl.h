@@ -575,6 +575,7 @@ private:
 
     Result<UploadSpace> StageUpload(uint64 size) noexcept;
     Result<void> PushUpload(const UploadOp& op) noexcept;
+    void DropPendingWithoutRecords() noexcept;
     Result<void> RecordBufferUpload(id<MTLBuffer> target, uint64 offset,
                                     Span<const uint8> data) noexcept;
     // mip 하나(모든 slice·깊이 면, TextureDesc 초기 픽셀 배치)를 slice·plane마다 blit으로 올리는

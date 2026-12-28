@@ -67,6 +67,10 @@ struct MipTransferResult {
     // None이면 바뀌었다. Cancelled는 취소, CorruptData는 읽은 데이터의 손상, NotFound는 소스에 그
     // mip이 없음, StaleHandle은 텍스처가 그 사이 회수됨이다. 그 밖은 IO나 장치의 오류다.
     ErrorCode error = ErrorCode::None;
+    // 읽거나 넘기거나 새 텍스처를 채우다 메모리가 모자랐다(error는 OutOfMemory). 그 mip의 실패가
+    // 아니므로 조금 뒤에 같은 요청을 다시 해도 된다. 장치가 새 텍스처를 만들지 못한 OutOfMemory는
+    // 거짓이다: 비디오 메모리가 모자란 것이라 바로 다시 해도 같다.
+    bool canRetry = false;
 };
 
 // 진단 값이다.
@@ -99,13 +103,16 @@ inline constexpr uint64 StagingMipAlignment = 512;
 //   for (const MipTransferRequest& request : planner.StreamIns()) {
 //       auto begun = transfers.Begin(MakeTransfer(request));
 //       if (begun) { continue; }
-//       if (begun.Error() == ErrorCode::CapacityExceeded) { break; }   // 다음 프레임에 다시
+//       if (begun.Error() == ErrorCode::CapacityExceeded ||
+//           begun.Error() == ErrorCode::OutOfMemory) { break; }        // 다음에 다시
 //       planner.ReportFailure(..., request.targetMips, ...);           // 다시 해도 안 될 요청이다
 //   }
 //   transfers.Update(results);      // 읽기가 끝난 것을 렌더 lane에 넘기고 끝난 것을 받는다
 //   for (const MipTransferResult& result : results) {
 //       planner.SetResidency(..., result.residentMips, result.residentMips);
-//       if (result.error != ErrorCode::None && result.error != ErrorCode::Cancelled) {
+//       if (result.canRetry) {
+//           // 메모리가 잠깐 모자랐다. 몇 프레임 쉬었다가 새 전송을 시작한다.
+//       } else if (result.error != ErrorCode::None && result.error != ErrorCode::Cancelled) {
 //           planner.ReportFailure(..., result.targetMips, ...);
 //       }
 //   }
@@ -117,6 +124,8 @@ inline constexpr uint64 StagingMipAlignment = 512;
 // - 한 텍스처에 전송은 한 번에 하나다. 부른 쪽이 지킨다.
 // - Begin이 성공한 전송마다 Update가 결과를 정확히 한 번 준다.
 // - 프레임의 기록이 그 텍스처의 lease를 쥐고 있으면 게시를 미루고 다음 Update가 다시 낸다.
+// - 렌더 lane에 넘긴 복사는 프레임을 기다리지 않고 Update마다 한 번 제출한다. 창을 최소화해
+//   프레임이 없는 동안에도 staging과 바꾼 옛 텍스처의 메모리가 돌아온다.
 // - 취소는 요청이다. 읽기가 끝난 뒤에 정리하고, 렌더 lane 작업이 이미 시작했으면 성공으로 끝난다.
 //
 // 수명: lane, device, allocator는 큐보다 오래 산다. 결과를 넘기지 않은 전송이 남은 채 파괴하면
@@ -177,10 +186,10 @@ private:
     // 끝나지 않은 읽기의 취소를 소스에 요청한다(게임 lane, 잠금 밖).
     void CancelReads(detail::MipTransferState& transfer) noexcept;
     void RequestCancel(detail::MipTransferState& transfer) noexcept;
-    // 읽기가 끝난 전송을 끝내거나 렌더 lane에 넘긴다.
-    void Advance(detail::MipTransferState& transfer) noexcept;
+    // 읽기가 끝난 전송을 끝내거나 렌더 lane에 넘긴다. 넘겼으면 참이다.
+    bool Advance(detail::MipTransferState& transfer) noexcept;
     // staging을 놓고 결과를 적는다. 전송을 쥔 쪽(게임 lane이나 lane 작업)이 부른다.
-    void Finish(detail::MipTransferState& transfer, ErrorCode error) noexcept;
+    void Finish(detail::MipTransferState& transfer, ErrorCode error, bool canRetry) noexcept;
 
     Allocator& allocator_;
     render::RenderLane& lane_;

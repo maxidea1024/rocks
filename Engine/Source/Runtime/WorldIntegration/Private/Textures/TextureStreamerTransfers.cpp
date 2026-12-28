@@ -10,6 +10,10 @@ namespace {
 
 constexpr LogCategory LogTextureStreamer{"WorldIntegration.TextureStreamer"};
 
+// 전송이 메모리 부족으로 끝난 뒤 새로 올리지 않고 쉬는 Tick 수다. 바로 다시 하면 메모리가 돌아올
+// 때까지 매 프레임 같은 mip을 파일에서 읽는다.
+constexpr uint32 RetryTicks = 30;
+
 } // namespace
 
 // ---- 결과 ----
@@ -42,7 +46,13 @@ void TextureStreamer::CollectTransfers() noexcept {
         if (result.error == ErrorCode::None) {
             // 전에 실패한 올림은 지금의 상주 mip 수에서는 뜻이 없다.
             row->failedMips = 0;
+            transferFailureLogged_ = false;
             ReportChange(index, ErrorCode::None);
+        } else if (result.canRetry) {
+            // 메모리가 모자란 것은 그 mip의 실패가 아니다. 아래의 UpdateTarget과 다음 계산이 다시
+            // 올린다.
+            retryTicks_ = RetryTicks;
+            LogTransferFailure(result.error);
         } else if (result.error != ErrorCode::Cancelled) {
             (void)FailTransfer(index, result.targetMips, result.error);
         }
@@ -153,7 +163,6 @@ TextureStreamer::TransferStart TextureStreamer::StartTransfer(uint32 index, uint
     row.transfer = transfer;
     row.requestedMips = desc.targetMips;
     row.transferring = true;
-    transferFailureLogged_ = false;
     // 진행 중인 전송의 목표를 다음 계산이 알게 한다.
     MarkTexture(index);
     return TransferStart::Started;
@@ -162,15 +171,15 @@ TextureStreamer::TransferStart TextureStreamer::StartTransfer(uint32 index, uint
 void TextureStreamer::LogTransferFailure(ErrorCode error) noexcept {
     if (!transferFailureLogged_) {
         transferFailureLogged_ = true;
-        Log::Error(LogTextureStreamer,
-                   "A texture mip transfer could not start: {Error}; it is tried again",
+        Log::Error(LogTextureStreamer, "A texture mip transfer failed: {Error}; it is tried again",
                    ErrorCodeName(error));
     }
 }
 
 bool TextureStreamer::StartFixedTransfers() noexcept {
-    bool roomLeft = true;
-    bool blocked = false;
+    // 메모리가 모자라 쉬는 동안에도 끝난 것은 줄에서 뺀다.
+    bool blocked = retryTicks_ != 0;
+    bool roomLeft = !blocked;
     usize kept = 0;
     for (usize position = 0; position < waitingFixed_.Size(); ++position) {
         const StreamedTextureId id = waitingFixed_[position];

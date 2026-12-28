@@ -254,12 +254,13 @@ void PlanModel(const Scene& scene, usize index, Model& model) noexcept {
 
     const uint64 bytes = desc.BytesFor(model.budgeted);
     const bool huge = bytes >= 8 * Mebibyte && !desc.lightmap;
-    const bool seen = model.visible >= model.hidden;
+    const bool seen = model.visible >= model.hidden && visible > 0.0;
+    const bool wanted = all > 0.0 || visible > 0.0;
     model.retention = 0;
     model.retention += desc.terrain || model.full || (model.low && !huge) ? 2048 : 0;
     model.retention += seen ? 1024 : 0;
-    model.retention += !huge ? 512 : 0;
-    model.retention += desc.highPriority || bytes <= 200 * 1024 ? 256 : 0;
+    model.retention += wanted && !huge ? 512 : 0;
+    model.retention += desc.highPriority || (wanted && bytes <= 200 * 1024) ? 256 : 0;
     model.retention += seen ? 0 : ModelDecay(LastDrawn(scene, index), scene.drawnFramesKnown);
 }
 
