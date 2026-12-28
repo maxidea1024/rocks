@@ -1,0 +1,11 @@
+// optical flow 블록 검색을 groupshared 경로로 돌리는 시험 CS다(Docs/Design/Renderer 57.5절 FG1b). 엔진
+// CS(OpticalFlowSearch.rsf)와 본문·파라미터가 같다. Sandbox OpticalFlowSelfTest.cpp가 wave 경로의 결과와 bit까지
+// 같은지 본다. wave가 없는 형식(Vulkan)에서는 엔진 CS와 같은 코드다.
+#define GROUP_OPERATION_FORCE_GROUPSHARED 1
+#include "/Engine/Private/PostProcess/FrameGeneration/OpticalFlowSearch.rsh"
+
+[numthreads(64, 1, 1)]
+void OpticalFlowSearchProbe(int2 dispatchThreadId : SV_DispatchThreadID, int2 groupThreadId : SV_GroupThreadID,
+                            int2 groupId : SV_GroupID, int groupIndex : SV_GroupIndex) {
+    ComputeOpticalFlowAdvanced(dispatchThreadId, groupThreadId, groupId, groupIndex);
+}

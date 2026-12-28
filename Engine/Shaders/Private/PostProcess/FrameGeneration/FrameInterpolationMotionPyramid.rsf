@@ -1,0 +1,18 @@
+// 게임 움직임 field의 pyramid CS다(엔진 셰이더 타입 FrameInterpolationMotionPyramidCompute — Docs/Design/Renderer
+// 57.5절 FG2, FidelityFX v1.1.4 ffx_frameinterpolation_compute_game_vector_field_inpainting_pyramid_pass.hlsl).
+// 움직임이 없는 자리를 둘레의 움직임으로 채우는 데 쓴다. dispatch 하나가 여섯 단계까지 만들고, 둘째 dispatch는
+// 첫째가 쓴 마지막 단계를 읽는다. 묶음 하나(256 thread)가 원본의 64×64를 맡는다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/FrameInterpolationConstants.rsh"
+#include "/Engine/Generated/RendererShaders/FrameInterpolationMotionPyramidParameters.rsh"
+
+#define INTERPOLATION_LOAD_MOTION_FIELD
+#define INTERPOLATION_BUILD_PYRAMID
+#include "/Engine/Private/PostProcess/FrameGeneration/FrameInterpolationCallbacks.rsh"
+
+#include "/ThirdParty/FidelityFXFrameGeneration/frameinterpolation/ffx_frameinterpolation_compute_game_vector_field_inpainting_pyramid.h"
+
+[numthreads(256, 1, 1)]
+void FrameInterpolationMotionPyramidCompute(int3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    computeFrameinterpolationGameVectorFieldInpaintingPyramid(groupId, int(groupIndex));
+}

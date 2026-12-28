@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Memory/UniquePtr.h>
+#include <Graphics/PacedFrameGate.h>
 #include <Platform/Atomics.h>
 #include <Platform/Sync.h>
 #include <RenderBase/RenderLane.h>
@@ -67,11 +68,17 @@ struct UiMaterialDiagnostics {
 struct UiWindowLayers {
     // 장면 층이다: 창 크기, 선형 sRGB 원색, 1.0 = paper white(렌더러의 표시 색 그대로).
     render::GraphTexture scene{};
+    // 앞 프레임과 이번 프레임 가운데의 장면 층이다(render::FrameGeneration의 결과 — scene과 같은
+    // 크기와 뜻). Paced 창에서만 쓴다. 비어 있으면 그린 프레임만 나간다. UI는 두 프레임에 같은 층을
+    // 합친다.
+    render::GraphTexture generated{};
     // UI 층이다. 첫 AddPasses가 만든다. 호스트는 비워 둔다.
     render::GraphTexture ui{};
-    // 화면 갈무리 대상이다(창 크기 RGBA8UnormSrgb 렌더 타깃). 있으면 SDR로 합친 그림도 쓴다. HDR
-    // 스왑체인은 갈무리 형식과 달라 복사하지 못한다.
+    // 화면 갈무리 대상이다(창 크기 RGBA8Unorm 렌더 타깃, sRGB로 부호화한 값을 담는다). 있으면
+    // SDR로 합친 그림도 쓴다. HDR 스왑체인은 갈무리 형식과 달라 복사하지 못한다.
     render::GraphTexture capture{};
+    // 생성 프레임의 갈무리 대상이다(capture와 같은 형식). generated가 비어 있으면 쓰지 않는다.
+    render::GraphTexture generatedCapture{};
 };
 
 // 창이 지금 어떻게 나오는가다.
@@ -136,6 +143,8 @@ public:
         // 장면 층과 UI 층을 합친 창 프레임 수와, 배경 흐림 앞에서 두 층을 합친 횟수다.
         uint64 windowComposites = 0;
         uint64 backdropComposites = 0;
+        // 생성 프레임을 합성한 횟수다.
+        uint64 generatedComposites = 0;
         // 실행한 그래프가 연 장치 기록(제출) 수의 합이다(RenderGraph GraphStats::recordings — 장치
         // timestamp 칸은 기록마다 하나다, Docs/Design/UiToolkit 50.2절 "timestamp 칸").
         uint64 recordings = 0;
@@ -246,6 +255,8 @@ public:
 
     Result<void> CreateWindowSurface(UiWindowSurfaceId id, const graphics::SwapChainDesc& desc,
                                      graphics::Device& device) noexcept;
+    // 크기가 같으면 아무 일도 없다. 단, 앞서 크기·색 공간·표시 방식을 바꾸다 실패했으면 백버퍼가
+    // 없을 수 있으므로 한 번 다시 만든다. 호스트가 프레임마다 부르므로 창이 계속 비지 않는다.
     Result<void> ResizeWindowSurface(UiWindowSurfaceId id, uint32 width, uint32 height,
                                      graphics::Device& device) noexcept;
     void DestroyWindowSurface(UiWindowSurfaceId id, graphics::Device& device) noexcept;
@@ -280,11 +291,45 @@ public:
     //   }
     Result<graphics::SwapChainColorSpace> UpdateWindowOutput(UiWindowSurfaceId id,
                                                              graphics::Device& device) noexcept;
-    // layers의 두 층을 합쳐 창에 쓴다. 색각 보정도 여기서 건다. UI를 그리지 못했으면 layers.ui가
-    // 비어 있어 장면만 나온다. SDR 창이면 0–1로 자른다. 실패: 모르는 창 NotFound, 층이 하나도 없음
-    // InvalidArgument, 파이프라인·그래프 오류.
+    // layers의 두 층을 합쳐 창에 쓴다. Paced인 창이면 표시 텍스처를 빌려 쓰고(표시가 밀렸으면
+    // 기다린다), FinishWindowFrame이 내보낸다. 색각 보정도 여기서 건다. UI를 그리지 못했으면
+    // layers.ui가 비어 있어 장면만 나온다. SDR 창이면 0–1로 자른다. 실패: 모르는 창 NotFound, 층이
+    // 하나도 없음 InvalidArgument, 파이프라인·그래프 오류.
     Result<void> AddWindowComposite(render::RenderGraph& graph, graphics::Device& device,
                                     UiWindowSurfaceId id, const UiWindowLayers& layers) noexcept;
+
+    // --- 프레임 생성(UiLaneRendererPaced.cpp — Docs/Design/Renderer 57.7절) ---
+
+    // 창을 내보내는 방식을 정하고 실제로 쓰는 방식을 돌려준다. 같은 방식이면 아무 일도 없다. 그
+    // 프레임의 다른 함수보다 먼저 부른다. 장치나 셰이더가 Paced를 받지 않으면 Warning을 한 번
+    // 남기고 Direct로 두며(이미 Paced인 창도 되돌린다), Direct를 다시 청하거나 UI 셰이더를 다시
+    // 읽을 때까지 다시 해 보지 않는다. Paced인 창은 SDR이어도 층으로만 그린다(AddPasses에 layers를
+    // 주거나 Clear로 그린다). 실패: 모르는 창 NotFound, 없는 값 InvalidArgument, Direct로 돌아가지
+    // 못하면 장치 오류.
+    //
+    // 사용 예(처리기 프레임 함수):
+    //   auto mode = ui.SetWindowPresentMode(window, device, wanted);
+    //   auto colorSpace = ui.UpdateWindowOutput(window, device);
+    //   ... 장면을 layers.scene에 그리고 AddPasses로 UI를 쌓는다 ...
+    //   layers.generated = 생성 프레임의 장면 층;      // 없으면 비워 둔다
+    //   ui.AddWindowComposite(graph, device, window, layers);
+    //   ui.SetWindowInputTime(window, device, packet.inputTime);
+    //   const bool executed = graph.Execute().IsOk();
+    //   ui.FinishWindowFrame(window, device, executed, Move(packet.ticket));
+    Result<graphics::SwapChainPresentMode>
+    SetWindowPresentMode(UiWindowSurfaceId id, graphics::Device& device,
+                         graphics::SwapChainPresentMode mode) noexcept;
+    // 이번 프레임이 입력을 읽은 시각(ns, platform::MonotonicNanoseconds)이다. 그래프를 실행하기
+    // 전에 부른다. 두 방식의 입력–표시 지연(Device::GetPresentStatistics)에 쓴다. 기록하지 않는
+    // backend에서는 아무 일도 없다. 실패: 모르는 창 NotFound, 장치 오류.
+    Result<void> SetWindowInputTime(UiWindowSurfaceId id, graphics::Device& device,
+                                    uint64 inputTime) noexcept;
+    // 창의 그래프를 실행한 뒤에 부른다. Paced면 두 그림을 표시 스레드에 넘기고, executed가 거짓이면
+    // 버린다. ticket은 표시가 끝난 뒤(버렸으면 바로) 돌아간다. Direct면 ticket만 돌려준다. Render는
+    // 스스로 부른다. 실패: 모르는 창 NotFound, 장치 오류(그 프레임은 나가지 않는다).
+    Result<void> FinishWindowFrame(UiWindowSurfaceId id, graphics::Device& device, bool executed,
+                                   graphics::PacedFrameTicket ticket = {}) noexcept;
+
     // 창의 화면을 다음 UpdateWindowOutput에서 바로 다시 묻게 한다. 거절도 잊는다.
     void RefreshWindowOutput(UiWindowSurfaceId id) noexcept;
     // 마지막 UpdateWindowOutput의 결과다(어느 스레드에서나). 게임 view가 자기 출력 설정을 맞추는 데
@@ -386,6 +431,18 @@ private:
         bool displayStale = true;
         // 이 화면·설정에서 창이 HDR을 거절했다.
         bool hdrRefused = false;
+        graphics::SwapChainPresentMode presentMode = graphics::SwapChainPresentMode::Direct;
+        // Paced로 그릴 수 없었다. Direct를 청하거나 UI 셰이더를 다시 읽으면 지운다.
+        bool pacedRefused = false;
+        // 스왑체인을 다시 만드는 일(크기, 색 공간, 표시 방식)이 실패해 백버퍼가 없을 수 있다. 다음
+        // ResizeWindowSurface가 크기가 같아도 다시 만든다.
+        bool needsRebuild = false;
+        // 표시 텍스처를 빌려 합성을 기록했고 아직 넘기지 않았다. pairHasGenerated는 생성 프레임도
+        // 그렸는가다.
+        bool pairAcquired = false;
+        bool pairHasGenerated = false;
+        // SetWindowInputTime이 준 값이다. FinishWindowFrame이 지운다.
+        uint64 inputTime = 0;
     };
 
     // 게임 lane이 읽는 창 출력이다(resultGate_).
@@ -471,6 +528,14 @@ private:
                                                       render::GraphTexture scene,
                                                       graphics::TextureHandle layer, uint32 width,
                                                       uint32 height) noexcept;
+    // 빌린 표시 텍스처를 돌려준다. 호스트가 FinishWindowFrame을 부르지 않고 버린 프레임도 여기서
+    // 정리한다. 빌린 채로는 크기·색 공간·방식을 바꿀 수 없다.
+    void ReleaseUnfinishedPair(WindowSurface& window, graphics::Device& device) noexcept;
+    // 표시 텍스처를 빌려 생성 프레임(있으면)과 그린 프레임을 합성한다. inputs는 UI 층과 설정을
+    // 채운 값이다.
+    Result<void> AddPacedComposite(render::RenderGraph& graph, graphics::Device& device,
+                                   WindowSurface& window, UiHdrCompositeInputs inputs,
+                                   const UiWindowLayers& layers) noexcept;
     // 합성 파이프라인을 놓고 창들이 화면을 다시 묻게 한다(셰이더 교체·Close).
     void RetireHdrComposite(graphics::Device& device) noexcept;
 

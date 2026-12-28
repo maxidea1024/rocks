@@ -1,0 +1,10 @@
+// optical flow 블록 검색 CS다(엔진 셰이더 타입 OpticalFlowSearchCompute — Docs/Design/Renderer 57.5절 FG1b,
+// FidelityFX v1.1.4 ffx_opticalflow_compute_optical_flow_advanced_pass_v5.hlsl). 8×8 블록을 예측 둘레 ±8 픽셀에서
+// 찾는다. 묶음 하나(64 thread)가 블록 2×2를 맡는다.
+#include "/Engine/Private/PostProcess/FrameGeneration/OpticalFlowSearch.rsh"
+
+[numthreads(64, 1, 1)]
+void OpticalFlowSearchCompute(int2 dispatchThreadId : SV_DispatchThreadID, int2 groupThreadId : SV_GroupThreadID,
+                              int2 groupId : SV_GroupID, int groupIndex : SV_GroupIndex) {
+    ComputeOpticalFlowAdvanced(dispatchThreadId, groupThreadId, groupId, groupIndex);
+}

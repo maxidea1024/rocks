@@ -1,0 +1,35 @@
+// 게임 움직임 field CS다(엔진 셰이더 타입 FrameInterpolationMotionFieldCompute — Docs/Design/Renderer 57.5절 FG2,
+// FidelityFX v1.1.4 ffx_frameinterpolation_game_motion_vector_field_pass.hlsl). 이번 픽셀의 motion을 가운데 시각의
+// 자리에 쓴다. 한 자리에 여럿이 오면 가까운 것, 그다음 앞뒤 색이 비슷한 것이 남는다. 8×8 묶음이다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/FrameInterpolationConstants.rsh"
+#include "/Engine/Generated/RendererShaders/FrameInterpolationMotionFieldParameters.rsh"
+
+#define INTERPOLATION_LOAD_COLORS
+#define INTERPOLATION_LOAD_DILATED_DEPTH
+#define INTERPOLATION_LOAD_DILATED_MOTION
+#define INTERPOLATION_LOAD_LENS
+#include "/Engine/Private/PostProcess/FrameGeneration/FrameInterpolationCallbacks.rsh"
+
+void UpdateGameMotionVectorField(FfxInt32x2 position, FfxUInt32x2 packed) {
+    InterlockedMax(interpolationMotionFieldXTarget[position], packed.x);
+    InterlockedMax(interpolationMotionFieldYTarget[position], packed.y);
+}
+
+// 앞에 있던 값(두 축 가운데 큰 것)을 돌려준다.
+FfxUInt32 UpdateGameMotionVectorFieldEx(FfxInt32x2 position, FfxUInt32x2 packed) {
+    uint previousX = 0u;
+    uint previousY = 0u;
+    InterlockedMax(interpolationMotionFieldXTarget[position], packed.x, previousX);
+    InterlockedMax(interpolationMotionFieldYTarget[position], packed.y, previousY);
+    return max(previousX, previousY);
+}
+
+#include "/ThirdParty/FidelityFXFrameGeneration/frameinterpolation/ffx_frameinterpolation_game_motion_vector_field.h"
+
+[numthreads(8, 8, 1)]
+void FrameInterpolationMotionFieldCompute(uint3 id : SV_DispatchThreadID) {
+    if (IsInsideSize(int2(id.xy), RenderSize())) {
+        computeGameFieldMvs(int2(id.xy));
+    }
+}

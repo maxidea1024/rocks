@@ -1,0 +1,64 @@
+// 장면 바뀜 판정 CS다(엔진 셰이더 타입 OpticalFlowSceneChangeCompute — Docs/Design/Renderer 57.5절 FG1b,
+// FidelityFX v1.1.4 ffx_opticalflow_compute_scd_divergence_pass.hlsl). 히스토그램 아홉(묶음 x)을 앞 프레임의
+// 것과 세 가지 밝기 이동(묶음 y)으로 비교하고, 마지막으로 끝난 묶음이 판정을 쓴다. 256 thread 묶음이다.
+//
+// 앞 히스토그램은 읽기만 하고 다음 것에 쓴다(두 벌). FFX1은 한 벌이라 묶음 하나가 덮는 동안 다른 묶음이
+// 읽는다(57.5절 개정 822).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/OpticalFlowConstants.rsh"
+#include "/Engine/Generated/RendererShaders/OpticalFlowSceneChangeParameters.rsh"
+#include "/Engine/Private/PostProcess/FrameGeneration/OpticalFlowCallbacks.rsh"
+
+FfxUInt32 LoadRwSCDHistogram(FfxInt32 index) {
+    return opticalFlowHistogram.Load(int3(index, 0, 0));
+}
+
+// 이번 히스토그램은 다음 프레임이 셈 앞에서 지운다.
+void StoreSCDHistogram(FfxInt32 index, FfxUInt32 value) {
+}
+
+FfxFloat32 LoadRwSCDPreviousHistogram(FfxInt32 index) {
+    return opticalFlowPreviousHistogram.Load(int3(index, 0, 0));
+}
+
+void StoreSCDPreviousHistogram(FfxInt32 index, FfxFloat32 value) {
+    opticalFlowNextHistogramTarget[int2(index, 0)] = value;
+}
+
+FfxUInt32 LoadRwSCDTemp(FfxInt32 index) {
+    return opticalFlowDivergenceTarget[int2(index, 0)];
+}
+
+void AtomicIncrementSCDTemp(FfxInt32 index, FfxUInt32 amount) {
+    InterlockedAdd(opticalFlowDivergenceTarget[int2(index, 0)], amount);
+}
+
+// 합은 그래프가 프레임마다 앞에서 지운다.
+void ResetSCDTemp() {
+}
+
+FfxUInt32 LoadRwSCDOutput(FfxInt32 index) {
+    return opticalFlowSceneChangeTarget[int2(index, 0)];
+}
+
+void StoreSCDOutput(FfxInt32 index, FfxUInt32 value) {
+    opticalFlowSceneChangeTarget[int2(index, 0)] = value;
+}
+
+// 끝난 묶음의 수다. 앞의 장벽은 이 묶음의 합을 수보다 먼저 보이게 하고, 뒤의 장벽은 마지막 묶음이 다른 묶음의
+// 합을 읽게 한다(FFX1에는 없다).
+FfxUInt32 AtomicIncrementSCDOutput(FfxInt32 index, FfxUInt32 amount) {
+    uint previous = 0u;
+    DeviceMemoryBarrier();
+    InterlockedAdd(opticalFlowSceneChangeTarget[int2(index, 0)], amount, previous);
+    DeviceMemoryBarrier();
+    return previous;
+}
+
+#include "/ThirdParty/FidelityFXFrameGeneration/opticalflow/ffx_opticalflow_compute_scd_divergence.h"
+
+[numthreads(256, 1, 1)]
+void OpticalFlowSceneChangeCompute(int3 dispatchThreadId : SV_DispatchThreadID, int2 groupThreadId : SV_GroupThreadID,
+                                   int2 groupId : SV_GroupID, int groupIndex : SV_GroupIndex) {
+    ComputeSCDHistogramsDivergence(dispatchThreadId, groupThreadId, groupIndex, groupId, int2(256, 1));
+}

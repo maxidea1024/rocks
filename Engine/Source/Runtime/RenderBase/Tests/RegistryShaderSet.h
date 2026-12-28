@@ -30,12 +30,12 @@ struct RegistryShaderSet {
                                 shader::ShaderBindingLayout& layout) noexcept;
 
     RegistryShaderSet(Allocator& allocator, graphics::Device& device,
-                      const shader::ShaderTypeRegistry& registry,
-                      LayoutFill fill = nullptr) noexcept
+                      const shader::ShaderTypeRegistry& registry, LayoutFill fill = nullptr,
+                      uint32 features = 0) noexcept
         : set(Desc(allocator, device, registry)) {
         Array<uint8> bytes(allocator);
         ready = BuildLibrary(allocator, registry, bytes, shader::ShaderLibraryKind::Engine, 0,
-                             false, fill) &&
+                             false, fill, features) &&
                 set.OpenCooked(Move(bytes));
     }
 
@@ -43,11 +43,13 @@ struct RegistryShaderSet {
     // kind가 Project면 Project 소유 타입만 담는다(엔진 타입만 등록한 등록부는 빈 Project
     // 라이브러리). materialBundle이 0이 아니면 Project 라이브러리에 엔진 조합을 그 묶음 id로 다시
     // 붙인 머티리얼 묶음 항목을 담는다(묶음 조회 시험). wrongTypeSet이면 타입 집합 SHA를 바꾼다.
+    // features는 형식의 능력(shader::ShaderFeature*)이다. 그 능력을 요구하는 타입은 줄 때만 담긴다
+    // (compute 셰이더를 찾는 시험은 ShaderFeatureCompute를 준다).
     static bool BuildLibrary(Allocator& allocator, const shader::ShaderTypeRegistry& registry,
                              Array<uint8>& out,
                              shader::ShaderLibraryKind kind = shader::ShaderLibraryKind::Engine,
                              uint64 materialBundle = 0, bool wrongTypeSet = false,
-                             LayoutFill fill = nullptr) noexcept {
+                             LayoutFill fill = nullptr, uint32 features = 0) noexcept {
         shader::ShaderLibraryBuildDesc build;
         build.kind = materialBundle != 0 ? shader::ShaderLibraryKind::Engine : kind;
         if (!shader::SetShaderFormatFactsId(build.facts, "D3D12_SM6")) {
@@ -55,6 +57,7 @@ struct RegistryShaderSet {
         }
 
         build.facts.backend = shader::ShaderBackend::D3D12;
+        build.facts.features = features;
         Array<shader::ShaderLibraryCombination> combinations(allocator);
         if (!shader::EnumerateShaderLibraryCombinations(registry.Types(), VertexInputs(registry),
                                                         build.facts, build.kind, false,

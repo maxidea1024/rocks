@@ -13,5 +13,9 @@ namespace Rocks.Tooling.Common;
 public static class EngineThirdPartyShaderSources
 {
     /// <summary>엔진 폴더 기준 서드파티 셰이더 디렉터리 목록이다(C++ 표와 같은 순서).</summary>
-    public static readonly IReadOnlyList<string> Directories = ["Source/ThirdParty/FidelityFX/fidelityfx-sdk-v2.4.0/Kits/FidelityFX"];
+    public static readonly IReadOnlyList<string> Directories =
+    [
+        "Source/ThirdParty/FidelityFX/fidelityfx-sdk-v2.4.0/Kits/FidelityFX",
+        "Source/ThirdParty/FidelityFXFrameGeneration/fidelityfx-sdk-v1.1.4/sdk/include/FidelityFX/gpu"
+    ];
 }

@@ -1,0 +1,42 @@
+// 보간 준비 CS다(엔진 셰이더 타입 FrameInterpolationPrepareCompute — Docs/Design/Renderer 57.5절 FG2, FidelityFX
+// v1.1.4 ffx_frameinterpolation_reconstruct_and_dilate_pass.hlsl). 둘레 3×3에서 가장 가까운 깊이와 그 자리의
+// motion을 렌더 픽셀마다 쓰고, 그 깊이를 앞 프레임의 자리로 옮겨 앞 프레임의 깊이를 짐작한다. 8×8 묶음이다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/FrameInterpolationConstants.rsh"
+#include "/Engine/Generated/RendererShaders/FrameInterpolationPrepareParameters.rsh"
+
+#include "/Engine/Private/PostProcess/FrameGeneration/FrameInterpolationCallbacks.rsh"
+
+// 장면 텍스처에서 view 자리는 source.xy에서 시작한다. 화면 밖은 0(가장 먼 깊이)이다.
+FfxFloat32 LoadInputDepth(FfxInt32x2 position) {
+    return IsInsideSize(position, RenderSize())
+               ? interpolationSceneDepth.Load(int3(FrameInterpolation.source.xy + position, 0))
+               : 0.0;
+}
+
+// FsrPrepareMotion.rsf의 출력이다: (이전 − 현재) UV이고 원점부터 렌더 크기다.
+FfxFloat32x2 LoadInputMotionVector(FfxInt32x2 position) {
+    return interpolationMotion.Load(int3(position, 0)).xy;
+}
+
+void StoreDilatedDepth(FfxInt32x2 position, FfxFloat32 depth) {
+    interpolationDilatedDepthTarget[position] = depth;
+}
+
+void StoreDilatedMotionVectors(FfxInt32x2 position, FfxFloat32x2 motion) {
+    interpolationDilatedMotionTarget[position] = motion;
+}
+
+// 여러 픽셀이 한 자리로 오면 가장 가까운 것이 남는다(역 깊이라 큰 값, 앞에서 0으로 지운다).
+void UpdateReconstructedDepthPreviousFrame(FfxInt32x2 position, FfxFloat32 depth) {
+    InterlockedMax(interpolationPreviousDepthTarget[position], asuint(depth));
+}
+
+#include "/ThirdParty/FidelityFXFrameGeneration/frameinterpolation/ffx_frameinterpolation_reconstruct_dilated_velocity_and_previous_depth.h"
+
+[numthreads(8, 8, 1)]
+void FrameInterpolationPrepareCompute(uint3 id : SV_DispatchThreadID) {
+    if (IsInsideSize(int2(id.xy), RenderSize())) {
+        ReconstructAndDilate(int2(id.xy));
+    }
+}

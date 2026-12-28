@@ -8,6 +8,7 @@
 #include <Graphics/DeviceTypes.h>
 #include <Graphics/ShaderCode.h>
 #include <GraphicsTypes/Sampler.h>
+#include <RenderBase/ClearResources.h>
 #include <RenderBase/ComputeDispatch.h>
 #include <RenderBase/PipelineCache.h>
 #include <RenderBase/ResourceParameters/SamplerOverride.h>
@@ -120,5 +121,43 @@ CreateUpscalerConstantTexture(RenderGraph& graph, uint32 width, graphics::PixelF
 // texture mip 하나의 쓰기(ReadWrite) view다.
 ROCKS_RENDERER_API Result<GraphTextureView>
 UpscalerWriteView(RenderGraph& graph, GraphTexture texture, uint32 mip = 0) noexcept;
+
+// 한 지우기 pass가 지우는 view의 최대 수다(FSR의 새 context — 오래 사는 아홉, 매 프레임 넷, spd mip
+// 사슬 최대 열둘).
+inline constexpr uint32 UpscalerMaxClears = 32;
+
+// 지우기 하나다(텍스처 mip 하나의 쓰기 view 전체).
+struct UpscalerClear {
+    GraphTextureView view;
+    ClearValue value;
+    WritableTextureRegion region;
+};
+
+// 한 pass로 모은 지우기 목록이다. 그래프 arena에 만들고(pass가 기록될 때 읽는다) AddUpscalerClear로
+// 채운 뒤 AddUpscalerClearPass 하나로 넣는다.
+//
+// 사용 예:
+//   auto clears = graph.Arena().TryNew<UpscalerClearList>();
+//   if (!clears || !AddUpscalerClear(graph, *clears.Value(), counter, 1, 1, ClearValue{}) ||
+//       !AddUpscalerClearPass(graph, cache, set, ClearPassName, "FSR", clears.Value())) { ... }
+struct UpscalerClearList {
+    UpscalerClear clears[UpscalerMaxClears];
+    uint32 count = 0;
+    // 기록이 실패한 수다(그래프마다 Error 한 번만 낸다).
+    uint32 failures = 0;
+};
+
+// texture mip 하나(width × height는 mip 0의 크기)를 value로 지우는 항목을 더한다. 실패: 목록이 가득
+// 참 InvalidArgument, view 만들기 실패는 그 오류다.
+ROCKS_RENDERER_API Result<void> AddUpscalerClear(RenderGraph& graph, UpscalerClearList& list,
+                                                 GraphTexture texture, uint32 width, uint32 height,
+                                                 const ClearValue& value, uint32 mip = 0) noexcept;
+
+// list의 지우기를 compute pass 하나로 넣는다(빈 목록이면 넣지 않는다). name·what은 정적 수명이고
+// what은 로그 이름이다(예: "FSR"). 기록 때 실패하면 그래프마다 Error 한 번이다.
+ROCKS_RENDERER_API Result<void> AddUpscalerClearPass(RenderGraph& graph, PipelineCache& cache,
+                                                     ShaderSet& shaders, TraceScopeName& name,
+                                                     const char* what,
+                                                     UpscalerClearList* list) noexcept;
 
 } // namespace rocks::render

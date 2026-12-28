@@ -1,0 +1,25 @@
+// 가운데 시각의 깊이 CS다(엔진 셰이더 타입 FrameInterpolationMiddleDepthCompute — Docs/Design/Renderer 57.5절 FG2,
+// FidelityFX v1.1.4 ffx_frameinterpolation_reconstruct_previous_depth_pass.hlsl). 이번 깊이를 motion의 절반만큼 옮겨
+// 생성 프레임의 깊이를 짐작한다. 8×8 묶음이다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/FrameInterpolationConstants.rsh"
+#include "/Engine/Generated/RendererShaders/FrameInterpolationMiddleDepthParameters.rsh"
+
+#define INTERPOLATION_LOAD_DILATED_DEPTH
+#define INTERPOLATION_LOAD_DILATED_MOTION
+#define INTERPOLATION_LOAD_LENS
+#include "/Engine/Private/PostProcess/FrameGeneration/FrameInterpolationCallbacks.rsh"
+
+// 여러 픽셀이 한 자리로 오면 가장 가까운 것이 남는다(역 깊이라 큰 값, 앞에서 0으로 지운다).
+void UpdateReconstructedDepthInterpolatedFrame(FfxInt32x2 position, FfxFloat32 depth) {
+    InterlockedMax(interpolationMiddleDepthTarget[position], asuint(depth));
+}
+
+#include "/ThirdParty/FidelityFXFrameGeneration/frameinterpolation/ffx_frameinterpolation_reconstruct_previous_depth.h"
+
+[numthreads(8, 8, 1)]
+void FrameInterpolationMiddleDepthCompute(uint3 id : SV_DispatchThreadID) {
+    if (IsInsideSize(int2(id.xy), RenderSize())) {
+        reconstructPreviousDepth(int2(id.xy));
+    }
+}

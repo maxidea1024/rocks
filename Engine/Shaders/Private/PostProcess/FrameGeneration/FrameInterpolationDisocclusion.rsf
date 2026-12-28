@@ -1,0 +1,33 @@
+// 가림 마스크 CS다(엔진 셰이더 타입 FrameInterpolationDisocclusionCompute — Docs/Design/Renderer 57.5절 FG2,
+// FidelityFX v1.1.4 ffx_frameinterpolation_disocclusion_mask_pass.hlsl). 가운데 시각의 픽셀이 앞 프레임(x)과 이번
+// 프레임(y)에서 보이면 1, 가려졌으면 0이다. 8×8 묶음이다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/FrameInterpolationConstants.rsh"
+#include "/Engine/Generated/RendererShaders/FrameInterpolationDisocclusionParameters.rsh"
+
+#define INTERPOLATION_LOAD_DILATED_DEPTH
+#define INTERPOLATION_LOAD_LENS
+#define INTERPOLATION_LOAD_MOTION_FIELD
+#define INTERPOLATION_LOAD_PYRAMID
+#include "/Engine/Private/PostProcess/FrameGeneration/FrameInterpolationCallbacks.rsh"
+
+FfxFloat32 LoadReconstructedDepthPreviousFrame(FfxInt32x2 position) {
+    return IsInsideSize(position, RenderSize()) ? asfloat(interpolationPreviousDepth.Load(int3(position, 0))) : 0.0;
+}
+
+FfxFloat32 LoadEstimatedInterpolationFrameDepth(FfxInt32x2 position) {
+    return asfloat(interpolationMiddleDepth.Load(int3(position, 0)));
+}
+
+void StoreDisocclusionMask(FfxInt32x2 position, FfxFloat32x2 value) {
+    interpolationDisocclusionTarget[position] = value;
+}
+
+#include "/ThirdParty/FidelityFXFrameGeneration/frameinterpolation/ffx_frameinterpolation_disocclusion_mask.h"
+
+[numthreads(8, 8, 1)]
+void FrameInterpolationDisocclusionCompute(uint3 id : SV_DispatchThreadID) {
+    if (IsInsideSize(int2(id.xy), RenderSize())) {
+        computeDisocclusionMask(int2(id.xy));
+    }
+}

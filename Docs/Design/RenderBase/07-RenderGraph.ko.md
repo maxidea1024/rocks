@@ -47,6 +47,7 @@
 ### 7.4 그래프 자원 수명
 
 - **import.** `ImportTexture`·`ImportBuffer`는 처음 접근 상태와 함께 장치 자원을 들이며 그 자원의 `RenderResourceLease`를 얻는다. `Retire`된 자원이면 lease를 얻지 못하고 import가 오류를 돌려준다. 호출자는 내장 typed fallback을 import하거나 그 pass를 추가하지 않는다. 그래프는 조용히 대체하지 않는다.
+- **장치 텍스처 import.** `ImportDeviceTexture`는 렌더 handle이 없는 장치 텍스처를 들인다. 장치가 소유하고 빌려주는 표시 텍스처(`Device::AcquirePacedFrame`)가 쓴다. lease가 없으므로 그래프가 끝날 때까지 텍스처가 사는 것은 부르는 쪽이 지킨다. export는 받지 않는다(개정 111).
 - **export.** `ExportTexture`·`ExportBuffer`는 마지막 접근 상태(기본 SRV)를 정하고, 풀 자원의 사용권을 호출자의 `DeviceResourceOwner`로 넘긴다. 자원은 풀 소속 그대로다. 소유자의 `Retire`는 장치 해제가 아니라 마지막 사용 `GpuFencePoint`가 끝난 뒤 `GraphResourcePool` 반납이고, 아래 풀 축출 규칙은 반납 뒤부터 적용된다(결정 R15, 개정 16). history(이전 프레임 결과)가 이 경로다(7.5절). `DeviceResourceOwner`(RB2) 전에는 export가 돌려준 `RenderHandle`이 소유자이고, 풀이 그 handle의 Retire 대행자(`RenderRetireSink`)다(8절 RG2 구현, 개정 17).
 - **풀 축출.** `GraphResourcePool`의 자원은 마지막 사용 `GpuFencePoint`가 완료되었고, 설정한 프레임 수 동안 쓰이지 않았고, 풀 메모리가 예산을 넘을 때 오래된 순으로 `Retire`한다. 계획 8.2절 "경과 프레임 수만으로 회수하지 않는다"에 따라 fence 완료가 필수 조건이다.
 - **풀 키.** desc(크기·형식·용도·mip·array·샘플 수)이며 샘플러는 넣지 않는다(결정 R12).

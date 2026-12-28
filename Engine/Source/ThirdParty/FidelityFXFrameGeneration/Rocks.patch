@@ -1,0 +1,193 @@
+diff --git a/sdk/include/FidelityFX/gpu/ffx_core.h b/sdk/include/FidelityFX/gpu/ffx_core.h
+index d1ed144..8b50d61 100644
+--- a/sdk/include/FidelityFX/gpu/ffx_core.h
++++ b/sdk/include/FidelityFX/gpu/ffx_core.h
+@@ -48,7 +48,7 @@
+ #if !defined(FFX_CORE_H)
+ #define FFX_CORE_H
+ 
+-#ifdef __hlsl_dx_compiler
++#ifdef ROCKS_COMPILER_DXC /* Rocks: was __hlsl_dx_compiler */
+ #pragma dxc diagnostic push
+ #pragma dxc diagnostic ignored "-Wambig-lit-shift"
+ #endif  //__hlsl_dx_compiler
+@@ -73,7 +73,7 @@
+     #include "ffx_core_portability.h"
+ #endif // #if defined(FFX_GPU)
+ 
+-#ifdef __hlsl_dx_compiler
++#ifdef ROCKS_COMPILER_DXC /* Rocks: was __hlsl_dx_compiler */
+ #pragma dxc diagnostic pop
+ #endif  //__hlsl_dx_compiler
+ 
+diff --git a/sdk/include/FidelityFX/gpu/ffx_core_hlsl.h b/sdk/include/FidelityFX/gpu/ffx_core_hlsl.h
+index 28827d9..c1d8d37 100644
+--- a/sdk/include/FidelityFX/gpu/ffx_core_hlsl.h
++++ b/sdk/include/FidelityFX/gpu/ffx_core_hlsl.h
+@@ -35,7 +35,7 @@
+ /// A define for abstracting select functionality for pre/post HLSL 21
+ ///
+ /// @ingroup HLSLCore
+-#if __HLSL_VERSION >= 2021
++#if ROCKS_HLSL2021 /* Rocks: was __HLSL_VERSION >= 2021 */
+ 
+ #define FFX_SELECT(cond, arg1, arg2) select(cond, arg1, arg2)
+ 
+diff --git a/sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_compute_game_vector_field_inpainting_pyramid.h b/sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_compute_game_vector_field_inpainting_pyramid.h
+index 75b3e1e2cf..405c416f41 100644
+--- a/sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_compute_game_vector_field_inpainting_pyramid.h
++++ b/sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_compute_game_vector_field_inpainting_pyramid.h
+@@ -36,6 +36,10 @@ FFX_GROUPSHARED FfxFloat32 spdIntermediateA[16][16];
+ 
+ FfxFloat32x4 SpdLoadSourceImage(FfxInt32x2 tex, FfxUInt32 slice)
+ {
++    /* Rocks: added. The second dispatch reduces the last level that the first one wrote. */
++    if (PyramidSourceIsLevel())
++        return LoadPyramidSourceLevel(tex);
++
+     VectorFieldEntry gameMv;
+     FfxUInt32x2      packedGameFieldMv = LoadGameFieldMv(tex);
+     UnpackVectorFieldEntries(packedGameFieldMv, gameMv);
+@@ -105,7 +109,7 @@ FfxFloat32x4 SpdReduce4(FfxFloat32x4 v0, FfxFloat32x4 v1, FfxFloat32x4 v2, FfxFl
+     return vec;
+ }
+ 
+-#include "spd/ffx_spd.h"
++#include "../spd/ffx_spd.h"
+ 
+ void computeFrameinterpolationGameVectorFieldInpaintingPyramid(FfxInt32x3 iGroupId, FfxInt32 iLocalIndex)
+ {
+diff --git a/sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_compute_inpainting_pyramid.h b/sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_compute_inpainting_pyramid.h
+index da2b6728a3..77b9c7cbc3 100644
+--- a/sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_compute_inpainting_pyramid.h
++++ b/sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_compute_inpainting_pyramid.h
+@@ -35,6 +35,10 @@ FFX_GROUPSHARED FfxFloat32 spdIntermediateA[16][16];
+ 
+ FfxFloat32x4 SpdLoadSourceImage(FfxInt32x2 tex, FfxUInt32 slice)
+ {
++    /* Rocks: added. The second dispatch reduces the last level that the first one wrote. */
++    if (PyramidSourceIsLevel())
++        return LoadPyramidSourceLevel(tex);
++
+     FfxFloat32x4 fColor = LoadFrameInterpolationOutput(tex) * FfxFloat32(DisplaySize().x > 0);
+ 
+     // reverse sample weights
+@@ -104,7 +108,7 @@ FfxFloat32x4 SpdReduce4(FfxFloat32x4 v0, FfxFloat32x4 v1, FfxFloat32x4 v2, FfxFl
+     return (v0 * w[0] + v1 * w[1] + v2 * w[2] + v3 * w[3]) / sum;
+ }
+ 
+-#include "spd/ffx_spd.h"
++#include "../spd/ffx_spd.h"
+ 
+ void computeFrameinterpolationInpaintingPyramid(FfxInt32x3 iGroupId, FfxInt32 iLocalIndex)
+ {
+diff --git a/sdk/include/FidelityFX/gpu/opticalflow/ffx_opticalflow_compute_luminance_pyramid.h b/sdk/include/FidelityFX/gpu/opticalflow/ffx_opticalflow_compute_luminance_pyramid.h
+index b83710c..a51f1ed 100644
+--- a/sdk/include/FidelityFX/gpu/opticalflow/ffx_opticalflow_compute_luminance_pyramid.h
++++ b/sdk/include/FidelityFX/gpu/opticalflow/ffx_opticalflow_compute_luminance_pyramid.h
+@@ -91,7 +91,7 @@ FfxFloat32x4 SpdReduce4(FfxFloat32x4 v0, FfxFloat32x4 v1, FfxFloat32x4 v2, FfxFl
+ #endif
+ 
+ // https://github.com/GPUOpen-Effects/FidelityFX-SPD/blob/master/docs/FidelityFX_SPD.pdf
+-#include "spd/ffx_spd.h"
++#include "../spd/ffx_spd.h"
+ 
+ void ComputeOpticalFlowInputPyramid(FfxInt32x2 iGroupId, FfxInt32 iLocalIndex)
+ {
+diff --git a/sdk/include/FidelityFX/gpu/opticalflow/ffx_opticalflow_compute_optical_flow_v5.h b/sdk/include/FidelityFX/gpu/opticalflow/ffx_opticalflow_compute_optical_flow_v5.h
+index 9c1b522..0bab9c3 100644
+--- a/sdk/include/FidelityFX/gpu/opticalflow/ffx_opticalflow_compute_optical_flow_v5.h
++++ b/sdk/include/FidelityFX/gpu/opticalflow/ffx_opticalflow_compute_optical_flow_v5.h
+@@ -39,30 +39,16 @@ FFX_GROUPSHARED FfxUInt32 searchBuffer[1][SearchBufferSizeY * SearchBufferSizeX]
+ #define bankBreaker 1
+ FFX_GROUPSHARED FfxUInt32 sadMapBuffer[4][SearchRadiusY * 2][(SearchRadiusX * 2) / 4 + bankBreaker];
+ 
+-#define MaxWaves 2
+-FFX_GROUPSHARED FfxUInt32 sWaveSad[MaxWaves];
+-FFX_GROUPSHARED FfxUInt32 sWaveMin[MaxWaves];
+-
++/* Rocks: BlockSad64 and SadMapMinReduction256 assumed a wave size of 32 or 64. The entry point provides GroupSumUint and
++   GroupMinUint (thread group reductions for any wave size) before including this header. */
+ FfxUInt32 BlockSad64(FfxUInt32 blockSadSum, FfxInt32 iLocalIndex, FfxInt32 iLaneToBlockId, FfxInt32 block)
+ {
+     if (iLaneToBlockId != block)
+     {
+         blockSadSum = 0u;
+     }
+-    blockSadSum = ffxWaveSum(blockSadSum);
+-
+-    if (ffxWaveLaneCount() == 32)
+-    {
+-        FfxInt32 waveId = iLocalIndex >> 5u;
+-        if (ffxWaveIsFirstLane())
+-        {
+-            sWaveSad[waveId] = blockSadSum;
+-        }
+-        FFX_GROUP_MEMORY_BARRIER;
+-        blockSadSum += sWaveSad[waveId ^ 1];
+-    }
+ 
+-    return blockSadSum;
++    return GroupSumUint(blockSadSum, FfxUInt32(iLocalIndex)); /* Rocks: was wave operations */
+ }
+ 
+ FfxUInt32 SadMapMinReduction256(FfxInt32x2 iSearchId, FfxInt32 iLocalIndex)
+@@ -70,21 +56,8 @@ FfxUInt32 SadMapMinReduction256(FfxInt32x2 iSearchId, FfxInt32 iLocalIndex)
+     FfxUInt32 min01 = ffxMin(sadMapBuffer[0][iSearchId.y][iSearchId.x], sadMapBuffer[1][iSearchId.y][iSearchId.x]);
+     FfxUInt32 min23 = ffxMin(sadMapBuffer[2][iSearchId.y][iSearchId.x], sadMapBuffer[3][iSearchId.y][iSearchId.x]);
+     FfxUInt32 min0123 = ffxMin(min01, min23);
+-    min0123 = ffxWaveMin(min0123);
+-
+-    if (ffxWaveLaneCount() == 32)
+-    {
+-        FfxInt32 waveId = iLocalIndex >> 5u;
+-
+-        if (ffxWaveIsFirstLane())
+-        {
+-            sWaveMin[waveId] = min0123;
+-        }
+-        FFX_GROUP_MEMORY_BARRIER;
+-        min0123 = ffxMin(min0123, sWaveMin[waveId ^ 1]);
+-    }
+ 
+-    return min0123;
++    return GroupMinUint(min0123, FfxUInt32(iLocalIndex)); /* Rocks: was wave operations */
+ }
+ 
+ void LoadSearchBuffer(FfxInt32 iLocalIndex, FfxInt32x2 iPxPosShifted)
+diff --git a/sdk/include/FidelityFX/gpu/opticalflow/ffx_opticalflow_compute_scd_divergence.h b/sdk/include/FidelityFX/gpu/opticalflow/ffx_opticalflow_compute_scd_divergence.h
+index 7f473f6..7341d02 100644
+--- a/sdk/include/FidelityFX/gpu/opticalflow/ffx_opticalflow_compute_scd_divergence.h
++++ b/sdk/include/FidelityFX/gpu/opticalflow/ffx_opticalflow_compute_scd_divergence.h
+@@ -89,10 +89,15 @@ void ComputeSCDHistogramsDivergence(FfxInt32x3 iGlobalId, FfxInt32x2 iLocalId, F
+     FFX_GROUP_MEMORY_BARRIER;
+ 
+     if (iLocalIndex < 32) tempBuffer[iLocalIndex] += tempBuffer[iLocalIndex + 32];
++    FFX_GROUP_MEMORY_BARRIER; /* Rocks: added */
+     if (iLocalIndex < 16) tempBuffer[iLocalIndex] += tempBuffer[iLocalIndex + 16];
++    FFX_GROUP_MEMORY_BARRIER; /* Rocks: added */
+     if (iLocalIndex < 8 ) tempBuffer[iLocalIndex] += tempBuffer[iLocalIndex + 8];
++    FFX_GROUP_MEMORY_BARRIER; /* Rocks: added */
+     if (iLocalIndex < 4 ) tempBuffer[iLocalIndex] += tempBuffer[iLocalIndex + 4];
++    FFX_GROUP_MEMORY_BARRIER; /* Rocks: added */
+     if (iLocalIndex < 2 ) tempBuffer[iLocalIndex] += tempBuffer[iLocalIndex + 2];
++    FFX_GROUP_MEMORY_BARRIER; /* Rocks: added */
+     if (iLocalIndex < 1 ) tempBuffer[iLocalIndex] += tempBuffer[iLocalIndex + 1];
+     FFX_GROUP_MEMORY_BARRIER;
+ 
+@@ -114,10 +119,15 @@ void ComputeSCDHistogramsDivergence(FfxInt32x3 iGlobalId, FfxInt32x2 iLocalId, F
+     FFX_GROUP_MEMORY_BARRIER;
+ 
+     if (iLocalIndex < 32) tempBuffer2[iLocalIndex] += tempBuffer2[iLocalIndex + 32];
++    FFX_GROUP_MEMORY_BARRIER; /* Rocks: added */
+     if (iLocalIndex < 16) tempBuffer2[iLocalIndex] += tempBuffer2[iLocalIndex + 16];
++    FFX_GROUP_MEMORY_BARRIER; /* Rocks: added */
+     if (iLocalIndex < 8 ) tempBuffer2[iLocalIndex] += tempBuffer2[iLocalIndex + 8];
++    FFX_GROUP_MEMORY_BARRIER; /* Rocks: added */
+     if (iLocalIndex < 4 ) tempBuffer2[iLocalIndex] += tempBuffer2[iLocalIndex + 4];
++    FFX_GROUP_MEMORY_BARRIER; /* Rocks: added */
+     if (iLocalIndex < 2 ) tempBuffer2[iLocalIndex] += tempBuffer2[iLocalIndex + 2];
++    FFX_GROUP_MEMORY_BARRIER; /* Rocks: added */
+ 
+     if (iLocalIndex == 0)
+     {
