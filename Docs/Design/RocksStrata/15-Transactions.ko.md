@@ -210,7 +210,7 @@ UE 근거: `UTransBuffer::OnObjectsReinstanced`(`Editor/UnrealEd/Private/EditorT
    - `AttachRecord`: 항목의 child·parent(ended면 Destroyed). `RootRecord`: actor(ended면 Destroyed)·before·after(ended면 null — 루트 없음과 같다).
    - `SelectionStep`: 앞·뒤 목록의 handle을 바꾸고 ended는 목록에서 뺀다(선택은 내용이 아니다 — Destroyed를 내지 않는다).
    - `GraphPatchStep`·시험 단계: 명시적 무동작 성공(World 객체 handle을 쥐지 않는다).
-5. **저장 중 재진입은 없다(f3-D5 nit 4 답).** 막는 작업의 모달 프레임(진행 보고 UI pump)은 진행 창 여닫기만 하고 셸 Tick 일(창 Tick·원천 감시·자동 저장)을 부르지 않는다(`EditorFrameworkModule` `SetModalFrameUpdate` — [28장](28-ProgressReporting.ko.md) 28.5절 6). `EditorLevelSession::Save`는 동기이고 `WorldDocument::SaveLevel`은 `CheckIdle`을 요구한다. 그래서 저장 중 reload 적용이 끼어들 길이 없고 별도 hold를 두지 않는다(개정 7의 `HoldBusy`는 뺐다).
+5. **저장 중 재진입은 없다(f3-D5 nit 4 답).** 막는 작업의 모달 프레임(진행 보고 UI pump)은 진행 창 여닫기만 하고 셸 Tick 일(창 Tick·원천 감시·자동 저장)을 부르지 않는다(`EditorFrameworkModule` `SetModalFrameUpdate` — [28장](28-ProgressAndElementTree.ko.md) 28.5절 6). `EditorLevelSession::Save`는 동기이고 `WorldDocument::SaveLevel`은 `CheckIdle`을 요구한다. 그래서 저장 중 reload 적용이 끼어들 길이 없고 별도 hold를 두지 않는다(개정 7의 `HoldBusy`는 뺐다).
 6. **World 끝 전 놓기(f3-D9).** 레벨 세션은 이미 문서(기록부·선택)를 먼저 부순 뒤 World를 Shutdown한다(`Teardown`: 문서 해제 → `ReleaseWorld` → `worldEnded` hook). 그래서 hook 시점에 기록부 고정·선택이 없다. 바꾸지 않고 시험으로 지킨다.
 7. **handle을 쥐는 자리(빠짐없음 확인).** 기록부가 쥐는 자리는 값 단계(대상 객체·참조 기록·값 상자 안 weak)와 구조 단계(4)·선택 단계뿐이다. `TransactionPackage`는 AssetId다. `CutReceipt`·`removedRedo_`·`removedOld_`·`reservedSteps_`·`revived_`/`removed_`는 열린 Transaction이나 적용 동안만 있으므로 `CheckIdle` 뒤 연 구간에서는 비어 있다. 기록부는 WorldDocument마다 있다.
 8. **시험(EditorTests).**

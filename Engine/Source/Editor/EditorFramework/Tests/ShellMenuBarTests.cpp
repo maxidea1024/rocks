@@ -201,6 +201,42 @@ TEST(ShellMenuBar_OutlivedWindowIgnoresMenuChanges) {
     CHECK(bar.Current()->MenuCount() == 2);
 }
 
+// 감춘 막대는 등록부가 바뀌어도 짓지 않고, 다시 보일 때 지금 목록으로 짓는다(RocksStrata 43.4.4절
+// STD394).
+TEST(ShellMenuBar_HiddenBarRebuildsWhenShown) {
+    BarBench bench;
+    REQUIRE(bench.Start());
+    ui::Application app(bench.allocator);
+    ShellMenuBar bar(bench.allocator, bench.registry, bench.labels);
+    CHECK(BarErrorOf(bar.SetShown(false)) == ErrorCode::NotReady);
+    auto host = bar.Build(app, AssetBarMenu);
+    REQUIRE(host);
+    app.SetRoot(host.Value());
+    CHECK(bar.IsShown());
+
+    // 예약한 다시 짓기는 감출 때 버린다.
+    REQUIRE(bench.registry.AddEntry(bench.shell, AssetBarMenu, "",
+                                    BarMenu("Window", "AssetEditor.Probe.Window")));
+    CHECK(bar.IsRebuildPending());
+    REQUIRE(bar.SetShown(false));
+    REQUIRE(bar.SetShown(false));
+    CHECK(!bar.IsShown());
+    CHECK(!bar.IsRebuildPending());
+    CHECK(bar.Current() == nullptr);
+    CHECK(host.Value()->GetVisibility() == ui::Visibility::Collapsed);
+    REQUIRE(bench.registry.AddEntry(bench.shell, AssetBarMenu, "",
+                                    BarMenu("Help", "AssetEditor.Probe.Help")));
+    CHECK(!bar.IsRebuildPending());
+
+    REQUIRE(bar.SetShown(true));
+    REQUIRE(bar.Current() != nullptr);
+    CHECK(bar.Current()->MenuCount() == 4);
+    CHECK(host.Value()->GetVisibility() == ui::Visibility::Visible);
+    REQUIRE(bench.registry.AddEntry(bench.shell, AssetBarMenu, "",
+                                    BarMenu("Tools", "AssetEditor.Probe.Tools")));
+    CHECK(bar.IsRebuildPending());
+}
+
 // 형식 있는 문맥 객체를 채우기 문맥에 넣는다(같은 형식 두 번은 AlreadyExists — 객체를 가리킨다).
 TEST(ShellMenuBar_AddsTypedMenuContext) {
     BarBench bench;

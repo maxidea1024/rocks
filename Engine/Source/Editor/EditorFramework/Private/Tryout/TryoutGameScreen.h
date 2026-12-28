@@ -5,11 +5,13 @@
 #include "TryoutGameView.h"
 #include "TryoutMouseHint.h"
 #include "TryoutMouseLabel.h"
+#include "TryoutStreamingView.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
 #include <EditorFramework/Rendering/SceneViewProvider.h>
 #include <EditorFramework/Rendering/SceneViewRegistration.h>
+#include <EditorFramework/Shell/TryoutViewports.h>
 #include <Engine/Engine.h>
 #include <Gameplay/Camera/PlayerCamera.h>
 #include <Object/ObjectAccessContext.h>
@@ -25,7 +27,7 @@ namespace rocks::editor {
 
 class SceneViewRegistry;
 class ShellSceneRendering;
-class TryoutViewports;
+class TryoutWorldSource;
 
 // 게임 화면 재료다. 모두 화면보다 오래 산다.
 struct TryoutGameScreenArgs {
@@ -35,6 +37,11 @@ struct TryoutGameScreenArgs {
     SceneViewRegistry* views = nullptr;
     // 게임 화면을 끼울 자리다(null이면 화면 없이 돈다).
     TryoutViewports* viewports = nullptr;
+    // 게임 World를 보이는 에디터 패널의 소스다(null이면 없다 — 시험). World가 끝나기 전에 놓게
+    // 한다.
+    TryoutWorldSource* worlds = nullptr;
+    // StartEjected로 시작할 게임이다(54.6절 Simulate). 처음부터 편집 카메라 둘레의 셀을 읽는다.
+    bool startsEjected = false;
     TryoutGameInputArgs input{};
     TryoutGameUiArgs ui{};
     // 셰이퍼가 없으면 안내 글을 두지 않는다.
@@ -67,13 +74,17 @@ public:
     void PumpEvents(Engine& engine) noexcept override;
     // 게임 UI를 World보다 먼저 뗀다.
     void BeginShutdown(Engine& engine) noexcept override;
+    // 놓은 화면의 카메라를 World의 스트리밍 소스로 등록한다(STD397).
+    void OnWorldCreated(Engine& engine, World& world) noexcept override;
+    // 에디터 패널이 끝나는 World를 놓게 한다(54.3절).
+    void OnWorldEnding(Engine& engine, World& world) noexcept override;
 
     // 화면 요소를 만들어 지금 자리에 보이고 client의 플레이어에 입력을 단다. 오류: 이미 열림
     // AlreadyExists, 할당 실패 OutOfMemory.
     Result<void> Open(GameInstanceClient& client) noexcept;
 
-    // RunFrame 뒤에 부른다. 게임 World가 바뀌었으면 view 등록을 옮기고 플레이어 카메라를 읽는다.
-    // 열지 않았으면 무동작이다.
+    // RunFrame 뒤에 부른다. 게임 World가 바뀌었으면 view 등록을 옮기고, 플레이어 카메라를 읽어 그
+    // 시점을 게임에도 준다. 열지 않았으면 무동작이다.
     void Update(GameInstanceClient& client) noexcept;
 
     // 게임 UI를 화면 크기로 buffer에 쌓고 화면이 그것을 장면 위에 보이게 한다. 화면이 든 창의
@@ -90,6 +101,26 @@ public:
     void NoteTexturesUploaded(uint64 beforeUpload) noexcept {
         ui_.NoteTexturesUploaded(beforeUpload);
     }
+
+    // 조종을 놓을 수 있는지다(54.5절 — 화면이 레벨 viewport에 보이고 아직 놓지 않았음).
+    bool CanEject() const noexcept;
+    // 조종을 놓은 상태인지다.
+    bool IsEjected() const noexcept;
+    // 조종을 놓는다: 입력을 에디터에 돌려주고 자리가 게임 World를 편집 화면으로 보이게 한다. 게임은
+    // 계속 돌고 플레이어와 폰은 그대로다. 세션 밖에서 부른다. 오류: CanEject가 거짓이면 NotReady.
+    Result<void> Eject() noexcept;
+    // 처음부터 놓은 화면으로 시작한다(54.6절 Simulate): Eject와 같지만 카메라가 편집 카메라 자리에
+    // 남는다. 실패하면 플레이어 둘레의 셀을 읽는다. 오류는 Eject와 같다.
+    Result<void> StartEjected() noexcept;
+    // 놓은 화면이 지금 보는 자리다(TryoutViewports::EjectedViewPoint).
+    Optional<TryoutViewPoint> EjectedViewPoint() const noexcept;
+    // 다시 잡는다: 게임 화면을 되돌리고 키보드 초점을 준다. 마우스는 누를 때 잡는다. 놓지 않았으면
+    // 무동작이다.
+    void Possess() noexcept;
+    // 놓은 화면이 게임 World를 놓고 편집 World로 돌아가게 한다. 세션이 Running인 동안
+    // 세션 밖에서 불러야 열려 있던 끌기가 닫힌다(끝내기를 요청한 뒤여도 된다). 놓지 않았으면
+    // 무동작이다.
+    void LeaveEjected() noexcept;
 
     // view 등록을 풀고 화면을 자리에서 뗀다(여러 번 불러도 된다).
     void Close() noexcept;
@@ -113,6 +144,9 @@ public:
     TryoutGameInput& Input() noexcept {
         return input_;
     }
+    const TryoutGameInput& Input() const noexcept {
+        return input_;
+    }
 
     // 지금 플레이어 카메라다(찾지 못했으면 null). 다음 Update까지 유효하다.
     const PlayerCamera* Camera() const noexcept {
@@ -130,6 +164,8 @@ private:
     void OnSceneViewDrawn() noexcept override;
     void OnSceneChanged() noexcept override;
 
+    // 입력을 에디터에 돌려주고 화면을 놓는다(point가 비면 카메라는 그대로다).
+    Result<void> EjectAt(const Optional<TryoutViewPoint>& point) noexcept;
     // 자리에 끼울 요소를 만든다: 안내 글이 있으면 화면과 글을 겹친 것, 없으면 화면이다.
     Result<SharedPtr<ui::Element>> MakeContent() noexcept;
     // viewport 툴바의 마우스 안내를 만든다. 실패하면 Warning 뒤 없이 간다.
@@ -137,6 +173,9 @@ private:
     // world에 view를 건다(이미 건 World면 무동작, null이면 떼기만 한다).
     void FollowWorld(World* world) noexcept;
     void ReadCamera(GameInstanceClient& client) noexcept;
+    // 플레이어가 보는 시점을 게임에 준다(Docs/Design/TouchInput.ko.md 5.5절). 게임은 다음 프레임의
+    // 입력을 이 시점으로 판정한다(마우스와 터치가 가리키는 Actor, 화면과 World 자리 바꾸기).
+    void ShareSceneView(GameInstanceClient& client) noexcept;
 
     Allocator& allocator_;
     TryoutGameScreenArgs args_;
@@ -146,6 +185,7 @@ private:
     SharedPtr<TryoutMouseLabel> toolBarHint_;
     TryoutGameInput input_;
     TryoutGameUi ui_;
+    TryoutStreamingView streamingView_;
     SceneViewRegistration registration_;
     // view를 건 World다. 맵을 옮기면 새 World가 같은 주소를 쓸 수 있어 문맥 id도 함께 본다.
     World* world_ = nullptr;

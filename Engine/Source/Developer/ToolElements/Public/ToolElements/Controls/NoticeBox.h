@@ -12,10 +12,10 @@ class TextLabel;
 class TextShaper;
 
 // 알림 상자다(Docs/Design/UiToolkit 31.3절 — UE SWarningOrErrorBox): 종류 색 외곽선 둥근 상자 안에
-// 아이콘(Warning·Error·Info, 24 — 종류 색) · 메시지(흰 글자, 자동 줄바꿈 기본) · 오른쪽 내용 칸
-// 하나(선택 — 버튼 등, 세로 가운데). Info는 Rocks 추가(Primary 색)다. 여백·간격·테두리·종류 색은
-// NoticeBoxStyle(31.10절)이다 — SetStyle로 주지 않으면 활성 앱 스타일 "NoticeBox"(없으면
-// DefaultNoticeBoxStyle)다.
+// 아이콘(Warning·Error·Info, 기본 24 — 종류 색) · 메시지(흰 글자, 자동 줄바꿈 기본) · 오른쪽 내용
+// 칸 하나(선택 — 버튼 등, 세로 가운데). Info는 Rocks 추가(Primary 색)다.
+// 여백·아이콘·간격·테두리·종류 색은 NoticeBoxStyle(31.10절)이다 — SetStyle로 주지 않으면 활성 앱
+// 스타일 "NoticeBox"(없으면 DefaultNoticeBoxStyle)다.
 //
 // 사용 예:
 //   auto notice = SharedPtr<NoticeBox>::TryMake(allocator, allocator, shaper);
@@ -66,6 +66,9 @@ private:
     Result<void> ApplyNoticeStyle(const NoticeBoxStyle& style) noexcept;
     ThemeSlot KindSlot() const noexcept;
     float ContentWidth() const noexcept;
+    Vec2 IconSize() const noexcept {
+        return {style_.iconSize, style_.iconSize};
+    }
 
     Allocator& allocator_;
     SharedPtr<TextShaper> shaper_;

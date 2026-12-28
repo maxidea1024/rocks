@@ -240,7 +240,7 @@ CommandResult LevelSelection::Apply(const OutlinerEditTarget& target,
 }
 
 bool LevelSelection::CanDelete(const OutlinerEditTarget& target) noexcept {
-    if (!target.IsValid()) {
+    if (!target.AllowsStructure()) {
         return false;
     }
 

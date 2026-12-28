@@ -1,8 +1,15 @@
 #pragma once
 
 #include <Core/Containers/Span.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Text/StringView.h>
 #include <Object/AssetId.h>
+
+namespace rocks::ui {
+
+class Element;
+
+} // namespace rocks::ui
 
 namespace rocks::editor {
 
@@ -24,6 +31,9 @@ struct AssetContextMenuContext {
     // 메뉴를 연 셸의 에셋 브라우저 서비스다(만든 에셋을 보이거나 이름을 짓게 한다). 셸 밖이면
     // null이다. 셸이 끝날 때까지 산다.
     ShellAssetBrowsing* browsing = nullptr;
+    // 메뉴를 연 브라우저 보기의 요소다. 항목 동작이 그 창 위에 대화상자를 열 때 쓴다. 동작은 약한
+    // 참조를 복사해 쥔다.
+    WeakPtr<ui::Element> owner{};
 };
 
 } // namespace rocks::editor

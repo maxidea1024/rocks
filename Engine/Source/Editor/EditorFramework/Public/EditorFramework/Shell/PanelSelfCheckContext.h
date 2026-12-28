@@ -78,6 +78,10 @@ struct PanelSelfCheckContext {
     // 검사다. 처음 검사 때는 에셋이 없어 보지 못한 것만 본다(에셋 브라우저의 미리듣기 —
     // Docs/Design/AudioSystem 3.60.5절).
     bool sampleAssets = false;
+    // null이 아니면 다른 검사 없이 이 에셋의 문맥 메뉴를 열어 menuFileName으로 캡처만 한다. 기능
+    // 모듈이 종류 메뉴에 더한 묶음의 모습을 남긴다(에셋 브라우저 — Docs/Design/RocksStrata 58.6절).
+    AssetId menuAsset{};
+    StringView menuFileName{};
 };
 
 } // namespace rocks::editor

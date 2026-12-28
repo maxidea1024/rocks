@@ -116,8 +116,8 @@ MakeLevelThumbnail(const AssetThumbnailArgs& args, const LevelViewportTracker& v
         return Made::Failure(ErrorCode::NotReady);
     }
 
-    const EditorViewportCamera camera = LevelThumbnailCamera(
-        panel->Viewport().Navigation().Camera(), panel->Viewport().PixelSize(), args.maxSize);
+    const EditorViewportCamera camera =
+        LevelThumbnailCamera(panel->EditCamera(), panel->Viewport().PixelSize(), args.maxSize);
     auto job = UniquePtr<LevelThumbnailJob>::TryMake(args.allocator, panel->Session(),
                                                      *args.preview.scenes, camera, args.maxSize);
     if (!job) {

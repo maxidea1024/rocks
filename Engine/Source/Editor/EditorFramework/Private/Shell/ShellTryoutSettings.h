@@ -31,7 +31,7 @@ struct ShellTryoutSettingsBoot {
 // 있으면 Play마다 둘째 HostSettings(processDefault 거짓)를 셸 snapshot 묶음 안에서 띄우고, Tryout
 // Engine 호출을 그 문맥의 lane 묶음(cvar::ContextLaneBinding) 안에서 부른다 — 범위 안 Tryout
 // 게시(Engine 프레임 Sync·동적 등록)는 바로 보이고 범위가 끝나면 셸 스레드는 셸 문맥으로 돌아온다.
-// ShellTryout이 세션과 함께 쥐고 세션을 부순 뒤 놓는다(Engine이 문맥을 빌린다).
+// TryoutPlayer가 세션과 함께 쥐고 세션을 부순 뒤 놓는다(Engine이 문맥을 빌린다).
 //
 // 사용 예:
 //   if (!settings.Boot()) { NotifyStartFailed(ErrorCode::DependencyFailed); return; }

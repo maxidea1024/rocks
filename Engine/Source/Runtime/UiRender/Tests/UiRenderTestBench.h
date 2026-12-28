@@ -38,7 +38,7 @@ struct LaneBench {
 };
 
 // UI 렌더러 고정 파이프라인 수다(UiLaneRenderer::Pipelines — 묶음 하나).
-inline constexpr uint64 UiFixedPipelineCount = 15;
+inline constexpr uint64 UiFixedPipelineCount = 17;
 // 렌더러가 열려 있을 때의 고정 파이프라인 수다(감마·선형 두 묶음 — 53.8절 4항).
 inline constexpr uint64 UiOpenPipelineCount = 2 * UiFixedPipelineCount;
 // 기본 렌더 타깃(감마)의 형식과, 그와 다른 묶음으로 그리는 창(선형)의 형식이다. 창과 표면의 묶음을

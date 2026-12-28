@@ -2,6 +2,7 @@
 
 #include <Core/Math/Rect.h>
 #include <Core/Math/IntVector.h>
+#include <Core/Optional.h>
 
 namespace rocks::editor {
 
@@ -36,5 +37,21 @@ bool IsTryoutWindowCentered(const TryoutPlaySettings& settings) noexcept;
 //   desc.desktopPosition = place.position - frame.leading;
 TryoutWindowPlacement PlaceTryoutWindow(const TryoutPlaySettings& settings, const IntRect& work,
                                         const TryoutWindowFrame& frame, bool visible) noexcept;
+
+// 두 번째 플레이어부터의 새 창이 놓일 자리다(57.4절 4 — UE
+// GetWindowSizeAndPositionForInstanceIndex). size는 게임 화면의 크기고 0 이하인 축은 작업 영역의
+// 4분의 3이다. previous는 앞에 연 창이다(없으면 작업 영역의 왼쪽 위에서 시작한다).
+// - 앞 창의 오른쪽에 붙인다. 창 둘레를 함께 세므로 겹치지 않는다.
+// - 오른쪽에 자리가 없으면 다음 줄의 왼쪽이고, 아래에도 없으면 맨 윗줄이다.
+// - 작업 영역보다 큰 축은 줄인다.
+TryoutWindowPlacement PlaceNextTryoutWindow(IntVec2 size,
+                                            const Optional<TryoutWindowPlacement>& previous,
+                                            const IntRect& work,
+                                            const TryoutWindowFrame& frame) noexcept;
+
+// 창 전체가 작업 영역 안에 들도록 place를 줄이고 옮긴다. 둘째 플레이어부터의 기억한 자리에 쓴다.
+TryoutWindowPlacement KeepTryoutWindowInside(const TryoutWindowPlacement& place,
+                                             const IntRect& work,
+                                             const TryoutWindowFrame& frame) noexcept;
 
 } // namespace rocks::editor

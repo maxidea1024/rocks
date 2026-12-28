@@ -13,7 +13,7 @@ class ShellExtensions;
 // 것을 적어 두고, 시작과 끝을 그 확장에만 알린다. 등록이 사라진 확장은 부르지 않는다. 코드 lease
 // 사본은 세션 Engine보다 오래 쥔다.
 //
-// 사용(ShellTryout):
+// 사용(TryoutPlayer):
 //   if (!extensions.Collect(subsystems)) { /* 시작 실패 */ }
 //   ... 세션 시작 뒤: extensions.NotifyStarted(engine);
 //   ... Engine을 끝내기 직전: extensions.NotifyEnding(engine);

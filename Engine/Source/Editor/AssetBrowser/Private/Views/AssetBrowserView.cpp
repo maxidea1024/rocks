@@ -1460,6 +1460,10 @@ Result<SharedPtr<ui::Element>> AssetBrowserView::MakeSettingsMenu() noexcept {
 }
 
 bool AssetBrowserView::SelfCheck(const PanelSelfCheckContext& context) noexcept {
+    if (!context.menuAsset.IsNull()) {
+        return CaptureAssetMenu(context);
+    }
+
     if (context.sampleAssets) {
         return CheckPreview(context);
     }

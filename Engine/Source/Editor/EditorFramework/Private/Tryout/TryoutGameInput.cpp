@@ -1,7 +1,8 @@
 #include "TryoutGameInput.h"
 
+#include "TryoutGameRunner.h"
+
 #include <EditorFramework/EditorFrameworkLog.h>
-#include <EditorFramework/Shell/ShellTryoutHost.h>
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -225,8 +226,9 @@ void TryoutGameInput::PollGamepads() noexcept {
     }
 
     gamepads_->Poll(padQueue_);
-    const bool changedFocus = padsFocused_ != focused_;
-    padsFocused_ = focused_;
+    const bool takes = TakesGamepads();
+    const bool turned = tookPads_ != takes;
+    tookPads_ = takes;
     bool changed[input::MaxGamepads]{};
     for (const input::InputEvent& event : padQueue_.Events()) {
         if (event.type == input::InputEventType::GamepadState &&
@@ -238,13 +240,13 @@ void TryoutGameInput::PollGamepads() noexcept {
 
     padQueue_.Clear();
     for (uint32 index = 0; index < input::MaxGamepads; ++index) {
-        const bool sends = changed[index] && focused_;
-        if (!sends && !(changedFocus && pads_[index].connected)) {
+        const bool sends = changed[index] && takes;
+        if (!sends && !(turned && pads_[index].connected)) {
             continue;
         }
 
         input::GamepadSnapshot snapshot = pads_[index];
-        if (!focused_) {
+        if (!takes) {
             // 연결된 채 모두 놓은 상태다.
             snapshot = input::GamepadSnapshot{.connected = snapshot.connected};
         }
@@ -273,8 +275,8 @@ void TryoutGameInput::UpdateMotors() noexcept {
             }
 
             input::MotorValues motors;
-            // 멈춘 게임과 초점 없는 화면은 진동하지 않는다.
-            if (focused_ && world != nullptr && !world->IsPaused() && !controller.IsNull()) {
+            // 멈춘 게임과 게임패드를 받지 않는 화면은 진동하지 않는다.
+            if (TakesGamepads() && world != nullptr && !world->IsPaused() && !controller.IsNull()) {
                 (void)world->With<PlayerController>(controller,
                                                     [&motors](PlayerController& player) noexcept {
                                                         motors = player.MotorOutput();
@@ -284,6 +286,27 @@ void TryoutGameInput::UpdateMotors() noexcept {
             (void)gamepads_->SetMotors(static_cast<uint32>(pad), motors);
         }
     });
+}
+
+Result<void>
+TryoutGameInput::SetGamepadSource(UniquePtr<platform::GamepadBackend> source) noexcept {
+    // 화면을 열며 이미 만든 큐는 그대로 쓴다.
+    if (!gamepads_) {
+        if (auto made = padQueue_.TryInitialize(TryoutPadQueueCapacity); !made) {
+            return made;
+        }
+    }
+
+    gamepads_ = Move(source);
+    return Result<void>::Success();
+}
+
+void TryoutGameInput::SetGamepads(TryoutGamepads gamepads) noexcept {
+    const bool took = TakesGamepads();
+    takesPads_ = gamepads;
+    if (took && !TakesGamepads()) {
+        StopMotors();
+    }
 }
 
 void TryoutGameInput::StopMotors() noexcept {
@@ -567,6 +590,10 @@ void TryoutGameInput::OnViewFocusChanged(bool focused) noexcept {
 
         ReleaseTextInput();
         Route(input::InputEvent::FocusLost());
+        // 초점을 받을 다른 게임이 진동을 켜기 전에 끈다.
+        if (!TakesGamepads()) {
+            StopMotors();
+        }
     } else if (text_) {
         text_->Connect();
     }

@@ -22,6 +22,9 @@ class WorldDocument;
 // Inspector, 레벨 viewport는 어느 World인지 묻지 않고 이 인터페이스로만 다룬다. 편집 레벨
 // (EditorLevelSession)이 그 하나다. 레벨 파일에 닿는 일(열기·저장·닫기)은 여기에 없다.
 //
+// 도는 게임의 World(TryoutWorldSource)도 같은 인터페이스다. 그 문서에는 문(EditDocument::Gate)이
+// 있어 값만 고칠 수 있다.
+//
 // World가 바뀌면 관찰자에게 OnWorldReleasing과 OnWorldChanged를 차례로 알린다. 그 사이가 아니면
 // GetWorld·Document·Level이 준 것은 다음 OnWorldReleasing까지 유효하다. 게임 스레드 전용이다.
 //
@@ -80,6 +83,7 @@ protected:
 
     void NotifyWorldReleasing() noexcept;
     void NotifyWorldChanged() noexcept;
+    void NotifyWorldAdvanced(bool structureChanged) noexcept;
 
 private:
     Array<EditorWorldSourceListener*> worldListeners_;

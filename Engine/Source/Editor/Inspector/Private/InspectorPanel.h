@@ -114,12 +114,15 @@ public:
 private:
     void OnWorldReleasing(EditorWorldSource& source) noexcept override;
     void OnWorldChanged(EditorWorldSource& source) noexcept override;
+    void OnWorldAdvanced(EditorWorldSource& source, bool structureChanged) noexcept override;
     void OnInspectRequested(EditorWorldSource& source,
                             Span<const ObjectHandle> objects) noexcept override;
     void OnSelectionChanged(const SelectionSet& selection,
                             const SelectionEvent& event) noexcept override;
     void OnRevisionChanged(const EditDocument& document, uint64 revision) noexcept override;
 
+    // 보이는 Actor의 컴포넌트가 바뀌었을 수 있다(문서 revision·게임 진행). 트리를 다시 읽는다.
+    void SyncComponents() noexcept;
     // 트리와 속성을 나누는 splitter를 만든다. 오류: 할당 실패.
     Result<void> BuildSplit() noexcept;
     // actor의 트리를 짓고 보이면 참이다. 짓지 못하면 Warning을 남기고 접는다(다음 문서 바뀜에서

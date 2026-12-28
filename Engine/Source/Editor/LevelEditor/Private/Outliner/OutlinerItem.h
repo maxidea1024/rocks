@@ -42,6 +42,8 @@ struct OutlinerItem {
     String type;
     TypeId typeId{};
     bool labelEmpty = false;
+    // 편집 World에 짝이 없는 게임 Actor다(게임이 만들었다 — 이름을 다른 색으로 그린다).
+    bool gameOnly = false;
     // 편집기 임시 숨김이다(눈 칸·보임 정렬 — OutlinerModel::RefreshVisibility가 다시 읽는다).
     // 폴더는 안(하위 폴더까지)에 보이는 Actor가 하나도 없을 때 숨김이다(UE RecurseChildren).
     bool hidden = false;

@@ -83,6 +83,19 @@ ROCKS_LEVELMESHBATCHING_API Result<void> CollectMeshBatchesOf(Allocator& allocat
                                                               AssetId asset,
                                                               Array<AssetId>& out) noexcept;
 
+// asset(레벨이나 prefab)을 묶을 때 내용을 읽는 레벨과 prefab을 out에 넣는다(out은 비운다).
+// CollectMeshBatchesOf의 반대 방향이다: asset 자신이 처음이고, 놓은 레벨과 prefab, 묶음 prefab의
+// 원본 레벨을 끝까지 따라간다. 색인만 읽으므로 저장된 내용이 기준이다. 색인에 없는 asset이면 그
+// 하나만 넣는다. 오류: 할당 실패.
+//
+// 사용 예(묶기 전에 저장할 것이 있는지 본다):
+//   Array<AssetId> inputs(allocator);
+//   if (auto found = CollectMeshBatchInputs(allocator, index, level, inputs); found) { ... }
+ROCKS_LEVELMESHBATCHING_API Result<void> CollectMeshBatchInputs(Allocator& allocator,
+                                                                const AssetIndex& index,
+                                                                AssetId asset,
+                                                                Array<AssetId>& out) noexcept;
+
 // 저장된 묶음 prefab의 원본 레벨이다. 색인에 없거나 이 도구가 만든 prefab이 아니면 null id다.
 //
 // 사용 예(찾은 묶음을 다시 묶는다):

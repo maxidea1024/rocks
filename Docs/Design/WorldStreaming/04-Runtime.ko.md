@@ -66,7 +66,8 @@ public:
 //   (void)GetWorld()->AddStreamingSourceProvider(*this);
 Result<void> World::AddStreamingSourceProvider(IStreamingSourceProvider& provider) noexcept;
 Result<void> World::RemoveStreamingSourceProvider(IStreamingSourceProvider& provider) noexcept;
-// 등록된 제공자의 지금 소스를 등록 순으로 out 끝에 더한다. 하나가 실패하면 이번에 더한 것을 모두
+// 등록된 제공자의 지금 소스를 등록 순으로 out 끝에 더한다. 플레이어를 대신하는 제공자가 있으면
+// 플레이어 제공자는 건너뛴다(2.6.2절). 하나가 실패하면 이번에 더한 것을 모두
 // 뺀다. 모으는 중에 부르면 Busy다.
 Result<void> World::CollectStreamingSources(Array<StreamingSource>& out) noexcept;
 ```

@@ -35,8 +35,8 @@ namespace {
 // 타일·목록 칸 수치다(견본과 같다 — 타일 크기는 AssetTileMetrics).
 constexpr Vec2 ListIconSize{16, 16};
 constexpr float AssetCellGap = 4.0f;
-constexpr float TileCaptionGap = 3.0f;
-constexpr float TileNameHeight = 19.0f;
+// 이름 자리가 없는 타일에서 이름을 고치는 상자의 높이다.
+constexpr float TileEditHeight = 19.0f;
 constexpr float TileCornerRadius = 3.0f;
 constexpr float TileBorderWidth = 1.0f;
 // 목록 줄무늬 불투명도다(테마 Header 색에 곱한다 — 견본과 같은 값, 22.5절 ST8a4 1).
@@ -148,6 +148,7 @@ Result<void> AssetBrowserAssetRow::Initialize() noexcept {
         {.text = {},
          .fontSize = ui::NormalFontSize,
          .readOnly = true,
+         .multiLine = tile,
          .isSelected =
              Delegate<bool()>::CreateLambda([self]() noexcept { return self->IsRowSelected(); }),
          .onVerifyTextChanged = Delegate<bool(StringView, Text&)>::CreateLambda(
@@ -164,28 +165,26 @@ Result<void> AssetBrowserAssetRow::Initialize() noexcept {
                  self->label_->SetVisibility(ui::Visibility::Collapsed);
              }
          })});
-    // 칸보다 긴 이름은 끝을 줄인다(목록에서는 옆의 형식 칸을 덮지 않는다).
+    // 칸보다 긴 이름은 끝을 줄인다(목록에서는 옆의 형식 칸을 덮지 않는다). 타일은 이름 자리가 찰
+    // 때까지 단어 경계에서 줄을 바꾼 다음 줄인다.
     ui::TextLabel* name = label.Value()->Label();
     if (ready) {
-        ready = ui::EnableEllipsis(*name, allocator_, shaper, ui::NormalFontSize);
+        ready = ui::EnableEllipsis(*name, allocator_, shaper, ui::NormalFontSize,
+                                   tile ? ui::TextOverflow::MultiLineEnd : ui::TextOverflow::End);
     }
 
-    if (ready && !tile) {
-        ready = ui::EnableEllipsis(*type.Value(), allocator_, shaper, ui::NormalFontSize);
+    if (ready && tile) {
+        ready = name->EnableIdentifierBreaks();
+    }
+
+    if (ready) {
+        ready = ui::EnableEllipsis(*type.Value(), allocator_, shaper,
+                                   tile ? TileTypeFont.size : NormalFont.size);
     }
 
     if (ready && !tile) {
         ready = ui::EnableEllipsis(*path.Value(), allocator_, shaper, ui::NormalFontSize,
                                    ui::TextOverflow::Middle);
-    }
-
-    if (ready && tile) {
-        ready = name->SetWrapping(0, text::TextAlignment::Center);
-    }
-
-    if (ready && tile) {
-        type.Value()->SetClipToBounds(true);
-        ready = type.Value()->SetWrapping(0, text::TextAlignment::Center);
     }
 
     // 형식·경로 글자색이다(타일 형식은 전경색, 목록은 흐린 전경색이다).
@@ -263,6 +262,7 @@ Result<void> AssetBrowserAssetRow::Bind(ui::TableItem item) noexcept {
     }
 
     item_ = item;
+    showsFolder_ = values.folder;
     hint_.Reset(*this);
     if (preview_) {
         preview_->Bind(item.key);
@@ -276,7 +276,13 @@ Result<void> AssetBrowserAssetRow::Bind(ui::TableItem item) noexcept {
     }
 
     if (bound) {
-        bound = SyncCaption(values.name);
+        bound = SyncCaption(values.name, values.folder);
+    }
+
+    // 폴더 이름은 가운데, 에셋 이름은 왼쪽이다(UE SAssetTileItem).
+    if (bound && tile) {
+        bound = label_->Label()->SetLayoutOptions(
+            0, values.folder ? text::TextAlignment::Center : text::TextAlignment::Left, true);
     }
 
     if (bound) {
@@ -311,7 +317,7 @@ Result<void> AssetBrowserAssetRow::ShowPicture(AssetId asset, ui::VectorImageKey
                              .hasStrip = !isFolder});
 }
 
-Result<void> AssetBrowserAssetRow::SyncCaption(StringView name) noexcept {
+Result<void> AssetBrowserAssetRow::SyncCaption(StringView name, bool isFolder) noexcept {
     if (mode_ != AssetBrowserViewMode::Tiles) {
         return Result<void>::Success();
     }
@@ -319,7 +325,9 @@ Result<void> AssetBrowserAssetRow::SyncCaption(StringView name) noexcept {
     const bool hasCaption = AssetTileMetricsOf(view_.ThumbnailSize()).hasCaption;
     label_->SetVisibility(hasCaption || label_->IsInEditMode() ? ui::Visibility::Visible
                                                                : ui::Visibility::Collapsed);
-    type_->SetVisibility(hasCaption ? ui::Visibility::HitTestInvisible : ui::Visibility::Collapsed);
+    // 폴더 그림에는 형식 글이 없다(UE GetAssetClassLabelVisibility).
+    type_->SetVisibility(hasCaption && !isFolder ? ui::Visibility::HitTestInvisible
+                                                 : ui::Visibility::Collapsed);
     // 이름이 없는 크기에서는 타일의 툴팁이 이름이다.
     return ui::SetTextToolTip(*this, allocator_, view_.Shaper(),
                               hasCaption ? Text() : Text::FromValue(name));
@@ -334,7 +342,7 @@ void AssetBrowserAssetRow::ApplyThumbnailSize() noexcept {
 
     auto applied = ShowPicture(values.asset, values.icon, values.tint, values.folder);
     if (applied) {
-        applied = SyncCaption(values.name);
+        applied = SyncCaption(values.name, values.folder);
     }
 
     if (!applied) {
@@ -391,6 +399,10 @@ ui::TextLabel* AssetBrowserAssetRow::TypeLabel() const noexcept {
     return type_.Get();
 }
 
+bool AssetBrowserAssetRow::ShowsFolder() const noexcept {
+    return showsFolder_;
+}
+
 AssetPreviewOverlay* AssetBrowserAssetRow::PreviewOverlay() const noexcept {
     return preview_.Get();
 }
@@ -420,17 +432,20 @@ Result<void> AssetBrowserAssetRow::ArrangeTile(const ui::Geometry& geometry) noe
     }
 
     // 이름 자리가 없는 크기에서 고치는 이름은 썸네일 아래쪽에 겹친다.
+    const bool hasCaption = HasVisibleCaption();
+    const float nameHeight = hasCaption ? AssetTileNameHeight : TileEditHeight;
     const float nameTop =
-        AssetTileInnerPadding + side + (HasVisibleCaption() ? TileCaptionGap : -TileNameHeight);
+        AssetTileInnerPadding + side + (hasCaption ? AssetTileCaptionGap : -nameHeight);
     if (arranged) {
         arranged = PlaceAssetCell(*label_, tile.card, {AssetTileInnerPadding, nameTop},
-                                  {side, TileNameHeight});
+                                  {side, nameHeight});
     }
 
     if (arranged) {
+        const float typeHeight = type_->GetDesiredSize().y;
+        const float typeTop = nameTop + nameHeight + AssetTileTypeHeight - typeHeight;
         arranged =
-            PlaceAssetCell(*type_, tile.card, {AssetTileInnerPadding, nameTop + TileNameHeight},
-                           {side, type_->GetDesiredSize().y});
+            PlaceAssetCell(*type_, tile.card, {AssetTileInnerPadding, typeTop}, {side, typeHeight});
     }
 
     return arranged;

@@ -14,6 +14,7 @@ class Application;
 class BindingManager;
 class CommandList;
 class CommandSet;
+class Element;
 } // namespace rocks::ui
 
 namespace rocks::editor {
@@ -73,7 +74,8 @@ public:
 
     // 명령 목록을 주 창의 창 단위 명령으로 붙인다. Initialize 전이면 NotReady, 두 번 부르면
     // AlreadyExists, 나머지는 Application 오류다. 소멸이 뗀다.
-    Result<void> AttachCommands(ui::Application& app) noexcept;
+    // 단축키는 scope(레벨 탭 내용)가 보일 때만 듣는다(Docs/Design/RocksStrata 43.4.4절 STD394).
+    Result<void> AttachCommands(ui::Application& app, const SharedPtr<ui::Element>& scope) noexcept;
 
     // 창 단위 명령 목록이다(Initialize 전이면 null).
     SharedPtr<const ui::CommandList> CommandList() const noexcept {

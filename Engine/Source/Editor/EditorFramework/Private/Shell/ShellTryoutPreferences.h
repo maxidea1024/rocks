@@ -50,6 +50,9 @@ public:
     // 마지막 Play 방식을 바꾼다(같으면 무동작).
     void SetPlayMode(TryoutPlayMode mode) noexcept;
 
+    // 함께 띄우는 플레이어 수를 바꾼다(1–TryoutMaxPlayers로 맞춘다, 같으면 무동작).
+    void SetNumberOfPlayers(int32 count) noexcept;
+
     // 새 창의 마지막 크기와 자리를 적는다(UE PlayLevel.cpp TeardownPlaySession). 늘 가운데에 여는
     // 설정이면 크기도 자리도 적지 않는다. 크기가 비었으면 무동작이다.
     void StoreWindow(const TryoutWindowPlacement& placement) noexcept;
@@ -59,6 +62,7 @@ private:
     UserSettingsWriter writer_{LogEditorFramework, "Tryout"};
     // 저장하지 못한 값이다. 저장에 성공하면 비운다.
     Optional<TryoutPlayMode> mode_;
+    Optional<int32> players_;
     Optional<TryoutWindowPlacement> window_;
 };
 

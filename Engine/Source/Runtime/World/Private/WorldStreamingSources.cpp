@@ -63,8 +63,17 @@ Result<void> World::CollectStreamingSources(Array<StreamingSource>& out) noexcep
 
     collectingStreamingSources_ = true;
     auto restore = MakeScopeExit([this]() noexcept { collectingStreamingSources_ = false; });
+    bool playersReplaced = false;
+    for (const StreamingProviderEntry& entry : streamingProviders_) {
+        playersReplaced = playersReplaced || entry.provider->ReplacesPlayerViews();
+    }
+
     const usize start = out.Size();
     for (const StreamingProviderEntry& entry : streamingProviders_) {
+        if (playersReplaced && entry.provider->IsPlayerView()) {
+            continue;
+        }
+
         const usize first = out.Size();
         if (auto appended = entry.provider->AppendStreamingSources(out); !appended) {
             (void)out.TryRemoveAt(start, out.Size() - start);

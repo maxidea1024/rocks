@@ -132,10 +132,14 @@ TEST(ShellTryoutSparks_ProgramReachesBootValueAndSubsystems) {
         CHECK(probe.assignments == 1);
         CHECK(SparksShellBootValue(settings) == expected.View());
         Array<EngineSubsystemType> subsystems(scene.allocator);
-        REQUIRE(subsystems.TryPushBack({}) && sparks.AddEngineSubsystems(subsystems));
+        REQUIRE(subsystems.TryPushBack({}) && sparks.AddEngineSubsystems(subsystems, true));
         REQUIRE(subsystems.Size() == 3);
         CHECK(subsystems[1].key == ScriptGameSubsystem::Type().key);
         CHECK(subsystems[2].key == ScriptDebugSubsystem::Type().key);
+        // 둘째 플레이어부터는 디버거에 묶지 않는다.
+        subsystems.Clear();
+        REQUIRE(sparks.AddEngineSubsystems(subsystems, false) && subsystems.Size() == 1);
+        CHECK(subsystems[0].key == ScriptGameSubsystem::Type().key);
         settings.Release();
     }
 
@@ -170,7 +174,7 @@ TEST(ShellTryoutSparks_RunsWithoutScripts) {
         CHECK(probe.assignments == 0);
         CHECK(SparksShellBootValue(settings).IsEmpty());
         Array<EngineSubsystemType> subsystems(scene.allocator);
-        CHECK(sparks.AddEngineSubsystems(subsystems) && subsystems.IsEmpty());
+        CHECK(sparks.AddEngineSubsystems(subsystems, true) && subsystems.IsEmpty());
         settings.Release();
     };
 

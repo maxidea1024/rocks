@@ -37,8 +37,9 @@ struct OverflowBench {
             marker->SetShapedText("\xE2\x80\xA6", dot, dots, LineHeight, false));
     }
 
-    // text(LetterCount byte 이하)를 지정 폭 wrap에서 나눈다(배치 폭과 관계없이). 공백은 줄 끝에 걸치는
-    // 클러스터(whitespace·뒤 줄바꿈 기회)다. rightToLeft면 모든 클러스터가 RTL(bidi 1)인 단락이다.
+    // text(LetterCount byte 이하)를 지정 폭 wrap에서 나눈다(배치 폭과 관계없이). 공백은 줄 끝에
+    // 걸치는 클러스터(whitespace·뒤 줄바꿈 기회)다. rightToLeft면 모든 클러스터가 RTL(bidi 1)인
+    // 단락이다.
     bool BuildSpaced(StringView text, float wrap, TextOverflow overflow,
                      bool rightToLeft) noexcept {
         if (text.ByteCount() > LetterCount || !MakeMarker()) {
@@ -327,6 +328,28 @@ TEST(UiFramework_TextOverflowMultiLineEndMarksHiddenLines) {
     REQUIRE(end.OnPaint(paint, 0));
     CHECK(markerX(paint) < 0);
     CHECK(end.IsTruncated());
+}
+
+// 식별자 줄바꿈을 켜면 긴 이름이 단어 경계에서 나뉜다. 뒤에 바꾼 글자와 사본에도 듣는다.
+TEST(UiFramework_TextLabelIdentifierBreaks) {
+    constexpr float Wrap = 6 * Advance;
+    OverflowBench bench;
+    REQUIRE(bench.BuildSpaced("RockFace", Wrap, TextOverflow::MultiLineEnd, false));
+    REQUIRE(bench.label.Layout().Lines().Size() == 2);
+    CHECK(bench.label.Layout().Lines()[0].byteEnd == 6);
+
+    REQUIRE(bench.label.EnableIdentifierBreaks());
+    REQUIRE(bench.label.Layout().Lines().Size() == 2);
+    CHECK(bench.label.Layout().Lines()[0].byteEnd == 4);
+    REQUIRE(bench.BuildSpaced("SmLavaFall", Wrap, TextOverflow::MultiLineEnd, false));
+    REQUIRE(bench.label.Layout().Lines().Size() == 2);
+    CHECK(bench.label.Layout().Lines()[0].byteEnd == 6);
+
+    OverflowBench copy;
+    REQUIRE(bench.label.CopyParagraphTo(copy.label));
+    REQUIRE(copy.BuildSpaced("RockFace", Wrap, TextOverflow::MultiLineEnd, false));
+    REQUIRE(copy.label.Layout().Lines().Size() == 2);
+    CHECK(copy.label.Layout().Lines()[0].byteEnd == 4);
 }
 
 TEST(UiFramework_TextOverflowFullTextToolTipOnlyWhenTruncated) {

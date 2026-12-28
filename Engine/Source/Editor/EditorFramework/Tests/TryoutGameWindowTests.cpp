@@ -1,4 +1,5 @@
 #include "../Private/Tryout/TryoutGameWindow.h"
+#include "TryoutWindowTestSupport.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -19,6 +20,9 @@
 namespace tryout_game_window_tests_file {
 
 using namespace rocks;
+using namespace tryout_window_test;
+using editor::KeepTryoutWindowInside;
+using editor::PlaceNextTryoutWindow;
 using editor::PlaceTryoutWindow;
 using editor::TryoutGameWindow;
 using editor::TryoutPlaySettings;
@@ -26,140 +30,6 @@ using editor::TryoutWindowFrame;
 using editor::TryoutWindowPlacement;
 
 namespace {
-
-constexpr IntRect MonitorWorkArea{{0, 0}, {1920, 1040}};
-
-// 가짜 창이 부수어진 뒤에도 시험이 보는 기록이다.
-struct WindowRecord {
-    platform::WindowDesc desc{};
-    IntVec2 position{};
-    uint32 width = 0;
-    uint32 height = 0;
-    uint32 shows = 0;
-    uint32 resizes = 0;
-    float dpiScale = 1.0f;
-    // 보일 때 바뀌는 배율이다(0이면 그대로다).
-    float scaleWhenShown = 0.0f;
-    bool closeRequested = false;
-    bool maximized = false;
-    bool destroyed = false;
-};
-
-// 모니터 하나에 놓인 창이다. 크기를 바꾸면 다음 ConsumeResize가 알린다.
-class DesktopWindow final : public platform::Window {
-public:
-    explicit DesktopWindow(WindowRecord& record) noexcept : record_(record) {
-    }
-
-    ~DesktopWindow() noexcept override {
-        record_.destroyed = true;
-    }
-
-    void TakeEvents(input::InputQueue&) noexcept override {
-    }
-
-    bool IsCloseRequested() const noexcept override {
-        return record_.closeRequested;
-    }
-
-    void ClearCloseRequest() noexcept override {
-        record_.closeRequested = false;
-    }
-
-    uint32 Width() const noexcept override {
-        return record_.width;
-    }
-
-    uint32 Height() const noexcept override {
-        return record_.height;
-    }
-
-    bool ConsumeResize(uint32& width, uint32& height) noexcept override {
-        width = record_.width;
-        height = record_.height;
-        const bool changed = resized_;
-        resized_ = false;
-        return changed;
-    }
-
-    bool HasFocus() const noexcept override {
-        return true;
-    }
-
-    bool IsMinimized() const noexcept override {
-        return false;
-    }
-
-    bool IsMaximized() const noexcept override {
-        return record_.maximized;
-    }
-
-    platform::WindowFrame Frame() const noexcept override {
-        return record_.desc.frame;
-    }
-
-    platform::NativeWindowHandle NativeHandle() const noexcept override {
-        return {};
-    }
-
-    Result<void> SetTitle(StringView) noexcept override {
-        return Result<void>::Success();
-    }
-
-    float DpiScale() const noexcept override {
-        return record_.dpiScale;
-    }
-
-    Result<void> SetClientArea(const IntRect& area) noexcept override {
-        record_.position = area.min;
-        record_.width = static_cast<uint32>(area.max.x - area.min.x);
-        record_.height = static_cast<uint32>(area.max.y - area.min.y);
-        ++record_.resizes;
-        resized_ = true;
-        return Result<void>::Success();
-    }
-
-    void ShowAndActivate() noexcept override {
-        ++record_.shows;
-        if (record_.scaleWhenShown > 0.0f) {
-            // OS가 제안하는 크기는 창 전체를 배율만큼 늘린 것이다.
-            const float factor = record_.scaleWhenShown / record_.dpiScale;
-            record_.width = static_cast<uint32>(static_cast<float>(record_.width) * factor);
-            record_.height = static_cast<uint32>(static_cast<float>(record_.height) * factor);
-            record_.dpiScale = record_.scaleWhenShown;
-            resized_ = true;
-        }
-    }
-
-    Result<IntVec2> ClientToDesktop(IntVec2 point) const noexcept override {
-        return Result<IntVec2>::Success(
-            IntVec2{point.x + record_.position.x, point.y + record_.position.y});
-    }
-
-    Result<IntVec2> DesktopToClient(IntVec2 point) const noexcept override {
-        return Result<IntVec2>::Success(
-            IntVec2{point.x - record_.position.x, point.y - record_.position.y});
-    }
-
-    Result<IntRect> WorkAreaAt(IntVec2) const noexcept override {
-        return Result<IntRect>::Success(IntRect{{MonitorWorkArea.min.x - record_.position.x,
-                                                 MonitorWorkArea.min.y - record_.position.y},
-                                                {MonitorWorkArea.max.x - record_.position.x,
-                                                 MonitorWorkArea.max.y - record_.position.y}});
-    }
-
-    Result<void> SetOsFileDropHandler(OsFileDropHandler&&) noexcept override {
-        return Result<void>::Success();
-    }
-
-    Result<void> SetOsFileDragHandler(OsFileDragHandler&&) noexcept override {
-        return Result<void>::Success();
-    }
-
-private:
-    WindowRecord& record_;
-    bool resized_ = false;
-};
 
 // 셸 Tryout처럼 창 집합의 갱신과 listener를 게임 창에 넘기는 시험대다.
 // 직접 그린 제목 막대의 그림이다(UiCore/Styles/CoreIcons.h와 같은 경로). 엔진의 아이콘 폴더에
@@ -278,6 +148,50 @@ TEST(TryoutGameWindow_PlacesTheGameView) {
     place = PlaceTryoutWindow(settings, MonitorWorkArea, frame, true);
     CHECK(place.size == IntVec2(1440, 1000));
     CHECK(place.position.y == 35);
+}
+
+// 둘째 플레이어부터다: 앞 창의 오른쪽, 자리가 없으면 다음 줄, 아래에도 없으면 맨 윗줄이다.
+TEST(TryoutGameWindow_PlacesTheNextPlayerBeside) {
+    constexpr TryoutWindowFrame frame{.leading = {5, 35}, .trailing = {5, 5}};
+    constexpr IntVec2 size{640, 480};
+    // 앞 창이 없으면 작업 영역의 왼쪽 위다.
+    TryoutWindowPlacement place = PlaceNextTryoutWindow(size, {}, MonitorWorkArea, frame);
+    CHECK(place.size == size && place.position == IntVec2(5, 35));
+
+    // 창 둘레를 함께 세어 겹치지 않는다.
+    place = PlaceNextTryoutWindow(size, place, MonitorWorkArea, frame);
+    CHECK(place.size == size && place.position == IntVec2(655, 35));
+
+    // 650씩 셋은 1920을 넘는다.
+    place = PlaceNextTryoutWindow(size, place, MonitorWorkArea, frame);
+    CHECK(place.position == IntVec2(5, 35 + 520));
+    place = PlaceNextTryoutWindow(size, TryoutWindowPlacement{size, {655, 555}}, MonitorWorkArea,
+                                  frame);
+    CHECK(place.position == IntVec2(5, 35));
+
+    // 작업 영역 밖에 있던 창 옆이어도 안으로 들인다.
+    place = PlaceNextTryoutWindow(size, TryoutWindowPlacement{size, {-900, -200}}, MonitorWorkArea,
+                                  frame);
+    CHECK(place.position == IntVec2(5, 35));
+
+    // 0은 작업 영역의 4분의 3이고, 작업 영역보다 큰 창은 줄인다.
+    place = PlaceNextTryoutWindow({0, 5000}, {}, MonitorWorkArea, frame);
+    CHECK(place.size == IntVec2(1440, 1000));
+}
+
+// 기억한 자리에서 크기 설정이 커졌으면 창 전체가 화면 안에 들게 옮기고 줄인다.
+TEST(TryoutGameWindow_KeepsARememberedWindowInside) {
+    constexpr TryoutWindowFrame frame{.leading = {5, 35}, .trailing = {5, 5}};
+    const TryoutWindowPlacement fits{{640, 480}, {700, 300}};
+    TryoutWindowPlacement kept = KeepTryoutWindowInside(fits, MonitorWorkArea, frame);
+    CHECK(kept.size == fits.size && kept.position == fits.position);
+
+    kept = KeepTryoutWindowInside({{900, 480}, {1300, 0}}, MonitorWorkArea, frame);
+    CHECK(kept.size == IntVec2(900, 480));
+    CHECK(kept.position == IntVec2(1920 - 5 - 900, 35));
+
+    kept = KeepTryoutWindowInside({{4000, 480}, {1300, 300}}, MonitorWorkArea, frame);
+    CHECK(kept.size == IntVec2(1910, 480) && kept.position == IntVec2(5, 300));
 }
 
 TEST(TryoutGameWindow_ShowsAfterFittingTheGameView) {

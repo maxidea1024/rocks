@@ -78,7 +78,8 @@ private:
 
 bool LevelViewportPanel::ClickUntilPicked(const PanelSelfCheckContext& context, IntVec2 pixel,
                                           ObjectHandle wanted) noexcept {
-    const WorldDocument* document = session_.Document();
+    // 조종을 놓은 동안에는 게임 World의 선택이다.
+    const WorldDocument* document = worldSource_->Document();
     if (document == nullptr) {
         return false;
     }
@@ -99,6 +100,18 @@ bool LevelViewportPanel::ClickUntilPicked(const PanelSelfCheckContext& context, 
 
         picked = selection.Count() == 1 && selection.Contains(wanted);
         if (!picked && deadline.Passed()) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool LevelViewportPanel::DrawUntilPickApplied(const PanelSelfCheckContext& context,
+                                              uint64 target) noexcept {
+    const PickCheckDeadline deadline;
+    while (picking_.AppliedResults() < target) {
+        if (deadline.Passed() || !context.drawFrames.Execute()) {
             return false;
         }
     }
@@ -127,14 +140,7 @@ bool LevelViewportPanel::CheckPicking(const PanelSelfCheckContext& context) noex
     // 넣은 요청의 결과가 모두 적용될 때까지 셸 프레임을 돌린다. 상한은 기다림마다 새로 잰다(앞
     // 단계가 느려도 뒤 단계의 시간이 줄지 않게).
     const auto drawUntilApplied = [this, &context](uint64 target) noexcept {
-        const PickCheckDeadline deadline;
-        while (picking_.AppliedResults() < target) {
-            if (deadline.Passed() || !context.drawFrames.Execute()) {
-                return false;
-            }
-        }
-
-        return true;
+        return DrawUntilPickApplied(context, target);
     };
     const auto click = [this, &drawUntilApplied](IntVec2 pixel) noexcept {
         const uint64 target = picking_.AppliedResults() + 1;

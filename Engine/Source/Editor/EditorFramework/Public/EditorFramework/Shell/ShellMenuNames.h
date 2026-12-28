@@ -32,6 +32,16 @@ inline constexpr StringView ShellHelpMenuName = "Shell.MainMenu.Help";
 inline constexpr StringView ShellHelpBarEntry = "Help";
 // File › Recent Projects 하위 메뉴다(30.4절 8 ST7c3).
 inline constexpr StringView ShellRecentProjectsMenuName = "Shell.MainMenu.File.RecentProjects";
+// Home 탭이 앞일 때의 막대와 메뉴다(43.4.4절 STD394 — UE HomeScreen.MainMenu). File·Edit에는 레벨
+// 항목이 없고 프로젝트·끝내기·설정 묶음은 주 메뉴와 이름이 같다. Help는 ShellHelpMenuName을 함께
+// 쓴다. 레벨이 필요 없는 기능만 항목을 더한다.
+//
+// 사용 예(설정 화면 모듈 — Edit의 Configuration 묶음):
+//   (void)shell->Menus().AddEntry(owner, ShellHomeEditMenuName, ShellEditConfigurationSection,
+//                                 {.kind = MenuEntryKind::Action, .name = "MyPanel", ...});
+inline constexpr StringView ShellHomeMenuName = "Shell.HomeMenu";
+inline constexpr StringView ShellHomeFileMenuName = "Shell.HomeMenu.File";
+inline constexpr StringView ShellHomeEditMenuName = "Shell.HomeMenu.Edit";
 // 셸 묶음 이름이다(자리 대상).
 inline constexpr StringView ShellFileProjectSection = "FileProject";
 inline constexpr StringView ShellFileLevelSection = "FileLevel";
@@ -87,9 +97,11 @@ inline constexpr StringView ShellToolBarModesEntry = "EditorModes";
 inline constexpr StringView ShellToolBarPlayOptionsEntry = "PlayOptions";
 inline constexpr StringView ShellPlayOptionsMenuName = "Shell.MainToolBar.PlayOptions";
 inline constexpr StringView ShellPlayOptionsModesSection = "Modes";
+inline constexpr StringView ShellPlayOptionsPlayersSection = "Multiplayer";
 inline constexpr StringView ShellPlayOptionsTipSection = "Tip";
 inline constexpr StringView ShellPlayOptionsSelectedViewportEntry = "SelectedViewport";
 inline constexpr StringView ShellPlayOptionsNewWindowEntry = "NewWindow";
+inline constexpr StringView ShellPlayOptionsSimulateEntry = "Simulate";
 inline constexpr StringView ShellToolBarSparksEntry = "OpenSparks";
 // Tryout 동안 레벨 viewport 툴바의 Settings 콤보가 여는 메뉴와 첫 묶음이다(Docs/Design/RocksStrata
 // 53.5d절 — UE CreatePIESettingsSubmenu). LevelEditor가 등록하고 기능 모듈이 묶음을 더한다(음량 —

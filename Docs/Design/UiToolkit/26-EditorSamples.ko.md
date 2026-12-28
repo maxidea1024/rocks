@@ -35,6 +35,7 @@
 - 끌기: 손잡이 위 누름(왼쪽 버튼)에서 capture, 이동마다 손잡이 가운데와 포인터 차이를 delta로 앞 칸과 뒤 칸에 나눈다 — 크기 조절 모드 `FixedPosition`(바로 뒤 조절 가능 칸, 기본)·`FixedSize`(마지막 조절 가능 칸)·`Fill`(뒤 조절 가능 칸 모두에 나눔), 최소에 막힌 몫은 다른 칸으로 다시 나눈다(UE `HandleResizingDelta` 686–831행). 끝나면 크기 조절 끝 콜백. 끌기 기준은 **배치된 크기**다(UE와 같다 — 저장된 비율은 끌기가 일어난 칸만 새 값이 된다).
 - UE보다 낫게: UE `ClampChild`(858–864행)는 최소 칸 길이(`MinimumSlotHeight` 20)를 둘째 줄이 덮어써 무시한다 — Rocks는 max(최소 칸 길이, 칸 최소)로 자른다.
 - 손잡이: 두께 5(`SplitterHandleSize`), 판정 두께 5, 최소 칸 길이 20, 커서 ResizeLeftRight·ResizeUpDown(조절 가능한 손잡이 위·끄는 중). 그리기는 자식 위에 손잡이 brush — 보통 Background, 올림·끄는 중 Secondary(UE "Splitter" 651–654행 — UE 그리기 코드가 두 brush의 색을 엇갈려 곱하는 것은 따라 하지 않는다, 스타일 값 그대로 보통·올림). 스타일 `SplitterStyle`(보통·올림 brush, 두께) 키 "Splitter"와 "SplitterPanel"(Panel·(96,96,96)).
+- 가로 막대는 폭에 맞춘 높이를 잰다(`MeasureForWidth`). 배치와 같은 규칙으로 나눈 칸 폭에서 자식을 다시 재므로, 칸 안에서 줄을 바꾸는 글만큼 높아진다. 세로 막대는 원하는 크기 그대로다.
 - 두 번 누르기 최대 크기(UE `OnGetMaxSlotSize`)는 묶였을 때만 — 손잡이 앞 칸을 그 크기로 맞춘다.
 - 끌기 끝은 놓기·취소(Cancel)·capture 잃음 모두 같은 길이다(`EndResize` — 끝 콜백 한 번, 취소도 capture를 놓는다). 놓으면 그 자리의 손잡이로 올림 표시를 다시 정하고, 취소는 지운다. capture 잃음은 올림 표시를 그대로 둔다(포인터가 아직 그 자리일 수 있다 — 다음 이동이 정한다, R17).
 - **독립 모드 `SplitterResizeMode::Independent`**(Rocks 확장 — UE `ESplitterResizeMode`는 FixedPosition·FixedSize·Fill뿐, 사용자 브랜치 2026-12-03·병합 검증 2026-12-04): 크기 콜백이 있는 내용 크기 칸만 자기 끝 손잡이를 갖고(마지막 칸 포함), 끌면 그 칸 길이만 콜백으로 바뀌고 뒤 칸들은 너비 그대로 옮겨 간다(전체 길이가 바뀐다). 비율 칸·콜백 없는 칸·접힌 칸은 손잡이가 없다. 쓰는 곳은 열 머리의 수동 너비 열(26.5절 — 표 열 끝을 끌어 그 열만 넓히는 일반 표 편집기 동작, UE `SHeaderRow`가 Fill로 앞뒤 열을 함께 바꾸는 한계를 고침). 손잡이 위치와 다음 칸 시작은 같은 픽셀 맞춤 길이(`SnappedSlotSpan`)를 쓴다. 시험 `UiFramework_SplitterIndependentResizesOnlyItsOwnSlot`.
@@ -69,6 +70,7 @@
 ### 26.8 제자리 이름 편집(`InlineEditableText` — UE `SInlineEditableTextBlock`, UW4w7)
 
 - 보통은 글자 레이블(세로 가운데), 편집 중에는 한 줄 `EditableTextBox`(초점 받을 때 전체 선택)로 바뀐다. 편집기의 Esc 되돌림은 끄고 Esc를 이 요소가 받는다(UE는 Esc가 초점을 지워 `OnCleared` 확정이 된다 — 한 번에 취소).
+- `multiLine`을 켜면 레이블이 받은 자리 전체를 쓰고 위에서 시작한다(에셋 타일의 이름). 줄바꿈과 넘침은 레이블에 정한다. 편집 상자는 그때도 한 줄이고 자리의 맨 위에 놓인다. 끄면(기본) 위와 같다.
 - 선택 질의(`isSelected`)를 묶으면 선택을 행이 관리한다 — 이 요소는 초점을 받지 않는다(UE `SupportsKeyboardFocus`). 행은 F2 명령에서 `EnterEditingMode(user)`를 부른다.
 - 편집 시작(UE 306–386행):
   - F2: 이 요소에 초점이 있을 때.

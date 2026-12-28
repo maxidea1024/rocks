@@ -140,6 +140,11 @@ public:
     // 후보·고르기부터 쓴다). 문맥의 세션·브라우저 연결은 보기보다 오래 산다.
     void SetAssetContext(InspectorAssetContext context) noexcept;
 
+    // 도는 게임의 값을 따라가게 다음 프레임에 다시 읽는다(Docs/Design/RocksStrata 54.4절 — 게임
+    // 프레임마다 부른다). 읽는 데 오래 걸리는 대상이면 그 시간에 맞춰 건너뛰어 화면이 느려지지
+    // 않는다. 숨은 탭은 다시 보일 때 읽는다.
+    void FollowLiveValues() noexcept;
+
     // 밀린 다시 읽기를 지금 한다(시험·self-test가 프레임 없이 확인할 때).
     void FlushPending() noexcept;
 
@@ -206,6 +211,8 @@ private:
     // 대상이 없을 때의 안내 글이다(Initialize가 정한다).
     Optional<TextLiteral> emptyText_;
     bool rereadPending_ = false;
+    // 이 시각(platform::MonotonicTicks)이 지나야 FollowLiveValues가 다시 읽는다.
+    uint64 nextLiveReread_ = 0;
     bool initialized_ = false;
     bool locked_ = false;
 };

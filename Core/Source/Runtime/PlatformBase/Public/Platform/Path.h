@@ -25,13 +25,15 @@ ROCKS_PLATFORMBASE_API char NativePathSeparator() noexcept;
 // - UserData: 사용자별 앱 설정·저장 데이터(Windows Roaming AppData, macOS Library/Application
 // Support)
 // - UserCache: 지워져도 다시 만들 수 있는 캐시(Windows Local AppData, macOS Library/Caches)
+// - Documents: 사용자가 직접 여는 문서를 두는 디렉터리(Windows Documents, macOS ~/Documents)
 enum class StandardDirectory : uint8 {
     Executable,
     Working,
     Temporary,
     Home,
     UserData,
-    UserCache
+    UserCache,
+    Documents
 };
 
 // kind의 경로를 UTF-8로 buffer에 쓰고 길이를 bytes에 둔다(NUL 포함하지 않음, buffer에는 NUL도
@@ -40,7 +42,7 @@ enum class StandardDirectory : uint8 {
 // 디렉터리를 만들지 않는다. 필요하면 MakeDirectoryTree로 만든다.
 // Android: UserData·UserCache는 RegisterApplicationDirectories로 등록한 값이며 등록 전에는
 // NotFound다. Temporary는 등록된 cache, 없으면 TMPDIR·/data/local/tmp, Home은 등록된 data, 없으면
-// HOME이다.
+// HOME이다. Documents는 없다(NotFound).
 ROCKS_PLATFORMBASE_API FileStatus GetStandardDirectory(StandardDirectory kind, char* buffer,
                                                        usize capacity, usize& bytes) noexcept;
 

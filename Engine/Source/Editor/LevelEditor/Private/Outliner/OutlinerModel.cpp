@@ -88,7 +88,8 @@ Result<void> OutlinerModel::AddFolder(const LevelFolder& folder) noexcept {
     return items_.TryPushBack(Move(item));
 }
 
-Result<void> OutlinerModel::AddActor(World& world, ObjectHandle actor) noexcept {
+Result<void> OutlinerModel::AddActor(World& world, ObjectHandle actor,
+                                     const World* editWorld) noexcept {
     auto borrowed = world.Resolve<Actor>(actor);
     if (!borrowed) {
         return Result<void>::Success();
@@ -126,6 +127,11 @@ Result<void> OutlinerModel::AddActor(World& world, ObjectHandle actor) noexcept 
     item.hidden = object.IsTemporarilyHiddenInEditor();
     item.folder = object.FolderId();
     item.labelEmpty = label.IsEmpty();
+    if (editWorld != nullptr) {
+        const Guid entity = object.GetEntityGuid();
+        item.gameOnly = entity == Guid{} || editWorld->FindActorByEntityId(entity).IsNull();
+    }
+
     if (auto named = item.label.TryAssign(item.labelEmpty ? item.type.View() : label); !named) {
         return named;
     }
@@ -142,8 +148,8 @@ Result<void> OutlinerModel::AddActor(World& world, ObjectHandle actor) noexcept 
     return items_.TryPushBack(Move(item));
 }
 
-Result<void> OutlinerModel::Rebuild(World& world, ObjectHandle level,
-                                    StringView levelName) noexcept {
+Result<void> OutlinerModel::Rebuild(World& world, ObjectHandle level, StringView levelName,
+                                    const World* editWorld) noexcept {
     Clear();
     // 레벨이 없으면 폴더도 없다. 폴더가 먼저라 Actor 키가 폴더 키를 비킨다.
     Result<void> failure = level.IsNull() ? Result<void>::Success() : folders_.Read(world, level);
@@ -153,6 +159,8 @@ Result<void> OutlinerModel::Rebuild(World& world, ObjectHandle level,
         }
     }
 
+    // 레벨 없이 부르면 보일 Actor도 없다.
+    const bool allLevels = !level.IsNull() && OutlinerActions::ShowsAllLevels(world);
     world.ForEachActor([&](ObjectHandle actor) noexcept {
         if (!failure || world.IsPendingDestroy(actor)) {
             return;
@@ -164,12 +172,12 @@ Result<void> OutlinerModel::Rebuild(World& world, ObjectHandle level,
         }
 
         auto resolved = borrowed.Value().Get();
-        if (!resolved || resolved.Value()->GetLevel() != level ||
+        if (!resolved || (!allLevels && resolved.Value()->GetLevel() != level) ||
             OutlinerActions::IsHiddenActor(world, actor)) {
             return;
         }
 
-        failure = AddActor(world, actor);
+        failure = AddActor(world, actor, editWorld);
     });
     if (!failure) {
         Clear();

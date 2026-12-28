@@ -24,6 +24,8 @@
 #include <Core/Text/String.h>
 #include <EditorBackend/AssetEditing/AssetOperationReport.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorBackend/Commands/EditCommands.h>
+#include <EditorBackend/Selection/SelectionSet.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorBackend/WorldEditing/WorldCommands.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
@@ -31,6 +33,8 @@
 #include <Engine/Engine.h>
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <EngineAssets/EngineAssetsSubsystem.h>
+#include <Gameplay/Controller.generated.h>
+#include <Gameplay/Controller.h>
 #include <Gameplay/GameState.generated.h>
 #include <Gameplay/GameState.h>
 #include <Gameplay/GameplayWorldSubsystem.h>
@@ -109,7 +113,19 @@ constexpr StringView TryoutUiFileName = "TryoutGameUi.ppm";
 // 시작 테두리와 마우스 안내 글이 보이는 창이다(눈으로 본다).
 constexpr StringView TryoutStartFileName = "TryoutStart.ppm";
 constexpr StringView TryoutMouseHintFileName = "TryoutMouseHint.ppm";
+constexpr StringView TryoutPanelsFileName = "TryoutPanels.ppm";
+constexpr StringView TryoutEjectedFileName = "TryoutEjected.ppm";
+constexpr StringView TryoutSimulateFileName = "TryoutSimulate.ppm";
+// 게임이 만든 Actor의 이름이다(Outliner가 다른 색으로 보인다).
+constexpr StringView TryoutSpawnedLabel = "Spawned By Game";
+constexpr StringView TryoutEditedLabel = "Edited In Tryout";
+// Outliner가 새 Actor를 모아서 반영할 때까지 도는 프레임 수다.
+constexpr uint32 TryoutPanelFrames = 30;
 constexpr StringView TryoutNewWindowFileName = "TryoutNewWindow.ppm";
+// 함께 띄우는 플레이어 수와 그 창의 갈무리다.
+constexpr int32 TryoutSeveralPlayers = 3;
+constexpr StringView TryoutPlayerFileNames[] = {"TryoutPlayer0.ppm", "TryoutPlayer1.ppm",
+                                                "TryoutPlayer2.ppm"};
 // 안내 글이 다 나타났다고 보는 진하기와 기다릴 시간이다. 나타났다 사라지는 6.5초를 넘는다.
 constexpr float TryoutMouseHintShownAlpha = 0.9f;
 // 실패로 보는 상한이다. 바쁜 컴퓨터는 한 프레임에 몇 초가 걸린다.
@@ -358,7 +374,7 @@ bool SpawnTryoutActor(EditorLevelSession& level, uint64& requestId) noexcept {
 }
 
 // Tryout 설정 문맥 검사다(39장 STD218·ES4b): Tryout Engine 문맥은 셸 문맥과 다른 Tryout 문맥이고,
-// EngineAssets가 에디터 에셋 원천으로 읽는다. 셸 문맥에만 미리보기 언어(설정 struct 필드의 콘솔
+// EngineAssets가 에디터 에셋 소스로 읽는다. 셸 문맥에만 미리보기 언어(설정 struct 필드의 콘솔
 // 이름 — Localization 8.4절 LZ5e2)를 넣고 Tryout 프레임(Tick)을 직접 돌린 뒤 셸 문맥은 셸 값이고
 // Tryout 문맥은 쓰기 전 값 그대로다(Tryout 문맥에 그 설정이 없으면 빈 값 그대로). 프로젝트 파일이
 // 미리보기 언어를 정했을 수 있으므로 쓰기 전 값과 비교한다.
@@ -527,9 +543,9 @@ World* TryoutGameWorld(ShellTryout& tryout) noexcept {
     return engine != nullptr && engine->WorldCount() > 0 ? engine->WorldAt(0) : nullptr;
 }
 
-// 게임 화면이 장면의 메시를 모두 그리고 로드가 남지 않을 때까지 셸 프레임을 돈다. 세션이 끝나거나
-// 상한을 넘거나 장면이 비어 있으면 거짓이다.
-bool StepUntilTryoutViewReady(ui::UiWindowSet& windows, ShellTryout& tryout,
+// player의 게임 화면이 장면의 메시를 모두 그리고 로드가 남지 않을 때까지 셸 프레임을 돈다. 세션이
+// 끝나거나 상한을 넘거나 장면이 비어 있으면 거짓이다.
+bool StepUntilTryoutViewReady(ui::UiWindowSet& windows, TryoutPlayer& player,
                               const ShellSceneRendering& scenes) noexcept {
     const uint64 frequency = platform::MonotonicTickFrequency();
     const uint64 start = platform::MonotonicTicks();
@@ -540,8 +556,11 @@ bool StepUntilTryoutViewReady(ui::UiWindowSet& windows, ShellTryout& tryout,
             return false;
         }
 
-        const TryoutGameScreen* screen = tryout.Screen();
-        const World* world = TryoutGameWorld(tryout);
+        const TryoutGameScreen* screen = player.Screen();
+        const Engine* engine =
+            player.Session() != nullptr ? player.Session()->GetEngine() : nullptr;
+        const World* world =
+            engine != nullptr && engine->WorldCount() > 0 ? engine->WorldAt(0) : nullptr;
         const auto* loader =
             world != nullptr ? world->GetSubsystem<ComponentAssetLoader>() : nullptr;
         if (screen == nullptr || screen->View() == nullptr || loader == nullptr) {
@@ -568,6 +587,12 @@ bool StepUntilTryoutViewReady(ui::UiWindowSet& windows, ShellTryout& tryout,
     }
 
     return false;
+}
+
+// 주 플레이어의 화면을 기다린다.
+bool StepUntilTryoutViewReady(ui::UiWindowSet& windows, ShellTryout& tryout,
+                              const ShellSceneRendering& scenes) noexcept {
+    return StepUntilTryoutViewReady(windows, tryout.Players().Primary(), scenes);
 }
 
 // 픽셀 절반 이상이 검지 않은지다(rgba는 픽셀마다 4 byte).
@@ -769,6 +794,258 @@ void CheckTryoutGameUi(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
         [world](Engine&) noexcept { FlushDebugStrings(*world); }));
 }
 
+// Outliner와 Inspector가 게임 World를 보이는지 본다(54.4절). 게임이 Actor를 만들면 그것을 골라
+// 갈무리한다.
+// 편집 이름과 되돌리기다(54.4절): 게임 World의 Actor는 편집 World의 짝과 이름이 같고, 창의 Ctrl+Z는
+// 게임 World의 값만 되돌린다.
+void CheckTryoutUndo(Allocator& allocator, ui::Application& app, ShellTryout& tryout,
+                     ObjectHandle spawned, const auto& expect) noexcept {
+    EditorWorldView& view = tryout.PanelWorld();
+    World& game = *view.GetWorld();
+    World* const edit = view.EditorSource().GetWorld();
+    WorldDocument* const document = view.EditorSource().Document();
+    if (!expect(edit != nullptr && document != nullptr, "the edited level is still open")) {
+        return;
+    }
+
+    usize named = 0;
+    bool same = true;
+    edit->ForEachActor([&](ObjectHandle actor) noexcept {
+        const ObjectHandle counterpart = game.FindActorByEntityId(edit->GetEntityId(actor));
+        auto source = edit->Resolve<Actor>(actor);
+        auto target = game.Resolve<Actor>(counterpart);
+        if (!source || !target) {
+            return;
+        }
+
+        auto original = source.Value().Get();
+        auto copy = target.Value().Get();
+        if (original && copy && !original.Value()->Label().IsEmpty()) {
+            ++named;
+            same = same && copy.Value()->Label() == original.Value()->Label();
+        }
+    });
+    expect(named > 0 && same, "the actors of the running game keep their editor names");
+
+    PropertyPathBuffer path;
+    FieldValue value(allocator);
+    value.kind = ValueKind::Utf8String;
+    const ObjectHandle targets[] = {spawned};
+    CommandHeader header;
+    header.document = view.Document()->Id();
+    const uint64 revision = document->Revision();
+    const auto labeled = [&](StringView label) noexcept {
+        auto equal = game.With<Actor>(
+            spawned, [label](Actor& actor) noexcept { return actor.Label() == label; });
+        return equal && equal.Value();
+    };
+    expect(ParsePropertyPath(game.Objects(), game.Access(), spawned, Actor::LabelFieldName, path) &&
+               value.string.TryAssign(TryoutEditedLabel) &&
+               view.Commands().SetProperty(header, targets, path.View(), value).IsSuccess() &&
+               labeled(TryoutEditedLabel),
+           "a value of the running game can be edited");
+    // 게임 화면이 초점이면 키는 게임의 것이다.
+    (void)app.SetFocus(0, SharedPtr<ui::Element>{});
+    (void)app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftControl));
+    (void)app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Z));
+    (void)app.RouteKey(0, input::InputEvent::KeyUp(input::Key::Z));
+    (void)app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftControl));
+    expect(labeled(TryoutSpawnedLabel) && document->Revision() == revision,
+           "Ctrl+Z undoes the edit of the running game and leaves the edited level alone");
+}
+
+void CheckTryoutPanels(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
+                       ShellTryout& tryout, const auto& expect) noexcept {
+    EditorWorldView& view = tryout.PanelWorld();
+    World* world = TryoutGameWorld(tryout);
+    if (!expect(world != nullptr && view.ShowsTryout() && view.GetWorld() == world &&
+                    view.Document() != nullptr,
+                "the editor panels show the world of the running game")) {
+        return;
+    }
+
+    ObjectHandle spawned{};
+    (void)tryout.RunInSession(
+        Delegate<void(Engine&)>::CreateLambda([world, &spawned](Engine&) noexcept {
+            auto actor = world->SpawnActor<Actor>();
+            if (actor && world->With<Actor>(actor.Value(), [](Actor& value) noexcept {
+                    return value.SetLabel(TryoutSpawnedLabel);
+                })) {
+                spawned = actor.Value();
+            }
+        }));
+    if (!expect(!spawned.IsNull(), "the running game spawns an actor")) {
+        return;
+    }
+
+    CommandHeader header;
+    header.document = view.Document()->Id();
+    const ObjectHandle handles[] = {spawned};
+    expect(view.Commands()
+               .Select(header, SelectionEdit{.mode = SelectionMode::Replace, .handles = handles})
+               .IsSuccess(),
+           "an actor of the running game can be selected");
+    expect(!view.StructureCommands().DestroyObjects(header, handles).IsSuccess() &&
+               !world->IsPendingDestroy(spawned),
+           "the editor cannot delete an actor of the running game");
+    bool stepped = true;
+    for (uint32 frame = 0; frame < TryoutPanelFrames; ++frame) {
+        stepped = stepped && StepTryoutFrame(windows);
+    }
+
+    ShellImage image(allocator);
+    expect(stepped && CaptureShellWindow(windows, primary, image) &&
+               WriteShellCapture(allocator, image, TryoutPanelsFileName),
+           "the window with the panels of the running game is captured");
+    CheckTryoutUndo(allocator, primary.App(), tryout, spawned, expect);
+    // 게임이 지우면 선택에서 빠진다.
+    (void)tryout.RunInSession(Delegate<void(Engine&)>::CreateLambda(
+        [world, spawned](Engine&) noexcept { (void)world->DestroyActor(spawned); }));
+    expect(StepTryoutFrames(windows) && view.Document() != nullptr &&
+               view.Document()->Selection().Count() == 0,
+           "an actor the game destroyed leaves the selection");
+}
+
+// 조종 놓기와 잡기다(54.5절): F8로 놓으면 레벨 viewport가 게임 World를 편집 화면으로 보이고 편집
+// World에서 고른 Actor의 짝이 골라진다. 다시 누르면 게임 화면이 돌아오고 선택이 빈다.
+void CheckTryoutEject(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
+                      ShellTryout& tryout, ShellSceneRendering& scenes,
+                      const auto& expect) noexcept {
+    EditorWorldView& view = tryout.PanelWorld();
+    World* const world = TryoutGameWorld(tryout);
+    EditorWorldSource& editor = view.EditorSource();
+    World* const edit = editor.GetWorld();
+    if (!expect(world != nullptr && edit != nullptr && view.Document() != nullptr,
+                "both worlds are open before ejecting")) {
+        return;
+    }
+
+    // 두 World에 모두 있는 Actor 하나를 편집 World에서 고른다.
+    ObjectHandle picked{};
+    Guid entity;
+    edit->ForEachActor([&](ObjectHandle actor) noexcept {
+        const Guid id = edit->GetEntityId(actor);
+        const ObjectHandle counterpart = world->FindActorByEntityId(id);
+        if (picked.IsNull() && editor.Document()->IsSelectable(actor) && !counterpart.IsNull() &&
+            view.Document()->IsSelectable(counterpart)) {
+            picked = actor;
+            entity = id;
+        }
+    });
+    CommandHeader header;
+    header.document = editor.Document()->Id();
+    const ObjectHandle handles[] = {picked};
+    expect(!picked.IsNull() && editor.Commands()
+                                   .Select(header, SelectionEdit{.mode = SelectionMode::Replace,
+                                                                 .handles = handles})
+                                   .IsSuccess(),
+           "an actor of the edited level is selected before ejecting");
+
+    const SharedPtr<const ui::CommandList> commands = tryout.CommandList();
+    expect(commands->IsEnabled(PlayWorldPossessEjectCommand) &&
+               commands->LabelOf(PlayWorldPossessEjectCommand).SourcePattern() == "Eject",
+           "the tool bar offers to eject the player");
+    ui::Application& app = primary.App();
+    const bool pressed = PressTryoutKey(app, PlayWorldPossessEjectChord.key, false);
+    bool stepped = StepTryoutFrames(windows);
+    const TryoutGameScreen* screen = tryout.Screen();
+    if (!expect(pressed && stepped && tryout.IsEjected() && screen != nullptr &&
+                    ui::Application::Find(*screen->View()) == nullptr &&
+                    scenes.Views().ViewCount(*world) == 2 && scenes.Views().ViewCount(*edit) == 0,
+                "F8 shows the game world in the level viewport")) {
+        return;
+    }
+
+    const Span<const ObjectHandle> selected = view.Document()->Selection().Elements();
+    expect(selected.Size() == 1 && world->GetEntityId(selected[0]) == entity,
+           "ejecting selects the counterpart of the selected actor");
+    expect(commands->LabelOf(PlayWorldPossessEjectCommand).SourcePattern() == "Possess",
+           "the tool bar offers to possess the player");
+    const double ejectedAt = world->Clock().GameTimeSeconds();
+    for (uint32 frame = 0; frame < TryoutPanelFrames; ++frame) {
+        stepped = stepped && StepTryoutFrame(windows);
+    }
+
+    expect(stepped && world->Clock().GameTimeSeconds() > ejectedAt,
+           "the game keeps running after ejecting");
+    ShellImage image(allocator);
+    expect(CaptureShellWindow(windows, primary, image) &&
+               WriteShellCapture(allocator, image, TryoutEjectedFileName),
+           "the window with the ejected view is captured");
+
+    expect(PressTryoutKey(app, PlayWorldPossessEjectChord.key, false) &&
+               StepTryoutFrames(windows) && !tryout.IsEjected() && tryout.Screen() != nullptr &&
+               ui::Application::Find(*tryout.Screen()->View()) == &app &&
+               scenes.Views().ViewCount(*edit) == 1 && view.Document()->Selection().Count() == 0,
+           "F8 again gives the game view back");
+    expect(StepUntilTryoutViewReady(windows, tryout, scenes), "the game view draws again");
+    // 놓은 채 끝나는 길은 뒤이은 Stop이 지난다.
+    expect(PressTryoutKey(app, PlayWorldPossessEjectChord.key, false) &&
+               StepTryoutFrames(windows) && tryout.IsEjected(),
+           "the player can be ejected twice");
+}
+
+// 첫 플레이어에게 폰이 있는지다.
+bool TryoutPlayerHasPawn(World& world) noexcept {
+    const auto* gameplay = world.GetSubsystem<GameplayWorldSubsystem>();
+    if (gameplay == nullptr || gameplay->Controllers().Size() == 0) {
+        return false;
+    }
+
+    auto pawn = world.With<Controller>(gameplay->Controllers()[0], [](Controller& value) noexcept {
+        return !value.PawnHandle().IsNull();
+    });
+    return pawn && pawn.Value();
+}
+
+// Simulate다(54.6절): Alt+S가 조종을 놓은 화면으로 시작하고 플레이어는 폰이 없다. F8로 처음 잡을 때
+// 폰이 생긴다.
+void CheckTryoutSimulate(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
+                         ShellTryout& tryout, ShellSceneRendering& scenes,
+                         const Delegate<bool()>& checkEjected, const auto& expect) noexcept {
+    const SharedPtr<const ui::CommandList> commands = tryout.CommandList();
+    expect(commands->IsVisible(PlayWorldSimulateCommand) &&
+               commands->IsEnabled(PlayWorldSimulateCommand),
+           "the tool bar offers Simulate when nothing runs");
+    ui::Application& app = primary.App();
+    const bool pressed = PressTryoutKey(app, PlayWorldSimulateChord.key, true);
+    bool stepped = StepTryoutFrames(windows);
+    World* const world = TryoutGameWorld(tryout);
+    if (expect(pressed && stepped && world != nullptr && tryout.IsEjected() &&
+                   scenes.Views().ViewCount(*world) == 2,
+               "Alt+S starts with the ejected view")) {
+        expect(!TryoutPlayerHasPawn(*world), "the simulated player only spectates");
+        expect(!commands->IsVisible(PlayWorldSimulateCommand) &&
+                   !commands->IsEnabled(PlayWorldSimulateCommand),
+               "Simulate is off while the player is ejected");
+        const double startedAt = world->Clock().GameTimeSeconds();
+        for (uint32 frame = 0; frame < TryoutPanelFrames; ++frame) {
+            stepped = stepped && StepTryoutFrame(windows);
+        }
+
+        ShellImage image(allocator);
+        expect(stepped && world->Clock().GameTimeSeconds() > startedAt &&
+                   CaptureShellWindow(windows, primary, image) &&
+                   WriteShellCapture(allocator, image, TryoutSimulateFileName),
+               "the window with the simulated level is captured");
+        expect(checkEjected.Execute(), "the ejected level viewport edits the running game");
+        expect(PressTryoutKey(app, PlayWorldPossessEjectChord.key, false) &&
+                   StepTryoutFrames(windows) && !tryout.IsEjected() && TryoutPlayerHasPawn(*world),
+               "possessing for the first time gives the player a pawn");
+        // 도는 중의 Alt+S는 조종 놓기다.
+        expect(commands->Execute(PlayWorldSimulateCommand) && StepTryoutFrames(windows) &&
+                   tryout.IsEjected() && TryoutPlayerHasPawn(*world),
+               "Simulate ejects the player of a running session");
+        // 놓은 동안의 Play는 다시 잡는다(세션을 새로 시작하지 않는다).
+        expect(commands->Execute(PlayWorldPlayCommand) && StepTryoutFrames(windows) &&
+                   !tryout.IsEjected() && TryoutGameWorld(tryout) == world,
+               "Play possesses the player of an ejected session");
+    }
+
+    tryout.RequestStop();
+    expect(StepTryoutFrames(windows) && !tryout.HasSession(), "the simulation stops");
+}
+
 // 시작 테두리와 마우스 안내 글이다(53.5b절). 안내 글은 시작한 뒤 1.5초에 걸쳐 나타난다.
 void CheckTryoutStart(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
                       ShellTryout& tryout, const auto& expect) noexcept {
@@ -815,6 +1092,8 @@ void CheckTryoutNewWindow(Allocator& allocator, ui::UiWindowSet& windows, ui::Ui
         expect(screen->View()->PixelSize() == tryout.GameWindow().RequestedSize(),
                "the game view of the new window has the size from the settings");
         expect(screen->MouseHint() == nullptr, "the new window has no mouse hint");
+        expect(!commands->IsEnabled(PlayWorldPossessEjectCommand),
+               "the player cannot be ejected from its own window");
         const bool ready = StepUntilTryoutViewReady(windows, tryout, scenes);
         ShellImage image(allocator);
         expect(ready && CaptureShellWindow(windows, *window, image) &&
@@ -838,6 +1117,93 @@ void CheckTryoutNewWindow(Allocator& allocator, ui::UiWindowSet& windows, ui::Ui
         (void)StepTryoutFrames(windows);
     }
 
+    tryout.SetPlayMode(before);
+}
+
+// 플레이어 여럿이다(57.4절): 저마다 자기 창에 게임을 그리고, 창이 겹치지 않으며, 함께 멈추고, 한
+// 창을 닫으면 모두 끝난다.
+void CheckTryoutPlayers(Allocator& allocator, ui::UiWindowSet& windows, ShellTryout& tryout,
+                        ShellSceneRendering& scenes, const auto& expect) noexcept {
+    const TryoutPlayMode before = tryout.PlayMode();
+    const int32 playersBefore = tryout.NumberOfPlayers();
+    TryoutPlayers& players = tryout.Players();
+    tryout.SetNumberOfPlayers(TryoutSeveralPlayers);
+    tryout.PlayIn(TryoutPlayMode::NewWindow);
+    bool opened = StepTryoutFrames(windows) && players.Count() == TryoutSeveralPlayers;
+    for (int32 index = 0; opened && index < players.Count(); ++index) {
+        opened = players.At(index).IsRunning() && players.At(index).Window().IsOpen();
+    }
+
+    if (expect(opened, "each Tryout player runs in its own window")) {
+        for (int32 index = 0; index < players.Count(); ++index) {
+            TryoutPlayer& player = players.At(index);
+            for (int32 other = 0; other < index; ++other) {
+                expect(player.Session()->GetEngine() != players.At(other).Session()->GetEngine() &&
+                           (player.Settings() == nullptr ||
+                            player.Settings() != players.At(other).Settings()),
+                       "the Tryout players share neither the engine nor the settings");
+            }
+
+            const bool ready = StepUntilTryoutViewReady(windows, player, scenes);
+            ShellImage image(allocator);
+            expect(ready && player.Window().IsShown() &&
+                       CaptureShellWindow(windows, *player.Window().Window(), image) &&
+                       WriteShellCapture(allocator, image, TryoutPlayerFileNames[index]),
+                   "the window of each Tryout player is captured");
+        }
+
+        const EditorWorldView& view = tryout.PanelWorld();
+        bool listed = view.PlayerCount() == TryoutSeveralPlayers;
+        for (int32 index = 0; listed && index < players.Count(); ++index) {
+            listed = view.TryoutSourceAt(static_cast<usize>(index)).IsOpen();
+        }
+
+        expect(listed, "the panels can show the world of each Tryout player");
+        const Optional<TryoutWindowPlacement> second = players.At(1).Window().RequestedPlacement();
+        const Optional<TryoutWindowPlacement> third = players.At(2).Window().RequestedPlacement();
+        const auto apart = [](const TryoutWindowPlacement& a,
+                              const TryoutWindowPlacement& b) noexcept {
+            return a.position.x + a.size.x <= b.position.x ||
+                   b.position.x + b.size.x <= a.position.x ||
+                   a.position.y + a.size.y <= b.position.y ||
+                   b.position.y + b.size.y <= a.position.y;
+        };
+        expect(second && third && apart(*second, *third),
+               "the windows of the Tryout players do not overlap");
+
+        tryout.Pause();
+        bool paused = tryout.IsPaused();
+        for (int32 index = 0; index < players.Count(); ++index) {
+            paused = paused && players.At(index).IsPaused();
+        }
+
+        tryout.Resume();
+        expect(paused && !tryout.IsPaused(), "Pause and Resume reach every Tryout player");
+        if (players.At(1).Window().IsOpen()) {
+            players.At(1).Window().Window()->NativeWindow().RequestClose();
+        }
+    }
+
+    bool stepped = true;
+    const uint64 deadline = platform::MonotonicNanoseconds() + TryoutCloseNanoseconds;
+    while (stepped && tryout.HasSession() && platform::MonotonicNanoseconds() < deadline) {
+        stepped = StepTryoutFrame(windows);
+    }
+
+    stepped = stepped && StepTryoutFrames(windows);
+    bool removed = true;
+    for (int32 index = 0; index < players.Count(); ++index) {
+        removed = removed && players.At(index).Window().Window() == nullptr;
+    }
+
+    expect(stepped && !tryout.HasSession() && removed,
+           "closing one Tryout window ends every player and removes the windows");
+    if (tryout.HasSession()) {
+        tryout.RequestStop();
+        (void)StepTryoutFrames(windows);
+    }
+
+    tryout.SetNumberOfPlayers(playersBefore);
     tryout.SetPlayMode(before);
 }
 
@@ -975,7 +1341,7 @@ bool RunTryoutSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
 
 bool RunTryoutViewSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
                            ShellTryout& tryout, ShellSceneRendering& scenes, World& level,
-                           AssetId box) noexcept {
+                           AssetId box, const Delegate<bool()>& checkEjected) noexcept {
     bool passed = true;
     const auto expect = [&passed](bool condition, StringView what) noexcept {
         if (!condition) {
@@ -1027,6 +1393,8 @@ bool RunTryoutViewSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::U
                        WriteShellCapture(allocator, image, TryoutViewFileName),
                    "the window with the game view is captured");
             CheckTryoutGameUi(allocator, windows, primary, tryout, expect);
+            CheckTryoutPanels(allocator, windows, primary, tryout, expect);
+            CheckTryoutEject(allocator, windows, primary, tryout, scenes, expect);
         }
     }
 
@@ -1040,7 +1408,11 @@ bool RunTryoutViewSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::U
 
     expect(stopped && tryout.Session() == nullptr && tryout.Screen() == nullptr && released,
            "Stop removes the game view and its render target");
+    expect(!tryout.PanelWorld().ShowsTryout(),
+           "the editor panels return to the edited level after Stop");
+    CheckTryoutSimulate(allocator, windows, primary, tryout, scenes, checkEjected, expect);
     CheckTryoutNewWindow(allocator, windows, primary, tryout, scenes, expect);
+    CheckTryoutPlayers(allocator, windows, tryout, scenes, expect);
     expect(RemoveTryoutScene(level, scene), "the scene of the Tryout game view is removed");
     tryout.SetFixedFrameDelta(0.0);
     return passed;

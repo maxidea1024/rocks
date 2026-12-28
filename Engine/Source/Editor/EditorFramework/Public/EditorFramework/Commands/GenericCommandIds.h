@@ -74,6 +74,11 @@ inline constexpr Guid PlayWorldMouseControlCommand{PlayWorldCommandDomain, 7};
 // Play부터 쓴다.
 inline constexpr Guid PlayWorldPlayInViewportCommand{PlayWorldCommandDomain, 8};
 inline constexpr Guid PlayWorldPlayInNewWindowCommand{PlayWorldCommandDomain, 9};
+// 도는 게임의 조종을 놓거나 다시 잡는다(UE PossessEjectPlayer — F8, RocksStrata 54.5절).
+inline constexpr Guid PlayWorldPossessEjectCommand{PlayWorldCommandDomain, 10};
+// 조종을 놓은 화면으로 시작한다. 이미 돌고 있으면 조종을 놓는다(UE Simulate — Alt+S, RocksStrata
+// 54.6절).
+inline constexpr Guid PlayWorldSimulateCommand{PlayWorldCommandDomain, 11};
 
 // Sparks 명령 셋 이름이다(Docs/Design/ScriptRuntime/36-EI6f4.ko.md 32.121절 c2-D4 — UE Live Coding
 // 명령 자리).

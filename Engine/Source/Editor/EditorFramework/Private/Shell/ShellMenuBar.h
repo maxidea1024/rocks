@@ -47,7 +47,18 @@ public:
     // 비면 InvalidArgument, 등록부에 그 메뉴가 없으면 NotFound, 나머지는 할당·가속키 등록 오류다.
     Result<SharedPtr<ui::Element>> Build(ui::Application& app, StringView menuName) noexcept;
 
-    // 지금 막대다(Build 전이면 null). 다시 짓기 전까지만 쓴다.
+    // 막대를 감추거나 다시 보인다(Docs/Design/RocksStrata 43.4.4절 STD394 — 한 창에 막대가 둘일 때
+    // 앞 탭의 것만 보인다). 감추면 막대를 빼서 가속키(Alt+글자, F10)를 놓고, 등록부가 바뀌어도 짓지
+    // 않는다. 보이면 등록부에서 새로 짓는다. 이 막대의 메뉴 항목 동작 안에서는 부르지 않는다(막대가
+    // 사라진다 — 다음 프레임에 부른다). 이미 그 상태면 아무것도 하지 않는다. 오류: Build 전이면
+    // NotReady, 다시 짓기·가속키 등록의 오류(감춘 채로 남는다).
+    Result<void> SetShown(bool shown) noexcept;
+
+    bool IsShown() const noexcept {
+        return shown_;
+    }
+
+    // 지금 막대다(Build 전이거나 감췄으면 null). 다시 짓기 전까지만 쓴다.
     ui::MenuBar* Current() const noexcept {
         return bar_.Get();
     }
@@ -109,6 +120,7 @@ private:
     // 다음 프레임 다시 짓기 예약이다(놓으면 취소).
     SharedPtr<ui::UiTimer> rebuild_;
     bool listening_ = false;
+    bool shown_ = true;
 };
 
 } // namespace rocks::editor

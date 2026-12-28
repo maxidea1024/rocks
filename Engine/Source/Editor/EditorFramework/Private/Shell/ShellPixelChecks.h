@@ -51,4 +51,10 @@ bool IsPaintedOver(const ShellImageView& image, const PixelRect& rect, Color bac
 // 안에 있는지다(글자·그림을 그렸다). 가로·세로가 3픽셀보다 작은 rect는 거짓이다.
 bool HasMarksOnOwnBackground(const ShellImageView& image, const PixelRect& rect) noexcept;
 
+// rect에 picture를 늘이거나 줄여 그렸는지다. 둘을 같은 수의 칸으로 나눠 칸마다 평균 색을 견준다
+// (줄이기 필터가 달라도 평균은 거의 같다). 가장자리(둥근 모서리·테두리)는 보지 않는다. 한 칸이 두
+// 화소보다 작으면 거짓이다.
+bool ShowsScaledPicture(const ShellImageView& image, const PixelRect& rect,
+                        const ShellImageView& picture) noexcept;
+
 } // namespace rocks::editor

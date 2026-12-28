@@ -7,6 +7,7 @@
 #include "../LevelEditorTryoutKeys.h"
 #include "../Selection/LevelCommandMapping.h"
 #include "../Selection/LevelSelection.h"
+#include "../Selection/SimulationKeeping.h"
 #include "../Viewport/LevelViewportTracker.h"
 
 #include <EditorBackend/Commands/EditCommands.h>
@@ -148,7 +149,7 @@ void OutlinerView::SelectOnlyRow(uint64 key) noexcept {
         return;
     }
 
-    // 비우기·고르기가 알림을 두 번 내므로 표지 안에서 바꾸고 한 번만 보낸다(Undo가 앞 선택으로
+    // 비우기·고르기가 알림을 두 번 내므로 마커 안에서 바꾸고 한 번만 보낸다(Undo가 앞 선택으로
     // 돌아간다).
     syncingSelection_ = true;
     tree_->ClearSelection();
@@ -382,6 +383,12 @@ void OutlinerView::CommitRename(uint64 key, StringView text, ui::TextCommitReaso
         return;
     }
 
+    if (levelChangedPending_ || !AllowsStructure()) {
+        // 이름을 고치는 사이 보는 World가 바뀌었다. 줄은 앞 World의 것이다.
+        ScheduleRebuild(false);
+        return;
+    }
+
     const uint32 index = model_.FindByKey(key);
     WorldDocument* document = worldSource_.Document();
     if (index == OutlinerNoItem || document == nullptr) {
@@ -471,7 +478,7 @@ Result<void> OutlinerView::BuildCommands() noexcept {
              [self]() noexcept { self->BeginRename(self->CommandUser(), true); }),
          // 고른 것이 Actor나 폴더 하나일 때다(World 줄은 이름이 없다 — 41.4절 2).
          .canExecute = Delegate<bool()>::CreateLambda([self]() noexcept {
-             return self->worldSource_.IsOpen() && self->tree_ &&
+             return self->AllowsStructure() && self->tree_ &&
                     self->tree_->SelectedKeys().Size() == 1 &&
                     self->model_.FindByKey(self->tree_->SelectedKeys()[0]) != OutlinerNoItem;
          })});
@@ -485,7 +492,7 @@ Result<void> OutlinerView::BuildCommands() noexcept {
                  return self->viewports_ != nullptr && self->viewports_->IsDraggingGizmo();
              }),
              .canDelete = Delegate<bool()>::CreateLambda([self]() noexcept {
-                 return self->worldSource_.IsOpen() &&
+                 return self->AllowsStructure() &&
                         (self->HasSelectedFolder() || LevelSelection::CanDelete(self->Target()));
              }),
              .deleteSelection =
@@ -557,6 +564,12 @@ Result<void> OutlinerView::BuildLevelCommands() noexcept {
                                    {.execute = Delegate<void()>::CreateLambda(
                                         [self]() noexcept { self->EditAssets(false); }),
                                     .canExecute = canEdit()});
+    }
+
+    // 바뀐 값 가져오기다(54.7절).
+    if (browse) {
+        browse = MapKeepSimulationCommand(*list.Value(), allocator_, worldSource_, session_,
+                                          notifications_);
     }
 
     if (!browse) {
@@ -661,6 +674,15 @@ void OutlinerView::FillMenuSection(OutlinerMenuSection section, ui::MenuBuilder&
 
     if (section == OutlinerMenuSection::ActorOptions) {
         FillActorOptions(menu);
+        return;
+    }
+
+    if (section == OutlinerMenuSection::ActorPreview) {
+        // 도는 게임의 Actor를 골랐을 때만이다. 바뀐 값이 없으면 항목이 꺼진다.
+        if (levelCommands_ && OffersSimulationChanges(worldSource_, session_)) {
+            menu.AddCommand(LevelEditorKeepSimulationChangesCommand, *levelCommands_);
+        }
+
         return;
     }
 

@@ -1,10 +1,9 @@
 #include "TryoutGameUi.h"
 
-#include <Core/Math/MathUtility.h>
-#include <Core/Math/MatrixFactory.h>
+#include "TryoutPlayerView.h"
+
 #include <Core/Move.h>
 #include <Engine/Engine.h>
-#include <Gameplay/Camera/PlayerCamera.h>
 #include <Gameplay/GameInstance.generated.h>
 #include <Gameplay/GameInstance.h>
 #include <Gameplay/GameInstanceClient.h>
@@ -19,34 +18,6 @@
 
 // Tryout의 게임 UI 그림이다(Docs/Design/RocksStrata 53.5a절).
 namespace rocks::editor {
-
-namespace {
-
-// 카메라가 가까운 평면을 정하지 않았을 때다(ViewDesc::nearPlane 기본과 같다 — cm).
-constexpr double DefaultNearPlane = 10.0;
-
-// 플레이어 카메라가 size 크기의 화면에 투영하는 시점이다. 게임 장면의 view와 같은 규칙이다.
-Result<ui::WorldWidgetPlayerView> MakePlayerView(const PlayerCamera& camera,
-                                                 IntVec2 size) noexcept {
-    const double nearPlane = camera.view.perspectiveNearClipPlane > 0.0
-                                 ? camera.view.perspectiveNearClipPlane
-                                 : DefaultNearPlane;
-    const Result<Mat4d> projection =
-        TryMakePerspective(math::DegreesToRadians(camera.view.fov) * 0.5,
-                           static_cast<double>(size.x), static_cast<double>(size.y), nearPlane);
-    if (!projection) {
-        return Result<ui::WorldWidgetPlayerView>::Failure(projection.Error());
-    }
-
-    ui::WorldWidgetPlayerView view;
-    view.viewProjection = Mat4d::Translation(Vec3d() - camera.view.location) *
-                          MakeViewRotation(camera.view.rotation) * projection.Value();
-    view.origin = camera.view.location;
-    view.rectSize = Vec2(static_cast<float>(size.x), static_cast<float>(size.y));
-    return Result<ui::WorldWidgetPlayerView>::Success(view);
-}
-
-} // namespace
 
 TryoutGameUi::TryoutGameUi(const TryoutGameUiArgs& args) noexcept : args_(args) {
 }
@@ -177,9 +148,14 @@ Result<void> TryoutGameUi::PlaceWorldContent(World* world, const PlayerCamera* c
 
     bool placed = false;
     if (widgets != nullptr && camera != nullptr) {
-        const Result<ui::WorldWidgetPlayerView> view = MakePlayerView(*camera, size);
+        const Result<PlayerSceneView> scene = MakeTryoutPlayerView(*camera, size);
+        ui::WorldWidgetPlayerView view;
+        if (scene) {
+            static_cast<PlayerSceneView&>(view) = scene.Value();
+        }
+
         const Result<void> set =
-            view ? widgets->SetPlayerView(0, view.Value()) : Result<void>::Failure(view.Error());
+            scene ? widgets->SetPlayerView(0, view) : Result<void>::Failure(scene.Error());
         placed = set.IsOk();
         note(set);
     }

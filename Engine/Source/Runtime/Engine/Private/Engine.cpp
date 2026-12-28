@@ -304,7 +304,7 @@ const tags::TagDictionary& Engine::Tags() const noexcept {
 
 namespace {
 
-// 엔진 태그 사전을 원천 폴더와 C++ 선언으로 빌드한다(Docs/Design/TagDictionary.ko.md 7절). 원천
+// 엔진 태그 사전을 소스 폴더와 C++ 선언으로 빌드한다(Docs/Design/TagDictionary.ko.md 7절). 소스
 // 오류는 목록을 로그에 남기고 InvalidArgument다.
 Result<void> BuildEngineTagDictionary(Allocator& allocator, const EngineConfig& config,
                                       tags::TagDictionary& out) noexcept {
@@ -381,7 +381,7 @@ Result<void> Engine::Initialize(const EngineConfig& config) noexcept {
     }
 
     // 바깥 태그 사전 계약이다(Docs/Design/TagDictionary.ko.md 7절 바깥 사전 — 이름 pool과 같이 단계
-    // 전에 거부한다). 원천이 둘이면 어느 쪽인지 조용히 고르지 않고, 결합하지 않은 사전은 C++ 태그
+    // 전에 거부한다). 소스가 둘이면 어느 쪽인지 조용히 고르지 않고, 결합하지 않은 사전은 C++ 태그
     // 번호가 비어 태그 비교가 틀린다(Engine이 대신 결합하면 누가 풀지가 흐려진다).
     if (config_.sharedTags != nullptr) {
         if (!config_.tagDirectories.IsEmpty() || config_.tagFiles != nullptr) {
@@ -1061,6 +1061,10 @@ Result<World*> Engine::CreateWorld(const WorldCreateDesc& desc) noexcept {
         LogContextScope scope("World", world->Name());
         const char* stage = "Initialize";
         initialized = world->Initialize();
+        if (initialized && config_.hooks != nullptr) {
+            config_.hooks->OnWorldCreated(*this, *world);
+        }
+
         if (initialized && desc.beginPlay) {
             stage = "BeginPlay";
             initialized = world->BeginPlay();
@@ -1097,12 +1101,44 @@ Result<World*> Engine::CreateWorld(const WorldCreateDesc& desc) noexcept {
     return Result<World*>::Success(pointer);
 }
 
+void Engine::AnnounceWorldEnding(World& world) noexcept {
+    for (WorldContext& context : worlds_) {
+        if (context.world.Get() != &world) {
+            continue;
+        }
+
+        if (!context.endingNoted) {
+            context.endingNoted = true;
+            if (config_.hooks != nullptr) {
+                // 이 안의 DestroyWorld는 미룬다. World는 아직 끝내지 않았다.
+                const bool deferring = deferWorldDestroy_;
+                deferWorldDestroy_ = true;
+                config_.hooks->OnWorldEnding(*this, world);
+                deferWorldDestroy_ = deferring;
+            }
+        }
+
+        return;
+    }
+}
+
+bool Engine::IsWorldEnding(const World& world) const noexcept {
+    for (const WorldContext& context : worlds_) {
+        if (context.world.Get() == &world) {
+            return context.endingNoted || context.pendingDestroy;
+        }
+    }
+
+    return false;
+}
+
 Result<void> Engine::DestroyWorldNow(usize index) noexcept {
     // 정리 hook이 부른 DestroyWorld는 5단계로 미룬다(이 World를 배열에서 빼는 중이다).
     const bool deferring = deferWorldDestroy_;
     deferWorldDestroy_ = true;
     World* target = worlds_[index].world.Get();
     const EndPlayReason reason = worlds_[index].endReason;
+    AnnounceWorldEnding(*target);
     // 게임 진행 중이면 정리 이유로 먼저 끝낸다(Shutdown은 그다음 — 17.6절).
     auto ended = target->EndPlay(reason);
     (void)ended;

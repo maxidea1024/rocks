@@ -46,6 +46,9 @@ ROCKS_SHADER_TYPE_NAME(UiGlassPixelType, "UiGlassPixel");
 // UiRoundedBox.rsf: 둥근 상자(채움 + 안쪽 외곽선 — UW3a).
 ROCKS_SHADER_TYPE_NAME(UiRoundedBoxVertexType, "UiRoundedBoxVertex");
 ROCKS_SHADER_TYPE_NAME(UiRoundedBoxPixelType, "UiRoundedBoxPixel");
+// 채움색에 직선 알파 텍스처를 곱하는 둥근 상자다(UE FSlateRoundedBoxBrush의 브러시 텍스처).
+ROCKS_SHADER_TYPE_NAME(UiRoundedImageVertexType, "UiRoundedImageVertex");
+ROCKS_SHADER_TYPE_NAME(UiRoundedImagePixelType, "UiRoundedImagePixel");
 // 안티에일리어싱 선이다(Docs/Design/UiToolkit 30.2절 — UiLines.rsf).
 ROCKS_SHADER_TYPE_NAME(UiLineVertexType, "UiLineVertex");
 ROCKS_SHADER_TYPE_NAME(UiLinePixelType, "UiLinePixel");
@@ -73,8 +76,8 @@ inline constexpr uint32 UiMaterialShapeCount = 2;
 
 // 그림을 만드는 UI 픽셀 셰이더의 순열 id다(Docs/Design/UiToolkit 53.8절 4항). outputGamma
 // (UI_OUTPUT_GAMMA)는 대상이 감마 공간이라 셰이더가 끝에서 rgb를 sRGB로 부호화하는 것이고,
-// sourceGamma(UI_SOURCE_GAMMA — UiImagePixel·UiRetainedPixel만)는 읽는 텍스처가 부호화된 값을 담은
-// 감마 렌더 타깃인 것이다. 나머지 셰이더에는 sourceGamma를 주지 않는다.
+// sourceGamma(UI_SOURCE_GAMMA — UiImagePixel·UiRetainedPixel·UiRoundedImagePixel만)는 읽는 텍스처가
+// 부호화된 값을 담은 감마 렌더 타깃인 것이다. 나머지 셰이더에는 sourceGamma를 주지 않는다.
 inline constexpr uint32 UiPixelPermutation(bool outputGamma, bool sourceGamma = false) noexcept {
     return (outputGamma ? 1u : 0u) + (sourceGamma ? 2u : 0u);
 }

@@ -356,6 +356,23 @@ Vec2 Splitter::ComputeDesiredSize(float) const noexcept {
     return desired;
 }
 
+Vec2 Splitter::MeasureForWidth(float width) noexcept {
+    const Vec2 desired = GetDesiredSize();
+    if (orientation_ != StackDirection::Horizontal || !math::IsFinite(width) || width < 0.0f) {
+        return desired;
+    }
+
+    Layout({width, 0.0f});
+    float height = 0.0f;
+    for (usize i = 0; i < slots_.Size(); ++i) {
+        if (!IsCollapsed(i)) {
+            height = math::Max(height, ChildAt(i)->MeasureForWidth(math::Max(0.0f, lengths_[i])).y);
+        }
+    }
+
+    return {desired.x, height};
+}
+
 Result<void> Splitter::Arrange(const Geometry& geometry) noexcept {
     SetGeometry(geometry);
     Layout(geometry.size);

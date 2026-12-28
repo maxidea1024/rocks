@@ -2,6 +2,7 @@
 
 #include "HomeSelfTest.h"
 #include "HomeView.h"
+#include "../Projects/CreatedProjectPaths.h"
 #include "../Projects/RecentProjects.h"
 #include "../Rendering/EditorHdrOutput.h"
 #include "../Shell/ProjectsWindow.h"
@@ -116,6 +117,12 @@ int32 RunHome(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::FontTex
         (void)LoadRecentProjects(allocator, recent);
     }
 
+    // 만든 위치다. 사람 없는 실행은 새 프로젝트 검사가 시험 폴더를 읽는다(43.4.3절 10).
+    CreatedProjectPaths created(allocator);
+    if (!headless) {
+        LoadCreatedProjectPaths(allocator, created);
+    }
+
     // "Load on Startup"이다(43장 STD262). self-test는 파일에 붙지 않아 값이 메모리에만 있다.
     StartupProject startup(allocator);
     if (!headless) {
@@ -136,24 +143,24 @@ int32 RunHome(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::FontTex
                                      headless ? StringView() : args.executablePath,
                                      args.launchArguments, StringView());
     projectSwitch.SetTextContextProvider(args.textService);
-    ProjectsWindow projectsWindow(allocator, labelShaper, recent, projectSwitch, headless);
+    ProjectsWindow projectsWindow(allocator, labelShaper,
+                                  {.recent = recent,
+                                   .created = created,
+                                   .projects = projectSwitch,
+                                   .images = icons,
+                                   .executablePath = headless ? StringView() : args.executablePath,
+                                   .configuration = args.buildConfiguration,
+                                   .hidden = headless});
     auto view = SharedPtr<HomeView>::TryMake(allocator, allocator, labelShaper, recent,
-                                             projectSwitch, notifications, startup);
+                                             projectSwitch, notifications, startup, renderer);
     if (!view) {
         Log::Error(LogEditorFramework, "The home view could not be made ({Error})",
                    ErrorCodeName(view.Error()));
         return ExitCode(ShellExit::WindowFailed);
     }
 
-    ProjectsWindow* browser = &projectsWindow;
-    if (auto initialized =
-            view.Value()->Initialize(Delegate<void()>::CreateLambda([browser]() noexcept {
-                if (auto opened = browser->Open(); !opened) {
-                    Log::Warning(LogEditorFramework,
-                                 "The Project Browser could not be opened ({Error})",
-                                 ErrorCodeName(opened.Error()));
-                }
-            }));
+    if (auto initialized = view.Value()->Initialize(
+            Delegate<void(ProjectsWindowMode)>::CreateRaw(&projectsWindow, &ProjectsWindow::Show));
         !initialized) {
         Log::Error(LogEditorFramework, "The home view could not be built ({Error})",
                    ErrorCodeName(initialized.Error()));

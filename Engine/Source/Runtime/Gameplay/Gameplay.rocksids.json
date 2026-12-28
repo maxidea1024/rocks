@@ -1494,6 +1494,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlayerState::isOnlySpectator_",
+      "id": "585af8e47a024219b97eab058825ff1d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlayerState::isSpectator_",
       "id": "36841c025eac47d8aedc56b3bb6b8e12",
       "aliases": [],

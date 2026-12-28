@@ -3,6 +3,7 @@
 #include <EditorFramework/Layouts/LayoutFile.h>
 
 #include <Core/Containers/Array.h>
+#include <Core/Delegate.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/String.h>
 
@@ -68,8 +69,14 @@ public:
     Result<LayoutRestoreState> RestoreSaved() noexcept;
     // 저장이 켜져 있으면 지금 배치를 저장한다(꺼져 있으면 Unsupported). 오류는 LayoutFile::Save.
     Result<void> Save() noexcept;
-    // 기본 배치 사본으로 되돌린다. 사본이 없으면 NotReady, 그 밖은 DockManager::RestoreLayout 오류.
+    // 기본 배치 사본으로 되돌리고 그 영역이 든 메이저 탭을 앞으로 부른다(43.4.4절 5 — 에셋 창의
+    // Window 메뉴에서도 부른다). 사본이 없으면 NotReady, 그 밖은 DockManager::RestoreLayout 오류.
     Result<void> Reset() noexcept;
+
+    // 이 배치의 영역이 든 탭을 앞으로 내는 동작이다(빈 값이면 부르지 않는다).
+    void SetAreaRevealer(Delegate<void()>&& revealer) noexcept {
+        areaRevealer_ = Move(revealer);
+    }
 
 private:
     Allocator& allocator_;
@@ -77,6 +84,7 @@ private:
     String directory_;
     UniquePtr<LayoutFile> file_;
     Array<uint8> defaultLayout_;
+    Delegate<void()> areaRevealer_;
 };
 
 } // namespace rocks::editor

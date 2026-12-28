@@ -130,6 +130,8 @@ FileStatus GetStandardDirectory(StandardDirectory kind, char* buffer, usize capa
         return KnownFolder(FOLDERID_RoamingAppData, buffer, capacity, bytes);
     case StandardDirectory::UserCache:
         return KnownFolder(FOLDERID_LocalAppData, buffer, capacity, bytes);
+    case StandardDirectory::Documents:
+        return KnownFolder(FOLDERID_Documents, buffer, capacity, bytes);
     }
 
     return {FileCode::InvalidArgument, 0};

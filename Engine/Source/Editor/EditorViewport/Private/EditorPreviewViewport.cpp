@@ -24,6 +24,7 @@
 #include <EditorViewport/EditorViewportProjection.h>
 #include <EditorViewport/EditorViewportView.h>
 #include <EditorViewport/EditorViewportViewCommands.h>
+#include <EditorViewport/EditorViewportWorldView.h>
 #include <Localization/Loc.h>
 #include <PlatformWindow/RemoteSession.h>
 #include <UiCore/ColorRef.h>
@@ -83,6 +84,10 @@ EditorPreviewViewport::EditorPreviewViewport(Allocator& allocator, SharedPtr<ui:
 EditorPreviewViewport::~EditorPreviewViewport() noexcept {
     // view 토큰 → 툴바 → 요소(렌더 타깃) 순서로 놓는다(37.12절 5와 같다).
     registration_.Reset();
+    if (scene_ != nullptr) {
+        ForgetEditorViewportView(scene_->GetWorld());
+    }
+
     toolBar_.Reset();
     if (contextMenu_) {
         contextMenu_->DisconnectMenu();
@@ -206,6 +211,10 @@ void EditorPreviewViewport::SetScene(EditorPreviewScene* scene) noexcept {
     EndRigDrag();
     pickState_ = PickState::None;
     registration_.Reset();
+    if (scene_ != nullptr) {
+        ForgetEditorViewportView(scene_->GetWorld());
+    }
+
     scene_ = scene;
     if (view_) {
         // 앞 장면의 그림을 남기지 않는다.
@@ -1009,6 +1018,13 @@ void EditorPreviewViewport::OnSceneViewDrawn() noexcept {
     }
 
     UpdateHint();
+}
+
+void EditorPreviewViewport::OnWorldFrameStarting() noexcept {
+    if (scene_ != nullptr) {
+        ShareEditorViewportView(scene_->GetWorld(), view_->Navigation().Camera(),
+                                view_->PixelSize());
+    }
 }
 
 void EditorPreviewViewport::OnSceneChanged() noexcept {

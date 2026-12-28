@@ -164,6 +164,9 @@ FileStatus GetStandardDirectory(StandardDirectory kind, char* buffer, usize capa
         return WriteRegistered(false, buffer, capacity, bytes);
     case StandardDirectory::UserCache:
         return WriteRegistered(true, buffer, capacity, bytes);
+    case StandardDirectory::Documents:
+        // 앱 전용 저장소에는 사용자가 여는 문서 디렉터리가 없다.
+        return {FileCode::NotFound, 0};
     }
     return {FileCode::InvalidArgument, 0};
 }

@@ -101,7 +101,9 @@ struct MapDesc {
     // directorOverride를 덮는다). 비면 directorOverride → GameInstanceConfig::defaultDirectorType →
     // GameDirector 순이다(19.3절).
     TypeId directorType;
-    // "?key=value?flag" 형식 옵션이다(GameDirector::InitGame·Options, FindMapOption).
+    // "?key=value?flag" 형식 옵션이다(GameDirector::InitGame·Options, FindMapOption). 엔진이 읽는
+    // 것은 둘이다: `start`(PlayerStart 이름표), `SpectatorOnly=1`(맵을 열 때 들어온 로컬
+    // 플레이어가 Pawn 없이 구경만 한다 — GameDirector::MustSpectate).
     StringView options;
     MapPrepare prepare = nullptr;
     void* prepareContext = nullptr;

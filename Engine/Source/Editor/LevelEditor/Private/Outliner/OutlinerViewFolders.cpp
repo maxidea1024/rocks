@@ -88,6 +88,12 @@ Result<SharedPtr<ui::Button>> OutlinerView::MakeCreateFolderButton() noexcept {
     OutlinerView* self = this;
     button.Value()->SetOnClicked(
         Delegate<void()>::CreateLambda([self]() noexcept { self->CreateFolder(); }));
+    if (auto bound = button.Value()->BindEnabled(
+            Delegate<bool()>::CreateLambda([self]() noexcept { return self->AllowsStructure(); }));
+        !bound) {
+        return Result<SharedPtr<ui::Button>>::Failure(bound.Error());
+    }
+
     return button;
 }
 
@@ -261,14 +267,17 @@ void OutlinerView::FillHierarchySection(ui::MenuBuilder& menu) noexcept {
 
     FillWorldSection(menu);
     OutlinerView* self = this;
+    const auto canEdit = [self]() noexcept { return self->AllowsStructure(); };
     menu.AddEntry(Text(CreateFolderText), {.execute = Delegate<void()>::CreateLambda(
                                                [self]() noexcept { self->CreateFolder(); }),
+                                           .canExecute = Delegate<bool()>::CreateLambda(canEdit),
                                            .icon = OutlinerCreateFolderIcon,
                                            .toolTip = Text(CreateFolderToolTipText)});
     if (OnlySelectedFolder() != OutlinerNoItem) {
         menu.AddEntry(Text(CreateSubfolderText),
                       {.execute = Delegate<void()>::CreateLambda(
                            [self]() noexcept { self->CreateSubfolder(); }),
+                       .canExecute = Delegate<bool()>::CreateLambda(canEdit),
                        .icon = OutlinerCreateFolderIcon});
     }
 
@@ -291,7 +300,8 @@ void OutlinerView::FillHierarchySection(ui::MenuBuilder& menu) noexcept {
     menu.AddSubMenu(Text(MoveToText),
                     ui::MenuFill::CreateLambda(
                         [self](ui::MenuBuilder& sub) noexcept { return self->FillMoveTo(sub); }),
-                    {.toolTip = Text(MoveToToolTipText)});
+                    {.canExecute = Delegate<bool()>::CreateLambda(canEdit),
+                     .toolTip = Text(MoveToToolTipText)});
 }
 
 Result<void> OutlinerView::FillFolderSelect(ui::MenuBuilder& menu) noexcept {

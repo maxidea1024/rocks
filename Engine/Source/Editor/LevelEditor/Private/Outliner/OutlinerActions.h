@@ -42,6 +42,10 @@ struct OutlinerEditTarget {
         return allocator != nullptr && world != nullptr && document != nullptr &&
                commands != nullptr && structure != nullptr;
     }
+
+    // Actor와 폴더를 만들고 지우고 옮길 수 있는지다. 도는 게임의 World에서는 값만 고친다
+    // (Docs/Design/RocksStrata 54장 STD373).
+    bool AllowsStructure() const noexcept;
 };
 
 // 에셋 하나로 놓을 Actor다(PlaceAssetActors의 항목).
@@ -113,10 +117,14 @@ public:
     static CommandResult Detach(const OutlinerEditTarget& target, uint64 revision,
                                 Span<const ObjectHandle> dragged) noexcept;
 
+    // world의 모든 Level을 한 목록으로 보는지다. 도는 게임의 World가 그렇다 — 게임이 만든 Actor는
+    // 맵의 Level이 아니라 영구 Level에 있다(Docs/Design/RocksStrata 54.4절).
+    static bool ShowsAllLevels(const World& world) noexcept;
+
     // actor가 level(비면 영구 Level — OutlinerEditTarget::level과 같은 규칙)의 살아 있는
-    // Actor인지다 (Outliner 행과 같은 거름 — 빈 handle·파괴 대기·풀 수 없는 것·다른 레벨·
-    // IsHiddenActor는 거짓). 레벨 선택 명령(Select All·Invert 등)·붙이기 후보·참조 에셋도 이것으로
-    // 거른다. 게임 스레드 전용이다.
+    // Actor인지다. ShowsAllLevels인 World면 어느 Level이든 참이다 (Outliner 행과 같은 거름 — 빈
+    // handle·파괴 대기·풀 수 없는 것·다른 레벨· IsHiddenActor는 거짓). 레벨 선택 명령(Select
+    // All·Invert 등)·붙이기 후보·참조 에셋도 이것으로 거른다. 게임 스레드 전용이다.
     static bool IsLevelActor(World& world, ObjectHandle level, ObjectHandle actor) noexcept;
 
     // 아웃라이너에 보이지 않고 레벨 선택 명령이 고르지 않는 Actor인지다: Actor::
