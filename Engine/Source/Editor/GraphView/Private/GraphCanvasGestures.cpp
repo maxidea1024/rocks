@@ -656,6 +656,16 @@ Optional<ui::PointerReply> GraphCanvas::HandleLeftPointer(const ui::PointerEvent
 
         if (event.button != input::MouseButton::Left) {
             if (leftGesture_ == LeftGesture::None) {
+                // 마우스 엄지 단추는 지나온 길이다(11.4.20절 GD-V157 — UE SGraphEditorImpl).
+                if ((event.button == input::MouseButton::X1 ||
+                     event.button == input::MouseButton::X2) &&
+                    CanNavigate()) {
+                    (void)Navigate(event.button == input::MouseButton::X1
+                                       ? GraphNavigation::Back
+                                       : GraphNavigation::Forward);
+                    return ui::PointerReply{.handled = true};
+                }
+
                 return {};
             }
 
@@ -749,6 +759,14 @@ ui::PointerReply GraphCanvas::BeginLeftGesture(const ui::PointerEvent& event, Ve
         EditIdle()) {
         // 연결선을 두 번 누르면 재경유를 넣는다(11.4.15절 GD-V127).
         InsertRerouteOn(hit.edge, view_.PanelToGraph(local));
+        return {.handled = true};
+    }
+
+    // 빈 곳을 두 번 누르면 부모 그래프로 간다(11.4.20절 GD-V157 — UE
+    // NavigateToParentGraphByDoubleClick).
+    if (hit.kind == GraphHitKind::None && event.clickCount == DoubleClickCount &&
+        !ControlDown(event.userId) && !ShiftDown(event.userId) && !AltDown(event.userId) &&
+        Navigate(GraphNavigation::Parent)) {
         return {.handled = true};
     }
 
@@ -1304,6 +1322,15 @@ ui::KeyReply GraphCanvas::OnKeyEvent(const ui::KeyEvent& key) noexcept {
         // 핀 표시를 지운다(GD-V129).
         if (plain && markedPin_) {
             SetMarkedPin({});
+            return ui::KeyReply::Handled();
+        }
+
+        break;
+    case input::Key::Backspace:
+        // Delete의 보조 키다. 고른 것이 있으면 부모로 가지 않는다(11.4.20절 GD-V157). 누르고 있어
+        // 되풀이된 키는 방금 지운 뒤의 것일 수 있어 보지 않는다.
+        if (plain && !key.input.repeat && selection_.IsEmpty() && commentSelection_.IsEmpty() &&
+            Navigate(GraphNavigation::Parent)) {
             return ui::KeyReply::Handled();
         }
 

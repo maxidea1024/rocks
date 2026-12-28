@@ -214,6 +214,12 @@ Result<void> GraphCanvas::SetCommands(const ui::CommandSet* generic,
         return jumps;
     }
 
+    // 그래프 이동(11.4.20절 GD-V157)이다.
+    if (auto navigation = MapNavigationCommands(*graphEditor, *graphList.Value()); !navigation) {
+        commands_ = SharedPtr<ui::CommandList>();
+        return navigation;
+    }
+
     graphEditorCommands_ = Move(graphList.Value());
     return Result<void>::Success();
 }

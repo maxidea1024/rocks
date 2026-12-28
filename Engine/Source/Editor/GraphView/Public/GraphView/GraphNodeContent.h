@@ -109,6 +109,10 @@ struct GraphNodeContent {
     bool marked = false;
     nodegraph::GraphDiagnosticSeverity markSeverity = nodegraph::GraphDiagnosticSeverity::Info;
     Text markMessage;
+    // 하위 그래프들 안의 진단 수와 가장 높은 심각도다(0이면 표시 없음). 자기 표지와 따로 보인다.
+    uint32 nestedIssueCount = 0;
+    nodegraph::GraphDiagnosticSeverity nestedIssueSeverity =
+        nodegraph::GraphDiagnosticSeverity::Info;
 };
 
 } // namespace rocks::editor

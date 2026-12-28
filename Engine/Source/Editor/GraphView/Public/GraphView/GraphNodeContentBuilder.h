@@ -41,6 +41,10 @@ struct GraphNodeContentInput {
     const GraphNodeControls* controls = nullptr;
     // 핀 안의 성분을 잇는 편집기 처리기다(없으면 안쪽 핀도 없다).
     const GraphNodeInnerPins* innerPins = nullptr;
+    // 노드가 가진 하위 그래프들 안의 진단 수와 가장 높은 심각도다(0이면 표시 없음 — GD-V159).
+    uint32 nestedIssueCount = 0;
+    nodegraph::GraphDiagnosticSeverity nestedIssueSeverity =
+        nodegraph::GraphDiagnosticSeverity::Info;
 };
 
 // 노드 하나의 그릴 내용을 만든다(Docs/Design/NodeGraph 11.4절 NG5b "보일 핀"). 핀 순서는 서술 핀

@@ -360,6 +360,8 @@ Result<void> BuildGraphNodeContent(Allocator& allocator, const GraphNodeContentI
     out.marked = input.markSeverity != nodegraph::GraphDiagnosticSeverity::Info;
     out.markSeverity = input.markSeverity;
     out.markMessage = out.marked ? Text::FromValue(input.markMessage) : Text();
+    out.nestedIssueCount = input.nestedIssueCount;
+    out.nestedIssueSeverity = input.nestedIssueSeverity;
 
     auto typeText = NameText(names, node.type);
     if (!typeText) {

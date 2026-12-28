@@ -103,6 +103,9 @@ struct GraphNodeStyle {
     float titleButtonSize = 20.0f;
     float titleButtonGap = 8.0f;
     float titleButtonMargin = 6.0f;
+    // 하위 그래프 안에 진단이 있다는 제목 줄 그림의 크기다(11.4.20절 GD-V159). 색은
+    // errorRowColor·warningRowColor이고, 자리는 제목 단추 하나만큼이다.
+    float nestedIssueIconSize = 14.0f;
     // 핀을 더하는 단추의 그림 크기다(11.4.18절 — UE Icons.PlusCircle). 글자는 핀 이름과 같다.
     float addPinIconSize = 11.0f;
     // 안쪽 핀(11.4.19절 — UE SConvertInnerPin)의 부품 간격, 칸의 위아래 여백, 연결선이 지나는 폭(열

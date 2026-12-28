@@ -22,6 +22,13 @@ constexpr TextLiteral GraphCreateCommentText =
 constexpr TextLiteral GraphCreateCommentToolTip =
     Loc("GraphView.Commands.CreateCommentToolTip",
         "Creates a comment box, around the selection when there is one");
+constexpr TextLiteral GraphGoToParentText =
+    Loc("GraphView.Commands.GoToParent", "Go to Parent Graph");
+constexpr TextLiteral GraphGoToParentToolTip =
+    Loc("GraphView.Commands.GoToParentToolTip", "Opens the graph that contains this graph");
+constexpr TextLiteral GraphGoToChildText = Loc("GraphView.Commands.GoToChild", "Go to Child Graph");
+constexpr TextLiteral GraphGoToChildToolTip =
+    Loc("GraphView.Commands.GoToChildToolTip", "Lists the graphs inside this graph and opens one");
 constexpr TextLiteral GraphQuickJumpText =
     Loc("GraphView.Commands.QuickJump", "Quick Jump {Number}");
 constexpr TextLiteral GraphQuickJumpToolTip =
@@ -123,6 +130,27 @@ Result<void> DefineGraphEditorCommands(ui::CommandSet& set) noexcept {
 
         if (auto added =
                 set.Add(row.id, row.label, row.toolTip, chords, GraphEditorCommandCategory);
+            !added) {
+            return added;
+        }
+    }
+
+    const struct {
+        Guid id;
+        TextLiteral label;
+        TextLiteral toolTip;
+        input::Key key;
+    } navigation[] = {
+        {GraphGoToParentCommand, GraphGoToParentText, GraphGoToParentToolTip, input::Key::PageUp},
+        {GraphGoToChildCommand, GraphGoToChildText, GraphGoToChildToolTip, input::Key::PageDown}};
+    for (const auto& row : navigation) {
+        if (set.Find(row.id) != nullptr) {
+            continue;
+        }
+
+        if (auto added =
+                set.Add(row.id, row.label, row.toolTip,
+                        {.primary = {.key = row.key}, .secondary = {}}, GraphEditorCommandCategory);
             !added) {
             return added;
         }

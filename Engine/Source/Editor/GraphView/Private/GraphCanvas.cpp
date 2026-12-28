@@ -1,5 +1,6 @@
 #include "GraphCommentLayer.h"
 #include "GraphLayoutLookup.h"
+#include "GraphNodeDirty.h"
 #include "GraphNodeLayer.h"
 #include "GraphOverlayLayer.h"
 #include "GraphViewClipboard.h"
@@ -30,11 +31,6 @@ namespace {
 // 캔버스의 기본 크기다(부모가 크기를 주지 않을 때 — 그래프 화면은 보통 채움 자리에 놓인다).
 constexpr Vec2 GraphCanvasDefaultSize{640.0f, 480.0f};
 
-// 노드 dirty 표지다(GD15 증분 갱신 표).
-// 다시 채운다(핀·속성·기본값·비활성·연결 — 노드 더하기 포함).
-constexpr uint8 GraphNodeDirtyFill = 1;
-// 배치가 바뀌었다(위치만이면 다시 놓기, 고급 펼침·말풍선이면 다시 채움).
-constexpr uint8 GraphNodeDirtyLayout = 2;
 // 한 배치에 모을 dirty 노드 상한이다(넘으면 전부 다시 만든다 — 큰 붙여넣기·undo).
 constexpr usize GraphCanvasMaxDirtyNodes = 256;
 // 한 배치에 모을 간선 더하기·빼기 상한이다(넘으면 전부 다시 만든다).
@@ -112,17 +108,18 @@ Guid GraphOwningNode(const nodegraph::GraphDocument& document, Guid node) noexce
 
 GraphCanvas::GraphCanvas(Allocator& allocator, SharedPtr<ui::TextShaper> shaper) noexcept
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), defaultVisuals_(allocator),
-      diagnostics_(allocator), nodes_(allocator), dirtyNodes_(allocator), edgeOps_(allocator),
-      loggedPinFailures_(allocator), staleWireNodes_(allocator), staleLookNodes_(allocator),
-      fadedItems_(allocator), unusedNodes_(allocator), states_(allocator), gridLines_(allocator),
-      selection_(allocator), preview_(allocator), commentSelection_(allocator),
-      commentPreview_(allocator), shownSelection_(allocator), dragNodes_(allocator),
-      dragComments_(allocator), connectPins_(allocator), connectChecks_(allocator),
-      connectMessages_(allocator), connectTexts_(allocator), connectDimmed_(allocator),
-      connectMoveNodes_(allocator), menuPins_(allocator), menuEntries_(allocator),
-      contextLinks_(allocator), contextLinkNodes_(allocator), contextBreakLabels_(allocator),
-      contextJumpLabels_(allocator), contextStraightenLabels_(allocator),
-      selectionScratch_(allocator), platform_(GraphViewClipboard()), loggedPinValues_(allocator) {
+      diagnostics_(allocator), nestedIssues_(allocator), nodes_(allocator), dirtyNodes_(allocator),
+      edgeOps_(allocator), loggedPinFailures_(allocator), staleWireNodes_(allocator),
+      staleLookNodes_(allocator), fadedItems_(allocator), unusedNodes_(allocator),
+      states_(allocator), gridLines_(allocator), selection_(allocator), preview_(allocator),
+      commentSelection_(allocator), commentPreview_(allocator), shownSelection_(allocator),
+      dragNodes_(allocator), dragComments_(allocator), connectPins_(allocator),
+      connectChecks_(allocator), connectMessages_(allocator), connectTexts_(allocator),
+      connectDimmed_(allocator), connectMoveNodes_(allocator), menuPins_(allocator),
+      menuEntries_(allocator), contextLinks_(allocator), contextLinkNodes_(allocator),
+      contextBreakLabels_(allocator), contextJumpLabels_(allocator),
+      contextStraightenLabels_(allocator), selectionScratch_(allocator),
+      platform_(GraphViewClipboard()), loggedPinValues_(allocator) {
     SetClipToBounds(true);
     // 주석 층이 맨 아래다(GD-V90 — 격자 위, 연결선 아래).
     auto comments = SharedPtr<GraphCommentLayer>::TryMake(allocator, allocator, shaper_);
@@ -283,12 +280,16 @@ Result<void> GraphCanvas::SetModel(const SharedPtr<GraphViewModel>& model) noexc
     loggedPinFailures_.Clear();
     loggedPinValues_.Clear();
     diagnostics_.Clear();
+    nestedIssues_.Clear();
+    nestedIssuesPending_ = false;
     RequestNodeRebuild();
     if (model.Get() == nullptr) {
+        onGraphSwitched_.ExecuteIfBound(GraphSwitch{.cause = GraphSwitchCause::ModelChanged});
         return Result<void>::Success();
     }
 
     if (auto added = model->AddListener(*this); !added) {
+        onGraphSwitched_.ExecuteIfBound(GraphSwitch{.cause = GraphSwitchCause::ModelChanged});
         return added;
     }
 
@@ -299,6 +300,7 @@ Result<void> GraphCanvas::SetModel(const SharedPtr<GraphViewModel>& model) noexc
         Log::Warning(LogGraphView, "A graph canvas could not read its model ({Error})",
                      ErrorCodeName(read.Error()));
         graphCheckPending_ = true;
+        onGraphSwitched_.ExecuteIfBound(GraphSwitch{.cause = GraphSwitchCause::ModelChanged});
         return Result<void>::Success();
     }
 
@@ -306,10 +308,16 @@ Result<void> GraphCanvas::SetModel(const SharedPtr<GraphViewModel>& model) noexc
     fitPending_ = true;
     jumpPending_.Reset();
     fitSelectionPending_ = false;
+    onGraphSwitched_.ExecuteIfBound(
+        GraphSwitch{.to = graph_, .cause = GraphSwitchCause::ModelChanged});
     return Result<void>::Success();
 }
 
 Result<void> GraphCanvas::SetGraph(Guid graph) noexcept {
+    return SwitchGraph(graph, GraphSwitchCause::Opened);
+}
+
+Result<void> GraphCanvas::SwitchGraph(Guid graph, GraphSwitchCause cause) noexcept {
     if (model_.Get() == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
@@ -349,11 +357,17 @@ Result<void> GraphCanvas::SetGraph(Guid graph) noexcept {
     fitSelectionPending_ = false;
     pastePoint_.Reset();
     heldChord_.Reset();
-    // 아직 맞추지 않은 보기는 저장하지 않는다(다시 오면 처음처럼 전체 보기).
-    if (!(graph_ == Guid{}) && !fitPending_) {
+    GraphSwitch change{.from = graph_, .fromView = {}, .to = graph, .cause = cause};
+    if (cause == GraphSwitchCause::Removed) {
+        // 사라진 그래프의 보기는 버린다(같은 id가 다시 생기면 처음처럼 전체 보기).
+        states_.Remove(graph_);
+    } else if (!(graph_ == Guid{}) && !fitPending_) {
+        // 아직 맞추지 않은 보기는 저장하지 않는다(다시 오면 처음처럼 전체 보기).
         if (auto stored = states_.Store(graph_, view_); !stored) {
             return stored;
         }
+
+        change.fromView = view_;
     }
 
     if (!(parent == Guid{})) {
@@ -372,6 +386,7 @@ Result<void> GraphCanvas::SetGraph(Guid graph) noexcept {
         InvalidatePaint();
     }
 
+    onGraphSwitched_.ExecuteIfBound(change);
     return Result<void>::Success();
 }
 
@@ -768,6 +783,15 @@ void GraphCanvas::OnModelChanged(const nodegraph::GraphChangeBatch& batch, bool)
     // 통지 콜백 안에서는 읽지 않고 바뀐 노드만 모은다(다음 배치에서 읽기 한 번 — GD15).
     using Kind = nodegraph::GraphChangeKind;
     for (const nodegraph::GraphChange& change : batch.changes) {
+        // 다른 그래프의 노드도 그 주인 노드의 표시를 바꾼다.
+        const bool structural =
+            change.kind == Kind::GraphAdded || change.kind == Kind::GraphRemoved ||
+            change.kind == Kind::NodeAdded || change.kind == Kind::NodeRemoved ||
+            change.kind == Kind::DocumentReloaded;
+        if (structural && !diagnostics_.IsEmpty()) {
+            RequestNestedIssueSync();
+        }
+
         switch (change.kind) {
         case Kind::GraphRemoved:
             if (change.graph == graph_) {
@@ -921,21 +945,25 @@ void GraphCanvas::ResolveGraph() noexcept {
         return;
     }
 
-    // 사라진 그래프의 보기는 버린다(같은 id가 다시 생기면 처음처럼 전체 보기). 그 그래프에 연 노드
-    // 메뉴도 닫는다.
-    CloseActionMenu();
-    CloseContextMenu();
-    ClosePopup();
-    states_.Remove(graph_);
-    graph_ = Guid{};
-    if (next == Guid{}) {
-        return;
-    }
+    if (!(next == Guid{})) {
+        const Result<void> moved = SwitchGraph(next, GraphSwitchCause::Removed);
+        if (moved) {
+            return;
+        }
 
-    if (auto moved = SetGraph(next); !moved) {
         Log::Warning(LogGraphView, "A graph canvas could not return to a remaining graph ({Error})",
                      ErrorCodeName(moved.Error()));
     }
+
+    // 보일 그래프가 없다. 사라진 그래프에 연 메뉴를 닫고 비운다.
+    CloseActionMenu();
+    CloseContextMenu();
+    ClosePopup();
+    const Guid removed = graph_;
+    states_.Remove(graph_);
+    graph_ = Guid{};
+    onGraphSwitched_.ExecuteIfBound(
+        GraphSwitch{.from = removed, .cause = GraphSwitchCause::Removed});
 }
 
 Result<void> GraphCanvas::CollectBoxes(Array<Box2<float>>& out) noexcept {
@@ -1123,6 +1151,7 @@ GraphCanvas::SetDiagnostics(Span<const nodegraph::GraphDiagnostic> diagnostics) 
             mark = added.Value().value;
         }
 
+        ++mark->count;
         if (diagnostic.severity > mark->severity) {
             mark->severity = diagnostic.severity;
         }
@@ -1152,6 +1181,7 @@ GraphCanvas::SetDiagnostics(Span<const nodegraph::GraphDiagnostic> diagnostics) 
         }
     });
     diagnostics_ = Move(next);
+    RequestNestedIssueSync();
     InvalidatePaint();
     return Result<void>::Success();
 }
@@ -1576,6 +1606,9 @@ void GraphCanvas::SyncNodes() noexcept {
         nodeRebuildPending_ = true;
     }
 
+    // 아래에서 노드를 채우기 전에 센다.
+    SyncNestedIssues();
+
     if (!nodeRebuildPending_ && dirtyNodes_.IsEmpty() && edgeOps_.IsEmpty() &&
         !pinPresentationPending_) {
         return;
@@ -1945,24 +1978,27 @@ Result<void> GraphCanvas::FillNode(const nodegraph::GraphReadView& view,
     }
 
     const DiagnosticMark* mark = diagnostics_.Find(node.id);
-    const GraphNodeContentInput input{view,
-                                      graph,
-                                      node,
-                                      layout,
-                                      Visuals(),
-                                      pinVisibility_,
-                                      entry.edgesIn.View(),
-                                      entry.edgesOut.View(),
-                                      mark != nullptr ? mark->severity
-                                                      : nodegraph::GraphDiagnosticSeverity::Info,
-                                      mark != nullptr ? mark->message.View() : StringView(),
-                                      model_.Get() == nullptr || model_->IsReadOnly(),
-                                      pinPresenter_.Get(),
-                                      bodySource_.Get(),
-                                      onPreviewNode_.IsBound(),
-                                      IsUnused(node.id),
-                                      controls_.Get(),
-                                      innerPins_.Get()};
+    const NestedIssues* nested = nestedIssues_.Find(node.id);
+    const GraphNodeContentInput input{
+        view,
+        graph,
+        node,
+        layout,
+        Visuals(),
+        pinVisibility_,
+        entry.edgesIn.View(),
+        entry.edgesOut.View(),
+        mark != nullptr ? mark->severity : nodegraph::GraphDiagnosticSeverity::Info,
+        mark != nullptr ? mark->message.View() : StringView(),
+        model_.Get() == nullptr || model_->IsReadOnly(),
+        pinPresenter_.Get(),
+        bodySource_.Get(),
+        onPreviewNode_.IsBound(),
+        IsUnused(node.id),
+        controls_.Get(),
+        innerPins_.Get(),
+        nested != nullptr ? nested->count : 0u,
+        nested != nullptr ? nested->severity : nodegraph::GraphDiagnosticSeverity::Info};
     GraphNodeContent content(allocator_);
     if (auto built = BuildGraphNodeContent(allocator_, input, content); !built) {
         // 부른 쪽(SyncNodes)이 로그를 남기고 다음 배치에서 전부 다시 만든다.

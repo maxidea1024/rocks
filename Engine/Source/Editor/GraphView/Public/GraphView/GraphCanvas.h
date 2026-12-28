@@ -27,6 +27,7 @@
 #include <GraphView/GraphPinVisibility.h>
 #include <GraphView/GraphPreviewWire.h>
 #include <GraphView/GraphSliceLine.h>
+#include <GraphView/GraphSwitch.h>
 #include <GraphView/GraphViewModel.h>
 #include <GraphView/GraphViewStates.h>
 #include <GraphView/GraphViewTransform.h>
@@ -156,6 +157,11 @@ public:
     // 두 번 누른 노드 id를 받는다.
     using NodeDoubleClickedHandler = Delegate<void(Guid)>;
     using PreviewNodeHandler = Delegate<void(Guid)>;
+    using GraphSwitchedHandler = Delegate<void(const GraphSwitch&)>;
+    // 이동 키와 단추다. 옮겼거나 목록을 열었으면 참이다.
+    using NavigateHandler = Delegate<bool(GraphNavigation)>;
+    // 호스트 메뉴(OpenMenu)를 채운다.
+    using FillMenuHandler = Delegate<Result<void>(ui::MenuBuilder&)>;
     // 연결 drag를 핀 밖(노드 몸통·빈 곳·연결선)에 놓았다(인자는 놓은 그래프 점과 시작 핀 목록 —
     // 처리기 안에서만 유효하다).
     using ConnectionDropHandler = Delegate<void(Vec2, Span<const GraphPinRef>)>;
@@ -200,6 +206,21 @@ public:
     Guid Graph() const noexcept {
         return graph_;
     }
+
+    // 보이는 그래프가 바뀔 때마다 부른다(11.4.20절 GD-V155). 바뀐 뒤에 부르므로 Graph와 View는 새
+    // 값이다. 처리기는 배치 안에서도 불린다(보던 그래프가 사라졌을 때). 거기서 이 캔버스의 그래프를
+    // 다시 바꾸지 않는다. 캔버스가 쥔다. GraphNavigator가 쓴다.
+    void SetOnGraphSwitched(GraphSwitchedHandler&& handler) noexcept;
+    // 그래프 사이를 옮기는 키와 단추의 처리기다(GD-V157): Page Up·Page Down 명령, 고른 것이 없을
+    // 때의 Backspace, 마우스 엄지 단추, 빈 곳 두 번 누르기. 처리기가 없으면 그 키와 단추는 캔버스가
+    // 받지 않는다. 캔버스가 쥔다. GraphNavigator가 쓴다.
+    void SetOnNavigate(NavigateHandler&& handler) noexcept;
+    // 처리기에 이동을 부탁한다. 처리기가 없거나, 모델이 없거나, 편집 중이거나, 처리기가 하지
+    // 않았으면 거짓이다.
+    //
+    // 사용 예(도구 모음의 단추):
+    //   (void)canvas->Navigate(GraphNavigation::Parent);
+    bool Navigate(GraphNavigation where) noexcept;
 
     const GraphViewTransform& View() const noexcept {
         return view_;
@@ -281,6 +302,17 @@ public:
     //                               [picker]() noexcept { picker->NotifyClosed(); }));
     Result<void> OpenPopup(Vec2 graphPoint, SharedPtr<ui::Element> content,
                            Delegate<void()>&& onClosed, uint32 user = 0) noexcept;
+    // 그래프 점 자리에 호스트의 메뉴를 연다. 여닫는 규칙과 오류는 OpenPopup과 같고, 항목을 고르면
+    // 메뉴를 닫은 뒤 실행한다. fill은 여는 동안 한 번 부른다. 채운 항목이 없으면 열지 않는다
+    // (NotFound).
+    //
+    // 사용 예:
+    //   (void)canvas->OpenMenu(canvas->PastePoint(),
+    //                          GraphCanvas::FillMenuHandler::CreateRaw(this, &Editor::FillMenu),
+    //                          {});
+    Result<void> OpenMenu(Vec2 graphPoint, FillMenuHandler&& fill, Delegate<void()>&& onClosed,
+                          uint32 user = 0) noexcept;
+    // 팝업이나 호스트 메뉴를 닫는다.
     void ClosePopup() noexcept;
     bool PopupOpen() const noexcept;
     // 열린 팝업의 내용이다(닫혀 있으면 null — 시험·진단).
@@ -509,7 +541,9 @@ public:
 
     // 도메인 진단 표지를 바꾼다(GD-V19). 띠는 그 노드의 가장 심한 진단을 따르고, 툴팁은 글을 받은
     // 순서로 한 줄씩 모두 적는다(심한 것을 앞에 주면 먼저 보인다). 노드가 없는 진단과 Info는
-    // 버린다. 표지가 바뀐 노드만 다시 채운다. 오류: 할당 실패(표지는 그대로다).
+    // 버린다. 표지가 바뀐 노드만 다시 채운다. 하위 그래프 노드의 진단은 그 그래프의 주인 노드와 그
+    // 위의 주인 노드마다 제목 줄에 작은 그림으로도 보인다(GD-V159 — 다음 배치에서 정한다). 오류:
+    // 할당 실패(표지는 그대로다).
     //
     // 사용 예:
     //   (void)canvas->SetDiagnostics(validator.Diagnostics().View());
@@ -1090,6 +1124,13 @@ private:
 
         nodegraph::GraphDiagnosticSeverity severity = nodegraph::GraphDiagnosticSeverity::Info;
         String message;
+        uint32 count = 0;
+    };
+
+    // 노드가 가진 하위 그래프들(더 안쪽까지) 안에 있는 진단의 수와 가장 높은 심각도다.
+    struct NestedIssues {
+        nodegraph::GraphDiagnosticSeverity severity = nodegraph::GraphDiagnosticSeverity::Info;
+        uint32 count = 0;
     };
 
     // 통지에서 모은 간선 더하기·빼기다(다음 배치에서 인접 표에 차례로 반영 — order는 쓰지 않는다).
@@ -1098,6 +1139,11 @@ private:
         nodegraph::GraphEdge edge;
     };
 
+    // 하위 그래프 안의 진단 수를 다음 배치에서 다시 세게 한다.
+    void RequestNestedIssueSync() noexcept;
+    void SyncNestedIssues() noexcept;
+    Result<void> CollectNestedIssues(const nodegraph::GraphDocument& document,
+                                     HashMap<Guid, NestedIssues>& out) const noexcept;
     // 누른 노드 하나를 지운다(재경유의 Alt 누름 — GD-V125). 읽기 전용이면 아무것도 하지 않는다.
     void DeletePressedNode(Guid node) noexcept;
     // 사용자가 지우는 길이다(물은 뒤 같은 길을 다시 간다).
@@ -1551,6 +1597,16 @@ private:
     bool SelectConnectedNodes(nodegraph::PinDirection direction) noexcept;
     // 선택 노드 사이 연결이 있거나 마우스 아래 핀 대체가 되는지다.
     bool HasStraightenTarget() const noexcept;
+    // GraphEditor 목록에 그래프 이동 명령을 매핑한다(셋에 없으면 Warning).
+    Result<void> MapNavigationCommands(const ui::CommandSet& graphEditor,
+                                       ui::CommandList& list) noexcept;
+    // 이동 처리기에 부탁할 수 있는지다.
+    bool CanNavigate() const noexcept;
+    // 보일 그래프를 바꾸고 cause로 알린다(SetGraph의 본체).
+    Result<void> SwitchGraph(Guid graph, GraphSwitchCause cause) noexcept;
+    // 팝업 자리를 열어 준비한 내용(popupContent_나 popupFill_)을 보인다.
+    Result<void> OpenPopupAnchor(Vec2 graphPoint, Delegate<void()>&& onClosed,
+                                 uint32 user) noexcept;
     // GraphEditor 목록에 보기 북마크 명령을 매핑한다(셋에 없으면 Warning).
     Result<void> MapQuickJumpCommands(const ui::CommandSet& graphEditor,
                                       ui::CommandList& list) noexcept;
@@ -1705,6 +1761,9 @@ private:
     GraphPinVisibility pinVisibility_ = GraphPinVisibility::All;
     GraphWireShape wireShape_ = GraphWireShape::Curve;
     HashMap<Guid, DiagnosticMark> diagnostics_;
+    HashMap<Guid, NestedIssues> nestedIssues_;
+    // 진단이나 그래프 구조가 바뀌어 nestedIssues_를 다시 세어야 하는지다(다음 배치에서 센다).
+    bool nestedIssuesPending_ = false;
     HashMap<Guid, NodeEntry> nodes_;
     // 다음 배치에서 볼 노드와 dirty 표지다.
     HashMap<Guid, uint8> dirtyNodes_;
@@ -1796,6 +1855,8 @@ private:
     bool shownSelectionLost_ = false;
     SelectionChangedHandler onSelectionChanged_;
     NodeDoubleClickedHandler onNodeDoubleClicked_;
+    GraphSwitchedHandler onGraphSwitched_;
+    NavigateHandler onNavigate_;
     // 왼쪽 버튼 몸짓 상태다: 누를 때 수식키, 누른 노드와 잡은 자리(그래프 점 − 노드 위치), 움직인
     // 창 거리 합(GD-V21), 직전 창 위치, marquee 두 끝(그래프 좌표), drag 노드와 적용한 차.
     LeftGesture leftGesture_ = LeftGesture::None;
@@ -1919,6 +1980,8 @@ private:
     // 호스트 팝업이다: 자리 anchor, 여는 동안만 쥐는 내용, 닫힘 알림.
     SharedPtr<ui::MenuAnchor> popupAnchor_;
     SharedPtr<ui::Element> popupContent_;
+    // OpenMenu가 채울 메뉴다(여는 동안만 있다).
+    FillMenuHandler popupFill_;
     Delegate<void()> popupClosed_;
     Array<Guid> selectionScratch_;
     // 핀 값(NG5e2)이다: 글 칸 clipboard, 읽기 실패를 남긴 핀, 색 bracket을 연 모델(SetModel 뒤에도

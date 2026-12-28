@@ -12,6 +12,7 @@
 #include <UiCore/PaintList.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/StyleBrush.h>
+#include <UiFramework/Controls/Image.h>
 #include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
@@ -57,7 +58,7 @@ GraphNodeElement::GraphNodeElement(Allocator& allocator, SharedPtr<ui::TextShape
     : Element(allocator), allocator_(allocator),
       shaper_(static_cast<SharedPtr<ui::TextShaper>&&>(shaper)), content_(allocator),
       pinDims_(allocator), layout_(allocator), pinLabels_(allocator), editors_(allocator) {
-    // 포인터는 캔버스가 받는다(자식 레이블도 — 오류 툴팁 레이블과 값 편집기만 예외).
+    // 포인터는 캔버스가 받는다(자식 레이블도 — 오류 툴팁 레이블, 진단 그림, 값 편집기만 예외).
     SetVisibility(ui::Visibility::SelfHitTestInvisible);
 }
 
@@ -248,6 +249,41 @@ Result<SharedPtr<ui::TextLabel>> GraphNodeElement::MakeLabel(const Text& text,
     return made;
 }
 
+Result<void> GraphNodeElement::MakeNestedIssue() noexcept {
+    if (content_.nestedIssueCount == 0 || content_.reroute) {
+        return Result<void>::Success();
+    }
+
+    auto made = SharedPtr<ui::Image>::TryMake(allocator_, allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    // 제목 바탕이 어두워 띠의 바탕색을 그림 색으로 쓴다(띠의 글자색은 경고에서 검다).
+    const bool error = content_.nestedIssueSeverity == nodegraph::GraphDiagnosticSeverity::Error;
+    const float size = style_.nestedIssueIconSize;
+    auto ready = made.Value()->SetBrush(
+        ui::Brush::Vector(error ? ui::icons::Error : ui::icons::Warning, Vec2{size, size},
+                          error ? style_.errorRowColor : style_.warningRowColor));
+    if (ready) {
+        ready = ui::SetTextToolTip(
+            *made.Value(), allocator_, shaper_,
+            Loc("GraphView.Node.NestedIssues",
+                "{Count, plural, one {# problem inside} other {# problems inside}}")
+                .Format({{"Count", content_.nestedIssueCount}}));
+    }
+
+    if (ready) {
+        ready = TryAddChild(made.Value());
+    }
+
+    if (ready) {
+        nestedIssue_ = made.Value();
+    }
+
+    return ready;
+}
+
 void GraphNodeElement::RemoveLabels() noexcept {
     // 레이블만 뗀다(값 편집기는 ReconcileEditors가 다시 쓴다 — 초점·팝업 유지).
     auto remove = [this](const SharedPtr<ui::TextLabel>& label) noexcept {
@@ -267,6 +303,10 @@ void GraphNodeElement::RemoveLabels() noexcept {
     remove(bannerLabel_);
     remove(errorLabel_);
     remove(bubbleLabel_);
+    if (nestedIssue_) {
+        (void)RemoveChild(*nestedIssue_);
+    }
+
     titleLabel_ = {};
     titleDetailsLabel_ = {};
     pinLabels_.Clear();
@@ -275,6 +315,7 @@ void GraphNodeElement::RemoveLabels() noexcept {
     bannerLabel_ = {};
     errorLabel_ = {};
     bubbleLabel_ = {};
+    nestedIssue_ = {};
 }
 
 Result<void> GraphNodeElement::SetContent(GraphNodeContent&& content,
@@ -414,6 +455,10 @@ Result<void> GraphNodeElement::SetContent(GraphNodeContent&& content,
         }
 
         bubbleLabel_ = made.Value();
+    }
+
+    if (auto made = MakeNestedIssue(); !made) {
+        return made;
     }
 
     ApplyDetail();
@@ -720,6 +765,12 @@ void GraphNodeElement::ApplyDetail() noexcept {
     if (bubbleLabel_) {
         bubbleLabel_->SetVisibility(BubbleShown() ? shown : hidden);
     }
+
+    // 제목의 다른 그림처럼 Lowest에서는 숨긴다.
+    if (nestedIssue_) {
+        nestedIssue_->SetVisibility(detail_ == GraphDetail::Lowest ? hidden
+                                                                   : ui::Visibility::Visible);
+    }
 }
 
 bool GraphNodeElement::HasBubble() const noexcept {
@@ -825,6 +876,7 @@ Vec2 GraphNodeElement::MeasureLayout() const noexcept {
     input.bodyArrow = content_.bodyArrow;
     input.previewButton = content_.previewButton;
     input.menuButton = content_.controls.title != GraphNodeControl::None;
+    input.nestedIssue = static_cast<bool>(nestedIssue_);
     input.addInputSize = LabelSize(addInputLabel_);
     input.addOutputSize = LabelSize(addOutputLabel_);
     input.bodySize = content_.bodyShown ? content_.bodySize : Vec2{};
@@ -904,6 +956,13 @@ Result<void> GraphNodeElement::Arrange(const ui::Geometry& geometry) noexcept {
 
     if (body_ && layout_.hasBody) {
         if (auto placed = body_->Arrange(BoxGeometry(geometry, layout_.body)); !placed) {
+            return placed;
+        }
+    }
+
+    if (nestedIssue_ && layout_.hasNestedIssue) {
+        if (auto placed = nestedIssue_->Arrange(BoxGeometry(geometry, layout_.nestedIssue));
+            !placed) {
             return placed;
         }
     }
