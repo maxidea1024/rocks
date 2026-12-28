@@ -18123,6 +18123,8 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
                 Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
             packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
             packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.toonProfileAdds = content.toonProfileAdds.View();
+            packet.changes.specularProfileAdds = content.specularProfileAdds.View();
             packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
             packet.changes.lightmapAtlasAdds = atlases;
             packet.changes.adds = baked;
@@ -18381,6 +18383,8 @@ void RunLightOverlapScene(graphics::Device& device, Allocator& allocator,
                         Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
                     packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
                     packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+                    packet.changes.toonProfileAdds = content.toonProfileAdds.View();
+                    packet.changes.specularProfileAdds = content.specularProfileAdds.View();
                     packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
                 }
 
@@ -18583,6 +18587,8 @@ void RunVolumeLightmapScene(graphics::Device& device, Allocator& allocator,
                 Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
             packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
             packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.toonProfileAdds = content.toonProfileAdds.View();
+            packet.changes.specularProfileAdds = content.specularProfileAdds.View();
             packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
             packet.changes.lightmapAtlasAdds =
                 Span<const render::RenderLightmapAtlasAdd>(&atlas, 1);
@@ -34252,16 +34258,17 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 return &leases[leases.Size() - 1];
             };
 
-            // 시험 텍스처 셋(고정 id — TestContent 임포트: 체커, 마스크, 교체 체커)을 올린다.
-            // ClearCoat 아래 법선 콘텐츠는 텍스처가 없다.
+            // 시험 텍스처 넷(고정 id — TestContent 임포트: 체커, 마스크, 교체 체커, 변위 높이)을
+            // 올린다. ClearCoat 아래 법선 콘텐츠는 텍스처가 없다.
             const AssetId textureIds[] = {
                 AssetId::TryParse("0b3c5a01-2c41-4f6e-9a1d-7d2e5b8c0001").Value(),
                 AssetId::TryParse("0b3c5a01-2c41-4f6e-9a1d-7d2e5b8c0002").Value(),
-                AssetId::TryParse("0b3c5a01-2c41-4f6e-9a1d-7d2e5b8c0003").Value()};
+                AssetId::TryParse("0b3c5a01-2c41-4f6e-9a1d-7d2e5b8c0003").Value(),
+                AssetId::TryParse("9d0c4b1e-52a7-4f36-8c1b-60e2f7a3d511").Value()};
             constexpr usize CheckerTextureIndex = 0;
             constexpr usize SwapTextureIndex = 2;
             bool loaded =
-                leases.TryEnsureCapacity(TestMaterialCount + 4 + IesSceneProfileCount).IsOk();
+                leases.TryEnsureCapacity(TestMaterialCount + 5 + IesSceneProfileCount).IsOk();
             const usize textureCount = testContent ? sizeof(textureIds) / sizeof(textureIds[0]) : 0;
             for (usize textureIndex = 0; textureIndex < textureCount; ++textureIndex) {
                 const AssetLease* lease =
@@ -34491,9 +34498,9 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 loaded = false;
             }
 
-            if (testContent && content.textures.Size() != SwapTextureIndex + 1) {
+            if (testContent && content.textures.Size() != textureCount) {
                 printf("    %zu test textures were uploaded, expected %zu\n",
-                       content.textures.Size(), SwapTextureIndex + 1);
+                       content.textures.Size(), textureCount);
                 loaded = false;
             }
 
