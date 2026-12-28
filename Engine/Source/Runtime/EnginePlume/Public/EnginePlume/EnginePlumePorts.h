@@ -4,7 +4,7 @@
 
 namespace rocks {
 
-// EnginePlume 모듈의 Plume 포트(CameraPort — 뒤 PU8g 단계가 더한다)와 그 인자 enum
+// EnginePlume 모듈의 Plume 포트(CameraPort·DebugDrawPort — 뒤 PU8g 단계가 더한다)와 그 인자 enum
 // (PlumeSplitScreenType)을 Plume 엔진 포트로 등록한다(Docs/Design/Plume/09-DataPorts/
 // 09.17-Pu8gEngineObjectPorts.ko.md 9.17.2절 — PUD327). 모듈 시작(EnginePlumeModule::Startup)이
 // 부른다. 모듈 시작을 거치지 않는 시험·도구는 포트를 찾기 전에 직접 부른다. 멱등이다(같은 서술이면

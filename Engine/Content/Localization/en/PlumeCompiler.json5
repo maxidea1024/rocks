@@ -269,6 +269,10 @@
       "source": "Port function call pin {Name} is not connected to a port",
       "note": "Plume compile message. Name is the variable, type, node, emitter or operation name."
     },
+    "Plume.Compile.PortCompileTagPrefixMissing": {
+      "source": "Port function {Name} needs a non-empty Identifier to name its compile tags",
+      "note": "Plume compile message. Name is the variable, type, node, emitter or operation name."
+    },
     "Plume.Compile.PortFunctionRoleUnsupported": {
       "source": "Port function {Name} cannot be called in this script stage",
       "note": "Plume compile message. Name is the variable, type, node, emitter or operation name."
