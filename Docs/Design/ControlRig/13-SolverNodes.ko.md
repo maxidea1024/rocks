@@ -13,7 +13,7 @@ CTR7이 만드는 노드 가운데 요소를 다른 요소나 목표에 맞추�
 | CTR7e | 사슬의 움직임(14.2절) |
 | CTR7f | 시간에 따라 바뀌는 값(14.3절) |
 | CTR7g | 가까움으로 섞기(14.4절) |
-| CTR7h | 스플라인. UE `ControlRigSpline`의 노드 가운데 낡지 않은 것. 점의 배열을 값으로 쓴다(CTRD18과 같은 까닭). 세부 설계를 따로 한다 |
+| CTR7h | 스플라인 노드([15장](15-SplineNodes.ko.md)). `ControlRigSpline`의 노드 가운데 낡지 않은 것. 스플라인은 표본의 배열이다(CTRD46) |
 
 단계마다 노드와 시험을 함께 넣는다.
 
@@ -58,7 +58,7 @@ UE는 `Space`가 빈 이름이면 원점으로 읽는다. 여기서 빈 이름�
 
 - 틀린 항목만 빼는 9.2절과 달리 **사슬 전체를 쓰지 않는다.** 하나를 빼면 다른 모양의 사슬이 된다. 없는 요소는 `MissingElement`, 같은 요소가 두 번 있거나 뒤의 것이 앞의 것의 조상이면 `InvalidValue`다.
 - 이웃한 둘이 실제 부모와 자식이 아니어도 된다. 자리와 길이는 지금 global에서 재고, 쓰기는 CTRD23을 따른다.
-- `FABRIK`, `CCDIK`, `Twist Bones`, `Fit Chain On Curve`, `Slide Chain`, `Chain Info`, `Chain Pendulum`, `Spring IK`의 `Items[]`가 사슬이다. 나머지는 요소의 목록이라 9.2절대로 틀린 것만 뺀다.
+- `FABRIK`, `CCDIK`, `Twist Bones`, `Fit Chain On Curve`, `Slide Chain`, `Chain Info`, `Chain Pendulum`, `Spring IK`와 15.2절의 세 노드의 `Items[]`가 사슬이다. 나머지는 요소의 목록이라 9.2절대로 틀린 것만 뺀다.
 
 **사슬의 가중(CTRD40).** 1보다 작으면 항목마다 다음을 섞고 처음부터 다시 잇는다.
 

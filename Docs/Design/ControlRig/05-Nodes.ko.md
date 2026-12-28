@@ -45,7 +45,7 @@
 | `Multi FABRIK` | 뿌리 하나에서 갈라지는 사슬 여럿 | `IkRig` |
 | `Chain Info`, `Modify Transforms`, `RBF Interpolate`, `Spherical Pose Reader` | 사슬의 길이와 비율, 여러 요소를 한꺼번에 고치기, 자세의 가까움으로 값을 섞기 | rig |
 
-같은 문제의 풀이를 두 벌 두지 않는다. IK는 이미 있는 풀이를 부르고, 노드는 계층에서 사슬을 읽고 결과를 쓰는 일만 한다. 풀이는 모두 `IkRig`에 두고 애니메이션 그래프 노드와 함께 쓴다(CTRD39). 핀과 규칙은 [13장](13-SolverNodes.ko.md)과 [14장](14-MotionNodes.ko.md)에 있다.
+같은 문제의 풀이를 두 벌 두지 않는다. IK는 이미 있는 풀이를 부르고, 노드는 계층에서 사슬을 읽고 결과를 쓰는 일만 한다. 풀이는 모두 `IkRig`에 두고 애니메이션 그래프 노드와 함께 쓴다(CTRD39). 핀과 규칙은 [13장](13-SolverNodes.ko.md)과 [14장](14-MotionNodes.ko.md)에, 스플라인 노드는 [15장](15-SplineNodes.ko.md)에 있다.
 
 ## 5.3 나중 단계의 노드
 
