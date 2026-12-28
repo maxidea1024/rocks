@@ -117,6 +117,11 @@ Result<render::RenderBlob> LaneUiRenderer::TakeValueBlob(const ValueRequest& req
         if (blob || blob.Error() != ErrorCode::NotFound) {
             return blob;
         }
+
+        // 실패한 복사는 결과를 남기지 않는다.
+        if (!lane_.HasReadback(state.readback)) {
+            return BlobResult::Failure(ErrorCode::DependencyFailed);
+        }
     }
 
     // 끝나지 않을 요청을 기다리지 않는다.
@@ -149,7 +154,6 @@ Result<void> LaneUiRenderer::TakeMaterialValues(uint64 request,
             return Result<void>::Failure(blob.Error());
         }
 
-        // 복사가 실패하면 결과가 비어 있다.
         const Span<const uint8> bytes = blob.Value().View();
         if (bytes.Size() != count * ValuePixelBytes) {
             return Result<void>::Failure(ErrorCode::DependencyFailed);

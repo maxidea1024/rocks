@@ -439,6 +439,14 @@ public:
     // 끝난 readback 결과를 가져간다(한 번). 실패: 아직 없거나 모르는 번호 NotFound.
     Result<RenderBlob> TakeReadback(uint64 readback) noexcept;
 
+    // 이 번호의 결과를 기다리고 있거나 가져갈 수 있다. false면 실패했거나, 이미 가져갔거나, 놓은
+    // 번호라 앞으로도 결과가 오지 않는다. 통지를 읽지 않는 쪽이 TakeReadback의 NotFound 뒤에 불러
+    // 끝나지 않을 결과를 기다리지 않는다. 어느 스레드에서나 부를 수 있다.
+    // 사용 예:
+    //   auto blob = lane.TakeReadback(id);
+    //   if (!blob && !lane.HasReadback(id)) { ... }   // 실패했다
+    bool HasReadback(uint64 readback) const noexcept;
+
     // 표면 작업(스왑체인 생성·resize·파괴, 표면 소실·재생성)을 게시한다. 장치 소유권 이관 중에
     // 게시해도 lane이 소유권을 얻은 뒤에 실행된다.
     template <LaneTransferable T>

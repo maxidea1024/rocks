@@ -974,6 +974,7 @@ TEST(RenderLane_ReadbackNoticeArrivesOnlyAfterGpuCompletion) {
 
     // GPU 완료(fence gate) 전에는 결과도 통지도 없다.
     CHECK(lane.TakeReadback(readback.Value()).Error() == ErrorCode::NotFound);
+    CHECK(lane.HasReadback(readback.Value()));
     Array<RenderNotice> notices(allocator);
     REQUIRE(lane.Notices().TakeAll(notices));
     bool early = false;
@@ -994,11 +995,13 @@ TEST(RenderLane_ReadbackNoticeArrivesOnlyAfterGpuCompletion) {
     }
 
     CHECK(ready);
+    CHECK(lane.HasReadback(readback.Value()));
     auto result = lane.TakeReadback(readback.Value());
     REQUIRE(result);
     REQUIRE(result.Value().Size() == 16);
     CHECK(result.Value().View()[0] == 0x5a && result.Value().View()[15] == 0x5a);
     CHECK(lane.TakeReadback(readback.Value()).Error() == ErrorCode::NotFound);
+    CHECK(!lane.HasReadback(readback.Value()));
     bool updated = false;
     for (const RecordingDevice::Call& call : device.Calls()) {
         updated = updated || call.op == RecordingDevice::Op::UpdateTexture;
@@ -1093,6 +1096,7 @@ TEST(RenderLane_ReadbackImageAndCancel) {
         CHECK(device.LastReadbackLayer() == 3);
         CHECK(device.LiveReadbacks() == 1);
         lane.CancelReadback(waiting ? waiting.Value() : 0);
+        CHECK(!waiting || !lane.HasReadback(waiting.Value()));
         device.CompleteAll();
         CHECK(lane.Drain(RenderDrainReason::Test));
         CHECK(count() == 0);
@@ -1108,6 +1112,17 @@ TEST(RenderLane_ReadbackImageAndCancel) {
         CHECK(count() == 1);
         lane.CancelReadback(ready ? ready.Value() : 0);
         CHECK(!ready || lane.TakeReadback(ready.Value()).Error() == ErrorCode::NotFound);
+
+        // GPU에서 읽지 못한 번호에는 결과가 오지 않는다.
+        auto failed = lane.RequestReadback(texture.Value());
+        CHECK(failed && lane.Drain(RenderDrainReason::Test));
+        device.SetReadbackWaitError(ErrorCode::OutOfMemory);
+        device.CompleteAll();
+        CHECK(lane.Drain(RenderDrainReason::Test));
+        device.SetReadbackWaitError(ErrorCode::None);
+        CHECK(count() == 1);
+        CHECK(!failed || !lane.HasReadback(failed.Value()));
+        CHECK(device.LiveReadbacks() == 0);
 
         // 모르는 번호는 무시하고, 뒤의 요청은 그대로 온다.
         lane.CancelReadback(NumericLimits<uint64>::Max());
