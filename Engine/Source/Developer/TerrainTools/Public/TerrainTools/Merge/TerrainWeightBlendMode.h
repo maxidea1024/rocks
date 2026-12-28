@@ -12,13 +12,15 @@ namespace rocks {
 // - Subtractive: W − w · alpha(edit layer의 subtractiveLayers에 든 칠 layer).
 // - Passthrough: 앞 값 그대로(이 edit layer가 그 칠 layer를 다루지 않음 — 절차 layer).
 //   UE의 "켰지만 blend params 없음"과 같아서 Premultiplied 묶음의 합에는 그대로 든다.
-//   renderer가 켜지 않아 묶음에서 빠지는 UE 경우는 절차 layer 단계(TN15)가 더한다(5.3절 3).
-// - AlphaBlend: alpha 평면의 표지로 lerp·min·max·더하기(절차 layer).
+// - AlphaBlend: alpha 평면의 마커로 lerp·min·max·더하기(절차 layer).
+// - Excluded: 앞 값 그대로이고 Premultiplied 묶음에서도 빠진다. 패치가 바꾸지 않는 칠
+//   layer다(15.6절 — UE renderer가 켜지 않은 target layer).
 enum class TerrainWeightBlendMode : uint8 {
     Additive,
     Subtractive,
     Passthrough,
     AlphaBlend,
+    Excluded,
 };
 
 } // namespace rocks

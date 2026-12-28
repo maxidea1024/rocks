@@ -6,21 +6,26 @@
 
 #include <AssetDatabase/EditorPackageSet.h>
 #include <EditorBackend/WorldEditing/EditorWorldServices.h>
+#include <Object/ObjectAccessContext.h>
 #include <Object/ObjectRegistry.h>
 
 namespace rocks {
 
 Result<TerrainEditorOpenedAsset> TerrainEditorOpenAsset(editor::EditorWorldServices& services,
                                                         const AssetId& asset) noexcept {
+    EditorPackageSet* set = services.AssetPackages();
+    if (set == nullptr) {
+        // 열 수 없는 까닭은 OpenAsset이 안다(열린 World 없음 NotReady, 닫는 중 Busy).
+        auto refused = services.OpenAsset(asset);
+        return Result<TerrainEditorOpenedAsset>::Failure(refused ? ErrorCode::NotReady
+                                                                 : refused.Error());
+    }
+
+    // 부르는 쪽이 지형 World의 객체를 읽는 중이어도(World::With) 에셋 패키지의 객체를 읽는다.
+    ObjectAccessScope scope(set->Access());
     auto package = services.OpenAsset(asset);
     if (!package) {
         return Result<TerrainEditorOpenedAsset>::Failure(package.Error());
-    }
-
-    // OpenAsset이 성공하면 집합이 있다(같은 조건) — 방어 검사다.
-    EditorPackageSet* set = services.AssetPackages();
-    if (set == nullptr) {
-        return Result<TerrainEditorOpenedAsset>::Failure(ErrorCode::NotReady);
     }
 
     // OpenAsset은 패키지 객체를 준다 — 대표 에셋은 이름이 빈 자식이다.
@@ -30,7 +35,7 @@ Result<TerrainEditorOpenedAsset> TerrainEditorOpenAsset(editor::EditorWorldServi
     }
 
     return Result<TerrainEditorOpenedAsset>::Success(
-        TerrainEditorOpenedAsset{set, representative.Value()});
+        TerrainEditorOpenedAsset{set, package.Value(), representative.Value()});
 }
 
 } // namespace rocks

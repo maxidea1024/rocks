@@ -49,9 +49,9 @@ constinit CVar<bool> SkinnedMeshesVar =
 
 constinit CVar<int32> WorldOffsetVar =
     cvar::Var("render.ray_scene.wpo", static_cast<int32>(Defaults.worldOffset))
-        .Help("Static meshes with an active world position offset: 0 leaves them out of the ray "
-              "scene, 1 evaluates the offset for each instance, 2 traces them without the offset "
-              "(UE r.RayTracing.Geometry.StaticMeshes.WPO).")
+        .Help("Static and spline meshes with an active world position offset: 0 leaves them out of "
+              "the ray scene, 1 evaluates the offset for each instance, 2 traces them without the "
+              "offset (UE r.RayTracing.Geometry.StaticMeshes.WPO).")
         .Range(0, RayWorldOffsetModeCount - 1);
 
 constinit CVar<float> WorldOffsetRadiusVar =
@@ -61,6 +61,16 @@ constinit CVar<float> WorldOffsetRadiusVar =
               "evaluates it at any distance (UE "
               "r.RayTracing.Geometry.StaticMeshes.WPO.CullingRadius).")
         .Range(0.0f, 100000000.0f);
+
+constinit CVar<bool> InstancedMeshesVar =
+    cvar::Var("render.ray_scene.instanced_meshes", Defaults.instancedMeshes)
+        .Help("Put instanced static meshes into the ray scene. They are traced without their world "
+              "position offset (UE r.RayTracing.Geometry.InstancedStaticMeshes).");
+
+constinit CVar<bool> SplineMeshesVar =
+    cvar::Var("render.ray_scene.spline_meshes", Defaults.splineMeshes)
+        .Help("Put spline meshes into the ray scene. Each one has its own acceleration structure "
+              "that is updated when its spline changes (UE r.RayTracing.Geometry.SplineMeshes).");
 
 constinit CVar<bool> TerrainVar =
     cvar::Var("render.ray_scene.terrain", Defaults.terrain)
@@ -106,9 +116,10 @@ Result<void> RegisterRaySceneCVars(config::ConfigContext& context) noexcept {
     return context.Register(cvars::EnabledVar, cvars::CullingRadiusVar, cvars::CullingAngleVar,
                             cvars::BuildTrianglesPerFrameVar, cvars::FastBuildVar,
                             cvars::SkinnedMeshesVar, cvars::WorldOffsetVar,
-                            cvars::WorldOffsetRadiusVar, cvars::TerrainVar,
-                            cvars::TerrainLodBiasVar, cvars::TerrainWpoLodVar, cvars::OpacityVar,
-                            cvars::OpacityMemoryVar, cvars::OpacityEvaluationsVar);
+                            cvars::WorldOffsetRadiusVar, cvars::InstancedMeshesVar,
+                            cvars::SplineMeshesVar, cvars::TerrainVar, cvars::TerrainLodBiasVar,
+                            cvars::TerrainWpoLodVar, cvars::OpacityVar, cvars::OpacityMemoryVar,
+                            cvars::OpacityEvaluationsVar);
 }
 
 RaySceneSettings RaySceneSettingsFromCVars() noexcept {
@@ -122,6 +133,8 @@ RaySceneSettings RaySceneSettingsFromCVars() noexcept {
     settings.skinnedMeshes = cvars::SkinnedMeshesVar.Get();
     settings.worldOffset = static_cast<RayWorldOffsetMode>(cvars::WorldOffsetVar.Get());
     settings.worldOffsetRadius = static_cast<double>(cvars::WorldOffsetRadiusVar.Get());
+    settings.instancedMeshes = cvars::InstancedMeshesVar.Get();
+    settings.splineMeshes = cvars::SplineMeshesVar.Get();
     settings.terrain = cvars::TerrainVar.Get();
     settings.terrainLodBias = static_cast<uint32>(cvars::TerrainLodBiasVar.Get());
     settings.terrainWpoLastLod = cvars::TerrainWpoLodVar.Get();

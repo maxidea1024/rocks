@@ -46,7 +46,7 @@ inline constexpr uint64 FirstExtraId = 3400;
 inline constexpr int32 JobWidth = 8;
 inline constexpr int32 JobHeight = 4;
 
-// 열쇠와 그림을 메모리에 두는 저장소다. 읽기는 finishReads를 켜야 끝난다.
+// 키와 그림을 메모리에 두는 저장소다. 읽기는 finishReads를 켜야 끝난다.
 class FakeStore final : public AssetThumbnailStore {
 public:
     explicit FakeStore(Allocator& allocator) noexcept : saved(allocator), reading(allocator) {

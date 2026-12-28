@@ -485,7 +485,7 @@ KeyReply ComboBox::OnKeyEvent(const KeyEvent& key) noexcept {
         // 아무것도 고르지 않는다.
         if (IsOpen() && key.action == NavigationAction::Accept) {
             if (highlighted_ >= 0) {
-                if (auto selected = SelectHighlighted(SelectionCause::Direct); !selected) {
+                if (auto selected = SelectHighlighted(SelectionCause::Key); !selected) {
                     Log::Warning(LogComboBox,
                                  "The combo box could not select the highlighted option: {Error}",
                                  ErrorCodeName(selected.Error()));

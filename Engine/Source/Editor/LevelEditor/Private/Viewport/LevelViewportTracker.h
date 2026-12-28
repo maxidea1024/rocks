@@ -52,6 +52,8 @@ public:
     LevelViewportPanel* Current() const noexcept;
     // 지금 viewport의 카메라다(패널이 없으면 빈 Optional — 배치는 원점에 놓는다).
     Optional<EditorViewportCamera> CurrentCamera() const noexcept;
+    // 어느 viewport든 gizmo를 끄는 중인지다. 그동안은 다른 편집을 막는다(51장 51.5절).
+    bool IsDraggingGizmo() const noexcept;
     // 다른 패널(Outliner)이 받지 않은 키를 지금 viewport에 보낸다(37.17절 STD276 —
     // `LevelViewportPanel::ProcessForwardedKey`). 패널이 없거나 받지 않았으면 거짓이다.
     bool ProcessForwardedKey(const ui::KeyChord& chord, bool repeat) const noexcept;
@@ -61,6 +63,9 @@ public:
     }
 
 private:
+    // 지금 viewport가 before에서 바뀌었으면 두 패널에 알린다.
+    void NotifyCurrentChanged(LevelViewportPanel* before) noexcept;
+
     Array<LevelViewportPanel*> panels_;
     LevelViewportPanel* current_ = nullptr;
     // 키를 받고 있는 셸 길이다(없으면 null).

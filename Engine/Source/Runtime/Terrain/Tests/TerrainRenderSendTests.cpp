@@ -296,13 +296,15 @@ TEST(Terrain_RenderSendVisibilityAndShadow) {
     REQUIRE(lit != nullptr);
     CHECK(lit->desc.visibleInMainPass && !lit->desc.castShadow);
 
-    CHECK(!lit->desc.holdout);
-    REQUIRE(rig.On(pair.components[1],
-                   [](TerrainComponent& value) noexcept { value.SetHoldout(true); }));
+    CHECK(!lit->desc.holdout && lit->desc.visibleInRayTracing);
+    REQUIRE(rig.On(pair.components[1], [](TerrainComponent& value) noexcept {
+        value.SetHoldout(true);
+        value.SetVisibleInRayTracing(false);
+    }));
     REQUIRE(rig.Tick());
     const SendFakeScene::Item* heldOut = rig.scene.Find(SendPairBases[1]);
     REQUIRE(heldOut != nullptr);
-    CHECK(heldOut->desc.holdout);
+    CHECK(heldOut->desc.holdout && !heldOut->desc.visibleInRayTracing);
     CHECK(rig.scene.Count(SendCall::RemoveComponent) == removed);
     CHECK(rig.scene.Count(SendCall::AddComponent) == added);
     REQUIRE(rig.GetWorld().Shutdown());

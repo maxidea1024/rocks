@@ -206,7 +206,7 @@ Result<void> PrepareInstanceCullingPipelines(ShaderSet& shaders, PipelineCache& 
     }
 
     const char* const cullReads[] = {InstanceCullSceneDataName, InstanceCullCandidatesName,
-                                     InstanceCullViewName};
+                                     InstanceCullViewName, InstanceCullGroupsName};
     const char* const selectReads[] = {InstanceListCandidatesName, InstanceListFlagsName};
     const char* const writeReads[] = {InstanceListIndicesName, InstanceListBatchStartsName,
                                       InstanceListSelectionName, InstanceListPrefixName};
@@ -258,7 +258,8 @@ Result<void> AddInstanceCullPass(RenderGraph& graph, const InstanceCullingPipeli
     dispatch.reads[0] = inputs.sceneData;
     dispatch.reads[1] = inputs.cullCandidates;
     dispatch.reads[2] = view.Value();
-    dispatch.readCount = 3;
+    dispatch.reads[3] = inputs.instanceGroups;
+    dispatch.readCount = 4;
     dispatch.write = inputs.flags.write;
     dispatch.hasTexture = true;
     dispatch.textureSlot = pipelines.hzbSlot;

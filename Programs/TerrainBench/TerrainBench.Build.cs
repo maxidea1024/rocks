@@ -3,7 +3,8 @@ using Rocks.Build.Rules;
 
 // Terrain edit cost measurement executable (Docs/Design/Terrain section 12.5, stage TN1f). Not part of the product runtime.
 // Measures one brush application (combined read, write, merge of the touched components), the whole terrain merge, the
-// weightmap channel layout of a 256 x 256 component batch and the height query ray cast.
+// weightmap channel layout of a 256 x 256 component batch, the height query ray cast, and the size and load time of the
+// cooked terrain textures (Compression: the level bulk around each cooked row).
 // Build with `dotnet msbuild Rocks.proj -t:Build -p:RocksTarget=TerrainBench -p:Configuration=Development`.
 public sealed class TerrainBenchProgram : ModuleRules
 {
@@ -14,6 +15,6 @@ public sealed class TerrainBenchProgram : ModuleRules
         ModuleDirectory = "Programs/TerrainBench",
         Kind = NativeModuleKind.Executable,
         Sources = context.Sources("Programs/TerrainBench/Private"),
-        PublicDependencies = ["Launch", "Terrain", "TerrainTools"]
+        PublicDependencies = ["Compression", "Launch", "Terrain", "TerrainTools"]
     };
 }

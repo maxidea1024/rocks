@@ -74,10 +74,11 @@ bool TargetsContain(const CookTargetSet& targets, AssetId id) noexcept {
 // 프로젝트 장면에 Leaf|1을 선언한 Levels/Level과 Leaf|2를 선언한 Unused/Level을 더한 것이다.
 // Levels 아래만 쿠킹한다.
 struct DerivedProjectScene {
-    DerivedProjectScene(AssetEnv& owner, const char* tag) noexcept
+    DerivedProjectScene(AssetEnv& owner, const char* tag,
+                        CookProcessorTable::DerivedCookFilter isCooked = nullptr) noexcept
         : env(owner), project(owner, tag), table(owner.allocator, owner.types, processor) {
         String levels(env.allocator);
-        ready = project.ready && table.AddDerivedGenerator(generator) &&
+        ready = project.ready && table.AddDerivedGenerator(generator, isCooked) &&
                 project.files.AddDirectory("Content/Levels") &&
                 project.files.AddDirectory("Content/Unused") &&
                 AddLevel(*env.source, "Content/Levels/Level.rasset", LevelId, "1") &&
@@ -250,6 +251,89 @@ TEST(CookDerived_PartialCookKeepsAndDrops) {
     CHECK(SameBytes(scene.project.files.Bytes(cook_project_test::Manifest), partial.View()));
 }
 
+// 프로파일이 쿠킹하지 않는 생성기의 선언은 대상·키·참조에서 모두 빠진다. 프로파일 설정 해시를
+// 그대로 두어, 레벨의 키가 간선으로도 바뀌는지 함께 본다. 풀리지 않은 선언은 그래도 오류다.
+TEST(CookDerived_ProfileFiltersGenerators) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    DerivedProjectScene scene(env, "cook-derived-filter",
+                              [](const TargetProfile& profile) noexcept { return profile.polyte; });
+    REQUIRE(scene.ready);
+    CHECK(!scene.table.CooksDerived(DerivedTestName, scene.project.profile));
+    CHECK(scene.table.CooksDerived("Unregistered", scene.project.profile));
+    const AssetId alone[] = {FixedId(LevelId)};
+    scene.CheckCook(1, 0);
+    scene.CheckManifest(alone);
+    CHECK(scene.generator.builds == 0);
+
+    scene.project.profile.polyte = true;
+    CHECK(scene.table.CooksDerived(DerivedTestName, scene.project.profile));
+    const AssetId all[] = {FixedId(LevelId), FixedId(LeafId), DerivedTestId(LeafId, "1")};
+    scene.CheckCook(3, 0);
+    scene.CheckManifest(all);
+
+    scene.project.profile.polyte = false;
+    scene.CheckCook(1, 0);
+    scene.CheckManifest(alone);
+
+    const StringView rejected("x");
+    REQUIRE(scene.Redeclare("Content/Levels/Level.rasset", LevelId, &rejected));
+    CookProjectRequest request = scene.project.Request({});
+    request.processors = &scene.table;
+    CookProjectResult result(env.allocator);
+    (void)CookProject(env.allocator, request, result);
+    CHECK(!result.published &&
+          HasDiagnostic(result.diagnostics, AssetDiagnosticCode::CorruptPackage, FixedId(LevelId),
+                        DerivedTestId(LeafId, "x")));
+}
+
+// 선언한 에셋 자신이 원본이어도 서로를 기다리지 않는다. 원본이 먼저 쿠킹되며 참조만 한 빈 패키지는
+// 파생 에셋의 차례에 채워진다.
+TEST(CookDerived_SourceDeclaresItself) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    DeclaredReferenceProcessor processor;
+    DerivedTestGenerator generator;
+    generator.contentOnly = true;
+    CookRunScene run(env, false, &processor, false);
+    REQUIRE(run.ready);
+    // 선언한 쪽이 먼저 오면 순환에서도 빈 패키지를 거친다.
+    StringView value;
+    for (const StringView digit : {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9"}) {
+        const AssetId derived = DerivedTestId(LevelId, digit);
+        if (value.IsEmpty() && GuidLess(FixedId(LevelId).value, derived.value)) {
+            value = digit;
+        }
+    }
+
+    REQUIRE(!value.IsEmpty());
+    const String text = DerivedTestTagValue(env.allocator, LevelId, value);
+    const PackageTagInput tags[] = {{DerivedTestTagKey, text.View()}};
+    REQUIRE(run.table.AddDerivedGenerator(generator) &&
+            AddTaggedAsset(env.allocator, *env.source, run.project.files, "Level.rasset",
+                           FixedId(LevelId), tags) &&
+            run.project.Rebuild());
+    const AssetId derived = DerivedTestId(LevelId, value);
+    for (const bool dependsOnSource : {false, true}) {
+        generator.contentOnly = !dependsOnSource;
+        ++generator.version;
+        generator.builds = 0;
+        REQUIRE(ResolveDerivedAssets(run.project.index, run.table.DerivedGenerators(), {}) &&
+                run.Prepare() && !run.keys.HasErrors());
+        CookRunOutput output(env.allocator);
+        CookRunResult result(env.allocator);
+        REQUIRE(CookPackages(env.allocator, run.Request(output), result));
+        CHECK(result.diagnostics.IsEmpty() && generator.builds == 1);
+        const usize level = RecordPosition(output, FixedId(LevelId));
+        const usize at = RecordPosition(output, derived);
+        REQUIRE(level < output.records.Size() && at < output.records.Size());
+        CHECK(DependsHard(output.records[level].dependencies, derived));
+        CHECK((level < at) == dependsOnSource);
+        CHECK(DependsHard(output.records[at].dependencies, FixedId(LevelId)) == dependsOnSource);
+        CHECK(run.set.Count() == 0);
+    }
+}
+
 // 쿠킹하지 않는 레벨이 아직 선언해 색인에 남은 조합이라도, 쿠킹한 레벨이 쓰지 않으면 부분 쿠킹
 // 뒤의 매니페스트에 없다.
 TEST(CookDerived_PartialCookIgnoresUncookedDeclarers) {
@@ -304,6 +388,41 @@ TEST(CookDerived_LostSourceKeepsPublished) {
     }
 }
 
+// 원본을 의존으로 내지 않는 생성기는 쿠킹하지 않는 원본에서도 만든다. 원본이 없으면 선언이
+// 몇이든 진단은 하나다.
+TEST(CookDerived_ContentOnlySource) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    DerivedProjectScene scene(env, "cook-derived-content-only");
+    REQUIRE(scene.ready);
+    scene.generator.contentOnly = true;
+    REQUIRE(scene.AddLevel(*env.source, "Content/Levels/Other.rasset", OtherLevelId, "1") &&
+            scene.Rebuild());
+    REQUIRE(cook_test::Push(scene.project.settings.neverCook, "/Game/Leaf"));
+    scene.CheckCook(3, 0);
+    CHECK(scene.generator.builds == 1);
+    const AssetId derived = DerivedTestId(LeafId, "1");
+    const AssetId cooked[] = {FixedId(LevelId), FixedId(OtherLevelId), derived};
+    scene.CheckManifest(cooked);
+
+    scene.project.files.Remove("Content/Leaf.rasset");
+    REQUIRE(scene.Rebuild());
+    CookProjectRequest request = scene.project.Request({});
+    request.processors = &scene.table;
+    CookProjectResult result(env.allocator);
+    REQUIRE(CookProject(env.allocator, request, result));
+    CHECK(!result.published && result.HasErrors());
+    usize missing = 0;
+    for (const CookDiagnostic& diagnostic : result.diagnostics) {
+        missing += diagnostic.code == AssetDiagnosticCode::MissingDependency &&
+                           diagnostic.asset == derived && diagnostic.related == FixedId(LeafId)
+                       ? 1u
+                       : 0u;
+    }
+
+    CHECK(missing == 1);
+}
+
 // 원본 → 파생 에셋 → 선언한 레벨 순서로 쿠킹하고 같은 byte가 나온다.
 TEST(CookDerived_OrderAndBytes) {
     AssetEnv env;
@@ -334,7 +453,7 @@ TEST(CookDerived_OrderAndBytes) {
     }
 }
 
-// 선언을 참조로 넣지 않은 처리기와 만들기에 실패한 생성기는 그 에셋의 오류다.
+// 선언을 참조로 넣지 않은 처리기와 만들기에 실패한 생성기는 그 에셋의 오류다. Soft 참조는 된다.
 TEST(CookDerived_ContractAndBuildFailures) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -354,7 +473,18 @@ TEST(CookDerived_ContractAndBuildFailures) {
         CHECK(scene.run.set.Count() == 0);
     }
 
+    // Soft로만 참조해도 약속을 지킨 것이다.
     scene.processor.drop = false;
+    scene.processor.softOnly = true;
+    {
+        CookRunOutput output(env.allocator);
+        CookRunResult result(env.allocator);
+        REQUIRE(CookPackages(env.allocator, scene.run.Request(output), result));
+        CHECK(result.diagnostics.IsEmpty());
+        CHECK(RecordPosition(output, FixedId(LevelId)) < output.records.Size());
+    }
+
+    scene.processor.softOnly = false;
     scene.generator.buildError = ErrorCode::Unsupported;
     CookRunOutput output(env.allocator);
     CookRunResult result(env.allocator);
@@ -368,6 +498,9 @@ TEST(CookDerived_ContractAndBuildFailures) {
 
     CHECK(reported && scene.run.set.Count() == 0);
     CHECK(RecordPosition(output, FixedId(LeafId)) < output.records.Size());
+    // 선언한 쪽은 참조만 하므로 파생 에셋의 실패를 되풀이하지 않는다.
+    CHECK(result.diagnostics.Size() == 1);
+    CHECK(RecordPosition(output, FixedId(LevelId)) < output.records.Size());
 
     // 만들 때 여는 의존이 실패하면 진단이 그 의존을 가리킨다.
     scene.generator.buildError = ErrorCode::None;

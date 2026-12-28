@@ -27,6 +27,8 @@ uint64 RendererGpu::RayMeshInputHash(RayMeshInput input) noexcept {
         return SkinnedMeshMorphVertexInputName.hash;
     case RayMeshInput::Cloth:
         return SkinnedMeshClothVertexInputName.hash;
+    case RayMeshInput::Spline:
+        return SplineMeshVertexInputName.hash;
     case RayMeshInput::Terrain:
         return TerrainVertexInputName.hash;
     case RayMeshInput::Static:
@@ -36,12 +38,8 @@ uint64 RendererGpu::RayMeshInputHash(RayMeshInput input) noexcept {
     return StaticMeshVertexInputName.hash;
 }
 
-RendererGpu::RayMeshInput RendererGpu::RayMeshInputOf(const RenderMesh& mesh, uint32 section,
-                                                      bool skinned) noexcept {
-    if (!skinned) {
-        return RayMeshInput::Static;
-    }
-
+RendererGpu::RayMeshInput RendererGpu::RaySkinnedInputOf(const RenderMesh& mesh,
+                                                         uint32 section) noexcept {
     if (FindRenderClothSection(mesh, section) != nullptr) {
         return RayMeshInput::Cloth;
     }
@@ -55,13 +53,18 @@ RendererGpu::MaterialGpu* RendererGpu::RayMeshPassesOf(MaterialGpu* owner,
         return nullptr;
     }
 
+    const auto deformed = [owner](DeformedMeshInput value) noexcept {
+        return owner->deformed[static_cast<uint32>(value)].Get();
+    };
     switch (input) {
     case RayMeshInput::Skinned:
-        return owner->skinned.Get();
+        return deformed(DeformedMeshInput::Skinned);
     case RayMeshInput::Morph:
-        return owner->morph.Get();
+        return deformed(DeformedMeshInput::Morph);
     case RayMeshInput::Cloth:
-        return owner->cloth.Get();
+        return deformed(DeformedMeshInput::Cloth);
+    case RayMeshInput::Spline:
+        return deformed(DeformedMeshInput::Spline);
     case RayMeshInput::Terrain:
         return owner->terrain.Get();
     case RayMeshInput::Static:
@@ -180,6 +183,8 @@ void RendererGpu::DeclareRayMaterialResources(const MeshPassParameters& paramete
     const SceneResources& scene = parameters.sceneResources;
     accesses.BufferView(scene.instanceData.view, Read)
         .BufferView(scene.instanceIndices.view, Read)
+        .BufferView(scene.instanceGroups.view, Read)
+        .BufferView(scene.instanceCustomData.view, Read)
         .BufferView(scene.skinData.view, Read)
         .BufferView(scene.morphDeltas.view, Read)
         .BufferView(scene.clothVertices.view, Read)

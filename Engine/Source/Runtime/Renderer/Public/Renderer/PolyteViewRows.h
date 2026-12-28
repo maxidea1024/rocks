@@ -7,6 +7,7 @@
 #include <Core/Result.h>
 #include <Renderer/PolyteCullView.h>
 #include <Renderer/PolyteShadingBinTable.h>
+#include <Renderer/VisibleInstances.h>
 
 namespace rocks::render {
 
@@ -44,17 +45,20 @@ struct PolyteViewRowsInputs {
     const GpuScene* gpuScene = nullptr;
     const RenderMeshTable* meshes = nullptr;
     const RendererPolyte* polyte = nullptr;
-    Span<const uint32> visibleRows;
+    // 보이는 장면 행과, 묶음에서 그리는 chunk다.
+    DrawRows visibleRows;
     // 이 view가 velocity를 그리는가와, 화면에서 작은 인스턴스를 빼는 한도다(null이면 빼지 않는다).
     bool velocity = false;
     const InstanceScreenSizeLimit* sizeLimit = nullptr;
 };
 
 // 보이는 행을 Polyte 후보와 보통 메시로 나눈다(Docs/Design/Polyte 5.1.1절 — view의 조건은 부르는
-// 쪽이 본다). 주 pass에서 숨긴 행은 보통 메시 쪽에 남는다. 오류: 할당 실패.
+// 쪽이 본다). 인스턴스 묶음은 보이는 chunk의 인스턴스마다 후보 하나다. 주 pass에서 숨긴 행은 보통
+// 메시 쪽에 남는다. 오류: 할당 실패.
 //
 // 사용 예:
-//   (void)SplitPolyteRows({&scene, &gpuScene, &meshes, &polyte, visibleRows, true}, result.polyte);
+//   (void)SplitPolyteRows({&scene, &gpuScene, &meshes, &polyte,
+//                          DrawRows(visibleRows, &visibleInstances), true}, result.polyte);
 ROCKS_RENDERER_API Result<void> SplitPolyteRows(const PolyteViewRowsInputs& inputs,
                                                 PolyteViewRows& out) noexcept;
 

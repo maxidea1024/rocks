@@ -17,6 +17,7 @@
 namespace rocks::editor {
 
 class EditorModeListener;
+enum class EditorViewportGizmoMode : uint8;
 struct PanelServices;
 
 // 편집기 창 하나의 편집 모드 목록과 활성 모드다(Docs/Design/RocksStrata/51-EditorModes.ko.md
@@ -92,6 +93,18 @@ public:
     // 모드도 부른다: 입력과 Tick 밖에서 표시나 NeedsTick이 바뀌었을 때다. viewport를 다시 그리고
     // Tick 여부를 다시 본다.
     void RequestUpdate() noexcept;
+
+    // 활성 모드가 부른다: 모든 viewport의 gizmo를 mode로 바꾸고 바꾸기 전의 것을 기억한다. 고른
+    // 것에 따라 쓸 만한 gizmo가 다를 때다(지형 spline의 segment는 접선 손잡이가 Scale에 있다).
+    // 사용자는 그 뒤에도 마음대로 바꾼다. 끌기 중인 viewport는 그대로다. 모드가 바뀌면 기억한 것을
+    // 잊는다.
+    //
+    // 사용 예:
+    //   modes.TakeGizmoMode(EditorViewportGizmoMode::Scale);   // segment를 처음 골랐다
+    //   modes.ReturnGizmoMode();                               // 점을 다시 골랐다
+    void TakeGizmoMode(EditorViewportGizmoMode mode) noexcept;
+    // TakeGizmoMode가 기억한 모드로 되돌린다. 기억한 것이 없는 viewport는 그대로다.
+    void ReturnGizmoMode() noexcept;
 
     // 관찰자를 더한다. 알림은 더한 순서대로다. 오류: 이미 더한 것 AlreadyExists, 할당 실패.
     Result<void> AddListener(EditorModeListener& listener) noexcept;

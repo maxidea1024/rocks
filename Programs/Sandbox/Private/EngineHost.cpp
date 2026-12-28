@@ -12,7 +12,6 @@
 #include "SandboxFonts.h"
 #include "SandboxWorldPanel.h"
 #include "SandboxGame.h"
-#include "SandboxLevelMap.h"
 #include "SandboxShaders.h"
 #include "StreamingCellsCapture.h"
 #include "SandboxGameHud.h"
@@ -23,6 +22,8 @@
 
 #include <Platform/File.h>
 #include <RasterCodec/RasterDecode.h>
+#include <World/Actor.generated.h>
+#include <World/Actor.h>
 #include <World/Camera/CameraComponent.h>
 #include <WorldIntegration/Rendering/RenderSceneCaches.h>
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
@@ -44,6 +45,7 @@
 #include <Engine/Engine.h>
 #include <Engine/ModuleStartProgress.h>
 #include <Engine/SplashSettings.h>
+#include <EngineAssets/ComponentAssetLoader.h>
 #include <EngineAssets/EngineAssetsSubsystem.h>
 #include <EngineAssets/HostCookedTexts.h>
 #include <UiWorld/GameInputFilter.h>
@@ -58,6 +60,7 @@
 #include <Gameplay/GameInstance.generated.h>
 #include <Gameplay/GameInstance.h>
 #include <Gameplay/GameInstanceClient.h>
+#include <Gameplay/LevelPackageMap.h>
 #include <Gameplay/LocalPlayer.generated.h>
 #include <Gameplay/PlayerController.generated.h>
 #include <Gameplay/PlayerController.h>
@@ -102,6 +105,9 @@
 #include <Core/Text/Path.h>
 #include <SparksDictionaryExport/SparksDictionaryExport.h>
 #endif
+#include <Terrain/Polyte/TerrainPolyteGroupCounts.h>
+#include <Terrain/Polyte/TerrainPolyteGroupState.h>
+#include <Terrain/World/TerrainWorldSubsystem.h>
 #include <TextCatalog/HostTextService.h>
 #include <TextCatalog/StartupCulture.h>
 #include <TraceCapture/TraceLogSink.h>
@@ -346,6 +352,11 @@ public:
         // captureAtFrame은 0으로 시작하고 준비된 프레임에 정해진다.
         uint64 captureAfterHudReady = 0;
         uint64 hudReadyDeadline = 0;
+        // 지형 준비 캡처의 K와 상한 프레임이다(`--capture-after-terrain-ready` —
+        // Docs/Design/Terrain 9.7.7절). 0이면 쓰지 않는다. 쓰면 captureAtFrame은 0으로 시작하고
+        // 준비된 프레임에 정해진다.
+        uint64 captureAfterTerrainReady = 0;
+        uint64 terrainReadyDeadline = 0;
         // 장면 준비 캡처의 K와 상한 프레임이다(`--capture-after-scene-ready` — Docs/Design/Renderer
         // 29.9절). 0이면 쓰지 않는다. 쓰면 captureAtFrame은 0으로 시작하고 준비된 프레임에
         // 정해진다.
@@ -439,6 +450,15 @@ public:
 
     uint64 HudReadyFrame() const noexcept {
         return hudReadyFrame_;
+    }
+
+    // 지형 준비 캡처가 계획한 프레임(R + K + 1)에 종료를 요청했는가와 준비된 프레임 R이다.
+    bool TerrainReadyExitRequested() const noexcept {
+        return terrainReadyExitRequested_;
+    }
+
+    uint64 TerrainReadyFrame() const noexcept {
+        return terrainReadyFrame_;
     }
 
     // 고정 프레임 시간 실행(`--fixed-frame-delta`)에서 HUD가 볼 시각(초)이다. 월드처럼 펌프한
@@ -673,6 +693,7 @@ public:
             }
 
             UpdateHudReadyCapture(engine);
+            UpdateTerrainReadyCapture(engine);
             UpdateSceneReadyCapture(engine);
             screen_->HandleInspectorInput(input_);
             if (options_.captureAtFrame != 0 && pumped_ == options_.captureAtFrame) {
@@ -932,6 +953,61 @@ private:
 
         if (hudReadyExitFrame_ != 0 && pumped_ == hudReadyExitFrame_) {
             hudReadyExitRequested_ = true;
+            engine.RequestExit();
+        }
+    }
+
+    // 지금 World의 컴포넌트가 기다리는 에셋이 없고 지형의 Polyte 묶음이 모두 정해졌는지다. World가
+    // 없으면(맵 여는 중) 거짓이다.
+    bool ComponentAssetsReady() noexcept {
+        bool ready = false;
+        (void)options_.client->WithInstance([&ready](GameInstance& instance) noexcept {
+            World* world = instance.CurrentWorld();
+            if (world == nullptr) {
+                return;
+            }
+
+            const auto* loader = world->GetSubsystem<ComponentAssetLoader>();
+            ready = loader == nullptr || loader->Stats().pending == 0;
+            if (const auto* terrains = world->GetSubsystem<TerrainWorldSubsystem>()) {
+                const TerrainPolyteGroupCounts groups = terrains->Polyte().Counts(*world);
+                ready = ready && groups.Of(TerrainPolyteGroupState::Checking) == 0 &&
+                        groups.Of(TerrainPolyteGroupState::Loading) == 0;
+            }
+        });
+        return ready;
+    }
+
+    // 레벨의 지형이 다 그려졌는지 판정한다(Terrain 9.7.7절). 컴포넌트 에셋이 다 온 뒤에 넘긴
+    // 프레임이 기다리는 것 없이 지형을 그렸으면 준비된 프레임 R이다. capture 프레임을 R + K, 종료
+    // 프레임을 R + K + 1로 정한다. 상한 프레임까지 준비되지 않으면 Error다.
+    void UpdateTerrainReadyCapture(Engine& engine) noexcept {
+        if (options_.captureAfterTerrainReady == 0 || terrainReadyExitRequested_) {
+            return;
+        }
+
+        if (terrainReadyFrame_ == 0) {
+            if (!terrainAssetsReady_ && ComponentAssetsReady()) {
+                terrainAssetsReady_ = true;
+                terrainReadyAfter_ = screen_->FramesSubmitted();
+            }
+
+            if (terrainAssetsReady_ && screen_->LastDrawnTerrainFrame() > terrainReadyAfter_) {
+                terrainReadyFrame_ = pumped_;
+                options_.captureAtFrame = pumped_ + options_.captureAfterTerrainReady;
+                terrainReadyExitFrame_ = options_.captureAtFrame + 1;
+                Log::Info(LogSandboxHost, "The terrain is drawn completely at frame {Frame}",
+                          pumped_);
+            } else if (pumped_ == options_.terrainReadyDeadline) {
+                Log::Error(LogSandboxHost,
+                           "The terrain was not drawn completely by frame {Frame} (component "
+                           "assets ready {Assets}, last frame with complete terrain {Drawn})",
+                           pumped_, terrainAssetsReady_, screen_->LastDrawnTerrainFrame());
+            }
+        }
+
+        if (terrainReadyExitFrame_ != 0 && pumped_ == terrainReadyExitFrame_) {
+            terrainReadyExitRequested_ = true;
             engine.RequestExit();
         }
     }
@@ -1233,6 +1309,13 @@ private:
     bool hudReadyExitRequested_ = false;
     bool conversationFailed_ = false;
     bool hudReadyWarned_ = false;
+    // 지형 준비 캡처다: 컴포넌트 에셋이 다 왔는지와 그때까지 넘긴 프레임 수, 준비 프레임(R), 종료
+    // 프레임(R + K + 1)이다. 프레임이 0이면 아직 아니다.
+    bool terrainAssetsReady_ = false;
+    uint64 terrainReadyAfter_ = 0;
+    uint64 terrainReadyFrame_ = 0;
+    uint64 terrainReadyExitFrame_ = 0;
+    bool terrainReadyExitRequested_ = false;
     // 준비 프레임에 읽은 월드 패널의 자리다.
     SandboxWorldPanelState worldPanel_;
     // 장면 준비 캡처의 준비 프레임(R)이다. 0이면 아직 아니다.
@@ -1575,6 +1658,15 @@ bool WriteScreenCapture(Allocator& allocator, const screen::ScreenHost* screen,
 
     Log::Info(LogSandboxHost, "Screen capture written: {Path} ({Width}x{Height})", StringView(path),
               renderer.CaptureWidth(), renderer.CaptureHeight());
+    // check_polyte_level.sh가 읽는 줄이다. 화면으로 남긴 바로 그 프레임의 수다.
+    const screen::ScreenTerrainRows& terrain = renderer.CapturedTerrainRows(0);
+    if (terrain.heightmap + terrain.polyte + terrain.waiting != 0) {
+        Log::Info(LogSandboxHost,
+                  "Terrain components in the capture: heightmap {Heightmap}, Polyte {Polyte}, "
+                  "waiting {Waiting}",
+                  terrain.heightmap, terrain.polyte, terrain.waiting);
+    }
+
     return true;
 }
 
@@ -1619,6 +1711,61 @@ SandboxSourceBackend ResolveSandboxSourceBackend(screen::ScreenBackend requested
 }
 
 #endif
+
+// 지금 World에서 tag를 가진 Actor를 첫 플레이어의 시점으로 삼는다(`--view-tag`). 여럿이면 먼저 만든
+// 것이다. 못 하면 까닭을 Error로 남기고 거짓이다.
+bool LookThroughTaggedActor(GameInstanceClient& client, StringView tag) noexcept {
+    ErrorCode error = ErrorCode::NotFound;
+    const char* problem = "no actor of the level has the tag";
+    auto looked = client.WithInstance([&](GameInstance& instance) noexcept {
+        World* world = instance.CurrentWorld();
+        if (world == nullptr) {
+            problem = "no world is open";
+            return;
+        }
+
+        ObjectHandle viewpoint;
+        if (auto name = world->Objects().Names()->TryFind(tag); name) {
+            uint64 first = NumericLimits<uint64>::Max();
+            world->ForEachActor([&](ObjectHandle actor) noexcept {
+                auto tagged = world->With<Actor>(
+                    actor, [&](Actor& value) noexcept { return value.HasTag(name.Value()); });
+                auto order = world->GetSpawnOrder(actor);
+                if (tagged && tagged.Value() && order && order.Value() < first) {
+                    first = order.Value();
+                    viewpoint = actor;
+                }
+            });
+        }
+
+        if (viewpoint.IsNull()) {
+            return;
+        }
+
+        ObjectHandle player;
+        (void)instance.WithLocalPlayer(
+            instance.LocalPlayerAt(0),
+            [&player](LocalPlayer& local) noexcept { player = local.PlayerControllerHandle(); });
+        auto switched =
+            world->With<PlayerController>(player, [&viewpoint](PlayerController& value) noexcept {
+                value.SetViewTargetWithBlend(viewpoint);
+            });
+        error = switched ? ErrorCode::None : switched.Error();
+        problem = "the first local player has no controller";
+    });
+    if (!looked) {
+        error = looked.Error();
+        problem = "the game instance is not running";
+    }
+
+    if (error != ErrorCode::None) {
+        Log::Error(LogSandboxHost, "The view could not move to the tag {Tag}: {Reason} ({Error})",
+                   tag, StringView(problem), ErrorCodeName(error));
+        return false;
+    }
+
+    return true;
+}
 
 int RunEngine(Allocator& allocator, const EngineHostOptions& options,
               config::ConfigContext& settings, ModuleLoader& modules, StringView engineDirectory,
@@ -1702,6 +1849,10 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     game.showcaseWaitStart = options.showcaseWaitStart;
     game.showcaseRecolor = options.showcaseRecolor;
     game.debugText = options.debugText;
+    if (!options.levelPath.IsEmpty()) {
+        game.config.defaultMap = LevelPackageMap(options.levelPath, options.levelOptions);
+    }
+
     // 월드 패널 견본의 컴포넌트다. 맵을 채울 때 정해지고 bridge가 읽는다.
     ObjectHandle worldPanel;
     game.worldPanel = options.worldPanel ? &worldPanel : nullptr;
@@ -1717,12 +1868,6 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
 #endif
     // 플레이어 화면 layer(51.5절 — GameViewportUiSubsystem과 함께 넣는다).
     game.config.localPlayerSubsystems = Span<const LocalPlayerSubsystemType>(playerSubsystems);
-    // `--map`이면 기본 맵 대신 쿠킹한 레벨을 연다.
-    SandboxLevelMap levelMap(allocator, options.mapPath != nullptr ? StringView(options.mapPath)
-                                                                   : StringView());
-    if (options.mapPath != nullptr) {
-        levelMap.Apply(game.config);
-    }
 
     GameInstanceClient client(allocator, game.config);
     HostLoopBridge::Options hookOptions;
@@ -1769,6 +1914,14 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
         hookOptions.padInjectionCount = options.padInjectionCount;
     }
 
+    // 지형 준비 캡처도 준비된 프레임에 capture 프레임을 정한다(상한은 --frames).
+    const bool terrainReadyCapture = options.captureAfterTerrainReady != 0;
+    if (terrainReadyCapture) {
+        hookOptions.captureAtFrame = 0;
+        hookOptions.captureAfterTerrainReady = options.captureAfterTerrainReady;
+        hookOptions.terrainReadyDeadline = options.frames;
+    }
+
     // 장면 준비 캡처도 준비된 프레임에 capture 프레임을 정한다(상한은 --frames).
     const bool sceneReadyCapture = options.captureAfterSceneReady != 0;
     if (sceneReadyCapture) {
@@ -1805,8 +1958,8 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     // World(엔진)보다 먼저 선언해 오래 산다. capture를 스스로 요청한다.
     UniquePtr<SourceShowcase> sourceShowcase;
     if (IsSourceShowcase(options.showcase)) {
-        auto made =
-            CreateSourceShowcase(allocator, options.showcase, editorSource, options.capturePath);
+        auto made = CreateSourceShowcase(allocator, options.showcase, *editorSource.Packages(),
+                                         options.capturePath);
         if (!made) {
             Log::Error(LogSandboxHost, "The showcase could not be created: {Error}",
                        ErrorCodeName(made.Error()));
@@ -2107,6 +2260,11 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
         return 1;
     }
 
+    if (!options.viewTag.IsEmpty() && !LookThroughTaggedActor(client, options.viewTag)) {
+        (void)engine.Shutdown();
+        return 1;
+    }
+
     // 게임 HUD(Docs/Design/UiToolkit 51.5절 "Sandbox HUD"): 창 렌더 실행은 쿠킹에 있으면 띄우고
     // capture 실행은 --hud일 때만 띄운다(기존 기준 영상이 그대로다). --hud면 못 띄울 때 실패다.
     // 엔진 Shutdown 전에 Hide하고 지운다(붙은 Widget의 Registry가 살아 있을 때).
@@ -2382,6 +2540,18 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
                        "The HUD action bar was ready at frame {Ready} but the run ended before the "
                        "capture frame",
                        bridge.HudReadyFrame());
+        }
+
+        exitCode = 1;
+    }
+
+    // 지형 준비 캡처의 결과다(준비되지 않았거나 capture 전에 끝났으면 실패).
+    if (terrainReadyCapture && !bridge.TerrainReadyExitRequested()) {
+        if (bridge.TerrainReadyFrame() != 0) {
+            Log::Error(LogSandboxHost,
+                       "The terrain was complete at frame {Ready} but the run ended before the "
+                       "capture frame",
+                       bridge.TerrainReadyFrame());
         }
 
         exitCode = 1;
@@ -2665,8 +2835,8 @@ bool CheckTerminationRequestBridge() noexcept {
     return passed;
 }
 
-// 레벨 맵: `--map`이 쿠킹한 레벨을 주 Level로 열고 그 레벨의 PlayerStart에서 플레이어를 시작한다.
-// TestContent 쿠킹이 없으면 NOT RUN(2)이다. 통과 0, 실패 1이다.
+// 레벨 맵: `--level=`이 쿠킹한 레벨을 주 Level로 열고 그 레벨의 PlayerStart에서 플레이어를
+// 시작한다. TestContent 쿠킹이 없으면 NOT RUN(2)이다. 통과 0, 실패 1이다.
 int CheckLevelMap(Allocator& allocator) noexcept {
     String root(allocator);
     if (!FindTestContentCook(root)) {
@@ -2678,18 +2848,16 @@ int CheckLevelMap(Allocator& allocator) noexcept {
         return 1;
     }
 
-    constexpr StringView LevelPath = "/Game/Maps/CornellBox";
+    constexpr StringView LevelArgument = "--level=/Game/Maps/CornellBox";
     const platform::ProcessArgument arguments[] = {
         {"--engine", 8},
         {"--frames", 8},
         {"3", 1},
-        {"--map", 5},
-        {LevelPath.Data(), LevelPath.ByteCount()},
+        {LevelArgument.Data(), LevelArgument.ByteCount()},
         {assignment.CStr(), assignment.View().ByteCount()}};
     static char errorText[SelfTestOutputBytes];
     const ChildRun child = RunChild(arguments, errorText, sizeof(errorText));
-    const char* const expected[] = {"[Info][Sandbox.Map] Opened level /Game/Maps/CornellBox",
-                                    "[Info][Gameplay] Opened world /Game/Maps/CornellBox",
+    const char* const expected[] = {"[Info][Gameplay] Opened world /Game/Maps/CornellBox",
                                     "[Info][Sandbox.Game] Pawn possessed by the local player"};
     bool passed = child.exited && child.code == 0;
     for (const char* line : expected) {
@@ -2974,6 +3142,39 @@ SandboxSplash ShowSandboxSplash(Allocator& allocator, const EngineHostOptions& o
 
 } // namespace
 
+int StartSandboxSettings(HostSettings& settings, ModuleLoader& modules,
+                         const EngineHostOptions& options, Span<char> engineDirectory) noexcept {
+    HostSettingsOptions boot;
+    boot.modules = &modules;
+    // 설정 struct를 RegisterSettings로 올리는 엔진 모듈의 리플렉션 타입을 설정 문맥의 타입 등록에
+    // 넣는다(HostSettings는 Config·TraceControl 타입만 스스로 넣는다). Collision 모듈의
+    // CollisionSettings(Engine branch Collision 섹션, Docs/Design/CollisionData.ko.md 3절)와
+    // Physics 모듈의 PhysicsSettings(Physics 섹션, Docs/Design/PhysicsModule 6.8절)다 — 없으면 모듈
+    // 설정 등록이 NotFound로 실패한다.
+    boot.registerModuleTypes = &RegisterSandboxSettingsTypes;
+    if (auto found = FindEngineDirectory(engineDirectory); found) {
+        boot.engineDir = StringView(engineDirectory.Data(), found.Value());
+    } else {
+        // 엔진 층 파일 없이 코드 기본값으로 돈다(설치 전이므로 비상 경로로 나간다).
+        engineDirectory[0] = '\0';
+        Log::Warning(LogSandboxHost,
+                     "Engine/Config was not found above the executable ({Error}); engine config "
+                     "files are not read",
+                     ErrorCodeName(found.Error()));
+    }
+
+    if (!settings.Initialize(boot)) {
+        return 1;
+    }
+
+    const bool started =
+        settings.LoadFiles() &&
+        (options.configPath == nullptr ||
+         settings.AddFile(config::ConfigLayer::Project, "Engine", options.configPath)) &&
+        settings.ApplyCommandLine(options.arguments) && settings.CompleteStartup();
+    return started ? 0 : 2;
+}
+
 // 엔진 호스트 본문이다(Docs/Design/ModuleLoader 3.11절). Launch가 소유한 프로세스 모듈
 // 로더(부트 모듈이 시작해 있다)로 설정(HostSettings — 모든 모듈의 RegisterSettings) → LogHost·trace
 // → PostConfigInit 단계 → 엔진(엔진 단계) → 호스트 묶음 종료를 돈다. 프로세스 묶음은 Launch가
@@ -2983,25 +3184,6 @@ int RunEngineHost(launch::ApplicationContext& context, const EngineHostOptions& 
     // 프로세스의 범용 할당자다(기본 BinnedAllocator — Launch가 소유한다).
     Allocator& allocator = context.DefaultAllocator();
     ModuleLoader& modules = context.Modules();
-    char engineDir[4096] = {};
-    HostSettingsOptions boot;
-    boot.modules = &modules;
-    // 설정 struct를 RegisterSettings로 올리는 엔진 모듈의 리플렉션 타입을 설정 문맥의 타입 등록에
-    // 넣는다(HostSettings는 Config·TraceControl 타입만 스스로 넣는다). Collision 모듈의
-    // CollisionSettings(Engine branch Collision 섹션, Docs/Design/CollisionData.ko.md 3절)와
-    // Physics 모듈의 PhysicsSettings(Physics 섹션, Docs/Design/PhysicsModule 6.8절)다 — 없으면 모듈
-    // 설정 등록이 NotFound로 실패한다.
-    boot.registerModuleTypes = &RegisterSandboxSettingsTypes;
-    if (auto found = FindEngineDirectory(Span<char>(engineDir)); found) {
-        boot.engineDir = StringView(engineDir, found.Value());
-    } else {
-        // 엔진 층 파일 없이 코드 기본값으로 돈다(설치 전이므로 비상 경로로 나간다).
-        Log::Warning(LogSandboxHost,
-                     "Engine/Config was not found above the executable ({Error}); engine config "
-                     "files are not read",
-                     ErrorCodeName(found.Error()));
-    }
-
     // 1)–5) 설정 문맥과 시작 설정. 실패는 HostSettings가 진단과 함께 기록했다. 설정 문맥과
     // LogHost는 정적 저장소에 만들고 끝에서 직접 파괴한다(멈춘 출력 스레드를 포기했으면 파괴하지
     // 않고 Launch가 정적 소멸 없이 끝낸다).
@@ -3016,16 +3198,14 @@ int RunEngineHost(launch::ApplicationContext& context, const EngineHostOptions& 
             }
         }
     } settingsScope{&settings};
-    if (!settings.Initialize(boot)) {
-        return 1;
+    char engineDirectoryText[SandboxEngineDirectoryBytes] = {};
+    if (const int failed =
+            StartSandboxSettings(settings, modules, options, Span<char>(engineDirectoryText));
+        failed != 0) {
+        return failed;
     }
 
-    if (!settings.LoadFiles() ||
-        (options.configPath != nullptr &&
-         !settings.AddFile(config::ConfigLayer::Project, "Engine", options.configPath)) ||
-        !settings.ApplyCommandLine(options.arguments) || !settings.CompleteStartup()) {
-        return 2;
-    }
+    const StringView engineDirectory(engineDirectoryText);
 
     // 6) 로그. log.mode·log.file.* 는 5)에서 고정됐다. 접근 위반·치명 신호 때 마지막 로그는
     // Launch가 설치한 크래시 수집기의 종료 콜백이 flush한다.
@@ -3046,7 +3226,7 @@ int RunEngineHost(launch::ApplicationContext& context, const EngineHostOptions& 
     // 6b) 실행 중 언어(Docs/Design/Localization 8.3절 "호스트 연결"): 설정·로그 뒤, 시작 화면 전에
     // 만든다. 만들 수 없으면(명령줄 --culture= 값을 쓸 수 없음, catalog 문제) 시작 실패다.
     Result<UniquePtr<TextService>> textService =
-        StartSandboxTextService(allocator, host, options, boot.engineDir, settings.Context());
+        StartSandboxTextService(allocator, host, options, engineDirectory, settings.Context());
     int exitCode = textService ? 0 : 1;
     if (textService) {
         LogInstallScope installed(host.System());
@@ -3072,7 +3252,7 @@ int RunEngineHost(launch::ApplicationContext& context, const EngineHostOptions& 
             }
         } progressExit{progressReady};
         SandboxSplash shownSplash =
-            ShowSandboxSplash(allocator, options, boot.engineDir, textService.Value()->Acquire());
+            ShowSandboxSplash(allocator, options, engineDirectory, textService.Value()->Acquire());
         splash::SplashScreen* splashScreen =
             shownSplash.screen ? &shownSplash.screen.Value() : nullptr;
         splash::StartupProgress* startup =
@@ -3141,7 +3321,7 @@ int RunEngineHost(launch::ApplicationContext& context, const EngineHostOptions& 
 
             if (hostModules.IsOk()) {
                 exitCode = RunEngine(allocator, options, settings.Context(), modules,
-                                     boot.engineDir, splashScreen, startup);
+                                     engineDirectory, splashScreen, startup);
             } else {
                 Log::Error(LogSandboxHost,
                            "Host module {Module} failed to start ({Code}) at {Stage}: {Message}",
@@ -3838,8 +4018,10 @@ uint32 CheckStreamedCornellBox() noexcept {
 
     for (const Shot& shot : Shots) {
         String capture(allocator);
+        String level(allocator);
         if (!capture.TryAppend(root.View()) || !capture.TryAppend("/../../StreamedCornell-") ||
             !capture.TryAppend(StringView(shot.name)) || !capture.TryAppend(".png") ||
+            !level.TryAppend("--level=") || !level.TryAppend(StringView(shot.level)) ||
             !images.TryEmplaceBack(allocator)) {
             return 1;
         }
@@ -3853,8 +4035,7 @@ uint32 CheckStreamedCornellBox() noexcept {
             {"--frames", 8},
             {frames, framesText.ByteCount()},
             {"--graphics=d3d12", 16},
-            {"--map", 5},
-            {shot.level, StringView(shot.level).ByteCount()},
+            {level.CStr(), level.View().ByteCount()},
             {"--capture", 9},
             {capture.CStr(), capture.View().ByteCount()},
             {"--capture-after-scene-ready", 27},
@@ -5576,10 +5757,10 @@ uint32 RunEngineHostSelfTest() noexcept {
            terminated ? "PASS" : "FAIL");
     const int levelMap = CheckLevelMap(allocator);
     if (levelMap == 2) {
-        printf("  [NOT RUN] engine host: --map (no TestContent cook — asset-cook "
+        printf("  [NOT RUN] engine host: --level (no TestContent cook — asset-cook "
                "--profile=Windows --project=Programs/Sandbox/TestContent)\n");
     } else {
-        printf("  [%s] engine host: --map opens a cooked level as the main level\n",
+        printf("  [%s] engine host: --level opens a cooked level as the main level\n",
                levelMap == 0 ? "PASS" : "FAIL");
     }
 

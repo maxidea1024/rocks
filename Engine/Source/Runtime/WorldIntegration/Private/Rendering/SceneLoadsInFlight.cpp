@@ -12,16 +12,23 @@ namespace rocks {
 
 bool SceneLoadsInFlight(const RenderSceneConnection& connection, RenderSceneCaches& caches,
                         const TextureRenderCache& textures) noexcept {
-    return connection.HasPendingAssets() ||
-           caches.Meshes().CountIn(MeshRenderState::Loading) != 0 ||
-           caches.Meshes().CountIn(MeshRenderState::Uploading) != 0 ||
-           caches.Materials().CountIn(MaterialRenderState::Loading) != 0 ||
-           caches.Materials().CountIn(MaterialRenderState::WaitingTextures) != 0 ||
-           textures.CountIn(TextureRenderState::Loading) != 0 ||
-           textures.CountIn(TextureRenderState::Uploading) != 0 ||
-           // 다시 저장한 에셋의 새 판을 준비하고 있다(49장).
-           caches.Materials().NextCount() != 0 || caches.SparseVolumeTextures().NextCount() != 0 ||
-           textures.NextCount() != 0;
+    return SceneLoadCount(connection, caches, textures) != 0;
+}
+
+uint64 SceneLoadCount(const RenderSceneConnection& connection, RenderSceneCaches& caches,
+                      const TextureRenderCache& textures) noexcept {
+    uint64 count = connection.HasPendingAssets() ? 1 : 0;
+    count += caches.Meshes().CountIn(MeshRenderState::Loading);
+    count += caches.Meshes().CountIn(MeshRenderState::Uploading);
+    count += caches.Materials().CountIn(MaterialRenderState::Loading);
+    count += caches.Materials().CountIn(MaterialRenderState::WaitingTextures);
+    count += textures.CountIn(TextureRenderState::Loading);
+    count += textures.CountIn(TextureRenderState::Uploading);
+    // 다시 저장한 에셋의 새 판을 준비하고 있다(49장).
+    count += caches.Materials().NextCount();
+    count += caches.SparseVolumeTextures().NextCount();
+    count += textures.NextCount();
+    return count;
 }
 
 } // namespace rocks

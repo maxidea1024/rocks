@@ -81,7 +81,7 @@ ShellTryout::ShellTryout(Allocator& allocator, ModuleLoader& modules, ShellLevel
       scripts_(scripts), sparksReload_(allocator, &ShellTryout::NotifySparksReload, this),
       engineSubsystems_(allocator), sessionExtensions_(allocator, extensions),
       preferences_(settings), gameWindow_(allocator), projectName_(allocator),
-      backendName_(allocator) {
+      backendName_(allocator), changed_(allocator) {
     // 레벨 재료의 New Level·Open Level 켜짐이 Tryout 상태를 본다(38장 세부 4).
     levels_.SetTryout(this);
 }
@@ -619,6 +619,10 @@ void ShellTryout::Tick() noexcept {
     TickSession();
     ticking_ = false;
     reentryReported_ = false;
+    if (const bool inProgress = IsTryoutInProgress(); inProgress != reportedInProgress_) {
+        reportedInProgress_ = inProgress;
+        changed_.Broadcast();
+    }
 }
 
 void ShellTryout::TickSession() noexcept {

@@ -8,7 +8,7 @@
 #include <RasterCodec/RasterDecode.h>
 
 // 썸네일 파일 하나의 읽기·쓰기와 폴더 정리다(Docs/Design/RocksStrata 52.4절 8·9). 파일은
-// `<directory>/<열쇠 앞 두 글자>/<열쇠>.png`다. 워커에서 부른다 — files·allocator는 여러 스레드가
+// `<directory>/<키 앞 두 글자>/<키>.png`다. 워커에서 부른다 — files·allocator는 여러 스레드가
 // 함께 써도 되는 것이어야 한다.
 namespace rocks::editor {
 

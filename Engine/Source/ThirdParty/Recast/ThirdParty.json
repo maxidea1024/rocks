@@ -123,7 +123,7 @@
     "Recast/Source/RecastLayers.cpp": "f01d325fd096feee2971f71f9b03b1d37a6d0a4777bb9d529ce698253b484820",
     "Recast/Source/RecastMesh.cpp": "c1dab1383688cf37398abad47e6897a29e17ae2a00b1d20dc8f95126b1a8725a",
     "Recast/Source/RecastMeshDetail.cpp": "b1fe99540334134a6307ab3c013dcc5c6b5f9ed41309137b7a8635ebcea1ed20",
-    "Recast/Source/RecastRasterization.cpp": "d01d16045c0b0c9fca6201b66574ccbcbc31ad071ea2360f36fdb5d12a074f2e",
+    "Recast/Source/RecastRasterization.cpp": "fdf8750730c534a51a0a3068755345dce2b59ba5562c76e8b725bd911d47acf1",
     "Recast/Source/RecastRegion.cpp": "430f1a1d91317b1e28020272a8bd48ac2f5c031a5d38f08deafbf53ea0e74e42"
   },
   "pragmaDirectives": [],
@@ -215,6 +215,11 @@
       "file": "DetourCrowd/Source/DetourSharedBoundary.cpp",
       "upstreamSha256": null,
       "reason": "Added file: implements the shared crowd boundary. Only cached data is searched (Unreal Engine walks its sparse array up to the element count), filter and single area keys never match each other (Unreal Engine lets a single area 0 request match filter data), data found invalid is freed at once (Unreal Engine keeps it until the next clear and collects new data around the current center while it is found first, so walls at the edge of the radius can differ until that clear), and forgetFilter drops the data of a filter pointer."
+    },
+    {
+      "file": "Recast/Source/RecastRasterization.cpp",
+      "upstreamSha256": "d01d16045c0b0c9fca6201b66574ccbcbc31ad071ea2360f36fdb5d12a074f2e",
+      "reason": "addSpan merges the area before the height intervals, like mergeSpanData of Unreal Engine (Docs/Design/Navigation section 10.3): when the tops are further apart than the merge threshold the area of the higher top wins. Upstream raises the new top first, so a lower walkable span added after a higher unwalkable one made the higher top walkable and the result depended on the order of the input."
     }
   ]
 }

@@ -7,105 +7,21 @@
 #if ROCKS_WITH_EDITOR_DATA
 #include <Base/InitializerList.h>
 #include <EditorBackend/Transactions/TransactionScope.h>
-#include <TerrainEditor/TerrainEditorMerge.h>
 #include <TerrainTools/Edit/TerrainComponentPrepare.h>
-#include <TerrainTools/World/TerrainComponentOps.h>
 #include <TestSupport/Test.h>
 
-#include "../../../Developer/TerrainTools/Tests/TerrainComponentOpsTestSupport.h"
-#include "TerrainEditorTestSupport.h"
+#include "TerrainEditorComponentsTestSupport.h"
 
-namespace rocks::test::terrain_editor::components_tests_file {
+namespace rocks::test::terrain_editor_components::components_tests_file {
 
-using namespace terrain_component_ops;
 using editor::TransactionScope;
 
 namespace {
 
-constexpr int32 ComponentsCountX = 3;
-constexpr int32 ComponentsCountY = 2;
-constexpr usize ComponentsCount = 6;
-constexpr uint32 ComponentsRounds = 2;
 constexpr IntVec2 ComponentsMiddle{1, 0};
 constexpr IntVec2 ComponentsNext{ComponentsCountX, 0};
 constexpr IntVec2 ComponentsAfterNext{ComponentsCountX + 1, 0};
 constexpr ErrorCode ComponentsPrepareError = ErrorCode::Cancelled;
-
-// 처리기와 에디터 sink를 두고, 병합까지 끝난 3 × 2 지형으로 시작하는 장면이다.
-struct ComponentsScene {
-    ComponentsScene() noexcept
-        : merge(editor.GetWorld(), editor.History(), paint, TerrainTestCollision()) {
-        if (!editor.ready) {
-            return;
-        }
-
-        {
-            auto unrecorded = editor.History().BeginUnrecorded();
-            guid = unrecorded
-                       ? PartsCreatePattern(editor.GetWorld(), ComponentsCountX, ComponentsCountY)
-                       : Guid{};
-        }
-
-        ready = guid != Guid{} && merge.Attach().IsOk() && Read(before);
-    }
-
-    bool Read(Array<PartsValues>& out) noexcept {
-        return PartsRead(editor.GetWorld(), guid, out);
-    }
-
-    // 지금 상태가 values와 같고(handle, 편집 소스, 병합 결과) 남은 예약이 없는지다.
-    bool Is(const Array<PartsValues>& values) noexcept {
-        Array<PartsValues> now(TerrainAllocator());
-        return Read(now) && PartsSame(values, now, true) &&
-               !editor.scene.Subsystem().HasMergeRequests(guid);
-    }
-
-    // 열린 Transaction 안에서 조작 하나로 더한다.
-    Result<void> Add(Span<const IntVec2> keys) noexcept {
-        if (auto begun = sink.BeginOperation(); !begun) {
-            return begun;
-        }
-
-        Array<ObjectHandle> added(TerrainAllocator());
-        auto result = AddTerrainComponents(editor.GetWorld(), guid, keys, sink, added);
-        sink.EndOperation();
-        return result;
-    }
-
-    // 열린 Transaction 안에서 조작 하나로 key 칸을 지운다.
-    Result<void> Remove(IntVec2 key) noexcept {
-        if (auto begun = sink.BeginOperation(); !begun) {
-            return begun;
-        }
-
-        const ObjectHandle doomed[] = {PartsComponent(editor.GetWorld(), guid, key)};
-        auto result = RemoveTerrainComponents(editor.GetWorld(), guid, doomed, sink);
-        sink.EndOperation();
-        return result;
-    }
-
-    const TerrainInfo& Info() noexcept {
-        return *PartsInfo(editor.GetWorld(), guid);
-    }
-
-    void CheckQuiet() noexcept {
-        CHECK(editor.BackendWarnings() == 0);
-        CHECK(editor.EditorWarnings() == 0);
-        CHECK(editor.EditorErrors() == 0);
-        CHECK(editor.scene.logs.ToolWarnings() == 0);
-        CHECK(editor.scene.logs.ToolErrors() == 0);
-        CHECK(editor.scene.logs.Warnings() == 0);
-        CHECK(editor.scene.logs.Errors() == 0);
-    }
-
-    EditorScene editor;
-    OpsNoPaintLayers paint;
-    TerrainEditorMerge merge;
-    TerrainEditorChangeSink sink{editor.History(), editor.GetWorld()};
-    Guid guid;
-    Array<PartsValues> before{TerrainAllocator()};
-    bool ready = false;
-};
 
 // 늘 실패하는 준비다.
 class ComponentsFailingPrepare final : public TerrainComponentPrepare {
@@ -118,21 +34,6 @@ public:
 
     ObjectHandle prepared{};
 };
-
-// 방금 끝난 조작을 되돌리고 다시 하기를 되풀이한다. 되돌리면 처음과, 다시 하면 조작 뒤와 같다.
-void ComponentsUndoRounds(ComponentsScene& setup) noexcept {
-    Array<PartsValues> after(TerrainAllocator());
-    REQUIRE(setup.Read(after));
-    CHECK(!PartsSame(setup.before, after, true));
-    for (uint32 round = 0; round < ComponentsRounds; ++round) {
-        REQUIRE(setup.editor.History().Undo());
-        CHECK(setup.Is(setup.before));
-        CHECK(setup.Info().CollisionComponentCount() == setup.before.Size());
-        REQUIRE(setup.editor.History().Redo());
-        CHECK(setup.Is(after));
-        CHECK(setup.Info().CollisionComponentCount() == after.Size());
-    }
-}
 
 // 가운데 component를 도구 없이 지우고 process를 부르면, 도구로 지운 것과 같아진다.
 template <typename Process>
@@ -260,7 +161,8 @@ TEST(TerrainEditorComponents_UndoPaintedLayers) {
     World& world = editor.GetWorld();
     OpsSetHeightAlpha(world, editor.scene.component, OpsUpper, OpsUpperHeightAlpha);
     OpsPaintTable paint;
-    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision());
+    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision(),
+                             TerrainTestSplineModulation(), TerrainTestSplineMeshes());
     TerrainEditorChangeSink sink(editor.History(), world);
     REQUIRE(merge.Attach());
     const Guid guid = OpsTerrainGuid();
@@ -422,6 +324,6 @@ TEST(TerrainEditorComponents_SaveAfterUndo) {
     setup.CheckQuiet();
 }
 
-} // namespace rocks::test::terrain_editor::components_tests_file
+} // namespace rocks::test::terrain_editor_components::components_tests_file
 
 #endif // ROCKS_WITH_EDITOR_DATA

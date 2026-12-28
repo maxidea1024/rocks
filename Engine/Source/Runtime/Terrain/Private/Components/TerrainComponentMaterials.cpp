@@ -17,6 +17,7 @@
 #include <MaterialSchema/StaticLayerWeightParameters.h>
 #include <Terrain/TerrainAllocator.h>
 #include <World/Materials/RenderMaterialScene.h>
+#include <World/Terrain/RenderTerrainScene.h>
 #include <World/World.h>
 
 namespace rocks::terrain {
@@ -38,7 +39,7 @@ struct MaterialTextureValue {
 
 // 한 component의 모든 instance가 함께 쓰는 값이다.
 struct MaterialSharedValues {
-    Array<MaterialVectorValue> layerMasks{TerrainAllocator()};
+    Array<MaterialVectorValue> vectors{TerrainAllocator()};
     Array<MaterialTextureValue> textures{TerrainAllocator()};
 };
 
@@ -52,11 +53,30 @@ Result<void> AddTextureValue(NamePool& names, StringView parameter, SlotHandle t
     return out.textures.TryPushBack(MaterialTextureValue{name.Value(), texture});
 }
 
-Result<void> CollectSharedValues(NamePool& names, const TerrainMaterialValues& values,
+Result<void> AddVectorValue(NamePool& names, StringView parameter, const LinearColor& value,
+                            MaterialSharedValues& out) noexcept {
+    auto name = names.TryIntern(parameter);
+    if (!name) {
+        return Result<void>::Failure(name.Error());
+    }
+
+    return out.vectors.TryPushBack(MaterialVectorValue{name.Value(), value});
+}
+
+Result<void> CollectSharedValues(NamePool& names, const TerrainMaterialInputs& values,
                                  MaterialSharedValues& out) noexcept {
     if (auto added = AddTextureValue(names, HeightmapParameterName, values.heightmap, out);
         !added) {
         return added;
+    }
+
+    if (values.weightmapUvScaleBias.HasValue()) {
+        const Vec4& layout = *values.weightmapUvScaleBias;
+        if (auto added = AddVectorValue(names, material::WeightmapUvScaleBiasParameterName,
+                                        LinearColor(layout.x, layout.y, layout.z, layout.w), out);
+            !added) {
+            return added;
+        }
     }
 
     if (values.weightmaps == nullptr) {
@@ -93,17 +113,11 @@ Result<void> CollectSharedValues(NamePool& names, const TerrainMaterialValues& v
             return made;
         }
 
-        auto name = names.TryIntern(parameter.View());
-        if (!name) {
-            return Result<void>::Failure(name.Error());
-        }
-
         const auto channel = [&allocation](int32 index) noexcept {
             return allocation.channel == index ? 1.0f : 0.0f;
         };
         const LinearColor mask(channel(0), channel(1), channel(2), channel(3));
-        if (auto added = out.layerMasks.TryPushBack(MaterialVectorValue{name.Value(), mask});
-            !added) {
+        if (auto added = AddVectorValue(names, parameter.View(), mask, out); !added) {
             return added;
         }
     }
@@ -134,8 +148,8 @@ Result<AssetId> AcquireCombination(World& world, const DerivedAssetRecipeView& r
 Result<void> ApplySharedValues(RenderMaterialScene& scene, RuntimeMaterialId material,
                                const MaterialSharedValues& values) noexcept {
     // 원본이 쓰지 않는 layer와 텍스처는 조합에 그 파라미터가 없다.
-    for (const MaterialVectorValue& mask : values.layerMasks) {
-        if (auto set = scene.SetVector(material, mask.parameter, mask.value,
+    for (const MaterialVectorValue& vector : values.vectors) {
+        if (auto set = scene.SetVector(material, vector.parameter, vector.value,
                                        RuntimeMaterialMissing::Ignore);
             !set) {
             return set;
@@ -146,6 +160,43 @@ Result<void> ApplySharedValues(RenderMaterialScene& scene, RuntimeMaterialId mat
         if (auto set = scene.SetInsertedTexture(material, texture.parameter, texture.texture,
                                                 RuntimeMaterialMissing::Ignore);
             !set) {
+            return set;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// target의 원본은 정해져 있다. 조합을 얻지 못하면 missing에 까닭을 적고 성공이다. 오류면 target이
+// 든 것을 부르는 쪽이 놓는다.
+Result<void> FillMaterialInstance(World& world, RenderMaterialScene& scene,
+                                  const DerivedAssetRecipeView& recipe,
+                                  const MaterialSharedValues& shared,
+                                  Span<const TerrainMaterialParameterValue> parameters,
+                                  TerrainMaterialInstance& target, ErrorCode& missing) noexcept {
+    missing = ErrorCode::None;
+    auto parent = AcquireCombination(world, recipe, target.use);
+    if (!parent) {
+        if (parent.Error() == ErrorCode::OutOfMemory) {
+            return Result<void>::Failure(parent.Error());
+        }
+
+        missing = parent.Error();
+        return Result<void>::Success();
+    }
+
+    auto created = scene.CreateRuntimeMaterial(parent.Value());
+    if (!created) {
+        return Result<void>::Failure(created.Error());
+    }
+
+    target.material = created.Value();
+    if (auto applied = ApplySharedValues(scene, target.material, shared); !applied) {
+        return applied;
+    }
+
+    for (const TerrainMaterialParameterValue& parameter : parameters) {
+        if (auto set = SetMaterialParameter(scene, target.material, parameter); !set) {
             return set;
         }
     }
@@ -175,7 +226,8 @@ Result<void> FillMaterialInstances(World& world, const TerrainMaterialValues& va
         }
 
         if (!collected) {
-            if (auto read = CollectSharedValues(*world.Objects().Names(), values, shared); !read) {
+            if (auto read = CollectSharedValues(*world.Objects().Names(), values.inputs, shared);
+                !read) {
                 return read;
             }
 
@@ -183,40 +235,21 @@ Result<void> FillMaterialInstances(World& world, const TerrainMaterialValues& va
         }
 
         TerrainMaterialInstance& target = out[index];
-        const DerivedAssetRecipeView recipe = values.combinations.Recipe(index);
-        auto parent = AcquireCombination(world, recipe, target.use);
-        if (!parent && parent.Error() == ErrorCode::OutOfMemory) {
-            return Result<void>::Failure(parent.Error());
+        ErrorCode missing = ErrorCode::None;
+        if (auto filled = FillMaterialInstance(world, *scene, values.combinations.Recipe(index),
+                                               shared, values.inputs.parameters, target, missing);
+            !filled) {
+            return filled;
         }
 
-        if (!parent) {
-            // 이 자리만 엔진 기본 머티리얼로 그린다.
-            if (values.reportMissing) {
-                Log::Error(LogTerrain,
-                           "Terrain component at section ({X}, {Y}) uses the engine default "
-                           "material: the paint layer combination of material {Material} could "
-                           "not be made: {Error}",
-                           values.sectionBase.x, values.sectionBase.y, target.source,
-                           ErrorCodeName(parent.Error()));
-            }
-
-            continue;
-        }
-
-        auto created = scene->CreateRuntimeMaterial(parent.Value());
-        if (!created) {
-            return Result<void>::Failure(created.Error());
-        }
-
-        target.material = created.Value();
-        if (auto applied = ApplySharedValues(*scene, target.material, shared); !applied) {
-            return applied;
-        }
-
-        for (const TerrainMaterialParameterValue& parameter : values.parameters) {
-            if (auto set = SetMaterialParameter(*scene, target.material, parameter); !set) {
-                return set;
-            }
+        // 이 자리만 엔진 기본 머티리얼로 그린다.
+        if (missing != ErrorCode::None && values.reportMissing) {
+            Log::Error(LogTerrain,
+                       "Terrain component at section ({X}, {Y}) uses the engine default "
+                       "material: the paint layer combination of material {Material} could "
+                       "not be made: {Error}",
+                       values.sectionBase.x, values.sectionBase.y, target.source,
+                       ErrorCodeName(missing));
         }
     }
 
@@ -250,6 +283,33 @@ Result<void> CreateMaterialInstances(World& world, const TerrainMaterialValues& 
     return filled;
 }
 
+Result<void> CreateMaterialInstance(World& world, const DerivedAssetRecipeView& recipe,
+                                    const TerrainMaterialInputs& inputs,
+                                    TerrainMaterialInstance& out, ErrorCode& missing) noexcept {
+    missing = ErrorCode::None;
+    RenderMaterialScene* scene = world.GetRenderMaterialScene();
+    if (scene == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    MaterialSharedValues shared;
+    if (auto read = CollectSharedValues(*world.Objects().Names(), inputs, shared); !read) {
+        return read;
+    }
+
+    TerrainMaterialInstance instance;
+    instance.source = recipe.source;
+    auto filled =
+        FillMaterialInstance(world, *scene, recipe, shared, inputs.parameters, instance, missing);
+    if (!filled) {
+        ReleaseMaterialInstance(world, instance);
+        return filled;
+    }
+
+    out = Move(instance);
+    return Result<void>::Success();
+}
+
 Result<void> SetMaterialParameter(RenderMaterialScene& scene, RuntimeMaterialId material,
                                   const TerrainMaterialParameterValue& value) noexcept {
     switch (value.kind) {
@@ -271,15 +331,42 @@ Result<void> SetMaterialParameter(RenderMaterialScene& scene, RuntimeMaterialId 
 }
 
 void ReleaseMaterialInstances(World& world, Array<TerrainMaterialInstance>& instances) noexcept {
-    if (RenderMaterialScene* scene = world.GetRenderMaterialScene(); scene != nullptr) {
-        for (const TerrainMaterialInstance& instance : instances) {
-            if (!instance.material.IsNull()) {
-                scene->ReleaseRuntimeMaterial(instance.material);
-            }
-        }
+    for (TerrainMaterialInstance& instance : instances) {
+        ReleaseMaterialInstance(world, instance);
     }
 
     instances.Clear();
+}
+
+void ReleaseMaterialInstance(World& world, TerrainMaterialInstance& instance) noexcept {
+    RenderMaterialScene* scene = world.GetRenderMaterialScene();
+    if (scene != nullptr && !instance.material.IsNull()) {
+        scene->ReleaseRuntimeMaterial(instance.material);
+    }
+
+    instance = TerrainMaterialInstance{};
+}
+
+Result<void> AcquireWeightmaps(RenderTerrainScene& scene, uint64 connectionSerial,
+                               const TerrainWeightmaps& weightmaps) noexcept {
+    for (usize index = 0; index < weightmaps.textures.Size(); ++index) {
+        if (auto acquired = weightmaps.textures[index]->Acquire(scene); !acquired) {
+            while (index-- > 0) {
+                weightmaps.textures[index]->Release(&scene, connectionSerial);
+            }
+
+            return acquired;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void ReleaseWeightmaps(RenderTerrainScene* scene, uint64 connectionSerial,
+                       const TerrainWeightmaps& weightmaps) noexcept {
+    for (const SharedPtr<TerrainRenderTexture>& texture : weightmaps.textures) {
+        texture->Release(scene, connectionSerial);
+    }
 }
 
 } // namespace rocks::terrain

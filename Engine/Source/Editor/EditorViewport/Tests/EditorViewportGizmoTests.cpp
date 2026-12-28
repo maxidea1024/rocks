@@ -270,6 +270,14 @@ TEST(EditorViewport_GizmoDrawsForegroundTriangles) {
     }
 
     // 눈 뒤 틀은 아무것도 더하지 않고 성공이다.
+    SceneViewElements dots(allocator);
+    REQUIRE(dots.AddPoint(render::RenderDepthGroup::Foreground, render::RenderSimplePoint{}));
+    CHECK(!dots.IsEmpty());
+    CHECK(dots.Points(render::RenderDepthGroup::Foreground).Size() == 1);
+    CHECK(dots.Points(render::RenderDepthGroup::World).IsEmpty());
+    dots.Clear();
+    CHECK(dots.IsEmpty());
+
     SceneViewElements none(allocator);
     REQUIRE(AppendEditorViewportGizmo(
         *projection,

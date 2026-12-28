@@ -313,7 +313,10 @@ Result<bool> RendererGpu::RayDeformPasses::PlanSections(const SceneGpuFrame& fra
     const RenderMesh& mesh = *job.mesh;
     const uint32 number = static_cast<uint32>(jobs_.Size());
     const usize first = dispatches_.Size();
-    const bool skinned = scene_.Kind(job.row) == RenderInstanceKind::SkinnedMesh;
+    const RenderInstanceKind kind = scene_.Kind(job.row);
+    const bool skinned = kind == RenderInstanceKind::SkinnedMesh;
+    const RayMeshInput unskinnedInput =
+        kind == RenderInstanceKind::SplineMesh ? RayMeshInput::Spline : RayMeshInput::Static;
     usize written = 0;
     for (uint32 section = 0; section < mesh.sections.Size(); ++section) {
         if (mesh.sections[section].indexCount == 0) {
@@ -323,9 +326,9 @@ Result<bool> RendererGpu::RayDeformPasses::PlanSections(const SceneGpuFrame& fra
         const RenderMeshClothSection* const cloth =
             skinned ? FindRenderClothSection(mesh, section) : nullptr;
         const uint32 skinRecord = skinned ? gpu_.SkinRecordOf(job.row, &mesh, section) : 0u;
-        const RayMeshInput input = RayMeshInputOf(mesh, section, skinned);
-        const bool own =
-            scene_.SectionStates(job.row)[section].choice == SectionMaterialChoice::Own;
+        const RayMeshInput input = skinned ? RaySkinnedInputOf(mesh, section) : unskinnedInput;
+        const bool own = job.worldOffset && scene_.SectionStates(job.row)[section].choice ==
+                                                SectionMaterialChoice::Own;
         const RenderMaterialId material =
             own ? scene_.SectionMaterials(job.row)[section] : RenderMaterialId{};
         auto evaluator = skinRecord != NoSkinRecord ? EvaluatorOf(frame, material, input)

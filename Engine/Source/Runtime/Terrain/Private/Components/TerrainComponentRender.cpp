@@ -150,6 +150,7 @@ Result<void> BuildTerrainComponentRenderValues(const TerrainComponent& component
     desc.renderCustomDepth = component.RendersCustomDepth();
     desc.customDepthStencilValue = static_cast<uint8>(component.CustomDepthStencilValue());
     desc.visibleInMainPass = component.IsVisible();
+    desc.visibleInRayTracing = component.IsVisibleInRayTracing();
     desc.maxDrawDistance = static_cast<double>(component.EffectiveMaxDrawDistance());
 
     // UE GetSectionCenterAndVectors: component 중심(높이 0)과 한 변의 world 벡터다.
@@ -191,29 +192,6 @@ bool TerrainRenderSameBlocks(Span<const Vec2> left, Span<const Vec2> right) noex
     }
 
     return true;
-}
-
-// 묶음의 텍스처를 모두 잡는다. 하나라도 실패하면 앞서 잡은 것을 놓는다.
-Result<void> TerrainRenderAcquireWeightmaps(RenderTerrainScene& scene, uint64 serial,
-                                            const TerrainWeightmaps& weightmaps) noexcept {
-    for (usize index = 0; index < weightmaps.textures.Size(); ++index) {
-        if (auto acquired = weightmaps.textures[index]->Acquire(scene); !acquired) {
-            while (index-- > 0) {
-                weightmaps.textures[index]->Release(&scene, serial);
-            }
-
-            return acquired;
-        }
-    }
-
-    return Result<void>::Success();
-}
-
-void TerrainRenderReleaseWeightmaps(RenderTerrainScene* scene, uint64 serial,
-                                    const TerrainWeightmaps& weightmaps) noexcept {
-    for (const SharedPtr<TerrainRenderTexture>& texture : weightmaps.textures) {
-        texture->Release(scene, serial);
-    }
 }
 
 } // namespace
@@ -353,6 +331,12 @@ Result<void> TerrainComponent::UpdateHeightmap(Span<const uint8> mips, const Box
 
 void TerrainComponent::ResendRenderValues() noexcept {
     sendError_ = ErrorCode::None;
+    if (HasWorld()) {
+        if (auto* subsystem = GetWorld().GetSubsystem<TerrainWorldSubsystem>()) {
+            subsystem->ComponentRenderValuesChanged(*this);
+        }
+    }
+
     RequestRenderResend();
 }
 
@@ -441,6 +425,7 @@ Result<void> TerrainComponent::CreateSystemState(SystemStateKind kind) noexcept 
         return PrimitiveComponent::CreateSystemState(kind);
     }
 
+    NoteRenderStateChanged();
     SendRenderValues();
     return Result<void>::Success();
 }
@@ -458,8 +443,15 @@ void TerrainComponent::DestroySystemState(SystemStateKind kind) noexcept {
         return;
     }
 
+    NoteRenderStateChanged();
     sendError_ = ErrorCode::None;
     RemoveRenderValues();
+}
+
+void TerrainComponent::NoteRenderStateChanged() noexcept {
+    if (auto* subsystem = GetWorld().GetSubsystem<TerrainWorldSubsystem>()) {
+        subsystem->ComponentRenderStateChanged(*this);
+    }
 }
 
 void TerrainComponent::OnTransformUpdated() noexcept {
@@ -471,6 +463,13 @@ bool TerrainComponent::WantsRenderValues(uint64 connectionSerial) const noexcept
     // 숨은 component는 숨은 그림자 caster(castHiddenShadow)일 때만 보낸다(MeshComponent와 같다).
     const bool hiddenCaster = CastsHiddenShadow() && CastsShadow() && CastsDynamicShadow();
     return connectionSerial != 0 && heightmapSlot_.heightmap && (IsVisible() || hiddenCaster);
+}
+
+SlotHandle TerrainComponent::RenderSceneComponent() const noexcept {
+    const RenderTerrainScene* scene = HasWorld() ? GetWorld().GetRenderTerrainScene() : nullptr;
+    const bool isCurrent = scene != nullptr && renderState_.IsSent() &&
+                           renderState_.connectionSerial == scene->ConnectionSerial();
+    return isCurrent ? renderState_.component : SlotHandle{};
 }
 
 void TerrainComponent::SendRenderValues() noexcept {
@@ -563,7 +562,7 @@ Result<void> TerrainComponent::TrySendRenderValues(RenderTerrainScene& scene,
     const auto undo = [&]() noexcept {
         terrain::ReleaseMaterialInstances(GetWorld(), next.materials);
         if (weightmapsTaken) {
-            TerrainRenderReleaseWeightmaps(&scene, serial, *next.weightmaps);
+            terrain::ReleaseWeightmaps(&scene, serial, *next.weightmaps);
         }
 
         if (heightmapTaken) {
@@ -584,7 +583,7 @@ Result<void> TerrainComponent::TrySendRenderValues(RenderTerrainScene& scene,
     }
 
     if (takesWeightmaps && next.weightmaps) {
-        if (auto acquired = TerrainRenderAcquireWeightmaps(scene, serial, *next.weightmaps);
+        if (auto acquired = terrain::AcquireWeightmaps(scene, serial, *next.weightmaps);
             !acquired) {
             undo();
             return acquired;
@@ -597,9 +596,9 @@ Result<void> TerrainComponent::TrySendRenderValues(RenderTerrainScene& scene,
         const terrain::TerrainMaterialValues inputs{
             .combinations = combinations,
             .count = values.materialCount,
-            .weightmaps = next.weightmaps.Get(),
-            .heightmap = next.heightmap->RenderTexture(),
-            .parameters = values.materialParameters,
+            .inputs = {.weightmaps = next.weightmaps.Get(),
+                       .heightmap = next.heightmap->RenderTexture(),
+                       .parameters = values.materialParameters},
             .sectionBase = sectionBase,
             .reportMissing = !(sameCombinations && missing),
         };
@@ -656,7 +655,7 @@ Result<void> TerrainComponent::TrySendRenderValues(RenderTerrainScene& scene,
     }
 
     if (sent && takesWeightmaps && previous.weightmaps) {
-        TerrainRenderReleaseWeightmaps(&scene, previous.connectionSerial, *previous.weightmaps);
+        terrain::ReleaseWeightmaps(&scene, previous.connectionSerial, *previous.weightmaps);
     }
 
     if (sent && takesHeightmap) {
@@ -667,12 +666,13 @@ Result<void> TerrainComponent::TrySendRenderValues(RenderTerrainScene& scene,
         subsystem->lodGroups_.Leave(previous.lodGroupKey);
     }
 
-#if ROCKS_WITH_EDITOR_DATA
-    // 값 바꾸기는 표시를 남긴다(RenderTerrainScene::SetEditorDisplay).
+    // 값 바꾸기는 메시와 편집 표시를 남긴다(RenderTerrainScene::SetPolyteMesh, SetEditorDisplay).
     if (!sent) {
+        ResendPolyteMesh(scene);
+#if ROCKS_WITH_EDITOR_DATA
         ResendEditorDisplay(scene);
-    }
 #endif
+    }
 
     return Result<void>::Success();
 }
@@ -693,7 +693,7 @@ void TerrainComponent::RemoveRenderValues() noexcept {
 
     terrain::ReleaseMaterialInstances(world, previous.materials);
     if (previous.weightmaps) {
-        TerrainRenderReleaseWeightmaps(scene, previous.connectionSerial, *previous.weightmaps);
+        terrain::ReleaseWeightmaps(scene, previous.connectionSerial, *previous.weightmaps);
     }
 
     previous.heightmap->Release(scene, previous.connectionSerial);
@@ -701,6 +701,37 @@ void TerrainComponent::RemoveRenderValues() noexcept {
         if (auto* subsystem = world.GetSubsystem<TerrainWorldSubsystem>()) {
             subsystem->lodGroups_.Leave(previous.lodGroupKey);
         }
+    }
+}
+
+Result<void> TerrainComponent::SetPolyteMesh(ObjectHandle mesh) noexcept {
+    if (polyteMesh_ == mesh) {
+        return Result<void>::Success();
+    }
+
+    const SlotHandle sent = RenderSceneComponent();
+    if (!sent.IsNull()) {
+        if (auto linked = GetWorld().GetRenderTerrainScene()->SetPolyteMesh(sent, mesh); !linked) {
+            return linked;
+        }
+    }
+
+    polyteMesh_ = mesh;
+    return Result<void>::Success();
+}
+
+void TerrainComponent::ResendPolyteMesh(RenderTerrainScene& scene) noexcept {
+    if (polyteMesh_.IsNull()) {
+        return;
+    }
+
+    if (auto linked = scene.SetPolyteMesh(renderState_.component, polyteMesh_); !linked) {
+        // heightmap으로 그리면 되므로 메시를 잊는다. 다음에 다시 잇는다.
+        polyteMesh_ = ObjectHandle{};
+        Log::Error(terrain::LogTerrain,
+                   "Terrain component at section ({X}, {Y}) is drawn without its Polyte mesh: "
+                   "{Error}",
+                   sectionBase.x, sectionBase.y, ErrorCodeName(linked.Error()));
     }
 }
 

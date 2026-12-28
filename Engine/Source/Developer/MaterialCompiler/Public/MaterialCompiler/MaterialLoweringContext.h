@@ -143,6 +143,11 @@ public:
     // 진단한다.
     Result<IrValueId> TextureCoordinate(int64 index) noexcept;
 
+    // 지형 weightmap을 읽는 텍스처 좌표(Float2)다. 보통은 텍스처 좌표 채널 3이다. 정적 스위치
+    // WeightmapUvScaleBiasParameterName을 켠 instance면 그 파라미터의 scale을 곱하고 bias를 더한다
+    // (Polyte 지형 — Docs/Design/Terrain 16.5절). StaticLayerWeight도 이 좌표로 읽는다.
+    Result<IrValueId> WeightmapTextureCoordinate() noexcept;
+
     // 칠 layer의 weight(Float 스칼라)를 out에 담는다. 칠한 weight는 지형 컴포넌트의 weightmap에서
     // 읽는다(MaterialInstance::staticLayerWeights가 layer마다 몇 번 weightmap인지를 준다).
     //

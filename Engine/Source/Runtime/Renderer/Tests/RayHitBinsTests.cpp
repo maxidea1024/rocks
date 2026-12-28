@@ -45,8 +45,16 @@ TEST(RayHitBins_NumbersFollowTheKey) {
     otherScene.scene.index = 9;
     RayHitBinKey view = row;
     view.view = MainView;
-    const RayHitBinKey keys[] = {
-        MeshKey(1, 0, 0), MeshKey(0, 1, 0), MeshKey(0, 0, 1), row, otherRow, otherScene, view};
+    RayHitBinKey spline = MeshKey(0, 0, 0);
+    spline.splineMesh = true;
+    const RayHitBinKey keys[] = {MeshKey(1, 0, 0),
+                                 MeshKey(0, 1, 0),
+                                 MeshKey(0, 0, 1),
+                                 row,
+                                 otherRow,
+                                 otherScene,
+                                 view,
+                                 spline};
     uint32 expected = 1;
     for (const RayHitBinKey& key : keys) {
         RayHitBinRef ref;

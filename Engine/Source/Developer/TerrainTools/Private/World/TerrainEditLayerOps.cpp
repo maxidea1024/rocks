@@ -66,9 +66,13 @@ Result<TerrainEditLayerRefusal> TerrainLayerOpsRenameRefusal(World& world,
         return locked;
     }
 
-    // UE IsLayerNameUnique는 자기 자신도 센다(같은 이름으로 바꾸기도 거부).
-    for (const ObjectHandle handle : stack.layers) {
-        auto facts = TerrainLayerOpsReadFacts(world, handle);
+    // 자기 자신은 세지 않는다. 그러지 않으면 대소문자만 바꿀 수 없다.
+    for (usize index = 0; index < stack.layers.Size(); ++index) {
+        if (index == stack.target) {
+            continue;
+        }
+
+        auto facts = TerrainLayerOpsReadFacts(world, stack.layers[index]);
         if (!facts) {
             return Result<TerrainEditLayerRefusal>::Failure(facts.Error());
         }

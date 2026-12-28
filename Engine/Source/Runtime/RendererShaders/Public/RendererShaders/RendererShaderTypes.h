@@ -42,7 +42,7 @@ ROCKS_SHADER_TYPE_NAME(LayeredGBufferVertexType, "LayeredGBufferVertex");
 ROCKS_SHADER_TYPE_NAME(LayeredGBufferPixelType, "LayeredGBufferPixel");
 // base pass 정적 조명 정책(Renderer 30.6.4절 RS7e1 — UE ELightMapPolicyType의 몫)이다.
 // ForwardOpaque*· GBuffer* 타입의 퍼뮤테이션 번호(차원 STATIC_LIGHTING_POLICY 하나)이고, 셰이더
-// 값은 Shared/StaticLightingPolicy.h다. Lightmap은 StaticMesh 정점 입력과
+// 값은 Shared/StaticLightingPolicy.h다. Lightmap은 HasLightmapPolicy인 정점 입력과
 // StaticLightingPassNeeded인 머티리얼만 컴파일한다.
 enum class StaticLightingPolicy : uint8 {
     // 구운 조명이 없다.
@@ -1077,6 +1077,10 @@ ROCKS_SHADER_TYPE_NAME(EditorSelectionPixelType, "EditorSelectionPixel");
 ROCKS_SHADER_TYPE_NAME(HitProxyMaterialVertexType, "HitProxyMaterialVertex");
 ROCKS_SHADER_TYPE_NAME(HitProxyMaterialPixelType, "HitProxyMaterialPixel");
 ROCKS_SHADER_TYPE_NAME(EditorSelectionMaterialPixelType, "EditorSelectionMaterialPixel");
+// 지형 component의 grass map이다(55.7절, 원문 /Engine/Private/BasePass/TerrainGrassPass.rsf —
+// 머티리얼 타입, Terrain 정점 입력만, TerrainGrassMaterialNeeded일 때만).
+ROCKS_SHADER_TYPE_NAME(TerrainGrassVertexType, "TerrainGrassVertex");
+ROCKS_SHADER_TYPE_NAME(TerrainGrassPixelType, "TerrainGrassPixel");
 // 편집 picking 모음 CS(49.4절, 원문 /Engine/Private/Editor/EditorPick.rsf — 엔진 타입)다.
 // 퍼뮤테이션 EDITOR_PICK_STEP(EditorPickStep 값 — 0 점, 1–5 사각형 지우기·표시·세기·scan·쓰기, 6
 // 거부), 파라미터 EditorPickConstants(루트 상수)·EditorPickParameters, 1차원 64 스레드(감싼
@@ -1226,6 +1230,7 @@ inline constexpr uint32 ClothDeformGroupSize = 64;
 inline constexpr char InstanceCullSceneDataName[] = "InstanceCullSceneData";
 inline constexpr char InstanceCullCandidatesName[] = "InstanceCullCandidates";
 inline constexpr char InstanceCullViewName[] = "InstanceCullView";
+inline constexpr char InstanceCullGroupsName[] = "InstanceCullGroups";
 inline constexpr char InstanceCullHzbName[] = "InstanceCullHzb";
 inline constexpr char InstanceCullFlagsName[] = "InstanceCullFlags";
 inline constexpr char InstanceListCandidatesName[] = "InstanceListCandidates";
@@ -1305,6 +1310,9 @@ ROCKS_SHADER_TYPE_NAME(PlumeMeshVertexInputName, "PlumeMesh");
 // FNaniteVertexFactory). GBuffer base pass만 있고 D3D12·Vulkan만 컴파일한다. 메시를 그리지 않고
 // visibility buffer에서 표면을 되찾는다.
 ROCKS_SHADER_TYPE_NAME(PolyteVertexInputName, "Polyte");
+// 스플라인 메시 정점 입력 타입이다(56.5절 — 사용 대상 "SplineMesh", UE FSplineMeshVertexFactory).
+// 재질 voxel화와 Radia 카드 캡처가 없다.
+ROCKS_SHADER_TYPE_NAME(SplineMeshVertexInputName, "SplineMesh");
 
 // shading model 하나의 집합 비트(1u << 번호 — 머티리얼 생성 정의 MATERIAL_SHADING_MODELS와 같은
 // 배치)다.
@@ -1397,6 +1405,10 @@ TranslucentVolumePassNeeded(const material::MaterialShaderTraitsFixed& traits) n
 // 하늘과 물이 아니고 Unlit 하나뿐이 아닌 shading model). 참인 머티리얼만 라이트맵 정책으로 그린다.
 ROCKS_RENDERERSHADERS_API bool
 StaticLightingPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+// 라이트맵 정책으로 그리는 정점 입력인가다(StaticMesh·SplineMesh — RenderData CanHaveLightmap과
+// 같은 물체다). 인스턴스 묶음은 라이트맵 없이 StaticMesh 입력으로 그린다.
+ROCKS_RENDERERSHADERS_API bool
+HasLightmapPolicy(shader::VertexInputTypeId vertexInputType) noexcept;
 // 굴절 누적 pass가 있는가다(투명 pass 조건 ∧ usesDistortion — 28.4절).
 ROCKS_RENDERERSHADERS_API bool
 DistortionPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
@@ -1437,6 +1449,9 @@ RayHitSurfaceNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 // 않는 머티리얼은 기본 머티리얼로 그린다, SceneHitProxyRendering.cpp:840–884). 블렌드와 무관하다.
 ROCKS_RENDERERSHADERS_API bool
 HitProxyMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+// TerrainGrass*: Surface 영역이고 GrassWeight 출력이 있다(Renderer 55.7절).
+ROCKS_RENDERERSHADERS_API bool
+TerrainGrassMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 // DepthPassPixel: 마스크 또는 PDO를 쓴다.
 ROCKS_RENDERERSHADERS_API bool
 DepthPassPixelNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
@@ -1524,8 +1539,9 @@ enum class MaterialBundleState : uint8 {
 // 때(DepthPassVertexNeeded·DepthPassPixelNeeded)만 있어야 한다. 쿠킹이 거른 조합(traits가 요구하지
 // 않는 pass)은 판정에 들지 않는다. 엔진 기본 머티리얼(traits.engineDefaultMaterial)은 집합의
 // 경로에서 쓰이는 머티리얼 pass 타입 모두를 요구한다(21.4절 — 대체 대상이 어떤 pass든 그린다).
-// base pass 둘은 형식 사실 staticLighting이 참이고 StaticLightingPassNeeded면 StaticMesh 정점
-// 입력의 라이트맵 정책 퍼뮤테이션도 있어야 한다(30.6.4절 RS7e1). 다른 타입은 퍼뮤테이션 0만 본다.
+// base pass 둘은 형식 사실 staticLighting이 참이고 StaticLightingPassNeeded면 HasLightmapPolicy인
+// 정점 입력의 라이트맵 정책 퍼뮤테이션도 있어야 한다(30.6.4절 RS7e1). 다른 타입은 퍼뮤테이션 0만
+// 본다.
 //
 // 사용 예(렌더러가 머티리얼을 테이블에 넣을 때):
 //   if (render::MaterialBundlePasses(*project, bundle, StaticMeshVertexInputName.hash, traits) !=
@@ -1546,7 +1562,8 @@ MaterialHasPolytePasses(const ShaderSet& set, uint64 bundleId,
 ROCKS_RENDERERSHADERS_API Span<const shader::ShaderTypeDesc* const> RendererShaderTypes() noexcept;
 
 // 등록할 정점 입력 타입 목록이다(정적 수명). 차례는 StaticMesh·SkinnedMesh·SkinnedMeshMorph·
-// SkinnedMeshCloth·Terrain·PlumeSprite·PlumeRibbon·PlumeMesh·Polyte다.
+// SkinnedMeshCloth·Terrain·PlumeSprite·PlumeRibbon·PlumeMesh·Polyte·
+// SplineMesh다.
 ROCKS_RENDERERSHADERS_API Span<const shader::ShaderVertexInputType>
 RendererVertexInputTypes() noexcept;
 

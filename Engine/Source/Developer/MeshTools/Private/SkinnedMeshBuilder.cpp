@@ -713,8 +713,8 @@ Result<void> BuildSkinInEnvironment(const SkinnedMeshBuildInput& input, Allocato
         return copied;
     }
 
-    if (auto sanitized =
-            mesh_build::SanitizeWorkMesh(work, attributes, options, mesh.warnings, failure);
+    if (auto sanitized = mesh_build::SanitizeWorkMesh(work, attributes, settings, options,
+                                                      mesh.warnings, failure);
         !sanitized) {
         return sanitized;
     }

@@ -74,10 +74,10 @@ TerrainGrassType (에셋)                   grass 종류 목록
       3. 상속 필드는 World에 있는 region이면 거짓이다(UE region은 `GetLandscapeActor() != this`라 주인이 없어도 늘 잠긴다). World에 없는 region(`HasWorld()` 거짓 — prefab 원형·그래프로 읽은 객체)은 참이다(UE `ALandscapeProxy`의 `IsTemplate()`).
       4. 덮어쓰기 가능 필드는 마커가 있을 때만 참이다(UE `ALandscapeStreamingProxy`는 원형이어도 `IsSharedPropertyOverridden`을 본다). 마커가 비었으면 거짓이다(이름 pool을 보지 않는다). 마커는 World 이름 pool에서 테이블 이름의 토큰을 찾아(`TryFind`) Name으로 비교한다(대소문자 무시 — 복사·토글과 같다). 이름이 pool에 없으면(`NotFound`) 어느 region도 표시하지 않았으므로 거짓이다. 마커가 있는데 World에 이름 pool이 없거나 그 밖의 찾기 실패면 거짓과 Error 로그다(잠그는 쪽이 안전하다 — 조용히 열지 않는다). 복사(`TerrainSharedLookupNames`)는 pool이 없으면 마커 없음으로 보는데, 마커가 있으면 그 이름은 다른 pool의 것이라 잠금은 Error로 알린다.
       - 원형 한계: World에 없는 region은 이름 pool을 볼 수 없다(hook은 registry를 받지 않고 `Object`는 registry를 드러내지 않는다). 그래서 마커가 있으면 이름을 대조하지 않고 참이다(UE는 그 필드 이름이 있을 때만 참). 원형 region 편집은 드물어 이 한계로 둔다.
-      - 주인 `Terrain`은 잠그지 않는다(UE `GetLandscapeActor() == this`). UE `LandscapeActorRef`(Rocks `terrain`)의 grid 기반 잠금(`ULandscapeSubsystem::IsGridBased`)은 grid 기반 지형 마커가 생기는 격자 단계(9.2절 `ChangeGridSize`)에서 넣는다(10장 TN2b2b2 행 후속).
+      - 주인 `Terrain`은 잠그지 않는다(UE `GetLandscapeActor() == this`). UE `LandscapeActorRef`(Rocks `terrain`)의 grid 기반 잠금(`ULandscapeSubsystem::IsGridBased`)은 `gridSizeInComponents`가 0이 아닌 지형의 region에 건다(9.8.2절, TN12b3).
       - 토글 떼기(TN2b2b1 4번)는 region을 마커로 나눈다. 마커가 있는 region은 마커·값 필드 편집(받은 origin — 쓰기 전에 마커가 있어 잠기지 않는다)이고, 마커가 없는 region은 값 필드 하나를 주인 값으로 쓰는 편집(origin `Propagation` — UE 떼기의 `CopyProperty`처럼 잠금을 거치지 않는다, 값이 같으면 빠진다)이다. 뒤 편집의 쓰기는 값만 쓴다(마커 필드는 항목이 아니라 건드리지 않는다 — 나눈 뒤 마커가 생긴 region은 쓰지 않고 `Busy`와 Error 로그). 둘은 이 순서로 열린 Transaction 하나에 남고(빈 쪽은 부르지 않는다) outcome은 region 수를 더한다(`firstError`는 앞 편집 먼저). 앞 편집이 오류면 뒤 편집을 하지 않고 그 오류다(아무것도 쓰지 않음). 뒤 편집이 오류로 끝나면 앞 편집이 없었을 때는 그 오류이고, 있었을 때는 Success로 마커 없는 region 모두를 `failed`로 세고 `firstError`에 그 오류를 두며 Error 로그를 남긴다(Failure는 늘 아무것도 쓰지 않음이다). 마커 없는 region의 값 쓰기는 관찰자에 `Propagation`으로 보인다(Strata `AssetEditing`의 override 기록은 `Undo`만 거르므로 복사와 같이 기록된다).
       - 등록 때 맞춤(`SyncTerrainRegionWithOwner`)은 편집 시스템 밖 직접 쓰기라 걸리지 않는다.
-    - Inspector의 덮어쓰기 체크 칸(UE `FLandscapeProxyUIDetails`)은 TNR6(자유 meta) 뒤 편집기 단계다.
+    - Inspector의 덮어쓰기 체크 칸(UE `FLandscapeProxyUIDetails`)은 TN12b3에서 만들었다(9.8.5절). TNR6(자유 meta) 없이 이 테이블을 읽어 그린다.
   - region의 상속 필드 잠금은 TN2b2b2(`CanEdit`)다. 그 전에 직접 고친 값은 다음 복사가 주인 값으로 되돌린다.
   - 언제 복사하는지(주인 편집 뒤 열린 region 모두)는 TN2d6이 건다(10.1절). TN2b2a·TN2b2b1은 함수와 그 시험이다.
 - **TN2b2a — region transform.** 주인 transform M, region `sectionBase` s, 주인 `sectionBase` s₀이면 region의 맞는 transform은 (로컬 이동 (s − s₀) quad) × M이다(위 좌표 항목). `AlignTerrainRegionTransform`이 어긋난 region을 이 값으로 고치고 Info 로그(지형·region 이름, 옛·새 위치)를 남긴다. 비교는 위치·회전·scale을 각각 정확히 한다(같은 계산이면 같은 double — UE는 허용 오차 `Equals`). M은 주인 root의 상대 transform이고 region도 root 상대 transform을 고친다. 그래서 지형 Actor의 root는 다른 component에 붙어 있으면 안 된다 — 붙어 있으면 `InvalidArgument`와 Error 로그다. 형이 다른 handle은 그 조회 오류(`TypeMismatch` 등)다. Info·Error 로그는 이름과 함께 handle slot을 적는다(이름이 같은 region을 가른다). 맞춤은 에디터 데이터 빌드만이다 — 지형 root는 Static이라 게임 World에서는 transform을 고칠 수 없고, 맞춤은 편집·등록 때 일이다. 고치기는 Transaction 밖 직접 쓰기다: 불러오기·등록 때 쓰는 것이고(UE `FixupProxiesTransform`도 등록 때 직접 고친다), 편집 중 주인을 옮겨 region을 따라 옮기는 일은 TN2d6이 `EditObjects`(origin `Propagation`)로 해서 undo에 남긴다. 등록 때 부르는 일은 `TerrainInfo`(TN2c)다.
@@ -98,18 +98,22 @@ UE는 편집 데이터도 GPU 텍스처 객체(`UTexture2D` 하위 객체)로 �
 | `layers[i].heightAlpha` | `uint16[(CSQ + 1)²]` 또는 없음 | alpha 섞기 layer만: 상위 14 bit alpha·하위 2 bit 섞기 마커(5.1절 3, UE `PackHeightAlpha`·`UnpackHeightAlpha` — `SH/Landscape/LandscapeCommon.ush:43–60`) |
 | `layers[i].weights` | 칠 layer마다 (`TerrainLayerInfo` 에셋 id, `uint8[(CSQ + 1)²]`, alpha 섞기면 alpha 평면) | |
 | `merged` | 높이 `uint16[(CSQ + 1)²]`·법선 `uint8[2][(CSQ + 1)²]`·칠 layer마다 `uint8` 평면 | 병합 결과(5.3절). 열 때 다시 병합하지 않도록 함께 저장한다(UE도 최종 텍스처를 저장한다) |
-| `neighborEdges` | 8방향 이웃의 가장자리 한 줄 높이 | 이웃 region이 로드되지 않았을 때 법선 계산(9.3절) |
+| `grass` | 생성 키와 grass map(공유 객체) 또는 없음 | 병합 결과와 머티리얼에서 만든 값(6.8.2절). undo 기록에 들지 않는다 |
+| `merged.patches` | `TerrainAppliedPatch` 배열 | 병합 결과에 들어간 패치(15.7절) |
+| `neighborEdges` | 8방향 이웃의 가장자리 한 줄 높이와 그 줄을 준 지형의 GUID | 다른 레벨에 있는 LOD 그룹 이웃이 로드되지 않았을 때 법선 계산(9.3.1절) |
 
 weight alpha 평면은 height alpha와 같은 `uint16`(상위 14 bit alpha·하위 2 bit 마커 — UE `PackWeightAlpha`·`UnpackWeightAlpha`, `LandscapeCommon.ush:79–93`)이다. 정점 순서는 행 우선(y 바깥, x 안)이다.
 
-**byte 형식(판 1).** 모두 little-endian이고 V = (CSQ + 1)²다.
+**byte 형식(판 7).** 모두 little-endian이고 V = (CSQ + 1)²다.
 
-1. 헤더: 마커 `"TNED"`(4 byte), 판 `uint16` = 1, 예약 `uint16` = 0, CSQ `int32`(`TerrainSizing`이 허용하는 component 크기).
+1. 헤더: 마커 `"TNED"`(4 byte), 판 `uint16` = 7, 남은 병합 `uint16`(`TerrainMergeKind` 마커 — 0이면 아래 3의 병합 결과가 1–2의 편집 소스와 맞는다. 개정 209), CSQ `int32`(`TerrainSizing`이 허용하는 component 크기), 주인(판 7부터 — 앞 판은 모름으로 읽는다): 지형 GUID(`high`·`low` `uint64`)와 `sectionBase`(`int32` 둘). 앞부분은 36 byte다. 주인은 본문을 풀지 않고 행만 읽는 쪽(Polyte 메시 생성기, 16.3절)이 `TryReadHeader`로 읽는다(레벨 행이 앞 byte의 사본을 갖는다). 편집 소스로 읽을 때는 버린다: component의 값이 진실이다. 주인이 지형이 아닌 component의 GUID는 null이다.
 2. edit layer 수 `uint32`, layer마다: `layerGuid`(`high`·`low` `uint64`), 마커 `uint8`(bit 0 = height alpha 있음), heights `uint16 × V`, (있으면) heightAlpha `uint16 × V`, 칠 layer 수 `uint32`, 칠 layer마다: `layerInfo`(`AssetId` — `uint64` 둘), 마커 `uint8`(bit 0 = alpha 있음), weights `uint8 × V`, (있으면) alpha `uint16 × V`.
 3. 병합 결과: heights `uint16 × V`, 법선 X 평면 `uint8 × V`, 법선 Y 평면 `uint8 × V`, 칠 layer 수 `uint32`, 칠 layer마다 `layerInfo`와 weights `uint8 × V`.
-4. 이웃 가장자리: 있음 마커 `uint8`(bit i = 방향 i), 있는 방향마다 높이. 방향 순서는 (−1, −1)·(0, −1)·(+1, −1)·(−1, 0)·(+1, 0)·(−1, +1)·(0, +1)·(+1, +1)이고, 변 방향은 경계 바깥 한 줄 `uint16 × (CSQ + 1)`(x 또는 y 증가 순), 모서리 방향은 `uint16` 하나다.
+4. 이웃 가장자리: 있음 마커 `uint8`(bit i = 방향 i), 있는 방향마다 소스 지형 GUID(`high`·`low` `uint64`, 판 3부터 — 앞 판은 null로 읽는다)와 높이. 방향 순서는 (−1, −1)·(0, −1)·(+1, −1)·(−1, 0)·(+1, 0)·(−1, +1)·(0, +1)·(+1, +1)이고, 변 방향은 경계 바깥 한 줄 `uint16 × (CSQ + 1)`(x 또는 y 증가 순), 모서리 방향은 `uint16` 하나다.
+5. grass map(판 4부터 — 앞 판은 없음으로 읽는다): 있음 `uint8`(0이나 1), 있으면 생성 키 32 byte, 자리의 해시 32 byte, byte 수 `uint32`, grass map byte(6.8.2절 `TerrainGrassMapFormat`), 충돌 map의 byte 수 `uint32`(판 6부터 — 앞 판은 없음으로 읽는다, 4.7.3절)와 그 byte. 충돌 map은 0 byte이거나, 마커 `uint8`(bit 0 = 높이 차이, bit 1 = 번호, 적어도 하나), (있으면) 높이 차이 `int16 × V`, (있으면) 물리 머티리얼 수 `uint32`와 `AssetId`들, 번호 `uint8 × V`다.
+6. 적용한 패치(판 5부터 — 앞 판은 없음으로 읽는다, 15.7절): 행 수 `uint32`, 행마다 `key`, `layer`, `level`, `levelInstance`(GUID 넷), 마커 `uint8`(bit 0 = `missing`), `heightState`와 `weightState`(32 byte씩). 행은 (`key`, `level`, `levelInstance`) 순서이고 겹치지 않는다. 순서가 어긋나거나 빈 행은 `CorruptData`다.
 
-읽기 오류: 마커 다름·잘림·남는 byte·판 0·null `layerGuid` 또는 null `layerInfo`·같은 `layerGuid` 두 번·같은 layer 안 또는 병합 결과 안 같은 `layerInfo` 두 번·알 수 없는 마커 bit·허용 밖 CSQ는 `CorruptData`, 판이 이 코드보다 새로우면 `Unsupported`다. 0이 아닌 예약 값도 `CorruptData`다. 다른 layer끼리 같은 `layerInfo`는 정상이다. 겹침 검사는 정렬로 해서 항목 수 n에 O(n log n)이다(손상된 bulk의 큰 n이 시간을 끌지 않게).
+읽기 오류: 마커 다름·잘림·남는 byte·판 0·null `layerGuid` 또는 null `layerInfo`·같은 `layerGuid` 두 번·같은 layer 안 또는 병합 결과 안 같은 `layerInfo` 두 번·알 수 없는 마커 bit·허용 밖 CSQ는 `CorruptData`, 판이 이 코드보다 새로우면 `Unsupported`다. 줄이 없는 방향의 소스 GUID는 null이어야 한다(`Validate`). 알 수 없는 남은 병합 마커도 `CorruptData`다. 안의 grass map이나 충돌 map만 읽을 수 없거나 크기가 다르면 둘 다 없음으로 읽고 Warning을 남긴다: 다시 만들 수 있는 값이 손으로 만든 높이와 weight를 막지 않는다. 다른 layer끼리 같은 `layerInfo`는 정상이다. 겹침 검사는 정렬로 해서 항목 수 n에 O(n log n)이다(손상된 bulk의 큰 n이 시간을 끌지 않게).
 
 `TerrainComponent`의 리플렉션 필드(런타임에도 있음):
 
@@ -133,8 +137,8 @@ weight alpha 평면은 height alpha와 같은 `uint16`(상위 14 bit alpha·하�
 
 **TN2e 세부 — 저장·불러오기**(개정 72, 개정 73 끝). 근거: UE `ALandscape::RequestLayersContentUpdateForceAll`(`L/Private/LandscapeEditLayers.cpp:6729–6735` — PostLoad 동안의 갱신 요청은 패키지를 dirty로 만들지 않도록 무시한다), 병합 결과 텍스처는 함께 저장되어 열 때 다시 병합하지 않는다(2.1절). 코드 대조: 저장 `LevelComponentRows.cpp`(`LevelSave` 쓰기·읽기), 편입 전 행 읽기 `LevelEditing.cpp`(`ApplyLevelOpenComponentData` → `LevelBodyLoaded`), hook 짝 `TerrainComponent.cpp`(읽기 실패는 `ResetEditData`). Rocks 저장 경로는 TNR13a(LevelPackage 7.3절 — `LevelAsset::componentData` 행, 용도 `NativeEditDataPurpose::LevelSave`)와 TN2f hook 짝으로 이미 있다.
 
-- **저장.** 새 코드는 없다. 레벨 저장(`SaveLevel`·사본 `SaveLevelCopy`)이 `TerrainComponent::WriteNativeEditData`를 `LevelSave` 용도로 불러 TN2f byte(`TerrainEditDataFormat` 판 1 — 판 번호가 byte 안)를 행 bulk로 둔다. 편집 소스가 없으면 0 byte 행이다. 저장 직전 병합은 TN2d5(`ProcessBeforeSave`)가 끝낸다.
-- **열기.** 새 코드는 없다. 행 읽기는 레벨 편입 전(`LevelBodyLoaded`)이라 `TerrainComponent::OnRegister`는 읽은 편집 소스를 본다. 등록은 병합을 예약하지 않으므로(2.7절 TN2c1 — 예약은 편집·만들기·undo만) 열기가 다시 병합하거나 패키지를 dirty로 두지 않는다(UE도 등록 때 `RequestLayersInitialization(false, false)`만 부르고 — `L/Private/Landscape.cpp:4633`, 첫 `InitializeLayers`는 weightmap 사용 테이블만 만든다 — `L/Private/LandscapeEditLayers.cpp:7588–7592`, PostLoad 동안의 갱신 요청은 무시한다). 예외는 아래 열기 검사가 값을 맞춘 지형이다. 재저장 목록(등록 맞추기)은 TN2d5 `started`가 dirty로 둔다.
+- **저장.** 새 코드는 없다. 레벨 저장(`SaveLevel`·사본 `SaveLevelCopy`)이 `TerrainComponent::WriteNativeEditData`를 `LevelSave` 용도로 불러 TN2f byte(`TerrainEditDataFormat` — 판 번호가 byte 안)를 행 bulk로 둔다. 편집 소스가 없으면 0 byte 행이다. 저장 직전 병합은 TN2d5(`ProcessBeforeSave`)가 끝낸다.
+- **열기.** 새 코드는 없다. 행 읽기는 레벨 편입 전(`LevelBodyLoaded`)이라 `TerrainComponent::OnRegister`는 읽은 편집 소스를 본다. 남은 병합이 없는 행의 등록은 병합을 예약하지 않으므로(남은 병합은 5.4절 "남은 병합의 저장") 열기가 다시 병합하거나 패키지를 dirty로 두지 않는다(UE도 등록 때 `RequestLayersInitialization(false, false)`만 부르고 — `L/Private/Landscape.cpp:4633`, 첫 `InitializeLayers`는 weightmap 사용 테이블만 만든다 — `L/Private/LandscapeEditLayers.cpp:7588–7592`, PostLoad 동안의 갱신 요청은 무시한다). 예외는 아래 열기 검사가 값을 맞춘 지형이다. 재저장 목록(등록 맞추기)은 TN2d5 `started`가 dirty로 둔다.
 - **열기 검사**(새 코드 — `TerrainEditor`). 2.3절 겹친 정점 규칙의 "열기 검사"다. UE에는 대응 기능이 없는 Rocks 고유 검사다(UE는 텍스처마다 경계를 따로 가져 어긋나도 맞추지 않는다).
   - **부르는 곳.** 편집 World 서비스 `started`(TN2d4c3 — 세션이 `OpenLevel`이 돌아온 뒤 `StartWorld`로 부른다, `EditorLevelSession.cpp`)가 처리기 `Attach` 뒤 기록 없는 편집 구간(`BeginUnrecorded`) 하나를 열고 그 안에서 처리기의 새 공개 함수 `TerrainEditorMerge::CheckOpenedTerrains()`(반환 없음)와 `MarkModifiedProxies()`를 차례로 부른다. 통지는 구간 닫기 한 번으로 모인다(문서 revision 한 번 — 쓰기 묶음은 따로 올린다). `started`에는 끌기·열린 Transaction이 없어 구간이 열린다. 열리지 않으면 Warning이고 열기 검사를 건너뛴 채 `MarkModifiedProxies`만 부른다(다음 열기가 다시 검사한다).
   - **`CheckOpenedTerrains()`.** 달려 있지 않거나 지형 색인이 없거나 열린 Transaction이 있으면(`IsOpen` — Debug) 아무것도 하지 않는다. 스스로 구간을 열지 않는다(부르는 쪽이 연다). 지형 색인의 지형마다 `TerrainWorldEdit::Open(world, guid, discard sink)`로 묶음을 열고 `TerrainEditData::ReconcileSharedVertices(name)`를 부른다. 이름은 주인 Actor 이름이고, 주인이 없으면 GUID 문자열이다. 묶음 열기 실패(편집 소스가 없는 component — 손상 행 등, layer 불일치)는 `Open`이 Error를 남기므로 Warning "Terrain … was not checked at level open: …" 한 줄을 더하고 다음 지형으로 간다. 묶음을 연 뒤 맞추기 전에 component 목록 자리를 잡는다(못 잡으면 같은 Warning으로 건너뛴다 — 아무것도 바꾸기 전, 개정 73). 맞춤의 할당 실패는 이미 맞춘 평면이 남으므로 Warning을 남기고 맞춘 지형처럼 다룬다(개정 73). 처리 중(`processing_`)에 불리면 Debug로 아무것도 하지 않는다.
@@ -201,11 +205,13 @@ UE 공유 속성 중 들이는 것(근거 `LandscapeProxy.h` 줄 번호, 기본�
 | `bodyCollision`(`BodyCollisionDefaults` — 프로필·충돌 켬·object type·응답) | `BodyInstance`(854) | 덮어쓰기 가능 | 프로필 빈 값(= `BlockAll`, 4.6절 1) |
 | `generateOverlapEvents` | (864) | 덮어쓰기 가능 | 끔 |
 | `usedForNavigation`·`fillCollisionUnderTerrainForNavmesh` | (933·937) | 덮어쓰기 가능 | 켬·끔 |
-| `navigationGeometryGatheringMode` | `NavigationGeometryGatheringMode`(941) | 덮어쓰기 가능 | Default(4.5절) |
 | `maxPaintedLayersPerComponent` | (948, 에디터 전용) | 덮어쓰기 가능 | 0 |
+| `bakeMaterialPositionOffsetIntoCollision` | `bBakeMaterialPositionOffsetIntoCollision`(869). Rocks는 에디터 전용: 에디터와 쿠킹만 읽는다(4.7절) | 상속 | 끔 |
 | `grassTypeOverrides` | `GrassTypesOverrides`(842) | 덮어쓰기 가능 | 비움 |
+| `enablePolyte` | `bEnableNanite`(491) | 상속 | 끔 |
+| `polyteLodIndex`, `polyteSkirtEnabled`, `polyteSkirtDepth`, `polytePositionPrecision`, `polyteMaxEdgeLengthFactor` | `NaniteLODIndex`, `bNaniteSkirtEnabled`, `NaniteSkirtDepth`, `NanitePositionPrecision`, `NaniteMaxEdgeLengthFactor`(500–512). 에디터 전용(16.3절) | 상속 | 0, 끔, 0.1, 0, 16 |
 | `streamingDistanceMultiplier` | (599) | 덮어쓰기 가능 | 1 |
-| `stripPhysicsWhenCookedClient/Server`·`stripGrassWhenCookedClient/Server` | (986–998) | 덮어쓰기 가능 | 끔 |
+| `stripPhysicsWhenCookedClient/Server` | (986–998) | 덮어쓰기 가능 | 끔 |
 | `targetLayers` | `TargetLayers`(1682) | 상속 | 칠 layer 이름 → `TerrainLayerInfo` |
 
 component 단위 덮어쓰기(UE `ULandscapeComponent` — `LandscapeComponent.h`): `overrideMaterial`(456)·`overrideHoleMaterial`(459)·`perLodOverrideMaterials`(583)·`collisionMipLevel`(621)·`simpleCollisionMipLevel`(625)·`negative/positiveZBoundsExtension`(630·635)·`forcedLod`(643, −1)·`lodBias`(647)·`layerAllowList`(670).
@@ -232,7 +238,7 @@ UE `ULandscapeLayerInfoObject`와 같은 필드: `layerName`, `physicalMaterial`
 
 - `TerrainWorldSubsystem`(World subsystem)이 GUID → `TerrainInfo`를 갖고 LOD 그룹 키 → 지형 목록(TND16)을 답한다. proxy가 World에 등록·해제될 때 갱신된다(UE `ULandscapeInfo::RegisterActor`·`RegisterActorComponent`).
 - `TerrainInfo`: 주인(`Terrain`, 없을 수 있음 — region만 로드된 경우), region 목록(정렬), `(componentX, componentY) → TerrainComponent`, 칠 layer 사용 테이블, 선택 영역 mask(편집 — 8.1절).
-- subsystem은 에디터 병합 예약 테이블을 갖는다(`#if ROCKS_WITH_EDITOR_DATA` — 5.4절). 처리는 `TerrainEditor`가 정해진 시점에 동기로 한다(게임 World Tick이 아니다 — 편집 World 시계는 흐르지 않는다, Strata 37.7절 2. 에디터 프레임 처리 지점 `TerrainEditorMerge::Tick`은 셸 서비스 `tick`이 부르고 마커가 있을 때만 처리한다 — 5.7절 TN2d4c2. 병합은 Developer 모듈 `TerrainTools`라 게임 빌드의 런타임 모듈이 부르지 않는다). 편집 World에 이 subsystem이 생기려면 TNR14가 필요하다. subsystem Tick(게임 World): grass 갱신(6.6절), 에디터에서 이웃 region이 로드·내림될 때 가장자리 법선 재계산과 `neighborEdges` 갱신(9.3절). 런타임 가장자리 보정은 없다(TND15).
+- subsystem은 에디터 병합 예약 테이블을 갖는다(`#if ROCKS_WITH_EDITOR_DATA` — 5.4절). 처리는 `TerrainEditor`가 정해진 시점에 동기로 한다(게임 World Tick이 아니다 — 편집 World 시계는 흐르지 않는다, Strata 37.7절 2. 에디터 프레임 처리 지점 `TerrainEditorMerge::Tick`은 셸 서비스 `tick`이 부르고 마커가 있을 때만 처리한다 — 5.7절 TN2d4c2. 병합은 Developer 모듈 `TerrainTools`라 게임 빌드의 런타임 모듈이 부르지 않는다). 편집 World에 이 subsystem이 생기려면 TNR14가 필요하다. subsystem Tick(게임 World): grass 갱신(6.6절). 런타임 가장자리 보정은 없다(TND15).
 
 **TN2c 세부.** 근거: `L/Private/Landscape.cpp:1948–1958`(proxy의 info 찾기·만들기), `:3255–3330`(proxy `PostRegisterAllComponents`·`UnregisterAllComponents`), `:2490–2545`(component `OnRegister`·`OnUnregister`), `:5629–5700`(`FixupSharedData`), `:6434–6470`(주인이 생긴 뒤 region 맞추기), `:6570–6772`(`ULandscapeInfo::RegisterActor`·`UnregisterActor`), `:7036–7130`(`RegisterActorComponent`·`UnregisterActorComponent`), `L/Private/LandscapeUtils.cpp:613–633`(region 정렬). TN2c를 TN2c1(등록 색인)과 TN2c2(칠 layer 사용 테이블·병합 예약 테이블·World 질의)로 나눈다. TN2c2 세부는 TN2c1 뒤 이 절에 더한다.
 
@@ -254,7 +260,7 @@ UE `ULandscapeLayerInfoObject`와 같은 필드: `layerName`, `physicalMaterial`
   - `TakeMergeRequests(terrainGuid, out)`: `TerrainMergeBatch`(`full` 종류, `components` — `TerrainMergeRequest{component, kind}` 칸 키 행 우선 순서, y 다음 x — 결정적)로 꺼내고 테이블을 비운다. 지형이 없으면 `NotFound`. 할당 실패면 테이블을 그대로 두고 `OutOfMemory`(예약을 잃지 않는다).
   - `HasMergeRequests(terrainGuid)`: 남은 예약이 있는지다(없는 지형은 거짓).
   - UE의 다른 구분은 두지 않는다: `Update_*_Editing_NoCollision`(획 중 충돌 갱신 미루기)은 충돌 갱신 시점 규칙이라 TN3(편집 획 충돌 갱신)이 필요하면 마커를 더한다. `_All_Modes`(편집 갱신과 전체 갱신 — client·쿠킹 데이터 포함)는 Rocks 병합이 늘 최종 결과를 동기로 만들어 하나다. `bInUserTriggered`는 UE의 배경 자동 갱신 거르기인데 Rocks에는 배경 갱신이 없다(5.4절).
-  - component가 칸 테이블에서 빠지면(해제·proxy 해제·World 밖 파괴 정리) 그 예약도 지운다. 짝 없는 예약은 계약 위반이라 꺼낼 때 Error 로그와 함께 버린다. info가 지워지면 예약도 사라진다(다시 열면 TN2e가 저장된 병합 결과를 쓴다).
+  - component가 칸 테이블에서 빠지면(해제·proxy 해제·World 밖 파괴 정리) 그 예약도 지운다. 살아 있는 component의 예약은 편집 소스의 `merged.pending`으로 되돌려 다시 등록할 때 이어진다(5.4절, 개정 209). 짝 없는 예약은 계약 위반이라 꺼낼 때 Error 로그와 함께 버린다. info가 지워지면 예약도 사라진다(다시 열면 TN2e가 저장된 병합 결과를 쓴다).
   - 예약하는 쪽(edit layer 속성·순서 변경의 타입 hook, 도구 적용, `TerrainEditLayerOps`)과 처리 시점(5.4절 — 도구 적용 직후·Transaction 끝 전·undo/redo 뒤·저장 전)은 TN2d다. edit layer는 World를 모르는 하위 객체라 hook이 subsystem을 찾는 길도 TN2d가 정한다.
 - **TN2c2b — World 질의**(에디터 데이터 빌드만 — 지금 높이 소스는 편집 소스의 병합 높이뿐이다. 쿠킹 소스(충돌 높이·충돌 칸 마커의 구멍)는 TN3이 더하고 그때 게임 빌드에도 연다). 근거: `L/Private/Landscape.cpp:1960–1966`(`LandscapeActorToWorld`), `L/Private/LandscapeCollision.cpp:2714–2733`(`GetHeightAtLocation`), `L/Private/LandscapeEdit.cpp:2844–2898`(`ULandscapeComponent::GetLayerWeightAtLocation`). `TerrainInfo`는 World를 빌릴 수 없으므로 4.4절 테이블의 함수는 `TerrainWorldSubsystem`의 `(terrainGuid, …)` 함수다(병합 예약 함수와 같은 꼴). 스레드: World의 게임 스레드 전용이다. 질의 묶음을 만들 때 component를 빌린다. Borrow는 겹칠 수 있으므로(같은 객체도 — `ObjectRefs.h`) terrain component의 `With` 콜백 안에서 불러도 된다. 빌리기가 다른 이유로 실패한 component는 빼고 Warning을 남긴 채 그 질의에만 답하고, 그 묶음은 남기지 않는다(다음 질의가 다시 만든다 — 빠진 칸이 계속 비지 않게).
   - **frame** `TerrainToWorld(terrainGuid) → Optional<Transform>`: 지형 정점 공간(4.4절 TN1f — x·y는 quad, z는 로컬 높이 cm) → world 변환이다. UE `LandscapeActorToWorld`와 같다: proxy root의 world 변환(`WorldLocation`·`WorldQuaternion`·`WorldScale3D` — UE `ActorToWorld`의 FTransform)에서 이동만 `TransformVector((−sectionBase.x, −sectionBase.y, 0))`만큼 옮긴다. proxy는 주인이고, 주인이 없으면 region 목록의 첫 항목이다(맞춘 region은 주인과 같은 frame을 준다 — TN2c1). 지형이 없으면 비움. World API 밖 파괴로 사라진 proxy는 TN2c1 규칙(Warning과 정리)으로 빼고 다음 proxy를 쓴다.

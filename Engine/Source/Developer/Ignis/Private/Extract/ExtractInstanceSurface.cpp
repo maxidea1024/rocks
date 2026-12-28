@@ -22,8 +22,7 @@ bake_material::BakeSupplyInstance SupplyInstanceOf(const ExtractState& state,
 
     values.determinantSign = values.localToWorld.Determinant() < 0.0 ? -1.0f : 1.0f;
     values.actorPosition = component.actorPosition;
-    // 런타임 메시 에셋의 경계는 LOD 0이다.
-    const MeshBuildBounds& bounds = asset.lods[0].bounds;
+    const MeshBuildBounds& bounds = asset.materialBounds;
     values.boundsCenter = (bounds.boxMin + bounds.boxMax) * 0.5;
     values.boundsExtent = (bounds.boxMax - bounds.boxMin) * 0.5;
     values.sphereRadius = bounds.sphereRadius;

@@ -30,7 +30,8 @@ Result<bool> UpdateDebugCollection(World& world, const PhysicsSettings& physics,
                                    NavCollectWarnings& warnings,
                                    NavDebugCollection& collection) noexcept;
 
-// collection에서 viewer의 면 거리 안에 드는 삼각형을 그린다(UE bDrawPathCollidingGeometry).
+// collection에서 viewer의 면 거리 안에 드는 삼각형과 heightfield 칸을 그린다(UE
+// bDrawPathCollidingGeometry). batcher의 상한에 닿으면 멈춘다(LineBatcher가 알린다).
 void DrawDebugCollection(const NavDebugCollection& collection, const Vec3d& viewer,
                          LineBatcher& out) noexcept;
 

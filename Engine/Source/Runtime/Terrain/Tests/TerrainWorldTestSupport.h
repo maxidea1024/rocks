@@ -13,6 +13,7 @@
 #include <Terrain/World/TerrainWorldSubsystem.h>
 #include <TestSupport/Test.h>
 #include <World/World.h>
+#include <WorldIntegration/WorldIntegrationTypes.h>
 
 namespace rocks::test {
 
@@ -138,21 +139,24 @@ struct TerrainTestLogs {
     LogInstallScope installed;
 };
 
-// World·Terrain 타입과 이름 pool을 갖춘 World다(기본 편집 World). withSubsystem이면 지형 색인
-// TerrainWorldSubsystem을 넣는다(모듈 catalog 대신 WorldDesc — 2.7절 TN2c1). withNames가 거짓이면
-// World에 이름 pool을 넘기지 않는다(pool 없는 경로 시험 — names는 따로 쓸 수 있다). settings는
-// World 설정 문맥이다(WorldDesc::settings — 없으면 nullptr, World보다 오래 살아야 한다).
-// firstSubsystem은 지형 색인 앞에 넣을 subsystem이다(충돌 시험의 PhysicsWorldSubsystem::Type() —
-// 없으면 nullptr). Ready가 World를 초기화한다.
+// World·WorldIntegration·Terrain 타입과 이름 pool을 갖춘 World다(기본 편집 World).
+// withSubsystem이면 지형 색인 TerrainWorldSubsystem을 넣는다(모듈 catalog 대신 WorldDesc — 2.7절
+// TN2c1). withNames가 거짓이면 World에 이름 pool을 넘기지 않는다(pool 없는 경로 시험 — names는 따로
+// 쓸 수 있다). settings는 World 설정 문맥이다(WorldDesc::settings — 없으면 nullptr, World보다 오래
+// 살아야 한다). firstSubsystem은 지형 색인 앞에 넣을 subsystem이다(충돌 시험의
+// PhysicsWorldSubsystem::Type() — 없으면 nullptr). scheduler는 World의 작업 스레드다(없으면 그 일을
+// 게임 스레드가 한다, World보다 오래 살아야 한다). Ready가 World를 초기화한다.
 struct TerrainTestWorld {
     static constexpr uint64 ContextHigh = 0x5445524143544f52ull;
 
     explicit TerrainTestWorld(WorldKind kind = WorldKind::Editor, bool withSubsystem = true,
                               bool withNames = true,
                               rocks::config::ConfigContext* settings = nullptr,
-                              const WorldSubsystemType* firstSubsystem = nullptr) noexcept
+                              const WorldSubsystemType* firstSubsystem = nullptr,
+                              WorkerScheduler* scheduler = nullptr) noexcept
         : types(allocator), modules(types, allocator), names(allocator) {
         registered = names.Initialize().IsOk() && RegisterWorldTypes(modules).IsOk() &&
+                     RegisterWorldIntegrationTypes(modules).IsOk() &&
                      RegisterTerrainTypes(modules).IsOk();
         WorldDesc desc;
         desc.name = "TerrainTests";
@@ -172,6 +176,7 @@ struct TerrainTestWorld {
 
         desc.objects.names = withNames ? &names : nullptr;
         desc.settings = settings;
+        desc.gcScheduler = scheduler;
         auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
         if (created) {
             world = Move(created.Value());

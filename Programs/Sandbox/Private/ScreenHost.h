@@ -478,6 +478,11 @@ public:
         return renderer_.LastCompleteTerrainFrame();
     }
 
+    // 그중 지형이 하나라도 보인 마지막 프레임이 몇 번째로 넘긴 것인지다(없으면 0).
+    uint64 LastDrawnTerrainFrame() const noexcept {
+        return renderer_.LastDrawnTerrainFrame();
+    }
+
 private:
     ScreenDebugView debugView_;
     graphics::Device& device_;

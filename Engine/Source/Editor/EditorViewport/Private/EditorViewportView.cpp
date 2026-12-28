@@ -438,6 +438,7 @@ ui::PointerReply EditorViewportView::OnPointerEvent(const ui::PointerEvent& even
             // 부르기 전에 표시한다.
             interactionPress_ = true;
             interactionButton_ = *button;
+            user_ = event.userId;
             const bool taken = interaction_->OnPress(*pointer);
             const bool kept = interactionPress_;
             if (taken) {
@@ -721,6 +722,11 @@ void EditorViewportView::SetInteraction(EditorViewportInteraction* interaction) 
     interaction_ = interaction;
 }
 
+Optional<EditorViewportGizmoMode> EditorViewportView::GizmoMode() const noexcept {
+    return interaction_ != nullptr ? interaction_->GizmoMode()
+                                   : Optional<EditorViewportGizmoMode>();
+}
+
 bool EditorViewportView::GiveKeyToInteraction(const ui::KeyEvent& key) noexcept {
     const bool down = key.input.type == input::InputEventType::KeyDown;
     if (interaction_ == nullptr || (!down && key.input.type != input::InputEventType::KeyUp)) {
@@ -907,7 +913,7 @@ EditorViewportModifiers EditorViewportView::ModifiersOf(uint32 user) const noexc
     }
 
     return EditorViewportModifiers{app->IsControlDown(user), app->IsShiftDown(user),
-                                   app->IsAltDown(user)};
+                                   app->IsAltDown(user), app->IsSuperDown(user)};
 }
 
 void EditorViewportView::SetKeepsDrawing(bool keeps) noexcept {

@@ -61,7 +61,8 @@ public:
     virtual bool OnKey(EditorViewportView& view, const EditorViewportKey& key) noexcept;
 
     // 누름이다(pointer.button이 단추다). 받으면 참이고 그 누름의 끌기와 뗌도 여기로 온다. 받지
-    // 않으면 gizmo, 선택, 카메라 순서로 간다.
+    // 않으면 gizmo, 선택, 카메라 순서로 간다. GizmoTarget을 주는 동안 gizmo 위의 왼쪽 누름은 오지
+    // 않는다.
     virtual bool OnPress(EditorViewportView& view, const EditorViewportPointer& pointer) noexcept;
     virtual void OnDrag(EditorViewportView& view, const EditorViewportPointer& pointer) noexcept;
     virtual void OnRelease(EditorViewportView& view, const EditorViewportPointer& pointer) noexcept;
@@ -74,6 +75,11 @@ public:
     // 클릭과 사각형이다. 받으면 참이고 Actor 선택은 일어나지 않는다.
     virtual bool OnClick(EditorViewportView& view, const EditorViewportClick& click) noexcept;
     virtual bool OnMarquee(EditorViewportView& view, const EditorViewportMarquee& marquee) noexcept;
+    // OnClick이 받지 않은 클릭에 맞은 컴포넌트다. 화면의 GPU picking이 찾으므로 몇 프레임 뒤에
+    // 온다. 빈 곳이거나 지워지는 중이면 null이다. 받으면 참이고 Actor 선택은 일어나지 않는다. 그
+    // 사이에 모드가 바뀌었으면 오지 않는다. 예: 지형 spline의 메시를 누르면 그 segment를 고른다.
+    virtual bool OnPicked(EditorViewportView& view, const EditorViewportClick& click,
+                          ObjectHandle component) noexcept;
 
     // 참인 동안 프레임마다 Tick이 불린다(지금 viewport에서만). 입력을 준 뒤와 Tick 뒤에 다시
     // 묻는다. 그 밖의 때(패널 단추, 다른 스레드의 결과)에 바뀌면 EditorModeManager::RequestUpdate를
@@ -88,8 +94,8 @@ public:
 
     // 고른 Actor의 이동·회전·크기 gizmo를 그대로 쓰는가다. 거짓이면 그리지도 맞히지도 않는다.
     virtual bool UsesTransformGizmo() const noexcept;
-    // gizmo로 Actor 대신 움직일 대상이다. 있으면 UsesTransformGizmo와 무관하게 이것을 쓴다. 모드가
-    // 켜진 동안 산다.
+    // gizmo로 Actor 대신 움직일 대상이다. 있으면 UsesTransformGizmo와 무관하게 이것을 쓰고, 누름,
+    // hover, 커서를 모드보다 gizmo에 먼저 묻는다. 모드가 켜진 동안 산다.
     virtual EditorViewportGizmoTarget* GizmoTarget() noexcept;
     // actor를 새로 고를 수 있는가다. 거부한 까닭은 모드가 알린다. 고른 Actor를 따라 자기 대상을
     // 바꾸는 모드는 문서의 선택을 구독한다.
@@ -98,8 +104,9 @@ public:
     // 편집 명령을 어떻게 할지다. 메뉴와 툴바가 켜짐을 물을 때도 불리므로 빠르고 부수 효과가 없어야
     // 한다.
     virtual EditorModeEditState EditCommandState(EditorModeEdit edit) const noexcept;
-    // 편집 명령을 한다. EditCommandState가 Process일 때만 온다.
-    virtual void RunEditCommand(EditorModeEdit edit) noexcept;
+    // 편집 명령을 한다. EditCommandState가 Process일 때만 온다. from은 명령을 낸 요소(viewport,
+    // Outliner, Modes 패널)다. 명령이 창을 띄워야 하면 그 위에 띄운다.
+    virtual void RunEditCommand(EditorModeEdit edit, const ui::Element& from) noexcept;
 
     // 장면 위에 그릴 선과 삼각형을 낸다(레벨 viewport마다, 그리는 프레임마다).
     virtual Result<void> AppendElements(const EditorViewportView& view,

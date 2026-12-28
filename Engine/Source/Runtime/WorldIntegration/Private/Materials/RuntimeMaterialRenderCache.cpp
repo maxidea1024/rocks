@@ -440,6 +440,32 @@ bool RuntimeMaterialRenderCache::IsRebuildPending(RuntimeMaterialId id) const no
     return entry != nullptr && entry->rebuildPending;
 }
 
+Result<void> RuntimeMaterialRenderCache::CheckLatest(RuntimeMaterialId id) const noexcept {
+    const Entry* entry = FindEntry(id);
+    const AttachedStore* attached = StoreOf(id);
+    const RuntimeMaterialStore::Record* record =
+        attached != nullptr ? attached->store->Find(id) : nullptr;
+    if (entry == nullptr || record == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    // 부모의 새 판을 기다리는 동안 옛 배치(kept)로 보내는 사본은 최신이 아니다.
+    const Layout& layout = entry->layout;
+    if (!entry->current || !entry->opened || !layout.seen ||
+        layout.seenVersion != record->version || layout.dirty || layout.waiting ||
+        entry->rebuildPending) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    for (const Cell& cell : layout.cells) {
+        if (cell.hasWanted && cell.rejected) {
+            return Result<void>::Failure(ErrorCode::DependencyFailed);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 bool RuntimeMaterialRenderCache::HasPendingRefresh() const noexcept {
     bool pending = false;
     entries_.ForEach([&pending](const RuntimeMaterialId&, const UniquePtr<Entry>& entry) noexcept {

@@ -807,6 +807,7 @@ Result<void> World::PrepareRegenerationSlots(Span<const ObjectHandle> actors) no
         slot.actor = actor;
         slot.position = OriginalRegenerationPosition(entry->level, entry->levelPosition, first);
         slot.spawnedList = entry->spawnedList;
+        slot.transient = entry->transient;
         slot.fromLevel = entry->fromLevel;
         slot.netPlaced = entry->netPlaced;
         slot.prefabIndices = entry->prefabIndices;
@@ -1105,6 +1106,7 @@ World::SpawnActorForRegeneration(TypeId type, const ActorRegenerationRecord& rec
 
     ActorPlacement placement;
     placement.spawnedList = slot.spawnedList;
+    placement.transient = slot.transient;
     placement.origin = slot.origin;
     placement.insert = Kind() == WorldKind::Editor && !slot.spawnedList;
     if (slot.worldSettings) {

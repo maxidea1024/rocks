@@ -3,10 +3,11 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
-#include "../Edit/TerrainRegistrySubobject.h"
 #include "../TerrainToolsLog.h"
-#include "TerrainComponentSetup.h"
+#include "TerrainComponentPlacer.h"
 #include "TerrainEditLayerOpsShared.h"
+#include "TerrainNewComponent.h"
+#include "TerrainOwnerSetup.h"
 
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
@@ -19,15 +20,11 @@
 #include <Core/Move.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/NamePool.h>
-#include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <Object/ObjectRegistry.h>
-#include <Object/TypeLease.h>
 #include <Terrain/Actors/Terrain.generated.h>
 #include <Terrain/Actors/TerrainProxy.generated.h>
 #include <Terrain/Actors/TerrainTargetLayerSettings.h>
-#include <Terrain/Components/TerrainCollisionComponent.generated.h>
-#include <Terrain/Components/TerrainComponent.generated.h>
 #include <Terrain/Edit/TerrainComponentEditData.h>
 #include <Terrain/Edit/TerrainEditLayerData.h>
 #include <Terrain/EditLayers/TerrainEditLayer.generated.h>
@@ -40,6 +37,9 @@
 #include <TerrainTools/Edit/TerrainChangeSink.h>
 #include <TerrainTools/Edit/TerrainSpawnPrepare.h>
 #include <TerrainTools/World/TerrainCreate.h>
+#include <TerrainTools/World/TerrainCreateTargetLayer.h>
+#include <TerrainTools/World/TerrainRegionGrid.h>
+#include <World/Actor.h>
 #include <World/World.h>
 
 namespace rocks {
@@ -53,6 +53,31 @@ constexpr double TerrainCreateCenterDivisor = 2.0;
 Result<void> TerrainCreateRefuse(StringView reason) noexcept {
     Log::Warning(LogTerrainTools, "Cannot create a terrain: {Reason}", reason);
     return Result<void>::Failure(ErrorCode::InvalidArgument);
+}
+
+// 칠 layer의 weight를 본다(8.10.6절). weight가 없는 layer는 보지 않는다.
+Result<void> TerrainCreateCheckWeights(Span<const TerrainCreateTargetLayer> layers,
+                                       usize vertexCount) noexcept {
+    for (usize index = 0; index < layers.Size(); ++index) {
+        const TerrainCreateTargetLayer& layer = layers[index];
+        if (layer.weights.IsEmpty()) {
+            continue;
+        }
+
+        if (layer.weights.Size() != vertexCount) {
+            Log::Warning(LogTerrainTools,
+                         "Cannot create a terrain: paint layer {Layer} has {Count} weights but the "
+                         "terrain has {Vertices} vertices",
+                         index, layer.weights.Size(), vertexCount);
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (layer.layerInfo.IsNull()) {
+            return TerrainCreateRefuse("a paint layer has weights but no layer info");
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 // 입력을 본다(8.5절 TN2d3 "입력 검사" 순서). 거부면 Warning과 InvalidArgument다.
@@ -74,6 +99,10 @@ Result<void> TerrainCreateCheckInput(const TerrainCreateParams& params,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (!TerrainRegionGrid::IsValidSize(params.gridSizeInComponents)) {
+        return TerrainCreateRefuse("the region grid size is out of range (0 to 256 components)");
+    }
+
     const usize vertexCount =
         static_cast<usize>(sizing.VertexCountX()) * static_cast<usize>(sizing.VertexCountY());
     if (!heights.IsEmpty() && heights.Size() != vertexCount) {
@@ -82,6 +111,10 @@ Result<void> TerrainCreateCheckInput(const TerrainCreateParams& params,
                      "has {Vertices} vertices",
                      heights.Size(), vertexCount);
         return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto checked = TerrainCreateCheckWeights(params.targetLayers, vertexCount); !checked) {
+        return checked;
     }
 
     const Transform placement(params.rotation, params.location, params.scale);
@@ -94,8 +127,13 @@ Result<void> TerrainCreateCheckInput(const TerrainCreateParams& params,
         return TerrainCreateRefuse("the scale has a zero axis");
     }
 
+    if (params.label.ByteCount() > Actor::MaxLabelBytes) {
+        return TerrainCreateRefuse("the label is too long");
+    }
+
     for (usize index = 0; index < params.targetLayers.Size(); ++index) {
         const Name name = params.targetLayers[index].name;
+        const AssetId& layerInfo = params.targetLayers[index].layerInfo;
         if (name.IsNone()) {
             return TerrainCreateRefuse("a paint layer has no name");
         }
@@ -108,13 +146,44 @@ Result<void> TerrainCreateCheckInput(const TerrainCreateParams& params,
                              other, index);
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
+
+            // 같은 weight를 두 layer가 나누게 된다. 지형의 목록도 받지 않는다.
+            if (!layerInfo.IsNull() && params.targetLayers[other].layerInfo == layerInfo) {
+                Log::Warning(LogTerrainTools,
+                             "Cannot create a terrain: paint layers {First} and {Second} share a "
+                             "layer info",
+                             other, index);
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
         }
     }
 
     return Result<void>::Success();
 }
 
-// component (cx, cy)의 기본 layer 높이를 지형 전체 높이에서 옮긴다(경계 줄은 이웃과 같이 쓴다).
+// 지형 전체 정점 값에서 component (cx, cy)의 것을 옮긴다(경계 줄은 이웃과 같이 쓴다). 0이 아닌
+// 값이 있었는지를 돌려준다.
+template <typename TSample>
+bool TerrainCreateCopySamples(const TerrainSizing& sizing, Span<const TSample> source, int32 cx,
+                              int32 cy, Span<TSample> out) noexcept {
+    const usize quads = static_cast<usize>(sizing.ComponentSizeQuads());
+    const usize verts = quads + 1;
+    const usize stride = static_cast<usize>(sizing.VertexCountX());
+    const usize originX = static_cast<usize>(cx) * quads;
+    const usize originY = static_cast<usize>(cy) * quads;
+    bool hasValue = false;
+    for (usize y = 0; y < verts; ++y) {
+        for (usize x = 0; x < verts; ++x) {
+            const TSample value = source[(originY + y) * stride + originX + x];
+            out[y * verts + x] = value;
+            hasValue = hasValue || value != 0;
+        }
+    }
+
+    return hasValue;
+}
+
+// component (cx, cy)의 기본 layer 높이를 지형 전체 높이에서 옮긴다.
 // heights가 비면 그대로 둔다(TryAddLayer가 32768로 채웠다).
 void TerrainCreateCopyHeights(const TerrainSizing& sizing, Span<const uint16> heights, int32 cx,
                               int32 cy, TerrainEditLayerData& layer) noexcept {
@@ -122,16 +191,32 @@ void TerrainCreateCopyHeights(const TerrainSizing& sizing, Span<const uint16> he
         return;
     }
 
-    const usize quads = static_cast<usize>(sizing.ComponentSizeQuads());
-    const usize verts = quads + 1;
-    const usize stride = static_cast<usize>(sizing.VertexCountX());
-    const usize originX = static_cast<usize>(cx) * quads;
-    const usize originY = static_cast<usize>(cy) * quads;
-    for (usize y = 0; y < verts; ++y) {
-        for (usize x = 0; x < verts; ++x) {
-            layer.heights[y * verts + x] = heights[(originY + y) * stride + originX + x];
+    (void)TerrainCreateCopySamples<uint16>(sizing, heights, cx, cy, layer.heights.View());
+}
+
+// component (cx, cy)의 기본 layer에 칠 layer마다의 weight 평면을 만든다. 모두 0이면 만들지 않는다.
+// scratch는 component 정점 수의 임시 자리다(한 번만 할당하게 부르는 쪽이 준다).
+Result<void> TerrainCreateCopyWeights(const TerrainSizing& sizing,
+                                      Span<const TerrainCreateTargetLayer> targets, int32 cx,
+                                      int32 cy, Span<uint8> scratch,
+                                      TerrainEditLayerData& layer) noexcept {
+    for (const TerrainCreateTargetLayer& target : targets) {
+        if (target.weights.IsEmpty() ||
+            !TerrainCreateCopySamples<uint8>(sizing, target.weights, cx, cy, scratch)) {
+            continue;
+        }
+
+        auto plane = layer.TryAddWeights(target.layerInfo, scratch.Size());
+        if (!plane) {
+            return Result<void>::Failure(plane.Error());
+        }
+
+        for (usize vertex = 0; vertex < scratch.Size(); ++vertex) {
+            plane.Value()->weights[vertex] = scratch[vertex];
         }
     }
+
+    return Result<void>::Success();
 }
 
 // Spawn과 FinishSpawning 사이의 준비다(8.5절 TN2d3 "만드는 것" 2). 실패하면 step에 실패한 일을
@@ -142,8 +227,8 @@ public:
     Guid terrainGuid;
     Guid layerGuid;
     Name layerName;
-    // component 편집 소스다(행 우선 — cy 바깥, cx 안). Prepare가 component로 옮긴다.
-    Array<TerrainComponentEditData>* editData = nullptr;
+    // 만들 component다(행 우선). 격자가 없으면 Prepare가 주인에 더한다.
+    Span<TerrainNewComponent> components;
     StringView step;
 
     Result<void> Prepare(World& world, ObjectHandle actor) noexcept override {
@@ -152,9 +237,12 @@ public:
             return set;
         }
 
-        step = StringView("add the terrain components");
-        if (auto added = AddComponents(world, actor); !added) {
-            return added;
+        if (params->gridSizeInComponents == 0) {
+            step = StringView("add the terrain components");
+            if (auto added = TerrainAddOwnerComponents(world, actor, params->sizing, components);
+                !added) {
+                return added;
+            }
         }
 
         step = StringView("create the default edit layer");
@@ -175,6 +263,11 @@ private:
             owner.componentSizeQuads = sizing.ComponentSizeQuads();
             owner.subsectionSizeQuads = sizing.subsectionSizeQuads;
             owner.numSubsections = sizing.numSubsections;
+            owner.gridSizeInComponents = params->gridSizeInComponents;
+            if (auto named = owner.SetLabel(params->label); !named) {
+                return named;
+            }
+
             if (auto assigned = owner.terrainMaterial.TryAssign(params->material, StringView());
                 !assigned) {
                 return assigned;
@@ -197,74 +290,15 @@ private:
         });
     }
 
-    Result<void> AddComponents(World& world, ObjectHandle actor) noexcept {
-        const TerrainSizing& sizing = params->sizing;
-        const int32 quads = sizing.ComponentSizeQuads();
-        for (int32 cy = 0; cy < sizing.componentCountY; ++cy) {
-            for (int32 cx = 0; cx < sizing.componentCountX; ++cx) {
-                auto added = world.AddComponent<TerrainComponent>(actor);
-                if (!added) {
-                    return Result<void>::Failure(added.Error());
-                }
-
-                const usize index =
-                    static_cast<usize>(cy) * static_cast<usize>(sizing.componentCountX) +
-                    static_cast<usize>(cx);
-                const IntVec2 base{cx * quads, cy * quads};
-                const TerrainComponentPlacement placement{base, quads, sizing.subsectionSizeQuads,
-                                                          sizing.numSubsections};
-                if (auto set = TerrainSetupComponent(world, added.Value(), placement,
-                                                     Move((*editData)[index]));
-                    !set) {
-                    return set;
-                }
-
-                // 같은 칸의 충돌 짝이다(4.6절 5 — 데이터는 첫 병합이 채운다).
-                auto collision = world.AddComponent<TerrainCollisionComponent>(actor);
-                if (!collision) {
-                    return Result<void>::Failure(collision.Error());
-                }
-
-                if (auto placed = TerrainSetupCollision(world, collision.Value(), base); !placed) {
-                    return placed;
-                }
-            }
-        }
-
-        return Result<void>::Success();
-    }
-
     Result<void> AddDefaultLayer(World& world, ObjectHandle actor) noexcept {
-        auto type = world.Objects().AcquireRegisteredType(world.Access(),
-                                                          ObjectTypeIdOf<TerrainStandardLayer>());
-        if (!type) {
-            return Result<void>::Failure(type.Error());
-        }
-
-        String objectName(TerrainAllocator());
-        if (auto named = TerrainLayerOpsUniqueObjectName(world, actor, type.Value(), objectName);
-            !named) {
-            return named;
-        }
-
-        auto made = TerrainCreateRegistrySubobject(
-            world, actor, ObjectTypeIdOf<TerrainStandardLayer>(), objectName.View());
+        auto made = TerrainAddOwnerLayer(world, actor, ObjectTypeIdOf<TerrainStandardLayer>());
         if (!made) {
             return Result<void>::Failure(made.Error());
         }
 
-        const ObjectHandle layer = made.Value();
-        if (auto set = world.With<TerrainEditLayer>(layer,
-                                                    [&](TerrainEditLayer& value) noexcept {
-                                                        value.guid = layerGuid;
-                                                        value.name = layerName;
-                                                    });
-            !set) {
-            return set;
-        }
-
-        return world.With<Terrain>(actor, [&](Terrain& owner) noexcept {
-            return world.Objects().AddReference(world.Access(), actor, owner.editLayers, layer);
+        return world.With<TerrainEditLayer>(made.Value(), [&](TerrainEditLayer& value) noexcept {
+            value.guid = layerGuid;
+            value.name = layerName;
         });
     }
 };
@@ -274,36 +308,6 @@ Result<ObjectHandle> TerrainCreateFailed(StringView what, ErrorCode error) noexc
     Log::Error(LogTerrainTools, "Terrain creation could not {What}: {Error}", what,
                ErrorCodeName(error));
     return Result<ObjectHandle>::Failure(error);
-}
-
-// 지형 색인이 주인과 모든 component·충돌 짝을 받았는지 본다(등록 hook은 실패를 Terrain Error로만
-// 남기고 FinishSpawning은 성공한다 — 8.5절 TN2d3 "실패"). 아니면 sink 구조 함수로 Actor를
-// 없애고(기록 sink는 기록 파괴 — 5.7절 TN2d4d) 원인 Error와 InvalidArgument다.
-Result<void> TerrainCreateCheckRegistered(World& world, const TerrainWorldSubsystem& subsystem,
-                                          const Guid& terrainGuid, ObjectHandle terrain,
-                                          usize componentCount, TerrainChangeSink& sink) noexcept {
-    const TerrainInfo* info = subsystem.FindInfo(terrainGuid);
-    const usize registered = info != nullptr ? info->ComponentCount() : 0;
-    const usize collisions = info != nullptr ? info->CollisionComponentCount() : 0;
-    if (info != nullptr && info->Owner() == terrain && registered == componentCount &&
-        collisions == componentCount) {
-        return Result<void>::Success();
-    }
-
-    Log::Error(LogTerrainTools,
-               "Terrain creation could not register the terrain: the terrain index has {Count} of "
-               "{Expected} components and {Collisions} collision components{Owner}",
-               registered, componentCount, collisions,
-               info != nullptr && info->Owner() == terrain ? StringView()
-                                                           : StringView(" and not the owner"));
-    if (auto destroyed = sink.DestroyActor(world, terrain); !destroyed) {
-        Log::Error(LogTerrainTools,
-                   "Terrain creation could not destroy the terrain owner it failed to register: "
-                   "{Error}",
-                   ErrorCodeName(destroyed.Error()));
-    }
-
-    return Result<void>::Failure(ErrorCode::InvalidArgument);
 }
 
 } // namespace
@@ -345,11 +349,17 @@ Result<ObjectHandle> CreateTerrain(World& world, const TerrainCreateParams& para
 
     // 편집 소스를 모두 먼저 만든다(할당 실패면 아무것도 만들지 않는다).
     const TerrainSizing& sizing = params.sizing;
-    Array<TerrainComponentEditData> editData(TerrainAllocator());
+    Array<TerrainNewComponent> components(TerrainAllocator());
     const usize componentCount =
         static_cast<usize>(sizing.componentCountX) * static_cast<usize>(sizing.componentCountY);
-    if (auto reserved = editData.TryReserve(componentCount); !reserved) {
+    if (auto reserved = components.TryReserve(componentCount); !reserved) {
         return TerrainCreateFailed("reserve the component data", reserved.Error());
+    }
+
+    const usize componentVerts = static_cast<usize>(sizing.ComponentSizeQuads()) + 1;
+    Array<uint8> scratch(TerrainAllocator());
+    if (auto sized = scratch.TryResize(componentVerts * componentVerts); !sized) {
+        return TerrainCreateFailed("reserve the component weights", sized.Error());
     }
 
     for (int32 cy = 0; cy < sizing.componentCountY; ++cy) {
@@ -365,7 +375,14 @@ Result<ObjectHandle> CreateTerrain(World& world, const TerrainCreateParams& para
             }
 
             TerrainCreateCopyHeights(sizing, heights, cx, cy, *layer.Value());
-            (void)editData.TryPushBack(Move(created.Value()));
+            if (auto copied = TerrainCreateCopyWeights(sizing, params.targetLayers, cx, cy,
+                                                       scratch.View(), *layer.Value());
+                !copied) {
+                return TerrainCreateFailed("make the default edit layer weights", copied.Error());
+            }
+
+            (void)components.TryPushBack(
+                TerrainNewComponent{.key = IntVec2(cx, cy), .editData = Move(created.Value())});
         }
     }
 
@@ -382,17 +399,34 @@ Result<ObjectHandle> CreateTerrain(World& world, const TerrainCreateParams& para
     prepare.terrainGuid = terrainGuid.Value();
     prepare.layerGuid = layerGuid.Value();
     prepare.layerName = layerName.Value();
-    prepare.editData = &editData;
+    prepare.components = components.View();
     prepare.step = StringView("spawn the terrain owner");
     auto spawned = sink.SpawnActor(world, ObjectTypeIdOf<Terrain>(), spawn, prepare);
     if (!spawned) {
         return TerrainCreateFailed(prepare.step, spawned.Error());
     }
 
-    if (auto registered = TerrainCreateCheckRegistered(world, *subsystem, terrainGuid.Value(),
-                                                       spawned.Value(), componentCount, sink);
+    const usize ownedCount = params.gridSizeInComponents == 0 ? componentCount : 0;
+    if (auto registered = TerrainCheckOwnerRegistered(world, *subsystem, terrainGuid.Value(),
+                                                      spawned.Value(), ownedCount, sink);
         !registered) {
         return Result<ObjectHandle>::Failure(registered.Error());
+    }
+
+    if (params.gridSizeInComponents > 0) {
+        TerrainComponentPlacer placer(world, *subsystem, terrainGuid.Value(), sink);
+        if (auto placed = placer.Place(params.gridSizeInComponents, components.View()); !placed) {
+            auto failed = TerrainCreateFailed(placer.Step(), placed.Error());
+            const TerrainInfo* info = subsystem->FindInfo(terrainGuid.Value());
+            auto destroyed = info != nullptr ? TerrainDestroyActors(world, *info, sink)
+                                             : Result<void>::Success();
+            if (!destroyed) {
+                (void)TerrainCreateFailed("destroy the terrain that is not complete",
+                                          destroyed.Error());
+            }
+
+            return failed;
+        }
     }
 
     if (auto requested = subsystem->RequestFullMerge(

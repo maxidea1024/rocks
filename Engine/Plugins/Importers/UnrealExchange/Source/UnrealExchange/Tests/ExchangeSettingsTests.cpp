@@ -43,6 +43,8 @@ constexpr ExchangeSettingRow SampleRows[] = {
     {"UserData", Kind::Unsupported, 0, nullptr, 0, "[]", {}},
     {"Only2D", Kind::Same, ExchangeClassBit(ExchangeClass::Texture2D), nullptr, 0, {}, {}},
     {"BadDefault", Kind::Unsupported, 0, nullptr, 0, "{", {}},
+    {"Density", Kind::PerQualityFloat, 0, nullptr, 0, {}, {}},
+    {"Slots", Kind::ReferenceSlots, 0, nullptr, 0, {}, {}},
 };
 
 // settings 원문을 rows로 compact 번역해 out에 쓴다.
@@ -171,6 +173,87 @@ TEST(UnrealExchange_SettingsTranslateKinds) {
                           ExchangeClass::Texture2D, nullptr, out, warnings));
         CHECK(out.View() == StringView(R"({"Ref":null,"Refs":[]})"
                                        "\n"));
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 품질 수준별 값과 자리를 지키는 참조 배열(24.2절 3번): 수준은 key 순으로 옮기고 0–4 밖의 key와
+// 모르는 멤버는 경고 뒤 버린다, 없는 대상과 null은 그 자리에 null이다, 항목의 모양 위반은 거부다.
+TEST(UnrealExchange_SettingsQualityAndSlots) {
+    SystemAllocator allocator;
+    {
+        OrderedMap<String, AssetId> references(allocator);
+        String known(allocator);
+        REQUIRE(known.TryAssign("/Game/T/Known.Known"));
+        REQUIRE(references.Insert(Move(known), AssetId{Guid{1, 2}}));
+        constexpr uint64 densityRow = 13;
+        StringBuilder<> out(allocator);
+        Array<ExchangeSettingWarning> warnings(allocator);
+        struct Case {
+            StringView in;
+            StringView out;
+            usize warnings;
+        };
+        const Case cases[] = {
+            {R"({"Density": {"Default": 400, "PerQuality": []}})",
+             R"({"Density":{"defaultValue":400,"levels":[]}})", 0},
+            {R"({"Density": {"Default": 400}})", R"({"Density":{"defaultValue":400,"levels":[]}})",
+             0},
+            {R"({"Density": {"Default": 1, "PerQuality": [{"key": 0, "value": 2.5},
+{"key": 4, "value": 3}]}})",
+             R"({"Density":{"defaultValue":1,"levels":[{"quality":0,"value":2.5},)"
+             R"({"quality":4,"value":3}]}})",
+             0},
+            {R"({"Density": {"Default": 1, "PerQuality": [{"key": -1, "value": 2},
+{"key": 2, "value": 3}, {"key": 5, "value": 4}]}})",
+             R"({"Density":{"defaultValue":1,"levels":[{"quality":2,"value":3}]}})", 2},
+            {R"({"Density": {"Default": 1, "PerQuality": [], "Extra": 1}})",
+             R"({"Density":{"defaultValue":1,"levels":[]}})", 1},
+        };
+        for (const Case& item : cases) {
+            REQUIRE(
+                Translate(allocator, item.in, ExchangeClass::Texture2D, nullptr, out, warnings));
+            StringBuilder<256> expected(allocator);
+            REQUIRE(expected.TryAppendFormat("{}\n", item.out));
+            CHECK(out.View() == expected.View());
+            CHECK(warnings.Size() == item.warnings);
+            for (const ExchangeSettingWarning& warning : warnings) {
+                CHECK(warning.code == AssetDiagnosticCode::UnsupportedSetting &&
+                      warning.detail == densityRow);
+            }
+        }
+
+        constexpr StringView Slots =
+            R"({"Slots": [null, {"objectPath": "/Game/T/Known.Known"},
+{"objectPath": "/Game/T/Gone.Gone"}, {"objectPath": "/Game/T/Known.Known"}]})";
+        REQUIRE(Translate(allocator, Slots, ExchangeClass::Texture2D, &references, out, warnings));
+        CHECK(out.View() ==
+              StringView(R"({"Slots":[null,"/Game/T/Known.Known",null,"/Game/T/Known.Known"]})"
+                         "\n"));
+        REQUIRE(Translate(allocator, Slots, ExchangeClass::Texture2D, nullptr, out, warnings));
+        CHECK(out.View() == StringView(R"({"Slots":[null,null,null,null]})"
+                                       "\n"));
+
+        const StringView bad[] = {
+            R"({"Density": 1})",
+            R"({"Density": {"PerQuality": []}})",
+            R"({"Density": {"Default": "1", "PerQuality": []}})",
+            R"({"Density": {"Default": 1, "PerQuality": {}}})",
+            R"({"Density": {"Default": 1, "PerQuality": [1]}})",
+            R"({"Density": {"Default": 1, "PerQuality": [{"key": 1}]}})",
+            R"({"Density": {"Default": 1, "PerQuality": [{"value": 1}]}})",
+            R"({"Density": {"Default": 1, "PerQuality": [{"key": "1", "value": 1}]}})",
+            R"({"Density": {"Default": 1, "PerQuality": [{"key": 1.5, "value": 1}]}})",
+            R"({"Density": {"Default": 1, "PerQuality": [{"key": 1, "value": null}]}})",
+            R"({"Density": {"Default": 1, "PerQuality": [{"key": 1, "value": 1, "x": 1}]}})",
+            R"({"Slots": {}})",
+            R"({"Slots": [3]})",
+        };
+        for (const StringView text : bad) {
+            CHECK(Translate(allocator, text, ExchangeClass::Texture2D, nullptr, out, warnings)
+                      .Error() == ErrorCode::CorruptData);
+        }
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);
