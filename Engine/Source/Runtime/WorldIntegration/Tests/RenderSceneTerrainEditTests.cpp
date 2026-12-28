@@ -1,5 +1,6 @@
 #include "RenderSceneTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <RenderData/RenderTerrainDesc.h>
 #include <TestSupport/Test.h>
 #include <World/Materials/SceneMaterialRef.h>

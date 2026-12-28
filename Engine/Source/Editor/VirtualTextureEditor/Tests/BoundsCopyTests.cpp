@@ -7,6 +7,7 @@
 #include "../Private/BoundsCopyAxes.h"
 #include "BoundsTestScene.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Math/Rotator.h>
 #include <EditorBackend/Transactions/TransactionScope.h>
 

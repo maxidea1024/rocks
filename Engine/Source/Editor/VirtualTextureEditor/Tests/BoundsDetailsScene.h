@@ -13,6 +13,7 @@
 #include "../Private/VirtualTextureStatusQueries.h"
 #include "BoundsTestScene.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>

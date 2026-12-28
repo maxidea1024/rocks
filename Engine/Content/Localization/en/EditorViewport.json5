@@ -191,6 +191,12 @@
     "EditorViewport.Commands.ToggleRealTimeToolTip": {
       "source": "Toggles real time rendering in this viewport"
     },
+    "EditorViewport.Commands.ToggleVirtualTexturePrimitives": {
+      "source": "Virtual Texture Primitives"
+    },
+    "EditorViewport.Commands.ToggleVirtualTexturePrimitivesToolTip": {
+      "source": "Also shows the primitives that are drawn only into runtime virtual textures"
+    },
     "EditorViewport.Commands.ToggleVolumeLightmapSamples": {
       "source": "Volumetric Lightmap"
     },
@@ -220,6 +226,18 @@
     },
     "EditorViewport.Commands.UseDefaultShowFlagsToolTip": {
       "source": "Resets all show flags to default"
+    },
+    "EditorViewport.Commands.VirtualTexturePagesMode": {
+      "source": "Virtual Texture Pages View Mode"
+    },
+    "EditorViewport.Commands.VirtualTexturePagesModeToolTip": {
+      "source": "Shows the pages of the runtime virtual textures and the mip level of each page"
+    },
+    "EditorViewport.Commands.VirtualTextureResidencyMode": {
+      "source": "Virtual Texture Residency View Mode"
+    },
+    "EditorViewport.Commands.VirtualTextureResidencyModeToolTip": {
+      "source": "Shows how much detail of the runtime virtual textures is still missing"
     },
     "EditorViewport.Commands.WireframeMode": {
       "source": "Wireframe View Mode"
@@ -341,6 +359,9 @@
     "EditorViewport.Toolbar.CommonShowFlagsHeading": {
       "source": "Common Show Flags"
     },
+    "EditorViewport.Toolbar.Developer": {
+      "source": "Developer"
+    },
     "EditorViewport.Toolbar.ExposureHeading": {
       "source": "Exposure"
     },
@@ -430,6 +451,12 @@
     },
     "EditorViewport.ViewMode.Unlit": {
       "source": "Unlit"
+    },
+    "EditorViewport.ViewMode.VirtualTexturePages": {
+      "source": "Virtual Texture Pages"
+    },
+    "EditorViewport.ViewMode.VirtualTextureResidency": {
+      "source": "Virtual Texture Residency"
     },
     "EditorViewport.ViewMode.Wireframe": {
       "source": "Wireframe"

@@ -1,5 +1,6 @@
 #include "SplineMeshBench.h"
 
+#include <Base/InitializerList.h>
 #include <Renderer/VirtualTextureDamage.h>
 #include <Task/WorkerScheduler.h>
 #include <TestSupport/Test.h>

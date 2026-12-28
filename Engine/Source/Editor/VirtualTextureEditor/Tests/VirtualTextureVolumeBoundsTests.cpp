@@ -7,6 +7,7 @@
 #include "BoundsTestScene.h"
 #include "../Private/VirtualTextureEditorAllocator.h"
 
+#include <Base/InitializerList.h>
 #include <AssetRuntime/AssetBoundsExtension.h>
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <EditorBackend/Transactions/TransactionScope.h>
