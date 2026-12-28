@@ -2,7 +2,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/EditorBackendLog.h>
-#include <EditorBackend/WorldEditing/WorldSettingsActorCheck.h>
+#include <EditorBackend/WorldEditing/ActorListing.h>
 #include <Meta/TypeSchema.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
@@ -225,17 +225,17 @@ bool WorldDocument::Contains(ObjectHandle object) const noexcept {
 }
 
 bool WorldDocument::IsSelectable(ObjectHandle object) const noexcept {
-    // 판정 오류는 고르지 않는다(41장 41.5절 1 — "아님"으로 바꾸지 않는다).
-    auto settings = IsWorldSettingsActor(world_, object);
-    if (!settings) {
+    // 판정 오류는 고르지 않는다(41장 41.5절 1 — "보임"으로 바꾸지 않는다).
+    auto listed = IsListedInEditor(world_, object);
+    if (!listed) {
         Log::Warning(LogEditorBackend,
-                     "The selection could not check whether an object is a level's world "
-                     "settings ({Error})",
-                     ErrorCodeName(settings.Error()));
+                     "The selection could not check whether an object belongs to a listed actor "
+                     "({Error})",
+                     ErrorCodeName(listed.Error()));
         return false;
     }
 
-    return !settings.Value();
+    return listed.Value();
 }
 
 Result<void> WorldDocument::CheckSelectionEntry() const noexcept {

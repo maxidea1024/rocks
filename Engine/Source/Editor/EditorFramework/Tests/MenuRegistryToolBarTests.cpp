@@ -84,4 +84,58 @@ TEST(MenuRegistry_ToolBarSettingsCombo) {
     CHECK(!refused && refused.Error() == ErrorCode::InvalidArgument);
 }
 
+// 채우기 문맥에 넣는 시험 객체다.
+struct ShownKind {
+    static constexpr StringView MenuContextName = "ShownKind";
+
+    bool special = false;
+};
+
+// 항목은 채울 때마다 이 문맥에 보일지 묻는다.
+TEST(MenuRegistry_EntriesAreShownByContext) {
+    constexpr StringView bar = "Test.ShownBar";
+    SystemAllocator allocator;
+    MenuRegistry registry(allocator);
+    auto owner = registry.CreateOwner("Test");
+    REQUIRE(owner);
+    REQUIRE(registry.RegisterMenu(owner.Value(), bar, {.kind = MenuKind::ToolBar}));
+
+    const auto add = [&](StringView name, Delegate<bool(const MenuFillContext&)> isShown) noexcept {
+        return registry
+            .AddEntry(owner.Value(), bar, "Main",
+                      {.kind = MenuEntryKind::Action,
+                       .name = name,
+                       .label = Text::FromValue(name),
+                       .action = {.execute = Delegate<void()>::CreateLambda([]() noexcept {})},
+                       .isShown = Move(isShown)})
+            .IsOk();
+    };
+    REQUIRE(add("Always", {}));
+    REQUIRE(add("Special", Delegate<bool(const MenuFillContext&)>::CreateLambda(
+                               [](const MenuFillContext& context) noexcept {
+                                   const ShownKind* kind = context.Find<ShownKind>();
+                                   return kind != nullptr && kind->special;
+                               })));
+    auto shaper =
+        SharedPtr<shell_notification_test::NotificationTestShaper>::TryMake(allocator, allocator);
+    REQUIRE(shaper);
+    const auto count = [&](const MenuFillContext& context) noexcept -> usize {
+        ui::ToolBarBuilder builder(allocator, SharedPtr<ui::TextShaper>(shaper.Value()), {},
+                                   ui::ToolBarKind::Slim);
+        if (!registry.FillToolBar(bar, builder, context)) {
+            return 0;
+        }
+
+        auto made = builder.MakeToolBar();
+        return made ? made.Value()->BlockCount() : 0;
+    };
+    ShownKind kind;
+    MenuFillContext context;
+    CHECK(count(context) == 1);
+    REQUIRE(context.Add(kind));
+    CHECK(count(context) == 1);
+    kind.special = true;
+    CHECK(count(context) == 2);
+}
+
 } // namespace menu_registry_tool_bar_tests_file

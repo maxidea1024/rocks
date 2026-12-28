@@ -37,8 +37,8 @@ FindLevelComponentData(Span<const LevelComponentData> rows, const Guid& entity,
 
 // rows의 형식을 본다: 키가 늘 올라감(같은 키 둘·정렬 위반), 행 수 ≤ MaxLevelObjects, 행 raw byte
 // (codec None이면 data.rawBytes, Zstd면 rawBytes) ≤ MaxLevelBodyBytes, codec 값이 알려진 값, None
-// codec의 rawBytes 0, 빈 data의 rawBytes 0. 위반이면 첫 위반을 Error 로그(level·행 색인)로 알리고
-// CorruptData다(열기·로드는 진단 CorruptPackage).
+// codec의 rawBytes 0, 빈 data의 rawBytes 0, head의 길이 ≤ MaxHeadBytes와 푼 byte 수. 위반이면 첫
+// 위반을 Error 로그(level·행 색인)로 알리고 CorruptData다(열기·로드는 진단 CorruptPackage).
 ROCKS_LEVELASSETS_API Result<void> CheckLevelComponentDataTable(Span<const LevelComponentData> rows,
                                                                 AssetId level) noexcept;
 

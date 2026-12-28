@@ -1,12 +1,14 @@
 #include "GraphNameRanks.h"
+#include "GraphOwnerTable.h"
 
 #include <Base/NumericLimits.h>
 #include <Core/Algorithms.h>
 #include <NodeGraph/GraphNameOrder.h>
+#include <NodeGraph/GraphOwnership.h>
 #include <NodeGraph/GraphValidation.h>
 #include <Serialization/Record.h>
 
-// 문서 정규화와 전체 불변식 검사(GI1–GI14)다(Docs/Design/NodeGraph 6.3절).
+// 문서 정규화와 전체 불변식 검사(GI1–GI17)다(Docs/Design/NodeGraph 6.3절).
 namespace rocks::nodegraph {
 
 bool GraphViolationList::Has(GraphInvariant rule) const noexcept {
@@ -234,7 +236,10 @@ public:
             return checked;
         }
 
-        CheckSubgraphs();
+        if (auto checked = CheckSubgraphs(); !checked) {
+            return checked;
+        }
+
         if (layout_ != nullptr) {
             if (auto checked = CheckLayout(); !checked) {
                 return checked;
@@ -297,15 +302,20 @@ private:
         }
     }
 
-    // GI15·GI16: 하위 그래프 인터페이스·경계 노드와 부모 Graph.Collapsed의 1:1, 가리킴
-    // 순환(10.1절).
-    void CheckSubgraphs() noexcept {
+    // GI15–GI17: 하위 그래프 인터페이스·경계 노드와 주인 노드(10.1·10.2절).
+    Result<void> CheckSubgraphs() noexcept {
+        detail::GraphOwnerTable owners(scratch_);
+        if (auto built = owners.Build(document_); !built) {
+            return built;
+        }
+
         const Span<const Graph> graphs = document_.graphs.View();
         for (usize index = 0; index < graphs.Size(); ++index) {
             const Graph& graph = graphs[index];
             const bool collapsed = graph.role == GraphRole::Collapsed;
-            if (!collapsed && (!ValidationIsZero(graph.ownerNode) || !graph.inputs.IsEmpty() ||
-                               !graph.outputs.IsEmpty())) {
+            const bool ownerAllowed = collapsed || graph.role == GraphRole::DomainDefined;
+            if ((!ownerAllowed && !ValidationIsZero(graph.ownerNode)) ||
+                (!collapsed && (!graph.inputs.IsEmpty() || !graph.outputs.IsEmpty()))) {
                 Report(GraphInvariant::BoundaryInterface, GraphSubject::Graph, graph.id,
                        ValidationNoId, graph.ownerNode, Name(), index);
             }
@@ -328,7 +338,7 @@ private:
                 }
 
                 if (registry_.IsCollapsed(node.type)) {
-                    CheckCollapsedNode(graph, node, position);
+                    CheckCollapsedNode(owners, graph, node, position);
                 }
             }
 
@@ -337,10 +347,13 @@ private:
                        ValidationNoId, ValidationNoId, Name(), index);
             }
 
-            if (collapsed) {
-                CheckOwner(graph, index);
+            if (collapsed ||
+                (graph.role == GraphRole::DomainDefined && !ValidationIsZero(graph.ownerNode))) {
+                CheckOwner(owners, graph, index);
             }
         }
+
+        return Result<void>::Success();
     }
 
     // 경계 목록: 키는 None이 아니고 두 목록을 합쳐 겹치지 않으며, 합계·kind·maxEdges 규칙(GI15).
@@ -358,83 +371,48 @@ private:
         };
 
         for (usize position = 0; position < total; ++position) {
-            const GraphBoundaryPin& pin = at(position);
-            bool valid = !ValidationIsNoneName(pin.key) && pin.type.IsValid() &&
-                         pin.maxEdges >= 1 &&
-                         (pin.kind == PinKind::Data || pin.kind == PinKind::Flow);
-            for (usize other = 0; valid && other < position; ++other) {
-                valid = !(at(other).key == pin.key);
-            }
-
-            if (!valid) {
+            if (!IsValidBoundaryPin(graph.inputs.View(), graph.outputs.View(), position)) {
                 Report(GraphInvariant::BoundaryInterface, GraphSubject::Graph, graph.id,
-                       ValidationNoId, ValidationNoId, pin.key, position);
+                       ValidationNoId, ValidationNoId, at(position).key, position);
             }
         }
     }
 
-    // Collapsed 그래프의 ownerNode가 다른 그래프의 Graph.Collapsed이고, 부모를 따라 올라가도 자기로
-    // 돌아오지 않는다(GI16).
-    void CheckOwner(const Graph& graph, usize graphIndex) noexcept {
-        usize parent = OwnerGraph(graph);
-        if (parent == IndexNone || parent == graphIndex) {
-            Report(GraphInvariant::CollapsedOwner, GraphSubject::Graph, graph.id, ValidationNoId,
-                   graph.ownerNode, Name(), graphIndex);
-            return;
-        }
-
-        // 그래프 수만큼 올라가면 끝나야 한다(나무의 깊이 ≤ 그래프 수).
-        const Span<const Graph> graphs = document_.graphs.View();
-        for (usize step = 0; step < graphs.Size(); ++step) {
-            if (parent == graphIndex) {
-                Report(GraphInvariant::CollapsedOwner, GraphSubject::Graph, graph.id,
-                       ValidationNoId, graph.ownerNode, Name(), graphIndex);
-                return;
-            }
-
-            if (graphs[parent].role != GraphRole::Collapsed) {
-                return;
-            }
-
-            parent = OwnerGraph(graphs[parent]);
-            if (parent == IndexNone) {
-                return;
+    // 주인 노드가 다른 그래프에 있고, 그 종류가 이 그래프를 가질 수 있고, 같은 역할의 그래프가
+    // 하나뿐이고, 주인을 따라 올라가면 끝난다. 접힌 그래프면 GI16, 도메인 그래프면 GI17이다.
+    void CheckOwner(const detail::GraphOwnerTable& owners, const Graph& graph,
+                    usize index) noexcept {
+        const bool collapsed = graph.role == GraphRole::Collapsed;
+        const usize parent = owners.ParentOf(index);
+        const GraphNode* owner = owners.OwnerNode(index);
+        bool valid = parent != IndexNone && parent != index && owners.EndsAtRoot(index) &&
+                     CanOwnGraph(registry_, document_.domain, *owner, graph);
+        // 접힌 그래프 둘은 CheckCollapsedNode가 노드에 알린다.
+        if (valid && !collapsed) {
+            for (const detail::GraphOwnerLink& link : owners.OwnedBy(graph.ownerNode)) {
+                valid = valid && (link.graph == index || link.role != graph.role ||
+                                  link.domainRole != graph.domainRole);
             }
         }
 
-        Report(GraphInvariant::CollapsedOwner, GraphSubject::Graph, graph.id, ValidationNoId,
-               graph.ownerNode, Name(), graphIndex);
+        if (!valid) {
+            Report(collapsed ? GraphInvariant::CollapsedOwner : GraphInvariant::DomainOwner,
+                   GraphSubject::Graph, graph.id, ValidationNoId, graph.ownerNode, Name(), index);
+        }
     }
 
     // Graph.Collapsed 노드마다 그것을 ownerNode로 갖는 Collapsed 그래프가 정확히 하나다(GI16).
-    void CheckCollapsedNode(const Graph& graph, const GraphNode& node, usize position) noexcept {
+    void CheckCollapsedNode(const detail::GraphOwnerTable& owners, const Graph& graph,
+                            const GraphNode& node, usize position) noexcept {
         usize owned = 0;
-        for (const Graph& child : document_.graphs) {
-            owned += child.role == GraphRole::Collapsed && child.ownerNode == node.id ? 1 : 0;
+        for (const detail::GraphOwnerLink& link : owners.OwnedBy(node.id)) {
+            owned += link.role == GraphRole::Collapsed ? 1 : 0;
         }
 
         if (owned != 1) {
             Report(GraphInvariant::CollapsedOwner, GraphSubject::Node, graph.id, node.id,
                    ValidationNoId, node.type, position);
         }
-    }
-
-    // ownerNode가 Graph.Collapsed로 있는 그래프의 색인이다(없거나 종류가 다르면 IndexNone).
-    usize OwnerGraph(const Graph& graph) const noexcept {
-        if (ValidationIsZero(graph.ownerNode)) {
-            return IndexNone;
-        }
-
-        const Span<const Graph> graphs = document_.graphs.View();
-        for (usize index = 0; index < graphs.Size(); ++index) {
-            for (const GraphNode& node : graphs[index].nodes) {
-                if (node.id == graph.ownerNode) {
-                    return registry_.IsCollapsed(node.type) ? index : IndexNone;
-                }
-            }
-        }
-
-        return IndexNone;
     }
 
     uint32 FindInfo(const Guid& id) const noexcept {

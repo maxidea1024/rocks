@@ -70,6 +70,8 @@ public:
     // 조회 표·믹스 끝 통지를 묶음에 싣는다(통지는 꺼내며 비운다).
     void FillValues(Array<ModulationValueRecord>& out, Array<ModulationNameRecord>& names) noexcept;
     void TakeMixEnded(Array<ModulationMixEnded>& out) noexcept;
+    // CaptureMix의 답을 싣고 비운다.
+    void TakeMixCaptures(Array<ModulationMixCapture>& out) noexcept;
     // 켠 믹스를 모두 싣는다(진단 — 용량은 부르는 쪽이 잡는다).
     void FillMixes(Array<AudioControlMixSnapshot>& out) const noexcept;
 
@@ -171,6 +173,7 @@ private:
     void ClearGlobalBusValue(Mix& mix, float fadeSeconds) noexcept;
     void ApplyStages(const ModulationCommand& command) noexcept;
     void ApplyFilter(const ModulationCommand& command) noexcept;
+    void CaptureMix(const ModulationCommand& command) noexcept;
     void Retain(const ControlModulatorRef& modulator) noexcept;
     void ReleaseRetained(uint64 key) noexcept;
     void MixIn(uint32 entry, float value) noexcept;
@@ -187,6 +190,7 @@ private:
     ControlModulatorRef overrides_[MaxModulatorOverrides];
     uint32 overrideCount_ = 0;
     Array<ModulationMixEnded> ended_;
+    Array<ModulationMixCapture> captures_;
     ModulationSettings settings_;
     FollowerHooks followerHooks_;
     uint32 sampleRate_ = 0;

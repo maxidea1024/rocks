@@ -12,7 +12,7 @@ namespace rocks {
 //   StateTreeRandomDuration delay;
 //   delay.Set(1.5f, 0.5f);
 //   const float seconds = delay.Draw(random);  // 1.0 이상 2.0 이하
-struct StateTreeRandomDuration {
+struct ROCKS_STATETREE_API StateTreeRandomDuration {
     // 1초의 단위 수다.
     static constexpr float UnitsPerSecond = 100.0f;
     // 담을 수 있는 가장 긴 시간(초)이다.

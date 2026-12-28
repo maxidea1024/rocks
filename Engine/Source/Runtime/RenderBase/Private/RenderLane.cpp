@@ -1,9 +1,12 @@
 #include <RenderBase/RenderLane.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Text/StringBuilder.h>
 #include <Platform/Clock.h>
 #include <Platform/Fatal.h>
 #include <Platform/Memory.h>
+#include <Platform/ThreadStack.h>
 
 namespace rocks::render {
 
@@ -21,6 +24,17 @@ constexpr usize TimestampBatch = 32;
 
 // 시작할 때 미리 잡는 통지 칸 수다(프레임 slot·Retire 통지가 보통 이 안에 든다).
 constexpr usize InboxReserve = 64;
+
+// 넘긴 프레임이 GPU까지 끝나는 데 이만큼 걸리면 로그에 남긴다. 처음 몇 번은 모두, 그 뒤로는
+// 드문드문 남긴다.
+constexpr uint64 SlowFrameNanoseconds = 500'000'000;
+constexpr uint64 SlowFrameReports = 8;
+constexpr uint64 SlowFrameEvery = 60;
+constexpr uint64 NanosecondsPerMillisecond = 1'000'000;
+// 막힌 lane의 위치를 남기는 횟수의 상한과 한 번에 남기는 호출 수다.
+constexpr uint64 MaxStallReports = 8;
+constexpr usize StallFrames = 32;
+constexpr usize StallTextBytes = 1024;
 
 } // namespace
 
@@ -214,6 +228,7 @@ Result<void> RenderLane::Start(const RenderLaneConfig& config) noexcept {
         nextFrame_ = 1;
         markerPosted_ = 0;
         markerReached_ = 0;
+        laneThread_ = 0;
         stats_ = {};
         retiresDrained_ = 0;
         failure_ = ErrorCode::None;
@@ -288,6 +303,10 @@ void RenderLane::RunStartup() noexcept {
 
     {
         platform::LockGuard lock(gate_);
+        if (config_.mode == RenderLaneMode::Thread) {
+            laneThread_ = platform::CurrentThreadId();
+        }
+
         startupDone_ = true;
         startupError_ = error;
         ready_ = error == ErrorCode::None;
@@ -320,6 +339,71 @@ void RenderLane::RecordFailure(ErrorCode error) noexcept {
     }
 }
 
+void RenderLane::ReportStall(uint64 waitedMs) noexcept {
+    const bool writing = stallWriter_.IsJoinable();
+    const bool stuck =
+        writing && stallWriter_.WaitForCompletion(0) != platform::WaitResult::Signaled;
+    if (writing && !stuck) {
+        (void)stallWriter_.Join();
+    }
+
+    StallRecord record;
+    {
+        platform::LockGuard lock(gate_);
+        if (laneThread_ == 0 || stats_.stallReports >= MaxStallReports) {
+            return;
+        }
+
+        ++stats_.stallReports;
+        record.thread = laneThread_;
+        record.waitedMs = waitedMs;
+        // lane이 그리고 있거나 그릴 차례인 가장 오래된 프레임이다. 없으면 0이다(GPU나 다른 작업을
+        // 기다린다).
+        for (uint32 index = 0; index < config_.frameSlots; ++index) {
+            if (slots_[index].phase == SlotPhase::Queued &&
+                (record.frame == 0 || slots_[index].frame < record.frame)) {
+                record.frame = slots_[index].frame;
+            }
+        }
+    }
+
+    if (!stuck) {
+        stall_ = record;
+        platform::ThreadOptions options;
+        options.name = "RenderLaneStall";
+        if (stallWriter_.Start(&RenderLane::WriteStall, this, options) ==
+            platform::ThreadStatus::Success) {
+            return;
+        }
+    }
+
+    Log::Warning(LogRenderLane,
+                 "The game lane has waited {Waited} ms for the render lane (frame {Frame}); where "
+                 "the render lane stands could not be read{Reason}",
+                 waitedMs, record.frame, stuck ? " (it may be inside a driver call)" : "");
+}
+
+void RenderLane::WriteStall(void* lane) noexcept {
+    auto& self = *static_cast<RenderLane*>(lane);
+    const StallRecord record = self.stall_;
+    platform::ThreadStackFrame frames[StallFrames];
+    const usize count = platform::CaptureThreadStack(record.thread, frames, StallFrames);
+    StringBuilder<StallTextBytes> text(self.allocator_);
+    for (usize index = 0; index < count; ++index) {
+        const StringView module(frames[index].module,
+                                platform::CStringLength(frames[index].module));
+        if (!text.TryAppendFormat("{}{}+0x{:x}", index == 0 ? "" : " < ", module,
+                                  frames[index].offset)) {
+            break;
+        }
+    }
+
+    Log::Warning(LogRenderLane,
+                 "The game lane has waited {Waited} ms for the render lane (frame {Frame}); the "
+                 "render lane stands at: {Stack}",
+                 record.waitedMs, record.frame, count == 0 ? StringView("unknown") : text.View());
+}
+
 template <class Ready>
 Result<void> RenderLane::WaitUntil(Ready&& ready) noexcept {
     if (!IsGameThread()) {
@@ -328,7 +412,17 @@ Result<void> RenderLane::WaitUntil(Ready&& ready) noexcept {
 
     uint64 start = platform::MonotonicNanoseconds();
     bool startupReported = false;
+    // 다음에 lane의 위치를 남길 때까지의 대기 시간이다. 0이면 남기지 않는다.
+    uint64 stallMs = config_.stallReportMs;
+    uint64 stalledMs = 0;
+    // 시작 작업을 기다린 시간은 세지 않는다.
+    uint64 stallStart = start;
     for (;;) {
+        if (stalledMs != 0) {
+            ReportStall(stalledMs);
+            stalledMs = 0;
+        }
+
         if (startupReported) {
             startupReported = false;
             Log::Warning(LogRenderLane, "The render lane is still starting (engine shaders may be "
@@ -362,8 +456,26 @@ Result<void> RenderLane::WaitUntil(Ready&& ready) noexcept {
 
         uint32 slice =
             config_.pump.pump != nullptr ? FrameWaitPumpIntervalMs : platform::InfiniteTimeout;
+        const uint64 now = platform::MonotonicNanoseconds();
+        const uint64 elapsedMs = (now - start) / NanosecondsPerMillisecond;
+        if (laneThread_ == 0) {
+            stallStart = now;
+        } else if (stallMs != 0 && stats_.stallReports < MaxStallReports) {
+            const uint64 waitedMs = (now - stallStart) / NanosecondsPerMillisecond;
+            if (waitedMs >= stallMs) {
+                stalledMs = math::Max<uint64>(waitedMs, 1);
+                // 프로세스가 멈췄다 깨면 여러 문턱을 한꺼번에 넘는다. 한 번만 남긴다.
+                while (stallMs <= waitedMs) {
+                    stallMs *= 2;
+                }
+
+                continue;
+            }
+
+            slice = static_cast<uint32>(math::Min<uint64>(slice, stallMs - waitedMs));
+        }
+
         if (config_.hangTimeoutMs != 0) {
-            const uint64 elapsedMs = (platform::MonotonicNanoseconds() - start) / 1000000u;
             if (elapsedMs >= config_.hangTimeoutMs) {
                 if (startupDone_) {
                     ++stats_.hangReports;
@@ -523,6 +635,7 @@ bool RenderLane::BeginSubmit(uint32 slot, uint64 frame) noexcept {
 
     // Inline 모드에서는 게시 안에서 처리까지 끝나므로 게시 전에 상태를 바꾼다.
     slots_[slot].phase = SlotPhase::Queued;
+    slots_[slot].submittedAt = platform::MonotonicNanoseconds();
     ticketOut_ = false;
     ++stats_.framesSubmitted;
     ++outstandingNotifies_;
@@ -538,12 +651,18 @@ void RenderLane::CancelSubmit(uint32 slot) noexcept {
     changed_.NotifyAll();
 }
 
+void RenderLane::StartFrame(uint32 slot) noexcept {
+    platform::LockGuard lock(gate_);
+    slots_[slot].startedAt = platform::MonotonicNanoseconds();
+}
+
 void RenderLane::FinishFrame(uint32 slot, uint64 frame, graphics::GpuFencePoint before) noexcept {
     const graphics::GpuFencePoint after = device_.LastSubmittedFence();
     const bool lost = device_.IsLost();
     {
         platform::LockGuard lock(gate_);
         slots_[slot].phase = SlotPhase::Processed;
+        slots_[slot].finishedAt = platform::MonotonicNanoseconds();
         ++stats_.framesProcessed;
         changed_.NotifyAll();
     }
@@ -578,12 +697,35 @@ void RenderLane::OnSlotFence(ErrorCode result, void* context) noexcept {
         lane.RecordFailure(result);
     }
 
-    // 마지막으로 lane을 만진다(Stop은 남은 통지가 0이 된 뒤에 끝난다).
-    platform::LockGuard lock(lane.gate_);
-    lane.slots_[fence->slot].phase = SlotPhase::Free;
-    lane.slots_[fence->slot].error = result;
-    ++lane.stats_.framesCompleted;
-    --lane.outstandingNotifies_;
+    const uint64 now = platform::MonotonicNanoseconds();
+    const uint64 frame = fence->frame;
+    SlotRecord record;
+    uint64 slowFrames = 0;
+    {
+        // 마지막으로 lane을 만진다(Stop은 남은 통지가 0이 된 뒤에 끝난다).
+        platform::LockGuard lock(lane.gate_);
+        SlotRecord& slot = lane.slots_[fence->slot];
+        record = slot;
+        slot.phase = SlotPhase::Free;
+        slot.error = result;
+        ++lane.stats_.framesCompleted;
+        if (now - record.submittedAt >= SlowFrameNanoseconds) {
+            slowFrames = ++lane.stats_.slowFrames;
+        }
+
+        --lane.outstandingNotifies_;
+    }
+
+    // 멈춘 듯한 화면의 원인을 로그로 가른다(RenderBase 5.7절). 되풀이되면 드문드문 적는다.
+    if (slowFrames != 0 && (slowFrames <= SlowFrameReports || slowFrames % SlowFrameEvery == 0)) {
+        Log::Warning(LogRenderLane,
+                     "Slow frame {Frame} ({Count} so far): waited {Queued} ms for the render lane, "
+                     "recorded for {Recorded} ms, then the GPU took {Gpu} ms",
+                     frame, slowFrames,
+                     (record.startedAt - record.submittedAt) / NanosecondsPerMillisecond,
+                     (record.finishedAt - record.startedAt) / NanosecondsPerMillisecond,
+                     (now - record.finishedAt) / NanosecondsPerMillisecond);
+    }
     lane.changed_.NotifyAll();
 }
 
@@ -994,12 +1136,22 @@ void RenderLane::FinishReadback(uint64 id, ErrorCode error) noexcept {
 
     {
         platform::LockGuard lock(readbackGate_);
-        for (ReadbackEntry& entry : readbacks_) {
-            if (entry.id == id) {
+        for (usize index = 0; index < readbacks_.Size(); ++index) {
+            ReadbackEntry& entry = readbacks_[index];
+            if (entry.id != id) {
+                continue;
+            }
+
+            if (error == ErrorCode::None) {
                 entry.result = Move(result);
                 entry.ready = true;
                 entry.device = {};
+            } else {
+                // 실패한 결과는 가져갈 것이 없다.
+                (void)readbacks_.TryRemoveAt(index);
             }
+
+            break;
         }
     }
 
@@ -1013,7 +1165,9 @@ void RenderLane::FinishReadback(uint64 id, ErrorCode error) noexcept {
 }
 
 Result<uint64> RenderLane::PostReadbackResult(RenderBlob&& result, uint64 tag) noexcept {
-    uint64 id = 0;
+    RenderNotice notice;
+    notice.kind = RenderNoticeKind::ReadbackReady;
+    notice.value = tag;
     {
         platform::LockGuard lock(readbackGate_);
         ReadbackEntry entry;
@@ -1021,21 +1175,15 @@ Result<uint64> RenderLane::PostReadbackResult(RenderBlob&& result, uint64 tag) n
         entry.tag = tag;
         entry.result = Move(result);
         entry.ready = true;
-        auto pushed = readbacks_.TryPushBack(Move(entry));
-        if (!pushed) {
-            return Result<uint64>::Failure(pushed.Error());
+        notice.frame = entry.id;
+        if (auto pushed = readbacks_.TryPushBack(Move(entry)); !pushed) {
+            notice.error = pushed.Error();
         }
-
-        id = readbacks_[readbacks_.Size() - 1].id;
     }
 
-    RenderNotice notice;
-    notice.kind = RenderNoticeKind::ReadbackReady;
-    notice.error = ErrorCode::None;
-    notice.frame = id;
-    notice.value = tag;
     notices_.Push(notice);
-    return Result<uint64>::Success(id);
+    return notice.error == ErrorCode::None ? Result<uint64>::Success(notice.frame)
+                                           : Result<uint64>::Failure(notice.error);
 }
 
 Result<RenderBlob> RenderLane::TakeReadback(uint64 readback) noexcept {
@@ -1294,6 +1442,10 @@ Result<void> RenderLane::Stop() noexcept {
     auto shut = lane_.Shutdown();
     if (!shut && outcome) {
         outcome = Move(shut);
+    }
+
+    if (stallWriter_.IsJoinable()) {
+        (void)stallWriter_.Join();
     }
 
     if (ownershipMoved_) {

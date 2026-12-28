@@ -275,6 +275,14 @@ public:
         return index < SystemStateKindCount && (recreatingSystemStates_ & (1u << index)) != 0;
     }
 
+    // 그 종류의 시스템 상태를 다시 만들게 표시했고 아직 만들지 않았는지다(MarkSystemStateDirty).
+    // 참이면 외부 상태(렌더 장면, 물리)가 지금 값과 다를 수 있다.
+    bool IsSystemStateDirty(SystemStateKind kind) const noexcept {
+        const uint32 index = static_cast<uint32>(kind);
+        return index < SystemStateKindCount &&
+               ((dirtySystemStates_ | flushingSystemStates_) & (1u << index)) != 0;
+    }
+
     // 그 종류의 시스템 상태를 다음 갱신 지점(World Tick의 PreRender 단계 끝, 파괴 정리 전)에
     // 지우고 다시 만들게 표시한다(UE MarkRenderStateDirty). 등록 전·파괴 대기·그 종류가 없으면
     // 아무것도 하지 않고 성공한다. 같은 프레임의 중복 표시는 한 번이다. 오류: 범위 밖 종류
@@ -418,10 +426,9 @@ protected:
 
     // 미룬 편집 효과(Docs/Design/WorldEditing.ko.md 3.1절 3항)다. DeferEditEffect는 setter Apply가
     // 부른다: World에 붙은 객체이고 비트가 꺼져 있으면 켜고 World 대기열에 넣는다(같은 객체는 한
-    // 번만). 실행 중 API는 setter 전에 HoldEditEffect로 비트를 켜 Apply가 대기열에 넣지 않게 하고,
-    // setter 뒤 ReleaseEditEffect로 끈 다음 효과를 바로 한다. HoldEditEffect는 이미 켜져 있었는지를
-    // 돌려준다(편집이 미뤄 둔 효과를 실행 중 API가 대신하지 않을 때 끄지 않으려고).
-    void DeferEditEffect(EditEffect effect) noexcept;
+    // 번만). 실행 중 API가 쥔 효과(HoldEditEffect)면 미루지 않고 false를 돌려준다. Apply가 편집
+    // 때만 남길 기록이 있으면 그 값으로 가른다.
+    bool DeferEditEffect(EditEffect effect) noexcept;
 
     // 미룬 편집 효과 중 이 클래스 몫을 지금 한다. 편집과 undo 뒤 World::FlushDeferredEditEffects가
     // 부른다. 파생은 자기 비트를 더하고 기반을 부른다.
@@ -429,19 +436,36 @@ protected:
         static_cast<void>(effects);
     }
 
-    bool HoldEditEffect(EditEffect effect) noexcept {
-        const bool held = (pendingEditEffects_ & EditEffectBit(effect)) != 0;
-        pendingEditEffects_ |= EditEffectBit(effect);
+    // 실행 중 API가 setter 전에 효과를 쥔다. setter 하나의 Apply 한 번에만 쓴다: Apply가 쥔 것을
+    // 쓰고 나면 통지 안에서 한 다른 편집은 평소처럼 미뤄진다. setter를 이어 부르면 setter마다
+    // 다시 쥔다. setter 뒤에는 ReleaseEditEffect나 TakeEditEffect를 부른다. 예:
+    //   HoldEditEffect(EditEffect::Transform);
+    //   auto assigned = AssignRelativeTransform(transform);
+    //   (void)TakeEditEffect(EditEffect::Transform);
+    //   ApplyEditEffects(EditEffectBit(EditEffect::Transform));
+    void HoldEditEffect(EditEffect effect) noexcept {
+        heldEditEffects_ |= EditEffectBit(effect);
+    }
+
+    // 쥔 효과를 쓴다. 쥐고 있었으면 true다. Apply가 효과를 미루지 않고 바로 하는 필드에 쓴다.
+    bool ConsumeEditEffectHold(EditEffect effect) noexcept {
+        const bool held = (heldEditEffects_ & EditEffectBit(effect)) != 0;
+        heldEditEffects_ &= static_cast<uint16>(~EditEffectBit(effect));
         return held;
     }
 
-    // 실행 중 API가 효과를 직접 하려고 쥐고 있거나 이미 미뤘는지다(Apply가 바로 하는 일에 쓴다).
-    bool IsEditEffectHeld(EditEffect effect) const noexcept {
-        return (pendingEditEffects_ & EditEffectBit(effect)) != 0;
+    // 쥔 것만 놓는다. 편집이 미뤄 둔 효과는 그대로 남는다.
+    void ReleaseEditEffect(EditEffect effect) noexcept {
+        (void)ConsumeEditEffectHold(effect);
     }
 
-    void ReleaseEditEffect(EditEffect effect) noexcept {
+    // 쥔 것을 놓고 미뤄 둔 효과도 가져온다. 부른 쪽이 필드의 지금 값으로 효과 전체를 바로 한다.
+    // 미뤄 둔 것이 있었으면 true다.
+    bool TakeEditEffect(EditEffect effect) noexcept {
+        ReleaseEditEffect(effect);
+        const bool pending = (pendingEditEffects_ & EditEffectBit(effect)) != 0;
         pendingEditEffects_ &= static_cast<uint16>(~EditEffectBit(effect));
+        return pending;
     }
 
     // 필드의 생성 setter(ROCKS_SETTER)를 부른다. 바뀌었으면 필드의 Apply와 통지가 따른다. 값을 쓴
@@ -454,16 +478,14 @@ protected:
         }
     }
 
-    // 효과를 부른 쪽이 바로 하는 setter다. Apply가 effect를 미루지 않게 비트를 쥐고 쓴다(편집이
-    // 미뤄 둔 비트는 그대로 둔다 — Docs/Design/WorldEditing.ko.md 3.1절 3항).
+    // 효과를 부른 쪽이 바로 하는 setter다. Apply가 effect를 미루지 않게 쥐고 쓴다(편집이
+    // 미뤄 둔 효과는 그대로 둔다 — Docs/Design/WorldEditing.ko.md 3.1절 3항).
     template <typename Owner, typename Param, typename Value>
     void ChangeFieldNow(EditEffect effect, Result<void> (Owner::*assign)(Param) noexcept,
                         const Value& value) noexcept {
-        const bool held = HoldEditEffect(effect);
+        HoldEditEffect(effect);
         ChangeField(assign, value);
-        if (!held) {
-            ReleaseEditEffect(effect);
-        }
+        ReleaseEditEffect(effect);
     }
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -577,6 +599,8 @@ private:
 #endif
     // 미룬 편집 효과 비트다(EditEffect — World::FlushDeferredEditEffects가 꺼낸다).
     ROCKS_NATIVE() uint16 pendingEditEffects_ = 0;
+    // 실행 중 API가 쥔 효과다(HoldEditEffect).
+    ROCKS_NATIVE() uint16 heldEditEffects_ = 0;
     ROCKS_NATIVE() bool tickEnabled_ = true;
     // World가 적는 범위다. 레코드의 사본이다(World::TrackComponentTransform).
     ROCKS_NATIVE()

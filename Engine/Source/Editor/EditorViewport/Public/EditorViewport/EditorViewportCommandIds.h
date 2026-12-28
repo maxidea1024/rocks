@@ -62,7 +62,9 @@ inline constexpr Guid EditorViewportToggleEnvironmentCommand{EditorViewportComma
 inline constexpr Guid EditorViewportTogglePostProcessingCommand{EditorViewportCommandDomain, 29};
 inline constexpr Guid EditorViewportNextProfileCommand{EditorViewportCommandDomain, 30};
 inline constexpr Guid EditorViewportPreviousProfileCommand{EditorViewportCommandDomain, 31};
-// 구운 조명의 명령은 40부터다(29–39는 미리보기 viewport 명령이 이어 쓴다).
+// 표시 항목을 기본값으로 돌린다(37.20절 — UE LevelViewport UseDefaultShowFlags).
+inline constexpr Guid EditorViewportUseDefaultShowFlagsCommand{EditorViewportCommandDomain, 32};
+// 구운 조명의 명령은 40부터다(33–39는 비워 둔다).
 // 라이트맵 밀도 보기 모드다(Docs/Design/Ignis 14.19.7절 — UE LightmapDensityMode).
 inline constexpr Guid EditorViewportLightmapDensityModeCommand{EditorViewportCommandDomain, 40};
 // Stationary 광원의 겹침 보기 모드다(Docs/Design/Ignis 14.19.7절 — UE StationaryLightOverlapMode).

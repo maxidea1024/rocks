@@ -60,9 +60,11 @@ constexpr uint32 HitLightingWaits[RadiaHitLightingImages] = {1,
                                                              HitLightingSettleFrames};
 
 // 그림자의 경계와 빛이 급히 바뀌는 자리는 반사의 흐림과 그림자 맵의 거름이 달라 견주지 않는다.
-// 둘레의 픽셀이 이만큼 안에 들어야 견준다.
+// 둘레의 픽셀이 첫째 비율 안에 들고, 마주 보는 두 픽셀의 평균이 가운데와 둘째 비율 안에서 같아야
+// 견준다. 고르게 밝아지는 자리는 흐려져도 값이 같다.
 constexpr int32 HitLightingFlatRadius = 3;
-constexpr double HitLightingFlatShare = 0.12;
+constexpr double HitLightingFlatShare = 0.4;
+constexpr double HitLightingBendShare = 0.04;
 constexpr double HitLightingFlatFloor = 0.01;
 // 그림의 오차는 GBuffer와 표면 기록의 부호화, 이력의 잡음이다.
 constexpr double HitLightingPixelTolerance = 0.15;
@@ -222,18 +224,24 @@ bool IsFlat(const Array<uint8>& raster, bool flips, int32 column, int32 row) noe
         return false;
     }
 
-    Vec3d low = PixelColor(raster, RasterIndex(flips, column, row));
-    Vec3d high = low;
+    const Vec3d center = PixelColor(raster, RasterIndex(flips, column, row));
+    Vec3d low = center;
+    Vec3d high = center;
+    double bend = 0.0;
     for (int32 y = -HitLightingFlatRadius; y <= HitLightingFlatRadius; ++y) {
         for (int32 x = -HitLightingFlatRadius; x <= HitLightingFlatRadius; ++x) {
             const Vec3d color = PixelColor(raster, RasterIndex(flips, column + x, row + y));
+            const Vec3d across = PixelColor(raster, RasterIndex(flips, column - x, row - y));
+            const Vec3d curve = (color + across) * 0.5 - center;
             low = ComponentMin(low, color);
             high = ComponentMax(high, color);
+            bend = math::Max(bend, ComponentMax(curve, curve * -1.0).MaxComponent());
         }
     }
 
-    return (high - low).MaxComponent() <=
-           high.MaxComponent() * HitLightingFlatShare + HitLightingFlatFloor;
+    const double brightest = high.MaxComponent();
+    return (high - low).MaxComponent() <= brightest * HitLightingFlatShare + HitLightingFlatFloor &&
+           bend <= brightest * HitLightingBendShare + HitLightingFlatFloor;
 }
 
 // 한 그림을 래스터와 견준 결과다.
@@ -527,8 +535,9 @@ render::RenderLightDesc RadiaHitLightingLight(uint32 light, bool castsShadows) n
         desc.tangent = Vec3d(0.0, 0.0, 1.0);
         desc.color = Vec3d(120000.0, 60000.0, 60000.0);
         desc.attenuationRadius = 600.0;
-        desc.cosOuterCone = 0.85f;
-        desc.invCosConeDifference = 10.0f;
+        // 벽 하나를 고르게 덮고 옆 벽에는 닿지 않는다.
+        desc.cosOuterCone = 0.6f;
+        desc.invCosConeDifference = 4.0f;
         break;
     default:
         // 잎의 뒤에서 비쳐 나온다.

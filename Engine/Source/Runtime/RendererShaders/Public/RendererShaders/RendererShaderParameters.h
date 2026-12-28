@@ -205,6 +205,11 @@ struct alignas(16) SceneResources {
     // 정점마다 (P′_prev.xyz, w_t_prev)의 float 비트, Renderer 38.5e절 RS12e)다. 천 그리기가 없으면
     // 1원소 0이다. SkinnedMeshCloth 정점 입력만 읽는다.
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> clothVertices;
+    // 인스턴스 묶음마다의 값(묶음마다 float4 InstanceGroupFloat4Count개 — Renderer 55.4절)과
+    // 인스턴스마다의 custom data다. 묶음이 없으면 1원소 0이다. 정적 메시와 Polyte 정점 입력만
+    // 읽는다.
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> instanceGroups;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> instanceCustomData;
     // 지형 자료(Renderer 45.2.9절 TNR1b3 — Renderer::Terrain())다: [LOD 영역 — view 블록을 view
     // 순서로 잇고 float 넷을 원소 하나에 담는다, 빈 칸 −1] + [레코드 — component마다 float4
     // TerrainRecordFloat4Count개, 정수값은 정수값 float, GPU Scene 행 칸은 bit]. Terrain 정점
@@ -378,8 +383,12 @@ struct alignas(16) TranslucentShadowDepthConstants {
     shader::ShaderFloat4 translucentShadowClipW;
     // 선형 정규화 깊이 행(d = dot(float4(p, 1), 행))이다.
     shader::ShaderFloat4 translucentShadowDepth;
-    // (1 ÷ subject 깊이 폭 — 머티리얼 시작 offset을 깊이 단위로, 0, 0, 0)이다.
+    // (1 ÷ subject 깊이 폭 — 머티리얼 시작 offset을 깊이 단위로, translucentShadowCullCameras에 든
+    // 카메라 수, 0, 0)이다.
     shader::ShaderFloat4 translucentShadowParameters;
+    // 인스턴스마다의 그리기 거리를 재는 카메라다. 뜻은 ShadowDepthConstants::shadowCullCameras와
+    // 같다.
+    shader::ShaderFloat4 translucentShadowCullCameras[4];
 };
 
 // 그림자 depth 상수 slot `ShadowDepth`다(Renderer 26.6절 RS3b — 그림자 view마다 블록 하나, 수명
@@ -392,8 +401,12 @@ struct alignas(16) ShadowDepthConstants {
     shader::ShaderFloat4 shadowLightAxis;
     // (깊이 bias, slope bias, slope 상한, 0)이다(26.3절 UE 식).
     shader::ShaderFloat4 shadowDepthBias;
-    // local 선형 깊이: (near, 1/(far − near), 0, 0)이다.
+    // (local 선형 깊이의 near, 1 ÷ (far − near), shadowCullCameras에서 쓰는 수, 0)이다.
     shader::ShaderFloat4 shadowLinearDepth;
+    // 인스턴스마다의 그리기 거리를 재는 카메라다(Renderer 55.5절). xyz는 카메라 위치 − 이 그림자의
+    // 정점 셰이더가 쓰는 카메라 위치다. 수가 0이면 거리로 버리지 않는다. 크기는
+    // MaxShadowCullCameras다.
+    shader::ShaderFloat4 shadowCullCameras[4];
 };
 
 // VoxelConeTracing 재질 voxel화 slice 상수 slot `VoxelMaterial`이다(Renderer 36.4b절 VC4a —
@@ -1136,7 +1149,7 @@ struct alignas(16) MeshPassParameters {
     PostMaterialResources postMaterial;
     // 구운 라이트맵의 texel 상태(Ignis 14.19.6절 — 보기 모드 Lightmap Density·LightmapTexels의
     // pass만 묶는다, RenderLightmapTexelTable의 배치)다.
-    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> lightmapTexelMarks;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> lightmapTexelMarks;
     // 광선 추적 장면의 움직이는 정점, 불투명도 테이블, 히트의 표면(Docs/Design/RayScene 4.7·8.2·
     // 8.3절)이다: 메시의 정점 버퍼(raw)와 dispatch 레코드(Shared/RaySceneLayout.h), index
     // 버퍼(raw), 히트 기록(raw)과 묶음 목록(raw). RayVertexDeformCompute, RayOpacityCompute,
@@ -3040,27 +3053,26 @@ struct alignas(16) ScreenSpaceReflectionParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> sceneColor;
 };
 
-// VoxelConeTracing voxel화 CS 상수다(Renderer 36.2절 VC2b — dispatch마다 루트 상수 96 byte).
+// VoxelConeTracing voxel화 CS 상수다(Renderer 36.2절 VC2b — dispatch마다 루트 상수 48 byte).
 ROCKS_SHADER_PARAMETERS(Name = "VoxelizePass", RootConstants)
 struct alignas(16) VoxelizeConstants {
-    // local 위치 → brick voxel 좌표 행렬의 세 행이다(voxel = (dot(행, (p, 1)))).
-    shader::ShaderFloat4 localToVoxel0;
-    shader::ShaderFloat4 localToVoxel1;
-    shader::ShaderFloat4 localToVoxel2;
     // (위치 stream byte offset, 위치 stride, index byte offset, index 크기 2·4)다.
     shader::ShaderUint4 mesh;
-    // (첫 index, 삼각형 수, 0, 0)다.
+    // (section의 첫 index, section의 삼각형 수, dispatch의 첫 인스턴스, 그 인스턴스의 첫
+    // 삼각형)이다.
     shader::ShaderUint4 range;
-    // brick atlas 안 brick 원점 texel(x, y, z)과 0이다.
+    // brick atlas 안 brick 원점 texel(x, y, z)과 dispatch가 만드는 (인스턴스, 삼각형) 짝 수다.
     shader::ShaderUint4 brick;
 };
 
 // VoxelConeTracing voxel화 CS의 자원이다(36.2절 VC2b): 메시 정점·index 버퍼 raw
-// view(MeshBufferReadUsage), brick atlas(RGBA8 3D storage — r = opacity).
+// view(MeshBufferReadUsage), 인스턴스마다 local 위치 → brick voxel 좌표 행렬의 세 행(float4 셋 —
+// voxel = dot(행, (p, 1))), brick atlas(RGBA8 3D storage — r = opacity).
 ROCKS_SHADER_PARAMETERS(Name = "VoxelizeResources")
 struct alignas(16) VoxelizeParameters {
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> voxelPositions;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> voxelIndices;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> voxelInstances;
     GraphTextureUavParameter<
         shader::ShaderRWTexture3D<shader::ShaderFloat4, shader::ShaderImageRgba8>>
         voxelBrickAtlas;
@@ -3070,7 +3082,7 @@ struct alignas(16) VoxelizeParameters {
 // 112 byte). 값은 Renderer/TerrainVoxelPatch.h다.
 ROCKS_SHADER_PARAMETERS(Name = "VoxelizeTerrainPass", RootConstants)
 struct alignas(16) VoxelizeTerrainConstants {
-    // component local 위치 → brick voxel 좌표 행렬의 세 행이다(VoxelizeConstants와 같다).
+    // component local 위치 → brick voxel 좌표 행렬의 세 행이다(voxel = dot(행, (p, 1))).
     shader::ShaderFloat4 localToVoxel0;
     shader::ShaderFloat4 localToVoxel1;
     shader::ShaderFloat4 localToVoxel2;
@@ -3128,7 +3140,8 @@ struct alignas(16) VoxelInjectConstants {
     shader::ShaderFloat4 trace;
     // atlas 안 brick 원점 texel(xyz)과 단계(w)다.
     shader::ShaderUint4 brick;
-    // 페이지 최소 모서리(translated world xyz)다.
+    // 페이지 최소 모서리(translated world xyz)와 닿는 광원 목록의 광원 테이블 안 자리(float4
+    // 번호)다.
     shader::ShaderFloat4 pageMin;
 };
 
@@ -3210,6 +3223,8 @@ struct alignas(16) VoxelAmbientOcclusionParameters {
     // 6방향 radiance·opacity(36.6d절 BW5d — 단계 홀짝 텍스처 둘, 끄면 radiance 자리를 묶는다)다.
     GraphTextureParameter<shader::ShaderTexture3D<>> voxelDirectionalOdd;
     GraphTextureParameter<shader::ShaderTexture3D<>> voxelDirectionalEven;
+    // 장면 velocity다(36.8절 — 스스로 움직인 표면의 history 자리, 없으면 흰 1×1).
+    GraphTextureParameter<shader::ShaderTexture2D<>> voxelSceneVelocity;
 };
 
 // VoxelConeTracing 6방향 축소 CS 상수다(Renderer 36.6d절 BW5d — 루트 상수 48 byte).

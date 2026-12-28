@@ -69,7 +69,7 @@ GiReservoir ResampleRayTracedGi(uint2 texel, RadiaProbeSurface surface) {
     // 이웃마다 (위치, 센 수)와 (법선, 어느 쪽이든 만들 수 있음)이다.
     float4 places[RAY_TRACED_GI_MAX_NEIGHBORS];
     float4 normals[RAY_TRACED_GI_MAX_NEIGHBORS];
-    GiReservoirChoice choice = StartGiReservoirChoice();
+    GiReservoirChoice choice = StartGiReservoirChoice(own);
     ConsiderGiReservoir(choice, own, GiReservoirTarget(own.radiance), 1.0, random.x);
     [loop]
     for (uint number = 0u; number < neighbors; ++number) {

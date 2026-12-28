@@ -4,7 +4,7 @@
 // 표본의 빛 L이 방향 d에서 올 때 조도의 추정은 L × W × max(dot(N, d), 0)이다.
 //
 // 사용 예(표본 둘 가운데 하나를 고르기):
-//   GiReservoirChoice choice = StartGiReservoirChoice();
+//   GiReservoirChoice choice = StartGiReservoirChoice(first);
 //   ConsiderGiReservoir(choice, first, GiReservoirTarget(first.radiance), 1.0, random.x);
 //   ConsiderGiReservoir(choice, second, GiReservoirTarget(second.radiance), jacobian, random.y);
 //   const GiReservoir kept = FinishGiReservoirChoice(choice, first.count + second.count);
@@ -76,9 +76,11 @@ struct GiReservoirChoice {
     bool found;
 };
 
-GiReservoirChoice StartGiReservoirChoice() {
+// dark는 고른 표본이 없을 때(모두 어두울 때) 남기는 표본이다. 무게는 0이지만 방향은 표면이 만들 수 있는 것이어야 다음
+// 프레임이 그 센 수를 잃지 않는다.
+GiReservoirChoice StartGiReservoirChoice(GiReservoir dark) {
     GiReservoirChoice choice;
-    choice.chosen = EmptyGiReservoir();
+    choice.chosen = dark;
     choice.sum = 0.0;
     choice.found = false;
     return choice;

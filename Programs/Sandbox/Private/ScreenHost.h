@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ScreenDebugView.h"
 #include "ScreenOverlay.h"
 #include "ScreenRenderer.h"
 
@@ -139,16 +140,6 @@ inline constexpr double ScreenNearPlane = 10.0;
 // 카메라 결과와 화면 크기로 view를 만든다. 실패: 크기 0·FOV 범위 밖 InvalidArgument.
 Result<ScreenView> MakeScreenView(const CameraView& camera, uint32 width, uint32 height) noexcept;
 
-// 첫 LocalPlayer의 CameraDirector 결과를 읽는다. 없으면 false다. fade가 null이 아니면 켜져 있는
-// 카메라 fade를 화면 fade로 담는다(꺼져 있으면 그대로 둔다). postLayers가 null이 아니면 카메라 쪽
-// 후처리 층을 순서대로 담는다(앞의 내용은 지운다 — 층은 World가 다음에 진행할 때까지만 유효하다).
-// 층을 담을 메모리가 없으면 비운 채로 두고 Error를 남긴다. lodDistanceFactor가 null이 아니면
-// 거리 배율(CameraDirector::LodDistanceFactor)을 담는다.
-bool FindPlayerCamera(GameInstanceClient& client, CameraView& camera,
-                      render::ViewFade* fade = nullptr,
-                      Array<PostProcessLayer>* postLayers = nullptr,
-                      double* lodDistanceFactor = nullptr) noexcept;
-
 // Sandbox 장면 항목 하나다(월드 cm, 회전 없음).
 struct SceneObject {
     render::BuiltinMesh mesh = render::BuiltinMesh::Cube;
@@ -268,6 +259,24 @@ public:
     void Resize(uint32 width, uint32 height) noexcept;
     void ReleaseSurface() noexcept;
     void RecreateSurface(platform::Window& window) noexcept;
+
+    // 화면이 모니터의 갱신을 기다리는가다(기본 참).
+    bool VerticalSync() const noexcept {
+        return verticalSync_;
+    }
+
+    // 수직 동기화를 바꾼다. 창 표면을 다시 만든다(지금까지 낸 프레임이 끝나기를 기다린다). Start
+    // 전이거나 표면이 없으면 다음에 만드는 표면부터 적용된다.
+    void SetVerticalSync(bool enabled) noexcept;
+
+    // 마지막으로 낸 프레임에서 장면을 그린 크기다. 장면이 없었으면 0이다.
+    IntVec2 SceneRenderSize() const noexcept {
+        return sceneRenderSize_;
+    }
+
+    IntVec2 OutputSize() const noexcept {
+        return IntVec2(static_cast<int32>(width_), static_cast<int32>(height_));
+    }
 
     // 다음 SubmitFrame부터 마지막 pass 뒤 스왑체인 내용(UI 포함)을 capture 텍스처에 복사한다
     // (self-test). 크기는 지금 창 크기다(복사는 같은 크기여야 한다 — 창 크기가 바뀌면 복사를
@@ -450,8 +459,23 @@ public:
         return renderer_;
     }
 
+    // capture하는 프레임을 path에 이어 쓴다(ScreenRenderer::OpenVideo). RequestCapture 전에 부른다.
+    Result<void> OpenVideo(const char* path) noexcept {
+        return renderer_.OpenVideo(path);
+    }
+
     uint64 FramesSubmitted() const noexcept {
         return submitted_;
+    }
+
+    // 장면 대신 렌더러의 중간 결과를 보인다. Radia와 거리장은 GI가 Radia가 아니어도 그 view의
+    // 거리장과 surface cache를 만든다. 게임 lane 전용이다.
+    void SetDebugView(const ScreenDebugView& view) noexcept {
+        debugView_ = view;
+    }
+
+    const ScreenDebugView& DebugView() const noexcept {
+        return debugView_;
     }
 
     // 머티리얼을 기다리는 지형이나 지형 편집 표시가 없이 그린 마지막 프레임이 몇 번째로 넘긴
@@ -460,7 +484,13 @@ public:
         return renderer_.LastCompleteTerrainFrame();
     }
 
+    // 그중 지형이 하나라도 보인 마지막 프레임이 몇 번째로 넘긴 것인지다(없으면 0).
+    uint64 LastDrawnTerrainFrame() const noexcept {
+        return renderer_.LastDrawnTerrainFrame();
+    }
+
 private:
+    ScreenDebugView debugView_;
     graphics::Device& device_;
     ScreenRenderer renderer_;
     render::RenderLane lane_;
@@ -584,6 +614,8 @@ private:
     uint32 inspectorLayer_ = 0;
     uint32 inspectorMip_ = 0;
     uint32 captureSlot_ = 0;
+    IntVec2 sceneRenderSize_{};
+    bool verticalSync_ = graphics::SwapChainDesc{}.vsync;
     uint32 width_ = 0;
     uint32 height_ = 0;
     uint64 submitted_ = 0;

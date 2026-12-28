@@ -38,6 +38,370 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AnimationBlend::analysis",
+      "id": "edf74ba3a6c64dac9e6757c6f29f651a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlend::axes",
+      "id": "e5e2a4fd882a41b6b891b97adf57d14d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlend::boneProfile",
+      "id": "c3a8c125b44744e1810a23edcf2d9c96",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlend::boneProfileSpeed",
+      "id": "f2ad9c3c5eeb404cb6009276013bf65c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlend::boneWeightSpeeds",
+      "id": "1803a19299c7418eb68977743a484fbf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlend::clips",
+      "id": "1b4b5c55d1cd4c41b47b23a27f2b40ad",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlend::diagonal",
+      "id": "52667be3a59747cd8a111d5be048981e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlend::eventMode",
+      "id": "8944a46ba0fe47f7b846cc48e6cafdb7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlend::loop",
+      "id": "3a1abd3de83746318d02595e669247cd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlend::markerSync",
+      "id": "64031218aaed473b83284c4e8422a5a5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlend::matchMarkerPhases",
+      "id": "f564d44665f1425597846fdf3e9db792",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlend::meshSpaceBoneBlend",
+      "id": "c7607f4c83cc4497b2df1f49feb4aae8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlend::previewBaseClip",
+      "id": "bb13a86b56414c0b84bec80de9e94198",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlend::previewMesh",
+      "id": "fe9fbce25ebc46a089fc3271409bf7bf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlend::rateAxis",
+      "id": "05770d8a3d5e494aa5e20da90c6b747a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlend::samples",
+      "id": "0417539e603d43f99d1bf38a04ac7cc4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlend::useGrid",
+      "id": "dfd41cc7efe04325b8968fbfb90868c5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlend::weightEaseInOut",
+      "id": "bb5a1242b1a74e79840593b8576ae8d6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlend::weightSpeed",
+      "id": "cf999afe86aa4374bd87c124a1b603bc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlendAnalysis::angle",
+      "id": "8022e1e13df840d5a4fbc6a3be4a3201",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlendAnalysis::axis",
+      "id": "2efc5a448faf4d438b7f88dbe86de824",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlendAnalysis::bone",
+      "id": "0f6e307f084b4b49a2c0c948a34222a2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlendAnalysis::boneForward",
+      "id": "55364349049b42dfb7a2e62f638733a1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlendAnalysis::boneRight",
+      "id": "a305a58c75f847d0bfcaedef6bd2ecb7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlendAnalysis::characterForward",
+      "id": "8454f1b049044828bf8c08f2d799f60a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlendAnalysis::characterUp",
+      "id": "0c7f991ee1e6406e9c1dfd38b22f61a9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlendAnalysis::endFraction",
+      "id": "759267869c894b4995504a4cb016c3e0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlendAnalysis::function",
+      "id": "ef3c4904e3f94adfa6fe2513ec161ff6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlendAnalysis::socket",
+      "id": "90ca526552c04628a9e9942bc96b1aca",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlendAnalysis::space",
+      "id": "907b8c71628e42cd8e303eed7625bb3d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlendAnalysis::spaceBone",
+      "id": "11b8f285c0c14d3c8bda03c1f2168d76",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlendAnalysis::spaceSocket",
+      "id": "e6161f6ff1c44f3b9d5f34d5ab22b14b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlendAnalysis::startFraction",
+      "id": "0be32916383247a89436078aa4c98947",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlendAnalysis::yawFrom",
+      "id": "e2e740dc9db84031952e7c5dda2dbf35",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlendAxis::dampingRatio",
+      "id": "2f928e14b2e14d5396b0443c1b4df420",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlendAxis::gridDivisions",
+      "id": "a1aa47b6103d46138339941ee85425b4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlendAxis::max",
+      "id": "337f3caf48974265817ace57ff7277dd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlendAxis::maxSpeed",
+      "id": "cb96a7e31bee4004a1343953b8c37a5c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlendAxis::min",
+      "id": "dc1ff09f2bcf4ccbb378ede74e72bf04",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlendAxis::name",
+      "id": "15be1cc7ae00491a9e4699302dc3493f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlendAxis::smoothing",
+      "id": "e4c38c826b12453cba11aada3750e6c0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlendAxis::smoothingTime",
+      "id": "55bbdda3c1084a53aa9ce08ed4c5b855",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlendAxis::snapToGrid",
+      "id": "07ccd5a3d5da4f9e874caacab3acc712",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlendAxis::wrapInput",
+      "id": "3ecf6a257cd34ee6ab7547a97d6a66d8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlendBoneSpeed::bone",
+      "id": "0f63cfc7825b4be8a53ca4cc7cea9b4a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlendBoneSpeed::speed",
+      "id": "b5bcf8a32e974cfebcda8533aff2fd8f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlendSample::clip",
+      "id": "4a1718b91f6f4e80b1c6191c41379c22",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlendSample::includeInAnalyzeAll",
+      "id": "0812cf5125ad4d3d9e1591c29f54cd69",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlendSample::position",
+      "id": "3ab71e5bdac1401d9fe2cafe3a6aec93",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlendSample::rateScale",
+      "id": "be631a78ba564416b6d0852a642c5d74",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlendSample::singleFrameTime",
+      "id": "282656714cb84c8aa346edc890d7a080",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationBlendSample::useSingleFrame",
+      "id": "233d27ba8c8a490fbf19c225ce74f479",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AnimationClip::additive",
       "id": "cdd7d3075762475391804af189af1698",
       "aliases": [],
@@ -199,6 +563,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AnimationComposition::syncGroup",
+      "id": "74db4b919ad24b3c913827f9b011a31a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationComposition::syncSlot",
+      "id": "7e804b7588ff4208ad4be082c5e3f6f3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AnimationComposition::timeStretchCurve",
       "id": "cfe0fa8dd2064b56aa2f55c4af0573e0",
       "aliases": [],
@@ -243,6 +621,20 @@
       "kind": "field",
       "name": "rocks::AnimationCompositionHandle::id",
       "id": "9faa569fcfa14a3b85c458d2a0d871b6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationCompositionSection::linkMethod",
+      "id": "1008fae828054a42819d7c5898d57fa0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationCompositionSection::linkSlot",
+      "id": "47c57064e52f47308833fe72387d4df0",
       "aliases": [],
       "retired": false
     },
@@ -553,8 +945,29 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ClipEvent::linkMethod",
+      "id": "93bb14b9faa345e386064c6b2e954573",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClipEvent::linkSlot",
+      "id": "4a2819e8d79e43958005a761ee6bf420",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ClipEvent::name",
       "id": "f3158ced6fc448c79bd8f198255d720a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClipEvent::settings",
+      "id": "6266d54ba72746f8b386d678ec083a8c",
       "aliases": [],
       "retired": false
     },
@@ -945,8 +1358,99 @@
     },
     {
       "kind": "type",
-      "name": "rocks::AnimationBlendMode",
-      "id": "e115189721ef4ba69029529608e25709",
+      "name": "rocks::AnimationBlend",
+      "id": "6d15b202fa98485a8c69bedb8fd1289d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationBlendAnalysis",
+      "id": "cda416a4e63e42bd950f3959453a0279",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationBlendAnalysisAngle",
+      "id": "9b3086b93ccb478283fbb57115f513e4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationBlendAnalysisAxis",
+      "id": "f092a6ae3c9d430a91c44a880226d64d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationBlendAnalysisFunction",
+      "id": "2b22ed2de5144aba9a3e2c62014e876a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationBlendAnalysisSpace",
+      "id": "de6dcef74674451f8c486e133afde138",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationBlendAnalysisYaw",
+      "id": "5a2bcf91550544eabc52443a4d0b7243",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationBlendAxis",
+      "id": "615294bb90d3473ea32a01e46625933e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationBlendBoneSpeed",
+      "id": "0893a32b9fa1400388abd9117905de30",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationBlendDiagonal",
+      "id": "6aa8a825c9df4f0282d53bf185a05a60",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationBlendEventMode",
+      "id": "8d3b7dc5e89b4cdf8306f5555d2040cf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationBlendRateAxis",
+      "id": "73295c3b05ad4f0cb6032894258abc47",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationBlendSample",
+      "id": "938252c282724b2383954f1b9b44e8bf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationBlendSmoothing",
+      "id": "560bf47902ad4e6591ba430c2f3f9b05",
       "aliases": [],
       "retired": false
     },
@@ -996,6 +1500,20 @@
       "kind": "type",
       "name": "rocks::AnimationCompositionSlotTrack",
       "id": "68617397cdbe439aa2e22cc5c810c540",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationGraphBase",
+      "id": "ed2d10f1950345ac9208a26fa33cd4e9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationLinkMethod",
+      "id": "66edfcd3cb9645f5879b2149eaf79bc9",
       "aliases": [],
       "retired": false
     },
@@ -1101,6 +1619,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::ClipEventSettings",
+      "id": "a0bc5684470f4c1bb8923440ec4df14c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::ClipInterpolation",
       "id": "0bacfc03cd8b485e90d6ff464360026b",
       "aliases": [],
@@ -1132,6 +1657,15 @@
       "name": "rocks::ClipTransformCurve",
       "id": "91277614b7c842f6815e785ccca78f4a",
       "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::CompositionBlendMode",
+      "id": "e115189721ef4ba69029529608e25709",
+      "aliases": [
+        "rocks::AnimationBlendMode"
+      ],
       "retired": false
     },
     {

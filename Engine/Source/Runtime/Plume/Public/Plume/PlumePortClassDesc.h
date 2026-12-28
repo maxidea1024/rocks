@@ -4,6 +4,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Text/StringView.h>
 #include <Meta/TypeSchema.h>
+#include <Plume/PlumePortClassFlags.h>
 #include <Plume/PlumePortFunction.h>
 #include <Plume/PlumePortRuntimeFlags.h>
 #include <Plume/PlumePortTargets.h>
@@ -21,6 +22,8 @@ namespace rocks {
 //   데이터 없음). runtime: 묶음이 부르는 실행 호출 bit(Docs/Design/Plume/09-DataPorts/
 //   09.10-Pu8dPortRuntime.ko.md 9.10.2절 — 둘 다 class마다 정해지고 객체 값에 기대지 않는다,
 //   PUD268).
+// - classFlags: 선언 제한 bit(09.14-Pu8f3RendererInfoPorts.ko.md 9.14.4절 — 켠 bit의 User 선언·
+//   System 이름공간을 시스템 컴파일이 오류로 막는다, PUD298).
 // 수명: 등록표는 이 struct를 값으로 복사하지만 functions 테이블과 모든 문자열(StringView)은 주소를
 // 쥐므로 프로세스 끝까지 살아야 한다(정적 저장소).
 struct PlumePortClassDesc {
@@ -31,6 +34,7 @@ struct PlumePortClassDesc {
     PlumePortUpgradeFunction upgrade = nullptr;
     uint32 instanceDataSize = 0;
     PlumePortRuntimeFlags runtime = PlumePortRuntimeFlags::None;
+    PlumePortClassFlags classFlags = PlumePortClassFlags::None;
 };
 
 } // namespace rocks

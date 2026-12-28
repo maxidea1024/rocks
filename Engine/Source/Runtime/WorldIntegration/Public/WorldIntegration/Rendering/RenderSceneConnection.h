@@ -169,11 +169,20 @@ public:
     //   const bool settled = !loading && !connection.IsWaitingForMaterialShaders();
     bool IsWaitingForMaterialShaders() const noexcept;
 
+    // 공급자가 마지막으로 만든 엔진·머티리얼 셰이더 라이브러리의 순번이다. 어느 쪽이든 다시
+    // 만들면 오른다. 렌더 lane은 프레임을 받을 때만 새 라이브러리를 채택하므로, 호스트는 순번이
+    // 바뀌면 그릴 것이 없어도 프레임을 하나 보낸다. 셰이더 호스트나 공급자가 없는 실행(쿠킹된
+    // 게임)과 lane이 아직 열리지 않은 동안에는 0이다.
+    uint64 ShaderLibraryRevision() const noexcept;
+
     // --- 월드(RenderSceneSubsystem이 부른다) ---
     Result<render::RenderSceneId> AddWorld(RenderSceneSubsystem& world) noexcept;
     void RemoveWorld(RenderSceneSubsystem& world) noexcept;
 
     // --- 전역 id(월드 프리미티브가 쓴다 — 사용자 수) ---
+    // 렌더 자원이 에셋을 manager에서 읽는가다. World가 다른 manager를 쓰면(에디터의 Tryout은
+    // 자기 AssetManager로 로드하고 셸의 렌더 캐시로 그린다) UseMesh에 held를 주지 않는다.
+    bool UsesAssetManager(const AssetManager& manager) const noexcept;
     // 메시는 (에셋, LOD, 종류, 판) 키마다 렌더 메시 하나다(Renderer 38.5d절 RS12d2). held는
     // mesh.version의 lease다(MeshRenderCache::Acquire).
     Result<render::RenderMeshId> UseMesh(const RenderMeshKey& mesh,
@@ -204,6 +213,16 @@ public:
     const RuntimeMaterialRenderCache& RuntimeMaterials() const noexcept {
         return runtimeMaterials_;
     }
+
+    // 이번 packet까지 보내면 렌더러가 material을 저장한 내용 그대로 그리는가다. 옛 판이나 엔진 기본
+    // 머티리얼로 그린 것을 받으면 안 되는 쪽(지형 grass map — Renderer 55.7절)이 월드의 변경을
+    // 만든 뒤(RenderSceneSubsystem::BuildChanges) 묻는다. 참이 아니면 NotReady(셰이더, 텍스처나 새
+    // 판을 기다린다) 또는 DependencyFailed(머티리얼, 셰이더나 가장 나중의 새 판이 실패했다)다.
+    // null 머티리얼과 사용자가 없는 머티리얼은 DependencyFailed다.
+    Result<void> CheckMaterialIsLatest(const SceneMaterialRef& material) const noexcept;
+    // material의 에셋(런타임 머티리얼은 부모)이 보이는 값의 번호다(MaterialRenderInfo::revision).
+    // 사용자가 없으면 0이다.
+    uint64 MaterialRevision(const SceneMaterialRef& material) const noexcept;
 
     // --- 실행 중 만든 메시(SceneMesh — Docs/Design/UiToolkit 53.11.7절 UH6e2) ---
     // mesh 사용자를 하나 더하고 렌더 메시 id를 준다. 첫 사용자면 버퍼를 올린다. 다음 BuildFrame이
@@ -329,6 +348,8 @@ public:
     // 기본 머티리얼이 Ready이고 소스 실행이면 그 셰이더 묶음도 게시됐는가다(아니면 BuildFrame은 빈
     // 프레임).
     bool IsReady() const noexcept;
+    // 장치 한도로 장면 하나에 들어가는 인스턴스 수다(RenderSceneSubsystem::MaxSceneInstances).
+    uint32 MaxSceneInstances() const noexcept;
     // 모든 월드의 packet을 arena에 만든다(쌓인 변경을 싣는다 — Commit 전까지 지우지 않는다).
     // 오류: arena 할당 실패, 월드 변경 만들기 오류.
     Result<void> BuildFrame(FrameArena& arena, RenderSceneViewSource views, void* user,
@@ -336,6 +357,18 @@ public:
     // 마지막 BuildFrame의 packet이 받아들여졌는지다. 참이면 실은 변경을 지우고 Release 대기 항목에
     // lane 마커를 단다.
     void Commit(bool accepted) noexcept;
+
+    // --- 지형 grass map(Renderer 55.7절 TNR10) ---
+    // 이 프로세스에서 겹치지 않는 요청 번호다(0은 주지 않는다). 연결을 다시 만들어도 lane에 남은 옛
+    // 통지와 섞이지 않는다.
+    static uint32 NextTerrainGrassMapRequest() noexcept;
+    // 거둔 통지 가운데 grass map의 결과를 가져와 그것을 요청한 월드에 넘긴다. 호스트가 lane의
+    // 통지를 거둔 뒤 프레임마다 한 번 부른다(다른 통지는 보지 않는다).
+    //
+    // 사용 예(호스트 — 게임 lane, 프레임 처음):
+    //   lane.Notices().TakeAll(notices);
+    //   connection.DeliverTerrainGrassMaps(notices.View());
+    void DeliverTerrainGrassMaps(Span<const render::RenderNotice> notices) noexcept;
 
     uint32 WorldCount() const noexcept {
         return static_cast<uint32>(worlds_.Size());
@@ -701,6 +734,10 @@ private:
     // 준비된 새 판을 보이는 판으로 바꾸고, 다시 보낼 머티리얼·광원·SVT에 표시를 남긴다(BuildFrame
     // 시작 — 월드 Prepare 전).
     void PublishRefreshed() noexcept;
+    // info의 텍스처가 모두 저장한 내용 그대로 보이는가다(CheckMaterialIsLatest의 텍스처 몫). info는
+    // Ready다. 오류: 읽거나 올리는 중이면 NotReady, 실패한 텍스처나 읽지 못하는 칸이 있으면
+    // DependencyFailed.
+    Result<void> CheckMaterialTextures(const MaterialRenderInfo& info) const noexcept;
     // asset과 asset을 부모로 쓰는 런타임 머티리얼을 다시 보내게 표시한다. listsStale이면
     // profile·SVT 목록도 새로 잡는다. 쓰는 머티리얼이 있었으면 참이다.
     bool MarkMaterialRefreshed(AssetId asset, bool listsStale) noexcept;
@@ -755,6 +792,8 @@ private:
     Array<render::RenderSceneId> removedScenes_;
     // PublishRefreshed가 다시 쓰는 목록이다.
     RenderResourceSwap swap_;
+    // DeliverTerrainGrassMaps가 본, lane이 메모리 부족으로 버린 통지 수다.
+    uint64 noticesDropped_ = 0;
     // 이번 PublishRefreshed에서 셰이더 묶음을 기다리느라 미룬 새 판이 있다.
     bool nextWaitsForShaders_ = false;
     // 이번 BuildFrame에 실은 사라진 장면 수다(Commit(true)가 앞에서 그만큼 지운다).

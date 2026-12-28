@@ -90,8 +90,9 @@ struct LevelEmbedCookState {
 // 오류(진단은 문제가 있는 레벨의 문맥 — Error 로그): 스트리밍 행이나 레벨 인스턴스 행이 본문과 다름
 // CorruptData(StreamingDescriptorsStale), 자기를 담는 레벨 InvalidArgument(UnsupportedCycle),
 // 중첩이 MaxEmbeddedLevelDepth를 넘음 CapacityExceeded, 뺀 Actor를 강하게 가리키는 Actor
-// InvalidArgument, socket이나 root 아닌 Component에 붙은 Component Unsupported, 안쪽 레벨
-// 열기·해석·검증 오류, 쿠커 오류, 객체 접근 오류, 할당 실패.
+// InvalidArgument, 쿠킹에서 뺀 레벨 InvalidArgument(NeverCookReferenced), socket이나 root 아닌
+// Component에 붙은 Component Unsupported, 안쪽 레벨 열기·해석·검증 오류, 쿠커 오류, 객체 접근 오류,
+// 할당 실패.
 Result<void> EmbedLevelInstances(ObjectRegistry& registry, const ObjectAccessContext& access,
                                  ObjectHandle level, void* user) noexcept;
 

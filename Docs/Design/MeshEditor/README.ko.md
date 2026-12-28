@@ -1,12 +1,12 @@
 # 메시 편집기(MeshEditor) 설계
 
-기준일: 2026-12-26, 개정 110. 이 문서는 Rocks Strata의 메시 에셋 편집기(`EditorMesh` 모듈)를 정한다. 다루는 편집기는 정적 메시 편집기(Static Mesh Editor)와 스킨 메시 편집기(Skeletal Mesh Editor)다. 스켈레톤·애니메이션 클립 편집기는 `EditorAnimation`(Strata 9장 묶음 F)이 맡고 이 문서 범위 밖이다.
+기준일: 2026-12-27, 개정 117. 이 문서는 Rocks Strata의 메시 에셋 편집기(`EditorMesh` 모듈)를 정한다. 다루는 편집기는 정적 메시 편집기(Static Mesh Editor)와 스킨 메시 편집기(Skeletal Mesh Editor)다. 스켈레톤·애니메이션 클립 편집기는 `EditorAnimation`(Strata 9장 묶음 F)이 맡고 이 문서 범위 밖이다.
 
 기준은 UE 5.8 `ED/StaticMeshEditor`·`ED/SkeletalMeshEditor`(Persona 위)·`ED/ClothPainter`다. 목표는 UE와 같은 수준으로 메시를 살펴보고 고칠 수 있는 편집기다. 축소하지 않고 단계로 나눈다. 천 패널(천 시뮬레이션 CX9d — 요청 CXR4)이 이 문서의 첫 구현 목표다. 맡을 세션이 없어 물리 세션이 쓴다(2026-12-18 사용자).
 
 UE 근거는 UE 5.8 로컬 클론(`D:\github\UnrealEngine`)이다. 경로 약어는 [MaterialEditor](../MaterialEditor/README.ko.md)와 같다(`ED/` = `Engine/Source/Editor/`).
 
-상태: **구현 중(개정 110)**. 결정은 모두 권장안이다. MX1·MX3·MX2a·MXR7·MXR8(Strata 29장 ST6d5 — push ee552f912) 끝, MX2b1–MX2b4(Details — 슬롯·LOD 섹션 행·LOD Picker·LOD 설정 행·텍스처 메뉴)와 MXR12(플랫폼별 값 칸), MX2c1–MX2c3(LOD Settings·Apply Changes·닫기 물음·Remove LOD, MXR13·MXR14), MX2d1·MX2d2(에디터 메시 임포터 등록·원본 미리 보기, 제자리 재임포트), MX2d3–MX2d5(툴바 재임포트, LOD 임포트, 스킨 메시의 형상만·스킨 가중치만 재임포트)는 구현했다. MX2c4는 메시 축소기를 기다린다. MX4(Details Clothing 콤보와 범주, Clothing 탭, 에셋 창의 떠 있는 탭)는 구현했다. MX5a(스킨 메시 미리보기, 두 창의 LOD 메뉴, 정적 메시 고정 LOD MXR17)와 MX5d(Preview Scene Settings 탭)는 구현했다. MX5r(렌더러 섹션)와 MX5b(섹션 고르기·강조·F)는 구현했고 렌더 묶음 575 push 뒤 빌드한다. MX6a(칠하기 순수 함수)는 구현했다.
+상태: **구현 중(개정 117)**. 결정은 모두 권장안이다. MX1·MX3·MX2a·MXR7·MXR8(Strata 29장 ST6d5 — push ee552f912) 끝, MX2b1–MX2b4(Details — 슬롯·LOD 섹션 행·LOD Picker·LOD 설정 행·텍스처 메뉴)와 MXR12(플랫폼별 값 칸), MX2c1–MX2c3(LOD Settings·Apply Changes·닫기 물음·Remove LOD, MXR13·MXR14), MX2d1·MX2d2(에디터 메시 임포터 등록·원본 미리 보기, 제자리 재임포트), MX2d3–MX2d5(툴바 재임포트, LOD 임포트, 스킨 메시의 형상만·스킨 가중치만 재임포트)는 구현했다. MX2c4(정적 메시의 축소·LOD 수·Polyte 설정)는 구현 중이다. MX4(Details Clothing 콤보와 범주, Clothing 탭, 에셋 창의 떠 있는 탭)는 구현했다. MX5a(스킨 메시 미리보기, 두 창의 LOD 메뉴, 정적 메시 고정 LOD MXR17)와 MX5d(Preview Scene Settings 탭)는 구현했다. MX5r(렌더러 섹션)와 MX5b(섹션 고르기·강조·F)는 구현했고 렌더 묶음 575 push 뒤 빌드한다. MX6a(칠하기 순수 함수)는 구현했다.
 
 ## 장
 
@@ -28,7 +28,9 @@ UE 근거는 UE 5.8 로컬 클론(`D:\github\UnrealEngine`)이다. 경로 약어
 | [14-MX6ClothPaint](14-MX6ClothPaint.ko.md) | MX6 세부(MX6a–MX6d 구현): 단계 MX6a–MX6d, 칠하기 순수 함수의 식과 UE와 다른 점, 마스크 값 쓰기, 칠하기 토글과 설정 화면, 시험 |
 | [15-MX7ClothPreview](15-MX7ClothPreview.ko.md) | MX7 세부(MX7a–MX7d 구현): 단계 MX7a–MX7d, 마스크 옮기기(Remap Parameters·Rebuild Asset Parameter Masks), 정점 색과 Copy From Vertex Color, Add Clothing과 정점 예산 |
 | [16-MX8StaticMesh](16-MX8StaticMesh.ko.md) | MX8 세부(MX8a–MX8g 구현, MX8h 대기): 단계 MX8a–MX8h, 충돌 맞추기·고치기 함수, convex로 나누기, Collision 메뉴와 탭, Socket Manager, viewport 그리기, gizmo, UV 채널 지우기 |
-| [17-MX9SkeletalMesh](17-MX9SkeletalMesh.ko.md) | MX9 세부(MX9a–MX9c·MX9e–MX9h 구현, MX9d·MX9i 대기): 단계 MX9a–MX9i, 스켈레톤 모델과 고르기 상태, Skeleton 탭, 본과 소켓 그리기, 소켓 편집과 gizmo |
+| [17-MX9SkeletalMesh](17-MX9SkeletalMesh.ko.md) | MX9 세부(MX9a–MX9h 구현, MX9i 대기): 단계 MX9a–MX9i, 스켈레톤 모델과 고르기 상태, Skeleton 탭, 본과 소켓 그리기, 소켓 편집과 gizmo, 본 자세 미리보기 |
+| [18-MX2c4Reduction](18-MX2c4Reduction.ko.md) | MX2c4 세부: 정적 메시의 축소 묶음과 LOD 수, 줄인 LOD의 섹션 정보, LOD 머리의 삼각형·정점 수, Polyte 설정 모으기와 viewport 통계, 단계 MX2c4a–MX2c4c |
+| [19-MX10SkeletalReduction](19-MX10SkeletalReduction.ko.md) | MX10 세부: 스킨 메시의 축소 묶음, LOD 수, LOD 단추(Remove this LOD, Remove Geometry), 섹션 묶음이 바뀔 때의 규칙, Skeleton 탭의 LOD Bone Reduction, 단계 MX10a–MX10c |
 
 ## 요약
 
@@ -50,6 +52,13 @@ UE 근거는 UE 5.8 로컬 클론(`D:\github\UnrealEngine`)이다. 경로 약어
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 117 | 2026-12-27 | "LOD Auto"가 화면 크기로 고른 LOD를 그림(13.3·13.4절 — EngineRuntime 30.9절), 자동 LOD가 바뀌어도 남는 섹션 표시. 17.10절 원본의 만든 법선 표시(`generatedNormals`) |
+| 116 | 2026-12-27 | MX10 리뷰 반영(19장): 제 원본으로 돌아온 LOD의 섹션 값(19.2절 3), 쓸 수 없는 기준 LOD 거절과 늘린 LOD의 머티리얼 맵(19.3절), LOD를 지울 때의 화면 크기·절대 수·미리보기 LOD(19.4절), UE와 다른 점 7 |
+| 115 | 2026-12-27 | MX10b·MX10c 구현에 맞춘 정리: 축소기가 없을 때의 LOD Settings 행(19.6절), 본 메뉴가 쓰는 LOD와 baked 원본(19.8절) |
+| 114 | 2026-12-27 | MX10 설계(19장): 스킨 메시의 축소 설정과 LOD 수를 모아 적용, LOD와 형상 지우기(뒤 LOD의 모양이 남음), 섹션 묶음이 바뀌는 LOD의 값 옮기기, 이어받는 섹션 값, LOD Bone Reduction 메뉴 |
+| 113 | 2026-12-26 | MX9d 구현과 리뷰 반영(17.13절): 움직이기 전에 바뀐 자세를 끌기가 덮어쓰지 않음, float으로 담을 수 없는 값 거절, 함께 보이는 값의 재확정은 기록 없음, 전단이 있는 부모의 회전 한계 |
+| 112 | 2026-12-26 | MX9d 설계(17.13절): 본마다 더할 변환을 창이 갖고 실행 취소에 남김(에셋은 그대로), Details의 Bone·Reference 변환과 local·world 단추, 소켓 gizmo를 본에도 씀, Reset Bone Transforms·Reset All Bones Transforms |
+| 111 | 2026-12-26 | MX2c4 설계(18장): 정적 메시의 축소 설정·LOD 수·Polyte 설정을 모아 적용, 줄인 LOD의 섹션은 이어받은 값을 보이고 고치면 모두 채움, 자동 화면 크기를 끌 때 쿠킹 결과의 값을 옮김, LOD 지우기가 축소 비율을 맞춤. 9.9절은 스킨 메시 몫만 남김 |
 | 110 | 2026-12-26 | 렌더러 묶음 578(쿠킹 LOD 축소, Polyte)과 합침: 줄여 만드는 LOD는 기준 LOD의 소스를 읽으므로 섹션 편집은 그 소스를 보고 UV 지우기는 막음(9.9절), 빈 메시는 거리장·카드·Polyte를 만들지 않음, Polyte로 그린 미리보기도 섹션 고르기·숨김·외곽선을 따름(Renderer 49.10절 14) |
 | 109 | 2026-12-25 | 떠 있는 창의 자리·크기·배치를 편집기 배치 파일에 저장한다(12.3절 5 — UiToolkit 33.25절, 개정 21) |
 | 108 | 2026-12-25 | MX4a 리뷰 반영(12.3절, UiToolkit 33장 개정 20): 메뉴를 열기 전에 띄운 탭도 Window 메뉴에서 제자리, 떠 있는 창을 닫을 때 치던 값 확정, 거둔 끝내기에는 떠 있는 창을 남김, 머티리얼의 새 오류가 창을 열거나 초점을 뺏지 않음, 모르는 탭을 뺀 배치의 순번과 빈 창 |

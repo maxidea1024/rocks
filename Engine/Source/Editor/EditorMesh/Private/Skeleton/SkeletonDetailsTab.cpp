@@ -1,6 +1,7 @@
 #include "SkeletonDetailsTab.h"
 
 #include "../Curves/CurveDetailsPanel.h"
+#include "SkeletonBoneDetailsPanel.h"
 #include "SkeletonDetailsPanel.h"
 #include "SkeletonSelection.h"
 
@@ -48,6 +49,10 @@ void SkeletonDetailsTab::Release() noexcept {
         panel_->Disconnect();
     }
 
+    if (bonePanel_) {
+        bonePanel_->Disconnect();
+    }
+
     if (curvePanel_) {
         curvePanel_->Disconnect();
     }
@@ -58,6 +63,17 @@ void SkeletonDetailsTab::Release() noexcept {
 // ---- 마지막에 고른 것 ----
 
 Result<void> SkeletonDetailsTab::Listen() noexcept {
+    if (HasBones()) {
+        const auto picked =
+            args_.state->Selection().OnChanged().TryAddRaw(this, &SkeletonDetailsTab::ShowActive);
+        // 고른 것이 에셋에서 사라지면 모델만 알린다.
+        const auto model =
+            args_.state->OnModelChanged().TryAddRaw(this, &SkeletonDetailsTab::ShowActive);
+        if (!picked || !model) {
+            return Result<void>::Failure(!picked ? picked.Error() : model.Error());
+        }
+    }
+
     if (!HasCurves()) {
         return Result<void>::Success();
     }
@@ -74,6 +90,11 @@ Result<void> SkeletonDetailsTab::Listen() noexcept {
 }
 
 void SkeletonDetailsTab::StopListening() noexcept {
+    if (HasBones()) {
+        (void)args_.state->Selection().OnChanged().RemoveAll(this);
+        (void)args_.state->OnModelChanged().RemoveAll(this);
+    }
+
     if (HasCurves()) {
         (void)args_.state->Selection().OnPicked().RemoveAll(this);
         (void)args_.curves->OnPicked().RemoveAll(this);
@@ -96,10 +117,23 @@ void SkeletonDetailsTab::HandleCurvesPicked() noexcept {
 }
 
 void SkeletonDetailsTab::ShowActive() noexcept {
+    if (!panel_) {
+        return;
+    }
+
+    const auto show = [](ui::Element& panel, bool shown) noexcept {
+        panel.SetVisibility(shown ? ui::Visibility::Visible : ui::Visibility::Collapsed);
+    };
+    const SkeletonSelection& selection = args_.state->Selection();
+    const bool showsBones =
+        !showsCurves_ && bonePanel_ && !selection.Items().IsEmpty() && !selection.HasSocket();
+    show(*panel_, !showsCurves_ && !showsBones);
+    if (bonePanel_) {
+        show(*bonePanel_, showsBones);
+    }
+
     if (curvePanel_) {
-        panel_->SetVisibility(showsCurves_ ? ui::Visibility::Collapsed : ui::Visibility::Visible);
-        curvePanel_->SetVisibility(showsCurves_ ? ui::Visibility::Visible
-                                                : ui::Visibility::Collapsed);
+        show(*curvePanel_, showsCurves_);
     }
 }
 
@@ -135,6 +169,24 @@ Result<void> SkeletonDetailsTab::Build() noexcept {
         ready = root.Value()->TryAddChild(panel.Value());
     }
 
+    SharedPtr<SkeletonBoneDetailsPanel> bonePanel;
+    if (ready && HasBones()) {
+        auto made = SharedPtr<SkeletonBoneDetailsPanel>::TryMake(allocator_, allocator_);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        bonePanel = Move(made.Value());
+        ready = bonePanel->Initialize({.state = args_.state,
+                                       .pose = args_.bones,
+                                       .source = args_.poseSource,
+                                       .shaper = args_.shaper,
+                                       .platform = args_.platform});
+        if (ready) {
+            ready = root.Value()->TryAddChild(bonePanel);
+        }
+    }
+
     SharedPtr<CurveDetailsPanel> curvePanel;
     if (ready && HasCurves()) {
         auto made = SharedPtr<CurveDetailsPanel>::TryMake(allocator_, allocator_);
@@ -159,6 +211,7 @@ Result<void> SkeletonDetailsTab::Build() noexcept {
 
     root_ = Move(root.Value());
     panel_ = Move(panel.Value());
+    bonePanel_ = Move(bonePanel);
     curvePanel_ = Move(curvePanel);
     ShowActive();
     return Result<void>::Success();
@@ -166,6 +219,16 @@ Result<void> SkeletonDetailsTab::Build() noexcept {
 
 SkeletonDetailsPanel* SkeletonDetailsTab::Panel() const noexcept {
     return panel_.Get();
+}
+
+SkeletonBoneDetailsPanel* SkeletonDetailsTab::BonePanel() const noexcept {
+    return bonePanel_.Get();
+}
+
+void SkeletonDetailsTab::ShowPose() noexcept {
+    if (bonePanel_) {
+        bonePanel_->ShowPose();
+    }
 }
 
 CurveDetailsPanel* SkeletonDetailsTab::CurvePanel() const noexcept {

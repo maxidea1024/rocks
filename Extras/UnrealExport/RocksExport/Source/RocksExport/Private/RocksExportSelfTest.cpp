@@ -1,11 +1,17 @@
 #include "RocksExportSelfTest.h"
 
 #include "AssetRegistry/IAssetRegistry.h"
+#include "Animation/AimOffsetBlendSpace.h"
+#include "Animation/AimOffsetBlendSpace1D.h"
 #include "Animation/AnimCurveMetadata.h"
 #include "Animation/AnimData/IAnimationDataModel.h"
 #include "Animation/AnimMontage.h"
+#include "Animation/AnimNotifies/AnimNotifyState_DisableRootMotion.h"
 #include "Animation/AnimSequence.h"
+#include "Animation/BlendSpace.h"
+#include "Animation/BlendSpace1D.h"
 #include "Animation/Skeleton.h"
+#include "BlendSpaceAnalysis.h"
 #include "Curves/CurveFloat.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
@@ -29,6 +35,7 @@
 #include "Modules/ModuleManager.h"
 #include "RocksAnimMontageExtractor.h"
 #include "RocksAssetBody.h"
+#include "RocksBlendSpaceExtractor.h"
 #include "RocksBundleWriter.h"
 #include "RocksCurveFloatExtractor.h"
 #include "RocksExportClosure.h"
@@ -1115,6 +1122,21 @@ void RocksExportSelfTest::RunMontageExtraction(TArray<FString>& Errors)
 	Expect(Errors, StillData.IsValid() && StillData->GetArrayField(TEXT("slotTracks"))[1]->AsObject()->GetArrayField(TEXT("segments"))[0]->AsObject()->GetNumberField(TEXT("playRate")) == 0.0,
 		TEXT("montage zero clip rate value"));
 
+	// 구간의 끝이 시작과 다른 슬롯에 연결됐으면 알리고 시작의 슬롯을 쓴다.
+	UAnimMontage* RangeMontage = NewObject<UAnimMontage>(GetTransientPackage());
+	URocksExportGoldenLibrary::FillMontage(*RangeMontage, *Clip, *Curve);
+	FAnimNotifyEvent& Range = RangeMontage->Notifies[0];
+	Range.NotifyStateClass = NewObject<UAnimNotifyState_DisableRootMotion>(RangeMontage);
+	Range.SetDuration(0.25f * Length);
+	Range.EndLink.Link(RangeMontage, Range.GetTime() + Range.GetDuration(), 0);
+	FRocksAssetBody RangeBody;
+	FRocksAnimMontageExtractor::Extract(*RangeMontage, RangeBody);
+	const TSharedPtr<FJsonObject> RangeData = ParseJson(RangeBody.Data);
+	Expect(Errors, RangeBody.Diagnostics.ContainsByPredicate([](const auto& Item) { return Item.Code == TEXT("EventEndLinkSlot"); }),
+		TEXT("montage event end slot diagnostic"));
+	Expect(Errors, RangeData.IsValid() && RangeData->GetArrayField(TEXT("events"))[0]->AsObject()->GetStringField(TEXT("linkSlot")) == TEXT("RxUpperBody"),
+		TEXT("montage event end slot value"));
+
 	const TArray<TSharedPtr<FJsonValue>>& Sections = Data->GetArrayField(TEXT("sections"));
 	Expect(Errors, Sections.Num() == 3 && Sections[1]->AsObject()->GetStringField(TEXT("name")) == TEXT("Loop")
 		&& float(Sections[1]->AsObject()->GetNumberField(TEXT("startTime"))) == Length
@@ -1125,6 +1147,12 @@ void RocksExportSelfTest::RunMontageExtraction(TArray<FString>& Errors)
 	Expect(Errors, Events.Num() == 2 && !Events[0]->AsObject()->GetBoolField(TEXT("immediate")) && Events[1]->AsObject()->GetBoolField(TEXT("immediate"))
 		&& Events[1]->AsObject()->GetStringField(TEXT("name")) == TEXT("RxWindow") && float(Events[1]->AsObject()->GetNumberField(TEXT("time"))) == Length,
 		TEXT("montage events"));
+	Expect(Errors, Sections.Num() == 3 && Sections[1]->AsObject()->GetStringField(TEXT("linkMethod")) == TEXT("Absolute")
+		&& Sections[2]->AsObject()->GetStringField(TEXT("linkMethod")) == TEXT("Proportional")
+		&& Sections[2]->AsObject()->GetStringField(TEXT("linkSlot")) == TEXT("DefaultSlot"), TEXT("montage section links"));
+	Expect(Errors, Events.Num() == 2 && Events[0]->AsObject()->GetStringField(TEXT("linkMethod")) == TEXT("Relative")
+		&& Events[0]->AsObject()->GetStringField(TEXT("linkSlot")) == TEXT("RxUpperBody")
+		&& Events[1]->AsObject()->GetStringField(TEXT("linkMethod")) == TEXT("Absolute"), TEXT("montage event links"));
 	Expect(Errors, Data->GetArrayField(TEXT("curves")).Num() == 1, TEXT("montage curves"));
 
 	// 블렌드 프로필(21.8절): 스켈레톤은 하위 객체 덤프, montage는 "스켈레톤 경로:이름" 참조다. 엔진 에셋은 고치지 않는다.
@@ -1163,6 +1191,186 @@ void RocksExportSelfTest::RunMontageExtraction(TArray<FString>& Errors)
 	}
 	Expect(Errors, Body.References.ContainsByPredicate([](const FRocksPropertyDumper::FReference& Reference) { return Reference.Path == ClipPath && Reference.bHard; }),
 		TEXT("montage references miss the clip"));
+}
+
+void RocksExportSelfTest::RunBlendSpaceExtraction(TArray<FString>& Errors)
+{
+	using namespace RocksExportSelfTestPrivate;
+
+	static const TCHAR* const ClipPath = TEXT("/Engine/Tutorial/SubEditors/TutorialAssets/Character/Tutorial_Walk_Fwd.Tutorial_Walk_Fwd");
+	for (UClass* Class : {UBlendSpace::StaticClass(), UBlendSpace1D::StaticClass(), UAimOffsetBlendSpace::StaticClass(), UAimOffsetBlendSpace1D::StaticClass()})
+	{
+		bool bInScope = false;
+		const FString Name = RocksExchangeClassName(Class, bInScope);
+		Expect(Errors, bInScope && Name == Class->GetName() && FRocksBlendSpaceExtractor::IsBlendSpaceClass(Name), FString::Printf(TEXT("%s is not in scope"), *Class->GetName()));
+	}
+
+	UAnimSequence* Clip = LoadObject<UAnimSequence>(nullptr, ClipPath);
+	Expect(Errors, Clip != nullptr, TEXT("cannot load the tutorial walk clip"));
+	if (Clip == nullptr)
+	{
+		return;
+	}
+
+	// UE는 에셋(임시 패키지가 아닌 패키지의 공개 객체)인 Blend Space만 표본의 클립까지 검사한다. 저장하지 않는다.
+	UPackage* Package = CreatePackage(TEXT("/Temp/RocksExportSelfTest/BlendSpaces"));
+	UBlendSpace1D* Line = NewObject<UBlendSpace1D>(Package, TEXT("BS_Line"), RF_Public);
+	UBlendSpace* Plane = NewObject<UBlendSpace>(Package, TEXT("BS_Plane"), RF_Public);
+	UAimOffsetBlendSpace1D* Aim = NewObject<UAimOffsetBlendSpace1D>(Package, TEXT("BS_Aim"), RF_Public);
+	URocksExportGoldenLibrary::FillLineBlend(*Line, *Clip, *Clip, *Clip);
+	URocksExportGoldenLibrary::FillPlaneBlend(*Plane, *Clip, *Clip, *Clip, false);
+
+	// 표본 0: 한 장. 표본 1: 클립 밖의 번호. 표본 2: 클립이 없고 유효하지 않다. 표본 3: 쓰지 않는 축의 값과 반전.
+	static constexpr uint32 SingleFrame = 5;
+	FBlendSample& Single = URocksExportGoldenLibrary::EditBlendSample(*Plane, 0);
+	Single.bUseSingleFrameForBlending = true;
+	Single.FrameIndexToSample = SingleFrame;
+	FBlendSample& Outside = URocksExportGoldenLibrary::EditBlendSample(*Plane, 1);
+	Outside.bUseSingleFrameForBlending = true;
+	Outside.FrameIndexToSample = MAX_int32;
+	Outside.bIsValid = false;
+	FBlendSample& Missing = URocksExportGoldenLibrary::EditBlendSample(*Plane, 2);
+	Missing.Animation = nullptr;
+	Missing.bIsValid = false;
+	FBlendSample& Extra = URocksExportGoldenLibrary::EditBlendSample(*Plane, 3);
+	Extra.SampleValue.Z = 1.0;
+	Extra.bMirror = true;
+	Extra.bIncludeInAnalyseAll = false;
+
+	// 미리 보기 바탕과 분석 설정: 엔진의 두 설정 클래스와, 플러그인이 더한 것처럼 바탕 클래스뿐인 설정.
+	Plane->PreviewBasePose = Clip;
+	ULinearAnalysisProperties* Linear = NewObject<ULinearAnalysisProperties>(Plane);
+	Linear->Function = TEXT("Velocity");
+	Linear->FunctionAxis = EAnalysisLinearAxis::MinusX;
+	Linear->Space = EAnalysisSpace::Moving;
+	Linear->BoneSocket = FBoneSocketTarget(TEXT("ball_l"));
+	Linear->BoneSocket.SocketReference.SocketName = TEXT("Old");
+	Linear->SpaceBoneSocket = FBoneSocketTarget(TEXT("Hips"), true);
+	Linear->StartTimeFraction = 0.25f;
+	Linear->EndTimeFraction = 0.5f;
+	Plane->AnalysisProperties[0] = Linear;
+	UAnalysisProperties* Foreign = NewObject<UAnalysisProperties>(Plane);
+	Foreign->Function = TEXT("LocomotionVelocity");
+	Plane->AnalysisProperties[1] = Foreign;
+	UEulerAnalysisProperties* Euler = NewObject<UEulerAnalysisProperties>(Line);
+	Euler->Function = TEXT("DeltaOrientation");
+	Euler->FunctionAxis = EAnalysisEulerAxis::Yaw;
+	Euler->BoneRightAxis = EAnalysisLinearAxis::MinusY;
+	Euler->EulerCalculationMethod = EEulerCalculationMethod::PointDirection;
+	Line->AnalysisProperties[0] = Euler;
+
+	FRocksAssetBody LineBody;
+	FRocksAssetBody PlaneBody;
+	FRocksAssetBody Again;
+	FRocksAssetBody AimBody;
+	FRocksBlendSpaceExtractor::Extract(*Line, LineBody);
+	FRocksBlendSpaceExtractor::Extract(*Plane, PlaneBody);
+	FRocksBlendSpaceExtractor::Extract(*Plane, Again);
+	FRocksBlendSpaceExtractor::Extract(*Aim, AimBody);
+	Expect(Errors, PlaneBody.Data == Again.Data && PlaneBody.Settings == Again.Settings, TEXT("blend space extraction is not deterministic"));
+
+	const TSharedPtr<FJsonObject> LineData = ParseJson(LineBody.Data);
+	const TSharedPtr<FJsonObject> LineSettings = ParseJson(LineBody.Settings);
+	const TSharedPtr<FJsonObject> PlaneData = ParseJson(PlaneBody.Data);
+	const TSharedPtr<FJsonObject> PlaneSettings = ParseJson(PlaneBody.Settings);
+	const TSharedPtr<FJsonObject> AimData = ParseJson(AimBody.Data);
+	const bool bParsed = LineData.IsValid() && LineSettings.IsValid() && PlaneData.IsValid() && PlaneSettings.IsValid() && AimData.IsValid();
+	Expect(Errors, bParsed, TEXT("blend space JSON"));
+	if (!bParsed)
+	{
+		return;
+	}
+
+	for (const TCHAR* Key : {TEXT("SampleData"), TEXT("GridSamples"), TEXT("BlendSpaceData"), TEXT("DimensionIndices"), TEXT("SampleIndexWithMarkers"), TEXT("AnimLength"),
+			TEXT("bContainsRotationOffsetMeshSpaceSamples"), TEXT("AnalysisProperties")})
+	{
+		Expect(Errors, !PlaneSettings->HasField(Key), FString::Printf(TEXT("blend space settings hold %s"), Key));
+	}
+
+	// 축 설정은 고정 배열이라 원소가 셋인 배열로 나온다.
+	const TArray<TSharedPtr<FJsonValue>>& Axes = PlaneSettings->GetArrayField(TEXT("BlendParameters"));
+	const TArray<TSharedPtr<FJsonValue>>& Smoothing = PlaneSettings->GetArrayField(TEXT("InterpolationParam"));
+	const bool bAxes = Axes.Num() == 3 && Smoothing.Num() == 3;
+	Expect(Errors, bAxes, TEXT("blend space axis arrays"));
+	if (bAxes)
+	{
+		Expect(Errors, Axes[0]->AsObject()->GetStringField(TEXT("DisplayName")) == TEXT("Direction") && Axes[0]->AsObject()->GetBoolField(TEXT("bWrapInput"))
+			&& Axes[1]->AsObject()->GetNumberField(TEXT("Max")) == 300.0 && Axes[1]->AsObject()->GetNumberField(TEXT("GridNum")) == 4.0, TEXT("blend space axes"));
+		Expect(Errors, Smoothing[0]->AsObject()->GetStringField(TEXT("InterpolationType")) == TEXT("BSIT_ExponentialDecay")
+			&& Smoothing[1]->AsObject()->GetStringField(TEXT("InterpolationType")) == TEXT("BSIT_Average"), TEXT("blend space smoothing"));
+	}
+
+	Expect(Errors, PlaneSettings->GetStringField(TEXT("AxisToScaleAnimation")) == TEXT("BSA_Y") && LineSettings->GetBoolField(TEXT("bScaleAnimation"))
+		&& LineSettings->GetNumberField(TEXT("TargetWeightInterpolationSpeedPerSec")) == 4.0
+		&& LineSettings->GetStringField(TEXT("NotifyTriggerMode")) == TEXT("HighestWeightedAnimation"), TEXT("blend space settings"));
+
+	const TArray<TSharedPtr<FJsonValue>>& LineSamples = LineData->GetArrayField(TEXT("samples"));
+	const bool bLine = LineData->GetNumberField(TEXT("axisCount")) == 1.0 && LineSamples.Num() == 3;
+	Expect(Errors, bLine && LineBody.Diagnostics.IsEmpty(), TEXT("one-axis blend space"));
+	if (bLine)
+	{
+		const TSharedPtr<FJsonObject> Second = LineSamples[1]->AsObject();
+		const TArray<TSharedPtr<FJsonValue>>& Position = Second->GetArrayField(TEXT("position"));
+		Expect(Errors, Second->GetObjectField(TEXT("clip"))->GetStringField(TEXT("objectPath")) == ClipPath && Position.Num() == 1 && Position[0]->AsNumber() == 350.0
+			&& Second->GetNumberField(TEXT("rateScale")) == 1.25 && Second->HasTypedField<EJson::Null>(TEXT("singleFrameTime"))
+			&& !Second->GetBoolField(TEXT("mirror")) && Second->GetBoolField(TEXT("valid")), TEXT("one-axis blend space sample"));
+	}
+
+	const TArray<TSharedPtr<FJsonValue>>& Samples = PlaneData->GetArrayField(TEXT("samples"));
+	const bool bPlane = PlaneData->GetNumberField(TEXT("axisCount")) == 2.0 && Samples.Num() == 7;
+	Expect(Errors, bPlane, TEXT("two-axis blend space"));
+	if (bPlane)
+	{
+		const TArray<TSharedPtr<FJsonValue>>& Position = Samples[6]->AsObject()->GetArrayField(TEXT("position"));
+		Expect(Errors, Position.Num() == 2 && Position[0]->AsNumber() == 45.0 && Position[1]->AsNumber() == 120.0, TEXT("two-axis blend space position"));
+		Expect(Errors, float(Samples[0]->AsObject()->GetNumberField(TEXT("singleFrameTime"))) == Clip->GetTimeAtFrame(SingleFrame)
+			&& Samples[0]->AsObject()->GetBoolField(TEXT("valid")), TEXT("single frame sample"));
+		Expect(Errors, Samples[1]->AsObject()->GetNumberField(TEXT("singleFrameTime")) == 0.0 && !Samples[1]->AsObject()->GetBoolField(TEXT("valid")),
+			TEXT("single frame sample outside of the clip"));
+		Expect(Errors, Samples[2]->AsObject()->HasTypedField<EJson::Null>(TEXT("clip")) && !Samples[2]->AsObject()->GetBoolField(TEXT("valid")), TEXT("sample without a clip"));
+		Expect(Errors, Samples[3]->AsObject()->GetArrayField(TEXT("position")).Num() == 2 && Samples[3]->AsObject()->GetBoolField(TEXT("mirror")), TEXT("sample with an unused axis"));
+	}
+
+	Expect(Errors, PlaneBody.Diagnostics.Num() == 1 && PlaneBody.Diagnostics[0].Code == TEXT("BlendSampleAxisDropped"), TEXT("blend space diagnostics"));
+	Expect(Errors, AimData->GetNumberField(TEXT("axisCount")) == 1.0 && AimData->GetArrayField(TEXT("samples")).IsEmpty(), TEXT("empty aim offset"));
+
+	const TArray<TSharedPtr<FJsonValue>>& PlaneAnalysis = PlaneData->GetArrayField(TEXT("analysis"));
+	const TArray<TSharedPtr<FJsonValue>>& LineAnalysis = LineData->GetArrayField(TEXT("analysis"));
+	const TArray<TSharedPtr<FJsonValue>>& AimAnalysis = AimData->GetArrayField(TEXT("analysis"));
+	const bool bAnalysis = PlaneAnalysis.Num() == 2 && LineAnalysis.Num() == 1 && AimAnalysis.Num() == 1 && AimAnalysis[0]->IsNull();
+	Expect(Errors, bAnalysis, TEXT("blend space analysis arrays"));
+	if (bAnalysis)
+	{
+		const TSharedPtr<FJsonObject> Speed = PlaneAnalysis[0]->AsObject();
+		Expect(Errors, Speed->GetStringField(TEXT("function")) == TEXT("Velocity") && Speed->GetStringField(TEXT("axis")) == TEXT("MinusX")
+			&& Speed->GetStringField(TEXT("space")) == TEXT("Moving") && Speed->GetStringField(TEXT("bone")) == TEXT("ball_l") && !Speed->HasField(TEXT("socket"))
+			&& Speed->GetStringField(TEXT("spaceSocket")) == TEXT("Hips") && !Speed->HasField(TEXT("spaceBone"))
+			&& Speed->GetNumberField(TEXT("startFraction")) == 0.25 && Speed->GetNumberField(TEXT("endFraction")) == 0.5, TEXT("linear blend space analysis"));
+		const TSharedPtr<FJsonObject> Plugin = PlaneAnalysis[1]->AsObject();
+		Expect(Errors, Plugin->GetStringField(TEXT("function")) == TEXT("LocomotionVelocity") && Plugin->Values.Num() == 1, TEXT("plugin blend space analysis"));
+		const TSharedPtr<FJsonObject> Turn = LineAnalysis[0]->AsObject();
+		Expect(Errors, Turn->GetStringField(TEXT("function")) == TEXT("DeltaOrientation") && Turn->GetStringField(TEXT("angle")) == TEXT("Yaw")
+			&& Turn->GetStringField(TEXT("space")) == TEXT("World") && Turn->GetStringField(TEXT("boneForward")) == TEXT("PlusX")
+			&& Turn->GetStringField(TEXT("boneRight")) == TEXT("MinusY") && Turn->GetStringField(TEXT("characterForward")) == TEXT("PlusY")
+			&& Turn->GetStringField(TEXT("characterUp")) == TEXT("PlusZ") && Turn->GetStringField(TEXT("yawFrom")) == TEXT("PointDirection"), TEXT("euler blend space analysis"));
+	}
+
+	if (bPlane)
+	{
+		Expect(Errors, Samples[0]->AsObject()->GetBoolField(TEXT("includeInAnalyzeAll")) && !Samples[3]->AsObject()->GetBoolField(TEXT("includeInAnalyzeAll")),
+			TEXT("blend space sample analysis flag"));
+	}
+
+	// 가산이 아닌 블렌드의 기본 바탕은 없음이므로 고른 클립이 나온다. 고르지 않았으면 null이다.
+	Expect(Errors, PlaneData->HasTypedField<EJson::Object>(TEXT("previewBaseClip"))
+		&& PlaneData->GetObjectField(TEXT("previewBaseClip"))->GetStringField(TEXT("objectPath")) == ClipPath
+		&& LineData->HasTypedField<EJson::Null>(TEXT("previewBaseClip")), TEXT("blend space preview base clip"));
+	const FString SkeletonPath = Clip->GetSkeleton()->GetPathName();
+	for (const FString& Path : {FString(ClipPath), SkeletonPath})
+	{
+		Expect(Errors, PlaneBody.References.ContainsByPredicate([&Path](const FRocksPropertyDumper::FReference& Reference) { return Reference.Path == Path && Reference.bHard; }),
+			FString::Printf(TEXT("blend space references miss %s"), *Path));
+	}
 }
 
 void RocksExportSelfTest::RunPhysicalMaterialExtraction(TArray<FString>& Errors)
@@ -1940,8 +2148,10 @@ bool RocksExportSelfTest::RunAll(TArray<FString>& Errors)
 	RunClothingExtraction(Errors);
 	RunAnimationExtraction(Errors);
 	RunMontageExtraction(Errors);
+	RunBlendSpaceExtraction(Errors);
 	RunPhysicalMaterialExtraction(Errors);
 	RunPhysicsAssetExtraction(Errors);
+	RunGrassTypeExtraction(Errors);
 	RunMaterialExtraction(Errors);
 	RunSubstrateExtraction(Errors);
 	RunMaterialBaking(Errors);

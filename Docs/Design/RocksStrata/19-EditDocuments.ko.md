@@ -83,6 +83,7 @@ protected:
 - 기록 없는 편집(열린 Transaction 없음)과 기록 실패(`Unrecorded` — 18.7절)는 기록 없이 `SetDirty(true)`만 한다(UE `bAlwaysMarkDirty`).
   - 값 편집은 `RecordBefore`가 열린 Transaction이 없어도 객체마다 표시한다.
   - 구조 진입점(StructuralEdits)은 기록하지 못한 경로에서 `TransactionHistory::MarkPackages(objects)`(Spawn한 Actor·지울 Actor·Component — 지우기 전에) 또는 `MarkStepPackages(step)`(기록하지 못한 단계의 기준 객체)를 부른 뒤 `NoteUnrecorded`한다. 모은 패키지는 `Unrecorded` 통지의 `packages`가 된다(모으지 못했으면 빈 목록 — 모름).
+  - 계산한 값처럼 dirty를 켜지 않고 넣은 변경은, 넣은 쪽이 `TransactionHistory::FindPackageState(object, state)`의 `saves`를 적어 두고 그 뒤 저장됐는지를 스스로 견준다. 저장이 필요해지면 `MarkPackages` 뒤 `NoteUnrecorded`한다.
 - 열린 Transaction 안의 기록 밖 변경(기록 실패 경로의 `MarkPackages`)은 그 Transaction에 표지(`outsideChange_`)를 남긴다. 표지나 `incomplete_`가 있는 Transaction은 버릴 때 dirty를 되돌리지 않고, 적용 fence는 dirty로 둔다(되돌리지 못한 변경이 남는다).
 - 기록 밖 Actor 삭제는 지울 Actor와 그 부분 트리 노드의 부착 이웃(부모·자식 — 다른 Actor·Level일 수 있다)을, 기록 밖 Component 삭제는 승격 기록의 기준 객체를 표시한다.
 - 추적기 콜백 안의 기록부 연산(Begin·End·Cancel·Undo·Redo·Reset·장벽·구조 진입·끊기 되돌리기)은 `Busy`다(호출 깊이를 센다 — 기록·적용 경로 모두).
@@ -316,6 +317,7 @@ protected:
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 17 | 2026-12-25 | `TransactionHistory::FindPackageState`(19.3절): 객체가 든 패키지의 dirty·`unsaved`·`saves` 조회. 지형 grass map의 저장 여부가 쓴다(Terrain TND34) |
 | 16 | 2026-12-14 | 38장 STD205: 설정 struct 이름 `LoadingSavingSettings`·파일 `LoadingSavingSettings.h`(19.7절) |
 | 15 | 2026-12-08 | ST4e5b 리뷰 반영(19.7절): 자동 저장 쓰기 후보를 먼저 떠 두고 다시 찾음, 사본 쓰기의 의존 패키지 열기 허용·닫기만 Fatal. ST4e5c: 18장이 미룬 시험 셋 — 구조 진입 hook(편집 World는 Actor 게임 hook을 부르지 않아 Component `OnRegister`) 안 선택 거부, [Spawn, Select] undo의 쓴 뒤 실패(Borrow는 적용 전 검사가 막아 실패 allocator로 만든다 — 명령 `Undo`·`Redo`가 쓴 뒤 실패를 Success로 돌려주던 빈틈을 Failed로 고침), 묶음 안 Actor 삭제 뒤 Component 삭제 실패 |
 | 14 | 2026-12-08 | ST4e4c 리뷰 반영(19.7절): 다시 열기는 연 항목을 모두 닫고 묶음 안 의존 순서로(사슬·이미 해석한 머리), `ForgetPackage`는 이어받은 항목을 지우지 않음, 표 항목 `pending`(고르지 않은 항목은 정상 종료 뒤에도 남음), 같은 사본 경로·제어 문자 거부, `Discard`가 남은 수를 돌려줌, 고아 사본이 남는 경우 명시, 표 모양 예의 사본 이름 |

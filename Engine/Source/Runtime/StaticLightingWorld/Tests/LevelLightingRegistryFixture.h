@@ -484,8 +484,9 @@ struct RegistryScene {
                 entry.lightmapCoordinateScaleBias = Vec4(0.5f, 0.5f, 0.25f, 0.0f);
                 entry.scaleVectors[2] = Vec4(LitNegativeScale, 1.0f, 1.0f, 1.0f);
                 entry.addVectors[2] = Vec4(LitTinyAdd, 0.5f, 0.5f, 0.0f);
-                entry.shadowChannelMask = 1;
-                if (!entry.irrelevantLights.TryPushBack(LitKey(0x99))) {
+                // 가리기만 한 물체의 항목에는 그림자 채널도 광원 목록도 없다(Ignis 9.6절).
+                entry.shadowChannelMask = spec.occluderOnly ? 0 : 1;
+                if (!spec.occluderOnly && !entry.irrelevantLights.TryPushBack(LitKey(0x99))) {
                     return false;
                 }
 

@@ -49,6 +49,10 @@ namespace RocksExportSelfTest
 	// 섹션 연결, 즉시 이벤트, 커브, 클립 참조, 빼는 설정 키를 보고 두 번 추출한 bytes가 같은지 본다.
 	void RunMontageExtraction(TArray<FString>& Errors);
 
+	// Blend Space 추출(23.3절): golden과 같은 내용의 1차원·2차원과 빈 조준 블렌드를 내보내 축 수·축 설정·표본(한 장의 시간,
+	// 클립 없는 표본, 쓰지 않는 축)·의존·빼는 설정 키를 보고 두 번 추출한 bytes가 같은지, 네 클래스가 범위 안인지 본다.
+	void RunBlendSpaceExtraction(TArray<FString>& Errors);
+
 	// 물리 재질 추출(19.1절): 엔진 기본 물리 재질을 내보내 클래스·1:1 설정 키·SurfaceType 이름·빈 data, 추출 전후 덤프가
 	// 같은지, UPhysicalMaterial 범위 안·UPhysicalMaterialMask 범위 밖 분류를 본다.
 	void RunPhysicalMaterialExtraction(TArray<FString>& Errors);
@@ -57,6 +61,11 @@ namespace RocksExportSelfTest
 	// 추출하고, body·constraint 수와 이름, 번호 순 쌍, 프로필 정본(DefaultProfile), 뺀 ProfileInstance, 쓸 수 없는 쌍의
 	// CollisionPairDropped, 추출 전후 덤프가 같은지, UPhysicsAsset 범위 안 분류를 본다.
 	void RunPhysicsAssetExtraction(TArray<FString>& Errors);
+
+	// 지형 grass 종류 추출(23.1절): 임시 grass 종류에 variety 둘(품질 수준 값, 재질 덮어쓰기의 빈 칸, LockXY)을 넣어
+	// 추출하고 이름과 값, 엔진 설정을 따르는 usesQualityLevels, 메시와 재질의 Hard 참조, 뺀 옛 필드, 추출 전후 덤프가
+	// 같은지, ULandscapeGrassType 범위 안 분류를 본다.
+	void RunGrassTypeExtraction(TArray<FString>& Errors);
 
 	// 머티리얼 추출(8.6절): 엔진 머티리얼(함수 호출·이름 있는 reroute·파라미터)·인스턴스 사슬·컬렉션 참조 머티리얼을
 	// 내보내 노드 수·이름·연결(입력과 출력 핀)을 UE 그래프와 대조하고, settings에 노드·핀이 펼쳐지지 않았는지, 함수·

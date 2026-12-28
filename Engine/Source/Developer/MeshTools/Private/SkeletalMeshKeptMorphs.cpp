@@ -48,7 +48,7 @@ Result<void> ReadPreviousLod(AssetImportContext& context, ObjectHandle output, N
     }
 
     const SkeletalLodBuildChoice choice = ChooseSkeletalLodBuild(mesh, index);
-    if (!choice.hasInput) {
+    if (!choice.hasInput || choice.reduceFrom != MeshNoIndex) {
         return Result<void>::Success();
     }
 

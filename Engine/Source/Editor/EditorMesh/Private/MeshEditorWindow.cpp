@@ -98,6 +98,10 @@ constexpr float SkeletalMeshEditorDetailsShare = StaticMeshEditorDetailsShare;
 constexpr float SkeletalMeshEditorTreeShare = 0.5f;
 // 펼친 빌드 묶음의 self-test 캡처다.
 constexpr StringView BuildSettingsCaptureName = "StaticMeshBuildSettings.ppm";
+// 펼친 축소 묶음과 Polyte Settings 범주의 self-test 캡처다.
+constexpr StringView ReductionSettingsCaptureName = "StaticMeshReductionSettings.ppm";
+constexpr StringView PolyteSettingsCaptureName = "StaticMeshPolyteSettings.ppm";
+constexpr StringView SkeletalReductionCaptureName = "SkeletalMeshReductionSettings.ppm";
 // 펼친 LOD Import 콤보와 LOD를 임포트한 뒤의 self-test 캡처다.
 constexpr StringView LodImportMenuCaptureName = "StaticMeshLodImportMenu.ppm";
 constexpr StringView LodImportedCaptureName = "StaticMeshLodImported.ppm";
@@ -163,6 +167,18 @@ MeshEditorTabs MeshEditorTabsOf(MeshEditorKind kind) noexcept {
     return {StaticMeshEditorViewportTab,     StaticMeshEditorDetailsTab,
             StaticMeshEditorPreviewSceneTab, StaticMeshEditorViewportText,
             StaticMeshEditorDetailsText,     StaticMeshEditorDetailsShare};
+}
+
+// 세부의 field 행을 보이게 하고 name으로 찍는다. 화면 밖의 행은 요소가 없으므로 그 행으로 스크롤한
+// 뒤 강조를 지운다.
+bool CaptureField(const PanelSelfCheckContext& context, InspectorView& view, StringView field,
+                  StringView name) noexcept {
+    const uint64 key = view.FindField(field).Key();
+    ui::PropertyGrid* grid = view.Grid();
+    return key != 0 && grid != nullptr && grid->HighlightItem(key).IsOk() &&
+           context.drawFrames.Execute() && grid->HighlightItem(0).IsOk() &&
+           context.drawFrames.Execute() &&
+           (!context.capture.IsBound() || context.capture.Execute(name));
 }
 
 // element의 조상에 ancestor가 있는지 본다(탭 내용이 독 영역에 붙었는지).
@@ -344,14 +360,17 @@ Result<void> MeshEditorWindow::Build(const MeshEditorWindowArgs& args) noexcept 
         return Result<void>::Failure(layout.Error());
     }
 
-    if (auto started = layout.Value()->Start({.kind = args.kind,
-                                              .document = editor.details.document,
-                                              .commands = editor.details.commands,
-                                              .mesh = editor.details.object,
-                                              .reductionAvailable = IsMeshReductionAvailable(),
-                                              .lodImport = lodImport.Value().Get(),
-                                              .window = editor.window,
-                                              .preview = &previewState_});
+    if (auto started =
+            layout.Value()->Start({.kind = args.kind,
+                                   .document = editor.details.document,
+                                   .commands = editor.details.commands,
+                                   .mesh = editor.details.object,
+                                   .reductionAvailable = args.kind == MeshEditorKind::Skeletal
+                                                             ? IsSkeletalMeshReductionAvailable()
+                                                             : IsStaticMeshReductionAvailable(),
+                                   .lodImport = lodImport.Value().Get(),
+                                   .window = editor.window,
+                                   .preview = &previewState_});
         !started) {
         return started;
     }
@@ -454,11 +473,59 @@ Result<void> MeshEditorWindow::BuildViewport(const MeshEditorWindowArgs& args) n
             [bounds = sectionBounds_.Get()](MeshSectionRef section) noexcept {
                 return bounds->Find(section);
             }));
+    } else {
+        layout_->SetBuiltLodsCurrent(MakeBuiltLodsCurrent(*args.editor));
+        preview.Value()->SetStaticMeshShown(
+            MeshPreview::StaticMeshShown::CreateRaw(this, &MeshEditorWindow::OnStaticMeshShown));
     }
 
     preview_ = Move(preview.Value());
     viewport_ = SharedPtr<ui::Element>(preview_->Viewport());
     return Result<void>::Success();
+}
+
+Delegate<bool()> MeshEditorWindow::MakeBuiltLodsCurrent(const AssetEditorArgs& editor) noexcept {
+    const AssetDocument* const asset = editor.details.document->AsAssetDocument();
+    if (asset == nullptr || editor.details.assets == nullptr) {
+        return {};
+    }
+
+    return Delegate<bool()>::CreateLambda([edits = editor.appliedEdits,
+                                           assets = editor.details.assets,
+                                           id = asset->GetAssetId()]() noexcept {
+        const AssetShownState shown =
+            edits != nullptr ? edits->ShownState(id) : AssetShownState::SavedOnly;
+        if (shown != AssetShownState::SavedOnly) {
+            return shown == AssetShownState::Current;
+        }
+
+        // 화면이 저장된 파일이다. 저장하지 않은 변경이 있으면 다른 메시의 크기다.
+        const EditorPackageInfo* const package = assets->Packages().Find(id);
+        return package != nullptr && !package->dirty;
+    });
+}
+
+void MeshEditorWindow::OnStaticMeshShown(const PreviewStaticMesh& mesh) noexcept {
+    if (!layout_) {
+        return;
+    }
+
+    Array<MeshDetailsLayout::BuiltLod> built(allocator_);
+    for (const StaticMeshRenderLod& lod : mesh.value.renderData.lods) {
+        MeshDetailsLayout::BuiltLod one{.vertices = lod.vertexCount, .screenSize = lod.screenSize};
+        for (const MeshRenderSection& section : lod.sections) {
+            one.triangles += section.triangleCount;
+        }
+
+        if (auto added = built.TryPushBack(one); !added) {
+            Log::Warning(LogEditorMesh, "The LOD sizes could not be shown ({Error})",
+                         ErrorCodeName(added.Error()));
+            built.Clear();
+            break;
+        }
+    }
+
+    layout_->SetBuiltLods(built.View());
 }
 
 Result<void> MeshEditorWindow::BuildDocks(const MeshEditorWindowArgs& args) noexcept {
@@ -752,6 +819,19 @@ Result<void> MeshEditorWindow::RegisterSkeleton(const MeshEditorWindowArgs& args
     }
 
     const AssetEditorArgs& editor = *args.editor;
+    NamePool* const names = editor.details.document->History().Registry().Names();
+    if (names == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    auto source = SharedPtr<PreviewSkeletonReader>::TryMake(allocator_, *preview_, *names);
+    if (!source) {
+        return Result<void>::Failure(source.Error());
+    }
+
+    // 칠하기는 기준 자세의 천을 보인다.
+    auto paused = Delegate<bool()>::CreateLambda(
+        [this]() noexcept { return paintTool_ && paintTool_->BlocksPicking(); });
     EditorAssetSession* const assets = editor.details.assets;
     if (auto started =
             made.Value()->Start({.document = editor.details.document,
@@ -761,7 +841,10 @@ Result<void> MeshEditorWindow::RegisterSkeleton(const MeshEditorWindowArgs& args
                                  .services = args.settingsServices,
                                  .packages = assets != nullptr ? &assets->Packages() : nullptr,
                                  .commands = args.commands,
+                                 .editCommands = editor.details.commands,
                                  .window = editor.window,
+                                 .poseSource = SharedPtr<SkeletonPoseSource>(source.Value()),
+                                 .posePaused = Move(paused),
                                  .curves = curves_->State(),
                                  .curveEdits = curves_->Edits()});
         !started) {
@@ -776,6 +859,10 @@ Result<void> MeshEditorWindow::RegisterSkeleton(const MeshEditorWindowArgs& args
                 morphs_->ShowMesh(mesh);
             }
         }));
+    preview_->SetBonePose(
+        MeshPreview::BonePose::CreateRaw(skeleton_.Get(), &MeshSkeletonTools::WritePose));
+    preview_->SetSkeletalPoseShown(
+        MeshPreview::SkeletalPoseShown::CreateRaw(skeleton_.Get(), &MeshSkeletonTools::ShowPose));
     if (auto registered = RegisterLazyTab(
             allocator_, area, editor.details.shaper, SkeletalMeshEditorSkeletonTreeTab,
             SkeletalMeshEditorSkeletonTreeText, panel_icons::SkeletonTree, skeleton_->Tab());
@@ -895,6 +982,7 @@ Result<void> MeshEditorWindow::StartSkeletalView(const MeshEditorWindowArgs& arg
                                  .state = skeleton_->State(),
                                  .editing = skeleton_->Editing(),
                                  .options = skeleton_->Options(),
+                                 .bones = skeleton_->BonePose(),
                                  .source = UniquePtr<SkeletonPoseSource>(Move(source.Value())),
                                  .preview = &previewState_,
                                  .paint = paintTool_.Get(),
@@ -1169,6 +1257,9 @@ bool MeshEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexcept 
         MeshEditorSelfExpect(CheckSkeletalMeshView(*this, context),
                              "the viewport shows the bones of the mesh", passed);
         MeshEditorSelfExpect(document_ != nullptr &&
+                                 CheckSkeletonBonePose(*this, document_->History(), context),
+                             "the preview shows the pose of a bone", passed);
+        MeshEditorSelfExpect(document_ != nullptr &&
                                  CheckSkeletonSocket(*this, document_->History(), context),
                              "the socket has a gizmo and details", passed);
         MeshEditorSelfExpect(document_ != nullptr &&
@@ -1194,6 +1285,7 @@ bool MeshEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexcept 
                                                     .mesh = mesh_},
                                                    context),
                              "the morph target previewer shows the morph targets", passed);
+        passed = SelfCheckSkeletalLods(context) && passed;
         MeshEditorSelfExpect(curves_ && skeleton_ && document_ != nullptr &&
                                  CheckCurveInfos({.docks = *docks_,
                                                   .tools = *curves_,
@@ -1226,7 +1318,15 @@ bool MeshEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexcept 
 
 bool MeshEditorWindow::SelfCheckPreview(const PanelSelfCheckContext& context) noexcept {
     bool passed = true;
-    if (!MeshEditorSelfExpect(preview_->SelfCheck(context), "the preview shows the mesh", passed) ||
+    const bool shows = preview_->SelfCheck(context);
+    if (kind_ == MeshEditorKind::Static) {
+        const auto* const built = layout_ ? layout_->FindBuiltLod(0) : nullptr;
+        MeshEditorSelfExpect(built != nullptr && built->triangles > 0 && built->vertices > 0,
+                             "the details know the triangles and vertices of the drawn mesh",
+                             passed);
+    }
+
+    if (!MeshEditorSelfExpect(shows, "the preview shows the mesh", passed) ||
         !context.drawFrames.IsBound() || !context.capture.IsBound()) {
         return passed;
     }
@@ -1391,6 +1491,7 @@ bool MeshEditorWindow::SelfCheckBuildSettings(const PanelSelfCheckContext& conte
                              "the build settings capture is written", passed);
     }
 
+    passed = SelfCheckStagedSettings(context, *view) && passed;
     const MeshBuildSettings* build = layout_->FindBuild(0);
     if (MeshEditorSelfExpect(build != nullptr, "LOD 0 has build settings", passed)) {
         MeshBuildSettings next = *build;
@@ -1399,6 +1500,92 @@ bool MeshEditorWindow::SelfCheckBuildSettings(const PanelSelfCheckContext& conte
                              "a changed build setting waits for Apply Changes", passed);
     }
 
+    return passed;
+}
+
+bool MeshEditorWindow::SelfCheckStagedSettings(const PanelSelfCheckContext& context,
+                                               InspectorView& view) noexcept {
+    bool passed = true;
+    if (!MeshEditorSelfExpect(view.Grid() != nullptr && layout_->FindPolyte() != nullptr,
+                              "the mesh has Polyte settings", passed)) {
+        return false;
+    }
+
+    ui::PropertyGrid& grid = *view.Grid();
+    const uint64 group = view.FindField("StaticMesh/LOD0/ReductionSettings").Key();
+    MeshEditorSelfExpect(
+        group != 0 && grid.SetExpanded(group, true).IsOk() && context.drawFrames.Execute() &&
+            CaptureField(context, view, "StaticMesh/LOD0/ReductionSettings/ApplyChanges",
+                         ReductionSettingsCaptureName),
+        "LOD 0 shows its reduction settings", passed);
+
+    const VirtualGeometrySettings stored = *layout_->FindPolyte();
+    VirtualGeometrySettings next = stored;
+    next.enabled = true;
+    next.shapePreservation = VirtualGeometryShapePreservation::Voxelize;
+    // 위로 스크롤하면 그 행이 맨 위에 온다. 첫 행이어야 범주 전체가 보인다.
+    MeshEditorSelfExpect(layout_->StagePolyte(next) && context.drawFrames.Execute() &&
+                             CaptureField(context, view, "StaticMesh/Polyte Settings/enabled",
+                                          PolyteSettingsCaptureName),
+                         "the Polyte settings are shown", passed);
+    MeshEditorSelfExpect(layout_->StagePolyte(stored) && !layout_->IsPolyteStaged() &&
+                             context.drawFrames.Execute(),
+                         "the Polyte settings return to the stored values", passed);
+    return passed;
+}
+
+bool MeshEditorWindow::SelfCheckSkeletalLods(const PanelSelfCheckContext& context) noexcept {
+    bool passed = true;
+    auto* view = ui::ElementCast<InspectorView>(details_.element.Get());
+    if (!MeshEditorSelfExpect(document_ != nullptr && layout_ && view != nullptr &&
+                                  context.drawFrames.IsBound() &&
+                                  docks_->ActivateTab(MeshEditorTabsOf(kind_).details).IsOk(),
+                              "the LOD check has the details view", passed)) {
+        return false;
+    }
+
+    // 새 메시는 비어 있다. LOD 1까지 빈 원본을 더하고 끝나면 되돌린다.
+    TransactionHistory& history = document_->History();
+    const usize records = history.UndoCount();
+    bool added = true;
+    for (uint32 lod = layout_->LodCount(); added && lod < 2; ++lod) {
+        added = layout_->AddSourceLod() && context.drawFrames.Execute();
+    }
+
+    if (!MeshEditorSelfExpect(added && layout_->LodCount() > 1,
+                              "the skeletal mesh details show the LODs", passed)) {
+        return false;
+    }
+
+    layout_->SelectLod(1);
+    const uint64 group = context.drawFrames.Execute()
+                             ? view->FindField("SkeletalMesh/LOD1/ReductionSettings").Key()
+                             : 0;
+    MeshEditorSelfExpect(group != 0 && view->Grid() != nullptr &&
+                             view->Grid()->SetExpanded(group, true).IsOk() &&
+                             context.drawFrames.Execute() &&
+                             CaptureField(context, *view, "SkeletalMesh/LOD1/LODButtons",
+                                          SkeletalReductionCaptureName),
+                         "LOD 1 shows its reduction settings and its buttons", passed);
+    const SkeletalMeshReductionSettings* now = layout_->FindSkeletalReduction(1);
+    if (MeshEditorSelfExpect(now != nullptr, "LOD 1 has reduction settings", passed)) {
+        const SkeletalMeshReductionSettings stored = *now;
+        SkeletalMeshReductionSettings next = stored;
+        next.lockEdges = !next.lockEdges;
+        MeshEditorSelfExpect(layout_->StageSkeletalReduction(1, next) && HasUnapplied(),
+                             "a changed reduction setting waits for Apply Changes", passed);
+        MeshEditorSelfExpect(layout_->StageSkeletalReduction(1, stored) && !HasUnapplied(),
+                             "the reduction settings return to the stored values", passed);
+    }
+
+    layout_->SelectLod(MeshDetailsLayout::AutoLod);
+    bool undone = true;
+    while (undone && history.UndoCount() > records) {
+        undone = history.Undo().IsOk();
+    }
+
+    MeshEditorSelfExpect(undone && context.drawFrames.Execute(), "the added LODs are undone",
+                         passed);
     return passed;
 }
 
@@ -1431,6 +1618,8 @@ void MeshEditorWindow::Release() noexcept {
 
     if (const UniquePtr<MeshSkeletonTools> skeleton = Move(skeleton_)) {
         preview_->SetSkinnedLodShown({});
+        preview_->SetBonePose({});
+        preview_->SetSkeletalPoseShown({});
         skeleton->Release();
     }
 
@@ -1475,6 +1664,7 @@ void MeshEditorWindow::Release() noexcept {
 
     if (preview_) {
         preview_->Release();
+        preview_->SetStaticMeshShown({});
         preview_->SetSectionBounds({});
     }
 

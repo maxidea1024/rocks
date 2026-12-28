@@ -131,6 +131,10 @@ public:
     // 컴포넌트 위치 상자(extent 1, 반지름 1)와 합친다. 사본이 없으면 위치의 점(과 그 합치기)이다.
     ComponentBounds CalcBounds(const Transform& world) const noexcept override;
 
+    // 자기나 leader의 메시 정보가 없으면 그 메시의 지역 bounds를 source에 묻는다.
+    bool TryBoundsFromAssets(const Transform& world, ComponentAssetBoundsSource& source,
+                             ComponentBounds& bounds) const noexcept override;
+
     // --- pose(38.6절) ---
 
     // 본 수(가상 본 포함)다. 사본이 없으면 0이다(UE GetNumBones).
@@ -194,6 +198,26 @@ public:
     // 렌더가 화면 크기로 고른 LOD다(RS12 — UE MeshObject MinDesiredLODLevel). 음수면 값 없음이다.
     void SetDesiredLodFromRender(int32 lod) noexcept {
         desiredLodFromRender_ = lod < 0 ? NoRenderLod : lod;
+    }
+
+    int32 DesiredLodFromRender() const noexcept {
+        return desiredLodFromRender_;
+    }
+
+    // SetDesiredLodFromRender(desired) 뒤의 UpdateLodStatus가 고를 LOD다. 렌더 장면이 그 LOD를 먼저
+    // 올린다(30.9.4절). 바꾸지 않는다.
+    int32 LodForDesired(int32 desired) const noexcept {
+        return ChooseLod(desired < 0 ? NoRenderLod : desired, NoLeaderLod);
+    }
+
+    // leader가 leaderLod로 바꾸면 이 follower가 고를 LOD다.
+    int32 LodForLeader(int32 leaderLod) const noexcept {
+        return ChooseLod(desiredLodFromRender_, leaderLod);
+    }
+
+    // LOD를 스스로 고르지 않고 leader를 따르는 follower인지다.
+    bool FollowsLeaderLod() const noexcept {
+        return !leader_.IsNull() && !ignoreLeaderPoseComponentLod_;
     }
 
     // LodSync 자리(UE ILODSyncInterface — CM7g): 렌더 값 + bias, 값이 없거나 사본이 없으면 −1.
@@ -640,6 +664,8 @@ protected:
     // 사본의 확장 bounds × boundsScale이다. 사본이 없거나 includeComponentLocationIntoBounds면
     // 거짓(CalcBounds가 계산한다).
     bool TryLocalBounds(ComponentBounds& local) const noexcept override;
+    bool TryLocalBoundsFromAssets(ComponentAssetBoundsSource& source,
+                                  ComponentBounds& local) const noexcept override;
 
     // skinnedAsset 참조가 다른 값으로 바뀐 뒤(SetSkinnedAsset — 옛 사본을 놓고 새 요청 뒤) 부른다.
     // 파생이 메시에 딸린 실행 상태를 비운다(SkeletalMeshComponent morph override·단일 노드 재시작 —
@@ -676,6 +702,11 @@ protected:
     // leader pose를 걸거나 뗀 뒤 부른다(뗀 때는 자기 참조 pose로 돌아간 뒤). 파생이 자기 pose
     // 상태를 다시 잡는다(PoseableMeshComponent local — UE AllocateTransformData). 기본은 무동작.
     virtual void OnLeaderPoseChanged() noexcept {
+    }
+
+    // SetLeaderPoseComponent가 할 일을 다 마친 뒤 부른다. OnLeaderPoseChanged와 달리 게임 코드를
+    // 불러도 된다. 처리기가 leader를 다시 바꾸거나 등록을 해제해도 그 상태가 남는다. 기본은 무동작.
+    virtual void OnLeaderPoseSettled() noexcept {
     }
 
     // 참이면 Tick이 pose 평가 뒤 skinning을 하지 않고 대기로 둔다(UE PostAnimEvaluation이 물리
@@ -722,6 +753,25 @@ protected:
     // physics asset에 묶은 요청을 맞춘다(SkeletalMeshComponent body override — PhysicsModule
     // 9.9.12절 PH9e13b). 기본은 무동작.
     virtual void OnPhysicsAssetChanged() noexcept {
+    }
+
+    // 이 컴포넌트가 leader의 pose에서 더 필요로 하는 본을 leader의 본 번호로 bones에 더한다(UE
+    // GetAdditionalRequiredBonesForLeader). leader의 LOD에서 뺀 본도 이 목록에 있으면 leader가
+    // 계산한다(Docs/Design/MeshAnimationAssets 6.8.6절). leader에 붙어 LOD와 본 표를 맞춘 뒤
+    // 부른다. 겹치거나 순서가 없어도 된다. 기본은 더하지 않는다. 오류: 할당 실패(더하다 만
+    // bones는 버린다).
+    virtual Result<void> AppendRequiredBonesForLeader(Array<uint16>& bones) const noexcept {
+        (void)bones;
+        return Result<void>::Success();
+    }
+
+    // 이 컴포넌트를 따르는 모든 컴포넌트가 필요로 하는 본을 더한다. 오류: 할당 실패.
+    Result<void> AppendFollowerRequiredBones(Array<uint16>& bones) const noexcept;
+
+    // AppendFollowerRequiredBones의 결과가 달라질 수 있을 때마다 늘어나는 번호다(follower가
+    // 붙거나 떨어지거나 메시나 LOD를 바꿀 때).
+    uint32 FollowerRevision() const noexcept {
+        return followerRevision_;
     }
 
     // GetPhysicsAsset과 같은 사본의 공유 포인터다(바뀜 대조와 수명 — 9.9.12절 PH9e13b).
@@ -792,6 +842,8 @@ private:
     // UE UpdateLODStatus_Internal이다: follower는 leader가 부를 때(requestedByLeader)만 고르고,
     // 고른 뒤 follower마다 그 값으로 다시 고르게 한다(결과를 OR).
     bool UpdateLodStatusInternal(int32 leaderLod, bool requestedByLeader) noexcept;
+    // 우선순위(38.7절)로 고른 LOD다. 바꾸지 않는다.
+    int32 ChooseLod(int32 desiredFromRender, int32 leaderLod) const noexcept;
 
     // leader pose 도우미(SkinnedMeshLeaderPose.cpp)다.
     // 가장 위 leader를 찾는다. 오류: 자기 자신·고리·skinned 메시가 아님(InvalidArgument).
@@ -803,7 +855,8 @@ private:
     void ApplyLeaderChange() noexcept;
     // leader로 본 표를 다시 만들고 pose·LOD를 따른다.
     void SyncWithLeader(const SkinnedMeshComponent& leader) noexcept;
-    // leader_를 빌려 SyncWithLeader를 부른다. leader가 사라졌으면 끊고(Warning) 거짓이다.
+    // leader_를 빌려 SyncWithLeader를 부르고 leader의 followerRevision_을 올린다. leader가
+    // 사라졌으면 끊고(Warning) 거짓이다.
     bool SyncWithLeaderHandle() noexcept;
     // leader 바뀜 뒤 물리 상태를 다시 만든다(실패는 Warning — UE RecreatePhysicsState).
     void RecreateLeaderPhysics() noexcept;
@@ -821,7 +874,21 @@ private:
     // 해제 때 양쪽 연결을 모두 놓는다(follower는 참조 pose로).
     void ReleaseLeaderLinks() noexcept;
     // follower의 leader bounds 갈래(UE CalcMeshBound — 38.8절)면 out에 쓰고 참이다(boundsScale 전).
-    bool TryLeaderBounds(const Transform& world, ComponentBounds& out) const noexcept;
+    // source는 메시 정보가 없는 쪽의 bounds를 물을 곳이다(null이면 묻지 않는다).
+    bool TryLeaderBounds(const Transform& world, ComponentAssetBoundsSource* source,
+                         ComponentBounds& out) const noexcept;
+    // CalcBounds의 본문이다. source는 TryLeaderBounds와 같다.
+    ComponentBounds CalcSkinnedBounds(const Transform& world,
+                                      ComponentAssetBoundsSource* source) const noexcept;
+    // 메시의 지역 bounds를 out에 쓰고 참이다. 메시 정보가 있으면 그 값, 없으면 source의 값이다.
+    bool FindMeshBounds(ComponentAssetBoundsSource* source, ComponentBounds& out) const noexcept;
+    // 메시 bounds 하나를 지역 bounds로 쓰는지다. leader를 따르거나 위치 상자를 합치면 CalcBounds가
+    // 월드에서 계산한다.
+    bool UsesLocalMeshBounds() const noexcept;
+    // 크기에 boundsScale을 곱한 값이다.
+    ComponentBounds ScaledMeshBounds(const ComponentBounds& mesh) const noexcept;
+    // 메시를 골랐는데 메시 정보가 아직 없는지다.
+    bool WaitsForMesh() const noexcept;
 
     ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnSkinnedAssetAssigned", Name = "skinnedAsset", Edit,
                    Category = "Mesh")
@@ -1009,6 +1076,7 @@ private:
     // 숨김을 옮긴 보이기 상태(메시 본 수), follower pose Tick 여부, follower 숨김 Warning 표지다.
     ROCKS_NATIVE() ObjectHandle leader_;
     ROCKS_NATIVE() Array<ObjectHandle> followers_;
+    ROCKS_NATIVE() uint32 followerRevision_ = 0;
     ROCKS_NATIVE() Array<int32> leaderBoneMap_;
     ROCKS_NATIVE() Array<BoneVisibility> followerVisibility_;
     ROCKS_NATIVE() bool followerShouldTickPose_ = false;

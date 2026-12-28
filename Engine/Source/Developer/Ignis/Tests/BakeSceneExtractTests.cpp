@@ -2553,6 +2553,28 @@ TEST(BakeSceneExtract_IsmOccluders) {
     CHECK(result.scene.origin.x > baseline.scene.origin.x);
 }
 
+// 저장하지 않는 Actor(지형의 grass)는 인스턴스에도 원점에도 진단에도 들지 않는다.
+TEST(BakeSceneExtract_SkipsTransientActors) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    REQUIRE(fixture.Build());
+    BakeExtractResult baseline;
+    REQUIRE(fixture.Extract(baseline).IsOk());
+
+    Transform instances[IsmInstanceCount];
+    IsmTransforms(instances);
+    const ObjectHandle grass =
+        fixture.SpawnIsm(fixture.scene.level, IsmLocation, IsmSpan(instances),
+                         ComponentMobility::Static, Vec3d::One(), {}, true);
+    REQUIRE(!grass.IsNull());
+    BakeExtractResult result;
+    REQUIRE(fixture.Extract(result).IsOk());
+    CHECK(result.status == BakeExtractStatus::Ok);
+    CHECK(result.scene.instances.Size() == CornellInstances);
+    CHECK(result.scene.origin == baseline.scene.origin);
+    CHECK(result.diagnostics.Size() == baseline.diagnostics.Size());
+}
+
 // 14.8.7절 IG3e1: 행렬식은 인스턴스 world 행렬로 정한다(컴포넌트 −1 × 인스턴스 −1은 거울 아님),
 // 비균일 scale 컴포넌트 아래 회전 인스턴스는 곱 → Gram-Schmidt 값이고, 컴포넌트 플래그가
 // 인스턴스로 옮겨지며, 여러 LOD 메시의 ISM도 인스턴스마다 LOD 0 하나다.

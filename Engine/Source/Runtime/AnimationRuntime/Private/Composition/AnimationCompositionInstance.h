@@ -17,6 +17,7 @@
 #include <AnimationRuntime/Composition/AnimationCompositionRootMotionScope.h>
 #include <AnimationRuntime/Composition/AnimationCompositionStart.h>
 #include <AnimationRuntime/Composition/AnimationCompositionStretch.h>
+#include <AnimationRuntime/Composition/AnimationCompositionSyncSource.h>
 #include <AnimationRuntime/Composition/AnimationCompositionTimeline.h>
 #include <AnimationRuntime/Composition/AnimationCompositionWeightSpan.h>
 #include <AnimationRuntime/Composition/AnimationSlotPlayback.h>
@@ -104,6 +105,8 @@ public:
     float WeightAt(double time) const noexcept;
     // 재생이 slot의 평가에 넘기는 값 가운데 가중과 블렌드다.
     void WriteBlend(double now, AnimationSlotPlayback& out) const noexcept;
+    // WriteBlend가 넘긴 단계의 커브를 out 뒤에 덧붙인다. 오류: 할당 실패.
+    Result<void> ShareBlendCurves(Array<SharedPtr<const TangentCurve>>& out) const noexcept;
     AnimationCompositionPosition Position() const noexcept;
     // 위치가 지금 섹션의 끝과 같은지다(7.1절 atSectionEnd).
     bool IsAtSectionEnd(const AnimationCompositionPosition& position) const noexcept;
@@ -157,8 +160,25 @@ public:
     // 처리 목록에서 이벤트 하나를 꺼낸다. 없으면 거짓이다.
     bool PopEvent(AnimationCompositionEvent& out) noexcept;
 
+    // 앞 프레임에 지나간 범위를 버린다. 프레임을 시작하지 못해도 다시 쓰이지 않게 한다.
+    void ForgetSyncRanges() noexcept {
+        syncRanges_.Clear();
+    }
+
+    // 이 재생이 이번 프레임에 동기 그룹을 이끌 수 있으면 그 자료다. now는 이 재생이 와 있는
+    // 시각이다.
+    Optional<AnimationCompositionSyncSource> SyncSource(double now) const noexcept;
+
     // 이번 프레임에 낸 움직임이다. 위치가 움직이지 않았으면 비어 있다.
     Optional<Transform3f> RootMotion() const noexcept;
+
+    // 이번 프레임에 움직임을 낸 범위를 지나간 순서로 준다. 다음 BeginFrame까지 유효하다.
+    Span<const AnimationCompositionRange> MotionRanges() const noexcept {
+        return motionRanges_.View();
+    }
+
+    // 이번 프레임의 움직임을 버리고 남은 시간에도 내지 않는다. error로 범위를 담지 못했다고 알린다.
+    void DropRootMotion(ErrorCode error) noexcept;
 
 private:
     // 한 위치에서 일어나는 일의 차례다. 시간을 그 위치에서 나눠도 차례가 같다.
@@ -331,6 +351,8 @@ private:
     double lastEnteredAt_ = 0.0;
     float playRate_ = 1.0f;
     bool paused_ = false;
+    // 끝에서 스스로 블렌드 아웃하는지다(재생할 때 덮어쓴 값, 없으면 에셋 값).
+    bool autoBlendOut_ = true;
     // 시작점의 섹션에 들어온 것을 아직 알리지 않았다.
     bool entryPending_ = false;
 
@@ -351,6 +373,8 @@ private:
 
     AnimationCompositionRootMotionScope scope_ = AnimationCompositionRootMotionScope::None;
     RootMotionAccumulator rootMotion_;
+    // 범위를 담지 못해 이번 프레임의 움직임을 버렸다.
+    bool motionDropped_ = false;
     // 이번 프레임에 지나온 가중 가운데 가장 큰 값이다. 이벤트를 거를 때 쓴다(8.1절).
     float peakWeight_ = 0.0f;
     uint32 frameRanges_ = 0;
@@ -376,6 +400,10 @@ private:
     uint64 nextImmediateInstance_ = 1;
 
     Array<AnimationCompositionRange> ranges_;
+    // 이번 프레임에 지나간 범위 모두다. 동기 마커가 있을 때만 모은다.
+    Array<AnimationCompositionRange> syncRanges_;
+    // 이번 프레임에 rootMotion_에 넣은 범위다(8.6절).
+    Array<AnimationCompositionRange> motionRanges_;
     Array<AnimationCompositionEventHit> found_;
     // 이번 프레임에 지나간 일반 이벤트다.
     Array<AnimationCompositionEventHit> hits_;

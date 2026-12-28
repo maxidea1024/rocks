@@ -23,6 +23,9 @@
 #include <WorldIntegration/Components/VisibilityBasedPoseTick.generated.h>
 
 #include "SkeletalMeshAnimationCompositions.h"
+#include "SkeletalMeshBlendPlayback.h"
+#include "SkeletalMeshPostProcess.h"
+#include "SkeletalMeshPreviewBase.h"
 #include "SkeletalMeshPreviewPose.h"
 
 namespace rocks {
@@ -31,28 +34,36 @@ namespace {
 
 constexpr LogCategory LogSkeletalMeshClipPlayback{"WorldIntegration.SkeletalMeshClipPlayback"};
 
-// UE FAnimationRuntime::AdvanceTime(AnimationRuntime.cpp:1562): 범위를 벗어나면 loop는 길이로
-// 감고(음수는 길이를 더한다, 길이 0이면 0), 아니면 [0, 길이]로 자른다.
-float AdvanceClipTime(bool looping, float move, float time, float length) noexcept {
-    float next = time + move;
-    if (next < 0.0f || next > length) {
-        if (looping) {
-            if (length != 0.0f) {
-                next = math::Fmod(next, length);
-                if (next < 0.0f) {
-                    next += length;
-                }
-            } else {
-                next = 0.0f;
+// 메시 본 하나를 bones에 더한다. leaderBones가 있으면 leader의 본 번호로 바꾸고, 짝이 없으면
+// 건너뛴다. 오류: 할당 실패.
+Result<void> AppendRequiredBone(int32 bone, const Span<const int32>* leaderBones,
+                                Array<uint16>& bones) noexcept {
+    if (bone >= 0 && leaderBones != nullptr) {
+        const usize index = static_cast<usize>(bone);
+        bone = index < leaderBones->Size() ? (*leaderBones)[index] : -1;
+    }
+
+    return bone < 0 ? Result<void>::Success() : bones.TryPushBack(static_cast<uint16>(bone));
+}
+
+// 이 LOD의 섹션이 쓰는 천의 충돌체 본을 더한다. 오류: 할당 실패.
+Result<void> AppendClothCollisionBones(const SkinnedMeshShared& mesh, int32 lod,
+                                       const Span<const int32>* leaderBones,
+                                       Array<uint16>& bones) noexcept {
+    for (const auto& data : mesh.lods[static_cast<usize>(lod)].clothDataIndices) {
+        if (static_cast<usize>(data) >= mesh.cloth.Size()) {
+            continue;
+        }
+
+        for (const int32 bone : mesh.cloth[static_cast<usize>(data)].collision.usedBones) {
+            if (auto appended = AppendRequiredBone(bone, leaderBones, bones); !appended) {
+                return appended;
             }
-        } else {
-            next = math::Clamp(next, 0.0f, length);
         }
     }
 
-    return next;
+    return Result<void>::Success();
 }
-
 } // namespace
 
 bool SkeletalMeshComponent::CanUseSingleNodeApi(const char* api) const noexcept {
@@ -102,8 +113,7 @@ SkeletalMeshComponent::SetAnimation(const SoftObjectRef<AnimationAsset>& clip) n
         // 옛 요청·사본·binding을 놓고 새 클립을 요청한다(로드 전 pose는 참조 pose). 지금 보이는
         // pose와 커브는 다음 평가가 바꾼다. 관성 블렌드가 거기에서 잇는다.
         ReleaseClipLoad();
-        loadedClip_.Reset();
-        hasClipBinding_ = false;
+        ReleaseLoadedAnimation();
         RequestClipLoad();
     }
 
@@ -112,6 +122,10 @@ SkeletalMeshComponent::SetAnimation(const SoftObjectRef<AnimationAsset>& clip) n
     clipPlayRate_ = 1.0f;
     clipLooping_ = false;
     clipPlaying_ = false;
+    // 블렌드는 같은 에셋을 다시 넣어도 입력과 완화를 처음부터 한다.
+    blendInput_ = Vec2();
+    ResetBlendClock();
+    RestartBlend();
     return Result<void>::Success();
 }
 
@@ -170,10 +184,16 @@ Result<void> SkeletalMeshComponent::SetPosition(float seconds, bool fireEvents) 
     const float previous = clipTime_;
     clipTime_ = seconds;
     ClampClipTime();
+    Span<const AnimationBlendSamplePlayback> samples;
+    if (LoadedAnimationBlend() != nullptr) {
+        blendPlayback_->SetPosition(clipTime_);
+        samples = blendPlayback_->Samples();
+    }
+
     // UE SetPositionWithPreviousTime(AnimSingleNodeInstance.cpp:373–391): 이전 → 새 위치 구간만
     // (loop 없이) 담아 바로 낸다. suppressNotifyEventDispatch·일시정지와 상관없다.
     if (fireEvents) {
-        DispatchClipEvents(previous, clipTime_ - previous, false);
+        DispatchClipEvents({previous, clipTime_, 0}, samples);
     }
 
     return Result<void>::Success();
@@ -225,10 +245,12 @@ Result<void> SkeletalMeshComponent::OverrideAnimationData(const SoftObjectRef<An
         return set;
     }
 
-    StoreOnly(startValuesWait_, &SkeletalMeshComponent::AssignInitialLooping, looping);
-    StoreOnly(startValuesWait_, &SkeletalMeshComponent::AssignInitialPlaying, playing);
-    StoreOnly(initialPositionWaits_, &SkeletalMeshComponent::AssignInitialPosition, position);
-    StoreOnly(startValuesWait_, &SkeletalMeshComponent::AssignInitialPlayRate, rate);
+    StoreOnly(&SkeletalMeshComponent::AssignInitialLooping, looping);
+    StoreOnly(&SkeletalMeshComponent::AssignInitialPlaying, playing);
+    StoreOnly(&SkeletalMeshComponent::AssignInitialPosition, position);
+    StoreOnly(&SkeletalMeshComponent::AssignInitialPlayRate, rate);
+    // UE SetAnimationAsset은 입력을 0으로 되돌린다. 앞 에셋의 입력으로 시작하지 않게 한다.
+    StoreOnly(&SkeletalMeshComponent::AssignInitialBlendInput, Vec2());
     // UE: SetAnimationMode(AnimationSingleNode) 뒤 TickAnimation(0)·RefreshBoneTransforms.
     SetAnimationMode(rocks::AnimationMode::AnimationSingleNode);
     RefreshBoneTransforms();
@@ -236,7 +258,8 @@ Result<void> SkeletalMeshComponent::OverrideAnimationData(const SoftObjectRef<An
 }
 
 void SkeletalMeshComponent::RefreshBoneTransforms() noexcept {
-    if (singleNodeActive_ && LeaderPoseComponent().IsNull()) {
+    if ((singleNodeActive_ || IsAnimationGraphPlaying() || RunsPostProcess()) &&
+        LeaderPoseComponent().IsNull()) {
         EvaluateAnimationPose();
         RefreshMorphTargets();
     }
@@ -244,32 +267,47 @@ void SkeletalMeshComponent::RefreshBoneTransforms() noexcept {
 
 void SkeletalMeshComponent::ClampClipTime() noexcept {
     // UE SetPositionWithPreviousTime: [0, 길이]. 사본이 없으면 붙을 때 자른다.
-    if (loadedClip_) {
-        clipTime_ = math::Clamp(clipTime_, 0.0f, loadedClip_->playLength);
+    if (const Optional<float> length = AnimationLength(); length) {
+        clipTime_ = math::Clamp(clipTime_, 0.0f, *length);
     }
 }
 
-float SkeletalMeshComponent::AdvanceClip(float deltaSeconds) noexcept {
-    // 클립 사본이 없으면 진행하지 않는다(UE CurrentAsset 없음).
-    if (!loadedClip_) {
-        return 0.0f;
-    }
-
+ClipTravel SkeletalMeshComponent::AdvanceSingleNode(double deltaSeconds) noexcept {
     // UE UpdateAssetPlayer(AnimSingleNodeInstanceProxy.cpp:597–613): 재생 중이 아니면 rate 0으로
-    // 진행(pose는 평가한다), 진행량 = delta × rate × RateScale. loop가 아니면 진행 전 시간이 끝
-    // (정방향 ≥ 길이, 역방향 ≤ 0)이면 멈춘다 — 끝에 닿은 다음 프레임이다(UE는 tick record를 넣은
-    // 뒤 진행 전 CurrentTime을 본다).
-    const float length = loadedClip_->playLength;
-    const float combinedRate = (clipPlaying_ ? clipPlayRate_ : 0.0f) * loadedClip_->rateScale;
-    const bool reachedEnd = !clipLooping_ && ((combinedRate < 0.0f && clipTime_ <= 0.0f) ||
-                                              (combinedRate > 0.0f && clipTime_ >= length));
-    const float move = deltaSeconds * combinedRate;
-    clipTime_ = AdvanceClipTime(clipLooping_, move, clipTime_, length);
-    if (reachedEnd) {
-        clipPlaying_ = false;
+    // 진행한다(pose는 평가하고 블렌드는 입력과 가중을 이어서 완화한다). loop가 아니면 진행 전
+    // 위치가 끝(정방향 ≥ 끝, 역방향 ≤ 처음)일 때 멈춘다 — 끝에 닿은 다음 프레임이다(UE는 tick
+    // record를 넣은 뒤 진행 전 CurrentTime을 본다).
+    const float playRate = clipPlaying_ ? clipPlayRate_ : 0.0f;
+    const auto stopAtEnd = [&](double rate, double position, double length) noexcept {
+        const bool reachedEnd =
+            (rate < 0.0 && position <= 0.0) || (rate > 0.0 && position >= length);
+        clipPlaying_ = clipPlaying_ && (clipLooping_ || !reachedEnd);
+    };
+    if (!loadedClip_) {
+        // 블렌드의 완화는 배율의 부호와 상관없이 흐른 시간만큼 진행한다.
+        const float signedRate = deltaSeconds < 0.0 ? -playRate : playRate;
+        stopAtEnd(signedRate, blendPlayback_->Position(), 1.0);
+        blendPlayback_->Advance(math::Abs(deltaSeconds), signedRate, clipLooping_);
+        clipTime_ = static_cast<float>(blendPlayback_->Position());
+        blendLoops_ += blendPlayback_->AdvancedLoops();
+#if ROCKS_WITH_EDITOR_DATA
+        if (previewBase_ && blendPlayback_->IsAdditive()) {
+            previewBase_->Advance(deltaSeconds * static_cast<double>(playRate));
+        }
+#endif
+        return {};
     }
 
-    return move;
+    // 진행량 = delta × rate × RateScale이다. 큰 두 배율의 곱이 float에서는 무한대가 될 수 있다.
+    const double combinedRate =
+        static_cast<double>(playRate) * static_cast<double>(loadedClip_->rateScale);
+    stopAtEnd(combinedRate, clipTime_, loadedClip_->playLength);
+    ClipTravel travel =
+        MoveClipTime(clipTime_, deltaSeconds * combinedRate, loadedClip_->playLength, clipLooping_);
+    // 다음 진행의 시작과 같은 값이어야 두 구간의 사이에서 이벤트를 잃지 않는다.
+    clipTime_ = static_cast<float>(travel.endSeconds);
+    travel.endSeconds = static_cast<double>(clipTime_);
+    return travel;
 }
 
 Result<void> SkeletalMeshComponent::EnsureClipRequiredBones() noexcept {
@@ -279,13 +317,17 @@ Result<void> SkeletalMeshComponent::EnsureClipRequiredBones() noexcept {
     int32 lod = PredictedLod();
     lod = lodCount == 0 ? 0 : (lod < 0 ? 0 : (lod >= lodCount ? lodCount - 1 : lod));
     if (lod == clipRequiredLod_ && BoneVisibilityVersion() == clipRequiredVisibility_ &&
-        VisibilityBasedPoseTick() == clipRequiredPoseTick_) {
+        VisibilityBasedPoseTick() == clipRequiredPoseTick_ &&
+        FollowerRevision() == clipRequiredFollowers_) {
         return Result<void>::Success();
     }
 
     const usize boneCount = mesh->bones.BoneCount();
-    if (auto sized = clipLocal_.TryResize(boneCount); !sized) {
-        return sized;
+    if (clipLocal_.Size() != boneCount) {
+        clipLocalShown_ = false;
+        if (auto sized = clipLocal_.TryResize(boneCount); !sized) {
+            return sized;
+        }
     }
 
     if (clipAllBones_.Size() != boneCount) {
@@ -313,7 +355,12 @@ Result<void> SkeletalMeshComponent::EnsureClipRequiredBones() noexcept {
         }
     }
 
+    if (auto collected = CollectClipExtraBones(lod); !collected) {
+        return collected;
+    }
+
     RequiredBonesInput input;
+    input.extraBones = clipExtraBones_.View();
     input.lodRequiredBones = lodCount == 0
                                  ? clipAllBones_.View()
                                  : mesh->lods[static_cast<usize>(lod)].requiredBones.View();
@@ -324,6 +371,7 @@ Result<void> SkeletalMeshComponent::EnsureClipRequiredBones() noexcept {
 
     // 칸 계약(AnimationRuntime 3.5절 — Pose::Reset): 필요 본이 바뀌면 local을 기준 local로 다시
     // 채운다. 평가 목록에서 빠진 본(component 목록의 소켓 본 등)이 옛 애니메이션 local을 쓰지 않게.
+    clipLocalShown_ = false;
     const Span<const Transform3f> reference = mesh->bones.ReferenceLocal();
     for (usize bone = 0; bone < boneCount; ++bone) {
         clipLocal_[bone] = reference[bone];
@@ -332,7 +380,53 @@ Result<void> SkeletalMeshComponent::EnsureClipRequiredBones() noexcept {
     clipRequiredLod_ = lod;
     clipRequiredVisibility_ = BoneVisibilityVersion();
     clipRequiredPoseTick_ = VisibilityBasedPoseTick();
+    clipRequiredFollowers_ = FollowerRevision();
     return Result<void>::Success();
+}
+
+Result<void> SkeletalMeshComponent::CollectClipExtraBones(int32 lod) noexcept {
+    clipExtraBones_.Clear();
+    const SkinnedMeshShared* mesh = LoadedSkinnedMesh();
+    if (mesh->lods.IsEmpty()) {
+        // 렌더 몫이 없는 메시는 모든 본을 계산한다.
+        return Result<void>::Success();
+    }
+
+    // UE GetPhysicsRequiredBones: 메시에 있는 body 본이다. 물리 상태가 있는지는 보지 않는다.
+    if (const PhysicsAssetShared* asset = GetPhysicsAsset(); asset != nullptr) {
+        for (const PhysicsAssetBodyShared& body : asset->bodies) {
+            if (auto appended = AppendRequiredBone(mesh->bones.FindBone(body.boneName), nullptr,
+                                                   clipExtraBones_);
+                !appended) {
+                return appended;
+            }
+        }
+    }
+
+    if (auto cloth = AppendClothCollisionBones(*mesh, lod, nullptr, clipExtraBones_); !cloth) {
+        return cloth;
+    }
+
+    return AppendFollowerRequiredBones(clipExtraBones_);
+}
+
+Result<void>
+SkeletalMeshComponent::AppendRequiredBonesForLeader(Array<uint16>& bones) const noexcept {
+    const SkinnedMeshShared* mesh = LoadedSkinnedMesh();
+    const int32 lod = PredictedLod();
+    if (mesh == nullptr || lod < 0 || static_cast<usize>(lod) >= mesh->lods.Size() ||
+        mesh->lods[static_cast<usize>(lod)].clothDataIndices.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    const Span<const int32> leaderBones = LeaderBoneMap();
+    for (const uint16 bone : mesh->lods[static_cast<usize>(lod)].requiredBones) {
+        if (auto appended = AppendRequiredBone(bone, &leaderBones, bones); !appended) {
+            return appended;
+        }
+    }
+
+    return AppendClothCollisionBones(*mesh, lod, &leaderBones, bones);
 }
 
 void SkeletalMeshComponent::EvaluateAnimationPose() noexcept {
@@ -346,12 +440,11 @@ void SkeletalMeshComponent::EvaluateAnimationPose() noexcept {
     // 빠진 뼈에 남겨 다음 섞기의 입력이 되지 않게 — PhysicsModule 9.5절 PH9d2).
     RestoreAnimationPose();
 
-    // 단일 클립의 binding이 없고(클립 로드 전·스켈레톤 불일치·가산) 컴포지션도 관성 블렌드도
-    // 없거나, forceRefPose면 참조 pose다. 편집 미리 보기가 옮긴 본은 참조 pose 위에도 더한다. 방금
-    // 모두 뺐으면 여기서 참조 pose로 돌아간다.
-    const bool hasCompositions = animationCompositions_ && animationCompositions_->AffectsPose();
+    // 단일 클립의 binding이 없고(클립 로드 전·스켈레톤 불일치·가산) 그래프도 컴포지션도 관성
+    // 블렌드도 없거나, forceRefPose면 참조 pose다. 편집 미리 보기가 옮긴 본은 참조 pose 위에도
+    // 더한다. 방금 모두 뺐으면 여기서 참조 pose로 돌아간다.
     const bool movesBones = previewPose_ && !previewPose_->offsets.IsEmpty();
-    if (forceRefPose_ || (!hasClipBinding_ && !hasCompositions && !movesBones)) {
+    if (forceRefPose_ || (!NeedsPoseEvaluation() && !movesBones)) {
         if (!movesBones) {
             previewPose_.Reset();
         }
@@ -362,52 +455,61 @@ void SkeletalMeshComponent::EvaluateAnimationPose() noexcept {
     }
 
     // 관성 블렌드를 시작하면 지금 보이는 pose에서 잇는다. 필요 본이 바뀌면 clipLocal_이 기준 pose로
-    // 바뀌므로 그 전에 넣는다.
+    // 바뀌므로 그 전에 넣는다. 그래프를 재생하면 컴포지션의 요청은 갱신할 때 Slot 노드가 읽는다.
+    const bool playsGraph = IsAnimationGraphPlaying();
+    if (!playsGraph) {
+        TakeCompositionInertialRequests();
+    }
+
     const bool hasLocalPose = clipLocalShown_;
-    if (animationCompositions_ && hasLocalPose) {
-        animationCompositions_->SeedInertialBlend(*this, *mesh, clipRequired_, clipLocal_.View(),
-                                                  clipCurves_);
+    if (hasLocalPose && postProcess_ && postProcess_->isShown) {
+        // 관성은 후처리 앞에 있으므로 고치기 전의 pose에서 잇는다. 아니면 후처리가 두 번 들어간다.
+        SeedInertialPose(*mesh, postProcess_->inputLocal.View(), postProcess_->inputCurves);
+    } else if (hasLocalPose) {
+        SeedInertialPose(*mesh, clipLocal_.View(), clipCurves_);
     }
 
     if (auto ensured = EnsureClipRequiredBones(); !ensured) {
-        clipLocalShown_ = false;
         Log::Warning(LogSkeletalMeshClipPlayback,
                      "Required bones of skinned mesh {Mesh} could not be built: {Error}",
                      GetSkinnedAsset().asset, ErrorCodeName(ensured.Error()));
         return;
     }
 
-    if (animationCompositions_ && !hasLocalPose) {
+    if (!hasLocalPose) {
         clipCurves_.Clear();
-        animationCompositions_->SeedInertialBlend(*this, *mesh, clipRequired_,
-                                                  mesh->bones.ReferenceLocal(), clipCurves_);
+        SeedInertialPose(*mesh, mesh->bones.ReferenceLocal(), clipCurves_);
     }
 
     constexpr bool UsesBaseCurves = true;
-    if (auto evaluated = EvaluateLocalPose(*mesh, clipRequired_, clipLocal_.View(), component,
-                                           clipCurves_, UsesBaseCurves);
-        !evaluated) {
+    if (playsGraph) {
+        constexpr bool IsQuery = false;
+        if (auto evaluated = EvaluateAnimationGraph(*mesh, clipRequired_, IsQuery,
+                                                    clipLocal_.View(), clipCurves_);
+            !evaluated) {
+            // 화면에는 앞 pose가 남는다.
+            Log::Warning(LogSkeletalMeshClipPlayback,
+                         "Animation graph {Asset} could not be evaluated: {Error}",
+                         animationGraph_.asset, ErrorCodeName(evaluated.Error()));
+            return;
+        }
+    } else if (auto evaluated = EvaluateLocalPose(*mesh, clipRequired_, clipLocal_.View(),
+                                                  component, clipCurves_, UsesBaseCurves);
+               !evaluated) {
         Log::Warning(LogSkeletalMeshClipPlayback,
                      "Animation compositions on skinned mesh {Mesh} could not be applied to the "
                      "pose: {Error}",
                      GetSkinnedAsset().asset, ErrorCodeName(evaluated.Error()));
     }
 
-    if (animationCompositions_) {
-        if (auto blended = animationCompositions_->ApplyInertialBlend(
-                *this, *mesh, clipRequired_, clipLocal_.View(), clipCurves_);
-            !blended) {
-            Log::Warning(LogSkeletalMeshClipPlayback,
-                         "Skinned mesh {Mesh} ended its inertial blend early: {Error}",
-                         GetSkinnedAsset().asset, ErrorCodeName(blended.Error()));
-        }
-    }
+    ApplyInertialPose(*mesh);
 
     // 커브(UE allowAnimCurveEvaluation)는 morph 갈래가 읽는다.
     if (!allowAnimCurveEvaluation_) {
         clipCurves_.Clear();
     }
 
+    ApplyPostProcess(*mesh);
     FillAnimationPose(*mesh, component);
     clipPoseApplied_ = true;
     clipLocalShown_ = true;
@@ -475,12 +577,26 @@ Result<void> SkeletalMeshComponent::EvaluateLocalPose(const SkinnedMeshShared& m
 void SkeletalMeshComponent::EvaluateBasePose(const SkinnedMeshShared& mesh,
                                              const RequiredBones& required, Span<Transform3f> local,
                                              Span<Transform3f> component) const noexcept {
-    if (!hasClipBinding_ || !loadedClip_) {
+    if (!hasClipBinding_) {
         const Span<const Transform3f> reference = mesh.bones.ReferenceLocal();
         for (const uint16 bone : required.Evaluate()) {
             local[bone] = reference[bone];
         }
 
+        return;
+    }
+
+    const bool extractsRootMotion = rootMotionMode_ != rocks::RootMotionMode::None;
+    if (!loadedClip_) {
+#if ROCKS_WITH_EDITOR_DATA
+        if (ShowsPreviewBase()) {
+            previewBase_->EvaluatePose(mesh.bones, required, local, component);
+            blendPlayback_->AddPose(mesh.bones, required, extractsRootMotion, local);
+            return;
+        }
+#endif
+
+        blendPlayback_->EvaluatePose(mesh.bones, required, extractsRootMotion, local);
         return;
     }
 
@@ -492,13 +608,31 @@ void SkeletalMeshComponent::EvaluateBasePose(const SkinnedMeshShared& mesh,
     context.seconds = clipTime_;
     context.interpolation = clip.interpolation;
     context.rootMotion = clip.rootMotion;
-    context.extractRootMotion = rootMotionMode_ != rocks::RootMotionMode::None;
+    context.extractRootMotion = extractsRootMotion;
     EvaluateClipPose(mesh.bones, clipBinding_, clip.playback, required, context, local, component);
 }
 
 void SkeletalMeshComponent::EvaluateBaseCurves(CurveSet& curves) noexcept {
     curves.Clear();
-    if (!hasClipBinding_ || !loadedClip_ || !allowAnimCurveEvaluation_) {
+    if (!hasClipBinding_ || !allowAnimCurveEvaluation_) {
+        return;
+    }
+
+    if (!loadedClip_) {
+        auto evaluated = blendPlayback_->EvaluateCurves(curves);
+#if ROCKS_WITH_EDITOR_DATA
+        if (evaluated && ShowsPreviewBase()) {
+            evaluated = previewBase_->AddCurves(curves);
+        }
+#endif
+
+        if (!evaluated) {
+            Log::Warning(LogSkeletalMeshClipPlayback,
+                         "Animation {Asset} curves could not be stored: {Error}",
+                         currentClip_.asset, ErrorCodeName(evaluated.Error()));
+            curves.Clear();
+        }
+
         return;
     }
 
@@ -527,9 +661,7 @@ void SkeletalMeshComponent::EvaluateBaseCurves(CurveSet& curves) noexcept {
 
 void SkeletalMeshComponent::RestoreReferencePose() noexcept {
     clipLocalShown_ = false;
-    if (animationCompositions_) {
-        animationCompositions_->ForgetPose();
-    }
+    ForgetInertialPose();
 
     if (!clipPoseApplied_) {
         return;

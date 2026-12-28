@@ -160,7 +160,7 @@ TEST(InspectorDefaults_DiffersAndReset) {
     CHECK(Speed(fixture, probe) == 7);
 
     // 배열 머리는 다름·되돌리기가 있고 원소 행은 없다(저장 차이 단위 — 세부 4). 되돌리면 원소 수가
-    // 바뀌어 바로 다시 짓는다.
+    // 바뀌었다고 알리고 표는 보기가 다시 짓는다.
     fixture.WithProbe(probe, [](InspectorProbeComponent& value) noexcept {
         (void)value.values.TryPushBack(5);
         (void)value.values.TryPushBack(6);
@@ -176,6 +176,8 @@ TEST(InspectorDefaults_DiffersAndReset) {
     fixture.WithProbe(
         probe, [&](InspectorProbeComponent& value) noexcept { count = value.values.Size(); });
     CHECK(count == 0u);
+    CHECK(source.StructureChanged());
+    REQUIRE(source.Rebuild());
     CHECK(source.ChildCount(source.FindKey(ValuesRow)) == 0u);
     CHECK(!Differs(source, ValuesRow));
     CHECK(fixture.History().NextUndoTitle() == StringView("Reset to Default"));

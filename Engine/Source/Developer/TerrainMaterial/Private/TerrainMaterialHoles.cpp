@@ -1,12 +1,34 @@
+#include "TerrainMaterialGraphs.h"
+
+#include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Error.h>
+#include <Core/Text/NamePool.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
 #include <MaterialCook/MaterialStaticVariant.h>
+#include <NodeGraph/GraphDocument.h>
 #include <Object/ObjectRegistry.h>
 #include <Terrain/TerrainAllocator.h>
 #include <TerrainMaterial/TerrainMaterialHoles.h>
+#include <TerrainMaterial/TerrainMaterialNodes.h>
 
 namespace rocks {
+
+namespace {
+
+bool HasNodeOfType(const nodegraph::GraphDocument& document, Name type) noexcept {
+    for (const nodegraph::Graph& graph : document.graphs) {
+        for (const nodegraph::GraphNode& node : graph.nodes) {
+            if (node.type == type) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+} // namespace
 
 Result<TerrainHoleMasking> ResolveTerrainHoleMasking(ObjectRegistry& registry,
                                                      const ObjectAccessContext& access,
@@ -49,6 +71,28 @@ Result<TerrainHoleMasking> ResolveTerrainHoleMasking(ObjectRegistry& registry,
     return Result<TerrainHoleMasking>::Success(rootTraits.engineDefaultMaterial
                                                    ? TerrainHoleMasking::Impossible
                                                    : TerrainHoleMasking::OverrideToMasked);
+}
+
+Result<bool> HasTerrainVisibilityMask(EditorPackageSet& packages, ObjectHandle material) noexcept {
+    if (material.IsNull()) {
+        return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const NamePool& names = *packages.Registry().Names();
+    bool hasMask = false;
+    const auto look = [&](const nodegraph::GraphDocument& document) noexcept -> Result<void> {
+        // 그래프를 여는 동안 이름이 새로 생기므로 볼 때마다 찾는다. 없는 이름의 노드는 없다.
+        const auto type = names.TryFind(TerrainVisibilityMaskNodeType);
+        hasMask = hasMask || (type && HasNodeOfType(document, type.Value()));
+        return Result<void>::Success();
+    };
+    if (auto visited =
+            VisitTerrainMaterialGraphs(packages, material, TerrainGraphVisitor::CreateLambda(look));
+        !visited) {
+        return Result<bool>::Failure(visited.Error());
+    }
+
+    return Result<bool>::Success(hasMask);
 }
 
 } // namespace rocks

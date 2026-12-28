@@ -7,6 +7,7 @@
 #include "AudioAssetCreate.h"
 #include "EditorAudioLog.h"
 #include "SoundPreviewMenu.h"
+#include "TryoutVolumeMenu.h"
 
 #include <AudioAssets/AttenuationSettings.generated.h>
 #include <AudioAssets/AttenuationSettings.h>
@@ -92,7 +93,8 @@ AudioKindRow ModulationRow(TypeId type, TextLiteral text, ui::VectorImageKey ico
 
 AudioEditorRegistration::AudioEditorRegistration(Allocator& allocator) noexcept
     : allocator_(allocator), player_(allocator), mixes_(allocator), editors_(allocator),
-      mixEditor_(allocator), generatorEditors_(allocator), inspector_(allocator) {
+      mixEditor_(allocator), generatorEditors_(allocator), patchEditor_(allocator),
+      inspector_(allocator) {
 }
 
 AudioEditorRegistration::~AudioEditorRegistration() noexcept {
@@ -123,6 +125,7 @@ Result<void> AudioEditorRegistration::Register(const Shell& shell, ModuleLease l
              player_.Tick();
              editors_.Tick();
              generatorEditors_.Tick();
+             patchEditor_.Tick();
              // 이번 엔진 프레임의 스냅숏을 보인다.
              inspector_.Tick();
          }),
@@ -165,6 +168,7 @@ Result<void> AudioEditorRegistration::Register(const Shell& shell, ModuleLease l
     if (auto mixEditor = mixEditor_.Register({.extensions = shell.extensions,
                                               .commands = shell.commands,
                                               .menus = shell.menus,
+                                              .notifications = shell.notifications,
                                               .mixes = mixes_},
                                              lease);
         !mixEditor) {
@@ -175,6 +179,11 @@ Result<void> AudioEditorRegistration::Register(const Shell& shell, ModuleLease l
     if (auto generators = generatorEditors_.Register(shell.extensions, lease); !generators) {
         Release();
         return generators;
+    }
+
+    if (auto patches = patchEditor_.Register(shell.extensions, lease); !patches) {
+        Release();
+        return patches;
     }
 
     if (auto inspector = inspector_.Register(
@@ -310,11 +319,21 @@ Result<void> AudioEditorRegistration::Register(const Shell& shell, ModuleLease l
     }
 
     menus_ = Move(menus.Value());
+    auto volumeMenu = RegisterTryoutVolumeMenu(shell.menus, tryout_, allocator_, lease);
+    if (!volumeMenu) {
+        Log::Error(LogEditorAudio, "The Tryout volume menu could not be registered ({Error})",
+                   ErrorCodeName(volumeMenu.Error()));
+        Release();
+        return Result<void>::Failure(volumeMenu.Error());
+    }
+
+    volumeMenu_ = Move(volumeMenu.Value());
     registered_ = true;
     return Result<void>::Success();
 }
 
 void AudioEditorRegistration::Release() noexcept {
+    volumeMenu_.Reset();
     menus_.Reset();
     for (AssetKindToken& kind : kinds_) {
         kind.Reset();
@@ -324,6 +343,7 @@ void AudioEditorRegistration::Release() noexcept {
     editors_.Release();
     mixEditor_.Release();
     generatorEditors_.Release();
+    patchEditor_.Release();
     inspector_.Release();
     tryout_.Release();
     frame_.Reset();

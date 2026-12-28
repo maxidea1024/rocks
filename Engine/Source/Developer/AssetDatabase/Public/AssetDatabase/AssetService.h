@@ -857,6 +857,16 @@ public:
                            AssetDuplicateResult& result, Array<EditorWarning>* warnings = nullptr,
                            AssetDiagnostic* failure = nullptr) noexcept;
 
+    // path의 색인 항목이다. 그 경로에 에셋이 없으면 별칭으로 찾으므로, 옮기거나 이름을 바꾼 에셋의
+    // 옛 경로도 된다. 설정에 적힌 경로를 읽을 때 쓴다. 패키지를 열지 않는다. 항목 포인터는 색인이
+    // 바뀌기 전까지 유효하다. 오류: 어느 쪽에도 없으면 NotFound, 색인의 그 밖의 오류
+    // (AssetIndex::FindByPath), 별칭을 읽지 못한 오류(Aliases).
+    //
+    // 사용 예:
+    //   auto path = ParseLogicalPath(allocator, settings.defaultLayerInfoObject.View());
+    //   auto entry = path ? service.FindEntry(path.Value()) : ...;
+    Result<const AssetIndexEntry*> FindEntry(const LogicalPath& path) noexcept;
+
     // mount의 별칭 표다(처음 부를 때 packages.files에서 읽는다 — 7.1절 17 A2e1, 실패하면 다음
     // 호출이 다시 읽는다). `/Game`은 프로젝트 Config, `/Engine`은 엔진 Config의
     // 표다(Docs/Design/AssetSystem 4.7절 5 "EC1b 구현 세부" 3). 오류(failure 진단): Initialize 전

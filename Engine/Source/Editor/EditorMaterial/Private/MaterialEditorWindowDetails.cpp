@@ -7,14 +7,21 @@
 #include <EditorMaterial/MaterialEditorIds.h>
 
 #include "EditorMaterialLog.h"
+#include "Functions/MaterialFunctionPinRename.h"
+#include "GraphTools/MaterialOperatorEdit.h"
+#include "GraphTools/MaterialReroutes.h"
 #include "MaterialNodeAssets.h"
+#include "Parameters/MaterialParameterGroups.h"
+#include "Parameters/MaterialSameParameters.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/Commands/CommandTypes.h>
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/GraphEditing/GraphNodeEditing.h>
+#include <EditorBackend/GraphEditing/GraphNodePropertyEdit.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
+#include <EditorFramework/Shell/AssetEditorWindow.h>
 #include <GraphView/GraphActionMenu.h>
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphDetails.h>
@@ -23,6 +30,7 @@
 #include <Object/PropertyPath.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <UiFramework/Application/Application.h>
+#include <UiFramework/Notifications/NotificationInfo.h>
 
 // 머티리얼 편집기 창의 Details 대상이다(Docs/Design/MaterialEditor 7.3절 6 — ME2b): 그래프에서 고른
 // 노드나 주석을 보이고, 고른 것이 없거나 결과 노드면 머티리얼을 보인다.
@@ -47,7 +55,27 @@ constexpr StringView MaterialDetailsSelfCheckCapture = "MaterialNodeDetails.ppm"
 constexpr StringView MaterialDetailsSelfCheckComment = "properties.color.r";
 constexpr StringView MaterialDetailsSelfCheckCommentCapture = "MaterialCommentDetails.ppm";
 
+// 노드 편집이 거절됐을 때의 알림이다.
+constexpr TextLiteral MaterialNodeEditRejectedText =
+    Loc("MaterialEditor.Details.EditRejected", "The node could not be changed");
+
 } // namespace
+
+void MaterialEditorWindow::NotifyNodeEditRejected(AssetEditorWindow* window,
+                                                  const CommandResult& result) noexcept {
+    // 자기를 다시 부르게 될 함수는 그 까닭만 알린다.
+    if (NotifyRefusedCall() || window == nullptr) {
+        return;
+    }
+
+    ui::NotificationInfo notice(allocator_);
+    notice.text = Text(MaterialNodeEditRejectedText);
+    notice.subText =
+        Text::FromValue(result.issue != CommandIssue::None ? CommandIssueName(result.issue)
+                                                           : ErrorCodeName(result.error));
+    notice.defaultState = ui::NotificationCompletionState::Fail;
+    window->Notify(Move(notice), true);
+}
 
 Result<void> MaterialEditorWindow::BuildNodeDetails(const MaterialEditorWindowArgs& args) noexcept {
     if (!details_.retarget.IsBound()) {
@@ -77,17 +105,49 @@ Result<void> MaterialEditorWindow::BuildNodeDetails(const MaterialEditorWindowAr
     // 결과 노드의 속성은 머티리얼 자신이다.
     wiring.showsNode = GraphDetailsArgs::ShowsNodeCheck::CreateLambda(
         [this](const nodegraph::GraphNode& node) noexcept { return node.type != outputType_; });
-    // 에셋을 바꾸면 샘플러 종류나 함수 핀도 같은 undo에서 맞춘다.
     wiring.propertyChange = GraphNodeEditing::PropertyChangeHandler::CreateLambda(
-        [this](GraphNodePropertyChange& change) noexcept { return nodeAssets_->Adjust(change); });
+        [this](GraphNodePropertyChange& change) noexcept { return AdjustNodeEdit(change); });
+    wiring.rejected = GraphDetailsArgs::RejectedHandler::CreateLambda(
+        [this, window = editor.window](const CommandResult& result) noexcept {
+            NotifyNodeEditRejected(window, result);
+        });
     if (auto started = details.Value()->Start(Move(wiring)); !started) {
         return started;
     }
 
     nodeDetails_ = Move(details.Value());
+    nodeDetails_->Nodes()->SetSuggestions(parameterGroups_.Get());
     canvas_->SetOnSelectionChanged(GraphCanvas::SelectionChangedHandler::CreateLambda(
         [this]() noexcept { nodeDetails_->OnSelectionChanged(); }));
     return Result<void>::Success();
+}
+
+Result<void> MaterialEditorWindow::AdjustNodeEdit(GraphNodePropertyChange& change) noexcept {
+    if (auto named = KeepRerouteNamesUnique(allocator_, change); !named) {
+        return named;
+    }
+
+    if (auto named = KeepFunctionPinNamesUnique(allocator_, *nodeCatalog_, change); !named) {
+        return named;
+    }
+
+    if (auto fitted = FitMaterialOperatorInputs(allocator_, *nodeCatalog_, change); !fitted) {
+        return fitted;
+    }
+
+    // 이름이 같은 파라미터 노드를 먼저 맞춘다(MED71). 그 노드의 에셋에도 샘플러 종류나 함수 핀이
+    // 따라온다.
+    nodegraph::GraphIdSource* ids = model_ ? model_->Ids() : nullptr;
+    if (ids == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (auto matched = MatchSameMaterialParameters(allocator_, *nodeCatalog_, *ids, change);
+        !matched) {
+        return matched;
+    }
+
+    return nodeAssets_->Adjust(change);
 }
 
 GraphNodeEditing* MaterialEditorWindow::NodeDetails() const noexcept {
@@ -101,6 +161,24 @@ bool MaterialEditorWindow::IsShowingNodes() const noexcept {
 void MaterialEditorWindow::FlushDetails() noexcept {
     if (nodeDetails_) {
         nodeDetails_->Flush();
+    }
+}
+
+void MaterialEditorWindow::ShowNodeInDetails(const GraphNodePlace& place) noexcept {
+    if (nodeDetails_ && !released_) {
+        detailsNodeRevision_ = document_->Revision();
+        nodeDetails_->ShowNode(place);
+    }
+}
+
+void MaterialEditorWindow::DropMissingDetailsNode() noexcept {
+    if (!nodeDetails_ || !CanReadGraph() || detailsNodeRevision_ == document_->Revision()) {
+        return;
+    }
+
+    // 문서를 다른 쪽이 잡고 있으면 다음 프레임에 본다.
+    if (nodeDetails_->DropMissingNode()) {
+        detailsNodeRevision_ = document_->Revision();
     }
 }
 

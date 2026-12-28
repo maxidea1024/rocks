@@ -11,8 +11,15 @@
 
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorBackend/WorldEditing/WorldCommands.h>
+#include <Object/ConstructionContext.h>
+#include <Object/NativeClass.h>
+#include <Object/ObjectAccessContext.h>
+#include <Object/ObjectRefs.h>
+#include <Object/ObjectRegistry.h>
 #include <World/Actor.generated.h>
 #include <World/SceneComponent.generated.h>
+#include <WorldTestFixtures/CommandShapeFixture.generated.h>
+#include <WorldTestFixtures/CommandShapeFixture.h>
 
 using namespace rocks;
 
@@ -25,6 +32,20 @@ using editor::inspector_panel_test::InspectorPanelScene;
 namespace {
 
 constexpr StringView PanelTreePickTitle = "Clicking on Component (tree view)";
+
+// outer 아래의 하위 객체다. 실패하면 null이다.
+ObjectHandle PanelTestMakePart(World& world, ObjectHandle outer) noexcept {
+    ObjectAccessScope scope(world.Access());
+    ConstructionContext construction(world.Objects(), world.Access());
+    auto made = construction.Create<Object>(ObjectTypeIdOf<world_fixture::CommandShapeKindPlain>(),
+                                            outer, "Part");
+    if (!made) {
+        return {};
+    }
+
+    auto committed = construction.Commit();
+    return committed ? committed.Value().Handle() : ObjectHandle{};
+}
 
 } // namespace
 
@@ -116,6 +137,106 @@ TEST(InspectorPanel_LockedTreeKeepsEditorSelection) {
     // 풀면 지금 선택을 따른다.
     REQUIRE(setup.panel->View()->SetLocked(false));
     CHECK(setup.panel->Components()->Model().Actor() == setup.second);
+}
+
+// 편집 모드가 보여 달라고 한 객체를 다음 선택 변경까지 보인다(51.7절). 레벨 선택은 그대로다.
+TEST(InspectorPanel_InspectRequest) {
+    constexpr StringView ChildField = "SceneComponent/Transform/relativeTransform.translation";
+    constexpr StringView ActorField = "SaveActor/Activation/enabled";
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    InspectorPanelScene setup(env);
+    REQUIRE(setup.Start(env));
+    const ObjectHandle nothing[] = {ObjectHandle{}};
+    // 열린 레벨이 없으면 아무 일도 없다.
+    setup.scene.levels->RequestInspect(nothing);
+    REQUIRE(setup.OpenLevel());
+    const ObjectHandle other[] = {setup.second};
+    REQUIRE(setup.Select(other));
+
+    const ObjectHandle asked[] = {setup.child};
+    setup.scene.levels->RequestInspect(asked);
+    CHECK(setup.SelectionIs(other));
+    CHECK(setup.panel->View()->TargetCount() == 1u);
+    CHECK(setup.panel->View()->FindField(ChildField).IsValid());
+    CHECK(setup.TreeShown());
+    CHECK(setup.panel->Components()->Model().Actor() == setup.first);
+    REQUIRE(setup.panel->Components()->Picked().Size() == 1);
+    CHECK(setup.panel->Components()->Picked()[0] == setup.child);
+
+    // 빈 목록과 이 World의 객체가 아닌 것은 레벨 선택으로 돌아간다.
+    setup.scene.levels->RequestInspect({});
+    CHECK(setup.panel->Components()->Model().Actor() == setup.second);
+    setup.scene.levels->RequestInspect(asked);
+    setup.scene.levels->RequestInspect(nothing);
+    CHECK(setup.panel->Components()->Model().Actor() == setup.second);
+
+    // 소유 Actor가 여럿이면 트리를 접는다.
+    const ObjectHandle secondRoot = setup.scene.GiveRoot(setup.second);
+    REQUIRE(!secondRoot.IsNull());
+    const ObjectHandle mixed[] = {setup.child, secondRoot};
+    setup.scene.levels->RequestInspect(mixed);
+    CHECK(!setup.TreeShown());
+    CHECK(setup.panel->View()->TargetCount() == 2u);
+
+    // 레벨 선택이 바뀌면 그 선택을 보인다.
+    const ObjectHandle one[] = {setup.first};
+    REQUIRE(setup.Select(one));
+    CHECK(setup.panel->Components()->Model().Actor() == setup.first);
+    CHECK(setup.panel->Components()->Picked().IsEmpty());
+
+    // 레벨 선택과 같은 줄을 트리에서 골라도 그 객체로 돌아간다. 기록은 없다.
+    REQUIRE(setup.panel->View()->FindField(ActorField).IsValid());
+    setup.scene.levels->RequestInspect(asked);
+    CHECK(!setup.panel->View()->FindField(ActorField).IsValid());
+    const usize records = setup.Document().History().UndoCount();
+    setup.PickRow(setup.first);
+    CHECK(setup.SelectionIs(one));
+    CHECK(setup.Document().History().UndoCount() == records);
+    CHECK(setup.panel->Components()->Picked().IsEmpty());
+    CHECK(setup.panel->View()->FindField(ActorField).IsValid());
+
+    // 잠긴 Inspector는 그대로다.
+    REQUIRE(setup.panel->View()->SetLocked(true));
+    const ObjectHandle otherRoot[] = {secondRoot};
+    setup.scene.levels->RequestInspect(otherRoot);
+    CHECK(setup.panel->Components()->Model().Actor() == setup.first);
+    CHECK(setup.panel->Components()->Picked().IsEmpty());
+}
+
+// Actor도 컴포넌트도 아닌 레벨의 객체를 트리 없이 보인다. 섞여 있으면 Actor와 컴포넌트만이다.
+TEST(InspectorPanel_InspectsOtherObjects) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    InspectorPanelScene setup(env);
+    REQUIRE(setup.Start(env));
+    REQUIRE(setup.OpenLevel());
+    const ObjectHandle one[] = {setup.first};
+    REQUIRE(setup.Select(one));
+
+    const ObjectHandle part = PanelTestMakePart(setup.Level(), setup.second);
+    REQUIRE(!part.IsNull());
+    const ObjectHandle asked[] = {part};
+    setup.scene.levels->RequestInspect(asked);
+    CHECK(setup.SelectionIs(one));
+    CHECK(!setup.TreeShown());
+    CHECK(setup.panel->View()->TargetCount() == 1u);
+    CHECK(!setup.panel->View()->FindField("SaveActor/Activation/enabled").IsValid());
+
+    const ObjectHandle mixed[] = {part, setup.second};
+    setup.scene.levels->RequestInspect(mixed);
+    CHECK(setup.panel->Components()->Model().Actor() == setup.second);
+    CHECK(setup.panel->View()->TargetCount() == 1u);
+
+    // 레벨에 없는 것은 뺀다.
+    const ObjectHandle some[] = {ObjectHandle{}, part};
+    setup.scene.levels->RequestInspect(some);
+    CHECK(!setup.TreeShown());
+    CHECK(setup.panel->View()->TargetCount() == 1u);
+
+    setup.scene.levels->RequestInspect({});
+    CHECK(setup.TreeShown());
+    CHECK(setup.panel->Components()->Model().Actor() == setup.first);
 }
 
 TEST(InspectorPanel_LockSurvivesRemovedComponent) {

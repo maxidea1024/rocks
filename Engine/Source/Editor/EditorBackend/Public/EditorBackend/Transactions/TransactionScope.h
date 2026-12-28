@@ -37,6 +37,11 @@ public:
     // 채다.
     Result<TransactionOutcome> Cancel() noexcept;
 
+    // 다른 쪽이 이 Transaction을 이미 끝냈다(Canceled 알림의 id가 Id()와 같다 — Tryout 시작이 열린
+    // 끌기를 취소할 때). 소멸자가 End를 부르지 않는다. 아직 열려 있는 Transaction에 부르면
+    // Fatal이다.
+    void Abandon() noexcept;
+
 private:
     TransactionHistory& history_;
     uint64 id_ = 0;

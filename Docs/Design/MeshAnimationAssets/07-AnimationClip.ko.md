@@ -59,7 +59,7 @@ ClipSourceData {
 ### 7.3 이벤트
 
 - 이벤트 `type`은 이벤트 종류의 이름이다(UE에서는 `UAnimNotify`·`UAnimNotifyState` 클래스 경로). 게임플레이 단계에서 이 이름을 처리기에 연결한다. 등록되지 않은 종류는 보존하고 무시한다.
-- 종류별 속성(UE notify 객체의 UPROPERTY)은 v1에서 받지 않는다. 임포터가 버리고 `EventPropertiesDropped` 경고(개수)를 낸다. 게임플레이 단계에서 `InstancedStruct` 필드로 더한다.
+- 종류별 속성(UE notify 객체의 UPROPERTY)은 `settings`(`InstancedStruct<ClipEventSettings>`)에 담는다(개정 56 — [애니메이션 컴포지션](../AnimationComposition/08-EventsRootMotion.ko.md) 8.8절). 비어 있으면 설정이 없는 이벤트다. 이 필드 때문에 `ClipEvent`는 이동 전용이고 복사는 `CloneClipEvent`가 한다. 임포터는 아직 UE의 속성을 옮기지 않고 버리며 `EventPropertiesDropped` 경고(개수)를 낸다. 종류마다 옮기는 것은 그 기능의 단계에서 한다.
 - `duration > 0`이면 구간 이벤트(UE NotifyState)다.
 - 거르기 필드(개정 31 — AnimationRuntime 8.2절 AR5b): `triggerWeightThreshold`(UE `TriggerWeightThreshold` — 인스턴스 weight 하한, 유한), `filterType`·`filterLod`(UE `NotifyFilterType`·`NotifyFilterLOD` — `Lod`면 예측 LOD < filterLod일 때만 낸다, filterLod ≥ 0). 위반은 `ClipIssue::EventFilter`다. 교환은 UnrealExchange 7.2절 3이 싣는다(옛 묶음은 기본값 + 경고 로그).
 - `immediate`(개정 39): [애니메이션 컴포지션](../AnimationComposition/08-EventsRootMotion.ko.md) 8.2절의 즉시 이벤트다. 컴포지션의 이벤트에서만 쓰고, 클립에 있으면 `ClipIssue::ImmediateEvent`로 거부한다.

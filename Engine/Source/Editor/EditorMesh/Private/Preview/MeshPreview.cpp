@@ -245,6 +245,10 @@ void MeshPreview::UpdateFrame(double) noexcept {
     World& world = scene_->GetWorld();
     Result<void> updated =
         kind_ == MeshEditorKind::Skeletal ? UpdateSkeletal(world, model) : mesh_.Update(model);
+    if (kind_ == MeshEditorKind::Static) {
+        NotifyStaticMesh();
+    }
+
     // 천이 실패해도 섹션 표시는 따라간다.
     if (updated && kind_ == MeshEditorKind::Skeletal) {
         const Result<void> cloth = UpdateCloth(world);
@@ -255,6 +259,11 @@ void MeshPreview::UpdateFrame(double) noexcept {
         }
 
         clothFailureReported_ = !cloth;
+    }
+
+    const Optional<int32> shown = ShownLod();
+    if (state_->Lod() == MeshPreviewState::AutoLod && shown.HasValue() && shown.Value() >= 0) {
+        state_->SetAutoLod(static_cast<uint32>(shown.Value()));
     }
 
     if (updated) {
@@ -301,12 +310,44 @@ void MeshPreview::SetMorphWeights(MorphWeights&& weights) noexcept {
     morphWeights_ = Move(weights);
 }
 
+void MeshPreview::SetBonePose(BonePose&& pose) noexcept {
+    bonePose_ = Move(pose);
+}
+
+void MeshPreview::SetSkeletalPoseShown(SkeletalPoseShown&& shown) noexcept {
+    skeletalPoseShown_ = Move(shown);
+    poseGeneration_ = 0;
+    poseLod_ = -1;
+}
+
 void MeshPreview::SetElementPick(ElementPick&& pick) noexcept {
     elementPick_ = Move(pick);
 }
 
 void MeshPreview::SetElementFocus(ElementFocus&& focus) noexcept {
     elementFocus_ = Move(focus);
+}
+
+void MeshPreview::SetStaticMeshShown(StaticMeshShown&& shown) noexcept {
+    staticMeshShown_ = Move(shown);
+    shownStaticMesh_ = {};
+}
+
+void MeshPreview::NotifyStaticMesh() noexcept {
+    if (!staticMeshShown_.IsBound()) {
+        return;
+    }
+
+    // 로드 전이면 읽지 못한다. 다음 프레임에 다시 본다.
+    (void)VisitStaticMesh(
+        StaticMeshVisitor::CreateLambda([this](const PreviewStaticMesh& mesh) noexcept {
+            if (!(mesh.handle == shownStaticMesh_)) {
+                shownStaticMesh_ = mesh.handle;
+                staticMeshShown_.Execute(mesh);
+            }
+
+            return Result<void>::Success();
+        }));
 }
 
 void MeshPreview::NotifySkinnedLod(const SkeletalMeshComponent& component) noexcept {
@@ -320,6 +361,36 @@ void MeshPreview::NotifySkinnedLod(const SkeletalMeshComponent& component) noexc
     shownGeneration_ = mesh->generation;
     shownLod_ = lod;
     skinnedLodShown_.Execute(*mesh, static_cast<uint32>(lod));
+}
+
+bool MeshPreview::WriteBonePose(SkeletalMeshComponent& component) noexcept {
+    if (!bonePose_.IsBound()) {
+        return false;
+    }
+
+    // 자세가 실패해도 메시와 천, 섹션 표시는 따라간다.
+    const auto written = bonePose_.Execute(component);
+    if (!written && !poseFailureReported_) {
+        Log::Error(LogEditorMesh,
+                   "The skeletal mesh preview could not apply the bone transforms ({Error})",
+                   ErrorCodeName(written.Error()));
+    }
+
+    poseFailureReported_ = !written;
+    return written && written.Value();
+}
+
+bool MeshPreview::TakePoseMesh(const SkeletalMeshComponent& component) noexcept {
+    const auto* const mesh = component.LoadedSkinnedMesh();
+    const uint64 generation = mesh != nullptr ? mesh->generation : 0;
+    const int32 lod = mesh != nullptr ? component.RenderLod() : -1;
+    if (generation == poseGeneration_ && lod == poseLod_) {
+        return false;
+    }
+
+    poseGeneration_ = generation;
+    poseLod_ = lod;
+    return true;
 }
 
 void MeshPreview::FillMarks(uint32 lod, EditorSectionView& view) const noexcept {
@@ -469,21 +540,41 @@ bool MeshPreview::FocusSection() noexcept {
 }
 
 Result<void> MeshPreview::UpdateSkeletal(World& world, int32 forcedLodModel) noexcept {
-    const Result<void> updated = mesh_.Update(forcedLodModel);
-    const bool applyMorphs = updated.IsOk() && morphWeights_.IsBound();
+    Result<void> updated = mesh_.Update(forcedLodModel);
+    const bool isUpdated = updated.IsOk();
     const uint64 frame = world.LastStep().frameIndex;
     Optional<uint32> minimumLod;
-    const Result<void> followed = world.With<SkeletalMeshComponent>(
+    bool poseChanged = false;
+    Result<void> followed = world.With<SkeletalMeshComponent>(
         mesh_.Component(),
-        [this, applyMorphs, frame, &minimumLod](SkeletalMeshComponent& value) noexcept {
+        [this, isUpdated, frame, &minimumLod, &poseChanged](SkeletalMeshComponent& value) noexcept {
             if (value.LoadedSkinnedMesh() == nullptr) {
-                return;
+                // 그리던 메시가 없어졌으면 그 자세를 읽던 쪽도 비운다.
+                poseChanged = TakePoseMesh(value);
+                return Result<void>::Success();
             }
 
             minimumLod = static_cast<uint32>(value.ComputeMinLod());
             NotifySkinnedLod(value);
-            if (!applyMorphs) {
-                return;
+            if (!isUpdated) {
+                return Result<void>::Success();
+            }
+
+            // 메시와 LOD는 mesh_가 맞췄다. 본 자세가 바뀌었거나 앞의 skinning이 실패했을 때만 다시
+            // 구한다.
+            const bool posed = WriteBonePose(value);
+            poseChanged = TakePoseMesh(value) || posed;
+            poseNotSkinned_ = poseNotSkinned_ || posed;
+            if (poseNotSkinned_) {
+                if (auto refreshed = value.RefreshSkinning(frame); !refreshed) {
+                    return refreshed;
+                }
+
+                poseNotSkinned_ = false;
+            }
+
+            if (!morphWeights_.IsBound()) {
+                return Result<void>::Success();
             }
 
             // 가중치가 실패해도 메시와 천, 섹션 표시는 따라간다.
@@ -497,16 +588,18 @@ Result<void> MeshPreview::UpdateSkeletal(World& world, int32 forcedLodModel) noe
 
             morphFailureReported_ = !written;
             value.ApplyMorphTargets(frame);
+            return Result<void>::Success();
         });
     if (minimumLod.HasValue()) {
         // 듣는 쪽이 World를 읽을 수 있게 컴포넌트를 놓은 뒤에 알린다.
         state_->SetMinimumLod(minimumLod.Value());
     }
 
-    const ErrorCode error = !updated   ? updated.Error()
-                            : followed ? ErrorCode::None
-                                       : followed.Error();
-    return error == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(error);
+    if (poseChanged && skeletalPoseShown_.IsBound()) {
+        skeletalPoseShown_.Execute();
+    }
+
+    return updated ? Move(followed) : Move(updated);
 }
 
 Result<void> MeshPreview::UpdateCloth(World& world) noexcept {
@@ -531,6 +624,7 @@ Result<void> MeshPreview::UpdateCloth(World& world) noexcept {
             return stopped ? Result<void>::Success() : value.RecreateClothingActors();
         });
 }
+
 Optional<int32> MeshPreview::ShownLod() const noexcept {
     return scene_ ? Optional<int32>(mesh_.Read().lod) : Optional<int32>();
 }

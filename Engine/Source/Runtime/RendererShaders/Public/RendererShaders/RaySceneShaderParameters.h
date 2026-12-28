@@ -25,7 +25,7 @@ struct alignas(16) RayTriangleBuildParameters {
 
 // 그 dispatch별 상수다(32 byte — 셰이더는 RayTriangleBuildRoot.<멤버>): triangleRange = (쓰는 첫
 // 삼각형, 삼각형 수, 첫 index의 byte, index 하나의 byte), vertexRange = (첫 위치의 byte, 정점 사이
-// byte, 0, 0)이다.
+// byte, 앞면이 시계 방향이면 1, 0)이다.
 ROCKS_SHADER_PARAMETERS(Name = "RayTriangleBuildRoot", RootConstants)
 struct alignas(16) RayTriangleBuildConstants {
     shader::ShaderUint4 triangleRange;

@@ -46,6 +46,7 @@
 #include "SparseVolumeTextureSelfTest.h"
 #include "SubsurfaceScatterSelfTest.h"
 #include "MsaaResolveSelfTest.h"
+#include "MaterialSceneSelection.h"
 #include "MaterialSceneSelfTest.h"
 #include "RendererSelfTest.h"
 #include "ScreenSelfTest.h"
@@ -638,6 +639,14 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
         printf("  [NOT RUN] %s: shaders unavailable: %.*s\n", name,
                static_cast<int>(problem.ByteCount()), problem.Data());
         result.ran = false;
+        return;
+    }
+
+    if (rendererOnly && SelectsMaterialScenes()) {
+        failures +=
+            RunMaterialSceneChecks(name, device, result.triangle.GetAllocator(), *selfTestModules);
+        result.passed = failures == before;
+        printf("  [%s] %s: only the selected scenes\n", result.passed ? "PASS" : "FAIL", name);
         return;
     }
 

@@ -28,6 +28,8 @@ namespace rocks::render {
 inline constexpr uint32 VoxelBrickSize = 16;
 // clipmap 단계 수 상한(ValidateVoxelConeTracingSettings)이다.
 inline constexpr uint32 VoxelMaxLevels = 8;
+// 빛이 튀는 횟수 상한이다(직접광 주입이 첫 번째다).
+inline constexpr uint32 VoxelMaxBounces = 3;
 
 // 설정이다(CVar render.voxel_gi.* — 단위 cm, 기본은 CE 기본을 Rocks 단위로 옮긴 값, 36.2절).
 struct VoxelConeTracingSettings {
@@ -43,7 +45,7 @@ struct VoxelConeTracingSettings {
     uint32 brickPoolResolution = 128;
     uint32 brickUpdatesPerFrame = 8;
     float injectionMultiplier = 1.0f;
-    float emissiveMultiplier = 4.0f;
+    float emissiveMultiplier = 1.0f;
     float skyColorMultiplier = 1.0f;
     float specularAmplifier = 1.0f;
     float diffuseBias = 0.05f;
@@ -53,6 +55,8 @@ struct VoxelConeTracingSettings {
     // 회전 kernel·시간 필터(36.4e절 VC7b — CE e_svoTI_TemporalFilteringBase)다. 끄면 고리 방위를
     // 돌리지 않고 history를 쓰지 않는다.
     bool temporalFilter = true;
+    // 화면 추적을 가로·세로 반 해상도로 하고 깊이·법선을 보아 키우는가다(36.7.6절 VC8d).
+    bool halfResolution = true;
     // 시간 분할 재조명의 프레임당 brick 수다(36.6b절 BW5b — 0이면 바뀐 단계 전체를 그 프레임에
     // 다시 주입한다).
     uint32 relightBudget = 0;
@@ -70,8 +74,6 @@ ValidateVoxelConeTracingSettings(const VoxelConeTracingSettings& settings) noexc
 
 // brick atlas의 brick 수((pool / 16)³)와 단계 voxel·페이지 크기(cm)다.
 ROCKS_RENDERER_API uint32 VoxelBrickCapacity(const VoxelConeTracingSettings& settings) noexcept;
-// 동적 층의 첫 brick(정적 층 brick 수 — 수 − 수 ÷ VoxelDynamicBrickDivisor, 36.6c절 BW5c)이다.
-ROCKS_RENDERER_API uint32 VoxelDynamicFirstBrick(const VoxelConeTracingSettings& settings) noexcept;
 ROCKS_RENDERER_API double VoxelSizeOfLevel(const VoxelConeTracingSettings& settings,
                                            uint32 level) noexcept;
 ROCKS_RENDERER_API double VoxelPageSizeOfLevel(const VoxelConeTracingSettings& settings,
@@ -94,41 +96,70 @@ struct VoxelBounds {
     Vec3d max;
 };
 
-// 이번 프레임에 voxel화할 페이지다(단계, world 페이지 좌표, atlas brick 번호).
+// 경계를 포함한 상자 겹침이다(닿은 삼각형도 그 페이지의 경계 voxel에 든다).
+constexpr bool OverlapsVoxelBounds(const VoxelBounds& a, const VoxelBounds& b) noexcept {
+    return a.min.x <= b.max.x && b.min.x <= a.max.x && a.min.y <= b.max.y && b.min.y <= a.max.y &&
+           a.min.z <= b.max.z && b.min.z <= a.max.z;
+}
+
+// 페이지의 층이다(36.6c절 BW5c). 움직일 수 있는 행(RenderInstanceMovable)은 동적 층이다.
+enum class VoxelLayer : uint8 {
+    Static = 0,
+    Dynamic = 1
+};
+inline constexpr uint32 VoxelLayerCount = 2;
+
+// 없는 brick 표지다.
+inline constexpr uint32 VoxelNoBrick = 0xFFFF'FFFFu;
+// 표면이 있을 수 있지만 아직 만들지 않은 페이지의 표지다(36.7.3절 VC8c).
+inline constexpr uint32 VoxelUnbuiltBrick = 0xFFFF'FFFEu;
+
+// 이번 프레임에 voxel화할 페이지다(단계, world 페이지 좌표, atlas brick 번호, 층).
 struct VoxelPageUpdate {
     uint32 level = 0;
     IntVec3 page;
     uint32 brick = 0;
+    VoxelLayer layer = VoxelLayer::Static;
 };
 
-// 없는 brick 표지다.
-inline constexpr uint32 VoxelNoBrick = 0xFFFF'FFFFu;
-
-// 정적·동적 층 페이지 표 칸이다(36.6c절 BW5c — 형식 R32Uint 그대로): VoxelNoBrick이면 두 층 모두
-// 없고, 그 밖은 하위 16비트가 정적 brick(0xFFFF는 없음), 상위 16비트가 동적 brick + 1(0은
-// 없음)이다. 동적 층이 없는 칸은 정적 brick 값 그대로다. 동적 층은 brick pool의 마지막 1/4을 쓴다.
+// 정적·동적 층 페이지 표 칸이다(36.6c절 BW5c·36.7.3절 VC8c — 형식 R32Uint 그대로): VoxelNoBrick이면
+// 두 층 모두 없고, 그 밖은 하위 16비트가 정적 brick(0xFFFF는 없음), 상위 16비트가 동적 brick +
+// 1(0은 없음)이다. 두 자리 모두 0xFFFE는 아직 만들지 않음이다. 동적 층이 없는 칸은 정적 brick 값
+// 그대로다.
 inline constexpr uint32 VoxelLayerNoBrick = 0xFFFFu;
+inline constexpr uint32 VoxelLayerUnbuilt = 0xFFFEu;
 inline constexpr uint32 VoxelLayerShift = 16;
-inline constexpr uint32 VoxelDynamicBrickDivisor = 4;
 
 constexpr uint32 VoxelPageTableEntry(uint32 staticBrick, uint32 dynamicBrick) noexcept {
     if (staticBrick == VoxelNoBrick && dynamicBrick == VoxelNoBrick) {
         return VoxelNoBrick;
     }
 
-    const uint32 low = staticBrick == VoxelNoBrick ? VoxelLayerNoBrick : staticBrick;
-    const uint32 high = dynamicBrick == VoxelNoBrick ? 0u : dynamicBrick + 1u;
+    const uint32 low = staticBrick == VoxelNoBrick        ? VoxelLayerNoBrick
+                       : staticBrick == VoxelUnbuiltBrick ? VoxelLayerUnbuilt
+                                                          : staticBrick;
+    const uint32 high = dynamicBrick == VoxelNoBrick        ? 0u
+                        : dynamicBrick == VoxelUnbuiltBrick ? VoxelLayerUnbuilt
+                                                            : dynamicBrick + 1u;
     return low | (high << VoxelLayerShift);
 }
 
+// 칸의 층 brick이다. 없거나 아직 만들지 않았으면 VoxelNoBrick이다.
 constexpr uint32 VoxelStaticBrickOf(uint32 entry) noexcept {
     const uint32 low = entry & VoxelLayerNoBrick;
-    return entry == VoxelNoBrick || low == VoxelLayerNoBrick ? VoxelNoBrick : low;
+    return low == VoxelLayerNoBrick || low == VoxelLayerUnbuilt ? VoxelNoBrick : low;
 }
 
 constexpr uint32 VoxelDynamicBrickOf(uint32 entry) noexcept {
     const uint32 high = entry >> VoxelLayerShift;
-    return entry == VoxelNoBrick || high == 0u ? VoxelNoBrick : high - 1u;
+    return entry == VoxelNoBrick || high == 0u || high == VoxelLayerUnbuilt ? VoxelNoBrick
+                                                                            : high - 1u;
+}
+
+// 칸의 어느 층이든 아직 만들지 않았는가다.
+constexpr bool VoxelEntryUnbuilt(uint32 entry) noexcept {
+    return entry != VoxelNoBrick && ((entry & VoxelLayerNoBrick) == VoxelLayerUnbuilt ||
+                                     (entry >> VoxelLayerShift) == VoxelLayerUnbuilt);
 }
 
 // 삼각형 × 상자 분리축 판정(셰이더 VoxelTriangleOverlapsBox — Akenine-Möller 13축, 닿음은
@@ -196,6 +227,9 @@ inline constexpr double VoxelConeHalfAngleTan = 0.57735026918962576;
 inline constexpr double VoxelConeDistanceFalloff = 1.0 / 200.0;
 inline constexpr double VoxelConeOpaqueAlpha = 0.99;
 inline constexpr uint32 VoxelConeMaxSteps = 64;
+// cone은 coneMaxLength보다 짧아도 시작 voxel의 이만큼 배까지는 걷는다(36.7.4절 — 먼 표면의 voxel이
+// coneMaxLength보다 클 수 있다).
+inline constexpr double VoxelConeMinReachVoxels = 4.0;
 
 // cone 방향과 가중치다(중심 = 법선, 가중치 cos(기울기) — 중심 1, 고리 0.5). 접선 기저는 Duff 2017
 // branchless ONB다. normal은 단위 벡터다.
@@ -210,6 +244,11 @@ ROCKS_RENDERER_API void VoxelConeDirections(const Vec3d& normal,
 inline constexpr double VoxelTemporalGoldenAngle = 2.39996322972865332;
 inline constexpr double VoxelTemporalBlend = 0.1;
 inline constexpr double VoxelTemporalDepthTolerance = 0.05;
+
+// 반 해상도 추적(36.7.6절 VC8d)이다: 추적 격자 크기 ⌈크기 / 2⌉와 프레임 frame에 texel 하나가 대표로
+// 추적하는 픽셀의 2×2 안 자리다(시간 필터를 끄면 늘 frame 0).
+ROCKS_RENDERER_API IntVec2 VoxelHalfTraceSize(const IntVec2& size) noexcept;
+ROCKS_RENDERER_API IntVec2 VoxelHalfTraceJitter(uint32 frame) noexcept;
 
 // history를 이어 쓴 프레임 수 frame의 회전각 frame × golden angle mod 2π다.
 ROCKS_RENDERER_API double VoxelTemporalRotation(uint32 frame) noexcept;
@@ -272,6 +311,15 @@ ROCKS_RENDERER_API double SampleVoxelDirectionalColor(const VoxelOpacitySource& 
                                                       const Vec3d& direction,
                                                       Vec3d& color) noexcept;
 
+// 표면에서 cone을 시작할 voxel 크기(cm)다(36.7.4절 — 셰이더 VoxelTraceSurfaceVoxel과 같은 규칙).
+// 단계 minLevel부터 위치가 창 가장자리에서 VoxelSurfaceWindowMargin voxel 넘게 안쪽이고 그 페이지가
+// 만들어진 첫 단계의 voxel 크기다. 없으면 가장 넓은 단계다. 먼 표면이 굵은 voxel로만 남아 있을 때
+// 그 voxel이 자기 표면을 가리지 않게 한다.
+inline constexpr uint32 VoxelSurfaceWindowMargin = 4;
+ROCKS_RENDERER_API double VoxelSurfaceVoxelSize(const VoxelOpacitySource& source,
+                                                const Vec3d& position,
+                                                uint32 minLevel = 0) noexcept;
+
 // cone 하나의 가림(0–1, 거리 감쇠 합 — 36.4a절 걸음 규칙)이다. origin은 이미 법선 쪽으로 최소 voxel
 // 하나 옮긴 시작점이다.
 ROCKS_RENDERER_API double TraceVoxelCone(const VoxelOpacitySource& source, const Vec3d& origin,
@@ -288,29 +336,34 @@ ROCKS_RENDERER_API double TraceVoxelConeLight(const VoxelOpacitySource& source,
                                               Span<const uint8> radiance, const Vec3d& origin,
                                               const Vec3d& direction, Vec3d& light) noexcept;
 
-// 반각 tan을 받는 cone(36.4d절 VC6 — 반사)이다. coneAlpha는 누적 α다.
+// 반각 tan을 받는 cone(36.4d절 VC6 — 반사)이다. coneAlpha는 누적 α다. startVoxel은 첫 걸음 거리와
+// 가장 작은 지름(cm — 표면이면 VoxelSurfaceVoxelSize)이고 0이면 최소 voxel이다. toWindowEnd면
+// coneMaxLength에서 멈추지 않고 가장 넓은 단계의 창 끝까지 걷는다(반사 — 36.7.4절).
 ROCKS_RENDERER_API double TraceVoxelConeApertureLight(const VoxelOpacitySource& source,
                                                       Span<const uint8> radiance,
                                                       const Vec3d& origin, const Vec3d& direction,
                                                       double halfAngleTan, Vec3d& light,
-                                                      double& coneAlpha) noexcept;
+                                                      double& coneAlpha, double startVoxel = 0.0,
+                                                      bool toWindowEnd = false) noexcept;
 
 // 반사 cone 반각 tan(CE lobe 지수 n = 2^(10 × (1 − roughness) + 1)의 반값 각)이다.
 ROCKS_RENDERER_API double VoxelSpecularHalfAngleTan(double roughness) noexcept;
 
-// 반사 cone 하나(36.4d절 VC6): 방향 reflect(−V, N)(V는 viewOrigin 쪽), 원점 position + N × 최소
-// voxel, light = 누적 × specularAmplifier, 돌려주는 값은 누적 α(premultiplied)다.
+// 반사 cone 하나(36.4d절 VC6): 방향 reflect(−V, N)(V는 viewOrigin 쪽), 원점 position + N ×
+// 표면 voxel(VoxelSurfaceVoxelSize), light = 누적 × specularAmplifier, 돌려주는 값은 누적
+// α(premultiplied)다.
 ROCKS_RENDERER_API double TraceVoxelSpecular(const VoxelOpacitySource& source,
                                              Span<const uint8> radiance, const Vec3d& position,
                                              const Vec3d& normal, const Vec3d& viewOrigin,
                                              double roughness, Vec3d& light) noexcept;
 
-// voxel 가시도와 확산 irradiance(π × 가중 평균 radiance — 36.4b절 VC4c)다. rotation은 고리 방위
-// 회전각(36.4e절 VC7b)이다.
+// voxel 가시도와 확산 irradiance ÷ π(cosine 가중 평균 radiance — 36.9절)다. 받는 쪽은 diffuse
+// color만 곱한다. rotation은 고리 방위 회전각(36.4e절 VC7b), minLevel은 표면 voxel을 찾기 시작하는
+// 단계(bounce는 brick 단계)다.
 ROCKS_RENDERER_API double TraceVoxelIrradiance(const VoxelOpacitySource& source,
                                                Span<const uint8> radiance, const Vec3d& position,
                                                const Vec3d& normal, Vec3d& irradiance,
-                                               double rotation = 0.0) noexcept;
+                                               double rotation = 0.0, uint32 minLevel = 0) noexcept;
 
 // 표면 위치·단위 법선의 voxel 가시도 V(0 가림 – 1 열림 = 1 − 가중 평균 가림)다.
 ROCKS_RENDERER_API double TraceVoxelAmbientOcclusion(const VoxelOpacitySource& source,
@@ -334,8 +387,8 @@ ROCKS_RENDERER_API double VoxelTranslucencySliceDepth(double slice) noexcept;
 // render 크기(픽셀)의 격자 X·Y(ceil(크기 / 32))다. 크기가 0 이하면 0이다.
 ROCKS_RENDERER_API IntVec2 VoxelTranslucencyGridSize(const IntVec2& renderSize) noexcept;
 
-// 셀 중심 world 위치의 확산 irradiance다: 축 cone 여섯(+X, −X, +Y, −Y, +Z, −Z — 원점 이동 없음)의
-// radiance 합 × π / 6(셰이더 VoxelTraceTranslucencyIrradiance와 같은 규칙).
+// 셀 중심 world 위치의 확산 irradiance ÷ π다: 축 cone 여섯(+X, −X, +Y, −Y, +Z, −Z — 원점 이동
+// 없음)의 radiance 평균(셰이더 VoxelTraceTranslucencyIrradiance와 같은 규칙).
 ROCKS_RENDERER_API Vec3d TraceVoxelTranslucencyIrradiance(const VoxelOpacitySource& source,
                                                           Span<const uint8> radiance,
                                                           const Vec3d& position) noexcept;
@@ -353,8 +406,12 @@ struct VoxelInjectLight {
     // direction)이다.
     Vec3d position;
     Vec3d direction{0.0, 0.0, 1.0};
-    // 조명 색 × diffuseScale × indirectLightingScale이다.
+    // 조명 색 × diffuseScale × indirectLightingScale이다. rect는 여기에 면적을 곱한
+    // 광도다(36.10절).
     Vec3d color;
+    // 역제곱 감쇠의 분모에 더하는 값(cm²)이다. rect는 면적 ÷ π라서 면 가까이에서도 조도가 면의
+    // 휘도를 넘지 않는다.
+    double distanceBias = 1.0;
     double invRadius = 0.0;
     double falloffExponent = 0.0;
     double cosOuterCone = 0.0;
@@ -366,12 +423,29 @@ struct VoxelInjectLight {
 ROCKS_RENDERER_API VoxelInjectLight VoxelInjectLightFrom(const RenderLightDesc& desc,
                                                          const Vec3d& lightingColor) noexcept;
 
+// 광원이 world 상자 [min, max] 안을 비출 수 있는가다. directional과 반경 없는 광원은 늘 참이고, 그
+// 밖은 반경이 상자에 닿을 때다(반경 밖 감쇠는 0이다).
+ROCKS_RENDERER_API bool VoxelLightReaches(const VoxelInjectLight& light, const Vec3d& min,
+                                          const Vec3d& max) noexcept;
+
 // voxel 광선 가시성이다(셰이더 VoxelLightVisibility와 같은 규칙 — 1 voxel부터 voxel 하나씩 opacity
 // 누적, 그 단계 창을 벗어나면 더 넓은 단계에서 같은 점부터 그 단계 voxel 크기로 이어 걷는다(36.6a절
-// BW5a), distance·가장 넓은 단계의 창 밖·0.99·64 걸음에서 끝). 1 − 누적 α다.
+// BW5a), distance·가장 넓은 단계의 창 밖·0.99·64 걸음에서 끝). coarsen이면
+// VoxelVisibilityCoarsenSteps 걸음마다 한 단계 넓혀 걷는다(directional — 36.7.5절). 1 − 누적 α다.
+inline constexpr uint32 VoxelVisibilityCoarsenSteps = 16;
+// local 광원(coarsen 아님)의 광선은 광원보다 이만큼(지금 단계 voxel의 배수) 먼저 끝난다. 등기구가
+// 광원이 든 voxel을 채워도 자기 빛을 막지 않는다(36.9절).
+inline constexpr double VoxelVisibilityLightClearVoxels = 1.5;
+// coarsen 광선의 걸음 상한이다. 가장 넓은 단계까지 넓힌 뒤 그 단계 창을 끝까지 지나는 수다.
+ROCKS_RENDERER_API uint32
+VoxelDirectionalMaxSteps(const VoxelConeTracingSettings& settings) noexcept;
 ROCKS_RENDERER_API double VoxelLightVisibility(const VoxelOpacitySource& source, uint32 level,
                                                const Vec3d& position, const Vec3d& direction,
-                                               double distance) noexcept;
+                                               double distance, bool coarsen = false) noexcept;
+
+// directional 가시성 광선의 끝 거리(cm)다: 가장 넓은 단계 창의 한 변(36.7.5절).
+ROCKS_RENDERER_API double
+VoxelDirectionalVisibilityDistance(const VoxelConeTracingSettings& settings) noexcept;
 
 // 재질 atlas byte다(albedo·법선 RGBA8, emissive RGBA16Float — opacity atlas와 같은 배치). albedo
 // a는 표면 깊이(깊이 축 방향 voxel 최소 면부터 0–1), emissive a는 깊이 축(0·1·2,
@@ -440,117 +514,5 @@ ROCKS_RENDERER_API Vec3d BounceVoxelRadianceReference(const VoxelOpacitySource& 
                                                       Span<const uint8> previous, uint32 level,
                                                       const IntVec3& page, uint32 brick,
                                                       const IntVec3& voxel) noexcept;
-
-class ROCKS_RENDERER_API VoxelClipmap {
-public:
-    explicit VoxelClipmap(Allocator& allocator) noexcept;
-
-    // 설정으로 페이지 표·brick free list를 만든다(모든 페이지 비움 — 다음 Update가 다시 채운다).
-    // 오류: 설정이 쓸 수 없으면 InvalidArgument, 할당 실패.
-    Result<void> Configure(const VoxelConeTracingSettings& settings) noexcept;
-    // brick 구간 [firstBrick, firstBrick + brickCount)만 free list에 두는 설정이다(36.6c절 BW5c —
-    // 정적·동적 층이 pool을 나눈다). 오류: 위와 같고, 구간이 pool 밖이면 InvalidArgument.
-    Result<void> Configure(const VoxelConeTracingSettings& settings, uint32 firstBrick,
-                           uint32 brickCount) noexcept;
-
-    // 카메라로 단계마다 창(카메라 페이지 중심 P³)을 옮기고, 창을 떠난 페이지의 brick을 돌려주고,
-    // 점유 경계와 겹치는 페이지를 점유로 표시한다(새로 점유된 페이지는 dirty, 점유가 풀린 페이지는
-    // brick을 돌려준다).
-    void Update(const Vec3d& camera, Span<const VoxelBounds> occupied) noexcept;
-    // 단계마다 다른 점유를 함께 받는다(지형 — 45.2.12절 TNR1d3b). windowPages는 단계마다 창 안
-    // 페이지 하나에 한 byte(0이 아니면 점유)이고 자리는 단계 × P³ + (z × P + y) × P + x다. x·y·z는
-    // VoxelWindowOriginAt(settings, 단계, camera)에서 센 좌표다. 크기가 단계 × P³이 아니면 비운
-    // 것으로 본다.
-    void Update(const Vec3d& camera, Span<const VoxelBounds> occupied,
-                Span<const uint8> windowPages) noexcept;
-
-    // 마지막 Update와 그 뒤 TakeUpdates에서 창이 이동하거나 할당된 페이지가 사라진 단계의
-    // 비트다(TakeUpdates는 brick을 옮기면 빼앗긴 페이지의 단계를 더한다).
-    uint32 ChangedLevels() const noexcept {
-        return changedLevels_;
-    }
-
-    // 상자와 겹친 창 안 점유 페이지를 dirty로 둔다(인스턴스 추가·삭제·변환 — 옛·새 경계 둘 다).
-    void MarkDirty(const Vec3d& min, const Vec3d& max) noexcept;
-    // 위와 같되 levels 비트가 선 단계만 dirty로 둔다.
-    void MarkDirty(uint32 levels, const Vec3d& min, const Vec3d& max) noexcept;
-    // 상자와 겹친 창 안 점유 페이지를 다시 만들 때가 된 페이지로 둔다(45.2.12절 TNR1d3b —
-    // 머티리얼 값만 바뀜). 이미 있는 내용을 계속 쓸 수 있으므로 TakeUpdates는 dirty 페이지를 모두
-    // 고른 뒤에만, 마지막으로 만든 지 오래된 것부터 고른다. 값이 프레임마다 바뀌어도 새 페이지를
-    // 굶기지 않고 모든 페이지가 돌아가며 갱신된다. dirty 페이지는 그대로다.
-    void MarkStale(uint32 levels, const Vec3d& min, const Vec3d& max) noexcept;
-
-    // dirty 점유 페이지를, 남는 예산에는 MarkStale 페이지를 고른다(가까운 단계 먼저, 같은 단계는
-    // 카메라 페이지와 가까운 순 — 체비셰프 거리, 같으면 좌표 순). 설정 relightBudget이 0이 아니면
-    // 마지막 voxel화 순번이 다른 후보 사이에서 오래된 쪽을 먼저 고른다(36.6b절 BW5b — 계속 바뀌는
-    // 페이지가 독점하지 않게). brick이 없으면 free list에서 준다. free list가 비었으면 (단계,
-    // 거리)가 가장 뒤인 페이지가 후보보다 뒤일 때만 그 brick을 옮겨 받고, 빼앗긴 페이지는 dirty가
-    // 된다(45.2.12절 TNR1d3b). 옮길 brick도 없는 페이지는 건너뛰고 dirty로 남긴다(그런 호출마다
-    // BrickOverflow가 1 오른다). 고른 페이지는 dirty가 풀리고 순번이 오른다.
-    void TakeUpdates(uint32 budget, Array<VoxelPageUpdate>& out) noexcept;
-
-    // 단계의 창 최소 페이지 좌표(world)다.
-    IntVec3 WindowOrigin(uint32 level) const noexcept;
-    // world 페이지의 brick(없으면 VoxelNoBrick)과 상태다(창 밖이면 없음).
-    uint32 BrickOf(uint32 level, const IntVec3& page) const noexcept;
-    bool IsOccupied(uint32 level, const IntVec3& page) const noexcept;
-    bool IsDirty(uint32 level, const IntVec3& page) const noexcept;
-    bool IsStale(uint32 level, const IntVec3& page) const noexcept;
-    uint32 FreeBrickCount() const noexcept;
-    // 창 안 점유 페이지 하나를 dirty로 둔다(그 프레임에 메시가 준비되지 않아 다시 만들 페이지 —
-    // 창 밖·비점유면 아무것도 하지 않는다).
-    void MarkPageDirty(uint32 level, const IntVec3& page) noexcept;
-    // 페이지 표 칸 수(단계 × P³)다.
-    usize PageTableTexelCount() const noexcept;
-    // 페이지 표를 채운다(36.5절 VC2b — 칸 = 단계 × P³ + (z × P + y) × P + x, x·y·z는 toroidal
-    // 칸, 곧 R32Uint 3D 텍스처 P × P × (P × 단계)의 texel 순서): 점유된 페이지는 그 brick(아직
-    // 없으면 VoxelNoBrick), 나머지는 VoxelNoBrick. 오류: out 크기가 PageTableTexelCount가 아니면
-    // false.
-    bool FillPageTable(Span<uint32> out) const noexcept;
-    // brick이 모자라 고르지 못한 페이지가 있던 TakeUpdates 호출의 누적 수다.
-    uint64 BrickOverflow() const noexcept {
-        return brickOverflow_;
-    }
-
-    const VoxelConeTracingSettings& Settings() const noexcept {
-        return settings_;
-    }
-
-private:
-    struct Page {
-        IntVec3 page;
-        uint32 brick = VoxelNoBrick;
-        bool live = false;
-        bool occupied = false;
-        bool dirty = false;
-        // MarkStale이 세웠다(dirty이거나 고르면 풀린다).
-        bool stale = false;
-        // 마지막 voxel화 순번이다(0은 아직 없음).
-        uint64 lastUpdate = 0;
-    };
-
-    usize SlotOf(uint32 level, const IntVec3& page) const noexcept;
-    bool InWindow(uint32 level, const IntVec3& page) const noexcept;
-    void ReleasePage(Page& page) noexcept;
-    // 상자와 겹친 창 안 점유 페이지에 mark(Page&)를 부른다(levels 비트가 선 단계만).
-    template <class Mark>
-    void ForEachOccupied(uint32 levels, const Vec3d& min, const Vec3d& max, Mark mark) noexcept;
-    // slot 페이지의 단계와 카메라 페이지까지의 체비셰프 거리다.
-    void PageRank(usize slot, uint32& level, int32& distance) const noexcept;
-    // brick을 내줄 페이지다: brick이 있고 이번 호출(firstSerial 뒤)에 고르지 않은 페이지 가운데
-    // (단계, 거리)가 가장 뒤인 것(같으면 뒤 slot). 없으면 nullptr이다.
-    Page* FindBrickDonor(uint64 firstSerial, uint32& level, int32& distance) noexcept;
-
-    VoxelConeTracingSettings settings_;
-    Array<Page> pages_;
-    Array<IntVec3> origins_;
-    Array<uint32> freeBricks_;
-    Array<uint8> occupiedScratch_;
-    Vec3d camera_;
-    bool configured_ = false;
-    uint32 changedLevels_ = 0;
-    uint64 brickOverflow_ = 0;
-    uint64 updateSerial_ = 0;
-};
 
 } // namespace rocks::render

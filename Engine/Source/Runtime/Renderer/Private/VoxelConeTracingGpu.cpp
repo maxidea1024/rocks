@@ -1,5 +1,7 @@
 #include <Renderer/VoxelConeTracingGpu.h>
 
+#include "EngineComputeDispatch.h"
+
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
@@ -19,6 +21,7 @@ namespace {
 TraceScopeName VoxelClearBricksPassName("Renderer.VoxelClearBricks");
 TraceScopeName VoxelizeOpacityPassName("Renderer.VoxelizeOpacity");
 TraceScopeName VoxelAmbientOcclusionPassName("Renderer.VoxelAmbientOcclusion");
+TraceScopeName VoxelAmbientOcclusionUpsamplePassName("Renderer.VoxelAmbientOcclusionUpsample");
 TraceScopeName VoxelTranslucencyVolumePassName("Renderer.VoxelTranslucencyVolume");
 TraceScopeName VoxelGatherMaterialPassName("Renderer.VoxelGatherMaterial");
 TraceScopeName VoxelInjectLightPassName("Renderer.VoxelInjectLight");
@@ -42,6 +45,11 @@ constexpr uint32 VoxelNormalFromDepth = 1;
 constexpr usize VoxelLevelFloats = 8;
 // voxel AO grid.w의 6방향 표본 비트(36.6d절 BW5d — 비트 0은 법선 출처)다.
 constexpr uint32 VoxelDirectionalFlag = 2;
+// voxel AO grid.w의 반 해상도 비트와 대표 픽셀 자리(x·y)의 첫 비트(36.7.6절 VC8d)다.
+constexpr uint32 VoxelHalfTraceFlag = 4;
+constexpr uint32 VoxelHalfTraceJitterShift = 3;
+// 장면 velocity를 묶었다는 표지다(셰이더 VoxelSceneVelocityFlag — 비트 3·4는 위 자리다).
+constexpr uint32 VoxelSceneVelocityFlag = 32;
 // voxel AO 단계 표 뒤 시간 필터 행(clipToPrevClip float4 넷 + history 사각형 float4 — 36.4e절
 // VC7b)의 float 수다.
 constexpr usize VoxelTemporalTableFloats = 20;
@@ -57,13 +65,14 @@ constexpr const char* VoxelizeLabels[VoxelizeShaders::Count] = {"brick clear", "
 // 자원 이름(VoxelizeParameters 멤버 — HLSL 이름)이다.
 constexpr char VoxelPositionsName[] = "voxelPositions";
 constexpr char VoxelIndicesName[] = "voxelIndices";
+constexpr char VoxelInstancesName[] = "voxelInstances";
 constexpr char VoxelBrickAtlasName[] = "voxelBrickAtlas";
 
 // clear CS 그룹(4³ 스레드 — brick 16³)과 voxel화 CS 그룹 크기(삼각형 64개)다.
 constexpr uint32 VoxelClearGroupsPerAxis = VoxelBrickSize / 4;
 constexpr uint32 VoxelizeThreadsPerGroup = 64;
-// voxel화 dispatch 하나의 삼각형 상한(그룹 축 한도 × 그룹 크기)이다.
-constexpr uint64 VoxelizeTrianglesPerDispatch =
+// voxel화 dispatch 하나의 (인스턴스, 삼각형) 짝 상한(그룹 축 한도 × 그룹 크기)이다.
+constexpr uint64 VoxelizeWorkPerDispatch =
     static_cast<uint64>(MaxWrappedGroupsPerAxis) * VoxelizeThreadsPerGroup;
 // 위치 stream 최소 stride(float3)와 index 크기다.
 constexpr uint32 VoxelPositionBytes = 12;
@@ -78,6 +87,7 @@ graphics::PipelineBindingNames VoxelizeBindingNames(uint32 index) noexcept {
     if (index == VoxelOpacityIndex) {
         names.bufferViews[0] = VoxelPositionsName;
         names.bufferViews[1] = VoxelIndicesName;
+        names.bufferViews[2] = VoxelInstancesName;
     }
 
     return names;
@@ -141,14 +151,14 @@ void ExecuteVoxelize(GraphPassContext& pass, const VoxelizeRecord& record) noexc
     }
 }
 
-shader::ShaderFloat4 ToShaderFloat4(const Vec4d& row) noexcept {
-    return {static_cast<float>(row.x), static_cast<float>(row.y), static_cast<float>(row.z),
-            static_cast<float>(row.w)};
-}
-
 shader::ShaderUint4 BrickOriginConstant(const IntVec3& origin) noexcept {
     return {static_cast<uint32>(origin.x), static_cast<uint32>(origin.y),
             static_cast<uint32>(origin.z), 0u};
+}
+
+// section이 그리는 (인스턴스, 삼각형) 짝의 수다.
+uint64 VoxelizeWork(const VoxelizeSection& section) noexcept {
+    return static_cast<uint64>(section.triangleCount) * section.instanceCount;
 }
 
 // 같은 그래프 버퍼의 raw 읽기 view는 한 pass 안에서 한 번 만든다.
@@ -203,6 +213,13 @@ struct VoxelAmbientOcclusionRecord {
     ComputeGroupCount groups;
     uint32* failures = nullptr;
 };
+
+// 화면 크기(픽셀)를 덮는 8×8 그룹 수다.
+ComputeGroupCount VoxelScreenGroups(const IntVec2& size) noexcept {
+    constexpr uint32 Side = VoxelAmbientOcclusionGroupSide;
+    return ComputeGroupCount{(static_cast<uint32>(size.x) + Side - 1) / Side,
+                             (static_cast<uint32>(size.y) + Side - 1) / Side, 1u};
+}
 
 void ExecuteVoxelAmbientOcclusion(GraphPassContext& pass,
                                   const VoxelAmbientOcclusionRecord& record) noexcept {
@@ -414,16 +431,42 @@ Result<GraphTexture> AddVoxelInjectLightPass(RenderGraph& graph, PipelineCache& 
         return Result<GraphTexture>::Failure(pipeline.Error());
     }
 
-    // 단계 표·광원 표(RGBA32Float typed — 광원이 없으면 0 한 줄)다. 광원 표 뒤에 태양 그림자
-    // 머리(태양 광원 번호, 단계 마스크, 0, 0)와 단계마다 float4 넷(안쪽 clip x·y·z 식, 타일
-    // — 36.6e절 BW5e)을 붙인다.
+    // 단계 표·광원 표(RGBA32Float typed)다. 광원 표 뒤에 태양 그림자 머리(태양 광원 번호, 단계
+    // 마스크, 0, 0)와 단계마다 float4 넷(안쪽 clip x·y·z 식, 타일 — 36.6e절 BW5e)을 붙이고, 그 뒤에
+    // brick마다 닿는 광원 목록(float 단위로 수, 번호…)을 float4 경계에 맞춰 붙인다(36.7.7절).
+    // 전파는 광원을 읽지 않는다.
     const VoxelConeTracingSettings& settings = inputs.settings;
     const usize levelFloats = static_cast<usize>(settings.levels) * VoxelLevelFloats;
     const usize sunFloat4s = 1 + static_cast<usize>(settings.levels) * VoxelInjectSunLevelFloat4s;
-    const usize lightFloats =
-        math::Max<usize>(inputs.lights.Size() * VoxelInjectLightFloat4s + sunFloat4s,
-                         VoxelInjectLightFloat4s) *
-        4;
+    const usize listStart = inputs.lights.Size() * VoxelInjectLightFloat4s + sunFloat4s;
+    const auto eachLight = [&](const VoxelInjectBrick& brick, auto&& visit) noexcept {
+        const double pageSize = VoxelPageSizeOfLevel(settings, brick.level);
+        const Vec3d min(brick.page.x * pageSize, brick.page.y * pageSize, brick.page.z * pageSize);
+        const Vec3d max = min + Vec3d(pageSize, pageSize, pageSize);
+        for (usize light = 0; light < inputs.lights.Size(); ++light) {
+            if (VoxelLightReaches(inputs.lights[light], min, max)) {
+                visit(light);
+            }
+        }
+    };
+    auto listOffsets = graph.Arena().TryNewArray<usize>(inputs.bricks.Size());
+    if (!listOffsets) {
+        return Result<GraphTexture>::Failure(listOffsets.Error());
+    }
+
+    usize lightFloat4s = listStart;
+    for (usize index = 0; index < inputs.bricks.Size(); ++index) {
+        listOffsets.Value()[index] = lightFloat4s;
+        if (bounce) {
+            continue;
+        }
+
+        usize count = 0;
+        eachLight(inputs.bricks[index], [&count](usize) noexcept { ++count; });
+        lightFloat4s += (1 + count + 3) / 4;
+    }
+
+    const usize lightFloats = lightFloat4s * 4;
     auto levelValues = graph.Arena().TryNewArray<float>(levelFloats);
     auto lightValues = graph.Arena().TryNewArray<float>(lightFloats);
     if (!levelValues || !lightValues ||
@@ -439,22 +482,15 @@ Result<GraphTexture> AddVoxelInjectLightPass(RenderGraph& graph, PipelineCache& 
         const VoxelInjectLight& light = inputs.lights[index];
         float* row = lightValues.Value().Data() + index * VoxelInjectLightFloat4s * 4;
         const Vec3d translated = light.position - inputs.camera;
-        const float values[16] = {static_cast<float>(translated.x),
-                                  static_cast<float>(translated.y),
-                                  static_cast<float>(translated.z),
-                                  static_cast<float>(light.kind),
-                                  static_cast<float>(light.direction.x),
-                                  static_cast<float>(light.direction.y),
-                                  static_cast<float>(light.direction.z),
-                                  static_cast<float>(light.invRadius),
-                                  static_cast<float>(light.color.x),
-                                  static_cast<float>(light.color.y),
-                                  static_cast<float>(light.color.z),
-                                  static_cast<float>(light.falloffExponent),
-                                  static_cast<float>(light.cosOuterCone),
-                                  static_cast<float>(light.invCosConeDifference),
-                                  0.0f,
-                                  0.0f};
+        const float values[16] = {
+            static_cast<float>(translated.x),       static_cast<float>(translated.y),
+            static_cast<float>(translated.z),       static_cast<float>(light.kind),
+            static_cast<float>(light.direction.x),  static_cast<float>(light.direction.y),
+            static_cast<float>(light.direction.z),  static_cast<float>(light.invRadius),
+            static_cast<float>(light.color.x),      static_cast<float>(light.color.y),
+            static_cast<float>(light.color.z),      static_cast<float>(light.falloffExponent),
+            static_cast<float>(light.cosOuterCone), static_cast<float>(light.invCosConeDifference),
+            static_cast<float>(light.distanceBias), 0.0f};
         for (usize value = 0; value < 16; ++value) {
             row[value] = values[value];
         }
@@ -485,6 +521,13 @@ Result<GraphTexture> AddVoxelInjectLightPass(RenderGraph& graph, PipelineCache& 
 
     sun[0] = static_cast<float>(inputs.sunLightIndex);
     sun[1] = static_cast<float>(sunMask);
+    for (usize index = 0; !bounce && index < inputs.bricks.Size(); ++index) {
+        float* list = lightValues.Value().Data() + listOffsets.Value()[index] * 4;
+        usize count = 0;
+        eachLight(inputs.bricks[index],
+                  [&](usize light) noexcept { list[++count] = static_cast<float>(light); });
+        list[0] = static_cast<float>(count);
+    }
 
     const auto uploadTable = [&](Span<float> values,
                                  const char* name) noexcept -> Result<GraphBufferView> {
@@ -555,7 +598,8 @@ Result<GraphTexture> AddVoxelInjectLightPass(RenderGraph& graph, PipelineCache& 
                            static_cast<uint32>(origin.z), brick.level};
         constants.pageMin = {static_cast<float>(brick.page.x * pageSize - inputs.camera.x),
                              static_cast<float>(brick.page.y * pageSize - inputs.camera.y),
-                             static_cast<float>(brick.page.z * pageSize - inputs.camera.z), 0.0f};
+                             static_cast<float>(brick.page.z * pageSize - inputs.camera.z),
+                             static_cast<float>(listOffsets.Value()[index])};
     }
 
     GraphPassAccesses accesses(graph);
@@ -743,14 +787,18 @@ bool FillVoxelLevelTable(const VoxelClipmap& clipmap, const Vec3d& cameraLocatio
     return true;
 }
 
-Result<void> OpenVoxelAmbientOcclusion(Allocator& allocator, ShaderSet& shaders,
-                                       const SharedConstantSlotTable& slots,
-                                       VoxelAmbientOcclusionShaders& out) noexcept {
-    auto entry =
-        shaders.FindEntry(VoxelAmbientOcclusionComputeType.hash, shader::NoVertexInputType);
+namespace {
+
+// voxel AO 원문의 CS 하나(추적·키우기)를 연다. label은 로그의 이름이다.
+Result<void> OpenVoxelAmbientOcclusionEntry(Allocator& allocator, ShaderSet& shaders,
+                                            const SharedConstantSlotTable& slots,
+                                            shader::ShaderTypeName type, const char* label,
+                                            uint32& outEntry, SharedConstantSlotMap& outSlotMap,
+                                            UniquePtr<ShaderResourceMap>& outResources) noexcept {
+    auto entry = shaders.FindEntry(type.hash, shader::NoVertexInputType);
     if (!entry) {
         if (entry.Error() != ErrorCode::NotFound) {
-            Log::Error(LogRenderer, "Renderer voxel ambient occlusion entry failed: {Error}",
+            Log::Error(LogRenderer, "Renderer {Shader} entry failed: {Error}", label,
                        ErrorCodeName(entry.Error()));
         }
 
@@ -761,9 +809,7 @@ Result<void> OpenVoxelAmbientOcclusion(Allocator& allocator, ShaderSet& shaders,
     const shader::ShaderBindingLayout* stages[] = {shaders.BindingLayout(entry.Value())};
     auto slotMap = SharedConstantSlotMap::Build(slots, stages, &reason);
     if (!slotMap) {
-        Log::Error(LogRenderer,
-                   "Renderer voxel ambient occlusion shared constant map failed: "
-                   "{Reason}",
+        Log::Error(LogRenderer, "Renderer {Shader} shared constant map failed: {Reason}", label,
                    reason != nullptr ? reason : "no reason");
         return Result<void>::Failure(slotMap.Error());
     }
@@ -772,7 +818,7 @@ Result<void> OpenVoxelAmbientOcclusion(Allocator& allocator, ShaderSet& shaders,
         allocator, shader::ShaderParameterLayoutOf<VoxelAmbientOcclusionParameters>(), stages,
         VoxelAmbientOcclusionBindingNames(), &reason);
     if (!resourceMap) {
-        Log::Error(LogRenderer, "Renderer voxel ambient occlusion resource map failed: {Reason}",
+        Log::Error(LogRenderer, "Renderer {Shader} resource map failed: {Reason}", label,
                    reason != nullptr ? reason : "no reason");
         return Result<void>::Failure(resourceMap.Error());
     }
@@ -782,11 +828,111 @@ Result<void> OpenVoxelAmbientOcclusion(Allocator& allocator, ShaderSet& shaders,
         return Result<void>::Failure(owned.Error());
     }
 
-    out.entry = entry.Value();
-    out.slotMap = slotMap.Value();
-    out.resources = Move(owned.Value());
+    outEntry = entry.Value();
+    outSlotMap = slotMap.Value();
+    outResources = Move(owned.Value());
     return Result<void>::Success();
 }
+
+} // namespace
+
+Result<void> OpenVoxelAmbientOcclusion(Allocator& allocator, ShaderSet& shaders,
+                                       const SharedConstantSlotTable& slots,
+                                       VoxelAmbientOcclusionShaders& out) noexcept {
+    // 키우는 CS(36.7.6절 VC8d)가 없으면(옛 쿠킹) 화면 해상도로 추적한다.
+    if (auto upsample = OpenVoxelAmbientOcclusionEntry(
+            allocator, shaders, slots, VoxelAmbientOcclusionUpsampleComputeType,
+            "voxel ambient occlusion upsample", out.upsampleEntry, out.upsampleSlotMap,
+            out.upsampleResources);
+        !upsample && upsample.Error() != ErrorCode::NotFound) {
+        return upsample;
+    }
+
+    return OpenVoxelAmbientOcclusionEntry(
+        allocator, shaders, slots, VoxelAmbientOcclusionComputeType, "voxel ambient occlusion",
+        out.entry, out.slotMap, out.resources);
+}
+
+namespace {
+
+// 반 해상도 추적 결과다(36.7.6절 VC8d).
+struct VoxelHalfTrace {
+    GraphTexture lighting;
+    GraphTexture specular;
+    GraphTexture depth;
+};
+
+// 반 해상도 결과를 키우는 pass를 넣는다. source는 추적 pass의 기록(상수·그룹 — 화면 크기로
+// 바꾼다)과 파라미터, outputs의 occlusion·irradiance·specular는 화면 크기 대상이다.
+Result<void> AddVoxelUpsamplePass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                                  const VoxelAmbientOcclusionShaders& opened,
+                                  const VoxelAmbientOcclusionInputs& inputs,
+                                  const VoxelAmbientOcclusionRecord& source,
+                                  const VoxelHalfTrace& traced,
+                                  const VoxelAmbientOcclusionOutputs& outputs) noexcept {
+    ComputePipelineRequest request;
+    request.set = &shaders;
+    request.computeEntry = opened.upsampleEntry;
+    request.state.bindings = VoxelAmbientOcclusionBindingNames();
+    request.state.drawConstantBytes = sizeof(VoxelAmbientOcclusionConstants);
+    auto pipeline = cache.FindOrCreate(request);
+    if (!pipeline) {
+        Log::Error(LogRenderer,
+                   "Renderer voxel ambient occlusion upsample pipeline could not be created: "
+                   "{Error}",
+                   ErrorCodeName(pipeline.Error()));
+        return Result<void>::Failure(pipeline.Error());
+    }
+
+    graphics::TextureViewDesc writeDesc;
+    writeDesc.access = graphics::ViewAccess::ReadWrite;
+    auto occlusionWrite = graph.CreateTextureView(outputs.occlusion, writeDesc);
+    auto irradianceWrite = graph.CreateTextureView(outputs.irradiance, writeDesc);
+    auto specularWrite = graph.CreateTextureView(outputs.specular, writeDesc);
+    auto* parameters = graph.AllocateParameters<VoxelAmbientOcclusionParameters>();
+    if (!occlusionWrite || !irradianceWrite || !specularWrite || parameters == nullptr) {
+        return Result<void>::Failure(!occlusionWrite    ? occlusionWrite.Error()
+                                     : !irradianceWrite ? irradianceWrite.Error()
+                                     : !specularWrite   ? specularWrite.Error()
+                                                        : ErrorCode::OutOfMemory);
+    }
+
+    *parameters = *source.parameters;
+    parameters->voxelOcclusionTarget.view = occlusionWrite.Value();
+    parameters->voxelIrradianceTarget.view = irradianceWrite.Value();
+    parameters->voxelSpecularTarget.view = specularWrite.Value();
+    parameters->voxelHistoryLighting.texture = traced.lighting;
+    parameters->voxelHistorySpecular.texture = traced.specular;
+    parameters->voxelHistoryDepth.texture = traced.depth;
+    parameters->voxelDepthTarget = {};
+    // 확대 pass는 속도를 읽지 않는다. 이 pass가 선언한 GBufferA를 자리에 둔다.
+    parameters->voxelSceneVelocity.texture = parameters->voxelGBufferA.texture;
+
+    VoxelAmbientOcclusionRecord record = source;
+    record.slotMap = opened.upsampleSlotMap;
+    record.resourceMap = opened.upsampleResources.Get();
+    record.parameters = parameters;
+    record.pipeline = pipeline.Value();
+    record.groups = VoxelScreenGroups(inputs.renderSize);
+    GraphPassAccesses accesses(graph);
+    accesses.Texture(inputs.depth, graphics::ResourceAccess::SrvCompute)
+        .Texture(parameters->voxelGBufferA.texture, graphics::ResourceAccess::SrvCompute)
+        .Texture(inputs.inputOcclusion, graphics::ResourceAccess::SrvCompute)
+        .Texture(traced.lighting, graphics::ResourceAccess::SrvCompute)
+        .Texture(traced.specular, graphics::ResourceAccess::SrvCompute)
+        .Texture(traced.depth, graphics::ResourceAccess::SrvCompute)
+        .TextureView(occlusionWrite.Value(), graphics::ResourceAccess::UavCompute)
+        .TextureView(irradianceWrite.Value(), graphics::ResourceAccess::UavCompute)
+        .TextureView(specularWrite.Value(), graphics::ResourceAccess::UavCompute);
+    auto added =
+        graph.AddPass(VoxelAmbientOcclusionUpsamplePassName, GraphPassKind::Compute,
+                      GraphPassFlags::None, accesses, [record](GraphPassContext& pass) noexcept {
+                          ExecuteVoxelAmbientOcclusion(pass, record);
+                      });
+    return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
+}
+
+} // namespace
 
 Result<VoxelAmbientOcclusionOutputs>
 AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
@@ -814,6 +960,9 @@ AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
         return Result<VoxelAmbientOcclusionOutputs>::Failure(pipeline.Error());
     }
 
+    // 반 해상도(36.7.6절 VC8d)면 추적 대상과 history가 반 크기다.
+    const bool halfTrace = inputs.halfResolution && opened.upsampleEntry != NoShaderSetEntry;
+    const IntVec2 traceExtent = halfTrace ? VoxelHalfTraceSize(inputs.extent) : inputs.extent;
     // 점유가 없으면 atlas 자리에 빈 1×1×1을 묶는다(페이지 표가 모두 brick 없음이라 읽지 않는다).
     GraphTexture atlas = inputs.atlas;
     if (atlas.IsNull()) {
@@ -857,10 +1006,12 @@ AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
         }
     }
 
-    temporalRows[16] = static_cast<float>(inputs.historyRectMin.x);
-    temporalRows[17] = static_cast<float>(inputs.historyRectMin.y);
-    temporalRows[18] = static_cast<float>(inputs.historyRectSize.x);
-    temporalRows[19] = static_cast<float>(inputs.historyRectSize.y);
+    // 반 해상도 history는 view 사각형을 (0, 0)부터 반 크기로 담는다.
+    const float historyScale = halfTrace ? 0.5f : 1.0f;
+    temporalRows[16] = halfTrace ? 0.0f : static_cast<float>(inputs.historyRectMin.x);
+    temporalRows[17] = halfTrace ? 0.0f : static_cast<float>(inputs.historyRectMin.y);
+    temporalRows[18] = static_cast<float>(inputs.historyRectSize.x) * historyScale;
+    temporalRows[19] = static_cast<float>(inputs.historyRectSize.y) * historyScale;
 
     graphics::BufferDesc levelDesc;
     levelDesc.size = levelFloats * sizeof(float);
@@ -895,8 +1046,8 @@ AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
 
     // 화면 irradiance(36.4b절 VC4c)와 radiance 자리(없으면 1×1×1 0)다.
     graphics::TextureDesc irradianceDesc;
-    irradianceDesc.width = static_cast<uint32>(inputs.extent.x);
-    irradianceDesc.height = static_cast<uint32>(inputs.extent.y);
+    irradianceDesc.width = static_cast<uint32>(traceExtent.x);
+    irradianceDesc.height = static_cast<uint32>(traceExtent.y);
     irradianceDesc.format = graphics::PixelFormat::RGBA16Float;
     irradianceDesc.usage = graphics::TextureUsage::Storage;
     auto irradiance = graph.CreateTexture(irradianceDesc, "VoxelIrradiance");
@@ -974,7 +1125,21 @@ AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
 
     graphics::TextureViewDesc writeDesc;
     writeDesc.access = graphics::ViewAccess::ReadWrite;
-    auto write = graph.CreateTextureView(output.Value(), writeDesc);
+    // 반 해상도면 화면 AO는 키우는 pass가 쓰고 추적 pass에는 1×1 자리를 묶는다.
+    GraphTexture tracedOcclusion = output.Value();
+    if (halfTrace) {
+        graphics::TextureDesc unusedDesc = outputDesc;
+        unusedDesc.width = 1;
+        unusedDesc.height = 1;
+        auto unused = graph.CreateTexture(unusedDesc, "VoxelHalfTraceUnusedOcclusion");
+        if (!unused) {
+            return Result<VoxelAmbientOcclusionOutputs>::Failure(unused.Error());
+        }
+
+        tracedOcclusion = unused.Value();
+    }
+
+    auto write = graph.CreateTextureView(tracedOcclusion, writeDesc);
     auto irradianceWrite = graph.CreateTextureView(irradiance.Value(), writeDesc);
     auto specularWrite = graph.CreateTextureView(specular.Value(), writeDesc);
     auto depthWrite = graph.CreateTextureView(depthCopy.Value(), writeDesc);
@@ -1011,6 +1176,10 @@ AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
     parameters->voxelHistorySpecular.texture = historySpecular;
     parameters->voxelHistoryDepth.texture = historyDepth;
     parameters->voxelDepthTarget.view = depthWrite.Value();
+    const bool sceneVelocity = temporal && !inputs.velocity.IsNull();
+    // 속도 버퍼가 없으면 이 pass가 이미 선언한 GBufferA를 자리에 둔다.
+    parameters->voxelSceneVelocity.texture =
+        sceneVelocity ? inputs.velocity : parameters->voxelGBufferA.texture;
 
     VoxelAmbientOcclusionRecord record(*inputs.bindings);
     record.slotMap = opened.slotMap;
@@ -1020,7 +1189,14 @@ AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
     record.constants.grid = {inputs.settings.levels, inputs.settings.pagesPerAxis,
                              inputs.settings.brickPoolResolution,
                              (gbuffer ? VoxelNormalFromGBuffer : VoxelNormalFromDepth) |
-                                 (directional ? VoxelDirectionalFlag : 0u)};
+                                 (directional ? VoxelDirectionalFlag : 0u) |
+                                 (sceneVelocity ? VoxelSceneVelocityFlag : 0u)};
+    if (halfTrace) {
+        const uint32 jitter = static_cast<uint32>(inputs.traceJitter.x & 1) |
+                              (static_cast<uint32>(inputs.traceJitter.y & 1) << 1);
+        record.constants.grid.w |= VoxelHalfTraceFlag | (jitter << VoxelHalfTraceJitterShift);
+    }
+
     record.constants.trace = {inputs.settings.minVoxelSize, inputs.settings.coneMaxLength,
                               static_cast<float>(VoxelConeDistanceFalloff),
                               inputs.settings.ssaoAmount};
@@ -1033,12 +1209,8 @@ AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
                                 static_cast<float>(platform::PlatformMath::Cos(inputs.rotation)),
                                 static_cast<float>(platform::PlatformMath::Sin(inputs.rotation)),
                                 static_cast<float>(VoxelTemporalBlend)};
-    record.groups = ComputeGroupCount{
-        (static_cast<uint32>(inputs.renderSize.x) + VoxelAmbientOcclusionGroupSide - 1) /
-            VoxelAmbientOcclusionGroupSide,
-        (static_cast<uint32>(inputs.renderSize.y) + VoxelAmbientOcclusionGroupSide - 1) /
-            VoxelAmbientOcclusionGroupSide,
-        1u};
+    record.groups =
+        VoxelScreenGroups(halfTrace ? VoxelHalfTraceSize(inputs.renderSize) : inputs.renderSize);
     record.failures = inputs.bindFailures;
     GraphPassAccesses accesses(graph);
     accesses.Texture(inputs.depth, graphics::ResourceAccess::SrvCompute)
@@ -1059,6 +1231,10 @@ AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
         accesses.Texture(historySpecular, graphics::ResourceAccess::SrvCompute);
     }
 
+    if (sceneVelocity) {
+        accesses.Texture(inputs.velocity, graphics::ResourceAccess::SrvCompute);
+    }
+
     if (directional) {
         accesses.Texture(inputs.directionalOdd, graphics::ResourceAccess::SrvCompute)
             .Texture(inputs.directionalEven, graphics::ResourceAccess::SrvCompute);
@@ -1071,8 +1247,41 @@ AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
         return Result<VoxelAmbientOcclusionOutputs>::Failure(added.Error());
     }
 
-    VoxelAmbientOcclusionOutputs outputs{output.Value(), irradiance.Value(), specular.Value(),
-                                         GraphTexture{}, depthCopy.Value()};
+    VoxelAmbientOcclusionOutputs outputs;
+    outputs.occlusion = output.Value();
+    outputs.irradiance = irradiance.Value();
+    outputs.specular = specular.Value();
+    outputs.historyLighting = irradiance.Value();
+    outputs.historySpecular = specular.Value();
+    outputs.depth = depthCopy.Value();
+    if (halfTrace) {
+        irradianceDesc.width = static_cast<uint32>(inputs.extent.x);
+        irradianceDesc.height = static_cast<uint32>(inputs.extent.y);
+        auto fullIrradiance = graph.CreateTexture(irradianceDesc, "VoxelIrradianceUpsampled");
+        if (!fullIrradiance) {
+            return Result<VoxelAmbientOcclusionOutputs>::Failure(fullIrradiance.Error());
+        }
+
+        // 반사를 추적하지 않으면 출력 반사도 1×1이다(추적 pass의 1×1은 읽기로 묶인다).
+        if (traceSpecular) {
+            specularDesc = irradianceDesc;
+        }
+
+        auto fullSpecular = graph.CreateTexture(specularDesc, "VoxelSpecularUpsampled");
+        if (!fullSpecular) {
+            return Result<VoxelAmbientOcclusionOutputs>::Failure(fullSpecular.Error());
+        }
+
+        outputs.irradiance = fullIrradiance.Value();
+        outputs.specular = fullSpecular.Value();
+        const VoxelHalfTrace traced{irradiance.Value(), specular.Value(), depthCopy.Value()};
+        if (auto upsampled = AddVoxelUpsamplePass(graph, cache, shaders, opened, inputs, record,
+                                                  traced, outputs);
+            !upsampled) {
+            return Result<VoxelAmbientOcclusionOutputs>::Failure(upsampled.Error());
+        }
+    }
+
     // 반투명 GI 볼륨(36.4e절 VC7a)은 같은 pipeline의 볼륨 모드(options.z = 격자 X) dispatch다.
     // AO·반사 대상은 쓰지 않는 1×1 자리다.
     const IntVec2 grid = VoxelTranslucencyGridSize(inputs.renderSize);
@@ -1124,6 +1333,8 @@ AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
         volumeParameters->voxelIrradianceTarget.view = volumeWrite.Value();
         volumeParameters->voxelSpecularTarget.view = unusedSpecularWrite.Value();
         volumeParameters->voxelDepthTarget.view = unusedDepthWrite.Value();
+        // 조명 볼륨은 history를 쓰지 않아 속도도 읽지 않는다. 선언한 GBufferA를 자리에 둔다.
+        volumeParameters->voxelSceneVelocity.texture = parameters->voxelGBufferA.texture;
         VoxelAmbientOcclusionRecord volumeRecord = record;
         volumeRecord.parameters = volumeParameters;
         volumeRecord.constants.viewRect = {0u, 0u, volumeDesc.width, volumeDesc.height};
@@ -1316,25 +1527,27 @@ Result<void> AddVoxelClearBricksPass(RenderGraph& graph, PipelineCache& cache, S
 Result<void> AddVoxelizeOpacityPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
                                     const VoxelizeShaders& opened, GraphTexture atlas,
                                     Span<const VoxelizeSection> sections,
+                                    Span<const VoxelizeInstance> instances,
                                     uint32* bindFailures) noexcept {
     if (opened.entries[VoxelOpacityIndex] == NoShaderSetEntry || atlas.IsNull() ||
         sections.IsEmpty() || bindFailures == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // dispatch 수(삼각형 상한마다 하나 — 빈 section은 건너뛴다)를 먼저 센다.
+    // dispatch 수(짝의 상한마다 하나 — 빈 section은 건너뛴다)를 먼저 센다.
     usize commandCount = 0;
     for (const VoxelizeSection& section : sections) {
         if ((section.indexBytes != VoxelIndexBytes16 && section.indexBytes != VoxelIndexBytes32) ||
             section.positionStride < VoxelPositionBytes || section.vertices.IsNull() ||
             section.indices.IsNull() || section.positionOffset > VoxelMaxConstantOffset ||
-            section.indexOffset > VoxelMaxConstantOffset) {
+            section.indexOffset > VoxelMaxConstantOffset ||
+            section.firstInstance > instances.Size() ||
+            section.instanceCount > instances.Size() - section.firstInstance) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
-        commandCount += static_cast<usize>(
-            (static_cast<uint64>(section.triangleCount) + VoxelizeTrianglesPerDispatch - 1) /
-            VoxelizeTrianglesPerDispatch);
+        commandCount += static_cast<usize>((VoxelizeWork(section) + VoxelizeWorkPerDispatch - 1) /
+                                           VoxelizeWorkPerDispatch);
     }
 
     if (commandCount == 0) {
@@ -1351,52 +1564,68 @@ Result<void> AddVoxelizeOpacityPass(RenderGraph& graph, PipelineCache& cache, Sh
     auto write = graph.CreateTextureView(atlas, writeDesc);
     auto commands = graph.Arena().TryNewArray<VoxelizeCommand>(commandCount);
     auto views = graph.Arena().TryNewArray<VoxelRawView>(sections.Size() * 2);
-    if (!write || !commands || !views) {
-        return Result<void>::Failure(!write ? write.Error() : ErrorCode::OutOfMemory);
+    auto matrices = engine_compute::UploadRawBuffer(graph, engine_compute::BytesOf(instances),
+                                                    "VoxelInstances");
+    if (!write || !commands || !views || !matrices) {
+        return Result<void>::Failure(!write      ? write.Error()
+                                     : !matrices ? matrices.Error()
+                                                 : ErrorCode::OutOfMemory);
     }
 
     GraphPassAccesses accesses(graph);
-    accesses.TextureView(write.Value(), graphics::ResourceAccess::UavCompute);
+    accesses.TextureView(write.Value(), graphics::ResourceAccess::UavCompute)
+        .BufferView(matrices.Value(), graphics::ResourceAccess::SrvCompute);
     usize viewCount = 0;
     usize written = 0;
+    const VoxelizeSection* previous = nullptr;
+    VoxelizeParameters* parameters = nullptr;
     for (const VoxelizeSection& section : sections) {
-        if (section.triangleCount == 0) {
+        const uint64 work = VoxelizeWork(section);
+        if (work == 0) {
             continue;
         }
 
-        auto positions = RawViewOnce(graph, views.Value(), viewCount, section.vertices);
-        auto indices = RawViewOnce(graph, views.Value(), viewCount, section.indices);
-        VoxelizeParameters* parameters = graph.AllocateParameters<VoxelizeParameters>();
-        if (!positions || !indices || parameters == nullptr) {
-            return Result<void>::Failure(!positions ? positions.Error()
-                                         : !indices ? indices.Error()
-                                                    : ErrorCode::OutOfMemory);
+        // 같은 메시의 section은 이어서 온다. 자원 묶음을 나눠 쓴다.
+        if (previous == nullptr || previous->vertices != section.vertices ||
+            previous->indices != section.indices) {
+            auto positions = RawViewOnce(graph, views.Value(), viewCount, section.vertices);
+            auto indices = RawViewOnce(graph, views.Value(), viewCount, section.indices);
+            parameters = graph.AllocateParameters<VoxelizeParameters>();
+            if (!positions || !indices || parameters == nullptr) {
+                return Result<void>::Failure(!positions ? positions.Error()
+                                             : !indices ? indices.Error()
+                                                        : ErrorCode::OutOfMemory);
+            }
+
+            parameters->voxelPositions.view = positions.Value();
+            parameters->voxelIndices.view = indices.Value();
+            parameters->voxelInstances.view = matrices.Value();
+            parameters->voxelBrickAtlas.view = write.Value();
+            previous = &section;
         }
 
-        accesses.BufferView(positions.Value(), graphics::ResourceAccess::SrvCompute)
-            .BufferView(indices.Value(), graphics::ResourceAccess::SrvCompute);
-        parameters->voxelPositions.view = positions.Value();
-        parameters->voxelIndices.view = indices.Value();
-        parameters->voxelBrickAtlas.view = write.Value();
         VoxelizeConstants constants{};
-        constants.localToVoxel0 = ToShaderFloat4(section.localToVoxel.rows[0]);
-        constants.localToVoxel1 = ToShaderFloat4(section.localToVoxel.rows[1]);
-        constants.localToVoxel2 = ToShaderFloat4(section.localToVoxel.rows[2]);
         constants.mesh = {static_cast<uint32>(section.positionOffset), section.positionStride,
                           static_cast<uint32>(section.indexOffset), section.indexBytes};
         constants.brick = BrickOriginConstant(section.brickOrigin);
-        for (uint64 first = 0; first < section.triangleCount;
-             first += VoxelizeTrianglesPerDispatch) {
-            const uint32 count = static_cast<uint32>(
-                math::Min(VoxelizeTrianglesPerDispatch, section.triangleCount - first));
+        for (uint64 first = 0; first < work; first += VoxelizeWorkPerDispatch) {
+            const uint32 count =
+                static_cast<uint32>(math::Min(VoxelizeWorkPerDispatch, work - first));
             VoxelizeCommand& command = commands.Value()[written++];
             command.constants = constants;
-            command.constants.range = {section.firstIndex + static_cast<uint32>(first * 3), count,
-                                       0u, 0u};
+            command.constants.range = {section.firstIndex, section.triangleCount,
+                                       section.firstInstance +
+                                           static_cast<uint32>(first / section.triangleCount),
+                                       static_cast<uint32>(first % section.triangleCount)};
+            command.constants.brick.w = count;
             command.parameters = parameters;
             command.groups = ComputeGroupCount{
                 (count + VoxelizeThreadsPerGroup - 1) / VoxelizeThreadsPerGroup, 1u, 1u};
         }
+    }
+
+    for (usize index = 0; index < viewCount; ++index) {
+        accesses.BufferView(views.Value()[index].view, graphics::ResourceAccess::SrvCompute);
     }
 
     VoxelizeRecord record;

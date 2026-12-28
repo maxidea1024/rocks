@@ -164,6 +164,7 @@ struct MaterialSparseVolumeBinding;
 class GraphPassAccesses;
 
 class BuiltinResources;
+class GpuScene;
 class PathTracingDenoiserRegistry;
 class Renderer;
 class TemporalUpscalerRegistry;
@@ -977,6 +978,14 @@ public:
     // 장면의 볼륨 라이트맵 통계다(장면이 없으면 모두 0).
     VolumeLightmapStats VolumeLightmapStatsOf(RenderSceneId scene) const noexcept;
 
+    // 이번 프레임 AddScenePasses가 그린 grass map(55.7절 TNR10)의 readback을 lane에 게시하고
+    // handle을 retired에 붙인다. PostEditorPickReadbacks와 같은 때에 부른다. packets의 모든 요청이
+    // 통지를 꼭 하나 받는다: 그린 것은 그림, 그리지 못한 것은 그 오류, 장면을 기록하지 않은 것은
+    // NotReady다(tag EncodeTerrainGrassMapTag).
+    void PostTerrainGrassReadbacks(RenderLane& lane, bool executed,
+                                   Span<const RendererFramePacket> packets,
+                                   Array<RenderHandle>& retired) noexcept;
+
     // 마지막 AddScenePasses가 export한 view의 노출 텍스처(29.3절 — PostExposureFormat 1×1, 다음
     // 프레임의 이력, 시험 readback)다. 없으면 null이다.
     RenderHandle LatestExposure(RenderSceneId scene, ViewId view) const noexcept;
@@ -1262,6 +1271,8 @@ public:
         uint32 injectedLevels = 0;
         // 시간 분할 재조명(36.6b절 BW5b)의 대기 brick 수와 마지막 프레임에 주입한 brick 수다.
         uint32 relightPending = 0;
+        // 대기 표가 빈 뒤 모든 brick을 다시 주입할 횟수다(전파가 있을 때 — 36.7.7절).
+        uint32 relightRounds = 0;
         uint32 injectedBricks = 0;
         // 6방향 텍스처(36.6d절 BW5d — 홀수·짝수 단계, 끄면 null)다.
         RenderHandle directionalOdd;
@@ -1596,7 +1607,8 @@ private:
 
     // view 하나의 export한 볼륨 구름 재구성 결과다(44.5c절 VC3 — UE VolumetricReconstructRT
     // ping-pong): 색·깊이, 크기, 프레임 번호, 노출 전 배율, min/max 갈래(44.5g절 VC8c)면 closest
-    // 색, 볼륨 렌더 타깃 방식(44.5g절 VC8e1 — 0 또는 2). historyReset이면 버리고, 방식·크기나
+    // 색, 볼륨 렌더 타깃 방식(44.5g절 VC8e1 — 0 또는 2), 만든 view의 시간
+    // (초 — 바람 재투영). historyReset이면 버리고, 방식·크기나
     // min/max 갈래가 바뀌면 쓰지 않는다(깊이 형식·순환이 다르다).
     struct VolumetricCloudHistoryEntry {
         ViewId view;
@@ -1608,6 +1620,7 @@ private:
         RenderHandle secondary;
         bool minMax = false;
         uint32 mode = 0;
+        float time = 0.0f;
     };
 
     // view·맵 칸 하나(대기 광원 0·1, VolumetricCloudSkyAoSlot은 sky AO)의 export한 구름 맵이다
@@ -1680,8 +1693,9 @@ private:
 
     struct SceneBuffers {
         explicit SceneBuffers(Allocator& allocator) noexcept
-            : viewConstants(allocator), editorViewConstants(allocator),
-              customDepthViewConstants(allocator), translucentVelocityViewConstants(allocator),
+            : replacedInstanceData(allocator), viewConstants(allocator),
+              editorViewConstants(allocator), customDepthViewConstants(allocator),
+              terrainGrassViewConstants(allocator), translucentVelocityViewConstants(allocator),
               shadowConstants(allocator), shadowViewConstants(allocator),
               translucentShadowConstants(allocator), shadowCache(allocator),
               voxelMaterialConstants(allocator), radiaViewConstants(allocator),
@@ -1722,6 +1736,15 @@ private:
         RenderSceneId scene;
         RenderHandle instanceData;
         uint32 capacity = 0;
+        // 다음 프레임부터 쓸 더 큰 버퍼(55.4절)와 그 행 수다.
+        RenderHandle nextInstanceData;
+        uint32 nextCapacity = 0;
+        bool growthFailureReported = false;
+        // 바꾼 옛 버퍼다. AddScenePasses가 지연 해제로 넘긴다.
+        Array<RenderHandle> replacedInstanceData;
+        // 인스턴스 묶음의 값과 custom data다(InstanceGroupData·InstanceCustomData).
+        SceneTableBuffer instanceGroups;
+        SceneTableBuffer instanceCustom;
         // 마지막 UploadScene의 Renderer 프레임 번호다(AddScenePasses 순서 검사).
         uint64 uploadedFrame = 0;
         // 겹침 보기의 광원 목록이 없다고 알렸는가다. 목록이 생기면 거짓으로 돌아간다.
@@ -1736,6 +1759,8 @@ private:
         Array<UniquePtr<ConstantBlock>> editorViewConstants;
         // view 순번마다 custom depth pass(51.9.5절 PP6b)의 View 상수 블록이다.
         Array<UniquePtr<ConstantBlock>> customDepthViewConstants;
+        // grass map 요청 순번마다 View 상수 블록이다(55.7절 TNR10).
+        Array<UniquePtr<ConstantBlock>> terrainGrassViewConstants;
         // view 순번마다 MSAA view의 반투명 velocity pass(54.6절)가 쓰는 1표본 View 상수 블록이다.
         Array<UniquePtr<ConstantBlock>> translucentVelocityViewConstants;
         // 그림자 view 순번마다 ShadowDepth 상수 블록이다(26.6절).
@@ -2029,14 +2054,15 @@ private:
     Result<void> AddVoxelConeTracingPasses(graphics::Device& device,
                                            const RenderHandleTable& handles, RenderGraph& graph,
                                            PipelineCache& cache, SceneBuffers& buffers,
-                                           const RenderScene& scene,
+                                           const RenderScene& scene, const GpuScene& gpuScene,
                                            Array<ImportedBuffer>& imported,
                                            Array<ImportedTexture>& importedTextures,
                                            Array<RenderHandle>& retired) noexcept;
     Result<void> AddVoxelViewPasses(graphics::Device& device, const RenderHandleTable& handles,
                                     RenderGraph& graph, PipelineCache& cache,
-                                    const RenderScene& scene, const Vec3d& camera,
-                                    uint32 materialUpdateLimit, VoxelConeTracingViewState& state,
+                                    const RenderScene& scene, const GpuScene& gpuScene,
+                                    const Vec3d& camera, uint32 materialUpdateLimit,
+                                    VoxelConeTracingViewState& state,
                                     Array<ImportedBuffer>& imported,
                                     Array<ImportedTexture>& importedTextures,
                                     Array<RenderHandle>& retired) noexcept;
@@ -2052,15 +2078,14 @@ private:
     // V × lerp(1, screen, ssaoAmount)). capture face view, 그 view의 voxel 상태가 없음(장치 능력·
     // 셰이더 없음 — 그쪽이 알린다)은 그대로 둔다. Forward+ prepass 끔은 Info 한 번, voxel AO
     // 셰이더 없음은 Error 한 번이다.
-    Result<void> AddVoxelAmbientOcclusion(RenderGraph& graph, PipelineCache& cache,
-                                          SceneBuffers& buffers, const RenderViewResult& view,
-                                          bool deferred, bool prepass,
-                                          const SharedConstantBindings& bindings,
-                                          GraphTexture depth, GraphTexture gbufferA,
-                                          GraphTexture gbufferB, GraphTexture white,
-                                          GraphTexture& screen, GraphTexture& irradiance,
-                                          GraphTexture& specular, GraphTexture& translucencyVolume,
-                                          Array<RenderHandle>& retired) noexcept;
+    Result<void>
+    AddVoxelAmbientOcclusion(RenderGraph& graph, PipelineCache& cache, SceneBuffers& buffers,
+                             const RenderViewResult& view, bool deferred, bool prepass,
+                             const SharedConstantBindings& bindings, GraphTexture depth,
+                             GraphTexture gbufferA, GraphTexture gbufferB, GraphTexture velocity,
+                             GraphTexture white, GraphTexture& screen, GraphTexture& irradiance,
+                             GraphTexture& specular, GraphTexture& translucencyVolume,
+                             Array<RenderHandle>& retired) noexcept;
     // view 상태의 페이지 테이블 모든 brick에 직접광을 주입한다(36.4b절 VC4b — 매 프레임, radiance
     // atlas export·직전 것 retire). brick이 없으면 아무것도 하지 않는다. shadowAtlas는 이번 프레임
     // 장면 그림자 atlas(또는 1×1 대체)다 — voxel 전용 태양 그림자(36.6e절 BW5e)가 읽는다.
@@ -2322,6 +2347,20 @@ private:
     };
 
     // pass 하나의 셰이더 항목과 지도다(Open이 채운다).
+    // 메시 정점을 셰이더가 옮겨 그리는 정점 입력이다(정적 메시와 다른 셰이더로 그린다). Skinned는
+    // 38.5a절 RS12a, Morph는 38.5c절 RS12c, Cloth(천 섹션)는 38.5e절 RS12e, Spline은 56.4절이다.
+    enum class DeformedMeshInput : uint8 {
+        Skinned,
+        Morph,
+        Cloth,
+        Spline
+    };
+    static constexpr uint32 DeformedMeshInputCount = 4;
+    // 묶음의 정점 입력이다. 정적 메시로 그리는 묶음은 비어 있다. mesh는 그 묶음의 메시다(null
+    // 가능).
+    static Optional<DeformedMeshInput> DeformedInputOf(const InstanceBatch& batch,
+                                                       const RenderMesh* mesh) noexcept;
+
     struct PassShaders {
         uint32 vertexEntry = 0;
         uint32 pixelEntry = 0;
@@ -2442,9 +2481,9 @@ private:
               velocity(allocator), shadow(allocator), wireframe(allocator),
               lightmapDensity(allocator), hitProxy(allocator), editorSelection(allocator),
               polyteCustomDepth(allocator), voxel(allocator), radia(allocator),
-              frontLayer(allocator), rayDeform(allocator), rayOpacity(allocator),
-              rayHitSurface(allocator), rayDecalSurface(allocator), translucent(allocator),
-              translucentBaked(allocator), translucentVolume(allocator),
+              frontLayer(allocator), terrainGrass(allocator), rayDeform(allocator),
+              rayOpacity(allocator), rayHitSurface(allocator), rayDecalSurface(allocator),
+              translucent(allocator), translucentBaked(allocator), translucentVolume(allocator),
               translucentVolumeBaked(allocator), translucencyVolumeMark(allocator),
               translucentShadowDepth(allocator), distortion(allocator), water(allocator),
               waterGBuffer(allocator), waterBaked(allocator), waterGBufferBaked(allocator),
@@ -2530,6 +2569,10 @@ private:
         // 알렸는가다.
         MaterialPassShaders frontLayer;
         bool hasFrontLayer = false;
+        // 지형 grass map(55.7절 TNR10 — terrain 묶음만, GrassWeight 출력이 있는 머티리얼, 묶음 필수
+        // pass 아님)이다. 셰이더가 없으면 요청이 DependencyFailed를 받는다.
+        MaterialPassShaders terrainGrass;
+        bool hasTerrainGrass = false;
         bool frontLayerMissingReported = false;
         // 광선 추적 장면의 움직이는 정점 CS(Docs/Design/RayScene 4.7절 — WPO와 엔진 기본 머티리얼,
         // 묶음 필수 pass 아님)와, 셰이더가 없음을 알렸는가다.
@@ -2692,19 +2735,12 @@ private:
         // 머티리얼 shading model 비트 집합이다(MaterialShaderTraitsFixed::shadingModels — view
         // shading model mask, 32.6.13절 RS9b2b).
         uint32 shadingModels = 0;
-        // SkinnedMesh 정점 입력의 메시 pass다(38.5a절 RS12a — 메시 pass 셰이더만 채운다,
-        // 텍스처·상수는 이 항목 것). 묶음에 SkinnedMesh pass가 없으면 null이다.
-        UniquePtr<MaterialGpu> skinned;
-        // skinned 그리기를 엔진 기본 머티리얼로 대체한다고 알렸는가(구조가 바뀔 때마다 한 번)다.
-        bool skinnedFallbackReported = false;
-        // SkinnedMeshMorph 정점 입력의 메시 pass와 대체 알림이다(38.5c절 RS12c — skinned와 같은
-        // 규칙).
-        UniquePtr<MaterialGpu> morph;
-        bool morphFallbackReported = false;
-        // SkinnedMeshCloth 정점 입력의 메시 pass와 대체 알림이다(38.5e절 RS12e — 천 섹션 그리기,
-        // skinned와 같은 규칙 — UE MATUSAGE_Clothing 없는 머티리얼은 Warning 뒤 기본 머티리얼).
-        UniquePtr<MaterialGpu> cloth;
-        bool clothFallbackReported = false;
+        // 정점을 옮기는 정점 입력(DeformedMeshInput)마다 메시 pass다(38.5절·56.4절 — 메시 pass
+        // 셰이더만 채운다, 텍스처·상수는 이 항목 것). 묶음에 그 입력의 pass가 없으면 null이다.
+        UniquePtr<MaterialGpu> deformed[DeformedMeshInputCount];
+        // 그 입력의 그리기를 엔진 기본 머티리얼로 대체한다고 알렸는가(구조가 바뀔 때마다 한 번 —
+        // UE의 usage 없는 머티리얼과 같은 규칙)다.
+        bool deformedFallbackReported[DeformedMeshInputCount] = {};
         // Terrain 정점 입력의 메시 pass다(45.2.10절 TNR1b3b1 — 묶음이 Terrain pass를 모두 가질 때만
         // 연다). 없는 머티리얼은 고르기가 엔진 기본으로 바꾸고(45.2.12절 TNR1d2), 엔진 기본에도
         // 없으면 terrainMissingReported로 Error를 한 번 낸다.
@@ -2764,13 +2800,13 @@ private:
         Skinned,
         Morph,
         Cloth,
+        Spline,
         Terrain
     };
 
     static uint64 RayMeshInputHash(RayMeshInput input) noexcept;
-    // 메시의 구획이 읽는 정점 입력이다. skinned는 행이 skinned 메시인가다.
-    static RayMeshInput RayMeshInputOf(const RenderMesh& mesh, uint32 section,
-                                       bool skinned) noexcept;
+    // skinned 메시의 구획이 읽는 정점 입력이다.
+    static RayMeshInput RaySkinnedInputOf(const RenderMesh& mesh, uint32 section) noexcept;
     // 그 정점 입력의 pass들이다. owner가 null이거나 그 입력의 pass가 없으면 null이다.
     static MaterialGpu* RayMeshPassesOf(MaterialGpu* owner, RayMeshInput input) noexcept;
 
@@ -2853,6 +2889,28 @@ private:
     SceneBuffers* FindScene(RenderSceneId scene) noexcept;
     Result<SceneBuffers*> CreateScene(graphics::Device& device, RenderHandleTable& handles,
                                       RenderSceneId scene, uint32 capacity) noexcept;
+
+    // rows행을 담는 빈 GPU Scene 버퍼를 만든다. 오류: 할당 실패, 장치 오류.
+    Result<RenderHandle> CreateInstanceDataBuffer(graphics::Device& device,
+                                                  RenderHandleTable& handles,
+                                                  uint32 rows) const noexcept;
+
+    // GPU Scene이 더 큰 버퍼를 원하면 만들어 두고 알린다. 다음 프레임이 바꿔 쓴다. 만들지 못하면
+    // Error를 남기고 옛 버퍼로 계속 그린다.
+    void GrowInstanceData(graphics::Device& device, RenderHandleTable& handles,
+                          SceneBuffers& buffers, GpuScene& gpuScene) noexcept;
+
+    // 메시 pass가 읽는 인스턴스 묶음 버퍼 둘이다(55.4절).
+    struct InstanceGroupViews {
+        GraphBufferView groups;
+        GraphBufferView custom;
+    };
+
+    // 인스턴스 묶음 테이블 둘의 바뀐 부분을 올리고 이 그래프에서 읽는 view를 out에 담는다. 빈
+    // 테이블의 view는 0 하나다. 오류: 할당 실패, 장치 오류(바뀐 부분은 남아 다음 프레임이 다시
+    // 올린다).
+    Result<void> UploadInstanceGroups(const SceneGpuFrame& frame, SceneBuffers& buffers,
+                                      RenderSceneId scene, InstanceGroupViews& out) noexcept;
     static void RetireConstantBuffers(graphics::Device& device,
                                       Array<graphics::ConstantBufferHandle>& buffers) noexcept;
     // 입자 묶음이 덮어쓴 머티리얼 상수(53.13절 FU13)를 이번 프레임 버퍼에 담는다.
@@ -2865,16 +2923,15 @@ private:
                           const shader::ShaderTypeName& pixelType,
                           shader::VertexInputTypeId pixelVertexInput, PassShaders& out,
                           shader::VertexInputTypeId vertexInput) noexcept;
-    // skinned 위치 전용 pass(depth·velocity·그림자 — 38.5a절 RS12a)의 파이프라인이다(배치는 VS
-    // attributeMask로 만든 메시 배치).
-    // shaders는 그 pass의 skinned(또는 morph — 38.5c절 RS12c, 지형 — 45.2.10절 TNR1b3b1) 위치 전용
-    // 셰이더다. input은 실패 로그의 정점 입력 이름이다("skinned"). null이면 로그 없이 오류만
-    // 준다(호출자가 알린다 — 지형은 행마다 한 번).
+    // 정적 메시가 아닌 정점 입력(DeformedMeshInput·Terrain)의 위치 전용 pass 파이프라인이다(배치는
+    // VS attributeMask로 만든 메시 배치). shaders는 그 정점 입력의 위치 전용 셰이더다. input은 실패
+    // 로그의 정점 입력 이름이다. 비었으면 로그 없이 오류만 준다(호출자가 알린다 — 지형은 행마다 한
+    // 번).
     Result<graphics::PipelineHandle>
-    SkinnedPositionPipelineFor(PipelineCache& cache, MeshPass pass, graphics::CullMode cull,
-                               const MaterialVertexLayout& layout, uint32 sampleCount,
-                               const PassShaders& shaders, const char* input = "skinned",
-                               const CustomDepthStencil& customStencil = {}) noexcept;
+    VertexInputPositionPipelineFor(PipelineCache& cache, MeshPass pass, graphics::CullMode cull,
+                                   const MaterialVertexLayout& layout, uint32 sampleCount,
+                                   const PassShaders& shaders, StringView input,
+                                   const CustomDepthStencil& customStencil = {}) noexcept;
     // morph gather pass(38.5c절 RS12c — 작업마다 CS dispatch 하나)를 더하고 더한 pass 수를 준다.
     // 자료가 준비되지 않은 메시·파이프라인 없음이면 그 행의 skinRecords를 NoSkinRecord로
     // 바꾼다(그리지 않음). 오류: 그래프 실패.
@@ -3083,6 +3140,36 @@ private:
         MaterialGpu* owner = nullptr;
         MaterialGpu* passes = nullptr;
     };
+
+    // 지형 grass map이다(55.7절 TNR10 — RendererTerrainGrass.cpp).
+    //
+    // 요청 하나의 결과다. error가 None이면 handle이 내보낸 그림이다. pass가 실행되다 실패하면
+    // error를 적는다(handle은 회수한다).
+    struct TerrainGrassExport {
+        uint32 request = 0;
+        ErrorCode error = ErrorCode::None;
+        RenderHandle handle;
+    };
+
+    // 이번 장면의 요청을 모두 그린다. parameters는 장면 자원을 채운 메시 pass 파라미터이고
+    // bufferReads는 그 가운데 pass가 읽는다고 선언할 view다. 그리지 못한 요청은 오류를 남기고
+    // 넘어간다. 오류: 할당 실패.
+    Result<void> AddTerrainGrassPasses(TerrainDrawFrame& frame,
+                                       const MeshPassParameters& parameters,
+                                       Span<const GraphBufferView> bufferReads) noexcept;
+    // 요청 하나를 그리고 내보낸 handle을 준다. 오류는 요청의 결과다(55.7절 "실패").
+    Result<RenderHandle> AddTerrainGrassPass(TerrainDrawFrame& frame,
+                                             const RenderTerrainGrassMapRequest& request,
+                                             usize index, const MeshPassParameters& parameters,
+                                             Span<const GraphBufferView> bufferReads) noexcept;
+    // 요청한 행을 그릴 머티리얼 pass다. 오류: NotReady(기다림)·DependencyFailed(그릴 수 없음).
+    Result<TerrainMaterialPasses> TerrainGrassPassesOf(TerrainDrawFrame& frame,
+                                                       uint32 row) noexcept;
+    Result<ConstantBlock*> TerrainGrassViewConstantBlock(SceneBuffers& scene, usize index) noexcept;
+    // 그래프가 실행되는 동안 그 요청이 실패했다고 적는다.
+    void FailTerrainGrass(uint32 request, ErrorCode error) noexcept;
+    // 게시하지 않은 결과를 버린다(handle은 retired로).
+    void DropTerrainGrassResults(Array<RenderHandle>& retired) noexcept;
 
     // request 묶음의 지형 그리기를 만든다(그래프 arena — 직접 그리기, instance 1). 그리지 못한
     // 항목은 건너뛰고 outcome에 적는다(원인 로그는 한 번). 오류: 할당·그래프 기록 실패.
@@ -3507,6 +3594,16 @@ private:
         bool writesStencil = false;
     };
 
+    // Polyte cluster 목록을 만드는 쪽이 읽는 장면 버퍼다.
+    struct PolyteSceneBuffers {
+        // GPU Scene 항목, 인스턴스 묶음의 값, InstanceCustomData다.
+        GraphBufferView instances;
+        GraphBufferView instanceGroups;
+        GraphBufferView instanceCustomData;
+        // 섹션 상태 표다.
+        GraphBufferView sections;
+    };
+
     // tile을 그리는 파이프라인의 상태다. 셰이더는 부르는 쪽이 채운다.
     graphics::PipelineDesc
     PolyteListPipelineState(PolyteListPass pass, const PolyteListTile& tile,
@@ -3537,22 +3634,22 @@ private:
     // 않는 묶음은 비었다). 실패하면 plan이 비어 있다. 오류: 할당·그래프·파이프라인 오류.
     Result<void> PreparePolyteShadows(const SceneGpuFrame& frame, const ShadowFrame& shadows,
                                       uint32 groupIndex, Span<const ShadowCacheMode> modes,
-                                      GraphBufferView scene, GraphBufferView sections,
+                                      const PolyteSceneBuffers& scene,
                                       PolyteShadowPlan& plan) noexcept;
     // 장면 view의 RenderViewResult::polyteLists가 가진 cluster를 모두 고른다. 목록의 view 번호는
     // PolyteListRows::views의 자리다. 실패하면 plan이 비어 있다. 오류는 위와 같다.
     Result<void> PreparePolyteViewLists(const SceneGpuFrame& frame, const RenderViewResult& view,
-                                        GraphBufferView scene, GraphBufferView sections,
+                                        const PolyteSceneBuffers& scene,
                                         PolyteListPlan& plan) noexcept;
     // 그 가운데 inputs.use를 그린다. 규칙과 오류는 AddPolyteListPass와 같다.
     Result<void> AddPolyteViewList(const SceneGpuFrame& frame, const PolyteListRows& rows,
                                    const PolyteListPlan& plan, const PolyteViewListInputs& inputs,
                                    GraphPassAccesses& accesses,
                                    Array<ImportedTexture>& importedTextures) noexcept;
-    // 카드 페이지들을 한 번에 골라 캡처 atlas에 그린다. targets의 pass, plan, tiles는 이 함수가
-    // 채운다. accesses의 규칙과 오류는 AddPolyteListPass와 같다.
+    // 카드 페이지들을 한 번에 골라 캡처 atlas에 그린다. targets의 pass, plan, tiles, sections는 이
+    // 함수가 채운다. accesses의 규칙과 오류는 AddPolyteListPass와 같다.
     Result<void> AddPolyteCards(const SceneGpuFrame& frame, Span<const PolyteCardPage> pages,
-                                PolyteListPassInputs targets, GraphBufferView scene,
+                                PolyteListPassInputs targets, const PolyteSceneBuffers& scene,
                                 GraphPassAccesses& accesses,
                                 Array<ImportedTexture>& importedTextures) noexcept;
     // Polyte 픽셀을 머티리얼로 칠하는 pass가 쓰는 대상이다(Docs/Design/Polyte 6.2.3절).
@@ -3663,16 +3760,6 @@ private:
     const PassShaders& EditorPassShaders(MeshPass pass, uint32 input) const noexcept {
         return pass == MeshPass::EditorSelection ? editorSelectionShaders_[input]
                                                  : hitProxyShaders_[input];
-    }
-
-    // skinned 묶음이 쓰는 머티리얼 셰이더 묶음(천·morph·skinned)이다. 그 입력으로 쿠킹하지 않았으면
-    // null이다.
-    static MaterialGpu* SkinnedPassesOf(MaterialGpu* owner, bool clothSection,
-                                        bool morphMesh) noexcept {
-        return owner == nullptr ? nullptr
-               : clothSection   ? owner->cloth.Get()
-               : morphMesh      ? owner->morph.Get()
-                                : owner->skinned.Get();
     }
 
     bool EditorPassOpen(MeshPass pass, uint32 input) const noexcept {
@@ -3847,11 +3934,14 @@ private:
                                           GraphTexture& importedHistory) noexcept;
     Result<ConstantBlock*> PostMaterialConstantBlock(SceneBuffers& scene, usize index) noexcept;
     // view 상태의 이번 프레임 갱신 brick마다 겹친 행의 BasePass 묶음을 만든다(36.4b절 VC4a).
-    // ranges는 갱신마다 batches 안 [시작, 끝)이다. indices는 그 묶음의 인스턴스 목록(그래프 버퍼로
-    // 올린다)이다.
+    // ranges는 갱신마다 batches 안 자리 셋(시작, 지형 묶음의 시작, 끝)이다. indices는 메시 묶음의
+    // 인스턴스 목록(그래프 버퍼로 올린다)이고 batchInstances는 나란한 인스턴스다. 지형
+    // 묶음(45.2.12절 TNR1d3c)은 인스턴스 목록을 쓰지 않는다. 목록 상한 때문에 인스턴스가 빠진
+    // brick은 다음에 다시 만들도록 state에 표시한다.
     Result<void> BuildVoxelMaterialBatches(const RenderScene& scene, const GpuScene& gpuScene,
-                                           const VoxelConeTracingViewState& state,
-                                           Array<uint32>& indices, Array<InstanceBatch>& batches,
+                                           VoxelConeTracingViewState& state, Array<uint32>& indices,
+                                           Array<VoxelBatchInstance>& batchInstances,
+                                           Array<InstanceBatch>& batches,
                                            Array<uint32>& ranges) noexcept;
     Result<ConstantBlock*> FogConstantBlock(SceneBuffers& scene, usize index) noexcept;
     Result<ConstantBlock*> SkyAtmosphereConstantBlock(SceneBuffers& scene, usize index) noexcept;
@@ -3913,25 +4003,20 @@ private:
     const SharedConstantSlotTable* slots_ = nullptr;
     PassShaders depthShaders_;
     PassShaders velocityShaders_;
-    // skinned 위치 전용 pass(38.5a절 RS12a — 엔진 집합에 SkinnedMesh 조합이 있을 때만 열린다)와
-    // 없다고 알렸는가(한 번)다.
-    PassShaders depthSkinnedShaders_;
-    PassShaders velocitySkinnedShaders_;
-    PassShaders shadowSkinnedShaders_;
-    bool skinnedPositionOpen_ = false;
-    bool skinnedPositionMissingReported_ = false;
-    // morph 위치 전용 pass(38.5c절 RS12c — SkinnedMeshMorph 조합)와 없다고 알렸는가(한 번)다.
-    PassShaders depthMorphShaders_;
-    PassShaders velocityMorphShaders_;
-    PassShaders shadowMorphShaders_;
-    bool morphPositionOpen_ = false;
-    bool morphPositionMissingReported_ = false;
-    // 천 위치 전용 pass(38.5e절 RS12e — SkinnedMeshCloth 조합)와 없다고 알렸는가(한 번)다.
-    PassShaders depthClothShaders_;
-    PassShaders velocityClothShaders_;
-    PassShaders shadowClothShaders_;
-    bool clothPositionOpen_ = false;
-    bool clothPositionMissingReported_ = false;
+    // 정점을 옮기는 정점 입력 하나의 엔진 위치 전용 셰이더다. 엔진 집합에 그 조합이 있을 때만
+    // 열린다.
+    struct DeformedPositionPasses {
+        PassShaders depth;
+        PassShaders velocity;
+        PassShaders shadow;
+        // depth·velocity·shadow가 모두 열렸는가와 없다고 알렸는가(한 번)다.
+        bool isOpen = false;
+        bool isMissingReported = false;
+        // 편집 Wireframe pass다(42.5c절 RN6c).
+        PassShaders wireframe;
+        bool isWireframeOpen = false;
+    };
+    DeformedPositionPasses deformedPositions_[DeformedMeshInputCount];
     // 지형 위치 전용 pass(45.2.10절 TNR1b3b1 — Terrain 조합의 depth·그림자, velocity 없음)와 없다고
     // 알렸는가(한 번)다.
     PassShaders depthTerrainShaders_;
@@ -3943,14 +4028,8 @@ private:
     // 편집 Wireframe pass(42.5c절 RN6c — 엔진 WireframeVertex·WireframePixel, 정점 입력마다)와
     // 없다고 알렸는가(한 번)다.
     PassShaders wireframeShaders_;
-    PassShaders wireframeSkinnedShaders_;
-    PassShaders wireframeMorphShaders_;
-    PassShaders wireframeClothShaders_;
     PassShaders wireframeTerrainShaders_;
     bool wireframeOpen_ = false;
-    bool wireframeSkinnedOpen_ = false;
-    bool wireframeMorphOpen_ = false;
-    bool wireframeClothOpen_ = false;
     bool wireframeTerrainOpen_ = false;
     bool wireframeMissingReported_ = false;
     // illuminance 계 stamp PS 항목(51.4.5절 PP1e4 — GBuffer D 없는 판 0·있는 판 1, 없으면
@@ -3958,10 +4037,10 @@ private:
     uint32 illuminanceMeterStampEntries_[2] = {NoShaderSetEntry, NoShaderSetEntry};
     bool illuminanceMeterStampMissingReported_[2] = {false, false};
     // 편집 hit proxy·선택 깊이 pass(49.4·49.5절 SP-RN2 — 엔진 HitProxyVertex와 HitProxyPixel·
-    // EditorSelectionPixel)의 정점 입력마다(Static 0, Skinned 1, Morph 2, Cloth 3,
-    // Terrain 4) 셰이더와 열렸는가, 없다고 알렸는가(한 번)다.
-    static constexpr uint32 EditorMeshInputCount = 5;
-    static constexpr uint32 EditorTerrainInput = 4;
+    // EditorSelectionPixel)의 정점 입력마다(Static 0, DeformedMeshInput 값 + 1, 마지막이 Terrain)
+    // 셰이더와 열렸는가, 없다고 알렸는가(한 번)다.
+    static constexpr uint32 EditorTerrainInput = DeformedMeshInputCount + 1;
+    static constexpr uint32 EditorMeshInputCount = EditorTerrainInput + 1;
     PassShaders hitProxyShaders_[EditorMeshInputCount];
     PassShaders editorSelectionShaders_[EditorMeshInputCount];
     bool hitProxyOpen_[EditorMeshInputCount] = {};
@@ -4356,6 +4435,10 @@ private:
         uint64 request = 0;
     };
     Array<EditorPickExport> editorPickResults_;
+    // 이번 프레임 AddScenePasses가 남긴 grass map 결과(요청마다 하나)와 그 프레임 번호다.
+    // PostTerrainGrassReadbacks가 게시하고 비운다.
+    Array<TerrainGrassExport> terrainGrassResults_;
+    uint64 terrainGrassResultsFrame_ = 0;
     // PostEditorPickReadbacks가 게시한 요청 번호다(재사용 — 거부 결과 고르기).
     Array<uint64> editorPickAnswered_;
     uint64 editorPickResultsFrame_ = 0;

@@ -311,6 +311,62 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ControlMixProfile::index",
+      "id": "90ea29bf48934697a093e9eb733948b5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlMixProfile::mix",
+      "id": "e8530ba73457458e9214fb4744f8e715",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlMixProfile::stages",
+      "id": "32e3108b30944e5b94c1ee08fa5e24c6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlMixProfileSettings::profiles",
+      "id": "a12ab7cd85a8432dac647eec44bf8fee",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlMixProfileStage::attackSeconds",
+      "id": "87054887475d483a89e67fd5e1d42734",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlMixProfileStage::bus",
+      "id": "6cb60a81197f4d5b86efc7a72da6d7ce",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlMixProfileStage::releaseSeconds",
+      "id": "fedb023e603b4d6a9ad5fb7839e6778e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlMixProfileStage::value",
+      "id": "72d8abd1b642489889d9b869cc856b83",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ReverbZoneComponent::applyReverb",
       "id": "db4dc81ba0f3442d94f9178cfbc1c87f",
       "aliases": [],
@@ -768,6 +824,27 @@
       "kind": "type",
       "name": "rocks::ComponentModulationSettings",
       "id": "4ccbbe2249244588a60dcfa32a4cfa33",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlMixProfile",
+      "id": "2576eb90b1b94a2ebaaf0e0c7d99920e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlMixProfileSettings",
+      "id": "f6a6c34115f34bf19c14735afa80045a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlMixProfileStage",
+      "id": "a912282d318a4585a62edce1dc2d6255",
       "aliases": [],
       "retired": false
     },

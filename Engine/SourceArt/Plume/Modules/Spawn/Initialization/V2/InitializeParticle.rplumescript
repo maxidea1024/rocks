@@ -5595,7 +5595,7 @@
                 "outputs": [
                   {
                     "name": "Module.Mesh Renderer Info",
-                    "type": "dataPort",
+                    "type": "MeshRendererInfoPort",
                     "isStatic": false
                   },
                   {
@@ -5630,7 +5630,7 @@
                 "outputs": [
                   {
                     "name": "Module.Mesh Renderer Info",
-                    "type": "dataPort",
+                    "type": "MeshRendererInfoPort",
                     "isStatic": false
                   }
                 ]
@@ -5652,12 +5652,12 @@
                 "script": "00000000-0000-0000-0000-000000000000",
                 "scriptVersion": "00000000-0000-0000-0000-000000000000",
                 "function": "GetNumMeshes",
-                "portType": "dataPort",
+                "portType": "MeshRendererInfoPort",
                 "debugState": "NoDebug",
                 "inputs": [
                   {
                     "name": "MeshRendererInfo",
-                    "type": "dataPort",
+                    "type": "MeshRendererInfoPort",
                     "isStatic": false
                   }
                 ],
@@ -5667,7 +5667,8 @@
                     "type": "int",
                     "isStatic": false
                   }
-                ]
+                ],
+                "functionVersion": 1
               }
             },
             "layout": {
@@ -5851,12 +5852,12 @@
                 "script": "00000000-0000-0000-0000-000000000000",
                 "scriptVersion": "00000000-0000-0000-0000-000000000000",
                 "function": "GetNumMeshes",
-                "portType": "dataPort",
+                "portType": "MeshRendererInfoPort",
                 "debugState": "NoDebug",
                 "inputs": [
                   {
                     "name": "MeshRendererInfo",
-                    "type": "dataPort",
+                    "type": "MeshRendererInfoPort",
                     "isStatic": false
                   }
                 ],
@@ -5866,7 +5867,8 @@
                     "type": "int",
                     "isStatic": false
                   }
-                ]
+                ],
+                "functionVersion": 1
               }
             },
             "layout": {

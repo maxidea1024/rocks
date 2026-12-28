@@ -103,6 +103,7 @@ private:
         int32 primitiveDataIndex = material::NoPrimitiveDataIndex;
         double defaults[material::MaterialParameterComponents] = {0.0, 0.0, 0.0, 0.0};
         Guid texture;
+        AssetId defaultOwner;
     };
 
     // 문서 하나에서 읽은 파라미터 노드 하나다(기본값은 ResolveParameterDefaults를 거친 값).
@@ -154,9 +155,11 @@ private:
 
     // node를 키 부품의 항목으로 더하거나 같은 키 항목과 대조한다(다르면 충돌 true와 Log Error).
     // functionOverride가 있으면 node 기본값 대신 그 값(텍스처는 대상)이다(12.9절 MS6c 3항).
+    // defaultOwner는 그 값을 정한 에셋이다(MaterialParameterInfo::defaultOwner).
     Result<bool>
     Merge(const ParameterTableInputs& inputs, const NodeValue& node, AssetId owner,
-          material::ParameterScopeKind kind, Guid layer, Span<const Guid> callPath,
+          AssetId defaultOwner, material::ParameterScopeKind kind, Guid layer,
+          Span<const Guid> callPath,
           const material::MaterialFunctionParameterOverride* functionOverride) noexcept;
 
     Allocator* allocator_;
@@ -187,6 +190,7 @@ Result<void> ParameterTable::Emit(NamePool& names, TextureIndex&& textureIndex,
         info.name = name.Value();
         info.type = entry.type;
         info.primitiveDataIndex = entry.primitiveDataIndex;
+        info.defaultOwner = entry.defaultOwner;
         for (usize index = 0; index < material::MaterialParameterComponents; ++index) {
             info.defaults[index] = entry.defaults[index];
         }

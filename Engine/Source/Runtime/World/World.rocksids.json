@@ -178,6 +178,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ActorReplication::createOnClients",
+      "id": "61e0ea7e21324c3ca0d4ee4805f6a233",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ActorReplication::cullDistance",
       "id": "96c9213249994c208eeb360579339ae2",
       "aliases": [],
@@ -698,6 +705,13 @@
       "kind": "field",
       "name": "rocks::DecalComponent::fadeStartDelay_",
       "id": "a1f2bd4d2fa84c74b7c64b44e94c735d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::DecalComponent::material_",
+      "id": "5b5c0bdf33e9455684ab41beeab49469",
       "aliases": [],
       "retired": false
     },
@@ -6044,6 +6058,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PrimitiveComponent::customPrimitiveData_",
+      "id": "8979799514064ac786f588467fe7c275",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PrimitiveComponent::desiredMaxDrawDistance_",
       "id": "52a18e8a74074c07b169b73c331d93da",
       "aliases": [],
@@ -6053,6 +6074,13 @@
       "kind": "field",
       "name": "rocks::PrimitiveComponent::emissiveLightSource_",
       "id": "c2f9a76e150d4697bf63fb32ba19d40e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrimitiveComponent::fillCollisionUnderneathForNavigation_",
+      "id": "ab21558787244a5d9086f07d75942d40",
       "aliases": [],
       "retired": false
     },
@@ -6191,6 +6219,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PrimitiveComponent::selectable_",
+      "id": "23365bb67acd4d29a62cf0d3f3fe76ce",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PrimitiveComponent::selfShadowOnly_",
       "id": "b3c64d9fa5714f4399a0eced903b04be",
       "aliases": [],
@@ -6235,6 +6270,13 @@
       "kind": "field",
       "name": "rocks::PrimitiveComponent::useAsOccluder_",
       "id": "7b093e8b8f6849debb576cc3a6e75275",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrimitiveComponent::visibleInRayTracing_",
+      "id": "b786cf9574f047aba04a53865a761d4e",
       "aliases": [],
       "retired": false
     },
@@ -7677,6 +7719,13 @@
       "kind": "field",
       "name": "rocks::VolumetricCloudComponent::visibleInRealTimeSkyCaptures_",
       "id": "cb7970f5f1fb49e8b59dcaf129507755",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VolumetricCloudComponent::windVelocity_",
+      "id": "e436e7ce282b47c1af921b04606fb5e1",
       "aliases": [],
       "retired": false
     },

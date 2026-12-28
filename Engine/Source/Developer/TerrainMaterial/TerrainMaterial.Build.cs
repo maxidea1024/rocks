@@ -21,7 +21,9 @@ public sealed class TerrainMaterial : EngineModuleRules
     protected override string[] PublicDependencies => ["AssetDatabase", "Core", "CoreTypeBindings", "MaterialCompiler", "MaterialSchema", "Terrain"];
 
     // DeterministicMath: the rotation constants of the layer coordinates have the same bytes on every cooking host. ModuleLoader: the module
-    // lifetime object. AssetCooker, Material and MaterialCook: the material instance a combination is, and the synchronization of its asset
-    // references.
-    protected override string[] PrivateDependencies => ["AssetCooker", "AssetRuntime", "DeterministicMath", "Material", "MaterialCook", "ModuleLoader", "NodeGraph", "ObjectRuntime"];
+    // lifetime object. AssetCooker, Material and MaterialCook: the material instance a combination is, the synchronization of its asset
+    // references, and the graphs a terrain material uses. AssetNugget and ReflectionText: the material hash of the grass maps (section
+    // 6.8.2, stage TN11e1).
+    protected override string[] PrivateDependencies => ["AssetCooker", "AssetNugget", "AssetRuntime", "DeterministicMath", "Material", "MaterialCook",
+        "ModuleLoader", "NodeGraph", "ObjectRuntime", "ReflectionText"];
 }

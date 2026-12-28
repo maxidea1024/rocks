@@ -121,15 +121,16 @@ void SceneViewRegistry::ForgetPostProcess(const World* world) noexcept {
     }
 }
 
-void SceneViewRegistry::ApplyPostProcess(World& world, render::ViewDesc& view) noexcept {
-    const Result<uint32> applied =
-        ApplyWorldPostProcessToView(world, order_.GetAllocator(), {}, view);
+void SceneViewRegistry::ApplyPostProcess(World& world, Entry& entry,
+                                         render::ViewDesc& view) noexcept {
+    const Result<uint32> applied = ApplyWorldPostProcessToView(
+        world, order_.GetAllocator(), entry.provider->CameraPostProcessLayers(), view);
     const ErrorCode error = applied ? ErrorCode::None : applied.Error();
-    if (error == postProcessError_) {
+    if (error == entry.postProcessError) {
         return;
     }
 
-    postProcessError_ = error;
+    entry.postProcessError = error;
     if (error != ErrorCode::None) {
         Log::Error(
             LogEditorFramework,
@@ -174,7 +175,7 @@ uint32 SceneViewRegistry::FillViews(World& world, Span<render::ViewDesc> out) no
             continue;
         }
 
-        ApplyPostProcess(world, out[filled]);
+        ApplyPostProcess(world, entry, out[filled]);
         if (entry.awaitingContent) {
             if (!loadingAsked) {
                 loadingAsked = true;
@@ -210,12 +211,26 @@ uint32 SceneViewRegistry::ViewSource(void* user, World& world,
     auto* registry = static_cast<SceneViewRegistry*>(user);
     // 연결이 부르는 World는 렌더 장면 subsystem을 가진다(없거나 장면 id가 아직 비었으면 바뀜
     // 마커가 닿지 않을 뿐이다 — 빈 id는 관리용 장면이라 적지 않는다).
-    if (const auto* scene = world.GetSubsystem<RenderSceneSubsystem>();
-        scene != nullptr && scene->SceneId() != render::RenderSceneId{}) {
+    auto* scene = world.GetSubsystem<RenderSceneSubsystem>();
+    if (scene != nullptr && scene->SceneId() != render::RenderSceneId{}) {
         registry->NoteScene(world, scene->SceneId());
     }
 
-    return registry->FillViews(world, out);
+    const uint32 filled = registry->FillViews(world, out);
+    if (scene != nullptr) {
+        registry->KeepUndrawnViews(world, *scene);
+    }
+
+    return filled;
+}
+
+void SceneViewRegistry::KeepUndrawnViews(const World& world, RenderSceneSubsystem& scene) noexcept {
+    for (const SlotHandle slot : order_) {
+        if (entries_[slot].world == &world && !IsDrawnThisFrame(slot)) {
+            // 그린 적이 없는 view는 장면이 몰라 아무 일도 없다.
+            scene.KeepLodView(render::ViewId{slot});
+        }
+    }
 }
 
 Result<void> SceneViewRegistry::DrawViewElements(const render::ViewDesc& view,
@@ -320,6 +335,12 @@ void SceneViewRegistry::NotifySceneChanged(render::RenderSceneId scene) noexcept
 void SceneViewRegistry::NotifyContentChanged() noexcept {
     for (const SlotHandle slot : order_) {
         entries_[slot].provider->OnSceneChanged();
+    }
+}
+
+void SceneViewRegistry::NotifyWorldFrame() noexcept {
+    for (const SlotHandle slot : order_) {
+        entries_[slot].provider->OnWorldFrameStarting();
     }
 }
 

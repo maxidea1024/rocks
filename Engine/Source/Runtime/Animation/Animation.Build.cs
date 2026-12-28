@@ -12,6 +12,8 @@ using Rocks.Build.Rules;
 // re-cooking after skeleton merges come with stage MA6b.
 // Animation compositions (Docs/Design/AnimationComposition, stage ACM1): the AnimationComposition asset class with its slot tracks,
 // segments, sections and blend settings under <Animation/Composition/>, and ValidateAnimationComposition shared by cooking and loading.
+// Animation blends (Docs/Design/AnimationBlend, stage AB1): the AnimationBlend asset class with its axes, samples and smoothing settings
+// under <Animation/Blend/>, and ValidateAnimationBlend shared by cooking and loading.
 // Engine Runtime module: AssetRuntime for Asset and diagnostics, CoreTypeBindings for the Transform, Rotator<double>, Vec3d and
 // FrameRate mirrors, Curves for TangentCurve, CurveAssets for the custom blend curve asset.
 // Generated headers are <Animation/BoneHierarchy.generated.h>, <Animation/Skeleton.generated.h> and

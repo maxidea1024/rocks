@@ -71,7 +71,7 @@ internal static class AndroidPackageTests
         string library = AndroidPackage.LibraryFileName("Game");
         Check(link.Outputs.Count != 0 && Path.GetFileName(link.Outputs[0]) == library && Path.GetFileName(Path.GetDirectoryName(link.Outputs[0])!) == "bin",
             "APK executable must link bin/" + library + ": " + string.Join(' ', link.Outputs));
-        foreach (string argument in new[] { "-shared", "-Wl,-soname," + library, "-Wl,-u," + AndroidPackage.EntrySymbol, "-Wl,-z,max-page-size=16384" })
+        foreach (string argument in new[] { "-shared", "-Wl,-soname," + library, "-Wl,-u," + AndroidPackage.EntrySymbol, "-Wl,-z,max-page-size=16384", "-Wl,-z,defs" })
         {
             Check(link.Arguments.Contains(argument), "APK link must pass " + argument + ": " + string.Join(' ', link.Arguments));
         }

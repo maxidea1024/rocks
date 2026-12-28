@@ -11,6 +11,7 @@
 #include <Mesh/StaticMesh/StaticMesh.h>
 #include <MeshSource/MeshSource.h>
 
+#include "../StaticMeshLodInputs.h"
 #include "MeshLodImportSections.h"
 #include "StagedBulk.h"
 
@@ -84,10 +85,25 @@ Result<void> ImportStaticMeshLod(StaticMesh& mesh, const MeshLodImportContext& c
     }
 
     Array<MeshSectionInfoEntry> sections(allocator);
-    if (auto built = mesh_import::RebuildLodSections(mesh.sectionInfo.View(), lod,
+    const uint32 valueLod = lod < count ? StaticMeshSectionLod(mesh, lod) : lod;
+    if (auto built = mesh_import::RebuildLodSections(mesh.sectionInfo.View(), lod, valueLod,
                                                      previousOf.View(), slots.View(), sections);
         !built) {
         return built;
+    }
+
+    // lod를 줄여 만드는 LOD의 묶음도 바뀐다.
+    for (uint32 other = lod + 1; other < count; ++other) {
+        if (!mesh_cook::FollowsLod(mesh, other, lod)) {
+            continue;
+        }
+
+        if (auto rebuilt = mesh_import::RebuildFollowerSections(
+                sections, other, StaticMeshSectionLod(mesh, other) == other, previousOf.View(),
+                slots.View());
+            !rebuilt) {
+            return rebuilt;
+        }
     }
 
     const bool added = lod == count;
@@ -127,8 +143,7 @@ Result<void> ImportStaticMeshLod(StaticMesh& mesh, const MeshLodImportContext& c
     }
 
     // 손으로 정하는 화면 크기가 앞 LOD보다 작지 않으면(앞 LOD가 0) 규칙대로 벌린다.
-    const StaticMeshLodBuildChange change{.lod = lod, .build = target.build};
-    auto sized = ApplyStaticMeshLodSettings(mesh, Span<const StaticMeshLodBuildChange>(&change, 1));
+    auto sized = ApplyStaticMeshLodSettings(mesh, StaticMeshLodSettingsEdit{});
     return sized ? Result<void>::Success() : Result<void>::Failure(sized.Error());
 }
 

@@ -4,6 +4,7 @@
 // 장면과 World다(Docs/Design/Navigation 5.5·8.6절): 바닥·다리 장면, 그 장면의 레벨 데이터,
 // 레벨 로더 대신 데이터를 넘기는 편입, Warning 세기.
 #include "../Private/NavDebugConfig.h"
+#include "NavHeightfieldTestSupport.h"
 #include "NavTestGeometry.h"
 
 #include <Collision/BodySettings.generated.h>
@@ -40,6 +41,7 @@
 #include <Navigation/NavigationSettings.generated.h>
 #include <Navigation/NavigationSettings.h>
 #include <Navigation/NavigationWorldSubsystem.h>
+#include <Navigation/Testing/NavTestSubsystem.h>
 #include <ObjectSerialization/ObjectGraph.h>
 #include <Physics/PhysicsWorldSubsystem.h>
 #include <World/Actor.generated.h>
@@ -57,7 +59,10 @@
 #include <World/WorldCreationPermit.h>
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
+#include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 #include <string.h>
+
+#include "NavHeightfieldTestComponent.h"
 
 namespace rocks::test::nav_level_attach_fixture {
 
@@ -179,6 +184,10 @@ struct DebugDrawWorld {
     bool lines = true;
     // 거짓이면 World에 DebugTextSubsystem이 없다.
     bool texts = true;
+    // 참이면 시험용 Actor를 돌리는 NavTestSubsystem도 둔다.
+    bool navTests = false;
+    // 참이면 에디터의 선택을 쥐는 RenderSceneSubsystem도 둔다.
+    bool selection = false;
     // 거짓이면 World에 설정 문맥이 없다.
     bool configured = true;
     // tile job을 도는 worker다. fixture보다 오래 산다.
@@ -215,6 +224,14 @@ struct AttachFixture {
 
         if (options.texts) {
             subsystemTypes[count++] = DebugTextSubsystem::Type();
+        }
+
+        if (options.navTests) {
+            subsystemTypes[count++] = NavTestSubsystem::Type();
+        }
+
+        if (options.selection) {
+            subsystemTypes[count++] = RenderSceneSubsystem::Type();
         }
 
         CreateWorld(Span<const WorldSubsystemType>(subsystemTypes, count), options.kind,
@@ -270,7 +287,54 @@ struct AttachFixture {
 
     ~AttachFixture() {
         world.Reset();
+        while (fieldTokenCount != 0) {
+            CHECK(types.Unregister(fieldTokens[--fieldTokenCount]).IsOk());
+        }
+
         CHECK(modules.Unregister().IsOk());
+    }
+
+    // heightfield 시험 컴포넌트를 쓸 수 있게 한다(AddField 앞에 한 번).
+    bool RegisterFields() noexcept {
+        auto actor = RegisterNativeClass<nav_heightfield::NavFieldActor>(types);
+        if (!actor) {
+            return false;
+        }
+
+        fieldTokens[fieldTokenCount++] = actor.Value();
+        auto component = RegisterNativeClass<nav_heightfield::NavFieldComponent>(types);
+        if (!component) {
+            return false;
+        }
+
+        fieldTokens[fieldTokenCount++] = component.Value();
+        return true;
+    }
+
+    // location에 첫 샘플을 둔 heightfield다(level이 비면 영구 Level).
+    bool AddField(SharedPtr<HeightfieldData>&& samples, const Vec3d& location,
+                  ObjectHandle level = {}) noexcept {
+        SpawnParams params;
+        params.level = level;
+        auto actor = world->SpawnActor<nav_heightfield::NavFieldActor>(params);
+        if (!actor || !samples) {
+            return false;
+        }
+
+        auto added = world->AddComponent<nav_heightfield::NavFieldComponent>(actor.Value());
+        if (!added) {
+            return false;
+        }
+
+        auto placed = world->With<nav_heightfield::NavFieldComponent>(
+            added.Value(), [&](nav_heightfield::NavFieldComponent& field) noexcept {
+                const bool ready =
+                    field.SetCollisionProfileName(nav_test_geometry::BlockProfileName).IsOk() &&
+                    field.SetRelativeLocation(location).IsOk();
+                field.SetSamples(Move(samples));
+                return ready;
+            });
+        return placed && placed.Value();
     }
 
     // World를 만들고 초기화한다. 생성자만 부른다. 타입 등록이 실패했으면 ready는 거짓이다.
@@ -493,6 +557,8 @@ struct AttachFixture {
     SystemAllocator allocator;
     TypeRegistry types;
     ModuleRegistration modules;
+    TypeRegistrationToken fieldTokens[2] = {};
+    usize fieldTokenCount = 0;
     bool registered = false;
     bool ready = false;
     uint64 levelCount = 0;
@@ -501,7 +567,7 @@ struct AttachFixture {
     ObjectHandle source;
     Array<uint8> mainGraph{NavigationAllocator()};
     rocks::test::config::ConfigFixture settings;
-    WorldSubsystemType subsystemTypes[3];
+    WorldSubsystemType subsystemTypes[5];
     UniquePtr<World> world;
 };
 

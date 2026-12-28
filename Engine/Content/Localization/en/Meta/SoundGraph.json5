@@ -80,6 +80,10 @@
       "source": "Modulators",
       "context": "rocks::SoundGraph::modulators DisplayName"
     },
+    "36108cdf-a8d5-8399-d12d-faf7cbb7b4ac": {
+      "source": "Sound Clip Player Properties",
+      "context": "rocks::soundgraph::SoundClipPlayerProperties DisplayName"
+    },
     "3646a1d9-2ba9-44b1-efc0-e8f066c4c02e": {
       "source": "Modulation Parameters",
       "context": "rocks::SoundGraph::modulationParameters DisplayName"
@@ -103,6 +107,10 @@
     "40e6fedc-c368-f028-8f6e-d44604a9d916": {
       "source": "Type",
       "context": "rocks::soundgraph::SoundPatchPin::type DisplayName"
+    },
+    "41e05fa1-0f7b-4db8-702b-9fa37ad6473d": {
+      "source": "Clip Player",
+      "context": "Category Clip Player"
     },
     "440320e6-d8fa-293b-d09d-8252ab578612": {
       "source": "Max Delay Time",
@@ -147,6 +155,10 @@
     "62977418-9547-03c1-3ad2-181528d15c6c": {
       "source": "Default Value",
       "context": "rocks::soundgraph::SoundVariableProperties::timeValue DisplayName"
+    },
+    "64a58171-af15-bfc4-b24e-f603eb29aa68": {
+      "source": "Skip ahead when streamed audio arrives late, so the sound stays in time with others. When off, playback waits and continues where it stopped.",
+      "context": "rocks::soundgraph::SoundClipPlayerProperties::maintainAudioSync Help"
     },
     "658ec8a9-9309-24d1-a1a6-5b19819b4ab8": {
       "source": "Clock",
@@ -239,6 +251,10 @@
     "9d768f5e-b592-584e-e823-daccceb46901": {
       "source": "Default Value",
       "context": "rocks::soundgraph::SoundGraphInputProperties::boolValue DisplayName"
+    },
+    "a1606d56-5626-3096-d96c-f79a470f8540": {
+      "source": "Maintain Audio Sync",
+      "context": "rocks::soundgraph::SoundClipPlayerProperties::maintainAudioSync DisplayName"
     },
     "ab7633e0-c098-d450-cd37-eeb787f44327": {
       "source": "Name",

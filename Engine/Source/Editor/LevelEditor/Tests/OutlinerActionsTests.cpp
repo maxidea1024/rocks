@@ -26,8 +26,7 @@
 // ST9a4a): 이름 검사(빈 이름·공백·상한·자르기), 이름 바꾸기(범위 "Rename Actor"·undo·같은 이름은
 // 기록 없음·검사 거부·revision 충돌), 지우기(undo·빈 목록), 고르기, 부착 판정(자기·자손·루트 없음·
 // 이미 붙음·빈 목록)과 Attach·Detach(한 범위·undo 하나·붙은 것만 떼기). 배치(36장 36.3절 15
-// PA2b): 겹치지 않는 label(끝 숫자·대소문자·ignore·파괴 대기·9자리·상한, 빈 label은 타입 이름·앞
-// 0·처음 비는 번호), PlaceActor(범위 "Create Actor"·선택·Empty Actor 루트·위치·undo 하나·Tryout·빈
+// PA2b): PlaceActor(범위 "Create Actor"·선택·Empty Actor 루트·위치·undo 하나·Tryout·빈
 // 이름·revision 충돌·중간 실패 취소·열린 레벨 없음). Attach To 후보(36.3절 19 PA4b — 레벨·파괴
 // 대기· 부착 판정 제외, 이름 순·같으면 handle 순, 빈 label은 타입 이름, filter 대소문자 무시).
 #if ROCKS_WITH_EDITOR_DATA
@@ -390,11 +389,13 @@ TEST(OutlinerActions_AttachCandidates) {
     const ObjectHandle charlie = fixture.Spawn("Charlie");
     const ObjectHandle upper = fixture.Spawn("Bravo");
     const ObjectHandle lower = fixture.Spawn("bravo");
+    const ObjectHandle twin = fixture.Spawn("Bravo");
     const ObjectHandle alpha = fixture.Spawn("alpha");
     const ObjectHandle rootless = fixture.Spawn("Rootless", false);
     const ObjectHandle doomed = fixture.Spawn("Doomed");
     auto unnamed = world.SpawnActor<PointLight>();
     REQUIRE(!mover.IsNull() && !charlie.IsNull() && !upper.IsNull() && !lower.IsNull());
+    REQUIRE(!twin.IsNull());
     REQUIRE(!alpha.IsNull() && !rootless.IsNull() && !doomed.IsNull() && unnamed);
     REQUIRE(world.DestroyActor(doomed));
     auto sublevel = world.CreateLevel("AttachSubLevel");
@@ -407,22 +408,24 @@ TEST(OutlinerActions_AttachCandidates) {
     REQUIRE(elsewhere.IsSuccess());
     const ObjectHandle level = world.PersistentLevel();
 
-    // 자기·루트 없음·파괴 대기·다른 레벨은 빠지고, 이름 순(대소문자 무시)·같으면 handle 순이다.
+    // 자기·루트 없음·파괴 대기·다른 레벨은 빠지고, 화면 언어의 이름 순이다(글자가 같으면
+    // 소문자가 먼저). 이름이 같으면 handle 순이다.
     // label 없는 PointLight는 Outliner 행처럼 타입 이름으로 보인다.
     Array<editor::OutlinerAttachCandidate> out(fixture.allocator);
     const ObjectHandle one[] = {mover};
     REQUIRE(OutlinerActions::AttachCandidates(fixture.allocator, world, level, one, {}, out));
-    REQUIRE(out.Size() == 5);
+    REQUIRE(out.Size() == 6);
     CHECK(out[0].actor == alpha);
     CHECK(out[0].name.View() == "alpha");
     CHECK(out[0].type == ObjectTypeIdOf<Actor>());
-    const bool upperFirst = ObjectHandleLess(upper, lower);
-    CHECK(out[1].actor == (upperFirst ? upper : lower));
-    CHECK(out[2].actor == (upperFirst ? lower : upper));
-    CHECK(out[3].actor == charlie);
-    CHECK(out[4].actor == unnamed.Value());
-    CHECK(EqualsIgnoringAsciiCase(out[4].name.View(), "PointLight"));
-    CHECK(out[4].type == ObjectTypeIdOf<PointLight>());
+    const bool upperFirst = ObjectHandleLess(upper, twin);
+    CHECK(out[1].actor == lower);
+    CHECK(out[2].actor == (upperFirst ? upper : twin));
+    CHECK(out[3].actor == (upperFirst ? twin : upper));
+    CHECK(out[4].actor == charlie);
+    CHECK(out[5].actor == unnamed.Value());
+    CHECK(EqualsIgnoringAsciiCase(out[5].name.View(), "PointLight"));
+    CHECK(out[5].type == ObjectTypeIdOf<PointLight>());
 
     // 빈 level은 영구 Level이고, 하위 레벨을 대상으로 하면 그 레벨 Actor만이다.
     Array<editor::OutlinerAttachCandidate> other(fixture.allocator);
@@ -443,9 +446,10 @@ TEST(OutlinerActions_AttachCandidates) {
 
     // filter는 보이는 이름의 부분 문자열이다(ASCII 대소문자 무시). 맞는 것이 없으면 빈 목록이다.
     REQUIRE(OutlinerActions::AttachCandidates(fixture.allocator, world, level, one, "AV", out));
-    REQUIRE(out.Size() == 2);
+    REQUIRE(out.Size() == 3);
     CHECK(EqualsIgnoringAsciiCase(out[0].name.View(), "bravo"));
     CHECK(EqualsIgnoringAsciiCase(out[1].name.View(), "bravo"));
+    CHECK(EqualsIgnoringAsciiCase(out[2].name.View(), "bravo"));
     REQUIRE(OutlinerActions::AttachCandidates(fixture.allocator, world, level, one, "light", out));
     REQUIRE(out.Size() == 1);
     CHECK(out[0].actor == unnamed.Value());
@@ -455,7 +459,7 @@ TEST(OutlinerActions_AttachCandidates) {
     // 붙은 뒤에는 그 부모(이미 붙음)가 빠지고, 부모를 고르면 자손이 빠진다.
     REQUIRE(OutlinerActions::Attach(fixture.Target(), fixture.Revision(), one, alpha).IsSuccess());
     REQUIRE(OutlinerActions::AttachCandidates(fixture.allocator, world, level, one, {}, out));
-    REQUIRE(out.Size() == 4);
+    REQUIRE(out.Size() == 5);
     CHECK(out[0].actor != alpha);
     const ObjectHandle parent[] = {alpha};
     REQUIRE(OutlinerActions::AttachCandidates(fixture.allocator, world, level, parent, {}, out));
@@ -464,7 +468,7 @@ TEST(OutlinerActions_AttachCandidates) {
         CHECK(candidate.actor != alpha);
     }
 
-    CHECK(out.Size() == 4);
+    CHECK(out.Size() == 5);
 
     // 여럿을 고르면 모두에게 허용인 것만이다. 고른 것이 없으면 후보도 없다(먼저 비운다).
     const ObjectHandle two[] = {charlie, upper};
@@ -474,7 +478,7 @@ TEST(OutlinerActions_AttachCandidates) {
         CHECK(candidate.actor != upper);
     }
 
-    CHECK(out.Size() == 4);
+    CHECK(out.Size() == 5);
     REQUIRE(OutlinerActions::AttachCandidates(fixture.allocator, world, level, {}, {}, out));
     CHECK(out.IsEmpty());
 
@@ -496,90 +500,6 @@ TEST(OutlinerActions_AttachCandidates) {
     REQUIRE(OutlinerActions::AttachCandidates(fixture.allocator, world, level, fixed, {}, out));
     REQUIRE(out.Size() == 1);
     CHECK(out[0].actor == ground);
-}
-
-TEST(OutlinerActions_MakeUniqueLabel) {
-    Fixture fixture;
-    REQUIRE(fixture.Start());
-    const ObjectHandle light = fixture.Spawn("PointLight");
-    REQUIRE(!fixture.Spawn("Light5").IsNull());
-    REQUIRE(!fixture.Spawn("Box").IsNull());
-    REQUIRE(!fixture.Spawn("Box2").IsNull());
-    REQUIRE(!fixture.Spawn("A1234567890").IsNull());
-    REQUIRE(!light.IsNull());
-    World& world = *fixture.world;
-    String label(fixture.allocator);
-
-    // 비어 있으면 그대로다.
-    REQUIRE(OutlinerActions::MakeUniqueLabel(world, "Lamp", {}, label));
-    CHECK(label.View() == "Lamp");
-    // 겹치면 끝 숫자가 없을 때 2부터다(UE SetActorLabelUnique).
-    REQUIRE(OutlinerActions::MakeUniqueLabel(world, "PointLight", {}, label));
-    CHECK(label.View() == "PointLight2");
-    // 비교는 ASCII 대소문자 무시다(철자는 base를 따른다).
-    REQUIRE(OutlinerActions::MakeUniqueLabel(world, "pointlight", {}, label));
-    CHECK(label.View() == "pointlight2");
-    // 끝 숫자가 있으면 그 다음부터다.
-    REQUIRE(OutlinerActions::MakeUniqueLabel(world, "Light5", {}, label));
-    CHECK(label.View() == "Light6");
-    // 다음 번호도 겹치면 더 올린다.
-    REQUIRE(OutlinerActions::MakeUniqueLabel(world, "Box", {}, label));
-    CHECK(label.View() == "Box3");
-    // ignore의 label은 겹침으로 보지 않는다(이름 바꾸기의 자기 자신).
-    REQUIRE(OutlinerActions::MakeUniqueLabel(world, "PointLight", light, label));
-    CHECK(label.View() == "PointLight");
-    // 끝 숫자가 9자리를 넘으면 숫자가 없는 것으로 보고 뒤에 붙인다.
-    REQUIRE(OutlinerActions::MakeUniqueLabel(world, "A1234567890", {}, label));
-    CHECK(label.View() == "A12345678902");
-
-    // 파괴 대기 Actor의 label은 겹침이 아니다.
-    REQUIRE(world.DestroyActor(light));
-    REQUIRE(OutlinerActions::MakeUniqueLabel(world, "PointLight", {}, label));
-    CHECK(label.View() == "PointLight");
-
-    // 빈 base·상한을 넘는 결과는 InvalidArgument이고 out은 비어 있다.
-    auto empty = OutlinerActions::MakeUniqueLabel(world, "", {}, label);
-    REQUIRE(!empty);
-    CHECK(empty.Error() == ErrorCode::InvalidArgument);
-    CHECK(label.View().IsEmpty());
-    char text[Actor::MaxLabelBytes] = {};
-    for (char& at : text) {
-        at = 'a';
-    }
-
-    const StringView full(text, Actor::MaxLabelBytes);
-    REQUIRE(!fixture.Spawn(full).IsNull());
-    auto tooLong = OutlinerActions::MakeUniqueLabel(world, full, {}, label);
-    REQUIRE(!tooLong);
-    CHECK(tooLong.Error() == ErrorCode::InvalidArgument);
-    CHECK(label.View().IsEmpty());
-}
-
-TEST(OutlinerActions_MakeUniqueLabelSeesShownNames) {
-    Fixture fixture;
-    REQUIRE(fixture.Start());
-    World& world = *fixture.world;
-    // label 없는 PointLight는 Outliner에 타입 이름으로 보이므로 겹침이다(UE GetActorLabel(true)).
-    auto unnamed = world.SpawnActor<PointLight>();
-    REQUIRE(unnamed);
-    REQUIRE(!fixture.Spawn("Lamp02").IsNull());
-    REQUIRE(!fixture.Spawn("Lamp").IsNull());
-    REQUIRE(!fixture.Spawn("Light05").IsNull());
-    REQUIRE(!fixture.Spawn("Crate").IsNull());
-    REQUIRE(!fixture.Spawn("Crate3").IsNull());
-    String label(fixture.allocator);
-
-    REQUIRE(OutlinerActions::MakeUniqueLabel(world, "PointLight", {}, label));
-    CHECK(label.View() == "PointLight2");
-    // 앞 0 있는 숫자는 만들 이름(앞 0 없음)과 다르다.
-    REQUIRE(OutlinerActions::MakeUniqueLabel(world, "Lamp", {}, label));
-    CHECK(label.View() == "Lamp2");
-    // 끝 숫자의 앞 0은 값으로 읽는다(UE Atoi — "Light05" 다음은 "Light6").
-    REQUIRE(OutlinerActions::MakeUniqueLabel(world, "Light05", {}, label));
-    CHECK(label.View() == "Light6");
-    // 처음 비는 번호다(뒤 번호가 있어도 앞이 비면 그것).
-    REQUIRE(OutlinerActions::MakeUniqueLabel(world, "Crate", {}, label));
-    CHECK(label.View() == "Crate2");
 }
 
 // 대상 레벨이 있으면 새 Actor를 그 레벨에 두고, 비면 영구 Level이다(36장 36.3절 17 — 열린 레벨).

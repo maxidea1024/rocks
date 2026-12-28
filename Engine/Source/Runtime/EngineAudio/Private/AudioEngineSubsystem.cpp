@@ -508,6 +508,7 @@ Result<void> AudioEngineSubsystem::StartControl() noexcept {
             !batch.modulationNames.TryReserve(engine_audio_detail::MaxControlModulators) ||
             !batch.modulationMixEnded.TryReserve(engine_audio_detail::MaxControlMixes +
                                                  engine_audio_detail::MaxGlobalBusValues) ||
+            !batch.modulationMixCaptures.TryReserve(engine_audio_detail::MaxMixCaptures) ||
             !batch.busMeters.TryReserve(audio::MaxMixerBuses) ||
             !batch.signalBusMeters.TryReserve(audio::MaxSignalBuses) ||
             !batch.graphWatches.TryReserve(MaxGraphOutputWatches) ||
@@ -631,6 +632,7 @@ void AudioEngineSubsystem::OnFrameBegin(Engine& engine) noexcept {
     delivering_.Clear();
     // 박자 시계 결과·메트로놈(3.52절)은 재생 결과 다음이다.
     DeliverBeatEvents();
+    FinishControlMixProfileSaves(false);
 }
 
 void AudioEngineSubsystem::OnFrameEnd(Engine& engine) noexcept {
@@ -2739,6 +2741,59 @@ void AudioEngineSubsystem::ProcessBatch(ControlBatch* batch) noexcept {
     (void)pushed;
 }
 
+void AudioEngineSubsystem::FinishControlMixProfileSavesInBackground() noexcept {
+    if (modulation_ == nullptr || control_ == nullptr || !control_->laneStarted ||
+        context_ == nullptr || drained_ || finishingBackgroundSaves_) {
+        return;
+    }
+
+    // callback이 저장을 이어 청하면 다시 돈다. 실패할 때마다 다시 저장하는 callback이 돌아오지 않는
+    // 일이 없게 횟수를 묶는다. 남은 저장은 앱이 돌아온 뒤에 끝난다.
+    finishingBackgroundSaves_ = true;
+    for (uint32 round = 0; round < engine_audio_detail::MaxMixCaptures; ++round) {
+        if (modulation_->profileSaves.IsEmpty() || !AnswerMixCapturesInBackground()) {
+            break;
+        }
+
+        FinishControlMixProfileSaves(false);
+    }
+
+    finishingBackgroundSaves_ = false;
+}
+
+bool AudioEngineSubsystem::AnswerMixCapturesInBackground() noexcept {
+    // 보낸 묶음이 모두 끝나면 제어 쪽은 다음 프레임까지 쉰다. 그동안은 게임 스레드가 context를
+    // 쓴다.
+    if (auto flushed = control_->lane.Flush(); !flushed) {
+        Log::Warning(LogEngineAudio,
+                     "Control mix profiles are saved when the app returns to the foreground "
+                     "({Error})",
+                     ErrorCodeName(flushed.Error()));
+        return false;
+    }
+
+    // 돌아온 묶음은 답만 읽고 순서대로 다시 넣는다. 나머지는 다음 프레임이 거둔다.
+    for (uint64 left = stats_.submittedBatches - stats_.returnedBatches; left > 0; --left) {
+        ControlBatch* batch = nullptr;
+        if (!returned_.TryPop(batch)) {
+            break;
+        }
+
+        CollectMixCaptures(*batch);
+        const bool pushed = returned_.TryPush(batch);
+        ROCKS_ASSERT(pushed);
+        (void)pushed;
+    }
+
+    // 아직 보내지 않은 묶음에서 모듈레이션 명령만 먼저 적용한다.
+    context_->ApplyModulationCommands(*current_);
+    CollectMixCaptures(*current_);
+    modulation_->appliedCommands += current_->modulationCommands.Size();
+    current_->modulationCommands.Clear();
+    current_->modulationMixCaptures.Clear();
+    return true;
+}
+
 void AudioEngineSubsystem::Drain() noexcept {
     if (drained_) {
         return;
@@ -2758,6 +2813,7 @@ void AudioEngineSubsystem::Drain() noexcept {
         control_->laneStarted = false;
         ControlBatch* batch = nullptr;
         while (returned_.TryPop(batch)) {
+            CollectMixCaptures(*batch);
             batch->Recycle();
         }
 
@@ -2765,6 +2821,7 @@ void AudioEngineSubsystem::Drain() noexcept {
             // 아직 보내지 못한 scene 해제를 마지막 묶음에 싣는다.
             SnapshotScenes();
             context_->Process(*current_);
+            CollectMixCaptures(*current_);
             current_->Recycle();
             context_->StopAll(audio::DefaultStopFadeFrames);
             const audio::AudioOutputDeviceInfo& info = device_->Info();
@@ -2837,6 +2894,8 @@ void AudioEngineSubsystem::Drain() noexcept {
     ignored_.Clear();
     manualSignalBuses_.Clear();
     delivering_.Clear();
+    // 끄기 직전에 청한 프로필 저장도 끝낸다. 제어 쪽은 위에서 모두 답했다.
+    FinishControlMixProfileSaves(true);
 }
 
 Result<void> AudioEngineSubsystem::CreateChunkCache(Engine& engine, uint32 maxStreams) noexcept {

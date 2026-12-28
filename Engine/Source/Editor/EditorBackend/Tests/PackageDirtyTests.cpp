@@ -552,7 +552,7 @@ TEST(PackageDirty_UnrecordedEditMarksDirty) {
     history.RemoveListener(log);
 }
 
-// 열린 Transaction 안의 기록 밖 변경(MarkPackages)은 표지를 남긴다: 확정 기록 없이 버려도 dirty를
+// 열린 Transaction 안의 기록 밖 변경(MarkPackages)은 마커를 남긴다: 확정 기록 없이 버려도 dirty를
 // 되돌리지 않고, 확정 기록이 있으면 undo 뒤에도 dirty다(되돌리지 못한 변경이 남는다).
 TEST(PackageDirty_OutsideChangeKeepsDirty) {
     SystemAllocator allocator;
@@ -641,6 +641,28 @@ TEST(PackageDirty_TrackerReentryWhileRecording) {
           probe.reset == ErrorCode::Busy && probe.undo == ErrorCode::Busy &&
           probe.entry == ErrorCode::Busy);
     CHECK(history.UndoCount() == 2);
+}
+
+// 기록하지 않는 변경을 한 쪽이 그 뒤 저장했는지를 저장 수로 안다.
+TEST(PackageDirty_FindPackageState) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    REQUIRE(fixture.tracker.Open(TestPackageId(1)));
+    const ObjectHandle inside = fixture.Make(1, TestPackageId(1));
+    const ObjectHandle outside = fixture.Make(2);
+    REQUIRE(!inside.IsNull() && !outside.IsNull());
+    PackageDirtyState state;
+    CHECK(fixture.History().FindPackageState(inside, state) && !state.dirty);
+    const uint64 saves = state.saves;
+    const ObjectHandle objects[] = {inside};
+    fixture.History().MarkPackages(objects);
+    CHECK(fixture.History().FindPackageState(inside, state) && state.dirty && state.saves == saves);
+    fixture.tracker.Save(TestPackageId(1));
+    CHECK(fixture.History().FindPackageState(inside, state) && !state.dirty && state.saves > saves);
+    CHECK(!fixture.History().FindPackageState(outside, state));
+    fixture.History().SetPackageTracker(nullptr);
+    CHECK(!fixture.History().FindPackageState(inside, state));
 }
 
 // 추적기를 기록 뒤에 걸면 그 기록의 구조 단계 적용은 패키지 기록이 없어 기준 객체의 패키지를

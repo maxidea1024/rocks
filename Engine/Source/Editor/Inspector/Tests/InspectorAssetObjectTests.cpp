@@ -83,6 +83,10 @@ public:
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
+    Result<void> BeginCreate(editor::AssetInlineCreateArgs&&) noexcept override {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
     bool Pick(std::initializer_list<uint64> ids) noexcept {
         selected.Clear();
         for (const uint64 id : ids) {

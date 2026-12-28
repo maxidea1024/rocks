@@ -12,7 +12,13 @@ Result<void> ReadAnimationClipData(const AnimationClip& clip, const Skeleton& sk
         return validated;
     }
 
-    if (auto copied = out.events.TryAppend(clip.events.View()); !copied) {
+    if (auto copied = CopyClipEvents(clip.events.View(), out.events); !copied) {
+        return copied;
+    }
+
+    out.hasEventSettings = HasClipEventSettings(out.events.View());
+
+    if (auto copied = out.syncMarkers.TryAppend(clip.syncMarkers.View()); !copied) {
         return copied;
     }
 

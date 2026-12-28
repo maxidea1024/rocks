@@ -7,6 +7,7 @@
 #include <EditorFramework/Shell/AssetEditorExtension.h>
 
 #include <Base/Types.h>
+#include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
@@ -26,6 +27,7 @@ class TextShaper;
 
 namespace rocks::editor {
 
+class InspectorView;
 class AssetWindowReimport;
 class ClothingTab;
 class CollisionWorker;
@@ -52,6 +54,7 @@ class SkeletalMeshViewTool;
 class StaticMeshUvRemoval;
 class StaticMeshViewTool;
 struct PanelSelfCheckContext;
+struct PreviewStaticMesh;
 
 // 메시 편집기 창의 종류다(Docs/Design/MeshEditor 6.7절 — 탭 id·글·기본 배치가 갈린다).
 enum class MeshEditorKind : uint8 {
@@ -256,6 +259,10 @@ public:
     bool SelfCheck(const PanelSelfCheckContext& context) noexcept;
 
 private:
+    // 미리보기가 새 쿠킹 결과를 그리기 시작했다. LOD의 크기를 Details에 준다.
+    void OnStaticMeshShown(const PreviewStaticMesh& mesh) noexcept;
+    // 그리는 쿠킹 결과가 지금 문서의 것인지 답하는 함수다. 에셋 문서가 아니면 비어 있다.
+    static Delegate<bool()> MakeBuiltLodsCurrent(const AssetEditorArgs& editor) noexcept;
     // Viewport 탭 내용인 미리보기를 만든다.
     Result<void> BuildViewport(const MeshEditorWindowArgs& args) noexcept;
     // 펼친 LOD Import 콤보와, 만든 glTF를 LOD 1로 임포트한 창을 캡처한다(10.14절 8 — LOD 0 뒤).
@@ -267,6 +274,12 @@ private:
     // 원본 LOD를 하나 넣고 LOD를 하나 더 임포트한 뒤, LOD 0의 빌드 묶음을 펼쳐 캡처한 뒤 설정
     // 하나를 모은다.
     bool SelfCheckBuildSettings(const PanelSelfCheckContext& context) noexcept;
+    // 축소 묶음과 Polyte Settings 범주를 찍는다. 모은 Polyte 설정은 되돌린다.
+    bool SelfCheckStagedSettings(const PanelSelfCheckContext& context,
+                                 InspectorView& view) noexcept;
+    // 스킨 메시 LOD 1의 축소 묶음과 LOD 단추 행을 찍고, 모으기와 되돌리기를 본다(LOD 1이 있어야
+    // 한다).
+    bool SelfCheckSkeletalLods(const PanelSelfCheckContext& context) noexcept;
     // 형상을 따로 읽은 것으로 적는다(그 뒤 재임포트 펼침은 원본 셋을 보인다 — 11.4절 3).
     bool SelfCheckContentSources() noexcept;
     // 스킨 메시의 내용 임포트를 만든다.

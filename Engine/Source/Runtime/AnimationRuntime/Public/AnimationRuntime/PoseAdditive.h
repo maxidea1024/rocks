@@ -14,6 +14,11 @@ namespace rocks {
 
 class PoseSkeleton;
 
+// bones를 움직임이 없는 additive로 쓴다(회전 항등, 이동 0, scale 0 — UE ResetToAdditiveIdentity).
+// 더해도 자세가 바뀌지 않고, 두 공간의 결과가 같다.
+ROCKS_ANIMATIONRUNTIME_API void ResetToAdditiveIdentity(Span<const uint16> bones,
+                                                        Span<Transform3f> local) noexcept;
+
 // target을 base에 대한 additive로 바꾼다: 회전 = target × base⁻¹, 이동 = target − base, scale =
 // target · SafeReciprocal(base) − 1(1e-8 이하 성분의 역수는 0), 회전 정규화(UE
 // ConvertTransformToAdditive).

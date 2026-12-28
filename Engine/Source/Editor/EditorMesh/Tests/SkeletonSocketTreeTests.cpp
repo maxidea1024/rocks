@@ -132,8 +132,9 @@ TEST(SkeletonSocketTree_ContextMenu) {
             TestClipboard().TryAssign("nothing"));
     bench.OpenMenu(*bench.Bone("hand"));
     CHECK(bench.MenuItems().View() ==
-          StringView("Copy Bone Names|Add Socket|Paste Sockets|Paste Sockets To Selected Bone|"
-                     "Add Virtual Bone"));
+          StringView("Copy Bone Names|Reset Bone Transforms|Add Socket|Paste Sockets|Paste Sockets "
+                     "To Selected Bone|"
+                     "Add Virtual Bone|Remove Selected...|Remove Children...|Remove All Unused"));
     CHECK(bench.IsMenuEnabled("Add Virtual Bone") && bench.IsMenuEnabled("Add Socket") &&
           !bench.IsMenuEnabled("Paste Sockets"));
     bench.CloseMenu();
@@ -164,9 +165,11 @@ TEST(SkeletonSocketTree_ContextMenu) {
     bench.ClickHeld(*bench.Socket(OnMesh, "Grip"), input::Key::LeftControl);
     bench.ClickHeld(*bench.Bone("hand"), input::Key::LeftControl);
     bench.OpenMenu(*bench.Bone("hand"));
-    CHECK(bench.MenuItems().View() ==
-          StringView("Delete|Copy Bone Names|Add Socket|Paste Sockets|Paste Sockets To Selected "
-                     "Bone|Add Virtual Bone|Copy Selected Sockets"));
+    CHECK(bench.MenuItems().View() == StringView("Delete|Copy Bone Names|Reset Bone Transforms|Add "
+                                                 "Socket|Paste Sockets|Paste Sockets To Selected "
+                                                 "Bone|Add Virtual Bone|Remove Selected...|Remove "
+                                                 "Children...|Remove All Unused|Copy Selected "
+                                                 "Sockets"));
     CHECK(!bench.IsMenuEnabled("Add Socket"));
     REQUIRE(bench.RunMenu("Copy Selected Sockets"));
 

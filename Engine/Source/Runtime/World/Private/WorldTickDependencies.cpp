@@ -230,12 +230,9 @@ Result<void> World::WriteTickSetting(ObjectHandle object, TickSettingField field
             break;
         }
 
-        const bool held = value.HoldEditEffect(EditEffect::Ticks);
+        value.HoldEditEffect(EditEffect::Ticks);
         auto assigned = value.AssignTickSettings(stored);
-        if (!held) {
-            value.ReleaseEditEffect(EditEffect::Ticks);
-        }
-
+        value.ReleaseEditEffect(EditEffect::Ticks);
         return assigned;
     };
     if (FindActorRecord(object) != nullptr) {
@@ -733,6 +730,19 @@ void World::RunEditorTickableSubsystems() noexcept {
             TickSubsystem(*subsystem, frame);
         }
     }
+}
+
+bool World::SubsystemsWantEditorFrame() const noexcept {
+    const bool paused = IsFramePaused();
+    for (const WorldSubsystem* subsystem : tickables_) {
+        // 돌지 않을 것의 요청을 세면 편집기가 쉬지 못한다.
+        if (subsystem->TickInEditor() && (!paused || subsystem->TickWhenPaused()) &&
+            subsystem->WantsEditorFrame()) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 void World::TickSubsystem(WorldSubsystem& subsystem, const TickPhaseFrame& frame) noexcept {

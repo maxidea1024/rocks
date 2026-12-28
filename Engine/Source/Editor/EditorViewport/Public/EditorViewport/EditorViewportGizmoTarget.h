@@ -29,6 +29,18 @@ public:
     // 프레임마다 불린다.
     virtual Optional<EditorViewportGizmoFrame> Frame(EditorViewportGizmoSpace space) noexcept = 0;
 
+    // viewport가 mode일 때 이 대상에 보일 gizmo의 모드다. 한 가지로만 움직이는 대상이 덮어쓴다:
+    // 사용자가 회전을 골라 두었어도 이동 gizmo를 보인다. viewport의 모드는 바뀌지 않는다.
+    //
+    // 사용 예:
+    //   EditorViewportGizmoMode ModeFor(EditorViewportGizmoMode mode) const noexcept override {
+    //       return mode == EditorViewportGizmoMode::Select ? mode
+    //                                                      : EditorViewportGizmoMode::Translate;
+    //   }
+    virtual EditorViewportGizmoMode ModeFor(EditorViewportGizmoMode mode) const noexcept {
+        return mode;
+    }
+
     // 이 부위를 쓰는가다. 거짓이면 그리지도 맞히지도 않는다(예: 높이를 바꾸지 않는 도구의 Z축).
     virtual bool AllowsPart(EditorViewportGizmoPart part) const noexcept {
         (void)part;

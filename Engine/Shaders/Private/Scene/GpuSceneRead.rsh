@@ -17,6 +17,7 @@
 
 #include "/Engine/Private/Math/MatrixMath.rsh"
 #include "/Engine/Shared/GpuSceneLayout.h"
+#include "/Engine/Private/Scene/GpuSceneRowLink.rsh"
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
 #include "/Engine/Generated/RendererShaders/MeshPassParameters.rsh"
 #include "/Engine/Generated/RendererShaders/MeshDrawConstants.rsh"
@@ -46,6 +47,10 @@ struct GpuSceneInstance {
     // 최대 WPO 변위(cm, 0이면 제한 없음)와 끄기 거리의 제곱(cm², 0이면 없음)이다(Renderer 53.5절).
     float worldOffsetLimit;
     float worldOffsetDisableDistanceSquared;
+    // 인스턴스 묶음 번호 + 1이다(0이면 묶음이 아니다 — Renderer 55.4절).
+    uint group;
+    // 스플라인 메시 값의 첫 원소 + 1이다(0이면 스플라인 메시가 아니다 — Renderer 56.3절).
+    uint spline;
 };
 
 // 그리기 안 인스턴스 번호(SV_InstanceID) → GPU Scene 인스턴스 번호다.
@@ -84,6 +89,8 @@ GpuSceneInstance LoadGpuSceneInstance(uint instanceIndex) {
     instance.actorOffset = actor.xyz;
     instance.worldOffsetLimit = worldOffset.x;
     instance.worldOffsetDisableDistanceSquared = worldOffset.y;
+    instance.group = GpuSceneGroupLink(boundsExtent.w);
+    instance.spline = GpuSceneSplineLink(boundsExtent.w);
     return instance;
 }
 
@@ -102,10 +109,9 @@ struct GpuSceneLightmap {
     float4 invUniformPenumbraSize;
 };
 
-// 인스턴스의 라이트맵 행 번호 + 1이다(0이면 라이트맵이 없다). 음수는 라이트맵이 없는 물체의 굽기 전 해상도다.
+// 인스턴스의 라이트맵 행 번호 + 1이다(0이면 라이트맵이 없다). 라이트맵 행은 인스턴스 행의 바로 다음이다.
 uint GpuSceneLightmapRowPlusOne(uint instanceIndex) {
-    return (uint)max(
-        sceneResources_instanceData[instanceIndex * GpuSceneInstanceFloat4Count + GpuSceneBoundsExtentFloat4].w, 0.0);
+    return (GpuSceneInstanceFlags(instanceIndex) & GpuSceneInstanceFlagLightmap) != 0u ? instanceIndex + 2u : 0u;
 }
 
 // 인스턴스의 메시 라이트맵 UV 채널이다(라이트맵이 없으면 0).
@@ -120,7 +126,7 @@ uint GpuSceneLightmapTexCoordIndex(uint instanceIndex) {
     return texCoordIndex;
 }
 
-// 인스턴스의 라이트맵 자료다. 인스턴스 항목이 라이트맵 행 번호 + 1을 갖는다(UE GetLightmapData).
+// 인스턴스의 라이트맵 자료다(UE GetLightmapData).
 GpuSceneLightmap LoadGpuSceneLightmap(uint instanceIndex) {
     GpuSceneLightmap lightmap = (GpuSceneLightmap)0;
     const uint rowPlusOne = GpuSceneLightmapRowPlusOne(instanceIndex);
@@ -159,26 +165,22 @@ struct GpuSceneLightmapTexels {
 
 GpuSceneLightmapTexels LoadGpuSceneLightmapTexels(uint instanceIndex) {
     GpuSceneLightmapTexels texels = (GpuSceneLightmapTexels)0;
-    const float packed =
-        sceneResources_instanceData[instanceIndex * GpuSceneInstanceFloat4Count + GpuSceneBoundsExtentFloat4].w;
-    if (packed > 0.0) {
-        const uint base = ((uint)packed - 1u) * GpuSceneInstanceFloat4Count;
-        const float2 atlasSize = sceneResources_instanceData[base + GpuSceneLightmapHeaderFloat4].yz;
+    const uint flags = GpuSceneInstanceFlags(instanceIndex);
+    const uint base = (instanceIndex + 1u) * GpuSceneInstanceFloat4Count;
+    if ((flags & (GpuSceneInstanceFlagLightmap | GpuSceneInstanceFlagUnbuiltLightmap)) != 0u) {
         const uint2 mesh = (uint2)sceneResources_instanceData[base + GpuSceneLightmapMeshFloat4].xy;
         texels.present = true;
         texels.texCoordIndex = mesh.x;
-        texels.scaleBias = sceneResources_instanceData[base + GpuSceneLightmapCoordinateFloat4] * atlasSize.xyxy;
-        texels.hasAtlas = true;
-        texels.atlasIndex = mesh.y;
-        texels.atlasSize = (uint2)atlasSize;
-    } else if (packed < 0.0) {
-        const uint unbuilt = (uint)-packed;
-        const uint size = unbuilt % GpuSceneUnbuiltLightmapMarkScale;
-        const float resolution = (float)(size / GpuSceneUnbuiltLightmapScale);
-        texels.present = true;
-        texels.texCoordIndex = size % GpuSceneUnbuiltLightmapScale;
-        texels.scaleBias = float4(resolution, resolution, 0.0, 0.0);
-        texels.objectMark = unbuilt / GpuSceneUnbuiltLightmapMarkScale;
+        texels.scaleBias = sceneResources_instanceData[base + GpuSceneLightmapCoordinateFloat4];
+        if ((flags & GpuSceneInstanceFlagLightmap) != 0u) {
+            const float2 atlasSize = sceneResources_instanceData[base + GpuSceneLightmapHeaderFloat4].yz;
+            texels.scaleBias *= atlasSize.xyxy;
+            texels.hasAtlas = true;
+            texels.atlasIndex = mesh.y;
+            texels.atlasSize = (uint2)atlasSize;
+        } else {
+            texels.objectMark = mesh.y;
+        }
     }
 
     return texels;

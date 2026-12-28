@@ -33,6 +33,10 @@ inline constexpr StringView BackplateCenterToolBarStyleName = "Toolbar.Backplate
 inline constexpr StringView BackplateCenterStopToolBarStyleName = "Toolbar.BackplateCenterStop";
 inline constexpr StringView BackplateRightToolBarStyleName = "Toolbar.BackplateRight";
 inline constexpr StringView BackplateRightComboToolBarStyleName = "Toolbar.BackplateRightCombo";
+// 주 툴바의 편집 모드 콤보 칸 스타일 이름이다(에디터 스타일 집합 — Docs/Design/RocksStrata 51.6절,
+// UE LevelEditorToolBar.cpp 1351–1460행). 바탕이 있는 보통 콤보이고 아이콘 16, 글자와의 사이 6,
+// 좌우 10이다.
+inline constexpr StringView EditorModesToolBarStyleName = "Toolbar.EditorModes";
 
 // 단계 밖 UE 여백 값이다(나머지 여백은 단계 — Docs/Design/UiToolkit 42.7절 UWS3c3a): 들여 쓴 위젯
 // 칸 왼쪽 18(2329행), Slim 바탕 세로 6(2366행), Slim 구분선 세로 -5(2381행), Slim 넘침 칸

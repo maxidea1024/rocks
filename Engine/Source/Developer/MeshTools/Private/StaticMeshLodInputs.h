@@ -39,6 +39,22 @@ inline const MeshSourceData& LodDataSource(const StaticMesh& mesh, const LodData
     return data.baked ? lod.bakedSource : lod.source;
 }
 
+// 생성 LOD lod가 줄일 원본 LOD 번호다. 자기 원본을 줄이면 자기 번호다. 줄일 것이 없으면(원본 없는
+// LOD 0) MeshNoIndex다. 계약: lod < mesh.sourceLods.Size().
+uint32 FindReductionBase(const StaticMesh& mesh, uint32 lod) noexcept;
+
+// other가 lod의 결과를 줄여(여러 번 이어져도) 만드는 LOD인지다. 그러면 묶음이 lod의 것이다. 계약:
+// 둘 다 mesh.sourceLods.Size()보다 작다.
+bool FollowsLod(const StaticMesh& mesh, uint32 other, uint32 lod) noexcept;
+
+// 원본 LOD lod의 섹션 값을 읽을 LOD 번호다. 앞 LOD를 줄이는 LOD이고 자기 섹션이 섹션 정보 표에 모두
+// 있지 않으면(임포트 직후 등) 기준 LOD의 답이다. 할당하지 않는다. 계약: lod <
+// mesh.sourceLods.Size().
+uint32 FindSectionLod(const StaticMesh& mesh, uint32 lod) noexcept;
+
+// 섹션 정보 표에 lod의 섹션 groups개가 모두 있는지다(스킨 메시도 같은 규칙을 쓴다).
+bool HasAllSections(Span<const MeshSectionInfoEntry> table, uint32 lod, uint32 groups) noexcept;
+
 // 쿠킹 LOD 하나의 입력이다. 원본을 빌드하거나(reduceFrom이 비었을 때), 앞 입력의 빌드 결과를
 // 줄인다.
 struct LodInput {

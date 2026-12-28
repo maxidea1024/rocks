@@ -1,5 +1,6 @@
 #include "MaterialBuiltinNodes.h"
 #include "MaterialDynamicPins.h"
+#include "MaterialNodeTitles.h"
 
 #include <MaterialSchema/Nodes/Sky/SkyAtmosphereAerialPerspectiveProperties.generated.h>
 #include <MaterialSchema/Nodes/Sky/SkyAtmosphereAerialPerspectiveProperties.h>
@@ -66,23 +67,27 @@ constexpr MaterialPinDefinition SkyLightEnvironmentSamplePins[] = {
 
 constexpr MaterialNodeDefinition SkyDefinitions[] = {
     MaterialNode("Material.SkyAtmosphereLightDirection")
+        .Title(&SkyAtmosphereLightTitle)
         .Properties(&GeneratedType<SkyAtmosphereLightDirectionProperties>::Schema)
         .Pins(SkyAtmosphereLightDirectionPins)
         .Menu("Sky Atmosphere Light Direction", "Sky", "Sky", "Sky Atmosphere Light Direction.")
         .Features(ToMask(MaterialContextFeature::Sky)),
     MaterialNode("Material.SkyAtmosphereLightIlluminance")
+        .Title(&SkyAtmosphereLightTitle)
         .Properties(&GeneratedType<SkyAtmosphereLightIlluminanceProperties>::Schema)
         .Pins(SkyAtmosphereLightIlluminancePins)
         .DynamicPins(&WorldPositionDisplayNames<SkyAtmosphereLightIlluminanceProperties>)
         .Menu("Sky Atmosphere Light Illuminance", "Sky", "Sky", "Sky Atmosphere Light Illuminance.")
         .Features(ToMask(MaterialContextFeature::Sky)),
     MaterialNode("Material.SkyAtmosphereLightIlluminanceOnGround")
+        .Title(&SkyAtmosphereLightTitle)
         .Properties(&GeneratedType<SkyAtmosphereLightIlluminanceOnGroundProperties>::Schema)
         .Pins(SkyAtmosphereLightIlluminanceOnGroundPins)
         .Menu("Sky Atmosphere Light Illuminance On Ground", "Sky", "Sky",
               "Sky Atmosphere Light Illuminance On Ground.")
         .Features(ToMask(MaterialContextFeature::Sky)),
     MaterialNode("Material.SkyAtmosphereLightDiskLuminance")
+        .Title(&SkyAtmosphereLightTitle)
         .Properties(&GeneratedType<SkyAtmosphereLightDiskLuminanceProperties>::Schema)
         .Pins(SkyAtmosphereLightDiskLuminancePins)
         .Menu("Sky Atmosphere Light Disk Luminance", "Sky", "Sky",

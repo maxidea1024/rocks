@@ -40,6 +40,16 @@ bool SkeletonSelection::IsSelected(const SkeletonItemRef& item) const noexcept {
     return false;
 }
 
+bool SkeletonSelection::HasSocket() const noexcept {
+    for (const SkeletonItemRef& picked : items_) {
+        if (picked.IsSocket()) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 void SkeletonSelection::Select(Array<SkeletonItemRef>&& items) noexcept {
     const Array<SkeletonItemRef>& next = items;
     if (!SameItems(items_.View(), next.View())) {

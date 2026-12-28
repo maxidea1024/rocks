@@ -1,12 +1,12 @@
 # 2. Graphics API
 
-공개 타입은 `Graphics/AccelerationStructure.h`에 둔다. RenderBase 문서 개정 99가 이 장을 가리킨다.
+공개 타입은 `Graphics/AccelerationStructure.h`에 둔다. RenderBase 문서 개정 103이 이 장을 가리킨다.
 
 ## 2.1 버퍼와 view
 
 - `BufferUsage::AccelerationStructure`(비트 8): 가속 구조 저장소다. 다른 용도와 묶지 않는다. 크기는 `AccelerationStructureAlignment`(256 byte)의 배수다. 초기 데이터를 받지 않고(빈 Span), transient heap에 두지 않는다.
 - `BufferViewKind::AccelerationStructure`: 저장소의 한 구간이 가속 구조 하나다. `offset`과 `elementCount`(byte)는 256의 배수이고 `access`는 `Read`다. 새 필드 `BufferViewDesc::level`이 하위·상위를 정한다. 다른 종류의 view는 `level`을 읽지 않는다.
-- scratch는 `ShaderWrite`와 `Raw`(또는 `Structured`)를 함께 켠 버퍼다. typed 전용 버퍼는 Vulkan에서 storage buffer가 아니라서 거절한다. offset은 256의 배수다.
+- scratch는 `ShaderWrite`와 `Raw`(또는 `Structured`)를 함께 켠 버퍼다. typed 전용 버퍼는 Vulkan에서 storage buffer가 아니라서 거절한다. offset은 256의 배수다. 갱신의 `updateScratchBytes`는 0일 수 있다(D3D12 WARP). 그때도 `scratch`에는 비지 않은 버퍼를 넘긴다.
 - 정점·index·인스턴스 버퍼에는 새 용도가 필요 없다. `ShaderRead`가 있는 버퍼면 빌드의 입력이 된다.
 
 `rayQuery`가 거짓인 장치는 이 용도와 view를 `Unsupported`로 거절한다.

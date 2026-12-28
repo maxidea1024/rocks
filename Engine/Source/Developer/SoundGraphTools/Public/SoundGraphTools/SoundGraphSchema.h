@@ -34,7 +34,7 @@ public:
     nodegraph::ConnectVerdict
     CanConnect(const nodegraph::GraphReadView& view,
                const nodegraph::ConnectQuery& query) const noexcept override;
-    Result<void> CreateDefaultNodes(nodegraph::GraphRole role, Guid graph,
+    Result<void> CreateDefaultNodes(nodegraph::GraphRole role, uint32 domainRole, Guid graph,
                                     nodegraph::GraphIdSource& ids,
                                     nodegraph::GraphCommandList& out) const noexcept override;
     Result<void> WriteNewNodeProperties(const nodegraph::GraphReadView& view,
@@ -44,8 +44,9 @@ public:
     // 멤버 노드의 이름이다. 새 노드의 이름은 문서마다 다르다.
     Span<const StringView>
     NodeIdentityFields(const nodegraph::NodeTypeDescriptor& type) const noexcept override;
-    Result<void> DescribeNodeTitle(const nodegraph::GraphNode& node, Allocator& allocator,
-                                   String& out) const noexcept override;
+    Result<void> DescribeNodeTitle(const nodegraph::GraphReadView& view,
+                                   const nodegraph::GraphNode& node, Allocator& allocator,
+                                   nodegraph::GraphNodeTitle& out) const noexcept override;
     Result<void> DescribePinValue(const nodegraph::GraphPinValueQuery& query,
                                   nodegraph::GraphPinValueInfo& out) const noexcept override;
     Result<void> DecodePinValue(const nodegraph::GraphPinValueQuery& query,

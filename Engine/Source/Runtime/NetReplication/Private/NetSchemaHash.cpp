@@ -6,7 +6,7 @@ namespace rocks::net {
 namespace {
 
 // 표현을 바꾸면 올린다. 다른 판의 빌드끼리는 해시가 달라져 서로 붙지 않는다.
-constexpr uint32 SchemaHashVersion = 1;
+constexpr uint32 SchemaHashVersion = 2;
 
 // 값을 little-endian byte로 이어 넣는다.
 class SchemaHashWriter {
@@ -68,6 +68,7 @@ void HashNode(SchemaHashWriter& writer, const NetSchema& schema,
     writer.Integer(node.minimum);
     writer.Integer(node.span);
     writer.Integer(node.maxCount);
+    writer.Integer(static_cast<uint8>(node.numberedObjects));
     // 폭이 같아도 열거자가 다르면 받는 쪽이 거절하거나 다른 뜻으로 읽는다. 순서는 뜻이 없지만 선언
     // 순서를 바꾼 빌드를 섞을 까닭도 없으므로 그대로 넣는다.
     writer.Integer(static_cast<uint32>(node.enumeration != nullptr ? node.enumeration->values.Size()

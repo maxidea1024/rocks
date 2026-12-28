@@ -81,7 +81,7 @@ void GatherRayShadowNeighbor(inout RayShadowRings rings, RayShadowCenter center,
     const float4 stored =
         rayShadowSignal.Load(int4(pixel, int(RayShadowDenoiseRoot.rayShadowDenoiseControl.y), 0));
     const float2 uv = (float2(pixel) + 0.5) * invRenderSize;
-    const float3 position = RayShadowPositionAt(uv, surface.depth, viewToClip, translatedWorldToView);
+    const float3 position = TranslatedWorldAt(uv, surface.depth, viewToClip, translatedWorldToView);
     // 이력 흐리기는 이웃의 반경만 본다. 값이 없는 픽셀도 이웃의 것을 믿는다.
     const bool both =
         center.blurRadius >= 0.0 && (RayShadowDenoiseRoot.rayShadowDenoiseControl.w & RayShadowFilterHistory) == 0u;
@@ -110,7 +110,7 @@ void RayShadowFilterCompute(uint3 threadId : SV_DispatchThreadID) {
         const float2 uv = (float2(threadId.xy) + 0.5) * invRenderSize;
         RayShadowCenter center;
         center.surface = MakeRayShadowPoint(
-            surface, RayShadowPositionAt(uv, surface.depth, viewToClip, translatedWorldToView));
+            surface, TranslatedWorldAt(uv, surface.depth, viewToClip, translatedWorldToView));
         center.blurRadius = own.z;
         center.pixelRadius = RayShadowPixelRadius(surface.depth);
 

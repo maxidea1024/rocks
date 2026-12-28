@@ -36,7 +36,7 @@ namespace rocks::shader {
 
 // 메시지 형식 버전이다(필드·의미를 바꾸면 올린다 — 다른 버전의 워커는 BadMessageVersion으로
 // 끝난다).
-inline constexpr uint32 ShaderWorkerMessageVersion = 5;
+inline constexpr uint32 ShaderWorkerMessageVersion = 6;
 // 파일 앞 magic(4 byte)과 버전(u32)의 크기다.
 inline constexpr usize ShaderWorkerMagicBytes = 4;
 inline constexpr usize ShaderWorkerPrefixBytes = ShaderWorkerMagicBytes + sizeof(uint32);
@@ -161,6 +161,8 @@ struct ShaderWorkerJob {
     // 전처리된 원문(가상 경로 #line).
     String source;
     ShaderWorkerJobOptions options;
+    // 결과에 명령 수(값 4)를 더한다(ShaderSystem 16.3절 SSD103, 메시지 버전 6).
+    bool statistics = false;
     // 파라미터 레이아웃 표 정규 byte(없으면 빈 값 — SH2).
     Array<uint8> layout;
     // SpawnChild의 실행 파일과 인자다.

@@ -71,9 +71,9 @@ S13 구현(`Programs/Sandbox/Private/SandboxGame.*`):
 - 시험은 `Engine/Source/Runtime/Gameplay/Tests/GameplayFlowTests.cpp`의 `GameplayFlow_FourteenStepScenario`·`GameplayFlow_WorldWithoutDirector`·`GameplayFlow_EngineDestroyWorldPassesTheReason`다.
 
 레벨 맵(2026-12-25, Ignis 14.16.6절의 화면 확인):
-- `--map <패키지 경로>`는 기본 맵 대신 쿠킹한 레벨을 연다(`SandboxLevelMap`). 예: `--engine --window --map /Game/Maps/CornellBox`. 경로는 쿠킹 매니페스트에서 찾는다(`AssetManager::FindByPath`). 없으면 Error와 함께 시작이 실패한다.
+- `--level=<패키지 경로>[?옵션]`은 기본 맵 대신 쿠킹한 레벨을 연다(`LevelPackageMap` — 40장 ERD230). 예: `--engine --window --level=/Game/Maps/CornellBox`. 경로는 쿠킹 매니페스트에서 찾는다(`AssetManager::FindByPath`). 없으면 Error와 함께 시작이 실패한다.
 - 여는 길은 게임 실행 파일과 같다. World Subsystem은 적재한 모듈의 catalog 전부다(`moduleSubsystems` — ERD135). `prepare`가 `LevelLoader::PrepareLevelNow`로 주 Level을 준비하고 `populate`가 편입한다(18.5절). 기본 `GameDirector`와 Pawn은 Sandbox의 것이고, 맵 WorldSettings의 `directorOverride`가 덮는다.
-- 쿠킹 루트를 주지 않으면 TestContent 쿠킹을 쓴다(`--showcase`와 같다). 레벨이 장면 전부를 정하므로 `--showcase`·`--sky`·`--preview-mesh`·`--editor-source`와 같이 주면 사용법 오류다.
+- 쿠킹 루트를 주지 않으면 TestContent 쿠킹을 쓴다(`--showcase`와 같다). 레벨이 장면 전부를 정하므로 `--showcase`·`--sky`·`--preview-mesh`와 같이 주면 사용법 오류다. `--editor-source`와 같이 주면 그 프로젝트의 소스를 연다.
 - 자체 시험은 창 없이 `/Game/Maps/CornellBox`를 열어 주 Level 편입과 Pawn 빙의 로그를 본다. TestContent 쿠킹이 없으면 NOT RUN이다.
 
 입력 연결(2026-11-24, 엔진 1차 목표 입력 확인):

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Math/Quaternion.h>
+#include <Core/Math/Transform.h>
 
 // AnimationRuntime 내부 pose 수학 도우미다(Docs/Design/AnimationRuntime 7.1절).
 namespace rocks::animation_runtime_detail {
@@ -43,6 +44,32 @@ inline bool IsRelevantWeight(float weight) noexcept {
 // UE FAnimWeight::IsFullWeight.
 inline bool IsFullWeight(float weight) noexcept {
     return weight >= 1.0f - ZeroAnimWeightThreshold;
+}
+
+// UE BlendTransform<Overwrite>(Source * w): 성분마다 w를 곱한다(회전은 정규화하지 않는다).
+inline Transform3f OverwriteWeighted(const Transform3f& source, float weight) noexcept {
+    return Transform3f(Quat(source.rotation.x * weight, source.rotation.y * weight,
+                            source.rotation.z * weight, source.rotation.w * weight),
+                       source.translation * weight, source.scale * weight);
+}
+
+// UE AccumulateWithShortestRotation: 회전은 같은 반구로 맞춰 더한다.
+inline void AccumulateShortestRotation(Transform3f& destination, const Transform3f& source,
+                                       float weight) noexcept {
+    const Quat& rotation = source.rotation;
+    Quat blended(rotation.x * weight, rotation.y * weight, rotation.z * weight,
+                 rotation.w * weight);
+    const Quat& current = destination.rotation;
+    const float dot = current.x * blended.x + current.y * blended.y + current.z * blended.z +
+                      current.w * blended.w;
+    if (!(dot >= 0.0f)) {
+        blended = Quat(-blended.x, -blended.y, -blended.z, -blended.w);
+    }
+
+    destination.rotation = Quat(current.x + blended.x, current.y + blended.y, current.z + blended.z,
+                                current.w + blended.w);
+    destination.translation = destination.translation + source.translation * weight;
+    destination.scale = destination.scale + source.scale * weight;
 }
 
 } // namespace rocks::animation_runtime_detail

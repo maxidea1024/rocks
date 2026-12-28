@@ -94,12 +94,13 @@ struct Bench {
     }
 
     void BuildAll() noexcept {
-        while (!geometries.Pending().IsEmpty()) {
-            geometries.MarkBuilt(geometries.Pending()[0]);
+        // 두 목록은 다음 요청(Apply)이 비운다.
+        for (const uint32 slot : geometries.Pending()) {
+            geometries.MarkBuilt(slot);
         }
 
-        while (!geometries.Updates().IsEmpty()) {
-            geometries.MarkUpdated(geometries.Updates()[0]);
+        for (const uint32 slot : geometries.Updates()) {
+            geometries.MarkUpdated(slot);
         }
     }
 
@@ -176,6 +177,21 @@ TEST(RaySceneTerrain_DecalFlagReachesTheRecords) {
     CHECK(records[bench.RecordOf(1)].y == (RayGeometryCastShadow | RayGeometryNoDecals));
 }
 
+// 광선 추적에서 뺀 지형은 장면에 없다(4.11절).
+TEST(RaySceneTerrain_HiddenFromRayTracing) {
+    Bench bench;
+    REQUIRE(bench.ready && bench.AddPair());
+    TerrainRenderDesc desc = TerrainAt(200.0);
+    desc.materials = Span<const RenderMaterialId>(&bench.material, 1);
+    desc.visibleInRayTracing = false;
+    REQUIRE(bench.Change(1, desc));
+    REQUIRE(bench.instances.Candidates().Size() == 1);
+    CHECK(bench.geometries.Slot(bench.SlotOf(0)).row == 0);
+    desc.visibleInRayTracing = true;
+    REQUIRE(bench.Change(1, desc));
+    CHECK(bench.instances.Candidates().Size() == 2);
+}
+
 // 바뀐 것이 없으면 갱신하지 않고도 장면에 있다. 자기 LOD나 더 거친 이웃의 LOD가 바뀌면 고친다.
 TEST(RaySceneTerrain_UpdatesOnlyWhenTheShapeChanges) {
     Bench bench;
@@ -227,9 +243,9 @@ TEST(RaySceneTerrain_UpdatesWhenTheTerrainChanges) {
     REQUIRE(bench.Apply());
     CHECK(cache.Updates().IsEmpty());
 
-    // 잃어버린 BLAS는 모양이 그대로여도 다시 빌드한다.
+    // 잃어버린 BLAS는 모양이 그대로여도 다음 요청 때 다시 빌드한다.
     cache.MarkLost(bench.SlotOf(0));
-    CHECK(!cache.IsCurrent(bench.SlotOf(0)) && cache.Pending().Size() == 1);
+    CHECK(!cache.IsCurrent(bench.SlotOf(0)) && cache.Pending().IsEmpty());
     REQUIRE(bench.Apply());
     CHECK(cache.Pending().Size() == 1 && cache.Pending()[0] == bench.SlotOf(0));
 }

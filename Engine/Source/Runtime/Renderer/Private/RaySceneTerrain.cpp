@@ -165,7 +165,7 @@ Result<void> RaySceneTerrain::AddView(const Input& input, const RaySceneViewDesc
 
         const TerrainRenderDesc& desc = table.Desc(row);
         const uint32 rowFlags = FlagsOf(desc);
-        if (rowFlags == 0) {
+        if (rowFlags == 0 || !desc.visibleInRayTracing) {
             continue;
         }
 

@@ -2,6 +2,8 @@
 
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/NamePool.h>
+#include <NodeGraph/GraphOwnership.h>
+#include <NodeGraph/GraphSchema.h>
 #include <NodeGraph/NodeTypeRegistry.h>
 
 // 접기·펼치기 명령 목록 도우미다(Docs/Design/NodeGraph 10.1절 NG3c).
@@ -164,6 +166,16 @@ Result<void> BuildCollapseCommands(const GraphReadView& view, const GraphDocumen
         if (registry.IsBoundary(node->type) || FoldContains(nodes.Slice(0, index), nodes[index])) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
+    }
+
+    // 접힌 노드를 받지 않는 그래프다(상태 기계 — 10.2절).
+    const GraphSchema* schema = registry.FindSchema(view.Document().domain);
+    const Graph* context = FindContextGraph(view.Document(), *graph);
+    const RegisteredNodeType* collapsedType =
+        registry.FindNodeType(view.Document().domain, registry.CollapsedType());
+    if (schema != nullptr && context != nullptr && collapsedType != nullptr &&
+        !schema->CanPlaceNode(*context, collapsedType->descriptor)) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
     // 건너는 간선을 정규 순서로 안쪽 핀마다 모은다(입력: 바깥 → 안, 출력: 안 → 바깥).

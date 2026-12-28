@@ -182,6 +182,23 @@ TEST(UiFramework_NumericEntryBoxCommitsTypedTextAndUndeterminedEntries) {
     bench.app.Shutdown();
 }
 
+TEST(UiFramework_NumericEntryBoxRevertTextReachesTheSpinBox) {
+    SystemAllocator allocator;
+    EntryBench bench(allocator);
+    REQUIRE(bench.Build(allocator, true));
+    REQUIRE(bench.entry->SetValue(25.0) && bench.Layout());
+    SpinBox& spin = *bench.entry->Spin();
+    const PointerEvent down{.type = PointerEventType::Down, .position = {10, 12}};
+    const PointerEvent up{.type = PointerEventType::Up, .position = {10, 12}};
+    REQUIRE(bench.app.RoutePointer(down) && bench.app.RoutePointer(up) && spin.IsEditing());
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::Text('7')));
+    CHECK(spin.Editor()->GetText() == "7");
+    REQUIRE(bench.entry->SetValue(40.0) && bench.entry->RevertText());
+    REQUIRE(bench.app.SetFocus(0, SharedPtr<Element>{}));
+    CHECK(bench.entry->Value() == Optional<double>(40.0) && bench.lastCommitted == 40);
+    bench.app.Shutdown();
+}
+
 TEST(UiFramework_NumericEntryBoxUndeterminedChangesUseTheirOwnDelegate) {
     SystemAllocator allocator;
     EntryBench bench(allocator);

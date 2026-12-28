@@ -43,16 +43,17 @@ static const float3 LightmapTexelMarkColors[6] = {
     float3(1.0, 0.0, 0.0), float3(0.5, 0.5, 0.5), float3(1.0, 1.0, 1.0),
 };
 
-// atlas의 texel 하나의 상태다. 버퍼의 배치는 RenderLightmapTexelTable.h다.
+// atlas의 texel 하나의 상태다. 버퍼(typed uint)의 배치는 RenderLightmapTexelTable.h다.
 uint LoadLightmapTexelMark(GpuSceneLightmapTexels texels, float2 texel) {
     uint mark = LightmapTexelMarkUnknown;
-    if (texels.atlasIndex < lightmapTexelMarks.Load(0u)) {
-        const uint2 entry = lightmapTexelMarks.Load2(4u + texels.atlasIndex * 8u);
+    if (texels.atlasIndex < lightmapTexelMarks[0u]) {
+        const uint row = 1u + texels.atlasIndex * 2u;
+        const uint2 entry = uint2(lightmapTexelMarks[row], lightmapTexelMarks[row + 1u]);
         if (entry.x != 0u && entry.y == (texels.atlasSize.x | (texels.atlasSize.y << 16u))) {
             // 가장자리 화소의 보간은 atlas 밖으로 나갈 수 있다.
             const uint2 position = (uint2)clamp(texel, float2(0.0, 0.0), float2(texels.atlasSize) - 1.0);
             const uint index = position.y * texels.atlasSize.x + position.x;
-            mark = (lightmapTexelMarks.Load(entry.x + index / 8u * 4u) >> (index % 8u * 4u)) & 15u;
+            mark = (lightmapTexelMarks[entry.x + index / 8u] >> (index % 8u * 4u)) & 15u;
         }
     }
 

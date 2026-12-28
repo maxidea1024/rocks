@@ -6,7 +6,7 @@
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
-// AR5b 시험이다(Docs/Design/AnimationRuntime 8.5절): 인스턴스 거르기.
+// AR5b 시험이다(Docs/Design/AnimationRuntime 8.6절): 인스턴스 거르기.
 namespace rocks::test {
 namespace clip_event_queue_tests_file {
 
@@ -20,8 +20,8 @@ struct QueueFixture {
     }
 
     // 이벤트 하나를 더하고 번호를 돌려준다(실패면 NoEvent).
-    uint32 Add(const ClipEvent& event) noexcept {
-        if (!events.TryPushBack(event)) {
+    uint32 Add(ClipEvent event) noexcept {
+        if (!events.TryPushBack(Move(event))) {
             return NoEvent;
         }
 
@@ -54,7 +54,7 @@ TEST(ClipEventQueue_Conditions) {
     QueueFixture fixture;
     ClipEvent plain;
     plain.time = 1.0f;
-    const uint32 index = fixture.Add(plain);
+    const uint32 index = fixture.Add(Move(plain));
     REQUIRE(index != NoEvent && fixture.Hit(index));
     ClipEventFilterContext context;
     CHECK(fixture.Queue(context) == 1);
@@ -98,13 +98,14 @@ TEST(ClipEventQueue_Chance) {
     QueueFixture fixture;
     ClipEvent never;
     never.triggerChance = 0.0f;
-    ClipEvent half = never;
+    ClipEvent half;
     half.triggerChance = 0.5f;
-    ClipEvent state = never;
+    ClipEvent state;
+    state.triggerChance = 0.0f;
     state.duration = 1.0f;
-    const uint32 neverIndex = fixture.Add(never);
-    const uint32 halfIndex = fixture.Add(half);
-    const uint32 stateIndex = fixture.Add(state);
+    const uint32 neverIndex = fixture.Add(Move(never));
+    const uint32 halfIndex = fixture.Add(Move(half));
+    const uint32 stateIndex = fixture.Add(Move(state));
     REQUIRE(neverIndex != NoEvent && halfIndex != NoEvent && stateIndex != NoEvent);
     REQUIRE(fixture.Hit(neverIndex) && fixture.Hit(stateIndex));
     CHECK(fixture.Queue(ClipEventFilterContext{}) == 1);
@@ -131,8 +132,8 @@ TEST(ClipEventQueue_RandomDraws) {
     half.triggerChance = 0.5f;
     ClipEvent state;
     state.duration = 1.0f;
-    const uint32 halfIndex = fixture.Add(half);
-    const uint32 stateIndex = fixture.Add(state);
+    const uint32 halfIndex = fixture.Add(Move(half));
+    const uint32 stateIndex = fixture.Add(Move(state));
     REQUIRE(halfIndex != NoEvent && stateIndex != NoEvent);
     REQUIRE(fixture.Hit(halfIndex) && fixture.Hit(stateIndex));
     fixture.events[halfIndex].triggerOnDedicatedServer = false;
@@ -171,8 +172,8 @@ TEST(ClipEventQueue_UniqueStates) {
     ClipEvent plain;
     ClipEvent state;
     state.duration = 1.0f;
-    const uint32 plainIndex = fixture.Add(plain);
-    const uint32 stateIndex = fixture.Add(state);
+    const uint32 plainIndex = fixture.Add(Move(plain));
+    const uint32 stateIndex = fixture.Add(Move(state));
     REQUIRE(plainIndex != NoEvent && stateIndex != NoEvent);
     REQUIRE(fixture.Hit(stateIndex, false) && fixture.Hit(plainIndex) &&
             fixture.Hit(stateIndex, true) && fixture.Hit(plainIndex));
@@ -194,6 +195,33 @@ TEST(ClipEventQueue_UniqueStates) {
     failing.FailOnAttempt(1);
     CHECK(!QueueClipEvents(fixture.events.View(), &fixture, fixture.hits.View(),
                            ClipEventFilterContext{}, fixture.random, failingQueue));
+}
+
+// 비활성 재생에서만 나온 이벤트를 적는다. 구간 이벤트는 어느 순서로 와도 활성이 이긴다.
+TEST(ClipEventQueue_Inactive) {
+    QueueFixture fixture;
+    ClipEvent state;
+    state.duration = 1.0f;
+    REQUIRE(fixture.Add(ClipEvent{}) == 0 && fixture.Add(Move(state)) == 1);
+    REQUIRE(fixture.Hit(0) && fixture.Hit(1));
+    ClipEventFilterContext inactive;
+    inactive.inactive = true;
+    const ClipEventFilterContext active;
+    const auto queueAgain = [&fixture](const ClipEventFilterContext& context) noexcept {
+        return QueueClipEvents(fixture.events.View(), &fixture, fixture.hits.View(), context,
+                               fixture.random, fixture.queue)
+            .IsOk();
+    };
+    REQUIRE(fixture.Queue(inactive) == 2);
+    CHECK(fixture.queue[0].fromInactive && fixture.queue[1].fromInactive);
+    REQUIRE(queueAgain(inactive) && fixture.queue.Size() == 3);
+    CHECK(fixture.queue[1].fromInactive);
+    REQUIRE(queueAgain(active) && fixture.queue.Size() == 4);
+    CHECK(fixture.queue[0].fromInactive && !fixture.queue[1].fromInactive &&
+          !fixture.queue[3].fromInactive);
+
+    REQUIRE(fixture.Queue(active) == 2 && queueAgain(inactive));
+    CHECK(!fixture.queue[1].fromInactive && fixture.queue[2].fromInactive);
 }
 
 } // namespace clip_event_queue_tests_file

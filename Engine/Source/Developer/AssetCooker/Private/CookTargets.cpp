@@ -1,4 +1,5 @@
 #include <AssetCooker/CookTargets.h>
+#include <AssetCooker/CookDerivedEdges.h>
 #include <AssetCooker/CookProcessor.h>
 #include <AssetDatabase/LocalizedAssetPath.h>
 #include <AssetDatabase/LogicalPath.h>
@@ -1098,9 +1099,12 @@ private:
         }
     }
 
-    // 의존 하나다(hardLike = Hard·bundle — 없거나 NeverCook이면 오류). FindById의 오류는
-    // NotFound·AlreadyExists뿐이다. isThrough면 대상으로 삼지 않고 거쳐 간다.
-    void Follow(AssetId from, AssetId to, bool hardLike, bool isThrough = false) noexcept {
+    // 의존 하나다. Soft가 아니면 없거나 NeverCook일 때 오류다(bundle 구성원은 Hard로 준다).
+    // FindById의 오류는 NotFound·AlreadyExists뿐이다. isThrough면 대상으로 삼지 않고 거쳐 간다.
+    // Build로 거쳐 가는 에셋은 쿠킹에서 빠지는 타입이어도 된다(내용이 from에 펼쳐진다).
+    void Follow(AssetId from, AssetId to, PackageDependencyKind kind,
+                bool isThrough = false) noexcept {
+        const bool hardLike = kind != PackageDependencyKind::Soft;
         auto found = request_.index->FindById(to);
         if (!found) {
             if (found.Error() == ErrorCode::NotFound) {
@@ -1108,6 +1112,8 @@ private:
             } else {
                 Diagnose(AssetDiagnosticCode::DuplicateAssetId, false, from, to);
             }
+        } else if (isThrough && kind == PackageDependencyKind::Build) {
+            PassThrough(*found.Value());
         } else if (IsNever(*found.Value())) {
             if (hardLike) {
                 Diagnose(AssetDiagnosticCode::NeverCookReferenced, false, from, to);
@@ -1152,9 +1158,10 @@ private:
         return found.Value();
     }
 
-    // entry가 선언한 파생 에셋 하나다(24.5절). 풀린 것은 Hard처럼 따라가고, 풀리지 않은 것은
-    // entry의 오류다. 원본의 문제는 파생 항목 자신의 Hard 간선이 진단하고, 여기서는 어느 패키지의
-    // 선언인지를 로그로 남긴다.
+    // entry가 선언한 파생 에셋 하나다(24.5절). 풀린 것은 Hard처럼 따라가고(이 프로파일이 쿠킹하지
+    // 않는 생성기의 것은 빼고), 풀리지 않은 것은 프로파일과 무관하게 entry의 오류다. 원본을
+    // 원본의 문제는 파생 항목이 진단하고(CheckDerivedSource), 여기서는 어느 패키지의 선언인지를
+    // 로그로 남긴다.
     void FollowDerived(const AssetIndexEntry& entry, const DerivedAssetEdge& edge) noexcept {
         AssetDiagnosticCode code = AssetDiagnosticCode::None;
         StringView reason;
@@ -1192,16 +1199,48 @@ private:
             return;
         }
 
-        Follow(entry.id, edge.derived, true);
+        if (!CookDerivedEdges(*request_.index, request_.processors, request_.profile)
+                 .Follows(edge)) {
+            return;
+        }
+
+        Follow(entry.id, edge.derived, PackageDependencyKind::Hard);
         const DerivedAssetRecipe& recipe = *request_.index->FindDerivedRecipe(edge.derived);
         auto source = request_.index->FindById(recipe.source);
-        if (!source || IsNever(*source.Value())) {
+        auto derived = request_.index->FindById(edge.derived);
+        const bool dependsOnSource = derived && HasDependency(*derived.Value(), recipe.source);
+        if (!source || (dependsOnSource && IsNever(*source.Value()))) {
             Log::Error(LogCookTargets,
                        "The derived asset {Id} (generator {Generator}) declared by {Path} cannot "
                        "be cooked because its source {Source} {Reason}",
                        edge.derived, recipe.generator.View(), entry.path.View(), recipe.source,
                        source ? StringView("is never cooked")
                               : StringView("is missing or shares its id"));
+        }
+    }
+
+    static bool HasDependency(const AssetIndexEntry& entry, AssetId asset) noexcept {
+        for (const PackageDependencyEntry& dependency : entry.dependencies) {
+            if (dependency.asset == asset) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // entry가 원본을 의존으로 내지 않는 파생 에셋이면 원본이 있는지 본다. 의존으로 내면 그 간선이
+    // 진단한다. 쿠킹하지 않는 원본도 열어서 만들므로 있기만 하면 된다.
+    void CheckDerivedSource(const AssetIndexEntry& entry) noexcept {
+        const DerivedAssetRecipe* recipe = request_.index->FindDerivedRecipe(entry.id);
+        if (recipe == nullptr || HasDependency(entry, recipe->source)) {
+            return;
+        }
+
+        if (auto source = request_.index->FindById(recipe->source); !source) {
+            Diagnose(source.Error() == ErrorCode::NotFound ? AssetDiagnosticCode::MissingDependency
+                                                           : AssetDiagnosticCode::DuplicateAssetId,
+                     false, entry.id, recipe->source);
         }
     }
 
@@ -1228,6 +1267,8 @@ private:
             return;
         }
 
+        CheckDerivedSource(entry);
+
         // 소스는 Soft를 따라가지 않는다(로더가 Soft 대상을 로드하지 않는다 — 22.4절 3). 처리기가
         // Follow로 답한 Soft는 소스에서도 따라간다.
         const bool soft = !source_ && request_.settings->cookSoftReferences;
@@ -1242,10 +1283,10 @@ private:
             }
 
             // Skip한 간선은 진단·excluded 없이 빠진다(다른 대상이 걸면 그 간선으로 대상이 된다).
-            const CookDependencyReach reach =
-                CookDependencyFollowed(classifier, request_.profile, entry, dependency, soft);
+            const CookDependencyReach reach = CookDependencyFollowed(
+                classifier, request_.profile, entry, dependency, soft, request_.index);
             if (reach != CookDependencyReach::None) {
-                Follow(id, dependency.asset, dependency.kind == PackageDependencyKind::Hard,
+                Follow(id, dependency.asset, dependency.kind,
                        reach == CookDependencyReach::Through);
             }
         }
@@ -1275,7 +1316,7 @@ private:
                 } else if (HasCheckedEdge(classifier, entry, member)
                                ? CanFollow(entry, member)
                                : CheckReference(entry, member)) {
-                    Follow(id, member, true);
+                    Follow(id, member, PackageDependencyKind::Hard);
                 }
             }
         }
@@ -1296,7 +1337,7 @@ private:
         }
 
         for (const AssetId asset : assets) {
-            Follow(entry.id, asset, true);
+            Follow(entry.id, asset, PackageDependencyKind::Hard);
             Keep(added_.TryPushBack(AddedEdge{entry.id, asset}));
         }
     }
@@ -1826,7 +1867,28 @@ CookDependencyReach CookDependencyFollowed(const CookProcessor* classifier,
                                            const TargetProfile* profile,
                                            const AssetIndexEntry& entry,
                                            const PackageDependencyEntry& dependency,
-                                           bool followSoft) noexcept {
+                                           bool followSoft, const AssetIndex* index) noexcept {
+    if (dependency.kind == PackageDependencyKind::Build) {
+        if (classifier == nullptr || profile == nullptr || index == nullptr) {
+            return CookDependencyReach::None;
+        }
+
+        // FindById의 오류는 NotFound·AlreadyExists뿐이다(내용을 읽는 처리기가 진단한다).
+        auto target = index->FindById(dependency.asset);
+        if (!target) {
+            return CookDependencyReach::None;
+        }
+
+        const CookDependencyRule rule =
+            classifier->ClassifyBuildDependency(entry, *profile, *target.Value());
+        if (rule == CookDependencyRule::Through) {
+            return CookDependencyReach::Through;
+        }
+
+        return rule == CookDependencyRule::Follow ? CookDependencyReach::Target
+                                                  : CookDependencyReach::None;
+    }
+
     const bool hard = dependency.kind == PackageDependencyKind::Hard;
     if (!hard && dependency.kind != PackageDependencyKind::Soft) {
         return CookDependencyReach::None;

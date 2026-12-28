@@ -136,7 +136,7 @@
 | `ReferencedTextureGuids` | 1278 | — | 다른 곳 | 텍스처 참조는 Hard 참조 보고(4.4) |
 | `EditorComments_DEPRECATED` | 2141 | — | 제외 | deprecated |
 | `Expressions_DEPRECATED` | 2144 | — | 제외 | deprecated |
-| `ParameterGroupData_DEPRECATED` | 2147 | — | 제외 | deprecated |
+| `ParameterGroupData_DEPRECATED` | 2147 | `parameterGroups` | 필드 | 이름의 차례로 적는다(MaterialEditor MED115). UE는 `UMaterialEditorOnlyData`로 옮겼다 |
 | 고전 입력 22개(DiffuseColor·SpecularColor·BaseColor·Metallic·Specular·Roughness·Anisotropy·Normal·Tangent·EmissiveColor·Opacity·OpacityMask·WorldPositionOffset·SubsurfaceColor·ClearCoat·ClearCoatRoughness·AmbientOcclusion·Refraction·MaterialAttributes·PixelDepthOffset·ShadingModelFromMaterialExpression·FrontMaterial(_DEPRECATED)) | 2150–2216 | — | 제외 | deprecated. 그래프 출력 노드·Surface로 옮겨졌다(UE도 같다) |
 
 수치: 대응 118행 + 고전 입력 묶음 22 + 사용 플래그 28(19.10절) = 167(UE 리플렉션 속성 전부).
@@ -161,7 +161,7 @@ UE는 정점 입력 타입마다 `bUsedWith*`를 둔다(`Material.h:703–911`, 
 | `bUsedWithGeometryCache` | 762 | GeometryCache 정점 입력 | TODO(그 정점 입력 타입·pass가 생기면 등록) |
 | `bUsedWithStaticLighting` | 770 | 조명 굽기 데이터(lightmap) 변형 | TODO(그 정점 입력 타입·pass가 생기면 등록) |
 | `bUsedWithMorphTargets` | 778 | morph 특성(MeshAnimationAssets MR4) | 구현(정점 입력 타입 있음 또는 MeshAnimationAssets MR4) |
-| `bUsedWithSplineMeshes` | 786 | SplineMesh 정점 입력 | TODO(그 정점 입력 타입·pass가 생기면 등록) |
+| `bUsedWithSplineMeshes` | 786 | SplineMesh 정점 입력 | 완료(8.4절 "스플라인 메시 사용 대상", 개정 179) |
 | `bUsedWithInstancedStaticMeshes` | 794 | Instanced 정적 메시 정점 입력 | TODO(그 정점 입력 타입·pass가 생기면 등록) |
 | `bUsedWithGeometryCollections` | 802 | GeometryCollection 정점 입력 | TODO(그 정점 입력 타입·pass가 생기면 등록) |
 | `bUsedWithClothing` | 823 | Cloth 정점 입력 | TODO(그 정점 입력 타입·pass가 생기면 등록) |

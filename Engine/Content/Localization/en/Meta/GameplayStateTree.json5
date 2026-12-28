@@ -536,10 +536,6 @@
       "source": "State Tree Move to Task",
       "context": "rocks::StateTreeMoveToTask DisplayName"
     },
-    "fac6c0d3-fc25-d4b5-fd83-d9a6d11388f6": {
-      "source": "Transition",
-      "context": "Category Transition"
-    },
     "fbe29962-12e1-148f-02aa-6654f6af652a": {
       "source": "Run Status Changed",
       "context": "rocks::StateTreeComponent::runStatusChanged DisplayName"

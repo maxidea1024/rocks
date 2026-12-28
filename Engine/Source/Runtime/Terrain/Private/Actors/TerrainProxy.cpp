@@ -71,8 +71,8 @@ TerrainProxy::TerrainProxy(Allocator& allocator) noexcept
       scalableLodDistributionSetting(allocator, TerrainLodInput{}.lodDistribution),
       targetLayers(allocator), terrainMaterial(allocator), terrainHoleMaterial(allocator),
       perLodOverrideMaterials(allocator), defaultPhysicalMaterial(allocator),
-      bodyCollision(allocator), pendingRenderData_(TerrainAllocator()),
-      materialParameters_(TerrainAllocator()) {
+      bodyCollision(allocator), grassTypeOverrides(allocator), polyteGroups(allocator),
+      pendingRenderData_(TerrainAllocator()), materialParameters_(TerrainAllocator()) {
 }
 
 TerrainProxy::~TerrainProxy() noexcept = default;
@@ -266,6 +266,8 @@ Result<TerrainSharedCollisionSettings> TerrainProxy::SharedCollisionSettings() c
     }
 
     settings.generateOverlapEvents = generateOverlapEvents;
+    settings.usedForNavigation = usedForNavigation;
+    settings.fillCollisionUnderneathForNavigation = fillCollisionUnderTerrainForNavmesh;
     return Result<TerrainSharedCollisionSettings>::Success(Move(settings));
 }
 

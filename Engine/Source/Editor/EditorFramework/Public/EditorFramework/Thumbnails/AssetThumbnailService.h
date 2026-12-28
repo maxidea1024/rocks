@@ -180,10 +180,12 @@ private:
         Stage stage = Stage::Settled;
         // 대신 놓는 에셋이다(찾는 함수가 없으면 빈다).
         AssetId subject{};
-        // 지금 내용의 열쇠다. 없으면(hasKey 거짓) 그림이 없는 에셋이다.
+        // 지금 내용의 키다. 없으면(hasKey 거짓) 그림이 없는 에셋이다.
         ContentHash key{};
         bool hasKey = false;
         bool isKeyStale = true;
+        // 키를 셈할 때 파일이 없는 파생 에셋이었다(Docs/Design/AssetSystem 24장).
+        bool isDerived = false;
         // 찍어 두는 그림이다(Refresh 없이는 만들지 않는다).
         bool isSnapshot = false;
         // Refresh가 새로 만들라고 했고 아직 끝나지 않았다.
@@ -191,11 +193,11 @@ private:
         // key가 저장하지 않은 변경의 것이다(파일을 읽지도 쓰지도 않는다 — STD345).
         bool isUnsaved = false;
         ContentHash readKey{};
-        // 만들지 못한 열쇠다(STD346).
+        // 만들지 못한 키다(STD346).
         ContentHash failedKey{};
         bool hasFailed = false;
         // 읽던 파일이 옮겨지거나 바뀌어 실패했을 수 있다. 그때의 색인 판(failedRevision)이 바뀌면
-        // 같은 열쇠라도 다시 해 본다.
+        // 같은 키라도 다시 해 본다.
         bool isFailureRetriable = false;
         uint64 failedRevision = 0;
         // 오래 걸려 다음 것에 차례를 넘긴 적이 있다(로그는 처음 한 번만).
@@ -253,12 +255,15 @@ private:
     const Entry* FindEntry(AssetId asset) const noexcept;
     // 에셋의 썸네일 등록이다(타입 → 종류 — STD344). 없으면 null이고 type은 색인의 타입이다.
     const AssetThumbnailExtension* FindExtension(AssetId asset, TypeId& type) const noexcept;
-    // 색인·등록이 바뀌었으면 모든 열쇠를 다시 셈하게 한다.
+    // 파생 에셋이 색인에 들어오거나 빠졌으면 그 키를 다시 셈하게 한다. 파생 에셋의 id는 레시피가
+    // 정하므로 남아 있는 것의 내용은 바뀌지 않는다.
+    void NoteDerivedChanges() noexcept;
+    // 색인·등록이 바뀌었으면 모든 키를 다시 셈하게 한다.
     void NoteChanges() noexcept;
     void UpdateKey(Entry& entry) noexcept;
-    // entry의 열쇠를 셈하고 대신 놓을 에셋을 찾는다. 놓을 것이 없으면 NotFound다.
+    // entry의 키를 셈하고 대신 놓을 에셋을 찾는다. 놓을 것이 없으면 NotFound다.
     Result<ContentHash> MakeKey(Entry& entry, const AssetThumbnailExtension& extension) noexcept;
-    // 지금 열쇠가 만들지 못한 열쇠이고 다시 해 볼 까닭도 없는가다(STD346).
+    // 지금 키가 만들지 못한 키이고 다시 해 볼 까닭도 없는가다(STD346).
     bool HasFailedKey(const Entry& entry) const noexcept;
     void AdvanceReads() noexcept;
     void StartReads() noexcept;
@@ -316,7 +321,7 @@ private:
     double stageUsed_ = 0.0;
     double now_ = 0.0;
     UniquePtr<Painting> painting_;
-    // 열쇠를 셈할 때 닿은 에셋이다(재사용하는 버퍼).
+    // 키를 셈할 때 닿은 에셋이다(재사용하는 버퍼).
     Array<AssetId> closure_;
     // 일감의 계산을 돌린다. 소멸자가 멈춘 뒤에 나머지가 부서진다.
     WorkerScheduler workers_;
@@ -326,6 +331,7 @@ private:
     // 읽기를 건 채 버린 그림의 읽기 번호다.
     Array<uint64> abandoned_;
     uint64 indexRevision_ = 0;
+    uint64 derivedRevision_ = 0;
     uint64 kindRevision_ = 0;
     uint64 editRevision_ = 0;
     uint64 extensionRevision_ = 0;

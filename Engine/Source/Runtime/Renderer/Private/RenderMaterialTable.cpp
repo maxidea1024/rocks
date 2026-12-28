@@ -173,6 +173,8 @@ const char* RenderMaterialReasonName(RenderMaterialReason reason) noexcept {
         return "NoTerrainShaders";
     case RenderMaterialReason::NoMeshShaders:
         return "NoMeshShaders";
+    case RenderMaterialReason::NoPolyteShaders:
+        return "NoPolyteShaders";
     }
 
     return "Unknown";
@@ -235,6 +237,7 @@ void RenderMaterialTable::SetContext(const RendererMaterialContext* context) noe
     // 문맥 유무는 머티리얼 없는 section의 판정(Wait·MissingDefault)도 바꾼다 — 장면이 모든 행을
     // 다시 만든다(23.6절).
     contextChanged_ = true;
+    ++revision_;
     for (uint32 row = 0; row < alive_.Size(); ++row) {
         if (alive_[row]) {
             Evaluate(row, EvaluateCause::Context);
@@ -380,6 +383,7 @@ void RenderMaterialTable::DropContent(RenderMaterialId id) noexcept {
     material.textureReferences.Clear();
     material.referencedTextureCount = 0;
     material.cookedDataValid = false;
+    material.contentDropped = true;
     Evaluate(id.slot.index, EvaluateCause::Context);
 }
 
@@ -389,6 +393,11 @@ Result<void> RenderMaterialTable::Update(const RenderMaterialUpdate& update) noe
     }
 
     RenderMaterial& material = materials_[update.id.slot.index];
+    // 다음 Replace가 새 값을 함께 준다. 보낸 쪽은 교체가 실패한 것을 모르므로 오류로 세지 않는다.
+    if (material.contentDropped) {
+        return Result<void>::Success();
+    }
+
     if (update.parameters.Size() != material.parameters.Size() ||
         update.textures.Size() != material.referencedTextureCount ||
         update.textureExtents.Size() != update.textures.Size() ||
@@ -557,6 +566,7 @@ Result<void> RenderMaterialTable::SetEngineDefault(RenderMaterialId id) noexcept
     engineDefault_ = id;
     // 대체로 이 머티리얼을 그리는 그림자 caster가 바뀐 것을 알아보게 새 번호를 준다.
     materials_[id.slot.index].shadowRevision = ++shadowRevisionCounter_;
+    ++revision_;
     MarkChanged(id.slot.index, RenderMaterialChange::Structure);
     return Result<void>::Success();
 }
@@ -716,6 +726,7 @@ Result<void> RenderMaterialTable::StoreDesc(RenderMaterial& material,
     material.parameterCollectionCount = desc.parameterCollectionCount;
     material.textureContentRevision = desc.textureContentRevision;
     material.cookedDataValid = false;
+    material.contentDropped = false;
     return Result<void>::Success();
 }
 
@@ -927,6 +938,7 @@ void RenderMaterialTable::Evaluate(uint32 row, EvaluateCause cause) noexcept {
         }
 
         ++material.revision;
+        ++revision_;
         if (structure) {
             ++material.structureRevision;
             material.shadowRevision = ++shadowRevisionCounter_;
@@ -1077,9 +1089,9 @@ void RenderMaterialTable::Evaluate(uint32 row, EvaluateCause cause) noexcept {
         return;
     }
 
-    // 지형 조합 머티리얼은 Terrain 셰이더만 갖는다(지형 14.6절). 정점 입력마다 따로 보고, 쓰는 쪽
-    // (메시 section·지형)이 자기 정점 입력을 확인한다. 엔진 기본 머티리얼은 메시의 대체라
-    // StaticMesh가 있어야 한다.
+    // 지형 조합 머티리얼은 Terrain 셰이더만(지형 14.6절), 그 Polyte 조합은 Polyte 셰이더만
+    // 갖는다(지형 16.5절). 정점 입력마다 따로 보고, 쓰는 쪽(메시 section·지형)이 자기 정점 입력을
+    // 확인한다. 엔진 기본 머티리얼은 메시의 대체라 StaticMesh가 있어야 한다.
     const auto complete = [&](shader::VertexInputTypeId vertexInput) noexcept {
         return context_.bundleState != nullptr &&
                context_.bundleState(context_.user, material.bundleId, vertexInput,
@@ -1089,12 +1101,18 @@ void RenderMaterialTable::Evaluate(uint32 row, EvaluateCause cause) noexcept {
     const bool terrainComplete = material.traits.domain == MaterialDomain::Surface
                                      ? complete(TerrainVertexInputName.hash)
                                      : meshComplete;
+    const bool polyteComplete =
+        material.traits.domain == MaterialDomain::Surface &&
+        (context_.polyteShaders != nullptr
+             ? context_.polyteShaders(context_.user, material.bundleId, material.traits)
+             : meshComplete);
 
     if (artifact.collections.Size() != 0) {
         SetVerdict(row, RenderMaterialVerdict::Skip, RenderMaterialReason::Collections);
     } else if (!RendererSupportsMaterial(material.traits, context_.format)) {
         SetVerdict(row, RenderMaterialVerdict::Skip, RenderMaterialReason::Unsupported);
-    } else if (!meshComplete && (!terrainComplete || material.traits.engineDefaultMaterial)) {
+    } else if (!meshComplete &&
+               ((!terrainComplete && !polyteComplete) || material.traits.engineDefaultMaterial)) {
         // 공급자 상태(MaterialSystem 11.6절 MDS7): 컴파일 중이면 조용히 기본 머티리얼, 빠졌으면
         // Error 한 번, 모르면 지금 규칙(Incomplete)이다.
         const MaterialBundleProvision provision =
@@ -1123,10 +1141,7 @@ void RenderMaterialTable::Evaluate(uint32 row, EvaluateCause cause) noexcept {
             SetVerdict(row, RenderMaterialVerdict::Wait, RenderMaterialReason::PendingTexture);
         } else {
             SetVerdict(row, RenderMaterialVerdict::Draw, RenderMaterialReason::None);
-            material.polyteShaders =
-                meshComplete &&
-                (context_.polyteShaders == nullptr ||
-                 context_.polyteShaders(context_.user, material.bundleId, material.traits));
+            material.polyteShaders = polyteComplete;
         }
     }
 

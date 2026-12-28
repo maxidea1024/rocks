@@ -10,6 +10,7 @@
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphNodeElement.h>
 #include <Localization/Loc.h>
+#include <NodeGraphTools/GraphBreakLinks.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/StackPanel.h>
@@ -250,18 +251,58 @@ Result<void> GraphCanvas::CollectPinEdges(const GraphPinRef& pin,
     return Result<void>::Success();
 }
 
+bool GraphCanvas::BuildLinkBreaks(Span<const nodegraph::GraphEdge> edges,
+                                  nodegraph::GraphCommandList& list) noexcept {
+    auto read = model_->Read();
+    if (!read) {
+        Log::Warning(LogGraphView,
+                     "A graph canvas could not read its model to break links ({Error})",
+                     ErrorCodeName(read.Error()));
+        return false;
+    }
+
+    if (auto built = nodegraph::BuildBreakLinkCommands(read.Value().View(), graph_, edges, list);
+        !built) {
+        Log::Warning(LogGraphView, "A graph canvas could not build a link break ({Error})",
+                     ErrorCodeName(built.Error()));
+        return false;
+    }
+
+    return true;
+}
+
+bool GraphCanvas::MoveKeepsLinkEnds(const SharedPtr<GraphViewModel>& model,
+                                    Span<const Guid> nodes) noexcept {
+    if (nodes.IsEmpty()) {
+        return true;
+    }
+
+    auto read = model->Read();
+    if (!read) {
+        Log::Warning(LogGraphView,
+                     "A graph canvas could not read its model to finish a link move ({Error})",
+                     ErrorCodeName(read.Error()));
+        return false;
+    }
+
+    const nodegraph::GraphReadView view = read.Value().View();
+    for (const Guid& node : nodes) {
+        if (!nodegraph::HasLinksAtBothEnds(view, graph_, node)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 void GraphCanvas::BreakEdges(Span<const nodegraph::GraphEdge> edges, const Text& title) noexcept {
     if (model_.Get() == nullptr || edges.IsEmpty()) {
         return;
     }
 
     nodegraph::GraphCommandList list(allocator_);
-    for (const nodegraph::GraphEdge& edge : edges) {
-        if (auto added = list.Disconnect(graph_, edge); !added) {
-            Log::Warning(LogGraphView, "A graph canvas could not build a link break ({Error})",
-                         ErrorCodeName(added.Error()));
-            return;
-        }
+    if (!BuildLinkBreaks(edges, list)) {
+        return;
     }
 
     // Execute가 캔버스 모델을 바꿀 수 있어 지역으로 쥔다.
@@ -281,6 +322,21 @@ ui::PointerReply GraphCanvas::StartConnectMove(Span<const nodegraph::GraphEdge> 
     const SharedPtr<GraphViewModel> model = model_;
     if (model.Get() == nullptr) {
         return {.handled = true};
+    }
+
+    // 끊으면 한쪽 끝을 잃는 노드(상태 기계의 전이)다. 놓을 때 끝이 채워지지 않으면 옮기기를
+    // 되돌린다 (NodeGraph 10.2절).
+    Array<Guid> losing(allocator_);
+    {
+        auto read = model->Read();
+        auto collected =
+            read ? nodegraph::CollectNodesLosingEnds(read.Value().View(), graph_, edges, losing)
+                 : Result<void>::Failure(read.Error());
+        if (!collected) {
+            Log::Warning(LogGraphView, "A graph canvas could not check a link move ({Error})",
+                         ErrorCodeName(collected.Error()));
+            return {.handled = true};
+        }
     }
 
     nodegraph::GraphCommandList list(allocator_);
@@ -328,6 +384,7 @@ ui::PointerReply GraphCanvas::StartConnectMove(Span<const nodegraph::GraphEdge> 
 
     connectMove_ = true;
     connectMovePin_ = target;
+    connectMoveNodes_ = Move(losing);
     // 끊기 통지는 연결 drag 앞이라 표지를 세우지 않았다 — 끊기로 핀 목록이 바뀌어(고아 핀 정리·
     // 간선을 보는 동적 핀) 시작 핀이 사라졌을 수 있어 다음 배치에서 다시 본다.
     connectStale_ = true;
@@ -737,6 +794,7 @@ void GraphCanvas::DiscardConnect() noexcept {
     }
 
     connectMovePin_.Reset();
+    connectMoveNodes_.Clear();
     connectReroute_.Reset();
 
     const bool had = !connectPins_.IsEmpty() || connectTarget_ || !connectMessages_.IsEmpty();
@@ -779,6 +837,8 @@ void GraphCanvas::EndConnect(Vec2 local) noexcept {
     // 옮기기 bracket은 여기서 직접 닫는다(ResetLeftGesture가 되돌리지 않게 표지를 먼저 내린다).
     const bool moving = connectMove_;
     const Optional<GraphPinRef> movedFrom = connectMovePin_;
+    const Array<Guid> movedNodes = Move(connectMoveNodes_);
+    connectMoveNodes_ = Array<Guid>(allocator_);
     connectMove_ = false;
     // 처리기·Execute가 캔버스의 모델을 바꿀 수 있어 지역으로 쥔다(처리기 자신을 바꾸는 것은
     // Delegate 계약상 Fatal이다).
@@ -816,6 +876,14 @@ void GraphCanvas::EndConnect(Vec2 local) noexcept {
         const Vec2 graphPoint = view_.PanelToGraph(local);
         const bool stale = connectStale_;
         ResetLeftGesture();
+        if (moving && !MoveKeepsLinkEnds(model, movedNodes.View())) {
+            Log::Info(LogGraphView,
+                      "A graph canvas pin link move ended away from a pin; the node needs both "
+                      "ends, so the move is cancelled");
+            (void)CloseConnectMove(model, false);
+            return;
+        }
+
         // commit이 실패해 되돌렸으면 메뉴를 띄우지 않는다(원래 간선 + 새 연결이 되지 않게).
         if (moving && !CloseConnectMove(model, true)) {
             Log::Info(LogGraphView,
@@ -919,6 +987,14 @@ void GraphCanvas::EndConnect(Vec2 local) noexcept {
                 (void)CloseConnectMove(model, false);
                 return;
             }
+        }
+
+        if (!MoveKeepsLinkEnds(model, movedNodes.View())) {
+            Log::Info(LogGraphView,
+                      "A graph canvas pin link move left a node without both ends; the move is "
+                      "cancelled");
+            (void)CloseConnectMove(model, false);
+            return;
         }
 
         (void)CloseConnectMove(model, true);

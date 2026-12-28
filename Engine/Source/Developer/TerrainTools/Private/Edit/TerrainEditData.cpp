@@ -44,7 +44,8 @@ Result<TerrainEditData> TerrainEditData::Create(int32 componentSizeQuads,
         }
 
         for (const TerrainEditLayerState& layer : layers) {
-            if (component.data->FindLayer(layer.layerGuid) == nullptr) {
+            // 저장하지 않는 layer에 데이터가 있어도 손상이다.
+            if ((component.data->FindLayer(layer.layerGuid) != nullptr) != layer.storesData) {
                 return CreateResult::Failure(ErrorCode::InvalidArgument);
             }
         }
@@ -105,6 +106,15 @@ const TerrainEditLayerState* TerrainEditData::FindLayerState(const Guid& layerGu
     }
 
     return nullptr;
+}
+
+ErrorCode TerrainEditData::CheckStoredLayer(const Guid& layerGuid) const noexcept {
+    const TerrainEditLayerState* state = FindLayerState(layerGuid);
+    if (state == nullptr) {
+        return ErrorCode::InvalidArgument;
+    }
+
+    return state->storesData ? ErrorCode::None : ErrorCode::Unsupported;
 }
 
 bool TerrainEditData::Overlap(int32 componentIndex, const TerrainVertexRect& rect,

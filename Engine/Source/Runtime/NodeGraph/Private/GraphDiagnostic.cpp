@@ -41,6 +41,8 @@ StringView DiagnosticRuleMessage(GraphInvariant rule) noexcept {
         return "GI15: invalid subgraph boundary interface or boundary node";
     case GraphInvariant::CollapsedOwner:
         return "GI16: subgraph and collapsed node do not match one to one";
+    case GraphInvariant::DomainOwner:
+        return "GI17: domain subgraph does not match its owner node";
     }
 
     return "unknown graph invariant";

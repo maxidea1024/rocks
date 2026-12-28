@@ -1115,7 +1115,8 @@ Result<void> SetAttributesDynamicPins(const DynamicPinsInput& input, PinList& ou
 }
 
 Result<void> LayerStackDynamicPins(const DynamicPinsInput& input, PinList& out) noexcept {
-    // UE UMaterialExpressionLayerStack::GetInput·GetInputName(LayerInputs).
+    // UE UMaterialExpressionLayerStack::GetInput·GetInputName(FMaterialLayerInput::GetInputName).
+    // 이름이 같아도 종류가 다르면 다른 입력이므로 키와 표시 이름이 "이름 (종류)"다.
     SystemAllocator scratch;
     auto reader = Open(scratch, input, GeneratedType<LayerStackProperties>::Schema());
     if (!reader) {
@@ -1145,13 +1146,25 @@ Result<void> LayerStackDynamicPins(const DynamicPinsInput& input, PinList& out) 
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
-        auto key = UserKey(input, text.Value(), "Input", index);
+        const StringView parts[] = {
+            text.Value().IsEmpty() ? StringView("None") : text.Value(), " (",
+            FunctionInputTypeDisplayName(static_cast<FunctionInputType>(kind.Value())), ")"};
+        String label(scratch);
+        for (const StringView part : parts) {
+            if (auto appended = label.TryAppend(part); !appended) {
+                return appended;
+            }
+        }
+
+        auto key = Intern(input.names, label.View());
         if (!key) {
             return Result<void>::Failure(key.Error());
         }
 
-        if (auto added = AddInput(out, key.Value(), StoredInputPinType(kind.Value()), text.Value());
-            !added) {
+        PinDescriptor pin = nodegraph::InputPin(
+            key.Value(), ToPinTypeId(StoredInputPinType(kind.Value())), StringView());
+        pin.valuePolicy = nodegraph::PinValuePolicy::Hidden;
+        if (auto added = out.AddWithName(pin, parts); !added) {
             return added;
         }
     }

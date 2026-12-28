@@ -20,6 +20,7 @@ uint64 RayHitBinKeyHash::operator()(const RayHitBinKey& key) const noexcept {
     hash = HashCombine(hash, key.scene.session);
     hash = HashCombine(hash, uint64{key.scene.worldEpoch} << 32 | key.scene.index);
     hash = HashCombine(hash, key.row);
+    hash = HashCombine(hash, key.splineMesh ? 1u : 0u);
     return HashCombine(hash, PackedHandleOf(key.view.slot));
 }
 

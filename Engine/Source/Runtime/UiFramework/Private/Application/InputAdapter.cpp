@@ -1,5 +1,7 @@
 #include <UiFramework/Application/InputAdapter.h>
 
+#include <Input/TextInputMarker.h>
+
 namespace rocks::ui {
 
 InputAdapter::InputAdapter(Application& application) noexcept : application_(application) {
@@ -44,7 +46,8 @@ Result<bool> InputAdapter::RouteWithin(const input::InputEvent& event,
 
     if (event.type == input::InputEventType::MouseLeave) {
         hasPosition_ = false;
-        application_.ClearHover(event.userId);
+        // 닿아 있는 손가락의 hover는 그대로 둔다(20.18절).
+        application_.ClearHover(PointerSource::Mouse, event.userId, 0);
         // 창 밖 커서로 합성 이동을 보내지 않는다(Win32는 capture가 없으면 창 밖 이동을 보내지
         // 않는다 — 20.14절).
         application_.ForgetPointer(event.userId);
@@ -156,12 +159,9 @@ Result<void> InputAdapter::RouteBatch(Span<const input::InputEvent> events, Span
     }
 
     if (droppedCount != droppedCount_) {
-        // 배치를 버려도 IME 기록은 처리한다 — 가장 큰 마커 하나가 앞 기록을 모두 처리한다(19.2절).
-        for (usize i = events.Size(); i > 0; --i) {
-            if (events[i - 1].type == input::InputEventType::TextInputMethod) {
-                (void)application_.ProcessTextInput(events[i - 1].textInputRecord);
-                break;
-            }
+        // 배치를 버려도 IME 기록은 처리한다. 가장 나중 번호 하나가 앞 기록을 모두 맡는다(19.2절).
+        if (const auto record = input::NewestTextInputRecord(events)) {
+            (void)application_.ProcessTextInput(*record);
         }
 
         droppedCount_ = droppedCount;

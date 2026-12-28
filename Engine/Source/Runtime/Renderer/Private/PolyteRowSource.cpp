@@ -1,5 +1,6 @@
 #include <Renderer/PolyteRowSource.h>
 
+#include <RenderData/SceneChangeList.h>
 #include <Renderer/GpuScene.h>
 #include <Renderer/PolyteSectionTable.h>
 #include <Renderer/RenderMeshTable.h>
@@ -24,9 +25,22 @@ PolyteRowSource::PolyteRowSource(const RenderScene& scene, const GpuScene& gpuSc
     }
 }
 
-uint32 PolyteRowSource::GpuRowOf(uint32 sceneRow) const noexcept {
-    return FallbackReasonOf(sceneRow) == PolyteFallbackReason::None ? gpuScene_->GpuRowOf(sceneRow)
-                                                                    : NoGpuSceneRow;
+bool PolyteRowSource::HasAllGpuRows(uint32 sceneRow) const noexcept {
+    return gpuScene_->HasAllRows(*scene_, sceneRow);
+}
+
+bool PolyteRowSource::Draws(uint32 sceneRow) const noexcept {
+    return FallbackReasonOf(sceneRow) == PolyteFallbackReason::None;
+}
+
+bool PolyteRowSource::HasUsableGpuRows(uint32 sceneRow) const noexcept {
+    if (scene_->InstanceGroup(sceneRow) != nullptr) {
+        const ElementRange rows = gpuScene_->GroupRowsOf(sceneRow);
+        return rows.count != 0 && rows.first + (rows.count - 1) <= polyte_layout::PolyteRowMask;
+    }
+
+    // NoGpuSceneRow는 PolyteRowMask보다 크다.
+    return gpuScene_->GpuRowOf(sceneRow) <= polyte_layout::PolyteRowMask;
 }
 
 PolyteFallbackReason PolyteRowSource::FallbackReasonOf(uint32 sceneRow) const noexcept {
@@ -39,9 +53,7 @@ PolyteFallbackReason PolyteRowSource::FallbackReasonOf(uint32 sceneRow) const no
         return UnusableReasonOf(sceneRow);
     }
 
-    const uint32 gpuRow = gpuScene_->GpuRowOf(sceneRow);
-    if (!sections_->IsDrawable(sceneRow) || gpuRow == NoGpuSceneRow ||
-        gpuRow > polyte_layout::PolyteRowMask) {
+    if (!sections_->IsDrawable(sceneRow) || !HasUsableGpuRows(sceneRow)) {
         return PolyteFallbackReason::Shaders;
     }
 
@@ -57,7 +69,7 @@ PolyteFallbackReason PolyteRowSource::FallbackReasonOf(uint32 sceneRow) const no
 
 // PolyteRowOf가 행을 주지 않은 까닭이다.
 PolyteFallbackReason PolyteRowSource::UnusableReasonOf(uint32 sceneRow) const noexcept {
-    if (scene_->Kind(sceneRow) != RenderInstanceKind::StaticMesh) {
+    if (!IsPolyteKind(scene_->Kind(sceneRow))) {
         return PolyteFallbackReason::NotStaticMesh;
     }
 

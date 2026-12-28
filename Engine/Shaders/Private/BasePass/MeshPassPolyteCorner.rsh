@@ -61,8 +61,12 @@ MeshPassPolyteCorner LoadMeshPassPolyteCorner(uint vertexId, uint instanceId) {
         const uint section = LoadPolyteSection(polytePages, cluster, index);
         const uint state = MeshPassPolyteSectionState(draw.row, section);
         if (IsMeshPassPolyteSection(state, bin)) {
-            const bool flipped =
-                (GpuSceneInstanceFlags(draw.row) & GpuSceneInstanceFlagNegativeDeterminant) != 0u;
+            const GpuSceneInstance instance = LoadGpuSceneInstance(draw.row);
+            bool flipped = (instance.flags & GpuSceneInstanceFlagNegativeDeterminant) != 0u;
+            if (StaticMeshBends(instance)) {
+                flipped = flipped != (SplineMeshFacingSign(LoadSplineMesh(instance, false)) < 0.0);
+            }
+
             result.visible = true;
             result.row = draw.row;
             result.section = section;

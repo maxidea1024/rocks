@@ -2,7 +2,7 @@
 // "texel"은 광선 하나의 자리, "픽셀"은 view 사각형 안의 좌표다. 위치는 카메라에 상대적인 world(cm)다.
 //
 // root 상수 RadiaProbeRoot는 probeControl.y(RadiaProbeFlag*)만 Radia와 같고 나머지는 이 뜻이다: probeGrid = (표본 텍스처의 폭,
-// 높이, texel 한 변의 픽셀 수, 이웃 표본의 수), probeTrace = (RayTracedGi* flag, 되풀이 번호, 0, 프레임 번호), probeField =
+// 높이, texel 한 변의 픽셀 수, 이웃 표본의 수), probeTrace = (RayTracedGi* flag, 되풀이 번호, 지난 표본의 프레임 번호, 프레임 번호), probeField =
 // (광선이 맞기 시작하는 거리(cm), 장면을 담은 구의 반지름(cm), 광선의 길이(cm), 시작을 법선 쪽으로 띄우는 거리(cm))다.
 // probeScreen은 CS마다 다르다.
 #pragma once
@@ -37,11 +37,16 @@ uint RayTracedGiSlot(uint2 texel) {
     return texel.y * RadiaProbeRoot.probeGrid.x + texel.x;
 }
 
+// texel이 frame 번째 프레임에 보는 픽셀이다.
+uint2 RayTracedGiPixelAt(uint2 texel, uint frame) {
+    const uint scale = RadiaProbeRoot.probeGrid.z;
+    const uint2 pixel = scale > 1u ? texel * scale + RadiaOcclusionJitter(texel, frame) : texel;
+    return min(pixel, uint2(renderSize) - 1u);
+}
+
 // texel이 이번 프레임에 보는 픽셀이다.
 uint2 RayTracedGiPixel(uint2 texel) {
-    const uint scale = RadiaProbeRoot.probeGrid.z;
-    const uint2 pixel = scale > 1u ? texel * scale + RadiaOcclusionJitter(texel, RayTracedGiFrame()) : texel;
-    return min(pixel, uint2(renderSize) - 1u);
+    return RayTracedGiPixelAt(texel, RayTracedGiFrame());
 }
 
 // texel과 salt마다 다른 난수의 씨다. 프레임은 SobolOwen2D의 번호로 넣는다.

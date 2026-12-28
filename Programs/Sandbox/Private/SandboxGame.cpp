@@ -1,4 +1,5 @@
 #include "SandboxGame.h"
+#include "LightingRoomShowcase.h"
 #include "MaterialShowcase.h"
 #include "MaterialShowcaseTourCamera.h"
 #include "SandboxPadSettings.h"
@@ -6,6 +7,14 @@
 #include "SandboxSpawn.h"
 #include "SandboxTestAssets.h"
 #include "SandboxWorldPanel.h"
+#include "SkyCarrierHud.h"
+#include "SkyCarrierMotion.h"
+#include "SkyCarrierRadio.h"
+#include "SkyCarrierShowcase.h"
+#include "SkyCarrierSound.h"
+#include "SkyCarrierTour.h"
+#include "SkyCarrierTrack.h"
+#include "SkyCarrierTunnelScene.h"
 #include "SourceShowcase.h"
 #include "SourceShowcases.h"
 
@@ -14,7 +23,6 @@
 #include <Engine/Engine.h>
 #include <EngineAudio/AudioComponent.generated.h>
 #include <EngineAudio/AudioEngineSubsystem.h>
-#include <EngineAssets/ComponentAssetLoader.h>
 #include <EngineAudio/AudioWorldSubsystem.h>
 #include <EngineAudio/SubtitleWorldSubsystem.h>
 #include <Gameplay/Controller.generated.h>
@@ -24,19 +32,10 @@
 #include <Gameplay/Pawn.h>
 #include <Gameplay/PlayerController.generated.h>
 #include <Gameplay/PlayerController.h>
-#include <GameplayAudio/PlayerListenerSubsystem.h>
-#include <Navigation/NavigationWorldSubsystem.h>
-#include <Physics/PhysicsWorldSubsystem.h>
-#include <SubtitleUi/SubtitleDisplaySubsystem.h>
-#include <UiWorld/WorldWidgetSubsystem.h>
 #include <WorldIntegration/Actors/StaticMeshActor.generated.h>
 #include <WorldIntegration/Actors/StaticMeshActor.h>
-#include <WorldIntegration/Physics/BodyMaterialResolverSubsystem.h>
-#include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 #include <World/Debug/DebugDraw.h>
 #include <World/Debug/DebugText.h>
-#include <World/Debug/DebugTextSubsystem.h>
-#include <World/Debug/LineBatchSubsystem.h>
 #include <World/Actor.generated.h>
 #include <World/Lights/DirectionalLight.generated.h>
 #include <World/Lights/DirectionalLight.h>
@@ -441,8 +440,19 @@ Result<void> PopulateMain(World& world, PreparedLevel*, void* context) noexcept 
     }
 
     if (game.showcase == SandboxShowcase::Materials) {
-        return PopulateMaterialShowcase(world, game.showcaseTour, game.sky, game.showcaseFocus,
-                                        game.showcaseRecolor, game.showcaseMaterials);
+        return PopulateMaterialShowcase(world, game.showcaseTour, game.showcaseTourStart, game.sky,
+                                        game.showcaseFocus, game.showcaseRecolor,
+                                        game.showcaseMaterials);
+    }
+
+    if (game.showcase == SandboxShowcase::SkyCarrier) {
+        return PopulateSkyCarrier(world, game.showcaseTour, game.showcaseTourStart,
+                                  game.showcaseFocus, game.showcaseWaitStart);
+    }
+
+    if (game.showcase == SandboxShowcase::LightingRoom) {
+        return PopulateLightingRoom(world, game.showcaseTour, game.showcaseTourStart,
+                                    game.showcaseFocus);
     }
 
     auto start = world.SpawnActor<PlayerStart>(SpawnParams::At(Transform::Identity()));
@@ -528,35 +538,11 @@ Result<void> PopulateMain(World& world, PreparedLevel*, void* context) noexcept 
 } // namespace
 
 SandboxGame::SandboxGame(AssetId mesh, const Transform& placement, SandboxShowcase selected,
-                         bool startTour, SandboxSky selectedSky, const char* focusExhibit) noexcept
+                         bool startTour, SandboxSky selectedSky, const char* focusExhibit,
+                         double tourStart) noexcept
     : previewMesh(mesh), previewPlacement(placement), showcase(selected), showcaseTour(startTour),
-      sky(selectedSky), showcaseFocus(focusExhibit) {
-    worldSubsystems[0] = rocks::PhysicsWorldSubsystem::Type();
-    worldSubsystems[1] = rocks::AudioWorldSubsystem::Type();
-    worldSubsystems[2] = rocks::ComponentAssetLoader::Type();
-    worldSubsystems[3] = rocks::BodyMaterialResolverSubsystem::Type();
-    // 게임 월드 렌더 장면(Docs/Design/Renderer 23.7절 RS0b4d — 호스트가 연결을 붙이면 정적 메시를
-    // 그린다).
-    worldSubsystems[4] = rocks::RenderSceneSubsystem::Type();
-    // 내비게이션(Docs/Design/Navigation 4.6절 NV2e — BeginPlay에 NavMeshBoundsVolume 안을 짓는다).
-    worldSubsystems[5] = rocks::NavigationWorldSubsystem::Type();
-    // World 디버그 그리기(Docs/Design/Renderer 39.5d절 RS13d1 — DrawDebug*)다.
-    worldSubsystems[6] = rocks::LineBatchSubsystem::Type();
-    // 디버그 글자(Docs/Design/EngineRuntime 45장 — DrawDebugString)다.
-    worldSubsystems[7] = rocks::DebugTextSubsystem::Type();
-    // World 자막 목록과 그것을 게임 화면에 그리는
-    // 화면(Docs/Design/AudioSystem 3.59.3·3.59.4절)이다. 둘 다 있어야 자막이 보인다.
-    worldSubsystems[8] = rocks::SubtitleWorldSubsystem::Type();
-    worldSubsystems[9] = rocks::SubtitleDisplaySubsystem::Type();
-    // 플레이어 시점을 받는다(Docs/Design/UiToolkit 53.11.4절). 디버그 글자도 이 시점으로 보인다.
-    worldSubsystems[10] = rocks::ui::WorldWidgetSubsystem::Type();
-    // 플레이어의 시점을 듣는 자리로 넣는다(Docs/Design/AudioSystem 3.64절).
-    worldSubsystems[11] = rocks::PlayerListenerSubsystem::Type();
-#if SANDBOX_EDITOR_SOURCE
-    // 지형 색인(Docs/Design/Terrain 2.7절)이다.
-    worldSubsystems[12] = SourceShowcaseWorldSubsystem();
-#endif
-    config.worldSubsystems = rocks::Span<const rocks::WorldSubsystemType>(worldSubsystems);
+      showcaseTourStart(tourStart), sky(selectedSky), showcaseFocus(focusExhibit) {
+    config.moduleSubsystems = true;
     config.defaultDirectorType = ObjectTypeIdOf<SandboxDirector>();
     config.defaultMap.name = "Main";
     config.defaultMap.populate = &PopulateMain;
@@ -577,7 +563,50 @@ Result<void> RegisterSandboxTypes(TypeRegistry& types) noexcept {
 
     // 머티리얼 쇼케이스 자동 투어 카메라(Docs/Design/MaterialSystem 20.12절)다.
     auto tour = RegisterNativeClass<MaterialShowcaseTourCamera>(types);
-    return tour ? Result<void>::Success() : Result<void>::Failure(tour.Error());
+    if (!tour) {
+        return Result<void>::Failure(tour.Error());
+    }
+
+    // 공중 항모 데모(Docs/Design/SkyCarrierDemo.ko.md)의 움직임과 소리, 배경음악, 화면 글자, 투어
+    // 카메라다.
+    auto motion = RegisterNativeClass<SkyCarrierMotion>(types);
+    if (!motion) {
+        return Result<void>::Failure(motion.Error());
+    }
+
+    auto carrierSound = RegisterNativeClass<SkyCarrierSound>(types);
+    if (!carrierSound) {
+        return Result<void>::Failure(carrierSound.Error());
+    }
+
+    auto carrierHud = RegisterNativeClass<SkyCarrierHud>(types);
+    if (!carrierHud) {
+        return Result<void>::Failure(carrierHud.Error());
+    }
+
+    auto carrierTrack = RegisterNativeClass<SkyCarrierTrack>(types);
+    if (!carrierTrack) {
+        return Result<void>::Failure(carrierTrack.Error());
+    }
+
+    auto carrierRadio = RegisterNativeClass<SkyCarrierRadio>(types);
+    if (!carrierRadio) {
+        return Result<void>::Failure(carrierRadio.Error());
+    }
+
+    auto carrierTunnel = RegisterNativeClass<SkyCarrierTunnel>(types);
+    if (!carrierTunnel) {
+        return Result<void>::Failure(carrierTunnel.Error());
+    }
+
+    // 조명 확인용 방(Docs/Design/LightingRoom.ko.md)의 투어 카메라다.
+    auto roomTour = RegisterNativeClass<LightingRoomTourCamera>(types);
+    if (!roomTour) {
+        return Result<void>::Failure(roomTour.Error());
+    }
+
+    auto carrierTour = RegisterNativeClass<SkyCarrierTourCamera>(types);
+    return carrierTour ? Result<void>::Success() : Result<void>::Failure(carrierTour.Error());
 }
 
 } // namespace sandbox

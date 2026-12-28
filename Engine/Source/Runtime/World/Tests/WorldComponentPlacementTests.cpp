@@ -667,6 +667,50 @@ TEST(WorldComponentPlacement_AttachedMarksReachPastOthers) {
     CHECK(moves.Take() == 5 && moves.Has(cargo));
 }
 
+// 부모가 바뀌면 그 아래에 붙은 것도 적는다. 부모의 이동을 따로 적지 않거나 이미 다시 계산할 것으로
+// 적혔어도 그렇다.
+TEST(WorldComponentPlacement_ChangingAParentMarksWhatIsAttached) {
+    ComponentWorld fixture;
+    REQUIRE(fixture.ready);
+    World& world = *fixture.world;
+    ComponentMoves moves(fixture);
+    const ObjectHandle actor = fixture.Spawn();
+    const ObjectHandle guest = fixture.Spawn();
+    const ObjectHandle carrier = fixture.Spawn();
+    const ObjectHandle middle = fixture.AddPart(actor, Vec3d(1.0, 0.0, 0.0));
+    const ObjectHandle cargo = fixture.AddPart(guest, Vec3d(5.0, 0.0, 0.0));
+    fixture.Attach(fixture.Root(guest), middle);
+    REQUIRE(world.TrackComponentTransform(cargo, ComponentTransformTracking::Own));
+    REQUIRE(world.TrackActorTransform(guest, ActorTransformTracking::Own));
+    Array<MovedActor> actors(fixture.system);
+    const auto told = [&]() noexcept {
+        CHECK(world.TakeMovedActors(actors));
+        const bool part = moves.Take() == 1 && moves.Has(cargo);
+        return part && actors.Size() == 1 && actors[0].actor == guest && !actors[0].teleported;
+    };
+    REQUIRE(world.TakeMovedActors(actors));
+    (void)moves.Take();
+    // 아무도 자리를 읽지 않으므로 두 번째부터는 이미 다시 계산할 것으로 적혀 있다.
+    fixture.Attach(middle, fixture.Root(carrier));
+    CHECK(told());
+    fixture.Attach(middle, fixture.Root(actor));
+    CHECK(told());
+    CHECK(world.With<SceneComponent>(
+        middle, [](SceneComponent& scene) noexcept { return scene.Detach(); }));
+    CHECK(told());
+    // 부모가 움직이기만 한 것은 적지 않는다.
+    fixture.MoveTo(middle, Vec3d(9.0, 0.0, 0.0));
+    REQUIRE(world.TakeMovedActors(actors));
+    CHECK((actors.IsEmpty() && moves.Take() == 0));
+
+    // 부모가 없어져 떼어질 때도 그렇다.
+    fixture.Attach(middle, fixture.Root(carrier));
+    CHECK(told());
+    REQUIRE(world.DestroyActor(carrier));
+    REQUIRE(fixture.Frames(1));
+    CHECK(told());
+}
+
 // 부모가 없어져 옮겨 붙은 component도 적는다.
 TEST(WorldComponentPlacement_LosingTheParentIsTracked) {
     ComponentWorld fixture;

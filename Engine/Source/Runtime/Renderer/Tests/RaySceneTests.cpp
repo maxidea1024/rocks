@@ -322,7 +322,13 @@ TEST(RayGeometryCache_BuildsWithinTheBudget) {
     bench.geometries.SetTriangleBudget(11);
     REQUIRE(bench.Add(InstanceAddOf(0, TranslationOf(0.0))));
     REQUIRE(bench.Add(InstanceAddOf(1, TranslationOf(200.0))));
-    REQUIRE(bench.Add(InstanceAddOf(2, TranslationOf(300.0), PlainInstanceFlags, BoxMeshId(1))));
+    // 이 메시의 구획은 셋이다.
+    const RenderMaterialId materials[] = {MaterialId(OpaqueMaterial), MaterialId(OpaqueMaterial),
+                                          MaterialId(OpaqueMaterial)};
+    RenderInstanceAdd other =
+        InstanceAddOf(2, TranslationOf(300.0), PlainInstanceFlags, BoxMeshId(1));
+    other.desc.sectionMaterials = materials;
+    REQUIRE(bench.Add(other));
     RayGeometryCache& cache = bench.geometries;
     REQUIRE(cache.Pending().Size() == 2);
     const uint32 first = cache.Pending()[0];

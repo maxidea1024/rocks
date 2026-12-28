@@ -1,5 +1,4 @@
-#include "LabelPool.h"
-
+#include <ToolElements/Editing/LabelPool.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 
@@ -51,6 +50,15 @@ usize LabelPool::Count() const noexcept {
 
 StringView LabelPool::TextAt(usize index) const noexcept {
     return labels_[index].label->GetText();
+}
+
+Vec2 LabelPool::SizeAt(usize index) const noexcept {
+    return labels_[index].label->ComputeDesiredSize(1);
+}
+
+void LabelPool::MoveTo(usize index, Vec2 at, Vec2 pivot) noexcept {
+    labels_[index].at = at;
+    labels_[index].pivot = pivot;
 }
 
 Result<void> LabelPool::Arrange(const Geometry& geometry) noexcept {

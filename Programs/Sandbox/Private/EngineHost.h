@@ -15,6 +15,13 @@
 #include <Input/InputTypes.h>
 #include <Launch/Application.h>
 
+namespace rocks {
+
+class HostSettings;
+class ModuleLoader;
+
+} // namespace rocks
+
 namespace sandbox {
 
 // 시험용 패드 주입 하나다(`--inject-pad-after-hud-ready N:<button>` — Docs/Design/UiToolkit/
@@ -50,6 +57,9 @@ struct EngineHostOptions {
     // 시험용: 창·게임패드 입력을 pawn에 넘기지 않는다(`--ignore-input` — capture 시험이 사람
     // 입력에 흔들리지 않게).
     bool ignoreInput = false;
+    // 시험용: 게임 스레드에 온 입력 이벤트를 하나씩 로그로 남긴다(`--log-input` —
+    // Docs/Design/TouchInput.ko.md 4.2절 검증).
+    bool logInput = false;
     // 게임 HUD를 capture 실행에서도 띄우고, 띄우지 못하면 실행 실패다(`--hud` — Docs/Design/
     // UiToolkit 51.5절 "Sandbox HUD"). 없으면 창 렌더 실행은 HUD가 쿠킹에 있을 때 띄우고
     // capture 실행은 띄우지 않는다.
@@ -73,12 +83,37 @@ struct EngineHostOptions {
     // 기본 맵 대신 채울 쇼케이스다(`--showcase <name>` — Docs/Design/MaterialSystem 20장, 지형
     // 장면은 Docs/Design/Terrain 14.7.4절과 14.7.5절).
     SandboxShowcase showcase = SandboxShowcase::None;
-    // 기본 맵 대신 여는 쿠킹한 레벨 패키지의 경로다(`--map /Game/Maps/<이름>` — Docs/Design/
-    // EngineRuntime 21.5절). null이면 기본 맵이다. 쇼케이스·하늘·미리보기 메시·소스 모드와 같이
-    // 쓰지 않는다(Main이 확인한다). 문자열은 명령줄 인자 수명이다.
-    const char* mapPath = nullptr;
+    // 기본 맵 대신 여는 레벨 패키지의 논리 경로다(`--level=<경로>[?옵션]` — Docs/Design/Terrain
+    // 9.7.7절). LevelPackageMap으로 열므로 다른 게임이 레벨을 여는 길과 같다. 콘텐츠는
+    // `asset.cooked_root`의 쿠킹이나 `--editor-source`에서 읽고, 둘 다 없으면 Main이 TestContent
+    // 쿠킹을 찾는다. 비면 기본 맵이다. 레벨을 열지
+    // 못하면 엔진 시작이 실패한다(종료 1).
+    rocks::StringView levelPath{};
+    // 그 맵 옵션이다("?key=value" 이어붙임, 없으면 빈다).
+    rocks::StringView levelOptions{};
+    // 레벨에서 이 태그를 가진 Actor를 첫 플레이어의 시점으로 삼는다(`--view-tag=<태그>`). 여럿이면
+    // 먼저 만든 것이다. 비면 플레이어 Pawn이 보는 대로다. 없으면 실행 실패다(종료 1).
+    rocks::StringView viewTag{};
     // 쇼케이스 자동 투어로 시작한다(`--showcase-tour` — Docs/Design/MaterialSystem 20.12절).
     bool showcaseTour = false;
+    // 투어를 시작하는 시각(초)이다(`--showcase-tour-start <seconds>` — 뒤쪽 장면 확인용).
+    rocks::uint64 showcaseTourStart = 0;
+    // 공중 항모 데모의 투어가 시작 단추를 기다린다(`--showcase-wait-start`).
+    bool showcaseWaitStart = false;
+    // 공중 항모 데모의 그래픽스 옵션창을 이 탭(1–6)으로 연 채 시작한다(`--graphics-menu <1-6>` —
+    // capture에도 보인다). 0이면 닫힌 채다.
+    rocks::uint32 graphicsMenu = 0;
+    // 그래픽스 옵션의 값을 하나씩 적용해 보고 끝낸다(`--graphics-options-check` —
+    // SkyCarrierGraphicsCheck). 하나라도 적용되지 않으면 실행 실패다.
+    bool graphicsOptionsCheck = false;
+    // 시작할 때 고를 그래픽스 옵션이다(`--graphics-choice "<옵션>=<값>"` — 옵션창에 보이는 이름,
+    // 여러 번 줄 수 있다). 없는 이름이면 실행 실패다. 문자열은 명령줄 인자 수명이다.
+    static constexpr rocks::usize MaxGraphicsChoices = 8;
+    const char* graphicsChoices[MaxGraphicsChoices] = {};
+    rocks::usize graphicsChoiceCount = 0;
+    // 장면 대신 Radia가 보는 것을 그린다(`--radia-view <1-13>` — RenderData ViewDesc.h
+    // RadiaVisualization의 값, 예: 3 = surface cache의 빛, 9 = 직접광). 0이면 장면이다.
+    rocks::uint32 radiaView = 0;
     // 이 전시물(머티리얼 이름 — 예 MI_WaterClear) 앞에서 시작한다(`--showcase-focus <name>` —
     // Docs/Design/MaterialSystem 20.23절). null이면 전경 시작점이다. 문자열은 명령줄 인자 수명이다.
     const char* showcaseFocus = nullptr;
@@ -91,6 +126,9 @@ struct EngineHostOptions {
     // 자동 노출·Time 머티리얼이 프레임 수로만 정해져 capture가 기계 속도에 흔들리지 않게). 게임
     // HUD의 UI 시계도 같은 시간으로 흐른다.
     bool fixedFrameDelta = false;
+    // 고정 프레임 시간의 초당 장수다(`--fixed-frame-rate <N>`). 느린 기계에서 보이는 결함을 그
+    // 속도로 되풀이해 볼 때 낮춘다.
+    rocks::uint32 fixedFrameRate = 60;
     // Engine branch 설정 파일(JSON)이다. 엔진 층 파일 다음 Project 층으로 읽는다(log.*는 "Settings"
     // 섹션). null이면 읽지 않는다.
     const char* configPath = nullptr;
@@ -134,6 +172,18 @@ struct EngineHostOptions {
     // 경로와 frames가 있어야 한다). 상태 패널은 끄고, captureFrame 번째 프레임부터 매 프레임
     // capture해 실행 뒤 마지막 것을 RGBA8 PNG로 쓴다(쓰지 못하면 실행 실패).
     const char* capturePath = nullptr;
+    // 엔진의 최종 소리를 captureAudioSeconds초 녹음할 float WAV 경로다(`--capture-audio <wav>
+    // --capture-audio-seconds N` — AudioEngineSubsystem::StartOutputCapture). 오디오 장치가
+    // 준비되면 시작하고 파일을 쓴 뒤 엔진을 끝낸다. 시작하지 못했거나 그 전에 끝나면 실행 실패다.
+    const char* captureAudioPath = nullptr;
+    // captureFrame 번째 프레임(기본 1)부터 마지막 프레임까지 창 화면을 이어 쓸 파일의
+    // 경로다(`--capture-video <path>`). 머리말 없는 RGBA8(위 행부터)이라 1080p 1초가 약 0.5 GB이고
+    // 인코더가 창 크기를 따로 받는다. fixedFrameDelta와 함께 쓰므로 그리는 속도와 상관없이 초당
+    // 60장이다.
+    const char* captureVideoPath = nullptr;
+    // 테두리 없이 화면 전체를 쓴다(`--fullscreen`).
+    bool fullscreen = false;
+    rocks::uint64 captureAudioSeconds = 0;
     // 0이면 frames − 1번째 프레임이다(`--capture-frame N`).
     rocks::uint64 captureFrame = 0;
     // 0이 아니면 쇼케이스 머티리얼 셰이더 공급이 가라앉은 프레임 S의 이 수만큼 뒤(S + K)에
@@ -148,6 +198,13 @@ struct EngineHostOptions {
     // captureAfterSupply와 같이 쓰지 않는다(Main이 확인한다). frames는 상한이다 — 그 전에 준비되지
     // 않거나 capture 전에 끝나면 실행 실패(1)다.
     rocks::uint64 captureAfterHudReady = 0;
+    // 0이 아니면 레벨의 지형이 다 그려진 프레임 R의 이 수만큼 뒤(R + K)에 capture하고 R + K + 1에서
+    // 끝낸다(`--capture-after-terrain-ready K` — Docs/Design/Terrain 9.7.7절). 다 그려졌다는 것은
+    // 컴포넌트가 기다리는 에셋이 없고, 그 뒤에 넘긴 프레임에서 렌더러가 머티리얼을 기다리지 않고
+    // 화면에 보이는 지형을 그렸다는 뜻이다. levelPath·capturePath·창·frames가 있어야 하고 다른
+    // 캡처 프레임 인자와 같이 쓰지 않는다(Main이 확인한다). frames는 상한이다. 그 전에 다 그려지지
+    // 않거나 capture 전에 끝나면 실행 실패(1)다.
+    rocks::uint64 captureAfterTerrainReady = 0;
     // 0이 아니면 장면 내용이 처음 다 준비된 프레임 R의 이 수만큼 뒤(R + K)에 capture하고 R + K +
     // 1에서 끝낸다(`--capture-after-scene-ready K` — Docs/Design/Renderer 29.9절). 준비될 때까지
     // World를 멈추고, 카메라 경로와 view의 프레임 번호를 R부터 세므로 읽는 데 걸린 시간이 화면을
@@ -195,6 +252,27 @@ struct EngineHostOptions {
 // 설치 전 설정 오류는 비상 경로(stderr)로만 나간다. 성공 0, 실패 1, 설정 오류 2다.
 int RunEngineHost(rocks::launch::ApplicationContext& context,
                   const EngineHostOptions& options) noexcept;
+
+// 엔진 층 파일, configPath, `--set`까지 읽어 settings의 시작을 끝낸다(RunEngineHost 1–5단계). 엔진
+// 없이 World를 여는 실행도 이것으로 게임과 같은 설정을 읽는다. engineDirectory는 엔진 폴더 경로를
+// 받을 칸이고 찾지 못하면 빈다(Warning을 남기고 코드 기본값으로 돈다).
+//
+// 성공 0, 문맥을 만들지 못하면 1, 설정 파일이나 인자를 쓸 수 없으면 2다. 까닭은 HostSettings가
+// 기록했다.
+//
+// 사용 예:
+//   HostSettings settings(allocator);
+//   char engineDirectory[SandboxEngineDirectoryBytes] = {};
+//   if (const int failed = StartSandboxSettings(settings, context.Modules(), options,
+//                                               engineDirectory); failed != 0) {
+//       return failed;
+//   }
+int StartSandboxSettings(rocks::HostSettings& settings, rocks::ModuleLoader& modules,
+                         const EngineHostOptions& options,
+                         rocks::Span<char> engineDirectory) noexcept;
+
+// StartSandboxSettings에 넘길 엔진 폴더 경로 칸의 크기다.
+inline constexpr rocks::usize SandboxEngineDirectoryBytes = 4096;
 
 // --self-test의 한 단계다. 이 실행 파일을 `--engine --frames 3`으로 다시 띄워 종료 코드 0과
 // stderr의 엔진 시작·Run 종료·종료 줄을 확인하고, 설정 파일(Sync·파일 기록)로 다시 띄워 로그 파일에

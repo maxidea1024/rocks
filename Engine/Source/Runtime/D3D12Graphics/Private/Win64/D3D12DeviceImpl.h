@@ -10,6 +10,7 @@
 #include <Graphics/FenceTimeline.h>
 #include <Graphics/GpuPageAllocator.h>
 #include <Graphics/GraphicsLog.h>
+#include <Graphics/SamplerTableCache.h>
 #include <Graphics/SplitTransitionTracker.h>
 #include <Graphics/SubresourceStates.h>
 #include <Graphics/StagingPool.h>
@@ -1095,7 +1096,7 @@ private:
     // 파이프라인이 읽는 상수 버퍼가 모두 묶였는지다(ConstantBuffersSatisfied).
     bool ConstantsBound(const PipelineRecord& pipeline) const noexcept;
     // table 하나를 원본 목록(SRV·UAV는 srvs_ 칸, Sampler는 samplers_ 칸)으로 채운다. 바로 앞 같은
-    // 목록이면 그 구간을 다시 쓴다.
+    // 목록이면 그 구간을 다시 쓴다. Sampler는 이 기록이 복사한 모든 목록에서 찾는다.
     bool CopyTable(uint32 cacheStage, uint32 cacheKind, const uint32* sources, uint32 count,
                    D3D12_GPU_DESCRIPTOR_HANDLE& gpu) noexcept;
     // shader-visible sampler ring에서 count칸을 잡는다.
@@ -1116,6 +1117,7 @@ private:
 
     // 묶인 정점 버퍼 하나를 지금 파이프라인의 stride로 IA에 건다.
     void ApplyVertexBuffer(uint32 stream) noexcept;
+    void ReportSlowPresent(const SwapChainRecord& record, uint64 elapsed) noexcept;
 
     // 묶인 파이프라인이 선언한 stream에 모두 유효한 버퍼가 있는지다.
     bool StreamsBound() const noexcept;
@@ -1378,9 +1380,12 @@ private:
     Result<PreparedBottomLevel> PrepareBottomLevel(const BottomLevelBuild& build) noexcept;
     // 지금 기록의 list를 가속 구조 명령을 받는 형으로 얻는다.
     Result<ComRef<ID3D12GraphicsCommandList4>> BuildList() noexcept;
-    // 앞서 기록한 빌드의 쓰기를 뒤의 빌드·추적이 보게 한다. 그런 빌드가 없으면 아무것도 하지
-    // 않는다.
-    void SyncAccelerationStructures() noexcept;
+    // 뒤의 추적이 앞서 기록한 빌드의 쓰기를 보게 한다. 그런 빌드가 없으면 아무것도 하지 않는다.
+    void SyncAccelerationStructuresForTrace() noexcept;
+    // 뒤의 빌드가 앞서 기록한 빌드의 쓰기를 보고, 앞서 기록한 추적이 읽는 저장소를 그 전에 덮지
+    // 않게 한다. 둘 다 없으면 아무것도 하지 않는다.
+    void SyncAccelerationStructuresForBuild() noexcept;
+    void AwaitAccelerationStructures() noexcept;
 
     // 버퍼 전이다. 기록 중 추적 상태(RequireBufferState)로 COMMON 암묵 승격·읽기 누적·barrier를
     // 고르고, UAV → UAV는 UAV barrier다(GX5).
@@ -1445,6 +1450,8 @@ private:
     Array<BuildMemoryRange> buildRanges_;
     // 마지막 barrier 뒤에 빌드를 기록했다. 기록이 바뀌어도 남긴다(barrier 하나가 더 나갈 뿐이다).
     bool buildsUnsynced_ = false;
+    // 마지막 barrier 뒤에 가속 구조를 읽는 그리기나 dispatch를 기록했다.
+    bool tracesUnsynced_ = false;
     ComRef<ID3D12CommandQueue> queue_;
     // graphics 프레임 기록 list다. list_는 지금 기록의 list(graphics 또는 compute)를 가리킨다.
     ComRef<ID3D12GraphicsCommandList> graphicsList_;
@@ -1469,6 +1476,8 @@ private:
     bool presentOnEnd_ = false;
     // EndFrame이 낸 present 수다(PresentCount).
     uint64 presents_ = 0;
+    // 오래 막힌 present 수다(ReportSlowPresent).
+    uint64 slowPresents_ = 0;
     TextureHandle white_;
     SlotHandle boundPipeline_;
     BoundVertexBuffer boundVertex_[MaxVertexStreams];
@@ -1589,6 +1598,8 @@ private:
         D3D12_GPU_DESCRIPTOR_HANDLE gpu = {};
     };
     TableCache tableCache_[ConstantBufferStageCount][TableKindCount] = {};
+    // 지금 기록이 이미 복사한 Sampler table이다(값은 GPU handle, 기록마다 비운다).
+    SamplerTableCache samplerTables_;
     // 단계마다 바로 앞에 만든 넘친 CBV table(range 첫 slot·칸 수·주소 목록)과 그 구간이다.
     struct CbvTableCache {
         bool valid = false;

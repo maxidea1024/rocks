@@ -8,10 +8,10 @@
 
 namespace rocks {
 
-// edit layer 조작을 메뉴 규칙으로 거부한 까닭이다(Docs/Design/Terrain 5.5절 TN2d2 세부 "거부" 표 —
-// UE FLandscapeEditLayerCustomizationCommon·FLandscapeEditorCustomNodeBuilder_Layers의 Can* 검사).
-// 질의 함수(CanDeleteTerrainEditLayer 등)가 돌려주고, 조작 함수는 None이 아니면 InvalidArgument와
-// Warning 하나(이유 글)로 끝낸다. UI는 이 값으로 Loc 이유 글을 고른다(TN6).
+// edit layer 조작을 메뉴 규칙으로 거부한 까닭이다(Docs/Design/Terrain 5.5절 TN2d2 세부 "거부"
+// 테이블 — UE FLandscapeEditLayerCustomizationCommon·FLandscapeEditorCustomNodeBuilder_Layers의
+// Can* 검사). 질의 함수(CanDeleteTerrainEditLayer 등)가 돌려주고, 조작 함수는 None이 아니면
+// InvalidArgument와 Warning 하나(이유 글)로 끝낸다. UI는 이 값으로 Loc 이유 글을 고른다(TN6).
 //
 // 사용 예:
 //   auto refusal = CanDeleteTerrainEditLayer(world, terrain, layerGuid);
@@ -27,10 +27,10 @@ enum class TerrainEditLayerRefusal : uint8 {
     SingleLayerKindExists,
     // 남은 layer가 하나뿐이다(Delete).
     LastLayer,
-    // 대상 layer가 잠겼다(Delete·Reorder·Rename·보이기·alpha·Clear), Collapse All은 잠긴 layer가
-    // 있다.
+    // 대상 layer가 잠겼다(Delete·Reorder·Rename·보이기·alpha·Clear, 붓 도구), Collapse All은 잠긴
+    // layer가 있다.
     Locked,
-    // 같은 이름(대소문자 무시)의 layer가 있다 — 자기 자신도 센다(Rename).
+    // 같은 이름(대소문자 무시)의 다른 layer가 있다(Rename).
     NameExists,
     // 그 대상 종류에 alpha가 없는 layer다(alpha).
     AlphaUnsupported,
@@ -46,11 +46,11 @@ enum class TerrainEditLayerRefusal : uint8 {
     TopLocked,
     // 받는 layer가 잠겼다(Collapse).
     BottomLocked,
-    // 대상 layer가 숨겨졌다(Clear — UE CanEditLayer).
+    // 대상 layer가 숨겨졌다(Clear와 붓 도구 — UE CanEditLayer).
     Hidden,
-    // spline layer다 — spline 도구만 쓴다(Clear).
+    // spline layer다 — spline 도구만 쓴다(Clear와 붓 도구).
     ReservedForSplines,
-    // 종류가 편집 도구를 지원하지 않는다(SupportsEditingTools 거짓 — Clear).
+    // 종류가 편집 도구를 지원하지 않는다(SupportsEditingTools 거짓 — Clear와 붓 도구).
     EditingUnsupported,
     // 칠 layer info가 없다(칠 layer 하나 Clear — UE CanEditTargetLayer).
     NoLayerInfo,

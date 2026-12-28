@@ -521,6 +521,10 @@ Result<void> Application::SetCursorService(SharedPtr<CursorService> service) noe
     return Result<void>::Success();
 }
 
+SharedPtr<CursorService> Application::GetCursorService() const noexcept {
+    return host_ ? host_->Cursor() : SharedPtr<CursorService>{};
+}
+
 Result<void> Application::SetScreenColorService(SharedPtr<ScreenColorService> service) noexcept {
     UiHostServices* host = EnsureHostServices();
     if (!host) {
@@ -648,8 +652,19 @@ bool Application::ProcessTextInput(uint32 record) noexcept {
     ReleaseInactiveTargets();
     // 처리 중 서비스가 바뀌어도 이 호출 동안 살아 있게 쥔다.
     const SharedPtr<TextInputService> service = host_->TextInput();
-    service->Process(record);
+    ProcessTextInputHoldingFocus(*service, record, 0);
     return true;
+}
+
+void Application::ProcessTextInputHoldingFocus(TextInputService& service, uint32 record,
+                                               usize index) noexcept {
+    if (index < focus_.Size()) {
+        const SharedPtr<Element> held = focus_[index].target.Lock();
+        ProcessTextInputHoldingFocus(service, record, index + 1);
+        return;
+    }
+
+    service.Process(record);
 }
 
 void Application::ApplyHostServices() noexcept {
@@ -1806,6 +1821,7 @@ void Application::CancelAllPointers() noexcept {
         ReleaseCapture(captures_[0].source, captures_[0].userId, captures_[0].pointerId);
     }
 
+    ReleaseTouchHover();
     cancelling_ = false;
     DrainDeferredReleases();
 }
@@ -1824,6 +1840,11 @@ void Application::CancelPointers(PointerSource source) noexcept {
         } else {
             ++index;
         }
+    }
+
+    // 끊긴 손가락은 hover도 없다. 커서는 자리에 남으므로 그대로 둔다(20.14절).
+    if (source == PointerSource::Touch) {
+        ReleaseTouchHover();
     }
 
     cancelling_ = false;
@@ -1985,6 +2006,17 @@ Result<bool> Application::RoutePointerImpl(const PointerEvent& routed,
         return Result<bool>::Failure(ErrorCode::Busy);
     }
 
+    // 손가락이 떨어지면 그 hover도 끝난다(20.18절). 처리기를 부른 뒤에 알리고, 전처리기가
+    // 삼켰거나 오류로 끝난 사건도 같다.
+    const bool touchEnds =
+        event.source == PointerSource::Touch &&
+        (event.type == PointerEventType::Up || event.type == PointerEventType::Cancel);
+    ROCKS_ON_SCOPE_EXIT {
+        if (touchEnds) {
+            ClearHover(event.source, event.userId, event.pointerId);
+        }
+    };
+
     // 입력 전처리기가 먼저 본다(44.2절 — 소비하면 아무 상태도 바꾸지 않는다). 합성 이동은
     // 전처리기를 거치지 않는다(UE ProcessMouseMoveEvent 6399행, 20.14절). 실제 사건은 먼저 "다시
     // 구함"으로 기억하고 hover를 구한 직후 판을 적는다. 삼킨 사건이나 경로로 보내기 전에 끝난
@@ -2069,9 +2101,14 @@ Result<bool> Application::RoutePointerImpl(const PointerEvent& routed,
         ReleaseCapture(event.source, event.userId, event.pointerId);
     }
 
+    // 닿은 손가락의 hover는 이동에서만 여기서 구한다. 누름은 처리기 뒤에 들어오고, 뗌은 처리기 뒤에
+    // 나간다(20.18절).
+    const bool updatesHover =
+        event.source == PointerSource::Mouse ||
+        (event.source == PointerSource::Touch && event.type == PointerEventType::Move);
     SharedPtr<Element> recorded;
     Element* hit = nullptr;
-    if (!captured || event.source == PointerSource::Mouse) {
+    if (!captured || updatesHover) {
         if (hitGrid_.HasSnapshot()) {
             recorded = hitGrid_.Find(event.position, *root);
             hit = recorded.Get();
@@ -2084,26 +2121,31 @@ Result<bool> Application::RoutePointerImpl(const PointerEvent& routed,
     // 끄는 동안 잠갔으면 hover·툴팁을 멈춘다(커서가 보이지 않는다 — 23.5절). 끌어 놓기 중인
     // 사용자도 멈춘다(29.3절 — 끝나면 다시 구한다).
     const bool dragging = IsDragging(event.userId);
-    if (event.source == PointerSource::Mouse && !cursorLocked && !dragging) {
+    if (updatesHover && !cursorLocked && !dragging) {
         const uint64 previousHoverVersion = hoverVersion_;
         // capture 중에는 captor 경로(captor와 조상)에 든 요소만 들어옴·나감을 받는다(UE
         // RoutePointerMoveEvent 5800–5832행). 두 경로 모두 루트에서 이어지므로 겹치는 부분은 맞은
-        // 요소와 captor의 가장 깊은 공통 조상까지다.
+        // 요소와 captor의 가장 깊은 공통 조상까지다. 목록처럼 터치 팬을 기다리려고 자손 대신 잡은
+        // capture는 UE에 없다. 팬이 시작될 때까지 captor 안에서는 맞은 요소를 그대로 쓴다(20.18절).
         Element* hovered = hit;
-        if (captured) {
+        const bool waitsForPan = allowTouchPan && event.source == PointerSource::Touch;
+        if (captured && !(waitsForPan && hovered && hovered->IsWithin(*captured))) {
             while (hovered && !captured->IsWithin(*hovered)) {
                 hovered = hovered->Parent();
             }
         }
 
-        auto updated = UpdateHover(
-            event.userId, event.type == PointerEventType::Cancel ? nullptr : hovered, root);
+        auto updated =
+            UpdateHover(event.source, event.userId, event.pointerId,
+                        event.type == PointerEventType::Cancel ? nullptr : hovered, root);
         if (!updated) {
             return Result<bool>::Failure(updated.Error());
         }
 
         // 이 자리의 hover를 지금 판으로 구했다(들어옴·나감 통지의 다시 그리기까지 든다).
-        ResolvePointer(event.userId);
+        if (event.source == PointerSource::Mouse) {
+            ResolvePointer(event.userId);
+        }
 
         if (!root_ || (scope ? !IsFocusablePath(scope.Get()) : root != root_)) {
             return Result<bool>::Success(false);
@@ -2207,6 +2249,10 @@ Result<bool> Application::RoutePointerImpl(const PointerEvent& routed,
 
     if (captured && captured->IsInputPathActive(*root, true)) {
         hit = captured.Get();
+    } else if (captured && event.source != PointerSource::Mouse) {
+        // 잡힌 손가락 아래 요소는 hover만 정한다. 잡은 요소가 입력을 못 받으면 아무 데도 가지
+        // 않는다.
+        hit = nullptr;
     }
 
     if (hit == nullptr) {
@@ -2250,9 +2296,8 @@ Result<bool> Application::RoutePointerImpl(const PointerEvent& routed,
 
             // 잡은 순간 captor 경로 밖 hover 요소가 나간다(UE ProcessReply 3497–3535행). 끌어 놓기
             // 중이거나 잠근 capture면 hover를 멈춰 두었다(29.3절, 23.5절).
-            if (event.source == PointerSource::Mouse && !cursorLocked &&
-                !IsDragging(event.userId)) {
-                auto narrowed = NarrowHoverToCaptor(event.userId, *target, root);
+            if (!cursorLocked && !IsDragging(event.userId)) {
+                auto narrowed = NarrowHoverToCaptor(event, *target, root);
                 if (!narrowed) {
                     return narrowed;
                 }
@@ -2310,6 +2355,7 @@ Result<bool> Application::RoutePointerImpl(const PointerEvent& routed,
         }
     }
 
+    bool previewHandled = false;
     if (event.type == PointerEventType::Down) {
         for (usize i = captured ? 1 : path.Size(); i > 0; --i) {
             const PointerReply reply = path[i - 1]->OnPreviewPointerDown(event);
@@ -2320,6 +2366,7 @@ Result<bool> Application::RoutePointerImpl(const PointerEvent& routed,
 
             if (reply.handled) {
                 handled = true;
+                previewHandled = true;
                 break;
             }
         }
@@ -2342,6 +2389,16 @@ Result<bool> Application::RoutePointerImpl(const PointerEvent& routed,
             if (captured && event.type != PointerEventType::Wheel) {
                 break;
             }
+        }
+    }
+
+    // 손가락의 누름은 처리기 다음에 들어온다(UE SlateApplication.cpp 5466–5481행 — 20.18절).
+    // 들어옴이 메뉴를 바꾸는 요소가 있어 순서가 뒤집히면 같은 누름이 방금 연 메뉴를 닫는다.
+    if (event.source == PointerSource::Touch && event.type == PointerEventType::Down &&
+        !previewHandled && !IsDragging(event.userId)) {
+        auto entered = EnterTouchHover(event, path.View(), root);
+        if (!entered) {
+            return Result<bool>::Failure(entered.Error());
         }
     }
 
@@ -2747,12 +2804,14 @@ void Application::DrainDeferredReleases() noexcept {
     }
 }
 
-void Application::ReleasePointerCaptures(const Element& target) noexcept {
+void Application::ReleasePointerCaptures(const Element& target,
+                                         Optional<PointerSource> source) noexcept {
     // 푸는 동안 capture 목록이 바뀌므로 하나씩 찾아 푼다.
     for (;;) {
         bool found = false;
         for (usize i = 0; i < captures_.Size(); ++i) {
-            if (captures_[i].target.Lock().Get() == &target) {
+            if (captures_[i].target.Lock().Get() == &target &&
+                (!source || captures_[i].source == source.Value())) {
                 const Capture& capture = captures_[i];
                 ReleaseCapture(capture.source, capture.userId, capture.pointerId);
                 found = true;
@@ -2764,6 +2823,42 @@ void Application::ReleasePointerCaptures(const Element& target) noexcept {
             return;
         }
     }
+}
+
+Result<void> Application::CapturePointer(Element& target, Vec2 at, bool lockCursor,
+                                         uint32 userId) noexcept {
+    if (cancelling_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    const SharedPtr<Element> owned =
+        root_.Get() == &target
+            ? root_
+            : (target.Parent() ? target.Parent()->FindChild(&target) : SharedPtr<Element>{});
+    if (!owned || !root_ || !target.IsWithin(*root_)) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (!IsFocusablePath(&target)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 응답이 잡은 것과 같은 꼴이다. 누른 단추는 모르므로 왼쪽으로 둔다.
+    PointerEvent event{PointerEventType::Move, at};
+    event.userId = userId;
+    if (auto stored = SetCapture(event, owned, false); !stored) {
+        return stored;
+    }
+
+    // 잡은 순간 밖의 요소가 hover를 잃는다. 잠그면 hover가 멈추므로 잠그기 전에 줄인다.
+    auto narrowed =
+        IsDragging(userId) ? Result<void>::Success() : NarrowHoverToCaptor(event, *owned, root_);
+    // hover 알림이 capture를 풀었으면 잠글 것이 없다(LockCaptureCursor가 그냥 돌아온다).
+    if (lockCursor) {
+        LockCaptureCursor(event, owned);
+    }
+
+    return narrowed;
 }
 
 void Application::ReleaseCapture(PointerSource source, uint32 userId, uint32 pointerId) noexcept {

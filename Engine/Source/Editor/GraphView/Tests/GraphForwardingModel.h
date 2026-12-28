@@ -46,6 +46,10 @@ public:
         ++executes;
         lastTitle.Clear();
         (void)lastTitle.TryAppend(title.SourcePattern());
+        if (readOnly) {
+            return RejectedResult(CommandIssue::ReadOnly);
+        }
+
         if (refuseExecutes) {
             return RejectedResult(CommandIssue::NotPermitted);
         }

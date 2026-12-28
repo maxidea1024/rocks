@@ -304,6 +304,8 @@ constexpr char PlumeRibbonVertexInputSource[] =
 constexpr char PlumeMeshVertexInputSource[] =
     "/Engine/Private/VertexInput/PlumeMeshVertexInput.rsh";
 constexpr char PolyteVertexInputSource[] = "/Engine/Private/VertexInput/PolyteVertexInput.rsh";
+constexpr char SplineMeshVertexInputSource[] =
+    "/Engine/Private/VertexInput/SplineMeshVertexInput.rsh";
 constexpr char VolumetricFogSource[] = "/Engine/Private/Fog/VolumetricFog.rsf";
 constexpr char SimpleElementSource[] = "/Engine/Private/Utility/SimpleElement.rsf";
 constexpr char SimpleElementCompositeSource[] =
@@ -329,18 +331,25 @@ bool ReadTraits(Span<const uint8> bytes, material::MaterialShaderTraitsFixed& tr
 }
 
 // 메시 정점 입력(StaticMesh·SkinnedMesh — 38.5a절 RS12a, SkinnedMeshMorph — 38.5c절 RS12c,
-// SkinnedMeshCloth — 38.5e절 RS12e)인가다.
+// SkinnedMeshCloth — 38.5e절 RS12e, SplineMesh — 56.5절)인가다.
 bool IsMeshVertexInput(shader::VertexInputTypeId vertexInputType) noexcept {
     return vertexInputType == StaticMeshVertexInputName.hash ||
            vertexInputType == SkinnedMeshVertexInputName.hash ||
            vertexInputType == SkinnedMeshMorphVertexInputName.hash ||
-           vertexInputType == SkinnedMeshClothVertexInputName.hash;
+           vertexInputType == SkinnedMeshClothVertexInputName.hash ||
+           vertexInputType == SplineMeshVertexInputName.hash;
 }
 
-// 그리는 정점 입력(메시 넷과 지형 — 45.2.8절 TNR1b2)인가다. 머티리얼 pass와 위치 전용 depth·그림자·
-// Wireframe이 받는다. velocity는 메시 넷만이다(지형은 velocity pass에 없다 — 45.2.6절).
+// 그리는 정점 입력(메시 다섯과 지형 — 45.2.8절 TNR1b2)인가다. 머티리얼 pass와 위치 전용
+// depth, 그림자, Wireframe이 받는다. velocity는 메시 다섯만이다(지형은 velocity pass에 없다
+// — 45.2.6절).
 bool IsDrawnVertexInput(shader::VertexInputTypeId vertexInputType) noexcept {
     return IsMeshVertexInput(vertexInputType) || vertexInputType == TerrainVertexInputName.hash;
+}
+
+// 재질 voxel화를 하는 정점 입력인가다. 스플라인 메시는 VCT 장면에 넣지 않는다(56.7절).
+bool IsVoxelizedVertexInput(shader::VertexInputTypeId vertexInputType) noexcept {
+    return IsDrawnVertexInput(vertexInputType) && vertexInputType != SplineMeshVertexInputName.hash;
 }
 
 // 입자 정점 입력(53.13절 FU13 — PlumeSprite·PlumeRibbon·PlumeMesh)인가다. 정점이 view마다 달라
@@ -351,7 +360,7 @@ bool IsParticleVertexInput(shader::VertexInputTypeId vertexInputType) noexcept {
            vertexInputType == PlumeMeshVertexInputName.hash;
 }
 
-// 머티리얼 pass의 정점 입력(그리는 정점 입력 다섯, 입자, Polyte)인가다. Polyte가 어느 pass를
+// 머티리얼 pass의 정점 입력(그리는 정점 입력 여섯, 입자, Polyte)인가다. Polyte가 어느 pass를
 // 갖는지는 그 정점 입력의 거르기가 정한다.
 bool IsMaterialPassVertexInput(shader::VertexInputTypeId vertexInputType) noexcept {
     return IsDrawnVertexInput(vertexInputType) || IsParticleVertexInput(vertexInputType) ||
@@ -457,7 +466,8 @@ bool MeshVertexInputOnly(shader::VertexInputTypeId vertexInputType, uint32,
     return IsMeshVertexInput(vertexInputType);
 }
 
-// 엔진 메시 타입의 거르기: 그리는 정점 입력(메시 넷과 Terrain — 위치 전용 depth·그림자·Wireframe).
+// 엔진 메시 타입의 거르기: 그리는 정점 입력(메시 다섯과 Terrain — 위치 전용
+// depth·그림자·Wireframe).
 bool DrawnVertexInputOnly(shader::VertexInputTypeId vertexInputType, uint32,
                           const shader::ShaderFormatFacts&) noexcept {
     return IsDrawnVertexInput(vertexInputType);
@@ -695,7 +705,7 @@ constexpr shader::ShaderTypeDesc LayeredGBufferPixelDesc = MakeLayeredGBufferPas
 constexpr shader::ShaderTypeDesc DepthPositionOnlyVertexDesc =
     MakeEngineMeshPass(DepthPositionOnlyVertexType, PositionOnlyDepthSource,
                        "DepthPositionOnlyVertex", shader::ShaderStageVertex);
-// velocity는 메시 넷만이다(지형은 velocity pass에 없다 — 45.2.6절).
+// velocity는 메시 다섯만이다(지형은 velocity pass에 없다 — 45.2.6절).
 constexpr shader::ShaderTypeDesc MakeVelocityPass(shader::ShaderTypeName name, StringView entry,
                                                   uint32 stage) noexcept {
     shader::ShaderTypeDesc desc = MakeEngineMeshPass(name, VelocitySource, entry, stage);
@@ -793,6 +803,21 @@ constexpr shader::ShaderTypeDesc EditorSelectionMaterialPixelDesc = MakeMaterial
     EditorSelectionMaterialPixelType, HitProxyMaterialSource, "EditorSelectionMaterialPixel",
     shader::ShaderStagePixel, &MaterialPassShouldCompile<&HitProxyMaterialNeeded>, 0);
 
+// 지형 grass map(55.7절)이다. 엔진 기본 머티리얼에는 GrassWeight 출력이 없다.
+constexpr shader::ShaderTypeDesc MakeTerrainGrassPass(shader::ShaderTypeName name,
+                                                      uint32 stage) noexcept {
+    shader::ShaderTypeDesc desc =
+        MakeMaterialPass(name, "/Engine/Private/BasePass/TerrainGrassPass.rsf", name.name, stage,
+                         &MaterialPassShouldCompile<&TerrainGrassMaterialNeeded>, 0);
+    desc.flags |= shader::ShaderTypeDomainSpecific;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc TerrainGrassVertexDesc =
+    MakeTerrainGrassPass(TerrainGrassVertexType, shader::ShaderStageVertex);
+constexpr shader::ShaderTypeDesc TerrainGrassPixelDesc =
+    MakeTerrainGrassPass(TerrainGrassPixelType, shader::ShaderStagePixel);
+
 // 그림자 depth 타입(26.6절 RS3b): 메시 pass 파라미터 넷 + ShadowDepth다.
 constexpr shader::ShaderParameterLayout ShadowPassLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
@@ -831,11 +856,11 @@ constexpr shader::ShaderParameterLayout VoxelMaterialPassLayouts[] = {
     shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
     shader::ShaderParameterLayoutOf<VoxelMaterialConstants>()};
 
-// 입자는 재질 voxel화에 넣지 않는다(53.13절).
+// 입자(53.13절)와 스플라인 메시(56.7절)는 재질 voxel화에 넣지 않는다.
 bool VoxelMaterialShouldCompile(Span<const uint8> traitsBytes,
                                 shader::VertexInputTypeId vertexInputType, uint32 permutationId,
                                 const shader::ShaderFormatFacts& format) noexcept {
-    return IsDrawnVertexInput(vertexInputType) &&
+    return IsVoxelizedVertexInput(vertexInputType) &&
            MaterialPassShouldCompile<&OpaquePassNeeded>(traitsBytes, vertexInputType, permutationId,
                                                         format);
 }
@@ -869,7 +894,7 @@ constexpr bool IsRayDeformVertexInput(uint64 vertexInputType) noexcept {
 }
 
 // 광선 추적 장면의 움직이는 정점(Docs/Design/RayScene 4.7절)의 거르기다. WPO가 없는 머티리얼의
-// 섹션은 엔진 기본 머티리얼의 셰이더로 skin이나 지형 높이만 계산한다. 메시 정점 입력 넷과
+// 섹션은 엔진 기본 머티리얼의 셰이더로 skin, 곡선, 지형 높이만 계산한다. 메시 정점 입력 다섯과
 // 지형이다.
 bool RayVertexDeformShouldCompile(Span<const uint8> traitsBytes,
                                   shader::VertexInputTypeId vertexInputType, uint32 permutationId,
@@ -1390,17 +1415,21 @@ constexpr shader::ShaderParameterLayout VoxelAmbientOcclusionLayouts[] = {
     shader::ShaderParameterLayoutOf<VoxelAmbientOcclusionConstants>(),
     shader::ShaderParameterLayoutOf<VoxelAmbientOcclusionParameters>()};
 
-constexpr shader::ShaderTypeDesc MakeVoxelAmbientOcclusionCompute() noexcept {
+constexpr shader::ShaderTypeDesc MakeVoxelAmbientOcclusionCompute(shader::ShaderTypeName name,
+                                                                  StringView entry) noexcept {
     shader::ShaderTypeDesc desc =
-        shader::MakeShaderTypeDesc(VoxelAmbientOcclusionComputeType, VoxelAmbientOcclusionSource,
-                                   "VoxelAmbientOcclusionCompute", shader::ShaderStageCompute,
-                                   shader::ShaderTypeOwner::Engine);
+        shader::MakeShaderTypeDesc(name, VoxelAmbientOcclusionSource, entry,
+                                   shader::ShaderStageCompute, shader::ShaderTypeOwner::Engine);
     desc.parameterLayouts = VoxelAmbientOcclusionLayouts;
     return desc;
 }
 
 constexpr shader::ShaderTypeDesc VoxelAmbientOcclusionComputeDesc =
-    MakeVoxelAmbientOcclusionCompute();
+    MakeVoxelAmbientOcclusionCompute(VoxelAmbientOcclusionComputeType,
+                                     "VoxelAmbientOcclusionCompute");
+constexpr shader::ShaderTypeDesc VoxelAmbientOcclusionUpsampleComputeDesc =
+    MakeVoxelAmbientOcclusionCompute(VoxelAmbientOcclusionUpsampleComputeType,
+                                     "VoxelAmbientOcclusionUpsampleCompute");
 
 // 재질 모으기 CS(36.4b절 VC4a — 퍼뮤테이션 없음, 모든 형식)다.
 constexpr shader::ShaderParameterLayout VoxelGatherMaterialLayouts[] = {
@@ -1701,7 +1730,7 @@ constexpr shader::ShaderTypeDesc MakeHeightFogPixel() noexcept {
 
 constexpr shader::ShaderTypeDesc HeightFogPixelDesc = MakeHeightFogPixel();
 
-// 광선 축 PS 다섯이다(40.5g절 LS1b — 정점 입력 축 없음, 두 렌더 경로, 퍼뮤테이션 없음).
+// 광선 축 PS 여섯이다(40.5g절 LS1b — 정점 입력 축 없음, 두 렌더 경로, 퍼뮤테이션 없음).
 constexpr shader::ShaderParameterLayout LightShaftLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
     shader::ShaderParameterLayoutOf<LightShaftConstants>(),
@@ -1719,6 +1748,8 @@ constexpr shader::ShaderTypeDesc LightShaftDownsampleOcclusionPixelDesc = MakeLi
     LightShaftDownsampleOcclusionPixelType, "LightShaftDownsampleOcclusionPixel");
 constexpr shader::ShaderTypeDesc LightShaftDownsampleBloomPixelDesc =
     MakeLightShaftPixel(LightShaftDownsampleBloomPixelType, "LightShaftDownsampleBloomPixel");
+constexpr shader::ShaderTypeDesc LightShaftPrefilterPixelDesc =
+    MakeLightShaftPixel(LightShaftPrefilterPixelType, "LightShaftPrefilterPixel");
 constexpr shader::ShaderTypeDesc LightShaftBlurPixelDesc =
     MakeLightShaftPixel(LightShaftBlurPixelType, "LightShaftBlurPixel");
 constexpr shader::ShaderTypeDesc LightShaftFinishOcclusionPixelDesc =
@@ -3737,6 +3768,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &HitProxyMaterialVertexDesc,
     &HitProxyMaterialPixelDesc,
     &EditorSelectionMaterialPixelDesc,
+    &TerrainGrassVertexDesc,
+    &TerrainGrassPixelDesc,
     &HzbBuildComputeDesc,
     &LightGridCountComputeDesc,
     &LightGridScanGroupComputeDesc,
@@ -3754,6 +3787,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &VoxelizeOpacityComputeDesc,
     &VoxelizeTerrainOpacityComputeDesc,
     &VoxelAmbientOcclusionComputeDesc,
+    &VoxelAmbientOcclusionUpsampleComputeDesc,
     &VoxelGatherMaterialComputeDesc,
     &VoxelInjectLightComputeDesc,
     &VoxelBounceComputeDesc,
@@ -3786,6 +3820,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &HeightFogPixelDesc,
     &LightShaftDownsampleOcclusionPixelDesc,
     &LightShaftDownsampleBloomPixelDesc,
+    &LightShaftPrefilterPixelDesc,
     &LightShaftBlurPixelDesc,
     &LightShaftFinishOcclusionPixelDesc,
     &LightShaftApplyPixelDesc,
@@ -4241,9 +4276,9 @@ bool IsPolyteOnlyMaterialType(const shader::ShaderTypeDesc& type) noexcept {
 
 // 정점 입력마다 없는 머티리얼 pass다. 머티리얼과 상관없는 사실이라 여기서 거른다(쿠킹의 완결 검사
 // DefaultMaterialComplete가 이 거르기를 읽는다). 지형은 움직이지 않아 velocity가 없고(45.2.6절),
-// 입자는 재질 voxel화에 넣지 않으며(53.13절), Radia 카드는 정적 메시에만 있다(37.5g절 3.1).
-// Polyte 전용 pass는 다른 정점 입력에 없고, sprite 입자 voxel화(53.13d절)는 PlumeSprite만이며,
-// OpenGL에는 Radia가 없다.
+// 입자와 스플라인 메시는 재질 voxel화에 넣지 않으며(53.13·56.7절), Radia 카드는 정적 메시에만
+// 있다(37.5g절 3.1). grass map(55.7절)은 지형만 그리고, Polyte 전용 pass는 다른 정점 입력에 없고,
+// sprite 입자 voxel화(53.13d절)는 PlumeSprite만이며, OpenGL에는 Radia가 없다.
 template <uint64 Input>
 bool MaterialVertexInputShouldCompile(const shader::ShaderTypeDesc& type, uint32,
                                       const shader::ShaderFormatFacts& format) noexcept {
@@ -4256,6 +4291,11 @@ bool MaterialVertexInputShouldCompile(const shader::ShaderTypeDesc& type, uint32
         return Input == PlumeSpriteVertexInputName.hash;
     }
 
+    if (type.nameHash == TerrainGrassVertexType.hash ||
+        type.nameHash == TerrainGrassPixelType.hash) {
+        return Input == TerrainVertexInputName.hash;
+    }
+
     const bool radia = format.backend != shader::ShaderBackend::OpenGL;
     if (type.nameHash == VelocityMaterialVertexType.hash ||
         type.nameHash == VelocityMaterialPixelType.hash) {
@@ -4264,7 +4304,7 @@ bool MaterialVertexInputShouldCompile(const shader::ShaderTypeDesc& type, uint32
 
     if (type.nameHash == VoxelMaterialVertexType.hash ||
         type.nameHash == VoxelMaterialPixelType.hash) {
-        return IsDrawnVertexInput(Input);
+        return IsVoxelizedVertexInput(Input);
     }
 
     if (type.nameHash == RadiaCardCaptureVertexType.hash ||
@@ -4335,7 +4375,10 @@ constexpr shader::ShaderVertexInputType VertexInputs[] = {
         &MaterialVertexInputShouldCompile<PlumeMeshVertexInputName.hash>),
     shader::MakeMaterialVertexInputType(PolyteVertexInputName, PolyteVertexInputSource,
                                         shader::ShaderTypeOwner::Engine,
-                                        &PolyteVertexInputShouldCompile)};
+                                        &PolyteVertexInputShouldCompile),
+    shader::MakeMaterialVertexInputType(
+        SplineMeshVertexInputName, SplineMeshVertexInputSource, shader::ShaderTypeOwner::Engine,
+        &MaterialVertexInputShouldCompile<SplineMeshVertexInputName.hash>)};
 
 } // namespace
 
@@ -4482,6 +4525,11 @@ bool StaticLightingPassNeeded(const material::MaterialShaderTraitsFixed& traits)
            (traits.shadingModels & ~ShadingModelBit(ShadingModel::Unlit)) != 0;
 }
 
+bool HasLightmapPolicy(shader::VertexInputTypeId vertexInputType) noexcept {
+    return vertexInputType == StaticMeshVertexInputName.hash ||
+           vertexInputType == SplineMeshVertexInputName.hash;
+}
+
 bool StaticLightingPassFitsFormat(StaticLightingPass pass,
                                   shader::VertexInputTypeId vertexInputType,
                                   const shader::ShaderFormatFacts& format) noexcept {
@@ -4534,7 +4582,7 @@ bool StaticLightingPolicyNeeded(StaticLightingPass pass, StaticLightingPolicy po
     }
 
     if (policy == StaticLightingPolicy::Lightmap) {
-        return drawn && (vertexInputType == StaticMeshVertexInputName.hash ||
+        return drawn && (HasLightmapPolicy(vertexInputType) ||
                          (vertexInputType == PolyteVertexInputName.hash && drawsVertexInput));
     }
 
@@ -4612,6 +4660,10 @@ bool RayHitSurfaceNeeded(const material::MaterialShaderTraitsFixed& traits) noex
 bool HitProxyMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
     return traits.domain == MaterialDomain::Surface &&
            (traits.usesOpacityMask || traits.twoSided || traits.usesWpo || traits.usesPdo);
+}
+
+bool TerrainGrassMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return traits.domain == MaterialDomain::Surface && traits.usesTerrainGrass;
 }
 
 bool DepthPassPixelNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {

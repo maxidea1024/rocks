@@ -17,6 +17,7 @@
 #include <Platform/Memory.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
+#include <World/ComponentAssetBoundsSource.h>
 #include <World/ComponentValueChecks.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/SceneComponent.generated.h>
@@ -27,6 +28,7 @@
 
 #include "../Physics/ClothEnvironmentGeometryRead.h"
 #include "../Physics/SimpleCollisionElements.h"
+#include "../RenderLodSettings.h"
 #include "MeshSlotBodyMaterial.h"
 #include "MeshSlotRenderMaterial.h"
 
@@ -512,15 +514,52 @@ ShareOrCopyClothEnvironment(const SharedPtr<const ClothEnvironmentGeometry>& sou
 static_assert(MeshComponent::MaxMaterialSlots == static_cast<int32>(StaticMeshMaxMaterialSlots),
               "MeshComponent slot limit must match the static mesh material slot limit");
 
+ComponentBounds StaticMeshComponentBounds(const Box<double>& box, double sphereRadius) noexcept {
+    ComponentBounds bounds;
+    bounds.origin = (box.min + box.max) * 0.5;
+    bounds.boxExtent = (box.max - box.min) * 0.5;
+    bounds.sphereRadius = sphereRadius;
+    return bounds;
+}
+
+namespace {
+
+// 화면 크기로 LOD를 고르는 데 드는 값이다(Docs/Design/EngineRuntime 30.9.3절).
+Result<void> ReadStaticMeshLods(const StaticMesh& mesh, StaticMeshLoadInfo& out) noexcept {
+    const Array<StaticMeshRenderLod>& lods = mesh.renderData.lods;
+    out.renderLodCount = static_cast<uint32>(lods.Size());
+    out.minLod = mesh.minLod.defaultValue;
+    out.hasPolyte = mesh.polyte.IsPresent();
+    if (auto reserved = out.lodScreenSizes.TryReserve(lods.Size()); !reserved) {
+        return reserved;
+    }
+
+    bool found = false;
+    for (usize index = 0; index < lods.Size(); ++index) {
+        // 용량을 앞에서 잡았다.
+        (void)out.lodScreenSizes.TryPushBack(lods[index].screenSize);
+        if (!found) {
+            out.firstLodWithData = static_cast<uint32>(index);
+            found = lods[index].vertexCount > 0;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace
+
 Result<void> ReadStaticMeshLoadInfo(const StaticMesh& mesh, const Package* package,
                                     StaticMeshLoadInfo& out) noexcept {
     out.Reset();
     const MeshBounds bounds = StaticMeshExtendedBounds(mesh);
-    out.bounds.origin = (bounds.box.min + bounds.box.max) * 0.5;
-    out.bounds.boxExtent = (bounds.box.max - bounds.box.min) * 0.5;
-    out.bounds.sphereRadius = bounds.sphereRadius;
+    out.bounds = StaticMeshComponentBounds(bounds.box, bounds.sphereRadius);
+    out.sourceBounds = StaticMeshComponentBounds(mesh.renderData.box, mesh.renderData.sphereRadius);
     out.materialSlotCount = mesh.materialSlots.Size();
-    out.renderLodCount = static_cast<uint32>(mesh.renderData.lods.Size());
+    if (auto read = ReadStaticMeshLods(mesh, out); !read) {
+        return read;
+    }
+
     out.complexity = mesh.complexity;
     out.doubleSidedGeometry = mesh.doubleSidedGeometry;
     // 음수와 유한하지 않은 값은 0으로 본다(UE는 proxy가 0 이상으로 자른다).
@@ -714,16 +753,21 @@ Result<void> StaticMeshComponent::ApplyLoadedMeshInfo(AssetId requested,
     }
 
     loadedMesh_.bounds = info.bounds;
+    loadedMesh_.sourceBounds = info.sourceBounds;
     loadedMesh_.materialSlotCount = info.materialSlotCount;
     loadedMesh_.distanceFieldSelfShadowBias = info.distanceFieldSelfShadowBias;
     loadedMesh_.renderLodCount = info.renderLodCount;
+    loadedMesh_.firstLodWithData = info.firstLodWithData;
+    loadedMesh_.minLod = info.minLod;
+    loadedMesh_.hasPolyte = info.hasPolyte;
     loadedMesh_.complexity = info.complexity;
     loadedMesh_.deferredConvexes = info.deferredConvexes;
     loadedMesh_.deferredTriangles = info.deferredTriangles;
     loadedMesh_.doubleSidedGeometry = info.doubleSidedGeometry;
     loadedMesh_.bodyMaterial = info.bodyMaterial;
     if (!loadedMesh_.slotMaterials.TryAppend(info.slotMaterials.View()) ||
-        !loadedMesh_.renderSlotMaterials.TryAppend(info.renderSlotMaterials.View())) {
+        !loadedMesh_.renderSlotMaterials.TryAppend(info.renderSlotMaterials.View()) ||
+        !loadedMesh_.lodScreenSizes.TryAppend(info.lodScreenSizes.View())) {
         loadedMesh_.Reset();
         ClearLoadedMeshInfo();
         return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -738,6 +782,7 @@ Result<void> StaticMeshComponent::ApplyLoadedMeshInfo(AssetId requested,
     }
 
     loadedMeshInfo_ = true;
+    OnMeshInfoChanged();
     // 메시 기본 충돌을 자기 값으로 들인다(UE UpdateCollisionFromStaticMesh — Rocks는 사본이
     // 들어올 때가 그 자리다). 아래 물리 재생성이 새 값으로 body를 만든다.
     if (useDefaultCollision_) {
@@ -771,9 +816,16 @@ BodyMaterial StaticMeshComponent::FallbackBodyMaterial() const noexcept {
 }
 
 Result<void> StaticMeshComponent::BuildTriangleMaterials(Array<BodyMaterial>& out) const noexcept {
-    const bool triangles =
-        static_cast<bool>(loadedMesh_.triangles) || static_cast<bool>(loadedMesh_.cookedTriangles);
-    if (!loadedMeshInfo_ || !triangles || HasOverrideBodyMaterial()) {
+    if (!loadedMeshInfo_ || HasOverrideBodyMaterial()) {
+        return Result<void>::Success();
+    }
+
+    const Result<StaticMeshCollisionShapes> shapes = CollisionShapes();
+    if (!shapes) {
+        return Result<void>::Failure(shapes.Error());
+    }
+
+    if (!shapes.Value().HasTriangles()) {
         return Result<void>::Success();
     }
 
@@ -799,10 +851,19 @@ void StaticMeshComponent::ClearLoadedMeshInfo() noexcept {
 
     loadedMeshInfo_ = false;
     loadedMesh_.Reset();
+    OnMeshInfoChanged();
     OnLoadedMeshChanged();
 }
 
-void StaticMeshComponent::OnLoadedMeshChanged() noexcept {
+Result<StaticMeshCollisionShapes> StaticMeshComponent::CollisionShapes() const noexcept {
+    StaticMeshCollisionShapes shapes;
+    shapes.elements = loadedMesh_.collisionElements.View();
+    shapes.triangles = loadedMesh_.triangles;
+    shapes.cookedTriangles = loadedMesh_.cookedTriangles;
+    return Result<StaticMeshCollisionShapes>::Success(Move(shapes));
+}
+
+void StaticMeshComponent::OnLoadedMeshChanged(LoadedMeshRenderChange change) noexcept {
     // UE SetStaticMesh(StaticMeshComponent.cpp:2407·2414·2418·2427): bounds 갱신, 렌더 상태가
     // 있으면 표시·없으면 다시 만들기, 물리 상태 다시 만들기(없던 상태도 원하면 만든다 — 메시가
     // 들어와 형상이 생긴 경우, 33.4절). 등록 전·해제 뒤에는 RecreateSystemStateNow가 무동작이다.
@@ -810,10 +871,12 @@ void StaticMeshComponent::OnLoadedMeshChanged() noexcept {
     // PH7a2 — 곧 지울 옛 body에는 보내지 않고, 다시 만드는 body가 새 재질을 쓴다).
     InvalidateBounds();
     UpdateBodyMaterialValue();
-    if (HasSystemState(SystemStateKind::Render) || !WantsSystemState(SystemStateKind::Render)) {
-        MarkRenderStateDirtyIfPresent();
-    } else {
-        RecreateLoadedMeshState(SystemStateKind::Render);
+    if (change == LoadedMeshRenderChange::Recreate) {
+        if (HasSystemState(SystemStateKind::Render) || !WantsSystemState(SystemStateKind::Render)) {
+            MarkRenderStateDirtyIfPresent();
+        } else {
+            RecreateLoadedMeshState(SystemStateKind::Render);
+        }
     }
 
     RecreateLoadedMeshState(SystemStateKind::Physics);
@@ -890,11 +953,16 @@ Result<void> StaticMeshComponent::BuildBodyGeometry(BodyGeometry& geometry) cons
     // 동적 body에서 시뮬레이션하지 않으므로, 단순 형상은 Dynamic body에서만 쓰고 그때 메시는 단순
     // 역할이 없다(운동 규칙 — Physics가 body 운동으로 적용, weld면 루트 body, UE는 PIE 경고
     // SimComplexAsSimple — BodyInstance.cpp:2702).
+    const Result<StaticMeshCollisionShapes> read = CollisionShapes();
+    if (!read) {
+        return Result<void>::Failure(read.Error());
+    }
+
+    const StaticMeshCollisionShapes& shapes = read.Value();
     const CollisionComplexity complexity = ResolveCollisionComplexity(loadedMesh_.complexity);
-    const bool triangles =
-        static_cast<bool>(loadedMesh_.triangles) || static_cast<bool>(loadedMesh_.cookedTriangles);
+    const bool triangles = shapes.HasTriangles();
     const bool complexAsSimple = complexity == CollisionComplexity::ComplexAsSimple && triangles;
-    for (const BodyShapeElement& element : loadedMesh_.collisionElements) {
+    for (const BodyShapeElement& element : shapes.elements) {
         BodyShapeElement simple = element;
         simple.simpleQuery = true;
         simple.complexQuery = complexity == CollisionComplexity::SimpleAsComplex;
@@ -908,11 +976,10 @@ Result<void> StaticMeshComponent::BuildBodyGeometry(BodyGeometry& geometry) cons
     if (triangles) {
         // 원천 삼각형이 없으면 쿠킹 형상만, 있으면 쿠킹 형상을 함께 붙인다(원천은 개발 구성의
         // 불일치 대체 — 7.1.30절 PH6e3b).
-        BodyShapeElement mesh =
-            loadedMesh_.triangles
-                ? BodyShapeElement::TriangleMesh(loadedMesh_.triangles)
-                : BodyShapeElement::CookedTriangleMesh(loadedMesh_.cookedTriangles);
-        mesh.cooked = loadedMesh_.cookedTriangles;
+        BodyShapeElement mesh = shapes.triangles
+                                    ? BodyShapeElement::TriangleMesh(shapes.triangles)
+                                    : BodyShapeElement::CookedTriangleMesh(shapes.cookedTriangles);
+        mesh.cooked = shapes.cookedTriangles;
         mesh.simpleQuery = complexAsSimple;
         mesh.complexQuery = true;
         mesh.doubleSided = loadedMesh_.doubleSidedGeometry;
@@ -1039,12 +1106,38 @@ Result<void> StaticMeshComponent::SetForcedLodModel(int32 model) noexcept {
     return AssignForcedLodModel(model);
 }
 
-int32 StaticMeshComponent::RenderLod() const noexcept {
-    if (forcedLodModel_ <= 0 || loadedMesh_.renderLodCount == 0) {
+int32 StaticMeshComponent::ComputeMinLod() const noexcept {
+    const int32 count = static_cast<int32>(loadedMesh_.renderLodCount);
+    if (count == 0) {
         return 0;
     }
 
-    return math::Min(forcedLodModel_, static_cast<int32>(loadedMesh_.renderLodCount)) - 1;
+    const int32 requested = overrideMinLod_ ? minLod_ : loadedMesh_.minLod;
+    return math::Clamp(requested, static_cast<int32>(loadedMesh_.firstLodWithData), count - 1);
+}
+
+int32 StaticMeshComponent::RenderLod() const noexcept {
+    const int32 count = static_cast<int32>(loadedMesh_.renderLodCount);
+    if (count == 0) {
+        return 0;
+    }
+
+    const int32 minLod = ComputeMinLod();
+    if (const int32 forced = render_lod_settings::ForcedLod(); forced >= 0) {
+        return math::Clamp(forced, minLod, count - 1);
+    }
+
+    if (forcedLodModel_ > 0) {
+        return math::Clamp(forcedLodModel_ - 1, minLod, count - 1);
+    }
+
+    return SelectsLodByScreenSize() ? math::Clamp(desiredLodFromRender_, minLod, count - 1)
+                                    : minLod;
+}
+
+bool StaticMeshComponent::SelectsLodByScreenSize() const noexcept {
+    return forcedLodModel_ <= 0 && !loadedMesh_.hasPolyte &&
+           loadedMesh_.lodScreenSizes.Size() > 1 && render_lod_settings::ForcedLod() < 0;
 }
 
 Result<void> StaticMeshComponent::SetMinLod(int32 lod) noexcept {
@@ -1122,26 +1215,61 @@ Result<void> StaticMeshComponent::SetStreamingDistanceMultiplier(float multiplie
 }
 
 ComponentBounds StaticMeshComponent::CalcBounds(const Transform& world) const noexcept {
+    return loadedMeshInfo_ ? CalcMeshBounds(world, loadedMesh_.bounds)
+                           : MeshComponent::CalcBounds(world);
+}
+
+bool StaticMeshComponent::TryBoundsFromAssets(const Transform& world,
+                                              ComponentAssetBoundsSource& source,
+                                              ComponentBounds& bounds) const noexcept {
+    ComponentBounds mesh;
+    if (!FindWaitedMeshBounds(source, mesh)) {
+        return false;
+    }
+
+    bounds = CalcMeshBounds(world, mesh);
+    return true;
+}
+
+bool StaticMeshComponent::FindWaitedMeshBounds(ComponentAssetBoundsSource& source,
+                                               ComponentBounds& mesh) const noexcept {
+    return !loadedMeshInfo_ && !staticMesh_.asset.IsNull() && source.Find(staticMesh_.asset, mesh);
+}
+
+ComponentBounds StaticMeshComponent::CalcMeshBounds(const Transform& world,
+                                                    const ComponentBounds& mesh) const noexcept {
     ComponentBounds local;
-    if (!TryLocalBounds(local)) {
-        return MeshComponent::CalcBounds(world);
+    if (!TryLocalMeshBounds(mesh, local)) {
+        local = ScaledMeshBounds(mesh);
     }
 
     return TransformComponentBounds(local, world.ToMatrix());
 }
 
 bool StaticMeshComponent::TryLocalBounds(ComponentBounds& local) const noexcept {
-    if (!loadedMeshInfo_) {
-        return false;
-    }
+    return loadedMeshInfo_ && TryLocalMeshBounds(loadedMesh_.bounds, local);
+}
 
+bool StaticMeshComponent::TryLocalBoundsFromAssets(ComponentAssetBoundsSource& source,
+                                                   ComponentBounds& local) const noexcept {
+    ComponentBounds mesh;
+    return FindWaitedMeshBounds(source, mesh) && TryLocalMeshBounds(mesh, local);
+}
+
+bool StaticMeshComponent::TryLocalMeshBounds(const ComponentBounds& mesh,
+                                             ComponentBounds& local) const noexcept {
+    local = ScaledMeshBounds(mesh);
+    return true;
+}
+
+ComponentBounds StaticMeshComponent::ScaledMeshBounds(const ComponentBounds& mesh) const noexcept {
     // UE는 TransformBy 뒤 extent·반지름에 BoundsScale을 곱한다. 두 변환이 extent에 선형이므로 지역
     // 값에 먼저 곱해도 같다(30.3절).
     const double scale = static_cast<double>(boundsScale_);
-    local = loadedMesh_.bounds;
-    local.boxExtent = local.boxExtent * scale;
-    local.sphereRadius = local.sphereRadius * scale;
-    return true;
+    ComponentBounds scaled = mesh;
+    scaled.boxExtent = scaled.boxExtent * scale;
+    scaled.sphereRadius = scaled.sphereRadius * scale;
+    return scaled;
 }
 
 } // namespace rocks

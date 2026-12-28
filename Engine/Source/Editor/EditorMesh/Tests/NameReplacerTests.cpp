@@ -248,7 +248,7 @@ TEST(NameReplacer_ReplacesInCompositions) {
             ClipEvent event;
             event.name = scene.Intern("Step");
             return value.curves.TryPushBack(Move(curve)).IsOk() &&
-                   value.events.TryPushBack(event).IsOk() &&
+                   value.events.TryPushBack(Move(event)).IsOk() &&
                    rig.assets.Link(combo, value.skeleton, rig.assets.morphs.assets.skeleton);
         }));
     CHECK(rig.Shows("smile", "Body: Smile_L; BodySkeleton: Smile; Combo: Smile; Wave: Smile"));

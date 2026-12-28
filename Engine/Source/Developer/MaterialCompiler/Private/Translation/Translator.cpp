@@ -19,6 +19,7 @@
 
 #include "LoweringContext.h"
 #include "LoweringTable.h"
+#include "MergeCollapsedGraphs.h"
 #include "SurfaceShadingModels.h"
 
 // 그래프 → IR 번역기 본체다(Docs/Design/MaterialSystem 6.8절).
@@ -220,19 +221,29 @@ Translator::Translator(Allocator& allocator, const MaterialTranslationInput& inp
     : allocator_(allocator), input_(input), out_(out), builder_(allocator), preview_(allocator),
       flattened_(allocator), flattenedGraphs_(allocator), flattenedSources_(allocator),
       collapsedOwners_(allocator), expanded_(allocator), origins_(allocator), calls_(allocator),
-      callOutputs_(allocator), functionInputs_(allocator), snapshots_(allocator),
-      syntheticOwners_(allocator), staticAlternatives_(allocator), staticRoots_(allocator),
-      syntheticLayers_(allocator), layers_(allocator), layerDiagnostics_(allocator),
-      nodes_(allocator), edges_(allocator), outputsVertex_(allocator), outputsPrevious_(allocator),
-      outputsPixel_(allocator), statesVertex_(allocator), statesPrevious_(allocator),
-      statesPixel_(allocator), outputsVirtualTexture_(allocator), statesVirtualTexture_(allocator),
-      lowerings_(allocator), lazyNodes_(allocator), incomingStart_(allocator), incoming_(allocator),
-      cutInputs_(allocator), results_(allocator), collections_(allocator), samplers_(allocator),
-      deferred_(allocator), surfaces_(allocator), attributeEntries_(allocator),
-      attributeRanges_(allocator), attributeOutputs_(allocator), aggregateLayouts_(allocator),
-      aggregateSlots_(allocator), aggregateRecords_(allocator), aggregateValues_(allocator),
-      defines_(allocator), customOutputs_(allocator), slotTexts_(allocator) {
+      staleInputs_(allocator), callOutputs_(allocator), functionInputs_(allocator),
+      snapshots_(allocator), syntheticOwners_(allocator), staticAlternatives_(allocator),
+      staticRoots_(allocator), syntheticLayers_(allocator), layers_(allocator),
+      layerDiagnostics_(allocator), nodes_(allocator), edges_(allocator), outputsVertex_(allocator),
+      outputsPrevious_(allocator), outputsPixel_(allocator), statesVertex_(allocator),
+      statesPrevious_(allocator), statesPixel_(allocator), outputsVirtualTexture_(allocator),
+      statesVirtualTexture_(allocator), lowerings_(allocator), lazyNodes_(allocator),
+      incomingStart_(allocator), incoming_(allocator), cutInputs_(allocator), results_(allocator),
+      collections_(allocator), samplers_(allocator), deferred_(allocator), surfaces_(allocator),
+      attributeEntries_(allocator), attributeRanges_(allocator), attributeOutputs_(allocator),
+      aggregateLayouts_(allocator), aggregateSlots_(allocator), aggregateRecords_(allocator),
+      aggregateValues_(allocator), defines_(allocator), customOutputs_(allocator),
+      slotTexts_(allocator) {
 }
+
+namespace {
+
+// snapshot의 그래프를 가진 에셋이다. 함수 인스턴스의 그래프는 기반 함수의 것이다.
+Guid GraphOwner(const MaterialGraphSnapshot& snapshot) noexcept {
+    return snapshot.baseAsset == Guid{} ? snapshot.asset : snapshot.baseAsset;
+}
+
+} // namespace
 
 const nodegraph::GraphNode* Translator::FindNode(Guid id) const noexcept {
     const usize* index = nodes_.Find(id);
@@ -438,12 +449,13 @@ Result<void> Translator::AddLowering(StringView type, const NodeLowering& loweri
 Result<void> Translator::Report(nodegraph::GraphDiagnosticSeverity severity,
                                 MaterialDiagnosticCode code, Guid node, Name pin,
                                 StringView message) noexcept {
-    return ReportInFunction(severity, code, node, pin, message, NoInnerFunction);
+    return ReportInFunction(severity, code, node, pin, message, NoInnerFunction, Guid{});
 }
 
 Result<void> Translator::ReportInFunction(nodegraph::GraphDiagnosticSeverity severity,
                                           MaterialDiagnosticCode code, Guid node, Name pin,
-                                          StringView message, uint32 innerSnapshot) noexcept {
+                                          StringView message, uint32 innerSnapshot,
+                                          Guid innerNode) noexcept {
     SystemAllocator scratch;
     String text(scratch);
     Guid outer = node;
@@ -452,15 +464,37 @@ Result<void> Translator::ReportInFunction(nodegraph::GraphDiagnosticSeverity sev
         return Result<void>::Failure(moved.Error());
     }
 
+    MaterialInnerSite inner = InnerSiteOf(innerSnapshot == NoInnerFunction ? node : innerNode);
+    if (innerSnapshot != NoInnerFunction && innerNode == Guid{}) {
+        inner.asset = GraphOwner(*snapshots_[innerSnapshot]);
+    }
+
     if (text.IsEmpty()) {
-        return ReportAt(severity, code, outer, moved.Value() ? Name() : pin, message);
+        return ReportAt(severity, code, outer, moved.Value() ? Name() : pin, message, inner);
     }
 
     if (auto built = text.TryAppend(message); !built) {
         return built;
     }
 
-    return ReportAt(severity, code, outer, Name(), text.View());
+    return ReportAt(severity, code, outer, Name(), text.View(), inner);
+}
+
+MaterialInnerSite Translator::InnerSiteOf(Guid node) const noexcept {
+    Guid at = node;
+    for (usize step = 0; step <= syntheticOwners_.Count(); ++step) {
+        const Guid* owner = syntheticOwners_.Find(at);
+        if (owner == nullptr) {
+            break;
+        }
+
+        at = *owner;
+    }
+
+    const ExpandedOrigin* origin = origins_.Find(at);
+    return origin != nullptr
+               ? MaterialInnerSite{GraphOwner(*snapshots_[origin->snapshot]), origin->original}
+               : MaterialInnerSite{};
 }
 
 Result<bool> Translator::DescribeOrigin(Guid node, uint32 innerSnapshot, Guid& outer,
@@ -563,6 +597,7 @@ Result<void> Translator::CollectExpandedSites() noexcept {
 
         MaterialExpandedSite expanded(out_.expandedSites.GetAllocator());
         expanded.site = site;
+        expanded.inner = InnerSiteOf(site);
         if (auto described = DescribeOrigin(site, NoInnerFunction, expanded.node, expanded.path);
             !described) {
             return Result<void>::Failure(described.Error());
@@ -578,7 +613,7 @@ Result<void> Translator::CollectExpandedSites() noexcept {
 
 Result<void> Translator::ReportAt(nodegraph::GraphDiagnosticSeverity severity,
                                   MaterialDiagnosticCode code, Guid node, Name pin,
-                                  StringView message) noexcept {
+                                  StringView message, const MaterialInnerSite& inner) noexcept {
     if (severity == nodegraph::GraphDiagnosticSeverity::Error) {
         failed_ = true;
         ++errorCount_;
@@ -591,6 +626,14 @@ Result<void> Translator::ReportAt(nodegraph::GraphDiagnosticSeverity severity,
         if (item.code == diagnosticCode && item.node == node && item.pin == pin &&
             item.severity == severity && item.message.View() == message) {
             return Result<void>::Success();
+        }
+    }
+
+    if (!inner.IsEmpty()) {
+        const auto index = static_cast<uint32>(out_.diagnostics.items.Size());
+        if (auto added = out_.innerSites.TryPushBack(MaterialDiagnosticInnerSite{index, inner});
+            !added) {
+            return added;
         }
     }
 
@@ -946,7 +989,8 @@ Result<void> Translator::LowerNodeOnce(const nodegraph::GraphNode& node) noexcep
     return Result<void>::Success();
 }
 
-Result<void> Translator::CollectDependencies(usize node, Array<Dependency>& out) noexcept {
+Result<void> Translator::CollectDependencies(usize node, bool isPlan,
+                                             Array<Dependency>& out) noexcept {
     out.Clear();
     const nodegraph::GraphNode& consumer = graph_->nodes[node];
     const MaterialNodeDefinition* consumerDefinition =
@@ -955,7 +999,7 @@ Result<void> Translator::CollectDependencies(usize node, Array<Dependency>& out)
             : nullptr;
     for (usize at = incomingStart_[node]; at < incomingStart_[node + 1]; ++at) {
         const nodegraph::GraphEdge& edge = graph_->edges[incoming_[at]];
-        if (consumer.enableState != nodegraph::NodeEnableState::Disabled &&
+        if (isPlan && consumer.enableState != nodegraph::NodeEnableState::Disabled &&
             !IsEagerInput(consumer, edge.toPin)) {
             continue;
         }
@@ -996,6 +1040,11 @@ Result<void> Translator::CollectDependencies(usize node, Array<Dependency>& out)
                 return added;
             }
         }
+    }
+
+    // 끈 FunctionInput과 이름 있는 재경유는 값을 내지 않는다. 계획에는 넣어도 번역이 건너뛴다.
+    if (!isPlan && consumer.enableState == nodegraph::NodeEnableState::Disabled) {
+        return Result<void>::Success();
     }
 
     // FunctionInput 사본은 호출 노드 입력을 읽는다(간선이 없는 의존 — 6.12절 MS2e2). 끊는 키는 그
@@ -1137,7 +1186,7 @@ Result<void> Translator::PlanOrder(Span<const usize> starts, Array<usize>& order
     Array<Frame> stack(scratch);
     const auto push = [&](usize node) noexcept -> Result<void> {
         marks[node] = Mark::Gray;
-        if (auto gathered = CollectDependencies(node, collected); !gathered) {
+        if (auto gathered = CollectDependencies(node, true, collected); !gathered) {
             return gathered;
         }
 
@@ -2255,6 +2304,94 @@ Result<void> Translator::CheckPending() noexcept {
     return Result<void>::Success();
 }
 
+Result<bool> Translator::PrepareGraph() noexcept {
+    auto domain = input_.names.TryFind(MaterialDomainName);
+    if (!domain || !(input_.document.domain == domain.Value())) {
+        return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (const nodegraph::Graph& graph : input_.document.graphs) {
+        if (graph.id == input_.document.mainGraph) {
+            graph_ = &graph;
+        }
+    }
+
+    if (graph_ == nullptr) {
+        return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 하위 그래프(Graph.Collapsed)를 평탄하게 만든다(6.12절 개정 56 — 함수 펼치기 전).
+    Array<nodegraph::FlattenedNodeOwner> owners(allocator_);
+    nodegraph::FlattenProblem problem;
+    auto flattened = use_ == GraphUse::List
+                         ? MergeCollapsedGraphs(input_.document, *graph_, input_.names, flattened_)
+                         : nodegraph::FlattenCollapsedGraphs(input_.document, *graph_, input_.names,
+                                                             flattened_, owners, problem);
+    if (!flattened) {
+        return Result<bool>::Failure(flattened.Error());
+    }
+
+    const bool isPreview = !(input_.previewNode == Guid{});
+    if (problem.kind != nodegraph::FlattenProblemKind::None) {
+        hasFlattenProblem_ = true;
+        // 노드 미리보기는 그 문제가 고른 노드의 상류일 때만 진단한다(SelectPreviewNode). 그 밖의
+        // 접힌 그래프 문제는 오류다 — 주 그래프 그대로 번역해 다른 진단도 모은다.
+        if (!isPreview) {
+            if (auto reported = ReportFlattenProblem(problem); !reported) {
+                return Result<bool>::Failure(reported.Error());
+            }
+        }
+    } else if (flattened.Value()) {
+        graph_ = &flattened_;
+        for (const nodegraph::FlattenedNodeOwner& owner : owners) {
+            if (auto inserted = collapsedOwners_.InsertOrAssign(owner.node, owner.graph);
+                !inserted) {
+                return Result<bool>::Failure(inserted.Error());
+            }
+        }
+    }
+
+    if (isPreview) {
+        auto selected = SelectPreviewNode(problem);
+        if (!selected || !selected.Value()) {
+            return selected;
+        }
+    }
+
+    if (auto expanded = ExpandFunctions(); !expanded) {
+        return Result<bool>::Failure(expanded.Error());
+    }
+
+    if (auto indexed = BuildIndex(); !indexed) {
+        return Result<bool>::Failure(indexed.Error());
+    }
+
+    auto outputType = input_.names.TryFind(MaterialOutputNodeTypeName);
+    const nodegraph::GraphNode* output = nullptr;
+    if (outputType) {
+        // MaterialSample 사본의 출력 노드는 이 머티리얼의 출력이 아니다(6.12절 MS2e2).
+        for (const nodegraph::GraphNode& node : graph_->nodes) {
+            if (node.type == outputType.Value() && !origins_.Contains(node.id)) {
+                output = &node;
+                break;
+            }
+        }
+    }
+
+    if (output == nullptr) {
+        return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    outputNode_ = output;
+    auto surfacePin = input_.names.TryFind("Surface");
+    if (!surfacePin && surfacePin.Error() != ErrorCode::NotFound) {
+        return Result<bool>::Failure(surfacePin.Error());
+    }
+
+    surfaceConnected_ = surfacePin && HasConnection(*output, surfacePin.Value());
+    return Result<bool>::Success(true);
+}
+
 Result<void> Translator::Run() noexcept {
     out_.module.Clear();
     out_.diagnostics.items.Clear();
@@ -2271,6 +2408,7 @@ Result<void> Translator::Run() noexcept {
     out_.translucencyLightingMode = TranslucencyLightingMode::SurfacePerPixelLighting;
     out_.dependencies.Clear();
     out_.expandedSites.Clear();
+    out_.innerSites.Clear();
     out_.samplers = 0;
     out_.interpolants = 0;
     out_.previewComponents = 0;
@@ -2278,87 +2416,11 @@ Result<void> Translator::Run() noexcept {
         input_.previewNode == Guid{} ? MaterialPreviewRoot::Color : input_.previewRoot;
     out_.succeeded = false;
     out_.consultedTarget = NoMaterialTargetFields;
-    auto domain = input_.names.TryFind(MaterialDomainName);
-    if (!domain || !(input_.document.domain == domain.Value())) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    auto prepared = PrepareGraph();
+    if (!prepared || !prepared.Value()) {
+        return prepared ? Result<void>::Success() : Result<void>::Failure(prepared.Error());
     }
 
-    for (const nodegraph::Graph& graph : input_.document.graphs) {
-        if (graph.id == input_.document.mainGraph) {
-            graph_ = &graph;
-        }
-    }
-
-    if (graph_ == nullptr) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    // 하위 그래프(Graph.Collapsed)를 평탄하게 만든다(6.12절 개정 56 — 함수 펼치기 전).
-    Array<nodegraph::FlattenedNodeOwner> owners(allocator_);
-    nodegraph::FlattenProblem problem;
-    auto flattened = nodegraph::FlattenCollapsedGraphs(input_.document, *graph_, input_.names,
-                                                       flattened_, owners, problem);
-    if (!flattened) {
-        return Result<void>::Failure(flattened.Error());
-    }
-
-    const bool isPreview = !(input_.previewNode == Guid{});
-    if (problem.kind != nodegraph::FlattenProblemKind::None) {
-        // 노드 미리보기는 그 문제가 고른 노드의 상류일 때만 진단한다(SelectPreviewNode). 그 밖의
-        // 접힌 그래프 문제는 오류다 — 주 그래프 그대로 번역해 다른 진단도 모은다.
-        if (!isPreview) {
-            if (auto reported = ReportFlattenProblem(problem); !reported) {
-                return reported;
-            }
-        }
-    } else if (flattened.Value()) {
-        graph_ = &flattened_;
-        for (const nodegraph::FlattenedNodeOwner& owner : owners) {
-            if (auto inserted = collapsedOwners_.InsertOrAssign(owner.node, owner.graph);
-                !inserted) {
-                return Result<void>::Failure(inserted.Error());
-            }
-        }
-    }
-
-    if (isPreview) {
-        auto selected = SelectPreviewNode(problem);
-        if (!selected || !selected.Value()) {
-            return selected ? Result<void>::Success() : Result<void>::Failure(selected.Error());
-        }
-    }
-
-    if (auto expanded = ExpandFunctions(); !expanded) {
-        return expanded;
-    }
-
-    if (auto indexed = BuildIndex(); !indexed) {
-        return indexed;
-    }
-
-    auto outputType = input_.names.TryFind(MaterialOutputNodeTypeName);
-    const nodegraph::GraphNode* output = nullptr;
-    if (outputType) {
-        // MaterialSample 사본의 출력 노드는 이 머티리얼의 출력이 아니다(6.12절 MS2e2).
-        for (const nodegraph::GraphNode& node : graph_->nodes) {
-            if (node.type == outputType.Value() && !origins_.Contains(node.id)) {
-                output = &node;
-                break;
-            }
-        }
-    }
-
-    if (output == nullptr) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    outputNode_ = output;
-    auto surfacePin = input_.names.TryFind("Surface");
-    if (!surfacePin && surfacePin.Error() != ErrorCode::NotFound) {
-        return Result<void>::Failure(surfacePin.Error());
-    }
-
-    surfaceConnected_ = surfacePin && HasConnection(*output, surfacePin.Value());
     if (auto checked = CheckParameterNames(); !checked) {
         return checked;
     }
@@ -2382,11 +2444,11 @@ Result<void> Translator::Run() noexcept {
 
         context_ = context;
         modelsKnown_ = false;
-        if (auto lowered = LowerOutputRoots(*output, RootPhase::Context); !lowered) {
+        if (auto lowered = LowerOutputRoots(*outputNode_, RootPhase::Context); !lowered) {
             return lowered;
         }
 
-        if (auto translated = TranslateOutputs(*output); !translated) {
+        if (auto translated = TranslateOutputs(*outputNode_); !translated) {
             return translated;
         }
     }
@@ -2395,7 +2457,7 @@ Result<void> Translator::Run() noexcept {
         return custom;
     }
 
-    if (auto customized = TranslateCustomizedUvs(*output); !customized) {
+    if (auto customized = TranslateCustomizedUvs(*outputNode_); !customized) {
         return customized;
     }
 

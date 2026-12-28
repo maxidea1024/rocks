@@ -82,6 +82,17 @@ TEST(AnimationSlot_ClipPosition) {
     CHECK(IsAt(track, 1.5f, false, 1, 1, 1.0));
     CHECK(IsAt(track, 1.5f, true, 1, 0, 0.0));
 
+    // 섹션의 끝이 경계를 반올림만큼 넘어도 앞의 것이다. 허용 오차보다 멀면 뒤의 것이다.
+    constexpr float JustAfterSegment = 1.0000001f;
+    constexpr float JustAfterLoop = 0.50001f;
+    static_assert(JustAfterSegment > 1.0f);
+    CHECK(IsAt(track, JustAfterSegment, true, 0, 1, 0.75));
+    CHECK(IsAt(track, JustAfterLoop, true, 0, 0, 0.75));
+    const auto after = FindAnimationCompositionClip(track, JustAfterSegment, false);
+    CHECK(after && after->segment == 1 && after->loop == 0);
+    const auto beyond = FindAnimationCompositionClip(track, 1.001f, true);
+    CHECK(beyond && beyond->segment == 1 && beyond->loop == 0);
+
     // 트랙의 끝과 그 뒤는 마지막 세그먼트의 끝이다.
     CHECK(IsAt(track, 2.0f, false, 1, 1, 0.0));
     CHECK(IsAt(track, 2.0f, true, 1, 1, 0.0));
@@ -215,7 +226,7 @@ struct SlotFixture {
     // 1초마다 키가 하나인 이동 트랙을 가진 1초 클립과, 그것을 한 번 놓은 트랙을 만든다.
     bool AddClip(SlotComposition& composition, uint16 bone,
                  std::initializer_list<Vec3> translations) noexcept {
-        AnimationCompositionClip clip = NewCompositionClip(allocator);
+        SharedAnimationClip clip = NewCompositionClip(allocator);
         AnimationClipData& value = EditClip(clip);
         value.playLength = 1.0f;
         value.playback.sampleRate = FrameRate::TryCreate(1, 1).Value();
@@ -257,7 +268,7 @@ struct SlotFixture {
     }
 
     bool Bind(SlotComposition& composition) noexcept {
-        Array<AnimationCompositionBindingWarning> warnings(allocator);
+        Array<SharedAnimationClipWarning> warnings(allocator);
         return BuildAnimationCompositionBinding(bones, composition.data, composition.binding,
                                                 warnings)
             .IsOk();

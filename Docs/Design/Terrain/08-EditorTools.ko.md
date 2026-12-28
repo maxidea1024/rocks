@@ -24,19 +24,22 @@ UE 붓 집합(`LE/Private/LandscapeEdModeBrushes.cpp:1666–1689`): Circle(Smoot
 
 - 높이 대상 세기 배율 = 붓 반경·128 / 지형 Z scale("세기 1 = 반구" — `LE/Private/LandscapeEdModeTools.h:1121–1129`), weight 대상 = 255(:1152).
 - Sculpt 한 번 적용 세기 = ToolStrength·Pressure·배율·min(dt, 0.1)·3, clay 붓이 아니면 ≥ 1(`LandscapeEdModePaintTools.cpp:673–686`).
+- 칠하기의 식과 규칙은 [8.10절](08-PaintTools.ko.md)이 기준이다. 아래 두 줄은 UE의 근거다.
 - Paint 세기 = ToolStrength^PaintStrengthGamma(기본 2.2)·Pressure·배율(:102–104·380–382)이고 **dt를 곱하지 않는다**(:386–388 주석). target value를 쓰지 않으면 ≥ 1(:400).
 - Paint의 소스 값: `disablePaintingStartupSlowdown`(기본 참)이면 이번 적용의 현재 값이다. 끄면 획 시작 값을 정점 누적 영향 × 0.05만큼 현재 값 쪽으로 옮긴 값이다(:351–377).
 
 ### 8.3 Sculpt 도구 모드
 
+자리와 구조, 테이블에 없는 규칙은 [8.9절](08-SculptTools.ko.md)이다.
+
 | 도구 | 규칙(UE 근거) |
 | --- | --- |
 | Sculpt | 소스는 **이번 적용의 현재 값**(`LandscapeEdModePaintTools.cpp:667` `SourceDataArrayPtr = &Data`)이라 누르고 있으면 계속 쌓인다: 값 = clamp(max(src + round(붓·세기), 현재))(Invert는 min·뺄셈 — :820–827). clay 붓은 적용마다 현재 데이터의 붓 가중 평균 점·평균 법선으로 평면을 잡아 세기만큼 법선 쪽으로 민 뒤, 그 평면에 투영한 높이로 lerp(현재, 투영, 붓)하고 max(Invert는 min)(:692–816) |
 | Erase | 고른 edit layer 값을 상대 0(32768)쪽으로 당긴다: 세기 = clamp(붓·ToolStrength·Pressure, 0, 1)(배율·dt 없음), 값 = lerp(현재, 32768, 세기)를 현재가 32768보다 크면 floor, 작으면 ceil(`:508–595`) |
-| Smooth | 커널 반경 `SmoothFilterKernelSize`(기본 4)의 상자 평균, 붓 안에서 대칭인 표본만 쓴다(붓 경계에서 반경이 줄어든다), 값 = lerp(현재, 평균, 붓·세기)(:966–1027). `bDetailSmooth`면 `DetailScale`의 저역 통과 필터(`LowPassFilter`). 합성 읽기 |
-| Flatten | 기준 높이(누름 시작 높이, `bPickValuePerApply`면 적용마다, `bUseFlattenTarget`의 목표 높이 — viewport eyedropper로 고를 수 있음, `bUseSlopeFlatten`이면 기울기 평면), 모드 Both·Raise·Lower·Terrace(`TerraceInterval`·`TerraceSmooth`)에 따라 ceil·floor lerp(:1060–1372). 합성 읽기 |
+| Smooth | 커널 반경 `SmoothFilterKernelSize`(기본 4)의 상자 평균, 붓 안에서 대칭인 샘플만 쓴다(붓 경계에서 반경이 줄어든다), 값 = lerp(현재, 평균, 붓·세기)(:966–1027). `bDetailSmooth`면 `DetailScale`의 저역 통과 필터(`LowPassFilter`). 합성 읽기 |
+| Flatten | 기준 높이(누름 시작 높이, `bPickValuePerApply`면 적용마다, `bUseFlattenTarget`의 목표 높이 — viewport eyedropper로 고를 수 있음, `bUseSlopeFlatten`이면 기울기 평면), 모드 Both·Raise·Lower·Interval·Terrace(`TerraceInterval`·`TerraceSmooth`)에 따라 ceil·floor lerp(:1060–1372). 합성 읽기 |
 | Ramp | 두 점(시작·끝)과 `RampWidth`(2000)·`RampSideFalloff`(0.4)로 경사로를 래스터(`LandscapeEdModeRampTool.cpp:29–75` 래스터 정책), Transaction "Terrain Editing: Add ramp". 합성 읽기 |
-| Noise | Perlin 표본(`FNoiseParameter` — 0, NoiseScale, 크기), 모드 Both·Add·Sub(:1550–1673) |
+| Noise | Perlin 샘플(`FNoiseParameter` — 0, NoiseScale, 크기), 모드 Both·Add·Sub(:1550–1673) |
 | Erosion | 열 침식: `ErodeThresh`(64)·`ErodeSurfaceThickness`(256)·`ErodeIterationNum`(28)·noise 모드·scale·`bErosionUseLayerHardness`(`LandscapeEdModeErosionTools.cpp:66–308`). 합성 읽기 |
 | Hydro Erosion | 물 침식: `RainAmount`(128)·`SedimentCapacity`(0.3)·`HErodeIterationNum`(75)·비 분포 모드·scale·`bHErosionDetailSmooth`(참)·`HErosionDetailScale`(0.01)(:329–545). 합성 읽기 |
 | Visibility | 구멍 layer 칠하기(누름 = 구멍, Invert = 메움) — 2.6절 구멍 layer |
@@ -46,11 +49,13 @@ UE 붓 집합(`LE/Private/LandscapeEdModeBrushes.cpp:1666–1689`): Circle(Smoot
 
 ### 8.4 Paint 도구 모드
 
+자리와 구조, 테이블에 없는 규칙은 [8.10절](08-PaintTools.ko.md)이다.
+
 | 도구 | 규칙 |
 | --- | --- |
-| Paint | 고른 칠 layer weight를 올린다. target value 모드면 값 = lerp(현재, 255·WeightTargetValue, 붓·세기/배율)(:423–425 — 지우기(Invert)는 target value를 끈다 :397). exclusive 칠(5.6절 `TerrainWeightBlendPaintMode` — 기본 ExclusiveRequiresNoCtrl)이면 다른 weight-blended layer를 깎아 합이 255가 되게 한다. 반전 칠·non-weight-blended layer 규칙, 칠 제한(`TerrainLayerPaintingRestriction`·component allow list — `=`·`-` 키로 목록 더하기·빼기 — :170–172)은 UE 그대로 |
+| Paint | 고른 칠 layer weight를 올린다. target value 모드면 값 = lerp(현재, 255·WeightTargetValue, 붓·세기/배율)(:423–425 — 지우기(Invert)는 target value를 끈다 :397). exclusive 칠(5.6절 `TerrainWeightBlendPaintMode` — 기본 ExclusiveRequiresNoCtrl)이면 같은 섞기 묶음의 다른 layer에 반대 방향으로 칠한다(합을 255로 맞추는 일은 병합이 한다). 반전 칠·섞기 방식이 None인 layer 규칙, 칠 제한(`TerrainLayerPaintingRestriction`·component allow list — `=`·`-` 키로 목록 더하기·빼기 — :170–172)은 UE 그대로 |
 | Smooth·Flatten·Noise | 8.3절 식을 weight 대상에(합성 읽기 없음 — 높이 대상만) |
-| Visibility·Mask | Sculpt와 같다 |
+| Mask | Sculpt와 같다. Visibility는 UE의 Paint 도구 막대에 없다(`SLandscapeEditor.cpp:272–279`) |
 
 ### 8.5 Manage 도구 모드
 
@@ -92,19 +97,11 @@ UE 붓 집합(`LE/Private/LandscapeEdModeBrushes.cpp:1666–1689`): Circle(Smoot
 
 ### 8.6 Splines 도구
 
-`LE/Private/LandscapeEdModeSplineTools.cpp`의 조작을 그대로 옮긴다:
-
-- Ctrl+왼쪽 누름: 빈 곳이면 제어점 더하기(고른 점이 있으면 segment로 잇기), segment 위면 split, 다른 제어점 위면 잇기(:1181–1340).
-- 누르기·Shift 누르기: 점·segment 고르기·더하기(:1035–1063). Ctrl+A: 이어진 것 모두 고르기(:1167).
-- 키: F4 속성 창(:1077), R 자동 회전(:1086), F segment 뒤집기(:1111), T 접선 자동 뒤집기(:1121), End 땅에 붙이기(:1146), Delete 지우기, Alt+끌기 복제(:1676–1683).
-- Copy·Paste: 고른 점·segment를 텍스트로 복사·붙이기(UE `LE/Private/LandscapeSplineImportExport.cpp` — 6.2절).
-- 접선 끌기 핸들, gizmo로 점 옮기기(ST9c gizmo 필요).
-- Transaction 문구는 UE 문구에서 "Landscape"를 "Terrain"으로(예 "Add Terrain Spline Control Point").
-- 메뉴: 고른 spline을 다른 지형으로 옮기기, spline 메시를 Actor로 바꾸기(UE "Convert to Spline Mesh Actors" — CM6 뒤).
+지형 위에 곡선으로 길과 둑을 놓는다. 데이터, 래스터, 도구의 동작, 화면은 [8.12절](08-SplineTools.ko.md)이다. 고른 spline을 다른 레벨로 옮기는 명령은 두지 않는다(TND24). spline 메시와 그것을 Actor로 바꾸는 것은 TN10b다.
 
 ### 8.7 Region gizmo
 
-UE `ALandscapeGizmoActiveActor`(복사·붙여넣기 상자 — 크기·회전·높이 데이터를 담는다)는 `TerrainRegionGizmo`(편집 전용 Actor, 저장하지 않음)다. 이동·회전·크기는 ST9c gizmo로 한다. 기존 지형 가져오기(8.8절)의 위치 기준도 이 gizmo다.
+UE `ALandscapeGizmoActiveActor`(복사·붙여넣기 상자 — 크기·회전·높이 데이터를 담는다)에 대응하는 것은 도구 문서에 있는 상자의 값과 그것을 끄는 `TerrainRegionGizmo`다. Actor는 두지 않는다([8.9.7절](08-RegionTools.ko.md)). 이동·회전·크기는 ST9c gizmo로 한다. 기존 지형 가져오기(8.8절)의 위치 기준도 이 gizmo다.
 
 ### 8.8 가져오기·내보내기
 
@@ -115,7 +112,7 @@ UE `ALandscapeGizmoActiveActor`(복사·붙여넣기 상자 — 크기·회전·
 - **타일 가져오기.** 파일 이름의 `<x>`·`<y>`(또는 `<u>`·`<v>`) 자리 표시(정규식 `-?[0-9]+`)로 여러 파일을 한 지형으로 모은다(`LE/Private/LandscapeTiledImage.cpp:13–41`).
 - **alphamap 형식.** Additive(합이 1) · Layered(앞 layer의 나머지 — 마지막은 1)(`ELandscapeImportAlphamapType` — `L/Classes/LandscapeProxy.h:178–190`).
 - **새 지형 크기 맞추기.** 파일 크기에 맞는 component 배치를 UE `FLandscapeImportHelper`처럼 고르고 후보 목록을 보인다.
-- **기존 지형에 가져오기.** gizmo(8.7절) 위치를 기준으로 변환을 고른다(UE `ELandscapeImportTransformType` — `LE/Public/LandscapeImportHelper.h:49–57`): Original(원래 크기로 gizmo 자리에), Expand(gizmo 자리에서 지형을 채우게 늘림), Resample(지형에 맞게 다시 표본), Subregion(그림의 일부 영역만). 크기 바꾸기 도구의 Expand·Clip·Resample(8.5절)과 다르다.
+- **기존 지형에 가져오기.** gizmo의 자리를 기준으로 변환을 고른다(UE `ELandscapeImportTransformType` — `LE/Public/LandscapeImportHelper.h:49–57`): Original, Expand, Resample, Subregion. 식과 화면은 [8.9.8절](08-ImportExport.ko.md)이다. 크기 바꾸기 도구의 Expand·Clip·Resample(8.5절)과 다르다.
 - **가져오는 자리.** 고른 edit layer(또는 새 지형의 첫 layer)에 쓴다. Transaction "Importing Terrain Heightmap"·"Importing Terrain Layer"(UE `LandscapeEdMode.cpp:3456·3472`).
-- **내보내기**: 지형 전체·고른 영역(region gizmo)·고른 component. 선택지는 UE와 같다(`LandscapeEditorObject.h:626–660`): `exportEditLayer`(참이면 고른 edit layer, 거짓이면 병합 결과), `exportSingleFile`(거짓이면 region마다 타일 파일), `importExportMode`(LoadedOnly·All — 로드되지 않은 region 포함 여부), `flipYAxis`.
-- **명령줄**: `TerrainTools`의 계산으로 에디터 없이 가져오기·내보내기를 하는 commandlet `terrain-import`·`terrain-export`(기존 `asset-new`·`asset-set`과 같은 규칙 — 사용법 오류 2·실행 실패 1·성공 0, `--project`, 등록은 `Programs/Commandlet/Private/Common/CommandletHost.cpp`)를 둔다(시험과 자동화). 기록하지 않는 변경 sink(5.5절)를 쓴다.
+- **내보내기**([8.9.8절](08-ImportExport.ko.md)): 지형 전체와, Copy/Paste 상자의 복사본. 선택지는 UE와 같다(`LandscapeEditorObject.h:626–660`): `exportEditLayer`(참이면 고른 edit layer, 거짓이면 병합 결과). `exportSingleFile`(거짓이면 region마다 타일 파일)과 내보낼 때의 `flipYAxis`는 9.8.6절의 TN12b4다. `importExportMode`(LoadedOnly, All)는 두지 않는다(TND24).
+- **명령줄**: 화면 없이 레벨을 열어 가져오기·내보내기를 하는 `RocksStrata --run=terrain-import`·`terrain-export`(사용법 오류 2·실행 실패 1·성공 0)를 둔다([8.9.8절](08-ImportExport.ko.md) — 시험과 자동화).

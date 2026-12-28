@@ -17,6 +17,8 @@ struct ShapeLine {
     Vec3d end;
     Color color;
     float thickness = 0.0f;
+    // 앞에 있는 물체에 가리지 않는지다.
+    bool isForeground = false;
 };
 
 // 모양을 그리는 축 셋이다. 길이가 1이 아니면 모양이 그만큼 커진다.
@@ -57,6 +59,8 @@ public:
 
     void AddLine(const Vec3d& start, const Vec3d& end, Color color,
                  float thickness = 0.0f) noexcept;
+    // 값을 모두 정한 선이다. 가리지 않는 선은 이것으로 넣는다.
+    void Add(const ShapeLine& line) noexcept;
     // x, y 평면의 호다. 각도(라디안)는 x에서 y 쪽으로 startAngle부터 startAngle + span까지다.
     void AddArc(const Vec3d& center, const Vec3d& x, const Vec3d& y, double radius, int32 sides,
                 double startAngle, double span, Color color, float thickness = 0.0f) noexcept;

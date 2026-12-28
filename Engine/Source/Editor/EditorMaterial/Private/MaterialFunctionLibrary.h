@@ -33,9 +33,12 @@ namespace rocks::editor {
 // 전용이다.
 class MaterialFunctionLibrary final {
 public:
-    MaterialFunctionLibrary(Allocator& allocator, const AssetIndex& index) noexcept
-        : allocator_(allocator), index_(index), items_(allocator), previous_(allocator),
-          loggedFolderless_(allocator) {
+    // edited는 창이 고치는 함수다(머티리얼 창이면 null). 그 함수와, 저장된 판에서 그것을 부르는
+    // 함수는 목록에 넣지 않는다(15.2절 MED111). 저장하지 않은 호출은 노드를 놓을 때 거절한다.
+    MaterialFunctionLibrary(Allocator& allocator, const AssetIndex& index,
+                            AssetId edited = {}) noexcept
+        : allocator_(allocator), index_(index), edited_(edited), items_(allocator),
+          previous_(allocator), loggedFolderless_(allocator) {
     }
 
     MaterialFunctionLibrary(const MaterialFunctionLibrary&) = delete;
@@ -85,6 +88,8 @@ private:
         bool hasOutput = false;
     };
 
+    // 고치는 함수와, 부르는 함수를 따라가면 그것에 닿는 함수를 out에 담는다. 오류: 할당 실패.
+    Result<void> CollectCallers(Array<AssetId>& out) const noexcept;
     // entry가 드러낸 함수면 분류마다 항목을 out에 더한다.
     Result<void> AddFunction(const AssetIndexEntry& entry, Array<Item>& out) const noexcept;
     Result<void> AddItem(const AssetIndexEntry& entry, StringView category, StringView caption,
@@ -95,6 +100,7 @@ private:
 
     Allocator& allocator_;
     const AssetIndex& index_;
+    AssetId edited_{};
     Array<Item> items_;
     // 바로 앞 목록이다(그 글을 아직 읽는 화면이 있다).
     Array<Item> previous_;

@@ -21,14 +21,16 @@ class MenuBuilder;
 namespace rocks::editor {
 
 class EditorCommands;
+class SkeletonBonePose;
 class SkeletonEditing;
+class SkeletonState;
 
-// 소켓 편집의 새 명령(더하기·고른 본에 붙이기·메시 소켓 만들기와 지우기·스켈레톤으로 올리기)을 스킨
-// 메시 편집기의 셋에 더한다. 이미 있으면 그대로다. 오류: 셋의 오류.
+// 소켓 편집의 새 명령(더하기·고른 본에 붙이기·메시 소켓 만들기와 지우기·스켈레톤으로 올리기)과 본
+// 자세를 빼는 명령을 스킨 메시 편집기의 셋에 더한다. 이미 있으면 그대로다. 오류: 셋의 오류.
 Result<void> DefineSkeletonCommands(ui::CommandSet& set, TextLiteral category) noexcept;
 
-// 스킨 메시 창의 소켓과 가상 본 명령이다(Docs/Design/MeshEditor 17.7절 7, 17.9절): 공용 편집
-// 명령(Delete·Copy·Paste· Rename)과 스킨 메시 편집기 셋의 소켓 명령을 편집에 잇는다. 트리의 키와
+// 스킨 메시 창의 소켓과 본 명령이다(Docs/Design/MeshEditor 17.7절 7, 17.9절, 17.13절 6): 공용 편집
+// 명령(Delete·Copy·Paste· Rename)과 스킨 메시 편집기 셋의 명령을 편집과 자세에 잇는다. 트리의 키와
 // 메뉴, viewport의 키가 함께 쓴다. 메뉴 항목이 창보다 오래 남을 수 있어 약하게 가리킨다. UI 스레드
 // 전용이다.
 //
@@ -43,6 +45,9 @@ public:
     struct StartArgs {
         SharedPtr<SkeletonEditing> editing{};
         const EditorCommands* shell = nullptr;
+        // 본에 더한 자세와 고른 것이다. 하나라도 없으면 자세의 명령은 늘 꺼진다.
+        SharedPtr<SkeletonBonePose> bones{};
+        SharedPtr<SkeletonState> state{};
         // 소켓이나 가상 본의 이름 칸을 연다.
         Delegate<void(const SkeletonItemRef&)> beginRename{};
     };
@@ -59,7 +64,7 @@ public:
     void Release() noexcept;
 
     bool CanRun(Guid command) const noexcept;
-    // 꺼진 명령이면 아무것도 하지 않는다. 실패는 편집이 알린다.
+    // 꺼진 명령이면 아무것도 하지 않는다. 실패는 편집과 자세가 알린다.
     void Run(Guid command) noexcept;
     // 키가 켜진 명령의 단축키이면 부르고 참이다.
     bool ProcessKey(const ui::KeyEvent& key) const noexcept;

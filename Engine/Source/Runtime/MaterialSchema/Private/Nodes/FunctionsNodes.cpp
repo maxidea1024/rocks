@@ -1,6 +1,7 @@
 #include "MaterialBuiltinNodes.h"
 
 #include "MaterialDynamicPins.h"
+#include "MaterialNodeTitles.h"
 #include <MaterialSchema/Nodes/Functions/FunctionCallProperties.generated.h>
 #include <MaterialSchema/Nodes/Functions/FunctionCallProperties.h>
 #include <MaterialSchema/Nodes/Functions/FunctionInputProperties.generated.h>
@@ -46,12 +47,14 @@ constexpr MaterialPinDefinition MaterialSamplePins[] = {
 
 constexpr MaterialNodeDefinition FunctionsDefinitions[] = {
     MaterialNode("Material.FunctionCall")
+        .Title(&FunctionCallTitle)
         .Preview(MaterialNodePreviewMode::Hidden)
         .AssetReferences(FunctionReference)
         .Properties(&GeneratedType<FunctionCallProperties>::Schema)
         .DynamicPins(&FunctionCallDynamicPins)
         .Menu("Function Call", "Functions", "Functions MaterialFunctionCall", "Function Call."),
     MaterialNode("Material.FunctionInput")
+        .Title(&FunctionInputTitle)
         .Preview(MaterialNodePreviewMode::Expanded)
         .Properties(&GeneratedType<FunctionInputProperties>::Schema)
         .TextDefaults(FunctionInputTextDefaults)
@@ -59,6 +62,7 @@ constexpr MaterialNodeDefinition FunctionsDefinitions[] = {
         .Menu("Function Input", "Functions", "Functions", "Function Input.")
         .GraphKinds(ToMask(MaterialGraphKind::Function)),
     MaterialNode("Material.FunctionOutput")
+        .Title(&FunctionOutputTitle)
         .Preview(MaterialNodePreviewMode::Expanded)
         .Properties(&GeneratedType<FunctionOutputProperties>::Schema)
         .TextDefaults(FunctionOutputTextDefaults)
@@ -66,10 +70,14 @@ constexpr MaterialNodeDefinition FunctionsDefinitions[] = {
         .Menu("Function Output", "Functions", "Functions", "Function Output.")
         .GraphKinds(ToMask(MaterialGraphKind::Function)),
     MaterialNode("Material.LayerOutput")
+        .Title(&FunctionOutputTitle)
         .Properties(&GeneratedType<LayerOutputProperties>::Schema)
         .TextDefaults(LayerOutputTextDefaults)
         .Pins(LayerOutputPins)
         .Menu("Layer Output", "Functions", "MaterialLayerOutput", "Layer Output.")
+        // 레이어를 만들 때 하나 넣는다. 더하거나 지울 수 없다(UE CanUserDeleteExpression).
+        .Capabilities(nodegraph::NodeCapabilities::None)
+        .Flags(MaterialNodeFlags::HiddenFromPalette)
         .GraphKinds(ToMask(MaterialGraphKind::Function)),
     MaterialNode("Material.MaterialSample")
         .AssetReferences(MaterialReference)

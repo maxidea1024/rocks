@@ -11,6 +11,15 @@
 
 namespace rocks {
 
+namespace {
+
+// CVar는 설정 문맥이 묶인 스레드에서만 읽는다.
+bool CanReadSettings() noexcept {
+    return config::detail::CurrentBinding().snapshot != nullptr;
+}
+
+} // namespace
+
 namespace skinned_mesh_settings {
 
 constinit CVar<int32> LodBiasVar =
@@ -23,14 +32,41 @@ constinit CVar<float> MorphTargetMaxBlendWeightVar =
         .Help("Largest morph target weight magnitude; larger weights are clamped (UE "
               "r.MorphTarget.MaxBlendWeight).");
 
+int32 LodBias() noexcept {
+    return CanReadSettings() ? LodBiasVar.Get() : DefaultLodBias;
+}
+
 } // namespace skinned_mesh_settings
 
 namespace render_lod_settings {
 
 constinit CVar<int32> ForceLodVar =
     cvar::Var("render.force_lod", DefaultForceLod)
-        .Help("Forces every synced mesh to this LOD when 0 or greater; -1 disables (UE "
-              "r.ForceLOD).");
+        .Help("Forces static meshes, synced meshes and terrain to this LOD when 0 or greater; -1 "
+              "disables (UE r.ForceLOD).");
+
+constinit CVar<float> StaticMeshDistanceScaleVar =
+    cvar::Var("render.static_mesh.lod_distance_scale", DefaultStaticMeshDistanceScale)
+        .Help("Scale of the distance used to select static mesh LODs; 2 switches at half the "
+              "distance (UE r.StaticMeshLODDistanceScale).");
+
+constinit CVar<float> SkeletalMeshRadiusScaleVar =
+    cvar::Var("render.skeletal_mesh.lod_radius_scale", DefaultSkeletalMeshRadiusScale)
+        .Help("Scale of the screen radius used to select skeletal mesh LODs, 0.25 to 1 (UE "
+              "r.SkeletalMeshLODRadiusScale).");
+
+int32 ForcedLod() noexcept {
+    const int32 value = CanReadSettings() ? ForceLodVar.Get() : DefaultForceLod;
+    return value < 0 ? DefaultForceLod : value;
+}
+
+float StaticMeshDistanceScale() noexcept {
+    return CanReadSettings() ? StaticMeshDistanceScaleVar.Get() : DefaultStaticMeshDistanceScale;
+}
+
+float SkeletalMeshRadiusScale() noexcept {
+    return CanReadSettings() ? SkeletalMeshRadiusScaleVar.Get() : DefaultSkeletalMeshRadiusScale;
+}
 
 } // namespace render_lod_settings
 
@@ -244,7 +280,9 @@ constinit CVar<float> LocalExposureShadowContrastVar =
 Result<void> RegisterWorldIntegrationSettings(config::ConfigContext& context) noexcept {
     return context.Register(
         skinned_mesh_settings::LodBiasVar, skinned_mesh_settings::MorphTargetMaxBlendWeightVar,
-        render_lod_settings::ForceLodVar, shadow_settings::ForceSingleSampleStationaryVar,
+        render_lod_settings::ForceLodVar, render_lod_settings::StaticMeshDistanceScaleVar,
+        render_lod_settings::SkeletalMeshRadiusScaleVar,
+        shadow_settings::ForceSingleSampleStationaryVar,
         sparse_volume_streaming_settings::RequestMipBiasVar, ragdoll_settings::RagdollEnabledVar,
         skeletal_mesh_cloth_settings::ClothEnabledVar,
         skeletal_mesh_cloth_settings::LodThresholdVar,

@@ -282,7 +282,7 @@ TEST(GpuScene_UploadRecordsBufferUpdates) {
 }
 
 // 시험 5: InstanceIndices 묶음 — (메시, 컬 방향) 키 순, 묶음 안 장면 행 순, GPU 행 없는(대기) 행
-// 제외, 상한 초과 묶음은 건너뛴다.
+// 제외, 상한에 닿은 목록에는 더 넣지 않는다.
 TEST(GpuScene_InstanceBatchesGroupByKey) {
     Bench bench(3);
     const Mat4d mirrored = Mat4d::Scale(Vec3d(-1.0, 1.0, 1.0));
@@ -311,7 +311,7 @@ TEST(GpuScene_InstanceBatchesGroupByKey) {
     CHECK(indices[0] == bench.gpu.GpuRowOf(1) && indices[1] == bench.gpu.GpuRowOf(2) &&
           indices[2] == bench.gpu.GpuRowOf(0));
 
-    // 상한 2: 이미 3개가 있어 새 묶음은 모두 건너뛴다.
+    // 상한 2: 이미 3개가 있어 새 묶음의 인스턴스 셋을 모두 그리지 못한다.
     auto limited =
         render::AppendInstanceBatches(bench.scene, bench.gpu, visible, render::MeshPass::Velocity,
                                       2, bench.allocator, indices, batches);
@@ -505,8 +505,9 @@ TEST(GpuScene_PreviousColumnsRelativeToPreviousHigh) {
     CHECK(entry[render::GpuScenePreviousMatrixFloat4].w == 0.25f);
 }
 
-// 시험 10: 상한을 넘는 묶음만 건너뛰고 뒤의 맞는 묶음은 넣는다(키 순서라 결정적).
-TEST(GpuScene_InstanceBatchesGreedyLimit) {
+// 시험 10: 상한을 넘는 묶음은 들어가는 데까지 자르고, 그리지 못한 인스턴스를 센다(키 순서라
+// 결정적).
+TEST(GpuScene_InstanceBatchesCutAtTheLimit) {
     Bench bench;
     REQUIRE(bench.meshes.Add(RenderMeshId{SlotHandle{2, 1}}, bench.mesh.desc));
     const RenderInstanceAdd adds[] = {
@@ -518,13 +519,13 @@ TEST(GpuScene_InstanceBatchesGreedyLimit) {
     const uint32 visible[] = {0, 1, 2, 3};
     Array<uint32> indices(bench.allocator);
     Array<render::InstanceBatch> batches(bench.allocator);
-    // 상한 2: 메시 0 묶음(3개)은 넘어서 건너뛰고 메시 2 묶음(1개)은 들어간다.
-    auto skipped = render::AppendInstanceBatches(bench.scene, bench.gpu, visible,
+    // 상한 2: 메시 0 묶음(3개)에서 둘을 그리고, 그 하나와 메시 2 묶음(1개)이 남는다.
+    auto undrawn = render::AppendInstanceBatches(bench.scene, bench.gpu, visible,
                                                  render::MeshPass::PositionDepth, 2,
                                                  bench.allocator, indices, batches);
-    REQUIRE(skipped && skipped.Value() == 1);
+    REQUIRE(undrawn && undrawn.Value() == 2);
     REQUIRE(batches.Size() == 1);
-    CHECK(batches[0].mesh == (RenderMeshId{SlotHandle{2, 1}}) && batches[0].count == 1);
+    CHECK(batches[0].mesh == MeshId() && batches[0].count == 2 && indices.Size() == 2);
 }
 
 // 시험 11(22.11절 (c) 업로드 관찰): 격리가 끝난 프레임에 다시 배정된 행이 기록 장치의 UpdateBuffer

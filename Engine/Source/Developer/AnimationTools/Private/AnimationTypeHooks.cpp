@@ -1,6 +1,8 @@
 #include <AnimationTools/AnimationTypeHooks.h>
 
 #include <Animation/AnimationClip.generated.h>
+#include <Animation/Blend/AnimationBlend.generated.h>
+#include <Animation/Blend/AnimationBlend.h>
 #include <Animation/ClipSource.h>
 #include <Animation/Composition/AnimationComposition.generated.h>
 #include <Animation/Composition/AnimationComposition.h>
@@ -98,6 +100,23 @@ Result<void> AnimationClipBuildDependencies(const AssetTypeHookContext& context,
                              : AddPackageDependency(context, baseClip, sink);
 }
 
+// 비어 있지 않은 클립을 모두 Build 의존으로 더한다.
+Result<void> AddClipDependencies(const AssetTypeHookContext& context,
+                                 const ObjectRefArray<AnimationClip>& clips,
+                                 AssetDependencySink& sink) noexcept {
+    for (ObjectHandle clip : clips.View()) {
+        if (clip.IsNull()) {
+            continue;
+        }
+
+        if (auto added = AddPackageDependency(context, clip, sink); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 // 검증이 읽는 에셋을 Build 의존으로 더한다(스켈레톤은 부모 hook이 더한다): 클립(길이·배율·가산
 // 종류), Custom 블렌드 커브(키 수). 이것들이 바뀌면 다시 쿠킹해야 한다. 비어 있으면 건너뛴다.
 // 스펙: Docs/Design/AnimationComposition 4.3절.
@@ -117,14 +136,8 @@ Result<void> AnimationCompositionBuildDependencies(const AssetTypeHookContext& c
         return Result<void>::Failure(value.Error());
     }
 
-    for (ObjectHandle clip : value.Value()->clips.View()) {
-        if (clip.IsNull()) {
-            continue;
-        }
-
-        if (auto added = AddPackageDependency(context, clip, sink); !added) {
-            return added;
-        }
+    if (auto added = AddClipDependencies(context, value.Value()->clips, sink); !added) {
+        return added;
     }
 
     const AnimationCompositionBlend* const blends[] = {&value.Value()->blendIn,
@@ -141,6 +154,27 @@ Result<void> AnimationCompositionBuildDependencies(const AssetTypeHookContext& c
     }
 
     return Result<void>::Success();
+}
+
+// 검증이 읽는 클립(길이·배율·가산 종류)을 Build 의존으로 더한다(스켈레톤은 부모 hook이 더한다).
+// 스펙: Docs/Design/AnimationBlend 3.3절.
+Result<void> AnimationBlendBuildDependencies(const AssetTypeHookContext& context,
+                                             AssetDependencySink& sink) noexcept {
+    if (auto base = context.CallBaseBuildDependencies(sink); !base) {
+        return base;
+    }
+
+    auto borrowed = context.registry.Resolve<AnimationBlend>(context.access, context.object);
+    if (!borrowed) {
+        return Result<void>::Failure(borrowed.Error());
+    }
+
+    auto value = borrowed.Value().Get();
+    if (!value) {
+        return Result<void>::Failure(value.Error());
+    }
+
+    return AddClipDependencies(context, value.Value()->clips, sink);
 }
 
 // names의 글마다 태그 하나를 쓴다.
@@ -277,7 +311,8 @@ Result<void> RegisterAnimationTypeHooks(void* state, AssetTypeHookTable& table,
         {TypeIdOf<Skeleton>(), nullptr, &SkeletonTags},
         {TypeIdOf<AnimationClip>(), &AnimationClipBuildDependencies, clipTags},
         {TypeIdOf<AnimationComposition>(), &AnimationCompositionBuildDependencies,
-         &CompositionTags}};
+         &CompositionTags},
+        {TypeIdOf<AnimationBlend>(), &AnimationBlendBuildDependencies, nullptr}};
     constexpr usize TypeCount = sizeof(types) / sizeof(types[0]);
     if (auto reserved = tokens.TryReserve(tokens.Size() + TypeCount); !reserved) {
         return reserved;

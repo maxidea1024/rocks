@@ -6,6 +6,7 @@
 #include <Core/Error.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Shapes.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Material/MaterialBase.h>
@@ -14,6 +15,10 @@
 #include <Object/SoftObjectRef.h>
 #include <Terrain/Components/TerrainWeightmapAllocation.h>
 #include <Terrain/Edit/TerrainComponentEditData.h>
+#include <Terrain/Grass/TerrainGrassMap.h>
+#include <Terrain/Grass/TerrainGrassTypeTable.h>
+#include <Terrain/Grass/TerrainNamedGrassType.h>
+#include <Terrain/Layers/TerrainLayerInfo.h>
 #include <Terrain/Render/TerrainEditorDisplayState.h>
 #include <Terrain/Render/TerrainHeightmapSlot.h>
 #include <Terrain/Render/TerrainPerLodMaterial.h>
@@ -25,6 +30,7 @@
 
 namespace rocks {
 
+class CookedLevelDataReader;
 class NativeEditDataReader;
 class NativeEditDataWriter;
 class RenderTerrainScene;
@@ -102,6 +108,12 @@ public:
     ROCKS_PROPERTY()
     Array<double> mipToMipMaxDeltas;
 
+    // grass map의 이름마다 놓을 grass 종류다(6.8.2절 — UE GrassTypes). map과 함께 저장되고
+    // StoreGrassMap과 SetGrassTypes가 바꾼다. 직접 고치지 않는다: GrassTypes()의 테이블이 이 값에서
+    // 나온다.
+    ROCKS_PROPERTY()
+    Array<TerrainNamedGrassType> grassTypes;
+
     // 강제 LOD다(UE ForcedLOD — −1은 강제하지 않음).
     ROCKS_PROPERTY(Edit, Category = "Terrain Component", DisplayName = "Forced LOD",
                    Help = "Forced LOD level to use when rendering (-1 means not forced).")
@@ -142,6 +154,17 @@ public:
                    Help = "Extends this component's bounds upward.")
     float positiveZBoundsExtension = 0.0f;
 
+#if ROCKS_WITH_EDITOR_DATA
+    // 칠 제한이 Component Allow List일 때 이 component에 칠할 수 있는 칠 layer다(UE LayerAllowList
+    // — Docs/Design/Terrain 8.10.2절). 비어 있어도 병합 결과에 이미 보이는 칠 layer는 칠할 수 있다.
+    // 편집 도구만 읽고 화면에는 듣지 않는다. 코드에서는 ChangeTerrainLayerAllowList로 바꾼다.
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Terrain Component", Advanced,
+                   DisplayName = "Layer Allow List",
+                   Help = "Paint layers that may be painted on this component when the paint "
+                          "tool's Painting Restriction is Component Allow List.")
+    Array<SoftObjectRef<TerrainLayerInfo>> layerAllowList;
+#endif
+
     // 주인 proxy 원점에서 이 component의 상대 위치(quad 단위 — 주인 scale 전)다: (sectionBase −
     // proxySectionBase, 0).
     // 예: TerrainComponent::ExpectedRelativeLocation({63, 0}, {0, 0}) == Vec3d(63, 0, 0).
@@ -181,6 +204,46 @@ public:
     Result<void> SetRenderData(TerrainHeightmapSlot&& slot,
                                SharedPtr<const TerrainWeightmaps> weightmaps) noexcept;
 
+    // grass를 놓을 weight와 높이다(6.8.2절 — UE GrassData). 없으면 null이고 grass가 없다. 에디터
+    // 데이터가 있으면 거기 저장된 것이고, 아니면 SetGrassMap으로 넣은 것이다.
+    const SharedPtr<const TerrainGrassMap>& GrassMap() const noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+        if (editData_) {
+            return editData_->grass.map;
+        }
+#endif
+
+        return grassMap_;
+    }
+
+    // 에디터 데이터가 없는 component(쿠킹한 레벨)의 grass map을 바꾼다. null은 grass를 없앤다. 다음
+    // Tick부터 새 map으로 놓고, 다 놓일 때까지 앞의 grass를 보인다. 오류(바뀌지 않는다): 크기가 이
+    // component와 다름 InvalidArgument.
+    Result<void> SetGrassMap(SharedPtr<const TerrainGrassMap> map) noexcept;
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 새로 만든 grass map과 생성 키, 그 map의 이름마다 놓을 grass 종류를 한 번에 넣는다(6.8.2절).
+    // 저장하면 함께 저장된다. 빈 값 둘을 주면 grass를 없앤다. 오류(바뀌지 않는다): 편집 소스가 없음
+    // NotFound, map이나 collision의 크기가 다름과 map 없는 collision은 InvalidArgument,
+    // SetGrassTypes의 오류.
+    //
+    // 사용 예:
+    //   auto stored = component.StoreGrassMap({key, placement, map}, Move(types));
+    Result<void> StoreGrassMap(TerrainStoredGrassMap&& stored,
+                               Array<TerrainNamedGrassType>&& types) noexcept;
+#endif
+
+    // grassTypes 필드에서 만든 이름 → 종류 테이블이다(6.8.4절). 등록할 때와 값을 넣을 때 만든다.
+    // null이면 grass를 놓지 않는다.
+    const SharedPtr<const TerrainGrassTypeTable>& GrassTypes() const noexcept {
+        return grassTypes_;
+    }
+
+    // grassTypes 필드를 바꾼다. 이름은 이 component의 Registry가 쓰는 pool의 것이다. World 밖
+    // component는 값만 들고 있다가 등록할 때 테이블을 만든다. 오류(바뀌지 않는다): 빈 이름
+    // InvalidArgument, 겹치는 이름 AlreadyExists, 이름 pool이 없는 World NotReady, 할당 실패.
+    Result<void> SetGrassTypes(Array<TerrainNamedGrassType>&& types) noexcept;
+
     // 이 component 영역의 높이만 바꾼다(편집 붓 — 3.10.3절 부분 갱신). mips는 영역의 mip
     // 사슬(BGRA8, 꽉 찬 행)이고 localBox·mipToMipMaxDeltas·heightBlocks는 그 높이에서 나온 값이다.
     //
@@ -206,6 +269,13 @@ public:
         return renderState_.IsSent();
     }
 
+    // 지금 렌더 연결에 보낸 이 component의 handle이다(RenderTerrainScene::AddComponent가 준 것).
+    // 보내지 않았거나 연결이 바뀌었으면 null이다. 다음 보내기나 Render 상태 다시 만들기까지 쓴다.
+    //
+    // 사용 예(지형 에디터의 grass map):
+    //   auto request = scene->RequestGrassMap(component.RenderSceneComponent(), wanted);
+    SlotHandle RenderSceneComponent() const noexcept;
+
     // 그리는 런타임 머티리얼이다(UE GetMaterialInstanceDynamic). index는 원본 머티리얼 목록
     // (TerrainCombinations::sources)의 번호이고, LOD 머티리얼을 따로 두지 않았으면 0 하나다. 주인의
     // useDynamicMaterialInstance가 꺼졌거나 그리지 않거나 번호가 밖이면 null이다. 이 번호에 직접
@@ -213,6 +283,16 @@ public:
     // 지우기, 값을 넣지 못한 뒤의 복구). 남아야 할 값은
     // TerrainProxy::SetTerrainMaterialScalarParameterValue 등으로 준다.
     RuntimeMaterialId RuntimeMaterial(int32 index) const noexcept;
+
+    // 이 component가 든 묶음을 Polyte로 그릴 메시 component를 정한다(Docs/Design/Terrain 16.7절 —
+    // RenderTerrainScene::SetPolyteMesh). null이면 heightmap으로만 그린다. TerrainPolyteSystem만
+    // 부른다. component가 값을 기억해 두었다가 렌더 장면에 새로 들어갈 때 다시 보낸다. 저장하지
+    // 않고, 등록이 풀리면 잊는다. 오류(앞 메시 그대로): 할당 실패.
+    Result<void> SetPolyteMesh(ObjectHandle mesh) noexcept;
+
+    ObjectHandle PolyteMesh() const noexcept {
+        return polyteMesh_;
+    }
 
 #if ROCKS_WITH_EDITOR_DATA
     // 에디터 viewport에만 보이는 표시를 바꾼다(Docs/Design/Renderer 45.2.14절 — 붓, 선택 영역, 보기
@@ -276,7 +356,8 @@ public:
     // 복제·복제 명령이 싣게 한다(UE ULandscapeComponent::Serialize 대응). 직접 부르지 않는다 —
     // AppendNativeEditData·ApplyNativeEditData가 부른다.
     //
-    // 쓰기: 편집 소스를 TerrainEditDataFormat byte 그대로 붙인다. 용도(Undo·Tryout·Duplicate)와
+    // 쓰기: 편집 소스를 TerrainEditDataFormat byte 그대로 붙인다. 앞부분의 주인은 이 component의
+    // 지형 GUID와 sectionBase다. 용도(Undo·Tryout·Duplicate)와
     // 관계없이 같은 byte이고, 편집 소스가 없으면 아무것도 붙이지 않는다. 오류(아무것도 붙이지
     // 않는다): TryWrite의 오류(Validate 실패 InvalidArgument, uint32를 넘는 항목 수 Overflow,
     // 할당 OutOfMemory)와 writer의 할당 실패.
@@ -288,6 +369,14 @@ public:
     // InvalidArgument, 할당 OutOfMemory). 로그는 부르는 쪽이 남긴다. byte는 읽는 동안만 쓴다.
     Result<void> ReadNativeEditData(NativeEditDataReader& in) noexcept;
 #endif
+
+    // 쿠킹한 레벨이 이 component의 렌더 데이터를 넣는 hook이다(<Object/CookedLevelData.h> — 레벨
+    // 로드가 World에 넣기 전에 부른다. Docs/Design/Terrain 9.7.3절). TerrainTools의 쿠커가 쓴
+    // TerrainCookedComponentData byte를 읽어 SetRenderData로 넣는다. 직접 부르지 않는다.
+    //
+    // 오류(렌더 데이터는 빈 상태다. 로그는 부르는 쪽이 남긴다): TryRead의 오류, 크기나 텍스처나
+    // 배치가 component의 필드와 맞지 않음 CorruptData, 할당 실패 OutOfMemory.
+    Result<void> ReadCookedLevelData(CookedLevelDataReader& in) noexcept;
 
 protected:
     // 등록 규칙(위)을 지난 뒤 기반 등록을 하고, 주인 proxy가 World 지형 색인에 들어 있으면 칸
@@ -306,6 +395,13 @@ protected:
     void OnTransformUpdated() noexcept override;
 
 private:
+    // types에서 만든 테이블이다. 비었거나 World 밖이면 null이다. 오류는 SetGrassTypes와 같다.
+    Result<SharedPtr<const TerrainGrassTypeTable>>
+    MakeGrassTypeTable(Span<const TerrainNamedGrassType> types) noexcept;
+
+    // grass 입력이 바뀌었음을 지형 subsystem에 알린다(World 밖 객체는 할 일이 없다).
+    void NotifyGrassChanged() noexcept;
+
     // 연결 번호가 connectionSerial일 때 보낼 조건인지다(연결, heightmap, 가시성).
     bool WantsRenderValues(uint64 connectionSerial) const noexcept;
     // ResendRenderValues와 같지만 이미 알린 오류를 기억한 채 다시 보낸다.
@@ -317,6 +413,10 @@ private:
     Result<void> TrySendRenderValues(RenderTerrainScene& scene, uint64 serial) noexcept;
     // 렌더 장면에서 빼고 머티리얼 instance, 텍스처, LOD 그룹을 놓는다.
     void RemoveRenderValues() noexcept;
+    // 새로 넣은 component를 기억한 메시에 다시 잇는다.
+    void ResendPolyteMesh(RenderTerrainScene& scene) noexcept;
+    // Render 상태가 생기거나 사라졌음을(보이기, 그림자 같은 값의 setter) 지형 subsystem에 알린다.
+    void NoteRenderStateChanged() noexcept;
 
 #if ROCKS_WITH_EDITOR_DATA
     // 편집(취소 포함)·undo 뒤 값을 다시 보낸다.
@@ -337,11 +437,16 @@ private:
     // 렌더 자료 자리와 렌더 장면에 보낸 상태다(저장하지 않는다).
     ROCKS_NATIVE() TerrainHeightmapSlot heightmapSlot_;
     ROCKS_NATIVE() SharedPtr<const TerrainWeightmaps> weightmaps_;
+    // grass의 입력이다(저장하지 않는다 — 쿠킹 데이터와 grassTypes 필드에서 온다).
+    ROCKS_NATIVE() SharedPtr<const TerrainGrassMap> grassMap_;
+    ROCKS_NATIVE() SharedPtr<const TerrainGrassTypeTable> grassTypes_;
     ROCKS_NATIVE() TerrainRenderState renderState_;
     // 알린 보내기 오류와 그때의 렌더 연결 번호다. 머티리얼 값 말고 다른 까닭으로 다시 보내면
     // None으로 되돌려 또 알린다.
     ROCKS_NATIVE() ErrorCode sendError_ = ErrorCode::None;
     ROCKS_NATIVE() uint64 sendErrorSerial_ = 0;
+    // 이 component를 대신 그리는 메시 component다(저장하지 않는다).
+    ROCKS_NATIVE() ObjectHandle polyteMesh_;
     // 편집 표시다. 자리는 모든 빌드에 있고 에디터 데이터 빌드에서만 채워진다(editData_와 같다).
     ROCKS_NATIVE() TerrainEditorDisplayState editorDisplay_;
 };

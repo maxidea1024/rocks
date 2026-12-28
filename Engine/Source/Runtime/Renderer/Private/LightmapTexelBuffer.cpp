@@ -14,9 +14,28 @@ constexpr char BufferName[] = "LightmapTexelMarks";
 
 Result<GraphBufferView> ReadView(RenderGraph& graph, GraphBuffer buffer) noexcept {
     graphics::BufferViewDesc view;
-    view.kind = graphics::BufferViewKind::Raw;
-    view.access = graphics::ViewAccess::Read;
+    // OpenGL ES의 PS는 구조화·raw 버퍼를 읽지 못한다(셰이더 시스템 7.2절 4항).
+    view.format = graphics::PixelFormat::R32Uint;
     return graph.CreateBufferView(buffer, view);
+}
+
+Result<GraphBuffer> Upload(RenderGraph& graph, Span<const uint32> words,
+                           const char* name) noexcept {
+    const Span<const uint8> bytes = engine_compute::BytesOf(words);
+    graphics::BufferDesc desc;
+    desc.size = bytes.Size();
+    desc.usage = graphics::BufferUsage::ShaderRead;
+    auto buffer = graph.CreateBuffer(desc, name);
+    if (!buffer) {
+        return buffer;
+    }
+
+    auto uploaded = graph.UploadBuffer(buffer.Value(), bytes);
+    if (!uploaded) {
+        return Result<GraphBuffer>::Failure(uploaded.Error());
+    }
+
+    return buffer;
 }
 
 } // namespace lightmap_texel_buffer_cpp
@@ -34,8 +53,10 @@ Result<GraphBufferView> LightmapTexelBuffer::Record(RenderGraph& graph,
     }
 
     if (!isUsed || words.IsEmpty()) {
-        return engine_compute::UploadRawBuffer(graph, Span<const uint8>(),
-                                               "LightmapTexelMarksEmpty");
+        // 칸 수 0이다.
+        const uint32 empty = 0;
+        auto uploaded = Upload(graph, Span<const uint32>(&empty, 1), "LightmapTexelMarksEmpty");
+        return uploaded ? ReadView(graph, uploaded.Value()) : Recorded::Failure(uploaded.Error());
     }
 
     if (!buffer_.IsNull()) {
@@ -51,17 +72,9 @@ Result<GraphBufferView> LightmapTexelBuffer::Record(RenderGraph& graph,
         Release(retired);
     }
 
-    const Span<const uint8> bytes = engine_compute::BytesOf(words);
-    graphics::BufferDesc desc;
-    desc.size = bytes.Size();
-    desc.usage = graphics::BufferUsage::ShaderRead | graphics::BufferUsage::Raw;
-    auto buffer = graph.CreateBuffer(desc, BufferName);
+    auto buffer = Upload(graph, words, BufferName);
     if (!buffer) {
         return Recorded::Failure(buffer.Error());
-    }
-
-    if (auto uploaded = graph.UploadBuffer(buffer.Value(), bytes); !uploaded) {
-        return Recorded::Failure(uploaded.Error());
     }
 
     auto exported = graph.ExportBuffer(buffer.Value(), graphics::ResourceAccess::SrvGraphics);

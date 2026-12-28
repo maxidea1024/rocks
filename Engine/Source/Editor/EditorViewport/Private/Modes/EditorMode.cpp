@@ -52,6 +52,14 @@ bool EditorMode::OnMarquee(EditorViewportView& view,
     return false;
 }
 
+bool EditorMode::OnPicked(EditorViewportView& view, const EditorViewportClick& click,
+                          ObjectHandle component) noexcept {
+    (void)view;
+    (void)click;
+    (void)component;
+    return false;
+}
+
 bool EditorMode::NeedsTick() const noexcept {
     return false;
 }
@@ -87,8 +95,9 @@ EditorModeEditState EditorMode::EditCommandState(EditorModeEdit edit) const noex
     return EditorModeEditState::Skip;
 }
 
-void EditorMode::RunEditCommand(EditorModeEdit edit) noexcept {
+void EditorMode::RunEditCommand(EditorModeEdit edit, const ui::Element& from) noexcept {
     (void)edit;
+    (void)from;
 }
 
 Result<void> EditorMode::AppendElements(const EditorViewportView& view,

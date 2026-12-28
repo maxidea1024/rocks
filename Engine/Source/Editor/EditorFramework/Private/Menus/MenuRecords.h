@@ -40,6 +40,15 @@ struct MenuEntryRecord {
         return action.isChecked.IsBound() && action.isChecked.Execute();
     }
 
+    // 툴팁을 열 때의 문구다. 비면 action.toolTip이다.
+    Text Describe() noexcept {
+        return action.describe.IsBound() ? action.describe.Execute() : Text();
+    }
+
+    bool IsShown(const MenuFillContext& context) noexcept {
+        return !isShown.IsBound() || isShown.Execute(context);
+    }
+
     uint64 owner = 0;
     String name;
     MenuEntryKind kind = MenuEntryKind::Action;
@@ -50,9 +59,13 @@ struct MenuEntryRecord {
     String subMenu;
     // 툴바 칸 스타일 이름이다(MenuEntryDesc::styleName — 비면 툴바 스타일).
     String styleName;
+    // 툴바에서 이 칸만의 글자 보이기다(MenuEntryDesc::showLabel).
+    Optional<bool> showLabel{};
     bool downArrow = true;
     // 툴바에서 앞 단추의 선택지 콤보다(MenuEntryDesc::settingsCombo).
     bool settingsCombo = false;
+    // MenuEntryDesc::isShown이다.
+    Delegate<bool(const MenuFillContext&)> isShown{};
     StoredInsert insert;
 };
 

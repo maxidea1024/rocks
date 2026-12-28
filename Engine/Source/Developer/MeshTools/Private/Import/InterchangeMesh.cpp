@@ -5,7 +5,16 @@
 #include <AnimationTools/AnimationClipImport.h>
 #include <Core/Text/StringBuilder.h>
 
+#include "MeshLodImportSections.h"
+
 namespace rocks::mesh_import {
+
+namespace {
+
+// 임포트한 LOD의 화면 크기 여유다(UE InterchangeSkeletalMeshFactory.cpp AddLodInfo).
+constexpr float ImportedLodHysteresis = 0.02f;
+
+} // namespace
 
 Result<uint32> InterchangeMesh::AddSlot(StringView name, ObjectHandle material) noexcept {
     using Out = Result<uint32>;
@@ -117,9 +126,8 @@ Result<void> ImportInterchange(AssetImportContext& context, TypeId type, MeshRea
     lod.source = &mesh.source;
     lod.screenSize = 1;
     lod.build.recomputeNormals =
-        mesh.missingNormals ||
         mesh.source.FindAttribute(MeshElement::Corner, MeshAttributeName::Normal) ==
-            MeshNoAttribute;
+        MeshNoAttribute;
 
     lod.build.recomputeTangents =
         lod.build.recomputeNormals || mesh.missingTangents ||
@@ -146,6 +154,8 @@ Result<void> ImportInterchange(AssetImportContext& context, TypeId type, MeshRea
         skinLod.build.recomputeNormals = lod.build.recomputeNormals;
         skinLod.build.recomputeTangents = lod.build.recomputeTangents;
         skinLod.screenSize = 1;
+        skinLod.lodHysteresis = ImportedLodHysteresis;
+        DisableSkeletalReduction(skinLod.reduction, 0);
         SkeletalMeshImportSpec skinSpec;
         skinSpec.bones = mesh.bones.View();
         skinSpec.slots = spec.slots;

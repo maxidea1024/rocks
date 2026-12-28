@@ -202,6 +202,8 @@ struct RaySceneGpu::Build {
     bool update = false;
     // vertices가 이번 그래프가 쓰는 움직이는 정점이다.
     bool deformed = false;
+    // 앞면이 시계 방향이라 면 법선을 뒤집는다(RayGeometry::mirrored).
+    bool mirrored = false;
     graphics::BufferViewHandle destination;
     uint64 scratchBytes = 0;
     uint32 block = 0;
@@ -641,6 +643,7 @@ Result<void> RaySceneGpu::PlanDeforms(const SceneGpuFrame& frame, const RayGeome
         job.row = geometry.row;
         job.gpuRow = geometry.gpuRow;
         job.meshId = geometry.mesh;
+        job.worldOffset = geometry.worldOffset;
         job.terrain = geometry.terrain;
         job.mesh = meshes.Find(geometry.mesh);
         if (job.mesh == nullptr && !job.terrain.IsTerrain()) {
@@ -934,6 +937,7 @@ RaySceneGpu::FillSections(const SceneGpuFrame& frame, const RayGeometry& geometr
     out.vertices = vertexBuffer.Value();
     out.indices = indexBuffer.Value();
     out.deformed = deform != nullptr;
+    out.mirrored = geometry.mirrored;
     out.flags = deform != nullptr ? DeformedBuildFlags : SharedBuildFlags;
     return Out::Success(BuildReadiness::Ready);
 }
@@ -1040,7 +1044,8 @@ Result<void> RaySceneGpu::AddTrianglePass(const SceneGpuFrame& frame, const RayG
                 firstTriangle + run.output, run.triangleCount,
                 static_cast<uint32>(build.mesh->indices.offset) + run.firstIndex * indexBytes,
                 indexBytes};
-            constants.vertexRange = shader::ShaderUint4{run.vertexOffset, run.vertexStride, 0u, 0u};
+            constants.vertexRange = shader::ShaderUint4{run.vertexOffset, run.vertexStride,
+                                                        build.mirrored ? 1u : 0u, 0u};
             auto record = engine_compute::PrepareDispatch(
                 graph, frame.cache, frame.shaders, shaders_.triangleBuild.entry,
                 *shaders_.triangleBuild.map, TriangleBuildNames(), parameters, constants,
@@ -1105,8 +1110,10 @@ Result<void> RaySceneGpu::AddBuildPass(const SceneGpuFrame& frame,
             .Buffer(storage.Value(), graphics::ResourceAccess::AccelerationStructureWrite);
     }
 
+    // 갱신에 scratch가 필요 없다고 답하는 장치가 있다(D3D12 WARP는 0). 갱신만 있는 묶음도 장치에
+    // 빈 버퍼를 넘기지 않는다.
     graphics::BufferDesc desc;
-    desc.size = RoundUp(scratchBytes, RayScratchStep);
+    desc.size = RoundUp(scratchBytes == 0 ? 1 : scratchBytes, RayScratchStep);
     desc.usage = graphics::BufferUsage::ShaderWrite | graphics::BufferUsage::Raw;
     auto scratch = graph.CreateBuffer(desc, "RayBuildScratch");
     if (!scratch) {

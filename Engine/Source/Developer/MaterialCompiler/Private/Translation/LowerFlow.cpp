@@ -1,5 +1,6 @@
 #include <CoreTypeBindings/CoreValueTypes.generated.h>
 #include <CoreTypeBindings/CoreValueTypes.h>
+#include <MaterialCompiler/MaterialOperatorInputs.h>
 #include <MaterialSchema/Nodes/Math/ConvertInput.generated.h>
 #include <MaterialSchema/Nodes/Math/ConvertMapping.generated.h>
 #include <MaterialSchema/Nodes/Math/ConvertOutput.generated.h>
@@ -327,8 +328,10 @@ Result<void> ReadElementColor(nodegraph::NodePropertyReader& element, StringView
     }
 
     static constexpr StringView Channels[MaxIrComponents] = {"r", "g", "b", "a"};
+    // 적지 않은 칸은 LinearColor의 기본값이다.
+    static constexpr float Defaults[MaxIrComponents] = {0.0f, 0.0f, 0.0f, 1.0f};
     for (usize index = 0; index < MaxIrComponents; ++index) {
-        auto channel = color.Value().ReadFloat(Channels[index], 0.0f);
+        auto channel = color.Value().ReadFloat(Channels[index], Defaults[index]);
         if (!channel) {
             return Result<void>::Failure(channel.Error());
         }
@@ -937,3 +940,18 @@ Span<const LoweringEntry> FlowLowerings() noexcept {
 }
 
 } // namespace rocks::material::detail
+
+namespace rocks::material {
+
+MaterialOperatorInputs MaterialOperatorInputsOf(OperatorKind kind) noexcept {
+    using namespace detail;
+    const usize index = static_cast<usize>(kind);
+    if (index >= sizeof(OperatorRules) / sizeof(OperatorRules[0])) {
+        return {};
+    }
+
+    const OperatorRule& rule = OperatorRules[index];
+    return {.minimum = OperatorArity(rule), .isVariable = rule.shape == OperatorShape::Variadic};
+}
+
+} // namespace rocks::material

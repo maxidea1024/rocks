@@ -199,25 +199,33 @@ bool RendererGpu::ViewNeedsGBufferE(graphics::Device& device, Span<const Instanc
             continue;
         }
 
-        // 정점 입력 셰이더가 없는 skinned·입자 묶음은 엔진 기본 머티리얼로 그린다
-        // (recordMaterialDraws).
+        // 그리기와 같은 셰이더 묶음을 고른다(recordMaterialDraws). 정점을 옮기는 묶음과 입자는 그
+        // 정점 입력의 것이고, 없으면 엔진 기본 머티리얼의 것이다.
         const MaterialGpu* material = PrepareMaterial(device, batch.material);
-        const bool skinnedFallback = batch.skinRow != NoSkinRow && material != nullptr &&
-                                     (!material->skinned || !material->morph || !material->cloth);
-        const bool particleFallback =
-            batch.particleDraw != NoParticleDraw && material != nullptr &&
-            material->particles[static_cast<uint32>(
-                renderer_->Particles().Draws()[batch.particleDraw].shape)] == nullptr;
-        if (skinnedFallback || particleFallback) {
-            const MaterialGpu* const fallback =
-                PrepareMaterial(device, renderer_->Materials().EngineDefault());
-            if (fallback != nullptr && WritesGBufferE(bakedOf(*fallback).volume)) {
-                return true;
+        const MaterialGpu* passes = material;
+        const auto formPasses = [&](const auto& formOf) noexcept -> const MaterialGpu* {
+            if (material != nullptr && formOf(*material) == nullptr) {
+                material = PrepareMaterial(device, renderer_->Materials().EngineDefault());
             }
+
+            return material != nullptr ? formOf(*material) : nullptr;
+        };
+        const Optional<DeformedMeshInput> deformedInput =
+            DeformedInputOf(batch, renderer_->Meshes().Find(batch.mesh));
+        if (deformedInput.HasValue()) {
+            const uint32 input = static_cast<uint32>(deformedInput.Value());
+            passes = formPasses(
+                [input](const MaterialGpu& value) noexcept { return value.deformed[input].Get(); });
+        } else if (batch.particleDraw != NoParticleDraw) {
+            const uint32 shape =
+                static_cast<uint32>(renderer_->Particles().Draws()[batch.particleDraw].shape);
+            passes = formPasses([shape](const MaterialGpu& value) noexcept {
+                return value.particles[shape].Get();
+            });
         }
 
-        if (material != nullptr && WritesGBufferE(usesLightmap ? bakedOf(*material).lightmap
-                                                               : bakedOf(*material).volume)) {
+        if (passes != nullptr &&
+            WritesGBufferE(usesLightmap ? bakedOf(*passes).lightmap : bakedOf(*passes).volume)) {
             return true;
         }
     }

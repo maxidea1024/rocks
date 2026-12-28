@@ -505,7 +505,8 @@ TEST(MeshTypeHooks_RegisterIsAtomic) {
         taken.Value().Release();
         // 자리가 비면 다시 등록된다.
         REQUIRE(RegisterMeshTypeHooks(nullptr, table, tokens));
-        CHECK(tokens.Size() == 2 && table.Count() == 2);
+        // 타입마다 hook과 bounds 확장이다.
+        CHECK(tokens.Size() == 4 && table.Count() == 4);
         tokens.Clear();
     }
 

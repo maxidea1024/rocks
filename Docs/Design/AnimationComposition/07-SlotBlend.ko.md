@@ -36,6 +36,8 @@ Result<void> EvaluateAnimationSlot(
 
 `atSectionEnd`는 위치가 지금 섹션의 끝과 같을 때 참이다. 끝에 머물러 있을 때만이 아니다. 경과 시간은 아직 섹션 안인데 float로 바꾼 위치가 섹션 끝이 되는 프레임이 있고, 역재생은 섹션 끝에서 들어간다. 이때 뒤 세그먼트를 쓰면 다음 동작의 첫 pose가 한 프레임 보인다. 역재생으로 섹션의 시작에 멈춘 경우는 거짓이다. 그 자리는 이 섹션에 있는 세그먼트의 시작이기 때문이다.
 
+`atSectionEnd`면 위치보다 허용 오차(4.3절) 안쪽으로 앞서 시작한 것도 아직 시작하지 않은 것으로 본다. 섹션의 끝은 저장된 float이고 세그먼트의 시작은 길이를 double로 더한 값이라, 같은 자리로 만든 둘이 마지막 자리에서 어긋날 수 있다. 그대로 비교하면 섹션의 끝에서 다음 동작의 첫 pose가 나온다.
+
 **root 고정.** `extractRootMotion`이 참이면 `rootMotion.enable`을 켠 클립의 root를 고정한다. `RootMotionMode`가 `None`이 아닐 때 켠다(8.3절).
 
 **버퍼.** 재생마다 필요한 pose와 커브는 `AnimationSlotScratch`에 둔다. 컴포넌트가 하나를 계속 쓰면 프레임마다 할당하지 않는다. `source`와 `out`은 다른 버퍼다. 가지 마스크를 쓰는 레이어(7.2절)는 둘 다 필요하기 때문이다. 필요 본의 평가 목록 밖 칸은 건드리지 않는다.
@@ -96,18 +98,18 @@ struct AnimationSlotLayer {
 몸통은 천천히, 팔은 빨리 새 동작으로 넘어가게 한다. UE의 Blend Profile이다. 스켈레톤이 이름 있는 프로필을 갖고, 컴포지션의 블렌드가 그 이름을 고른다.
 
 ```cpp
-enum class BoneBlendProfileMode : uint8 { TimeFactor = 0, WeightFactor = 1 };
+enum class BoneBlendProfileMode : uint8 { TimeFactor = 0, WeightFactor = 1, BlendMask = 2 };
 
 struct BoneBlendScale { Name boneName; float scale = 1.0f; };
 
 struct BoneBlendProfile {
     Name name;
     BoneBlendProfileMode mode = BoneBlendProfileMode::WeightFactor;
-    Array<BoneBlendScale> bones;     // 적지 않은 본은 1이다. 자식에게 물려주지 않는다
+    Array<BoneBlendScale> bones;     // 적지 않은 본은 1이다(BlendMask면 0). 자식에게 물려주지 않는다
 };
 ```
 
-`Skeleton::blendProfiles`에 둔다. 이름은 비어 있지 않고 대소문자를 가리지 않고 겹치지 않는다. 한 프로필 안에서 본이 겹치지 않고 `scale`은 유한하며 0 이상이다. 본 이름은 가상 본이어도 된다. 스켈레톤이나 메시에 없는 본은 쓸 때 건너뛴다. 메시와 스켈레톤을 연결할 때(`BuildPoseSkeleton`) 프로필마다 본 번호 순서의 `scale` 배열을 한 번 만들고, 같은 메시를 쓰는 컴포넌트가 함께 쓴다. UE의 세 번째 방식 `BlendMask`는 그래프의 레이어 노드가 쓰는 것이라 그래프 단계에서 더한다.
+`Skeleton::blendProfiles`에 둔다. 이름은 비어 있지 않고 대소문자를 가리지 않고 겹치지 않는다. 한 프로필 안에서 본이 겹치지 않고 `scale`은 유한하며 0 이상이다. 본 이름은 가상 본이어도 된다. 스켈레톤이나 메시에 없는 본은 쓸 때 건너뛴다. 메시와 스켈레톤을 연결할 때(`BuildPoseSkeleton`) 프로필마다 본 번호 순서의 `scale` 배열을 한 번 만들고, 같은 메시를 쓰는 컴포넌트가 함께 쓴다. `BlendMask`는 본마다의 세기를 적는 방식이다. 애니메이션 블렌드의 본별 속도([AnimationBlend](../AnimationBlend/05-Smoothing.ko.md) 5.2절)가 쓰고, 뒤에 그래프의 레이어 노드도 쓴다. 컴포지션의 블렌드는 이 방식을 고를 수 없다. 에셋의 검증이 거부하고, 재생 설정으로 주면 메시에 없는 프로필과 같이 다룬다. 그래서 `scale` 배열도 만들지 않는다.
 
 **본의 가중.** 블렌드 하나가 가중 b로 간다고 하자. t는 지난 시간의 비율(0~1), ease는 블렌드 곡선, w는 프로필이 없을 때의 가중, v는 이 블렌드를 시작하는 순간 그 본의 가중이다(UE `UBlendProfile::CalculateBoneWeight`).
 
@@ -168,12 +170,13 @@ root motion과 이벤트의 가중에는 프로필을 적용하지 않는다. UE
 - `easing`과 `customCurve`는 쓰지 않는다. UE의 노드도 읽지 않는다.
 - 프로필이 있으면 본마다 시간이 다르다. `TimeFactor`는 시간에 `scale`을 곱하고 `WeightFactor`는 나눈다(0은 건너뛴다).
 
-**계산.** `AnimationRuntime`의 `PoseInertializer`가 한다. 그래프의 노드도 같은 타입을 쓴다.
+**계산.** `AnimationRuntime`의 `PoseInertializer`가 한다. 그래프의 노드도 같은 타입을 쓴다. 컴포넌트의 것은 비공개 클래스 `SkeletalMeshInertialPose`에 있고, 컴포지션과 그래프가 함께 쓴다(AnimationGraph 15.8절).
 
 ```cpp
 class PoseInertializer {
 public:
-    // 다음 Apply에서 시작할 요청이다. 한 프레임에 여럿이면 본마다 가장 짧은 시간을 쓴다.
+    // 다음 Apply에서 시작할 요청이다. 한 프레임에 여럿이면 본마다 가장 짧은 시간을 쓴다. 프로필마다
+    // 가장 짧은 요청 하나만 남긴다.
     Result<void> Request(float duration, Name boneProfile) noexcept;
     void AddTime(float seconds) noexcept;
     // 기록이 없을 때 지금 보이는 pose를 첫 기록으로 넣는다.
@@ -184,6 +187,7 @@ public:
     bool IsActive() const noexcept;      // 진행 중이거나 요청이 있으면 참
     bool HasHistory() const noexcept;
     void Reset() noexcept;
+    void ForgetHistory() noexcept;       // 진행 중인 것과 기록만 지우고 요청은 남긴다
 };
 ```
 

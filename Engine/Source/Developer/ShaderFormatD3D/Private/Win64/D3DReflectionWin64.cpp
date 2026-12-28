@@ -199,6 +199,15 @@ public:
             return Tool("shader reflection has no description");
         }
 
+        statistics_ = {
+            .source = kind_ == D3DCodeKind::Dxil ? ShaderStatisticsSource::Dxil
+                                                 : ShaderStatisticsSource::Dxbc,
+            .instructions = desc.InstructionCount,
+            .textureInstructions = desc.TextureNormalInstructions + desc.TextureLoadInstructions +
+                                   desc.TextureCompInstructions + desc.TextureBiasInstructions +
+                                   desc.TextureGradientInstructions,
+            .flowControlInstructions = desc.StaticFlowControlCount + desc.DynamicFlowControlCount};
+
         for (UINT index = 0; index < desc.BoundResources; ++index) {
             typename Traits::BindDesc bind = {};
             if (FAILED(reflection.GetResourceBindingDesc(index, &bind))) {
@@ -228,6 +237,11 @@ public:
         }
 
         return ShaderToolOutcome::Success;
+    }
+
+    // Run이 읽은 명령 수다.
+    const ShaderStatistics& Statistics() const noexcept {
+        return statistics_;
     }
 
 private:
@@ -406,6 +420,7 @@ private:
     bool crossNames_ = false;
     ShaderReflection& out_;
     String& diagnostics_;
+    ShaderStatistics statistics_{};
 };
 
 // 공용 규칙을 거쳐 값 1 byte를 만든다(리플렉션 객체가 살아 있는 동안 — 이름이 그것을 가리킨다).
@@ -427,13 +442,12 @@ ShaderToolOutcome Normalize(const ShaderFormatDefinition& format,
 
 } // namespace d3d_reflection_detail
 
-ShaderToolOutcome BuildD3DBindingLayout(D3DCodeKind kind, const ShaderToolSet& tools,
-                                        const ShaderFormatDefinition& format, uint32 stage,
-                                        uint32 requiredFeatures,
-                                        Span<const ShaderParameterLayout> layouts,
-                                        Span<const ShaderSamplerUse> uses, bool hasUses,
-                                        Span<const uint8> code, Array<uint8>& out,
-                                        String& diagnostics) noexcept {
+ShaderToolOutcome
+BuildD3DBindingLayout(D3DCodeKind kind, const ShaderToolSet& tools,
+                      const ShaderFormatDefinition& format, uint32 stage, uint32 requiredFeatures,
+                      Span<const ShaderParameterLayout> layouts, Span<const ShaderSamplerUse> uses,
+                      bool hasUses, Span<const uint8> code, Array<uint8>& out,
+                      ShaderStatistics& statistics, String& diagnostics) noexcept {
     using namespace d3d_reflection_detail;
     out.Clear();
     ShaderReflection reflection(out.GetAllocator());
@@ -465,6 +479,7 @@ ShaderToolOutcome BuildD3DBindingLayout(D3DCodeKind kind, const ShaderToolSet& t
 
         Walker<D3D12Traits> walker(kind, false, reflection, diagnostics);
         const ShaderToolOutcome walked = walker.Run(*shader.Get());
+        statistics = walker.Statistics();
         return walked == ShaderToolOutcome::Success
                    ? Normalize(format, layouts, reflection, out, diagnostics)
                    : walked;
@@ -481,6 +496,7 @@ ShaderToolOutcome BuildD3DBindingLayout(D3DCodeKind kind, const ShaderToolSet& t
 
     Walker<D3D11Traits> walker(kind, hasUses, reflection, diagnostics);
     const ShaderToolOutcome walked = walker.Run(*shader.Get());
+    statistics = walker.Statistics();
     return walked == ShaderToolOutcome::Success
                ? Normalize(format, layouts, reflection, out, diagnostics)
                : walked;

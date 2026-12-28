@@ -108,6 +108,7 @@ bool AddParameter(Material& value, Guid id, material::MaterialParameterType type
                   uint32 texture = material::NoMaterialReference) noexcept {
     material::MaterialParameterInfo info(value.parameters.GetAllocator());
     SetKey(info.key, id);
+    info.defaultOwner = info.key.ownerAssetId;
     info.type = type;
     info.defaults[0] = first;
     info.texture = texture;
@@ -269,6 +270,48 @@ TEST(MaterialInstance_ResolvesParameterChain) {
     REQUIRE(fromRoot && fromRoot.Value().root == root && fromRoot.Value().artifactOwner == root);
     CHECK(parameters[0].defaults[0] == RootScalar);
     CHECK(textures[2] == rootTexture);
+
+    // 저장하지 않은 기본값: 인스턴스가 덮지 않은 값만 바뀐다. 종류나 주인이 다르면 쓰지 않는다.
+    const AssetId owner = asset_test::FixedId(OwnerIdValue);
+    using material::MaterialParameterType;
+    const MaterialDraftDefault drafts[] = {
+        {.owner = owner,
+         .parameterId = ScalarId,
+         .type = MaterialParameterType::Scalar,
+         .values = {0.25}},
+        {.owner = owner,
+         .parameterId = VectorId,
+         .type = MaterialParameterType::Vector,
+         .values = {0.1, 0.2, 0.3, 0.4}},
+        {.owner = owner, .parameterId = DoubleId, .type = MaterialParameterType::Vector},
+        {.owner = asset_test::FixedId(OwnerIdValue + 1),
+         .parameterId = DynamicId,
+         .type = MaterialParameterType::DynamicBool,
+         .values = {1.0}},
+        {.owner = owner,
+         .parameterId = FontId,
+         .type = MaterialParameterType::Font,
+         .values = {7.0}}};
+    const auto resolveDrafts = [&](ObjectHandle material) noexcept {
+        return ResolveMaterialInstanceParameters(source, access, material, parameters, textures,
+                                                 drafts)
+            .IsOk();
+    };
+    REQUIRE(resolveDrafts(root));
+    CHECK(parameters[0].defaults[0] == 0.25);
+    CHECK(parameters[1].defaults[0] == 0.1 && parameters[1].defaults[3] == 0.4);
+    CHECK(textures[2] == rootTexture && parameters[3].defaults[0] == RootFont);
+    CHECK(parameters[4].defaults[0] == 0.0 && parameters[5].defaults[0] == 0.0);
+    REQUIRE(resolveDrafts(mid));
+    CHECK(parameters[0].defaults[0] == static_cast<double>(MidScalar));
+    CHECK(parameters[1].defaults[2] == 0.3 && parameters[4].defaults[0] == 1.0);
+    // 함수 인스턴스가 정한 기본값은 함수의 값이 아니다.
+    REQUIRE(asset_test::WithBorrow<Material>(source, root, [&](Material& value) noexcept {
+        value.parameters[0].defaultOwner = asset_test::FixedId(OwnerIdValue + 1);
+        return true;
+    }));
+    REQUIRE(resolveDrafts(root));
+    CHECK(parameters[0].defaults[0] == RootScalar && parameters[1].defaults[0] == 0.1);
 
     CHECK(resolve(ObjectHandle{}).Error() == ErrorCode::InvalidArgument);
     CHECK(resolve(rootTexture).Error() == ErrorCode::TypeMismatch);

@@ -10,6 +10,8 @@
 #include "../Viewport/ViewportSelfCheck.h"
 #include "BoneDrawSize.h"
 #include "MeshSkeletonTools.h"
+#include "SkeletonBoneDetailsPanel.h"
+#include "SkeletonBonePose.h"
 #include "SkeletonBlendHeader.h"
 #include "SkeletonEditing.h"
 #include "SkeletalMeshViewTool.h"
@@ -18,6 +20,7 @@
 #include "SkeletonTreePanel.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/Rotator.h>
 #include <Core/Move.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
@@ -39,12 +42,15 @@ namespace {
 
 constexpr StringView SkeletonTreeCaptureName = "SkeletalMeshSkeletonTree.ppm";
 constexpr StringView BonePickerCaptureName = "SkeletalMeshVirtualBonePicker.ppm";
+constexpr StringView BoneReductionCaptureName = "SkeletalMeshBoneReductionMenu.ppm";
+constexpr StringView RemoveChildrenLabel = "Remove Children...";
 constexpr StringView RetargetingCaptureName = "SkeletalMeshRetargeting.ppm";
 constexpr StringView BlendProfileCaptureName = "SkeletalMeshBlendProfile.ppm";
 constexpr StringView BlendNameCaptureName = "SkeletalMeshBlendProfileName.ppm";
 constexpr StringView SelfCheckProfileName = "RocksSelfCheck";
 constexpr StringView BonesCaptureName = "SkeletalMeshViewportBones.ppm";
 constexpr StringView BonesMenuCaptureName = "SkeletalMeshViewportBonesMenu.ppm";
+constexpr StringView BonePoseCaptureName = "SkeletalMeshBonePose.ppm";
 constexpr StringView SocketCaptureName = "SkeletalMeshSocketGizmo.ppm";
 constexpr StringView BonesMenuLabel = "Bones";
 constexpr StringView AddVirtualBoneLabel = "Add Virtual Bone";
@@ -109,6 +115,31 @@ void CaptureBonePicker(const SkeletonTreePanel& panel, const PanelSelfCheckConte
     add.Close();
 }
 
+// 고른 본의 문맥 메뉴에서 LOD에서 자식을 빼는 하위 메뉴를 열어 찍는다.
+void CaptureBoneReductionMenu(const SkeletonTree& tree, const PanelSelfCheckContext& context,
+                              bool& passed) noexcept {
+    ui::MenuAnchor& anchor = *tree.ContextMenu();
+    if (!Expect(anchor.OpenAt(Vec2{40.0f, 20.0f}).IsOk() && context.drawFrames.Execute() &&
+                    anchor.IsOpen(),
+                "the context menu of the tree opens", passed)) {
+        return;
+    }
+
+    ui::MenuRow* const row = FindRow(anchor.MenuContent(), RemoveChildrenLabel);
+    if (Expect(row != nullptr, "the context menu removes bones from LODs", passed)) {
+        if (row->IsEnabled()) {
+            Expect(row->OpenSubMenuFocused(0).IsOk() && context.drawFrames.Execute() &&
+                       row->IsOpen() && context.capture.Execute(BoneReductionCaptureName),
+                   "the capture of the bone reduction menu is written", passed);
+        } else {
+            Log::Info(LogEditorMesh, "Skeleton self check: the mesh is read-only or has one bone; "
+                                     "the bone reduction menu is not captured");
+        }
+    }
+
+    anchor.Close();
+}
+
 // 지금 열린 Show 메뉴의 Bones 항목이다. 메뉴가 닫혀 있으면 null이다.
 ui::MenuRow* FindBonesRow(MeshEditorWindow& window) noexcept {
     ui::ToolBarComboButton* const show = FindViewportShowCombo(*window.Viewport());
@@ -171,6 +202,7 @@ bool CheckSkeletonTree(MeshEditorWindow& window, const PanelSelfCheckContext& co
            "the first bone is selected", passed);
     Expect(context.capture.Execute(SkeletonTreeCaptureName), "the capture is written", passed);
     CaptureBonePicker(*panel, context, passed);
+    CaptureBoneReductionMenu(*panel->Tree(), context, passed);
     state.Selection().Clear();
     return Expect(context.drawFrames.Execute(), "the tree draws without a selection", passed) &&
            passed;
@@ -222,6 +254,57 @@ bool CheckSkeletalMeshView(MeshEditorWindow& window,
     CaptureBonesMenu(window, context, passed);
     return Expect(DrawViewportScene(context) && tool->Overlay()->Names().IsEmpty(),
                   "the viewport draws without a selection", passed) &&
+           passed;
+}
+
+bool CheckSkeletonBonePose(MeshEditorWindow& window, TransactionHistory& history,
+                           const PanelSelfCheckContext& context) noexcept {
+    if (!context.drawFrames.IsBound() || !context.capture.IsBound()) {
+        return true;
+    }
+
+    bool passed = true;
+    SkeletalMeshViewTool* const tool = window.SkeletalViewTool();
+    const MeshSkeletonTools* const tools = window.Skeleton();
+    const SharedPtr<ui::DockManager> docks = window.Docks();
+    if (!Expect(tool != nullptr && tools != nullptr && docks && tools->State() &&
+                    tools->BonePose() && !tools->State()->Model().Items().IsEmpty(),
+                "the window has the bone tools", passed)) {
+        return false;
+    }
+
+    SkeletonSelection& selection = tools->State()->Selection();
+    SkeletonBonePose& bones = *tools->BonePose();
+    const SkeletonItemRef bone = tools->State()->Model().Items()[0].ref;
+    const usize records = history.UndoCount();
+    const auto isTurned = [tool, &bone]() noexcept {
+        const uint32 joint = tool->Pose().Find(bone);
+        return joint != NoSkeletonJoint &&
+               AngularDistance(tool->Pose().Transforms()[joint].rotation,
+                               tool->Pose().Bases()[joint].rotation) > 0.5;
+    };
+    const PreviewBoneOffset turn{
+        .bone = bone.name,
+        .offset = Transform(Rotator<double>(0.0, 0.0, 60.0).ToQuaternion(), Vec3d(), Vec3d::One())};
+    Expect(selection.SelectOne(bone).IsOk() && bones.Set("Rotate Bone", {&turn, 1}).IsOk() &&
+               docks->ActivateTab(SkeletalMeshEditorDetailsTab).IsOk() &&
+               DrawViewportScene(context) && tool->Gizmo().Frame().HasValue() && isTurned(),
+           "the preview shows a turned bone with a gizmo", passed);
+    const SkeletonBoneDetailsPanel* const details = tools->DetailsTab()->BonePanel();
+    Expect(details != nullptr && details->GetVisibility() == ui::Visibility::Visible,
+           "the details show the bone", passed);
+    Expect(context.capture.Execute(BonePoseCaptureName), "the capture of the bone is written",
+           passed);
+
+    // 돌린 본과 앞으로 가져온 탭을 되돌린다.
+    Expect(history.UndoCount() == records + 1 && history.Undo().IsOk() && bones.Offsets().IsEmpty(),
+           "the bone is undone", passed);
+    Expect(DrawViewportScene(context) && !isTurned(), "the preview shows the bone turned back",
+           passed);
+    selection.Clear();
+    return Expect(docks->ActivateTab(SkeletalMeshEditorAssetDetailsTab).IsOk() &&
+                      DrawViewportScene(context) && !tool->Gizmo().Frame().HasValue(),
+                  "the viewport draws without the bone", passed) &&
            passed;
 }
 

@@ -12,6 +12,7 @@
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMeshCollisionSource.h>
 #include <Mesh/StaticMesh/StaticMeshLightmapRestrictions.h>
+#include <MeshTools/CookedShapeFormatKey.h>
 #include <MeshTools/StaticMeshLightmapRules.h>
 #include <MeshTools/StaticMeshReduction.h>
 #include <MeshTools/StaticMeshVertexOrder.h>
@@ -98,16 +99,7 @@ Result<ContentHash> LocalKey(const CookContext& context, NamePool& names, const 
         mesh_cook::WriteReductionKey(writer, input);
     }
 
-    const CookedShapeFormat format =
-        CurrentCookedShapeFormat(physics.collisionMarginFraction, physics.collisionMarginMax);
-    writer.WriteU64(format.libraryVersion);
-    writer.WriteU64(format.libraryCommit);
-    writer.WriteU32(format.libraryPatch);
-    writer.WriteU32(format.schema);
-    writer.WriteU32(format.axisMapping);
-    writer.WriteU32(format.unitConversion);
-    writer.WriteF32(format.collisionMarginFraction);
-    writer.WriteF32(format.collisionMarginMax);
+    WriteCookedShapeFormatKey(writer, physics);
     writer.WriteI64(mesh.lodForCollision);
     writer.WriteBool(complexTriangles);
     // complex 충돌 메시(7.1.30절 PH6e5a — 없으면 표지만).
@@ -236,6 +228,7 @@ Result<void> ShapeOf(const CookedMesh& cooked, StaticMeshRenderData& out) noexce
         lod.colors = source.lod.colors;
         lod.indexFormat = source.lod.indexFormat;
         lod.indices = source.lod.indices;
+        lod.clusters = source.lod.clusters;
         if (auto copied = lod.texCoords.TryAppend(source.lod.texCoords.View()); !copied) {
             return copied;
         }
@@ -273,6 +266,7 @@ void StripStreams(StaticMeshRenderLod& lod) noexcept {
     lod.tangentBasis = MeshRenderStream{};
     lod.colors = MeshRenderStream{};
     lod.indices = MeshRenderStream{};
+    lod.clusters = MeshRenderStream{};
     lod.indexFormat = 0;
     lod.texCoords.Clear();
 }
@@ -512,6 +506,7 @@ Result<void> WriteStaticMeshNuggetHeader(const StaticMeshRenderData& renderData,
 
         mesh_cook::PutHeaderLodStreams(writer, lod);
         mesh_cook::PutHeaderLodIndices(writer, lod);
+        mesh_cook::PutHeaderStream(writer, lod.clusters);
     }
 
     writer.WriteU32LE(static_cast<uint32>(physics.convexBytes.Size()));
@@ -581,6 +576,8 @@ Result<void> ReadStaticMeshNuggetHeader(Span<const uint8> bytes, StaticMeshRende
         if (auto read = mesh_cook::ReadHeaderLodIndices(reader, lod); !read) {
             return read;
         }
+
+        mesh_cook::ReadHeaderStream(reader, lod.clusters);
 
         (void)out.lods.TryPushBack(Move(lod));
     }
@@ -1348,7 +1345,7 @@ void StaticMeshCookProcessor::WriteSettingsKey(NuggetKeyWriter& writer,
     writer.WriteU32(StaticMeshVertexOrderVersion);
     writer.WriteU32(PolyteBuildVersion);
     writer.WriteU32(PolytePageLayoutVersion);
-    cook_physics::WriteCookedShapeFormatKey(writer, physics_);
+    WriteCookedShapeFormatKey(writer, physics_);
 }
 
 Result<void> StaticMeshCookProcessor::SetPhysicsSettings(const PhysicsSettings& settings) noexcept {

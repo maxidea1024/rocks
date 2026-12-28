@@ -6,7 +6,7 @@ AssetSystem 4.6절 진단 표에 등록한다(요구 MR10).
 |---|---|---|
 | `InvalidMeshData` | 오류 | 위상·속성 불변식 위반, 위치 비유한값 |
 | `NonFiniteAttribute` | 경고 | UV·색 비유한값을 고침 |
-| `UvOutOfRange` | 경고 | UV 절댓값이 `MeshUvRangeWarning` 초과 |
+| `UvOutOfRange` | 경고 | UV 절댓값이 `MeshUvRangeWarning` 초과(`useFullPrecisionUVs`면 빌드가 내지 않는다) |
 | `NonNormalizedWeights` | 경고 | 스킨 가중치 합이 `BoneWeightTotal`이 아님 |
 | `TooManyInfluences` | 오류 | 정점 영향이 `MeshMaxSourceInfluences` 초과(원본 상한) |
 | `InfluencesTrimmed` | 정보 | 쿠킹 상한으로 영향을 버림 |
@@ -23,6 +23,8 @@ AssetSystem 4.6절 진단 표에 등록한다(요구 MR10).
 | `InvalidClipData` | 오류 | 클립 상한·frame rate 위반 |
 | `InvalidAnimationComposition` | 오류 | 애니메이션 컴포지션 규칙 위반([AnimationComposition](../AnimationComposition/04-Asset.ko.md) 4.3절) |
 | `AnimationCompositionNotPlayable` | 경고 | 규칙을 어긴 애니메이션 컴포지션을 임포트함. 저장은 되지만 고치기 전에는 쿠킹과 재생이 거부한다(4.3절) |
+| `InvalidAnimationBlend` | 오류 | 애니메이션 블렌드 규칙 위반([AnimationBlend](../AnimationBlend/03-Asset.ko.md) 3.2절) |
+| `AnimationBlendNotPlayable` | 경고 | 규칙을 어긴 애니메이션 블렌드를 임포트함. 저장은 되지만 고치기 전에는 쿠킹과 재생이 거부한다(AnimationBlend 3.2절) |
 | `EventPropertiesDropped` | 경고 | 이벤트 종류별 속성을 버림 |
 
 ### 11.1 손상 데이터 오류(`CorruptData` — AssetSystem 19장)

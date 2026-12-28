@@ -95,6 +95,12 @@
     "LevelEditor.Commands.ShowAllToolTip": {
       "source": "Shows all items"
     },
+    "LevelEditor.Commands.ShowNavigation": {
+      "source": "Navigation"
+    },
+    "LevelEditor.Commands.ShowNavigationToolTip": {
+      "source": "Show Navigation"
+    },
     "LevelEditor.Commands.ShowOnlySelected": {
       "source": "Show Only Selected"
     },
@@ -134,6 +140,24 @@
     "LevelEditor.MainMenu.Select.Hierarchy": {
       "source": "Hierarchy"
     },
+    "LevelEditor.Modes.ActivationFailed": {
+      "source": "The {Mode} mode could not be started"
+    },
+    "LevelEditor.Modes.Category": {
+      "source": "Editor Modes"
+    },
+    "LevelEditor.Modes.Combo": {
+      "source": "{Mode} Mode"
+    },
+    "LevelEditor.Modes.CommandToolTip": {
+      "source": "Activate Mode: {Mode}"
+    },
+    "LevelEditor.Modes.NoSettings": {
+      "source": "This mode has no settings."
+    },
+    "LevelEditor.Modes.PanelFailed": {
+      "source": "The settings of this mode could not be shown: {Reason}"
+    },
     "LevelEditor.Outliner.ActorOptions": {
       "source": "Actor Options"
     },
@@ -169,6 +193,9 @@
     },
     "LevelEditor.Outliner.VisibilityMenu.World": {
       "source": "World"
+    },
+    "LevelEditor.Panel.Modes": {
+      "source": "Modes"
     },
     "LevelEditor.Panel.Outliner": {
       "source": "Outliner"
@@ -251,17 +278,68 @@
     "LevelEditor.ToolBar.SparksToolTip": {
       "source": "List of world Sparks classes available to the user for editing or creation."
     },
+    "LevelEditor.TryoutViewportToolbar.Settings": {
+      "source": "Settings"
+    },
+    "LevelEditor.TryoutViewportToolbar.SettingsToolTip": {
+      "source": "Viewport-related settings"
+    },
+    "LevelEditor.Viewport.MissingTexelStates": {
+      "source": "Lightmap texel states are missing. Build lighting on this computer to see them."
+    },
     "LevelEditor.Viewport.NoLevel": {
       "source": "Open a level to view it here."
     },
     "LevelEditor.Viewport.NoScene": {
       "source": "Scene rendering needs the editor asset source"
     },
+    "LevelEditor.Viewport.OverlapFive": {
+      "source": "5 lights: 1 without a shadow map channel"
+    },
+    "LevelEditor.Viewport.OverlapFour": {
+      "source": "4 lights"
+    },
+    "LevelEditor.Viewport.OverlapNone": {
+      "source": "0 lights"
+    },
+    "LevelEditor.Viewport.OverlapOne": {
+      "source": "1 light"
+    },
+    "LevelEditor.Viewport.OverlapSix": {
+      "source": "6 lights: 2 without a shadow map channel"
+    },
+    "LevelEditor.Viewport.OverlapThree": {
+      "source": "3 lights"
+    },
+    "LevelEditor.Viewport.OverlapTwo": {
+      "source": "2 lights"
+    },
     "LevelEditor.Viewport.RebuildLighting": {
       "source": "LIGHTING NEEDS TO BE REBUILT ({N, plural, one {# unbuilt object} other {# unbuilt objects}})",
       "args": {
         "N": "number"
       }
+    },
+    "LevelEditor.Viewport.TexelBorder": {
+      "source": "Border"
+    },
+    "LevelEditor.Viewport.TexelEmpty": {
+      "source": "Empty"
+    },
+    "LevelEditor.Viewport.TexelInvalid": {
+      "source": "Invalid"
+    },
+    "LevelEditor.Viewport.TexelNoLightmap": {
+      "source": "No lightmap"
+    },
+    "LevelEditor.Viewport.TexelUnknown": {
+      "source": "Unknown"
+    },
+    "LevelEditor.Viewport.TexelUnused": {
+      "source": "Unused"
+    },
+    "LevelEditor.Viewport.TexelValid": {
+      "source": "Valid"
     },
     "LevelEditor.ViewportToolbar.CoordinateSystem": {
       "source": "Coordinate System"
@@ -371,6 +449,9 @@
     },
     "Outliner.Drop.Self": {
       "source": "Cannot attach to itself"
+    },
+    "Outliner.Drop.Stays": {
+      "source": "{Name} always stays under {Parent}"
     },
     "Outliner.Folder.AllDescendants": {
       "source": "All Descendants"

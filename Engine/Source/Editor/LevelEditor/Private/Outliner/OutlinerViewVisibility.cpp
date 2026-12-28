@@ -207,7 +207,7 @@ void OutlinerView::EndVisibilityPaint() noexcept {
 }
 
 void OutlinerView::OnVisibilityChanged(const EditDocument&) noexcept {
-    World* world = session_.GetWorld();
+    World* world = worldSource_.GetWorld();
     // 다시 만들기가 밀려 있으면 그때 함께 읽는다.
     if (rebuildPending_ || !tree_ || world == nullptr || !model_.RefreshVisibility(*world)) {
         return;

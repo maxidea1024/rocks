@@ -7,6 +7,7 @@
 #include <RenderBase/PipelineStatePresets.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/DisplayOutput.h>
+#include <Renderer/PolyteGpu.h>
 
 namespace sandbox::screen {
 
@@ -151,7 +152,7 @@ ScreenRenderer::ScreenRenderer(Allocator& allocator, const render::EngineShaderH
                                const render::TemporalUpscalerRegistry* upscalers,
                                const render::PathTracingDenoiserRegistry* denoisers) noexcept
     : allocator_(allocator), host_(host), resources_(allocator), ui_(allocator),
-      captured_(allocator), scheduler_(allocator),
+      gpuTimes_(allocator), captured_(allocator), scheduler_(allocator),
       scenes_(allocator, MakeRendererDesc(scheduler_, startup),
               MakeRendererGpuDesc(resources_, startup, upscalers, denoisers)),
       sceneRetired_(allocator), sceneOutputs_(allocator) {
@@ -301,6 +302,23 @@ Result<void> ScreenRenderer::OnLaneStart(render::RenderLaneContext& context) noe
         Log::Warning(LogSandboxScreen,
                      "Renderer scenes are not available; the built-in scene is drawn: {Error}",
                      ErrorCodeName(scenes.Error()));
+    } else {
+        const render::TemporalUpscalerAvailability& upscalers = scenes_.UpscalerAvailability();
+        uint32 support = 0;
+        for (uint32 method = 0; method < render::TemporalUpscalerMethodCount; ++method) {
+            support |= (upscalers.methods[method].registered ? 1u : 0u) << (2 * method);
+            support |= (upscalers.methods[method].supported ? 2u : 0u) << (2 * method);
+        }
+
+        upscalerSupport_.Store<platform::MemoryOrder::Release>(support);
+        const render::IndirectLightingCaps lighting = scenes_.IndirectLightingSupport(device);
+        const auto bit = [](ScreenFeature feature, bool on) noexcept {
+            return (on ? 1u : 0u) << static_cast<uint32>(feature);
+        };
+        features_.Store<platform::MemoryOrder::Release>(
+            bit(ScreenFeature::Radia, lighting.radiaDevice) |
+            bit(ScreenFeature::MeshDistanceFields, lighting.meshDistanceFields) |
+            bit(ScreenFeature::Polyte, render::PolyteCapsOf(device).supported));
     }
 
     // 자기 그래프에 UI pass를 더하므로 집합 판으로 열고 교체는 프레임 처음에 스스로
@@ -313,6 +331,24 @@ Result<void> ScreenRenderer::OnLaneStart(render::RenderLaneContext& context) noe
     }
 
     return Result<void>::Success();
+}
+
+ScreenUpscalerSupport ScreenRenderer::UpscalerSupport(uint32 method) const noexcept {
+    if (method >= render::TemporalUpscalerMethodCount) {
+        return ScreenUpscalerSupport::Missing;
+    }
+
+    const uint32 bits = upscalerSupport_.Load<platform::MemoryOrder::Acquire>() >> (2 * method);
+    if ((bits & 1u) == 0) {
+        return ScreenUpscalerSupport::Missing;
+    }
+
+    return (bits & 2u) != 0 ? ScreenUpscalerSupport::Supported : ScreenUpscalerSupport::Unsupported;
+}
+
+bool ScreenRenderer::Supports(ScreenFeature feature) const noexcept {
+    const uint32 bits = features_.Load<platform::MemoryOrder::Acquire>();
+    return ((bits >> static_cast<uint32>(feature)) & 1u) != 0;
 }
 
 void ScreenRenderer::OnLaneStop(render::RenderLaneContext& context) noexcept {
@@ -405,6 +441,7 @@ bool ScreenRenderer::AddRendererScenes(render::RenderFrameContext& context,
     scenes_.SetSparseVolumeTextureStreamingSettings(packet.sparseVolumeTextureStreaming);
     scenes_.SetTerrainSettings(packet.terrain);
     scenes_.SetPostChainSettings(packet.postChain);
+    scenes_.SetVolumetricCloudSettings(packet.volumetricCloud);
     scenes_.SetSystemSettings(packet.system);
     pool_->SetTransientAliasing(packet.system.transientAliasing);
     if (auto recorded = scenes_.Record(context.Device(), context.Handles(), graph, *cache_,
@@ -416,16 +453,26 @@ bool ScreenRenderer::AddRendererScenes(render::RenderFrameContext& context,
                      ErrorCodeName(recorded.Error()));
     }
 
+    frameTerrainRows_ = {};
     for (const render::RendererSceneOutput& output : sceneOutputs_) {
         if (output.displayed) {
             ++stats_.rendererSceneFrames;
-            uint32 waiting = 0;
+            ScreenTerrainRows& rows = frameTerrainRows_;
             for (const render::RenderViewResult& view : scenes_.GetRenderer().Views()) {
-                waiting += view.terrainWaiting + view.terrainDisplaysWaiting;
+                rows.waiting += view.terrainWaiting + view.terrainDisplaysWaiting;
+                // 반사 capture의 면은 늘 Forward+라 지형을 heightmap으로 그린다.
+                if (!view.reflectionCapture) {
+                    rows.heightmap += static_cast<uint32>(view.visibleTerrain.Size());
+                    rows.polyte += view.terrainPolyteRows;
+                }
             }
 
-            if (waiting == 0) {
+            if (rows.waiting == 0) {
                 lastCompleteTerrainFrame_.Store<platform::MemoryOrder::Relaxed>(packet.number);
+            }
+
+            if (rows.waiting == 0 && rows.heightmap + rows.polyte != 0) {
+                lastDrawnTerrainFrame_.Store<platform::MemoryOrder::Relaxed>(packet.number);
             }
 
             return true;
@@ -512,7 +559,9 @@ bool ScreenRenderer::FinishFrame(render::RenderFrameContext& context, render::Re
             capturedVolumeLightmaps_[slot] = scenes.IsEmpty()
                                                  ? render::VolumeLightmapStats{}
                                                  : scenes_.VolumeLightmapStatsOf(scenes[0].scene);
+            capturedTerrainRows_[slot] = frameTerrainRows_;
             ++stats_.captures;
+            WriteVideoFrame(pixels);
         } else {
             // 앞 프레임의 화면이 남아 있으면 그것이 capture로 저장되므로 실패를 드러낸다.
             Log::Error(LogSandboxScreen, "The screen capture could not be read back: {Error}",
@@ -521,6 +570,35 @@ bool ScreenRenderer::FinishFrame(render::RenderFrameContext& context, render::Re
     }
 
     return true;
+}
+
+Result<void> ScreenRenderer::OpenVideo(const char* path) noexcept {
+    return video_.Open(path, platform::FileOpenMode::CreateAlways)
+               ? Result<void>::Success()
+               : Result<void>::Failure(ErrorCode::InvalidArgument);
+}
+
+void ScreenRenderer::WriteVideoFrame(const Array<uint8>& pixels) noexcept {
+    if (!video_.IsOpen() || videoFailed_) {
+        return;
+    }
+
+    if (videoFrames_ == 0) {
+        videoWidth_ = width_;
+        videoHeight_ = height_;
+    }
+
+    // 인코더는 프레임 크기 하나만 안다.
+    const bool sameSize = videoWidth_ == width_ && videoHeight_ == height_;
+    if (!sameSize || !video_.WriteAll(pixels.Data(), pixels.Size()).status) {
+        videoFailed_ = true;
+        Log::Error(LogSandboxScreen,
+                   "Video frame {Frame} could not be written ({Width}x{Height}, same size {Same})",
+                   videoFrames_, width_, height_, sameSize);
+        return;
+    }
+
+    ++videoFrames_;
 }
 
 // 텍스처 표시 view를 그린다(장면 대신 — 18.5절 6항).
@@ -879,7 +957,8 @@ void RenderScreen(render::RenderFrameContext& context, ScreenPacket& packet) noe
 
     renderer.width_ = packet.width;
     renderer.height_ = packet.height;
-    render::RenderGraph graph(render::MakeRenderGraphDesc(context, *renderer.pool_));
+    render::RenderGraph graph(
+        render::MakeRenderGraphDesc(context, *renderer.pool_, &renderer.gpuTimes_));
     ScreenTarget target{swapChain, {}};
     const bool hdrWindow = colorSpace.Value() != graphics::SwapChainColorSpace::Srgb;
     bool added = renderer.AddScene(context, graph, hdrWindow, packet, target);

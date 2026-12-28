@@ -57,7 +57,7 @@ UE `UTransBuffer`의 중첩 규칙을 따르고, Transaction마다 id(늘어나�
    - **되쓰기:** UE `Cancel`은 기록만 버리고 바뀐 값을 그대로 둔다. Rocks는 되돌린다 — 취소 뒤 기록 없는 변경이 남으면 다음 undo가 그것을 건너뛰어 상태가 어긋나기 때문이다.
    - `ApplyUndo`가 Failure(`ShuttingDown`·`OutOfMemory` 등 — 아무것도 쓰지 않음)면 Transaction을 목록에 되돌리고 열린 상태를 유지한 채 오류를 돌려준다(호출자가 End로 확정하거나 다시 Cancel한다). 대상별 실패(살아 있지 않은 객체)는 로그로 남기고 결과로 돌려준다.
    - 성공하면 Transaction을 해제하고 떼어 둔 redo·예산 초과분을 되살린다. 깊이 0. 통지 `Canceled`.
-4. **TransactionScope** — 생성자가 Begin, 소멸자가 End(그 id)다. `Cancel()` 뒤 소멸자는 End를 부르지 않는다(UE `IsOutstanding`). Begin이 실패한 범위는 아무것도 하지 않고(`IsOpen()` 거짓) 원인을 로그로 남긴다.
+4. **TransactionScope** — 생성자가 Begin, 소멸자가 End(그 id)다. `Cancel()` 뒤 소멸자는 End를 부르지 않는다(UE `IsOutstanding`). 다른 쪽이 이미 취소한 범위는 `Abandon()`으로 놓는다(아직 열려 있으면 계약 위반이다). Begin이 실패한 범위는 아무것도 하지 않고(`IsOpen()` 거짓) 원인을 로그로 남긴다.
 5. **TransactionToken** — 여러 프레임에 걸친 작업용이다. `TransactionHistory::BeginToken(제목)`이 열고, 토큰의 `End()`·`Cancel()`이 닫는다. 끝내지 않고 소멸하면 End다(drag가 놓쳐도 기록이 남게 — 소멸 경로는 경고 로그). **규칙:** `InteractiveEdit::Begin`은 열린 Transaction(범위나 토큰) 안에서 부른다. Update는 `OnBeforeEdit`를 다시 부르지 않으므로 drag 중간에 연 Transaction은 아무것도 기록하지 못하기 때문이다. 열린 Transaction 없이 Begin한 drag는 15.4절 규칙대로 진단 로그가 남는다.
 
 ### 15.4 기록
@@ -147,6 +147,7 @@ UE `UTransBuffer`의 중첩 규칙을 따르고, Transaction마다 id(늘어나�
 | 9 | RM1a 리뷰 반영(15.13절): 열린 편집이 있으면 구간 열기 Busy, 지금 없는(hold) 대상은 다시 묶지 않음 |
 | 8 | RM1 설계 교차검증 반영(15.13절): 다시 묶기는 값 형 레코드가 같을 때만(배치가 바뀐 값은 버림 — 변환은 RM2), 값 상자 안 weak 교체, ended는 값 대상 빼기·참조 null·루트만 비우기, 있음 고정 놓고 다시 잡기, `StructuralStep::RemapObjects` 순수 가상, 셸 순서에 `NotifyFrameEnd`, 입력 검사(to 중복·to가 from에), `HoldBusy` 뺌(모달 프레임은 셸 일을 돌리지 않음), Prune 미루기 대신 문서 Bump 미루기, handle 자리 목록 |
 | 11 | 객체를 떠 두고 되쓰기 `CaptureObject`·`RestoreObject`(15.14절 — 머티리얼 편집기 ME6a) |
+| 12 | 뜬 내용을 다른 객체에 쓰기 `CopyCapture`(15.14절 6 — 머티리얼 편집기 ME9d2) |
 
 ### 15.11 UE와 다른 점(요약)
 
@@ -231,4 +232,5 @@ UE 근거: `UTransBuffer::OnObjectsReinstanced`(`Editor/UnrealEd/Private/EditorT
 3. **dirty는 19.3절 fence 그대로다.** 뜬 때 깨끗했고 그 뒤 저장하지 않았으면 깨끗해진다. 아니면 dirty다. undo하면 되쓰기 전의 dirty로 돌아온다.
 4. **실패.** 되쓰지 못하면 객체·기록부(redo 목록 포함)·dirty·사본이 모두 그대로다. 사본은 성공했을 때만 빈다.
 5. **reload.** 사본은 `RemapObjects`의 대상이 아니다. 뜬 객체가 바뀌었으면 되쓰기가 오류로 끝난다. 지금 쓰는 쪽(머티리얼·머티리얼 함수)은 Sparks 형이 아니라 바뀌지 않는다.
-6. **시험(EditorTests `ObjectCapture_`).** 여러 번 고친 뒤 되쓰기와 undo·redo 왕복, 뜬 때의 dirty와 그 뒤 저장, 거부(빈 사본·열린 Transaction·기록할 수 없는 필드·끝난 객체 — redo 목록이 남음), 할당 실패마다 그대로인지.
+6. **`CopyCapture(ObjectCapture&, to)`(개정 12).** 뜬 내용을 다른 임시 객체에도 쓴다. 다른 편집기가 붙잡은 에셋의 적용한 판을 읽을 때 쓴다([MaterialEditor 15장](../MaterialEditor/15-InstancesAndFunctions.ko.md) MED118). 상자는 복사할 수 없으므로 `AssignDetachedValues`로 값을 to에 옮긴 뒤 to에서 다시 뜬다. 기록과 통지는 없다. 다시 뜨지 못하면 옮긴 값을 되돌린다.
+7. **시험(EditorTests `ObjectCapture_`).** 여러 번 고친 뒤 되쓰기와 undo·redo 왕복, 뜬 때의 dirty와 그 뒤 저장, 거부(빈 사본·열린 Transaction·기록할 수 없는 필드·끝난 객체 — redo 목록이 남음), 할당 실패마다 그대로인지.

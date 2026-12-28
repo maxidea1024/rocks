@@ -33,6 +33,8 @@ public:
     }
 
     bool IsSelected(const SkeletonItemRef& item) const noexcept;
+    // 고른 것 가운데 소켓이 있는지다. 있으면 Details는 소켓만 보인다.
+    bool HasSocket() const noexcept;
 
     // 고른 것을 items로 바꾼다. items는 겹치지 않아야 한다.
     void Select(Array<SkeletonItemRef>&& items) noexcept;

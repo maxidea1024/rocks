@@ -369,10 +369,12 @@ struct Fixture {
     ObjectHandle SpawnIsm(ObjectHandle level, const Vec3d& location,
                           Span<const Transform> instances,
                           ComponentMobility mobility = ComponentMobility::Static,
-                          const Vec3d& scale = Vec3d::One(), AssetId useMesh = {}) noexcept {
+                          const Vec3d& scale = Vec3d::One(), AssetId useMesh = {},
+                          bool transient = false) noexcept {
         World& world = GetWorld();
         SpawnParams params;
         params.level = level;
+        params.transient = transient;
         auto actor = world.SpawnActor<Actor>(params);
         if (!actor) {
             return {};

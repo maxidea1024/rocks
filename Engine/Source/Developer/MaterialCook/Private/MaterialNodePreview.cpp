@@ -1,32 +1,31 @@
+#include "MaterialTranslationRun.h"
+
 #include <Base/Compiler.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
 #include <Material/Material.h>
 #include <Material/MaterialReferenceTables.h>
-#include <MaterialCompiler/MaterialConstants.h>
-#include <MaterialCompiler/MaterialShaderTraitsBuilder.h>
-#include <MaterialCompiler/MaterialSourceWriter.h>
 #include <MaterialCompiler/MaterialTranslation.h>
 #include <MaterialCompiler/MaterialTranslator.h>
 #include <MaterialCook/MaterialArtifactBuild.h>
 #include <MaterialCook/MaterialCookCatalog.h>
+#include <MaterialCook/MaterialFunctionPreview.h>
 #include <MaterialCook/MaterialNodePreview.h>
 #include <MaterialCook/MaterialTranslationLinker.h>
-#include <MaterialCook/MaterialTranslationNugget.h>
 #include <MaterialCook/MaterialTranslationPrepared.h>
 #include <MaterialCook/UiMaterialLimit.h>
-#include <MaterialSchema/MaterialShaderTraits.h>
 
 // 노드 미리보기 만들기다(Docs/Design/MaterialEditor 12.5b절). 규칙은 공개 헤더 주석을 따른다.
 namespace rocks {
 
 material::MaterialTraitsDesc MakeNodeViewTraits(const material::MaterialTraitsDesc& material,
-                                                material::MaterialPreviewRoot root) noexcept {
+                                                material::MaterialPreviewRoot root,
+                                                bool keepsBlendMode) noexcept {
     material::MaterialTraitsDesc traits;
     const bool keepsDomain = material.domain == MaterialDomain::UserInterface ||
                              material.domain == MaterialDomain::PostProcess;
     traits.domain = keepsDomain ? material.domain : MaterialDomain::Surface;
-    traits.blendMode = BlendMode::Opaque;
+    traits.blendMode = keepsBlendMode ? material.blendMode : BlendMode::Opaque;
     traits.shadingModel = root == material::MaterialPreviewRoot::Color
                               ? material::ShadingModelPreset::Unlit
                               : material::ShadingModelPreset::DefaultLit;
@@ -39,7 +38,8 @@ Result<void> TranslateNodeView(Allocator& allocator, const material::MaterialTra
                                material::MaterialTraitsDesc& traits,
                                material::MaterialTranslation& out) noexcept {
     input.previewRoot = material::MaterialPreviewRoot::Color;
-    traits = MakeNodeViewTraits(material, input.previewRoot);
+    const bool isFunction = IsFunctionPreviewGraph(input.document, input.names);
+    traits = MakeNodeViewTraits(material, input.previewRoot, isFunction);
     if (auto translated = material::TranslateMaterial(allocator, input, out);
         !translated || !out.succeeded || traits.domain != MaterialDomain::Surface ||
         out.previewRoot == material::MaterialPreviewRoot::Color) {
@@ -49,7 +49,7 @@ Result<void> TranslateNodeView(Allocator& allocator, const material::MaterialTra
     // 어디에 이을지도 대상에 따라 정해졌다.
     const auto consulted = out.consultedTarget;
     input.previewRoot = out.previewRoot;
-    traits = MakeNodeViewTraits(material, input.previewRoot);
+    traits = MakeNodeViewTraits(material, input.previewRoot, isFunction);
     auto translated = material::TranslateMaterial(allocator, input, out);
     out.consultedTarget |= consulted;
     return translated;
@@ -113,7 +113,7 @@ Result<void> LinkNodePreview(Allocator& allocator, const MaterialNodePreviewInpu
     source.collections = value.collections.View();
     source.steps = value.steps.View();
     MaterialTranslationLinkInputs link =
-        inputs.prepared.LinkInputs(inputs.catalog, inputs.references, inputs.prepared.RootId());
+        inputs.prepared.LinkInputs(inputs.catalog, inputs.prepared.RootId());
     link.translatedOnly = true;
     MaterialTranslationLinker linker(allocator, link);
     if (auto added = linker.AddOrigins(source.origins); !added) {
@@ -174,51 +174,20 @@ Result<void> BuildMaterialNodePreview(Allocator& allocator, const MaterialNodePr
     }
 
     const material::MaterialTraitsDesc traits = NodePreviewTraits();
-    const Guid asset = inputs.prepared.RootId().value;
     material::MaterialTranslationInput input = inputs.prepared.InputWithTraits(
         traits, inputs.catalog, inputs.names, inputs.attributes, inputs.target);
     input.previewNode = node;
-    material::MaterialTranslation translation(allocator);
-    if (auto translated = material::TranslateMaterial(allocator, input, translation); !translated) {
+    detail::MaterialTranslationRun run(allocator);
+    if (auto translated = detail::RunMaterialTranslation(allocator, input, run); !translated) {
         return translated;
     }
 
-    if (!translation.succeeded) {
-        return TakeProblem(translation.diagnostics, out);
+    if (!run.IsReady()) {
+        return TakeProblem(
+            run.translation.succeeded ? run.source.diagnostics : run.translation.diagnostics, out);
     }
 
-    material::MaterialGeneratedSource source(allocator);
-    if (auto written =
-            material::WriteMaterialSource(allocator, translation.module, traits, asset,
-                                          inputs.prepared.Root()->graph.mainGraph, source);
-        !written) {
-        return written;
-    }
-
-    if (!source.succeeded) {
-        return TakeProblem(source.diagnostics, out);
-    }
-
-    material::MaterialConstants constants(allocator);
-    if (auto made = material::BuildMaterialConstants(translation.module, constants); !made) {
-        return made;
-    }
-
-    material::MaterialShaderTraits shaderTraits(allocator);
-    if (auto made = material::MakeMaterialShaderTraits(translation, traits, inputs.target.quality,
-                                                       shaderTraits);
-        !made) {
-        return made;
-    }
-
-    MaterialTranslationValue value(allocator);
-    if (auto made = MakeMaterialTranslationValue(inputs.names, translation, source, constants,
-                                                 Move(shaderTraits), asset, value);
-        !made) {
-        return made;
-    }
-
-    if (auto linked = LinkNodePreview(allocator, inputs, value, out); !linked) {
+    if (auto linked = LinkNodePreview(allocator, inputs, run.value, out); !linked) {
         return linked;
     }
 
@@ -230,7 +199,7 @@ Result<void> BuildMaterialNodePreview(Allocator& allocator, const MaterialNodePr
     shader::MaterialShaderBundle bundle;
     bundle.formatId = inputs.formatId;
     bundle.shaderSetId = out.artifacts[0].shaderSetId;
-    bundle.materialSource = value.source.View();
+    bundle.materialSource = run.value.source.View();
     bundle.traits = out.artifacts[0].traits.View();
     bundle.asset = inputs.prepared.RootId();
     auto shared = shader::MakeDevelopmentMaterialBundle(allocator, bundle);
@@ -239,7 +208,7 @@ Result<void> BuildMaterialNodePreview(Allocator& allocator, const MaterialNodePr
     }
 
     out.bundle = Move(shared.Value());
-    out.components = translation.previewComponents;
+    out.components = run.translation.previewComponents;
     return Result<void>::Success();
 }
 #else

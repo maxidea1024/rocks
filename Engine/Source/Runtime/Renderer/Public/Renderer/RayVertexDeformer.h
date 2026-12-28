@@ -34,6 +34,8 @@ struct RayVertexDeformJob {
     RenderMeshId meshId;
     // 삼각형과 정점 수를 주는 메시다. 지형이면 PlanDeform이 그 크기의 격자로 채운다.
     const RenderMesh* mesh = nullptr;
+    // 구획의 머티리얼로 WPO를 평가한다. 거짓이면 모두 엔진 기본 머티리얼로 평가한다(4.10절).
+    bool worldOffset = true;
     // 지형이면 그 값이다(4.8절).
     RayTerrainGeometry terrain;
     // 결과다. 정점은 local 위치 float3이고, 삼각형이 있는 구획마다 차례로 메시의 정점 0이 놓인

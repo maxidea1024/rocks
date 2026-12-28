@@ -47,6 +47,15 @@ int32 CompareParameterKeyParts(const ParameterKey& key, AssetId owner, Guid para
     return 0;
 }
 
+Result<void> CopyParameterKey(const ParameterKey& from, ParameterKey& to) noexcept {
+    to.ownerAssetId = from.ownerAssetId;
+    to.parameterId = from.parameterId;
+    to.scope.kind = from.scope.kind;
+    to.scope.layer = from.scope.layer;
+    to.scope.callPath.Clear();
+    return to.scope.callPath.TryAppend(from.scope.callPath.View());
+}
+
 int32 CompareParameterKeys(const ParameterKey& left, const ParameterKey& right) noexcept {
     return CompareParameterKeyParts(left, right.ownerAssetId, right.parameterId, right.scope.kind,
                                     right.scope.layer, right.scope.callPath.View());

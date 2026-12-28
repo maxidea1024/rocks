@@ -24,7 +24,12 @@
 Result<void> BuildPoseSkeleton(const SkeletalMesh& mesh, const Skeleton& skeleton,
                                PoseSkeleton& out, PoseSkeletonReport& report,
                                SkeletonDiagnostic* failure = nullptr) noexcept;
+Result<void> BuildPoseSkeleton(const Skeleton& skeleton, PoseSkeleton& out,
+                               PoseSkeletonReport& report,
+                               SkeletonDiagnostic* failure = nullptr) noexcept;
 ```
+
+둘째는 메시 없이 스켈레톤만으로 만든다(UE `FBoneContainer`를 `USkeleton`으로 초기화한 것). 스켈레톤의 본이 메시의 본을 대신하고 메시 소켓은 없다. 본 번호가 스켈레톤 본 번호와 같고, 차례와 오류는 첫째와 같다. 메시를 고르지 않은 편집기 계산(애니메이션 블렌드의 [클립 분석](../AnimationBlend/10-EditorDetail/10.04-ClipAnalysis.ko.md))이 쓴다.
 
 1. **호환성.** `MergeBoneHierarchy(skeleton.bones, mesh.bones, merged)`로 판정한다(MA 6.4절 — UE `IsCompatibleMesh` 부모 사슬 검사 켬). 실패는 그 진단 그대로다(메시 본 0개 `EmptyMeshHierarchy` 포함). Merge와 다른 점 둘: 스켈레톤 본이 0개면 Merge는 통과하지만 UE는 일치 본 0개라 거부하므로(`Skeleton.cpp:722`) `SkeletonMismatch`·`MissingAncestor`(index 0)로 실패한다. Merge는 합친 본 수(스켈레톤 + 메시 고유 본)가 `MeshMaxBones`를 넘어도 실패한다(그런 메시는 임포트가 이미 거부한다). 메시 본 m의 스켈레톤 번호는 `merged.meshToMerged[m]`이 스켈레톤 본 수보다 작으면 그 값, 아니면 없음(−1 — 스켈레톤에 없는 메시 본은 애니메이션 없이 기준 pose를 쓴다, UE와 같다).
 2. **원본 본.** 메시 본 순서 그대로 이름·부모·기준 local pose(`mesh.bones.referencePose`를 `RoundToTransform3f`)를 넣는다.
@@ -38,7 +43,7 @@ Result<void> BuildPoseSkeleton(const SkeletalMesh& mesh, const Skeleton& skeleto
 9. **본별 블렌드 프로필.** 스켈레톤 `blendProfiles`를 순서대로 옮긴다([AnimationComposition](../AnimationComposition/07-SlotBlend.ko.md) 7.3절). 프로필마다 이름, 방식, 본 번호 순서의 `scale`(적지 않은 본은 1)이다. 본 표에 없는 이름은 경고 없이 건너뛴다. 스켈레톤에는 있고 이 메시에는 없는 본이 흔하기 때문이다(UE `FillBoneScalesArray`와 같다).
 10. 실패하면 out은 그대로다. 할당 실패는 그 오류다. `report.warnings`는 시작할 때 비운다(실패하면 그때까지의 경고만 남는다).
 
-질의(모두 O(1) 또는 이름 찾기 O(n)): `BoneCount()`, `RawBoneCount()`(원본 본 수 — 가상 본은 그 뒤), `ParentIndex(b)`, `BoneName(b)`, `FindBone(name)`(없으면 −1), `ReferenceLocal()`·`ReferenceComponent()`(`Span<const Transform3f>`), `SkeletonReferenceLocal()`(스켈레톤에 대응하는 메시 본은 스켈레톤 기준 pose, 나머지는 메시 기준 local — additive 클립 평가의 기준, 7.6.3절), `MeshToSkeleton(b)`, `SkeletonToMesh(s)`, `SkeletonBoneCount()`, `RetargetMode(b)`, `Sockets()`, `FindSocket(name)`, `FindBlendProfile(name)`(없으면 null), `VirtualBones()`(`PoseVirtualBone { bone, source, target }` 목록 — 본 번호 오름차순).
+질의(모두 O(1) 또는 이름 찾기 O(n)): `BoneCount()`, `RawBoneCount()`(원본 본 수 — 가상 본은 그 뒤), `ParentIndex(b)`, `BoneName(b)`, `FindBone(name)`(없으면 −1), `ReferenceLocal()`·`ReferenceComponent()`(`Span<const Transform3f>`), `SkeletonReferenceLocal()`(스켈레톤에 대응하는 메시 본은 스켈레톤 기준 pose, 스켈레톤에 없는 메시 본은 메시 기준 local, 가상 본은 이 값들로 만든 component pose에서 구한 원본→대상 — additive 클립 평가의 기준, 7.6.3절), `MeshToSkeleton(b)`, `SkeletonToMesh(s)`, `SkeletonBoneCount()`, `RetargetMode(b)`, `Sockets()`, `FindSocket(name)`, `FindBlendProfile(name)`(없으면 null), `VirtualBones()`(`PoseVirtualBone { bone, source, target }` 목록 — 본 번호 오름차순).
 
 `PoseSkeletonReport`는 경고 배열(`PoseSkeletonWarning { kind, index, related }`)이다. 연결을 만드는 쪽(CM7 컴포넌트)이 경고를 로그로 남긴다.
 
@@ -87,6 +92,7 @@ UE `ComputeRequiredBones` 순서를 따른다(`SkeletalMeshComponent.cpp:2198–
 `Engine/Source/Runtime/AnimationRuntime/Tests/`:
 
 - 연결: 원본 본 표·기준 component(손 계산 대조), 스켈레톤에 없는 메시 본(대응 −1, 조상 있음), 사슬 불일치 실패(진단 그대로·out 그대로), 메시 본 0개, 본 순서가 다른 스켈레톤(대응 표), 리타깃 방식 복사·가상 본 Animation.
+- 스켈레톤만으로 만든 연결: 본 번호, 기준 pose, 리타깃 방식, 가상 본, 스켈레톤 소켓이 같은 본의 메시로 만든 것과 같다. 빈 스켈레톤.
 - 가상 본: 원본·대상 원본 본(균일 scale에서 component = 대상), 원본이 앞 가상 본(부모·component = 대상), 대상이 가상 본, 없는 원본·대상(빠짐·경고 index·related), 원본·대상 번호 질의, 상한 초과(가상 본 포함 `MeshMaxBones` + 1), 빈 스켈레톤 거부.
 - 소켓: 메시 소켓 우선(같은 이름 스켈레톤 소켓 빠짐), 스켈레톤 소켓 이어짐, 가상 본 소켓, 없는 본(−1·경고), local 변환 값.
 - 필요 본: LOD 목록 ∪ 가상 본·원본·대상 ∪ extra ∪ force 소켓, 숨김 제거와 제거 뒤 다시 들어오는 본(force 소켓·제거 뒤 추가·남은 자식의 부모), component 목록의 비force 소켓, 부모 채우기·정렬·중복, 범위 밖 번호 InvalidArgument(네 입력 각각).

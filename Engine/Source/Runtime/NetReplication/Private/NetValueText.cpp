@@ -76,6 +76,9 @@ private:
     void WriteId(const Guid& id) noexcept;
     void WriteQuoted(StringView text, char32_t quote) noexcept;
     void WriteName(const uint8* cell) noexcept;
+    // 상태의 번호는 두 쪽이 다르다. 견줄 수 있게 저장된 이름으로 적는다.
+    void WritePlaced(const NetObjectReference& reference) noexcept;
+    NetReferenceCodec& References() const noexcept;
     void WriteText(const NetStateBlock* block) noexcept;
     void WriteStruct(const NetValueNode& node, const uint8* cell) noexcept;
     void WriteEntries(const NetValueNode& node, const uint8* entries, usize count) noexcept;
@@ -167,12 +170,25 @@ void ValueText::WriteName(const uint8* cell) noexcept {
         return;
     }
 
+    const NameLease text = References().TextOf(name);
+    WriteQuoted(text.View(), U'\'');
+}
+
+NetReferenceCodec& ValueText::References() const noexcept {
     if (references_ == nullptr) {
         platform::Fatal("NetSchema::DescribeValue needs a reference codec for names");
     }
 
-    const NameLease text = references_->TextOf(name);
-    WriteQuoted(text.View(), U'\'');
+    return *references_;
+}
+
+void ValueText::WritePlaced(const NetObjectReference& reference) noexcept {
+    const NetPlacedName name = References().PlacedNameOf(reference);
+    Put("placed ");
+    WriteId(name.entity);
+    if (name.index != 0) {
+        PutFormat(":{}", name.index);
+    }
 }
 
 void ValueText::WriteText(const NetStateBlock* block) noexcept {
@@ -271,6 +287,8 @@ void ValueText::Write(const NetValueNode& node, const uint8* cell) noexcept {
         const auto reference = Load<NetObjectReference>(cell);
         if (reference.IsNull()) {
             Put("null");
+        } else if (reference.IsPlaced()) {
+            WritePlaced(reference);
         } else if (reference.part == 0) {
             PutFormat("#{}.{}", reference.object.Index(), reference.object.Generation());
         } else {

@@ -673,6 +673,7 @@ Result<void> World::MarkComponentDestroy(ObjectHandle component) noexcept {
     if (ComponentRecord* entry = componentRecords_.Find(component.slot);
         entry != nullptr && entry->component == component) {
         entry->pendingDestroy = true;
+        placedRevision_ += entry->placedLayout != 0 ? 1 : 0;
     }
 
     UnregisterTickFunctions(component);
@@ -921,12 +922,16 @@ void World::FlushSystemStateUpdates() noexcept {
             for (uint32 index = 0; index < SystemStateKindCount; ++index) {
                 const auto kind = static_cast<SystemStateKind>(index);
                 const auto bit = static_cast<uint8>(1u << index);
-                if ((value.flushingSystemStates_ & bit) == 0 || !value.HasSystemState(kind)) {
+                if ((value.flushingSystemStates_ & bit) == 0) {
                     continue;
                 }
 
                 value.flushingSystemStates_ =
                     static_cast<uint8>(value.flushingSystemStates_ & ~bit);
+                if (!value.HasSystemState(kind)) {
+                    continue;
+                }
+
                 // 이 Destroy·Create 안의 같은 종류 즉시 다시 만들기는 Busy다(23.2절).
                 value.recreatingSystemStates_ =
                     static_cast<uint8>(value.recreatingSystemStates_ | bit);
@@ -1225,6 +1230,7 @@ Result<Transform> World::GetComponentAnchor(ObjectHandle component) const noexce
 }
 
 void World::ForgetRecordedComponent(ObjectHandle actor, ObjectHandle component) noexcept {
+    placedRevision_ += GetPlacedLayout(component) != 0 ? 1 : 0;
     if (!componentRecords_.Erase(component.slot)) {
         return;
     }

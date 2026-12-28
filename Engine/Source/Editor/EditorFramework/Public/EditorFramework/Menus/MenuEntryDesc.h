@@ -1,8 +1,11 @@
 #pragma once
 
+#include <EditorFramework/Menus/MenuFillContext.h>
 #include <EditorFramework/Menus/MenuInsert.h>
 
+#include <Core/Delegate.h>
 #include <Core/Guid.h>
+#include <Core/Optional.h>
 #include <Localization/Text.h>
 #include <UiCore/KeyChord.h>
 #include <UiFramework/Menus/MenuAction.h>
@@ -37,8 +40,8 @@ struct MenuEntryDesc {
     // Action·SubMenu의 글자다(빈 Text면 InvalidArgument). Command는 비지 않았으면 명령 글
     // 대신이다(Docs/Design/RocksStrata 25장 STD76 — UE LabelOverride, 툴팁·단축키는 명령).
     Text label{};
-    // Action의 동작(execute·canExecute·isChecked·check·icon·toolTip), Command의 check·icon,
-    // SubMenu의 icon·toolTip(툴바 콤보)이다.
+    // Action의 동작(execute·canExecute·isChecked·check·icon·toolTip·keepsMenuOpen), Command의
+    // check·icon·keepsMenuOpen, SubMenu의 icon·toolTip(툴바 콤보)이다.
     ui::MenuAction action{};
     // Action의 단축키 표시다(실행은 명령 목록의 몫 — ST5d).
     ui::KeyChord shortcut{};
@@ -49,6 +52,9 @@ struct MenuEntryDesc {
     // 툴바 칸 스타일 이름이다(Docs/Design/RocksStrata 44.4.1 1 — UE FToolMenuEntry::
     // StyleNameOverride). 비면 툴바 스타일이고 메뉴 채우기는 무시한다. 등록부가 복제해 쥔다.
     StringView styleName{};
+    // 툴바에서 이 칸만의 글자 보이기다(비면 툴바의 값 —
+    // ToolBarBuilder::SetNextBlockLabelVisibility). 메뉴 채우기는 무시한다.
+    Optional<bool> showLabel{};
     // SubMenu의 툴바 콤보가 아래 화살표를 보이는가다(Docs/Design/RocksStrata 44.4.5절).
     bool downArrow = true;
     // SubMenu를 툴바에서 바로 앞 단추의 선택지 콤보로 그린다(Docs/Design/RocksStrata 44.4.1 1 — UE
@@ -63,6 +69,14 @@ struct MenuEntryDesc {
     //                                               .subMenu = reimportMenu,
     //                                               .settingsCombo = true});
     bool settingsCombo = false;
+    // 이 문맥의 메뉴나 툴바에 항목을 넣을지다(UE FToolMenuEntry::Visibility). 채울 때마다 부르고,
+    // 묶지 않으면 늘 넣는다. 한 편집기의 툴바를 여러 종류의 에셋이 함께 쓸 때 준다. 메뉴 막대의
+    // 항목에는 뜻이 없다.
+    //
+    // 사용 예(함수 창에는 없는 단추):
+    //   .isShown = Delegate<bool(const MenuFillContext&)>::CreateLambda(
+    //       [this](const MenuFillContext& context) noexcept { return !IsFunction(context); })
+    Delegate<bool(const MenuFillContext&)> isShown{};
     MenuInsert insert{};
 };
 

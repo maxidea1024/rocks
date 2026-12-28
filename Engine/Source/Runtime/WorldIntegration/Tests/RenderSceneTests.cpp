@@ -233,7 +233,8 @@ TEST(WorldIntegration_RenderSceneLongWaitSkipsEmptyMesh) {
     public:
         Result<void> Write(const LogEvent& event) noexcept override {
             waits += StringView(event.message)
-                             .Contains("primitive has waited", StringComparison::CaseSensitive)
+                             .Contains("The mesh primitive of component",
+                                       StringComparison::CaseSensitive)
                          ? 1
                          : 0;
             return Result<void>::Success();
@@ -564,20 +565,24 @@ TEST(WorldIntegration_RenderSceneFillsInstanceFlags) {
     REQUIRE(edit([](StaticMeshComponent& value) noexcept { value.SetCastStaticShadow(true); }));
     REQUIRE(addedFlags(flags));
 
-    // 주 pass·capture 표시 셋(Renderer 53.2절 FU2)은 끌 때만 플래그가 켜진다.
+    // 주 pass·capture 표시 셋(Renderer 53.2절 FU2)과 광선 추적(RayScene 4.11절)은 끌 때만 플래그가
+    // 켜진다.
     REQUIRE(edit([](StaticMeshComponent& value) noexcept {
         value.SetRenderInMainPass(false);
         value.SetVisibleInReflectionCaptures(false);
         value.SetVisibleInRealTimeSkyCaptures(false);
+        value.SetVisibleInRayTracing(false);
     }));
     REQUIRE(addedFlags(flags));
     CHECK(flags ==
           (StaticCaster | render::RenderInstanceNoMainPass |
-           render::RenderInstanceNoReflectionCapture | render::RenderInstanceNoRealTimeSkyCapture));
+           render::RenderInstanceNoReflectionCapture | render::RenderInstanceNoRealTimeSkyCapture |
+           render::RenderInstanceNoRayTracing));
     REQUIRE(edit([](StaticMeshComponent& value) noexcept {
         value.SetRenderInMainPass(true);
         value.SetVisibleInReflectionCaptures(true);
         value.SetVisibleInRealTimeSkyCaptures(true);
+        value.SetVisibleInRayTracing(true);
     }));
     REQUIRE(addedFlags(flags));
 
@@ -606,9 +611,9 @@ TEST(WorldIntegration_RenderSceneFillsInstanceFlags) {
     }));
     REQUIRE(addedFlags(flags));
     CHECK(flags ==
-          (render::RenderInstanceVisible | render::RenderInstanceCastShadow |
-           render::RenderInstanceNoDistanceField | render::RenderInstanceNoDynamicIndirect |
-           render::RenderInstanceIndirectWhileHidden | render::RenderInstanceEmissiveLightSource));
+          (StaticCaster | render::RenderInstanceNoDistanceField |
+           render::RenderInstanceNoDynamicIndirect | render::RenderInstanceIndirectWhileHidden |
+           render::RenderInstanceEmissiveLightSource));
     REQUIRE(edit([](StaticMeshComponent& value) noexcept {
         value.SetEmissiveLightSource(false);
         value.SetAffectDistanceFieldLighting(true);
@@ -625,16 +630,15 @@ TEST(WorldIntegration_RenderSceneFillsInstanceFlags) {
         value.SetForceNaniteForMasked(true);
     }));
     REQUIRE(addedFlags(flags));
-    CHECK(flags == (render::RenderInstanceVisible | render::RenderInstanceCastShadow |
-                    render::RenderInstanceNoPolyte | render::RenderInstancePolyteForceMasked));
+    CHECK(flags == (StaticCaster | render::RenderInstanceNoPolyte |
+                    render::RenderInstancePolyteForceMasked));
     REQUIRE(edit([](StaticMeshComponent& value) noexcept {
         value.SetDisallowNanite(false);
         value.SetForceNaniteForMasked(false);
         value.SetForceDisableNanite(true);
     }));
     REQUIRE(addedFlags(flags));
-    CHECK(flags == (render::RenderInstanceVisible | render::RenderInstanceCastShadow |
-                    render::RenderInstanceNoPolyte));
+    CHECK(flags == (StaticCaster | render::RenderInstanceNoPolyte));
     REQUIRE(edit([](StaticMeshComponent& value) noexcept { value.SetForceDisableNanite(false); }));
     REQUIRE(addedFlags(flags));
 
@@ -656,7 +660,8 @@ TEST(WorldIntegration_RenderSceneFillsInstanceFlags) {
         value.SetAffectIndirectLightingWhileHidden(true);
     }));
     REQUIRE(addedFlags(flags));
-    CHECK(flags == render::RenderInstanceIndirectWhileHidden);
+    CHECK(flags == (render::RenderInstanceIndirectWhileHidden |
+                    render::RenderInstanceSingleSampleStationaryShadow));
     REQUIRE(edit([](StaticMeshComponent& value) noexcept {
         value.SetAffectDynamicIndirectLighting(false);
     }));
@@ -1000,7 +1005,8 @@ TEST(WorldIntegration_RenderSceneFillsViewTimeFromWorldClock) {
 
 // World당 view 목록(Docs/Design/Renderer 41.6b절 RS14b): view 둘은 순서대로 실리고 둘 다 월드
 // 시간을 받는다. 0개면 view가 없다. 칸 수를 넘기면 BuildFrame이 InvalidArgument이고, 다음 프레임은
-// 다시 만들어진다.
+// 다시 만들어진다. 그린 view의 카메라 위치가 World에 남고(엔진 런타임 43.12절 ERD235), view가 없는
+// 프레임은 마지막 값을 지우지 않는다.
 TEST(WorldIntegration_RenderSceneViewListPerWorld) {
     SceneRig rig;
     REQUIRE(rig.Begin());
@@ -1017,12 +1023,15 @@ TEST(WorldIntegration_RenderSceneViewListPerWorld) {
     CHECK(frame.packets[0].views[1].cameraLocation.z == 200.0);
     CHECK(NearSeconds(frame.packets[0].views[1].time, rig.world->Clock().GameTimeSeconds()));
     CHECK(NearSeconds(frame.packets[0].views[1].deltaTime, Step));
+    REQUIRE(rig.world->ViewLocations().Size() == 2);
+    CHECK(rig.world->ViewLocations()[0].z == 100.0 && rig.world->ViewLocations()[1].z == 200.0);
     rig.connection->Commit(true);
 
     (void)rig.arena.Reset();
     rig.connection->Update();
     REQUIRE(rig.connection->BuildFrame(rig.arena, &NoViews, nullptr, frame));
     CHECK(frame.packets[0].views.IsEmpty());
+    CHECK(rig.world->ViewLocations().Size() == 2);
     rig.connection->Commit(true);
 
     (void)rig.arena.Reset();

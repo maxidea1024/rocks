@@ -15,6 +15,10 @@ class LoweringContext;
 Result<bool> StaticLayerWeightValue(LoweringContext& context, StringView layerName,
                                     Optional<float> previewWeight, IrValueId& out) noexcept;
 
+// weightmap을 읽는 텍스처 좌표다. 규칙은 MaterialLoweringContext::WeightmapTextureCoordinate와
+// 같다.
+Result<IrValueId> WeightmapTextureCoordinateValue(LoweringContext& context) noexcept;
+
 // weightmap 텍스처 값을 uv에서 샘플한다(공유 Clamp sampler, view mip bias 있음 — LowerTextures).
 Result<IrValueId> SampleWeightmap(LoweringContext& context, IrValueId texture,
                                   IrValueId uv) noexcept;

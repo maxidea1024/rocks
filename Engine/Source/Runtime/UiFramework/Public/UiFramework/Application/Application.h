@@ -170,6 +170,8 @@ public:
     NotificationList* GetNotificationList() const noexcept;
     // 그 포인터의 capture가 커서를 잠갔는지다(시험·진단).
     bool IsCursorLocked(PointerSource source, uint32 user, uint32 pointer) const noexcept;
+    // 창의 커서 서비스다(달지 않았으면 빈 포인터).
+    SharedPtr<CursorService> GetCursorService() const noexcept;
 
     // 위젯 스타일 색을 풀 테마다(UW3b — 기본은 UE 다크 테마). 바꾸면 그리기 캐시를 모두 다시
     // 만든다. BuildPaintList에 넘긴 목록은 이 Application의 테마를 빌린다.
@@ -251,6 +253,12 @@ public:
     // Super 키(Windows 키·Mac Cmd)가 눌렸는지다. 수정키를 정확히 가리는 단축키(키 보기 Ctrl+Alt+K —
     // Docs/Design/Localization 7.8절)가 쓴다.
     bool IsSuperDown(uint32 userId) const noexcept;
+    // key(왼쪽·오른쪽을 가린 Shift·Control·Alt·Super)가 눌렸는지다. 수정키가 아니면 거짓이다. 새로
+    // 초점을 얻은 게임 화면이 이미 눌린 수정키를 게임에 알릴 때 쓴다(UE FModifierKeysState).
+    //
+    // 사용 예:
+    //   if (app->IsModifierKeyDown(0, input::Key::LeftControl)) { ... }
+    bool IsModifierKeyDown(uint32 userId, input::Key key) const noexcept;
 
     // 스타일 등록부다(Docs/Design/UiToolkit 20.11절 — 호스트가 하나 만들어 모든 Application에
     // 준다). 바꾸면 활성 집합 이름으로 다시 찾는다.
@@ -368,13 +376,22 @@ public:
     // 어느 사용자든 초점이 target이나 그 자손에 있는지다(UE HasFocusedDescendants와
     // HasAnyUserFocus를 함께 본 것 — 목록이 선택 바탕의 짙고 옅음을 고를 때).
     bool IsFocusWithin(const Element& target) const noexcept;
+    // 그 사용자의 모든 포인터(커서와 닿은 손가락)를 hover에서 지우고 툴팁을 닫는다. 사용자가 사라질
+    // 때 쓴다.
     void ClearHover(uint32 user) noexcept;
+    // 포인터 하나만 hover에서 지운다(Docs/Design/UiToolkit 20.18절). 그 사용자의 다른 포인터가 아직
+    // 위에 있는 요소는 나감을 받지 않는다. 마우스는 사용자마다 하나라 pointerId를 보지 않고, 툴팁도
+    // 닫는다. 기억이 없으면 아무 일도 없다.
+    //
+    // 사용 예(커서가 창을 떠남 — 닿아 있는 손가락은 그대로 둔다):
+    //   app.ClearHover(PointerSource::Mouse, event.userId, 0);
+    void ClearHover(PointerSource source, uint32 user, uint32 pointerId) noexcept;
     // 창이 그 사용자의 커서를 잃었을 때(MouseLeave·PointerCaptureLost) 합성 이동 기억을 지운다
     // (Docs/Design/UiToolkit 20.14절). 다음 실제 마우스 사건까지 그 사용자에게 합성 이동을 보내지
     // 않는다. hover는 건드리지 않는다(떠남이면 ClearHover도 부른다). 기억이 없으면 아무 일도 없다.
     //
     // 사용 예(입력 어댑터 — 커서가 창을 떠남):
-    //   app.ClearHover(event.userId);
+    //   app.ClearHover(PointerSource::Mouse, event.userId, 0);
     //   app.ForgetPointer(event.userId);
     void ForgetPointer(uint32 user) noexcept;
     bool HasAnyUserFocus(const Element& element) const noexcept;
@@ -390,8 +407,24 @@ public:
     bool IsPointerButtonDown(PointerSource source, uint32 user, uint32 pointer,
                              input::MouseButton button) const noexcept;
     // target이 쥔 capture를 모두 푼다(UE FReply::ReleaseMouseCapture — 끄는 중 Esc 등). 잠근 커서는
-    // 되돌리고 target에 OnPointerCaptureLost를 보낸다.
-    void ReleasePointerCaptures(const Element& target) noexcept;
+    // 되돌리고 target에 OnPointerCaptureLost를 보낸다. source를 주면 그 장치의 것만 푼다(닿아 있는
+    // 손가락은 두고 마우스만 놓기).
+    void ReleasePointerCaptures(const Element& target,
+                                Optional<PointerSource> source = {}) noexcept;
+    // 포인터 이벤트의 응답 밖에서 target이 마우스를 잡는다(UE FSlateApplication::
+    // ProcessExternalReply의 CaptureMouse). 게임 화면처럼 이벤트가 아니라 게임 코드가 잡기를
+    // 정하는 요소가 쓴다. 다른 요소가 쥔 capture는 잃는다. lockCursor면 커서를 숨기고
+    // at(창 좌표)에 붙인다(PointerReply::lockCursor와 같다). 이미 target이 쥐었으면 잠금만 더한다.
+    // 단추를 놓아도 쥐고 있으려면 target의 Up 응답이 capture를 요청해야 한다.
+    // 오류: 이 Application의 트리에 없는 target NotFound, 보이지 않거나 비활성 InvalidArgument,
+    // 포인터를 취소하는 중 Busy, 할당 실패.
+    //
+    // 사용 예:
+    //   (void)app->CapturePointer(*this, center, true);
+    //   ...
+    //   app->ReleasePointerCaptures(*this);
+    Result<void> CapturePointer(Element& target, Vec2 at, bool lockCursor,
+                                uint32 userId = 0) noexcept;
     SharedPtr<Element> GetFocus(uint32 userId) const noexcept;
     // cause가 Navigation이면 대상에 초점 외곽선을 켠다(9.1절 UW4f1). 같은 대상에 다시 부르면
     // 원인과 외곽선만 바꾼다(키보드로 옮긴 초점을 마우스로 누르면 외곽선이 꺼진다).
@@ -657,6 +690,12 @@ private:
     // 테마 revision을 올리고 캐시와 호스트 서비스(보관 표면이 찾는 창 테마 — 45.7절 SH-F1)에
     // 넣는다.
     void ThemeChanged() noexcept;
+    // focus_의 index부터 끝까지 초점 요소를 쥔 채 IME 기록을 처리한다. 확정 알림(TextChanged)의
+    // 처리기가 편집 칸을 트리에서 떼고 마지막 참조를 놓아도, 실행 중인 알림이 끝난 뒤에 지워진다.
+    // 할당하지 않게 요소마다 한 단계씩 들어간다(깊이는 초점을 가진 사용자 수다).
+    void ProcessTextInputHoldingFocus(TextInputService& service, uint32 record,
+                                      usize index) noexcept;
+
     struct Focus {
         uint32 userId;
         WeakPtr<Element> target;
@@ -872,11 +911,40 @@ private:
     void ReleaseTimers() noexcept;
     // 다음 툴팁 마감(열기 지연·떠남 지연)까지 남은 초다. 페이드 중이면 0이다.
     double SecondsUntilNextToolTip() const noexcept;
-    struct Hover {
-        uint32 user;
-        Array<WeakPtr<Element>> path;
+    // 포인터 하나의 hover 경로다(잎부터 — 20.18절). 마우스는 사용자마다 하나이고 pointerId를 보지
+    // 않는다. 요소는 사용자마다 첫 포인터가 들어올 때와 마지막 포인터가 나갈 때만 통지를 받는다.
+    struct HoverItem {
+        WeakPtr<Element> element;
+        // 이 사용자의 들어옴을 받은 요소다. 받지 않은 요소에는 나감도 보내지 않는다. 같은 사용자의
+        // 다른 포인터가 이어받으면 그 포인터의 항목으로 옮긴다.
+        bool entered = false;
     };
-    Result<void> UpdateHover(uint32 user, Element* hit, const SharedPtr<Element>& scope) noexcept;
+    struct Hover {
+        PointerSource source;
+        uint32 user;
+        uint32 pointerId;
+        Array<HoverItem> path;
+
+        bool Is(PointerSource otherSource, uint32 otherUser, uint32 otherPointer) const noexcept {
+            return source == otherSource && user == otherUser &&
+                   (source == PointerSource::Mouse || pointerId == otherPointer);
+        }
+    };
+    // 그 포인터의 경로를 hit까지로 바꾸고 달라진 요소에 알린다. 빈 hit는 지운다. 오류: 할당 실패,
+    // scope 밖 hit NotFound.
+    Result<void> UpdateHover(PointerSource source, uint32 user, uint32 pointerId, Element* hit,
+                             const SharedPtr<Element>& scope) noexcept;
+    // 닿은 손가락의 누름 처리기가 끝난 뒤 누른 경로(잎부터)에 들어옴을 보낸다(20.18절). 처리기가
+    // 뗀 요소는 건너뛴다. 조상이 누름을 capture했어도 경로 전부가 받는다.
+    Result<void> EnterTouchHover(const PointerEvent& event, Span<const SharedPtr<Element>> path,
+                                 const SharedPtr<Element>& scope) noexcept;
+    // hover_[index]를 빼고 나감을 알린다.
+    void ReleaseHover(usize index) noexcept;
+    // 모든 손가락의 hover를 지운다(터치 입력이 끊겼을 때).
+    void ReleaseTouchHover() noexcept;
+    // 포인터 하나의 경로에서 빠진 항목의 나감을 알린다. 그 사용자의 다른 포인터가 아직 위에 있으면
+    // 알리지 않고 그 포인터에 넘긴다.
+    void LeaveHoverItem(const HoverItem& item, uint32 user) noexcept;
     // 초점이 든 경로다(잎부터 루트까지). 보유자를 떼거나 없앤 뒤에도 남은 조상에게 나감을 알리려고
     // 초점과 따로 적어 둔다.
     struct FocusPath {
@@ -892,10 +960,10 @@ private:
     void SwitchFocusPath(uint32 user, Array<WeakPtr<Element>>&& next) noexcept;
     // 초점을 쥔 채 트리에서 옮겨진 holder의 경로를 다시 맞춘다. focusChanging_ 안에서 부른다.
     void SyncFocusPath(uint32 user, Element& holder) noexcept;
-    // capture를 잡은 순간 그 사용자의 hover 경로를 captor 경로로 줄인다 — captor의 자손 등 captor
+    // capture를 잡은 순간 그 포인터의 hover 경로를 captor 경로로 줄인다 — captor의 자손 등 captor
     // 조상이 아닌 요소가 나감을 받는다(UE ProcessReply의 capture 설정, SlateApplication.cpp
     // 3497–3535행).
-    Result<void> NarrowHoverToCaptor(uint32 user, const Element& captor,
+    Result<void> NarrowHoverToCaptor(const PointerEvent& event, const Element& captor,
                                      const SharedPtr<Element>& scope) noexcept;
     // 합성 이동을 위해 기억하는 사용자별 마지막 실제 마우스 사건이다(20.14절). gridRevision·
     // paintRevision은 그 자리의 hover를 마지막으로 구한 hit grid 판과 범위 루트 그리기 판이고,

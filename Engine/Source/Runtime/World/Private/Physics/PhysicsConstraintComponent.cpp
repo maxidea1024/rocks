@@ -613,7 +613,8 @@ void PhysicsConstraintComponent::SetDisableCollision(bool disable) noexcept {
     ChangeFieldNow(EditEffect::Rebuild, &PhysicsConstraintComponent::AssignDisableCollision,
                    disable);
     if (PhysicsScene* scene = LiveScene(); scene != nullptr) {
-        auto applied = scene->SetConstraintDisableCollision(constraint_, disable);
+        // 통지를 들은 쪽이 다시 바꿨을 수 있으므로 지금 필드를 보낸다.
+        auto applied = scene->SetConstraintDisableCollision(constraint_, disableCollision_);
         if (!applied) {
             Log::Warning(LogWorld,
                          "Constraint component #{Slot} could not change its collision: {Error}",

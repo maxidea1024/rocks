@@ -23,35 +23,6 @@ using world_fixture::ReplicatedItem;
 
 namespace {
 
-// 접속자가 받은 상태를 실제로 읽는 World다. 알린 설정과 다르게 쓴 레코드는 읽지 못한다.
-struct PeerWorld final : public NetSessionClientHandler {
-    void OnJoinAccepted(const NetJoinAccepted& accepted) noexcept override {
-        NetClientReplicationDesc desc;
-        desc.recordGuards = (accepted.stateChecks & NetCheckRecordGuards) != 0;
-        desc.checksum = (accepted.stateChecks & NetCheckStateSums) != 0;
-        desc.worldEpoch = static_cast<uint8>(accepted.worldNumber);
-        client.Open(desc);
-    }
-
-    NetFrameOutcome OnFrame(NetConnection&, NetFrameKind kind,
-                            NetBitReader& reader) noexcept override {
-        return kind != NetFrameKind::State ? NetFrameOutcome::Accepted
-                                           : Judge(client.receiver->ReadState(reader, nullptr));
-    }
-
-    NetFrameOutcome OnMessage(NetConnection&, Span<const uint8> message) noexcept override {
-        return Judge(client.receiver->ReadMessage(message, nullptr));
-    }
-
-    static NetFrameOutcome Judge(const Result<void>& read) noexcept {
-        CHECK(read);
-        return read ? NetFrameOutcome::Accepted : NetFrameOutcome::Rejected;
-    }
-
-    // 서버가 엔진이다.
-    ClientWorld client{true, {}, WorldTypes::Engine};
-};
-
 NetStatBlock& ServerStats(Table& table) noexcept {
     return table.Host().ServerSession()->Endpoint().Stats().Host();
 }

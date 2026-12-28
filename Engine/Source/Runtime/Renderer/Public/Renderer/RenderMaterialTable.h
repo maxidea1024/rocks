@@ -85,7 +85,10 @@ enum class RenderMaterialReason : uint8 {
     NoTerrainShaders,
     // 묶음에 StaticMesh 정점 입력 셰이더가 없다(지형 조합 머티리얼을 메시에 배정함 — section
     // 판정만, 45.2.12절 TNR1d2).
-    NoMeshShaders
+    NoMeshShaders,
+    // 묶음에 Polyte 셰이더가 없다(Polyte로만 그리는 인스턴스의 section 판정만 —
+    // RenderInstancePolyteOnly, Docs/Design/Terrain 16.5절).
+    NoPolyteShaders
 };
 
 // Skip·Wait 원인 이름이다(영어 — 로그).
@@ -139,7 +142,7 @@ struct RendererMaterialContext {
     void* user = nullptr;
     // 묶음 완결 판정이다(RS0b3은 Project 셰이더 집합의 MaterialBundlePasses). null이면
     // Incomplete다. vertexInput은 그 정점 입력의 pass를 본다(StaticMesh는 meshReady, Terrain은
-    // terrainReady). 둘 가운데 하나라도 완결이면 머티리얼은 그릴 수 있다.
+    // terrainReady). 둘 가운데 하나라도 완결이거나 polyteShaders가 참이면 머티리얼은 그릴 수 있다.
     MaterialBundleState (*bundleState)(void* user, uint64 bundleId,
                                        shader::VertexInputTypeId vertexInput,
                                        const material::MaterialShaderTraitsFixed& traits) = nullptr;
@@ -147,7 +150,8 @@ struct RendererMaterialContext {
     // 집합에 있는 묶음이면 Unknown, 없으면 공급자의 BundleProvision). null이면 Unknown이다.
     MaterialBundleProvision (*bundleProvision)(void* user, uint64 bundleId) = nullptr;
     // 묶음에 Polyte로 셰이딩할 셰이더가 있는가다(Project 집합의 MaterialHasPolytePasses,
-    // Docs/Design/Polyte 6.2.3절). null이면 있다고 본다.
+    // Docs/Design/Polyte 6.2.3절). 표면 영역만 묻는다. null이면 StaticMesh pass가 완결인 묶음은
+    // 있다고 본다.
     bool (*polyteShaders)(void* user, uint64 bundleId,
                           const material::MaterialShaderTraitsFixed& traits) = nullptr;
     // 텍스처 자원 상태다. null이면 Ready다.
@@ -224,7 +228,8 @@ struct RenderMaterial {
     Array<float> constants;
     RenderMaterialVerdict verdict = RenderMaterialVerdict::Wait;
     RenderMaterialReason reason = RenderMaterialReason::NoContext;
-    // Draw 판정의 머티리얼이 Polyte 셰이더도 갖는가다. 거짓이면 쓰는 인스턴스를 대체 메시로 그린다.
+    // Draw 판정의 머티리얼이 Polyte 셰이더를 갖는가다. 거짓이면 쓰는 인스턴스를 대체 메시로 그린다.
+    // meshReady와 따로다: 지형의 Polyte 조합(Docs/Design/Terrain 16.5절)은 이것만 참이다.
     bool polyteShaders = false;
     // 판정·렌더 상태·상수·텍스처가 바뀔 때마다 오른다(렌더러가 GPU 상수·텍스처 묶기를 이 값으로
     // 다시 만든다).
@@ -235,6 +240,8 @@ struct RenderMaterial {
     // 않는다). 구조가 바뀌거나, ShadowDepthMaterialNeeded인 머티리얼의 값이 바뀌면 새 번호를
     // 받는다.
     uint64 shadowRevision = 0;
+    // DropContent가 내용을 놓았고 아직 Replace가 없다.
+    bool contentDropped = false;
     // 쿠킹 데이터 전체를 검증했는가다. 값 갱신은 파라미터 테이블만 다시 본다(artifacts·
     // formatArtifacts와 수는 추가 때 값 그대로다).
     bool cookedDataValid = false;
@@ -385,6 +392,12 @@ public:
         return contextChanged_;
     }
 
+    // 머티리얼 하나의 revision이 오르거나 엔진 기본 머티리얼·문맥이 바뀔 때마다 오른다(값이 같으면
+    // 어떤 머티리얼도 바뀌지 않았다 — 머티리얼 내용을 따라가는 쪽이 행을 다시 볼지 가린다).
+    uint64 Revision() const noexcept {
+        return revision_;
+    }
+
     void ClearChanged() noexcept;
 
 private:
@@ -448,6 +461,7 @@ private:
     Array<RenderMaterialChange> changes_;
     // RenderMaterial::shadowRevision이 받는 번호다.
     uint64 shadowRevisionCounter_ = 0;
+    uint64 revision_ = 0;
     Array<material::MaterialTextureExtent> extents_;
     material::MaterialConstantWorkspace workspace_;
     uint32 liveCount_ = 0;

@@ -7,6 +7,7 @@
 #include <Mesh/StaticMesh/StaticMeshSourceLod.h>
 #include <MeshTools/MeshSectionEditing.h>
 #include <MeshTools/StaticMeshBuilder.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
 // 메시 섹션 공용 함수 시험(Docs/Design/MeshEditor 8.5절·8.10절).
@@ -115,7 +116,13 @@ TEST(MeshSectionEditing_SectionSourceOf) {
     REQUIRE(skeletal.sourceLods.TryPushBack(Move(third)));
     CHECK(SectionSourceOf(skeletal, 0) == &skeletal.sourceLods[0].source);
     CHECK(SectionSourceOf(skeletal, 1) == &skeletal.sourceLods[1].bakedSource);
-    CHECK(SectionSourceOf(skeletal, 2) == nullptr);
+    // 원본이 없으면 줄일 기준의 것이다. LOD 0에 원본이 없으면 기준이 없다.
+    CHECK(SectionSourceOf(skeletal, 2) == &skeletal.sourceLods[0].source);
+    skeletal.sourceLods[2].reduction.baseLod = 1;
+    CHECK(SectionSourceOf(skeletal, 2) == &skeletal.sourceLods[1].bakedSource);
+    skeletal.sourceLods[2].reduction.baseLod = 0;
+    skeletal.sourceLods[0].hasSource = false;
+    CHECK(SectionSourceOf(skeletal, 0) == nullptr && SectionSourceOf(skeletal, 2) == nullptr);
 }
 
 // ResolveSectionSlots: lodMaterialMap(범위 안) → 항목 materialIndex(0 이상) → 이름 → 묶음 번호,
@@ -296,6 +303,133 @@ TEST(MeshSectionEditing_ShiftStaticSlots) {
     // resolved 수가 LOD 수와 다르면 InvalidArgument다.
     auto wrong = ShiftSlotIndicesAfterRemove(mesh, Span<const Array<SectionSlot>>{}, 0);
     CHECK(!wrong && wrong.Error() == ErrorCode::InvalidArgument);
+}
+
+// LOD 0–3이다: 0은 섹션 셋인 원본, 1은 섹션 둘인 원본, 2는 LOD 1을, 3은 LOD 2를 줄인다.
+bool MakeReducedLods(StaticMesh& mesh) noexcept {
+    for (uint32 index = 0; index < 4; ++index) {
+        StaticMeshSourceLod lod(mesh.sourceLods.GetAllocator());
+        lod.hasSource = index < 2;
+        lod.source.polygonGroupCount = index == 0 ? 3 : index == 1 ? 2 : 0;
+        lod.reduction.baseLod = index < 2 ? 0 : static_cast<int32>(index) - 1;
+        if (!mesh.sourceLods.TryPushBack(Move(lod))) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 줄인 LOD는 자기 섹션이 표에 모두 있을 때만 자기 값을 쓴다. 기준도 이어받으면 그 기준까지 간다.
+TEST(MeshSectionEditing_StaticMeshSectionLod) {
+    SystemAllocator allocator;
+    StaticMesh mesh(allocator);
+    REQUIRE(MakeReducedLods(mesh));
+    const uint32 inherited[] = {0, 1, 1, 1};
+    for (uint32 lod = 0; lod < 4; ++lod) {
+        CHECK(StaticMeshSectionLod(mesh, lod) == inherited[lod]);
+    }
+
+    // 섹션 하나만 있으면 아직 이어받는다. 범위 밖 섹션은 세지 않는다.
+    REQUIRE(Push(mesh.sectionInfo, Entry(1, 1, 3)));
+    REQUIRE(Push(mesh.sectionInfo, Entry(2, 0, 4)));
+    REQUIRE(Push(mesh.sectionInfo, Entry(2, 2, 5)));
+    CHECK(StaticMeshSectionLod(mesh, 2) == 1);
+    CHECK(StaticMeshSectionInfoForEdit(mesh, 3, 1).materialIndex == 3);
+    CHECK(StaticMeshSectionInfoForEdit(mesh, 3, 0).materialIndex == -1);
+    mesh.sectionInfo[2].section = 1;
+    CHECK(StaticMeshSectionLod(mesh, 2) == 2);
+    CHECK(StaticMeshSectionLod(mesh, 3) == 2);
+    CHECK(StaticMeshSectionInfoForEdit(mesh, 3, 0).materialIndex == 4);
+
+    // baked 원본을 쓰는 LOD와 자기 원본을 줄이는 LOD는 자기 번호다.
+    mesh.sectionInfo.Clear();
+    mesh.sourceLods[2].hasBakedSource = true;
+    mesh.sourceLods[2].bakedSource.polygonGroupCount = 2;
+    CHECK(StaticMeshSectionLod(mesh, 2) == 2 && StaticMeshSectionLod(mesh, 3) == 2);
+    mesh.sourceLods[1].reduction.percentTriangles = 0.5f;
+    CHECK(StaticMeshSectionLod(mesh, 1) == 0);
+    mesh.sourceLods[1].reduction.baseLod = 1;
+    CHECK(StaticMeshSectionLod(mesh, 1) == 1);
+
+    // 줄일 기준이 없는 LOD도 자기 번호다.
+    mesh.sourceLods[0].hasSource = false;
+    CHECK(StaticMeshSectionLod(mesh, 0) == 0);
+}
+
+// 이어받던 LOD를 고치면 모든 섹션이 이어받던 값으로 채워지고 고친 섹션만 달라진다. 그 LOD를
+// 이어받던 뒤 LOD는 함께 바뀐다.
+TEST(MeshSectionEditing_SetStaticMeshSectionInfo) {
+    SystemAllocator allocator;
+    StaticMesh mesh(allocator);
+    REQUIRE(MakeReducedLods(mesh));
+    // LOD 0과 LOD 1의 값이 다르다. LOD 2의 옛 항목은 쓰이지 않던 값이다.
+    REQUIRE(Push(mesh.sectionInfo, Entry(0, 0, 1)));
+    REQUIRE(Push(mesh.sectionInfo, Entry(1, 0, 2)));
+    REQUIRE(Push(mesh.sectionInfo, Entry(2, 0, 9)));
+
+    MeshSectionInfo same = StaticMeshSectionInfoForEdit(mesh, 2, 1);
+    auto changed = SetStaticMeshSectionInfo(mesh, 2, 1, same);
+    CHECK(changed && !changed.Value());
+    CHECK(mesh.sectionInfo.Size() == 3 && StaticMeshSectionLod(mesh, 2) == 1);
+
+    same.castShadow = false;
+    changed = SetStaticMeshSectionInfo(mesh, 2, 1, same);
+    REQUIRE(changed && changed.Value());
+    CHECK(StaticMeshSectionLod(mesh, 2) == 2);
+    REQUIRE(mesh.sectionInfo.Size() == 4);
+    CHECK(mesh.sectionInfo[2].lod == 2 && mesh.sectionInfo[2].section == 0);
+    CHECK(mesh.sectionInfo[2].info.materialIndex == 2);
+    CHECK(mesh.sectionInfo[3].lod == 2 && mesh.sectionInfo[3].section == 1);
+    CHECK(!mesh.sectionInfo[3].info.castShadow && mesh.sectionInfo[3].info.materialIndex == -1);
+    CHECK(!StaticMeshSectionInfoForEdit(mesh, 3, 1).castShadow);
+    CHECK(StaticMeshSectionInfoForEdit(mesh, 1, 1).castShadow);
+
+    // 직접 만든 LOD는 고친 섹션 하나만 쓴다.
+    changed = SetStaticMeshSectionInfo(mesh, 1, 1, same);
+    CHECK(changed && changed.Value() && mesh.sectionInfo.Size() == 5);
+    changed = SetStaticMeshSectionInfo(mesh, 4, 0, same);
+    CHECK(!changed && changed.Error() == ErrorCode::InvalidArgument);
+}
+
+// 표를 늘리지 못하면 그대로다.
+TEST(MeshSectionEditing_SetStaticMeshSectionInfoOutOfMemory) {
+    SystemAllocator system;
+    test::NFailAllocator allocator(system);
+    StaticMesh mesh(allocator);
+    REQUIRE(MakeReducedLods(mesh));
+    MeshSectionInfo value = StaticMeshSectionInfoForEdit(mesh, 2, 0);
+    value.castShadow = false;
+    allocator.FailFromAttempt(1);
+    auto changed = SetStaticMeshSectionInfo(mesh, 2, 0, value);
+    CHECK(!changed && changed.Error() == ErrorCode::OutOfMemory);
+    CHECK(mesh.sectionInfo.IsEmpty());
+}
+
+// 슬롯을 지울 때 이어받는 LOD에는 항목이 생기지 않는다. 기준 LOD가 맞으면 함께 맞는다.
+TEST(MeshSectionEditing_ShiftStaticSlotsKeepsInheritance) {
+    SystemAllocator allocator;
+    StaticMesh mesh(allocator);
+    REQUIRE(MakeReducedLods(mesh));
+    // LOD 1의 섹션 1은 묶음 번호(1)로 정한다. 줄인 LOD들도 같은 답이다.
+    const StringView slots[] = {"A", "B"};
+    const StringView groups[] = {"A", "Z"};
+    Array<Array<SectionSlot>> resolved(allocator);
+    for (uint32 lod = 0; lod < 4; ++lod) {
+        Array<SectionSlot> answer(allocator);
+        REQUIRE(ResolveSectionSlots(groups, slots, mesh.sectionInfo.View(),
+                                    StaticMeshSectionLod(mesh, lod), {}, answer));
+        REQUIRE(resolved.TryPushBack(Move(answer)));
+    }
+
+    auto shifted = ShiftSlotIndicesAfterRemove(mesh, resolved.View(), 0);
+    REQUIRE(shifted && shifted.Value());
+    for (const MeshSectionInfoEntry& entry : mesh.sectionInfo) {
+        CHECK(entry.lod < 2);
+    }
+
+    CHECK(StaticMeshSectionInfoForEdit(mesh, 1, 1).materialIndex == 0);
+    CHECK(StaticMeshSectionInfoForEdit(mesh, 3, 1).materialIndex == 0);
 }
 
 // ShiftSlotIndicesAfterRemove(스킨 메시): lodMaterialMap 명시 번호와 대체 섹션 덮어쓰기(짧으면 -1로

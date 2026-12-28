@@ -12,11 +12,12 @@ inline constexpr StringView FunctionCallTypeName = MaterialFunctionCallNodeTypeN
 inline constexpr StringView FunctionInputTypeName = MaterialFunctionInputNodeTypeName;
 inline constexpr StringView FunctionOutputTypeName = MaterialFunctionOutputNodeTypeName;
 inline constexpr StringView MaterialSampleTypeName = "Material.MaterialSample";
-inline constexpr StringView LayerOutputTypeName = "Material.LayerOutput";
+inline constexpr StringView LayerOutputTypeName = MaterialLayerOutputNodeTypeName;
 inline constexpr StringView AttributeLayersTypeName = "Material.AttributeLayers";
 inline constexpr StringView LayerStackTypeName = "Material.LayerStack";
-inline constexpr StringView NamedRerouteUsageTypeName = "Material.NamedRerouteUsage";
-inline constexpr StringView NamedRerouteDeclarationTypeName = "Material.NamedRerouteDeclaration";
+inline constexpr StringView NamedRerouteUsageTypeName = MaterialRerouteUsageNodeTypeName;
+inline constexpr StringView NamedRerouteDeclarationTypeName =
+    MaterialRerouteDeclarationNodeTypeName;
 // 이름 있는 재경유 선언의 입력 핀 키다.
 inline constexpr StringView NamedRerouteDeclarationInputPin = "Input";
 

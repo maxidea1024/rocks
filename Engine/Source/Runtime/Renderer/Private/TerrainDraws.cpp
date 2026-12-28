@@ -5,6 +5,7 @@
 #include <Renderer/RenderMaterialTable.h>
 #include <Renderer/RenderTerrainTable.h>
 #include <Renderer/TerrainLod.h>
+#include <Renderer/TerrainPolyteChoice.h>
 #include <RendererShaders/RendererShaderTypes.h>
 
 namespace rocks::render {
@@ -395,9 +396,11 @@ Result<void> AppendTerrainShadowDraws(const RenderTerrainTable& table,
                                       const RenderMaterialTable& materials,
                                       const ShadowViewSetup& setup, Span<const float> lodBlock,
                                       bool split, Array<TerrainDrawItem>& out,
-                                      Array<ShadowStaticCaster>& staticCasters) noexcept {
+                                      Array<ShadowStaticCaster>& staticCasters,
+                                      const TerrainPolyteChoice* polyte) noexcept {
     for (uint32 row = 0; row < table.RowCount(); ++row) {
-        if (!table.IsRowAlive(row) || table.GpuRow(row) == NoTerrainGpuRow) {
+        if (!table.IsRowAlive(row) || table.GpuRow(row) == NoTerrainGpuRow ||
+            (polyte != nullptr && polyte->ReplacesTerrain(row))) {
             continue;
         }
 
