@@ -457,7 +457,8 @@ TEST(StaticMeshCookPolyte_DisplacementNuggets) {
     }));
     CHECK(rebuilds(5));
     REQUIRE(scene.EditTexture([](Texture2D& value) noexcept {
-        value.addressX = TextureAddress::Mirror;
+        // 양쪽 끝의 열이 같아 Mirror로는 모양이 바뀌지 않는다. Border는 끝에서 0과 섞는다.
+        value.addressX = TextureAddress::Border;
         value.addressY = TextureAddress::Wrap;
         return true;
     }));

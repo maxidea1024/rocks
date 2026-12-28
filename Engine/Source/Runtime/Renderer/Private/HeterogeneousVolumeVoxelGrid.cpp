@@ -265,13 +265,7 @@ bool GridVoxel(const HeterogeneousVolumeVoxelGrid& grid,
 // 볼륨과 만들기 view가 없는 격자로 되돌린다.
 void ClearGrid(const HeterogeneousVolumeVoxelGridOptions& options,
                HeterogeneousVolumeVoxelGrid& out) noexcept {
-    out.volumes.Clear();
-    out.views.Clear();
-    out.origin = Vec3d(0.0, 0.0, 0.0);
-    out.boundsMin = Vec3d(0.0, 0.0, 0.0);
-    out.boundsMax = Vec3d(0.0, 0.0, 0.0);
-    out.minimumVoxelSize = 0.0f;
-    out.topResolution = IntVec3(0, 0, 0);
+    out.Clear();
     out.options = options;
 }
 
