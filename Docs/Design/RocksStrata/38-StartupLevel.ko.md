@@ -1,6 +1,6 @@
 ## 38. 시작 레벨·새 레벨(SL 상세 설계)
 
-상태: 개정 8(2026-12-15 — SL4는 AppInfoCommandLine CL4 대기). 개정 4(2026-12-14 — SL2 세부: 경로 선택기 재료·확장·대화상자 인자, 폴더 행 공용화, 이름 검사 문구, 만들기 전 점유 확인, Tryout 판정). 개정 3(2026-12-14 — SL1 구현: `lastLevel`은 별도 struct `EditorStartupSettings`, 시작 레벨은 별도 셸 재료 `ShellStartupLevel`, 시험 이름). 개정 2(2026-12-14 — 설계 리뷰 반영: 설정 섹션 합침·맵 설정은 런타임 Engine branch, 자동 저장 복구 뒤에 시작 레벨, New Level 순서·이름 겹침, 호출 자리·건너뛰기, 별칭·lastLevel 정리, 경로 대화상자는 `ShellAssetBrowsing` 확장, 모르는 옵션은 SL4로). 개정 1(2026-12-14 — 첫 설계).
+상태: 개정 9(2026-12-28 — 숫자만인 이름의 새 레벨을 고른 이름 그대로 만듦). 개정 8(2026-12-15 — SL4는 AppInfoCommandLine CL4 대기). 개정 4(2026-12-14 — SL2 세부: 경로 선택기 재료·확장·대화상자 인자, 폴더 행 공용화, 이름 검사 문구, 만들기 전 점유 확인, Tryout 판정). 개정 3(2026-12-14 — SL1 구현: `lastLevel`은 별도 struct `EditorStartupSettings`, 시작 레벨은 별도 셸 재료 `ShellStartupLevel`, 시험 이름). 개정 2(2026-12-14 — 설계 리뷰 반영: 설정 섹션 합침·맵 설정은 런타임 Engine branch, 자동 저장 복구 뒤에 시작 레벨, New Level 순서·이름 겹침, 호출 자리·건너뛰기, 별칭·lastLevel 정리, 경로 대화상자는 `ShellAssetBrowsing` 확장, 모르는 옵션은 SL4로). 개정 1(2026-12-14 — 첫 설계).
 
 프로젝트를 열면 레벨이 하나도 열리지 않는다. Outliner·Inspector는 "No level is open"이고 Actor를 놓을 곳이 없다. UE는 프로젝트를 열면 늘 레벨이 있다. 시작 맵을 열거나, 없으면 Untitled 빈 World가 남는다. 이 장은 다음을 정한다.
 
@@ -163,3 +163,4 @@
 | 6 | 2026-12-14 | SL3 세부: `PanelServices::mainFrameCommands`, 빈 화면 단추 글·툴팁은 명령 정의 문구, 정의가 없으면 Error 뒤 그 단추만 빠짐, self-check 단추 수, 코드는 `OutlinerViewEmpty.cpp` |
 | 7 | 2026-12-14 | SL3 리뷰 반영: 간격 문구(`CustomDialog.ButtonGap`), 빈 자리 `SelfHitTestInvisible`, self-check는 보일 때만 켜짐 값 비교, 목록은 `Initialize` 전에만, 로그에 명령 id, 셸 안 목록 없음 Warning |
 | 8 | 2026-12-15 | SL4 대기: AppInfoCommandLine CL1–CL4(파서·`HostCommandLineOptions`)가 없어 SL4는 CL4 뒤로 미룸(38.5) |
+| 9 | 2026-12-28 | 숫자만인 이름의 새 레벨이 `2024_2`로 만들어지던 결함을 고침: `CreateLevel`이 복제 이름 규칙의 첫 후보를 썼다. `AssetNameChoice::Exact`를 넘겨 고른 이름 그대로 만들고, 이미 쓰면 `AlreadyExists`다 |

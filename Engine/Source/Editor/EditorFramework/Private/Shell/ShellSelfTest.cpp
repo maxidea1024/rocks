@@ -6,6 +6,7 @@
 #include "../ElementTree/ElementTreeSource.h"
 #include "../ElementTree/ElementTreeView.h"
 #include "../Projects/ProjectsView.h"
+#include "NewProjectSelfTest.h"
 #include "ProjectsWindow.h"
 #include "../Projects/RecentProjects.h"
 #include "ShellAssetSource.h"
@@ -34,6 +35,7 @@
 #include "ShellStatusBarToolBar.h"
 #include "ShellSelfTestAssetRefresh.h"
 #include "ShellSelfTestTryout.h"
+#include "ShellSelfTestHome.h"
 #include "ShellSelfTestLighting.h"
 #include "ShellSelfTestUnsavedEdits.h"
 #include "ShellSelfTestScenes.h"
@@ -201,11 +203,11 @@ constexpr usize SparksRetirePromptCancelButton = 1;
 constexpr StringView MessageLogSelfTestId = "SelfTest";
 constexpr TextLiteral MessageLogSelfTestName = Invariant("Self Test");
 // 주 툴바 캡처 파일과 셸 항목 블록 수다(20.11절 — Save·Browse Level·구분선·Add 콤보(36장 36.3절
-// 16)·구분선·Play·Resume·Pause·Skip·Stop·Play Options 콤보 — 44장 44.4.1). LevelEditor가 Sparks
-// 콤보를 Add 뒤에 달면 하나 늘고 뒤 블록이 한 칸씩 밀린다(41장 41.6절 1). LevelEditor의 모드
-// 콤보(51장 51.6절)는 Browse Level 뒤에 구분선과 함께 두 칸을 넣는다.
+// 16)·구분선·Play·Resume·Pause·Skip·Stop·Simulate·Eject·Play Options 콤보 — 44장 44.4.1).
+// LevelEditor가 Sparks 콤보를 Add 뒤에 달면 하나 늘고 뒤 블록이 한 칸씩 밀린다(41장 41.6절 1).
+// LevelEditor의 모드 콤보(51장 51.6절)는 Browse Level 뒤에 구분선과 함께 두 칸을 넣는다.
 constexpr StringView ToolBarFileName = "ToolBar.ppm";
-constexpr usize ToolBarSelfTestBlockCount = 11;
+constexpr usize ToolBarSelfTestBlockCount = 13;
 // 상태 표시줄·주 툴바의 높이다(논리 픽셀 — UE 값, 44장 44.4.3 1).
 constexpr float StatusBarSelfTestHeight = 32.0f;
 constexpr float MainToolBarSelfTestHeight = 40.0f;
@@ -251,6 +253,9 @@ constexpr float NewMaterialMovedY = -128.0f;
 constexpr StringView MaterialWindowCopyDirectory = "/Game/Materials";
 // 만든 에셋을 다시 보는 패널이다(AssetBrowser 모듈의 패널 id — 그 모듈에 의존하지 않는다).
 constexpr StringView SampleAssetPanelId = "AssetBrowser";
+// 문맥 메뉴를 캡처할 레벨과 캡처 파일이다.
+constexpr StringView LevelMenuAssetPath = "/Game/SelfTest/LevelMenu";
+constexpr StringView LevelMenuFileName = "AssetBrowserLevelMenu.ppm";
 // 새 에셋을 만들어 그 편집기 창을 보는 검사의 대상이다(EditorMesh — MeshEditor 6.9절, EditorAudio의
 // SoundGraph 편집기 — AudioSystem 3.60a.4절). self-test 프로젝트의 /Game에 만든다. 도구 이름으로
 // 타입을 찾는다(EditorFramework는 그 모듈들에 의존하지 않는다).
@@ -950,7 +955,9 @@ void CheckCommands(EditorCommands& commands, const ShellMenuBar& menuBar, MenuRe
                playWorld->Find(PlayWorldPauseCommand) != nullptr &&
                playWorld->Find(PlayWorldResumeCommand) != nullptr &&
                playWorld->Find(PlayWorldSkipCommand) != nullptr &&
-               playWorld->Find(PlayWorldMouseControlCommand) != nullptr,
+               playWorld->Find(PlayWorldMouseControlCommand) != nullptr &&
+               playWorld->Find(PlayWorldPossessEjectCommand) != nullptr &&
+               playWorld->Find(PlayWorldSimulateCommand) != nullptr,
            "the command registry starts with the Generic, MainFrame, AssetEditor, PlayWorld "
            "and Sparks sets");
     // Generic 편집 명령과 UE 기본 단축키다(Docs/Design/NodeGraph 11.4.8절 GD-V61 — Delete 보조
@@ -3017,6 +3024,34 @@ void CheckSampleAssetPanels(Allocator& allocator, ui::UiWindowSet& windows, ui::
            "the asset browser closes after the made asset checks");
 }
 
+// 레벨 에셋의 문맥 메뉴를 캡처한다(58.6절). 기능 모듈이 더한 묶음의 모습을 본다.
+void CheckLevelAssetMenu(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
+                         ShellAssets& assets, PanelRegistry& panels, ShellExtensions& extensions,
+                         const auto& expect) noexcept {
+    AssetOperationReport report(allocator);
+    if (!assets.Session().CreateLevel(LevelMenuAssetPath, report)) {
+        expect(false, "a level is made to open its asset menu");
+        return;
+    }
+
+    const auto capture = [&allocator, &windows, &primary](StringView fileName) noexcept {
+        ShellImage image(allocator);
+        return DrawShellFrames(windows) && CaptureShellWindow(windows, primary, image) &&
+               WriteShellCapture(allocator, image, fileName);
+    };
+    expect(panels.Open(SampleAssetPanelId).IsOk() && DrawShellFrames(windows),
+           "the asset browser opens to show a level");
+    expect(extensions.RunSelfCheck(SampleAssetPanelId,
+                                   {.scratchProject = true,
+                                    .capture = PanelSelfCheckCapture::CreateLambda(capture),
+                                    .panels = &panels,
+                                    .menuAsset = report.id,
+                                    .menuFileName = LevelMenuFileName}),
+           "the context menu of a level asset is captured");
+    expect(panels.Close(SampleAssetPanelId).IsOk() && DrawShellFrames(windows),
+           "the asset browser closes after the level menu");
+}
+
 // Open Level 대화상자 검사다(33.13절 4 ST8d5b): 명령이 켜져 있고, 열면 활성 모달 창에 선택기가
 // 그려지며(OpenLevel.ppm), Escape(검색 칸 초점에서 올라온 키)가 Cancel로 닫는다 — 레벨은 열리지
 // 않는다.
@@ -3589,6 +3624,7 @@ void CheckNewLevelCreate(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
                          ShellExtensions& extensions, ShellTryout& tryout,
                          ShellSceneRendering& scenes, AssetThumbnailService* thumbnails,
                          const config::ConfigContext* settings, const NamePool& names,
+                         RecentProjects& recent, ShellMajorTabs& majorTabs,
                          const auto& expect) noexcept {
     const bool opened =
         !levels.Session().IsOpen() && levels.NewLevelDialog().IsOk() && DrawShellFrames(windows);
@@ -3609,15 +3645,9 @@ void CheckNewLevelCreate(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
     expect(windows.ActiveModalWindow() == nullptr, "the New Level dialog is closed after OK");
     if (World* world = levels.Session().GetWorld(); world != nullptr) {
         CheckEditorWorldSubsystems(*world, settings, names, expect);
+        expect(RunLevelTabTitleSelfTest(allocator, windows, levels, majorTabs),
+               "the level tab name checks pass");
         CheckLightingValidity(windows, *world, expect);
-        // 레벨이 열린 동안 게임 화면을 본다(아래 장면 검사는 끝에 레벨을 닫는다).
-        auto boxPath = ParseLogicalPath(allocator, TryoutFloorMeshPath);
-        const auto box = boxPath ? assets.Session().Service().Index().FindByPath(boxPath.Value())
-                                 : Result<const AssetIndexEntry*>::Failure(boxPath.Error());
-        expect(scenes.SceneConnection() != nullptr &&
-                   RunTryoutViewSelfTest(allocator, windows, primary, tryout, scenes, *world,
-                                         box ? box.Value()->id : AssetId{}),
-               "the Tryout game view checks pass");
         // 레벨 viewport 패널 검사를 레벨이 열린 채 다시 부른다(42.9절 6 — picking).
         const auto capture = [&allocator, &windows, &primary](StringView fileName) noexcept {
             ShellImage image(allocator);
@@ -3633,6 +3663,19 @@ void CheckNewLevelCreate(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
         const auto checkViewport = [&extensions, &checkContext]() noexcept {
             return extensions.RunSelfCheck(ShellViewportPanelId, checkContext);
         };
+        // 레벨이 열린 동안 게임 화면을 본다(아래 장면 검사는 끝에 레벨을 닫는다). 패널 검사는
+        // 조종을 놓은 동안에도 한 번 부른다.
+        auto boxPath = ParseLogicalPath(allocator, TryoutFloorMeshPath);
+        const auto box = boxPath ? assets.Session().Service().Index().FindByPath(boxPath.Value())
+                                 : Result<const AssetIndexEntry*>::Failure(boxPath.Error());
+        expect(scenes.SceneConnection() != nullptr &&
+                   RunTryoutViewSelfTest(allocator, windows, primary, tryout, scenes, *world,
+                                         box ? box.Value()->id : AssetId{},
+                                         ViewportPanelCheck::CreateLambda(checkViewport)),
+               "the Tryout game view checks pass");
+        expect(RunProjectPictureSelfTest(allocator, windows, primary, levels, extensions, scenes,
+                                         recent, majorTabs),
+               "the project thumbnail checks pass");
         expect(RunViewportSceneSelfTest(allocator, windows, panels, levels, scenes, thumbnails,
                                         ViewportPanelCheck::CreateLambda(checkViewport)),
                "the level viewport scene checks pass");
@@ -3918,24 +3961,25 @@ void CheckSaveContent(Allocator& allocator, ui::UiWindowSet& windows, ShellAsset
     expect(info != nullptr && info->dirty, "the unsaved package stays dirty");
 }
 
-// Open Project 창 검사다(30.4절 8 ST7c3·ST7c4). File 맨 앞 묶음에 Open Project...·Recent Projects
-// 하위 메뉴(동적 채우기)가 놓였는지 보고, 최근 목록을 self-test 프로젝트 안 폴더로 읽어 self-test
-// 기술자(있음)와 없는 기술자 둘을 넣은 뒤 창을 연다. 창은 주 창을 막지 않는 별도 창이고 두 번째
-// Open은 같은 창이다. 행 수·없음 표시·단추 상태를 보고 캡처를 ProjectsWindow.ppm에 쓴다. Remove
-// from List는 저장 파일에 남고, 다 빼면 빈 목록 안내가 보인다. Escape가 창을 닫는다. 다른
-// 프로젝트로 다시 띄우기(Open)는 누르지 않는다 — 완료 확인이 본다.
+// Open Project 창 검사다(30.4절 8 ST7c3·ST7c4). File 맨 앞 묶음에 New Project...·Open Project...·
+// Recent Projects 하위 메뉴(동적 채우기)가 놓였는지 보고, 최근 목록을 self-test 프로젝트 안 폴더로
+// 읽어 self-test 기술자(있음)와 없는 기술자 둘을 넣은 뒤 창을 연다. 창은 주 창을 막지 않는 별도
+// 창이고 두 번째 Open은 같은 창이다. 행 수·없음 표시·단추 상태를 보고 캡처를 ProjectsWindow.ppm에
+// 쓴다. Remove from List는 저장 파일에 남고, 다 빼면 빈 목록 안내가 보인다. Escape가 창을 닫는다.
+// 다른 프로젝트로 다시 띄우기(Open)는 누르지 않는다 — 완료 확인이 본다.
 void CheckProjects(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
                    MenuRegistry& menus, RecentProjects& recent, ShellProjectSwitch& projectSwitch,
                    ProjectsWindow& projectsWindow, const auto& expect) noexcept {
     Array<MenuOutlineItem> outline(allocator);
     const bool outlined = static_cast<bool>(menus.Outline(ShellFileMenuName, outline));
-    expect(outlined && outline.Size() >= 3 && outline[0].kind == MenuOutlineKind::Section &&
+    expect(outlined && outline.Size() >= 4 && outline[0].kind == MenuOutlineKind::Section &&
                outline[0].name == ShellFileProjectSection &&
-               outline[1].name == ShellOpenProjectEntry &&
-               outline[2].name == ShellRecentProjectsEntry &&
-               outline[2].entry == MenuEntryKind::SubMenu &&
-               outline[2].subMenu == ShellRecentProjectsMenuName,
-           "File starts with Open Project and the Recent Projects submenu");
+               outline[1].name == ShellNewProjectEntry &&
+               outline[2].name == ShellOpenProjectEntry &&
+               outline[3].name == ShellRecentProjectsEntry &&
+               outline[3].entry == MenuEntryKind::SubMenu &&
+               outline[3].subMenu == ShellRecentProjectsMenuName,
+           "File starts with New Project, Open Project and the Recent Projects submenu");
     outline.Clear();
     const bool recentOutlined =
         static_cast<bool>(menus.Outline(ShellRecentProjectsMenuName, outline));
@@ -3947,7 +3991,7 @@ void CheckProjects(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow&
 
     expect(recentOutlined && dynamic, "Recent Projects is filled from the recent list");
     auto loaded = recent.Load(SelfTestRecentDirectory);
-    expect(loaded && loaded.Value() == RecentProjectsLoadState::Missing,
+    expect(loaded && loaded.Value() == UserListState::Missing,
            "the self-test recent list starts empty");
     String existing(allocator);
     String missing(allocator);
@@ -3961,7 +4005,7 @@ void CheckProjects(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow&
     expect(added && recent.Count() == 2, "the self-test recent list holds two projects");
     Array<ui::UiWindow*> before(allocator);
     const bool counted = static_cast<bool>(windows.CollectWindows(before));
-    const bool opened = projectsWindow.Open().IsOk();
+    const bool opened = projectsWindow.Open(ProjectsWindowMode::OpenProject).IsOk();
     ui::UiWindow* window = projectsWindow.Window();
     expect(opened && window != nullptr && !window->IsPrimary() && projectsWindow.View() != nullptr,
            "the Open Project window opens");
@@ -3977,8 +4021,9 @@ void CheckProjects(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow&
     expect(counted && windows.CollectWindows(after) && after.Size() == before.Size() + 1 &&
                windows.ActiveModalWindow() == nullptr && !windows.IsInputBlocked(primary),
            "the Open Project window is a separate window that leaves the main window usable");
-    expect(projectsWindow.Open().IsOk() && projectsWindow.Window() == window &&
-               windows.CollectWindows(after) && after.Size() == before.Size() + 1,
+    expect(projectsWindow.Open(ProjectsWindowMode::OpenProject).IsOk() &&
+               projectsWindow.Window() == window && windows.CollectWindows(after) &&
+               after.Size() == before.Size() + 1,
            "opening again brings back the one Open Project window");
     ProjectsView& view = *projectsWindow.View();
     view.Refresh();
@@ -4013,7 +4058,7 @@ void CheckProjects(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow&
     RecentProjects saved(allocator);
     auto reloaded = saved.Load(SelfTestRecentDirectory);
     expect(view.Count() == 1 && recent.Count() == 1 && reloaded &&
-               reloaded.Value() == RecentProjectsLoadState::Loaded && saved.Count() == 1 &&
+               reloaded.Value() == UserListState::Loaded && saved.Count() == 1 &&
                RecentProjects::IsSamePath(saved.At(0).path.View(), existing.View()),
            "Remove from List drops the missing project and saves the list");
     view.RemoveSelected();
@@ -4157,9 +4202,11 @@ void CheckToolBar(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& 
                blockIs(7 + shift, ui::ToolBarBlockKind::Button, ui::icons::Pause) &&
                blockIs(8 + shift, ui::ToolBarBlockKind::Button, ui::icons::Skip) &&
                blockIs(9 + shift, ui::ToolBarBlockKind::Button, ui::icons::Stop) &&
-               blockIs(10 + shift, ui::ToolBarBlockKind::ComboButton, {}),
-           "the main tool bar has Save, Browse Level, Add, Play, Resume, Pause, Skip, Stop and "
-           "Play Options in order");
+               main->BlockAt(10 + shift)->command == PlayWorldSimulateCommand &&
+               main->BlockAt(11 + shift)->command == PlayWorldPossessEjectCommand &&
+               blockIs(12 + shift, ui::ToolBarBlockKind::ComboButton, {}),
+           "the main tool bar has Save, Browse Level, Add, Play, Resume, Pause, Skip, Stop, "
+           "Simulate, Possess or Eject and Play Options in order");
     // Add 콤보는 초록 + 배지를 겹치고(44.4.1 5), Play 묶음은 backplate 칸 스타일이며 Play Options는
     // 세션이 없어 켜진다(44.4.1 4).
     const ui::ToolBarBlock* addBlock = main->BlockAt(addIndex);
@@ -4169,7 +4216,8 @@ void CheckToolBar(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& 
     constexpr StringView playStyles[] = {
         ui::BackplateLeftPlayToolBarStyleName,   ui::BackplateLeftToolBarStyleName,
         ui::BackplateLeftToolBarStyleName,       ui::BackplateCenterToolBarStyleName,
-        ui::BackplateCenterStopToolBarStyleName, ui::BackplateRightComboToolBarStyleName};
+        ui::BackplateCenterStopToolBarStyleName, ui::BackplateCenterToolBarStyleName,
+        ui::BackplateCenterToolBarStyleName,     ui::BackplateRightComboToolBarStyleName};
     bool playStyled = main->BlockStyleName(0).IsEmpty();
     for (usize i = 0; i < sizeof(playStyles) / sizeof(playStyles[0]); ++i) {
         const usize index = 5 + shift + i;
@@ -4178,21 +4226,22 @@ void CheckToolBar(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& 
     }
 
     expect(playStyled, "the Play group blocks use the backplate block styles");
-    const ui::ToolBarBlock* playOptions = main->BlockAt(10 + shift);
+    const ui::ToolBarBlock* playOptions = main->BlockAt(12 + shift);
     expect(playOptions != nullptr && playOptions->canExecute.IsBound() &&
                playOptions->canExecute.Execute(),
            "the Play Options combo is enabled without a session");
-    // Play 묶음은 PlayWorld 명령이고 레벨이 없으면 모두 꺼지며 Play·Skip·Stop만 보인다(35.14절 4).
+    // Play 묶음은 PlayWorld 명령이고 레벨이 없으면 모두 꺼지며 Play·Skip·Stop·Simulate만
+    // 보인다(35.14절 4, 54.6절).
     struct PlayBlockExpectation {
         Guid command;
         bool visible = false;
     };
 
-    constexpr PlayBlockExpectation playBlocks[] = {{PlayWorldPlayCommand, true},
-                                                   {PlayWorldResumeCommand, false},
-                                                   {PlayWorldPauseCommand, false},
-                                                   {PlayWorldSkipCommand, true},
-                                                   {PlayWorldStopCommand, true}};
+    constexpr PlayBlockExpectation playBlocks[] = {
+        {PlayWorldPlayCommand, true},         {PlayWorldResumeCommand, false},
+        {PlayWorldPauseCommand, false},       {PlayWorldSkipCommand, true},
+        {PlayWorldStopCommand, true},         {PlayWorldSimulateCommand, true},
+        {PlayWorldPossessEjectCommand, false}};
     constexpr usize playFirstBlock = 5;
     usize blockIndex = playFirstBlock + shift;
     bool playCommandsMatch = true;
@@ -4214,7 +4263,7 @@ void CheckToolBar(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& 
 
     expect(playCommandsMatch, "the Play group buttons are the PlayWorld commands");
     expect(playDisabled, "the Play group is disabled without a level");
-    expect(playVisibility, "only Play, Skip and Stop show without a session");
+    expect(playVisibility, "only Play, Skip, Stop and Simulate show without a session");
     const ui::ToolBarBlock* combo = settings->BlockAt(0);
     expect(settings->BlockCount() == 1 && combo != nullptr &&
                combo->kind == ui::ToolBarBlockKind::ComboButton &&
@@ -4518,7 +4567,7 @@ int32 RunShellSelfTest(
     const ShellStatusBarToolBar& statusToolBar, ShellExitPrompts& exits,
     ShellSaveContent* saveContent, ShellSparksDictionary& sparksDictionary, ShellTryout& tryout,
     const ShellAssetSource& assetSource, ModuleLoader& modules, ShellSceneRendering& scenes,
-    const ShellLightingParts& lighting) noexcept {
+    const ShellLightingParts& lighting, const ShellHomeParts& home) noexcept {
     if (!DrawShellFrames(windows)) {
         return ExitCode(ShellExit::LoopFailed);
     }
@@ -4553,6 +4602,8 @@ int32 RunShellSelfTest(
     CheckDrawers(allocator, windows, primary, content, panels, layout, drawers, expect);
     expect(RunSidebarSelfTest(allocator, windows, primary, content, panels, layout),
            "the sidebar checks pass");
+    expect(RunHomeTabSelfTest(allocator, windows, primary, content, panels, levels, home),
+           "the Home tab checks pass");
     CheckToolBar(allocator, windows, primary, content, toolBar, menus, expect);
     CheckStatusBarToolBar(statusToolBar, menus, allocator, expect);
     CheckAddMenu(allocator, windows, primary, panels, toolBar, menus, levels, tryout, expect);
@@ -4605,6 +4656,9 @@ int32 RunShellSelfTest(
     if (scratchProject) {
         CheckProjects(allocator, windows, primary, menus, recent, projectSwitch, projectsWindow,
                       expect);
+        expect(CheckNewProjectWindow(allocator, windows, projectsWindow) &&
+                   CheckNewProjectCreate(allocator, windows, projectsWindow),
+               "the New Project checks pass");
         // 에디터 에셋 소스가 self-test 프로젝트에서 돈다(39.3절 4 ES4a — 사용자 프로젝트는 프로필에
         // 따라 실패할 수 있어 보지 않는다).
         CheckAssetSource(assetSource, modules, expect);
@@ -4626,7 +4680,7 @@ int32 RunShellSelfTest(
                "the Tryout checks pass");
         CheckNewLevelCreate(allocator, windows, primary, assets, levels, panels, extensions, tryout,
                             scenes, assetEditors != nullptr ? assetEditors->Thumbnails() : nullptr,
-                            settings, assets.Names(), expect);
+                            settings, assets.Names(), recent, home.majorTabs, expect);
         // 저장한 에셋이 화면에 다시 보이는지다(49.7절 AP3a4 — /Game에 쓰므로 self-test 프로젝트만).
         expect(assetEditors != nullptr && scenes.SceneConnection() != nullptr &&
                    RunAssetRefreshSelfTest(allocator, windows, assets, kinds, *assetEditors,
@@ -4640,6 +4694,7 @@ int32 RunShellSelfTest(
         // 레벨 viewport 검사 뒤라 장면 연결이 에셋을 읽을 준비가 되어 있다.
         expect(RunLightingSelfTest(allocator, windows, assets, levels, exits, lighting),
                "the lighting build checks pass");
+        CheckLevelAssetMenu(allocator, windows, primary, assets, panels, extensions, expect);
         CheckMeshPreviews(allocator, windows, assets, kinds, assetEditors, extensions, scenes,
                           expect);
         for (const PreviewWindowSelfTest& test : PreviewWindowSelfTests) {

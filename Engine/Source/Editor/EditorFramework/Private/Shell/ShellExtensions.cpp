@@ -16,10 +16,10 @@ ShellExtensions::ShellExtensions(Allocator& allocator) noexcept
 
 ShellExtensions::~ShellExtensions() noexcept {
     // 토큰은 이 객체보다 먼저 놓여야 한다(기능 모듈이 셸 모듈보다 먼저 내려간다).
-    const uint32 factories = (detailsHandle_ != 0 ? 1u : 0u) + (pickerHandle_ != 0 ? 1u : 0u) +
-                             (pathPickerHandle_ != 0 ? 1u : 0u) +
-                             (referenceViewerHandle_ != 0 ? 1u : 0u) +
-                             (textPickerHandle_ != 0 ? 1u : 0u);
+    const uint32 factories =
+        (detailsHandle_ != 0 ? 1u : 0u) + (pickerHandle_ != 0 ? 1u : 0u) +
+        (pathPickerHandle_ != 0 ? 1u : 0u) + (referenceViewerHandle_ != 0 ? 1u : 0u) +
+        (textPickerHandle_ != 0 ? 1u : 0u) + (activeViewportHandle_ != 0 ? 1u : 0u);
     if (!entries_.IsEmpty() || !pages_.IsEmpty() || factories != 0 || !preSaves_.IsEmpty() ||
         !editors_.IsEmpty() || !windowCommands_.IsEmpty() || !thumbnails_.IsEmpty() ||
         stageHandle_ != 0 || !frames_.IsEmpty() || !unsaved_.IsEmpty() || !commandlets_.IsEmpty() ||
@@ -28,7 +28,8 @@ ShellExtensions::~ShellExtensions() noexcept {
             LogEditorFramework,
             "The shell extension registry is destroyed with {Count} panel extension(s), "
             "{Pages} gallery page(s), {Factories} asset details, picker, path picker, "
-            "reference viewer or text picker registrations, {Editors} asset editor(s), {Commands} "
+            "reference viewer, text picker or active viewport registrations, {Editors} asset "
+            "editor(s), {Commands} "
             "window command "
             "list(s), {PreSaves} pre-save hook(s), {Thumbnails} asset thumbnail(s), {Frames} "
             "frame extension(s), {Unsaved} unsaved work question(s), {Commandlets} commandlet(s) "
@@ -141,7 +142,8 @@ ShellExtensions::RegisterWindowCommands(SharedPtr<ui::CommandList> commands,
     }
 
     if (commandWindow_ != nullptr) {
-        if (auto added = commandWindow_->AddWindowCommands(commands); !added) {
+        if (auto added = commandWindow_->AddWindowCommands(commands, commandScope_.Lock());
+            !added) {
             return Result<ShellExtensionToken>::Failure(added.Error());
         }
     }
@@ -152,10 +154,12 @@ ShellExtensions::RegisterWindowCommands(SharedPtr<ui::CommandList> commands,
     return Result<ShellExtensionToken>::Success(ShellExtensionToken(*this, handle));
 }
 
-void ShellExtensions::AttachWindowCommands(ui::Application& app) noexcept {
+void ShellExtensions::AttachWindowCommands(ui::Application& app,
+                                           const SharedPtr<ui::Element>& scope) noexcept {
     commandWindow_ = &app;
+    commandScope_ = WeakPtr<ui::Element>(scope);
     for (const WindowCommandsEntry& entry : windowCommands_) {
-        if (auto added = app.AddWindowCommands(entry.commands); !added) {
+        if (auto added = app.AddWindowCommands(entry.commands, scope); !added) {
             Log::Error(LogEditorFramework,
                        "An extension's window commands could not be attached ({Error}); their "
                        "shortcuts do not work",
@@ -517,6 +521,7 @@ void ShellExtensions::Detach() noexcept {
         }
 
         commandWindow_ = nullptr;
+        commandScope_ = {};
     }
 
     panels_ = nullptr;
@@ -924,6 +929,26 @@ void ShellExtensions::PickText(const TextPick& pick) const noexcept {
     textPicker_.pick.Execute(pick);
 }
 
+Result<ShellExtensionToken>
+ShellExtensions::RegisterActiveViewport(ActiveViewportExtension&& extension) noexcept {
+    if (extension.owner.IsEmpty() || !extension.renderTarget.IsBound()) {
+        return Result<ShellExtensionToken>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (activeViewportHandle_ != 0) {
+        return Result<ShellExtensionToken>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    activeViewport_ = Move(extension);
+    activeViewportHandle_ = nextHandle_++;
+    return Result<ShellExtensionToken>::Success(ShellExtensionToken(*this, activeViewportHandle_));
+}
+
+ui::UiTextureId ShellExtensions::ActiveViewportTarget() const noexcept {
+    return activeViewport_.renderTarget.IsBound() ? activeViewport_.renderTarget.Execute()
+                                                  : ui::NoUiTexture;
+}
+
 void ShellExtensions::Release(uint64 handle) noexcept {
     if (handle != 0 &&
         (ReleaseEditor(handle) || ReleaseWindowCommands(handle) || ReleaseThumbnail(handle) ||
@@ -961,6 +986,12 @@ void ShellExtensions::Release(uint64 handle) noexcept {
     if (handle != 0 && handle == referenceViewerHandle_) {
         referenceViewer_ = {};
         referenceViewerHandle_ = 0;
+        return;
+    }
+
+    if (handle != 0 && handle == activeViewportHandle_) {
+        activeViewport_ = {};
+        activeViewportHandle_ = 0;
         return;
     }
 

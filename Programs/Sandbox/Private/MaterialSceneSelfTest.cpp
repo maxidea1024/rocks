@@ -26955,6 +26955,8 @@ constexpr uint32 SubsurfaceScatterOffView = ShadingModelLoneView;
 constexpr const char* DeferredLightingPassLabel = "Renderer.DeferredLighting";
 // 반투명 조명 볼륨 pass 이름 앞부분이다(주입 52.6절 TLV2·blur 52.9절 TLV4a).
 constexpr const char* TranslucencyVolumePassPrefix = "Renderer.TranslucencyLightingVolume";
+// 볼륨 라이트맵이 없는 장면에서 조명 볼륨 주입이 처음 쓸 때 만드는 빈 볼륨의 clear pass다(30.7.3절).
+constexpr const char* EmptyVolumePassLabel = "Renderer.SkyEmptyVolume";
 // 반사 합성 pass(34.2절 RS10a — 조명 pass 바로 뒤)다.
 constexpr const char* ReflectionEnvironmentPassLabel = "Renderer.ReflectionEnvironment";
 constexpr const char* SubsurfaceRecombinePassLabel = "Renderer.SubsurfaceRecombine";
@@ -27182,13 +27184,17 @@ void ReadRecombinePassOrder(const render::RenderGraph& graph,
             }
 
             // 반사 합성과 조명 사이에는 반투명 조명 볼륨 주입·blur(52.6절 TLV2·52.9절 TLV4a —
-            // 직접광 바로 뒤)만 있다.
+            // 직접광 바로 뒤)와, 주입이 읽는 빈 볼륨의 clear만 있다.
             uint32 lit =
                 previous > 1 && graph.PassName(render::GraphPass{previous - 1}) == reflection
                     ? previous - 1
                     : 0;
-            while (lit > 0 && graph.PassName(render::GraphPass{lit - 1})
-                                  .StartsWith(StringView(TranslucencyVolumePassPrefix))) {
+            const auto isVolumePass = [&graph](uint32 pass) noexcept {
+                const StringView label = graph.PassName(render::GraphPass{pass});
+                return label.StartsWith(StringView(TranslucencyVolumePassPrefix)) ||
+                       label == StringView(EmptyVolumePassLabel);
+            };
+            while (lit > 0 && isVolumePass(lit - 1)) {
                 --lit;
             }
 

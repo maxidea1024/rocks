@@ -653,6 +653,59 @@ internal static class GameProjectTests
         {
         }
 
+        // 에디터가 쓰는 선택 필드(11.2절): 문자열이고 비지 않아야 한다.
+        static string WithOptional(string fields) => "{ \"fileVersion\": 1, \"templateName\": \"FixtureTemplate\", \"description\": \"x\", " +
+            "\"ignore\": [], \"replaceInExtensions\": [], " + fields + " }";
+        Write(templateRoot, NewProjectCommand.TemplateFile,
+            WithOptional("\"displayName\": \"Fixture\", \"category\": \"Games\", \"sortKey\": \"1\""));
+        NewProjectCommand.ReadTemplate(templateRoot);
+        foreach ((string fields, string expected) in new[]
+        {
+            ("\"displayName\": 1", "'displayName' must be a string"),
+            ("\"category\": \"\"", "'category' must not be empty"),
+            ("\"sortKey\": null", "'sortKey' must be a string"),
+        })
+        {
+            Write(templateRoot, NewProjectCommand.TemplateFile, WithOptional(fields));
+            try
+            {
+                NewProjectCommand.ReadTemplate(templateRoot);
+                throw new InvalidOperationException($"a wrong optional Template.json field must be rejected: {fields}");
+            }
+            catch (InvalidDataException error) when (error.Message.Contains(expected, StringComparison.Ordinal))
+            {
+            }
+        }
+
+        // 실패한 new-project는 제가 만든 것만 지운다: 있던 파일은 덮지 않고, 그사이 들어온 파일과 그 폴더는 남긴다.
+        string createdRoot = Path.Combine(templateRoot, "created");
+        Directory.CreateDirectory(createdRoot);
+        string keptFile = Path.Combine(createdRoot, "existing.txt");
+        File.WriteAllText(keptFile, "kept");
+        var created = new CreatedEntries();
+        created.CreateDirectory(Path.Combine(createdRoot, "a", "b"));
+        created.CreateDirectory(Path.Combine(createdRoot, "c"));
+        using (FileStream made = created.CreateFile(Path.Combine(createdRoot, "a", "b", "made.json")))
+        {
+            made.WriteByte(1);
+        }
+
+        File.WriteAllText(Path.Combine(createdRoot, "a", "b", "made.json." + new string('0', 32) + ".tmp"), "left by a stopped tool");
+        string foreign = Path.Combine(createdRoot, "c", "foreign.txt");
+        File.WriteAllText(foreign, "kept");
+        try
+        {
+            using FileStream taken = created.CreateFile(keptFile);
+            throw new InvalidOperationException("an existing file must not be opened as a new one");
+        }
+        catch (IOException)
+        {
+        }
+
+        created.Remove();
+        Require(File.ReadAllText(keptFile) == "kept" && File.ReadAllText(foreign) == "kept" && !Directory.Exists(Path.Combine(createdRoot, "a")),
+            "a failed new-project removes only what it created");
+
         // 게임 프로젝트 파일의 구성은 SDK 구성 ∩ IDE 구성이다(구성 순서, Coverage는 빠진다).
         Require(GameProjectFiles.Configurations(["Release", "Coverage", "Asan", "Development"])
             .SequenceEqual([NativeConfiguration.Development, NativeConfiguration.Release, NativeConfiguration.Asan]) &&

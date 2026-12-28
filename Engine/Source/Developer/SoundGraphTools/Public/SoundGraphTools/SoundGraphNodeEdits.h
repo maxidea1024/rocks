@@ -35,7 +35,7 @@ struct SoundNodePropertyEdit {
 //
 // 사용 예(GraphNodeEditing의 속성 처리기):
 //   SoundGraphMemberNameReject reject = SoundGraphMemberNameReject::None;
-//   return ShareSoundGraphMemberEdits(context, change.graph, edits, change.after, reject);
+//   return ShareSoundGraphMemberEdits(context, place.graph, edits, change.after, reject);
 ROCKS_SOUNDGRAPHTOOLS_API Result<void> ShareSoundGraphMemberEdits(
     const SoundGraphMemberEditContext& context, Guid graph, Span<const SoundNodePropertyEdit> edits,
     nodegraph::GraphCommandList& list, SoundGraphMemberNameReject& reject) noexcept;

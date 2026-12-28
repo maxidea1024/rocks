@@ -131,6 +131,9 @@ TEST(ShellTryoutPreferences_KeepsValuesInMemoryWithoutAFile) {
     CHECK(now.lastPlayMode == TryoutPlayMode::NewWindow);
     CHECK(now.newWindowWidth == 800 && now.newWindowHeight == 600);
     CHECK(now.newWindowPosition == IntVec2(-30, 45));
+    CHECK(preferences.Read().numberOfPlayers == 1);
+    preferences.SetNumberOfPlayers(3);
+    CHECK(preferences.Read().numberOfPlayers == 3);
     // 빈 크기는 적지 않는다.
     preferences.StoreWindow({.size = {0, 600}, .position = {1, 1}});
     CHECK(preferences.Read().newWindowWidth == 800);
@@ -153,6 +156,13 @@ TEST(ShellTryoutPreferences_SavesTheModeAndTheWindow) {
     CHECK(fixture.config->Get<TryoutPlaySettings>().lastPlayMode == TryoutPlayMode::NewWindow);
     CHECK(fixture.SavedContains("\"lastPlayMode\": \"NewWindow\""));
 
+    // 범위 밖의 수는 맞춘다.
+    preferences.SetNumberOfPlayers(99);
+    CHECK(preferences.Read().numberOfPlayers == editor::TryoutMaxPlayers);
+    CHECK(fixture.SavedContains("\"numberOfPlayers\": 10"));
+    preferences.SetNumberOfPlayers(0);
+    CHECK(preferences.Read().numberOfPlayers == 1);
+
     preferences.StoreWindow(MovedWindow);
     const TryoutPlaySettings& saved = fixture.config->Get<TryoutPlaySettings>();
     CHECK(saved.newWindowWidth == 800 && saved.newWindowHeight == 600);
@@ -168,6 +178,12 @@ TEST(ShellTryoutPreferences_SavesTheModeAndTheWindow) {
     preferences.StoreWindow({.size = {640, 480}, .position = {5, 5}});
     CHECK(preferences.Read().newWindowWidth == 800);
     CHECK(preferences.Read().newWindowPosition == IntVec2(-30, 45));
+
+    // 손으로 적은 범위 밖의 수도 맞춰 읽는다.
+    REQUIRE(fixture.config->AddAssignment(config::ConfigLayer::User, "test",
+                                          "Editor.Tryout.numberOfPlayers", "50"));
+    REQUIRE(fixture.config->Sync());
+    CHECK(preferences.Read().numberOfPlayers == editor::TryoutMaxPlayers);
 }
 
 // 파일에 적지 못해도 문맥의 값은 바뀐다. 따로 쥐지 않아야 뒤의 설정 창 편집이 보인다.

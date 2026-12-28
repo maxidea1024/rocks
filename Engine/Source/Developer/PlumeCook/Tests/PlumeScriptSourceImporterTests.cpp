@@ -341,13 +341,16 @@ TEST(PlumeCook_ScriptSourceTexts) {
                    "\"moduleDependencies[2]\": \"{}\", "
                    "\"moduleDependencies[2].description\": \"Unnamed\", "
                    "\"moduleDependencies[3]\": \"{}\", \"moduleDependencies[3].id\": \"A#2\", "
-                   "\"moduleDependencies[3].description\": \"Hash\"}",
+                   "\"moduleDependencies[3].description\": \"Hash\", "
+                   "\"moduleDependencies[4]\": \"{}\", "
+                   "\"moduleDependencies[4].id\": \"\uB9C8\uCC30#\uB458\", "
+                   "\"moduleDependencies[4].description\": \"Friction\"}",
                    graph.View());
     SourceRun same(env, repeated.View(), shared);
     REQUIRE(same.result);
     CHECK(env.With<PlumeScriptVersion>(
         env.FirstVersion(same.context.output), [&](PlumeScriptVersion& value) noexcept {
-            REQUIRE(value.moduleDependencies.Size() == 4);
+            REQUIRE(value.moduleDependencies.Size() == 5);
             CHECK(SourceTextIs(value.moduleDependencies[0].description, shared,
                                "moduleDependencies[A].description", "First"));
             CHECK(SourceTextIs(value.moduleDependencies[1].description, shared,
@@ -357,6 +360,9 @@ TEST(PlumeCook_ScriptSourceTexts) {
                                "moduleDependencies[].description", "Unnamed"));
             CHECK(SourceTextIs(value.moduleDependencies[3].description, shared,
                                "moduleDependencies[A\\#2].description", "Hash"));
+            CHECK(SourceTextIs(value.moduleDependencies[4].description, shared,
+                               "moduleDependencies[\uB9C8\uCC30\\#\uB458].description",
+                               "Friction"));
             CHECK(SourceTextId(value.moduleDependencies[3].description) !=
                   SourceTextId(value.moduleDependencies[1].description));
         }));

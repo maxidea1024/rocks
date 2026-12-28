@@ -14,6 +14,7 @@
 namespace rocks::editor {
 
 class AssetDocument;
+class EditDocumentGate;
 class FieldSuggestions;
 class WorldDocument;
 
@@ -95,6 +96,16 @@ public:
 
     void SetAcceptsRemote(bool accepts) noexcept {
         acceptsRemote_ = accepts;
+    }
+
+    // 명령이 드나들 때 부를 문이다(EditDocumentGate — 없으면 null, 기본). 문서보다 오래 산다.
+    // 명령이 도는 동안 바꾸지 않는다.
+    EditDocumentGate* Gate() const noexcept {
+        return gate_;
+    }
+
+    void SetGate(EditDocumentGate* gate) noexcept {
+        gate_ = gate;
     }
 
     // object가 이 문서의 살아 있는 객체인지다.
@@ -220,6 +231,7 @@ private:
     void Publish(Notify&& notify) noexcept;
 
     RegistryEditing& editing_;
+    EditDocumentGate* gate_ = nullptr;
     SelectionSet selection_;
     Array<DocumentListener*> listeners_;
     DocumentId id_{};

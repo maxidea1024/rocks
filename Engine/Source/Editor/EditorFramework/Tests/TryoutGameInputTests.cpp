@@ -1,16 +1,17 @@
 #include "../../../Runtime/UiWorld/Tests/FixedTextShaper.h"
 #include "../../EditorBackend/Tests/TryoutSessionTestSupport.h"
 #include "../Private/Shell/ShellCommandSets.h"
+#include "../Private/Tryout/TryoutGameRunner.h"
 #include "../Private/Tryout/TryoutGameScreen.h"
 
 #include <Base/Compiler.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
-#include <EditorFramework/Shell/ShellTryoutHost.h>
 #include <Gameplay/GameInstance.generated.h>
 #include <Gameplay/GameInstance.h>
 #include <Gameplay/GameInstanceClient.h>
 #include <Gameplay/LocalPlayer.generated.h>
 #include <Gameplay/LocalPlayer.h>
+#include <PlatformWindow/Window.h>
 #include <TestSupport/Test.h>
 #include <UiCore/CursorService.h>
 #include <UiCore/TextInputService.h>
@@ -34,9 +35,10 @@ using namespace rocks;
 using namespace rocks::tryout_session_test;
 using asset_test::AssetEnv;
 using editor::ShellCommandSets;
-using editor::ShellTryoutHost;
 using editor::TryoutGameInput;
 using editor::TryoutGameInputArgs;
+using editor::TryoutGamepads;
+using editor::TryoutGameRunner;
 using editor::TryoutGameScreen;
 using editor::TryoutGameView;
 using editor::TryoutSession;
@@ -108,8 +110,36 @@ public:
     Vec2 movedTo{};
 };
 
-// 셸 Tryout을 대신해 세션 안에서 돌리거나 바쁘다고 답한다.
-class SessionProbe final : public ShellTryoutHost {
+// 시험이 누르는 게임패드다. 진동을 적는다.
+struct PadRecord {
+    input::GamepadSnapshot state{.connected = true};
+    bool changed = true;
+    uint32 stops = 0;
+};
+
+class PadProbe final : public platform::GamepadBackend {
+public:
+    explicit PadProbe(PadRecord& record) noexcept : record_(record) {
+    }
+
+    void Poll(input::InputQueue& queue) noexcept override {
+        if (record_.changed) {
+            CHECK(queue.Push(InputEvent::Gamepad(0, record_.state)));
+            record_.changed = false;
+        }
+    }
+
+    Result<void> SetMotors(uint32 index, const input::MotorValues& values) noexcept override {
+        record_.stops += index == 0 && values == input::MotorValues{} ? 1 : 0;
+        return Result<void>::Success();
+    }
+
+private:
+    PadRecord& record_;
+};
+
+// 플레이어를 대신해 세션 안에서 돌리거나 바쁘다고 답한다.
+class SessionProbe final : public TryoutGameRunner {
 public:
     Result<void> RunInSession(const Delegate<void(Engine&)>& run) noexcept override {
         ++calls;
@@ -121,10 +151,6 @@ public:
         run.Execute(*engine);
         inside = false;
         return Result<void>::Success();
-    }
-
-    bool EndSessionOf(uint64) noexcept override {
-        return false;
     }
 
     Engine* engine = nullptr;
@@ -302,6 +328,61 @@ TEST(TryoutGameInput_GivesInputOnlyToAFocusedView) {
     REQUIRE(rig.app.SetFocus(0, SharedPtr<ui::Element>{}));
     REQUIRE(rig.Frame());
     CHECK(!rig.Input().IsFocused() && !rig.State().IsDown(Key::D));
+}
+
+// 게임패드는 초점을 따르거나, 초점과 상관없이 받거나, 받지 않는다(Docs/Design/RocksStrata 57.4절
+// 7). 받지 않게 되면 누르던 단추를 놓고 진동을 끈다.
+void CheckRoutedGamepads(bool gameUi) noexcept {
+    using input::GamepadButton;
+    PadRecord pad;
+    InputRig rig;
+    REQUIRE(rig.Start(gameUi));
+    auto probe = UniquePtr<PadProbe>::TryMake(rig.env.allocator, pad);
+    REQUIRE(probe);
+    REQUIRE(rig.Input().SetGamepadSource(UniquePtr<platform::GamepadBackend>(Move(probe.Value()))));
+    const auto press = [&pad](bool down) noexcept {
+        pad.state.buttons = down ? 1u << static_cast<uint32>(GamepadButton::South) : 0u;
+        pad.changed = true;
+    };
+    const auto isDown = [&rig]() noexcept { return rig.State().IsDown(0, GamepadButton::South); };
+
+    // 초점이 없으면 받지 않는다. 초점을 얻으면 누르고 있던 것부터 안다.
+    press(true);
+    REQUIRE(rig.Frame());
+    CHECK(!rig.Input().TakesGamepads() && !isDown());
+    REQUIRE(rig.app.SetFocus(0, rig.view));
+    REQUIRE(rig.Frame());
+    CHECK(rig.Input().TakesGamepads() && isDown());
+
+    // 다음 게임이 받는 동안은 초점이 있어도 받지 않는다.
+    const uint32 stops = pad.stops;
+    rig.Input().SetGamepads(TryoutGamepads::Never);
+    CHECK(pad.stops == stops + 1);
+    REQUIRE(rig.Frame());
+    CHECK(!isDown() && rig.State().IsGamepadConnected(0));
+
+    // 초점이 다른 게임에 있어도 받는다.
+    REQUIRE(rig.app.SetFocus(0, SharedPtr<ui::Element>{}));
+    rig.Input().SetGamepads(TryoutGamepads::Always);
+    REQUIRE(rig.Frame());
+    CHECK(isDown());
+    press(false);
+    REQUIRE(rig.Frame());
+    CHECK(!isDown() && rig.State().WasReleased(0, GamepadButton::South));
+
+    // 되돌리면 초점을 따른다.
+    press(true);
+    REQUIRE(rig.Frame());
+    CHECK(isDown());
+    rig.Input().SetGamepads(TryoutGamepads::WithFocus);
+    REQUIRE(rig.Frame());
+    CHECK(!isDown());
+}
+
+TEST(TryoutGameInput_TakesGamepadsAsRouted) {
+    CheckRoutedGamepads(false);
+    // 게임 UI가 걸러도 같다.
+    CheckRoutedGamepads(true);
 }
 
 TEST(TryoutGameInput_HoldsTheMouseUntilTheLastButtonIsReleased) {

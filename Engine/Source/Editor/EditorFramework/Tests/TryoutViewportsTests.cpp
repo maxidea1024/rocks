@@ -29,6 +29,7 @@ public:
         }
 
         CHECK(!shown);
+        ejected = false;
         shown = view;
         hint = toolBarHint;
         return Result<void>::Success();
@@ -36,9 +37,26 @@ public:
 
     void HideTryoutView() noexcept override {
         ++hides;
-        CHECK(static_cast<bool>(shown));
+        CHECK(shown || ejected);
         shown.Reset();
         hint.Reset();
+        ejected = false;
+    }
+
+    bool CanEjectTryoutView() const noexcept override {
+        return ejects;
+    }
+
+    void EjectTryoutView(const Optional<editor::TryoutViewPoint>& at) noexcept override {
+        CHECK(shown && !ejected);
+        shown.Reset();
+        hint.Reset();
+        ejected = true;
+        point = at;
+    }
+
+    editor::TryoutViewPoint EjectedViewPoint() const noexcept override {
+        return {.location = viewed};
     }
 
     void AdjustTryoutView(render::ViewDesc& view) noexcept override {
@@ -52,6 +70,12 @@ public:
     uint32 shows = 0;
     uint32 hides = 0;
     bool fails = false;
+    // 조종을 놓을 수 있는 자리다.
+    bool ejects = true;
+    bool ejected = false;
+    Optional<editor::TryoutViewPoint> point;
+    // 편집 카메라의 자리다.
+    Vec3d viewed{7.0, 8.0, 9.0};
 };
 
 SharedPtr<ui::Element> MakeView(Allocator& allocator) noexcept {
@@ -158,6 +182,134 @@ TEST(TryoutViewports_KeepsTheViewWhenASlotFails) {
         viewports.Hide();
         CHECK(working.hides == 1);
         viewports.Remove(working);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 조종 놓기와 잡기다(54.5절): 자리는 그대로이고 화면만 맡는다. 잡으면 같은 화면이 돌아온다.
+TEST(TryoutViewports_EjectsAndPossesses) {
+    SystemAllocator allocator;
+    {
+        TryoutViewports viewports(allocator);
+        RecordingSlot slot;
+        // 보이는 화면이 없으면 놓을 것도 없다.
+        CHECK(!viewports.CanEject() && viewports.Eject({}).Error() == ErrorCode::NotReady);
+        REQUIRE(viewports.Add(slot));
+        CHECK(!viewports.CanEject());
+        const SharedPtr<ui::Element> view = MakeView(allocator);
+        const SharedPtr<ui::Element> hint = MakeView(allocator);
+        viewports.Show(view, hint);
+        slot.ejects = false;
+        CHECK(!viewports.CanEject());
+        slot.ejects = true;
+        REQUIRE(viewports.CanEject());
+
+        const editor::TryoutViewPoint point{.location = Vec3d(1.0, 2.0, 3.0)};
+        REQUIRE(viewports.Eject(point));
+        CHECK(viewports.IsEjected() && viewports.IsShownIn(slot) && slot.ejected);
+        CHECK(viewports.EjectedViewPoint().HasValue() &&
+              viewports.EjectedViewPoint()->location == Vec3d(7.0, 8.0, 9.0));
+        CHECK(slot.point.HasValue() && slot.point.Value().location == point.location);
+        CHECK(viewports.Eject(point).Error() == ErrorCode::NotReady);
+        // 놓은 동안 게임 view의 표시 값은 고치지 않는다.
+        render::ViewDesc desc;
+        viewports.AdjustView(desc);
+        CHECK(slot.adjusts == 0);
+
+        viewports.Possess();
+        CHECK(!viewports.EjectedViewPoint().HasValue());
+        CHECK(!viewports.IsEjected() && slot.shown == view && slot.hint == hint);
+        CHECK(slot.hides == 0);
+        viewports.Possess();
+        CHECK(slot.shows == 2);
+
+        // 놓은 채 끝나면 편집 화면으로 돌아가고 다음 화면은 잡은 채 시작한다.
+        REQUIRE(viewports.Eject({}));
+        CHECK(!slot.point.HasValue());
+        viewports.Hide();
+        CHECK(!viewports.IsEjected() && !viewports.IsShown() && slot.hides == 1 && !slot.ejected);
+        viewports.Show(view);
+        CHECK(slot.shown == view && !slot.ejected);
+        viewports.Hide();
+        viewports.Remove(slot);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 놓은 화면으로 시작할 자리다(54.6절): 화면을 보이기 전에는 지금 자리, 보인 뒤에는 그 자리의 편집
+// 카메라다.
+TEST(TryoutViewports_KnowsWhereAnEjectedStartLooks) {
+    SystemAllocator allocator;
+    {
+        TryoutViewports viewports(allocator);
+        CHECK(!viewports.StartingViewPoint().HasValue());
+        RecordingSlot first;
+        RecordingSlot second;
+        second.viewed = Vec3d(1.0, 2.0, 3.0);
+        REQUIRE(viewports.Add(first));
+        REQUIRE(viewports.Add(second));
+        REQUIRE(viewports.StartingViewPoint().HasValue());
+        CHECK(viewports.StartingViewPoint()->location == first.viewed);
+        viewports.SetCurrent(second);
+        CHECK(viewports.StartingViewPoint()->location == second.viewed);
+        viewports.Show(MakeView(allocator));
+        viewports.SetCurrent(first);
+        CHECK(viewports.StartingViewPoint()->location == second.viewed);
+        CHECK(!viewports.EjectedViewPoint().HasValue());
+        viewports.Hide();
+        CHECK(viewports.StartingViewPoint()->location == first.viewed);
+        viewports.Remove(first);
+        viewports.Remove(second);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 놓은 화면의 자리가 닫히면 남은 자리가 놓은 화면을 잇는다. 놓을 수 없는 자리면 게임 화면을
+// 보인다.
+TEST(TryoutViewports_EjectedViewMovesWithItsSlot) {
+    SystemAllocator allocator;
+    {
+        TryoutViewports viewports(allocator);
+        RecordingSlot first;
+        RecordingSlot second;
+        RecordingSlot fixed;
+        fixed.ejects = false;
+        const SharedPtr<ui::Element> view = MakeView(allocator);
+        REQUIRE(viewports.Add(first));
+        REQUIRE(viewports.Add(second));
+        viewports.Show(view);
+        const editor::TryoutViewPoint point{.location = Vec3d(4.0, 5.0, 6.0)};
+        REQUIRE(viewports.Eject(point));
+        viewports.Remove(first);
+        CHECK(first.hides == 1 && viewports.IsShownIn(second) && second.ejected);
+        CHECK(second.point.HasValue() && second.point.Value().location == point.location);
+
+        // 자리가 없는 동안에도 놓은 상태와 마지막에 보던 자리는 남는다.
+        second.viewed = Vec3d(7.0, 8.0, 9.0);
+        viewports.Remove(second);
+        second.viewed = {};
+        CHECK(!viewports.IsShown() && viewports.IsEjected());
+        REQUIRE(viewports.EjectedViewPoint().HasValue());
+        CHECK(viewports.EjectedViewPoint()->location == Vec3d(7.0, 8.0, 9.0));
+        REQUIRE(viewports.Add(fixed));
+        CHECK(fixed.shown == view && !viewports.IsEjected());
+        CHECK(!viewports.EjectedViewPoint().HasValue());
+        viewports.Remove(fixed);
+
+        // 다시 붙이지 못하면 편집 화면으로 돌리고 다음 누름에 다시 해 본다.
+        REQUIRE(viewports.Add(first));
+        REQUIRE(viewports.Eject({}));
+        first.fails = true;
+        viewports.Possess();
+        CHECK(!viewports.IsEjected() && !viewports.IsShown() && !first.ejected);
+        first.fails = false;
+        viewports.SetCurrent(first);
+        CHECK(viewports.IsShownIn(first) && first.shown == view);
+        viewports.Hide();
+        viewports.Remove(first);
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);

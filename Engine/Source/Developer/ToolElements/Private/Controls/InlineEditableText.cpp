@@ -74,6 +74,7 @@ Result<void> InlineEditableText::Initialize(Args&& args) noexcept {
     label_ = label.Value();
     box_ = box.Value();
     readOnly_ = args.readOnly;
+    multiLine_ = args.multiLine;
     maximumLength_ = args.maximumLength;
     doubleSelectDelay_ = args.doubleSelectDelay;
     delayedLeftClick_ = args.delayedLeftClickEntersEditMode;
@@ -528,7 +529,15 @@ Result<void> InlineEditableText::Arrange(const Geometry& geometry) noexcept {
     }
 
     if (editing_) {
-        return box_->ArrangeIfNeeded(geometry.MakeChild(geometry.size, {1, 0, 0, 1, 0, 0}, {}, {}));
+        const float height =
+            multiLine_ ? math::Min(geometry.size.y, box_->GetDesiredSize().y) : geometry.size.y;
+        return box_->ArrangeIfNeeded(
+            geometry.MakeChild({geometry.size.x, height}, {1, 0, 0, 1, 0, 0}, {}, {}));
+    }
+
+    if (multiLine_) {
+        return label_->ArrangeIfNeeded(
+            geometry.MakeChild(geometry.size, {1, 0, 0, 1, 0, 0}, {}, {}));
     }
 
     // 레이블은 세로 가운데다(UE STextBlock이 행 높이 안에 VAlign Center로 놓인다).

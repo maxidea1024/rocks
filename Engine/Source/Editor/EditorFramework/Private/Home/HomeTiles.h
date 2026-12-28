@@ -1,5 +1,6 @@
 #pragma once
 
+#include "HomePictures.h"
 #include "HomeTile.h"
 
 #include <Base/NumericLimits.h>
@@ -34,13 +35,15 @@ class ShellProjectSwitch;
 // - 처음 고른 타일은 앞에 고른 경로, 없으면 첫 타일이다.
 // 저장소 세대(RecentProjects::Generation)가 바뀌면 Update가 다시 읽는다.
 //
-// 수명: recent·projects·notifications는 본체보다 오래 산다(RunHome 수명). UI 스레드 전용이다.
+// 수명: recent·projects·notifications·renderer는 본체보다 오래 산다(RunHome 수명). UI 스레드
+// 전용이다.
 class HomeTiles final : public ui::Element {
     ROCKS_UI_ELEMENT(HomeTiles, ui::Element)
 
 public:
     HomeTiles(Allocator& allocator, SharedPtr<ui::TextShaper> shaper, RecentProjects& recent,
-              ShellProjectSwitch& projects, EditorNotifications& notifications) noexcept;
+              ShellProjectSwitch& projects, EditorNotifications& notifications,
+              ui::UiRenderer& renderer) noexcept;
     ~HomeTiles() noexcept override;
 
     // 목록·안내 글·메뉴 자리를 짓고 첫 Refresh를 한다. 오류: 두 번 부르면 AlreadyExists, 빈 shaper
@@ -98,6 +101,9 @@ public:
         return contextMenu_.Get();
     }
 
+    // 지금 보이는 index 타일이다(목록이 만들지 않았으면 nullptr — self-test).
+    const HomeTile* ShownTile(usize index) const noexcept;
+
     // 행 키와 항목 자리의 변환이다(키 0은 행 없음).
     static uint64 KeyOf(usize index) noexcept {
         return static_cast<uint64>(index) + 1;
@@ -135,12 +141,16 @@ private:
 
     Result<SharedPtr<ui::Element>> MakeMenu() noexcept;
     uint64 TileKeyAt(Vec2 window) const noexcept;
+    // 항목의 썸네일 파일을 다시 본다.
+    void RefreshPictures() noexcept;
 
     Allocator& allocator_;
     SharedPtr<ui::TextShaper> shaper_;
     RecentProjects& recent_;
     ShellProjectSwitch& projects_;
     EditorNotifications& notifications_;
+    // 항목의 썸네일이다(43.4.5절 5).
+    HomePictures pictures_;
     Array<Entry> entries_;
     SharedPtr<HomeTileSource> source_;
     SharedPtr<ui::TileView> tiles_;

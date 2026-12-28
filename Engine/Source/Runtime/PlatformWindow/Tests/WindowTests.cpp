@@ -18,6 +18,22 @@ TEST(PlatformWindow_ZeroSizeIsRejectedBeforeCreatingWindow) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+// 가장 작은 크기가 처음 크기보다 크면 창을 만들기 전에 InvalidArgument다.
+TEST(PlatformWindow_MinimumLargerThanTheWindowIsRejected) {
+    SystemAllocator allocator;
+    platform::WindowDesc desc;
+    desc.width = 640;
+    desc.height = 480;
+    desc.minimumWidth = 641;
+    CHECK(platform::Window::Create(allocator, desc).Error() == ErrorCode::InvalidArgument);
+    desc.minimumWidth = 640;
+    desc.minimumHeight = 481;
+    CHECK(platform::Window::Create(allocator, desc).Error() == ErrorCode::InvalidArgument);
+    desc.minimumHeight = 480;
+    CHECK(platform::AreWindowSizesValid(desc));
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 // 잘못된 아이콘 그림(크기 0·화소 수 불일치)은 창을 만들기 전에 InvalidArgument다(19.6절).
 TEST(PlatformWindow_InvalidIconImagesAreRejectedBeforeCreatingWindow) {
     SystemAllocator allocator;

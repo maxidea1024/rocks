@@ -162,6 +162,7 @@ TEST(UiCore_DefaultMetricsRegisterTheDefaultStyles) {
     CHECK(*core.Find<CheckBoxStyle>("TransparentCheckBox") == DefaultTransparentCheckBoxStyle());
     CHECK(*core.Find<HeaderRowStyle>("TableView.Header") == DefaultHeaderRowStyle());
     CHECK(*core.Find<DockTabStyle>("Docking.Tab") == DefaultDockTabStyle());
+    CHECK(*core.Find<DockTabStyle>("Docking.MajorTab") == DefaultMajorDockTabStyle());
     CHECK(*core.Find<ComboBoxStyle>("ComboBox") == DefaultComboBoxStyle());
     CHECK(*core.Find<SpinBoxStyle>("NumericEntrySpinBox_Dark") ==
           DefaultDarkNumericEntrySpinBoxStyle());
@@ -241,6 +242,9 @@ TEST(UiCore_DefaultMetricsRegisterTheDefaultStyles) {
     CHECK(DefaultToolTipStyle().shortcutPadding == ToolTipShortcutPadding);
     CHECK(DefaultDockTabStyle().tabPadding == Vec4(4, 3, 10, 4));
     CHECK(DefaultDockTabStyle().topGap == 2.0f);
+    CHECK(DefaultMajorDockTabStyle().tabPadding == Vec4(4, 4, 10, 4));
+    CHECK(DefaultMajorDockTabStyle().maxTabSize == MajorTabMaxSize);
+    CHECK(DefaultMajorDockTabStyle().foregroundForeground == ColorRef::FromTheme(ThemeSlot::White));
 
     const StyleMetrics defaults = DefaultStyleMetrics();
     for (usize i = 0; i < FloatMetricKeyCount; ++i) {

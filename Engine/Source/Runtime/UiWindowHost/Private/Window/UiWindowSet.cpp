@@ -1528,44 +1528,11 @@ Result<bool> UiWindowSet::Step() noexcept {
         }
 
         painted |= updated.Value();
-        if (handle == primary_) {
-            continue;
-        }
 
         // 모달 창: 내용에 맞춘 크기를 첫 배치 뒤 정하고(다음 차례에 새 크기로 그린 뒤 보인다), 닫기
         // 요청은 요청 콜백으로 바꾼다(41.3절).
         if (const usize modal = FindModalIndex(handle); modal < modals_.Size()) {
             SettleModal(modal, window);
-            continue;
-        }
-
-        const bool requested = window.window_->IsCloseRequested();
-        bool closing = requested;
-        for (usize index = 0; !closing && index < listeners_.Size(); ++index) {
-            closing = listeners_[index]->ShouldCloseWindow(window);
-        }
-
-        if (!closing) {
-            continue;
-        }
-
-        Result<void> allowed = Result<void>::Success();
-        for (usize index = 0; allowed && index < listeners_.Size(); ++index) {
-            allowed = listeners_[index]->OnWindowClosing(window, requested);
-        }
-
-        if (!allowed) {
-            window.window_->ClearCloseRequest();
-            // listener가 이 자리에서 물음 모달을 열었을 수 있다. 그 창은 숨긴 채 크기를 맞추는
-            // 중이고 이번 차례의 자리 수(count) 밖일 수 있으므로 Run이 기다리지 않고 바로 다시 돌게
-            // 한다.
-            painted = true;
-            continue;
-        }
-
-        // 버퍼가 이 창의 batch를 가리킬 수 있으므로 제출 뒤에 지운다.
-        if (auto marked = closed_.TryPushBack(handle); !marked) {
-            return Result<bool>::Failure(marked.Error());
         }
     }
 
@@ -1600,6 +1567,52 @@ Result<bool> UiWindowSet::Step() noexcept {
     // 이번 Step의 배치·기록이 만든 거리장 작업의 Task를 바로 띄운다(다음 Step까지 기다리면 Run이
     // 상한만큼 잔다 — 49.2절 UO1b4). 반영했으면 IdleWaitMilliseconds가 0을 돌려준다.
     PumpFontDistanceFields();
+
+    // 닫기는 프레임을 낸 뒤에 다룬다(33.12절). OnWindowClosing이 창 내용과 브러시를 놓을 수 있는데,
+    // 제출 전에 놓으면 이미 기록한 batch가 없어진 머티리얼과 텍스처를 가리킨다.
+    for (usize i = 0; i < count; ++i) {
+        const SlotHandle handle = windows_.HandleAt(i);
+        if (handle.IsNull() || handle == primary_ || windows_[handle]->removePending_ ||
+            FindModalIndex(handle) < modals_.Size()) {
+            continue;
+        }
+
+        UiWindow& window = *windows_[handle];
+        const bool requested = window.window_->IsCloseRequested();
+        // 이번 차례에 열린 모달이 막은 창이다. Update와 같이 요청을 지운다.
+        if (requested && IsInputBlocked(window)) {
+            window.window_->ClearCloseRequest();
+            continue;
+        }
+
+        bool closing = requested;
+        for (usize index = 0; !closing && index < listeners_.Size(); ++index) {
+            closing = listeners_[index]->ShouldCloseWindow(window);
+        }
+
+        if (!closing) {
+            continue;
+        }
+
+        Result<void> allowed = Result<void>::Success();
+        for (usize index = 0; allowed && index < listeners_.Size(); ++index) {
+            allowed = listeners_[index]->OnWindowClosing(window, requested);
+        }
+
+        if (!allowed) {
+            window.window_->ClearCloseRequest();
+            // listener가 이 자리에서 물음 모달을 열었을 수 있다. 그 창은 숨긴 채 크기를 맞추는
+            // 중이고 이번 차례의 자리 수(count) 밖일 수 있으므로 Run이 기다리지 않고 바로 다시 돌게
+            // 한다.
+            painted = true;
+            continue;
+        }
+
+        // 다른 창의 listener 호출이 아직 이 창을 볼 수 있으므로 모두 물은 뒤에 뺀다.
+        if (auto marked = closed_.TryPushBack(handle); !marked) {
+            return Result<bool>::Failure(marked.Error());
+        }
+    }
 
     for (const SlotHandle handle : closed_) {
         RemoveAt(handle);

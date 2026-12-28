@@ -1,6 +1,6 @@
 ## 43. 홈 패널(ST7f 상세 설계)
 
-상태: 개정 6(2026-12-22 — ST7f2 리뷰 반영). 개정 5(2026-12-22 — 43.4.2 ST7f2 세부: 자동 로드 파일·설정 객체·콤보·첫 화면). 개정 4(2026-12-20 — ST7f1 구현 반영: 타일 파일 이름, 툴팁은 공용 모양, `--home-test` 확인은 셸, 캡처 도우미 이동). 개정 3(2026-12-19 — 43.4.1 ST7f1 세부: 셸 시작 분기, 홈 창, 홈 화면 수치(UE 값), 타일, 프로젝트 바꾸기, 시험. 개정 2 리뷰 반영, 개정 1 초안). 단계마다 구현 전에 세부 절을 덧붙인다.
+상태: 개정 12(2026-12-29 — 타일의 판 라벨 자리, 판 라벨이 없는 템플릿 타일). 개정 11(2026-12-27 — ST7f5 리뷰 반영). 개정 10(2026-12-27 — 43.4.5 ST7f5 세부). 개정 9(2026-12-27 — ST7f4 구현 반영). 개정 8(2026-12-27 — 43.4.4 ST7f4 세부). 개정 7(2026-12-27 — 43.4.3 ST7f3 세부). 개정 6(2026-12-22 — ST7f2 리뷰 반영). 개정 5(2026-12-22 — 43.4.2 ST7f2 세부: 자동 로드 파일·설정 객체·콤보·첫 화면). 개정 4(2026-12-20 — ST7f1 구현 반영: 타일 파일 이름, 툴팁은 공용 모양, `--home-test` 확인은 셸, 캡처 도우미 이동). 개정 3(2026-12-19 — 43.4.1 ST7f1 세부: 셸 시작 분기, 홈 창, 홈 화면 수치(UE 값), 타일, 프로젝트 바꾸기, 시험. 개정 2 리뷰 반영, 개정 1 초안). 단계마다 구현 전에 세부 절을 덧붙인다.
 
 사용자 보고(2026-12-19)가 범위를 정했다: "언리얼은 홈 패널이 먼저 뜬다. 최근 프로젝트를 열지 홈 패널을 열지 설정할 수 있다. 지금은 밑에 에디터가 뜨고 위에서 프로젝트를 고르면 에디터가 다시 열려 부자연스럽다."
 
@@ -77,7 +77,14 @@ Rocks 코드(`feature/rocks-strata` 2026-12-19):
 | STD263 | **자동 로드는 Launch가 한다.** `ApplicationDescription`에 `autoLoadProjectFile`(UserData 아래 상대 경로 — Strata는 `RocksStrata/AutoLoadProject.txt`)과 `autoLoadSkipArguments`(이 인자가 있으면 읽지 않는다 — Strata는 `--self-test`·`--snapshot`·`--no-recent-project`·`--run=`, UE `-norecentproject`·`-BUILDMACHINE`)를 더한다. UserData는 `platform::StandardDirectory::UserData`로 구한다. 조건은 위치 인자 없음, 이 칸 있음, 건너뛰기 인자 없음이다. 내용이 비어 있지 않고 그 기술자가 있으면 위치 인자처럼 그 프로젝트로 부트하고 `.InProgress`를 쓴다. `.InProgress`가 이미 있으면 Display "There was a problem auto-loading '{Project}'; auto-load is skipped until the editor starts"를 남기고 프로젝트 없이 부트한다. 자동 로드한 기술자를 읽지 못하면 종료하지 않고 Warning을 남긴 뒤 프로젝트 없이 부트한다(홈 창 — 위치 인자의 종료 코드 12와 다르다). 셸은 첫 프레임을 그린 뒤 `.InProgress`를 지운다. 홈 창·프로젝트 주 창·STD124 엔진 전용 모두 같다(UE `InitEditor`) | 셸이 시작 뒤 다시 띄우기 — 프로세스를 두 번 부트한다. 실패 표지 없이 늘 자동 로드 — 깨진 프로젝트에서 빠져나올 길이 없다 | 권장안 |
 | STD264 | **프로젝트 썸네일은 UE 규칙이다.** 타일 그림은 `<프로젝트>/<이름>.png`, 없으면 `<프로젝트>/Saved/AutoScreenshot.png`, 둘 다 없으면 기본 SVG(Rocks 로고)다. 에디터를 닫을 때 `<이름>.png`가 없으면 활성 레벨 viewport를 192×192 가운데 정사각으로 잘라 `Saved/AutoScreenshot.png`에 쓴다(UE `CaptureProjectThumbnail`) | 썸네일 없음 — 타일이 모두 같은 그림이라 구분이 어렵다 | 권장안 |
 | STD265 | **New Project는 Project Browser 창의 만들기 모드다(UE `SProjectDialog` — 30.7절 후속을 당긴다).** 템플릿 고르기(`Templates/Game/*`), 프로젝트 이름, 위치(폴더 대화상자)와 "Create" 단추다. 만들기는 SDK 도구 `new-project`를 자식 프로세스로 돌린다(STD124 다시 빌드와 같은 실행 기반). 성공하면 최근 목록에 넣고 STD119로 연다. 실패하면 출력 로그 대화상자를 보인다(UE `SOutputLogDialog` "Create Project"). File 메뉴에 "New Project..."를 더한다(UE File › New Project) | 빌드 CLI만 — 사람이 쓰는 기본 조작이 빠진다 | 권장안 |
-| STD266 | **프로젝트를 연 주 창에도 Home 탭을 둔다(UE `FixLayoutLoadingPrimaryArea`).** 주 영역의 0번 메이저 탭이고 LevelEditor 앞이다. 잠겨 있어 닫거나 옮기지 못하고 아이콘만 보인다. 내용은 홈 화면과 같다(왼쪽 열·Recent Projects·Load on Startup). 배치 저장(20장)에 고정 탭으로 들어간다 | 홈 창에만 두기 — 프로젝트를 연 뒤 다른 최근 프로젝트로 가는 길이 메뉴뿐이다 | 권장안 |
+| STD388 | **Project Browser 창은 하나이고 모드가 둘이다.** 다른 모드로 열면 지금 창을 닫고 새 모드로 연다(43.4.3 1) | UE처럼 열린 창을 앞으로만 가져오기 — New Project를 눌렀는데 Open Project 창이 남는다. 창 둘 — UE는 하나다 | 권장안 |
+| STD389 | **만든 위치는 셸 사용자 파일이 기억한다**(`CreatedProjectPaths.json`, 43.4.3 5) | Editor Preferences 사용자 층(UE `UEditorSettings`) — 홈 창은 프로젝트별 사용자 층이 없다 | 권장안 |
+| STD390 | **만들기는 만들기 → 빌드 → 열기를 창 안에서 비동기로 한다**(43.4.3 6) | UE처럼 UI를 막는 진행 창 — 처음 빌드는 몇 분이 걸려 취소와 진행 줄이 필요하다. 만들고 바로 열기 — 열자마자 모듈이 없다는 다시 빌드 창(STD124)이 뜬다 | 권장안 |
+| STD266 | **프로젝트를 연 주 창에도 Home 탭을 둔다(UE `FixLayoutLoadingPrimaryArea`).** 주 영역의 0번 메이저 탭이고 LevelEditor 앞이다. 잠겨 있어 닫거나 옮기지 못하고 아이콘만 보인다. 내용은 홈 화면과 같다(왼쪽 열·Recent Projects·Load on Startup). 배치 파일에는 적지 않는다(43.4.4 1). 세부는 STD392–STD394다 | 홈 창에만 두기 — 프로젝트를 연 뒤 다른 최근 프로젝트로 가는 길이 메뉴뿐이다 | 권장안 |
+
+| STD392 | **주 창 내용은 메이저 탭 줄이 담는다.** 탭 둘(Home, 레벨)이 고정된 도킹 영역(`DockTabMode::Fixed`)이다. 툴바·패널·상태 표시줄은 레벨 탭의 내용이 된다(43.4.4 1) | Home을 패널 영역의 탭으로 — 툴바와 상태 표시줄이 Home 위아래에 남는다. 자체 단추 줄 — 도킹 탭의 모양·키보드·접근성을 한 벌 더 만든다 | 권장안 |
+| STD393 | **시작은 언제나 레벨 탭이다**(43.4.4 2) | 마지막에 보던 탭 — 프로젝트를 연 사람이 처음 할 일은 레벨 편집이다. UE도 레벨 탭이 앞에 온다 | 권장안 |
+| STD394 | **단축키 목록에 범위 요소를 줄 수 있다.** `Application::AddWindowCommands(목록, 범위)`의 목록은 범위 요소가 창에 보일 때만 키를 받는다(앞에 없는 탭 안이거나 접었거나 숨겼으면 받지 않는다 — 43.4.4 4) | 탭을 바꿀 때마다 목록을 떼고 다시 달기 — 단 순서가 바뀌어 같은 키의 우선이 달라진다. 명령마다 켜짐 조건 — 빠뜨리기 쉽다 | 권장안 |
 
 ### 43.3 구조
 
@@ -132,7 +139,7 @@ UE 값의 출처는 `Editor/MainFrame/Private/HomeScreen/SHomeScreen.cpp`(아래
    - 왼쪽 열: 바탕 `ToolPanel.GroupBorder`(테마 Background), 여백 8. 위에서 아래로:
      - 로고 `Ui/Icons/Common/RocksLogo.svg`를 99×120 안에 맞춘 크기(UE `HomeScreen.UnrealLogo` 99×120), 위아래 여백 32, 가운데.
      - "New Project" 단추: 높이 28(`SectionButtonCheckBoxHeight`), 바깥 여백 (8,0,8,8), 스타일 `HomeScreen.CreateNewProjectButton`(보통·올림·누름 모두 AccentBlue 바탕 반경 4, 전경 검정, 여백 (0,4)). 내용은 가운데 `PlusCircle` 16(검정) + 간격 8 + 글 Regular 11(`HomeScreen.Font.NewAndCreateButton`).
-       - ST7f3까지는 꺼 둔다. 꺼진 겉모습은 바탕·내용 함께 엔진 꺼짐 효과 알파 0.45(`DisabledEffectOpacity` — 꺼진 전용 brush 없음)이고 툴팁 "Creating a project is not available yet"다. UE에 없는 상태라 11장 차이표에 넣는다(ST7f3에서 지운다).
+       - 누르면 Project Browser 창을 만들기 모드로 연다(43.4.3). 툴팁은 "Creates a new project from a template"다.
      - "My Projects" 단추: 높이 28, 바깥 여백 (8,0,8,0), 스타일 `HomeScreen.MyFolderButton`(보통 DropdownOutline 바탕, 올림 Hover 바탕, 누름 DropdownOutline 바탕, 모두 반경 4·테두리 없음, 전경 흰색, 여백 (0,4)). 내용은 가운데 `FolderOpen` 16 + 간격 8 + Regular 11. 누르면 Project Browser 창을 연다(4).
      - 구획 체크 행은 두지 않는다. UE는 구획 체크박스를 웹 링크(`SectionLinks`)가 있을 때만 보이고(SHomeScreen 757행), Rocks에는 웹 구획이 없다. 오른쪽은 늘 Recent Projects다(UE 선택 None일 때와 같다 — 458행).
      - 맨 아래(남는 높이의 바닥): "Load on Startup" 글과 콤보는 ST7f2가 더한다.
@@ -153,7 +160,7 @@ UE 값의 출처는 `Editor/MainFrame/Private/HomeScreen/SHomeScreen.cpp`(아래
    - 처음 묶을 때와 다시 읽을 때 앞서 고른 경로를 되살리고, 없으면 0번을 고른다(UE `FindProjects` 900–907행).
    - 타일(UE `SProjectTile`): 행 여백 2, 그 안 오른쪽·아래 5는 그림자 자리(UE `ProjectTile.DropShadow` 그림 — Rocks에는 그림자 그림이 없어 비운다, 11장 차이표).
      - 그림 칸 102×102: 바탕 `#474747` 위쪽 반경 4, 그림은 칸을 채운다.
-     - 이름 칸(여백 3): 이름 Regular 9(칸 안 폭에서 줄바꿈 — 넘치는 줄은 판 라벨 위에서 자른다), 아래 판 라벨 Regular 9(위 여백 4, SubduedForeground).
+     - 이름 칸(여백 3): 이름 Regular 9(칸 안 폭에서 줄바꿈 — 넘치는 줄은 판 라벨 위에서 자른다), 아래 판 라벨 Regular 9(위 여백 4, SubduedForeground). 판 라벨은 이름 길이와 관계없이 이름 칸 맨 아래에 붙는다(UE는 이름 slot이 남는 높이를 채운다).
      - 이름 칸 바탕은 보통 Header, 올림 Hover, 고름 Primary, 고름+올림 PrimaryHover이고 모두 아래쪽 반경 4다.
      - 테두리는 타일 전체를 덮는다(UE overlay): 올림 Hover, 고름 Primary, 고름+올림 PrimaryHover, 1 px 반경 4, 안은 같은 색 투명 변형이다(UE `TransparentHover`·`TransparentPrimary`).
      - 올림·고름이면 이름·라벨이 흰색, 아니면 이름 Foreground·라벨 SubduedForeground다.
@@ -180,7 +187,7 @@ UE 값의 출처는 `Editor/MainFrame/Private/HomeScreen/SHomeScreen.cpp`(아래
    - RunHome은 self-test에서 `ShellProjectSwitch`에 빈 실행 파일 경로를 준다(`CanSwitch` 거짓 — 시험의 Enter·두 번 누르기가 프로세스를 띄우지 않는다).
    - 본다:
      - 창 집합의 창이 홈 창 하나(primary)이고 홈 View를 담는다(주 창 재료를 만들지 않는 경로인지는 창 수와 primary 내용으로 판정한다).
-     - 제목, 타일 둘(첫째 있음·"Current"·처음 고름, 둘째 없음·흐림·"?"), New Project 꺼짐.
+     - 제목, 타일 둘(첫째 있음·"Current"·처음 고름, 둘째 없음·흐림·"?"), New Project 켜짐(ST7f3 — 창은 43.4.3 10이 본다).
      - 열기는 `CanSwitch`가 거짓이라 아무것도 띄우지 않는다.
      - My Projects가 Project Browser 창을 연다(창 수 +1, owner 홈 창). Escape로 닫는다.
      - 문맥 메뉴가 열린다. 없는 경로 타일은 열기·Show in Explorer가 꺼진다. 두 타일 모두 툴팁을 만든다.
@@ -189,7 +196,7 @@ UE 값의 출처는 `Editor/MainFrame/Private/HomeScreen/SHomeScreen.cpp`(아래
 9. **다른 장 개정(43.6절 중 ST7f1 몫).**
    - 22장 STD43: 비면 엔진 전용은 사람 없는 실행만이고, 사람 실행은 STD259 홈 창이다.
    - 30장: STD119 "엔진 전용 시작도 그대로" → 홈 창(STD259). STD126: 엔진 전용 사람 실행이 Open Project 창을 여는 문장을 지우고 owner가 홈 창일 수 있음을 더한다.
-   - 11장 차이표: 홈 화면 웹 구획 없음(구획 체크 행 없음·오른쪽 아래 빈 바탕), 타일 그림자 그림 없음, 기본 그림, 없는 경로 타일, 툴팁 모양(공용 툴팁·플랫폼 줄 없음), 새 판 프로젝트 알림, New Project 꺼짐(ST7f3까지).
+   - 11장 차이표: 홈 화면 웹 구획 없음(구획 체크 행 없음·오른쪽 아래 빈 바탕), 타일 그림자 그림 없음, 기본 그림, 없는 경로 타일, 툴팁 모양(공용 툴팁·플랫폼 줄 없음), 새 판 프로젝트 알림.
    - 09장 ST7 행에 ST7f를 더한다.
 
 #### 43.4.2 ST7f2 시작 시 로드
@@ -208,6 +215,122 @@ UE 값의 출처는 `Editor/MainFrame/Private/HomeScreen/SHomeScreen.cpp`(아래
    - Editor Preferences › Loading & Saving › Startup: 사용자 정의 행 "Load on Startup"이다. 되돌리기 화살표는 Home Panel로 돌린다. 설정 보기는 절마다 같은 대리 형식을 쓰므로, 보이는 절이 `LoadingSavingSettings`일 때만 행을 더한다(보기 하나에만 거는 인스턴스 배치).
 5. **첫 화면**: 셸은 첫 프레임을 그린 뒤(시작 화면이 있으면 넘긴 뒤) 표지를 지운다. 홈 창과 주 창이 같다. 자동 로드 파일을 읽지 못한 실행과 게임 모듈을 붙이지 못한 실행도 지운다. 게임 모듈을 붙이지 못한 실행은 그 프로젝트를 다음 시작 프로젝트로 저절로 쓰지 않는다. 그 실행에서 사람이 Most Recent Project를 고르면 지금 프로젝트를 쓴다.
 6. **다시 띄우기**: 자동 로드로 연 프로젝트는 위치 인자가 없다. Restart Now와 다시 빌드 창은 지금 기술자를 인자에 더해 띄운다. 그 사이 Home Panel로 바꿔도 같은 프로젝트가 다시 열린다.
+
+#### 43.4.3 ST7f3 New Project
+
+UE 기준은 `SProjectDialog`(`GameProjectGeneration/Private/SProjectDialog.cpp`)의 만들기 모드와 `FMainFrameActionCallbacks::NewProject(false, true)`다. STD265의 세부다.
+
+1. **창(STD388).** `ProjectsWindow` 하나가 두 모드를 갖는다(UE `CreateProjectBrowserWindow` — 제목만 다른 같은 창). 만들기 모드의 제목은 "New Project", 크기는 1206×822(`GetProjectBrowserWindowSize`), 가장 작은 크기는 900×640이고 최소화·최대화 단추가 없다. 열기 모드는 지금 크기 그대로다. 가장 작은 크기는 `platform::WindowDesc::minimumWidth`·`minimumHeight`(논리 픽셀, 0이면 없음)로 준다.
+   - 다른 모드의 창이 열려 있으면 그 창을 닫고 다음 갱신에서 새 모드로 연다. UE는 모드와 상관없이 열린 창을 앞으로 가져오기만 해서 New Project를 눌러도 Open Project 창이 남는다(차이표).
+   - 프로젝트를 만드는 동안에는 모드를 바꾸지 않고 앞으로만 가져온다.
+2. **배치(`NewProjectView`).** 바탕은 테마 Panel, 여백은 (16,8)이다.
+   - 위 구획(남는 높이, 아래 여백 12)은 왼쪽부터 분류 열 304 폭, 간격 11, 템플릿 타일(남는 폭), 세로 구분선 2, 왼쪽 여백 8을 둔 세부 열 400 폭이다.
+   - 분류 열은 테마 Recessed 둥근 상자(반경 4)이고 항목은 304×104다. 항목에는 그림(안 여백 2)이 있고 왼쪽 아래 (18,8)에 대문자 이름이 있다(글자는 HeadingExtraSmall, 흰색 90%). 고른 항목과 마우스를 올린 항목은 타일과 같은 테두리를 그린다.
+   - 템플릿 타일은 홈 화면 타일(`HomeTile`)을 그대로 쓴다. 칸 111×162, 그림 칸 102, 그림 64로 UE 값이 같다. 판 라벨이 없으므로 그 줄과 위 여백도 없고, 이름이 이름 칸 높이를 모두 쓴다(UE `STemplateTile`). 그림은 템플릿이 준다. 이름은 대소문자 경계에서도 줄을 바꾼다.
+   - 세부 열은 미리 보기 그림 400×200(아래 여백 15), 이름(HeadingExtraSmall 흰색, 아래 여백 10), 설명(폭 350 줄바꿈, 스크롤)이다.
+   - 아래 구획은 위에 가로 구분선 2(창 폭 전체)를 두고 높이 145다. 여백 (25,36,0,0) 뒤 한 줄에 "Project Location" 칸 595, 폴더 단추, "Project Name" 칸 275를 둔다. 위치 칸 아래 8에 오류 상자(`NoticeBox` Error)를 둔다. 맨 아래 오른쪽은 상태 글·전체 오류 상자·"Create"(주 단추)·"Cancel"이다.
+   - 창이 좁으면 위치 칸이 줄어든다. UE는 고정 폭 595라 900 폭에서 이름 칸이 잘린다(차이표).
+3. **템플릿 찾기(`FindProjectTemplates` — EditorBackend).** `<엔진 폴더>/../Templates/Game/*` 중 `Template.json`이 있는 폴더다(소스 저장소와 설치 SDK의 자리가 같다). 폴더마다 다음을 읽는다.
+   - `templateName`, `description`, 선택 칸 `displayName`(없으면 `templateName`), `category`(없으면 "Games" — UE `DefaultCategoryName`), `sortKey`(없으면 폴더 이름). 선택 칸은 [프로젝트 파일](../ProjectFiles.ko.md) 11.2절에 더하고 `Rocks.Build.Cli`의 읽기도 받는다.
+   - 그림은 `Media/<templateName>.svg`(타일)와 `Media/<templateName>_Preview.svg`(미리 보기)다(UE `Media/<이름>.png`·`_Preview.png`). 없으면 Rocks 로고와 빈 칸이다. `Media`는 `ignore`에 넣어 새 프로젝트로 복사하지 않는다.
+   - 읽지 못한 템플릿은 Warning을 남기고 뺀다. 하나도 없으면 전체 오류 "No project templates were found"를 보이고 Create를 끈다.
+   - 분류는 템플릿이 쓴 이름의 모음이다(이름 순). 대소문자만 다른 이름은 한 분류다. 분류 그림은 에디터 아이콘 `Projects/Category<이름>`이고 없으면 `Projects/CategoryDefault`다(UE `CustomTemplate_2x`).
+4. **이름과 위치 검사(`CheckNewProject` — EditorBackend).** 글자가 바뀔 때와 1초마다 본다(UE active timer 1.0). 아래 순서로 첫 문제 하나를 알린다.
+
+   | 문제 | 문구 |
+   |---|---|
+   | 위치가 빔·절대 경로 아님·쓸 수 없는 폴더 이름(Windows는 빈칸이나 점으로 끝나는 이름도) | The folder path is invalid |
+   | 이름이 빔 | You must specify a project name. |
+   | 이름에 빈칸 | Project names may not contain a space. |
+   | 첫 글자가 대문자 영문이 아님 | Project names must begin with an uppercase letter. |
+   | 영문·숫자·`_` 밖의 글자 | Project names may not contain the following characters: {Characters} |
+   | 3자보다 짧음 / 32자보다 긺 | Project names must be {Min} to {Max} characters long. |
+   | 엔진·C++·Windows가 쓰는 이름 | The name {Name} is reserved. Please choose a different name. |
+   | 템플릿 이름을 담음 | Project names may not contain the template name {Template}. |
+   | 경로가 너무 긺 | A project's path must not be longer than {Max} characters. |
+   | 엔진 폴더 안 | Project cannot be saved under the Engine folder. Please choose a different directory. |
+   | 설치 SDK 안 | Project cannot be saved under the Rocks SDK folder. Please choose a different directory. |
+   | 폴더가 있고 비어 있지 않음 | Project cannot be saved in a folder with existing files. Please choose a different directory/project name. |
+
+   위치는 앞뒤 빈칸을 뺀 글이다. 칸에는 플랫폼의 구분자(Windows `\`)로 보이고(UE `MakePlatformFilename`), 만들 때 '.'과 '..'을 풀어 `/` 구분으로 쓴다. Windows는 이름 끝의 빈칸과 점을 없앤 폴더를 만들어 검사한 폴더와 달라지므로 거부한다.
+
+   이름 규칙은 `new-project` 명령의 규칙([프로젝트 파일](../ProjectFiles.ko.md) 11.3절)이다. SDK 모듈 이름과 겹치는지는 명령이 마지막에 보고 실패 창에 까닭을 보인다.
+5. **처음 값(STD389).** 위치는 앞서 만든 위치 가운데 아직 있는 첫 폴더다(UE `CreatedProjectPaths`). 없으면 `<문서 폴더>/Rocks Projects`다(UE `<문서>/Unreal Projects`). 폴더가 없으면 만들 때 생긴다. 창을 열기만 해서는 만들지 않는다(차이표). 문서 폴더는 `platform::StandardDirectory::Documents`를 새로 둔다(Windows `FOLDERID_Documents`, macOS `~/Documents`). `GetStandardDirectory`가 없는 플랫폼(Linux)에서는 위치 칸이 빈 채로 열린다. 폴더 단추의 대화상자는 위치에서 위로 올라가며 처음 있는 폴더에서 연다. 이름은 `MyProject`이고 쓸 수 없으면 2부터 999까지 뒤에 붙인다.
+   - 만든 위치는 `<UserData>/RocksStrata/CreatedProjectPaths.json`에 최근 순으로 최대 10개를 둔다. 파일 읽기·쓰기 규칙은 최근 목록과 같다(STD125).
+6. **만들기(`NewProjectJob`, STD390).** 도구를 자식 프로세스로 차례로 돌린다. 실행 기반은 다시 빌드(STD124)와 같은 `ProjectRebuild`다.
+   1. `new-project --sdk <SDK> --template <폴더> --name <이름> --destination <위치> --projectfiles off`. 상태 글은 "Creating project..."다. 성공하면 최근 목록과 만든 위치에 넣는다.
+   2. Windows에서는 `projectfiles --sdk <SDK> --project <폴더>`로 Visual Studio 프로젝트 파일을 만든다. 상태 글은 "Generating project files..."다. 만들기와 나눈 까닭은 이 단계가 실패하거나 취소돼도 프로젝트가 온전하기 때문이다. 한 명령이면 만든 프로젝트가 폴더에만 남고 목록에는 없게 된다.
+   3. `game`으로 Editor 타깃을 지금 도는 Strata의 구성으로 빌드한다. 상태 글은 "Building {Name}..."와 마지막 출력 줄이다(UE 설치 엔진 `BuildCodeProject`).
+   4. 성공하면 STD119로 연다.
+   - 도는 동안 입력 칸·목록·Create가 꺼지고 Cancel과 창 닫기는 취소다. 취소한 도구가 끝난 뒤 창을 닫는다. 만들기를 취소하면 명령이 만든 파일과 폴더를 지운다. 뒤 단계를 취소하면 프로젝트는 남고 최근 목록에서 열 수 있다. 도구가 취소를 보기 전에 일을 마쳐도 취소이고, 다음 단계로 가거나 프로젝트를 바꾸지 않는다.
+   - 만드는 중에 에디터를 끝내면 도구를 취소하고 최대 5초 기다린다. 그사이 다 만든 프로젝트는 최근 목록에 넣는다. 도구가 그래도 돌면 폴더 경로를 Warning에 남기고 끝낸다.
+   - 실패하면 "Create Project" 창(UE `SOutputLogDialog`)에 까닭과 도구 출력 전체(뒤에서부터 최대 64 KiB, 고르고 복사할 수 있는 읽기 전용 칸, 800×400)를 보인다. UE 창은 글에 맞춰 커지지만 이 창은 크기가 고정이다. 프로젝트 파일 만들기나 빌드가 실패한 프로젝트는 최근 목록에 남는다.
+7. **만들 수 없는 실행.** 명령은 설치 SDK의 것이다. 엔진 저장소에서 빌드한 Strata는 SDK가 없으므로 전체 오류 "Creating a project needs an installed Rocks SDK. This editor was started from the engine source."를 보이고 Create를 끈다. 창·템플릿·검사는 그대로 쓴다. UE는 C++ 템플릿에 컴파일러가 없을 때 같은 자리에 오류를 보인다.
+8. **부르는 곳.** 홈 화면 "New Project"(주 단추를 켠다), File › "New Project..."(Open Project... 앞 — UE 순서)다. 언제나 켜져 있다.
+9. **UE에서 뺀 것(차이표).** BLUEPRINT/C++ 고르기(Rocks 템플릿은 모두 C++ 모듈과 Sparks를 함께 쓴다), Target Platform·Quality Preset·Variant(그 설정이 Rocks에 없다), 플러그인 템플릿, IDE 설치 안내다.
+10. **self-test.** 홈 창과 주 창에서 New Project를 열어 템플릿 하나 이상, 기본 이름, 이름 규칙 문구, SDK 없는 실행의 오류와 꺼진 Create를 보고 `NewProjectWindow.ppm`을 쓴다. 만드는 중과 실패 창은 주 창에서만 가짜 도구로 `NewProjectBusy.ppm`·`NewProjectFailed.ppm`을 쓴다. 창 모드 바꾸기도 본다.
+
+#### 43.4.4 ST7f4 주 창 Home 탭
+
+UE 기준은 `FTabManager`의 `FixLayoutLoadingPrimaryArea`(`Runtime/Slate/Private/Framework/Docking/TabManager.cpp`)와 `FMainFrameModule::SpawnHomeScreenWindow`(`Editor/MainFrame/Private/MainFrameModule.cpp` 1237행)다. STD266의 세부다.
+
+1. **메이저 탭 줄(`Private/Shell/ShellMajorTabs`, STD392).** 제목 막대 바로 아래에 탭 줄 하나가 있다.
+   - 0번은 Home이다. 아이콘만 보이고 닫지 못한다. 폭은 32다(UE `MaxTabSizeNoNameCantCloseWidth`). 이름 "Home"은 툴팁과 접근 이름으로 보인다.
+   - 1번은 레벨이다. 아이콘은 레벨 에셋 아이콘이고, 이름은 열린 레벨의 파일 이름이다. 저장하지 않은 편집이 있으면 끝에 `*`가 붙는다(UE `SLevelEditor::GetTabTitle`·`GetTabSuffix`). 열린 레벨이 없으면 "Level Editor"다. 닫지 못한다. UE의 레벨 탭도 주 창에서는 닫기 단추가 없다.
+   - 두 탭은 끌지 못하고 순서가 바뀌지 않는다. 그래서 배치 파일(20장)에 적지 않고 `ShellLayoutVersion`도 그대로다.
+   - 레벨 탭 내용은 지금의 툴바·독 영역·서랍·상태 표시줄이다. 앞에 있는 탭의 내용만 트리에 있다.
+   - 탭을 바꾸면 내용은 바로 바뀌고, 메뉴 막대·알림 자리·키 초점·Home 화면 만들기는 다음 프레임 맨 앞에서 맞춘다(`ShellMajorTabs::Tick`). 메뉴 항목이 탭을 바꿔도 처리 중인 막대가 사라지지 않는다. 레벨 탭으로 돌아오면 거기서 마지막으로 쓰던 요소가 키 초점을 되받는다.
+   - 알림 목록은 탭 줄 위 층이라 두 탭에서 모두 보인다. Home이 앞이면 상태 표시줄 높이만큼 띄우지 않는다.
+2. **시작(STD393).** 사람 실행과 사람 없는 실행 모두 레벨 탭으로 시작한다. Home 화면은 처음 앞에 올 때 만든다. 만들지 못하면 Error를 남기고 레벨 탭으로 돌아온다.
+3. **Home 내용.** 홈 창과 같은 `HomeView`다. 다른 점은 넷이다.
+   - 알림 목록을 갖지 않는다. 주 창의 목록을 쓴다.
+   - 타일을 열면 `ShellProjectSwitch`가 저장 물음을 거친다(홈 창은 물음이 없다).
+   - 이미 연 프로젝트의 타일을 열면 다시 띄우지 않고 레벨 탭으로 간다. UE는 같은 프로젝트를 다시 띄운다(11장 차이표).
+   - 타일은 Home이 앞에 있을 때만 갱신한다. 앞에 올 때마다 목록을 다시 읽는다.
+4. **메뉴와 단축키(STD394).**
+   - Home이 앞이면 메뉴 막대는 `Shell.HomeMenu`다. UE `HomeScreen.MainMenu`와 같이 File(New Project..., Open Project..., Recent Projects, Exit), Edit(Editor Preferences..., Project Settings...), Help다. 레벨 탭으로 가면 `Shell.MainMenu`로 돌아온다.
+   - File·Edit 메뉴는 레벨 항목이 없는 새 메뉴고, 프로젝트·설정 묶음은 같은 등록 함수로 두 메뉴에 단다. Help는 같은 메뉴를 쓴다.
+   - 앞에 없는 막대는 가속키(Alt+글자, F10)를 놓는다. `ShellMenuBar::SetShown`이 막대를 빼고 넣는다. 다시 보일 때 등록부에서 새로 짓는다.
+   - 레벨·Tryout·Sparks·패널·서랍의 창 단축키는 레벨 탭 내용이 범위다. Home에서 Ctrl+S나 Alt+P를 눌러도 레벨에 닿지 않는다. Element Tree(Ctrl+Shift+W)는 두 탭에서 모두 된다.
+5. **레벨 탭이 앞으로 오는 때.** 레벨 쪽에 무언가를 보이는 동작은 레벨 탭을 먼저 앞으로 낸다(UE `FGlobalTabmanager::DrawAttentionToTabManager`).
+   - 주 창 배치에 패널을 여는 모든 길(`PanelRegistry`), Reset Layout, 서랍 열기, 에셋 창의 "Browse to Asset", 레벨 열기, Tryout 시작이다.
+   - 떠 있는 창에 있는 패널을 앞으로 낼 때는 탭을 바꾸지 않는다.
+   - Tryout이 도는 동안 Home으로 가면 게임은 계속 돈다. 게임 화면은 그리지 않는다.
+6. **보이지 않는 레벨 화면.** Home이 앞이면 레벨 viewport의 장면 프레임을 보내지 않는다. 다른 탭에 가린 viewport와 같은 규칙이다.
+7. **툴킷(`ToolElements`).**
+   - `DockTabLook`(`DockManager` 생성자 인자): 영역의 탭 모양을 고른다. 기본 `Panel`은 "Docking.Tab"이고 `Major`는 "Docking.MajorTab"이다. 탭 머리·탭 줄 높이·간격·바탕이 모두 이 스타일을 따른다(UiToolkit 33.26절).
+   - `DockManager::SetTabNameHidden(id, hidden)`: 아이콘만 보인다(UE `FTabSpawnerEntry::IsTabNameHidden`). 폭은 닫을 수 없으면 32, 있으면 53이다. 셰이퍼가 있으면 이름을 툴팁으로 보인다.
+   - "Docking.MajorTab"(UE `StarshipCoreStyle` 1902–1923행): 앞 탭 Panel(위 반경 4), 올린 탭 Panel 80%, 그 밖은 바탕 없음, 탭 줄·내용 바탕 Background, 여백 (4, 4, 10, 4), 간격 2, 최대 210×50이다. 글자는 Foreground이고 앞 탭·올린 탭은 White다.
+   - 탭 줄의 탭 사이는 비어 있고, 줄 바탕은 제목 막대와 같은 색이라 이어져 보인다(UE는 제목 막대 안에 탭을 그린다).
+8. **self-test.** 레벨 탭으로 시작하는지, Home 탭을 눌러 홈 화면·메뉴 셋·꺼진 단축키(Ctrl+N)를 보고 `HomeTab.ppm`을 쓴다(`RunHomeTabSelfTest`). Output Log를 열면 레벨 탭으로 돌아오는지, 단축키가 다시 듣는지 보고 `HomeTabLevel.ppm`을 쓴다. 레벨을 고치면 탭 이름에 `*`가 붙는지는 새 레벨을 만든 검사 안에서 본다(`RunLevelTabTitleSelfTest`). 가려진 viewport가 프레임을 보내지 않는 것은 단위 시험(`EditorViewportViewTests`)이 본다.
+9. **단위 시험.** `ShellMajorTabsTests`(시작 탭, Home 한 번 만들기, 만들기 실패, 알림 자리, 초점, 탭 이름, 메뉴 막대), `ShellMenuBar_HiddenBarRebuildsWhenShown`, `ShellExtensionsTests`의 창 명령 범위, `PanelRegistry_OpeningAPanelRevealsItsArea`, `ToolElements_DockWindowSkipsHiddenAreas`.
+
+#### 43.4.5 ST7f5 프로젝트 썸네일
+
+UE 기준은 `GetThumbnailForProject`(`SProjectBrowser.cpp` 730행), `FMainFrameHandler::ShutDownEditor`(`MainFrameHandler.cpp` 159행), `UThumbnailManager::CaptureProjectThumbnail`(`ThumbnailManager.cpp` 325행)이다. STD264의 세부다.
+
+1. **그림 파일.** 기술자 옆의 `<이름>.png`가 먼저고, 없으면 `Saved/AutoScreenshot.png`다. 둘 다 없으면 지금의 기본 그림(Rocks 로고)이다. `<이름>`은 기술자 파일 이름에서 확장자를 뺀 것이다.
+2. **찍기.** 주 창 닫기 guard가 닫기를 받아들일 때 한 번 찍는다(닫기와 다른 프로젝트로 바꾸기 모두). 셸 루프가 끝난 뒤에는 떠 있는 창의 viewport가 이미 닫혀 늦다. UE도 `ShutDownEditor`에서 창을 부수기 전에 찍는다.
+   - 대상은 지금 레벨 viewport(마지막으로 누른 것, 없으면 먼저 열린 것)의 렌더 타깃이다. 화면을 새로 그리지 않고 마지막에 그린 화소를 읽는다. Home 탭이 앞이어도 마지막 그림이 있다.
+   - `<이름>.png`가 있으면 찍지 않는다(UE와 같다).
+   - 열린 프로젝트나 레벨이 없거나 viewport가 지금 레벨을 아직 그리지 않았으면 찍지 않고 앞의 파일을 둔다. 렌더 타깃이 있는 것만으로는 그렸는지 알 수 없으므로 viewport가 화면에 보이는 그림(`EditorViewportView::ShownTarget`)만 찍는다. UE는 늘 레벨이 열려 있어 이 경우가 없다.
+   - 사람 없는 실행(self-test·snapshot)은 루프를 돌지 않으므로 찍지 않는다. self-test는 같은 함수를 self-test 프로젝트로 직접 부른다.
+   - 실패하면 Warning을 남기고 정상으로 끝낸다.
+3. **화소.** 짧은 변을 한 변으로 하는 가운데 정사각형을 잘라, 192보다 크면 192×192로 줄인다. 알파는 모두 불투명으로 한다. 줄이기는 선형 색에서 넓이 평균을 낸다. 파일은 임시 파일에 쓰고 바꿔치기한다.
+4. **줄이기는 공용이다.** `RasterCodec`에 `ShrinkRgba8`을 둔다(`RasterCodec/RasterResize.h`). 원본의 사각형 하나를 더 작은 그림으로 줄인다. 키우지는 않는다.
+5. **보이기(`Private/Home/HomePictures`).** 타일을 다시 묶을 때 파일을 읽어 UI 텍스처로 올린다.
+   - 수정 시각과 크기가 같은 파일은 다시 읽지 않는다. 목록에서 빠진 프로젝트의 텍스처는 놓는다.
+   - 읽은 그림도 가운데 정사각형으로 잘라 192 이하로 줄인다. UE는 정사각형이 아닌 그림을 늘려 보인다. Rocks는 찌그러뜨리지 않고 자른다(11장 차이표).
+   - 깨졌거나 너무 큰 파일(64 MiB 또는 한 변 8192 초과)은 Warning을 한 번 남기고 기본 그림을 보인다.
+   - 그림은 그림 칸 전체(102×102)를 채우고 위 모서리만 둥글다(반경 4 — UE `OutlineSettings.CornerRadii`). 텍스처를 곱한 둥근 상자로 그린다(UiToolkit 9장 UW3a). 경로가 없는 타일은 흐리게 보인다.
+   - 홈 창과 주 창 Home 탭이 같은 코드를 쓴다. 타일은 Home이 앞에 올 때마다 다시 묶이므로 바뀐 그림도 그때 보인다.
+6. **viewport 연결.** `EditorFramework`는 레벨 viewport 패널을 모른다. `ShellExtensions::RegisterActiveViewport`에 LevelEditor가 지금 viewport의 렌더 타깃을 돌려주는 함수를 등록한다.
+7. **시험.**
+   - `RasterResizeTests`: 넓이 평균(정수 배·정수 아닌 배), 선형 색 평균, 투명 화소의 색이 섞이지 않음, 부분 사각형, 잘못된 인자.
+   - `ProjectPictureTests`: 가운데 자르기, 192 이하는 그대로, 불투명 알파, 파일 고르기 순서, 쓰고 읽기, 깨진 파일.
+   - `HomePicturesTests`: 같은 파일은 다시 올리지 않음, 바뀐 파일, 빠진 프로젝트의 텍스처를 놓음, 깨진 파일.
+   - self-test: 새 레벨이 열린 채 찍기 함수를 불러 `Saved/AutoScreenshot.png`가 생기는지 보고, Home 탭 타일을 `HomeTabPicture.ppm`에 캡처해 그림 칸의 화소가 파일의 그림과 같은지 견준다(칸 평균).
+   - UiDemo self-test: 텍스처를 곱한 둥근 상자의 화소(전체, 뒤집기, uv 일부, 렌더 타깃 그림).
 
 ### 43.5 시험
 
@@ -228,7 +351,9 @@ UE 값의 출처는 `Editor/MainFrame/Private/HomeScreen/SHomeScreen.cpp`(아래
   - STD119의 "엔진 전용 시작도 그대로"를 STD259로 고친다.
   - STD126: 엔진 전용 사람 실행이 Open Project 창을 여는 문장을 지우고, owner가 홈 창일 수 있음과 만들기 모드(STD265)를 더한다. File › Open Project...는 그대로다.
   - 30.7절: 새 프로젝트 UI 후속을 STD265로 옮긴다.
-- 20장 배치: 고정 Home 탭(STD266).
+- 20장 배치: 고정 메이저 탭은 배치 파일에 적지 않는다(43.4.4 1). 바꿀 것이 없다.
+- 11장 차이표: Home 탭에서 지금 프로젝트를 여는 동작(43.4.4 3).
+- UI 툴킷 33장(도킹): `DockTabLook`·`SetTabNameHidden`·창 명령의 범위(STD394 — 33.26절).
 - 11장 차이표: 홈 화면 웹 구획을 뺀 행을 더한다.
 - Launch(`Core/Source/Runtime/Launch`): `ApplicationDescription::autoLoadProjectFile`·`autoLoadSkipArguments`(STD263).
 - 09장 ST7 행에 ST7f를 더한다.
@@ -244,9 +369,9 @@ UE 값의 출처는 `Editor/MainFrame/Private/HomeScreen/SHomeScreen.cpp`(아래
 |---|---|---|
 | ST7f1 | 홈 창(STD259·STD260·STD261): 셸 시작 분기, 홈 화면 View, 타일 조작, My Projects·See all projects → Project Browser 창(owner 홈 창), 고르기 → 다시 띄우기. 22·30장 개정 | 인자 없이 실행하면 홈 창만 뜨고, 타일을 두 번 눌러 그 프로젝트로 다시 뜬다. self-test 캡처와 실제 실행 캡처를 UE와 비교한다 |
 | ST7f2 | 시작 시 로드(STD262·STD263): 콤보, Editor Preferences 사용자 정의 행, 파일 쓰기, Launch 자동 로드, `.InProgress` | Most Recent Project로 바꾸고 인자 없이 실행하면 그 프로젝트로 바로 뜬다. 실패 표지가 남으면 홈으로 간다 |
-| ST7f3 | New Project(STD265): Project Browser 만들기 모드, File › New Project... | 홈 창에서 템플릿·이름·위치를 골라 만들고 그 프로젝트로 뜬다 |
-| ST7f4 | 주 창 Home 탭(STD266) | 프로젝트를 연 주 창의 0번 잠긴 탭이 홈 화면이고, 타일로 다른 프로젝트로 바꾼다 |
-| ST7f5 | 프로젝트 썸네일(STD264) | 닫을 때 캡처가 생기고 다음 홈 화면 타일에 보인다 |
+| ST7f3 | New Project(STD265·STD388–STD390): Project Browser 만들기 모드, File › New Project... — 코드 끝(2026-12-27, 빌드 전) | 홈 창에서 템플릿·이름·위치를 골라 만들고 그 프로젝트로 뜬다 |
+| ST7f4 | 주 창 Home 탭(STD266·STD392–STD394) — 코드 끝(2026-12-27, 빌드 전) | 프로젝트를 연 주 창의 0번 잠긴 탭이 홈 화면이고, 타일로 다른 프로젝트로 바꾼다 |
+| ST7f5 | 프로젝트 썸네일(STD264) — 코드 끝(2026-12-27, 빌드 전) | 닫을 때 캡처가 생기고 다음 홈 화면 타일에 보인다 |
 
 ### 43.9 개정 이력
 
@@ -258,3 +383,9 @@ UE 값의 출처는 `Editor/MainFrame/Private/HomeScreen/SHomeScreen.cpp`(아래
 | 4 | 2026-12-20 | ST7f1 구현 반영: 타일 파일 `HomeTiles`·`HomeTile`·`HomeTileSource`, 이름 줄바꿈은 칸 안 폭, 툴팁은 공용 모양(제목 이름 + Description·Path·Engine 줄 — 11장 차이표), `--home-test` 확인은 RunShell(장치 전), 캡처 도우미 `ShellCapture` 이동, self-test에 문맥 메뉴·꺼진 Show in Explorer·툴팁 검사 |
 | 5 | 2026-12-22 | 43.4.2 ST7f2 세부: 파일 다루기는 Projects 모듈, Launch 결정 순서, `--run=`도 건너뜀(접두 견주기), 설정 객체 `StartupProject`와 공용 콤보, 첫 화면 뒤 표지 지우기, 자동 로드 프로젝트의 다시 띄우기 인자 |
 | 6 | 2026-12-22 | ST7f2 리뷰 반영: 파일을 읽지 못한 실행도 표지를 지움, 지금 프로젝트 알리기와 쓰기를 나눔(게임 모듈 실패 때 사람이 고르면 씀), 되돌리기 실패도 알림, 파일 규칙은 Projects 모듈 |
+| 7 | 2026-12-27 | 43.4.3 ST7f3 세부: 창 모드(STD388), UE 배치 수치, 템플릿 찾기와 `Template.json` 선택 칸, 이름·위치 검사 문구, 만든 위치 기억(STD389), 만들기 → 프로젝트 파일 → 빌드 → 열기(STD390), 소스에서 띄운 Strata의 안내 |
+| 8 | 2026-12-27 | 43.4.4 ST7f4 세부: 메이저 탭 줄(STD392), 레벨 탭으로 시작(STD393), Home 메뉴, 창 단축키의 범위(STD394), 레벨 탭을 앞으로 내는 동작, 탭 스타일과 이름 숨김 |
+| 9 | 2026-12-27 | ST7f4 구현 반영: 탭 모양은 `DockManager` 생성자 인자 `DockTabLook`, 메뉴·알림·초점은 다음 프레임에 맞춤, self-test와 단위 시험 목록 |
+| 10 | 2026-12-27 | 43.4.5 ST7f5 세부: 끝낼 때 지금 레벨 viewport의 마지막 화소를 찍음, 공용 `ShrinkRgba8`, 타일 그림 읽기 `HomePictures`, viewport 연결 `RegisterActiveViewport` |
+| 11 | 2026-12-27 | ST7f5 리뷰 반영: 닫기를 받아들일 때 찍음(떠 있는 창의 viewport 포함), 그리지 않은 viewport는 찍지 않음, 타일 그림을 텍스처를 곱한 둥근 상자로 그림, self-test가 타일의 화소를 견줌 |
+| 12 | 2026-12-29 | self-test에서 New Project 창의 타일이 묶이지 않아(판 라벨이 빈 Text) 화면이 멈춤: `HomeTile`은 판 라벨이 없으면 그 줄을 접는다. 판 라벨은 UE와 같이 이름 칸 맨 아래에 둠. `HomeTileTests` 추가 |
