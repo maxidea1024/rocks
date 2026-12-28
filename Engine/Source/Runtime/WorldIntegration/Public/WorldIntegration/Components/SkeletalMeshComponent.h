@@ -13,6 +13,8 @@
 #include <AnimationRuntime/ClipBindingReport.h>
 #include <AnimationRuntime/ClipEventHit.h>
 #include <AnimationRuntime/Composition/AnimationCompositionLink.h>
+#include <AnimationRuntime/Composition/AnimationCompositionRootMotionSource.h>
+#include <AnimationRuntime/Composition/AnimationCompositionRootMotionSourceList.h>
 #include <AnimationRuntime/CurveSet.h>
 #include <Base/Compiler.h>
 #include <Base/NumericLimits.h>
@@ -1358,6 +1360,23 @@ public:
     // 프레임에 컴포넌트가 먼저 Tick했으면 시간을 다시 진행하지 않고 그 Tick의 움직임을 준다.
     Optional<Transform3f> AdvanceRootMotion(double deltaSeconds) noexcept override;
 
+    // 마지막으로 내놓은 움직임이 나온 컴포지션 재생이다(8.6절). 내놓은 움직임은 AdvanceRootMotion이
+    // 돌려준 값이거나, 컴포넌트가 스스로 Actor를 옮기는 데 쓴 값이다. 움직임을 고쳐 쓰는 쪽(Motion
+    // Warping)이 지나온 범위를 읽는다.
+    //
+    // 진행한 차례이고, 한 진행 안에서는 재생을 시작한 차례다. AdvanceRootMotion이 앞서 갖고 있던
+    // 움직임을 함께 주면 같은 재생이 두 번 나올 수 있다. AnimationCompositionsOnly에서는 motion을
+    // 순서대로 이어 붙인 값이 내놓은 움직임이다. 단일 클립과 그래프의 움직임은 항목이 없다.
+    //
+    // 사용 예:
+    //   if (const auto motion = mesh.AdvanceRootMotion(delta); motion) {
+    //       for (const auto& source : mesh.RootMotionSources()) { ... }
+    //   }
+    //
+    // 수명: 다음에 시간을 진행하거나, leader를 따르거나, 등록을 해제할 때까지다. 재생을 정지하거나
+    // 새로 시작해도 그대로다. 시간을 진행하는 동안에는 비어 있다.
+    Span<const AnimationCompositionRootMotionSource> RootMotionSources() const noexcept;
+
     // 지금 시간의 애니메이션 pose에서 bones(BoneIndex의 번호)의 component 공간 변환을 out에
     // 계산한다(8.4절). 단일 클립 위에 컴포지션을 덮은 값이고 물리로 섞은 결과는 넣지 않는다. 그
     // 본과 조상만 계산하므로, pose를 계산하지 않는 전용 서버에서 무기 판정 등에 쓴다. 컴포넌트의
@@ -1941,8 +1960,12 @@ protected:
     // 주 Tick을 끄면 천 항목을 해제한다(UE SetComponentTickEnabled — SMC:748–758). 켜면 다음 주
     // Tick이 다시 판정한다.
     void OnTickEnabledChanged(bool enabled) noexcept override;
-    // physics asset이 바뀌면 body override 요청을 맞춘다(9.9.12절 PH9e13b).
+    // physics asset이 바뀌면 body override 요청을 맞추고(9.9.12절 PH9e13b) 필요 본을 다시 만들게
+    // 한다.
     void OnPhysicsAssetChanged() noexcept override;
+    // 지금 LOD에 천이 있으면 그 LOD의 필요 본과 천 충돌체의 본이다(UE UChaosClothComponent::
+    // GetAdditionalRequiredBonesForLeader).
+    Result<void> AppendRequiredBonesForLeader(Array<uint16>& bones) const noexcept override;
     // 편집과 undo 뒤 단일 노드·천을 지금 값으로 맞춘다(38.15절).
     void ApplyEditEffects(uint16 effects) noexcept override;
 
@@ -2638,6 +2661,9 @@ private:
     void EvaluateBaseCurves(CurveSet& curves) noexcept;
     // 예측 LOD의 필요 본과 local pose 버퍼를 맞춘다. 오류: 할당 실패.
     Result<void> EnsureClipRequiredBones() noexcept;
+    // LOD가 뺐어도 계산할 본을 clipExtraBones_에 모은다: physics asset body, 이 LOD의 천 충돌체,
+    // follower(Docs/Design/MeshAnimationAssets 6.8.6절). 오류: 할당 실패.
+    Result<void> CollectClipExtraBones(int32 lod) noexcept;
     // 참조 pose로 되돌린다(애니메이션 pose를 썼을 때만).
     void RestoreReferencePose() noexcept;
     // 참조 pose가 아닌 pose를 계산할 까닭이 있는지다: 단일 클립, 그래프, 컴포지션, 남은 관성
@@ -2944,6 +2970,9 @@ private:
     rocks::VisibilityBasedPoseTick clipRequiredPoseTick_ =
         rocks::VisibilityBasedPoseTick::AlwaysTickPoseAndRefreshBones;
     ROCKS_NATIVE() Array<uint16> clipExcludedBones_;
+    // 필요 본을 만들 때의 FollowerRevision과, LOD 필요 본에 더한 본이다.
+    ROCKS_NATIVE() uint32 clipRequiredFollowers_ = 0;
+    ROCKS_NATIVE() Array<uint16> clipExtraBones_;
     // 단일 재생이 모은 구간과, 주 재생의 이벤트를 내는 상태다(38.10절 CM7e3).
     ROCKS_NATIVE() Array<ClipEventHit> clipEventHits_;
     ROCKS_NATIVE() Array<AnimationBlendEventHit> blendEventHits_;
@@ -2979,6 +3008,14 @@ private:
     // AdvanceRootMotion이 가져가거나 다음에 스스로 진행할 때 버린다.
     ROCKS_NATIVE() SkeletalMeshAnimationAdvance animationAdvance_;
     ROCKS_NATIVE() Optional<Transform3f> keptRootMotion_;
+    // 위 움직임이 나온 재생이다(8.6절). 아직 내놓지 않은 것도 들어 있고, 내놓은 뒤에만 보인다.
+    ROCKS_NATIVE() AnimationCompositionRootMotionSourceList rootMotionSources_;
+    ROCKS_NATIVE() bool offersRootMotionSources_ = false;
+    // 목록을 감춘다. 갖고 있는 움직임의 항목은 남긴다.
+    void HideRootMotionSources() noexcept;
+    void ForgetRootMotionSources() noexcept;
+    // 내놓을 움직임에 맞춰 목록을 보이거나 비우고 그대로 돌려준다.
+    Optional<Transform3f> OfferRootMotion(const Optional<Transform3f>& motion) noexcept;
     // 시간을 진행하거나 그 이벤트를 내는 중이어서 시간을 다시 진행할 수 없는지다.
     bool IsAdvancingAnimation() const noexcept;
     // 그래프의 조건과 전이 요청이 보는 시계(초)다. 편집 World에서는 컴포넌트가 진행한 시간의

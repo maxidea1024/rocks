@@ -1,7 +1,7 @@
-#include "../Editing/ElementInput.h"
 #include "CodeLineLabels.h"
 #include "CodeLineWidths.h"
 
+#include <ToolElements/Editing/ElementInput.h>
 #include <ToolElements/Code/CodeView.h>
 
 #include <Core/Diagnostics/Log.h>

@@ -60,6 +60,9 @@
 | Vulkan 제출이 `Busy`로 실패한다 | 5.3 |
 | GPU trace에 빠진 프레임이 많다 | 5.4 |
 | GPU 시험이 모두 120초 뒤 `DependencyFailed`로 끝난다 | 5.5 |
+| 빛을 받는 여러 화면이 한꺼번에 비고 `buffer 'RayBuildScratch' has size 0`이 나온다 | 5.6 |
+| 하드웨어 광선이 맞은 자리가 검다 | 5.7 |
+| D3D12 검증 층이 가속 구조를 다시 빌드할 때 오류를 낸다 | 5.8 |
 | 전체 화면을 켜면 고른 해상도가 아니라 모니터 해상도가 된다 | 6.1 |
 | 다른 컴퓨터에서 스플래시만 보이고 꺼진다 | 6.2 |
 | DLSS와 XeSS가 unsupported로 나온다 | 6.3 |
@@ -70,6 +73,7 @@
 | 전체 화면에서 해상도를 바꾸면 앱이 최소화된다 | 6.8 |
 | 옵션을 적용하는 순간 값이 잠깐 옛 값으로 보인다 | 6.9 |
 | `Fullscreen`으로 저장한 뒤 시작하자마자 화면이 멈추고 앱이 최소화된다 | 6.10 |
+| 간접광을 끄거나 SVOTI로 두면 반사가 디더처럼 깨진다. 간접광을 껐는데 반사가 Radia로 보인다 | 6.11 |
 | glTF 메시가 90도 돌아가 있거나 요철이 뒤집혔다 | 7.1 |
 | 쿠킹이나 셰이더 시험이 멈춘 듯하다 | 7.2 |
 | 빌드가 오류 없이 종료 코드 1로 끝난다 | 7.3 |
@@ -86,9 +90,14 @@
 | Android에서 화면이 검고 터치가 오지 않는다 | 7.14 |
 | 증분 빌드인데 거의 전부 다시 컴파일된다 | 7.15 |
 | 빌드가 시작하자마자 도구 DLL을 쓸 수 없다며 멈춘다 | 7.16 |
-| 편집 World에서 Sparks 클래스를 만들 수 없다(`NotFound`) | 7.17 |
-| 시험 묶음 하나가 관련 없는 셰이더 시험에서 오래 걸린다 | 7.18 |
-| text-check가 고치지 않은 번역 파일을 틀렸다고 한다 | 7.19 |
+| `CVar ... read on a thread without a snapshot binding`으로 시험이나 에디터가 끝난다 | 7.17 |
+| 단일 실행 파일은 되는데 EngineModular만 `constexpr` 오류로 컴파일되지 않는다 | 7.18 |
+| 렌더 장면 시험이 `CVar ... is not registered`로 끝난다 | 7.19 |
+| self-test가 실패 0개라는데 형식 하나가 통째로 돌지 않았다 | 7.20 |
+| WARP에서만 광선 시험이 다르다 | 7.21 |
+| 편집 World에서 Sparks 클래스를 만들 수 없다(`NotFound`) | 7.22 |
+| 시험 묶음 하나가 관련 없는 셰이더 시험에서 오래 걸린다 | 7.23 |
+| text-check가 고치지 않은 번역 파일을 틀렸다고 한다 | 7.24 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -98,6 +107,7 @@
 | 새로 만든 머티리얼에서 "asset index is stale"이 나온다 | 8.7 |
 | 시험용 머티리얼이 연결했는데도 검다 | 8.8 |
 | self-test가 화면 해상도에 따라 실패한다 | 8.9 |
+| 문구에 `{Name}`이 그대로 나오거나 "Text format arguments do not match the source"로 끝난다 | 8.10 |
 | 새 Element의 `GetGeometry()` 크기가 늘 0이다 | 8.11 |
 
 ### 2.1 구름이 눈꽃이나 거친 유리 같다
@@ -351,7 +361,10 @@
 
 - **원인:** CPU가 붐비면 제출 fence를 돌려받는 것이 늦어 칸이 모자랐다.
 - **고침:** 칸을 늘리고, 모자라면 가장 오래된 제출을 기다린다.
-- **따로 남은 문제:** 드문 장치 손실은 원인을 모른다. 다시 보면 로그와 함께 `--set=render.graph.transient_aliasing=0`의 결과를 렌더 담당에 넘긴다.
+- **따로 남은 문제:** 장치 손실(드라이버 기록 `TEX FORMAT`)과 깨진 3D 장면은 원인을 모른다. GTX 1060에서만 확인했다.
+  - **재현:** Sandbox의 월드 패널 장면을 `--graphics=vulkan`으로 돌리면 16번 중 13번 깨졌다(2026-12-28, 다른 GPU 작업 없이). 장치 손실은 다른 GPU 시험과 겹쳤을 때만 났다.
+  - **아니었던 것:** `render.graph.transient_aliasing=0`으로 꺼도 손실이 줄지 않았다. 검증 계층과 동기화 검증의 위반은 0이다.
+  - **주의:** 손실이 나면 같은 GPU를 쓰던 다른 시험도 실패할 수 있다. 반복해서 돌리는 스크립트는 첫 손실에서 멈추게 한다.
 
 ### 5.4 GPU trace에 빠진 프레임이 많다
 
@@ -368,6 +381,24 @@
 - **푸는 방법:** 멈춘 자기 시험 프로세스를 자식까지 끝낸다. 그 직후 캡처가 다시 24초 만에 끝났다. 시험은 하나씩 처음부터 다시 돈다. 막힌 동안의 결과는 통과든 실패든 쓰지 않는다.
 - **아니었던 것:** 화면 잠금. `LogonUI` 프로세스는 다른 사용자 세션의 것일 수 있으므로 `SessionId`를 본다.
 - **다시 보면 모을 것:** 그때 돌던 GPU 프로그램의 명령줄과 시작 시각. 하드웨어 Vulkan을 빼고 돌리려면 그 프로세스에만 `VK_DRIVER_FILES`를 없는 파일로 지정한다.
+
+### 5.6 여러 화면이 한꺼번에 비고 `buffer 'RayBuildScratch' has size 0`이 나온다
+
+- **조건:** 하드웨어 광선 추적을 켰고, 그 프레임에 새 메시 없이 움직이는 메시의 갱신만 있다. D3D12 WARP에서 보았다.
+- **원인:** 장치가 갱신에 필요한 scratch를 0이라고 답했고, 렌더 그래프는 크기 0인 버퍼를 받지 않는다. 그래프 전체가 실패해 광선과 상관없는 화면까지 비었다.
+- **고침:** `RaySceneGpu::AddBuildPass`가 버퍼를 비우지 않는다.
+- **스펙:** [RayScene 2장](../Design/RayScene/02-GraphicsApi.ko.md)
+
+### 5.7 하드웨어 광선이 맞은 자리가 검다
+
+- **증상:** `Mesh N has vertex streams that ray tracing cannot read` 경고가 나오고, 광선 추적 GI가 0이다.
+- **원인:** 메시가 정점 속성을 버퍼 여러 개에 나눠 담았다. 히트의 머티리얼 셰이더는 메시마다 정점 버퍼 하나만 읽는다.
+- **고침:** 모든 속성을 버퍼 하나에 담는다. 쿠킹한 메시는 이미 그렇다.
+
+### 5.8 D3D12 검증 층이 가속 구조를 다시 빌드할 때 오류를 낸다
+
+- **원인:** 같은 기록에서 추적한 가속 구조를 다시 빌드할 때 그 사이에 UAV barrier가 없었다. 가속 구조는 상태가 하나라 상태 전이로는 순서가 생기지 않는다.
+- **고침:** 추적한 뒤의 빌드 앞에 UAV barrier를 넣었다.
 
 ### 6.1 전체 화면을 켜면 고른 해상도가 아니라 모니터 해상도가 된다
 
@@ -442,6 +473,19 @@
 - **아직 확인하지 않은 것:** 고친 빌드가 그 컴퓨터에서 멈추지 않는지, 모니터와 다른 해상도의 `Fullscreen`에서도 멈추는지. 멈추면 새 로그의 호출 위치에서 원인을 찾는다. `모듈+오프셋`은 그 빌드의 심볼 파일로 함수 이름을 얻는다.
 - **교훈:** 저장되는 설정은 다음 시작에서도 통과하는지 확인한다. 바꿀 것이 없으면 OS 상태를 건드리지 않는다.
 - **스펙:** [창 입력 계약](../Design/UiToolkit/19-WindowInputContract.ko.md) 19.2절, [렌더 lane](../Design/RenderBase/05-RenderLane.ko.md) 5.7절.
+
+### 6.11 간접광을 끄거나 SVOTI로 두면 반사가 디더처럼 깨진다
+
+- **증상:** 간접광이 Off나 SVOTI일 때 바닥과 금속의 반사에 그물 모양의 점무늬가 보인다. 카메라를 세워 두어도 그대로다. Radia일 때는 깨끗하다. 반사 옵션을 `Screen High`로 올려도 그대로다. 라이팅 룸에서는 간접광을 꺼도 반사 줄이 Radia로 남는다.
+- **원인:**
+  - Radia 반사는 간접광이 Radia일 때만 돈다. 아니면 렌더러가 화면 공간 반사로 바꾼다. 화면 공간 반사는 픽셀마다 광선의 시작을 흩고, 잡티는 시간축 안티에일리어싱에 맡긴다.
+  - 흩는 노이즈가 8프레임마다 되풀이했다(UE와 같다). 픽셀마다 맞는 횟수가 굳어, 오래 쌓아도 무늬가 남는다.
+  - 화면 공간 반사의 단계는 `render.ssr.quality`와 후처리 볼륨의 `screenSpaceReflectionQuality` 가운데 낮은 쪽이다(UE와 같다). 볼륨의 기본값은 50이라 High(60 이상)와 Ultra(80 이상)가 Medium으로 돌았다. `Screen Medium`과 `Screen High`의 화면이 픽셀까지 같았다.
+  - 라이팅 룸은 Radia 반사로 시작한다. 옵션이 고른 값만 비교해서, 화면 공간 반사를 그리는 동안에도 Radia로 보였다.
+- **고침:** 노이즈 주기를 32프레임으로 늘렸다. 데모는 반사 전용 시간 필터(`render.ssr.temporal=1`)를 켜고 `screenSpaceReflectionQuality`를 100으로 둔다. Radia 반사는 간접광이 Radia일 때만 고를 수 있고, 옵션은 렌더러가 실제로 그리는 단계를 보인다.
+- **가리는 법:** 연속 프레임을 평균한다(`--capture-video`). 평균에도 무늬가 남으면 노이즈가 굳은 것이라 필터를 세게 해도 지워지지 않는다. 평균에서 사라지면 필터의 문제다.
+- **교훈:** 품질을 정하는 값이 둘이면 둘 다 확인한다. 거울 같은 면에서는 High와 Ultra도 광선이 하나라 단계를 올리는 것으로는 점무늬가 없어지지 않는다.
+- **스펙:** [RS10 설계](../Design/Renderer/34-RS10Design.ko.md) 34.2절, [공중 항모 데모](../Design/SkyCarrierDemo.ko.md) "그래픽스 옵션".
 
 ### 7.1 glTF 메시가 90도 돌아가 있거나 요철이 뒤집혔다
 
@@ -544,7 +588,38 @@
 - **원인:** 빌드는 먼저 `out/dotnet`에 C# 도구를 빌드한다. 같은 worktree에서 도구 프로젝트를 빌드하거나 `--plan-only`를 돌리고 있으면 그 DLL이 잡혀 있다. 출력 폴더(`NativeOutput`)를 나눠도 도구는 같은 자리를 쓴다.
 - **고침:** 나란히 돌리던 검사를 멈추고 빌드를 다시 시작한다. 검사는 빌드 로그에 `Rocks metadata`나 `Native build:` 줄이 나온 뒤에 시작한다.
 
-### 7.17 편집 World에서 Sparks 클래스를 만들 수 없다(`NotFound`)
+### 7.17 `CVar ... read on a thread without a snapshot binding`으로 시험이나 에디터가 끝난다
+
+- **증상:** `CVar 'render.skeletal_mesh.lod_bias' read on a thread without a snapshot binding`을 남기고 프로세스가 끝난다. 뒤에 있던 시험은 돌지 않는다.
+- **원인:** CVar는 설정 snapshot을 묶은 스레드에서만 읽을 수 있다. 메시 에디터의 미리 보기 시험은 설정 없이 컴포넌트를 만든다. 그 경로에서 컴포넌트가 CVar를 바로 읽었다.
+- **고침:** 설정 없이도 불리는 함수는 묶였는지 먼저 보고, 아니면 기본값을 쓴다. `skinned_mesh_settings::LodBias()`와 `render_lod_settings`의 함수가 그 예다.
+- **아니었던 것:** 작은 시험 실행 파일에서만 나는 환경 문제로 보았다. 정식 EditorTests에서도 같은 곳에서 끝났다.
+
+### 7.18 단일 실행 파일은 되는데 EngineModular만 `constexpr` 오류로 컴파일되지 않는다
+
+- **증상:** `constexpr variable ... must be initialized by a constant expression`. `EngineTests`와 `EditorTests`는 같은 소스를 컴파일한다.
+- **원인:** EngineModular는 모듈을 DLL로 나눈다. 다른 DLL 함수의 주소(`&GeneratedType<T>::Schema` 등)는 로드할 때 정해지므로 상수식이 아니다.
+- **고침:** 그 주소를 담는 표를 `inline constexpr` 대신 `inline const`로 둔다.
+- **빨리 알아채는 법:** 다른 모듈의 함수 주소를 담는 표를 헤더에 더했으면 EngineModular도 한 번 빌드한다.
+
+### 7.19 렌더 장면 시험이 `CVar ... is not registered`로 끝난다
+
+- **증상:** `CVar 'render.force_lod' is not registered`를 남기고 프로세스가 끝난다. 뒤에 있던 시험은 돌지 않는다.
+- **원인:** 시험이 설정 context를 묶고 렌더 장면의 프레임을 만들었지만 WorldIntegration 설정을 등록하지 않았다. 렌더 장면은 context가 묶여 있으면 메시 LOD 설정을 읽는다.
+- **고침:** 시험을 준비할 때 `RegisterWorldIntegrationSettings(context)`를 부른다. `TerrainRenderSceneTests.cpp`의 `SceneTerrain::Ready()`가 그 예다.
+
+### 7.20 self-test가 실패 0개라는데 형식 하나가 통째로 돌지 않았다
+
+- **증상:** 로그에 `NOT RUN`이 있는데 마지막 줄은 실패 0개다.
+- **원인:** 시험 셰이더 하나가 컴파일되지 않으면 그 형식의 셰이더 집합이 열리지 않는다. 흔한 까닭은 `/Engine/Generated/…rsh`를 읽으면서 셰이더 타입의 `parameterLayouts`에 그 배치를 적지 않은 것이다.
+- **빨리 알아채는 법:** 실패 수와 함께 `NOT RUN`의 수를 본다.
+
+### 7.21 WARP에서만 광선 시험이 다르다
+
+- **증상 하나:** 후보 삼각형의 앞뒤로 갈라지는 셰이더가 다른 갈래로 간다. `CandidateTriangleFrontFace()`로 분기하면 WARP가 틀린다. 삼각형 테이블의 법선으로 앞뒤를 정한다.
+- **증상 둘:** 드물게(8192개에 하나쯤) 광선의 시작 거리보다 가까운 삼각형을 답하는 것으로 보인다. 시험은 이런 답을 따로 세고 WARP에서만 몇 개까지 받아들인다.
+
+### 7.22 편집 World에서 Sparks 클래스를 만들 수 없다(`NotFound`)
 
 - **증상:** 편집 World는 열리는데 Sparks 클래스의 객체를 만들면 `NotFound`다. Game World는 `Initialize`부터 `InvalidArgument`로 실패한다.
 - **원인:** ID manifest에 클래스나 필드 하나의 ID가 빠지면 모듈의 클래스를 하나도 등록하지 않는다. 편집 World는 스크립트를 고칠 수 있게 스크립트 없이 열리고, 까닭은 로그에만 남는다: `a field has no stable FieldId (the manifest entry is still pending)`.
@@ -552,14 +627,14 @@
 - **고침:** manifest에 필드의 ID를 더한다. 편집 World를 여는 시험은 연 직후 `ScriptSession::BoundWorld()`가 그 World인지 본다. 보지 않으면 `Runtime()`이 null이라 엉뚱한 자리에서 죽는다.
 - **스펙:** [ScriptRuntime 55장](../Design/ScriptRuntime/55-EI13.ko.md) 55.3절.
 
-### 7.18 시험 묶음 하나가 관련 없는 셰이더 시험에서 오래 걸린다
+### 7.23 시험 묶음 하나가 관련 없는 셰이더 시험에서 오래 걸린다
 
 - **증상:** `EngineTests --filter Type`이 47분이 지나도 끝나지 않는다.
 - **원인:** `--filter`는 이름의 앞부분이 아니라 아무 자리의 부분 문자열이다. `Type`은 `RendererShaders_CompilesMeshPassTypes` 같은 셰이더 컴파일 시험까지 454개를 골랐다.
 - **확인한 방법:** `--list` 결과에서 이름에 `Type`이 든 시험을 세고, 로그의 마지막 시험 다음 이름을 봤다. `TypeRegistry_`처럼 좁힌 네 묶음은 모두 합쳐 2분 안에 끝났다.
 - **고침:** 묶음 이름에 밑줄까지 붙인다(`TypeRegistry_`). 돌리기 전에 `--list`로 고른 시험을 본다.
 
-### 7.19 text-check가 고치지 않은 번역 파일을 틀렸다고 한다
+### 7.24 text-check가 고치지 않은 번역 파일을 틀렸다고 한다
 
 - **증상:** `RocksCommandlet text-check`가 건드리지 않은 `en/Sandbox.json5`와 `en/UiDemo.json5`에 `the file does not match the code`를 낸다.
 - **원인:** 병합 전에 만든 `RocksCommandlet`을 썼다. 번역 파일의 내용을 정하는 코드가 도구 안에 있어서, 트렁크에서 그 코드가 바뀌면 옛 도구는 새 파일을 틀렸다고 한다.
@@ -614,6 +689,11 @@
 - **원인:** 에셋 창의 크기는 화면 작업 영역의 65%다. 원격 데스크톱의 해상도가 작으면 창도 작고, 앞 검사가 그래프를 더 축소해 둔다. 낮은 배율의 노드는 단추를 받지 않는다.
 - **확인한 방법:** 앞 실행과 캡처 크기를 견준다(2236x905와 1248x671).
 - **고침:** 포인터로 누르는 검사는 배율을 스스로 1:1로 맞추고, 끝나면 되돌린다.
+
+### 8.10 문구에 `{Name}`이 그대로 나오거나 "Text format arguments do not match the source"로 끝난다
+
+- **원인:** `Loc` 문구에서 중괄호 바로 앞의 작은따옴표는 이스케이프다. `'{Name}'`은 인자가 아니라 글자 `{Name}`이 되고, 넘긴 인자는 쓰이지 않은 것이 된다. 코드의 문구면 그 자리에서 프로세스를 멈추고(Fatal), 에셋의 문구면 Error 로그를 남기고 원문을 그대로 보인다. 컴파일은 통과하므로 그 문구를 띄워야 드러난다.
+- **고침:** 따옴표를 보이려면 `''{Name}''`처럼 두 번 쓴다. 고친 뒤 `text-sync`로 영어 테이블을 맞춘다. 로그 문구(`Log::Error` 등)는 이 규칙과 상관없다.
 
 ### 8.11 새 Element의 `GetGeometry()` 크기가 늘 0이다
 

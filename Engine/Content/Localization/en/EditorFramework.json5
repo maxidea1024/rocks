@@ -104,6 +104,9 @@
     "AssetKind.Skeleton": {
       "source": "Skeleton"
     },
+    "AssetKind.SpecularProfile": {
+      "source": "Specular Profile"
+    },
     "AssetKind.SubsurfaceProfile": {
       "source": "Subsurface Profile"
     },

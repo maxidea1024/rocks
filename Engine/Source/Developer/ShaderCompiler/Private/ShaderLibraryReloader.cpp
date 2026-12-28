@@ -552,6 +552,7 @@ Result<void> ShaderLibraryReloader::Build(StringView formatId, ShaderLibraryCook
     format.snapshot.definition.renderPaths =
         ShaderRenderPathsForFormat(state.desc.renderPaths, format.snapshot.definition.features);
     format.snapshot.definition.staticLighting = state.desc.staticLighting;
+    format.snapshot.definition.rayHitMaterials = state.desc.rayHitMaterials;
 
     const ShaderFormatSnapshot* snapshot = &format.snapshot;
     const ShaderLibraryCookDesc cook = state.CookDesc(snapshot, control);

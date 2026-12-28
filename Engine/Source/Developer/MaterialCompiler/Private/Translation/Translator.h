@@ -521,6 +521,10 @@ private:
     Result<void> TranslateLayeredSurface(LoweringContext& context, IrValueId surface,
                                          const MaterialTranslationTarget& target,
                                          const SurfaceClosurePlan& plan) noexcept;
+    // 표면 뒤의 빛을 색으로 통과시키는 합성을 쓰는지 정하고 투과 색 결과를 낸다(LayeredSurface
+    // 10.3절).
+    Result<void> ComposeTransmittance(LoweringContext& context,
+                                      const SurfaceRecord& exported) noexcept;
     // 접은 표면을 Surface·Normal·Opacity 결과로 내보낸다(출력 슬롯 결과 뒤 — 표면 AO가 출력 노드
     // AO 결과를 대신한다). 표면 번역이 위쪽 오류로 멈췄으면 아무것도 하지 않는다.
     Result<void> FinishSurface(LoweringContext& context) noexcept;

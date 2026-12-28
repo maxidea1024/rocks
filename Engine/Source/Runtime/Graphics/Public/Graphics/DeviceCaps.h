@@ -245,8 +245,10 @@ struct DeviceFeatures {
     // × 10 + minor: 0 없음, 10 = 1.0, 11 = 1.1)이고 다른 backend는 0이다. rayTracingPipeline은 RT
     // 파이프라인(D3D12 Tier 1.0 이상, Vulkan VK_KHR_ray_tracing_pipeline +
     // VK_KHR_acceleration_structure), rayQuery는 셰이더 안 ray query(D3D12 Tier 1.1 이상, Vulkan
-    // VK_KHR_ray_query + VK_KHR_acceleration_structure)다. Vulkan은 장치가 확장을 공개하는지이며
-    // 확장을 켜는 일은 RT 단계가 한다. D3D11·OpenGL ES는 모두 거짓이다.
+    // VK_KHR_ray_query + VK_KHR_acceleration_structure와 그 선행 확장)다. rayQuery가 참이면 가속
+    // 구조의 버퍼·view·빌드 명령(Graphics/AccelerationStructure.h)을 쓸 수 있다. Vulkan의
+    // rayTracingPipeline은 장치가 확장을 공개하는지이며 아직 켜지 않는다. D3D11·OpenGL ES는 모두
+    // 거짓이다.
     uint8 rayTracingTier = 0;
     bool rayTracingPipeline = false;
     bool rayQuery = false;

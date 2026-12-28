@@ -1,5 +1,6 @@
 #include "AudioTone.h"
 #include "CookedSelfTestShaders.h"
+#include "MaterialSceneSelection.h"
 #include "MicrophoneLoopback.h"
 #include "SplashSelfTest.h"
 #include "EngineHost.h"
@@ -217,7 +218,8 @@ int Usage() noexcept {
             "--cooked-shader-self-test | --texture-self-test | --shader-reload-self-test | "
             "--renderer-self-test | --splash-self-test | --showcase-self-test | --hud-self-test | "
             "[--self-test-device=<d3d12|d3d12-warp|d3d11|d3d11-warp|opengl-es|"
-            "opengl-es-on-gl-core|vulkan|vulkan-software|metal>] | "
+            "opengl-es-on-gl-core|vulkan|vulkan-software|metal>] "
+            "[--self-test-scenes=<SCENE,...>] | "
             "--audio-tone [--seconds N] | --microphone [--seconds N] | "
             "--engine [--window] [--frames N] "
             "[--graphics=auto|d3d12|d3d11|vulkan|opengl] [--graphics-validation] "
@@ -278,6 +280,9 @@ constexpr DefaultSetting DemoSettings[] = {
     {"--set=render.screen_percentage=", "--set=render.screen_percentage=100"},
     // 터널에서는 한 프레임에 수 m를 지난다. 한 번만 거르면 모션 블러의 표본이 줄무늬로 보인다.
     {"--set=render.motion_blur.separable=", "--set=render.motion_blur.separable=1"},
+    // 화면 공간 반사는 픽셀마다 광선 하나라, 밝은 조명이 비친 바닥에 TSR이 지우지 못하는 점무늬가
+    // 남는다. 반사만 따로 거르는 시간 필터를 함께 쓴다.
+    {"--set=render.ssr.temporal=", "--set=render.ssr.temporal=1"},
     // DLSS는 프로젝트 id가 있어야 켜진다. NVIDIA가 준 id가 없는 프로젝트는 GUID를 쓴다.
     {"--set=render.dlss.project_id=",
      "--set=render.dlss.project_id=5dc6edb9-d597-427b-93af-bfaeec28f3f2"},
@@ -578,6 +583,13 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             const StringView name(argument.Data() + PrefixBytes,
                                   argument.ByteCount() - PrefixBytes);
             if (!sandbox::SelectGraphicsSelfTestDevice(name)) {
+                return Usage();
+            }
+        } else if (argument.StartsWith("--self-test-scenes=",
+                                       rocks::StringComparison::CaseSensitive)) {
+            constexpr rocks::usize PrefixBytes = sizeof("--self-test-scenes=") - 1;
+            if (!sandbox::SelectMaterialScenes(StringView(argument.Data() + PrefixBytes,
+                                                          argument.ByteCount() - PrefixBytes))) {
                 return Usage();
             }
         } else if (argument.StartsWith("--graphics=", rocks::StringComparison::CaseSensitive)) {

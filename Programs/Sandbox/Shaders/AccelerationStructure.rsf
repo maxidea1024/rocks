@@ -1,0 +1,40 @@
+// 가속 구조 self-test 셰이더다(Docs/Design/RayScene 6.3절). TraceCS가 광선 여덟을 쏘고 결과를
+// 광선마다 float4 둘로 적는다. C++ 거울은 AccelerationStructureSelfTest.cpp다.
+#include "/Engine/Private/RayTracing/RayQueryCommon.rsh"
+
+struct TestRay {
+    float3 origin;
+    float maxDistance;
+    float3 direction;
+    // 아래 8 bit는 인스턴스 mask, 다음 bit는 후보 삼각형을 받을지다.
+    uint maskAndAccept;
+};
+
+RaytracingAccelerationStructure RayScene;
+StructuredBuffer<TestRay> Rays;
+RWStructuredBuffer<uint4> Hits;
+
+[numthreads(8, 1, 1)] void TraceCS(uint3 id : SV_DispatchThreadID) {
+    const TestRay source = Rays[id.x];
+    const bool accept = (source.maskAndAccept & 0x100u) != 0u;
+    const RayDesc ray = MakeRay(source.origin, 0.0, source.direction, source.maxDistance);
+    SceneRayQuery query;
+    query.TraceRayInline(RayScene, RAY_FLAG_NONE, source.maskAndAccept & 0xffu, ray);
+    uint candidates = 0u;
+    while (query.Proceed()) {
+        if (IsTriangleCandidate(query)) {
+            // 후보의 번호도 함께 본다: 받지 않은 후보만 남는 광선이 있다.
+            candidates = CandidateHit(query).geometry + 1u;
+            if (accept) {
+                query.CommitNonOpaqueTriangleHit();
+            }
+        }
+    }
+
+    const RayHit hit = CommittedHit(query, ray);
+    Hits[id.x * 2u] = uint4(hit.hit ? 1u : 0u, asuint(hit.distance), hit.instanceId, hit.geometry);
+    Hits[id.x * 2u + 1u] =
+        uint4(hit.primitive, hit.frontFace ? 1u : 0u, candidates,
+              uint(round(hit.barycentrics.x * 256.0)) |
+                  (uint(round(hit.barycentrics.y * 256.0)) << 16));
+}

@@ -568,6 +568,7 @@ Result<void> CollectMaterialShaderBundles(MaterialShaderBundleBinding& binding,
                     cookFacts.renderPaths =
                         shader::ShaderRenderPathsForFormat(renderPaths, cookFacts.features);
                     cookFacts.staticLighting = profile.shaderSettings.allowStaticLighting;
+                    cookFacts.rayHitMaterials = profile.shaderSettings.rayHitMaterials;
                 }
 
                 const shader::ShaderFormatFacts* facts = listed != nullptr ? &cookFacts : nullptr;

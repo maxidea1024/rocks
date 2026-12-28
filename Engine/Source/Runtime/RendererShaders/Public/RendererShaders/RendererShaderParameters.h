@@ -256,6 +256,9 @@ struct alignas(16) ForwardLightResources {
     // toon profile atlas(Docs/Design/ToonShading 5절 — RGBA16Float 2D 배열, 정수 Load)다. Toon
     // 머티리얼의 base pass·투명 pass와 Deferred Toon 조명 pass만 읽는다.
     GraphTextureParameter<shader::ShaderTexture2DArray<>> toonProfileAtlas;
+    // specular profile atlas(Docs/Design/LayeredSurface 12.3절 — RGBA16Float 2D 배열, 정수 Load)다.
+    // specular profile이 있는 머티리얼의 base pass·투명 pass와 closure 조명 pass만 읽는다.
+    GraphTextureParameter<shader::ShaderTexture2DArray<>> specularProfileAtlas;
     // Radia view의 반투명과 볼륨 안개가 읽는 간접광 볼륨의 배치(Shared/RadiaTranslucencyLayout.h —
     // 볼륨은 indirectIrradiance다)와, 그 world probe의 표와 칸(Shared/RadiaWorldProbeLayout.h)이다
     // (37.5p절). 그 두 pass만 읽고, 볼륨이 없으면 모두 0이다. 이때 indirectIrradiance의 짝
@@ -325,6 +328,25 @@ struct alignas(16) ToonProfileAtlasParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> specularOffsetTexture;
     GraphTextureParameter<shader::ShaderTexture2D<>> hatchingTexture;
     GraphTextureSrvParameter<shader::ShaderTexture2D<>> profileRows;
+};
+
+// specular profile atlas 채우기 PS의 draw 상수다(Docs/Design/LayeredSurface 12.3절). Renderer
+// SpecularProfileAtlasGpu가 채운다.
+ROCKS_SHADER_PARAMETERS(Name = "SpecularProfileAtlas", RootConstants)
+struct alignas(16) SpecularProfileAtlasConstants {
+    // x = atlas 폭 N, y = 곡선 텍스처에서 이 slice의 첫 행, z = 찾는 방식
+    // (Shared/SpecularProfileLayout.h), w = 곡선 표본 수다.
+    shader::ShaderInt4 atlas;
+    // x = 원본 텍스처에서 읽을 밉, y = 원본 텍스처를 쓴다(1·0), z = 환경광 표의 GGX 표본 수다.
+    shader::ShaderFloat4 source;
+};
+
+// specular profile atlas 채우기 PS의 자원이다(엔진 타입 SpecularProfileAtlasFillPixel). 곡선은 정수
+// Load로, 원본 텍스처는 trilinear clamp로 읽는다.
+ROCKS_SHADER_PARAMETERS(Name = "SpecularProfileAtlasResources")
+struct alignas(16) SpecularProfileAtlasParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<>> profileTexture;
+    GraphTextureSrvParameter<shader::ShaderTexture2D<>> profileCurves;
 };
 
 // sky light 셰이딩 상수 slot `SkyLight`다(Renderer 30.2절 RS7a2 — 장면마다 블록 하나, HLSL 이름은
@@ -793,6 +815,12 @@ inline constexpr uint32 ViewFlagMirrored = 1u << 8;
 // VIEW_FLAG_RADIA_GATHER). 불투명 표면은 sky light의 확산을 더하지 않고 ForwardLightResources의
 // indirectIrradiance를 view 사각형 크기 둘로 읽는다.
 inline constexpr uint32 ViewFlagRadiaGather = 1u << 9;
+// View 상수 viewFlags bit: 이 view가 겉층의 거친 굴절을 저장하고 흐린다(LayeredSurface 11.2절, HLSL
+// VIEW_FLAG_LAYERED_ROUGH_REFRACTION).
+inline constexpr uint32 ViewFlagLayeredRoughRefraction = 1u << 10;
+// View 상수 viewFlags bit: 이 view의 직접광이 거친 확산을 쓴다(LayeredSurface 12.1절, HLSL
+// VIEW_FLAG_ROUGH_DIFFUSE).
+inline constexpr uint32 ViewFlagRoughDiffuse = 1u << 11;
 
 // 메시 pass 루트 상수의 앞 16 byte다(RenderBase 10.5절 루트 상수 배치). 나머지 112 byte는 pass가
 // 쓴다.
@@ -1094,6 +1122,16 @@ struct alignas(16) MeshPassParameters {
     TranslucentShadowResources translucentShadow;
     // 후처리 머티리얼 입력(Renderer 51.9.6절 PP6c — PostMaterialPixel만 묶어 읽는다)이다.
     PostMaterialResources postMaterial;
+    // 광선 추적 장면의 움직이는 정점, 불투명도 테이블, 히트의 표면(Docs/Design/RayScene 4.7·8.2·
+    // 8.3절)이다: 메시의 정점 버퍼(raw)와 dispatch 레코드(Shared/RaySceneLayout.h), index
+    // 버퍼(raw), 히트 기록(raw)과 묶음 목록(raw). RayVertexDeformCompute, RayOpacityCompute,
+    // RayHitSurfaceCompute만 묶는다(이름 테이블이 Forward+ 광원 slot 둘과 간접광 볼륨 slot 셋을
+    // 이것으로 바꾼다).
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> rayDeformVertices;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderUint4>> rayDeformRecords;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> rayDeformIndices;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> rayHits;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> rayHitLists;
 };
 
 // Forward+ screen-space 반사 상수 slot `ForwardScreenSpaceReflections`다(Renderer 34.2절 RS10d — UE
@@ -1111,7 +1149,7 @@ struct alignas(16) ForwardScreenSpaceReflectionConstants {
     shader::ShaderFloat4 forwardSsrHzbUvFactor;
     // (세기 — 0이면 끔, 1/이전 preExposure, roughness 한계 Z, fade 배율 W = 2/Z)다.
     shader::ShaderFloat4 forwardSsrIntensity;
-    // (noise 번호 — 시간 AA면 프레임 mod 8, 아니면 0, 0, 0, 0)이다.
+    // (noise 번호 — 시간 AA면 프레임 mod 32, 아니면 0, 0, 0, 0)이다.
     shader::ShaderUint4 forwardSsrControl;
 };
 
@@ -1148,6 +1186,9 @@ struct alignas(16) DeferredLightingParameters {
     // 물체별 반투명 그림자 atlas(Renderer 52.12절 TLV6c4 — 직접광 PS가 그림자 광원의 표면 그림자에
     // 건다, 짝 샘플러 bilinear clamp, 그림자가 없는 프레임은 빈 atlas)다.
     TranslucentShadowResources translucentShadow;
+    // 광선 추적 그림자 마스크(RG16Float 배열 — Docs/Design/RayScene 7.2절)다. 하드웨어 광선 추적이
+    // 있는 형식의 직접광 PS만 Load로 읽는다. 마스크가 없는 프레임은 1×1×1이다.
+    GraphTextureParameter<shader::ShaderTexture2DArray<shader::ShaderFloat2>> rayShadowMask;
     // 다층 표면 화소 데이터의 단어 배열(LayeredSurface 8.7절)이다. closure 조명 PS
     // (LayeredClosureLightingPixel·LayeredClosureReflectionPixel)만 읽고, 다른 진입점에서는 비운다.
     GraphTextureParameter<shader::ShaderTexture2DArray<uint32>> layeredSurface;
@@ -2060,6 +2101,77 @@ ROCKS_SHADER_PARAMETERS(Name = "LayeredGBufferResolve")
 struct alignas(16) LayeredGBufferResolveParameters {
     GraphTextureParameter<shader::ShaderTexture2DArray<uint32>> layeredSurface;
     GraphTextureParameter<shader::ShaderTexture2D<uint32>> layeredTopLayer;
+};
+
+// 표면 저장 시각화 PS의 자원이다(LayeredSurface 13.4절 — 엔진 타입 LayeredVisualizePixel). view의
+// 저장 방식이 아닌 쪽에는 읽지 않는 빈 텍스처를 묶는다.
+ROCKS_SHADER_PARAMETERS(Name = "LayeredVisualizeResources")
+struct alignas(16) LayeredVisualizeParameters {
+    GraphTextureParameter<shader::ShaderTexture2DArray<uint32>> layeredSurface;
+    GraphTextureParameter<shader::ShaderTexture2D<uint32>> layeredTopLayer;
+    GraphTextureParameter<shader::ShaderTexture2D<>> layeredVisualizeGBufferA;
+    GraphTextureParameter<shader::ShaderTexture2D<>> layeredVisualizeGBufferB;
+    GraphTextureParameter<shader::ShaderTexture2D<>> layeredVisualizeGBufferC;
+    GraphTextureParameter<shader::ShaderTexture2D<>> layeredVisualizeGBufferD;
+    // 덮기 전의 화면(sRGB 부호 값)과 후처리 글자의 글꼴이다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> layeredVisualizeSceneColor;
+    GraphTextureParameter<shader::ShaderTexture2D<>> layeredVisualizeFont;
+};
+
+// 표면 저장 시각화의 상수다(80 byte — 뜻은 Layered/LayeredVisualize.rsf).
+ROCKS_SHADER_PARAMETERS(Name = "LayeredVisualize", RootConstants)
+struct alignas(16) LayeredVisualizeConstants {
+    shader::ShaderUint4 layeredVisualizeView;
+    shader::ShaderUint4 layeredVisualizeTarget;
+    shader::ShaderUint4 layeredVisualizeProbe;
+    shader::ShaderUint4 layeredVisualizeTable;
+    shader::ShaderFloat4 layeredVisualizeForward;
+};
+
+// 여러 겹 화소 조명 PS 둘의 draw 상수다(LayeredSurface 11.2절 — 셰이더는
+// LayeredClosureLight.<멤버>).
+ROCKS_SHADER_PARAMETERS(Name = "LayeredClosureLight", RootConstants)
+struct alignas(16) LayeredClosureLightingConstants {
+    // (더할 빛 LayeredLight*, 그릴 closure 번호의 처음과 끝, 묶은 간접광의 뜻 LayeredIndirect* —
+    // Shared/LayeredSurfaceLayout.h)이다.
+    shader::ShaderUint4 controls;
+};
+
+// closure 하나를 Radia가 읽는 GBuffer 칸으로 옮기는 PS의 draw 상수와 자원이다(LayeredSurface 14.2절
+// — 엔진 타입 LayeredRadiaSurfacePixel). 자원은 모두 Load로 읽는다.
+ROCKS_SHADER_PARAMETERS(Name = "LayeredRadiaSurface", RootConstants)
+struct alignas(16) LayeredRadiaSurfaceConstants {
+    // (closure 번호, 0, 0, 0)이다.
+    shader::ShaderUint4 controls;
+};
+
+ROCKS_SHADER_PARAMETERS(Name = "LayeredRadiaSurfaceResources")
+struct alignas(16) LayeredRadiaSurfaceParameters {
+    GraphTextureParameter<shader::ShaderTexture2DArray<uint32>> layeredSurface;
+    GraphTextureParameter<shader::ShaderTexture2D<>> layeredRadiaGBufferA;
+    GraphTextureParameter<shader::ShaderTexture2D<>> layeredRadiaGBufferB;
+    // GBuffer D가 있는 view의 퍼뮤테이션만 읽는다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> layeredRadiaGBufferD;
+};
+
+// 겉층의 거친 굴절을 흐리는 PS의 draw 상수와 자원이다(LayeredSurface 11.2절 — 엔진 타입
+// LayeredRoughRefractionPixel).
+ROCKS_SHADER_PARAMETERS(Name = "LayeredRoughRefraction", RootConstants)
+struct alignas(16) LayeredRoughRefractionConstants {
+    // (흐리는 축 x·y, 표준 편차 배율, 최상층 빛의 배율 — 세로 pass만 1)이다.
+    shader::ShaderFloat4 blur;
+    // view 사각형(min x·y, 끝 x·y — 픽셀)이다. 밖은 읽지 않는다.
+    shader::ShaderInt4 viewRect;
+};
+
+ROCKS_SHADER_PARAMETERS(Name = "LayeredRoughRefractionResources")
+struct alignas(16) LayeredRoughRefractionParameters {
+    // 화면 공간 산란까지 끝난 장면 색, 거친 굴절 화소의 최상층 빛, 장면 깊이(reversed-Z), 단어
+    // 배열이다. 모두 Load로 읽는다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> sceneColorInput;
+    GraphTextureParameter<shader::ShaderTexture2D<>> layeredTopLight;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
+    GraphTextureParameter<shader::ShaderTexture2DArray<uint32>> layeredSurface;
 };
 
 // 반투명 조명 볼륨 temporal CS의 자원이다(Renderer 52.10절 TLV5a — 엔진 타입

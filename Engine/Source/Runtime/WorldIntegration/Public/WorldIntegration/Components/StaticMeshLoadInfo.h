@@ -32,7 +32,7 @@ class Package;
 struct StaticMeshLoadInfo {
     explicit StaticMeshLoadInfo(Allocator& allocator) noexcept
         : collisionElements(allocator), defaultCollision(allocator), slotMaterials(allocator),
-          renderSlotMaterials(allocator) {
+          renderSlotMaterials(allocator), lodScreenSizes(allocator) {
     }
 
     // 값을 비운다(할당기는 그대로).
@@ -52,6 +52,10 @@ struct StaticMeshLoadInfo {
         renderSlotMaterials.Clear();
         distanceFieldSelfShadowBias = 0.0f;
         renderLodCount = 0;
+        lodScreenSizes.Clear();
+        firstLodWithData = 0;
+        minLod = 0;
+        hasPolyte = false;
         clothEnvironment.Reset();
     }
 
@@ -97,6 +101,15 @@ struct StaticMeshLoadInfo {
     // 렌더 LOD 수다(StaticMeshComponent::RenderLod가 고정 LOD를 이 수로 자른다 — MeshEditor 13.3절
     // MXR17).
     uint32 renderLodCount = 0;
+    // LOD마다의 화면 크기 문턱이다(StaticMeshRenderLod::screenSize — EngineRuntime 30.9절). 길이는
+    // renderLodCount이거나 0이다. 비면 화면 크기로 LOD를 고르지 않는다.
+    Array<float> lodScreenSizes;
+    // 정점이 있는 첫 LOD다(없으면 마지막 LOD).
+    uint32 firstLodWithData = 0;
+    // 메시의 최소 LOD다(쿠킹 프로파일의 값).
+    int32 minLod = 0;
+    // Polyte 자료가 있다. LOD 0에만 있으므로 화면 크기로 LOD를 고르지 않는다.
+    bool hasPolyte = false;
 
     // ---- 천 몫(Docs/Design/ClothSimulation 13.4.7절 CXD43) ----
     // 천 환경 충돌 입력이다(단순 충돌 사본·convex 캐시). 컴포넌트는 포인터를 나눈다(할당기가

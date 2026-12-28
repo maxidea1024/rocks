@@ -16,6 +16,18 @@ using namespace material_graph_fixture;
 
 namespace {
 
+// 문맥 값 표에서 name의 번호다(없으면 표 크기).
+uint64 ContextIndex(StringView name) noexcept {
+    const Span<const MaterialContextValue> table = MaterialContextValues();
+    for (usize index = 0; index < table.Size(); ++index) {
+        if (table[index].name == name) {
+            return index;
+        }
+    }
+
+    return table.Size();
+}
+
 // UE 최대 예산이다.
 constexpr uint32 LargeBytes = 256;
 constexpr uint32 LargeClosures = 8;
@@ -29,9 +41,12 @@ MaterialTranslationTarget LayeredTarget(uint32 bytes = LargeBytes,
     return target;
 }
 
-// 거칠기가 roughness인 slab이다.
-Guid AddSlab(GraphFixture& fixture, float roughness) noexcept {
+constexpr Guid SpecularProfileAsset{0x53504543ull, 9};
+
+// 거칠기가 roughness이고 specular profile이 profile(null이면 없음)인 slab이다.
+Guid AddSlab(GraphFixture& fixture, float roughness, Guid profile = Guid{}) noexcept {
     SurfaceSlabProperties properties;
+    properties.specularProfile.assetId = AssetId{profile};
     const Guid slab = fixture.Add("Material.SurfaceSlab", fixture.env.Save(properties));
     fixture.Connect(AddConstant(fixture, roughness), "Result", slab, "Roughness");
     return slab;
@@ -77,10 +92,21 @@ bool Contains(StringView source, StringView text) noexcept {
     return false;
 }
 
+// 문맥 값 name을 읽는 값이 있는가다.
+bool ReadsContext(const MaterialTranslation& out, StringView name) noexcept {
+    for (const IrValue& value : out.module.Values()) {
+        if (value.op == IrOp::Extern && value.immediate[0] == ContextIndex(name)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 } // namespace
 
-// slab만 있는 불투명 표면을 Adaptive 저장으로 번역할 때만 낸다.
-TEST(MaterialLayeredSurface_OnlyAdaptiveSlabs) {
+// slab만 있는 표면만 낸다. 불투명은 Adaptive 저장일 때, 반투명은 저장과 상관없이 낸다(10.1절).
+TEST(MaterialLayeredSurface_ExportedSlabs) {
     TranslatorEnv env;
     REQUIRE(env.ready);
     const struct {
@@ -88,21 +114,32 @@ TEST(MaterialLayeredSurface_OnlyAdaptiveSlabs) {
         BlendMode blend;
         bool adaptive;
         bool exported;
+        bool thinSurface = false;
     } cases[] = {
         {"Material.SurfaceSlab", BlendMode::Opaque, true, true},
         {"Material.SurfaceSlab", BlendMode::Masked, true, true},
         {"Material.SurfaceSimpleClearCoat", BlendMode::Opaque, true, true},
         {"Material.SurfaceSlab", BlendMode::Opaque, false, false},
-        {"Material.SurfaceSlab", BlendMode::Translucent, true, false},
+        {"Material.SurfaceSlab", BlendMode::Translucent, true, true},
+        {"Material.SurfaceSlab", BlendMode::Translucent, false, true},
+        {"Material.SurfaceSlab", BlendMode::TranslucentColoredTransmittance, false, true},
+        {"Material.SurfaceSlab", BlendMode::Additive, false, true},
+        {"Material.SurfaceSlab", BlendMode::Modulate, false, true},
+        {"Material.SurfaceSlab", BlendMode::AlphaComposite, false, true},
+        {"Material.SurfaceSlab", BlendMode::Translucent, true, false, true},
         {"Material.SurfaceHair", BlendMode::Opaque, true, false},
         {"Material.SurfaceUnlit", BlendMode::Opaque, true, false},
+        {"Material.SurfaceUnlit", BlendMode::Translucent, true, false},
         {"Material.SurfaceFromShadingModel", BlendMode::Opaque, true, false},
+        {"Material.SurfaceFromShadingModel", BlendMode::Translucent, true, false},
     };
     for (const auto& item : cases) {
         GraphFixture fixture(env);
         ConnectSurface(fixture, fixture.Add(item.node));
         MaterialTranslation out(env.allocator);
-        REQUIRE(Translate(fixture, Traits(item.blend), out,
+        MaterialTraitsDesc traits = Traits(item.blend);
+        traits.thinSurface = item.thinSurface;
+        REQUIRE(Translate(fixture, traits, out,
                           item.adaptive ? LayeredTarget() : MaterialTranslationTarget{}));
         REQUIRE(out.succeeded);
         const IrLayeredSurface& layered = out.module.LayeredSurface();
@@ -110,9 +147,14 @@ TEST(MaterialLayeredSurface_OnlyAdaptiveSlabs) {
         CHECK((out.surfaceLayout.layeredShadingModels != 0) == item.exported);
         CHECK((FindResult(out, "items[0].roughness") != nullptr) == item.exported);
         if (item.exported) {
-            // closure 하나이고 무게가 늘 1이라 복합 배치가 필요 없다.
+            // closure 하나다. 불투명은 무게가 늘 1이라 복합 배치가 필요 없고, 반투명은 coverage를
+            // 쓴다.
+            const bool translucent =
+                item.blend != BlendMode::Opaque && item.blend != BlendMode::Masked;
             CHECK(layered.closureCount == 1);
-            CHECK(!layered.complex);
+            CHECK(layered.complex == translucent);
+            CHECK(out.composesTransmittance == translucent);
+            CHECK(layered.shadingModels == out.surfaceLayout.layeredShadingModels);
             CHECK(layered.operatorCount == 0);
             CHECK(layered.basisCount == 1);
             CHECK(layered.topClosures == 1);
@@ -161,6 +203,41 @@ TEST(MaterialLayeredSurface_ClosuresAndOperators) {
     CHECK(IsRoughness(out, "operands[1]", 0.75f));
     CHECK((out.surfaceLayout.layeredShadingModels &
            (1u << static_cast<uint32>(rocks::ShadingModel::DefaultLit))) != 0);
+}
+
+// MFP로 산란하는 slab은 맨 아래이고 표면이 불투명할 때만 화면 공간 산란을 켠다.
+TEST(MaterialLayeredSurface_DiffusionScattersOnScreen) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    const struct {
+        BlendMode blend;
+        bool meanFreePath;
+        bool below;
+        bool scatters;
+    } cases[] = {
+        {BlendMode::Opaque, true, false, true},       {BlendMode::Masked, true, false, true},
+        {BlendMode::Translucent, true, false, false}, {BlendMode::Opaque, false, false, false},
+        {BlendMode::Opaque, true, true, false},
+    };
+    for (const auto& item : cases) {
+        GraphFixture fixture(env);
+        Guid slab = AddSlab(fixture, 0.5f);
+        if (item.meanFreePath) {
+            fixture.Connect(AddConstant(fixture, 1.0f), "Result", slab, "SSSMFP");
+        }
+
+        // 다른 slab 위에 얹은 slab의 MFP는 얇은 부피다.
+        if (item.below) {
+            slab = Layer(fixture, slab, AddSlab(fixture, 0.25f));
+        }
+
+        ConnectSurface(fixture, slab);
+        MaterialTranslation out(env.allocator);
+        REQUIRE(Translate(fixture, Traits(item.blend), out, LayeredTarget()));
+        REQUIRE(out.succeeded);
+        const uint32 profile = 1u << static_cast<uint32>(rocks::ShadingModel::SubsurfaceProfile);
+        CHECK(((out.surfaceLayout.layeredShadingModels & profile) != 0) == item.scatters);
+    }
 }
 
 // closure 예산 2면 가장 깊은 세로 층이 하나로 접히고, 1이면 전체가 하나로 접힌다.
@@ -287,6 +364,143 @@ TEST(MaterialLayeredSurface_DisabledFeatures) {
     }
 }
 
+// 글린트는 비율과 UV, 그 화면 미분을 closure에 그대로 넘긴다. 비율이 1인 상수이거나 연결이 없으면
+// 값을 내지 않는다.
+TEST(MaterialLayeredSurface_Glint) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    const struct {
+        BlendMode blend;
+        float density;
+        bool connected;
+        bool kept;
+    } cases[] = {{BlendMode::Opaque, 0.5f, true, true},
+                 {BlendMode::Translucent, 0.5f, true, true},
+                 {BlendMode::Opaque, 2.0f, true, false},
+                 {BlendMode::Opaque, 0.0f, false, false}};
+    for (const auto& item : cases) {
+        GraphFixture fixture(env);
+        const Guid slab = AddSlab(fixture, 0.25f);
+        fixture.Connect(AddConstant(fixture, 0.5f), "Result", slab, "F0");
+        if (item.connected) {
+            fixture.Connect(AddConstant(fixture, item.density), "Result", slab, "GlintValue");
+            fixture.Connect(AddVarying(fixture, 3.0f), "Result", slab, "GlintUV");
+        }
+
+        ConnectSurface(fixture, Mix(fixture, AddSlab(fixture, 0.5f), slab, 0.5f));
+        MaterialTranslation out(env.allocator);
+        REQUIRE(Translate(fixture, Traits(item.blend), out, LayeredTarget()));
+        REQUIRE(out.succeeded);
+        CHECK(out.module.LayeredSurface().glintClosures == (item.kept ? 0b10 : 0));
+        CHECK(FindResult(out, "items[0].glintDensity") == nullptr);
+        const IrResult* density = FindResult(out, "items[1].glintDensity");
+        const IrResult* uv = FindResult(out, "items[1].glintUv");
+        const IrResult* dx = FindResult(out, "items[1].glintUvDx");
+        const IrResult* dy = FindResult(out, "items[1].glintUvDy");
+        CHECK((density != nullptr) == item.kept);
+        // F0에는 굽지 않는다.
+        const float f0[] = {0.5f, 0.5f, 0.5f};
+        CHECK(IsFloatResult(out, "items[1].f0", Span<const float>(f0, 3)));
+        if (item.kept) {
+            REQUIRE(uv != nullptr);
+            REQUIRE(dx != nullptr);
+            REQUIRE(dy != nullptr);
+            CHECK(IsRoughness(out, "items[1].glintDensity", item.density));
+            CHECK(ValueOf(out, uv->value).type.components == 2);
+            CHECK(ValueOf(out, dx->value).op == IrOp::Ddx);
+            CHECK(ValueOf(out, dy->value).op == IrOp::Ddy);
+            CHECK(ValueOf(out, dx->value).operands[0] == uv->value);
+        }
+    }
+}
+
+// slab 하나로 접거나 예산이 글린트를 끄면 F0에 굽는다.
+TEST(MaterialLayeredSurface_GlintBakes) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    const struct {
+        uint32 bytes;
+        uint32 closures;
+        bool mixed;
+    } cases[] = {{LargeBytes, 1, true}, {20, LargeClosures, false}};
+    for (const auto& item : cases) {
+        GraphFixture fixture(env);
+        Guid slabs[2];
+        for (Guid& slab : slabs) {
+            slab = AddSlab(fixture, 0.25f);
+            fixture.Connect(AddConstant(fixture, 0.5f), "Result", slab, "F0");
+            fixture.Connect(AddConstant(fixture, 0.5f), "Result", slab, "GlintValue");
+        }
+
+        ConnectSurface(fixture, item.mixed ? Mix(fixture, slabs[0], slabs[1], 0.5f) : slabs[0]);
+        MaterialTranslation out(env.allocator);
+        REQUIRE(Translate(fixture, Traits(), out, LayeredTarget(item.bytes, item.closures)));
+        REQUIRE(out.succeeded);
+        const IrLayeredSurface& layered = out.module.LayeredSurface();
+        CHECK(layered.closureCount == 1);
+        CHECK(layered.glintClosures == 0);
+        const float f0[] = {0.25f, 0.25f, 0.25f};
+        CHECK(IsFloatResult(out, "items[0].f0", Span<const float>(f0, 3)));
+    }
+}
+
+// specular profile은 행 값을 closure에 그대로 넘기고 F0에 굽지 않는다(LayeredSurface 12.3절).
+// profile이 없으면 값을 내지 않는다.
+TEST(MaterialLayeredSurface_SpecularProfile) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    const BlendMode blends[] = {BlendMode::Opaque, BlendMode::Translucent};
+    for (const BlendMode blend : blends) {
+        GraphFixture fixture(env);
+        const Guid slab = AddSlab(fixture, 0.25f, SpecularProfileAsset);
+        fixture.Connect(AddConstant(fixture, 0.5f), "Result", slab, "F0");
+        ConnectSurface(fixture, Mix(fixture, AddSlab(fixture, 0.5f), slab, 0.5f));
+        MaterialTranslation out(env.allocator);
+        REQUIRE(Translate(fixture, Traits(blend), out, LayeredTarget()));
+        REQUIRE(out.succeeded);
+        CHECK(out.module.LayeredSurface().specularProfileClosures == 0b10);
+        CHECK(FindResult(out, "items[0].specularProfile") == nullptr);
+        const IrResult* profile = FindResult(out, "items[1].specularProfile");
+        REQUIRE(profile != nullptr);
+        const IrValue& value = ValueOf(out, profile->value);
+        CHECK(value.op == IrOp::SpecularProfile);
+        CHECK((Guid{value.immediate[0], value.immediate[1]} == SpecularProfileAsset));
+        const float f0[] = {0.5f, 0.5f, 0.5f};
+        CHECK(IsFloatResult(out, "items[1].f0", Span<const float>(f0, 3)));
+    }
+}
+
+// slab 하나로 접거나 예산이 profile을 끄면 문맥 값 SpecularProfileReflectance로 F0에 굽는다.
+TEST(MaterialLayeredSurface_SpecularProfileBakes) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    const struct {
+        uint32 bytes;
+        uint32 closures;
+        bool mixed;
+    } cases[] = {{LargeBytes, 1, true}, {20, LargeClosures, false}};
+    for (const auto& item : cases) {
+        GraphFixture fixture(env);
+        const Guid slabs[] = {AddSlab(fixture, 0.25f, SpecularProfileAsset),
+                              AddSlab(fixture, 0.5f, SpecularProfileAsset)};
+        // 단어를 넘기는 다른 기능이다.
+        const StringView keys[] = {"F90", "FuzzAmount", "SSSMFP"};
+        for (StringView key : keys) {
+            fixture.Connect(AddConstant(fixture, 0.5f), "Result", slabs[0], key);
+        }
+
+        ConnectSurface(fixture, item.mixed ? Mix(fixture, slabs[0], slabs[1], 0.5f) : slabs[0]);
+        MaterialTranslation out(env.allocator);
+        REQUIRE(Translate(fixture, Traits(), out, LayeredTarget(item.bytes, item.closures)));
+        REQUIRE(out.succeeded);
+        const IrLayeredSurface& layered = out.module.LayeredSurface();
+        CHECK(layered.closureCount == 1);
+        CHECK(layered.specularProfileClosures == 0);
+        CHECK(FindResult(out, "items[0].specularProfile") == nullptr);
+        CHECK(ReadsContext(out, "SpecularProfileReflectance"));
+    }
+}
+
 // 내보내기는 다른 진입점 값을 바꾸지 않고 IR hash는 바꾼다. 원문에는 정의와 함수 둘이 있다.
 TEST(MaterialLayeredSurface_GeneratedSource) {
     TranslatorEnv env;
@@ -311,13 +525,18 @@ TEST(MaterialLayeredSurface_GeneratedSource) {
         "#define MATERIAL_LAYERED_COMPLEX 1\n",
         "#define MATERIAL_LAYERED_TOP_MASK 5u\n",
         "#define MATERIAL_LAYERED_BOTTOM_MASK 6u\n",
+        "#define MATERIAL_LAYERED_GLINT 0u\n",
+        "#define MATERIAL_LAYERED_SPECULAR_PROFILE 0u\n",
+        "#define MATERIAL_LAYERED_SHADING_MODELS 2\n",
         "void EvaluateMaterialLayeredClosures(in MaterialInputs c",
+        "LayeredNode CombineMaterialLayeredClosures(LayeredMaterialClosures closures,\n",
         "closures.items[2].roughness = ",
         "const LayeredNode node0 = VerticalNode(leaves[0], leaves[1]);\n",
         "PlaceBelow(placements[1], leaves[0], true);\n",
         "const LayeredNode node1 = HorizontalNode(node0, leaves[2], closures.operands[1]);\n",
         "PlaceWeight(placements[1], 1.0 - saturate(closures.operands[1]));\n",
         "PlaceWeight(placements[2], closures.operands[1]);\n",
+        "    return node1;\n",
     };
     for (StringView item : expected) {
         CHECK(Contains(text, item));

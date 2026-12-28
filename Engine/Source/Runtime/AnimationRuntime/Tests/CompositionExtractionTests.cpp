@@ -82,7 +82,7 @@ struct ExtractionFixture {
         ClipEvent event;
         event.time = time;
         event.duration = duration;
-        return events.TryPushBack(event).IsOk();
+        return events.TryPushBack(Move(event)).IsOk();
     }
 
     bool AddTrack() noexcept {

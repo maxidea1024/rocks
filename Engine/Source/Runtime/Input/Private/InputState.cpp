@@ -1,5 +1,6 @@
 #include <Core/Math/MathUtility.h>
 #include <Input/InputState.h>
+#include <Input/TextInputMarker.h>
 
 namespace rocks::input {
 
@@ -194,11 +195,25 @@ void InputQueue::DrainTo(InputQueue& target) noexcept {
 
     target.dropped_ += dropped_ - forwardedDropped_;
     forwardedDropped_ = dropped_;
+    // 대상이 차서 넣지 못한 IME 마커는 버리지 않는다. 가장 나중 번호 하나가 앞 기록을 모두 맡는다.
+    Optional<uint32> kept;
     for (const auto& event : events_) {
+        const bool full = target.events_.Size() >= target.capacity_;
+        if (full && event.type == InputEventType::TextInputMethod) {
+            if (!kept || IsTextInputRecordAtOrBefore(*kept, event.textInputRecord)) {
+                kept = event.textInputRecord;
+            }
+
+            continue;
+        }
+
         target.Push(event);
     }
 
     Clear();
+    if (kept) {
+        Push(InputEvent::TextInputMethod(*kept));
+    }
 }
 
 bool InputQueue::Push(const InputEvent& event) noexcept {

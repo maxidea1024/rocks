@@ -124,6 +124,15 @@ StageAccess StageAccessFor(ResourceAccess access) noexcept {
     // resolve는 render pass 밖 vkCmdResolveImage(transfer 단계)다.
     add(ResourceAccess::ResolveDestination, VK_PIPELINE_STAGE_TRANSFER_BIT,
         VK_ACCESS_TRANSFER_WRITE_BIT);
+    // 두 단계는 가속 구조 버퍼에만 오고, 그 버퍼는 확장을 켠 장치에만 있다.
+    add(ResourceAccess::AccelerationStructureRead,
+        VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR | GraphicsShaderStages |
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+        VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR);
+    add(ResourceAccess::AccelerationStructureWrite,
+        VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+        VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR |
+            VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR);
     if (result.stage == 0) {
         result.stage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
     }
@@ -136,7 +145,8 @@ StageAccess StageAccessFor(ResourceAccess access) noexcept {
 VkAccessFlags WriteAccess(VkAccessFlags access) noexcept {
     return access & (VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
                      VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT |
-                     VK_ACCESS_HOST_WRITE_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
+                     VK_ACCESS_HOST_WRITE_BIT | VK_ACCESS_MEMORY_WRITE_BIT |
+                     VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR);
 }
 
 // 앞 상태의 단계가 다음 상태의 단계를 모두 덮는지다. 덮지 않으면 같은 layout의 읽기 → 읽기라도
@@ -322,7 +332,7 @@ void VulkanDevice::ResumeRenderPass() noexcept {
     }
 
     // 패스 attachment가 전이로 attachment 상태를 떠났으면 다시 열지 않는다(그 사이 그리기는
-    // 무시된다). 닫힌 표시는 남겨 attachment가 돌아오는 다음 전이에서 다시 연다.
+    // 무시된다). 닫힌 표시는 남겨 attachment가 돌아온 뒤의 그리기에서 다시 연다.
     if (!AttachmentsReady()) {
         return;
     }
@@ -455,7 +465,7 @@ void VulkanDevice::SettleTracking(bool executed) noexcept {
 // 아무것도 하지 않는다.
 void VulkanDevice::LowerBufferTransition(const ResourceTransition& transition) noexcept {
     const BufferRecord* record = buffers_.Find(transition.buffer.slot);
-    if (record == nullptr) {
+    if (record == nullptr || !IsBufferAccessAllowed(record->desc.usage, transition.after)) {
         ++ignoredDraws_;
         return;
     }
@@ -483,7 +493,8 @@ void VulkanDevice::LowerBufferTransition(const ResourceTransition& transition) n
 }
 
 // 명시 전이를 pipeline barrier로 낮춘다(GX5, Device.h Transition 주석). render pass 안에서는
-// layout 전이를 할 수 없으므로 barrier가 필요하면 render pass를 닫고 전이한 뒤 LOAD로 다시 연다.
+// layout 전이를 할 수 없으므로 barrier가 필요하면 render pass를 닫고 전이한다. 다음 그리기가 LOAD로
+// 다시 연다.
 void VulkanDevice::Transition(Span<const ResourceTransition> transitions) noexcept {
     platform::LockGuard lock(gate_);
     TransitionLocked(transitions);
@@ -606,8 +617,6 @@ void VulkanDevice::TransitionLocked(Span<const ResourceTransition> transitions) 
         TrackTransition(*record, slot, range, transition.after, uav,
                         transition.acquire && !record->heap.IsNull());
     }
-
-    ResumeRenderPass();
 }
 
 VkEvent VulkanDevice::AcquireSplitEvent() noexcept {
@@ -677,7 +686,7 @@ VulkanDevice::BeginTransitions(Span<const ResourceTransition> transitions) noexc
 
         if (!transition.buffer.IsNull()) {
             const BufferRecord* buffer = buffers_.Find(transition.buffer.slot);
-            if (buffer == nullptr) {
+            if (buffer == nullptr || !IsBufferAccessAllowed(buffer->desc.usage, transition.after)) {
                 ++ignoredDraws_;
                 continue;
             }
@@ -762,7 +771,6 @@ VulkanDevice::BeginTransitions(Span<const ResourceTransition> transitions) noexc
                 DependencyOf(splitMemoryBarriers_.Data() + pending.firstMemory, pending.memoryCount,
                              splitImageBarriers_.Data() + pending.firstImage, pending.imageCount);
             functions_.vkCmdSetEvent2KHR(frame_, pending.event, &dependency);
-            ResumeRenderPass();
         }
     }
 
@@ -829,8 +837,6 @@ void VulkanDevice::EndTransitions(SplitTransition split,
     } else {
         functions_.vkCmdPipelineBarrier2KHR(frame_, &dependency);
     }
-
-    ResumeRenderPass();
 }
 
 void VulkanDevice::CloseSplitTransitions() noexcept {

@@ -1,0 +1,39 @@
+// view의 TLAS를 빌드할 RayInstance 배열을 채우는 CS다(엔진 셰이더 타입 RayInstanceFillCompute —
+// Docs/Design/RayScene 4.3절). CPU 서술자에 GPU Scene의 변환을 붙인다. 묶음 수는 감싸 낸다(WrapGroupCount).
+//
+// 버퍼: rayInstanceInputs(인스턴스마다 uint4 하나 — Shared/RaySceneLayout.h), gpuSceneInstances(GPU Scene 항목),
+// rayInstancesOutput(raw, 인스턴스마다 64 byte: 3×4 행 우선 변환 뒤에 서술자). root 상수
+// RayInstanceFillRoot(C++ RayInstanceFillConstants): instanceControl = (인스턴스 수, 0, 0, 0), originHigh·originLow =
+// 추적 공간의 원점(world, 상위와 하위)이다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Shared/GpuSceneLayout.h"
+#include "/Engine/Shared/RaySceneLayout.h"
+#include "/Engine/Generated/RendererShaders/RayInstanceFillParameters.rsh"
+#include "/Engine/Generated/RendererShaders/RayInstanceFillConstants.rsh"
+
+[numthreads(64, 1, 1)]
+void RayInstanceFillCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint number = UnwrapDispatchThreadId(groupId, groupIndex, RayInstanceGroupSize);
+    if (number >= RayInstanceFillRoot.instanceControl.x) {
+        return;
+    }
+
+    const uint4 instance = rayInstanceInputs[number];
+    const uint base = (instance.x & RayInstanceRowMask) * GpuSceneInstanceFloat4Count;
+    const float3 positionHigh = gpuSceneInstances[base + GpuSceneCurrentPositionFloat4].xyz;
+    float4 row0 = gpuSceneInstances[base + GpuSceneCurrentMatrixFloat4];
+    float4 row1 = gpuSceneInstances[base + GpuSceneCurrentMatrixFloat4 + 1u];
+    float4 row2 = gpuSceneInstances[base + GpuSceneCurrentMatrixFloat4 + 2u];
+    // 큰 좌표는 상위끼리 먼저 뺀다(GpuSceneRead.rsh와 같은 식).
+    precise const float3 translation = (positionHigh - RayInstanceFillRoot.originHigh.xyz) +
+                                       (float3(row0.w, row1.w, row2.w) - RayInstanceFillRoot.originLow.xyz);
+    row0.w = translation.x;
+    row1.w = translation.y;
+    row2.w = translation.z;
+    const uint address = number * RayInstanceBytes;
+    rayInstancesOutput.Store4(address, asuint(row0));
+    rayInstancesOutput.Store4(address + 16u, asuint(row1));
+    rayInstancesOutput.Store4(address + 32u, asuint(row2));
+    rayInstancesOutput.Store4(address + 48u, instance);
+}

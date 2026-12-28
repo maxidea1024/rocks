@@ -29,6 +29,8 @@
 #include <Material/MaterialPreviewSettings.h>
 #include <Material/ParameterCollection.generated.h>
 #include <Material/ParameterCollection.h>
+#include <Material/SpecularProfile.generated.h>
+#include <Material/SpecularProfile.h>
 #include <Material/SubsurfaceProfile.generated.h>
 #include <Material/SubsurfaceProfile.h>
 #include <Material/ToonProfile.generated.h>
@@ -139,6 +141,8 @@ TypeId MaterialReferenceRoleType(MaterialAssetReferenceRole role) noexcept {
         return GeneratedType<ToonProfile>::Id();
     case MaterialAssetReferenceRole::PhysicalMaterial:
         return GeneratedType<PhysicalMaterial>::Id();
+    case MaterialAssetReferenceRole::SpecularProfile:
+        return GeneratedType<SpecularProfile>::Id();
     }
 
     return TypeId{};

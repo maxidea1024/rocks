@@ -80,8 +80,7 @@ TEST(AlphaHoldout_RendererSetsViewFlag) {
         CHECK(holdout(1) == support);
         CHECK(!holdout(2));
         CHECK(!holdout(3));
-        CHECK((renderer.Views()[1].constants.viewFlags & render::SubsurfaceViewDualSpecular) !=
-              0u);
+        CHECK((renderer.Views()[1].constants.viewFlags & render::SubsurfaceViewDualSpecular) != 0u);
     }
 }
 
@@ -101,7 +100,7 @@ TEST(AlphaHoldout_TranslucentBlends) {
                                                    render::TranslucentBlendPass::Modulate};
     for (const render::TranslucentBlendPass pass : passes) {
         const graphics::ColorTargetBlend blend = render::TranslucentBlendFor(
-            BlendMode::AlphaHoldout, render::ThinTranslucentBlend::None, pass);
+            BlendMode::AlphaHoldout, render::TransmittanceBlend::None, pass);
         CHECK(blend.enable);
         CHECK(blend.sourceColor == BlendFactor::Zero);
         CHECK(blend.destinationColor == BlendFactor::InverseSourceAlpha);
@@ -110,15 +109,17 @@ TEST(AlphaHoldout_TranslucentBlends) {
         CHECK(blend.writeMask == graphics::ColorWriteMask::All);
     }
 
-    const BlendMode modes[] = {BlendMode::Translucent, BlendMode::Additive, BlendMode::Modulate,
-                               BlendMode::AlphaComposite, BlendMode::AlphaHoldout};
-    const render::ThinTranslucentBlend thins[] = {render::ThinTranslucentBlend::None,
-                                                  render::ThinTranslucentBlend::DualSource,
-                                                  render::ThinTranslucentBlend::GreyTransmittance};
+    const BlendMode modes[] = {
+        BlendMode::Translucent,    BlendMode::TranslucentColoredTransmittance,
+        BlendMode::Additive,       BlendMode::Modulate,
+        BlendMode::AlphaComposite, BlendMode::AlphaHoldout};
+    const render::TransmittanceBlend transmittances[] = {
+        render::TransmittanceBlend::None, render::TransmittanceBlend::DualSource,
+        render::TransmittanceBlend::GreyTransmittance};
     for (const BlendMode mode : modes) {
-        for (const render::ThinTranslucentBlend thin : thins) {
-            const graphics::ColorTargetBlend blend =
-                render::TranslucentBlendFor(mode, thin, render::TranslucentBlendPass::Holdout);
+        for (const render::TransmittanceBlend transmittance : transmittances) {
+            const graphics::ColorTargetBlend blend = render::TranslucentBlendFor(
+                mode, transmittance, render::TranslucentBlendPass::Holdout);
             CHECK(blend.enable);
             CHECK(blend.sourceColor == BlendFactor::One);
             CHECK(blend.destinationColor == BlendFactor::SourceAlpha);
@@ -152,13 +153,11 @@ TEST(AlphaHoldout_EnvironmentViewFlags) {
     static_assert(render::ViewFlagSkyAtmosphereHoldout == VIEW_FLAG_SKY_ATMOSPHERE_HOLDOUT);
     static_assert(render::ViewFlagVolumetricCloudHoldout == VIEW_FLAG_VOLUMETRIC_CLOUD_HOLDOUT);
     static_assert(render::ViewFlagHeightFogHoldout == VIEW_FLAG_HEIGHT_FOG_HOLDOUT);
-    const uint32 bits[] = {render::SubsurfaceViewDualSpecular,
-                           render::SubsurfaceViewScattering,
-                           render::ViewFlagPrimitiveAlphaHoldout,
-                           render::ViewFlagPropagateAlpha,
-                           render::ViewFlagSkyAtmosphereHoldout,
-                           render::ViewFlagVolumetricCloudHoldout,
-                           render::ViewFlagHeightFogHoldout};
+    const uint32 bits[] = {
+        render::SubsurfaceViewDualSpecular,    render::SubsurfaceViewScattering,
+        render::ViewFlagPrimitiveAlphaHoldout, render::ViewFlagPropagateAlpha,
+        render::ViewFlagSkyAtmosphereHoldout,  render::ViewFlagVolumetricCloudHoldout,
+        render::ViewFlagHeightFogHoldout};
     uint32 all = 0;
     for (const uint32 bit : bits) {
         CHECK((all & bit) == 0u);
@@ -259,8 +258,8 @@ TEST(AlphaHoldout_VolumetricCloudAccumulatesHoldout) {
         }
 
         // view holdout이 꺼지면(전파만) 누적하지 않는다.
-        CHECK(!render::VolumetricCloudAccumulatesHoldout(
-            3, render::ViewFlagPropagateAlpha | environment));
+        CHECK(!render::VolumetricCloudAccumulatesHoldout(3, render::ViewFlagPropagateAlpha |
+                                                                environment));
     }
 
     CHECK(!render::VolumetricCloudAccumulatesHoldout(3, view));
@@ -328,8 +327,7 @@ TEST(AlphaHoldout_ConsumersPreserveAlpha) {
     static_assert(render::DistortionApplyWriteMask(true) ==
                   (ColorWriteMask::Red | ColorWriteMask::Green | ColorWriteMask::Blue));
     static_assert(sizeof(render::PostTranslucencyComposeConstants) == 48);
-    CHECK((render::DistortionApplyWriteMask(true) & ColorWriteMask::Alpha) ==
-          ColorWriteMask::None);
+    CHECK((render::DistortionApplyWriteMask(true) & ColorWriteMask::Alpha) == ColorWriteMask::None);
     CHECK((render::DistortionApplyWriteMask(false) & ColorWriteMask::Alpha) ==
           ColorWriteMask::Alpha);
     const render::DistortionApplyInputs inputs;

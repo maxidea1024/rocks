@@ -5,9 +5,9 @@
 // 사용 예:
 //   RadiaFieldRay ray;
 //   ... // start, direction, reached, meshRange, globalPull, maxDistance, 잡음
-//   const RadiaFieldHit hit = TraceRadiaFields(ray);
+//   const RadiaTraceHit hit = TraceRadiaFields(ray);
 //   if (hit.found) {
-//       radiance = RadiaFieldRadiance(hit) + RadiaProbeSkyLeak(ray.direction, hit.distanceAlong);
+//       radiance = RadiaTraceRadiance(hit) + RadiaProbeSkyLeak(ray.direction, hit.distanceAlong);
 //   }
 #pragma once
 
@@ -15,6 +15,7 @@
 
 #include "/Engine/Private/DistanceField/DistanceFieldObjectTrace.rsh"
 #include "/Engine/Private/Radia/RadiaHitLighting.rsh"
+#include "/Engine/Private/Radia/RadiaTraceHit.rsh"
 
 // 객체 격자의 칸을 따라가는 걸음 수의 상한과, 본 객체를 기억하는 수다.
 #define RADIA_FIELD_CELL_STEPS 8u
@@ -109,34 +110,20 @@ struct RadiaFieldRay {
     bool expandsByRayDistance;
 };
 
-struct RadiaFieldHit {
-    bool found;
-    float distanceAlong;
-    float3 normal;
-    RadiaSurfaceSum sum;
-    // 시작 가까이에서 자기 표면을 맞은 빛을 지우는 비율이다.
-    float strength;
-};
-
 // 카메라에서 depth(cm)인 자리의 광선이 객체마다의 거리장을 쓰는 거리다.
 float RadiaMeshRangeAt(float depth) {
     const float fade = saturate(RadiaMeshTraceFadeScale * (1.0 - depth / max(RadiaProbeRoot.probeScale.w, 1.0)));
     return RadiaProbeRoot.probeField.y * fade;
 }
 
-RadiaFieldHit TraceRadiaFields(RadiaFieldRay ray) {
+RadiaTraceHit TraceRadiaFields(RadiaFieldRay ray) {
     RadiaSurfaceSampling sampling;
     sampling.bias = RadiaMeshHitBias;
     sampling.encoding = RadiaSurfaceLinear;
     sampling.finest = true;
     sampling.atlasSize = float(RadiaProbeRoot.probeControl.w);
     uint4 objects = GlobalDistanceFieldNoObject.xxxx;
-    RadiaFieldHit hit;
-    hit.found = false;
-    hit.distanceAlong = ray.maxDistance;
-    hit.normal = float3(0.0, 0.0, 1.0);
-    hit.sum = MakeRadiaSurfaceSum();
-    hit.strength = 1.0;
+    RadiaTraceHit hit = MakeRadiaTraceMiss(ray.maxDistance);
     float globalStart = ray.reached;
     if (ray.reached < ray.meshRange) {
         const RadiaMeshFieldHit mesh = TraceRadiaMeshFields(ray.start, ray.direction, ray.reached, ray.meshRange);
@@ -179,15 +166,4 @@ RadiaFieldHit TraceRadiaFields(RadiaFieldRay ray) {
     }
 
     return hit;
-}
-
-// 맞은 표면에서 나가는 빛(노출을 곱한 값)이다.
-float3 RadiaFieldRadiance(RadiaFieldHit hit) {
-    return RadiaSurfaceValue(hit.sum) * (RadiaProbeRoot.probeField.z * preExposure * hit.strength);
-}
-
-// 되먹임의 자리(Radia/RadiaSurfaceFeedback.rsh의 control)다.
-uint4 RadiaTraceFeedbackControl() {
-    const uint tile = RadiaProbeRoot.probeFeedback.x;
-    return uint4(tile & 255u, (tile >> 8u) & 255u, (tile >> 16u) & 255u, RadiaProbeRoot.probeFeedback.y);
 }

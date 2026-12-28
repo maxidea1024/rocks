@@ -46,7 +46,10 @@ void AppendLayeredSurfaceDefines(StringBuilder<>& out, const IrLayeredSurface& l
         {"BASIS_INDICES", basisIndices, true},
         {"TOP_MASK", layered.topClosures, true},
         {"BOTTOM_MASK", layered.bottomClosures, true},
+        {"GLINT", layered.glintClosures, true},
+        {"SPECULAR_PROFILE", layered.specularProfileClosures, true},
         {"OPERATORS", operators},
+        {"SHADING_MODELS", layered.shadingModels},
     };
     for (const auto& define : defines) {
         out << "#define MATERIAL_LAYERED_" << define.name << " " << define.value
@@ -55,9 +58,10 @@ void AppendLayeredSurfaceDefines(StringBuilder<>& out, const IrLayeredSurface& l
 }
 
 void AppendLayeredCombineFunction(StringBuilder<>& out, const IrLayeredSurface& layered) noexcept {
-    out << "\nvoid CombineMaterialLayeredClosures(LayeredMaterialClosures closures,\n"
-           "                                    LayeredNode leaves[MATERIAL_LAYERED_CLOSURES],\n"
-           "                                    inout LayeredPlacement "
+    out << "\nLayeredNode CombineMaterialLayeredClosures(LayeredMaterialClosures closures,\n"
+           "                                           LayeredNode "
+           "leaves[MATERIAL_LAYERED_CLOSURES],\n"
+           "                                           inout LayeredPlacement "
            "placements[MATERIAL_LAYERED_CLOSURES]) {\n";
     for (uint32 index = 0; index < layered.operatorCount; ++index) {
         const IrLayeredOperator& item = layered.operators[index];
@@ -118,7 +122,12 @@ void AppendLayeredCombineFunction(StringBuilder<>& out, const IrLayeredSurface& 
         }
     }
 
-    out << "}\n";
+    // 연산은 자식이 먼저 나오므로 마지막이 뿌리다.
+    out << "    return ";
+    AppendNode(out, layered.operatorCount == 0
+                        ? uint8{0}
+                        : static_cast<uint8>(IrLayeredFirstOperator + layered.operatorCount - 1));
+    out << ";\n}\n";
 }
 
 } // namespace rocks::material::detail

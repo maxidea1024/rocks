@@ -9,7 +9,8 @@
 // (시간 누적의 길이, 고정한 순서 + 1(0이면 고정하지 않는다), 필터가 읽는 이웃 수(0·4·13), 1이면 평면으로 거른다),
 // radiosityTrace = (표면에서 띄우는 거리(cm), 맞기 시작하는 거리(cm), 최대 거리(cm), 한 광선의 가장 큰 밝기),
 // radiosityScale = (고정 노출 배율, atlas 한 변의 texel 수, 평면 무게의 배율, 시간 누적을 하면 1),
-// radiosityHistory = (광선과 SH 계수를 만든 프레임 + 1, 0, 0, 0)이다.
+// radiosityHistory = (광선과 SH 계수를 만든 프레임 + 1, 0, 0, 0)이다. 광선 추적은 일부를 다르게 쓴다
+// (RadiaRadiosityRayTrace.rsf).
 #pragma once
 
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
