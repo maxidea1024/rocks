@@ -250,6 +250,10 @@ Result<void> ControlRigCompilation::Open(uint32 node) noexcept {
         }
     }
 
+    if (auto checked = CheckComponentValues(node); !checked) {
+        return checked;
+    }
+
     return CheckSettings(node);
 }
 
@@ -311,11 +315,19 @@ Result<void> ControlRigCompilation::LinkInput(uint32 node,
         return Result<void>::Failure(path.Error());
     }
 
-    // 재경유에서 끊긴 연결은 없는 것과 같다.
+    nodegraph::PinRef last;
     const Optional<nodegraph::PinRef> source =
-        links_->SourceOf(nodegraph::PinRef{edge.toNode, edge.toPin});
-    if (!path.Value().HasValue() || !source.HasValue()) {
+        links_->SourceOf(nodegraph::PinRef{edge.toNode, edge.toPin}, &last);
+    if (!path.Value().HasValue()) {
         return Result<void>::Success();
+    }
+
+    if (!source.HasValue()) {
+        // 재경유에서 끊긴 연결은 없는 것과 같다. 접은 노드의 값이 재경유로 온 것은 빼고다.
+        const nodegraph::GraphNode* const reroute = view_->FindNode(*graph_, last.node);
+        return reroute != nullptr && !reroute->inputDefaults.IsEmpty()
+                   ? ReportLostValue(node, edge.toPin)
+                   : Result<void>::Success();
     }
 
     const uint32 from = IndexOf(source->node);
@@ -357,6 +369,33 @@ Result<void> ControlRigCompilation::LinkInput(uint32 node,
     uses_[nodes_[from].firstUse + fromPin].isRead = true;
     return connections_.TryPushBack(Connection{pin, path.Value()->component, from, fromPin,
                                                fromPath.Value()->component, edge.toPin});
+}
+
+Result<void> ControlRigCompilation::ReportLostValue(uint32 node, Name pin) noexcept {
+    return Report(Code::CollapsedInvalid, node, pin,
+                  "A value written on a collapsed node cannot reach a component of a pin or pass "
+                  "through a reroute. Connect a node to the pin of the collapsed node");
+}
+
+Result<void> ControlRigCompilation::CheckComponentValues(uint32 node) noexcept {
+    for (const nodegraph::PinValueEntry& entry : nodes_[node].graph->inputDefaults) {
+        auto text = names_.Acquire(entry.pin);
+        if (!text) {
+            return Result<void>::Failure(text.Error());
+        }
+
+        ControlRigPinPath path;
+        if (!FindControlRigPin(PinsOf(node), text.Value().View(), path) ||
+            path.component == RigValueComponent::Whole) {
+            continue;
+        }
+
+        if (auto reported = ReportLostValue(node, entry.pin); !reported) {
+            return reported;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> ControlRigCompilation::LinkInputs(uint32 node) noexcept {

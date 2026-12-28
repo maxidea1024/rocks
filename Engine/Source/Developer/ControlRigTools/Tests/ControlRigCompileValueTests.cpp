@@ -284,6 +284,50 @@ TEST(ControlRigCompile_SkippedResultsResetEveryTurn) {
     CHECK(scene.Logs(0.0, 2.0, 0.0, 0.0));
 }
 
+// 마지막 차례가 값을 내는 노드보다 앞에서 나가면, 밖에서 읽는 값은 앞 차례의 것이 아니라
+// 기본값이다.
+TEST(ControlRigCompile_LeavingATurnEarlyResetsItsResults) {
+    ToolsEnv env;
+    REQUIRE(env.ready);
+    for (const StringView leave : {ControlRigContinueNodeKey, ControlRigBreakNodeKey}) {
+        for (const bool isInBranch : {false, true}) {
+            CompileScene scene(env);
+            const Guid loop = scene.Step(ControlRigForLoopNodeKey);
+            scene.SetNumber(loop, "Count", 2.0);
+            scene.From(loop, "Body");
+            const Guid isLast = scene.Add("Test.Less");
+            scene.SetNumber(isLast, "A", 0.0);
+            scene.Connect(loop, "Index", isLast, "B");
+            const Guid choose = scene.Step(ControlRigBranchNodeKey);
+            scene.Connect(isLast, "Result", choose, "Condition");
+            scene.From(choose, "True");
+            (void)scene.Step(leave);
+            scene.From(choose, "Completed");
+            if (isInBranch) {
+                const Guid inner = scene.Step(ControlRigBranchNodeKey);
+                scene.SetNumber(inner, "Condition", 1.0);
+                scene.From(inner, "True");
+            }
+
+            const Guid echo = scene.Step("Test.Echo");
+            scene.SetNumber(echo, "Value", 10.0);
+            // 안쪽 반복의 번호도 바깥 차례가 건너뛰면 남지 않는다.
+            const Guid nested = scene.Step(ControlRigForLoopNodeKey);
+            scene.SetNumber(nested, "Count", 4.0);
+            scene.From(nested, "Body");
+            scene.Log(nested, "Index");
+            scene.From(loop, "Completed");
+            scene.Log(echo, "Result");
+            scene.Log(nested, "Index");
+            scene.Log(nested, "Ratio");
+            scene.Log(loop, "Index");
+            // echo는 돌지 않았을 수 있다고 경고한다.
+            REQUIRE(scene.Start(1));
+            CHECK(scene.Logs(0.0, 1.0, 2.0, 3.0, 0.0, 0.0, 0.0, 1.0));
+        }
+    }
+}
+
 // 끼워 넣은 기본값이 점프와 반복의 목적지를 밀어낸다.
 TEST(ControlRigCompile_InsertedDefaultsKeepTheJumps) {
     ToolsEnv env;

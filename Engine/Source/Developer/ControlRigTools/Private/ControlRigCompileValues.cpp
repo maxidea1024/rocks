@@ -568,23 +568,26 @@ Result<RigOperand> ControlRigCompilation::ReadExecuted(uint32 node,
 
 Result<void> ControlRigCompilation::ResetOutput(const Connection& connection,
                                                 RigOperand place) noexcept {
-    // 닫힌 블록 가운데 가장 바깥 것을 고르는 명령의 바로 앞이면, 읽는 곳이 돌 때마다 한 번씩
-    // 되돌린다. 반복 안에서도 차례마다 되돌려, 마지막 차례에 돌지 않은 값은 기본값이다. 그래야 반복
-    // 안에 읽는 노드가 있는지에 따라 밖에서 읽는 값이 달라지지 않는다.
-    uint32 block = nodes_[connection.source].block;
-    for (bool isOutermost = false; !isOutermost; block = blocks_[block].parent) {
-        const Block& parent = blocks_[blocks_[block].parent];
-        isOutermost = parent.isOpen;
-        if (!isOutermost && !parent.isLoopBody) {
-            continue;
+    // 읽는 곳이 돌 때마다 한 번씩 되돌린다: 닫힌 블록 가운데 가장 바깥 것을 고르는 명령의 바로
+    // 앞이다. 사이에 있는 반복의 몸통은 첫 명령 앞에서 차례마다 되돌린다. 더 뒤에 두면 앞에서 나간
+    // Continue나 Break가 되돌리는 것까지 건너뛰어, 마지막 차례에 돌지 않은 값이 앞 차례의 것으로
+    // 보인다.
+    const uint32 first = nodes_[connection.source].block;
+    for (uint32 block = first;; block = blocks_[block].parent) {
+        const Block& closed = blocks_[block];
+        // 반복의 번호와 원소는 자기 몸통의 차례마다 LoopBegin이 새로 쓴다.
+        const bool isOwnBody = block == first && IsLoop(connection.source);
+        if (closed.isLoopBody && !isOwnBody) {
+            // 몸통의 첫 명령은 LoopBegin의 다음이다.
+            if (auto added = InsertReset(connection, place, closed.start + 1); !added) {
+                return added;
+            }
         }
 
-        if (auto added = InsertReset(connection, place, blocks_[block].start); !added) {
-            return added;
+        if (blocks_[closed.parent].isOpen) {
+            return InsertReset(connection, place, closed.start);
         }
     }
-
-    return Result<void>::Success();
 }
 
 Result<void> ControlRigCompilation::InsertReset(const Connection& connection, RigOperand place,

@@ -51,6 +51,25 @@ uint32 NodeCount(uint32 seed) noexcept {
     return seed % 4 == 0 ? 220 : 8 + seed % 60;
 }
 
+// 실행 줄 하나와 수 하나가 드나드는 접힌 그래프다.
+nodegraph::Graph MakeInnerGraph(ToolsEnv& env) noexcept {
+    const auto boundary = [&](StringView key, StringView type, nodegraph::PinKind kind) noexcept {
+        nodegraph::GraphBoundaryPin pin;
+        pin.key = env.N(key);
+        pin.type = env.N(type);
+        pin.kind = kind;
+        return pin;
+    };
+    nodegraph::Graph inner(env.allocator);
+    inner.id = InnerGraphId;
+    inner.role = nodegraph::GraphRole::Collapsed;
+    CHECK(inner.inputs.TryPushBack(boundary("Run", "Execution", nodegraph::PinKind::Flow)));
+    CHECK(inner.inputs.TryPushBack(boundary("Amount", "Float", nodegraph::PinKind::Data)));
+    CHECK(inner.outputs.TryPushBack(boundary("Done", "Execution", nodegraph::PinKind::Flow)));
+    CHECK(inner.outputs.TryPushBack(boundary("Sum", "Float", nodegraph::PinKind::Data)));
+    return inner;
+}
+
 } // namespace
 
 // 컴파일한 것이 규칙과 같은 값을 적고, 값을 계산하는 횟수도 같다.
@@ -170,21 +189,7 @@ TEST(ControlRigCompile_CollapsedGraphs) {
     for (const bool isBroken : {false, true}) {
         CompileScene scene(env);
         const Array<uint8> none(env.allocator);
-        nodegraph::Graph inner(env.allocator);
-        inner.id = InnerGraphId;
-        inner.role = nodegraph::GraphRole::Collapsed;
-        const auto boundary = [&](StringView key, StringView type,
-                                  nodegraph::PinKind kind) noexcept {
-            nodegraph::GraphBoundaryPin pin;
-            pin.key = env.N(key);
-            pin.type = env.N(type);
-            pin.kind = kind;
-            return pin;
-        };
-        CHECK(inner.inputs.TryPushBack(boundary("Run", "Execution", nodegraph::PinKind::Flow)));
-        CHECK(inner.inputs.TryPushBack(boundary("Amount", "Float", nodegraph::PinKind::Data)));
-        CHECK(inner.outputs.TryPushBack(boundary("Done", "Execution", nodegraph::PinKind::Flow)));
-        CHECK(inner.outputs.TryPushBack(boundary("Sum", "Float", nodegraph::PinKind::Data)));
+        nodegraph::Graph inner = MakeInnerGraph(env);
         const Guid entry = scene.AddTo(inner, nodegraph::GraphInputNodeTypeName, none);
         const Guid exit = scene.AddTo(inner, nodegraph::GraphOutputNodeTypeName, none);
         const Guid echo = scene.AddTo(inner, "Test.Echo", none);
@@ -221,6 +226,70 @@ TEST(ControlRigCompile_CollapsedGraphs) {
         CHECK(scene.map.nodes[1] == (ControlRigSourceNode{InnerGraphId, echo}));
         CHECK(scene.map.nodes[2] == (ControlRigSourceNode{InnerGraphId, add}));
         CHECK(scene.map.nodes[3] == (ControlRigSourceNode{MainGraphId, log}));
+    }
+}
+
+// 접은 노드에 적은 값은 안의 핀에 바로 닿으면 쓰이고, 성분이나 재경유로 가면 말없이 사라지지 않고
+// 오류다.
+TEST(ControlRigCompile_ValuesOfCollapsedNodes) {
+    enum class Route : uint8 {
+        Pin,
+        Component,
+        Reroute
+    };
+
+    ToolsEnv env;
+    REQUIRE(env.ready);
+    for (const Route route : {Route::Pin, Route::Component, Route::Reroute}) {
+        for (const bool isWritten : {true, false}) {
+            CompileScene scene(env);
+            const Array<uint8> none(env.allocator);
+            nodegraph::Graph inner = MakeInnerGraph(env);
+            const Guid entry = scene.AddTo(inner, nodegraph::GraphInputNodeTypeName, none);
+            const Guid exit = scene.AddTo(inner, nodegraph::GraphOutputNodeTypeName, none);
+            const bool isPlace = route == Route::Component;
+            const Guid step = scene.AddTo(inner, isPlace ? "Test.Place" : "Test.Echo", none);
+            const StringView target = isPlace ? "Place.X" : "Value";
+            scene.ConnectIn(inner, entry, "Run", step, "Execute");
+            scene.ConnectIn(inner, step, "Then", exit, "Done");
+            if (route == Route::Reroute) {
+                const Guid reroute = scene.AddTo(inner, nodegraph::RerouteNodeTypeName, none);
+                scene.ConnectIn(inner, entry, "Amount", reroute, "In");
+                scene.ConnectIn(inner, reroute, "Out", step, target);
+            } else {
+                scene.ConnectIn(inner, entry, "Amount", step, target);
+            }
+
+            if (!isPlace) {
+                scene.ConnectIn(inner, step, "Result", exit, "Sum");
+            }
+
+            const Guid owner = scene.Add(nodegraph::CollapsedNodeTypeName, none);
+            inner.ownerNode = owner;
+            CHECK(scene.document.graphs.TryPushBack(::rocks::Move(inner)));
+            scene.Connect(scene.lineNode, "Then", owner, "Run");
+            if (isWritten) {
+                scene.SetNumber(owner, "Amount", 5.0);
+            }
+
+            scene.From(owner, "Done");
+            const Guid log = scene.LogNode();
+            if (!isPlace) {
+                scene.Connect(owner, "Sum", log, "Value");
+            }
+
+            if (isWritten && route != Route::Pin) {
+                CHECK(scene.FailsWith(Code::CollapsedInvalid, step, target));
+                CHECK(scene.diagnostics.items[0].graph == InnerGraphId);
+                continue;
+            }
+
+            REQUIRE(scene.Compile() == ErrorCode::None);
+            if (!isPlace) {
+                REQUIRE(scene.Start());
+                CHECK(scene.Logs(isWritten ? 5.0 : 0.0));
+            }
+        }
     }
 }
 

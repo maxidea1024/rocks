@@ -27,8 +27,10 @@ public:
         : view_(view), graph_(graph), pending_(pending), edges_(scratch), visited_(scratch) {
     }
 
-    // 입력 핀 to에 값을 주는 핀이다. 이어진 것이 없거나 재경유에서 끊기면 비어 있다.
-    Optional<nodegraph::PinRef> SourceOf(nodegraph::PinRef to) const noexcept;
+    // 입력 핀 to에 값을 주는 핀이다. 이어진 것이 없거나 재경유에서 끊기면 비어 있다. last가 있으면
+    // 따라가다 멈춘 핀을 적는다. 끊긴 재경유거나 to다.
+    Optional<nodegraph::PinRef> SourceOf(nodegraph::PinRef to,
+                                         nodegraph::PinRef* last = nullptr) const noexcept;
 
     // 출력 핀 from의 값을 받는 핀들을 out에 더한다. forked는 하나보다 많은 곳으로 나가는 핀이
     // 있으면 참이 된다. 오류: 할당 실패.

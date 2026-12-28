@@ -1,5 +1,8 @@
 #include <ControlRigTools/Tests/ControlRigCompileTestScene.h>
 
+#include <ControlRig/RigArray.h>
+#include <ControlRig/RigProgramLimits.h>
+#include <Core/Text/StringBuilder.h>
 #include <NodeGraph/GraphDocument.h>
 
 using namespace rocks;
@@ -429,6 +432,32 @@ TEST(ControlRigCompileDiagnostic_Nesting) {
     CHECK(scene.Compile() == ErrorCode::InvalidArgument);
     REQUIRE(scene.diagnostics.items.Size() == 1);
     CHECK(scene.diagnostics.items[0].code == static_cast<uint32>(Code::ProgramTooLarge));
+}
+
+// 같은 기본값을 가진 큰 배열 여럿은 상수 하나로 합쳐진다. 그래도 인스턴스는 변수마다 갖는다.
+TEST(ControlRigCompileDiagnostic_VariableValues) {
+    ToolsEnv env;
+    REQUIRE(env.ready);
+    Array<double> numbers(env.allocator);
+    REQUIRE(numbers.TryResize(static_cast<usize>(RigArray::MaxCount)));
+    const uint32 fitting = RigProgramLimits::Numbers / RigArray::MaxCount;
+    for (const uint32 count : {fitting, fitting + 1}) {
+        CompileScene scene(env);
+        for (uint32 index = 0; index < count; ++index) {
+            StringBuilder<> name(env.allocator);
+            REQUIRE(name.TryAppendFormat("weights{}", index));
+            scene.AddVariable(name.View(), RigValueType::Float, true, numbers.View());
+        }
+
+        if (count == fitting) {
+            CHECK(scene.Compile() == ErrorCode::None);
+            continue;
+        }
+
+        CHECK(scene.Compile() == ErrorCode::InvalidArgument);
+        REQUIRE(scene.diagnostics.items.Size() == 1);
+        CHECK(scene.diagnostics.items[0].code == static_cast<uint32>(Code::ProgramTooLarge));
+    }
 }
 
 TEST(ControlRigCompileDiagnostic_UnknownElements) {

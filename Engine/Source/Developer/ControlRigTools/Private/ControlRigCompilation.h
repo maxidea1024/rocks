@@ -146,6 +146,9 @@ private:
     Result<void> Reach(uint32 node) noexcept;
     Result<void> Open(uint32 node) noexcept;
     Result<void> CheckSettings(uint32 node) noexcept;
+    // 접은 노드에 적은 값이 핀의 성분으로 온 것을 알린다. 성분에는 값을 적을 수 없다.
+    Result<void> CheckComponentValues(uint32 node) noexcept;
+    Result<void> ReportLostValue(uint32 node, Name pin) noexcept;
     Result<void> LinkInputs(uint32 node) noexcept;
     Result<void> LinkInput(uint32 node, const nodegraph::GraphEdge& edge) noexcept;
     Result<void> LinkOutputs(uint32 node) noexcept;
@@ -345,6 +348,8 @@ private:
     HashMap<Name, uint32> nameIndices_;
     Array<RigProgramWork> works_;
     Array<RigProgramVariable> variables_;
+    // 변수들의 처음 값이 쓰는 수의 합이다.
+    uint64 variableNumbers_ = 0;
     Array<RigProgramNode> programNodes_;
     Array<uint32> programNodeSources_;
     Array<RigProgramCopy> copies_;

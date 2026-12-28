@@ -18,9 +18,14 @@ bool ControlRigGraphLinks::IsReroute(Guid node) const noexcept {
     return found != nullptr && view_.Registry().IsReroute(found->type);
 }
 
-Optional<nodegraph::PinRef> ControlRigGraphLinks::SourceOf(nodegraph::PinRef to) const noexcept {
+Optional<nodegraph::PinRef> ControlRigGraphLinks::SourceOf(nodegraph::PinRef to,
+                                                           nodegraph::PinRef* last) const noexcept {
     // 재경유의 순환은 문서의 불변식이 막는다. 노드의 수로 한 번 더 막는다.
     for (usize step = 0; step <= graph_.nodes.Size(); ++step) {
+        if (last != nullptr) {
+            *last = to;
+        }
+
         Optional<nodegraph::PinRef> from;
         if (pending_.HasValue() && IsSamePin(pending_->to, to)) {
             from = pending_->from;

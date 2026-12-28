@@ -136,7 +136,11 @@ Result<void> ControlRigCompilation::CheckVariables() noexcept {
         }
     }
 
-    return Result<void>::Success();
+    // 게임이 로드할 때 거절하는 크기다.
+    return variableNumbers_ > RigProgramLimits::Numbers
+               ? Report(Code::ProgramTooLarge, None, Name(),
+                        "The default values of the variables are too large")
+               : Result<void>::Success();
 }
 
 Result<nodegraph::PinTypeId>
@@ -229,6 +233,9 @@ Result<void> ControlRigCompilation::AddVariable(const ControlRigVariable& source
         }
 
         variable.initial = constant.Value().Index();
+        // 같은 기본값은 상수 하나로 합쳐지지만 인스턴스는 변수마다 사본을 갖는다.
+        variableNumbers_ += static_cast<uint64>(constants_[variable.initial].count) *
+                            RigValueLayoutOf(variable.type).numberCount;
     }
 
     if (auto pushed = variableTypes_.TryPushBack(nodegraph::PinTypeId(type.Value())); !pushed) {

@@ -278,19 +278,58 @@ private:
         Attach(nodes_[node].id, pin, line);
     }
 
+    // 어떤 차례에만 반복에서 나가는 분기다. 뒤의 노드가 앞 차례에만 돈다.
+    int32 LeavingBranch() noexcept {
+        const int32 index = LoopIndex();
+        const int32 condition = AddModel(Kind::Less, "Test.Less");
+        const bool isLater = Chance(70);
+        Fill(condition, isLater ? 0 : 1, isLater ? "A" : "B", NoNode, isLater ? 0.0 : 1.0);
+        Fill(condition, isLater ? 1 : 0, isLater ? "B" : "A", index, Number());
+        const int32 node = AddModel(Kind::Branch, ControlRigBranchNodeKey);
+        FillCondition(node, condition);
+        const int32 leave = Chance(50) ? AddModel(Kind::Break, ControlRigBreakNodeKey)
+                                       : AddModel(Kind::Continue, ControlRigContinueNodeKey);
+        nodes_[node].sides[0] = leave;
+        Attach(nodes_[node].id, "True", leave);
+        return node;
+    }
+
+    int32 LogValue(int32 source) noexcept {
+        const int32 node = AddModel(Kind::Log, "Test.Append");
+        scene.Connect(scene.Get("log", RigValueType::Float, true), "Value", nodes_[node].id,
+                      "Values");
+        Fill(node, 0, "Value", source, Number());
+        return node;
+    }
+
+    // 끝난 반복의 몸통에 있는 실행 노드다. 없으면 NoNode다.
+    int32 LoopResult() noexcept {
+        for (int32 index = lastLoopEnd_ - 1; index >= lastLoopFirst_; --index) {
+            if (nodes_[index].kind == Kind::Echo && Chance(60)) {
+                return index;
+            }
+        }
+
+        return NoNode;
+    }
+
     int32 Statement(uint32 depth, bool isInLoop) noexcept {
+        if (Chance(35)) {
+            if (const int32 result = LoopResult(); result != NoNode) {
+                return LogValue(result);
+            }
+        }
+
+        if (isInLoop && Chance(25)) {
+            return LeavingBranch();
+        }
+
         const uint32 choice = random_.NextUInt32Below(depth < 3 ? 13 : 7);
         switch (choice) {
         case 0:
         case 1:
-        case 2: {
-            const int32 source = Value(0);
-            const int32 node = AddModel(Kind::Log, "Test.Append");
-            scene.Connect(scene.Get("log", RigValueType::Float, true), "Value", nodes_[node].id,
-                          "Values");
-            Fill(node, 0, "Value", source, Number());
-            return node;
-        }
+        case 2:
+            return LogValue(Value(0));
         case 3:
         case 4: {
             const int32 source = Value(0);
@@ -336,8 +375,12 @@ private:
         case 11: {
             const int32 count = LoopIndex();
             const int32 node = AddModel(Kind::Loop, ControlRigForLoopNodeKey);
-            Fill(node, 0, "Count", count, Number());
+            // 두 번은 돌아야 앞 차례의 값이 남는 것을 볼 수 있다.
+            Fill(node, 0, "Count", count,
+                 Chance(70) ? static_cast<double>(2 + random_.NextUInt32Below(3)) : Number());
             AddSide(node, 0, "Body", depth, true);
+            lastLoopFirst_ = node + 1;
+            lastLoopEnd_ = static_cast<int32>(nodes_.Size());
             return node;
         }
         default: {
@@ -487,6 +530,9 @@ private:
         return Signal::None;
     }
 
+    // 마지막으로 끝난 반복의 몸통이다.
+    int32 lastLoopFirst_ = 0;
+    int32 lastLoopEnd_ = 0;
     uint32 maxNodes_ = 0;
     RandomStream random_;
     Array<Model> nodes_;
