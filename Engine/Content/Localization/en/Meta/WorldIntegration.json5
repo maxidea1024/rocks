@@ -1523,10 +1523,6 @@
     "fddf34af-0e25-f4bc-02dd-f375bc26e1f5": {
       "source": "Time",
       "context": "rocks::SkeletalMeshClipEvent::time DisplayName"
-    },
-    "ff06dffb-9a75-4dc0-7d88-7b057cc48475": {
-      "source": "Ray Tracing",
-      "context": "Category Ray Tracing"
     }
   }
 }
