@@ -246,7 +246,8 @@ TEST(UnbuiltLighting_FindsTheObjectTexelMark) {
     before.key = first;
     ignis::LightmapTexelMarkObject after = lod1;
     after.key = last;
-    for (const ignis::LightmapTexelMarkObject& object : {before, lod0, lod1, after}) {
+    const ignis::LightmapTexelMarkObject objects[] = {before, lod0, lod1, after};
+    for (const ignis::LightmapTexelMarkObject& object : objects) {
         REQUIRE(marks.objects.TryPushBack(object));
     }
 
