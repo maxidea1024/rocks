@@ -241,7 +241,7 @@ TEST(UiRender_LaneRendererFollowsProjectShaders) {
 // 머티리얼 값 읽기(41.11절 12항): 기다리지 않고 요청과 받기로 나뉜다. 그 머티리얼로 그리지 못하면
 // 다른 색을 주지 않고 실패한다.
 TEST(UiRender_LaneRendererReadsMaterialValues) {
-    // 기록 장치의 readback은 16 byte라 2x1 RGBA16F와 크기가 같다. 0x3C3C는 1 + 60/1024다.
+    // 0x3C3C는 1 + 60/1024다.
     constexpr uint8 HalfByte = 0x3C;
     constexpr float HalfValue = 1.05859375f;
     testing::LaneBench bench;
@@ -308,12 +308,15 @@ TEST(UiRender_LaneRendererReadsMaterialValues) {
         CHECK(bench.laneRenderer.MaterialDiagnostics().pipelines == 2);
         renderer.ReleaseTexture(target.Value());
 
-        // 크기가 다른 결과는 값으로 읽지 않는다.
-        auto larger = renderer.RequestMaterialValues(material.Value(), 4, 4);
-        REQUIRE(larger);
+        // GPU에서 읽지 못한 요청은 기다리지 않고 실패로 끝난다.
+        bench.device.SetReadbackWaitError(ErrorCode::OutOfMemory);
+        auto failed = renderer.RequestMaterialValues(material.Value(), 4, 4);
+        REQUIRE(failed);
         REQUIRE(bench.Settle());
-        CHECK(renderer.TakeMaterialValues(larger.Value(), values).Error() ==
+        bench.device.SetReadbackWaitError(ErrorCode::None);
+        CHECK(renderer.TakeMaterialValues(failed.Value(), values).Error() ==
               ErrorCode::DependencyFailed);
+        CHECK(renderer.TakeMaterialValues(failed.Value(), values).Error() == ErrorCode::NotFound);
 
         // 거둔 요청은 모르는 번호가 되고, 결과는 다음 호출이 버린다.
         auto cancelled = renderer.RequestMaterialValues(material.Value(), 2, 1);

@@ -165,3 +165,4 @@
 - 개정 108(2026-12-27): 텍스처 사이 사각형 복사 `CommandContext::CopyTextureRegion`(4.4절, 규칙은 `CheckTextureCopyRegion`). 같은 형식과 sRGB 짝, 그리고 정수 texel 하나 → 압축 블록 하나(`DeviceFeatures::textureRegionCopyReinterpret`). 렌더 그래프 도우미 `AddCopyTextureRegionPass`. 렌더 그래프의 복사·compute pass가 앞 raster pass의 attachment를 쓰는지 볼 때 mip·slice가 달라도 같은 텍스처면 새 기록을 연다: 장치가 attachment인 텍스처를 통째로 거절하기 때문이다.
 - 개정 109(2026-12-27): 복사로만 채우는 텍스처 용도 `TextureUsage::CopyDestination`과 `TakesInitialPixels`(4.4절 텍스처 GX2 나머지). 초기 픽셀이 없고 블록 압축 형식도 된다. 가상 텍스처 풀이 쓴다.
 - 개정 110(2026-12-28): 9.14절 공유 slot 표의 상한 `MaxSharedConstantSlots`를 16에서 24로 올렸다. 가상 텍스처 페이지 pass의 상수 `RuntimeVirtualTexturePass`가 렌더러의 열일곱째 slot이다.
+- 개정 111(2026-12-28): `RenderLane::HasReadback`. 실패한 readback은 자리를 남기지 않으므로(개정 105) 통지를 읽지 않는 쪽은 결과를 기다리는 중인지 실패했는지 가릴 수 없었다. UI 머티리얼 값 읽기(`LaneUiRenderer::TakeMaterialValues`)가 끝없이 `NotReady`를 돌려주던 것을 `DependencyFailed`로 고쳤다.

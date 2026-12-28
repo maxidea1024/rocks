@@ -1253,6 +1253,17 @@ Result<RenderBlob> RenderLane::TakeReadback(uint64 readback) noexcept {
     return Result<RenderBlob>::Failure(ErrorCode::NotFound);
 }
 
+bool RenderLane::HasReadback(uint64 readback) const noexcept {
+    platform::LockGuard lock(readbackGate_);
+    for (const ReadbackEntry& entry : readbacks_) {
+        if (entry.id == readback) {
+            return !entry.cancelled;
+        }
+    }
+
+    return false;
+}
+
 Result<LaneMarker> RenderLane::PostMarker() noexcept {
     uint64 sequence = 0;
     {
