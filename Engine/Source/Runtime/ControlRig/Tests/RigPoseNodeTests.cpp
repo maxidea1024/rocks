@@ -252,6 +252,10 @@ TEST(RigPoseNodes_SetChoosesItems) {
     CHECK(IsFailure(scene.Run(), RigNodeError::MissingElement, RigElementKey()));
     CHECK(NearTransform(scene.Global(scene.root), At(1.0, 0.0, 0.0)));
     CHECK(!NearTransform(scene.Global(scene.wheel), At(9.0, 0.0, 0.0)));
+    // pose가 비어도 없는 요소를 알린다.
+    scene.Give(SetPose);
+    CHECK(IsFailure(scene.Run(), RigNodeError::MissingElement, RigElementKey()));
+    scene.Give(SetPose, scene.Item(scene.wheel, At(9.0, 0.0, 0.0)));
 
     scene.Input(SetAll).Get<bool>() = true;
     scene.Input(SetKind).Get<int32>() = static_cast<int32>(RigElementFilter::Control);
@@ -321,6 +325,57 @@ TEST(RigPoseNodes_SetReportsBadItems) {
     CHECK(scene.Run().failureCount == 0 &&
           NearTransform(scene.Global(scene.root), At(4.0, 0.0, 0.0)) &&
           scene.hierarchy.CurveValue(scene.smile) == 2.0);
+    // 뒤의 것이 틀렸으면 그것만 건너뛴다.
+    scene.Give(SetPose, scene.Item(scene.root, At(5.0, 0.0, 0.0)),
+               scene.Item(scene.root, At(NotNumber, 0.0, 0.0)));
+    CHECK(IsFailure(scene.Run(), RigNodeError::NotFinite, scene.hierarchy.Key(scene.root)) &&
+          NearTransform(scene.Global(scene.root), At(5.0, 0.0, 0.0)));
+}
+
+// 채널은 부모가 어디에 있든 담은 값이 돌아온다. 고른 공간과 상관없다.
+TEST(RigPoseNodes_ChannelsKeepTheirValue) {
+    for (const int32 space : {GlobalSpace, LocalSpace}) {
+        PoseScene get("Rig.GetPose");
+        PoseScene set("Rig.SetPose");
+        RigControlSettings settings;
+        settings.type = RigControlType::Float;
+        settings.role = RigControlRole::Channel;
+        uint32 open = NoElement;
+        for (PoseScene* const scene : {&get, &set}) {
+            auto added = scene->builder.AddControl(scene->Text("open"), scene->wheel, settings);
+            REQUIRE(added);
+            open = added.Value();
+            CHECK(scene->hierarchy.SetControlValue(open, RigControlValue::FromFloat(5.0)));
+        }
+
+        get.Turn(get.wheel, 90.0);
+        CHECK(get.Run().failureCount == 0);
+        const auto give = [&]() noexcept {
+            CHECK(set.Input(SetPose).Resize(static_cast<uint32>(get.Pose().Size())));
+            const Span<RigPoseItem> items = set.Input(SetPose).Values<RigPoseItem>();
+            for (usize index = 0; index < items.Size(); ++index) {
+                items[index] = get.Pose()[index];
+                RigElementKey& key = items[index].element.key;
+                key = set.hierarchy.Key(get.hierarchy.Find(key));
+            }
+        };
+        const auto value = [&]() noexcept { return set.hierarchy.ControlValue(open).AsFloat(); };
+        give();
+        set.Input(SetSpace).Get<int32>() = space;
+        set.Input(SetWeight).Get<double>() = 0.5;
+        // 부모가 도는 도중에도 5다.
+        CHECK(set.Run().failureCount == 0 && math::Abs(value() - 5.0) < 1.0e-12);
+        CHECK(math::Abs(set.Yaw(set.wheel) - 45.0) < 1.0e-6);
+
+        // 채널만 고르면 부모가 움직였어도 담은 값이다.
+        CHECK(set.hierarchy.SetTransform(set.wheel, At(100.0, 0.0, 0.0), RigSpace::Local) &&
+              set.hierarchy.SetControlValue(open, RigControlValue::FromFloat(1.0)));
+        set.Input(SetAll).Get<bool>() = false;
+        set.AimAll(SetItems, open);
+        CHECK(set.Run().failureCount == 0 && math::Abs(value() - 3.0) < 1.0e-12);
+        set.Input(SetWeight).Get<double>() = 1.0;
+        CHECK(set.Run().failureCount == 0 && value() == 5.0);
+    }
 }
 
 // 자리가 그대로여도 각도는 돌아온다.
@@ -394,6 +449,10 @@ TEST(RigPoseNodes_FindTakesTheLast) {
     scene.Aim(1, scene.wheel);
     CHECK(scene.Run().failureCount == 0 && scene.Output(1).Get<int32>() == -1 &&
           scene.Output(0).Get<RigPoseItem>().element.key.name.IsNone());
+    // 빈 이름은 없는 요소다. 빈 항목이 있어도 찾지 못한다.
+    scene.Give(0, scene.Item(scene.root), RigPoseItem());
+    scene.Input(1).Get<RigElementRef>() = RigElementRef();
+    CHECK(scene.Run().failureCount == 0 && !scene.Output(2).Get<bool>());
 }
 
 TEST(RigPoseNodes_BlendMixesTheItemsOfA) {

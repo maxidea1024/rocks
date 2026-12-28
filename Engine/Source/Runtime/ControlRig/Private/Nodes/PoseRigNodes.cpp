@@ -198,16 +198,28 @@ void WriteCurve(RigExecutionContext& context, uint32 curve, const RigPoseItem& i
     }
 }
 
+// Set Pose가 쓰는 두 공간이다. 채널은 자리가 아니라 값이므로 고른 공간이 무엇이든 local로 쓴다.
+// global로 섞거나 되구하면 부모가 돈 만큼 값이 달라진다.
+struct PoseWriters {
+    const RigElementWriter& For(const RigHierarchy& hierarchy, uint32 element) const noexcept {
+        return hierarchy.IsChannel(element) ? channels : others;
+    }
+
+    RigElementWriter others;
+    RigElementWriter channels;
+    RigSpace space = RigSpace::Global;
+};
+
 // 자세 하나가 쓸 목표를 정한다. 거짓이면 쓸 수 없는 값이고 NotFinite를 알렸다.
-bool PrepareWrite(RigExecutionContext& context, const RigElementWriter& writer,
-                  const RigPoseItem& item, RigSpace space, double weight,
-                  RigTransformWrite& write) noexcept {
+bool PrepareWrite(RigExecutionContext& context, const PoseWriters& writers, const RigPoseItem& item,
+                  double weight, RigTransformWrite& write) noexcept {
     const RigHierarchy& hierarchy = context.Hierarchy();
     if (!HasRigTransform(hierarchy.Kind(write.element))) {
         return true;
     }
 
-    write.target = space == RigSpace::Local ? item.local : item.global;
+    const bool usesLocal = writers.space == RigSpace::Local || hierarchy.IsChannel(write.element);
+    write.target = usesLocal ? item.local : item.global;
     write.angles = item.angles;
     if (!NormalizeTarget(context, write.element, write.target)) {
         return false;
@@ -219,7 +231,8 @@ bool PrepareWrite(RigExecutionContext& context, const RigElementWriter& writer,
     }
 
     if (weight < 1.0) {
-        write.target = BlendTransforms(writer.Read(write.element), write.target, weight);
+        write.target = BlendTransforms(writers.For(hierarchy, write.element).Read(write.element),
+                                       write.target, weight);
         write.angles = BlendAngles(
             ReadControlAngles(hierarchy, write.element, RigPoseKind::Current), item.angles, weight);
     }
@@ -244,7 +257,7 @@ void ExecuteSet(RigExecutionContext& context, const void*, Inputs inputs, Output
     Span<RigTransformWrite> memory;
     // 요소마다 Items에 있는지다. All Items면 비어 있다.
     Span<bool> isWanted;
-    if (count == 0 || !context.Spend(count + items.Size() + markCount) ||
+    if ((count == 0 && items.IsEmpty()) || !context.Spend(count + items.Size() + markCount) ||
         !SpendItems(context, Type::PoseItem, count) ||
         !SplitScratch(context, count, markCount, memory, isWanted)) {
         return;
@@ -263,7 +276,10 @@ void ExecuteSet(RigExecutionContext& context, const void*, Inputs inputs, Output
 
     const RigElementFilter filter = ReadFilter(inputs[3]);
     const RigSpace space = ReadSpace(inputs[4]);
-    const RigElementWriter writer(context, space, RigPoseKind::Current, ReadChildMotion(inputs[6]));
+    const RigChildMotion children = ReadChildMotion(inputs[6]);
+    const PoseWriters writers{
+        RigElementWriter(context, space, RigPoseKind::Current, children),
+        RigElementWriter(context, RigSpace::Local, RigPoseKind::Current, children), space};
     uint32 used = 0;
     for (uint32 index = 0; index < count; ++index) {
         const RigPoseItem& item = pose[index];
@@ -277,7 +293,7 @@ void ExecuteSet(RigExecutionContext& context, const void*, Inputs inputs, Output
             isAll ? context.FindElement(item.element) : context.TryFindElement(item.element);
         write.item = index;
         if (write.element != NoElement && (isAll || isWanted[write.element]) &&
-            PrepareWrite(context, writer, item, space, weight, write)) {
+            PrepareWrite(context, writers, item, weight, write)) {
             memory[used++] = write;
         }
     }
@@ -286,7 +302,8 @@ void ExecuteSet(RigExecutionContext& context, const void*, Inputs inputs, Output
     SortWrites(hierarchy, RigPoseKind::Current, writes);
     for (const RigTransformWrite& write : writes) {
         if (HasRigTransform(hierarchy.Kind(write.element))) {
-            writer.WriteCurrent(write.element, write.target, write.angles);
+            writers.For(hierarchy, write.element)
+                .WriteCurrent(write.element, write.target, write.angles);
         } else {
             WriteCurve(context, write.element, pose[write.item], weight);
         }
@@ -329,8 +346,8 @@ void EvaluateFind(RigNodeContext& context, const void*, Inputs inputs, Outputs o
     const Span<const RigPoseItem> pose = inputs[0].Values<RigPoseItem>();
     const RigElementRef& wanted = inputs[1].Get<RigElementRef>();
     outputs[1].Get<int32>() = -1;
-    // 같은 요소가 여럿이면 뒤의 것이 이긴다.
-    usize left = pose.Size();
+    // 같은 요소가 여럿이면 뒤의 것이 이긴다. 빈 이름은 없는 요소이므로 빈 항목과도 맞지 않는다.
+    usize left = wanted.key.name.IsNone() ? 0 : pose.Size();
     while (left != 0 && !(pose[left - 1].element == wanted)) {
         --left;
     }

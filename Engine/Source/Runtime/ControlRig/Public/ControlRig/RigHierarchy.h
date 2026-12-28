@@ -202,6 +202,9 @@ public:
         return ControlOf(element).settings;
     }
 
+    // 자리가 없고 값만 있는 컨트롤인지다(RigControlRole::Channel). 컨트롤이 아니면 거짓이다.
+    bool IsChannel(uint32 element) const noexcept;
+
     // 제한과 모양을 바꾼다. 지금 값과 Initial을 새 제한으로 자른다. 거짓이면 바꾸지 않았다: 종류,
     // 쓰임, 축, 회전 차례가 다르거나 값이 유한하지 않다.
     bool SetControlSettings(uint32 element, const RigControlSettings& settings) noexcept;
@@ -214,7 +217,8 @@ public:
 
     // SetTransform과 같고, 회전을 내는 각도 가운데 지금 각도가 아니라 angles에 가장 가까운 것을
     // 기억한다. 담아 둔 자세를 되돌릴 때 370°가 10°가 되지 않게 한다. 거짓이면 바꾸지 않았다:
-    // SetTransform이 거짓일 때와, angles가 유한하지 않을 때다.
+    // SetTransform이 거짓일 때와, angles가 유한하지 않을 때다. 지금과 같은 변환이어도 종류와
+    // 제한으로 자른다. 부모가 옮겨질 때 제자리에 남은 컨트롤은 그때 자기 축으로 돌아간다.
     bool SetControlTransform(uint32 element, const Transform3d& value, RigSpace space,
                              const Rotator<double>& angles, RigPoseKind pose = RigPoseKind::Current,
                              RigChildMotion children = RigChildMotion::Follow) noexcept;
@@ -284,7 +288,8 @@ public:
                                         bool isArray) noexcept;
 
     // 그 이름의 값을 source와 같은 배열로 한다. 없으면 만들고, 타입이 달라도 된다. 오류:
-    // InvalidArgument(빈 이름), OutOfMemory. 실패하면 앞의 값이 남는다.
+    // InvalidArgument(빈 이름), OutOfMemory. 실패하면 앞의 값이 남는다. source는 이 계층의
+    // 다른 메타데이터가 아니어야 한다. 새 자리를 만들 때 옮겨진다.
     Result<void> SetMetadataArray(uint32 element, Name name, const RigArray& source) noexcept;
 
     // 있던 것을 지웠으면 참이다.
@@ -419,7 +424,6 @@ private:
     bool SearchReaches(uint32 other, uint32 pose) const noexcept;
     uint32 FindLink(uint32 element, uint32 parent) const noexcept;
     uint32 LinkAt(uint32 element, uint32 index) const noexcept;
-    bool IsChannel(uint32 element) const noexcept;
     // 따르는 관계가 바뀌었다. ParentRank가 다시 센다.
     void MarkRanksStale() noexcept {
         areRanksValid_[0] = false;
