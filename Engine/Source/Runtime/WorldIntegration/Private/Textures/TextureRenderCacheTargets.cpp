@@ -482,6 +482,18 @@ Result<void> TextureRenderCache::UploadRenderTarget(const RenderTargetRef& textu
                                                     const graphics::TextureRegion2D& region,
                                                     uint64 sourceRowPitch,
                                                     Span<const uint8> pixels) noexcept {
+    auto blob = render::RenderBlob::TryCopy(allocator_, pixels);
+    if (!blob) {
+        return Result<void>::Failure(blob.Error());
+    }
+
+    return UploadRenderTarget(texture, mipLevel, region, sourceRowPitch, Move(blob.Value()));
+}
+
+Result<void> TextureRenderCache::UploadRenderTarget(const RenderTargetRef& texture, uint32 mipLevel,
+                                                    const graphics::TextureRegion2D& region,
+                                                    uint64 sourceRowPitch,
+                                                    render::RenderBlob&& pixels) noexcept {
     auto version = WritableVersion(texture);
     if (!version) {
         return Result<void>::Failure(version.Error());
@@ -499,13 +511,8 @@ Result<void> TextureRenderCache::UploadRenderTarget(const RenderTargetRef& textu
         return Result<void>::Failure(layout.Error());
     }
 
-    auto blob = render::RenderBlob::TryCopy(allocator_, pixels);
-    if (!blob) {
-        return Result<void>::Failure(blob.Error());
-    }
-
     return lane_.UpdateTextureRegion(version.Value()->info.handle, mipLevel, region, sourceRowPitch,
-                                     Move(blob.Value()));
+                                     Move(pixels));
 }
 
 Result<void> TextureRenderCache::ClearRenderTarget(const RenderTargetRef& texture,
@@ -564,6 +571,33 @@ Result<uint64> TextureRenderCache::ReadRenderTarget(const RenderTargetRef& textu
     }
 
     return reads_.Request(version.Value()->info.handle, desc.Value(), mipLevel, layer);
+}
+
+Result<uint64> TextureRenderCache::HoldRenderTargetRead(const RenderTargetRef& texture,
+                                                        uint32 layer, uint32 mipLevel) noexcept {
+    if (shutDown_) {
+        return Result<uint64>::Failure(ErrorCode::ShuttingDown);
+    }
+
+    auto version = WritableVersion(texture);
+    if (!version) {
+        return Result<uint64>::Failure(version.Error());
+    }
+
+    auto desc = MakeRenderTargetDeviceDesc(version.Value()->target, device_);
+    if (!desc) {
+        return Result<uint64>::Failure(desc.Error());
+    }
+
+    return reads_.RequestHeld(version.Value()->info.handle, desc.Value(), mipLevel, layer);
+}
+
+Result<void> TextureRenderCache::PostHeldRenderTargetRead(uint64 number) noexcept {
+    return reads_.PostHeld(number);
+}
+
+Result<void> TextureRenderCache::CheckRenderTargetRead(uint64 number) const noexcept {
+    return reads_.Check(number);
 }
 
 Result<RenderTargetRead> TextureRenderCache::TakeRenderTargetRead(uint64 number) noexcept {

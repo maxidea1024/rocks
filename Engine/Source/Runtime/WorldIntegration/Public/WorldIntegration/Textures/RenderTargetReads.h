@@ -53,6 +53,15 @@ public:
     // 없음 InvalidArgument, Shutdown 뒤 ShuttingDown, 할당 실패.
     Result<uint64> Request(render::RenderHandle texture, const graphics::TextureDesc& desc,
                            uint32 mipLevel, uint32 layer) noexcept;
+    // Request와 같지만 PostHeld를 부를 때까지 lane에 올리지 않는다. 앞선 쓰기가 끝난 뒤에 읽어야
+    // 하는 요청이다. 그 전에 texture를 놓으면 StaleHandle로 끝난다.
+    Result<uint64> RequestHeld(render::RenderHandle texture, const graphics::TextureDesc& desc,
+                               uint32 mipLevel, uint32 layer) noexcept;
+    // RequestHeld의 요청을 지금 lane에 올린다. 오류: 모르는 번호 NotFound, 올리지 못했거나 이미
+    // 실패한 요청은 그 오류.
+    Result<void> PostHeld(uint64 number) noexcept;
+    // 결과를 가져가지 않고 본다. 오류: 아직이면 NotReady, 그 밖은 Take와 같다.
+    Result<void> Check(uint64 number) const noexcept;
 
     // 쌓인 요청을 모두 lane에 올린다. 올리지 못한 것은 Take가 그 오류를 준다.
     void PostAll() noexcept;
@@ -83,6 +92,8 @@ public:
 
 private:
     enum class State : uint8 {
+        // PostHeld를 기다린다.
+        Held,
         Queued,
         Posted,
         Done,

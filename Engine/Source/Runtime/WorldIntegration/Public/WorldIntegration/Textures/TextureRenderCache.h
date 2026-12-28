@@ -186,6 +186,10 @@ public:
     Result<void> UploadRenderTarget(const RenderTargetRef& texture, uint32 mipLevel,
                                     const graphics::TextureRegion2D& region, uint64 sourceRowPitch,
                                     Span<const uint8> pixels) noexcept;
+    // 위와 같지만 픽셀을 복사하지 않고 넘겨받는다. 실패해도 pixels는 없어진다.
+    Result<void> UploadRenderTarget(const RenderTargetRef& texture, uint32 mipLevel,
+                                    const graphics::TextureRegion2D& region, uint64 sourceRowPitch,
+                                    render::RenderBlob&& pixels) noexcept;
     // WriteTarget의 텍스처를 모든 mip과 층까지 color로 지운다(UE ClearRenderTarget2D). 순서는
     // UploadRenderTarget과 같다. 오류: WriteTarget의 오류, 게시 실패.
     Result<void> ClearRenderTarget(const RenderTargetRef& texture,
@@ -217,6 +221,13 @@ public:
     //   else if (image.Error() != ErrorCode::NotReady) { /* 읽지 못했다 */ }
     Result<uint64> ReadRenderTarget(const RenderTargetRef& texture, uint32 layer = 0,
                                     uint32 mipLevel = 0) noexcept;
+    // ReadRenderTarget과 같지만 PostHeldRenderTargetRead를 부를 때까지 읽지 않는다. 그 전에 모양이
+    // 바뀌면 그 요청은 StaleHandle로 끝난다. 나머지는 RenderTargetReadQueue의 RequestHeld,
+    // PostHeld, Check와 같다.
+    Result<uint64> HoldRenderTargetRead(const RenderTargetRef& texture, uint32 layer,
+                                        uint32 mipLevel) noexcept;
+    Result<void> PostHeldRenderTargetRead(uint64 number) noexcept;
+    Result<void> CheckRenderTargetRead(uint64 number) const noexcept;
     // 결과를 가져간다(RenderTargetReadQueue::Take의 규칙 — 아직이면 NotReady).
     Result<RenderTargetRead> TakeRenderTargetRead(uint64 number) noexcept;
     // 가져가지 않을 읽기를 놓는다. 모르는 번호는 무시한다.

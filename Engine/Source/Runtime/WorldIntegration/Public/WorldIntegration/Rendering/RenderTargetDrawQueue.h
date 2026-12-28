@@ -8,6 +8,8 @@
 #include <Core/Math/Color.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
+#include <Graphics/DeviceTypes.h>
+#include <RenderBase/RenderNotices.h>
 #include <World/Materials/SceneMaterialRef.h>
 #include <World/Textures/RenderTargetRef.h>
 
@@ -24,6 +26,8 @@ using RenderTargetDrawDone = Function<void(Result<void>)>;
 // - NotReady(렌더러가 그리지 않았다)를 하나라도 받으면, 보낸 요청의 결과가 모두 올 때까지 아무것도
 //   보내지 않는다. 다 오면 가장 작은 번호부터 다시 보낸다.
 // - 통지를 잃은 요청은 다시 보내지 않는다. 그렸을 수 있다.
+// - 올리기와 읽기(IsTransfer)는 packet에 싣지 않는다. 맨 앞에 왔을 때 NextTransfer로 꺼내 lane에
+//   올리고, 그 뒤의 요청은 그다음에 보낸다(7.7절).
 //
 // 사용 예(RenderTargetDrawing):
 //   (void)queue.Add(Move(entry));                       // 부른 때
@@ -40,7 +44,22 @@ using RenderTargetDrawDone = Function<void(Result<void>)>;
 class ROCKS_WORLDINTEGRATION_API RenderTargetDrawQueue {
 public:
     // 끝나지 않은 요청 수의 상한이다.
-    static constexpr uint32 Capacity = 256;
+    static constexpr uint32 Capacity = 1024;
+    // packet 하나에 싣는 요청 수의 상한이다.
+    static constexpr uint32 PacketCapacity = 256;
+
+    enum class Kind : uint8 {
+        // material을 그린다.
+        Material,
+        // color로 지운다.
+        Clear,
+        // copySource를 대상에 옮긴다.
+        Copy,
+        // pixels를 대상에 올린다.
+        Upload,
+        // 대상을 읽는다. read가 요청의 번호다.
+        Read
+    };
 
     enum class State : uint8 {
         // 다음 packet을 기다린다.
@@ -57,8 +76,7 @@ public:
         // NextNumber의 값이다.
         uint64 number = 0;
         State state = State::Waiting;
-        // 참이면 material 대신 color로 지운다.
-        bool isClear = false;
+        Kind kind = Kind::Material;
         // 취소했다. done을 부르지 않는다.
         bool isCancelled = false;
         // 끝난 요청이 대상에 그렸거나, 그렸는지 알 수 없다(통지를 잃었다).
@@ -69,11 +87,23 @@ public:
         // 부른 때의 GPU 텍스처 번호다(RenderTargetWriteTarget::version). 대상을 아직 읽는
         // 중이었으면 0이고, 처음 준비된 때 정한다.
         uint64 targetVersion = 0;
+        // 속한 묶음의 번호다(묶음 밖이면 0).
+        uint64 group = 0;
         // 그릴 머티리얼이다. 런타임 머티리얼이면 부른 때의 값을 담은 사본이다.
         SceneMaterialRef material;
         // 부른 쪽이 준 머티리얼이다(로그용).
         SceneMaterialRef source;
         LinearColor color;
+        // Copy가 읽는 대상과 부른 때의 GPU 텍스처 번호다(targetVersion과 같은 뜻).
+        RenderTargetRef copySource;
+        uint64 copySourceVersion = 0;
+        // Upload의 값이다.
+        uint32 mipLevel = 0;
+        graphics::TextureRegion2D region;
+        uint64 rowPitch = 0;
+        render::RenderBlob pixels;
+        // Read의 번호다(TextureRenderCache::HoldRenderTargetRead).
+        uint64 read = 0;
         // 부른 때의 장면 시간이다(초).
         float time = 0.0f;
         float realTime = 0.0f;
@@ -96,8 +126,20 @@ public:
     // 때까지 남는다. 모르는 번호면 거짓이다.
     bool Cancel(uint64 number) noexcept;
 
-    // 지금 packet에 실어도 되는 요청이 있는가다.
+    // packet에 싣지 않는 종류인가다.
+    static constexpr bool IsTransfer(Kind kind) noexcept {
+        return kind == Kind::Upload || kind == Kind::Read;
+    }
+
+    // 지금 packet에 실어도 되는 요청이 있는가다. 앞에 IsTransfer인 요청이 있으면 거기까지만 싣는다.
     bool CanSend() const noexcept;
+    // 앞선 요청이 모두 끝나 지금 lane에 올릴 올리기나 읽기다. 없으면 null이다.
+    Entry* NextTransfer() noexcept;
+    // group의 아직 보내지 않은 요청을 Cancelled로 끝낸다. dropsDone이면 보낸 요청의 done도 부르지
+    // 않는다.
+    void DropGroup(uint64 group, bool dropsDone) noexcept;
+    // group의 남은 요청 수다(꺼내지 않은 끝난 요청도 센다).
+    uint32 CountGroup(uint64 group) const noexcept;
 
     Span<Entry> Entries() noexcept {
         return entries_.View();
@@ -105,6 +147,8 @@ public:
 
     // 이번 packet에 실었다.
     static void Load(Entry& entry) noexcept;
+    // lane에 올린 올리기나 읽기를 끝낸다.
+    static void Complete(Entry& entry) noexcept;
     // 그리지 않고 끝낸다. error는 None이 아니다.
     static void Fail(Entry& entry, ErrorCode error) noexcept;
     // 실은 packet이 받아들여졌는지다. 아니면 다음 packet에 다시 싣는다.

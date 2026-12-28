@@ -184,4 +184,46 @@ TEST(WorldIntegration_RenderTargetDrawQueueCapacity) {
     CHECK(rig.taken.error == ErrorCode::Cancelled && !rig.taken.mayBeWritten);
 }
 
+// 올리기와 읽기는 맨 앞에 왔을 때만 꺼내고, 그 앞까지만 packet에 싣는다.
+TEST(WorldIntegration_RenderTargetDrawQueueTransfers) {
+    QueueRig rig;
+    const auto add = [&](Queue::Kind kind, uint64 group) noexcept {
+        Queue::Entry entry;
+        entry.number = Queue::NextNumber();
+        entry.kind = kind;
+        entry.group = group;
+        const uint64 number = entry.number;
+        CHECK(rig.queue.Add(Move(entry)));
+        return number;
+    };
+    constexpr uint64 Group = 7;
+    const uint64 upload = add(Queue::Kind::Upload, Group);
+    const uint64 drawn = add(Queue::Kind::Material, Group);
+    const uint64 read = add(Queue::Kind::Read, Group);
+    const uint64 other = add(Queue::Kind::Clear, 0);
+    CHECK(!rig.queue.CanSend());
+    Queue::Entry* next = rig.queue.NextTransfer();
+    REQUIRE((next != nullptr && next->number == upload));
+    Queue::Complete(*next);
+    CHECK(rig.queue.NextTransfer() == nullptr && rig.queue.CanSend());
+    REQUIRE(rig.Take(upload));
+    CHECK((rig.taken.error == ErrorCode::None && !rig.taken.mayBeWritten));
+    Queue::Load(rig.queue.Entries()[0]);
+    rig.queue.Commit(true);
+    CHECK(!rig.queue.CanSend() && rig.queue.NextTransfer() == nullptr);
+    // 돌아온 그리기가 다시 그려질 때까지 읽기는 앞에 오지 않는다.
+    CHECK(rig.queue.Deliver(drawn, ErrorCode::NotReady, false));
+    CHECK(rig.queue.CanSend() && rig.queue.NextTransfer() == nullptr);
+    CHECK(rig.queue.CountGroup(Group) == 2);
+
+    // 묶음을 버려도 다른 요청은 남는다. 끝난 것도 꺼낼 때까지 센다.
+    rig.queue.DropGroup(Group, false);
+    CHECK(rig.queue.CountGroup(Group) == 2);
+    REQUIRE(rig.Take(drawn));
+    CHECK((rig.taken.error == ErrorCode::Cancelled && !rig.taken.isCancelled));
+    REQUIRE(rig.Take(read));
+    CHECK((rig.queue.CountGroup(Group) == 0 && rig.queue.OldestLive() == other));
+    CHECK(rig.Send() == 1);
+}
+
 } // namespace rocks::test

@@ -13,7 +13,8 @@ inline constexpr LogCategory LogRenderTargetScene{"WorldIntegration.RenderTarget
 } // namespace
 
 RenderTargetScene::RenderTargetScene(Allocator& allocator) noexcept
-    : store_(allocator), assets_(allocator), reads_(allocator), drawing_(allocator, *this) {
+    : allocator_(allocator), store_(allocator), assets_(allocator), reads_(allocator),
+      drawing_(allocator, *this) {
 }
 
 RenderTargetScene::~RenderTargetScene() noexcept {
@@ -176,11 +177,32 @@ RenderTargetScene::FindShape(const RenderTargetRef& target) const noexcept {
 Result<uint64> RenderTargetScene::DrawMaterial(const RenderTargetRef& target,
                                                const SceneMaterialRef& material,
                                                RenderTargetDrawDone done) noexcept {
-    return drawing_.Draw(target, material, Move(done));
+    return NoteInGroup(drawing_.Draw(target, material, Move(done)));
 }
 
 void RenderTargetScene::CancelDraw(uint64 number) noexcept {
     drawing_.Cancel(number);
+}
+
+Result<void> RenderTargetScene::Copy(const RenderTargetRef& destination,
+                                     const RenderTargetRef& source) noexcept {
+    return NoteInGroup(drawing_.Copy(destination, source));
+}
+
+Result<uint64> RenderTargetScene::BeginGroup() noexcept {
+    return drawing_.BeginGroup();
+}
+
+Result<void> RenderTargetScene::EndGroup(RenderTargetDrawDone done) noexcept {
+    return drawing_.EndGroup(Move(done));
+}
+
+void RenderTargetScene::CancelGroup(uint64 number) noexcept {
+    drawing_.CancelGroup(number);
+}
+
+void RenderTargetScene::ProtectInGroup(const RenderTargetRef& target) noexcept {
+    drawing_.Protect(target);
 }
 
 Result<RenderTargetWriteTarget>
@@ -193,25 +215,55 @@ RenderTargetScene::WriteTarget(const RenderTargetRef& target) noexcept {
 Result<void> RenderTargetScene::Upload(const RenderTargetRef& target, uint32 mipLevel,
                                        const graphics::TextureRegion2D& region,
                                        uint64 sourceRowPitch, Span<const uint8> pixels) noexcept {
+    if (!drawing_.IsGroupOpen()) {
+        if (auto usable = CheckUsable(target); !usable) {
+            return usable;
+        }
+
+        // lane 작업은 packet보다 앞선다. 먼저 부른 그리기가 새 내용을 보게 된다.
+        return drawing_.IsBusy() ? Result<void>::Failure(ErrorCode::Busy)
+                                 : textures_->UploadRenderTarget(target, mipLevel, region,
+                                                                 sourceRowPitch, pixels);
+    }
+
+    auto blob = render::RenderBlob::TryCopy(allocator_, pixels);
+    return blob ? Upload(target, mipLevel, region, sourceRowPitch, Move(blob.Value()))
+                : NoteInGroup(Result<void>::Failure(blob.Error()));
+}
+
+Result<void> RenderTargetScene::Upload(const RenderTargetRef& target, uint32 mipLevel,
+                                       const graphics::TextureRegion2D& region,
+                                       uint64 sourceRowPitch,
+                                       render::RenderBlob&& pixels) noexcept {
     if (auto usable = CheckUsable(target); !usable) {
-        return usable;
+        return NoteInGroup(Move(usable));
     }
 
-    // lane 작업은 packet보다 앞선다. 먼저 부른 그리기가 새 내용을 보게 된다.
-    if (drawing_.IsBusy()) {
-        return Result<void>::Failure(ErrorCode::Busy);
+    if (drawing_.IsGroupOpen()) {
+        return NoteInGroup(
+            drawing_.QueueUpload(target, mipLevel, region, sourceRowPitch, Move(pixels)));
     }
 
-    return textures_->UploadRenderTarget(target, mipLevel, region, sourceRowPitch, pixels);
+    return drawing_.IsBusy() ? Result<void>::Failure(ErrorCode::Busy)
+                             : UploadNow(target, mipLevel, region, sourceRowPitch, Move(pixels));
+}
+
+Result<void> RenderTargetScene::UploadNow(const RenderTargetRef& target, uint32 mipLevel,
+                                          const graphics::TextureRegion2D& region,
+                                          uint64 sourceRowPitch,
+                                          render::RenderBlob&& pixels) noexcept {
+    return textures_ != nullptr ? textures_->UploadRenderTarget(target, mipLevel, region,
+                                                                sourceRowPitch, Move(pixels))
+                                : Result<void>::Failure(ErrorCode::Unsupported);
 }
 
 Result<void> RenderTargetScene::Clear(const RenderTargetRef& target,
                                       const LinearColor& color) noexcept {
     if (auto usable = CheckUsable(target); !usable) {
-        return usable;
+        return NoteInGroup(Move(usable));
     }
 
-    if (!drawing_.IsBusy()) {
+    if (!drawing_.IsBusy() && !drawing_.IsGroupOpen()) {
         auto cleared = textures_->ClearRenderTarget(target, color);
         if (cleared || cleared.Error() != ErrorCode::NotReady) {
             return cleared;
@@ -219,7 +271,7 @@ Result<void> RenderTargetScene::Clear(const RenderTargetRef& target,
     }
 
     // 앞선 요청이 있거나 대상을 아직 읽는 중이면 줄에 선다.
-    return drawing_.Clear(target, color);
+    return NoteInGroup(drawing_.Clear(target, color));
 }
 
 Result<void> RenderTargetScene::FinishWrite(const RenderTargetRef& target,
@@ -233,20 +285,43 @@ Result<void> RenderTargetScene::FinishWrite(const RenderTargetRef& target,
 
 Result<uint64> RenderTargetScene::Read(const RenderTargetRef& target, uint32 layer,
                                        uint32 mipLevel) noexcept {
+    using Begun = Result<uint64>;
     if (auto usable = CheckUsable(target); !usable) {
-        return Result<uint64>::Failure(usable.Error());
+        return NoteInGroup(Begun::Failure(usable.Error()));
     }
 
     if (auto reserved = reads_.TryEnsureCapacity(reads_.Size() + 1); !reserved) {
-        return Result<uint64>::Failure(reserved.Error());
+        return NoteInGroup(Begun::Failure(reserved.Error()));
     }
 
-    auto number = textures_->ReadRenderTarget(target, layer, mipLevel);
-    if (number) {
-        (void)reads_.TryPushBack(number.Value());
+    const bool isInGroup = drawing_.IsGroupOpen();
+    auto number = isInGroup ? textures_->HoldRenderTargetRead(target, layer, mipLevel)
+                            : textures_->ReadRenderTarget(target, layer, mipLevel);
+    if (!number) {
+        return NoteInGroup(Move(number));
+    }
+
+    (void)reads_.TryPushBack(number.Value());
+    if (!isInGroup) {
+        return number;
+    }
+
+    if (auto queued = drawing_.QueueRead(target, number.Value()); !queued) {
+        CancelRead(number.Value());
+        return NoteInGroup(Begun::Failure(queued.Error()));
     }
 
     return number;
+}
+
+Result<void> RenderTargetScene::PostHeldRead(uint64 number) noexcept {
+    return textures_ != nullptr ? textures_->PostHeldRenderTargetRead(number)
+                                : Result<void>::Failure(ErrorCode::Unsupported);
+}
+
+Result<void> RenderTargetScene::CheckRead(uint64 number) const noexcept {
+    return textures_ != nullptr ? textures_->CheckRenderTargetRead(number)
+                                : Result<void>::Failure(ErrorCode::Unsupported);
 }
 
 Result<RenderTargetRead> RenderTargetScene::TakeRead(uint64 number) noexcept {
