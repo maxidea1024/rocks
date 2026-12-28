@@ -21,8 +21,12 @@ ROCKS_ANIMATIONRUNTIME_API Result<void> BlendAnimationAttributes(AnimationAttrib
                                                                  const AnimationAttributeSet& other,
                                                                  float alpha) noexcept;
 
-// target을 base와의 차이로 바꾼다. base에만 있는 속성도 차이를 만들므로 base에 다시 더하면 처음의
-// target이 된다. 글의 차이는 target의 글이다. 크기의 차이는 비율이라 변화가 없으면 1이다.
+// target을 base와의 차이로 바꾼다. 글의 차이는 target의 글이다. 크기의 차이는 비율이라 변화가
+// 없으면 1이다.
+//
+// base에 다시 더하면 처음의 target이 된다. 다만 base에만 있던 수는 사라지지 않고 기본값으로 남고,
+// base에만 있던 글은 그대로 남는다. base의 크기가 0인 축과 int32의 범위를 넘는 차이는 돌아오지
+// 않는다.
 ROCKS_ANIMATIONRUNTIME_API Result<void>
 ConvertAnimationAttributesToAdditive(AnimationAttributeSet& target,
                                      const AnimationAttributeSet& base) noexcept;
@@ -34,7 +38,7 @@ ConvertClipAnimationAttributesToAdditive(AnimationAttributeSet& target,
                                          const AnimationAttributeSet& base) noexcept;
 
 // target에 차이 additive를 weight만큼 더한다. 글은 target에 없거나 weight가 0.5보다 크면
-// additive의 것이다.
+// additive의 것이다. weight가 1을 넘으면 이동과 크기는 더 나가고 회전은 차이만큼에서 멈춘다.
 ROCKS_ANIMATIONRUNTIME_API Result<void>
 AccumulateAdditiveAnimationAttributes(AnimationAttributeSet& target,
                                       const AnimationAttributeSet& additive, float weight) noexcept;
@@ -47,8 +51,8 @@ AccumulateAdditiveAnimationAttributesByBone(AnimationAttributeSet& target,
                                             Span<const float> weights) noexcept;
 
 // 갱신을 건너뛴 프레임에서 target을 goal 쪽으로 alpha만큼 옮긴다. 섞는 방식은 보지 않는다. 정수와
-// 글은 alpha가 0.5를 넘으면 goal의 값이 된다. 글은 그때 goal에 없으면 지운다. alpha가 1이면
-// goal과 같아진다.
+// 글은 alpha가 0.5를 넘으면 goal의 값이 된다. 글은 그때 goal에 없으면 지우고, 넘기 전에는
+// goal에만 있어도 만들지 않는다. alpha가 1이면 goal과 같아진다.
 ROCKS_ANIMATIONRUNTIME_API Result<void>
 InterpolateAnimationAttributes(AnimationAttributeSet& target, const AnimationAttributeSet& goal,
                                float alpha) noexcept;

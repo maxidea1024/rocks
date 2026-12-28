@@ -48,10 +48,12 @@ inline Quat AttributeRotation(const Vec3& axis, float degrees) noexcept {
     return Quat(axis.x * sine, axis.y * sine, axis.z * sine, math::Cos(half));
 }
 
-// 같은 회전인지다. 부호는 보지 않는다.
+// 같은 회전인지다. 부호를 맞춘 뒤 성분마다 견준다.
 inline bool IsNearRotation(const Quat& left, const Quat& right, float tolerance) noexcept {
     const float dot = left.x * right.x + left.y * right.y + left.z * right.z + left.w * right.w;
-    return math::Abs(math::Abs(dot) - 1.0f) <= tolerance;
+    const float sign = dot >= 0.0f ? 1.0f : -1.0f;
+    return Near(left.x, right.x * sign, tolerance) && Near(left.y, right.y * sign, tolerance) &&
+           Near(left.z, right.z * sign, tolerance) && Near(left.w, right.w * sign, tolerance);
 }
 
 inline bool IsNearVector(const Vec3& left, const Vec3& right, float tolerance) noexcept {
@@ -92,7 +94,7 @@ inline bool IsNearAttribute(const AnimationAttributeValue& left,
     return IsSameAnimationAttributeValue(left, right);
 }
 
-// 두 묶음의 열쇠가 같고 값이 가까운지다.
+// 두 묶음의 열쇠와 방식이 같고 값이 가까운지다.
 inline bool IsNearAttributeSet(const AnimationAttributeSet& left,
                                const AnimationAttributeSet& right, float tolerance) noexcept {
     if (left.Size() != right.Size()) {
@@ -102,7 +104,8 @@ inline bool IsNearAttributeSet(const AnimationAttributeSet& left,
     for (usize index = 0; index < left.Size(); ++index) {
         const AnimationAttribute& first = left.Values()[index];
         const AnimationAttribute& second = right.Values()[index];
-        if (!(first.key == second.key) || !IsNearAttribute(first.value, second.value, tolerance)) {
+        if (!(first.key == second.key) || first.mode != second.mode ||
+            !IsNearAttribute(first.value, second.value, tolerance)) {
             return false;
         }
     }

@@ -29,8 +29,9 @@ public:
         return mode_;
     }
 
-    // 결과다. total은 이 속성이 없는 pose까지 모든 pose의 가중의 합이고, 모자란 만큼은 기본값을
-    // 가진 것으로 본다. 계약: IsEmpty()가 아니다(ROCKS_ASSERT).
+    // 결과다. total은 이 속성이 없는 pose까지 모든 pose의 가중의 합이다. 1e-5 이하인 가중은
+    // total에도 넣지 않는다. 모자란 만큼은 맨 뒤에 기본값을 더한 것으로 본다. 계약: IsEmpty()가
+    // 아니다(ROCKS_ASSERT).
     AnimationAttributeValue Finish(double total) const noexcept;
 
 private:

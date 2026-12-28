@@ -42,9 +42,11 @@ Transform3f TransformOf(float degrees, const Vec3& translation, const Vec3& scal
 AnimationAttributeValue RandomValue(AnimationAttributeFixture& fixture, RandomStream& random,
                                     AnimationAttributeType type) noexcept {
     const auto number = [&]() noexcept { return random.NextFloatInRange(-10.0f, 10.0f); };
+    // 축이 서로 달라 곱의 순서가 뒤집히면 값이 달라진다.
+    const Vec3 axes[] = {Vec3(0.6f, 0.0f, 0.8f), Vec3(0.0f, 1.0f, 0.0f), Vec3(0.8f, -0.6f, 0.0f)};
     const auto rotation = [&]() noexcept {
-        const Quat turned =
-            AttributeRotation(Vec3(0.6f, 0.0f, 0.8f), random.NextFloatInRange(-80.0f, 80.0f));
+        const Quat turned = AttributeRotation(axes[random.NextUInt32Below(3)],
+                                              random.NextFloatInRange(-80.0f, 80.0f));
         return random.NextBool() ? turned : Quat(-turned.x, -turned.y, -turned.z, -turned.w);
     };
     switch (type) {
@@ -88,38 +90,216 @@ bool FillRandom(AnimationAttributeFixture& fixture, RandomStream& random,
     return true;
 }
 
-// 모든 열쇠를 하나씩 찾아 규칙을 그대로 옮긴 계산이다. weights는 [묶음][본]이다.
-bool BlendByLookup(AnimationAttributeFixture& fixture, const AnimationAttributeSet* const* sources,
-                   const float (*weights)[BoneCount], usize count,
-                   AnimationAttributeSet& out) noexcept {
-    out.Clear();
-    for (uint16 bone = 0; bone < BoneCount; ++bone) {
-        double total = 0.0;
-        for (usize index = 0; index < count; ++index) {
-            total += static_cast<double>(weights[index][bone]);
-        }
+// 규칙을 그대로 옮긴 느린 계산이다. 엔진의 계산 함수를 부르지 않는다.
+namespace reference {
 
-        for (usize name = 0; name < AnimationAttributeFixture::NameCount; ++name) {
-            for (uint32 type = 0; type < AnimationAttributeTypeCount; ++type) {
-                const AnimationAttributeKey key = {bone, fixture.ids[name],
-                                                   static_cast<AnimationAttributeType>(type)};
-                AnimationAttributeAccumulator blended;
-                for (usize index = 0; index < count; ++index) {
-                    if (const AnimationAttributeValue* value = sources[index]->Find(key)) {
-                        blended.Add(*value, name == 3 ? Override : Blend,
-                                    static_cast<double>(weights[index][bone]));
-                    }
-                }
+struct Rotation {
+    double x = 0.0;
+    double y = 0.0;
+    double z = 0.0;
+    double w = 1.0;
+};
 
-                if (!blended.IsEmpty() &&
-                    !out.TrySet(bone, key.name, blended.Finish(total), blended.Mode())) {
-                    return false;
-                }
-            }
+Rotation Read(const Quat& value) noexcept {
+    return {static_cast<double>(value.x), static_cast<double>(value.y),
+            static_cast<double>(value.z), static_cast<double>(value.w)};
+}
+
+Quat Unit(const Rotation& value) noexcept {
+    const double length =
+        math::Sqrt(value.x * value.x + value.y * value.y + value.z * value.z + value.w * value.w);
+    return Quat(static_cast<float>(value.x / length), static_cast<float>(value.y / length),
+                static_cast<float>(value.z / length), static_cast<float>(value.w / length));
+}
+
+// first를 먼저, second를 나중에 돌린 회전이다.
+Rotation Then(const Rotation& first, const Rotation& second) noexcept {
+    const Rotation& a = second;
+    const Rotation& b = first;
+    return {a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+            a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+            a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+            a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z};
+}
+
+// 가까운 쪽 부호로 weight만큼 더한다.
+void Gather(Rotation& sum, const Rotation& value, double weight) noexcept {
+    const double dot = sum.x * value.x + sum.y * value.y + sum.z * value.z + sum.w * value.w;
+    const double signedWeight = dot < 0.0 ? -weight : weight;
+    sum.x += value.x * signedWeight;
+    sum.y += value.y * signedWeight;
+    sum.z += value.z * signedWeight;
+    sum.w += value.w * signedWeight;
+}
+
+int32 Round(double value) noexcept {
+    const double rounded = value < 0.0 ? -math::Floor(0.5 - value) : math::Floor(value + 0.5);
+    return static_cast<int32>(
+        math::Clamp(rounded, static_cast<double>(MinInt), static_cast<double>(MaxInt)));
+}
+
+// 값이 없는 pose는 nullptr이다. 가중은 모두 센다.
+AnimationAttributeValue Mix(const AnimationAttributeValue* const* values, const double* weights,
+                            usize count, AnimationAttributeType type,
+                            AnimationAttributeBlendMode mode) noexcept {
+    usize top = count;
+    double total = 0.0;
+    double missing = 0.0;
+    for (usize index = 0; index < count; ++index) {
+        total += weights[index];
+        if (values[index] == nullptr) {
+            missing += weights[index];
+        } else if (top == count || weights[index] > weights[top]) {
+            top = index;
         }
     }
 
-    return true;
+    if (mode == Override || type == AnimationAttributeType::Text) {
+        return *values[top];
+    }
+
+    double number = 0.0;
+    double vector[3] = {};
+    double scale[3] = {missing, missing, missing};
+    Rotation rotation{0.0, 0.0, 0.0, 0.0};
+    for (usize index = 0; index < count; ++index) {
+        if (values[index] == nullptr) {
+            continue;
+        }
+
+        const AnimationAttributeValue& value = *values[index];
+        const double weight = weights[index];
+        const auto gather = [weight](double* sums, const Vec3& from) noexcept {
+            sums[0] += static_cast<double>(from.x) * weight;
+            sums[1] += static_cast<double>(from.y) * weight;
+            sums[2] += static_cast<double>(from.z) * weight;
+        };
+        if (const float* real = value.TryGet<float>()) {
+            number += static_cast<double>(*real) * weight;
+        } else if (const int32* integer = value.TryGet<int32>()) {
+            number += static_cast<double>(*integer) * weight;
+        } else if (const Vec3* moved = value.TryGet<Vec3>()) {
+            gather(vector, *moved);
+        } else if (const Quat* turned = value.TryGet<Quat>()) {
+            Gather(rotation, Read(*turned), weight);
+        } else if (const Transform3f* transform = value.TryGet<Transform3f>()) {
+            gather(vector, transform->translation);
+            gather(scale, transform->scale);
+            Gather(rotation, Read(transform->rotation), weight);
+        }
+    }
+
+    Gather(rotation, Rotation{}, missing);
+    const auto toVector = [](const double* sums) noexcept {
+        return Vec3(static_cast<float>(sums[0]), static_cast<float>(sums[1]),
+                    static_cast<float>(sums[2]));
+    };
+    switch (type) {
+    case AnimationAttributeType::Int:
+        return Round(math::Abs(total - 1.0) <= 1.0e-5 ? number / total : number);
+    case AnimationAttributeType::Vector:
+        return toVector(vector);
+    case AnimationAttributeType::Quaternion:
+        return Unit(rotation);
+    case AnimationAttributeType::Transform:
+        return Transform3f(Unit(rotation), toVector(vector), toVector(scale));
+    case AnimationAttributeType::Float:
+    case AnimationAttributeType::Text:
+        break;
+    }
+
+    return static_cast<float>(number);
+}
+
+Quat RotationAfter(const Quat& value, const Quat& delta, double weight) noexcept {
+    const Rotation turned = Read(delta);
+    const double identity = (turned.w < 0.0 ? -1.0 : 1.0) * (1.0 - weight);
+    const Rotation partial = Read(Unit(
+        {turned.x * weight, turned.y * weight, turned.z * weight, turned.w * weight + identity}));
+    return Unit(Then(Read(value), partial));
+}
+
+float ScaleAfter(float value, float ratio, double weight) noexcept {
+    return static_cast<float>(static_cast<double>(value) *
+                              (1.0 + (static_cast<double>(ratio) - 1.0) * weight));
+}
+
+// value에 delta를 weight만큼 더한다. 글은 다루지 않는다.
+AnimationAttributeValue Add(const AnimationAttributeValue& value,
+                            const AnimationAttributeValue& delta, float weight) noexcept {
+    const double amount = static_cast<double>(weight);
+    if (const int32* integer = value.TryGet<int32>()) {
+        return Round(static_cast<double>(*integer) +
+                     static_cast<double>(delta.Get<int32>()) * amount);
+    }
+
+    if (const Vec3* vector = value.TryGet<Vec3>()) {
+        return *vector + delta.Get<Vec3>() * weight;
+    }
+
+    if (const Quat* rotation = value.TryGet<Quat>()) {
+        return RotationAfter(*rotation, delta.Get<Quat>(), amount);
+    }
+
+    if (const Transform3f* transform = value.TryGet<Transform3f>()) {
+        const Transform3f& change = delta.Get<Transform3f>();
+        return Transform3f(RotationAfter(transform->rotation, change.rotation, amount),
+                           transform->translation + change.translation * weight,
+                           Vec3(ScaleAfter(transform->scale.x, change.scale.x, amount),
+                                ScaleAfter(transform->scale.y, change.scale.y, amount),
+                                ScaleAfter(transform->scale.z, change.scale.z, amount)));
+    }
+
+    return value.Get<float>() + delta.Get<float>() * weight;
+}
+
+} // namespace reference
+
+// 있을 수 있는 모든 열쇠에 visit(열쇠)를 부른다.
+template <typename Visit>
+void ForEachKey(const AnimationAttributeFixture& fixture, const Visit& visit) noexcept {
+    for (uint16 bone = 0; bone < BoneCount; ++bone) {
+        for (const Name& name : fixture.ids) {
+            for (uint32 type = 0; type < AnimationAttributeTypeCount; ++type) {
+                visit(AnimationAttributeKey{bone, name, static_cast<AnimationAttributeType>(type)});
+            }
+        }
+    }
+}
+
+AnimationAttributeBlendMode ModeOf(const AnimationAttributeFixture& fixture, Name name) noexcept {
+    return name == fixture.ids[3] ? Override : Blend;
+}
+
+// 모든 열쇠를 하나씩 찾아 섞는다. weights는 [묶음][본]이다.
+bool BlendByLookup(const AnimationAttributeFixture& fixture,
+                   const AnimationAttributeSet* const* sources, const float (*weights)[BoneCount],
+                   usize count, AnimationAttributeSet& out) noexcept {
+    out.Clear();
+    bool isStored = true;
+    ForEachKey(fixture, [&](const AnimationAttributeKey& key) noexcept {
+        const AnimationAttributeValue* values[MaxSources] = {};
+        double counted[MaxSources] = {};
+        usize used = 0;
+        bool hasValue = false;
+        for (usize index = 0; index < count; ++index) {
+            const float weight = weights[index][key.bone];
+            if (weight > 1.0e-5f) {
+                values[used] = sources[index]->Find(key);
+                counted[used] = static_cast<double>(weight);
+                hasValue = hasValue || values[used] != nullptr;
+                ++used;
+            }
+        }
+
+        if (hasValue) {
+            const AnimationAttributeBlendMode mode = ModeOf(fixture, key.name);
+            isStored =
+                isStored && out.TrySet(key.bone, key.name,
+                                       reference::Mix(values, counted, used, key.type, mode), mode);
+        }
+    });
+    return isStored;
 }
 
 TEST(AnimationAttributeAccumulator_BlendsNumbersByWeight) {
@@ -234,7 +414,10 @@ TEST(AnimationAttributeBlender_MatchesLookingUpEveryKey) {
         float weights[MaxSources][BoneCount] = {};
         for (usize index = 0; index < count; ++index) {
             REQUIRE(FillRandom(fixture, random, sets[index]));
-            const float shared = random.NextUInt32Below(5) == 0 ? 0.0f : random.NextFloat01();
+            // 문턱의 앞뒤도 넣는다.
+            const float faint[] = {0.0f, 0.9e-5f, 1.1e-5f};
+            const uint32 choice = random.NextUInt32Below(9);
+            const float shared = choice < 3 ? faint[choice] : random.NextFloat01();
             for (float& weight : weights[index]) {
                 weight = isPerBone ? random.NextFloat01() : shared;
             }
@@ -250,47 +433,47 @@ TEST(AnimationAttributeBlender_MatchesLookingUpEveryKey) {
             }
         }
 
-        const auto totalOf = [&](uint16 bone) noexcept {
-            double total = 0.0;
-            for (usize index = 0; index < count; ++index) {
-                total += static_cast<double>(weights[index][bone]);
-            }
-
-            return total;
-        };
         if (isPerBone) {
-            REQUIRE(blender.TryFinish(totalOf, blended));
+            REQUIRE(blender.TryFinish(
+                [&](uint16 bone) noexcept {
+                    double total = 0.0;
+                    for (usize index = 0; index < count; ++index) {
+                        total += AnimationAttributeBlender::CountedWeight(weights[index][bone]);
+                    }
+
+                    return total;
+                },
+                blended));
         } else {
-            REQUIRE(blender.TryFinish(totalOf(0), blended));
+            REQUIRE(blender.TryFinish(blended));
         }
 
         REQUIRE(BlendByLookup(fixture, sources, weights, count, expected));
-        CHECK(IsNearAttributeSet(blended, expected, 0.0f));
-        for (usize index = 0; index < blended.Size(); ++index) {
-            CHECK(blended.Values()[index].mode == expected.Values()[index].mode);
-        }
+        CHECK(IsNearAttributeSet(blended, expected, Tolerance));
     }
 }
 
-TEST(AnimationAttributeBlend_MatchesTheBlenderForTwoPoses) {
+TEST(AnimationAttributeBlend_MatchesLookingUpEveryKey) {
     AnimationAttributeFixture fixture;
     REQUIRE(fixture.ready);
     RandomStream random(91);
     AnimationAttributeSet first(fixture.allocator);
     AnimationAttributeSet second(fixture.allocator);
     AnimationAttributeSet expected(fixture.allocator);
-    AnimationAttributeBlender blender(fixture.allocator);
+    const AnimationAttributeSet* const sources[] = {&first, &second};
     for (uint32 round = 0; round < 200; ++round) {
         REQUIRE(FillRandom(fixture, random, first));
         REQUIRE(FillRandom(fixture, random, second));
         const float alpha = random.NextFloatInRange(0.001f, 0.999f);
-        blender.Begin();
-        REQUIRE(blender.TryAdd(
-            first, [alpha](uint16) noexcept { return 1.0 - static_cast<double>(alpha); }));
-        REQUIRE(blender.TryAdd(second, alpha));
-        REQUIRE(blender.TryFinish(1.0, expected));
+        float weights[2][BoneCount] = {};
+        for (uint16 bone = 0; bone < BoneCount; ++bone) {
+            weights[0][bone] = 1.0f - alpha;
+            weights[1][bone] = alpha;
+        }
+
+        REQUIRE(BlendByLookup(fixture, sources, weights, 2, expected));
         REQUIRE(BlendAnimationAttributes(first, second, alpha));
-        CHECK(IsNearAttributeSet(first, expected, 0.0f));
+        CHECK(IsNearAttributeSet(first, expected, Tolerance));
     }
 }
 
@@ -319,6 +502,110 @@ TEST(AnimationAttributeBlend_KeepsTheEndsExactly) {
         REQUIRE(InterpolateAnimationAttributes(result, second, alpha));
         CHECK(IsNearAttributeSet(result, second, 0.0f));
     }
+}
+
+TEST(AnimationAttributeAdditive_TurnsAfterTheBase) {
+    AnimationAttributeFixture fixture;
+    REQUIRE(fixture.ready);
+    const AnimationAttributeKey key = {300, fixture.ids[0], AnimationAttributeType::Quaternion};
+    const Quat base = AttributeRotation(Vec3(0.0f, 0.0f, 1.0f), 90.0f);
+    const Quat delta = AttributeRotation(Vec3(1.0f, 0.0f, 0.0f), 60.0f);
+    const Quat value =
+        reference::Unit(reference::Then(reference::Read(base), reference::Read(delta)));
+    AnimationAttributeSet changed(fixture.allocator);
+    AnimationAttributeSet from(fixture.allocator);
+    REQUIRE(changed.TrySet(key.bone, key.name, value));
+    REQUIRE(from.TrySet(key.bone, key.name, base));
+    // 255를 넘는 본도 44번(300 − 256)과 다르다.
+    REQUIRE(from.TrySet(44, key.name, delta));
+    REQUIRE(ConvertAnimationAttributesToAdditive(changed, from));
+    REQUIRE(changed.Size() == 2);
+    CHECK(IsNearRotation(changed.Find(key)->Get<Quat>(), delta, Tolerance));
+    CHECK(IsNearRotation(
+        changed.Find({44, key.name, AnimationAttributeType::Quaternion})->Get<Quat>(),
+        delta.Conjugate(), Tolerance));
+}
+
+TEST(AnimationAttributeAdditive_MatchesLookingUpEveryKey) {
+    AnimationAttributeFixture fixture;
+    REQUIRE(fixture.ready);
+    RandomStream random(23);
+    AnimationAttributeSet start(fixture.allocator);
+    AnimationAttributeSet delta(fixture.allocator);
+    AnimationAttributeSet result(fixture.allocator);
+    AnimationAttributeSet expected(fixture.allocator);
+    for (uint32 round = 0; round < 200; ++round) {
+        REQUIRE(FillRandom(fixture, random, start));
+        REQUIRE(FillRandom(fixture, random, delta));
+        const bool isPerBone = random.NextBool();
+        float weights[BoneCount] = {};
+        const float shared = random.NextFloatInRange(0.01f, 0.99f);
+        for (float& weight : weights) {
+            weight = !isPerBone                       ? shared
+                     : random.NextUInt32Below(3) == 0 ? 0.0f
+                                                      : random.NextFloat01();
+        }
+
+        expected.Clear();
+        bool isStored = true;
+        ForEachKey(fixture, [&](const AnimationAttributeKey& key) noexcept {
+            const AnimationAttributeValue* own = start.Find(key);
+            const AnimationAttributeValue* change = delta.Find(key);
+            const float weight = weights[key.bone];
+            if (change != nullptr && !(weight > 1.0e-5f)) {
+                change = nullptr;
+            }
+
+            if (own == nullptr && change == nullptr) {
+                return;
+            }
+
+            AnimationAttributeValue value =
+                own != nullptr ? *own : DefaultAnimationAttributeValue(key.type);
+            if (change != nullptr && key.type == AnimationAttributeType::Text) {
+                value = own == nullptr || weight > 0.5f ? *change : *own;
+            } else if (change != nullptr) {
+                value = reference::Add(value, *change, weight);
+            }
+
+            isStored =
+                isStored && expected.TrySet(key.bone, key.name, value, ModeOf(fixture, key.name));
+        });
+        REQUIRE(isStored);
+        REQUIRE(result.TryAssign(start));
+        if (isPerBone) {
+            REQUIRE(AccumulateAdditiveAnimationAttributesByBone(result, delta, weights));
+        } else {
+            REQUIRE(AccumulateAdditiveAnimationAttributes(result, delta, shared));
+        }
+
+        CHECK(IsNearAttributeSet(result, expected, 2.0e-5f));
+    }
+}
+
+TEST(AnimationAttributeAdditive_StopsAtTheEdges) {
+    AnimationAttributeFixture fixture;
+    REQUIRE(fixture.ready);
+    const Name name = fixture.ids[0];
+    AnimationAttributeSet delta(fixture.allocator);
+    AnimationAttributeSet base(fixture.allocator);
+    REQUIRE(delta.TrySet(0, name, MaxInt));
+    REQUIRE(base.TrySet(0, name, MinInt));
+    REQUIRE(delta.TrySet(1, name, TransformOf(30.0f, Vec3(1.0f, 0.0f, 0.0f), Vec3::One())));
+    REQUIRE(base.TrySet(1, name, TransformOf(0.0f, Vec3::Zero(), Vec3(0.0f, 1.0f, 1.0f))));
+    REQUIRE(ConvertAnimationAttributesToAdditive(delta, base));
+    CHECK(delta.Values()[0].value.Get<int32>() == MaxInt);
+    CHECK(IsNearVector(delta.Values()[1].value.Get<Transform3f>().scale, Vec3(0.0f, 1.0f, 1.0f),
+                       Tolerance));
+
+    // 1을 넘는 가중은 이동을 더 옮기지만 회전은 차이만큼에서 멈춘다.
+    AnimationAttributeSet result(fixture.allocator);
+    REQUIRE(AccumulateAdditiveAnimationAttributes(result, delta, 2.0f));
+    CHECK(result.Values()[0].value.Get<int32>() == MaxInt);
+    const Transform3f& moved = result.Values()[1].value.Get<Transform3f>();
+    CHECK(IsNearVector(moved.translation, Vec3(2.0f, 0.0f, 0.0f), Tolerance));
+    CHECK(IsNearRotation(moved.rotation, AttributeRotation(Vec3(0.0f, 0.0f, 1.0f), 30.0f),
+                         Tolerance));
 }
 
 TEST(AnimationAttributeAdditive_ReturnsToTheStart) {
@@ -485,6 +772,71 @@ TEST(AnimationAttributeInterpolation_MovesTowardTheGoal) {
     CHECK(Near(result.Values()[4].value.Get<float>(), 3.0f, Tolerance));
 }
 
+TEST(AnimationAttributeInterpolation_MatchesLookingUpEveryKey) {
+    AnimationAttributeFixture fixture;
+    REQUIRE(fixture.ready);
+    RandomStream random(41);
+    AnimationAttributeSet start(fixture.allocator);
+    AnimationAttributeSet goal(fixture.allocator);
+    AnimationAttributeSet expected(fixture.allocator);
+    for (uint32 round = 0; round < 200; ++round) {
+        REQUIRE(FillRandom(fixture, random, start));
+        REQUIRE(FillRandom(fixture, random, goal));
+        const float alpha = random.NextFloatInRange(0.01f, 0.99f);
+        const bool isPastHalf = alpha > 0.5f;
+        expected.Clear();
+        bool isStored = true;
+        ForEachKey(fixture, [&](const AnimationAttributeKey& key) noexcept {
+            const AnimationAttributeValue* values[] = {start.Find(key), goal.Find(key)};
+            const AnimationAttributeValue* const chosen = values[isPastHalf ? 1 : 0];
+            if (values[0] == nullptr && values[1] == nullptr) {
+                return;
+            }
+
+            AnimationAttributeValue value = DefaultAnimationAttributeValue(key.type);
+            if (key.type == AnimationAttributeType::Text ||
+                key.type == AnimationAttributeType::Int) {
+                if (chosen == nullptr && key.type == AnimationAttributeType::Text) {
+                    return;
+                }
+
+                value = chosen != nullptr ? *chosen : value;
+            } else {
+                const double weights[] = {1.0 - static_cast<double>(alpha),
+                                          static_cast<double>(alpha)};
+                value = reference::Mix(values, weights, 2, key.type, Blend);
+            }
+
+            isStored =
+                isStored && expected.TrySet(key.bone, key.name, value, ModeOf(fixture, key.name));
+        });
+        REQUIRE(isStored);
+        REQUIRE(InterpolateAnimationAttributes(start, goal, alpha));
+        CHECK(IsNearAttributeSet(start, expected, Tolerance));
+    }
+}
+
+TEST(AnimationAttributeBlender_IgnoresFaintPosesInTheTotal) {
+    AnimationAttributeFixture fixture;
+    REQUIRE(fixture.ready);
+    AnimationAttributeSet source(fixture.allocator);
+    REQUIRE(source.TrySet(0, fixture.ids[0], int32{100000000}));
+    AnimationAttributeBlender blender(fixture.allocator);
+    AnimationAttributeSet result(fixture.allocator);
+    REQUIRE(blender.TryAdd(source, 0.999995f));
+    REQUIRE(blender.TryAdd(source, 0.000005f));
+    REQUIRE(blender.TryFinish(result));
+    CHECK(result.Values()[0].value.Get<int32>() == 100000000);
+
+    // 다시 시작하면 앞의 합을 버린다. 함수가 돌려주는 합은 float이어도 된다.
+    blender.Begin();
+    REQUIRE(blender.TryAdd(source, 0.5f));
+    REQUIRE(blender.TryFinish(result));
+    CHECK(result.Values()[0].value.Get<int32>() == 50000000);
+    REQUIRE(blender.TryFinish([](uint16) noexcept { return 1.0f; }, result));
+    CHECK(result.Values()[0].value.Get<int32>() == 50000000);
+}
+
 TEST(AnimationAttributeBlend_StaysWhenAllocationFails) {
     AnimationAttributeFixture fixture;
     REQUIRE(fixture.ready);
@@ -513,11 +865,11 @@ TEST(AnimationAttributeBlend_StaysWhenAllocationFails) {
     CHECK(!blender.TryAdd(other, 1.0f));
     failing.DisableFailure();
     // 실패한 것은 더해지지 않았다.
-    REQUIRE(blender.TryFinish(1.0, target));
+    REQUIRE(blender.TryFinish(target));
     CHECK(IsNearAttributeSet(target, start, 0.0f));
     REQUIRE(blender.TryAdd(other, 1.0f));
     failing.FailFromAttempt(1);
-    CHECK(!blender.TryFinish(2.0, target));
+    CHECK(!blender.TryFinish(target));
     CHECK(IsNearAttributeSet(target, start, 0.0f));
 }
 
@@ -538,7 +890,7 @@ TEST(AnimationAttributeBlend_DoesNotAllocateAgain) {
         blender.Begin();
         REQUIRE(blender.TryAdd(first, 0.5f));
         REQUIRE(blender.TryAdd(second, 0.5f));
-        REQUIRE(blender.TryFinish(1.0, result));
+        REQUIRE(blender.TryFinish(result));
         REQUIRE(result.TryAssign(first));
         REQUIRE(BlendAnimationAttributes(result, second, 0.5f));
         REQUIRE(ConvertAnimationAttributesToAdditive(result, second));

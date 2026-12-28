@@ -11,6 +11,9 @@
 namespace rocks {
 
 // 속성의 글이다. 여러 pose가 함께 쓰므로 복사할 때 할당하지 않는다. nullptr은 빈 글이다.
+//
+// 글은 마지막 pose가 놓을 때 만든 할당기로 돌아간다. 그래서 그 할당기는 어느 스레드에서나 쓸 수
+// 있어야 하고, 글이 든 모든 묶음과 섞는 객체보다 오래 살아야 한다.
 using AnimationAttributeText = SharedPtr<const String>;
 
 // 애니메이션 속성의 값이다(Docs/Design/AnimationRuntime 10.1절). 대안의 순서는

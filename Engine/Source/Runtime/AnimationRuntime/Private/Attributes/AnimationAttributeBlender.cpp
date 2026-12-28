@@ -1,3 +1,4 @@
+#include "../PoseMath.h"
 #include "AnimationAttributeSetAccess.h"
 #include "AnimationAttributeUnion.h"
 #include <AnimationRuntime/Attributes/AnimationAttributeBlender.h>
@@ -6,6 +7,10 @@ namespace rocks {
 
 AnimationAttributeBlender::AnimationAttributeBlender(Allocator& allocator) noexcept
     : entries_(allocator) {
+}
+
+double AnimationAttributeBlender::CountedWeight(float weight) noexcept {
+    return animation_runtime_detail::IsRelevantWeight(weight) ? static_cast<double>(weight) : 0.0;
 }
 
 Result<void> AnimationAttributeBlender::TryMergeKeys(const AnimationAttributeSet& source) noexcept {
