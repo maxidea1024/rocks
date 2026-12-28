@@ -155,6 +155,8 @@ public:
     ValueType TypeOf(uint64 key) const noexcept;
     Optional<InspectorSliderRange> RowSliderRange(uint64 key) const noexcept;
     bool RowAcceptsAsset(uint64 key, AssetId asset) const noexcept;
+    // 색인에 있는 asset의 대표 형이 base를 만족하는지다(RestrictFieldAsset).
+    bool IsAssetOfType(AssetId asset, TypeId base) const noexcept;
     // RowAcceptsAsset을 부르는 조건이다(InspectorAssetTarget::accepts).
     Delegate<bool(AssetId)> RowAssetGate(uint64 key) const noexcept;
     Result<CommandResult> EditContainer(uint64 key, ContainerOp op) noexcept;

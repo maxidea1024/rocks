@@ -144,6 +144,7 @@ bounds 규칙:
 | `SceneComponent::TryBoundsFromAssets(world, source, bounds)` | World | virtual, 기본은 거짓. 메시 정보를 기다리는 Component만 참이고, 지역 bounds를 source에 물어 `CalcBounds`와 같은 식으로 계산한다. 거짓이면 부르는 쪽이 `CalcBounds`를 쓴다 |
 | `SceneComponent::TryWorldBoundsFromAssets(source, bounds)` | World | 지금 자리의 `Bounds()`에 대응한다. 지역 bounds가 있는 Component(`TryLocalBoundsFromAssets`)는 월드 행렬로 옮기고, 없으면 `TryBoundsFromAssets`를 부른다 |
 | `AssetBoundsExtension` | AssetRuntime | 에셋 타입 확장(`AssetTypeHooks::extension`). 열린 편집용 대표 에셋에서 지역 bounds 상자를 구하는 함수다. `MeshTools`가 StaticMesh와 SkeletalMesh에 등록한다 |
+| `AssetBoundsReader` | LevelAssetsEditor | 위 source의 구현. 물은 에셋을 모으고 `Read(packages, hooks)`가 한 번에 읽는다. `FindMissing`이 읽지 못한 수와 첫 에셋을 준다. 레벨 저장과 가상 텍스처 볼륨의 범위 맞추기(VirtualTexture 9.1.1절)가 쓴다 |
 
 - StaticMesh와 Skinned/SkeletalMesh Component가 `TryBoundsFromAssets`를 재정의하고 `CalcBounds`와 식을 나눠 갖는다. StaticMesh 파생은 메시의 지역 bounds를 받는 `TryLocalMeshBounds(mesh, local)`과 `CalcMeshBounds(world, mesh)`를 재정의하면 두 길이 함께 따른다(InstancedStaticMesh는 앞의 것이 거짓이고 뒤의 것이 인스턴스마다 합친다. SplineMesh는 앞의 것만 재정의해 휜 상자를 낸다 — EngineRuntime 46.5절). 같은 지역 bounds를 든 메시 정보를 넣은 뒤의 `CalcBounds`와 bit까지 같다.
 - 편집용 패키지의 메시는 `renderData`가 비어 있다(쿠킹이 채운다). 그래서 확장은 원본 LOD 0(쿠킹이 고르는 원본과 같다)를 통째로 읽어(`MeshSource::Load`), 빌드 크기(`buildScale` — StaticMesh만, 스킨 메시 빌드는 쓰지 않는다)를 곱하고 `positiveBoundsExtension`·`negativeBoundsExtension`을 더한 상자를 낸다. 메시를 빌드하지 않는다.

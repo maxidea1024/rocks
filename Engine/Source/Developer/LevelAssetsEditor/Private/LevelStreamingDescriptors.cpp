@@ -1,7 +1,5 @@
 #include "LevelStreamingDescriptors.h"
 
-#include "LevelStreamingAssetBounds.h"
-
 #include <Base/Compiler.h>
 #include <Core/Algorithms.h>
 #include <Core/Containers/HashMap.h>
@@ -12,6 +10,7 @@
 #include <LevelAssets/StreamingActorDescriptor.generated.h>
 #include <LevelAssets/WorldLayerAsset.generated.h>
 #include <LevelAssets/WorldLayerAsset.h>
+#include <LevelAssetsEditor/AssetBoundsReader.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <Object/NameField.h>
 #include <Object/ObjectAccessContext.h>
@@ -97,7 +96,7 @@ struct ActorFacts {
 class DescriptorBuilder {
 public:
     DescriptorBuilder(Allocator& allocator, World& world, ObjectHandle level, AssetId asset,
-                      const AssetTypeHookTable* hooks, LevelStreamingAssetBounds& assetBounds,
+                      const AssetTypeHookTable* hooks, AssetBoundsReader& assetBounds,
                       LevelStreamingDraft& out) noexcept
         : allocator_(allocator), world_(world), registry_(world.Objects()), access_(world.Access()),
           level_(level), asset_(asset), hooks_(hooks), assetBounds_(assetBounds), out_(out),
@@ -753,7 +752,7 @@ private:
     ObjectHandle level_;
     AssetId asset_;
     const AssetTypeHookTable* hooks_;
-    LevelStreamingAssetBounds& assetBounds_;
+    AssetBoundsReader& assetBounds_;
     LevelStreamingDraft& out_;
     Transform levelTransform_ = Transform::Identity();
     bool levelMoved_ = false;
@@ -772,7 +771,7 @@ private:
 // level의 Component가 크기를 기다리는 에셋을 bounds에 모은다. EditorOnly Component는 행에 들지
 // 않으므로 묻지 않는다.
 Result<void> GatherAssetBounds(Allocator& allocator, World& world, ObjectHandle level,
-                               LevelStreamingAssetBounds& bounds) noexcept {
+                               AssetBoundsReader& bounds) noexcept {
     Array<ObjectHandle> actors(allocator);
     auto listed = world.With<Level>(level, [&](Level& owner) noexcept -> Result<void> {
         if (auto copied = actors.TryAppend(owner.Actors()); !copied) {
@@ -848,7 +847,7 @@ Result<void> DraftLevelStreaming(Allocator& allocator, World& world, ObjectHandl
     out.layers.Clear();
     out.embeddedLevels.Clear();
     out.standaloneLevels.Clear();
-    LevelStreamingAssetBounds assetBounds(allocator);
+    AssetBoundsReader assetBounds(allocator);
     {
         ObjectAccessScope scope(world.Access());
         if (auto gathered =
@@ -859,8 +858,16 @@ Result<void> DraftLevelStreaming(Allocator& allocator, World& world, ObjectHandl
     }
 
     // 에셋 객체와 World 객체를 빌리는 범위를 겹치지 않는다.
-    if (auto read = assetBounds.Read(packages, hooks, asset); !read) {
+    if (auto read = assetBounds.Read(packages, hooks); !read) {
         return read;
+    }
+
+    if (const auto missing = assetBounds.FindMissing(); missing.count != 0) {
+        Log::Warning(level_streaming::LogLevelStreaming,
+                     "Level {Level} uses {Count} mesh assets whose size could not be read (first: "
+                     "{Asset}, {Error}); their components do not widen the streaming bounds",
+                     asset.value, static_cast<uint64>(missing.count), missing.first.value,
+                     ErrorCodeName(missing.error));
     }
 
     ObjectAccessScope scope(world.Access());

@@ -1,20 +1,18 @@
-#include "../Private/LevelStreamingAssetBounds.h"
 #include "LevelStreamingTestSupport.h"
 
 #include <AssetRuntime/AssetBoundsExtension.h>
 #include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 #include <LevelAssets/WorldLayerAsset.generated.h>
+#include <LevelAssetsEditor/AssetBoundsReader.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
-// 저장이 에셋 크기를 모으고 읽는 LevelStreamingAssetBounds 시험이다(Docs/Design/WorldStreaming
+// 저장이 에셋 크기를 모으고 읽는 AssetBoundsReader 시험이다(Docs/Design/WorldStreaming
 // 2.5.1절). 층 에셋에 시험용 크기 확장을 건다: Night는 크기가 있고 Rain은 크기가 없다.
-namespace rocks::level_streaming_test::level_streaming_asset_bounds_file {
+namespace rocks::level_streaming_test::asset_bounds_reader_file {
 
 namespace {
-
-using level_detail::LevelStreamingAssetBounds;
 
 constexpr usize MaxFailedAllocations = 4096;
 constexpr Vec3d LayerBoxMin{-10.0, 0.0, 20.0};
@@ -77,17 +75,17 @@ struct LayerBoundsScene {
 
 // 여러 번 물은 에셋도 한 번만 읽는다. 크기가 없거나 색인에 없는 에셋은 모르는 채 남고, 읽으려고
 // 연 패키지만 닫는다.
-TEST(LevelStreamingAssetBounds_ReadsEachAssetOnce) {
+TEST(AssetBoundsReader_ReadsEachAssetOnce) {
     LayerBoundsScene layers("streaming-asset-bounds");
     REQUIRE(layers.ready && layers.scene.set.Open(FixedId(RainId)));
-    LevelStreamingAssetBounds bounds(layers.scene.env.allocator);
+    AssetBoundsReader bounds(layers.scene.env.allocator);
     ComponentBounds found;
     for (const uint64 id : {RainId, NightId, MissingLayerId, NightId, RainId}) {
         CHECK(!bounds.Find(FixedId(id), found));
     }
 
     REQUIRE(bounds.GatherResult());
-    REQUIRE(bounds.Read(layers.scene.set, &layers.scene.hooks, FixedId(MainId)));
+    REQUIRE(bounds.Read(layers.scene.set, &layers.scene.hooks));
     CHECK(layerBoundsReads == 2);
     CHECK(!layers.IsOpen(NightId) && layers.IsOpen(RainId));
 
@@ -96,15 +94,20 @@ TEST(LevelStreamingAssetBounds_ReadsEachAssetOnce) {
     CHECK(found.boxExtent == (LayerBoxMax - LayerBoxMin) * 0.5);
     CHECK(found.sphereRadius == found.boxExtent.Length());
     CHECK(!bounds.Find(FixedId(RainId), found) && !bounds.Find(FixedId(MissingLayerId), found));
+
+    // 알아내지 못한 둘 가운데 id가 작은 것이 첫 번째다.
+    const AssetBoundsReader::Missing missing = bounds.FindMissing();
+    CHECK(missing.count == 2 && missing.error == ErrorCode::NotFound);
+    CHECK(missing.first == FixedId(RainId < MissingLayerId ? RainId : MissingLayerId));
 }
 
 // 에셋이 많아 여러 번 나눠 닫아도 모두 읽고, 연 패키지는 남지 않는다.
-TEST(LevelStreamingAssetBounds_ReadsManyAssets) {
+TEST(AssetBoundsReader_ReadsManyAssets) {
     constexpr uint64 FirstLayer = 5600;
     constexpr uint64 LayerCount = 40;
     LayerBoundsScene layers("streaming-asset-bounds-many");
     REQUIRE(layers.ready);
-    LevelStreamingAssetBounds bounds(layers.scene.env.allocator);
+    AssetBoundsReader bounds(layers.scene.env.allocator);
     ComponentBounds found;
     for (uint64 index = 0; index < LayerCount; ++index) {
         const char suffix[] = {static_cast<char>('A' + index / 10),
@@ -121,7 +124,7 @@ TEST(LevelStreamingAssetBounds_ReadsManyAssets) {
         CHECK(!bounds.Find(layer, found));
     }
 
-    REQUIRE(bounds.Read(layers.scene.set, &layers.scene.hooks, FixedId(MainId)));
+    REQUIRE(bounds.Read(layers.scene.set, &layers.scene.hooks));
     CHECK(layerBoundsReads == LayerCount);
     for (uint64 index = 0; index < LayerCount; ++index) {
         CHECK(bounds.Find(FixedId(FirstLayer + index), found));
@@ -130,16 +133,16 @@ TEST(LevelStreamingAssetBounds_ReadsManyAssets) {
 }
 
 // 확장 표가 없거나 확장이 없는 타입이면 모르는 채 남고 실패가 아니다.
-TEST(LevelStreamingAssetBounds_NoExtension) {
+TEST(AssetBoundsReader_NoExtension) {
     LayerBoundsScene layers("streaming-asset-bounds-none");
     REQUIRE(layers.ready);
     layers.token = AssetTypeHookRegistration{};
     const AssetTypeHookTable* tables[] = {nullptr, &layers.scene.hooks};
     for (const AssetTypeHookTable* table : tables) {
-        LevelStreamingAssetBounds bounds(layers.scene.env.allocator);
+        AssetBoundsReader bounds(layers.scene.env.allocator);
         ComponentBounds found;
         CHECK(!bounds.Find(FixedId(NightId), found));
-        REQUIRE(bounds.Read(layers.scene.set, table, FixedId(MainId)));
+        REQUIRE(bounds.Read(layers.scene.set, table));
         CHECK(!bounds.Find(FixedId(NightId), found));
         CHECK(!layers.IsOpen(NightId));
     }
@@ -148,14 +151,14 @@ TEST(LevelStreamingAssetBounds_NoExtension) {
 }
 
 // 할당이 하나라도 실패하면 OutOfMemory이고, 연 패키지는 남지 않는다.
-TEST(LevelStreamingAssetBounds_AllocationFailures) {
+TEST(AssetBoundsReader_AllocationFailures) {
     LayerBoundsScene layers("streaming-asset-bounds-memory");
     REQUIRE(layers.ready);
     test::NFailAllocator failing(layers.scene.env.allocator);
     bool finished = false;
     for (usize fail = 1; fail <= MaxFailedAllocations && !finished; ++fail) {
         failing.FailOnAttempt(fail);
-        LevelStreamingAssetBounds bounds(failing);
+        AssetBoundsReader bounds(failing);
         ComponentBounds found;
         for (const uint64 id : {NightId, RainId}) {
             CHECK(!bounds.Find(FixedId(id), found));
@@ -163,7 +166,7 @@ TEST(LevelStreamingAssetBounds_AllocationFailures) {
 
         auto read = bounds.GatherResult();
         if (read) {
-            read = bounds.Read(layers.scene.set, &layers.scene.hooks, FixedId(MainId));
+            read = bounds.Read(layers.scene.set, &layers.scene.hooks);
         }
 
         finished = read.IsOk();
@@ -175,4 +178,4 @@ TEST(LevelStreamingAssetBounds_AllocationFailures) {
     CHECK(finished);
 }
 
-} // namespace rocks::level_streaming_test::level_streaming_asset_bounds_file
+} // namespace rocks::level_streaming_test::asset_bounds_reader_file
