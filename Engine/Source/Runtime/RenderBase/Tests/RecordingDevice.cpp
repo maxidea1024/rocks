@@ -590,7 +590,8 @@ Result<SwapChainHandle> RecordingDevice::CreateSwapChain(const SwapChainDesc& de
         return Result<SwapChainHandle>::Failure(owner.Error());
     }
 
-    if (!graphics::IsValidSwapChainColorSpace(desc.colorSpace)) {
+    if (!graphics::IsValidSwapChainColorSpace(desc.colorSpace) ||
+        !graphics::IsValidSwapChainBufferCount(desc.bufferCount)) {
         return Result<SwapChainHandle>::Failure(ErrorCode::InvalidArgument);
     }
 

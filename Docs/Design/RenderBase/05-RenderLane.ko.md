@@ -47,6 +47,10 @@ RenderLane::Post(표면 작업) ──────────▶ 스왑체인 �
 - 대기 시간 상한(UE 120초 hang 판정, 5.1절)은 진단 전용이다. 시간 초과는 hang 보고 후 실패로 끝내되 기능 판정에 쓰지 않고, 디버거 연결·명시 정지 계수가 있으면 끈다. 시험은 시간 초과에 기대지 않는다. 시작 작업(`OnLaneStart`)이 끝나기 전의 대기는 상한을 넘겨도 실패가 아니다: 셰이더 캐시가 비면 엔진 셰이더를 모두 컴파일하느라 오래 걸린다. Warning 한 줄과 `RenderLaneStats::startupWaitReports`를 남기고 다시 잰다(개정 97). 시작 작업만 기다릴 때는 `RenderLane::WaitReady`를 부르며 같은 규칙이다. 첫 `BeginFrame`도 이것으로 기다린다(개정 98).
 - 렌더 설정(CP4)은 프레임 packet에 snapshot으로 담는다. 렌더 쪽 사본 주소에 쓰는 전파는 하지 않는다.
 - **프레임 packet 수명(개정 60).** packet은 그 slot의 프레임 arena를 가리킬 수 있으므로(가변 길이 목록) slot을 돌려주기 전에 끝나야 한다. `SubmitFrame`은 진입 직후 packet을 지역 값으로 옮겨 **모든 반환 경로에서 소비**한다(빈 함수·잘못된 ticket·종료 단계·전달 검사·게시 실패 — 실패 뒤 호출자의 packet은 옮겨진 원본이다). lane 작업은 `render(context, packet)` → **packet 파괴** → 지연 Retire 처리(`FinishDeferredRetires` — packet 소멸자가 요청한 Retire도 이 프레임에서 처리한다) → lane 처리 완료 표지(`FinishFrame`, slot 반환 시작) 순서다. 그래서 게임 lane이 다음 `BeginFrame`에서 그 slot의 arena를 비울 때 lane 스레드가 같은 arena를 읽지 않는다. 이전에는 packet이 lane 작업 객체에 담긴 채 작업이 끝난 뒤(`DedicatedLane` 작업 객체 해제) 파괴되어, Thread 모드에서 slot이 Free가 된 뒤 arena Reset과 경쟁할 수 있었다(UI 세션 보고). 자원·표면 작업의 값은 arena를 쓰지 않으므로 그대로다.
+- **GPU가 놀지 않게 하는 두 상한(개정 113).** slot이 둘이어도 장치 안에서 렌더 lane이 GPU를 기다리면 다음 프레임을 미리 내지 못해 GPU가 논다.
+  - 기록 저장소: D3D12의 `MaxCommandAllocators`는 64다. 프레임 기록, 업로드, readback 요청이 저마다 하나씩 쓰므로 프레임 하나가 여러 개를 쓴다. 8이던 때 두 프레임이 겹치면 모자라 `RequestReadback`이 프레임 중간에 가장 오래된 제출을 기다렸다(RTX 3070 Ti의 로그에 잡혔다). 저장소는 쓰는 만큼만 만든다. 저장소는 자기가 담은 가장 큰 기록만큼의 메모리를 장치가 없어질 때까지 갖고 있으므로, 동시에 GPU에 있는 기록이 많을수록 메모리가 는다. 늘어난 크기는 아직 재지 않았다. 상한에 닿아 기다리면 횟수와 시간을 Warning으로, 끝날 때 만든 수를 Info로 남긴다.
+  - 표시 버퍼: `SwapChainDesc::bufferCount`(2–3)가 Direct의 버퍼 수다. 3이면 표시를 기다리는 그림이 있어도 그릴 버퍼가 남는다. 장치 기본은 2다(UE 5.8 D3D12의 기본은 3). 메모리를 그림 한 장만큼 더 쓰고 수직 동기화에서 입력이 한 프레임까지 늦어질 수 있어 창마다 고른다. UI 창은 `UiWindowSurfaceDesc::tripleBuffer`다.
+  - 두 변경의 GPU 사용률 효과는 아직 재지 않았다.
 
 ### 5.4 장치 스레드 모델(GX10·GX11)
 

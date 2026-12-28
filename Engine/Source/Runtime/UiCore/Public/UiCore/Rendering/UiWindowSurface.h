@@ -25,6 +25,8 @@ struct UiWindowSurfaceDesc {
     // 수직 동기화로 present한다. 에디터 창 기본은 UE처럼 끔이다(r.VSyncEditor 기본 0 — 창 여럿을
     // 매번 vsync로 present하면 직렬로 기다린다, Docs/Design/UiToolkit 18.4절).
     bool vsync = false;
+    // 참이면 창의 버퍼가 셋이다(graphics::SwapChainDesc::bufferCount). 거짓이면 둘이다.
+    bool tripleBuffer = false;
 };
 
 } // namespace rocks::ui

@@ -308,6 +308,26 @@ void RunSwapChainChecks(const char* name, graphics::Device& device, sample::Rend
     Check(destroyed && device.WaitIdle().IsOk(), name, "swap chain destroyed while recording");
     Check(device.BeginFrame(swapChain.Value(), view.clear).Error() == ErrorCode::StaleHandle, name,
           "destroyed swap chain handle is stale");
+
+    // 버퍼 수의 범위 밖은 거부하고, 셋으로도 그리고 크기를 바꾼다.
+    desc.bufferCount = graphics::MaxSwapChainBuffers + 1;
+    Check(device.CreateSwapChain(desc).Error() == ErrorCode::InvalidArgument, name,
+          "swap chain buffer count out of range");
+    desc.bufferCount = graphics::MaxSwapChainBuffers;
+    swapChain = device.CreateSwapChain(desc);
+    bool triple = swapChain.IsOk();
+    for (int index = 0; index < 7; ++index) {
+        triple = triple && frameOnce();
+    }
+
+    Check(triple && device.ResizeSwapChain(swapChain.Value(), 96, 64).IsOk() && frameOnce() &&
+              frameOnce() && frameOnce() && frameOnce(),
+          name, "triple buffered swap chain presents and resizes");
+    if (swapChain) {
+        device.Retire(swapChain.Value());
+    }
+
+    Check(device.WaitIdle().IsOk(), name, "triple buffered swap chain destroyed");
 }
 
 // 다른 스레드에서 fence 완료를 기다린 결과다.

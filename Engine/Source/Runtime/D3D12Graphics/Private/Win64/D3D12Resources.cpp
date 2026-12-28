@@ -13,7 +13,8 @@ Result<SwapChainHandle> D3D12Device::CreateSwapChain(const SwapChainDesc& desc) 
     platform::LockGuard lock(gate_);
 
     if (desc.surface.window == nullptr || desc.width == 0 || desc.height == 0 ||
-        !IsValidSwapChainColorSpace(desc.colorSpace)) {
+        !IsValidSwapChainColorSpace(desc.colorSpace) ||
+        !IsValidSwapChainBufferCount(desc.bufferCount)) {
         return Result<SwapChainHandle>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -22,6 +23,7 @@ Result<SwapChainHandle> D3D12Device::CreateSwapChain(const SwapChainDesc& desc) 
     record.width = desc.width;
     record.height = desc.height;
     record.vsync = desc.vsync;
+    record.bufferCount = desc.bufferCount;
     auto opened = OpenSwapChain(record, desc.width, desc.height, desc.colorSpace,
                                 SwapChainPresentMode::Direct);
     if (!opened) {
@@ -34,7 +36,7 @@ Result<SwapChainHandle> D3D12Device::CreateSwapChain(const SwapChainDesc& desc) 
         return Result<SwapChainHandle>::Failure(reserved.Error());
     }
     // 앞 절반은 sRGB view, 뒤 절반은 raw view의 칸이다.
-    constexpr uint32 ViewCount = 2 * SwapChainBufferCount;
+    constexpr uint32 ViewCount = 2 * MaxSwapChainBuffers;
     uint32 rtvIndices[ViewCount];
     for (uint32 view = 0; view < ViewCount; ++view) {
         auto allocated = rtvs_.Allocate();
@@ -46,9 +48,9 @@ Result<SwapChainHandle> D3D12Device::CreateSwapChain(const SwapChainDesc& desc) 
         }
         rtvIndices[view] = allocated.Value();
     }
-    for (uint32 index = 0; index < SwapChainBufferCount; ++index) {
+    for (uint32 index = 0; index < MaxSwapChainBuffers; ++index) {
         record.rtv[index] = rtvIndices[index];
-        record.rawRtv[index] = rtvIndices[SwapChainBufferCount + index];
+        record.rawRtv[index] = rtvIndices[MaxSwapChainBuffers + index];
     }
     auto views = CreateSwapChainViews(record);
     if (!views) {
@@ -155,7 +157,7 @@ Result<void> D3D12Device::OpenSwapChain(SwapChainRecord& record, uint32 width, u
     desc.SampleDesc.Count = 1;
     // Paced의 백버퍼는 복사로만 채운다. 렌더 타깃 용도는 두 방식에 같이 둔다.
     desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-    desc.BufferCount = paced ? D3D12PacedPresenter::BufferCount : SwapChainBufferCount;
+    desc.BufferCount = paced ? D3D12PacedPresenter::BufferCount : record.bufferCount;
     desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
     desc.Flags = SwapChainFlags(mode);
     ComRef<IDXGISwapChain1> created;
@@ -227,7 +229,7 @@ Result<void> D3D12Device::RebuildSwapChain(SwapChainRecord& record, uint32 width
     record.frameOpen = false;
     if (record.swapChain && record.mode == mode) {
         const uint32 count = mode == SwapChainPresentMode::Paced ? D3D12PacedPresenter::BufferCount
-                                                                 : SwapChainBufferCount;
+                                                                 : record.bufferCount;
         const HRESULT resized = record.swapChain->ResizeBuffers(
             count, width, height, MappingOf(SwapChainBufferFormat(colorSpace)).rtv,
             SwapChainFlags(mode));
@@ -1503,7 +1505,7 @@ void D3D12Device::Retire(SwapChainHandle handle) noexcept {
         record->presenter.Reset();
     }
 
-    for (uint32 index = 0; index < SwapChainBufferCount; ++index) {
+    for (uint32 index = 0; index < MaxSwapChainBuffers; ++index) {
         Defer(ComRef<ID3D12Resource>(), -1, record->rawRtv[index]);
         Defer(Move(record->buffers[index]), -1, record->rtv[index]);
     }
@@ -1568,7 +1570,7 @@ Result<void> D3D12Device::CreateSwapChainViews(SwapChainRecord& record) noexcept
     // 이미 부호화된 값을 그대로 쓰는 view다(SwapChainEncoding::Raw).
     D3D12_RENDER_TARGET_VIEW_DESC rawView = view;
     rawView.Format = MappingOf(SwapChainBufferFormat(record.colorSpace)).rtv;
-    for (uint32 index = 0; index < SwapChainBufferCount; ++index) {
+    for (uint32 index = 0; index < record.bufferCount; ++index) {
         if (FAILED(record.swapChain->GetBuffer(index, IID_PPV_ARGS(record.buffers[index].Out())))) {
             return Fail("swap chain GetBuffer failed");
         }

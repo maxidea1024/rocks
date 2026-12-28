@@ -20,7 +20,8 @@ Result<SwapChainHandle> D3D11Device::CreateSwapChain(const SwapChainDesc& desc) 
 
     platform::LockGuard lock(gate_);
     if (desc.surface.window == nullptr || desc.width == 0 || desc.height == 0 ||
-        !IsValidSwapChainColorSpace(desc.colorSpace)) {
+        !IsValidSwapChainColorSpace(desc.colorSpace) ||
+        !IsValidSwapChainBufferCount(desc.bufferCount)) {
         return Result<SwapChainHandle>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -30,7 +31,7 @@ Result<SwapChainHandle> D3D11Device::CreateSwapChain(const SwapChainDesc& desc) 
     swapDesc.Format = MappingOf(SwapChainBufferFormat(desc.colorSpace)).rtv;
     swapDesc.SampleDesc.Count = 1;
     swapDesc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-    swapDesc.BufferCount = SwapChainBufferCount;
+    swapDesc.BufferCount = desc.bufferCount;
     swapDesc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
     const HWND window = static_cast<HWND>(desc.surface.window);
     SwapChainRecord record;
@@ -44,6 +45,7 @@ Result<SwapChainHandle> D3D11Device::CreateSwapChain(const SwapChainDesc& desc) 
     record.width = desc.width;
     record.height = desc.height;
     record.vsync = desc.vsync;
+    record.bufferCount = desc.bufferCount;
     auto colored = ApplySwapChainColorSpace(record, desc.colorSpace);
     if (!colored) {
         return Result<SwapChainHandle>::Failure(colored.Error());
@@ -107,7 +109,7 @@ Result<void> D3D11Device::RebuildSwapChain(SwapChainRecord& record, uint32 width
     record.broken = true;
     record.frameOpen = false;
     const HRESULT resized = record.swapChain->ResizeBuffers(
-        SwapChainBufferCount, width, height, MappingOf(SwapChainBufferFormat(colorSpace)).rtv, 0);
+        record.bufferCount, width, height, MappingOf(SwapChainBufferFormat(colorSpace)).rtv, 0);
     if (FAILED(resized)) {
         return Fail("IDXGISwapChain::ResizeBuffers", resized);
     }

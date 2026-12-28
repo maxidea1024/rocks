@@ -95,6 +95,12 @@ TEST(SwapChainColorSpace_CallRules) {
     device.SetDisplay(HdrDisplay(), true);
     const SwapChainColorSpace unknown = static_cast<SwapChainColorSpace>(9);
     CHECK(device.CreateSwapChain(WindowDesc(unknown)).Error() == ErrorCode::InvalidArgument);
+    for (const uint32 count : {0u, MinSwapChainBuffers - 1, MaxSwapChainBuffers + 1}) {
+        SwapChainDesc odd = WindowDesc(SwapChainColorSpace::Srgb);
+        odd.bufferCount = count;
+        CHECK(device.CreateSwapChain(odd).Error() == ErrorCode::InvalidArgument);
+    }
+
     auto created = device.CreateSwapChain(WindowDesc(SwapChainColorSpace::Srgb));
     REQUIRE(created);
     const SwapChainHandle swapChain = created.Value();

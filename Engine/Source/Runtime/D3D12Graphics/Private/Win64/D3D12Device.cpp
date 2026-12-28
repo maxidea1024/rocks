@@ -6,6 +6,14 @@
 
 namespace rocks::graphics::d3d12 {
 
+namespace {
+
+// 기록 저장소를 기다린 일은 처음 몇 번과 그 뒤 일정한 횟수마다만 로그에 남긴다.
+constexpr uint64 AllocatorWaitReports = 8;
+constexpr uint64 AllocatorWaitEvery = 600;
+
+} // namespace
+
 D3D12Device::D3D12Device(Allocator& allocator) noexcept
     : adapterName_(allocator), lastError_(allocator), buffers_(allocator), textures_(allocator),
       pipelines_(allocator), swapChains_(allocator), heaps_(allocator), retired_(allocator),
@@ -37,6 +45,10 @@ D3D12Device::~D3D12Device() {
     if (queue_ && fence_ && fenceEvent_ != nullptr && staging_) {
         auto idle = WaitIdle();
         (void)idle;
+        Log::Info(LogGraphicsD3D12,
+                  "D3D12 used {Allocators} command allocators; recording waited {Waits} times for "
+                  "one",
+                  allocators_.Size(), allocatorWaits_);
     }
     // 모든 제출이 끝났거나(WaitIdle) 장치가 제거되어 관찰 스레드가 곧 빠져나온다.
     timeline_.StopWatcher();
@@ -660,11 +672,25 @@ Result<uint32> D3D12Device::PickCommandAllocator() noexcept {
     if (oldest == NumericLimits<uint32>::Max() || !ownership_.IsOwner()) {
         return Result<uint32>::Failure(ErrorCode::Busy);
     }
+    const uint64 start = platform::MonotonicNanoseconds();
     auto waited = WaitFenceOwner(allocators_[oldest].fenceValue);
+    ReportAllocatorWait(platform::MonotonicNanoseconds() - start);
     if (!waited) {
         return Result<uint32>::Failure(waited.Error());
     }
     return Result<uint32>::Success(oldest);
+}
+
+void D3D12Device::ReportAllocatorWait(uint64 elapsed) noexcept {
+    ++allocatorWaits_;
+    if (allocatorWaits_ > AllocatorWaitReports && allocatorWaits_ % AllocatorWaitEvery != 0) {
+        return;
+    }
+
+    Log::Warning(LogGraphicsD3D12,
+                 "Recording waited {Elapsed} us for the GPU ({Count} so far): all {Limit} command "
+                 "allocators are in use",
+                 elapsed / 1'000u, allocatorWaits_, MaxCommandAllocators);
 }
 
 // 소유 스레드가 value 완료를 직접 기다린다(업로드·readback·WaitIdle·저장소 재사용).

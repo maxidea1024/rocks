@@ -26,8 +26,6 @@ inline constexpr UINT MaxBoundShaderResources = D3D11_COMMONSHADER_INPUT_RESOURC
 // CS가 묶는 UAV slot 수다(구조화 버퍼와 storage image가 함께 쓴다).
 inline constexpr UINT MaxBoundUnorderedViews = 8;
 
-// 기록 중 그릴 수 있는 스왑체인 버퍼 수다(flip model 최소 2).
-inline constexpr uint32 SwapChainBufferCount = 2;
 // 서로 다른 SamplerDesc 조합 수의 상한이다(D3D12와 같다. D3D11 자체 한도는 4096개).
 inline constexpr uint32 SamplerCapacity = 256;
 inline constexpr uint32 MaxMipLevels = 16;

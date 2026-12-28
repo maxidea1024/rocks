@@ -60,11 +60,12 @@ constexpr usize FailureMessageBytes = 160;
 const char* RemovedReasonName(HRESULT reason) noexcept;
 
 // 기록 저장소(command allocator) 수의 상한이다. 끝난 제출의 저장소를 다시 쓰고, 모두 GPU가 쓰는
-// 중이면 이 수까지 새로 만든다. 프레임 수 제한(프레임 slot, RenderBase 5.3절)은 장치 밖에서 하므로
-// 보통은 slot 수 + 업로드 정도만 쓴다. 상한에 닿으면 가장 오래된 제출을 기다린다.
-constexpr uint32 MaxCommandAllocators = 8;
-// Direct 스왑체인의 백버퍼 수다. Paced의 것은 D3D12PacedPresenter가 갖고 view가 없다.
-constexpr uint32 SwapChainBufferCount = 2;
+// 중이면 이 수까지 새로 만든다. 프레임 수 제한(프레임 slot, RenderBase 5.3절)은 장치 밖에서 한다.
+// 한 프레임이 프레임 기록, 업로드, readback 요청마다 하나씩 쓰므로 slot 수만큼 겹치면 수십 개가
+// 된다. 상한에 닿으면 기록하는 스레드가 GPU를 기다리고, 그동안 다음 일을 받지 못한 GPU는
+// 앞의 일을 끝내면 논다(8일 때 그 대기가 잡혔다 — RenderBase 5.3절). 그래서 넉넉히 둔다: 쓰는
+// 만큼만 만든다.
+constexpr uint32 MaxCommandAllocators = 64;
 // RTV·DSV 원본(CPU 전용) descriptor 칸 수다. 살아 있는 렌더 타깃·깊이 텍스처와 transient 풀이 다시
 // 쓰려고 잡아 둔 placed 텍스처가 같이 쓴다(장면 S의 view 11개에 DBuffer 셋이 더해져 128을 넘었다 —
 // Renderer 28.7.2절 RS5f2b). 칸당 약 32 byte라 4096칸도 128 KB다(UE는 offline heap을 늘린다 — SRV와
@@ -97,7 +98,7 @@ constexpr uint32 UavTableKind = 1;
 constexpr uint32 SamplerTableKind = 2;
 constexpr uint32 TableKindCount = 3;
 // 스왑체인 하나가 파괴될 때 retire 목록에 넣는 항목 수(스왑체인 + 버퍼마다 하나)다.
-constexpr usize SwapChainRetireEntries = 1 + 2 * SwapChainBufferCount;
+constexpr usize SwapChainRetireEntries = 1 + 2 * MaxSwapChainBuffers;
 // 소멸 때까지 놓지 않을 retire 항목의 fence 값이다. 정상 동작 중의 완료 값은 이 값에 닿지
 // 않는다.
 constexpr uint64 RetainUntilDestructionFence = NumericLimits<uint64>::Max();
@@ -397,10 +398,13 @@ struct SwapChainRecord {
     // Paced일 때만 있다.
     UniquePtr<D3D12PacedPresenter> presenter;
     PacedFrame pairs[PacedPresentQueue::PairCount];
-    ComRef<ID3D12Resource> buffers[SwapChainBufferCount];
+    // Direct의 버퍼 수다. Paced의 것은 D3D12PacedPresenter가 갖고 view가 없다.
+    uint32 bufferCount = MinSwapChainBuffers;
+    // 앞의 bufferCount개만 쓴다. view의 칸은 늘 모두 잡아 둔다.
+    ComRef<ID3D12Resource> buffers[MaxSwapChainBuffers];
     // 버퍼마다 UNORM_SRGB view와 UNORM view다(SwapChainEncoding — Srgb·Raw).
-    uint32 rtv[SwapChainBufferCount] = {};
-    uint32 rawRtv[SwapChainBufferCount] = {};
+    uint32 rtv[MaxSwapChainBuffers] = {};
+    uint32 rawRtv[MaxSwapChainBuffers] = {};
     uint32 width = 0;
     uint32 height = 0;
     bool vsync = true;
@@ -1153,6 +1157,8 @@ private:
     // 묶인 정점 버퍼 하나를 지금 파이프라인의 stride로 IA에 건다.
     void ApplyVertexBuffer(uint32 stream) noexcept;
     void ReportSlowPresent(const SwapChainRecord& record, uint64 elapsed) noexcept;
+    // 기록 저장소가 모자라 GPU를 기다린 시간을 로그에 남긴다.
+    void ReportAllocatorWait(uint64 elapsed) noexcept;
     // Direct present 하나를 기록한다. shown은 Present가 돌아온 시각이다.
     void RecordDirectPresent(SwapChainRecord& record, uint64 shown) noexcept;
 
@@ -1533,6 +1539,7 @@ private:
     uint64 presents_ = 0;
     // 오래 막힌 present 수다(ReportSlowPresent).
     uint64 slowPresents_ = 0;
+    uint64 allocatorWaits_ = 0;
     TextureHandle white_;
     SlotHandle boundPipeline_;
     BoundVertexBuffer boundVertex_[MaxVertexStreams];

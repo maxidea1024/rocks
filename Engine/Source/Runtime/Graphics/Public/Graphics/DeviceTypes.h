@@ -169,12 +169,26 @@ constexpr PixelFormat SwapChainBufferFormat(SwapChainColorSpace colorSpace) noex
                                                    : SwapChainFormat(colorSpace);
 }
 
+// 스왑체인의 버퍼 수의 범위다(SwapChainDesc::bufferCount).
+inline constexpr uint32 MinSwapChainBuffers = 2;
+inline constexpr uint32 MaxSwapChainBuffers = 3;
+
+constexpr bool IsValidSwapChainBufferCount(uint32 count) noexcept {
+    return count >= MinSwapChainBuffers && count <= MaxSwapChainBuffers;
+}
+
 struct SwapChainDesc {
     NativeSurface surface;
     uint32 width = 0;
     uint32 height = 0;
     // 수직 동기화로 present한다.
     bool vsync = true;
+    // 표시와 그리기가 돌려 쓰는 버퍼 수다(MinSwapChainBuffers–MaxSwapChainBuffers). 3이면 화면에
+    // 나갈 차례를 기다리는 그림이 있어도 다음 그림을 그릴 버퍼가 남아 GPU가 덜 논다. 대신 그림 한
+    // 장의 메모리를 더 쓰고, 수직 동기화에서 입력이 한 프레임까지 더 늦게 보일 수 있다. D3D12와
+    // D3D11의 Direct가 쓴다. Vulkan은 늘 3개를 요청하고, 나머지 backend는 OS가 정한다. 범위 밖이면
+    // 만들기가 InvalidArgument다.
+    uint32 bufferCount = MinSwapChainBuffers;
     // 창이나 화면이 받지 않으면 만들기가 Unsupported다(SDR로 바꾸지 않는다). 있는 스왑체인은
     // Device::SetSwapChainColorSpace로 바꾼다.
     SwapChainColorSpace colorSpace = SwapChainColorSpace::Srgb;

@@ -408,7 +408,8 @@ Result<SwapChainHandle> VulkanDevice::CreateSwapChain(const SwapChainDesc& desc)
 
     platform::LockGuard lock(gate_);
     if (desc.surface.window == nullptr || desc.width == 0 || desc.height == 0 ||
-        !IsValidSwapChainColorSpace(desc.colorSpace)) {
+        !IsValidSwapChainColorSpace(desc.colorSpace) ||
+        !IsValidSwapChainBufferCount(desc.bufferCount)) {
         return Result<SwapChainHandle>::Failure(ErrorCode::InvalidArgument);
     }
 
