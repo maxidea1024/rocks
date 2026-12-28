@@ -3,6 +3,7 @@
 #include "FrameGenerationTestPattern.h"
 #include "PostTestImages.h"
 #include "SandboxShaders.h"
+#include "TexelCodec.h"
 #include <Core/Containers/Array.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Math/MathUtility.h>
@@ -142,6 +143,8 @@ struct FrameDesc {
     IntVec2 renderSize = WindowSize;
     // 장면 텍스처 안 view의 자리다. 앞쪽 여백에는 틀린 값을 채운다.
     IntVec2 viewMin;
+    // 장면 층을 SDR view의 표시 형식(RGBA8UnormSrgb)으로 준다. 거짓이면 RGBA16Float다.
+    bool srgbLayer = false;
     uint32 transferFunction = render::OpticalFlowTransferSdr;
     Vec2 luminance = Vec2(0.0f, 80.0f);
     VelocitySource velocity = VelocitySource::Full;
@@ -168,6 +171,43 @@ Mat4d CameraMotion(const FrameDesc& desc) noexcept {
     }
 
     return clipToPrevClip;
+}
+
+// 장면 층을 RGBA8UnormSrgb 텍스처로 올린다. 읽으면 image의 선형 색(8 bit로 반올림한 것)이다.
+bool UploadSrgbLayer(render::RenderGraph& graph, Allocator& allocator, const Image& image,
+                     render::GraphTexture& out) noexcept {
+    constexpr uint32 TexelBytes = 4;
+    const IntVec2 size = image.Size();
+    Array<uint8> bytes(allocator);
+    if (!bytes.TryResize(static_cast<usize>(size.x) * static_cast<usize>(size.y) * TexelBytes)) {
+        return false;
+    }
+
+    uint8* target = bytes.Data();
+    for (int32 y = 0; y < size.y; ++y) {
+        for (int32 x = 0; x < size.x; ++x) {
+            for (uint32 channel = 0; channel < TexelBytes; ++channel) {
+                const double value = static_cast<double>(image.At(x, y, channel));
+                const double stored = channel < ColorChannels ? LinearToSrgb(value) : value;
+                *target++ = static_cast<uint8>(math::Clamp(stored, 0.0, 1.0) * 255.0 + 0.5);
+            }
+        }
+    }
+
+    graphics::TextureDesc desc;
+    desc.width = static_cast<uint32>(size.x);
+    desc.height = static_cast<uint32>(size.y);
+    desc.format = graphics::PixelFormat::RGBA8UnormSrgb;
+    desc.usage = graphics::TextureUsage::Sampled;
+    auto texture = graph.CreateTexture(desc, "InterpolationTestSrgbColor");
+    if (!texture ||
+        !graph.UploadTexture(texture.Value(), 0, Span<const uint8>(bytes.Data(), bytes.Size()))
+             .IsOk()) {
+        return false;
+    }
+
+    out = texture.Value();
+    return true;
 }
 
 class Harness {
@@ -310,7 +350,11 @@ private:
 
     bool MakeInputs(render::RenderGraph& graph, const FrameDesc& desc,
                     render::FrameInterpolationInputs& inputs) noexcept {
-        if (!Upload(graph, allocator_, current, "InterpolationTestColor", inputs.sceneColor) ||
+        const bool uploaded =
+            desc.srgbLayer
+                ? UploadSrgbLayer(graph, allocator_, current, inputs.sceneColor)
+                : Upload(graph, allocator_, current, "InterpolationTestColor", inputs.sceneColor);
+        if (!uploaded ||
             !Upload(graph, allocator_, depth_, "InterpolationTestDepth", inputs.depth)) {
             return false;
         }
@@ -328,6 +372,8 @@ private:
             return false;
         }
 
+        inputs.sceneColorFormat = desc.srgbLayer ? graphics::PixelFormat::RGBA8UnormSrgb
+                                                 : graphics::PixelFormat::RGBA16Float;
         inputs.windowSize = desc.window;
         inputs.sceneRectMin = desc.rectMin;
         inputs.sceneRectSize = desc.rectSize;
@@ -398,6 +444,9 @@ private:
         inputs = valid;
         inputs.transferFunction = 1;
         InterpolationCheck(rejects(inputs), "an unknown transfer function is rejected");
+        inputs = valid;
+        inputs.sceneColorFormat = graphics::PixelFormat::RGBA8Unorm;
+        InterpolationCheck(rejects(inputs), "an unsupported scene layer format is rejected");
         // 거부한 입력은 그래프와 이력을 더럽히지 않으므로 같은 그래프가 올바른 입력을 받는다.
         return static_cast<bool>(self.interpolation_.AddPasses(graph, cache, self.history_, valid));
     }
@@ -927,6 +976,43 @@ bool CheckScRgb(Harness& harness, const Pattern& bright) noexcept {
     return true;
 }
 
+// SDR 창의 장면 층(RGBA8UnormSrgb)으로도 이력을 쌓고 생성한다. 형식이 바뀐 프레임은 다시 시작한다.
+bool CheckSrgbLayer(Harness& harness, const Pattern& pattern) noexcept {
+    // 8 bit sRGB의 반올림이 가장 밝은 자리에서 만드는 선형 오차다(반 단계 × 기울기 2.3 미만).
+    constexpr float SrgbRounding = 0.5f * 2.3f / 255.0f;
+    Scene scene;
+    scene.background = &pattern;
+    FrameDesc frame;
+    frame.scene = &scene;
+    if (!Restart(harness, frame, 1)) {
+        return false;
+    }
+
+    ++frame.frame;
+    frame.srgbLayer = true;
+    if (!harness.Run(frame)) {
+        return false;
+    }
+
+    InterpolationCheck(!harness.hasGenerated, "a new scene layer format restarts");
+    ++frame.frame;
+    if (!harness.Run(frame)) {
+        return false;
+    }
+
+    InterpolationCheck(harness.hasGenerated, "an sRGB scene layer keeps a history");
+    CheckSameImage(harness.generated, harness.current, WholeWindow(), SameColor + SrgbRounding,
+                   "a still frame of an sRGB scene layer keeps its colors");
+    scene.backgroundStep = IntVec2(6, -3);
+    if (!Restart(harness, frame, 2)) {
+        return false;
+    }
+
+    CheckRelativeError(harness, Interior(frame, 24), 0.05,
+                       "a moving sRGB scene layer is close to the middle frame");
+    return true;
+}
+
 } // namespace
 
 uint32 RunFrameInterpolationChecks(const char* name, graphics::Device& device,
@@ -962,13 +1048,14 @@ uint32 RunFrameInterpolationChecks(const char* name, graphics::Device& device,
         Harness harness(device, allocator, *set);
         Scene still;
         still.background = &dark;
-        const bool ran =
-            CheckStill(harness, still) && CheckUniformMotion(harness, dark) &&
-            CheckMovingObject(harness, dark, bright) && CheckCameraMotion(harness, dark, bright) &&
-            CheckHoles(harness, dark, bright) &&
-            CheckFlowMotion(harness, IntVec2(0, 0), WindowSize) && CheckSceneRect(harness, dark) &&
-            CheckCut(harness, dark, bright) && CheckLens(harness, dark, bright) &&
-            CheckSizes(harness, dark) && CheckScRgb(harness, bright);
+        const bool ran = CheckStill(harness, still) && CheckUniformMotion(harness, dark) &&
+                         CheckMovingObject(harness, dark, bright) &&
+                         CheckCameraMotion(harness, dark, bright) &&
+                         CheckHoles(harness, dark, bright) &&
+                         CheckFlowMotion(harness, IntVec2(0, 0), WindowSize) &&
+                         CheckSceneRect(harness, dark) && CheckCut(harness, dark, bright) &&
+                         CheckLens(harness, dark, bright) && CheckSizes(harness, dark) &&
+                         CheckScRgb(harness, bright) && CheckSrgbLayer(harness, bright);
         InterpolationCheck(ran, "every frame runs");
         FrameDesc rejected;
         rejected.scene = &still;

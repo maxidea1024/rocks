@@ -2,8 +2,10 @@
 
 #include <Core/Result.h>
 #include <Graphics/FenceTimeline.h>
+#include <Graphics/PacedFrameGate.h>
 #include <Graphics/PacedPresentQueue.h>
 #include <Graphics/PresentPacing.h>
+#include <Graphics/PresentTimeline.h>
 #include <Platform/Sync.h>
 #include <Platform/Thread.h>
 #include <Platform/Win64/ComRef.h>
@@ -51,6 +53,8 @@ public:
         Image rendered;
         // PacedPresentDesc::captures다. 비어 있으면 갈무리하지 않는다.
         Image captures[2];
+        // PacedPresentDesc::gate다.
+        PacedFrameGate* gate = nullptr;
     };
 
     struct PresentOptions {
@@ -103,14 +107,16 @@ public:
     // 마지막 실패를 꺼낸다. 없으면 stage가 null이다.
     Failure TakeFailure() noexcept;
 
-    PacedPresentStatistics Statistics() const noexcept;
+    PresentStatistics Statistics() const noexcept;
 
 private:
     static void Run(void* raw) noexcept;
 
     Result<void> Show(Frame& frame) noexcept;
     // 그림 하나를 다음 백버퍼에 복사하고 pacing_의 목표 시각에 내보낸다.
-    Result<void> ShowImage(const Image& image, const Image& capture, bool generated) noexcept;
+    // inputTime은 이 그림이 담은 입력의 시각이다(생성 프레임은 0).
+    Result<void> ShowImage(const Image& image, const Image& capture, bool generated,
+                           uint64 inputTime) noexcept;
     // 백버퍼에 복사한다. capture가 있으면 백버퍼에서 다시 그리로 복사한다.
     Result<void> CopyToBackBuffer(const Image& image, const Image& capture) noexcept;
     // DXGI가 표시를 하나 더 받을 때까지 기다린다. 화면이 오래 멈춰 있으면 기다리기를 그만둔다.
@@ -138,6 +144,7 @@ private:
     HANDLE latencyWait_ = nullptr;
     PresentOptions options_;
     PresentPacing pacing_;
+    PresentTimeline presents_;
     // 마지막 Present가 돌아온 시각이다.
     uint64 lastShown_ = 0;
     // 기다려 얻은 표시 자리를 아직 쓰지 않았다(복사나 Present가 실패했다). 다음 그림이 그 자리를
@@ -155,7 +162,7 @@ private:
     uint64 slowWaits_ = 0;
 
     mutable platform::Mutex recordMutex_;
-    PacedPresentStatistics statistics_ ROCKS_GUARDED_BY(recordMutex_);
+    PresentStatistics statistics_ ROCKS_GUARDED_BY(recordMutex_);
     Failure failure_ ROCKS_GUARDED_BY(recordMutex_);
 };
 

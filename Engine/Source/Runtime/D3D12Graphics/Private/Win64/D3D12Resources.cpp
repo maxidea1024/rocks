@@ -130,6 +130,10 @@ Result<void> D3D12Device::OpenSwapChain(SwapChainRecord& record, uint32 width, u
     record.swapChain.Reset();
     record.presenter.Reset();
     record.colorSpaceSet = false;
+    // 새 스왑체인은 present 번호를 처음부터 센다.
+    record.statistics = {};
+    record.timeline.Reset();
+    record.presentInputTime = 0;
     const bool paced = mode == SwapChainPresentMode::Paced;
     if (paced) {
         auto made = UniquePtr<D3D12PacedPresenter>::TryMake(allocator_, *device_.Get(), timeline_);
@@ -455,6 +459,7 @@ Result<void> D3D12Device::PresentPaced(SwapChainHandle handle,
     frame.submission.ready = desc.ready;
     frame.submission.hasGenerated = desc.hasGenerated;
     frame.submission.inputTime = desc.inputTime;
+    frame.gate = desc.gate;
     frame.rendered = {rendered->resource.Share(), rendered->committed.At(0, 0)};
     if (desc.hasGenerated) {
         frame.generated = {generated->resource.Share(), generated->committed.At(0, 0)};
@@ -502,22 +507,41 @@ Result<void> D3D12Device::ReleasePacedFrame(SwapChainHandle handle) noexcept {
     return found.Value()->presenter->Frames().Release();
 }
 
-Result<PacedPresentStatistics>
-D3D12Device::GetPacedPresentStatistics(SwapChainHandle handle) noexcept {
+Result<PresentStatistics> D3D12Device::GetPresentStatistics(SwapChainHandle handle) noexcept {
     auto owner = ownership_.Check();
     if (!owner) {
-        return Result<PacedPresentStatistics>::Failure(owner.Error());
+        return Result<PresentStatistics>::Failure(owner.Error());
     }
 
     platform::LockGuard lock(gate_);
-    auto found = FindPaced(handle);
-    if (!found) {
-        return Result<PacedPresentStatistics>::Failure(found.Error());
+    const SwapChainRecord* record = swapChains_.Find(handle.slot);
+    if (record == nullptr) {
+        return Result<PresentStatistics>::Failure(ErrorCode::StaleHandle);
     }
 
-    const D3D12PacedPresenter* presenter = found.Value()->presenter.Get();
-    return Result<PacedPresentStatistics>::Success(presenter != nullptr ? presenter->Statistics()
-                                                                        : PacedPresentStatistics{});
+    return Result<PresentStatistics>::Success(record->presenter ? record->presenter->Statistics()
+                                                                : record->statistics);
+}
+
+Result<void> D3D12Device::SetPresentInputTime(SwapChainHandle handle, uint64 inputTime) noexcept {
+    auto owner = ownership_.Check();
+    if (!owner) {
+        return Result<void>::Failure(owner.Error());
+    }
+
+    platform::LockGuard lock(gate_);
+    SwapChainRecord* record = swapChains_.Find(handle.slot);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (record->mode == SwapChainPresentMode::Paced) {
+        return FailCode<void>(ErrorCode::InvalidArgument,
+                              "a paced frame carries its input time in PresentPaced");
+    }
+
+    record->presentInputTime = inputTime;
+    return Result<void>::Success();
 }
 
 Result<SwapChainDisplay> D3D12Device::QuerySwapChainDisplay(SwapChainHandle handle) noexcept {

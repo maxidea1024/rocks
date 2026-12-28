@@ -1233,6 +1233,8 @@ struct PacedFrame {
     TextureHandle rendered;
 };
 
+class PacedFrameGate;
+
 // 빌린 쌍을 내보내는 요청이다(Device::PresentPaced).
 struct PacedPresentDesc {
     // 쌍을 다 그린 graphics queue의 지점이다(EndFrame이 돌려준 값).
@@ -1241,6 +1243,9 @@ struct PacedPresentDesc {
     bool hasGenerated = false;
     // 이 프레임이 입력을 읽은 시각(ns, platform::MonotonicNanoseconds)이다. 모르면 0이다.
     uint64 inputTime = 0;
+    // null이 아니면 두 그림의 표시가 끝난 뒤(실패해도) 표시 스레드가 Return을 한 번 부른다.
+    // PresentPaced가 성공했을 때만이다. 스왑체인보다 오래 살아야 한다.
+    PacedFrameGate* gate = nullptr;
     // 내보낸 차례대로 백버퍼를 그대로 복사받는 텍스처다(시험·갈무리용). [0]이 먼저 나간 그림이고,
     // hasGenerated가 거짓이면 [0]만 쓴다. 창과 크기·형식이 같은 RenderTarget이어야 한다. null이면
     // 복사하지 않는다. 표시가 끝난 뒤(스왑체인을 다시 만들거나 놓은 뒤)에 읽는다. 그때까지 그
@@ -1248,14 +1253,19 @@ struct PacedPresentDesc {
     TextureHandle captures[2];
 };
 
-// Paced 스왑체인의 표시 기록이다(Device::GetPacedPresentStatistics). 방식을 바꾸면 0부터 다시 센다.
-struct PacedPresentStatistics {
+// 스왑체인의 표시 기록이다(Device::GetPresentStatistics). 표시 방식을 바꾸면 0부터 다시 센다.
+// Direct는 generatedPresents와 pacingError가 늘 0이다.
+struct PresentStatistics {
     uint64 generatedPresents = 0;
     uint64 renderedPresents = 0;
     // 마지막으로 간격을 맞춘 표시가 목표보다 늦은 시간(ns)이다.
     uint64 pacingError = 0;
-    // 마지막 그린 프레임이 입력을 읽고 나갈 때까지 걸린 시간(ns)이다. inputTime이 없었으면 0이다.
+    // 마지막 그린 프레임이 입력을 읽고 나서 Present가 돌아올 때까지 걸린 시간(ns)이다. 입력 시각이
+    // 없었으면 0이다.
     uint64 inputToPresent = 0;
+    // 입력을 읽고 나서 그 그림이 화면에 나올 때까지 걸린 시간(ns)이다. 화면에 나온 시각이 알려진
+    // 마지막 프레임의 값이다. 화면이 시각을 알리지 않으면(합성기를 거치는 창, 찢김 허용) 0이다.
+    uint64 inputToDisplay = 0;
 };
 
 // fence 완료 통지 함수다(Device::NotifyFence). result는 완료면 None, 장치 손실이면 Destroyed, 완료

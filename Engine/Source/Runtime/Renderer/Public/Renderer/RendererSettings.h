@@ -155,6 +155,9 @@
 //   열이다(51.8.15절 PP5d1 — UE r.HDR.*·r.TonemapperGamma, 이름·기본·범위는
 //   Private/DisplayOutputCVars.cpp). 호스트가 FillViewDisplayOutput으로 ViewDesc::displayOutput에
 //   준다.
+// - render.frame_generation(실행 중 변경, 0–1, 기본 0)·render.frame_generation.visualize(실행 중
+//   변경, 0–2, 기본 0): 창의 프레임 생성이다(55.7절 FG4 — 0 끔, 1 FSR. 가시화는 0 장면, 1 움직임,
+//   2 가림). 호스트가 FillFrameGenerationSettings로 프레임 packet에 담는다.
 // - render.eye_adaptation.visualize_debug_type(실행 중 변경, int, 기본 0 — 0·1·2 밖은 검정)·
 //   render.eye_adaptation.visualize_luminance_scale(실행 중 변경, float, 기본 1): HDR 가시화 view의
 //   방식(0 LDR, 1 histogram 백분위, 2 휘도 × 배율)이다(51.4.5절 PP1e3 — UE r.EyeAdaptation.
@@ -207,6 +210,7 @@ class ConfigContext;
 
 namespace rocks::render {
 
+struct FrameGenerationSettings;
 struct PostChainInputs;
 
 // GPU Scene 상한 설정의 범위 끝이다(장치 상한 2^27 원소 ÷ 11 — D3D typed buffer).
@@ -415,6 +419,10 @@ ROCKS_RENDERER_API void FillViewColorSettings(ViewColorSettings& out) noexcept;
 // 놓인 화면이고, null이면 HDR 출력을 자동으로 고르지 않는다.
 ROCKS_RENDERER_API void FillViewDisplayOutput(ViewDisplayOutput& out,
                                               const graphics::SwapChainDisplay* display) noexcept;
+// 설정 render.frame_generation·frame_generation.visualize 값을 담는다(55.7절 FG4 — 등록 전이면
+// 기본값이다). 게임 lane이 읽어 프레임 packet에 싣는다.
+ROCKS_RENDERER_API void FillFrameGenerationSettings(FrameGenerationSettings& out) noexcept;
+
 // 설정 render.hdr.enable 값이다. 호스트가 창의 스왑체인을 HDR로 바꿀지 정한다.
 ROCKS_RENDERER_API bool HdrOutputSetting() noexcept;
 // 설정 render.hdr.paper_white 값(nit)이다. 창 합성의 장면 흰색이다(51.8.17절).

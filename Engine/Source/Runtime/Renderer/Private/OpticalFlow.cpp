@@ -282,10 +282,14 @@ OpticalFlow::~OpticalFlow() = default;
 
 bool OpticalFlow::IsSupported(const graphics::DeviceCaps& caps,
                               const ShaderSet& engineShaders) noexcept {
+    return IsDeviceSupported(caps) &&
+           static_cast<bool>(engineShaders.FindEntry(OpticalFlowSearchComputeType.hash));
+}
+
+bool OpticalFlow::IsDeviceSupported(const graphics::DeviceCaps& caps) noexcept {
     const graphics::DeviceFeatures& features = caps.features;
     return features.computeShaders && features.storageImageExtendedFormats &&
-           features.textureViewRanges &&
-           static_cast<bool>(engineShaders.FindEntry(OpticalFlowSearchComputeType.hash));
+           features.textureViewRanges;
 }
 
 void OpticalFlow::Reset() noexcept {
@@ -354,7 +358,9 @@ Result<OpticalFlowResult> OpticalFlow::AddPasses(RenderGraph& graph, PipelineCac
     }
 
     const bool reset = inputs.reset || history.sceneChange_.IsNull() ||
-                       history.transferFunction_ != inputs.transferFunction;
+                       history.transferFunction_ != inputs.transferFunction ||
+                       (inputs.transferFunction == OpticalFlowTransferScRgb &&
+                        history.luminance_ != inputs.luminance);
     const uint32 write = history.writeIndex_;
     const uint32 read = write ^ 1u;
     const uint32 frameIndex = reset ? 0u : history.frameIndex_;
@@ -590,6 +596,7 @@ Result<OpticalFlowResult> OpticalFlow::AddPasses(RenderGraph& graph, PipelineCac
 
     history.size_ = inputs.size;
     history.transferFunction_ = inputs.transferFunction;
+    history.luminance_ = inputs.luminance;
     history.writeIndex_ = read;
     // 셰이더는 처음 몇 프레임인지만 보므로 끝까지 센 뒤에는 멈춘다(넘쳐서 0이 되지 않게).
     history.frameIndex_ = math::Min(frameIndex + 1u, OpticalFlowWarmupFrames);

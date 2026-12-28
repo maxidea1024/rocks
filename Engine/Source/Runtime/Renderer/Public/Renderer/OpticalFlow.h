@@ -121,6 +121,8 @@ private:
     Array<RenderHandle> retired_;
     IntVec2 size_;
     uint32 transferFunction_ = OpticalFlowTransferSdr;
+    // scRGB의 휘도 범위다. 바뀌면 앞 luma와 밝기 배율이 달라 비교할 수 없다.
+    Vec2 luminance_;
     // 다음 프레임이 쓸 짝의 번호와 프레임 번호다.
     uint32 writeIndex_ = 0;
     uint32 frameIndex_ = 0;
@@ -143,8 +145,11 @@ public:
     static bool IsSupported(const graphics::DeviceCaps& caps,
                             const ShaderSet& engineShaders) noexcept;
 
-    // 한 프레임의 pass를 넣는다. 창 크기나 전달 함수가 바뀌었으면 이력을 버리고 다시 시작한다.
-    // 실패하면 이 그래프는 실행하면 안 된다. 그래프의 Execute가 실패하면 호출자가
+    // 그 가운데 장치 조건만 본다. 셰이더가 없는 것과 가려 알릴 때 쓴다.
+    static bool IsDeviceSupported(const graphics::DeviceCaps& caps) noexcept;
+
+    // 한 프레임의 pass를 넣는다. 창 크기나 전달 함수, scRGB의 휘도 범위가 바뀌었으면 이력을 버리고
+    // 다시 시작한다. 실패하면 이 그래프는 실행하면 안 된다. 그래프의 Execute가 실패하면 호출자가
     // history.Release를 부른다(이력이 쓰이지 않은 텍스처를 가리킨다). 실패: 입력 누락·모르는 전달
     // 함수·틀린 휘도·작은 창 InvalidArgument, 집합에 항목 없음 NotFound(쿠킹 누락), 메모리·
     // 파이프라인·그래프 실패는 그 오류다(모두 Log Error).

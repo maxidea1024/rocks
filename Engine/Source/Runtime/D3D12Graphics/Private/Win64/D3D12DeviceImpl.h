@@ -10,6 +10,7 @@
 #include <Graphics/FenceTimeline.h>
 #include <Graphics/GpuPageAllocator.h>
 #include <Graphics/GraphicsLog.h>
+#include <Graphics/PresentTimeline.h>
 #include <Graphics/SamplerTableCache.h>
 #include <Graphics/SplitTransitionTracker.h>
 #include <Graphics/SubresourceStates.h>
@@ -412,6 +413,11 @@ struct SwapChainRecord {
     // present하지 않은 기록이 이 백버퍼에 그렸다(그리는 중인 프레임, SwapChainPassDesc). load
     // Load는 이때만 받는다.
     bool frameOpen = false;
+    // Direct의 표시 기록이다. Paced의 것은 presenter가 갖는다.
+    PresentStatistics statistics;
+    PresentTimeline timeline;
+    // 다음 present가 담은 입력의 시각이다(SetPresentInputTime).
+    uint64 presentInputTime = 0;
 };
 
 // fence 완료 뒤에 해제할 자원과 descriptor다.
@@ -673,8 +679,9 @@ public:
 
     Result<void> ReleasePacedFrame(SwapChainHandle handle) noexcept override;
 
-    Result<PacedPresentStatistics>
-    GetPacedPresentStatistics(SwapChainHandle handle) noexcept override;
+    Result<PresentStatistics> GetPresentStatistics(SwapChainHandle handle) noexcept override;
+
+    Result<void> SetPresentInputTime(SwapChainHandle handle, uint64 inputTime) noexcept override;
 
     Result<SwapChainDisplay> QuerySwapChainDisplay(SwapChainHandle handle) noexcept override;
 
@@ -1146,6 +1153,8 @@ private:
     // 묶인 정점 버퍼 하나를 지금 파이프라인의 stride로 IA에 건다.
     void ApplyVertexBuffer(uint32 stream) noexcept;
     void ReportSlowPresent(const SwapChainRecord& record, uint64 elapsed) noexcept;
+    // Direct present 하나를 기록한다. shown은 Present가 돌아온 시각이다.
+    void RecordDirectPresent(SwapChainRecord& record, uint64 shown) noexcept;
 
     // 묶인 파이프라인이 선언한 stream에 모두 유효한 버퍼가 있는지다.
     bool StreamsBound() const noexcept;

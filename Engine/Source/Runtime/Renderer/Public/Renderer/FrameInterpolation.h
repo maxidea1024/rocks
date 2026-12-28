@@ -88,9 +88,11 @@ enum class FrameInterpolationView : uint32 {
 
 // 한 프레임의 입력이다.
 struct FrameInterpolationInputs {
-    // 이번 프레임의 장면 층이다. windowSize 크기의 RGBA16Float이고 선형 sRGB 원색이다(SDR은 1.0이
-    // paper white, scRGB는 1.0이 80 nit). 다음 프레임을 위해 이력에 복사한다.
+    // 이번 프레임의 장면 층이다. windowSize 크기이고 읽으면 선형 sRGB 원색이다(1.0이 paper white).
+    // 다음 프레임을 위해 이력에 복사하므로 sceneColorFormat은 그 텍스처의 형식과 같아야 한다:
+    // RGBA8UnormSrgb(SDR view의 표시 형식) 또는 RGBA16Float(HDR·선형 출력).
     GraphTexture sceneColor;
+    graphics::PixelFormat sceneColorFormat = graphics::PixelFormat::RGBA16Float;
     IntVec2 windowSize;
     // 장면 층에서 장면이 차지하는 사각형이다. 이 밖은 이번 그림을 그대로 낸다.
     IntVec2 sceneRectMin;
@@ -121,8 +123,8 @@ struct FrameInterpolationInputs {
 
 // 한 프레임의 출력이다.
 struct FrameInterpolationResult {
-    // 앞 프레임과 이번 프레임 가운데의 장면 층이다(windowSize 크기의 RGBA16Float, sceneColor와 같은
-    // 뜻의 선형 색, alpha 1). 다시 시작한 프레임은 앞 그림이 없으므로 null이다.
+    // 앞 프레임과 이번 프레임 가운데의 장면 층이다(windowSize 크기, 늘 RGBA16Float, sceneColor와
+    // 같은 뜻의 선형 색, alpha 1). 다시 시작한 프레임은 앞 그림이 없으므로 null이다.
     GraphTexture color;
     // 이번 프레임의 optical flow다.
     OpticalFlowResult flow;
@@ -160,6 +162,8 @@ private:
     IntVec2 sceneRectMin_;
     IntVec2 sceneRectSize_;
     uint32 transferFunction_ = OpticalFlowTransferSdr;
+    Vec2 luminance_;
+    graphics::PixelFormat sceneColorFormat_ = graphics::PixelFormat::RGBA16Float;
     bool lensDistortion_ = false;
 };
 
@@ -178,12 +182,12 @@ public:
     static bool IsSupported(const graphics::DeviceCaps& caps,
                             const ShaderSet& engineShaders) noexcept;
 
-    // 한 프레임의 pass를 넣는다. 이력이 없거나 창 크기·장면 사각형·전달 함수·렌즈 왜곡 여부가
-    // 바뀌었으면 생성 프레임 없이 이력만 쌓는다(결과의 color가 null). 실패하면 이 그래프는
-    // 실행하면 안 된다. 그래프의 Execute가 실패하면 호출자가 history.Release를 부른다(이력이 쓰이지
-    // 않은 텍스처를 가리킨다). 실패: 입력 누락·틀린 크기나 카메라 값·모르는 전달 함수
-    // InvalidArgument, 집합에 항목 없음 NotFound(쿠킹 누락), 메모리·파이프라인·그래프 실패는 그
-    // 오류다(모두 Log Error).
+    // 한 프레임의 pass를 넣는다. 이력이 없거나 창 크기·장면 사각형·장면 층의 형식·전달 함수·렌즈
+    // 왜곡 여부가 바뀌었으면 생성 프레임 없이 이력만 쌓는다(결과의 color가 null). 실패하면 이
+    // 그래프는 실행하면 안 된다. 그래프의 Execute가 실패하면 호출자가 history.Release를
+    // 부른다(이력이 쓰이지 않은 텍스처를 가리킨다). 실패: 입력 누락·틀린 크기나 카메라 값·모르는
+    // 형식이나 전달 함수 InvalidArgument, 집합에 항목 없음 NotFound(쿠킹 누락),
+    // 메모리·파이프라인·그래프 실패는 그 오류다(모두 Log Error).
     Result<FrameInterpolationResult> AddPasses(RenderGraph& graph, PipelineCache& cache,
                                                FrameGenerationHistory& history,
                                                const FrameInterpolationInputs& inputs) noexcept;

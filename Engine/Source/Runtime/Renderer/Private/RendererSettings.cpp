@@ -3,6 +3,7 @@
 #include "PostDepthOfFieldCVars.h"
 #include "PostBloomCVars.h"
 #include "DisplayOutputCVars.h"
+#include "FrameGenerationCVars.h"
 #include "PostColorCVars.h"
 #include "PostAntiAliasingCVars.h"
 #include "PostLensCVars.h"
@@ -2007,6 +2008,10 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
     }
 
     if (auto registered = RegisterDisplayOutputCVars(context); !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterFrameGenerationCVars(context); !registered) {
         return registered;
     }
 

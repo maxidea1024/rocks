@@ -6,6 +6,7 @@
 #include "ComputeSelfTest.h"
 #include "ConstantSelfTest.h"
 #include "CookSamplingSelfTest.h"
+#include "FrameGenerationSelfTest.h"
 #include "FrameInterpolationSelfTest.h"
 #include "ShaderParameterSelfTest.h"
 #include "ShaderResourceSelfTest.h"
@@ -698,6 +699,7 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
         failures += RunTemporalSuperResolutionChecks(name, device, result.triangle.GetAllocator());
         failures += RunOpticalFlowChecks(name, device, result.triangle.GetAllocator());
         failures += RunFrameInterpolationChecks(name, device, result.triangle.GetAllocator());
+        failures += RunFrameGenerationChecks(name, device, result.triangle.GetAllocator());
         failures += RunSubsurfaceScatterChecks(name, device, result.triangle.GetAllocator());
         failures += RunMsaaResolveChecks(name, device, result.triangle.GetAllocator());
         failures += RunSkyLightChecks(name, device, result.triangle.GetAllocator());

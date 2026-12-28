@@ -5,6 +5,7 @@
 #include <Platform/Fatal.h>
 
 #include "D3D12DeviceImpl.h"
+#include "D3D12PresentTiming.h"
 
 namespace rocks::graphics::d3d12 {
 
@@ -157,7 +158,7 @@ D3D12PacedPresenter::Failure D3D12PacedPresenter::TakeFailure() noexcept {
     return failure;
 }
 
-PacedPresentStatistics D3D12PacedPresenter::Statistics() const noexcept {
+PresentStatistics D3D12PacedPresenter::Statistics() const noexcept {
     platform::LockGuard lock(recordMutex_);
     return statistics_;
 }
@@ -174,8 +175,13 @@ void D3D12PacedPresenter::Run(void* raw) noexcept {
         }
 
         // 참조는 쌍을 돌려주기 전에 놓는다. 돌려준 뒤에는 그리는 스레드가 이 칸을 다시 쓴다.
+        PacedFrameGate* gate = frame.gate;
         frame = {};
         self.frames_.Complete();
+        // 쌍이 빈 뒤에 알린다. 깨어난 게임 프레임의 AcquirePacedFrame이 기다리지 않는다.
+        if (gate != nullptr) {
+            gate->Return();
+        }
     }
 }
 
@@ -188,17 +194,17 @@ Result<void> D3D12PacedPresenter::Show(Frame& frame) noexcept {
     const bool hasGenerated = frame.submission.hasGenerated;
     (void)pacing_.NextInterval(platform::MonotonicNanoseconds(), hasGenerated);
     if (hasGenerated) {
-        if (auto shown = ShowImage(frame.generated, frame.captures[0], true); !shown) {
+        if (auto shown = ShowImage(frame.generated, frame.captures[0], true, 0); !shown) {
             return shown;
         }
     }
 
     const Image& capture = frame.captures[hasGenerated ? 1 : 0];
-    if (auto shown = ShowImage(frame.rendered, capture, false); !shown) {
+    const uint64 inputTime = frame.submission.inputTime;
+    if (auto shown = ShowImage(frame.rendered, capture, false, inputTime); !shown) {
         return shown;
     }
 
-    const uint64 inputTime = frame.submission.inputTime;
     platform::LockGuard lock(recordMutex_);
     statistics_.inputToPresent =
         inputTime != 0 && lastShown_ > inputTime ? lastShown_ - inputTime : 0;
@@ -206,7 +212,7 @@ Result<void> D3D12PacedPresenter::Show(Frame& frame) noexcept {
 }
 
 Result<void> D3D12PacedPresenter::ShowImage(const Image& image, const Image& capture,
-                                            bool generated) noexcept {
+                                            bool generated, uint64 inputTime) noexcept {
     WaitForQueueSlot();
     if (auto copied = CopyToBackBuffer(image, capture); !copied) {
         return copied;
@@ -225,7 +231,12 @@ Result<void> D3D12PacedPresenter::ShowImage(const Image& image, const Image& cap
     }
 
     slotReady_ = false;
+    const uint64 displayed = RecordPresentTiming(*swapChain_.Get(), presents_, inputTime);
     platform::LockGuard lock(recordMutex_);
+    if (displayed != 0) {
+        statistics_.inputToDisplay = displayed;
+    }
+
     if (generated) {
         ++statistics_.generatedPresents;
     } else {

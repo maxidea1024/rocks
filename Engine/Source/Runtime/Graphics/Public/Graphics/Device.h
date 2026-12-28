@@ -577,12 +577,22 @@ public:
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
-    // Paced 스왑체인의 표시 기록이다. 소유 스레드에서 부른다. 실패: Direct인 스왑체인
-    // InvalidArgument, stale handle StaleHandle.
-    virtual Result<PacedPresentStatistics>
-    GetPacedPresentStatistics(SwapChainHandle swapChain) noexcept {
+    // 스왑체인의 표시 기록이다. 소유 스레드에서 부른다. 두 표시 방식이 같은 자로 재므로 프레임
+    // 생성의 켬·끔을 비교할 수 있다. 실패: stale handle StaleHandle, 기록하지 않는 backend
+    // Unsupported.
+    virtual Result<PresentStatistics> GetPresentStatistics(SwapChainHandle swapChain) noexcept {
         (void)swapChain;
-        return Result<PacedPresentStatistics>::Failure(ErrorCode::Unsupported);
+        return Result<PresentStatistics>::Failure(ErrorCode::Unsupported);
+    }
+
+    // Direct 스왑체인의 다음 present가 담은 입력을 읽은 시각(ns, platform::MonotonicNanoseconds)을
+    // 알린다. present 하나에만 쓰고 지운다. Paced는 PacedPresentDesc::inputTime으로 알린다. 소유
+    // 스레드에서 부른다. 실패: Paced인 스왑체인 InvalidArgument, stale handle StaleHandle, 기록하지
+    // 않는 backend Unsupported.
+    virtual Result<void> SetPresentInputTime(SwapChainHandle swapChain, uint64 inputTime) noexcept {
+        (void)swapChain;
+        (void)inputTime;
+        return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
     // 창이 가장 많이 걸친 화면이다. 창을 옮기거나 OS 설정에서 HDR을 켜고 끄면 값이 바뀌므로

@@ -5,6 +5,7 @@
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
+#include <Renderer/DisplayOutput.h>
 #include <Renderer/FsrUpscalerMath.h>
 #include <Renderer/RendererLog.h>
 #include <RendererShaders/FrameInterpolationShaderParameters.h>
@@ -182,12 +183,29 @@ Result<GraphTexture> CreateTexture(RenderGraph& graph, IntVec2 size, graphics::P
                                  format, name, mips);
 }
 
-// 이력 텍스처를 들이거나(handle이 있음) 새로 만든다.
-Result<GraphTexture> OpenInterpolationHistory(RenderGraph& graph, RenderHandle handle, IntVec2 size,
-                                              graphics::PixelFormat format,
-                                              const char* name) noexcept {
-    return handle.IsNull() ? CreateTexture(graph, size, format, name)
-                           : graph.ImportTexture(handle, name);
+// 앞 프레임의 장면 층을 들이거나(handle이 있음) 새로 만든다. 복사로만 채운다. UAV가 없는
+// sRGB 형식도 받으려고 렌더 타깃으로 만든다(Sampled는 pass가 쓸 수 없다).
+Result<GraphTexture> OpenSceneColorHistory(RenderGraph& graph, RenderHandle handle, IntVec2 size,
+                                           graphics::PixelFormat format) noexcept {
+    constexpr const char* Name = "FrameGenerationSceneColor";
+    if (!handle.IsNull()) {
+        return graph.ImportTexture(handle, Name);
+    }
+
+    graphics::TextureDesc desc;
+    desc.width = static_cast<uint32>(size.x);
+    desc.height = static_cast<uint32>(size.y);
+    desc.format = format;
+    desc.usage = graphics::TextureUsage::RenderTarget;
+    desc.sampler = UpscalerLinearClampSampler();
+    return graph.CreateTexture(desc, Name);
+}
+
+// 이력을 비운 뒤의 프레임 수를 들이거나 새로 만든다.
+Result<GraphTexture> OpenFrameCountHistory(RenderGraph& graph, RenderHandle handle) noexcept {
+    constexpr const char* Name = "FrameGenerationFrameCount";
+    return handle.IsNull() ? CreateTexture(graph, IntVec2(1, 1), FrameCounterFormat, Name)
+                           : graph.ImportTexture(handle, Name);
 }
 
 // 앞에서 0으로 지우는 R32Uint 텍스처다(InterlockedMax로 쓴다).
@@ -266,6 +284,15 @@ bool IsValidInterpolationInput(const FrameInterpolationInputs& inputs) noexcept 
     if (inputs.sceneColor.IsNull() || inputs.depth.IsNull() || inputs.engineShaders == nullptr) {
         Log::Error(LogRenderer, "Renderer frame interpolation needs the scene layer, the scene "
                                 "depth and the engine shaders");
+        return false;
+    }
+
+    if (inputs.sceneColorFormat != ColorFormat &&
+        inputs.sceneColorFormat != RendererDisplayFormat) {
+        Log::Error(LogRenderer,
+                   "Renderer frame interpolation needs an RGBA8UnormSrgb or RGBA16Float scene "
+                   "layer (got format {Format})",
+                   static_cast<uint32>(inputs.sceneColorFormat));
         return false;
     }
 
@@ -722,7 +749,8 @@ FrameInterpolation::AddPasses(RenderGraph& graph, PipelineCache& cache,
         return ResultType::Failure(reserved.Error());
     }
 
-    if (history.windowSize_ != inputs.windowSize) {
+    if (history.windowSize_ != inputs.windowSize ||
+        history.sceneColorFormat_ != inputs.sceneColorFormat) {
         history.Release();
     }
 
@@ -731,6 +759,8 @@ FrameInterpolation::AddPasses(RenderGraph& graph, PipelineCache& cache,
                        history.sceneRectMin_ != inputs.sceneRectMin ||
                        history.sceneRectSize_ != inputs.sceneRectSize ||
                        history.transferFunction_ != inputs.transferFunction ||
+                       (inputs.transferFunction == OpticalFlowTransferScRgb &&
+                        history.luminance_ != inputs.luminance) ||
                        history.lensDistortion_ != lens;
     OpticalFlowInputs flowInputs;
     flowInputs.color = inputs.sceneColor;
@@ -766,6 +796,8 @@ FrameInterpolation::AddPasses(RenderGraph& graph, PipelineCache& cache,
     history.sceneRectMin_ = inputs.sceneRectMin;
     history.sceneRectSize_ = inputs.sceneRectSize;
     history.transferFunction_ = inputs.transferFunction;
+    history.luminance_ = inputs.luminance;
+    history.sceneColorFormat_ = inputs.sceneColorFormat;
     history.lensDistortion_ = lens;
     return added;
 }
@@ -775,10 +807,9 @@ Result<FrameInterpolationResult> FrameInterpolation::AddHistoryPasses(
     const FrameInterpolationInputs& inputs, const FrameInterpolationPlan& plan,
     const OpticalFlowResult& flow, bool reset) noexcept {
     using ResultType = Result<FrameInterpolationResult>;
-    auto previousColor = OpenInterpolationHistory(graph, history.sceneColor_, inputs.windowSize,
-                                                  ColorFormat, "FrameGenerationSceneColor");
-    auto frameCount = OpenInterpolationHistory(graph, history.frameCount_, IntVec2(1, 1),
-                                               FrameCounterFormat, "FrameGenerationFrameCount");
+    auto previousColor = OpenSceneColorHistory(graph, history.sceneColor_, inputs.windowSize,
+                                               inputs.sceneColorFormat);
+    auto frameCount = OpenFrameCountHistory(graph, history.frameCount_);
     if (!previousColor || !frameCount) {
         return ResultType::Failure(previousColor ? frameCount.Error() : previousColor.Error());
     }
