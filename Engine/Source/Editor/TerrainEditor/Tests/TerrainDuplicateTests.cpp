@@ -496,6 +496,56 @@ TEST(TerrainDuplicate_RegionNamesAndOwners) {
     CHECK(scene.editor.EditorErrors() == 0);
 }
 
+// 지형 둘을 함께 복제하면 사본마다 GUID가 다르고, region은 자기 주인의 사본에 붙는다. undo 하나가
+// 둘을 모두 없앤다.
+TEST(TerrainDuplicate_TwoTerrainsTogether) {
+    DuplicateScene scene(false);
+    REQUIRE(scene.ready);
+    World& world = scene.GetWorld();
+    const ObjectHandle single[] = {scene.Owner()};
+    REQUIRE(scene.Duplicate(single));
+    const ObjectHandle other = scene.copies[0];
+
+    // 복제가 copies를 덮으므로 소스를 따로 둔다.
+    const ObjectHandle pair[] = {other, scene.Owner()};
+    REQUIRE(scene.Duplicate(pair, DuplicateOffset * 2.0));
+    const ObjectHandle made[] = {scene.copies[0], scene.copies[1]};
+    const Guid guids[] = {OpsTerrainGuid(), scene.GuidOf(other), scene.GuidOf(made[0]),
+                          scene.GuidOf(made[1])};
+    for (usize left = 0; left < 4; ++left) {
+        for (usize right = left + 1; right < 4; ++right) {
+            CHECK(guids[left] != guids[right]);
+        }
+    }
+
+    for (usize index = 0; index < 2; ++index) {
+        const TerrainInfo* const info = scene.InfoOf(guids[index + 2]);
+        REQUIRE(info != nullptr);
+        CHECK(info->Owner() == made[index]);
+        REQUIRE(info->RegionCount() == 1);
+        CHECK(world.With<TerrainRegion>(info->RegionAt(0), [&](TerrainRegion& value) noexcept {
+            auto ref = value.terrain.ToRef(TerrainAllocator());
+            REQUIRE(ref);
+            CHECK(world.Resolve(ref.Value()) == made[index]);
+        }));
+    }
+
+    // layer도 지형마다 새로 짓는다.
+    Array<Guid> first(TerrainAllocator());
+    Array<Guid> second(TerrainAllocator());
+    scene.LayersOf(made[0], first);
+    scene.LayersOf(made[1], second);
+    REQUIRE(first.Size() == OpsLayerCount && second.Size() == OpsLayerCount);
+    for (usize index = 0; index < OpsLayerCount; ++index) {
+        CHECK(first[index] != second[index]);
+    }
+
+    REQUIRE(scene.editor.History().Undo());
+    CHECK(scene.InfoOf(guids[2]) == nullptr && scene.InfoOf(guids[3]) == nullptr);
+    CHECK(scene.InfoOf(guids[0]) != nullptr && scene.InfoOf(guids[1]) != nullptr);
+    CHECK(scene.editor.EditorErrors() == 0);
+}
+
 // 함께 고른 패치는 사본에 붙고 앞뒤가 그대로라 땅의 모양이 같다. 고르지 않은 패치는 원래 지형에
 // 남고, 사본에서는 그 결과가 지워진다.
 TEST(TerrainDuplicate_Patches) {
