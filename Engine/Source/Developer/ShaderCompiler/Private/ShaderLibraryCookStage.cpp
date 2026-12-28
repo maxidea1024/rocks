@@ -501,6 +501,7 @@ private:
         config.tree = &tree_;
         config.reflection = reflection_.Reflection();
         config.cache = cache;
+        config.scheduler = request_.scheduler;
         config.workerExecutable = StringView(worker_);
         config.workRoot = StringView(work_);
         config.workerCount = config_.workerCount;
