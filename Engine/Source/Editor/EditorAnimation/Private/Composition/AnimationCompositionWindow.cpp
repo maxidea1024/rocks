@@ -679,7 +679,8 @@ void AnimationCompositionWindow::ShowProblem(const AnimationCompositionProblem& 
     if (!items.IsEmpty()) {
         ShowTab(AnimationCompositionTimelineTab);
         SelectAnimationCompositionItems(*timeline_, tracks_, items.View());
-    } else if (problem.kind == AnimationCompositionItemKind::None) {
+    } else if (problem.kind != AnimationCompositionItemKind::Section &&
+               problem.kind != AnimationCompositionItemKind::Segment) {
         ShowTab(AnimationCompositionAssetDetailsTab);
     }
 }

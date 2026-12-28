@@ -30,6 +30,18 @@ bool IsClipIssue(AnimationCompositionIssue issue) noexcept {
            issue == AnimationCompositionIssue::ClipPlayback;
 }
 
+// count개 가운데 번호가 number인 것의 자리다. numberAt은 자리의 번호를 준다.
+template <class NumberAt>
+Optional<uint32> FindNumber(usize count, uint32 number, NumberAt&& numberAt) noexcept {
+    for (uint32 index = 0; index < count; ++index) {
+        if (numberAt(index) == number) {
+            return Optional<uint32>(index);
+        }
+    }
+
+    return {};
+}
+
 } // namespace animation_composition_edits_query
 
 // ---- 문제 ----
@@ -79,6 +91,16 @@ AnimationCompositionEdits::FindTrackIssue(uint32 track) const noexcept {
 const AnimationCompositionDiagnostic*
 AnimationCompositionEdits::FindSectionIssue(uint32 section) const noexcept {
     return FindIssue(AnimationCompositionItemKind::Section, SectionNumber(section));
+}
+
+const AnimationCompositionDiagnostic*
+AnimationCompositionEdits::FindEventIssue(uint32 event) const noexcept {
+    return FindIssue(AnimationCompositionItemKind::Event, EventNumber(event));
+}
+
+const AnimationCompositionDiagnostic*
+AnimationCompositionEdits::FindCurveIssue(uint32 curve) const noexcept {
+    return FindIssue(AnimationCompositionItemKind::Curve, CurveNumber(curve));
 }
 
 const AnimationCompositionDiagnostic*
@@ -248,14 +270,21 @@ uint32 AnimationCompositionEdits::SectionNumber(uint32 section) const noexcept {
     return numbers_.SectionNumber(Draft().SectionId(section));
 }
 
-Optional<uint32> AnimationCompositionEdits::FindTrack(uint32 number) const noexcept {
-    for (uint32 index = 0; index < Draft().TrackCount(); ++index) {
-        if (TrackNumber(index) == number) {
-            return Optional<uint32>(index);
-        }
-    }
+uint32 AnimationCompositionEdits::EventNumber(uint32 event) const noexcept {
+    return numbers_.EventNumber(Draft().Events().EventId(event));
+}
 
-    return {};
+uint32 AnimationCompositionEdits::EventTrackNumber(uint32 track) const noexcept {
+    return numbers_.EventTrackNumber(Draft().Events().TrackId(track));
+}
+
+uint32 AnimationCompositionEdits::CurveNumber(uint32 curve) const noexcept {
+    return numbers_.CurveNumber(Draft().Curves().CurveId(curve));
+}
+
+Optional<uint32> AnimationCompositionEdits::FindTrack(uint32 number) const noexcept {
+    return animation_composition_edits_query::FindNumber(
+        Draft().TrackCount(), number, [&](uint32 at) noexcept { return TrackNumber(at); });
 }
 
 Optional<AnimationCompositionSegmentIndex>
@@ -275,13 +304,30 @@ AnimationCompositionEdits::FindSegmentIn(const AnimationCompositionDraft& draft,
 
 Optional<uint32> AnimationCompositionEdits::FindSectionIn(const AnimationCompositionDraft& draft,
                                                           uint32 number) const noexcept {
-    for (uint32 index = 0; index < draft.Sections().Size(); ++index) {
-        if (numbers_.SectionNumber(draft.SectionId(index)) == number) {
-            return Optional<uint32>(index);
-        }
-    }
+    return animation_composition_edits_query::FindNumber(
+        draft.Sections().Size(), number,
+        [&](uint32 at) noexcept { return numbers_.SectionNumber(draft.SectionId(at)); });
+}
 
-    return {};
+Optional<uint32> AnimationCompositionEdits::FindEventIn(const AnimationCompositionDraft& draft,
+                                                        uint32 number) const noexcept {
+    return animation_composition_edits_query::FindNumber(
+        draft.Events().Events().Size(), number,
+        [&](uint32 at) noexcept { return numbers_.EventNumber(draft.Events().EventId(at)); });
+}
+
+Optional<uint32> AnimationCompositionEdits::FindEventTrackIn(const AnimationCompositionDraft& draft,
+                                                             uint32 number) const noexcept {
+    return animation_composition_edits_query::FindNumber(
+        draft.Events().Tracks().Size(), number,
+        [&](uint32 at) noexcept { return numbers_.EventTrackNumber(draft.Events().TrackId(at)); });
+}
+
+Optional<uint32> AnimationCompositionEdits::FindCurveIn(const AnimationCompositionDraft& draft,
+                                                        uint32 number) const noexcept {
+    return animation_composition_edits_query::FindNumber(
+        draft.Curves().CurveCount(), number,
+        [&](uint32 at) noexcept { return numbers_.CurveNumber(draft.Curves().CurveId(at)); });
 }
 
 Optional<AnimationCompositionSegmentIndex>
@@ -293,6 +339,18 @@ Optional<uint32> AnimationCompositionEdits::FindSection(uint32 number) const noe
     return FindSectionIn(Draft(), number);
 }
 
+Optional<uint32> AnimationCompositionEdits::FindEvent(uint32 number) const noexcept {
+    return FindEventIn(Draft(), number);
+}
+
+Optional<uint32> AnimationCompositionEdits::FindEventTrack(uint32 number) const noexcept {
+    return FindEventTrackIn(Draft(), number);
+}
+
+Optional<uint32> AnimationCompositionEdits::FindCurve(uint32 number) const noexcept {
+    return FindCurveIn(Draft(), number);
+}
+
 Optional<AnimationCompositionSegmentIndex>
 AnimationCompositionEdits::FindStoredSegment(uint32 number) const noexcept {
     return FindSegmentIn(Stored(), number);
@@ -300,6 +358,18 @@ AnimationCompositionEdits::FindStoredSegment(uint32 number) const noexcept {
 
 Optional<uint32> AnimationCompositionEdits::FindStoredSection(uint32 number) const noexcept {
     return FindSectionIn(Stored(), number);
+}
+
+Optional<uint32> AnimationCompositionEdits::FindStoredEvent(uint32 number) const noexcept {
+    return FindEventIn(Stored(), number);
+}
+
+Optional<uint32> AnimationCompositionEdits::FindStoredEventTrack(uint32 number) const noexcept {
+    return FindEventTrackIn(Stored(), number);
+}
+
+Optional<uint32> AnimationCompositionEdits::FindStoredCurve(uint32 number) const noexcept {
+    return FindCurveIn(Stored(), number);
 }
 
 } // namespace rocks::editor

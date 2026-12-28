@@ -165,7 +165,6 @@ private:
     // ---- 열린 묶음 ----
 
     bool isOpen_ = false;
-    StringView title_{};
     // 끌기를 시작한 항목이다. 키보드로 옮기면 None이다.
     ui::TrackItemId pressed_ = ui::TrackItemId::None;
     Follow follow_ = Follow::None;

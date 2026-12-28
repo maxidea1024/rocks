@@ -302,14 +302,14 @@ TEST(EditorAnimation_CompositionSectionsWaitForTheOpenList) {
 
     // 끄는 동안에도 에셋에 있는 것을 보인다.
     REQUIRE(bench.Edits().BeginEdit());
-    CHECK(bench.Edits().Preview(
-        AnimationCompositionDraftEdit::CreateLambda([](AnimationCompositionDraft& draft) noexcept {
-            draft.ClearSectionLinks();
-            return Result<void>::Success();
-        })));
+    CHECK(bench.Edits().Preview("Drag", AnimationCompositionDraftEdit::CreateLambda(
+                                            [](AnimationCompositionDraft& draft) noexcept {
+                                                draft.ClearSectionLinks();
+                                                return Result<void>::Success();
+                                            })));
     REQUIRE(bench.Frame());
     CHECK(Rows(bench, "Default,Loop/End"));
-    bench.Edits().EndEdit(false, "Drag");
+    bench.Edits().EndEdit(false);
     REQUIRE(bench.Settle());
     CHECK(Rows(bench, "Default,Loop/End"));
 }

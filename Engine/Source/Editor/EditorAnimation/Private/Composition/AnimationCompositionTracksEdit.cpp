@@ -36,10 +36,9 @@ void AnimationCompositionTracks::BeginEdit(const Text& label) noexcept {
 void AnimationCompositionTracks::EndEdit(bool applied) noexcept {
     if (isOpen_) {
         isOpen_ = false;
-        edits_.EndEdit(applied, title_);
+        edits_.EndEdit(applied);
     }
 
-    title_ = {};
     pressed_ = ui::TrackItemId::None;
     follow_ = Follow::None;
     followOffset_ = 0.0;
@@ -200,48 +199,49 @@ Result<void> AnimationCompositionTracks::MoveItems(Span<const ui::TrackItemPlace
 Result<void> AnimationCompositionTracks::MoveSections(const Picked& picked,
                                                       double offset) noexcept {
     using namespace animation_composition_tracks_edit;
-    title_ = picked.sections.Size() > 1 ? MoveSectionsTitle : MoveSectionTitle;
+    const StringView title = picked.sections.Size() > 1 ? MoveSectionsTitle : MoveSectionTitle;
     follow_ = Follow::None;
     // 제자리면 처음 값과 비트까지 같아야 한다.
     if (offset == 0.0) {
-        return edits_.Preview({});
+        return edits_.Preview(title, {});
     }
 
-    return edits_.Preview(AnimationCompositionDraftEdit::CreateLambda(
-        [&picked, offset](AnimationCompositionDraft& draft) noexcept {
-            return draft.MoveSections(picked.sections.View(), offset);
-        }));
+    return edits_.Preview(title, AnimationCompositionDraftEdit::CreateLambda(
+                                     [&picked, offset](AnimationCompositionDraft& draft) noexcept {
+                                         return draft.MoveSections(picked.sections.View(), offset);
+                                     }));
 }
 
 Result<void> AnimationCompositionTracks::MoveSegments(const Picked& picked, double offset,
                                                       ui::EditChange change) noexcept {
     using namespace animation_composition_tracks_edit;
-    title_ = picked.segments.Size() > 1 ? MoveSegmentsTitle : MoveSegmentTitle;
+    const StringView title = picked.segments.Size() > 1 ? MoveSegmentsTitle : MoveSegmentTitle;
     if (offset == 0.0) {
         follow_ = Follow::None;
-        return edits_.Preview({});
+        return edits_.Preview(title, {});
     }
 
     Array<uint32> segments(GetAllocator());
-    auto moved = edits_.Preview(AnimationCompositionDraftEdit::CreateLambda(
-        [&picked, &segments, offset](AnimationCompositionDraft& draft) noexcept {
-            auto done = Result<void>::Success();
-            // 줄마다 같은 만큼 옮긴다.
-            for (uint32 track = 0; done && track < draft.TrackCount(); ++track) {
-                segments.Clear();
-                for (const AnimationCompositionSegmentIndex& segment : picked.segments) {
-                    if (done && segment.track == track) {
-                        done = segments.TryPushBack(segment.segment);
-                    }
-                }
+    auto moved = edits_.Preview(
+        title, AnimationCompositionDraftEdit::CreateLambda(
+                   [&picked, &segments, offset](AnimationCompositionDraft& draft) noexcept {
+                       auto done = Result<void>::Success();
+                       // 줄마다 같은 만큼 옮긴다.
+                       for (uint32 track = 0; done && track < draft.TrackCount(); ++track) {
+                           segments.Clear();
+                           for (const AnimationCompositionSegmentIndex& segment : picked.segments) {
+                               if (done && segment.track == track) {
+                                   done = segments.TryPushBack(segment.segment);
+                               }
+                           }
 
-                if (done && !segments.IsEmpty()) {
-                    done = draft.MoveSegments(track, segments.View(), offset);
-                }
-            }
+                           if (done && !segments.IsEmpty()) {
+                               done = draft.MoveSegments(track, segments.View(), offset);
+                           }
+                       }
 
-            return done;
-        }));
+                       return done;
+                   }));
     if (moved) {
         follow_ = change == ui::EditChange::Interactive ? Follow::Move : Follow::None;
         followOffset_ = offset;
@@ -254,18 +254,20 @@ Result<void> AnimationCompositionTracks::TrimSegment(AnimationCompositionSegment
                                                      double startOffset, double endOffset,
                                                      ui::EditChange change) noexcept {
     using namespace animation_composition_tracks_edit;
-    title_ = TrimSegmentTitle;
     const bool isStart = startOffset != 0.0;
     const auto edge =
         isStart ? AnimationCompositionSegmentEdge::Front : AnimationCompositionSegmentEdge::Back;
     const double offset = isStart ? startOffset : endOffset;
-    auto trimmed = edits_.Preview(AnimationCompositionDraftEdit::CreateLambda(
-        [segment, edge, offset](AnimationCompositionDraft& draft) noexcept {
-            return draft.TrimSegment(segment.track, segment.segment, edge, offset);
-        }));
+    const bool follows = isStart && change == ui::EditChange::Interactive;
+    auto trimmed = edits_.Preview(
+        TrimSegmentTitle,
+        AnimationCompositionDraftEdit::CreateLambda(
+            [segment, edge, offset](AnimationCompositionDraft& draft) noexcept {
+                return draft.TrimSegment(segment.track, segment.segment, edge, offset);
+            }),
+        follows ? AnimationCompositionShownTimes::Stored : AnimationCompositionShownTimes::Edited);
     if (trimmed) {
-        follow_ =
-            isStart && change == ui::EditChange::Interactive ? Follow::TrimStart : Follow::None;
+        follow_ = follows ? Follow::TrimStart : Follow::None;
     }
 
     return trimmed;
@@ -285,18 +287,21 @@ Result<void> AnimationCompositionTracks::RemoveItems(Span<const ui::TrackItemId>
 
     const usize sections = picked.sections.Size();
     const usize segments = picked.segments.Size();
-    title_ = sections > 0 && segments > 0 ? DeleteItemsTitle
-             : sections > 0 ? (sections > 1 ? DeleteSectionsTitle : DeleteSectionTitle)
-                            : (segments > 1 ? DeleteSegmentsTitle : DeleteSegmentTitle);
+    const StringView title = sections > 0 && segments > 0 ? DeleteItemsTitle
+                             : sections > 0
+                                 ? (sections > 1 ? DeleteSectionsTitle : DeleteSectionTitle)
+                                 : (segments > 1 ? DeleteSegmentsTitle : DeleteSegmentTitle);
     // 세그먼트를 지우면 연결된 섹션이 움직이므로 섹션을 먼저 지운다.
-    return edits_.Preview(AnimationCompositionDraftEdit::CreateLambda(
-        [&picked](AnimationCompositionDraft& draft) noexcept {
-            auto removed = picked.sections.IsEmpty() ? Result<void>::Success()
-                                                     : draft.RemoveSections(picked.sections.View());
-            return removed && !picked.segments.IsEmpty()
-                       ? draft.RemoveSegments(picked.segments.View())
-                       : Move(removed);
-        }));
+    return edits_.Preview(title, AnimationCompositionDraftEdit::CreateLambda(
+                                     [&picked](AnimationCompositionDraft& draft) noexcept {
+                                         auto removed =
+                                             picked.sections.IsEmpty()
+                                                 ? Result<void>::Success()
+                                                 : draft.RemoveSections(picked.sections.View());
+                                         return removed && !picked.segments.IsEmpty()
+                                                    ? draft.RemoveSegments(picked.segments.View())
+                                                    : Move(removed);
+                                     }));
 }
 
 } // namespace rocks::editor

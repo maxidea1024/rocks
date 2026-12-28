@@ -472,7 +472,7 @@ TEST(EditorAnimation_CompositionTracksRefuseWrites) {
     CHECK(bench.Put(moved, EditChange::Interactive).Error() == ErrorCode::Unsupported);
     tracks.EndEdit(true);
     CHECK(bench.edits.IsEditing());
-    bench.edits.EndEdit(false, "Other");
+    bench.edits.EndEdit(false);
 
     tracks.BeginEdit(Text());
     const TrackItemPlace mixed[] = {bench.Moved(walk, 1.0, 1.0),

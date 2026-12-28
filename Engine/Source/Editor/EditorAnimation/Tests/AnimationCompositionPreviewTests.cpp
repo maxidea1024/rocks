@@ -217,7 +217,7 @@ TEST(EditorAnimation_CompositionPreviewVersionsMatchByName) {
     // 끄는 동안의 번호는 에셋에 없는 값의 것이다.
     REQUIRE(bench.edits.BeginEdit());
     CHECK(versions.Add(bench.edits).Error() == ErrorCode::Busy);
-    bench.edits.EndEdit(false, "Move");
+    bench.edits.EndEdit(false);
     versions.Clear();
     CHECK(versions.Match(before, bench.env.names) == nullptr);
 }
@@ -328,15 +328,16 @@ TEST(EditorAnimation_CompositionPreviewWaitsForTheEndOfADrag) {
     AnimationCompositionEdits& edits = bench.Edits();
     const uint32 writes = bench.PreviewWrites();
     const auto move = [&](double offset) noexcept {
-        return edits.Preview(CompositionBench::MoveOne(0, 0, offset)).IsOk() && bench.Settle();
+        return edits.Preview("Move Segment", CompositionBench::MoveOne(0, 0, offset)).IsOk() &&
+               bench.Settle();
     };
     REQUIRE(edits.BeginEdit() && move(1.2) && move(2.0));
     CHECK(bench.PreviewWrites() == writes && Shows(bench, Message::None));
-    edits.EndEdit(true, "Move Segment");
+    edits.EndEdit(true);
     CHECK(bench.Settle() && bench.PreviewWrites() == writes + 1);
 
     REQUIRE(edits.BeginEdit() && move(1.2));
-    edits.EndEdit(false, "Move Segment");
+    edits.EndEdit(false);
     CHECK(bench.Settle() && bench.PreviewWrites() == writes + 1);
 }
 
@@ -477,10 +478,11 @@ TEST(EditorAnimation_CompositionPreviewDragsTheOriginalAsset) {
     const uint32 loop = edits.SectionNumber(1);
     REQUIRE(edits.BeginEdit());
     for (const double offset : {1.2, 1.6, 2.0}) {
-        REQUIRE(edits.Preview(CompositionBench::MoveOne(0, 0, offset)) && bench.Settle());
+        REQUIRE(edits.Preview("Move Segment", CompositionBench::MoveOne(0, 0, offset)) &&
+                bench.Settle());
     }
 
-    edits.EndEdit(true, "Move Segment");
+    edits.EndEdit(true);
     REQUIRE(bench.Settle() && bench.LoadComposition());
     CHECK(Shows(bench, Message::None) && bench.PreviewWrites() == 0);
     CHECK(bench.Preview().State().NumberOf(bench.PlayedSection()) == loop);

@@ -7,6 +7,7 @@
 #include "../EditorAnimationLog.h"
 #include "AnimationCompositionIssueTexts.h"
 
+#include <Animation/AnimationClip.generated.h>
 #include <Animation/ClipSource.h>
 #include <Animation/Composition/AnimationComposition.generated.h>
 #include <Animation/Composition/AnimationCompositionSection.generated.h>
@@ -76,6 +77,10 @@ AnimationCompositionItemKind KindOfIssue(AnimationCompositionIssue issue) noexce
     case AnimationCompositionIssue::SectionTime:
     case AnimationCompositionIssue::NextSection:
         return AnimationCompositionItemKind::Section;
+    case AnimationCompositionIssue::Event:
+        return AnimationCompositionItemKind::Event;
+    case AnimationCompositionIssue::Curve:
+        return AnimationCompositionItemKind::Curve;
     default:
         return AnimationCompositionItemKind::None;
     }
@@ -92,6 +97,18 @@ bool IsSame(Span<const T> a, Span<const T> b) noexcept {
     bool isSame = a.Size() == b.Size();
     for (usize index = 0; isSame && index < a.Size(); ++index) {
         isSame = rocks::detail::SameValue(a[index], b[index]);
+    }
+
+    return isSame;
+}
+
+// 고치지 않은 커브는 두 초안이 같은 것을 쥔다. 그때는 키를 견주지 않는다.
+bool IsSameCurves(const AnimationCurveDraft& a, const AnimationCurveDraft& b) noexcept {
+    bool isSame = a.CurveCount() == b.CurveCount();
+    for (uint32 index = 0; isSame && index < a.CurveCount(); ++index) {
+        const SharedPtr<const ClipCurve> left = a.Curve(index);
+        const SharedPtr<const ClipCurve> right = b.Curve(index);
+        isSame = left == right || rocks::detail::SameValue(*left, *right);
     }
 
     return isSame;
@@ -132,6 +149,7 @@ void AnimationCompositionEdits::Release() noexcept {
     // 묶음을 연 화면이 나중에 닫을 수 있게 열린 것은 그대로 둔다.
     args_ = {};
     hasMoved_ = false;
+    shownTimes_ = AnimationCompositionShownTimes::Edited;
     ++revision_;
 }
 
@@ -239,6 +257,14 @@ AnimationCompositionEdits::ReadProblems(const AnimationComposition& composition)
         case AnimationCompositionItemKind::Section:
             problem.number = SectionNumber(issue.index);
             break;
+        case AnimationCompositionItemKind::Event:
+            problem.number = EventNumber(issue.index);
+            break;
+        case AnimationCompositionItemKind::Curve:
+            problem.number = CurveNumber(issue.index);
+            break;
+        // 이벤트 트랙의 문제는 없다. 없는 트랙을 가리키는 것은 이벤트의 문제다.
+        case AnimationCompositionItemKind::EventTrack:
         case AnimationCompositionItemKind::None:
             break;
         }
@@ -249,6 +275,19 @@ AnimationCompositionEdits::ReadProblems(const AnimationComposition& composition)
     }
 
     return Result<void>::Success();
+}
+
+Result<void>
+AnimationCompositionEdits::HashEvents(const AnimationCompositionDraft& draft,
+                                      Array<Optional<ContentHash>>& out) const noexcept {
+    const Span<const ClipEvent> events = draft.Events().Events();
+    out.Clear();
+    auto done = out.TryReserve(events.Size());
+    for (usize index = 0; done && index < events.Size(); ++index) {
+        done = out.TryPushBack(HashClipEvent(*args_.packages, events[index], allocator_));
+    }
+
+    return done;
 }
 
 Result<void> AnimationCompositionEdits::Read() noexcept {
@@ -288,11 +327,17 @@ Result<void> AnimationCompositionEdits::Read() noexcept {
                                       .sections = composition.sections.View(),
                                       .events = composition.events.View(),
                                       .eventTracks = composition.eventTracks.View(),
+                                      .curves = composition.curves.View(),
                                       .syncSlot = composition.syncSlot,
+                                      .timeStretchCurve = composition.timeStretchCurve,
                                       .frame = 1.0 / rate_.AsDecimal(),
                                       .defaultSection = defaultSection.Value()})
                         : Move(done);
-            done = done ? numbers_.Read(read_) : Move(done);
+            // 보이는 이벤트 트랙은 모두 초안에 있다. 트랙이 없는 에셋에서도 그 줄을 고칠 수 있다.
+            done = done ? read_.Events().EnsureTracks(*names) : Move(done);
+            Array<Optional<ContentHash>> events(allocator_);
+            done = done ? HashEvents(read_, events) : Move(done);
+            done = done ? numbers_.Read(read_, events.View()) : Move(done);
             return done ? ReadProblems(composition) : Move(done);
         });
 }
@@ -409,9 +454,12 @@ AnimationCompositionEdits::IsUnchanged(const AnimationCompositionDraft& draft) c
         isSame = IsSameClipEvent(*args_.packages, events[index], oldEvents[index], allocator_);
     }
 
-    return Result<bool>::Success(isSame && IsSame(draft.Sections(), before.Sections()) &&
-                                 IsSame(draft.Events().Tracks(), before.Events().Tracks()) &&
-                                 rocks::detail::SameValue(draft.SyncSlot(), before.SyncSlot()));
+    return Result<bool>::Success(
+        isSame && IsSame(draft.Sections(), before.Sections()) &&
+        IsSame(draft.Events().Tracks(), before.Events().Tracks()) &&
+        IsSameCurves(draft.Curves(), before.Curves()) &&
+        rocks::detail::SameValue(draft.TimeStretchCurve(), before.TimeStretchCurve()) &&
+        rocks::detail::SameValue(draft.SyncSlot(), before.SyncSlot()));
 }
 
 Result<void> AnimationCompositionEdits::WriteDraft(const AnimationCompositionDraft& draft,
@@ -433,10 +481,13 @@ Result<void> AnimationCompositionEdits::WriteDraft(const AnimationCompositionDra
             }
 
             target.syncSlot = draft.SyncSlot();
+            target.timeStretchCurve = draft.TimeStretchCurve();
             target.events.Clear();
+            target.curves.Clear();
             auto done = CopyClipEvents(draft.Events().Events(), target.events);
             done = done ? Replace(target.eventTracks, draft.Events().Tracks()) : Move(done);
             done = done ? Replace(target.sections, draft.Sections()) : Move(done);
+            done = done ? draft.Curves().CopyTo(target.curves) : Move(done);
             return done ? packages.Registry().AssignReferences(packages.Access(), args_.composition,
                                                                target.clips, clips)
                         : Move(done);
@@ -472,8 +523,13 @@ Result<void> AnimationCompositionEdits::Write(StringView title,
         }
     }
 
+    Array<Optional<ContentHash>> events(allocator_);
+    if (auto hashed = HashEvents(draft, events); !hashed) {
+        return hashed;
+    }
+
     // 쓰는 도중의 알림에서 다시 읽어도 번호가 이어지게 먼저 기억한다.
-    numbers_.Remember(draft);
+    numbers_.Remember(draft, events.View());
     const auto write =
         RecordedWrite::CreateLambda([&]() noexcept { return WriteDraft(draft, clips.View()); });
     return EditRecorded(args_.document->History(), packages, title,
@@ -547,11 +603,14 @@ bool AnimationCompositionEdits::BeginEdit() noexcept {
     // 알아보고 끌던 것을 버린다.
     isEditing_ = true;
     hasMoved_ = false;
+    title_ = {};
+    shownTimes_ = AnimationCompositionShownTimes::Edited;
     return true;
 }
 
-Result<void>
-AnimationCompositionEdits::Preview(const AnimationCompositionDraftEdit& edit) noexcept {
+Result<void> AnimationCompositionEdits::Preview(StringView title,
+                                                const AnimationCompositionDraftEdit& edit,
+                                                AnimationCompositionShownTimes times) noexcept {
     ROCKS_ASSERT(isEditing_);
     if (!CanEdit()) {
         return Result<void>::Failure(ErrorCode::PermissionDenied);
@@ -560,6 +619,8 @@ AnimationCompositionEdits::Preview(const AnimationCompositionDraftEdit& edit) no
     if (!edit.IsBound()) {
         revision_ += hasMoved_ ? 1u : 0u;
         hasMoved_ = false;
+        title_ = title;
+        shownTimes_ = times;
         return Result<void>::Success();
     }
 
@@ -569,19 +630,22 @@ AnimationCompositionEdits::Preview(const AnimationCompositionDraftEdit& edit) no
     if (done) {
         moved_ = Move(next);
         hasMoved_ = true;
+        title_ = title;
+        shownTimes_ = times;
         ++revision_;
     }
 
     return done;
 }
 
-void AnimationCompositionEdits::EndEdit(bool apply, StringView title) noexcept {
+void AnimationCompositionEdits::EndEdit(bool apply) noexcept {
     ROCKS_ASSERT(isEditing_);
     isEditing_ = false;
     const bool writes = apply && hasMoved_ && args_.packages != nullptr;
     // 그사이 에셋이 바뀌었으면 보이던 값은 옛 값에서 만든 것이라 버린다.
     const bool isStale = args_.packages != nullptr && sources_.HaveChanged(*args_.packages);
     hasMoved_ = false;
+    shownTimes_ = AnimationCompositionShownTimes::Edited;
     ++revision_;
     (void)Revision();
     if (!writes) {
@@ -589,11 +653,11 @@ void AnimationCompositionEdits::EndEdit(bool apply, StringView title) noexcept {
     }
 
     if (isStale) {
-        (void)Fail(title, ErrorCode::Cancelled);
+        (void)Fail(title_, ErrorCode::Cancelled);
     } else if (!CanEdit()) {
-        (void)Fail(title, ErrorCode::PermissionDenied);
-    } else if (auto written = Write(title, moved_); !written) {
-        (void)Fail(title, written.Error());
+        (void)Fail(title_, ErrorCode::PermissionDenied);
+    } else if (auto written = Write(title_, moved_); !written) {
+        (void)Fail(title_, written.Error());
     }
 
     // 부른 쪽이 바로 새 값을 본다.

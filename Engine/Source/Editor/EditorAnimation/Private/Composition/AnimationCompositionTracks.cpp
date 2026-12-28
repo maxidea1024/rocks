@@ -344,8 +344,7 @@ AnimationCompositionTracks::SegmentPlace(uint32 track, uint32 segment) const noe
 }
 
 double AnimationCompositionTracks::SectionTime(uint32 section) const noexcept {
-    const AnimationCompositionDraft& draft =
-        follow_ == Follow::TrimStart ? edits_.Stored() : edits_.Draft();
+    const AnimationCompositionDraft& draft = edits_.TimeDraft();
     return section < draft.Sections().Size() ? draft.Sections()[section].startTime : 0.0;
 }
 
