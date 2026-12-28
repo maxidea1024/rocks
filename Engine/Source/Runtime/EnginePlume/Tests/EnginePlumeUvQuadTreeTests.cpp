@@ -185,7 +185,9 @@ TEST(EnginePlumeUvQuadTree_Redistribute) {
 TEST(EnginePlumeUvQuadTree_VisitOrder) {
     SystemAllocator allocator;
     PlumeUvQuadTree tree(allocator, TinyCapacity, PlumeUvQuadTree::DefaultMaxDepth);
-    REQUIRE(tree.Insert(10, Square(0.7, 0.7, 0.1)));
+    // 끝을 바로 적는다(Square(0.7, 0.7, 0.1)의 0.7 + 0.1은 double로 0.8보다 작아 아래 경계
+    // 점 (0.8, 0.8)에 닿지 않는다).
+    REQUIRE(tree.Insert(10, Box(Vec2d(0.7, 0.7), Vec2d(0.8, 0.8))));
     REQUIRE(tree.Insert(20, Square(0.1, 0.1, 0.1)));
     REQUIRE(tree.Insert(30, Box(Vec2d(0.1, 0.1), Vec2d(0.9, 0.9))));
     REQUIRE(tree.Insert(40, Square(0.7, 0.1, 0.1)));

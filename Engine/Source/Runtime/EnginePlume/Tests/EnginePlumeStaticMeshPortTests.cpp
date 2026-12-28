@@ -316,7 +316,9 @@ TEST(EnginePlumeStaticMeshPort_Registration) {
 }
 
 // 판 올리기: 판 0 이름 표 열다섯은 renamedTo, VC 필터 이름은 바꾸지 않음(판만 올림), 판 1–3과
-// 모르는 이름은 참(이름 그대로), 판 4·5는 거짓. 핀 rename·specifier는 쓰지 않는다.
+// 모르는 이름은 참(이름 그대로), 판 4·5는 거짓. 핀 rename·specifier는 쓰지 않는다. 지금 이름
+// 가운데 RandomSection만 판 0 표에도 있어 판 0이면 DeprecatedRandomSection이 된다(UE
+// UpgradeFunctionCall 2561과 같다 — 판 0 그래프의 RandomSection은 옛 함수다).
 TEST(EnginePlumeStaticMeshPort_Upgrade) {
     PlumeTypeId type;
     const PlumePortClassDesc* desc = StaticMeshDesc(type);
@@ -355,8 +357,16 @@ TEST(EnginePlumeStaticMeshPort_Upgrade) {
             auto upgraded = desc->upgrade(function.name, version, edit);
             REQUIRE(upgraded);
             CHECK(upgraded.Value() == (version < names::FunctionVersion));
-            // 새 이름은 판 0 표에 없다(옛 함수 이름도 새 이름이다).
-            CHECK(edit.renamedTo.IsEmpty());
+            StringView expected;
+            if (version < names::RefactoredVersion) {
+                for (const Rename& rename : VersionZeroRenames) {
+                    if (rename.from == function.name) {
+                        expected = rename.to;
+                    }
+                }
+            }
+
+            CHECK(edit.renamedTo == expected);
             CHECK(edit.renames.IsEmpty());
         }
     }

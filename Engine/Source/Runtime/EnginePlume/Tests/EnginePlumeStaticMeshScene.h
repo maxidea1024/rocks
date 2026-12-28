@@ -453,15 +453,17 @@ inline SceneVmResult RunPortFunction(const StaticMeshPortRuntime& runtime,
         return result;
     }
 
-    // 열(성분마다 rows 값)이다.
+    // 열(성분마다 rows 값)이다. 저장 간격은 한 행 이상이다(0행이면 빈 열의 Data()가 null이라 VM이
+    // binding을 거부한다).
     const usize rowCount = static_cast<usize>(rows);
+    const usize stride = rowCount > 0 ? rowCount : 1;
     Array<float> floatColumns(SceneAllocator());
     Array<int32> intColumns(SceneAllocator());
     Array<float> floatOutColumns(SceneAllocator());
     Array<int32> intOutColumns(SceneAllocator());
-    if (!floatColumns.TryResize(floatIns * rowCount) || !intColumns.TryResize(intIns * rowCount) ||
-        !floatOutColumns.TryResize(floatOuts * rowCount) ||
-        !intOutColumns.TryResize(intOuts * rowCount)) {
+    if (!floatColumns.TryResize(floatIns * stride) || !intColumns.TryResize(intIns * stride) ||
+        !floatOutColumns.TryResize(floatOuts * stride) ||
+        !intOutColumns.TryResize(intOuts * stride)) {
         return result;
     }
 
@@ -471,10 +473,10 @@ inline SceneVmResult RunPortFunction(const StaticMeshPortRuntime& runtime,
         for (uint32 input = 0; input < inputs; ++input) {
             const uint32 bits = inputBits[row * inputs + input];
             if (inputFloat[input]) {
-                floatColumns[floatIndex * rowCount + row] = BitsFloat(bits);
+                floatColumns[floatIndex * stride + row] = BitsFloat(bits);
                 ++floatIndex;
             } else {
-                intColumns[intIndex * rowCount + row] = static_cast<int32>(bits);
+                intColumns[intIndex * stride + row] = static_cast<int32>(bits);
                 ++intIndex;
             }
         }
@@ -485,19 +487,19 @@ inline SceneVmResult RunPortFunction(const StaticMeshPortRuntime& runtime,
     float* floatOut[SceneVmMaxComponents] = {};
     int32* intOut[SceneVmMaxComponents] = {};
     for (usize index = 0; index < floatIns; ++index) {
-        floatIn[index] = floatColumns.Data() + index * rowCount;
+        floatIn[index] = floatColumns.Data() + index * stride;
     }
 
     for (usize index = 0; index < intIns; ++index) {
-        intIn[index] = intColumns.Data() + index * rowCount;
+        intIn[index] = intColumns.Data() + index * stride;
     }
 
     for (usize index = 0; index < floatOuts; ++index) {
-        floatOut[index] = floatOutColumns.Data() + index * rowCount;
+        floatOut[index] = floatOutColumns.Data() + index * stride;
     }
 
     for (usize index = 0; index < intOuts; ++index) {
-        intOut[index] = intOutColumns.Data() + index * rowCount;
+        intOut[index] = intOutColumns.Data() + index * stride;
     }
 
     PlumeVmDataSetBinding binding;
@@ -526,11 +528,11 @@ inline SceneVmResult RunPortFunction(const StaticMeshPortRuntime& runtime,
         for (uint32 output = 0; output < outputs; ++output) {
             if (outputFloat[output]) {
                 result.bits[row * outputs + output] =
-                    FloatBits(floatOutColumns[floatIndex * rowCount + row]);
+                    FloatBits(floatOutColumns[floatIndex * stride + row]);
                 ++floatIndex;
             } else {
                 result.bits[row * outputs + output] =
-                    static_cast<uint32>(intOutColumns[intIndex * rowCount + row]);
+                    static_cast<uint32>(intOutColumns[intIndex * stride + row]);
                 ++intIndex;
             }
         }
