@@ -255,6 +255,17 @@ MakeLabeledOptionsCell(const InspectorValueArgs& args, InspectorOptionLabels lab
 ROCKS_INSPECTOR_API Result<InspectorValueCell> MakeMemberCell(const InspectorValueArgs& args,
                                                               StringView member) noexcept;
 
+// 필드 공장이 없었다면 이 행이 보였을 칸이다: 값 형식의 공장으로 만든다. 필드 공장이 기본 칸 옆에
+// 단추를 더할 때 쓴다. 돌려받은 칸은 부른 쪽이 자기 칸 안에 넣고, 다시 보이기(sync)도 자기 sync에서
+// 부른다. 오류: 없는 행이나 형식 공장이 없음 NotFound, 공장의 오류.
+//
+// 사용 예(필드 공장 안):
+//   auto inner = MakeTypeCell(args);
+//   if (!inner) { return inner; }
+//   (void)column->TryAddChild(inner.Value().element);
+ROCKS_INSPECTOR_API Result<InspectorValueCell>
+MakeTypeCell(const InspectorValueArgs& args) noexcept;
+
 // 기본 공장을 InspectorDefaultEditorsOwner 이름으로 등록한다(29장 STD112 — bool 체크 상자,
 // 정수·실수 숫자 칸, 문자열·Name 글자 상자, enum 콤보, Text·Guid·AssetId·Digest256 읽기 전용 글자,
 // struct는 Core 값 타입 벡터·정수 벡터 성분 칸, Rotator 칸, Quat Euler 칸, 색 견본 — ST6b3a).

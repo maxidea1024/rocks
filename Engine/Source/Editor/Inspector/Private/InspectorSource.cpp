@@ -787,6 +787,11 @@ InspectorValueFactory InspectorSource::FactoryOf(const InspectorNode& node) cons
     return field != nullptr ? field : editors_->Find(node.value);
 }
 
+InspectorValueFactory InspectorSource::TypeFactory(uint64 key) const noexcept {
+    const InspectorNode* node = table_.Find(key);
+    return node != nullptr && editors_ != nullptr ? editors_->Find(node->value) : nullptr;
+}
+
 const FieldSchema* InspectorSource::FieldOf(uint64 key) const noexcept {
     const InspectorNode* node = table_.Find(key);
     return node != nullptr ? node->field : nullptr;
@@ -1227,6 +1232,21 @@ uint64 InspectorSource::MemberKey(uint64 key, StringView member) const noexcept 
     return 0;
 }
 
+uint64 InspectorSource::ParentKey(uint64 key) const noexcept {
+    const InspectorNode* node = table_.Find(key);
+    if (node == nullptr || node->parent == InspectorNoNode) {
+        return 0;
+    }
+
+    const InspectorNode& parent = table_.nodes[node->parent];
+    return HasMemberNodes(parent) ? parent.key : 0;
+}
+
+uint32 InspectorSource::TargetCount(uint64 key) const noexcept {
+    const InspectorNode* node = table_.Find(key);
+    return node != nullptr ? static_cast<uint32>(TargetsOf(*node).Size()) : 0;
+}
+
 Result<CommandResult> InspectorSource::WriteMembers(uint64 key,
                                                     Span<const InspectorMemberValue> values,
                                                     StringView titleText) noexcept {
@@ -1243,7 +1263,9 @@ Result<CommandResult> InspectorSource::WriteMembers(uint64 key,
         return Result<CommandResult>::Failure(ErrorCode::PermissionDenied);
     }
 
-    if (dragKey_ != 0) {
+    // 이 행의 BeginEdit 안이면 그 되돌리기에 든다.
+    const bool joins = dragKey_ == key && dragKind_ == DragKind::Member;
+    if (dragKey_ != 0 && !joins) {
         return Result<CommandResult>::Failure(ErrorCode::Busy);
     }
 
@@ -1296,25 +1318,39 @@ Result<CommandResult> InspectorSource::WriteMembers(uint64 key,
         return Result<CommandResult>::Failure(titled.Error());
     }
 
-    const CommandResult begun = commands_->BeginTransaction(Header(readRevision_, 0), title.View());
-    if (!begun.IsSuccess()) {
-        AfterCommand(*parent, begun, "edit");
-        return Result<CommandResult>::Success(begun);
+    CommandResult last{.transactionId = dragTransaction_};
+    if (!joins) {
+        last = commands_->BeginTransaction(Header(readRevision_, 0), title.View());
+        if (!last.IsSuccess()) {
+            AfterCommand(*parent, last, "edit");
+            return Result<CommandResult>::Success(last);
+        }
     }
 
-    const uint64 transaction = begun.transactionId;
-    uint64 revision = begun.revision;
+    const uint64 transaction = last.transactionId;
     for (usize index = 0; index < members.Size(); ++index) {
-        const CommandResult written = commands_->SetProperty(
-            Header(revision, transaction), TargetsOf(*members[index]),
-            table_.PathOf(*members[index]), *changed[index], nullptr, title.View());
-        if (!written.IsSuccess()) {
-            CancelMembers(*parent, transaction);
-            AfterCommand(*members[index], written, "edit");
-            return Result<CommandResult>::Success(written);
+        last = commands_->SetProperty(Header(joins ? AnyRevision : last.revision, transaction),
+                                      TargetsOf(*members[index]), table_.PathOf(*members[index]),
+                                      *changed[index], nullptr, title.View());
+        if (!last.IsSuccess()) {
+            if (joins) {
+                memberFailed_ = true;
+            } else {
+                CancelMembers(*parent, transaction);
+            }
+
+            AfterCommand(*members[index], last, "edit");
+            return Result<CommandResult>::Success(last);
+        }
+    }
+
+    if (joins) {
+        memberWritten_ = true;
+        for (const uint32 child : parent->children) {
+            ReadOne(table_.nodes[child]);
         }
 
-        revision = written.revision;
+        return Result<CommandResult>::Success(last);
     }
 
     const CommandResult ended = commands_->EndTransaction(Header(AnyRevision, transaction));

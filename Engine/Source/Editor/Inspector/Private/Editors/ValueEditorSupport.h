@@ -5,6 +5,7 @@
 #include <Core/Text/String.h>
 #include <Inspector/FieldHandle.h>
 #include <Inspector/InspectorValueEditors.h>
+#include <Inspector/InspectorValueIconButton.h>
 #include <Localization/Loc.h>
 #include <UiCore/StackLayout.h>
 #include <UiCore/VectorImageKey.h>
@@ -21,23 +22,11 @@ class VectorInputBox;
 
 namespace rocks::editor {
 
-// 값 칸 작은 아이콘 단추의 아이콘 크기다(격자 행 단추와 같다 — PropertyGrid 행 아이콘).
-inline constexpr Vec2 InspectorValueIconSize{12, 12};
-
 // 값 칸 안쪽 칸과 아이콘 단추 사이 여백이다.
 inline constexpr float InspectorValueButtonGap = 2.0f;
 
-// 값 칸 뒤에 붙는 작은 아이콘 단추다(UE PropertyCustomizationHelpers MakeClearButton·
-// MakeUseSelectedButton·MakeBrowseButton): SimpleButton 모양, 아이콘 icon(전경색), 툴팁 toolTip,
-// 누르면 onClicked. 켜고 끄기는 부르는 쪽 몫이다. 오류: 할당·스타일·툴팁 실패.
+// 값 칸 인자로 만드는 공개 MakeValueIconButton(<Inspector/InspectorValueIconButton.h>)이다.
 Result<SharedPtr<ui::Button>> MakeValueIconButton(const InspectorValueArgs& args,
-                                                  ui::VectorImageKey icon, const Text& toolTip,
-                                                  Delegate<void()>&& onClicked) noexcept;
-
-// 값 칸 인자 없이 만드는 같은 단추다(공개 에셋 칸 InspectorObjectEntryBox — 29장 ST6d5). shaper는
-// 툴팁 글자용이다.
-Result<SharedPtr<ui::Button>> MakeValueIconButton(Allocator& allocator,
-                                                  const SharedPtr<ui::TextShaper>& shaper,
                                                   ui::VectorImageKey icon, const Text& toolTip,
                                                   Delegate<void()>&& onClicked) noexcept;
 

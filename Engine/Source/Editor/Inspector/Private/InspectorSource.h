@@ -204,6 +204,8 @@ public:
     Result<AssetId> AssetOfObject(uint64 key, ObjectHandle object,
                                   bool& representative) const noexcept;
     Result<ObjectHandle> OpenAssetObject(uint64 key, AssetId asset) const noexcept;
+    Result<void> SuggestAssetPath(uint64 key, StringView suffix, String& folder,
+                                  String& name) const noexcept;
     Result<bool> AcceptsAsset(uint64 key, AssetId asset) const noexcept;
     Result<void> AssetDisplayName(uint64 key, AssetId asset, String& out) const noexcept;
     Result<void> AssetReference(uint64 key, String& out) const noexcept;
@@ -231,6 +233,11 @@ public:
     Result<CommandResult> CancelDrag(uint64 key) noexcept;
     // struct 행 key의 자식 중 필드 도구 이름이 member인 행의 키다(없으면 0 — ST6b3a 세부 2).
     uint64 MemberKey(uint64 key, StringView member) const noexcept;
+    // 멤버 행 key를 담은 struct 행의 키다(없으면 0).
+    uint64 ParentKey(uint64 key) const noexcept;
+    uint32 TargetCount(uint64 key) const noexcept;
+    // 필드 공장을 뺀 이 행의 공장이다(없으면 null).
+    InspectorValueFactory TypeFactory(uint64 key) const noexcept;
     // title이 비면 행 제목("Edit {Name}" — 구획 행 "Set {이름}")이다(붙여넣기는 "Paste ..." —
     // ST6d2c1).
     Result<CommandResult> WriteMembers(uint64 key, Span<const InspectorMemberValue> values,

@@ -8,6 +8,7 @@
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorBackend/AssetEditing/SiblingAssetPath.h>
 #include <Localization/TextSort.h>
 #include <Meta/EditorMetadata.h>
 #include <Object/TypeRegistry.h>
@@ -99,6 +100,41 @@ Result<ObjectHandle> InspectorSource::OpenAssetObject(uint64 key, AssetId asset)
                                       .allocator = allocator_,
                                       .accepts = RowAssetGate(key)};
     return OpenAssetRepresentative(target, asset);
+}
+
+Result<void> InspectorSource::SuggestAssetPath(uint64 key, StringView suffix, String& folder,
+                                               String& name) const noexcept {
+    const InspectorNode* node = table_.Find(key);
+    if (node == nullptr || TargetsOf(*node).IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (!AssetLookupOpen(assets_)) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    // 다른 Registry의 객체(레벨의 Actor)는 에셋 안에 있지 않다.
+    if (!InAssetRegistry()) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    const ObjectHandle target = TargetsOf(*node)[0];
+    bool representative = false;
+    auto owner = PackageAssetOf(assets_, target, representative);
+    if (!owner) {
+        return Result<void>::Failure(owner.Error());
+    }
+
+    auto lease = Registry().AcquireType(Access(), target);
+    if (!lease) {
+        return Result<void>::Failure(lease.Error());
+    }
+
+    const Span<const char> type = lease.Value().Schema().name;
+    const StringView stem =
+        representative ? StringView() : ShortTypeName(StringView(type.Data(), type.Size()));
+    return SuggestSiblingAssetPath(*assets_.assets, owner.Value(), {.stem = stem, .suffix = suffix},
+                                   folder, name);
 }
 
 Result<void> InspectorSource::AssetChoices(uint64 key,

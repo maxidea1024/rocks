@@ -257,6 +257,63 @@ TEST(InspectorMemberEdit_RangeIsOneUndo) {
     CHECK(!fixture.History().IsOpen());
 }
 
+// 행으로 보이는 멤버도 같은 묶음에 든다(SetMembers). 그 실패는 묶음 전체를 취소한다.
+TEST(InspectorMemberEdit_RangeTakesVisibleMembers) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe<InspectorHolderComponent>();
+    REQUIRE(!probe.IsNull());
+
+    InspectorSource source(fixture.allocator);
+    const ObjectHandle one[] = {probe};
+    REQUIRE(source.SetTargets(fixture.Targets(one)).IsOk());
+    const FieldHandle holder = source.Handle(source.FindKey(HolderRow));
+    const FieldHandle weight = holder.Child("weight");
+    REQUIRE(weight.IsValid());
+    CHECK(weight.Parent().Key() == holder.Key() && !holder.Parent().IsValid());
+    CHECK(holder.TargetCount() == 1 && weight.TargetCount() == 1);
+    CHECK(FieldHandle{}.TargetCount() == 0 && !FieldHandle{}.Parent().IsValid());
+
+    const auto stored = [&]() noexcept {
+        int32 value = 0;
+        WithHolder(fixture, probe,
+                   [&](InspectorHolderComponent& at) noexcept { value = at.holder.weight; });
+        return value;
+    };
+    FieldValue number(fixture.allocator);
+    number.kind = ValueKind::Int32;
+    number.signedInteger = 9;
+    const editor::InspectorMemberValue members[] = {{.member = "weight", .value = &number}};
+    REQUIRE(Succeeded(holder.BeginEdit("Convert")));
+    CHECK(Succeeded(WriteHigh(holder, 60)));
+    CHECK(Succeeded(holder.SetMembers(members)));
+    CHECK(stored() == 9);
+    // 묶는 동안에도 행은 새 값을 읽는다.
+    FieldValue read(fixture.allocator);
+    CHECK(weight.Read(read).IsOk() && read.signedInteger == 9);
+    CHECK(Succeeded(holder.EndEdit(true)));
+    CHECK(fixture.History().UndoCount() == 1);
+    CHECK(fixture.History().NextUndoTitle() == StringView("Convert"));
+
+    const editor::CommandHeader header{.document = fixture.document->Id()};
+    REQUIRE(fixture.commands.Undo(header).IsSuccess());
+    CHECK(stored() == 1 && StoredHigh(fixture, probe) == 10);
+    source.ReadValues();
+
+    // 멤버만 쓴 묶음도 기록이 있고, 버리면 시작 값이다.
+    REQUIRE(Succeeded(holder.BeginEdit()));
+    CHECK(Succeeded(holder.SetMembers(members)));
+    CHECK(Succeeded(holder.EndEdit(false)));
+    CHECK(stored() == 1 && fixture.History().UndoCount() == 0);
+
+    // 다른 행의 묶음에는 들지 않는다.
+    const FieldHandle first = source.Handle(source.FindKey(FixedRow));
+    REQUIRE(Succeeded(holder.BeginEdit()));
+    CHECK(!first.SetMembers(members).IsOk());
+    CHECK(Succeeded(holder.EndEdit(true)));
+    CHECK(fixture.History().UndoCount() == 0);
+}
+
 TEST(InspectorMemberEdit_FailedWritesCancelTheRange) {
     Fixture fixture;
     REQUIRE(fixture.Start());

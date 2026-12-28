@@ -364,6 +364,21 @@ FieldHandle FieldHandle::Child(StringView member) const noexcept {
     return key != 0 ? FieldHandle(*source_, key) : FieldHandle{};
 }
 
+FieldHandle FieldHandle::Parent() const noexcept {
+    const uint64 key = source_ != nullptr ? source_->ParentKey(key_) : 0;
+    return key != 0 ? FieldHandle(*source_, key) : FieldHandle{};
+}
+
+uint32 FieldHandle::TargetCount() const noexcept {
+    return source_ != nullptr ? source_->TargetCount(key_) : 0;
+}
+
+Result<void> FieldHandle::SuggestAssetPath(StringView suffix, String& folder,
+                                           String& name) const noexcept {
+    return source_ != nullptr ? source_->SuggestAssetPath(key_, suffix, folder, name)
+                              : Result<void>::Failure(ErrorCode::NotFound);
+}
+
 Result<SharedPtr<ui::Element>> FieldHandle::MakeCell(Allocator& allocator) const noexcept {
     ui::PropertyGridItem item;
     if (source_ == nullptr || !source_->Describe(key_, item)) {
