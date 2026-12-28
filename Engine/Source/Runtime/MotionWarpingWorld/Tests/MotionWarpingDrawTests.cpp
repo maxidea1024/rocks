@@ -187,6 +187,22 @@ TEST(MotionWarpingDraw_PathAndTarget) {
     CHECK(scene.Lines().IsEmpty());
 }
 
+// 기준점이 본이면 본이 아니라 root가 가야 할 자리까지 잇는다.
+TEST(MotionWarpingDraw_GoalOfPointBone) {
+    DrawScene scene;
+    REQUIRE(scene.ready && scene.SetTarget("Ledge", Ledge) &&
+            scene.Start([&](MotionWarpEventSettings& settings) noexcept {
+                settings.pointSource = MotionWarpPointSource::Bone;
+                settings.pointBone = scene.N("arm");
+            }));
+    scene.Run(StepsToMiddle);
+    const Vec3d goal = Ledge - Vec3d(PlayedArm, 0.0, 0.0);
+    CHECK(scene.HasLine(scene.Location(), goal, Color::Yellow()));
+    CHECK(scene.ShowsDistance((goal - scene.Location()).Length()));
+    scene.Run(StepsToEnd - StepsToMiddle);
+    CHECK(IsNear(scene.Location(), goal));
+}
+
 // 막히거나 옮겨지면 초록 길이 끊기고, 빨간 길은 그대로 이어진다.
 TEST(MotionWarpingDraw_BlockedAdvance) {
     DrawScene scene;

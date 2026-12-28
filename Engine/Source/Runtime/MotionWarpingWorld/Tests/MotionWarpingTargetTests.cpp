@@ -382,5 +382,68 @@ TEST(MotionWarpingTargets_MutualTargets) {
     CHECK(IsNear(scene.Location(), scene.Location(other.mesh) + apart));
 }
 
+// 편집기가 목표의 컴포넌트를 다시 만들면 새것을 따라간다. 다른 목표는 그대로다.
+TEST(MotionWarpingTargets_RegeneratedComponent) {
+    WarpScene scene;
+    REQUIRE(scene.ready && scene.Apply(Attack, scene.Travel(Forward, {{"Ledge"}})));
+    struct Remap {
+        ObjectHandle before;
+        ObjectHandle after;
+    } remap{scene.AddMarker(Vec3d(10.0, 0.0, 0.0)), scene.AddMarker(Vec3d(120.0, 40.0, 30.0))};
+    const ObjectHandle kept = scene.AddMarker(Vec3d());
+    REQUIRE(!remap.before.IsNull() && !remap.after.IsNull() && !kept.IsNull());
+    CHECK(scene.Warping([&](MotionWarpingComponent& c) noexcept {
+        REQUIRE(c.SetTarget(Following(scene.N("Ledge"), remap.before)) &&
+                c.SetTarget(Following(scene.N("Door"), kept)));
+    }));
+    const auto newHandle = [](void* user, ObjectHandle old) noexcept {
+        const Remap& own = *static_cast<const Remap*>(user);
+        return old == own.before ? own.after : old;
+    };
+    REQUIRE(scene.Current().RemapRegeneratedHandles(newHandle, &remap));
+    CHECK(scene.Warping([&](MotionWarpingComponent& c) noexcept {
+        REQUIRE(c.FindTarget(scene.N("Ledge")) != nullptr &&
+                c.FindTarget(scene.N("Door")) != nullptr);
+        CHECK(c.FindTarget(scene.N("Ledge"))->component.Handle() == remap.after);
+        CHECK(c.FindTarget(scene.N("Door"))->component.Handle() == kept);
+    }));
+    REQUIRE(!scene.Play(Attack).IsNull());
+    scene.Run(StepsToEnd);
+    CHECK(IsNear(scene.Location(), scene.Location(remap.after)));
+}
+
+// 목표를 줄 때 할당이 어디서 실패해도 목표가 온전히 들어가거나 아예 없다. 다시 주면 된다.
+TEST(MotionWarpingTargets_AllocationFailure) {
+    WarpScene scene;
+    REQUIRE(scene.ready);
+    const ObjectHandle marker = scene.AddMarker(Vec3d(5.0, 0.0, 0.0));
+    NFailAllocator& allocator = scene.fixture.worldAllocator;
+    uint32 failures = 0;
+    bool isFailing = true;
+    for (uint64 attempt = 1; isFailing; ++attempt) {
+        // 처음 쓰는 컴포넌트라야 실행 상태부터 만든다.
+        const ObjectHandle warping = scene.AddWarping(scene.runner.actor);
+        REQUIRE(!marker.IsNull() && !warping.IsNull());
+        CHECK(scene.Warping(warping, [&](MotionWarpingComponent& c) noexcept {
+            const MotionWarpTarget target = Following(scene.N("Ledge"), marker);
+            allocator.FailOnAttempt(attempt);
+            const auto set = c.SetTarget(target);
+            isFailing = allocator.Attempts() >= attempt;
+            allocator.DisableFailure();
+            if (!set) {
+                ++failures;
+                CHECK(set.Error() == ErrorCode::OutOfMemory && c.Targets().IsEmpty());
+                CHECK(c.SetTarget(target).IsOk());
+            }
+
+            CHECK(c.Targets().Size() == 1 && c.Targets()[0].location == Vec3d(5.0, 0.0, 0.0));
+        }));
+        REQUIRE(scene.Current().DestroyComponent(warping));
+        scene.Run(1);
+    }
+
+    CHECK(failures > 0);
+}
+
 } // namespace motion_warping_target_tests_file
 } // namespace rocks::test
