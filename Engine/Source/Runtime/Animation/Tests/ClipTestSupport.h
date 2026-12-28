@@ -4,6 +4,7 @@
 
 #include <Animation/AnimationClip.generated.h>
 #include <Animation/ClipSource.h>
+#include <Object/ValueSame.h>
 
 // 애니메이션 클립 시험 공용 도우미다(Docs/Design/MeshAnimationAssets 12절 "클립"): 원본
 // 트랙 만들기, 클립 에셋 만들기·채우기, 패키지 왕복, 비교.
@@ -120,6 +121,44 @@ inline bool SameTangentKey(const TangentCurveKey& a, const TangentCurveKey& b) n
            SameBits(a.arriveTangentWeight, b.arriveTangentWeight) &&
            SameBits(a.leaveTangent, b.leaveTangent) &&
            SameBits(a.leaveTangentWeight, b.leaveTangentWeight);
+}
+
+// 두 이벤트의 필드를 하나씩 견준다. 필드가 늘어도 여기서 견준다.
+struct ClipEventComparer {
+    template <class T>
+    void Field(StringView, const T& value) noexcept {
+        const auto offset =
+            reinterpret_cast<const uint8*>(&value) - reinterpret_cast<const uint8*>(&left);
+        const T& other =
+            *reinterpret_cast<const T*>(reinterpret_cast<const uint8*>(&right) + offset);
+        if constexpr (IsSameV<T, InstancedStruct<ClipEventSettings>>) {
+            isSame = isSame && value.IsEmpty() == other.IsEmpty();
+        } else {
+            isSame = isSame && rocks::detail::SameValue(value, other);
+        }
+    }
+
+    const ClipEvent& left;
+    const ClipEvent& right;
+    bool isSame = true;
+};
+
+// 이벤트가 순서대로 같은지 본다. 엔진의 공용 비교는 InstancedStruct를 늘 다르다고 하므로 설정은
+// 있는지만 보고, 값은 시험이 따로 확인한다.
+inline bool SameEvents(Span<const ClipEvent> left, Span<const ClipEvent> right) noexcept {
+    if (left.Size() != right.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.Size(); ++index) {
+        ClipEventComparer comparer{left[index], right[index]};
+        GeneratedType<ClipEvent>::VisitFields(left[index], comparer);
+        if (!comparer.isSame) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 // 커브 이름·표시·키 bit가 같은지 본다.

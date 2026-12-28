@@ -22,6 +22,8 @@
 #include "PhysicsEngine/PhysicsConstraintTemplate.h"
 #include "PhysicsEngine/SkeletalBodySetup.h"
 #include "PointWeightMap.h"
+#include "Retargeter/IKRetargeter.h"
+#include "Rig/IKRigDefinition.h"
 #include "RocksExportCommon.h"
 #include "SkeletalMeshClothingSystemUtilities.h"
 
@@ -382,6 +384,27 @@ bool URocksExportGoldenLibrary::CreateBlendAssets(const FString& Folder, UAnimSe
 	LogBlend(*Line, LineSteps);
 	LogBlend(*Plane, PlaneSteps);
 	LogBlend(*Grid, PlaneSteps);
+	return true;
+}
+
+bool URocksExportGoldenLibrary::CreateRetargetAssets(const FString& Folder, USkeletalMesh* Source, USkeletalMesh* Target)
+{
+	using namespace RocksExportGoldenPrivate;
+
+	if (Source == nullptr || Target == nullptr)
+	{
+		return false;
+	}
+
+	UIKRigDefinition* SourceRig = CreateAsset<UIKRigDefinition>(Folder, TEXT("IK_GoldenTall"));
+	UIKRigDefinition* TargetRig = CreateAsset<UIKRigDefinition>(Folder, TEXT("IK_GoldenShort"));
+	UIKRetargeter* Retargeter = CreateAsset<UIKRetargeter>(Folder, TEXT("RTG_Golden"));
+	if (!FillIkRig(*SourceRig, *Source) || !FillIkRig(*TargetRig, *Target) || !FillRetargeter(*Retargeter, *SourceRig, *TargetRig))
+	{
+		UE_LOG(LogRocksExport, Error, TEXT("cannot fill the rigs or the retargeter in %s"), *Folder);
+		return false;
+	}
+
 	return true;
 }
 

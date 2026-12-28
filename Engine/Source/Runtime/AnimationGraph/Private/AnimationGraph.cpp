@@ -111,6 +111,7 @@ Result<void> CheckAllReferences(ObjectRegistry& registry, const ObjectAccessCont
         {AnimationReferenceKind::Blend, graph.blends.View()},
         {AnimationReferenceKind::Curve, graph.curves.View()},
         {AnimationReferenceKind::Graph, graph.graphs.View()},
+        {AnimationReferenceKind::NodeAsset, graph.nodeAssets.View()},
     };
     for (const Entry& entry : entries) {
         auto checked = CheckReferences(registry, access, references, entry.kind, entry.handles);
@@ -218,6 +219,46 @@ Result<void> ReadBlends(ObjectRegistry& registry, const ObjectAccessContext& acc
         if (auto added =
                 out.blends.TryPushBack(SharedPtr<const AnimationBlendData>(Move(made.Value())));
             !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 다른 모듈의 에셋마다 그 타입의 노드가 준 함수로 실행 자료를 만든다.
+Result<void> ReadNodeAssets(ObjectRegistry& registry, const ObjectAccessContext& access,
+                            const AnimationNodeRegistry& nodes, const AnimationGraph& graph,
+                            AnimationGraphData& out) noexcept {
+    Allocator& allocator = out.nodeAssets.GetAllocator();
+    for (uint32 index = 0; index < graph.nodeAssets.Size(); ++index) {
+        const ObjectHandle handle = graph.nodeAssets.View()[index];
+        const AnimationReference& reference =
+            FindReference(*out.program, AnimationReferenceKind::NodeAsset, index);
+        auto type = registry.AcquireType(access, handle);
+        if (!type) {
+            return Result<void>::Failure(type.Error());
+        }
+
+        const AnimationNodeAssetField* const field = nodes.FindAssetField(type.Value().Id());
+        if (field == nullptr) {
+            Log::Error(LogAnimationGraphData,
+                       "No registered animation node uses the type of asset {Asset}; load the "
+                       "module that adds the node",
+                       reference.asset);
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        auto made = field->read(registry, access, handle, allocator);
+        if (!made) {
+            Log::Error(LogAnimationGraphData,
+                       "Asset {Asset} used by an animation graph cannot be read ({Error})",
+                       reference.asset, ErrorCodeName(made.Error()));
+            return Result<void>::Failure(made.Error());
+        }
+
+        ROCKS_ASSERT(made.Value().Get() != nullptr);
+        if (auto added = out.nodeAssets.TryPushBack(Move(made.Value())); !added) {
             return added;
         }
     }
@@ -335,6 +376,10 @@ Result<void> GraphReader::Read(const AnimationGraph& graph, AnimationGraphData& 
         return read;
     }
 
+    if (auto read = ReadNodeAssets(registry_, access_, nodes_, graph, out); !read) {
+        return read;
+    }
+
     return ReadCalls(graph, out, callDepth);
 }
 
@@ -418,8 +463,8 @@ AnimationGraph::AnimationGraph(Allocator& allocator) noexcept
 #if ROCKS_WITH_EDITOR_DATA
       parameters(allocator), document(allocator), layout(allocator),
 #endif
-      program(allocator), clips(allocator), blends(allocator), curves(allocator),
-      graphs(allocator) {
+      program(allocator), clips(allocator), blends(allocator), curves(allocator), graphs(allocator),
+      nodeAssets(allocator) {
 }
 
 Result<void> ReadAnimationGraphData(ObjectRegistry& registry, const ObjectAccessContext& access,

@@ -15,6 +15,8 @@
 #   UnrealEditor-Cmd <Project>.uproject -run=pythonscript -script="make_golden_content.py grass"
 # The physical material mask golden bundle (section 19.7) has its own step:
 #   UnrealEditor-Cmd <Project>.uproject -run=pythonscript -script="make_golden_content.py mask"
+# The retargeting golden bundle (sections 25.7 and 26.7) has its own step (glTF from make_biped_gltf.py tall and short):
+#   UnrealEditor-Cmd <Project>.uproject -run=pythonscript -script="make_golden_content.py retarget <folder of SK_GoldenTall.gltf and SK_GoldenShort.gltf>"
 # The glTF comes from make_column_gltf.py. The content step deletes /Game/RxGolden first, so the result does not depend
 # on earlier runs (expression and import GUIDs are new each time; the golden test does not compare them).
 #
@@ -75,6 +77,13 @@
 # - M_Masked: uses PMM_Golden with PM_Red for red and PM_Blue for blue. MI_Masked: its child without a mask of its own.
 #   MI_MaskedOwn: its child with PMM_Golden and only PM_Blue, for white.
 # - SM_Masked: copy of the engine cube that supports physical material masks and uses M_Masked.
+#
+# Retarget step (/Game/RxGoldenRetarget):
+# - SK_GoldenTall (with the clip Step) and SK_GoldenShort: bipeds with the bone names of the UE mannequin.
+# - IK_GoldenTall, IK_GoldenShort and RTG_Golden, made by URocksExportGoldenLibrary (every solver, every retarget op, poses,
+#   profiles and override sets with values other than the defaults).
+# - GoldenRetargetPoses.txt in the glTF folder: a short motion retargeted by UE with different ops enabled, which the Rocks
+#   golden test compares (Engine/Plugins/Importers/UnrealExchange/Tests/Golden/GoldenRetargetPoses.txt).
 import sys
 
 import unreal
@@ -470,6 +479,7 @@ def make_montage(clip_path):
 
 
 BLEND_ROOT = "/Game/RxGoldenBlend"
+RETARGET_ROOT = "/Game/RxGoldenRetarget"
 
 
 def find_clip(paths):
@@ -547,6 +557,28 @@ def redirect_soft_target():
     log("redirector %s -> %s" % (SOFT_OLD, SOFT_NEW))
 
 
+def make_retarget(folder):
+    meshes = []
+    for name in ("SK_GoldenTall", "SK_GoldenShort"):
+        paths = import_column("%s/%s.gltf" % (folder, name), RETARGET_ROOT)
+        found = [asset for asset in map(unreal.load_asset, paths) if isinstance(asset, unreal.SkeletalMesh)]
+        if len(found) != 1:
+            raise RuntimeError("expected one skeletal mesh in %s.gltf, got %s" % (name, paths))
+
+        meshes.append(found[0])
+
+    if not unreal.RocksExportGoldenLibrary.create_retarget_assets(RETARGET_ROOT, *meshes):
+        raise RuntimeError("cannot create the rigs and the retargeter of %s" % RETARGET_ROOT)
+
+    retargeter = unreal.load_asset("%s/RTG_Golden" % RETARGET_ROOT)
+    if not unreal.RocksExportGoldenLibrary.write_retarget_poses(retargeter, meshes[0], meshes[1], "%s/GoldenRetargetPoses.txt" % folder):
+        raise RuntimeError("cannot write the retargeted poses")
+
+    for name in ("IK_GoldenTall", "IK_GoldenShort", "RTG_Golden"):
+        save("%s/%s" % (RETARGET_ROOT, name))
+        log("retarget %s/%s" % (RETARGET_ROOT, name))
+
+
 step = sys.argv[1] if len(sys.argv) > 1 else ""
 # Commandlets do not scan the asset registry by themselves (engine content would be missing).
 unreal.AssetRegistryHelpers.get_asset_registry().search_all_assets(True)
@@ -590,6 +622,11 @@ elif step == "grass":
         library.delete_directory(GRASS_ROOT)
 
     make_grass_type()
+elif step == "retarget" and len(sys.argv) > 2:
+    if library.does_directory_exist(RETARGET_ROOT):
+        library.delete_directory(RETARGET_ROOT)
+
+    make_retarget(sys.argv[2])
 elif step == "mask":
     if library.does_directory_exist(MASK_ROOT):
         library.delete_directory(MASK_ROOT)
@@ -597,7 +634,7 @@ elif step == "mask":
     make_masked_assets()
 else:
     raise RuntimeError("usage: make_golden_content.py content <path to SK_Column.gltf> | redirect | substrate"
-                       " | cloth <path to SK_GoldenCloth.gltf> | blend <path to SK_Column.gltf>"
-                       " | lods <path to SK_Column.gltf> | grass | mask")
+                       " | cloth <path to SK_GoldenCloth.gltf> | blend <path to SK_Column.gltf> | lods <path to SK_Column.gltf>"
+                       " | grass | mask | retarget <glTF folder>")
 
 log("done %s" % step)

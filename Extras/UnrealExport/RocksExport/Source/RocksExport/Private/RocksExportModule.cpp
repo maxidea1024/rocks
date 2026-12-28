@@ -19,6 +19,8 @@
 #include "Modules/ModuleManager.h"
 #include "PhysicalMaterials/PhysicalMaterial.h"
 #include "PhysicalMaterials/PhysicalMaterialMask.h"
+#include "Retargeter/IKRetargeter.h"
+#include "Rig/IKRigDefinition.h"
 #include "RocksExportCommon.h"
 #include "RocksExporter.h"
 #include "ToolMenus.h"
@@ -64,6 +66,8 @@ private:
 			UAnimSequence::StaticClass(),
 			UAnimMontage::StaticClass(),
 			UBlendSpace::StaticClass(),
+			UIKRigDefinition::StaticClass(),
+			UIKRetargeter::StaticClass(),
 			UCurveFloat::StaticClass(),
 			UMaterialInterface::StaticClass(),
 			UMaterialFunctionInterface::StaticClass(),

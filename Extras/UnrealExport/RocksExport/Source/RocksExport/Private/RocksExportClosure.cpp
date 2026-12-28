@@ -33,6 +33,8 @@ namespace RocksExportClosurePrivate
 		TEXT("BlendSpace1D"),
 		TEXT("AimOffsetBlendSpace"),
 		TEXT("AimOffsetBlendSpace1D"),
+		TEXT("IKRigDefinition"),
+		TEXT("IKRetargeter"),
 		TEXT("SkeletalMeshLODSettings"),
 	};
 

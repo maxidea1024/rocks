@@ -178,6 +178,31 @@ bool AnimationGraphInstance::UsesComponentInertia() const noexcept {
     return unit_->UsesComponentInertia();
 }
 
+bool AnimationGraphInstance::UsesInputs() const noexcept {
+    return HasNodeWith(&AnimationNodeType::usesInputs);
+}
+
+bool AnimationGraphInstance::NeedsEveryBone() const noexcept {
+    return HasNodeWith(&AnimationNodeType::needsEveryBone);
+}
+
+bool AnimationGraphInstance::ReadsCurves() const noexcept {
+    return HasNodeWith(&AnimationNodeType::readsCurves);
+}
+
+bool AnimationGraphInstance::HasNodeWith(bool AnimationNodeType::* flag) const noexcept {
+    ROCKS_ASSERT(unit_);
+    for (const AnimationGraphUnit* unit : units_) {
+        for (const RegisteredAnimationNode& node : unit->Binding().Data().program->NodeTypes()) {
+            if (node.type.*flag) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
 bool AnimationGraphInstance::ShowsSlot(Name slot) const noexcept {
     for (const AnimationGraphUnit* unit : units_) {
         for (const Name shown : unit->Binding().Slots()) {

@@ -307,6 +307,26 @@ Result<void> ValidateSimpleCollision(const SimpleCollision& collision,
     return CheckShapes(collision.convexes, SimpleCollisionShapeKind::Convex, failure);
 }
 
+bool IsValidCollisionShape(const CollisionSphere& shape) noexcept {
+    return CheckShape(shape).issue == CollisionIssue::None;
+}
+
+bool IsValidCollisionShape(const CollisionBox& shape) noexcept {
+    return CheckShape(shape).issue == CollisionIssue::None;
+}
+
+bool IsValidCollisionShape(const CollisionCapsule& shape) noexcept {
+    return CheckShape(shape).issue == CollisionIssue::None;
+}
+
+bool IsValidCollisionShape(const CollisionTaperedCapsule& shape) noexcept {
+    return CheckShape(shape).issue == CollisionIssue::None;
+}
+
+bool IsValidCollisionShape(const CollisionCylinder& shape) noexcept {
+    return CheckShape(shape).issue == CollisionIssue::None;
+}
+
 Result<void> ValidateConvexGeometry(const ConvexGeometry& geometry,
                                     CollisionDiagnostic* failure) noexcept {
     const usize vertices = geometry.vertices.Size();

@@ -1,6 +1,5 @@
-#include "AnimationPoseNodeTable.h"
-#include "AnimationPropertyFields.h"
 #include "AnimationSyncFields.h"
+#include "AnimationPlayReferences.h"
 #include "BuiltInAnimationNodes.h"
 
 #include <AnimationGraph/AnimationBlendPlayback.h>
@@ -12,6 +11,8 @@
 #include <AnimationGraph/Nodes/AnimationBlendSampleProperties.h>
 #include <AnimationGraph/Nodes/AnimationClipSampleProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationClipSampleProperties.h>
+#include <AnimationGraph/Nodes/AnimationPoseNodeTable.h>
+#include <AnimationGraph/Nodes/AnimationPropertyFields.h>
 #include <Meta/GeneratedType.h>
 
 // 시간이나 위치를 값으로 받는 표본 노드다(Docs/Design/AnimationGraph 14.8절).
