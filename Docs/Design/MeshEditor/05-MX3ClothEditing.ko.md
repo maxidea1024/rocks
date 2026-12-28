@@ -22,9 +22,9 @@
 ```cpp
 // 원본 LOD 하나의 빌드 입력 고르기다.
 struct SkeletalLodBuildChoice {
-    bool hasInput = false;           // 거짓이면 빌드할 원본이 없다(hasSource 거짓 — 쿠킹은 이 LOD를 뺀다)
+    bool hasInput = false;           // 거짓이면 만들 수 없다(쿠킹은 이 LOD를 뺀다)
     bool baked = false;              // bakedSource를 쓴다(생성 LOD에 baked가 있음)
-    bool unreducedGenerated = false; // 생성 LOD인데 baked가 없어 축소 없이 원본을 빌드한다(쿠킹 UnsupportedSetting 경고)
+    uint32 reduceFrom = MeshNoIndex; // 줄일 앞 LOD다(baked 없는 생성 LOD — MeshAnimationAssets 6.8절)
     const MeshSourceData* data = nullptr; // 고른 원본(source 또는 bakedSource — mesh가 살아 있는 동안 유효)
     SkinnedMeshBuildSettings settings;    // 유효 빌드 설정(baked면 buildScale 1·법선·tangent 다시 계산 안 함)
 };

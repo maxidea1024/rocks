@@ -12,7 +12,7 @@
   - 오류는 `Result`와 `MeshDiagnostic`(천 검증과 같은 issue 체계)이다.
 - **MXC2 섹션에서 천 만들기 `CreateClothFromSection`**(UE `CreateFromSkeletalMesh`·`ImportToLodInternal` — 1.6절):
   1. 인자: 메시, 메시 LOD, 섹션, 설정 `ClothFromSectionSettings{name, removeFromMesh, physicsAsset}`(UE `FSkeletalMeshClothBuildParams`의 Basic·Collision 칸).
-  2. 그 LOD의 빌드 입력은 쿠킹과 같이 고른다(5.2절 — 생성 LOD는 baked가 있으면 baked, 없으면 축소 없이 원본). 원본이 없는 LOD(`hasSource` 거짓 — 쿠킹도 빼는 LOD)면 실패다.
+  2. 그 LOD의 빌드 입력은 쿠킹과 같이 고른다(5.2절 — 생성 LOD는 baked가 있으면 baked, 없으면 기준 LOD를 줄인 것). 빌드할 원본이 없는 LOD(쿠킹도 빼는 LOD)면 실패다.
   3. 그 LOD를 쿠킹과 같은 입력으로 빌드한다(`BuildSkinnedMeshLod` — source·baked 고르기도 쿠킹과 같다). 단 가중치는 메시 설정과 상관없이 고정밀(`useHighPrecisionSkinWeights` 참 — 합 65535)로 빌드한다. UE가 양자화 전 16비트 가중치를 쓰기 때문이다. 섹션 k는 빌드 결과 섹션 k의 연속 정점 범위다(MeshAnimationAssets 6.5절 18).
   4. 이미 그 섹션에 바인딩이 있으면 실패다(UE `HasClothingData`).
   5. 용접·정점 값·index·넓이 0 삼각형 거부는 1.6절 3·6 그대로다. 문턱은 UE 값(위치 거리² ≤ 1e-16, 외적 길이² ≤ 1e-8)이다. 법선은 빌드 결과 법선이다.
@@ -130,7 +130,7 @@
 5. **remap 없는 LOD 바꾸기는 마스크를 새로 시작한다.** UE는 옛 마스크(정점 수가 다름)를 남기고 MaxDistance를 하나 더 붙인다. Rocks 검증은 이를 InvalidSetting으로 거부하므로 MaxDistance 하나로 시작한다.
 6. **가중치 0인 영향 칸은 `usedBoneNames`에 이름을 더하지 않는다.** UE는 영향 칸 12개를 모두 돌아 빈 칸의 `BoneMap[0]` 이름도 더한다. Rocks bone map은 섹션별이 아니라 LOD 통합이라 같은 이름을 만들 수 없고, 빈 칸 이름은 시뮬레이션에 쓰이지 않는다. `usedBoneNames`에 덜 쓰인 이름이 빠질 수 있을 뿐 결과 동작은 같다.
 7. **이름 고유화가 결정적이다.** UE `MakeUniqueObjectName`은 세션 카운터라 같은 입력에서도 접미가 달라질 수 있다. Rocks는 가장 작은 빈 접미다(MXC2 9).
-8. **생성 LOD는 쿠킹이 그리는 메시로 만든다.** UE는 축소한 LOD 모델의 섹션을 쓴다. Rocks는 축소가 아직 없어 쿠킹이 baked 원본이나 축소 없는 원본을 그리므로, 천도 그 메시로 만든다(MXC2 2 — 그리는 것과 천이 맞는다). 원본이 없는 LOD는 만들 수 없다. 축소가 생기면 다시 정한다.
+8. **생성 LOD는 쿠킹이 그리는 메시로 만든다.** UE는 축소한 LOD 모델의 섹션을 쓴다. Rocks도 같지만, baked 원본이 있으면 쿠킹처럼 그것을 쓴다(MXC2 2 — 그리는 것과 천이 맞는다). 줄일 기준이 없어 쿠킹이 빼는 LOD에서는 만들 수 없다.
 9. **실패한 만들기는 아무것도 남기지 않는다.** UE 메뉴 경로는 가져오기 전에 섹션을 끄므로 실패해도 섹션이 꺼진 채 남는다. Rocks 함수는 실패하면 메시를 그대로 둔다(5.3절).
 10. **마스크 이름 바꾸기는 자르지 않고 빈 이름과 "None"을 거부한다.** UE는 자르고 빈 이름(None)도 받는다(`SClothAssetSelector.cpp` 545–549행). Rocks는 마스크 이름을 목록 표시에 쓰므로 빈 이름을 막는다. "None"도 Name None이 되어 같다.
 11. **만들기 이름에 "None"을 쓸 수 없다.** Name None이 되어 천 검증(`ClothName`)에 걸린다. UE는 이 경우를 막지 않는다.
