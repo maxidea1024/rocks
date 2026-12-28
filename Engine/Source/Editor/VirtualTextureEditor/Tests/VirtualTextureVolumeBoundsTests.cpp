@@ -344,11 +344,7 @@ TEST(VirtualTextureVolumeBounds_TurnedTerrainWithRegions) {
         scene.MakeTexture(GroundTexture, GroundTexturePath, 1, VirtualTextureTileSize::Texels256));
     ObjectHandle region;
     ObjectHandle regionPart;
-    {
-        auto unrecorded = scene.History().BeginUnrecorded();
-        REQUIRE(unrecorded && scene.setup.SpawnRegion(region, regionPart));
-    }
-
+    REQUIRE(scene.AddRegion(region, regionPart));
     const Transform placed(Yaw(35.0), Vec3d(1234.5, -987.25, 60.0), Vec3d(100.0, 130.0, 50.0));
     // region의 root는 지형의 원점에서 자기 칸만큼 떨어져 있다.
     const Transform regionPlaced(placed.rotation, placed.TransformPoint(Vec3d(OpsQuads, 0.0, 0.0)),

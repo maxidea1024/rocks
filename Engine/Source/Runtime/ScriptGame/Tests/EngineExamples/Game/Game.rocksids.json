@@ -73,6 +73,34 @@
     },
     {
       "kind": "field",
+      "name": "Game/Checks/EveryHostMember.EveryHostMember.Board",
+      "id": "a6c912de3a9a43b0b986e784e83786c3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "Game/Checks/EveryHostMember.EveryHostMember.Brush",
+      "id": "a47d4d378e6040bebc610399e13c9479",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "Game/Checks/EveryHostMember.EveryHostMember.Copy",
+      "id": "e4911b903e8a4809bb9f5bfe6d257a65",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "Game/Checks/EveryHostMember.EveryHostMember.Drawn",
+      "id": "ba03f82ab5f04a71b03340d00e25a3f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "Game/Checks/EveryHostMember.EveryHostMember.Effect",
       "id": "1a1cfe9f337d4d85b2323080b136b38f",
       "aliases": [],
@@ -82,6 +110,13 @@
       "kind": "field",
       "name": "Game/Checks/EveryHostMember.EveryHostMember.Layer",
       "id": "3c1f7a6e92d84b05a7e1c4d85f206b93",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "Game/Checks/EveryHostMember.EveryHostMember.Mark",
+      "id": "5555d969c3324fd489a8184a79132eb8",
       "aliases": [],
       "retired": false
     },
@@ -103,6 +138,13 @@
       "kind": "field",
       "name": "Game/Checks/EveryHostMember.EveryHostMember.Music",
       "id": "8db72a866ccd4293a2f5a6e261930f39",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "Game/Checks/EveryHostMember.EveryHostMember.Paint",
+      "id": "d352749470654970a4321987f25c8948",
       "aliases": [],
       "retired": false
     },
@@ -411,6 +453,27 @@
       "kind": "function",
       "name": "Game/Props/DoorLogic.DoorLogic.on(Tick)",
       "id": "a9bb5cbd762b4a4b9844210c312d29d4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "Game/Terrain/RaiseBrush.RaiseBrush.ReceiveEditorTick",
+      "id": "2a963fee58ba449db194c315b2a565b7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "Game/Terrain/RaiseBrush.RaiseBrush.ReceiveInitialize",
+      "id": "daba376f2a88438886878ebb41253c6c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "Game/Terrain/RaiseBrush.RaiseBrush.ReceiveRenderLayer",
+      "id": "45a430230b77472d9acd7a0dbec31657",
       "aliases": [],
       "retired": false
     },

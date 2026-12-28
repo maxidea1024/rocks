@@ -341,8 +341,8 @@ TEST(VirtualTextureDetails_NarrowsTheTextureFields) {
             auto lease = bench.types.types.Acquire(owner);
             REQUIRE(lease);
             for (const FieldSchema& field : lease.Value().Schema().fields) {
-                isField = isField || StringView(field.toolName.Data(), field.toolName.Size()) ==
-                                         "virtualTextures";
+                const Span<const char> name = EffectiveToolName(field);
+                isField = isField || StringView(name.Data(), name.Size()) == "virtualTextures";
             }
 
             owner = lease.Value().Schema().baseType;

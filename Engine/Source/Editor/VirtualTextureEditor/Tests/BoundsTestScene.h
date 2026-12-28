@@ -13,6 +13,8 @@
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <Terrain/Actors/TerrainProxy.generated.h>
 #include <Terrain/Actors/TerrainProxy.h>
+#include <Terrain/Components/TerrainComponent.generated.h>
+#include <Terrain/Components/TerrainComponent.h>
 #include <TestSupport/Test.h>
 #include <VirtualTextureTypes/RuntimeVirtualTexture.generated.h>
 #include <VirtualTextureTypes/RuntimeVirtualTexture.h>
@@ -218,6 +220,8 @@ struct BoundsScene {
 
     // component의 월드 변환이다. 기울어졌으면 시험 실패다.
     Transform WorldOf(ObjectHandle component) noexcept {
+        // 실행 취소가 되돌린 값은 프레임 끝에 월드 변환에 반영된다.
+        GetWorld().FlushDeferredEditEffects();
         Transform found;
         auto read = GetWorld().With<SceneComponent>(component, [&](SceneComponent& at) noexcept {
             found = Transform(at.WorldQuaternion(), at.WorldLocation(), at.WorldScale3D());
@@ -241,8 +245,31 @@ struct BoundsScene {
     // 지형 하나(component 하나)를 놓고 그 가상 텍스처 목록에 texture를 넣는다.
     bool AddTerrain(AssetId texture) noexcept {
         auto scope = History().BeginUnrecorded();
-        return scope && setup.SpawnTerrain(false) &&
+        return scope && setup.SpawnTerrain(false) && GiveTerrainBox(setup.spawned.component) &&
                (texture.IsNull() || ListTexture(setup.spawned.owner, texture));
+    }
+
+    // 지형의 X쪽 옆에 region(component 하나)을 놓는다.
+    bool AddRegion(ObjectHandle& region, ObjectHandle& component) noexcept {
+        auto scope = History().BeginUnrecorded();
+        return scope && setup.SpawnRegion(region, component) && GiveTerrainBox(component);
+    }
+
+    // 병합이 채우는 component의 상자를 넣는다. 병합하지 않은 지형은 크기가 없다.
+    bool GiveTerrainBox(ObjectHandle component) noexcept {
+        return GetWorld()
+            .With<TerrainComponent>(component,
+                                    [](TerrainComponent& part) noexcept -> Result<void> {
+                                        part.cachedLocalBox = Box<double>(
+                                            Vec3d(0.0, 0.0, -1.0), Vec3d(OpsQuads, OpsQuads, 1.0));
+                                        // 자리를 옮겼다 되돌려, 계산해 둔 경계를 버린다.
+                                        const Transform place = part.RelativeTransform();
+                                        Transform moved = place;
+                                        moved.translation.x += 1.0;
+                                        auto done = part.SetRelativeTransform(moved);
+                                        return done ? part.SetRelativeTransform(place) : Move(done);
+                                    })
+            .IsOk();
     }
 
     // 가상 텍스처 패키지를 만든다. 저장하지 않는다.
