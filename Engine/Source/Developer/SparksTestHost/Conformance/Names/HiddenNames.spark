@@ -5,11 +5,6 @@ class Tagged : Actor {
     event DAMAGED();
     var FIND: int = 0;
     fn MoveTO() { }
-
-    fn Mark(layer: int) {
-        let label = layer;
-        _ = label;
-    }
 }
 
 class Named : Actor {
@@ -29,4 +24,11 @@ class Part : ScriptableComponent {
 
 struct Note {
     var Label: string = "";
+}
+
+class Marked : Actor {
+    fn Mark(layer: int) {
+        let label = layer;
+        _ = label;
+    }
 }
