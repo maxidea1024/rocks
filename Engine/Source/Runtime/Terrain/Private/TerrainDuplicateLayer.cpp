@@ -1,4 +1,6 @@
 // 함께 복제한 지형을 따라가는 edit layer(Docs/Design/Terrain 19.5절).
+#include <Base/Compiler.h>
+
 #include "TerrainDuplicateLayer.h"
 
 #if ROCKS_WITH_EDITOR_DATA
