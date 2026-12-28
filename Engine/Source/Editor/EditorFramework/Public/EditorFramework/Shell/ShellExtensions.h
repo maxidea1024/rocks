@@ -14,6 +14,7 @@
 #include <EditorFramework/Shell/ShellEngineContext.h>
 #include <EditorFramework/Shell/ShellExtensionToken.h>
 #include <EditorFramework/Shell/ShellFrameExtension.h>
+#include <EditorFramework/Shell/ActiveViewportExtension.h>
 #include <EditorFramework/Shell/TextPickerExtension.h>
 #include <EditorFramework/Shell/TryoutExtension.h>
 #include <EditorFramework/Shell/UnsavedWorkExtension.h>
@@ -170,9 +171,11 @@ public:
     Result<ShellExtensionToken> RegisterWindowCommands(SharedPtr<ui::CommandList> commands,
                                                        ModuleLease lease) noexcept;
 
-    // 셸 실행이 주 창에 명령 목록을 건다(Detach가 뗀다 — app은 그때까지 산다). 더하지 못한 목록은
-    // Error 로그와 함께 빠진다.
-    void AttachWindowCommands(ui::Application& app) noexcept;
+    // 셸 실행이 주 창에 명령 목록을 건다(Detach가 뗀다 — app은 그때까지 산다). scope가 있으면 그
+    // 요소가 보일 때만 듣는다(레벨 탭 내용 — Docs/Design/RocksStrata 43.4.4절 STD394). 나중에 더한
+    // 목록도 같다. 더하지 못한 목록은 Error 로그와 함께 빠진다.
+    void AttachWindowCommands(ui::Application& app,
+                              const SharedPtr<ui::Element>& scope = {}) noexcept;
 
     // 셸 재시작 동작이다(31장 세부 14 c3 — 저장 물음 뒤 같은 인자로 다시 띄우고 닫는다).
     using RestartAction = Delegate<Result<void>()>;
@@ -506,6 +509,13 @@ public:
     // 등록한 쪽에 고른 문구를 넘긴다. 등록이 없으면 Info 로그만 남긴다. 셸의 창 집합이 부른다.
     void PickText(const TextPick& pick) const noexcept;
 
+    // 지금 레벨 viewport를 알리는 쪽을 등록한다(설명은 ActiveViewportExtension — 하나만). 오류: 빈
+    // owner·renderTarget InvalidArgument, 이미 있음 AlreadyExists.
+    Result<ShellExtensionToken>
+    RegisterActiveViewport(ActiveViewportExtension&& extension) noexcept;
+    // 지금 레벨 viewport의 렌더 타깃이다(등록이나 열린 viewport가 없으면 NoUiTexture).
+    ui::UiTextureId ActiveViewportTarget() const noexcept;
+
     // Tryout 세션마다 할 일을 등록한다(설명은 TryoutExtension). 다음 세션부터 들어간다. 토큰을
     // 놓으면 이 확장이 든 도는 세션을 먼저 끝낸다(ending이 온 뒤 Engine이 없다). Tryout 프레임이나
     // 알림 안에서 놓으면 세션은 다음 셸 프레임에 끝나고 ending은 오지 않는다(Error 로그).
@@ -668,10 +678,13 @@ private:
     // 화면에서 고른 문구를 받을 쪽이다(하나).
     TextPickerExtension textPicker_{};
     uint64 textPickerHandle_ = 0;
+    ActiveViewportExtension activeViewport_{};
+    uint64 activeViewportHandle_ = 0;
     RestartAction restart_{};
     // 창 명령 목록과 그것을 건 주 창이다(AttachWindowCommands — Detach가 비운다).
     Array<WindowCommandsEntry> windowCommands_;
     ui::Application* commandWindow_ = nullptr;
+    WeakPtr<ui::Element> commandScope_;
     MulticastDelegate<void()> detaching_;
     // 셸 그래프 편집 기반이다(AttachGraphEditing — Detach가 비운다).
     GraphEditing* graphs_ = nullptr;

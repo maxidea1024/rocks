@@ -56,9 +56,17 @@
       "source": "The application that opens source files. Visual Studio Code and Visual Studio move to the line; System Default opens the file only.",
       "context": "rocks::editor::SourceCodeAccessSettings::editor Help"
     },
+    "24c69de9-fc5f-6f25-88f3-cb47c50e2941": {
+      "source": "Player Viewport Width",
+      "context": "rocks::editor::TryoutPlaySettings::playerWindowWidth DisplayName"
+    },
     "2701a7e3-3ec7-b527-3f77-098dd3119635": {
       "source": "Whether the level viewport shows how many objects need their lighting rebuilt.",
       "context": "rocks::editor::LightingBuildUserSettings::showUnbuiltMessage Help"
+    },
+    "2c0a6753-eea5-25c7-e3f8-bf0cf67b61d4": {
+      "source": "Send gamepad input to the game after the focused one, so that one person can play with the keyboard and mouse and another with a gamepad.",
+      "context": "rocks::editor::TryoutPlaySettings::routeGamepadToSecondPlayer Help"
     },
     "338d00ae-b152-f15b-7dcd-67d87f4e9884": {
       "source": "Warning in Seconds",
@@ -83,6 +91,10 @@
     "43a3b06b-3689-edf2-004c-6f48626ef3f2": {
       "source": "Internationalization",
       "context": "Category Internationalization"
+    },
+    "450633d8-93b8-112e-68c3-b345f1353b2a": {
+      "source": "Number of Players",
+      "context": "rocks::editor::TryoutPlaySettings::numberOfPlayers DisplayName"
     },
     "4a14acea-ae2f-c4d5-7e54-956aa1719dec": {
       "source": "The time interval after which to auto save.",
@@ -148,6 +160,10 @@
       "source": "Whether the game plays sound in Tryout. Changes apply to the next Tryout.",
       "context": "rocks::editor::TryoutPlaySettings::enableGameSound Help"
     },
+    "6ff809f2-6e61-8070-792b-b1e44b571de6": {
+      "source": "How many games to run at once. The first one follows the play mode, the others open in their own windows.",
+      "context": "rocks::editor::TryoutPlaySettings::numberOfPlayers Help"
+    },
     "7211ab67-ddc7-caa6-c91d-a7d329fa4e23": {
       "source": "New Viewport Height",
       "context": "rocks::editor::TryoutPlaySettings::newWindowHeight DisplayName"
@@ -156,9 +172,21 @@
       "source": "Game Gets Mouse Control",
       "context": "rocks::editor::TryoutPlaySettings::gameGetsMouseControl DisplayName"
     },
+    "7c6d5a97-0745-fd35-3bb9-bf6884830d4e": {
+      "source": "Solo Audio in First Player",
+      "context": "rocks::editor::TryoutPlaySettings::soloAudioInFirstPlayer DisplayName"
+    },
     "7caf83bc-1c08-1b74-42a3-87207d04353c": {
       "source": "Editor Culture Options",
       "context": "rocks::editor::EditorCultureOptions DisplayName"
+    },
+    "7fc5ab7e-e5ee-aeed-e9bc-7e67bbcb3928": {
+      "source": "Player Viewport Height",
+      "context": "rocks::editor::TryoutPlaySettings::playerWindowHeight DisplayName"
+    },
+    "82019875-2390-7a57-d570-0626842a3d8b": {
+      "source": "Height of the game view of the additional players, in pixels. 0 uses three quarters of the work area.",
+      "context": "rocks::editor::TryoutPlaySettings::playerWindowHeight Help"
     },
     "83a4eb2d-2c76-ff28-33d4-3c3c4b99db73": {
       "source": "Editor Region Format",
@@ -180,6 +208,10 @@
       "source": "Width of the game view in a new window, in pixels. 0 uses three quarters of the work area.",
       "context": "rocks::editor::TryoutPlaySettings::newWindowWidth Help"
     },
+    "9237d552-474d-2e87-b866-c6d85a411e4b": {
+      "source": "Route 1st Gamepad to 2nd Player",
+      "context": "rocks::editor::TryoutPlaySettings::routeGamepadToSecondPlayer DisplayName"
+    },
     "947ab39c-fd36-b5c0-692c-9cda1145e58c": {
       "source": "Give the game view the keyboard focus when Tryout starts. When off, click the game view first.",
       "context": "rocks::editor::TryoutPlaySettings::gameGetsMouseControl Help"
@@ -196,9 +228,17 @@
       "source": "How the editor opens source files.",
       "context": "rocks::editor::SourceCodeAccessSettings Help"
     },
+    "96818f44-21ec-5092-6c62-c89f293bcbb1": {
+      "source": "Width of the game view of the additional players, in pixels. 0 uses three quarters of the work area.",
+      "context": "rocks::editor::TryoutPlaySettings::playerWindowWidth Help"
+    },
     "9de9aa13-36aa-a473-f863-bbf42a4914e9": {
       "source": "Keep the new window above the editor window.",
       "context": "rocks::editor::TryoutPlaySettings::newWindowAlwaysOnTop Help"
+    },
+    "9e5200c1-80cb-df30-3913-ff5da89bd6e3": {
+      "source": "Only the first player's game plays sound. Changes apply to the next Tryout.",
+      "context": "rocks::editor::TryoutPlaySettings::soloAudioInFirstPlayer Help"
     },
     "a3325992-c030-fd40-ea61-822d0c3c20f9": {
       "source": "Top Center",
@@ -323,6 +363,10 @@
     "d29229de-1188-1199-7bd3-fbf62b605ea4": {
       "source": "Culture tag that formats numbers, dates, and times in the editor UI, such as de or en-GB. Empty uses the OS region. --format-culture= on the command line wins.",
       "context": "rocks::editor::RegionAndLanguageSettings::editorFormatCulture Help"
+    },
+    "d4c06a16-4d39-10a6-abde-81d615ccda5f": {
+      "source": "Multiplayer Options",
+      "context": "Category Multiplayer Options"
     },
     "dc6d7511-6eb0-b24d-510f-d9ca1c56eb1d": {
       "source": "Tryout",

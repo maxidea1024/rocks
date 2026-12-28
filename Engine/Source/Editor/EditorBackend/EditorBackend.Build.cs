@@ -34,5 +34,6 @@ public sealed class EditorBackend : EngineModuleRules
     // WorldStreaming: a Tryout of a streaming level feeds its cells from memory (Docs/Design/WorldStreaming section 4.12).
     // StaticLightingWorld: a Tryout tells the lighting registry which level instances it merged into the level (Docs/Design/Ignis section
     // 14.17.7).
-    protected override string[] PrivateDependencies => ["ObjectSerialization", "LevelAssets", "HostConfig", "EngineAssets", "ContentHashing", "ReflectionText", "ScriptGame", "Localization", "WorldStreaming", "StaticLightingWorld"];
+    // Projects: the check of a new project's path uses the descriptor extension (Docs/Design/RocksStrata section 43.4.3).
+    protected override string[] PrivateDependencies => ["Projects", "ObjectSerialization", "LevelAssets", "HostConfig", "EngineAssets", "ContentHashing", "ReflectionText", "ScriptGame", "Localization", "WorldStreaming", "StaticLightingWorld"];
 }

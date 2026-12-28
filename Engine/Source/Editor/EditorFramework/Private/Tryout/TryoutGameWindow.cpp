@@ -143,9 +143,22 @@ Result<UniquePtr<platform::Window>> TryoutGameWindow::MakeWindow(const Args& arg
     // 주 창이 있는 모니터에 연다. 최소화한 주 창의 가운데는 그 모니터로 풀린다.
     const auto work = DesktopWorkArea(primary, IntVec2{static_cast<int32>(primary.Width() / 2),
                                                        static_cast<int32>(primary.Height() / 2)});
-    const TryoutWindowPlacement place =
-        PlaceTryoutWindow(args.settings, work ? work.Value() : TryoutFallbackArea, frame,
-                          work && IsOnWorkArea(primary, args.settings.newWindowPosition));
+    const IntRect area = work ? work.Value() : TryoutFallbackArea;
+    const bool visible = work && IsOnWorkArea(primary, args.settings.newWindowPosition);
+    const bool placed = visible && !IsTryoutWindowCentered(args.settings);
+    TryoutWindowPlacement place =
+        args.besidePrevious && !placed
+            ? PlaceNextTryoutWindow({args.settings.newWindowWidth, args.settings.newWindowHeight},
+                                    args.previous, area, frame)
+            : PlaceTryoutWindow(args.settings, area, frame, visible);
+    if (args.besidePrevious && placed) {
+        // 기억한 뒤 크기 설정이 바뀌었을 수 있다(UE FitWindowPositionToWorkArea).
+        const auto client = primary.DesktopToClient(place.position);
+        const auto kept = client ? DesktopWorkArea(primary, client.Value())
+                                 : Result<IntRect>::Failure(client.Error());
+        place = KeepTryoutWindowInside(place, kept ? kept.Value() : area, frame);
+    }
+
     wanted_ = place.size;
     wantedPosition_ = work ? Optional<IntVec2>(place.position) : Optional<IntVec2>();
 

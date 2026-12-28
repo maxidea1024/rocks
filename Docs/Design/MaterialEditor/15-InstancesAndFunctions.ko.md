@@ -236,7 +236,7 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
   - 부모 사슬이나 함수에 적용하지 않은 편집이 있으면 적용한 판을 진단한다. 미리보기와 같은 판이다(MED118).
   - 셰이더의 주인을 읽지 못하면 "The shaders of this material have errors."이고 링크는 없다.
   - 이 인스턴스가 셰이더를 따로 가지면 같은 진단이 센 수를 머티리얼 창처럼 오른쪽 아래에 "Shaders: N"으로 보인다(12.5절 MED34, UE `FMaterialInstanceEditor::Tick`). 물려받으면 보이지 않는다. UE는 "Shaders: 0"이다.
-- **텍스처 줄의 경고**(UE `RefreshOnScreenTextureWarnings`)**.** 파라미터 이름 아래에 아이콘과 한 줄로 보인다(`InspectorCustomRow::nameWarning`). 전체 글은 툴팁의 맨 앞에도 있다. 위에서부터 처음 맞는 하나만 알린다.
+- **텍스처 줄의 경고**(UE `RefreshOnScreenTextureWarnings`)**.** 파라미터 이름 아래에 아이콘과 함께 보이고, 이름 칸보다 길면 줄을 바꾼다(`InspectorCustomRow::nameWarning`). 툴팁의 맨 앞에도 있다. 위에서부터 처음 맞는 하나만 알린다.
 
 | 까닭 | 정도 | UE |
 |---|---|---|

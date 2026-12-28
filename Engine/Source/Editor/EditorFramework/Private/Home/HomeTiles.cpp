@@ -61,9 +61,11 @@ constexpr TextLiteral HomeNewerProjectText =
 } // namespace
 
 HomeTiles::HomeTiles(Allocator& allocator, SharedPtr<ui::TextShaper> shaper, RecentProjects& recent,
-                     ShellProjectSwitch& projects, EditorNotifications& notifications) noexcept
+                     ShellProjectSwitch& projects, EditorNotifications& notifications,
+                     ui::UiRenderer& renderer) noexcept
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), recent_(recent),
-      projects_(projects), notifications_(notifications), entries_(allocator) {
+      projects_(projects), notifications_(notifications),
+      pictures_(allocator, platform::PhysicalFileSystem(), renderer), entries_(allocator) {
 }
 
 HomeTiles::~HomeTiles() noexcept = default;
@@ -192,6 +194,7 @@ void HomeTiles::Refresh() noexcept {
         }
     }
 
+    RefreshPictures();
     tiles_->ClearSelection();
     tiles_->Refresh();
     emptyText_->SetVisibility(entries_.IsEmpty() ? ui::Visibility::HitTestInvisible
@@ -211,6 +214,19 @@ void HomeTiles::Refresh() noexcept {
     (void)Select(restore);
 }
 
+void HomeTiles::RefreshPictures() noexcept {
+    Array<StringView> descriptors(allocator_);
+    for (const Entry& entry : entries_) {
+        if (!descriptors.TryPushBack(entry.path.View())) {
+            Log::Warning(LogEditorFramework,
+                         "The project pictures could not be refreshed (out of memory)");
+            break;
+        }
+    }
+
+    pictures_.Refresh(descriptors.View());
+}
+
 void HomeTiles::Update() noexcept {
     if (initialized_ && recent_.Generation() != generation_) {
         Refresh();
@@ -222,6 +238,7 @@ HomeTile::Content HomeTiles::TileContent(usize index) const noexcept {
     const Entry& entry = entries_[index];
     content.name = Text::FromValue(RecentProjects::NameOf(entry.path.View()));
     content.missing = entry.missing;
+    content.image = pictures_.Find(entry.path.View());
     if (entry.match == EngineMatch::Current) {
         content.version = Text(HomeCurrentVersionText);
     } else if (entry.match == EngineMatch::Unknown) {
@@ -440,6 +457,17 @@ uint64 HomeTiles::TileKeyAt(Vec2 window) const noexcept {
     }
 
     return 0;
+}
+
+const HomeTile* HomeTiles::ShownTile(usize index) const noexcept {
+    for (usize i = 0; tiles_ && i < tiles_->ChildCount(); ++i) {
+        const auto* tile = ui::ElementCast<HomeTile>(tiles_->ChildAt(i));
+        if (tile != nullptr && tile->Key() == KeyOf(index)) {
+            return tile;
+        }
+    }
+
+    return nullptr;
 }
 
 Vec2 HomeTiles::ComputeDesiredSize(float) const noexcept {

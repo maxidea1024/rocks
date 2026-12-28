@@ -180,6 +180,39 @@ public:
         Step("end");
     }
 
+    void OnWorldCreated(Engine& engine, World& world) noexcept override {
+        ++creations;
+        createdWorld = &world;
+        CHECK(world.State() == WorldState::Initialized);
+        for (usize index = 0; index < engine.WorldCount(); ++index) {
+            CHECK(engine.WorldAt(index) != &world);
+        }
+    }
+
+    void OnWorldEnding(Engine& engine, World& world) noexcept override {
+        ++endings;
+        endingWorld = &world;
+        endingPlaying = world.State() == WorldState::Playing;
+        // World는 아직 엔진의 목록에 있다.
+        bool listed = false;
+        for (usize index = 0; index < engine.WorldCount(); ++index) {
+            listed = listed || engine.WorldAt(index) == &world;
+        }
+
+        CHECK(listed);
+        if (heldActor) {
+            CHECK(world.HasActor(*heldActor));
+            heldActor.Reset();
+        }
+
+        if (destroyOnEnding != nullptr) {
+            const usize before = engine.WorldCount();
+            CHECK(engine.DestroyWorld(destroyOnEnding).IsOk());
+            CHECK(engine.WorldCount() == before);
+            destroyOnEnding = nullptr;
+        }
+    }
+
     uint64 exitAtFrame = 0;
     uint64 destroyAtFrame = 0;
     World* target = nullptr;
@@ -187,6 +220,15 @@ public:
     uint32 setups = 0;
     bool recordSetup = false;
     bool failSetup = false;
+    uint32 creations = 0;
+    const World* createdWorld = nullptr;
+    uint32 endings = 0;
+    const World* endingWorld = nullptr;
+    bool endingPlaying = false;
+    // OnWorldEnding에서 살아 있는지 볼 Actor다.
+    Optional<ObjectHandle> heldActor;
+    // OnWorldEnding에서 함께 끝낼 World다(미뤄진다).
+    World* destroyOnEnding = nullptr;
 };
 
 class RecordingClient final : public EngineClient {
@@ -331,6 +373,61 @@ TEST(Engine_HostSetupRunsBetweenSubsystemsAndClientStart) {
             CHECK(StepsAre(steps));
             REQUIRE(engine.Shutdown());
         }
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// World를 끝내기 직전의 알림(16.11절 ERD252): World와 Actor가 살아 있을 때 한 번 온다. 밖에서 쥔
+// 것이 있어 끝내지 못하고 다시 시도하는 동안에는 오지 않는다. 엔진을 끝낼 때도 온다.
+TEST(Engine_WorldEndingComesOnceBeforeEndPlay) {
+    ResetSteps();
+    SystemAllocator allocator;
+    {
+        RecordingHooks hooks;
+        EngineConfig config;
+        config.modules = &test::ProcessModules();
+        config.hooks = &hooks;
+        config.fixedFrameDeltaSeconds = 1.0 / 60.0;
+        config.registerTypes = &RegisterGameTypes;
+        Engine engine(allocator);
+        REQUIRE(engine.Initialize(config));
+        WorldCreateDesc desc;
+        desc.name = "Ending";
+        auto first = engine.CreateWorld(desc);
+        desc.name = "Later";
+        auto second = engine.CreateWorld(desc);
+        desc.name = "Last";
+        auto third = engine.CreateWorld(desc);
+        REQUIRE(first && second && third);
+        CHECK(hooks.endings == 0);
+
+        auto actor = first.Value()->SpawnActor<TickingActor>();
+        REQUIRE(actor);
+        hooks.heldActor = actor.Value();
+        hooks.destroyOnEnding = second.Value();
+        {
+            // 밖에서 빌린 Actor가 있으면 World는 끝나지 못한다.
+            auto held = first.Value()->Resolve<Actor>(actor.Value());
+            REQUIRE(held);
+            CHECK(!engine.DestroyWorld(first.Value()).IsOk());
+            CHECK(hooks.endings == 1);
+            CHECK(hooks.endingWorld == first.Value());
+            CHECK(hooks.endingPlaying);
+            CHECK(!hooks.heldActor);
+            REQUIRE(engine.RunFrame());
+            // 다시 시도한 World에는 오지 않고, 미룬 World에는 온다.
+            CHECK(hooks.endings == 2);
+            CHECK(hooks.endingWorld == second.Value());
+            CHECK(engine.WorldCount() == 2);
+        }
+
+        REQUIRE(engine.RunFrame());
+        CHECK(hooks.endings == 2);
+        CHECK(engine.WorldCount() == 1);
+        REQUIRE(engine.Shutdown());
+        CHECK(hooks.endings == 3);
+        CHECK(hooks.endingWorld == third.Value());
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);
@@ -1224,6 +1321,47 @@ public:
 };
 
 } // namespace
+
+// World를 만든 직후의 알림(16.12절 ERD255): 초기화한 뒤 BeginPlay 전에 World마다 한 번 온다.
+// 초기화하지 못한 World에는 오지 않는다.
+TEST(Engine_WorldCreatedComesBeforeBeginPlay) {
+    ResetSteps();
+    SystemAllocator allocator;
+    {
+        RecordingHooks hooks;
+        EngineConfig config;
+        config.modules = &test::ProcessModules();
+        config.hooks = &hooks;
+        config.fixedFrameDeltaSeconds = 1.0 / 60.0;
+        config.registerTypes = &RegisterGameTypes;
+        Engine engine(allocator);
+        REQUIRE(engine.Initialize(config));
+        CHECK(hooks.creations == 0);
+        auto played = engine.CreateWorld(NamedWorld("Played"));
+        REQUIRE(played);
+        CHECK(hooks.creations == 1 && hooks.createdWorld == played.Value());
+        CHECK(played.Value()->State() == WorldState::Playing);
+
+        WorldCreateDesc waiting = NamedWorld("Waiting");
+        waiting.beginPlay = false;
+        auto waited = engine.CreateWorld(waiting);
+        REQUIRE(waited);
+        CHECK(hooks.creations == 2 && hooks.createdWorld == waited.Value());
+        CHECK(waited.Value()->State() == WorldState::Initialized);
+
+        const WorldSubsystemType failing[] = {
+            MakeSubsystemType<WorldSubsystem, FailingWorldSubsystem>("Failing")};
+        WorldCreateDesc broken = NamedWorld("Broken");
+        broken.subsystems = Span<const WorldSubsystemType>(failing);
+        CHECK(engine.CreateWorld(broken).Error() == ErrorCode::DependencyFailed);
+        CHECK(hooks.creations == 2);
+        REQUIRE(engine.RunFrame());
+        CHECK(hooks.creations == 2);
+        REQUIRE(engine.Shutdown());
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
 
 TEST(EngineLog_EachInitializationStageFailureIsLoggedOnceWithItsStage) {
     ManualLogs logs;

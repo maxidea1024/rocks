@@ -7,6 +7,7 @@
 #include <EditorBackend/Tryout/TryoutPlaySettings.generated.h>
 #include <EditorBackend/Tryout/TryoutPlaySettings.h>
 #include <EditorBackend/Tryout/TryoutSession.h>
+#include <Engine/Engine.h>
 #include <LevelAssets/LevelLoader.h>
 #include <LevelAssetsEditor/TryoutLevelCells.h>
 #include <LevelAssetsEditor/TryoutLevelCopy.h>
@@ -58,7 +59,26 @@ public:
         return {};
     }
 
+    bool ReplacesPlayerViews() const noexcept override {
+        return replacesPlayers;
+    }
+
     Vec3d location{FarX[1], 0.0, 0.0};
+    bool replacesPlayers = false;
+};
+
+// 게임 World를 만들 때마다 source를 등록하는 호스트다(게임 화면이 하는 일).
+class SourceHooks final : public EngineLoopHooks {
+public:
+    explicit SourceHooks(PointSource& source) noexcept : source_(source) {
+    }
+
+    void OnWorldCreated(Engine&, World& world) noexcept override {
+        CHECK(world.AddStreamingSourceProvider(source_));
+    }
+
+private:
+    PointSource& source_;
 };
 
 // 스트리밍 레벨 하나를 연 편집기와 그 Tryout 세션이다. Actor는 원점 셀 하나, 먼 셀 셋, 늘 읽는
@@ -126,10 +146,11 @@ struct StreamedTryout {
                                              editor.base.session.Packages(), body);
     }
 
-    bool Play(bool withSubsystem) noexcept {
+    bool Play(bool withSubsystem, EngineLoopHooks* hooks = nullptr) noexcept {
         static const WorldSubsystemType types[] = {
             LevelLoader::Type(), WorldStreamingSubsystem::Type(), LevelLightingRegistry::Type()};
         TryoutStartArgs args = SessionArgs(1);
+        args.hooks = hooks;
         if (withSubsystem) {
             args.game.worldSubsystems = Span<const WorldSubsystemType>(types);
         }
@@ -193,6 +214,7 @@ struct StreamedTryout {
     LevelScene editor;
     TryoutLevelBody body;
     PointSource source;
+    SourceHooks sourceHooks{source};
     TryoutSession session;
     WorldStreamingSubsystem* streaming = nullptr;
     ObjectHandle home;
@@ -256,6 +278,25 @@ TEST(TryoutStreaming_LoadsCellsAroundPlayer) {
     REQUIRE(tryout.session.Step());
     CHECK(tryout.CountFar(StreamingCellState::Unloaded) == FarCells);
     CHECK(tryout.StateAt(HomeX) == StreamingCellState::Activated);
+}
+
+// 조종을 놓은 화면으로 시작하면(RocksStrata 54장 STD397) 플레이어가 아니라 그 카메라 둘레의 셀을
+// 기다린 뒤 시작한다. 잡으면 플레이어 둘레의 셀도 읽는다.
+TEST(TryoutStreaming_StartsAroundTheReplacingView) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    StreamedTryout tryout(env);
+    tryout.source.replacesPlayers = true;
+    REQUIRE(tryout.ready && tryout.Encode(true) && tryout.Play(true, &tryout.sourceHooks));
+    CHECK(tryout.CountFar(StreamingCellState::Activated) == FarCells);
+    CHECK(tryout.StateAt(HomeX) == StreamingCellState::Unloaded);
+    CHECK(tryout.CountScore(HomeScore) == 0 && tryout.CountScore(AlwaysScore) == 1);
+
+    tryout.source.replacesPlayers = false;
+    tryout.GameWorld()->RequestStreamingBlock(StreamingBlockScope::AllCells);
+    REQUIRE(tryout.session.Step());
+    CHECK(tryout.StateAt(HomeX) == StreamingCellState::Activated);
+    CHECK(tryout.CountFar(StreamingCellState::Activated) == FarCells);
 }
 
 // 걸린 셀을 그 자리에서 기다릴 수 있고, 벗어난 셀은 거둔다.

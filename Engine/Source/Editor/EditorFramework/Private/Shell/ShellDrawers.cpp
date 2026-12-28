@@ -209,6 +209,8 @@ void ShellDrawers::RemovePanelDrawer(StringView drawer) noexcept {
 }
 
 Result<void> ShellDrawers::Reveal(StringView drawer) noexcept {
+    // 가려진 서랍은 초점을 받지 못하므로 먼저 앞으로 낸다.
+    areaRevealer_.ExecuteIfBound();
     return bar_->Open(drawer);
 }
 
@@ -320,7 +322,8 @@ Result<void> ShellDrawers::DockInLayout(StringView drawer) noexcept {
 }
 
 Result<void> ShellDrawers::AttachCommands(ui::Application& app, const ui::CommandSet& mainFrame,
-                                          ui::BindingManager& bindings) noexcept {
+                                          ui::BindingManager& bindings,
+                                          const SharedPtr<ui::Element>& scope) noexcept {
     if (commands_) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
@@ -361,7 +364,7 @@ Result<void> ShellDrawers::AttachCommands(ui::Application& app, const ui::Comman
         return mapped;
     }
 
-    if (auto attached = app.AddWindowCommands(list.Value()); !attached) {
+    if (auto attached = app.AddWindowCommands(list.Value(), scope); !attached) {
         return attached;
     }
 

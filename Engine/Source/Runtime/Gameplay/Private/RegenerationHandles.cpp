@@ -116,12 +116,14 @@ uint32 PlayerState::RemapRegenerationHandles(ActorRegenerationRemap remap, void*
             accountId_ = Move(record.accountId);
             playerId_ = record.playerId;
             isSpectator_ = record.isSpectator;
+            isOnlySpectator_ = record.isOnlySpectator;
             isBot_ = record.isBot;
             inactive_ = record.inactive;
             ROCKS_NET_DIRTY(playerName_);
             ROCKS_NET_DIRTY(accountId_);
             ROCKS_NET_DIRTY(playerId_);
             ROCKS_NET_DIRTY(isSpectator_);
+            ROCKS_NET_DIRTY(isOnlySpectator_);
             ROCKS_NET_DIRTY(isBot_);
             ROCKS_NET_DIRTY(inactive_);
             record.object = {};

@@ -161,6 +161,20 @@ DockTabStyle MakeDockTabStyle(const StyleMetrics& metrics) noexcept {
     return tab;
 }
 
+DockTabStyle MakeMajorDockTabStyle(const StyleMetrics& metrics) noexcept {
+    // 1902–1923행. 패널 탭과 다른 값만 바꾼다.
+    DockTabStyle tab = MakeDockTabStyle(metrics);
+    tab.contentArea = StyleBrush::Color(ThemeSlot::Background);
+    tab.tabPadding.y = metrics.spacing.small;
+    // 탭 줄이 제목 막대와 같은 바탕이라 위를 띄우지 않아도 붙어 보이지 않는다.
+    tab.topGap = 0.0f;
+    tab.maxTabSize = MajorTabMaxSize;
+    tab.hoveredForeground = ColorRef::FromTheme(ThemeSlot::White);
+    tab.foregroundForeground = ColorRef::FromTheme(ThemeSlot::White);
+    tab.activeForeground = ColorRef::FromTheme(ThemeSlot::White);
+    return tab;
+}
+
 } // namespace detail
 
 const ButtonStyle& DefaultButtonStyle() noexcept {
@@ -195,6 +209,11 @@ const CheckBoxStyle& DefaultCheckBoxStyle() noexcept {
 
 const DockTabStyle& DefaultDockTabStyle() noexcept {
     static const DockTabStyle style = detail::MakeDockTabStyle(DefaultStyleMetrics());
+    return style;
+}
+
+const DockTabStyle& DefaultMajorDockTabStyle() noexcept {
+    static const DockTabStyle style = detail::MakeMajorDockTabStyle(DefaultStyleMetrics());
     return style;
 }
 
