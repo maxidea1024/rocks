@@ -1,0 +1,766 @@
+#include "TextureStreamingScreenTest.h"
+
+#include "CookedSelfTestShaders.h"
+#include "EngineHostChild.h"
+#include "TextureStreamingPanels.h"
+#include "TextureStreamingReport.h"
+
+#include <Base/InitializerList.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Text/StringBuilder.h>
+#include <Platform/File.h>
+
+#include <stdio.h>
+
+namespace sandbox {
+
+using namespace rocks;
+
+namespace TextureStreamingScreenTest_cpp {
+
+namespace {
+
+// 판의 자리를 정한 화면 크기다. 수평 화각은 90도다(make_streaming.py).
+constexpr int32 ScreenWidth = 1280;
+constexpr int32 ScreenHeight = 720;
+// 바뀌는 동안을 찍는 작은 화면이다. 모든 프레임을 압축하지 않고 쓴다.
+constexpr int32 VideoWidth = 320;
+constexpr int32 VideoHeight = 180;
+// 장면이 준비된 뒤 찍을 때까지의 프레임 수다. TSR은 더 쌓여야 한다.
+constexpr uint32 SettleFrames = 8;
+constexpr uint32 TemporalSettleFrames = 90;
+constexpr uint32 FrameLimit = 3600;
+// 엔진이 늘 상주시키는 mip 수다(3.1절).
+constexpr uint64 TailMips = 7;
+// `boost` 2의 "충분함"에서 낮추는 mip 수와, 바뀌는 동안을 찍을 때 내렸다 올리는 mip 수다.
+constexpr uint64 LoweredBias = 2;
+constexpr uint32 VideoLoweredMips = 3;
+// 같은 그림의 채널 차이다. 바이트로 반올림할 때 갈리는 만큼만 봐준다.
+constexpr int32 SameTolerance = 1;
+constexpr uint64 Mebibyte = 1024ull * 1024;
+
+// 충분함: 요구가 실제보다 적지 않도록 배율을 2로 올리고 예산을 넉넉히 준다.
+constexpr const char* Enable = "--set=render.texture_streaming.enable=true";
+constexpr const char* Disable = "--set=render.texture_streaming.enable=false";
+constexpr const char* AmpleBoost = "--set=render.texture_streaming.boost=2";
+constexpr const char* AmplePool = "--set=render.texture_streaming.pool_size_mb=4096";
+constexpr const char* LowerMips = "--set=render.texture_streaming.mip_bias=2";
+constexpr const char* NoAntiAliasing = "--set=render.anti_aliasing.method=0";
+constexpr const char* HalfScreen = "--set=render.screen_percentage=50";
+constexpr const char* DeferredPath = "--set=render.path=1";
+
+// 실행이 보여야 하는 mip 수다.
+enum class Expect : uint8 {
+    // 짝 텍스처의 장면이다. 스트리머에 등록한 판이 없다.
+    Whole,
+    // 끔: 모두 전체 상주다.
+    Everything,
+    // 표의 boostedMips다.
+    Ample,
+    // 표의 defaultMips다.
+    Default,
+    // 충분함에서 LoweredBias만큼 낮다.
+    Lowered,
+    // 예산이 모자란다.
+    Short,
+    // 충분함과 같고, 올림과 내림이 모두 있었다.
+    Restored
+};
+
+struct Shot {
+    const char* name;
+    Expect expect;
+    const char* settings[4] = {};
+    // 견줄 그림의 이름이다. null이면 기준이다.
+    const char* reference = nullptr;
+    // 안티앨리어싱을 기본값(TSR)으로 둔다.
+    bool isTemporal = false;
+    bool validatesGraphics = false;
+    // D3D11에서도 돈다.
+    bool runsOnD3D11 = false;
+};
+
+constexpr Shot Shots[] = {
+    {.name = "whole", .expect = Expect::Whole, .runsOnD3D11 = true},
+    {.name = "off", .expect = Expect::Everything, .settings = {Disable}, .reference = "whole"},
+    {.name = "ample",
+     .expect = Expect::Ample,
+     .settings = {Enable, AmpleBoost, AmplePool},
+     .reference = "whole",
+     .runsOnD3D11 = true},
+    {.name = "ample-validated",
+     .expect = Expect::Ample,
+     .settings = {Enable, AmpleBoost, AmplePool},
+     .reference = "whole",
+     .validatesGraphics = true},
+    {.name = "default", .expect = Expect::Default, .settings = {Enable}, .reference = "whole"},
+    {.name = "lowered",
+     .expect = Expect::Lowered,
+     .settings = {Enable, AmpleBoost, AmplePool, LowerMips},
+     .reference = "whole",
+     .runsOnD3D11 = true},
+    // 예산은 충분함의 보고로 정한다.
+    {.name = "short",
+     .expect = Expect::Short,
+     .settings = {Enable, AmpleBoost},
+     .reference = "whole"},
+    {.name = "restored",
+     .expect = Expect::Restored,
+     .settings = {Enable, AmpleBoost, AmplePool},
+     .reference = "whole"},
+    {.name = "deferred-whole", .expect = Expect::Whole, .settings = {DeferredPath}},
+    {.name = "deferred",
+     .expect = Expect::Ample,
+     .settings = {Enable, AmpleBoost, AmplePool, DeferredPath},
+     .reference = "deferred-whole"},
+    {.name = "tsr-whole", .expect = Expect::Whole, .settings = {HalfScreen}, .isTemporal = true},
+    {.name = "tsr",
+     .expect = Expect::Ample,
+     .settings = {Enable, AmpleBoost, AmplePool, HalfScreen},
+     .reference = "tsr-whole",
+     .isTemporal = true},
+};
+constexpr usize ShotCount = sizeof(Shots) / sizeof(Shots[0]);
+
+// 자식의 인자다. 넣은 글은 실행할 때까지 살아 있어야 한다.
+struct Arguments {
+    void Add(StringView text) noexcept {
+        if (count < MaxChildArguments) {
+            items[count] = {text.Data(), text.ByteCount()};
+        }
+
+        ++count;
+    }
+
+    // 모두 들어가지 않으면 빈 목록이다. 그러면 자식이 사용법을 쓰고 실패한다.
+    Span<const platform::ProcessArgument> View() const noexcept {
+        return Span<const platform::ProcessArgument>(items, count <= MaxChildArguments ? count : 0);
+    }
+
+    platform::ProcessArgument items[MaxChildArguments] = {};
+    usize count = 0;
+};
+
+// 화면의 사각형 하나다(픽셀).
+struct PixelRect {
+    int32 x = 0;
+    int32 y = 0;
+    int32 width = 0;
+    int32 height = 0;
+};
+
+constexpr PixelRect FullScreen{0, 0, ScreenWidth, ScreenHeight};
+
+const TextureStreamingPanel* FindPanel(StringView name) noexcept {
+    for (const TextureStreamingPanel& panel : TextureStreamingPanels) {
+        if (name == StringView(panel.name)) {
+            return &panel;
+        }
+    }
+
+    return nullptr;
+}
+
+// 폭이 screenWidth인 화면에서 판이 덮는 사각형이다. 눕힌 판은 이 안에 든다.
+PixelRect RectOf(const TextureStreamingPanel& panel, int32 screenWidth,
+                 int32 screenHeight) noexcept {
+    const double scale = screenWidth * 0.5 / panel.x;
+    const int32 side = static_cast<int32>(panel.size * scale + 0.5);
+    const int32 centerX = static_cast<int32>(math::Round(screenWidth * 0.5 + panel.y * scale));
+    const int32 centerY = static_cast<int32>(math::Round(screenHeight * 0.5 - panel.z * scale));
+    return PixelRect{centerX - side / 2, centerY - side / 2, side, side};
+}
+
+const uint8* PixelAt(const raster::RasterImage& image, int32 x, int32 y) noexcept {
+    return image.pixels.Data() + (static_cast<usize>(y) * image.width + static_cast<usize>(x)) * 4;
+}
+
+bool IsSamePixel(const uint8* left, const uint8* right, int32 tolerance) noexcept {
+    for (usize channel = 0; channel < 3; ++channel) {
+        if (math::Abs(int32{left[channel]} - int32{right[channel]}) > tolerance) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 채널 차이가 SameTolerance를 넘는 픽셀 수다. 두 사각형의 크기는 같다.
+uint32 CountDifferent(const raster::RasterImage& left, PixelRect leftRect,
+                      const raster::RasterImage& right, PixelRect rightRect) noexcept {
+    uint32 count = 0;
+    for (int32 y = 0; y < leftRect.height; ++y) {
+        for (int32 x = 0; x < leftRect.width; ++x) {
+            const uint8* a = PixelAt(left, leftRect.x + x, leftRect.y + y);
+            const uint8* b = PixelAt(right, rightRect.x + x, rightRect.y + y);
+            count += IsSamePixel(a, b, SameTolerance) ? 0u : 1u;
+        }
+    }
+
+    return count;
+}
+
+bool HasScreenSize(const raster::RasterImage& image) noexcept {
+    return image.width == static_cast<uint32>(ScreenWidth) &&
+           image.height == static_cast<uint32>(ScreenHeight);
+}
+
+// 장치 하나에서 도는 시험이다. 뒤의 실행이 앞의 그림과 보고를 쓴다.
+class DeviceCheck {
+public:
+    DeviceCheck(Allocator& allocator, StringView cookedRoot, const char* device) noexcept
+        : allocator_(allocator), root_(cookedRoot), device_(device), images_(allocator),
+          reports_(allocator), frame_(allocator) {
+    }
+
+    // 실패한 실행 수다.
+    uint32 Run(bool isD3D11) noexcept {
+        if (!images_.TryReserve(ShotCount) || !reports_.TryReserve(ShotCount)) {
+            return 1;
+        }
+
+        uint32 failures = 0;
+        for (const Shot& shot : Shots) {
+            (void)images_.TryEmplaceBack(allocator_);
+            (void)reports_.TryEmplaceBack(allocator_);
+            if (!isD3D11 || shot.runsOnD3D11) {
+                failures += RunShot(shot) ? 0u : 1u;
+            }
+
+            if (isMissing_) {
+                printf("  [NOT RUN] engine host: texture streaming %s (the backend did not run)\n",
+                       device_);
+                return 0;
+            }
+        }
+
+        return failures + (isD3D11 || CheckTransition() ? 0u : 1u);
+    }
+
+private:
+    static usize IndexOf(const char* name) noexcept {
+        usize index = 0;
+        while (index < ShotCount && StringView(Shots[index].name) != StringView(name)) {
+            ++index;
+        }
+
+        return index;
+    }
+
+    bool Report(bool passed, const char* shot, const char* what) const noexcept {
+        printf("  [%s] engine host: texture streaming %s %s: %s\n", passed ? "PASS" : "FAIL",
+               device_, shot, what);
+        return passed;
+    }
+
+    // `<쿠킹 폴더>/../../TextureStreaming-<장치>-<실행>.<확장자>`다.
+    bool MakePath(StringBuilderBase& out, const char* shot, const char* extension) const noexcept {
+        return out
+            .TryAppendFormat("{}/../../TextureStreaming-{}-{}.{}", root_, StringView(device_),
+                             StringView(shot), StringView(extension))
+            .IsOk();
+    }
+
+    // 모든 실행에 같은 인자다. text는 자식이 끝날 때까지 산다.
+    void AddCommon(Arguments& arguments, StringBuilderBase& graphics,
+                   StringBuilderBase& cooked) const noexcept {
+        (void)graphics.TryAppendFormat("--graphics={}", StringView(device_));
+        (void)cooked.TryAppendFormat("--set=asset.cooked_root={}", root_);
+        for (const char* text : {"--engine", "--window", "--fixed-frame-delta", "--no-splash",
+                                 "--ignore-input", "--showcase"}) {
+            arguments.Add(StringView(text));
+        }
+    }
+
+    // 자식을 띄우고 로그를 본다. 스트리밍과 텍스처의 경고, 모든 오류가 실패다.
+    bool RunChecked(const Arguments& arguments, const char* shot) noexcept {
+        static char errorText[SelfTestOutputBytes];
+        const ChildRun child = RunChild(arguments.View(), errorText, sizeof(errorText));
+        bool passed = child.exited && child.code == 0 && !child.isTruncated;
+        for (const char* unwanted :
+             {"[Error]", "[Fatal]", "[Warning][WorldIntegration.Texture",
+              "[Warning][WorldIntegration.Materials]", "[Warning][StreamedBulk]",
+              "[Warning][RenderLane]", "[Warning][Graphics"}) {
+            passed = passed && !child.stderrText.Contains(StringView(unwanted),
+                                                          StringComparison::CaseSensitive);
+        }
+
+        // 장치를 만들기까지 했으면 backend가 없는 것이 아니라 도는 중에 실패한 것이다.
+        isMissing_ =
+            child.code != 0 && StringView(device_) == StringView("vulkan") &&
+            !child.stderrText.Contains("Created Vulkan device on", StringComparison::CaseSensitive);
+        if (!passed && !isMissing_) {
+            printf("  [FAIL] engine host: texture streaming %s %s: the run (exit %u%s)\n%.*s\n",
+                   device_, shot, child.code, child.isTruncated ? ", log truncated" : "",
+                   static_cast<int>(child.stderrText.ByteCount()), child.stderrText.Data());
+        }
+
+        return passed;
+    }
+
+    bool RunShot(const Shot& shot) noexcept {
+        const usize index = IndexOf(shot.name);
+        StringBuilder<> graphics(allocator_);
+        StringBuilder<> cooked(allocator_);
+        StringBuilder<> size(allocator_);
+        StringBuilder<> image(allocator_);
+        StringBuilder<> report(allocator_);
+        StringBuilder<> frames(allocator_);
+        StringBuilder<> limit(allocator_);
+        StringBuilder<> pool(allocator_);
+        const uint32 settle = shot.isTemporal ? TemporalSettleFrames : SettleFrames;
+        if (!MakePath(image, shot.name, "png") || !MakePath(report, shot.name, "txt") ||
+            !size.TryAppendFormat("{}x{}", ScreenWidth, ScreenHeight) ||
+            !frames.TryAppendFormat("{}", settle) || !limit.TryAppendFormat("{}", FrameLimit)) {
+            return Report(false, shot.name, "the arguments could not be made");
+        }
+
+        Arguments arguments;
+        AddCommon(arguments, graphics, cooked);
+        arguments.Add(StringView(shot.expect == Expect::Whole ? "texture-streaming-whole"
+                                                              : "texture-streaming"));
+        for (const StringView text :
+             {graphics.View(), cooked.View(), StringView("--window-size"), size.View(),
+              StringView("--frames"), limit.View(), StringView("--capture"), image.View(),
+              StringView("--capture-after-scene-ready"), frames.View(),
+              StringView("--texture-streaming-report"), report.View()}) {
+            arguments.Add(text);
+        }
+
+        for (const char* setting : shot.settings) {
+            if (setting != nullptr) {
+                arguments.Add(StringView(setting));
+            }
+        }
+
+        if (!shot.isTemporal) {
+            arguments.Add(StringView(NoAntiAliasing));
+        }
+
+        if (shot.validatesGraphics) {
+            arguments.Add("--graphics-validation");
+        }
+
+        if (shot.expect == Expect::Restored) {
+            arguments.Add("--texture-streaming-lower");
+            arguments.Add("3");
+        }
+
+        if (shot.expect == Expect::Short) {
+            const uint64 bytes = ShortPoolBytes();
+            if (bytes == 0 ||
+                !pool.TryAppendFormat("--set=render.texture_streaming.pool_size_mb={}",
+                                      (bytes + Mebibyte - 1) / Mebibyte)) {
+                return Report(false, shot.name, "the ample run left no report to size the pool");
+            }
+
+            arguments.Add(pool.View());
+        }
+
+        // 앞 실행이 남긴 파일을 이번 결과로 읽지 않는다.
+        (void)platform::PhysicalFileSystem().Delete(image.CString(), image.ByteCount());
+        (void)platform::PhysicalFileSystem().Delete(report.CString(), report.ByteCount());
+        if (!RunChecked(arguments, shot.name)) {
+            return false;
+        }
+
+        raster::DecodeResult& drawn = images_[index];
+        if (!LoadPng(allocator_, image.CString(), drawn) || !HasScreenSize(drawn.image)) {
+            return Report(false, shot.name, "the capture is missing or has another size");
+        }
+
+        if (auto read = reports_[index].Read(report.CString()); !read) {
+            return Report(false, shot.name, "the report could not be read");
+        }
+
+        const bool hasMips = CheckMips(shot, reports_[index]);
+        return CheckImage(shot, drawn.image) && hasMips;
+    }
+
+    // 충분함이 쓴 양의 절반만 주는 예산이다. 앞 실행이 실패했으면 0이다.
+    uint64 ShortPoolBytes() const noexcept {
+        const TextureStreamingReport& ample = reports_[IndexOf("ample")];
+        const uint64 required = ample.Total("required_bytes");
+        // 계획이 예산에서 빼는 여유다(4.4절).
+        constexpr uint64 Margin = 5 * Mebibyte;
+        return required == 0 ? 0
+                             : ample.Total("non_streaming_bytes") + ample.Total("fixed_bytes") +
+                                   Margin + required / 2;
+    }
+
+    // 표에 값이 있는 판이 계획으로 가져야 하는 mip 수다.
+    static uint64 ExpectedMips(const TextureStreamingPanel& panel, Expect expect) noexcept {
+        const uint64 tail = math::Min<uint64>(TailMips, panel.mips);
+        switch (expect) {
+        case Expect::Default:
+            return panel.defaultMips;
+        case Expect::Lowered:
+            return math::Clamp<uint64>(panel.mips - LoweredBias, tail, panel.boostedMips);
+        default:
+            return panel.boostedMips;
+        }
+    }
+
+    bool CheckMips(const Shot& shot, const TextureStreamingReport& report) const noexcept {
+        bool passed = report.Total("settled") == 1 && report.Total("failed") == 0;
+        uint32 partial = 0;
+        for (const TextureStreamingPanel& panel : TextureStreamingPanels) {
+            const TextureStreamingReport::Row* row = report.Find(StringView(panel.texture));
+            const StringView name(panel.name);
+            // 2의 거듭제곱이 아닌 텍스처와 짝 텍스처는 스트리밍하지 않는다.
+            if (shot.expect == Expect::Whole || name == StringView("Uneven")) {
+                passed = ReportMips(shot, panel, row, row == nullptr, 0) && passed;
+                continue;
+            }
+
+            if (row == nullptr) {
+                passed = ReportMips(shot, panel, row, false, panel.mips);
+                continue;
+            }
+
+            const bool isWhole = name == StringView("Gather") || name == StringView("Load");
+            if (shot.expect == Expect::Everything || isWhole) {
+                const bool same = row->residentMips == panel.mips && row->fixedMips == panel.mips;
+                passed = ReportMips(shot, panel, row, same, panel.mips) && passed;
+                continue;
+            }
+
+            if (shot.expect == Expect::Short) {
+                partial +=
+                    row->residentMips > TailMips && row->residentMips < panel.boostedMips ? 1u : 0u;
+                continue;
+            }
+
+            if (panel.boostedMips != 0) {
+                const uint64 expected = ExpectedMips(panel, shot.expect);
+                const bool same = row->mipCount == panel.mips && row->residentMips == expected;
+                passed = ReportMips(shot, panel, row, same, expected) && passed;
+            } else if (panel.place == TextureStreamingPlace::Hidden) {
+                // 보이는 같은 크기의 판보다 적게 요구한다.
+                const uint64 visible = ExpectedMips(TextureStreamingPanels[0], shot.expect);
+                const bool isLess = row->residentMips < visible || shot.expect == Expect::Lowered;
+                passed = ReportMips(shot, panel, row, isLess, visible) && passed;
+            }
+        }
+
+        if (shot.expect == Expect::Short) {
+            passed = passed && partial != 0 &&
+                     report.Total("resident_bytes") <= report.Total("effective_budget_bytes");
+        } else {
+            passed = passed && report.Total("kept_mips") == 0;
+        }
+
+        if (shot.expect == Expect::Restored) {
+            passed = passed && report.Total("grown") != 0 && report.Total("shrunk") != 0;
+        }
+
+        return Report(passed, shot.name, "each texture holds the mips it should");
+    }
+
+    // 틀린 판만 적는다.
+    bool ReportMips(const Shot& shot, const TextureStreamingPanel& panel,
+                    const TextureStreamingReport::Row* row, bool passed,
+                    uint64 expected) const noexcept {
+        if (!passed) {
+            printf("  [INFO] texture streaming %s %s: %s holds %llu of %u mips (ideal %llu, budget "
+                   "%llu, fixed %llu), expected %llu\n",
+                   device_, shot.name, panel.name,
+                   static_cast<unsigned long long>(row != nullptr ? row->residentMips : 0),
+                   panel.mips, static_cast<unsigned long long>(row != nullptr ? row->idealMips : 0),
+                   static_cast<unsigned long long>(row != nullptr ? row->budgetedMips : 0),
+                   static_cast<unsigned long long>(row != nullptr ? row->fixedMips : 0),
+                   static_cast<unsigned long long>(expected));
+        }
+
+        return passed;
+    }
+
+    // panel의 사각형이 기준 그림에서 other의 사각형과 같은가다.
+    bool IsPanelSame(const char* panel, const char* other, const raster::RasterImage& image,
+                     const raster::RasterImage& reference) const noexcept {
+        const TextureStreamingPanel* drawn = FindPanel(StringView(panel));
+        const TextureStreamingPanel* expected = FindPanel(StringView(other));
+        if (drawn == nullptr || expected == nullptr) {
+            return false;
+        }
+
+        const uint32 different =
+            CountDifferent(image, RectOf(*drawn, ScreenWidth, ScreenHeight), reference,
+                           RectOf(*expected, ScreenWidth, ScreenHeight));
+        if (different != 0) {
+            printf("  [INFO] texture streaming %s: panel %s differs from %s in %u pixels\n",
+                   device_, panel, other, different);
+        }
+
+        return different == 0;
+    }
+
+    bool CheckImage(const Shot& shot, const raster::RasterImage& image) const noexcept {
+        if (shot.reference == nullptr) {
+            return CheckReference(shot, image);
+        }
+
+        const raster::RasterImage& reference = images_[IndexOf(shot.reference)].image;
+        if (!HasScreenSize(reference)) {
+            return Report(false, shot.name, "the reference image is missing");
+        }
+
+        const uint32 different = CountDifferent(image, FullScreen, reference, FullScreen);
+        const double percent = different * 100.0 / (double{ScreenWidth} * ScreenHeight);
+        if (shot.expect == Expect::Default) {
+            printf("  [INFO] engine host: texture streaming %s default settings change %.4f%% of "
+                   "the pixels\n",
+                   device_, percent);
+            return true;
+        }
+
+        if (shot.expect == Expect::Lowered) {
+            // mip을 직접 정한 판은 남은 mip이면 그대로이고, 없어진 mip은 남은 가장 큰 mip으로
+            // 읽는다.
+            bool same = IsPanelSame("Mip2", "Mip2", image, reference);
+            same = IsPanelSame("Mip5", "Mip5", image, reference) && same;
+            same = IsPanelSame("Mip0", "Mip2", image, reference) && same;
+            same = IsPanelSame("Gather", "Gather", image, reference) && same;
+            same = IsPanelSame("Load", "Load", image, reference) && same;
+            same = IsPanelSame("Uneven", "Uneven", image, reference) && same;
+            return Report(same, shot.name, "the panels that must not change are the same");
+        }
+
+        if (shot.expect == Expect::Short) {
+            bool same = IsPanelSame("Mip5", "Mip5", image, reference);
+            same = IsPanelSame("Gather", "Gather", image, reference) && same;
+            same = IsPanelSame("Load", "Load", image, reference) && same;
+            return Report(same && different != 0, shot.name,
+                          "only the panels that lost mips are blurred");
+        }
+
+        printf("  [%s] engine host: texture streaming %s %s matches %s (%u different pixels)\n",
+               different == 0 ? "PASS" : "FAIL", device_, shot.name, shot.reference, different);
+        return different == 0;
+    }
+
+    // 기준 그림에 판이 모두 보이는가다. 검은 화면끼리 같은 것을 통과로 세지 않는다.
+    bool CheckReference(const Shot& shot, const raster::RasterImage& image) const noexcept {
+        bool passed = true;
+        for (const TextureStreamingPanel& panel : TextureStreamingPanels) {
+            if (panel.place == TextureStreamingPlace::Hidden) {
+                continue;
+            }
+
+            constexpr uint8 Black[4] = {};
+            constexpr int32 Dark = 8;
+            const PixelRect rect = RectOf(panel, ScreenWidth, ScreenHeight);
+            const uint8* center =
+                PixelAt(image, rect.x + rect.width * 3 / 8, rect.y + rect.height * 3 / 8);
+            if (IsSamePixel(center, Black, Dark)) {
+                printf("  [INFO] texture streaming %s %s: panel %s is not drawn\n", device_,
+                       shot.name, panel.name);
+                passed = false;
+            }
+        }
+
+        // mip마다 색이 달라야 어느 mip을 읽었는지 안다.
+        passed = passed && !IsPanelSame("Mip0", "Mip2", image, image) &&
+                 !IsPanelSame("Mip2", "Mip5", image, image);
+        return Report(passed, shot.name, "every panel is drawn");
+    }
+
+    // mip 0을 정한 판의 모든 프레임이 어느 한 mip의 색인지, 올리는 동안에는 큰 mip으로만, 내리는
+    // 동안에는 작은 mip으로만 바뀌는지 본다. 교체하는 순간의 검은 프레임이 여기서 드러난다.
+    bool CheckTransition() noexcept {
+        constexpr const char* Name = "transition";
+        StringBuilder<> graphics(allocator_);
+        StringBuilder<> cooked(allocator_);
+        StringBuilder<> size(allocator_);
+        StringBuilder<> video(allocator_);
+        StringBuilder<> frames(allocator_);
+        StringBuilder<> limit(allocator_);
+        StringBuilder<> lower(allocator_);
+        if (!MakePath(video, Name, "rgba") ||
+            !size.TryAppendFormat("{}x{}", VideoWidth, VideoHeight) ||
+            !frames.TryAppendFormat("{}", SettleFrames) ||
+            !limit.TryAppendFormat("{}", FrameLimit) ||
+            !lower.TryAppendFormat("{}", VideoLoweredMips)) {
+            return Report(false, Name, "the arguments could not be made");
+        }
+
+        Arguments arguments;
+        AddCommon(arguments, graphics, cooked);
+        // 화면이 1/4이므로 배율을 네 배로 해 같은 mip을 요구한다.
+        for (const StringView text :
+             {StringView("texture-streaming"), graphics.View(), cooked.View(),
+              StringView("--window-size"), size.View(), StringView("--frames"), limit.View(),
+              StringView("--capture-video"), video.View(),
+              StringView("--capture-after-scene-ready"), frames.View(),
+              StringView("--texture-streaming-lower"), lower.View(), StringView(Enable),
+              StringView("--set=render.texture_streaming.boost=8"), StringView(AmplePool),
+              StringView(NoAntiAliasing)}) {
+            arguments.Add(text);
+        }
+
+        (void)platform::PhysicalFileSystem().Delete(video.CString(), video.ByteCount());
+        const bool ran = RunChecked(arguments, Name);
+        const bool passed = ran && CheckTransitionFrames(video.CString());
+        // 수백 MB가 되기도 하므로 통과하면 남기지 않는다.
+        if (passed) {
+            (void)platform::PhysicalFileSystem().Delete(video.CString(), video.ByteCount());
+        }
+
+        return passed;
+    }
+
+    bool CheckTransitionFrames(const char* path) noexcept {
+        constexpr const char* Name = "transition";
+        constexpr usize FrameBytes = usize{VideoWidth} * VideoHeight * 4;
+        platform::File file;
+        uint64 bytes = 0;
+        if (!file.Open(path, platform::FileOpenMode::ReadExisting) || !file.Size(bytes) ||
+            bytes < FrameBytes || bytes % FrameBytes != 0 || !frame_.TryResize(FrameBytes)) {
+            return Report(false, Name, "the video is missing or has another size");
+        }
+
+        // 마지막 프레임은 다 올라온 화면이라 mip마다의 색을 판에서 읽는다.
+        constexpr const char* Names[] = {"Mip0", "Mip1", "Mip2", "Mip3", "Mip4"};
+        constexpr uint32 LevelCount = sizeof(Names) / sizeof(Names[0]);
+        uint8 colors[LevelCount][4] = {};
+        const uint64 frameCount = bytes / FrameBytes;
+        if (!ReadFrame(file, frameCount - 1)) {
+            return Report(false, Name, "the video could not be read");
+        }
+
+        for (uint32 level = 0; level < LevelCount; ++level) {
+            if (!ReadPanelColor(Names[level], colors[level])) {
+                return Report(false, Name, "a panel of the last frame is not one color");
+            }
+
+            for (uint32 other = 0; other < level; ++other) {
+                if (IsSamePixel(colors[level], colors[other], 2 * SameTolerance)) {
+                    return Report(false, Name, "two mips have the same color");
+                }
+            }
+        }
+
+        // 꼬리 → mip 0 → VideoLoweredMips → mip 0이다. 방향은 두 번 바뀐다.
+        bool isShown = false;
+        uint32 last = 0;
+        uint32 turns = 0;
+        uint32 lowest = 0;
+        for (uint64 frame = 0; frame < frameCount; ++frame) {
+            uint8 color[4] = {};
+            if (!ReadFrame(file, frame)) {
+                return Report(false, Name, "the video could not be read");
+            }
+
+            uint32 level = LevelCount;
+            if (ReadPanelColor(Names[0], color)) {
+                level = 0;
+                while (level < LevelCount && !IsSamePixel(color, colors[level], SameTolerance)) {
+                    ++level;
+                }
+            }
+
+            if (level == LevelCount) {
+                // 장면이 나오기 전이다.
+                if (!isShown) {
+                    continue;
+                }
+
+                printf("  [INFO] texture streaming %s: frame %llu of %llu shows no mip (%u, %u, "
+                       "%u)\n",
+                       device_, static_cast<unsigned long long>(frame),
+                       static_cast<unsigned long long>(frameCount), color[0], color[1], color[2]);
+                return Report(false, Name, "every frame shows one of the mips");
+            }
+
+            if (isShown && level != last) {
+                const bool isLowering = level > last;
+                // 짝수 번 바뀌었으면 올리는 중이다.
+                turns += isLowering == (turns % 2 == 0) ? 1u : 0u;
+                lowest = isLowering ? math::Max(lowest, level) : lowest;
+            }
+
+            isShown = true;
+            last = level;
+        }
+
+        const bool passed = isShown && last == 0 && turns == 2 && lowest == VideoLoweredMips;
+        if (!passed) {
+            printf("  [INFO] texture streaming %s: %llu frames, %u turns, lowered to mip %u, ended "
+                   "at mip %u\n",
+                   device_, static_cast<unsigned long long>(frameCount), turns, lowest, last);
+        }
+
+        return Report(passed, Name, "the mips change one way at a time and never disappear");
+    }
+
+    // 영상의 index번째 프레임을 frame_에 읽는다.
+    bool ReadFrame(platform::File& file, uint64 index) noexcept {
+        uint64 position = 0;
+        return file.Seek(static_cast<int64>(index * frame_.Size()), platform::FileSeekOrigin::Begin,
+                         position) &&
+               file.ReadExact(frame_.Data(), frame_.Size()).status;
+    }
+
+    // frame_에 읽은 프레임에서 판의 왼쪽 위 칸의 색이다. 한 가지 색이 아니면 거짓이다.
+    bool ReadPanelColor(const char* name, uint8 (&color)[4]) const noexcept {
+        const TextureStreamingPanel* panel = FindPanel(StringView(name));
+        if (panel == nullptr) {
+            return false;
+        }
+
+        // 네 칸의 하나는 판의 1/4이다. 칸의 경계에서 떨어진 곳만 본다.
+        const PixelRect rect = RectOf(*panel, VideoWidth, VideoHeight);
+        for (int32 y = rect.y + rect.height / 16; y < rect.y + rect.height * 3 / 16; ++y) {
+            for (int32 x = rect.x + rect.width / 16; x < rect.x + rect.width * 3 / 16; ++x) {
+                const uint8* pixel =
+                    frame_.Data() +
+                    (usize{VideoWidth} * static_cast<usize>(y) + static_cast<usize>(x)) * 4;
+                if (y == rect.y + rect.height / 16 && x == rect.x + rect.width / 16) {
+                    for (usize channel = 0; channel < 4; ++channel) {
+                        color[channel] = pixel[channel];
+                    }
+                } else if (!IsSamePixel(pixel, color, SameTolerance)) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    Allocator& allocator_;
+    StringView root_;
+    const char* device_;
+    // 이 기계에 그 backend가 없다.
+    bool isMissing_ = false;
+    Array<raster::DecodeResult> images_;
+    Array<TextureStreamingReport> reports_;
+    // 영상의 프레임 하나다.
+    Array<uint8> frame_;
+};
+
+} // namespace
+
+} // namespace TextureStreamingScreenTest_cpp
+
+uint32 CheckTextureStreamingScreen() noexcept {
+    using namespace TextureStreamingScreenTest_cpp;
+    SystemAllocator allocator;
+    String root(allocator);
+    if (!FindTestContentCook(root)) {
+        printf("  [NOT RUN] engine host: texture streaming (no TestContent cook — asset-cook "
+               "--profile=Windows --project=Programs/Sandbox/TestContent)\n");
+        return 2;
+    }
+
+    uint32 failures = 0;
+    for (const char* device : {"d3d12", "vulkan", "d3d11"}) {
+        DeviceCheck check(allocator, root.View(), device);
+        failures += check.Run(StringView(device) == StringView("d3d11"));
+    }
+
+    return failures != 0 ? 1u : 0u;
+}
+
+} // namespace sandbox

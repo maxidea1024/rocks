@@ -123,6 +123,20 @@ struct StreamedTextureChange {
     ErrorCode error = ErrorCode::None;
 };
 
+// 등록한 텍스처 하나의 지금 상태다(진단). mip 수는 모두 가장 작은 mip부터 센 것이다.
+struct StreamedTextureState {
+    AssetId asset;
+    uint32 mipCount = 0;
+    // 지금 상주하는 mip 수와 그 바이트다.
+    uint32 residentMips = 0;
+    uint64 residentBytes = 0;
+    // 고정 목표다. 0이면 계획이 정하고, 아래 둘은 마지막 계산의 값이다. 0이 아니면 아래 둘은 0이다.
+    uint32 fixedMips = 0;
+    // 화면이 요구한 mip 수와, 예산을 나눈 뒤의 mip 수다.
+    uint32 idealMips = 0;
+    uint32 budgetedMips = 0;
+};
+
 // 진단 값이다.
 struct TextureStreamerStats {
     usize textures = 0;

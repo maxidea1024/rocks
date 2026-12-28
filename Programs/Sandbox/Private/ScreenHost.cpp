@@ -943,7 +943,7 @@ bool ScreenHost::IsSceneLoading(World& world) const noexcept {
     }
 
     return scene->PendingLoads() != 0 || SceneLoadsInFlight(*scenes_, *sceneCaches_, *cache_) ||
-           scenes_->SettlingTextures(scene->TextureWorld()) != 0;
+           scenes_->SettlingTextures(scene->TextureWorld()) != 0 || !cache_->Streamer().IsSettled();
 }
 
 bool ScreenHost::SceneContentStarting(World& world) noexcept {
@@ -963,7 +963,12 @@ bool ScreenHost::SceneContentStarting(World& world) noexcept {
     const bool loading = scenes_ != nullptr && cache_ != nullptr &&
                          SceneLoadsInFlight(*scenes_, *sceneCaches_, *cache_);
     contentLoadSeen_ = contentLoadSeen_ || loading;
-    if (loading && !contentDrawn_) {
+    // 그림을 견주는 실행은 텍스처의 큰 mip까지 기다린다. 보통 실행은 기다리지 않는다: 움직이는
+    // 물체가 있으면 스트리밍은 늘 조금씩 바뀐다.
+    const bool streaming =
+        sceneClockWhenReady_ && cache_ != nullptr && !cache_->Streamer().IsSettled();
+    const bool waiting = loading || streaming;
+    if (waiting && !contentDrawn_) {
         contentReady_ = false;
     }
 
@@ -971,7 +976,7 @@ bool ScreenHost::SceneContentStarting(World& world) noexcept {
         return false;
     }
 
-    if (!loading) {
+    if (!waiting) {
         contentReady_ = true;
         contentReadyThisFrame_ = true;
         // 메시가 없는 장면(지형·하늘만)은 광원이나 지형이 들어온 뒤 끝난 로드가 첫 내용이다.

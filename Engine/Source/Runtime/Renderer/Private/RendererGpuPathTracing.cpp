@@ -13,6 +13,7 @@
 #include "RendererGpuPathTracingClouds.h"
 #include "RendererGpuRayDecals.h"
 #include "RendererGpuRayHit.h"
+#include "TextureContents.h"
 
 // 경로 추적 view의 누적과 합성이다(Docs/Design/RayScene 10장).
 namespace rocks::render {
@@ -163,14 +164,18 @@ Result<void> ImportPathTracing(RenderGraph& graph, PathTracingHistory& history, 
 } // namespace
 
 uint64
-RendererGpu::PathTracingVoxelGridContents(graphics::Device& device,
+RendererGpu::PathTracingVoxelGridContents(const SceneGpuFrame& frame,
                                           const HeterogeneousVolumeVoxelGrid& grid) noexcept {
     uint64 contents = HeterogeneousVolumeVoxelGridContents(grid);
     for (const HeterogeneousVolumeViewItem& item : grid.volumes) {
-        const MaterialGpu* const material = PrepareMaterial(device, item.material);
+        const MaterialGpu* const material = PrepareMaterial(frame.device, item.material);
         const bool ready = material != nullptr && material->hasHeterogeneousVolume &&
                            material->hasHeterogeneousVolumeGridRasterize;
         contents = HashCombine(contents, ready ? 1u : 0u);
+        if (ready) {
+            contents = HashCombine(
+                contents, TextureContents(frame.device, frame.handles, material->textures.View()));
+        }
     }
 
     return contents;
@@ -233,12 +238,11 @@ RendererGpu::PathTracingFrameOf(const SceneGpuFrame& frame, const SceneBuffers& 
     }
 
     state.settings.holdout = PathTracingHoldoutOf(view.constants.viewFlags, volumeHoldout);
-    const uint64 surfaceContents = HashCombine(readiness.Value(), context.decals->Contents());
-    const uint64 cloudContents = clouds != nullptr ? HashCombine(clouds->Contents(), 1u) : 0u;
-    const uint64 volumeContents =
-        HashCombine(HashCombine(PathTracingVoxelGridContents(frame.device, view.pathTracingGrid),
-                                cloudContents),
-                    buffers.skyCaptureSerial);
+    const uint64 surfaceContents = HashCombine(readiness.Value(), context.decals->Contents(frame));
+    const uint64 cloudContents = clouds != nullptr ? HashCombine(clouds->Contents(frame), 1u) : 0u;
+    const uint64 volumeContents = HashCombine(
+        HashCombine(PathTracingVoxelGridContents(frame, view.pathTracingGrid), cloudContents),
+        buffers.skyCaptureSerial);
     state.contents = HashCombine(HashCombine(rays.contents, surfaceContents), volumeContents);
     state.cut = view.historyReset;
     return Result<PathTracingFrame>::Success(state);

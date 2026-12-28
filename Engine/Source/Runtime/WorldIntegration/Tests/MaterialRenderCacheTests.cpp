@@ -372,7 +372,14 @@ struct MaterialCacheRig {
     }
 
     // 셰이더 특성이 traits인 머티리얼 패키지다.
+    // edit는 머티리얼의 나머지 값을 정한다. 패키지를 쓴 뒤에 바꾼 값은 읽은 쪽에 가지 않는다.
     bool AddTraitMaterial(uint64 id, const material::MaterialShaderTraits& traits) noexcept {
+        return AddTraitMaterial(id, traits, [](Material&) noexcept {});
+    }
+
+    template <typename Edit>
+    bool AddTraitMaterial(uint64 id, const material::MaterialShaderTraits& traits,
+                          const Edit& edit) noexcept {
         ObjectRegistry& registry = *source;
         auto package =
             NewPackage(registry, registry.OwnerAccess(), FixedId(id), PackageKind::Cooked);
@@ -383,6 +390,7 @@ struct MaterialCacheRig {
         const ObjectHandle material =
             Make<Material>(registry, GeneratedType<Material>::Id(), package.Value().Handle(), "");
         const bool filled = WithBorrow<Material>(registry, material, [&](Material& value) {
+            edit(value);
             material::MaterialArtifact artifact(value.artifacts.GetAllocator());
             return material::WriteMaterialShaderTraits(traits, artifact.traits).IsOk() &&
                    value.artifacts.TryPushBack(Move(artifact)).IsOk();
@@ -940,14 +948,11 @@ TEST(WorldIntegration_MaterialRenderCacheSurfaceReach) {
             material::MaterialShaderTraits traits(rig.allocator);
             traits.usesWpo = usesWpo;
             traits.usesDisplacement = usesDisplacement;
-            REQUIRE(rig.AddTraitMaterial(MaskedMaterial, traits));
-            REQUIRE(WithBorrow<Material>(*rig.source, rig.HandleOf(MaskedMaterial),
-                                         [&](Material& value) {
-                                             value.traits.maxWorldPositionOffset = Offset;
-                                             value.traits.displacement.magnitude = Magnitude;
-                                             value.traits.displacement.center = Center;
-                                             return true;
-                                         }));
+            REQUIRE(rig.AddTraitMaterial(MaskedMaterial, traits, [](Material& value) noexcept {
+                value.traits.maxWorldPositionOffset = Offset;
+                value.traits.displacement.magnitude = Magnitude;
+                value.traits.displacement.center = Center;
+            }));
             REQUIRE(rig.AddPlainInstance(MaskedInstance, MaskedMaterial));
             REQUIRE(rig.Start());
             for (const uint64 id : {MaskedMaterial, MaskedInstance}) {
@@ -1646,7 +1651,9 @@ TEST(WorldIntegration_MaterialRenderCacheWholeResidentFailure) {
     for (const bool texture : {false, true}) {
         TextureNode node{TextureA};
         node.side = 16;
-        node.sidecar = true;
+        // 큰 mip을 따로 두지 않으면 한 번에 만들고, 바이트 수가 틀리면 아무것도 남지 않는다.
+        node.sidecar = !texture;
+        node.wrongByteSize = texture;
         const uint64 table[] = {TextureA};
         const TestSlot slot{0, 0, true};
         MaterialCacheRig rig;
@@ -1655,12 +1662,6 @@ TEST(WorldIntegration_MaterialRenderCacheWholeResidentFailure) {
                  rig.Start()));
         rig.textures->Streamer().SetEnabled(true);
         rig.streamed.hold = true;
-        if (texture) {
-            TestPackageIo::File* file = rig.io.FindFile(rig.paths[0].View());
-            REQUIRE(file != nullptr);
-            file->completeError = ErrorCode::IoError;
-        }
-
         REQUIRE(rig.materials->Acquire(FixedId(TexturedMaterial)));
         for (uint32 frame = 0; frame < 12; ++frame) {
             REQUIRE(rig.RunFrame());
@@ -1669,8 +1670,9 @@ TEST(WorldIntegration_MaterialRenderCacheWholeResidentFailure) {
 
         const MaterialRenderInfo info = rig.InfoOf(TexturedMaterial);
         REQUIRE((info.state == MaterialRenderState::Ready && info.desc != nullptr));
+        // 모든 mip을 바라는 쪽에는 둘 다 실패다. 꼬리로 그릴 수 있으면 handle이 있다.
         const TextureRenderInfo shown = rig.TextureOf(TextureA);
-        CHECK((shown.state == TextureRenderState::Failed) == texture);
+        CHECK(shown.state == TextureRenderState::Failed);
         CHECK(shown.handle.IsNull() == texture);
         CHECK(info.desc->textures[0].slot == shown.handle.slot);
         REQUIRE(rig.materials->Release(FixedId(TexturedMaterial)));

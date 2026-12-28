@@ -3875,8 +3875,9 @@ private:
     Result<void> AddPathTracingVoxelGrid(const SceneGpuFrame& frame, const RenderViewResult& view,
                                          const RayHitContext& context,
                                          PathTracingInputs& inputs) noexcept;
-    // 격자의 지문이다(HeterogeneousVolumeVoxelGridContents). 볼륨의 머티리얼이 준비되면 바뀐다.
-    uint64 PathTracingVoxelGridContents(graphics::Device& device,
+    // 격자의 지문이다(HeterogeneousVolumeVoxelGridContents). 볼륨의 머티리얼이 준비되거나 그
+    // 텍스처의 mip 수가 달라지면 바뀐다.
+    uint64 PathTracingVoxelGridContents(const SceneGpuFrame& frame,
                                         const HeterogeneousVolumeVoxelGrid& grid) noexcept;
     // 경로가 걷는 구름의 머티리얼을 부른다(13.9절).
     class PathTracingClouds;

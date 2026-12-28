@@ -145,7 +145,7 @@ TS2c는 텍스처 캐시, 상주 계획, 전송 큐를 잇고 장면에서 사�
 | TS2c6 | 머티리얼의 표본 배율(`MaterialArtifact::textureSamples`)을 번역이 채운다 |
 | TS2c7 | 다시 그리기와 완료 판단: 에디터 뷰포트, 썸네일, 반사 캡처, 그림자 캐시 |
 
-**켜는 때.** CVar `render.texture_streaming.enable`의 기본값은 TS2d가 끝날 때까지 거짓이다. 명시 LOD 표본이 아직 물리 mip을 그대로 읽으므로, 그 전에 켜면 명시 LOD를 쓰는 머티리얼이 더 흐린 mip을 읽는다. 꺼져 있으면 모든 텍스처의 목표가 전체 mip이고, 다 올라올 때까지 `Uploading`이다. 화면은 지금과 같다. 머티리얼도 텍스처가 `Uploading`인 동안 기다린다(5.7.3절).
+**켜는 때.** CVar `render.texture_streaming.enable`의 기본값은 TS2d3부터 참이다. 명시 LOD 표본이 상주한 mip으로 바꿔 읽게 된(TS2d1) 뒤라야 켤 수 있다. 꺼져 있으면 모든 텍스처의 목표가 전체 mip이고, 다 올라올 때까지 `Uploading`이다. 화면은 스트리밍이 없는 것과 같다. 머티리얼도 텍스처가 `Uploading`인 동안 기다린다(5.7.3절).
 
 #### 5.7.1 슬롯의 UV 밀도(TS2c1)
 
@@ -310,7 +310,7 @@ streamer.Remove(id.Value());                                 // handle을 Retire
 
 | CVar | 기본 | 뜻 |
 |---|---|---|
-| `render.texture_streaming.enable` | false(TS2d3에서 true) | 끄면 모든 텍스처의 목표가 전체 mip이 된다. 켜면 계획이 정한다 |
+| `render.texture_streaming.enable` | true | 끄면 모든 텍스처의 목표가 전체 mip이 된다. 켜면 계획이 정한다 |
 | `render.texture_streaming.pool_size_mb` | 1000 | 상주 풀 |
 | `render.texture_streaming.temporary_mb` | 50 | 진행 중인 전송의 상한 |
 | `render.texture_streaming.frames_per_update` | 5 | 계산을 시작해서 거둘 때까지의 프레임 수. 기록 10만 개마다 하나씩 더한다(5.7.2절) |

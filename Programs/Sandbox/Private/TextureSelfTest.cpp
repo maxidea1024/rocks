@@ -1,5 +1,6 @@
 #include "TextureSelfTest.h"
 #include "SandboxShaders.h"
+#include "TextureBench.h"
 
 #include <Core/Containers/Array.h>
 #include <Platform/Memory.h>
@@ -27,11 +28,6 @@ void Check(bool condition, const char* what) noexcept {
     }
 }
 
-void PrintLastError(Device& device) noexcept {
-    printf("    %.*s\n", static_cast<int>(device.LastError().ByteCount()),
-           device.LastError().Data());
-}
-
 bool Near(uint8 actual, int expected) noexcept {
     const int delta = static_cast<int>(actual) - expected;
     return delta <= ColorTolerance && delta >= -ColorTolerance;
@@ -50,92 +46,6 @@ void FillBytes(Span<uint8> bytes, uint32 seed) noexcept {
         bytes[index] = static_cast<uint8>(state >> 24);
     }
 }
-
-// --- 셰이더 ---
-// 정점 버퍼 없이 화면을 덮는 삼각형이다. 픽셀 셰이더는 대상의 열(x)로 읽을 자리를 고른다.
-
-// 셰이더는 FullScreen.rsf·Texture.rsf다(텍스처 slot은 값 1에서 이름으로 찾는다).
-
-// 대상 하나와 파이프라인 하나로 텍스처를 그려 대상 픽셀을 읽는다(대상은 columns × 1 RGBA8Unorm).
-struct Bench {
-    Device* device = nullptr;
-    TextureHandle target;
-    PipelineHandle pipeline;
-    // PS 텍스처 slot이다(값 1 위치).
-    uint32 slot = MaxResourceSlots;
-    uint32 columns = 0;
-    uint8 pixels[16 * 4] = {};
-
-    bool Initialize(Device& owner, uint32 width, const shaders::ShaderTypeDesc& pixel,
-                    const char* texture) noexcept {
-        device = &owner;
-        columns = width;
-        TextureDesc desc;
-        desc.width = width;
-        desc.height = 1;
-        desc.format = PixelFormat::RGBA8Unorm;
-        desc.usage = TextureUsage::RenderTarget;
-        auto created = owner.CreateTexture(desc, {});
-        PipelineDesc pipelineDesc;
-        slot = shaders::TextureSlot(pixel, texture);
-        pipelineDesc.colorFormats[0] = PixelFormat::RGBA8Unorm;
-        auto made =
-            shaders::CreateGraphicsPipeline(owner, shaders::FullScreenVS, pixel, pipelineDesc);
-        if (created) {
-            target = created.Value();
-        }
-        if (made) {
-            pipeline = made.Value();
-        }
-        if (!created || !made) {
-            PrintLastError(owner);
-        }
-        return created.IsOk() && made.IsOk();
-    }
-
-    // texture를 묶어 그리고 대상 전체를 pixels에 읽는다. before가 비어 있지 않으면 그리기 전에 그
-    // 전이 목록을 낸다.
-    bool Render(TextureHandle texture, Span<const ResourceTransition> before = {}) noexcept {
-        auto frame = device->BeginOffscreen(target, {});
-        if (!frame) {
-            return false;
-        }
-        if (!before.IsEmpty()) {
-            frame.Value()->Transition(before);
-        }
-        frame.Value()->SetPipeline(pipeline);
-        frame.Value()->SetTexture(ShaderStage::Pixel, slot, texture);
-        frame.Value()->Draw(3);
-        return device->EndFrame().IsOk() &&
-               device->ReadPixels(target, Span<uint8>(pixels, columns * 4)).IsOk();
-    }
-
-    // 그리지 않고 전이만 제출한다. 다음 업로드 기록은 여기서 남긴 상태에서 시작한다.
-    bool SubmitTransition(const ResourceTransition& transition) noexcept {
-        auto frame = device->BeginOffscreen(target, {});
-        if (!frame) {
-            return false;
-        }
-        frame.Value()->Transition(Span<const ResourceTransition>(&transition, 1));
-        return device->EndFrame().IsOk();
-    }
-
-    const uint8* Pixel(uint32 column) const noexcept {
-        return pixels + column * 4;
-    }
-
-    void Release() noexcept {
-        if (device == nullptr) {
-            return;
-        }
-        if (!pipeline.IsNull()) {
-            device->Retire(pipeline);
-        }
-        if (!target.IsNull()) {
-            device->Retire(target);
-        }
-    }
-};
 
 // 차원 시험 RGBA8 텍스처 설정이다.
 TextureDesc ColorDesc(TextureDimension dimension, uint32 arraySize, uint32 depth,
@@ -229,7 +139,7 @@ void RunArray(Device& device, Allocator& allocator) noexcept {
     RunRoundTrip(device, texture.Value(), desc, data.View(), "2D array", allocator);
 
     // mip 1은 위 갱신으로 바뀌었으므로 mip 0만 셰이더로 본다.
-    Bench bench;
+    TextureBench bench;
     if (bench.Initialize(device, Layers, shaders::TextureArrayPS, "Layers")) {
         Check(bench.Render(texture.Value()), "2D array draw");
         for (uint32 layer = 0; layer < Layers; ++layer) {
@@ -296,7 +206,7 @@ void RunVolume(Device& device, Allocator& allocator) noexcept {
         return;
     }
     RunRoundTrip(device, texture.Value(), desc, data.View(), "3D", allocator);
-    Bench bench;
+    TextureBench bench;
     if (bench.Initialize(device, Extent, shaders::TextureVolumePS, "Volume")) {
         Check(bench.Render(texture.Value()), "3D draw");
         for (uint32 z = 0; z < Extent; ++z) {
@@ -313,7 +223,7 @@ void RunVolume(Device& device, Allocator& allocator) noexcept {
     slab.width = 1;
     slab.height = 1;
     const uint8 texels[8] = {255, 0, 0, 255, 0, 255, 0, 255};
-    Bench address;
+    TextureBench address;
     if (!address.Initialize(device, 1, shaders::TextureAddressWPS, "Wrapped")) {
         Check(false, "W address bench resources are created");
         return;
@@ -381,7 +291,7 @@ void RunCube(Device& device, Allocator& allocator) noexcept {
     FillCubeFaces(faces, 1);
     auto cube = device.CreateTexture(small, Span<const uint8>(faces, sizeof(faces)));
     Check(cube.IsOk(), "2x2 cube texture is created");
-    Bench bench;
+    TextureBench bench;
     if (cube && bench.Initialize(device, 12, shaders::TextureCubePS, "Cube")) {
         Check(bench.Render(cube.Value()), "cube draw");
         for (uint32 face = 0; face < CubeFaceCount; ++face) {
@@ -429,7 +339,7 @@ void RunCubeArray(Device& device, Allocator& allocator) noexcept {
     FillCubeFaces(faces, Cubes);
     auto cubes = device.CreateTexture(desc, Span<const uint8>(faces, sizeof(faces)));
     Check(cubes.IsOk(), "2x2 cube array texture is created");
-    Bench bench;
+    TextureBench bench;
     if (cubes &&
         bench.Initialize(device, Cubes * CubeFaceCount, shaders::TextureCubeArrayPS, "Cubes")) {
         Check(bench.Render(cubes.Value()), "cube array draw");
@@ -488,7 +398,7 @@ void RunSwizzle(Device& device) noexcept {
     }
 
     Check(swizzled.IsOk(), "swizzled texture is created");
-    Bench bench;
+    TextureBench bench;
     if (!swizzled || !bench.Initialize(device, 1, shaders::TextureLoadPS, "Source")) {
         if (swizzled) {
             device.Retire(swizzled.Value());
@@ -545,7 +455,7 @@ void RunCompare(Device& device) noexcept {
         printf("  [NOT RUN] %s textures: D32Float is not sampled on this device\n", backendName);
         return;
     }
-    Bench bench;
+    TextureBench bench;
     if (!bench.Initialize(device, 2, shaders::TextureComparePS, "Shadow")) {
         Check(false, "comparison bench resources are created");
         return;
@@ -785,7 +695,7 @@ void RunMipCopy(Device& device, const MipCopyCase& value, Allocator& allocator) 
           what);
 
     // 앞 프레임이 원본을 셰이더 읽기가 아닌 상태로 두었어도 복사한다.
-    Bench states;
+    TextureBench states;
     if (value.dimension == TextureDimension::Texture2D && !compressed) {
         ResourceTransition transition;
         transition.texture = small.Value();
@@ -821,7 +731,7 @@ void RunMipCopy(Device& device, const MipCopyCase& value, Allocator& allocator) 
         // 셰이더도 복사한 mip을 읽는다(texel (1, 1)).
         const uint8 green[4] = {0, 255, 0, 255};
         const uint8* expected = solid ? green : data.Data() + top + middle + (tail.width + 1) * 4;
-        Bench bench;
+        TextureBench bench;
         snprintf(what, sizeof(what), "%s shrunk texture draws the copied mip", value.label);
         Check(bench.Initialize(device, 1, shaders::TextureLoadPS, "Source") &&
                   bench.Render(shrunk.Value()) &&
@@ -831,7 +741,7 @@ void RunMipCopy(Device& device, const MipCopyCase& value, Allocator& allocator) 
 
         // 큰 텍스처도 mip마다 texel (0, 0)을 그려 본다. mip 0은 staging에서, 나머지는 복사로 왔다.
         // 압축 텍스처를 읽지 못하는 backend는 이것으로만 확인한다.
-        Bench mips;
+        TextureBench mips;
         snprintf(what, sizeof(what), "%s grown texture draws every mip", value.label);
         bool same = mips.Initialize(device, value.mipLevels, shaders::TextureLoadMipPS, "Source") &&
                     mips.Render(grown.Value());
@@ -941,7 +851,7 @@ void RunSwizzleIsolation(Device& device) noexcept {
     if (!device.Caps().features.textureViewSwizzle) {
         return;
     }
-    Bench bench;
+    TextureBench bench;
     if (!bench.Initialize(device, 1, shaders::TextureLoadPS, "Source")) {
         Check(false, "swizzle isolation bench resources are created");
         return;
@@ -1006,7 +916,7 @@ void RunCompareLinear(Device& device) noexcept {
     if (!HasPixelFormatCaps(device.GetPixelFormatCaps(format), PixelFormatCaps::Sampled)) {
         return;
     }
-    Bench bench;
+    TextureBench bench;
     if (!bench.Initialize(device, 1, shaders::TextureCompareLinearPS, "Shadow")) {
         Check(false, "PCF bench resources are created");
         return;

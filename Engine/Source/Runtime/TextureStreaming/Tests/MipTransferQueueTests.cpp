@@ -68,6 +68,7 @@ TEST(MipTransfer_GrowReadsNewMipsAndKeepsTheHandle) {
         CHECK(source.releases == 1 && source.cancels == 0);
         const MipTransferStats stats = rig.queue.Stats();
         CHECK(stats.active == 0 && stats.stagingBytes == 0 && stats.completed == 1);
+        CHECK(stats.grown == 1);
         CHECK(stats.uploadedBytes == 2048 + 512);
     }
 }
@@ -93,6 +94,7 @@ TEST(MipTransfer_ShrinkCopiesTheSmallMipsWithoutReading) {
         CHECK(copy.sourceMip == 4 && copy.mipCount == 3);
         CHECK(rig.device.StagingUploads().IsEmpty());
         CHECK(rig.queue.Stats().uploadedBytes == 0);
+        CHECK(rig.queue.Stats().completed == 1 && rig.queue.Stats().grown == 0);
     }
 }
 

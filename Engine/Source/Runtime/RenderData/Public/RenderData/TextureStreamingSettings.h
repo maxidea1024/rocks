@@ -12,7 +12,7 @@ namespace rocks::render {
 // 기본값은 CVar의 기본값과 같다.
 struct TextureStreamingSettings {
     // 거짓이면 모든 텍스처의 모든 mip을 올린다.
-    bool enabled = false;
+    bool enabled = true;
     // 스트리밍 텍스처와 그 밖의 텍스처가 함께 쓰는 풀(MiB)이다.
     uint32 poolMebibytes = 1000;
     // 진행 중인 전송이 새로 만드는 텍스처를 합친 크기의 상한(MiB)이다. 1 이상이다.

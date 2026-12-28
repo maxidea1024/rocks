@@ -112,15 +112,28 @@ TEST(TextureStreamer_RestingDoesNotAgeWhatIsSeen) {
     VisibilityRig rig;
     rig.Settle();
     const uint64 cycles = rig.streamer.Stats().cyclesStarted;
-    rig.Tick(500);
+    rig.Tick(200);
     CHECK(rig.streamer.Stats().cyclesStarted == cycles);
 
     rig.Look(Back);
     CHECK(IsGracePeriod(rig.TicksUntilIdeal(AllMips - 1)));
     rig.Settle();
     const uint64 hidden = rig.streamer.Stats().cyclesStarted;
-    rig.Tick(500);
+    rig.Tick(200);
     CHECK(rig.streamer.Stats().cyclesStarted == hidden);
+}
+
+// 계산이 실패한 동안의 프레임도 센다. 실패가 끝나면 이미 오래 숨은 것이라 바로 낮아진다.
+TEST(TextureStreamer_FailedCyclesKeepCountingFrames) {
+    VisibilityRig rig;
+    rig.Settle();
+    const float width = rig.view.sampleWidth;
+    rig.Look(Back);
+    rig.view.sampleWidth = 0.0f;
+    rig.Tick(40);
+    CHECK(rig.Plan().idealMips == AllMips);
+    rig.view.sampleWidth = width;
+    CHECK(rig.TicksUntilIdeal(AllMips - 1) <= 4);
 }
 
 // 그 World를 보는 view가 없는 동안에는 마지막에 본 것이 남는다. 다른 World의 view만 있을 때도 같다.
@@ -241,7 +254,7 @@ TEST(TextureStreamer_ChangedKindWaitsAgain) {
     VisibilityRig rig(TextureUseKind::Ignored);
     REQUIRE(rig.streamer.MoveUser(rig.user, StreamerRig::At(-1.0)));
     rig.Settle();
-    CHECK(rig.streamer.IsUserSettled(rig.user));
+    CHECK(rig.streamer.IsUserSettled(rig.user, {}));
     CHECK(rig.streamer.ResidentMips(rig.texture) == TailMips);
     CHECK(rig.streamer.SettlingTextures(MainWorld) == 0);
 
@@ -251,7 +264,7 @@ TEST(TextureStreamer_ChangedKindWaitsAgain) {
     REQUIRE(rig.streamer.SetUses(rig.user, list));
     CHECK(rig.streamer.SettlingTextures(MainWorld) == 1);
     uint32 ticks = 0;
-    while (!rig.streamer.IsUserSettled(rig.user) && ticks < 50) {
+    while (!rig.streamer.IsUserSettled(rig.user, {}) && ticks < 50) {
         CHECK(rig.streamer.ResidentMips(rig.texture) < AllMips - 1);
         rig.Tick();
         ++ticks;
@@ -261,7 +274,7 @@ TEST(TextureStreamer_ChangedKindWaitsAgain) {
     CHECK(rig.streamer.ResidentMips(rig.texture) == AllMips - 1);
     // 같은 종류로 다시 바꾸면 이어받는다.
     REQUIRE(rig.streamer.SetUses(rig.user, list));
-    CHECK(rig.streamer.IsUserSettled(rig.user));
+    CHECK(rig.streamer.IsUserSettled(rig.user, {}));
 
     // 보이던 것을 종류만 바꾸면 유예가 이어진다.
     REQUIRE(rig.streamer.MoveUser(rig.user, StreamerRig::At(1.0)));
@@ -296,10 +309,9 @@ TEST(TextureStreamer_FailedSetUsesKeepsWhenItWasSeen) {
             uses[index] = {.texture = AssetOf(index + 1), .texelFactor = FullFactor};
         }
 
-        const uint64 before = allocator.Attempts();
-        allocator.FailOnAttempt(before + attempt);
+        allocator.FailOnAttempt(attempt);
         const Result<void> changed = rig.streamer.SetUses(user, uses);
-        finished = allocator.Attempts() < before + attempt;
+        finished = allocator.Attempts() < attempt;
         allocator.DisableFailure();
         CHECK(finished == changed.IsOk());
         if (!changed) {
@@ -469,6 +481,30 @@ TEST(TextureStreamer_NewVersionsEveryTickStillGetARevision) {
     }
 
     CHECK(rig.streamer.SettledRevisionOf(AssetOf(1)) != 0);
+}
+
+// mip 구성이 다른 새 판은 옛 판의 결정을 따르지 않는다. 작은 옛 판이 요구한 만큼 있다고 기다림을
+// 끝내면 새 판은 흐린 채 보인다.
+TEST(TextureStreamer_NewVersionOfAnotherSizeWaitsForItsOwnPlan) {
+    StreamerRig rig;
+    constexpr uint32 SmallMips = TailMips + 1;
+    const StreamedTextureId small = rig.Add(AssetOf(1), SmallMips, TailMips);
+    const TextureUserId user = rig.Use(AssetOf(1), 1.0, FullFactor);
+    CHECK(!rig.streamer.IsUserSettled(user, {}));
+    rig.Tick();
+
+    StreamedTextureDesc next = rig.Describe(AssetOf(1), AllMips, SmallMips);
+    next.plan = streaming::residency_test::SquareTexture(AllMips, TailMips, 4);
+    next.primary = false;
+    const StreamedTextureId version = rig.Add(next);
+    rig.streamer.MakePrimary(version);
+    rig.streamer.Remove(small);
+    rig.Tick();
+    CHECK(!rig.streamer.IsUserSettled(user, {}));
+    CHECK(rig.streamer.SettlingTextures() == 1);
+    rig.Settle();
+    CHECK(rig.streamer.IsUserSettled(user, {}));
+    CHECK(rig.streamer.ResidentMips(version) == AllMips);
 }
 
 // 시간만 지나 시작한 계산이 낸 전송을 메모리가 모자라 시작하지 못해도, 카메라가 다시 움직일 때까지

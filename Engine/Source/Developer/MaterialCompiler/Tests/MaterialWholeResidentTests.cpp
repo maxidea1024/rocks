@@ -339,6 +339,41 @@ TEST(MaterialWholeResident_GatherAndMacros) {
     CHECK(Notices(silent) == 0);
 }
 
+// 한 노드가 두 텍스처를 저마다 그렇게 읽으면 둘 다 표시한다. 모든 slot을 표시할 때도 스트리밍하지
+// 않는 종류에는 표시하지 않고, 그런 텍스처가 앞이나 뒤에 섞여 있어도 안내한다.
+TEST(MaterialWholeResident_SlotsTogether) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    GraphFixture both(env);
+    CustomSpec loads;
+    loads.code = "return T.Load(int3(0, 0, 0)).r + U.Load(int3(0, 0, 0)).r;";
+    loads.second = SecondId;
+    both.Connect(AddCustom(both, loads), "Result", OutputNodeId, "AmbientOcclusion");
+    MaterialTranslation out(env.allocator);
+    REQUIRE(TranslateTextures(both, out));
+    REQUIRE(out.succeeded);
+    CHECK(IsWhole(out, FirstId) && IsWhole(out, SecondId));
+    CHECK(Notices(out) == 2);
+
+    for (const bool isCubeFirst : {false, true}) {
+        GraphFixture mixed(env);
+        CustomSpec every;
+        every.code =
+            isCubeFirst
+                ? "return T.Sample(TSampler, float3(0, 0, 1)).r + U.Sample(USampler, 0.5).r;"
+                : "return T.Sample(TSampler, 0.5).r + U.Sample(USampler, float3(0, 0, 1)).r;";
+        every.first = isCubeFirst ? CubeId : SecondId;
+        every.second = isCubeFirst ? SecondId : CubeId;
+        every.define = "MY_SCALE";
+        mixed.Connect(AddCustom(mixed, every), "Result", OutputNodeId, "AmbientOcclusion");
+        MaterialTranslation marked(env.allocator);
+        REQUIRE(TranslateTextures(mixed, marked));
+        REQUIRE(marked.succeeded);
+        CHECK(IsWhole(marked, SecondId) && !IsWhole(marked, CubeId));
+        CHECK(Notices(marked) == 1);
+    }
+}
+
 // 입력으로 받지 않은 생성 이름은 어느 slot을 어떻게 읽는지 알 수 없어 오류다.
 TEST(MaterialWholeResident_GeneratedNamesAreRejected) {
     TranslatorEnv env;

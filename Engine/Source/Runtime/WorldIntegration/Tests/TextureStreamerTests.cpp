@@ -4,6 +4,7 @@
 #include <Base/NumericLimits.h>
 #include <Graphics/DeviceTypes.h>
 #include <RenderData/TextureStreamingSettings.h>
+#include <TestSupport/NFailAllocator.h>
 
 using namespace rocks;
 using namespace rocks::texture_streamer_test;
@@ -155,6 +156,45 @@ TEST(TextureStreamer_SetUsesReplacesTheList) {
     REQUIRE(rig.streamer.SetUses(user, {}));
     rig.Settle();
     CHECK(rig.streamer.Stats().uses == 0 && rig.streamer.Stats().plan.useCount == 0);
+}
+
+// 상태 목록은 등록마다 하나다. 고정 목표인 것에는 계획의 값이 없다.
+TEST(TextureStreamer_StatesListEveryTexture) {
+    StreamerRig rig;
+    const StreamedTextureId planned = rig.Add(AssetOf(1));
+    const StreamedTextureId fixed = rig.Add(AssetOf(2));
+    (void)rig.Use(AssetOf(1), 2.0, 128.0f);
+    rig.streamer.SetFixedMips(fixed, 9);
+    rig.Settle();
+    Array<StreamedTextureState> states(rig.transfer.allocator);
+    REQUIRE(states.TryPushBack(StreamedTextureState{}));
+    REQUIRE(rig.streamer.AppendStates(states));
+    REQUIRE(states.Size() == 3);
+    const bool isFirst = states[1].asset == AssetOf(1);
+    const StreamedTextureState& one = states[isFirst ? 1 : 2];
+    const StreamedTextureState& two = states[isFirst ? 2 : 1];
+    CHECK(one.asset == AssetOf(1) && one.mipCount == 11 && one.fixedMips == 0);
+    CHECK(one.residentMips == rig.streamer.ResidentMips(planned) && one.residentMips == 7);
+    CHECK(one.idealMips == 7 && one.budgetedMips == 7);
+    CHECK(two.asset == AssetOf(2) && two.fixedMips == 9 && two.residentMips == 9);
+    CHECK(two.idealMips == 0 && two.budgetedMips == 0);
+    CHECK(two.residentBytes > one.residentBytes && one.residentBytes != 0);
+
+    // 끄면 모두 고정 목표다.
+    rig.streamer.SetEnabled(false);
+    rig.Settle();
+    states.Clear();
+    REQUIRE(rig.streamer.AppendStates(states));
+    REQUIRE(states.Size() == 2);
+    CHECK(states[0].fixedMips == 11 && states[1].fixedMips == 11);
+    CHECK(states[0].residentMips == 11 && states[1].residentMips == 11);
+    CHECK(states[0].budgetedMips == 0 && states[1].budgetedMips == 0);
+
+    // 자리를 잡지 못하면 목록은 그대로다.
+    test::NFailAllocator failing(rig.transfer.allocator);
+    Array<StreamedTextureState> none(failing);
+    failing.FailOnAttempt(1);
+    CHECK(rig.streamer.AppendStates(none).Error() == ErrorCode::OutOfMemory && none.IsEmpty());
 }
 
 // 계산하는 동안의 변경은 다음 계산이 본다. 지운 것의 요청은 버린다.
@@ -419,6 +459,49 @@ TEST(TextureStreamer_FullStagingIsTriedAgain) {
     rig.transfer.device.ReclaimCompleted();
     rig.Settle();
     CHECK(rig.streamer.ResidentMips(planned) == 11 && rig.streamer.ResidentMips(fixed) == 11);
+}
+
+// 큰 고정 전송이 staging을 기다리는 동안에는 들어갈 자리가 있는 작은 올림도 시작하지 않는다. 작은
+// 것이 자리를 계속 나눠 가지면 큰 것은 끝내 시작하지 못한다.
+TEST(TextureStreamer_PlannedGrowthWaitsForAStarvedFixedTransfer) {
+    constexpr uint64 Room = 1024 * 1024;
+    for (const bool starved : {false, true}) {
+        StreamerRig rig;
+        const StreamedTextureId planned = rig.Add(AssetOf(1), 9, 4);
+        rig.Use(AssetOf(1), 1.0, 256.0f);
+        auto held = rig.transfer.device.AcquireStaging(graphics::DefaultStagingBudgetBytes - Room);
+        REQUIRE(held);
+        const StreamedTextureId fixed = rig.Add(AssetOf(2), 11, 4);
+        rig.streamer.SetFixedMips(fixed, starved ? 11 : 0);
+        rig.Tick(6);
+        CHECK(rig.streamer.ResidentMips(fixed) == 4);
+        // 큰 것이 없으면 그 자리에서 다 올라온다.
+        CHECK(rig.streamer.ResidentMips(planned) == (starved ? 4u : 9u));
+        rig.transfer.device.ReleaseStaging(held.Value().handle);
+        rig.transfer.device.ReclaimCompleted();
+        rig.Settle();
+        CHECK(rig.streamer.ResidentMips(planned) == 9);
+        CHECK(rig.streamer.ResidentMips(fixed) == (starved ? 11u : 4u));
+    }
+}
+
+// 화면에서 많이 모자란 텍스처는 다른 읽기와 나란히, 조금 모자란 것은 그 뒤에 읽는다.
+TEST(TextureStreamer_PlannedReadsFollowTheirUrgency) {
+    using Priority = render::RenderStreamPriority;
+    for (const bool urgent : {false, true}) {
+        StreamerRig rig;
+        StreamedTextureDesc desc = rig.Describe(AssetOf(1), 11, urgent ? 4 : 10);
+        desc.plan = streaming::residency_test::SquareTexture(11, 4, 4);
+        rig.Add(desc);
+        rig.Use(AssetOf(1), 1.0, 1024.0f);
+        rig.mips.source.lastPriority = urgent ? Priority::Low : Priority::Normal;
+        for (uint32 tick = 0; tick < 20 && rig.mips.opened == 0; ++tick) {
+            rig.Tick();
+        }
+
+        CHECK(rig.mips.opened == 1);
+        CHECK(rig.mips.source.lastPriority == (urgent ? Priority::Normal : Priority::Low));
+    }
 }
 
 // ---- 실패 ----

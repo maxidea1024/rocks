@@ -269,8 +269,12 @@ TEST(WorldIntegration_RenderSceneTextureSettleHoldsCaptures) {
 
         return held;
     };
-    // 보는 view가 없는 동안은 얼마든지 기다린다. 첫 view가 생긴 뒤부터 센다.
+    // 보는 view가 없는 동안은 얼마든지 기다린다. 그릴 것이 없는 view도 없는 것과 같다. 첫 view가
+    // 생긴 뒤부터 센다.
     CHECK(countHeld() == CaptureWaitFrames + 1);
+    REQUIRE(rig.scene->SetStreamingViews(views));
+    CHECK(countHeld() == CaptureWaitFrames + 1);
+    view.renderSize = IntVec2(640, 360);
     REQUIRE(rig.scene->SetStreamingViews(views));
     CHECK(countHeld() == CaptureWaitFrames);
     CHECK(!settling());

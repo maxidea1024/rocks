@@ -31,11 +31,13 @@ bool TextureStreamer::HasReached(const TextureRow& row, uint64 serial,
         return kept >= target || row.fixedFailed;
     }
 
-    if (planFailureLogged_ || cycleRunning_ || !row.planned || serial > finishedSerial_) {
+    if (planFailureLogged_ || cycleRunning_ || serial > finishedSerial_) {
         return false;
     }
 
-    const auto residency = planner_.FindResidency(row.planHandle);
+    // 방금 바꾼 새 판은 다음 계산에야 들어간다. 그때까지는 옛 판의 결정을 따른다. 매 프레임 새 판이
+    // 오면 이 길로만 끝난다. 핸들이 무효이거나 이미 지운 것이면 계획이 모른다고 답한다.
+    const auto residency = planner_.FindResidency(row.planned ? row.planHandle : row.previousPlan);
     if (!residency) {
         return false;
     }

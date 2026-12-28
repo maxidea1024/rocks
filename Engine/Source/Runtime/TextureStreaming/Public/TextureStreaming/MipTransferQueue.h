@@ -79,8 +79,9 @@ struct MipTransferStats {
     usize reading = 0;
     // 진행 중인 전송이 쥔 staging의 바이트다.
     uint64 stagingBytes = 0;
-    // 지금까지 끝난 전송의 수다.
+    // 지금까지 mip 수를 바꾼 전송의 수와, 그 가운데 올림의 수다.
     uint64 completed = 0;
+    uint64 grown = 0;
     uint64 cancelled = 0;
     uint64 failed = 0;
     // 지금까지 읽어서 올린 mip의 바이트다.

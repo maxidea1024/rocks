@@ -2,6 +2,7 @@
 
 #include "CookedSelfTestShaders.h"
 #include "CookedTextureLibrary.h"
+#include "EngineHostChild.h"
 #include "GraphicsDeviceTraits.h"
 #include "InputEventLog.h"
 #include "MaterialShowcaseExhibits.h"
@@ -14,6 +15,8 @@
 #include "SandboxGame.h"
 #include "SandboxShaders.h"
 #include "StreamingCellsCapture.h"
+#include "TextureStreamingCapture.h"
+#include "TextureStreamingScreenTest.h"
 #include "SandboxGameHud.h"
 #include "SkyCarrierViewport.h"
 #include "SandboxInventory.h"
@@ -199,13 +202,8 @@ Result<void> RegisterSandboxEngineHostTypes(TypeRegistry& types) noexcept {
     return RegisterSandboxMenuScreens(types);
 }
 
-// 자체 시험이 띄우는 자식의 프레임 수와 대기 상한이다(상한은 멈춘 자식을 끊는 장치일 뿐이다. 다른
-// 빌드가 함께 도는 기계에서는 멀쩡한 자식도 1분을 넘기므로 넉넉히 둔다).
+// 자체 시험이 띄우는 자식의 프레임 수다.
 constexpr uint64 SelfTestFrames = 3;
-constexpr uint32 SelfTestTimeoutMilliseconds = 300000;
-
-// 자식 stderr를 모으는 버퍼 크기다.
-constexpr usize SelfTestOutputBytes = 64 * 1024;
 
 // 프레임 입력 큐 용량이다(한 프레임에 이보다 많은 이벤트는 버리고 DroppedCount로 센다).
 constexpr usize InputQueueCapacity = 256;
@@ -363,10 +361,15 @@ public:
         // 29.9절). 0이면 쓰지 않는다. 쓰면 captureAtFrame은 0으로 시작하고 준비된 프레임에
         // 정해진다.
         uint64 captureAfterSceneReady = 0;
+        // 첫 프레임부터 찍는다(장면 준비 캡처의 영상). captureAtFrame은 끝낼 프레임만 정한다.
+        bool captureFromStart = false;
         uint64 sceneReadyDeadline = 0;
         // 장면이 준비된 뒤 스트리밍 셀을 내리거나 다시 올린다(`--streaming-cells`). 그때부터 K를
         // 센다.
         StreamingCellsView streamingCells = StreamingCellsView::None;
+        // 장면이 준비된 뒤 텍스처 mip을 내렸다 올리는 수와 보고 파일이다(TextureStreamingCapture).
+        uint32 textureStreamingLower = 0;
+        const char* textureStreamingReport = nullptr;
         // 준비 프레임에 대화 견본을 여는지다(SandboxGameHud::OpenConversation).
         bool conversationWhenReady = false;
         // 월드 패널 견본의 컴포넌트다(`--world-panel` — null이면 없음). 맵을 채울 때 정해진다.
@@ -389,6 +392,7 @@ public:
 
     HostLoopBridge(Allocator& allocator, input::InputQueue& queue, const Options& options) noexcept
         : queue_(queue), options_(options), streamingCells_(allocator, options.streamingCells),
+          textureStreaming_(options.textureStreamingLower, options.textureStreamingReport),
           toGame_(allocator) {
         if (options_.window != nullptr) {
             platform::SetAppLifecycleWake(&platform::WakeMessageWait);
@@ -478,6 +482,12 @@ public:
     // 스트리밍 셀을 움직이지 못했는가다(원인은 Error로 남아 있다).
     bool StreamingCellsFailed() const noexcept {
         return streamingCellsFailed_;
+    }
+
+    // 텍스처 스트리밍을 움직이지 못했거나, 찍는 프레임에 가라앉아 있지 않았거나, 보고를 쓰지
+    // 못했는가다(원인은 Error로 남아 있다).
+    bool TextureStreamingFailed() const noexcept {
+        return textureStreamingFailed_;
     }
 
     uint64 SceneReadyFrame() const noexcept {
@@ -703,7 +713,11 @@ public:
             UpdateTerrainReadyCapture(engine);
             UpdateSceneReadyCapture(engine);
             screen_->HandleInspectorInput(input_);
-            if (options_.captureAtFrame != 0 && pumped_ == options_.captureAtFrame) {
+            const bool capturesNow =
+                options_.captureFromStart
+                    ? pumped_ == 1
+                    : options_.captureAtFrame != 0 && pumped_ == options_.captureAtFrame;
+            if (capturesNow) {
                 if (auto requested = screen_->RequestCapture(); !requested) {
                     Log::Error(LogSandboxHost, "The screen capture could not be requested: {Error}",
                                ErrorCodeName(requested.Error()));
@@ -1048,9 +1062,36 @@ private:
             ScheduleSceneCapture(engine);
         }
 
+        if (options_.captureAtFrame != 0) {
+            CheckTextureStreaming();
+        }
+
         if (options_.captureAtFrame != 0 && pumped_ == options_.captureAtFrame + 1) {
             sceneReadyExitRequested_ = true;
             engine.RequestExit();
+        }
+    }
+
+    // 찍기 직전과 직후에 텍스처 스트리밍이 가라앉아 있는지 보고, 찍은 뒤 mip 수를 파일로 쓴다.
+    // 준비를 판단한 뒤에 새로 올라오기 시작한 것이 있으면 그림이 실행마다 다르다.
+    void CheckTextureStreaming() noexcept {
+        const bool before = pumped_ == options_.captureAtFrame;
+        const bool after = pumped_ == options_.captureAtFrame + 1;
+        if (!textureStreaming_.HasReport() || (!before && !after)) {
+            return;
+        }
+
+        TextureRenderCache* textures = screen_->TextureCache();
+        const bool settled = textures != nullptr && textures->Streamer().IsSettled();
+        if (!settled) {
+            Log::Error(LogSandboxHost,
+                       "Texture streaming was still moving at capture frame {Frame}",
+                       options_.captureAtFrame);
+            textureStreamingFailed_ = true;
+        }
+
+        if (after && textures != nullptr && !textureStreaming_.WriteReport(*textures)) {
+            textureStreamingFailed_ = true;
         }
     }
 
@@ -1058,8 +1099,33 @@ private:
     // 프레임을 정한다. 셀을 움직이지 못하면 찍지 않고 끝낸다. 원인은 streamingCells_가 Error로
     // 남긴다.
     void ScheduleSceneCapture(Engine& engine) noexcept {
-        if (streamingCellsFailed_) {
+        if (streamingCellsFailed_ || textureStreamingFailed_) {
             return;
+        }
+
+        if (options_.textureStreamingLower != 0) {
+            TextureRenderCache* textures = screen_->TextureCache();
+            const bool canMove = textures != nullptr && engine.Settings() != nullptr;
+            auto moved = canMove ? textureStreaming_.Update(*engine.Settings(),
+                                                            textures->Streamer().IsSettled())
+                                 : Result<bool>::Failure(ErrorCode::NotReady);
+            if (!moved) {
+                Log::Error(LogSandboxHost,
+                           "The texture mips could not be lowered and raised: {Error}",
+                           ErrorCodeName(moved.Error()));
+                textureStreamingFailed_ = true;
+                engine.RequestExit();
+                return;
+            }
+
+            if (!moved.Value()) {
+                if (pumped_ == options_.sceneReadyDeadline) {
+                    Log::Error(LogSandboxHost, "Texture streaming did not settle by frame {Frame}",
+                               pumped_);
+                }
+
+                return;
+            }
         }
 
         bool isLoading = false;
@@ -1330,6 +1396,8 @@ private:
     bool sceneReadyExitRequested_ = false;
     StreamingCellsCapture streamingCells_;
     bool streamingCellsFailed_ = false;
+    TextureStreamingCapture textureStreaming_;
+    bool textureStreamingFailed_ = false;
     input::InputState input_;
     InputEventLog inputLog_;
     // 게임 HUD(선택)와 게임 입력 거르기, 그 결과 버퍼다.
@@ -1934,8 +2002,11 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     if (sceneReadyCapture) {
         hookOptions.captureAtFrame = 0;
         hookOptions.captureAfterSceneReady = options.captureAfterSceneReady;
+        hookOptions.captureFromStart = options.captureVideoPath != nullptr;
         hookOptions.sceneReadyDeadline = options.frames;
         hookOptions.streamingCells = options.streamingCells;
+        hookOptions.textureStreamingLower = static_cast<uint32>(options.textureStreamingLower);
+        hookOptions.textureStreamingReport = options.textureStreamingReport;
     }
 
 #if SANDBOX_EDITOR_SOURCE
@@ -2566,13 +2637,19 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
 
     // 장면 준비 캡처의 결과다(준비되지 않은 원인은 hook이 Error로 남긴다).
     if (sceneReadyCapture && !bridge.SceneReadyExitRequested()) {
-        if (bridge.SceneReadyFrame() != 0 && !bridge.StreamingCellsFailed()) {
+        if (bridge.SceneReadyFrame() != 0 && !bridge.StreamingCellsFailed() &&
+            !bridge.TextureStreamingFailed()) {
             Log::Error(LogSandboxHost,
                        "The scene content was ready at frame {Ready} but the run ended before the "
                        "capture frame",
                        bridge.SceneReadyFrame());
         }
 
+        exitCode = 1;
+    }
+
+    // 텍스처 스트리밍을 움직이거나 보고하지 못했다.
+    if (bridge.TextureStreamingFailed()) {
         exitCode = 1;
     }
 
@@ -2608,73 +2685,6 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
 #endif
 
     return exitCode;
-}
-
-// 자식 실행 결과다.
-struct ChildRun {
-    // 이 플랫폼은 자식 프로세스를 띄울 수 없다(iOS — Docs/Design/IosPlatform.ko.md ND4).
-    bool unsupported = false;
-    bool exited = false;
-    uint32 code = 0;
-    // stderr가 버퍼보다 길어 뒤가 잘렸다. 뒤에 나오는 줄은 stderrText에 없을 수 있다.
-    bool isTruncated = false;
-    StringView stderrText;
-};
-
-// 자식 인자 수의 상한이다(--hidden-window 자리 포함).
-constexpr usize MaxChildArguments = 64;
-
-// 자식의 창은 늘 숨긴다. 자체 검사가 도는 동안 사람이 쓰는 화면과 포커스를 빼앗지 않는다.
-ChildRun RunChild(Span<const platform::ProcessArgument> arguments, char* errorText,
-                  usize errorCapacity) noexcept {
-    ChildRun child;
-    platform::ProcessArgument childArguments[MaxChildArguments] = {};
-    if (arguments.Size() >= MaxChildArguments) {
-        return child;
-    }
-
-    for (usize index = 0; index < arguments.Size(); ++index) {
-        childArguments[index] = arguments[index];
-    }
-
-    constexpr StringView HiddenWindow = "--hidden-window";
-    childArguments[arguments.Size()] = {HiddenWindow.Data(), HiddenWindow.ByteCount()};
-    char executable[4096];
-    usize executableBytes = 0;
-    if (!platform::GetExecutablePath(executable, sizeof(executable), executableBytes)) {
-        return child;
-    }
-
-    platform::ProcessStartInfo info;
-    info.executable = executable;
-    info.executableBytes = executableBytes;
-    info.arguments = childArguments;
-    info.argumentCount = arguments.Size() + 1;
-    info.output = platform::ProcessStreamMode::Null;
-    info.error = platform::ProcessStreamMode::Pipe;
-    platform::ProcessRunOptions run;
-    run.error = errorText;
-    run.errorCapacity = errorCapacity;
-    run.timeoutMilliseconds = SelfTestTimeoutMilliseconds;
-    const platform::ProcessRunResult result = platform::RunProcess(info, run);
-    child.unsupported = result.status.code == platform::FileCode::Unsupported;
-    // 시간이 다한 것은 자식의 로그에 남지 않으므로 여기서 알린다.
-    if (result.timedOut) {
-        printf("  [engine host] the child process was stopped after %u ms\n",
-               SelfTestTimeoutMilliseconds);
-    }
-
-    child.exited =
-        result.status && !result.timedOut && result.exit.kind == platform::ProcessExitKind::Exited;
-    child.code = result.exit.code;
-    child.isTruncated = result.errorTruncated;
-    child.stderrText = StringView(errorText, result.errorBytes);
-    if (result.timedOut) {
-        printf("  [INFO] engine host: a child run was stopped after %u ms (it did not finish)\n",
-               SelfTestTimeoutMilliseconds);
-    }
-
-    return child;
 }
 
 struct FirstFile {
@@ -3448,19 +3458,6 @@ constexpr double WorldScreenExactMismatchRatio = 0.0001;
 constexpr uint64 WorldScreenFramesAfterCut = 2;
 static_assert(screen::ScreenPathCutFrame + WorldScreenFramesAfterCut <= WorldScreenFrame,
               "the camera path cut must happen frames before the world screen capture");
-
-bool ReadWholeFile(const char* path, Array<uint8>& out) noexcept {
-    platform::File file;
-    uint64 size = 0;
-    return file.Open(path, platform::FileOpenMode::ReadExisting) && file.Size(size) &&
-           out.TryResize(static_cast<usize>(size)) && file.ReadExact(out.Data(), out.Size()).status;
-}
-
-bool LoadPng(Allocator& allocator, const char* path, raster::DecodeResult& out) noexcept {
-    Array<uint8> bytes(allocator);
-    return ReadWholeFile(path, bytes) && raster::DecodePng(allocator, bytes.View(), {}, out) &&
-           out.image.format == raster::PixelFormat::RGBA8;
-}
 
 // 모든 pixel이 첫 pixel과 byte까지 같은가를 준다(빈 영상은 true).
 bool IsSingleColor(const raster::RasterImage& image) noexcept {
@@ -5791,6 +5788,7 @@ uint32 RunEngineHostSelfTest() noexcept {
                              : "FAIL");
     const uint32 worldScreen = CheckWorldScreen();
     const uint32 streamedCornell = CheckStreamedCornellBox();
+    const uint32 textureStreaming = CheckTextureStreamingScreen();
     const uint32 showcase = CheckMaterialShowcase();
     const uint32 tunnel = CheckMaterialShowcaseTunnelExposure();
     const uint32 hdri = CheckHdriSky();
@@ -5801,7 +5799,8 @@ uint32 RunEngineHostSelfTest() noexcept {
            (configured ? 0u : 1u) + (traced ? 0u : 1u) + (traits ? 0u : 1u) +
            (terminated ? 0u : 1u) + (input ? 0u : 1u) + (shaderStep == 1 ? 1u : 0u) +
            (worldScreen == 1 ? 1u : 0u) + (streamedCornell == 1 ? 1u : 0u) +
-           (windowLifecycle == 1 ? 1u : 0u) + (levelMap == 1 ? 1u : 0u);
+           (textureStreaming == 1 ? 1u : 0u) + (windowLifecycle == 1 ? 1u : 0u) +
+           (levelMap == 1 ? 1u : 0u);
 }
 
 } // namespace sandbox

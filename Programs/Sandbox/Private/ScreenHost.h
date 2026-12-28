@@ -233,8 +233,13 @@ public:
         return contentFrames_;
     }
 
+    // 장면이 쓰는 텍스처 캐시다. 장면을 그리지 않는 실행이면 null이다.
+    TextureRenderCache* TextureCache() const noexcept {
+        return cache_;
+    }
+
     // world의 장면이 아직 기다리는 것이 있는지다: 메시·머티리얼·텍스처의 로드와 업로드, 보내지 않은
-    // 인스턴스, 올라오는 구운 조명, 새로 쓰기 시작한 텍스처의 큰 mip. 마지막으로 제출한 프레임의
+    // 인스턴스, 올라오는 구운 조명, 올리거나 내리는 중인 텍스처의 mip. 마지막으로 제출한 프레임의
     // 값이다. 장면이 없으면 참이다.
     bool IsSceneLoading(World& world) const noexcept;
 

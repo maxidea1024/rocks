@@ -216,6 +216,14 @@ struct EngineHostOptions {
     // captureAfterSceneReady가 있어야 한다(Main이 확인한다). 셀을 내리거나 올리지 못하면 실행
     // 실패(1)다.
     StreamingCellsView streamingCells = StreamingCellsView::None;
+    // 0이 아니면 장면이 준비된 뒤 텍스처 스트리밍의 mip을 이만큼 내렸다가 다시 올리고, 그때부터 K
+    // 프레임 뒤에 capture한다(`--texture-streaming-lower` — Docs/Design/TextureStreaming 5.9.2절).
+    // captureAfterSceneReady가 있어야 하고 streamingCells와 같이 쓰지 않는다(Main이 확인한다).
+    rocks::uint64 textureStreamingLower = 0;
+    // null이 아니면 찍은 프레임의 텍스처마다 mip 수를 이 파일에 쓴다(`--texture-streaming-report` —
+    // TextureStreamingCapture::WriteReport). 그 프레임에 스트리밍이 가라앉아 있지 않으면 실행
+    // 실패(1)다. captureAfterSceneReady가 있어야 한다.
+    const char* textureStreamingReport = nullptr;
     // 시험용 패드 주입이다(앞 padInjectionCount개 — frame이 2 이상씩 오른다. captureAfterHudReady가
     // 있어야 한다 — Main이 확인한다).
     EnginePadInjection padInjections[MaxEnginePadInjections] = {};

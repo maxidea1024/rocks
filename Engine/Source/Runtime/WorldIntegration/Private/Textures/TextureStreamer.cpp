@@ -262,6 +262,10 @@ void TextureStreamer::MakePrimary(StreamedTextureId texture) noexcept {
     assetRow.primary = texture;
     MarkUsesOfAsset(asset);
     // 자리를 모르는 사용자는 primary 등록의 desc에만 든다.
+    if (previous != NoIndex) {
+        InheritPlan(textures_.ElementAt(previous), textures_.ElementAt(index));
+    }
+
     const uint32 changed[2] = {previous, index};
     for (const uint32 each : changed) {
         if (each != NoIndex) {
@@ -272,6 +276,14 @@ void TextureStreamer::MakePrimary(StreamedTextureId texture) noexcept {
 
     // 새 판은 옛 판만큼만 채우고 바꾼다. mip이 더 많은 판은 이제부터 마저 올라온다.
     WatchAsset(asset);
+}
+
+void TextureStreamer::InheritPlan(const TextureRow& previous, TextureRow& row) noexcept {
+    // mip 구성이 다르면 옛 판의 결정으로는 새 판에 몇 개가 필요한지 모른다.
+    if (previous.desc.plan.mipCount == row.desc.plan.mipCount &&
+        previous.desc.plan.residentTailMips == row.desc.plan.residentTailMips) {
+        row.previousPlan = previous.planned ? previous.planHandle : previous.previousPlan;
+    }
 }
 
 void TextureStreamer::SetFixedMips(StreamedTextureId texture, uint32 mips) noexcept {
@@ -835,6 +847,31 @@ TextureStreamer::FindResidency(StreamedTextureId texture) noexcept {
 
     WaitForCycle();
     return planner_.FindResidency(row->planHandle);
+}
+
+Result<void> TextureStreamer::AppendStates(Array<StreamedTextureState>& states) noexcept {
+    if (auto reserved = states.TryReserve(states.Size() + textures_.Size()); !reserved) {
+        return reserved;
+    }
+
+    WaitForCycle();
+    for (const TextureRow& row : textures_) {
+        StreamedTextureState state;
+        state.asset = assets_.ElementAt(row.asset).id;
+        state.mipCount = row.desc.plan.mipCount;
+        state.residentMips = row.residentMips;
+        state.residentBytes = row.desc.plan.BytesFor(row.residentMips);
+        state.fixedMips = FixedTarget(row);
+        if (const auto residency = planner_.FindResidency(row.planHandle);
+            row.planned && state.fixedMips == 0 && residency) {
+            state.idealMips = residency.Value().idealMips;
+            state.budgetedMips = residency.Value().budgetedMips;
+        }
+
+        (void)states.TryPushBack(state);
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace rocks

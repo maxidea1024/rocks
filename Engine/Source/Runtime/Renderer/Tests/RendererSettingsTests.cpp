@@ -1586,7 +1586,7 @@ TEST(RendererSettings_TextureStreamingValues) {
         const char* tooLarge;
     };
     const Assignment assignments[] = {
-        {"render.texture_streaming.enable", "true", nullptr, nullptr},
+        {"render.texture_streaming.enable", "false", nullptr, nullptr},
         {"render.texture_streaming.pool_size_mb", "700", "-1", "1048577"},
         {"render.texture_streaming.temporary_mb", "60", "0", "1048577"},
         {"render.texture_streaming.frames_per_update", "7", "0", "1001"},

@@ -215,6 +215,13 @@ public:
     // 마지막 계산이 텍스처에 내린 결정이다(진단). 계획에 없으면 NotFound, 죽은 id는
     // StaleHandle이다. 계산 작업이 도는 동안에는 끝나기를 기다린다.
     Result<streaming::TextureResidency> FindResidency(StreamedTextureId texture) noexcept;
+    // 등록한 텍스처마다 지금 상태를 하나씩 states 뒤에 더한다. 화면 검사와 진단 목록이 쓴다. 계산
+    // 작업이 도는 동안에는 끝나기를 기다리므로 매 프레임 부르지 않는다. 오류: 할당 실패
+    // OutOfMemory(states는 그대로다).
+    //
+    //   Array<StreamedTextureState> states(allocator);
+    //   if (textures.Streamer().AppendStates(states)) { 목록을 적는다. }
+    Result<void> AppendStates(Array<StreamedTextureState>& states) noexcept;
 
 private:
     static constexpr uint32 NoIndex = NumericLimits<uint32>::Max();
@@ -255,6 +262,9 @@ private:
         // 계획에 등록한 핸들이다. planned가 참일 때만 뜻이 있다.
         streaming::StreamingTextureHandle planHandle;
         bool planned = false;
+        // 아직 계획에 넣지 못한 새 판이 대신 읽는, 옛 판의 계획 핸들이다. 옛 판의 등록을 지워도
+        // 다음 계산을 시작할 때까지는 살아 있다. 없으면 무효다.
+        streaming::StreamingTextureHandle previousPlan;
         bool dirty = false;
         // 등록한 뒤 desc(재지 않는 사용자 포함)가 바뀌었다.
         bool descChanged = false;
@@ -358,6 +368,8 @@ private:
     // 새 목록 first에, 옛 목록 previous도 쓰던 텍스처의 기다림과 계획 기록을 옮긴다. 새 텍스처가
     // 있으면 참이다.
     bool InheritUses(uint32 first, uint32 previous) noexcept;
+    // 새 판 row가 계획에 들어갈 때까지 옛 판 previous의 결정을 읽게 한다. mip 구성이 같을 때만이다.
+    static void InheritPlan(const TextureRow& previous, TextureRow& row) noexcept;
     // 목표나 상주 mip 수, 전송이 바뀐 등록이다. 다음 계산에 넣고 바이트의 합을 고친다.
     void MarkTexture(uint32 index) noexcept;
     // 등록이 계획의 예산에서 빼는 바이트다. 계획이 정하는 등록이면 0이다.

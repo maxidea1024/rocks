@@ -735,13 +735,15 @@ TEST(WorldIntegration_RuntimeMaterialCacheWholeResidentTextures) {
     bench.SetTexture(FirstTexture, TextureRenderState::Ready);
     FakeResources::Entry& texture = bench.resources.Ensure(FirstTexture);
     texture.textureTailOnly = true;
+    // 이미 그리고 있어야 칸마다 따로 바뀐다. 처음에는 모든 칸을 함께 기다린다(아래).
+    REQUIRE(bench.cache.Acquire(bench.id));
+    REQUIRE(bench.Info().desc != nullptr);
     for (const StringView name : {StringView("Weights"), StringView("Detail")}) {
         REQUIRE(bench.store.SetTexture(bench.id, bench.parent.Named(name),
                                        RuntimeMaterialTexture(FirstTexture)));
     }
 
-    REQUIRE(bench.cache.Acquire(bench.id));
-    REQUIRE(bench.Info().desc != nullptr);
+    bench.cache.Update();
     const auto shows = [&bench](uint32 parameter) noexcept {
         const render::RenderMaterialDesc& desc = *bench.Info().desc;
         return desc.textures[desc.parameters[parameter].texture].slot ==
@@ -757,10 +759,13 @@ TEST(WorldIntegration_RuntimeMaterialCacheWholeResidentTextures) {
     bench.cache.Release(bench.id);
     CHECK(texture.users == 0 && texture.streamedUsers == 0);
 
-    // 큰 mip을 읽지 못했다.
+    // 처음 그릴 때는 모든 mip을 기다린다. 큰 mip을 읽지 못하면 있는 mip으로 그린다.
     texture.textureTailOnly = true;
-    texture.textureTailFailed = true;
     REQUIRE(bench.cache.Acquire(bench.id));
+    bench.cache.Update();
+    CHECK(bench.Info().state == MaterialRenderState::WaitingTextures);
+    CHECK(bench.Info().desc == nullptr);
+    texture.textureTailFailed = true;
     bench.cache.Update();
     REQUIRE(bench.Info().desc != nullptr);
     CHECK(shows(WeightsParameter) && shows(DetailParameter));

@@ -474,6 +474,7 @@ void MipTransferQueue::Finish(MipTransferState& transfer, ErrorCode error, bool 
     platform::LockGuard lock(mutex_);
     if (error == ErrorCode::None) {
         ++totals_.completed;
+        totals_.grown += transfer.desc.targetMips > transfer.desc.residentMips ? 1u : 0u;
         for (uint32 index = 0; index < transfer.readCount; ++index) {
             totals_.uploadedBytes += transfer.reads[index].read.destination.Size();
         }
