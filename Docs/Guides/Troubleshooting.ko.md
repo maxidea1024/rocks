@@ -99,9 +99,9 @@
 | 에셋은 멀쩡한데 편집기 기능이 `WrongContext`로 실패한다 | 7.22 |
 | 물음이나 알림을 띄우다 `Text format arguments do not match the pattern`로 끝난다 | 7.23 |
 | Custom HLSL 노드가 `redefinition of 'c'`로 컴파일되지 않는다 | 7.24 |
-| 편집 World에서 Sparks 클래스를 만들 수 없다(`NotFound`) | 7.25 |
-| 시험 묶음 하나가 관련 없는 셰이더 시험에서 오래 걸린다 | 7.26 |
-| text-check가 고치지 않은 번역 파일을 틀렸다고 한다 | 7.27 |
+| 편집 World에서 Sparks 클래스를 만들 수 없다(`NotFound`) | 7.30 |
+| 시험 묶음 하나가 관련 없는 셰이더 시험에서 오래 걸린다 | 7.31 |
+| text-check가 고치지 않은 번역 파일을 틀렸다고 한다 | 7.32 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -651,7 +651,7 @@
 - **고침:** 인자 이름을 UE와 같은 `Parameters`로 바꿨다. 문맥 값은 `MaterialContextTime(Parameters)`처럼 읽는다.
 - **스펙:** [머티리얼 6장](../Design/MaterialSystem/06-IR/AdvancedNodes.ko.md) 6.13절 MS2f5.
 
-### 7.25 편집 World에서 Sparks 클래스를 만들 수 없다(`NotFound`)
+### 7.30 편집 World에서 Sparks 클래스를 만들 수 없다(`NotFound`)
 
 - **증상:** 편집 World는 열리는데 Sparks 클래스의 객체를 만들면 `NotFound`다. Game World는 `Initialize`부터 `InvalidArgument`로 실패한다.
 - **원인:** ID manifest에 클래스나 필드 하나의 ID가 빠지면 모듈의 클래스를 하나도 등록하지 않는다. 편집 World는 스크립트를 고칠 수 있게 스크립트 없이 열리고, 까닭은 로그에만 남는다: `a field has no stable FieldId (the manifest entry is still pending)`.
@@ -659,14 +659,14 @@
 - **고침:** manifest에 필드의 ID를 더한다. 편집 World를 여는 시험은 연 직후 `ScriptSession::BoundWorld()`가 그 World인지 본다. 보지 않으면 `Runtime()`이 null이라 엉뚱한 자리에서 죽는다.
 - **스펙:** [ScriptRuntime 55장](../Design/ScriptRuntime/55-EI13.ko.md) 55.3절.
 
-### 7.26 시험 묶음 하나가 관련 없는 셰이더 시험에서 오래 걸린다
+### 7.31 시험 묶음 하나가 관련 없는 셰이더 시험에서 오래 걸린다
 
 - **증상:** `EngineTests --filter Type`이 47분이 지나도 끝나지 않는다.
 - **원인:** `--filter`는 이름의 앞부분이 아니라 아무 자리의 부분 문자열이다. `Type`은 `RendererShaders_CompilesMeshPassTypes` 같은 셰이더 컴파일 시험까지 454개를 골랐다.
 - **확인한 방법:** `--list` 결과에서 이름에 `Type`이 든 시험을 세고, 로그의 마지막 시험 다음 이름을 봤다. `TypeRegistry_`처럼 좁힌 네 묶음은 모두 합쳐 2분 안에 끝났다.
 - **고침:** 묶음 이름에 밑줄까지 붙인다(`TypeRegistry_`). 돌리기 전에 `--list`로 고른 시험을 본다.
 
-### 7.27 text-check가 고치지 않은 번역 파일을 틀렸다고 한다
+### 7.32 text-check가 고치지 않은 번역 파일을 틀렸다고 한다
 
 - **증상:** `RocksCommandlet text-check`가 건드리지 않은 `en/Sandbox.json5`와 `en/UiDemo.json5`에 `the file does not match the code`를 낸다.
 - **원인:** 병합 전에 만든 `RocksCommandlet`을 썼다. 번역 파일의 내용을 정하는 코드가 도구 안에 있어서, 트렁크에서 그 코드가 바뀌면 옛 도구는 새 파일을 틀렸다고 한다.
