@@ -113,6 +113,7 @@
 | self-test가 화면 해상도에 따라 실패한다 | 8.9 |
 | 문구에 `{Name}`이 그대로 나오거나 "Text format arguments do not match the source"로 끝난다 | 8.10 |
 | 새 Element의 `GetGeometry()` 크기가 늘 0이다 | 8.11 |
+| self-test에서 패널을 닫고 다시 여는 검사만 실패한다 | 8.14 |
 
 ### 2.1 구름이 눈꽃이나 거친 유리 같다
 
@@ -733,6 +734,15 @@
 - **원인:** `Arrange`를 재정의하면서 `SetGeometry(geometry)`를 부르지 않았다. 기본 `Element::Arrange`가 하는 일이 그것뿐이라, 재정의하면 직접 불러야 한다.
 - **확인한 방법:** `Arrange` 재정의 가운데 `SetGeometry`도 기본 `Arrange`도 부르지 않는 것을 찾았다. `InspectorGalleryPage`와 `ToolPartsGallery` 둘이었다.
 - **고침:** 두 `Arrange`의 첫 줄에서 `SetGeometry(geometry)`를 부른다. 시험은 `InspectorGallery_PageKeepsItsSize`와 `ToolPartsGallery_KeepsItsSize`다.
+
+### 8.14 self-test에서 패널을 닫고 다시 여는 검사만 실패한다
+
+- **증상:** 손으로 해 보면 패널이 잘 닫히고 제자리에 다시 열리는데, self-test는 `the Modes panel closes in Selection`이나 `the reopened level viewport returns to its place in the panel layout`에서 실패한다.
+- **원인:** 둘 다 검사 코드의 결함이었다.
+  - 앞의 것은 패널 내용이 풀렸는지를 약한 참조로 보면서, 검사 함수가 같은 내용의 강한 참조를 지역 변수로 계속 들고 있었다. 그래서 약한 참조가 비지 않았다.
+  - 뒤의 것은 비교할 배치를 너무 일찍 읽었다. 그 뒤에 Modes 탭이 처음 열리면서 배치가 바뀌었고, 바뀐 배치를 옛 배치와 견주었다.
+- **고침:** 강한 참조를 따로 블록에 넣어 닫기 전에 놓는다(`LevelViewportPanelModeCheck.cpp`). 배치는 패널을 닫기 바로 전에 읽고, 다시 연 뒤의 것과 견준다(`ShellSelfTestScenes.cpp`).
+- **확인한 방법:** 고치기 전에는 self-test가 두 항목에서 실패해 종료 코드 9로 끝났다. 고친 뒤에는 실패 없이 종료 코드 0이다.
 
 ## 3. 항목을 더하는 방법
 
