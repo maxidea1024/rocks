@@ -284,7 +284,7 @@ Sandbox --engine --window --showcase sky-carrier [--showcase-tour [--showcase-to
 - 다른 값에 딸린 줄은 그 값을 고른 동안만 보인다(고르기만 하고 적용하지 않은 때도). FSR 선명도는 FSR일 때, 품질 모드는 외부 업스케일러일 때, TSR 품질은 엔진의 TSR이 돌 때, SVOTI와 Radia의 세부는 그 간접광일 때다.
 - 글자와 그림은 T_CourseHud 조각이다(Release에 글꼴 에셋이 없다). 톱니와 화살표는 `Engine/Content/Ui/Icons/Common`의 SVG를 `make_hud_letters.py`가 그 그림에 그려 넣는다.
 
-옵션은 `SkyCarrierGraphicsOptions.cpp`의 표 하나로 정한다. 줄마다 탭, 이름, 설명, 값의 목록이 있고, 값은 바꿀 설정의 이름과 값의 묶음이다. 다른 줄의 값을 함께 골라야 뜻이 있는 값도 있다: 외부 업스케일러를 고르면 품질 모드는 Quality가 되고, Radia 반사를 고르면 간접광도 Radia가 된다. 업스케일러가 Off면 렌더 배율은 100 %다. 저장한 파일이나 시작 인자가 배율만 고르면 TSR 업스케일을 켜고, 업스케일러와 안티에일리어싱을 함께 고르면 안티에일리어싱을 버린다(업스케일러가 맡는다). 보이지 않는 줄의 값이 몰래 적용되지 않는다. 품질 묶음은 표의 맨 앞이라 따로 고른 줄이 묶음을 이긴다. 묶음을 다시 고르면 겹치는 줄은 묶음의 값으로 돌아간다. 엔진 설정이 늘면 표에 줄을 더한다.
+옵션은 `SkyCarrierGraphicsOptions.cpp`의 표 하나로 정한다. 줄마다 탭, 이름, 설명, 값의 목록이 있고, 값은 바꿀 설정의 이름과 값의 묶음이다. 다른 줄의 값을 함께 골라야 뜻이 있는 값도 있다: 외부 업스케일러를 고르면 품질 모드는 Quality가 된다. 조건이 맞을 때만 고를 수 있는 값도 있다(`offeredWhen`): Radia 반사는 간접광이 Radia일 때만 나오고, 아니면 창이 건너뛴다. 업스케일러가 Off면 렌더 배율은 100 %다. 저장한 파일이나 시작 인자가 배율만 고르면 TSR 업스케일을 켜고, 업스케일러와 안티에일리어싱을 함께 고르면 안티에일리어싱을 버린다(업스케일러가 맡는다). 보이지 않는 줄의 값이 몰래 적용되지 않는다. 품질 묶음은 표의 맨 앞이라 따로 고른 줄이 묶음을 이긴다. 묶음을 다시 고르면 겹치는 줄은 묶음의 값으로 돌아간다. 엔진 설정이 늘면 표에 줄을 더한다.
 
 | 탭 | 옵션 |
 | --- | --- |
@@ -317,7 +317,9 @@ TSR(`render.anti_aliasing.method=4`)은 엔진의 기본 안티에일리어싱�
 | 3 | 18.4 ms |
 | 4 | 19.1 ms |
 
-Radia는 메시 거리장을 쿠킹한 프로젝트에서만 돈다. 그래서 데모의 `TargetProfiles/Windows.json5`가 `meshDistanceFields.generate`를 켠다. 품질은 `quality.global_illumination`(1–4)과 `quality.reflections`(2–4) 묶음이다. Radia 반사는 간접광이 Radia일 때만 쓸 수 있으므로, 간접광을 다른 방식으로 바꾸면 반사도 화면 공간으로 돌린다. AO 세기는 Radia일 때 Radia의 AO에 적용한다(100 %와 140 %가 같다. Radia의 상한이 1이다).
+Radia는 메시 거리장을 쿠킹한 프로젝트에서만 돈다. 그래서 데모의 `TargetProfiles/Windows.json5`가 `meshDistanceFields.generate`를 켠다. 품질은 `quality.global_illumination`(1–4)과 `quality.reflections`(2–4) 묶음이다. Radia 반사는 간접광이 Radia일 때만 쓸 수 있으므로, 간접광을 다른 방식으로 바꾸면 렌더러가 화면 공간 반사를 그린다. 옵션은 고른 값을 지우지 않고 실제로 그리는 단계를 보인다(라이팅 룸은 Radia 반사로 시작하지만 간접광을 끄면 Screen High로 보인다). 간접광을 Radia로 되돌리면 창을 닫았거나 다시 시작한 뒤에도 고른 Radia 반사로 돌아온다. 간접광 없이 시작하는 항모 데모에서 시작 인자로 Radia 반사만 고르면 화면 공간 반사로 돈다.
+
+화면 공간 반사의 단계는 `render.ssr.quality`(1–4)가 정한다. 렌더러는 이 값과 후처리 볼륨의 `screenSpaceReflectionQuality` 가운데 낮은 쪽을 쓰므로, 두 데모의 후처리가 볼륨 값을 100으로 둔다. 볼륨의 기본값 50에서는 High와 Ultra가 Medium으로 돈다. Medium은 광선 1개를 16단계로 쫓는다. High는 광선 4개, Ultra는 12개다. 거칠기가 0.1보다 작은 거울 같은 면에서는 둘 다 광선 1개를 24단계로 쫓는다. 라이팅 룸에서 잰 반사 패스의 GPU 시간은 Low 0.6 ms, Medium 0.6 ms, High 3.5 ms, Ultra 10–14 ms다(GTX 1060 3GB, 1920×1080, Debug, 2026-12-28. 시간 필터 0.5 ms는 따로다). 그래서 두 데모는 단계와 상관없이 반사 전용 시간 필터를 켠다(`render.ssr.temporal=1`). 렌더러의 노이즈 주기 32프레임(Renderer 34.2절)과 함께 바닥의 점무늬를 지운다. AO 세기는 Radia일 때 Radia의 AO에 적용한다(100 %와 140 %가 같다. Radia의 상한이 1이다).
 
 품질 묶음은 Radia를 켜지 않는다. Radia는 Lighting 탭에서 직접 고른다. 위와 같은 조건에서 Radia를 켜면 전용 VRAM을 약 2.0 GB, 공유 메모리를 약 430 MB 쓰고, 관계없는 패스까지 느려진다(TSR 합계 18.4 → 239 ms). 다른 작업이 없을 때 다시 재도 같았다. 일부 리소스가 시스템 메모리로 밀려난 것으로 추정한다. 그래서 이 값으로 Radia 자체의 비용을 판단하지 않는다.
 

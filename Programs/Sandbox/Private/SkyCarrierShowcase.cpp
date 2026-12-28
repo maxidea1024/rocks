@@ -1265,6 +1265,10 @@ rocks::Result<void> SpawnLighting(rocks::World& world, Lighting& made) noexcept 
     settings.lensFlareBokehSize = LensFlareBokehSize;
     settings.overrideLensFlareThreshold = true;
     settings.lensFlareThreshold = LensFlareThreshold;
+    // 반사의 단계는 옵션(render.ssr.quality)만 정한다. 기본값 50이면 High와 Ultra도 Medium으로
+    // 돈다(픽셀마다 광선 하나라 점무늬가 보인다).
+    settings.overrideScreenSpaceReflectionQuality = true;
+    settings.screenSpaceReflectionQuality = 100.0f;
     return world.With<rocks::PostProcessComponent>(
         post.Value(), [&settings](rocks::PostProcessComponent& component) noexcept {
             component.SetUnbound(true);
