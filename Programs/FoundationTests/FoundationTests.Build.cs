@@ -415,7 +415,7 @@ public abstract class TestsModule : ModuleRules
         // The static mesh cook physics tests (PhysicsModule 7.1.30 PH6e3b) compare cooked shapes with the Physics cook API, and the
         // project physics settings test (PH6e3c) reads them from a host settings context.
         // The distance field cook tests (Docs/Design/Renderer 37.5a) read the material types of the sections.
-        ["MeshTools"] = ["AssetTestFixtures", "Cloth", "Compression", "CoreTypeBindings", "Curves", "Material", "MaterialSchema", "MeshRepresentation", "Physics", "Config", "HostConfig", "PolyteBuild", "Task"],
+        ["MeshTools"] = ["AssetTestFixtures", "Cloth", "Compression", "CoreTypeBindings", "Curves", "Material", "MaterialSchema", "MeshRepresentation", "Physics", "Config", "HostConfig", "ImageCodec", "PolyteBuild", "Task"],
         // The spline mesh collision cooker tests (Docs/Design/EngineRuntime section 46.10 item 8) build editor mesh packages with the asset and mesh
         // source test support, cook a saved level and trace the cooked rows in the spline mesh world of the WorldIntegration tests.
         // The tag tests save a prefab that contains a spline mesh.

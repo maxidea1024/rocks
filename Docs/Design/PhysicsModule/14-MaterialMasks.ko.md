@@ -60,7 +60,6 @@ struct MaterialMaskData {
 | `addressX`, `addressY` | 주소 방식이다. 기본 Wrap. 화면 이름은 "X-axis Tiling Method", "Y-axis Tiling Method" |
 | `width`, `height` | 그림의 크기다. 읽기 전용. 0이면 아직 그림이 없다 |
 | `cells` | 색 번호의 bulk다. 압축한다(색이 넓게 이어져 잘 준다) |
-| `importFile` | 읽은 파일의 기록이다. EditorOnly |
 
 - 한 변의 상한은 8192다. 넘으면 임포트가 실패한다.
 - `Validate`는 채널, 크기와 bulk 길이, 번호(0–7과 15)를 본다. 로드한 데이터가 어긋나면 CorruptData다.

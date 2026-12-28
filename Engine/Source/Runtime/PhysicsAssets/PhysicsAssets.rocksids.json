@@ -507,6 +507,48 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PhysicalMaterialMask::addressX",
+      "id": "6899870e54c04831954347f01b5b146a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicalMaterialMask::addressY",
+      "id": "fea4ec97b26f4dc98c84840a41a93691",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicalMaterialMask::cells",
+      "id": "fd565ec4db2e48619faf80f690929560",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicalMaterialMask::height",
+      "id": "52975f5720484d9cad460efab73d61af",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicalMaterialMask::uvChannel",
+      "id": "32e7b6274c914c4e9a6c9f2db85e1756",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicalMaterialMask::width",
+      "id": "7a608088f86a41078040de7bd0daab2f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PhysicsAsset::bodies",
       "id": "7f17ec4379054f50bb6db07e96f4b788",
       "aliases": [],
@@ -817,6 +859,13 @@
       "kind": "type",
       "name": "rocks::PhysicalMaterial",
       "id": "379aa9a78fa640ca9f31c3e12010db10",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PhysicalMaterialMask",
+      "id": "1882e29d8f2a4db7b991b510e6ae4fbb",
       "aliases": [],
       "retired": false
     },
