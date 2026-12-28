@@ -95,4 +95,9 @@ ErrorCode GetLocalToWorldInverseTransposedRows(const PlumeVmExternalContext& con
 ErrorCode GetWorldVelocityRows(const PlumeVmExternalContext& context) noexcept;
 ErrorCode SetInstanceIndexRows(const PlumeVmExternalContext& context) noexcept;
 
+// UV 찾기(StaticMeshPortUvFunctions.cpp)
+ErrorCode GetTriangleCoordAtUVRows(const PlumeVmExternalContext& context) noexcept;
+ErrorCode GetTriangleCoordInAabbRows(const PlumeVmExternalContext& context) noexcept;
+ErrorCode BuildUvMappingRows(const PlumeVmExternalContext& context) noexcept;
+
 } // namespace rocks::static_mesh_port_vm

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "PlumeMeshUvMapping.h"
 #include "StaticMeshPortLoadState.h"
 #include "StaticMeshPortSectionInfo.h"
 
@@ -96,6 +97,14 @@ struct StaticMeshPortInstanceData {
     int32 filteredSocketCount = 0;
     bool warnedLoadFailed = false;
     bool warnedInstanceReadFailed = false;
+    // UV(9.20.9절): 결합된 UV 찾기 함수가 있는가(UE UvMappingUsage), BuildUvMapping이 둔 UV 셋(−1 —
+    // 아직 없음), tick이 연 매핑(World 캐시와 같이 쥠 — VM 함수는 읽기만).
+    bool uvMappingUsed = false;
+    int32 uvMappingSet = -1;
+    SharedPtr<const PlumeMeshUvMapping> uvMapping;
+    bool warnedUvMappingRows = false;
+    bool warnedUvMappingSet = false;
+    bool warnedUvMappingBuild = false;
 };
 
 } // namespace rocks

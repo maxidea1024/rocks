@@ -16,7 +16,7 @@ double Max3(double a, double b, double c) noexcept {
     return ab > c ? ab : c;
 }
 
-double Dot(const Vec2d& a, const Vec2d& b) noexcept {
+double UvDot(const Vec2d& a, const Vec2d& b) noexcept {
     return a.x * b.x + a.y * b.y;
 }
 
@@ -42,8 +42,8 @@ bool Overlaps(const Vec2d& a, const Vec2d& b, const Vec2d& c, const Vec2d& low, 
             boxMax = Max3(axis.x, axis.y, sum);
             boxMax = boxMax > 0.0 ? boxMax : 0.0;
         } else {
-            const double corners[4] = {Dot(low, axis), Dot(Vec2d(high.x, low.y), axis),
-                                       Dot(Vec2d(low.x, high.y), axis), Dot(high, axis)};
+            const double corners[4] = {UvDot(low, axis), UvDot(Vec2d(high.x, low.y), axis),
+                                       UvDot(Vec2d(low.x, high.y), axis), UvDot(high, axis)};
             boxMin = corners[0];
             boxMax = corners[0];
             for (const double corner : corners) {
@@ -52,8 +52,8 @@ bool Overlaps(const Vec2d& a, const Vec2d& b, const Vec2d& c, const Vec2d& low, 
             }
         }
 
-        const double triLow = Min3(Dot(a, axis), Dot(b, axis), Dot(c, axis));
-        const double triHigh = Max3(Dot(a, axis), Dot(b, axis), Dot(c, axis));
+        const double triLow = Min3(UvDot(a, axis), UvDot(b, axis), UvDot(c, axis));
+        const double triHigh = Max3(UvDot(a, axis), UvDot(b, axis), UvDot(c, axis));
         if (boxMin > triHigh || boxMax < triLow) {
             return false;
         }

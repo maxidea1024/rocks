@@ -19,4 +19,9 @@ bool StaticMeshFunctionNeedsCpuAccess(StringView function) noexcept;
 bool StaticMeshPortCallsNeedCpuAccess(const PlumeCompiledSystemData* compiled,
                                       uint32 source) noexcept;
 
+// 포트 근원 source로 UV 찾기 함수(GetTriangleCoordAtUV·GetTriangleCoordInAabb)를 부르는가다(UE
+// UvMappingUsage — Docs/Design/Plume/09-DataPorts/09.20-Pu8g3StaticMeshPort.ko.md 9.20.5절 초기화
+// 8). compiled가 null이면 거짓이다.
+bool StaticMeshPortCallsUvLookup(const PlumeCompiledSystemData* compiled, uint32 source) noexcept;
+
 } // namespace rocks

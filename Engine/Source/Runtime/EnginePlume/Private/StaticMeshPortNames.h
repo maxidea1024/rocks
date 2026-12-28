@@ -92,6 +92,11 @@ inline constexpr StringView GetLocalToWorldInverseTransposed = "GetLocalToWorldI
 inline constexpr StringView GetWorldVelocity = "GetWorldVelocity";
 inline constexpr StringView SetInstanceIndex = "SetInstanceIndex";
 
+// UV 찾기(PU8g3c — UE 236–239, 9.20.9절)
+inline constexpr StringView GetTriangleCoordAtUV = "GetTriangleCoordAtUV";
+inline constexpr StringView GetTriangleCoordInAabb = "GetTriangleCoordInAabb";
+inline constexpr StringView BuildUvMapping = "BuildUvMapping";
+
 // 옛 함수(판 0 이름에 Deprecated를 붙인 것 — UE 247–261)
 inline constexpr StringView DeprecatedRandomSection = "DeprecatedRandomSection";
 inline constexpr StringView DeprecatedRandomTriCoord = "DeprecatedRandomTriCoord";
@@ -132,5 +137,9 @@ inline constexpr uint32 SocketTransformSlots = 13;
 inline constexpr uint32 LocalBoundsSlots = 15;
 // 위 다섯 + OwnerToMeshVector다.
 inline constexpr uint32 MeshBoundsSlots = 18;
+// UV 찾기 출력(Triangle·BaryCoord·IsValid)과 입력(Enabled·UV·Tolerance, Enabled·UvMin·UvMax)이다.
+inline constexpr uint32 UvLookupOutSlots = IntSlots + Vec3Slots + IntSlots;
+inline constexpr uint32 UvAtInSlots = IntSlots + Vec2Slots + FloatSlots;
+inline constexpr uint32 UvInAabbInSlots = IntSlots + 2 * Vec2Slots;
 
 } // namespace rocks::static_mesh_port

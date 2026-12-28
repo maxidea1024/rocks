@@ -14,6 +14,7 @@
 #include <Plume/PlumePortClassDesc.h>
 #include <Plume/PlumePortCopy.h>
 #include <Plume/PlumePortRegistry.h>
+#include <Plume/PlumePortRoles.h>
 #include <Plume/PlumePortRuntimeSource.h>
 #include <Plume/PlumeTypeRegistry.h>
 #include <PlumeTestFixtures/PlumeHandSystem.h>
@@ -27,7 +28,7 @@
 #include <string.h>
 
 // PU8g3b StaticMeshPort 등록·판 올리기·결합·포트 객체 시험이다(Docs/Design/Plume/09-DataPorts/
-// 09.20.10-Pu8g3EditorTestsDecisions.ko.md "등록·결합·판"): 서술 함수 76개의 UE 차례·판·flag·성분
+// 09.20.10-Pu8g3EditorTestsDecisions.ko.md "등록·결합·판"): 서술 함수 79개의 UE 차례·판·flag·성분
 // 수(UE 서명에서 옮긴 표 — 결합 테이블과 따로 적어 서로 대조한다), BaryCoord 기본값, 판 0 이름 표
 // 열다섯과 GetMeshLocalToWorldInverseTransposed, 결합 어긋남, Equals·복사의 모든 칸, 로드 의존.
 // 메시 함수 값은 EnginePlumeStaticMeshFunctionTests.cpp, 찾기·tick은
@@ -38,7 +39,7 @@ using namespace rocks;
 using namespace rocks::engine_plume_test;
 namespace names = rocks::static_mesh_port;
 
-constexpr usize FunctionCount = 76;
+constexpr usize FunctionCount = 79;
 constexpr uint32 OldVersion = 3;
 constexpr uint32 NextVersion = 5;
 constexpr StringView UnknownFunction = "GetInstanceIndex";
@@ -61,7 +62,8 @@ struct ExpectedFunction {
     Kind kind = Kind::Plain;
 };
 
-// UE GetFunctionsInternal 차례다(NiagaraDataInterfaceStaticMesh.cpp 1940–2503 — UV 찾기 셋 제외).
+// UE GetFunctionsInternal 차례다(NiagaraDataInterfaceStaticMesh.cpp 1940–2503 — UV 찾기 셋은
+// SetInstanceIndex 뒤, UE GetUVMappingFunctions).
 // 성분: int·bool 1, RandInfo 3, BaryCoord·vec3·position 3, color·quat 4, matrix 16, 표면 15(위치·
 // 속도·법선·bitangent·tangent), 소켓 13(위치·회전·크기·속도), bounds 15·18.
 constexpr ExpectedFunction ExpectedFunctions[FunctionCount] = {
@@ -127,6 +129,9 @@ constexpr ExpectedFunction ExpectedFunctions[FunctionCount] = {
     {names::GetLocalToWorldInverseTransposed, 0, 16, Kind::Plain},
     {names::GetWorldVelocity, 0, 3, Kind::Plain},
     {names::SetInstanceIndex, 1, 0, Kind::Serial},
+    {names::GetTriangleCoordAtUV, 4, 5, Kind::Plain},
+    {names::GetTriangleCoordInAabb, 5, 5, Kind::Plain},
+    {names::BuildUvMapping, 1, 0, Kind::Serial},
     {names::DeprecatedGetTriColor, 4, 4, Kind::Deprecated},
     {names::DeprecatedGetTriUV, 5, 2, Kind::Deprecated},
     {names::DeprecatedRandomSection, 0, 1, Kind::Deprecated},
@@ -219,8 +224,9 @@ uint32 FloatBits(float value) noexcept {
     return bits;
 }
 
-// 등록: 타입·객체 class 대응, 서술 칸, 함수 76개의 차례·판·대상·flag·설명 key·성분 수(UE 서명),
-// BaryCoord 기본값 1/3, Filtered·Unfiltered 유효 함수 입력 이름 Index.
+// 등록: 타입·객체 class 대응, 서술 칸, 함수 79개의 차례·판·대상·flag·설명 key·성분 수(UE 서명),
+// 단계(BuildUvMapping만 시스템 단계), BaryCoord 기본값 1/3, UV 찾기 Enabled 참·Tolerance 1e−4,
+// Filtered·Unfiltered 유효 함수 입력 이름 Index.
 TEST(EnginePlumeStaticMeshPort_Registration) {
     PlumeTypeId type;
     const PlumePortClassDesc* desc = StaticMeshDesc(type);
@@ -250,7 +256,28 @@ TEST(EnginePlumeStaticMeshPort_Registration) {
         CHECK(!function.description.source.IsEmpty());
         CHECK(Components(function.inputs) == expected.inputs);
         CHECK(Components(function.outputs) == expected.outputs);
+        const uint32 systemRoles = PlumePortRoleBit(PlumeScriptRole::SystemSpawn) |
+                                   PlumePortRoleBit(PlumeScriptRole::SystemUpdate);
+        CHECK(function.roles == (function.name == names::BuildUvMapping ? systemRoles : 0u));
     }
+
+    // UV 찾기 기본값: Enabled 참(저장 값 1), Tolerance 1e−4(UE KINDA_SMALL_NUMBER).
+    uint32 uvDefaults = 0;
+    for (const PlumePortFunction& function : desc->functions) {
+        for (const PlumePortArgument& input : function.inputs) {
+            if (input.name == "Enabled") {
+                REQUIRE(input.defaultInts.Size() == 1);
+                CHECK(input.defaultInts[0] == 1);
+                ++uvDefaults;
+            } else if (input.name == "Tolerance") {
+                REQUIRE(input.defaultFloats.Size() == 1);
+                CHECK(FloatBits(input.defaultFloats[0]) == FloatBits(1.0e-4f));
+                ++uvDefaults;
+            }
+        }
+    }
+
+    CHECK(uvDefaults == 3);
 
     // BaryCoord 입력 기본값은 UE 서명의 FVector3f(1/3)이다(float bit 그대로).
     const uint32 third = FloatBits(1.0f / 3.0f);

@@ -2,6 +2,8 @@
 
 #include "EnginePlumeLog.h"
 #include "EnginePlumeVariables.h"
+#include "PlumeUvMappingCache.h"
+#include "StaticMeshPortCpuAccess.h"
 #include "StaticMeshPortFunctions.h"
 #include "StaticMeshPortInstanceData.h"
 #include "StaticMeshPortMeshData.h"
@@ -19,6 +21,7 @@
 #include <Object/ObjectRegistry.h>
 #include <Platform/Memory.h>
 #include <Plume/PlumeParameterStore.h>
+#include <Plume/PlumePortInstanceContext.h>
 #include <Plume/PlumeSystemInstance.h>
 #include <Plume/PlumeTypeId.h>
 #include <Task/TaskLane.h>
@@ -74,6 +77,56 @@ bool Alive(World* world, ObjectHandle handle) noexcept {
     }
 
     return static_cast<bool>(world->Objects().AcquireType(world->Access(), handle));
+}
+
+// tick 5: BuildUvMapping이 UV 셋을 정했고 매핑이 없으면 World 캐시에서 연다(Docs/Design/Plume/
+// 09-DataPorts/09.20.9-Pu8g3UvMapping.ko.md "World 캐시" — UE UpdateUvMapping). UV 찾기 함수가
+// 없거나 메시가 없으면 매핑 없음이다. UV 셋이 채널 수 이상이거나 만들기가 실패하면 인스턴스마다
+// Warning 한 번 뒤 매핑 없음이다.
+void OpenUvMapping(StaticMeshPortInstanceData& state, const PlumePortInstanceContext& context,
+                   AssetManager* manager) noexcept {
+    if (!state.uvMappingUsed || !state.meshValid || !state.lod.HasValue() || manager == nullptr) {
+        return;
+    }
+
+    const uint32 channels = state.lod->TexCoordChannels();
+    if (static_cast<uint32>(state.uvMappingSet) >= channels) {
+        if (!state.warnedUvMappingSet) {
+            state.warnedUvMappingSet = true;
+            Log::Warning(LogEnginePlume,
+                         "Plume port StaticMeshPort of system {System} cannot build a UV mapping "
+                         "for UV set {UvSet} - mesh {Mesh} has {Count} UV channels",
+                         context.instance->SystemName(), state.uvMappingSet, state.meshAsset,
+                         channels);
+        }
+
+        return;
+    }
+
+    const PlumeWorldSubsystem* plume = PlumeWorldSubsystem::FromInstance(*context.instance);
+    PlumeUvMappingCache* cache = plume != nullptr ? plume->UvMappings() : nullptr;
+    if (cache == nullptr) {
+        // World 밖 인스턴스다(초기화가 이미 경고함 — PUD357).
+        return;
+    }
+
+    auto mapping =
+        cache->Acquire(*manager, state.lease, StaticMeshPortMeshObject(*manager, state),
+                       state.lodIndex, static_cast<uint32>(state.uvMappingSet), *state.lod);
+    if (!mapping) {
+        if (!state.warnedUvMappingBuild) {
+            state.warnedUvMappingBuild = true;
+            Log::Warning(LogEnginePlume,
+                         "Plume port StaticMeshPort of system {System} could not build the UV "
+                         "mapping of mesh {Mesh} ({Error})",
+                         context.instance->SystemName(), state.meshAsset,
+                         ErrorCodeName(mapping.Error()));
+        }
+
+        return;
+    }
+
+    state.uvMapping = Move(mapping.Value());
 }
 
 } // namespace
@@ -211,6 +264,9 @@ StaticMeshPortRuntime::InitInstance(void* data,
         return opened;
     }
 
+    // 초기화 8: UV 찾기 함수가 결합됐고 메시가 있으면 UV 매핑을 쓴다(UE UvMappingUsage).
+    state->uvMappingUsed =
+        state->meshValid && StaticMeshPortCallsUvLookup(context.compiled, context.source);
     return Result<void>::Success();
 }
 
@@ -297,6 +353,10 @@ bool StaticMeshPortRuntime::TickInstance(void* data, const PlumePortInstanceCont
 
     if (settings_.usePhysicsBodyVelocity) {
         StaticMeshPortReadPhysicsVelocity(state, world.world);
+    }
+
+    if (state.uvMappingSet >= 0 && !state.uvMapping) {
+        OpenUvMapping(state, context, world.manager);
     }
 
     return false;

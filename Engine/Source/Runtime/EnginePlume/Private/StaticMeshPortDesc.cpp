@@ -11,12 +11,13 @@
 #include <Plume/PlumePortClassFlags.h>
 #include <Plume/PlumePortFunction.h>
 #include <Plume/PlumePortFunctionFlags.h>
+#include <Plume/PlumePortRoles.h>
 #include <Plume/PlumePortRuntimeFlags.h>
 #include <Plume/PlumePortTargets.h>
 
 // StaticMeshPort 서술이다(Docs/Design/Plume/09-DataPorts/09.20-Pu8g3StaticMeshPort.ko.md 9.20.3절 —
-// UE GetFunctionsInternal 1940–2503 차례, UV 찾기 셋은 PU8g3c·거리장 질의는 PU9가 더한다). UE에
-// 설명이 없는 함수는 영어 한 줄이다. 대상은 모두 CPU다(GPU 함수는 PU9).
+// UE GetFunctionsInternal 1940–2503 차례 — UV 찾기 셋은 SetInstanceIndex 뒤, 거리장 질의는 PU9가
+// 더한다). UE에 설명이 없는 함수는 영어 한 줄이다. 대상은 모두 CPU다(GPU 함수는 PU9).
 namespace rocks {
 
 namespace {
@@ -262,11 +263,40 @@ constexpr PlumePortArgument NormalOutArgs[] = {
     {"Normal", "vec3", {}, {}, {}},
 };
 
-constexpr PlumePortFunction StaticMeshFunction(StringView name,
-                                               Span<const PlumePortArgument> inputs,
-                                               Span<const PlumePortArgument> outputs,
-                                               PlumePortText description,
-                                               PlumePortFunctionFlags flags) noexcept {
+// UE 서명 기본값: Enabled 참(bool 저장 값 1), Tolerance KINDA_SMALL_NUMBER(1e−4).
+constexpr int32 EnabledDefault[] = {1};
+constexpr float UvToleranceDefault[] = {1.0e-4f};
+
+constexpr PlumePortArgument UvAtInArgs[] = {
+    {"Enabled", "bool", {}, {}, EnabledDefault},
+    {"UV", "vec2", {}, {}, {}},
+    {"Tolerance", "float", {}, UvToleranceDefault, {}},
+};
+
+constexpr PlumePortArgument UvInAabbInArgs[] = {
+    {"Enabled", "bool", {}, {}, EnabledDefault},
+    {"UvMin", "vec2", {}, {}, {}},
+    {"UvMax", "vec2", {}, {}, {}},
+};
+
+constexpr PlumePortArgument UvLookupOutArgs[] = {
+    {"Triangle", "int", {}, {}, {}},
+    {"BaryCoord", "vec3", {}, {}, {}},
+    {"IsValid", "bool", {}, {}, {}},
+};
+
+constexpr PlumePortArgument UvSetInArgs[] = {
+    {"UvSet", "int", {}, {}, {}},
+};
+
+// UE ENiagaraScriptUsageMask::System(BuildUvMapping — 시스템 단계만)이다.
+constexpr uint32 SystemRoles = PlumePortRoleBit(PlumeScriptRole::SystemSpawn) |
+                               PlumePortRoleBit(PlumeScriptRole::SystemUpdate);
+
+constexpr PlumePortFunction
+StaticMeshFunction(StringView name, Span<const PlumePortArgument> inputs,
+                   Span<const PlumePortArgument> outputs, PlumePortText description,
+                   PlumePortFunctionFlags flags, uint32 roles = 0) noexcept {
     return PlumePortFunction{.name = name,
                              .inputs = inputs,
                              .outputs = outputs,
@@ -275,7 +305,7 @@ constexpr PlumePortFunction StaticMeshFunction(StringView name,
                              .experimentalMessage = {},
                              .version = names::FunctionVersion,
                              .targets = PlumePortTargets::Cpu,
-                             .roles = 0,
+                             .roles = roles,
                              .flags = flags};
 }
 
@@ -502,11 +532,11 @@ constexpr PlumePortFunction StaticMeshPortFunctions[] = {
                        {"Plume.StaticMeshPort.GetUnfilteredSectionCount",
                         "Returns the number of unfiltered sections."},
                        PlumePortFunctionFlags::Member),
-    StaticMeshFunction(
-        names::RandomSection, RandInArgs, SectionOutArgs,
-        {"Plume.StaticMeshPort.RandomSection", "Returns a random section, area weighted when the "
-                                               "mesh supports uniformly distributed sampling."},
-        PlumePortFunctionFlags::Member | PlumePortFunctionFlags::UsesRandomCounter),
+    StaticMeshFunction(names::RandomSection, RandInArgs, SectionOutArgs,
+                       {"Plume.StaticMeshPort.RandomSection",
+                        "Returns a random section, area weighted when the "
+                        "mesh supports uniformly distributed sampling."},
+                       PlumePortFunctionFlags::Member | PlumePortFunctionFlags::UsesRandomCounter),
     StaticMeshFunction(
         names::RandomFilteredSection, RandInArgs, SectionOutArgs,
         {"Plume.StaticMeshPort.RandomFilteredSection", "Returns a random filtered section."},
@@ -549,6 +579,20 @@ constexpr PlumePortFunction StaticMeshPortFunctions[] = {
                         "Sets the instance of the instanced static mesh component to read from."},
                        PlumePortFunctionFlags::Member | PlumePortFunctionFlags::RequiresExecPin |
                            PlumePortFunctionFlags::RequiresSerial),
+    StaticMeshFunction(names::GetTriangleCoordAtUV, UvAtInArgs, UvLookupOutArgs,
+                       {"Plume.StaticMeshPort.GetTriangleCoordAtUV",
+                        "Returns the first triangle and barycentric coordinate at the UV."},
+                       PlumePortFunctionFlags::Member),
+    StaticMeshFunction(names::GetTriangleCoordInAabb, UvInAabbInArgs, UvLookupOutArgs,
+                       {"Plume.StaticMeshPort.GetTriangleCoordInAabb",
+                        "Returns the first triangle overlapping the UV box."},
+                       PlumePortFunctionFlags::Member),
+    StaticMeshFunction(names::BuildUvMapping, UvSetInArgs, {},
+                       {"Plume.StaticMeshPort.BuildUvMapping",
+                        "Builds the UV mapping used by the UV lookup functions."},
+                       PlumePortFunctionFlags::Member | PlumePortFunctionFlags::RequiresExecPin |
+                           PlumePortFunctionFlags::RequiresSerial,
+                       SystemRoles),
     StaticMeshFunction(
         names::DeprecatedGetTriColor, CoordInArgs, ColorOutArgs,
         {"Plume.StaticMeshPort.DeprecatedGetTriColor", "Deprecated, use GetTriangleColor."},
