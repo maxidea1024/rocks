@@ -163,6 +163,7 @@ Result<void> MakeMaterialShaderTraits(const MaterialTranslation& translation,
     out.castsShadow = translation.shadingModels != SingleLayerWaterModels &&
                       (!translucent ||
                        (IsTranslucentOnlyBlend(desc.blendMode) && desc.castDynamicShadowAsMasked));
+    out.castsRayTracedShadow = desc.domain != MaterialDomain::Surface || desc.castRayTracedShadows;
     out.vertexFeatures = NoMaterialContextFeatures;
     out.pixelFeatures = NoMaterialContextFeatures;
     for (uint32 entry = 0; entry < IrEntryCount; ++entry) {

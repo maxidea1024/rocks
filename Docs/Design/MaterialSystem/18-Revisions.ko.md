@@ -4,8 +4,9 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
-| 198 | 2026-12-28 | 7.9절: 변위 함수만 차분 기울기로 여는 `MATERIAL_DISPLACEMENT_DERIVATIVES`(Polyte PY12c). 아직 배포하지 않은 번역 너겟 0x11 안의 변경이라 번호는 그대로다 |
-| 197 | 2026-12-27 | `Displacement` 핀을 번역한다(Polyte 9장, PY12a). 진입점 `Displacement`, tessellation이 켜졌고 값이 이어진 Surface 영역의 Opaque·Masked에만 나오는 정의 `MATERIAL_USES_DISPLACEMENT`와 함수 `EvaluateMaterialDisplacement`, 셰이더 특성 `usesDisplacement`(판 22). 인스턴스 사슬에서 크기·중립 높이·감쇠를 푸는 `ResolveMaterialDisplacement`. `traits.displacement`는 더는 선행 요구가 아니다. 다른 재질의 생성 원문은 바뀌지 않는다 |
+| 201 | 2026-12-28 | 셰이더 특성 `castsRayTracedShadow`(판 23)와 렌더 상태의 같은 칸(8.3절, 9.4절). 머티리얼의 `castRayTracedShadows`가 광선 추적 그림자와 경로 추적에 닿는다(RayScene 1.4절). 생성 원문은 바뀌지 않는다 |
+| 200 | 2026-12-28 | 7.9절: 변위 함수만 차분 기울기로 여는 `MATERIAL_DISPLACEMENT_DERIVATIVES`(Polyte PY12c). 아직 배포하지 않은 번역 너겟 0x11 안의 변경이라 번호는 그대로다 |
+| 199 | 2026-12-27 | `Displacement` 핀을 번역한다(Polyte 9장, PY12a). 진입점 `Displacement`, tessellation이 켜졌고 값이 이어진 Surface 영역의 Opaque·Masked에만 나오는 정의 `MATERIAL_USES_DISPLACEMENT`와 함수 `EvaluateMaterialDisplacement`, 셰이더 특성 `usesDisplacement`(판 22). 인스턴스 사슬에서 크기·중립 높이·감쇠를 푸는 `ResolveMaterialDisplacement`. `traits.displacement`는 더는 선행 요구가 아니다. 다른 재질의 생성 원문은 바뀌지 않는다 |
 | 196 | 2026-12-28 | 6.8절: 번역 규칙 버전 5. 표면 lowering과 LayeredSurface(specular profile, 색 투과 블렌드)가 바뀌어 같은 그래프의 번역이 달라짐 |
 | 191 | 2026-12-26 | 6.8절: 번역 규칙 버전 4. Convert의 적지 않은 기본값 알파(1)와 LayerStack 입력 핀의 이름이 바뀌어 같은 그래프의 번역이 달라짐 |
 | 190 | 2026-12-26 | 12.8절(MaterialEditor MED116): 쿠킹한 파라미터 표의 항목에 기본값을 정한 에셋(`MaterialParameterInfo::defaultOwner`)을 더함. `ResolveMaterialInstanceParameters`가 저장하지 않은 기본값(`MaterialDraftDefault`)을 받음 |

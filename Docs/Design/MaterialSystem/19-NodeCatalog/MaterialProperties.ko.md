@@ -101,7 +101,7 @@
 | `bUseMaterialAttributes` | 1065 | `traits.useMaterialAttributes` | 필드 | 출력 노드 Attributes 핀(5.6) |
 | `bEnableExecWire` | 1069 | — | 제외 | deprecated(UE 5.8 Material.h:1068–1070) |
 | `bEnableNewHLSLGenerator` | 1073 | — | 다른 곳 | UE 번역기 선택. Rocks 번역기는 하나(MD2) |
-| `bCastRayTracedShadows` | 1077 | `traits.castRayTracedShadows` | 필드(효과는 Renderer) | ray tracing(M8) |
+| `bCastRayTracedShadows` | 1077 | `traits.castRayTracedShadows` | 필드(효과는 RayScene 1.4절) | 광선 추적 그림자, 경로 추적 |
 | `bUseTranslucencyVertexFog` | 1081 | `traits.translucencyVertexFog` | 필드(효과는 Renderer) | Renderer 안개 |
 | `bApplyCloudFogging` | 1085 | `traits.applyCloudFogging` | 필드(효과는 Renderer) | Renderer 대기 |
 | `bIsSky` | 1089 | `traits.isSky` | 필드(효과는 Renderer) | Renderer 53.2절(끝남). Opaque·Masked와 Unlit이 아니면 번역 오류(6.8절) |

@@ -120,6 +120,7 @@ struct MaterialShaderTraitsFixed {
     bool frontLayerTranslucency = false;
     bool composesTransmittance = false;
     bool usesDisplacement = false;
+    bool castsRayTracedShadow = true;
 };
 
 } // namespace rocks::material

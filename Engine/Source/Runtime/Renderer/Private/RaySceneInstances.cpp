@@ -311,7 +311,9 @@ Result<void> RaySceneInstances::RequestOpacity(const RenderScene& scene,
     for (uint32 index = 0; index < entry.records.count; ++index) {
         const uint32 record = entry.records.first + index;
         const shader::ShaderUint4 value = records_.Values()[record];
-        const bool transmission = pathTraced_ && (value.y & RayGeometryTranslucent) != 0;
+        // 투과 테이블은 그림자 광선만 읽는다.
+        constexpr uint32 Shading = RayGeometryTranslucent | RayGeometryCastShadow;
+        const bool transmission = pathTraced_ && (value.y & Shading) == Shading;
         if ((value.y & RayGeometryMasked) == 0 && !transmission) {
             continue;
         }

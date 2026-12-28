@@ -32,6 +32,9 @@ struct TestMaterialOptions {
     BlendMode blendMode = BlendMode::Opaque;
     bool twoSided = false;
     bool usesOpacityMask = false;
+    // 그림자 맵과 광선의 그림자다. 쿠킹한 반투명은 castsShadow가 거의 거짓이다.
+    bool castsShadow = true;
+    bool castsRayTracedShadow = true;
     bool usesWpo = false;
     bool usesPdo = false;
     // Polyte의 변위 머티리얼이다(Polyte 9장).
@@ -104,6 +107,8 @@ struct TestMaterial {
         traits.twoSided = options.twoSided;
         traits.shadingModels = options.shadingModels;
         traits.usesOpacityMask = options.usesOpacityMask;
+        traits.castsShadow = options.castsShadow;
+        traits.castsRayTracedShadow = options.castsRayTracedShadow;
         traits.usesWpo = options.usesWpo;
         traits.usesPdo = options.usesPdo;
         traits.usesDisplacement = options.usesDisplacement;

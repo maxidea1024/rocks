@@ -118,6 +118,11 @@ TEST(RaySceneInstances_MaskFollowsMaterialsAndFlags) {
          RayGeometryTranslucent | RayGeometryCastShadow},
         {AdditiveMaterial, PlainInstanceFlags, RayMaskTranslucent | PathRays, Forced,
          RayGeometryTranslucent},
+        // 광선의 그림자를 끈 머티리얼은 그림자 광선에만 보이지 않는다.
+        {UnshadowedMaterial, PlainInstanceFlags, Seen, Front, 0},
+        {UnshadowedTranslucentMaterial, PlainInstanceFlags, RayMaskTranslucent | PathRays, Forced,
+         RayGeometryTranslucent},
+        {UnshadowedMaterial, RenderInstanceCastShadow, 0, 0, 0},
         {SkyMaterial, PlainInstanceFlags, 0, 0, 0},
         // 물은 경로 추적 view에만 있다.
         {WaterMaterial, PlainInstanceFlags, 0, 0, 0},
