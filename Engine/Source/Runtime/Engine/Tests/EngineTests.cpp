@@ -1322,7 +1322,7 @@ public:
 
 } // namespace
 
-// World를 만든 직후의 알림(16.12절 ERD254): 초기화한 뒤 BeginPlay 전에 World마다 한 번 온다.
+// World를 만든 직후의 알림(16.12절 ERD255): 초기화한 뒤 BeginPlay 전에 World마다 한 번 온다.
 // 초기화하지 못한 World에는 오지 않는다.
 TEST(Engine_WorldCreatedComesBeforeBeginPlay) {
     ResetSteps();
