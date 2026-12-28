@@ -1,5 +1,7 @@
 #pragma once
 
+#include "PlumePortRandInfo.h"
+
 #include <Base/Types.h>
 #include <Core/Math/Vector2.h>
 #include <Core/Math/Vector3.h>
@@ -7,14 +9,6 @@
 namespace rocks {
 
 class PlumeVmExternalContext;
-
-// 포트 함수의 RandomInfo 값이다(엔진 struct PlumeRandInfo — UE FNiagaraRandInfo). Seed3가 −1이면
-// 비결정 난수다.
-struct PlumePortRandInfo {
-    int32 seed1 = 0;
-    int32 seed2 = 0;
-    int32 seed3 = 0;
-};
 
 // 결정 난수 Rand3다(UE FNDIRandomInfoPolicy::Rand3 — Docs/Design/Plume/09-DataPorts/
 // 09.20-Pu8g3StaticMeshPort.ko.md 9.20.6절, 6.12.5절 rand3과 같은 식). v = (Seed1, Seed2, counter |

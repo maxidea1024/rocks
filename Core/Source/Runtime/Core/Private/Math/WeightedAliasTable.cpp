@@ -69,9 +69,20 @@ Result<void> WeightedAliasTable::Build(Span<const float> weights) noexcept {
     // 2. 가중치를 평균 1로 맞추고 끝에서부터 1 미만은 Small, 아니면 Large에 쌓는다.
     usize smallTop = 0;
     usize largeTop = 0;
+    // 합이 subnormal이면 count / total이 float에서 무한이 되어 UE 식은 무한·NaN을 쌓는다(UE 결함).
+    // 그때만 double로 나눈다 — 각 값은 count 이하라 float로 돌아와도 유한하고, 보통 합의 bit는
+    // UE와 같다.
     const float scale = total != 0.0f ? static_cast<float>(count) / total : 0.0f;
+    const bool wideScale = !IsFinite(scale);
     for (usize index = count; index-- > 0;) {
-        scaled[index] *= scale;
+        if (wideScale) {
+            scaled[index] =
+                static_cast<float>(static_cast<double>(scaled[index]) * static_cast<double>(count) /
+                                   static_cast<double>(total));
+        } else {
+            scaled[index] *= scale;
+        }
+
         if (scaled[index] < 1.0f) {
             small[smallTop++] = static_cast<int32>(index);
         } else {

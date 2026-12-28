@@ -281,13 +281,18 @@ public:
         packages_[count_++] = package;
     }
 
+    // 모르는 id는 NotFound이고 진단 code를 MissingFile로 채운다(처리기가 opener 진단을 그대로
+    // 넘기는지 시험이 본다).
     Result<ObjectHandle> Open(AssetId id, AssetDiagnostic* failure) noexcept override {
-        (void)failure;
         ++opened;
         for (uint32 index = 0; index < count_; ++index) {
             if (assets_[index] == id) {
                 return Result<ObjectHandle>::Success(packages_[index]);
             }
+        }
+
+        if (failure != nullptr) {
+            failure->code = AssetDiagnosticCode::MissingFile;
         }
 
         return Result<ObjectHandle>::Failure(ErrorCode::NotFound);

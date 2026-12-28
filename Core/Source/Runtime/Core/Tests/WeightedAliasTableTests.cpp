@@ -6,6 +6,7 @@
 #include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 #include <Core/Error.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Math/WeightedAliasTable.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
@@ -179,6 +180,28 @@ TEST(WeightedAliasTable_RejectsWeights) {
     CHECK(MatchesCase(table, entry));
 }
 
+TEST(WeightedAliasTable_SubnormalTotal) {
+    // 합이 subnormal이어도 float 나눗셈이 무한이 되지 않고 비율대로 나눈다(가중치 1:3 표와 같은
+    // 확률·alias).
+    SystemAllocator allocator;
+    math::WeightedAliasTable tiny(allocator);
+    const float tinyWeights[] = {FromBits(1u), FromBits(3u)};
+    REQUIRE(static_cast<bool>(tiny.Build(Span<const float>(tinyWeights))));
+    math::WeightedAliasTable plain(allocator);
+    const float plainWeights[] = {1.0f, 3.0f};
+    REQUIRE(static_cast<bool>(plain.Build(Span<const float>(plainWeights))));
+    REQUIRE(tiny.Count() == 2);
+    CHECK(BitsOf(tiny.TotalWeight()) == 4u);
+    for (int32 index = 0; index < 2; ++index) {
+        CHECK(BitsOf(tiny.Probabilities()[index]) == BitsOf(plain.Probabilities()[index]));
+        CHECK(tiny.Aliases()[index] == plain.Aliases()[index]);
+        CHECK(math::IsFinite(tiny.Probabilities()[index]));
+    }
+
+    CHECK(tiny.Pick(0.0f, 0.1f) == plain.Pick(0.0f, 0.1f));
+    CHECK(tiny.Pick(0.0f, 0.9f) == plain.Pick(0.0f, 0.9f));
+}
+
 TEST(WeightedAliasTable_AllocationFailure) {
     // 할당마다 실패시키면 OutOfMemory이고 앞 표가 그대로다.
     SystemAllocator backing;
@@ -188,7 +211,9 @@ TEST(WeightedAliasTable_AllocationFailure) {
     const CaseWeights previousWeights = WeightsOf(previous);
     const CaseWeights weights = WeightsOf(entry);
     math::WeightedAliasTable table(allocator);
+    // 실패시킬 차례와 같은 앞 상태(앞 표가 있는 표)에서 둘째 Build만 센다.
     REQUIRE(static_cast<bool>(table.Build(previousWeights.View())));
+    allocator.DisableFailure();
     REQUIRE(static_cast<bool>(table.Build(weights.View())));
     const uint64 attempts = allocator.Attempts();
     CHECK(attempts > 0);

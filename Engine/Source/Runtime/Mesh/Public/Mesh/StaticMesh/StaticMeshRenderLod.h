@@ -51,7 +51,9 @@ struct StaticMeshRenderLod {
     ROCKS_PROPERTY() MeshRenderStream clusters;
     ROCKS_PROPERTY() Array<MeshRenderSection> sections;
     // 면적 가중 표본 표다(메시 supportUniformlyDistributedSampling — Docs/Design/Plume 9.20.8절).
-    // LOD data와 같은 단위로 상주한다. 비어 있을 수 있다(StaticMeshAreaSampling 주석).
+    // 렌더 데이터의 다른 필드처럼 메시 객체에 있어 에셋이 상주하는 동안 함께 있다(LOD bulk data와
+    // 달리 스트리밍으로 내려가지 않는다 — 스트리밍 LOD의 표는 메시 LOD 스트리밍(TextureStreaming
+    // TS5) 뒤에도 쓰지 않는다). 비어 있을 수 있다(StaticMeshAreaSampling 주석).
     ROCKS_PROPERTY() StaticMeshAreaSampling areaWeightedSampling;
 };
 

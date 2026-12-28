@@ -185,19 +185,24 @@ TEST(StaticMeshAreaSampling_AllocationFailure) {
     PackedLod packed(backing);
     REQUIRE(Pack(backing, 1.0f, packed));
     NFailAllocator allocator(backing);
-    StaticMeshAreaSampling sampling(allocator);
-    REQUIRE(static_cast<bool>(
-        BuildStaticMeshAreaSampling(packed.lod, packed.bytes.View(), allocator, sampling)));
-    const uint64 attempts = allocator.Attempts();
-    CHECK(attempts > 0);
-    for (uint64 attempt = 1; attempt <= attempts; ++attempt) {
+    // 할당 수는 새 표에서 센다(성공한 Build가 남긴 용량은 다음 Build의 할당을 줄인다 — 차례마다 새
+    // 표를 쓴다).
+    {
+        StaticMeshAreaSampling sampling(allocator);
         allocator.DisableFailure();
         REQUIRE(static_cast<bool>(
             BuildStaticMeshAreaSampling(packed.lod, packed.bytes.View(), allocator, sampling)));
+    }
+
+    const uint64 attempts = allocator.Attempts();
+    CHECK(attempts > 0);
+    for (uint64 attempt = 1; attempt <= attempts; ++attempt) {
+        StaticMeshAreaSampling sampling(allocator);
         allocator.FailOnAttempt(attempt);
         auto built =
             BuildStaticMeshAreaSampling(packed.lod, packed.bytes.View(), allocator, sampling);
         CHECK(!built && built.Error() == ErrorCode::OutOfMemory);
+        // 중간까지 만든 표도 비운다.
         CHECK(IsEmptySampling(sampling));
     }
 }

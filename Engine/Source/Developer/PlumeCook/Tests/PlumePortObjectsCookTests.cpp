@@ -704,8 +704,9 @@ TEST(PlumeSystemCook_PortLoadDependencies) {
     CHECK(PortCookSameBytes(again.sink.Bytes(), out.sink.Bytes()));
 }
 
-// 로드 의존을 찾지 못하면 쿠킹 실패다: 열 수 없는 에셋은 그 열기 오류(related = 그 에셋), 에셋 안
-// 경로가 없으면 MissingDependency(related = 그 에셋). 사본은 Discard되고 시스템은 되돌아온다.
+// 로드 의존을 찾지 못하면 쿠킹 실패다: 열 수 없는 에셋은 그 열기 오류와 opener 진단 code(시험
+// opener는 MissingFile — related = 그 에셋), 에셋 안 경로가 없으면 MissingDependency(related = 그
+// 에셋). 사본은 Discard되고 시스템은 되돌아온다.
 TEST(PlumeSystemCook_PortLoadDependencyFailures) {
     const AssetId script = SystemCookId(SystemCookScriptLow);
     const AssetId missing = SystemCookId(PortLoadMissingLow);
@@ -723,8 +724,8 @@ TEST(PlumeSystemCook_PortLoadDependencyFailures) {
         REQUIRE(!cooked);
         CHECK(cooked.Error() == ErrorCode::NotFound);
         CHECK(out.failure.related == (missingAsset ? missing : script));
-        CHECK(out.failure.code ==
-              (missingAsset ? AssetDiagnosticCode::None : AssetDiagnosticCode::MissingDependency));
+        CHECK(out.failure.code == (missingAsset ? AssetDiagnosticCode::MissingFile
+                                                : AssetDiagnosticCode::MissingDependency));
 
         CHECK(PortCookRestored(scene));
         CHECK(scene.At<PlumeSystem>(scene.system).portLoadDependencies.Size() == 0);

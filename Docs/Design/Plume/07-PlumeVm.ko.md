@@ -74,7 +74,7 @@ struct PlumeVmBoundExternal {
 
 `Random01`의 site는 호출 명령의 code word 번호 + `stream × 2²⁰`(32 bit 감싸기)이다. code word 번호는 2²⁰보다 작으므로 stream마다 겹치지 않는 난수열이고, 한 함수가 행마다 난수를 여러 개 쓸 때 stream으로 구분한다.
 
-`NextRandomCounter`는 UE `Context.GetRandCounters()[row]++`이다(09-DataPorts/09.20-Pu8g3StaticMeshPort.ko.md 9.20.6절). 선언 flag bit2(`PlumeVmExternalUsesRandomCounter`)가 있는 함수만 부른다(없으면 `platform::Fatal` — 개발 오류). 프로그램에 그런 함수가 하나라도 있으면 실행이 시작할 때(병렬 분할 앞) 행 수만큼 int32 카운터를 0으로 만든다(할당 실패는 실행 `OutOfMemory`). 카운터는 실행 행 번호(`StartRow() + row`)로 세므로 chunk 분할·병렬과 무관하다(PUD344 — UE는 chunk 안 자리로 센다). `PlumeVmCallRows`도 같은 카운터를 넘긴다.
+`NextRandomCounter`는 UE `Context.GetRandCounters()[row]++`이다(09-DataPorts/09.20-Pu8g3StaticMeshPort.ko.md 9.20.6절). 선언 flag bit2(`PlumeVmExternalUsesRandomCounter`)가 있는 함수만 부른다(없으면 `platform::Fatal` — 개발 오류). 프로그램에 그런 함수가 하나라도 있으면 실행이 시작할 때(병렬 분할 앞) 행 수만큼 int32 카운터를 0으로 만든다(할당 실패는 실행 `OutOfMemory`). 카운터는 실행 행 번호(`StartRow() + row`)로 세므로 chunk 분할·병렬과 무관하다(PUD344 — UE는 chunk 안 자리로 센다). `PlumeVmCallRows`도 같은 카운터를 넘긴다. 시험은 `ScopedPlumeVmAllocatorOverride`(`PlumeVm/PlumeVmAllocatorOverride.h` — 호출 스레드에서 모듈 할당기를 바꿈, NetBase `ScopedNetAllocatorOverride`와 같은 꼴)로 실행 계획의 할당 실패를 넣어 `OutOfMemory`를 보고, 카운터를 선언한 프로그램만 할당이 하나 많음(배열)과 선언 없는 사용의 Fatal(자식 프로세스 probe)을 본다.
 
 ## 7.6 영속 ID
 
