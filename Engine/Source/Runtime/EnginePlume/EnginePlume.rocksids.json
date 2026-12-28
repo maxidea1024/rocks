@@ -17,6 +17,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::DebugDrawPort::overrideMaxLineInstances",
+      "id": "67296a95724c47c39d88221fa420b55f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::EffectComponent::ageUpdateMode",
       "id": "e73b2f6639ab4ca8a6533a2640fc6ba3",
       "aliases": [],
@@ -227,6 +234,13 @@
       "kind": "type",
       "name": "rocks::CameraPort",
       "id": "5e66f1c2f2ce4051904f22410fb07f87",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::DebugDrawPort",
+      "id": "d51c1a0563494be48ac94664a774bb68",
       "aliases": [],
       "retired": false
     },

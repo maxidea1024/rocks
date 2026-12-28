@@ -168,7 +168,7 @@ UE는 형식·플랫폼에 따라 갈리는 스위치를 플랫폼별 번역 때
 | `MPQ-ExternalTexture` | 외부(영상) 텍스처 자원 종류 | 핀 타입 `TextureExternal`(UE `MCT_TextureExternal`) | 미디어 단계 |
 | `MPQ-Font` | 미리 구운 Font 에셋·페이지 텍스처 | `FontSample`·`FontSampleParameter` | [글꼴](../../Font/07-Consumers.ko.md) FT7 |
 | `MPQ-NeuralProfile` | neural profile 에셋(`NeuralProfile.h:140`) | 머티리얼 속성 `neuralProfile`(19.9절) | 추론 백엔드 |
-| `MPQ-PhysicalMaterial` | 물리 재질·마스크 에셋(PhysicsModule) | 머티리얼 속성 `physicalMaterialMask`·`renderTracePhysicalMaterials`·인스턴스 `physicalMaterialMap`(텍셀 재질 — `physicalMaterial`·인스턴스 override는 개정 66에서 구현, 물리 PH7b1a) | [물리 모듈](../../PhysicsModule/README.ko.md) |
+| `MPQ-PhysicalMaterial` | RenderTrace 출력 노드 | 머티리얼 속성 `renderTracePhysicalMaterials`(`physicalMaterial`은 개정 66, 마스크와 색 칸은 물리 PH15c에서 구현) | [물리 모듈](../../PhysicsModule/README.ko.md) |
 | `MPQ-VirtualizedGeometry` | 가상화 geometry·테셀레이션 pass | 속성 displacement·tessellation·override 머티리얼(19.9절) | 후속(스펙 없음) |
 
 충족되어 표에서 뺀 선행이다. 이름은 다시 쓰지 않는다.
@@ -274,7 +274,7 @@ UE도 Landscape·MaterialX·Paper2D 노드는 엔진 머티리얼 모듈 밖에 
 | `MP_CustomizedUVs0–7` | `CustomizedUv0`–`7` | 구현(MS2b) |
 | `MP_Refraction` | `Refraction` | 구현(MS2d). 공급은 `scene`(반투명 RS5) |
 | `MP_SurfaceThickness` | `SurfaceThickness` | 구현(MS2d) |
-| `MP_Displacement` | `Displacement` | 구현(MS2d). 쓰는 pass(가상화 geometry·테셀레이션 — `MPQ-VirtualizedGeometry`)가 생기기 전에는 정보 진단 |
+| `MP_Displacement` | `Displacement` | 구현(Polyte 9장) |
 | `MP_ShadingModel` | `ShadingModel`(결과 노드 핀 — MS11) 또는 `ShadingModel` 노드 → `SurfaceFromShadingModel` | 구현(MS2d), 결과 노드 핀은 MS11 |
 | `MP_MaterialAttributes` | `Attributes`(속성 `useMaterialAttributes`일 때) | 구현(MS2e) |
 | `MP_CustomOutput` | 추가 출력 노드(19.6절 "추가 출력") | 구현(MS2d) |

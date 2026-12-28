@@ -1,6 +1,7 @@
 #include <MeshTools/StaticMeshImport.h>
 
 #include <AssetRuntime/MemoryBulkSource.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Text/NamePool.h>
 #include <Mesh/StaticMesh/StaticMeshLightmapRestrictions.h>
 #include <Material/Material.generated.h>
@@ -8,6 +9,7 @@
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <MeshSource/MeshSourceValidation.h>
 #include <Object/ObjectRegistry.h>
+#include <Texture/Texture.generated.h>
 
 #include "MeshImportCommon.h"
 
@@ -43,13 +45,14 @@ struct InternedNames {
 // 열린 참조 대상이다(null id면 비움).
 struct OpenedReferences {
     explicit OpenedReferences(Allocator& allocator) noexcept
-        : materials(allocator), overlays(allocator) {
+        : materials(allocator), overlays(allocator), displacementMaps(allocator) {
     }
 
     Array<ObjectHandle> materials;
     Array<ObjectHandle> overlays;
     ObjectHandle complexCollisionMesh{};
     ObjectHandle distanceFieldReplacementMesh{};
+    Array<ObjectHandle> displacementMaps;
 };
 
 // 1단계 검증(5.5.3절 3 — LOD·원본·섹션·슬롯). 메시 데이터 진단은 meshFailure에도 둔다.
@@ -227,8 +230,52 @@ Result<void> OpenReferences(AssetImportContext& context, const StaticMeshImportS
         return Result<void>::Failure(replacement.Error());
     }
 
+    for (usize index = 0; index < spec.displacementMaps.Size(); ++index) {
+        const StaticMeshImportDisplacementMap& map = spec.displacementMaps[index];
+        if (!math::IsFinite(map.magnitude) || !math::IsFinite(map.center)) {
+            return Invalid(context, index);
+        }
+
+        auto texture = OpenTyped(context, map.texture, TypeIdOf<Texture2D>(), meshes + 2 + index);
+        if (!texture) {
+            return Result<void>::Failure(texture.Error());
+        }
+
+        if (auto pushed = out.displacementMaps.TryPushBack(texture.Value()); !pushed) {
+            return context.Fail(AssetDiagnosticCode::None, pushed.Error());
+        }
+    }
+
     out.complexCollisionMesh = complex.Value();
     out.distanceFieldReplacementMesh = replacement.Value();
+    return Result<void>::Success();
+}
+
+// 높이 그림 목록을 명세 값으로 바꾼다(textures는 명세 순서다).
+Result<void> WriteDisplacementMaps(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                   ObjectHandle output, StructRefArray<MeshDisplacementMap>& target,
+                                   Span<const StaticMeshImportDisplacementMap> maps,
+                                   Span<const ObjectHandle> textures) noexcept {
+    if (auto cleared = registry.ClearElements(access, output, target); !cleared) {
+        return cleared;
+    }
+
+    for (usize index = 0; index < maps.Size(); ++index) {
+        auto added = registry.AddElement(access, output, target);
+        if (!added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        MeshDisplacementMap& map = target[added.Value()];
+        map.magnitude = maps[index].magnitude;
+        map.center = maps[index].center;
+        if (auto set = registry.SetElementReference(access, output, target, added.Value(),
+                                                    map.texture, textures[index]);
+            !set) {
+            return set;
+        }
+    }
+
     return Result<void>::Success();
 }
 
@@ -480,6 +527,11 @@ Result<void> ImportStaticMesh(AssetImportContext& context, ObjectHandle output,
                                          references.distanceFieldReplacementMesh);
         }
 
+        if (step) {
+            step = WriteDisplacementMaps(registry, access, output, mesh.displacementMaps,
+                                         spec.displacementMaps, references.displacementMaps.View());
+        }
+
         mesh.complexity = spec.complexity;
         if (step) {
             if (spec.defaultCollision != nullptr) {
@@ -491,6 +543,7 @@ Result<void> ImportStaticMesh(AssetImportContext& context, ObjectHandle output,
 
         mesh.lodForCollision = spec.lodForCollision;
         mesh.doubleSidedGeometry = spec.doubleSidedGeometry;
+        mesh.supportPhysicalMaterialMasks = spec.supportPhysicalMaterialMasks;
         mesh.generateMeshDistanceField = spec.generateMeshDistanceField;
         mesh.distanceFieldSelfShadowBias = spec.distanceFieldSelfShadowBias;
         mesh.lightMapResolution = spec.lightMapResolution;

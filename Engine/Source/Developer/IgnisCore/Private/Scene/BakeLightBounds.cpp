@@ -22,9 +22,8 @@ double SineOf(const BakeLight& light) noexcept {
 }
 
 // 원뿔의 경계 구다(UE Sphere.h FMath::ComputeBoundingSphereForCone).
-BakeSphere ConeSphereOf(const BakeLight& light) noexcept {
+BakeSphere ConeSphereOf(const BakeLight& light, const Vec3d& position) noexcept {
     constexpr double CosineOfEighthTurn = 0.70710678118;
-    const Vec3d position(light.position);
     const Vec3d direction(light.direction);
     const double length = light.attenuationRadius;
     const double cosine = CosineOf(light);
@@ -38,8 +37,8 @@ BakeSphere ConeSphereOf(const BakeLight& light) noexcept {
 
 // 원뿔과 구의 검사다(UE SpotLightComponent.cpp AffectsBounds). 원뿔을 구 반지름만큼 뒤로 민 원뿔에
 // 구의 중심이 들어야 하고, 꼭짓점 뒤쪽이면 꼭짓점이 구 안에 있어야 한다.
-bool DoesConeReach(const BakeLight& light, const BakeSphere& sphere) noexcept {
-    const Vec3d position(light.position);
+bool DoesConeReach(const BakeLight& light, const Vec3d& position,
+                   const BakeSphere& sphere) noexcept {
     const Vec3d direction(light.direction);
     const double cosine = CosineOf(light);
     const double sine = SineOf(light);
@@ -74,26 +73,45 @@ bool HasCornerInFront(const BakeLight& light, const BakeBox& box) noexcept {
     return false;
 }
 
-} // namespace BakeLightBounds_cpp
-
-BakeSphere BakeLightSphere(const BakeLight& light) noexcept {
+// position에 놓은 light의 경계 구다.
+BakeSphere SphereAt(const BakeLight& light, const Vec3d& position) noexcept {
     return light.type == BakeLightType::Spot
-               ? BakeLightBounds_cpp::ConeSphereOf(light)
-               : BakeSphere{Vec3d(light.position), static_cast<double>(light.attenuationRadius)};
+               ? ConeSphereOf(light, position)
+               : BakeSphere{position, static_cast<double>(light.attenuationRadius)};
 }
 
-bool DoesBakeLightReachSphere(const BakeLight& light, const BakeSphere& sphere) noexcept {
-    using namespace BakeLightBounds_cpp;
-    if (light.type == BakeLightType::Directional) {
-        return true;
-    }
-
-    const Vec3d offset = sphere.center - Vec3d(light.position);
-    if (Dot(offset, offset) > SquareOf(light.attenuationRadius + sphere.radius)) {
+// position에 놓은 light가 sphere에 닿는지다. slack(cm)만큼 떨어진 것까지 닿은 것이다.
+bool DoesReachSphere(const BakeLight& light, const Vec3d& position, const BakeSphere& sphere,
+                     double slack) noexcept {
+    const Vec3d offset = sphere.center - position;
+    if (Dot(offset, offset) >
+        SquareOf(static_cast<double>(light.attenuationRadius) + sphere.radius + slack)) {
         return false;
     }
 
-    return light.type != BakeLightType::Spot || DoesConeReach(light, sphere);
+    return light.type != BakeLightType::Spot ||
+           DoesConeReach(light, position, BakeSphere{sphere.center, sphere.radius + slack});
+}
+
+} // namespace BakeLightBounds_cpp
+
+BakeSphere BakeLightSphere(const BakeLight& light) noexcept {
+    return BakeLightBounds_cpp::SphereAt(light, Vec3d(light.position));
+}
+
+bool DoBakeLightsReachEachOther(const BakeLight& left, const BakeLight& right) noexcept {
+    using namespace BakeLightBounds_cpp;
+    if (left.type == BakeLightType::Directional || right.type == BakeLightType::Directional) {
+        return true;
+    }
+
+    // 막 닿은 두 구의 답이 원점에 따라 남은 반올림으로 갈리지 않게 한다(cm).
+    constexpr double TouchSlack = 1.0e-4;
+    const Vec3d offset = (Vec3d(right.position) - Vec3d(left.position)) +
+                         (Vec3d(right.positionRemainder) - Vec3d(left.positionRemainder));
+    const Vec3d origin;
+    return DoesReachSphere(left, origin, SphereAt(right, offset), TouchSlack) &&
+           DoesReachSphere(right, offset, SphereAt(left, origin), TouchSlack);
 }
 
 bool DoesBakeLightReachBox(const BakeLight& light, const BakeBox& box) noexcept {
@@ -121,7 +139,7 @@ bool DoesBakeLightReachBox(const BakeLight& light, const BakeBox& box) noexcept 
 
     const Vec3d half = (box.high - box.low) * 0.5;
     const BakeSphere around{box.low + half, half.Length()};
-    return light.type != BakeLightType::Spot || DoesConeReach(light, around);
+    return light.type != BakeLightType::Spot || DoesConeReach(light, position, around);
 }
 
 } // namespace rocks::ignis

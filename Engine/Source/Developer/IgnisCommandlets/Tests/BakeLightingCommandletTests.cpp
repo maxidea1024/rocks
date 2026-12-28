@@ -10,6 +10,8 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/NumberText.h>
 #include <Core/Text/StringBuilder.h>
+#include <EnginePlume/EffectComponent.generated.h>
+#include <EnginePlume/EffectComponent.h>
 #include <IgnisCommandlets/BakeLightingCommandlet.h>
 #include <LevelAssetsEditor/LevelStreamingOwners.h>
 #include <Platform/File.h>
@@ -24,6 +26,8 @@
 #include <StaticLighting/LevelLightingData.h>
 #include <TestSupport/Environment.h>
 #include <TestSupport/Test.h>
+#include <WorldStreaming/StreamingSourceComponent.generated.h>
+#include <WorldStreaming/StreamingSourceComponent.h>
 #include <stdio.h>
 
 namespace rocks::bake_lighting_commandlet_tests_file {
@@ -256,6 +260,50 @@ Result<void> PlaceBlockPrefab(BakeScene& scene, EditSession& session) noexcept {
     return saved ? Result<void>::Success() : Result<void>::Failure(saved.Error());
 }
 
+// 시작 지점의 Actor다. 조명과 상관없는 컴포넌트를 여기에 둔다.
+ObjectHandle StartActor(World& world) noexcept {
+    return world.FindActorByEntityId(
+        ignis_test::detail::CornellEntity(CornellStartRole, CornellContentSeed));
+}
+
+// 조명과 상관없는 컴포넌트 둘을 시작 지점에 더하고 저장한다. 두 타입의 모듈은 에셋 타입 모듈이
+// 직접 부르지 않는다.
+Result<void> AddUnrelatedComponents(BakeScene& scene, EditSession& session) noexcept {
+    CommandletOutput output = scene.captured.Output();
+    auto failure = Result<int32>::Success(1);
+    if (!StartLevelTypeModules(output, scene.allocator, "cornell-box", session, "Ignis", failure)) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    EditorLevelWorld world(scene.allocator);
+    if (!OpenSessionWorld(session, world)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    AssetDiagnostic diagnostic;
+    auto level = world.OpenLevel(CornellLevelId, true, &diagnostic);
+    if (!level) {
+        return Result<void>::Failure(level.Error());
+    }
+
+    const ObjectHandle start = StartActor(world.Get());
+    if (auto effect = world.Get().AddComponent<EffectComponent>(start); !effect) {
+        return Result<void>::Failure(effect.Error());
+    }
+
+    if (auto source = world.Get().AddComponent<StreamingSourceComponent>(start); !source) {
+        return Result<void>::Failure(source.Error());
+    }
+
+    if (auto settled = world.Get().Settle(); !settled) {
+        return settled;
+    }
+
+    auto saved = SaveLevel(scene.allocator, session.service->Packages(), session.lock, world.Get(),
+                           level.Value().level, CornellLevelId, &diagnostic);
+    return saved ? Result<void>::Success() : Result<void>::Failure(saved.Error());
+}
+
 // 저장된 레벨을 쿠킹하면 나올 셀을 본다(Docs/Design/Ignis 14.17.9절의 표). 셀 번호는 셀 표의
 // 순서(단계, x, y)라, 번호가 모두 맞으면 셀의 자리도 맞다.
 void CheckStreamingCells(BakeScene& scene, World& world, ObjectHandle level, EditSession& session,
@@ -315,10 +363,14 @@ TEST(BakeLightingCommand_BakesAndSkips) {
     CHECK(IsSame(level, scene.Read(LevelFile)));
     const Array<uint8> table = scene.Read("Out/lightmaps.json");
     REQUIRE(!table.IsEmpty());
+    CHECK(TextOf(table).Contains("volume.rigv"));
+    CHECK(scene.project.Exists("Out/volume.rigv"));
 
     CHECK(scene.Run({LevelArgument, "--no-progress"}) == 0);
     scene.PrintProblems();
     CHECK(scene.captured.out.View().Contains("/Game/Maps/CornellBox: 7 objects, 1 atlases"));
+    CHECK(scene.captured.out.View().Contains(" volume lightmap bricks ("));
+    CHECK(scene.captured.out.View().Contains("volume lightmap: "));
     CHECK(scene.captured.out.View().Contains("bake-lighting: succeeded in"));
     REQUIRE(scene.project.Exists(LightingFile));
     CHECK(!IsSame(level, scene.Read(LevelFile)));
@@ -383,8 +435,31 @@ TEST(BakeLightingCommand_BakesPlacedPrefabs) {
     CHECK(scene.captured.out.View().Contains("/Game/Maps/CornellBox: 8 objects"));
 }
 
-// 스트리밍 레벨은 쿠킹할 셀대로 atlas를 나눈다. 명령의 World는 메시 bounds를 모르므로 저장된 행을
-// 써야 맞는다.
+// 이펙트와 스트리밍 소스가 있는 레벨도 굽고, 연결을 저장해도 그 컴포넌트가 남는다.
+TEST(BakeLightingCommand_KeepsUnrelatedComponents) {
+    BakeScene scene("BakeLightingComponents");
+    REQUIRE((scene.ready && scene.SaveContent(scene.project.root.Root(), QuickContent)));
+    {
+        EditSession session(scene.assets);
+        REQUIRE(scene.OpenForWrite(scene.project.root.Root(), session));
+        REQUIRE(AddUnrelatedComponents(scene, session));
+    }
+
+    CHECK(scene.Run({LevelArgument, "--no-progress"}) == 0);
+    scene.PrintProblems();
+    bool isKept = false;
+    CHECK(WithSavedLevel(scene, scene.project.root.Root(), CornellLevelId,
+                         [&](World& world, const LevelOpenResult&, EditSession&) noexcept {
+                             const ObjectHandle start = StartActor(world);
+                             isKept =
+                                 !world.FindComponent<EffectComponent>(start).IsNull() &&
+                                 !world.FindComponent<StreamingSourceComponent>(start).IsNull();
+                         }));
+    CHECK(isKept);
+}
+
+// 스트리밍 레벨은 쿠킹할 셀대로 atlas를 나눈다. 명령은 저장된 행을 쓰고, 그 행의 bounds는 레벨을
+// 저장할 때 메시 에셋에서 읽은 것이다.
 TEST(BakeLightingCommand_GroupsAtlasesByCookedCells) {
     BakeScene scene("BakeLightingCells");
     REQUIRE((scene.ready && scene.SaveContent(scene.project.root.Root(), QuickContent)));

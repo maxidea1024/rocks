@@ -6,7 +6,7 @@
 #include <Core/Text/StringView.h>
 #include <SparksTools/LanguageServer.h>
 
-// 언어 서버의 Content-Length 틀이다(Docs/Design/SparksTools.ko.md 10.2절).
+// 언어 서버의 Content-Length 틀이다(Docs/Design/SparksTools/06-LanguageServer.ko.md 10.2절).
 namespace rocks::sparks::tools::detail {
 
 // 본문 상한(64 MiB), 머리 줄 하나의 상한, 머리 전체의 상한, 한 번에 읽는 byte 수다.

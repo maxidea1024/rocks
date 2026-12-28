@@ -28,7 +28,37 @@ bool PlayerController::StreamingSourceViewPoint(Vec3d& location,
         }
     }
 
-    return ActorEyesViewPoint(location, rotation);
+    if (ActorEyesViewPoint(location, rotation)) {
+        return true;
+    }
+
+    location = streamingOrigin_;
+    rotation = {};
+    return hasStreamingOrigin_;
+}
+
+Result<void> PlayerController::SetStreamingOrigin(const Vec3d& location) noexcept {
+    if (!GetWorld().HasAuthority() || !math::IsFinite(location.x) || !math::IsFinite(location.y) ||
+        !math::IsFinite(location.z)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    hasStreamingOrigin_ = true;
+    ROCKS_NET_DIRTY(hasStreamingOrigin_);
+    streamingOrigin_ = location;
+    ROCKS_NET_DIRTY(streamingOrigin_);
+    return Result<void>::Success();
+}
+
+void PlayerController::NoteStreamingOrigin(ObjectHandle actor) noexcept {
+    auto location = GetWorld().With<Actor>(actor, [](Actor& value) noexcept {
+        return value.RootComponent().IsNull() ? Result<Vec3d>::Failure(ErrorCode::NotFound)
+                                              : Result<Vec3d>::Success(value.ActorLocation());
+    });
+    if (location) {
+        // 권한이 없으면 서버의 값이 온다.
+        (void)SetStreamingOrigin(location.Value());
+    }
 }
 
 bool PlayerController::PlayerViewPoint(Vec3d& location, Rotator<double>& rotation) const noexcept {

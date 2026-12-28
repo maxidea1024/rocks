@@ -4,11 +4,14 @@
 #include "../Private/Shell/ShellSaveContent.h"
 
 #include <Base/Compiler.h>
+#include <Core/Text/StringBuilder.h>
 #include <EditorBackend/AssetEditing/AssetOperationReport.h>
 #include <EditorBackend/AssetEditing/AssetPreSaveHooks.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <LevelAssets/LevelAssetsModule.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
+#include <Localization/Text.h>
+#include <Localization/TextContext.h>
 #include <World/World.h>
 #include <TestSupport/Test.h>
 #include <UiFramework/Text/TextShaper.h>
@@ -105,6 +108,25 @@ TEST(ShellSaveContent_CollectsAndSavesSelected) {
     auto saved = content.SaveSelected(both, &failure);
     CHECK(!saved && failure.id == FixedId(SecondSaveContentId) && failure.error == saved.Error());
     CHECK(!set.Find(FixedId(FirstSaveContentId))->dirty);
+}
+
+// 저장하지 못한 까닭의 글은 먼저 저장할 에셋이 있을 때와 없을 때가 다르다.
+TEST(ShellSaveContent_FailureText) {
+    const SaveContentFailure failure{
+        .id = FixedId(FirstSaveContentId), .error = ErrorCode::NotFound, .diagnostic = {}};
+    SystemAllocator allocator;
+    const auto shows = [&](StringView first, StringView start) noexcept {
+        StringBuilder<> expected(allocator);
+        CHECK(expected.TryAppendFormat("{} ({}, {}).", start, ErrorCodeName(failure.error),
+                                       AssetDiagnosticName(failure.diagnostic.code)));
+        SourceTextContextProvider source;
+        const auto shown =
+            ResolveText(SaveContentFailureText("/Game/A", first, failure), source.Acquire());
+        return shown && shown.Value().value.View() == expected.View();
+    };
+    CHECK(shows("", "/Game/A could not be saved"));
+    CHECK(shows("/Game/B", "/Game/A could not be saved. /Game/B must be saved first, but it could "
+                           "not be saved"));
 }
 
 // Save Content 저장도 저장 전 hook 표를 거친다(MaterialEditor 5.4절 — 셸 저장 경로): 대표 객체

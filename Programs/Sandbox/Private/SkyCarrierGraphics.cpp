@@ -84,7 +84,7 @@ enum DebugKind : uint32 {
     ViewPostProcess
 };
 // 옵션 표에 적힌 수다.
-static_assert(ViewPolyte == 6);
+static_assert(ViewPolyte == 9);
 constexpr float PostStart[] = {0.0f, 1.0f, 0.7f, 0.675f, 0.0f, 0.0f, 0.4f};
 static_assert(sizeof(PostNames) / sizeof(PostNames[0]) == PostCount &&
               sizeof(PostStart) / sizeof(PostStart[0]) == PostCount);

@@ -129,6 +129,10 @@ Result<void> TransactionHistory::CaptureObject(ObjectHandle object,
         return entered;
     }
 
+    return CaptureInto(object, capture);
+}
+
+Result<void> TransactionHistory::CaptureInto(ObjectHandle object, ObjectCapture& capture) noexcept {
     auto made = UniquePtr<TransactionTarget>::TryMake(allocator_, allocator_);
     if (!made) {
         return Result<void>::Failure(made.Error());
@@ -151,6 +155,7 @@ Result<void> TransactionHistory::CaptureObject(ObjectHandle object,
     capture.target_ = Move(made.Value());
     capture.package_ = package;
     capture.hasPackage_ = known;
+    capture.readOnly_ = known && state.readOnly;
     return Result<void>::Success();
 }
 

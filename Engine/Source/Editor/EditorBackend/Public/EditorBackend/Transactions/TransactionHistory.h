@@ -165,6 +165,7 @@ public:
     // 이미 취소된 id는 아무것도 하지 않는다. 오류: 적용 중·StepRecorded 통지 중·닫기 직전 통지 안
     // (같은 Transaction 깊이 1)·Spawn 준비 구간 안 Busy, 열린 적 없는 id InvalidArgument. 통지가 연
     // 중첩 Transaction·Interactive 편집·준비 구간·배타 상호작용을 닫지 않고 돌아오면 Fatal이다.
+    // 붙잡힌 Transaction(HoldOpen)을 끝내는 것(깊이 1)은 Busy다.
     Result<void> End(uint64 id) noexcept;
 
     // id의 바깥 Transaction 전체를 취소하고 확정된 기록을 되돌린다(15.3절 3 — UE와 달리 되쓴다).
@@ -175,7 +176,8 @@ public:
     // 대상별·단계별 실패는 결과로 알린다. 구조 단계가 실패하면 Transaction을 버리지 않고 닫힌
     // Transaction으로 남긴다
     // ("없음" 쪽 hold를 잃어 삭제가 영구가 되지 않게 — 17.11절, Finalized). 그 id는 취소된 id로
-    // 기억되어 같은 id의 End·Cancel은 아무것도 하지 않는 성공이다.
+    // 기억되어 같은 id의 End·Cancel은 아무것도 하지 않는 성공이다. 붙잡힌 Transaction(HoldOpen)은
+    // 깊이와 상관없이 Busy다.
     Result<TransactionOutcome> Cancel(uint64 id) noexcept;
 
     // 여러 프레임에 걸친 작업(drag)의 Transaction을 연다(15.3절 5). 오류는 Begin과 같다.
@@ -508,6 +510,74 @@ public:
     // 사용 예: ObjectCapture 참고.
     Result<TransactionOutcome> RestoreObject(ObjectCapture& capture, StringView title) noexcept;
 
+    // 바꿀 객체를 미리 알 수 없는 함수(에디터 버튼)가 도는 동안, 곧 바뀔지 모르는 object를 뜬다
+    // (Docs/Design/ScriptRuntime/55-EI13.ko.md b2b-D4). 뜨는 것은 CaptureObject와 같다. 다른 점은
+    // 둘이다: 열린 편집·적용·추적기 콜백 안에서도 뜨고, 저장하지 않는 객체(추적기가 있는데
+    // 패키지가 없음)면 capture를 비우고 성공한다. 부르는 쪽은 객체가 처음 바뀌기 전에 부른다.
+    //
+    // 오류: 죽은 객체 StaleHandle, 기록할 수 없는 필드의 오류(필드 이름을 Error 로그에 남긴다),
+    // 할당 실패. 실패하면 capture는 그대로다.
+    Result<void> CaptureForRecord(ObjectHandle object, ObjectCapture& capture) noexcept;
+
+    // 뜬 값들을 열린 Transaction id의 앞 값으로 기록한다(b2b-D2). captures의 객체들을 값 단계
+    // 하나로 묶어 맨 앞에 넣는다: 뜬 뒤 그 Transaction에 기록된 편집보다 앞선 값이기 때문이다. 빈
+    // capture는 건너뛴다. 객체의 패키지를 뜬 때의 저장 상태로 적고(이미 적혀 있으면 앞선 기록을
+    // 둔다) dirty로 둔다. 관찰자는 부르지 않는다. 성공하면 captures는 모두 빈다.
+    //
+    // 오류: CheckStructuralEntry의 오류(열린 Transaction 없음 NotFound, 적용 중·열린 편집 Busy),
+    // 다른 Transaction이 열려 있음 InvalidArgument, 확보한 구조 단계 자리가 남음 Busy, 할당 실패.
+    // 실패하면 기록부와 captures의 값은 그대로다.
+    //
+    // 사용 예(누르기 명령):
+    //   ... 함수가 도는 동안 CaptureForRecord로 뜬다 → 안 바뀐 필드는 DropField ...
+    //   if (auto recorded = history.RecordCaptured(id, captures); !recorded) { ... 되돌린다 ... }
+    Result<void> RecordCaptured(uint64 id, Span<ObjectCapture> captures) noexcept;
+
+    // 뜬 값들을 기록 없이 객체에 되쓴다(b2b-D8 — 실패한 누르기의 되돌리기). 관찰자는 실행 취소처럼
+    // OnUndoApplied(origin Undo)로 받고, 패키지는 뜬 때의 dirty로 돌아간다(그 뒤 저장했으면 dirty).
+    // othersChanged면 뜨지 못한 변경이 남아 있다는 뜻이라 패키지를 모두 dirty로 둔다. title은
+    // 로그에 쓴다. 성공하면 captures는 비고, 대상별 실패는 결과로 알린다.
+    //
+    // 오류: 적용·통지 중, 열린 편집, 교체·준비 구간 Busy, 할당 실패, 첫 객체를 쓰기 전의 적용
+    // 오류. 실패하면 객체와 captures는 그대로다.
+    Result<TransactionOutcome> RevertCaptured(Span<ObjectCapture> captures, StringView title,
+                                              bool othersChanged = false) noexcept;
+
+    // 같은 패키지의 captures가 모두 그 패키지의 맨 앞 상태(그때 dirty였는지·저장 수)를 갖게 한다.
+    // 열린 Transaction이 적은 패키지면 그 기록이고, 아니면 맨 앞 것의 상태다. 여러 객체를 차례로
+    // 뜨는 동안 앞선 변경이 패키지를 dirty로 만들었을 수 있어, 그 Transaction을 닫거나 취소하기
+    // 전, DropField로 앞 것이 비기 전에 부른다. captures는 뜬 순서다. 오류: 할당 실패(그때 일부만
+    // 맞췄다).
+    Result<void> ShareFirstPackages(Span<ObjectCapture> captures) const noexcept;
+
+    // 열린 Transaction의 확정된 값 기록이 담은 (객체, 필드)를 out에 더한다(같은 것이 여러 단계에
+    // 있으면 여러 번). 열린 Transaction이 없으면 더하지 않는다. 오류: 할당 실패.
+    Result<void> CollectOpenFields(Array<RecordedFieldId>& out) const noexcept;
+
+    // 열린 Transaction id를 붙잡는다. 놓을 때까지 그것을 끝내는 End(깊이 1)와 Cancel이 Busy다.
+    // 겹쳐 연 범위의 End는 된다. 남의 코드(버튼 함수)를 Transaction 안에서 부르는 명령이, 그
+    // 코드가 Transaction을 끝내 앞뒤 기록이 갈라지지 않게 쓴다. 겹쳐 붙잡지 않는다.
+    //
+    // 오류: 열린 Transaction이 id가 아니거나 깊이가 1이 아니면 InvalidArgument, 이미 붙잡혔으면
+    // Busy.
+    //
+    // 사용 예:
+    //   if (auto held = history.HoldOpen(id); !held) { ... }
+    //   CallUserCode();
+    //   const bool intact = !history.HoldRefused();   // 끝내거나 취소하려 하지 않았다
+    //   history.ReleaseHold();
+    Result<void> HoldOpen(uint64 id) noexcept;
+
+    // 붙잡은 것을 놓는다(붙잡지 않았으면 아무것도 하지 않는다).
+    void ReleaseHold() noexcept {
+        held_ = false;
+    }
+
+    // 마지막 HoldOpen 뒤에 End나 Cancel을 거절한 적이 있는지다.
+    bool HoldRefused() const noexcept {
+        return holdRefused_;
+    }
+
     // receipt의 끊기를 되돌린다: 끊기 전 기록으로 되쓰고(ApplyUndo — 관찰자는 origin Undo로 받는다)
     // 그 끊기가 새로 넣은 기록을 Transaction에서 뺀다. 되돌리지 못한 owner는 Error 로그와 함께
     // 기록으로 남는다(Transaction의 undo·Cancel이 되돌린다). 끝나면 영수증은 빈다. 끊긴 대상이
@@ -677,6 +747,12 @@ private:
     // dirty·저장 수), dirty를 켠다. 추적기가 없거나 추적하지 않는 객체면 아무것도 하지 않는다. 기록
     // 할당 실패는 Warning이고 dirty는 켠다(적용 뒤 처리가 그 패키지를 dirty로 둔다).
     void NotePackage(Transaction* transaction, ObjectHandle object) noexcept;
+    // object의 저장되는 필드와 패키지 상태를 capture에 뜬다(CaptureObject·CaptureForRecord의 몸통 —
+    // 진입 검사는 부르는 쪽이 한다).
+    Result<void> CaptureInto(ObjectHandle object, ObjectCapture& capture) noexcept;
+    // 기록하지 않은 변경이 package를 바꿨다. 이미 있는 기록이 그 패키지를 깨끗하다고 되돌리지
+    // 못하게 한다(되돌린 상태에도 그 변경이 없는 디스크와 다르다 — 19.3절).
+    void MarkRecordsDirty(AssetId package) noexcept;
     // transaction에 package의 기록이 있는지다.
     static bool HasPackage(const Transaction& transaction, AssetId package) noexcept;
     // 적용 전 fence 규칙이다: 기록마다 새 dirty를 두고 지금 값을 기록에 넣는다. previous에 바꾸기
@@ -754,6 +830,9 @@ private:
     // 있었는지다(닫을 때 Busy).
     bool preparing_ = false;
     bool prepareViolated_ = false;
+    // 열린 Transaction이 붙잡혔는지(HoldOpen)와 그동안 End·Cancel을 거절했는지다.
+    bool held_ = false;
+    bool holdRefused_ = false;
     // 마지막 적용이 문서 내용을 바꿨는지다(값 객체를 썼거나 내용 구조 단계가 바꿈 — 18.7절).
     bool contentApplied_ = false;
     // ReserveStructural이 만들어 둔 단계 칸이다(RecordStructural이 뒤에서부터 쓴다).

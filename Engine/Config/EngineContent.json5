@@ -11,6 +11,11 @@
       "type": "Texture2D"
     },
     {
+      "path": "/Engine/Materials/M_VertexColor",
+      "id": "b9546239-0602-4339-843c-30b748eb1464",
+      "type": "Material"
+    },
+    {
       "path": "/Engine/BasicShapes/Cube",
       "id": "c195dd6c-2e09-400c-83b1-218178b627d1",
       "type": "StaticMesh"

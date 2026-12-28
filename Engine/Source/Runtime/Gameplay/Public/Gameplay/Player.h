@@ -7,6 +7,10 @@
 
 namespace rocks {
 
+namespace detail {
+struct ReceivedPlayTestAccess;
+} // namespace detail
+
 // 게임에 들어온 사람의 접속 값이다(Docs/Design/EngineRuntime 44.5절). 로컬 플레이어는 비어 있다.
 struct PlayerJoinInfo {
     // 확인된 계정이다. 확인하지 않는 접속이면 비어 있다.
@@ -54,13 +58,18 @@ public:
     // 접속 값이다. 글은 이 객체가 가진 복사본이고 다음 SetJoinInfo까지 유효하다.
     PlayerJoinInfo JoinInfo() const noexcept;
 
-    // 접속 값을 복사해 둔다. Login 전에 부른다. 오류: 할당 실패(값은 그대로).
+    // 접속 값을 복사해 둔다. Login 전에 부른다. 오류: 이름이나 계정 ID가 PlayerState의 상한보다
+    // 길면 InvalidArgument, 할당 실패(값은 그대로).
     Result<void> SetJoinInfo(const PlayerJoinInfo& info) noexcept;
 
 private:
     friend class GameInstance;
+    // 시험이 이은 PlayerState를 본다(Private/ReceivedPlayTestAccess.h — Tests/ 전용).
+    friend struct detail::ReceivedPlayTestAccess;
 
     ROCKS_NATIVE() ObjectHandle playerController_;
+    // 지금까지 이은 PlayerController의 수다(PlayerController의 playerSerial).
+    ROCKS_NATIVE() uint32 controllerSerial_ = 0;
     // 그 PlayerController의 PlayerState다. PlayerController가 재생성되면 새것이 잇는다.
     ROCKS_NATIVE() ObjectHandle playerState_;
     ROCKS_NATIVE() String accountId_;

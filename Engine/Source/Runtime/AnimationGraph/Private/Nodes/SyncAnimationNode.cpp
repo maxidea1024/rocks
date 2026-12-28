@@ -1,5 +1,3 @@
-#include "AnimationPoseNodeTable.h"
-#include "AnimationPropertyFields.h"
 #include "AnimationSyncFields.h"
 #include "BuiltInAnimationNodes.h"
 
@@ -7,6 +5,8 @@
 #include <AnimationGraph/AnimationNodeKeys.h>
 #include <AnimationGraph/AnimationPoseSync.h>
 #include <AnimationGraph/AnimationUpdateContext.h>
+#include <AnimationGraph/Nodes/AnimationPoseNodeTable.h>
+#include <AnimationGraph/Nodes/AnimationPropertyFields.h>
 #include <AnimationGraph/Nodes/AnimationSyncNodeProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationSyncNodeProperties.h>
 #include <Meta/GeneratedType.h>

@@ -12,6 +12,7 @@
 #include <Renderer/PolyteMaterialClusterGpu.h>
 #include <Renderer/PolyteRasterArgsGpu.h>
 #include <Renderer/PolyteSettings.h>
+#include <Renderer/PolyteTessellateGpu.h>
 
 namespace rocks::render {
 
@@ -19,9 +20,10 @@ namespace rocks::render {
 struct PolyteListInputs {
     // null이면 그릴 수 없다(InvalidArgument).
     const PolyteBinding* meshes = nullptr;
-    // GPU Scene 항목, 인스턴스 묶음의 값, InstanceCustomData(모두 RGBA32Float), 섹션 상태
-    // 표(R32Uint)다.
+    // GPU Scene 항목, skin 자료(PolyteCullInputs::skin), 인스턴스 묶음의 값,
+    // InstanceCustomData(모두 RGBA32Float), 섹션 상태 표(R32Uint)다.
     GraphBufferView scene;
+    GraphBufferView skin;
     GraphBufferView instanceGroups;
     GraphBufferView instanceCustomData;
     GraphBufferView sections;
@@ -33,6 +35,11 @@ struct PolyteListInputs {
     uint32 columns = 1;
     // 색을 쓰는 pass다. 깊이를 정하지 않는 섹션도 자기 bin의 칸에 넣는다(5.8.4절).
     bool everyBin = false;
+    // 변위 머티리얼의 칸들이다. 그 칸은 cluster 목록 대신 나눈 작은 삼각형으로 그린다(9.4절).
+    // everyBin이면 밀지 않으므로 비워 둔다.
+    Span<const PolyteDisplacedColumn> displaced;
+    // 그림자 깊이다. 약해지는 변위가 가장 안쪽으로 간다.
+    bool isShadow = false;
     // 결과를 여러 프레임 쓴다. 넘침을 놓치지 않게 이 호출의 카운터를 읽는다(프레임마다 처음 하나).
     bool mustCount = false;
 };
@@ -88,8 +95,8 @@ public:
     Result<PolyteListOutput> AddLists(const SceneGpuFrame& frame, const PolyteSettings& settings,
                                       const PolyteListInputs& inputs) noexcept;
 
-    // 같은 입력의 결과가 달라질 수 있을 때마다 커진다: 목록의 용량이 늘었거나 허용 오차가 바뀌었다.
-    // 결과를 여러 프레임 쓰는 쪽(그림자 캐시)이 저장하고 비교한다.
+    // 같은 입력의 결과가 달라질 수 있을 때마다 커진다: 목록의 용량이 늘었거나 허용 오차, 변위
+    // 설정이 바뀌었다. 결과를 여러 프레임 쓰는 쪽(그림자 캐시)이 저장하고 비교한다.
     uint64 Revision() const noexcept {
         return revision_;
     }
@@ -104,10 +111,13 @@ private:
     PolyteCullGpu culling_;
     PolyteRasterArgsGpu arguments_;
     PolyteMaterialClusterGpu clusters_;
+    PolyteTessellateGpu tessellation_;
     Allocator* allocator_;
     uint64 frame_ = NumericLimits<uint64>::Max();
     uint64 revision_ = 1;
     float pixelsPerEdge_ = 0.0f;
+    float dicingRate_ = 0.0f;
+    bool tessellates_ = false;
     // 이 프레임의 AddLists 수와, 그 가운데 카운터를 읽는 순번이다.
     uint32 calls_ = 0;
     uint32 countedCall_ = 0;

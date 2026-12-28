@@ -9,6 +9,8 @@
 #include <RenderData/RenderCustomDepth.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/RenderLightDesc.h>
+#include <RenderData/RenderLightmapTexelMarks.h>
+#include <RenderData/RenderOverlapLight.h>
 #include <RenderData/RenderMaterialDesc.h>
 #include <RenderData/RenderMeshDesc.h>
 #include <RenderData/RenderDecalDesc.h>
@@ -25,6 +27,7 @@
 #include <RenderData/RenderSpecularProfileDesc.h>
 #include <RenderData/RenderToonProfileDesc.h>
 #include <RenderData/RenderTerrainDesc.h>
+#include <RenderData/RenderVolumeLightmapDesc.h>
 #include <RenderData/TerrainEditorDisplay.h>
 
 // 장면 변경 목록이다(Docs/Design/Renderer 22.2·22.3절, 23.4절, 4.2절). 게임 lane이 프레임마다
@@ -125,7 +128,18 @@ enum RenderInstanceFlagBits : uint32 {
     // 편집 picking이 고르지 않는다(UE bSelectable 거짓 — Renderer 49.5절). hit proxy에서만 빠지고
     // 다른 pass와 선택 외곽선은 그대로다. 비트 21–25는 선택 외곽선 묶음
     // 번호(RenderInstanceEditorOutlineMask)다.
-    RenderInstanceEditorUnpickable = 1u << 26
+    RenderInstanceEditorUnpickable = 1u << 26,
+    // 정적 조명을 쓰고 정적 그림자를 드리운다(UE HasStaticLighting ∧ CastsStaticShadow — 움직이지
+    // 않는 정적 메시의 castShadow ∧ castStaticShadow, Renderer 30.6.6절 RS7e2c). 굽지 않은 그림자의
+    // 미리 보기를 끈 게임이 본다.
+    RenderInstanceCastsStaticShadow = 1u << 28,
+    // 그림자가 구운 결과에 있다(RenderInstanceCastsStaticShadow이고, 쓰는 구운 결과에 유효한 항목이
+    // 있다). Stationary 광원이 정적 caster로 본다.
+    RenderInstanceBakedOccluder = 1u << 29,
+    // 볼륨 라이트맵으로 그릴 때 채널 0인 directional 광원의 정적 그림자를 볼륨에서 한 점으로 읽는다
+    // (UE bSingleSampleShadowFromStationaryLights — Renderer 30.6.10절 RS7e4c). 켜진 볼륨이 없거나
+    // 라이트맵이 있으면 뜻이 없다.
+    RenderInstanceSingleSampleStationaryShadow = 1u << 30
 };
 
 // 선택 외곽선 묶음 번호(Renderer 45.2.13절 TNR1e — UE GetStencilValue의 고유 id)가 플래그에서
@@ -195,6 +209,10 @@ struct RenderInstanceDesc {
     // 켜진 WPO가 있으면 서 있어도 velocity를 쓰는가다(UE bWorldPositionOffsetWritesVelocity).
     // 거짓이면 물체가 움직인 프레임에만 쓴다.
     bool worldPositionOffsetWritesVelocity = true;
+    // 모든 section의 뒷면도 그린다(UE FMeshBatch::bDisableBackfaceCulling — Renderer 53.3절). 양면
+    // 머티리얼과 달리 뒷면의 법선을 뒤집지 않는다. 입자에는 뜻이 없다. 바꾸려면 인스턴스를 다시
+    // 추가한다.
+    bool drawBackFaces = false;
     // 편집 보기 모드 Wireframe 색(sRGB 8bit — Renderer 42.5c절 RN6c, UE 프록시 WireframeColor)이다.
     // 기본은 흰색(UE 프록시 기본)이고 호스트가 UE 규칙(mobility·재정의)으로 채운다. 바꾸려면
     // 인스턴스를 다시 추가한다(UE 프록시 재생성과 같다).
@@ -207,6 +225,9 @@ struct RenderInstanceDesc {
     // 구운 정적 조명(Renderer 30.6.3절 RS7e1)이다. CanHaveLightmap이 참인 종류만 가질 수 있다.
     // 바꾸려면 인스턴스를 다시 추가한다.
     RenderStaticLightingDesc staticLighting;
+    // 굽지 않은 물체의 라이트맵 해상도(Ignis 14.19.3절 — 밀도 보기)다. staticLighting에 atlas가
+    // 있으면 읽지 않는다. 바꾸려면 인스턴스를 다시 추가한다.
+    RenderUnbuiltLightmapDesc unbuiltLightmap;
     // section 순 머티리얼이다(UE GetMaterial(sectionIndex) — 메시 section은 slot 번호를 갖지
     // 않는다). 수가 메시 section 수와 같아야 한다(다르면 계약 위반 — 그 추가를 거부). null은
     // 머티리얼 없음이다. 장면이 복사한다(packet arena 수명). Particles는 비운다.
@@ -247,8 +268,9 @@ struct RenderInstanceTransform {
     bool teleport = false;
 };
 
-// Particles 행의 local bounds 갱신이다(53.13절 — 효과 bounds는 프레임마다 바뀐다). 메시 행은 메시
-// bounds를 쓰므로 거부한다.
+// local bounds 갱신이다. Particles 행(Renderer 53.13절 — 효과 bounds는 프레임마다 바뀐다)과 정점이
+// 바뀌는 메시(RenderMeshDesc::hasDynamicVertices)의 행만 받는다. 메시 행은 정점이 바뀌었다는 뜻이라
+// bounds가 같아도 그림자 캐시를 다시 그린다.
 struct RenderInstanceBoundsUpdate {
     RenderInstanceId id;
     RenderLocalBounds localBounds;
@@ -295,6 +317,12 @@ struct SceneChangeList {
     // 인스턴스는 그대로고, 품질은 바꿀 수 없다. 추가 다음에 적용한다.
     Span<const RenderLightmapAtlasAdd> lightmapAtlasReplaces;
     Span<const RenderMeshAdd> meshAdds;
+    // 장면의 볼륨 라이트맵(Docs/Design/Renderer 30.6.10절 RS7e4)이다. 인스턴스 변경 앞에서 조각
+    // 제거 → 바탕 제거 → 바탕 추가 → 조각 추가 → 켜기 순으로 적용한다. 그래서 한 packet에서
+    // 바탕을 바꿀 수 있다.
+    Span<const RenderVolumeLightmapId> volumeLightmapRemoves;
+    Span<const RenderVolumeLightmapAdd> volumeLightmapAdds;
+    Span<const RenderVolumeLightmapUse> volumeLightmapUses;
     Span<const RenderInstanceId> removes;
     Span<const RenderInstanceAdd> adds;
     Span<const RenderInstanceTransform> transforms;
@@ -379,6 +407,15 @@ struct SceneChangeList {
     // 참이면 volumetricCloud로 장면 볼륨 구름 값을 바꾼다(present 거짓이면 없앰 — 44.5a절 VC1).
     bool volumetricCloudChanged = false;
     RenderVolumetricCloudDesc volumetricCloud;
+    // 참이면 보기 모드 Stationary Light Overlap이 세는 광원 목록을 통째로 바꾼다(Docs/Design/Ignis
+    // 14.19.4절). hasStationaryLightOverlap이 거짓이면 목록이 "없음"이 된다(광원 0개와 다르다).
+    bool stationaryLightOverlapChanged = false;
+    bool hasStationaryLightOverlap = false;
+    Span<const RenderOverlapLight> stationaryLightOverlap;
+    // 참이면 보기 모드 LightmapTexels가 보이는 texel 상태를 통째로 바꾼다(Docs/Design/Ignis
+    // 14.19.6절). 목록에 없는 atlas는 "모름"이다.
+    bool lightmapTexelMarksChanged = false;
+    Span<const RenderLightmapTexelMarks> lightmapTexelMarks;
     // 게임 lane이 아직 보내지 않은 적재 중 항목 수다 — 메시·머티리얼 에셋을 기다리는 인스턴스와
     // 텍스처를 기다리는 지정 cube(sky light·반사 capture)다(Renderer 30.3절 RS7b4·RS7b5a — 0보다
     // 크면 장면이 적재 중이라 렌더러가 반사 capture를 미룬다). packet마다 지금 값을 보낸다.
@@ -433,9 +470,12 @@ inline bool HasSceneChanges(const SceneChangeList& changes) noexcept {
         !changes.terrainEditorFlagUpdates.IsEmpty() || !changes.terrainPolyteUpdates.IsEmpty() ||
         !changes.terrainEditorDisplayUpdates.IsEmpty() || !changes.lightmapAtlasAdds.IsEmpty() ||
         !changes.lightmapAtlasReplaces.IsEmpty() || !changes.lightmapAtlasRemoves.IsEmpty() ||
-        !changes.sparseVolumeTextureAdds.IsEmpty() || !changes.sparseVolumeTextureRemoves.IsEmpty();
+        !changes.volumeLightmapAdds.IsEmpty() || !changes.volumeLightmapUses.IsEmpty() ||
+        !changes.volumeLightmapRemoves.IsEmpty() || !changes.sparseVolumeTextureAdds.IsEmpty() ||
+        !changes.sparseVolumeTextureRemoves.IsEmpty();
     return lists || changes.skyLightChanged || changes.fogChanged || changes.skyAtmosphereChanged ||
-           changes.volumetricCloudChanged || !changes.engineDefaultMaterial.IsNull() ||
+           changes.volumetricCloudChanged || changes.stationaryLightOverlapChanged ||
+           changes.lightmapTexelMarksChanged || !changes.engineDefaultMaterial.IsNull() ||
            changes.releaseEngineDefaultMaterial;
 }
 

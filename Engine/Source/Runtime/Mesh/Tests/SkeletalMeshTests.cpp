@@ -36,6 +36,8 @@ TEST(SkeletalMesh_DefaultsMatchUe) {
           lod.lodHysteresis == 0.0f && lod.lodMaterialMap.IsEmpty() &&
           lod.bonesToRemove.IsEmpty() && lod.bonesToPrioritize.IsEmpty() &&
           lod.weightOfPrioritization == 1.0f);
+    CHECK(lod.sectionsToPrioritize.IsEmpty() && lod.bakePose.IsNull() &&
+          lod.bakePoseOverride.IsNull());
     CHECK(!lod.build.useHighPrecisionSkinWeights && lod.build.boneInfluenceLimit == 0);
     // UE FSkeletalMeshOptimizationSettings 생성자(SkeletalMeshReductionSettings.h:179).
     const SkeletalMeshReductionSettings& reduction = lod.reduction;
@@ -186,6 +188,9 @@ TEST(SkeletalMesh_PackageRoundTripResaveIdentical) {
         REQUIRE(lod.bonesToRemove.TryPushBack(name("spine")));
         REQUIRE(lod.bonesToPrioritize.TryPushBack(name("root")));
         REQUIRE(lod.lodMaterialMap.TryPushBack(SkeletalMeshNoMaterialRemap));
+        REQUIRE(lod.sectionsToPrioritize.TryPushBack(3) &&
+                lod.bakePose.TryAssign(asset_test::FixedId(0xb001), "") &&
+                lod.bakePoseOverride.TryAssign(asset_test::FixedId(0xb002), "Pose"));
         REQUIRE(lod.screenSize.perPlatform.Insert(name("Android"), 0.5f));
         REQUIRE(mesh->sourceLods.TryPushBack(Move(lod)));
         BoneSocket socket;
@@ -300,6 +305,10 @@ TEST(SkeletalMesh_PackageRoundTripResaveIdentical) {
             CHECK(read.reduction.percentTriangles == 0.25f && read.weightOfPrioritization == 2.0f &&
                   read.bonesToRemove.Size() == 1 && read.bonesToRemove[0] == name("spine") &&
                   read.bonesToPrioritize.Size() == 1 && !loaded->sectionInfo[0].info.castShadow);
+            CHECK(read.sectionsToPrioritize.Size() == 1 && read.sectionsToPrioritize[0] == 3 &&
+                  read.bakePose.asset == asset_test::FixedId(0xb001) &&
+                  read.bakePoseOverride.asset == asset_test::FixedId(0xb002) &&
+                  read.bakePoseOverride.objectPath.View() == "Pose");
             MeshSource readMesh(env.allocator);
             REQUIRE(readMesh.Load(read.source, *loadedPackage, env.names));
             CHECK(mesh_source_test::SameMesh(quad, readMesh));

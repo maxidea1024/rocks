@@ -4,6 +4,7 @@
 #include "Engine/TextureDefines.h"
 
 class FRocksBundleWriter;
+class FRocksJsonWriter;
 class UTexture;
 struct FRocksAssetBody;
 
@@ -24,6 +25,11 @@ public:
 
 	// 본문을 만든다. blob 쓰기 실패(디스크·크기 불일치)만 false와 OutError다. 에셋 수준 문제는 진단으로 남긴다.
 	static bool Extract(UTexture& Texture, FRocksBundleWriter& Bundle, FRocksAssetBody& OutBody, FString& OutError);
+
+	// 원본 하나를 JSON 값 하나로 쓴다(data.source의 값 — 4.5절 1번). 부르는 쪽이 키를 쓴 자리다. 원본이 없거나 읽을 수
+	// 없으면 null과 진단이다. 텍스처를 에셋으로 내보내지 않고 원본만 싣는 추출기(물리 재질 마스크 — 19.4절)도 쓴다.
+	// blob 쓰기 실패만 false와 OutError다.
+	static bool WriteSourceValue(UTexture& Texture, FRocksBundleWriter& Bundle, FRocksJsonWriter& Writer, FRocksAssetBody& OutBody, FString& OutError);
 
 	// 원본 형식의 교환 이름(TSF_ 접두를 뗀 것)과 blob 배치(3.3절)다. 교환에서 받지 않는 값이면 false다.
 	static bool DescribeSourceFormat(ETextureSourceFormat Format, FString& OutName, FString& OutLayout, uint32& OutComponents);

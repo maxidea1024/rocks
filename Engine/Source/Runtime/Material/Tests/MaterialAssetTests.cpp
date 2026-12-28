@@ -13,6 +13,7 @@
 #include <Material/MaterialAggregateAttribute.generated.h>
 #include <Material/MaterialAssetHooks.h>
 #include <Material/MaterialBase.generated.h>
+#include <Material/MaterialDisplacementResolution.h>
 #include <Material/MaterialFunction.generated.h>
 #include <Material/MaterialFunction.h>
 #include <Material/MaterialFunctionBase.generated.h>
@@ -24,6 +25,7 @@
 #include <Material/MaterialInstance.h>
 #include <Material/MaterialLightBakeResolve.h>
 #include <Material/MaterialModule.h>
+#include <Material/MaterialPhysicalMask.h>
 #include <Material/MaterialPhysicalMaterial.h>
 #include <Material/MaterialPostProcessResolution.h>
 #include <Material/MaterialWorldOffsetResolution.h>
@@ -68,6 +70,8 @@
 #include <ObjectSerialization/StructRecord.h>
 #include <PhysicsAssets/PhysicalMaterial.generated.h>
 #include <PhysicsAssets/PhysicalMaterial.h>
+#include <PhysicsAssets/PhysicalMaterialMask.generated.h>
+#include <PhysicsAssets/PhysicalMaterialMask.h>
 #include <TestSupport/Test.h>
 #include <Texture/SparseVolumeTexture.generated.h>
 #include <Texture/SparseVolumeTexture.h>
@@ -423,7 +427,6 @@ TEST(Material_FieldsRoundTrip) {
         material.traits.twoSided = true;
         material.traits.translucency.pass = material::TranslucencyPass::AfterMotionBlur;
         material.traits.postProcess.priority = 7;
-        material.physicalMaterialMap[3].assetId = asset_test::FixedId(0x803);
         if (!material::AddVertexInput(material.usage, staticMesh)) {
             return false;
         }
@@ -463,8 +466,6 @@ TEST(Material_FieldsRoundTrip) {
     CHECK(copy->traits.twoSided);
     CHECK(copy->traits.translucency.pass == material::TranslucencyPass::AfterMotionBlur);
     CHECK(copy->traits.postProcess.priority == 7);
-    CHECK(copy->physicalMaterialMap[3].assetId == asset_test::FixedId(0x803));
-    CHECK(copy->physicalMaterialMap[2].IsNull());
     REQUIRE(copy->usage.vertexInputs.Size() == 1);
     CHECK(copy->usage.vertexInputs[0] == env.target->Names()->TryIntern("StaticMesh").Value());
 #if ROCKS_WITH_EDITOR_DATA
@@ -576,7 +577,7 @@ TEST(Material_InstanceOverridesRoundTrip) {
           copy->lightBakeOverrides.diffuseBoost.Value() == 2.0f);
     CHECK(!copy->lightBakeOverrides.emissiveBoost.HasValue());
     CHECK(copy->overridePhysicalMaterial && copy->physicalMaterial.Handle().IsNull());
-    CHECK(copy->physicalMaterialMask.IsNull());
+    CHECK(copy->physicalMaterialMask.Handle().IsNull());
 #if ROCKS_WITH_EDITOR_DATA
     CHECK(copy->overridesLayerStack);
     REQUIRE(copy->layers.Size() == 1);
@@ -1654,18 +1655,12 @@ TEST(Material_CollectsUsedPrerequisitesPerField) {
     };
 
     const MaterialCase materialCases[] = {
-        {[](Material& m) noexcept { m.traits.displacement.enableFade = true; },
-         MaterialPrerequisite::VirtualizedGeometry, "traits.displacement"},
         {[](Material& m) noexcept { m.traits.relaxVirtualTextureRestrictions = true; },
          MaterialPrerequisite::VirtualTexture, "traits.relaxVirtualTextureRestrictions"},
-        {[](Material& m) noexcept { m.physicalMaterialMask.assetId = asset_test::FixedId(1); },
-         MaterialPrerequisite::PhysicalMaterial, "physicalMaterialMask"},
         {[](Material& m) noexcept {
              (void)m.renderTracePhysicalMaterials.TryPushBack(material::MaterialAssetReference{});
          },
          MaterialPrerequisite::PhysicalMaterial, "renderTracePhysicalMaterials"},
-        {[](Material& m) noexcept { m.physicalMaterialMap[7].assetId = asset_test::FixedId(1); },
-         MaterialPrerequisite::PhysicalMaterial, "physicalMaterialMap"},
         {[](Material& m) noexcept {
              m.virtualizedGeometryOverride.assetId = asset_test::FixedId(1);
          },
@@ -1709,21 +1704,9 @@ TEST(Material_CollectsUsedPrerequisitesPerField) {
          },
          MaterialPrerequisite::Font, "fontOverrides"},
         {[](MaterialInstance& i, Allocator&) noexcept {
-             i.physicalMaterialMask.assetId = asset_test::FixedId(1);
-         },
-         MaterialPrerequisite::PhysicalMaterial, "physicalMaterialMask"},
-        {[](MaterialInstance& i, Allocator&) noexcept {
-             i.physicalMaterialMap[0].assetId = asset_test::FixedId(1);
-         },
-         MaterialPrerequisite::PhysicalMaterial, "physicalMaterialMap"},
-        {[](MaterialInstance& i, Allocator&) noexcept {
              i.virtualizedGeometryOverride = material::MaterialAssetReference{};
          },
          MaterialPrerequisite::VirtualizedGeometry, "virtualizedGeometryOverride"},
-        {[](MaterialInstance& i, Allocator&) noexcept {
-             i.traitOverrides.displacementCenter = 0.1f;
-         },
-         MaterialPrerequisite::VirtualizedGeometry, "traitOverrides.displacement"},
     };
 
     for (const InstanceCase& testCase : instanceCases) {
@@ -1810,16 +1793,6 @@ TEST(Material_CollectsUsedPrerequisitesPerField) {
         CHECK(uses.IsEmpty());
     }
 #endif
-
-    // 물리 재질 테이블은 마지막 칸 하나만 채워도 잡힌다(인스턴스).
-    {
-        MaterialInstance instance(allocator);
-        instance.physicalMaterialMap[MaterialPhysicalMaterialMapSize - 1].assetId =
-            asset_test::FixedId(1);
-        Array<MaterialPrerequisiteUse> uses(allocator);
-        REQUIRE(CollectUsedPrerequisites(instance, uses));
-        CHECK(ExactlyOne(uses, MaterialPrerequisite::PhysicalMaterial, "physicalMaterialMap"));
-    }
 }
 
 // 물리 재질 사슬(PhysicsModule 7.1.32절 PH7b1a, UE GetPhysicalMaterial): 머티리얼은 자기 값(없으면
@@ -1898,6 +1871,104 @@ TEST(Material_PhysicalMaterialChain) {
     CHECK(ResaveSame(env, files[1], loaded.packages[1]));
 }
 
+// 물리 재질 마스크(PhysicsModule 14.7절): 색마다의 재질과 마스크를 받은 머티리얼 하나에서 읽는다.
+// 인스턴스는 부모의 값을 쓰지 않는다. 마스크나 재질 한쪽만 있으면 마스크가 없는 것과 같다. 참조는
+// Hard 의존이고 저장·로드 왕복이 이어지며 선행 진단이 없다.
+TEST(Material_PhysicalMask) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterMaterialTypes(env.modules));
+    ObjectRegistry& source = *env.source;
+    const ObjectAccessContext access = source.OwnerAccess();
+    RootRef<Package> packages[7];
+    const ObjectHandle ice = MakeAsset<PhysicalMaterial>(env, 0x6b0, packages[0]);
+    const ObjectHandle mask = MakeAsset<PhysicalMaterialMask>(env, 0x6b1, packages[1]);
+    const ObjectHandle root = MakeAsset<Material>(env, 0x6b2, packages[2]);
+    const ObjectHandle empty = MakeAsset<MaterialInstance>(env, 0x6b3, packages[3]);
+    const ObjectHandle own = MakeAsset<MaterialInstance>(env, 0x6b4, packages[4]);
+    const ObjectHandle maskOnly = MakeAsset<Material>(env, 0x6b5, packages[5]);
+    const ObjectHandle mapOnly = MakeAsset<Material>(env, 0x6b6, packages[6]);
+    REQUIRE(!ice.IsNull() && !mask.IsNull() && !root.IsNull() && !empty.IsNull() && !own.IsNull() &&
+            !maskOnly.IsNull() && !mapOnly.IsNull());
+    REQUIRE(asset_test::WithBorrow<Material>(source, root, [&](Material& value) noexcept {
+        return source.SetReference(access, root, value.physicalMaterialMask, mask).IsOk() &&
+               source.SetReference(access, root, value.physicalMaterialMap.green, ice).IsOk() &&
+               source.SetReference(access, root, value.physicalMaterialMap.black, ice).IsOk();
+    }));
+    REQUIRE(asset_test::WithBorrow<MaterialInstance>(
+        source, empty, [&](MaterialInstance& value) noexcept {
+            return source.SetReference(access, empty, value.parent, root).IsOk();
+        }));
+    REQUIRE(asset_test::WithBorrow<MaterialInstance>(
+        source, own, [&](MaterialInstance& value) noexcept {
+            return source.SetReference(access, own, value.parent, root).IsOk() &&
+                   source.SetReference(access, own, value.physicalMaterialMask, mask).IsOk() &&
+                   source.SetReference(access, own, value.physicalMaterialMap.red, ice).IsOk();
+        }));
+    REQUIRE(asset_test::WithBorrow<Material>(source, maskOnly, [&](Material& value) noexcept {
+        return source.SetReference(access, maskOnly, value.physicalMaterialMask, mask).IsOk();
+    }));
+    REQUIRE(asset_test::WithBorrow<Material>(source, mapOnly, [&](Material& value) noexcept {
+        return source.SetReference(access, mapOnly, value.physicalMaterialMap.red, ice).IsOk();
+    }));
+
+    // present의 bit마다 그 색의 칸만 ice다. 0이면 마스크도 없다.
+    const auto matches = [&](ObjectHandle material, uint32 present) noexcept {
+        auto resolved = ResolveMaterialPhysicalMask(source, access, material);
+        if (!resolved || resolved.Value().mask != (present != 0 ? mask : ObjectHandle{})) {
+            return false;
+        }
+
+        for (usize color = 0; color < MaterialMaskColorCount; ++color) {
+            const bool filled = (present & (1u << color)) != 0;
+            if (resolved.Value().materials[color] != (filled ? ice : ObjectHandle{})) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+    const auto bit = [](MaterialMaskColor color) noexcept {
+        return 1u << static_cast<uint32>(color);
+    };
+    CHECK(matches(root, bit(MaterialMaskColor::Green) | bit(MaterialMaskColor::Black)));
+    CHECK(matches(own, bit(MaterialMaskColor::Red)));
+    CHECK(matches(empty, 0));
+    CHECK(matches(maskOnly, 0));
+    CHECK(matches(mapOnly, 0));
+    CHECK(ResolveMaterialPhysicalMask(source, access, ice).Error() == ErrorCode::TypeMismatch);
+    CHECK(ResolveMaterialPhysicalMask(source, access, ObjectHandle{}).Error() ==
+          ErrorCode::InvalidArgument);
+
+    REQUIRE(asset_test::WithBorrow<Material>(source, root, [&](Material& value) noexcept {
+        Array<MaterialPrerequisiteUse> uses(env.allocator);
+        return CollectUsedPrerequisites(value, uses).IsOk() && uses.IsEmpty();
+    }));
+    REQUIRE(asset_test::WithBorrow<MaterialInstance>(
+        source, own, [&](MaterialInstance& value) noexcept {
+            Array<MaterialPrerequisiteUse> uses(env.allocator);
+            return CollectUsedPrerequisites(value, uses).IsOk() && uses.IsEmpty();
+        }));
+
+    const Array<uint8> files[3] = {
+        asset_test::Write(env.allocator, source, packages[0].Handle(), asset_test::EditorOptions()),
+        asset_test::Write(env.allocator, source, packages[1].Handle(), asset_test::EditorOptions()),
+        asset_test::Write(env.allocator, source, packages[2].Handle(),
+                          asset_test::EditorOptions())};
+    REQUIRE(!files[0].IsEmpty() && !files[1].IsEmpty() && !files[2].IsEmpty());
+    CHECK(HasDependency(env, files[2], asset_test::FixedId(0x6b0), PackageDependencyKind::Hard));
+    CHECK(HasDependency(env, files[2], asset_test::FixedId(0x6b1), PackageDependencyKind::Hard));
+    Loaded loaded;
+    REQUIRE(LoadFiles(env, files, loaded));
+    const Material* copy = asset_test::Pointer<Material>(*env.target, loaded.assets[2]);
+    REQUIRE(copy != nullptr);
+    CHECK(copy->physicalMaterialMask.Handle() == loaded.assets[1]);
+    CHECK(copy->physicalMaterialMap.green.Handle() == loaded.assets[0]);
+    CHECK(copy->physicalMaterialMap.black.Handle() == loaded.assets[0]);
+    CHECK(copy->physicalMaterialMap.red.Handle().IsNull());
+    CHECK(ResaveSame(env, files[2], loaded.packages[2]));
+}
+
 // 후처리 속성 사슬(Renderer 51.9.7절 PP6d, UE GetBlendableLocation·GetBlendablePriority·
 // GetUserSceneTextureOverride): 가장 가까운 인스턴스의 값이 이긴다. ReplacingTonemapper로는 바꿀
 // 수도, 거기서 벗어날 수도 없다. PostProcess 영역이 아니면 거짓이다.
@@ -1942,6 +2013,9 @@ TEST(Material_PostProcessChain) {
             value.traits.postProcess.outputAlpha = true;
             value.traits.postProcess.userSceneTexture = heat;
             value.traits.maxWorldPositionOffset = 60.0f;
+            value.traits.displacement.enableTessellation = true;
+            value.traits.displacement.magnitude = 12.0f;
+            value.traits.displacement.center = 0.25f;
             return true;
         });
     };
@@ -1952,6 +2026,9 @@ TEST(Material_PostProcessChain) {
             value.traitOverrides.blendableLocation = BlendableLocation::SceneColorAfterDepthOfField;
             value.traitOverrides.blendablePriority = -3;
             value.traitOverrides.maxWorldPositionOffset = 25.0f;
+            value.traitOverrides.displacementMagnitude = 8.0f;
+            value.traitOverrides.enableDisplacementFade = true;
+            value.traitOverrides.displacementFadeStartSizePixels = 6.0f;
             return value.userSceneTextureOverrides.TryPushBack({heat, cold}).IsOk() &&
                    value.userSceneTextureOverrides.TryPushBack({mask, heat}).IsOk() &&
                    value.userSceneTextureOverrides.TryPushBack({Name{}, bloom}).IsOk() &&
@@ -1961,6 +2038,7 @@ TEST(Material_PostProcessChain) {
     REQUIRE(asset_test::WithBorrow<MaterialInstance>(
         source, leaf, [&](MaterialInstance& value) noexcept {
             value.traitOverrides.blendableLocation = BlendableLocation::ReplacingTonemapper;
+            value.traitOverrides.displacementMagnitude = 3.0f;
             return value.userSceneTextureOverrides.TryPushBack({heat, warm}).IsOk() &&
                    value.userSceneTextureOverrides.TryPushBack({mask, Name{}}).IsOk() &&
                    source.SetReference(access, leaf, value.parent, parent).IsOk();
@@ -1969,6 +2047,7 @@ TEST(Material_PostProcessChain) {
         source, locked, [&](MaterialInstance& value) noexcept {
             value.traitOverrides.blendableLocation = BlendableLocation::SceneColorBeforeBloom;
             value.traitOverrides.maxWorldPositionOffset = -5.0f;
+            value.traitOverrides.displacementFadeEndSizePixels = -1.0f;
             return source.SetReference(access, locked, value.parent, replacing).IsOk();
         }));
 
@@ -2009,6 +2088,23 @@ TEST(Material_PostProcessChain) {
     CHECK(limit(locked) == 0.0f);
     CHECK(ResolveMaterialMaxWorldPositionOffset(source, access, ObjectHandle{}).Error() ==
           ErrorCode::InvalidArgument);
+    // 변위(Polyte 9.2절): 칸마다 잎에 가까운 값이 이기고, 나머지는 물려받는다. 음수 fade는 오류다.
+    const auto displacement = [&](ObjectHandle target) noexcept {
+        auto resolved = ResolveMaterialDisplacement(source, access, target);
+        return resolved ? resolved.Value() : material::MaterialDisplacementTraits{};
+    };
+    const material::MaterialDisplacementTraits own = displacement(root);
+    CHECK(own.enableTessellation && own.magnitude == 12.0f && own.center == 0.25f &&
+          !own.enableFade);
+    const material::MaterialDisplacementTraits middle = displacement(parent);
+    CHECK(middle.enableTessellation && middle.magnitude == 8.0f && middle.center == 0.25f);
+    CHECK(middle.enableFade && middle.fadeStartSizePixels == 6.0f &&
+          middle.fadeEndSizePixels == 1.0f);
+    const material::MaterialDisplacementTraits last = displacement(leaf);
+    CHECK(last.magnitude == 3.0f && last.center == 0.25f && last.fadeStartSizePixels == 6.0f);
+    CHECK(ResolveMaterialDisplacement(source, access, locked).Error() == ErrorCode::CorruptData);
+    CHECK(ResolveMaterialDisplacement(source, access, ObjectHandle{}).Error() ==
+          ErrorCode::InvalidArgument);
     REQUIRE(asset_test::WithBorrow<MaterialInstance>(
         source, parent, [&](MaterialInstance& value) noexcept {
             return source.SetReference(access, parent, value.parent, leaf).IsOk();
@@ -2017,6 +2113,7 @@ TEST(Material_PostProcessChain) {
           ErrorCode::CorruptData);
     CHECK(ResolveMaterialMaxWorldPositionOffset(source, access, leaf).Error() ==
           ErrorCode::CorruptData);
+    CHECK(ResolveMaterialDisplacement(source, access, leaf).Error() == ErrorCode::CorruptData);
 }
 
 // subsurface profile 에셋(Renderer 32.6.5절): settings 왕복, Material::subsurfaceProfiles는 Hard

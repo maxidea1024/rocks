@@ -2,7 +2,8 @@
 #include "CommandInternal.h"
 #include "ToolFiles.h"
 
-// `sparks fmt`다(Docs/Design/SparksTools.ko.md 8.3절): 작업 공간 모듈 원문을 공식 서식으로 바꾼다
+// `sparks fmt`다(Docs/Design/SparksTools/04-Formatter.ko.md 8.3절): 작업 공간 모듈 원문을 공식
+// 서식으로 바꾼다
 // (`--check`는 쓰지 않고 다른 파일을 알린다). 컴파일하지 않는다.
 namespace rocks::sparks::tools::detail {
 

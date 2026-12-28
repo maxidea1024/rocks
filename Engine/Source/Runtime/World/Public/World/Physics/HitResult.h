@@ -5,6 +5,7 @@
 #include <Meta/Annotations.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
+#include <World/Physics/PhysicsBodyHandle.h>
 
 namespace rocks {
 
@@ -35,7 +36,7 @@ struct HitResult {
     // 형상 중심이 닿은 위치다(시작 + time·(끝 − 시작), double 계산). line은 impactPoint와 같은
     // 점이다 (impactPoint는 Jolt float 점이라 반올림만큼 다를 수 있다 — UE도 둘을 따로 계산한다).
     ROCKS_PROPERTY(ScriptReadOnly) Vec3d location;
-    // 실제 접촉점이다. 시작 겹침이면 location이다.
+    // 실제 접촉점이다. 시작 겹침이면 shape trace는 가장 깊이 겹친 접촉점, line은 시작점이다.
     ROCKS_PROPERTY(ScriptReadOnly) Vec3d impactPoint;
     // 쓸고 간 형상 쪽 법선이다(line은 impactNormal과 같다).
     ROCKS_PROPERTY(ScriptReadOnly) Vec3d normal;
@@ -75,6 +76,11 @@ struct HitResult {
     // 맞은 컴포넌트와 그 소유 Actor다.
     ROCKS_NATIVE() ObjectHandle component;
     ROCKS_NATIVE() ObjectHandle actor;
+    // 맞은 body다(UE PhysicsObject — weld한 컴포넌트면 루트의 body). 접촉 hit는 비어 있다.
+    ROCKS_NATIVE() PhysicsBodyHandle body;
+    // 맞은 점의 삼각형 안 자리다(세 모서리의 비율, 합 1). QueryParams::returnFaceIndex이고 맞은
+    // 삼각형 메시가 UV를 가질 때만 채운다. 아니면 0이다. FindCollisionUv가 읽는다.
+    ROCKS_NATIVE() Vec3 triangleWeights = Vec3::Zero();
 
     // 시작 겹침이 아닌 막는 hit인지다(UE IsValidBlockingHit).
     bool IsValidBlockingHit() const noexcept {

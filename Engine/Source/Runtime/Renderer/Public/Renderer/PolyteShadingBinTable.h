@@ -21,6 +21,9 @@ struct PolyteShadingKey {
     // 그리는 머티리얼이다(대체했으면 엔진 기본 머티리얼).
     RenderMaterialId material;
     BasePassDrawState state;
+    // 섹션이 읽는 라이트맵 atlas다. 라이트맵이 없거나 머티리얼이 정적 조명을 받지 않으면 null이다.
+    // 그리기마다 묶는 텍스처라 atlas가 다르면 bin도 다르다(Renderer 30.8.1절).
+    RenderLightmapAtlasId lightmapAtlas;
 
     bool operator==(const PolyteShadingKey&) const noexcept = default;
 };

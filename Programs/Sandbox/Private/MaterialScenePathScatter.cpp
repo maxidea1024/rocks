@@ -24,16 +24,16 @@ constexpr double ScatterThinHalf = 1.0;
 
 PathTranslucencyBox ScatterPlate(double x, double halfHeight,
                                  PathTranslucencyMaterial material) noexcept {
-    return {Vec3d(x, -20.0, -halfHeight), Vec3d(90.0, 190.0, halfHeight), material};
+    return {Vec3d(x, 20.0, -halfHeight), Vec3d(90.0, 190.0, halfHeight), material};
 }
 
 const PathTranslucencyBox ScatterPlates[] = {
-    ScatterPlate(-170.0, ScatterThickHalf, PathTranslucencyMaterial::Subsurface),
-    ScatterPlate(30.0, ScatterThinHalf, PathTranslucencyMaterial::Subsurface),
-    ScatterPlate(230.0, ScatterThickHalf, PathTranslucencyMaterial::ProfileSkinDefault)};
+    ScatterPlate(-230.0, ScatterThickHalf, PathTranslucencyMaterial::Subsurface),
+    ScatterPlate(-30.0, ScatterThinHalf, PathTranslucencyMaterial::Subsurface),
+    ScatterPlate(170.0, ScatterThickHalf, PathTranslucencyMaterial::ProfileSkinDefault)};
 const PathTranslucencyBox LayeredScatterPlates[] = {
-    ScatterPlate(-170.0, ScatterThickHalf, PathTranslucencyMaterial::LayerScatter),
-    ScatterPlate(30.0, ScatterThinHalf, PathTranslucencyMaterial::LayerScatter)};
+    ScatterPlate(-230.0, ScatterThickHalf, PathTranslucencyMaterial::LayerScatter),
+    ScatterPlate(-30.0, ScatterThinHalf, PathTranslucencyMaterial::LayerScatter)};
 
 // 판의 옆면으로 드나드는 빛이 닿지 않는 거리(cm)다.
 constexpr double ScatterEdge = 40.0;

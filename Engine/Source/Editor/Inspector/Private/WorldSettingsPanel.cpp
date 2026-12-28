@@ -49,6 +49,7 @@ Result<void> WorldSettingsPanel::Initialize() noexcept {
                                     .state = &state_,
                                     .layouts = &layouts_,
                                     .preferences = &preferences_,
+                                    .notifications = notifications_,
                                     .valueColumnRatio = WorldSettingsValueColumnRatio});
     view_->SetAssetContext(assets_);
     if (built) {

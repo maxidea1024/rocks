@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
@@ -792,6 +793,7 @@ public:
     void SetEditMode(ScriptEditMode mode) noexcept {
         editMode_ = mode;
         session_.SetClockStopped(EditMode());
+        host_.SetWatchesFieldWrites(EditMode());
     }
 
     // SetEditMode로 정한 값이다.
@@ -927,6 +929,14 @@ private:
     // InvokeOverride의 몸통이다(실패를 세지 않는다).
     ExternalInvokeOutcome RunOverride(detail::ScriptClassRecord& record, ObjectHandle handle,
                                       const Guid& function, void* frame) noexcept;
+#if ROCKS_WITH_EDITOR_DATA
+    // `@editorButton` 함수를 부른다(55장 55.4절 13b-D5 — 등록이 pressButton 칸에 싣는다). record는
+    // handle 실제 클래스의 기록이고 function은 사슬의 어느 클래스가 선언한 FunctionId이거나
+    // 스크립트가 재정의한 엔진 함수의 ID다(C++이 선언한 버튼). 재정의가
+    // 있으면 가장 파생된 것이 돈다. 편집 모드의 판정은 재정의 호출과 같다(13a-D1).
+    EditorButtonOutcome PressEditorButton(detail::ScriptClassRecord& record, ObjectHandle handle,
+                                          const Guid& function) noexcept;
+#endif
     // Start hook을 처음부터 돌리고 Start 상태를 정한다(끝났고 엔진이 보류 중이면 관찰자 대기열).
     Result<void> RunStart(uint64 vm, uint32 instance, InstanceState& state) noexcept;
     // Start 상태를 바꾸고 작업 목록(Wanted·Running만)을 맞춘다.

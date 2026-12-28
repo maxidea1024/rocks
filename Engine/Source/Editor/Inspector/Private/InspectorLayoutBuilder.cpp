@@ -7,6 +7,16 @@ namespace rocks::editor {
 
 namespace {
 
+constexpr StringView LayoutCategorySeparator = "|";
+
+// 빈 조각이 없는 묶음 경로인지다(빈 조각은 범주 Text를 만들지 못해 짓기 전체가 실패한다).
+bool IsGroupPath(StringView path) noexcept {
+    return !path.IsEmpty() &&
+           !path.StartsWith(LayoutCategorySeparator, StringComparison::CaseSensitive) &&
+           !path.EndsWith(LayoutCategorySeparator, StringComparison::CaseSensitive) &&
+           !path.Contains("||", StringComparison::CaseSensitive);
+}
+
 // path가 tools를 점으로 이은 글인지다.
 bool IsPathOf(StringView path, Span<const StringView> tools) noexcept {
     usize at = 0;
@@ -479,6 +489,11 @@ Result<void> InspectorLayoutBuilder::CheckCustomRow(const InspectorCustomRow& ro
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
 
+    if (!row.fieldGroup.IsEmpty() &&
+        (!row.field.IsEmpty() || row.afterFields || !IsGroupPath(row.fieldGroup))) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     // 필드 경로 행은 빈 이름이면 필드 표시 이름이다.
     if (!row.field.IsEmpty()) {
         return CheckFieldRow(row);
@@ -580,11 +595,12 @@ void InspectorLayoutBuilder::MoveRow(InspectorCustomRow&& from, Custom& to) noex
         (void)to.childNames.TryPushBack(Move(name));
     }
 
-    // tag·field는 기록의 String이, 객체와 메뉴 항목은 기록의 배열이 쥔다(호출자 저장소를 가리키지
-    // 않는다).
+    // tag·field·묶음 경로는 기록의 String이, 객체와 메뉴 항목은 기록의 배열이 쥔다(호출자 저장소를
+    // 가리키지 않는다).
     to.row = Move(from);
     to.row.tag = StringView{};
     to.row.field = StringView{};
+    to.row.fieldGroup = StringView{};
     to.row.objects = {};
     to.row.menuItems = {};
     to.row.childNames = {};
@@ -611,6 +627,7 @@ Result<void> InspectorLayoutBuilder::AddCustomRow(StringView category,
     Custom custom{.category = String(allocator_),
                   .tag = String(allocator_),
                   .field = String(allocator_),
+                  .groupPath = String(allocator_),
                   .menuItems = Array<InspectorRowMenuItem>(allocator_),
                   .objects = Array<ObjectHandle>(allocator_),
                   .childNames = Array<Text>(allocator_)};
@@ -624,6 +641,15 @@ Result<void> InspectorLayoutBuilder::AddCustomRow(StringView category,
 
     if (auto kept = custom.field.TryAssign(row.field); !kept) {
         return kept;
+    }
+
+    if (!row.fieldGroup.IsEmpty()) {
+        const StringView parts[] = {category, LayoutCategorySeparator, row.fieldGroup};
+        for (const StringView part : parts) {
+            if (auto kept = custom.groupPath.TryAppend(part); !kept) {
+                return kept;
+            }
+        }
     }
 
     if (auto reserved = custom.menuItems.TryReserve(row.menuItems.Size()); !reserved) {
@@ -675,7 +701,9 @@ Result<void> InspectorLayoutBuilder::AddCustomGroup(StringView category,
             return checked;
         }
 
-        if (group.rows[index].afterFields) {
+        // 자리와 범주는 묶음의 것이다.
+        const InspectorCustomRow& child = group.rows[index];
+        if (child.afterFields || !child.fieldGroup.IsEmpty() || !child.categoryName.IsEmpty()) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
@@ -713,6 +741,7 @@ Result<void> InspectorLayoutBuilder::AddCustomGroup(StringView category,
         Custom custom{.category = String(allocator_),
                       .tag = String(allocator_),
                       .field = String(allocator_),
+                      .groupPath = String(allocator_),
                       .menuItems = Array<InspectorRowMenuItem>(allocator_),
                       .objects = Array<ObjectHandle>(allocator_),
                       .childNames = Array<Text>(allocator_)};

@@ -74,6 +74,9 @@
     "AssetKind.ColorCurveAsset": {
       "source": "Color Curve"
     },
+    "AssetKind.CreateFailed": {
+      "source": "{Name} could not be created"
+    },
     "AssetKind.CurveTableAsset": {
       "source": "Curve Table"
     },
@@ -97,6 +100,9 @@
     },
     "AssetKind.PhysicalMaterial": {
       "source": "Physical Material"
+    },
+    "AssetKind.PhysicalMaterialMask": {
+      "source": "Physical Material Mask"
     },
     "AssetKind.PrefabAsset": {
       "source": "Prefab"

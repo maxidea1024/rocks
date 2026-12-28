@@ -4,8 +4,10 @@
 #include <GraphicsTypes/IndexFormat.h>
 #include <GraphicsTypes/VertexFormat.h>
 #include <Platform/Fatal.h>
+#include <Platform/PlatformMath.h>
 #include <Renderer/MeshDistanceFieldData.h>
 #include <Renderer/RenderMeshPolyteData.h>
+#include <Shared/PolyteVisibilityLayout.h>
 
 namespace rocks::render {
 
@@ -27,6 +29,28 @@ void ClearMeshLists(RenderMesh& mesh) noexcept {
     mesh.clusterGroups.Clear();
     mesh.firstClusterGroups.Clear();
     mesh.clothSections.Clear();
+    mesh.polyteUvDensities.Clear();
+}
+
+// Polyte의 섹션마다의 UV 밀도를 GPU 표의 word로 바꾼다. half에 담지 못하는 큰 값은 가장 큰 half로
+// 자른다.
+Result<void> PackPolyteUvDensities(Span<const float> densities, Array<uint32>& out) noexcept {
+    static_assert(polyte_layout::PolyteSectionDensityChannels == RenderMeshPolyteUvChannels &&
+                  polyte_layout::PolyteSectionDensityWords * 2 == RenderMeshPolyteUvChannels);
+    constexpr float LargestHalf = 65504.0f;
+    if (auto reserved = out.TryReserve(densities.Size() / 2); !reserved) {
+        return reserved;
+    }
+
+    for (usize index = 0; index + 1 < densities.Size(); index += 2) {
+        const auto half = [&](usize at) noexcept {
+            return uint32{
+                platform::PlatformMath::FloatToHalf(math::Min(densities[at], LargestHalf))};
+        };
+        (void)out.TryPushBack(half(index) | half(index + 1) << 16u);
+    }
+
+    return Result<void>::Success();
 }
 
 // desc의 묶음을 복사하고 section 첫 번호와 묶음 무리 상자를 만든다.
@@ -254,13 +278,22 @@ Result<void> ValidateRenderMeshDesc(const RenderMeshDesc& desc) noexcept {
     }
 
     if (desc.polyte != nullptr) {
-        if (desc.boneCount != 0) {
+        // Polyte 정점에는 morph와 천 시뮬레이션이 닿지 않는다(Docs/Design/Polyte 8.1절).
+        if (desc.polyte->counts.bones != desc.boneCount || desc.morphTargetCount != 0 ||
+            !desc.clothSections.IsEmpty()) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
         if (auto valid = ValidateRenderMeshPolyte(*desc.polyte, desc.sections.Size()); !valid) {
             return valid;
         }
+    }
+
+    // 미리 구운 모양은 바뀐 정점과 어긋난다(Docs/Design/DynamicMesh 4.4절).
+    if (desc.hasDynamicVertices &&
+        (desc.boneCount != 0 || !desc.clusters.IsEmpty() || desc.distanceField != nullptr ||
+         desc.cards != nullptr || desc.polyte != nullptr)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     const RenderLocalBounds& bounds = desc.bounds;
@@ -367,6 +400,14 @@ Result<void> RenderMeshTable::Add(RenderMeshId id, const RenderMeshDesc& desc) n
         return copied;
     }
 
+    if (desc.polyte != nullptr) {
+        if (auto packed = PackPolyteUvDensities(desc.polyte->uvDensities, mesh.polyteUvDensities);
+            !packed) {
+            ClearMeshLists(mesh);
+            return packed;
+        }
+    }
+
     mesh.indices = desc.indices;
     mesh.bounds = desc.bounds;
     mesh.texCoordCount = desc.texCoordCount;
@@ -377,6 +418,7 @@ Result<void> RenderMeshTable::Add(RenderMeshId id, const RenderMeshDesc& desc) n
     mesh.morphOffsets = desc.morphOffsets;
     mesh.morphEntries = desc.morphEntries;
     mesh.polyteRow = NoPolyteMesh;
+    mesh.hasDynamicVertices = desc.hasDynamicVertices;
     generations_[index] = id.slot.generation;
     alive_[index] = true;
     users_[index] = 0;

@@ -19,6 +19,8 @@ namespace rocks::render {
 class DistanceFieldGpu;
 class RendererDistanceFields;
 struct DistanceFieldBinding;
+struct ImportedTexture;
+struct TerrainFieldEntry;
 struct SceneGpuFrame;
 struct GlobalDistanceFieldViewState;
 
@@ -33,6 +35,10 @@ struct GlobalDistanceFieldShaders {
     PostShaderPass initialize;
     PostShaderPass composite;
     PostShaderPass pageObjects;
+    // 지형을 합치는 셋이다(37.5s절).
+    PostShaderPass terrainPages;
+    PostShaderPass terrainComposite;
+    PostShaderPass terrainObjects;
     PostShaderPass mip;
     PostShaderPass mipPropagate;
     // 표본 대조(시험·진단)다.
@@ -93,7 +99,7 @@ public:
     void SetShaders(GlobalDistanceFieldShaders&& shaders) noexcept;
 
     // 장면에서 이번에 갱신한 view들의 pass를 넣는다. 더는 쓰지 않는 view의 자원을 놓는다. 장면에
-    // 거리장 객체가 없으면 그 view는 binding이 없고, 생기면 처음부터 만든다. 오류: 할당·장치
+    // 거리장 객체도 지형도 없으면 그 view는 binding이 없고, 생기면 처음부터 만든다. 오류: 할당·장치
     // 자원·pass 만들기 실패(그 view는 binding이 없고, 다음 갱신이 처음부터 다시 만든다).
     Result<void> Prepare(const SceneGpuFrame& frame, RendererDistanceFields& fields,
                          const DistanceFieldGpu& objects, RenderSceneId scene) noexcept;
@@ -138,14 +144,16 @@ private:
         bool prepared = false;
     };
 
+    // 장면이 view마다 똑같이 주는 것이다.
+    struct SceneInputs;
     // clipmap 하나의 층 하나를 만드는 데 쓰는 자원이다.
     struct LayerUpdate;
 
     ViewEntry* FindEntry(RenderSceneId scene, ViewId view) noexcept;
     void ReleaseEntry(ViewEntry& entry, Array<RenderHandle>& retired) noexcept;
     Result<void> PrepareView(const SceneGpuFrame& frame, GlobalDistanceFieldViewState& state,
-                             const GlobalDistanceFieldSettings& settings,
-                             const DistanceFieldBinding& objects, ViewEntry& entry) noexcept;
+                             const GlobalDistanceFieldSettings& settings, const SceneInputs& inputs,
+                             ViewEntry& entry) noexcept;
     // 자원을 이 그래프에 둔다. 만든 것을 잃었으면 거짓이다.
     Result<bool> ImportResources(const SceneGpuFrame& frame, ViewEntry& entry) noexcept;
     Result<void> CreateResources(const SceneGpuFrame& frame,

@@ -60,6 +60,28 @@ inline bool BuildSkinnedQuad(MeshSource& quad) noexcept {
     return mesh_source_test::BuildQuad(quad) && RigidWeights(quad, 1) != MeshNoAttribute;
 }
 
+// 스킨 사각형에 가중치 프로필 Cloth(모든 정점 본 0), 위치 morph Smile(정점 1 z + 5), 법선만 있는
+// morph Blink(코너 2 법선 변화)를 더한다.
+inline bool BuildRiggedQuad(MeshSource& quad) noexcept {
+    if (!BuildSkinnedQuad(quad)) {
+        return false;
+    }
+
+    const uint32 cloth = AddWeights(quad, "SkinWeights-Cloth");
+    for (uint32 vertex = 0; cloth != MeshNoAttribute && vertex < 4; ++vertex) {
+        const BoneInfluence influence{0, BoneWeightTotal};
+        if (!SetWeights(quad, cloth, vertex, Span<const BoneInfluence>(&influence, 1))) {
+            return false;
+        }
+    }
+
+    const uint32 smile = AddSparse(quad, MeshElement::Vertex, "Morph-Smile");
+    const uint32 blink = AddSparse(quad, MeshElement::Corner, "MorphNormal-Blink");
+    return cloth != MeshNoAttribute && smile != MeshNoAttribute && blink != MeshNoAttribute &&
+           quad.SetSparseValue(smile, 1, Vec3(0.0f, 0.0f, 5.0f)).IsOk() &&
+           quad.SetSparseValue(blink, 2, Vec3(0.0f, 0.5f, 0.0f)).IsOk();
+}
+
 // Mesh 타입을 등록한 패키지 정책 Registry 둘(에디터·쿠킹 로드)과 에디터 패키지 하나다.
 struct CookScene {
     explicit CookScene(StringView backend = "D3D12") noexcept
@@ -172,7 +194,7 @@ struct CookScene {
                       NuggetCache* nuggets = nullptr, bool verify = false) noexcept {
         entry.id = asset;
         CookContext context;
-        context.allocator = &allocator;
+        context.allocator = cookAllocator != nullptr ? cookAllocator : &allocator;
         context.registry = editor.Get();
         context.access = EditorAccess();
         context.package = package.Handle();
@@ -185,9 +207,11 @@ struct CookScene {
         context.sink = sinkOverride != nullptr ? sinkOverride : &out.sink;
         context.failure = &out.failure;
         context.warnings = &out.warnings;
+        context.dependencies = dependencies;
         return processor.Cook(context);
     }
 
+    // 쿠킹한 메시를 로드한다. 스켈레톤처럼 이 장면이 로드하지 않는 패키지의 참조는 비운다.
     bool Load(Span<const uint8> bytes, Loaded& out) noexcept {
         Array<uint8> copy(allocator);
         if (!copy.TryAppend(bytes)) {
@@ -211,8 +235,12 @@ struct CookScene {
         PackageLoadState* pointers[1] = {state.Get()};
         ObjectHandle handles[1] = {};
         RootRef<Object> roots[1];
-        if (!InstantiatePackages(transaction, Span<PackageLoadState* const>(pointers, 1), nullptr,
-                                 Span<ObjectHandle>(handles), nullptr) ||
+        Array<PackageUnresolvedImport> unresolved(allocator);
+        PackageInstantiateOptions instantiate;
+        instantiate.imports = PackageImportPolicy::NullMissing;
+        instantiate.unresolved = &unresolved;
+        if (!InstantiatePackages(transaction, Span<PackageLoadState* const>(pointers, 1),
+                                 instantiate, Span<ObjectHandle>(handles), nullptr) ||
             !transaction.Commit(Span<ObjectHandle>(handles), Span<RootRef<Object>>(roots))) {
             return false;
         }
@@ -258,6 +286,10 @@ struct CookScene {
     AssetIndexEntry entry;
     // 있으면 쿠킹 패키지를 이 sink에 쓴다(쓰기 실패 시험).
     PackageSink* sinkOverride = nullptr;
+    // 있으면 처리기가 이것으로 할당한다(할당 실패 시험).
+    Allocator* cookAllocator = nullptr;
+    // 있으면 처리기가 의존 패키지를 이것으로 연다.
+    CookDependencyOpener* dependencies = nullptr;
     bool ready = false;
 };
 

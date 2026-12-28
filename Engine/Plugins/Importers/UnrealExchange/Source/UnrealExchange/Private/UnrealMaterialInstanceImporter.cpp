@@ -20,7 +20,7 @@ namespace unreal_material_instance_import {
 
 // 임포터 id·버전이다(UX4b2 1).
 constexpr Guid ImporterId{0x9d4e2b713c5a4f08ull, 0xb6e127a9c0d58f43ull};
-constexpr uint32 ImporterVersion = 2;
+constexpr uint32 ImporterVersion = 3;
 constexpr StringView AssetRoles[] = {UnrealExchangeAssetRole};
 constexpr StringView BlobRolePrefixes[] = {UnrealExchangeBlobRolePrefix};
 constexpr StringView ParentKey = "Parent";
@@ -87,9 +87,10 @@ constexpr ExchangeSettingRow InstanceRows[] = {
     exchange_detail::Renamed("bOverridePhysMaterial", "overridePhysicalMaterial"),
     ExchangeSettingRow{"PhysMaterial", ExchangeSettingKind::Reference, 0, nullptr, 0, StringView(),
                        "physicalMaterial"},
-    exchange_detail::UnsupportedRow("PhysMaterialMask", "null"),
-    exchange_detail::UnsupportedRow("PhysicalMaterialMap",
-                                    "[null, null, null, null, null, null, null, null]"),
+    ExchangeSettingRow{"PhysMaterialMask", ExchangeSettingKind::Reference, 0, nullptr, 0,
+                       StringView(), "physicalMaterialMask"},
+    // 코드가 옮긴다(19.6절 1번).
+    exchange_detail::Row("PhysicalMaterialMap", ExchangeSettingKind::Ignore),
     exchange_detail::UnsupportedRow(
         "NaniteOverrideMaterial",
         R"({"bEnableOverride": true, "OverrideMaterialEditor": null, "OverrideMaterial": null,)"
@@ -627,6 +628,12 @@ Result<void> UnrealMaterialInstanceImporter::Import(AssetImportContext& context)
             allocator);
         !applied) {
         return applied;
+    }
+
+    if (auto linked = exchange_detail::ImportPhysicalMaterialMap(context, *options, asset.settings,
+                                                                 output.Value(), allocator);
+        !linked) {
+        return linked;
     }
 
     if (auto imported = exchange_detail::ImportExchangeJson(

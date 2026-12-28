@@ -11,9 +11,9 @@
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
-// 공식 formatter 시험이다(Docs/Design/SparksTools.ko.md 8.4절 — LC8c): 규칙별 golden(`Formatting/`
-// 입력 → `.fmt`), conformance corpus 전체의 멱등·token 열 보존·주석 보존, 구문 오류 파일, CRLF·탭,
-// 할당 실패 전수.
+// 공식 formatter 시험이다(Docs/Design/SparksTools/04-Formatter.ko.md 8.4절 — LC8c): 규칙별
+// golden(`Formatting/` 입력 → `.fmt`), conformance corpus 전체의 멱등·token 열 보존·주석 보존, 구문
+// 오류 파일, CRLF·탭, 할당 실패 전수.
 using namespace rocks;
 using namespace rocks::sparks;
 namespace sparks_formatter_tests_file {

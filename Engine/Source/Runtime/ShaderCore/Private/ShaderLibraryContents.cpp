@@ -51,7 +51,7 @@ Result<void> AppendTypeCombinations(const ShaderTypeDesc& type,
             }
 
             // 개발 전용 PS 퍼뮤테이션은 진단 버퍼 기능을 요구한다(16.1절 SSD34).
-            if (development && type.stage == ShaderStagePixel &&
+            if (ShaderUsesDebugBuffer(type, development) &&
                 (facts.features & ShaderFeatureDebugPixelUav) == 0) {
                 continue;
             }

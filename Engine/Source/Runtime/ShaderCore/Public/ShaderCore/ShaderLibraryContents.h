@@ -78,11 +78,17 @@ constexpr bool ShaderTypeAvailableInFormat(const ShaderTypeDesc& type,
            (type.renderPaths == 0 || (type.renderPaths & facts.renderPaths) != 0);
 }
 
+// 개발 전용(developmentOnly) 퍼뮤테이션이 PS 진단 버퍼(ROCKS_DEBUG_BUFFER)를 갖는가다(16.1절
+// SSD34).
+constexpr bool ShaderUsesDebugBuffer(const ShaderTypeDesc& type, bool developmentOnly) noexcept {
+    return developmentOnly && type.stage == ShaderStagePixel &&
+           (type.flags & ShaderTypeWithoutDebugBuffer) == 0;
+}
+
 // 조합의 요구 기능이다(타입 요구 기능 + 개발 전용 PS의 진단 버퍼 — 16.1절 SSD34·SSD35).
 constexpr uint32
 ShaderLibraryCombinationFeatures(const ShaderLibraryCombination& combination) noexcept {
-    const bool debugPixel =
-        combination.developmentOnly && combination.type->stage == ShaderStagePixel;
+    const bool debugPixel = ShaderUsesDebugBuffer(*combination.type, combination.developmentOnly);
     return combination.type->requiredFeatures | (debugPixel ? ShaderFeatureDebugPixelUav : 0u);
 }
 

@@ -21,6 +21,36 @@ void RequestPolytePages(uint range, uint value) {
     }
 }
 
+// 계층 버퍼 처음부터 센 word다. 본 목록은 노드 뒤에 있다(8.3절).
+uint LoadPolyteNodeBone(uint place, uint index) {
+    const uint word = place + index / PolyteBonesPerWord;
+    const uint pair = polyteHierarchy[word / 4u][word % 4u];
+    return (pair >> (index % PolyteBonesPerWord * PolyteBoneListShift)) & PolyteBoneListMask;
+}
+
+// 칸의 상자를 이번 pose로 옮긴다(8.6절). bones는 칸의 본 목록 word다.
+PolyteSkinnedBox PolyteNodeBox(uint row, uint bones, float3 center, float3 extent) {
+    PolyteSkinnedBox box = PolyteRigidBox(center, extent);
+    const uint pose = LoadPolyteRowPose(polyteScene, polyteSkin, row).current;
+    const uint count = bones >> PolyteNodeBoneCountShift;
+    const uint place = bones & PolyteNodeBonePlaceMask;
+    if (pose != 0u && count == 0u) {
+        box = PolyteWholeInstanceBox(row);
+    } else if (pose != 0u) {
+        PolyteSkinnedBoxSum sum =
+            BeginPolyteSkinnedBox(LoadPolyteBone(polyteSkin, pose, LoadPolyteNodeBone(place, 0u)));
+        [loop]
+        for (uint index = 0u; index < count; ++index) {
+            AddPolyteSkinnedBox(sum, LoadPolyteBone(polyteSkin, pose, LoadPolyteNodeBone(place, index)), center,
+                                extent);
+        }
+
+        box = EndPolyteSkinnedBox(sum);
+    }
+
+    return box;
+}
+
 [numthreads(64, 1, 1)]
 void PolyteNodeCullCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
     const uint thread = UnwrapDispatchThreadId(groupId, groupIndex, PolyteCullGroupSize);
@@ -33,8 +63,8 @@ void PolyteNodeCullCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_Grou
         const uint node = item.target & PolyteItemNodeMask;
         const uint childBits = item.target >> PolyteItemChildShift;
         const uint base = node * PolyteNodeUint4Count;
-        const uint4 infos = polyteHierarchy[base + PolyteNodeChildInfo / 4u + child / 2u];
-        const uint info = (child & 1u) != 0u ? infos.w : infos.y;
+        const uint4 infos = polyteHierarchy[base + PolyteNodeChildInfo / 4u + child];
+        const uint info = infos.y;
         const uint4 extent = polyteHierarchy[base + PolyteNodeBoxExtent / 4u + child];
         const bool interior = (info & PolyteNodeInterior) != 0u;
         // 0은 빈 칸이다.
@@ -56,14 +86,16 @@ void PolyteNodeCullCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_Grou
             precise const float threshold = view.lodScale * smallestAxis * f16tof32(center.w >> 16u);
             const bool detailed = (interior ? projected * PolyteInteriorScale : projected) <= threshold;
             if (detailed) {
+                const PolyteSkinnedBox posed =
+                    PolyteNodeBox(row, infos.z, asfloat(center.xyz), asfloat(extent.xyz));
                 const PolyteBoxTest box =
-                    TestPolyteBox(item, view, object, camera, bend, asfloat(center.xyz), asfloat(extent.xyz));
+                    TestPolyteBox(item, view, object, camera, bend, posed.center, posed.extent);
                 if (box.visible && !box.occluded) {
                     if (interior) {
                         item.target = extent.w | (PolyteItemAllChildren << PolyteItemChildShift);
                         PushPolyteNode(item, post);
                     } else {
-                        RequestPolytePages((child & 1u) != 0u ? infos.z : infos.x,
+                        RequestPolytePages(infos.x,
                                            EncodePolytePageRequest(threshold / max(projected, 1.0e-20),
                                                                    (view.flags & PolyteViewPrimary) != 0u));
                         // 묶음의 page가 모두 올라오기 전에는 거친 단계가 그려진다.

@@ -215,7 +215,7 @@ TEST(ScriptDebugObjects_ShowsNonAsciiBagNames) {
     CHECK(fixture.Is("Value", "PropertyBag", "PropertyBag {\uCCB4\uB825: 3}", true));
     REQUIRE(fixture.Read(object, "Value"));
     CHECK(fixture.fields.Size() == 1);
-    CHECK(fixture.Is("\uCCB4\uB825", "int64", "3"));
+    CHECK(fixture.Is("\uCCB4\uB825", "int", "3"));
 }
 
 TEST(ScriptDebugObjects_ReadsOnlyTheAskedRange) {

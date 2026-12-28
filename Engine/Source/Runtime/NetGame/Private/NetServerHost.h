@@ -1,5 +1,7 @@
 #pragma once
 
+#include "NetSchemaDigest.h"
+#include "NetServerStart.h"
 #include "NetWorldReplication.h"
 
 #include <Core/Containers/Array.h>
@@ -31,9 +33,9 @@ public:
     NetServerHost& operator=(const NetServerHost&) = delete;
 
     // 첫 World면 듣기 시작하고, 다음부터는 접속자에게 알릴 월드를 바꾼다. World의 복제를 연다.
-    // 오류: NetSessionServer::TryInitialize·TrySetWorld와 NetWorldReplication::TryOpen의 것, 고정
-    // 스텝이 tick rate로 맞지 않으면 InvalidArgument, 확인하지 않는 서버가 금지됐으면
-    // PermissionDenied.
+    // 오류: NetSessionServer::TryInitialize·TrySetWorld와 NetWorldReplication::TryOpen,
+    // NetSchemaDigest::TryBuild의 것, 고정 스텝이 tick rate로 맞지 않으면 InvalidArgument, 확인하지
+    // 않는 서버가 금지됐으면 PermissionDenied.
     Result<void> TryOpenWorld(World& world, const MapDesc& map) noexcept;
 
     // World가 끝나기 시작한다. 복제를 없앤다. 부르지 않으면 CloseWorld가 한다.
@@ -67,11 +69,15 @@ public:
         return replication_.Get();
     }
 
+    // 이 접속자의 PlayerController다. 아직 없으면 null이다.
+    ObjectHandle ControllerOf(uint32 connectionId) const noexcept;
     // 세션 연결의 복제 연결 번호다. 없으면 0이다.
     uint32 ReplicationLinkOf(uint32 connectionId) const noexcept;
     // 복제 연결 번호 - 1의 자리마다 세션 연결의 번호를 채운다. 없는 자리는 0이다. 오류:
     // OutOfMemory.
     Result<void> ListConnectionIds(Array<uint32>& ids) const noexcept;
+    // 이 접속자가 아직 시작하지 않았으면 무엇을 기다리는지 한 줄 쓴다(net.player). 오류: out의 것.
+    Result<void> DescribeStart(uint32 connectionId, StringBuilderBase& out) noexcept;
 
 private:
     struct Entry {
@@ -80,12 +86,15 @@ private:
         uint32 connectionId = 0;
         // 복제의 연결 번호다. 0이면 아직 없다.
         uint32 link = 0;
+        NetServerStart start;
         // 연결이 닫혔다. 로그아웃은 다음에 객체를 파괴할 수 있을 때 한다.
         bool left = false;
     };
 
     Result<void> ApproveJoin(NetSessionPlayer& player, StringBuilderBase& reason) noexcept override;
     void DescribeServer(NetServerStatus& status) noexcept override;
+    Result<void> DescribeSchemaDiff(NetSessionPlayer& player, const NetSchemaList& theirs,
+                                    NetSchemaDiff& diff) noexcept override;
     void OnPlayerReady(NetSessionPlayer& player) noexcept override;
     void OnPlayerLeft(NetSessionPlayer& player) noexcept override;
     bool WriteFrames(NetSessionPlayer& player, NetPacketWriter& packet) noexcept override;
@@ -97,11 +106,17 @@ private:
     Result<void> TryListen(World& world, const MapDesc& map) noexcept;
     Result<void> TryOpenReplication(World& world) noexcept;
     Result<void> LoginPlayer(NetSessionPlayer& player) noexcept;
+    // 처음 상태를 다 받은 접속자를 시작시키고, 시한을 넘겼거나 PlayerController를 잃은 접속자를
+    // 내보낸다(6.68절). 게임 코드가 돈다.
+    void StartPlayers(GameInstance& game) noexcept;
+    // 참이면 이 접속자를 더 볼 것이 없고, entry는 게임 코드가 없앴을 수 있다.
+    bool TryStart(GameInstance& game, Entry& entry, NetSessionPlayer& player) noexcept;
     // World의 바뀐 상태를 읽어 보낼 수 있게 한다.
     void Replicate() noexcept;
     // 상대의 것과 다른 레벨의 명단을 파일로 남긴다(6.57절). 서버가 도는 동안 레벨 하나에 한 번,
     // 모두 MaxWrittenRosters개까지다.
     void WriteRoster(const Guid& key) noexcept;
+    ObjectHandle ControllerOf(const Entry& entry) const noexcept;
     // 복제에 그 사람의 PlayerController와 Pawn을 알린다.
     void SyncPlayer(const Entry& entry) noexcept;
     void RemoveEntry(ObjectHandle player) noexcept;
@@ -117,6 +132,8 @@ private:
     Array<Entry> players_{NetAllocator()};
     // World가 끝나기 시작할 때까지다.
     UniquePtr<NetWorldReplication> replication_;
+    // 마지막으로 연 World가 복제하는 타입이다.
+    NetSchemaDigest schema_;
     World* world_ = nullptr;
     Array<Guid> writtenRosters_{NetAllocator()};
     // 세션이 콜백을 부르는 동안만 있다.
