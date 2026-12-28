@@ -1,6 +1,8 @@
 // 내보내기 전에 남은 병합 끝내기(Docs/Design/Terrain 8.9.8절).
 #include "TerrainMergeFinish.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Tools/TerrainToolTarget.h"

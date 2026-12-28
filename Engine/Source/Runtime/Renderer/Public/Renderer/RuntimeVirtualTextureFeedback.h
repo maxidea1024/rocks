@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/IntVector.h>
@@ -86,7 +87,7 @@ public:
     Result<RuntimeVirtualTextureFeedbackTarget> Current(RenderGraph& graph) noexcept;
 
 private:
-    static constexpr usize NoView = ~usize{0};
+    static constexpr usize NoView = NumericLimits<usize>::Max();
 
     // 적지 않는 것이다. 처음 쓸 때 만든다.
     Result<RuntimeVirtualTextureFeedbackTarget> Empty(RenderGraph& graph) noexcept;

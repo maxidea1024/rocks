@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Containers/SlotArray.h>
 
@@ -13,7 +14,7 @@ inline constexpr uint32 VirtualTextureRequestLevelShift = 24;
 inline constexpr uint32 VirtualTextureRequestLevelMask = 0xFu;
 inline constexpr uint32 VirtualTextureRequestSpaceShift = 28;
 inline constexpr uint32 VirtualTextureRequestLevelBias = 3;
-inline constexpr uint32 VirtualTextureRequestNone = 0xFFFFFFFFu;
+inline constexpr uint32 VirtualTextureRequestNone = NumericLimits<uint32>::Max();
 inline constexpr uint32 VirtualTextureEntryTileBits = 10;
 inline constexpr uint32 VirtualTextureEntryTileMask = 0x3FFu;
 inline constexpr uint32 VirtualTextureEntryLevelShift = 20;

@@ -20,10 +20,6 @@ uint32 RandomBelow(LcgFractionStream& random, uint32 count) noexcept {
                      count - 1);
 }
 
-} // namespace virtual_texture_page_map_tests_file
-
-using namespace virtual_texture_page_map_tests_file;
-
 TEST(VirtualTextureRequestRoundTrips) {
     const uint32 last = VirtualTextureMaxPagesPerAxis - 1;
     const VirtualTextureRequest requests[] = {
@@ -206,3 +202,5 @@ TEST(VirtualTexturePageMapClearForgetsEveryPage) {
     // 같은 페이지를 다시 잇는다.
     CHECK(pages.Map({1, 1, 0}, 3).IsOk());
 }
+
+} // namespace virtual_texture_page_map_tests_file

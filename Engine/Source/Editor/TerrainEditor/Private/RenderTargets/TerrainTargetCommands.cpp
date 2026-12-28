@@ -1,6 +1,8 @@
 // render target 콘솔 명령(Docs/Design/Terrain 17.6절).
 #include "TerrainTargetCommands.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "TerrainTargetArguments.h"

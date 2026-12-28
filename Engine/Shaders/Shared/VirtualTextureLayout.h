@@ -20,7 +20,7 @@ ROCKS_VIRTUAL_TEXTURE_CONSTANT VirtualTextureRequestSpaceShift = 28;
 // level에 더해 적는 값이다. 이보다 작으면 있는 것보다 더 자세한 level을 원한다는 뜻이다.
 ROCKS_VIRTUAL_TEXTURE_CONSTANT VirtualTextureRequestLevelBias = 3;
 // 아무것도 적지 않은 칸이다. 공간 15, level 12, 좌표 4095인 페이지는 없으므로 겹치지 않는다.
-ROCKS_VIRTUAL_TEXTURE_CONSTANT VirtualTextureRequestNone = 0xFFFFFFFFu;
+ROCKS_VIRTUAL_TEXTURE_CONSTANT VirtualTextureRequestNone = ~0u;
 
 // 페이지 테이블 항목: 타일 x | 타일 y << 10 | level << 20이다. 0은 페이지가 없다는 뜻이고, 그래서
 // 풀의 타일 (0, 0)은 쓰지 않는다.

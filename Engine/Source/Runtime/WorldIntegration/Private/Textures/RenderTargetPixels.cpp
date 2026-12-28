@@ -14,7 +14,7 @@ float ReadUnorm8(const uint8* bytes) noexcept {
     return static_cast<float>(*bytes) / UnormScale8;
 }
 
-float ReadHalf(const uint8* bytes) noexcept {
+float ReadHalfChannel(const uint8* bytes) noexcept {
     uint16 bits = 0;
     platform::MemoryCopy(&bits, bytes, sizeof(bits));
     return Float16::FromBits(bits).ToFloat();
@@ -73,11 +73,11 @@ PixelReader PixelReaderOf(graphics::PixelFormat format) noexcept {
     case PixelFormat::RGB10A2Unorm:
         return &ReadRgb10A2;
     case PixelFormat::R16Float:
-        return &ReadChannels<&ReadHalf, HalfBytes, 1>;
+        return &ReadChannels<&ReadHalfChannel, HalfBytes, 1>;
     case PixelFormat::RG16Float:
-        return &ReadChannels<&ReadHalf, HalfBytes, 2>;
+        return &ReadChannels<&ReadHalfChannel, HalfBytes, 2>;
     case PixelFormat::RGBA16Float:
-        return &ReadChannels<&ReadHalf, HalfBytes, 4>;
+        return &ReadChannels<&ReadHalfChannel, HalfBytes, 4>;
     case PixelFormat::R32Float:
         return &ReadChannels<&ReadFloat, FloatBytes, 1>;
     case PixelFormat::RG32Float:

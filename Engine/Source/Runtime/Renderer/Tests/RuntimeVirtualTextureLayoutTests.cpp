@@ -48,10 +48,6 @@ bool HasLayers(const RuntimeVirtualTextureLayout& layout,
            (count < 3 || layout.pool.layers[2] == third);
 }
 
-} // namespace runtime_virtual_texture_layout_tests_file
-
-using namespace runtime_virtual_texture_layout_tests_file;
-
 TEST(RuntimeVirtualTextureLayout_CompressesWithBc) {
     const LayoutBench bench;
     constexpr auto Bc = RuntimeVirtualTextureCompression::Bc;
@@ -158,3 +154,5 @@ TEST(RuntimeVirtualTextureLayout_TakesTheTileShapeAndCountsBytes) {
     CHECK(RuntimeVirtualTextureByteCount(pool, IntVec2(4, 2), 2) == uint64{29400} * 11);
     CHECK(RuntimeVirtualTextureByteCount(pool, IntVec2(4, 2), 0) == uint64{29400} * 8);
 }
+
+} // namespace runtime_virtual_texture_layout_tests_file

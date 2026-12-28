@@ -238,10 +238,6 @@ struct StoreBench {
     bool isReady = false;
 };
 
-} // namespace runtime_virtual_texture_page_gpu_tests_file
-
-using namespace runtime_virtual_texture_page_gpu_tests_file;
-
 TEST(RuntimeVirtualTexturePageGrid_GrowsByPowersOfTwo) {
     graphics::DeviceLimits limits;
     limits.textureSize2D = 16384;
@@ -457,3 +453,5 @@ TEST(RuntimeVirtualTexturePageGpu_RejectsWrongInputs) {
     CHECK(store(bench.store, 2, 1) == ErrorCode::InvalidArgument);
     CHECK(graph.PassCount() == 0);
 }
+
+} // namespace runtime_virtual_texture_page_gpu_tests_file

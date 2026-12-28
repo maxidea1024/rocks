@@ -190,10 +190,6 @@ struct Bench {
     bool isReady = false;
 };
 
-} // namespace runtime_virtual_texture_gpu_tests_file
-
-using namespace runtime_virtual_texture_gpu_tests_file;
-
 TEST(RuntimeVirtualTextureGpu_PaintsTheLockedPageThenShowsIt) {
     Bench bench;
     REQUIRE(bench.isReady && bench.Frame());
@@ -437,3 +433,5 @@ TEST(RuntimeVirtualTextureGpu_ReportsAStreakOfFailuresOnce) {
     fail(other);
     CHECK(captured.CountAll(LogLevel::Error) == 4);
 }
+
+} // namespace runtime_virtual_texture_gpu_tests_file

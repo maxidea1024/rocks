@@ -1,6 +1,8 @@
 // 텍스처 패치가 읽는 render target(Docs/Design/Terrain 17.10절).
 #include "TerrainPatchTargets.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "TerrainTargetStore.h"

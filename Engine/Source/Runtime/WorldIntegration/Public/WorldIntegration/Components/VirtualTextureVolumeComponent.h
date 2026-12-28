@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AssetRuntime/PerPlatformBool.h>
+#include <Base/Compiler.h>
 #include <Base/Types.h>
 #include <Core/Math/Shapes.h>
 #include <Core/Memory/SharedPtr.h>

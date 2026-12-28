@@ -29,10 +29,6 @@ RuntimeVirtualTextureShape ShapeOf(const Quatd& rotation, const Vec3d& scale) no
     return shape;
 }
 
-} // namespace runtime_virtual_texture_page_view_tests_file
-
-using namespace runtime_virtual_texture_page_view_tests_file;
-
 // 오른쪽이 U, 아래가 V이고 테두리의 끝이 화면의 끝이다. 깊이는 위에서 1, 아래에서 0에 가깝고 윗면과
 // 아랫면도 잘리지 않는다. 기울이거나 뒤집은 볼륨, 볼륨 밖까지 나가는 페이지도 같다.
 TEST(RuntimeVirtualTexturePageView_MapsThePageToTheViewport) {
@@ -153,3 +149,5 @@ TEST(RuntimeVirtualTextureSpace_WorldHeight) {
         }
     }
 }
+
+} // namespace runtime_virtual_texture_page_view_tests_file

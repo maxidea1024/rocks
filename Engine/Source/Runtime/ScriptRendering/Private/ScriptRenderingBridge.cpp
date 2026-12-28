@@ -2,6 +2,7 @@
 
 #include <AssetRuntime/AssetManager.h>
 #include <Base/InitializerList.h>
+#include <Base/NumericLimits.h>
 #include <Core/Math/Color.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
@@ -36,7 +37,7 @@ constexpr usize ColorScalars = 4;
 constexpr uint32 HoldSlotBits = 16;
 constexpr uint64 HoldSlotMask = (uint64(1) << HoldSlotBits) - 1;
 static_assert(ScriptRenderingMaxHolds == uint32(1) << HoldSlotBits &&
-                  ((uint64(0xffffffffu) << HoldSlotBits) | HoldSlotMask) ==
+                  ((uint64(NumericLimits<uint32>::Max()) << HoldSlotBits) | HoldSlotMask) ==
                       ScriptHostValueIndexMask,
               "a held slot and its generation must fill the host value index");
 // Warning 원인 문장의 크기다.

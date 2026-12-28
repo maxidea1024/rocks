@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
@@ -45,7 +46,7 @@ struct VirtualTextureLodSource {
 // 스레드: World의 게임 스레드 전용이다. BuildFrame과 Commit 사이에는 Build만 부른다.
 class ROCKS_WORLDINTEGRATION_API VirtualTextureLodLists {
 public:
-    static constexpr uint32 None = ~uint32{0};
+    static constexpr uint32 None = NumericLimits<uint32>::Max();
 
     explicit VirtualTextureLodLists(Allocator& allocator) noexcept;
 

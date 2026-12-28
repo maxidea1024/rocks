@@ -48,10 +48,6 @@ ColorWriteMask MaskOf(RuntimeVirtualTexturePassOutput output, uint32 target,
     return RuntimeVirtualTexturePageBlend(output, target, VirtualTextureOutputBit(value)).writeMask;
 }
 
-} // namespace runtime_virtual_texture_page_targets_tests_file
-
-using namespace runtime_virtual_texture_page_targets_tests_file;
-
 // 정리 단계 없이 복사하는 종류는 target의 형식이 풀의 layer와 같아야 한다.
 TEST(RuntimeVirtualTexturePageTargets_DirectCopiesMatchThePool) {
     TargetsBench bench;
@@ -153,3 +149,5 @@ TEST(RuntimeVirtualTexturePageTargets_BlendOpensOnlySuppliedChannels) {
         CHECK(isHeight || blend.destinationColor == graphics::BlendFactor::InverseSourceAlpha);
     }
 }
+
+} // namespace runtime_virtual_texture_page_targets_tests_file

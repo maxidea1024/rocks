@@ -19,10 +19,6 @@ void Fill(VirtualTexturePool& pool, uint32 count, uint64 frame) noexcept {
     }
 }
 
-} // namespace virtual_texture_pool_tests_file
-
-using namespace virtual_texture_pool_tests_file;
-
 TEST(VirtualTexturePoolRejectsBadSizes) {
     SystemAllocator allocator;
     VirtualTexturePool pool(allocator);
@@ -156,3 +152,5 @@ TEST(VirtualTexturePoolDropsMipBiasWhenLocksFillIt) {
     pool.UpdateResidency(1, 15);
     CHECK(pool.MipBias() == 0.0f);
 }
+
+} // namespace virtual_texture_pool_tests_file

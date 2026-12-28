@@ -89,10 +89,6 @@ struct Bench {
     bool isReady = false;
 };
 
-} // namespace runtime_virtual_texture_waits_tests_file
-
-using namespace runtime_virtual_texture_waits_tests_file;
-
 // 컴파일이 성공하든 실패하든 끝나면 한 번 다시 그린다.
 TEST(RuntimeVirtualTextureWaits_RedrawsWhenTheMaterialIsJudged) {
     for (const MaterialBundleProvision ended :
@@ -317,3 +313,5 @@ TEST(RuntimeVirtualTextureWaits_DoesNotCountRedrawsItDidNotAskFor) {
     REQUIRE(bench.Draw(FirstPage, Span<const Wait>()));
     CHECK(!bench.waits.IsIncomplete(page));
 }
+
+} // namespace runtime_virtual_texture_waits_tests_file

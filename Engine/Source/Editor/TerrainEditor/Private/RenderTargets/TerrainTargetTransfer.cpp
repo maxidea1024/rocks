@@ -1,6 +1,8 @@
 // 지형과 render target 사이의 주고받기(Docs/Design/Terrain 17.7절).
 #include "TerrainTargetTransfer.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Commandlets/TerrainCommandReport.h"

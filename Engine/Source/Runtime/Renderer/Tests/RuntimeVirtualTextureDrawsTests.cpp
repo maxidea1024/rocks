@@ -134,10 +134,6 @@ bool Near(const Vec3d& left, const Vec3d& right) noexcept {
     return (left - right).Length() < 1e-6;
 }
 
-} // namespace runtime_virtual_texture_draws_tests_file
-
-using namespace runtime_virtual_texture_draws_tests_file;
-
 TEST(RuntimeVirtualTextureSpace_PageBoxes) {
     Transform volume;
     volume.translation = Vec3d(100.0, 200.0, 300.0);
@@ -669,3 +665,5 @@ TEST(RuntimeVirtualTextureDraws_SplineMesh) {
     REQUIRE(mirrored.Size() == 1);
     CHECK(mirrored[0].splineMesh && mirrored[0].cull == graphics::CullMode::Front);
 }
+
+} // namespace runtime_virtual_texture_draws_tests_file

@@ -193,10 +193,6 @@ struct Bench {
     usize drawsBefore = 0;
 };
 
-} // namespace virtual_texture_gpu_tests_file
-
-using namespace virtual_texture_gpu_tests_file;
-
 TEST(VirtualTextureGpu_PoolTilesFitTheBudgetAndTheDevice) {
     graphics::DeviceLimits limits;
     limits.textureSize2D = 16384;
@@ -896,3 +892,5 @@ TEST(VirtualTextureGpu_RemovesOnlyOneScene) {
     REQUIRE(bench.Frame(id));
     CHECK(!bench.binding.ready);
 }
+
+} // namespace virtual_texture_gpu_tests_file

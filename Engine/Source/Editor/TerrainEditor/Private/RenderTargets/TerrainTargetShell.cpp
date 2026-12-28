@@ -1,6 +1,8 @@
 // render target 주고받기와 셸(Docs/Design/Terrain 17.7절).
 #include "TerrainTargetShell.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../TerrainEditorLog.h"

@@ -88,7 +88,7 @@ void ExecutePageTable(GraphPassContext& pass, const PageTableRecord& record) noe
     commands.Draw(VerticesPerEdit, record.edits);
 }
 
-bool IsReady(const RenderHandleTable& handles, RenderHandle handle) noexcept {
+bool IsHandleReady(const RenderHandleTable& handles, RenderHandle handle) noexcept {
     const auto state = handles.State(handle);
     return state && state.Value() == RenderResourceState::Ready;
 }
@@ -522,7 +522,7 @@ void VirtualTextureGpu::RefreshPools(const SceneGpuFrame& frame) noexcept {
 
         bool lost = false;
         for (const RenderHandle& layer : pool.layers) {
-            lost = lost || (!layer.IsNull() && !IsReady(frame.handles, layer));
+            lost = lost || (!layer.IsNull() && !IsHandleReady(frame.handles, layer));
         }
 
         if (pool.megabytes != settings_.poolSizeMegabytes && ResizePool(frame, pool)) {
@@ -582,7 +582,7 @@ void VirtualTextureGpu::CollectFeedback(const SceneGpuFrame& frame,
 void VirtualTextureGpu::RequestFeedback(const SceneGpuFrame& frame,
                                         SceneFeedback& feedback) noexcept {
     // 그래프가 실패한 판은 읽을 것이 없다.
-    if (feedback.latest.IsNull() || !IsReady(frame.handles, feedback.latest)) {
+    if (feedback.latest.IsNull() || !IsHandleReady(frame.handles, feedback.latest)) {
         HandBackResource(feedback.latest, frame.retired, FeedbackLabel);
         return;
     }
@@ -614,7 +614,7 @@ void VirtualTextureGpu::BeginFrame(const SceneGpuFrame& frame) noexcept {
     frame_ = frame.number;
     RefreshPools(frame);
     for (TextureState& texture : textures_) {
-        if (!texture.pageTable.IsNull() && !IsReady(frame.handles, texture.pageTable)) {
+        if (!texture.pageTable.IsNull() && !IsHandleReady(frame.handles, texture.pageTable)) {
             // 다음 AddPasses가 새 텍스처에 전체를 다시 그린다.
             HandBackResource(texture.pageTable, frame.retired, PageTableLabel);
         }
@@ -694,7 +694,7 @@ Result<void> VirtualTextureGpu::OpenLayers(const SceneGpuFrame& frame, PoolState
     for (uint32 layer = 0; layer < pool.layout.layerCount; ++layer) {
         if (!pool.layers[layer].IsNull()) {
             // 그래프의 오류는 남아 그래프 전체를 실패시키므로 들이기 전에 본다.
-            if (!IsReady(frame.handles, pool.layers[layer])) {
+            if (!IsHandleReady(frame.handles, pool.layers[layer])) {
                 return Result<void>::Failure(ErrorCode::NotReady);
             }
 

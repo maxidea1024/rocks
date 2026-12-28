@@ -54,10 +54,6 @@ bool SameTextures(const RuntimeVirtualTextureBinding& left,
     return same;
 }
 
-} // namespace runtime_virtual_texture_bindings_tests_file
-
-using namespace runtime_virtual_texture_bindings_tests_file;
-
 // 볼륨을 돌리고 뒤집고 원점에서 멀리 두어도 볼륨 안의 점은 같은 UV가 된다.
 TEST(RuntimeVirtualTextureConstants_MapTheWorldToTheVolume) {
     Transform transforms[4];
@@ -200,3 +196,5 @@ TEST(RuntimeVirtualTextureBindings_ReportAllocationFailures) {
         bindings.CloseScene();
     }));
 }
+
+} // namespace runtime_virtual_texture_bindings_tests_file

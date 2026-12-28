@@ -2,6 +2,7 @@
 #include <AssetRuntime/PerPlatformFloat.generated.h>
 #include <AssetRuntime/PerPlatformInt32.generated.h>
 #include <AssetRuntime/PerPlatformResolver.h>
+#include <Base/Compiler.h>
 #include <Core/Text/NamePool.h>
 
 // 쿠킹이 저장하는 플랫폼별 값을 푸는 곳이다(Docs/Design/VirtualTexture 5.4절).

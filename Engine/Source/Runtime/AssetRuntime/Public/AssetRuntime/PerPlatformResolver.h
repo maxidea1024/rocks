@@ -3,6 +3,7 @@
 #include <AssetRuntime/PerPlatformBool.h>
 #include <AssetRuntime/PerPlatformFloat.h>
 #include <AssetRuntime/PerPlatformInt32.h>
+#include <Base/Compiler.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>

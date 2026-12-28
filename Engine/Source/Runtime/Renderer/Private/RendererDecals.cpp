@@ -7,6 +7,7 @@
 #include <RenderBase/SharedConstantBindings.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/RenderView.h>
+#include <Renderer/RendererDecalConstants.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererLog.h>
 #include <RendererShaders/RendererShaderParameters.h>
@@ -14,7 +15,6 @@
 #include <RendererShaders/RendererShaderTypes.h>
 #include <Shared/DecalDefinitions.h>
 
-#include "RendererDecalConstants.h"
 #include "RendererMaterialDraw.h"
 
 // deferred decal pass다(Docs/Design/Renderer 30.5절 RS7d2 — UE PostProcessDeferredDecals.cpp

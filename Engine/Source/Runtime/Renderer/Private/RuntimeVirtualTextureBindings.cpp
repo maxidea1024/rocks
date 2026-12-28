@@ -47,7 +47,7 @@ CreateConstants(RenderGraph& graph, const RuntimeVirtualTextureConstants& consta
 }
 
 // 세계의 거리를 볼륨의 축을 따른 비율로 바꾼다.
-Vec4 AxisOf(const Vec3d& axis, double size) noexcept {
+Vec4 VolumeAxisOf(const Vec3d& axis, double size) noexcept {
     const Vec3d scaled = axis * (size > 0.0 ? 1.0 / size : 0.0);
     return Vec4(static_cast<float>(scaled.x), static_cast<float>(scaled.y),
                 static_cast<float>(scaled.z), 0.0f);
@@ -67,8 +67,8 @@ MakeRuntimeVirtualTextureConstants(const VirtualTextureLookupConstants& lookup,
     constants.lookup = lookup;
     constants.originTile = Vec4(x.tile, y.tile, z.tile, static_cast<float>(height.size));
     constants.originOffset = Vec4(x.offset, y.offset, z.offset, static_cast<float>(height.lowest));
-    constants.axisU = AxisOf(space.axes[0], space.size.x);
-    constants.axisV = AxisOf(space.axes[1], space.size.y);
+    constants.axisU = VolumeAxisOf(space.axes[0], space.size.x);
+    constants.axisV = VolumeAxisOf(space.axes[1], space.size.y);
     return constants;
 }
 

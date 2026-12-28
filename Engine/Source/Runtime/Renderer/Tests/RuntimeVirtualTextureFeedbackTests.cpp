@@ -36,10 +36,6 @@ graphics::DeviceCaps DeviceWith(bool pixelStores, uint32 storageImages) noexcept
     return caps;
 }
 
-} // namespace runtime_virtual_texture_feedback_tests_file
-
-using namespace runtime_virtual_texture_feedback_tests_file;
-
 // 장치나 자리가 모자라면 적지 않는 퍼뮤테이션으로 그린다.
 TEST(RuntimeVirtualTextureFeedback_WritesWhenThePassHasRoom) {
     shader::ShaderFormatFacts format;
@@ -272,3 +268,5 @@ TEST(RuntimeVirtualTextureFeedback_ReportsAFailedBoardOnce) {
     CHECK(runFrame(false));
     CHECK(logs.Count(LogLevel::Error, Message) == 1);
 }
+
+} // namespace runtime_virtual_texture_feedback_tests_file

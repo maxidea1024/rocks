@@ -48,7 +48,7 @@ graphics::PipelineBindingNames CompressBindingNames() noexcept {
     return names;
 }
 
-graphics::PipelineBindingNames PackBindingNames() noexcept {
+graphics::PipelineBindingNames PagePackBindingNames() noexcept {
     graphics::PipelineBindingNames names;
     names.writableTextures[0] = "runtimeVirtualTextureLayer0";
     names.writableTextures[1] = "runtimeVirtualTextureLayer1";
@@ -147,7 +147,7 @@ RuntimeVirtualTexturePageGpu::StoreShaderFor(const RuntimeVirtualTextureShape& s
                        CompressBindingNames())
             : OpenPass(*allocator_, *shaders_, type, permutation,
                        shader::ShaderParameterLayoutOf<RuntimeVirtualTexturePackParameters>(),
-                       PackBindingNames());
+                       PagePackBindingNames());
     if (!opened) {
         if (IsPersistentError(opened.Error())) {
             shader.error = opened.Error();
@@ -182,7 +182,7 @@ Result<void> RuntimeVirtualTexturePageGpu::Open(PipelineCache& cache,
     request.set = shaders_;
     request.computeEntry = shader->pass.entry;
     request.state.bindings =
-        IsCompressed(shape.layout) ? CompressBindingNames() : PackBindingNames();
+        IsCompressed(shape.layout) ? CompressBindingNames() : PagePackBindingNames();
     const auto pipeline = cache.FindOrCreate(request);
     if (!pipeline) {
         if (IsPersistentError(pipeline.Error())) {
@@ -309,7 +309,7 @@ Result<void> RuntimeVirtualTexturePageGpu::Pack(PipelineCache& cache, RenderGrap
     const ComputeGroupCount groups = GroupCountFor(
         static_cast<uint32>(used.x), static_cast<uint32>(used.y), GroupSize, GroupSize);
     return AddComputeParametersPass(
-        graph, cache, *shaders_, shader.entry, *shader.map, PackBindingNames(), parameters,
+        graph, cache, *shaders_, shader.entry, *shader.map, PagePackBindingNames(), parameters,
         static_cast<const NoComputeRootConstants*>(nullptr), groups, PackPassName,
         "runtime virtual texture packing", failures_.Counter());
 }

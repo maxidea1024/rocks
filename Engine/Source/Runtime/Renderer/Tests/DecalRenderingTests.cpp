@@ -1,11 +1,10 @@
-#include "../Private/RendererDecalConstants.h"
-
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Matrix4.h>
 #include <MaterialSchema/MaterialShaderTraitsFixed.h>
 #include <Renderer/DecalRendering.h>
 #include <Renderer/ReflectionCapture.h>
 #include <Renderer/RenderView.h>
+#include <Renderer/RendererDecalConstants.h>
 #include <RendererShaders/RendererShaderTypes.h>
 #include <TestSupport/Test.h>
 

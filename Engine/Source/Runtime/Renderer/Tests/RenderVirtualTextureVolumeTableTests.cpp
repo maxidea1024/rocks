@@ -85,10 +85,6 @@ struct VolumeBench {
     bool polyte = true;
 };
 
-} // namespace render_virtual_texture_volume_table_tests_file
-
-using namespace render_virtual_texture_volume_table_tests_file;
-
 TEST(RenderVirtualTextureVolumeTable_AppliesAddsUpdatesAndRemoves) {
     SystemAllocator allocator;
     VolumeBench bench(allocator);
@@ -343,3 +339,5 @@ TEST(RenderVirtualTextureVolumeTable_FailedReservesChangeNothing) {
         break;
     }
 }
+
+} // namespace render_virtual_texture_volume_table_tests_file
