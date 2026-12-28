@@ -7,6 +7,7 @@
 #include "PlumeSystemCookTestScene.h"
 
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <AssetRuntime/AssetManager.h>
 #include <AssetRuntime/Tests/AssetTestSupport.h>
 #include <AssetRuntime/Tests/LoaderTestSupport.h>
