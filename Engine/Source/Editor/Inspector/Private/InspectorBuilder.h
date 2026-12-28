@@ -110,7 +110,7 @@ struct InspectorBuildCustom {
     uint32 parent = InspectorNoCustom;
     bool group = false;
     bool initiallyCollapsed = false;
-    // 행 없이 field의 보통 행을 꾸미는 기록이다(29장 ST6d19).
+    // 행 없이 field의 보통 행을 꾸미는 기록이다(29장 ST6d25).
     bool inPlace = false;
     // 그 행을 만들지 않는다(inPlace만).
     bool hidden = false;
@@ -353,7 +353,7 @@ private:
                                 PathRow& row) noexcept;
     // 경로 행을 만들지 못한 까닭을 행마다 한 번 알린다.
     void WarnPathRow(uint32 custom, StringView reason) noexcept;
-    // 제자리 기록(29장 ST6d19)의 경로를 모두 푼다(필드를 모으기 전 — 틀린 경로는 Warning, 값이
+    // 제자리 기록(29장 ST6d25)의 경로를 모두 푼다(필드를 모으기 전 — 틀린 경로는 Warning, 값이
     // 없어 못 푼 것은 조용히 뺀다). 오류는 할당 실패다.
     Result<void> ResolveFieldEdits() noexcept;
     Result<void> ResolveFieldEdit(uint32 custom) noexcept;

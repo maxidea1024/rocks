@@ -10,7 +10,7 @@
 #include <WorldTestFixtures/InspectorPathRowFixture.generated.h>
 
 // 필드의 보통 행을 제자리에서 꾸미는 EditField 시험이다(Docs/Design/RocksStrata 29장 ST6d 세부 16
-// ST6d19): 자리와 persistId가 그대로인지, 이름·툴팁·경고·끌기 범위·받는 에셋, enabled, 배열 원소,
+// ST6d25): 자리와 persistId가 그대로인지, 이름·툴팁·경고·끌기 범위·받는 에셋, enabled, 배열 원소,
 // InstancedStruct 안, 경로 행과 함께, 조용한 것과 Warning, 기록 규칙.
 #if ROCKS_WITH_EDITOR_DATA
 
