@@ -93,8 +93,9 @@ TEST(RuntimeVirtualTextureFeedback_IsEmptyWithoutABoard) {
             graphics::TextureDesc fillerDesc;
             fillerDesc.width = 1;
             fillerDesc.height = 1;
-            fillerDesc.format = graphics::PixelFormat::R32Uint;
-            fillerDesc.usage = graphics::TextureUsage::Storage;
+            fillerDesc.format = graphics::PixelFormat::RGBA8Unorm;
+            fillerDesc.usage =
+                graphics::TextureUsage::Storage | graphics::TextureUsage::RenderTarget;
             for (uint32 index = 0; index < fillers; ++index) {
                 REQUIRE(frame.graph.CreateTexture(fillerDesc, "FeedbackTestFiller"));
             }
@@ -102,8 +103,11 @@ TEST(RuntimeVirtualTextureFeedback_IsEmptyWithoutABoard) {
             feedback.BeginGraph(frame.number);
             auto closed = feedback.Current(frame.graph);
             REQUIRE(closed);
+            auto color = frame.graph.CreateTexture(fillerDesc, "FeedbackTestColor");
+            REQUIRE(color);
             GraphPassAccesses accesses(frame.graph);
-            accesses.TextureView(closed.Value().board, graphics::ResourceAccess::UavGraphics);
+            accesses.RenderTarget(color.Value(), GraphLoadAction::Clear, graphics::ClearColor{})
+                .TextureView(closed.Value().board, graphics::ResourceAccess::UavGraphics);
             REQUIRE(frame.graph.AddPass(WriteName, GraphPassKind::Raster,
                                         GraphPassFlags::HasSideEffects, accesses,
                                         [](GraphPassContext&) noexcept {}));

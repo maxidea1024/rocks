@@ -208,6 +208,7 @@ TEST(VirtualTextureVolume_ListsRegisteredComponents) {
     CHECK(lists({empty, waiting, last}));
 
     REQUIRE(rig.scene.world->DestroyComponent(waiting));
+    REQUIRE(rig.scene.world->Settle());
     CHECK(lists({empty, last}));
     CHECK(rig.scene.scene->VirtualTextureVolumes().Count() == 0);
     REQUIRE(rig.scene.scene->AttachConnection(nullptr));
@@ -377,7 +378,8 @@ TEST(VirtualTextureVolume_KeepsItsPlaceInTheOrder) {
     CHECK(rig.changes->virtualTextureVolumeAdds[0].desc.texture.asset == OtherVolumeTexture);
 }
 
-// 게임에서 끈 볼륨은 에디터에만 있다. 미리 보기 World에는 넣지 않는다.
+// 게임에서 끈 볼륨은 에디터에만 있다. 미리 보기 World에는 넣지 않는다. Inactive World에는 렌더
+// 장면이 없다.
 TEST(VirtualTextureVolume_FollowsTheWorldKind) {
     struct Case {
         WorldKind kind;
@@ -404,7 +406,8 @@ TEST(VirtualTextureVolume_FollowsTheWorldKind) {
         World& world = *created.Value();
         REQUIRE(world.Initialize());
         auto* scene = world.GetSubsystem<RenderSceneSubsystem>();
-        REQUIRE(scene != nullptr && scene->AttachConnection(rig.scene.connection.Get()));
+        REQUIRE((scene == nullptr) == (test.kind == WorldKind::Inactive));
+        REQUIRE((scene == nullptr || scene->AttachConnection(rig.scene.connection.Get())));
         const ObjectHandle volume =
             rig.Spawn(world, VolumeTexture, [&](Volume& component) noexcept {
                 CHECK(rig.EnableInGame(component, test.enabledInGame));
@@ -414,7 +417,8 @@ TEST(VirtualTextureVolume_FollowsTheWorldKind) {
             CHECK(component.ApplyLoadedTexture(VolumeTexture, RuntimeVirtualTextureValues{}));
             CHECK(component.VolumeId().IsNull() == !test.wanted);
         }));
-        CHECK(scene->VirtualTextureVolumes().Count() == (test.wanted ? 1u : 0u));
+        CHECK((scene != nullptr ? scene->VirtualTextureVolumes().Count() : 0u) ==
+              (test.wanted ? 1u : 0u));
         CHECK(world.Shutdown());
     }
 }

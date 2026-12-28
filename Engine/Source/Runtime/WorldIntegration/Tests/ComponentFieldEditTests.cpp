@@ -79,11 +79,9 @@ TEST(ComponentFieldEdit_VirtualTextureVolumeClampsItsGroup) {
     ComponentEditTarget target;
     using Volume = VirtualTextureVolumeComponent;
     REQUIRE(AddTarget<Volume>(fixture, target));
-    constexpr int32 Largest = static_cast<int32>(Volume::MaxScalabilityGroup);
-    CHECK(
-        Settles<Volume>(target, "scalabilityGroup", 9, Largest, [](const Volume& volume) noexcept {
-            return static_cast<int32>(volume.ScalabilityGroup());
-        }));
+    constexpr uint32 Largest = Volume::MaxScalabilityGroup;
+    CHECK(Settles<Volume>(target, "scalabilityGroup", Largest + 7, Largest,
+                          [](const Volume& volume) noexcept { return volume.ScalabilityGroup(); }));
 }
 
 TEST(ComponentFieldEdit_SkeletalMeshActorNotifies) {

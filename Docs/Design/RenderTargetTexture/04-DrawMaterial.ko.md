@@ -183,7 +183,7 @@ Sandbox의 `--renderer-self-test`가 도는 장면이다. 렌더러에 packet을
 - **자르기.** 65504는 블렌드 앞에서 자른다. Opaque, Translucent, Additive(opacity를 곱한 뒤), Modulate를 본다.
 - **UI.** 표면 노드(`Material.SurfaceUserInterface`)와 결과 노드의 핀, 두 길을 모두 그린다. 블렌드는 Translucent, Additive, Modulate, AlphaComposite, AlphaHoldout, Masked다.
 - **투과.** 투과 색이 있는 Unlit을 Translucent와 Colored Transmittance로 그린다. dual source 블렌드가 없는 장치에서는 둘이 같다. 무게를 준 slab 하나는 Translucent와 같은 값이어야 한다.
-- **머티리얼 규칙.** AlphaComposite의 opacity는 결과 노드의 `Opacity` 핀에 잇는다. AlphaHoldout은 반투명 pass가 `BeforeDepthOfField`여야 컴파일된다.
+- **머티리얼 규칙.** AlphaComposite의 opacity는 결과 노드의 `Opacity` 핀에 잇는다. AlphaHoldout은 셰이딩 모델이 Unlit이고 반투명 pass가 `BeforeDepthOfField`여야 컴파일된다.
 - **순서.** `import_target_draw.sh`로 임포트한 뒤 TestContent를 쿠킹한다. `/Game/TargetDraw/`는 늘 쿠킹하는 폴더다.
 
 UI 영역의 Additive는 opacity를 색에 곱한다. UI 표면 노드, 결과 노드의 핀, `Material.SurfaceFromShadingModel`, 속성 집합이 모두 같다(MaterialSystem 개정 206 — 뒤의 둘은 전에 곱하지 않았다). 이 장면은 그 조합을 쓰지 않는다.

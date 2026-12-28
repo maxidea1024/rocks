@@ -2177,8 +2177,8 @@ TEST(MaterialParticleSupply_Compile) {
 
 // 머티리얼을 render target에 그리는 pass(BasePass/RenderTargetQuadPass.rsf)를 블렌드마다, 물체 행을
 // 읽는 머티리얼로 컴파일한다(Docs/Design/RenderTargetTexture 7.2·7.3절). 투과 색을 내는 표면과
-// closure를 내는 표면도 블렌드마다 본다. 얇은 투명과 색 투과는 dual source 블렌드가 있는 형식의
-// 판과 없는 판이 다르다.
+// closure를 내는 표면도 블렌드마다 본다. AlphaHoldout은 Unlit만 받는다. 얇은 투명과 색 투과는 dual
+// source 블렌드가 있는 형식의 판과 없는 판이 다르다.
 TEST(MaterialRenderTargetQuad_Compile) {
     TranslatorEnv env;
     REQUIRE(env.ready);
@@ -2193,6 +2193,8 @@ TEST(MaterialRenderTargetQuad_Compile) {
         ThinTranslucent,
         // 투과 색을 내는 Unlit 표면이다.
         Transmittance,
+        // 위의 표면을 closure로 낸다.
+        TransmittanceClosure,
         Slab,
         Closures
     };
@@ -2228,21 +2230,25 @@ TEST(MaterialRenderTargetQuad_Compile) {
         {"ClosuresAdditive", BlendMode::Additive, QuadSurface::Closures},
         {"ClosuresModulate", BlendMode::Modulate, QuadSurface::Closures},
         {"ClosuresAlphaComposite", BlendMode::AlphaComposite, QuadSurface::Closures},
-        {"ClosuresAlphaHoldout", BlendMode::AlphaHoldout, QuadSurface::Closures},
+        {"ClosureAlphaHoldout", BlendMode::AlphaHoldout, QuadSurface::TransmittanceClosure},
         {"ClosuresColored", Colored, QuadSurface::Closures},
         {"ClosuresColoredDual", Colored, QuadSurface::Closures, true}};
     constexpr usize StageCount = 2;
     for (const QuadCase& item : Cases) {
         MaterialTraitsDesc traits = Traits(item.blendMode);
         const bool thin = item.surface == QuadSurface::ThinTranslucent;
-        const bool layered =
-            item.surface == QuadSurface::Slab || item.surface == QuadSurface::Closures;
+        const bool unlit = item.surface == QuadSurface::Transmittance ||
+                           item.surface == QuadSurface::TransmittanceClosure;
+        const bool layered = item.surface == QuadSurface::TransmittanceClosure ||
+                             item.surface == QuadSurface::Slab ||
+                             item.surface == QuadSurface::Closures;
         if (thin) {
             traits.translucency.lightingMode = TranslucencyLightingMode::SurfacePerPixelLighting;
         }
 
         if (item.blendMode == BlendMode::AlphaHoldout) {
             traits.translucency.pass = TranslucencyPass::BeforeDepthOfField;
+            traits.shadingModel = ShadingModelPreset::Unlit;
         }
 
         corpus.target = MaterialTranslationTarget{};
@@ -2258,10 +2264,10 @@ TEST(MaterialRenderTargetQuad_Compile) {
         for (usize stage = 0; stage < StageCount; ++stage) {
             const TargetQuadRecipeState state{stage != 0, opacity, thin};
             const HandRecipe recipe =
-                item.surface == QuadSurface::Transmittance ? HandRecipe(&BuildUnlitTransmittance)
-                : item.surface == QuadSurface::Slab        ? HandRecipe(&BuildLayeredSlab)
-                : item.surface == QuadSurface::Closures    ? HandRecipe(&BuildLayeredClosures)
-                                                           : HandRecipe(&BuildTargetQuad, &state);
+                unlit                                   ? HandRecipe(&BuildUnlitTransmittance)
+                : item.surface == QuadSurface::Slab     ? HandRecipe(&BuildLayeredSlab)
+                : item.surface == QuadSurface::Closures ? HandRecipe(&BuildLayeredClosures)
+                                                        : HandRecipe(&BuildTargetQuad, &state);
             const CorpusOutcome outcome =
                 corpus.Add(recipe, StringView(item.name), traits, state.vertex, nullptr);
             if (outcome != CorpusOutcome::Added) {
