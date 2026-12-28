@@ -418,6 +418,10 @@ TEST(EditorMeta_DefaultDisplayNameFollowsUnreal) {
         {"assetId_", "Asset Id"},
         {"_", ""},
         {"x", "X"},
+        // ASCII 밖의 글자는 대소문자가 없는 글자로 그대로 둔다.
+        {"\uBC18\uC9C0\uB984Max", "\uBC18\uC9C0\uB984 Max"},
+        {"max\uAC12", "Max\uAC12"},
+        {"value_\uAC12", "Value \uAC12"},
         {"", ""},
     };
     for (const Case& test : cases) {

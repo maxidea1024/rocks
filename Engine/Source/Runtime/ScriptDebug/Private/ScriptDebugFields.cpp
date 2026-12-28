@@ -49,6 +49,24 @@ StringView MathTypeName(TypeId type) noexcept {
     return {};
 }
 
+// 경로 문법의 따옴표 key 안에서 이스케이프로 적는 글자의 표기다(그대로 적는 글자는 빈 글자).
+StringView KeyEscape(char character) noexcept {
+    switch (character) {
+    case '"':
+        return "\\\"";
+    case '\\':
+        return "\\\\";
+    case '\n':
+        return "\\n";
+    case '\r':
+        return "\\r";
+    case '\t':
+        return "\\t";
+    default:
+        return {};
+    }
+}
+
 } // namespace
 
 FieldCollector::FieldCollector(ScriptDebugObjects& objects, ScriptRuntime& runtime,
@@ -101,6 +119,12 @@ FieldCollector::Use FieldCollector::Choose(Level& parent) noexcept {
             name_.AppendFormat("[{}]", index);
         }
 
+        // 잘린 이름으로 견주지 않는다.
+        if (!name_.Status()) {
+            failed_ = true;
+            return Use::Nothing;
+        }
+
         const StringView name = name_.View();
         const bool dotted = parent.path != 0 && name.Data()[0] != '[';
         const usize end = parent.path + (dotted ? 1 : 0) + name.ByteCount();
@@ -128,8 +152,8 @@ FieldCollector::Use FieldCollector::Choose(Level& parent) noexcept {
         StringBuilder<128> type(objects_.allocator_);
         AppendType(types_, type);
         ScriptDebugField field(objects_.allocator_);
-        if (!field.name.TryAssign(name_.View()) || !field.type.TryAssign(type.View()) ||
-            !out_.TryPushBack(Move(field))) {
+        if (!name_.Status() || !type.Status() || !field.name.TryAssign(name_.View()) ||
+            !field.type.TryAssign(type.View()) || !out_.TryPushBack(Move(field))) {
             failed_ = true;
             return Use::Nothing;
         }
@@ -142,6 +166,11 @@ FieldCollector::Use FieldCollector::Choose(Level& parent) noexcept {
         out_[out_.Size() - 1].expandable = true;
         if (index >= PreviewMembers) {
             text_.Append(index == PreviewMembers ? ", …" : "");
+            return Use::Nothing;
+        }
+
+        if (!name_.Status()) {
+            failed_ = true;
             return Use::Nothing;
         }
 
@@ -175,13 +204,15 @@ Result<void> FieldCollector::Field(StringView name, const FieldSchema& field, ui
         hiddenField_ = index != TypeLease::NoField && hidden_->IsExternalField(index);
     }
 
-    // 스크립트에서 쓰는 이름처럼 첫 글자를 대문자로 적는다(경로는 대소문자를 가리지 않는다).
+    // 스크립트에서 쓰는 이름처럼 첫 글자를 대문자로 적는다(경로는 대소문자를 가리지 않는다). ASCII
+    // 소문자가 아니면 통째로 붙인다(PropertyBag의 이름은 여러 byte 글자로 시작할 수 있다).
     name_.Clear();
-    if (!name.IsEmpty()) {
-        const char first = name.Data()[0];
-        const char upper = first >= 'a' && first <= 'z' ? static_cast<char>(first - 32) : first;
+    if (!name.IsEmpty() && name.Data()[0] >= 'a' && name.Data()[0] <= 'z') {
+        const char upper = static_cast<char>(name.Data()[0] - 'a' + 'A');
         name_.Append(StringView(&upper, 1));
         name_.Append(name.SliceBytes(1, name.ByteCount() - 1));
+    } else {
+        name_.Append(name);
     }
 
     types_ = Types{field.value, field.element, field.key};
@@ -220,6 +251,11 @@ Result<void> FieldCollector::Leave() noexcept {
 
 Result<void> FieldCollector::FinishChild() noexcept {
     open_ = false;
+    // 값 글자는 연쇄로 붙였다. 잘린 값을 성공으로 내지 않는다.
+    if (auto status = text_.Status(); !status) {
+        return status;
+    }
+
     return out_[out_.Size() - 1].value.TryAssign(text_.View());
 }
 
@@ -473,29 +509,21 @@ void FieldCollector::AppendKey(const ValueType& type, const FieldValue& key) noe
         }
 
         name_.Append("\"");
-        for (const char c : text.View()) {
-            switch (c) {
-            case '"':
-                name_.Append("\\\"");
-                break;
-            case '\\':
-                name_.Append("\\\\");
-                break;
-            case '\n':
-                name_.Append("\\n");
-                break;
-            case '\r':
-                name_.Append("\\r");
-                break;
-            case '\t':
-                name_.Append("\\t");
-                break;
-            default:
-                name_.Append(StringView(&c, 1));
-                break;
+        // 이스케이프할 글자 사이는 통째로 붙인다(byte 하나씩 붙이면 여러 byte 글자가 잘못된 UTF-8로
+        // 거절된다).
+        const StringView raw = text.View();
+        usize start = 0;
+        for (usize index = 0; index < raw.ByteCount(); ++index) {
+            const StringView escape = KeyEscape(raw.Data()[index]);
+            if (escape.IsEmpty()) {
+                continue;
             }
+
+            name_.Append(raw.SliceBytes(start, index - start)).Append(escape);
+            start = index + 1;
         }
 
+        name_.Append(raw.SliceBytes(start, raw.ByteCount() - start));
         name_.Append("\"");
     } else {
         AppendScalar(type, key, name_);
