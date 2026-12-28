@@ -159,7 +159,11 @@ struct WorldScene : ComponentScene {
             isStartupComplete = context.CompleteStartup().IsOk();
         }
 
-        return isStartupComplete && context.ExecuteConsoleLine(line, {}).IsOk() &&
+        // 모르는 이름과 거부한 값도 성공으로 돌아온다.
+        const auto executed = isStartupComplete
+                                  ? context.ExecuteConsoleLine(line, {})
+                                  : Result<config::ConsoleLineResult>::Failure(ErrorCode::NotReady);
+        return executed && executed.Value() == config::ConsoleLineResult::Queued &&
                context.Sync().IsOk();
     }
 

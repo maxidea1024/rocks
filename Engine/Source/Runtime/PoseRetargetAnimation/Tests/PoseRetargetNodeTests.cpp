@@ -476,7 +476,10 @@ TEST(PoseRetargetNode_ConsoleVariableTurnsItOff) {
     REQUIRE(scene.Step());
     CHECK(scene.FollowsSource());
     const auto run = [&](StringView line) noexcept {
-        return context.ExecuteConsoleLine(line, {}).IsOk() && context.Sync().IsOk();
+        // 모르는 이름과 거부한 값도 성공으로 돌아온다.
+        const auto executed = context.ExecuteConsoleLine(line, {});
+        return executed && executed.Value() == config::ConsoleLineResult::Queued &&
+               context.Sync().IsOk();
     };
     REQUIRE(run("animation.pose_retarget.enabled false"));
     REQUIRE(scene.Step());

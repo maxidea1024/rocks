@@ -470,7 +470,10 @@ TEST(IkRigNode_ConsoleVariablePassesTheInput) {
     REQUIRE(scene.StartIk({{"hand"}}, {scene.t.Constant(1.0f), scene.Vector("Hand", PinTarget)}));
     CHECK(Near(scene.Solve(), PinTarget));
     const auto run = [&](StringView line) noexcept {
-        return context.ExecuteConsoleLine(line, {}).IsOk() && context.Sync().IsOk();
+        // 모르는 이름과 거부한 값도 성공으로 돌아온다.
+        const auto executed = context.ExecuteConsoleLine(line, {});
+        return executed && executed.Value() == config::ConsoleLineResult::Queued &&
+               context.Sync().IsOk();
     };
     REQUIRE(run("animation.ik_rig.enabled false"));
     (void)scene.Solve();
