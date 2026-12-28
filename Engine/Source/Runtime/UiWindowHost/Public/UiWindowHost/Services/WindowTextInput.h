@@ -34,6 +34,10 @@ public:
 private:
     platform::Window* window_;
     WindowTextInputClient client_;
+    // 켜려고 앞 문맥을 끄는 중인 문맥이다. 확정의 처리기가 다른 문맥을 켜거나 이것을 끄면 바뀐다.
+    TextInputContext* pending_ = nullptr;
+    // 켠 횟수다. 끄는 동안 처리기가 다시 켰는지 가린다.
+    uint32 activations_ = 0;
 };
 
 } // namespace rocks::ui
