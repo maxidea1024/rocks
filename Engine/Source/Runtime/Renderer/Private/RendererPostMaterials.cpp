@@ -444,13 +444,12 @@ Result<bool> RendererGpu::PostMaterialPasses::AddMaterialPass(
     auto pipeline = context_.cache->FindOrCreate(request);
     auto drawMaterial = graph.Arena().TryNew<MaterialDraw>();
     auto textureBindings = graph.Arena().TryNewArray<MaterialTextureBinding>(
-        material->textures.Size() * MaterialStageCount * MaterialTextureBindingsPerSlot + 1);
-    auto sparseBindings = graph.Arena().TryNewArray<MaterialSparseVolumeBinding>(
-        material->sparseVolumeSlots.Size() * MaterialStageCount + 1);
+        MaterialTextureBindingCapacity(material->textures.Size()));
+    auto pagedBindings = graph.Arena().TryNewArray<MaterialPagedTextureBinding>(
+        MaterialPagedTextureBindingCapacity(material->textures.Size()));
     auto failures = graph.Arena().TryNew<uint32>(0u);
     MeshPassParameters* parameters = graph.AllocateParameters<MeshPassParameters>();
-    if (!drawMaterial || !textureBindings || !sparseBindings || !failures ||
-        parameters == nullptr) {
+    if (!drawMaterial || !textureBindings || !pagedBindings || !failures || parameters == nullptr) {
         return Result<bool>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -458,7 +457,8 @@ Result<bool> RendererGpu::PostMaterialPasses::AddMaterialPass(
     bool recorded = pipeline.IsOk();
     uint32 textureCount = 0;
     for (usize index = 0; recorded && index < material->textures.Size(); ++index) {
-        // SVT slot은 아래 AppendMaterialSparseVolumeBindings가 묶는다(48.10절 4).
+        // 페이지로 나뉜 텍스처의 slot은 아래 AppendMaterialPagedTextureBindings가 묶는다(48.10절
+        // 4).
         if (material->textures[index].IsNull()) {
             continue;
         }
@@ -484,11 +484,11 @@ Result<bool> RendererGpu::PostMaterialPasses::AddMaterialPass(
     }
 
     // SVT는 프레임 0이다(48.10절 4).
-    uint32 sparseVolumeCount = 0;
-    recorded = recorded && gpu.AppendMaterialSparseVolumeBindings(
+    uint32 pagedTextureCount = 0;
+    recorded = recorded && gpu.AppendMaterialPagedTextureBindings(
                                   graph, accesses, graphics::ResourceAccess::SrvGraphics, *material,
                                   shaders, 0, textureBindings.Value().Data(), textureCount,
-                                  sparseBindings.Value().Data(), sparseVolumeCount, nullptr)
+                                  pagedBindings.Value().Data(), pagedTextureCount, nullptr)
                                .IsOk();
     if (!recorded) {
         if (!material->recordFailureReported) {
@@ -645,8 +645,8 @@ Result<bool> RendererGpu::PostMaterialPasses::AddMaterialPass(
 
     bound.textures = textureBindings.Value().Data();
     bound.textureCount = textureCount;
-    bound.sparseVolumes = sparseBindings.Value().Data();
-    bound.sparseVolumeCount = sparseVolumeCount;
+    bound.pagedTextures = pagedBindings.Value().Data();
+    bound.pagedTextureCount = pagedTextureCount;
     GraphColorTarget color;
     color.texture = target.image.texture;
     color.load = target.loads ? GraphLoadAction::Load : GraphLoadAction::DontCare;

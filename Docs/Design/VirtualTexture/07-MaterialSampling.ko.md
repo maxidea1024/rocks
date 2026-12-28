@@ -136,7 +136,7 @@ sparse volume texture의 길(MaterialSystem 6.14절 1–3항)을 그대로 따�
 
 ## 7.8 묶기와 피드백(VT5d)
 
-**묶기.** `AppendMaterialVirtualTextureBindings`가 `AppendMaterialSparseVolumeBindings`를 부르는 자리마다 함께 불린다. slot마다 다음 차례로 정한다.
+**묶기.** 머티리얼을 그리는 pass는 모두 `AppendMaterialPagedTextureBindings`를 부른다. 페이지로 나뉜 텍스처 둘(sparse volume texture와 런타임 가상 텍스처)의 slot을 여기서 함께 묶으므로 한쪽만 빠지는 pass가 없다. 가상 텍스처의 slot은 `RuntimeVirtualTextureBindings::Find`가 다음 차례로 정한다.
 
 1. 장면에서 그 id로 보이는 가상 텍스처를 찾는다(`RuntimeVirtualTextures::Visible`). 없으면 빈 것이다.
 2. 종류가 산출물의 것과 다르면 빈 것으로 묶고 머티리얼마다 Warning을 한 번 남긴다. 실행 중에 에셋을 바꾼 경우다.
@@ -145,12 +145,12 @@ sparse volume texture의 길(MaterialSystem 6.14절 1–3항)을 그대로 따�
 
 빈 것은 1×1의 0인 페이지 테이블, 검정 layer, 켜짐 0인 블록이다. 엔진이 가진 자원이고 늘 준비되어 있다.
 
-- 한 slot이 묶는 텍스처는 많아야 넷이다. `MaterialTextureBindingsPerSlot`을 4로 올리고, sparse volume texture가 같은 상수로 크기를 정하던 배열은 자기 상수를 쓴다. 이 상수를 쓰는 묶기 배열(base pass, 볼륨 셋, light function, 머티리얼 기록, 후처리, 안개)은 함께 커진다.
-- 셰이더의 자리는 `MaterialPassShaders::virtualTextureSlots`에 둔다. 메시 pass와 render target 그리기의 slot map이 채운다.
-- slot의 종류를 보는 곳은 모두 가상 텍스처를 건너뛰거나 처리한다: `RenderMaterialTable`의 크기, 상수 계산, 준비 판정, 메시 pass의 묶기, 머티리얼 기록, 안개, render target 그리기. 빠뜨리면 가상 텍스처의 번호로 보통 텍스처를 읽는다. 종류마다의 switch로 바꿔 다음 종류를 더할 때 컴파일러가 알리게 한다.
+- 한 slot이 묶는 텍스처는 많아야 넷이다. `MaterialTextureBindingsPerSlot`을 4로 올리고, sparse volume texture가 같은 상수로 크기를 정하던 배열은 자기 상수를 쓴다. 묶기 배열의 크기는 `MaterialTextureBindingCapacity`와 `MaterialPagedTextureBindingCapacity` 두 함수가 정한다.
+- 셰이더의 자리는 `MaterialPassShaders::virtualTextureSlots`에 둔다. 메시 pass와 compute pass와 render target 그리기가 모두 `MaterialPassShaders::FindTextureSlots`로 찾는다.
+- slot의 종류를 보는 곳은 모두 가상 텍스처를 건너뛰거나 처리한다: `RenderMaterialTable`의 크기, 상수 계산, 준비 판정, 메시 pass의 묶기, 머티리얼 기록, 안개, render target 그리기. 빠뜨리면 가상 텍스처의 번호로 보통 텍스처를 읽는다. 그리는 쪽은 `MaterialGpu::IsPagedTexture` 하나로 묻는다.
 - 묶은 slot과 빈 것으로 묶은 slot의 수를 통계로 센다. 시험이 이 수를 단언한다. 그렇지 않으면 하나도 묶이지 않아도 화면만 보고는 모를 수 있다.
 
-**언제나 빈 것으로 묶는 pass.** 페이지 그리기(VTD16), render target 그리기, 지형 풀 지도다. 뒤의 둘은 페이지보다 먼저 기록하고 결과를 여러 프레임에 걸쳐 쓴다. 그때 우연히 있던 페이지에 따라 풀의 자리가 달라지면 안 된다. voxel cone tracing과 레이 트레이싱의 준비는 페이지 다음으로 옮겨 보통대로 묶는다. 광선이 만난 면은 피드백을 적지 않는다.
+**언제나 빈 것으로 묶는 pass.** 페이지 그리기(VTD16), render target 그리기, 지형 풀 지도다. 뒤의 둘은 페이지보다 먼저 기록하고 결과를 여러 프레임에 걸쳐 쓴다. 그때 우연히 있던 페이지에 따라 풀의 자리가 달라지면 안 된다. 이 pass들은 `RuntimeVirtualTextureBindings::OpenScene`보다 먼저 기록하므로 따로 알릴 것이 없다. voxel cone tracing과 레이 트레이싱의 준비는 페이지 다음으로 옮겨 보통대로 묶는다. 광선이 만난 면은 피드백을 적지 않는다.
 
 **view 상수.** `ViewConstants`의 크기는 늘리지 않는다. OpenGL ES의 compute 상수 상한까지 남은 자리가 거의 없다. noise를 쓰는지는 `viewFlags`의 bit 하나이고, 프레임 번호는 이미 있는 값을 쓴다. 다른 카메라의 view(그림자, 반사 capture)는 bit가 꺼져 두 level을 섞는다. level의 noise는 view의 값이라 깊이 pass와 base pass가 같은 픽셀에서 같은 level을 고른다. 다르면 opacity mask가 두 pass에서 달라져 구멍이 난다.
 

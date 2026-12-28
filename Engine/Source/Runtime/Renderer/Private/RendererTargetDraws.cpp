@@ -245,9 +245,7 @@ Result<void> RendererGpu::OpenUiMaterialPass(uint32 vertexEntry, uint32 pixelEnt
     }
 
     MaterialPassShaders& out = entry.targetDraw;
-    const usize places = static_cast<usize>(textureCount) * MaterialStageCount;
-    if (!out.textureSlots.TryResize(places) ||
-        !out.sparseVolumeSlots.TryResize(places * MaterialSparseVolumeSlotsPerStage)) {
+    if (!out.ResetTextureSlots(textureCount)) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -259,14 +257,7 @@ Result<void> RendererGpu::OpenUiMaterialPass(uint32 vertexEntry, uint32 pixelEnt
             SlotOrNone(graphics::FindSamplerSlot(layout, material::SharedWrapSamplerName));
         out.sharedClampSlots[stage] =
             SlotOrNone(graphics::FindSamplerSlot(layout, material::SharedClampSamplerName));
-        for (uint32 slot = 0; slot < textureCount; ++slot) {
-            char name[material::MaterialTextureNameBytes];
-            const usize place = static_cast<usize>(slot) * MaterialStageCount + stage;
-            out.textureSlots[place] = SlotOrNone(
-                graphics::FindTextureSlot(layout, material::MaterialTextureName(slot, name)));
-            FindMaterialSparseVolumeSlots(
-                layout, slot, &out.sparseVolumeSlots[place * MaterialSparseVolumeSlotsPerStage]);
-        }
+        out.FindTextureSlots(layout, stage);
 
         for (uint32 noise = 0; noise < UiMaterialNoiseCount; ++noise) {
             entry.targetDrawNoise.textures[noise][stage] =

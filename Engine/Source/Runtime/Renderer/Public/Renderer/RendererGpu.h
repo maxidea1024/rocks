@@ -157,7 +157,7 @@ namespace rocks::render {
 struct RayTerrainGeometry;
 struct MaterialVertexLayout;
 struct MaterialTextureBinding;
-struct MaterialSparseVolumeBinding;
+struct MaterialPagedTextureBinding;
 class GraphPassAccesses;
 
 class BuiltinResources;
@@ -853,6 +853,11 @@ public:
     // VTD14). 호스트가 Renderer::SetVirtualTextureSupport로 넣는다.
     bool SupportsVirtualTextures(const graphics::Device& device) const noexcept {
         return project_ != nullptr && virtualTextures_.IsSupported(device);
+    }
+
+    // 마지막 그래프의 머티리얼 slot에 묶은 가상 텍스처와 비어 있는 것의 수를 준다(통계와 시험).
+    const RuntimeVirtualTextureBindings& VirtualTextureBindings() const noexcept {
+        return virtualTextureBindings_;
     }
 
     // 이 프레임에 장면이 pass를 다 더하지 못했다. 그 장면에 그린 가상 텍스처의 페이지를 버리고 다음
@@ -2356,7 +2361,20 @@ private:
     // 배열은 단계(0 정점, 1 픽셀)마다이고 없으면 NoMaterialBindingSlot이다.
     struct MaterialPassShaders {
         explicit MaterialPassShaders(Allocator& allocator) noexcept
-            : textureSlots(allocator), sparseVolumeSlots(allocator) {
+            : textureSlots(allocator), sparseVolumeSlots(allocator),
+              virtualTextureSlots(allocator) {
+        }
+
+        // 텍스처 slot textureCount개의 자리를 모두 "없음"으로 만든다. 할당에 실패하면 거짓이다.
+        bool ResetTextureSlots(uint32 textureCount) noexcept;
+
+        // 단계 stage의 자리를 layout에서 찾아 적는다. ResetTextureSlots 뒤에 부른다.
+        void FindTextureSlots(const shader::ShaderBindingLayout& layout, uint32 stage) noexcept;
+
+        void ClearTextureSlots() noexcept {
+            textureSlots.Clear();
+            sparseVolumeSlots.Clear();
+            virtualTextureSlots.Clear();
         }
 
         ShaderSet* vertexSet = nullptr;
@@ -2385,6 +2403,9 @@ private:
         // SVT slot k의 단계 s 자리 j(MaterialSparseVolume*Slot — tile A·B·샘플러·상수 블록)는
         // [(k × 2 + s) × 4 + j]다(48.10절 4 — SVT slot이 아니면 모두 없음).
         Array<uint32> sparseVolumeSlots;
+        // 런타임 가상 텍스처 slot k의 단계 s 자리 j(layer 셋, 상수 블록)는
+        // [(k × 2 + s) × MaterialVirtualTextureSlotsPerStage + j]다(VirtualTexture 7.8절).
+        Array<uint32> virtualTextureSlots;
         // 지형 heightmap 묶기 자리다(45.2.10절 TNR1b3b1 — Terrain 정점 입력 pass만).
         TerrainBindingSlots terrainSlots;
         // 라이트맵 계수 atlas의 픽셀 단계 텍스처·샘플러 자리다(30.6.4절 RS7e1 — 라이트맵 정책
@@ -2398,6 +2419,15 @@ private:
     struct MaterialSparseVolumeSlot {
         uint32 slot = 0;
         RenderSparseVolumeTextureId id;
+    };
+
+    // 머티리얼의 런타임 가상 텍스처 slot 하나다. content와 isAdaptive는 셰이더가 읽는 배치다. id가
+    // 가리키는 가상 텍스처가 장면에 없으면 비어 있는 것을 묶는다(VirtualTexture 7.8절).
+    struct MaterialVirtualTextureSlot {
+        uint32 slot = 0;
+        RenderVirtualTextureId id;
+        VirtualTextureContent content = VirtualTextureContent::BaseColor;
+        bool isAdaptive = false;
     };
 
     // preshaded 조명 캐시·단일 산란 엔진 CS(47.5f절 HV7a)와 HeterogeneousVolume 상수 지도다.
@@ -2450,7 +2480,14 @@ private:
               heterogeneousVolumeGridRasterize(allocator), heterogeneousVolumeBakeR16(allocator),
               heterogeneousVolumeBakeR11G11B10(allocator), heterogeneousVolumeBakeRgba16(allocator),
               textures(allocator), textureKinds(allocator), textureParameters(allocator),
-              sparseVolumeSlots(allocator) {
+              sparseVolumeSlots(allocator), virtualTextureSlots(allocator) {
+        }
+
+        // 텍스처 slot이 SVT나 런타임 가상 텍스처인지다. 그런 slot은
+        // AppendMaterialPagedTextureBindings가 묶는다.
+        bool IsPagedTexture(usize slot) const noexcept {
+            return textureKinds[slot] == material::MaterialTextureKind::SparseVolumeTexture ||
+                   textureKinds[slot] == material::MaterialTextureKind::RuntimeVirtualTexture;
         }
 
         RenderMaterialId id;
@@ -2662,19 +2699,22 @@ private:
         uint32 heterogeneousVolumeBakeMask = 0;
         bool heterogeneousVolumePreshadingReported = false;
         // 텍스처 slot k의 렌더 handle이다(Material::referencedTextures → RenderTextureRef).
-        // 텍스처가 없는 slot은 종류별 기본 텍스처다(21.13.1절). SVT slot은 null이고
-        // sparseVolumeSlots에 있다(48.10절 4).
+        // 텍스처가 없는 slot은 종류별 기본 텍스처다(21.13.1절). SVT와 런타임 가상 텍스처의 slot은
+        // null이고 아래 두 목록에 있다(48.10절 4, VirtualTexture 7.8절).
         Array<RenderHandle> textures;
         // 텍스처 slot k를 셰이더가 읽는 종류다.
         Array<material::MaterialTextureKind> textureKinds;
         // 텍스처 slot k의 매개변수 번호다(없으면 NoMaterialReference).
         Array<uint32> textureParameters;
         Array<MaterialSparseVolumeSlot> sparseVolumeSlots;
+        Array<MaterialVirtualTextureSlot> virtualTextureSlots;
         // 그리기 기록 실패(텍스처 import 등)를 알렸는가(값이나 구조가 바뀔 때마다 한 번).
         bool recordFailureReported = false;
         // 종류가 다른 텍스처를 기본 텍스처로 바꿨다고 알렸는가(값이나 구조가 바뀔 때마다 한 번).
         // 그리기 기록은 머티리얼을 읽기만 하므로 알림 자국만 mutable이다(기록 스레드는 하나다).
         mutable bool textureMismatchReported = false;
+        // 종류가 다른 가상 텍스처를 비워 두었다고 알렸는가(값이나 구조가 바뀔 때마다 한 번)다.
+        mutable bool virtualTextureMismatchReported = false;
         // decal을 그리지 못한다고 알린 원인 bit다(DecalDrawFailure* — 원인마다 구조가 바뀔 때마다
         // 한 번, 30.5절 RS7d2·RS7d3).
         uint8 decalFailuresReported = 0;
@@ -2788,18 +2828,35 @@ private:
                                                const MaterialGpu& material, usize slot,
                                                RenderHandle handle) const noexcept;
 
-    // 머티리얼 SVT slot의 묶기를 더한다(48.10절 4). slot마다 FindSparseVolumeTextureBinding(id,
-    // frame)의 page table·tile A·B를 textures에(단계마다 자리가 있는 것만), packed 두 값의 그래프
-    // 상수와 tile 샘플러·상수 블록 자리를 sparseVolumes에 더하고 텍스처 접근(access)을 선언한다.
-    // binding이 없으면 없음 binding이다(SparseVolumeTextureFallback). declared가 있으면 그 목록으로
-    // 접근 선언을 한 번만 하고(여러 그리기 pass), 없으면 이 호출 안에서만 거른다. textures·
-    // sparseVolumes는 slot 수 × MaterialStageCount × MaterialTextureBindingsPerSlot·slot 수 ×
-    // MaterialStageCount 크기여야 한다. 오류: 그래프 상수·자원 만들기 실패.
+    // 페이지로 나뉜 텍스처 slot(SVT와 런타임 가상 텍스처)의 묶기를 모두 더하고 텍스처
+    // 접근(access)을 선언한다. 머티리얼을 그리는 pass는 모두 보통 텍스처를 묶은 뒤 이것을 부른다.
+    // frame은 SVT의 프레임이다. declared가 있으면 그 목록으로 접근을 한 번만 선언하고(여러 그리기
+    // pass), 없으면 이 호출 안에서만 거른다. textures와 pagedTextures의 크기는
+    // MaterialTextureBindingCapacity와 MaterialPagedTextureBindingCapacity다. 오류: 그래프 상수와
+    // 자원의 오류.
+    Result<void> AppendMaterialPagedTextureBindings(
+        RenderGraph& graph, GraphPassAccesses& accesses, graphics::ResourceAccess access,
+        const MaterialGpu& material, const MaterialPassShaders& shaders, uint32 frame,
+        MaterialTextureBinding* textures, uint32& textureCount,
+        MaterialPagedTextureBinding* pagedTextures, uint32& pagedTextureCount,
+        Array<GraphTexture>* declared) noexcept;
+
+    // SVT slot의 몫이다(48.10절 4). slot마다 FindSparseVolumeTextureBinding(id, frame)의 page
+    // table과 tile A·B를, 없으면 없음 binding(SparseVolumeTextureFallback)을 더한다.
     Result<void> AppendMaterialSparseVolumeBindings(
         RenderGraph& graph, GraphPassAccesses& accesses, graphics::ResourceAccess access,
         const MaterialGpu& material, const MaterialPassShaders& shaders, uint32 frame,
         MaterialTextureBinding* textures, uint32& textureCount,
-        MaterialSparseVolumeBinding* sparseVolumes, uint32& sparseVolumeCount,
+        MaterialPagedTextureBinding* pagedTextures, uint32& pagedTextureCount,
+        Array<GraphTexture>* declared) noexcept;
+
+    // 런타임 가상 텍스처 slot의 몫이다(VirtualTexture 7.8절). 지금 연 장면의 것을, 없거나 종류가
+    // 다르면 비어 있는 것을 더한다. 종류가 다르면 Warning을 한 번 남긴다.
+    Result<void> AppendMaterialVirtualTextureBindings(
+        RenderGraph& graph, GraphPassAccesses& accesses, graphics::ResourceAccess access,
+        const MaterialGpu& material, const MaterialPassShaders& shaders,
+        MaterialTextureBinding* textures, uint32& textureCount,
+        MaterialPagedTextureBinding* pagedTextures, uint32& pagedTextureCount,
         Array<GraphTexture>* declared) noexcept;
 
     // decal 그리기 실패 원인 bit다(MaterialGpu::decalFailuresReported).
@@ -4502,6 +4559,8 @@ private:
     bool layeredVisualizeReported_ = false;
     PolyteViewGpu polyteViews_;
     RuntimeVirtualTextureGpu virtualTextures_;
+    // 지금 장면의 머티리얼 pass가 읽는 가상 텍스처다.
+    RuntimeVirtualTextureBindings virtualTextureBindings_;
     // 페이지에서 상한에 걸려 그리지 못한 인스턴스를 알렸는가다.
     bool virtualTextureLimitReported_ = false;
     // 그림자(5.8.2절), 장면 view의 custom depth, 집기, 선택(5.8.3절), Radia 카드(5.8.4절)의 cluster

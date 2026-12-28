@@ -143,8 +143,8 @@ bool BindMaterial(GraphPassContext& pass, const MaterialDraw& material) noexcept
     }
 
     const graphics::SamplerDesc tile = SparseVolumeTileSamplerDesc();
-    for (uint32 index = 0; index < material.sparseVolumeCount; ++index) {
-        const MaterialSparseVolumeBinding& binding = material.sparseVolumes[index];
+    for (uint32 index = 0; index < material.pagedTextureCount; ++index) {
+        const MaterialPagedTextureBinding& binding = material.pagedTextures[index];
         if (binding.tileASamplerSlot != NoMaterialBindingSlot &&
             !commands.SetSampler(binding.stage, binding.tileASamplerSlot, &tile)) {
             return false;
@@ -179,6 +179,23 @@ void FindMaterialSparseVolumeSlots(const shader::ShaderBindingLayout& layout, ui
         material::MaterialTextureName(slot, material::SparseVolumeTileBSamplerSuffix, name)));
     out[MaterialSparseVolumeUniformsSlot] = SlotOrNone(graphics::FindConstantBufferSlot(
         layout, material::MaterialTextureName(slot, material::SparseVolumeUniformsSuffix, name)));
+}
+
+void FindMaterialVirtualTextureSlots(const shader::ShaderBindingLayout& layout, uint32 slot,
+                                     uint32* out) noexcept {
+    static_assert(sizeof(material::VirtualTextureLayerSuffixes) /
+                          sizeof(material::VirtualTextureLayerSuffixes[0]) ==
+                      VirtualTextureMaxLayers,
+                  "the material source names every layer of a pool");
+    char name[material::MaterialTextureNameBytes];
+    for (uint32 layer = 0; layer < VirtualTextureMaxLayers; ++layer) {
+        out[layer] = SlotOrNone(graphics::FindTextureSlot(
+            layout, material::MaterialTextureName(
+                        slot, material::VirtualTextureLayerSuffixes[layer], name)));
+    }
+
+    out[MaterialVirtualTextureConstantsSlot] = SlotOrNone(graphics::FindConstantBufferSlot(
+        layout, material::MaterialTextureName(slot, material::VirtualTextureUniformsSuffix, name)));
 }
 
 graphics::SamplerDesc SparseVolumeTileSamplerDesc() noexcept {

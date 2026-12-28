@@ -18,6 +18,7 @@
 #include <RenderData/RenderIds.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/TerrainBindingSlots.h>
+#include <Renderer/VirtualTextureProducer.h>
 
 namespace rocks::render {
 
@@ -103,9 +104,20 @@ struct MaterialTextureBinding {
     GraphTexture texture;
 };
 
-// 텍스처 slot 하나가 단계마다 내는 텍스처 묶기 최대 수다(SVT slot은 page table·tile A·B — 48.10절
-// 4). 묶기 배열은 slot 수 × MaterialStageCount × 이 값 + 1이다.
-inline constexpr uint32 MaterialTextureBindingsPerSlot = 3;
+// 텍스처 slot 하나가 단계마다 내는 텍스처 묶기 최대 수다. 가상 텍스처의 페이지 테이블과 layer
+// 셋이 가장 많다(VirtualTexture 7.8절).
+inline constexpr uint32 MaterialTextureBindingsPerSlot = 4;
+
+// slot이 slotCount개인 머티리얼의 MaterialTextureBinding 배열의 크기다.
+constexpr usize MaterialTextureBindingCapacity(usize slotCount) noexcept {
+    return slotCount * MaterialStageCount * MaterialTextureBindingsPerSlot + 1;
+}
+
+// 같은 머티리얼의 MaterialPagedTextureBinding 배열의 크기다.
+constexpr usize MaterialPagedTextureBindingCapacity(usize slotCount) noexcept {
+    return slotCount * MaterialStageCount + 1;
+}
+
 // 라이트맵 정책 그리기가 더하는 텍스처 묶기 수다(계수 atlas — 30.6.4절 RS7e1).
 inline constexpr uint32 LightmapTextureBindings = 1;
 // SVT slot 하나가 단계마다 쓰는 MaterialPassShaders::sparseVolumeSlots 자리 수다(tile A·tile B·tile
@@ -116,10 +128,18 @@ inline constexpr uint32 MaterialSparseVolumeTileBSlot = 1;
 inline constexpr uint32 MaterialSparseVolumeTileASamplerSlot = 2;
 inline constexpr uint32 MaterialSparseVolumeTileBSamplerSlot = 3;
 inline constexpr uint32 MaterialSparseVolumeUniformsSlot = 4;
+// SVT slot 하나가 단계마다 묶는 텍스처 수다(page table, tile A, tile B).
+inline constexpr uint32 MaterialSparseVolumeTextures = 3;
+// 런타임 가상 텍스처 slot 하나가 단계마다 쓰는 MaterialPassShaders::virtualTextureSlots 자리 수다.
+// 앞의 VirtualTextureMaxLayers개가 layer이고 끝이 상수 블록이다. 페이지 테이블은 textureSlots의
+// 자리다.
+inline constexpr uint32 MaterialVirtualTextureSlotsPerStage = VirtualTextureMaxLayers + 1;
+inline constexpr uint32 MaterialVirtualTextureConstantsSlot = VirtualTextureMaxLayers;
 
-// 머티리얼 SVT slot의 샘플러·packed 상수 블록 묶기 하나다(48.10절 4 — 텍스처 셋은
-// MaterialTextureBinding). 샘플러는 늘 bilinear·clamp다(UE SF_Bilinear·AM_Clamp).
-struct MaterialSparseVolumeBinding {
+// 페이지로 나뉜 텍스처(SVT와 런타임 가상 텍스처) slot의 샘플러·상수 블록 묶기 하나다(48.10절 4 —
+// 텍스처는 MaterialTextureBinding). 샘플러는 SVT에만 있고 늘 bilinear·clamp다(UE
+// SF_Bilinear·AM_Clamp). 가상 텍스처의 layer는 공유 샘플러로 읽는다.
+struct MaterialPagedTextureBinding {
     graphics::ShaderStage stage = graphics::ShaderStage::Pixel;
     uint32 tileASamplerSlot = NoMaterialBindingSlot;
     uint32 tileBSamplerSlot = NoMaterialBindingSlot;
@@ -136,6 +156,12 @@ graphics::SamplerDesc SparseVolumeTileSamplerDesc() noexcept;
 void FindMaterialSparseVolumeSlots(const shader::ShaderBindingLayout& layout, uint32 slot,
                                    uint32* out) noexcept;
 
+// 텍스처 slot의 가상 텍스처 자리(MaterialTexture<slot>Layer0–2, Uniforms — VirtualTexture 7.2절)를
+// layout에서 찾아 out[MaterialVirtualTextureSlotsPerStage]에 쓴다. 없으면
+// NoMaterialBindingSlot이다.
+void FindMaterialVirtualTextureSlots(const shader::ShaderBindingLayout& layout, uint32 slot,
+                                     uint32* out) noexcept;
+
 // 머티리얼 그리기의 묶기 값이다(그래프 arena — 23.5절). 지도는 머티리얼 GPU 자원의 것이다(그래프
 // 실행까지 그대로다: 머티리얼 자원은 다음 AddScenePasses에서만 바뀐다).
 struct MaterialDraw {
@@ -149,9 +175,9 @@ struct MaterialDraw {
     uint32 sharedClampSlots[MaterialStageCount] = {};
     const MaterialTextureBinding* textures = nullptr;
     uint32 textureCount = 0;
-    // SVT slot의 샘플러·상수 블록 묶기다(48.10절 4 — 없으면 0개).
-    const MaterialSparseVolumeBinding* sparseVolumes = nullptr;
-    uint32 sparseVolumeCount = 0;
+    // 페이지로 나뉜 텍스처 slot의 샘플러·상수 블록 묶기다(48.10절 4 — 없으면 0개).
+    const MaterialPagedTextureBinding* pagedTextures = nullptr;
+    uint32 pagedTextureCount = 0;
     // 라이트맵 계수 atlas의 픽셀 단계 샘플러 자리다(30.6.4절 RS7e1 — 라이트맵 정책 그리기만,
     // 텍스처는 textures에 있다). 샘플러는 trilinear·clamp다.
     uint32 lightmapSamplerSlot = NoMaterialBindingSlot;

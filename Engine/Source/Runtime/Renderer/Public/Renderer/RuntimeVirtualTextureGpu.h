@@ -8,6 +8,7 @@
 #include <RenderBase/RenderHandle.h>
 #include <RenderData/RenderIds.h>
 #include <RenderGraph/GraphTypes.h>
+#include <Renderer/RuntimeVirtualTextureBindings.h>
 #include <Renderer/RuntimeVirtualTexturePageGpu.h>
 #include <Renderer/RuntimeVirtualTextureWaits.h>
 #include <Renderer/RuntimeVirtualTextures.h>
@@ -127,7 +128,13 @@ public:
     // 가진 것을 모두 놓는다. 셰이더도 닫는다.
     void Release(graphics::Device& device, Array<RenderHandle>& retired) noexcept;
 
-    // 머티리얼에 묶을 것을 찾는 데 쓴다.
+    // 장면의 머티리얼 pass가 이 장면의 가상 텍스처를 읽게 한다. 장면의 페이지를 그리는 pass를 모두
+    // 더한 뒤에 부른다.
+    void OpenBindings(const SceneGpuFrame& frame, const RenderSceneId& scene,
+                      RuntimeVirtualTextureBindings& bindings) noexcept {
+        bindings.OpenScene(frame, scene, runtimeTextures_, textures_);
+    }
+
     const RuntimeVirtualTextures& Textures() const noexcept {
         return runtimeTextures_;
     }

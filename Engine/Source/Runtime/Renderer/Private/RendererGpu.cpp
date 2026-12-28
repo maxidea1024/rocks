@@ -609,9 +609,10 @@ RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer,
       terrainRayGrids_(allocator), lastFrameTerrainDraws_(allocator), distanceFields_(allocator),
       globalDistanceFields_(allocator), polyte_(allocator), layeredRadiaSurface_(allocator),
       layeredVisualize_(allocator), polyteViews_(allocator), virtualTextures_(allocator),
-      polyteShadowLists_(allocator), polyteViewLists_(allocator), polyteCardLists_(allocator),
-      rayScenes_(allocator), radiaScenes_(allocator), radiaSurfaces_(allocator),
-      radiaLighting_(allocator), radiaWorldProbes_(allocator), radiaTranslucencyProbes_(allocator),
+      virtualTextureBindings_(allocator), polyteShadowLists_(allocator),
+      polyteViewLists_(allocator), polyteCardLists_(allocator), rayScenes_(allocator),
+      radiaScenes_(allocator), radiaSurfaces_(allocator), radiaLighting_(allocator),
+      radiaWorldProbes_(allocator), radiaTranslucencyProbes_(allocator),
       radiaPlacementCards_(allocator) {
     // VoxelSun 그림자 view는 CPU 그림자 frame이 만든다(36.6e절 BW5e).
     renderer.SetVoxelConeTracingSettings(desc.voxelConeTracing);
@@ -4377,11 +4378,10 @@ Result<MaterialDraw*> RendererGpu::BuildMaterialDraw(
     const char*& failedStep, const MaterialDrawOverrides& overrides) noexcept {
     auto drawMaterial = graph.Arena().TryNew<MaterialDraw>();
     auto bindings = graph.Arena().TryNewArray<MaterialTextureBinding>(
-        material.textures.Size() * MaterialStageCount * MaterialTextureBindingsPerSlot + 1 +
-        LightmapTextureBindings);
-    auto sparseBindings = graph.Arena().TryNewArray<MaterialSparseVolumeBinding>(
-        material.sparseVolumeSlots.Size() * MaterialStageCount + 1);
-    if (!drawMaterial || !bindings || !sparseBindings) {
+        MaterialTextureBindingCapacity(material.textures.Size()) + LightmapTextureBindings);
+    auto pagedBindings = graph.Arena().TryNewArray<MaterialPagedTextureBinding>(
+        MaterialPagedTextureBindingCapacity(material.textures.Size()));
+    if (!drawMaterial || !bindings || !pagedBindings) {
         failedStep = "frame arena";
         return Result<MaterialDraw*>::Failure(ErrorCode::OutOfMemory);
     }
@@ -4411,8 +4411,9 @@ Result<MaterialDraw*> RendererGpu::BuildMaterialDraw(
 
     uint32 textureBindings = 0;
     for (usize slot = 0; slot < material.textures.Size(); ++slot) {
-        // SVT slot은 아래 AppendMaterialSparseVolumeBindings가 묶는다(48.10절 4).
-        if (material.textureKinds[slot] == material::MaterialTextureKind::SparseVolumeTexture) {
+        // 페이지로 나뉜 텍스처의 slot은 아래 AppendMaterialPagedTextureBindings가 묶는다(48.10절
+        // 4).
+        if (material.IsPagedTexture(slot)) {
             continue;
         }
 
@@ -4441,13 +4442,13 @@ Result<MaterialDraw*> RendererGpu::BuildMaterialDraw(
     }
 
     // 메시 pass는 SVT 프레임 0이다(48.10절 4).
-    uint32 sparseVolumeBindings = 0;
-    if (auto appended = AppendMaterialSparseVolumeBindings(
+    uint32 pagedTextureBindings = 0;
+    if (auto appended = AppendMaterialPagedTextureBindings(
             graph, accesses, graphics::ResourceAccess::SrvGraphics, material, shaders, 0,
-            bindings.Value().Data(), textureBindings, sparseBindings.Value().Data(),
-            sparseVolumeBindings, &declared);
+            bindings.Value().Data(), textureBindings, pagedBindings.Value().Data(),
+            pagedTextureBindings, &declared);
         !appended) {
-        failedStep = "sparse volume texture bindings";
+        failedStep = "paged texture bindings";
         return Result<MaterialDraw*>::Failure(appended.Error());
     }
 
@@ -4479,8 +4480,8 @@ Result<MaterialDraw*> RendererGpu::BuildMaterialDraw(
 
     bound.textures = bindings.Value().Data();
     bound.textureCount = textureBindings;
-    bound.sparseVolumes = sparseBindings.Value().Data();
-    bound.sparseVolumeCount = sparseVolumeBindings;
+    bound.pagedTextures = pagedBindings.Value().Data();
+    bound.pagedTextureCount = pagedTextureBindings;
     return Result<MaterialDraw*>::Success(drawMaterial.Value());
 }
 
@@ -4958,9 +4959,7 @@ RendererGpu::OpenMaterialPass(ShaderSet& vertexSet, uint32 vertexEntry, ShaderSe
     }
 
     auto map = UniquePtr<ShaderResourceMap>::TryMake(*allocator_, Move(resourceMap.Value()));
-    const usize places = static_cast<usize>(textureCount) * MaterialStageCount;
-    if (!map || !out.textureSlots.TryResize(places) ||
-        !out.sparseVolumeSlots.TryResize(places * MaterialSparseVolumeSlotsPerStage)) {
+    if (!map || !out.ResetTextureSlots(textureCount)) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -4972,15 +4971,7 @@ RendererGpu::OpenMaterialPass(ShaderSet& vertexSet, uint32 vertexEntry, ShaderSe
             SlotOrNone(graphics::FindSamplerSlot(layout, material::SharedWrapSamplerName));
         out.sharedClampSlots[stage] =
             SlotOrNone(graphics::FindSamplerSlot(layout, material::SharedClampSamplerName));
-        for (uint32 slot = 0; slot < textureCount; ++slot) {
-            char name[material::MaterialTextureNameBytes];
-            out.textureSlots[slot * MaterialStageCount + stage] = SlotOrNone(
-                graphics::FindTextureSlot(layout, material::MaterialTextureName(slot, name)));
-            FindMaterialSparseVolumeSlots(
-                layout, slot,
-                &out.sparseVolumeSlots[(slot * MaterialStageCount + stage) *
-                                       MaterialSparseVolumeSlotsPerStage]);
-        }
+        out.FindTextureSlots(layout, stage);
     }
 
     out.vertexSet = &vertexSet;
@@ -5031,9 +5022,7 @@ Result<void> RendererGpu::OpenMaterialComputePass(ShaderSet& set, uint32 entry,
     }
 
     auto map = UniquePtr<ShaderResourceMap>::TryMake(*allocator_, Move(resourceMap.Value()));
-    const usize places = static_cast<usize>(textureCount) * MaterialStageCount;
-    if (!map || !out.textureSlots.TryResize(places) ||
-        !out.sparseVolumeSlots.TryResize(places * MaterialSparseVolumeSlotsPerStage)) {
+    if (!map || !out.ResetTextureSlots(textureCount)) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -5048,19 +5037,7 @@ Result<void> RendererGpu::OpenMaterialComputePass(ShaderSet& set, uint32 entry,
     out.constantSlots[1] = NoMaterialBindingSlot;
     out.sharedWrapSlots[1] = NoMaterialBindingSlot;
     out.sharedClampSlots[1] = NoMaterialBindingSlot;
-    for (uint32 slot = 0; slot < textureCount; ++slot) {
-        char name[material::MaterialTextureNameBytes];
-        out.textureSlots[slot * MaterialStageCount] = SlotOrNone(
-            graphics::FindTextureSlot(layout, material::MaterialTextureName(slot, name)));
-        out.textureSlots[slot * MaterialStageCount + 1] = NoMaterialBindingSlot;
-        uint32* sparse =
-            &out.sparseVolumeSlots[slot * MaterialStageCount * MaterialSparseVolumeSlotsPerStage];
-        FindMaterialSparseVolumeSlots(layout, slot, sparse);
-        for (uint32 index = 0; index < MaterialSparseVolumeSlotsPerStage; ++index) {
-            sparse[MaterialSparseVolumeSlotsPerStage + index] = NoMaterialBindingSlot;
-        }
-    }
-
+    out.FindTextureSlots(layout, 0);
     const shader::ShaderBindingLayout noPixelStage(*allocator_);
     out.terrainSlots = FindTerrainBindingSlots(layout, noPixelStage);
     out.compute = true;
@@ -5086,13 +5063,13 @@ void RendererGpu::ReleaseMaterial(graphics::Device& device, MaterialGpu& materia
                                      &material.gbufferLightmap, &material.depth};
     for (MaterialPassShaders* pass : passes) {
         pass->resourceMap = UniquePtr<ShaderResourceMap>{};
-        pass->textureSlots.Clear();
-        pass->sparseVolumeSlots.Clear();
+        pass->ClearTextureSlots();
         pass->ready = false;
     }
 
     material.textures.Clear();
     material.sparseVolumeSlots.Clear();
+    material.virtualTextureSlots.Clear();
     material.hasDepth = false;
     material.ready = false;
 }
@@ -5188,6 +5165,7 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
         // 새 값(텍스처)의 기록 실패는 앞 값의 실패와 다른 일이므로 다시 알린다.
         current->recordFailureReported = false;
         current->textureMismatchReported = false;
+        current->virtualTextureMismatchReported = false;
         ++materialValueUpdates_;
         graphics::ConstantBufferHandle replaced;
         if (const char* reason = FillMaterialValues(device, *found, *current, replaced);
@@ -5829,6 +5807,7 @@ const char* RendererGpu::FillMaterialValues(graphics::Device& device,
     const material::MaterialArtifact& artifact = *material.artifact;
     const uint32 textureCount = static_cast<uint32>(artifact.textures.Size());
     entry.sparseVolumeSlots.Clear();
+    entry.virtualTextureSlots.Clear();
     if (!entry.textures.TryResize(textureCount) || !entry.textureKinds.TryResize(textureCount) ||
         !entry.textureParameters.TryResize(textureCount)) {
         return "out of memory";
@@ -5849,6 +5828,24 @@ const char* RendererGpu::FillMaterialValues(graphics::Device& device,
             entry.textures[slot] = RenderHandle{};
             if (!entry.sparseVolumeSlots.TryPushBack(
                     MaterialSparseVolumeSlot{slot, material.sparseVolumeTextures[reference]})) {
+                return "out of memory";
+            }
+
+            continue;
+        }
+
+        // 가상 텍스처는 번호가 없어도 된다. 비어 있는 것을 묶는다.
+        if (artifact.textures[slot].kind == material::MaterialTextureKind::RuntimeVirtualTexture) {
+            const bool hasReference = reference != material::NoMaterialReference;
+            if (hasReference && reference >= material.virtualTextures.Size()) {
+                return "a virtual texture slot has no reference";
+            }
+
+            entry.textures[slot] = RenderHandle{};
+            const MaterialVirtualTextureSlot virtualTexture{
+                slot, hasReference ? material.virtualTextures[reference] : RenderVirtualTextureId{},
+                artifact.textures[slot].virtualTextureContent, artifact.textures[slot].isAdaptive};
+            if (!entry.virtualTextureSlots.TryPushBack(virtualTexture)) {
                 return "out of memory";
             }
 
@@ -6679,6 +6676,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         return prepared;
     }
 
+    virtualTextureBindings_.BeginGraph(renderer_->FrameNumber());
     // sparse volume texture 갱신이 view pass보다 먼저다(48.8절 9 — UE BeginAsyncUpdate 자리).
     if (auto prepared = PrepareSparseVolumeTextures(device, handles, graph, cache, retired);
         !prepared) {
@@ -7573,20 +7571,6 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         if (auto added = AddTargetDrawPasses(targetDraw, *parameters, targetReads); !added) {
             return added;
         }
-    }
-
-    // VoxelConeTracing voxel화(36.5절 VC2b — 화면 pass와 독립, 메시 버퍼 import를 같이 쓴다)다.
-    if (auto added = AddVoxelConeTracingPasses(device, handles, graph, cache, buffers, *renderScene,
-                                               *gpuScene, imported, importedTextures, retired);
-        !added) {
-        return added;
-    }
-
-    // 광선 추적 장면이다(Docs/Design/RayScene 4.4절 — morph와 천 뒤, 이것을 읽는 첫 pass 앞).
-    if (auto prepared = PrepareRayScene(sceneFrame, scene, *renderScene, buffers, *parameters,
-                                        imported, importedTextures);
-        stopsScene(prepared)) {
-        return prepared;
     }
 
     // 메시 pass(그림자·capture 포함)가 인스턴스 묶음 버퍼 둘(55.4절)과 그 텍스처 둘을 읽는다고
@@ -8720,6 +8704,27 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // 가상 텍스처만의 실패로 화면을 잃지 않는다. 이 프레임에는 묶지 않을 뿐이다.
     if (auto added = addVirtualTexturePages(); !added) {
         virtualTextures_.FailPages(scene, added.Error());
+    }
+
+    // 여기부터 머티리얼이 이 장면의 가상 텍스처를 읽는다. 앞의 pass는 결과를 여러 프레임에 걸쳐
+    // 쓰거나 페이지 자체를 그리므로 비어 있는 것을 읽었다(VirtualTexture 7.8절).
+    virtualTextures_.OpenBindings(sceneFrame, scene, virtualTextureBindings_);
+    ROCKS_ON_SCOPE_EXIT {
+        virtualTextureBindings_.CloseScene();
+    };
+
+    // VoxelConeTracing voxel화(36.5절 VC2b — 화면 pass와 독립, 메시 버퍼 import를 같이 쓴다)다.
+    if (auto added = AddVoxelConeTracingPasses(device, handles, graph, cache, buffers, *renderScene,
+                                               *gpuScene, imported, importedTextures, retired);
+        !added) {
+        return added;
+    }
+
+    // 광선 추적 장면이다(Docs/Design/RayScene 4.4절 — morph와 천 뒤, 이것을 읽는 첫 pass 앞).
+    if (auto prepared = PrepareRayScene(sceneFrame, scene, *renderScene, buffers, *parameters,
+                                        imported, importedTextures);
+        stopsScene(prepared)) {
+        return prepared;
     }
 
     // 물체별 반투명 그림자 atlas(52.12절 TLV6c2 — Fourier 계수 두 면을 한 2D 배열에, 층 = 2 × atlas

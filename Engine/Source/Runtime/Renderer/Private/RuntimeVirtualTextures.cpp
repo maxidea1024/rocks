@@ -157,6 +157,13 @@ VirtualTextureId RuntimeVirtualTextures::Visible(const RenderSceneId& scene,
     return entry != nullptr && entry->visible ? entry->visible->id : VirtualTextureId{};
 }
 
+const RuntimeVirtualTextureSurface*
+RuntimeVirtualTextures::VisibleSurface(const RenderSceneId& scene,
+                                       RenderVirtualTextureId texture) const noexcept {
+    const Entry* entry = Find(scene, texture);
+    return entry != nullptr && entry->visible ? &entry->visible->surface : nullptr;
+}
+
 VirtualTextureId RuntimeVirtualTextures::Preparing(const RenderSceneId& scene,
                                                    RenderVirtualTextureId texture) const noexcept {
     const Entry* entry = Find(scene, texture);

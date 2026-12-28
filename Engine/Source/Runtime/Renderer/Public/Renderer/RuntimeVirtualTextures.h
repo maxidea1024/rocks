@@ -135,6 +135,10 @@ public:
     VirtualTextureId Visible(const RenderSceneId& scene,
                              RenderVirtualTextureId texture) const noexcept;
 
+    // Visible이 돌려주는 가상 텍스처의 모양이다. 없으면 null이다. 다음 Update까지 산다.
+    const RuntimeVirtualTextureSurface*
+    VisibleSurface(const RenderSceneId& scene, RenderVirtualTextureId texture) const noexcept;
+
     // 보이는 것 대신 들어올 것이다. 없으면 null이다.
     VirtualTextureId Preparing(const RenderSceneId& scene,
                                RenderVirtualTextureId texture) const noexcept;
